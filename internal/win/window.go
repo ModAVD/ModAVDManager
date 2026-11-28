@@ -129,6 +129,56 @@ func EmulatorWindowsShown(pid uint32) (shown bool, n int, err error) {
 	return shown, len(found), nil
 }
 
+var procGetForegroundWindow = moduser32.NewProc("GetForegroundWindow")
+
+// WindowState is EmulatorWindowState's answer (host.WindowState has the same fields).
+type WindowState struct {
+	Windows    int
+	Visible    bool
+	Minimized  bool
+	Foreground bool
+}
+
+// EmulatorWindowState reads emulator process pid's main window (the emulator window that is not the side toolbar):
+// shown (IsWindowVisible), minimized (IsIconic), and whether some window of pid is the foreground window. Windows 0
+// for a headless instance. Nothing is sent to the windows, so a busy emulator cannot hold this up.
+func EmulatorWindowState(pid uint32) (WindowState, error) {
+	if pid == 0 {
+		return WindowState{}, nil
+	}
+	for _, p := range []*syscall.LazyProc{procIsIconic, procGetForegroundWindow} {
+		if err := p.Find(); err != nil {
+			return WindowState{}, errs.Wrap(errs.Unsupported, err, fmt.Sprintf("这台电脑上用不了窗口操作: %v", err))
+		}
+	}
+	found, err := emulatorWindows(pid)
+	if err != nil {
+		return WindowState{}, err
+	}
+	s := WindowState{Windows: len(found)}
+	main := uintptr(0)
+	for _, hwnd := range found {
+		if windowText(procGetWindowTextW, hwnd) != emulatorToolbarTitle {
+			main = hwnd
+			break
+		}
+	}
+	if main == 0 && len(found) > 0 {
+		main = found[0]
+	}
+	if main != 0 {
+		v, _, _ := procIsWindowVisible.Call(main)
+		ic, _, _ := procIsIconic.Call(main)
+		s.Visible, s.Minimized = v != 0, ic != 0
+	}
+	if fg, _, _ := procGetForegroundWindow.Call(); fg != 0 && len(found) > 0 {
+		var fgPID uint32
+		procGetWindowThreadProcessId.Call(fg, uintptr(unsafe.Pointer(&fgPID)))
+		s.Foreground = fgPID == pid
+	}
+	return s, nil
+}
+
 // SetEmulatorWindowsVisible shows or hides (ShowWindowAsync SW_SHOW / SW_HIDE) the main window and the side toolbar of
 // emulator process pid (emulatorWindow). Returns how many windows it touched; 0 for a headless instance.
 //

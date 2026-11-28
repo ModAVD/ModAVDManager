@@ -271,6 +271,7 @@ func collect(ctx context.Context, rootDir string, h Host, opt CollectOptions) (r
 	c.extra(sectionPortExcluded, c.portExclusions)
 	c.step("模拟器日志", c.emulatorLogs)
 	c.extra(sectionManagerLogs, c.managerLogFiles)
+	c.extra(sectionBootMemory, c.bootMemory)
 	c.step("模拟器崩溃转储", c.crashDumps)
 	if err := c.diagnosticDumps(); err != nil {
 		msg := "诊断崩溃转储：" + errText(err)
@@ -908,7 +909,7 @@ func (c *collector) runningAndAdb() error {
 		}
 		c.L(fmt.Sprintf("pid %d  启动于 %s", q.PID, ct))
 		if q.CommitBytes != 0 {
-			c.L(fmt.Sprintf("  内存：提交 %s，工作集 %s（每分钟采样，变化超过 256 MiB 或满 10 分钟时记录，退出汇总见 modavd-bootwatch.log）",
+			c.L(fmt.Sprintf("  内存：提交 %s，工作集 %s（每分钟采样，开机后头 30 分钟每分钟都记，之后变化超过 256 MiB 或满 10 分钟时记录，退出汇总见 modavd-bootwatch.log）",
 				formatSize(float64(q.CommitBytes)), formatSize(float64(q.WorkingSetBytes))))
 		}
 		cmd := q.CommandLine
