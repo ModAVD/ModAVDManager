@@ -34,8 +34,68 @@ func KillTree(p Process) error               { return win.KillTree(p) }
 
 // GetProcessMemory reads the memory counters of p; an error when p is gone or cannot be opened.
 func GetProcessMemory(p Process) (ProcessMemory, error) {
-	commit, peak, ws, err := p.Memory()
-	return ProcessMemory{Commit: commit, PeakCommit: peak, WorkingSet: ws}, err
+	commit, peak, ws, faults, err := p.Memory()
+	return ProcessMemory{Commit: commit, PeakCommit: peak, WorkingSet: ws, PageFaults: faults}, err
+}
+
+// ProcessSnapshot reads every process's name and memory counters in one system call (no command lines or paths).
+func ProcessSnapshot() ([]ProcessCounters, error) {
+	ps, err := win.SystemProcesses()
+	out := make([]ProcessCounters, len(ps))
+	for k, p := range ps {
+		out[k] = ProcessCounters(p)
+	}
+	return out, err
+}
+
+// OpenPaging opens the performance counters behind Paging.
+func OpenPaging() (PagingQuery, error) {
+	q, err := win.OpenPaging()
+	if err != nil {
+		return nil, err
+	}
+	return pagingQuery{q}, nil
+}
+
+type pagingQuery struct{ q *win.PagingQuery }
+
+func (p pagingQuery) Read() (Paging, error) {
+	in, out, err := p.q.Read()
+	return Paging{PagesIn: in, PagesOut: out}, err
+}
+
+func (p pagingQuery) Close() { p.q.Close() }
+
+// GetPowerStatus reads where the computer's power comes from.
+func GetPowerStatus() (PowerStatus, error) {
+	ac, flag, percent, saver, err := win.PowerStatus()
+	if err != nil {
+		return PowerStatus{AC: PowerUnknown, Percent: -1}, err
+	}
+	return powerStatusOf(ac, flag, percent, saver), nil
+}
+
+// powerStatusOf reads SYSTEM_POWER_STATUS: ACLineStatus 0 offline / 1 online / 255 unknown; BatteryFlag 128 no
+// system battery, 255 unknown; BatteryLifePercent 255 unknown.
+func powerStatusOf(ac, flag, percent uint8, saver bool) PowerStatus {
+	s := PowerStatus{AC: PowerUnknown, Percent: -1, Saver: saver}
+	switch ac {
+	case 0:
+		s.AC = PowerBattery
+	case 1:
+		s.AC = PowerAC
+	}
+	s.HasBattery = flag != 128 && flag != 255
+	if s.HasBattery && percent <= 100 {
+		s.Percent = int(percent)
+	}
+	return s
+}
+
+// EmulatorWindowState reads the state of emulator process pid's main window.
+func EmulatorWindowState(pid uint32) (WindowState, error) {
+	s, err := win.EmulatorWindowState(pid)
+	return WindowState(s), err
 }
 
 // GetSystemMemory reads the computer's physical memory and commit charge.

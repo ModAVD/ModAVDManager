@@ -20,7 +20,8 @@ package emu
 // JSON object per line, as `--json` on stderr).
 //
 // Being the one process that lives as long as the emulator, the watch also writes the emulator's memory to that log
-// at start, on a large change and at least every ten minutes (watchMemory).
+// at start, on a large change and at least every ten minutes (watchMemory); in the first half hour after the emulator
+// started, every minute, with what tells whether the computer ran short of memory (bootwatch_pressure.go).
 
 import (
 	"context"
@@ -39,6 +40,7 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/errs"
 	"modavd/internal/host"
+	"modavd/internal/hostmem"
 	"modavd/internal/logx"
 	"modavd/internal/root"
 )
@@ -215,7 +217,7 @@ func rotateLog(path string, max int64) {
 // instance exits at once) and returns when that qemu process exits. Messages go to w (stderr: the watch log). Returns
 // the exit code.
 func RunBootWatch(args []string, w io.Writer) int {
-	log := logx.New(logx.JSONSink(w, logx.Info))
+	log := logx.NewFields(logx.JSONFieldSink(w, logx.Info))
 	if len(args) != 4 {
 		log.Errorf("开机守护的参数不对: %q", args)
 		return 2
@@ -258,7 +260,7 @@ func RunBootWatch(args []string, w io.Writer) int {
 		defer m.removeWatchInfo(i, me)
 	}
 	log.Infof("实例 %d 开机守护已起（qemu pid %d）：客体自己重启后补做开机后调优", i, q.PID)
-	watch := &bootWatch{m: m, i: i, q: q}
+	watch := &bootWatch{m: m, i: i, q: q, probe: &hostProbe{}}
 	// Canceled as soon as qemu exits: a set-up the watch started after a guest reboot holds the start lock and would
 	// otherwise wait out its adb timeouts against a gone guest (10-29: about 110 s after a stop), refusing delete and
 	// start of the instance meanwhile.
@@ -278,6 +280,7 @@ func RunBootWatch(args []string, w io.Writer) int {
 		if runtime.GOOS != "windows" {
 			return // these counters are not implemented on other hosts
 		}
+		defer watch.probe.close()
 		if ctx.Err() == nil {
 			watch.logMemory(time.Now())
 		}
@@ -324,6 +327,9 @@ type bootWatch struct {
 	memory bootWatchMemory
 	// shareFailing: the last registration with the default adb server failed (warned once). Owned by shareDefaultAdb.
 	shareFailing bool
+	// probe reads what the memory line adds about the host (bootwatch_pressure.go); nil: the plain memory line.
+	// Owned by watchMemory.
+	probe pressureProbe
 }
 
 const (
@@ -342,6 +348,7 @@ type bootWatchMemory struct {
 	samples, failures        uint64
 	maxCommit, maxWorkingSet uint64
 	readErr                  error
+	pressure                 pressureState
 }
 
 // The memory counters behind logMemory; tests replace them.
@@ -368,6 +375,8 @@ func (w *bootWatch) watchMemory(ctx context.Context, ticks <-chan time.Time) {
 
 // logMemory samples once. Only a first/recovered sample, an absolute change >256 MiB from the last written commit,
 // or ten minutes since that line writes process and system counters. Failed reads do not move either baseline.
+// With a probe, every sample also reads the host (pressureSample), and a sample is also written in the first
+// hostmem.DenseMinutes after qemu started and when the computer becomes short of memory or stops being so.
 func (w *bootWatch) logMemory(now time.Time) {
 	m := &w.memory
 	pm, err := processMemory(w.q)
@@ -385,22 +394,48 @@ func (w *bootWatch) logMemory(now time.Time) {
 	m.samples++
 	m.maxCommit = max(m.maxCommit, pm.Commit)
 	m.maxWorkingSet = max(m.maxWorkingSet, pm.WorkingSet)
-	if m.logged != nil && !recovered && now.Sub(m.logged.at) < bootWatchMemoryInterval &&
-		max(pm.Commit, m.logged.pm.Commit)-min(pm.Commit, m.logged.pm.Commit) <= bootWatchMemoryChange {
+	write := m.logged == nil || recovered || now.Sub(m.logged.at) >= bootWatchMemoryInterval ||
+		max(pm.Commit, m.logged.pm.Commit)-min(pm.Commit, m.logged.pm.Commit) > bootWatchMemoryChange
+	var sys *host.SystemMemory
+	readSystem := func() {
+		if sm, err := systemMemory(); err == nil {
+			sys = &sm
+		}
+	}
+	var sample hostmem.Sample
+	var extra string
+	if w.probe != nil {
+		readSystem()
+		sample, extra = w.pressureSample(now, pm, sys)
+		tight := sample.System.Tight()
+		write = write || w.dense(now) || tight != m.pressure.tight
+		m.pressure.tight = tight
+	}
+	if !write {
 		return
+	}
+	if w.probe == nil {
+		readSystem()
 	}
 	m.logged = m.last
 	const mb = 1 << 20
 	msg := fmt.Sprintf("实例 %d 模拟器内存（qemu pid %d）：提交 %d MB（OS 提交峰值 %d MB），工作集 %d MB", w.i, w.q.PID,
 		pm.Commit/mb, pm.PeakCommit/mb, pm.WorkingSet/mb)
-	if sm, err := systemMemory(); err == nil {
-		msg += fmt.Sprintf("；电脑：物理内存可用 %d / %d MB，提交 %d / %d MB", sm.AvailPhys/mb, sm.TotalPhys/mb,
-			sm.Committed/mb, sm.CommitLimit/mb)
+	if sys != nil {
+		msg += fmt.Sprintf("；电脑：物理内存可用 %d / %d MB，提交 %d / %d MB", sys.AvailPhys/mb, sys.TotalPhys/mb,
+			sys.Committed/mb, sys.CommitLimit/mb)
+	}
+	if extra != "" {
+		msg += "；" + extra
 	}
 	if recovered {
 		msg += "；内存采样已恢复"
 	}
-	w.m.Log.Infof("%s", msg)
+	if w.probe == nil {
+		w.m.Log.Infof("%s", msg)
+		return
+	}
+	w.m.Log.LogFields(logx.Info, msg, logx.Fields{hostmem.Field: sample})
 }
 
 // logMemorySummary reports observations, not an exact lifetime peak. GetProcessMemoryInfo is not guaranteed to
