@@ -55,7 +55,8 @@ func mumuRowOf(raw json.RawMessage) (Player, bool) {
 
 // parseMuMuPlayers reads the output of `info -v all`. Besides the usual object keyed by instance number the
 // output can hold a single instance object, and tracking records or log lines around it. Every top-level JSON
-// value in the output is looked at, and only the instance rows (those with an index and a name) are used.
+// value in the output is looked at, and only the instance rows (those with an index and a name, in the keyed object
+// under their own number) are used.
 func parseMuMuPlayers(out []byte) ([]Player, error) {
 	var found []Player
 	values, content := 0, false
@@ -82,8 +83,10 @@ func parseMuMuPlayers(out []byte) ([]Player, error) {
 			continue
 		}
 		content = content || len(keyed) > 0
-		for _, v := range keyed {
-			if p, ok := mumuRowOf(v); ok {
+		// MuMu keys each instance by its own number. An object with an index and a name under any other key (one
+		// inside a tracking record) is not an instance.
+		for k, v := range keyed {
+			if p, ok := mumuRowOf(v); ok && k == strconv.Itoa(p.Index) {
 				found = append(found, p)
 			}
 		}

@@ -89,7 +89,7 @@ func copyAPKs(ctx context.Context, src, dst importDevice, pkg string, files []st
 		}
 		args = append(args, target)
 	}
-	out, err := dst.shell(ctx, "chmod 755 "+importQuote(dir)+" && "+strings.Join(args, " "))
+	out, err := dst.shell(ctx, importLive+"chmod 755 "+importQuote(dir)+" && "+strings.Join(args, " "))
 	if err != nil {
 		return err
 	}
@@ -325,6 +325,10 @@ func (m *Manager) ImportGames(ctx context.Context, target int, source gamesource
 	}
 	if !slices.Equal(strings.Fields(id), []string{root.AvdName(target), "1"}) {
 		return nil, errs.New(errs.NotReady, "目标实例未就绪或设备编号不符")
+	}
+	// The instance lock went with the manager that held it; a guest command that manager started can still run.
+	if err := checkNoLiveImport(ctx, dst); err != nil {
+		return nil, err
 	}
 	src, err := m.gameSource(ctx, source)
 	if err != nil {

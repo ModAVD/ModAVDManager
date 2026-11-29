@@ -45,6 +45,27 @@ func TestParseMuMuMixedWithTrackingAndLogs(t *testing.T) {
 	}
 }
 
+// ModAVD/ModAVD#281 (3): an object with an index and a name inside a tracking record is not an instance. MuMu keys
+// each instance by its own number (as in the outputs of info -v all saved on 11-27).
+func TestParseMuMuTrackingSubObjectWithIndexAndName(t *testing.T) {
+	record := `add record:{"event":"info","player":{"index":"5","name":"MuMu-5"},"count":1}`
+	rows, err := parseMuMuPlayers([]byte(record + "\r\n" + mumuDict + "\r\n"))
+	if err != nil || len(rows) != 2 || rows[0].Index != 0 || rows[1].Index != 1 {
+		t.Fatalf("rows=%v err=%v", rows, err)
+	}
+	// Only such a record: not a MuMu without instances, and not instance 5 either.
+	for _, out := range []string{record + "\n", `{"7":{"index":"5","name":"MuMu-5"}}`, `{"x":{"index":"0","name":"MuMu"}}`} {
+		if rows, err := parseMuMuPlayers([]byte(out)); err == nil {
+			t.Errorf("%s: read as %v", out, rows)
+		}
+	}
+	// The key and the index agree however the index is written.
+	rows, err = parseMuMuPlayers([]byte(`{"3":{"index":3,"name":"n"},"10":{"index":"10","name":"m"}}`))
+	if err != nil || len(rows) != 2 || rows[0].Index != 3 || rows[1].Index != 10 {
+		t.Fatalf("rows=%v err=%v", rows, err)
+	}
+}
+
 func TestParseMuMuSingleInstanceObject(t *testing.T) {
 	out := `add record:{"event":"info"}` + "\n" +
 		`{"adb_port":16416,"index":"2","is_android_started":true,"is_process_started":true,"name":"MuMu-2","player_state":"start_finished"}`

@@ -99,7 +99,7 @@ func TestImportGameRemovesStaleDirsBeforeCopying(t *testing.T) {
 			if res.ResourceBytes != 200 {
 				t.Fatalf("result=%+v", res)
 			}
-			tmp := dst.index("-exec rm -rf")
+			tmp := dst.index("for s in")
 			df := dst.index("df -Pk")
 			if tmp < 0 || df < 0 || tmp > df || !strings.Contains(dst.scripts[tmp], "/data/local/tmp") || strings.Contains(dst.scripts[tmp], "su 10123") {
 				t.Fatalf("/data/local/tmp cleanup at %d, space check at %d: %q", tmp, df, dst.scripts)
@@ -107,7 +107,7 @@ func TestImportGameRemovesStaleDirsBeforeCopying(t *testing.T) {
 			app := "/sdcard/Android/data/example.game/files"
 			appClean := -1
 			for i, s := range dst.scripts {
-				if strings.Contains(s, "-exec rm -rf") && strings.Contains(s, app) && strings.Contains(s, "su 10123,10123,9997") {
+				if strings.Contains(s, "for s in") && strings.Contains(s, app) && strings.Contains(s, "su 10123,10123,9997") {
 					appClean = i
 					break
 				}

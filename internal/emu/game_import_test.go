@@ -119,8 +119,13 @@ func TestCopyResourceDoesNotPublishChangedSource(t *testing.T) {
 			if g.ran("publish()") != tc.publish {
 				t.Fatalf("published=%v scripts=%q", g.ran("publish()"), g.scripts)
 			}
+			// The publish can be told from the guest's process list, and writes its other staging directories down
+			// in this item's (ModAVD/ModAVD#281).
+			if tc.publish && (!g.ran(importLive+"publish()") || !g.ran("mounts='/sdcard/Android/data/example.game/files/.modavd-import.AbCd1234/.modavd-mounts'")) {
+				t.Fatalf("publish command: %q", g.scripts)
+			}
 			// Only this item's staging directory is removed, whatever happened.
-			if !g.ran("rm -rf '/sdcard/Android/data/example.game/files/.modavd-import.AbCd1234'") {
+			if !g.ran("unstage '/sdcard/Android/data/example.game/files/.modavd-import.AbCd1234' '/sdcard/Android/data/example.game/files'") {
 				t.Fatalf("staging directory was not removed: %q", g.scripts)
 			}
 			if g.ran("rm -rf '" + full) {
@@ -151,7 +156,8 @@ func TestRemoveStaleImportDirsScript(t *testing.T) {
 	}
 	for i, parent := range append(want, "/data/local/tmp") {
 		s := g.scripts[i]
-		for _, sub := range []string{"su 10123,10123,9997", "find '\"'\"'" + parent + "'\"'\"' -mindepth 1 -maxdepth 1 -type d", ".modavd-import.????????", "rm -rf"} {
+		q := "'\"'\"'" + parent + "'\"'\"'"
+		for _, sub := range []string{"su 10123,10123,9997", "for s in " + q + "/.modavd-import.????????;", "unstage \"$s\" " + q, "rm -rf"} {
 			if !strings.Contains(s, sub) {
 				t.Fatalf("script %d lacks %q: %s", i, sub, s)
 			}

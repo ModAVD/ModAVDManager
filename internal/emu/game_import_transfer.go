@@ -159,10 +159,52 @@ func (d importDevice) stage(ctx context.Context, parent string) (string, func(),
 	return dir, func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		if _, err := d.shell(cleanup, "rm -rf "+importQuote(dir)); err != nil {
+		if _, err := d.shell(cleanup, importUnstage+"\nunstage "+importQuote(dir)+" "+importQuote(parent)); err != nil {
 			d.m.Log.Warnf("清理导入临时目录失败：%v", err)
 		}
 	}, nil
+}
+
+// importMounts is the file in a staging directory (see stage) where publishResources writes down, before it makes
+// one, each directory it makes a staging directory of its own in: one on another mount, deeper in the resource.
+const importMounts = ".modavd-mounts"
+
+// importUnstage defines unstage <staging directory> <its parent>: it removes the staging directories that
+// publishResources made on other mounts and wrote down in the staging directory's importMounts (only those below
+// the parent and named like stage names them), and then the staging directory itself. A staging directory whose
+// other ones could not all be removed is kept, with its list, for the next cleanup.
+const importUnstage = `unstage() {
+ ok=0 last=
+ if [ -f "$1/` + importMounts + `" ]; then
+  while IFS= read -r p; do
+   [ "$p" != "$last" ] || continue
+   last=$p
+   case $p in "$2"/*) ;; *) continue ;; esac
+   for t in "$p"/.modavd-import.????????; do
+    if [ -d "$t" ] && [ ! -L "$t" ]; then rm -rf "$t" || ok=1; fi
+   done
+  done < "$1/` + importMounts + `"
+ fi
+ [ "$ok" = 0 ] && rm -rf "$1"
+}`
+
+// importLive starts each guest command that can go on writing an import's staging directories after the adb client
+// that started it is gone (the manager was ended or canceled the import). checkNoLiveImport looks for it.
+const importLive = ": modavd-import-live; "
+
+// checkNoLiveImport refuses to start an import while a command of an earlier one (see importLive) still runs on the
+// target: its staging directories are in use, and the cleanup of the new import would remove them. It looks at the
+// command lines of all processes, which the shell user may read; the search term is put together at run time, so
+// the command does not find itself.
+func checkNoLiveImport(ctx context.Context, dst importDevice) error {
+	out, err := dst.shell(ctx, `command -v grep >/dev/null || exit 127; m=modavd-import; grep -lsF -e "$m-live" /proc/[0-9]*/cmdline; true`)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(out) != "" {
+		return errs.New(errs.PrecheckFailed, "上一次导入还在目标实例里进行，请过几分钟再试；一直这样请重启目标实例")
+	}
+	return nil
 }
 
 // as returns the device running its commands as the given su identity.
@@ -182,14 +224,15 @@ func resourceParents(resources []string) []string {
 	return parents
 }
 
-// removeStaleImportDirs deletes the staging directories (see stage) an interrupted import left in parents. It runs
-// under the instance lock, so no other import can own one. Only directories directly in a parent whose name is
-// exactly .modavd-import. and eight more characters are removed. Failing to remove them only wastes space, so it is
-// logged and the import goes on.
+// removeStaleImportDirs deletes the staging directories (see stage) an interrupted import left in parents, with the
+// ones on other mounts they list (see importUnstage). It runs under the instance lock, and checkNoLiveImport has
+// found no command of an earlier import still running, so no other import can own one. Only directories directly in
+// a parent whose name is exactly .modavd-import. and eight more characters are removed. Failing to remove them only
+// wastes space, so it is logged and the import goes on.
 func removeStaleImportDirs(ctx context.Context, d importDevice, parents []string) error {
 	for _, parent := range parents {
 		p := importQuote(parent)
-		_, err := d.shell(ctx, "[ ! -d "+p+" ] || find "+p+" -mindepth 1 -maxdepth 1 -type d -name '.modavd-import.????????' -exec rm -rf {} +")
+		_, err := d.shell(ctx, importUnstage+"\nst=0\nif [ -d "+p+" ] && [ ! -L "+p+" ]; then\n for s in "+p+"/.modavd-import.????????; do\n  if [ -d \"$s\" ] && [ ! -L \"$s\" ]; then unstage \"$s\" "+p+" || st=1; fi\n done\nfi\nexit $st")
 		if e := ctxErr(ctx); e != nil {
 			return e
 		}
@@ -212,6 +255,8 @@ const publishResources = `publish() {
      need=$(du -sk "$1") && avail=$(df -Pk "${2%/*}") || return 1
      avail=$(echo "$avail" | tail -1 | awk '{print $4}')
      [ "${need%%[[:space:]]*}" -le "$avail" ] || { echo "$2" >&2; return 74; }
+     # Write down where the staging directory goes before making it: cut short, it is deeper than the cleanup looks.
+     printf '%s\n' "${2%/*}" >> "$mounts" || return 1
      (tmp=$(mktemp -d "${2%/*}/.modavd-import.XXXXXXXX") || exit 1
       trap 'rm -rf "$tmp"' EXIT
       cp -R "$1" "$tmp/item" && publish "$tmp/item" "$2")
@@ -233,6 +278,13 @@ const publishResources = `publish() {
  fi
 }`
 
+// publishCommand publishes the item name of the staging directory dir as full, writing the staging directories it
+// makes on other mounts down in dir (see importUnstage).
+func publishCommand(dir, name, full string) string {
+	staged, final := importQuote(path.Join(dir, name)), importQuote(full)
+	return importLive + publishResources + "\nmounts=" + importQuote(path.Join(dir, importMounts)) + "\npublish " + staged + " " + final
+}
+
 // importStreamFunc is replaced in tests.
 var importStreamFunc = importStream
 
@@ -241,6 +293,9 @@ var importStreamFunc = importStream
 func copyResource(ctx context.Context, src, dst importDevice, full string, want int64, p *importProgress) error {
 	parent, name := path.Split(full)
 	parent = strings.TrimSuffix(parent, "/")
+	if name == importMounts {
+		return errs.Newf(errs.InvalidArgument, "不能导入名为 %s 的资源", importMounts)
+	}
 	// pkgRoot is exactly /sdcard/Android/{data,obb}/<validated package>.
 	parts := strings.SplitN(strings.TrimPrefix(full, "/sdcard/Android/"), "/", 3)
 	pkgRoot := "/sdcard/Android/" + parts[0] + "/" + parts[1]
@@ -283,8 +338,7 @@ func copyResource(ctx context.Context, src, dst importDevice, full string, want 
 		return errs.New(errs.Internal, "源文件大小在导入期间发生变化，请退出游戏后重试")
 	}
 	// Stage and destination share a filesystem, so each newly published file arrives whole.
-	staged, final := importQuote(path.Join(dir, name)), importQuote(full)
-	_, err = dst.shell(ctx, publishResources+"\npublish "+staged+" "+final)
+	_, err = dst.shell(ctx, publishCommand(dir, name, full))
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		switch exit.ExitCode() {
