@@ -1113,6 +1113,7 @@ func (c *collector) emulatorLogs() error {
 	c.diagnosticBytes = map[int]int64{}
 	var copied int64
 	count := 0
+	var denied []string // emulator logs of boots whose virtual machine Windows refused (hypervisorDeniedLog)
 	if c.opt.beforeLogCopy != nil {
 		c.opt.beforeLogCopy()
 	}
@@ -1164,7 +1165,8 @@ func (c *collector) emulatorLogs() error {
 		var used int64
 		for _, k := range candidates {
 			limit := min(k.len, capBytes-used)
-			got, _, err := c.copyBounded(k.path, filepath.Join(c.stage, root.LogsDir, k.file.Name()), limit)
+			staged := filepath.Join(c.stage, root.LogsDir, k.file.Name())
+			got, _, err := c.copyBounded(k.path, staged, limit)
 			if err != nil {
 				c.L("  复制 " + k.file.Name() + " 失败：" + errText(err))
 				continue
@@ -1172,12 +1174,19 @@ func (c *collector) emulatorLogs() error {
 			used += got
 			copied += got
 			count++
+			if k.kind == "emu" && hypervisorDeniedLog(staged) {
+				denied = append(denied, k.file.Name())
+			}
 		}
 		if id >= 0 {
 			c.diagnosticBytes[id] = used
 		}
 	}
 	c.L(fmt.Sprintf("共复制 %d 份，%s", count, formatSize(float64(copied))))
+	if len(denied) > 0 {
+		sortCulture(denied)
+		c.L("Windows 拒绝了创建虚拟机（WHPX hr=80070005，多半是开着带内核级反作弊的游戏或安全软件在阻止）的开机：" + strings.Join(denied, "、"))
+	}
 
 	// thread dumps of a start-up that hung, a dozen KB each: the newest 3 by the time in the name, outside the cap
 	var hang []fs.FileInfo
@@ -1232,6 +1241,16 @@ func (c *collector) emulatorLogs() error {
 	}
 	c.bootDiagDirs(logDir)
 	return nil
+}
+
+// whpxAccessDenied is emu's pattern of the same name: the emulator's line when Windows refused to create the virtual
+// machine with access denied (WHPX hr=80070005, ModAVD/ModAVD#301), seen while a game with kernel anti-cheat ran.
+var whpxAccessDenied = regexp.MustCompile(`(?i)WHPX: Failed to (?:create|setup) partition, hr=(?:0x)?80070005\b`)
+
+// hypervisorDeniedLog: the emulator log at path (a copy in the package) has whpxAccessDenied.
+func hypervisorDeniedLog(path string) bool {
+	b, err := os.ReadFile(path)
+	return err == nil && whpxAccessDenied.Match(b)
 }
 
 var clocksourceLogName = regexp.MustCompile(`(?i)^(.+)-[0-9]{8}-[0-9]{6}-clocksource\.txt$`)

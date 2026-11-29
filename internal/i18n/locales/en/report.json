@@ -104,6 +104,7 @@
   "Windows 卸载注册表": "Windows uninstall registry",
   "Windows 可选功能": "Windows optional features",
   "Windows 安全中心": "Windows Security Center",
+  "Windows 拒绝了创建虚拟机（WHPX hr=80070005，多半是开着带内核级反作弊的游戏或安全软件在阻止）的开机：%v": null,
   "Windows 注册表": "Windows registry",
   "Windows 版本资源": "Windows version resources",
   "Windows 磁盘总线查询": "Windows disk bus query",

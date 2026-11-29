@@ -82,6 +82,23 @@ func TestWaitBootNoBootReport(t *testing.T) {
 	}
 }
 
+// A boot wait that times out on a boot whose emulator log says Windows refused the virtual machine (ModAVD/ModAVD#301)
+// says so: timeout with the reason hypervisor_access_denied.
+func TestWaitBootTimeoutHypervisorDenied(t *testing.T) {
+	m, _ := opsTestManager(t)
+	q, _ := startSleeper(t)
+	bootAdbFakes(t, q, false)
+	log := filepath.Join(t.TempDir(), "mas_3-20261129-012000.log")
+	if err := os.WriteFile(log, []byte("INFO    | Android emulator version 36.1.9.0\nWHPX: Failed to setup partition, hr=80070005\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := m.waitBoot(context.Background(), 3, 1500*time.Millisecond, &q, nil, log, &progressor{}, nil, nil, nil)
+	if errs.CodeOf(err) != errs.Timeout || errs.DetailsOf(err)[errs.Reason] != errs.HypervisorAccessDenied ||
+		!strings.Contains(err.Error(), "Windows 拒绝了创建虚拟机") || !strings.Contains(err.Error(), "先退出带反作弊的游戏") {
+		t.Fatalf("err %v %v", err, errs.DetailsOf(err))
+	}
+}
+
 // bootcompleted.ini counts only when it is no older than qemu (the emulator deletes it when it launches).
 func TestEmulatorReportedBoot(t *testing.T) {
 	m, _ := opsTestManager(t)

@@ -242,6 +242,75 @@ func TestEmulatorExitedError(t *testing.T) {
 	}
 }
 
+// TestHypervisorDenied (ModAVD/ModAVD#301): a boot whose virtual machine Windows refused with access denied
+// (WHPX hr=80070005) fails as launch_failed (exit code 7) with the reason hypervisor_access_denied and the advice to
+// quit the anti-cheat game; a boot timeout with that line keeps timeout and gets the same reason. Other WHPX failures,
+// other hr values and the memory failures are not taken for it.
+func TestHypervisorDenied(t *testing.T) {
+	dir := testutil.TempDir(t)
+	write := func(name, text string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	const head = "INFO    | Android emulator version 36.1.9.0\r\n" +
+		"INFO    | Hypervisor compatibility: the requirements are met\r\n" +
+		"INFO    | Windows Hypervisor Platform accelerator is operational\r\n"
+	for k, line := range []string{
+		"WHPX: Failed to setup partition, hr=80070005\r\nqemu-system-x86_64.exe: failed to initialize whpx: Function not implemented\r\n",
+		"WHPX: Failed to create partition, hr=80070005\n",
+		"whpx: failed to setup partition, hr=0x80070005\n",
+	} {
+		path := write("denied"+strconv.Itoa(k)+".log", head+line)
+		err := emulatorExitedError(3, "1", path)
+		e := errs.As(err)
+		if e.Code != errs.LaunchFailed || errs.ExitCode(err) != 7 || errs.DetailsOf(err)[errs.Reason] != errs.HypervisorAccessDenied ||
+			!strings.Contains(e.Message, "ModAVD 实例 3 启动失败：Windows 拒绝了创建虚拟机（WHPX 返回拒绝访问，hr=80070005）") ||
+			!strings.Contains(e.Message, "反作弊") || !strings.Contains(e.Message, "emulator.exe 退出码 1") ||
+			!strings.Contains(strings.ToLower(e.Message), "failed to") || e.Advice != hypervisorDeniedAdvice ||
+			!strings.Contains(e.Advice, "先退出带反作弊的游戏") || !strings.Contains(e.Advice, "不用重启电脑") {
+			t.Errorf("%q -> %s %q %q %v", line, e.Code, e.Message, e.Advice, errs.DetailsOf(err))
+		}
+		to := bootTimeoutError(3, 300*time.Second, `C:\r\logs`, path)
+		te := errs.As(to)
+		if te.Code != errs.Timeout || errs.ExitCode(to) != 6 || errs.DetailsOf(to)[errs.Reason] != errs.HypervisorAccessDenied ||
+			!strings.Contains(te.Message, "ModAVD 实例 3 启动超时（300 秒内安卓没有启动完成）：模拟器日志里 Windows 拒绝了创建虚拟机") ||
+			!strings.HasSuffix(te.Message, `日志见 C:\r\logs`) || te.Advice != hypervisorDeniedAdvice {
+			t.Errorf("timeout %q -> %s %q %q %v", line, te.Code, te.Message, te.Advice, errs.DetailsOf(to))
+		}
+	}
+
+	for k, line := range []string{
+		"WHPX: Failed to setup partition, hr=80070057\n",               // invalid argument: another cause
+		"WHPX: Failed to create partition, hr=c0350005\n",              // another hypervisor status
+		"WHPX: Failed to setup partition, hr=800700050\n",              // not the same number
+		"WHPX: No accelerator found, hr=80070005\n",                    // not the partition
+		"WHPX: Failed to set partition processor count, hr=80070005\n", // a later step, not the creation refused
+		"ERROR: Insufficient RAM free for launching emulator.\n",       // the memory failure keeps its own code
+		"WHPX: Unexpected VP exit code 4\n",
+	} {
+		path := write("other"+strconv.Itoa(k)+".log", head+line)
+		err := emulatorExitedError(3, "1", path)
+		if errs.DetailsOf(err)[errs.Reason] != "" || strings.Contains(errs.As(err).Message, "拒绝了创建虚拟机") ||
+			errs.As(err).Advice == hypervisorDeniedAdvice {
+			t.Errorf("%q taken for a refused virtual machine: %v", line, err)
+		}
+		to := bootTimeoutError(3, 300*time.Second, `C:\r\logs`, path)
+		if errs.DetailsOf(to)[errs.Reason] != "" || errs.As(to).Message != `ModAVD 实例 3 启动超时（300 秒内安卓没有启动完成），日志见 C:\r\logs` ||
+			errs.As(to).Advice != "" {
+			t.Errorf("timeout %q: %v %v", line, to, errs.DetailsOf(to))
+		}
+	}
+	if e := errs.As(emulatorExitedError(3, "1", write("oom.log", head+"PANIC: not enough memory\n"))); e.Code != errs.InsufficientMemory {
+		t.Errorf("memory failure -> %s", e.Code)
+	}
+	if bootHypervisorDenied("") || bootHypervisorDenied(filepath.Join(dir, "missing.log")) {
+		t.Error("no log: denied")
+	}
+}
+
 // TestOtherRootQemu: only a qemu that is instance i by name and ports and that the root check gives to another root.
 func TestOtherRootQemu(t *testing.T) {
 	c := root.PortPlan{Base: root.DefaultPortBase}.Console(3)

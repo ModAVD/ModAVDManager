@@ -51,12 +51,17 @@ const (
 // Keys of Error.Details.
 const (
 	BootDiagDir    = "boot_diag_dir"   // where a failed boot's guest state was saved (logs\<instance>-<time>-bootfail)
-	Reason         = "reason"          // busy: running, locked, starting, stopping, window_mismatch, port_in_use, port_other_root
+	Reason         = "reason"          // busy: running, locked, starting, stopping, window_mismatch, port_in_use, port_other_root; start: HypervisorAccessDenied
 	Lock           = "lock"            // the lock category when Reason is locked
 	InstanceStatus = "instance_status" // a lifecycle status, not_found, or unknown
 	QemuRunning    = "qemu_running"    // true, false, or unknown
 	InstanceExists = "instance_exists" // files or metadata currently occupy the index; not ownership by this call
 )
+
+// HypervisorAccessDenied is the Reason of a start (launch_failed, or timeout) whose emulator log says Windows refused
+// to create the virtual machine with access denied (WHPX hr=80070005, ModAVD/ModAVD#301): seen while a game with
+// kernel anti-cheat runs; it works again once that game has quit. A caller can show the advice and try again later.
+const HypervisorAccessDenied = "hypervisor_access_denied"
 
 type Error struct {
 	Code    string

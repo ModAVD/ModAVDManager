@@ -682,8 +682,7 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 			if !booted.IsZero() {
 				return host.Process{}, m.adbUnusableAfterBoot(i, booted)
 			}
-			return host.Process{}, errs.Newf(errs.Timeout, "ModAVD 实例 %d 启动超时（%.0f 秒内安卓没有启动完成），日志见 %s",
-				i, timeout.Seconds(), m.Root.LogsDir())
+			return host.Process{}, bootTimeoutError(i, timeout, m.Root.LogsDir(), logPath)
 		}
 		if !found && emulator != nil && !emulator.Alive() {
 			code := "未知"
