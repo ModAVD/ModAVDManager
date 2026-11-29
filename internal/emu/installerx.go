@@ -299,9 +299,9 @@ func (m *Manager) installGuestInstaller(ctx context.Context, i int) (bool, error
 }
 
 // setupGuestInstaller runs installerx.sh postboot on bridged instances: on every boot it applies a fabricated Settings
-// overlay so the system "Disable" button cannot disable the sole system installer (preventing a cold-boot crash), and
-// once per instance it grants POST_NOTIFICATIONS while leaving launcher icon visibility to the user. Best effort: never
-// fails boot.
+// overlay so the system "Disable" button cannot disable the sole system installer (preventing a cold-boot crash) and
+// hides its desktop icon (only the launcher alias; ModAVD/ModAVD#331), and once per instance it grants
+// POST_NOTIFICATIONS. Best effort: never fails boot; a failure to hide the icon is only logged (tried again next boot).
 func (m *Manager) setupGuestInstaller(ctx context.Context, i int) {
 	if !regularFile(bridgeMarker(m.Root, i)) {
 		return
@@ -311,6 +311,9 @@ func (m *Manager) setupGuestInstaller(ctx context.Context, i int) {
 		return
 	}
 	res := m.su(ctx, i, "sh "+remote+" postboot", 0)
+	if why, failed := installerXLauncherFailure(res.Out); failed {
+		m.Log.Infof("实例 %d 没能藏起应用安装器的桌面图标，下次开机再试: %s", i, orText(tail(why, 200), "没有输出"))
+	}
 	if res.Code != 0 {
 		m.Log.Debugf("实例 %d 应用安装器开机收尾未完成: %s", i, orText(tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code)))
 		return
@@ -318,4 +321,16 @@ func (m *Manager) setupGuestInstaller(ctx context.Context, i int) {
 	if parseInstallerXResult(res.Out) == "ok" {
 		m.Log.Debugf("实例 %d 应用安装器: %s 通知权限已就位", i, installerXPackage)
 	}
+}
+
+// installerXLauncherFailure is the reason in installerx.sh postboot's "LAUNCHER failed <why>" line, failed false when
+// there is none (hidden, or not run because InstallerX is not the system one).
+func installerXLauncherFailure(out string) (why string, failed bool) {
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if rest, ok := strings.CutPrefix(line, "LAUNCHER failed"); ok {
+			return strings.TrimSpace(rest), true
+		}
+	}
+	return "", false
 }

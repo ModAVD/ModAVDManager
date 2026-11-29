@@ -6,7 +6,7 @@
 # privapp-permissions.xml. Each run ends with one line "RESULT <word>":
 #   install:  installed | unchanged | not-writable | bad-file | unsafe | failed
 #   status:   installed | absent | outdated
-#   postboot: ok | marked | absent | failed
+#   postboot: ok | marked | absent | failed, after a line "LAUNCHER hidden" or "LAUNCHER failed <why>" when installed
 # MODAVD_IX_ROOT prefixes every absolute path (tests only; unset in the guest).
 R=${MODAVD_IX_ROOT:-}
 ACT=$1
@@ -20,6 +20,9 @@ NOTIFIED_MARKER=/data/local/tmp/modavd-installerx.notified
 OVERLAY_NAME=ModAVDInstallerX
 OVERLAY_ID="com.android.shell:$OVERLAY_NAME"
 OVERLAY_RES=com.android.settings:string/config_package_installer_package_name
+# The only component with MAIN / LAUNCHER: its desktop (launcher) icon. Installing goes through InstallerActivity,
+# UninstallerActivity and InstallerService, which keep their own intent filters and stay enabled.
+LAUNCHER_ALIAS=com.rosan.installer.ui.activity.LauncherAlias
 # Keep the stock backup outside $D (/data/local/tmp/modavd-installerx) so a host-side timeout cleanup of $D cannot
 # delete a backup while this script is still rolling back.
 BACKUP_DIR="$R/data/local/tmp/modavd-installerx-backup"
@@ -267,6 +270,14 @@ postboot)
     cmd overlay fabricate --target com.android.settings --name "$OVERLAY_NAME" "$OVERLAY_RES" string "$PKG" >/dev/null 2>&1 || true
     cmd overlay enable "$OVERLAY_ID" >/dev/null 2>&1 || true
   fi
+  # No desktop icon (ModAVD/ModAVD#331): only the launcher alias is disabled, never the package. The state
+  # is kept in package-restrictions.xml across reboots; set again on every boot (a no-op when already disabled), since
+  # InstallerX's own "show launcher icon" switch can turn it back on. A failure is only reported, the boot goes on.
+  hide=$(pm disable --user 0 "$PKG/$LAUNCHER_ALIAS" 2>&1 | tr -d '\r')
+  case "$hide" in
+  *"new state: disabled"*) echo "LAUNCHER hidden" ;;
+  *) echo "LAUNCHER failed $(echo "$hide" | head -1)" ;;
+  esac
   if [ -e "$R$NOTIFIED_MARKER" ]; then
     result marked 0
   fi

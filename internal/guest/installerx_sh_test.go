@@ -59,6 +59,11 @@ func newIXGuest(t *testing.T) *ixGuest {
 	}
 	stub("pm", `echo "$*" >> "$MODAVD_IX_ROOT/pm.log"
 case "$1" in
+disable)
+      if [ -f "$MODAVD_IX_ROOT/pm.disable.fail" ]; then
+        echo "Error: java.lang.IllegalArgumentException: Unknown component: $4"; exit 255
+      fi
+      echo "Component {$4} new state: disabled" ;;
 path) if [ -f "$MODAVD_IX_ROOT/pm.path" ]; then
         cat "$MODAVD_IX_ROOT/pm.path"
       elif [ -f "$MODAVD_IX_ROOT/system/priv-app/InstallerXRevived/InstallerXRevived.apk" ]; then
@@ -207,7 +212,8 @@ func TestInstallerXScriptInstallAndIdempotent(t *testing.T) {
 		t.Fatalf("upgraded apk content=%q err=%v", string(got), err)
 	}
 
-	// Postboot applies Settings Disable-button overlay and grants notification permission once without hiding launcher icon.
+	// Postboot applies Settings Disable-button overlay, hides the launcher icon (ModAVD/ModAVD#331: the launcher alias
+	// only, never the package) and grants notification permission once.
 	out, code = g.run("postboot")
 	if code != 0 || !strings.Contains(out, "RESULT ok") {
 		t.Fatalf("postboot: code=%d out=%q", code, out)
@@ -219,8 +225,14 @@ func TestInstallerXScriptInstallAndIdempotent(t *testing.T) {
 	if strings.Count(string(pmLog), "grant com.rosan.installer.x.revived android.permission.POST_NOTIFICATIONS") != 1 {
 		t.Fatalf("pm.log should have 1 notification grant: %s", pmLog)
 	}
-	if strings.Contains(string(pmLog), "LauncherAlias") {
-		t.Fatalf("postboot should not disable LauncherAlias: %s", pmLog)
+	if strings.Count(string(pmLog), ixHideLauncher) != 1 || !strings.Contains(out, "LAUNCHER hidden") {
+		t.Fatalf("postboot should disable the launcher alias once: %s / %q", pmLog, out)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(pmLog)), "\n") {
+		// the package itself (disable-user / disable <pkg>) and every other component stay enabled
+		if strings.HasPrefix(line, "disable") && line != ixHideLauncher {
+			t.Fatalf("postboot disabled something else: %q", line)
+		}
 	}
 	cmdLog, err := os.ReadFile(filepath.FromSlash(g.root + "/cmd.log"))
 	if err != nil {
@@ -254,6 +266,30 @@ func TestInstallerXScriptInstallAndIdempotent(t *testing.T) {
 	if strings.Count(string(cmdLog), "overlay enable com.android.shell:ModAVDInstallerX") != 2 {
 		t.Fatalf("second postboot should re-apply Settings overlay after reboot: %s", cmdLog)
 	}
+	// the launcher alias is set again on every boot: InstallerX's own switch can turn the icon back on
+	if strings.Count(string(pmLog), ixHideLauncher) != 2 || !strings.Contains(out, "LAUNCHER hidden") {
+		t.Fatalf("second postboot should hide the launcher icon again: %s / %q", pmLog, out)
+	}
+}
+
+// ixHideLauncher is the pm command line that hides InstallerX's desktop icon (ModAVD/ModAVD#331).
+const ixHideLauncher = "disable --user 0 com.rosan.installer.x.revived/com.rosan.installer.ui.activity.LauncherAlias"
+
+// A failure to hide the icon is said and does not fail the boot's finishing step.
+func TestInstallerXScriptPostBootLauncherFailureIsOnlyReported(t *testing.T) {
+	g := newIXGuest(t)
+	g.stage("apk-v1", "<permissions/>")
+	if out, code := g.run("install"); code != 0 || !strings.Contains(out, "RESULT installed") {
+		t.Fatalf("install: code=%d out=%q", code, out)
+	}
+	g.write(g.root+"/pm.disable.fail", "1")
+	out, code := g.run("postboot")
+	if code != 0 || !strings.Contains(out, "RESULT ok") || !strings.Contains(out, "LAUNCHER failed Error: java.lang.IllegalArgumentException") {
+		t.Fatalf("postboot with pm disable failing: code=%d out=%q", code, out)
+	}
+	if _, err := os.Stat(filepath.FromSlash(g.root + "/data/local/tmp/modavd-installerx.notified")); err != nil {
+		t.Fatalf("the rest of postboot should still run: %v", err)
+	}
 }
 
 func TestInstallerXScriptPostBootIgnoresUserInstalledCopy(t *testing.T) {
@@ -271,6 +307,9 @@ func TestInstallerXScriptPostBootIgnoresUserInstalledCopy(t *testing.T) {
 	cmdLog, _ := os.ReadFile(filepath.FromSlash(g.root + "/cmd.log"))
 	if strings.Contains(string(cmdLog), "overlay fabricate") {
 		t.Fatalf("must not fabricate overlay for user-installed /data/app copy: %s", cmdLog)
+	}
+	if strings.Contains(string(pmLog), "disable") || strings.Contains(out, "LAUNCHER") {
+		t.Fatalf("must not touch the launcher icon of a user-installed /data/app copy: %s / %q", pmLog, out)
 	}
 	if _, err := os.Stat(filepath.FromSlash(g.root + "/data/local/tmp/modavd-installerx.notified")); !os.IsNotExist(err) {
 		t.Fatalf("marker should not be created for user-installed copy, err=%v", err)

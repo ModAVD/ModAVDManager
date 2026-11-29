@@ -280,3 +280,21 @@ func TestInstallerXPayloadValidation(t *testing.T) {
 		t.Fatalf("installerXProbeScript must check stock .apk files, not bare directories: %s", installerXProbeScript)
 	}
 }
+
+// installerx.sh postboot says "LAUNCHER failed <why>" when it could not hide InstallerX's desktop icon
+// (ModAVD/ModAVD#331); "LAUNCHER hidden", or no line at all, is no failure.
+func TestInstallerXLauncherFailure(t *testing.T) {
+	for out, want := range map[string]string{
+		"LAUNCHER failed Error: java.lang.SecurityException: Shell cannot change component state\r\nRESULT marked\r\n": "Error: java.lang.SecurityException: Shell cannot change component state",
+		"LAUNCHER failed\nRESULT ok\n": "",
+	} {
+		if why, failed := installerXLauncherFailure(out); !failed || why != want {
+			t.Errorf("%q: %q %v", out, why, failed)
+		}
+	}
+	for _, out := range []string{"LAUNCHER hidden\nRESULT ok\n", "RESULT absent\n", ""} {
+		if why, failed := installerXLauncherFailure(out); failed {
+			t.Errorf("%q: failure %q", out, why)
+		}
+	}
+}
