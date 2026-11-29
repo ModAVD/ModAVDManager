@@ -167,7 +167,7 @@
   "。执行桥脚本的日志：%v": ". Execution bridge script log: %v",
   "「%s」还没做完，先放你进去，它会接着做": "“%s” is not done yet; letting you in, it will carry on",
   "上一次导入还在目标实例里进行，请过几分钟再试；一直这样请重启目标实例": "An earlier import is still running on the target instance. Try again in a few minutes, or restart the target instance if this goes on",
-  "下次开机会自动扩到 %d GB":"It will grow to %d GB automatically at the next start",
+  "下次开机会自动扩到 %d GB": "It will grow to %d GB automatically at the next start",
   "下载目录已在下载盘上": "The download folder is already on the download disk",
   "不带声卡": "no sound card",
   "不能修改": "cannot be modified",
