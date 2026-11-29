@@ -586,6 +586,71 @@ func TestLaunchPlanPorts(t *testing.T) {
 	}
 }
 
+// TestLaunchPlanFPS: a frame rate from before the three steps (ModAVD/ModAVD#286; here 36, as 1–60 allowed) is
+// written as its step into config.ini before the emulator starts, with one line in the log; the next boot finds 30
+// and says nothing, and the instance shows 30 throughout.
+func TestLaunchPlanFPS(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	var logBuf strings.Builder
+	m := New(r, logx.New(logx.TextSink(&logBuf, logx.Info)))
+	six := 6
+	if _, err := m.Create(context.Background(), CreateRequest{filesOnly: true, Index: &six}); err != nil {
+		t.Fatal(err)
+	}
+	path := avd.ConfigPath(r, 6)
+	cfg, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(strings.Replace(string(cfg), "hw.lcd.vsync=60", "hw.lcd.vsync=36", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := m.instance(6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inst.FPS() != 30 {
+		t.Fatalf("FPS before the boot %d, want 30", inst.FPS())
+	}
+	boot := func() {
+		t.Helper()
+		inst, err := m.instance(6)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.launchPlanFor(context.Background(), inst, 3072, false); errs.CodeOf(err) == errs.Busy {
+			t.Skipf("ports of instance 6 in use on this machine: %v", err)
+		} else if err != nil {
+			t.Fatal(err)
+		}
+	}
+	adjusted := func() int {
+		return strings.Count(logBuf.String(), "实例 6 的帧率 36 已调整为 30")
+	}
+	boot()
+	in, err := avd.Get(r, 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := in.Config.Value("hw.lcd.vsync"); v != "30" {
+		t.Fatalf("hw.lcd.vsync after the boot %q, want 30", v)
+	}
+	if adjusted() != 1 {
+		t.Fatalf("log: %s", logBuf.String())
+	}
+	boot()
+	if adjusted() != 1 {
+		t.Fatalf("second boot logged the change again: %s", logBuf.String())
+	}
+	list, err := m.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Instances) != 1 || list.Instances[0].Config.FPS != 30 {
+		t.Fatalf("list: %+v", list.Instances)
+	}
+}
+
 // TestLaunchPlanSound: a boot follows the instance's sound switch (ModAVD/ModAVD#226) as set through Update, which
 // also writes config.ini's hw.audio* and shows it in the instance's info; every boot gets -save-path
 // <Pictures>\ModAVD, made first (ModAVD/ModAVD#231).

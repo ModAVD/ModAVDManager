@@ -32,6 +32,9 @@ var (
 	DPIChoices = []int{160, 240, 280, 320, 400, 480}
 	// OrientationChoices: landscape (the default; what AUTO-MAS and MAA expect) or portrait (the same wide canvas, turned).
 	OrientationChoices = []string{OrientationLandscape, OrientationPortrait}
+	// FPSChoices are the frame rates an instance can have (ModAVD/ModAVD#286): 60 (the default), 30 for games locked
+	// at 30 (every frame shown for the same time; at 36 or 45 they alternate one and two refreshes), 15 for idling.
+	FPSChoices = []int{60, 30, 15}
 )
 
 const (
@@ -46,7 +49,8 @@ const (
 	DefaultMemoryMB = 6144
 	DefaultCPU      = 6
 	DefaultFPS      = 60
-	// Any whole frame rate in MinFPS..MaxFPS (ModAVD#180); written as hw.lcd.vsync.
+	// The frame rate (hw.lcd.vsync, the display's refresh rate) is one of FPSChoices (ModAVD/ModAVD#286; 1–60 since
+	// ModAVD#180 before that). Any other value from MinFPS up is taken to a step (SnapFPS), above MaxFPS to MaxFPS.
 	MinFPS = 1
 	MaxFPS = 60
 	// AutoDataPartitionGB is the data partition of an instance whose data disk grows by itself (自动扩盘, the default,
@@ -316,11 +320,13 @@ func parseRAMSize(raw string) (int, bool) {
 func (in *Instance) MemoryMB() (int, bool) { return parseRAMSize(in.Config.Value("hw.ramSize")) } // 4096 / 4096M / 4096MB / 4G
 func (in *Instance) CPU() (int, bool)      { return intOrNone(in.Config.Value("hw.cpu.ncore")) }  // hw.cpu.ncore
 
-// FPS is hw.lcd.vsync, DefaultFPS when absent / bad (and when 0: AUTO-MAS writes `or DEFAULT_FPS`); the emulator
-// boots at 60 Hz without the key.
-func (in *Instance) FPS() int {
-	if v, ok := intOrNone(in.Config.Value("hw.lcd.vsync")); ok && v != 0 {
-		return v
+// FPS is hw.lcd.vsync taken to its step (SnapFPS; the next boot writes that, ApplyFPS), DefaultFPS when absent / bad /
+// below 1 (and when 0: AUTO-MAS writes `or DEFAULT_FPS`); the emulator boots at 60 Hz without the key.
+func (in *Instance) FPS() int { return fpsFor(in.Config) }
+
+func fpsFor(cfg *Ini) int {
+	if v, ok := intOrNone(cfg.Value("hw.lcd.vsync")); ok && v >= MinFPS {
+		return SnapFPS(v)
 	}
 	return DefaultFPS
 }
@@ -605,16 +611,36 @@ func ValidateOptions(memoryMB, cpu, dataGB *int) (int, int, int, error) {
 	return memory, cores, data, nil
 }
 
-// ValidateFPS: nil means DefaultFPS; anything outside MinFPS..MaxFPS is errs.InvalidArgument.
-func ValidateFPS(fps *int) (int, error) {
-	value := DefaultFPS
+// SnapFPS is the step of FPSChoices a frame rate of at least MinFPS falls to (ModAVD/ModAVD#286): down to the nearest
+// step (31–59 -> 30, 16–29 -> 15), 1–14 up to 15, above MaxFPS MaxFPS.
+func SnapFPS(v int) int {
+	switch {
+	case v >= 60:
+		return 60
+	case v >= 30:
+		return 30
+	}
+	return 15
+}
+
+// FPSAdjusted is the note said when a frame rate was moved to a step: "帧率 36 已调整为 30（只有 15 / 30 / 60 三档）".
+func FPSAdjusted(from, to int) string {
+	return fmt.Sprintf("帧率 %d 已调整为 %d（只有 15 / 30 / 60 三档）", from, to)
+}
+
+// ValidateFPS: nil means DefaultFPS; below MinFPS is errs.InvalidArgument; any other value is taken to its step
+// (SnapFPS) without an error, so a tool that still writes another frame rate keeps working. adjusted: the value given
+// was not one of FPSChoices.
+func ValidateFPS(fps *int) (value int, adjusted bool, err error) {
+	value = DefaultFPS
 	if fps != nil {
 		value = *fps
 	}
-	if value < MinFPS || value > MaxFPS {
-		return 0, errs.Newf(errs.InvalidArgument, "帧率只能在 %d–%d 之间", MinFPS, MaxFPS)
+	if value < MinFPS {
+		return 0, false, errs.Newf(errs.InvalidArgument, "帧率只能是 15、30 或 60")
 	}
-	return value, nil
+	snapped := SnapFPS(value)
+	return snapped, snapped != value, nil
 }
 
 // ValidateResolution defaults new instances to 1080p; DPI is part of the preset.
@@ -705,7 +731,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	if err != nil {
 		return nil, err
 	}
-	fps, err := ValidateFPS(&opt.FPS)
+	fps, _, err := ValidateFPS(&opt.FPS)
 	if err != nil {
 		return nil, err
 	}
@@ -1009,7 +1035,7 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 	}
 	var fps int
 	if opt.FPS != nil {
-		if fps, err = ValidateFPS(opt.FPS); err != nil {
+		if fps, _, err = ValidateFPS(opt.FPS); err != nil {
 			return nil, err
 		}
 	}
@@ -1322,4 +1348,37 @@ func ApplyDisplay(r *root.Root, i int) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// ApplyFPS takes a frame rate that is not one of FPSChoices (an instance from before ModAVD/ModAVD#286 set to 36, or
+// a tool that wrote config.ini itself) to its step (SnapFPS) in config.ini: from is the value found, to the one
+// written, wrote whether it wrote. An absent, 0 or unreadable hw.lcd.vsync is left alone (the emulator boots at 60
+// Hz, FPS says DefaultFPS). Only while stopped. Under the instance's root.LockInstanceConfig, like Update.
+func ApplyFPS(r *root.Root, i int) (from, to int, wrote bool, err error) {
+	l, noDir, err := lockInstance(r, i)
+	if err != nil {
+		return 0, 0, false, err
+	}
+	if noDir {
+		return 0, 0, false, configUnreadable(i, notFound(i))
+	}
+	defer l.Unlock()
+	path := ConfigPath(r, i)
+	cfg, err := ReadIni(path)
+	if err != nil || cfg.Len() == 0 {
+		return 0, 0, false, configUnreadable(i, err)
+	}
+	v, ok := intOrNone(cfg.Value("hw.lcd.vsync"))
+	if !ok || v < MinFPS {
+		return v, DefaultFPS, false, nil
+	}
+	to = SnapFPS(v)
+	if to == v {
+		return v, v, false, nil
+	}
+	cfg.Set("hw.lcd.vsync", strconv.Itoa(to))
+	if err := WriteIni(path, cfg); err != nil {
+		return v, to, false, err
+	}
+	return v, to, true, nil
 }

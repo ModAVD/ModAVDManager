@@ -11,8 +11,8 @@ import { regionalFields, guestRegionalText } from './regional.js';
 
 const MEM = [[3072, '3 GB'], [4096, '4 GB'], [5120, '5 GB'], [6144, '6 GB'], [8192, '8 GB']];
 const CPU = [[2, t('2 核')], [4, t('4 核')], [6, t('6 核')]];
-const FPS_MIN = 1;
-const FPS_MAX = 60;
+// Frame rate (ModAVD#286): three steps. At 36 or 45 a game locked at 30 shows its frames one and two refreshes long.
+const FPS = [[60, '60 Hz'], [30, '30 Hz'], [15, '15 Hz']];
 const RESOLUTION = [[1080, '1080p'], [720, '720p']];
 // DPI (ModAVD#247): 0 follows the resolution (720p 240, 1080p 280)
 const DPI = [[0, t('跟随分辨率')], [160, '160'], [240, '240'], [280, '280'], [320, '320'], [400, '400'], [480, '480']];
@@ -88,44 +88,6 @@ function diskField(prefix, mode, gb, minGB) {
   return { rows: [h('span', { class: 'f-label', id: labelId, text: t('数据盘') }), cell(seg, size, hintEl, err)], value };
 }
 
-// Frame rate 1–60 (ModAVD#180): a number box named fps (what the form sends) and a slider moving with it.
-// check() returns the value, or shows the error under the field and returns null.
-function fpsField(prefix, value) {
-  const id = prefix + '-fps';
-  const v0 = Number.isInteger(value) && value >= FPS_MIN && value <= FPS_MAX ? value : FPS_MAX;
-  const num = h('input', { class: 'input', id, name: 'fps', type: 'number', min: String(FPS_MIN), max: String(FPS_MAX), step: '1', value: String(v0), inputmode: 'numeric', 'aria-describedby': id + '-h' });
-  const range = h('input', { type: 'range', min: String(FPS_MIN), max: String(FPS_MAX), step: '1', value: String(v0), 'aria-label': t('帧率'), tabindex: '-1' });
-  const hintEl = hint(t('{min}–{max} 的整数，越低越省资源', { min: FPS_MIN, max: FPS_MAX }), id + '-h');
-  const err = h('p', { class: 'f-err', id: id + '-e', role: 'alert', hidden: true });
-  const clear = () => {
-    if (err.hidden) return;
-    err.hidden = true;
-    hintEl.hidden = false;
-    attr(num, 'aria-invalid', null);
-    attr(num, 'aria-describedby', id + '-h');
-  };
-  // the slider's input event bubbles to the form after this, so the settings drawer sees the new number
-  range.addEventListener('input', () => { num.value = range.value; clear(); });
-  num.addEventListener('input', () => {
-    const n = Number(num.value);
-    if (num.value.trim() && Number.isInteger(n) && n >= FPS_MIN && n <= FPS_MAX) range.value = String(n);
-    clear();
-  });
-  const check = () => {
-    const n = Number(num.value);
-    if (num.value.trim() && Number.isInteger(n) && n >= FPS_MIN && n <= FPS_MAX) return n;
-    err.replaceChildren(icon('alert'), h('span', { text: t('要填 {min}–{max} 之间的整数', { min: FPS_MIN, max: FPS_MAX }) }));
-    err.hidden = false;
-    hintEl.hidden = true;
-    attr(num, 'aria-invalid', true);
-    attr(num, 'aria-describedby', id + '-e');
-    num.focus();
-    return null;
-  };
-  const ctl = h('div', { class: 'fps-ctl' }, h('span', { class: 'with-suffix' }, num, h('span', { class: 'suffix', text: 'Hz' })), range);
-  return { rows: inputRow(t('帧率'), ctl, hintEl, err), check };
-}
-
 export const errorBox = () => h('div', { class: 'form-error', role: 'alert', hidden: true });
 
 export function setBusy(b, busy, text) {
@@ -173,7 +135,6 @@ export function openCreate() {
   const countHint = hint(countHintText, 'c-count-h');
   count.addEventListener('input', () => { attr(count, 'aria-invalid', null); countHint.textContent = countHintText; });
   const disk = diskField('c', 'auto', 64, 16);
-  const fps = fpsField('c', 60);
   const regional = S.list.regional_supported ? regionalFields('c', null, true) : null;
   const box = errorBox();
   const ok = h('button', { class: 'btn btn-primary', type: 'submit' }, icon('plus'), h('span', { text: t('新建') }));
@@ -184,7 +145,7 @@ export function openCreate() {
       free.length > 1 && inputRow(t('数量'), count, countHint),
       segRow(t('内存'), 'memory', MEM, 6144),
       segRow('CPU', 'cpu', CPU, 6),
-      fps.rows,
+      segRow(t('帧率'), 'fps', FPS, 60, hint(t('60 是默认；30 给锁 30 帧的游戏，帧间隔最匀；15 只适合纯挂机，整个系统都是 15 帧'))),
       segRow(t('分辨率'), 'resolution', RESOLUTION, 1080, hint(t('720p 更省资源'))),
       segRow('DPI', 'dpi', DPI, 0, hint(t('默认跟随分辨率：720p 是 240，1080p 是 280'))),
       segRow(t('方向'), 'orientation', ORIENTATION, 'landscape', hint(ORIENTATION_HINT)),
@@ -194,8 +155,6 @@ export function openCreate() {
       const f = ctl.form.elements;
       const d = disk.value();
       if (d === null) return;
-      const fpsValue = fps.check();
-      if (fpsValue === null) return;
       const n = free.length > 1 ? Number(count.value) : 1;
       if (!Number.isInteger(n) || n < 1 || n > free.length) {
         attr(count, 'aria-invalid', true);
@@ -209,7 +168,7 @@ export function openCreate() {
           ...(regional ? regional.values() : {}),
           title: title.value.trim() || undefined, memory_mb: Number(f.memory.value), cpu: Number(f.cpu.value),
           // no size: 自动扩盘
-          fps: fpsValue, resolution: Number(f.resolution.value), dpi: Number(f.dpi.value) || undefined,
+          fps: Number(f.fps.value), resolution: Number(f.resolution.value), dpi: Number(f.dpi.value) || undefined,
           orientation: f.orientation.value === 'portrait' ? 'portrait' : undefined, data_partition_gb: d.auto ? undefined : d.gb,
           count: n > 1 ? n : undefined,
         });
@@ -242,7 +201,6 @@ export function openSettings(i, field) {
   const boss = bossKeyField(inst0.boss_key || '', () => dirty());
   const runNote = h('div', { class: 'note-box tone-warn', role: 'status' }, icon('info'), h('span', { text: t('实例运行中，内存、CPU、帧率、分辨率、DPI、方向、数据盘和声音在下次开机生效。诊断设置立即生效。') }));
   const kv = h('dl', { class: 'kv' });
-  const fps = fpsField('s', cfg.fps);
   const diskAuto0 = cfg.data_disk_mode !== 'manual';
   const diskGB0 = cfg.data_partition_gb || 16;
   // the size can only grow
@@ -262,7 +220,7 @@ export function openSettings(i, field) {
         inputRow(t('名称'), title, hint(t('不填就显示「{name}」', { name: defaultName(i) }))),
         segRow(t('内存'), 'memory', MEM, cfg.memory_mb),
         segRow('CPU', 'cpu', CPU, cfg.cpu),
-        fps.rows,
+        segRow(t('帧率'), 'fps', FPS, cfg.fps, hint(t('下次开机生效。60 是默认；30 给锁 30 帧的游戏，帧间隔最匀；15 只适合纯挂机，整个系统都是 15 帧'))),
         segRow(t('分辨率'), 'resolution', RESOLUTION, cfg.resolution, hint(t('下次开机生效，自动化工具里的分辨率也要跟着改'))),
         segRow('DPI', 'dpi', DPI, cfg.dpi_setting || 0, hint(t('下次开机生效；跟随分辨率时 720p 是 240，1080p 是 280'))),
         segRow(t('方向'), 'orientation', ORIENTATION, cfg.orientation || 'landscape', hint(t('下次开机生效。MAA 等自动化任务要横屏，竖屏只适合自己玩'))),
@@ -321,7 +279,7 @@ export function openSettings(i, field) {
 
   async function saveSettings() {
     if (ctl.busy || save.getAttribute('aria-disabled') === 'true') return;
-    if (fps.check() === null || disk.value() === null) return;
+    if (disk.value() === null) return;
     const pending = changes();
     if (pending.diagnostics === false) {
       ctl.busy = true;

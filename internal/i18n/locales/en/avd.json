@@ -18,7 +18,6 @@
   "实例目录 %s 不存在": "The instance folder %s does not exist",
   "实例目录 %s 是链接，不能跟着它删除": "Instance folder %s is a link; it will not be deleted through the link",
   "实例编号 %d 不可用（只能是 0–9，5 除外）": "Instance number %d is not available (must be 0-9, except 5)",
-  "帧率只能在 %d–%d 之间": "Frame rate must be between %d and %d",
   "建不了目录 %s：%v": "Cannot create folder %s: %v",
   "拒绝访问（可能正被别的程序独占）": "Access denied (it may be locked by another program)",
   "数据盘上限只能在 %d–%d GB 之间": "The data disk limit must be between %d and %d GB",
@@ -28,5 +27,7 @@
   "方向只能选 landscape（横屏）或 portrait（竖屏）": "Orientation must be landscape or portrait",
   "替换 %s 失败：%v": "Failed to replace %s: %v",
   "请手动删除这个链接和它指向的数据": "Delete this link and the data it points to by hand",
-  "读不了实例目录 %s：%v": "Cannot read instance folder %s: %v"
+  "读不了实例目录 %s：%v": "Cannot read instance folder %s: %v",
+  "帧率 %d 已调整为 %d（只有 15 / 30 / 60 三档）": "Frame rate %d changed to %d (only the steps 15 / 30 / 60)",
+  "帧率只能是 15、30 或 60": "Frame rate must be 15, 30 or 60"
 }

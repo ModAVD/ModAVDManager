@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"modavd/internal/avd"
 	"modavd/internal/emu"
 	"modavd/internal/errs"
 	"modavd/internal/i18n"
@@ -332,6 +333,13 @@ func TestFormatUpdateAndOthers(t *testing.T) {
 	formatUpdate(&buf, &emu.UpdateResult{Instance: sampleInstance(3), Applied: map[string]any{"memory_mb": float64(6144)}})
 	if buf.String() != "已修改实例 3：内存 6 GB\n" {
 		t.Errorf("update float: %q", buf.String())
+	}
+	// ModAVD/ModAVD#286: --fps 36 is taken to 30, said after the change (the result's warnings)
+	buf.Reset()
+	formatUpdate(&buf, &emu.UpdateResult{Instance: sampleInstance(3), Applied: map[string]any{"fps": 30},
+		Warnings: []string{avd.FPSAdjusted(36, 30)}})
+	if buf.String() != "已修改实例 3：帧率 30\n帧率 36 已调整为 30（只有 15 / 30 / 60 三档）\n" {
+		t.Errorf("update fps: %q", buf.String())
 	}
 
 	buf.Reset()

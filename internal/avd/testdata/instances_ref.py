@@ -3,8 +3,9 @@
 # so it runs without the app package. Keep it a copy: when AUTO-MAS changes, copy again.
 #
 # Intentional differences: created_at is injected for byte comparisons. ModAVD#100
-# defaults new instances to 1080p and preserves either preset on existing instances. ModAVD#180 takes any
-# frame rate in 1–60 instead of 30 / 60. ModAVD#153: no data partition size given is 自动扩盘 (256 GB,
+# defaults new instances to 1080p and preserves either preset on existing instances. ModAVD#180 took any
+# frame rate in 1–60 instead of 30 / 60; ModAVD/ModAVD#286 takes every one of those to 15 / 30 / 60 (down to the
+# nearest step, 1–14 up to 15, above 60 to 60), also when reading config.ini. ModAVD#153: no data partition size given is 自动扩盘 (256 GB,
 # dataDiskMode "auto"); a given size is dataDiskMode "manual".
 #
 #   python -I instances_ref.py <job.json> <out.json>
@@ -38,7 +39,7 @@ DEFAULT_CPU = 6
 DEFAULT_DATA_PARTITION_GB = 256
 DATA_PARTITION_RANGE_GB = (16, 512)
 SCREEN_WIDTH, SCREEN_HEIGHT, SCREEN_DENSITY = 1920, 1080, 280
-FPS_RANGE = (1, 60)
+MIN_FPS = 1
 DEFAULT_FPS = 60
 
 
@@ -168,7 +169,8 @@ class AvdInstance:
 
     @property
     def fps(self):
-        return _int_or_none(self.config.get("hw.lcd.vsync")) or DEFAULT_FPS
+        value = _int_or_none(self.config.get("hw.lcd.vsync"))
+        return snap_fps(value) if value is not None and value >= MIN_FPS else DEFAULT_FPS
 
     @property
     def data_partition_gb(self):
@@ -343,12 +345,15 @@ def validate_options(memory_mb, cpu, data_partition_gb):
     return memory, cores, data_gb
 
 
+def snap_fps(value):
+    return 60 if value >= 60 else 30 if value >= 30 else 15
+
+
 def validate_fps(fps):
     value = DEFAULT_FPS if fps is None else int(fps)
-    low, high = FPS_RANGE
-    if not low <= value <= high:
-        raise ValueError(f"帧率只能在 {low}–{high} 之间")
-    return value
+    if value < MIN_FPS:
+        raise ValueError("帧率只能是 15、30 或 60")
+    return snap_fps(value)
 
 
 def create_instance_files(
@@ -447,7 +452,10 @@ def write_instance_settings(root, idx, changes):
         config_changes["hw.lcd.vsync"] = str(fps)
     write_instance_config(root, idx, config_changes)
     update_instance_meta(root, idx, memoryMb=memory)
-    return {k: v for k, v in changes.items() if k in ("cpu", "memoryMb", "fps")}
+    applied = {k: v for k, v in changes.items() if k in ("cpu", "memoryMb", "fps")}
+    if fps is not None:
+        applied["fps"] = fps
+    return applied
 
 
 # ---- driver ----------------------------------------------------------------------------------------------------

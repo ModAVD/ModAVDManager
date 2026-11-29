@@ -515,3 +515,46 @@ test('cards mark an instance that has the Google Play Store', async () => {
   assert.equal(h.makeCard({ ...h.inst }).smark.hidden, true);
   assert.equal(h.updateCard({ ...h.inst, play_store: true }).smark.hidden, false);
 });
+
+// ---- frame rate (ModAVD/ModAVD#286): three steps, 15 / 30 / 60, chosen like the resolution
+
+const fpsRadios = (form) => descendants(form).filter((x) => x.tagName === 'INPUT' && x.name === 'fps');
+
+test('settings offer the frame rate as three steps with what each is for, and patch the chosen one', async () => {
+  const h = await settingsHarness();
+  const radios = fpsRadios(h.settings.form);
+  assert.deepEqual(radios.map((x) => x.value), ['60', '30', '15']);
+  assert.deepEqual(radios.filter((x) => x.checked).map((x) => x.value), ['60']);
+  assert.equal(descendants(h.settings.form).filter((x) => x.tagName === 'INPUT' && (x.type === 'number' || x.type === 'range') && x.id === 's-fps').length, 0);
+  const text = h.settings.options.body.textContent;
+  for (const expected of ['60 Hz', '30 Hz', '15 Hz', '60 是默认', '30 给锁 30 帧的游戏，帧间隔最匀', '15 只适合纯挂机，整个系统都是 15 帧']) assert.ok(text.includes(expected), text);
+  assert.doesNotMatch(text, /1–60/);
+  h.radio('fps', 30);
+  await h.submit();
+  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { fps: 30 } }]);
+});
+
+test('settings show the step an instance has, and an unchanged step sends nothing', async () => {
+  const h = await settingsHarness();
+  h.settings.close();
+  h.inst.config.fps = 15;
+  h.forms.openSettings(3);
+  const again = h.dialogs.at(-1);
+  assert.deepEqual(fpsRadios(again.form).filter((x) => x.checked).map((x) => x.value), ['15']);
+  assert.equal(again.options.actions.ok.getAttribute('aria-disabled'), 'true');
+});
+
+test('the new-instance dialog has the same three steps, 60 by default, and sends the chosen one', async () => {
+  const h = await settingsHarness({ running: false });
+  h.forms.openCreate();
+  const create = h.dialogs.at(-1);
+  const radios = fpsRadios(create.form);
+  assert.deepEqual(radios.map((x) => x.value), ['60', '30', '15']);
+  assert.deepEqual(radios.filter((x) => x.checked).map((x) => x.value), ['60']);
+  assert.match(create.options.body.textContent, /15 只适合纯挂机/);
+  for (const el of radios) el.checked = el.value === '15';
+  create.options.onSubmit();
+  await turn();
+  const post = h.requests.find((x) => x.method === 'POST' && x.path === '/api/instances');
+  assert.equal(post.body.fps, 15);
+});

@@ -198,6 +198,13 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, memoryM
 		w, h, dpi := inst.Display(avd.DPIMeta(m.Root.InstanceMeta(i)))
 		m.Log.Infof("实例 %d 显示设为 %d×%d、DPI %d、不显示导航栏（已写入 config.ini）", i, w, h, dpi)
 	}
+	// ModAVD/ModAVD#286: a frame rate from before the three steps (36, 45 ...) is taken to its step now. A failure
+	// only means this boot runs at the old rate: said, not stopping the start.
+	if from, to, wrote, err := avd.ApplyFPS(m.Root, i); err != nil {
+		m.Log.Warnf("实例 %d 的帧率没能调整到 15 / 30 / 60 中的一档（config.ini 里是 %d），这次照原样开机: %v", i, from, err)
+	} else if wrote {
+		m.Log.Infof("实例 %d 的%s，已写入 config.ini", i, avd.FPSAdjusted(from, to))
+	}
 
 	headless := !window
 	sound := avd.SoundMeta(m.Root.InstanceMeta(i))

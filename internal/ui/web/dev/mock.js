@@ -11,6 +11,8 @@
 const ROOT = 'X:\\ModAVD';
 const INDEXES = [0, 1, 2, 3, 4, 6, 7, 8, 9];
 const MEM = [3072, 4096, 5120, 6144, 8192];
+// the server's avd.SnapFPS (ModAVD#286): 15 / 30 / 60, another value down to the nearest step, 1–14 up to 15
+const snapFPS = (v) => (v >= 60 ? 60 : v >= 30 ? 30 : 15);
 const db = { insts: new Map(), jobs: [], streams: new Set(), seq: 40, check: 'ok', offline: false, drop: false, ready: true, diagMode: '', componentsReady: false,
   componentSource: { source: 'auto', mirror: '', mirror_urls: [], configured: false },
   // the root's Google Play Store files (sdk\playstore): source is download | import once they are there
@@ -874,7 +876,7 @@ function validate(b, create) {
   if (b.resolution != null && ![1080, 720].includes(b.resolution)) return ['invalid_argument', '分辨率只能是 1080 或 720', ''];
   if (b.dpi != null && ![0, 160, 240, 280, 320, 400, 480].includes(b.dpi)) return ['invalid_argument', 'DPI 只能选 160 / 240 / 280 / 320 / 400 / 480，或 0（跟随分辨率）', ''];
   if (b.orientation != null && !['landscape', 'portrait'].includes(b.orientation)) return ['invalid_argument', '方向只能选 landscape（横屏）或 portrait（竖屏）', ''];
-  if (b.fps != null && !(Number.isInteger(b.fps) && b.fps >= 1 && b.fps <= 60)) return ['invalid_argument', '帧率只能在 1–60 之间', ''];
+  if (b.fps != null && !(Number.isInteger(b.fps) && b.fps >= 1)) return ['invalid_argument', '帧率只能是 15、30 或 60', ''];
   if (create && b.data_partition_gb != null && (!Number.isInteger(b.data_partition_gb) || b.data_partition_gb < 16 || b.data_partition_gb > 512)) {
     return ['invalid_argument', `数据盘上限只能是 16–512 GB 的整数（收到 ${b.data_partition_gb}）`, ''];
   }
@@ -908,7 +910,7 @@ async function handle(url, init) {
     if (!INDEXES.includes(i)) return errResp('invalid_argument', `实例编号 ${i} 不可用（只能是 0–9，5 除外）`);
     if (db.insts.has(i)) return errResp('already_exists', `实例 mas_${i} 已存在`);
     await sleep(500);
-    const inst = mk(i, body.title, { mem: body.memory_mb, cpu: body.cpu, fps: body.fps, resolution: body.resolution || 1080, dpi: body.dpi, orientation: body.orientation, disk: body.data_partition_gb, initialized: false, scene: i });
+    const inst = mk(i, body.title, { mem: body.memory_mb, cpu: body.cpu, fps: body.fps && snapFPS(body.fps), resolution: body.resolution || 1080, dpi: body.dpi, orientation: body.orientation, disk: body.data_partition_gb, initialized: false, scene: i });
     log('info', `已新建 ModAVD 实例 ${i}（内存 ${inst.config.memory_mb} MB / ${inst.config.cpu} 核 / 数据盘 ${body.data_partition_gb ? inst.config.data_partition_gb + ' GB' : '自动扩盘'} / 帧率 ${inst.config.fps}）`);
     emit('instances', list());
     return json(pub(inst), 201);
@@ -1029,7 +1031,7 @@ async function handle(url, init) {
         Object.assign(inst.config, { orientation: body.orientation, width: w, height: inst.config.resolution });
         applied.orientation = body.orientation;
       }
-      for (const k of ['memory_mb', 'cpu', 'fps', 'sound', 'app_keepalive']) if (body[k] != null) { inst.config[k] = body[k]; applied[k] = body[k]; }
+      for (const k of ['memory_mb', 'cpu', 'fps', 'sound', 'app_keepalive']) if (body[k] != null) { inst.config[k] = k === 'fps' ? snapFPS(body[k]) : body[k]; applied[k] = inst.config[k]; }
       // the data disk: 自动扩盘, or a size that can only grow
       if (body.data_disk_auto && body.data_partition_gb != null) return errResp('invalid_argument', '数据盘只能二选一：自动扩盘，或者指定大小');
       if (body.data_disk_auto) {

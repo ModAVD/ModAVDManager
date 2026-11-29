@@ -50,7 +50,7 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 	if err != nil {
 		return nil, err
 	}
-	fps, err := avd.ValidateFPS(req.FPS)
+	fps, fpsAdjusted, err := avd.ValidateFPS(req.FPS)
 	if err != nil {
 		return nil, err
 	}
@@ -132,6 +132,10 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 	disk := "自动扩盘"
 	if manualDisk {
 		disk = fmt.Sprintf("%d GB", dataGB)
+	}
+	if fpsAdjusted {
+		// ModAVD/ModAVD#286: not an error, so a tool that still writes another frame rate keeps creating instances
+		m.Log.Warnf("实例 %d 的%s", i, avd.FPSAdjusted(*req.FPS, fps))
 	}
 	m.Log.Infof("已新建 ModAVD 实例 %d（内存 %d MB / %d 核 / 数据盘 %s / 帧率 %d）", i, memory, cpu, disk, fps)
 	if req.NoBridge {
@@ -327,13 +331,19 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	nextBoot := len(applied) > 0
 	var cleanup *DiagnosticsCleanup
 	var warnings []string
+	if req.FPS != nil {
+		// ModAVD/ModAVD#286: taken to a step, not refused (avd.ValidateFPS); said with the result
+		if v, ok := applied["fps"].(int); ok && v != *req.FPS {
+			warnings = append(warnings, avd.FPSAdjusted(*req.FPS, v))
+		}
+	}
 	if req.Diagnostics != nil {
 		col := &logx.Collector{}
 		cleanup, err = m.withLog(col.Sink()).SetDiagnostics(ctx, i, *req.Diagnostics)
 		if err != nil {
 			return nil, err
 		}
-		warnings = col.Messages()
+		warnings = append(warnings, col.Messages()...)
 		applied["diagnostics"] = *req.Diagnostics
 	}
 	if req.BossKey != nil {

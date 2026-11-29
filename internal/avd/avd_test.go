@@ -213,7 +213,7 @@ func goRun(r *root.Root, op refOp) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		fps, err := ValidateFPS(optInt(op, "fps"))
+		fps, _, err := ValidateFPS(optInt(op, "fps"))
 		if err != nil {
 			return nil, err
 		}
@@ -257,7 +257,7 @@ func goRun(r *root.Root, op refOp) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		f, err := ValidateFPS(optInt(op, "fps"))
+		f, _, err := ValidateFPS(optInt(op, "fps"))
 		if err != nil {
 			return nil, err
 		}
@@ -365,13 +365,18 @@ func TestCreateUpdateDeleteMatchPython(t *testing.T) {
 		{"op": "create", "index": 3, "data_gb": 15, "created_at": "x", "same_error": true},
 		{"op": "create", "index": 3, "data_gb": 513, "created_at": "x", "same_error": true},
 		{"op": "create", "index": 3, "fps": 0, "created_at": "x", "same_error": true},
-		{"op": "create", "index": 3, "fps": 61, "created_at": "x", "same_error": true},
+		{"op": "create", "index": 3, "fps": -1, "created_at": "x", "same_error": true},
+		// ModAVD/ModAVD#286: not refused, taken to a step
+		{"op": "create", "index": 3, "fps": 61, "created_at": "2026-10-16T07:41:43"},
+		{"op": "create", "index": 4, "fps": 36, "created_at": "2026-10-16T07:41:44"},
+		{"op": "create", "index": 6, "fps": 14, "created_at": "2026-10-16T07:41:45"},
 		{"op": "list"},
 		{"op": "update", "index": 1, "changes": map[string]any{"memoryMb": 4096}},
 		{"op": "update", "index": 0, "changes": map[string]any{"cpu": 4, "fps": 30}},
 		{"op": "update", "index": 9, "changes": map[string]any{}},
 		{"op": "update", "index": 7, "changes": map[string]any{"cpu": 4}, "same_error": true},
-		{"op": "update", "index": 0, "changes": map[string]any{"fps": 61}, "same_error": true},
+		{"op": "update", "index": 0, "changes": map[string]any{"fps": 61}},
+		{"op": "update", "index": 0, "changes": map[string]any{"fps": 0}, "same_error": true},
 		{"op": "update", "index": 9, "changes": map[string]any{"fps": 45}},
 		{"op": "update", "index": 0, "changes": map[string]any{"cpu": 3}, "same_error": true},
 		{"op": "update", "index": 0, "changes": map[string]any{"memoryMb": 8192}, "same_error": true},
@@ -785,18 +790,24 @@ func TestValidate(t *testing.T) {
 	if _, _, d, err := ValidateOptions(nil, nil, ip(512)); err != nil || d != 512 {
 		t.Error("512 GB")
 	}
-	if f, err := ValidateFPS(nil); err != nil || f != 60 {
+	if f, adjusted, err := ValidateFPS(nil); err != nil || f != 60 || adjusted {
 		t.Error("fps default")
 	}
-	for _, v := range []int{1, 15, 30, 45, 60} {
-		if f, err := ValidateFPS(ip(v)); err != nil || f != v {
-			t.Errorf("fps %d: %d %v", v, f, err)
+	// ModAVD/ModAVD#286: every value from 1 up is taken to a step, adjusted when it was not one already
+	for v, want := range map[int]int{1: 15, 14: 15, 15: 15, 16: 15, 29: 15, 30: 30, 31: 30, 36: 30, 45: 30, 59: 30,
+		60: 60, 61: 60, 120: 60} {
+		f, adjusted, err := ValidateFPS(ip(v))
+		if err != nil || f != want || adjusted != (v != want) {
+			t.Errorf("fps %d: %d adjusted %v %v, want %d", v, f, adjusted, err, want)
+		}
+		if SnapFPS(v) != want {
+			t.Errorf("SnapFPS(%d) = %d, want %d", v, SnapFPS(v), want)
 		}
 	}
-	for _, v := range []int{0, 61, -1} {
-		_, err = ValidateFPS(ip(v))
+	for _, v := range []int{0, -1} {
+		_, _, err = ValidateFPS(ip(v))
 		wantCode(t, err, errs.InvalidArgument)
-		if err.Error() != "帧率只能在 1–60 之间" {
+		if err.Error() != "帧率只能是 15、30 或 60" {
 			t.Errorf("fps %d message %q", v, err.Error())
 		}
 	}
@@ -878,7 +889,7 @@ func TestCreateRefusals(t *testing.T) {
 	_, err := Create(r, 0, CreateOptions{})
 	wantCode(t, err, errs.InvalidArgument)
 	bad := ok
-	for _, fps := range []int{0, 61} { // 0 = unset in CreateOptions; Create never defaults it
+	for _, fps := range []int{0, -1} { // 0 = unset in CreateOptions; Create never defaults it
 		bad.FPS = fps
 		_, err = Create(r, 0, bad)
 		wantCode(t, err, errs.InvalidArgument)
@@ -1235,6 +1246,61 @@ func TestApplyDisplay(t *testing.T) {
 			ch[0][0] != "hw.lcd.width" || ch[1][0] != "hw.lcd.height" || ch[2][0] != "hw.lcd.density" {
 			t.Errorf("%q: %v", cfg, ch)
 		}
+	}
+}
+
+// ModAVD/ModAVD#286: a frame rate from before the three steps is taken to its step in config.ini before the boot;
+// one of the steps, and an absent / 0 / unreadable one (the emulator boots at 60), are left alone.
+func TestApplyFPS(t *testing.T) {
+	r := newRoot(t)
+	if _, _, _, err := ApplyFPS(r, 0); errs.CodeOf(err) != errs.NotFound {
+		t.Fatalf("no instance: %v", err)
+	}
+	for _, c := range []struct {
+		vsync    string // "" = no key
+		from, to int
+		wrote    bool
+	}{
+		{"36", 36, 30, true}, {"45", 45, 30, true}, {"59", 59, 30, true}, {"31", 31, 30, true},
+		{"29", 29, 15, true}, {"16", 16, 15, true}, {"14", 14, 15, true}, {"1", 1, 15, true},
+		{"61", 61, 60, true}, {"120", 120, 60, true},
+		{"60", 60, 60, false}, {"30", 30, 30, false}, {"15", 15, 15, false},
+		{"0", 0, 60, false}, {"", 0, 60, false}, {"abc", 0, 60, false}, {"-5", -5, 60, false},
+	} {
+		cfg := "hw.lcd.width=1280\r\n"
+		if c.vsync != "" {
+			cfg += "hw.lcd.vsync=" + c.vsync + "\r\n"
+		}
+		cfg += "x=1\r\n"
+		writeFile(t, ConfigPath(r, 0), []byte(cfg))
+		from, to, wrote, err := ApplyFPS(r, 0)
+		if err != nil || from != c.from || to != c.to || wrote != c.wrote {
+			t.Errorf("%q: %d -> %d wrote %v %v", c.vsync, from, to, wrote, err)
+			continue
+		}
+		want := cfg
+		if c.wrote {
+			// in place: the key keeps its line
+			want = "hw.lcd.width=1280\r\nhw.lcd.vsync=" + strconv.Itoa(c.to) + "\r\nx=1\r\n"
+		}
+		if got := string(readFile(t, ConfigPath(r, 0))); got != want {
+			t.Errorf("%q: config %q, want %q", c.vsync, got, want)
+		}
+		cfgNow, err := ReadIni(ConfigPath(r, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := (&Instance{Config: cfgNow}).FPS(); got != c.to {
+			t.Errorf("%q: FPS %d after ApplyFPS, want %d", c.vsync, got, c.to)
+		}
+		if c.wrote {
+			if _, _, again, err := ApplyFPS(r, 0); err != nil || again {
+				t.Errorf("%q: second ApplyFPS wrote %v %v", c.vsync, again, err)
+			}
+		}
+	}
+	if got := FPSAdjusted(36, 30); got != "帧率 36 已调整为 30（只有 15 / 30 / 60 三档）" {
+		t.Errorf("note %q", got)
 	}
 }
 

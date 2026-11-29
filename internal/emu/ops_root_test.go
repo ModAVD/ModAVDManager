@@ -49,6 +49,52 @@ func opsSkipIfNotImplemented(t *testing.T, err error) {
 	}
 }
 
+// TestOpsFPSSteps: create and update take a frame rate that is not 15 / 30 / 60 to its step (ModAVD/ModAVD#286)
+// without an error, so tools that still write 36 keep working: create says so in the log, update in the result's
+// warnings (the --json shape stays). One of the steps says nothing; 0 stays refused.
+func TestOpsFPSSteps(t *testing.T) {
+	m, col := opsTestManager(t)
+	ctx := context.Background()
+	fps := 36
+	created, err := m.Create(ctx, CreateRequest{filesOnly: true, FPS: &fps})
+	opsSkipIfNotImplemented(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := created.Index
+	if created.Config.FPS != 30 {
+		t.Fatalf("created fps %d, want 30", created.Config.FPS)
+	}
+	in, err := avd.Get(m.Root, i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := in.Config.Value("hw.lcd.vsync"); v != "30" {
+		t.Fatalf("hw.lcd.vsync %q", v)
+	}
+	if msgs := col.Messages(); len(msgs) != 1 || !strings.Contains(msgs[0], "帧率 36 已调整为 30") {
+		t.Fatalf("create log: %q", msgs)
+	}
+	for v, want := range map[int]int{45: 30, 14: 15, 61: 60} {
+		up, err := m.Update(ctx, i, UpdateRequest{FPS: &v})
+		if err != nil {
+			t.Fatalf("fps %d: %v", v, err)
+		}
+		if up.Applied["fps"] != want || up.Instance.Config.FPS != want || len(up.Warnings) != 1 ||
+			up.Warnings[0] != avd.FPSAdjusted(v, want) {
+			t.Fatalf("fps %d: %+v", v, up)
+		}
+	}
+	thirty := 30
+	if up, err := m.Update(ctx, i, UpdateRequest{FPS: &thirty}); err != nil || up.Applied["fps"] != 30 || len(up.Warnings) != 0 {
+		t.Fatalf("fps 30: %+v %v", up, err)
+	}
+	zero := 0
+	if _, err := m.Update(ctx, i, UpdateRequest{FPS: &zero}); errs.CodeOf(err) != errs.InvalidArgument {
+		t.Fatalf("fps 0: %v", err)
+	}
+}
+
 func TestOpsInstanceLifecycle(t *testing.T) {
 	m, _ := opsTestManager(t)
 	ctx := context.Background()

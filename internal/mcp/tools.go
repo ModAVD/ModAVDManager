@@ -90,8 +90,8 @@ func cpuProp(desc string) prop {
 }
 
 func fpsProp(desc string) prop {
-	return prop{"fps", false, map[string]any{"type": "integer", "minimum": avd.MinFPS, "maximum": avd.MaxFPS,
-		"description": desc}}
+	// no enum and no maximum: another value is taken to a step (avd.ValidateFPS), not refused (ModAVD/ModAVD#286)
+	return prop{"fps", false, map[string]any{"type": "integer", "minimum": avd.MinFPS, "description": desc}}
 }
 
 func resolutionProp(desc string) prop {
@@ -201,7 +201,7 @@ func toolDefs() []*toolDef {
 				"failed setup leaves create_failed (retry with the CLI's create --resume, or delete it). "+
 				"Omitted options take the defaults (%d MB memory, %d CPU "+
 				"cores, automatic data disk, %d fps); index defaults to the smallest free one. Memory and CPU "+
-				"only accept the listed steps, fps any whole number in its range; the data partition can later only be made larger (update_instance).",
+				"only accept the listed steps; the data partition can later only be made larger (update_instance).",
 				avd.DefaultMemoryMB, avd.DefaultCPU, avd.DefaultFPS),
 			mutating(false, false), reflect.TypeFor[emu.InstanceInfo](), []prop{
 				{"title", false, map[string]any{"type": "string",
@@ -213,7 +213,8 @@ func toolDefs() []*toolDef {
 					"maximum": avd.MaxDataPartitionGB, "description": fmt.Sprintf("A fixed size of the data partition (games) "+
 						"in GB. Omitted: automatic data disk (%d GB from the start; the disk image is sparse, so the host only "+
 						"pays for what is written).", avd.AutoDataPartitionGB)}},
-				fpsProp("Display refresh rate in Hz, 1-60."),
+				fpsProp("Display refresh rate in Hz: 15, 30 or 60 (default 60; 30 for games locked at 30 fps, 15 for idling). " +
+					"Another value goes to the nearest step below (1-14: 15, above 60: 60) and is logged."),
 				resolutionProp("Display preset: 1080 = 1920×1080 / DPI 280 (default), 720 = 1280×720 / DPI 240."),
 				dpiProp("Display density; 0 (default) = the resolution's own (720p 240, 1080p 280)."),
 				orientationProp("landscape (default) or portrait. Automation such as MAA needs landscape."),
@@ -270,7 +271,8 @@ func toolDefs() []*toolDef {
 				{"title", false, map[string]any{"type": "string", "description": "New display name."}},
 				memoryProp("New guest memory in MB."),
 				cpuProp("New CPU core count."),
-				fpsProp("New display refresh rate in Hz, 1-60."),
+				fpsProp("New display refresh rate in Hz: 15, 30 or 60. Another value goes to the nearest step below " +
+					"(1-14: 15, above 60: 60); the result's warnings say so."),
 				resolutionProp("Display preset: 1080 = 1920×1080 / DPI 280, 720 = 1280×720 / DPI 240. Preserves orientation and DPI; next boot."),
 				dpiProp("New display density; 0 = the resolution's own again (720p 240, 1080p 280). Next boot."),
 				orientationProp("New orientation: landscape or portrait. Automation such as MAA needs landscape. Next boot."),
