@@ -1031,7 +1031,7 @@
   "（设的是 %s，那个端口说的是 %s）": " (you set %s, but that port speaks %s)",
   "（里面没有 config.ini）": " (no config.ini inside)",
   "，上次出错现场 %s": ", last error scene at %s",
-  "，已到自动扩盘的 %d GB":", already at the automatic size limit of %d GB",
+  "，已到自动扩盘的 %d GB": ", already at the automatic size limit of %d GB",
   "，旧签名的已卸掉": ", the old-signature one was removed",
   "，没能设成默认（下次开机再试）": ", could not be set as default (will retry at the next start)",
   "，省电模式开": null,

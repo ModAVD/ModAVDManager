@@ -22,6 +22,8 @@ import (
 //     runs), -f by substring;
 //   - logcat logs its arguments to <root>/logcat.args and prints <root>/logcat.out, then ends (one session);
 //     logcat -b kernel prints "kernel via logcat";
+//   - md5sum fails like the real one ("md5sum: <file>: <error>", exit 1) for a file whose path contains the first
+//     word of a line of <root>/md5fail, the rest of that line being the error; otherwise it is the real one;
 //   - dmesg prints <root>/dmesg; nohup logs what it would start to <root>/nohup.log and starts nothing.
 //
 // The script's /system/bin/log is not there: what it says is checked on its standard output, which carries the same
@@ -46,7 +48,7 @@ const (
 	// rwT is the mtime the test files get (seconds since the epoch)
 	rwT = int64(1764400000)
 	// rwArgs is how errwatch must call logcat
-	rwArgs = "-v threadtime -T 1 -s Unity:E"
+	rwArgs = "-v threadtime -b main -T 1 -s Unity:E"
 )
 
 func newRWGuest(t *testing.T) *rwGuest {
@@ -73,6 +75,7 @@ func newRWGuest(t *testing.T) *rwGuest {
 		}
 	}
 	g.setUptime(100)
+	g.write("/proc/sys/kernel/random/boot_id", "boot-1\n")
 	g.write("/proc/meminfo", "MemTotal:        8000000 kB\nMemFree:          100000 kB\nMemAvailable:    2000000 kB\n"+
 		"Buffers:           10000 kB\nCached:          1500000 kB\nSwapCached:            0 kB\nSwapFree:        4000000 kB\n")
 	g.write("/proc/pressure/memory", "some avg10=1.00 avg60=0.50 avg300=0.10 total=12345\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=10\n")
@@ -101,6 +104,13 @@ exit 0`)
 echo "$*" >> "$R/logcat.args"
 cat "$R/logcat.out" 2>/dev/null
 exit 0`)
+	stub("md5sum", `if [ -f "$R/md5fail" ]; then
+    while read -r part err; do
+        case "$1" in *"$part"*) echo "md5sum: $1: $err" >&2; exit 1 ;; esac
+    done < "$R/md5fail"
+fi
+PATH=${PATH#*:}
+exec md5sum "$@"`)
 	stub("dmesg", `cat "$R/dmesg" 2>/dev/null; exit 0`)
 	stub("nohup", `echo "$*" >> "$R/nohup.log"; exit 0`)
 	g.env = append(os.Environ(), "MODAVD_RESWATCH_ROOT="+g.root, "MODAVD_PS_STUBS="+filepath.ToSlash(bin))
@@ -258,9 +268,17 @@ func TestResWatchPasses(t *testing.T) {
 		t.Error("the package that is not installed was looked at")
 	}
 
-	// nothing changed: nothing said
+	// nothing changed: nothing said, and the state file is not written again
+	st := g.path(rwBase + "/" + rwPkg + ".state")
+	long := time.Unix(rwT-3600, 0)
+	if err := os.Chtimes(st, long, long); err != nil {
+		t.Fatal(err)
+	}
 	if out := g.run("once"); strings.TrimSpace(out) != "" {
 		t.Errorf("unchanged: %q", out)
+	}
+	if fi, err := os.Stat(st); err != nil || !fi.ModTime().Equal(long) || g.exists(rwBase+"/"+rwPkg+".state.new") {
+		t.Errorf("the state file was written by a pass that found nothing new: %v %v", fi, err)
 	}
 
 	// a change in size and mtime, with what it was before
@@ -555,5 +573,129 @@ wait`
 	}
 	if !strings.Contains(out, "modavd-reswatch: stopped") {
 		t.Error("no stopped line")
+	}
+}
+
+// The rate limit holds within one boot: after a reboot (another boot_id) a scene at about the same uptime is
+// recorded, though BASE kept the last one.
+func TestResWatchSceneAfterReboot(t *testing.T) {
+	g := newRWGuest(t)
+	g.install(rwPkg, rwUID)
+	g.files(rwMedia)
+	g.run("once")
+	g.setUptime(110)
+	if out := g.run("onerror", rwPkg); !strings.Contains(out, "Init failed scene begin") {
+		t.Fatalf("first scene: %q", out)
+	}
+	g.setUptime(115)
+	g.write("/proc/sys/kernel/random/boot_id", "boot-2\n")
+	if out := g.run("onerror", rwPkg); !strings.Contains(out, "Init failed scene begin") || strings.Contains(out, "again within") {
+		t.Errorf("after a reboot: %q", out)
+	}
+	// and within that boot the limit holds again
+	g.setUptime(118)
+	if out := g.run("onerror", rwPkg); strings.Contains(out, "scene begin") || !strings.Contains(out, "again within 10 s") {
+		t.Errorf("same boot: %q", out)
+	}
+}
+
+// A read error is a finding, not a view to leave out: /data/media failing to read sets off the page cache drop and
+// the reread, and the error is in the line. A view that root may not read (permission) is left out and said so.
+func TestResWatchSceneUnreadable(t *testing.T) {
+	g := newRWGuest(t)
+	g.install(rwPkg, rwUID)
+	g.process(rwPid, rwUID, rwPkg)
+	g.files(rwMedia, rwFuse, rwGame)
+	g.run("once")
+	g.write("/md5fail", rwMedia+"/Bundles/a.idx Input/output error\n")
+	out := g.run("onerror", rwPkg)
+	if !strings.Contains(out, fmt.Sprintf("%s scene media Bundles/a.idx size=7 mtime=%d md5=unreadable(Input/output_error), last pass: "+
+		"UNREADABLE (last pass md5=%s)", rwPkg, rwT, md5Of("index-a"))) {
+		t.Error("media unreadable line")
+	}
+	if strings.Contains(out, "same in every view") || strings.Contains(out, "views DIFFER") || g.read("/proc/sys/vm/drop_caches") != "1" {
+		t.Error("taken for all the same, or the views for different, or the page cache not dropped")
+	}
+	if !strings.Contains(out, rwPkg+" scene after drop_caches Bundles/a.idx md5=unreadable(Input/output_error) (before unreadable(Input/output_error))") {
+		t.Error("reread line")
+	}
+
+	// the FUSE view refused for want of permission: not compared, said so, nothing dropped
+	g.setUptime(200)
+	g.remove("/proc/sys/vm/drop_caches")
+	g.write("/md5fail", "/mnt/user/ Permission denied\n")
+	out = g.run("onerror", rwPkg)
+	if n := len(rwLines(out, "unreadable(Permission_denied), last pass: unreadable, not compared (no permission)")); n != 4 {
+		t.Errorf("%d FUSE lines not compared", n)
+	}
+	if !strings.Contains(out, "same in every view and as at the last pass, page cache not dropped; not readable for want of permission: "+
+		"fuse:Bundles/hot_update_list.json fuse:Bundles/persistent_res_list.json fuse:Bundles/a.idx fuse:Bundles/b.idx") ||
+		g.exists("/proc/sys/vm/drop_caches") {
+		t.Error("summary, or the page cache dropped")
+	}
+}
+
+// A rewrite to the same size within the same second (written elsewhere, renamed over) is seen by a pass, and a scene
+// before that pass says the file was rewritten rather than taking it for bytes gone bad. The manifests are read
+// before the indexes.
+func TestResWatchRewriteSameSecond(t *testing.T) {
+	g := newRWGuest(t)
+	g.install(rwPkg, rwUID)
+	g.files(rwMedia)
+	g.run("once")
+	g.put(rwMedia, "Bundles/hot_update_list.json.tmp", `{"versionId":"9"}`, 0)
+	if err := os.Rename(g.path(rwMedia+"/Bundles/hot_update_list.json.tmp"), g.path(rwMedia+"/Bundles/hot_update_list.json")); err != nil {
+		t.Fatal(err)
+	}
+	out := g.run("onerror", rwPkg)
+	want := fmt.Sprintf("%s scene media Bundles/hot_update_list.json size=17 mtime=%d md5=%s, last pass: DIFFERENT with the same size "+
+		"and mtime, but rewritten since (id ", rwPkg, rwT, md5Of(`{"versionId":"9"}`))
+	if !strings.Contains(out, want) {
+		t.Errorf("no %q", want)
+	}
+	if i, j := strings.Index(out, "scene media Bundles/persistent_res_list.json"), strings.Index(out, "scene media Bundles/a.idx"); i < 0 ||
+		j < 0 || i > j {
+		t.Error("an index read before a manifest")
+	}
+	out = g.run("once")
+	if !strings.Contains(out, fmt.Sprintf("%s: changed Bundles/hot_update_list.json size=17 mtime=%d md5=%s (was md5=%s; rewritten with "+
+		"the same size and mtime: id ", rwPkg, rwT, md5Of(`{"versionId":"9"}`), md5Of(`{"versionId":"1"}`))) || len(rwLines(out, "changed")) != 1 {
+		t.Errorf("pass after the rewrite: %q", out)
+	}
+
+	// other bytes with everything else as at the last pass: the strong signal
+	st := g.read(rwBase + "/" + rwPkg + ".state")
+	g.write(rwBase+"/"+rwPkg+".state", strings.Replace(st, md5Of("index-a"), md5Of("something else"), 1)+"\n")
+	g.setUptime(200)
+	out = g.run("onerror", rwPkg)
+	if !strings.Contains(out, "scene media Bundles/a.idx size=7 mtime="+fmt.Sprint(rwT)+" md5="+md5Of("index-a")+
+		", last pass: DIFFERENT with the same size, mtime, inode and ctime (last pass") {
+		t.Errorf("same size, mtime, inode and ctime: %q", out)
+	}
+}
+
+// errwatch starts no logcat while none of the games is installed, and does once one is.
+func TestResWatchErrwatchIdle(t *testing.T) {
+	g := newRWGuest(t)
+	run := func() {
+		code := `sh "$1" errwatch > /dev/null 2>&1 & e=$!
+sleep 1
+kill $e
+wait $e 2>/dev/null
+exit 0`
+		cmd := exec.Command(g.sh, "-c", stubbedSh, "sh", "-c", code, "sh", filepath.ToSlash(g.script))
+		cmd.Env = g.env
+		if b, err := cmd.CombinedOutput(); err != nil {
+			t.Logf("%s: %v", b, err)
+		}
+	}
+	run()
+	if g.exists("/logcat.args") {
+		t.Errorf("logcat started with nothing installed: %q", g.read("/logcat.args"))
+	}
+	g.install(rwBili, "10195")
+	run()
+	if args := g.read("/logcat.args"); args != rwArgs {
+		t.Errorf("logcat %q, want %q", args, rwArgs)
 	}
 }
