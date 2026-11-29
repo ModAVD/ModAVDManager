@@ -260,6 +260,10 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, mode bootSe
 		// 12) download disks (dldisk.go). After the guest library fixes (0a): the framework restart there remounts the
 		//     shared storage, and a disk mounted on it before would be gone with it
 		func() { m.setupDownloadDisk(ctx, i) },
+		// 12a) Arknights' resource files watched, and what they hold when the game cannot load them (reswatch.go,
+		//      ModAVD/ModAVD#89). Also after 0a: a scene compares /data/media with the FUSE view, which the framework
+		//      restart there mounts anew. Every mode, an adopted instance too: the script starts no second watcher
+		func() { m.setupResWatch(ctx, i) },
 		// 12b) listed games that have not chosen a display mode start in Vulkan (vkmode.go, ModAVD#222)
 		func() { m.setupVulkanMode(ctx, i) },
 		// 13) the guest's clock source into the log, its kernel log's clock lines saved when an x86_64 guest is not on

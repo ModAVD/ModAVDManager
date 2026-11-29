@@ -101,6 +101,9 @@ const (
 	// (modavd only, ModAVD/ModAVD#222).
 	VulkanMode   = "modavd-vkmode.sh"
 	AppKeepalive = "modavd-app-keepalive.sh"
+	// ResWatch logs every change of Arknights' resource index and manifests, and what they hold when the game reports
+	// that it cannot load them (read-only, modavd only, ModAVD/ModAVD#89).
+	ResWatch = "modavd-reswatch.sh"
 )
 
 // RemoteDir is where the scripts go in the guest.
