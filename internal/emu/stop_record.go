@@ -8,7 +8,9 @@ package emu
 // runs (before sendHome):
 //
 //   - whether Arknights (both packages) or Endfield, which uses the same downloader, has its HGDownloadService
-//     running: a warning when it does, since the shutdown then cuts that download off;
+//     running: an info line with what its record says (started or only bound, since when, its process, ...) and a
+//     warning when it was started and not stopped yet or runs in the foreground, since the shutdown then cuts that
+//     download off (a service that is only bound or left over need not be downloading; see logHGDownloads);
 //   - the guest kernel log, saved to <root>\logs\mas_<i>-<YYYYMMDD-HHMMSS>-kernel.txt (at most shutdownKernelLogMax
 //     bytes, the newest kept; the newest shutdownKernelLogKeep per instance), so storage errors of the session that
 //     ends here survive the reboot that clears the guest's buffer. The problem report takes these files along; the name
@@ -20,11 +22,12 @@ package emu
 //
 // Time: this step comes right after prepare and counts against the graceful window, which runs until gracefulDeadline
 // from the first look. It gets beforeShutdownBudget: at most beforeShutdownMax, and only what keeps Android's window at
-// gracefulWindowMin even when HOME, the wait after it and the sync before the shutdown command all take their full
-// time afterwards. The existing worst case (prepare 4 s + HOME 2 + homeWait 2 + sync 2 => 14 s for Android) therefore
-// stays as it was: a prepare that used all of adbServerStartOnClose leaves this step nothing and it is skipped. The
-// fallback after gracefulDeadline (fallbackKillTimeout) is not affected at all, since the graceful window still ends at
-// gracefulDeadline. With a prepare that takes tens of ms (the usual case) the step may use about 4 s, and both commands
+// gracefulWindowMin even when the step hangs (runStop then waits for it budget + beforeShutdownGrace) and HOME, the
+// wait after it and the sync before the shutdown command all take their full time afterwards. The existing worst case
+// (prepare 4 s + HOME 2 + homeWait 2 + sync 2 => 14 s for Android) therefore stays as it was: a prepare that used more
+// than 2 s of adbServerStartOnClose leaves this step less than beforeShutdownMin and it is skipped. The fallback after
+// gracefulDeadline (fallbackKillTimeout) is not affected at all, since the graceful window still ends at
+// gracefulDeadline. With a prepare that takes tens of ms (the usual case) the step may use about 3 s, and both commands
 // are usually answered in well under one; Android's window then shrinks by what they really took.
 
 import (
@@ -33,6 +36,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -68,18 +72,20 @@ const (
 )
 
 // beforeShutdownMax caps the step; beforeShutdownGrace is how much longer runStop waits for a step that overran its
-// budget (its adb commands have their own timeouts, so this only guards against a hang). Variables for tests.
+// budget (its adb commands have their own timeouts, so this only guards against a hang, and against the decoding and
+// the file write after the last command). Variables for tests.
 var (
-	beforeShutdownMax   = 4 * time.Second
+	beforeShutdownMax   = 3 * time.Second
 	beforeShutdownGrace = time.Second
 )
 
 // beforeShutdownBudget is the step's time when it starts elapsed after the first look: at most beforeShutdownMax, and
-// no more than leaves Android gracefulWindowMin after HOME, the wait after it and the sync take their full time (see
-// the header comment). Below beforeShutdownMin (or negative) the step is skipped.
+// no more than leaves Android gracefulWindowMin when the step hangs (beforeShutdownGrace on top of the budget) and
+// HOME, the wait after it and the sync take their full time (see the header comment): 24 - 14 - 1 - 2 - 2 - 2 = 3 s
+// minus elapsed. Below beforeShutdownMin (or negative) the step is skipped.
 func beforeShutdownBudget(elapsed time.Duration) time.Duration {
 	return min(beforeShutdownMax,
-		gracefulDeadline-gracefulWindowMin-homeTimeout-homeWait-shutdownSyncTimeout-elapsed)
+		gracefulDeadline-gracefulWindowMin-beforeShutdownGrace-homeTimeout-homeWait-shutdownSyncTimeout-elapsed)
 }
 
 // beforeShutdown runs step (stopOps.beforeShutdown) with its budget, elapsed after the first look, and waits for it at
@@ -133,12 +139,32 @@ func (m *Manager) recordBeforeShutdown(i int, budget time.Duration, run func(com
 
 // hgDownload is one running HGDownloadService (parseHGDownloads).
 type hgDownload struct {
-	Package    string // the package before "/" in the component
-	Component  string // as dumpsys prints it, e.g. com.hypergryph.arknights/com.hg.sdk.HGDownloadService
-	Foreground bool   // isForeground=true seen in its record (dumpsys prints it only in some modes)
+	Package        string // the package before "/" in the component
+	Component      string // as dumpsys prints it, e.g. com.hypergryph.arknights/com.hg.sdk.HGDownloadService
+	Foreground     bool   // isForeground=true in its record
+	StartRequested bool   // startRequested=true in its record: started (startService) and not stopped since
+	Bindings       int    // its "* IntentBindRecord" entries (intents it is bound with; 0: not bound)
+	// Details are the record's lines that tell a service at work from one that is only bound or left over
+	// (hgRecordDetailKeys), trimmed and cut short, in dump order.
+	Details []string
 }
 
-// logHGDownloads logs what parseHGDownloads finds in hgDownloadCommand's result: a warning per running download.
+// hgRecordDetailKeys start the lines of a ServiceRecord dump (ServiceRecord.dump, which dumpsys activity services
+// prints for every record) that parseHGDownloads keeps in hgDownload.Details: its process, whether it is a
+// foreground service, when it was created and last active, and whether it was started (startRequested, lastStartId;
+// AOSP prints that line only for a service that was started at some point).
+var hgRecordDetailKeys = []string{"app=", "isForeground=", "createTime=", "lastActivity=", "startRequested=",
+	"restartCount=", "executeNesting="}
+
+// hgDetailMax bounds one kept line of a record.
+const hgDetailMax = 160
+
+// logHGDownloads logs what parseHGDownloads finds in hgDownloadCommand's result. Each HGDownloadService found is an
+// info line with what its record says, so a log (or a problem report) tells afterwards whether it was at work or only
+// bound; only one that was started and not stopped since, or that runs in the foreground, is also the warning that a
+// download is cut off. A service that the game only keeps bound (or that was left running after its download) would
+// otherwise make that warning at every stop with the game in front. Whether the downloader really does either is
+// still to be checked on a guest (ModAVD/ModAVD#89).
 func (m *Manager) logHGDownloads(i int, res adb.Result) {
 	running, known := parseHGDownloads(res.Out)
 	switch {
@@ -149,68 +175,96 @@ func (m *Manager) logHGDownloads(i int, res adb.Result) {
 		m.Log.Debugf("ModAVD 实例 %d 关机时没有游戏在下载（没有 %s 在跑）", i, hgDownloadService)
 	default:
 		for _, d := range running {
-			m.Log.Warnf("ModAVD 实例 %d 关机时 %s 正在下载（%s 在跑），这次下载会被打断", i, d.Package, hgDownloadService)
-			m.Log.Debugf("ModAVD 实例 %d 关机时在跑的下载服务: %s，前台服务 %v", i, d.Component, d.Foreground)
+			m.Log.Infof("ModAVD 实例 %d 关机时 %s 在跑：已启动 %v，前台服务 %v，绑定 %d 个；%s", i, d.Component,
+				d.StartRequested, d.Foreground, d.Bindings, orText(strings.Join(d.Details, " | "), "记录里没有别的字段"))
+			if d.StartRequested || d.Foreground {
+				m.Log.Warnf("ModAVD 实例 %d 关机时 %s 正在下载（%s 在跑），这次下载会被打断", i, d.Package, hgDownloadService)
+			}
 		}
 	}
 }
 
 // serviceRecordLine is a service in dumpsys activity services: "  * ServiceRecord{1a2b3c u0 pkg/.Class}" (the hash,
-// the user, the short component, optionally more words before "}").
-var serviceRecordLine = regexp.MustCompile(`^\s*\*\s*ServiceRecord\{[0-9a-fA-F]+\s+u\d+\s+([^\s}]+)[^}]*\}`)
+// the user, the short component, optionally more words before "}"). ActiveServices.ServiceDumper prints the records
+// of the pending, restarting and destroying lists with a word before it ("  * Pending ServiceRecord{...}",
+// "  * Restarting ...", "  * Destroy ..."): group 1 is that word, group 2 the component.
+var serviceRecordLine = regexp.MustCompile(`^\s*\*\s*(?:(Pending|Restarting|Destroy)\s+)?ServiceRecord\{[0-9a-fA-F]+\s+u\d+\s+([^\s}]+)[^}]*\}`)
 
 // parseHGDownloads reads hgDownloadCommand's output (ActiveServices' dump; the exact text differs between Android
-// versions, so this only relies on the section headers and the ServiceRecord lines). known: it looks like that dump
-// (its "ACTIVITY MANAGER SERVICES" header, a "... services:" section or "(nothing)"); an error text is not. running:
-// the HGDownloadService records outside the "Restarting" and "Destroying" sections, which list services that do not
-// run; one listed twice (e.g. active and pending) counts once.
+// versions, so this only relies on the section headers, the ServiceRecord lines and a few "key=" lines of a record).
+// known: it looks like that dump (its "ACTIVITY MANAGER SERVICES" header, a "... services:" section or "(nothing)");
+// an error text is not. running: the HGDownloadService records of the active services. Those of the pending list
+// (its process is not up yet, so nothing downloads), the restarting list and the destroying list do not count, by
+// their word before ServiceRecord or by their section; one listed twice counts once.
 func parseHGDownloads(out string) (running []hgDownload, known bool) {
 	section := ""
-	var current *hgDownload
-	seen := map[string]bool{}
+	current := -1 // index in running of the record whose lines follow, -1 for none of interest
 	for _, line := range outputLines(out) {
 		trimmed := strings.TrimSpace(line)
 		lower := strings.ToLower(trimmed)
 		switch {
 		case strings.HasPrefix(trimmed, "ACTIVITY MANAGER SERVICES") || trimmed == "(nothing)":
-			known, current = true, nil
+			known, current = true, -1
 			continue
 		case !strings.HasPrefix(trimmed, "*") && strings.HasSuffix(lower, "services:"):
 			// "User 0 active services:", "Pending services:", "Restarting services:", "Destroying services:",
 			// "Connection bindings to services:"
-			known, section, current = true, lower, nil
+			known, section, current = true, lower, -1
 			continue
 		}
 		if mm := serviceRecordLine.FindStringSubmatch(line); mm != nil {
-			current = nil
-			component := mm[1]
-			if !strings.Contains(strings.ToLower(component), strings.ToLower(hgDownloadService)) ||
-				strings.Contains(section, "restarting") || strings.Contains(section, "destroying") {
+			current = -1
+			component := mm[2]
+			if mm[1] != "" || !strings.Contains(strings.ToLower(component), strings.ToLower(hgDownloadService)) ||
+				strings.Contains(section, "pending") || strings.Contains(section, "restarting") ||
+				strings.Contains(section, "destroying") {
 				continue
 			}
-			pkg, _, _ := strings.Cut(component, "/")
-			if seen[component] {
-				for k := range running {
-					if running[k].Component == component {
-						current = &running[k]
-					}
-				}
-				continue
+			current = slices.IndexFunc(running, func(d hgDownload) bool { return d.Component == component })
+			if current < 0 {
+				pkg, _, _ := strings.Cut(component, "/")
+				running = append(running, hgDownload{Package: pkg, Component: component})
+				current = len(running) - 1
 			}
-			seen[component] = true
-			running = append(running, hgDownload{Package: pkg, Component: component})
-			current = &running[len(running)-1]
 			continue
 		}
-		if strings.HasPrefix(trimmed, "*") {
-			current = nil // another record (a ConnectionRecord ...)
+		if current < 0 {
 			continue
 		}
-		if current != nil && strings.Contains(trimmed, "isForeground=true") {
-			current.Foreground = true
+		d := &running[current]
+		switch {
+		case strings.HasPrefix(trimmed, "* IntentBindRecord"):
+			d.Bindings++
+			continue
+		case strings.HasPrefix(trimmed, "* Client"):
+			continue // a client under one of the record's bindings (AppBindRecord)
+		case strings.HasPrefix(trimmed, "*"):
+			current = -1 // another record
+			continue
+		}
+		if strings.Contains(trimmed, "isForeground=true") {
+			d.Foreground = true
+		}
+		if strings.Contains(trimmed, "startRequested=true") {
+			d.StartRequested = true
+		}
+		for _, key := range hgRecordDetailKeys {
+			if strings.HasPrefix(trimmed, key) {
+				d.Details = append(d.Details, cutRunes(trimmed, hgDetailMax))
+				break
+			}
 		}
 	}
 	return running, known
+}
+
+// cutRunes is s cut to at most n runes, "…" marking a cut.
+func cutRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
 }
 
 // saveShutdownKernelLog writes the kernel log in res (clocksourceKernelCommand's result) to
@@ -252,11 +306,14 @@ func shutdownKernelLogContent(i int, out string, now time.Time, limit int) []byt
 	// room for the log: the note is sized for len(full) bytes cut, which no real cut exceeds
 	room := max(limit-len(head)-len(fmt.Sprintf(note, len(full), limit, len(full)))-1, 0)
 	start := len(full) - room
-	if nl := strings.IndexByte(full[start:], '\n'); nl >= 0 && start+nl+1 < len(full) {
-		start += nl + 1
-	} else {
-		for start < len(full) && (full[start]&0xC0) == 0x80 {
-			start++
+	// at a line start already (the line before ends right before it): that whole line fits and stays
+	if start > 0 && full[start-1] != '\n' {
+		if nl := strings.IndexByte(full[start:], '\n'); nl >= 0 && start+nl+1 < len(full) {
+			start += nl + 1
+		} else {
+			for start < len(full) && (full[start]&0xC0) == 0x80 {
+				start++
+			}
 		}
 	}
 	fmt.Fprintf(&b, note, len(full), limit, start)
