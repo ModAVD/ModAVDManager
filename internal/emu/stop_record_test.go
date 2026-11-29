@@ -19,8 +19,8 @@ import (
 	"modavd/internal/logx"
 )
 
-// A trimmed dumpsys activity services dump (shape of ActiveServices.ServiceDumper and ServiceRecord.dump as remembered
-// from AOSP, to be checked on a guest; the class names are made up, only HGDownloadService is what the step looks
+// A trimmed dumpsys activity services dump (shape of ActiveServices.ServiceDumper and ServiceRecord.dump as in AOSP;
+// a real one from a guest is hgDumpGuest; the class names are made up, only HGDownloadService is what the step looks
 // for). Arknights' downloader was started and runs in the foreground; Endfield's is only bound by the game.
 const hgDumpRunning = `ACTIVITY MANAGER SERVICES (dumpsys activity services)
   User 0 active services:
@@ -54,6 +54,68 @@ const hgDumpRunning = `ACTIVITY MANAGER SERVICES (dumpsys activity services)
   * ConnectionRecord{99cc u0 CR com.hypergryph.endfield/com.hg.sdk.download.HGDownloadService:@1234}
     isForeground=true
 `
+
+// hgDumpGuest is hgDownloadCommand's real output on an Android 14 guest (API 34, 11-29) with Arknights at its main
+// screen and not downloading: two of its services, one also bound by the game. hgDumpGuestDownloader is the same with
+// the bound one renamed to the downloader, so that the shape of a real record (its "key=" lines, the binding under
+// "Bindings:", the "Connection bindings to services:" section after it) goes through the parser.
+const hgDumpGuest = `ACTIVITY MANAGER SERVICES (dumpsys activity services)
+  User 0 active services:
+  * ServiceRecord{e1c052f u0 com.hypergryph.arknights/com.ace.gshell.GP7Service}
+    intent={act=com.ace.gshell.GP7Service pkg=com.hypergryph.arknights}
+    packageName=com.hypergryph.arknights
+    processName=com.hypergryph.arknights:GP7Service
+    baseDir=/data/app/~~mZtuQQOTmKofZJGtudABdw==/com.hypergryph.arknights-GG8sZH4wAl6Rd4qxkHrNKg==/base.apk
+    dataDir=/data/user/0/com.hypergryph.arknights
+    app=ProcessRecord{4ca5909 4385:com.hypergryph.arknights:GP7Service/u0a195}
+    mAllowWhileInUsePermissionInFgsReason=PROC_STATE_TOP
+    allowUiJobScheduling=false
+    recentCallingPackage=com.hypergryph.arknights
+    recentCallingUid=10195
+    allowStartForeground=PROC_STATE_TOP
+    startForegroundCount=0
+    infoAllowStartForeground=[callingPackage: com.hypergryph.arknights; callingUid: 10195; uidState: TOP ; uidBFSL: [BFSL]; intent: Intent { act=com.ace.gshell.GP7Service pkg=com.hypergryph.arknights (has extras) }; code:PROC_STATE_TOP; tempAllowListReason:<null>; targetSdkVersion:35; callerTargetSdkVersion:35; startForegroundCount:0; bindFromPackage:null: isBindService:false]
+    createTime=-1m23s787ms startingBgTimeout=--
+    lastActivity=-49s302ms restartTime=-1m23s644ms createdFromFg=true
+    startRequested=true delayedStop=false stopIfKilled=true callStart=true lastStartId=3
+ startCommandResult=2
+
+  * ServiceRecord{e3deed7 u0 com.hypergryph.arknights/com.hypergryph.adtrack.jiguang.JPushService}
+    intent={cmp=com.hypergryph.arknights/com.hypergryph.adtrack.jiguang.JPushService}
+    packageName=com.hypergryph.arknights
+    processName=com.hypergryph.arknights:pushcore
+    baseDir=/data/app/~~mZtuQQOTmKofZJGtudABdw==/com.hypergryph.arknights-GG8sZH4wAl6Rd4qxkHrNKg==/base.apk
+    dataDir=/data/user/0/com.hypergryph.arknights
+    app=ProcessRecord{cdb738a 5371:com.hypergryph.arknights:pushcore/u0a195}
+    mAllowWhileInUsePermissionInFgsReason=PROC_STATE_TOP
+    allowUiJobScheduling=false
+    recentCallingPackage=com.hypergryph.arknights
+    recentCallingUid=10195
+    allowStartForeground=PROC_STATE_TOP
+    startForegroundCount=0
+    infoAllowStartForeground=[callingPackage: com.hypergryph.arknights; callingUid: 10195; uidState: TOP ; uidBFSL: [BFSL]; intent: Intent { cmp=com.hypergryph.arknights/com.hypergryph.adtrack.jiguang.JPushService (has extras) }; code:PROC_STATE_TOP; tempAllowListReason:<null>; targetSdkVersion:35; callerTargetSdkVersion:35; startForegroundCount:0; bindFromPackage:null: isBindService:false]
+    createTime=-42s415ms startingBgTimeout=--
+    lastActivity=-42s327ms restartTime=-42s327ms createdFromFg=true
+    startRequested=true delayedStop=false stopIfKilled=true callStart=true lastStartId=1
+ startCommandResult=2
+    Bindings:
+    * IntentBindRecord{2b28073 CREATE}:
+      intent={cmp=com.hypergryph.arknights/com.hypergryph.adtrack.jiguang.JPushService}
+      binder=android.os.BinderProxy@515eb30
+      requested=true received=true hasBound=true doRebind=false
+      * Client AppBindRecord{f1df3a9 ProcessRecord{337d469 4129:com.hypergryph.arknights/u0a195}}
+        Per-process Connections:
+          ConnectionRecord{eb37e18 u0 CR com.hypergryph.arknights/com.hypergryph.adtrack.jiguang.JPushService:@d606dfb flags=0x1}
+    All Connections:
+      ConnectionRecord{eb37e18 u0 CR com.hypergryph.arknights/com.hypergryph.adtrack.jiguang.JPushService:@d606dfb flags=0x1}
+
+  Connection bindings to services:
+  * ConnectionRecord{eb37e18 u0 CR com.hypergryph.arknights/com.hypergryph.adtrack.jiguang.JPushService:@d606dfb flags=0x1}
+    binding=AppBindRecord{f1df3a9 com.hypergryph.arknights/com.hypergryph.adtrack.jiguang.JPushService:com.hypergryph.arknights}
+    conn=android.os.BinderProxy@d606dfb flags=0x1
+`
+
+var hgDumpGuestDownloader = strings.ReplaceAll(hgDumpGuest, "com.hypergryph.adtrack.jiguang.JPushService", "com.hg.HGDownloadService")
 
 func TestParseHGDownloads(t *testing.T) {
 	const head = "ACTIVITY MANAGER SERVICES (dumpsys activity services)\n"
@@ -109,6 +171,15 @@ func TestParseHGDownloads(t *testing.T) {
 			"    startRequested=true lastStartId=2\n",
 			[]hgDownload{{Package: "com.hypergryph.arknights", Component: "com.hypergryph.arknights/.HGDownloadService",
 				Foreground: true, StartRequested: true, Details: []string{"isForeground=true", "startRequested=true lastStartId=2"}}}, false},
+		{"Android 14 guest, not downloading", hgDumpGuest, nil, false},
+		{"Android 14 guest, record shape", hgDumpGuestDownloader, []hgDownload{
+			{Package: "com.hypergryph.arknights", Component: "com.hypergryph.arknights/com.hg.HGDownloadService",
+				StartRequested: true, Bindings: 1, Details: []string{
+					"app=ProcessRecord{cdb738a 5371:com.hypergryph.arknights:pushcore/u0a195}",
+					"createTime=-42s415ms startingBgTimeout=--",
+					"lastActivity=-42s327ms restartTime=-42s327ms createdFromFg=true",
+					"startRequested=true delayedStop=false stopIfKilled=true callStart=true lastStartId=1"}},
+		}, false},
 		{"error text", "error: device offline", nil, true},
 		{"cannot run", "/system/bin/sh: dumpsys: inaccessible or not found", nil, true},
 		{"empty", "", nil, true},

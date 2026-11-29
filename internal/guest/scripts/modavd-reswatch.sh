@@ -346,6 +346,16 @@ readlog() {
 watchers() { pgrep -f "$TAG.sh watch"; }
 errwatchers() { pgrep -f "$TAG.sh errwatch"; }
 readers() { pgrep -f "logcat $LOGCAT_ARGS"; }
+# loops <pid>...: those whose parent is not among them. A $(...) of a loop and the pipeline of readlog are subshells
+# with the loop's own command line (seen on a guest: errwatch and its pipeline, a watcher amid its baseline pass);
+# status names the loops only, so that one loop does not read as two.
+loops() {
+    _l=" $* "
+    for _p in "$@"; do
+        _pp=$(sed 's/.*) [^ ]* //; s/ .*//' "$R/proc/$_p/stat" 2>/dev/null)
+        case "$_l" in *" ${_pp:--} "*) ;; *) echo "$_p" ;; esac
+    done
+}
 
 case "$1" in
 daemon)
@@ -403,8 +413,8 @@ off)
     say "stopped"
     ;;
 status)
-    echo "watchers: $(watchers | tr '\n' ' ')"
-    echo "errwatch: $(errwatchers | tr '\n' ' ')"
+    echo "watchers: $(loops $(watchers) | tr '\n' ' ')"
+    echo "errwatch: $(loops $(errwatchers) | tr '\n' ' ')"
     for p in $LIST; do
         if ! installed "$p"; then echo "$p: not installed"; continue; fi
         st=$BASE/$p.state

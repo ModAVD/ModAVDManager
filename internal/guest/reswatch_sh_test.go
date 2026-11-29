@@ -537,6 +537,15 @@ func TestResWatchDaemon(t *testing.T) {
 	if out := g.run("status"); !strings.Contains(out, "watchers: 900 \n") || !strings.Contains(out, "errwatch: 901 \n") {
 		t.Errorf("status %q", out)
 	}
+	// their subshells (errwatch's pipeline, a $(...) of the watcher; on a guest they have the loop's command line)
+	// are not named: one loop each
+	g.process("902", "0", "sh "+script+" errwatch")
+	g.write("/proc/902/stat", "902 (sh) S 901 901 0 0 -1 4194560 0 0\n")
+	g.process("903", "0", "sh "+script+" watch")
+	g.write("/proc/903/stat", "903 (sh) R 900 900 0 0 -1 4194560 0 0\n")
+	if out := g.run("status"); !strings.Contains(out, "watchers: 900 \n") || !strings.Contains(out, "errwatch: 901 \n") {
+		t.Errorf("status with subshells %q", out)
+	}
 }
 
 // off stops the pass loop, the logcat loop and its logcat, nothing else. Real processes (sleep) stand for them.

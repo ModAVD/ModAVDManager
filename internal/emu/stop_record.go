@@ -163,8 +163,9 @@ const hgDetailMax = 160
 // info line with what its record says, so a log (or a problem report) tells afterwards whether it was at work or only
 // bound; only one that was started and not stopped since, or that runs in the foreground, is also the warning that a
 // download is cut off. A service that the game only keeps bound (or that was left running after its download) would
-// otherwise make that warning at every stop with the game in front. Whether the downloader really does either is
-// still to be checked on a guest (ModAVD/ModAVD#89).
+// otherwise make that warning at every stop with the game in front. The dump's format was checked on an Android 14
+// guest (hgDumpGuest in the tests); with the game at its main screen and nothing to fetch, HGDownloadService was not
+// among its services at all. How the downloader shows while it downloads is still to be seen (ModAVD/ModAVD#89).
 func (m *Manager) logHGDownloads(i int, res adb.Result) {
 	running, known := parseHGDownloads(res.Out)
 	switch {
