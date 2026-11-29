@@ -465,4 +465,4 @@ Available for supported Windows x86_64 Android 14 API 34 images. Import all five
 - `modavd ksu <i> install|status|modules`, `modavd ksu <i> module install <zip>… [--no-reboot]`, or `modavd ksu <i> module remove <id> [--no-reboot]`.
 - If boot fails, run `modavd ksu <i> uninstall` to restore stock boot. The guest app and data remain by default. `--purge --yes` removes only managed KernelSU-specific data and the app, leaving the shared module directory intact.
 
-Third-party modules run as root inside the guest. Use trusted sources. Apps can still inspect the guest's existing root signals.
+Third-party modules run as root inside the guest. Use trusted sources. Once KernelSU is enabled, the guest's existing root traces remain and KernelSU adds more, such as the KernelSU Manager app and its kernel module. Games and apps may detect them, and some games refuse to run or penalize the account.

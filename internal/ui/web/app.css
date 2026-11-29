@@ -1009,7 +1009,8 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
 .dlg-store { --w: 480px; }
 .store-q { color: var(--text-2); margin-bottom: 12px; }
 .store-q strong { color: var(--text); font-weight: 400; }
-.dlg-store .note-box { margin-bottom: 0; }
+.dlg-store .note-box, .store-box .note-box { margin-bottom: 0; }
+.dlg-store .note-box + .note-box { margin-top: 8px; }
 /* 复制 GSF ID: the ID in both spellings and where to register it */
 .dlg-gsf { --w: 520px; }
 .gsf-steps { margin: 16px 0 0; padding-left: 20px; color: var(--text-2); font-size: 13px; line-height: 1.7; }

@@ -226,6 +226,18 @@ async function ksuBlock(ksu) {
   return { ...r, b: m.mod.ksuBox(), D: m.mod };
 }
 
+test('the block says what enabling risks and the way back, and names no module', async () => {
+  const { b, D } = await ksuBlock(KSU.download);
+  const text = b.el.textContent;
+  assert.match(text, /游戏和应用可能检测到 root/);
+  assert.match(text, /拒绝运行或处罚账号/);
+  assert.match(text, /以 root 运行/);
+  assert.match(text, /「移除 KernelSU…」/);
+  assert.match(text, /modavd ksu <编号> uninstall/);
+  assert.doesNotMatch(text, /ReZygisk|LSPosed|Zygisk|Vector/);
+  assert.ok(text.includes(D.KSU_RISK));
+});
+
 test('下载 KernelSU 组件 can be clicked only when the official module can be downloaded', async () => {
   const off = await ksuBlock(KSU.ready);
   assert.equal(off.b.download.disabled, true);
@@ -254,13 +266,17 @@ async function kernelsu(ksu) {
   return { ...r, open: m.mod.openKernelSU };
 }
 
-test('启用 with the files there asks first', async () => {
+test('启用 asks with the risks and the way back; 移除 does not repeat them', async () => {
   const k = await kernelsu(KSU.ready);
   await k.open(3, 'install');
   assert.equal(k.dialogs.length, 1);
-  assert.match(k.dialogs[0].options.body.textContent, /实验功能/);
+  const body = k.dialogs[0].options.body.textContent;
+  assert.match(body, /风险说明（替身）/);
+  assert.match(body, /实验功能/);
   k.dialogs[0].options.onSubmit();
   assert.equal(k.posts[0][0], 'install');
+  await k.open(3, 'uninstall');
+  assert.doesNotMatch(k.dialogs[1].options.body.textContent, /风险说明/);
 });
 
 test('启用 without the files leads to the block, which may download them', async () => {

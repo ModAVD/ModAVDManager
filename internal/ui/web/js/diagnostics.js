@@ -126,6 +126,11 @@ export async function importKernelSU(files) {
   }
 }
 
+// What enabling KernelSU risks, said where it is offered (this block in 电脑检查 and the question before 启用,
+// kernelsu.js): games may notice the root, and the way back when the instance no longer boots (the instance's
+// 移除 KernelSU, or `modavd ksu <i> uninstall`: back to the stock ramdisk, apps and data kept).
+export const KSU_RISK = t('游戏和应用可能检测到 root，有的游戏会因此拒绝运行或处罚账号；导入的模块在客体内以 root 运行。启用后开不了机时，先关机，再在实例的「更多操作」里点「移除 KernelSU…」，或运行 modavd ksu <编号> uninstall，恢复原版启动。');
+
 export function ksuBox() {
   const b = { sig: null };
   b.input = h('input', { type: 'file', multiple: true, accept: '.ko,.apk,.zip,*/*', hidden: true, tabindex: '-1', 'aria-hidden': 'true' });
@@ -149,10 +154,11 @@ export function ksuBox() {
   b.err = h('div', { class: 'form-error', role: 'alert', hidden: true });
   b.choose = h('div', { class: 'diag-actions' }, b.download, b.own);
   b.note = h('p', { class: 'store-note' });
+  b.risk = h('div', { class: 'note-box tone-warn' }, icon('alert'), h('span', { text: KSU_RISK }));
   b.links = h('ul');
   b.el = h('section', { class: 'store-box', 'aria-labelledby': 'ksu-box-t', tabindex: '-1' },
     h('div', { class: 'store-head' }, h('strong', { id: 'ksu-box-t', text: t('KernelSU 组件（实验）') }), h('span', { class: 'tag', text: t('可选') }), h('span', { class: 'spacer' }), b.pill),
-    b.note, b.links, b.state, b.running, b.err, b.choose, b.input);
+    b.note, b.risk, b.links, b.state, b.running, b.err, b.choose, b.input);
   fillKSUBox(b);
   return b;
 }
@@ -165,7 +171,7 @@ export function fillKSUBox(b) {
   const failed = b.local || (last && last.state === 'failed' ? last.error || {} : null);
   setText(b.pill, cap(ready ? t('已就绪') : st ? t('没有') : t('未知')));
   b.pill.className = 'pill tone-' + (ready ? 'ok' : 'idle');
-  setText(b.note, t('导入 kernelsu.ko（需匹配当前内核 {ver}）、ksuinit、ksud、KernelSU.apk 与 meta-overlayfs.zip；就绪后可在实例的「更多操作」里一键启用 KernelSU 并导入 ReZygisk、LSPosed 等模块。', { ver: (st && st.kernel_version) || '—' }));
+  setText(b.note, t('导入 kernelsu.ko（需匹配当前内核 {ver}）、ksuinit、ksud、KernelSU.apk 与 meta-overlayfs.zip；就绪后可在实例的「更多操作」里启用 KernelSU 并导入模块。', { ver: (st && st.kernel_version) || '—' }));
   b.download.disabled = !st?.download_available || !!upload || !!imp || !!activeJob('components') || !!activeJob('playstore-import');
   b.download.title = !st?.download_available ? t('正式模块尚未发布') : '';
   b.links.replaceChildren(...(st?.files || []).filter(f => f.download_url).map(f =>

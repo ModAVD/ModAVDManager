@@ -293,7 +293,7 @@
   "导入 KernelSU 模块…": "Import KernelSU modules…",
   "导入 KernelSU 模块失败": "Failed to import KernelSU modules",
   "导入 KernelSU 组件文件": "Import KernelSU component files",
-  "导入 kernelsu.ko（需匹配当前内核 {ver}）、ksuinit、ksud、KernelSU.apk 与 meta-overlayfs.zip；就绪后可在实例的「更多操作」里一键启用 KernelSU 并导入 ReZygisk、LSPosed 等模块。": "Import kernelsu.ko (matching kernel {ver}), ksuinit, ksud, KernelSU.apk, and meta-overlayfs.zip. Once ready, enable KernelSU and import modules like ReZygisk and LSPosed from an instance's More Actions menu.",
+  "导入 kernelsu.ko（需匹配当前内核 {ver}）、ksuinit、ksud、KernelSU.apk 与 meta-overlayfs.zip；就绪后可在实例的「更多操作」里启用 KernelSU 并导入模块。": "Import kernelsu.ko (matching kernel {ver}), ksuinit, ksud, KernelSU.apk, and meta-overlayfs.zip. Once ready, enable KernelSU and import modules from an instance's More actions menu.",
   "导入模块 (.zip)…": "Import modules (.zip)…",
   "导入模块中": "Importing modules",
   "导入游戏": "Import games",
@@ -766,5 +766,6 @@
   "恢复原版启动。未勾选清理时，客体内的应用和数据会保留。{how}": "Restore stock boot. Guest data and the app remain unless cleanup is selected. {how}",
   "模块会以 root 运行。仅导入你信任的第三方代码。": "Modules run as root. Import only third-party code you trust.",
   "下载 KernelSU 组件": "Download KernelSU components",
-  "正式模块尚未发布": "The official module has not been released"
+  "正式模块尚未发布": "The official module has not been released",
+  "游戏和应用可能检测到 root，有的游戏会因此拒绝运行或处罚账号；导入的模块在客体内以 root 运行。启用后开不了机时，先关机，再在实例的「更多操作」里点「移除 KernelSU…」，或运行 modavd ksu <编号> uninstall，恢复原版启动。": "Games and apps may detect root, and some games refuse to run or penalize the account; imported modules run as root in the guest. If the instance no longer starts after enabling, shut it down, then choose \"Remove KernelSU…\" in the instance's More actions menu, or run modavd ksu <number> uninstall, to restore stock boot."
 }

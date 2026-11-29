@@ -468,4 +468,4 @@ go test ./...
 - `modavd ksu <i> install|status|modules`，或 `modavd ksu <i> module install <zip>… [--no-reboot]` 和 `modavd ksu <i> module remove <id> [--no-reboot]`。
 - 启动异常时用 `modavd ksu <i> uninstall` 恢复原版启动。默认保留客体应用和数据。`--purge --yes` 只清理该功能管理的 KernelSU 专用数据和应用，保留共享模块目录。
 
-第三方模块在客体内以 root 运行，请只使用可信来源。客体原有的 root 信号仍可被应用检查。
+第三方模块在客体内以 root 运行，请只使用可信来源。启用以后，客体原有的 root 痕迹还在，还会多出 KernelSU 管理器应用、内核模块等痕迹，游戏和应用可能检测到，有的游戏会因此拒绝运行或处罚账号。
