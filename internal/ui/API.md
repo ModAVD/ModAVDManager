@@ -249,3 +249,11 @@ ModAVD/ModAVD#101，只有 Windows。
 `dpi` 是 0（跟随分辨率，默认）或 160、240、280、320、400、480 之一，记在 `mas-avd.json` 的 `instances.<i>.dpi`，每次开机前写进 config.ini 的 `hw.lcd.density`，换分辨率时保留；`config.dpi` 是下次开机用的 DPI，`config.dpi_setting` 是设的值（0 = 跟随分辨率）。`orientation` 是 `landscape`（横屏，默认）或 `portrait`（竖屏），写进 config.ini 的 `hw.initialOrientation`，画布仍是横的 1280×720 / 1920×1080，开机后安卓的 `user_rotation` 横屏是 0、竖屏是 3（模拟器 0.43.0 起也按这个值设）；`config.orientation` 是当前设置。两项都下次开机生效。MAA 等自动化任务要横屏，竖屏只适合自己玩。
 
 画面点击按当前截图的尺寸换算并校验。运行中改档时，`config` 表示下次开机设置，当前画面和点击坐标在重启前保持原尺寸。
+
+### KernelSU（实验）
+
+- `POST /api/components/fetch-ksu` 返回根目录作业，从正式 Release 下载和校验全部组件。
+- `POST /api/components/import-ksu` 接收 multipart 的 `file` 字段，返回根目录作业。网页导入只接受管理器固定哈希的模块。
+- `POST /api/instances/{i}/ksu-install` 接收 `{}`，`POST /api/instances/{i}/ksu-uninstall` 接收 `{"purge":false}`。返回实例作业，结果有 `state`、`installed`、`ramdisk_patched` 和 `warnings`。
+- `GET /api/instances/{i}/ksu-modules` 读取开机实例的 `index` 和 `modules`。
+- `POST /api/instances/{i}/ksu-modules/install` 接收 multipart 的 `file` 字段，`POST /api/instances/{i}/ksu-modules/remove` 接收 `{"id":"module_id"}`。返回实例作业。批量导入部分成功时，错误的 `details.kernelsu_written_modules` 是已写入模块 ID 的 JSON 数组字符串，可能在下次启动生效。

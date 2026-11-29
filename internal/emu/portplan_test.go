@@ -35,9 +35,10 @@ import (
 // as a guest that has booted; =qemu just runs with a qemu's command line (-avd mas_<i> -ports <console>,<adb>),
 // listening on MODAVD_EMU_FAKE_ADB_PORT when that is set, as qemu does on its adb port.
 const (
-	fakeAdbEnv     = "MODAVD_EMU_FAKE_ADB"
-	fakeAdbLogEnv  = "MODAVD_EMU_FAKE_ADB_LOG"
-	fakeAdbPortEnv = "MODAVD_EMU_FAKE_ADB_PORT"
+	fakeAdbEnv           = "MODAVD_EMU_FAKE_ADB"
+	fakeAdbLogEnv        = "MODAVD_EMU_FAKE_ADB_LOG"
+	fakeAdbPortEnv       = "MODAVD_EMU_FAKE_ADB_PORT"
+	fakeAdbForegroundEnv = "MODAVD_EMU_FAKE_ADB_FOREGROUND"
 )
 
 func TestMain(m *testing.M) {
@@ -198,6 +199,8 @@ func fakeAdbClientMain(args []string) int {
 		if os.Getenv(fakeAdbNoBootEnv) == "" {
 			fmt.Println("1")
 		}
+	case strings.Contains(all, "topResumedActivity") && os.Getenv(fakeAdbForegroundEnv) != "":
+		fmt.Println(os.Getenv(fakeAdbForegroundEnv))
 	case strings.Contains(all, "KEYCODE_HOME"): // guestHomeScript: what is in front
 		fmt.Println(cmp.Or(os.Getenv(fakeAdbHomeEnv), "home"))
 	case strings.Contains(all, guestShutdownCommand):

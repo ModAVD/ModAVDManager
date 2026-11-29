@@ -22,6 +22,8 @@ type DiagComponentsResult struct {
 	// PlayStore is the optional Google Play Store's five files in detail (Components ends with its summary item,
 	// id play-store).
 	PlayStore components.PlayStoreStatus `json:"play_store"`
+	// KernelSU is the optional KernelSU component's five files in detail.
+	KernelSU components.KernelSUStatus `json:"kernelsu"`
 }
 
 type DiagLicenseResult struct {
@@ -94,4 +96,7 @@ type diagBackend interface {
 	ReportConfig(context.Context) (string, error)
 	// ImportPlayStore is components.ImportPlayStore on the root (the files the page uploaded).
 	ImportPlayStore(context.Context, []components.ImportFile, func(DiagProgress)) (*components.PlayStoreImportResult, error)
+	// ImportKernelSU is components.ImportKernelSU on the root (the files the page uploaded).
+	FetchKernelSU(context.Context, func(DiagProgress)) (*components.KernelSUImportResult, error)
+	ImportKernelSU(context.Context, []components.ImportFile, func(DiagProgress)) (*components.KernelSUImportResult, error)
 }

@@ -120,13 +120,14 @@ async function menuFor(inst, jobs = []) {
   const m = await load('cards.js', {
     'api.js': { api: {} },
     'dom.js': dom,
-    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskInfoText', 'diskTrimText', 'diskCompactText', 'playStoreText', 'gles32Text'].map(k => [k, noop])),
+    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskInfoText', 'diskTrimText', 'diskCompactText', 'playStoreText', 'gles32Text', 'ksuText'].map(k => [k, noop])),
     'ui.js': { toast: noop, toastError: noop, copyText: noop, openMenu: noop },
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
     'viewer.js': { openViewer: noop, openLogs: noop },
     'panels.js': { openActivity: noop, runCheck: noop },
     'playstore.js': { openPlayStore: noop, openGSFID: noop },
+    'kernelsu.js': { openKernelSU: noop, openKernelSUModules: noop },
     'gles32.js': { openGLES32: (i, action) => calls.push([i, action]), GLES32_NOTE: '只改报告的版本' },
   });
   for (const j of jobs) m.S.jobs.set(j.id, j);

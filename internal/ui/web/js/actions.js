@@ -4,12 +4,14 @@ import { t, comma, gap } from './i18n.js';
 import { api } from './api.js';
 import { S, update, instance } from './store.js';
 import { toast, toastError, copyText } from './ui.js';
-import { quoted, dur, diskInfoText, diskTrimText, diskCompactText, playStoreText, gles32Text } from './format.js';
+import { quoted, dur, diskInfoText, diskTrimText, diskCompactText, playStoreText, ksuText, gles32Text } from './format.js';
 import { openActivity, runCheck } from './panels.js';
 
 const VERB = { 'import-game': t('导入游戏'), start: t('开机'), stop: t('关机'), install: t('安装 APK'), create: t('新建'), 'disk-info': t('查看磁盘占用'), 'disk-trim': t('回收磁盘空间'), 'disk-compact': t('整理磁盘'), clone: t('复制实例'),
   components: t('补全组件'), 'collect-info': t('收集问题信息'), 'playstore-install': t('补全 Google Play 商店'), 'playstore-uninstall': t('移除 Google Play 商店'),
-  'playstore-import': t('导入 Google Play 商店的文件'), 'gles32-on': t('开启报告 GLES 3.2'), 'gles32-off': t('关闭报告 GLES 3.2'),
+  'playstore-import': t('导入 Google Play 商店的文件'), 'ksu-install': t('启用 KernelSU'), 'ksu-uninstall': t('移除 KernelSU'),
+  'ksu-import': t('导入 KernelSU 组件文件'), 'ksu-module-install': t('导入 KernelSU 模块'), 'ksu-module-remove': t('移除 KernelSU 模块'),
+  'gles32-on': t('开启报告 GLES 3.2'), 'gles32-off': t('关闭报告 GLES 3.2'),
   update: t('整包更新') };
 // what the store needs once it is in an instance: registering its GSF ID (playstore.js openGSFID, the page is
 // playstore.js UNCERTIFIED; not imported from there, as playstore.js imports this module)
@@ -42,7 +44,7 @@ export function onJob(job) {
   S.jobs.set(job.id, job);
   // components were just installed: 电脑检查 and the banner read the root again (the server dropped its cached check)
   if (job.kind === 'components' && job.state === 'done' && prev && prev.state === 'running') runCheck(true);
-  if ((job.kind === 'components' || job.kind === 'playstore-import') && job.state !== 'running' && prev && prev.state === 'running') reloadComponents();
+  if ((job.kind === 'components' || job.kind === 'playstore-import' || job.kind === 'ksu-import') && job.state !== 'running' && prev && prev.state === 'running') reloadComponents();
   if (job.state !== 'running' && S.watch.delete(job.id)) notify(job);
   if (S.jobs.size > 80) {
     const old = [...S.jobs.values()].filter((j) => j.state !== 'running').sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
@@ -88,6 +90,16 @@ function notify(job) {
       text: gles32Text(job.kind, r), action: done ? null : activity, timeout: (r.notes || []).length ? 14000 : 7000 });
   } else if (job.kind === 'playstore-import') {
     toast({ title: t('Google Play 商店的文件已就绪'), text: t('{text}要用的实例在「更多操作」里补全商店。', { text: playStoreText(job.kind, r) }), timeout: 9000 });
+  } else if (job.kind === 'ksu-import') {
+    toast({ title: t('KernelSU 组件文件已就绪'), text: t('{text}要用的实例在「更多操作」里启用 KernelSU。', { text: ksuText(job.kind, r) }), timeout: 9000 });
+  } else if (job.kind === 'ksu-install') {
+    toast({ tone: r.installed ? 'ok' : 'warn', title: r.installed ? t('{who}已启用 KernelSU', { who }) : t('{who}的 KernelSU 未完全生效', { who }), text: ksuText(job.kind, r), timeout: 9000 });
+  } else if (job.kind === 'ksu-uninstall') {
+    toast({ tone: r.state === 'absent' ? 'ok' : 'warn', title: t('{who}已移除 KernelSU', { who }), text: ksuText(job.kind, r), timeout: 6000 });
+  } else if (job.kind === 'ksu-module-install') {
+    toast({ title: t('{who}已导入 KernelSU 模块', { who }), text: ksuText(job.kind, r), timeout: 9000 });
+  } else if (job.kind === 'ksu-module-remove') {
+    toast({ title: t('{who}已移除 KernelSU 模块', { who }), text: ksuText(job.kind, r), timeout: 6000 });
   } else if (job.kind === 'update') {
     if (!r.handoff) toast({ tone: 'info', title: r.message || t('已经是最新版本') });
     else {
@@ -148,6 +160,16 @@ export async function clone(i) {
 
 // 补全 / 移除 Google Play 商店 (action install | uninstall): a job that boots the instance cold once (playstore.js asks first)
 export const playStore = (i, action, onErr) => run(i, 'playstore-' + action, {}, onErr);
+
+// KernelSU: enable / disable and one-click module install / remove
+export const ksuInstall = (i, onErr) => run(i, 'ksu-install', {}, onErr);
+export const ksuUninstall = (i, purge = false, onErr = toastError) => run(i, 'ksu-uninstall', { purge }, onErr);
+export async function ksuModuleInstall(i, files) {
+  const fd = new FormData();
+  for (const f of files) fd.append('file', f, f.name);
+  if (await run(i, 'ksu-modules/install', fd)) toast({ tone: 'info', title: t('正在导入 KernelSU 模块'), text: t('{who}正在刷入 {n} 个模块并冷启动', { who: quoted(instance(i), i), n: files.length }) });
+}
+export const ksuModuleRemove = (i, id) => run(i, 'ksu-modules/remove', { id });
 
 // 开启 / 关闭报告 GLES 3.2 (action on | off): a job that boots the instance cold once (gles32.js asks first)
 export const gles32 = (i, action, onErr) => run(i, 'gles32-' + action, {}, onErr);

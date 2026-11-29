@@ -5,8 +5,8 @@ import { h, icon, btn, keyed, showError, setText, attr } from './dom.js';
 import { api } from './api.js';
 import { S, update, subscribe, instance, jobsSorted, runningCount } from './store.js';
 import { openDialog } from './ui.js';
-import { openComponentFetch, activeJob, latestJob, progressText, loadDiagnostics, storeBox, fillStoreBox } from './diagnostics.js';
-import { KIND, KIND_ICON, STATE, STATE_TONE, clock, dur, label, quoted, defaultName, parseTime, pct, stripInst, stopMethod, diskInfoText, diskTrimText, diskCompactText, playStoreText, gles32Text } from './format.js';
+import { openComponentFetch, activeJob, latestJob, progressText, loadDiagnostics, storeBox, fillStoreBox, ksuBox, fillKSUBox } from './diagnostics.js';
+import { KIND, KIND_ICON, STATE, STATE_TONE, clock, dur, label, quoted, defaultName, parseTime, pct, stripInst, stopMethod, diskInfoText, diskTrimText, diskCompactText, playStoreText, ksuText, gles32Text } from './format.js';
 import * as A from './actions.js';
 
 const advice = (text) => h('div', { class: 'advice' }, icon('bulb'), h('span', { text }));
@@ -121,8 +121,10 @@ let checkCtl = null;
 // that block comes into view with its first button focused. Called as a click handler too (opts is the event then).
 export function openCheck(opts) {
   const toStore = !!(opts && opts.playStore === true);
+  const toKSU = !!(opts && opts.ksu === true);
   if (checkCtl) {
     if (toStore) checkCtl.toStore = true;
+    if (toKSU) checkCtl.toKSU = true;
     update();
     return;
   }
@@ -138,15 +140,18 @@ export function openCheck(opts) {
   // the optional Google Play Store's files (GET /api/components play_store): not a check, never blocks a boot
   const store = storeBox('check');
   store.el.hidden = true;
+  const ksu = ksuBox();
+  ksu.el.hidden = true;
   const when = h('span', { class: 'foot-note' });
   const again = btn('btn btn-secondary', null, () => runCheck(true));
   const ctl = openDialog({
     title: t('电脑检查'), sub: t('开机前会自动检查这些项目，没通过的项目会说明原因和处理办法。'), cls: 'dlg-check', light: true,
-    body: h('div', { class: 'dlg-body' }, sum, box, list, passed, comps, store.el),
+    body: h('div', { class: 'dlg-body' }, sum, box, list, passed, comps, store.el, ksu.el),
     foot: h('footer', { class: 'dlg-foot' }, when, folderBtn('btn btn-ghost'), again),
   });
   checkCtl = ctl;
   ctl.toStore = toStore;
+  ctl.toKSU = toKSU;
   // brings the store block into view once what is above it has its final height (the check result and the store state)
   const showStore = () => {
     if (!ctl.toStore || store.el.hidden || !S.check) return;
@@ -160,6 +165,18 @@ export function openCheck(opts) {
       setTimeout(() => store.el.classList.remove('flash'), 1600);
     });
   };
+  const showKSU = () => {
+    if (!ctl.toKSU || ksu.el.hidden || !S.check) return;
+    ctl.toKSU = false;
+    requestAnimationFrame(() => {
+      if (ctl.closed) return;
+      ksu.el.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      const target = [ksu.download, ksu.own].find((x) => !x.disabled && !x.closest('[hidden]') && x.getAttribute('aria-disabled') !== 'true');
+      (target || ksu.el).focus({ preventScroll: true });
+      ksu.el.classList.add('flash');
+      setTimeout(() => ksu.el.classList.remove('flash'), 1600);
+    });
+  };
   const rows = new Map();
   const passRows = new Map();
   let sigs = [];
@@ -169,6 +186,9 @@ export function openCheck(opts) {
     store.el.hidden = !(S.components && S.components.play_store);
     if (!store.el.hidden) fillStoreBox(store);
     showStore();
+    ksu.el.hidden = !(S.components && S.components.kernelsu && S.components.kernelsu.install_supported);
+    if (!ksu.el.hidden) fillKSUBox(ksu);
+    showKSU();
     if (sigs[0] !== S.checking) {
       sigs[0] = S.checking;
       again.replaceChildren(S.checking ? h('span', { class: 'spin' }) : icon('refresh'), S.checking ? t('正在检查…') : t('重新检查'));
@@ -417,6 +437,7 @@ function resultText(j) {
   if (j.kind === 'components') return t('组件补全完成。');
   if (j.kind === 'collect-info') return r.zip_path ? t('问题包：{path}', { path: r.zip_path }) : t('问题包已生成。');
   if (j.kind.startsWith('playstore-')) return playStoreText(j.kind, r);
+  if (j.kind.startsWith('ksu-')) return ksuText(j.kind, r);
   if (j.kind.startsWith('gles32-')) return gles32Text(j.kind, r);
   if (!r.launched) return t('模拟器本来就在运行，只重做了开机后的设置。');
   return [t('安卓开机 {boot}，共 {total}', { boot: dur(r.boot_seconds || 0), total: dur(r.total_seconds || 0) }), r.first_boot && t('完成了首次初始化'),

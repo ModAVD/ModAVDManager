@@ -49,6 +49,12 @@ type backend interface {
 	PlayStoreCheck(i int, action string) error
 	// PlayStoreGSFID is `modavd playstore <i> gsfid`: a few seconds on a running instance.
 	PlayStoreGSFID(ctx context.Context, i int) (*emu.PlayStoreGSFIDResult, error)
+	// KernelSU is `modavd ksu <i> install|uninstall|status` plus batch module install/list/remove.
+	KernelSU(ctx context.Context, i int, action string, purge bool) (*emu.KernelSUResult, error)
+	KernelSUCheck(i int, action string) error
+	KernelSUModules(ctx context.Context, i int) ([]emu.KernelSUModule, error)
+	KernelSUInstallModules(ctx context.Context, i int, zipPaths []string, restart bool) (*emu.KernelSUModuleInstallResult, error)
+	KernelSURemoveModule(ctx context.Context, i int, id string, restart bool) (*emu.KernelSUModuleRemoveResult, error)
 	// GLES32 is `modavd gles32 <i> on|off|status`; GLES32Check what it refuses before touching the instance (no bridge ...).
 	GLES32(ctx context.Context, i int, action string) (*emu.GLES32Result, error)
 	GLES32Check(i int, action string) error

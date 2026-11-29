@@ -126,7 +126,7 @@ type launchPlan struct {
 
 // prepareLaunch is AUTO-MAS _launch up to the Popen: the root's ports, components, another root's instance on our
 // ports, host checks against the memory -memory will get, then launchPlanFor. Errors stop the start.
-func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, window bool) (*launchPlan, error) {
+func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, window bool, kernelSURamdisk ...string) (*launchPlan, error) {
 	i := inst.Index
 	// mas-avd.json's portBase and adb server ports (root.CheckPorts): nothing is started on ports that are not this
 	// root's to use. Every boot comes through here: start, create's setup, the bridge's cold boot.
@@ -157,12 +157,12 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, window 
 	if err := ctxErr(ctx); err != nil {
 		return nil, err
 	}
-	return m.launchPlanFor(ctx, inst, memoryMB, window)
+	return m.launchPlanFor(ctx, inst, memoryMB, window, kernelSURamdisk...)
 }
 
 // launchPlanFor is the rest of prepareLaunch, once the checks passed: the instance's ports in the root's plan (free?),
 // the private adb server, the selected display preset, old logs, the log file name, the emulator's arguments.
-func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, memoryMB int, window bool) (*launchPlan, error) {
+func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, memoryMB int, window bool, kernelSURamdisk ...string) (*launchPlan, error) {
 	i := inst.Index
 	port := m.Root.Ports().Console(i)
 	busy, err := host.BusyPorts([]int{port, port + 1, port + 2})
@@ -208,6 +208,11 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, memoryM
 		return nil, err
 	}
 	args = slices.Insert(args, slices.Index(args, "-qemu"), regionalArgs...)
+	if len(kernelSURamdisk) > 0 && kernelSURamdisk[0] != "" {
+		args = slices.Insert(args, slices.Index(args, "-qemu"), "-ramdisk", kernelSURamdisk[0])
+	} else if ksuArgs := m.kernelSULaunchArgsFor(inst); len(ksuArgs) > 0 {
+		args = slices.Insert(args, slices.Index(args, "-qemu"), ksuArgs...)
+	}
 	m.pruneLogs(i)
 	logPath, err := emulatorLogPath(m.Root.LogsDir(), inst.Name)
 	if err != nil {

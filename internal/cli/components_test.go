@@ -74,7 +74,7 @@ func TestComponentsStatus(t *testing.T) {
 	}
 	data := envelope(t, res.stdout)["data"].(map[string]any)
 	comps := data["components"].([]any)
-	if data["root"] != r.Dir || len(comps) != 5 {
+	if data["root"] != r.Dir || len(comps) != 6 {
 		t.Fatalf("%v", data)
 	}
 	for _, c := range comps {

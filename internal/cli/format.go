@@ -715,8 +715,11 @@ func formatComponents(w io.Writer, data any) {
 			fmt.Fprintln(w, componentLine(c))
 		}
 		fmt.Fprintln(w, playStoreStateLine(r.PlayStore))
+		fmt.Fprintln(w, kernelSUStateLine(r.KernelSU))
 	case *components.PlayStoreImportResult:
 		formatImportPlayStore(w, r)
+	case *components.KernelSUImportResult:
+		formatImportKernelSU(w, r)
 	case *components.Result:
 		fetched := false
 		for _, c := range r.Components {

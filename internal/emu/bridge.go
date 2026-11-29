@@ -24,6 +24,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -395,6 +396,19 @@ func (m *Manager) installBridge(ctx context.Context, i int, opt StartOptions, re
 		} else {
 			notWritable = 0
 		}
+		if run.Code == 0 {
+			// Piggyback the bundled guest installer (InstallerX-Revived) onto the same writable pass and cold boot.
+			if changed, ierr := installerXInstallHook(mm, ctx, i); ierr != nil {
+				if errors.Is(ierr, errInstallerXUnsafe) {
+					mm.Log.Warnf("实例 %d 应用安装器回滚后状态异常，跳过本次冷启动: %v；%s", i, ierr,
+						bridgeUpdateRecovery(i, bridgeMarker(m.Root, i), run.LogFile))
+					break
+				}
+				mm.Log.Warnf("实例 %d 没装上应用安装器 InstallerX-Revived，下次开机再试: %v", i, ierr)
+			} else if changed {
+				mm.Log.Infof("实例 %d 已写入应用安装器 InstallerX-Revived，随本次冷启动生效", i)
+			}
+		}
 		// The script installed (0): this cold boot loads the bridge and should be the last one, so it comes back the
 		// way the start was asked for. Not writable yet (3): another round follows, and this boot only prepares,
 		// headless. Should the bridge still be missing after a last boot with the window, the next round's boot is
@@ -448,7 +462,9 @@ func (m *Manager) updateBridge(ctx context.Context, i int, opt StartOptions, res
 
 func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOptions,
 	res *StartResult) (*StartResult, error) {
-	if !m.bridgeOutdated(ctx, i) {
+	bridgeStale := bridgeOutdatedHook(m, ctx, i)
+	installerStale := installerXOutdatedHook(m, ctx, i)
+	if !bridgeStale && !installerStale {
 		return res, nil
 	}
 	col := &logx.Collector{}
@@ -463,35 +479,60 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 		res.Warnings = append(res.Warnings, col.Messages()...)
 		return res, nil
 	}
-	mm.Log.Infof("ModAVD 实例 %d 的执行桥文件和根目录里的载荷不一样（多半是更新过 ModAVD 包）：现在更新，之后冷启动一次", i)
-	if opt.Progress != nil {
-		opt.Progress(Progress{Step: "bridge", Message: fmt.Sprintf("实例 %d 更新 arm64 执行桥", i), Done: 0,
-			Total: progressTotal})
+	needRestart := false
+	var logFile string
+	if bridgeStale {
+		mm.Log.Infof("ModAVD 实例 %d 的执行桥文件和根目录里的载荷不一样（多半是更新过 ModAVD 包）：现在更新，之后冷启动一次", i)
+		if opt.Progress != nil {
+			opt.Progress(Progress{Step: "bridge", Message: fmt.Sprintf("实例 %d 更新 arm64 执行桥", i), Done: 0,
+				Total: progressTotal})
+		}
+		run, err := bridgeScript(mm, ctx, i, "install", false)
+		logFile = run.LogFile
+		switch {
+		case err != nil && errs.As(err).Code == errs.Canceled:
+			res.Warnings = append(res.Warnings, col.Messages()...)
+			return nil, err
+		case err != nil:
+			mm.Log.Warnf("实例 %d 没更新上执行桥，下次开机再试: %v", i, err)
+		case run.Code != 0:
+			mm.Log.Warnf("实例 %d 没更新上执行桥（退出码 %d：%s），下次开机再试；日志 %s", i, run.Code, run.Last, run.LogFile)
+		case strings.Contains(run.Last, "什么都没改"):
+			// the script found the files current after all (mode and label included): nothing to load
+		default:
+			needRestart = true
+		}
 	}
-	run, err := mm.runBridgeScript(ctx, i, "install", false)
-	switch {
-	case err != nil && errs.As(err).Code == errs.Canceled:
-		res.Warnings = append(res.Warnings, col.Messages()...)
-		return nil, err
-	case err != nil:
-		mm.Log.Warnf("实例 %d 没更新上执行桥，下次开机再试: %v", i, err)
-	case run.Code != 0:
-		mm.Log.Warnf("实例 %d 没更新上执行桥（退出码 %d：%s），下次开机再试；日志 %s", i, run.Code, run.Last, run.LogFile)
-	case strings.Contains(run.Last, "什么都没改"):
-		// the script found the files current after all (mode and label included): nothing to load
-	default:
+	if installerStale {
+		changed, ierr := installerXInstallHook(mm, ctx, i)
+		if ierr != nil {
+			if errors.Is(ierr, errInstallerXUnsafe) {
+				mm.Log.Warnf("实例 %d 应用安装器回滚后状态异常，跳过本次冷启动: %v；%s", i, ierr,
+					bridgeUpdateRecovery(i, bridgeMarker(m.Root, i), logFile))
+				res.Warnings = append(res.Warnings, col.Messages()...)
+				return res, nil
+			}
+			mm.Log.Warnf("实例 %d 没装上应用安装器 InstallerX-Revived，下次开机再试: %v", i, ierr)
+		} else if changed {
+			mm.Log.Infof("实例 %d 已写入应用安装器 InstallerX-Revived，随本次冷启动生效", i)
+			needRestart = true
+		}
+	}
+	if needRestart {
 		r2, err := m.bridgeRestart(ctx, i, opt)
 		if err != nil {
 			res.Warnings = append(res.Warnings, col.Messages()...)
 			return nil, errs.Wrap(errs.As(err).Code, err, fmt.Sprintf("实例 %d 更新执行桥后关机再开机失败: %v", i, err)).
-				WithAdvice(bridgeUpdateRecovery(i, bridgeMarker(m.Root, i), run.LogFile))
+				WithAdvice(bridgeUpdateRecovery(i, bridgeMarker(m.Root, i), logFile))
 		}
 		r2.Warnings = append(res.Warnings, r2.Warnings...)
 		res = r2
-		if mm.bridgeOutdated(ctx, i) {
-			mm.Log.Warnf("实例 %d 更新执行桥后冷启动，客体里的文件还是旧的；日志 %s", i, run.LogFile)
-		} else {
-			mm.Log.Infof("实例 %d 的执行桥已更新", i)
+		if bridgeStale {
+			if bridgeOutdatedHook(mm, ctx, i) {
+				mm.Log.Warnf("实例 %d 更新执行桥后冷启动，客体里的文件还是旧的；日志 %s", i, logFile)
+			} else {
+				mm.Log.Infof("实例 %d 的执行桥已更新", i)
+			}
 		}
 	}
 	res.Warnings = append(res.Warnings, col.Messages()...)
@@ -560,10 +601,11 @@ type BridgeResult struct {
 // Hooks for the tests (Bridge without an emulator): how Bridge finds the instance's qemu at first, starts it (in
 // bridgeRestart too), reads the guest's native bridge and runs the script.
 var (
-	bridgeFindQemu = (*Manager).findQemu
-	bridgeStart    func(m *Manager, ctx context.Context, i int, opt StartOptions) (*StartResult, error)
-	bridgeGuest    = (*Manager).guestBridge
-	bridgeScript   = (*Manager).runBridgeScript
+	bridgeFindQemu     = (*Manager).findQemu
+	bridgeStart        func(m *Manager, ctx context.Context, i int, opt StartOptions) (*StartResult, error)
+	bridgeGuest        = (*Manager).guestBridge
+	bridgeScript       = (*Manager).runBridgeScript
+	bridgeOutdatedHook = (*Manager).bridgeOutdated
 )
 
 // bridgeStart is set here: Start reaches bridgeRestart (the bridge step of a boot), so an initializer would be an

@@ -106,6 +106,12 @@ const PlayStoreDir = "playstore"
 // PlayStoreName is the Google Play Store component's name.
 const PlayStoreName = "Google Play 商店"
 
+// KernelSUDir is where the optional KernelSU component files go, under <sdk>.
+const KernelSUDir = "kernelsu"
+
+// KernelSUName is the KernelSU component's name.
+const KernelSUName = "KernelSU"
+
 // PlayStoreComponent is the optional Google Play Store (package playstore): the store and the Google-signed Play
 // services, GSF and Partner Setup taken out of Google's Play image of the same release, kept in <sdk>\playstore. It is
 // not in SDKComponents, so check, components status and AUTO-MAS never count it as missing; only `components fetch

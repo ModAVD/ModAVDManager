@@ -249,3 +249,11 @@ ModAVD/ModAVD#101, Windows only.
 `dpi` is 0 (follow the resolution, the default) or one of 160, 240, 280, 320, 400, 480. It is kept in `mas-avd.json` as `instances.<i>.dpi`, written to config.ini's `hw.lcd.density` before every boot and kept when the resolution changes; `config.dpi` is the DPI of the next boot, `config.dpi_setting` the value set (0 = follow the resolution). `orientation` is `landscape` (the default) or `portrait`, written to config.ini's `hw.initialOrientation`; the canvas stays the wide 1280×720 / 1920×1080, and after boot Android's `user_rotation` is 0 for landscape and 3 for portrait (the emulator sets the same from 0.43.0). `config.orientation` is the current setting. Both take effect at the next boot. Automation such as MAA needs landscape; portrait is for playing yourself.
 
 Tap coordinates on the screen are converted and validated against the size of the current screenshot. When the tier is changed while running, `config` means the setting for the next boot, and the current picture and tap coordinates keep the old size until the restart.
+
+### KernelSU (experimental)
+
+- `POST /api/components/fetch-ksu` returns a root job that downloads and verifies all components from the official releases.
+- `POST /api/components/import-ksu` takes multipart `file` parts and returns a root job. Browser imports require a module digest pinned by Manager.
+- `POST /api/instances/{i}/ksu-install` takes `{}` and `POST /api/instances/{i}/ksu-uninstall` takes `{"purge":false}`. Both return an instance job with `state`, `installed`, `ramdisk_patched`, and `warnings` in the result.
+- `GET /api/instances/{i}/ksu-modules` returns the running instance's `index` and `modules`.
+- `POST /api/instances/{i}/ksu-modules/install` takes multipart `file` parts and `POST /api/instances/{i}/ksu-modules/remove` takes `{"id":"module_id"}`. Both return an instance job. On a partial batch failure, `details.kernelsu_written_modules` is a JSON-array string of module IDs that were written and may take effect on the next boot.

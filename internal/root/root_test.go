@@ -325,6 +325,7 @@ func TestPaths(t *testing.T) {
 		{r.MetadataPath(), d + `\mas-avd.json`},
 		{r.LauncherAPK(), d + `\components\de.jrpie.android.launcher_57.apk`},
 		{r.ImeAPK(), d + `\components\modavd-ime.apk`},
+		{r.InstallerAPK(), d + `\components\installerx-revived.apk`},
 		{r.ManifestPath(), d + `\modavd-manifest.json`},
 	} {
 		if c[0] != c[1] {
@@ -792,7 +793,7 @@ func fakeSDK(t *testing.T, sdk string, buildID string, mark bool) {
 func TestComponentsAndEnsureMetadata(t *testing.T) {
 	r := newRoot(t)
 	comps := r.Components()
-	if len(comps) != 5 {
+	if len(comps) != 6 {
 		t.Fatalf("%d components", len(comps))
 	}
 	var ids []string
@@ -802,7 +803,7 @@ func TestComponentsAndEnsureMetadata(t *testing.T) {
 			t.Errorf("%s installed in an empty root", c.ID)
 		}
 	}
-	if strings.Join(ids, ",") != "platform-tools,emulator,system-image,launcher,ime" {
+	if strings.Join(ids, ",") != "platform-tools,emulator,system-image,launcher,ime,installer" {
 		t.Fatalf("ids %v", ids)
 	}
 	if got := strings.Join(r.Missing(), "、"); got != PlatformToolsName+"、"+EmulatorName+"、"+SystemImageName {
@@ -812,6 +813,7 @@ func TestComponentsAndEnsureMetadata(t *testing.T) {
 	fakeSDK(t, r.SDK(), "mas-35", true)
 	writeFile(t, r.LauncherAPK(), make([]byte, LauncherAPKSize))
 	writeFile(t, r.ImeAPK(), []byte("PK"))
+	writeFile(t, r.InstallerAPK(), []byte("PK"))
 	if m := r.Missing(); len(m) != 0 {
 		t.Fatalf("missing %v", m)
 	}
@@ -822,6 +824,7 @@ func TestComponentsAndEnsureMetadata(t *testing.T) {
 		{ID: "system-image", Name: SystemImageName, Version: "14", Installed: true},
 		{ID: "launcher", Name: LauncherName, Version: "0.2.12", Installed: true, Optional: true},
 		{ID: "ime", Name: ImeName, Installed: true, Optional: true},
+		{ID: "installer", Name: InstallerName, Installed: true, Optional: true},
 	}
 	for k := range want {
 		if comps[k] != want[k] {

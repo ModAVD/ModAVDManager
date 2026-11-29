@@ -217,6 +217,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, mode bootSe
 		// (logPath is this boot's emulator log unless the instance was simply adopted)
 		func() {
 			r.HostIME = m.setupHostIme(ctx, i, mode != setupAdopted, logPath, prog)
+			m.setupGuestInstaller(ctx, i)
 			prog.readyStep(readyStepTune)
 		},
 		// 8) network: Wi-Fi always on (games then skip "not on Wi-Fi" prompts); fastpath sends bulk traffic over

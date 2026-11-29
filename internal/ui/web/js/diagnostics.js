@@ -72,6 +72,7 @@ const MAX_IMPORT = 8; // the server's limit: the five files and the zip, with ro
 let upload = null; // {n, bytes} while an import's files are being handed to the server
 
 export const storeStatus = () => (S.components && S.components.play_store) || null;
+export const ksuStatus = () => (S.components && S.components.kernelsu) || null;
 const storeArchive = () => (storeStatus() || {}).archive || 'x86_64-34_r14.zip';
 const storeDownload = () => `${(((storeStatus() || {}).download_bytes || 1510752654) / 1e9).toFixed(1)} GB`;
 const storeInstallNote = () => (storeStatus() || {}).install_supported === false
@@ -90,7 +91,7 @@ const refusal = (message, advice) => Object.assign(new Error(message), { advice 
 export async function importPlayStore(files) {
   files = [...files];
   if (!files.length) return null;
-  if (activeJob('components') || activeJob('playstore-import') || upload) throw refusal(t('组件正在补全或导入'), t('等它做完再导入'));
+  if (activeJob('components') || activeJob('playstore-import') || activeJob('ksu-import') || upload) throw refusal(t('组件正在补全或导入'), t('等它做完再导入'));
   if (files.length > MAX_IMPORT) throw refusal(t('一次最多选 {max} 个文件', { max: MAX_IMPORT }), t('只要 Google Play 版镜像的压缩包 {file}，或者商店的五个文件', { file: storeArchive() }));
   const empty = files.find((f) => !f.size);
   if (empty) throw refusal(t('{name} 是空文件', { name: empty.name }), t('换成 Google Play 版镜像的压缩包，或者商店的五个文件'));
@@ -103,6 +104,88 @@ export async function importPlayStore(files) {
   } finally {
     upload = null;
     update();
+  }
+}
+
+export async function importKernelSU(files) {
+  files = [...files];
+  if (!files.length) return null;
+  if (activeJob('components') || activeJob('playstore-import') || activeJob('ksu-import') || upload) throw refusal(t('组件正在补全或导入'), t('等它做完再导入'));
+  if (files.length > MAX_IMPORT) throw refusal(t('一次最多选 {max} 个文件', { max: MAX_IMPORT }), t('只要 KernelSU 的五个组件文件（kernelsu.ko、ksuinit、ksud、KernelSU.apk、meta-overlayfs.zip）'));
+  const empty = files.find((f) => !f.size);
+  if (empty) throw refusal(t('{name} 是空文件', { name: empty.name }), t('请重新选择有效的 KernelSU 组件文件'));
+  const fd = new FormData();
+  for (const f of files) fd.append('file', f, f.name);
+  upload = { n: files.length, bytes: files.reduce((n, f) => n + f.size, 0) };
+  update();
+  try {
+    return await startJob(api.post('/api/components/import-ksu', fd));
+  } finally {
+    upload = null;
+    update();
+  }
+}
+
+export function ksuBox() {
+  const b = { sig: null };
+  b.input = h('input', { type: 'file', multiple: true, accept: '.ko,.apk,.zip,*/*', hidden: true, tabindex: '-1', 'aria-hidden': 'true' });
+  b.input.addEventListener('change', () => {
+    const files = [...b.input.files];
+    b.input.value = '';
+    b.local = null;
+    importKernelSU(files).catch((e) => { b.local = e; b.sig = null; fillKSUBox(b); });
+    fillKSUBox(b);
+  });
+  b.own = btn('btn btn-secondary btn-sm', [icon('folder'), t('导入 KernelSU 文件…')], () => { if (b.own.getAttribute('aria-disabled') !== 'true') b.input.click(); });
+  b.download = btn('btn btn-secondary btn-sm', [icon('download'), t('下载 KernelSU 组件')], () => {
+    if (b.download.disabled) return;
+    startJob(api.post('/api/components/fetch-ksu', {})).catch(toastError);
+  });
+  b.pill = h('span', { class: 'pill tone-idle', text: t('没有') });
+  b.state = h('p', { class: 'store-state tone-ok', hidden: true });
+  b.text = h('span');
+  b.cancel = btn('btn btn-ghost btn-sm', t('取消'), () => b.id && A.cancelJob(b.id));
+  b.running = h('div', { class: 'diag-running', role: 'status', hidden: true }, h('span', { class: 'spin' }), b.text, b.cancel);
+  b.err = h('div', { class: 'form-error', role: 'alert', hidden: true });
+  b.choose = h('div', { class: 'diag-actions' }, b.download, b.own);
+  b.note = h('p', { class: 'store-note' });
+  b.links = h('ul');
+  b.el = h('section', { class: 'store-box', 'aria-labelledby': 'ksu-box-t', tabindex: '-1' },
+    h('div', { class: 'store-head' }, h('strong', { id: 'ksu-box-t', text: t('KernelSU 组件（实验）') }), h('span', { class: 'tag', text: t('可选') }), h('span', { class: 'spacer' }), b.pill),
+    b.note, b.links, b.state, b.running, b.err, b.choose, b.input);
+  fillKSUBox(b);
+  return b;
+}
+
+export function fillKSUBox(b) {
+  const st = ksuStatus();
+  const ready = !!(st && st.ready);
+  const imp = activeJob('ksu-import');
+  const last = imp ? null : latestJob('ksu-import');
+  const failed = b.local || (last && last.state === 'failed' ? last.error || {} : null);
+  setText(b.pill, cap(ready ? t('已就绪') : st ? t('没有') : t('未知')));
+  b.pill.className = 'pill tone-' + (ready ? 'ok' : 'idle');
+  setText(b.note, t('导入 kernelsu.ko（需匹配当前内核 {ver}）、ksuinit、ksud、KernelSU.apk 与 meta-overlayfs.zip；就绪后可在实例的「更多操作」里一键启用 KernelSU 并导入 ReZygisk、LSPosed 等模块。', { ver: (st && st.kernel_version) || '—' }));
+  b.download.disabled = !st?.download_available || !!upload || !!imp || !!activeJob('components') || !!activeJob('playstore-import');
+  b.download.title = !st?.download_available ? t('正式模块尚未发布') : '';
+  b.links.replaceChildren(...(st?.files || []).filter(f => f.download_url).map(f =>
+    h('li', {}, h('a', { href: f.download_url, target: '_blank', rel: 'noopener noreferrer', text: f.name }))));
+  attr(b.own, 'aria-disabled', imp || upload ? true : null);
+  b.state.hidden = !ready;
+  if (ready) {
+    setText(b.state, t('KernelSU {ver} 组件已就绪，可在实例的「更多操作」里启用并导入模块。', { ver: st.version || '3.3.1' }));
+  }
+  b.running.hidden = !(imp || upload);
+  b.cancel.hidden = !imp;
+  if (imp) {
+    b.id = imp.id;
+    setText(b.text, t('正在导入：{progress}', { progress: progressText(imp) }));
+  } else if (upload) setText(b.text, t('正在把 {n} 个文件交给后台（共 {bytes}）…', { n: upload.n, bytes: fmtBytes(upload.bytes) }));
+  const sig = failed && !ready && !imp && !upload ? `${failed.message}|${failed.advice}` : '';
+  if (b.sig !== sig) {
+    b.sig = sig;
+    if (sig) showError(b.err, { message: t('没有导入：{reason}', { reason: failed.message || t('原因未知') }), advice: failed.advice });
+    b.err.hidden = !sig;
   }
 }
 

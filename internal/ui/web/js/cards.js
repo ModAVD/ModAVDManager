@@ -12,6 +12,7 @@ import { openProxy, markOf } from './proxy.js';
 import { openViewer, openLogs } from './viewer.js';
 import { openActivity } from './panels.js';
 import { openPlayStore, openGSFID } from './playstore.js';
+import { openKernelSU, openKernelSUModules } from './kernelsu.js';
 import { openGLES32, GLES32_NOTE } from './gles32.js';
 
 const cards = new Map();
@@ -91,9 +92,13 @@ const PILL = { online: [t('运行中'), 'ok'], starting: [t('开机中'), 'warn'
   creating: [t('新建中'), 'warn'], createfail: [t('新建失败'), 'err'] };
 const FAIL = { 'import-game': t('导入游戏失败'), start: t('开机失败'), stop: t('关机失败'), install: t('安装失败'), create: t('新建失败'), 'disk-info': t('查看磁盘占用失败'), 'disk-trim': t('回收磁盘空间失败'), 'disk-compact': t('整理磁盘失败'), clone: t('复制实例失败'),
   'playstore-install': t('补全 Google Play 商店失败'), 'playstore-uninstall': t('移除 Google Play 商店失败'),
+  'ksu-install': t('启用 KernelSU 失败'), 'ksu-uninstall': t('移除 KernelSU 失败'),
+  'ksu-module-install': t('导入 KernelSU 模块失败'), 'ksu-module-remove': t('移除 KernelSU 模块失败'),
   'gles32-on': t('开启报告 GLES 3.2 失败'), 'gles32-off': t('关闭报告 GLES 3.2 失败') };
 // 补全 / 移除 Google Play 商店: stops and boots the instance cold; the card is busy with it the whole time
 const STORE_JOB = { 'playstore-install': [t('补全商店中'), t('正在补全 Google Play 商店…')], 'playstore-uninstall': [t('移除商店中'), t('正在移除 Google Play 商店…')],
+  'ksu-install': [t('启用 KernelSU 中'), t('正在启用 KernelSU…')], 'ksu-uninstall': [t('移除 KernelSU 中'), t('正在移除 KernelSU…')],
+  'ksu-module-install': [t('导入模块中'), t('正在导入 KernelSU 模块…')], 'ksu-module-remove': [t('移除模块中'), t('正在移除 KernelSU 模块…')],
   'gles32-on': [t('改版本中'), t('正在开启报告 GLES 3.2…')], 'gles32-off': [t('改版本中'), t('正在关闭报告 GLES 3.2…')] };
 
 function skeletonFor(v) {
@@ -317,6 +322,7 @@ function menuItems(c) {
     !!(S.list && S.list.game_import_supported) && { label: t('从模拟器导入游戏…'), icon: 'download', disabled: inst.status !== 'online' || !!v.kind, run: async () => (await import('./game-import.js')).openGameImport(i) },
     { label: t('安装 APK…'), icon: 'download', disabled: inst.status !== 'online' || v.kind === 'install', run: () => pickApk(i) },
     ...storeItems(inst, i, fresh || busy || !!v.kind),
+    ...ksuItems(inst, i, fresh || busy || !!v.kind),
     glesItem(inst, i, fresh || busy || !!v.kind),
     // 磁盘占用 reads only (on or off); 回收 needs the guest booted; 整理 rewrites the data disk file, so the instance must be off.
     // Any job running on the instance blocks all three (the server would answer busy).
@@ -348,6 +354,16 @@ function storeItems(inst, i, held) {
     return [remove, { label: t('复制 GSF ID'), icon: 'copy', disabled: held || !online, hint: online ? '' : t('开机后可用'), run: () => openGSFID(i) }];
   }
   return inst.play_store_partial ? [add, remove] : [add];
+}
+
+function ksuItems(inst, i, held) {
+  if (!S.list?.game_import_supported && !S.components?.kernelsu?.install_supported) return [];
+  const remove = { label: t('移除 KernelSU…'), icon: 'x', disabled: held, run: () => openKernelSU(i, 'uninstall') };
+  if (inst.kernelsu) {
+    return [{ label: t('导入 KernelSU 模块…'), icon: 'download', disabled: held, run: () => openKernelSUModules(i) }, remove];
+  }
+  const enable = { label: t('启用 KernelSU（实验）…'), icon: 'plus', disabled: held, run: () => openKernelSU(i, 'install') };
+  return inst.kernelsu_partial ? [enable, remove] : [enable];
 }
 
 // 报告 GLES 3.2（实验）: InstanceInfo.gles32. Boots the instance cold once (gles32.js asks first); the line lives in the

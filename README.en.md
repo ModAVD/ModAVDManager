@@ -457,3 +457,14 @@ The 4 KiB guest helper in `internal/guest/regional/Regional.java` includes its c
   - The program icons (`cmd/modavd-gui/modavd.ico`, `cmd/modavd-gui/rsrc_windows_amd64.syso`, and the images under `internal/ui/web/assets/`) are ModAVD's own icon and are outside this repository's license;
   - `internal/avd/testdata/instances_ref.py` is copied from AUTO-MAS (AGPL-3.0-or-later), is used only for tests, runs in a separate process, and is not compiled into the program.
 - The built exes contain the Go standard library and runtime (BSD-3-Clause).
+
+### KernelSU (experimental)
+
+Available for supported Windows x86_64 Android 14 API 34 images. Import all five components before enabling an instance.
+
+- After the official [ModAVDKernelSU asset](https://github.com/ModAVD/ModAVDKernelSU/releases) is published, download in System Check or run `modavd components fetch --kernelsu`.
+- `modavd components import-ksu <file or folder>…`. For a locally built `kernelsu.ko`, add `--lkm-sha256 <SHA256>` with a digest you have verified. The full kernel release must match.
+- `modavd ksu <i> install|status|modules`, `modavd ksu <i> module install <zip>… [--no-reboot]`, or `modavd ksu <i> module remove <id> [--no-reboot]`.
+- If boot fails, run `modavd ksu <i> uninstall` to restore stock boot. The guest app and data remain by default. `--purge --yes` removes only managed KernelSU-specific data and the app, leaving the shared module directory intact.
+
+Third-party modules run as root inside the guest. Use trusted sources. Apps can still inspect the guest's existing root signals.

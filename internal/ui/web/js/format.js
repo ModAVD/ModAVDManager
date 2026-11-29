@@ -3,9 +3,13 @@ import { t, comma, semi, stop, gap, quote, paren } from './i18n.js';
 // Formatting for people (text through t(); the Chinese text is the key).
 
 export const KIND = { 'import-game': t('从模拟器导入游戏'), start: t('开机'), stop: t('关机'), install: t('安装 APK'), create: t('新建'), components: t('补全组件'), 'collect-info': t('收集问题信息'), 'disk-info': t('磁盘占用'), 'disk-trim': t('回收磁盘空间'), 'disk-compact': t('整理磁盘'), clone: t('复制实例'),
-  'playstore-install': t('补全 Google Play 商店'), 'playstore-uninstall': t('移除 Google Play 商店'), 'playstore-import': t('导入 Google Play 商店的文件'), 'gles32-on': t('开启报告 GLES 3.2'), 'gles32-off': t('关闭报告 GLES 3.2') };
+  'playstore-install': t('补全 Google Play 商店'), 'playstore-uninstall': t('移除 Google Play 商店'), 'playstore-import': t('导入 Google Play 商店的文件'),
+  'ksu-install': t('启用 KernelSU'), 'ksu-uninstall': t('移除 KernelSU'), 'ksu-import': t('导入 KernelSU 组件文件'), 'ksu-module-install': t('导入 KernelSU 模块'), 'ksu-module-remove': t('移除 KernelSU 模块'),
+  'gles32-on': t('开启报告 GLES 3.2'), 'gles32-off': t('关闭报告 GLES 3.2') };
 export const KIND_ICON = { 'import-game': 'download', start: 'power', stop: 'stop', install: 'download', create: 'plus', components: 'download', 'collect-info': 'file', 'disk-info': 'disk', 'disk-trim': 'disk', 'disk-compact': 'disk', clone: 'copy',
-  'playstore-install': 'plus', 'playstore-uninstall': 'x', 'playstore-import': 'download', 'gles32-on': 'plus', 'gles32-off': 'x' };
+  'playstore-install': 'plus', 'playstore-uninstall': 'x', 'playstore-import': 'download',
+  'ksu-install': 'plus', 'ksu-uninstall': 'x', 'ksu-import': 'download', 'ksu-module-install': 'download', 'ksu-module-remove': 'x',
+  'gles32-on': 'plus', 'gles32-off': 'x' };
 export const STATE = { running: t('进行中'), done: t('完成'), failed: t('失败'), canceled: t('已取消') };
 export const STATE_TONE = { running: 'warn', done: 'ok', failed: 'err', canceled: 'idle' };
 
@@ -113,6 +117,23 @@ export function playStoreText(kind, r) {
   const how = r.stopped ? t('实例照原样关着') : r.restarted ? t('实例冷启动过一次') : '';
   const base = kind === 'playstore-install' ? (done ? t('商店已放进实例') : t('商店只放进去了一部分，可以再补全一次'))
     : (done ? t('已移除商店，换回了系统原来的占位应用') : t('没有移除干净，可以再移除一次'));
+  return how ? base + comma() + how + stop() : base + stop();
+}
+
+export function ksuText(kind, r) {
+  if (!r) return '';
+  if (kind === 'ksu-import') {
+    if (r.skipped) return t('五个文件本来就齐全，给的文件也核对无误，没有改动。');
+    const n = (r.used || []).length;
+    const kept = (r.kept || []).length;
+    return kept ? t('已导入 {n} 个文件，原有的 {kept} 个留用，核对无误。', { n, kept }) : t('已导入 {n} 个文件，核对无误。', { n });
+  }
+  const how = r.stopped ? t('实例照原样关着') : r.restarted ? t('实例冷启动过一次') : '';
+  let base = '';
+  if (kind === 'ksu-install') base = r.installed ? t('KernelSU 与 meta-overlayfs 已启用') : t('KernelSU 未完全生效');
+  else if (kind === 'ksu-uninstall') base = t('已恢复原版 ramdisk 启动');
+  else if (kind === 'ksu-module-install') base = t('已刷入 {n} 个模块', { n: (r.installed || []).length });
+  else if (kind === 'ksu-module-remove') base = t('已卸载模块 {id}', { id: r.id || '' });
   return how ? base + comma() + how + stop() : base + stop();
 }
 

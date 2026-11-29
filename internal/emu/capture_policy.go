@@ -210,14 +210,17 @@ func (m *Manager) waitDiagnosticCaptureRuntime(ctx context.Context, i int, timeo
 			owned, ours := m.ownedCapture(i, state)
 			helperOurs := m.ownsCaptureHelper(i, state)
 			for _, client := range clients {
-				if !client.Alive() {
+				// The helper ending its old stream leaves that client exiting for a moment: not yet signaled, so
+				// still alive, but its image path no longer reads (ownedCapture failed on it above too). The scan
+				// read its command line just before, so an unreadable image is a client that is going away, not
+				// an external capture (ModAVD/ModAVD#295). The next round decides without it.
+				image, err := client.ImagePath()
+				if err != nil || !client.Alive() {
 					continue
 				}
-				if helperOurs && captureChildOf(client, host.Process{PID: state.HelperPID, Created: state.HelperCreated}) {
-					image, err := client.ImagePath()
-					if err == nil && capturePathMatches(image, m.Root.AdbExe()) {
-						continue
-					}
+				if helperOurs && captureChildOf(client, host.Process{PID: state.HelperPID, Created: state.HelperCreated}) &&
+					capturePathMatches(image, m.Root.AdbExe()) {
+					continue
 				}
 				if m.pendingOwnedCapture(i, client) {
 					continue

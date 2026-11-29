@@ -357,5 +357,7 @@
   "，放在 %s: 盘（剩余 %s GB": null,
   "；模拟器检查未完成": null,
   "；模拟器检查超时": null,
-  "；模拟器检查退出码 %d：%s": null
+  "；模拟器检查退出码 %d：%s": null,
+  "  KernelSU：有实例 ramdisk 和构建记录": "  KernelSU: instance ramdisk and build record present",
+  "  KernelSU：找到没有构建记录的实例 ramdisk": "  KernelSU: found an instance ramdisk without a build record"
 }

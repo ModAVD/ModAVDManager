@@ -701,6 +701,13 @@ func (c *collector) instanceFilesOf(avdDir string, ini fs.FileInfo, name string)
 			c.L(fmt.Sprintf("  警告：%s.avd 里没有 config.ini", name))
 		}
 	}
+	if isFile(filepath.Join(dir, "modavd-ramdisk.img")) {
+		if isFile(filepath.Join(dir, "modavd-ramdisk.img.json")) {
+			c.L("  KernelSU：有实例 ramdisk 和构建记录")
+		} else {
+			c.L("  KernelSU：找到没有构建记录的实例 ramdisk")
+		}
+	}
 	if line := clocksourceLine(avdDir, name); line != "" {
 		c.L("  " + line)
 	}

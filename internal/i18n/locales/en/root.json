@@ -26,6 +26,7 @@
   "实例 %s 的锁文件打不开: %s（%v）": "Cannot open the lock file of instance %s: %s (%v)",
   "实例目录不存在: %v": "Instance folder does not exist: %v",
   "宿主输入法 org.modavd.ime": "Host input method org.modavd.ime",
+  "应用安装器 InstallerX-Revived": "App installer InstallerX-Revived",
   "尚未固定运行目标": "The run target is not pinned yet",
   "平台工具（adb）": "Platform tools (adb)",
   "建不了目录: %v": "Cannot create the folder: %v",

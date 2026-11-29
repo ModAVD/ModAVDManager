@@ -89,6 +89,12 @@ func fakeAdbServer() int {
 			if err != nil {
 				return
 			}
+			if msg == "host:version" {
+				// What adbProbe asks before every adb run. Unanswered, each run waited out adbProbeTimeout (500 ms)
+				// and the offline tries below no longer fitted offlineRecoverWait on a slow machine.
+				fmt.Fprint(conn, "OKAY00040029")
+				return
+			}
 			if msg == "host:devices" { // the serials registered with this server (ShareWithScriptServer)
 				var list strings.Builder
 				for _, line := range stateLines(state) {
@@ -143,6 +149,7 @@ func fakeAdbClient(args []string) int {
 		}
 		return 1
 	case "get-state":
+		appendState(os.Getenv(fakeAdbStateEnv), "asked:"+serial) // lets a test wait for polls after a registration
 		switch fakeDeviceState(serial) {
 		case "device":
 			fmt.Println("device")
@@ -392,18 +399,22 @@ func TestPrepareForCloseFakeAdb(t *testing.T) {
 
 	// ModAVD/ModAVD#292: an instance the server shows offline. Left as it was, HOME, sync and the shutdown command all
 	// fail on it and qemu is ended without a sync; it gets one try: dropped (reconnect), registered again, online.
+	// The bound of the try is wall-clock time; the fake's adb processes may start slowly on a busy machine. The tests
+	// of what the try does lift the bound out of the way, and those of the bound itself assert no step of the try.
 	t.Run("offline, recovers", func(t *testing.T) {
 		if ok, err := f.c.EnsureServer(ctx, 10*time.Second); err != nil || !ok {
 			t.Fatalf("fake server: %v %v", ok, err)
 		}
 		f.reset(t, "offline:"+serial)
 		stubQemu(t, win.Process{PID: 1}, true)
+		setOfflineRecoverWait(t, 2*time.Minute)
 		start := time.Now()
-		state, reason := f.c.PrepareForClose(ctx, console, 4*time.Second)
+		state, reason := f.c.PrepareForClose(ctx, console, 2*time.Minute)
 		if reason != "" || state != CloseRecovered {
 			t.Errorf("PrepareForClose = %q, %q", state, reason)
 		}
-		if took := time.Since(start); took > 4*time.Second {
+		// back as soon as it is online, not at the end of the bound
+		if took := time.Since(start); took > time.Minute {
 			t.Errorf("took %v", took)
 		}
 		if got := f.kicked(); len(got) != 1 || got[0] != "kicked:"+serial {
@@ -420,21 +431,43 @@ func TestPrepareForCloseFakeAdb(t *testing.T) {
 	t.Run("offline, adbd does not answer", func(t *testing.T) {
 		f.reset(t, "offline:"+serial, "adbd-down:"+serial)
 		stubQemu(t, win.Process{PID: 1}, true)
-		start := time.Now()
-		state, reason := f.c.PrepareForClose(ctx, console, 10*time.Second)
+		setOfflineRecoverWait(t, 2*time.Minute)
+		// Ended once the registration is in and two more get-state polls have seen it still offline: a second try
+		// would have been registered by then.
+		pctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		go func() {
+			defer cancel()
+			for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+				if f.askedAfterRegistration(serial) >= 2 {
+					return
+				}
+			}
+		}()
+		state, reason := f.c.PrepareForClose(pctx, console, 2*time.Minute)
 		// still offline: left to the shutdown commands, not the console path
 		if reason != "" || state != CloseOffline {
+			t.Errorf("PrepareForClose = %q, %q", state, reason)
+		}
+		if len(f.kicked()) != 1 || len(f.registered()) != 1 || f.askedAfterRegistration(serial) < 2 {
+			t.Errorf("dropped %v, registered %v, %d polls after: want one try", f.kicked(), f.registered(),
+				f.askedAfterRegistration(serial))
+		}
+		if f.logs.count("断开重连后仍然不在线") != 1 {
+			t.Errorf("logs = %q", f.logs.msgs)
+		}
+	})
+
+	t.Run("offline, the try ends after offlineRecoverWait", func(t *testing.T) {
+		f.reset(t, "offline:"+serial, "adbd-down:"+serial)
+		stubQemu(t, win.Process{PID: 1}, true)
+		start := time.Now()
+		if state, reason := f.c.PrepareForClose(ctx, console, 10*time.Second); reason != "" || state != CloseOffline {
 			t.Errorf("PrepareForClose = %q, %q", state, reason)
 		}
 		// the try takes at most offlineRecoverWait after the first get-state, however long the timeout
 		if took := time.Since(start); took > offlineRecoverWait+3*time.Second {
 			t.Errorf("took %v, want the first get-state and at most %v", took, offlineRecoverWait)
-		}
-		if len(f.kicked()) != 1 || len(f.registered()) != 1 {
-			t.Errorf("dropped %v, registered %v: want one try", f.kicked(), f.registered())
-		}
-		if f.logs.count("断开重连后仍然不在线") != 1 {
-			t.Errorf("logs = %q", f.logs.msgs)
 		}
 	})
 
@@ -452,14 +485,39 @@ func TestPrepareForCloseFakeAdb(t *testing.T) {
 	t.Run("offline, the try fits what is left of the timeout", func(t *testing.T) {
 		f.reset(t, "offline:"+serial, "adbd-down:"+serial)
 		stubQemu(t, win.Process{PID: 1}, true)
+		// The timeout, not offlineRecoverWait, ends the try; it leaves the first get-state seconds to answer.
+		setOfflineRecoverWait(t, 2*time.Minute)
+		const timeout = 3 * time.Second
 		start := time.Now()
-		if state, _ := f.c.PrepareForClose(ctx, console, 800*time.Millisecond); state != CloseOffline {
+		if state, _ := f.c.PrepareForClose(ctx, console, timeout); state != CloseOffline {
 			t.Errorf("state = %q", state)
 		}
-		if took := time.Since(start); took > 800*time.Millisecond+time.Second {
-			t.Errorf("took %v with an 800 ms timeout", took)
+		if took := time.Since(start); took > timeout+time.Second {
+			t.Errorf("took %v with a %v timeout", took, timeout)
 		}
 	})
+}
+
+// setOfflineRecoverWait sets offlineRecoverWait for the rest of the test.
+func setOfflineRecoverWait(t *testing.T, d time.Duration) {
+	t.Helper()
+	saved := offlineRecoverWait
+	offlineRecoverWait = d
+	t.Cleanup(func() { offlineRecoverWait = saved })
+}
+
+// askedAfterRegistration counts the get-state calls of serial the fake answered after its last registration.
+func (f *fakeAdb) askedAfterRegistration(serial string) int {
+	n := -1
+	for _, line := range stateLines(f.state) {
+		switch {
+		case strings.HasPrefix(line, "registered:"):
+			n = 0
+		case line == "asked:"+serial && n >= 0:
+			n++
+		}
+	}
+	return max(n, 0)
 }
 
 // What the boot watch uses to tell a restarted private server (ModAVD/ModAVD#292): ServerStarts counts the servers

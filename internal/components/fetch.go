@@ -107,6 +107,8 @@ const (
 
 // Options of a fetch.
 type Options struct {
+	// KernelSULKMSHA256 explicitly trusts a locally verified LKM at import.
+	KernelSULKMSHA256 string
 	// AcceptLicense: do not ask (the script's -AcceptLicense, for automation). The license is still fetched and shown,
 	// and nothing is downloaded when it cannot be fetched.
 	AcceptLicense bool

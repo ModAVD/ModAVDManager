@@ -866,8 +866,9 @@ func stateOf(serial string, res Result) string {
 }
 
 // offlineRecoverWait bounds recoverOffline: dropping the connection, registering the instance again and its
-// get-state polls (registering and coming back online measured at about 0.5 s).
-const offlineRecoverWait = 2 * time.Second
+// get-state polls (registering and coming back online measured at about 0.5 s). A variable for the tests: the fake
+// adb's processes start more slowly on a busy CI machine than a real adb.
+var offlineRecoverWait = 2 * time.Second
 
 // recoverForClose is PrepareForClose for an instance the server shows offline: recoverOffline within
 // offlineRecoverWait, at most what is left of timeout (from started), only for this root's own qemu. CloseRecovered

@@ -38,6 +38,13 @@ const (
 	kindPlayStoreUninstall = "playstore-uninstall"
 	kindPlayStoreImport    = "playstore-import"
 
+	// KernelSU (kernelsu.go): component import, per-instance enable/disable, and module install/remove
+	kindKernelSUInstall       = "ksu-install"
+	kindKernelSUUninstall     = "ksu-uninstall"
+	kindKernelSUImport        = "ksu-import"
+	kindKernelSUModuleInstall = "ksu-module-install"
+	kindKernelSUModuleRemove  = "ksu-module-remove"
+
 	// the reported GLES 3.2 (gles32.go): an instance's switch on and off
 	kindGLES32On  = "gles32-on"
 	kindGLES32Off = "gles32-off"
@@ -88,6 +95,16 @@ func kindLabel(kind string) string {
 		return "移除 Google Play 商店"
 	case kindPlayStoreImport:
 		return "导入 Google Play 商店的文件"
+	case kindKernelSUInstall:
+		return "启用 KernelSU"
+	case kindKernelSUUninstall:
+		return "移除 KernelSU"
+	case kindKernelSUImport:
+		return "导入 KernelSU 组件文件"
+	case kindKernelSUModuleInstall:
+		return "导入 KernelSU 模块"
+	case kindKernelSUModuleRemove:
+		return "移除 KernelSU 模块"
 	case kindGLES32On:
 		return "开启报告 GLES 3.2"
 	case kindGLES32Off:
@@ -98,13 +115,17 @@ func kindLabel(kind string) string {
 	return kind
 }
 
-// sdkJob: a root job that writes the root's sdk\ (components fetch, the store's import). bootJob: an instance job that
+// sdkJob: a root job that writes the root's sdk\ (components fetch, the store's import, KernelSU import). bootJob: an instance job that
 // boots the instance, so reads sdk\. The two never run at the same time.
-func sdkJob(kind string) bool { return kind == kindComponents || kind == kindPlayStoreImport }
+func sdkJob(kind string) bool {
+	return kind == kindComponents || kind == kindPlayStoreImport || kind == kindKernelSUImport
+}
 
 func bootJob(kind string) bool {
 	switch kind {
-	case kindStart, kindCreate, "restart", kindPlayStoreInstall, kindPlayStoreUninstall, kindGLES32On, kindGLES32Off:
+	case kindStart, kindCreate, "restart", kindPlayStoreInstall, kindPlayStoreUninstall,
+		kindKernelSUInstall, kindKernelSUUninstall, kindKernelSUModuleInstall, kindKernelSUModuleRemove,
+		kindGLES32On, kindGLES32Off:
 		return true
 	}
 	return false
