@@ -32,6 +32,14 @@ func startFakeAdb(t *testing.T, data scenarioAdb) *fakeAdb {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// fakeNetshOut reserves 50000–50059. A fake adb the system happened to put there made the summary say the adb
+	// server's port is reserved (once in a few hundred runs): hold that port and take another one.
+	for held := 0; inFakeReservedRange(ln.Addr().(*net.TCPAddr).Port) && held < 64; held++ {
+		t.Cleanup(func(l net.Listener) func() { return func() { l.Close() } }(ln))
+		if ln, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	f := &fakeAdb{ln: ln, data: data}
 	t.Cleanup(func() { ln.Close() })
 	go func() {
@@ -50,6 +58,9 @@ func startFakeAdb(t *testing.T, data scenarioAdb) *fakeAdb {
 }
 
 func (f *fakeAdb) port() int { return f.ln.Addr().(*net.TCPAddr).Port }
+
+// inFakeReservedRange: the port is in the range fakeNetshOut reserves.
+func inFakeReservedRange(port int) bool { return port >= 50000 && port <= 50059 }
 
 func (f *fakeAdb) seen() (int, []string) {
 	f.mu.Lock()
