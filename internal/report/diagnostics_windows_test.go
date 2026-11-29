@@ -48,15 +48,23 @@ func TestDiagnosticCollectZipAndLive(t *testing.T) {
 		if !strings.Contains(string(files["live/mas_1-"+tag+".txt"]), "evidence-") {
 			t.Fatalf("missing live output for %s", tag)
 		}
-		if _, ok := files["live/mas_3-"+tag+".txt"]; ok {
-			t.Fatalf("ordinary instance got %s", tag)
+		// the kernel log is taken from every running instance (ModAVD/ModAVD#89), the rest only with diagnostics
+		if _, ok := files["live/mas_3-"+tag+".txt"]; ok != (tag == "dmesg") {
+			t.Fatalf("ordinary instance %s: taken %v", tag, ok)
 		}
 	}
 	_, requests := f.adb.seen()
+	dmesg := 0
 	for _, req := range requests {
-		if strings.HasPrefix(req, "emulator-20030 ") && (strings.Contains(req, "/proc/meminfo") || strings.Contains(req, "su 0 dmesg")) {
+		if strings.HasPrefix(req, "emulator-20030 ") && strings.Contains(req, "/proc/meminfo") {
 			t.Fatalf("ordinary guest queried: %s", req)
 		}
+		if strings.Contains(req, "su 0 dmesg") {
+			dmesg++
+		}
+	}
+	if dmesg != 2 {
+		t.Fatalf("dmesg asked %d times, want once per running instance (2): %q", dmesg, requests)
 	}
 }
 
