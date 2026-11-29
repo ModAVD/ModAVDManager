@@ -271,6 +271,7 @@
   "已生效": "In effect",
   "已用%s补全 Google Play 商店：%s\n": "Completed the Google Play Store with %s: %s\n",
   "已装": "Installed",
+  "已装 Google Play 商店": "Google Play Store installed",
   "已装好：%s（版本 %s）\n": "Installed: %s (version %s)\n",
   "已转发：TCP %d 个（失败 %d），DNS %d 次（失败 %d），UDP 丢了 %d 个包\n": "Forwarded: TCP %d (failed %d), DNS %d times (failed %d), UDP dropped %d packets\n",
   "已重新打开管理器": "Reopened the manager",

@@ -10,6 +10,7 @@ import (
 
 	"modavd/internal/emu"
 	"modavd/internal/errs"
+	"modavd/internal/i18n"
 )
 
 func TestDisplayWidth(t *testing.T) {
@@ -89,6 +90,50 @@ func TestFormatListTable(t *testing.T) {
 	if !strings.Contains(out, "ModAVD 版本未知") || !strings.Contains(out, `SDK：C:\sdk-src\sdk-mas35（mas-avd.json 的 sdkRoot）`) ||
 		!strings.Contains(out, "还没有实例") {
 		t.Errorf("empty list = %q", out)
+	}
+}
+
+// TestFormatListPlayStore (ModAVD/ModAVD#298): an instance with the Google Play Store says so in 备注, after the
+// other notes; a partial install and an instance without the store say nothing. The English table translates it.
+// --json is unchanged: the same play_store field, no note.
+func TestFormatListPlayStore(t *testing.T) {
+	alone := sampleInstance(0)
+	alone.Status, alone.Initialized, alone.PlayStore = emu.StatusOffline, true, true
+	with := sampleInstance(1)
+	with.Status, with.Busy, with.SoftwareRenderer, with.PlayStore = emu.StatusStarting, "starting", true, true
+	none := sampleInstance(2)
+	none.Initialized = true
+	partial := sampleInstance(3)
+	partial.Initialized, partial.PlayStorePartial = true, true
+	r := &emu.ListResult{RootInfo: emu.RootInfo{Root: `D:\r`}, Instances: []emu.InstanceInfo{alone, with, none, partial}}
+	var buf bytes.Buffer
+	formatList(&buf, r)
+	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+	rows := lines[len(lines)-4:]
+	if !strings.HasSuffix(rows[0], "  已装 Google Play 商店") {
+		t.Errorf("store alone: %q", rows[0])
+	}
+	if !strings.HasSuffix(rows[1], "  正在开机，未初始化，软件渲染，已装 Google Play 商店") {
+		t.Errorf("store with other notes: %q", rows[1])
+	}
+	for _, row := range rows[2:] {
+		if strings.Contains(row, "商店") || !strings.HasSuffix(row, "60") {
+			t.Errorf("no store, nothing in 备注: %q", row)
+		}
+	}
+
+	buf.Reset()
+	formatList(i18n.Writer(&buf, i18n.English), r)
+	if out := buf.String(); !strings.Contains(out, "  Google Play Store installed\n") ||
+		!strings.Contains(out, "Software rendering, Google Play Store installed\n") || i18n.HasHan(out) {
+		t.Errorf("English:\n%s", out)
+	}
+
+	buf.Reset()
+	writeJSONLine(&buf, okEnvelope{OK: true, Data: r})
+	if out := buf.String(); strings.Contains(out, "已装") || strings.Count(out, `"play_store":true`) != 2 ||
+		strings.Count(out, `"play_store_partial":true`) != 1 {
+		t.Errorf("json: %s", out)
 	}
 }
 

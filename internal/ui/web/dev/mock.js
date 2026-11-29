@@ -135,12 +135,12 @@ function setup(sc) {
     db.check = 'warn';
     mk(0, '明日方舟 · 主号', { status: 'online', upMin: 133, scene: 0 });
     mk(1, '明日方舟 · 小号', { status: 'online', upMin: 131, scene: 1, mem: 4096, cpu: 4 });
-    mk(2, '星穹铁道', { status: 'online', upMin: 58, scene: 3 });
+    mk(2, '星穹铁道', { status: 'online', upMin: 58, scene: 3, store: true });
     mk(3, '重返未来 1999', { status: 'starting', upMin: 0.3, scene: 2 });
     mk(4, '蔚蓝档案', { status: 'online', upMin: 12, scene: 2, fps: 30 });
     mk(6, '碧蓝航线', { status: 'offline', mem: 4096, cpu: 4, fps: 30, disk: 48, ds: { free_bytes: 1932735283, total_bytes: 47 * 2 ** 30, low: true,
       state: 'low', message: '数据盘只剩 1.8 GB（共 47.0 GB）', advice: '改成自动扩盘：modavd set 6 --data-gb auto；或者改大：modavd set 6 --data-gb 72（下次开机生效）' } });
-    mk(7, '日常备用', { status: 'online', upMin: 7, scene: 1, sw: true, mem: 3072, cpu: 2, fps: 30 });
+    mk(7, '日常备用', { status: 'online', upMin: 7, scene: 1, sw: true, mem: 3072, cpu: 2, fps: 30, store: true });
     mk(8, '', { status: 'offline', initialized: false, disk: 32 });
     mk(9, '公主连结', { status: 'offline', mem: 5120, cpu: 4, bridge: 'off', ds: { host_free_bytes: 12 * 2 ** 30,
       state: 'host_low', message: '宿主盘只剩 12.0 GB：自动扩盘的数据盘随写入增长，宿主盘满了游戏会写不进去', advice: '腾出宿主盘的空间' } });

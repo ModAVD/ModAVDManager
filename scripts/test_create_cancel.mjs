@@ -161,7 +161,10 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
     dialogs.push(ctl);
     return ctl;
   };
-  const context = vm.createContext({ requestAnimationFrame: noop, document: { visibilityState: 'hidden' } });
+  // what cards.js's initGrid touches, so that makeCard builds a whole card
+  const context = vm.createContext({ requestAnimationFrame: noop, setInterval: noop, addEventListener: noop,
+    IntersectionObserver: class { observe() {} unobserve() {} },
+    document: { visibilityState: 'hidden', addEventListener: noop, getElementById: () => h('input') } });
   const base = new URL('../internal/ui/web/js/', import.meta.url);
   const cache = new Map();
   let state;
@@ -210,7 +213,7 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
       ? new vm.SyntheticModule(Object.keys(values), function() {
         for (const [key, value] of Object.entries(values)) this.setExport(key, value);
       }, { context })
-      : new vm.SourceTextModule(text + (name === 'cards.js' ? '\nexport { updateCard };' : ''), { context });
+      : new vm.SourceTextModule(text + (name === 'cards.js' ? '\nexport { makeCard, updateCard };' : ''), { context });
     cache.set(name, mod);
     await mod.link(specifier => load(specifier.replace(/^\.\//, '')));
     return mod;
@@ -238,10 +241,18 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
     submit: () => settings.options.onSubmit(),
     updateCard(inst) {
       const c = { i: 3, url: null, visible: false, next: 0, fail: 0 };
-      for (const key of ['el', 'title', 'sub', 'cfg', 'pillText', 'pill', 'adb', 'copy', 'more', 'view', 'peek', 'pmark', 'notes', 'screen', 'primary', 'phText']) c[key] = h('div');
+      for (const key of ['el', 'title', 'sub', 'cfg', 'pillText', 'pill', 'adb', 'copy', 'more', 'view', 'peek', 'pmark', 'smark', 'notes', 'screen', 'primary', 'phText']) c[key] = h('div');
       cards.namespace.updateCard(c, inst);
       return c;
     },
+    // a card as the grid builds it (makeCard), then patched with inst
+    makeCard(inst) {
+      if (!this.gridReady) { cards.namespace.initGrid(h('div')); this.gridReady = true; }
+      const c = cards.namespace.makeCard(inst.index);
+      cards.namespace.updateCard(c, inst);
+      return c;
+    },
+    patchCard: (c, inst) => cards.namespace.updateCard(c, inst),
   };
 }
 
@@ -479,4 +490,26 @@ test('cards add only a short diagnostics mark and retain their normal subtitle',
     assert.equal(h.updateCard({ ...inst, diagnostics: false }).sub.textContent, '编号 3');
     assert.equal(h.updateCard({ ...inst, diagnostics: undefined }).sub.textContent, '编号 3');
   }
+});
+
+// ModAVD/ModAVD#298: an instance with the Google Play Store has a bag mark after its title, named for screen readers
+// and on hover; without the store (or after a partial install) the mark is hidden. It follows the instance's updates.
+test('cards mark an instance that has the Google Play Store', async () => {
+  const h = await settingsHarness();
+  const c = h.makeCard({ ...h.inst, play_store: true });
+  const tline = descendants(c.el).find((x) => x.className === 'card-tline');
+  assert.deepEqual(tline.childNodes, [c.title, c.pmark, c.smark]);
+  assert.equal(c.smark.className, 'smark');
+  assert.equal(c.smark.getAttribute('role'), 'img');
+  assert.equal(c.smark.getAttribute('aria-label'), '已装 Google Play 商店');
+  assert.equal(c.smark.getAttribute('title'), '已装 Google Play 商店');
+  assert.equal(c.smark.childNodes[0].tagName, 'SVG');
+  assert.equal(c.smark.hidden, false);
+  // the same card, patched: the store removed, then only partly added
+  h.patchCard(c, { ...h.inst, play_store: false });
+  assert.equal(c.smark.hidden, true);
+  h.patchCard(c, { ...h.inst, play_store: false, play_store_partial: true });
+  assert.equal(c.smark.hidden, true);
+  assert.equal(h.makeCard({ ...h.inst }).smark.hidden, true);
+  assert.equal(h.updateCard({ ...h.inst, play_store: true }).smark.hidden, false);
 });

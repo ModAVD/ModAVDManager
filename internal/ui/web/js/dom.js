@@ -108,6 +108,8 @@ const I = {
   auto: '<circle cx="12" cy="12" r="8.25"/><path d="M12 3.75a8.25 8.25 0 0 1 0 16.5z" fill="currentColor" stroke="none"/>',
   bulb: '<path d="M9.5 17.5h5M10.25 20.25h3.5"/><path d="M12 3.75a5.75 5.75 0 0 0-3.4 10.4c.55.4.9 1.05.9 1.75v.1h5v-.1c0-.7.35-1.35.9-1.75A5.75 5.75 0 0 0 12 3.75z"/>',
   stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/>',
+  // a plain shopping bag: the Google Play Store is in (not Google Play's own mark)
+  bag: '<path d="M5.75 8.25h12.5l-.85 10.6a2 2 0 0 1-2 1.9h-6.8a2 2 0 0 1-2-1.9z"/><path d="M9 10.75V7.5a3 3 0 0 1 6 0v3.25"/>',
   cards: '<rect x="4.25" y="4.75" width="6.5" height="6.25" rx="1.75"/><rect x="13.25" y="4.75" width="6.5" height="6.25" rx="1.75"/><rect x="4.25" y="13" width="6.5" height="6.25" rx="1.75"/><rect x="13.25" y="13" width="6.5" height="6.25" rx="1.75"/>',
   rows: '<path d="M9.75 6.75h9.5M9.75 12h9.5M9.75 17.25h9.5"/><circle cx="5.5" cy="6.75" r="1.25" fill="currentColor" stroke="none"/><circle cx="5.5" cy="12" r="1.25" fill="currentColor" stroke="none"/><circle cx="5.5" cy="17.25" r="1.25" fill="currentColor" stroke="none"/>',
 };
