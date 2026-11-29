@@ -252,7 +252,11 @@
   "请用与当前内核完全匹配的受信构建，自编模块需用 --lkm-sha256 显式确认 SHA-256": "Use a trusted build for the exact current kernel. For a local build, confirm the SHA-256 with --lkm-sha256.",
   "KernelSU 不支持完整版本为 %s 的内核": "KernelSU is not available for kernel release %s",
   "当前系统不支持 KernelSU 组件下载": "KernelSU component downloads are unavailable on this operating system",
-  "KernelSU 模块的正式下载尚未开放": "The official KernelSU module download is not yet available",
+  "正式的 KernelSU 模块尚未发布，还不能下载": "The official KernelSU module has not been released yet, so it cannot be downloaded",
+  "自己编的模块可以导入：modavd components import-ksu <文件或文件夹> --lkm-sha256 <kernelsu.ko 的 SHA-256>": "A module you built yourself can be imported: modavd components import-ksu <file or folder> --lkm-sha256 <SHA-256 of kernelsu.ko>",
+  "正式的 KernelSU 模块尚未发布，管理器里还不能导入 kernelsu.ko；%v": "The official KernelSU module has not been released yet, so the manager cannot import kernelsu.ko. %v",
+  "管理器里只能导入正式发布的 KernelSU 模块，可以点「下载 KernelSU 组件」获取；%v": "The manager imports only the officially released KernelSU module; click \"Download KernelSU components\" to get it. %v",
+  "自己编的模块请在命令行导入：modavd components import-ksu <文件> --lkm-sha256 <它的 SHA-256>": "Import a module you built yourself on the command line: modavd components import-ksu <file> --lkm-sha256 <its SHA-256>",
   "使用本地 SDK 时不能下载 KernelSU 组件": "KernelSU components cannot be downloaded with a local SDK override",
   "下载 KernelSU 文件失败：%v": "Failed to download KernelSU file: %v",
   "下载的 KernelSU 文件大小或 SHA-256 不匹配：%s": "Downloaded KernelSU file has a mismatched size or SHA-256: %s"

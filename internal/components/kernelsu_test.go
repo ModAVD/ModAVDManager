@@ -128,6 +128,51 @@ func TestImportKernelSUAndState(t *testing.T) {
 	}
 }
 
+// TestKernelSULKMAdvice: a refused kernelsu.ko from the command line names --lkm-sha256; from the manager's page,
+// which cannot pass it, it says whether the official module is out (the 下载 button, or not yet) and gives the whole
+// command for a self-built one.
+func TestKernelSULKMAdvice(t *testing.T) {
+	profile, _ := withKernelSUTestProfile(t)
+	ko := filepath.Join(t.TempDir(), "kernelsu.ko")
+	if err := os.WriteFile(ko, makeSyntheticLKM(profile.KernelRelease+" SMP preempt mod_unload modversions custom"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	unpublished := profile
+	unpublished.Files = append([]kernelsu.File(nil), profile.Files...)
+	unpublished.Files[0].Size, unpublished.Files[0].SHA256 = 0, ""
+	published := profile
+	published.Files = append([]kernelsu.File(nil), profile.Files...)
+	for i := range published.Files {
+		published.Files[i].DownloadURL = "https://github.com/example/project/releases/download/v1/" + published.Files[i].Name
+	}
+	for _, c := range []struct {
+		name      string
+		profile   kernelsu.Profile
+		fromPage  bool
+		want, not []string
+	}{
+		{"command line", unpublished, false, []string{"--lkm-sha256"}, []string{"下载 KernelSU 组件"}},
+		{"page, not published", unpublished, true, []string{"尚未发布", "modavd components import-ksu", "--lkm-sha256"}, []string{"下载 KernelSU 组件"}},
+		{"page, published", published, true, []string{"下载 KernelSU 组件", "modavd components import-ksu"}, []string{"尚未发布"}},
+	} {
+		_, err := classifyKernelSUImport([]ImportFile{{Path: ko}}, c.profile, c.profile.KernelRelease, "", c.fromPage)
+		if errs.CodeOf(err) != errs.ComponentsRejected {
+			t.Fatalf("%s: want the module refused, got %v", c.name, err)
+		}
+		advice := errs.As(err).Advice
+		for _, w := range c.want {
+			if !strings.Contains(advice, w) {
+				t.Errorf("%s: advice %q lacks %q", c.name, advice, w)
+			}
+		}
+		for _, n := range c.not {
+			if strings.Contains(advice, n) {
+				t.Errorf("%s: advice %q should not say %q", c.name, advice, n)
+			}
+		}
+	}
+}
+
 func TestFetchKernelSURequiresMatchingDownloads(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("KernelSU import is Windows-only")
@@ -161,6 +206,9 @@ func TestFetchKernelSURequiresMatchingDownloads(t *testing.T) {
 	ctx := context.Background()
 	if _, err := FetchKernelSU(ctx, r, Options{}); errs.CodeOf(err) != errs.NotReady || calls != 0 {
 		t.Fatalf("unpublished module: %v, downloads %d", err, calls)
+	} else if e := errs.As(err); !strings.Contains(e.Message, "尚未发布") ||
+		!strings.Contains(e.Advice, "components import-ksu") || !strings.Contains(e.Advice, "--lkm-sha256") {
+		t.Fatalf("unpublished module: the error should say so and how to import a self-built one: %q / %q", e.Message, e.Advice)
 	}
 	for i := range profile.Files {
 		profile.Files[i].DownloadURL = "https://github.com/example/project/releases/download/v1/" + profile.Files[i].Name

@@ -42,7 +42,8 @@ func FetchKernelSU(ctx context.Context, r *root.Root, o Options) (*KernelSUImpor
 	}
 	profile := kernelSUProfile()
 	if !kernelSUDownloadReady(profile) {
-		return nil, errs.New(errs.NotReady, "KernelSU 模块的正式下载尚未开放")
+		return nil, errs.New(errs.NotReady, "正式的 KernelSU 模块尚未发布，还不能下载").
+			WithAdvice("自己编的模块可以导入：modavd components import-ksu <文件或文件夹> --lkm-sha256 <kernelsu.ko 的 SHA-256>")
 	}
 	if r.LocalSDKRoot() != "" {
 		return nil, errs.New(errs.NotReady, "使用本地 SDK 时不能下载 KernelSU 组件")

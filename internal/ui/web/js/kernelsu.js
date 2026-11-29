@@ -76,7 +76,7 @@ function needKSUFiles() {
   toast({
     tone: 'info',
     title: t('先导入 KernelSU 组件文件'),
-    text: t('这个目录还没有齐全的 KernelSU 五个文件：在下面导入后，再给实例启用。'),
+    text: t('这个目录还没有齐全的 KernelSU 五个文件：在下面下载或导入后，再给实例启用。'),
     timeout: 8000,
   });
 }

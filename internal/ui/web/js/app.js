@@ -177,6 +177,7 @@ A.loadInstances();
 loadJobs();
 loadUpdate();
 runCheck(false);
+A.reloadComponents();
 
 const probe = () => api.get('/api/info').then((info) => { S.info = info; }).catch((e) => { if (e.status === 401) { S.conn = 'auth'; update(); } });
 let staleTimer = 0;

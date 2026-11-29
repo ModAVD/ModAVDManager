@@ -3,7 +3,7 @@
 
 import { t, colon } from './i18n.js';
 import { h, icon, btn, ibtn, keyed, setText, attr } from './dom.js';
-import { S, lastJob, rootBlocked } from './store.js';
+import { S, lastJob, rootBlocked, ksuOffered } from './store.js';
 import { label, ownTitle, stripInst, pct, cfgText } from './format.js';
 import * as A from './actions.js';
 import { openMenu } from './ui.js';
@@ -356,14 +356,15 @@ function storeItems(inst, i, held) {
   return inst.play_store_partial ? [add, remove] : [add];
 }
 
+// KernelSU (实验): 启用 only where the root offers it (ksuOffered: its files are there, or the official module can be
+// downloaded). An instance that has KernelSU, even partly, keeps 移除 (the way back to the stock boot) whatever the root.
 function ksuItems(inst, i, held) {
-  if (!S.list?.game_import_supported && !S.components?.kernelsu?.install_supported) return [];
   const remove = { label: t('移除 KernelSU…'), icon: 'x', disabled: held, run: () => openKernelSU(i, 'uninstall') };
   if (inst.kernelsu) {
     return [{ label: t('导入 KernelSU 模块…'), icon: 'download', disabled: held, run: () => openKernelSUModules(i) }, remove];
   }
-  const enable = { label: t('启用 KernelSU（实验）…'), icon: 'plus', disabled: held, run: () => openKernelSU(i, 'install') };
-  return inst.kernelsu_partial ? [enable, remove] : [enable];
+  const enable = ksuOffered() ? [{ label: t('启用 KernelSU（实验）…'), icon: 'plus', disabled: held, run: () => openKernelSU(i, 'install') }] : [];
+  return inst.kernelsu_partial ? [...enable, remove] : enable;
 }
 
 // 报告 GLES 3.2（实验）: InstanceInfo.gles32. Boots the instance cold once (gles32.js asks first); the line lives in the

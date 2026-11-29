@@ -98,7 +98,7 @@ func (b *realDiagBackend) FetchKernelSU(ctx context.Context, progress func(DiagP
 }
 
 func (b *realDiagBackend) ImportKernelSU(ctx context.Context, files []components.ImportFile, progress func(DiagProgress)) (*components.KernelSUImportResult, error) {
-	return diagImportKSU(ctx, b.r, files, components.Options{Log: b.log, Progress: func(p components.Progress) {
+	return diagImportKSU(ctx, b.r, files, components.Options{Log: b.log, KernelSUFromPage: true, Progress: func(p components.Progress) {
 		if progress != nil {
 			progress(diagProgressFromComponent(p))
 		}

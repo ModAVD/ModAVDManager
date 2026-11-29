@@ -323,7 +323,7 @@ func ImportKernelSU(ctx context.Context, r *root.Root, files []ImportFile, o Opt
 	if wantKernel != profile.KernelRelease {
 		return nil, importRejected(ImportReasonMismatch, "KernelSU 不支持完整版本为 %s 的内核", wantKernel)
 	}
-	items, err := classifyKernelSUImport(files, profile, wantKernel, strings.ToLower(strings.TrimSpace(o.KernelSULKMSHA256)))
+	items, err := classifyKernelSUImport(files, profile, wantKernel, strings.ToLower(strings.TrimSpace(o.KernelSULKMSHA256)), o.KernelSUFromPage)
 	if err != nil {
 		return nil, err
 	}
@@ -493,7 +493,21 @@ func (f *fetcher) placeKernelSU(extracted, target, wantKernel string) (setAside 
 	return setAside, nil
 }
 
-func classifyKernelSUImport(files []ImportFile, profile kernelsu.Profile, wantKernel, trusted string) ([]ksuImportItem, error) {
+// kernelSULKMAdvice is what to do about a refused kernelsu.ko. The command line can pass --lkm-sha256; the manager's
+// page (fromPage) cannot, so there it says whether the official module can be downloaded and names the whole command
+// for a self-built one.
+func kernelSULKMAdvice(profile kernelsu.Profile, fromPage bool) string {
+	if !fromPage {
+		return "请用与当前内核完全匹配的受信构建，自编模块需用 --lkm-sha256 显式确认 SHA-256"
+	}
+	const own = "自己编的模块请在命令行导入：modavd components import-ksu <文件> --lkm-sha256 <它的 SHA-256>"
+	if !kernelSUDownloadReady(profile) {
+		return "正式的 KernelSU 模块尚未发布，管理器里还不能导入 kernelsu.ko；" + own
+	}
+	return "管理器里只能导入正式发布的 KernelSU 模块，可以点「下载 KernelSU 组件」获取；" + own
+}
+
+func classifyKernelSUImport(files []ImportFile, profile kernelsu.Profile, wantKernel, trusted string, fromPage bool) ([]ksuImportItem, error) {
 	lkmSlot := -1
 	for k, f := range profile.Files {
 		if f.IsLKM {
@@ -527,7 +541,7 @@ func classifyKernelSUImport(files []ImportFile, profile kernelsu.Profile, wantKe
 				vm, verr := validateKernelSULKM(data, wantKernel, profile.Files[lkmSlot], trusted)
 				if verr != nil {
 					return nil, importRejected(ImportReasonMismatch, "%s 不是匹配当前系统镜像内核（%s）的 KernelSU 内核模块：%v", in.name(), wantKernel, verr).
-						WithAdvice("请用与当前内核完全匹配的受信构建，自编模块需用 --lkm-sha256 显式确认 SHA-256")
+						WithAdvice(kernelSULKMAdvice(profile, fromPage))
 				}
 				it.slot = lkmSlot
 				it.lkmBytes = data

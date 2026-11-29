@@ -460,7 +460,7 @@ The 4 KiB guest helper in `internal/guest/regional/Regional.java` includes its c
 
 Available for supported Windows x86_64 Android 14 API 34 images. Import all five components before enabling an instance.
 
-- After the official [ModAVDKernelSU asset](https://github.com/ModAVD/ModAVDKernelSU/releases) is published, download in System Check or run `modavd components fetch --kernelsu`.
+- After the official [ModAVDKernelSU asset](https://github.com/ModAVD/ModAVDKernelSU/releases) is published, download in System Check or run `modavd components fetch --kernelsu`. Until then the manager does not show KernelSU; once a self-built module is imported with the next command, it appears in System Check and in the instance's More actions.
 - `modavd components import-ksu <file or folder>…`. For a locally built `kernelsu.ko`, add `--lkm-sha256 <SHA256>` with a digest you have verified. The full kernel release must match.
 - `modavd ksu <i> install|status|modules`, `modavd ksu <i> module install <zip>… [--no-reboot]`, or `modavd ksu <i> module remove <id> [--no-reboot]`.
 - If boot fails, run `modavd ksu <i> uninstall` to restore stock boot. The guest app and data remain by default. `--purge --yes` removes only managed KernelSU-specific data and the app, leaving the shared module directory intact.

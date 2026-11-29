@@ -720,7 +720,7 @@
   "这个目录现在还不能开机，先按上方提示处理": "This folder cannot start instances yet. Follow the notice above first",
   "这个目录现在还不能开机，先按主页上方的提示处理": "This folder cannot start instances yet. Follow the notice at the top of the main page first",
   "这个目录还没有商店的五个文件：在下面下载，或者用自己的文件导入，再给实例补全。": "This folder does not have the store's five files yet: download them below or import your own, then add the store to the instance.",
-  "这个目录还没有齐全的 KernelSU 五个文件：在下面导入后，再给实例启用。": "This root does not have all five KernelSU files yet. Import them below before enabling KernelSU on an instance.",
+  "这个目录还没有齐全的 KernelSU 五个文件：在下面下载或导入后，再给实例启用。": "This root does not have all five KernelSU files yet. Download or import them below before enabling KernelSU on an instance.",
   "这个管理器不能自己更新": "This manager cannot update itself",
   "这个管理器不能自己更新：关掉所有实例和管理器后运行 tools\\modavd.exe update install。用 AUTO-MAS 的也可以在 AUTO-MAS 里更新，它用 AUTO-MAS 设置里的更新源和 CDK。": "This manager cannot update itself: shut down all instances and the manager, then run tools\\modavd.exe update install. If you use AUTO-MAS you can also update from AUTO-MAS, which uses the update source and CDK in AUTO-MAS settings.",
   "这个键不能用：要数字、字母、F1–F24、小键盘数字或 Home / End 这类键": "This key cannot be used: it must be a digit, letter, F1–F24, numpad digit or a key like Home / End",

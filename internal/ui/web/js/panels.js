@@ -3,7 +3,7 @@
 import { t, comma, stop, gap, quote, cap } from './i18n.js';
 import { h, icon, btn, keyed, showError, setText, attr } from './dom.js';
 import { api } from './api.js';
-import { S, update, subscribe, instance, jobsSorted, runningCount } from './store.js';
+import { S, update, subscribe, instance, jobsSorted, runningCount, ksuOffered } from './store.js';
 import { openDialog } from './ui.js';
 import { openComponentFetch, activeJob, latestJob, progressText, loadDiagnostics, storeBox, fillStoreBox, ksuBox, fillKSUBox } from './diagnostics.js';
 import { KIND, KIND_ICON, STATE, STATE_TONE, clock, dur, label, quoted, defaultName, parseTime, pct, stripInst, stopMethod, diskInfoText, diskTrimText, diskCompactText, playStoreText, ksuText, gles32Text } from './format.js';
@@ -186,7 +186,8 @@ export function openCheck(opts) {
     store.el.hidden = !(S.components && S.components.play_store);
     if (!store.el.hidden) fillStoreBox(store);
     showStore();
-    ksu.el.hidden = !(S.components && S.components.kernelsu && S.components.kernelsu.install_supported);
+    // KernelSU (实验): only where the root offers it (store.js ksuOffered)
+    ksu.el.hidden = !ksuOffered();
     if (!ksu.el.hidden) fillKSUBox(ksu);
     showKSU();
     if (sigs[0] !== S.checking) {

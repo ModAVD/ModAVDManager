@@ -14,6 +14,8 @@ import (
 	"modavd/internal/emu"
 	"modavd/internal/errs"
 	"modavd/internal/kernelsu"
+	"modavd/internal/logx"
+	"modavd/internal/root"
 	"modavd/internal/testutil"
 )
 
@@ -124,6 +126,29 @@ func (f *fakeDiag) ImportKernelSU(ctx context.Context, files []components.Import
 			Files:   []components.KernelSUFile{},
 		},
 	}, nil
+}
+
+// TestRealDiagBackendKernelSUFromPage: the page's import tells components it comes from the page (a refused
+// kernelsu.ko then gets advice a page user can follow); the page's download does not need to.
+func TestRealDiagBackendKernelSUFromPage(t *testing.T) {
+	old := diagImportKSU
+	t.Cleanup(func() { diagImportKSU = old })
+	var got []components.Options
+	diagImportKSU = func(_ context.Context, r *root.Root, _ []components.ImportFile, o components.Options) (*components.KernelSUImportResult, error) {
+		got = append(got, o)
+		return &components.KernelSUImportResult{Root: r.Dir}, nil
+	}
+	r, err := root.New(testutil.TempDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := newRealDiagBackend(r, logx.Nop())
+	if _, err := b.ImportKernelSU(context.Background(), []components.ImportFile{{Path: `C:\u\1-kernelsu.ko`, Name: "kernelsu.ko"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || !got[0].KernelSUFromPage || got[0].KernelSULKMSHA256 != "" || got[0].Log == nil {
+		t.Fatalf("options %+v", got)
+	}
 }
 
 func TestKernelSUUIEndpoints(t *testing.T) {

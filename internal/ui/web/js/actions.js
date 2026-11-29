@@ -28,7 +28,9 @@ export function importAdvice(e) {
 }
 
 // The root's components changed (a fetch or an import finished): 组件 and the Google Play Store state read again.
-function reloadComponents() {
+// Also read once when the page opens: whether KernelSU is offered on this root decides whether the instance menus
+// show 「启用 KernelSU」 (store.js ksuOffered).
+export function reloadComponents() {
   api.get('/api/components').then((v) => { S.components = v; S.componentsError = null; update(); }).catch(() => {});
 }
 const isBoot = (j) => j.kind === 'start';

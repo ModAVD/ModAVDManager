@@ -109,6 +109,9 @@ const (
 type Options struct {
 	// KernelSULKMSHA256 explicitly trusts a locally verified LKM at import.
 	KernelSULKMSHA256 string
+	// KernelSUFromPage: the import comes from the manager's page, which has no way to pass KernelSULKMSHA256; a
+	// refused kernelsu.ko then says what the page offers instead of naming the --lkm-sha256 flag alone.
+	KernelSUFromPage bool
 	// AcceptLicense: do not ask (the script's -AcceptLicense, for automation). The license is still fetched and shown,
 	// and nothing is downloaded when it cannot be fetched.
 	AcceptLicense bool
