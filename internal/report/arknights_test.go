@@ -2,6 +2,7 @@ package report
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -74,7 +75,7 @@ func arkMas0() string {
 	l.procStart("16:00:01.000", 3002, arkPkg, arkPkg+":GP7Service") // not a main process
 	l.download("16:00:02.000", "16:00:02.323", arkPkg, 323)
 	l.watch("16:00:04.000", "Init failed 现场 begin（第 1 块）")
-	l.watch("16:00:04.001", "第 1 块 end")
+	l.watch("16:00:04.001", "Init failed 现场 end（第 1 块）")
 	l.initFailed("16:00:05.000", 3001, "Torappu.Resource.AB.ABResourceManager._InitBundleManager", arkInitDeep, arkReload)
 	l.watch("16:00:05.100", "Init failed 现场 begin pid=3001")
 	l.filler("16:00:05.101", 1) // another tag in between: not part of the block
@@ -231,10 +232,124 @@ func TestArknightsLaunchesNone(t *testing.T) {
 	if got := strings.Join(c.lines, "\n"); got != "\n== "+sectionArknights+" ==\nlogcat 里没有明日方舟的启动记录" {
 		t.Errorf("got %q", got)
 	}
-	// no logcat at all: the same line
+	// no logcat at all (none there, or the emulator logs' section failed before copying one): not "none in them"
 	c = &collector{ctx: context.Background(), stage: dir}
-	if err := c.arknightsLaunches(); err != nil || !strings.HasSuffix(strings.Join(c.lines, "\n"), "logcat 里没有明日方舟的启动记录") {
+	if err := c.arknightsLaunches(); err != nil || strings.Join(c.lines, "\n") != "\n== "+sectionArknights+" ==\n没有拷进问题包的 logcat，没法归类" {
 		t.Errorf("no logcats: %v %q", err, c.lines)
+	}
+}
+
+// The capture restarted within one boot: the later file replays the guest's ring buffer, so a process and a resource
+// watch block are in both. Each is listed and counted once, the copy with more of it.
+func TestArknightsLaunchesReplayedBuffer(t *testing.T) {
+	dir := testutil.TempDir(t)
+	var a fakeLogcat
+	// in both, the earlier copy with less: the capture restarted during the download
+	a.procStart("14:37:00.000", 3001, arkPkg, arkPkg)
+	a.download("14:37:05.000", "", arkPkg, 0)
+	// in both, the later copy with less: the main buffer had rolled over (the login is gone, the start is not)
+	a.procStart("14:30:00.000", 2901, arkBiliPkg, arkBiliPkg)
+	a.login("14:30:30.000", 2901)
+	a.watch("14:37:06.000", arkPkg+" Init failed scene begin gamepid=3001 trigger: x")
+	a.watch("14:37:06.001", arkPkg+" Init failed scene end (took 10 ms)")
+	var b fakeLogcat
+	b.procStart("14:37:00.000", 3001, arkPkg, arkPkg)
+	b.download("14:37:05.000", "14:41:55.000", arkPkg, 290000)
+	b.procStart("14:30:00.000", 2901, arkBiliPkg, arkBiliPkg)
+	b.watch("14:37:06.000", arkPkg+" Init failed scene begin gamepid=3001 trigger: x")
+	b.watch("14:37:06.001", arkPkg+" Init failed scene end (took 10 ms)")
+	b.login("14:42:00.000", 3001)
+	// only in the later one
+	b.procStart("14:50:00.000", 3101, arkPkg, arkPkg)
+	b.initFailed("14:50:05.000", 3101, arkReload)
+	c := &collector{ctx: context.Background(), stage: dir}
+	c.stagedLogcats = []stagedLogcat{
+		writeArk(t, dir, "logcat-mas_3-20261129-143721.txt", b.text()),
+		writeArk(t, dir, "logcat-mas_3-20261129-143712.txt", a.text()),
+	}
+	if err := c.arknightsLaunches(); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(c.lines, "\n")
+	t.Logf("section:\n%s", got)
+	for _, w := range []string{
+		"\n  mas_3 11-29 14:37:00.000 pid 3001：长下载；下载 14:37:05.000 290.0 秒；登录 14:42:00.000\n",
+		"\n  mas_3 11-29 14:30:00.000 pid 2901（bilibili 服）：正常；登录 14:30:30.000\n",
+		"\n  mas_3 11-29 14:50:00.000 pid 3101：重载失败；Init failed 14:50:05.000 B（点开始后的重载）\n",
+		"\n  mas_3 合计：正常 1、重载失败 1、启动时初始化失败 0、长下载 1、没到登录 0\n",
+	} {
+		if !strings.Contains(got, w) {
+			t.Errorf("no %q", w)
+		}
+	}
+	if n := strings.Count(got, "pid 3001："); n != 1 {
+		t.Errorf("pid 3001 listed %d times", n)
+	}
+	if n := strings.Count(got, "Init failed scene begin"); n != 1 {
+		t.Errorf("the block listed %d times", n)
+	}
+}
+
+// The resource watch's blocks as part A writes them: the end is the Init failed's, not a lone "end" in the body (here
+// the tail of the kernel log).
+func TestArknightsWatchBlockEnd(t *testing.T) {
+	dir := testutil.TempDir(t)
+	var l fakeLogcat
+	l.watch("10:00:00.000", arkPkg+" Init failed scene begin gamepid=3001 trigger: E Unity : [ResourceManager] Init failed with error : ")
+	l.watch("10:00:00.010", arkPkg+" scene media files/AB/Android/hot_update_list.json size=12345 mtime=1764432000 md5=0123456789abcdef0123456789abcdef, last pass: same")
+	l.watch("10:00:00.020", arkPkg+" scene kernel: <6>[  100.000000] binder: 3001:3051 transaction failed, still active at end of process")
+	l.watch("10:00:00.030", arkPkg+" scene kernel: <6>[  100.100000] lowmemorykiller: none")
+	l.watch("10:00:00.040", arkPkg+" Init failed scene end (took 40 ms)")
+	l.watch("10:00:00.050", arkPkg+": baseline files/AB/Android/end.idx size=1 mtime=1 md5=0") // after the block
+	c := &collector{ctx: context.Background(), stage: dir}
+	c.stagedLogcats = []stagedLogcat{writeArk(t, dir, "logcat-mas_0-20261129-100000.txt", l.text())}
+	if err := c.arknightsLaunches(); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(c.lines, "\n")
+	if !strings.Contains(got, "lowmemorykiller: none\n    11-29 10:00:00.040  2500  2500 I modavd-reswatch: "+arkPkg+" Init failed scene end (took 40 ms)") ||
+		strings.Contains(got, "没有 end 行") || strings.Contains(got, "end.idx") {
+		t.Errorf("block:\n%s", got)
+	}
+}
+
+// A cut copy: the note goes on the process still running at its end, not on one that had gone quiet long before.
+func TestArknightsCutOnlyRunning(t *testing.T) {
+	dir := testutil.TempDir(t)
+	var l fakeLogcat
+	l.procStart("09:00:00.000", 3001, arkBiliPkg, arkBiliPkg)
+	l.login("09:00:30.000", 3001) // its last line
+	l.procStart("11:00:00.000", 3101, arkPkg, arkPkg)
+	l.add("11:58:30.000", 3101, 3101, "I", "Unity", "still running")
+	l.filler("12:00:00.000", 3)
+	lf := writeArk(t, dir, "logcat-mas_0-20261129-090000.txt", l.text())
+	lf.truncated = true
+	c := &collector{ctx: context.Background(), stage: dir, stagedLogcats: []stagedLogcat{lf}}
+	if err := c.arknightsLaunches(); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(c.lines, "\n")
+	if !strings.Contains(got, "\n  mas_0 11-29 09:00:00.000 pid 3001（bilibili 服）：正常；登录 09:00:30.000\n") ||
+		!strings.Contains(got, "\n  mas_0 11-29 11:00:00.000 pid 3101：没到登录（这份 logcat 拷进问题包时截断在这个进程里，后面的记录没有）\n") {
+		t.Errorf("got:\n%s", got)
+	}
+}
+
+// A cancel is seen inside a long file, not only between files.
+func TestArknightsScanCancel(t *testing.T) {
+	dir := testutil.TempDir(t)
+	var l fakeLogcat
+	l.filler("10:00:00.000", arkCtxLines+10)
+	lf := writeArk(t, dir, "logcat-mas_0-20261129-100000.txt", l.text())
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var s arkScan
+	if err := arkScanFile(ctx, &s, "mas_0", lf); !errors.Is(err, context.Canceled) {
+		t.Errorf("err %v", err)
+	}
+	c := &collector{ctx: ctx, stage: dir, stagedLogcats: []stagedLogcat{lf}}
+	if err := c.arknightsLaunches(); !errors.Is(err, context.Canceled) {
+		t.Errorf("section err %v", err)
 	}
 }
 

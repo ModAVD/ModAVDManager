@@ -2,6 +2,7 @@ package report
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"modavd/internal/root"
 )
@@ -38,9 +40,11 @@ var (
 	// :GP7Service and the like: the package is followed by the comma).
 	arkProcStart = regexp.MustCompile(`am_proc_start: \[0,(\d+),\d+,(com\.hypergryph\.arknights(?:\.bilibili)?),`)
 	arkForcedBy  = regexp.MustCompile(`from pid (\d+)`)
-	// The resource watch's block of an Init failed: only the tag and the words are known here, so it is matched loosely.
+	// The resource watch's block of an Init failed, "<package> Init failed scene begin …" to "<package> Init failed
+	// scene end (took N ms)", matched loosely on the words. The end needs the Init failed as the begin does: the body
+	// has free text (file names, the tail of the kernel log) where a lone "end" is no end of the block.
 	arkWatchBegin = regexp.MustCompile(`(?i)\bbegin\b`)
-	arkWatchEnd   = regexp.MustCompile(`(?i)\bend\b`)
+	arkWatchEnd   = regexp.MustCompile(`(?i)\bInit failed\b.*\bend\b`)
 )
 
 const (
@@ -61,7 +65,16 @@ const (
 	arkShownItems = 5
 	// arkShownProcs: the processes listed per instance, the newest (the others are only counted).
 	arkShownProcs = 30
+	// arkCutWindow: a process whose last line is this close to the end of a cut copy was still running when the copy
+	// ended. One quiet for longer had most likely exited (its death is not in the log the game's processes are read
+	// from), so the copy's end says nothing about it.
+	arkCutWindow = 2 * time.Minute
+	// arkCtxLines: the lines read between two looks at the context (a running instance's logcat can be 100 MB).
+	arkCtxLines = 1 << 16
 )
+
+// arkStampLayout is the time of a threadtime line (no year: only differences within a log are taken).
+const arkStampLayout = "01-02 15:04:05.000"
 
 type arkInitFailed struct{ time, kind string }
 
@@ -82,7 +95,22 @@ type arkProc struct {
 	dlOpen                    bool
 	forceStop, forcedBy       string
 	login                     string
-	cut                       bool // the logcat's copy ends inside this process
+	last                      string // the time (with the date) of its last line, or of the system's last about it
+	cut                       bool   // the logcat's copy ends inside this process
+}
+
+// score is how much of the process a copy has: when the capture restarts within one boot, the new logcat replays the
+// guest's ring buffer, so a process can be in two files, the later copy with more of it or, its main buffer rolled
+// over, with less.
+func (p *arkProc) score() int {
+	n := len(p.initFailed) + len(p.downloads)
+	if p.login != "" {
+		n++
+	}
+	if p.forceStop != "" {
+		n++
+	}
+	return n
 }
 
 // arkPending is an Init failed whose stack is still being read.
@@ -190,22 +218,109 @@ func shownItems(items []string) string {
 // arkWatchBlock is one block of the resource watch: its lines as they are in the logcat.
 type arkWatchBlock struct {
 	file   string
-	line   int // of the begin line, 1-based
+	line   int    // of the begin line, 1-based
+	key    string // the begin line as it is (with its time): the same block replayed into a later file has it too
 	lines  []string
 	more   int  // lines past arkWatchBlockLines
 	closed bool // its end line was seen
+}
+
+// better: of two copies of one block, b has more of it.
+func (b *arkWatchBlock) better(than *arkWatchBlock) bool {
+	if b.closed != than.closed {
+		return b.closed
+	}
+	return len(b.lines)+b.more > len(than.lines)+than.more
 }
 
 // arkScan is what one pass over an instance's logcats found.
 type arkScan struct {
 	procs  []*arkProc
 	blocks []*arkWatchBlock // the newest arkWatchBlocks
+	// procSeen / blockSeen: what earlier files had (a process by its start and pid, into procs; a block by its key),
+	// for the copies a restarted capture replays (score).
+	procSeen  map[string]int
+	blockSeen map[string]bool
+}
+
+// addProcs adds one file's processes; a process an earlier file had is kept once, the copy with more of it (the later
+// one when they have as much: it goes on further).
+func (s *arkScan) addProcs(procs []*arkProc) {
+	if s.procSeen == nil {
+		s.procSeen = map[string]int{}
+	}
+	for _, p := range procs {
+		if p.start == "" {
+			s.procs = append(s.procs, p)
+			continue
+		}
+		key := p.start + " " + p.pid
+		if i, ok := s.procSeen[key]; ok {
+			if p.score() >= s.procs[i].score() {
+				s.procs[i] = p
+			}
+			continue
+		}
+		s.procSeen[key] = len(s.procs)
+		s.procs = append(s.procs, p)
+	}
+}
+
+// keepBlock keeps b among the newest arkWatchBlocks; a block an earlier file had is kept once, the copy with more of
+// it, and not again when it is no longer among the newest.
+func (s *arkScan) keepBlock(b *arkWatchBlock) {
+	if s.blockSeen == nil {
+		s.blockSeen = map[string]bool{}
+	}
+	if s.blockSeen[b.key] {
+		for i, old := range s.blocks {
+			if old.key == b.key && b.better(old) {
+				s.blocks[i] = b
+			}
+		}
+		return
+	}
+	s.blockSeen[b.key] = true
+	s.blocks = append(s.blocks, b)
+	if len(s.blocks) > arkWatchBlocks {
+		s.blocks = s.blocks[1:]
+	}
+}
+
+// arkQuickHead is the time and pid of a threadtime line without the regexp (it runs on every line).
+func arkQuickHead(line string) (stamp, pid string, ok bool) {
+	if len(line) < 20 || line[2] != '-' || line[5] != ' ' || line[8] != ':' || line[11] != ':' || line[14] != '.' {
+		return "", "", false
+	}
+	i := 18
+	for i < len(line) && line[i] == ' ' {
+		i++
+	}
+	j := i
+	for j < len(line) && line[j] >= '0' && line[j] <= '9' {
+		j++
+	}
+	if j == i {
+		return "", "", false
+	}
+	return line[:18], line[i:j], true
+}
+
+// arkNear: last is within arkCutWindow before end; true when either time is unreadable or last is after end (a year
+// turning over): the note is then kept, as before there was this test.
+func arkNear(last, end string) bool {
+	l, err1 := time.Parse(arkStampLayout, last)
+	e, err2 := time.Parse(arkStampLayout, end)
+	if err1 != nil || err2 != nil {
+		return true
+	}
+	return e.Sub(l) <= arkCutWindow
 }
 
 // arkScanFile reads one staged logcat once, line by line, classifying the game's processes as the classification
 // script checked against real problem packages for ModAVD/ModAVD#89 does (but for its guess from the length of the
 // Awake frame: normal starts measured within 20 ms of its threshold) and keeping the resource watch's blocks.
-func arkScanFile(s *arkScan, instance string, lf stagedLogcat) error {
+func arkScanFile(ctx context.Context, s *arkScan, instance string, lf stagedLogcat) error {
 	f, err := root.OpenShared(lf.path)
 	if err != nil {
 		return err
@@ -213,18 +328,22 @@ func arkScanFile(s *arkScan, instance string, lf stagedLogcat) error {
 	defer f.Close()
 	r := bufio.NewReaderSize(f, 256<<10)
 	open := map[string]*arkProc{} // by package
+	var procs []*arkProc          // this file's, in order
 	var pending []arkPending
 	var block *arkWatchBlock
 	name := filepath.Base(lf.path)
-	keepBlock := func(b *arkWatchBlock) {
-		s.blocks = append(s.blocks, b)
-		if len(s.blocks) > arkWatchBlocks {
-			s.blocks = s.blocks[1:]
-		}
-	}
+	lastStamp := "" // of the file's last threadtime line
 	n := 0
 	scanLine := func(line string) {
 		n++
+		if stamp, pid, ok := arkQuickHead(line); ok {
+			lastStamp = stamp
+			for _, p := range open {
+				if p.pid == pid {
+					p.last = stamp
+				}
+			}
+		}
 		started := ""
 		var m []string
 		if strings.Contains(line, "am_proc_start") {
@@ -255,20 +374,21 @@ func arkScanFile(s *arkScan, instance string, lf stagedLogcat) error {
 			p := &arkProc{instance: instance, pkg: started, pid: m[1]}
 			if lm := arkLogLine.FindStringSubmatch(line); lm != nil {
 				p.start = lm[1] + " " + lm[2]
+				p.last = p.start
 			}
 			if old := open[started]; old != nil {
 				old.finish(false)
 			}
 			open[started] = p
-			s.procs = append(s.procs, p)
+			procs = append(procs, p)
 		}
 		if !arkInteresting(line) {
 			return
 		}
 		lm := arkLogLine.FindStringSubmatch(line)
-		var t, lpid, tag, msg string
+		var stamp, t, lpid, tag, msg string
 		if lm != nil {
-			t, lpid, tag, msg = lm[2], lm[3], lm[6], lm[7]
+			stamp, t, lpid, tag, msg = lm[1]+" "+lm[2], lm[2], lm[3], lm[6], lm[7]
 		}
 		// the resource watch: its own tag, or the tag's name in a line that is not threadtime
 		if tag == arkWatchTag || lm == nil && strings.Contains(line, arkWatchTag) {
@@ -279,26 +399,32 @@ func arkScanFile(s *arkScan, instance string, lf stagedLogcat) error {
 			switch {
 			case strings.Contains(text, "Init failed") && arkWatchBegin.MatchString(text):
 				if block != nil {
-					keepBlock(block)
+					s.keepBlock(block)
 				}
-				block = &arkWatchBlock{file: name, line: n}
+				block = &arkWatchBlock{file: name, line: n, key: line}
 				block.add(line)
 			case block != nil:
 				block.add(line)
 				if arkWatchEnd.MatchString(text) {
 					block.closed = true
-					keepBlock(block)
+					s.keepBlock(block)
 					block = nil
 				}
 			}
 		}
 		if lm != nil {
 			for _, p := range open {
-				p.see(t, lpid, tag, msg, &pending)
+				p.see(stamp, t, lpid, tag, msg, &pending)
 			}
 		}
 	}
-	for {
+	var readErr error
+	for lines := 0; ; lines++ {
+		if lines%arkCtxLines == arkCtxLines-1 {
+			if readErr = ctx.Err(); readErr != nil {
+				break
+			}
+		}
 		raw, err := readLogLine(r)
 		if len(raw) > 0 {
 			scanLine(strings.TrimRight(string(raw), "\r\n"))
@@ -307,19 +433,23 @@ func arkScanFile(s *arkScan, instance string, lf stagedLogcat) error {
 			break
 		}
 		if err != nil {
-			return err
+			readErr = err
+			break
 		}
 	}
+	// what was read is kept on an error too
 	if block != nil {
-		keepBlock(block)
+		s.keepBlock(block)
 	}
 	for _, p := range open {
 		p.finish(true)
-		if lf.truncated {
+		// a cut copy ends inside the processes still running then, not inside the ones that had gone quiet
+		if lf.truncated && arkNear(p.last, lastStamp) {
 			p.cut = true
 		}
 	}
-	return nil
+	s.addProcs(procs)
+	return readErr
 }
 
 // readLogLine is one line with its newline; a line longer than arkMaxLine is cut there (the rest is skipped).
@@ -366,7 +496,7 @@ func arkStackKind(line string) (kind string, done bool) {
 }
 
 // see applies one threadtime line to the process: the game's own lines by its pid, the system's about its package.
-func (p *arkProc) see(t, lpid, tag, msg string, pending *[]arkPending) {
+func (p *arkProc) see(stamp, t, lpid, tag, msg string, pending *[]arkPending) {
 	if lpid == p.pid {
 		switch {
 		case strings.Contains(msg, "[ResourceManager] Init failed"):
@@ -377,14 +507,17 @@ func (p *arkProc) see(t, lpid, tag, msg string, pending *[]arkPending) {
 		}
 	}
 	service := p.pkg + "/"
+	about := func() { p.last = stamp } // a line of the system's about the process
 	switch {
 	case tag == "am_foreground_service_start" && strings.Contains(msg, service) && strings.Contains(msg, "HGDownloadService"):
+		about()
 		if p.dlOpen {
 			// a start without its stop: keep the one before, its length unknown
 			p.downloads = append(p.downloads, arkDownload{start: p.dlStart, ms: -1})
 		}
 		p.dlStart, p.dlOpen = t, true
 	case tag == "am_foreground_service_stop" && strings.Contains(msg, service) && strings.Contains(msg, "HGDownloadService"):
+		about()
 		// [user,component,...,duration ms (the ninth),...]
 		ms := int64(-1)
 		if fields := strings.Split(strings.Trim(msg, "[] "), ","); len(fields) > 8 {
@@ -399,6 +532,7 @@ func (p *arkProc) see(t, lpid, tag, msg string, pending *[]arkPending) {
 		p.downloads = append(p.downloads, arkDownload{start: start, ms: ms})
 		p.dlStart, p.dlOpen = "", false
 	case p.forceStop == "" && strings.HasPrefix(msg, "Force stopping "+p.pkg+" "):
+		about()
 		p.forceStop = t
 		if m := arkForcedBy.FindStringSubmatch(msg); m != nil {
 			p.forcedBy = m[1]
@@ -455,7 +589,10 @@ func (c *collector) arknightsLaunches() error {
 			if err := c.ctx.Err(); err != nil {
 				return err
 			}
-			if err := arkScanFile(&r.scan, n, lf); err != nil {
+			if err := arkScanFile(c.ctx, &r.scan, n, lf); err != nil {
+				if c.ctx.Err() != nil {
+					return c.ctx.Err()
+				}
 				c.L("  读 " + filepath.Base(lf.path) + " 失败：" + errText(err))
 			}
 		}
@@ -464,9 +601,13 @@ func (c *collector) arknightsLaunches() error {
 		}
 		results = append(results, r)
 	}
-	if !found {
+	switch {
+	case len(c.stagedLogcats) == 0:
+		// nothing was read (no logcat, or the emulator logs' section failed before copying one): not "none in them"
+		c.L("没有拷进问题包的 logcat，没法归类")
+	case !found:
 		c.L("logcat 里没有明日方舟的启动记录")
-	} else {
+	default:
 		c.L("每个游戏主进程一行（时间是 logcat 原文的客体时间，没有换算；重载失败的下次启动会整包重下，见 ModAVD/ModAVD#89）：")
 		for _, r := range results {
 			if len(r.scan.procs) == 0 {
