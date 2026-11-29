@@ -67,6 +67,10 @@ func newRWGuest(t *testing.T) *rwGuest {
 	if strings.ContainsAny(base, " \t") {
 		t.Skip("the temporary directory has a space in its path (the guest's never do)")
 	}
+	// the script needs toybox's (GNU-style) stat -c; BSD stat on macOS has no -c
+	if err := exec.Command("stat", "-c", "%s %Y %i %Z %y", base).Run(); err != nil {
+		t.Skip("stat has no -c (not GNU or toybox stat)")
+	}
 	g := &rwGuest{t: t, sh: sh, root: filepath.ToSlash(filepath.Join(base, "root"))}
 	bin := filepath.Join(base, "bin")
 	for _, d := range []string{bin, g.path("/data/local/tmp"), g.path("/data/data"), g.path("/proc/sys/vm")} {
