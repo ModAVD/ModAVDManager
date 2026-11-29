@@ -3,6 +3,8 @@
 package win
 
 import (
+	"fmt"
+	"runtime"
 	"syscall"
 	"testing"
 	"time"
@@ -497,21 +499,71 @@ func TestCloseAndEndSessionAskTheOverlayToEnd(t *testing.T) {
 
 // ---- layers: the z-order follows the emulator window's layer ----------------------------------------------------------
 
-var procDestroyWindowT = moduser32.NewProc("DestroyWindow")
-
 // thirdPartyTopmost makes a small always-on-top window of this (test) process over rect r: somebody else's window that sits
 // over the emulator window.
+//
+// The window lives on a thread of its own that pumps its messages: DestroyWindow only works on the thread that made the
+// window, and the test goroutine can move to another thread before its cleanup runs. A window left behind stays on top at
+// the place of every later fake emulator window and breaks the tests that look there with WindowFromPoint. The thread stays
+// locked when the goroutine ends, so it ends too and takes the window with it even if DestroyWindow failed; the failure is
+// still reported.
 func thirdPartyTopmost(t *testing.T, r Rect) uintptr {
 	t.Helper()
-	cls, _ := syscall.UTF16PtrFromString("STATIC")
-	hwnd, _ := call(procCreateWindowExW, wsExTopmost|wsExToolWindow|wsExNoActivate, uintptr(unsafe.Pointer(cls)), 0,
-		wsPopup|0x10000000, // WS_VISIBLE
-		uintptr(int(r.Left)), uintptr(int(r.Top)), uintptr(r.Width()), uintptr(r.Height()), 0, 0, 0, 0)
-	if hwnd == 0 {
-		t.Fatal("cannot make the topmost window")
+	type made struct {
+		hwnd uintptr
+		err  error
 	}
-	t.Cleanup(func() { procDestroyWindowT.Call(hwnd) })
-	return hwnd
+	ready := make(chan made, 1)
+	stop := make(chan struct{})
+	destroyed := make(chan error, 1)
+	go func() {
+		runtime.LockOSThread() // not unlocked: the thread ends with this goroutine
+		cls, _ := syscall.UTF16PtrFromString("STATIC")
+		hwnd, err := call(procCreateWindowExW, wsExTopmost|wsExToolWindow|wsExNoActivate, uintptr(unsafe.Pointer(cls)), 0,
+			wsPopup|0x10000000, // WS_VISIBLE
+			uintptr(int(r.Left)), uintptr(int(r.Top)), uintptr(r.Width()), uintptr(r.Height()), 0, 0, 0, 0)
+		ready <- made{hwnd, err}
+		if hwnd == 0 {
+			return
+		}
+		var m winMsg
+		for {
+			select {
+			case <-stop:
+				if ok, _, err := procDestroyWindow.Call(hwnd); ok == 0 {
+					destroyed <- fmt.Errorf("DestroyWindow %#x: %v", hwnd, err)
+				} else {
+					destroyed <- nil
+				}
+				return
+			default:
+			}
+			for {
+				if got, _, _ := procPeekMessageW.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0, 1); got == 0 {
+					break
+				}
+				procTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
+				procDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	w := <-ready
+	if w.hwnd == 0 {
+		t.Fatalf("cannot make the topmost window: %v", w.err)
+	}
+	t.Cleanup(func() {
+		close(stop)
+		select {
+		case err := <-destroyed:
+			if err != nil {
+				t.Errorf("the topmost window is left behind: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("the topmost window %#x was not destroyed in time", w.hwnd)
+		}
+	})
+	return w.hwnd
 }
 
 func above(a, b uintptr) bool {
@@ -578,7 +630,10 @@ func TestCoverFollowsTheTopmostStateOfTheEmulatorWindow(t *testing.T) {
 			time.Sleep(20 * time.Millisecond)
 		}
 		if !ok() {
-			t.Fatalf("timed out: %s", what)
+			next, prev := windowAt(cover, gwHwndNext), windowAt(f.Tool, gwHwndPrev)
+			t.Fatalf("timed out: %s (cover %#x topmost %v; below it %#x class %q; tool %#x topmost %v; above the tool %#x class %q topmost %v)",
+				what, cover, exStyleOf(cover)&wsExTopmost != 0, next, windowText(procGetClassNameW, next),
+				f.Tool, exStyleOf(f.Tool)&wsExTopmost != 0, prev, windowText(procGetClassNameW, prev), exStyleOf(prev)&wsExTopmost != 0)
 		}
 	}
 	procSetWindowPos.Call(f.Tool, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
@@ -600,12 +655,20 @@ func TestCoversOfTwoOverlappingEmulatorsStayWithTheirWindows(t *testing.T) {
 		Tick: func(o *Overlay) { o.Sync(specs()) }, Wake: func(o *Overlay) { o.Sync(specs()) }})
 	var c1, c2 uintptr
 	h.on(func(o *Overlay) { o.Sync(specs()); c1, c2 = o.CoverOf(f1.Main), o.CoverOf(f2.Main) })
-	procSetWindowPos.Call(f2.Main, 0, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate) // f2 over f1
+	raise := func() { procSetWindowPos.Call(f2.Main, 0, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate) } // f2 over f1
+	raise()
 	deadline := time.Now().Add(5 * time.Second)
 	ok := func() bool {
 		return windowAt(c1, gwHwndNext) == f1.Main && windowAt(c2, gwHwndNext) == f2.Main && above(f2.Main, c1) && above(c2, f2.Main)
 	}
 	for !ok() && time.Now().Before(deadline) {
+		// f2 over f1 is what the test sets up, not what it checks: when something else on the desktop brought f1 back over
+		// f2 (Windows activating it, say), put f2 over it again. A cover of f1 that goes over f2 does not raise f1, so it is
+		// still caught.
+		if above(f1.Main, f2.Main) {
+			t.Logf("f1 came back over f2: raising f2 again")
+			raise()
+		}
 		time.Sleep(20 * time.Millisecond)
 	}
 	if !ok() {

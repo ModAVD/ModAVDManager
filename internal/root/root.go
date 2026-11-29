@@ -228,6 +228,7 @@ const (
 	MacOSSystemImageDir = "system-images/android-35/google_apis/arm64-v8a"
 	LauncherAPKName     = "de.jrpie.android.launcher_57.apk"
 	ImeAPKName          = "modavd-ime.apk"
+	InstallerAPKName    = "installerx-revived.apk"
 )
 
 // MinEmulatorBuild: emulators whose Pkg.BuildId is below this refuse to boot (AUTO-MAS MIN_MOD_AVD_BUILD, mas-25; a
@@ -368,6 +369,7 @@ func (r *Root) ComponentsDir() string  { return filepath.Join(r.Dir, ComponentsD
 func (r *Root) MetadataPath() string   { return filepath.Join(r.Dir, MetadataFile) }
 func (r *Root) LauncherAPK() string    { return filepath.Join(r.ComponentsDir(), LauncherAPKName) }
 func (r *Root) ImeAPK() string         { return filepath.Join(r.ComponentsDir(), ImeAPKName) }
+func (r *Root) InstallerAPK() string   { return filepath.Join(r.ComponentsDir(), InstallerAPKName) }
 func (r *Root) ManifestPath() string   { return filepath.Join(r.Dir, ManifestFile) }
 
 // ---- mas-avd.json ------------------------------------------------------------------------------------------------
@@ -581,7 +583,7 @@ func (r *Root) EnsureMetadata() (bool, error) {
 	}
 	components := jsonord.NewObject()
 	for _, c := range r.Components() {
-		if c.Installed && c.ID != "ime" {
+		if c.Installed && c.ID != "ime" && c.ID != "installer" {
 			components.Obj().Set(c.ID, jsonord.NewString(c.Version))
 		}
 	}
@@ -849,19 +851,21 @@ const (
 	LauncherVersion      = "0.2.12"
 	LauncherAPKSize      = 4099556
 	ImeName              = "宿主输入法 org.modavd.ime"
+	InstallerName        = "应用安装器 InstallerX-Revived"
 )
 
 // Packages ModAVD itself puts in an instance, in one place so the guest code in emu and report-config (which must not
 // list them as games) cannot drift apart.
 const (
-	LauncherPackage = "de.jrpie.android.launcher" // the light launcher µLauncher
-	HostImePackage  = "org.modavd.ime"            // the host input method
+	LauncherPackage  = "de.jrpie.android.launcher"     // the light launcher µLauncher
+	HostImePackage   = "org.modavd.ime"                // the host input method
+	InstallerPackage = "com.rosan.installer.x.revived" // bundled package installer (InstallerX-Revived)
 	// FossifyLauncherPackage: the earlier light launcher; instances created before µLauncher still have it.
 	FossifyLauncherPackage = "org.fossify.home"
 )
 
 // OwnPackages are the packages above: not games.
-var OwnPackages = []string{LauncherPackage, HostImePackage, FossifyLauncherPackage}
+var OwnPackages = []string{LauncherPackage, HostImePackage, InstallerPackage, FossifyLauncherPackage}
 
 // Advice for missing components (AUTO-MAS FETCH_COMPONENTS_ADVICE / PACKAGE_ADVICE; "回来点「检查」" is AUTO-MAS's
 // button, here it is the check command).
@@ -943,6 +947,7 @@ func (r *Root) Components() []ComponentStatus {
 		sdkItem("system-image"),
 		launcher,
 		{ID: "ime", Name: ImeName, Installed: isFile(r.ImeAPK()), Optional: true},
+		{ID: "installer", Name: InstallerName, Installed: isFile(r.InstallerAPK()), Optional: true},
 	}
 }
 

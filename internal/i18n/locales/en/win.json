@@ -1,7 +1,10 @@
 {
+  "%s 失败（PDH 0x%08X）": null,
+  "%s 读不到（状态 0x%08X）": null,
   "%s已经退出，无法%s": "%s has exited, cannot %s",
   "%s的程序路径太长": "Program path of %s is too long",
   "ModAVD 管理器": "ModAVD Manager",
+  "PDH 查询已关闭": null,
   "StartOrphan 只能用 OutputPath 指定输出文件": "StartOrphan can only write output to the file given by OutputPath",
   "中转进程的参数不是合法的 JSON: %v": "The relay process arguments are not valid JSON: %v",
   "中转进程的参数里没有要启动的程序": "The relay process arguments do not name a program to start",
@@ -63,6 +66,7 @@
   "这个 Windows 版本没有 SetProcessInformation": "This Windows version has no SetProcessInformation",
   "这台电脑上用不了窗口操作: %v": "Window operations are not available on this computer: %v",
   "进程 %d": "process %d",
+  "进程表的格式认不出": null,
   "退出": "Exit",
   "遮罩已经在这个进程里开着": null,
   "锁文件 %s 加锁失败: %v": "Failed to lock lock file %s: %v",

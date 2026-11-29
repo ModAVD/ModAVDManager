@@ -92,6 +92,8 @@ const (
 	GLES32 = "gles32.sh"
 	// PlayStore installs, checks and removes the Google Play Store (modavd only, not in AUTO-MAS).
 	PlayStore = "playstore.sh"
+	// InstallerX installs InstallerX-Revived into /system/priv-app and removes the stock PackageInstaller (ModAVD/ModAVD#294).
+	InstallerX = "installerx.sh"
 	// DownloadDisk keeps the download folder of games that fsync after every few KB on a disk of its own, where
 	// fsync does not wait and the folder is committed as a whole every 3 s (modavd only, ModAVD/ModAVD#35).
 	DownloadDisk = "modavd-dldisk.sh"
