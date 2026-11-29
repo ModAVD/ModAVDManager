@@ -26,12 +26,20 @@ func posixShell(t *testing.T) (string, func(script string) (string, error)) {
 	}
 	bin := filepath.Dir(sh)
 	path := "PATH=" + bin + string(os.PathListSeparator) + filepath.Join(bin, "..", "usr", "bin") + string(os.PathListSeparator) + os.Getenv("PATH")
-	return sh, func(script string) (string, error) {
+	run := func(script string) (string, error) {
 		cmd := exec.Command(sh, "-c", script)
 		cmd.Env = append(os.Environ(), path)
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
+	// The guest's mv (toybox) and GNU mv know -T; BSD mv (macOS) does not. There, -nT is played by a mv that
+	// renames only when the target does not exist, which is all publishResources asks of it: it looks at whether
+	// the source is still there afterwards, and merges when the target was there already.
+	shim := ""
+	if _, err := run(`d=$(mktemp -d) && mkdir "$d/a" && mv -nT "$d/a" "$d/b" && [ -d "$d/b" ]; s=$?; rm -rf "$d"; exit $s`); err != nil {
+		shim = `mv() { if [ "$1" = -nT ] && [ $# = 3 ]; then [ -e "$3" ] || [ -L "$3" ] || command mv -n "$2" "$3"; return; fi; command mv "$@"; }` + "\n"
+	}
+	return sh, func(script string) (string, error) { return run(shim + script) }
 }
 
 func writeStageFile(t *testing.T, name, content string) {
@@ -85,7 +93,11 @@ func TestPublishOnOtherMountIsCleanedAfterInterruption(t *testing.T) {
 df() { printf 'Filesystem 1K-blocks Used Available Use%% Mounted\nx 9 1 999999 1%% /\n'; }
 `
 			if killed {
-				fake += "cp() { command cp \"$@\"; kill -9 $BASHPID; }\n"
+				// The copy runs in a subshell of its own. POSIX sh has no variable for a subshell's PID ($$ is the
+				// main shell's; $BASHPID is bash only, and dash and macOS' bash 3.2 leave it empty), so a child
+				// shell kills its parent, the subshell. The command after it keeps the child from being exec'd
+				// in the subshell's place.
+				fake += "cp() { command cp \"$@\" || return; command sh -c 'kill -9 \"$PPID\"'; return 99; }\n"
 			}
 			_, err := posix(fake + publishCommand(stage, "dl", mount))
 			if killed != (err != nil) {
@@ -225,8 +237,10 @@ func TestCheckNoLiveImport(t *testing.T) {
 // The check on real processes: a shell carrying the mark is found until it ends, and the check does not find itself.
 func TestCheckNoLiveImportOnDisk(t *testing.T) {
 	sh, posix := posixShell(t)
-	if out, err := posix("ls /proc/[0-9]*/cmdline >/dev/null && grep -lsF -e x /dev/null; true"); err != nil {
-		t.Skip("no /proc: ", out, err)
+	// The check reads the guest's /proc, which a Linux kernel has (and Git for Windows plays); macOS has none, and
+	// there the check would find nothing. grep exits 1 for no match, and only more than 1 is an error.
+	if out, err := posix(`set -- /proc/[0-9]*/cmdline; [ -e "$1" ] || exit 1; grep -lsF -e x /dev/null; [ $? -le 1 ]`); err != nil {
+		t.Skip("no /proc with command lines here: ", out, err)
 	}
 	g := &scriptedGuest{reply: posix}
 	if err := checkNoLiveImport(context.Background(), g.device()); err != nil {
