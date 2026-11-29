@@ -47,6 +47,8 @@ const (
 	// the sync leaves of the 4 s, at least 1 s) + terminate wait 1 => 4 + 2 + 2 + 2 + 14 + 2 + 1 + 1 = 28
 	// (fallbackKillTimeout);
 	// private adb unusable: 4 + console kill 3 + exit wait 12 + terminate wait 5 = 24; Force: 4 + sync 3 + 5 = 12.
+	// Between prepare and HOME the graceful path records what it needs for ModAVD/ModAVD#89 (stop_record.go), within
+	// what prepare left of those 4 s minus 1 s (beforeShutdownBudget), so the 14 s for Android and these sums stand.
 	adbServerStartOnClose  = 4 * time.Second
 	homeTimeout            = 2 * time.Second
 	shutdownSyncTimeout    = 2 * time.Second

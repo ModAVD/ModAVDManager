@@ -25,7 +25,9 @@ package emu
 // look at the guest (guestShutdownProbe, at most shutdownProbeTimeout), inside that same window, so it moves no limit.
 // Making the private adb usable (adb.Client.PrepareForClose) takes at most adbServerStartOnClose, the try to bring an
 // offline instance back (ModAVD/ModAVD#292) included. adb commands here never re-register (that costs 5 s more),
-// and starting the private server counts against the command's own limit (TotalTimeout).
+// and starting the private server counts against the command's own limit (TotalTimeout). Between prepare and HOME,
+// the normal path records whether a game is downloading and saves the guest kernel log (stop_record.go,
+// ModAVD/ModAVD#89), within beforeShutdownBudget: only what leaves Android its worst-case 14 s, so no limit moves.
 //
 // A stop that comes while a start holds the start lock but has not launched qemu yet (prechecks, the private server
 // ...) waits for that qemu, up to startingQemuWait (10 s), and keeps holding the stop lock all the while. A start
@@ -269,6 +271,9 @@ type stopOps struct {
 	// prepare makes the private adb server usable for this instance (adb.Client.PrepareForClose): what the server had
 	// of it (StopResult.AdbState), and "" when it is usable, else why not.
 	prepare func() (state, problem string)
+	// beforeShutdown records what a later look at the instance needs (ModAVD/ModAVD#89, stop_record.go: whether a game
+	// is downloading, the guest kernel log) within budget; best effort, never fails. nil: nothing to record.
+	beforeShutdown func(budget time.Duration)
 	// home sends an app in the foreground home within timeout (guestHomeScript): sent, and adb's output when the
 	// command failed ("" when it ran).
 	home func(timeout time.Duration) (bool, string)
@@ -396,6 +401,11 @@ func runStop(ctx context.Context, log *logx.Logger, i int, force bool, started t
 		log.Warnf("ModAVD 实例 %d 私有 adb 用不了，不能正常关机也不能 sync，直接用控制台关: %s", i, problem)
 		return endQemu(ctx, log, i, "console_kill", false, consoleKillTimeout+closeTimeout, forceKillWait, ops)
 	}
+	// While the game is still in front and its downloader still runs; within a budget that leaves Android's window its
+	// worst-case minimum (stop_record.go). Only a cancel stops the shutdown here.
+	if err := beforeShutdown(ctx, log, i, time.Since(started), ops.beforeShutdown); err != nil {
+		return "graceful", false, err
+	}
 	// The foreground app goes home first and gets homeWait; the sync below takes what it wrote along (see the header
 	// comment). A failure is only a warning.
 	if err := sendHome(ctx, log, i, ops.home); err != nil {
@@ -518,6 +528,11 @@ func (m *Manager) stopOpsFor(ctx context.Context, i int, p host.Process) stopOps
 	}
 	return stopOps{
 		prepare: func() (string, string) { return m.ADB.PrepareForClose(ctx, console, adbServerStartOnClose) },
+		beforeShutdown: func(budget time.Duration) {
+			m.recordBeforeShutdown(i, budget, func(command string, timeout time.Duration) adb.Result {
+				return closeRun(timeout, "shell", command)
+			}, time.Now)
+		},
 		home: func(timeout time.Duration) (bool, string) {
 			res := closeRun(timeout, "shell", guestHomeScript)
 			if res.Code != 0 {
