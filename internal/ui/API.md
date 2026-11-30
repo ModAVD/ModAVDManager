@@ -252,6 +252,7 @@ ModAVD/ModAVD#101，只有 Windows。
 
 ### KernelSU（实验）
 
+- `kernelsu` 字段随 `GET /api/components` 和 `components status --json` 返回。`source` 记录模块是下载（`download`）、导入（`import`）还是未知（空字符串）。`lkm_verification` 为 `official` 时匹配当前发布钉值，为 `trusted` 时仅匹配本地记录的校验值。文件校验通过后才返回 `lkm_verification` 和 `lkm_sha256`。下载和导入作业通过结果的 `from` 标明操作。
 - `POST /api/components/fetch-ksu` 返回根目录作业，从正式 Release 下载和校验全部组件。
 - `POST /api/components/import-ksu` 接收 multipart 的 `file` 字段，返回根目录作业。网页导入只接受管理器固定哈希的模块。
 - `POST /api/instances/{i}/ksu-install` 接收 `{}`，`POST /api/instances/{i}/ksu-uninstall` 接收 `{"purge":false}`。返回实例作业，结果有 `state`、`installed`、`ramdisk_patched` 和 `warnings`。

@@ -97,7 +97,9 @@ function notify(job) {
   } else if (job.kind === 'ksu-install') {
     toast({ tone: r.installed ? 'ok' : 'warn', title: r.installed ? t('{who}已启用 KernelSU', { who }) : t('{who}的 KernelSU 未完全生效', { who }), text: ksuText(job.kind, r), timeout: 9000 });
   } else if (job.kind === 'ksu-uninstall') {
-    toast({ tone: r.state === 'absent' ? 'ok' : 'warn', title: t('{who}已移除 KernelSU', { who }), text: ksuText(job.kind, r), timeout: 6000 });
+    const warned = (r.warnings || []).length > 0;
+    toast({ tone: r.state === 'absent' && !warned ? 'ok' : 'warn', title: t('{who}已移除 KernelSU', { who }),
+      text: ksuText(job.kind, r), timeout: warned ? 12000 : 6000 });
   } else if (job.kind === 'ksu-module-install') {
     toast({ title: t('{who}已导入 KernelSU 模块', { who }), text: ksuText(job.kind, r), timeout: 9000 });
   } else if (job.kind === 'ksu-module-remove') {

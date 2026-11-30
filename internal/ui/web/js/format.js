@@ -123,6 +123,9 @@ export function playStoreText(kind, r) {
 export function ksuText(kind, r) {
   if (!r) return '';
   if (kind === 'ksu-import') {
+    if (r.from === 'download') {
+      return r.skipped ? t('KernelSU 的正式组件已齐全，无需下载。') : t('KernelSU 组件已下载并校验。');
+    }
     if (r.skipped) return t('五个文件本来就齐全，给的文件也核对无误，没有改动。');
     const n = (r.used || []).length;
     const kept = (r.kept || []).length;
@@ -134,7 +137,9 @@ export function ksuText(kind, r) {
   else if (kind === 'ksu-uninstall') base = t('已恢复原版 ramdisk 启动');
   else if (kind === 'ksu-module-install') base = t('已刷入 {n} 个模块', { n: (r.installed || []).length });
   else if (kind === 'ksu-module-remove') base = t('已卸载模块 {id}', { id: r.id || '' });
-  return how ? base + comma() + how + stop() : base + stop();
+  const text = how ? base + comma() + how + stop() : base + stop();
+  const warnings = kind === 'ksu-uninstall' ? r.warnings || [] : [];
+  return warnings.length ? text + gap() + warnings.join(gap()) : text;
 }
 
 // The GLES 3.2 jobs (API.md "报告 GLES 3.2"): GLES32Result of an instance's on / off (stopped: it was off and is off

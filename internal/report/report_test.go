@@ -3,6 +3,7 @@ package report
 import (
 	"archive/zip"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"os"
@@ -13,9 +14,41 @@ import (
 	"time"
 
 	"modavd/internal/jsonord"
+	"modavd/internal/kernelsu"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
 )
+
+func TestKernelSUModuleProvenanceInSummary(t *testing.T) {
+	dir := testutil.TempDir(t)
+	profile := kernelsu.CurrentProfile()
+	data := testutil.KernelSUTestModule("kernelsu", profile.KernelRelease+" SMP preempt mod_unload modversions", false)
+	digest := sha256.Sum256(data)
+	sdk := filepath.Join(dir, root.SDKDir)
+	for name, contents := range map[string][]byte{
+		filepath.Join("emulator", "source.properties"):       []byte("Pkg.Revision=37.2.10\n"),
+		filepath.Join("platform-tools", "source.properties"): []byte("Pkg.Revision=35\n"),
+		filepath.Join(root.KernelSUDir, "kernelsu.ko"):       data,
+		filepath.Join(root.KernelSUDir, "source.properties"): fmt.Appendf(nil,
+			"Pkg.Revision=%s\nModAVD.Source=import\nModAVD.LKMSHA256=%x\n", profile.Version, digest),
+	} {
+		file := filepath.Join(sdk, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, contents, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := &collector{root: dir, h: &fakeHost{sc: &scenario{}}}
+	if err := c.rootAndVersions(); err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("KernelSU SDK 模块：source=import verification=trusted sha256=%x", digest)
+	if !strings.Contains(strings.Join(c.lines, "\n"), want) {
+		t.Fatalf("missing verified KernelSU evidence: %v", c.lines)
+	}
+}
 
 func TestFormatN(t *testing.T) {
 	// '{0:N<d>}' -f v on Windows PowerShell 5.1

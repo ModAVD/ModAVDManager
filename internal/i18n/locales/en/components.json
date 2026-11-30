@@ -259,5 +259,6 @@
   "自己编的模块请在命令行导入：modavd components import-ksu <文件> --lkm-sha256 <它的 SHA-256>": "Import a module you built yourself on the command line: modavd components import-ksu <file> --lkm-sha256 <its SHA-256>",
   "使用本地 SDK 时不能下载 KernelSU 组件": "KernelSU components cannot be downloaded with a local SDK override",
   "下载 KernelSU 文件失败：%v": "Failed to download KernelSU file: %v",
-  "下载的 KernelSU 文件大小或 SHA-256 不匹配：%s": "Downloaded KernelSU file has a mismatched size or SHA-256: %s"
+  "下载的 KernelSU 文件大小或 SHA-256 不匹配：%s": "Downloaded KernelSU file has a mismatched size or SHA-256: %s",
+  "ModAVD：安装下载的 KernelSU 组件文件": "ModAVD: install downloaded KernelSU component files"
 }

@@ -252,6 +252,7 @@ Tap coordinates on the screen are converted and validated against the size of th
 
 ### KernelSU (experimental)
 
+- `GET /api/components` and `components status --json` return `kernelsu`. Its `source` is `download`, `import`, or an empty string when unknown. `lkm_verification` is `official` for a match with the current release pin or `trusted` for a match with the local checksum. `lkm_verification` and `lkm_sha256` are present only after the module passes verification. The download and import jobs identify the operation in `from`.
 - `POST /api/components/fetch-ksu` returns a root job that downloads and verifies all components from the official releases.
 - `POST /api/components/import-ksu` takes multipart `file` parts and returns a root job. Browser imports require a module digest pinned by Manager.
 - `POST /api/instances/{i}/ksu-install` takes `{}` and `POST /api/instances/{i}/ksu-uninstall` takes `{"purge":false}`. Both return an instance job with `state`, `installed`, `ramdisk_patched`, and `warnings` in the result.

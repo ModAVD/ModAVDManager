@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"modavd/internal/avd"
@@ -29,6 +30,7 @@ type ksuTestHooks struct {
 	statusMods []KernelSUModule
 	statusErr  error
 	installErr error
+	retainMeta bool
 	patchErr   error
 }
 
@@ -81,9 +83,9 @@ func (h *ksuTestHooks) install(t *testing.T) {
 		}
 		return "32680", h.statusMods, nil
 	}
-	ksuGuestPurge = func(_ *Manager, _ context.Context, _ int) error {
+	ksuGuestPurge = func(_ *Manager, _ context.Context, _ int) (bool, error) {
 		h.calls = append(h.calls, "guest-purge")
-		return nil
+		return h.retainMeta, nil
 	}
 	ksuGuestModInst = func(_ *Manager, _ context.Context, _ int, localZip string) error {
 		h.calls = append(h.calls, "mod-install:"+filepath.Base(localZip))
@@ -317,9 +319,13 @@ func TestKernelSUPurgeRequiresOwnershipAndBootsStock(t *testing.T) {
 		return &StartResult{}, nil
 	}
 	h.calls = nil
+	h.retainMeta = true
 	out, err := m.KernelSU(ctx, i, "uninstall", true)
 	if err != nil || !out.Stopped || kernelSUOwnsData(m.Root.InstanceMeta(i)) || !slices.Equal(h.calls, []string{"stock-start", "guest-purge", "stop"}) {
 		t.Fatalf("purge: %+v, %v, calls %v", out, err, h.calls)
+	}
+	if len(out.Warnings) != 1 || !strings.Contains(out.Warnings[0], "meta-overlayfs") {
+		t.Fatalf("missing retention warning: %+v", out.Warnings)
 	}
 }
 

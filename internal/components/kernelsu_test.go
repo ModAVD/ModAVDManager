@@ -101,7 +101,9 @@ func TestImportKernelSUAndState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ImportKernelSU: %v", err)
 	}
-	if res.Skipped || !res.Status.Ready || res.Status.Source != PlayStoreFromImport || res.Status.Version != "3.3.1" {
+	if res.Skipped || !res.Status.Ready || res.From != KernelSUFromImport || res.Status.Source != KernelSUFromImport ||
+		res.Status.LKMVerification != KernelSUVerifiedOfficial || res.Status.LKMSHA256 != ksuTestHash(string(data["kernelsu.ko"])) ||
+		res.Status.Version != "3.3.1" {
 		t.Fatalf("unexpected import result: %+v", res)
 	}
 	if !strings.HasPrefix(res.Status.LKMVerMagic, "6.1.23-") {
@@ -125,6 +127,25 @@ func TestImportKernelSUAndState(t *testing.T) {
 	_, err = ImportKernelSU(context.Background(), r, []ImportFile{{Path: badKo}}, Options{})
 	if errs.CodeOf(err) != errs.ComponentsRejected {
 		t.Fatalf("expected ComponentsRejected for wrong vermagic, got %v", err)
+	}
+
+	custom := append(append([]byte(nil), data["kernelsu.ko"]...), 1)
+	customPath := filepath.Join(t.TempDir(), "kernelsu.ko")
+	if err := os.WriteFile(customPath, custom, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	customSHA := ksuTestHash(string(custom))
+	res, err = ImportKernelSU(context.Background(), r, []ImportFile{{Path: customPath}}, Options{KernelSULKMSHA256: customSHA})
+	if err != nil || !res.Status.Ready || res.Status.Source != KernelSUFromImport ||
+		res.Status.LKMVerification != KernelSUVerifiedTrusted || res.Status.LKMSHA256 != customSHA {
+		t.Fatalf("expected a trusted custom module: %+v, %v", res, err)
+	}
+
+	if err := os.WriteFile(filepath.Join(res.Status.Dir, "kernelsu.ko"), data["kernelsu.ko"], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if st := KernelSUState(r); st.Ready || st.LKMVerification != "" || st.LKMSHA256 != "" {
+		t.Fatalf("module with a mismatched recorded digest appeared verified: %+v", st)
 	}
 }
 
@@ -315,11 +336,13 @@ func TestFetchKernelSURequiresMatchingDownloads(t *testing.T) {
 	}
 	tamper = false
 	got, err := FetchKernelSU(ctx, r, Options{})
-	if err != nil || !got.Status.Ready || !got.Status.DownloadAvailable || calls != 6 {
+	if err != nil || !got.Status.Ready || !got.Status.DownloadAvailable || calls != 6 ||
+		got.From != KernelSUFromDownload || got.Status.Source != KernelSUFromDownload ||
+		got.Status.LKMVerification != KernelSUVerifiedOfficial {
 		t.Fatalf("fetch: %+v, %v, downloads %d", got, err, calls)
 	}
 	got, err = FetchKernelSU(ctx, r, Options{})
-	if err != nil || !got.Skipped || calls != 6 {
+	if err != nil || !got.Skipped || calls != 6 || got.From != KernelSUFromDownload || got.Status.Source != KernelSUFromDownload {
 		t.Fatalf("second fetch: %+v, %v, downloads %d", got, err, calls)
 	}
 }

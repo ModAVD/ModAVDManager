@@ -320,6 +320,9 @@ func TestCollectMatchesScript(t *testing.T) {
 			var scriptLines []string
 			var stateLines []string
 			for _, line := range withoutGoOnly(lines(strings.TrimPrefix(got, "\ufeff"))) {
+				if goOnlyLine(line) {
+					continue
+				}
 				if strings.HasSuffix(line, "：诊断模式 关") {
 					stateLines = append(stateLines, line)
 					continue
@@ -350,7 +353,7 @@ func TestCollectMatchesScript(t *testing.T) {
 
 			// Compare every generated text entry, including unchanged references inherited from a base scenario.
 			for _, entry := range names {
-				if !(strings.HasSuffix(entry, "_files.txt") || strings.HasPrefix(entry, "live/") && strings.HasSuffix(entry, ".txt")) {
+				if goOnlyEntry(entry) || !(strings.HasSuffix(entry, "_files.txt") || strings.HasPrefix(entry, "live/") && strings.HasSuffix(entry, ".txt")) {
 					continue
 				}
 				want, bom := f.golden(t, name, "collect", filepath.FromSlash(entry))
@@ -429,7 +432,20 @@ func TestCollectMatchesScript(t *testing.T) {
 
 // goOnlySections are the summary sections collect-info.ps1 does not have (extra.go).
 var goOnlySections = map[string]bool{sectionManagerLogs: true, sectionAdbProcesses: true, sectionPortExcluded: true,
-	sectionFrameRate: true, sectionCoreClasses: true, sectionBootMemory: true}
+	sectionFrameRate: true, sectionCoreClasses: true, sectionBootMemory: true, sectionArknights: true}
+
+// goOnlyLiveTag is the live command every running instance gets that collect-info.ps1 ran only for diagnostics
+// (ModAVD/ModAVD#89): its line in the live section and its live/<instance>-dmesg.txt are modavd's own.
+const goOnlyLiveTag = "dmesg"
+
+// kernelLogLine is emulatorLogs' line about the kernel logs saved before shutdown (kernelLogs), which the script
+// never had.
+var kernelLogLine = regexp.MustCompile(`^\S+：关机前的内核日志`)
+
+// goOnlyLine: a summary line modavd writes in a section the script has, with nothing in the script's output for it.
+func goOnlyLine(line string) bool {
+	return strings.HasPrefix(line, "  "+goOnlyLiveTag+"：") || kernelLogLine.MatchString(line)
+}
 
 // withoutGoOnly drops goOnlySections from summary lines: each with the empty line before its header and its lines.
 func withoutGoOnly(ls []string) []string {
@@ -453,7 +469,8 @@ func goOnlyEntry(name string) bool {
 			return true
 		}
 	}
-	return strings.HasPrefix(name, "adb/") || strings.HasPrefix(name, "fps/")
+	return strings.HasPrefix(name, "adb/") || strings.HasPrefix(name, "fps/") ||
+		strings.HasPrefix(name, "live/") && strings.HasSuffix(name, "-"+goOnlyLiveTag+".txt")
 }
 
 func TestReportConfigMatchesScript(t *testing.T) {

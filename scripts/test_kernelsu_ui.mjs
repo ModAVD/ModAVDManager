@@ -226,6 +226,17 @@ async function ksuBlock(ksu) {
   return { ...r, b: m.mod.ksuBox(), D: m.mod };
 }
 
+test('KernelSU component status shows the acquisition source and the LKM verification independently', async () => {
+  const official = await ksuBlock({ ...KSU.ready, source: 'download', lkm_verification: 'official' });
+  assert.match(official.b.state.textContent, /正式发布的校验值/);
+  assert.match(official.b.state.textContent, /通过下载取得/);
+
+  const local = await ksuBlock({ ...KSU.ready, source: 'import', lkm_verification: 'trusted' });
+  assert.match(local.b.state.textContent, /仅按本地记录的校验值/);
+  assert.match(local.b.state.textContent, /通过导入取得/);
+  assert.doesNotMatch(local.b.state.textContent, /正式发布的校验值/);
+});
+
 test('the block says what enabling risks and the way back, and names no module', async () => {
   const { b, D } = await ksuBlock(KSU.download);
   const text = b.el.textContent;

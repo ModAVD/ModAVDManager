@@ -500,7 +500,10 @@ func (m *Manager) KernelSU(ctx context.Context, i int, action string, purge bool
 		res.Restarted = wasRunning
 	}
 	if purge {
-		purgeErr := ksuGuestPurge(m, ctx, i)
+		retained, purgeErr := ksuGuestPurge(m, ctx, i)
+		if retained {
+			res.Warnings = append(res.Warnings, "保留 meta-overlayfs：其他模块可能仍需要它，或无法确认文件归属。")
+		}
 		if purgeErr == nil {
 			purgeErr = m.markKernelSUData(i, false)
 		}
@@ -861,22 +864,101 @@ func (m *Manager) runKernelSUKernelProbe(ctx context.Context, i int) (string, er
 	return ver, nil
 }
 
-func (m *Manager) runKernelSUGuestPurge(ctx context.Context, i int) error {
-	sh := func(cmd string, timeout time.Duration) adb.Result { return m.shell(ctx, i, cmd, timeout) }
-	// These are KernelSU-specific paths. Other root managers also use modules and modules_update.
-	apk := sh("su 0 pm uninstall "+kernelSUAppPackage, kernelSUCmdTimeout)
-	res := sh("su 0 rm -rf /data/adb/ksu /data/adb/ksud && su 0 sync", kernelSUCmdTimeout)
+func (m *Manager) runKernelSUGuestPurge(ctx context.Context, i int) (bool, error) {
+	// The caller has checked the instance ownership record and booted the stock ramdisk.
+	res := m.su(ctx, i, kernelSUGuestPurgeScript, kernelSUCmdTimeout)
 	if res.Code != 0 {
-		return errs.Newf(errs.LaunchFailed, "清理 KernelSU 客体数据失败：%s", tail(res.Out, 200))
+		return false, errs.Newf(errs.LaunchFailed, "清理 KernelSU 客体数据失败：%s", tail(res.Out, 200))
 	}
+	retained := slices.Contains(strings.Fields(res.Out), "meta-overlayfs-retained")
+	apk := m.shell(ctx, i, "su 0 pm uninstall "+kernelSUAppPackage, kernelSUCmdTimeout)
 	if apk.Code != 0 {
-		left := sh("su 0 pm path "+kernelSUAppPackage, kernelSUCmdTimeout)
+		left := m.shell(ctx, i, "su 0 pm path "+kernelSUAppPackage, kernelSUCmdTimeout)
 		if left.Code == 0 || strings.Contains(left.Out, "package:") {
-			return errs.Newf(errs.LaunchFailed, "卸载 KernelSU Manager 失败：%s", tail(apk.Out, 200))
+			return retained, errs.Newf(errs.LaunchFailed, "卸载 KernelSU Manager 失败：%s", tail(apk.Out, 200))
 		}
 	}
-	return nil
+	return retained, nil
 }
+
+// Verify the unchanged property file and installed x86_64 binary from the bundled
+// meta-overlayfs 1.3.1 archive so existing instances can be cleaned without the
+// SDK cache. Its modules.img may contain other modules' overlays.
+const kernelSUGuestPurgeScript = `
+adb=/data/adb
+active=$adb/modules/meta-overlayfs
+pending=$adb/modules_update/meta-overlayfs
+link=$adb/metamodule
+
+exists() { [ -e "$1" ] || [ -L "$1" ]; }
+
+bundled_meta() {
+    [ -d "$1" ] && [ ! -L "$1" ] &&
+        [ -f "$1/module.prop" ] && [ ! -L "$1/module.prop" ] &&
+        [ -f "$1/meta-overlayfs" ] && [ ! -L "$1/meta-overlayfs" ] || return 1
+    prop=$(sha256sum "$1/module.prop") && binary=$(sha256sum "$1/meta-overlayfs") || return 1
+    [ "${prop%% *}" = 9c24bd27e1efd6d8568ab795b1787141185f9951794317d8338fbe8f38ee46d3 ] &&
+        [ "${binary%% *}" = 4ff9a64aaff1095ee172bd16189b8ffb37cacf522523edebadd191547ef125b6 ]
+}
+
+clean_meta() {
+    for parent in "$adb/modules" "$adb/modules_update"; do
+        if exists "$parent"; then
+            [ -d "$parent" ] && [ ! -L "$parent" ] || return 2
+        fi
+    done
+
+    target=
+    if [ -L "$link" ]; then
+        target=$(readlink "$link") || return 2
+    fi
+    if ! exists "$active" && ! exists "$pending" && [ "$target" != "$active" ]; then
+        return 0
+    fi
+
+    for dir in "$active" "$pending"; do
+        if exists "$dir"; then
+            bundled_meta "$dir" || return 2
+        fi
+    done
+    for parent in "$adb/modules" "$adb/modules_update"; do
+        for entry in "$parent"/* "$parent"/.[!.]* "$parent"/..?*; do
+            if exists "$entry" && [ "$entry" != "$parent/meta-overlayfs" ]; then
+                return 2
+            fi
+        done
+    done
+
+    # Do not traverse another filesystem even if the module files match.
+    if grep -Eq " /data/adb/(modules|modules_update)/meta-overlayfs(/[^ ]*)? " /proc/self/mountinfo; then
+        return 2
+    elif [ "$?" -ne 1 ]; then
+        return 1
+    fi
+    if [ "$target" = "$active" ]; then
+        rm "$link" || return 1
+    fi
+    rm -rf "$active" "$pending"
+}
+
+if [ -L "$adb" ] || { exists "$adb" && [ ! -d "$adb" ]; }; then
+    exit 1
+fi
+clean_meta
+case $? in
+    0)
+        for parent in "$adb/modules" "$adb/modules_update"; do
+            if [ -d "$parent" ] && [ ! -L "$parent" ]; then
+                # A shared parent is only removed while empty.
+                rmdir "$parent" 2>/dev/null || :
+            fi
+        done
+        ;;
+    2) echo meta-overlayfs-retained ;;
+    *) exit 1 ;;
+esac
+rm -rf "$adb/ksu" "$adb/ksud" && sync
+`
 
 func (m *Manager) runKernelSUGuestModuleInstall(ctx context.Context, i int, localZip string) error {
 	serial := m.Root.Ports().Serial(i)

@@ -195,13 +195,18 @@ export function fillKSUBox(b) {
   attr(b.own, 'aria-disabled', imp || upload ? true : null);
   b.state.hidden = !ready;
   if (ready) {
-    setText(b.state, t('KernelSU {ver} 组件已就绪，可在实例的「更多操作」里启用并导入模块。', { ver: st.version || '3.3.1' }));
+    const bits = [t('KernelSU {ver} 组件已就绪，可在实例的「更多操作」里启用并导入模块。', { ver: st.version || '3.3.1' })];
+    if (st.lkm_verification === 'official') bits.push(t('内核模块匹配正式发布的校验值。'));
+    if (st.lkm_verification === 'trusted') bits.push(t('内核模块仅按本地记录的校验值核对。'));
+    if (st.source === 'download') bits.push(t('内核模块通过下载取得。'));
+    if (st.source === 'import') bits.push(t('内核模块通过导入取得。'));
+    setText(b.state, bits.join(' '));
   }
   b.running.hidden = !(imp || upload);
   b.cancel.hidden = !imp;
   if (imp) {
     b.id = imp.id;
-    setText(b.text, t('正在导入：{progress}', { progress: progressText(imp) }));
+    setText(b.text, t('正在准备 KernelSU 组件：{progress}', { progress: progressText(imp) }));
   } else if (upload) setText(b.text, t('正在把 {n} 个文件交给后台（共 {bytes}）…', { n: upload.n, bytes: fmtBytes(upload.bytes) }));
   const sig = failed && !ready && !imp && !upload ? `${failed.message}|${failed.advice}` : '';
   if (b.sig !== sig) {

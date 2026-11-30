@@ -25,6 +25,7 @@ import (
 
 	"modavd/internal/appproxy"
 	"modavd/internal/buildinfo"
+	"modavd/internal/components"
 	"modavd/internal/diagnostics"
 	"modavd/internal/errs"
 	"modavd/internal/jsonord"
@@ -135,7 +136,8 @@ type collector struct {
 	masFound          bool
 	diagnostics       map[int]diagnostics.State
 	diagnosticBytes   map[int]int64
-	stageError        error // a partial file could not be removed; do not pack it
+	stagedLogcats     []stagedLogcat // the logcats emulatorLogs copied into the package, for arknightsLaunches
+	stageError        error          // a partial file could not be removed; do not pack it
 }
 
 func (c *collector) L(s string) { c.lines = append(c.lines, s) }
@@ -270,6 +272,7 @@ func collect(ctx context.Context, rootDir string, h Host, opt CollectOptions) (r
 	c.extra(sectionAdbProcesses, c.adbProcesses)
 	c.extra(sectionPortExcluded, c.portExclusions)
 	c.step("模拟器日志", c.emulatorLogs)
+	c.extra(sectionArknights, c.arknightsLaunches)
 	c.extra(sectionManagerLogs, c.managerLogFiles)
 	c.extra(sectionBootMemory, c.bootMemory)
 	c.step("模拟器崩溃转储", c.crashDumps)
@@ -410,6 +413,10 @@ func (c *collector) rootAndVersions() error {
 		if !exists(filepath.Join(c.sdkDir, "emulator")) {
 			c.L(`  警告：找不到 sdk\emulator，模拟器文件不全。`)
 		}
+	}
+
+	if ksu := components.KernelSUStateForSDK(c.sdk()); ksu.LKMVerification != "" {
+		c.L(fmt.Sprintf("KernelSU SDK 模块：source=%s verification=%s sha256=%s", orDash(ksu.Source), ksu.LKMVerification, ksu.LKMSHA256))
 	}
 
 	c.section("模拟器版本")
@@ -1026,6 +1033,7 @@ type logCandidate struct {
 	file     fs.FileInfo
 	path     string
 	kind     string // emu / logcat / bridge
+	name     string // the instance of an emu log or logcat
 	stamp    string
 	len      int64
 	instance int // -1 means the ordinary shared pool
@@ -1078,11 +1086,11 @@ func (c *collector) emulatorLogs() error {
 		}{{"emu", emuLogs}, {"logcat", catLogs}} {
 			for _, f := range group.files {
 				p := filepath.Join(logDir, f.Name())
-				n, err := trueLength(p)
+				size, err := trueLength(p)
 				if err != nil {
 					return err
 				}
-				cand = append(cand, logCandidate{file: f, path: p, kind: group.kind, stamp: logStamp.ReplaceAllString(f.Name(), "$1"), len: n, instance: instance})
+				cand = append(cand, logCandidate{file: f, path: p, kind: group.kind, name: n, stamp: logStamp.ReplaceAllString(f.Name(), "$1"), len: size, instance: instance})
 			}
 		}
 		c.L(fmt.Sprintf("%s：模拟器日志 %d 份，logcat %d 份（各取最新 %d 份）", n, len(emuLogs), len(catLogs), keep))
@@ -1173,7 +1181,7 @@ func (c *collector) emulatorLogs() error {
 		for _, k := range candidates {
 			limit := min(k.len, capBytes-used)
 			staged := filepath.Join(c.stage, root.LogsDir, k.file.Name())
-			got, _, err := c.copyBounded(k.path, staged, limit)
+			got, end, err := c.copyBounded(k.path, staged, limit)
 			if err != nil {
 				c.L("  复制 " + k.file.Name() + " 失败：" + errText(err))
 				continue
@@ -1181,6 +1189,10 @@ func (c *collector) emulatorLogs() error {
 			used += got
 			copied += got
 			count++
+			if k.kind == "logcat" {
+				// a running instance's logcat grows while it is copied: the copy ends where the file went on
+				c.stagedLogcats = append(c.stagedLogcats, stagedLogcat{instance: k.name, stamp: k.stamp, path: staged, truncated: end.Size() > got})
+			}
 			if k.kind == "emu" && hypervisorDeniedLog(staged) {
 				denied = append(denied, k.file.Name())
 			}
@@ -1234,6 +1246,7 @@ func (c *collector) emulatorLogs() error {
 	}
 
 	c.clocksourceLogs(logDir, all)
+	c.kernelLogs(logDir, all, names)
 
 	// the component fetch log: which mirror, which step failed
 	fc := filepath.Join(logDir, "fetch-components.log")
@@ -1809,7 +1822,9 @@ var (
 	focusLine  = regexp.MustCompile(`(?i)mCurrentFocus|mFocusedApp`)
 )
 
-// liveCommands are the commands run on each running instance, with the tag of their file.
+// liveCommands are the commands run on each running instance, with the tag of their file. dmesg is not in
+// collect-info.ps1 (the parity tests leave it out, goOnlyLiveTag): the guest kernel's view of the disks is wanted for
+// every instance when a game finds its local files broken (ModAVD/ModAVD#89), not only with diagnostics on.
 var liveCommands = []struct {
 	tag, kind string
 	args      []string
@@ -1817,6 +1832,7 @@ var liveCommands = []struct {
 	{"getprop", "shell", []string{"getprop"}},
 	{"window-focus", "shell", []string{"dumpsys", "window"}},
 	{"logcat-crash", "logcat", []string{"-d", "-b", "crash"}},
+	{"dmesg", "shell", []string{"su 0 dmesg || dmesg"}},
 }
 
 func (c *collector) live() error {
@@ -2050,7 +2066,6 @@ var diagnosticLiveCommands = []struct {
 	args      []string
 }{
 	{"logcat-all", "logcat", []string{"-d", "-b", "all"}},
-	{"dmesg", "shell", []string{"su 0 dmesg || dmesg"}},
 	{"meminfo", "shell", []string{"cat /proc/meminfo"}},
 	{"activity-processes", "shell", []string{"dumpsys activity processes | head -n 300"}},
 }

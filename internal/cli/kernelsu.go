@@ -59,9 +59,21 @@ func kernelSUStateLine(s components.KernelSUStatus) string {
 			line += " " + s.Version
 		}
 		if s.KernelVersion != "" {
-			line += "（内核 " + s.KernelVersion + "，可选，导入的）"
+			line += fmt.Sprintf("（内核 %s，可选）", s.KernelVersion)
 		} else {
-			line += "（可选，导入的）"
+			line += "（可选）"
+		}
+		switch s.Source {
+		case components.KernelSUFromDownload:
+			line += "，下载的"
+		case components.KernelSUFromImport:
+			line += "，导入的"
+		}
+		switch s.LKMVerification {
+		case components.KernelSUVerifiedOfficial:
+			line += "，模块匹配正式发布的校验值"
+		case components.KernelSUVerifiedTrusted:
+			line += "，模块仅按本地记录的校验值核对"
 		}
 		return line
 	}
@@ -86,10 +98,18 @@ func kernelSUStateLine(s components.KernelSUStatus) string {
 
 func formatImportKernelSU(w io.Writer, r *components.KernelSUImportResult) {
 	if r.Skipped {
-		fmt.Fprintln(w, "KernelSU 的五个文件已经齐全、校验无误，没有改动（给的文件也核对过了）")
+		if r.From == components.KernelSUFromDownload {
+			fmt.Fprintln(w, "KernelSU 的正式组件已齐全，无需下载")
+		} else {
+			fmt.Fprintln(w, "KernelSU 的五个文件已经齐全、校验无误，没有改动（给的文件也核对过了）")
+		}
 		return
 	}
-	fmt.Fprintf(w, "已导入 KernelSU 组件：%s\n", r.Status.Dir)
+	if r.From == components.KernelSUFromDownload {
+		fmt.Fprintf(w, "已下载并校验 KernelSU 组件：%s\n", r.Status.Dir)
+	} else {
+		fmt.Fprintf(w, "已导入 KernelSU 组件：%s\n", r.Status.Dir)
+	}
 	if r.Status.LKMVerMagic != "" {
 		fmt.Fprintf(w, "  内核模块 vermagic：%s\n", r.Status.LKMVerMagic)
 	}

@@ -770,5 +770,12 @@
   "正式模块尚未发布": "The official module has not been released",
   "游戏和应用可能检测到 root，有的游戏会因此拒绝运行或处罚账号；导入的模块在客体内以 root 运行。启用后开不了机时，先关机，再在实例的「更多操作」里点「移除 KernelSU…」，或运行 modavd ksu <编号> uninstall，恢复原版启动。": "Games and apps may detect root, and some games refuse to run or penalize the account; imported modules run as root in the guest. If the instance no longer starts after enabling, shut it down, then choose \"Remove KernelSU…\" in the instance's More actions menu, or run modavd ksu <number> uninstall, to restore stock boot.",
   "已知问题：启用 KernelSU 的实例每次关机会多等几秒，下次开机会多做一遍磁盘检查；原因还在查，见 {issue}。": "Known issue: an instance with KernelSU enabled takes a few extra seconds to shut down each time and runs an extra disk check on its next start. The cause is still being investigated; see {issue}.",
-  "已知问题：启用 KernelSU 后系统调用会变慢，这台实例的性能会比不启用时低一些，见 {issue}。": "Known issue: with KernelSU enabled, system calls are slower, so the instance performs somewhat worse than without it; see {issue}."
+  "已知问题：启用 KernelSU 后系统调用会变慢，这台实例的性能会比不启用时低一些，见 {issue}。": "Known issue: with KernelSU enabled, system calls are slower, so the instance performs somewhat worse than without it; see {issue}.",
+  "内核模块仅按本地记录的校验值核对。": "The kernel module was verified against the local checksum.",
+  "内核模块匹配正式发布的校验值。": "The kernel module matches the official release checksum.",
+  "内核模块通过下载取得。": "The kernel module was downloaded.",
+  "内核模块通过导入取得。": "The kernel module was imported.",
+  "KernelSU 的正式组件已齐全，无需下载。": "All official KernelSU components are present. No download needed.",
+  "KernelSU 组件已下载并校验。": "KernelSU components were downloaded and verified.",
+  "正在准备 KernelSU 组件：{progress}": "Preparing KernelSU components: {progress}"
 }

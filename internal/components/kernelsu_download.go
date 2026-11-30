@@ -51,12 +51,8 @@ func FetchKernelSU(ctx context.Context, r *root.Root, o Options) (*KernelSUImpor
 	if want := ExpectedKernelVersion(r); want != profile.KernelRelease {
 		return nil, importRejected(ImportReasonMismatch, "KernelSU 不支持完整版本为 %s 的内核", want)
 	}
-	for _, file := range profile.Files {
-		if file.IsLKM && storedLKMDigest(filepath.Join(r.RuntimeSDK(), root.KernelSUDir)) == file.SHA256 {
-			if st := KernelSUState(r); st.Ready {
-				return &KernelSUImportResult{Root: r.Dir, Skipped: true, Used: []string{}, Kept: []string{}, Status: st}, nil
-			}
-		}
+	if st := KernelSUState(r); st.Ready && st.LKMVerification == KernelSUVerifiedOfficial {
+		return &KernelSUImportResult{Root: r.Dir, From: KernelSUFromDownload, Skipped: true, Used: []string{}, Kept: []string{}, Status: st}, nil
 	}
 	dir, err := os.MkdirTemp("", "modavd-kernelsu-download-")
 	if err != nil {
@@ -88,5 +84,5 @@ func FetchKernelSU(ctx context.Context, r *root.Root, o Options) (*KernelSUImpor
 		files = append(files, ImportFile{Path: path})
 	}
 	o.KernelSULKMSHA256 = ""
-	return ImportKernelSU(ctx, r, files, o)
+	return installKernelSUComponents(ctx, r, files, o, KernelSUFromDownload)
 }
