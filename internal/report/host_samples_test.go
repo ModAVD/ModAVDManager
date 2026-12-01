@@ -38,3 +38,22 @@ func TestHostSamplesOnlyPacksNamedWindowsAndFields(t *testing.T) {
 		t.Fatalf("projection %s, %v", b, err)
 	}
 }
+
+func TestHostSamplesMissingCoverageInSummaryAndArchive(t *testing.T) {
+	dir := t.TempDir()
+	c := collector{ctx: context.Background(), stage: t.TempDir()}
+	file := hostsample.IncidentName(0)
+	body := []byte(`{"reason":"incident","no_contemporaneous_samples":true,"events":[{"at":"2026-01-01T12:00:00Z","reason":"emulator-hang"}],"samples":[]}`)
+	if err := os.WriteFile(filepath.Join(dir, file), body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	files, err := listFiles(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.hostSamples(dir, files)
+	data, err := os.ReadFile(filepath.Join(c.stage, root.LogsDir, file))
+	if err != nil || !strings.Contains(string(data), "no_contemporaneous_samples") || !strings.Contains(strings.Join(c.lines, "\n"), "事件发生时没有可用的宿主采样") {
+		t.Fatalf("%s %v %v", data, c.lines, err)
+	}
+}

@@ -105,6 +105,9 @@ func (w *bootWatch) watchHost(ctx context.Context) {
 }
 
 func (h *hostHistory) tick(at time.Time, ended bool, instance int, pid uint32, requests string, sample func() hostsample.Metrics) (result error) {
+	if h.retryRead {
+		result = h.resume(at)
+	}
 	var events []hostsample.Event
 	gap := at.Sub(h.last)
 	if !h.last.IsZero() && gap >= 30*time.Second {
@@ -113,7 +116,7 @@ func (h *hostHistory) tick(at time.Time, ended bool, instance int, pid uint32, r
 	if !ended || len(h.rows) == 0 || len(events) > 0 {
 		h.add(hostsample.Reading{At: at, Metrics: sample()})
 	}
-	result = h.recordEvents(at, requests, events)
+	result = errors.Join(result, h.recordEvents(at, requests, events))
 	if ended || at.Sub(h.saved) >= time.Minute {
 		reason := "checkpoint"
 		if ended {
@@ -130,30 +133,81 @@ func (h *hostHistory) tick(at time.Time, ended bool, instance int, pid uint32, r
 
 // A failed write keeps the original incident window while the live ring advances.
 func (h *hostHistory) recordEvents(at time.Time, requests string, events []hostsample.Event) error {
-	if h.pending != nil {
-		if err := h.flushIncident(); err != nil {
-			return err
+	if err := h.flushIncidents(); err != nil {
+		// Follower requests remain on disk. Gaps originate here, so retain
+		// their windows in RAM even while earlier writes are being retried.
+		for _, ev := range events {
+			if len(h.pending) >= hostsample.IncidentCount {
+				h.pending[len(h.pending)-1].AdditionalGaps++
+			} else {
+				h.queueIncident(at, ev, h.rows)
+			}
 		}
-	}
-	pending, paths, err := claimHostEvents(requests)
-	events = append(events, pending...)
-	if len(events) == 0 {
 		return err
 	}
-	h.pending = &hostsample.Window{SavedAt: at.UTC(), Reason: "incident", Events: events, Samples: slices.Clone(h.rows)}
+	var pending []hostsample.Event
+	var paths []string
+	var err error
+	if !h.retryRead {
+		pending, paths, err = claimHostEvents(requests)
+	}
+	events = append(events, pending...)
+	for _, ev := range events {
+		rows := h.rows
+		if ev.At.Before(h.started) || at.Sub(ev.At) > 30*time.Second {
+			rows = recentHostRows(h.rows, ev.At)
+			if old := recentHostRows(h.previous, ev.At); len(old) > 0 && (len(rows) == 0 || old[len(old)-1].At.After(rows[len(rows)-1].At)) {
+				rows = old
+			}
+			if len(rows) == 0 {
+				// Current may belong to a later clean run, or may already have
+				// been promoted when its owner was interrupted again.
+				var interrupted hostsample.Window
+				if e := readHostJSON(filepath.Join(h.dir, hostsample.Interrupted), &interrupted, hostsample.MaxBytes); e == nil && len(interrupted.Samples) <= hostsample.WindowSize {
+					rows = recentHostRows(interrupted.Samples, ev.At)
+				}
+			}
+		}
+		h.queueIncident(at, ev, rows)
+	}
 	h.claimed = paths
-	return errors.Join(err, h.flushIncident())
+	return errors.Join(err, h.flushIncidents())
 }
 
-func (h *hostHistory) flushIncident() error {
-	if err := h.incident(*h.pending); err != nil {
-		return err
+// Keep only measurements that preceded this recovered notice by at most a window.
+// Measurements from the session that recovered the notice cannot explain it.
+func recentHostRows(rows []hostsample.Reading, at time.Time) []hostsample.Reading {
+	var matching []hostsample.Reading
+	for _, r := range rows {
+		if age := at.Sub(r.At); age >= 0 && age <= 5*time.Minute {
+			matching = append(matching, r)
+		}
+	}
+	return matching
+}
+
+func (h *hostHistory) queueIncident(at time.Time, event hostsample.Event, rows []hostsample.Reading) {
+	for i := range h.pending {
+		w := &h.pending[i]
+		if len(w.Samples) == len(rows) && (len(rows) == 0 || w.Samples[0].At == rows[0].At && w.Samples[len(rows)-1].At == rows[len(rows)-1].At) {
+			w.Events = append(w.Events, event)
+			return
+		}
+	}
+	h.pending = append(h.pending, hostsample.Window{SavedAt: at.UTC(), Reason: "incident", Events: []hostsample.Event{event}, Samples: slices.Clone(rows), MissingSamples: len(rows) == 0})
+}
+
+func (h *hostHistory) flushIncidents() error {
+	for len(h.pending) > 0 {
+		if err := h.incident(h.pending[0]); err != nil {
+			return err
+		}
+		h.pending = h.pending[1:]
 	}
 	for _, path := range h.claimed {
 		_ = os.Remove(path)
 	}
 	h.claimed = nil
-	h.pending = nil
 	return nil
 }
 
@@ -200,7 +254,10 @@ type hostHistory struct {
 	dir         string
 	rows        []hostsample.Reading
 	last, saved time.Time
-	pending     *hostsample.Window
+	pending     []hostsample.Window
+	started     time.Time
+	previous    []hostsample.Reading
+	retryRead   bool
 	claimed     []string
 	promote     bool
 }
@@ -215,29 +272,39 @@ func (h *hostHistory) add(r hostsample.Reading) {
 }
 
 func (h *hostHistory) resume(now time.Time) error {
+	if h.started.IsZero() {
+		h.started = now
+	}
 	path := filepath.Join(h.dir, hostsample.Current)
+	h.retryRead = true
 	if err := os.MkdirAll(h.dir, 0755); err != nil {
 		return err
 	}
 	var old hostsample.Window
 	err := readHostJSON(path, &old, hostsample.MaxBytes)
 	if errors.Is(err, os.ErrNotExist) {
+		h.retryRead = false
 		return nil
 	}
 	if err != nil {
+		h.retryRead = !errors.Is(err, errInvalidHostJSON)
 		return err
 	}
+	h.retryRead = false
 	if len(old.Samples) > hostsample.WindowSize {
 		return errors.New("invalid host sample window")
 	}
+	h.previous = old.Samples
 	h.promote = old.Reason == "checkpoint"
-	for _, r := range old.Samples {
-		if age := now.Sub(r.At); age >= 0 && age <= 5*time.Minute {
-			h.add(r)
+	if len(h.rows) == 0 {
+		for _, r := range old.Samples {
+			if age := now.Sub(r.At); age >= 0 && age <= 5*time.Minute {
+				h.add(r)
+			}
 		}
-	}
-	if old.Reason == "watch-ended" {
-		h.last = time.Time{}
+		if old.Reason == "watch-ended" {
+			h.last = time.Time{}
+		}
 	}
 	return h.promoteCheckpoint()
 }
@@ -254,6 +321,9 @@ func (h *hostHistory) promoteCheckpoint() error {
 }
 
 func (h *hostHistory) checkpoint(reason string, at time.Time) error {
+	if h.retryRead {
+		return errors.New("previous host checkpoint has not been read")
+	}
 	if err := h.promoteCheckpoint(); err != nil {
 		return err
 	}
@@ -308,6 +378,8 @@ func saveHostJSON(path string, v any) error {
 	return host.ReplaceFileDurable(tmp, path)
 }
 
+var errInvalidHostJSON = errors.New("invalid host diagnostics JSON")
+
 func readHostJSON(path string, dst any, maxBytes int64) error {
 	f, err := root.OpenShared(path)
 	if err != nil {
@@ -319,9 +391,12 @@ func readHostJSON(path string, dst any, maxBytes int64) error {
 		return err
 	}
 	if int64(len(b)) > maxBytes {
-		return errors.New("host diagnostics file too large")
+		return fmt.Errorf("%w: file too large", errInvalidHostJSON)
 	}
-	return json.Unmarshal(b, dst)
+	if err := json.Unmarshal(b, dst); err != nil {
+		return fmt.Errorf("%w: %v", errInvalidHostJSON, err)
+	}
+	return nil
 }
 
 func claimHostEvents(dir string) (events []hostsample.Event, paths []string, err error) {
@@ -353,7 +428,12 @@ func claimHostEvents(dir string) (events []hostsample.Event, paths []string, err
 				}
 			}
 			var ev hostsample.Event
-			if err := readHostJSON(claimed, &ev, 1024); err != nil || ev.Instance != i || ev.Reason != reason || ev.At.IsZero() {
+			readErr := readHostJSON(claimed, &ev, 1024)
+			if readErr != nil && !errors.Is(readErr, errInvalidHostJSON) {
+				err = errors.Join(err, readErr)
+				continue
+			}
+			if readErr != nil || ev.Instance != i || ev.Reason != reason || ev.At.IsZero() {
 				_ = os.Remove(claimed)
 				continue
 			}
@@ -361,7 +441,7 @@ func claimHostEvents(dir string) (events []hostsample.Event, paths []string, err
 			paths = append(paths, claimed)
 		}
 	}
-	return events, paths, nil
+	return events, paths, err
 }
 
 func (m *Manager) recordStoppedQemu(i int, p host.Process) {

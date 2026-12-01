@@ -29,8 +29,10 @@ type Reading struct {
 }
 
 type Window struct {
-	SavedAt time.Time `json:"saved_at"`
-	Reason  string    `json:"reason"`
-	Events  []Event   `json:"events,omitempty"`
-	Samples []Reading `json:"samples"`
+	SavedAt        time.Time `json:"saved_at"`
+	Reason         string    `json:"reason"`
+	Events         []Event   `json:"events,omitempty"`
+	AdditionalGaps uint64    `json:"additional_sampling_gaps,omitempty"`
+	MissingSamples bool      `json:"no_contemporaneous_samples,omitempty"`
+	Samples        []Reading `json:"samples"`
 }

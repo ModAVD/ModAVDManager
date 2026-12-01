@@ -41,8 +41,15 @@ func (c *collector) hostSamples(logDir string, files []fs.FileInfo) {
 			_ = c.discardStageFile(dest)
 			continue
 		}
-		start, end := window.Samples[0].At, window.Samples[len(window.Samples)-1].At
-		c.L(fmt.Sprintf("  %s：%d 条宿主采样，%s 至 %s", f.Name(), len(window.Samples), start.Format(time.RFC3339), end.Format(time.RFC3339)))
+		if window.MissingSamples {
+			c.L(fmt.Sprintf("  %s：事件发生时没有可用的宿主采样", f.Name()))
+		} else {
+			start, end := window.Samples[0].At, window.Samples[len(window.Samples)-1].At
+			c.L(fmt.Sprintf("  %s：%d 条宿主采样，%s 至 %s", f.Name(), len(window.Samples), start.Format(time.RFC3339), end.Format(time.RFC3339)))
+		}
+		if window.AdditionalGaps > 0 {
+			c.L(fmt.Sprintf("    写盘失败期间另有 %d 次采样中断", window.AdditionalGaps))
+		}
 		for _, e := range window.Events {
 			c.L(fmt.Sprintf("    %s  mas_%d  qemu PID %d  %s", e.At.Format(time.RFC3339), e.Instance, e.QemuPID, e.Reason))
 		}
@@ -50,7 +57,10 @@ func (c *collector) hostSamples(logDir string, files []fs.FileInfo) {
 }
 
 func shareableWindow(w hostsample.Window) bool {
-	if len(w.Samples) == 0 || len(w.Samples) > hostsample.WindowSize || len(w.Events) > 32 {
+	if len(w.Samples) == 0 && (w.Reason != "incident" || !w.MissingSamples || len(w.Events) == 0) || len(w.Samples) > 0 && w.MissingSamples {
+		return false
+	}
+	if len(w.Samples) > hostsample.WindowSize || len(w.Events) > 32 {
 		return false
 	}
 	switch w.Reason {

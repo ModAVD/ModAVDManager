@@ -3,8 +3,10 @@ package emu
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -212,5 +214,174 @@ func TestHostWatchProtectsCheckpointDuringPromotionFailure(t *testing.T) {
 	var old hostsample.Window
 	if err := readHostJSON(destination, &old, hostsample.MaxBytes); err != nil || old.SavedAt != origin.UTC() || len(old.Samples) != 1 {
 		t.Fatalf("original interrupted window: %+v, %v", old, err)
+	}
+}
+
+func TestHostWatchRecoveredRequestsUseOriginalSession(t *testing.T) {
+	logs, requests := t.TempDir(), t.TempDir()
+	oldAt := time.Now().UTC().Truncate(time.Second)
+	h := hostHistory{dir: logs}
+	h.add(hostsample.Reading{At: oldAt})
+	if err := h.checkpoint("checkpoint", oldAt); err != nil {
+		t.Fatal(err)
+	}
+	now := oldAt.Add(8 * time.Hour)
+	h = hostHistory{dir: logs}
+	if err := h.resume(now); err != nil {
+		t.Fatal(err)
+	}
+	events := []hostsample.Event{
+		{At: oldAt.Add(20 * time.Second), Instance: 1, QemuPID: 1, Reason: "emulator-hang"},
+		{At: oldAt.Add(-time.Hour), Instance: 2, QemuPID: 2, Reason: "emulator-hang"},
+		{At: now, Instance: 3, QemuPID: 3, Reason: "qemu-exit"},
+	}
+	for _, ev := range events {
+		if err := saveHostJSON(filepath.Join(requests, fmt.Sprintf("%d-%s", ev.Instance, ev.Reason)), ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.tick(now, false, 0, 4242, requests, func() hostsample.Metrics { return hostsample.Metrics{} }); err != nil {
+		t.Fatal(err)
+	}
+	for slot, ev := range events {
+		var w hostsample.Window
+		if err := readHostJSON(filepath.Join(logs, hostsample.IncidentName(slot)), &w, hostsample.MaxBytes); err != nil {
+			t.Fatal(err)
+		}
+		if len(w.Events) != 1 || w.Events[0] != ev {
+			t.Fatalf("slot %d: %+v", slot, w.Events)
+		}
+		switch slot {
+		case 0:
+			if len(w.Samples) != 1 || w.Samples[0].At != oldAt {
+				t.Fatalf("old event samples: %+v", w)
+			}
+		case 1:
+			if len(w.Samples) != 0 || !w.MissingSamples {
+				t.Fatalf("unobserved event: %+v", w)
+			}
+		case 2:
+			if len(w.Samples) != 1 || w.Samples[0].At != now {
+				t.Fatalf("current event samples: %+v", w)
+			}
+		}
+	}
+}
+
+// FILE_SHARE_DELETE alone denies reads but still permits a mistaken removal.
+func denyHostReads(t *testing.T, path string) func() {
+	t.Helper()
+	p, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := syscall.CreateFile(p, syscall.GENERIC_READ, syscall.FILE_SHARE_DELETE, nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func() { syscall.CloseHandle(h) }
+}
+
+func TestHostWatchReadFailuresRetryWithoutDiscardingEvidence(t *testing.T) {
+	logs, requests := t.TempDir(), t.TempDir()
+	at := time.Now().UTC()
+	h := hostHistory{dir: logs}
+	h.add(hostsample.Reading{At: at})
+	if err := h.checkpoint("checkpoint", at); err != nil {
+		t.Fatal(err)
+	}
+	release := denyHostReads(t, filepath.Join(logs, hostsample.Current))
+	now := at.Add(8 * time.Hour)
+	h = hostHistory{dir: logs}
+	if err := h.resume(now); err == nil || !h.retryRead {
+		release()
+		t.Fatal("accepted locked predecessor")
+	}
+	release()
+	ev := hostsample.Event{At: at, Instance: 3, QemuPID: 77, Reason: "emulator-hang"}
+	path := filepath.Join(requests, "3-emulator-hang.pending")
+	if err := saveHostJSON(path, ev); err != nil {
+		t.Fatal(err)
+	}
+	release = denyHostReads(t, path)
+	if err := h.tick(now, false, 0, 4242, requests, func() hostsample.Metrics { return hostsample.Metrics{} }); err == nil {
+		release()
+		t.Fatal("accepted locked notice")
+	}
+	release()
+	if err := h.tick(now.Add(5*time.Second), false, 0, 4242, requests, func() hostsample.Metrics { return hostsample.Metrics{} }); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{hostsample.Interrupted, hostsample.IncidentName(0)} {
+		var w hostsample.Window
+		if err := readHostJSON(filepath.Join(logs, name), &w, hostsample.MaxBytes); err != nil || len(w.Samples) != 1 || w.Samples[0].At != at {
+			t.Fatalf("lost original samples in %s: %+v %v", name, w, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(logs, hostsample.Current), []byte("{truncated"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h = hostHistory{dir: logs}
+	if err := h.resume(now); err == nil || h.retryRead {
+		t.Fatal("malformed predecessor blocks recovery")
+	}
+	if err := h.tick(now, false, 0, 4242, requests, func() hostsample.Metrics { return hostsample.Metrics{} }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHostWatchRepeatedGapsWhileWritesFail(t *testing.T) {
+	h := hostHistory{dir: t.TempDir()}
+	requests := t.TempDir()
+	start := time.Now().UTC()
+	now := start
+	tick := func() error {
+		return h.tick(now, false, 0, 4242, requests, func() hostsample.Metrics { return hostsample.Metrics{} })
+	}
+	if err := tick(); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < hostsample.IncidentCount; i++ {
+		if err := os.Mkdir(filepath.Join(h.dir, hostsample.IncidentName(i)), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for n := 0; n < 32; n++ {
+		gap := 90 * time.Second
+		if n == 0 {
+			gap = 40 * time.Second
+		}
+		now = now.Add(gap)
+		if err := tick(); err == nil {
+			t.Fatal("accepted failed write")
+		}
+	}
+	if len(h.pending) != hostsample.IncidentCount || h.pending[2].AdditionalGaps != 29 {
+		t.Fatalf("backlog %d windows", len(h.pending))
+	}
+	for i := 0; i < hostsample.IncidentCount; i++ {
+		if err := os.Remove(filepath.Join(h.dir, hostsample.IncidentName(i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now = now.Add(5 * time.Second)
+	if err := tick(); err != nil {
+		t.Fatal(err)
+	}
+	for i, sec := range []int{40, 130, 220} {
+		var w hostsample.Window
+		if err := readHostJSON(filepath.Join(h.dir, hostsample.IncidentName(i)), &w, hostsample.MaxBytes); err != nil {
+			t.Fatal(err)
+		}
+		want := int64(90000)
+		if i == 0 {
+			want = 40000
+		}
+		if len(w.Events) != 1 || w.Events[0].At != start.Add(time.Duration(sec)*time.Second) || w.Events[0].IntervalMS != want || w.Samples[len(w.Samples)-1].At != w.Events[0].At {
+			t.Fatalf("wrong window: %+v", w)
+		}
+		if i == 2 && w.AdditionalGaps != 29 {
+			t.Fatalf("missing overflow count: %+v", w)
+		}
 	}
 }
