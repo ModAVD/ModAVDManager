@@ -241,12 +241,6 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
       settings.form.dispatch('change');
     },
     submit: () => settings.options.onSubmit(),
-    updateCard(inst) {
-      const c = { i: 3, url: null, visible: false, next: 0, fail: 0 };
-      for (const key of ['el', 'title', 'sub', 'cfg', 'pillText', 'pill', 'adb', 'copy', 'more', 'view', 'peek', 'pmark', 'smark', 'kmark', 'notes', 'screen', 'primary', 'phText']) c[key] = h('div');
-      cards.namespace.updateCard(c, inst);
-      return c;
-    },
     // a card as the grid builds it (makeCard), then patched with inst
     makeCard(inst) {
       if (!this.gridReady) { cards.namespace.initGrid(h('div')); this.gridReady = true; }
@@ -484,18 +478,24 @@ test('clearing the boss key saves an empty one; a taken key on open is marked; n
   assert.equal(label.hidden, true);
 });
 
-test('cards add only a short diagnostics mark and retain their normal subtitle', async () => {
+test('cards show diagnostics and headless state below the name when present', async () => {
   const h = await settingsHarness();
+  const plain = h.makeCard({ ...h.inst, diagnostics: false });
+  assert.equal(plain.title.title, '编号 3 · mas_3');
+  assert.equal(plain.sub.textContent, '');
+  assert.equal(plain.sub.hidden, true);
   for (const status of ['online', 'offline']) {
     const inst = { ...h.inst, status, running: status === 'online' };
-    assert.equal(h.updateCard(inst).sub.textContent, '编号 3 · 诊断模式');
-    assert.equal(h.updateCard({ ...inst, diagnostics: false }).sub.textContent, '编号 3');
-    assert.equal(h.updateCard({ ...inst, diagnostics: undefined }).sub.textContent, '编号 3');
+    h.patchCard(plain, inst);
+    assert.equal(plain.sub.textContent, '诊断模式');
+    h.patchCard(plain, { ...inst, diagnostics: undefined });
+    assert.equal(plain.sub.hidden, true);
   }
+  h.patchCard(plain, { ...h.inst, status: 'online', running: true, window: false });
+  assert.equal(plain.sub.textContent, '无头 · 诊断模式');
+  assert.equal(plain.sub.hidden, false);
 });
 
-// ModAVD/ModAVD#298: an instance with the Google Play Store has a bag mark after its title, named for screen readers
-// and on hover; without the store (or after a partial install) the mark is hidden. It follows the instance's updates.
 test('cards mark an instance that has the Google Play Store', async () => {
   const h = await settingsHarness();
   const c = h.makeCard({ ...h.inst, play_store: true });
@@ -505,7 +505,7 @@ test('cards mark an instance that has the Google Play Store', async () => {
   assert.equal(c.smark.getAttribute('role'), 'img');
   assert.equal(c.smark.getAttribute('aria-label'), '已装 Google Play 商店');
   assert.equal(c.smark.getAttribute('title'), '已装 Google Play 商店');
-  assert.equal(c.smark.childNodes[0].tagName, 'SVG');
+  assert.equal(c.smark.textContent, 'G');
   assert.equal(c.smark.hidden, false);
   // the same card, patched: the store removed, then only partly added
   h.patchCard(c, { ...h.inst, play_store: false });
@@ -513,7 +513,8 @@ test('cards mark an instance that has the Google Play Store', async () => {
   h.patchCard(c, { ...h.inst, play_store: false, play_store_partial: true });
   assert.equal(c.smark.hidden, true);
   assert.equal(h.makeCard({ ...h.inst }).smark.hidden, true);
-  assert.equal(h.updateCard({ ...h.inst, play_store: true }).smark.hidden, false);
+  h.patchCard(c, { ...h.inst, play_store: true });
+  assert.equal(c.smark.hidden, false);
 });
 
 // ---- frame rate (ModAVD/ModAVD#286): three steps, 15 / 30 / 60, chosen like the resolution

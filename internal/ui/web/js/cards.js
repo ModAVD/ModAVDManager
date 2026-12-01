@@ -4,7 +4,7 @@
 import { t, colon } from './i18n.js';
 import { h, icon, btn, ibtn, keyed, setText, attr } from './dom.js';
 import { S, lastJob, rootBlocked, ksuOffered } from './store.js';
-import { label, ownTitle, stripInst, pct, cfgText } from './format.js';
+import { label, stripInst, pct, cfgText } from './format.js';
 import * as A from './actions.js';
 import { openMenu } from './ui.js';
 import { openSettings, openDelete } from './forms.js';
@@ -108,7 +108,7 @@ function skeletonFor(v) {
       sk('sk-pill'), h('div', { class: 'sk-titles' }, sk('sk-title'), sk('sk-sub')), sk('sk-cfg'), sk('sk-addr'), sk('sk-btn')));
   }
   return [0, 1, 2].map(() => h('div', { class: 'card skel', 'aria-hidden': 'true' }, h('div', { class: 'screen sk' }),
-    h('div', { class: 'card-body' }, sk('sk-title'), sk('sk-sub'), sk('sk-adb')), h('div', { class: 'card-actions' }, sk('sk-btn'))));
+    h('div', { class: 'card-body' }, sk('sk-title'), sk('sk-sub')), h('div', { class: 'card-actions' }, sk('sk-btn'))));
 }
 
 export function renderGrid() {
@@ -149,16 +149,20 @@ function makeCard(i) {
   c.pmark = btn('pmark', [icon('shield'), h('span', { text: t('代理') })], () => openProxy(i), { hidden: true });
   // the Google Play Store is in (InstanceInfo.play_store): a mark only; adding and removing it are in 更多操作
   const store = t('已装 Google Play 商店');
-  c.smark = h('span', { class: 'smark', role: 'img', title: store, 'aria-label': store, hidden: true }, icon('bag'));
+  c.smark = h('span', { class: 'smark', role: 'img', title: store, 'aria-label': store, hidden: true, text: 'G' });
   const kernelSU = t('已配置 KernelSU');
   c.kmark = h('span', { class: 'kmark', role: 'img', title: kernelSU, 'aria-label': kernelSU, hidden: true, text: 'KernelSU' });
   c.sub = h('div', { class: 'card-sub' });
   c.lmsg = h('div', { class: 'card-sub card-lmsg' });
-  c.cfg = h('div', { class: 'card-cfg', title: t('内存 · CPU 核数 · 帧率 · 数据盘（指定大小时）· 数据盘现在实际占的电脑硬盘') });
+  c.cfg = h('span', { 'aria-hidden': 'true' });
+  c.cfgFull = h('span', { class: 'sr-only' });
   c.pillText = h('span');
   c.pill = h('span', { class: 'pill' }, c.pillText);
+  const copyAdb = () => A.copy(c.inst.adb_address);
+  c.adbTag = btn('adb-tag tone-idle', 'ADB', copyAdb);
   c.adb = h('span', { class: 'adb-addr' });
-  c.copy = ibtn('copy', t('复制 adb 地址'), () => A.copy(c.inst.adb_address));
+  c.copy = ibtn('copy', t('复制 adb 地址'), copyAdb);
+  c.adbList = h('div', { class: 'adb' }, c.adb, c.copy);
   c.notes = h('div', { class: 'notes' });
   c.primary = btn('btn btn-power', null, () => {
     const m = c.primary.dataset.mode;
@@ -178,8 +182,8 @@ function makeCard(i) {
   c.el = h('article', { class: 'card', 'aria-labelledby': `card-t-${i}` }, c.screen,
     h('div', { class: 'card-body' },
       h('div', { class: 'card-head' }, h('div', { class: 'card-titles' }, h('div', { class: 'card-tline' }, c.title, c.pmark, c.smark, c.kmark), c.sub, c.lmsg), c.pill),
-      c.cfg,
-      h('div', { class: 'adb' }, h('span', { class: 'adb-label', text: 'ADB' }), c.adb, c.copy),
+      h('div', { class: 'card-meta' }, h('div', { class: 'card-cfg' }, c.cfg, c.cfgFull), c.adbTag),
+      c.adbList,
       c.notes),
     h('div', { class: 'card-actions' }, c.primary, c.view, h('span', { class: 'spacer' }), c.more),
     c.lbar);
@@ -195,14 +199,16 @@ function updateCard(c, inst) {
   const live = inst.status === 'online';
   const name = label(inst);
   c.el.dataset.status = v.key;
-  setText(c.title, (c.title.title = name));
-  const sub = [];
-  if (ownTitle(inst)) sub.push(inst.name);
-  const subtitle = sub.join(' · ') || t('编号 {index}', { index: inst.index });
+  setText(c.title, name);
+  c.title.title = [t('编号 {index}', { index: inst.index }), inst.name].filter(Boolean).join(' · ');
   const headless = inst.running && inst.window === false && v.key !== 'creating';
-  setText(c.sub, [subtitle, headless && t('无头'), inst.diagnostics && t('诊断模式')].filter(Boolean).join(' · '));
+  c.sub.hidden = !headless && !inst.diagnostics;
+  setText(c.sub, [headless && t('无头'), inst.diagnostics && t('诊断模式')].filter(Boolean).join(' · '));
   c.sub.title = headless ? t('命令行开的，没有窗口，可以在这里关机') : '';
   setText(c.cfg, cfgText(inst.config, inst.data_space));
+  const cfgFull = cfgText(inst.config, inst.data_space, true);
+  attr(c.cfg, 'title', cfgFull);
+  setText(c.cfgFull, cfgFull);
 
   let [pt, tone] = PILL[v.key];
   // create's setup: our own job's progress, else what the process doing it (CLI, AUTO-MAS) left in the instance
@@ -212,9 +218,13 @@ function updateCard(c, inst) {
   setText(c.pillText, pt);
   attr(c.pill, 'class', 'pill tone-' + tone);
 
-  setText(c.adb, inst.adb_address);
-  attr(c.copy, 'aria-label', t('复制 {adb_address}', { adb_address: inst.adb_address }));
-  c.copy.title = t('复制 adb 地址');
+  const address = inst.adb_address || null;
+  c.adbTag.hidden = c.adbList.hidden = !address;
+  setText(c.adb, address);
+  attr(c.adbTag, 'title', address && address.slice(address.lastIndexOf(':') + 1));
+  const copyLabel = address && t('复制 ADB 地址 {adb_address}', { adb_address: address });
+  attr(c.adbTag, 'aria-label', copyLabel);
+  attr(c.copy, 'aria-label', copyLabel);
   attr(c.more, 'aria-label', t('更多操作：{name}', { name }));
   attr(c.view, 'aria-label', t('打开「{name}」的画面', { name }));
   attr(c.peek, 'aria-label', t('打开「{name}」的画面', { name }));
@@ -324,7 +334,9 @@ function menuItems(c) {
     // create's setup: our own create job is cancelled, one of another process (CLI, AUTO-MAS) is ended by a normal
     // stop with explicit cancellation; either way it shuts down normally and reads create_failed (resumable)
     v.key === 'creating' ? { label: t('取消新建'), icon: 'x', run: () => (v.job && v.job.kind === 'create' ? A.cancelJob(v.job.id) : A.cancelCreate(i)) }
-      : { label: t('强制关机'), icon: 'bolt', disabled: !running || v.key === 'stopping', run: () => A.stop(i, true) },
+      : { label: t('强制关机'), icon: 'bolt', disabled: !running || v.key === 'stopping', run: () => A.stop(i, true),
+        hint: t('除非卡死，不建议用'),
+        title: t('直接结束模拟器，不等安卓关机。最后一次同步后写入的数据可能丢失，下次开机可能会额外检查磁盘。') },
     { sep: true },
     !!(S.list && S.list.game_import_supported) && { label: t('从模拟器导入游戏…'), icon: 'download', disabled: inst.status !== 'online' || !!v.kind, run: async () => (await import('./game-import.js')).openGameImport(i) },
     { label: t('安装 APK…'), icon: 'download', disabled: inst.status !== 'online' || v.kind === 'install', run: () => pickApk(i) },

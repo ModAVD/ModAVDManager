@@ -583,7 +583,9 @@ button { -webkit-tap-highlight-color: transparent; }
 .card-titles { flex: 1; min-width: 0; }
 .card-title { font-size: 15px; font-weight: 600; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-sub, .card-cfg { color: var(--text-3); font-size: 12px; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.card-cfg { margin-top: -8px; } /* sits right under the sub line, across the full width (not beside the pill) */
+.card-meta { display: flex; align-items: center; gap: 8px; margin-top: -4px; }
+.card-cfg { flex: 1; min-width: 0; }
+.card-cfg > [aria-hidden] { display: block; overflow: hidden; text-overflow: ellipsis; }
 .card-lmsg, .card-lbar { display: none; }
 .card-head .pill { margin-top: 1px; }
 /* the title and, when 按应用走代理 is on, its mark (a button: it opens the dialog) */
@@ -603,17 +605,18 @@ button { -webkit-tap-highlight-color: transparent; }
   height: 18px; border-radius: 5px;
   background: var(--sunken); color: var(--text-2);
 }
-.smark { width: 18px; }
-.smark .ic { width: 13px; height: 13px; }
+.smark { width: 18px; font-size: 13px; font-weight: 600; line-height: 1; }
 .kmark { padding: 0 5px; font-size: 11px; line-height: 1; }
 
-.adb {
-  display: flex; align-items: center; gap: 8px;
-  height: 30px; padding: 0 2px 0 10px;
-  border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--surface-2);
+.adb-tag {
+  flex: none; height: 20px; padding: 0 7px;
+  border: 0; border-radius: 999px;
+  background: var(--tb); color: var(--tf);
+  font-size: 11px; font-weight: 600; line-height: 1; cursor: pointer;
 }
-.adb-label { color: var(--text-3); font-size: 12px; font-weight: 600; letter-spacing: .06em; }
-.adb-addr { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
+.adb-tag:hover { box-shadow: inset 0 0 0 1px var(--td); }
+.adb { display: none; }
+.adb-addr { color: var(--text-2); white-space: nowrap; font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
 
 .notes { display: flex; flex-direction: column; gap: 4px; }
 .notes:empty { display: none; }
@@ -642,7 +645,7 @@ button { -webkit-tap-highlight-color: transparent; }
 .is-list .card {
   display: grid; align-items: center; align-content: center;
   grid-template-columns: 84px minmax(0, 1fr) 200px 190px 86px auto 32px;
-  grid-template-areas: "pill title cfg adb power view more" "pill sub cfg adb power view more" ". notes notes notes notes notes notes";
+  grid-template-areas: "pill title cfg adb power view more" ". notes notes notes notes notes notes";
   column-gap: 16px; min-height: 56px; padding: 8px 12px 8px 16px;
   border: 0; border-top: 1px solid var(--line); border-radius: 0;
   background: transparent; box-shadow: none;
@@ -650,14 +653,12 @@ button { -webkit-tap-highlight-color: transparent; }
 }
 .is-list .card:first-child { border-top: 0; }
 .is-list .card:hover { background: var(--hover); box-shadow: none; }
-.is-list .screen, .is-list .adb-label, .is-list .card-actions .spacer { display: none; }
-.is-list .card-body, .is-list .card-head, .is-list .card-titles, .is-list .card-actions { display: contents; }
+.is-list .screen, .is-list .adb-tag, .is-list .card-actions .spacer { display: none; }
+.is-list .card-body, .is-list .card-head, .is-list .card-actions { display: contents; }
 .is-list .pill { grid-area: pill; justify-self: start; margin: 0; }
-.is-list .card-tline { grid-area: title; align-self: end; }
-.is-list .card-sub { grid-area: sub; align-self: start; }
-.is-list .card-cfg { grid-area: cfg; margin: 0; }
-.is-list .adb { grid-area: adb; height: auto; padding: 0; gap: 4px; border: 0; background: none; }
-.is-list .adb-addr { flex: 0 1 auto; font-size: 12px; color: var(--text-2); }
+.is-list .card-titles { grid-area: title; }
+.is-list .card-meta { grid-area: cfg; margin: 0; }
+.is-list .adb { grid-area: adb; display: flex; align-items: center; gap: 4px; }
 .is-list .act-power { grid-area: power; }
 .is-list .act-view { grid-area: view; }
 .is-list .act-more { grid-area: more; }
@@ -668,7 +669,7 @@ button { -webkit-tap-highlight-color: transparent; }
 .is-list .card.is-busy .card-lmsg { display: block; }
 /* a boot with known progress: a short bar under the name column (an indeterminate one adds nothing to the spinner) */
 .is-list .card.is-busy .card-lbar {
-  display: block; position: absolute; grid-column: 2 / 3; grid-row: 1 / 3;
+  display: block; position: absolute; grid-area: title;
   left: 0; right: auto; top: auto; bottom: -5px; width: min(100%, 240px); height: 3px;
 }
 .is-list .card.is-busy .card-lbar.indet { display: none; }
@@ -684,7 +685,6 @@ button { -webkit-tap-highlight-color: transparent; }
 .sk-line { height: 12px; }
 .sk-title { height: 16px; width: 46%; }
 .sk-sub { height: 12px; width: 64%; margin-top: -2px; }
-.sk-adb { height: 30px; }
 .sk-btn { height: 32px; width: 86px; border-radius: var(--r-ctl) !important; }
 .sk-text { display: inline-block; width: 64px; height: 12px; vertical-align: middle; }
 .is-list .skel { display: flex; align-items: center; gap: 16px; }
@@ -776,6 +776,7 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
 
 .menu {
   position: fixed; z-index: 900; min-width: 196px; padding: 6px;
+  max-width: calc(100vw - 16px);
   border: 1px solid var(--line-2); border-radius: var(--r-card);
   background: var(--raised); box-shadow: var(--shadow-3);
   animation: menu-in .14s var(--ease);
@@ -784,9 +785,9 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
 .menu.up { transform-origin: bottom right; }
 .menu-item {
   display: flex; align-items: center; gap: 10px;
-  width: 100%; height: 32px; padding: 0 10px;
+  width: 100%; min-height: 32px; padding: 4px 10px;
   border: 0; border-radius: 8px; background: transparent; color: var(--text);
-  font-size: 13px; font-weight: 400; text-align: left; white-space: nowrap; cursor: pointer;
+  font-size: 13px; font-weight: 400; text-align: left; cursor: pointer;
 }
 .menu-item > .ic { color: var(--text-3); }
 .menu-item:hover, .menu-item:focus-visible { background: var(--hover); outline: none; }
@@ -795,7 +796,7 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
 .menu-item[aria-disabled="true"]:hover { background: transparent; }
 .menu-item.danger, .menu-item.danger > .ic { color: var(--err); }
 .menu-item.danger:hover { background: var(--err-bg); }
-.menu-hint { margin-left: auto; padding-left: 16px; color: var(--text-3); font-size: 12px; }
+.menu-hint { margin-left: auto; padding-left: 16px; color: var(--text-3); font-size: 12px; text-align: right; }
 .menu-sep { height: 1px; margin: 4px; background: var(--line); }
 
 /* ---- dialogs ---------------------------------------------------------------------------------------------- */
@@ -1157,9 +1158,9 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
   .tchip-path { max-width: 160px; }
   .is-list .card {
     grid-template-columns: 84px minmax(0, 1fr) 190px 86px auto 32px;
-    grid-template-areas: "pill title adb power view more" "pill sub adb power view more" ". notes notes notes notes notes";
+    grid-template-areas: "pill title adb power view more" ". notes notes notes notes notes";
   }
-  .is-list .card-cfg { display: none; }
+  .is-list .card-meta { display: none; }
   .is-list .skel .sk-cfg { display: none; }
 }
 @media (max-width: 760px) {
@@ -1170,6 +1171,13 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
   .tchip .lbl, .brand-ver, #rootChip .tchip-path { display: none; }
   .fields { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
   .f-label { padding-top: 10px; }
+}
+@media (max-width: 640px) {
+  .is-list .card {
+    grid-template-columns: 84px minmax(0, 1fr) 145px 86px 32px 32px;
+    column-gap: 8px;
+  }
+  .is-list .act-view { gap: 0; padding: 0; font-size: 0; }
 }
 
 /* the boot screen of the viewer (js/bootview.js): drawn on a canvas, the same picture as the emulator window's (internal/bootscreen) */

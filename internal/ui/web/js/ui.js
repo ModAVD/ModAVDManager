@@ -127,7 +127,7 @@ export function openDialog(o) {
   return ctl;
 }
 
-// ---- menus: [{label, icon, run, disabled, danger, hint} | {sep: true} | falsy]
+// ---- menus: [{label, icon, run, disabled, danger, hint, title} | {sep: true} | falsy]
 let menu = null;
 
 function closeMenu(refocus) {
@@ -153,7 +153,7 @@ export function openMenu(anchor, items) {
       continue;
     }
     const b = btn('menu-item' + (it.danger ? ' danger' : ''), [it.icon && icon(it.icon), h('span', { text: it.label }), it.hint && h('span', { class: 'menu-hint', text: it.hint })],
-      () => { if (!it.disabled) { closeMenu(true); it.run(); } }, { role: 'menuitem', tabindex: '-1', 'aria-disabled': it.disabled && 'true' });
+      () => { if (!it.disabled) { closeMenu(true); it.run(); } }, { role: 'menuitem', tabindex: '-1', 'aria-disabled': it.disabled && 'true', title: it.title });
     el.append(b);
     btns.push(b);
   }
