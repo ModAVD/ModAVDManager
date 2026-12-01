@@ -28,6 +28,6 @@ func launchChromeWindow(url string, chrome bool) (*Window, error) {
 
 func AppDataDir() string { return host.ManagerDataDir() }
 
-func removeOldEdgeProfile(string, *logx.Logger) {}
-func FindEdge() string                          { return "" }
-func shellOpen(target string) error             { return host.OpenDesktop(target) }
+func removeOldEdgeProfiles(string, string, *logx.Logger) {}
+func FindEdge() string                                   { return "" }
+func shellOpen(target string) error                      { return host.OpenDesktop(target) }

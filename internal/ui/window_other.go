@@ -26,8 +26,8 @@ func AppDataDir() string {
 	}
 	return filepath.Join(base, "ModAVD")
 }
-func removeOldEdgeProfile(string, *logx.Logger) {}
-func FindEdge() string                          { return "" }
+func removeOldEdgeProfiles(string, string, *logx.Logger) {}
+func FindEdge() string                                   { return "" }
 func shellOpen(string) error {
 	return errs.New(errs.Unsupported, "当前平台暂不支持打开目录或浏览器")
 }

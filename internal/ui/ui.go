@@ -100,7 +100,7 @@ type Options struct {
 	web            fs.FS
 	openPath       func(path string) error
 	launch         func(url string) (*Window, error)
-	removeOld      func(log *logx.Logger) // removeOldEdgeProfile on AppDataDir
+	removeOld      func(log *logx.Logger) // removeOldEdgeProfiles on AppDataDir
 	proxyEvery     time.Duration
 }
 
@@ -268,7 +268,7 @@ func newServer(opt Options) (*server, error) {
 		}
 	}
 	if s.removeOld == nil {
-		s.removeOld = func(l *logx.Logger) { removeOldEdgeProfile(AppDataDir(), l) }
+		s.removeOld = func(l *logx.Logger) { removeOldEdgeProfiles(AppDataDir(), opt.Root.Dir, l) }
 	}
 	if opt.proxyEvery > 0 {
 		s.proxyEvery = opt.proxyEvery
