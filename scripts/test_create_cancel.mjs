@@ -306,7 +306,7 @@ test('a title-bar rotation refreshes the open drawer and saving another edit kee
   h.radio('memory', 4096);
   h.state.list.instances = [{ ...h.inst, config: { ...h.inst.config, orientation: 'portrait' } }];
   h.update();
-  assert.equal(h.settings.form.elements.orientation.value, 'portrait');
+  assert.equal(h.control('s-orientation').value, 'portrait');
   await h.submit();
   assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { memory_mb: 4096 } }]);
 });
