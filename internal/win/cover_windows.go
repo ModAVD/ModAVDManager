@@ -662,8 +662,8 @@ func (o *Overlay) Sync(specs []CoverSpec) {
 					o.header.remember(s.Owner, int32(top-1))
 				}
 			}
-		} else if !s.Main && showToolbar {
-			s.Show = false // the keeper disables this window while its controls remain visible
+		} else if !s.Main && showToolbar && (o.pass || !IsWindowEnabled(s.Owner)) {
+			s.Show = false
 		}
 		w, h := s.Rect.Width(), s.Rect.Height()
 		if w <= 0 || h <= 0 || c.dead {

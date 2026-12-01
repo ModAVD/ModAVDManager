@@ -30,14 +30,19 @@ func TestBootCoverWaitsForGuestInputBeforeExposingTitleBar(t *testing.T) {
 	}
 	client := GeometryOf(f.Main).Client
 	rect, cover, accepted, sidebar := sync()
-	if rect != client || accepted || sidebar || windowProperty(cover, bootCoverTarget) != f.Main {
+	if rect != client || accepted || !sidebar || windowProperty(cover, bootCoverTarget) != f.Main {
 		t.Fatalf("before QEMU acknowledges: rect=%v accepted=%v toolbar covered=%v", rect, accepted, sidebar)
 	}
 	set(f.Main, bootCoverAccepted, cover)
-	rect, _, accepted, _ = sync()
+	SetWindowEnabled(f.Tool, false)
+	rect, _, accepted, sidebar = sync()
 	client.Top += 32
-	if !accepted || rect != client {
-		t.Fatalf("after QEMU acknowledges: rect=%v want=%v accepted=%v", rect, client, accepted)
+	if !accepted || sidebar || rect != client {
+		t.Fatalf("after QEMU acknowledges: rect=%v want=%v accepted=%v toolbar covered=%v", rect, client, accepted, sidebar)
+	}
+	SetWindowEnabled(f.Tool, true)
+	if _, _, _, sidebar := sync(); !sidebar {
+		t.Fatal("toolbar took input again without a cover")
 	}
 	h.on(func(o *Overlay) { o.SetPassThrough(true) })
 	rect, _, accepted, _ = sync()
