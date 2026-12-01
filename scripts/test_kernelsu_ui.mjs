@@ -406,3 +406,40 @@ test('启用 without the files leads to the block, which may download them', asy
   assert.deepEqual(k.targets, ['ksu']);
   assert.match(k.toasts[0].text, /下载或导入/);
 });
+
+// ---- panels.js: the banner's 查看 lands on the check item that did not pass (ModAVD/ModAVD#368)
+
+test('the banner\'s 查看 opens 电脑检查 at the first blocking item, unfolding nothing else', async () => {
+  const r = { dialogs: [], toasts: [], errors: [] };
+  const keyed = (parent, map, items, key, create, fill) => {
+    for (const it of items) {
+      if (!map.has(key(it))) map.set(key(it), create(it));
+      fill(map.get(key(it)), it);
+    }
+    parent.replaceChildren(...items.map(it => map.get(key(it)).el));
+  };
+  const m = await load('panels.js', {
+    'dom.js': { ...dom, keyed },
+    'api.js': { api: { get: async () => ({}), post: async () => ({}) } },
+    'ui.js': dialogs(r),
+    'diagnostics.js': { openComponentFetch: noop, activeJob: () => null, latestJob: () => null, progressText: () => '',
+      createExportPanel: () => ({ body: h('div'), dispose: noop }) },
+    'format.js': Object.fromEntries([...FORMAT, 'KIND', 'KIND_ICON', 'STATE', 'STATE_TONE'].map(k => [k, k.toUpperCase() === k ? {} : noop])),
+    'actions.js': { openFolder: noop, cancelJob: noop },
+  });
+  m.S.check = { ready: false, components: [], items: [
+    { id: 'gpu', title: 'GPU', ok: true, blocking: true, reason: 'ok' },
+    { id: 'accel', title: 'Accel', ok: false, blocking: true, reason: 'no hypervisor', advice: 'turn it on' },
+  ] };
+  const banner = h('div');
+  m.mod.renderBanner(banner);
+  const view = all(banner).find(x => x.getAttribute('id') === 'bannerCheck');
+  await view.dispatch('click');
+  const body = r.dialogs[0].options.body;
+  const focused = all(body).filter(x => x.focused);
+  assert.equal(focused.length, 1);
+  assert.equal(focused[0].tagName, 'LI');
+  assert.match(focused[0].textContent, /Accel/);
+  const passed = all(body).find(x => x.tagName === 'DETAILS' && /passed/.test(x.className));
+  assert.notEqual(passed.open, true, 'the passed items stay folded');
+});

@@ -192,7 +192,10 @@ export function createUpdatePanel() {
       h('dd', null, h('span', { class: 'v' }, value, advice && h('span', { class: 'dim', text: advice }))),
     ]));
     kv.hidden = rows.length === 0;
-    const line = job ? progressText(job) : '';
+    // the server's own message when the rows above do not say it: after a successful check it only repeats 最新版本
+    // or 已是最新; otherwise it is news (macOS: the files and signature verified, ready to install offline; a check
+    // that failed with a version already prepared)
+    const line = job ? progressText(job) : (!v.checked && v.message) || '';
     setText(msg, line);
     msg.hidden = !line;
     setText(note, v.can_install ? NOTE : NOTE_CLI);

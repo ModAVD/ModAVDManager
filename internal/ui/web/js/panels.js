@@ -59,7 +59,7 @@ const RANK = (it) => (it.ok === false ? (it.blocking ? 0 : 1) : it.ok == null ? 
 
 function checkRow() {
   const r = { ic: h('span', { class: 'ci-ic' }), title: h('span'), tag: h('span', { class: 'tag', text: t('不影响开机') }), reason: h('div', { class: 'ci-reason' }), adv: h('div', { class: 'ci-advice' }), state: h('span', { class: 'ci-state' }) };
-  r.el = h('li', { class: 'check-item' }, r.ic, h('div', null, h('div', { class: 'ci-title' }, r.title, r.tag), r.reason, r.adv), r.state);
+  r.el = h('li', { class: 'check-item', tabindex: '-1' }, r.ic, h('div', null, h('div', { class: 'ci-title' }, r.title, r.tag), r.reason, r.adv), r.state);
   return r;
 }
 
@@ -184,15 +184,25 @@ function checkPanel() {
           h('span', { class: 'pill tone-' + (x.installed ? 'ok' : 'err'), text: cap(x.installed ? t('已安装') : t('缺少')) }))));
     }
   };
+  // focus(id): the row of that check item, the passed ones unfolded first when it is among them (ModAVD/ModAVD#368:
+  // the banner's 查看 lands on the item that did not pass); null when there is no such row
+  const focus = (id) => {
+    const failed = rows.get(id);
+    if (failed) return failed.el;
+    const ok = passRows.get(id);
+    if (!ok) return null;
+    passed.open = true;
+    return ok.el;
+  };
   const un = subscribe(render);
   render();
   if (!S.check && !S.checking) runCheck(false);
-  return { body: h('div', null, sum, box, list, passed, comps, h('div', { class: 'section-actions' }, when, again)), dispose: un };
+  return { body: h('div', null, sum, box, list, passed, comps, h('div', { class: 'section-actions' }, when, again)), dispose: un, focus };
 }
 
 let feedback = null;
 
-function showFeedback(target, { index, job } = {}) {
+function showFeedback(target, { index, job, item } = {}) {
   if (!feedback?.ctl.isTop()) {
     const previous = feedback;
     const logs = createExportPanel(index);
@@ -202,17 +212,18 @@ function showFeedback(target, { index, job } = {}) {
     const sections = panels.map(([title, panel]) => h('section', { class: 'manager-section' },
       h('h3', { class: 'sec-title', text: title, tabindex: '-1' }), panel.body));
     const ctl = openDialog({ title: t('问题反馈'), cls: 'dlg-check', light: true, body: h('div', { class: 'dlg-body' }, sections) });
-    feedback = { ctl, sections, activity };
+    feedback = { ctl, sections, activity, check };
     ctl.onClose.push(() => { for (const [, panel] of panels) panel.dispose(); feedback = previous; });
   }
-  const destination = feedback.activity.row(job) || feedback.sections[target].firstElementChild;
+  const destination = feedback.activity.row(job) || (item && feedback.check.focus(item)) || feedback.sections[target].firstElementChild;
   destination.focus({ preventScroll: true });
   destination.scrollIntoView({ block: 'start' });
 }
 
 export function openFeedback(index) { showFeedback(0, { index }); }
 
-export function openCheck() { showFeedback(1); }
+// openCheck(item): 电脑检查, at the row of check item id item when given (a click handler passes an event: ignored)
+export function openCheck(item) { showFeedback(1, { item: typeof item === 'string' ? item : null }); }
 
 export function openActivity(job) { showFeedback(2, { job }); }
 
@@ -240,7 +251,7 @@ export function renderBanner(el) {
       blockers.length > 1 && h('p', { class: 'banner-more', text: t('另外还有 {blockers} 项必需检查没通过，详情见电脑检查。', { blockers: blockers.length - 1 }) }),
       h('div', { class: 'banner-actions' },
         (first?.id === 'components' || missing.length) && btn('btn btn-secondary', [icon('download'), t('补全组件')], openComponentFetch),
-        btn('btn btn-secondary', [icon('shield'), t('查看')], openCheck, { id: 'bannerCheck' }), folderBtn('btn btn-ghost')))));
+        btn('btn btn-secondary', [icon('shield'), t('查看')], () => openCheck(first?.id || (missing.length ? 'components' : null)), { id: 'bannerCheck' }), folderBtn('btn btn-ghost')))));
 }
 
 // ---- activity
