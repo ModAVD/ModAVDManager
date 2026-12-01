@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/avd"
 	"modavd/internal/emu"
 )
 
@@ -104,23 +105,33 @@ func TestScreenshotReusesFirstFrameAndRetriesAfterRotation(t *testing.T) {
 	before := sharedFrame{pixels: []byte{1, 2, 3, 0, 4, 5, 6, 0}, width: 2, height: 1, stride: 8}
 	after := sharedFrame{pixels: []byte{7, 8, 9, 0, 10, 11, 12, 0}, width: 2, height: 1, stride: 8}
 	var publishAngle atomic.Value
+	allow := make(chan struct{})
 	h.s.readDisplayRotation = func(ctx context.Context, _ int, _ string, publish func(displayRotation)) {
 		publishAngle.Store(publish)
+		select {
+		case <-allow:
+		case <-ctx.Done():
+			return
+		}
 		publish(rotation0)
 		<-ctx.Done()
 	}
 	var readFrames atomic.Int32
+	var rotateOnRead, rotated atomic.Bool
 	h.s.frame = func(string, string) (sharedFrame, error) {
-		n := readFrames.Add(1)
-		if n == 3 {
+		readFrames.Add(1)
+		if rotateOnRead.CompareAndSwap(true, false) {
 			publishAngle.Load().(func(displayRotation))(rotation270)
-		}
-		if n <= 3 {
+			rotated.Store(true)
 			return before, nil
 		}
-		return after, nil
+		if rotated.Load() {
+			return after, nil
+		}
+		return before, nil
 	}
 
+	// the watcher has no rotation yet: the first frame does not wait for it
 	first, src, err := h.s.screenshot(t.Context(), 3)
 	if src != shotSourceShm || err != nil {
 		t.Fatalf("initial screenshot from %q: %v", src, err)
@@ -131,12 +142,77 @@ func TestScreenshotReusesFirstFrameAndRetriesAfterRotation(t *testing.T) {
 		t.Fatalf("second request from %q, err=%v, read %d more raw frames", src, err, readFrames.Load()-reads)
 	}
 
+	close(allow)
 	h.s.shots.mu.Lock()
-	h.s.shots.by[3].at = time.Time{}
+	e := h.s.shots.entry(3)
 	h.s.shots.mu.Unlock()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if got, ok := h.s.currentShotRotation(e); ok && got.angle == rotation0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the watcher never published its rotation")
+		}
+	}
+
+	// the rotation changes while a frame is read: that frame is dropped and a fresh one is turned the new way
+	h.s.shots.mu.Lock()
+	e.at = time.Time{}
+	h.s.shots.mu.Unlock()
+	rotateOnRead.Store(true)
 	got, src, err := h.s.screenshot(t.Context(), 3)
 	want, encodeErr := after.png(rotation270)
 	if src != shotSourceShm || err != nil || encodeErr != nil || !bytes.Equal(got, want) {
 		t.Fatalf("expected a fresh rotated frame, got %q (screenshot error %v, encoding error %v)", src, err, encodeErr)
+	}
+	if n := h.f.adbCalls.Load(); n != 0 {
+		t.Fatalf("%d adb calls", n)
+	}
+}
+
+// ModAVD/ModAVD#391: while the guest's rotation is unknown (the watcher gets nothing), a frame is still read from
+// shared memory and turned by the instance's setting, as before the watcher: a portrait instance on the wide canvas
+// clockwise, a landscape one as is. Nothing goes to adb screencap.
+func TestScreenshotUnknownRotationUsesInstanceSetting(t *testing.T) {
+	h := newHarness(t, nil)
+	r := h.s.root
+	for i, orientation := range map[int]string{3: avd.OrientationPortrait, 4: avd.OrientationLandscape} {
+		if _, err := avd.Create(r, i, avd.CreateOptions{MemoryMB: 3072, CPU: 4, DataPartitionGB: 64, FPS: 60, Orientation: orientation}); err != nil {
+			t.Fatal(err)
+		}
+		h.f.put(i, emu.StatusOnline)
+	}
+	var watchers atomic.Int32
+	h.s.readDisplayRotation = func(ctx context.Context, _ int, _ string, _ func(displayRotation)) {
+		watchers.Add(1)
+		<-ctx.Done()
+	}
+	wide := sharedFrame{pixels: []byte{1, 2, 3, 0, 4, 5, 6, 0}, width: 2, height: 1, stride: 8}
+	h.s.frame = func(string, string) (sharedFrame, error) { return wide, nil }
+
+	for i, angle := range map[int]displayRotation{3: rotation270, 4: rotation0} {
+		started := time.Now()
+		got, src, err := h.s.screenshot(t.Context(), i)
+		if err != nil || src != shotSourceShm {
+			t.Fatalf("instance %d: %q, %v", i, src, err)
+		}
+		if waited := time.Since(started); waited > time.Second {
+			t.Fatalf("instance %d: the frame waited %v for the rotation", i, waited)
+		}
+		want, err := wide.png(angle)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Errorf("instance %d: frame not turned by rotation %d", i, angle)
+		}
+	}
+	if n := h.f.adbCalls.Load(); n != 0 {
+		t.Fatalf("%d adb calls while the rotation is unknown", n)
+	}
+	for deadline := time.Now().Add(5 * time.Second); watchers.Load() < 2; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d rotation watchers started, want one per instance", watchers.Load())
+		}
 	}
 }

@@ -72,8 +72,10 @@ func TestShotRotationSharesAndExpiresStream(t *testing.T) {
 		}
 		check := func(want displayRotation) {
 			t.Helper()
-			if got, ok := s.rotationForFrame(ctx, 3, e); !ok || got.angle != want {
-				t.Fatalf("rotationForFrame angle = (%v, %t), want %v", got.angle, ok, want)
+			s.shotRotationFor(3, e) // starts a watcher when there is none; never waits for it
+			synctest.Wait()
+			if got, ok := s.shotRotationFor(3, e); !ok || got.angle != want {
+				t.Fatalf("shotRotationFor angle = (%v, %t), want %v", got.angle, ok, want)
 			}
 		}
 
@@ -97,7 +99,9 @@ func TestShotRotationSharesAndExpiresStream(t *testing.T) {
 	})
 }
 
-func TestShotRotationWaitsForSnapshotOnlyOnceDuringBackoff(t *testing.T) {
+// A watcher that never says a rotation does not hold the caller up, is given up after shotRotationStart, and no new
+// one starts during the hold-back that follows.
+func TestShotRotationNeverWaitsAndBacksOff(t *testing.T) {
 	r, err := root.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -114,15 +118,26 @@ func TestShotRotationWaitsForSnapshotOnlyOnceDuringBackoff(t *testing.T) {
 			<-ctx.Done()
 		}
 		started := time.Now()
-		if got, ok := s.rotationForFrame(ctx, 3, e); ok {
-			t.Fatalf("rotationForFrame returned %v without a snapshot", got)
+		if got, ok := s.shotRotationFor(3, e); ok {
+			t.Fatalf("shotRotationFor returned %v without a snapshot", got)
 		}
-		if elapsed := time.Since(started); elapsed > shotRotationWait {
-			t.Fatalf("snapshot took %v, want at most %v", elapsed, shotRotationWait)
+		if elapsed := time.Since(started); elapsed != 0 {
+			t.Fatalf("shotRotationFor waited %v", elapsed)
 		}
 		synctest.Wait()
-		if _, ok := s.rotationForFrame(ctx, 3, e); ok || calls != 1 {
-			t.Fatalf("rotationForFrame restarted a reader during backoff: %d readers", calls)
+		if calls != 1 {
+			t.Fatalf("%d readers after the first call", calls)
+		}
+		time.Sleep(shotRotationStart)
+		synctest.Wait()
+		if _, ok := s.shotRotationFor(3, e); ok || calls != 1 {
+			t.Fatalf("shotRotationFor restarted a reader during backoff: %d readers", calls)
+		}
+		time.Sleep(shotRotationRetry)
+		s.shotRotationFor(3, e)
+		synctest.Wait()
+		if calls != 2 {
+			t.Fatalf("%d readers after the backoff, want 2", calls)
 		}
 	})
 }

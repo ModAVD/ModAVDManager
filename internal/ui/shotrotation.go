@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/avd"
 )
 
 type displayRotation uint8
@@ -20,16 +21,23 @@ const (
 	rotation270
 )
 
+// A shared frame is the emulator's canvas as is; the guest's current display rotation says how to turn it upright.
+// A watcher (one adb shell per instance: a dumpsys snapshot, then logcat events) follows the rotation. Until it knows
+// one, a thumbnail is turned by the instance's setting (fallbackShotRotation), as before ModAVD/ModAVD#391, and is never
+// held back or sent to adb for it: once the watcher knows the rotation, the frames turned by the setting are dropped.
 const (
-	shotRotationWait  = 750 * time.Millisecond
+	// shotRotationStart: how long a new watcher may take for its first rotation (adb connection plus dumpsys input,
+	// slow while a game keeps the guest busy) before it is given up; nothing waits for it meanwhile.
+	shotRotationStart = 5 * time.Second
 	shotRotationIdle  = 12 * time.Second
-	shotRotationRetry = 5 * time.Second
+	// shotRotationRetry: no new watcher this long after one ended without a rotation (adb not up yet, an image whose
+	// dumpsys says something else); thumbnails keep the instance's setting meanwhile.
+	shotRotationRetry = 15 * time.Second
 )
 
 type shotRotation struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
-	ready    chan struct{}
 	expiry   *time.Timer
 	lastUsed time.Time
 	angle    displayRotation
@@ -52,45 +60,51 @@ func (s *server) currentShotRotation(e *shotEntry) (shotRotationSample, bool) {
 	return shotRotationSample{angle: r.angle, revision: e.rotationRevision}, true
 }
 
-func (s *server) rotationForFrame(ctx context.Context, i int, e *shotEntry) (shotRotationSample, bool) {
+// shotRotationFor is the guest's display rotation when the watcher knows it. Otherwise it starts the watcher (outside
+// the hold-back after a failed one) and returns at once: the caller turns the frame by the instance's setting.
+func (s *server) shotRotationFor(i int, e *shotEntry) (shotRotationSample, bool) {
 	if s.readDisplayRotation == nil {
 		return shotRotationSample{}, false
 	}
 	s.shots.mu.Lock()
+	defer s.shots.mu.Unlock()
 	now := time.Now()
-	if s.shots.by[i] != e || s.ctx.Err() != nil || now.Before(e.rotationRetry) {
-		s.shots.mu.Unlock()
+	if s.shots.by[i] != e || s.ctx.Err() != nil {
 		return shotRotationSample{}, false
 	}
 	r := e.rotation
 	if r == nil {
+		if now.Before(e.rotationRetry) {
+			return shotRotationSample{}, false
+		}
 		watchCtx, cancel := context.WithCancel(s.ctx)
-		r = &shotRotation{ctx: watchCtx, cancel: cancel, ready: make(chan struct{}), lastUsed: now}
+		r = &shotRotation{ctx: watchCtx, cancel: cancel, lastUsed: now}
 		e.rotation = r
-		r.expiry = time.AfterFunc(shotRotationWait, func() { s.expireShotRotation(i, e, r) })
+		r.expiry = time.AfterFunc(shotRotationStart, func() { s.expireShotRotation(i, e, r) })
 		go s.runShotRotation(i, e, r)
 	}
 	r.lastUsed = now
-	if r.known && r.ctx.Err() == nil {
-		sample := shotRotationSample{angle: r.angle, revision: e.rotationRevision}
-		s.shots.mu.Unlock()
-		return sample, true
+	if !r.known || r.ctx.Err() != nil {
+		return shotRotationSample{}, false
 	}
-	s.shots.mu.Unlock()
+	return shotRotationSample{angle: r.angle, revision: e.rotationRevision}, true
+}
 
-	select {
-	case <-r.ready:
-	case <-r.ctx.Done():
-		return shotRotationSample{}, false
-	case <-ctx.Done():
-		return shotRotationSample{}, false
+// fallbackShotRotation turns a frame by the instance's setting while the guest's rotation is unknown: the rotation the
+// manager sets at boot (emu's userRotationFor): a portrait instance on the wide canvas is ROTATION_270, a landscape one
+// on an old tall canvas ROTATION_90, anything else as is.
+func (s *server) fallbackShotRotation(i int, frame sharedFrame) displayRotation {
+	in, err := avd.Get(s.root, i)
+	if err != nil {
+		return rotation0
 	}
-	s.shots.mu.Lock()
-	defer s.shots.mu.Unlock()
-	if s.shots.by[i] != e || e.rotation != r || r.ctx.Err() != nil {
-		return shotRotationSample{}, false
+	switch o := in.Orientation(); {
+	case o == avd.OrientationPortrait && frame.width > frame.height:
+		return rotation270
+	case o == avd.OrientationLandscape && frame.height > frame.width:
+		return rotation90
 	}
-	return shotRotationSample{angle: r.angle, revision: e.rotationRevision}, r.known
+	return rotation0
 }
 
 func (s *server) expireShotRotation(i int, e *shotEntry, r *shotRotation) {
@@ -130,11 +144,9 @@ func (s *server) runShotRotation(i int, e *shotEntry, r *shotRotation) {
 		if s.shots.by[i] != e || e.rotation != r || r.ctx.Err() != nil {
 			return
 		}
-		if r.known && r.angle != angle {
+		// the first rotation too: frames until now were turned by the instance's setting
+		if !r.known || r.angle != angle {
 			e.invalidateShotRotation()
-		}
-		if !r.known {
-			close(r.ready)
 		}
 		r.angle, r.known = angle, true
 	})

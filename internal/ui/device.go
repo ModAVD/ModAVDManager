@@ -160,11 +160,11 @@ func (s *server) captureOnce(ctx context.Context, i int, e *shotEntry, skipShm b
 		return nil, "", false, notBooted(i)
 	}
 	if !skipShm && s.frame != nil {
-		png, ferr := s.captureSharedFrame(ctx, i, e)
-		if png != nil {
+		png, ferr := s.captureSharedFrame(i, e)
+		if ferr == nil {
 			return png, shotSourceShm, false, nil
 		}
-		shmFailed = ferr != nil
+		shmFailed = true
 	}
 	data, err = s.captureAdb(ctx, i)
 	if err == nil {
@@ -173,31 +173,29 @@ func (s *server) captureOnce(ctx context.Context, i int, e *shotEntry, skipShm b
 	return data, src, shmFailed, err
 }
 
-func (s *server) captureSharedFrame(ctx context.Context, i int, e *shotEntry) ([]byte, error) {
-	rotation, known := s.currentShotRotation(e)
-	for attempt := 0; attempt < 2; attempt++ {
+// captureSharedFrame reads the shared frame and turns it upright: by the guest's display rotation when the watcher
+// knows it, else by the instance's setting (fallbackShotRotation; never waiting for the watcher, never adb for it).
+// A rotation that changes while the frame is read is tried once more; capture does not keep a frame whose rotation
+// changed meanwhile.
+func (s *server) captureSharedFrame(i int, e *shotEntry) ([]byte, error) {
+	for attempt := 0; ; attempt++ {
+		rotation, known := s.shotRotationFor(i, e)
 		frame, err := s.frame(s.root.Dir, s.mgr.Serial(i))
 		if err != nil {
 			return nil, err
 		}
-		if known {
-			png, err := frame.png(rotation.angle)
-			if err != nil {
-				return nil, err
-			}
-			current, ok := s.currentShotRotation(e)
-			if ok && current == rotation {
-				return png, nil
-			}
-			rotation, known = current, ok
-		} else {
-			rotation, known = s.rotationForFrame(ctx, i, e)
-		}
+		angle := rotation.angle
 		if !known {
-			break
+			angle = s.fallbackShotRotation(i, frame)
+		}
+		png, err := frame.png(angle)
+		if err != nil || !known || attempt > 0 {
+			return png, err
+		}
+		if current, ok := s.currentShotRotation(e); !ok || current == rotation {
+			return png, nil
 		}
 	}
-	return nil, nil
 }
 
 func (s *server) captureAdb(ctx context.Context, i int) ([]byte, error) {
