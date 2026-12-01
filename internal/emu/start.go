@@ -663,6 +663,15 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 		if err != nil {
 			return host.Process{}, err
 		}
+		if adopted != nil {
+			if stopSeen != nil && !*stopSeen && m.lockHeld(i, "stop") {
+				*stopSeen = true
+			}
+			if (found && differentBootProcess(*adopted, p)) || (!found && !adopted.Alive()) {
+				return host.Process{}, errs.Wrap(errs.LaunchFailed, errAdoptedGone,
+					fmt.Sprintf("ModAVD 实例 %d 的模拟器（pid %d）在等安卓开机时退出了", i, adopted.PID))
+			}
+		}
 		if found && onQemu != nil {
 			// before the getprop, which may take seconds: a cancel then must find qemu already recorded
 			onQemu(p)
@@ -711,14 +720,6 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 				code = strconv.FormatUint(uint64(c), 10)
 			}
 			return host.Process{}, emulatorExitedError(i, code, logPath)
-		}
-		if adopted != nil && stopSeen != nil && !*stopSeen && m.lockHeld(i, "stop") {
-			*stopSeen = true
-		}
-		// both the process snapshot and the PID + creation time check must agree, so a failed snapshot is no exit
-		if !found && adopted != nil && !adopted.Alive() {
-			return host.Process{}, errs.Wrap(errs.LaunchFailed, errAdoptedGone,
-				fmt.Sprintf("ModAVD 实例 %d 的模拟器（pid %d）在等安卓开机时退出了", i, adopted.PID))
 		}
 		if now := time.Now(); !now.Before(nextReport) {
 			elapsed := now.Sub(started)
@@ -790,11 +791,15 @@ func watchSetupExit(ctx context.Context, q host.Process, cancel context.CancelFu
 	}()
 }
 
+func differentBootProcess(old, now host.Process) bool {
+	return old.PID != 0 && (old.PID != now.PID || old.Created != 0 && now.Created != 0 && old.Created != now.Created)
+}
+
 // A scan can supply a missing identity, but a replacement process cannot
 // finish setup on behalf of the one that booted.
 func qemuAfterSetup(old, now host.Process, found bool) (host.Process, bool) {
 	if found {
-		if old.PID != 0 && (old.PID != now.PID || old.Created != 0 && now.Created != 0 && old.Created != now.Created) {
+		if differentBootProcess(old, now) {
 			return old, true
 		}
 		if old.Created == 0 {

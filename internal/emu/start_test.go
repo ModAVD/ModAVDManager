@@ -639,6 +639,13 @@ func TestWaitBootAdoptedGone(t *testing.T) {
 	if !errors.Is(err, errAdoptedGone) || !stopSeen {
 		t.Fatalf("adopted qemu gone during a stop: %v, stopSeen %v", err, stopSeen)
 	}
+	bootAdbFakes(t, live, true)
+	_, err = m.waitBoot(context.Background(), 3, time.Second, nil, &q, "", &progressor{}, func(win.Process) {
+		t.Error("the old boot took over the replacement QEMU")
+	}, nil, nil)
+	if !errors.Is(err, errAdoptedGone) {
+		t.Fatalf("replaced QEMU: %v", err)
+	}
 }
 
 // TestRelaunchAfterAdoptedGone: the start boots the instance itself only for an adopted qemu that went away soon after
