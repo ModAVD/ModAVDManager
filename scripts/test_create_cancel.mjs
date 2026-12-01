@@ -132,7 +132,7 @@ function descendants(root) {
   return root.childNodes.flatMap(x => x instanceof Element ? [x, ...descendants(x)] : []);
 }
 
-async function settingsHarness({ diagnostics = true, running = true, get, patch, bossKeys = { supported: true, taken: [] }, checkTaken = () => false } = {}) {
+async function settingsHarness({ diagnostics = true, running = true, get, patch, config, bossKeys = { supported: true, taken: [] }, checkTaken = () => false, requestAnimationFrame = () => {} } = {}) {
   const requests = [], dialogs = [], toasts = [], errors = [];
   const noop = () => {};
   const h = (tag, props, ...kids) => {
@@ -151,11 +151,6 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
   };
   const openDialog = options => {
     const form = h('form', null, options.body, options.actions?.ok);
-    const inputs = descendants(form).filter(x => x.tagName === 'INPUT');
-    form.elements = {};
-    for (const name of new Set(inputs.filter(x => x.name).map(x => x.name))) {
-      Object.defineProperty(form.elements, name, { get: () => ({ value: inputs.find(x => x.name === name && x.checked)?.value ?? '' }) });
-    }
     const ctl = { form, options, busy: false, onClose: [], closed: false,
       close() { if (!this.closed) { this.closed = true; for (const fn of this.onClose) fn(); } },
     };
@@ -163,7 +158,7 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
     return ctl;
   };
   // what cards.js's initGrid touches, so that makeCard builds a whole card
-  const context = vm.createContext({ requestAnimationFrame: noop, setInterval: noop, addEventListener: noop,
+  const context = vm.createContext({ requestAnimationFrame, setInterval: noop, addEventListener: noop,
     IntersectionObserver: class { observe() {} unobserve() {} },
     document: { visibilityState: 'hidden', addEventListener: noop, getElementById: () => h('input') } });
   const base = new URL('../internal/ui/web/js/', import.meta.url);
@@ -217,18 +212,18 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
       }, { context })
       : new vm.SourceTextModule(text + (name === 'cards.js' ? '\nexport { makeCard, updateCard };' : ''), { context });
     cache.set(name, mod);
-    await mod.link(specifier => load(specifier.replace(/^\.\//, '')));
     return mod;
   }
   const cards = await load('cards.js');
+  await cards.link(specifier => load(specifier.replace(/^\.\//, '')));
   await cards.evaluate();
   state = cache.get('store.js').namespace.S;
   const inst = { index: 3, name: 'mas_3', title: 'mas_3', status: running ? 'online' : 'offline', running, initialized: true, diagnostics, boss_key: 'Ctrl+Alt+Shift+3',
-    config: { memory_mb: 6144, cpu: 6, fps: 60, resolution: 1080, data_partition_gb: 64 }, ports: {}, screencap: {} };
+    config: { memory_mb: 6144, cpu: 6, fps: 60, resolution: 1080, data_partition_gb: 64, ...config }, ports: {}, screencap: {} };
   state.list = { instances: [inst] };
   cache.get('forms.js').namespace.openSettings(3);
   const settings = dialogs[0];
-  return { requests, dialogs, toasts, errors, settings, state, inst, forms: cache.get('forms.js').namespace,
+  return { requests, dialogs, toasts, errors, settings, state, inst, forms: cache.get('forms.js').namespace, update: cache.get('store.js').namespace.update,
     control: id => settings.form.querySelector('#' + id),
     // a keydown on the boss key field: { code, key, ctrlKey, altKey, shiftKey, metaKey }
     press(e) {
@@ -236,8 +231,10 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
       for (const fn of this.control('s-bosskey').events.get('keydown') || []) fn(ev);
     },
     toggle(on) { this.control('s-diagnostics').checked = on; settings.form.dispatch('change'); },
-    radio(name, value) {
-      for (const el of descendants(settings.form).filter(x => x.name === name)) el.checked = String(el.value) === String(value);
+    select(id, value) {
+      const control = this.control(id);
+      control.value = String(value);
+      control.dispatch('change');
       settings.form.dispatch('change');
     },
     submit: () => settings.options.onSubmit(),
@@ -291,6 +288,28 @@ test('the sound switch is off by default and patches a boolean', async () => {
   assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { sound: true } }]);
 });
 
+test('a title-bar rotation refreshes the open drawer and saving another edit keeps the new orientation', async () => {
+  const h = await settingsHarness({ requestAnimationFrame: fn => fn() });
+  h.select('s-memory_mb', 4096);
+  h.state.list.instances = [{ ...h.inst, config: { ...h.inst.config, orientation: 'portrait' } }];
+  h.update();
+  assert.equal(h.control('s-orientation').value, 'portrait');
+  await h.submit();
+  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { memory_mb: 4096 } }]);
+});
+
+test('the display hint names the title-bar rotate button only when the instance has a window', async () => {
+  const h = await settingsHarness({ requestAnimationFrame: fn => fn() });
+  assert.match(h.control('s-display-h').textContent, /标题栏/);
+  h.state.list.instances = [{ ...h.inst, window: false }];
+  h.update();
+  assert.doesNotMatch(h.control('s-display-h').textContent, /标题栏/);
+  assert.match(h.control('s-display-h').textContent, /下次开机生效/);
+  h.state.list.instances = [{ ...h.inst, window: true }];
+  h.update();
+  assert.match(h.control('s-display-h').textContent, /标题栏/);
+});
+
 test('keep background apps defaults to off and sends a settings patch', async () => {
   const h = await settingsHarness();
   const control = h.control('s-keepalive');
@@ -334,7 +353,7 @@ test('canceling diagnostic cleanup makes no patch and a retry gets a fresh previ
   let previews = 0;
   const h = await settingsHarness({ get: () => ({ index: 3, files: ++previews, bytes: 0 }) });
   h.toggle(false);
-  h.radio('memory', 4096);
+  h.select('s-memory_mb', 4096);
   const first = h.submit();
   await turn();
   h.dialogs[1].close();
@@ -369,7 +388,7 @@ test('a failed or malformed preview never permits a diagnostic patch', async () 
 test('diagnostics and ordinary settings share one patch with separate application timing', async () => {
   const h = await settingsHarness();
   h.toggle(false);
-  h.radio('memory', 4096);
+  h.select('s-memory_mb', 4096);
   const pending = h.submit();
   await turn();
   h.dialogs[1].options.onSubmit();
@@ -380,7 +399,7 @@ test('diagnostics and ordinary settings share one patch with separate applicatio
 
 test('ordinary settings omit diagnostics and keep the existing next-boot response', async () => {
   const h = await settingsHarness();
-  h.radio('memory', 4096);
+  h.select('s-memory_mb', 4096);
   await h.submit();
   assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { memory_mb: 4096 } }]);
   assert.equal(h.toasts[0].title, '已保存，下次开机生效');
@@ -516,45 +535,100 @@ test('cards mark an instance that has the Google Play Store', async () => {
   assert.equal(h.updateCard({ ...h.inst, play_store: true }).smark.hidden, false);
 });
 
-// ---- frame rate (ModAVD/ModAVD#286): three steps, 15 / 30 / 60, chosen like the resolution
+const optionValues = select => select.childNodes.map(x => x.value);
 
-const fpsRadios = (form) => descendants(form).filter((x) => x.tagName === 'INPUT' && x.name === 'fps');
-
-test('settings offer the frame rate as three steps with what each is for, and patch the chosen one', async () => {
+test('settings offer three frame rates with what each is for, and patch the chosen one', async () => {
   const h = await settingsHarness();
-  const radios = fpsRadios(h.settings.form);
-  assert.deepEqual(radios.map((x) => x.value), ['60', '30', '15']);
-  assert.deepEqual(radios.filter((x) => x.checked).map((x) => x.value), ['60']);
-  assert.equal(descendants(h.settings.form).filter((x) => x.tagName === 'INPUT' && (x.type === 'number' || x.type === 'range') && x.id === 's-fps').length, 0);
+  assert.deepEqual(optionValues(h.control('s-fps')), ['60', '30', '15']);
+  assert.equal(h.control('s-fps').value, '60');
   const text = h.settings.options.body.textContent;
   for (const expected of ['60 Hz', '30 Hz', '15 Hz', '60 是默认', '30 给锁 30 帧的游戏，帧间隔最匀', '15 只适合纯挂机，整个系统都是 15 帧']) assert.ok(text.includes(expected), text);
   assert.doesNotMatch(text, /1–60/);
-  h.radio('fps', 30);
+  h.select('s-fps', 30);
   await h.submit();
   assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { fps: 30 } }]);
 });
 
-test('settings show the step an instance has, and an unchanged step sends nothing', async () => {
-  const h = await settingsHarness();
-  h.settings.close();
-  h.inst.config.fps = 15;
-  h.forms.openSettings(3);
-  const again = h.dialogs.at(-1);
-  assert.deepEqual(fpsRadios(again.form).filter((x) => x.checked).map((x) => x.value), ['15']);
-  assert.equal(again.options.actions.ok.getAttribute('aria-disabled'), 'true');
+test('settings keep current performance values when they are outside the presets', async () => {
+  const h = await settingsHarness({ config: { memory_mb: 3584, cpu: 3, fps: 15 } });
+  const memory = h.control('s-memory_mb');
+  const cpu = h.control('s-cpu');
+  assert.deepEqual(optionValues(memory), ['3072', '4096', '5120', '6144', '8192', '3584']);
+  assert.equal(memory.value, '3584');
+  assert.deepEqual(optionValues(cpu), ['2', '4', '6', '3']);
+  assert.equal(cpu.value, '3');
+  assert.equal(h.control('s-fps').value, '15');
+  assert.equal(h.settings.options.actions.ok.getAttribute('aria-disabled'), 'true');
+  h.select('s-cpu', 4);
+  assert.equal(h.settings.options.actions.ok.getAttribute('aria-disabled'), null);
+  h.select('s-cpu', 3);
+  assert.equal(h.settings.options.actions.ok.getAttribute('aria-disabled'), 'true');
+  h.select('s-memory_mb', 4096);
+  await h.submit();
+  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { memory_mb: 4096 } }]);
 });
 
-test('the new-instance dialog has the same three steps, 60 by default, and sends the chosen one', async () => {
+test('the new-instance dialog offers the performance presets and sends the selected values', async () => {
   const h = await settingsHarness({ running: false });
   h.forms.openCreate();
   const create = h.dialogs.at(-1);
-  const radios = fpsRadios(create.form);
-  assert.deepEqual(radios.map((x) => x.value), ['60', '30', '15']);
-  assert.deepEqual(radios.filter((x) => x.checked).map((x) => x.value), ['60']);
+  const memory = create.form.querySelector('#c-memory_mb');
+  const cpu = create.form.querySelector('#c-cpu');
+  const fps = create.form.querySelector('#c-fps');
+  assert.deepEqual(optionValues(memory), ['3072', '4096', '5120', '6144', '8192']);
+  assert.equal(memory.value, '6144');
+  assert.deepEqual(optionValues(cpu), ['2', '4', '6']);
+  assert.equal(cpu.value, '6');
+  assert.deepEqual(optionValues(fps), ['60', '30', '15']);
+  assert.equal(fps.value, '60');
   assert.match(create.options.body.textContent, /15 只适合纯挂机/);
-  for (const el of radios) el.checked = el.value === '15';
+  memory.value = '4096';
+  cpu.value = '4';
+  fps.value = '15';
   create.options.onSubmit();
   await turn();
   const post = h.requests.find((x) => x.method === 'POST' && x.path === '/api/instances');
+  assert.equal(post.body.memory_mb, 4096);
+  assert.equal(post.body.cpu, 4);
   assert.equal(post.body.fps, 15);
+  assert.equal(post.body.resolution, 1080);
+  assert.equal(post.body.dpi, 280);
+});
+
+test('legacy DPI shows the effective value and is omitted when another setting changes', async () => {
+  for (const dpi_setting of [undefined, 0]) {
+    const h = await settingsHarness({ config: { resolution: 720, dpi_setting } });
+    assert.equal(h.control('s-dpi').value, '240');
+    await h.submit();
+    assert.deepEqual(h.requests, []);
+    h.select('s-orientation', 'portrait');
+    await h.submit();
+    assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { orientation: 'portrait' } }]);
+  }
+});
+
+test('changing resolution sets its default DPI, which can then be overridden', async () => {
+  const h = await settingsHarness({ config: { resolution: 720, dpi_setting: 320, orientation: 'portrait' } });
+  assert.equal(h.control('s-dpi').value, '320');
+  h.select('s-resolution', 1080);
+  assert.equal(h.control('s-dpi').value, '280');
+  assert.equal(h.control('s-orientation').value, 'portrait');
+  h.select('s-dpi', 480);
+  await h.submit();
+  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { resolution: 1080, dpi: 480 } }]);
+});
+
+test('changing resolution saves a concrete DPI even if it matches the initial effective value', async () => {
+  const h = await settingsHarness({ config: { dpi_setting: 240 } });
+  h.select('s-resolution', 720);
+  assert.equal(h.control('s-dpi').value, '240');
+  await h.submit();
+  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { resolution: 720, dpi: 240 } }]);
+});
+
+test('changing only DPI leaves the resolution untouched', async () => {
+  const h = await settingsHarness({ config: { dpi_setting: 0 } });
+  h.select('s-dpi', 400);
+  await h.submit();
+  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { dpi: 400 } }]);
 });

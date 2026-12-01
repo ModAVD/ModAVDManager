@@ -135,11 +135,19 @@ func TestSelfUpdatePathAliasChild(t *testing.T) {
 		}
 	}
 	write(source, action)
+	// Windows allows a running image to be renamed, but another reader can deny delete sharing.
+	waitForRename := func() {
+		t.Helper()
+		const share = syscall.FILE_SHARE_READ | syscall.FILE_SHARE_WRITE | syscall.FILE_SHARE_DELETE
+		waitForFixtureImageAccess(t, l.at(rel), deleteAccess, share)
+	}
 	var err error
 	switch action {
 	case "apply":
+		waitForRename()
 		err = l.applyRootFiles(plan)
 	case "restore":
+		waitForRename()
 		err = l.restoreRootFiles(plan)
 	case "recover finish", "recover rollback":
 		write(l.at("mas-avd.json"), "{}")
@@ -167,6 +175,7 @@ func TestSelfUpdatePathAliasChild(t *testing.T) {
 		}
 		u := New(r, nil, Options{})
 		u.scan = ownScan(u)
+		waitForRename()
 		if _, err := u.recover(); err != nil {
 			t.Fatal(err)
 		}

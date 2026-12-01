@@ -9,31 +9,101 @@ import { quoted, label, ownTitle, defaultName, uptime, fmtBytes } from './format
 import * as A from './actions.js';
 import { regionalFields, guestRegionalText } from './regional.js';
 
-const MEM = [[3072, '3 GB'], [4096, '4 GB'], [5120, '5 GB'], [6144, '6 GB'], [8192, '8 GB']];
-const CPU = [[2, t('2 核')], [4, t('4 核')], [6, t('6 核')]];
-// Frame rate (ModAVD#286): three steps. At 36 or 45 a game locked at 30 shows its frames one and two refreshes long.
-const FPS = [[60, '60 Hz'], [30, '30 Hz'], [15, '15 Hz']];
-const RESOLUTION = [[1080, '1080p'], [720, '720p']];
-// DPI (ModAVD#247): 0 follows the resolution (720p 240, 1080p 280)
-const DPI = [[0, t('跟随分辨率')], [160, '160'], [240, '240'], [280, '280'], [320, '320'], [400, '400'], [480, '480']];
+const MEM = [3072, 4096, 5120, 6144, 8192];
+const CPU = [2, 4, 6];
+const FPS = [60, 30, 15];
+const RESOLUTION_DPI = new Map([[1080, 280], [720, 240]]);
+const DPI = [160, 240, 280, 320, 400, 480];
 const ORIENTATION = [['landscape', t('横屏')], ['portrait', t('竖屏')]];
-const ORIENTATION_HINT = t('MAA 等自动化任务要横屏，竖屏只适合自己玩');
 const INDEXES = [0, 1, 2, 3, 4, 6, 7, 8, 9];
 const MIN12 = t('约 1⁠–⁠2 分钟');
 const CREATE_TIME = t('一般要几分钟');
 const settingsOpen = new Map();
-let seq = 0;
 
 // the form parts the other dialogs (proxy.js) use too
 export const hint = (text, id) => h('p', { class: 'f-hint', text, id });
 export const cell = (...kids) => h('div', { class: 'f-ctl' }, kids);
 export const inputRow = (text, el, ...more) => [h('label', { class: 'f-label', for: (el.id ? el : el.querySelector('input')).id, text }), cell(el, ...more)];
 
-function segRow(rowText, name, opts, value, ...more) {
-  const id = 'seg' + ++seq;
-  return [h('span', { class: 'f-label', id, text: rowText }),
-    cell(h('div', { class: 'seg', role: 'radiogroup', 'aria-labelledby': id },
-      opts.map(([v, text]) => h('label', null, h('input', { type: 'radio', name, value: String(v), checked: v === value }), h('span', { text })))), ...more)];
+function selectField(id, name, text, options, current) {
+  const el = h('select', { class: 'select', id, name },
+    options.map(([value, text]) => h('option', { value: String(value), text })));
+  el.value = String(current);
+  return { el, field: h('label', null, h('span', { text }), el) };
+}
+
+function selectRow(id, text, help, fields) {
+  return h('div', { class: 'select-row' },
+    h('span', { class: 'f-label', id, text }),
+    h('div', { class: 'select-controls', role: 'group', 'aria-labelledby': id, 'aria-describedby': id + '-h' },
+      h('div', { class: 'select-grid' }, fields.map(({ field }) => field)),
+      typeof help === 'string' ? hint(help, id + '-h') : help));
+}
+
+function performanceFields(prefix, { memory_mb = 6144, cpu = 6, fps = 60 } = {}) {
+  const controls = [
+    select('memory_mb', t('内存'), MEM, memory_mb, n => n % 1024 ? n + ' MB' : n / 1024 + ' GB'),
+    select('cpu', 'CPU', CPU, cpu, n => n === 1 ? t('1 核') : t('{n} 核', { n })),
+    select('fps', t('帧率'), FPS, fps, n => n + ' Hz'),
+  ];
+  const help = prefix === 's'
+    ? t('下次开机生效。60 是默认；30 给锁 30 帧的游戏，帧间隔最匀；15 只适合纯挂机，整个系统都是 15 帧')
+    : t('60 是默认；30 给锁 30 帧的游戏，帧间隔最匀；15 只适合纯挂机，整个系统都是 15 帧');
+  return {
+    row: selectRow(prefix + '-performance', t('性能'), help, controls),
+    values: () => Object.fromEntries(controls.map(({ el }) => [el.name, Number(el.value)])),
+    changes: () => Object.fromEntries(controls.filter(({ el, current }) => Number(el.value) !== current)
+      .map(({ el }) => [el.name, Number(el.value)])),
+  };
+
+  function select(name, text, presets, current, label) {
+    const choices = presets.includes(current) ? presets : [...presets, current];
+    const options = choices.map(value => [value, value === 0 ? '—' : label(value)]);
+    return { ...selectField(prefix + '-' + name, name, text, options, current), current };
+  }
+}
+
+function displayFields(prefix, { resolution = 1080, dpi_setting, orientation } = {}) {
+  const initial = { resolution, dpi: dpi_setting || RESOLUTION_DPI.get(resolution), orientation: orientation || 'landscape' };
+  const resolutionSelect = select('resolution', t('分辨率'), Array.from(RESOLUTION_DPI.keys(), (value) => [value, value + 'p']));
+  const dpiSelect = select('dpi', 'DPI', DPI.map((dpi) => [dpi, String(dpi)]));
+  const orientationSelect = select('orientation', t('方向'), ORIENTATION);
+  resolutionSelect.el.addEventListener('change', () => {
+    dpiSelect.el.value = String(RESOLUTION_DPI.get(Number(resolutionSelect.el.value)));
+  });
+  const values = () => ({ resolution: Number(resolutionSelect.el.value), dpi: Number(dpiSelect.el.value), orientation: orientationSelect.el.value });
+  // the title-bar rotate button exists only with a window: not offered on create or while running headless
+  const plainHelp = t('下次开机生效。换分辨率时 DPI 会改成对应的默认值。自动化工具里的分辨率也要跟着改。');
+  const rotateHelp = t('下次开机生效。要立即转屏，请点模拟器标题栏的旋转按钮。换分辨率时 DPI 会改成对应的默认值，自动化工具的分辨率也要跟着改。');
+  const helpEl = hint(prefix === 's' ? rotateHelp : plainHelp, prefix + '-display-h');
+  return {
+    row: selectRow(prefix + '-display', t('显示'), helpEl, [resolutionSelect, dpiSelect, orientationSelect]),
+    values,
+    headless(on) {
+      if (prefix !== 's') return;
+      const text = on ? plainHelp : rotateHelp;
+      if (helpEl.textContent !== text) helpEl.textContent = text;
+    },
+    syncOrientation(saved) {
+      if (saved === initial.orientation) return false;
+      if (orientationSelect.el.value === initial.orientation) orientationSelect.el.value = saved;
+      initial.orientation = saved;
+      return true;
+    },
+    changes() {
+      const current = values();
+      const out = {};
+      const resolutionChanged = current.resolution !== initial.resolution;
+      if (resolutionChanged) out.resolution = current.resolution;
+      if (resolutionChanged || current.dpi !== initial.dpi) out.dpi = current.dpi;
+      if (current.orientation !== initial.orientation) out.orientation = current.orientation;
+      return out;
+    },
+  };
+
+  function select(name, text, options) {
+    return selectField(prefix + '-' + name, name, text, options, initial[name]);
+  }
 }
 
 // Data disk (ModAVD#153): 自动扩盘 (the default: 256 GB from the start, the host only pays for what is written) or a
@@ -135,6 +205,8 @@ export function openCreate() {
   const countHint = hint(countHintText, 'c-count-h');
   count.addEventListener('input', () => { attr(count, 'aria-invalid', null); countHint.textContent = countHintText; });
   const disk = diskField('c', 'auto', 64, 16);
+  const performance = performanceFields('c');
+  const display = displayFields('c');
   const regional = S.list.regional_supported ? regionalFields('c', null, true) : null;
   const box = errorBox();
   const ok = h('button', { class: 'btn btn-primary', type: 'submit' }, icon('plus'), h('span', { text: t('新建') }));
@@ -143,16 +215,11 @@ export function openCreate() {
     body: h('div', { class: 'dlg-body' }, h('div', { class: 'fields' },
       inputRow(t('名称'), title, titleHint),
       free.length > 1 && inputRow(t('数量'), count, countHint),
-      segRow(t('内存'), 'memory', MEM, 6144),
-      segRow('CPU', 'cpu', CPU, 6),
-      segRow(t('帧率'), 'fps', FPS, 60, hint(t('60 是默认；30 给锁 30 帧的游戏，帧间隔最匀；15 只适合纯挂机，整个系统都是 15 帧'))),
-      segRow(t('分辨率'), 'resolution', RESOLUTION, 1080, hint(t('720p 更省资源'))),
-      segRow('DPI', 'dpi', DPI, 0, hint(t('默认跟随分辨率：720p 是 240，1080p 是 280'))),
-      segRow(t('方向'), 'orientation', ORIENTATION, 'landscape', hint(ORIENTATION_HINT)),
+      performance.row,
+      display.row,
       disk.rows, regional && regional.rows), box),
     actions: { ok },
     onSubmit() {
-      const f = ctl.form.elements;
       const d = disk.value();
       if (d === null) return;
       const n = free.length > 1 ? Number(count.value) : 1;
@@ -163,13 +230,15 @@ export function openCreate() {
         return;
       }
       submit(ctl, ok, t('正在新建…'), box, async () => {
+        const { resolution, dpi, orientation } = display.values();
         // a job: the setup boots the instance headless for a few minutes; its card shows the progress
         const res = await api.post('/api/instances', {
           ...(regional ? regional.values() : {}),
-          title: title.value.trim() || undefined, memory_mb: Number(f.memory.value), cpu: Number(f.cpu.value),
+          ...performance.values(),
+          title: title.value.trim() || undefined,
           // no size: 自动扩盘
-          fps: Number(f.fps.value), resolution: Number(f.resolution.value), dpi: Number(f.dpi.value) || undefined,
-          orientation: f.orientation.value === 'portrait' ? 'portrait' : undefined, data_partition_gb: d.auto ? undefined : d.gb,
+          resolution, dpi,
+          orientation: orientation === 'portrait' ? 'portrait' : undefined, data_partition_gb: d.auto ? undefined : d.gb,
           count: n > 1 ? n : undefined,
         });
         // several: a job each, run one after another by the server (the later ones wait in 活动)
@@ -205,6 +274,8 @@ export function openSettings(i, field) {
   const diskGB0 = cfg.data_partition_gb || 16;
   // the size can only grow
   const disk = diskField('s', cfg.data_disk_mode, diskGB0, Math.max(16, diskGB0));
+  const performance = performanceFields('s', cfg);
+  const display = displayFields('s', cfg);
   const regional = inst0.regional ? regionalFields('s', inst0.regional) : null;
   const regionalNow = h('p', { class: 'f-hint', text: t('正在读取安卓当前值…') });
   const box = errorBox();
@@ -213,17 +284,13 @@ export function openSettings(i, field) {
   let confirmation = null;
   const ctl = openDialog({
     title: t('设置'), sub: `${label(inst0)} · ${inst0.name}`, cls: 'drawer', form: true,
-    focus: field === 'memory' ? 'input[name="memory"]:checked' : '#s-title',
+    focus: field === 'memory' ? '#s-memory_mb' : '#s-title',
     body: h('div', { class: 'dlg-body' }, runNote,
       h('h3', { class: 'sec-title', text: t('可以修改') }),
       h('div', { class: 'fields' },
         inputRow(t('名称'), title, hint(t('不填就显示「{name}」', { name: defaultName(i) }))),
-        segRow(t('内存'), 'memory', MEM, cfg.memory_mb),
-        segRow('CPU', 'cpu', CPU, cfg.cpu),
-        segRow(t('帧率'), 'fps', FPS, cfg.fps, hint(t('下次开机生效。60 是默认；30 给锁 30 帧的游戏，帧间隔最匀；15 只适合纯挂机，整个系统都是 15 帧'))),
-        segRow(t('分辨率'), 'resolution', RESOLUTION, cfg.resolution, hint(t('下次开机生效，自动化工具里的分辨率也要跟着改'))),
-        segRow('DPI', 'dpi', DPI, cfg.dpi_setting || 0, hint(t('下次开机生效；跟随分辨率时 720p 是 240，1080p 是 280'))),
-        segRow(t('方向'), 'orientation', ORIENTATION, cfg.orientation || 'landscape', hint(t('下次开机生效。MAA 等自动化任务要横屏，竖屏只适合自己玩'))),
+        performance.row,
+        display.row,
         disk.rows,
         inputRow(t('声音'), h('span', { class: 'checkbox p-switch' }, sound),
           hint(t('下次开机生效，带窗口和无头都有声音。开了会多占一些 CPU。'), 's-sound-h')),
@@ -242,7 +309,6 @@ export function openSettings(i, field) {
   settingsOpen.set(i, ctl);
 
   function changes() {
-    const f = ctl.form.elements;
     const out = {};
     if (title.value.trim() !== initTitle) out.title = title.value.trim();
     if (diagnostics.checked !== initDiagnostics) out.diagnostics = diagnostics.checked;
@@ -250,12 +316,7 @@ export function openSettings(i, field) {
     if (sound.checked !== initSound) out.sound = sound.checked;
     if (boss.changed()) out.boss_key = boss.value();
     if (regional) Object.assign(out, regional.changes());
-    for (const [k, key] of [['memory', 'memory_mb'], ['cpu', 'cpu'], ['fps', 'fps'], ['resolution', 'resolution'], ['dpi', 'dpi_setting']]) {
-      const v = f[k].value === '' ? null : Number(f[k].value);
-      const cur = key === 'dpi_setting' ? (cfg.dpi_setting || 0) : cfg[key];
-      if (v != null && v !== cur) out[key === 'dpi_setting' ? 'dpi' : key] = v;
-    }
-    if (f.orientation.value && f.orientation.value !== (cfg.orientation || 'landscape')) out.orientation = f.orientation.value;
+    Object.assign(out, performance.changes(), display.changes());
     // 自动扩盘 or a size; an invalid size is no change yet (saving shows the error)
     const d = disk.value(true);
     if (d && d.auto && !diskAuto0) out.data_disk_auto = true;
@@ -346,6 +407,8 @@ export function openSettings(i, field) {
   const render = () => {
     const inst = instance(i);
     if (!inst) { ctl.close(); return; }
+    if (display.syncOrientation(inst.config?.orientation || 'landscape')) dirty();
+    display.headless(inst.running && inst.window === false);
     runNote.hidden = !inst.running;
     attr(del, 'aria-disabled', inst.running || null);
     del.title = inst.running ? t('先关机才能删除') : '';
