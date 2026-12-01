@@ -1246,6 +1246,7 @@ func (c *collector) emulatorLogs() error {
 		c.L(fmt.Sprintf("启动卡死线程转储（startup-*-hang-threads.txt）：取了最新 %d 份：%s", hn, strings.Join(hangNames, "、")))
 	}
 
+	c.hostSamples(logDir, all)
 	c.clocksourceLogs(logDir, all)
 	c.kernelLogs(logDir, all, names)
 
