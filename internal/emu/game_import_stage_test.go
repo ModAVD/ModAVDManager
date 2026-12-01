@@ -177,7 +177,7 @@ func TestUnstageKeepsTheListWhenARemovalFails(t *testing.T) {
 // The item's own name cannot be the list's.
 func TestCopyResourceRefusesTheListName(t *testing.T) {
 	g := &scriptedGuest{}
-	err := copyResource(context.Background(), g.device(), g.device(), "/sdcard/Android/data/example.game/files/"+importMounts, 1, &importProgress{})
+	err := copyResource(context.Background(), g.device(), g.device(), "/sdcard/Android/data/example.game/files/"+importMounts, 1, 0, "", &importProgress{})
 	if errs.CodeOf(err) != errs.InvalidArgument || len(g.scripts) != 0 {
 		t.Fatalf("err=%v scripts=%q", err, g.scripts)
 	}

@@ -22,6 +22,7 @@ type ProcessCounters struct {
 	PID        uint32
 	Name       string // executable file name
 	Created    uint64 // as Process.Created
+	CPUTime    uint64 // kernel and user time in 100 ns units
 	PageFaults uint64 // soft and hard
 	HardFaults uint64 // the faults that had to read from disk
 	WorkingSet uint64

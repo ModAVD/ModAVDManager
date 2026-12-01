@@ -105,9 +105,16 @@ func TestApkPaths(t *testing.T) {
 		{"base only", base + "\n", []string{"/data/app/~~x/example-1/base.apk"}},
 		{"splits are sorted by file name", split + "\r\n" + base + "\r\n", []string{"/data/app/~~x/example-1/base.apk", "/data/app/~~x/example-1/split_config.arm64_v8a.apk"}},
 		{"empty", "", nil},
-		{"no base", split + "\n", nil},
+		{"no base, two splits", split + "\npackage:/data/app/~~x/example-1/split_b.apk\n", nil},
+		{"MuMu single APK outside /data/app", "package:/pcgame/game-app/Yxmrfz2.apk\n", []string{"/pcgame/game-app/Yxmrfz2.apk"}},
+		{"two APKs without base", "package:/pcgame/game-app/a.apk\npackage:/pcgame/game-app/b.apk\n", nil},
+		{"base and split outside /data/app", "package:/pcgame/game-app/split_a.apk\npackage:/pcgame/game-app/base.apk\n", []string{"/pcgame/game-app/base.apk", "/pcgame/game-app/split_a.apk"}},
+		{"parent directory outside /data/app", "package:/pcgame/../etc/a.apk\n", nil},
+		{"relative path", "package:pcgame/game-app/a.apk\n", nil},
+		{"single file that is not an apk", "package:/pcgame/game-app/a.bin\n", nil},
+		{"same name twice outside /data/app", "package:/pcgame/game-app/a.apk\npackage:/other/a.apk\n", nil},
 		{"error text instead of paths", "Failure [not installed for 0]\n", nil},
-		{"outside /data/app", "package:/system/app/Example/base.apk\n", nil},
+		{"outside /data/app", "package:/system/app/Example/base.apk\n", []string{"/system/app/Example/base.apk"}},
 		{"parent directory", "package:/data/app/../../etc/base.apk\n", nil},
 		{"not an apk", "package:/data/app/~~x/base.apk.sh\n", nil},
 		{"same name twice", base + "\npackage:/data/app/~~y/example-2/base.apk\n", nil},
@@ -302,5 +309,33 @@ func TestImportPortConflict(t *testing.T) {
 	}
 	if importPortConflict(7555, nil) || !importPortConflict(5037, nil) {
 		t.Fatal("without instances or reserved ports")
+	}
+}
+
+func TestUnreadableFiles(t *testing.T) {
+	for _, tc := range []struct {
+		name, out string
+		n         int
+		bytes     int64
+		example   string
+		bad       bool
+	}{
+		{"none", "", 0, 0, "", false},
+		{"several", "5000000000\t/sdcard/a/tombstone_00\n7\t/sdcard/a/has space/x y\n", 2, 5000000007, "/sdcard/a/tombstone_00", false},
+		{"crlf", "3\t/sdcard/a/t\r\n", 1, 3, "/sdcard/a/t", false},
+		{"no tab", "12 /sdcard/a/t\n", 0, 0, "", true},
+		{"bad size", "x\t/sdcard/a/t\n", 0, 0, "", true},
+		{"no path", "5\t\n", 0, 0, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := &scriptedGuest{reply: func(string) (string, error) { return tc.out, nil }}
+			n, b, ex, err := unreadableFiles(context.Background(), g.device(), "/sdcard/it's")
+			if (err != nil) != tc.bad || n != tc.n || b != tc.bytes || ex != tc.example {
+				t.Fatalf("n=%d bytes=%d example=%q err=%v", n, b, ex, err)
+			}
+			if len(g.scripts) != 1 || !strings.Contains(g.scripts[0], `find '/sdcard/it'"'"'s' -type f`) {
+				t.Fatalf("scripts=%q", g.scripts)
+			}
+		})
 	}
 }

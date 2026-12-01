@@ -183,6 +183,8 @@ func fakeAdbClientMain(args []string) int {
 	}
 	all := strings.Join(args, " ")
 	switch {
+	case strings.Contains(all, "wm user-rotation lock ") && os.Getenv("MODAVD_EMU_FAKE_ORIENTATION_FAIL") == "1":
+		return 1
 	case strings.Contains(all, sdcardProbeMarker) && os.Getenv(fakeAdbSdcardFailEnv) != "":
 		return 1 // /sdcard never accepts a file
 	case strings.Contains(all, "org.modavd.regional.Regional"):

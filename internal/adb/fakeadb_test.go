@@ -701,15 +701,32 @@ func TestReregisterFakeAdb(t *testing.T) {
 	t.Run("offline, adbd does not answer", func(t *testing.T) {
 		f.reset(t, "offline:"+serial, "adbd-down:"+serial)
 		stubQemu(t, old, true)
+		ctx, cancel := context.WithTimeout(ctx, reregisterStateTimeout+reregisterWait+5*time.Second)
+		defer cancel()
+		var reconnectStarted time.Time
+		logger := f.c.Log
+		f.c.Log = logger.Tee(func(_ logx.Level, msg string) {
+			if strings.Contains(msg, serial+" 是 offline，断开重连一次") {
+				reconnectStarted = time.Now()
+			}
+		})
+		defer func() { f.c.Log = logger }()
 		start := time.Now()
 		if f.c.Reregister(ctx, serial) {
 			t.Error("Reregister = true for a device that stays offline")
 		}
-		if took := time.Since(start); took > reregisterWait+2*time.Second {
-			t.Errorf("took %v", took)
+		if ctx.Err() != nil {
+			t.Errorf("Reregister reached the test deadline after %v: %v", time.Since(start), ctx.Err())
 		}
-		if len(f.kicked()) != 1 || len(f.registered()) != 1 {
-			t.Errorf("dropped %v, registered %v: want one try", f.kicked(), f.registered())
+		const reconnectLimit = reregisterWait + 2*time.Second
+		if reconnectStarted.IsZero() {
+			t.Error("Reregister did not start reconnecting")
+		} else if took := time.Since(reconnectStarted); took > reconnectLimit {
+			t.Errorf("reconnect took %v, limit %v", took, reconnectLimit)
+		}
+		if dropped, registered, polls := f.kicked(), f.registered(), f.askedAfterRegistration(serial); len(dropped) != 1 ||
+			len(registered) != 1 || polls == 0 {
+			t.Errorf("dropped %v, registered %v, %d polls after registration: want one try followed by polling", dropped, registered, polls)
 		}
 	})
 
