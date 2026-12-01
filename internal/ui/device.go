@@ -175,26 +175,25 @@ func (s *server) captureOnce(ctx context.Context, i int, e *shotEntry, skipShm b
 
 // captureSharedFrame reads the shared frame and turns it upright: by the guest's display rotation when the watcher
 // knows it, else by the instance's setting (fallbackShotRotation; never waiting for the watcher, never adb for it).
-// A rotation that changes while the frame is read is tried once more; capture does not keep a frame whose rotation
-// changed meanwhile.
+// The watcher starts only once a shared frame was read: an instance without shared memory stays on adb screencap and
+// gets no adb shell for it. A rotation that changes while the frame is read is tried once more; capture does not keep
+// a frame whose rotation changed meanwhile.
 func (s *server) captureSharedFrame(i int, e *shotEntry) ([]byte, error) {
 	for attempt := 0; ; attempt++ {
-		rotation, known := s.shotRotationFor(i, e)
+		before, knownBefore := s.currentShotRotation(e)
 		frame, err := s.frame(s.root.Dir, s.mgr.Serial(i))
 		if err != nil {
 			return nil, err
+		}
+		rotation, known := s.shotRotationFor(i, e)
+		if known && (!knownBefore || before != rotation) && attempt == 0 {
+			continue
 		}
 		angle := rotation.angle
 		if !known {
 			angle = s.fallbackShotRotation(i, frame)
 		}
-		png, err := frame.png(angle)
-		if err != nil || !known || attempt > 0 {
-			return png, err
-		}
-		if current, ok := s.currentShotRotation(e); !ok || current == rotation {
-			return png, nil
-		}
+		return frame.png(angle)
 	}
 }
 

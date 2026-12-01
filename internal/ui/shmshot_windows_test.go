@@ -92,6 +92,31 @@ func TestScreenshotSharedMemory(t *testing.T) {
 	}
 }
 
+// An instance without a shared frame (no extras library, sharing off) stays on adb screencap and gets no rotation
+// watcher: that is an adb shell in the guest, and a shell for nothing.
+func TestScreenshotWithoutSharedFrameStartsNoRotationWatcher(t *testing.T) {
+	h := newHarness(t, nil)
+	h.f.put(3, emu.StatusOnline)
+	adbPNG := append(append([]byte{}, pngSignature...), []byte("from adb")...)
+	h.f.mu.Lock()
+	h.f.shot = adb.Result{Code: 0, Stdout: adbPNG}
+	h.f.mu.Unlock()
+	var watchers atomic.Int32
+	h.s.readDisplayRotation = func(context.Context, int, string, func(displayRotation)) { watchers.Add(1) }
+	h.s.frame = func(string, string) (sharedFrame, error) { return sharedFrame{}, errors.New("sharing is off") }
+
+	if _, src, err := h.s.screenshot(t.Context(), 3); err != nil || src != shotSourceAdb {
+		t.Fatalf("screenshot from %q: %v", src, err)
+	}
+	h.s.shots.mu.Lock()
+	e := h.s.shots.entry(3)
+	started := e.rotation != nil || !e.rotationRetry.IsZero()
+	h.s.shots.mu.Unlock()
+	if time.Sleep(50 * time.Millisecond); started || watchers.Load() != 0 {
+		t.Fatalf("a rotation watcher started without a shared frame (%d calls)", watchers.Load())
+	}
+}
+
 // TestShmFrameWithoutLibrary: a root without extras\modavd_extras.dll just answers an error.
 func TestShmFrameWithoutLibrary(t *testing.T) {
 	if _, err := shmFrame(t.TempDir(), "emulator-21030"); err == nil {
