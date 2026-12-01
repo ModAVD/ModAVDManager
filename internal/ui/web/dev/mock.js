@@ -511,7 +511,7 @@ function runDiag(j, kind = j.kind, store = false) {
         db.componentsReady = true;
         if (store) db.store = { ready: true, source: 'download' };
         finishJob(j, { root: ROOT, license: 'Android SDK License', license_source: 'Google 中国下载（mock）', components: componentList(), downloads: [] });
-      } else finishJob(j, { zip_path: `${ROOT}\\logs\\ModAVD-问题信息-mock.zip`, zip_size: '1.2 MB', problems: [], mas_found: true, entries: ['summary.txt'],
+      } else finishJob(j, { zip_path: `${ROOT}\\logs\\ModAVD-问题信息-mock.zip`, zip_bytes: 1258291, zip_size: '1.2 MB', problems: [], mas_found: true, entries: ['summary.txt'],
         privacy_note: '隐私提示（mock）：问题包只保存在本机，不会自动上传。\r\n- 可以公开：summary.txt 和日志。\r\n- 不要公开：crash 文件夹。' });
     }
   }, 500);
@@ -968,7 +968,8 @@ async function handle(url, init) {
     if (db.jobs.some((j) => j.kind === 'collect-info' && j.state === 'running')) return errResp('busy', '收集问题信息正在进行');
     const j = newJob('collect-info', -1); runDiag(j); return json(j, 202);
   }
-  if (p === '/api/diag/recent-instances' && method === 'GET') return json({ instances: [...db.insts.values()].filter(x => x.initialized).map(x => x.index) });
+  if (p === '/api/diag/recent-instances' && method === 'GET') return json({ instances: [...db.insts.values()].filter(x => x.initialized).map(x => x.index),
+    sizes: Object.fromEntries([...db.insts.values()].filter(x => x.initialized).map(x => [x.index, (x.index + 1) * 3 * 2 ** 20])), shared_bytes: 6 * 2 ** 20, limit_bytes: 0 });
   if (p === '/api/diag/report-config' && method === 'GET') return json({ text: `ModAVD mock 配置信息\nroot=${ROOT}` });
   if (p === '/api/check') {
     await sleep(url.searchParams.get('refresh') ? 2400 : 1300);

@@ -414,10 +414,24 @@ export function openComponentFetch(opts) {
   });
 }
 
+// GITHUB_ATTACH: GitHub's limit for a file attached to an issue (ModAVD/ModAVD#316)
+const GITHUB_ATTACH = 25 * 2 ** 20;
+
+// estimateText: the rough size of a package with the ticked instances, from GET /api/diag/recent-instances (each
+// instance's own part and the shared part, before compression); '' while there is none.
+export function estimateText(est, ids) {
+  if (!est || typeof est.shared_bytes !== 'number') return '';
+  let n = est.shared_bytes;
+  for (const id of ids) n += (est.sizes || {})[id] || 0;
+  if (est.limit_bytes > 0) n = Math.min(n, est.limit_bytes);
+  return t('预计约 {size}（压缩前）', { size: fmtBytes(n) });
+}
+
 export function createExportPanel(index) {
   const rows = new Map();
   const choices = h('div', { class: 'pick-list export-instances', role: 'group', 'aria-label': t('选择实例') });
   let recent = index == null ? null : new Set();
+  let est = null;
   let posting = false;
   const collectBtn = btn('btn btn-secondary', [icon('file'), t('导出日志')], async () => {
     if (posting || activeJob('collect-info')) return;
@@ -446,25 +460,30 @@ export function createExportPanel(index) {
   const privacy = h('p', { class: 'f-hint diag-privacy', text: PRIVACY_BEFORE });
 
   const scope = h('p', { class: 'f-hint' });
-  const body = h('div', null, buttons, scope, choices, collectRunning, collectResult, privacy);
+  const size = h('p', { class: 'f-hint export-size', hidden: true });
+  const body = h('div', null, buttons, scope, choices, size, collectRunning, collectResult, privacy);
   const render = () => {
     setText(scope, !S.list && S.loadError ? t('实例列表读取失败，只导出电脑和组件信息。')
       : t('勾选要导出的实例。即使不选实例，也会导出电脑和组件信息。'));
     keyed(choices, rows, recent && S.list ? S.list.instances : [], inst => inst.index, inst => {
       const checked = index == null ? inst.running || recent.has(inst.index) : inst.index === index;
       const check = h('input', { type: 'checkbox', checked });
+      check.addEventListener('change', render);
       const name = h('span');
       return { el: h('label', { class: 'checkbox' }, check, name), check, name };
     }, (row, inst) => {
       const title = ownTitle(inst);
       setText(row.name, title ? `${title} · ${inst.name}` : defaultName(inst.index));
     });
+    const sizeText = estimateText(est, [...rows].filter(([, row]) => row.check.checked).map(([id]) => id));
+    size.hidden = !sizeText;
+    setText(size, sizeText);
     const cj = activeJob('collect-info');
     collectBtn.disabled = posting || !!cj || (!S.list && !S.loadError) || !recent;
     collectRunning.hidden = !cj;
     if (cj) {
       collectID = cj.id;
-      setText(collectText, t('收集问题信息：{progress}', { progress: progressText(cj) }));
+      setText(collectText, t('导出日志：{progress}', { progress: progressText(cj) }));
     }
     const done = cj ? null : latestJob('collect-info');
     const rsig = done ? `${done.id}:${done.state}` : '';
@@ -474,23 +493,25 @@ export function createExportPanel(index) {
       setText(privacy, done?.state === 'done' && done.result?.privacy_note ? done.result.privacy_note : PRIVACY_BEFORE);
     }
   };
-  if (!recent) {
-    api.get('/api/diag/recent-instances').then(result => { recent = new Set(result.instances); })
-      .catch(() => { recent = new Set(); }).finally(render);
-  }
+  // the instances booted lately (ticked to start with when not opened from a card) and the size estimate
+  api.get('/api/diag/recent-instances').then((result) => {
+    est = result;
+    if (!recent) recent = new Set(result.instances);
+  }).catch(() => { if (!recent) recent = new Set(); }).finally(render);
   render();
   return { body, dispose: subscribe(render) };
 }
 
 function collectRows(j) {
   if (!j) return [];
-  if (j.state === 'failed') return [h('p', { class: 'tone-err', text: j.error?.message || t('收集问题信息没有成功。') })];
-  if (j.state === 'canceled') return [h('p', { class: 'tone-idle', text: t('已取消收集问题信息。') })];
+  if (j.state === 'failed') return [h('p', { class: 'tone-err', text: j.error?.message || t('导出日志没有成功。') })];
+  if (j.state === 'canceled') return [h('p', { class: 'tone-idle', text: t('已取消导出日志。') })];
   const r = j.result;
   if (j.state !== 'done' || !r) return [];
-  const rows = [h('p', { class: 'diag-path', text: r.zip_size ? t('问题包：{path}（{size}）', { path: r.zip_path || t('已生成'), size: r.zip_size }) : t('问题包：{path}', { path: r.zip_path || t('已生成') }) }),
-    h('div', { class: 'diag-actions' }, btn('btn btn-ghost', [icon('folder'), t('在资源管理器里显示')],
-      () => api.post('/api/open', { what: 'collect-info', job: j.id }).catch(toastError)))];
+  const rows = [h('p', { class: 'diag-path', text: r.zip_size ? t('问题包：{path}（{size}）', { path: r.zip_path || t('已生成'), size: r.zip_size }) : t('问题包：{path}', { path: r.zip_path || t('已生成') }) })];
+  if (r.zip_bytes > GITHUB_ATTACH) rows.push(h('p', { class: 'f-hint tone-warn export-too-big', text: t('超过 GitHub Issue 附件上限 25 MB：可以少选几台实例再导出，或者删掉包里的 mas、crash 文件夹再上传。') }));
+  rows.push(h('div', { class: 'diag-actions' }, btn('btn btn-ghost', [icon('folder'), t('在资源管理器里显示')],
+    () => api.post('/api/open', { what: 'collect-info', job: j.id }).catch(toastError))));
   if (r.sections?.length) rows.push(h('ul', { class: 'diag-sections' }, ...r.sections.map((x) => h('li', { class: x.error ? 'tone-err' : 'tone-ok', text: x.name + colon() + (x.error || t('完成')) }))));
   else if (r.problems?.length) rows.push(h('p', { class: 'f-hint', text: t('有 {problems} 节没收集成功，原因写在包里的 summary.txt，照样提交就行。', { problems: r.problems.length }) }));
   if (r.mas_found === false) rows.push(h('p', { class: 'f-hint', text: t('没找到 AUTO-MAS 安装目录。用 AUTO-MAS 的，反馈时请另附上它 debug 文件夹里的日志；不用 AUTO-MAS 的不用管。') }));

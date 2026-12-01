@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"modavd/internal/errs"
+	"modavd/internal/report"
 	"modavd/internal/root"
 )
 
@@ -54,9 +55,12 @@ func (s *server) handleRecentInstances(w http.ResponseWriter, _ *http.Request) {
 			indices = append(indices, i)
 		}
 	}
+	// with the rough size of each instance's part and of the shared part, for the estimate shown while ticking
+	// (ModAVD/ModAVD#316)
 	writeJSON(w, http.StatusOK, struct {
 		Instances []int `json:"instances"`
-	}{indices})
+		report.SizeEstimate
+	}{indices, report.EstimateSizes(s.root)})
 }
 
 // handleLog is GET /api/instances/{i}/log?kind=emulator|logcat&lines=N: the end of the newest log of that kind.

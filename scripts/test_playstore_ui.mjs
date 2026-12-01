@@ -514,3 +514,31 @@ test('新建 has no Google Play Store choice and never sends play_store', async 
   assert.equal(posts[0].path, '/api/instances');
   assert.equal('play_store' in posts[0].body, false);
 });
+
+// ---- 导出日志 (ModAVD/ModAVD#316): the size before, the GitHub limit after
+
+test('the estimate adds the ticked instances to the shared part, within the package cap', async () => {
+  const d = await diagnostics();
+  const est = { instances: [0, 2], sizes: { 0: 3 * 2 ** 20, 2: 5 * 2 ** 20 }, shared_bytes: 2 * 2 ** 20, limit_bytes: 0 };
+  assert.equal(d.D.estimateText(est, [0]), '预计约 5 MB（压缩前）');
+  assert.equal(d.D.estimateText(est, [0, 2, 7]), '预计约 10 MB（压缩前）');
+  assert.equal(d.D.estimateText(est, []), '预计约 2 MB（压缩前）');
+  assert.equal(d.D.estimateText({ ...est, limit_bytes: 4 * 2 ** 20 }, [0, 2]), '预计约 4 MB（压缩前）');
+  assert.equal(d.D.estimateText(null, [0]), '');
+  assert.equal(d.D.estimateText({ instances: [] }, [0]), '', 'an older manager without the estimate');
+});
+
+test('a package over 25 MB says to tick fewer instances or drop mas and crash', async () => {
+  for (const [bytes, warned] of [[30 * 2 ** 20, true], [25 * 2 ** 20, false], [undefined, false]]) {
+    const d = await diagnostics({ get: path => path === '/api/diag/recent-instances' ? { instances: [], sizes: {}, shared_bytes: 0 } : undefined });
+    d.S.jobs.set('c1', { id: 'c1', kind: 'collect-info', index: -1, state: 'done', created_at: '',
+      result: { zip_path: 'X\\a.zip', zip_bytes: bytes, zip_size: '30 MB', privacy_note: 'note' } });
+    const panel = d.D.createExportPanel(0);
+    await turns();
+    const text = panel.body.textContent;
+    assert.equal(/超过 GitHub Issue 附件上限 25 MB/.test(text), warned, String(bytes));
+    assert.match(text, /预计约 0 B（压缩前）/);
+    assert.doesNotMatch(text, /收集问题信息/);
+    panel.dispose();
+  }
+});
