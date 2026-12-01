@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -392,7 +393,7 @@ func (r *overlayRun) maintain(o *win.Overlay, now time.Time) {
 			covered = append(covered, s.Owner)
 		}
 	}
-	r.keeper.Track(q, covered)
+	r.keeper.Track(q, slices.DeleteFunc(covered, o.GuestInputBlocked))
 }
 
 // release turns the covers into a layer the mouse goes through (the input is free at once, whatever the other process's
