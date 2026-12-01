@@ -85,12 +85,6 @@ func emulatorToolbar(class, title string) bool {
 	return title == emulatorToolbarTitle && strings.Contains(class, "QWindowTool")
 }
 
-// IsEmulatorToolbar distinguishes the side tool window from a main window
-// which Qt also titles "Emulator" before it installs the instance name.
-func IsEmulatorToolbar(hwnd uintptr) bool {
-	return emulatorToolbar(windowText(procGetClassNameW, hwnd), windowText(procGetWindowTextW, hwnd))
-}
-
 // displayTitle: "Display <n>", the title of an extra display's window (emulator-qt-window.cpp).
 func displayTitle(t string) bool {
 	n, ok := strings.CutPrefix(t, "Display ")

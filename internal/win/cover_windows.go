@@ -973,3 +973,8 @@ func (o *Overlay) paintCover(dc uintptr, c *cover) {
 	o.opt.Paint(cv, c.main)
 	procBitBlt.Call(dc, 0, 0, uintptr(w), uintptr(h), cv.dc, 0, 0, srcCopy)
 }
+
+// IsEmulatorToolbar: hwnd is the emulator's side toolbar (the tool window titled "Emulator"), not its main window.
+func IsEmulatorToolbar(hwnd uintptr) bool {
+	return emulatorToolbar(windowText(procGetClassNameW, hwnd), windowText(procGetWindowTextW, hwnd))
+}
