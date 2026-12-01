@@ -282,6 +282,9 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, mode bootSe
 		prog.readyPercent(k, len(steps))
 		step()
 		if orientationErr != nil {
+			if err := ctxErr(ctx); err != nil {
+				return r, err
+			}
 			return r, orientationErr
 		}
 	}
