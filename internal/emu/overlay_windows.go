@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"modavd/internal/avd"
 	"modavd/internal/bootscreen"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -111,7 +112,9 @@ type overlayRun struct {
 }
 
 func newOverlayRun(m *Manager, i int, log *logx.Logger, watch host.Process, round string) *overlayRun {
-	r := &overlayRun{m: m, i: i, log: log, ops: overlayOS, watch: watch, round: round, screen: bootscreen.NewScreen(),
+	in, err := avd.Get(m.Root, i)
+	portrait := err == nil && in.Orientation() == avd.OrientationPortrait
+	r := &overlayRun{m: m, i: i, log: log, ops: overlayOS, watch: watch, round: round, screen: bootscreen.NewScreen(portrait),
 		find:   func() (host.Process, bool, error) { return m.findQemu(i) },
 		probe:  func(ctx context.Context) (bool, bool) { return m.bootProbe(ctx, i, 2*time.Second, false) },
 		bootID: func(ctx context.Context) string { _, id, _ := m.guestBoot(ctx, i, false); return id }}
