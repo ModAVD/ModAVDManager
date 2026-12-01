@@ -44,11 +44,14 @@ function displayFields(prefix, { resolution = 1080, dpi_setting, orientation } =
     dpiSelect.el.value = String(RESOLUTION_DPI.get(Number(resolutionSelect.el.value)));
   });
   const values = () => ({ resolution: Number(resolutionSelect.el.value), dpi: Number(dpiSelect.el.value), orientation: orientationSelect.el.value });
+  const help = prefix === 's'
+    ? t('下次开机生效。要立即转屏，请点模拟器标题栏的旋转按钮。换分辨率会重设 DPI，自动化工具的分辨率也要跟着改。')
+    : t('下次开机生效。换分辨率时 DPI 会改成对应的默认值。自动化工具里的分辨率也要跟着改。');
   const row = h('div', { class: 'display-row' },
     h('span', { class: 'f-label', id, text: t('显示') }),
     h('div', { class: 'display-controls', role: 'group', 'aria-labelledby': id, 'aria-describedby': id + '-h' },
       h('div', { class: 'display-selects' }, resolutionSelect.field, dpiSelect.field, orientationSelect.field),
-      hint(t('下次开机生效。换分辨率时 DPI 会改成对应的默认值。自动化工具里的分辨率也要跟着改。'), id + '-h')));
+      hint(help, id + '-h')));
   return {
     row, values,
     syncOrientation(saved) {

@@ -118,7 +118,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"os"
 	"os/signal"
@@ -127,7 +126,6 @@ import (
 	"time"
 
 	"modavd/internal/appproxy"
-	"modavd/internal/avd"
 	"modavd/internal/components"
 	"modavd/internal/emu"
 	"modavd/internal/errs"
@@ -256,15 +254,8 @@ func writerIsTerminal(w io.Writer) bool {
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		switch args[0] {
-		case "__save-user-orientation":
-			if len(args) != 4 || !filepath.IsAbs(args[1]) {
-				return 2
-			}
-			if err := saveUserOrientation(args[1], args[2], args[3]); err != nil {
-				fmt.Fprintln(stderr, err)
-				return 1
-			}
-			return 0
+		case emu.SaveUserOrientationArg:
+			return emu.RunSaveUserOrientation(args[1:], stderr)
 		case host.SpawnHelperArg:
 			f, ok := stdout.(*os.File)
 			if !ok {
@@ -297,18 +288,6 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		stop()
 	}()
 	return run(ctx, args, stdin, stdout, stderr, defaultDeps())
-}
-
-func saveUserOrientation(dir, index, orientation string) error {
-	i, err := parseIndex(index)
-	if err != nil {
-		return err
-	}
-	r, err := root.New(dir)
-	if err != nil {
-		return err
-	}
-	return avd.SaveUserOrientation(r, i, orientation)
 }
 
 // cmdCtx is what a command's run function gets.

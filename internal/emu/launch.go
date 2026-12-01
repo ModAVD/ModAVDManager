@@ -365,8 +365,34 @@ func (m *Manager) startEmulator(i int, plan *launchPlan) (host.Process, error) {
 // the platform's case rules, so these override inherited values.
 func (m *Manager) emulatorEnv(i int, shaderCache string) []string {
 	env := append(m.ADB.Env(), emulatorGPUEnv(shaderCache)...)
-	return append(env, "MODAVD_CLI="+filepath.Join(m.Root.Dir, "tools", root.CurrentPlatform().CLI()),
+	// Both the GUI and CLI handle the callback, even when --root points at
+	// another installation which has an older CLI or no CLI of its own.
+	exe, _ := os.Executable()
+	return append(env, "MODAVD_CLI="+exe,
 		root.EnvRoot+"="+m.Root.Dir, "MODAVD_INSTANCE_INDEX="+strconv.Itoa(i))
+}
+
+const SaveUserOrientationArg = "__save-user-orientation"
+
+// RunSaveUserOrientation handles the emulator's notification after a successful
+// title-bar rotation. The same executable which launched it owns the protocol.
+func RunSaveUserOrientation(args []string, stderr io.Writer) int {
+	if len(args) != 3 || !filepath.IsAbs(args[0]) {
+		return 2
+	}
+	i, err := strconv.Atoi(args[1])
+	if err != nil || !root.ValidIndex(i) {
+		return 2
+	}
+	r, err := root.New(args[0])
+	if err == nil {
+		err = avd.SaveUserOrientation(r, i, args[2])
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return errs.ExitCode(err)
+	}
+	return 0
 }
 
 // logTail is the last n non-empty lines of the emulator log joined by " | " (AUTO-MAS _log_tail), for the error when

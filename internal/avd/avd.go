@@ -1188,8 +1188,6 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 }
 
 // SaveUserOrientation records a successful title-bar click while the instance runs.
-// An older, naturally tall canvas needs its existing dimensions exchanged for the
-// next boot, which applies orientation to a landscape canvas.
 func SaveUserOrientation(r *root.Root, i int, orientation string) error {
 	if !slices.Contains(OrientationChoices, orientation) {
 		return errs.New(errs.InvalidArgument, "方向只能选 landscape（横屏）或 portrait（竖屏）")
@@ -1203,12 +1201,6 @@ func SaveUserOrientation(r *root.Root, i int, orientation string) error {
 	cfg, err := ReadIni(path)
 	if err != nil || cfg.Len() == 0 {
 		return configUnreadable(i, err)
-	}
-	w, wok := intOrNone(cfg.Value("hw.lcd.width"))
-	h, hok := intOrNone(cfg.Value("hw.lcd.height"))
-	if wok && hok && h > w {
-		cfg.Set("hw.lcd.width", strconv.Itoa(h))
-		cfg.Set("hw.lcd.height", strconv.Itoa(w))
 	}
 	cfg.Set("hw.initialOrientation", orientation)
 	return WriteIni(path, cfg)

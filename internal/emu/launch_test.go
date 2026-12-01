@@ -126,13 +126,18 @@ func TestEmulatorEnv(t *testing.T) {
 	t.Setenv("__GL_SHADER_DISK_CACHE_PATH", `C:\elsewhere`)
 	m := &Manager{Root: r, Log: logx.Nop(), ADB: adb.New(r, logx.Nop())}
 	cache := r.ShaderCacheDir()
+	t.Setenv("MODAVD_CLI", filepath.Join(dir, "tools", root.CurrentPlatform().CLI()))
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
 	env := m.emulatorEnv(3, cache)
 	for key, want := range map[string]string{
 		"__GL_SHADER_DISK_CACHE":              "1",
 		"__GL_SHADER_DISK_CACHE_PATH":         filepath.Join(dir, "shader-cache"),
 		"__GL_SHADER_DISK_CACHE_SKIP_CLEANUP": "1",
 		"ANDROID_EMU_VK_HIDE_REBAR":           "1",
-		"MODAVD_CLI":                          filepath.Join(dir, "tools", root.CurrentPlatform().CLI()),
+		"MODAVD_CLI":                          exe,
 		"MODAVD_ROOT":                         dir,
 		"MODAVD_INSTANCE_INDEX":               "3",
 		// the private adb environment underneath

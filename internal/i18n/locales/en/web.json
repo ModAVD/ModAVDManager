@@ -101,6 +101,7 @@
   "上次补全组件没有成功：{reason}": "The last fetch of components failed: {reason}",
   "上次设置为 {last_language}，之后保留安卓里的修改。": "Last set to {last_language}; changes made inside Android are kept afterwards.",
   "下次开机生效。60 是默认；30 给锁 30 帧的游戏，帧间隔最匀；15 只适合纯挂机，整个系统都是 15 帧": "Takes effect at the next start. 60 is the default; 30 for games locked at 30 fps, the most even frame times; 15 only for idling, the whole system runs at 15 fps",
+  "下次开机生效。要立即转屏，请点模拟器标题栏的旋转按钮。换分辨率会重设 DPI，自动化工具的分辨率也要跟着改。": "Changes take effect at the next start. To rotate now, use the emulator title bar. Changing the resolution resets DPI. Update the resolution in your automation tool too.",
   "下次开机生效。关闭时，第三方应用退到后台满 60 秒后结束，切回前台会取消计时。": "Takes effect at the next boot. When off, third-party apps stop after 60 seconds in the background. Returning to an app cancels its timer.",
   "下次开机生效，带窗口和无头都有声音。开了会多占一些 CPU。": "Takes effect at the next start; sound works with a window and headless. It uses some more CPU.",
   "下次开机生效。换分辨率时 DPI 会改成对应的默认值。自动化工具里的分辨率也要跟着改。": "Takes effect at the next start. Changing the resolution resets DPI to its default. Update the resolution in your automation tool too.",

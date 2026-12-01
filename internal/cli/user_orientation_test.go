@@ -48,7 +48,7 @@ func TestSaveUserOrientation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		wantCfg := "hw.lcd.width=1920\nhw.lcd.height=1080\nhw.lcd.density=323\nhw.ramSize=auto\nother.key=keep\nhw.initialOrientation=" + want + "\n"
+		wantCfg := "hw.lcd.width=1080\nhw.lcd.height=1920\nhw.lcd.density=323\nhw.ramSize=auto\nother.key=keep\nhw.initialOrientation=" + want + "\n"
 		if string(cfg.Encode()) != wantCfg {
 			t.Fatalf("unexpected config: %s", cfg.Encode())
 		}
