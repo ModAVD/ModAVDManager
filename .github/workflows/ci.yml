@@ -31,7 +31,7 @@ jobs:
           $v = (Select-String -LiteralPath go.mod -Pattern '^toolchain\s+go(\S+)' | Select-Object -First 1).Matches.Groups[1].Value
           if (-not $v) { throw 'go.mod has no toolchain line' }
           "version=$v" >> $env:GITHUB_OUTPUT
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ steps.go.outputs.version }}
           cache: false
@@ -139,7 +139,7 @@ jobs:
           v=$(sed -nE 's/^toolchain[[:space:]]+go//p' go.mod | head -n 1)
           test -n "$v"
           echo "version=$v" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ steps.go.outputs.version }}
           cache: false
