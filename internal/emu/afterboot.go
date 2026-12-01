@@ -129,6 +129,10 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, mode bootSe
 				r.LanguagePending = true
 			}
 		},
+		// 0b) the system's data warning and limit and the Safety Center's notifications off, once per instance
+		//     (quietnotifs.go, ModAVD/ModAVD#359). Next to the tone (0) in kind, but after 0a: its framework restart
+		//     would kill the phone process the carrier config is set through
+		func() { m.setupQuietNotifications(ctx, i) },
 		// 0) per-app proxy (appproxy.go): first, so the listed apps meet its rules from their first connection
 		func() { m.setupAppProxy(ctx, i) },
 		func() {
