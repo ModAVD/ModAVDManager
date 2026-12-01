@@ -5,6 +5,7 @@ package emu
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"modavd/internal/adb"
 	"modavd/internal/errs"
@@ -385,22 +387,49 @@ func TestQemuAfterSetup(t *testing.T) {
 }
 
 func TestStartStopsWhenQemuExitsDuringSetup(t *testing.T) {
-	for _, step := range []string{"vulkan_fix", "sdcard"} {
+	testStartInterrupted(t, false)
+}
+
+func TestStartCancelsOnWindowClose(t *testing.T) {
+	testStartInterrupted(t, true)
+}
+
+func testStartInterrupted(t *testing.T, closing bool) {
+	steps := []string{"vulkan_fix", "sdcard"}
+	if closing {
+		steps = append(steps, "boot-probe")
+	}
+	for _, step := range steps {
 		t.Run(step, func(t *testing.T) {
 			s := newStartRun(t)
 			s.owedMarker()
 			t.Setenv(fakeAdbSdcardFailEnv, "1")
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			// Let the real Start enter the selected step with a live process.
-			// Its fake adb keeps answering even after that process exits.
+			// The fake adb can still report a booted Android while the real
+			// process exits or its window has requested shutdown.
+			interrupt := s.q.Kill
+			wantCode := errs.LaunchFailed
+			if closing {
+				interrupt = testBootCloseEvent(t, s.q)
+				wantCode = errs.Canceled
+			}
 			stopped := make(chan time.Time, 1)
 			stop := sync.OnceFunc(func() {
 				stopped <- time.Now()
-				if err := s.q.Kill(); err != nil {
-					t.Errorf("end test QEMU: %v", err)
+				if err := interrupt(); err != nil {
+					t.Errorf("interrupt test boot: %v", err)
 				}
 			})
+			if step == "boot-probe" {
+				saved := waitBootProbe
+				t.Cleanup(func() { waitBootProbe = saved })
+				waitBootProbe = func(_ *Manager, ctx context.Context, _ int, _ time.Duration, _ bool) (bool, bool) {
+					stop()
+					<-ctx.Done()
+					return true, true
+				}
+			}
 			if step == "sdcard" {
 				go func() {
 					for sleepOrDone(ctx, 20*time.Millisecond) {
@@ -417,8 +446,11 @@ func TestStartStopsWhenQemuExitsDuringSetup(t *testing.T) {
 					stop()
 				}
 			}})
-			if result != nil || errs.CodeOf(err) != errs.LaunchFailed {
-				t.Fatalf("start after QEMU exit: result %+v, error %v", result, err)
+			if result != nil || errs.CodeOf(err) != wantCode {
+				t.Fatalf("interrupted start: result %+v, error %v, want %s", result, err, wantCode)
+			}
+			if closing && !s.q.Alive() {
+				t.Fatal("cancelled only after QEMU exited")
 			}
 			select {
 			case when := <-stopped:
@@ -435,6 +467,31 @@ func TestStartStopsWhenQemuExitsDuringSetup(t *testing.T) {
 				t.Error("recorded setup completion for the exited QEMU")
 			}
 		})
+	}
+}
+
+func testBootCloseEvent(t *testing.T, q win.Process) func() error {
+	t.Helper()
+	api := syscall.NewLazyDLL("kernel32.dll")
+	name, _ := syscall.UTF16PtrFromString(fmt.Sprintf("Local\\ModAVD.BootClosing.%d.%d", q.PID, q.Created))
+	event, _, err := api.NewProc("CreateEventW").Call(0, 1, 0, uintptr(unsafe.Pointer(name)))
+	if event == 0 {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.CloseHandle(syscall.Handle(event)) })
+	if bootWindowClosing(q) {
+		t.Fatal("unsignaled close event cancelled the boot")
+	}
+	return func() error {
+		if ok, _, err := api.NewProc("SetEvent").Call(event); ok == 0 {
+			return err
+		}
+		other := q
+		other.Created++
+		if bootWindowClosing(other) {
+			return errors.New("close event matched another creation time")
+		}
+		return nil
 	}
 }
 
