@@ -712,14 +712,21 @@ func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orie
 	if orientation == "" {
 		return nil // Only the letterbox setting is lost on a guest-only reboot.
 	}
-	rot := bootUserRotation(inst, orientation)
-	fixed := "enabled"
-	if orientation == avd.OrientationPortrait {
-		fixed = "disabled"
+	lock, err := m.Root.LockInstanceConfig(i)
+	if err != nil {
+		return err
 	}
-	cmd := fmt.Sprintf("wm user-rotation lock %d && wm fixed-to-user-rotation %s", rot, fixed)
-	if res := m.shell(ctx, i, cmd, 0); res.Code != 0 {
-		return errs.Newf(errs.NotReady, "实例 %d 方向没设好: %s", i, "设置方向: "+tail(res.Out, 200))
+	rot := bootUserRotation(inst, orientation)
+	if marker, ok := m.readSetupMarker(i); ok && marker.ClickedRotation != nil {
+		q, running, _ := startFindQemu(m, i)
+		if n := *marker.ClickedRotation; running && marker.matches(q) && n >= 0 && n <= 3 {
+			orientation, rot = marker.Orientation, n
+		}
+	}
+	fixed, err := m.applyUserRotation(ctx, i, orientation, rot)
+	lock.Unlock()
+	if err != nil {
+		return err
 	}
 	rotation := m.shell(ctx, i, "dumpsys window displays | grep -m1 -oE mDisplayRotation=ROTATION_[0-9]+", 0)
 	text := "横屏"
@@ -728,6 +735,18 @@ func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orie
 	}
 	m.Log.Infof("实例 %d 方向: %s，user_rotation=%d，fixed-to-user-rotation=%s，当前 %s", i, text, rot, fixed, parseRotation(rotation.Out))
 	return nil
+}
+
+func (m *Manager) applyUserRotation(ctx context.Context, i int, orientation string, rot int) (string, error) {
+	fixed := "enabled"
+	if orientation == avd.OrientationPortrait {
+		fixed = "disabled"
+	}
+	cmd := fmt.Sprintf("wm user-rotation lock %d && wm fixed-to-user-rotation %s", rot, fixed)
+	if res := m.shell(ctx, i, cmd, 3*time.Second); res.Code != 0 {
+		return "", errs.Newf(errs.NotReady, "实例 %d 方向没设好: %s", i, "设置方向: "+tail(res.Out, 200))
+	}
+	return fixed, nil
 }
 
 // hardware-qemu.ini describes the running canvas. Its initial orientation is the

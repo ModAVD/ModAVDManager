@@ -1189,14 +1189,20 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 
 // SaveUserOrientation records a successful title-bar click while the instance runs.
 func SaveUserOrientation(r *root.Root, i int, orientation string) error {
-	if !slices.Contains(OrientationChoices, orientation) {
-		return errs.New(errs.InvalidArgument, "方向只能选 landscape（横屏）或 portrait（竖屏）")
-	}
 	l, err := r.LockInstanceConfig(i)
 	if err != nil {
 		return err
 	}
 	defer l.Unlock()
+	return SaveUserOrientationLocked(r, i, orientation)
+}
+
+// SaveUserOrientationLocked updates only the orientation while the caller holds
+// LockInstanceConfig, including callers coordinating a turn with boot setup.
+func SaveUserOrientationLocked(r *root.Root, i int, orientation string) error {
+	if !slices.Contains(OrientationChoices, orientation) {
+		return errs.New(errs.InvalidArgument, "方向只能选 landscape（横屏）或 portrait（竖屏）")
+	}
 	path := ConfigPath(r, i)
 	cfg, err := ReadIni(path)
 	if err != nil || cfg.Len() == 0 {

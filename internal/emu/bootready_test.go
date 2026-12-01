@@ -729,6 +729,7 @@ func TestFailedOrientationCanResume(t *testing.T) {
 	if _, ok := s.m.readBootRecord(s.i); ok {
 		t.Fatal("failed rotation recorded as a finished boot")
 	}
+	t.Setenv("MODAVD_EMU_FAKE_ORIENTATION_FAIL", "")
 	if err := s.m.saveUserOrientation(s.i, s.q, avd.OrientationPortrait); err != nil {
 		t.Fatal(err)
 	}
@@ -736,7 +737,6 @@ func TestFailedOrientationCanResume(t *testing.T) {
 	if _, err := avd.Update(s.m.Root, s.i, avd.UpdateOptions{Orientation: &landscape}); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("MODAVD_EMU_FAKE_ORIENTATION_FAIL", "")
 	path := filepath.Join(t.TempDir(), "retry.log")
 	t.Setenv(fakeAdbLogEnv, path)
 	if _, err := s.start(t.Context(), nil); err != nil {
@@ -745,6 +745,40 @@ func TestFailedOrientationCanResume(t *testing.T) {
 	log, err := os.ReadFile(path)
 	if err != nil || !strings.Contains(string(log), "wm user-rotation lock 3") || !strings.Contains(string(log), "wm fixed-to-user-rotation disabled") {
 		t.Errorf("retry missed the title-bar orientation: %v", err)
+	}
+}
+
+func TestTitleBarTurnDuringSetup(t *testing.T) {
+	s := newStartRun(t)
+	s.owedMarker()
+	// ROTATION_90 is the other portrait quarter-turn on a wide canvas.
+	t.Setenv("MODAVD_USER_ROTATION", "1")
+	if _, err := s.start(t.Context(), func(step string, _ InstanceInfo) {
+		if step == "tune" {
+			if err := s.m.saveUserOrientation(s.i, s.q, avd.OrientationPortrait); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	log, err := os.ReadFile(os.Getenv(fakeAdbLogEnv))
+	if err != nil || strings.Count(string(log), "wm user-rotation lock 1") != 2 || strings.Contains(string(log), "wm fixed-to-user-rotation enabled") {
+		t.Fatalf("startup overwrote the title-bar quarter-turn: %v", err)
+	}
+}
+
+func TestStaleTitleBarTurn(t *testing.T) {
+	s := newStartRun(t)
+	t.Setenv("MODAVD_USER_ROTATION", "3")
+	stale := s.q
+	stale.Created--
+	if err := s.m.saveUserOrientation(s.i, stale, avd.OrientationPortrait); err == nil {
+		t.Fatal("accepted a rotation from the previous QEMU")
+	}
+	inst, err := avd.Get(s.m.Root, s.i)
+	if err != nil || inst.Orientation() != avd.OrientationLandscape {
+		t.Fatalf("stale rotation changed the configuration: %v", err)
 	}
 }
 

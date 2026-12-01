@@ -397,26 +397,62 @@ func RunSaveUserOrientation(args []string, stderr io.Writer) int {
 	return 0
 }
 
-// A successful title-bar turn also supersedes the launch setting of an
-// unfinished cold boot. Only the calling QEMU may change its own setup marker.
+// Keep the user's confirmed quarter-turn when boot setup and a click overlap.
+// Both writers hold the instance config lock only for the orientation update.
 func (m *Manager) saveUserOrientation(i int, qemu host.Process, orientation string) error {
-	if err := avd.SaveUserOrientation(m.Root, i, orientation); err != nil {
-		return err
+	angle := os.Getenv("MODAVD_USER_ROTATION")
+	if angle != "" && (len(angle) != 1 || angle[0] < '0' || angle[0] > '3') {
+		return errs.New(errs.InvalidArgument, "标题栏旋转角度无效")
 	}
-	marker, ok := m.readSetupMarker(i)
-	if !ok || !marker.matches(qemu) {
-		return nil
-	}
-	lock, err := m.lock(context.Background(), i, "start", startLockWait, "正由另一次启动开机或做开机后设置")
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	lock, err := m.Root.LockInstanceConfig(i)
 	if err != nil {
 		return err
 	}
 	defer lock.Unlock()
-	if marker, ok = m.readSetupMarker(i); !ok || !marker.matches(qemu) || marker.Orientation == "" {
+	marker, pending := m.readSetupMarker(i)
+	_, recorded := m.readBootRecord(i)
+	if angle == "" && !pending && !recorded && !isQemuName(qemu.Name) {
+		// Older callers only asked to persist the setting.
+		return avd.SaveUserOrientationLocked(m.Root, i, orientation)
+	}
+	current, running, err := startFindQemu(m, i)
+	if err != nil {
+		return err
+	}
+	if !running || qemu.Created == 0 || qemu.PID != current.PID || qemu.Created != current.Created {
+		return errs.New(errs.NotReady, "发出旋转请求的模拟器已退出")
+	}
+	inst, err := avd.Get(m.Root, i)
+	if err != nil {
+		return err
+	}
+	rot := bootUserRotation(inst, orientation)
+	if angle != "" {
+		actual := int(angle[0] - '0')
+		if rot%2 != actual%2 {
+			return errs.New(errs.InvalidArgument, "标题栏旋转角度无效")
+		}
+		rot = actual
+	}
+	if err := avd.SaveUserOrientationLocked(m.Root, i, orientation); err != nil {
+		return err
+	}
+	pending = pending && marker.matches(qemu)
+	if angle == "" && !pending {
 		return nil
 	}
-	marker.Orientation = orientation
-	return m.writeSetupMarker(i, marker)
+	if pending {
+		marker.Orientation, marker.ClickedRotation = orientation, &rot
+		if err := m.writeSetupMarkerLocked(i, marker); err != nil {
+			return err
+		}
+	}
+	// A click may have reached Android before boot setup, but its callback
+	// acquired the config lock afterwards. Restore the exact turn in that case.
+	_, err = m.applyUserRotation(ctx, i, orientation, rot)
+	return err
 }
 
 // logTail is the last n non-empty lines of the emulator log joined by " | " (AUTO-MAS _log_tail), for the error when

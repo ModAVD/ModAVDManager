@@ -883,8 +883,9 @@ type setupMarker struct {
 	QemuCreated     uint64 `json:"qemu_created,omitempty"`
 	EmulatorPID     uint32 `json:"emulator_pid,omitempty"`
 	EmulatorCreated uint64 `json:"emulator_created,omitempty"`
-	LogFile         string `json:"log_file,omitempty"`    // the emulator output of that boot
-	Orientation     string `json:"orientation,omitempty"` // launch setting; config.ini may already describe the next boot
+	LogFile         string `json:"log_file,omitempty"`         // the emulator output of that boot
+	ClickedRotation *int   `json:"clicked_rotation,omitempty"` // Android quarter-turn supplied by the title bar
+	Orientation     string `json:"orientation,omitempty"`      // launch setting; config.ini may already describe the next boot
 	// ValidUntil (Unix seconds) is the deadline set by the start that launched the boot: qemu's start plus
 	// setupMarkerWindow of that start's boot timeout. 0 in markers of an older modavd (SetupMarkerMaxAge then).
 	ValidUntil int64 `json:"valid_until,omitempty"`
@@ -977,6 +978,23 @@ var setupMarkerWrite = writeFileReplace
 
 // writeSetupMarker replaces the marker under the start lock (temp file + rename). A failure costs only the "finish it next time" path: a warning.
 func (m *Manager) writeSetupMarker(i int, s setupMarker) error {
+	lock, err := m.Root.LockInstanceConfig(i)
+	if err != nil {
+		return err
+	}
+	defer lock.Unlock()
+	// A heartbeat or PID update may have started before the click.
+	if old, ok := m.readSetupMarker(i); ok && old.ClickedRotation != nil {
+		sameQemu := s.QemuPID != 0 && s.QemuPID == old.QemuPID && s.QemuCreated == old.QemuCreated
+		sameLauncher := s.EmulatorPID != 0 && s.EmulatorPID == old.EmulatorPID && s.EmulatorCreated == old.EmulatorCreated
+		if sameQemu || sameLauncher {
+			s.Orientation, s.ClickedRotation = old.Orientation, old.ClickedRotation
+		}
+	}
+	return m.writeSetupMarkerLocked(i, s)
+}
+
+func (m *Manager) writeSetupMarkerLocked(i int, s setupMarker) error {
 	b, err := json.Marshal(s)
 	if err == nil {
 		err = setupMarkerWrite(m.setupMarkerPath(i), b, strconv.Itoa(os.Getpid()))
@@ -992,6 +1010,12 @@ func (m *Manager) writeSetupMarker(i int, s setupMarker) error {
 // script finds the mounts; otherwise only with no app in the foreground, no install running and before its deadline), so a failure
 // is a warning.
 func (m *Manager) removeSetupMarker(i int) {
+	lock, err := m.Root.LockInstanceConfig(i)
+	if err != nil {
+		m.Log.Warnf("实例 %d 删不掉开机设置标记 %s: %v", i, m.setupMarkerPath(i), err)
+		return
+	}
+	defer lock.Unlock()
 	path := m.setupMarkerPath(i)
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		m.Log.Warnf("实例 %d 删不掉开机设置标记 %s: %v", i, path, err)
