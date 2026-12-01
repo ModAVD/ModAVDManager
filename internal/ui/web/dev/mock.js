@@ -920,7 +920,7 @@ async function handle(url, init) {
       const cj = db.jobs.find((j) => j.id === body.job);
       return cj && cj.kind === 'collect-info' && cj.state === 'done' ? json({}) : errResp('not_found', `任务 ${body.job} 不是做完了的收集问题信息`);
     }
-    if (!['root', 'logs', 'instance'].includes(body.what)) return errResp('invalid_argument', `what 只能是 root、logs、instance 或 collect-info（给的是 "${body.what}"）`);
+    if (!['root', 'logs', 'instance', 'homepage'].includes(body.what)) return errResp('invalid_argument', `what 只能是 root、logs、instance、collect-info 或 homepage（给的是 "${body.what}"）`);
     return json({});
   }
   if (p === '/api/components' && method === 'GET') {
