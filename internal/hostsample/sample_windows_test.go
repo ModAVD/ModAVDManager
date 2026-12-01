@@ -55,3 +55,20 @@ func TestBlockedGPUTimeoutAndCleanup(t *testing.T) {
 		t.Fatalf("started %d reads while blocked", calls.Load())
 	}
 }
+
+func TestHostActivityContinuesWhileGPUIsBlocked(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	s := Sampler{gpu: startGPU(func() GPU {
+		<-release
+		return GPU{}
+	}, func() {})}
+	defer s.Close()
+
+	first := s.Sample()
+	second := s.Sample()
+	if first.GPU.Status != "timeout" || second.GPU.Status != "timeout" ||
+		second.CPU == nil || second.Memory == nil {
+		t.Fatalf("GPU %s then %s, CPU %+v, memory %+v", first.GPU.Status, second.GPU.Status, second.CPU, second.Memory)
+	}
+}
