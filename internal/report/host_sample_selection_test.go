@@ -8,8 +8,45 @@ import (
 	"strings"
 	"testing"
 
+	"modavd/internal/hostsample"
 	"modavd/internal/root"
 )
+
+// TestHostSamplesSummaryHonorsSelection goes through hostSamples, which reads back the file copyBounded filtered:
+// with instance 0 selected the summary names only mas_0's events, and a window left without samples or events once
+// the other instances' events are gone is dropped, not reported as an error.
+func TestHostSamplesSummaryHonorsSelection(t *testing.T) {
+	dir := t.TempDir()
+	withSamples := hostsample.IncidentName(0)
+	eventsOnly := hostsample.IncidentName(1)
+	for name, body := range map[string]string{
+		withSamples: `{"reason":"incident","samples":[{"at":"2026-01-01T12:00:00Z","metrics":{}}],"events":[` +
+			`{"at":"2026-01-01T12:00:00Z","reason":"emulator-hang","instance":0,"qemu_pid":100},` +
+			`{"at":"2026-01-01T12:00:01Z","reason":"qemu-exit","instance":2,"qemu_pid":222}]}`,
+		eventsOnly: `{"reason":"incident","no_contemporaneous_samples":true,"samples":[],"events":[` +
+			`{"at":"2026-01-01T12:00:00Z","reason":"emulator-hang","instance":2,"qemu_pid":222}]}`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := listFiles(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := collector{opt: CollectOptions{Instances: []int{0}}, ctx: context.Background(), stage: t.TempDir()}
+	c.hostSamples(dir, files)
+	summary := strings.Join(c.lines, "\n")
+	if !strings.Contains(summary, "mas_0  qemu PID 100") || strings.Contains(summary, "mas_2") || strings.Contains(summary, "222") || strings.Contains(summary, "失败") {
+		t.Fatalf("summary:\n%s", summary)
+	}
+	if _, err := os.Stat(filepath.Join(c.stage, root.LogsDir, withSamples)); err != nil {
+		t.Fatalf("window with samples not staged: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(c.stage, root.LogsDir, eventsOnly)); !os.IsNotExist(err) {
+		t.Fatalf("window with only another instance's events staged: %v", err)
+	}
+}
 
 func TestBoundedHostSampleSelection(t *testing.T) {
 	dir := t.TempDir()

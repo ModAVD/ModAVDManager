@@ -79,7 +79,7 @@ func TestCollectSelectedInstances(t *testing.T) {
 			}
 			_, files := readZip(t, res.ZipPath)
 			for name, data := range files {
-				if strings.Contains(name, "mas_3") || strings.Contains(name, "mas_10") || strings.Contains(name, "bridge-3-") || strings.HasPrefix(name, "crash/") || strings.Contains(string(data), secret) {
+				if strings.Contains(name, "mas_3") || strings.Contains(name, "mas_10") || strings.Contains(name, "bridge-3-") || strings.Contains(string(data), secret) {
 					t.Errorf("archive contains unselected data in %s", name)
 				}
 			}
@@ -88,7 +88,9 @@ func TestCollectSelectedInstances(t *testing.T) {
 					t.Errorf("presence of %s = %t", name, ok)
 				}
 			}
-			for _, name := range []string{"logs/fetch-components.log", "logs/modavd-ui.log", "mas-avd.json"} {
+			// crash dumps do not say which instance crashed: a host source, there with any selection (the package from the
+			// manager always has a selection)
+			for _, name := range []string{"logs/fetch-components.log", "logs/modavd-ui.log", "mas-avd.json", "crash/emu-crash-37.2.10-mas.db/r1.dmp", "crash/emu-crash-37.2.11-mas.db/r3.dmp"} {
 				if _, ok := files[name]; !ok {
 					t.Errorf("missing host file %s", name)
 				}
@@ -99,8 +101,11 @@ func TestCollectSelectedInstances(t *testing.T) {
 					t.Errorf("unexpected scoped manager records for %s", name)
 				}
 			}
-			if !strings.Contains(res.Summary, "未选实例：") || !strings.Contains(res.Summary, "platform-tools：Pkg.Revision=") {
-				t.Error("missing selection manifest or host component details")
+			if !strings.Contains(res.Summary, "未选实例：") || !strings.Contains(res.Summary, "platform-tools：Pkg.Revision=") || !strings.Contains(res.Summary, "r1.dmp") {
+				t.Error("missing selection manifest, host component details or crash dump list")
+			}
+			if res.PrivacyNote != scopedPrivacyNote || !strings.Contains(res.PrivacyNote, "不要公开：crash 文件夹") {
+				t.Error("scoped privacy note missing the publish rules")
 			}
 			if len(tc.ids) == 1 && tc.ids[0] == 7 && (!strings.Contains(res.Summary, "已选实例：mas_7") || !strings.Contains(res.Summary, "mas_7：模拟器日志 0 份")) {
 				t.Fatal("missing explicit zero-log count for selected instance")

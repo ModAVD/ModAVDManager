@@ -1485,10 +1485,8 @@ var crashDB = regexp.MustCompile(`(?i)^emu-crash-[0-9]+\.[0-9]+\.[0-9]+-mas\.db$
 
 func (c *collector) crashDumps() error {
 	c.section("模拟器崩溃转储")
-	if c.opt.Instances != nil {
-		c.L("按实例收集时跳过无法确定所属实例的公共崩溃转储。")
-		return nil
-	}
+	// a dump does not say which instance crashed, so it is a host source like the Windows events: collected the same
+	// with or without a selection of instances (the scoped privacy note says it may be about other instances)
 	c.L("收集范围：仅 ModAVD 的 emu-crash-<version>-mas.db；近 7 天内最新 3 份")
 	var bases []string
 	for _, b := range []struct{ env, sub string }{{"LOCALAPPDATA", `Temp\AndroidEmulator`}, {"TEMP", "AndroidEmulator"}} {
