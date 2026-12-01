@@ -699,9 +699,11 @@ func parseStatusLines(out string) map[string]string {
 // fixed-to-user-rotation across boots, including on older portrait instances.
 func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orientation string) {
 	i := inst.Index
-	var failures []string
 	if res := m.shell(ctx, i, "wm set-letterbox-style --isEducationEnabled false", 0); res.Code != 0 {
-		failures = append(failures, "关信箱引导: "+tail(res.Out, 200))
+		m.Log.Warnf("实例 %d 方向没设好: %s", i, "关信箱引导: "+tail(res.Out, 200))
+	}
+	if orientation == "" {
+		return // Only the letterbox setting is lost on a guest-only reboot.
 	}
 	rot := bootUserRotation(inst, orientation)
 	fixed := "enabled"
@@ -710,18 +712,15 @@ func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orie
 	}
 	cmd := fmt.Sprintf("wm user-rotation lock %d && wm fixed-to-user-rotation %s", rot, fixed)
 	if res := m.shell(ctx, i, cmd, 0); res.Code != 0 {
-		failures = append(failures, "设置方向: "+tail(res.Out, 200))
+		m.Log.Warnf("实例 %d 方向没设好: %s", i, "设置方向: "+tail(res.Out, 200))
+		return
 	}
 	rotation := m.shell(ctx, i, "dumpsys window displays | grep -m1 -oE mDisplayRotation=ROTATION_[0-9]+", 0)
-	if len(failures) > 0 {
-		m.Log.Warnf("实例 %d 方向没设好: %s", i, pyList(failures))
-	} else {
-		text := "横屏"
-		if orientation == avd.OrientationPortrait {
-			text = "竖屏"
-		}
-		m.Log.Infof("实例 %d 方向: %s，user_rotation=%d，fixed-to-user-rotation=%s，当前 %s", i, text, rot, fixed, parseRotation(rotation.Out))
+	text := "横屏"
+	if orientation == avd.OrientationPortrait {
+		text = "竖屏"
 	}
+	m.Log.Infof("实例 %d 方向: %s，user_rotation=%d，fixed-to-user-rotation=%s，当前 %s", i, text, rot, fixed, parseRotation(rotation.Out))
 }
 
 // hardware-qemu.ini describes the running canvas. Its initial orientation is the

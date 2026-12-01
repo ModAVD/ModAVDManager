@@ -472,25 +472,19 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// names another boot_id has had its guest reboot on its own since a start (or the boot watch) set it up: that
 	// boot is owed its setup like one whose start was interrupted, with a marker of its own.
 	_, bootID, _ := m.guestBoot(ctx, i, true)
-	orientation := inst.Orientation()
-	if mode == setupAdopted {
-		rec, ok := m.readBootRecord(i)
-		if ok && rec.names(qemu) && rec.Orientation != "" {
-			orientation = rec.Orientation
-		}
-		if ok && rec.guestRebooted(qemu, bootID) {
-			m.Log.Infof("实例 %d 的客体在模拟器没退出时自己重启过（boot_id %s → %s），这次开机后的设置按没做处理", i,
-				shortBootID(rec.BootID), shortBootID(bootID))
-			mode = setupOwed
-			windowed, known := qemuWindowed(qemu)
-			marker = &setupMarker{QemuPID: qemu.PID, QemuCreated: qemu.Created, LogFile: res.LogFile,
-				Orientation: orientation, ValidUntil: time.Now().Add(SetupMarkerGrace).Unix(), AliveMS: readyClockMS(), Round: roundID}
-			roundPublished = m.writeSetupMarker(i, *marker) == nil
-			// the record of the boot before names this same qemu and is done: it is of another round, and is taken away
-			// before the overlay is started anyway
-			m.removeReady(i)
-			coverWindow(known && windowed, qemu)
-		}
+	previous, _ := m.readBootRecord(i)
+	if mode == setupAdopted && previous.guestRebooted(qemu, bootID) {
+		m.Log.Infof("实例 %d 的客体在模拟器没退出时自己重启过（boot_id %s → %s），这次开机后的设置按没做处理", i,
+			shortBootID(previous.BootID), shortBootID(bootID))
+		mode = setupOwed
+		windowed, known := qemuWindowed(qemu)
+		marker = &setupMarker{QemuPID: qemu.PID, QemuCreated: qemu.Created, LogFile: res.LogFile,
+			ValidUntil: time.Now().Add(SetupMarkerGrace).Unix(), AliveMS: readyClockMS(), Round: roundID}
+		roundPublished = m.writeSetupMarker(i, *marker) == nil
+		// the record of the boot before names this same qemu and is done: it is of another round, and is taken away
+		// before the overlay is started anyway
+		m.removeReady(i)
+		coverWindow(known && windowed, qemu)
 	}
 
 	// A boot this start sets up is "starting" for status until that is done (bootready.go); an adopt that owes
@@ -520,12 +514,19 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	defer func() { prog.ready.close() }()
 
+	orientation := inst.Orientation()
 	var owedUntil time.Time // the deadline the deferred-mount warning names
 	if marker != nil {
 		owedUntil = marker.until()
 		if marker.Orientation != "" {
 			orientation = marker.Orientation
 		}
+	}
+	// This QEMU already finished a boot setup. Android keeps both the user's
+	// rotation and the app policy across a guest-only reboot. A title-bar
+	// click may have changed them since launch.
+	if mode == setupOwed && previous.names(qemu) {
+		orientation = ""
 	}
 	ab, err := m.afterBoot(ctx, inst, mode, orientation, owedUntil, res.LogFile, prog)
 	if err != nil {
@@ -574,7 +575,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// The boot read before the setup, so a guest that rebooted during it is set up again by the watch. Unknown (adb
 	// failed): the old record stays, which at worst makes the watch set this boot up once more.
 	if bootID != "" {
-		m.writeBootRecord(i, bootRecord{QemuPID: qemu.PID, QemuCreated: qemu.Created, BootID: bootID, Orientation: orientation})
+		m.writeBootRecord(i, bootRecord{QemuPID: qemu.PID, QemuCreated: qemu.Created, BootID: bootID})
 	}
 	if opt.watchQemu == nil {
 		m.startBootWatch(i, qemu)

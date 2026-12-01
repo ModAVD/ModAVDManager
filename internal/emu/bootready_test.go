@@ -616,8 +616,10 @@ func (s *startRun) checkOrientationSetup(want bool) {
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	if got := strings.Contains(string(log), "wm fixed-to-user-rotation "); got != want {
-		s.t.Errorf("applied boot orientation = %t, want %t", got, want)
+	for _, cmd := range []string{"wm user-rotation lock ", "wm fixed-to-user-rotation "} {
+		if got := strings.Contains(string(log), cmd); got != want {
+			s.t.Errorf("sent %q = %t, want %t", cmd, got, want)
+		}
 	}
 }
 
@@ -694,7 +696,14 @@ func TestStartOwedBootIsStartingUntilSetupDone(t *testing.T) {
 	if rec, ok := s.m.readReady(s.i); !ok || !rec.Done || rec.Percent != 100 || !rec.names(s.q) || rec.BootID != testBootA {
 		t.Errorf("record after start: %+v %v", rec, ok)
 	}
-	if rec, ok := s.m.readBootRecord(s.i); !ok || rec.Orientation != avd.OrientationPortrait {
+	log, err := os.ReadFile(os.Getenv(fakeAdbLogEnv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(log), "wm user-rotation lock 3") || !strings.Contains(string(log), "wm fixed-to-user-rotation disabled") {
+		t.Error("interrupted cold boot did not apply the portrait launch setting")
+	}
+	if rec, ok := s.m.readBootRecord(s.i); !ok {
 		t.Errorf("boot record after start: %+v", rec)
 	}
 	if in := infoOf(t, s.m, s.i, &s.q); in.Status != StatusOnline || in.Busy != "" {
@@ -707,13 +716,10 @@ func TestStartOwedBootIsStartingUntilSetupDone(t *testing.T) {
 func TestStartPlainAdoptStaysOnline(t *testing.T) {
 	s := newStartRun(t)
 	setCap(t, time.Hour)
-	s.m.writeBootRecord(s.i, bootRecord{QemuPID: s.q.PID, QemuCreated: s.q.Created, BootID: testBootA, Orientation: avd.OrientationPortrait})
+	s.m.writeBootRecord(s.i, bootRecord{QemuPID: s.q.PID, QemuCreated: s.q.Created, BootID: testBootA})
 	seen := map[string]InstanceInfo{}
 	if _, err := s.start(context.Background(), func(step string, in InstanceInfo) { seen[step] = in }); err != nil {
 		t.Fatal(err)
-	}
-	if rec, _ := s.m.readBootRecord(s.i); rec.Orientation != avd.OrientationPortrait {
-		t.Errorf("adopt replaced the launch orientation: %+v", rec)
 	}
 	s.checkOrientationSetup(false)
 	if len(seen) == 0 {
@@ -764,7 +770,14 @@ func TestStartAdoptOfUninitializedInstanceIsTracked(t *testing.T) {
 func TestStartAfterGuestRebootIsStartingToo(t *testing.T) {
 	s := newStartRun(t)
 	setCap(t, time.Hour)
-	s.m.writeBootRecord(s.i, bootRecord{QemuPID: s.q.PID, QemuCreated: s.q.Created, BootID: testBootA, Orientation: avd.OrientationPortrait})
+	s.m.writeBootRecord(s.i, bootRecord{QemuPID: s.q.PID, QemuCreated: s.q.Created, BootID: testBootA})
+	if err := avd.SaveUserOrientation(s.m.Root, s.i, avd.OrientationPortrait); err != nil {
+		t.Fatal(err)
+	}
+	landscape := avd.OrientationLandscape // API change for the next cold boot
+	if _, err := avd.Update(s.m.Root, s.i, avd.UpdateOptions{Orientation: &landscape}); err != nil {
+		t.Fatal(err)
+	}
 	s.guestBoot(testBootB)
 	seen := map[string]InstanceInfo{}
 	if _, err := s.start(context.Background(), func(step string, in InstanceInfo) { seen[step] = in }); err != nil {
@@ -779,7 +792,8 @@ func TestStartAfterGuestRebootIsStartingToo(t *testing.T) {
 	if rec, _ := s.m.readReady(s.i); !rec.Done || rec.BootID != testBootB {
 		t.Errorf("record: %+v", rec)
 	}
-	if rec, _ := s.m.readBootRecord(s.i); rec.BootID != testBootB || rec.Orientation != avd.OrientationPortrait {
+	s.checkOrientationSetup(false)
+	if rec, _ := s.m.readBootRecord(s.i); rec.BootID != testBootB {
 		t.Errorf("boot record: %+v", rec)
 	}
 }
