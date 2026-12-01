@@ -76,7 +76,7 @@ func (b *bootHeader) remember(owner uintptr, clientInset int32) {
 	}()
 }
 
-func (b *bootHeader) paintDetached(dc uintptr, c *cover, paint func(*Canvas, bool)) bool {
+func (b *bootHeader) paintWithHeader(dc uintptr, c *cover, paint func(*Canvas, bool)) bool {
 	f := b.frame.Load()
 	if f == nil || f.source != b.source || f.source.width != c.rect.Width() || f.source.height != c.rect.Height() {
 		return false

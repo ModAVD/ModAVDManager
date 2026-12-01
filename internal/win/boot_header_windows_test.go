@@ -8,6 +8,7 @@ import (
 	"image/draw"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 func TestDetachedBootCoverKeepsOldHeaderAndContentSize(t *testing.T) {
@@ -46,11 +47,23 @@ func TestDetachedBootCoverKeepsOldHeaderAndContentSize(t *testing.T) {
 		o.Sync([]CoverSpec{{Rect: frame, Main: true, Show: true}})
 		detached = o.CoverOf(0)
 	})
-	img, ok := CapturePixels(detached, false)
-	if !ok {
-		t.Fatal("could not read the stand-alone cover")
+	checkHeader := func(hwnd uintptr) {
+		t.Helper()
+		img, ok := CapturePixels(hwnd, false)
+		if !ok {
+			t.Fatal("could not read the cover")
+		}
+		if left, right, below := img.RGBAAt(3, strip-1), img.RGBAAt(frame.Width()-3, strip-1), img.RGBAAt(3, strip); left != bar || right != button || below != body {
+			t.Errorf("cover has header %v, button %v, body %v", left, right, below)
+		}
 	}
-	if left, right, below := img.RGBAAt(3, strip-1), img.RGBAAt(frame.Width()-3, strip-1), img.RGBAAt(3, strip); left != bar || right != button || below != body {
-		t.Errorf("stand-alone cover has header %v, button %v, body %v", left, right, below)
-	}
+	checkHeader(detached)
+	procSetPropW.Call(f.Main, uintptr(unsafe.Pointer(bootContentTop)), strip+1)
+	defer procRemovePropW.Call(f.Main, uintptr(unsafe.Pointer(bootContentTop)))
+	var takingOver uintptr
+	h.on(func(o *Overlay) {
+		o.Sync([]CoverSpec{{Owner: f.Main, Rect: frame, Show: true, Main: true}})
+		takingOver = o.CoverOf(f.Main)
+	})
+	checkHeader(takingOver)
 }

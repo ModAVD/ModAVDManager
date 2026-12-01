@@ -959,7 +959,7 @@ func (cv *Canvas) TextAligned(s string, r Rect, px int, rgb uint32, bold, left b
 }
 
 func (o *Overlay) paintCover(dc uintptr, c *cover) {
-	if c.owner == 0 && o.header.paintDetached(dc, c, o.opt.Paint) {
+	if (c.owner == 0 || c.input.requested && !c.input.accepted) && o.header.paintWithHeader(dc, c, o.opt.Paint) {
 		return
 	}
 	w, h := c.rect.Width(), c.rect.Height()
