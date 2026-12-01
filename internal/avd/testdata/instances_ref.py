@@ -6,7 +6,8 @@
 # defaults new instances to 1080p and preserves either preset on existing instances. ModAVD#180 took any
 # frame rate in 1–60 instead of 30 / 60; ModAVD/ModAVD#286 takes every one of those to 15 / 30 / 60 (down to the
 # nearest step, 1–14 up to 15, above 60 to 60), also when reading config.ini. ModAVD#153: no data partition size given is 自动扩盘 (256 GB,
-# dataDiskMode "auto"); a given size is dataDiskMode "manual".
+# dataDiskMode "auto"); a given size is dataDiskMode "manual". ModAVD#375 preserves memory and CPU on
+# settings updates that omit those fields.
 #
 #   python -I instances_ref.py <job.json> <out.json>
 #
@@ -410,8 +411,9 @@ def write_instance_config(root, native_index, changes):
     config = read_ini(path)
     if not config:
         raise RuntimeError(f"实例 {avd_name(native_index)} 的配置读不出")
-    config.update(changes)
-    write_ini(path, config)
+    if changes:
+        config.update(changes)
+        write_ini(path, config)
 
 
 def delete_instance_files(root, native_index):
@@ -443,15 +445,20 @@ def write_instance_settings(root, idx, changes):
         raise RuntimeError(f"ModAVD 实例 {idx} 不存在")
     fps = validate_fps(changes["fps"]) if "fps" in changes else None
     memory, cpu, _ = validate_options(
-        changes.get("memoryMb", memory_for(instance_meta(root, idx))),
-        changes.get("cpu", instance.cpu),
+        changes.get("memoryMb"),
+        changes.get("cpu"),
         instance.data_partition_gb,
     )
-    config_changes = {"hw.ramSize": f"{memory}M", "hw.cpu.ncore": str(cpu)}
+    config_changes = {}
+    if "memoryMb" in changes:
+        config_changes["hw.ramSize"] = f"{memory}M"
+    if "cpu" in changes:
+        config_changes["hw.cpu.ncore"] = str(cpu)
     if fps is not None:
         config_changes["hw.lcd.vsync"] = str(fps)
     write_instance_config(root, idx, config_changes)
-    update_instance_meta(root, idx, memoryMb=memory)
+    if "memoryMb" in changes:
+        update_instance_meta(root, idx, memoryMb=memory)
     applied = {k: v for k, v in changes.items() if k in ("cpu", "memoryMb", "fps")}
     if fps is not None:
         applied["fps"] = fps

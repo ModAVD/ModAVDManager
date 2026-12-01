@@ -151,15 +151,6 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
   };
   const openDialog = options => {
     const form = h('form', null, options.body, options.actions?.ok);
-    const inputs = descendants(form).filter(x => x.tagName === 'INPUT');
-    form.elements = {};
-    for (const name of new Set(inputs.filter(x => x.name).map(x => x.name))) {
-      const group = inputs.filter(x => x.name === name);
-      form.elements[name] = {
-        get value() { return group.find(x => x.checked)?.value ?? ''; },
-        set value(v) { for (const input of group) input.checked = input.value === v; },
-      };
-    }
     const ctl = { form, options, busy: false, onClose: [], closed: false,
       close() { if (!this.closed) { this.closed = true; for (const fn of this.onClose) fn(); } },
     };
@@ -240,10 +231,6 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
       for (const fn of this.control('s-bosskey').events.get('keydown') || []) fn(ev);
     },
     toggle(on) { this.control('s-diagnostics').checked = on; settings.form.dispatch('change'); },
-    radio(name, value) {
-      for (const el of descendants(settings.form).filter(x => x.name === name)) el.checked = String(el.value) === String(value);
-      settings.form.dispatch('change');
-    },
     select(id, value) {
       const control = this.control(id);
       control.value = String(value);
@@ -303,7 +290,7 @@ test('the sound switch is off by default and patches a boolean', async () => {
 
 test('a title-bar rotation refreshes the open drawer and saving another edit keeps the new orientation', async () => {
   const h = await settingsHarness({ requestAnimationFrame: fn => fn() });
-  h.radio('memory', 4096);
+  h.select('s-memory_mb', 4096);
   h.state.list.instances = [{ ...h.inst, config: { ...h.inst.config, orientation: 'portrait' } }];
   h.update();
   assert.equal(h.control('s-orientation').value, 'portrait');
@@ -354,7 +341,7 @@ test('canceling diagnostic cleanup makes no patch and a retry gets a fresh previ
   let previews = 0;
   const h = await settingsHarness({ get: () => ({ index: 3, files: ++previews, bytes: 0 }) });
   h.toggle(false);
-  h.radio('memory', 4096);
+  h.select('s-memory_mb', 4096);
   const first = h.submit();
   await turn();
   h.dialogs[1].close();
@@ -389,7 +376,7 @@ test('a failed or malformed preview never permits a diagnostic patch', async () 
 test('diagnostics and ordinary settings share one patch with separate application timing', async () => {
   const h = await settingsHarness();
   h.toggle(false);
-  h.radio('memory', 4096);
+  h.select('s-memory_mb', 4096);
   const pending = h.submit();
   await turn();
   h.dialogs[1].options.onSubmit();
@@ -400,7 +387,7 @@ test('diagnostics and ordinary settings share one patch with separate applicatio
 
 test('ordinary settings omit diagnostics and keep the existing next-boot response', async () => {
   const h = await settingsHarness();
-  h.radio('memory', 4096);
+  h.select('s-memory_mb', 4096);
   await h.submit();
   assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { memory_mb: 4096 } }]);
   assert.equal(h.toasts[0].title, '已保存，下次开机生效');
@@ -536,46 +523,61 @@ test('cards mark an instance that has the Google Play Store', async () => {
   assert.equal(h.updateCard({ ...h.inst, play_store: true }).smark.hidden, false);
 });
 
-// ---- frame rate (ModAVD/ModAVD#286): three steps, 15 / 30 / 60, chosen like the resolution
+const optionValues = select => select.childNodes.map(x => x.value);
 
-const fpsRadios = (form) => descendants(form).filter((x) => x.tagName === 'INPUT' && x.name === 'fps');
-
-test('settings offer the frame rate as three steps with what each is for, and patch the chosen one', async () => {
+test('settings offer three frame rates with what each is for, and patch the chosen one', async () => {
   const h = await settingsHarness();
-  const radios = fpsRadios(h.settings.form);
-  assert.deepEqual(radios.map((x) => x.value), ['60', '30', '15']);
-  assert.deepEqual(radios.filter((x) => x.checked).map((x) => x.value), ['60']);
-  assert.equal(descendants(h.settings.form).filter((x) => x.tagName === 'INPUT' && (x.type === 'number' || x.type === 'range') && x.id === 's-fps').length, 0);
+  assert.deepEqual(optionValues(h.control('s-fps')), ['60', '30', '15']);
+  assert.equal(h.control('s-fps').value, '60');
   const text = h.settings.options.body.textContent;
   for (const expected of ['60 Hz', '30 Hz', '15 Hz', '60 是默认', '30 给锁 30 帧的游戏，帧间隔最匀', '15 只适合纯挂机，整个系统都是 15 帧']) assert.ok(text.includes(expected), text);
   assert.doesNotMatch(text, /1–60/);
-  h.radio('fps', 30);
+  h.select('s-fps', 30);
   await h.submit();
   assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { fps: 30 } }]);
 });
 
-test('settings show the step an instance has, and an unchanged step sends nothing', async () => {
-  const h = await settingsHarness();
-  h.settings.close();
-  h.inst.config.fps = 15;
-  h.forms.openSettings(3);
-  const again = h.dialogs.at(-1);
-  assert.deepEqual(fpsRadios(again.form).filter((x) => x.checked).map((x) => x.value), ['15']);
-  assert.equal(again.options.actions.ok.getAttribute('aria-disabled'), 'true');
+test('settings keep current performance values when they are outside the presets', async () => {
+  const h = await settingsHarness({ config: { memory_mb: 3584, cpu: 3, fps: 15 } });
+  const memory = h.control('s-memory_mb');
+  const cpu = h.control('s-cpu');
+  assert.deepEqual(optionValues(memory), ['3072', '4096', '5120', '6144', '8192', '3584']);
+  assert.equal(memory.value, '3584');
+  assert.deepEqual(optionValues(cpu), ['2', '4', '6', '3']);
+  assert.equal(cpu.value, '3');
+  assert.equal(h.control('s-fps').value, '15');
+  assert.equal(h.settings.options.actions.ok.getAttribute('aria-disabled'), 'true');
+  h.select('s-cpu', 4);
+  assert.equal(h.settings.options.actions.ok.getAttribute('aria-disabled'), null);
+  h.select('s-cpu', 3);
+  assert.equal(h.settings.options.actions.ok.getAttribute('aria-disabled'), 'true');
+  h.select('s-memory_mb', 4096);
+  await h.submit();
+  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { memory_mb: 4096 } }]);
 });
 
-test('the new-instance dialog has the same three steps, 60 by default, and sends the chosen one', async () => {
+test('the new-instance dialog offers the performance presets and sends the selected values', async () => {
   const h = await settingsHarness({ running: false });
   h.forms.openCreate();
   const create = h.dialogs.at(-1);
-  const radios = fpsRadios(create.form);
-  assert.deepEqual(radios.map((x) => x.value), ['60', '30', '15']);
-  assert.deepEqual(radios.filter((x) => x.checked).map((x) => x.value), ['60']);
+  const memory = create.form.querySelector('#c-memory_mb');
+  const cpu = create.form.querySelector('#c-cpu');
+  const fps = create.form.querySelector('#c-fps');
+  assert.deepEqual(optionValues(memory), ['3072', '4096', '5120', '6144', '8192']);
+  assert.equal(memory.value, '6144');
+  assert.deepEqual(optionValues(cpu), ['2', '4', '6']);
+  assert.equal(cpu.value, '6');
+  assert.deepEqual(optionValues(fps), ['60', '30', '15']);
+  assert.equal(fps.value, '60');
   assert.match(create.options.body.textContent, /15 只适合纯挂机/);
-  for (const el of radios) el.checked = el.value === '15';
+  memory.value = '4096';
+  cpu.value = '4';
+  fps.value = '15';
   create.options.onSubmit();
   await turn();
   const post = h.requests.find((x) => x.method === 'POST' && x.path === '/api/instances');
+  assert.equal(post.body.memory_mb, 4096);
+  assert.equal(post.body.cpu, 4);
   assert.equal(post.body.fps, 15);
   assert.equal(post.body.resolution, 1080);
   assert.equal(post.body.dpi, 280);
