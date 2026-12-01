@@ -8,7 +8,6 @@ import (
 	"image/draw"
 	"testing"
 	"time"
-	"unsafe"
 )
 
 func TestDetachedBootCoverKeepsOldHeaderAndContentSize(t *testing.T) {
@@ -58,8 +57,7 @@ func TestDetachedBootCoverKeepsOldHeaderAndContentSize(t *testing.T) {
 		}
 	}
 	checkHeader(detached)
-	procSetPropW.Call(f.Main, uintptr(unsafe.Pointer(bootContentTop)), strip+1)
-	defer procRemovePropW.Call(f.Main, uintptr(unsafe.Pointer(bootContentTop)))
+	// The replacement can appear before Qt publishes the content inset.
 	var takingOver uintptr
 	h.on(func(o *Overlay) {
 		o.Sync([]CoverSpec{{Owner: f.Main, Rect: frame, Show: true, Main: true}})

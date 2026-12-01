@@ -959,7 +959,7 @@ func (cv *Canvas) TextAligned(s string, r Rect, px int, rgb uint32, bold, left b
 }
 
 func (o *Overlay) paintCover(dc uintptr, c *cover) {
-	if (c.owner == 0 || c.input.requested && !c.input.accepted) && o.header.paintWithHeader(dc, c, o.opt.Paint) {
+	if c.main && !c.input.accepted && !o.pass && o.header.paintWithHeader(dc, c, o.opt.Paint) {
 		return
 	}
 	w, h := c.rect.Width(), c.rect.Height()
@@ -972,9 +972,4 @@ func (o *Overlay) paintCover(dc uintptr, c *cover) {
 	}
 	o.opt.Paint(cv, c.main)
 	procBitBlt.Call(dc, 0, 0, uintptr(w), uintptr(h), cv.dc, 0, 0, srcCopy)
-}
-
-// IsEmulatorToolbar: hwnd is the emulator's side toolbar (the tool window titled "Emulator"), not its main window.
-func IsEmulatorToolbar(hwnd uintptr) bool {
-	return windowText(procGetWindowTextW, hwnd) == emulatorToolbarTitle
 }
