@@ -4,7 +4,7 @@
 import { t, colon } from './i18n.js';
 import { h, icon, btn, ibtn, keyed, setText, attr } from './dom.js';
 import { S, lastJob, rootBlocked, ksuOffered } from './store.js';
-import { label, stripInst, pct, cfgText } from './format.js';
+import { label, ownTitle, stripInst, pct, cfgText } from './format.js';
 import * as A from './actions.js';
 import { openMenu } from './ui.js';
 import { openSettings, openDelete } from './forms.js';
@@ -200,11 +200,13 @@ function updateCard(c, inst) {
   const name = label(inst);
   c.el.dataset.status = v.key;
   setText(c.title, name);
-  c.title.title = [t('编号 {index}', { index: inst.index }), inst.name].filter(Boolean).join(' · ');
+  const id = [t('编号 {index}', { index: inst.index }), inst.name].filter(Boolean).join(' · ');
+  c.title.title = ownTitle(inst) ? id + '\n' + name : id;
   const headless = inst.running && inst.window === false && v.key !== 'creating';
-  c.sub.hidden = !headless && !inst.diagnostics;
-  setText(c.sub, [headless && t('无头'), inst.diagnostics && t('诊断模式')].filter(Boolean).join(' · '));
-  c.sub.title = headless ? t('命令行开的，没有窗口，可以在这里关机') : '';
+  const state = [headless && t('无头'), inst.diagnostics && t('诊断模式')].filter(Boolean).join(' · ');
+  c.sub.hidden = !state;
+  setText(c.sub, state);
+  c.sub.title = headless ? state + '\n' + t('命令行开的，没有窗口，可以在这里关机') : state;
   setText(c.cfg, cfgText(inst.config, inst.data_space));
   const cfgFull = cfgText(inst.config, inst.data_space, true);
   attr(c.cfg, 'title', cfgFull);

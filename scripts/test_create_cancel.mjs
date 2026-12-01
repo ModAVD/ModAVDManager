@@ -484,6 +484,8 @@ test('cards show diagnostics and headless state below the name when present', as
   assert.equal(plain.title.title, '编号 3 · mas_3');
   assert.equal(plain.sub.textContent, '');
   assert.equal(plain.sub.hidden, true);
+  h.patchCard(plain, { ...h.inst, title: 'Arknights Daily Main Account' });
+  assert.equal(plain.title.title, '编号 3 · mas_3\nArknights Daily Main Account');
   for (const status of ['online', 'offline']) {
     const inst = { ...h.inst, status, running: status === 'online' };
     h.patchCard(plain, inst);
@@ -493,6 +495,7 @@ test('cards show diagnostics and headless state below the name when present', as
   }
   h.patchCard(plain, { ...h.inst, status: 'online', running: true, window: false });
   assert.equal(plain.sub.textContent, '无头 · 诊断模式');
+  assert.equal(plain.sub.title, '无头 · 诊断模式\n命令行开的，没有窗口，可以在这里关机');
   assert.equal(plain.sub.hidden, false);
 });
 
