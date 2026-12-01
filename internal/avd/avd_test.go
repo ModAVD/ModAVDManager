@@ -954,6 +954,47 @@ func TestCreateRollsBack(t *testing.T) {
 	}
 }
 
+func TestUpdateKeepsUntouchedPerformanceSettings(t *testing.T) {
+	r := newRoot(t)
+	if _, err := Create(r, 0, CreateOptions{MemoryMB: 4096, CPU: 4, DataPartitionGB: 64, FPS: 60}); err != nil {
+		t.Fatal(err)
+	}
+	replacements := strings.NewReplacer("hw.ramSize=4096M", "hw.ramSize=3584M",
+		"hw.cpu.ncore=4", "hw.cpu.ncore=3", "hw.lcd.vsync=60", "hw.lcd.vsync=36")
+	cfg := string(readFile(t, ConfigPath(r, 0)))
+	writeFile(t, ConfigPath(r, 0), []byte(replacements.Replace(cfg)))
+	if err := r.EditInstanceMeta(0, func(meta *jsonord.Obj) error { meta.Delete("memoryMb"); return nil }); err != nil {
+		t.Fatal(err)
+	}
+
+	title := "旧实例"
+	if _, err := Update(r, 0, UpdateOptions{Title: &title}); err != nil {
+		t.Fatal(err)
+	}
+	in, err := Get(r, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := in.Config.Value("hw.ramSize"); got != "3584M" || r.InstanceMeta(0).Has("memoryMb") {
+		t.Errorf("automatic memory changed: hw.ramSize=%q, memoryMb present=%v", got, r.InstanceMeta(0).Has("memoryMb"))
+	}
+	if got := in.Config.Value("hw.cpu.ncore"); got != "3" {
+		t.Errorf("hw.cpu.ncore = %q, want 3", got)
+	}
+	if got := in.Config.Value("hw.lcd.vsync"); got != "36" {
+		t.Errorf("hw.lcd.vsync = %q, want 36", got)
+	}
+
+	if _, err := Update(r, 0, UpdateOptions{MemoryMB: ip(5120)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := MemoryFor(r, 0); got != 5120 {
+		t.Errorf("memory for next boot = %d, want 5120", got)
+	}
+	_, err = Update(r, 0, UpdateOptions{CPU: ip(3)})
+	wantCode(t, err, errs.InvalidArgument)
+}
+
 func TestUpdateTitleAndApplied(t *testing.T) {
 	r := newRoot(t)
 	if _, err := Create(r, 0, CreateOptions{Title: "旧名", MemoryMB: 4096, CPU: 4, DataPartitionGB: 64, FPS: 60}); err != nil {

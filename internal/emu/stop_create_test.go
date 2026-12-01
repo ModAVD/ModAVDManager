@@ -389,15 +389,25 @@ func TestFinishCreationWaitsForCancellation(t *testing.T) {
 	}
 }
 
-func TestDeleteClearsStaleCreateCancel(t *testing.T) {
-	m := New(managerTestRoot(t, 3), nil)
-	if err := os.WriteFile(m.createCancelPath(3), nil, 0o600); err != nil {
+func TestDeleteClearsStaleCancelAndLocks(t *testing.T) {
+	const index = 3
+	m := New(managerTestRoot(t, index), nil)
+	staleFiles := []string{
+		m.createCancelPath(index),
+		m.lockPath(index, "overlaymark"),
+		m.lockPath(index, "crash-copy"),
+	}
+	for _, path := range staleFiles {
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := m.Delete(context.Background(), index); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Delete(context.Background(), 3); err != nil {
-		t.Fatal(err)
-	}
-	if m.createCanceled(3) {
-		t.Fatal("cancellation file left after deletion")
+	for _, path := range staleFiles {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("stat %s after deletion: got %v, want not exist", path, err)
+		}
 	}
 }

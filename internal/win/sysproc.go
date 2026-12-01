@@ -17,6 +17,7 @@ type ProcessCounters struct {
 	PID        uint32
 	Name       string
 	Created    uint64
+	CPUTime    uint64
 	PageFaults uint64
 	HardFaults uint64
 	WorkingSet uint64
@@ -28,6 +29,8 @@ const (
 	spiNextEntry      = 0
 	spiHardFaults     = 16
 	spiCreateTime     = 32
+	spiUserTime       = 40
+	spiKernelTime     = 48
 	spiNameLength     = 56 // UNICODE_STRING.Length, in bytes
 	spiNameBuffer     = 64 // UNICODE_STRING.Buffer
 	spiPID            = 80
@@ -82,6 +85,7 @@ func parseSystemProcesses(b []byte, base uint64) ([]ProcessCounters, error) {
 		p := ProcessCounters{
 			PID:        uint32(le.Uint64(e[spiPID:])),
 			Created:    le.Uint64(e[spiCreateTime:]),
+			CPUTime:    le.Uint64(e[spiUserTime:]) + le.Uint64(e[spiKernelTime:]),
 			HardFaults: uint64(le.Uint32(e[spiHardFaults:])),
 			PageFaults: uint64(le.Uint32(e[spiPageFaults:])),
 			WorkingSet: le.Uint64(e[spiWorkingSet:]),

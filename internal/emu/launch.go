@@ -343,7 +343,7 @@ func (m *Manager) startEmulator(i int, plan *launchPlan) (host.Process, error) {
 	}
 	p, err := host.StartOrphan(exe, plan.args, host.StartOptions{
 		Dir:        filepath.Dir(exe),
-		Env:        m.emulatorEnv(cache),
+		Env:        m.emulatorEnv(i, cache),
 		OutputPath: plan.logPath,
 	})
 	if err != nil {
@@ -363,8 +363,96 @@ func (m *Manager) startEmulator(i int, plan *launchPlan) (host.Process, error) {
 // Darwin keeps unified memory host-visible and does not inject the NVIDIA cache
 // settings. The backend keeps the last environment entry for each name, using
 // the platform's case rules, so these override inherited values.
-func (m *Manager) emulatorEnv(shaderCache string) []string {
-	return append(m.ADB.Env(), emulatorGPUEnv(shaderCache)...)
+func (m *Manager) emulatorEnv(i int, shaderCache string) []string {
+	env := append(m.ADB.Env(), emulatorGPUEnv(shaderCache)...)
+	// Both the GUI and CLI handle the callback, even when --root points at
+	// another installation which has an older CLI or no CLI of its own.
+	exe, _ := os.Executable()
+	return append(env, "MODAVD_CLI="+exe,
+		root.EnvRoot+"="+m.Root.Dir, "MODAVD_INSTANCE_INDEX="+strconv.Itoa(i))
+}
+
+const SaveUserOrientationArg = "__save-user-orientation"
+
+// RunSaveUserOrientation handles the emulator's notification after a successful
+// title-bar rotation. The same executable which launched it owns the protocol.
+func RunSaveUserOrientation(args []string, stderr io.Writer) int {
+	if len(args) != 3 || !filepath.IsAbs(args[0]) {
+		return 2
+	}
+	i, err := strconv.Atoi(args[1])
+	if err != nil || !root.ValidIndex(i) {
+		return 2
+	}
+	r, err := root.New(args[0])
+	if err == nil {
+		m := New(r, nil)
+		qemu, _ := host.FindProcess(uint32(os.Getppid()))
+		err = m.saveUserOrientation(i, qemu, args[2])
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return errs.ExitCode(err)
+	}
+	return 0
+}
+
+// Keep the user's confirmed quarter-turn when boot setup and a click overlap.
+// Both writers hold the instance config lock only for the orientation update.
+func (m *Manager) saveUserOrientation(i int, qemu host.Process, orientation string) error {
+	angle := os.Getenv("MODAVD_USER_ROTATION")
+	if angle != "" && (len(angle) != 1 || angle[0] < '0' || angle[0] > '3') {
+		return errs.New(errs.InvalidArgument, "标题栏旋转角度无效")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	lock, err := m.Root.LockInstanceConfig(i)
+	if err != nil {
+		return err
+	}
+	defer lock.Unlock()
+	marker, pending := m.readSetupMarker(i)
+	_, recorded := m.readBootRecord(i)
+	if angle == "" && !pending && !recorded && !isQemuName(qemu.Name) {
+		// Older callers only asked to persist the setting.
+		return avd.SaveUserOrientationLocked(m.Root, i, orientation)
+	}
+	current, running, err := startFindQemu(m, i)
+	if err != nil {
+		return err
+	}
+	if !running || qemu.Created == 0 || qemu.PID != current.PID || qemu.Created != current.Created {
+		return errs.New(errs.NotReady, "发出旋转请求的模拟器已退出")
+	}
+	inst, err := avd.Get(m.Root, i)
+	if err != nil {
+		return err
+	}
+	rot := bootUserRotation(inst, orientation)
+	if angle != "" {
+		actual := int(angle[0] - '0')
+		if rot%2 != actual%2 {
+			return errs.New(errs.InvalidArgument, "标题栏旋转角度无效")
+		}
+		rot = actual
+	}
+	if err := avd.SaveUserOrientationLocked(m.Root, i, orientation); err != nil {
+		return err
+	}
+	pending = pending && marker.matches(qemu)
+	if angle == "" && !pending {
+		return nil
+	}
+	if pending {
+		marker.Orientation, marker.ClickedRotation = orientation, &rot
+		if err := m.writeSetupMarkerLocked(i, marker); err != nil {
+			return err
+		}
+	}
+	// A click may have reached Android before boot setup, but its callback
+	// acquired the config lock afterwards. Restore the exact turn in that case.
+	_, err = m.applyUserRotation(ctx, i, orientation, rot, 3*time.Second)
+	return err
 }
 
 // logTail is the last n non-empty lines of the emulator log joined by " | " (AUTO-MAS _log_tail), for the error when

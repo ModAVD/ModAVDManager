@@ -37,13 +37,14 @@ func apkPaths(ctx context.Context, d importDevice, pkg string) ([]string, error)
 	for _, line := range strings.Fields(out) {
 		f, ok := strings.CutPrefix(line, "package:")
 		name := path.Base(f)
-		if !ok || !strings.HasPrefix(f, "/data/app/") || !resourcePath(strings.TrimPrefix(f, "/")) || !strings.HasSuffix(name, ".apk") || names[name] {
+		if !ok || !strings.HasPrefix(f, "/") || !resourcePath(strings.TrimPrefix(f, "/")) || !strings.HasSuffix(name, ".apk") || names[name] {
 			return nil, fmt.Errorf("pm path: %q", line)
 		}
 		names[name] = true
 		files = append(files, f)
 	}
-	if !names["base.apk"] {
+	// MuMu installs some games as one /pcgame/game-app/<random>.apk with no base.apk. A single APK is the whole app.
+	if !names["base.apk"] && len(files) != 1 {
 		return nil, fmt.Errorf("pm path %s: base.apk", pkg)
 	}
 	sort.Slice(files, func(i, j int) bool { return path.Base(files[i]) < path.Base(files[j]) })
@@ -140,6 +141,31 @@ func importSize(ctx context.Context, d importDevice, files []string) (int64, err
 	return strconv.ParseInt(strings.TrimSpace(out), 10, 64)
 }
 
+// unreadableFiles lists the ordinary files below file that the shell user cannot read. The source tar skips them,
+// so they are neither transferred nor part of the size to expect. The sizes are added up here: mksh arithmetic is 32 bits.
+func unreadableFiles(ctx context.Context, d importDevice, file string) (n int, bytes int64, example string, err error) {
+	out, err := d.shell(ctx, "set -o pipefail; find "+importQuote(file)+` -type f | { while IFS= read -r p; do [ -r "$p" ] && continue; z=$(stat -c %s "$p") || exit 1; printf '%s\t%s\n' "$z" "$p"; done; }`)
+	if err != nil {
+		return 0, 0, "", err
+	}
+	for line := range strings.SplitSeq(out, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if line == "" {
+			continue
+		}
+		size, p, ok := strings.Cut(line, "\t")
+		z, e := strconv.ParseInt(size, 10, 64)
+		if !ok || e != nil || z < 0 || p == "" {
+			return 0, 0, "", fmt.Errorf("unreadable files: %q", line)
+		}
+		if n++; n == 1 {
+			example = p
+		}
+		bytes += z
+	}
+	return n, bytes, example, nil
+}
+
 // The closest existing ancestor determines the filesystem for a new resource.
 func checkGuestSpace(ctx context.Context, dst importDevice, target string, need int64) error {
 	out, err := dst.shell(ctx, "p="+importQuote(target)+`; while [ ! -e "$p" ]; do p=${p%/*}; [ -n "$p" ] || exit 1; done; df -Pk "$p"`)
@@ -230,13 +256,24 @@ func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progre
 		}
 	}
 	sizes := make(map[string]int64, len(resources))
+	type unreadable struct {
+		n       int
+		example string
+	}
+	skipped := make(map[string]unreadable, len(resources))
 	for _, f := range resources {
 		n, err := importSize(ctx, src, []string{f})
 		if err != nil {
 			return result, err
 		}
-		sizes[f] = n
-		result.ResourceBytes += n
+		// Files the shell user cannot read (a game's crash dumps, say) are left out of the copy, so out of the size too.
+		cnt, skip, example, err := unreadableFiles(ctx, src, f)
+		if err != nil {
+			return result, err
+		}
+		sizes[f] = n - skip
+		skipped[f] = unreadable{cnt, example}
+		result.ResourceBytes += sizes[f]
 	}
 	// Staging directories left by an interrupted import still hold their data. Remove them before the space check.
 	// The package's own directories belong to its app UID, so they wait for the UID unless the app is installed.
@@ -278,7 +315,7 @@ func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progre
 		if err := checkGuestSpace(ctx, dst, f, sizes[f]); err != nil {
 			return result, err
 		}
-		if err := copyResource(ctx, src, dst, f, sizes[f], &p); err != nil {
+		if err := copyResource(ctx, src, dst, f, sizes[f], skipped[f].n, skipped[f].example, &p); err != nil {
 			return result, errs.Newf(errs.CodeOf(err), "导入 %s 失败：%v", f, err)
 		}
 	}

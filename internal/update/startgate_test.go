@@ -54,6 +54,28 @@ func occupancyChild(t *testing.T, image string) *exec.Cmd {
 	}
 }
 
+func waitForFixtureImageAccess(t *testing.T, path string, access, share uint32) {
+	t.Helper()
+	ptr, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		handle, err := syscall.CreateFile(ptr, access, share, nil, syscall.OPEN_EXISTING, 0, 0)
+		if err == nil {
+			if err := syscall.CloseHandle(handle); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+		if !errors.Is(err, errorSharingViolation) || time.Now().After(deadline) {
+			t.Fatalf("waiting for fixture image %s (access %#x, share %#x): %v", path, access, share, err)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
 // Removing a Windows fixture tree can transiently fail after its child exits.
 // Retry only transient errors before TempDir's own final cleanup.
 func cleanupOccupancyRoot(t *testing.T, dir string) {
@@ -340,13 +362,17 @@ func TestRecoveryChecksPreviousSDKOccupants(t *testing.T) {
 		t.Fatal(err)
 	}
 	u.cutSwap(t, 1)
-	child := occupancyChild(t, filepath.Join(u.l.previousEmulator(), rel))
+	image := filepath.Join(u.l.previousEmulator(), rel)
+	child := occupancyChild(t, image)
 	u.scan = ownScan(u)
 	if _, err := u.Recover(context.Background()); errs.CodeOf(err) != errs.Busy || phaseOf(u.l.readState()) != phaseSwapping || isDir(u.l.emulator()) {
 		t.Fatalf("recovery ignored previous SDK occupant: %v", err)
 	}
-	child.Process.Kill()
+	if err := child.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
 	child.Wait()
+	waitForFixtureImageAccess(t, image, syscall.GENERIC_READ|syscall.GENERIC_WRITE, syscall.FILE_SHARE_READ|syscall.FILE_SHARE_DELETE)
 	if st, err := u.Recover(context.Background()); err != nil || st.Phase != phaseIdle || read(t, r, "sdk/emulator/emulator.exe") != "emulator mas-37" {
 		t.Fatalf("recovery after exit: %+v %v", st, err)
 	}

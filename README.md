@@ -232,7 +232,7 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
   - 在游戏设置里选过显示模式的（`customvulkancaps.bin` 已经在、不是空文件）不动；游戏开着时不动；没装的游戏不建任何目录。
 分辨率只有两档：1080p 为 1920×1080 / DPI 280，720p 为 1280×720 / DPI 240。新建默认 1080p，720p 更省资源。管理器的新建和实例设置、CLI `--resolution 1080|720`、MCP `resolution` 使用同一套档位。已有实例按宽高识别：横屏或竖屏的 1920×1080 保持 1080p，其余配置及缺字段的旧配置保持 720p。换档联动宽、高和默认 DPI，保留方向，下次冷启动生效；不使用运行时 `wm size` 或 `wm density`。自动化工具里的分辨率也要跟着改。
 
-DPI 默认跟随分辨率，也可以在管理器设置、CLI `--dpi`、MCP `dpi` 里选 160 / 240 / 280 / 320 / 400 / 480（`--dpi auto` 改回跟随），换分辨率时保留。方向默认横屏，可以改成竖屏（`--orientation portrait`）：画布仍是横的，config.ini 的 `hw.initialOrientation` 设为 portrait，开机后安卓转到竖屏。两项都下次开机生效。MAA 等自动化任务要横屏，竖屏只适合自己玩。
+在管理器的「显示」一行切换分辨率时，DPI 会改成该档的默认值。你也可以再选 160 / 240 / 280 / 320 / 400 / 480。CLI `--dpi` 和 MCP `dpi` 也接受这些数值，且单独修改分辨率时保留原有的 DPI 设置。`--dpi auto` 恢复跟随分辨率。方向默认横屏，可以改成竖屏（`--orientation portrait`）：画布仍是横的，config.ini 的 `hw.initialOrientation` 设为 portrait，开机后安卓转到竖屏。两项都下次开机生效。
 
 AUTO-MAS 当前优先调用包内 CLI，这条启动路径保持所选档位。没有可用 CLI 的旧根目录会回退到固定 720p 的 Python 启动路径，使用 1080p 前须更新包内 CLI。AUTO-MAS 的旧新建和显示配置表单仍需配套支持两档；可先在 ModAVD 管理器里设置。
 
