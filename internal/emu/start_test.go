@@ -648,6 +648,40 @@ func TestWaitBootAdoptedGone(t *testing.T) {
 	}
 }
 
+func TestWaitBootSeesStopDuringAdbProbe(t *testing.T) {
+	m, _ := opsTestManager(t)
+	q, kill := startSleeper(t)
+	var stop *win.FileLock
+	withVar(t, &waitBootFindQemu, func(*Manager, int) (win.Process, bool, error) {
+		if stop != nil {
+			stop.Unlock()
+			stop = nil
+			return win.Process{}, false, nil
+		}
+		return q, true, nil
+	})
+	withVar(t, &waitBootProbe, func(*Manager, context.Context, int, time.Duration, bool) (bool, bool) {
+		var ok bool
+		var err error
+		stop, ok, err = win.TryLock(m.lockPath(3, "stop"))
+		if err != nil || !ok {
+			t.Fatalf("stop lock: %v, %v", ok, err)
+		}
+		kill()
+		return false, false
+	})
+	defer func() {
+		if stop != nil {
+			stop.Unlock()
+		}
+	}()
+	stopSeen := false
+	_, err := m.waitBoot(context.Background(), 3, 10*time.Second, nil, &q, "", &progressor{}, nil, &stopSeen, nil)
+	if !stopSeen || !errors.Is(err, errAdoptedGone) {
+		t.Fatalf("stop during probe: stopSeen=%v, err=%v", stopSeen, err)
+	}
+}
+
 // TestRelaunchAfterAdoptedGone: the start boots the instance itself only for an adopted qemu that went away soon after
 // the adopt (the window's ×) without a stop of the instance, in its first round, and never for the boot watch.
 func TestRelaunchAfterAdoptedGone(t *testing.T) {

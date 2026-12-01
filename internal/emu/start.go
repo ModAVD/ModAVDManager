@@ -663,14 +663,9 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 		if err != nil {
 			return host.Process{}, err
 		}
-		if adopted != nil {
-			if stopSeen != nil && !*stopSeen && m.lockHeld(i, "stop") {
-				*stopSeen = true
-			}
-			if (found && differentBootProcess(*adopted, p)) || (!found && !adopted.Alive()) {
-				return host.Process{}, errs.Wrap(errs.LaunchFailed, errAdoptedGone,
-					fmt.Sprintf("ModAVD 实例 %d 的模拟器（pid %d）在等安卓开机时退出了", i, adopted.PID))
-			}
+		replaced := found && adopted != nil && differentBootProcess(*adopted, p)
+		if replaced {
+			found = false // neither register nor probe the replacement on the old boot's behalf
 		}
 		if found && onQemu != nil {
 			// before the getprop, which may take seconds: a cancel then must find qemu already recorded
@@ -707,6 +702,13 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 					return host.Process{}, m.adbUnusableAfterBoot(i, booted)
 				}
 			}
+		}
+		if adopted != nil && stopSeen != nil && !*stopSeen && m.lockHeld(i, "stop") {
+			*stopSeen = true
+		}
+		if adopted != nil && (replaced || !found && !adopted.Alive()) {
+			return host.Process{}, errs.Wrap(errs.LaunchFailed, errAdoptedGone,
+				fmt.Sprintf("ModAVD 实例 %d 的模拟器（pid %d）在等安卓开机时退出了", i, adopted.PID))
 		}
 		if !time.Now().Before(deadline) {
 			if !booted.IsZero() {
