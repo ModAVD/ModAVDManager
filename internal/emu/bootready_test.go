@@ -610,6 +610,17 @@ func newStartRun(t *testing.T) *startRun {
 	return run
 }
 
+func (s *startRun) checkOrientationSetup(want bool) {
+	s.t.Helper()
+	log, err := os.ReadFile(os.Getenv(fakeAdbLogEnv))
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	if got := strings.Contains(string(log), "wm fixed-to-user-rotation "); got != want {
+		s.t.Errorf("applied boot orientation = %t, want %t", got, want)
+	}
+}
+
 func (s *startRun) guestBoot(id string) {
 	guestBootRead = func(int, bool) (bool, string, bool) { return true, id, false }
 }
@@ -704,9 +715,7 @@ func TestStartPlainAdoptStaysOnline(t *testing.T) {
 	if rec, _ := s.m.readBootRecord(s.i); rec.Orientation != avd.OrientationPortrait {
 		t.Errorf("adopt replaced the launch orientation: %+v", rec)
 	}
-	if strings.Contains(strings.Join(s.logs.Messages(), "\n"), "user_rotation=") {
-		t.Error("adopt reapplied the orientation")
-	}
+	s.checkOrientationSetup(false)
 	if len(seen) == 0 {
 		t.Fatal("no progress step seen")
 	}
@@ -744,9 +753,7 @@ func TestStartAdoptOfUninitializedInstanceIsTracked(t *testing.T) {
 	if in, ok := seen["first_boot"]; !ok || in.Status != StatusStarting || in.SetupStep != "first_boot" {
 		t.Errorf("at first_boot: %+v", seen["first_boot"])
 	}
-	if !strings.Contains(strings.Join(s.logs.Messages(), "\n"), "user_rotation=") {
-		t.Error("first boot missed orientation setup")
-	}
+	s.checkOrientationSetup(true)
 	if in := seen["done"]; in.Status != StatusOnline {
 		t.Errorf("at done: %s", in.Status)
 	}
