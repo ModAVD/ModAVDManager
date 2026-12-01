@@ -386,13 +386,37 @@ func RunSaveUserOrientation(args []string, stderr io.Writer) int {
 	}
 	r, err := root.New(args[0])
 	if err == nil {
-		err = avd.SaveUserOrientation(r, i, args[2])
+		m := New(r, nil)
+		qemu, _ := host.FindProcess(uint32(os.Getppid()))
+		err = m.saveUserOrientation(i, qemu, args[2])
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return errs.ExitCode(err)
 	}
 	return 0
+}
+
+// A successful title-bar turn also supersedes the launch setting of an
+// unfinished cold boot. Only the calling QEMU may change its own setup marker.
+func (m *Manager) saveUserOrientation(i int, qemu host.Process, orientation string) error {
+	if err := avd.SaveUserOrientation(m.Root, i, orientation); err != nil {
+		return err
+	}
+	marker, ok := m.readSetupMarker(i)
+	if !ok || !marker.matches(qemu) {
+		return nil
+	}
+	lock, err := m.lock(context.Background(), i, "start", startLockWait, "正由另一次启动开机或做开机后设置")
+	if err != nil {
+		return err
+	}
+	defer lock.Unlock()
+	if marker, ok = m.readSetupMarker(i); !ok || !marker.matches(qemu) || marker.Orientation == "" {
+		return nil
+	}
+	marker.Orientation = orientation
+	return m.writeSetupMarker(i, marker)
 }
 
 // logTail is the last n non-empty lines of the emulator log joined by " | " (AUTO-MAS _log_tail), for the error when

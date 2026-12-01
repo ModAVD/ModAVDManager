@@ -90,6 +90,7 @@ const (
 func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation string, until time.Time, logPath string,
 	prog *progressor) (afterBootResult, error) {
 	var r afterBootResult
+	var orientationErr error
 	i := inst.Index
 	ports := m.Root.Ports()
 	port := ports.Console(i)
@@ -256,7 +257,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, mode bootSe
 		// 10) A plain adopt keeps this boot's orientation, including a turn made after boot.
 		func() {
 			if mode != setupAdopted || r.FirstBoot {
-				m.setupOrientation(ctx, inst, orientation)
+				orientationErr = m.setupOrientation(ctx, inst, orientation)
 			}
 		},
 		// 10b) hand the clusters the guest freed back to the host, at most once a day (best effort, see autotrim.go)
@@ -280,6 +281,9 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, mode bootSe
 		}
 		prog.readyPercent(k, len(steps))
 		step()
+		if orientationErr != nil {
+			return r, orientationErr
+		}
 	}
 	prog.readyPercent(len(steps), len(steps))
 	return r, ctxErr(ctx)
@@ -697,13 +701,13 @@ func parseStatusLines(out string) map[string]string {
 // A portrait instance lets apps request landscape; a landscape instance keeps
 // its fixed display for automation. Reapply the policy because Android saves
 // fixed-to-user-rotation across boots, including on older portrait instances.
-func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orientation string) {
+func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orientation string) error {
 	i := inst.Index
 	if res := m.shell(ctx, i, "wm set-letterbox-style --isEducationEnabled false", 0); res.Code != 0 {
 		m.Log.Warnf("实例 %d 方向没设好: %s", i, "关信箱引导: "+tail(res.Out, 200))
 	}
 	if orientation == "" {
-		return // Only the letterbox setting is lost on a guest-only reboot.
+		return nil // Only the letterbox setting is lost on a guest-only reboot.
 	}
 	rot := bootUserRotation(inst, orientation)
 	fixed := "enabled"
@@ -712,8 +716,7 @@ func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orie
 	}
 	cmd := fmt.Sprintf("wm user-rotation lock %d && wm fixed-to-user-rotation %s", rot, fixed)
 	if res := m.shell(ctx, i, cmd, 0); res.Code != 0 {
-		m.Log.Warnf("实例 %d 方向没设好: %s", i, "设置方向: "+tail(res.Out, 200))
-		return
+		return errs.Newf(errs.NotReady, "实例 %d 方向没设好: %s", i, "设置方向: "+tail(res.Out, 200))
 	}
 	rotation := m.shell(ctx, i, "dumpsys window displays | grep -m1 -oE mDisplayRotation=ROTATION_[0-9]+", 0)
 	text := "横屏"
@@ -721,6 +724,7 @@ func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orie
 		text = "竖屏"
 	}
 	m.Log.Infof("实例 %d 方向: %s，user_rotation=%d，fixed-to-user-rotation=%s，当前 %s", i, text, rot, fixed, parseRotation(rotation.Out))
+	return nil
 }
 
 // hardware-qemu.ini describes the running canvas. Its initial orientation is the

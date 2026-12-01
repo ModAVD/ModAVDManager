@@ -493,6 +493,12 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// the record at that point (progressor.needReady).
 	begin := func() *readyTracker { return m.beginReady(i, qemu, bootID, roundID) }
 	if mode != setupAdopted || !m.initialized(i) {
+		if mode == setupAdopted {
+			// A failed first setup can be resumed even when another launcher started QEMU.
+			marker = &setupMarker{QemuPID: qemu.PID, QemuCreated: qemu.Created, LogFile: res.LogFile,
+				Orientation: inst.Orientation(), ValidUntil: time.Now().Add(SetupMarkerGrace).Unix(), AliveMS: readyClockMS(), Round: roundID}
+			roundPublished = m.writeSetupMarker(i, *marker) == nil
+		}
 		prog.ready = begin()
 		if prog.ready != nil && mode == setupAdopted {
 			// a take-over that has the first-boot setup to do: the boot screen, after the record (a launched or owed boot has it
@@ -525,7 +531,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// This QEMU already finished a boot setup. Android keeps both the user's
 	// rotation and the app policy across a guest-only reboot. A title-bar
 	// click may have changed them since launch.
-	if mode == setupOwed && previous.names(qemu) {
+	if mode == setupOwed && previous.names(qemu) && marker.Orientation == "" {
 		orientation = ""
 	}
 	ab, err := m.afterBoot(ctx, inst, mode, orientation, owedUntil, res.LogFile, prog)
@@ -969,8 +975,7 @@ func (m *Manager) readSetupMarker(i int) (setupMarker, bool) {
 // setupMarkerWrite stores the marker file (a variable: the tests make it fail).
 var setupMarkerWrite = writeFileReplace
 
-// writeSetupMarker replaces the marker (temp file + rename, so a reader never sees half of it). Only starts write it,
-// under the start lock. A failure costs only the "finish it next time" path: a warning.
+// writeSetupMarker replaces the marker under the start lock (temp file + rename). A failure costs only the "finish it next time" path: a warning.
 func (m *Manager) writeSetupMarker(i int, s setupMarker) error {
 	b, err := json.Marshal(s)
 	if err == nil {
