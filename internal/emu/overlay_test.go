@@ -961,6 +961,48 @@ func TestOverlayMachineKeepsBridgeRestartCovered(t *testing.T) {
 	}
 }
 
+// During the bridge task's first boot the cover says what the instance does, as without a task (not "finishing" while
+// Android boots), on the task's bar; once that boot is set up it stays up, finishing, until the task ends.
+func TestOverlayMachineBridgeTaskFirstBoot(t *testing.T) {
+	start := time.Now()
+	om := newOverlayMachine(start)
+	in := overlayIn{Now: start, QemuFound: true, Tracked: true, WatchAlive: true}
+	for _, tc := range []struct {
+		name             string
+		answered, booted bool
+		setup            bootSetupState
+		task             bridgeBootState
+		stage            string
+		percent          float64
+		startHeld        bool
+	}{
+		{name: "launch", task: bridgeBootState{Step: "launch", Done: 50}, stage: "launch", percent: .05, startHeld: true},
+		{name: "android", answered: true, task: bridgeBootState{Step: "boot", Done: 350}, stage: "android", percent: .35, startHeld: true},
+		{name: "booted, no record", answered: true, booted: true, task: bridgeBootState{Step: "boot", Done: 610},
+			stage: readyStepBoot, percent: .61, startHeld: true},
+		{name: "setup step", answered: true, booted: true, setup: bootSetupState{Step: "tune", Progress: 40},
+			task: bridgeBootState{Step: "tune", Done: 620}, stage: "tune", percent: .62, startHeld: true},
+		{name: "set up, the task goes on", answered: true, booted: true, setup: bootSetupState{Ready: true},
+			task: bridgeBootState{Step: readyStepBoot, Done: 700, SetUp: true}, stage: readyStepBoot, percent: .7},
+		{name: "after a restart", answered: true, booted: true, setup: bootSetupState{Step: "ime", Progress: 60},
+			task: bridgeBootState{Step: "tune", Done: 900, SetUp: true, Restarting: true}, stage: "tune", percent: .9},
+	} {
+		in.Now = in.Now.Add(time.Second)
+		in.Answered, in.Booted, in.Setup, in.StartHeld = tc.answered, tc.booted, tc.setup, tc.startHeld
+		task := tc.task
+		in.BridgeBoot = &task
+		out := om.Next(in)
+		if d := out.Percent - tc.percent; out.Exit || out.Release || out.Done || out.Stage != tc.stage || d > 1e-9 || d < -1e-9 {
+			t.Errorf("%s: %+v, want stage %s at %.2f", tc.name, out, tc.stage, tc.percent)
+		}
+	}
+	in.Now = in.Now.Add(time.Second)
+	in.BridgeBoot, in.Setup = nil, bootSetupState{Ready: true}
+	if out := om.Next(in); !out.Release || !out.Done {
+		t.Errorf("the task ended: %+v", out)
+	}
+}
+
 func TestOverlayMachineLifecycle(t *testing.T) {
 	t0 := time.Date(2026, 11, 27, 22, 0, 0, 0, time.UTC)
 	om := newOverlayMachine(t0)
@@ -1389,7 +1431,7 @@ func TestOverlayRunCoversUntilTheInstanceIsOnline(t *testing.T) {
 
 func TestOverlayRunHoldsItsPlaceBetweenBridgeBoots(t *testing.T) {
 	f := newOverlayFixture(t)
-	lock, free, err := host.TryLock(f.m.lockPath(f.i, bridgeBootLock))
+	lock, free, err := host.TryLock(f.m.lockPath(f.i, bridgeTaskLock))
 	if err != nil || !free {
 		t.Fatalf("startup task lock: %v %v", free, err)
 	}
@@ -1397,6 +1439,13 @@ func TestOverlayRunHoldsItsPlaceBetweenBridgeBoots(t *testing.T) {
 	var current atomic.Pointer[host.Process]
 	first := f.q
 	current.Store(&first)
+	// the instance's qemu as the process scan sees it (the task's restart checks that the old boot still runs)
+	withVar(t, &qemuScan, func([]int) map[int]win.Process {
+		if q := current.Load(); q != nil {
+			return map[int]win.Process{f.i: *q}
+		}
+		return nil
+	})
 	f.run.find = func() (host.Process, bool, error) {
 		if q := current.Load(); q != nil {
 			return *q, true, nil
@@ -1408,7 +1457,11 @@ func TestOverlayRunHoldsItsPlaceBetweenBridgeBoots(t *testing.T) {
 	f.start()
 	f.waitFor("first window covered", 5*time.Second, f.covered)
 	frame := win.GeometryOf(f.emu.Main).Frame
-	job.restart()
+	if err := job.restart(); err != nil {
+		t.Fatal(err)
+	}
+	// a failure below must not leave the restart lock held (the temporary root could not be removed)
+	defer job.finish(nil, nil)
 	f.emu.Hide()
 	current.Store(nil)
 	f.waitFor("stand-alone cover at the original frame", 5*time.Second, func() bool {

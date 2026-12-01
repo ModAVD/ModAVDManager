@@ -6,40 +6,68 @@ import (
 	"os"
 	"path/filepath"
 
+	"modavd/internal/errs"
+	"modavd/internal/host"
 	"modavd/internal/root"
 )
 
-const bridgeBootLock = "bridge-boot"
+// The execution bridge's startup task (ModAVD/ModAVD#327): a start that may install or update the bridge is one task
+// from its launch to its last boot, however many cold boots the bridge takes in between. Two locks:
+//
+//   - bridgeTaskLock is held by the start that owns the task for the task's whole life. The task's state on disk
+//     (bridgeBootPath) counts only while it is held (the boot screen and status read it), and another start of the
+//     instance waits for it. Stop does not look at it: until the task restarts the instance, it is stopped as usual.
+//   - bridgeBootLock is held from the task's first restart (bridgeBoot.restart) until the task ends. A stop that is not
+//     the task's own is errs.Busy then (it would race the relaunch), and a stop under way holds it, so the task does not
+//     restart (and boot again) an instance that is being shut down.
+const (
+	bridgeTaskLock = "bridge-task"
+	bridgeBootLock = "bridge-boot"
+)
 
 // The boot task's own stop calls share its context; an independent stop does not.
 type bridgeBootContextKey struct{}
 
 type bridgeBootState struct {
-	Round      string `json:"round"`
-	Step       string `json:"step"`
-	Done       int    `json:"done"`
-	Restarting bool   `json:"restarting"`
+	Round string `json:"round"`
+	Step  string `json:"step"`
+	Done  int    `json:"done"`
+	// SetUp: the first boot's setup is done; what is left is the bridge's step (and the restarts it takes). From here
+	// on status says starting for the task (the instance must not look online and then start again).
+	SetUp      bool `json:"set_up"`
+	Restarting bool `json:"restarting"`
 }
 
 type bridgeBoot struct {
-	m       *Manager
-	i       int
-	state   bridgeBootState
+	m     *Manager
+	i     int
+	state bridgeBootState
+	// from: where the boot after the last restart begins on the task's bar (the bridge's share ends there)
+	from    int
+	lock    *host.FileLock // bridgeBootLock, from the first restart on
 	forward func(Progress)
 	overlay *overlayHandle
+}
+
+// ownsBridgeTask: a start with opt has a startup task of its own when it wants the bridge. Not a boot watch, not
+// `modavd bridge` (bridgeLocked), not a boot inside a task (bridgeBoot), and not a create's setup: that has its own
+// progress plan (createProgress, which needs every boot's own steps) and runs headless, with no boot screen to keep.
+func ownsBridgeTask(opt StartOptions) bool {
+	return opt.bridgeBoot == nil && opt.watchQemu == nil && !opt.bridgeLocked && !opt.creating
 }
 
 func (m *Manager) bridgeBootPath(i int) string {
 	return filepath.Join(m.Root.AvdHome(), "."+root.AvdName(i)+".bridge-boot.json")
 }
 
+// readBridgeBoot is the task of instance i; ok only while the start that owns it holds bridgeTaskLock.
 func (m *Manager) readBridgeBoot(i int) (bridgeBootState, bool) {
 	var state bridgeBootState
 	data, err := os.ReadFile(m.bridgeBootPath(i))
 	if err != nil || json.Unmarshal(data, &state) != nil || state.Round == "" {
 		return bridgeBootState{}, false
 	}
-	return state, m.lockHeld(i, bridgeBootLock)
+	return state, m.lockHeld(i, bridgeTaskLock)
 }
 
 func (b *bridgeBoot) publish() {
@@ -52,32 +80,59 @@ func (b *bridgeBoot) publish() {
 	}
 }
 
+// progress is the Progress of the task's boots, put on one bar for the whole task (the boot screen, status and the
+// caller read it; ModAVD/ModAVD#383). The first boot keeps its own values. The bridge's step holds the bar where it is
+// (the script says nothing about how far it is). A boot after a restart spreads over the rest of the bar from where
+// the restart put it. A boot's "done" is not the task's: the bar stays below 100 % until finish.
 func (b *bridgeBoot) progress(p Progress) {
-	base, span := 0, 550
+	step, msg, done := p.Step, p.Message, min(max(p.Done, 0), progressTotal)
 	if b.state.Restarting {
-		base, span = 650, 349
+		done = b.from + (progressTotal-1-b.from)*done/progressTotal
 	}
-	done := base + span*p.Percent()/100
-	if p.Step == "done" {
-		p.Step = "tune"
-		p.Message = "正在完成开机设置"
+	switch {
+	case step == "bridge":
+		done = b.state.Done
+	case step == "done":
+		step, msg, done = readyStepBoot, "正在完成开机设置", b.state.Done
+		b.state.SetUp = true
+	case b.state.Restarting && (step == "launch" || step == "boot"):
+		step = "bridge-restart"
 	}
-	if b.state.Restarting && (p.Step == "launch" || p.Step == "boot") {
-		p.Step = "bridge-restart"
-	}
-	// Bridge reports its own phase independently of the per-boot progress reporter.
-	if p.Step == "bridge" {
-		done = 600
-	}
-	b.emit(p.Step, p.Message, done)
+	b.emit(step, msg, min(done, progressTotal-1))
 }
 
-func (b *bridgeBoot) restart() {
+// restart is called right before each bridgeRestart of the task. From the first one until the task ends, a stop that is
+// not the task's own is errs.Busy. errs.Canceled when a stop got there first: one under way holds bridgeBootLock, one
+// that is over has left no qemu. Either way the instance was shut down on purpose (modavd stop, AUTO-MAS stopping its
+// task, the window's ×) and is not booted again. A nil task (a create's setup, `modavd bridge`) has nothing to do.
+func (b *bridgeBoot) restart() error {
 	if b == nil {
-		return
+		return nil
 	}
-	b.state.Restarting = true
-	b.emit("bridge-restart", "正在为执行桥重新开机…", 650)
+	if b.lock == nil {
+		l, ok, err := b.m.tryOperationLock(b.i, bridgeBootLock)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return b.stopped()
+		}
+		b.lock = l
+	}
+	if _, running, err := b.m.qemuOf(b.i); err != nil {
+		return err
+	} else if !running {
+		return b.stopped()
+	}
+	b.state.SetUp, b.state.Restarting = true, true
+	// the first quarter of what is left is the bridge's (its script and the shutdown), the rest the next boot's
+	b.from = b.state.Done + (progressTotal-1-b.state.Done)/4
+	b.emit("bridge-restart", "正在为执行桥重新开机…", b.from)
+	return nil
+}
+
+func (b *bridgeBoot) stopped() error {
+	return errs.Newf(errs.Canceled, "实例 %d 开机途中被关机，不再为执行桥重启", b.i)
 }
 
 func (b *bridgeBoot) emit(step, message string, done int) {
@@ -95,9 +150,17 @@ func (m *Manager) clearBridgeBoot(i int) {
 	}
 }
 
+// finish ends the task (the start that owns it returns res, err): the boot screen gives the windows back now, and a
+// stop is no longer busy.
 func (b *bridgeBoot) finish(res *StartResult, err error) {
 	b.m.clearBridgeBoot(b.i)
-	defer b.overlay.release()
+	defer func() {
+		b.overlay.release()
+		if b.lock != nil {
+			b.lock.Unlock()
+			b.lock = nil
+		}
+	}()
 	if err == nil && res != nil {
 		b.overlay.confirm(overlayConfirmWait)
 		if b.forward != nil {

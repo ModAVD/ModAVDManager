@@ -63,7 +63,7 @@ func (m *Manager) qemuOf(i int) (host.Process, bool, error) {
 }
 
 // StopTargets is a sorted snapshot of this root's running instances and instances
-// busy with creation or bridge boots, including gaps without qemu. The process
+// busy with creation or a bridge task's restart, including gaps without qemu. The process
 // scan, metadata and locks need no adb: List would start the private server and
 // ask each instance, up to 5 s out of a 30 s shutdown budget.
 func (m *Manager) StopTargets(ctx context.Context) ([]int, error) {
@@ -210,7 +210,10 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 		info.SetupUnfinished = setup.Unfinished
 	}
 	info.Busy = busyOf(m.stopping(i), startHeld, m.lockHeld(i, "bridge"))
-	if task, ok := m.readBridgeBoot(i); booted == nil && ok {
+	// The bridge's startup task (bridgeboot.go): during its first boot the boot speaks for itself as above; once that
+	// boot is set up, the task is starting until it ends (the bridge's step, its restarts, the gaps without qemu), on
+	// the task's one bar.
+	if task, ok := m.readBridgeBoot(i); booted == nil && ok && (task.SetUp || task.Restarting) {
 		info.Status, info.Busy = StatusStarting, "starting"
 		info.SetupStep, info.SetupProgress, info.SetupUnfinished = task.Step, task.Done*100/progressTotal, ""
 		if task.Restarting && !info.Booted {

@@ -1086,9 +1086,16 @@ func (om *overlayMachine) Next(in overlayIn) overlayOut {
 		}
 		return out
 	}
+	// The bridge's startup task (bridgeboot.go): the bar is the task's, and only the task ends the cover. The stage is
+	// the task's own for what the instance cannot show (the bridge's step, the boots after a restart); during the first
+	// boot it is what the instance shows, as without a task.
 	if task := in.BridgeBoot; task != nil && in.Now.Sub(om.started) < 2*overlayHardCap()+bridgeScriptTimeout {
-		out.Stage, out.Percent = task.Step, float64(task.Done)/progressTotal
-		out.Restarting = restarting
+		out.Percent, out.Restarting = float64(task.Done)/progressTotal, restarting
+		if restarting || task.Step == "bridge" {
+			out.Stage = task.Step
+		} else {
+			out.Stage = bridgeTaskStage(in)
+		}
 		om.lastStage = out.Stage
 		return out
 	}
@@ -1116,6 +1123,20 @@ func (om *overlayMachine) Next(in overlayIn) overlayOut {
 	}
 	om.lastStage = out.Stage
 	return out
+}
+
+// bridgeTaskStage is the stage of a look during a bridge task's first boot, by the rules without a task: launch,
+// android, the setup's step; and finishing ("boot") once the setup is done while the task goes on.
+func bridgeTaskStage(in overlayIn) string {
+	switch {
+	case in.Booted && !in.Setup.Ready && in.Setup.Step != "":
+		return in.Setup.Step
+	case in.Booted:
+		return readyStepBoot
+	case in.Answered:
+		return "android"
+	}
+	return "launch"
 }
 
 // overlayTitle is the main line of the cover for a stage, in the manager's language.

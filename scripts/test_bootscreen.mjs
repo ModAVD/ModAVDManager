@@ -8,6 +8,12 @@ test('bridge restart retains progress while the emulator process is gone', () =>
   assert.equal(bootFraction(instance), 0.65);
 });
 
+test('the bridge step shows the startup task bar, as the overlay does', () => {
+  const instance = { running: true, booted: true, setup_step: 'bridge', setup_progress: 70 };
+  assert.equal(bootStage(instance), 'bridge');
+  assert.equal(bootFraction(instance), 0.7);
+});
+
 test('the bar is the setup percentage; before the setup says anything it is indeterminate (null)', () => {
   assert.equal(bootFraction(null), null);
   assert.equal(bootFraction({ running: false }), null);

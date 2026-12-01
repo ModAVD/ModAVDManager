@@ -153,8 +153,10 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	mm := m.withLog(col.Sink())
 	// The execution bridge (bridge.go): an instance this start launches gets its boot marker first (bridgeMarker).
 	bridge := opt.watchQemu == nil && !opt.NoBridge && m.bridgeWanted(i, inst.Config)
-	if opt.bridgeBoot == nil && opt.watchQemu == nil && !opt.bridgeLocked && (bridge || m.lockHeld(i, bridgeBootLock)) {
-		lock, err := m.lock(ctx, i, bridgeBootLock, startLockWait, "另一次开机任务尚未结束")
+	if ownsBridgeTask(opt) && (bridge || m.lockHeld(i, bridgeTaskLock)) {
+		// One startup task per instance (bridgeboot.go): a start waits for another one's task (its restarts, its boot
+		// screen) to end. Only the task's own lock: a stop is not held up by it.
+		lock, err := m.lock(ctx, i, bridgeTaskLock, startLockWait, "另一次开机任务尚未结束")
 		if err != nil {
 			return nil, err
 		}
@@ -171,7 +173,9 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 			opt.bridgeBoot, opt.Progress = task, task.progress
 			ctx = context.WithValue(ctx, bridgeBootContextKey{}, task)
 		} else {
+			// what a task whose start was killed left behind
 			m.clearBridgeBoot(i)
+			lock.Unlock()
 		}
 	}
 	opt.bridgeMarker = bridge
@@ -223,7 +227,9 @@ func (m *Manager) afterStartBridge(ctx context.Context, i int, opt StartOptions,
 	// does not switch (StartOptions.Window), so this is never an adopt.
 	if opt.Window && res.Launched && !res.launchWindow {
 		m.Log.Infof("ModAVD 实例 %d 准备阶段无头开机已做完，关机后按要求带窗口开机", i)
-		opt.bridgeBoot.restart()
+		if err := opt.bridgeBoot.restart(); err != nil {
+			return nil, err
+		}
 		r, err := m.bridgeRestart(ctx, i, StartOptions{Window: true, Timeout: opt.Timeout, Progress: opt.Progress,
 			creating: opt.creating, bridgeBoot: opt.bridgeBoot})
 		if err != nil {
