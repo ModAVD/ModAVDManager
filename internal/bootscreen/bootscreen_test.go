@@ -494,19 +494,30 @@ func TestDumpPreview(t *testing.T) {
 		{"p040-small", 640, 360, State{Progress: 0.4, Elapsed: 2300 * time.Millisecond}, step},
 		{"indeterminate", 1280, 720, State{Indeterminate: true, Elapsed: 1200 * time.Millisecond}, "正在启动模拟器…"},
 	}
-	s := NewScreen(false)
+	// an instance set to portrait (ModAVD/ModAVD#364): its window starts landscape and turns once Android has booted
+	portraitShots := []shot{
+		{"portrait-p040-854x480", 854, 480, State{Progress: 0.4, Elapsed: 2300 * time.Millisecond}, step},
+		{"portrait-p040-480x854", 480, 854, State{Progress: 0.4, Elapsed: 2300 * time.Millisecond}, step},
+		{"portrait-p080-720x1280", 720, 1280, State{Progress: 0.8, Elapsed: 3100 * time.Millisecond}, step},
+		{"portrait-done-410-480x854", 480, 854, State{Progress: 1, Elapsed: 4400 * time.Millisecond, Done: true, DoneFor: 410 * time.Millisecond}, "准备好了"},
+	}
 	meta := map[string]any{}
-	for _, sh := range shots {
-		sh.st.Step = sh.step
-		img, labels := frame(t, s, sh.w, sh.h, sh.st)
-		var b bytes.Buffer
-		if err := png.Encode(&b, img); err != nil {
-			t.Fatal(err)
+	for _, set := range []struct {
+		s     Screen
+		shots []shot
+	}{{NewScreen(false), shots}, {NewScreen(true), portraitShots}} {
+		for _, sh := range set.shots {
+			sh.st.Step = sh.step
+			img, labels := frame(t, set.s, sh.w, sh.h, sh.st)
+			var b bytes.Buffer
+			if err := png.Encode(&b, img); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, sh.name+".png"), b.Bytes(), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			meta[sh.name] = map[string]any{"labels": labels, "fade": Fade(sh.st)}
 		}
-		if err := os.WriteFile(filepath.Join(dir, sh.name+".png"), b.Bytes(), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		meta[sh.name] = map[string]any{"labels": labels, "fade": Fade(sh.st)}
 	}
 	j, _ := json.MarshalIndent(meta, "", " ")
 	if err := os.WriteFile(filepath.Join(dir, "labels.json"), j, 0o644); err != nil {
