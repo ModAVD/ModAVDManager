@@ -120,6 +120,7 @@ var tscNoWatchdogArgs = []string{"-append", "tsc=nowatchdog"}
 // launchPlan is what prepareLaunch settled before emulator.exe is started.
 type launchPlan struct {
 	args     []string
+	env      []string // added to emulatorEnv: KeepGuestTimeZoneEnv (regionalLaunch)
 	logPath  string
 	memoryMB int
 }
@@ -210,7 +211,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, memoryM
 	sound := avd.SoundMeta(m.Root.InstanceMeta(i))
 	args := buildLaunchArgs(inst.Name, port, memoryMB,
 		launchOptions{headless: headless, sound: sound, savePath: m.screenshotSavePath()}, m.syncIOQemuArgs(inst)...)
-	regionalArgs, err := m.regionalLaunch(i)
+	regionalArgs, regionalEnv, err := m.regionalLaunch(i)
 	if err != nil {
 		return nil, err
 	}
@@ -242,9 +243,13 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, memoryM
 	if sound {
 		card = "带声卡"
 	}
-	m.Log.Infof("启动 ModAVD 实例 %d（%s，%dp %d Hz，%d MB / %s 核，%s%s，ANDROID_EMU_VK_HIDE_REBAR=%s）: emulator %s",
-		i, mode, inst.Resolution(), inst.FPS(), memoryMB, cpu, balloon, card, hideRebar, strings.Join(args, " "))
-	return &launchPlan{args: args, logPath: logPath, memoryMB: memoryMB}, nil
+	extra := ""
+	if len(regionalEnv) > 0 {
+		extra = "，" + strings.Join(regionalEnv, "，")
+	}
+	m.Log.Infof("启动 ModAVD 实例 %d（%s，%dp %d Hz，%d MB / %s 核，%s%s，ANDROID_EMU_VK_HIDE_REBAR=%s%s）: emulator %s",
+		i, mode, inst.Resolution(), inst.FPS(), memoryMB, cpu, balloon, card, hideRebar, extra, strings.Join(args, " "))
+	return &launchPlan{args: args, env: regionalEnv, logPath: logPath, memoryMB: memoryMB}, nil
 }
 
 // otherRootInstance is the process listening on one of instance i's ports in plan (console, adb, gRPC) when it is the
@@ -343,7 +348,7 @@ func (m *Manager) startEmulator(i int, plan *launchPlan) (host.Process, error) {
 	}
 	p, err := host.StartOrphan(exe, plan.args, host.StartOptions{
 		Dir:        filepath.Dir(exe),
-		Env:        m.emulatorEnv(i, cache),
+		Env:        m.emulatorEnv(i, cache, plan.env...),
 		OutputPath: plan.logPath,
 	})
 	if err != nil {
@@ -363,13 +368,21 @@ func (m *Manager) startEmulator(i int, plan *launchPlan) (host.Process, error) {
 // Darwin keeps unified memory host-visible and does not inject the NVIDIA cache
 // settings. The backend keeps the last environment entry for each name, using
 // the platform's case rules, so these override inherited values.
-func (m *Manager) emulatorEnv(i int, shaderCache string) []string {
-	env := append(m.ADB.Env(), emulatorGPUEnv(shaderCache)...)
+//
+// extra is the launch's own (launchPlan.env, regionalLaunch). KeepGuestTimeZoneEnv is never inherited: only
+// regionalLaunch decides it, so a boot that has to set the time zone does not get it from modavd's own environment.
+func (m *Manager) emulatorEnv(i int, shaderCache string, extra ...string) []string {
+	env := slices.DeleteFunc(m.ADB.Env(), func(kv string) bool {
+		key, _, _ := strings.Cut(kv, "=")
+		return strings.EqualFold(key, KeepGuestTimeZoneEnv)
+	})
+	env = append(env, emulatorGPUEnv(shaderCache)...)
 	// Both the GUI and CLI handle the callback, even when --root points at
 	// another installation which has an older CLI or no CLI of its own.
 	exe, _ := os.Executable()
-	return append(env, "MODAVD_CLI="+exe,
+	env = append(env, "MODAVD_CLI="+exe,
 		root.EnvRoot+"="+m.Root.Dir, "MODAVD_INSTANCE_INDEX="+strconv.Itoa(i))
+	return append(env, extra...)
 }
 
 const SaveUserOrientationArg = "__save-user-orientation"

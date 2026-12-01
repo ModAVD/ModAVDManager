@@ -94,7 +94,7 @@ var (
 	optOrientation   = flagSpec{"orientation", kindString, "landscape|portrait", "方向：landscape 横屏（默认），portrait 竖屏（MAA 等自动化任务要横屏）"}
 	optFPS           = flagSpec{"fps", kindInt, "F", "帧率：15、30 或 60，默认 60；别的值落到往下最近的一档（1–14 取 15，高于 60 取 60）"}
 	optLanguage      = flagSpec{"language", kindString, "host|preserve|语言", "Windows：host 按宿主界面语言设置一次，preserve 保持安卓语言，或指定 zh-CN、en-US 等语言"}
-	optTimeZone      = flagSpec{"timezone", kindString, "host|preserve|IANA", "Windows：host 每次冷启动跟随宿主，preserve 沿用原行为，或指定 Asia/Shanghai、Etc/UTC 等 IANA 时区"}
+	optTimeZone      = flagSpec{"timezone", kindString, "host|preserve|IANA", "Windows：只设一次，在新建后第一次开机（set 改了就在下次开机），之后保留安卓里的修改（旧版模拟器每次开机仍会重设）。host 按宿主时区；preserve 管理器不传时区，由模拟器自己判断（Windows 上模拟器认不出宿主时区，安卓会用 GMT）；或指定 Asia/Shanghai、Etc/UTC 等 IANA 时区"}
 	optDiagnostics   = flagSpec{"diagnostics", kindString, "on|off", "诊断模式：即时增加日志保留；off 立即删回平常规则"}
 	optAppKeepalive  = flagSpec{"app-keepalive", kindString, "on|off", "应用保活：默认 off，第三方应用连续在后台满 60 秒后结束；on 保留后台应用。下次开机生效。"}
 	optSound         = flagSpec{"sound", kindString, "on|off", "声音：on 下次开机起带声卡、电脑出声（会多占一些 CPU），off 照旧不带（默认）"}
@@ -239,7 +239,7 @@ func init() {
 		},
 		{
 			name: "regional", args: "<i>", summary: "查看实例语言和时区（Windows）",
-			details:  "分别显示管理器设置、宿主值和安卓当前值。关机或读不到客体时，当前值留空。语言只在显式设置或新建时设置一次，时区在冷启动时生效。",
+			details:  "分别显示管理器设置、宿主值和安卓当前值。关机或读不到客体时，当前值留空。语言和时区都只设一次：新建后第一次开机，或 set 改过后的下次开机，之后由安卓自己管。",
 			posNames: []string{"实例编号"}, minPos: 1, maxPos: 1,
 			run: runRegional, human: humanOf(formatRegional),
 		},
