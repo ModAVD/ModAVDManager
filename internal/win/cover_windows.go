@@ -659,7 +659,7 @@ func (o *Overlay) Sync(specs []CoverSpec) {
 			if top != 0 && top-1 <= uintptr(max(s.Rect.Height(), 0)) && (c.input.accepted || o.pass) {
 				s.Rect.Top += int32(top - 1)
 				if c.input.accepted && s.Show {
-					o.header.remember(s.Owner, s.Rect.Top)
+					o.header.remember(s.Owner, int32(top-1))
 				}
 			}
 		} else if !s.Main && showToolbar {

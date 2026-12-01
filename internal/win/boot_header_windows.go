@@ -30,11 +30,11 @@ type bootHeader struct {
 	frame  atomic.Pointer[bootHeaderFrame]
 }
 
-func (b *bootHeader) remember(owner uintptr, contentTopOnScreen int32) {
+func (b *bootHeader) remember(owner uintptr, clientInset int32) {
 	g := GeometryOf(owner)
 	source := bootHeaderSource{
 		owner: owner, pid: WindowProcessID(owner), width: g.Frame.Width(), height: g.Frame.Height(),
-		strip: int(contentTopOnScreen - g.Frame.Top),
+		strip: int(g.Client.Top - g.Frame.Top + clientInset),
 	}
 	if !g.Visible || g.Minimized || source.pid == 0 || source.width < 1 || source.width > 16384 ||
 		source.strip < 1 || source.strip >= source.height || source.strip > 512 {

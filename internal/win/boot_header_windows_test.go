@@ -32,7 +32,7 @@ func TestDetachedBootCoverKeepsOldHeaderAndContentSize(t *testing.T) {
 	h.on(func(o *Overlay) {
 		o.Sync([]CoverSpec{{Owner: f.Main, Rect: frame, Show: true, Main: true}})
 		// This off-screen test window answers PrintWindow as Qt would.
-		o.header.remember(o.CoverOf(f.Main), frame.Top+strip)
+		o.header.remember(o.CoverOf(f.Main), strip)
 	})
 	deadline := time.Now().Add(4 * time.Second)
 	for h.o.header.frame.Load() == nil {
