@@ -485,6 +485,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 
 	// This context covers one boot. A bridge restart afterwards has its own
 	// setup and keeps the caller's original context.
+	startCtx := ctx
 	ctx, cancelSetup := context.WithCancelCause(ctx)
 	defer cancelSetup(nil)
 	waitedQemu := qemu
@@ -616,19 +617,6 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		}
 		m.Log.Warnf("实例 %d 开机后 /sdcard 在 %.0f 秒内一直写不进文件；先返回，稍后再写", i, sdcardMountWait.Seconds())
 	}
-	// the first-boot setup changed mas-avd.json (initialized, launcher, renderer): build the result from disk again
-	if fresh, err := m.instance(i); err == nil {
-		inst = fresh
-	}
-	booted := true
-	res.Instance = m.instanceInfo(ctx, inst, &qemu, &booted)
-	if res.Instance.Busy == "starting" {
-		// that start lock is ours, and this start is done
-		res.Instance.Busy = ""
-	}
-	if stopped := setupStopped(); stopped != nil {
-		return nil, stopped
-	}
 	// The setup is done: status reports online from here, and the boot record below lets the boot watch register the
 	// instance with the default adb server.
 	prog.ready.finish()
@@ -646,6 +634,18 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// start is about to return
 	overlay.confirm(overlayConfirmWait)
 
+	// the first-boot setup changed mas-avd.json (initialized, launcher, renderer): build the result from disk again.
+	// After the boot screen is gone, and on the caller's context: a window closed from here on is an ordinary stop of a
+	// start that is complete.
+	if fresh, err := m.instance(i); err == nil {
+		inst = fresh
+	}
+	booted := true
+	res.Instance = m.instanceInfo(startCtx, inst, &qemu, &booted)
+	if res.Instance.Busy == "starting" {
+		// that start lock is ours, and this start is done
+		res.Instance.Busy = ""
+	}
 	res.TotalSeconds = time.Since(t0).Seconds()
 	prog.emit("done", fmt.Sprintf("实例 %d 已就绪（共 %.1f 秒）", i, res.TotalSeconds), progressTotal)
 	return res, nil
