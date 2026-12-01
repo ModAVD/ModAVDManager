@@ -429,6 +429,7 @@ async function shoot(c) {
     ok = true;
     if (c.inst.status !== 'online' || !c.el.isConnected) return;
     const old = c.url;
+    c.img.classList.toggle('portrait', im.naturalHeight > im.naturalWidth);
     c.img.src = c.url = url;
     url = null;
     if (old) URL.revokeObjectURL(old);
@@ -455,5 +456,6 @@ function dropShot(c) {
   URL.revokeObjectURL(c.url);
   c.url = null;
   c.img.removeAttribute('src');
+  c.img.classList.remove('portrait');
   c.screen.classList.remove('has-shot');
 }
