@@ -1,3 +1,6 @@
+# Copyright 2026 Ji Mao Cai
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 # Runs in Windows PowerShell 5.1, on stdin like cim.ps1. Only emit disk identity by
 # number/bus, timestamps and event kinds. Event XML can contain filenames and serials.
 $ErrorActionPreference = 'Stop'

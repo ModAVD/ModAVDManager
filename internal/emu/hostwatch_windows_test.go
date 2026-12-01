@@ -1,3 +1,6 @@
+// Copyright 2026 Ji Mao Cai
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 package emu
 
 import (
@@ -12,11 +15,12 @@ import (
 
 	"modavd/internal/host"
 	"modavd/internal/hostsample"
+	"modavd/internal/testutil"
 )
 
 func TestHostWatchCheckpointGapAndExit(t *testing.T) {
-	h := hostHistory{dir: t.TempDir()}
-	requests := t.TempDir()
+	h := hostHistory{dir: testutil.TempDir(t)}
+	requests := testutil.TempDir(t)
 	at := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	sample := func() hostsample.Metrics { return hostsample.Metrics{GPU: hostsample.GPU{Status: "timeout"}} }
 	tick := func(ended bool) {
@@ -86,7 +90,7 @@ func TestHostWatchCheckpointGapAndExit(t *testing.T) {
 }
 
 func TestHostWatchLogTrigger(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "qemu.log")
+	path := filepath.Join(testutil.TempDir(t), "qemu.log")
 	f, err := os.Create(path)
 	if err != nil {
 		t.Fatal(err)
@@ -141,8 +145,8 @@ func TestDeleteClearsLastStop(t *testing.T) {
 }
 
 func TestHostWatchRetriesOriginalGapWindow(t *testing.T) {
-	h := hostHistory{dir: t.TempDir()}
-	requests := t.TempDir()
+	h := hostHistory{dir: testutil.TempDir(t)}
+	requests := testutil.TempDir(t)
 	origin := time.Now()
 	at := origin
 	sample := func() hostsample.Metrics { return hostsample.Metrics{} }
@@ -186,7 +190,7 @@ func TestHostWatchRetriesOriginalGapWindow(t *testing.T) {
 }
 
 func TestHostWatchProtectsCheckpointDuringPromotionFailure(t *testing.T) {
-	h := hostHistory{dir: t.TempDir()}
+	h := hostHistory{dir: testutil.TempDir(t)}
 	origin := time.Now()
 	h.add(hostsample.Reading{At: origin})
 	if err := h.checkpoint("checkpoint", origin); err != nil {
@@ -218,7 +222,7 @@ func TestHostWatchProtectsCheckpointDuringPromotionFailure(t *testing.T) {
 }
 
 func TestHostWatchRecoveredRequestsUseOriginalSession(t *testing.T) {
-	logs, requests := t.TempDir(), t.TempDir()
+	logs, requests := testutil.TempDir(t), testutil.TempDir(t)
 	oldAt := time.Now().UTC().Truncate(time.Second)
 	h := hostHistory{dir: logs}
 	h.add(hostsample.Reading{At: oldAt})
@@ -283,7 +287,7 @@ func denyHostReads(t *testing.T, path string) func() {
 }
 
 func TestHostWatchReadFailuresRetryWithoutDiscardingEvidence(t *testing.T) {
-	logs, requests := t.TempDir(), t.TempDir()
+	logs, requests := testutil.TempDir(t), testutil.TempDir(t)
 	at := time.Now().UTC()
 	h := hostHistory{dir: logs}
 	h.add(hostsample.Reading{At: at})
@@ -331,8 +335,8 @@ func TestHostWatchReadFailuresRetryWithoutDiscardingEvidence(t *testing.T) {
 }
 
 func TestHostWatchRepeatedGapsWhileWritesFail(t *testing.T) {
-	h := hostHistory{dir: t.TempDir()}
-	requests := t.TempDir()
+	h := hostHistory{dir: testutil.TempDir(t)}
+	requests := testutil.TempDir(t)
 	start := time.Now().UTC()
 	now := start
 	tick := func() error {

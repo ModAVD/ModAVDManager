@@ -1,3 +1,6 @@
+// Copyright 2026 Ji Mao Cai
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 package report
 
 import (
