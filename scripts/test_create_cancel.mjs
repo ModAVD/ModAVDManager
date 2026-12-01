@@ -132,7 +132,7 @@ function descendants(root) {
   return root.childNodes.flatMap(x => x instanceof Element ? [x, ...descendants(x)] : []);
 }
 
-async function settingsHarness({ diagnostics = true, running = true, get, patch, bossKeys = { supported: true, taken: [] }, checkTaken = () => false } = {}) {
+async function settingsHarness({ diagnostics = true, running = true, get, patch, config, bossKeys = { supported: true, taken: [] }, checkTaken = () => false } = {}) {
   const requests = [], dialogs = [], toasts = [], errors = [];
   const noop = () => {};
   const h = (tag, props, ...kids) => {
@@ -217,14 +217,14 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
       }, { context })
       : new vm.SourceTextModule(text + (name === 'cards.js' ? '\nexport { makeCard, updateCard };' : ''), { context });
     cache.set(name, mod);
-    await mod.link(specifier => load(specifier.replace(/^\.\//, '')));
     return mod;
   }
   const cards = await load('cards.js');
+  await cards.link(specifier => load(specifier.replace(/^\.\//, '')));
   await cards.evaluate();
   state = cache.get('store.js').namespace.S;
   const inst = { index: 3, name: 'mas_3', title: 'mas_3', status: running ? 'online' : 'offline', running, initialized: true, diagnostics, boss_key: 'Ctrl+Alt+Shift+3',
-    config: { memory_mb: 6144, cpu: 6, fps: 60, resolution: 1080, data_partition_gb: 64 }, ports: {}, screencap: {} };
+    config: { memory_mb: 6144, cpu: 6, fps: 60, resolution: 1080, data_partition_gb: 64, ...config }, ports: {}, screencap: {} };
   state.list = { instances: [inst] };
   cache.get('forms.js').namespace.openSettings(3);
   const settings = dialogs[0];
@@ -238,6 +238,12 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
     toggle(on) { this.control('s-diagnostics').checked = on; settings.form.dispatch('change'); },
     radio(name, value) {
       for (const el of descendants(settings.form).filter(x => x.name === name)) el.checked = String(el.value) === String(value);
+      settings.form.dispatch('change');
+    },
+    select(id, value) {
+      const control = this.control(id);
+      control.value = String(value);
+      control.dispatch('change');
       settings.form.dispatch('change');
     },
     submit: () => settings.options.onSubmit(),
@@ -557,4 +563,44 @@ test('the new-instance dialog has the same three steps, 60 by default, and sends
   await turn();
   const post = h.requests.find((x) => x.method === 'POST' && x.path === '/api/instances');
   assert.equal(post.body.fps, 15);
+  assert.equal(post.body.resolution, 1080);
+  assert.equal(post.body.dpi, 280);
+});
+
+test('legacy DPI shows the effective value and is omitted when another setting changes', async () => {
+  for (const dpi_setting of [undefined, 0]) {
+    const h = await settingsHarness({ config: { resolution: 720, dpi_setting } });
+    assert.equal(h.control('s-dpi').value, '240');
+    await h.submit();
+    assert.deepEqual(h.requests, []);
+    h.select('s-orientation', 'portrait');
+    await h.submit();
+    assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { orientation: 'portrait' } }]);
+  }
+});
+
+test('changing resolution sets its default DPI, which can then be overridden', async () => {
+  const h = await settingsHarness({ config: { resolution: 720, dpi_setting: 320, orientation: 'portrait' } });
+  assert.equal(h.control('s-dpi').value, '320');
+  h.select('s-resolution', 1080);
+  assert.equal(h.control('s-dpi').value, '280');
+  assert.equal(h.control('s-orientation').value, 'portrait');
+  h.select('s-dpi', 480);
+  await h.submit();
+  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { resolution: 1080, dpi: 480 } }]);
+});
+
+test('changing resolution saves a concrete DPI even if it matches the initial effective value', async () => {
+  const h = await settingsHarness({ config: { dpi_setting: 240 } });
+  h.select('s-resolution', 720);
+  assert.equal(h.control('s-dpi').value, '240');
+  await h.submit();
+  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { resolution: 720, dpi: 240 } }]);
+});
+
+test('changing only DPI leaves the resolution untouched', async () => {
+  const h = await settingsHarness({ config: { dpi_setting: 0 } });
+  h.select('s-dpi', 400);
+  await h.submit();
+  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { dpi: 400 } }]);
 });
