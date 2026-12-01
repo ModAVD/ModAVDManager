@@ -122,3 +122,30 @@ func TestImportGameRemovesStaleDirsBeforeCopying(t *testing.T) {
 		})
 	}
 }
+
+// A MuMu source keeps some games in /pcgame/game-app/<random>.apk with no base.apk. The single APK installs as is.
+func TestImportGameFromSinglePCGameAPK(t *testing.T) {
+	fakeStream(t, func(read, write string) int { return 100 })
+	src, dst := flowGuests(t, false)
+	orig := src.reply
+	src.reply = func(script string) (string, error) {
+		switch {
+		case strings.Contains(script, "pm path --user 0"):
+			return "package:/pcgame/game-app/Yxmrfz2.apk\n", nil
+		case strings.Contains(script, "sha256sum"):
+			return flowSum + "  /pcgame/game-app/Yxmrfz2.apk\n", nil
+		}
+		return orig(script)
+	}
+	res, err := importGame(context.Background(), src.device(), dst.device(), ImportGame{Package: "example.game"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.APKBytes != 100 {
+		t.Fatalf("result=%+v", res)
+	}
+	i := dst.index("pm install")
+	if i < 0 || !strings.Contains(dst.scripts[i], "/Yxmrfz2.apk") || strings.Contains(dst.scripts[i], "base.apk") {
+		t.Fatalf("install at %d: %q", i, dst.scripts)
+	}
+}

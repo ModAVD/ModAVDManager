@@ -37,13 +37,14 @@ func apkPaths(ctx context.Context, d importDevice, pkg string) ([]string, error)
 	for _, line := range strings.Fields(out) {
 		f, ok := strings.CutPrefix(line, "package:")
 		name := path.Base(f)
-		if !ok || !strings.HasPrefix(f, "/data/app/") || !resourcePath(strings.TrimPrefix(f, "/")) || !strings.HasSuffix(name, ".apk") || names[name] {
+		if !ok || !strings.HasPrefix(f, "/") || !resourcePath(strings.TrimPrefix(f, "/")) || !strings.HasSuffix(name, ".apk") || names[name] {
 			return nil, fmt.Errorf("pm path: %q", line)
 		}
 		names[name] = true
 		files = append(files, f)
 	}
-	if !names["base.apk"] {
+	// MuMu installs some games as one /pcgame/game-app/<random>.apk with no base.apk. A single APK is the whole app.
+	if !names["base.apk"] && len(files) != 1 {
 		return nil, fmt.Errorf("pm path %s: base.apk", pkg)
 	}
 	sort.Slice(files, func(i, j int) bool { return path.Base(files[i]) < path.Base(files[j]) })
