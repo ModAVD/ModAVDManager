@@ -403,6 +403,7 @@ func (m *Manager) rootInfo() RootInfo {
 	info := RootInfo{
 		RegionalSupported:   root.CurrentPlatform().Windows(),
 		GameImportSupported: root.CurrentPlatform().Windows(),
+		HomepageSupported:   root.CurrentPlatform().Windows(),
 		Root:                m.Root.Dir,
 		SDK:                 m.Root.RuntimeSDK(),
 		LocalSDK:            m.Root.LocalSDKRoot() != "",

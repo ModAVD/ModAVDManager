@@ -16,7 +16,7 @@ import (
 )
 
 func TestOpenUnsupportedBeforeSideEffects(t *testing.T) {
-	for _, body := range []string{`{"what":"root"}`, `{"what":"logs"}`, `{"what":"instance","index":1}`} {
+	for _, body := range []string{`{"what":"root"}`, `{"what":"logs"}`, `{"what":"instance","index":1}`, `{"what":"homepage"}`} {
 		t.Run(body, func(t *testing.T) {
 			r, err := root.New(testutil.TempDir(t))
 			if err != nil {

@@ -419,6 +419,10 @@ button { -webkit-tap-highlight-color: transparent; }
 }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: none; }
 .brand img { width: 28px; height: 28px; border-radius: 7px; box-shadow: 0 1px 2px rgba(40, 20, 15, .25); }
+.brand-link { display: flex; align-items: center; gap: 10px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: default; }
+.brand-link:not(:disabled) { cursor: pointer; border-radius: 7px; }
+.brand-link:not(:disabled):hover .brand-name { text-decoration: underline; }
+.brand-link:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 3px; }
 .brand-name { font-size: 15px; font-weight: 600; letter-spacing: .01em; }
 .brand-ver {
   padding: 2px 8px; border-radius: 6px; background: var(--ver-bg);
