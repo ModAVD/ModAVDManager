@@ -1187,6 +1187,33 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 	return applied, nil
 }
 
+// SaveUserOrientation records a successful title-bar click while the instance runs.
+// An older, naturally tall canvas needs its existing dimensions exchanged for the
+// next boot, which applies orientation to a landscape canvas.
+func SaveUserOrientation(r *root.Root, i int, orientation string) error {
+	if !slices.Contains(OrientationChoices, orientation) {
+		return errs.New(errs.InvalidArgument, "方向只能选 landscape（横屏）或 portrait（竖屏）")
+	}
+	l, err := r.LockInstanceConfig(i)
+	if err != nil {
+		return err
+	}
+	defer l.Unlock()
+	path := ConfigPath(r, i)
+	cfg, err := ReadIni(path)
+	if err != nil || cfg.Len() == 0 {
+		return configUnreadable(i, err)
+	}
+	w, wok := intOrNone(cfg.Value("hw.lcd.width"))
+	h, hok := intOrNone(cfg.Value("hw.lcd.height"))
+	if wok && hok && h > w {
+		cfg.Set("hw.lcd.width", strconv.Itoa(h))
+		cfg.Set("hw.lcd.height", strconv.Itoa(w))
+	}
+	cfg.Set("hw.initialOrientation", orientation)
+	return WriteIni(path, cfg)
+}
+
 // configUnreadable is AUTO-MAS's "实例 mas_<i> 的配置读不出" (raised for a missing, unreadable or empty config.ini).
 // The code is errs.NotFound when the file (or the instance directory) is not there, else errs.Internal.
 func configUnreadable(i int, cause error) error {

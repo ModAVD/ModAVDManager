@@ -132,7 +132,7 @@ function descendants(root) {
   return root.childNodes.flatMap(x => x instanceof Element ? [x, ...descendants(x)] : []);
 }
 
-async function settingsHarness({ diagnostics = true, running = true, get, patch, config, bossKeys = { supported: true, taken: [] }, checkTaken = () => false } = {}) {
+async function settingsHarness({ diagnostics = true, running = true, get, patch, config, bossKeys = { supported: true, taken: [] }, checkTaken = () => false, requestAnimationFrame = () => {} } = {}) {
   const requests = [], dialogs = [], toasts = [], errors = [];
   const noop = () => {};
   const h = (tag, props, ...kids) => {
@@ -154,7 +154,11 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
     const inputs = descendants(form).filter(x => x.tagName === 'INPUT');
     form.elements = {};
     for (const name of new Set(inputs.filter(x => x.name).map(x => x.name))) {
-      Object.defineProperty(form.elements, name, { get: () => ({ value: inputs.find(x => x.name === name && x.checked)?.value ?? '' }) });
+      const group = inputs.filter(x => x.name === name);
+      form.elements[name] = {
+        get value() { return group.find(x => x.checked)?.value ?? ''; },
+        set value(v) { for (const input of group) input.checked = input.value === v; },
+      };
     }
     const ctl = { form, options, busy: false, onClose: [], closed: false,
       close() { if (!this.closed) { this.closed = true; for (const fn of this.onClose) fn(); } },
@@ -163,7 +167,7 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
     return ctl;
   };
   // what cards.js's initGrid touches, so that makeCard builds a whole card
-  const context = vm.createContext({ requestAnimationFrame: noop, setInterval: noop, addEventListener: noop,
+  const context = vm.createContext({ requestAnimationFrame, setInterval: noop, addEventListener: noop,
     IntersectionObserver: class { observe() {} unobserve() {} },
     document: { visibilityState: 'hidden', addEventListener: noop, getElementById: () => h('input') } });
   const base = new URL('../internal/ui/web/js/', import.meta.url);
@@ -228,7 +232,7 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
   state.list = { instances: [inst] };
   cache.get('forms.js').namespace.openSettings(3);
   const settings = dialogs[0];
-  return { requests, dialogs, toasts, errors, settings, state, inst, forms: cache.get('forms.js').namespace,
+  return { requests, dialogs, toasts, errors, settings, state, inst, forms: cache.get('forms.js').namespace, update: cache.get('store.js').namespace.update,
     control: id => settings.form.querySelector('#' + id),
     // a keydown on the boss key field: { code, key, ctrlKey, altKey, shiftKey, metaKey }
     press(e) {
@@ -295,6 +299,16 @@ test('the sound switch is off by default and patches a boolean', async () => {
   h.settings.form.dispatch('change');
   await h.submit();
   assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { sound: true } }]);
+});
+
+test('a title-bar rotation refreshes the open drawer and saving another edit keeps the new orientation', async () => {
+  const h = await settingsHarness({ requestAnimationFrame: fn => fn() });
+  h.radio('memory', 4096);
+  h.state.list.instances = [{ ...h.inst, config: { ...h.inst.config, orientation: 'portrait' } }];
+  h.update();
+  assert.equal(h.settings.form.elements.orientation.value, 'portrait');
+  await h.submit();
+  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { memory_mb: 4096 } }]);
 });
 
 test('keep background apps defaults to off and sends a settings patch', async () => {

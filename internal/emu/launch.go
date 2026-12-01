@@ -343,7 +343,7 @@ func (m *Manager) startEmulator(i int, plan *launchPlan) (host.Process, error) {
 	}
 	p, err := host.StartOrphan(exe, plan.args, host.StartOptions{
 		Dir:        filepath.Dir(exe),
-		Env:        m.emulatorEnv(cache),
+		Env:        m.emulatorEnv(i, cache),
 		OutputPath: plan.logPath,
 	})
 	if err != nil {
@@ -363,8 +363,10 @@ func (m *Manager) startEmulator(i int, plan *launchPlan) (host.Process, error) {
 // Darwin keeps unified memory host-visible and does not inject the NVIDIA cache
 // settings. The backend keeps the last environment entry for each name, using
 // the platform's case rules, so these override inherited values.
-func (m *Manager) emulatorEnv(shaderCache string) []string {
-	return append(m.ADB.Env(), emulatorGPUEnv(shaderCache)...)
+func (m *Manager) emulatorEnv(i int, shaderCache string) []string {
+	env := append(m.ADB.Env(), emulatorGPUEnv(shaderCache)...)
+	return append(env, "MODAVD_CLI="+filepath.Join(m.Root.Dir, "tools", root.CurrentPlatform().CLI()),
+		root.EnvRoot+"="+m.Root.Dir, "MODAVD_INSTANCE_INDEX="+strconv.Itoa(i))
 }
 
 // logTail is the last n non-empty lines of the emulator log joined by " | " (AUTO-MAS _log_tail), for the error when

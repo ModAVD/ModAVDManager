@@ -51,6 +51,12 @@ function displayFields(prefix, { resolution = 1080, dpi_setting, orientation } =
       hint(t('下次开机生效。换分辨率时 DPI 会改成对应的默认值。自动化工具里的分辨率也要跟着改。'), id + '-h')));
   return {
     row, values,
+    syncOrientation(saved) {
+      if (saved === initial.orientation) return false;
+      if (orientationSelect.el.value === initial.orientation) orientationSelect.el.value = saved;
+      initial.orientation = saved;
+      return true;
+    },
     changes() {
       const current = values();
       const out = {};
@@ -378,6 +384,7 @@ export function openSettings(i, field) {
   const render = () => {
     const inst = instance(i);
     if (!inst) { ctl.close(); return; }
+    if (display.syncOrientation(inst.config?.orientation || 'landscape')) dirty();
     runNote.hidden = !inst.running;
     attr(del, 'aria-disabled', inst.running || null);
     del.title = inst.running ? t('先关机才能删除') : '';
