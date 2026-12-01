@@ -591,7 +591,7 @@ func (o *Overlay) place(c *cover, s CoverSpec, w, h int) {
 	if !rectChanged {
 		flags |= swpNoMove | swpNoSize
 	}
-	if c.shown && zOK {
+	if zOK && (c.shown || c.owner != 0) {
 		flags |= swpNoZOrder
 	}
 	procSetWindowPos.Call(c.hwnd, after, uintptr(int(s.Rect.Left)), uintptr(int(s.Rect.Top)), uintptr(w), uintptr(h), flags)
