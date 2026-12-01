@@ -4,6 +4,7 @@ package emu
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -467,6 +468,32 @@ func testStartInterrupted(t *testing.T, closing bool) {
 				t.Error("recorded setup completion for the exited QEMU")
 			}
 		})
+	}
+}
+
+func TestWindowCloseAfterReadyLeavesStartComplete(t *testing.T) {
+	s := newStartRun(t)
+	s.owedMarker()
+	signalClosing := testBootCloseEvent(t, s.q)
+	save := readyWrite
+	withVar(t, &readyWrite, func(path string, data []byte, tag string) error {
+		if err := save(path, data, tag); err != nil {
+			return err
+		}
+		var rec readyRecord
+		if err := json.Unmarshal(data, &rec); err != nil {
+			return err
+		}
+		if rec.Done {
+			return signalClosing()
+		}
+		return nil
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	result, err := s.m.Start(ctx, s.i, StartOptions{NoBridge: true})
+	if err != nil || result == nil || !bootWindowClosing(s.q) {
+		t.Fatalf("window closed after ready: result %+v, error %v", result, err)
 	}
 }
 
