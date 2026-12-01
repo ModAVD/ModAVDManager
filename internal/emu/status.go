@@ -239,7 +239,7 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	if avd.DataDiskAutoMeta(meta) {
 		cfg.DataDiskMode = avd.DataDiskAuto
 	}
-	cfg.Sound = avd.SoundMeta(meta)
+	cfg.Sound = avd.SoundModeMeta(meta)
 	cfg.AppKeepalive = keepBackgroundApps(meta)
 	info.Config = cfg
 

@@ -186,6 +186,7 @@
   "下次开机会自动扩到 %d GB": "It will grow to %d GB automatically at the next start",
   "下载目录已在下载盘上": "The download folder is already on the download disk",
   "不带声卡": "no sound card",
+  "不带声卡（声音只在带窗口时开启）": "no sound card (sound only with a window)",
   "不支持的 KernelSU 操作「%s」": "Unsupported KernelSU action \"%s\"",
   "不能修改": "cannot be modified",
   "不能再新建": "cannot create more",
@@ -1081,5 +1082,6 @@
   "实例 %d 的%s": "Instance %d: %s",
   "实例 %d 的%s，已写入 config.ini": "Instance %d: %s, written to config.ini",
   "实例 %d 的帧率没能调整到 15 / 30 / 60 中的一档（config.ini 里是 %d），这次照原样开机: %v": "Instance %d: could not change the frame rate to one of 15 / 30 / 60 (config.ini has %d); starting with it unchanged this time: %v",
+  "实例 %d 的声音设置没能写进 config.ini，这次照样按开机参数开机: %v": "Instance %d: could not write the sound setting to config.ini; starting with the emulator arguments as usual: %v",
   "已保留 meta-overlayfs，因为可能还有其他模块数据，或无法确认文件归属。处理后可重试彻底移除。": "Kept meta-overlayfs because it may contain other module data or ModAVD could not verify ownership. You can retry the complete removal after resolving this."
 }

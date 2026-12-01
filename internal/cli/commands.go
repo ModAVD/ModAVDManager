@@ -97,7 +97,7 @@ var (
 	optTimeZone      = flagSpec{"timezone", kindString, "host|preserve|IANA", "Windows：host 每次冷启动跟随宿主，preserve 沿用原行为，或指定 Asia/Shanghai、Etc/UTC 等 IANA 时区"}
 	optDiagnostics   = flagSpec{"diagnostics", kindString, "on|off", "诊断模式：即时增加日志保留；off 立即删回平常规则"}
 	optAppKeepalive  = flagSpec{"app-keepalive", kindString, "on|off", "应用保活：默认 off，第三方应用连续在后台满 60 秒后结束；on 保留后台应用。下次开机生效。"}
-	optSound         = flagSpec{"sound", kindString, "on|off", "声音：on 下次开机起带声卡、电脑出声（会多占一些 CPU），off 照旧不带（默认）"}
+	optSound         = flagSpec{"sound", kindString, "always|window|off", "声音：always（或 on）一直开启，window 只在带窗口时开启（无头开机不带声卡），off 不开启（默认）；下次开机生效，有声卡时会多占一些 CPU"}
 	optBossKey       = flagSpec{"boss-key", kindString, "组合", "老板键，比如 Ctrl+Alt+Shift+1（Ctrl、Alt、Shift 至少带一个，不收 Win）；none 是不要（只有 Windows）"}
 	optYes           = flagSpec{"yes", kindBool, "", "确认删除（连同游戏数据）"}
 	optWindow        = flagSpec{"window", kindBool, "", "带窗口开机（默认无头）；实例已经无头运行时报错，不接管"}
@@ -225,11 +225,11 @@ func init() {
 			run:   runCreate, human: humanCreate, exit: exitBatch,
 		},
 		{
-			name: "set", args: "<i> [--title T] [--memory M] [--cpu N] [--fps 15|30|60] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound on|off] [--app-keepalive on|off] [--boss-key 组合|none]",
+			name: "set", args: "<i> [--title T] [--memory M] [--cpu N] [--fps 15|30|60] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--boss-key 组合|none]",
 			summary: "修改实例设置、诊断模式和老板键",
 			details: "至少给一个选项。诊断模式和老板键立即生效；其它改动下次开机生效。诊断模式最多多用约 4 GiB 磁盘和 48 MiB 客体内存，日志可能含账号信息，只存本机；关闭立即删回平常保留规则。" +
 				dataDiskHelp + "数据盘只能改大，游戏数据不动：下次开机时模拟器（0.36 起）扩大磁盘镜像，开机后再在线扩大文件系统。" +
-				"--sound on 让这台下次开机起有声音（带窗口和无头都是），会多占一些 CPU；默认 off。" +
+				"--sound 设这台的声音，下次开机起生效：always（老的 on 也是它）一直开启，带窗口和无头都有声音；window 只在带窗口时开启，无头开机（AUTO-MAS、脚本）不带声卡；默认 off 不开启。有声卡时会多占一些 CPU。" +
 				"--boss-key 是这台的老板键：管理器开着时（窗口关了、留在托盘也算），按一下藏起这台带窗口运行的模拟器窗口，再按一下叫回来；" +
 				"几台设成同一个键就一起藏、一起显示。没设过时编号 0–9 默认 Ctrl+Alt+Shift+编号，超过 9 没有；none 是不要。立即生效，只有 Windows。",
 			flags:    []flagSpec{optTitle, optMemory, optCPU, optFPS, optResolution, optDPI, optOrientation, optDataGB, optLanguage, optTimeZone, optDiagnostics, optSound, optAppKeepalive, optBossKey},
@@ -729,12 +729,11 @@ func buildUpdateRequest(inv *invocation) (emu.UpdateRequest, error) {
 		req.Diagnostics = &enabled
 	}
 	if inv.isSet("sound") {
-		value := strings.ToLower(inv.strOpt("sound"))
-		if value != "on" && value != "off" {
-			return req, errs.New(errs.InvalidArgument, "--sound 只能是 on 或 off")
+		mode, ok := avd.ParseSoundMode(inv.strOpt("sound"))
+		if !ok {
+			return req, errs.New(errs.InvalidArgument, "--sound 只能是 always（或 on）、window 或 off")
 		}
-		on := value == "on"
-		req.Sound = &on
+		req.Sound = &mode
 	}
 	if inv.isSet("app-keepalive") {
 		value := strings.ToLower(inv.strOpt("app-keepalive"))

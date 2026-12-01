@@ -259,7 +259,7 @@ const turn = () => new Promise(resolve => setImmediate(resolve));
 
 test('settings has a diagnostic checkbox with limits, privacy and immediate application', async () => {
   const h = await settingsHarness();
-  assert.deepEqual(descendants(h.settings.form).filter(x => x.type === 'checkbox').map(x => x.attrs.get('id')), ['s-sound', 's-keepalive', 's-diagnostics']);
+  assert.deepEqual(descendants(h.settings.form).filter(x => x.type === 'checkbox').map(x => x.attrs.get('id')), ['s-keepalive', 's-diagnostics']);
   assert.equal(h.control('s-diagnostics').checked, true);
   const text = h.settings.options.body.textContent;
   for (const expected of ['历史日志上限 4 GiB', '客体内存最多增加 48 MiB', '账号信息', '仅保存在本机', '诊断设置立即生效']) assert.ok(text.includes(expected), text);
@@ -275,17 +275,33 @@ test('enabling diagnostics patches a boolean immediately without a deletion prev
   assert.doesNotMatch(h.toasts[0].title + h.toasts[0].text, /下次开机/);
 });
 
-// ModAVD/ModAVD#226: off unless config.sound is true; turning it on patches sound alone, for the next boot.
-test('the sound switch is off by default and patches a boolean', async () => {
+// ModAVD/ModAVD#373: a drop-down like the other settings rows, off unless config says otherwise; a change patches the
+// mode alone, for the next boot.
+test('the sound drop-down offers three modes, is off by default and patches the mode', async () => {
   const h = await settingsHarness();
   const sound = h.control('s-sound');
-  assert.equal(sound.checked, false);
+  assert.equal(sound.tagName, 'SELECT');
+  assert.deepEqual(optionValues(sound), ['always', 'window', 'off']);
+  assert.equal(sound.value, 'off');
   const text = h.settings.options.body.textContent;
-  for (const expected of ['声音', '下次开机生效', '多占一些 CPU']) assert.ok(text.includes(expected), text);
-  sound.checked = true;
-  h.settings.form.dispatch('change');
+  for (const expected of ['声音', '一直开启', '只在带窗口时开启', '不开启', '下次开机生效', '多占一些 CPU', '无头开机']) assert.ok(text.includes(expected), text);
+  h.select('s-sound', 'window');
   await h.submit();
-  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { sound: true } }]);
+  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { sound: 'window' } }]);
+});
+
+test('the sound drop-down shows the saved mode', async () => {
+  for (const [config, want] of [[{ sound: 'always' }, 'always'], [{ sound: 'window' }, 'window'], [{ sound: 'off' }, 'off'],
+    [{}, 'off'], [{ sound: 'loud' }, 'off']]) {
+    const h = await settingsHarness({ config });
+    assert.equal(h.control('s-sound').value, want, JSON.stringify(config));
+    await h.submit();
+    assert.deepEqual(h.requests, [], JSON.stringify(config));
+  }
+  const h = await settingsHarness({ config: { sound: 'always' } });
+  h.select('s-sound', 'off');
+  await h.submit();
+  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { sound: 'off' } }]);
 });
 
 test('a title-bar rotation refreshes the open drawer and saving another edit keeps the new orientation', async () => {

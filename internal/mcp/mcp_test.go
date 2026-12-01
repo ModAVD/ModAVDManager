@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"modavd/internal/appproxy"
+	"modavd/internal/avd"
 	"modavd/internal/emu"
 	"modavd/internal/errs"
 	"modavd/internal/logx"
@@ -1005,18 +1006,35 @@ func TestIntegralFloatArgument(t *testing.T) {
 	}
 }
 
-// TestUpdateSound: update_instance takes sound alone (ModAVD/ModAVD#226), true and false both reaching the manager.
+// TestUpdateSound: update_instance takes sound alone as one of the three modes (ModAVD/ModAVD#373), and the booleans
+// of callers from before it (ModAVD/ModAVD#226) as always / off; anything else is refused before the manager.
 func TestUpdateSound(t *testing.T) {
 	h := newHarness(t, nil, nil)
 	h.initialize("2025-11-25")
-	for k, on := range []bool{true, false} {
-		h.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"update_instance","arguments":{"index":1,"sound":%v}}}`, k+2, on))
+	cases := []struct {
+		arg  string
+		want avd.SoundMode
+	}{
+		{`"always"`, avd.SoundAlways}, {`"window"`, avd.SoundWindow}, {`"off"`, avd.SoundOff},
+		{`true`, avd.SoundAlways}, {`false`, avd.SoundOff},
+	}
+	for k, c := range cases {
+		h.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"update_instance","arguments":{"index":1,"sound":%s}}}`, k+2, c.arg))
 		if text, isErr, _ := toolText(t, h.recv()); isErr {
-			t.Fatalf("sound %v: %s", on, text)
+			t.Fatalf("sound %s: %s", c.arg, text)
 		}
-		if u := h.f.updates[k]; u.Sound == nil || *u.Sound != on || u.MemoryMB != nil {
-			t.Fatalf("sound %v: update %+v", on, u)
+		if u := h.f.updates[k]; u.Sound == nil || *u.Sound != c.want || u.MemoryMB != nil {
+			t.Fatalf("sound %s: update %+v", c.arg, u)
 		}
+	}
+	for k, arg := range []string{`"loud"`, `1`, `""`} {
+		h.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"update_instance","arguments":{"index":1,"sound":%s}}}`, k+20, arg))
+		if text, isErr, _ := toolText(t, h.recv()); !isErr {
+			t.Fatalf("sound %s accepted: %s", arg, text)
+		}
+	}
+	if len(h.f.updates) != len(cases) {
+		t.Fatalf("updates %d, want %d", len(h.f.updates), len(cases))
 	}
 }
 

@@ -3,6 +3,7 @@ package emu
 import (
 	"time"
 
+	"modavd/internal/avd"
 	"modavd/internal/host"
 	"modavd/internal/root"
 )
@@ -49,8 +50,9 @@ type InstanceConfig struct {
 	DPISetting int `json:"dpi_setting"`
 	// Orientation: "landscape" or "portrait" (config.ini hw.initialOrientation; the same wide canvas turned).
 	Orientation string `json:"orientation"`
-	// Sound: the next boot has host sound and a guest sound card (mas-avd.json instances.<i>.sound; off by default).
-	Sound bool `json:"sound"`
+	// Sound: when boots get host sound and a guest sound card (mas-avd.json instances.<i>.sound; ModAVD/ModAVD#373):
+	// "always", "window" (only a boot with the emulator window) or "off" (the default).
+	Sound avd.SoundMode `json:"sound"`
 	// AppKeepalive leaves third-party apps running in the background from the next boot.
 	AppKeepalive bool `json:"app_keepalive"`
 }
@@ -214,8 +216,8 @@ type UpdateRequest struct {
 	// DataDiskAuto switches the data disk to 自动扩盘 (raised to avd.AutoDataPartitionGB at the next boot); not together
 	// with DataPartitionGB.
 	DataDiskAuto bool
-	// Sound turns the sound card on or off from the next boot (avd.SoundKey; ModAVD/ModAVD#226).
-	Sound        *bool
+	// Sound sets the sound mode from the next boot (avd.SoundKey; ModAVD/ModAVD#373).
+	Sound        *avd.SoundMode
 	AppKeepalive *bool
 }
 
