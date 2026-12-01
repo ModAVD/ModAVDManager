@@ -58,7 +58,7 @@ try {
     }
 } catch {}
 
-$system = "(Provider[@Name='disk'] and (EventID=7 or EventID=51 or EventID=153)) or ((Provider[@Name='UASPStor'] or Provider[@Name='storahci'] or Provider[@Name='stornvme'] or Provider[@Name='iaStorA'] or Provider[@Name='iaStorAC']) and EventID=129) or ((Provider[@Name='Ntfs'] or Provider[@Name='Microsoft-Windows-Ntfs']) and (EventID=50 or EventID=55 or EventID=57 or EventID=98 or EventID=137 or EventID=140))"
+$system = "(Provider[@Name='disk'] and (EventID=7 or EventID=51 or EventID=153)) or ((Provider[@Name='UASPStor'] or Provider[@Name='storahci'] or Provider[@Name='stornvme'] or Provider[@Name='iaStorA'] or Provider[@Name='iaStorAC']) and EventID=129) or ((Provider[@Name='Ntfs'] or Provider[@Name='Microsoft-Windows-Ntfs']) and (EventID=50 or EventID=55 or EventID=57 or EventID=137 or EventID=140))"
 $logs = @(
     ReadLog 'System' $system $diskNumber $volumePaths
     ReadLog 'Microsoft-Windows-Ntfs/Operational' "Provider[@Name='Microsoft-Windows-Ntfs'] and EventID=147" $diskNumber $volumePaths

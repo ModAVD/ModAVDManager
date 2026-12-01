@@ -29,6 +29,7 @@ function Get-WinEvent {
     if ($ListLog) { return @{ IsEnabled = $true } }
     if ($MaxEvents -ne 1001 -or $FilterXPath -notmatch '259200000') { throw 'unbounded' }
     if ($LogName -eq 'System') {
+        if ($FilterXPath -match 'EventID=98') { throw 'healthy volume notification in fault query' }
         Event 'disk' 153 '<Data>\Device\Harddisk1\DR7</Data>'
         Event 'disk' 51 '<Data>\Device\Harddisk10\DR7</Data>'
         Event 'UASPStor' 129 '<Data>\Device\RaidPort1</Data>'
