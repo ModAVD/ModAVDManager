@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -361,19 +362,79 @@ func TestQemuAfterSetup(t *testing.T) {
 		t.Fatal("cannot read our own process")
 	}
 	other := win.Process{PID: 99, Created: 1}
-	if p, gone := qemuAfterSetup(other, self, true); gone || p != self {
-		t.Errorf("found now: %+v %v", p, gone)
+	if p, gone := qemuAfterSetup(other, self, true); !gone || p != other {
+		t.Errorf("different process: %+v %v", p, gone)
+	}
+	if p, gone := qemuAfterSetup(win.Process{}, self, true); gone || p != self {
+		t.Errorf("first identified by the later scan: %+v %v", p, gone)
 	}
 	if p, gone := qemuAfterSetup(self, win.Process{}, false); gone || p != self {
 		t.Errorf("snapshot missed a live one: %+v %v", p, gone)
 	}
 	reused := self
 	reused.Created++ // our PID with another creation time: that process has exited
+	if p, gone := qemuAfterSetup(reused, self, true); !gone || p != reused {
+		t.Errorf("reused PID: %+v %v", p, gone)
+	}
 	if p, gone := qemuAfterSetup(reused, win.Process{}, false); !gone || p != reused {
 		t.Errorf("exited: %+v %v", p, gone)
 	}
 	if _, gone := qemuAfterSetup(win.Process{}, win.Process{}, false); !gone {
 		t.Error("no process at all is not gone")
+	}
+}
+
+func TestStartStopsWhenQemuExitsDuringSetup(t *testing.T) {
+	for _, step := range []string{"vulkan_fix", "sdcard"} {
+		t.Run(step, func(t *testing.T) {
+			s := newStartRun(t)
+			s.owedMarker()
+			t.Setenv(fakeAdbSdcardFailEnv, "1")
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			// Let the real Start enter the selected step with a live process.
+			// Its fake adb keeps answering even after that process exits.
+			stopped := make(chan time.Time, 1)
+			stop := sync.OnceFunc(func() {
+				stopped <- time.Now()
+				if err := s.q.Kill(); err != nil {
+					t.Errorf("end test QEMU: %v", err)
+				}
+			})
+			if step == "sdcard" {
+				go func() {
+					for sleepOrDone(ctx, 20*time.Millisecond) {
+						rec, ok := s.m.readReady(s.i)
+						if ok && rec.Step == step {
+							stop()
+							return
+						}
+					}
+				}()
+			}
+			result, err := s.m.Start(ctx, s.i, StartOptions{NoBridge: true, Progress: func(p Progress) {
+				if step != "sdcard" && p.Step == step {
+					stop()
+				}
+			}})
+			if result != nil || errs.CodeOf(err) != errs.LaunchFailed {
+				t.Fatalf("start after QEMU exit: result %+v, error %v", result, err)
+			}
+			select {
+			case when := <-stopped:
+				if elapsed := time.Since(when); elapsed > 5*time.Second {
+					t.Errorf("start kept waiting for %s after exit", elapsed)
+				}
+			default:
+				t.Fatal("start failed before the test ended QEMU")
+			}
+			if rec, ok := s.m.readReady(s.i); ok && rec.Done {
+				t.Error("marked the exited boot as ready")
+			}
+			if _, ok := s.m.readBootRecord(s.i); ok {
+				t.Error("recorded setup completion for the exited QEMU")
+			}
+		})
 	}
 }
 

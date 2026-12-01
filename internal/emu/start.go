@@ -468,6 +468,18 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		prog.emit("boot", fmt.Sprintf("实例 %d 安卓已开机", i), progressBooted)
 	}
 
+	// This context covers one boot. A bridge restart afterwards has its own
+	// setup and keeps the caller's original context.
+	ctx, cancelSetup := context.WithCancel(ctx)
+	defer cancelSetup()
+	waitedQemu := qemu
+	watchSetupExit(ctx, waitedQemu, cancelSetup)
+	exited := func() error {
+		m.removeSetupMarker(i)
+		return errs.Newf(errs.LaunchFailed, "ModAVD 实例 %d 在开机后设置期间退出了（模拟器 pid %d）：%s", i,
+			qemu.PID, orText(logTail(res.LogFile, 8), "日志见 "+m.Root.LogsDir()))
+	}
+
 	// The guest boot this start sets up (bootRecord, written once the setup is done). An adopted qemu whose record
 	// names another boot_id has had its guest reboot on its own since a start (or the boot watch) set it up: that
 	// boot is owed its setup like one whose start was interrupted, with a marker of its own.
@@ -521,6 +533,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	ab, err := m.afterBoot(ctx, inst, mode, owedUntil, res.LogFile, prog)
 	if err != nil {
+		if qemu.PID != 0 && qemu.Created != 0 && !qemu.Alive() {
+			return nil, exited()
+		}
 		return nil, m.startFailure(ctx, i, owed(err), unknownState)
 	}
 	res.FirstBoot = ab.FirstBoot
@@ -536,22 +551,25 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		return nil, owed(err)
 	}
 	qemu, gone := qemuAfterSetup(qemu, now, found)
-	// The setup is over (done, or its boot is gone), unless a guest library fix was left out because an app was in the
-	// foreground or an install was running, or a language request still needs confirmation: the marker stays so
-	// a later start of this boot can finish the work.
-	if gone || !ab.SetupPending && !ab.LanguagePending {
-		m.removeSetupMarker(i)
-	}
 	if gone {
-		return nil, errs.Newf(errs.LaunchFailed, "ModAVD 实例 %d 在开机后设置期间退出了（模拟器 pid %d）：%s", i,
-			qemu.PID, orText(logTail(res.LogFile, 8), "日志见 "+m.Root.LogsDir()))
+		return nil, exited()
+	}
+	if waitedQemu.PID == 0 || waitedQemu.Created == 0 {
+		watchSetupExit(ctx, qemu, cancelSetup)
+	}
+	if !ab.SetupPending && !ab.LanguagePending {
+		m.removeSetupMarker(i)
 	}
 	// Callers write to /sdcard right after start (10-31 measurements): it is not there yet at sys.boot_completed,
 	// takes another 1–3 s to accept a new file after it is mounted, and the zygote restart of the guest library fixes
 	// takes it
 	// away again for about 7 s. Usually ready long before the setup is done, so this costs nothing then.
 	prog.ready.sdcard()
-	if !m.waitSDCard(ctx, i) {
+	sdcardReady := m.waitSDCard(ctx, i)
+	if !qemu.Alive() {
+		return nil, exited()
+	}
+	if !sdcardReady {
 		if err := ctxErr(ctx); err != nil {
 			// cancelled in the middle of it: the setup is not done (no record of that, no boot record) and nobody does it now
 			return nil, m.startFailure(ctx, i, owed(err), unknownState)
@@ -584,6 +602,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	if res.Instance.Busy == "starting" {
 		// that start lock is ours, and this start is done
 		res.Instance.Busy = ""
+	}
+	if !qemu.Alive() {
+		return nil, exited()
 	}
 	res.TotalSeconds = time.Since(t0).Seconds()
 	prog.emit("done", fmt.Sprintf("实例 %d 已就绪（共 %.1f 秒）", i, res.TotalSeconds), progressTotal)
@@ -753,12 +774,32 @@ func (m *Manager) adbUnusableAfterBoot(i int, booted time.Time) error {
 	return errs.New(errs.Timeout, msg+"。日志见 "+m.Root.LogsDir())
 }
 
-// qemuAfterSetup is the qemu process to report once the after-boot setup is done: the one the scan finds now, else
-// the one from the boot wait while it still runs (both the snapshot and the PID + creation time check must agree, so
-// a failed snapshot is no exit, as in waitBoot). gone: it has exited (old is returned for the message then).
+// An exit cancels in-flight adb work even if another QEMU already answers on
+// this instance's port. An incomplete identity can be filled by the later scan.
+func watchSetupExit(ctx context.Context, q host.Process, cancel context.CancelFunc) {
+	if q.PID == 0 || q.Created == 0 {
+		return
+	}
+	go func() {
+		for q.Alive() {
+			if !sleepOrDone(ctx, 250*time.Millisecond) {
+				return
+			}
+		}
+		cancel()
+	}()
+}
+
+// A scan can supply a missing identity, but a replacement process cannot
+// finish setup on behalf of the one that booted.
 func qemuAfterSetup(old, now host.Process, found bool) (host.Process, bool) {
 	if found {
-		return now, false
+		if old.PID != 0 && (old.PID != now.PID || old.Created != 0 && now.Created != 0 && old.Created != now.Created) {
+			return old, true
+		}
+		if old.Created == 0 {
+			return now, false
+		}
 	}
 	return old, !old.Alive()
 }
