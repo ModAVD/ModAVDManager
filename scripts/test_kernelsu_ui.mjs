@@ -240,7 +240,7 @@ async function ksuBlock(ksu) {
     'actions.js': { onJob: noop, notifyJob: noop, cancelJob: noop, importAdvice: e => e.advice || '' },
   });
   m.S.components = components(ksu);
-  return { ...r, b: m.mod.ksuBox(), D: m.mod };
+  return { ...r, b: m.mod.ksuBox(), D: m.mod, S: m.S };
 }
 
 test('KernelSU component status shows the acquisition source and the LKM verification independently', async () => {
@@ -270,18 +270,56 @@ test('the block says what enabling risks and the way back, and names no module',
   assert.ok(text.includes(D.KSU_RISK));
 });
 
-test('the block says the known shutdown issue and links it', async () => {
+test('the shutdown issue fixed in 0.44.1 (ModAVD/ModAVD#309) is no longer said', async () => {
   const { b } = await ksuBlock(KSU.download);
   const text = b.el.textContent;
-  assert.match(text, /已知问题/);
-  assert.match(text, /每次关机会多等几秒/);
-  assert.match(text, /磁盘检查/);
-  assert.match(text, /ModAVD\/ModAVD#309/);
-  assert.doesNotMatch(text, /\{issue\}|不会丢/);
-  const link = all(b.el).find(x => x.tagName === 'A' && x.getAttribute('href') === 'https://github.com/ModAVD/ModAVD/issues/309');
-  assert.ok(link, 'a link to the issue');
-  assert.equal(link.textContent, 'ModAVD/ModAVD#309');
-  assert.equal(link.getAttribute('target'), '_blank');
+  assert.doesNotMatch(text, /每次关机会多等几秒|磁盘检查|ModAVD\/ModAVD#309/);
+  assert.ok(!all(b.el).some(x => x.tagName === 'A' && /issues\/309$/.test(x.getAttribute('href') || '')));
+});
+
+// ModAVD/ModAVD#368: outside 详情 only the status line, the missing files and the buttons
+test('the block folds what it needs, the risks and the file list under 详情', async () => {
+  const files = [
+    { name: 'kernelsu.ko', present: true, download_url: 'https://example/kernelsu.ko' },
+    { name: 'ksud', present: false, download_url: 'https://example/ksud' },
+    { name: 'KernelSU.apk', present: false },
+  ];
+  const { b } = await ksuBlock({ ...KSU.download, files });
+  const details = b.el.childNodes.find(x => x.tagName === 'DETAILS');
+  assert.ok(details, 'a 详情 fold');
+  assert.equal(details.hasAttribute('open'), false, 'folded to start with');
+  assert.equal(details.childNodes[0].tagName, 'SUMMARY');
+  assert.equal(details.childNodes[0].textContent, '详情');
+  for (const part of [b.note, b.risk, b.links]) assert.ok(details.childNodes.includes(part));
+  const outside = b.el.childNodes.filter(x => x !== details);
+  assert.doesNotMatch(outside.map(x => x.textContent).join(''), /游戏和应用可能检测到 root|导入 kernelsu\.ko/);
+  // the missing ones named outside, the present one not
+  assert.equal(b.missing.hidden, false);
+  assert.ok(outside.includes(b.missing));
+  assert.match(b.missing.textContent, /ksud/);
+  assert.match(b.missing.textContent, /KernelSU\.apk/);
+  assert.doesNotMatch(b.missing.textContent, /kernelsu\.ko/);
+  // no 可选 tag: the block is under 可选组件 already
+  assert.ok(!all(b.el).some(x => x.className === 'tag'));
+
+  const ready = await ksuBlock({ ...KSU.ready, files: files.map(f => ({ ...f, present: true })) });
+  assert.equal(ready.b.missing.hidden, true);
+});
+
+test('its buttons are the store block\'s: 下载… then 使用我自己的文件…, styled and disabled the same way', async () => {
+  const { b } = await ksuBlock(KSU.download);
+  const kids = b.choose.childNodes;
+  assert.deepEqual([kids[0], kids[1]], [b.download, b.own]);
+  assert.equal(b.download.textContent, '下载…');
+  assert.equal(b.own.textContent, '使用我自己的文件…');
+  assert.match(b.download.className, /\bbtn-secondary\b/);
+  assert.match(b.own.className, /\bbtn-ghost\b/);
+  assert.equal(b.download.getAttribute('aria-disabled'), null);
+  assert.equal(b.own.getAttribute('aria-disabled'), null);
+  assert.equal(b.choose.hidden, false);
+
+  const ready = await ksuBlock(KSU.ready);
+  assert.equal(ready.b.choose.hidden, true, 'nothing to get once ready, like the store');
 });
 
 test('the block says the known performance issue and links it', async () => {
@@ -296,22 +334,35 @@ test('the block says the known performance issue and links it', async () => {
   assert.equal(link.textContent, 'ModAVD/ModAVD#311');
   assert.equal(link.getAttribute('target'), '_blank');
   assert.equal(link.getAttribute('rel'), 'noopener noreferrer');
-  // each known issue on its own line, the performance one after the shutdown one
+  // on its own line after the risks
   const span = all(b.el).find(x => x.childNodes.includes(link));
   const kids = [...span.childNodes];
-  const i309 = kids.findIndex(x => x.tagName === 'A' && x.textContent === 'ModAVD/ModAVD#309');
+  const iRisk = kids.findIndex(x => typeof x === 'string' && x.includes('游戏和应用可能检测到 root'));
   const i311 = kids.indexOf(link);
-  assert.ok(i309 >= 0 && i311 > i309, 'performance issue after the shutdown one');
-  assert.ok(kids.slice(i309 + 1, i311).some(x => x.tagName === 'BR'), 'on its own line');
+  assert.ok(iRisk >= 0 && i311 > iRisk, 'performance issue after the risks');
+  assert.ok(kids.slice(iRisk + 1, i311).some(x => x.tagName === 'BR'), 'on its own line');
 });
 
-test('下载 KernelSU 组件 can be clicked only when the official module can be downloaded', async () => {
-  const off = await ksuBlock(KSU.ready);
-  assert.equal(off.b.download.disabled, true);
+test('下载… can be clicked only when the official module can be downloaded', async () => {
+  const off = await ksuBlock(KSU.none);
+  assert.equal(off.b.download.getAttribute('aria-disabled'), 'true');
+  assert.equal(off.b.download.title, '正式模块尚未发布');
+  await off.b.download.dispatch('click');
+  assert.deepEqual(off.posts, []);
   const on = await ksuBlock(KSU.download);
-  assert.equal(on.b.download.disabled, false);
+  assert.equal(on.b.download.getAttribute('aria-disabled'), null);
   await on.b.download.dispatch('click');
   assert.deepEqual(on.posts, ['/api/components/fetch-ksu']);
+});
+
+test('while components are being fetched, both buttons wait', async () => {
+  const { b, D, S } = await ksuBlock(KSU.download);
+  S.jobs.set('j9', { id: 'j9', kind: 'components', index: -1, state: 'running' });
+  D.fillKSUBox(b);
+  assert.equal(b.download.getAttribute('aria-disabled'), 'true');
+  assert.equal(b.own.getAttribute('aria-disabled'), 'true');
+  await b.own.dispatch('click');
+  assert.equal(b.input.clicked, undefined);
 });
 
 // ---- the question before 启用 (kernelsu.js)

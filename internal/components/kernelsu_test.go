@@ -193,9 +193,9 @@ func TestKernelSULKMAdvice(t *testing.T) {
 		fromPage  bool
 		want, not []string
 	}{
-		{"command line", unpublished, false, []string{"--lkm-sha256"}, []string{"下载 KernelSU 组件"}},
-		{"page, not published", unpublished, true, []string{"尚未发布", "modavd components import-ksu", "--lkm-sha256"}, []string{"下载 KernelSU 组件"}},
-		{"page, published", published, true, []string{"下载 KernelSU 组件", "modavd components import-ksu"}, []string{"尚未发布"}},
+		{"command line", unpublished, false, []string{"--lkm-sha256"}, []string{"点「下载…」"}},
+		{"page, not published", unpublished, true, []string{"尚未发布", "modavd components import-ksu", "--lkm-sha256"}, []string{"点「下载…」"}},
+		{"page, published", published, true, []string{"点「下载…」", "modavd components import-ksu"}, []string{"尚未发布"}},
 	} {
 		_, err := classifyKernelSUImport([]ImportFile{{Path: ko}}, c.profile, c.profile.KernelRelease, "", c.fromPage)
 		if errs.CodeOf(err) != errs.ComponentsRejected {
@@ -245,7 +245,7 @@ func TestOfficialKernelSURefusesOtherLKM(t *testing.T) {
 		want     []string
 	}{
 		{"command line", false, []string{"--lkm-sha256"}},
-		{"page", true, []string{"下载 KernelSU 组件", "modavd components import-ksu", "--lkm-sha256"}},
+		{"page", true, []string{"点「下载…」", "modavd components import-ksu", "--lkm-sha256"}},
 	} {
 		_, err := classifyKernelSUImport([]ImportFile{{Path: ko}}, profile, profile.KernelRelease, "", c.fromPage)
 		if errs.CodeOf(err) != errs.ComponentsRejected {

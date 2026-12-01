@@ -122,27 +122,26 @@ export async function importKernelSU(files) {
   }
 }
 
-// What enabling KernelSU risks, said where it is offered (this block in 电脑检查 and the question before 启用,
+// What enabling KernelSU risks, said where it is offered (this block in 设置 and the question before 启用,
 // kernelsu.js): games may notice the root, and the way back when the instance no longer boots (the instance's
 // 移除 KernelSU, or `modavd ksu <i> uninstall`: back to the stock ramdisk, apps and data kept).
 export const KSU_RISK = t('游戏和应用可能检测到 root，有的游戏会因此拒绝运行或处罚账号；导入的模块在客体内以 root 运行。启用后开不了机时，先关机，再在实例的「更多操作」里点「移除 KernelSU…」，或运行 modavd ksu <编号> uninstall，恢复原版启动。');
-// The known issues said with it (ModAVD/ModAVD#309: with kernelsu.ko loaded, /data does not unmount in time at shutdown;
-// ModAVD/ModAVD#311: its syscall hooks make every system call slower).
-export const KSU_KNOWN = t('已知问题：启用 KernelSU 的实例每次关机会多等几秒，下次开机会多做一遍磁盘检查；原因还在查，见 {issue}。');
+// The known issue said with it (ModAVD/ModAVD#311: its syscall hooks make every system call slower).
 export const KSU_KNOWN_PERF = t('已知问题：启用 KernelSU 后系统调用会变慢，这台实例的性能会比不启用时低一些，见 {issue}。');
-const KSU_ISSUE = 'https://github.com/ModAVD/ModAVD/issues/309';
 const KSU_PERF_ISSUE = 'https://github.com/ModAVD/ModAVD/issues/311';
 
 const issueLink = (href, text) => h('a', { href, target: '_blank', rel: 'noopener noreferrer', text });
 
-// The warning box with all of them, for this block and the question before 启用.
+// The warning box with both, for this block and the question before 启用.
 export function ksuRiskNote() {
   return h('div', { class: 'note-box tone-warn' }, icon('alert'),
     h('span', {}, KSU_RISK,
-      h('br'), tNode(KSU_KNOWN, { issue: issueLink(KSU_ISSUE, 'ModAVD/ModAVD#309') }),
       h('br'), tNode(KSU_KNOWN_PERF, { issue: issueLink(KSU_PERF_ISSUE, 'ModAVD/ModAVD#311') })));
 }
 
+// ksuBox: KernelSU in 设置's 可选组件 (ModAVD/ModAVD#368). Outside only its status line and the same two buttons as
+// the store's block (下载… first, 使用我自己的文件… after, disabled the same way, hidden once ready); the files it
+// needs, the risks and the file list are under 详情. The files still missing are named outside.
 export function ksuBox() {
   const b = { sig: null };
   b.input = h('input', { type: 'file', multiple: true, accept: '.ko,.apk,.zip,*/*', hidden: true, tabindex: '-1', 'aria-hidden': 'true' });
@@ -153,13 +152,14 @@ export function ksuBox() {
     importKernelSU(files).catch((e) => { b.local = e; b.sig = null; fillKSUBox(b); });
     fillKSUBox(b);
   });
-  b.own = btn('btn btn-secondary btn-sm', [icon('folder'), t('导入 KernelSU 文件…')], () => { if (b.own.getAttribute('aria-disabled') !== 'true') b.input.click(); });
-  b.download = btn('btn btn-secondary btn-sm', [icon('download'), t('下载 KernelSU 组件')], () => {
-    if (b.download.disabled) return;
+  b.download = btn('btn btn-secondary btn-sm', [icon('download'), t('下载…')], () => {
+    if (b.download.getAttribute('aria-disabled') === 'true') return;
     startJob(api.post('/api/components/fetch-ksu', {})).catch(toastError);
   });
+  b.own = btn('btn btn-ghost btn-sm', [icon('folder'), t('使用我自己的文件…')], () => { if (b.own.getAttribute('aria-disabled') !== 'true') b.input.click(); });
   b.pill = h('span', { class: 'pill tone-idle', text: t('没有') });
   b.state = h('p', { class: 'store-state tone-ok', hidden: true });
+  b.missing = h('p', { class: 'store-note', hidden: true });
   b.text = h('span');
   b.cancel = btn('btn btn-ghost btn-sm', t('取消'), () => b.id && A.cancelJob(b.id));
   b.running = h('div', { class: 'diag-running', role: 'status', hidden: true }, h('span', { class: 'spin' }), b.text, b.cancel);
@@ -168,9 +168,10 @@ export function ksuBox() {
   b.note = h('p', { class: 'store-note' });
   b.risk = ksuRiskNote();
   b.links = h('ul');
+  b.details = h('details', { class: 'ksu-details' }, h('summary', { text: t('详情') }), b.note, b.risk, b.links);
   b.el = h('section', { class: 'store-box', 'aria-labelledby': 'ksu-box-t', tabindex: '-1' },
-    h('div', { class: 'store-head' }, h('strong', { id: 'ksu-box-t', text: t('KernelSU 组件（实验）') }), h('span', { class: 'tag', text: t('可选') }), h('span', { class: 'spacer' }), b.pill),
-    b.note, b.risk, b.links, b.state, b.running, b.err, b.choose, b.input);
+    h('div', { class: 'store-head' }, h('strong', { id: 'ksu-box-t', text: t('KernelSU 组件（实验）') }), h('span', { class: 'spacer' }), b.pill),
+    b.state, b.missing, b.running, b.err, b.choose, b.details, b.input);
   fillKSUBox(b);
   return b;
 }
@@ -181,14 +182,20 @@ export function fillKSUBox(b) {
   const imp = activeJob('ksu-import');
   const last = imp ? null : latestJob('ksu-import');
   const failed = b.local || (last && last.state === 'failed' ? last.error || {} : null);
+  // the same as the store's block: both buttons wait while anything puts component files in place
+  const busy = !!(imp || upload || activeJob('components') || activeJob('playstore-import'));
   setText(b.pill, cap(ready ? t('已就绪') : st ? t('没有') : t('未知')));
   b.pill.className = 'pill tone-' + (ready ? 'ok' : 'idle');
   setText(b.note, t('导入 kernelsu.ko（需匹配当前内核 {ver}）、ksuinit、ksud、KernelSU.apk 与 meta-overlayfs.zip；就绪后可在实例的「更多操作」里启用 KernelSU 并导入模块。', { ver: (st && st.kernel_version) || '—' }));
-  b.download.disabled = !st?.download_available || !!upload || !!imp || !!activeJob('components') || !!activeJob('playstore-import');
+  b.choose.hidden = ready;
+  attr(b.download, 'aria-disabled', busy || !st?.download_available ? true : null);
   b.download.title = !st?.download_available ? t('正式模块尚未发布') : '';
+  attr(b.own, 'aria-disabled', busy ? true : null);
+  const missing = ready ? [] : (st?.files || []).filter((f) => !f.present).map((f) => f.name);
+  b.missing.hidden = !missing.length;
+  if (missing.length) setText(b.missing, t('缺 {files}', { files: missing.join(comma()) }));
   b.links.replaceChildren(...(st?.files || []).filter(f => f.download_url).map(f =>
     h('li', {}, h('a', { href: f.download_url, target: '_blank', rel: 'noopener noreferrer', text: f.name }))));
-  attr(b.own, 'aria-disabled', imp || upload ? true : null);
   b.state.hidden = !ready;
   if (ready) {
     const bits = [t('KernelSU {ver} 组件已就绪，可在实例的「更多操作」里启用并导入模块。', { ver: st.version || '3.3.1' })];
@@ -245,7 +252,7 @@ export function storeBox(mode, checked) {
     b.get = btn('btn btn-secondary btn-sm', [icon('download'), t('下载…')], () => { if (b.get.getAttribute('aria-disabled') !== 'true') openComponentFetch({ playStore: true }); });
     b.choose = h('div', { class: 'diag-actions' }, b.get, b.own);
     b.el = h('section', { class: 'store-box', 'aria-labelledby': 'store-box-t', tabindex: '-1' },
-      h('div', { class: 'store-head' }, h('strong', { id: 'store-box-t', text: t('Google Play 商店服务') }), h('span', { class: 'tag', text: t('可选') }), h('span', { class: 'spacer' }), b.pill),
+      h('div', { class: 'store-head' }, h('strong', { id: 'store-box-t', text: t('Google Play 商店服务') }), h('span', { class: 'spacer' }), b.pill),
       b.note = h('p', { class: 'store-note' }),
       b.state, b.running, b.err, b.choose, b.input);
   }
