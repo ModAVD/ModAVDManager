@@ -5,6 +5,7 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -234,12 +235,11 @@ func readEdgeProfileRoot(profile string) (string, error) {
 		return "", err
 	}
 	defer f.Close()
-	b := make([]byte, 4<<10)
-	n, err := f.Read(b)
+	b, err := io.ReadAll(io.LimitReader(f, 4<<10))
 	if err != nil {
 		return "", err
 	}
-	rootDir := strings.TrimSpace(string(b[:n]))
+	rootDir := strings.TrimSpace(string(b))
 	if !filepath.IsAbs(rootDir) {
 		return "", fmt.Errorf("不是绝对路径: %q", rootDir)
 	}

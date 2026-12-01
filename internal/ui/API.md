@@ -223,10 +223,12 @@ Apple Silicon macOS 的组件下载/导入使用 API35 Google Play ARM64 r9，�
 - `ModAVD.exe`（GUI 子系统）启动服务，再用 Edge 的应用模式打开窗口：`msedge --app=<地址> --user-data-dir=%LOCALAPPDATA%\ModAVD\ui-edge2-<根目录哈希> --disable-features=msImplicitSignin,msEdgeStartupBoost --disable-sync --disable-extensions --disable-component-update`。找不到 Edge 时用默认浏览器打开。
   - 每个 ModAVD 根目录使用独立的 Edge 配置，托盘只操作该根目录的窗口。配置目录里的 `modavd-root.txt` 记着它属于哪个根目录。
   - 管理器自己的配置不登录、不同步、不加载扩展：不然 Edge 会在新配置上自动用 Windows 账户登录，同步装上用户的扩展，扩展的欢迎页再弹出一个完整的浏览器窗口。
-  - 不更新 Edge 组件（`--disable-component-update`）：管理器页面用不到，不然每个根目录的配置都会各下一份，几百 MB。「启动增强」：不然 Edge 会另起一个 `msedge --no-startup-window`，它不带 `--user-data-dir`，用的是用户自己的配置。
+  - 不更新 Edge 组件（`--disable-component-update`）：管理器页面用不到，不然每个根目录的配置都会各下一份，几百 MB。
+  - 关掉窗口时不起「启动增强」：不然 Edge 会另起一个 `msedge --no-startup-window`，它不带 `--user-data-dir`，用的是用户自己的配置。
   - 页面声明了不用翻译（`translate="no"`），Edge 的界面语言不是中文时也不会弹「翻译此页」。
   - 0.3.0 及以前用的是 `ui-edge`，没带这些开关，可能已经登着用户的账户、同步进了收藏夹、历史、密码，所以换了新目录。
   - 新版打开窗口以后删掉旧的 `ui-edge`，以及各根目录共用的旧 `ui-edge2`；还有 Edge 在用它（开着旧版管理器）时跳过，下次打开再删。删不掉只记日志，不影响打开。
+  - 同时也删掉别的根目录留下的 `ui-edge2-<根目录哈希>`，要同时满足：`modavd-root.txt` 记的是绝对路径、和目录名的哈希对得上，这个根目录已经不存在，配置 30 天没用过（根目录可能只是在没插上的盘上），没有 Edge 在用。没有 `modavd-root.txt` 的不删，只记日志。
 - 同一个根目录只开一个服务：再次双击时，把已有的窗口重新打开。
 - Apple Silicon macOS 默认用系统浏览器打开；`--chrome-window` 可改为 Chrome 应用窗口，使用 `~/Library/Application Support/ModAVD/ui-chrome` 独立配置，关闭同步和扩展。Chrome 不可用时回到默认浏览器。单实例锁和状态也在该用户的 `ModAVD` 目录，目录打开操作交给 Finder；根目录可以自动从外层的 `ModAVD.app` 定位。
 - Windows 上管理器在托盘里放一个图标（见下「老板键和托盘」），关掉窗口不退出，留在托盘里，直到在托盘图标的右键菜单里点「退出」：那时等正在跑的任务做完再退出（有页面开着也退）。托盘图标放不成时照下面的规则。
