@@ -1,10 +1,11 @@
 package hostsample
 
 import (
-	"modavd/internal/win"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"modavd/internal/win"
 )
 
 func TestActivitySharesAndPIDReuse(t *testing.T) {
@@ -16,13 +17,16 @@ func TestActivitySharesAndPIDReuse(t *testing.T) {
 	}
 	ps[0].CPUTime += 17
 	ps[1].Created = 5
-	ps[1].CPUTime = 9000
+	ps[1].Name = "replacement"
+	ps[1].CPUTime = 56
+	ps = append(ps, win.ProcessCounters{PID: 9, Created: 7, CPUTime: 4, Name: "new"})
 	current := win.CPUTimes{Kernel: 1070, User: 1030, Idle: 104, DPC: 9, Interrupt: 8}
 	cpu, top := s.activity(current, ps, true)
 	if cpu == nil || *cpu != (CPU{User: 30, Kernel: 53, DPC: 6, IRQ: 7}) {
 		t.Fatalf("cpu = %+v", cpu)
 	}
-	if len(top) != 1 || top[0] != (Process{Name: "test.exe", Percent: 17, Commit: 999}) {
+	if len(top) != 3 || top[0] != (Process{Name: "replacement", Percent: 56}) ||
+		top[1] != (Process{Name: "test.exe", Percent: 17, Commit: 999}) || top[2] != (Process{Name: "new", Percent: 4}) {
 		t.Fatalf("top = %+v", top)
 	}
 }

@@ -115,15 +115,18 @@ func (s *Sampler) activity(cur win.CPUTimes, ps []win.ProcessCounters, haveProcs
 	}
 	top := make([]Process, 0, 5)
 	for _, p := range ps {
-		prev, ok := prior[p.PID]
-		if !ok || p.PID == 0 || p.Name == "" || prev.Created != p.Created || p.CPUTime <= prev.CPUTime {
+		var before uint64
+		if prev, ok := prior[p.PID]; ok && prev.Created == p.Created {
+			before = prev.CPUTime
+		}
+		if p.PID == 0 || p.Name == "" || p.CPUTime <= before {
 			continue
 		}
 		name := filepath.Base(p.Name)
 		if name == "." || strings.ContainsAny(name, "/\\:") {
 			continue
 		}
-		top = append(top, Process{Name: name, Percent: percent(p.CPUTime-prev.CPUTime, total), Commit: p.Commit})
+		top = append(top, Process{Name: name, Percent: percent(p.CPUTime-before, total), Commit: p.Commit})
 	}
 	sort.Slice(top, func(i, j int) bool {
 		if top[i].Percent != top[j].Percent {
