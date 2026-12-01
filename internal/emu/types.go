@@ -101,6 +101,10 @@ type InstanceInfo struct {
 	// is not done (status is online once it is, or once 60 s have passed since a start began it; see bootready.go).
 	// SetupStep is the step it is at: "boot" (just started), "vulkan_fix", "tune", "ime", "first_boot" or "sdcard";
 	// SetupProgress is 0–100, counted by the steps done, not by time. "" and 0 otherwise.
+	// Also while a start's execution bridge task goes on after its first boot is set up (bridgeboot.go): status stays
+	// "starting" until the task ends, SetupStep is "boot" (finishing), "bridge" (installing or updating the bridge),
+	// "bridge-restart" (shut down and booting again for it, with or without qemu) or a step of the boot after that,
+	// and SetupProgress is the task's one bar (0–99, never going back) instead of the setup's steps.
 	SetupStep     string `json:"setup_step"`
 	SetupProgress int    `json:"setup_progress"`
 	// SetupUnfinished: status is online only because the 60 s passed while a start was still setting the boot up; it
