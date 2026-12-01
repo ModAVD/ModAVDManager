@@ -398,7 +398,13 @@ function glesItem(inst, i, held) {
     hint: noBridge ? t('要执行桥') : t('只改报的版本，渲染仍是 3.1'), title: GLES32_NOTE, run: () => openGLES32(i, on ? 'off' : 'on') };
 }
 
-const SHOT_EVERY_SHM = 2000;
+// ---- thumbnails: only while the card view is on screen, the card is in view and no dialog covers the grid (the first
+// frame too). A frame is either read from the emulator's shared memory (cheap; the backend says so in X-Shot-Source)
+// or comes from `adb exec-out screencap`, which runs a process in the guest. Shared-memory cards refresh about every
+// second while the window has focus and every 2.5 s without it (window visible, not minimized); adb cards about every
+// 5 s with focus and not at all without (ModAVD/ModAVD#361). Each interval counts from when the last frame arrived. A
+// failing card backs off up to 30 s and a 409 (not booted after all) waits for the next instances event.
+const SHOT_EVERY_SHM = 1000;
 const SHOT_EVERY_SHM_UNFOCUSED = 2500;
 const SHOT_EVERY_ADB = 5000;
 function tick() {

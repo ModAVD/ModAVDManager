@@ -518,6 +518,9 @@ test('cards show diagnostics and headless state below the name when present', as
   assert.equal(plain.sub.hidden, false);
 });
 
+// ModAVD/ModAVD#298, #315: an instance with the Google Play Store has a "G" mark after its title, named for screen
+// readers and on hover; without the store (or after a partial install) the mark is hidden. It follows the instance's
+// updates.
 test('cards mark an instance that has the Google Play Store', async () => {
   const h = await settingsHarness();
   const c = h.makeCard({ ...h.inst, play_store: true });

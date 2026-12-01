@@ -193,6 +193,10 @@ export function stopMethod(m) {
   return term ? t('{what}，最后强行结束了模拟器进程', { what }) : what;
 }
 
+// The card's config line (ModAVD/ModAVD#376): short, 「6C · 6G · 60 Hz · 盘 64 GB · 占 12.3 GB」, cores first; full
+// (the hover and screen-reader text), 「6 核 CPU · 内存 6 GB · 帧率 60 Hz · 数据盘 64 GB · 占用磁盘 12.3 GB」. The
+// disk size only for a set size (自动扩盘 is the default, nothing to tell); 占 is what the data disk takes on the
+// computer now (space.host_bytes, only what was written), left out when unknown.
 export function cfgText(cfg, space, full = false) {
   cfg = cfg || {};
   const cpu = cfg.cpu || '—';
