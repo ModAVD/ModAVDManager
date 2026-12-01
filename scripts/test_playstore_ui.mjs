@@ -201,7 +201,7 @@ test('the store items wait while the instance is being created, set up or busy w
 // ---- the question and the way to the files (playstore.js)
 
 async function playstore({ components, loaded, gsfid } = {}) {
-  const r = { dialogs: [], toasts: [], errors: [], checks: [], posts: [], gets: [], copied: [], loads: 0 };
+  const r = { dialogs: [], toasts: [], errors: [], targets: [], posts: [], gets: [], copied: [], loads: 0 };
   let S;
   const m = await load('playstore.js', {
     'dom.js': dom,
@@ -216,7 +216,7 @@ async function playstore({ components, loaded, gsfid } = {}) {
       copyText: async t => { r.copied.push(t); return true; },
     },
     'diagnostics.js': { loadDiagnostics: async () => { r.loads++; if (loaded) S.components = loaded; } },
-    'panels.js': { openCheck: o => r.checks.push(o) },
+    'settings-page.js': { openManagerSettings: target => r.targets.push(target) },
     'actions.js': { playStore: (i, action, onErr) => r.posts.push({ i, action, onErr }) },
   });
   S = m.S;
@@ -226,12 +226,12 @@ async function playstore({ components, loaded, gsfid } = {}) {
 }
 const files = ready => ({ play_store: { ready, source: ready ? 'download' : '', files: [] } });
 
-test('补全 without the root\'s five files goes to 电脑检查 and starts nothing', async () => {
+test('补全 without the root\'s five files goes to the store in 设置 and starts nothing', async () => {
   const p = await playstore({ components: files(false) });
   await p.open(3, 'install');
   assert.equal(p.dialogs.length, 0);
   assert.equal(p.posts.length, 0);
-  assert.deepEqual(plain(p.checks), [{ playStore: true }]);
+  assert.deepEqual(p.targets, ['playStore']);
   assert.match(p.toasts[0].title, /先补全 Google Play 商店服务/);
 });
 
@@ -264,18 +264,18 @@ test('the server saying the files are missing leads to them; other refusals are 
   p.dialogs[0].options.onSubmit();
   const onErr = p.posts[0].onErr;
   onErr({ code: 'not_ready', message: '没有五个文件', details: { reason: 'playstore_files_missing' } });
-  assert.deepEqual(plain(p.checks), [{ playStore: true }]);
+  assert.deepEqual(p.targets, ['playStore']);
   assert.equal(p.errors.length, 0);
   const noBridge = { code: 'not_ready', message: '没有执行桥', details: { reason: 'no_bridge' } };
   onErr(noBridge);
   assert.deepEqual(p.errors, [noBridge]);
-  assert.equal(p.checks.length, 1);
+  assert.equal(p.targets.length, 1);
 });
 
 test('移除 asks with its own words and does not need the files', async () => {
   const p = await playstore({ components: files(false) });
   await p.open(3, 'uninstall');
-  assert.equal(p.checks.length, 0);
+  assert.equal(p.targets.length, 0);
   const d = p.dialogs[0];
   assert.equal(d.options.title, '移除 Google Play 商店？');
   assert.match(d.options.body.textContent, /换回系统原来的占位应用/);

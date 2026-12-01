@@ -1,13 +1,9 @@
-// 补全组件: the license dialog (from 电脑检查's 组件 item, the banner and its retry), and 设置 → 组件与问题反馈:
-// component status, 收集问题信息, 复制配置信息. Everything runs as API jobs; closing a dialog does not stop them.
-
 import { t, tNode, comma, stop, gap, colon, paren, cap } from './i18n.js';
-import { h, icon, btn, setText, showError, attr } from './dom.js';
+import { h, icon, btn, keyed, setText, showError, attr } from './dom.js';
 import { S, update, subscribe, newestFirst } from './store.js';
 import { api } from './api.js';
 import { openDialog, toast, toastError, copyText } from './ui.js';
-import { openCheck } from './panels.js';
-import { fmtBytes } from './format.js';
+import { fmtBytes, defaultName, ownTitle } from './format.js';
 import * as A from './actions.js';
 
 // before a package exists; afterwards the panel shows the note that came with it (what is inside, what may be shared)
@@ -304,13 +300,17 @@ export function openComponentFetch(opts) {
     toast({ tone: 'info', title: running.kind === 'components' ? t('组件正在补全') : t('正在导入 Google Play 商店的文件'), text: progressText(running) });
     return;
   }
-  const select = h('select', { class: 'input', id: 'lic-src' }, ...SOURCES.map(([value, text]) => h('option', { value, text })));
-  const custom = h('input', { class: 'input', id: 'lic-urls', placeholder: 'https://example/AndroidSDK/', spellcheck: 'false', autocomplete: 'off' });
-  const customLabel = h('label', { class: 'f-label', for: 'lic-urls', text: t('自定义地址') });
-  const customCtl = h('div', { class: 'f-ctl' }, custom,
+  const select = h('select', { class: 'input', id: 'lic-src', 'aria-describedby': 'lic-src-note', disabled: true },
+    ...SOURCES.map(([value, text]) => h('option', { value, text })));
+  const custom = h('input', { class: 'input', id: 'lic-urls', placeholder: 'https://example/AndroidSDK/', spellcheck: 'false', autocomplete: 'off', disabled: true });
+  const customLabel = h('label', { class: 'f-label', for: 'lic-urls', text: t('自定义地址'), hidden: true });
+  const customCtl = h('div', { class: 'f-ctl', hidden: true }, custom,
     h('p', { class: 'f-hint', text: t('一个或几个 HTTP(S) 目录地址，用逗号分开，按顺序试。不管从哪里下载，文件都按管理器里写好的校验值核对。') }));
   const fields = h('div', { class: 'fields' },
-    h('label', { class: 'f-label', for: 'lic-src', text: t('下载源') }), h('div', { class: 'f-ctl' }, select), customLabel, customCtl);
+    h('label', { class: 'f-label', for: 'lic-src', text: t('下载源') }),
+    h('div', { class: 'f-ctl' }, select,
+      h('p', { class: 'f-hint', id: 'lic-src-note', text: t('同意并下载时会记住所选下载源，modavd components fetch 也用它。') })),
+    customLabel, customCtl);
   const status = h('div', { class: 'form-error', role: 'alert', hidden: true });
   const note = h('p', { class: 'f-hint diag-license-from' });
   const text = h('pre', { class: 'loglines diag-license', tabindex: '0', 'data-empty': t('暂无消息') });
@@ -365,16 +365,16 @@ export function openComponentFetch(opts) {
       showError(status, { message: t('正在导入 Google Play 商店的文件'), advice: t('等它做完再下载') });
       return;
     }
-    agree.disabled = true;
+    agree.disabled = select.disabled = custom.disabled = true;
     const body = { source: p.source, mirror_urls: p.urls };
+    const fetchBody = { accept_license: true, ...body, license_sha256: shown.sha };
     try {
       await api.put('/api/components/source', body);
-      const fetchBody = { accept_license: true, ...body, license_sha256: shown.sha };
       if (store.wanted()) fetchBody.play_store = true;
       await startJob(api.post('/api/components/fetch', fetchBody));
       d.close();
     } catch (e) {
-      agree.disabled = false;
+      agree.disabled = select.disabled = custom.disabled = false;
       fail(e);
     }
   });
@@ -402,22 +402,26 @@ export function openComponentFetch(opts) {
     if (licenseCtl !== d) return; // closed meanwhile
     select.value = SOURCES.some(([v]) => v === saved.source) ? saved.source : 'auto';
     custom.value = (saved.mirror_urls || []).join(',');
+    select.disabled = custom.disabled = false;
     load();
   });
 }
 
-let ctl = null;
-
-export function openDiagnostics() {
-  if (ctl) return;
-  const componentBox = h('div', { class: 'diag-components', 'data-empty': t('正在读取组件状态…') });
-  const componentError = h('div', { class: 'form-error', role: 'alert', hidden: true });
-  const toCheck = btn('btn btn-ghost', [icon('shield'), t('去电脑检查补全')], () => { ctl.close(); openCheck(); });
-  const compHead = h('div', { class: 'diag-head' }, h('strong', { text: t('组件') }), toCheck);
-  const compNote = h('p', { class: 'f-hint', text: t('缺组件时，在「电脑检查」的组件一项点「补全组件」：先选下载源、读许可协议，同意后才下载。可选的 Google Play 商店服务也在「电脑检查」里补全。') });
-  const componentState = h('p', { class: 'diag-state', hidden: true });
-
-  const collectBtn = btn('btn btn-secondary', [icon('file'), t('收集问题信息')], () => startJob(api.post('/api/diag/collect', {})).catch(toastError));
+export function createExportPanel(index) {
+  const rows = new Map();
+  const choices = h('div', { class: 'pick-list export-instances', role: 'group', 'aria-label': t('选择实例') });
+  let recent = index == null ? null : new Set();
+  let posting = false;
+  const collectBtn = btn('btn btn-secondary', [icon('file'), t('导出日志')], async () => {
+    if (posting || activeJob('collect-info')) return;
+    posting = true;
+    render();
+    const instances = [...rows].filter(([, row]) => row.check.checked).map(([id]) => id);
+    try {
+      await startJob(api.post('/api/diag/collect', { instances }));
+    } catch (e) { toastError(e); }
+    finally { posting = false; render(); }
+  });
   const configBtn = btn('btn btn-ghost', [icon('copy'), t('复制配置信息')], async () => {
     try {
       const v = await api.get('/api/diag/report-config');
@@ -425,7 +429,7 @@ export function openDiagnostics() {
       openConfig(text, await copyText(text));
     } catch (e) { toastError(e); }
   });
-  const feedbackHead = h('div', { class: 'diag-head' }, h('strong', { text: t('问题反馈') }), h('div', { class: 'diag-actions' }, collectBtn, configBtn));
+  const buttons = h('div', { class: 'diag-actions' }, collectBtn, configBtn);
   let collectID = '';
   const collectText = h('span');
   const collectRunning = h('p', { class: 'diag-running', hidden: true }, h('span', { class: 'spin' }), collectText,
@@ -434,45 +438,22 @@ export function openDiagnostics() {
   let collectSig = null;
   const privacy = h('p', { class: 'f-hint diag-privacy', text: PRIVACY_BEFORE });
 
-  ctl = openDialog({ title: t('组件与问题反馈'), sub: t('组件状态、收集问题信息和复制配置信息'), cls: 'dlg-update', light: true,
-    body: h('div', { class: 'dlg-body' }, compHead, compNote, componentError, componentBox, componentState, feedbackHead, collectRunning, collectResult, privacy) });
-
-  let compSig = null;
+  const scope = h('p', { class: 'f-hint' });
+  const body = h('div', null, buttons, scope, choices, collectRunning, collectResult, privacy);
   const render = () => {
-    const c = S.components;
-    const sig = c && Array.isArray(c.components) ? JSON.stringify(c.components) : '';
-    if (sig !== compSig) {
-      compSig = sig;
-      componentBox.replaceChildren(...(c && Array.isArray(c.components) ? c.components : []).map((x) => h('div', { class: 'comp-row' },
-        h('span', null, x.name || x.id, x.optional && h('span', { class: 'muted', text: t('（可选）') })),
-        h('span', { class: 'v', text: x.version || x.build || '' }),
-        h('span', { class: 'pill tone-' + (x.installed ? 'ok' : x.optional ? 'idle' : 'err'), text: cap(x.installed ? t('已安装') : x.optional ? t('未安装') : t('缺少')) }))));
-    }
-    if (S.componentsError) showError(componentError, S.componentsError);
-    componentError.hidden = !S.componentsError;
-
-    const fj = activeJob('components');
-    const last = fj || latestJob('components');
-    const missing = !!(c && Array.isArray(c.components) && c.components.some((x) => !x.optional && !x.installed));
-    toCheck.hidden = !missing && !fj && last?.state !== 'failed';
-    let state = '';
-    let tone = '';
-    if (fj) state = t('正在补全组件：{progress}', { progress: progressText(fj) });
-    else if (last?.state === 'done') {
-      // the list above is from before: read it again once per finished job
-      if (ctl.refreshedComponentsJob !== last.id && ctl.refreshingComponentsJob !== last.id) {
-        ctl.refreshingComponentsJob = last.id;
-        loadDiagnostics().catch(() => {}).finally(() => { if (ctl) { ctl.refreshedComponentsJob = last.id; update(); } });
-      }
-      [state, tone] = [t('组件补全完成。'), 'tone-ok'];
-    } else if (last?.state === 'failed') [state, tone] = [t('上次补全组件没有成功：{reason}', { reason: last.error?.message || t('原因未知') }), 'tone-err'];
-    else if (last?.state === 'canceled') [state, tone] = [t('上次补全组件已取消。'), 'tone-idle'];
-    setText(componentState, state);
-    componentState.className = 'diag-state ' + tone;
-    componentState.hidden = !state;
-
+    setText(scope, !S.list && S.loadError ? t('实例列表读取失败，只导出电脑和组件信息。')
+      : t('勾选要导出的实例。即使不选实例，也会导出电脑和组件信息。'));
+    keyed(choices, rows, recent && S.list ? S.list.instances : [], inst => inst.index, inst => {
+      const checked = index == null ? inst.running || recent.has(inst.index) : inst.index === index;
+      const check = h('input', { type: 'checkbox', checked });
+      const name = h('span');
+      return { el: h('label', { class: 'checkbox' }, check, name), check, name };
+    }, (row, inst) => {
+      const title = ownTitle(inst);
+      setText(row.name, title ? `${title} · ${inst.name}` : defaultName(inst.index));
+    });
     const cj = activeJob('collect-info');
-    collectBtn.disabled = !!cj;
+    collectBtn.disabled = posting || !!cj || (!S.list && !S.loadError) || !recent;
     collectRunning.hidden = !cj;
     if (cj) {
       collectID = cj.id;
@@ -486,10 +467,12 @@ export function openDiagnostics() {
       setText(privacy, done?.state === 'done' && done.result?.privacy_note ? done.result.privacy_note : PRIVACY_BEFORE);
     }
   };
-  const un = subscribe(render);
-  ctl.onClose.push(() => { un(); ctl = null; });
-  loadDiagnostics().catch(() => {});
+  if (!recent) {
+    api.get('/api/diag/recent-instances').then(result => { recent = new Set(result.instances); })
+      .catch(() => { recent = new Set(); }).finally(render);
+  }
   render();
+  return { body, dispose: subscribe(render) };
 }
 
 function collectRows(j) {

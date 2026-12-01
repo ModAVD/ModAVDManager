@@ -100,7 +100,14 @@ func (s *server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.respondJob(w)(s.startRootJob(kindUpdate, func(ctx context.Context, j *job, b backend) (any, error) {
-		return s.updateJob(ctx, j, b, body.Confirmed)
+		result, err := s.updateJob(ctx, j, b, body.Confirmed)
+		if err != nil && ctx.Err() == nil && errs.CodeOf(err) != errs.Canceled {
+			if saveErr := update.RecordManagerFailure(s.root, err); saveErr != nil {
+				s.log.Warnf("上次更新的错误详情保存失败: %v", saveErr)
+			}
+			s.hub.broadcast("update", s.updateView())
+		}
+		return result, err
 	}))
 }
 

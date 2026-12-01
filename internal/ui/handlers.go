@@ -625,6 +625,12 @@ func (s *server) handleDiagCollect(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
+	for _, index := range body.Instances {
+		if !root.ValidIndex(index) {
+			writeError(w, errs.Newf(errs.InvalidArgument, "实例编号 %d 不可用（只能是 0–9，5 除外）", index))
+			return
+		}
+	}
 	v, err := s.startRootJob(kindCollect, func(ctx context.Context, j *job, _ backend) (any, error) {
 		return s.jobDiag(j).Collect(ctx, body, func(p DiagProgress) { s.setDiagProgress(j, p) })
 	})

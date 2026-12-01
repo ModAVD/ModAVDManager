@@ -436,18 +436,16 @@ button { -webkit-tap-highlight-color: transparent; }
 }
 .tchip:hover { background: var(--surface-2); border-color: var(--line-2); color: var(--text); }
 .tchip > .ic { color: var(--text-3); }
-.tchip-path { overflow: hidden; text-overflow: ellipsis; max-width: 260px; font-variant-numeric: tabular-nums; }
-.tchip .st { display: inline-flex; align-items: center; gap: 6px; color: var(--tf); }
-.tchip .st::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--td); }
-.tchip .st.loading::before { display: none; }
-.tchip .st.loading { color: var(--text-3); }
-.tchip .sep { width: 1px; height: 14px; background: var(--line-2); }
 .badge {
   display: inline-grid; place-items: center;
   min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px;
   background: var(--accent); color: var(--on-accent);
   font-size: 12px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums;
 }
+
+.feedback-tools { display: inline-flex; align-items: center; position: relative; }
+.feedback-tools:has(#actBadge:not([hidden])) .tchip { padding-right: 36px; }
+#actBadge { position: absolute; right: 8px; border: 0; cursor: pointer; }
 
 /* icon radios: the theme toggle and 卡片 / 列表 */
 .iseg {
@@ -892,16 +890,19 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
    height would leave a large blank once the passed items fold away) */
 .dlg-check { --w: 640px; --top: clamp(24px, 6vh, 56px); height: min(760px, calc(100vh - 48px)); margin: var(--top) auto auto; max-height: calc(100vh - var(--top) - 24px); }
 /* the manager's own update */
+.manager-section + .manager-section { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--line); }
+.manager-section > .sec-title { margin-top: 0; }
+.section-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
 .dlg-update { --w: 560px; }
 .game-resource-tree { margin-inline-start: 1rem; overflow-wrap: anywhere; }
 .game-resource-tree summary { cursor: pointer; padding-block: .25rem; }
 .game-resource-folder { display: flex; align-items: baseline; gap: .4rem; }
 .dlg-update .dlg-body { display: grid; gap: 12px; }
+.upd-panel { display: grid; gap: 12px; }
 .upd-msg { margin: 0; color: var(--text); }
 .upd-cdk { display: flex; gap: 8px; align-items: center; }
 .upd-cdk .input { flex: 1; min-width: 0; }
-.upd-urls { margin-top: 8px; }
-.upd-dot { min-width: 8px; height: 8px; padding: 0; }
+.upd-dot { background: var(--err); min-width: 8px; height: 8px; padding: 0; }
 /* 按应用走代理 */
 .dlg-proxy { --w: 520px; }
 .p-intro { margin: 0 0 16px; color: var(--text-2); font-size: 13px; }
@@ -1005,6 +1006,7 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
 .store-choose .checkbox input:disabled { opacity: .5; cursor: default; }
 /* 批量删除 (ModAVD#240): the instances to tick */
 .pick-list { display: grid; gap: 10px; margin: 12px 0 16px; }
+.export-instances { max-height: 9rem; overflow-y: auto; }
 .pick-list .checkbox input:disabled { opacity: .5; cursor: default; }
 .pick-list .muted { margin-left: auto; font-size: 13px; }
 .store-own { margin-top: 6px; }
@@ -1153,7 +1155,6 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
 /* ---- narrow windows ----------------------------------------------------------------------------------------- */
 
 @media (max-width: 1040px) {
-  .tchip-path { max-width: 160px; }
   .is-list .card {
     grid-template-columns: 84px minmax(0, 1fr) 190px 86px auto 32px;
     grid-template-areas: "pill title adb power view more" "pill sub adb power view more" ". notes notes notes notes notes";
@@ -1166,7 +1167,7 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
   .summary { display: none; }
   .top { gap: 8px; }
   .main { padding-bottom: 40px; }
-  .tchip .lbl, .brand-ver, #rootChip .tchip-path { display: none; }
+  .tchip .lbl, .brand-ver { display: none; }
   .fields { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
   .f-label { padding-top: 10px; }
 }

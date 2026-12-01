@@ -1,7 +1,7 @@
 // Run: node --experimental-vm-modules --test scripts/test_kernelsu_ui.mjs
 // KernelSU (实验) in the manager's page (ModAVD/ModAVD#124): the page offers it only where the root does (GET
 // /api/components kernelsu: ready, or download_available), an instance that has it keeps 移除, and the question
-// before 启用 and the block in 电脑检查 say what it risks and the way back. Runs the page's own modules, stubbing only
+// before 启用 and the block in 设置 say what it risks and the way back. Runs the page's own modules, stubbing only
 // their browser / HTTP neighbours (the same small DOM as test_playstore_ui.mjs).
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -10,8 +10,6 @@ import vm from 'node:vm';
 
 const base = new URL('../internal/ui/web/js/', import.meta.url);
 const noop = () => {};
-const turn = () => new Promise(resolve => setImmediate(resolve));
-const turns = async (n = 6) => { for (let k = 0; k < n; k++) await turn(); };
 
 class Element {
   constructor(tag) {
@@ -55,7 +53,7 @@ class Element {
   addEventListener(type, fn) { this.events.set(type, [...(this.events.get(type) || []), fn]); }
   dispatch(type) { return Promise.all((this.events.get(type) || []).map(fn => fn())); }
   closest() { return null; }
-  focus() {}
+  focus() { this.focused = true; }
   scrollIntoView() {}
   click() { this.clicked = (this.clicked || 0) + 1; }
 }
@@ -202,34 +200,31 @@ test('an instance that has KernelSU keeps its items, 移除 above all, whatever 
   assert.deepEqual(offered.ksu, ['启用 KernelSU（实验）…', '移除 KernelSU…']);
 });
 
-// ---- 电脑检查 (panels.js): the KernelSU block
+// ---- settings-page.js: the optional KernelSU block and the instance shortcut to it
 
-async function check(ksu) {
-  const r = { dialogs: [], toasts: [], errors: [], boxes: [] };
-  const box = () => ({ el: h('section'), download: h('button'), own: h('button'), get: h('button') });
-  const m = await load('panels.js', {
+async function settings(ksu) {
+  const r = { dialogs: [], toasts: [], errors: [] };
+  const block = { el: h('section'), download: h('button'), own: h('button') };
+  const m = await load('settings-page.js', {
     'dom.js': dom,
-    'api.js': { api: { get: async () => ({ ready: true, items: [], components: [] }) } },
     'ui.js': dialogs(r),
     'diagnostics.js': {
-      openComponentFetch: noop, activeJob: () => null, latestJob: () => null, progressText: () => '',
-      loadDiagnostics: async () => {}, storeBox: box, fillStoreBox: noop,
-      ksuBox: () => { const b = box(); r.boxes.push(b); return b; }, fillKSUBox: b => { b.filled = (b.filled || 0) + 1; },
+      loadDiagnostics: async () => {}, storeBox: () => ({ el: h('section') }), fillStoreBox: noop,
+      ksuBox: () => block, fillKSUBox: noop,
     },
-    'format.js': { ...Object.fromEntries(FORMAT.map(k => [k, noop])), KIND: {}, KIND_ICON: {}, STATE: {}, STATE_TONE: {} },
-    'actions.js': { openFolder: noop, cancelJob: noop },
+    'actions.js': { openFolder: noop },
+    'update.js': { createUpdatePanel: () => ({ body: h('div'), foot: h('div'), dispose: noop }) },
   });
   m.S.components = components(ksu);
-  m.mod.openCheck({ ksu: true });
-  await turns();
-  return { ...r, S: m.S, ksu: r.boxes[0] };
+  m.mod.openManagerSettings('ksu');
+  return block;
 }
 
-test('电脑检查 shows the KernelSU block only where the root offers it', async () => {
+test('设置 shows and focuses the KernelSU block only where the root offers it', async () => {
   for (const [state, shown] of [['none', false], ['mac', false], ['ready', true], ['download', true]]) {
-    const c = await check(KSU[state]);
-    assert.equal(c.ksu.el.hidden, !shown, state);
-    assert.equal(!!c.ksu.filled, shown, state);
+    const block = await settings(KSU[state]);
+    assert.equal(block.el.hidden, !shown, state);
+    assert.equal(!!block.download.focused, shown, state);
   }
 });
 
@@ -322,7 +317,7 @@ test('下载 KernelSU 组件 can be clicked only when the official module can be
 // ---- the question before 启用 (kernelsu.js)
 
 async function kernelsu(ksu) {
-  const r = { dialogs: [], toasts: [], errors: [], checks: [], posts: [] };
+  const r = { dialogs: [], toasts: [], errors: [], targets: [], posts: [] };
   let S;
   const m = await load('kernelsu.js', {
     'dom.js': dom,
@@ -330,7 +325,7 @@ async function kernelsu(ksu) {
     'ui.js': dialogs(r),
     'format.js': { quoted: (inst, i) => `「实例 ${i}」` },
     'diagnostics.js': { loadDiagnostics: async () => { S.components = components(ksu); }, ksuRiskNote: () => h('div', { text: '风险说明（替身）' }) },
-    'panels.js': { openCheck: o => r.checks.push(o) },
+    'settings-page.js': { openManagerSettings: target => r.targets.push(target) },
     'actions.js': { ksuInstall: (i, onErr) => r.posts.push(['install', i, onErr]), ksuUninstall: (i, purge) => r.posts.push(['uninstall', i, purge]) },
   });
   S = m.S;
@@ -357,6 +352,6 @@ test('启用 without the files leads to the block, which may download them', asy
   await k.open(3, 'install');
   assert.equal(k.dialogs.length, 0);
   assert.equal(k.posts.length, 0);
-  assert.equal(k.checks.length, 1);
+  assert.deepEqual(k.targets, ['ksu']);
   assert.match(k.toasts[0].text, /下载或导入/);
 });

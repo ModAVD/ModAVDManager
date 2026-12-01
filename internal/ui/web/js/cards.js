@@ -10,7 +10,7 @@ import { openMenu } from './ui.js';
 import { openSettings, openDelete } from './forms.js';
 import { openProxy, markOf } from './proxy.js';
 import { openViewer, openLogs } from './viewer.js';
-import { openActivity } from './panels.js';
+import * as panels from './panels.js';
 import { openPlayStore, openGSFID } from './playstore.js';
 import { openKernelSU, openKernelSUModules } from './kernelsu.js';
 import { openGLES32, GLES32_NOTE } from './gles32.js';
@@ -306,7 +306,7 @@ function renderNotes(c, inst, v) {
         n.advice && h('p', { class: 'note-text note-adv', text: n.advice }),
         n.job && h('div', { class: 'note-links' },
           n.mem && btn('link-btn', t('调小内存'), () => openSettings(c.i, 'memory')),
-          btn('link-btn', t('详情'), openActivity))),
+          btn('link-btn', t('详情'), () => panels.openActivity(n.job)))),
       n.job && ibtn('x', t('不再显示这条'), () => { S.dismissed.add(n.job); renderGrid(); }));
   }));
 }
@@ -339,9 +339,10 @@ function menuItems(c) {
     // 复制 copies the whole instance (data disk included), so it must be off too
     { label: t('复制实例'), icon: 'copy', disabled: inst.status !== 'offline' || fresh || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.clone(i) },
     { label: t('查看日志'), icon: 'file', run: () => openLogs(i) },
+    { label: t('导出日志'), icon: 'download', run: () => panels.openFeedback(i) },
     { label: t('打开目录'), icon: 'folder', run: () => A.openFolder('instance', i) },
     { sep: true },
-    { label: t('设置…'), icon: 'sliders', disabled: fresh, run: () => openSettings(i) },
+    { label: t('设置…'), icon: 'gear', disabled: fresh, run: () => openSettings(i) },
     { label: t('按应用走代理…'), icon: 'shield', disabled: fresh, run: () => openProxy(i) },
     { label: t('删除…'), icon: 'trash', danger: true, disabled: running || busy, hint: running || busy ? t('先关机') : '', run: () => openDelete(i) },
   ];

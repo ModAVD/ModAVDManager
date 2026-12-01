@@ -2,6 +2,8 @@ package ui
 
 import (
 	"context"
+	"encoding/json"
+	"reflect"
 
 	"modavd/internal/components"
 )
@@ -60,10 +62,34 @@ type DiagFetchResult struct {
 	Downloads     []string             `json:"downloads"`
 }
 
+// A present selection must be an array of numbers. encoding/json otherwise treats
+// null as an omitted selection or, inside []int, as instance zero.
+type collectIndices []int
+
+func (indices *collectIndices) UnmarshalJSON(b []byte) error {
+	var values []*int
+	if err := json.Unmarshal(b, &values); err != nil {
+		return err
+	}
+	if values == nil {
+		return &json.UnmarshalTypeError{Value: "null", Type: reflect.TypeFor[[]int](), Field: "instances"}
+	}
+	result := make(collectIndices, 0, len(values))
+	for _, value := range values {
+		if value == nil {
+			return &json.UnmarshalTypeError{Value: "null", Type: reflect.TypeFor[int](), Field: "instances"}
+		}
+		result = append(result, *value)
+	}
+	*indices = result
+	return nil
+}
+
 type DiagCollectOptions struct {
-	OutDir    string `json:"out_dir"`
-	StageDir  string `json:"stage_dir"`
-	KeepStage bool   `json:"keep_stage"`
+	Instances collectIndices `json:"instances,omitzero"`
+	OutDir    string         `json:"out_dir"`
+	StageDir  string         `json:"stage_dir"`
+	KeepStage bool           `json:"keep_stage"`
 }
 
 type DiagSectionResult struct {

@@ -78,7 +78,7 @@ export function openDialog(o) {
   document.body.append(el);
 
   const opener = document.activeElement;
-  const ctl = { el, form, titleEl, subEl, busy: false, onClose: [], close };
+  const ctl = { el, form, titleEl, subEl, busy: false, onClose: [], isTop: () => stack.at(-1) === ctl, close };
   el.addEventListener('cancel', (e) => { e.preventDefault(); if (!ctl.busy) close(); });
   el.addEventListener('keydown', (e) => {
     if (e.key !== 'Tab') return;
@@ -121,7 +121,9 @@ export function openDialog(o) {
     later(() => {
       el.close();
       el.remove();
-      if (opener && opener.isConnected && opener.focus) opener.focus({ preventScroll: true });
+      const top = stack.at(-1)?.el;
+      const target = opener?.isConnected && (!top || top.contains(opener)) ? opener : top;
+      target?.focus({ preventScroll: true });
     }, 140);
   }
   return ctl;

@@ -1,11 +1,11 @@
-// 电脑检查 panel, 活动 drawer and the not-ready banner.
+// Feedback sections and the boot-check banner.
 
 import { t, comma, stop, gap, quote, cap } from './i18n.js';
 import { h, icon, btn, keyed, showError, setText, attr } from './dom.js';
 import { api } from './api.js';
-import { S, update, subscribe, instance, jobsSorted, runningCount, ksuOffered } from './store.js';
+import { S, update, subscribe, instance, jobsSorted } from './store.js';
 import { openDialog } from './ui.js';
-import { openComponentFetch, activeJob, latestJob, progressText, loadDiagnostics, storeBox, fillStoreBox, ksuBox, fillKSUBox } from './diagnostics.js';
+import { openComponentFetch, activeJob, latestJob, progressText, createExportPanel } from './diagnostics.js';
 import { KIND, KIND_ICON, STATE, STATE_TONE, clock, dur, label, quoted, defaultName, parseTime, pct, stripInst, stopMethod, diskInfoText, diskTrimText, diskCompactText, playStoreText, ksuText, gles32Text } from './format.js';
 import * as A from './actions.js';
 
@@ -39,14 +39,13 @@ export async function runCheck(refresh) {
   }
 }
 
-export function checkSummary(c) {
+function checkSummary(c) {
   if (!c) return null;
   const items = c.items || [];
   const blockers = items.filter((x) => x.blocking && x.ok === false);
   const hints = items.filter((x) => (x.ok === false && !x.blocking) || x.ok == null);
   const tone = !c.ready || blockers.length ? 'err' : hints.length ? 'warn' : 'ok';
-  const text = cap({ err: t('不能开机'), warn: t('有提示'), ok: t('就绪') }[tone]);
-  return { tone, text, blockers, hints, n: items.length };
+  return { tone, blockers, hints, n: items.length };
 }
 
 // ok / not ok / not checked; a failed item that does not block the boot is only a hint
@@ -115,81 +114,23 @@ function fillCheckRow(r, it) {
   setText(r.state, word);
 }
 
-let checkCtl = null;
-
-// opts.playStore: opened to get the Google Play Store's files (an instance's 「补全 Google Play 商店」 without them):
-// that block comes into view with its first button focused. Called as a click handler too (opts is the event then).
-export function openCheck(opts) {
-  const toStore = !!(opts && opts.playStore === true);
-  const toKSU = !!(opts && opts.ksu === true);
-  if (checkCtl) {
-    if (toStore) checkCtl.toStore = true;
-    if (toKSU) checkCtl.toKSU = true;
-    update();
-    return;
-  }
+function checkPanel() {
   const sum = h('div', { class: 'check-sum' });
   const box = h('div', { class: 'form-error', role: 'alert', hidden: true });
   const list = h('ul', { class: 'check-list' });
-  // when something did not pass, the passed items fold away under one line
   const passList = h('ul', { class: 'check-list' });
   const passText = h('span');
   const passed = h('details', { class: 'passed tone-ok', hidden: true },
     h('summary', null, icon('ok'), passText, h('span', { class: 'spacer' }), icon('chevron')), passList);
   const comps = h('details', { class: 'comps', hidden: true });
-  // the optional Google Play Store's files (GET /api/components play_store): not a check, never blocks a boot
-  const store = storeBox('check');
-  store.el.hidden = true;
-  const ksu = ksuBox();
-  ksu.el.hidden = true;
   const when = h('span', { class: 'foot-note' });
   const again = btn('btn btn-secondary', null, () => runCheck(true));
-  const ctl = openDialog({
-    title: t('电脑检查'), sub: t('开机前会自动检查这些项目，没通过的项目会说明原因和处理办法。'), cls: 'dlg-check', light: true,
-    body: h('div', { class: 'dlg-body' }, sum, box, list, passed, comps, store.el, ksu.el),
-    foot: h('footer', { class: 'dlg-foot' }, when, folderBtn('btn btn-ghost'), again),
-  });
-  checkCtl = ctl;
-  ctl.toStore = toStore;
-  ctl.toKSU = toKSU;
-  // brings the store block into view once what is above it has its final height (the check result and the store state)
-  const showStore = () => {
-    if (!ctl.toStore || store.el.hidden || !S.check) return;
-    ctl.toStore = false;
-    requestAnimationFrame(() => {
-      if (ctl.closed) return;
-      store.el.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-      const target = [store.get, store.own].find((x) => !x.closest('[hidden]') && x.getAttribute('aria-disabled') !== 'true');
-      (target || store.el).focus({ preventScroll: true });
-      store.el.classList.add('flash');
-      setTimeout(() => store.el.classList.remove('flash'), 1600);
-    });
-  };
-  const showKSU = () => {
-    if (!ctl.toKSU || ksu.el.hidden || !S.check) return;
-    ctl.toKSU = false;
-    requestAnimationFrame(() => {
-      if (ctl.closed) return;
-      ksu.el.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-      const target = [ksu.download, ksu.own].find((x) => !x.disabled && !x.closest('[hidden]') && x.getAttribute('aria-disabled') !== 'true');
-      (target || ksu.el).focus({ preventScroll: true });
-      ksu.el.classList.add('flash');
-      setTimeout(() => ksu.el.classList.remove('flash'), 1600);
-    });
-  };
   const rows = new Map();
   const passRows = new Map();
-  let sigs = [];
+  const sigs = [];
 
   const render = () => {
     const c = S.check;
-    store.el.hidden = !(S.components && S.components.play_store);
-    if (!store.el.hidden) fillStoreBox(store);
-    showStore();
-    // KernelSU (实验): only where the root offers it (store.js ksuOffered)
-    ksu.el.hidden = !ksuOffered();
-    if (!ksu.el.hidden) fillKSUBox(ksu);
-    showKSU();
     if (sigs[0] !== S.checking) {
       sigs[0] = S.checking;
       again.replaceChildren(S.checking ? h('span', { class: 'spin' }) : icon('refresh'), S.checking ? t('正在检查…') : t('重新检查'));
@@ -197,7 +138,7 @@ export function openCheck(opts) {
       attr(again, 'aria-disabled', S.checking || null);
     }
     setText(when, S.checking ? t('要几秒：硬件加速检查和 Vulkan 探测') : S.checkedAt ? t('检查于 {time}', { time: clock(S.checkedAt) }) : '');
-    if (S.checkError && !c) showError(box, S.checkError);
+    if (S.checkError) showError(box, S.checkError);
     box.hidden = !S.checkError;
     if (!c) {
       if (S.checking && !list.firstChild) {
@@ -224,32 +165,56 @@ export function openCheck(opts) {
 
     const items = [...(c.items || [])].sort((a, b) => RANK(a) - RANK(b));
     const good = items.filter((x) => x.ok === true);
-    const fold = good.length < items.length && good.length > 0;
-    keyed(list, rows, fold ? items.filter((x) => x.ok !== true) : items, (it) => it.id, checkRow, fillCheckRow);
-    keyed(passList, passRows, fold ? good : [], (it) => it.id, checkRow, fillCheckRow);
-    passed.hidden = !fold;
-    setText(passText, t('其余 {n} 项已通过', { n: good.length }));
+    keyed(list, rows, items.filter((x) => x.ok !== true), (it) => it.id, checkRow, fillCheckRow);
+    keyed(passList, passRows, good, (it) => it.id, checkRow, fillCheckRow);
+    passed.hidden = !good.length;
+    setText(passText, good.length === items.length ? t('查看详情') : t('其余 {n} 项已通过', { n: good.length }));
 
-    const cs = c.components || [];
+    const cs = (c.components || []).filter((x) => !x.optional);
     comps.hidden = !cs.length;
     const sig = JSON.stringify(cs);
     if (sig !== sigs[1]) {
       sigs[1] = sig;
-      if (cs.some((x) => !x.installed && !x.optional)) comps.open = true;
+      if (cs.some((x) => !x.installed)) comps.open = true;
       comps.replaceChildren(
-        h('summary', null, t('组件'), h('span', { class: 'muted', text: t('{n} / {total} 已安装', { n: cs.filter((x) => x.installed).length, total: cs.length }) }), h('span', { class: 'spacer' }), icon('chevron')),
+        h('summary', null, t('必需组件'), h('span', { class: 'muted', text: t('{n} / {total} 已安装', { n: cs.filter((x) => x.installed).length, total: cs.length }) }), h('span', { class: 'spacer' }), icon('chevron')),
         ...cs.map((x) => h('div', { class: 'comp-row' },
-          h('span', null, x.name, x.optional && h('span', { class: 'muted', text: t('（可选）') })),
+          h('span', { text: x.name }),
           h('span', { class: 'v', text: [x.version, x.build].filter(Boolean).join(' · ') }),
-          h('span', { class: 'pill tone-' + (x.installed ? 'ok' : x.optional ? 'idle' : 'err'), text: cap(x.installed ? t('已安装') : x.optional ? t('未安装') : t('缺少')) }))));
+          h('span', { class: 'pill tone-' + (x.installed ? 'ok' : 'err'), text: cap(x.installed ? t('已安装') : t('缺少')) }))));
     }
   };
   const un = subscribe(render);
   render();
-  ctl.onClose.push(() => { un(); checkCtl = null; });
   if (!S.check && !S.checking) runCheck(false);
-  loadDiagnostics().catch(() => {});
+  return { body: h('div', null, sum, box, list, passed, comps, h('div', { class: 'section-actions' }, when, again)), dispose: un };
 }
+
+let feedback = null;
+
+function showFeedback(target, { index, job } = {}) {
+  if (!feedback?.ctl.isTop()) {
+    const previous = feedback;
+    const logs = createExportPanel(index);
+    const check = checkPanel();
+    const activity = activityPanel();
+    const panels = [[t('导出日志'), logs], [t('电脑检查'), check], [t('最近任务和消息'), activity]];
+    const sections = panels.map(([title, panel]) => h('section', { class: 'manager-section' },
+      h('h3', { class: 'sec-title', text: title, tabindex: '-1' }), panel.body));
+    const ctl = openDialog({ title: t('问题反馈'), cls: 'dlg-check', light: true, body: h('div', { class: 'dlg-body' }, sections) });
+    feedback = { ctl, sections, activity };
+    ctl.onClose.push(() => { for (const [, panel] of panels) panel.dispose(); feedback = previous; });
+  }
+  const destination = feedback.activity.row(job) || feedback.sections[target].firstElementChild;
+  destination.focus({ preventScroll: true });
+  destination.scrollIntoView({ block: 'start' });
+}
+
+export function openFeedback(index) { showFeedback(0, { index }); }
+
+export function openCheck() { showFeedback(1); }
+
+export function openActivity(job) { showFeedback(2, { job }); }
 
 // ---- banner: the root cannot boot (a blocking check failed or components are missing)
 export function renderBanner(el) {
@@ -275,30 +240,20 @@ export function renderBanner(el) {
       blockers.length > 1 && h('p', { class: 'banner-more', text: t('另外还有 {blockers} 项必需检查没通过，详情见电脑检查。', { blockers: blockers.length - 1 }) }),
       h('div', { class: 'banner-actions' },
         (first?.id === 'components' || missing.length) && btn('btn btn-secondary', [icon('download'), t('补全组件')], openComponentFetch),
-        btn('btn btn-secondary', [icon('shield'), t('查看电脑检查')], openCheck, { id: 'bannerCheck' }), folderBtn('btn btn-ghost')))));
+        btn('btn btn-secondary', [icon('shield'), t('查看')], openCheck, { id: 'bannerCheck' }), folderBtn('btn btn-ghost')))));
 }
 
 // ---- activity
-let actCtl = null;
-
-export function openActivity() {
-  if (actCtl) return;
+function activityPanel() {
   const list = h('ul', { class: 'jobs' });
   const empty = h('div', { class: 'act-empty' }, icon('pulse'), h('p', { text: t('还没有任务') }),
     h('p', { class: 'muted', text: t('新建、开机、关机、安装 APK 和磁盘操作都会显示在这里。') }));
   const logBox = h('div', { class: 'loglines', role: 'log', 'aria-label': t('最近的消息'), 'data-empty': t('暂无消息') });
-  const ctl = openDialog({
-    title: t('活动'), sub: ' ', cls: 'drawer', light: true,
-    body: h('div', { class: 'dlg-body' }, list, empty, h('h3', { class: 'sec-title', text: t('消息') }), logBox),
-  });
-  actCtl = ctl;
   const rows = new Map();
   let shown = 0;
   let first = null;
 
   const render = () => {
-    const n = runningCount();
-    setText(ctl.subEl, n ? t('{n} 个任务进行中', { n }) : t('没有进行中的任务'));
     const jobs = jobsSorted();
     empty.hidden = jobs.length > 0;
     keyed(list, rows, jobs, (j) => j.id, jobRow, updateJob);
@@ -317,7 +272,7 @@ export function openActivity() {
   const un = subscribe(render);
   render();
   logBox.scrollTop = logBox.scrollHeight;
-  ctl.onClose.push(() => { un(); actCtl = null; });
+  return { body: h('div', null, list, empty, h('h4', { class: 'sec-title', text: t('消息') }), logBox), row: id => rows.get(id)?.el, dispose: un };
 }
 
 const logLine = (l) => h('span', { class: 'll ' + (l.level === 'error' || l.level === 'warn' ? l.level : '') },
@@ -344,7 +299,7 @@ function jobRow(j) {
   r.sum = h('summary');
   r.det = h('details', null, r.sum, r.logs);
   r.det.addEventListener('toggle', () => fillJobLog(r));
-  r.el = h('li', { class: 'job' },
+  r.el = h('li', { class: 'job', tabindex: '-1' },
     h('div', { class: 'job-head' }, h('span', { class: 'job-ic' }, icon(KIND_ICON[j.kind] || 'pulse')), h('div', { class: 'job-titles' }, r.title, r.meta, r.why), r.pill),
     r.prog, r.err, r.warn, r.res, r.acts, r.det);
   return r;

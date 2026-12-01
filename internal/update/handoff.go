@@ -9,6 +9,7 @@ package update
 // the manager it starts again; only that launch takes the result.
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -23,7 +24,8 @@ import (
 )
 
 const (
-	handoffDir = "manager-results"
+	handoffDir         = "manager-results"
+	managerFailureFile = "manager-last-failure.json"
 	// HandoffArg is the manager's launch option for the result of one update.
 	HandoffArg = "--update-handoff"
 	// HandoffFresh: a result older than this is not shown (a manager started long after a failed hand-off).
@@ -151,7 +153,83 @@ func SaveHandoff(r *root.Root, res *HandoffResult) error {
 	if err := writeFileSync(tmp, data); err != nil {
 		return err
 	}
-	return root.ReplaceWithRetry(tmp, path)
+	if err := root.ReplaceWithRetry(tmp, path); err != nil {
+		return err
+	}
+	if res.OK {
+		err := os.Remove(filepath.Join(r.Dir, updateDirName, managerFailureFile))
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	failure := res.Error
+	if failure == nil {
+		failure = &HandoffError{Message: res.Message}
+	}
+	return saveManagerFailure(r, res.Version, *failure)
+}
+
+type managerFailureRecord struct {
+	Version         string          `json:"version"`
+	PriorLastResult json.RawMessage `json:"prior_last_result"`
+	Failure         HandoffError    `json:"failure"`
+}
+
+// RecordManagerFailure saves a failed update job that ended before CLI handoff.
+func RecordManagerFailure(r *root.Root, err error) error {
+	e := errs.As(err)
+	return saveManagerFailure(r, "", HandoffError{Code: e.Code, Message: e.Message, Advice: e.Advice})
+}
+
+func saveManagerFailure(r *root.Root, version string, failure HandoffError) error {
+	l := layout{root: r.Dir}
+	lastResult, _ := l.readState().Get("lastResult").ToGo().(map[string]any)
+	prior, err := json.Marshal(lastResult)
+	if err != nil {
+		return err
+	}
+	if version == "" {
+		if installed, ok := LocalVersion(r); ok {
+			version = installed.String()
+		}
+	}
+	data, err := json.Marshal(managerFailureRecord{Version: version, PriorLastResult: prior, Failure: failure})
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(l.dir(), 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(l.dir(), ".manager-last-failure-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := writeFileSync(tmp.Name(), data); err != nil {
+		return err
+	}
+	return root.ReplaceWithRetry(tmp.Name(), filepath.Join(l.dir(), managerFailureFile))
+}
+
+// LastManagerFailure reads the recorded failure while its install and updater state are current.
+func (u *Updater) LastManagerFailure(st *Status) *HandoffError {
+	data, err := root.ReadFileShared(filepath.Join(u.l.dir(), managerFailureFile))
+	if err != nil {
+		return nil
+	}
+	var record managerFailureRecord
+	if json.Unmarshal(data, &record) != nil || record.Version != st.CurrentVersion {
+		return nil
+	}
+	current, err := json.Marshal(st.LastResult)
+	if err != nil || !bytes.Equal(current, record.PriorLastResult) {
+		return nil
+	}
+	return &record.Failure
 }
 
 // ProgramsInUse lists the other processes running this root's ModAVD.exe or tools\modavd.exe (an MCP server, another

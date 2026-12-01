@@ -672,7 +672,7 @@ func (c *collector) kernelLogs(logDir string, all []fs.FileInfo, names []string)
 	shown := append([]string(nil), names...)
 	for _, f := range all {
 		m := kernelLogName.FindStringSubmatch(f.Name())
-		if m == nil || !f.Mode().IsRegular() {
+		if m == nil || !c.opt.includesName(m[1]) || !f.Mode().IsRegular() {
 			continue
 		}
 		key := strings.ToLower(m[1])

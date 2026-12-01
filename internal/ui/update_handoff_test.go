@@ -87,7 +87,7 @@ func TestUpdateHandoffDeliveredToRunningManager(t *testing.T) {
 	other := update.HandoffID(strings.Repeat("a", 32))
 	for _, id := range []update.HandoffID{uiHandoffID, other} {
 		if err := update.SaveHandoff(h.s.root, update.NewHandoffResult(id, nil,
-			errs.New(errs.Busy, "管理器没有退出"), time.Now())); err != nil {
+			errs.New(errs.Busy, "管理器没有退出").WithAdvice("关掉管理器再试"), time.Now())); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -102,12 +102,25 @@ func TestUpdateHandoffDeliveredToRunningManager(t *testing.T) {
 	if result == nil || result.Error == nil || result.Error.Code != errs.Busy {
 		t.Fatalf("wrong result: %+v", result)
 	}
+	var v updateView
+	expect(t, h.do("GET", "/api/update", nil), http.StatusOK, &v)
+	if v.Handoff != nil || v.LastUpdateFailure == nil || *v.LastUpdateFailure != *result.Error {
+		t.Fatalf("claim must keep only the failure details: %+v", v)
+	}
 	expect(t, h.do("POST", "/api/update/handoff/receive", `{"id":"`+string(uiHandoffID)+`"}`), http.StatusOK, &received)
 	if received["received"] != false {
 		t.Fatalf("redelivered: %v", received)
 	}
 	if update.TakeHandoff(h.s.root, other, time.Now()) == nil {
 		t.Fatal("delivery consumed another handoff")
+	}
+	if err := update.SaveHandoff(h.s.root, update.NewHandoffResult(other, &update.Status{Updated: true}, nil, time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, h.do("POST", "/api/update/handoff/receive", `{"id":"`+string(other)+`"}`), http.StatusOK, nil)
+	expect(t, h.do("GET", "/api/update", nil), http.StatusOK, &v)
+	if v.LastUpdateFailure != nil {
+		t.Fatalf("successful retry left a failure: %+v", v.LastUpdateFailure)
 	}
 }
 

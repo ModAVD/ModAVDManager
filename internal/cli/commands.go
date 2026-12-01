@@ -141,6 +141,7 @@ var (
 	optManifestTO    = flagSpec{"manifest-timeout", kindInt, "秒", "取许可协议清单（repository2-3.xml）整体的上限，1–1800，默认 40"}
 	optTestFreeSpace = flagSpec{"test-free-space-mb", kindInt, "MB", "仅测试用：假装磁盘只剩这么多 MB，用来演示「空间不够」的提示"}
 	optNoClipboard   = flagSpec{"no-clipboard", kindBool, "", "不复制到剪贴板"}
+	optInstance      = flagSpec{"instance", kindStrings, "N", "只收选中实例的数据；可重复指定，默认收集全部实例"}
 	optOutDir        = flagSpec{"out-dir", kindString, "目录", "问题包输出目录（默认桌面）"}
 	optStageDir      = flagSpec{"stage-dir", kindString, "目录", "暂存目录的父目录（默认 %TEMP%）"}
 	optKeepStage     = flagSpec{"keep-stage", kindBool, "", "保留暂存目录"}
@@ -318,12 +319,12 @@ func init() {
 			run: runReportConfig, human: humanReportConfig,
 		},
 		{
-			name: "collect-info", args: "[--out-dir 目录] [--stage-dir 目录] [--keep-stage] [--no-explorer]",
+			name: "collect-info", args: "[--instance N]… [--out-dir 目录] [--stage-dir 目录] [--keep-stage] [--no-explorer]",
 			summary: "收集问题信息，打成 zip",
 			details: "打成「ModAVD-问题信息-<时间>.zip」，默认放桌面，再打开资源管理器选中它（--no-explorer 不打开）。" +
 				"--stage-dir 是暂存目录的父目录（默认 %TEMP%），--keep-stage 保留暂存目录。每一节单独收，出错写进 summary.txt 接着收下一节。" +
 				"只读：不收磁盘镜像，不收 AUTO-MAS 的配置和账号数据，不起 adb server、不碰 5037。目前只支持 Windows。",
-			flags: []flagSpec{optOutDir, optStageDir, optKeepStage, optNoExplorer}, final: true,
+			flags: []flagSpec{optOutDir, optStageDir, optKeepStage, optNoExplorer, optInstance}, final: true,
 			run: runCollectInfo, human: humanCollectInfo,
 		},
 		{
@@ -1316,13 +1317,31 @@ func humanReportConfig(w io.Writer, data any) {
 	}
 }
 
+func collectInstances(values []string) ([]int, error) {
+	var indices []int
+	for _, value := range values {
+		index, err := parseIndex(value)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(indices, index) {
+			indices = append(indices, index)
+		}
+	}
+	return indices, nil
+}
+
 func runCollectInfo(c *cmdCtx) (any, error) {
+	indices, err := collectInstances(c.inv.strsOpt("instance"))
+	if err != nil {
+		return nil, err
+	}
 	r, err := c.deps.resolveRoot(c.inv.root)
 	if err != nil {
 		return nil, err
 	}
 	return report.Collect(c.ctx, r, report.CollectOptions{
-		OutDir: c.inv.strOpt("out-dir"), StageDir: c.inv.strOpt("stage-dir"),
+		Instances: indices, OutDir: c.inv.strOpt("out-dir"), StageDir: c.inv.strOpt("stage-dir"),
 		KeepStage: c.inv.boolOpt("keep-stage"), NoExplorer: c.inv.boolOpt("no-explorer"),
 		Progress: func(msg string) { c.log.Infof("%s", msg) },
 	})

@@ -71,6 +71,7 @@ func (s *server) routes() {
 	m.HandleFunc("POST /api/components/import-playstore", s.handleImportPlayStore)
 	m.HandleFunc("POST /api/components/import-ksu", s.handleImportKernelSU)
 	m.HandleFunc("POST /api/components/fetch-ksu", s.handleFetchKernelSU)
+	m.HandleFunc("GET /api/diag/recent-instances", s.handleRecentInstances)
 	m.HandleFunc("POST /api/diag/collect", s.handleDiagCollect)
 	m.HandleFunc("GET /api/diag/report-config", s.handleReportConfig)
 	m.HandleFunc("GET /api/boss-keys", s.handleBossKeys)

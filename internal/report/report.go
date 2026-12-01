@@ -40,6 +40,10 @@ const PrivacyNote = "隐私提示：问题包只保存在本机，管理器和�
 	"- 可以公开：在 GitHub Issue（https://github.com/ModAVD/ModAVD/issues）里贴 summary.txt 和日志，或者上传删掉 crash 文件夹后的问题包。上传前看一眼，不想公开的内容先删掉。\r\n" +
 	"- 不要公开：crash 文件夹（崩溃转储，含模拟器进程的线程栈和少量内存片段）。带 crash 文件夹的完整问题包请发邮件到 qiyinxi@foxmail.com，邮件里写上 Issue 编号。"
 
+const scopedPrivacyNote = "问题包只保存在本机。所选实例的配置、日志和运行现场可能包含截图、账号名或本机路径。\r\n" +
+	"电脑和组件信息、Windows 事件、ADB 服务日志以及找到的 AUTO-MAS 日志由多台实例共用，可能提到未选实例。\r\n" +
+	"公开反馈前请检查摘要、日志和截图，移除所有崩溃转储（.dmp）和不想公开的内容。"
+
 // MasMissingNote: shown after collecting when no AUTO-MAS installation was found. Many users do not use AUTO-MAS, so
 // it asks only those who do for its logs.
 const MasMissingNote = "没找到 AUTO-MAS 安装目录。用 AUTO-MAS 的，反馈时请另附上它 debug 文件夹里的日志；不用 AUTO-MAS 的不用管。"
