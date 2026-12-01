@@ -146,8 +146,15 @@ func runCIM(ctx context.Context, part, letter string) (map[string]json.RawMessag
 	ctx, cancel := context.WithTimeout(ctx, cimTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, ps, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "-")
-	cmd.Stdin = strings.NewReader(cimScript + "\n")
-	cmd.Env = append(os.Environ(), "MODAVD_CIM_PARTS="+part, "MODAVD_CIM_LETTER="+letter)
+	script := cimScript
+	cmd.Env = append(os.Environ(), "MODAVD_CIM_PARTS="+part)
+	if part == "storageEvents" {
+		script = storageScript
+		cmd.Env = append(cmd.Env, "MODAVD_STORAGE_PATH="+letter)
+	} else {
+		cmd.Env = append(cmd.Env, "MODAVD_CIM_LETTER="+letter)
+	}
+	cmd.Stdin = strings.NewReader(script + "\n")
 	cmd.Dir = filepath.Dir(ps)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

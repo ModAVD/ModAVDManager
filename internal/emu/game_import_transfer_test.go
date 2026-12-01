@@ -118,7 +118,7 @@ func TestCopyResourceLogsSkippedLinks(t *testing.T) {
 	g := &scriptedGuest{m: &Manager{Log: logx.New(func(_ logx.Level, msg string) { logged = append(logged, msg) })}}
 	dev := g.device()
 	p := &importProgress{skipped: 7, skippedExample: "stale"}
-	if err := copyResource(context.Background(), dev, dev, "/sdcard/Android/data/example.game/files/assets", 10, p); err != nil {
+	if err := copyResource(context.Background(), dev, dev, "/sdcard/Android/data/example.game/files/assets", 10, 0, "", p); err != nil {
 		t.Fatal(err)
 	}
 	if !g.ran("publish()") || len(logged) != 1 || !strings.Contains(logged[0], "1 个符号链接或特殊文件") || !strings.Contains(logged[0], "assets/link") {

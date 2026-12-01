@@ -388,6 +388,15 @@ func (p Process) Wait(timeout time.Duration) bool {
 	return err == nil && ev == waitObject0
 }
 
+// HoldExitCode keeps this process object queryable after exit, until release.
+func (p Process) HoldExitCode() (release func(), err error) {
+	h, err := p.open(0)
+	if err != nil {
+		return nil, err
+	}
+	return func() { syscall.CloseHandle(h) }, nil
+}
+
 // ExitCode is the exit code once the process has exited; ok=false while running or unreadable.
 //
 // The exit code outlives the process only while some handle to it is open. Processes started by StartDetached /

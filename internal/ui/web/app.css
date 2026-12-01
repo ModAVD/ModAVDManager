@@ -850,6 +850,14 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
 .fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 24px; row-gap: 16px; align-items: start; }
 .f-label { padding-top: 6px; color: var(--text-2); font-size: 14px; font-weight: 400; white-space: nowrap; }
 .f-ctl { min-width: 0; }
+.select-row { grid-column: 1 / -1; display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 8px 24px; }
+.select-controls { container-type: inline-size; }
+.select-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.select-grid > label { display: grid; gap: 4px; min-width: 0; color: var(--text-2); font-size: 12px; }
+.select-grid .select { min-width: 0; padding-right: 26px; }
+@container (min-width: 296px) {
+  .select-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.25fr); }
+}
 .regional-choice { display: grid; gap: 8px; }
 .f-hint { margin-top: 6px; color: var(--text-3); font-size: 12px; line-height: 1.5; }
 .f-hint b { color: var(--text); font-weight: 400; font-variant-numeric: tabular-nums; }
@@ -1167,7 +1175,7 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
   .top { gap: 8px; }
   .main { padding-bottom: 40px; }
   .tchip .lbl, .brand-ver, #rootChip .tchip-path { display: none; }
-  .fields { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
+  .fields, .select-row { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
   .f-label { padding-top: 10px; }
 }
 

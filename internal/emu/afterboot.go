@@ -87,7 +87,7 @@ const (
 //
 // Not done any more (as in AUTO-MAS): `gsm meter on|off` (each call makes the image's MeterService install a 2 GB
 // test plan, i.e. it creates the limit), and /data nobarrier (replaced by disk write-through at launch).
-func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, mode bootSetup, until time.Time, logPath string,
+func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation string, until time.Time, logPath string,
 	prog *progressor) (afterBootResult, error) {
 	var r afterBootResult
 	i := inst.Index
@@ -253,8 +253,12 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, mode bootSe
 				m.setupAppKeepalive(ctx, i)
 			}
 		},
-		// 10) orientation: the display stays landscape (persistent; set every boot so old instances get it)
-		func() { m.setupOrientation(ctx, i) },
+		// 10) A plain adopt keeps this boot's orientation, including a turn made after boot.
+		func() {
+			if mode != setupAdopted || r.FirstBoot {
+				m.setupOrientation(ctx, inst, orientation)
+			}
+		},
 		// 10b) hand the clusters the guest freed back to the host, at most once a day (best effort, see autotrim.go)
 		func() { m.autoTrim(ctx, i, mode) },
 		// 12) download disks (dldisk.go). After the guest library fixes (0a): the framework restart there remounts the
@@ -690,42 +694,105 @@ func parseStatusLines(out string) map[string]string {
 	return lines
 }
 
-// setupOrientation fixes the display's rotation: it follows neither the sensor nor apps' orientation requests, and
-// landscape games are never flipped to 180°. A page of the other orientation then sits letterboxed in the middle.
-// The rotation is the instance's orientation (config.ini hw.initialOrientation, ModAVD/ModAVD#247): landscape 0,
-// portrait 3 (the same wide canvas turned). The emulator (from 0.43.0, ModAVD/ModAVD#225) writes the same value as
-// soon as the settings service is up and before a window close, so both must agree (userRotationFor).
-// The letterbox education dialog ("See and do more") is turned off first: that switch is not persistent, so every
-// boot; `wm fixed-to-user-rotation` is stored in display_settings.xml and survives reboots.
-func (m *Manager) setupOrientation(ctx context.Context, i int) {
-	var failures []string
+// A portrait instance lets apps request landscape; a landscape instance keeps
+// its fixed display for automation. Reapply the policy because Android saves
+// fixed-to-user-rotation across boots, including on older portrait instances.
+//
+// A failure is only a warning, as before: a slow or dropped adb shell right after boot must not fail the start.
+// Each attempt holds the config lock for at most bootRotationTimeout, so a title-bar callback waiting for it
+// (root's 10-second lock wait) still gets through.
+func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orientation string) {
+	i := inst.Index
 	if res := m.shell(ctx, i, "wm set-letterbox-style --isEducationEnabled false", 0); res.Code != 0 {
-		failures = append(failures, "关信箱引导: "+tail(res.Out, 200))
+		m.Log.Warnf("实例 %d 方向没设好: %s", i, "关信箱引导: "+tail(res.Out, 200))
 	}
-	orientation := avd.OrientationLandscape
-	if in, err := avd.Get(m.Root, i); err == nil {
-		orientation = in.Orientation()
+	if orientation == "" {
+		return // Only the letterbox setting is lost on a guest-only reboot.
 	}
-	rot := userRotationFor(orientation)
-	if res := m.shell(ctx, i, fmt.Sprintf("settings put system user_rotation %d ; wm fixed-to-user-rotation enabled", rot), 0); res.Code != 0 {
-		failures = append(failures, "固定方向: "+tail(res.Out, 200))
+	var (
+		rot   int
+		fixed string
+		err   error
+	)
+	for attempt := 1; attempt <= bootRotationAttempts; attempt++ {
+		if ctx.Err() != nil {
+			return
+		}
+		rot, fixed, err = m.applyBootRotation(ctx, inst, orientation)
+		if err == nil {
+			break
+		}
+	}
+	if err != nil {
+		m.Log.Warnf("%s", err.Error())
+		return
 	}
 	rotation := m.shell(ctx, i, "dumpsys window displays | grep -m1 -oE mDisplayRotation=ROTATION_[0-9]+", 0)
-	if len(failures) > 0 {
-		m.Log.Warnf("实例 %d 方向没设好: %s", i, pyList(failures))
-	} else {
-		text := "横屏"
-		if orientation == avd.OrientationPortrait {
-			text = "竖屏"
-		}
-		m.Log.Infof("实例 %d 方向: %s，固定 user_rotation=%d，当前 %s", i, text, rot, parseRotation(rotation.Out))
+	text := "横屏"
+	if fixed == "disabled" {
+		text = "竖屏"
 	}
+	m.Log.Infof("实例 %d 方向: %s，user_rotation=%d，fixed-to-user-rotation=%s，当前 %s", i, text, rot, fixed, parseRotation(rotation.Out))
 }
 
-// userRotationFor is the guest's user_rotation for an orientation, as the emulator sets it: landscape 0, portrait 3.
-func userRotationFor(orientation string) int {
+const (
+	bootRotationAttempts = 2
+	bootRotationTimeout  = 5 * time.Second
+)
+
+// applyBootRotation is one attempt of setupOrientation under the config lock. A title-bar turn recorded in the
+// setup marker of this qemu wins over the launch setting.
+func (m *Manager) applyBootRotation(ctx context.Context, inst *avd.Instance, orientation string) (int, string, error) {
+	i := inst.Index
+	lock, err := m.Root.LockInstanceConfig(i)
+	if err != nil {
+		return 0, "", err
+	}
+	defer lock.Unlock()
+	rot := bootUserRotation(inst, orientation)
+	if marker, ok := m.readSetupMarker(i); ok && marker.ClickedRotation != nil {
+		q, running, _ := startFindQemu(m, i)
+		if n := *marker.ClickedRotation; running && marker.matches(q) && n >= 0 && n <= 3 {
+			orientation, rot = marker.Orientation, n
+		}
+	}
+	fixed, err := m.applyUserRotation(ctx, i, orientation, rot, bootRotationTimeout)
+	return rot, fixed, err
+}
+
+func (m *Manager) applyUserRotation(ctx context.Context, i int, orientation string, rot int, timeout time.Duration) (string, error) {
+	fixed := "enabled"
 	if orientation == avd.OrientationPortrait {
+		fixed = "disabled"
+	}
+	cmd := fmt.Sprintf("wm user-rotation lock %d && wm fixed-to-user-rotation %s", rot, fixed)
+	if res := m.shell(ctx, i, cmd, timeout); res.Code != 0 {
+		return "", errs.Newf(errs.NotReady, "实例 %d 方向没设好: %s", i, "设置方向: "+tail(res.Out, 200))
+	}
+	return fixed, nil
+}
+
+// hardware-qemu.ini describes the running canvas. Its initial orientation is the
+// boot animation's orientation, so the target comes from the launch setting.
+func bootUserRotation(inst *avd.Instance, orientation string) int {
+	width, height, _ := inst.Display(0)
+	if hw, err := avd.ReadIni(filepath.Join(inst.Dir, "hardware-qemu.ini")); err == nil {
+		w, _ := strconv.Atoi(hw.Value("hw.lcd.width"))
+		h, _ := strconv.Atoi(hw.Value("hw.lcd.height"))
+		if w > 0 && h > 0 {
+			width, height = w, h
+		}
+	}
+	return userRotationFor(orientation, width, height)
+}
+
+// Match the emulator window: its skin turns in the opposite direction to Android.
+func userRotationFor(orientation string, width, height int) int {
+	if orientation == avd.OrientationPortrait && width > height {
 		return 3
+	}
+	if orientation == avd.OrientationLandscape && height > width {
+		return 1
 	}
 	return 0
 }

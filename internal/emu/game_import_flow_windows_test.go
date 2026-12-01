@@ -122,3 +122,86 @@ func TestImportGameRemovesStaleDirsBeforeCopying(t *testing.T) {
 		})
 	}
 }
+
+// A MuMu source keeps some games in /pcgame/game-app/<random>.apk with no base.apk. The single APK installs as is.
+func TestImportGameFromSinglePCGameAPK(t *testing.T) {
+	fakeStream(t, func(read, write string) int { return 100 })
+	src, dst := flowGuests(t, false)
+	orig := src.reply
+	src.reply = func(script string) (string, error) {
+		switch {
+		case strings.Contains(script, "pm path --user 0"):
+			return "package:/pcgame/game-app/Yxmrfz2.apk\n", nil
+		case strings.Contains(script, "sha256sum"):
+			return flowSum + "  /pcgame/game-app/Yxmrfz2.apk\n", nil
+		}
+		return orig(script)
+	}
+	res, err := importGame(context.Background(), src.device(), dst.device(), ImportGame{Package: "example.game"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.APKBytes != 100 {
+		t.Fatalf("result=%+v", res)
+	}
+	i := dst.index("pm install")
+	if i < 0 || !strings.Contains(dst.scripts[i], "/Yxmrfz2.apk") || strings.Contains(dst.scripts[i], "base.apk") {
+		t.Fatalf("install at %d: %q", i, dst.scripts)
+	}
+}
+
+// Files the shell user cannot read (a game's crash dumps) are left out: the size, the read command and the log
+// follow, and the rest of the resource is imported. Without such files the read command is unchanged.
+func TestImportGameSkipsUnreadableFiles(t *testing.T) {
+	for _, unreadable := range []bool{true, false} {
+		name := "none unreadable"
+		if unreadable {
+			name = "unreadable"
+		}
+		t.Run(name, func(t *testing.T) {
+			var reads []string
+			want := 200
+			if unreadable {
+				want = 150
+			}
+			fakeStream(t, func(read, write string) int {
+				if !strings.HasPrefix(write, "cat > ") {
+					reads = append(reads, read)
+				}
+				return want
+			})
+			src, dst := flowGuests(t, true)
+			orig := src.reply
+			src.reply = func(script string) (string, error) {
+				if strings.Contains(script, "[ -r ") {
+					if unreadable {
+						return "30\t/sdcard/Android/data/example.game/files/assets/tombstone_00\n20\t/sdcard/Android/data/example.game/files/assets/a b\n", nil
+					}
+					return "", nil
+				}
+				return orig(script)
+			}
+			var logged []string
+			dst.m.Log = logx.New(func(_ logx.Level, msg string) { logged = append(logged, msg) })
+
+			g := ImportGame{Package: "example.game", Data: []string{"files/assets"}}
+			res, err := importGame(context.Background(), src.device(), dst.device(), g, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.ResourceBytes != int64(want) {
+				t.Fatalf("result=%+v", res)
+			}
+			if len(reads) != 1 || strings.Contains(reads[0], "|| [ $? = 1 ]") != unreadable {
+				t.Fatalf("reads=%q", reads)
+			}
+			warned := len(logged) == 1 && strings.Contains(logged[0], "跳过了 2 个读不了的文件") && strings.Contains(logged[0], "tombstone_00")
+			if warned != unreadable || (!unreadable && len(logged) != 0) {
+				t.Fatalf("logged=%q", logged)
+			}
+			if !dst.ran("publish()") {
+				t.Fatalf("not published: %q", dst.scripts)
+			}
+		})
+	}
+}

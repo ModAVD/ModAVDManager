@@ -275,6 +275,11 @@ func RunBootWatch(args []string, w io.Writer) int {
 		}
 		cancel()
 	}()
+	hostDone := make(chan struct{})
+	go func() {
+		defer close(hostDone)
+		watch.watchHost(ctx)
+	}()
 	memoryDone := make(chan struct{})
 	go func() {
 		defer close(memoryDone)
@@ -318,6 +323,7 @@ func RunBootWatch(args []string, w io.Writer) int {
 	<-shareDone
 	<-scriptDone
 	<-overlayDone
+	<-hostDone
 	<-memoryDone // write the summary before releasing the watch lock or ending the log
 	m.Wait(10 * time.Second)
 	log.Infof("实例 %d 的模拟器（qemu pid %d）已退出，开机守护结束", i, q.PID)

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"modavd/internal/avd"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
@@ -609,6 +610,19 @@ func newStartRun(t *testing.T) *startRun {
 	return run
 }
 
+func (s *startRun) checkOrientationSetup(want bool) {
+	s.t.Helper()
+	log, err := os.ReadFile(os.Getenv(fakeAdbLogEnv))
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	for _, cmd := range []string{"wm user-rotation lock ", "wm fixed-to-user-rotation "} {
+		if got := strings.Contains(string(log), cmd); got != want {
+			s.t.Errorf("sent %q = %t, want %t", cmd, got, want)
+		}
+	}
+}
+
 func (s *startRun) guestBoot(id string) {
 	guestBootRead = func(int, bool) (bool, string, bool) { return true, id, false }
 }
@@ -644,6 +658,11 @@ func TestStartOwedBootIsStartingUntilSetupDone(t *testing.T) {
 	s := newStartRun(t)
 	setCap(t, time.Hour)
 	s.owedMarker()
+	marker, _ := s.m.readSetupMarker(s.i)
+	marker.Orientation = avd.OrientationPortrait // the next-boot config already requests landscape
+	if err := s.m.writeSetupMarker(s.i, marker); err != nil {
+		t.Fatal(err)
+	}
 	putRecord(t, s.m, s.i, s.q, func(r *readyRecord) { r.Done, r.Step, r.Percent = true, "sdcard", 100 })
 	seen := map[string]InstanceInfo{}
 	var recordAtTune bool
@@ -677,11 +696,73 @@ func TestStartOwedBootIsStartingUntilSetupDone(t *testing.T) {
 	if rec, ok := s.m.readReady(s.i); !ok || !rec.Done || rec.Percent != 100 || !rec.names(s.q) || rec.BootID != testBootA {
 		t.Errorf("record after start: %+v %v", rec, ok)
 	}
-	if _, ok := s.m.readBootRecord(s.i); !ok {
-		t.Error("no boot record after the start")
+	log, err := os.ReadFile(os.Getenv(fakeAdbLogEnv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(log), "wm user-rotation lock 3") || !strings.Contains(string(log), "wm fixed-to-user-rotation disabled") {
+		t.Error("interrupted cold boot did not apply the portrait launch setting")
+	}
+	if rec, ok := s.m.readBootRecord(s.i); !ok {
+		t.Errorf("boot record after start: %+v", rec)
 	}
 	if in := infoOf(t, s.m, s.i, &s.q); in.Status != StatusOnline || in.Busy != "" {
 		t.Errorf("after the start: %s busy %q", in.Status, in.Busy)
+	}
+}
+
+// A rejected wm command is tried once more and then only a warning: the start
+// finishes and records the boot, as before the orientation policy changed.
+func TestFailedOrientationOnlyWarns(t *testing.T) {
+	s := newStartRun(t)
+	s.owedMarker()
+	t.Setenv("MODAVD_EMU_FAKE_ORIENTATION_FAIL", "1")
+	if _, err := s.start(t.Context(), nil); err != nil {
+		t.Fatalf("a failed rotation command failed the start: %v", err)
+	}
+	if _, ok := s.m.readBootRecord(s.i); !ok {
+		t.Error("boot not recorded after a failed rotation command")
+	}
+	log, err := os.ReadFile(os.Getenv(fakeAdbLogEnv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(log), "wm user-rotation lock "); n != bootRotationAttempts {
+		t.Errorf("rotation tried %d times, want %d", n, bootRotationAttempts)
+	}
+}
+
+func TestTitleBarTurnDuringSetup(t *testing.T) {
+	s := newStartRun(t)
+	s.owedMarker()
+	// ROTATION_90 is the other portrait quarter-turn on a wide canvas.
+	t.Setenv("MODAVD_USER_ROTATION", "1")
+	if _, err := s.start(t.Context(), func(step string, _ InstanceInfo) {
+		if step == "tune" {
+			if err := s.m.saveUserOrientation(s.i, s.q, avd.OrientationPortrait); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	log, err := os.ReadFile(os.Getenv(fakeAdbLogEnv))
+	if err != nil || strings.Count(string(log), "wm user-rotation lock 1") != 2 || strings.Contains(string(log), "wm fixed-to-user-rotation enabled") {
+		t.Fatalf("startup overwrote the title-bar quarter-turn: %v", err)
+	}
+}
+
+func TestStaleTitleBarTurn(t *testing.T) {
+	s := newStartRun(t)
+	t.Setenv("MODAVD_USER_ROTATION", "3")
+	stale := s.q
+	stale.Created--
+	if err := s.m.saveUserOrientation(s.i, stale, avd.OrientationPortrait); err == nil {
+		t.Fatal("accepted a rotation from the previous QEMU")
+	}
+	inst, err := avd.Get(s.m.Root, s.i)
+	if err != nil || inst.Orientation() != avd.OrientationLandscape {
+		t.Fatalf("stale rotation changed the configuration: %v", err)
 	}
 }
 
@@ -695,6 +776,7 @@ func TestStartPlainAdoptStaysOnline(t *testing.T) {
 	if _, err := s.start(context.Background(), func(step string, in InstanceInfo) { seen[step] = in }); err != nil {
 		t.Fatal(err)
 	}
+	s.checkOrientationSetup(false)
 	if len(seen) == 0 {
 		t.Fatal("no progress step seen")
 	}
@@ -732,6 +814,7 @@ func TestStartAdoptOfUninitializedInstanceIsTracked(t *testing.T) {
 	if in, ok := seen["first_boot"]; !ok || in.Status != StatusStarting || in.SetupStep != "first_boot" {
 		t.Errorf("at first_boot: %+v", seen["first_boot"])
 	}
+	s.checkOrientationSetup(true)
 	if in := seen["done"]; in.Status != StatusOnline {
 		t.Errorf("at done: %s", in.Status)
 	}
@@ -743,6 +826,13 @@ func TestStartAfterGuestRebootIsStartingToo(t *testing.T) {
 	s := newStartRun(t)
 	setCap(t, time.Hour)
 	s.m.writeBootRecord(s.i, bootRecord{QemuPID: s.q.PID, QemuCreated: s.q.Created, BootID: testBootA})
+	if err := avd.SaveUserOrientation(s.m.Root, s.i, avd.OrientationPortrait); err != nil {
+		t.Fatal(err)
+	}
+	landscape := avd.OrientationLandscape // API change for the next cold boot
+	if _, err := avd.Update(s.m.Root, s.i, avd.UpdateOptions{Orientation: &landscape}); err != nil {
+		t.Fatal(err)
+	}
 	s.guestBoot(testBootB)
 	seen := map[string]InstanceInfo{}
 	if _, err := s.start(context.Background(), func(step string, in InstanceInfo) { seen[step] = in }); err != nil {
@@ -757,6 +847,7 @@ func TestStartAfterGuestRebootIsStartingToo(t *testing.T) {
 	if rec, _ := s.m.readReady(s.i); !rec.Done || rec.BootID != testBootB {
 		t.Errorf("record: %+v", rec)
 	}
+	s.checkOrientationSetup(false)
 	if rec, _ := s.m.readBootRecord(s.i); rec.BootID != testBootB {
 		t.Errorf("boot record: %+v", rec)
 	}
