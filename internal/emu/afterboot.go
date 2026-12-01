@@ -694,11 +694,9 @@ func parseStatusLines(out string) map[string]string {
 	return lines
 }
 
-// setupOrientation fixes the display's rotation: it follows neither the sensor nor apps' orientation requests, and
-// landscape games are never flipped to 180°. A page of the other orientation then sits letterboxed in the middle.
-// Android measures rotation from the canvas's natural orientation.
-// The letterbox education dialog ("See and do more") is turned off first: that switch is not persistent, so every
-// boot; `wm fixed-to-user-rotation` is stored in display_settings.xml and survives reboots.
+// A portrait instance lets apps request landscape; a landscape instance keeps
+// its fixed display for automation. Reapply the policy because Android saves
+// fixed-to-user-rotation across boots, including on older portrait instances.
 func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orientation string) {
 	i := inst.Index
 	var failures []string
@@ -706,8 +704,13 @@ func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orie
 		failures = append(failures, "关信箱引导: "+tail(res.Out, 200))
 	}
 	rot := bootUserRotation(inst, orientation)
-	if res := m.shell(ctx, i, fmt.Sprintf("settings put system user_rotation %d ; wm fixed-to-user-rotation enabled", rot), 0); res.Code != 0 {
-		failures = append(failures, "固定方向: "+tail(res.Out, 200))
+	fixed := "enabled"
+	if orientation == avd.OrientationPortrait {
+		fixed = "disabled"
+	}
+	cmd := fmt.Sprintf("wm user-rotation lock %d && wm fixed-to-user-rotation %s", rot, fixed)
+	if res := m.shell(ctx, i, cmd, 0); res.Code != 0 {
+		failures = append(failures, "设置方向: "+tail(res.Out, 200))
 	}
 	rotation := m.shell(ctx, i, "dumpsys window displays | grep -m1 -oE mDisplayRotation=ROTATION_[0-9]+", 0)
 	if len(failures) > 0 {
@@ -717,7 +720,7 @@ func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orie
 		if orientation == avd.OrientationPortrait {
 			text = "竖屏"
 		}
-		m.Log.Infof("实例 %d 方向: %s，固定 user_rotation=%d，当前 %s", i, text, rot, parseRotation(rotation.Out))
+		m.Log.Infof("实例 %d 方向: %s，user_rotation=%d，fixed-to-user-rotation=%s，当前 %s", i, text, rot, fixed, parseRotation(rotation.Out))
 	}
 }
 

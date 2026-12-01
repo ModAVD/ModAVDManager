@@ -162,6 +162,39 @@ func TestUserRotationFor(t *testing.T) {
 	}
 }
 
+func TestSetupOrientationPolicy(t *testing.T) {
+	m, i := opsTestInstance(t)
+	copyTestExe(t, m.Root.AdbExe())
+	startFake(t, m.Root.AdbExe(), "server", m.Root.AdbServerPort())
+	t.Setenv(fakeAdbEnv, "client")
+	for _, tc := range []struct {
+		orientation, rotation, fixed string
+	}{
+		{avd.OrientationPortrait, "3", "disabled"},
+		{avd.OrientationLandscape, "0", "enabled"},
+	} {
+		if _, err := avd.Update(m.Root, i, avd.UpdateOptions{Orientation: &tc.orientation}); err != nil {
+			t.Fatal(err)
+		}
+		logPath := filepath.Join(t.TempDir(), "adb.log")
+		t.Setenv(fakeAdbLogEnv, logPath)
+		inst, err := avd.Get(m.Root, i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.setupOrientation(t.Context(), inst, tc.orientation)
+		log, err := os.ReadFile(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"wm user-rotation lock " + tc.rotation, "wm fixed-to-user-rotation " + tc.fixed} {
+			if !strings.Contains(string(log), want) {
+				t.Errorf("%s: missing %q in %s", tc.orientation, want, log)
+			}
+		}
+	}
+}
+
 func TestParseRotation(t *testing.T) {
 	if got := parseRotation("mDisplayRotation=ROTATION_0\r\nBroken pipe\r\n"); got != "ROTATION_0" {
 		t.Errorf("rotation = %q", got)
