@@ -22,6 +22,7 @@ import (
 	"modavd/internal/i18n"
 	"modavd/internal/logx"
 	"modavd/internal/root"
+	"modavd/internal/theme"
 	"modavd/internal/win"
 )
 
@@ -192,6 +193,8 @@ func (r *overlayRun) run() int {
 			r.maintain(ov, time.Now())
 		},
 		Paint: r.paint,
+		// The emulator of this start was given the same saved theme (emulatorEnv); system follows Windows as it does.
+		Palette: theme.Follow(theme.Preference(), time.Second, time.Now),
 		OnClose: func(why string) {
 			r.log.Infof("实例 %d 开机遮罩被要求结束（%s）", r.i, why)
 			r.quitReq.Store(true)

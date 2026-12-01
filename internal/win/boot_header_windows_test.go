@@ -6,8 +6,11 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"modavd/internal/theme"
 )
 
 func TestDetachedBootCoverKeepsOldHeaderAndContentSize(t *testing.T) {
@@ -64,4 +67,77 @@ func TestDetachedBootCoverKeepsOldHeaderAndContentSize(t *testing.T) {
 		takingOver = o.CoverOf(f.Main)
 	})
 	checkHeader(takingOver)
+}
+
+// Without a capture that fits, the cover draws the title bar itself, in the emulator title bar's palette of now.
+func TestDetachedBootCoverDrawsHeaderInPalette(t *testing.T) {
+	f := startFakeEmulator(t)
+	frame := GeometryOf(f.Main).Client
+	const strip = 32
+	body := color.RGBA{B: 231, A: 255}
+	var pal atomic.Pointer[theme.Palette]
+	pal.Store(&theme.DarkPalette)
+	h := startOverlay(t, OverlayOptions{
+		Paint: func(c *Canvas, _ bool) {
+			w, height := c.Size()
+			img := image.NewRGBA(image.Rect(0, 0, w, height))
+			draw.Draw(img, img.Bounds(), image.NewUniform(body), image.Point{}, draw.Src)
+			c.Image(img)
+		},
+		Palette: func() theme.Palette { return *pal.Load() },
+	})
+	var detached uintptr
+	h.on(func(o *Overlay) {
+		// the old window was remembered, but its capture never came (a blank GPU surface)
+		o.header.source = bootHeaderSource{owner: f.Main, pid: f.PID, width: frame.Width(), height: frame.Height(), strip: strip}
+		o.header.title = "mas_0"
+		o.Sync([]CoverSpec{{Rect: frame, Main: true, Show: true}})
+		detached = o.CoverOf(0)
+	})
+	rgb := func(v uint32) color.RGBA { return color.RGBA{R: uint8(v >> 16), G: uint8(v >> 8), B: uint8(v), A: 255} }
+	check := func(want theme.Palette) {
+		t.Helper()
+		img, ok := CapturePixels(detached, false)
+		if !ok {
+			t.Fatal("could not read the cover")
+		}
+		w := frame.Width()
+		if top, left, below := img.RGBAAt(w-3, 2), img.RGBAAt(3, strip-1), img.RGBAAt(w-3, strip); top != rgb(want.Background) ||
+			left != rgb(want.Background) || below != body {
+			t.Errorf("bar %v / %v, body %v; want bar %v", top, left, below, rgb(want.Background))
+		}
+		// the title is written in the palette's text colour, after the room of the icon
+		textLeft, _ := headerLayout(strip)
+		found := false
+		for y := 0; y < strip && !found; y++ {
+			for x := textLeft; x < min(w, textLeft+60); x++ {
+				if c := img.RGBAAt(x, y); c != rgb(want.Background) {
+					found = true
+					break
+				}
+			}
+		}
+		if !found {
+			t.Error("no title drawn")
+		}
+		for y := 0; y < strip; y++ {
+			for x := 0; x < textLeft-1; x++ {
+				if c := img.RGBAAt(x, y); c != rgb(want.Background) {
+					t.Fatalf("(%d,%d) = %v before the title", x, y, c)
+				}
+			}
+		}
+	}
+	check(theme.DarkPalette)
+	pal.Store(&theme.LightPalette) // Windows switched its app mode (system)
+	h.on(func(o *Overlay) { o.Invalidate() })
+	check(theme.LightPalette)
+}
+
+func TestHeaderLayout(t *testing.T) {
+	for strip, want := range map[int][2]int{32: {34, 12}, 48: {51, 18}, 40: {43, 15}, 8: {9, 6}} {
+		if l, px := headerLayout(strip); l != want[0] || px != want[1] {
+			t.Errorf("strip %d: title at %d, %d px; want %v", strip, l, px, want)
+		}
+	}
 }
