@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"modavd/internal/host"
@@ -41,7 +42,7 @@ func (w *bootWatch) watchHost(ctx context.Context) {
 		}
 	}
 	signal := func(reason string, at time.Time) {
-		e := hostsample.Event{At: at, Reason: reason, Instance: w.i, QemuPID: w.q.PID}
+		e := hostsample.Event{At: at.UTC(), Reason: reason, Instance: w.i, QemuPID: w.q.PID}
 		if err := os.MkdirAll(requests, 0755); err != nil {
 			warn(err)
 			return
@@ -57,7 +58,7 @@ func (w *bootWatch) watchHost(ctx context.Context) {
 		}
 	}()
 	for {
-		at := time.Now().UTC()
+		at := time.Now()
 		ended := ctx.Err() != nil
 		if tail.read(logPath) {
 			if lastHang.IsZero() || at.Sub(lastHang) >= time.Minute {
@@ -107,35 +108,53 @@ func (h *hostHistory) tick(at time.Time, ended bool, instance int, pid uint32, r
 	var events []hostsample.Event
 	gap := at.Sub(h.last)
 	if !h.last.IsZero() && gap >= 30*time.Second {
-		events = append(events, hostsample.Event{At: at, Reason: "sampling-gap", Instance: instance, QemuPID: pid, IntervalMS: gap.Milliseconds()})
+		events = append(events, hostsample.Event{At: at.UTC(), Reason: "sampling-gap", Instance: instance, QemuPID: pid, IntervalMS: gap.Milliseconds()})
 	}
 	if !ended || len(h.rows) == 0 || len(events) > 0 {
 		h.add(hostsample.Reading{At: at, Metrics: sample()})
 	}
-	pending, paths, err := claimHostEvents(requests)
-	result = errors.Join(result, err)
-	events = append(events, pending...)
-	if len(events) > 0 {
-		err := h.incident(at, events)
-		result = errors.Join(result, err)
-		if err == nil {
-			for _, p := range paths {
-				_ = os.Remove(p)
-			}
-		}
-	}
+	result = h.recordEvents(at, requests, events)
 	if ended || at.Sub(h.saved) >= time.Minute {
 		reason := "checkpoint"
 		if ended {
 			reason = "watch-ended"
 		}
-		err := h.save(hostsample.Current, reason, at, nil)
+		err := h.checkpoint(reason, at)
 		result = errors.Join(result, err)
 		if err == nil {
 			h.saved = at
 		}
 	}
 	return result
+}
+
+// A failed write keeps the original incident window while the live ring advances.
+func (h *hostHistory) recordEvents(at time.Time, requests string, events []hostsample.Event) error {
+	if h.pending != nil {
+		if err := h.flushIncident(); err != nil {
+			return err
+		}
+	}
+	pending, paths, err := claimHostEvents(requests)
+	events = append(events, pending...)
+	if len(events) == 0 {
+		return err
+	}
+	h.pending = &hostsample.Window{SavedAt: at.UTC(), Reason: "incident", Events: events, Samples: slices.Clone(h.rows)}
+	h.claimed = paths
+	return errors.Join(err, h.flushIncident())
+}
+
+func (h *hostHistory) flushIncident() error {
+	if err := h.incident(*h.pending); err != nil {
+		return err
+	}
+	for _, path := range h.claimed {
+		_ = os.Remove(path)
+	}
+	h.claimed = nil
+	h.pending = nil
+	return nil
 }
 
 // Read at most the newest 256 KiB added since the last tick. Overlap catches a
@@ -181,14 +200,18 @@ type hostHistory struct {
 	dir         string
 	rows        []hostsample.Reading
 	last, saved time.Time
+	pending     *hostsample.Window
+	claimed     []string
+	promote     bool
 }
 
 func (h *hostHistory) add(r hostsample.Reading) {
+	h.last = r.At
+	r.At = r.At.UTC()
 	h.rows = append(h.rows, r)
 	if len(h.rows) > hostsample.WindowSize {
 		h.rows = h.rows[1:]
 	}
-	h.last = r.At
 }
 
 func (h *hostHistory) resume(now time.Time) error {
@@ -207,11 +230,7 @@ func (h *hostHistory) resume(now time.Time) error {
 	if len(old.Samples) > hostsample.WindowSize {
 		return errors.New("invalid host sample window")
 	}
-	if old.Reason == "checkpoint" {
-		if err := host.ReplaceFileDurable(path, filepath.Join(h.dir, hostsample.Interrupted)); err != nil {
-			return err
-		}
-	}
+	h.promote = old.Reason == "checkpoint"
 	for _, r := range old.Samples {
 		if age := now.Sub(r.At); age >= 0 && age <= 5*time.Minute {
 			h.add(r)
@@ -220,14 +239,28 @@ func (h *hostHistory) resume(now time.Time) error {
 	if old.Reason == "watch-ended" {
 		h.last = time.Time{}
 	}
-	return nil
+	return h.promoteCheckpoint()
 }
 
-func (h *hostHistory) save(file, reason string, at time.Time, events []hostsample.Event) error {
-	return saveHostJSON(filepath.Join(h.dir, file), hostsample.Window{SavedAt: at, Reason: reason, Events: events, Samples: h.rows})
+func (h *hostHistory) promoteCheckpoint() error {
+	if !h.promote {
+		return nil
+	}
+	err := host.ReplaceFileDurable(filepath.Join(h.dir, hostsample.Current), filepath.Join(h.dir, hostsample.Interrupted))
+	if err == nil {
+		h.promote = false
+	}
+	return err
 }
 
-func (h *hostHistory) incident(at time.Time, events []hostsample.Event) error {
+func (h *hostHistory) checkpoint(reason string, at time.Time) error {
+	if err := h.promoteCheckpoint(); err != nil {
+		return err
+	}
+	return saveHostJSON(filepath.Join(h.dir, hostsample.Current), hostsample.Window{SavedAt: at.UTC(), Reason: reason, Samples: h.rows})
+}
+
+func (h *hostHistory) incident(window hostsample.Window) error {
 	oldest := 0
 	var stamp time.Time
 	for i := 0; i < hostsample.IncidentCount; i++ {
@@ -243,7 +276,7 @@ func (h *hostHistory) incident(at time.Time, events []hostsample.Event) error {
 			oldest, stamp = i, stat.ModTime()
 		}
 	}
-	return h.save(hostsample.IncidentName(oldest), "incident", at, events)
+	return saveHostJSON(filepath.Join(h.dir, hostsample.IncidentName(oldest)), window)
 }
 
 func saveHostJSON(path string, v any) error {

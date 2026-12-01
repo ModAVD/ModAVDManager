@@ -73,7 +73,7 @@ func TestHostWatchCheckpointGapAndExit(t *testing.T) {
 	}
 	// Repeated incidents rotate in a fixed number of slots.
 	for n := 0; n < 8; n++ {
-		if err := h.incident(at, []hostsample.Event{ev}); err != nil {
+		if err := h.recordEvents(at, requests, []hostsample.Event{ev}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -135,5 +135,82 @@ func TestDeleteClearsLastStop(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("stop marker after delete: %v", err)
+	}
+}
+
+func TestHostWatchRetriesOriginalGapWindow(t *testing.T) {
+	h := hostHistory{dir: t.TempDir()}
+	requests := t.TempDir()
+	origin := time.Now()
+	at := origin
+	sample := func() hostsample.Metrics { return hostsample.Metrics{} }
+	tick := func() error { return h.tick(at, false, 0, 4242, requests, sample) }
+	if err := tick(); err != nil {
+		t.Fatal(err)
+	}
+	// A directory in a fixed slot still appears in Stat but cannot be replaced by MoveFileEx.
+	for i := 0; i < hostsample.IncidentCount; i++ {
+		if err := os.Mkdir(filepath.Join(h.dir, hostsample.IncidentName(i)), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at = at.Add(45 * time.Second)
+	gapAt := at
+	for n := 0; n < hostsample.WindowSize+1; n++ {
+		if err := tick(); err == nil {
+			t.Fatal("incident write unexpectedly succeeded")
+		}
+		at = at.Add(5 * time.Second)
+	}
+	if !h.rows[0].At.After(gapAt) {
+		t.Fatal("fixture still retains pre-gap samples in live ring")
+	}
+	if h.last != at.Add(-5*time.Second) {
+		t.Fatal("elapsed-time baseline lost its monotonic reading")
+	}
+	if err := os.Remove(filepath.Join(h.dir, hostsample.IncidentName(0))); err != nil {
+		t.Fatal(err)
+	}
+	if err := tick(); err != nil {
+		t.Fatal(err)
+	}
+	var got hostsample.Window
+	if err := readHostJSON(filepath.Join(h.dir, hostsample.IncidentName(0)), &got, hostsample.MaxBytes); err != nil {
+		t.Fatal(err)
+	}
+	if got.SavedAt != gapAt.UTC() || len(got.Events) != 1 || got.Events[0].IntervalMS != 45000 || len(got.Samples) != 2 || got.Samples[0].At != origin.UTC() || got.Samples[1].At != gapAt.UTC() {
+		t.Fatalf("wrong gap window after retry: %+v", got)
+	}
+}
+
+func TestHostWatchProtectsCheckpointDuringPromotionFailure(t *testing.T) {
+	h := hostHistory{dir: t.TempDir()}
+	origin := time.Now()
+	h.add(hostsample.Reading{At: origin})
+	if err := h.checkpoint("checkpoint", origin); err != nil {
+		t.Fatal(err)
+	}
+	destination := filepath.Join(h.dir, hostsample.Interrupted)
+	if err := os.Mkdir(destination, 0700); err != nil {
+		t.Fatal(err)
+	}
+	h = hostHistory{dir: h.dir}
+	at := origin.Add(time.Minute)
+	if err := h.resume(at); err == nil {
+		t.Fatal("promotion unexpectedly succeeded")
+	}
+	h.add(hostsample.Reading{At: at})
+	if err := h.checkpoint("checkpoint", at); err == nil {
+		t.Fatal("overwrote predecessor after failed promotion")
+	}
+	if err := os.Remove(destination); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.checkpoint("checkpoint", at); err != nil {
+		t.Fatal(err)
+	}
+	var old hostsample.Window
+	if err := readHostJSON(destination, &old, hostsample.MaxBytes); err != nil || old.SavedAt != origin.UTC() || len(old.Samples) != 1 {
+		t.Fatalf("original interrupted window: %+v, %v", old, err)
 	}
 }
