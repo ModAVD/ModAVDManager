@@ -29,7 +29,7 @@ export function initGrid(el) {
     for (const e of es) if (e.target.card) e.target.card.visible = e.isIntersecting;
     tick();
   }, { rootMargin: '120px' });
-  setInterval(tick, 1000);
+  setInterval(tick, 250);
   addEventListener('focus', tick);
   document.addEventListener('visibilitychange', tick);
   $apk().addEventListener('change', () => {
@@ -129,7 +129,7 @@ export function renderGrid() {
 }
 
 function makeCard(i) {
-  const c = { i, url: null, next: 0, last: 0, fail: 0, shm: false, visible: true };
+  const c = { i, url: null, next: 0, last: 0, fail: 0, shm: false, visible: false };
   const view = () => { if (c.inst.status === 'online') openViewer(i); };
   const menu = () => openMenu(c.more, menuItems(c));
   c.img = h('img', { class: 'shot', alt: '', draggable: 'false' });
@@ -384,13 +384,9 @@ function glesItem(inst, i, held) {
     hint: noBridge ? t('要执行桥') : t('只改报的版本，渲染仍是 3.1'), title: GLES32_NOTE, run: () => openGLES32(i, on ? 'off' : 'on') };
 }
 
-// ---- thumbnails: about every 5 s, only while the card view is on screen, the window has focus and no dialog covers
-// the grid (the first frame too). A frame is either read from the emulator's shared memory (cheap; the backend says so
-// in X-Shot-Source) or comes from `adb exec-out screencap`. Without focus (window visible, not minimized) only cards
-// whose last frame came from shared memory go on, about every 12 s. A failing card backs off up to 30 s and a 409 (not
-// booted after all) waits for the next instances event.
-const SHOT_EVERY = 5000;
-const SHOT_EVERY_UNFOCUSED = 12000;
+const SHOT_EVERY_SHM = 2000;
+const SHOT_EVERY_SHM_UNFOCUSED = 2500;
+const SHOT_EVERY_ADB = 5000;
 function tick() {
   if (view !== 'card') return;
   if (document.visibilityState !== 'visible' || document.querySelector('dialog[open]')) return;
@@ -401,7 +397,7 @@ function tick() {
     if (c.hold && c.hold === S.list) continue;
     if (!focused && !c.shm) continue;
     let due = c.next;
-    if (!focused && !c.fail) due = Math.max(c.next, c.last + SHOT_EVERY_UNFOCUSED);
+    if (!focused && !c.fail) due = Math.max(c.next, c.last + SHOT_EVERY_SHM_UNFOCUSED);
     if (now >= due) shoot(c);
   }
 }
@@ -442,8 +438,8 @@ async function shoot(c) {
     if (ok) {
       c.fail = 0;
       c.shm = shm;
-      c.last = c.next = Date.now();
-      c.next += SHOT_EVERY;
+      c.last = Date.now();
+      c.next = c.last + (c.shm ? SHOT_EVERY_SHM : SHOT_EVERY_ADB);
     } else {
       c.fail++;
       c.next = Date.now() + Math.min(30000, 2000 * 2 ** c.fail);
