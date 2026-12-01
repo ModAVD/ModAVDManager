@@ -298,6 +298,18 @@ test('a title-bar rotation refreshes the open drawer and saving another edit kee
   assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { memory_mb: 4096 } }]);
 });
 
+test('the display hint names the title-bar rotate button only when the instance has a window', async () => {
+  const h = await settingsHarness({ requestAnimationFrame: fn => fn() });
+  assert.match(h.control('s-display-h').textContent, /标题栏/);
+  h.state.list.instances = [{ ...h.inst, window: false }];
+  h.update();
+  assert.doesNotMatch(h.control('s-display-h').textContent, /标题栏/);
+  assert.match(h.control('s-display-h').textContent, /下次开机生效/);
+  h.state.list.instances = [{ ...h.inst, window: true }];
+  h.update();
+  assert.match(h.control('s-display-h').textContent, /标题栏/);
+});
+
 test('keep background apps defaults to off and sends a settings patch', async () => {
   const h = await settingsHarness();
   const control = h.control('s-keepalive');

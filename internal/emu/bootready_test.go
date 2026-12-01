@@ -711,40 +711,24 @@ func TestStartOwedBootIsStartingUntilSetupDone(t *testing.T) {
 	}
 }
 
-// A rejected wm command leaves the cold boot unfinished. A title-bar turn
-// taken after that failure supersedes its launch target, even if an API edit
-// then requests another orientation for the next cold boot.
-func TestFailedOrientationCanResume(t *testing.T) {
+// A rejected wm command is tried once more and then only a warning: the start
+// finishes and records the boot, as before the orientation policy changed.
+func TestFailedOrientationOnlyWarns(t *testing.T) {
 	s := newStartRun(t)
 	s.owedMarker()
-	marker, _ := s.m.readSetupMarker(s.i)
-	marker.Orientation = avd.OrientationLandscape
-	if err := s.m.writeSetupMarker(s.i, marker); err != nil {
-		t.Fatal(err)
-	}
 	t.Setenv("MODAVD_EMU_FAKE_ORIENTATION_FAIL", "1")
-	if _, err := s.start(t.Context(), nil); err == nil {
-		t.Fatal("boot completed after the rotation command failed")
-	}
-	if _, ok := s.m.readBootRecord(s.i); ok {
-		t.Fatal("failed rotation recorded as a finished boot")
-	}
-	t.Setenv("MODAVD_EMU_FAKE_ORIENTATION_FAIL", "")
-	if err := s.m.saveUserOrientation(s.i, s.q, avd.OrientationPortrait); err != nil {
-		t.Fatal(err)
-	}
-	landscape := avd.OrientationLandscape
-	if _, err := avd.Update(s.m.Root, s.i, avd.UpdateOptions{Orientation: &landscape}); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "retry.log")
-	t.Setenv(fakeAdbLogEnv, path)
 	if _, err := s.start(t.Context(), nil); err != nil {
+		t.Fatalf("a failed rotation command failed the start: %v", err)
+	}
+	if _, ok := s.m.readBootRecord(s.i); !ok {
+		t.Error("boot not recorded after a failed rotation command")
+	}
+	log, err := os.ReadFile(os.Getenv(fakeAdbLogEnv))
+	if err != nil {
 		t.Fatal(err)
 	}
-	log, err := os.ReadFile(path)
-	if err != nil || !strings.Contains(string(log), "wm user-rotation lock 3") || !strings.Contains(string(log), "wm fixed-to-user-rotation disabled") {
-		t.Errorf("retry missed the title-bar orientation: %v", err)
+	if n := strings.Count(string(log), "wm user-rotation lock "); n != bootRotationAttempts {
+		t.Errorf("rotation tried %d times, want %d", n, bootRotationAttempts)
 	}
 }
 

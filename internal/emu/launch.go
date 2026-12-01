@@ -451,7 +451,7 @@ func (m *Manager) saveUserOrientation(i int, qemu host.Process, orientation stri
 	}
 	// A click may have reached Android before boot setup, but its callback
 	// acquired the config lock afterwards. Restore the exact turn in that case.
-	_, err = m.applyUserRotation(ctx, i, orientation, rot)
+	_, err = m.applyUserRotation(ctx, i, orientation, rot, 3*time.Second)
 	return err
 }
 

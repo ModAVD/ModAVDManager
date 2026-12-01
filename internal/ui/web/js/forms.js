@@ -37,7 +37,7 @@ function selectRow(id, text, help, fields) {
     h('span', { class: 'f-label', id, text }),
     h('div', { class: 'select-controls', role: 'group', 'aria-labelledby': id, 'aria-describedby': id + '-h' },
       h('div', { class: 'select-grid' }, fields.map(({ field }) => field)),
-      hint(help, id + '-h')));
+      typeof help === 'string' ? hint(help, id + '-h') : help));
 }
 
 function performanceFields(prefix, { memory_mb = 6144, cpu = 6, fps = 60 } = {}) {
@@ -72,12 +72,18 @@ function displayFields(prefix, { resolution = 1080, dpi_setting, orientation } =
     dpiSelect.el.value = String(RESOLUTION_DPI.get(Number(resolutionSelect.el.value)));
   });
   const values = () => ({ resolution: Number(resolutionSelect.el.value), dpi: Number(dpiSelect.el.value), orientation: orientationSelect.el.value });
-  const help = prefix === 's'
-    ? t('下次开机生效。要立即转屏，请点模拟器标题栏的旋转按钮。换分辨率时 DPI 会改成对应的默认值，自动化工具的分辨率也要跟着改。')
-    : t('下次开机生效。换分辨率时 DPI 会改成对应的默认值。自动化工具里的分辨率也要跟着改。');
+  // the title-bar rotate button exists only with a window: not offered on create or while running headless
+  const plainHelp = t('下次开机生效。换分辨率时 DPI 会改成对应的默认值。自动化工具里的分辨率也要跟着改。');
+  const rotateHelp = t('下次开机生效。要立即转屏，请点模拟器标题栏的旋转按钮。换分辨率时 DPI 会改成对应的默认值，自动化工具的分辨率也要跟着改。');
+  const helpEl = hint(prefix === 's' ? rotateHelp : plainHelp, prefix + '-display-h');
   return {
-    row: selectRow(prefix + '-display', t('显示'), help, [resolutionSelect, dpiSelect, orientationSelect]),
+    row: selectRow(prefix + '-display', t('显示'), helpEl, [resolutionSelect, dpiSelect, orientationSelect]),
     values,
+    headless(on) {
+      if (prefix !== 's') return;
+      const text = on ? plainHelp : rotateHelp;
+      if (helpEl.textContent !== text) helpEl.textContent = text;
+    },
     syncOrientation(saved) {
       if (saved === initial.orientation) return false;
       if (orientationSelect.el.value === initial.orientation) orientationSelect.el.value = saved;
@@ -402,6 +408,7 @@ export function openSettings(i, field) {
     const inst = instance(i);
     if (!inst) { ctl.close(); return; }
     if (display.syncOrientation(inst.config?.orientation || 'landscape')) dirty();
+    display.headless(inst.running && inst.window === false);
     runNote.hidden = !inst.running;
     attr(del, 'aria-disabled', inst.running || null);
     del.title = inst.running ? t('先关机才能删除') : '';

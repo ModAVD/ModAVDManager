@@ -90,7 +90,6 @@ const (
 func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation string, until time.Time, logPath string,
 	prog *progressor) (afterBootResult, error) {
 	var r afterBootResult
-	var orientationErr error
 	i := inst.Index
 	ports := m.Root.Ports()
 	port := ports.Console(i)
@@ -257,7 +256,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, mode bootSe
 		// 10) A plain adopt keeps this boot's orientation, including a turn made after boot.
 		func() {
 			if mode != setupAdopted || r.FirstBoot {
-				orientationErr = m.setupOrientation(ctx, inst, orientation)
+				m.setupOrientation(ctx, inst, orientation)
 			}
 		},
 		// 10b) hand the clusters the guest freed back to the host, at most once a day (best effort, see autotrim.go)
@@ -281,12 +280,6 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, mode bootSe
 		}
 		prog.readyPercent(k, len(steps))
 		step()
-		if orientationErr != nil {
-			if err := ctxErr(ctx); err != nil {
-				return r, err
-			}
-			return r, orientationErr
-		}
 	}
 	prog.readyPercent(len(steps), len(steps))
 	return r, ctxErr(ctx)
@@ -704,18 +697,58 @@ func parseStatusLines(out string) map[string]string {
 // A portrait instance lets apps request landscape; a landscape instance keeps
 // its fixed display for automation. Reapply the policy because Android saves
 // fixed-to-user-rotation across boots, including on older portrait instances.
-func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orientation string) error {
+//
+// A failure is only a warning, as before: a slow or dropped adb shell right after boot must not fail the start.
+// Each attempt holds the config lock for at most bootRotationTimeout, so a title-bar callback waiting for it
+// (root's 10-second lock wait) still gets through.
+func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orientation string) {
 	i := inst.Index
 	if res := m.shell(ctx, i, "wm set-letterbox-style --isEducationEnabled false", 0); res.Code != 0 {
 		m.Log.Warnf("实例 %d 方向没设好: %s", i, "关信箱引导: "+tail(res.Out, 200))
 	}
 	if orientation == "" {
-		return nil // Only the letterbox setting is lost on a guest-only reboot.
+		return // Only the letterbox setting is lost on a guest-only reboot.
 	}
+	var (
+		rot   int
+		fixed string
+		err   error
+	)
+	for attempt := 1; attempt <= bootRotationAttempts; attempt++ {
+		if ctx.Err() != nil {
+			return
+		}
+		rot, fixed, err = m.applyBootRotation(ctx, inst, orientation)
+		if err == nil {
+			break
+		}
+	}
+	if err != nil {
+		m.Log.Warnf("%s", err.Error())
+		return
+	}
+	rotation := m.shell(ctx, i, "dumpsys window displays | grep -m1 -oE mDisplayRotation=ROTATION_[0-9]+", 0)
+	text := "横屏"
+	if fixed == "disabled" {
+		text = "竖屏"
+	}
+	m.Log.Infof("实例 %d 方向: %s，user_rotation=%d，fixed-to-user-rotation=%s，当前 %s", i, text, rot, fixed, parseRotation(rotation.Out))
+}
+
+const (
+	bootRotationAttempts = 2
+	bootRotationTimeout  = 5 * time.Second
+)
+
+// applyBootRotation is one attempt of setupOrientation under the config lock. A title-bar turn recorded in the
+// setup marker of this qemu wins over the launch setting.
+func (m *Manager) applyBootRotation(ctx context.Context, inst *avd.Instance, orientation string) (int, string, error) {
+	i := inst.Index
 	lock, err := m.Root.LockInstanceConfig(i)
 	if err != nil {
-		return err
+		return 0, "", err
 	}
+	defer lock.Unlock()
 	rot := bootUserRotation(inst, orientation)
 	if marker, ok := m.readSetupMarker(i); ok && marker.ClickedRotation != nil {
 		q, running, _ := startFindQemu(m, i)
@@ -723,27 +756,17 @@ func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orie
 			orientation, rot = marker.Orientation, n
 		}
 	}
-	fixed, err := m.applyUserRotation(ctx, i, orientation, rot)
-	lock.Unlock()
-	if err != nil {
-		return err
-	}
-	rotation := m.shell(ctx, i, "dumpsys window displays | grep -m1 -oE mDisplayRotation=ROTATION_[0-9]+", 0)
-	text := "横屏"
-	if orientation == avd.OrientationPortrait {
-		text = "竖屏"
-	}
-	m.Log.Infof("实例 %d 方向: %s，user_rotation=%d，fixed-to-user-rotation=%s，当前 %s", i, text, rot, fixed, parseRotation(rotation.Out))
-	return nil
+	fixed, err := m.applyUserRotation(ctx, i, orientation, rot, bootRotationTimeout)
+	return rot, fixed, err
 }
 
-func (m *Manager) applyUserRotation(ctx context.Context, i int, orientation string, rot int) (string, error) {
+func (m *Manager) applyUserRotation(ctx context.Context, i int, orientation string, rot int, timeout time.Duration) (string, error) {
 	fixed := "enabled"
 	if orientation == avd.OrientationPortrait {
 		fixed = "disabled"
 	}
 	cmd := fmt.Sprintf("wm user-rotation lock %d && wm fixed-to-user-rotation %s", rot, fixed)
-	if res := m.shell(ctx, i, cmd, 3*time.Second); res.Code != 0 {
+	if res := m.shell(ctx, i, cmd, timeout); res.Code != 0 {
 		return "", errs.Newf(errs.NotReady, "实例 %d 方向没设好: %s", i, "设置方向: "+tail(res.Out, 200))
 	}
 	return fixed, nil
