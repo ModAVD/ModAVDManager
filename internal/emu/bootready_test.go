@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"modavd/internal/avd"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
@@ -644,6 +645,11 @@ func TestStartOwedBootIsStartingUntilSetupDone(t *testing.T) {
 	s := newStartRun(t)
 	setCap(t, time.Hour)
 	s.owedMarker()
+	marker, _ := s.m.readSetupMarker(s.i)
+	marker.Orientation = avd.OrientationPortrait // the next-boot config already requests landscape
+	if err := s.m.writeSetupMarker(s.i, marker); err != nil {
+		t.Fatal(err)
+	}
 	putRecord(t, s.m, s.i, s.q, func(r *readyRecord) { r.Done, r.Step, r.Percent = true, "sdcard", 100 })
 	seen := map[string]InstanceInfo{}
 	var recordAtTune bool
@@ -677,8 +683,8 @@ func TestStartOwedBootIsStartingUntilSetupDone(t *testing.T) {
 	if rec, ok := s.m.readReady(s.i); !ok || !rec.Done || rec.Percent != 100 || !rec.names(s.q) || rec.BootID != testBootA {
 		t.Errorf("record after start: %+v %v", rec, ok)
 	}
-	if _, ok := s.m.readBootRecord(s.i); !ok {
-		t.Error("no boot record after the start")
+	if rec, ok := s.m.readBootRecord(s.i); !ok || rec.Orientation != avd.OrientationPortrait {
+		t.Errorf("boot record after start: %+v", rec)
 	}
 	if in := infoOf(t, s.m, s.i, &s.q); in.Status != StatusOnline || in.Busy != "" {
 		t.Errorf("after the start: %s busy %q", in.Status, in.Busy)
@@ -690,10 +696,16 @@ func TestStartOwedBootIsStartingUntilSetupDone(t *testing.T) {
 func TestStartPlainAdoptStaysOnline(t *testing.T) {
 	s := newStartRun(t)
 	setCap(t, time.Hour)
-	s.m.writeBootRecord(s.i, bootRecord{QemuPID: s.q.PID, QemuCreated: s.q.Created, BootID: testBootA})
+	s.m.writeBootRecord(s.i, bootRecord{QemuPID: s.q.PID, QemuCreated: s.q.Created, BootID: testBootA, Orientation: avd.OrientationPortrait})
 	seen := map[string]InstanceInfo{}
 	if _, err := s.start(context.Background(), func(step string, in InstanceInfo) { seen[step] = in }); err != nil {
 		t.Fatal(err)
+	}
+	if rec, _ := s.m.readBootRecord(s.i); rec.Orientation != avd.OrientationPortrait {
+		t.Errorf("adopt replaced the launch orientation: %+v", rec)
+	}
+	if strings.Contains(strings.Join(s.logs.Messages(), "\n"), "user_rotation=") {
+		t.Error("adopt reapplied the orientation")
 	}
 	if len(seen) == 0 {
 		t.Fatal("no progress step seen")
@@ -732,6 +744,9 @@ func TestStartAdoptOfUninitializedInstanceIsTracked(t *testing.T) {
 	if in, ok := seen["first_boot"]; !ok || in.Status != StatusStarting || in.SetupStep != "first_boot" {
 		t.Errorf("at first_boot: %+v", seen["first_boot"])
 	}
+	if !strings.Contains(strings.Join(s.logs.Messages(), "\n"), "user_rotation=") {
+		t.Error("first boot missed orientation setup")
+	}
 	if in := seen["done"]; in.Status != StatusOnline {
 		t.Errorf("at done: %s", in.Status)
 	}
@@ -742,7 +757,7 @@ func TestStartAdoptOfUninitializedInstanceIsTracked(t *testing.T) {
 func TestStartAfterGuestRebootIsStartingToo(t *testing.T) {
 	s := newStartRun(t)
 	setCap(t, time.Hour)
-	s.m.writeBootRecord(s.i, bootRecord{QemuPID: s.q.PID, QemuCreated: s.q.Created, BootID: testBootA})
+	s.m.writeBootRecord(s.i, bootRecord{QemuPID: s.q.PID, QemuCreated: s.q.Created, BootID: testBootA, Orientation: avd.OrientationPortrait})
 	s.guestBoot(testBootB)
 	seen := map[string]InstanceInfo{}
 	if _, err := s.start(context.Background(), func(step string, in InstanceInfo) { seen[step] = in }); err != nil {
@@ -757,7 +772,7 @@ func TestStartAfterGuestRebootIsStartingToo(t *testing.T) {
 	if rec, _ := s.m.readReady(s.i); !rec.Done || rec.BootID != testBootB {
 		t.Errorf("record: %+v", rec)
 	}
-	if rec, _ := s.m.readBootRecord(s.i); rec.BootID != testBootB {
+	if rec, _ := s.m.readBootRecord(s.i); rec.BootID != testBootB || rec.Orientation != avd.OrientationPortrait {
 		t.Errorf("boot record: %+v", rec)
 	}
 }

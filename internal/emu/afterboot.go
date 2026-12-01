@@ -87,7 +87,7 @@ const (
 //
 // Not done any more (as in AUTO-MAS): `gsm meter on|off` (each call makes the image's MeterService install a 2 GB
 // test plan, i.e. it creates the limit), and /data nobarrier (replaced by disk write-through at launch).
-func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, mode bootSetup, until time.Time, logPath string,
+func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation string, until time.Time, logPath string,
 	prog *progressor) (afterBootResult, error) {
 	var r afterBootResult
 	i := inst.Index
@@ -253,8 +253,12 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, mode bootSe
 				m.setupAppKeepalive(ctx, i)
 			}
 		},
-		// 10) orientation: the display stays landscape (persistent; set every boot so old instances get it)
-		func() { m.setupOrientation(ctx, i) },
+		// 10) A plain adopt keeps this boot's orientation, including a turn made after boot.
+		func() {
+			if mode != setupAdopted || r.FirstBoot {
+				m.setupOrientation(ctx, inst, orientation)
+			}
+		},
 		// 10b) hand the clusters the guest freed back to the host, at most once a day (best effort, see autotrim.go)
 		func() { m.autoTrim(ctx, i, mode) },
 		// 12) download disks (dldisk.go). After the guest library fixes (0a): the framework restart there remounts the
@@ -692,21 +696,16 @@ func parseStatusLines(out string) map[string]string {
 
 // setupOrientation fixes the display's rotation: it follows neither the sensor nor apps' orientation requests, and
 // landscape games are never flipped to 180°. A page of the other orientation then sits letterboxed in the middle.
-// The rotation is the instance's orientation (config.ini hw.initialOrientation, ModAVD/ModAVD#247): landscape 0,
-// portrait 3 (the same wide canvas turned). The emulator (from 0.43.0, ModAVD/ModAVD#225) writes the same value as
-// soon as the settings service is up and before a window close, so both must agree (userRotationFor).
+// Android measures rotation from the canvas's natural orientation.
 // The letterbox education dialog ("See and do more") is turned off first: that switch is not persistent, so every
 // boot; `wm fixed-to-user-rotation` is stored in display_settings.xml and survives reboots.
-func (m *Manager) setupOrientation(ctx context.Context, i int) {
+func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orientation string) {
+	i := inst.Index
 	var failures []string
 	if res := m.shell(ctx, i, "wm set-letterbox-style --isEducationEnabled false", 0); res.Code != 0 {
 		failures = append(failures, "关信箱引导: "+tail(res.Out, 200))
 	}
-	orientation := avd.OrientationLandscape
-	if in, err := avd.Get(m.Root, i); err == nil {
-		orientation = in.Orientation()
-	}
-	rot := userRotationFor(orientation)
+	rot := bootUserRotation(inst, orientation)
 	if res := m.shell(ctx, i, fmt.Sprintf("settings put system user_rotation %d ; wm fixed-to-user-rotation enabled", rot), 0); res.Code != 0 {
 		failures = append(failures, "固定方向: "+tail(res.Out, 200))
 	}
@@ -722,10 +721,27 @@ func (m *Manager) setupOrientation(ctx context.Context, i int) {
 	}
 }
 
-// userRotationFor is the guest's user_rotation for an orientation, as the emulator sets it: landscape 0, portrait 3.
-func userRotationFor(orientation string) int {
-	if orientation == avd.OrientationPortrait {
+// hardware-qemu.ini describes the running canvas. Its initial orientation is the
+// boot animation's orientation, so the target comes from the launch setting.
+func bootUserRotation(inst *avd.Instance, orientation string) int {
+	width, height, _ := inst.Display(0)
+	if hw, err := avd.ReadIni(filepath.Join(inst.Dir, "hardware-qemu.ini")); err == nil {
+		w, _ := strconv.Atoi(hw.Value("hw.lcd.width"))
+		h, _ := strconv.Atoi(hw.Value("hw.lcd.height"))
+		if w > 0 && h > 0 {
+			width, height = w, h
+		}
+	}
+	return userRotationFor(orientation, width, height)
+}
+
+// Match the emulator window: its skin turns in the opposite direction to Android.
+func userRotationFor(orientation string, width, height int) int {
+	if orientation == avd.OrientationPortrait && width > height {
 		return 3
+	}
+	if orientation == avd.OrientationLandscape && height > width {
+		return 1
 	}
 	return 0
 }

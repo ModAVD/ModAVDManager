@@ -431,7 +431,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			// emulator.exe, and the deadline counts from the launch (qemu starts right after it; onQemu moves it to
 			// qemu's own start). Before the overlay: the round is published first.
 			marker = &setupMarker{EmulatorPID: p.PID, EmulatorCreated: p.Created, LogFile: plan.logPath,
-				ValidUntil: launchedAt.Add(window).Unix(), AliveMS: readyClockMS(), Round: roundID}
+				Orientation: inst.Orientation(), ValidUntil: launchedAt.Add(window).Unix(), AliveMS: readyClockMS(), Round: roundID}
 			roundPublished = m.writeSetupMarker(i, *marker) == nil
 			coverWindow(launchWindow, host.Process{})
 			prog.emit("launch", fmt.Sprintf("实例 %d 的模拟器已拉起（pid %d），等安卓开机", i, p.PID), progressLaunch)
@@ -472,14 +472,19 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// names another boot_id has had its guest reboot on its own since a start (or the boot watch) set it up: that
 	// boot is owed its setup like one whose start was interrupted, with a marker of its own.
 	_, bootID, _ := m.guestBoot(ctx, i, true)
+	orientation := inst.Orientation()
 	if mode == setupAdopted {
-		if rec, ok := m.readBootRecord(i); ok && rec.guestRebooted(qemu, bootID) {
+		rec, ok := m.readBootRecord(i)
+		if ok && rec.names(qemu) && rec.Orientation != "" {
+			orientation = rec.Orientation
+		}
+		if ok && rec.guestRebooted(qemu, bootID) {
 			m.Log.Infof("实例 %d 的客体在模拟器没退出时自己重启过（boot_id %s → %s），这次开机后的设置按没做处理", i,
 				shortBootID(rec.BootID), shortBootID(bootID))
 			mode = setupOwed
 			windowed, known := qemuWindowed(qemu)
 			marker = &setupMarker{QemuPID: qemu.PID, QemuCreated: qemu.Created, LogFile: res.LogFile,
-				ValidUntil: time.Now().Add(SetupMarkerGrace).Unix(), AliveMS: readyClockMS(), Round: roundID}
+				Orientation: orientation, ValidUntil: time.Now().Add(SetupMarkerGrace).Unix(), AliveMS: readyClockMS(), Round: roundID}
 			roundPublished = m.writeSetupMarker(i, *marker) == nil
 			// the record of the boot before names this same qemu and is done: it is of another round, and is taken away
 			// before the overlay is started anyway
@@ -518,8 +523,11 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	var owedUntil time.Time // the deadline the deferred-mount warning names
 	if marker != nil {
 		owedUntil = marker.until()
+		if marker.Orientation != "" {
+			orientation = marker.Orientation
+		}
 	}
-	ab, err := m.afterBoot(ctx, inst, mode, owedUntil, res.LogFile, prog)
+	ab, err := m.afterBoot(ctx, inst, mode, orientation, owedUntil, res.LogFile, prog)
 	if err != nil {
 		return nil, m.startFailure(ctx, i, owed(err), unknownState)
 	}
@@ -566,7 +574,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// The boot read before the setup, so a guest that rebooted during it is set up again by the watch. Unknown (adb
 	// failed): the old record stays, which at worst makes the watch set this boot up once more.
 	if bootID != "" {
-		m.writeBootRecord(i, bootRecord{QemuPID: qemu.PID, QemuCreated: qemu.Created, BootID: bootID})
+		m.writeBootRecord(i, bootRecord{QemuPID: qemu.PID, QemuCreated: qemu.Created, BootID: bootID, Orientation: orientation})
 	}
 	if opt.watchQemu == nil {
 		m.startBootWatch(i, qemu)
@@ -868,7 +876,8 @@ type setupMarker struct {
 	QemuCreated     uint64 `json:"qemu_created,omitempty"`
 	EmulatorPID     uint32 `json:"emulator_pid,omitempty"`
 	EmulatorCreated uint64 `json:"emulator_created,omitempty"`
-	LogFile         string `json:"log_file,omitempty"` // the emulator output of that boot
+	LogFile         string `json:"log_file,omitempty"`    // the emulator output of that boot
+	Orientation     string `json:"orientation,omitempty"` // launch setting; config.ini may already describe the next boot
 	// ValidUntil (Unix seconds) is the deadline set by the start that launched the boot: qemu's start plus
 	// setupMarkerWindow of that start's boot timeout. 0 in markers of an older modavd (SetupMarkerMaxAge then).
 	ValidUntil int64 `json:"valid_until,omitempty"`

@@ -52,7 +52,7 @@ func TestQemuUnsupportedReachesOperations(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			_, err = m.afterBoot(ctx, in, setupLaunched, time.Time{}, "", nil)
+			_, err = m.afterBoot(ctx, in, setupLaunched, in.Orientation(), time.Time{}, "", nil)
 			return err
 		},
 	} {

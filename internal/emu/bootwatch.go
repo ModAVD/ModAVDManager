@@ -128,6 +128,7 @@ type bootRecord struct {
 	QemuPID     uint32 `json:"qemu_pid"`
 	QemuCreated uint64 `json:"qemu_created"`
 	BootID      string `json:"boot_id"`
+	Orientation string `json:"orientation,omitempty"` // launch setting for guest-only reboots
 }
 
 // names: q is the qemu process this record was written for.

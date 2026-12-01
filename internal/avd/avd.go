@@ -1304,8 +1304,7 @@ func DisplayChanges(cfg *Ini, dpi int) [][2]string {
 // displayChanges: dpi 0 is the resolution's own density. orientation "" leaves the orientation alone: the size keeps
 // cfg's (an old instance whose height is larger stays that way) and hw.initialOrientation is not written. A given
 // orientation writes the landscape canvas of the resolution and hw.initialOrientation: portrait is the same wide
-// canvas turned (ModAVD/ModAVD#247), the emulator (from 0.43.0, ModAVD/ModAVD#225) sets the guest's user_rotation
-// from hw.initialOrientation (landscape 0, portrait 3) and the boot sets the same (emu setupOrientation).
+// canvas turned (ModAVD/ModAVD#247).
 func displayChanges(cfg *Ini, resolution int, orientation string, dpi int) [][2]string {
 	width, height, density := 1280, 720, 240
 	if resolution == 1080 {
