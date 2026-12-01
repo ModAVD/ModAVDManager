@@ -39,6 +39,8 @@ HTTP 4xx / 5xx with the body `{"error":{"code":"…","message":"…","advice":"�
 | GET | `/api/info` | | `{"version","protocol","root":RootInfo}` |
 | GET | `/api/locale` | | `{"language","preference","system","languages":[{code,name}],"messages"}`: the language the manager shows now (`zh-CN` / `en`), the one chosen in the settings (`auto` follows the system), what `auto` picks, the languages on offer, and the translations of the page's own strings (keyed by the Chinese text; `{}` in Chinese). Text the back end sends to the page (errors, progress, logs, check items) is already translated into `language`; the CLI's `--json`, MCP, logs and problem reports are not translated and stay Chinese |
 | PUT | `/api/locale` | `{preference: "auto"\|"zh-CN"\|"en"}` | as above; saved for this Windows user in `%LOCALAPPDATA%\ModAVD\language.json` (the CLI follows it too); the manager switches at once and the page reloads |
+| GET | `/api/theme` | | `{"preference","saved"}`: the interface theme (`system` follows the system, `light`, `dark`); `saved` is `false` while none has been saved (it reads as `system`), and the page then moves its browser's old choice over once |
+| PUT | `/api/theme` | `{preference: "system"\|"light"\|"dark"}` | as above; saved for this Windows user in `%LOCALAPPDATA%\ModAVD\theme.json`. Instances started from then on (by the manager, the CLI, or AUTO-MAS through the CLI) start the emulator with `MODAVD_THEME=<it>`, and its title bar and the one the boot cover draws take their colours from it; instances already running switch at their next start |
 | GET | `/api/instances` | | `ListResult` |
 | GET | `/api/instances/{i}` | | `InstanceInfo` |
 | GET | `/api/instances/{i}/regional` | | `RegionalResult` |

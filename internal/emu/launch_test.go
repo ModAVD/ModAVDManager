@@ -17,6 +17,7 @@ import (
 	"modavd/internal/logx"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
+	"modavd/internal/theme"
 	"modavd/internal/win"
 )
 
@@ -124,6 +125,10 @@ func TestEmulatorEnv(t *testing.T) {
 	// a user's own values must not win
 	t.Setenv("android_emu_vk_hide_rebar", "0")
 	t.Setenv("__GL_SHADER_DISK_CACHE_PATH", `C:\elsewhere`)
+	t.Setenv("MODAVD_THEME", "dark") // what the emulator gets is the saved choice, not whatever this process inherited
+	local := testutil.TempDir(t)
+	t.Setenv("LOCALAPPDATA", local) // where the theme is saved (theme.json): nothing there yet
+	t.Setenv("XDG_CONFIG_HOME", local)
 	m := &Manager{Root: r, Log: logx.Nop(), ADB: adb.New(r, logx.Nop())}
 	cache := r.ShaderCacheDir()
 	t.Setenv("MODAVD_CLI", filepath.Join(dir, "tools", root.CurrentPlatform().CLI()))
@@ -140,12 +145,22 @@ func TestEmulatorEnv(t *testing.T) {
 		"MODAVD_CLI":                          exe,
 		"MODAVD_ROOT":                         dir,
 		"MODAVD_INSTANCE_INDEX":               "3",
+		"MODAVD_THEME":                        "system", // nothing saved
 		// the private adb environment underneath
 		"ANDROID_AVD_HOME":        filepath.Join(dir, "avd"),
 		"ANDROID_ADB_SERVER_PORT": strconv.Itoa(r.AdbServerPort()),
 	} {
 		if got, ok := lastEnv(env, key); !ok || got != want {
 			t.Errorf("%s = %q (%v), want %q", key, got, ok, want)
+		}
+	}
+	// the manager's saved theme, read at every start
+	for _, p := range []string{theme.Light, theme.Dark, theme.System} {
+		if err := theme.SavePreference(p); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := lastEnv(m.emulatorEnv(3, cache), "MODAVD_THEME"); !ok || got != p {
+			t.Errorf("saved %s: MODAVD_THEME = %q (%v)", p, got, ok)
 		}
 	}
 }

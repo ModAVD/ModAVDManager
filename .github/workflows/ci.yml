@@ -44,6 +44,8 @@ jobs:
         run: node --test scripts/test_display_tap.mjs
       - name: disk UI tests
         run: node --test scripts/test_disk_info.mjs scripts/test_compact_format.mjs scripts/test_card_cfg.mjs
+      - name: theme UI tests
+        run: node --test scripts/test_theme_ui.mjs
       - name: gofmt
         shell: pwsh
         run: |
