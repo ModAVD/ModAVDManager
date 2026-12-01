@@ -393,5 +393,19 @@
   "；模拟器检查未完成": null,
   "；模拟器检查超时": null,
   "；模拟器检查退出码 %d：%s": null,
-  "KernelSU SDK 模块：source=%s verification=%s sha256=%s": null
+  "KernelSU SDK 模块：source=%s verification=%s sha256=%s": null,
+  "无法确定实例根所在的本地物理磁盘，事件归属未知。": null,
+  "  日志关闭、访问失败或读取不完整。": null,
+  "实例根所在磁盘与存储事件（最近 72 小时）": "Instance storage and disk events (last 72 hours)",
+  "实例位于 USB 磁盘，若复位或重试时间与卡顿重合，请检查连接、供电和硬盘盒。": null,
+  "宿主存储事件": null,
+  "归属未知": null,
+  "逐条 UTC 时间见 storage-events.tsv。仅含控制器标识的复位事件列为归属未知。": null,
+  "按采集时的磁盘映射，实例根位于磁盘 %d（%s）。": null,
+  "  %s：%d 次，最近 %s": null,
+  "  达到查询上限，仅统计最新 1000 条候选事件。": null,
+  "实例根所在盘": null,
+  "无法读取宿主存储信息": "Could not read host storage information",
+  "  没有匹配实例盘或归属未知的事件。": null,
+  "实例目录尚未创建，以下按 ModAVD 根目录查询。": null
 }

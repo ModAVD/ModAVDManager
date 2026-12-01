@@ -283,6 +283,7 @@ func collect(ctx context.Context, rootDir string, h Host, opt CollectOptions) (r
 	}
 	c.step("AUTO-MAS 日志", c.autoMAS)
 	c.step("系统事件日志", c.events)
+	c.extra(sectionDiskEvents, c.diskEvents)
 	c.step("现场截图与状态", c.live)
 	c.extra(sectionFrameRate, c.frameRate)
 	if err := ctx.Err(); err != nil {
