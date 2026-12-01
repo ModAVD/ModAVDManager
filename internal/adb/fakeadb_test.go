@@ -703,12 +703,26 @@ func TestReregisterFakeAdb(t *testing.T) {
 		stubQemu(t, old, true)
 		ctx, cancel := context.WithTimeout(ctx, reregisterStateTimeout+reregisterWait+5*time.Second)
 		defer cancel()
+		var reconnectStarted time.Time
+		logger := f.c.Log
+		f.c.Log = logger.Tee(func(_ logx.Level, msg string) {
+			if strings.Contains(msg, serial+" 是 offline，断开重连一次") {
+				reconnectStarted = time.Now()
+			}
+		})
+		defer func() { f.c.Log = logger }()
 		start := time.Now()
 		if f.c.Reregister(ctx, serial) {
 			t.Error("Reregister = true for a device that stays offline")
 		}
 		if ctx.Err() != nil {
 			t.Errorf("Reregister reached the test deadline after %v: %v", time.Since(start), ctx.Err())
+		}
+		const reconnectLimit = reregisterWait + 2*time.Second
+		if reconnectStarted.IsZero() {
+			t.Error("Reregister did not start reconnecting")
+		} else if took := time.Since(reconnectStarted); took > reconnectLimit {
+			t.Errorf("reconnect took %v, limit %v", took, reconnectLimit)
 		}
 		if dropped, registered, polls := f.kicked(), f.registered(), f.askedAfterRegistration(serial); len(dropped) != 1 ||
 			len(registered) != 1 || polls == 0 {
