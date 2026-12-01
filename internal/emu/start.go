@@ -431,7 +431,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			// emulator.exe, and the deadline counts from the launch (qemu starts right after it; onQemu moves it to
 			// qemu's own start). Before the overlay: the round is published first.
 			marker = &setupMarker{EmulatorPID: p.PID, EmulatorCreated: p.Created, LogFile: plan.logPath,
-				ValidUntil: launchedAt.Add(window).Unix(), AliveMS: readyClockMS(), Round: roundID}
+				Orientation: inst.Orientation(), ValidUntil: launchedAt.Add(window).Unix(), AliveMS: readyClockMS(), Round: roundID}
 			roundPublished = m.writeSetupMarker(i, *marker) == nil
 			coverWindow(launchWindow, host.Process{})
 			prog.emit("launch", fmt.Sprintf("实例 %d 的模拟器已拉起（pid %d），等安卓开机", i, p.PID), progressLaunch)
@@ -472,20 +472,19 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// names another boot_id has had its guest reboot on its own since a start (or the boot watch) set it up: that
 	// boot is owed its setup like one whose start was interrupted, with a marker of its own.
 	_, bootID, _ := m.guestBoot(ctx, i, true)
-	if mode == setupAdopted {
-		if rec, ok := m.readBootRecord(i); ok && rec.guestRebooted(qemu, bootID) {
-			m.Log.Infof("实例 %d 的客体在模拟器没退出时自己重启过（boot_id %s → %s），这次开机后的设置按没做处理", i,
-				shortBootID(rec.BootID), shortBootID(bootID))
-			mode = setupOwed
-			windowed, known := qemuWindowed(qemu)
-			marker = &setupMarker{QemuPID: qemu.PID, QemuCreated: qemu.Created, LogFile: res.LogFile,
-				ValidUntil: time.Now().Add(SetupMarkerGrace).Unix(), AliveMS: readyClockMS(), Round: roundID}
-			roundPublished = m.writeSetupMarker(i, *marker) == nil
-			// the record of the boot before names this same qemu and is done: it is of another round, and is taken away
-			// before the overlay is started anyway
-			m.removeReady(i)
-			coverWindow(known && windowed, qemu)
-		}
+	previous, _ := m.readBootRecord(i)
+	if mode == setupAdopted && previous.guestRebooted(qemu, bootID) {
+		m.Log.Infof("实例 %d 的客体在模拟器没退出时自己重启过（boot_id %s → %s），这次开机后的设置按没做处理", i,
+			shortBootID(previous.BootID), shortBootID(bootID))
+		mode = setupOwed
+		windowed, known := qemuWindowed(qemu)
+		marker = &setupMarker{QemuPID: qemu.PID, QemuCreated: qemu.Created, LogFile: res.LogFile,
+			ValidUntil: time.Now().Add(SetupMarkerGrace).Unix(), AliveMS: readyClockMS(), Round: roundID}
+		roundPublished = m.writeSetupMarker(i, *marker) == nil
+		// the record of the boot before names this same qemu and is done: it is of another round, and is taken away
+		// before the overlay is started anyway
+		m.removeReady(i)
+		coverWindow(known && windowed, qemu)
 	}
 
 	// A boot this start sets up is "starting" for status until that is done (bootready.go); an adopt that owes
@@ -494,6 +493,12 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// the record at that point (progressor.needReady).
 	begin := func() *readyTracker { return m.beginReady(i, qemu, bootID, roundID) }
 	if mode != setupAdopted || !m.initialized(i) {
+		if mode == setupAdopted {
+			// A failed first setup can be resumed even when another launcher started QEMU.
+			marker = &setupMarker{QemuPID: qemu.PID, QemuCreated: qemu.Created, LogFile: res.LogFile,
+				Orientation: inst.Orientation(), ValidUntil: time.Now().Add(SetupMarkerGrace).Unix(), AliveMS: readyClockMS(), Round: roundID}
+			roundPublished = m.writeSetupMarker(i, *marker) == nil
+		}
 		prog.ready = begin()
 		if prog.ready != nil && mode == setupAdopted {
 			// a take-over that has the first-boot setup to do: the boot screen, after the record (a launched or owed boot has it
@@ -515,11 +520,21 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	defer func() { prog.ready.close() }()
 
+	orientation := inst.Orientation()
 	var owedUntil time.Time // the deadline the deferred-mount warning names
 	if marker != nil {
 		owedUntil = marker.until()
+		if marker.Orientation != "" {
+			orientation = marker.Orientation
+		}
 	}
-	ab, err := m.afterBoot(ctx, inst, mode, owedUntil, res.LogFile, prog)
+	// This QEMU already finished a boot setup. Android keeps both the user's
+	// rotation and the app policy across a guest-only reboot. A title-bar
+	// click may have changed them since launch.
+	if mode == setupOwed && previous.names(qemu) && marker.Orientation == "" {
+		orientation = ""
+	}
+	ab, err := m.afterBoot(ctx, inst, mode, orientation, owedUntil, res.LogFile, prog)
 	if err != nil {
 		return nil, m.startFailure(ctx, i, owed(err), unknownState)
 	}
@@ -868,7 +883,9 @@ type setupMarker struct {
 	QemuCreated     uint64 `json:"qemu_created,omitempty"`
 	EmulatorPID     uint32 `json:"emulator_pid,omitempty"`
 	EmulatorCreated uint64 `json:"emulator_created,omitempty"`
-	LogFile         string `json:"log_file,omitempty"` // the emulator output of that boot
+	LogFile         string `json:"log_file,omitempty"`         // the emulator output of that boot
+	ClickedRotation *int   `json:"clicked_rotation,omitempty"` // Android quarter-turn supplied by the title bar
+	Orientation     string `json:"orientation,omitempty"`      // launch setting; config.ini may already describe the next boot
 	// ValidUntil (Unix seconds) is the deadline set by the start that launched the boot: qemu's start plus
 	// setupMarkerWindow of that start's boot timeout. 0 in markers of an older modavd (SetupMarkerMaxAge then).
 	ValidUntil int64 `json:"valid_until,omitempty"`
@@ -959,9 +976,25 @@ func (m *Manager) readSetupMarker(i int) (setupMarker, bool) {
 // setupMarkerWrite stores the marker file (a variable: the tests make it fail).
 var setupMarkerWrite = writeFileReplace
 
-// writeSetupMarker replaces the marker (temp file + rename, so a reader never sees half of it). Only starts write it,
-// under the start lock. A failure costs only the "finish it next time" path: a warning.
+// writeSetupMarker replaces the marker under the start lock (temp file + rename). A failure costs only the "finish it next time" path: a warning.
 func (m *Manager) writeSetupMarker(i int, s setupMarker) error {
+	lock, err := m.Root.LockInstanceConfig(i)
+	if err != nil {
+		return err
+	}
+	defer lock.Unlock()
+	// A heartbeat or PID update may have started before the click.
+	if old, ok := m.readSetupMarker(i); ok && old.ClickedRotation != nil {
+		sameQemu := s.QemuPID != 0 && s.QemuPID == old.QemuPID && s.QemuCreated == old.QemuCreated
+		sameLauncher := s.EmulatorPID != 0 && s.EmulatorPID == old.EmulatorPID && s.EmulatorCreated == old.EmulatorCreated
+		if sameQemu || sameLauncher {
+			s.Orientation, s.ClickedRotation = old.Orientation, old.ClickedRotation
+		}
+	}
+	return m.writeSetupMarkerLocked(i, s)
+}
+
+func (m *Manager) writeSetupMarkerLocked(i int, s setupMarker) error {
 	b, err := json.Marshal(s)
 	if err == nil {
 		err = setupMarkerWrite(m.setupMarkerPath(i), b, strconv.Itoa(os.Getpid()))
@@ -977,6 +1010,12 @@ func (m *Manager) writeSetupMarker(i int, s setupMarker) error {
 // script finds the mounts; otherwise only with no app in the foreground, no install running and before its deadline), so a failure
 // is a warning.
 func (m *Manager) removeSetupMarker(i int) {
+	lock, err := m.Root.LockInstanceConfig(i)
+	if err != nil {
+		m.Log.Warnf("实例 %d 删不掉开机设置标记 %s: %v", i, m.setupMarkerPath(i), err)
+		return
+	}
+	defer lock.Unlock()
 	path := m.setupMarkerPath(i)
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		m.Log.Warnf("实例 %d 删不掉开机设置标记 %s: %v", i, path, err)

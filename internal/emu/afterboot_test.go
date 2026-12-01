@@ -3,8 +3,12 @@
 package emu
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"modavd/internal/avd"
 )
 
 // `su 0 sh mas-wifi-fastpath.sh status` with the rule in place (adb output has CRLF on the host).
@@ -118,6 +122,75 @@ func TestBalloonState(t *testing.T) {
 		b, cur, ok := balloonState(c.out, 9)
 		if b != c.bound || cur != c.current || ok != c.ok {
 			t.Errorf("balloonState(%q) = %q %q %v", c.out, b, cur, ok)
+		}
+	}
+}
+
+func TestBootRotationUsesRunningCanvas(t *testing.T) {
+	inst := &avd.Instance{Dir: t.TempDir(), Config: mustIni("hw.lcd.width=1280\nhw.lcd.height=720")}
+	path := filepath.Join(inst.Dir, "hardware-qemu.ini")
+	for _, tc := range []struct {
+		width, height, initial string
+		want                   int
+	}{
+		{"720", "1280", "portrait", 0},  // config.ini already describes the next boot
+		{"1280", "720", "landscape", 3}, // wide canvas, portrait requested at launch
+	} {
+		hw := "hw.lcd.width = " + tc.width + "\nhw.lcd.height = " + tc.height + "\nhw.initialOrientation = " + tc.initial
+		if err := os.WriteFile(path, []byte(hw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if got := bootUserRotation(inst, avd.OrientationPortrait); got != tc.want {
+			t.Errorf("%sx%s: got %d, want %d", tc.width, tc.height, got, tc.want)
+		}
+	}
+}
+
+func TestUserRotationFor(t *testing.T) {
+	for _, tc := range []struct {
+		orientation         string
+		width, height, want int
+	}{
+		{"portrait", 720, 1280, 0},
+		{"landscape", 720, 1280, 1},
+		{"portrait", 1280, 720, 3},
+		{"landscape", 1280, 720, 0},
+	} {
+		if got := userRotationFor(tc.orientation, tc.width, tc.height); got != tc.want {
+			t.Errorf("%s on %dx%d: got %d, want %d", tc.orientation, tc.width, tc.height, got, tc.want)
+		}
+	}
+}
+
+func TestSetupOrientationPolicy(t *testing.T) {
+	m, i := opsTestInstance(t)
+	copyTestExe(t, m.Root.AdbExe())
+	startFake(t, m.Root.AdbExe(), "server", m.Root.AdbServerPort())
+	t.Setenv(fakeAdbEnv, "client")
+	for _, tc := range []struct {
+		orientation, rotation, fixed string
+	}{
+		{avd.OrientationPortrait, "3", "disabled"},
+		{avd.OrientationLandscape, "0", "enabled"},
+	} {
+		if _, err := avd.Update(m.Root, i, avd.UpdateOptions{Orientation: &tc.orientation}); err != nil {
+			t.Fatal(err)
+		}
+		logPath := filepath.Join(t.TempDir(), "adb.log")
+		t.Setenv(fakeAdbLogEnv, logPath)
+		inst, err := avd.Get(m.Root, i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.setupOrientation(t.Context(), inst, tc.orientation)
+		log, err := os.ReadFile(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"wm user-rotation lock " + tc.rotation, "wm fixed-to-user-rotation " + tc.fixed} {
+			if !strings.Contains(string(log), want) {
+				t.Errorf("%s: missing %q in %s", tc.orientation, want, log)
+			}
 		}
 	}
 }

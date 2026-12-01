@@ -75,7 +75,7 @@ func fakeStream(t *testing.T, size func(read, write string) int) {
 		if strings.HasPrefix(write, "cat > ") {
 			return copyData(io.Discard, bytes.NewReader(make([]byte, n)))
 		}
-		name := strings.TrimSuffix(read[strings.Index(read, "tar -cf - './")+len("tar -cf - './"):], "'")
+		name, _, _ := strings.Cut(read[strings.Index(read, "tar -cf - './")+len("tar -cf - './"):], "'")
 		var buf bytes.Buffer
 		w := tar.NewWriter(&buf)
 		if err := w.WriteHeader(&tar.Header{Name: name, Size: int64(n), Mode: 0660, Typeflag: tar.TypeReg}); err != nil {
@@ -108,7 +108,7 @@ func TestCopyResourceDoesNotPublishChangedSource(t *testing.T) {
 			fakeStream(t, func(string, string) int { return tc.got })
 			g := &scriptedGuest{}
 			dev := g.device()
-			err := copyResource(context.Background(), dev, dev, full, int64(tc.want), p)
+			err := copyResource(context.Background(), dev, dev, full, int64(tc.want), 0, "", p)
 			if tc.publish {
 				if err != nil {
 					t.Fatal(err)

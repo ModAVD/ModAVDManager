@@ -3,6 +3,8 @@ package gamesource
 
 import (
 	"os"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"unsafe"
 )
@@ -23,13 +25,65 @@ func regString(hive syscall.Handle, key, value string, view uint32) string {
 	}
 	return syscall.UTF16ToString(buf)
 }
+
+const uninstallKey = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\"
+
 func mumuDirs() []string {
+	return mumuRegistryDirs(func(key, name string, view uint32) string {
+		return regString(syscall.HKEY_LOCAL_MACHINE, key, name, view)
+	})
+}
+
+func mumuRegistryDirs(value func(key, name string, view uint32) string) []string {
+	views := [...]uint32{syscall.KEY_WOW64_64KEY, syscall.KEY_WOW64_32KEY}
 	var dirs []string
-	for _, view := range []uint32{syscall.KEY_WOW64_64KEY, syscall.KEY_WOW64_32KEY} {
-		dirs = append(dirs, regString(syscall.HKEY_LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\MuMuPlayer`, "InstallLocation", view))
+	for _, entry := range []string{
+		"MuMuPlayer",
+		"MuMuPlayer-15.0",
+		"MuMuPlayer-12.0",
+		"MuMuPlayerGlobal-15.0",
+		"MuMuPlayerGlobal-12.0",
+		"YXArkNights-12.0",
+	} {
+		key := uninstallKey + entry
+		for _, view := range views {
+			if dir := value(key, "InstallLocation", view); dir != "" {
+				dirs = append(dirs, dir)
+			}
+		}
+		for _, view := range views {
+			if dir := mumuUninstallDir(value(key, "UninstallString", view)); dir != "" {
+				dirs = append(dirs, dir)
+			}
+		}
 	}
 	return dirs
 }
+
+// mumuUninstallDir extracts the install directory from the registered uninstaller path.
+func mumuUninstallDir(command string) string {
+	const filename = "uninstall.exe"
+	exe := strings.TrimSpace(command)
+	if rest, quoted := strings.CutPrefix(exe, "\""); quoted {
+		var closed bool
+		exe, _, closed = strings.Cut(rest, "\"")
+		if !closed {
+			return ""
+		}
+	} else {
+		for i, r := range exe {
+			if (r == ' ' || r == '\t') && strings.EqualFold(filepath.Base(exe[:i]), filename) {
+				exe = exe[:i]
+				break
+			}
+		}
+	}
+	if !filepath.IsAbs(exe) || !strings.EqualFold(filepath.Base(exe), filename) {
+		return ""
+	}
+	return filepath.Dir(exe)
+}
+
 func ldInstallations() []installation {
 	var records []ldRecord
 	for _, version := range []string{"14", "9"} {

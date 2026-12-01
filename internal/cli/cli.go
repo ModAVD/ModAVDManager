@@ -254,6 +254,8 @@ func writerIsTerminal(w io.Writer) bool {
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		switch args[0] {
+		case emu.SaveUserOrientationArg:
+			return emu.RunSaveUserOrientation(args[1:], stderr)
 		case host.SpawnHelperArg:
 			f, ok := stdout.(*os.File)
 			if !ok {

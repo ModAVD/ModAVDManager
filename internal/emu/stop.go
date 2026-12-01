@@ -198,6 +198,7 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 	if err != nil {
 		return nil, err
 	}
+	mm.recordStoppedQemu(i, p)
 	return res, nil
 }
 

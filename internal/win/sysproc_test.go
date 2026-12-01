@@ -19,6 +19,8 @@ func putEntry(b []byte, base uint64, off, size int, last bool, p ProcessCounters
 	}
 	le.PutUint32(e[spiHardFaults:], uint32(p.HardFaults))
 	le.PutUint64(e[spiCreateTime:], p.Created)
+	le.PutUint64(e[spiUserTime:], p.CPUTime/2)
+	le.PutUint64(e[spiKernelTime:], p.CPUTime-p.CPUTime/2)
 	le.PutUint64(e[spiPID:], uint64(p.PID))
 	le.PutUint32(e[spiPageFaults:], uint32(p.PageFaults))
 	le.PutUint64(e[spiWorkingSet:], p.WorkingSet)
@@ -39,7 +41,7 @@ func TestParseSystemProcesses(t *testing.T) {
 	b := make([]byte, 3*size)
 	want := []ProcessCounters{
 		{PID: 0},
-		{PID: 4242, Name: "qemu-system-x86_64.exe", Created: 1234, PageFaults: 900, HardFaults: 70, WorkingSet: 1 << 30, Commit: 6 << 30},
+		{PID: 4242, Name: "qemu-system-x86_64.exe", Created: 1234, CPUTime: 293, PageFaults: 900, HardFaults: 70, WorkingSet: 1 << 30, Commit: 6 << 30},
 		{PID: 77, Name: "MuMuVMMHeadless.exe", Created: 99, WorkingSet: 5, Commit: 6},
 	}
 	for k, p := range want {

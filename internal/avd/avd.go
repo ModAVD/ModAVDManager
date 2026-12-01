@@ -983,23 +983,11 @@ type UpdateOptions struct {
 	Sound *bool
 }
 
-// Update writes the changed keys like AUTO-MAS write_instance_settings: hw.ramSize=<n>M and hw.cpu.ncore always
-// (current values when not changed), hw.lcd.vsync only when FPS is given, avd.ini.displayname when Title is given,
-// disk.dataPartition.size when DataPartitionGB is given, hw.audioInput / hw.audioOutput and instances.<i>.sound when
-// Sound is given, the display keys (displayChanges) and instances.<i>.dpi when Resolution, DPI or Orientation is
-// given, and instances.<i>.memoryMb always. Validates first (memory / cpu / fps steps). Returns the applied
-// changes by option name ("title", "memory_mb", "cpu", "fps", "data_partition_gb", "sound"). Takes effect at the next
-// boot.
-//
-// Sound on its own only writes the sound keys and instances.<i>.sound: nothing is validated or rewritten then.
-//
-// Otherwise, as in AUTO-MAS, the unchanged values are validated too: memory is MemoryFor (old instances get 6144 written), cores
-// hw.cpu.ncore (DefaultCPU when unreadable), and the instance's data partition must still be within range unless a
-// new DataPartitionGB is given (an old 8 GB instance can be raised that way). A given empty Title means the AVD name,
-// like Create.
-//
-// The whole update runs under the instance's root.LockInstanceConfig, from reading the current values (they are
-// written back as they were read) to instances.<i>.
+// Update validates requested settings and returns the applied values for the next boot.
+// Memory, CPU, and FPS are written only when supplied. A memory update writes both hw.ramSize
+// and instances.<i>.memoryMb. An empty Title resets the display name to the AVD name.
+// Except for a sound-only update, the resulting data partition size must be within range.
+// The whole update runs under the instance's root.LockInstanceConfig.
 func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 	l, noDir, err := lockInstance(r, i)
 	if err != nil {
@@ -1013,8 +1001,7 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Sound alone is not an AUTO-MAS hardware edit: like the diagnostics switch it neither validates nor rewrites the
-	// unrelated values (an old out-of-range data disk, AUTO-MAS's automatic memory), only the sound keys.
+	// Sound alone also works with an old out-of-range data disk.
 	if opt.Sound != nil && opt.Title == nil && opt.MemoryMB == nil && opt.CPU == nil && opt.FPS == nil &&
 		opt.Resolution == nil && opt.DPI == nil && opt.Orientation == nil && opt.DataPartitionGB == nil && !opt.DataDiskAuto {
 		if _, err := r.ReadMetadata(); err != nil {
@@ -1056,17 +1043,6 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 			return nil, err
 		}
 	}
-	memoryArg := opt.MemoryMB
-	if memoryArg == nil {
-		current := MemoryFor(r, i)
-		memoryArg = &current
-	}
-	cpuArg := opt.CPU
-	if cpuArg == nil {
-		if n, ok := in.CPU(); ok {
-			cpuArg = &n
-		}
-	}
 	if opt.DataDiskAuto && opt.DataPartitionGB != nil {
 		return nil, errs.New(errs.InvalidArgument, "数据盘只能二选一：自动扩盘，或者指定大小")
 	}
@@ -1085,7 +1061,7 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		}
 		dataArg = &auto
 	}
-	memory, cpu, data, err := ValidateOptions(memoryArg, cpuArg, dataArg)
+	memory, cpu, data, err := ValidateOptions(opt.MemoryMB, opt.CPU, dataArg)
 	if err != nil {
 		return nil, err
 	}
@@ -1098,7 +1074,13 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		return nil, err
 	}
 
-	changes := [][2]string{{"hw.ramSize", strconv.Itoa(memory) + "M"}, {"hw.cpu.ncore", strconv.Itoa(cpu)}}
+	var changes [][2]string
+	if opt.MemoryMB != nil {
+		changes = append(changes, [2]string{"hw.ramSize", strconv.Itoa(memory) + "M"})
+	}
+	if opt.CPU != nil {
+		changes = append(changes, [2]string{"hw.cpu.ncore", strconv.Itoa(cpu)})
+	}
 	if opt.FPS != nil {
 		changes = append(changes, [2]string{"hw.lcd.vsync", strconv.Itoa(fps)})
 	}
@@ -1130,8 +1112,10 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 	if err := writeInstanceConfig(r, i, changes); err != nil {
 		return nil, err
 	}
-	// memory goes into the metadata every time: boots pass it as -memory, so old "auto" instances get a fixed value
-	metaChanges := map[string]*jsonord.Value{"memoryMb": jsonord.NewInt(int64(memory))}
+	metaChanges := map[string]*jsonord.Value{}
+	if opt.MemoryMB != nil {
+		metaChanges["memoryMb"] = jsonord.NewInt(int64(memory))
+	}
 	switch {
 	case opt.DataDiskAuto:
 		metaChanges[DataDiskModeKey] = jsonord.NewString(DataDiskAuto)
@@ -1144,8 +1128,10 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 	if opt.DPI != nil && *opt.DPI != 0 {
 		metaChanges[DPIKey] = jsonord.NewInt(int64(*opt.DPI))
 	}
-	if err := r.UpdateInstanceMeta(i, metaChanges); err != nil {
-		return nil, err
+	if len(metaChanges) > 0 {
+		if err := r.UpdateInstanceMeta(i, metaChanges); err != nil {
+			return nil, err
+		}
 	}
 	if opt.DPI != nil && *opt.DPI == 0 {
 		if err := r.EditInstanceMeta(i, func(meta *jsonord.Obj) error { meta.Delete(DPIKey); return nil }); err != nil {
@@ -1187,6 +1173,31 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 	return applied, nil
 }
 
+// SaveUserOrientation records a successful title-bar click while the instance runs.
+func SaveUserOrientation(r *root.Root, i int, orientation string) error {
+	l, err := r.LockInstanceConfig(i)
+	if err != nil {
+		return err
+	}
+	defer l.Unlock()
+	return SaveUserOrientationLocked(r, i, orientation)
+}
+
+// SaveUserOrientationLocked updates only the orientation while the caller holds
+// LockInstanceConfig, including callers coordinating a turn with boot setup.
+func SaveUserOrientationLocked(r *root.Root, i int, orientation string) error {
+	if !slices.Contains(OrientationChoices, orientation) {
+		return errs.New(errs.InvalidArgument, "方向只能选 landscape（横屏）或 portrait（竖屏）")
+	}
+	path := ConfigPath(r, i)
+	cfg, err := ReadIni(path)
+	if err != nil || cfg.Len() == 0 {
+		return configUnreadable(i, err)
+	}
+	cfg.Set("hw.initialOrientation", orientation)
+	return WriteIni(path, cfg)
+}
+
 // configUnreadable is AUTO-MAS's "实例 mas_<i> 的配置读不出" (raised for a missing, unreadable or empty config.ini).
 // The code is errs.NotFound when the file (or the instance directory) is not there, else errs.Internal.
 func configUnreadable(i int, cause error) error {
@@ -1197,13 +1208,16 @@ func configUnreadable(i int, cause error) error {
 	return errs.Wrap(code, cause, fmt.Sprintf("实例 %s 的配置读不出", root.AvdName(i)))
 }
 
-// writeInstanceConfig is AUTO-MAS write_instance_config: read config.ini (refusing an empty one), apply changes in
-// order, write it back. The caller holds the instance's root.LockInstanceConfig.
+// writeInstanceConfig reads a nonempty config.ini and writes the supplied changes in order.
+// The caller holds the instance's root.LockInstanceConfig.
 func writeInstanceConfig(r *root.Root, i int, changes [][2]string) error {
 	path := ConfigPath(r, i)
 	cfg, err := ReadIni(path)
 	if err != nil || cfg.Len() == 0 {
 		return configUnreadable(i, err)
+	}
+	if len(changes) == 0 {
+		return nil
 	}
 	for _, kv := range changes {
 		cfg.Set(kv[0], kv[1])
@@ -1285,8 +1299,7 @@ func DisplayChanges(cfg *Ini, dpi int) [][2]string {
 // displayChanges: dpi 0 is the resolution's own density. orientation "" leaves the orientation alone: the size keeps
 // cfg's (an old instance whose height is larger stays that way) and hw.initialOrientation is not written. A given
 // orientation writes the landscape canvas of the resolution and hw.initialOrientation: portrait is the same wide
-// canvas turned (ModAVD/ModAVD#247), the emulator (from 0.43.0, ModAVD/ModAVD#225) sets the guest's user_rotation
-// from hw.initialOrientation (landscape 0, portrait 3) and the boot sets the same (emu setupOrientation).
+// canvas turned (ModAVD/ModAVD#247).
 func displayChanges(cfg *Ini, resolution int, orientation string, dpi int) [][2]string {
 	width, height, density := 1280, 720, 240
 	if resolution == 1080 {

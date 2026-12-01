@@ -290,7 +290,8 @@ var importStreamFunc = importStream
 
 // copyResource transfers one selected resource into a staging directory next to its destination and publishes it.
 // want is the size counted before the transfer: an item whose transferred bytes differ is not published.
-func copyResource(ctx context.Context, src, dst importDevice, full string, want int64, p *importProgress) error {
+// unreadable is the number of files in it the source shell cannot read (example is one of them), already left out of want.
+func copyResource(ctx context.Context, src, dst importDevice, full string, want int64, unreadable int, example string, p *importProgress) error {
 	parent, name := path.Split(full)
 	parent = strings.TrimSuffix(parent, "/")
 	if name == importMounts {
@@ -323,11 +324,19 @@ func copyResource(ctx context.Context, src, dst importDevice, full string, want 
 	}
 	defer cleanup()
 	read := importPublicCD(parent) + " && tar -cf - " + importQuote("./"+name)
+	if unreadable > 0 {
+		// tar skips a file it cannot open and exits 1 at the end. Only that status is let through; the size check below
+		// still proves everything else arrived.
+		read = importPublicCD(parent) + " && { tar -cf - " + importQuote("./"+name) + " || [ $? = 1 ]; }"
+	}
 	write := "tar -xomf - -C " + importQuote(dir)
 	before := p.done
 	p.skipped, p.skippedExample = 0, ""
 	if err := importStreamFunc(ctx, src, dst, read, write, func(w io.Writer, r io.Reader) error { return copyImportTar(w, r, name, p) }); err != nil {
 		return err
+	}
+	if unreadable > 0 {
+		dst.m.Log.Warnf("导入 %s 时跳过了 %d 个读不了的文件（例如 %s）", full, unreadable, example)
 	}
 	if p.skipped > 0 {
 		dst.m.Log.Warnf("导入 %s 时跳过了 %d 个符号链接或特殊文件（例如 %s）", full, p.skipped, p.skippedExample)

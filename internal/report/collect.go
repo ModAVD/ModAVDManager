@@ -283,6 +283,7 @@ func collect(ctx context.Context, rootDir string, h Host, opt CollectOptions) (r
 	}
 	c.step("AUTO-MAS 日志", c.autoMAS)
 	c.step("系统事件日志", c.events)
+	c.extra(sectionDiskEvents, c.diskEvents)
 	c.step("现场截图与状态", c.live)
 	c.extra(sectionFrameRate, c.frameRate)
 	if err := ctx.Err(); err != nil {
@@ -1245,6 +1246,7 @@ func (c *collector) emulatorLogs() error {
 		c.L(fmt.Sprintf("启动卡死线程转储（startup-*-hang-threads.txt）：取了最新 %d 份：%s", hn, strings.Join(hangNames, "、")))
 	}
 
+	c.hostSamples(logDir, all)
 	c.clocksourceLogs(logDir, all)
 	c.kernelLogs(logDir, all, names)
 
