@@ -331,10 +331,6 @@ func claimHostEvents(dir string) (events []hostsample.Event, paths []string, err
 	return events, paths, nil
 }
 
-func (m *Manager) stoppedQemuPath(i int) string {
-	return filepath.Join(m.Root.AvdHome(), "."+root.AvdName(i)+".last-stop")
-}
-
 func (m *Manager) recordStoppedQemu(i int, p host.Process) {
 	// Stop still owns the stop lock. A later observer can identify the same
 	// qemu even after a subsequent instance reuses its PID.

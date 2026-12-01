@@ -368,12 +368,17 @@ func (m *Manager) guestLockPath(i int) string {
 	return filepath.Join(m.Root.AvdHome(), "."+root.AvdName(i)+".guest.lock")
 }
 
+func (m *Manager) stoppedQemuPath(i int) string {
+	return filepath.Join(m.Root.AvdHome(), "."+root.AvdName(i)+".last-stop")
+}
+
 // removeLockFiles deletes the lock files, the setup marker, create's progress / cancellation files, the clock source
 // record and the boot record (after Delete); best effort.
 func (m *Manager) removeLockFiles(i int) {
 	for _, kind := range []string{"start", "boot", "stop", "watch", "logcat", "bridge", "create", "proxy", "disk", "overlay"} {
 		os.Remove(m.lockPath(i, kind))
 	}
+	os.Remove(m.stoppedQemuPath(i))
 	os.Remove(m.setupMarkerPath(i))
 	os.Remove(m.readyPath(i))
 	os.Remove(m.overlayMarkPath(i))
