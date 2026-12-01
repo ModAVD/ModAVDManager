@@ -518,6 +518,25 @@ test('cards show diagnostics and headless state below the name when present', as
   assert.equal(plain.sub.hidden, false);
 });
 
+// ModAVD/ModAVD#376: the card's ADB address is a small tag at the end of the config line (the port on hover, the
+// whole address for screen readers), hidden without a port; the config line is short with the full wording on hover
+// and for screen readers.
+test('cards show the ADB tag and the short config line', async () => {
+  const h = await settingsHarness();
+  const c = h.makeCard({ ...h.inst, adb_address: '127.0.0.1:20011' });
+  assert.equal(c.adbTag.textContent, 'ADB');
+  assert.equal(c.adbTag.hidden, false);
+  assert.equal(c.adbTag.getAttribute('title'), '20011');
+  assert.equal(c.adbTag.getAttribute('aria-label'), '复制 ADB 地址 127.0.0.1:20011');
+  assert.equal(c.adb.textContent, '127.0.0.1:20011');
+  assert.equal(c.cfg.textContent, '6C · 6G · 60 Hz');
+  assert.equal(c.cfg.getAttribute('title'), '6 核 CPU · 内存 6 GB · 帧率 60 Hz');
+  assert.equal(c.cfgFull.textContent, '6 核 CPU · 内存 6 GB · 帧率 60 Hz');
+  h.patchCard(c, { ...h.inst, adb_address: '' });
+  assert.equal(c.adbTag.hidden, true);
+  assert.equal(c.adbList.hidden, true);
+});
+
 // ModAVD/ModAVD#298, #315: an instance with the Google Play Store has a "G" mark after its title, named for screen
 // readers and on hover; without the store (or after a partial install) the mark is hidden. It follows the instance's
 // updates.
