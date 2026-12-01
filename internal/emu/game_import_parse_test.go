@@ -311,3 +311,31 @@ func TestImportPortConflict(t *testing.T) {
 		t.Fatal("without instances or reserved ports")
 	}
 }
+
+func TestUnreadableFiles(t *testing.T) {
+	for _, tc := range []struct {
+		name, out string
+		n         int
+		bytes     int64
+		example   string
+		bad       bool
+	}{
+		{"none", "", 0, 0, "", false},
+		{"several", "5000000000\t/sdcard/a/tombstone_00\n7\t/sdcard/a/has space/x y\n", 2, 5000000007, "/sdcard/a/tombstone_00", false},
+		{"crlf", "3\t/sdcard/a/t\r\n", 1, 3, "/sdcard/a/t", false},
+		{"no tab", "12 /sdcard/a/t\n", 0, 0, "", true},
+		{"bad size", "x\t/sdcard/a/t\n", 0, 0, "", true},
+		{"no path", "5\t\n", 0, 0, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := &scriptedGuest{reply: func(string) (string, error) { return tc.out, nil }}
+			n, b, ex, err := unreadableFiles(context.Background(), g.device(), "/sdcard/it's")
+			if (err != nil) != tc.bad || n != tc.n || b != tc.bytes || ex != tc.example {
+				t.Fatalf("n=%d bytes=%d example=%q err=%v", n, b, ex, err)
+			}
+			if len(g.scripts) != 1 || !strings.Contains(g.scripts[0], `find '/sdcard/it'"'"'s' -type f`) {
+				t.Fatalf("scripts=%q", g.scripts)
+			}
+		})
+	}
+}
