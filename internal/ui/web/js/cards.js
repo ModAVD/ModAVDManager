@@ -152,6 +152,11 @@ function makeCard(i) {
   c.smark = h('span', { class: 'smark', role: 'img', title: store, 'aria-label': store, hidden: true, text: 'G' });
   const kernelSU = t('已配置 KernelSU');
   c.kmark = h('span', { class: 'kmark', role: 'img', title: kernelSU, 'aria-label': kernelSU, hidden: true, text: 'KernelSU' });
+  // running without a window (started by the CLI or AUTO-MAS): a mark after the others; it comes and goes with the
+  // run state, so being last it never moves the G or KernelSU marks (ModAVD/ModAVD#377)
+  const headlessTip = t('无头：命令行开的，没有窗口，可以在这里关机');
+  c.hmark = h('span', { class: 'hmark', role: 'img', title: headlessTip, 'aria-label': headlessTip, hidden: true }, icon('monitorOff'));
+  // the line under the name is for the list view (diagnostics mode, the boot message); the card view hides it
   c.sub = h('div', { class: 'card-sub' });
   c.lmsg = h('div', { class: 'card-sub card-lmsg' });
   c.cfg = h('span', { 'aria-hidden': 'true' });
@@ -181,7 +186,7 @@ function makeCard(i) {
   c.lbar = h('div', { class: 'bar card-lbar', 'aria-hidden': 'true' }, c.lfill);
   c.el = h('article', { class: 'card', 'aria-labelledby': `card-t-${i}` }, c.screen,
     h('div', { class: 'card-body' },
-      h('div', { class: 'card-head' }, h('div', { class: 'card-titles' }, h('div', { class: 'card-tline' }, c.title, c.pmark, c.smark, c.kmark), c.sub, c.lmsg), c.pill),
+      h('div', { class: 'card-head' }, h('div', { class: 'card-titles' }, h('div', { class: 'card-tline' }, c.title, c.pmark, c.smark, c.kmark, c.hmark), c.sub, c.lmsg), c.pill),
       h('div', { class: 'card-meta' }, h('div', { class: 'card-cfg' }, c.cfg, c.cfgFull), c.adbTag),
       c.adbList,
       c.notes),
@@ -203,10 +208,11 @@ function updateCard(c, inst) {
   const id = [t('编号 {index}', { index: inst.index }), inst.name].filter(Boolean).join(' · ');
   c.title.title = ownTitle(inst) ? id + '\n' + name : id;
   const headless = inst.running && inst.window === false && v.key !== 'creating';
-  const state = [headless && t('无头'), inst.diagnostics && t('诊断模式')].filter(Boolean).join(' · ');
-  c.sub.hidden = !state;
-  setText(c.sub, state);
-  c.sub.title = headless ? state + '\n' + t('命令行开的，没有窗口，可以在这里关机') : state;
+  c.hmark.hidden = !headless;
+  // diagnostics mode: the list view writes it under the name; the card view has no such line, so the status label carries it
+  const diag = inst.diagnostics ? t('诊断模式') : '';
+  c.sub.hidden = !diag;
+  setText(c.sub, diag);
   setText(c.cfg, cfgText(inst.config, inst.data_space));
   const cfgFull = cfgText(inst.config, inst.data_space, true);
   attr(c.cfg, 'title', cfgFull);
@@ -219,6 +225,9 @@ function updateCard(c, inst) {
   if (v.key === 'error') pt = FAIL[v.failed.kind];
   setText(c.pillText, pt);
   attr(c.pill, 'class', 'pill tone-' + tone);
+  attr(c.pill, 'title', diag);
+  attr(c.pill, 'role', diag && 'img');
+  attr(c.pill, 'aria-label', diag && pt + ' · ' + diag);
 
   const address = inst.adb_address || null;
   c.adbTag.hidden = c.adbList.hidden = !address;

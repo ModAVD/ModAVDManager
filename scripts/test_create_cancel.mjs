@@ -497,25 +497,63 @@ test('clearing the boss key saves an empty one; a taken key on open is marked; n
   assert.equal(label.hidden, true);
 });
 
-test('cards show diagnostics and headless state below the name when present', async () => {
+test('cards show diagnostics mode on the list line under the name and on the status label', async () => {
   const h = await settingsHarness();
   const plain = h.makeCard({ ...h.inst, diagnostics: false });
   assert.equal(plain.title.title, '编号 3 · mas_3');
   assert.equal(plain.sub.textContent, '');
   assert.equal(plain.sub.hidden, true);
+  assert.ok(!plain.pill.getAttribute('title'));
+  assert.ok(!plain.pill.getAttribute('aria-label'));
   h.patchCard(plain, { ...h.inst, title: 'Arknights Daily Main Account' });
   assert.equal(plain.title.title, '编号 3 · mas_3\nArknights Daily Main Account');
   for (const status of ['online', 'offline']) {
     const inst = { ...h.inst, status, running: status === 'online' };
     h.patchCard(plain, inst);
     assert.equal(plain.sub.textContent, '诊断模式');
+    assert.equal(plain.pill.getAttribute('title'), '诊断模式');
+    assert.equal(plain.pill.getAttribute('aria-label'), `${plain.pillText.textContent} · 诊断模式`);
     h.patchCard(plain, { ...inst, diagnostics: undefined });
     assert.equal(plain.sub.hidden, true);
+    assert.ok(!plain.pill.getAttribute('title'));
+    assert.ok(!plain.pill.getAttribute('aria-label'));
   }
+  // headless is a mark in the title line, not a word on the line under the name
   h.patchCard(plain, { ...h.inst, status: 'online', running: true, window: false });
-  assert.equal(plain.sub.textContent, '无头 · 诊断模式');
-  assert.equal(plain.sub.title, '无头 · 诊断模式\n命令行开的，没有窗口，可以在这里关机');
-  assert.equal(plain.sub.hidden, false);
+  assert.equal(plain.sub.textContent, '诊断模式');
+  assert.doesNotMatch(plain.sub.textContent + plain.sub.title, /无头/);
+  assert.equal(plain.hmark.hidden, false);
+  h.patchCard(plain, { ...h.inst, status: 'online', running: true, window: false, diagnostics: false });
+  assert.equal(plain.sub.textContent, '');
+  assert.equal(plain.sub.hidden, true);
+});
+
+// ModAVD/ModAVD#377: the card is the title and one config line, so running without a window is a small mark after
+// the others in the title line (a monitor with a slash through it), not a line of its own.
+test('cards mark a headless instance in the title line, after the G and KernelSU marks', async () => {
+  const h = await settingsHarness();
+  const running = { ...h.inst, status: 'online', running: true, diagnostics: false };
+  const c = h.makeCard({ ...running, window: false, play_store: true });
+  const tline = descendants(c.el).find((x) => x.className === 'card-tline');
+  assert.deepEqual(tline.childNodes, [c.title, c.pmark, c.smark, c.kmark, c.hmark]);
+  assert.equal(c.hmark.className, 'hmark');
+  assert.equal(c.hmark.getAttribute('role'), 'img');
+  const tip = '无头：命令行开的，没有窗口，可以在这里关机';
+  assert.equal(c.hmark.getAttribute('title'), tip);
+  assert.equal(c.hmark.getAttribute('aria-label'), tip);
+  assert.equal(c.hmark.hidden, false);
+  assert.equal(c.smark.hidden, false);
+  assert.equal(c.sub.hidden, true);
+  assert.doesNotMatch(c.sub.textContent + c.sub.title, /无头/);
+  // with a window, stopped, creating, and a record that does not say: no mark
+  for (const inst of [{ ...running, window: true }, { ...h.inst, status: 'offline', running: false, window: false }, { ...running }]) {
+    h.patchCard(c, inst);
+    assert.equal(c.hmark.hidden, true, JSON.stringify(inst));
+  }
+  h.patchCard(c, { ...running, window: false });
+  assert.equal(c.hmark.hidden, false);
+  h.patchCard(c, { ...h.inst, status: 'creating', running: true, window: false });
+  assert.equal(c.hmark.hidden, true, 'a create in progress runs headless but is not marked');
 });
 
 // ModAVD/ModAVD#376: the card's ADB address is a small tag at the end of the config line (the port on hover, the
@@ -544,7 +582,7 @@ test('cards mark an instance that has the Google Play Store', async () => {
   const h = await settingsHarness();
   const c = h.makeCard({ ...h.inst, play_store: true });
   const tline = descendants(c.el).find((x) => x.className === 'card-tline');
-  assert.deepEqual(tline.childNodes, [c.title, c.pmark, c.smark, c.kmark]);
+  assert.deepEqual(tline.childNodes, [c.title, c.pmark, c.smark, c.kmark, c.hmark]);
   assert.equal(c.smark.className, 'smark');
   assert.equal(c.smark.getAttribute('role'), 'img');
   assert.equal(c.smark.getAttribute('aria-label'), '已装 Google Play 商店');

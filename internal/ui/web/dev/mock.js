@@ -1,10 +1,11 @@
-// Mock backend for design work: ?mock=normal|empty|notready|busy|many replaces fetch('/api/…') and EventSource with
+// Mock backend for design work: ?mock=normal|empty|notready|busy|many|headless replaces fetch('/api/…') and EventSource with
 // an in-memory fake that follows internal/ui/API.md. Extra params: drop=1 (the event stream drops after 1.5 s and
 // stays down), offline=1 (it never connects), shotfail=1 (every screenshot answers 500), diag=components-error|components-fail
 // (component status request or fetch fails), store=download|import (the root has the Google Play Store's five files,
 // fetched or imported), storefail=1 (an instance's 补全 Google Play 商店 fails in the guest and leaves it partial),
 // nogsf=1 (复制 GSF ID finds no ID yet), ksu=none|ready|download (KernelSU's files: a build without the official
-// module and nothing imported; imported; downloadable, the default). window.__mockShots counts
+// module and nothing imported; imported; downloadable, the default), locale=real (the language comes from the real
+// server's /api/locale, so the page can be seen in English; the instances are still the mock's). window.__mockShots counts
 // screenshot requests per instance. Never used in production: the server does not serve /dev/.
 // Screens are drawn on a canvas: abstract shapes only, no real game content.
 
@@ -46,7 +47,7 @@ function mk(i, title, o = {}) {
   const initialized = o.initialized !== false;
   const inst = {
     index: i, name: 'mas_' + i, title: title || 'mas_' + i, status: st,
-    running: st !== 'offline', booted: st === 'online', busy: st === 'starting' ? 'starting' : '',
+    running: st !== 'offline', window: st !== 'offline' && !o.headless, diagnostics: !!o.diag, booted: st === 'online', busy: st === 'starting' ? 'starting' : '',
     pid: st !== 'offline' ? 9000 + i * 1371 : 0,
     started_at: st !== 'offline' ? iso(now() - (o.upMin || 30) * 60000) : '',
     serial: 'emulator-' + console, adb_address: '127.0.0.1:' + (console + 1),
@@ -148,6 +149,16 @@ function setup(sc) {
     mk(9, '公主连结', { status: 'offline', mem: 5120, cpu: 4, bridge: 'off', ds: { host_free_bytes: 12 * 2 ** 30,
       state: 'host_low', message: '宿主盘只剩 12.0 GB：自动扩盘的数据盘随写入增长，宿主盘满了游戏会写不进去', advice: '腾出宿主盘的空间' } });
     longStart(3, 9);
+    return;
+  }
+  // headless: the card marks (no window, the Google Play Store, diagnostics mode, a long name) side by side, for the card height check
+  if (sc === 'headless') {
+    mk(0, '明日方舟 · 主号', { status: 'online', upMin: 133, scene: 0, store: true, headless: true });
+    mk(1, '星穹铁道', { status: 'online', upMin: 58, scene: 3, headless: true });
+    mk(2, '重返未来 1999', { status: 'online', upMin: 61, scene: 2 });
+    mk(3, '蔚蓝档案', { status: 'offline' });
+    mk(4, '日常备用', { status: 'online', upMin: 20, scene: 1, diag: true });
+    mk(6, 'Arknights Daily Main Account With A Very Long Name', { status: 'online', upMin: 9, scene: 0, store: true, headless: true });
     return;
   }
   if (sc === 'busy') {
@@ -533,6 +544,7 @@ function startSeq(inst, j, window) {
     [500, () => {
       Object.assign(inst, { status: 'starting', running: true, busy: 'starting', pid: 10000 + Math.floor(Math.random() * 9000), started_at: iso() });
       inst._.win = !!window;
+      inst.window = !!window;
       inst._.logs = true;
       step(j, 'launch', `实例 ${i} 的模拟器已拉起（pid ${inst.pid}），等安卓开机`, 50);
     }],
@@ -565,6 +577,7 @@ function finishStop(inst, j, force) {
   Object.assign(inst, { status: 'offline', running: false, booted: false, busy: '', pid: 0, started_at: '' });
   inst.screencap.shm_ready = false;
   inst._.win = false;
+  inst.window = false;
   finishJob(j, { index: inst.index, name: inst.name, method: force ? 'force' : 'graceful', synced: true, seconds: force ? 1.2 : 6.4, warnings: [] });
 }
 
@@ -1290,12 +1303,13 @@ export function install(scenario, params) {
   if (['none', 'ready', 'download'].includes(params.get('ksu'))) db.ksu = params.get('ksu');
   db.storefail = params.get('storefail') === '1';
   db.nogsf = params.get('nogsf') === '1';
+  db.realLocale = params.get('locale') === 'real';
   window.__mockShots = {};
   setup(scenario);
   const real = window.fetch.bind(window);
   window.fetch = (input, init = {}) => {
     const url = new URL(typeof input === 'string' ? input : input.url, location.href);
-    if (!url.pathname.startsWith('/api/')) return real(input, init);
+    if (!url.pathname.startsWith('/api/') || (db.realLocale && url.pathname === '/api/locale')) return real(input, init);
     return handle(url, init);
   };
   window.EventSource = MockEventSource;

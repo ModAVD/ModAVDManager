@@ -600,13 +600,17 @@ button { -webkit-tap-highlight-color: transparent; }
 .pmark:hover { box-shadow: inset 0 0 0 1px var(--td); }
 .pmark:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 /* Instance component marks after the title */
-.smark, .kmark {
+.smark, .kmark, .hmark {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
   height: 18px; border-radius: 5px;
   background: var(--sunken); color: var(--text-2);
 }
 .smark { width: 18px; font-size: 13px; font-weight: 600; line-height: 1; }
 .kmark { padding: 0 5px; font-size: 11px; line-height: 1; }
+.hmark { width: 18px; }
+.hmark .ic { width: 12px; height: 12px; }
+/* the card view is the title and one config line: the status line (diagnostics mode) is the list view's */
+.grid:not(.is-list) .card-sub { display: none; }
 
 .adb-tag {
   flex: none; height: 20px; padding: 0 7px;
