@@ -390,6 +390,9 @@ func (s *server) respondJob(w http.ResponseWriter) func(jobView, error) {
 	}
 }
 
+// homepageURL is the project page the title bar opens in the default browser.
+const homepageURL = "https://github.com/ModAVD/ModAVD"
+
 func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 	platform := root.CurrentPlatform()
 	if !platform.Windows() && platform.MirrorOS != "macos" {
@@ -406,6 +409,18 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 	}
 	var dir string
 	switch body.What {
+	case "homepage":
+		// a fixed address, never one the page names; only Windows has a default-browser opener wired up
+		if !platform.Windows() {
+			writeError(w, errs.New(errs.Unsupported, "当前平台暂不支持在浏览器里打开主页"))
+			return
+		}
+		if err := s.openPath(homepageURL); err != nil {
+			writeError(w, errs.Wrap(errs.Internal, err, "在默认浏览器里打开 "+homepageURL+" 失败: "+err.Error()))
+			return
+		}
+		writeJSON(w, http.StatusOK, struct{}{})
+		return
 	case "root":
 		dir = s.root.Dir
 	case "logs":
@@ -438,7 +453,7 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 		}
 		dir = filepath.Dir(zip)
 	default:
-		writeError(w, errs.Newf(errs.InvalidArgument, "what 只能是 root、logs、instance 或 collect-info（给的是 %q）", body.What))
+		writeError(w, errs.Newf(errs.InvalidArgument, "what 只能是 root、logs、instance、collect-info 或 homepage（给的是 %q）", body.What))
 		return
 	}
 	if err := s.openPath(dir); err != nil {

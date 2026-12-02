@@ -41,7 +41,7 @@ function fileTree(source, pkg, rel, selected, signal) {
 export async function openGameImport(i) {
   let players;
   try { players = await api.get('/api/game-sources'); } catch (e) { toastError(e); return; }
-  const source = h('select', { 'aria-label': t('源模拟器实例') },
+  const source = h('select', { class: 'select', 'aria-label': t('源模拟器实例') },
     h('option', { value: '', text: t('选择源模拟器实例') }),
     players.map((p, i) => h('option', { value: String(i), disabled: !!p.error_code, text: p.index < 0 ? (p.kind === 'mumu' ? 'MuMu' : t('雷电')) + ' · ' + p.error : (p.kind === 'mumu' ? 'MuMu' : t('雷电')) + ' ' + p.index + ' · ' + p.name })));
   const list = h('div');
@@ -50,7 +50,7 @@ export async function openGameImport(i) {
   let controller, games = [];
   const ctl = openDialog({
     title: t('导入游戏到{who}', { who: quoted(instance(i), i) }), form: true,
-    body: h('div', { class: 'dlg-body' }, source, h('p', { text: t('选择源实例会按需启动它。勾选游戏会复制 APK 和 OBB。Android/data 中只勾资源，跳过账号、存档和设置。导入期间请退出两边的游戏。') }), list, error),
+    body: h('div', { class: 'dlg-body game-import-body' }, source, h('p', { class: 'f-hint', text: t('选择源实例会按需启动它。勾选游戏会复制安装包和 OBB；Android/data 里勾选的文件夹会原样复制（游戏资源一般在 files 里，有的游戏存档也在这里）。登录状态和存在应用内部的存档、设置搬不过去，导入后要重新登录。导入期间请退出两边的游戏。') }), list, error),
     actions: { ok },
     onSubmit() {
       const selected = games.filter(g => g.input.checked).map(g => {

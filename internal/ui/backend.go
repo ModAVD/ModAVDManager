@@ -103,6 +103,7 @@ func (b managerBackend) RootInfo() emu.RootInfo {
 	info := emu.RootInfo{
 		RegionalSupported:   root.CurrentPlatform().Windows(),
 		GameImportSupported: root.CurrentPlatform().Windows(),
+		HomepageSupported:   root.CurrentPlatform().Windows(),
 		Root:                r.Dir,
 		SDK:                 r.RuntimeSDK(),
 		LocalSDK:            r.LocalSDKRoot() != "",

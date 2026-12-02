@@ -5,6 +5,7 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -15,6 +16,7 @@ import (
 	"time"
 	"unsafe"
 
+	"modavd/internal/host"
 	"modavd/internal/logx"
 )
 
@@ -28,12 +30,13 @@ type Window struct {
 	Done <-chan struct{}
 }
 
-// LaunchWindow opens url (the login address "http://127.0.0.1:<port>/?t=<token>") in an Edge app window on the
-// manager's own profile (%LOCALAPPDATA%\ModAVD\ui-edge2), or in the default browser when Edge is missing or does not
-// start.
-func LaunchWindow(url string) (*Window, error) {
+// LaunchWindow opens the login URL in the root's own Edge app window, or in the default browser when Edge
+// is missing or does not start.
+func LaunchWindow(rootDir, url string) (*Window, error) {
 	if exe := FindEdge(); exe != "" {
-		cmd := exec.Command(exe, edgeArgs(url, EdgeProfileDir())...)
+		profile := edgeProfileDir(rootDir)
+		markEdgeProfile(profile, rootDir) // best effort: without it the profile is only never cleaned up
+		cmd := exec.Command(exe, edgeArgs(url, profile)...)
 		if err := cmd.Start(); err == nil {
 			done := make(chan struct{})
 			go func() {
@@ -69,54 +72,222 @@ func AppDataDir() string {
 // And when the window closes, startup boost (msEdgeStartupBoost) starts "msedge --no-startup-window", which knows
 // nothing of --user-data-dir: an Edge on the user's own profile, with their extensions, even if they had not opened
 // Edge. Edge reads only the last --disable-features, so both features go in one.
+//
+// Each root has a profile of its own, and Edge downloads its components (a few hundred MB) into every profile; the
+// manager page needs none of them, so component updates are off.
 func edgeArgs(url, profile string) []string {
 	return []string{"--app=" + url, "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check",
-		"--disable-features=" + edgeDisabledFeatures, "--disable-sync", "--disable-extensions", "--window-size=1180,760"}
+		"--disable-features=" + edgeDisabledFeatures, "--disable-sync", "--disable-extensions",
+		"--disable-component-update", "--window-size=1180,760"}
 }
 
 const edgeDisabledFeatures = "msImplicitSignin,msEdgeStartupBoost"
 
-// EdgeProfileDir is the manager's own Edge profile: the window does not mix with the user's browsing, and the
-// cookie lives there only. Not ui-edge: managers up to 0.3.0 used that one without the switches of edgeArgs, so it
-// may already be signed in with the user's account (switches do not sign a profile out); removeOldEdgeProfile
-// deletes it.
-func EdgeProfileDir() string { return filepath.Join(AppDataDir(), "ui-edge2") }
+// edgeProfileDir uses the same root identity as the manager lock so each tray controls its own Edge windows.
+func edgeProfileDir(rootDir string) string {
+	return filepath.Join(AppDataDir(), "ui-edge2-"+host.ManagerRootKey(rootDir))
+}
 
-// oldEdgeProfile is the Edge profile of managers up to 0.3.0 under AppDataDir, and oldEdgeProfile+".deleting" the
-// same folder while it is being deleted.
-const oldEdgeProfile = "ui-edge"
+// Edge profiles of older managers under AppDataDir; name+".deleting" is the same folder while it is being deleted.
+const (
+	oldEdgeProfile       = "ui-edge"  // managers up to 0.3.0
+	oldSharedEdgeProfile = "ui-edge2" // shared by every root until profiles were split per root
+)
 
-// removeOldEdgeProfile deletes appData\ui-edge, which may hold copies of the user's favourites, history and passwords
-// that sync brought in, and nothing else. It leaves the folder alone while an Edge runs on it (the window of an older
-// manager still open): Edge then holds the profile's lockfile, and Windows does not rename a folder with a file open
-// in it. The folder is renamed to ui-edge.deleting first, so an Edge that an older manager starts meanwhile gets a
-// new profile rather than a half-deleted one, and a deletion cut short is finished on the next start. Failures are
-// only logged; the next start tries again.
-func removeOldEdgeProfile(appData string, log *logx.Logger) {
-	dir := filepath.Join(appData, oldEdgeProfile)
-	trash := dir + ".deleting"
-	if !removePlainDir(trash, log) {
+// rootEdgeProfilePrefix + host.ManagerRootKey(root) is a root's own profile; edgeProfileRootFile in it names the root.
+const (
+	rootEdgeProfilePrefix = "ui-edge2-"
+	edgeProfileRootFile   = "modavd-root.txt"
+	// A profile whose root is gone is kept this long after Edge last used it: the root may only be on a drive that
+	// is not plugged in.
+	orphanEdgeProfileAge = 30 * 24 * time.Hour
+)
+
+// profileLog holds the log lines of removeEdgeProfile for one kind of profile (literal, so that they get translated).
+type profileLog struct{ inUse, busy, unreadable string }
+
+var oldProfileLog = profileLog{
+	inUse:      "旧版管理器的 Edge 配置 %s 还在用（还开着旧版管理器？），下次打开时再删",
+	busy:       "旧版管理器的 Edge 配置 %s 还在用，下次打开时再删: %v",
+	unreadable: "看不了旧版管理器的 Edge 配置 %s: %v",
+}
+
+var orphanProfileLog = profileLog{
+	inUse:      "已不在的根目录的 Edge 配置 %s 还在用，下次打开时再删",
+	busy:       "已不在的根目录的 Edge 配置 %s 还在用，下次打开时再删: %v",
+	unreadable: "看不了已不在的根目录的 Edge 配置 %s: %v",
+}
+
+// removeOldEdgeProfiles runs after the manager window of rootDir opened. It deletes the profiles no manager uses any
+// more: ui-edge (managers up to 0.3.0; it may hold copies of the user's favourites, history and passwords that sync
+// brought in), the shared ui-edge2 (before profiles were split per root; see removeSharedEdgeProfile), and the profiles
+// of roots that are gone (see removeOrphanEdgeProfiles). Failures are only logged; the next start tries again.
+func removeOldEdgeProfiles(appData, rootDir string, log *logx.Logger) {
+	if removeEdgeProfile(filepath.Join(appData, oldEdgeProfile), oldProfileLog, log) {
+		log.Infof("删掉了旧版管理器的 Edge 配置 %s（里面是以前同步进去的收藏夹、历史、密码的副本）",
+			filepath.Join(appData, oldEdgeProfile))
+	}
+	now := time.Now()
+	removeSharedEdgeProfile(appData, now, log)
+	removeOrphanEdgeProfiles(appData, host.ManagerRootKey(rootDir), now, log)
+}
+
+// removeSharedEdgeProfile deletes appData\ui-edge2 only once Edge has not used it for orphanEdgeProfileAge: managers
+// of roots not yet updated on this computer still open their window on it, and deleting it each time such a window is
+// closed would lose their theme and view and have Edge download its components again. Deletion is that of
+// removeEdgeProfile (a profile in use stays); a ui-edge2.deleting left by a deletion cut short is finished at once.
+func removeSharedEdgeProfile(appData string, now time.Time, log *logx.Logger) {
+	dir := filepath.Join(appData, oldSharedEdgeProfile)
+	if st, err := os.Lstat(dir); err == nil && plainDir(st) && now.Sub(edgeProfileUsed(dir)) < orphanEdgeProfileAge {
+		removePlainDir(dir+".deleting", log)
+		log.Infof("旧版共用的 Edge 配置 %s 30 天内还用过（可能还有旧版管理器在用），先不删", dir)
 		return
 	}
+	if removeEdgeProfile(dir, oldProfileLog, log) {
+		log.Infof("删掉了旧版管理器共用的 Edge 配置 %s", dir)
+	}
+}
+
+// removeEdgeProfile deletes the Edge profile dir and nothing else; true when it deleted one. It leaves the folder
+// alone while an Edge runs on it (the window of another manager still open): Edge then holds the profile's lockfile,
+// and Windows does not rename a folder with a file open in it. The folder is renamed to dir.deleting first, so an
+// Edge that a manager starts meanwhile gets a new profile rather than a half-deleted one, and a deletion cut short is
+// finished on the next start.
+func removeEdgeProfile(dir string, msg profileLog, log *logx.Logger) bool {
+	trash := dir + ".deleting"
+	if !removePlainDir(trash, log) {
+		return false
+	}
 	if _, err := os.Lstat(filepath.Join(dir, "lockfile")); err == nil {
-		log.Infof("旧版管理器的 Edge 配置 %s 还在用（还开着旧版管理器？），下次打开时再删", dir)
-		return
+		log.Infof(msg.inUse, dir)
+		return false
 	}
 	if st, err := os.Lstat(dir); err != nil || !plainDir(st) {
 		if err == nil {
 			log.Warnf("%s 不是普通文件夹，不删", dir)
 		} else if !errors.Is(err, fs.ErrNotExist) {
-			log.Warnf("看不了旧版管理器的 Edge 配置 %s: %v", dir, err)
+			log.Warnf(msg.unreadable, dir, err)
+		}
+		return false
+	}
+	if err := os.Rename(dir, trash); err != nil {
+		log.Infof(msg.busy, dir, err)
+		return false
+	}
+	return removePlainDir(trash, log)
+}
+
+// removeOrphanEdgeProfiles deletes appData\ui-edge2-<key> profiles of other roots whose root folder is gone. Only
+// folders named exactly like that are looked at, and one is deleted only when all of these hold: its edgeProfileRootFile
+// names an absolute root whose key is that <key>, the root does not exist, and Edge has not used the profile for
+// orphanEdgeProfileAge. A profile without the file (made before it was written) is only logged. Deletion is that of
+// removeEdgeProfile, so a profile in use stays; a ui-edge2-<key>.deleting left by a deletion cut short is finished.
+func removeOrphanEdgeProfiles(appData, ownKey string, now time.Time, log *logx.Logger) {
+	entries, err := os.ReadDir(appData)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			log.Warnf("看不了 %s: %v", appData, err)
 		}
 		return
 	}
-	if err := os.Rename(dir, trash); err != nil {
-		log.Infof("旧版管理器的 Edge 配置 %s 还在用，下次打开时再删: %v", dir, err)
-		return
+	for _, e := range entries {
+		name := e.Name()
+		if base, ok := strings.CutSuffix(name, ".deleting"); ok {
+			if key, ok := rootEdgeProfileKey(base); ok && key != ownKey {
+				removePlainDir(filepath.Join(appData, name), log)
+			}
+			continue
+		}
+		key, ok := rootEdgeProfileKey(name)
+		if !ok || key == ownKey {
+			continue
+		}
+		dir := filepath.Join(appData, name)
+		if st, err := os.Lstat(dir); err != nil || !plainDir(st) {
+			continue
+		}
+		rootDir, err := readEdgeProfileRoot(dir)
+		if err != nil {
+			log.Infof("Edge 配置 %s 里没有可用的根目录记录，不知道是哪个根目录的，不删: %v", dir, err)
+			continue
+		}
+		if host.ManagerRootKey(rootDir) != key {
+			log.Warnf("Edge 配置 %s 记的根目录 %s 和目录名对不上，不删", dir, rootDir)
+			continue
+		}
+		if _, err := os.Stat(rootDir); !errors.Is(err, fs.ErrNotExist) {
+			continue // the root is there (or cannot be told apart from being there): its manager may open it again
+		}
+		if used := edgeProfileUsed(dir); now.Sub(used) < orphanEdgeProfileAge {
+			log.Infof("根目录 %s 已不在，它的 Edge 配置 %s 30 天内还用过（根目录可能在没插上的盘上），先不删", rootDir, dir)
+			continue
+		}
+		if removeEdgeProfile(dir, orphanProfileLog, log) {
+			log.Infof("删掉了已不在的根目录 %s 的 Edge 配置 %s", rootDir, dir)
+		}
 	}
-	if removePlainDir(trash, log) {
-		log.Infof("删掉了旧版管理器的 Edge 配置 %s（里面是以前同步进去的收藏夹、历史、密码的副本）", dir)
+}
+
+// rootEdgeProfileKey is <key> of a folder named exactly ui-edge2-<key>, key being 16 lower-case hex digits as
+// host.ManagerRootKey makes it.
+func rootEdgeProfileKey(name string) (string, bool) {
+	key, ok := strings.CutPrefix(name, rootEdgeProfilePrefix)
+	if !ok || len(key) != 16 {
+		return "", false
 	}
+	for _, c := range key {
+		if !('0' <= c && c <= '9' || 'a' <= c && c <= 'f') {
+			return "", false
+		}
+	}
+	return key, true
+}
+
+// readEdgeProfileRoot is the absolute root folder that markEdgeProfile wrote into profile.
+func readEdgeProfileRoot(profile string) (string, error) {
+	f, err := os.Open(filepath.Join(profile, edgeProfileRootFile))
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, 4<<10))
+	if err != nil {
+		return "", err
+	}
+	rootDir := strings.TrimSpace(string(b))
+	if !filepath.IsAbs(rootDir) {
+		return "", fmt.Errorf("不是绝对路径: %q", rootDir)
+	}
+	return rootDir, nil
+}
+
+// edgeProfileUsed is when Edge last used profile: the newest change time of the folder, its Local State (Edge
+// rewrites it while running and on exit) and the root file.
+func edgeProfileUsed(profile string) time.Time {
+	var t time.Time
+	for _, p := range []string{profile, filepath.Join(profile, "Local State"), filepath.Join(profile, edgeProfileRootFile)} {
+		if st, err := os.Lstat(p); err == nil && st.ModTime().After(t) {
+			t = st.ModTime()
+		}
+	}
+	return t
+}
+
+// markEdgeProfile writes the root folder into its profile, for removeOrphanEdgeProfiles to tell later whether the root
+// is gone. It writes only when the file is missing or names something else.
+func markEdgeProfile(profile, rootDir string) error {
+	abs, err := filepath.Abs(rootDir)
+	if err != nil {
+		return err
+	}
+	p := filepath.Join(profile, edgeProfileRootFile)
+	if b, err := os.ReadFile(p); err == nil && strings.TrimSpace(string(b)) == abs {
+		return nil
+	}
+	if err := os.MkdirAll(profile, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(p, []byte(abs+"\n"), 0o644)
 }
 
 // removePlainDir removes dir if it is a plain folder (not a link or junction); true when it is gone or was never
