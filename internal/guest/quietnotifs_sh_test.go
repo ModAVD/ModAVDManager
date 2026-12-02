@@ -133,10 +133,10 @@ func (g *qnGuest) read(name string) string {
 	return strings.TrimSpace(strings.ReplaceAll(string(b), "\r", ""))
 }
 
-// run runs the script and returns its output and exit code; the stubs must have seen no unexpected call.
-func (g *qnGuest) run() (string, int) {
+// run runs the script (with the parts to do, none = both) and returns its output and exit code; the stubs must have\n// seen no unexpected call.
+func (g *qnGuest) run(parts ...string) (string, int) {
 	g.t.Helper()
-	cmd := exec.Command(g.sh, "-c", stubbedSh, "sh", filepath.ToSlash(g.scriptPath))
+	cmd := exec.Command(g.sh, append([]string{"-c", stubbedSh, "sh", filepath.ToSlash(g.scriptPath)}, parts...)...)
 	cmd.Env = g.env
 	out, err := cmd.CombinedOutput()
 	code := 0
@@ -266,7 +266,6 @@ func TestQuietNotifsJustBooted(t *testing.T) {
 					t.Errorf("%s = %q, want %q", key, got, want)
 				}
 			}
-			// a clean first round says so
 		})
 	}
 	t.Run("up at once", func(t *testing.T) {
@@ -307,21 +306,153 @@ func TestQuietNotifsNeverUp(t *testing.T) {
 	}
 }
 
-// The values read back right but the SIM is not LOADED (the set-value may have been dropped by the system after the
-// read): not done, and the failure says why.
-func TestQuietNotifsSimNotLoaded(t *testing.T) {
+// An image whose SIM never gets LOADED (a system without one, or one that stays ABSENT) must not fail for ever: the
+// values read back right, so when the wait is used up that decides, and the output says the SIM state and that the
+// read-back did. It waits the whole time first, for a SIM that may still come up.
+func TestQuietNotifsSimNeverLoaded(t *testing.T) {
 	g := newQNGuest(t)
 	g.touch("sim.state", "ABSENT\n")
 	out, code := g.run()
-	if code != 1 || lastLine(out) != "result: failed" ||
-		!strings.Contains(out, "cc failed: sim=ABSENT (want LOADED)") ||
-		!strings.Contains(out, "cc: data_warning_threshold_bytes_long=-2") || strings.Contains(out, "policy") {
+	if code != 0 || lastLine(out) != "result: ok" ||
+		!strings.Contains(out, "cc wait: rounds=4 seconds=3 sim=ABSENT") ||
+		!strings.Contains(out, "cc: sim=ABSENT (not LOADED within 3 s), judged by the read-back") ||
+		!strings.Contains(out, "cc: data_warning_threshold_bytes_long=-2") ||
+		!strings.Contains(out, "policy: no data warning or limit") || !strings.Contains(out, "part data: ok") ||
+		strings.Contains(out, "failed") {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
+	if got := strings.Count(g.read("sleeps"), "s"); got != 3 {
+		t.Errorf("slept %d times, want 3 (the whole wait)", got)
+	}
+}
+
+// The SIM that comes up during the wait: the round that sees it counts, a read-back from before does not.
+func TestQuietNotifsSimLoadsLate(t *testing.T) {
+	g := newQNGuest(t)
+	g.touch("young", "6") // READY for the first two rounds, LOADED from the third
+	out, code := g.run()
+	if code != 0 || lastLine(out) != "result: ok" || !strings.Contains(out, "cc wait: rounds=3 seconds=2\n") ||
+		strings.Contains(out, "judged by the read-back") {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+}
+
+// Neither a SIM that is LOADED nor values that read back: failed, and the output says both.
+func TestQuietNotifsSimNotLoadedAndNotReadBack(t *testing.T) {
+	g := newQNGuest(t)
+	g.touch("sim.state", "ABSENT\n")
+	g.touch("cc.fail", "")
+	out, code := g.run()
+	if code != 1 || lastLine(out) != "result: failed" ||
+		!strings.Contains(out, "cc failed: sim=ABSENT (want LOADED)") ||
+		!strings.Contains(out, "cc failed: data_warning_threshold_bytes_long=-1 (want -2)") ||
+		!strings.Contains(out, "part data: failed") || strings.Contains(out, "cc wait:") || strings.Contains(out, "policy") {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	g.remove("cc.fail")
 	g.remove("sim.state")
 	if out, code := g.run(); code != 0 || lastLine(out) != "result: ok" {
 		t.Fatalf("retry: exit %d\n%s", code, out)
 	}
+}
+
+// The two waits are seconds: anything that is not a short whole number is the default (12 s for the carrier config,
+// 10 s for the policy), checked once at the start; before that a text there made the loops run for ever.
+func TestQuietNotifsWaitsFromEnvironment(t *testing.T) {
+	for _, bad := range []string{"abc", "-1", "99999", ""} {
+		t.Run("CC_WAIT="+bad, func(t *testing.T) {
+			t.Parallel()
+			g := newQNGuest(t)
+			g.touch("young", "1000")
+			g.env = append(g.env, "MODAVD_QUIET_CC_WAIT="+bad)
+			started := time.Now()
+			out, code := g.run("data")
+			if took := time.Since(started); took > 30*time.Second {
+				t.Errorf("took %v", took)
+			}
+			if code != 1 || lastLine(out) != "result: failed" {
+				t.Fatalf("exit %d\n%s", code, out)
+			}
+			if got := strings.Count(g.read("sleeps"), "s"); got != 12 {
+				t.Errorf("slept %d times, want the default 12", got)
+			}
+		})
+		t.Run("WAIT="+bad, func(t *testing.T) {
+			t.Parallel()
+			g := newQNGuest(t)
+			g.touch("policy.stuck", "")
+			g.env = append(g.env, "MODAVD_QUIET_WAIT="+bad)
+			out, code := g.run("data")
+			if code != 1 || !strings.Contains(out, "policy failed") {
+				t.Fatalf("exit %d\n%s", code, out)
+			}
+			if got := strings.Count(g.read("sleeps"), "s"); got != 10 {
+				t.Errorf("slept %d times, want the default 10", got)
+			}
+		})
+	}
+	t.Run("numbers are used", func(t *testing.T) {
+		g := newQNGuest(t)
+		g.touch("policy.stuck", "")
+		g.env = append(g.env, "MODAVD_QUIET_WAIT=0")
+		if out, code := g.run("data"); code != 1 || !strings.Contains(out, "policy failed") || g.read("sleeps") != "" {
+			t.Fatalf("exit %d, sleeps %q\n%s", code, g.read("sleeps"), out)
+		}
+	})
+}
+
+// The parts are the script's arguments (the manager asks for the ones an instance has not had): data is the carrier
+// config and the policy, safety the Safety Center flag; each says "part <name>: ok" when it is done.
+func TestQuietNotifsParts(t *testing.T) {
+	const dc = "dc.privacy.safety_center_notifications_enabled"
+	t.Run("data only", func(t *testing.T) {
+		g := newQNGuest(t)
+		out, code := g.run("data")
+		if code != 0 || lastLine(out) != "result: ok" || !strings.Contains(out, "part data: ok") ||
+			strings.Contains(out, "safety") || g.read(dc) != "" || g.read("clear.log") != "" {
+			t.Fatalf("exit %d, flag %q\n%s", code, g.read(dc), out)
+		}
+		if g.read("cc.data_warning_threshold_bytes_long") != "-2" {
+			t.Error("carrier config not set")
+		}
+	})
+	t.Run("safety only", func(t *testing.T) {
+		g := newQNGuest(t)
+		out, code := g.run("safety")
+		if code != 0 || lastLine(out) != "result: ok" || !strings.Contains(out, "part safety: ok") ||
+			strings.Contains(out, "part data") || strings.Contains(out, "cc") || g.read(dc) != "false" {
+			t.Fatalf("exit %d, flag %q\n%s", code, g.read(dc), out)
+		}
+		if g.read("cc.data_warning_threshold_bytes_long") != "" || g.read("gets") != "" {
+			t.Error("carrier config touched")
+		}
+	})
+	t.Run("both", func(t *testing.T) {
+		for _, args := range [][]string{nil, {"data", "safety"}} {
+			g := newQNGuest(t)
+			out, code := g.run(args...)
+			if code != 0 || !strings.Contains(out, "part data: ok") || !strings.Contains(out, "part safety: ok") ||
+				strings.Index(out, "part data: ok") > strings.Index(out, "part safety: ok") || g.read(dc) != "false" {
+				t.Fatalf("args %q: exit %d\n%s", args, code, out)
+			}
+		}
+	})
+	// one part failing does not take the other with it, and each says how it went
+	t.Run("one fails", func(t *testing.T) {
+		g := newQNGuest(t)
+		g.touch("dc.fail", "")
+		out, code := g.run()
+		if code != 1 || lastLine(out) != "result: failed" || !strings.Contains(out, "part data: ok") ||
+			!strings.Contains(out, "part safety: failed") {
+			t.Fatalf("exit %d\n%s", code, out)
+		}
+		g = newQNGuest(t)
+		g.touch("cc.fail", "")
+		out, code = g.run()
+		if code != 1 || !strings.Contains(out, "part data: failed") || !strings.Contains(out, "part safety: ok") {
+			t.Fatalf("exit %d\n%s", code, out)
+		}
+	})
 }
 
 func TestQuietNotifsSafetyCenter(t *testing.T) {
