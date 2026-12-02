@@ -28,7 +28,9 @@ package emu
 // What keeps input out. A cover is a pop-up over the picture area of the main window and over the side toolbar, so mouse
 // input lands on the cover (internal/win cover_windows.go); it has no owner and follows the emulator window with
 // SetWindowPos on itself, so a hung emulator window cannot hang it. The keyboard cannot be covered, so the emulator's
-// windows are also disabled (EnableWindow FALSE) like under a modal dialog. That is state of the other process's
+// windows without selective input support are also disabled (EnableWindow FALSE) like under a modal dialog.
+// Newer QEMU versions acknowledge the cover and disable guest actions while keeping window controls available.
+// The legacy whole-window lock is state of the other process's
 // windows, it has to be given back whatever happens to the cover, and EnableWindow sends a message to the window's own
 // thread and waits, so it is only ever called on a worker (windowKeeper) with a deadline, never on the cover's thread and
 // never in a lifecycle command.
@@ -782,6 +784,17 @@ func (k *windowKeeper) step() {
 	for _, w := range k.heldList() {
 		if k.mustNotDisable() {
 			return
+		}
+		if !slices.Contains(covered, uintptr(w.H)) {
+			// A window which now handles guest input itself can give its title bar back.
+			ok, _, gone := setEnabledChecked(k.ops, w, true, overlayEnableDeadline)
+			if ok || gone {
+				k.mu.Lock()
+				delete(k.held, uintptr(w.H))
+				k.mu.Unlock()
+				dropped = true
+			}
+			continue
 		}
 		if w.stateOf(k.ops) == windowOurs && !k.ops.Enabled(uintptr(w.H)) {
 			continue

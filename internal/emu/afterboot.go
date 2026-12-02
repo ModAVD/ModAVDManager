@@ -131,6 +131,10 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, mode bootSe
 		},
 		// 0) per-app proxy (appproxy.go): first, so the listed apps meet its rules from their first connection
 		func() { m.setupAppProxy(ctx, i) },
+		// 0b) the system's data warning and limit off, once per instance (quietnotifs.go, ModAVD/ModAVD#359).
+		//     Next to the tone (0) in kind, but after 0a: its framework restart would kill the phone process the
+		//     carrier config is set through; after the proxy, which it would otherwise hold up (up to its 60 s)
+		func() { m.setupQuietNotifications(ctx, i) },
 		func() {
 			prog.emit("tune", fmt.Sprintf("实例 %d 开机后调优", i), progressTune)
 			// 1) host scheduling: priority, X3D pinning; what the host has left sizes the busy loops of 8b

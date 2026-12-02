@@ -419,6 +419,10 @@ button { -webkit-tap-highlight-color: transparent; }
 }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: none; }
 .brand img { width: 28px; height: 28px; border-radius: 7px; box-shadow: 0 1px 2px rgba(40, 20, 15, .25); }
+.brand-link { display: flex; align-items: center; gap: 10px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: default; }
+.brand-link:not(:disabled) { cursor: pointer; border-radius: 7px; }
+.brand-link:not(:disabled):hover .brand-name { text-decoration: underline; }
+.brand-link:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 3px; }
 .brand-name { font-size: 15px; font-weight: 600; letter-spacing: .01em; }
 .brand-ver {
   padding: 2px 8px; border-radius: 6px; background: var(--ver-bg);
@@ -901,6 +905,8 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
 .dlg-check { --w: 640px; --top: clamp(24px, 6vh, 56px); height: min(760px, calc(100vh - 48px)); margin: var(--top) auto auto; max-height: calc(100vh - var(--top) - 24px); }
 /* the manager's own update */
 .dlg-update { --w: 560px; }
+.game-import-body { display: grid; gap: 12px; }
+.game-import-body > .f-hint { margin: 0; }
 .game-resource-tree { margin-inline-start: 1rem; overflow-wrap: anywhere; }
 .game-resource-tree summary { cursor: pointer; padding-block: .25rem; }
 .game-resource-folder { display: flex; align-items: baseline; gap: .4rem; }

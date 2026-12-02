@@ -1,6 +1,6 @@
 //go:build !darwin || !arm64
 
-package main
+package host
 
 import (
 	"path/filepath"

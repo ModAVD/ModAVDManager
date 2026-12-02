@@ -1,4 +1,4 @@
-// The boot screen of the viewer: the same picture and layout the emulator's window gets (internal/bootscreen, v3.go): the
+// The boot screen of the viewer uses the emulator window's artwork (internal/bootscreen, v3.go): the
 // character in parts that move a little, the screen she holds filling in with the progress, a thin bar under her with the
 // percentage at its right and a line saying what is being done under it. The pictures are the very files of the Go package
 // (served at assets/boot/, rig.json says where each part goes and how it moves); the numbers are bootscreen.js. The page only
