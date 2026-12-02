@@ -1058,6 +1058,8 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
 /* activity */
 .jobs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .job { padding: 12px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--inset); }
+/* the row 问题反馈 was opened at (a card's 开机失败 / 新建失败 label, the glowing chip): marked while the dialog is open */
+.job.is-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .job-head { display: flex; align-items: center; gap: 10px; }
 .job-ic { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: var(--sunken); color: var(--text-2); flex: none; }
 .job-ic .ic { width: 17px; height: 17px; }

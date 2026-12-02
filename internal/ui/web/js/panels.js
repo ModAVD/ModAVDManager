@@ -443,7 +443,19 @@ function showFeedback(target, { job, inst } = {}) {
     feedback = { ctl, sections, activity };
     ctl.onClose.push(() => { for (const [, panel] of panels) panel.dispose(); feedback = previous; });
   }
-  const destination = feedback.activity.row(job) || feedback.activity.instRow(inst) || feedback.sections[target].firstElementChild;
+  // the row landed on stays marked while the dialog is open (a mouse click gives it the focus but no focus ring, and the
+  // row above may read the same): one mark at a time
+  const row = feedback.activity.row(job) || feedback.activity.instRow(inst) || null;
+  if (feedback.target && feedback.target !== row) {
+    feedback.target.classList.remove('is-target');
+    feedback.target.removeAttribute('aria-current');
+  }
+  feedback.target = row;
+  if (row) {
+    row.classList.add('is-target');
+    row.setAttribute('aria-current', 'true');
+  }
+  const destination = row || feedback.sections[target].firstElementChild;
   destination.focus({ preventScroll: true });
   destination.scrollIntoView({ block: 'start' });
 }

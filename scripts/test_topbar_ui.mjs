@@ -521,7 +521,7 @@ test('a 新建失败 instance with no task is listed on top of 最近任务和�
   const list = all(p.dialogs[0].options.body).find(x => x.tagName === 'UL' && x.className === 'jobs');
   const [top, next] = list.childNodes;
   assert.equal(top.focused, true);
-  assert.match(top.className, /^job$/, 'the row of a task');
+  assert.match(top.className, /^job is-target$/, 'the row of a task, marked as the one landed on');
   assert.match(top.textContent, /^新建「命令行新建」新建失败首次初始化没做完：安卓开机超时点「重试初始化」再做一次，或在「更多」里删除这台实例；日志 X:\\ModAVD\\logs\\mas_6-create\.log$/);
   const pill = all(top).find(x => /\bpill\b/.test(x.className));
   assert.match(pill.className, /tone-err/);
@@ -556,9 +556,12 @@ test('openActivity(job, inst) lands on the task, else on the 新建失败 instan
   assert.equal(p.dialogs.length, 1);
   const focusedText = () => all(p.dialogs[0].options.body).filter(x => x.focused).map(x => x.textContent);
   const blur = () => { for (const x of all(p.dialogs[0].options.body)) x.focused = false; };
+  // the row landed on is marked too (a mouse click shows no focus ring): one row at a time, none at the section's top
+  const marked = () => all(p.dialogs[0].options.body).filter(x => x.classList?.contains('is-target')).map(x => x.textContent);
   let focused = focusedText();
   assert.equal(focused.length, 1);
   assert.match(focused[0], /^新建「命令行新建」新建失败/);
+  assert.deepEqual(marked(), focused);
   p.render();
   assert.ok(!p.lit(), 'listed is seen, as when the chip is clicked');
   // the task's row; an id that is not listed falls back to the instance row, then to the section
@@ -566,15 +569,21 @@ test('openActivity(job, inst) lands on the task, else on the 新建失败 instan
   p.P.openActivity('j1', 6);
   focused = focusedText();
   assert.match(focused[0], /^开机「终末地」/);
+  assert.deepEqual(marked(), focused, 'the mark moved to the task');
   blur();
   p.P.openActivity('j99', 6);
   assert.match(focusedText()[0], /^新建「命令行新建」/);
+  assert.deepEqual(marked(), focusedText());
   blur();
   p.P.openActivity('j99');
   assert.deepEqual(focusedText(), ['最近任务和消息']);
+  assert.deepEqual(marked(), [], 'nothing is marked at the top of the section');
   assert.equal(p.dialogs.length, 1, 'the same dialog each time');
-  // no second marking: the row is only focused
-  assert.ok(!all(p.dialogs[0].options.body).some(x => /is-target/.test(x.className || '')));
+});
+
+test('the row 问题反馈 lands on has one look for the mark', async () => {
+  const css = await text('app.css');
+  assert.equal([...css.matchAll(/\.job\.is-target\b/g)].length, 1);
 });
 
 test('the seen record keeps the last 100 keys', async () => {
