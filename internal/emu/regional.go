@@ -4,6 +4,7 @@ package emu
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -23,6 +24,8 @@ type RegionalConfig struct {
 	TimeZone        string `json:"time_zone"`
 	PendingLanguage string `json:"pending_language,omitempty"`
 	LastLanguage    string `json:"last_language,omitempty"`
+	// PendingTimeZone: the time zone is set at the next cold launch (a new instance, or set --timezone since).
+	PendingTimeZone bool   `json:"pending_time_zone,omitempty"`
 	Error           string `json:"error,omitempty"`
 }
 
@@ -57,6 +60,7 @@ func regionalConfig(meta *jsonord.Obj) *RegionalConfig {
 		if s.LocaleRequest != nil {
 			cfg.PendingLanguage = s.LocaleRequest.Locale
 		}
+		cfg.PendingTimeZone = s.TimeZoneRequest != ""
 	}
 	return cfg
 }
@@ -131,10 +135,23 @@ func (m *Manager) newRegional(language, zone *string) (*regional.Settings, error
 	if err != nil {
 		return nil, err
 	}
-	return &regional.Settings{Language: *l, TimeZone: *z, LocaleRequest: request}, nil
+	zoneRequest, err := regional.NewRequestID()
+	if err != nil {
+		return nil, err
+	}
+	return &regional.Settings{Language: *l, TimeZone: *z, LocaleRequest: request, TimeZoneRequest: zoneRequest}, nil
 }
 
+// saveRegional saves an explicit choice (set): a language makes its own request (request), a time zone a new
+// time-zone request, so either is set once at the next cold launch.
 func (m *Manager) saveRegional(i int, language, zone *string, request *regional.LocaleRequest) error {
+	var zoneRequest string
+	if zone != nil {
+		var err error
+		if zoneRequest, err = regional.NewRequestID(); err != nil {
+			return err
+		}
+	}
 	l, err := m.Root.LockInstanceConfig(i)
 	if err != nil {
 		return err
@@ -155,7 +172,7 @@ func (m *Manager) saveRegional(i int, language, zone *string, request *regional.
 			s.Language, s.LocaleRequest = *language, request
 		}
 		if zone != nil {
-			s.TimeZone = *zone
+			s.TimeZone, s.TimeZoneRequest = *zone, zoneRequest
 		}
 		s.Set(meta)
 		return nil
@@ -166,25 +183,50 @@ func (m *Manager) localeBootPath(i int) string {
 	return filepath.Join(m.Root.AvdHome(), "."+root.AvdName(i)+".locale")
 }
 
+// zoneBootPath is the receipt of the time-zone request a cold launch carried (regionalLaunch, applyZoneOnce).
+func (m *Manager) zoneBootPath(i int) string {
+	return filepath.Join(m.Root.AvdHome(), "."+root.AvdName(i)+".timezone")
+}
+
+// KeepGuestTimeZoneEnv=1 tells the emulator not to set Android's time zone at boot (no qemu.timezone boot property),
+// so Android keeps its own (ModAVD/ModAVD#372). Emulators without that patch ignore it and set the zone at every boot,
+// to -timezone or, without it, to what they detect (on Windows they cannot name the host's zone: Android gets GMT).
+const KeepGuestTimeZoneEnv = "MODAVD_KEEP_GUEST_TIMEZONE"
+
 // regionalLaunch runs for every cold launch. The receipt freezes which language request belongs to that boot,
 // so a settings edit while Android is running waits for the next cold launch, even if start adopts that process.
-func (m *Manager) regionalLaunch(i int) ([]string, error) {
+//
+// Time zone (ModAVD/ModAVD#372): set once. -timezone follows the saved choice at every launch as before (host: the
+// host's IANA zone now, a name as it is, preserve: none), so an emulator without the patch behaves as it did. Only the
+// launch that carries a pending time-zone request (regional.Settings.TimeZoneRequest: a new instance, or set
+// --timezone since) leaves KeepGuestTimeZoneEnv out, so that the emulator sets the zone; it writes the request's receipt,
+// and applyZoneOnce clears the request after that boot. Every other launch, also of an instance made before (no
+// request, or no regional section at all), gets KeepGuestTimeZoneEnv=1 and Android keeps its zone.
+func (m *Manager) regionalLaunch(i int) (args, env []string, err error) {
 	if !root.CurrentPlatform().Windows() {
-		return nil, nil
+		return nil, nil, nil
 	}
 	s, err := m.readRegional(i)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if s != nil && s.LocaleRequest != nil {
 		if err := writeFileReplace(m.localeBootPath(i), []byte(s.LocaleRequest.ID), strconv.Itoa(os.Getpid())); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	} else {
 		os.Remove(m.localeBootPath(i)) // stale receipts have no effect without a pending request
 	}
+	if s != nil && s.TimeZoneRequest != "" {
+		if err := writeFileReplace(m.zoneBootPath(i), []byte(s.TimeZoneRequest), strconv.Itoa(os.Getpid())); err != nil {
+			return nil, nil, err
+		}
+	} else {
+		os.Remove(m.zoneBootPath(i))
+		env = []string{KeepGuestTimeZoneEnv + "=1"}
+	}
 	if s == nil || s.TimeZone == regional.Preserve {
-		return nil, nil
+		return nil, env, nil
 	}
 	zone := s.TimeZone
 	if zone == regional.Host {
@@ -196,11 +238,35 @@ func (m *Manager) regionalLaunch(i int) ([]string, error) {
 			err = fmt.Errorf("宿主返回了无效时区 %q", zone)
 		}
 		if err != nil {
-			m.Log.Warnf("实例 %d 读不出宿主 IANA 时区，沿用模拟器原有检测: %v", i, err)
-			return nil, nil
+			m.Log.Warnf("实例 %d 读不出宿主 IANA 时区，这次不给模拟器传时区: %v", i, err)
+			return nil, env, nil
 		}
 	}
-	return []string{"-timezone", zone}, nil
+	return []string{"-timezone", zone}, env, nil
+}
+
+// applyZoneOnce clears the time-zone request this boot carried (its receipt from regionalLaunch): the emulator set the
+// zone at this boot, and from the next launch on Android keeps its own. A request saved after this launch (another
+// set --timezone) has another id and stays for the next cold launch; an adopted boot changes nothing.
+func (m *Manager) applyZoneOnce(i int, mode bootSetup) error {
+	if !root.CurrentPlatform().Windows() || mode == setupAdopted {
+		return nil
+	}
+	bootID, err := os.ReadFile(m.zoneBootPath(i))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil // this boot carried no request
+	} else if err != nil {
+		return err
+	}
+	return m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
+		current, err := regional.Read(meta)
+		if err != nil || current == nil || current.TimeZoneRequest == "" || current.TimeZoneRequest != string(bootID) {
+			return err
+		}
+		current.TimeZoneRequest = ""
+		current.Set(meta)
+		return nil
+	})
 }
 
 func (m *Manager) regionalCommand(ctx context.Context, i int, request *regional.LocaleRequest) (map[string]string, error) {

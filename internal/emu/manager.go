@@ -390,6 +390,7 @@ func (m *Manager) removeLockFiles(i int) {
 	os.Remove(m.createCancelPath(i))
 	os.Remove(m.guestLockPath(i))
 	os.Remove(m.localeBootPath(i))
+	os.Remove(m.zoneBootPath(i))
 	os.Remove(m.clocksourcePath(i))
 	m.removeBootRecord(i)
 }

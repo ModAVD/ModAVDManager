@@ -180,7 +180,7 @@ type ListResult struct {
 
 type CreateRequest struct {
 	Language *string // Windows: host (default), preserve, or a BCP 47 tag. Applied once.
-	TimeZone *string // Windows: host (default), preserve, or an IANA name. Applied at cold launch.
+	TimeZone *string // Windows: host (default), preserve, or an IANA name. Set once, at the first boot (regionalLaunch).
 	Index    *int    // nil = the smallest free index whose ports are free
 	Title    string
 	MemoryMB *int
@@ -206,7 +206,7 @@ type CreateRequest struct {
 
 type UpdateRequest struct {
 	Language    *string // An explicit one-time change on the next cold launch; preserve cancels a pending request.
-	TimeZone    *string
+	TimeZone    *string // Likewise set once, at the next cold launch. Command line only; the UI does not offer it.
 	Diagnostics *bool
 	// BossKey: the instance's boss key ("Ctrl+Alt+Shift+1"; "" or "none" = no boss key). Takes effect at once in a
 	// running manager. Windows only.

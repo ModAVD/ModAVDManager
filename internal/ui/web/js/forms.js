@@ -7,7 +7,6 @@ import { S, update, subscribe, instance, lastJob } from './store.js';
 import { openDialog, toast } from './ui.js';
 import { quoted, label, ownTitle, defaultName, uptime, fmtBytes } from './format.js';
 import * as A from './actions.js';
-import { regionalFields, guestRegionalText } from './regional.js';
 
 const MEM = [3072, 4096, 5120, 6144, 8192];
 const CPU = [2, 4, 6];
@@ -209,7 +208,7 @@ export function openCreate() {
   const disk = diskField('c', 'auto', 64, 16);
   const performance = performanceFields('c');
   const display = displayFields('c');
-  const regional = S.list.regional_supported ? regionalFields('c', null, true) : null;
+  // language and time zone: none here, the server sets both once from Windows (ModAVD/ModAVD#372)
   const box = errorBox();
   const ok = h('button', { class: 'btn btn-primary', type: 'submit' }, icon('plus'), h('span', { text: t('新建') }));
   const ctl = openDialog({
@@ -219,7 +218,7 @@ export function openCreate() {
       free.length > 1 && inputRow(t('数量'), count, countHint),
       performance.row,
       display.row,
-      disk.rows, regional && regional.rows), box),
+      disk.rows), box),
     actions: { ok },
     onSubmit() {
       const d = disk.value();
@@ -235,7 +234,6 @@ export function openCreate() {
         const { resolution, dpi, orientation } = display.values();
         // a job: the setup boots the instance headless for a few minutes; its card shows the progress
         const res = await api.post('/api/instances', {
-          ...(regional ? regional.values() : {}),
           ...performance.values(),
           title: title.value.trim() || undefined,
           // no size: 自动扩盘
@@ -280,8 +278,7 @@ export function openSettings(i, field) {
   const disk = diskField('s', cfg.data_disk_mode, diskGB0, Math.max(16, diskGB0));
   const performance = performanceFields('s', cfg);
   const display = displayFields('s', cfg);
-  const regional = inst0.regional ? regionalFields('s', inst0.regional) : null;
-  const regionalNow = h('p', { class: 'f-hint', text: t('正在读取安卓当前值…') });
+  // language and time zone are Android's own after the first boot: no fields here (ModAVD/ModAVD#372)
   const box = errorBox();
   const save = h('button', { class: 'btn btn-primary', type: 'submit', 'aria-disabled': 'true' }, h('span', { text: t('保存') }));
   const del = btn('btn btn-danger-ghost left', [icon('trash'), t('删除…')], () => { if (!instance(i).running) openDelete(i); });
@@ -302,9 +299,7 @@ export function openSettings(i, field) {
           hint(t('下次开机生效。关闭时，第三方应用退到后台满 60 秒后结束，切回前台会取消计时。'), 's-keepalive-h')),
         inputRow(t('诊断模式'), h('span', { class: 'checkbox p-switch' }, diagnostics),
           hint(t('立即生效。历史日志上限 4 GiB、客体内存最多增加 48 MiB；日志可能包含账号信息，仅保存在本机。'), 's-diagnostics-h')),
-        boss.row,
-        regional && regional.rows,
-        regional && [h('span', { class: 'f-label', text: t('安卓当前') }), cell(regionalNow)]),
+        boss.row),
       box,
       h('h3', { class: 'sec-title', text: t('实例信息') }), kv),
     actions: { left: del, ok: save },
@@ -319,7 +314,6 @@ export function openSettings(i, field) {
     if (keepalive.checked !== initKeepalive) out.app_keepalive = keepalive.checked;
     if (sound.value !== initSound) out.sound = sound.value;
     if (boss.changed()) out.boss_key = boss.value();
-    if (regional) Object.assign(out, regional.changes());
     Object.assign(out, performance.changes(), display.changes());
     // 自动扩盘 or a size; an invalid size is no change yet (saving shows the error)
     const d = disk.value(true);
@@ -332,15 +326,8 @@ export function openSettings(i, field) {
   }
   ctl.form.addEventListener('input', dirty);
   ctl.form.addEventListener('change', dirty);
-  if (regional) {
-    if (inst0.regional.error) showError(box, { message: t('语言/时区配置无效：{error}', { error: inst0.regional.error }), advice: t('修正 mas-avd.json 的 regional 设置后重试。') });
-    runNote.querySelector('span').textContent = t('实例运行中，语言、时区和硬件设置在下次开机生效。诊断设置立即生效。');
-    api.get(`/api/instances/${i}/regional`).then((r) => {
-      if (ctl.closed) return;
-      regionalNow.textContent = guestRegionalText(r);
-      if (r.guest_error) regionalNow.title = r.guest_error;
-    }).catch((e) => { if (!ctl.closed) { regionalNow.textContent = t('读取失败'); regionalNow.title = e.message; } });
-  }
+  // a broken saved section still stops the instance's launch: say so, though there are no fields for it
+  if (inst0.regional && inst0.regional.error) showError(box, { message: t('语言/时区配置无效：{error}', { error: inst0.regional.error }), advice: t('修正 mas-avd.json 的 regional 设置后重试。') });
 
   async function saveSettings() {
     if (ctl.busy || save.getAttribute('aria-disabled') === 'true') return;

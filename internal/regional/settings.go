@@ -25,11 +25,16 @@ const (
 
 // A language choice creates one request. Finishing unrelated first-boot steps never creates another one.
 // LanguageApplied is the last requested value, not an observation of the current Android language.
+//
+// TimeZoneRequest (ModAVD/ModAVD#372) is the id of a time zone still to be set once: given at creation and by every
+// explicit time-zone choice, cleared after the first successful boot that carried it. Without it (and for instances
+// made before) Android keeps its own time zone.
 type Settings struct {
 	Language        string         `json:"language"`
 	TimeZone        string         `json:"timeZone"`
 	LocaleRequest   *LocaleRequest `json:"localeRequest,omitempty"`
 	LanguageApplied string         `json:"languageApplied,omitempty"`
+	TimeZoneRequest string         `json:"timeZoneRequest,omitempty"`
 }
 
 type LocaleRequest struct {
@@ -103,11 +108,20 @@ func TimeZone(value string) (string, error) {
 }
 
 func NewLocaleRequest(locale string) (*LocaleRequest, error) {
-	var id [16]byte
-	if _, err := rand.Read(id[:]); err != nil {
+	id, err := NewRequestID()
+	if err != nil {
 		return nil, err
 	}
-	return &LocaleRequest{ID: hex.EncodeToString(id[:]), Locale: locale}, nil
+	return &LocaleRequest{ID: id, Locale: locale}, nil
+}
+
+// NewRequestID is the id of a one-time language or time-zone request (32 hex digits).
+func NewRequestID() (string, error) {
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(id[:]), nil
 }
 
 // Read treats a missing section as the legacy behavior. Malformed new settings are never silently applied.
@@ -137,6 +151,9 @@ func Read(meta *jsonord.Obj) (*Settings, error) {
 			return nil, fmt.Errorf("regional.localeRequest 无效")
 		}
 	}
+	if s.TimeZoneRequest != "" && !requestID.MatchString(s.TimeZoneRequest) {
+		return nil, fmt.Errorf("regional.timeZoneRequest 无效")
+	}
 	return &s, nil
 }
 
@@ -161,6 +178,11 @@ func (s *Settings) Set(meta *jsonord.Obj) {
 		o.Delete("languageApplied")
 	} else {
 		o.Set("languageApplied", jsonord.NewString(s.LanguageApplied))
+	}
+	if s.TimeZoneRequest == "" {
+		o.Delete("timeZoneRequest")
+	} else {
+		o.Set("timeZoneRequest", jsonord.NewString(s.TimeZoneRequest))
 	}
 	meta.Set(Key, v)
 }

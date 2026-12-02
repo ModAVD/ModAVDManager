@@ -249,9 +249,9 @@ AUTO-MAS 当前优先调用包内 CLI，这条启动路径保持所选档位。�
 
 ## 语言和时区（Windows）
 
-新实例的语言按 Windows 当前用户的界面语言设置一次。时区默认每次冷启动跟随宿主。之后在安卓里改过语言，普通开机、首次初始化重试和恢复创建都保留。
+新实例的语言按 Windows 当前用户的界面语言、时区按 Windows 的时区，在新建后第一次开机时各设置一次。之后由安卓自己管：在安卓的系统设置里改过语言或时区，以后开机都保留（时区要随带补丁的模拟器，旧版模拟器每次开机仍会把时区重设成下面的值）。新建对话框和实例设置里都没有这两项。
 
-实例设置里的「语言」「时区」也能指定固定值。命令行示例：
+命令行可以在新建时指定，也可以用 `set` 让下次冷启动再设一次：
 
 ```powershell
 modavd create --language host --timezone host
@@ -260,13 +260,13 @@ modavd set 0 --language host --timezone host
 modavd regional 0 --json
 ```
 
-语言接受 `zh-CN`、`en-US` 等语言标识；`host` 重新按此时的宿主语言设置一次，`preserve` 保持安卓语言并取消待应用请求。时区接受 IANA 名称；`UTC` 会转换为模拟器接受的 `Etc/UTC`。`host` 在每次冷启动重新解析，固定值不随宿主变化。运行中保存的改动等下次冷启动生效，不会为语言额外重启安卓。
+语言接受 `zh-CN`、`en-US` 等语言标识；`host` 按此时的宿主语言设置一次，`preserve` 保持安卓语言并取消待应用请求。时区接受 IANA 名称；`UTC` 会转换为模拟器接受的 `Etc/UTC`；`host` 按那次开机时的宿主时区；`preserve` 是管理器不传时区，由模拟器自己判断，Windows 上模拟器认不出宿主时区，安卓会用 GMT。运行中保存的改动等下次冷启动生效，不会为语言额外重启安卓。
 
-旧实例没有 `instances.<i>.regional` 时，语言和模拟器原来的时区检测都不变，包括尚未初始化完成的实例。显式选择语言或时区才改变对应项；时区的 `preserve` 恢复原检测行为。切换时区可能影响游戏的每日刷新时间。
+旧实例（没有 `instances.<i>.regional`，或是这一版以前建的）按已经设过处理：升级后不再改它的时区，安卓里现在是什么就是什么。要重新设一次，用 `set --timezone`。切换时区可能影响游戏的每日刷新时间。
 
-Windows 时区使用 `GetDynamicTimeZoneInformation` 的稳定键名，按 [CLDR 49 的 world defaults](https://github.com/unicode-org/cldr/blob/release-49/common/supplemental/windowsZones.xml) 转为 IANA。无法识别时记录警告，并沿用模拟器原检测。新建或显式选 `host` 时读不出宿主界面语言，会在写实例之前报错；可以重试或选 `preserve`。
+Windows 时区使用 `GetDynamicTimeZoneInformation` 的稳定键名，按 [CLDR 49 的 world defaults](https://github.com/unicode-org/cldr/blob/release-49/common/supplemental/windowsZones.xml) 转为 IANA。无法识别时记录警告，这次不传时区。新建或显式选 `host` 时读不出宿主界面语言，会在写实例之前报错；可以重试或选 `preserve`。
 
-`regional` 和实例设置将配置、上次设置的语言、待应用语言与安卓当前值分开显示。关机、忙碌或客体无法访问时不把配置当成当前值。语言助手调用 Android 14 的持久配置接口，确认后单独记录完成；后续初始化失败或主机确认记录丢失时不反复覆盖语言。
+`regional` 将配置、上次设置的语言、待应用的语言和时区与安卓当前值分开显示。关机、忙碌或客体无法访问时不把配置当成当前值。语言助手调用 Android 14 的持久配置接口，确认后单独记录完成；后续初始化失败或主机确认记录丢失时不反复覆盖语言。
 
 ## 诊断模式
 

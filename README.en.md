@@ -243,9 +243,9 @@ On an existing target, the importer reuses identical APKs and asks you to choose
 
 ## Language and time zone on Windows
 
-A new instance takes the current Windows user's UI language once. Its time zone follows the host at each cold launch. Later language changes in Android survive ordinary boots, first-boot retries, and resumed creation.
+A new instance takes the current Windows user's UI language and the Windows time zone once, at its first boot. After that Android manages both: a language or time zone changed in Android's settings survives later boots (for the time zone this needs the emulator with the matching patch; older emulators still reset the time zone to the value below at every boot). Neither the create dialog nor the instance settings offer these two.
 
-The instance settings also accept fixed language and time-zone values. For example:
+On the command line you can choose them at creation, or use `set` to have them set once more at the next cold launch:
 
 ```powershell
 modavd create --language host --timezone host
@@ -254,13 +254,13 @@ modavd set 0 --language host --timezone host
 modavd regional 0 --json
 ```
 
-Language accepts tags such as `zh-CN` and `en-US`. `host` requests a one-time change to the host's current UI language. `preserve` keeps the Android language and cancels a pending request. Time zone accepts IANA names; `UTC` becomes the emulator-compatible `Etc/UTC`. `host` resolves it at each cold launch. Fixed values do not change with the host. Changes saved while running wait for the next cold launch. Setting the language does not add an Android reboot.
+Language accepts tags such as `zh-CN` and `en-US`. `host` requests a one-time change to the host's current UI language. `preserve` keeps the Android language and cancels a pending request. Time zone accepts IANA names; `UTC` becomes the emulator-compatible `Etc/UTC`. `host` uses the host's time zone at that boot. `preserve` means the manager passes no time zone and leaves it to the emulator; on Windows the emulator cannot read the host's time zone, so Android uses GMT. Changes saved while running wait for the next cold launch. Setting the language does not add an Android reboot.
 
-An old instance without `instances.<i>.regional` keeps its language and the emulator's original time-zone detection, including when initial setup is incomplete. An explicit language or time-zone choice changes only that setting. For time zone, `preserve` restores the original detection behavior. Changing the time zone can affect a game's daily reset time.
+An old instance (without `instances.<i>.regional`, or made before this version) counts as already set: after the upgrade its time zone is no longer changed, and Android keeps whatever it has. Use `set --timezone` to set it once more. Changing the time zone can affect a game's daily reset time.
 
-The manager reads the stable key from `GetDynamicTimeZoneInformation` and maps it using [CLDR 49 world defaults](https://github.com/unicode-org/cldr/blob/release-49/common/supplemental/windowsZones.xml). An unknown host time zone produces a warning and falls back to the emulator's original detection. If the host UI language cannot be read for a new instance or an explicit `host` choice, the operation fails before writing the instance. Retry or choose `preserve`.
+The manager reads the stable key from `GetDynamicTimeZoneInformation` and maps it using [CLDR 49 world defaults](https://github.com/unicode-org/cldr/blob/release-49/common/supplemental/windowsZones.xml). An unknown host time zone produces a warning, and no time zone is passed that time. If the host UI language cannot be read for a new instance or an explicit `host` choice, the operation fails before writing the instance. Retry or choose `preserve`.
 
-`regional` and the settings drawer distinguish configuration, the last requested language, pending changes, and current Android values. They do not present configuration as a live observation when the guest is offline, busy, or unreachable. The language helper calls Android 14's persistent configuration interface and records completion separately. Retrying later setup or recovering a lost host acknowledgement does not repeatedly overwrite the language.
+`regional` distinguishes configuration, the last requested language, the pending language and time zone, and current Android values. They do not present configuration as a live observation when the guest is offline, busy, or unreachable. The language helper calls Android 14's persistent configuration interface and records completion separately. Retrying later setup or recovering a lost host acknowledgement does not repeatedly overwrite the language.
 
 ## Diagnostic mode
 
