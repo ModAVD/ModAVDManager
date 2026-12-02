@@ -1,5 +1,5 @@
 // 按应用走代理 (ModAVD/ModAVD#81): the listed apps of an instance go through a proxy, the others direct. The setting
-// is the instance's (GET / PUT /api/instances/{i}/proxy); the 代理 mark on a running instance's card is the proxy
+// is the instance's (GET / PUT /api/instances/{i}/proxy); the split-arrow mark on a running instance's card is the proxy
 // event's (S.proxyMarks), which the server keeps from what the guest says.
 
 import { t, semi, paren } from './i18n.js';
@@ -95,7 +95,7 @@ export function openProxy(i) {
   const save = h('button', { class: 'btn btn-primary', type: 'submit', 'aria-disabled': 'true' }, h('span', { text: t('保存') }));
 
   const ctl = openDialog({
-    title: t('按应用走代理'), sub: `${label(inst0)} · ${inst0.name}`, cls: 'drawer dlg-proxy', form: true, focus: '#p-on',
+    title: t('按应用走代理'), sub: label(inst0), cls: 'drawer dlg-proxy', form: true, focus: '#p-on',
     body: h('div', { class: 'dlg-body' },
       h('p', { class: 'p-intro', text: t('名单里的应用走代理，其余照常直连。代理连不上时名单里的应用断网，不会改走直连。') }),
       loading, form, box),

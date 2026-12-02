@@ -1,6 +1,6 @@
 // New instance, settings drawer, delete confirmation.
 
-import { t, tNode, gap, semi, paren, cap, enumComma } from './i18n.js';
+import { t, tNode, gap, semi, cap, enumComma } from './i18n.js';
 import { h, icon, btn, ibtn, showError, attr, setText } from './dom.js';
 import { api } from './api.js';
 import { S, update, subscribe, instance, lastJob } from './store.js';
@@ -254,7 +254,7 @@ export function openCreate() {
 }
 
 // ---- settings
-// field: 'memory' focuses the memory choice (the card's 「调小内存」 link)
+// field: 'memory' focuses the memory choice (「调小内存」 on a 内存不够 failure in 问题反馈)
 export function openSettings(i, field) {
   const inst0 = instance(i);
   if (!inst0 || settingsOpen.has(i)) return;
@@ -284,7 +284,7 @@ export function openSettings(i, field) {
   const del = btn('btn btn-danger-ghost left', [icon('trash'), t('删除…')], () => { if (!instance(i).running) openDelete(i); });
   let confirmation = null;
   const ctl = openDialog({
-    title: t('设置'), sub: `${label(inst0)} · ${inst0.name}`, cls: 'drawer', form: true,
+    title: t('设置'), sub: label(inst0), cls: 'drawer', form: true,
     focus: field === 'memory' ? '#s-memory_mb' : '#s-title',
     body: h('div', { class: 'dlg-body' }, runNote,
       h('h3', { class: 'sec-title', text: t('可以修改') }),
@@ -503,7 +503,7 @@ function infoRows(inst) {
   const shm = inst.screencap || {};
   const port = S.list && S.list.adb_server_port;
   return [
-    [t('编号'), inst.index + paren(inst.name)],
+    [t('编号'), String(inst.index)],
     [t('状态'), inst.status === 'online' ? t('运行中 · PID {pid} · {uptime}', { pid: inst.pid, uptime: uptime(inst.started_at) }) : inst.status === 'starting' ? t('开机中 · PID {pid}', { pid: inst.pid }) : t('已关机')],
     [t('adb 地址'), inst.adb_address, 'mono', ibtn('copy', t('复制 adb 地址'), () => A.copy(inst.adb_address))],
     [t('序列号'), inst.serial, port ? t('私有 adb server {port} 上', { port }) : ''],

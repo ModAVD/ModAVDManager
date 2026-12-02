@@ -132,8 +132,8 @@ function descendants(root) {
   return root.childNodes.flatMap(x => x instanceof Element ? [x, ...descendants(x)] : []);
 }
 
-async function settingsHarness({ diagnostics = true, running = true, get, patch, config, bossKeys = { supported: true, taken: [] }, checkTaken = () => false, requestAnimationFrame = () => {} } = {}) {
-  const requests = [], dialogs = [], toasts = [], errors = [];
+async function settingsHarness({ diagnostics = true, running = true, get, patch, config, bossKeys = { supported: true, taken: [] }, checkTaken = () => false, requestAnimationFrame = () => {}, markOf = () => null, openProxy = () => {} } = {}) {
+  const requests = [], dialogs = [], toasts = [], errors = [], activity = [];
   const noop = () => {};
   const h = (tag, props, ...kids) => {
     const el = new Element(tag);
@@ -193,9 +193,9 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
     },
     'ui.js': { openDialog, toast: value => toasts.push(value), openMenu: noop },
     'actions.js': { copy: noop, openFolder: noop, stop: noop, onJob: noop },
-    'proxy.js': { openProxy: noop, markOf: () => null },
+    'proxy.js': { openProxy, markOf },
     'viewer.js': { openViewer: noop, openLogs: noop },
-    'panels.js': { openActivity: noop },
+    'panels.js': { openActivity: id => activity.push(id === undefined ? null : id) },
     'playstore.js': { openPlayStore: noop, openGSFID: noop },
     'kernelsu.js': { openKernelSU: noop, openKernelSUModules: noop },
     'gles32.js': { openGLES32: noop, GLES32_NOTE: '' },
@@ -223,7 +223,7 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
   state.list = { instances: [inst] };
   cache.get('forms.js').namespace.openSettings(3);
   const settings = dialogs[0];
-  return { requests, dialogs, toasts, errors, settings, state, inst, forms: cache.get('forms.js').namespace, update: cache.get('store.js').namespace.update,
+  return { requests, dialogs, toasts, errors, activity, settings, state, inst, forms: cache.get('forms.js').namespace, update: cache.get('store.js').namespace.update,
     control: id => settings.form.querySelector('#' + id),
     // a keydown on the boss key field: { code, key, ctrlKey, altKey, shiftKey, metaKey }
     press(e) {
@@ -238,12 +238,6 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
       settings.form.dispatch('change');
     },
     submit: () => settings.options.onSubmit(),
-    updateCard(inst) {
-      const c = { i: 3, url: null, visible: false, next: 0, fail: 0 };
-      for (const key of ['el', 'title', 'sub', 'cfg', 'pillText', 'pill', 'adb', 'copy', 'more', 'view', 'peek', 'pmark', 'smark', 'kmark', 'notes', 'screen', 'primary', 'phText']) c[key] = h('div');
-      cards.namespace.updateCard(c, inst);
-      return c;
-    },
     // a card as the grid builds it (makeCard), then patched with inst
     makeCard(inst) {
       if (!this.gridReady) { cards.namespace.initGrid(h('div')); this.gridReady = true; }
@@ -519,28 +513,102 @@ test('clearing the boss key saves an empty one; a taken key on open is marked; n
   assert.equal(label.hidden, true);
 });
 
-test('cards add only a short diagnostics mark and retain their normal subtitle', async () => {
+test('cards show diagnostics mode on the list line under the name, on the name\'s hover text and in the status name', async () => {
   const h = await settingsHarness();
+  const plain = h.makeCard({ ...h.inst, diagnostics: false });
+  assert.equal(plain.title.title, '编号 3 · mas_3');
+  assert.equal(plain.sub.textContent, '');
+  assert.equal(plain.sub.hidden, true);
+  assert.ok(!plain.pill.getAttribute('title'));
+  assert.ok(!plain.pill.getAttribute('aria-label'));
+  h.patchCard(plain, { ...h.inst, title: 'Arknights Daily Main Account', diagnostics: false });
+  assert.equal(plain.title.title, '编号 3 · mas_3\nArknights Daily Main Account');
+  // the card view has no status label for running and shut down, so diagnostics mode is a line on the name's hover text
+  h.patchCard(plain, { ...h.inst, title: 'Arknights Daily Main Account' });
+  assert.equal(plain.title.title, '编号 3 · mas_3\nArknights Daily Main Account\n诊断模式');
   for (const status of ['online', 'offline']) {
     const inst = { ...h.inst, status, running: status === 'online' };
-    assert.equal(h.updateCard(inst).sub.textContent, '编号 3 · 诊断模式');
-    assert.equal(h.updateCard({ ...inst, diagnostics: false }).sub.textContent, '编号 3');
-    assert.equal(h.updateCard({ ...inst, diagnostics: undefined }).sub.textContent, '编号 3');
+    h.patchCard(plain, inst);
+    assert.equal(plain.title.title, '编号 3 · mas_3\n诊断模式');
+    assert.equal(plain.sub.textContent, '诊断模式');
+    assert.equal(plain.pill.getAttribute('title'), '诊断模式');
+    assert.equal(plain.pill.getAttribute('aria-label'), `${plain.pillText.textContent} · 诊断模式`);
+    h.patchCard(plain, { ...inst, diagnostics: undefined });
+    assert.equal(plain.title.title, '编号 3 · mas_3');
+    assert.equal(plain.sub.hidden, true);
+    assert.ok(!plain.pill.getAttribute('title'));
+    assert.ok(!plain.pill.getAttribute('aria-label'));
   }
+  // headless is a mark in the title line, not a word on the line under the name
+  h.patchCard(plain, { ...h.inst, status: 'online', running: true, window: false });
+  assert.equal(plain.sub.textContent, '诊断模式');
+  assert.doesNotMatch(plain.sub.textContent + plain.sub.title, /无头/);
+  assert.equal(plain.hmark.hidden, false);
+  h.patchCard(plain, { ...h.inst, status: 'online', running: true, window: false, diagnostics: false });
+  assert.equal(plain.sub.textContent, '');
+  assert.equal(plain.sub.hidden, true);
 });
 
-// ModAVD/ModAVD#298: an instance with the Google Play Store has a bag mark after its title, named for screen readers
-// and on hover; without the store (or after a partial install) the mark is hidden. It follows the instance's updates.
+// ModAVD/ModAVD#377: the card is the title and one config line, so running without a window is a small mark after
+// the others in the title line (a monitor with a slash through it), not a line of its own.
+test('cards mark a headless instance in the title line, after the G and KernelSU marks', async () => {
+  const h = await settingsHarness();
+  const running = { ...h.inst, status: 'online', running: true, diagnostics: false };
+  const c = h.makeCard({ ...running, window: false, play_store: true });
+  const tline = descendants(c.el).find((x) => x.className === 'card-tline');
+  assert.deepEqual(tline.childNodes, [c.title, c.pmark, c.smark, c.kmark, c.hmark]);
+  assert.equal(c.hmark.className, 'hmark');
+  assert.equal(c.hmark.getAttribute('role'), 'img');
+  const tip = '无头：命令行开的，没有窗口，可以在这里关机';
+  assert.equal(c.hmark.getAttribute('title'), tip);
+  assert.equal(c.hmark.getAttribute('aria-label'), tip);
+  assert.equal(c.hmark.hidden, false);
+  assert.equal(c.smark.hidden, false);
+  assert.equal(c.sub.hidden, true);
+  assert.doesNotMatch(c.sub.textContent + c.sub.title, /无头/);
+  // with a window, stopped, creating, and a record that does not say: no mark
+  for (const inst of [{ ...running, window: true }, { ...h.inst, status: 'offline', running: false, window: false }, { ...running }]) {
+    h.patchCard(c, inst);
+    assert.equal(c.hmark.hidden, true, JSON.stringify(inst));
+  }
+  h.patchCard(c, { ...running, window: false });
+  assert.equal(c.hmark.hidden, false);
+  h.patchCard(c, { ...h.inst, status: 'creating', running: true, window: false });
+  assert.equal(c.hmark.hidden, true, 'a create in progress runs headless but is not marked');
+});
+
+// ModAVD/ModAVD#376: the card's ADB address is a small tag at the end of the config line (the port on hover, the
+// whole address for screen readers), hidden without a port; the config line is short with the full wording on hover
+// and for screen readers.
+test('cards show the ADB tag and the short config line', async () => {
+  const h = await settingsHarness();
+  const c = h.makeCard({ ...h.inst, adb_address: '127.0.0.1:20011' });
+  assert.equal(c.adbTag.textContent, 'ADB');
+  assert.equal(c.adbTag.hidden, false);
+  assert.equal(c.adbTag.getAttribute('title'), '20011');
+  assert.equal(c.adbTag.getAttribute('aria-label'), '复制 ADB 地址 127.0.0.1:20011');
+  assert.equal(c.adb.textContent, '127.0.0.1:20011');
+  assert.equal(c.cfg.textContent, '6C · 6G · 60 Hz');
+  assert.equal(c.cfg.getAttribute('title'), '6 核 CPU · 内存 6 GB · 帧率 60 Hz');
+  assert.equal(c.cfgFull.textContent, '6 核 CPU · 内存 6 GB · 帧率 60 Hz');
+  h.patchCard(c, { ...h.inst, adb_address: '' });
+  assert.equal(c.adbTag.hidden, true);
+  assert.equal(c.adbList.hidden, true);
+});
+
+// ModAVD/ModAVD#298, #315: an instance with the Google Play Store has a "G" mark after its title, named for screen
+// readers and on hover; without the store (or after a partial install) the mark is hidden. It follows the instance's
+// updates.
 test('cards mark an instance that has the Google Play Store', async () => {
   const h = await settingsHarness();
   const c = h.makeCard({ ...h.inst, play_store: true });
   const tline = descendants(c.el).find((x) => x.className === 'card-tline');
-  assert.deepEqual(tline.childNodes, [c.title, c.pmark, c.smark, c.kmark]);
+  assert.deepEqual(tline.childNodes, [c.title, c.pmark, c.smark, c.kmark, c.hmark]);
   assert.equal(c.smark.className, 'smark');
   assert.equal(c.smark.getAttribute('role'), 'img');
   assert.equal(c.smark.getAttribute('aria-label'), '已装 Google Play 商店');
   assert.equal(c.smark.getAttribute('title'), '已装 Google Play 商店');
-  assert.equal(c.smark.childNodes[0].tagName, 'SVG');
+  assert.equal(c.smark.textContent, 'G');
   assert.equal(c.smark.hidden, false);
   // the same card, patched: the store removed, then only partly added
   h.patchCard(c, { ...h.inst, play_store: false });
@@ -548,7 +616,244 @@ test('cards mark an instance that has the Google Play Store', async () => {
   h.patchCard(c, { ...h.inst, play_store: false, play_store_partial: true });
   assert.equal(c.smark.hidden, true);
   assert.equal(h.makeCard({ ...h.inst }).smark.hidden, true);
-  assert.equal(h.updateCard({ ...h.inst, play_store: true }).smark.hidden, false);
+  h.patchCard(c, { ...h.inst, play_store: true });
+  assert.equal(c.smark.hidden, false);
+});
+
+// ModAVD/ModAVD#305, #315: the marks after the name are single-glyph blocks (the rule is written in cards.js): at most
+// one capital letter or one icon, no words; the meaning is in title and aria-label. The proxy mark is the cat head
+// alone, and looks like the other marks unless something is wrong.
+test('the proxy mark is a cat-head button without words; only a problem gives it a state colour', async () => {
+  const opened = [];
+  let mark = { tone: 'ok', text: '已生效：2 个应用 → socks5://10.0.2.2:7890' };
+  const h = await settingsHarness({ markOf: () => mark, openProxy: i => opened.push(i) });
+  const proxied = { ...h.inst, status: 'online', running: true, app_proxy: { enabled: true, server: 's', apps: 2 } };
+  const c = h.makeCard(proxied);
+  assert.equal(c.pmark.hidden, false);
+  assert.equal(c.pmark.className, 'pmark', 'working: no state colour, like the other marks');
+  assert.equal(c.pmark.textContent, '', 'no words in the mark');
+  assert.equal(c.pmark.childNodes.length, 1, 'the cat-head icon only');
+  const tip = '按应用走代理：已生效：2 个应用 → socks5://10.0.2.2:7890';
+  assert.equal(c.pmark.title, tip);
+  assert.equal(c.pmark.getAttribute('aria-label'), tip);
+  // still a button: a click opens the dialog of this instance
+  c.pmark.dispatch('click');
+  assert.deepEqual(opened, [3]);
+  // every tone markOf gives: ok and info are plain; warn and err carry their colour; the shape and words do not change
+  for (const [tone, text, cls] of [['info', '正在问客体里的状态', 'pmark'], ['warn', 'UDP 没试通', 'pmark tone-warn'], ['err', '代理连不上', 'pmark tone-err'], ['ok', '已生效', 'pmark']]) {
+    mark = { tone, text };
+    h.patchCard(c, proxied);
+    assert.equal(c.pmark.className, cls, tone);
+    assert.equal(c.pmark.textContent, '', tone);
+    assert.equal(c.pmark.getAttribute('aria-label'), '按应用走代理：' + text, tone);
+  }
+  mark = null;
+  h.patchCard(c, { ...h.inst });
+  assert.equal(c.pmark.hidden, true);
+});
+
+// The card view writes neither 运行中 nor 已关机 (the screen and the power button say it); the label stays in the DOM for
+// screen readers (.pill-quiet is the sr-only styling, only in the card view), and every other state shows it.
+test('the status label is only for screen readers while running or shut down', async () => {
+  const h = await settingsHarness({ diagnostics: false });
+  const c = h.makeCard({ ...h.inst, status: 'online', running: true });
+  const quiet = cls => cls.split(' ').includes('pill-quiet');
+  assert.equal(c.pillText.textContent, '运行中');
+  assert.ok(quiet(c.pill.className), c.pill.className);
+  h.patchCard(c, { ...h.inst, status: 'offline', running: false });
+  assert.equal(c.pillText.textContent, '已关机');
+  assert.ok(quiet(c.pill.className), c.pill.className);
+  // the states in between, the failed ones and a create in progress show it
+  const failed = { id: 'j9', index: 3, kind: 'start', state: 'failed', created_at: '2026-12-02T10:00:00Z', finished_at: '2026-12-02T10:00:02Z' };
+  for (const [inst, text, jobs] of [
+    [{ ...h.inst, status: 'starting', running: true, busy: 'starting' }, '开机中', []],
+    [{ ...h.inst, status: 'online', running: true, busy: 'stopping' }, '关机中', []],
+    [{ ...h.inst, status: 'creating', running: true }, '新建中', []],
+    [{ ...h.inst, status: 'create_failed', running: false }, '新建失败', []],
+    [{ ...h.inst, status: 'offline', running: false }, '开机失败', [failed]],
+  ]) {
+    h.state.jobs.clear();
+    for (const j of jobs) h.state.jobs.set(j.id, j);
+    h.patchCard(c, inst);
+    assert.equal(c.pillText.textContent, text);
+    assert.ok(!quiet(c.pill.className), `${text}: ${c.pill.className}`);
+    assert.match(c.pill.className, /^pill tone-/);
+  }
+  h.state.jobs.clear();
+  // back to running: quiet again, and the name for screen readers still has the state
+  h.patchCard(c, { ...h.inst, status: 'online', running: true, diagnostics: true });
+  assert.ok(quiet(c.pill.className));
+  assert.equal(c.pill.getAttribute('aria-label'), '运行中 · 诊断模式');
+});
+
+// ModAVD/ModAVD#377: nothing is under the config line, in any state: no box for a failure, a first start, software
+// rendering or a nearly full disk, so no state makes a card taller. What the boxes said is in hover texts.
+const failedStart = { id: 'j9', index: 3, kind: 'start', state: 'failed', created_at: '2026-12-02T10:00:00Z', finished_at: '2026-12-02T10:00:02Z',
+  error: { code: 'insufficient_memory', message: '电脑内存不足，模拟器分不到实例的内存', advice: '请关闭部分程序、调小实例内存' } };
+const lowDisk = { state: 'low', message: '数据盘只剩 1.8 GB（共 47.0 GB）', advice: '改成自动扩盘：modavd set 3 --data-gb auto' };
+
+test('no state puts a box under the card', async () => {
+  const h = await settingsHarness({ diagnostics: false });
+  const states = [
+    [{ ...h.inst, status: 'online', running: true }, []],
+    [{ ...h.inst, status: 'offline', running: false }, [failedStart]],
+    [{ ...h.inst, status: 'create_failed', running: false, initialized: false, creation_error: '模拟器退出了', creation_log: 'logs\\x.log' }, []],
+    [{ ...h.inst, status: 'online', running: true, software_renderer: true }, []],
+    [{ ...h.inst, status: 'offline', running: false, data_space: lowDisk }, []],
+    [{ ...h.inst, status: 'offline', running: false, initialized: false }, []],
+    [{ ...h.inst, status: 'offline', running: false, initialized: false, software_renderer: true, data_space: lowDisk }, [failedStart]],
+  ];
+  for (const [inst, jobs] of states) {
+    h.state.jobs.clear();
+    for (const j of jobs) h.state.jobs.set(j.id, j);
+    const c = h.makeCard(inst);
+    assert.equal(c.notes, undefined, 'the card has no notes block');
+    const body = descendants(c.el).find(x => x.className === 'card-body');
+    assert.deepEqual(body.childNodes.map(x => x.className), ['card-head', 'card-meta', 'adb'], inst.status);
+    assert.deepEqual(descendants(c.el).filter(x => /\bnotes?\b|note-/.test(x.className)), [], inst.status);
+  }
+  h.state.jobs.clear();
+});
+
+test('software rendering and a nearly full disk are lines on the name hover text', async () => {
+  const h = await settingsHarness({ diagnostics: false });
+  const name = inst => h.makeCard(inst).title.title;
+  assert.equal(name({ ...h.inst }), '编号 3 · mas_3');
+  assert.equal(name({ ...h.inst, software_renderer: true }), '编号 3 · mas_3\n软件渲染：显卡驱动不可用，游戏会卡');
+  assert.equal(name({ ...h.inst, data_space: lowDisk }), '编号 3 · mas_3\n数据盘只剩 1.8 GB（共 47.0 GB），改成自动扩盘：modavd set 3 --data-gb auto');
+  // a data_space without a message (the disk is fine) adds nothing; one without advice is the message alone
+  assert.equal(name({ ...h.inst, data_space: { state: '', message: '', advice: '' } }), '编号 3 · mas_3');
+  assert.equal(name({ ...h.inst, data_space: { state: 'host_low', message: '宿主盘只剩 12.0 GB', advice: '' } }), '编号 3 · mas_3\n宿主盘只剩 12.0 GB');
+  // one line each, after the diagnostics line
+  assert.equal(name({ ...h.inst, title: '星铁', diagnostics: true, software_renderer: true, data_space: lowDisk }),
+    '编号 3 · mas_3\n星铁\n诊断模式\n软件渲染：显卡驱动不可用，游戏会卡\n数据盘只剩 1.8 GB（共 47.0 GB），改成自动扩盘：modavd set 3 --data-gb auto');
+  const c = h.makeCard({ ...h.inst, software_renderer: true, data_space: lowDisk });
+  assert.equal(c.pill.getAttribute('aria-label'), null, 'the status name for screen readers does not carry them');
+});
+
+test('a failed boot or create: the reason is the status label hover text, and the label opens 活动 at the task', async () => {
+  const h = await settingsHarness({ diagnostics: false });
+  const quiet = cls => cls.split(' ').includes('pill-quiet');
+  h.state.jobs.clear();
+  h.state.jobs.set(failedStart.id, failedStart);
+  const c = h.makeCard({ ...h.inst, status: 'offline', running: false });
+  assert.equal(c.pillText.textContent, '开机失败');
+  assert.equal(c.pill.getAttribute('title'), '开机失败：电脑内存不足，模拟器分不到实例的内存\n请关闭部分程序、调小实例内存');
+  assert.equal(c.pill.getAttribute('aria-label'), '开机失败 · 查看详情');
+  assert.equal(c.pill.getAttribute('role'), 'button');
+  assert.equal(c.pill.getAttribute('tabindex'), '0');
+  assert.match(c.pill.className, /\bpill-link\b/);
+  assert.equal(c.el.dataset.status, 'error');
+  assert.equal(c.phText.textContent, '上次开机没有成功');
+  // click, Enter and Space open 活动 at the failed job; other keys do nothing
+  c.pill.dispatch('click');
+  for (const key of ['Enter', ' ', 'a']) for (const fn of c.pill.events.get('keydown')) fn({ key, preventDefault() {} });
+  assert.deepEqual(h.activity, ['j9', 'j9', 'j9']);
+  // with the diagnostics line the title and the name carry it too
+  h.patchCard(c, { ...h.inst, status: 'offline', running: false, diagnostics: true });
+  assert.equal(c.pill.getAttribute('title'), '开机失败：电脑内存不足，模拟器分不到实例的内存\n请关闭部分程序、调小实例内存\n诊断模式');
+  assert.equal(c.pill.getAttribute('aria-label'), '开机失败 · 诊断模式 · 查看详情');
+  // nothing on the card closes it: it stays through updates, until a newer job (the next boot) starts
+  h.patchCard(c, { ...h.inst, status: 'offline', running: false });
+  assert.equal(c.pillText.textContent, '开机失败');
+  assert.equal(h.state.dismissed, undefined, 'there is no way to dismiss it any more');
+  h.state.jobs.set('j10', { id: 'j10', index: 3, kind: 'start', state: 'running', created_at: '2026-12-02T10:05:00Z' });
+  h.patchCard(c, { ...h.inst, status: 'starting', running: true, busy: 'starting' });
+  assert.equal(c.pillText.textContent, '开机中');
+  assert.equal(c.pill.getAttribute('title'), null);
+  assert.equal(c.pill.getAttribute('role'), null);
+  assert.equal(c.pill.getAttribute('tabindex'), null);
+  assert.doesNotMatch(c.pill.className, /pill-link/);
+  h.activity.length = 0;
+  c.pill.dispatch('click');
+  assert.deepEqual(h.activity, [], 'a label that is not a failure opens nothing');
+  // a failed job of another kind is not a card state: the label stays quiet and opens nothing
+  h.state.jobs.clear();
+  h.state.jobs.set('j11', { ...failedStart, id: 'j11', kind: 'install' });
+  h.patchCard(c, { ...h.inst, status: 'offline', running: false });
+  assert.equal(c.pillText.textContent, '已关机');
+  assert.ok(quiet(c.pill.className));
+  c.pill.dispatch('click');
+  assert.deepEqual(h.activity, []);
+
+  // 新建失败: the reason and the advice (with the log) on hover; its create job when there is one, else 活动 alone
+  h.state.jobs.clear();
+  const created = { ...h.inst, status: 'create_failed', running: false, initialized: false, creation_error: '后台开机做初始化时模拟器退出了', creation_log: 'logs\\mas_3.log' };
+  const cf = h.makeCard(created);
+  assert.equal(cf.pillText.textContent, '新建失败');
+  assert.equal(cf.pill.getAttribute('title'), '新建失败：后台开机做初始化时模拟器退出了\n点「重试初始化」再做一次，或在「更多」里删除这台实例；日志 logs\\mas_3.log');
+  assert.equal(cf.pill.getAttribute('aria-label'), '新建失败 · 查看详情');
+  cf.pill.dispatch('click');
+  assert.deepEqual(h.activity, [null]);
+  h.state.jobs.set('j12', { ...failedStart, id: 'j12', kind: 'create' });
+  h.patchCard(cf, created);
+  cf.pill.dispatch('click');
+  assert.deepEqual(h.activity, [null, 'j12']);
+  h.patchCard(cf, { ...created, creation_error: '', creation_log: '' });
+  assert.equal(cf.pill.getAttribute('title'), '新建失败：初始化没做完\n点「重试初始化」再做一次，或在「更多」里删除这台实例');
+  // no 调小内存 link, no dismiss button, no 详情 link: the buttons are the thumbnail, the power button and 画面 (更多 has no text) and the ADB tag
+  const buttons = descendants(cf.el).filter(x => x.tagName === 'BUTTON').map(x => x.textContent.trim()).filter(Boolean);
+  assert.deepEqual(buttons, ['打开画面', 'ADB', '重试初始化', '画面']);
+  assert.doesNotMatch(cf.el.textContent, /调小内存|不再显示|详情/);
+  h.state.jobs.clear();
+});
+
+test('the first start of a new instance is a line on the 开机 button hover text', async () => {
+  const h = await settingsHarness({ diagnostics: false, running: false });
+  const line = '首次开机会做初始化，约 1⁠–⁠2 分钟';
+  const first = h.makeCard({ ...h.inst, initialized: false });
+  assert.equal(first.primary.title, line);
+  assert.equal(h.makeCard({ ...h.inst, initialized: true }).primary.title, '');
+  // the button changes with the instance: having booted before, or a start under way, drops the line
+  h.patchCard(first, { ...h.inst, initialized: true });
+  assert.equal(first.primary.title, '');
+  h.patchCard(first, { ...h.inst, initialized: false });
+  assert.equal(first.primary.title, line);
+  h.patchCard(first, { ...h.inst, initialized: false, status: 'starting', running: true, busy: 'starting' });
+  assert.equal(first.primary.title, '');
+  // creating, and a create that failed (the button is 重试初始化): no first-start line either
+  assert.equal(h.makeCard({ ...h.inst, initialized: false, status: 'creating', running: true }).primary.title, '');
+  assert.equal(h.makeCard({ ...h.inst, initialized: false, status: 'create_failed' }).primary.title, '');
+});
+
+// The styling the tests above rely on, read from the stylesheet: quiet is the sr-only way (not display: none, which
+// would take it from screen readers) and only in the card view; the card head keeps the label's height; the proxy mark
+// is plain unless it carries tone-warn or tone-err; the name takes the width so the marks are at the right end.
+test('the stylesheet hides the quiet status label for the card view only and keeps the card height', async () => {
+  const css = await readFile(new URL('../internal/ui/web/app.css', import.meta.url), 'utf8');
+  const rule = sel => {
+    const i = css.indexOf(sel + ' {');
+    assert.ok(i >= 0, sel);
+    return css.slice(i, css.indexOf('}', i));
+  };
+  const srOnly = rule('.sr-only, .grid:not(.is-list) .pill-quiet');
+  assert.match(srOnly, /position: absolute; width: 1px; height: 1px/);
+  assert.match(srOnly, /clip: rect\(0 0 0 0\)/);
+  assert.doesNotMatch(css, /pill-quiet[^{]*\{[^}]*display: none/);
+  assert.match(rule('.grid:not(.is-list) .card-head'), /min-height: 23px/);
+  assert.match(rule('.grid:not(.is-list) .card-tline .card-title'), /flex: 1/);
+  assert.doesNotMatch(rule('.pmark'), /var\(--tb\)/, 'plain by default');
+  assert.match(rule('.pmark.tone-warn, .pmark.tone-err'), /background: var\(--tb\); color: var\(--tf\)/);
+  // no box under the card in either view: no styles for it, and the list row is one grid row
+  assert.doesNotMatch(css, /\.notes\b|\.note \{|\.note-main|\.note-text|\.note-adv|\.note-links|\.is-list \.note\b/);
+  assert.match(rule('.is-list .card'), /grid-template-areas: "pill title cfg adb power view more";/);
+  assert.match(rule('.pill-link'), /cursor: pointer/);
+});
+
+test('every mark after the name is one letter or one icon, never a word', async () => {
+  const h = await settingsHarness({ markOf: () => ({ tone: 'ok', text: 'x' }) });
+  const c = h.makeCard({ ...h.inst, status: 'online', running: true, window: false, play_store: true, kernelsu: true });
+  const text = { pmark: '', smark: 'G', kmark: 'K', hmark: '' };
+  for (const [name, letter] of Object.entries(text)) {
+    const mark = c[name];
+    assert.equal(mark.hidden, false, name);
+    assert.equal(mark.textContent, letter, name);
+    assert.ok(mark.getAttribute('aria-label'), `${name} carries its meaning in aria-label`);
+    // the test's elements keep the title property apart from the attribute; in the page they are the same
+    assert.ok(mark.title || mark.getAttribute('title'), `${name} carries its meaning in title`);
+    if (!letter) assert.equal(mark.childNodes.length, 1, `${name} is one icon`);
+  }
+  assert.equal(c.kmark.getAttribute('title'), '已配置 KernelSU');
 });
 
 const optionValues = select => select.childNodes.map(x => x.value);

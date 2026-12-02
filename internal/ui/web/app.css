@@ -239,7 +239,8 @@ button { -webkit-tap-highlight-color: transparent; }
 .num { font-variant-numeric: tabular-nums; }
 .muted { color: var(--text-3); }
 .spacer { flex: 1; }
-.sr-only {
+/* .pill-quiet: the card view's status label for 运行中 and 已关机, kept for screen readers (the list view shows it) */
+.sr-only, .grid:not(.is-list) .pill-quiet {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
   clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
@@ -328,6 +329,10 @@ button { -webkit-tap-highlight-color: transparent; }
 }
 .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--td); flex: none; }
 .pill.tone-warn::before { animation: pulse 1.6s ease-in-out infinite; }
+/* the 开机失败 / 新建失败 label of a card: it opens 活动 at the task */
+.pill-link { cursor: pointer; }
+.pill-link:hover { box-shadow: inset 0 0 0 1px var(--td); }
+.pill-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 
 .bar { position: relative; height: 4px; border-radius: 2px; background: var(--bar-track); overflow: hidden; }
@@ -522,6 +527,7 @@ button { -webkit-tap-highlight-color: transparent; }
   width: 100%; height: 100%; object-fit: cover; user-select: none;
   opacity: 0; transition: opacity .25s var(--ease);
 }
+.shot.portrait { object-fit: contain; background: #000; }
 .screen.has-shot .shot { opacity: 1; }
 
 .ph {
@@ -586,53 +592,70 @@ button { -webkit-tap-highlight-color: transparent; }
 .card-titles { flex: 1; min-width: 0; }
 .card-title { font-size: 15px; font-weight: 600; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-sub, .card-cfg { color: var(--text-3); font-size: 12px; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.card-cfg { margin-top: -8px; } /* sits right under the sub line, across the full width (not beside the pill) */
+.card-meta { display: flex; align-items: center; gap: 8px; margin-top: -4px; }
+.card-cfg { flex: 1; min-width: 0; }
+.card-cfg > [aria-hidden] { display: block; overflow: hidden; text-overflow: ellipsis; }
 .card-lmsg, .card-lbar { display: none; }
 .card-head .pill { margin-top: 1px; }
 /* the title and, when 按应用走代理 is on, its mark (a button: it opens the dialog) */
 .card-tline { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .card-tline .card-title { min-width: 0; }
-.pmark {
-  display: inline-flex; align-items: center; gap: 3px; flex: none;
-  height: 18px; padding: 0 6px 0 4px; border: 0; border-radius: 5px;
-  background: var(--tb); color: var(--tf); font-size: 12px; line-height: 1; cursor: pointer;
-}
-.pmark .ic { width: 12px; height: 12px; }
-.pmark:hover { box-shadow: inset 0 0 0 1px var(--td); }
-.pmark:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-/* Instance component marks after the title */
-.smark, .kmark {
+/* Card view: the name takes the rest of the title line, so the marks sit at its right end, where the status label is
+   (left of the label when it shows: the gap to it is the head's 8px). The head keeps the label's height (22px + the
+   label's 1px margin) whether or not the label is in the flow, so the card is the same height in every state. The list
+   view's title is a grid cell: its marks follow the name. */
+.grid:not(.is-list) .card-head { gap: 8px; min-height: 23px; }
+.grid:not(.is-list) .card-tline .card-title { flex: 1; }
+/* Marks after the instance name in the card's title line: one rule for all of them, kept in cards.js next to where they are
+   built (the same text is there).
+   Every mark is a single-glyph block: 18px square, with exactly one capital letter (10px cap height, 4px above and 4px
+   below at 1x) or one 12px icon (3px around it) in it. No words and no second letter; what a mark means goes in its
+   title and aria-label. Today: cat head = 按应用走代理, G = Google Play 商店,
+   K = KernelSU, monitor with a slash = 无头 (headless).
+   Always-there marks come first, marks that follow the run state come last, so one appearing never pushes the others.
+   In the card view they are at the right end of the title line. The card view does not write 运行中 or 已关机 (the
+   screen and the power button say it): the status label shows only for the states in between and the failed ones, and
+   for the other two it is for screen readers only (.pill-quiet).
+   The card view is the title and one config line: a new state is another single-glyph block or a hover text, not a word
+   and not a line. The cat head is the only mark that is a button (it opens the proxy dialog) and the only one that
+   can have a state colour (--tb / --tf from .tone-*), and only when something is wrong (tone-warn, tone-err): while the
+   proxy works it looks like the others; the others are static. */
+.pmark, .smark, .kmark, .hmark {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
-  height: 18px; border-radius: 5px;
+  width: 18px; height: 18px; padding: 0; border: 0; border-radius: 5px;
   background: var(--sunken); color: var(--text-2);
 }
-.smark { width: 18px; }
-.smark .ic { width: 13px; height: 13px; }
-.kmark { padding: 0 5px; font-size: 11px; line-height: 1; }
-
-.adb {
-  display: flex; align-items: center; gap: 8px;
-  height: 30px; padding: 0 2px 0 10px;
-  border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--surface-2);
+.pmark { cursor: pointer; }
+.pmark.tone-warn, .pmark.tone-err { background: var(--tb); color: var(--tf); }
+.pmark:hover { box-shadow: inset 0 0 0 1px var(--td, var(--text-3)); }
+.pmark:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.pmark .ic, .hmark .ic { width: 12px; height: 12px; }
+.smark, .kmark { font-size: 13px; font-weight: 600; line-height: 1; }
+/* A letter is centred on its capitals, not on its line box: the font leaves more room above the capitals than below the
+   baseline, so a flex-centred G sat 1.5px low. font-size-adjust fixes the capital height at 10px whatever the font
+   (a 14px size scaled to cap-height 10/14), text-box trims the line to cap height and baseline, and the 4px padding
+   leaves 4px below. The two marks become blocks because text-box does not reach the anonymous box inside a flex
+   container. A browser without either property keeps the flex centring above. */
+@supports (text-box: trim-both cap alphabetic) and (font-size-adjust: cap-height 0.7) {
+  .smark, .kmark {
+    display: block; text-align: center;
+    font-size: 14px; font-size-adjust: cap-height 0.7143;
+    padding-top: 4px;
+    text-box: trim-both cap alphabetic;
+  }
 }
-.adb-label { color: var(--text-3); font-size: 12px; font-weight: 600; letter-spacing: .06em; }
-.adb-addr { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
+/* the card view is the title and one config line: the status line (diagnostics mode) is the list view's */
+.grid:not(.is-list) .card-sub { display: none; }
 
-.notes { display: flex; flex-direction: column; gap: 4px; }
-.notes:empty { display: none; }
-.note {
-  display: flex; align-items: flex-start; gap: 8px;
-  padding: 6px 4px 6px 8px; border-radius: var(--r-ctl);
-  background: var(--tb); color: var(--tf); font-size: 12px; line-height: 1.5;
+.adb-tag {
+  flex: none; height: 20px; padding: 0 7px;
+  border: 0; border-radius: 999px;
+  background: var(--tb); color: var(--tf);
+  font-size: 11px; font-weight: 600; line-height: 1; cursor: pointer;
 }
-.note > .ic { width: 14px; height: 14px; margin-top: 2px; color: var(--td); }
-.note.tone-err > .ic, .note.tone-warn > .ic { color: var(--tf); }
-.note-main { flex: 1; min-width: 0; padding-right: 4px; }
-.note-text { margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.note-adv { color: var(--text-2); }
-.note-links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 2px; }
-.note .link-btn { color: inherit; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); }
-.note .icon-btn.sm { width: 22px; height: 22px; margin: -2px 0; color: inherit; }
+.adb-tag:hover { box-shadow: inset 0 0 0 1px var(--td); }
+.adb { display: none; }
+.adb-addr { color: var(--text-2); white-space: nowrap; font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
 
 .card-actions { display: flex; align-items: center; gap: 4px; padding: 10px 4px 4px; margin-top: auto; }
 
@@ -645,7 +668,7 @@ button { -webkit-tap-highlight-color: transparent; }
 .is-list .card {
   display: grid; align-items: center; align-content: center;
   grid-template-columns: 84px minmax(0, 1fr) 200px 190px 86px auto 32px;
-  grid-template-areas: "pill title cfg adb power view more" "pill sub cfg adb power view more" ". notes notes notes notes notes notes";
+  grid-template-areas: "pill title cfg adb power view more";
   column-gap: 16px; min-height: 56px; padding: 8px 12px 8px 16px;
   border: 0; border-top: 1px solid var(--line); border-radius: 0;
   background: transparent; box-shadow: none;
@@ -653,25 +676,20 @@ button { -webkit-tap-highlight-color: transparent; }
 }
 .is-list .card:first-child { border-top: 0; }
 .is-list .card:hover { background: var(--hover); box-shadow: none; }
-.is-list .screen, .is-list .adb-label, .is-list .card-actions .spacer { display: none; }
-.is-list .card-body, .is-list .card-head, .is-list .card-titles, .is-list .card-actions { display: contents; }
+.is-list .screen, .is-list .adb-tag, .is-list .card-actions .spacer { display: none; }
+.is-list .card-body, .is-list .card-head, .is-list .card-actions { display: contents; }
 .is-list .pill { grid-area: pill; justify-self: start; margin: 0; }
-.is-list .card-tline { grid-area: title; align-self: end; }
-.is-list .card-sub { grid-area: sub; align-self: start; }
-.is-list .card-cfg { grid-area: cfg; margin: 0; }
-.is-list .adb { grid-area: adb; height: auto; padding: 0; gap: 4px; border: 0; background: none; }
-.is-list .adb-addr { flex: 0 1 auto; font-size: 12px; color: var(--text-2); }
+.is-list .card-titles { grid-area: title; }
+.is-list .card-meta { grid-area: cfg; margin: 0; }
+.is-list .adb { grid-area: adb; display: flex; align-items: center; gap: 4px; }
 .is-list .act-power { grid-area: power; }
 .is-list .act-view { grid-area: view; }
 .is-list .act-more { grid-area: more; }
-.is-list .notes { grid-area: notes; margin-top: 4px; }
-.is-list .note { padding: 4px 4px 4px 8px; }
-.is-list .note-text { -webkit-line-clamp: 1; }
 .is-list .card.is-busy .card-sub:not(.card-lmsg) { display: none; }
 .is-list .card.is-busy .card-lmsg { display: block; }
 /* a boot with known progress: a short bar under the name column (an indeterminate one adds nothing to the spinner) */
 .is-list .card.is-busy .card-lbar {
-  display: block; position: absolute; grid-column: 2 / 3; grid-row: 1 / 3;
+  display: block; position: absolute; grid-area: title;
   left: 0; right: auto; top: auto; bottom: -5px; width: min(100%, 240px); height: 3px;
 }
 .is-list .card.is-busy .card-lbar.indet { display: none; }
@@ -687,7 +705,6 @@ button { -webkit-tap-highlight-color: transparent; }
 .sk-line { height: 12px; }
 .sk-title { height: 16px; width: 46%; }
 .sk-sub { height: 12px; width: 64%; margin-top: -2px; }
-.sk-adb { height: 30px; }
 .sk-btn { height: 32px; width: 86px; border-radius: var(--r-ctl) !important; }
 .sk-text { display: inline-block; width: 64px; height: 12px; vertical-align: middle; }
 .is-list .skel { display: flex; align-items: center; gap: 16px; }
@@ -764,6 +781,7 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
 
 .menu {
   position: fixed; z-index: 900; min-width: 196px; padding: 6px;
+  max-width: calc(100vw - 16px);
   border: 1px solid var(--line-2); border-radius: var(--r-card);
   background: var(--raised); box-shadow: var(--shadow-3);
   animation: menu-in .14s var(--ease);
@@ -772,9 +790,9 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
 .menu.up { transform-origin: bottom right; }
 .menu-item {
   display: flex; align-items: center; gap: 10px;
-  width: 100%; height: 32px; padding: 0 10px;
+  width: 100%; min-height: 32px; padding: 4px 10px;
   border: 0; border-radius: 8px; background: transparent; color: var(--text);
-  font-size: 13px; font-weight: 400; text-align: left; white-space: nowrap; cursor: pointer;
+  font-size: 13px; font-weight: 400; text-align: left; cursor: pointer;
 }
 .menu-item > .ic { color: var(--text-3); }
 .menu-item:hover, .menu-item:focus-visible { background: var(--hover); outline: none; }
@@ -783,7 +801,7 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
 .menu-item[aria-disabled="true"]:hover { background: transparent; }
 .menu-item.danger, .menu-item.danger > .ic { color: var(--err); }
 .menu-item.danger:hover { background: var(--err-bg); }
-.menu-hint { margin-left: auto; padding-left: 16px; color: var(--text-3); font-size: 12px; }
+.menu-hint { margin-left: auto; padding-left: 16px; color: var(--text-3); font-size: 12px; text-align: right; }
 .menu-sep { height: 1px; margin: 4px; background: var(--line); }
 
 /* ---- dialogs ---------------------------------------------------------------------------------------------- */
@@ -1041,6 +1059,7 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
 .jobs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .job { padding: 12px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--inset); }
 .job-head { display: flex; align-items: center; gap: 10px; }
+.job.is-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .job-ic { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: var(--sunken); color: var(--text-2); flex: none; }
 .job-ic .ic { width: 17px; height: 17px; }
 .job-titles { flex: 1; min-width: 0; }
@@ -1170,9 +1189,9 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
 @media (max-width: 1040px) {
   .is-list .card {
     grid-template-columns: 84px minmax(0, 1fr) 190px 86px auto 32px;
-    grid-template-areas: "pill title adb power view more" "pill sub adb power view more" ". notes notes notes notes notes";
+    grid-template-areas: "pill title adb power view more" ". notes notes notes notes notes";
   }
-  .is-list .card-cfg { display: none; }
+  .is-list .card-meta { display: none; }
   .is-list .skel .sk-cfg { display: none; }
 }
 @media (max-width: 760px) {
@@ -1183,6 +1202,13 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
   .tchip .lbl, .brand-ver { display: none; }
   .fields, .select-row { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
   .f-label { padding-top: 10px; }
+}
+@media (max-width: 640px) {
+  .is-list .card {
+    grid-template-columns: 84px minmax(0, 1fr) 145px 86px 32px 32px;
+    column-gap: 8px;
+  }
+  .is-list .act-view { gap: 0; padding: 0; font-size: 0; }
 }
 
 /* the boot screen of the viewer (js/bootview.js): drawn on a canvas, the same picture as the emulator window's (internal/bootscreen) */

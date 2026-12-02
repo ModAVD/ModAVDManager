@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"modavd/internal/adb"
-	"modavd/internal/avd"
 	"modavd/internal/emu"
 	"modavd/internal/errs"
 )
@@ -41,7 +40,10 @@ type shotEntry struct {
 	at     time.Time
 	flight *shotCall
 	// shmSkip: no shared-memory attempt before this time (the last one failed: library absent, sharing off, old emulator)
-	shmSkip time.Time
+	shmSkip          time.Time
+	rotation         *shotRotation
+	rotationRetry    time.Time
+	rotationRevision uint64
 }
 
 type shotCall struct {
@@ -73,6 +75,9 @@ func (c *shotCache) entry(i int) *shotEntry {
 
 func (c *shotCache) forget(i int) {
 	c.mu.Lock()
+	if e := c.by[i]; e != nil && e.rotation != nil {
+		e.rotation.cancel()
+	}
 	delete(c.by, i)
 	c.mu.Unlock()
 }
@@ -126,14 +131,15 @@ func (s *server) capture(i int, e *shotEntry, call *shotCall) {
 	defer cancel()
 	s.shots.mu.Lock()
 	skip := time.Now().Before(e.shmSkip)
+	revision := e.rotationRevision
 	s.shots.mu.Unlock()
-	data, src, shmFailed, err := s.captureOnce(ctx, i, skip)
+	data, src, shmFailed, err := s.captureOnce(ctx, i, e, skip)
 	s.shots.mu.Lock()
 	e.flight = nil
 	if shmFailed {
 		e.shmSkip = time.Now().Add(shmRetry)
 	}
-	if err == nil {
+	if err == nil && (src != shotSourceShm || revision == e.rotationRevision) {
 		e.data, e.src, e.at = data, src, time.Now()
 	}
 	s.shots.mu.Unlock()
@@ -148,20 +154,15 @@ func notBooted(i int) error {
 
 // captureOnce takes the frame from the emulator's shared memory when it can (unless skipShm), else from adb screencap.
 // shmFailed: the shared-memory attempt was made and failed, so the caller holds the next ones back for a while.
-func (s *server) captureOnce(ctx context.Context, i int, skipShm bool) (data []byte, src string, shmFailed bool, err error) {
+func (s *server) captureOnce(ctx context.Context, i int, e *shotEntry, skipShm bool) (data []byte, src string, shmFailed bool, err error) {
 	// A recent list that says offline saves an adb call (which would also start the private adb server).
 	if in, ok := s.hub.cachedInstance(i, statusMaxAge); ok && !in.Running {
 		return nil, "", false, notBooted(i)
 	}
 	if !skipShm && s.frame != nil {
-		if png, ferr := s.frame(s.root.Dir, s.mgr.Serial(i)); ferr == nil && bytes.HasPrefix(png, pngSignature) {
-			// a portrait instance's shared frame is the wide canvas, not turned (adb screencap is)
-			if in, gerr := avd.Get(s.root, i); gerr == nil && in.Orientation() == avd.OrientationPortrait {
-				png, ferr = turnPortrait(png)
-			}
-			if ferr == nil {
-				return png, shotSourceShm, false, nil
-			}
+		png, ferr := s.captureSharedFrame(i, e)
+		if ferr == nil {
+			return png, shotSourceShm, false, nil
 		}
 		shmFailed = true
 	}
@@ -170,6 +171,30 @@ func (s *server) captureOnce(ctx context.Context, i int, skipShm bool) (data []b
 		src = shotSourceAdb
 	}
 	return data, src, shmFailed, err
+}
+
+// captureSharedFrame reads the shared frame and turns it upright: by the guest's display rotation when the watcher
+// knows it, else by the instance's setting (fallbackShotRotation; never waiting for the watcher, never adb for it).
+// The watcher starts only once a shared frame was read: an instance without shared memory stays on adb screencap and
+// gets no adb shell for it. A rotation that changes while the frame is read is tried once more; capture does not keep
+// a frame whose rotation changed meanwhile.
+func (s *server) captureSharedFrame(i int, e *shotEntry) ([]byte, error) {
+	for attempt := 0; ; attempt++ {
+		before, knownBefore := s.currentShotRotation(e)
+		frame, err := s.frame(s.root.Dir, s.mgr.Serial(i))
+		if err != nil {
+			return nil, err
+		}
+		rotation, known := s.shotRotationFor(i, e)
+		if known && (!knownBefore || before != rotation) && attempt == 0 {
+			continue
+		}
+		angle := rotation.angle
+		if !known {
+			angle = s.fallbackShotRotation(i, frame)
+		}
+		return frame.png(angle)
+	}
 }
 
 func (s *server) captureAdb(ctx context.Context, i int) ([]byte, error) {

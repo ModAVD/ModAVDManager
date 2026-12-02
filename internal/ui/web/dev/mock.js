@@ -1,4 +1,4 @@
-// Mock backend for design work: ?mock=normal|empty|notready|busy|many replaces fetch('/api/…') and EventSource with
+// Mock backend for design work: ?mock=normal|empty|notready|busy|many|headless|states replaces fetch('/api/…') and EventSource with
 // an in-memory fake that follows internal/ui/API.md. Extra params: drop=1 (the event stream drops after 1.5 s and
 // stays down), offline=1 (it never connects), shotfail=1 (every screenshot answers 500), diag=components-error|components-fail
 // (component status request or fetch fails), store=download|import (the root has the Google Play Store's five files,
@@ -8,7 +8,8 @@
 // components missing and no hardware virtualization; only the components missing; a hint only; no hardware virtualization
 // and a hint, the components there) with the scenario's instances, createfail=1 (one more instance left 新建失败 with no
 // task behind it, as if created from the command line),
-// locale=real (GET / PUT /api/locale go to the real server, so the page can be seen in English). window.__mockShots counts
+// locale=real (GET / PUT /api/locale go to the real server, so the page can be seen in English; the instances are still the
+// mock's). window.__mockShots counts
 // screenshot requests per instance. Never used in production: the server does not serve /dev/.
 // Screens are drawn on a canvas: abstract shapes only, no real game content.
 
@@ -50,7 +51,7 @@ function mk(i, title, o = {}) {
   const initialized = o.initialized !== false;
   const inst = {
     index: i, name: 'mas_' + i, title: title || 'mas_' + i, status: st,
-    running: st !== 'offline', booted: st === 'online', busy: st === 'starting' ? 'starting' : '',
+    running: st !== 'offline', window: st !== 'offline' && !o.headless, diagnostics: !!o.diag, booted: st === 'online', busy: st === 'starting' ? 'starting' : '',
     pid: st !== 'offline' ? 9000 + i * 1371 : 0,
     started_at: st !== 'offline' ? iso(now() - (o.upMin || 30) * 60000) : '',
     serial: 'emulator-' + console, adb_address: '127.0.0.1:' + (console + 1),
@@ -63,13 +64,13 @@ function mk(i, title, o = {}) {
     path: `${ROOT}\\avd\\mas_${i}.avd`,
     app_proxy: null,
     // the execution bridge (off | pending | installed | unknown) and the Google Play Store's record
-    bridge: o.bridge || (initialized ? 'installed' : 'pending'), play_store: !!o.store, play_store_partial: false, gles32: false,
+    bridge: o.bridge || (initialized ? 'installed' : 'pending'), kernelsu: !!o.ksu, play_store: !!o.store, play_store_partial: false, gles32: false,
     // the data disk on the host and /data after the last boot (API.md 数据盘); o.ds overrides
     data_space: { free_bytes: initialized ? 200 * 2 ** 30 : 0, total_bytes: initialized ? (o.disk || 256) * 2 ** 30 : 0,
       checked_at: initialized ? iso(now() - 3600000) : '', low: false, host_bytes: initialized ? 23 * 2 ** 30 : 2 ** 30, host_free_bytes: 400 * 2 ** 30,
       state: '', message: '', advice: '', ...(o.ds || {}) },
   };
-  Object.defineProperty(inst, '_', { value: { scene: o.scene ?? i, mode: 'game', win: false, fail: o.fail || null, logs: initialized || st !== 'offline', tap: null }, enumerable: false });
+  Object.defineProperty(inst, '_', { value: { scene: o.scene ?? i, mode: 'game', win: false, fail: o.fail || null, proxyErr: !!o.proxyErr, logs: initialized || st !== 'offline', tap: null }, enumerable: false });
   db.insts.set(i, inst);
   if (o.proxy) setProxy(inst, { enabled: true, server: 'socks5://10.0.2.2:7890', apps: o.proxy });
   return inst;
@@ -97,7 +98,7 @@ function proxyActive(inst) {
 function proxyMark(inst) {
   if (!proxyActive(inst) || inst.status !== 'online' || inst.busy) return null;
   const s = inst._.proxy;
-  if (db.proxyfail && inst.index === 0) return { index: inst.index, tone: 'err', text: '代理连不上（名单里的应用现在断网）：127.0.0.1:7890 上没有程序在听' };
+  if ((db.proxyfail && inst.index === 0) || inst._.proxyErr) return { index: inst.index, tone: 'err', text: '代理连不上（名单里的应用现在断网）：127.0.0.1:7890 上没有程序在听' };
   const missing = s.apps.filter((p) => !PKGS.some((k) => k.package === p)).length;
   return { index: inst.index, tone: 'ok', text: `已生效：${s.apps.length} 个应用${missing ? `（${missing} 个还没装）→ ` : ' → '}${s.server}` };
 }
@@ -152,6 +153,57 @@ function setup(sc) {
     mk(9, '公主连结', { status: 'offline', mem: 5120, cpu: 4, bridge: 'off', ds: { host_free_bytes: 12 * 2 ** 30,
       state: 'host_low', message: '宿主盘只剩 12.0 GB：自动扩盘的数据盘随写入增长，宿主盘满了游戏会写不进去', advice: '腾出宿主盘的空间' } });
     longStart(3, 9);
+    return;
+  }
+  // headless: the card marks (no window, the Google Play Store, diagnostics mode, a long name) side by side, for the card height check
+  if (sc === 'headless') {
+    mk(0, '明日方舟 · 主号', { status: 'online', upMin: 133, scene: 0, store: true, headless: true });
+    mk(1, '星穹铁道', { status: 'online', upMin: 58, scene: 3, headless: true });
+    mk(2, '重返未来 1999', { status: 'online', upMin: 61, scene: 2 });
+    mk(3, '蔚蓝档案', { status: 'offline' });
+    mk(4, '日常备用', { status: 'online', upMin: 20, scene: 1, diag: true });
+    mk(5, '终末地 · 三标记', { status: 'online', upMin: 44, scene: 0, store: true, ksu: true, headless: true });
+    mk(6, 'Arknights Daily Main Account With A Very Long Name', { status: 'online', upMin: 9, scene: 0, store: true, headless: true });
+    // all four marks, and a proxy mark in its error state (red)
+    mk(7, '星铁 · 四标记', { status: 'online', upMin: 31, scene: 3, store: true, ksu: true, headless: true, proxy: ['com.miHoYo.hkrpg'] });
+    mk(8, '蔚蓝档案 · 代理出错', { status: 'online', upMin: 12, scene: 2, proxy: ['com.example.globalgame'], proxyErr: true });
+    // the card view leaves 运行中 and 已关机 out and puts the marks at the right end; 开机中 and 开机失败 keep their label,
+    // with the marks on its left
+    mk(9, '重返未来 · 开机中', { status: 'starting', upMin: 0.3, scene: 2, store: true, headless: true, proxy: ['com.example.globalgame'] });
+    longStart(9, 12, true);
+    mk(10, '终末地 · G 和代理', { status: 'offline', store: true, proxy: ['com.miHoYo.hkrpg'] });
+    oldJob('start', 10, 'failed', 140, 2, { error: { code: MEM_FAIL[0], message: MEM_FAIL[1], advice: MEM_FAIL[2] } });
+    return;
+  }
+  // states: every state a card can be in, for the card height check (a failed boot, a failed create, software
+  // rendering, a full data disk, a first start that is not done yet): all of them are the same height
+  if (sc === 'states') {
+    db.check = 'warn';
+    const HOST_LOW = { host_free_bytes: 12 * 2 ** 30, state: 'host_low', message: '宿主盘只剩 12.0 GB：自动扩盘的数据盘随写入增长，宿主盘满了游戏会写不进去', advice: '腾出宿主盘的空间' };
+    const DISK_LOW = { free_bytes: 1932735283, total_bytes: 47 * 2 ** 30, low: true, state: 'low', message: '数据盘只剩 1.8 GB（共 47.0 GB）',
+      advice: '改成自动扩盘：modavd set 5 --data-gb auto；或者改大：modavd set 5 --data-gb 72（下次开机生效）' };
+    mk(0, '明日方舟 · 主号', { status: 'online', upMin: 133, scene: 0 });
+    mk(1, '星穹铁道', { status: 'offline' });
+    mk(2, '重返未来 · 开机失败', { status: 'offline' });
+    oldJob('start', 2, 'failed', 140, 2, { error: { code: MEM_FAIL[0], message: MEM_FAIL[1], advice: MEM_FAIL[2] } });
+    mk(3, '终末地 · 新建失败（命令行建的）', { status: 'offline', initialized: false });
+    Object.assign(db.insts.get(3), { status: 'create_failed', running: false, window: false, pid: 0, started_at: '', booted: false, busy: '',
+      creation_error: '后台开机做初始化时模拟器退出了（退出码 1）', creation_log: ROOT + '\\logs\\mas_3-20261201-221500.log' });
+    mk(4, '日常备用 · 软件渲染', { status: 'online', upMin: 7, scene: 1, sw: true, mem: 3072, cpu: 2, fps: 30 });
+    mk(5, '碧蓝航线 · 数据盘快满', { status: 'offline', mem: 4096, cpu: 4, fps: 30, disk: 48, ds: DISK_LOW });
+    mk(6, '公主连结 · 宿主盘不足', { status: 'offline', mem: 5120, cpu: 4, bridge: 'off', ds: HOST_LOW });
+    mk(7, '', { status: 'offline', initialized: false, disk: 32 });
+    mk(8, '蔚蓝档案 · 开机中', { status: 'starting', upMin: 0.3, scene: 2 });
+    longStart(8, 18, true);
+    // the worst case: a failed boot with a long reason, software rendering and a nearly full disk at once
+    mk(9, 'Arknights Daily Main Account With A Very Long Name', { status: 'offline', sw: true, store: true, disk: 48, ds: DISK_LOW, fail: MEM_FAIL });
+    oldJob('start', 9, 'failed', 60, 2, { error: { code: MEM_FAIL[0], message: MEM_FAIL[1], advice: MEM_FAIL[2] } });
+    mk(10, '新建失败 · 有任务', { status: 'offline', initialized: false });
+    Object.assign(db.insts.get(10), { status: 'create_failed', running: false, window: false, pid: 0, started_at: '', booted: false, busy: '',
+      creation_error: '新建时开机超时（1200 秒）' });
+    oldJob('create', 10, 'failed', 300, 1200, { error: { code: 'timeout', message: '新建时开机超时（1200 秒）', advice: '点「重试初始化」再做一次' } });
+    mk(11, '日常 · 已关机', { status: 'offline' });
+    oldJob('stop', 11, 'done', 3600, 9, { result: { index: 11, name: 'mas_11', method: 'graceful', synced: true, seconds: 8.6, warnings: [] } });
     return;
   }
   if (sc === 'busy') {
@@ -542,6 +594,7 @@ function startSeq(inst, j, window) {
     [500, () => {
       Object.assign(inst, { status: 'starting', running: true, busy: 'starting', pid: 10000 + Math.floor(Math.random() * 9000), started_at: iso() });
       inst._.win = !!window;
+      inst.window = !!window;
       inst._.logs = true;
       step(j, 'launch', `实例 ${i} 的模拟器已拉起（pid ${inst.pid}），等安卓开机`, 50);
     }],
@@ -574,6 +627,7 @@ function finishStop(inst, j, force) {
   Object.assign(inst, { status: 'offline', running: false, booted: false, busy: '', pid: 0, started_at: '' });
   inst.screencap.shm_ready = false;
   inst._.win = false;
+  inst.window = false;
   finishJob(j, { index: inst.index, name: inst.name, method: force ? 'force' : 'graceful', synced: true, seconds: force ? 1.2 : 6.4, warnings: [] });
 }
 
@@ -1304,6 +1358,7 @@ export function install(scenario, params) {
   if (['none', 'ready', 'download'].includes(params.get('ksu'))) db.ksu = params.get('ksu');
   db.storefail = params.get('storefail') === '1';
   db.nogsf = params.get('nogsf') === '1';
+  db.realLocale = params.get('locale') === 'real';
   window.__mockShots = {};
   setup(scenario);
   // createfail=1: one more instance left 新建失败 with no task of this manager behind it (created from the command line)
@@ -1320,7 +1375,7 @@ export function install(scenario, params) {
   const real = window.fetch.bind(window);
   window.fetch = (input, init = {}) => {
     const url = new URL(typeof input === 'string' ? input : input.url, location.href);
-    if (!url.pathname.startsWith('/api/') || (params.get('locale') === 'real' && url.pathname === '/api/locale')) return real(input, init);
+    if (!url.pathname.startsWith('/api/') || (db.realLocale && url.pathname === '/api/locale')) return real(input, init);
     return handle(url, init);
   };
   window.EventSource = MockEventSource;

@@ -558,6 +558,9 @@ func newHarness(t *testing.T, mod func(*Options)) *harness {
 	}
 	s.pollEvery = 50 * time.Millisecond
 	s.stopWait = 2 * time.Second
+	// the rotation watcher would dial the temporary root's adb server port, which defaults to the production one
+	// (20050); a test that needs rotations sets its own
+	s.readDisplayRotation = func(context.Context, int, string, func(displayRotation)) {}
 	h.s = s
 	h.ts = httptest.NewUnstartedServer(s)
 	s.port = h.ts.Listener.Addr().(*net.TCPAddr).Port

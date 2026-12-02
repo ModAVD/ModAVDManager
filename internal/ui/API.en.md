@@ -62,7 +62,7 @@ HTTP 4xx / 5xx with the body `{"error":{"code":"…","message":"…","advice":"�
 | POST | `/api/instances/{i}/gles32-off` | `{}` | 202 `Job` (`kind` is `gles32-off`): removes the line written above; after a cold boot the instance reports 3.1 again (same as `gles32 <i> off`); the result is a `GLES32Result`. The checks are the same as for `gles32-on` |
 | GET | `/api/instances/{i}/playstore-gsfid` | | `{"index","decimal","hex"}`: the GSF ID of a running instance (same as `modavd playstore <i> gsfid --json`; the decimal form is what GSF records, the hex form is the same number, with negative numbers in two's complement); takes a few seconds. Used to register at https://www.google.com/android/uncertified/. If the instance is not running (according to the latest list) or a job is running on it, it is 409 `busy`; if there is no ID yet it is 422 `not_ready` with `details.reason` `no_gsf_id` (stay online for a minute or two and try again) |
 | POST | `/api/instances/{i}/input` | `{type:"tap", x, y}` (the coordinates are in the pixels this instance displays (1280×720 or 1920×1080, with width and height swapped in portrait)) or `{type:"key", key:"back"\|"home"\|"recents"}` | `{}` |
-| GET | `/api/instances/{i}/screenshot` | | `image/png` (`adb exec-out screencap -p`), `Cache-Control: no-store`; 409 if the instance is not running |
+| GET | `/api/instances/{i}/screenshot` | | `image/png` in the current display orientation (a shared-memory frame is turned by the instance's orientation setting while the guest's rotation is not known yet), `X-Shot-Source: shm` for shared memory or `adb` for `adb exec-out screencap -p`, `Cache-Control: no-store`; 409 if the instance is not running |
 | GET | `/api/instances/{i}/log?kind=emulator\|logcat&lines=300` | | `text/plain; charset=utf-8`, the tail of the newest log; 404 if there is none |
 | GET | `/api/instances/{i}/proxy` | | `ProxyView`, see below |
 | PUT | `/api/instances/{i}/proxy` | `{enabled?: bool, server?: string, apps?: [string]}` | `ProxyView`: the items given are replaced with the new values, the ones not given stay unchanged; giving no item at all returns 400 `usage`. `server` may omit the protocol (it is detected) or be `auto` (take this computer's proxy settings); when it is turned on for the first time without an address, `auto` is used as well. If the address cannot be probed, 502 `proxy_unavailable`. If the instance is running, it takes effect immediately and returns within a few seconds |
@@ -189,7 +189,7 @@ Some games require GLES 3.2 in their manifest, and the Play store judges ModAVD 
   - After every boot the guest's `/data` free space is read once (`free_bytes` / `total_bytes`, `checked_at` is when); less than 5 GB or less than 10% free, read at the current size, is `low`.
   - `host_bytes`: what the data disk files actually take on the host (sparse: only what was written); `host_free_bytes`: free space of the volume they are on. `-1` when unknown.
   - `state`: `""` (nothing to tell), `low` (the data disk is almost full), `host_low` (automatic data disk and less than 20 GB free on the host volume).
-  - `message` and `advice` are a sentence for people (Chinese) and a suggestion with the command; empty when `state` is `""`. The card shows them as a warning.
+  - `message` and `advice` are a sentence for people (Chinese) and a suggestion with the command; empty when `state` is `""`. The manager writes them on the instance name's hover text on the card (one line each); the card has no box for them.
 
 ### Language and time zone on Windows, `RegionalResult`
 
