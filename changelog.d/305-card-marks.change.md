@@ -1,2 +1,2 @@
-卡片上的 KernelSU 和代理标记改成和商店一样的小方块：KernelSU 写字母 K，代理只留盾牌图标 (ModAVD/ModAVD#305)
-KernelSU and proxy marks on cards are small squares like the store's: a K for KernelSU, a lone shield for the proxy
+卡片上的标记改成小方块：代理用分流箭头、KernelSU 写 K，靠右排；运行中、已关机不再写字 (ModAVD/ModAVD#305)
+Card marks are small squares at the right: a fork arrow for the proxy, K for KernelSU; no Running or Shut down label

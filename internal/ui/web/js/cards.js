@@ -148,16 +148,25 @@ function makeCard(i) {
   // The marks after the instance name are single-glyph blocks. The rule (the styles are in app.css, with the same text):
   //  - A mark is an 18px square with exactly one capital letter (10px cap height, 4px above and 4px below at 1x) or one
   //    12px icon in it. No words, no second letter; what it means goes in its title and aria-label.
-  //  - Today: shield = 按应用走代理, G = Google Play 商店, K = KernelSU, monitor with a slash = 无头 (headless).
+  //  - Today: split arrow (one line that forks into two arrows) = 按应用走代理, G = Google Play 商店, K = KernelSU,
+  //    monitor with a slash = 无头 (headless).
   //  - Order: marks that are always there come first; marks that come and go with the run state come last, so one
   //    appearing never pushes the others.
+  //  - In the card view the marks sit at the right end of the title line (the name takes the rest of the width), where
+  //    the status label is; when the label is shown the marks are right next to it, on its left. The list view keeps
+  //    them after the name.
+  //  - The card view does not write 运行中 or 已关机: the screen (or the 未开机 placeholder) and the power button already
+  //    say it. The status label shows only for the states in between and the failed ones (开机中, 关机中, 新建中,
+  //    开机失败, 新建失败); for the other two it stays in the DOM for screen readers only (.pill-quiet). The list view
+  //    always shows it (it has a status column). 诊断模式 is on the name's hover text in the card view.
   //  - The card view is the title and one config line. A new state is another single-glyph block or a hover text, not a
-  //    word and not a line.
-  //  - The shield (pmark) is a single-glyph block too: an icon-only button that opens the 按应用走代理 dialog. It is the
-  //    only mark that is clickable and the only one with a state colour (tone-* sets its background and icon colour).
-  // 按应用走代理 is on: the mark opens its dialog; red when the guest says it is not working (title and aria-label are
-  // set in updateCard)
-  c.pmark = btn('pmark', icon('shield'), () => openProxy(i), { hidden: true });
+  //    word and not a line; the label showing or not never changes the card's height.
+  //  - The split arrow (pmark) is a single-glyph block too: an icon-only button that opens the 按应用走代理 dialog. It is
+  //    the only mark that is clickable and the only one that can carry a state colour, and only when something is wrong:
+  //    it looks like the other marks while the proxy works (tone ok) or has nothing to report yet (tone info), and takes
+  //    tone-warn / tone-err when the guest says part of it does not work.
+  // 按应用走代理 is on: the mark opens its dialog (title and aria-label are set in updateCard)
+  c.pmark = btn('pmark', icon('split'), () => openProxy(i), { hidden: true });
   // the Google Play Store is in (InstanceInfo.play_store): a mark only; adding and removing it are in 更多操作
   const store = t('已装 Google Play 商店');
   c.smark = h('span', { class: 'smark', role: 'img', title: store, 'aria-label': store, hidden: true, text: 'G' });
@@ -218,11 +227,12 @@ function updateCard(c, inst) {
   c.el.dataset.status = v.key;
   setText(c.title, name);
   const id = [t('编号 {index}', { index: inst.index }), inst.name].filter(Boolean).join(' · ');
-  c.title.title = ownTitle(inst) ? id + '\n' + name : id;
+  // diagnostics mode: the list view writes it under the name; the card view has no such line and, while running, no
+  // status label either, so it is a line on the name's hover text (and in the status name screen readers read)
+  const diag = inst.diagnostics ? t('诊断模式') : '';
+  c.title.title = [id, ownTitle(inst) && name, diag].filter(Boolean).join('\n');
   const headless = inst.running && inst.window === false && v.key !== 'creating';
   c.hmark.hidden = !headless;
-  // diagnostics mode: the list view writes it under the name; the card view has no such line, so the status label carries it
-  const diag = inst.diagnostics ? t('诊断模式') : '';
   c.sub.hidden = !diag;
   setText(c.sub, diag);
   setText(c.cfg, cfgText(inst.config, inst.data_space));
@@ -236,7 +246,8 @@ function updateCard(c, inst) {
   if (cp != null) pt = t('新建中 {pct}%', { pct: Math.floor(cp) });
   if (v.key === 'error') pt = FAIL[v.failed.kind];
   setText(c.pillText, pt);
-  attr(c.pill, 'class', 'pill tone-' + tone);
+  // the card view leaves 运行中 and 已关机 out (screen and power button say it); the label stays for screen readers
+  attr(c.pill, 'class', 'pill tone-' + tone + (v.key === 'online' || v.key === 'offline' ? ' pill-quiet' : ''));
   attr(c.pill, 'title', diag);
   attr(c.pill, 'role', diag && 'img');
   attr(c.pill, 'aria-label', diag && pt + ' · ' + diag);
@@ -254,7 +265,8 @@ function updateCard(c, inst) {
   const pm = markOf(inst);
   c.pmark.hidden = !pm;
   if (pm) {
-    attr(c.pmark, 'class', 'pmark tone-' + pm.tone);
+    // only a problem takes a state colour; ok and info look like the other marks
+    attr(c.pmark, 'class', 'pmark' + (pm.tone === 'warn' || pm.tone === 'err' ? ' tone-' + pm.tone : ''));
     c.pmark.title = t('按应用走代理：{text}', { text: pm.text });
     attr(c.pmark, 'aria-label', c.pmark.title);
   }
@@ -377,7 +389,7 @@ function menuItems(c) {
     { label: t('打开目录'), icon: 'folder', run: () => A.openFolder('instance', i) },
     { sep: true },
     { label: t('设置…'), icon: 'sliders', disabled: fresh, run: () => openSettings(i) },
-    { label: t('按应用走代理…'), icon: 'shield', disabled: fresh, run: () => openProxy(i) },
+    { label: t('按应用走代理…'), icon: 'split', disabled: fresh, run: () => openProxy(i) },
     { label: t('删除…'), icon: 'trash', danger: true, disabled: running || busy, hint: running || busy ? t('先关机') : '', run: () => openDelete(i) },
   ];
 }

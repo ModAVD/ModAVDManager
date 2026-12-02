@@ -163,6 +163,12 @@ function setup(sc) {
     // all four marks, and a proxy mark in its error state (red)
     mk(7, '星铁 · 四标记', { status: 'online', upMin: 31, scene: 3, store: true, ksu: true, headless: true, proxy: ['com.miHoYo.hkrpg'] });
     mk(8, '蔚蓝档案 · 代理出错', { status: 'online', upMin: 12, scene: 2, proxy: ['com.example.globalgame'], proxyErr: true });
+    // the card view leaves 运行中 and 已关机 out and puts the marks at the right end; 开机中 and 开机失败 keep their label,
+    // with the marks on its left
+    mk(9, '重返未来 · 开机中', { status: 'starting', upMin: 0.3, scene: 2, store: true, headless: true, proxy: ['com.example.globalgame'] });
+    longStart(9, 12, true);
+    mk(10, '终末地 · G 和代理', { status: 'offline', store: true, proxy: ['com.miHoYo.hkrpg'] });
+    oldJob('start', 10, 'failed', 140, 2, { error: { code: MEM_FAIL[0], message: MEM_FAIL[1], advice: MEM_FAIL[2] } });
     return;
   }
   if (sc === 'busy') {

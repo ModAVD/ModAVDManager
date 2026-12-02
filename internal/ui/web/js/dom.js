@@ -83,6 +83,8 @@ const I = {
   folder: '<path d="M3.75 7.5A2.25 2.25 0 0 1 6 5.25h3.1c.6 0 1.17.27 1.55.73l1.1 1.27H18a2.25 2.25 0 0 1 2.25 2.25v7.25A2.25 2.25 0 0 1 18 19H6a2.25 2.25 0 0 1-2.25-2.25z"/>',
   screen: '<rect x="3.25" y="4.75" width="17.5" height="11.5" rx="2.25"/><path d="M9 19.5h6M12 16.25v3.25"/>',
   shield: '<path d="M12 3.5l6.75 2.6v5.15c0 4.2-2.8 7.55-6.75 9.25-3.95-1.7-6.75-5.05-6.75-9.25V6.1z"/><path d="M9.2 12.1l1.9 1.9 3.8-3.9"/>',
+  // one road that splits in two, an arrow on each: part of the traffic takes another way (按应用走代理)
+  split: '<path d="M12 20.25v-4.75"/><path d="M12 15.5c0-3.5-6.25-3-6.25-7.25V4M2.75 7l3-3 3 3"/><path d="M12 15.5c0-3.5 6.25-3 6.25-7.25V4M15.25 7l3-3 3 3"/>',
   pulse: '<path d="M3.5 12h3.6l2.4-5.5 5 11 2.4-5.5h3.6"/>',
   refresh: '<path d="M19.25 12a7.25 7.25 0 1 1-2.12-5.13"/><path d="M19.25 4.75v3.5h-3.5"/>',
   window: '<rect x="3.75" y="4.75" width="16.5" height="14.5" rx="2.25"/><path d="M3.75 9h16.5"/>',

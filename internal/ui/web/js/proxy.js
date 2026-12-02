@@ -1,5 +1,5 @@
 // 按应用走代理 (ModAVD/ModAVD#81): the listed apps of an instance go through a proxy, the others direct. The setting
-// is the instance's (GET / PUT /api/instances/{i}/proxy); the shield mark on a running instance's card is the proxy
+// is the instance's (GET / PUT /api/instances/{i}/proxy); the split-arrow mark on a running instance's card is the proxy
 // event's (S.proxyMarks), which the server keeps from what the guest says.
 
 import { t, semi, paren } from './i18n.js';

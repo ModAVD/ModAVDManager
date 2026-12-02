@@ -497,7 +497,7 @@ test('clearing the boss key saves an empty one; a taken key on open is marked; n
   assert.equal(label.hidden, true);
 });
 
-test('cards show diagnostics mode on the list line under the name and on the status label', async () => {
+test('cards show diagnostics mode on the list line under the name, on the name\'s hover text and in the status name', async () => {
   const h = await settingsHarness();
   const plain = h.makeCard({ ...h.inst, diagnostics: false });
   assert.equal(plain.title.title, '编号 3 · mas_3');
@@ -505,15 +505,20 @@ test('cards show diagnostics mode on the list line under the name and on the sta
   assert.equal(plain.sub.hidden, true);
   assert.ok(!plain.pill.getAttribute('title'));
   assert.ok(!plain.pill.getAttribute('aria-label'));
-  h.patchCard(plain, { ...h.inst, title: 'Arknights Daily Main Account' });
+  h.patchCard(plain, { ...h.inst, title: 'Arknights Daily Main Account', diagnostics: false });
   assert.equal(plain.title.title, '编号 3 · mas_3\nArknights Daily Main Account');
+  // the card view has no status label for running and shut down, so diagnostics mode is a line on the name's hover text
+  h.patchCard(plain, { ...h.inst, title: 'Arknights Daily Main Account' });
+  assert.equal(plain.title.title, '编号 3 · mas_3\nArknights Daily Main Account\n诊断模式');
   for (const status of ['online', 'offline']) {
     const inst = { ...h.inst, status, running: status === 'online' };
     h.patchCard(plain, inst);
+    assert.equal(plain.title.title, '编号 3 · mas_3\n诊断模式');
     assert.equal(plain.sub.textContent, '诊断模式');
     assert.equal(plain.pill.getAttribute('title'), '诊断模式');
     assert.equal(plain.pill.getAttribute('aria-label'), `${plain.pillText.textContent} · 诊断模式`);
     h.patchCard(plain, { ...inst, diagnostics: undefined });
+    assert.equal(plain.title.title, '编号 3 · mas_3');
     assert.equal(plain.sub.hidden, true);
     assert.ok(!plain.pill.getAttribute('title'));
     assert.ok(!plain.pill.getAttribute('aria-label'));
@@ -600,31 +605,89 @@ test('cards mark an instance that has the Google Play Store', async () => {
 });
 
 // ModAVD/ModAVD#305, #315: the marks after the name are single-glyph blocks (the rule is written in cards.js): at most
-// one capital letter or one icon, no words; the meaning is in title and aria-label. The proxy mark is the shield alone.
-test('the proxy mark is a shield button without words, with the state in its title and colour', async () => {
+// one capital letter or one icon, no words; the meaning is in title and aria-label. The proxy mark is the split arrow
+// alone, and looks like the other marks unless something is wrong.
+test('the proxy mark is a split-arrow button without words; only a problem gives it a state colour', async () => {
   const opened = [];
   let mark = { tone: 'ok', text: '已生效：2 个应用 → socks5://10.0.2.2:7890' };
   const h = await settingsHarness({ markOf: () => mark, openProxy: i => opened.push(i) });
-  const c = h.makeCard({ ...h.inst, status: 'online', running: true, app_proxy: { enabled: true, server: 's', apps: 2 } });
+  const proxied = { ...h.inst, status: 'online', running: true, app_proxy: { enabled: true, server: 's', apps: 2 } };
+  const c = h.makeCard(proxied);
   assert.equal(c.pmark.hidden, false);
-  assert.equal(c.pmark.className, 'pmark tone-ok');
+  assert.equal(c.pmark.className, 'pmark', 'working: no state colour, like the other marks');
   assert.equal(c.pmark.textContent, '', 'no words in the mark');
-  assert.equal(c.pmark.childNodes.length, 1, 'the shield icon only');
+  assert.equal(c.pmark.childNodes.length, 1, 'the split-arrow icon only');
   const tip = '按应用走代理：已生效：2 个应用 → socks5://10.0.2.2:7890';
   assert.equal(c.pmark.title, tip);
   assert.equal(c.pmark.getAttribute('aria-label'), tip);
   // still a button: a click opens the dialog of this instance
   c.pmark.dispatch('click');
   assert.deepEqual(opened, [3]);
-  // the colour follows the state, the shape does not
-  mark = { tone: 'err', text: '代理连不上' };
-  h.patchCard(c, { ...h.inst, status: 'online', running: true, app_proxy: { enabled: true, server: 's', apps: 2 } });
-  assert.equal(c.pmark.className, 'pmark tone-err');
-  assert.equal(c.pmark.textContent, '');
-  assert.equal(c.pmark.getAttribute('aria-label'), '按应用走代理：代理连不上');
+  // every tone markOf gives: ok and info are plain; warn and err carry their colour; the shape and words do not change
+  for (const [tone, text, cls] of [['info', '正在问客体里的状态', 'pmark'], ['warn', 'UDP 没试通', 'pmark tone-warn'], ['err', '代理连不上', 'pmark tone-err'], ['ok', '已生效', 'pmark']]) {
+    mark = { tone, text };
+    h.patchCard(c, proxied);
+    assert.equal(c.pmark.className, cls, tone);
+    assert.equal(c.pmark.textContent, '', tone);
+    assert.equal(c.pmark.getAttribute('aria-label'), '按应用走代理：' + text, tone);
+  }
   mark = null;
   h.patchCard(c, { ...h.inst });
   assert.equal(c.pmark.hidden, true);
+});
+
+// The card view writes neither 运行中 nor 已关机 (the screen and the power button say it); the label stays in the DOM for
+// screen readers (.pill-quiet is the sr-only styling, only in the card view), and every other state shows it.
+test('the status label is only for screen readers while running or shut down', async () => {
+  const h = await settingsHarness({ diagnostics: false });
+  const c = h.makeCard({ ...h.inst, status: 'online', running: true });
+  const quiet = cls => cls.split(' ').includes('pill-quiet');
+  assert.equal(c.pillText.textContent, '运行中');
+  assert.ok(quiet(c.pill.className), c.pill.className);
+  h.patchCard(c, { ...h.inst, status: 'offline', running: false });
+  assert.equal(c.pillText.textContent, '已关机');
+  assert.ok(quiet(c.pill.className), c.pill.className);
+  // the states in between, the failed ones and a create in progress show it
+  const failed = { id: 'j9', index: 3, kind: 'start', state: 'failed', created_at: '2026-12-02T10:00:00Z', finished_at: '2026-12-02T10:00:02Z' };
+  for (const [inst, text, jobs] of [
+    [{ ...h.inst, status: 'starting', running: true, busy: 'starting' }, '开机中', []],
+    [{ ...h.inst, status: 'online', running: true, busy: 'stopping' }, '关机中', []],
+    [{ ...h.inst, status: 'creating', running: true }, '新建中', []],
+    [{ ...h.inst, status: 'create_failed', running: false }, '新建失败', []],
+    [{ ...h.inst, status: 'offline', running: false }, '开机失败', [failed]],
+  ]) {
+    h.state.jobs.clear();
+    for (const j of jobs) h.state.jobs.set(j.id, j);
+    h.patchCard(c, inst);
+    assert.equal(c.pillText.textContent, text);
+    assert.ok(!quiet(c.pill.className), `${text}: ${c.pill.className}`);
+    assert.match(c.pill.className, /^pill tone-/);
+  }
+  h.state.jobs.clear();
+  // back to running: quiet again, and the name for screen readers still has the state
+  h.patchCard(c, { ...h.inst, status: 'online', running: true, diagnostics: true });
+  assert.ok(quiet(c.pill.className));
+  assert.equal(c.pill.getAttribute('aria-label'), '运行中 · 诊断模式');
+});
+
+// The styling the tests above rely on, read from the stylesheet: quiet is the sr-only way (not display: none, which
+// would take it from screen readers) and only in the card view; the card head keeps the label's height; the proxy mark
+// is plain unless it carries tone-warn or tone-err; the name takes the width so the marks are at the right end.
+test('the stylesheet hides the quiet status label for the card view only and keeps the card height', async () => {
+  const css = await readFile(new URL('../internal/ui/web/app.css', import.meta.url), 'utf8');
+  const rule = sel => {
+    const i = css.indexOf(sel + ' {');
+    assert.ok(i >= 0, sel);
+    return css.slice(i, css.indexOf('}', i));
+  };
+  const srOnly = rule('.sr-only, .grid:not(.is-list) .pill-quiet');
+  assert.match(srOnly, /position: absolute; width: 1px; height: 1px/);
+  assert.match(srOnly, /clip: rect\(0 0 0 0\)/);
+  assert.doesNotMatch(css, /pill-quiet[^{]*\{[^}]*display: none/);
+  assert.match(rule('.grid:not(.is-list) .card-head'), /min-height: 23px/);
+  assert.match(rule('.grid:not(.is-list) .card-tline .card-title'), /flex: 1/);
+  assert.doesNotMatch(rule('.pmark'), /var\(--tb\)/, 'plain by default');
+  assert.match(rule('.pmark.tone-warn, .pmark.tone-err'), /background: var\(--tb\); color: var\(--tf\)/);
 });
 
 test('every mark after the name is one letter or one icon, never a word', async () => {

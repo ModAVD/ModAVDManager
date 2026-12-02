@@ -239,7 +239,8 @@ button { -webkit-tap-highlight-color: transparent; }
 .num { font-variant-numeric: tabular-nums; }
 .muted { color: var(--text-3); }
 .spacer { flex: 1; }
-.sr-only {
+/* .pill-quiet: the card view's status label for 运行中 and 已关机, kept for screen readers (the list view shows it) */
+.sr-only, .grid:not(.is-list) .pill-quiet {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
   clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
@@ -595,22 +596,34 @@ button { -webkit-tap-highlight-color: transparent; }
 /* the title and, when 按应用走代理 is on, its mark (a button: it opens the dialog) */
 .card-tline { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .card-tline .card-title { min-width: 0; }
+/* Card view: the name takes the rest of the title line, so the marks sit at its right end, where the status label is
+   (left of the label when it shows: the gap to it is the head's 8px). The head keeps the label's height (22px + the
+   label's 1px margin) whether or not the label is in the flow, so the card is the same height in every state. The list
+   view's title is a grid cell: its marks follow the name. */
+.grid:not(.is-list) .card-head { gap: 8px; min-height: 23px; }
+.grid:not(.is-list) .card-tline .card-title { flex: 1; }
 /* Marks after the instance name in the card's title line: one rule for all of them, kept in cards.js next to where they are
    built (the same text is there).
    Every mark is a single-glyph block: 18px square, with exactly one capital letter (10px cap height, 4px above and 4px
    below at 1x) or one 12px icon (3px around it) in it. No words and no second letter; what a mark means goes in its
-   title and aria-label. Today: shield = 按应用走代理, G = Google Play 商店, K = KernelSU, monitor with a slash = 无头 (headless).
+   title and aria-label. Today: split arrow (a line that forks into two arrows) = 按应用走代理, G = Google Play 商店,
+   K = KernelSU, monitor with a slash = 无头 (headless).
    Always-there marks come first, marks that follow the run state come last, so one appearing never pushes the others.
+   In the card view they are at the right end of the title line. The card view does not write 运行中 or 已关机 (the
+   screen and the power button say it): the status label shows only for the states in between and the failed ones, and
+   for the other two it is for screen readers only (.pill-quiet).
    The card view is the title and one config line: a new state is another single-glyph block or a hover text, not a word
-   and not a line. The shield is the only mark that is a button (it opens the proxy dialog) and the only one with a
-   state colour (--tb / --tf from .tone-*); the others are static. */
+   and not a line. The split arrow is the only mark that is a button (it opens the proxy dialog) and the only one that
+   can have a state colour (--tb / --tf from .tone-*), and only when something is wrong (tone-warn, tone-err): while the
+   proxy works it looks like the others; the others are static. */
 .pmark, .smark, .kmark, .hmark {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
   width: 18px; height: 18px; padding: 0; border: 0; border-radius: 5px;
   background: var(--sunken); color: var(--text-2);
 }
-.pmark { background: var(--tb); color: var(--tf); cursor: pointer; }
-.pmark:hover { box-shadow: inset 0 0 0 1px var(--td); }
+.pmark { cursor: pointer; }
+.pmark.tone-warn, .pmark.tone-err { background: var(--tb); color: var(--tf); }
+.pmark:hover { box-shadow: inset 0 0 0 1px var(--td, var(--text-3)); }
 .pmark:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .pmark .ic, .hmark .ic { width: 12px; height: 12px; }
 .smark, .kmark { font-size: 13px; font-weight: 600; line-height: 1; }
