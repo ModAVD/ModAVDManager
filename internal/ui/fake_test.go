@@ -153,13 +153,6 @@ func (b fakeBackend) Info(ctx context.Context, i int) (*emu.InstanceInfo, error)
 	return &in, nil
 }
 
-func (b fakeBackend) Regional(ctx context.Context, i int) (*emu.RegionalResult, error) {
-	if _, err := b.Info(ctx, i); err != nil {
-		return nil, err
-	}
-	return &emu.RegionalResult{Index: i, Supported: true, Config: emu.RegionalConfig{Language: "preserve", TimeZone: "preserve"}}, nil
-}
-
 func (b fakeBackend) Create(ctx context.Context, req emu.CreateRequest) (*emu.InstanceInfo, error) {
 	b.f.mu.Lock()
 	b.f.created = append(b.f.created, req)
@@ -236,6 +229,10 @@ func (b fakeBackend) Update(ctx context.Context, i int, req emu.UpdateRequest) (
 	if req.Diagnostics != nil {
 		in.Diagnostics = *req.Diagnostics
 		applied["diagnostics"] = *req.Diagnostics
+	}
+	if req.Sound != nil {
+		in.Config.Sound = *req.Sound
+		applied["sound"] = string(*req.Sound)
 	}
 	if req.BossKey != nil {
 		key, err := bosskey.Normalize(*req.BossKey)

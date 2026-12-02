@@ -7,16 +7,16 @@ package ui
 import (
 	"net/http"
 	"testing"
-
-	"modavd/internal/emu"
 )
 
+// The page no longer reads Android's current language and time zone (ModAVD/ModAVD#372): the endpoint is gone. The
+// update endpoint still takes both choices, set once at the next cold launch.
 func TestRegionalHTTP(t *testing.T) {
 	h := newHarness(t, nil)
-	var result emu.RegionalResult
-	expect(t, h.do("GET", "/api/instances/3/regional", nil), http.StatusOK, &result)
-	if !result.Supported || result.Config.Language != "preserve" || result.Guest != nil {
-		t.Fatalf("regional: %+v", result)
+	res := h.do("GET", "/api/instances/3/regional", nil)
+	res.Body.Close()
+	if res.StatusCode == http.StatusOK {
+		t.Fatalf("the guest regional read is still served: %d", res.StatusCode)
 	}
 	expect(t, h.do("PATCH", "/api/instances/3", `{"language":"host","time_zone":"Etc/UTC"}`), http.StatusOK, nil)
 	h.f.mu.Lock()

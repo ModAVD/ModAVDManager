@@ -63,7 +63,7 @@ modavd [--root <目录>] [--json] [--quiet] [--verbose] <命令> [参数]
 | `list` | 全部实例和状态 |
 | `info <i>` / `status <i>` | 一台实例的详细信息 / 状态 |
 | `create [--index N] [--title T] [--memory 6G] [--cpu N] [--data-gb auto\|N] [--fps 15\|30\|60] [--resolution 1080\|720] [--dpi auto\|N] [--orientation landscape\|portrait] [--no-bridge] [--timeout 1200]`、`create --resume N` | 新建（数据盘默认自动扩盘，见下），并在后台无头开机一次把初始化做完再关机（见下）。默认带 arm64 执行桥；`--no-bridge` 记下这台不要桥，以后开机也不装。新建的实例不带 Google Play 商店，要的话建好后用 `playstore <i> install`。`--resume N` 重做新建失败的那台的初始化 |
-| `set <i> [--title T] [--memory M] [--cpu N] [--fps 15\|30\|60] [--resolution 1080\|720] [--dpi auto\|N] [--orientation landscape\|portrait] [--data-gb auto\|N] [--diagnostics on\|off] [--sound on\|off] [--app-keepalive on\|off] [--boss-key 组合\|none]` | 修改；诊断模式和老板键立即生效，其余设置下次开机生效。`--data-gb auto` 改成自动扩盘，`--data-gb N` 改成指定大小（见下）；大小只能改大，游戏数据不动：模拟器（0.36 起）开机时扩磁盘镜像，开机后在线扩文件系统。0.36 之前按 16 GB 及以下建的盘只能扩到下一个备份组之前（16 GB 约到 30 GB）。`--sound on` 让这台下次开机起有声音（带窗口和无头都是，会多占一些 CPU），默认 `off` 不带声卡；记在 `mas-avd.json` 的 `instances.<i>.sound`。`--boss-key` 是这台的老板键（见「管理器 ModAVD.exe」一节），比如 `Ctrl+Alt+Shift+1`，`none` 是不要，只有 Windows。 |
+| `set <i> [--title T] [--memory M] [--cpu N] [--fps 15\|30\|60] [--resolution 1080\|720] [--dpi auto\|N] [--orientation landscape\|portrait] [--data-gb auto\|N] [--diagnostics on\|off] [--sound always\|window\|off] [--app-keepalive on\|off] [--boss-key 组合\|none]` | 修改；诊断模式和老板键立即生效，其余设置下次开机生效。`--data-gb auto` 改成自动扩盘，`--data-gb N` 改成指定大小（见下）；大小只能改大，游戏数据不动：模拟器（0.36 起）开机时扩磁盘镜像，开机后在线扩文件系统。0.36 之前按 16 GB 及以下建的盘只能扩到下一个备份组之前（16 GB 约到 30 GB）。`--sound` 设这台的声音，下次开机起生效：`always`（一直开启，老的 `on` 也是它）带窗口和无头都有声音；`window`（只在带窗口时开启）无头开机（AUTO-MAS、脚本）不带声卡；默认 `off`（不开启）不带声卡；有声卡时会多占一些 CPU。记在 `mas-avd.json` 的 `instances.<i>.sound`（`always` / `window` / `off`；老版本写的 `true` 当 `always`，`false` 当 `off`）。`--boss-key` 是这台的老板键（见「管理器 ModAVD.exe」一节），比如 `Ctrl+Alt+Shift+1`，`none` 是不要，只有 Windows。 |
 | `proxy <i> [on\|off\|test] [--server URL\|auto] [--add 包名] [--remove 包名] [--apps 包名]` | 按应用走代理：名单里的应用走代理，其余直连（见下） |
 | `delete <i> --yes` | 删除已关机的实例，连同游戏数据 |
 | `clone <i> [--title T]` | 把已关机的实例整份复制成一台新实例（游戏、登录状态、设置都带上）：新实例用最小的空闲编号和它的端口，其余设置照源实例；数据盘整份复制，两台互不影响，可用空间不够时报错（`precheck_failed`）、什么都不复制；失败或取消时复制到一半的会删掉。两台的安卓设备标识（Android ID、GSF ID）相同 |
@@ -171,11 +171,14 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
   - 取消（Ctrl+C、MCP 取消）、开机中途被关机、模拟器已经不在时不收。
   - 每台实例留最新 3 个这样的目录，大小算进 `logs\` 的 1 GiB 总量。`collect-info` 把最新的 3 个收进问题包，合计到了 100 MB 就不再往下收。
   - 这些文件可能带账号信息，只存在本机。文本模式出错时，最后一行写这个目录。
-- **什么时候是 `online`**：安卓开完，**并且**这次开机后的设置（客体库补丁、宿主调度、宿主输入法、首次初始化、`/sdcard` 能写进文件等）也做完了，`status` / `list` / `info` 才是 `online`。中间这段 `status` 仍是 `starting`（没有新取值），`busy` 也是 `starting`；`setup_step`（`boot`、`vulkan_fix`、`tune`、`ime`、`first_boot`、`sdcard`）说在做哪一步，`setup_progress`（0–100，按做完的步骤算，不是按时间）说做到哪，其余时候分别是 `""` 和 `0`。`booted` 只说安卓自己开完没有，不等这些设置。
+- **什么时候是 `online`**：安卓开完，**并且**这次开机后的设置（客体库补丁、宿主调度、宿主输入法、首次初始化、`/sdcard` 能写进文件等）也做完了，`status` / `list` / `info` 才是 `online`。中间这段 `status` 仍是 `starting`（没有新取值），`busy` 也是 `starting`；`setup_step`（`boot`、`vulkan_fix`、`tune`、`ime`、`first_boot`、`sdcard`；执行桥开机任务还有 `bridge`、`bridge-restart`，见下）说在做哪一步，`setup_progress`（0–100，按做完的步骤算，不是按时间）说做到哪，其余时候分别是 `""` 和 `0`。`booted` 只说安卓自己开完没有，不等这些设置。
   - 最多等 60 秒：从做设置的那次 `start` 开始做设置算起，到点 `status` 就是 `online`，设置照常做下去，`setup_unfinished` 写还在做的那一步（日志里也有一行），平时是 `""`。
   - 不会一直卡在 `starting`：不是 modavd 拉起的模拟器，或者做设置的那次 `start` 被取消、被结束了（没人再做），安卓一开完就是 `online`。客体自己重启时，开机守护跑同一条 `start` 补做设置，这期间同样是 `starting`；客体重启后到开机守护发现之间的几秒（最多一个检查间隔），`status` 还报 `online`。已经开着、设置做过的实例再 `start` 一次（接管）不改状态。
+  - 要执行桥的实例（x86_64，默认要）每次 `start` 是一个开机任务：第一次开机的设置做完以后，还要看执行桥要不要装或更新，要的话关机再开（更新一般一次，第一次装可能两三次）。第一次开机期间照上面的规则；从它的设置做完到整个任务结束，`status` 一直是 `starting`（中间不出现 `online`，也不出现关机），`setup_step` 是 `boot`（收尾、看执行桥）、`bridge`（装或更新执行桥）、`bridge-restart`（为执行桥关机再开，模拟器进程可能暂时不在）或重开以后那次开机的设置步骤，`setup_progress` 换成整个开机任务的进度（0–99，不回退）。
+  - 为执行桥关机再开这一段（从任务第一次为它关机到任务结束），别处发来的 `stop`（包括 `--force`）返回 busy（reason 是 `starting`），稍后再关；在这之前照常能关，关了以后这次开机任务不再重启它，`start` 返回 canceled。
   - **脚本和工具等 `status` 是 `online` 再操作，或者直接用 `start`：它返回就是准备好了。** 这只是状态，不拦着直连 adb 端口的工具。
-- **开机画面**（只有 Windows，带窗口开机时）：`start --window` 和管理器开机都会在模拟器窗口出现时盖上一层画面（品牌头像；头像下面一根细进度条，右边是百分比数字，再下面一行字说在做什么；百分比是开机后设置自己报的 `setup_progress`，设置还没报进度时进度条来回流动、数字显示「…」），盖到上面说的 `online`（安卓开完、开机后设置做完）那一刻才撤，不加固定等待；这期间模拟器的画面区和旁边的工具栏点不到，键盘也进不了（模拟器的窗口被设成不可用，像弹了模态对话框）。无头开机没有画面。管理器里「看画面」页在开机中显示同一张画面和进度。
+- **开机画面**（只有 Windows，带窗口开机时）：`start --window` 和管理器开机都会在模拟器窗口出现时盖上一层画面（品牌头像；头像下面一根细进度条，右边是百分比数字，再下面一行字说在做什么；百分比就是这次开机的进度，和管理器卡片 / 列表、MCP `start_instance` 的进度是同一份：从发起开机一路涨到设置做完，启动模拟器、等安卓开机这几段也有数；等安卓开机这段按这台实例最近 5 次开机用时的中位数估（没有记录时按 30 秒），估计用完了还没开好就慢慢逼近、不到头），盖到上面说的 `online`（安卓开完、开机后设置做完）那一刻才撤，不加固定等待；这期间模拟器的画面区和旁边的工具栏点不到，键盘也进不了（模拟器的窗口被设成不可用，像弹了模态对话框）。无头开机没有画面。管理器里「看画面」页在开机中显示同一张画面和进度。
+  - 要执行桥的实例，画面盖到整个开机任务结束（见上）：装或更新执行桥要重启时，模拟器窗口不在的那几秒画面留在原位、连标题栏一起画，新窗口出来挪回原来的位置和大小，等最后一次开机设置完成再放开。百分比是整个开机任务的进度：第一次开机按它自己的进度走（已经知道要先无头准备、装完执行桥再带窗口重开的，第一次开机只占前一半），设置做完先停住，要重启就接着往上涨，不回退，任务结束才到 100%。卡片、列表及 `status` 一直是 `starting`。第一次开机的设置做完以前，下面的 60 秒上限照样放开窗口。
   - 到了 60 秒上限（见上）也撤：窗口先恢复能操作，画面再留 3 秒，写明哪一步还没做完。窗口随时能挪、缩放、最小化、用老板键或 `window` 命令藏起来和叫回来，画面跟着走；不抢你正在用的窗口的焦点。
 - 窗口一定会恢复可用：遮罩进程（`modavd.exe __bootoverlay`，内部用，不要手动运行）收尾前先恢复，开机后调优做完约 0.1 秒后放开；到调优上限（60 秒）时遮罩先变成鼠标穿透的纯显示层、窗口立刻恢复，再留 3 秒说明哪一步没做完。遮罩没有所有者窗口，对方窗口的 `EnableWindow` 只在专门的线程里带 2 秒期限调用（窗口不应答就放弃这次、留着记录稍后再试，不会拖住遮罩和命令）；禁用窗口之前，先把窗口（句柄、所属 qemu、类名）写进 `<根>\avd\.mas_<序号>.overlay` 记录，写不进去就不禁用（遮罩照样挡住鼠标），句柄对不上（窗口已被别的窗口占用）就不碰，调用前一刻还会再核一次。遮罩只在这几样都确认之后才禁用窗口：本轮开机有标记或记录、这台 qemu 的开机守护已就位、旧标记能读（旧标记里没恢复的窗口并进新标记，不覆盖）；否则只挡鼠标。本轮的标记写不进去时不起遮罩。上限从遮罩自己起算，不依赖 adb。`start` 持有遮罩进程的句柄，进程一结束就恢复；遮罩也持有 `start` 的句柄：`start` 被结束时遮罩立刻收尾，被取消或失败时 1.5 秒内收尾。两个同时被结束时，这台实例的开机守护进程（`__bootwatch`，和遮罩一起起，实例开着它就在）每秒看一次记录并恢复，一般 1 秒左右，窗口迟迟不应答时 2 秒左右；连守护进程也没了，才等下一次 `modavd` 看到这台实例（`status`、`list`、`info`、`start`、`stop`、`window`，恢复在后台做，命令最多等 1 秒）。
 - 运行中的实例增加 `started_at_ms`（Unix 毫秒），原来的 `started_at` 保留。`window`（0.3.0 起）：带窗口运行时为 `true`，无头运行或没开机时为 `false`。`stop --all` 即使部分失败也返回 `ok:true` 和结果列表，同时以第一个失败的退出码结束。
@@ -246,9 +249,9 @@ AUTO-MAS 当前优先调用包内 CLI，这条启动路径保持所选档位。�
 
 ## 语言和时区（Windows）
 
-新实例的语言按 Windows 当前用户的界面语言设置一次。时区默认每次冷启动跟随宿主。之后在安卓里改过语言，普通开机、首次初始化重试和恢复创建都保留。
+新实例的语言按 Windows 当前用户的界面语言、时区按 Windows 的时区，在新建后第一次开机时各设置一次。之后由安卓自己管：在安卓的系统设置里改过语言或时区，以后开机都保留（时区要随带补丁的模拟器，旧版模拟器每次开机仍会把时区重设成下面的值）。新建对话框和实例设置里都没有这两项。
 
-实例设置里的「语言」「时区」也能指定固定值。命令行示例：
+命令行可以在新建时指定，也可以用 `set` 让下次冷启动再设一次：
 
 ```powershell
 modavd create --language host --timezone host
@@ -257,13 +260,13 @@ modavd set 0 --language host --timezone host
 modavd regional 0 --json
 ```
 
-语言接受 `zh-CN`、`en-US` 等语言标识；`host` 重新按此时的宿主语言设置一次，`preserve` 保持安卓语言并取消待应用请求。时区接受 IANA 名称；`UTC` 会转换为模拟器接受的 `Etc/UTC`。`host` 在每次冷启动重新解析，固定值不随宿主变化。运行中保存的改动等下次冷启动生效，不会为语言额外重启安卓。
+语言接受 `zh-CN`、`en-US` 等语言标识；`host` 按此时的宿主语言设置一次，`preserve` 保持安卓语言并取消待应用请求。时区接受 IANA 名称；`UTC` 会转换为模拟器接受的 `Etc/UTC`；`host` 按那次开机时的宿主时区；`preserve` 是管理器不传时区，由模拟器自己判断，Windows 上模拟器认不出宿主时区，安卓会用 GMT。运行中保存的改动等下次冷启动生效，不会为语言额外重启安卓。
 
-旧实例没有 `instances.<i>.regional` 时，语言和模拟器原来的时区检测都不变，包括尚未初始化完成的实例。显式选择语言或时区才改变对应项；时区的 `preserve` 恢复原检测行为。切换时区可能影响游戏的每日刷新时间。
+旧实例（没有 `instances.<i>.regional`，或是这一版以前建的）按已经设过处理：升级后不再改它的时区，安卓里现在是什么就是什么。要重新设一次，用 `set --timezone`。切换时区可能影响游戏的每日刷新时间。
 
-Windows 时区使用 `GetDynamicTimeZoneInformation` 的稳定键名，按 [CLDR 49 的 world defaults](https://github.com/unicode-org/cldr/blob/release-49/common/supplemental/windowsZones.xml) 转为 IANA。无法识别时记录警告，并沿用模拟器原检测。新建或显式选 `host` 时读不出宿主界面语言，会在写实例之前报错；可以重试或选 `preserve`。
+Windows 时区使用 `GetDynamicTimeZoneInformation` 的稳定键名，按 [CLDR 49 的 world defaults](https://github.com/unicode-org/cldr/blob/release-49/common/supplemental/windowsZones.xml) 转为 IANA。无法识别时记录警告，这次不传时区。新建或显式选 `host` 时读不出宿主界面语言，会在写实例之前报错；可以重试或选 `preserve`。
 
-`regional` 和实例设置将配置、上次设置的语言、待应用语言与安卓当前值分开显示。关机、忙碌或客体无法访问时不把配置当成当前值。语言助手调用 Android 14 的持久配置接口，确认后单独记录完成；后续初始化失败或主机确认记录丢失时不反复覆盖语言。
+`regional` 将配置、上次设置的语言、待应用的语言和时区与安卓当前值分开显示。关机、忙碌或客体无法访问时不把配置当成当前值。语言助手调用 Android 14 的持久配置接口，确认后单独记录完成；后续初始化失败或主机确认记录丢失时不反复覆盖语言。
 
 ## 诊断模式
 

@@ -705,3 +705,34 @@ func TestPassThroughThatDoesNotTakeHidesTheCover(t *testing.T) {
 		t.Errorf("the mouse does not reach the emulator window: %#x (main %#x tool %#x cover %#x) class %q", got, f.Main, f.Tool, cover, windowText(procGetClassNameW, got))
 	}
 }
+
+// MoveBootWindow with size moves and sizes, without size only moves (the turned window keeps its own size); WorkAreas
+// are the displays' work areas, read as often as asked (one callback for all calls).
+func TestMoveBootWindowAndWorkAreas(t *testing.T) {
+	f := startFakeEmulator(t)
+	wait := func(want Rect) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for GeometryOf(f.Main).Frame != want {
+			if time.Now().After(deadline) {
+				t.Fatalf("frame %v, want %v", GeometryOf(f.Main).Frame, want)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	x, y := int32(wintest.X), int32(wintest.Y)
+	MoveBootWindow(f.Main, Rect{x + 30, y + 40, x + 30 + 500, y + 40 + 300}, true)
+	wait(Rect{x + 30, y + 40, x + 530, y + 340})
+	MoveBootWindow(f.Main, Rect{x + 70, y + 10, x + 70 + 200, y + 10 + 900}, false)
+	wait(Rect{x + 70, y + 10, x + 570, y + 310})
+	if g := GeometryOf(f.Main); g.Maximized || g.Minimized {
+		t.Errorf("geometry %+v", g)
+	}
+	for k := 0; k < 3; k++ {
+		for _, w := range WorkAreas() {
+			if w.Width() <= 0 || w.Height() <= 0 {
+				t.Errorf("work area %v", w)
+			}
+		}
+	}
+}

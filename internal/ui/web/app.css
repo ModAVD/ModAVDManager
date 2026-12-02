@@ -880,7 +880,6 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
 @container (min-width: 296px) {
   .select-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.25fr); }
 }
-.regional-choice { display: grid; gap: 8px; }
 .f-hint { margin-top: 6px; color: var(--text-3); font-size: 12px; line-height: 1.5; }
 .f-hint b { color: var(--text); font-weight: 400; font-variant-numeric: tabular-nums; }
 .f-err { display: flex; align-items: center; gap: 6px; margin-top: 6px; color: var(--err); font-size: 12px; line-height: 1.5; }

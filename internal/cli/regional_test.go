@@ -18,6 +18,11 @@ func TestFormatRegionalUnsetTimeZone(t *testing.T) {
 	if out := b.String(); !strings.Contains(out, "安卓当前语言：ja-JP\n安卓当前时区：未设置\n") || strings.Contains(out, "读取失败") {
 		t.Fatalf("unset time zone: %q", out)
 	}
+	b.Reset()
+	formatRegional(&b, &emu.RegionalResult{Supported: true, Config: emu.RegionalConfig{Language: "host", TimeZone: "host", PendingTimeZone: true}})
+	if out := b.String(); !strings.Contains(out, "时区：下次冷启动设置一次\n") {
+		t.Fatalf("pending time zone: %q", out)
+	}
 }
 
 func TestRegionalFlags(t *testing.T) {

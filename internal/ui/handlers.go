@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"modavd/internal/avd"
 	"modavd/internal/buildinfo"
 	"modavd/internal/components"
 	"modavd/internal/emu"
@@ -197,27 +199,32 @@ func (s *server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Language        *string `json:"language"`
-		TimeZone        *string `json:"time_zone"`
-		Title           *string `json:"title"`
-		Diagnostics     *bool   `json:"diagnostics"`
-		MemoryMB        *int    `json:"memory_mb"`
-		CPU             *int    `json:"cpu"`
-		FPS             *int    `json:"fps"`
-		Resolution      *int    `json:"resolution"`
-		DPI             *int    `json:"dpi"`
-		Orientation     *string `json:"orientation"`
-		DataPartitionGB *int    `json:"data_partition_gb"`
-		DataDiskAuto    bool    `json:"data_disk_auto"`
-		BossKey         *string `json:"boss_key"`
-		AppKeepalive    *bool   `json:"app_keepalive"`
-		Sound           *bool   `json:"sound"`
+		Language        *string         `json:"language"`
+		TimeZone        *string         `json:"time_zone"`
+		Title           *string         `json:"title"`
+		Diagnostics     *bool           `json:"diagnostics"`
+		MemoryMB        *int            `json:"memory_mb"`
+		CPU             *int            `json:"cpu"`
+		FPS             *int            `json:"fps"`
+		Resolution      *int            `json:"resolution"`
+		DPI             *int            `json:"dpi"`
+		Orientation     *string         `json:"orientation"`
+		DataPartitionGB *int            `json:"data_partition_gb"`
+		DataDiskAuto    bool            `json:"data_disk_auto"`
+		BossKey         *string         `json:"boss_key"`
+		AppKeepalive    *bool           `json:"app_keepalive"`
+		Sound           json.RawMessage `json:"sound"` // a mode (always / window / off) or the boolean of older callers
 	}
 	if !decode(w, r, &body) {
 		return
 	}
+	sound, err := avd.SoundModeJSON(body.Sound)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
 	if body.Title == nil && body.MemoryMB == nil && body.CPU == nil && body.FPS == nil && body.Resolution == nil && body.DPI == nil && body.Orientation == nil &&
-		body.DataPartitionGB == nil && !body.DataDiskAuto && body.Diagnostics == nil && body.Sound == nil && body.AppKeepalive == nil && body.BossKey == nil && body.Language == nil && body.TimeZone == nil {
+		body.DataPartitionGB == nil && !body.DataDiskAuto && body.Diagnostics == nil && sound == nil && body.AppKeepalive == nil && body.BossKey == nil && body.Language == nil && body.TimeZone == nil {
 		writeError(w, errs.New(errs.Usage, "没有要改的设置").WithAdvice("至少给出 title、memory_mb、cpu、fps、resolution、dpi、orientation、data_partition_gb、data_disk_auto、language、time_zone、diagnostics、sound、app_keepalive、boss_key 中的一项"))
 		return
 	}
@@ -231,7 +238,7 @@ func (s *server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		Language: body.Language, TimeZone: body.TimeZone,
 		FPS: body.FPS, Resolution: body.Resolution, DPI: body.DPI, Orientation: body.Orientation,
 		DataPartitionGB: body.DataPartitionGB, DataDiskAuto: body.DataDiskAuto,
-		Diagnostics: body.Diagnostics, BossKey: body.BossKey, Sound: body.Sound, AppKeepalive: body.AppKeepalive})
+		Diagnostics: body.Diagnostics, BossKey: body.BossKey, Sound: sound, AppKeepalive: body.AppKeepalive})
 	if err != nil {
 		writeError(w, err)
 		return

@@ -38,21 +38,85 @@ func TestRegionalNewAndLegacy(t *testing.T) {
 		t.Fatalf("new settings: %+v, %v", s, err)
 	}
 	id := s.LocaleRequest.ID
-	if got, err := m.regionalLaunch(i); err != nil || !reflect.DeepEqual(got, []string{"-timezone", "Asia/Shanghai"}) {
-		t.Fatalf("launch: %v %v", got, err)
+	if s.TimeZoneRequest == "" {
+		t.Fatalf("a new instance has no time zone to set once: %+v", s)
+	}
+	// the first boot sets the time zone: no keep variable
+	if got, env, err := m.regionalLaunch(i); err != nil || !reflect.DeepEqual(got, []string{"-timezone", "Asia/Shanghai"}) || env != nil {
+		t.Fatalf("launch: %v %v %v", got, env, err)
 	}
 	if got, _ := os.ReadFile(m.localeBootPath(i)); string(got) != id {
 		t.Fatalf("boot request %q", got)
 	}
-	m.hostTimeZone = func() (string, error) { return "America/New_York", nil }
-	if got, err := m.regionalLaunch(i); err != nil || got[1] != "America/New_York" {
-		t.Fatalf("changed host: %v %v", got, err)
+	if got, _ := os.ReadFile(m.zoneBootPath(i)); string(got) != s.TimeZoneRequest {
+		t.Fatalf("time zone receipt %q", got)
 	}
+	m.hostTimeZone = func() (string, error) { return "America/New_York", nil }
+	// still pending (the first boot did not finish): the next launch sets it again, from the host as it is then
+	if got, env, err := m.regionalLaunch(i); err != nil || got[1] != "America/New_York" || env != nil {
+		t.Fatalf("changed host: %v %v %v", got, env, err)
+	}
+	// an adopted boot does not settle it, the boot that carried it does
+	if err := m.applyZoneOnce(i, setupAdopted); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := m.readRegional(i); s.TimeZoneRequest == "" {
+		t.Fatal("an adopted boot cleared the time zone request")
+	}
+	if err := m.applyZoneOnce(i, setupLaunched); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := m.readRegional(i); s.TimeZoneRequest != "" || s.TimeZone != regional.Host {
+		t.Fatalf("not cleared after its boot: %+v", s)
+	}
+	if info, _ := m.Info(ctx, i); info.Regional.PendingTimeZone {
+		t.Fatal("info still shows a pending time zone")
+	}
+	// every later boot keeps Android's zone; -timezone still goes along for an emulator without the patch
+	if got, env, err := m.regionalLaunch(i); err != nil || got[1] != "America/New_York" || !reflect.DeepEqual(env, []string{KeepGuestTimeZoneEnv + "=1"}) {
+		t.Fatalf("after the first boot: %v %v %v", got, env, err)
+	}
+	if _, err := os.Stat(m.zoneBootPath(i)); !os.IsNotExist(err) {
+		t.Fatalf("receipt left for a boot without a request: %v", err)
+	}
+	// set --timezone: once more, at the next cold launch
 	if _, err := m.Update(ctx, i, UpdateRequest{TimeZone: textPtr("Etc/UTC")}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := m.regionalLaunch(i); err != nil || got[1] != "Etc/UTC" {
-		t.Fatalf("fixed: %v %v", got, err)
+	if info, _ := m.Info(ctx, i); !info.Regional.PendingTimeZone {
+		t.Fatal("info does not show the pending time zone")
+	}
+	if got, env, err := m.regionalLaunch(i); err != nil || got[1] != "Etc/UTC" || env != nil {
+		t.Fatalf("fixed: %v %v %v", got, env, err)
+	}
+	// a choice saved while that boot runs is for the next cold launch, not settled by it
+	if _, err := m.Update(ctx, i, UpdateRequest{TimeZone: textPtr("Asia/Tokyo")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.applyZoneOnce(i, setupLaunched); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := m.readRegional(i); s.TimeZoneRequest == "" || s.TimeZone != "Asia/Tokyo" {
+		t.Fatalf("a later choice was settled by an earlier boot: %+v", s)
+	}
+	if got, env, err := m.regionalLaunch(i); err != nil || got[1] != "Asia/Tokyo" || env != nil {
+		t.Fatalf("later choice: %v %v %v", got, env, err)
+	}
+	if err := m.applyZoneOnce(i, setupOwed); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := m.readRegional(i); s.TimeZoneRequest != "" {
+		t.Fatalf("owed setup did not settle its boot's request: %+v", s)
+	}
+	// an instance from before: no request in its section, so set already; its zone stays Android's
+	if err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
+		meta.Set(regional.Key, mustJSON(t, `{"language":"host","timeZone":"host"}`))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, env, err := m.regionalLaunch(i); err != nil || got[1] != "America/New_York" || !reflect.DeepEqual(env, []string{KeepGuestTimeZoneEnv + "=1"}) {
+		t.Fatalf("upgraded instance: %v %v %v", got, env, err)
 	}
 	if err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
 		meta.Delete(regional.Key)
@@ -61,8 +125,8 @@ func TestRegionalNewAndLegacy(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := m.regionalLaunch(i); err != nil || len(got) != 0 {
-		t.Fatalf("legacy uninitialized: %v %v", got, err)
+	if got, env, err := m.regionalLaunch(i); err != nil || len(got) != 0 || !reflect.DeepEqual(env, []string{KeepGuestTimeZoneEnv + "=1"}) {
+		t.Fatalf("legacy uninitialized: %v %v %v", got, env, err)
 	}
 	if got, err := m.readRegional(i); err != nil || got != nil {
 		t.Fatalf("legacy was migrated: %+v %v", got, err)
@@ -71,8 +135,66 @@ func TestRegionalNewAndLegacy(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, _ = m.readRegional(i)
-	if s.Language != regional.Preserve || s.LocaleRequest != nil || s.TimeZone != regional.Host {
+	if s.Language != regional.Preserve || s.LocaleRequest != nil || s.TimeZone != regional.Host || s.TimeZoneRequest == "" {
 		t.Fatalf("explicit legacy choice: %+v", s)
+	}
+}
+
+func mustJSON(t *testing.T, raw string) *jsonord.Value {
+	t.Helper()
+	v, err := jsonord.Parse([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// TestRegionalLaunchPlanEnv: the emulator process gets KeepGuestTimeZoneEnv=1 on every launch but the one that sets
+// the time zone, and never inherits it from modavd's own environment (ModAVD/ModAVD#372).
+func TestRegionalLaunchPlanEnv(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, logx.Nop())
+	m.hostLanguage = func() (string, error) { return "en-US", nil }
+	m.hostTimeZone = func() (string, error) { return "Asia/Shanghai", nil }
+	t.Setenv(KeepGuestTimeZoneEnv, "1") // inherited: must not reach the boot that sets the zone
+	six := 6
+	if _, err := m.Create(context.Background(), CreateRequest{filesOnly: true, Index: &six}); err != nil {
+		t.Fatal(err)
+	}
+	plan := func() *launchPlan {
+		t.Helper()
+		inst, err := m.instance(6)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := m.launchPlanFor(context.Background(), inst, 3072, false)
+		if errs.CodeOf(err) == errs.Busy {
+			t.Skipf("ports of instance 6 in use on this machine: %v", err)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	keep := func(p *launchPlan) (string, bool) {
+		return lastEnv(m.emulatorEnv(6, r.ShaderCacheDir(), p.env...), KeepGuestTimeZoneEnv)
+	}
+	first := plan()
+	if !strings.Contains(" "+strings.Join(first.args, " ")+" ", " -timezone Asia/Shanghai ") {
+		t.Fatalf("first boot arguments: %v", first.args)
+	}
+	if v, ok := keep(first); ok {
+		t.Fatalf("the first boot keeps the guest's time zone: %q", v)
+	}
+	if err := m.applyZoneOnce(6, setupLaunched); err != nil {
+		t.Fatal(err)
+	}
+	second := plan()
+	if !strings.Contains(" "+strings.Join(second.args, " ")+" ", " -timezone Asia/Shanghai ") {
+		t.Fatalf("later boot arguments: %v", second.args)
+	}
+	if v, ok := keep(second); !ok || v != "1" {
+		t.Fatalf("a later boot does not keep the guest's time zone: %q %v", v, ok)
 	}
 }
 
@@ -94,7 +216,7 @@ func TestRegionalAPIFailuresAndInvalidRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.hostTimeZone = func() (string, error) { return "", errors.New("unknown Windows time zone") }
-	if args, err := m.regionalLaunch(in.Index); err != nil || len(args) != 0 {
+	if args, _, err := m.regionalLaunch(in.Index); err != nil || len(args) != 0 {
 		t.Fatalf("timezone failure: %v %v", args, err)
 	}
 	if len(logs.Messages()) == 0 {
@@ -166,7 +288,7 @@ func TestRegionalCancelledAndDeferredApplication(t *testing.T) {
 	if err := m.applyRegional(context.Background(), i, setupOwed); err == nil {
 		t.Fatal("missing receipt was accepted")
 	}
-	if _, err := m.regionalLaunch(i); err != nil {
+	if _, _, err := m.regionalLaunch(i); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -207,7 +329,7 @@ func TestRegionalFailedLanguageDoesNotBlockCreation(t *testing.T) {
 			t.Fatal(err)
 		}
 		request = s.LocaleRequest
-		if _, err := m.regionalLaunch(i); err != nil {
+		if _, _, err := m.regionalLaunch(i); err != nil {
 			t.Fatal(err)
 		}
 		if err := m.applyRegional(ctx, i, setupLaunched); err == nil {
@@ -239,7 +361,7 @@ func TestRegionalFailedLanguageDoesNotBlockCreation(t *testing.T) {
 	}
 	// The next cold boot retries the same request even if the host language changed.
 	m.hostLanguage = func() (string, error) { return "zh-CN", nil }
-	if _, err := m.regionalLaunch(in.Index); err != nil {
+	if _, _, err := m.regionalLaunch(in.Index); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv(fakeAdbRegionalExitEnv, "0")
