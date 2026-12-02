@@ -38,6 +38,8 @@ HTTP 4xx / 5xx，体为 `{"error":{"code":"…","message":"…","advice":"…","
 
 Windows 上的 `keymap_supported` 表示管理器可读写实例的本地方案。在 `/api/instances/{i}/keymap` 上，GET 读取文档，PUT 携带 `?revision=N` 和修改后的完整文档保存。POST 到 `keymap/import?revision=N` 导入原生交换文件中的方案副本；GET `keymap/export?profile=ID` 导出指定方案，省略 `profile` 导出全部。版本冲突返回 409。POST 到 `/api/keymap/draft-export` 可将有效的草稿导出为原生交换文件，方便重新加载后导入方案副本。导出草稿无需匹配当前版本。响应中的方案名称及绑定保留原文。运行时的生效状态在模拟器窗口查看。
 
+POST 到 `/api/keymap/vendor-preview?vendor=ldplayer&width=1280&height=720&rotation=0` 可预览厂商方案。请求体是源文件，预览返回格式、逐项决定和可用候选方案。将文件和相同参数发到实例的 `keymap/import`，附 `revision=N` 写入独立副本。存在省略项时须显式传 `allowPartial=1`。
+
 | 方法 | 路径 | 请求 | 返回 |
 | --- | --- | --- | --- |
 | GET | `/api/info` | | `{"version","protocol","root":RootInfo}` |

@@ -1,0 +1,292 @@
+package keymap
+
+import (
+	"encoding/json"
+	"fmt"
+	"strconv"
+)
+
+var set1Letters = [26]int{
+	0x1e, 0x30, 0x2e, 0x20, 0x12, 0x21, 0x22, 0x23, 0x17, 0x24, 0x25, 0x26, 0x32,
+	0x31, 0x18, 0x19, 0x10, 0x13, 0x1f, 0x14, 0x16, 0x2f, 0x11, 0x2d, 0x15, 0x2c,
+}
+
+func vendorVKey(vk int) (string, int) {
+	switch {
+	case vk >= 'A' && vk <= 'Z':
+		return "Key" + string(rune(vk)), set1Letters[vk-'A']
+	case vk >= '1' && vk <= '9':
+		return "Digit" + string(rune(vk)), vk - '1' + 2
+	case vk == '0':
+		return "Digit0", 0xb
+	case vk == 32:
+		return "Space", 0x39
+	default:
+		return "", 0
+	}
+}
+
+func parseMuMu(body vendorObject) ([]vendorControl, error) {
+	rows, rowsOK := body.arrays("keymaps")
+	_, infoOK := body.object("info")
+	_, paramOK := body.object("param")
+	if !rowsOK || !infoOK || !paramOK || len(body) != 3 {
+		return nil, invalid("vendor", "无法识别此 MuMu JSON 方案")
+	}
+	controls := make([]vendorControl, 0, len(rows))
+	for i, row := range rows {
+		field := fmt.Sprintf("keymaps[%d]", i)
+		kind, ok := row.text("type")
+		if !ok || kind == "" {
+			return nil, invalid(field+".type", "厂商操作缺少有效类型")
+		}
+		control := vendorControl{kind: muMuKind(kind), reason: VendorUnsupportedAction}
+		key, _ := row.object("key")
+		control.key = muMuKey(key)
+		if kind == "Click" {
+			err := checkMuMuPoint(row, field)
+			if err != nil {
+				return nil, err
+			}
+			switch {
+			case control.key == "":
+				control.reason = VendorUnsupportedTrigger
+			case len(key) != 4 || !clickFields(row):
+				control.reason = VendorUnsupportedOptions
+			default:
+				control.reason = VendorUnverifiedBehavior
+			}
+		}
+		controls = append(controls, control)
+	}
+	return controls, nil
+}
+
+func clickFields(row vendorObject) bool {
+	for field := range row {
+		switch field {
+		case "type", "key", "rel_work_position", "icon", "editor_icon_scale":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func checkMuMuPoint(row vendorObject, field string) error {
+	position, ok := row.object("rel_work_position")
+	if !ok || len(position) != 2 || !position.has("rel_x", "rel_y") {
+		return invalid(field+".rel_work_position", "厂商操作的位置无效")
+	}
+	var x, y float64
+	if json.Unmarshal(position["rel_x"], &x) != nil || json.Unmarshal(position["rel_y"], &y) != nil ||
+		!normalized(x) || !normalized(y) {
+		return invalid(field+".rel_work_position", "厂商操作的位置无效")
+	}
+	return nil
+}
+
+func muMuKey(key vendorObject) string {
+	device, _ := key.text("device")
+	vk, validVK := key.integer("virtual_key")
+	scan, validScan := key.integer("scan_code")
+	_, textOK := key.text("text")
+	code, expected := vendorVKey(vk)
+	if code != "" && device == "keyboard" && validVK && validScan && textOK && scan == expected {
+		return code
+	}
+	return ""
+}
+
+func muMuKind(kind string) string {
+	switch kind {
+	case "Click", "Macro", "Joystick", "Aim", "Combo", "Repeat", "Swipe":
+		return kind
+	default:
+		return "unknown"
+	}
+}
+
+func parseLDPlayer(body vendorObject, viewport Viewport) ([]vendorControl, *Application, error) {
+	rows, rowsOK := body.arrays("keyboardMappings")
+	info, infoOK := body.object("configInfo")
+	config, configOK := body.object("keyboardConfig")
+	version, versionOK := info.integer("version")
+	if !rowsOK || !infoOK || !configOK || !versionOK || version != 0 || len(body) != 3 {
+		return nil, nil, invalid("vendor", "无法识别此雷电 KMP 方案")
+	}
+	application, err := ldPlayerReference(info, viewport)
+	if err != nil {
+		return nil, nil, err
+	}
+	standard := application != nil && ldPlayerStandard(config)
+	controls := make([]vendorControl, 0, len(rows))
+	for i, row := range rows {
+		field := "keyboardMappings[" + strconv.Itoa(i) + "]"
+		kind, classOK := row.text("class")
+		data, dataOK := row.object("data")
+		if !classOK || kind == "" || !dataOK {
+			return nil, nil, invalid(field, "厂商操作缺少有效类型")
+		}
+		control := vendorControl{kind: ldKind(kind), reason: VendorUnsupportedAction}
+		vk, _ := data.integer("key")
+		control.key, _ = vendorVKey(vk)
+		if kind == "ClassKeyboardCurve" {
+			point, curveReason, err := ldPlayerPoint(data, field)
+			if err != nil {
+				return nil, nil, err
+			}
+			switch {
+			case curveReason != "":
+				control.reason = curveReason
+			case !standard || len(row) != 2:
+				control.reason = VendorUnsupportedOptions
+			case control.key == "" || vk < '0' || vk > '9':
+				control.reason = VendorUnsupportedTrigger
+			case !ldPlayerOrdinary(data):
+				control.reason = VendorUnsupportedOptions
+			default:
+				control.reason = ""
+				control.action = &Action{Type: "hold", Point: point}
+			}
+		}
+		controls = append(controls, control)
+	}
+	return controls, application, nil
+}
+
+func ldPlayerReference(info vendorObject, viewport Viewport) (*Application, error) {
+	for name := range info {
+		switch name {
+		case "version", "versionMessage", "packageNameType", "packageNamePattern", "resolutionType", "resolutionPattern",
+			"priority", "search", "uniqueness":
+		default:
+			return nil, nil
+		}
+	}
+	for _, field := range []string{"versionMessage", "search", "uniqueness"} {
+		if info.has(field) {
+			if value, ok := info.text(field); !ok || value != "" {
+				return nil, nil
+			}
+		}
+	}
+	if info.has("priority") {
+		if value, ok := info.integer("priority"); !ok || value != 0 {
+			return nil, nil
+		}
+	}
+	resolutionType, resolutionOK := info.integer("resolutionType")
+	packageType, packageOK := info.integer("packageNameType")
+	packageName, nameOK := info.text("packageNamePattern")
+	if !resolutionOK || resolutionType != 1 || !packageOK || packageType != 0 || !nameOK || !packagePattern.MatchString(packageName) {
+		return nil, nil
+	}
+	resolution, _ := info.object("resolutionPattern")
+	width, widthOK := resolution.integer("width")
+	height, heightOK := resolution.integer("height")
+	if !widthOK || !heightOK || len(resolution) != 2 ||
+		width != viewport.Width || height != viewport.Height || width <= height || viewport.Rotation != 0 {
+		return nil, invalid("viewport", "源方案的宽高或方向与参考画面不符")
+	}
+	return &Application{PackageName: packageName}, nil
+}
+
+func ldPlayerStandard(config vendorObject) bool {
+	extra, extraOK := config.text("extraData")
+	cursor, cursorOK := config.text("cursor")
+	if !extraOK || extra != "" || !cursorOK || (cursor != "" && cursor != "lolCursor") {
+		return false
+	}
+	for _, field := range []string{"discType", "cancelKey", "cancelMode", "mouseScrollType"} {
+		if n, ok := config.integer(field); !ok || n != 0 {
+			return false
+		}
+	}
+	for field := range config {
+		switch field {
+		case "mouseCenter", "mouseScrollType", "discType", "advertising", "advertiseDuration", "advertiseText",
+			"cancelPoint", "cancelKey", "cancelMode", "cursor", "extraData":
+		default:
+			return false
+		}
+	}
+	if raw, found := config["advertising"]; found {
+		var ads bool
+		if json.Unmarshal(raw, &ads) != nil || ads {
+			return false
+		}
+	}
+	return true
+}
+
+func ldPlayerOrdinary(data vendorObject) bool {
+	second, secondOK := data.integer("secondKey")
+	extra, extraOK := data.text("extraData")
+	if !secondOK || second != 0 || !extraOK || extra != "" {
+		return false
+	}
+	for name := range data {
+		switch name {
+		case "key", "secondKey", "curve", "extraData", "description", "moreDescription", "hintVisible", "hintOffset":
+		default:
+			return false
+		}
+	}
+	if raw, found := data["hintVisible"]; found {
+		var visible bool
+		if json.Unmarshal(raw, &visible) != nil {
+			return false
+		}
+	}
+	if data.has("hintOffset") {
+		hint, ok := data.object("hintOffset")
+		_, xOK := hint.integer("x")
+		_, yOK := hint.integer("y")
+		if !ok || len(hint) != 2 || !xOK || !yOK {
+			return false
+		}
+	}
+	return true
+}
+
+func ldPlayerPoint(data vendorObject, field string) ([]float64, VendorReason, error) {
+	curve, ok := data.arrays("curve")
+	if !ok || len(curve) < 2 {
+		return nil, "", invalid(field+".curve", "厂商操作的位置无效")
+	}
+	var startX, startY int
+	stationary := true
+	previous := 0
+	for i, point := range curve {
+		x, xOK := point.integer("x")
+		y, yOK := point.integer("y")
+		timing, timingOK := point.integer("timing")
+		if !xOK || !yOK || !timingOK || len(point) != 3 || x < 0 || x > 10000 || y < 0 || y > 10000 || timing < previous {
+			return nil, "", invalid(field+".curve", "厂商操作的位置无效")
+		}
+		if i == 0 {
+			startX, startY = x, y
+			stationary = timing == 0
+		} else if x != startX || y != startY || timing == previous {
+			stationary = false
+		}
+		previous = timing
+	}
+	if !stationary {
+		return nil, VendorUnsupportedAction, nil
+	}
+	if len(curve) != 3 {
+		return nil, VendorUnverifiedBehavior, nil
+	}
+	return []float64{float64(startX) / 10000, float64(startY) / 10000}, "", nil
+}
+
+func ldKind(kind string) string {
+	switch kind {
+	case "ClassKeyboardCurve", "ClassKeyboardMacros", "ClassKeyboardDirection", "ClassMouseDrag":
+		return kind
+	default:
+		return "unknown"
+	}
+}

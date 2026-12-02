@@ -52,6 +52,20 @@ func (s *server) handleKeymapDraftExport(w http.ResponseWriter, r *http.Request)
 	writeKeymap(w, exchange, err)
 }
 
+func parseKeymapVendor(r *http.Request) (keymap.VendorPreview, error) {
+	q := r.URL.Query()
+	opts, err := keymap.ParseVendorOptions(q.Get("vendor"), q.Get("width"), q.Get("height"), q.Get("rotation"))
+	if err != nil {
+		return keymap.VendorPreview{}, err
+	}
+	return keymap.PreviewVendor(r.Body, opts)
+}
+
+func (s *server) handleKeymapVendorPreview(w http.ResponseWriter, r *http.Request) {
+	preview, err := parseKeymapVendor(r)
+	writeKeymap(w, preview, err)
+}
+
 func (s *server) handleKeymapWrite(w http.ResponseWriter, r *http.Request) {
 	i, ok := pathIndex(w, r)
 	if !ok {
@@ -69,7 +83,7 @@ func (s *server) handleKeymapWrite(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 	if r.Method == http.MethodPost {
-		exchange, err := keymap.DecodeExchange(r.Body)
+		exchange, err := keymapExchangeForImport(r)
 		if err != nil {
 			writeError(w, err)
 			return
@@ -85,4 +99,16 @@ func (s *server) handleKeymapWrite(w http.ResponseWriter, r *http.Request) {
 	}
 	doc, err := keymap.Save(detached(r), s.root, i, expected, draft)
 	writeKeymap(w, doc, err)
+}
+
+func keymapExchangeForImport(r *http.Request) (keymap.Exchange, error) {
+	q := r.URL.Query()
+	if !q.Has("vendor") {
+		return keymap.DecodeExchange(r.Body)
+	}
+	preview, err := parseKeymapVendor(r)
+	if err != nil {
+		return keymap.Exchange{}, err
+	}
+	return preview.Importable(q.Get("allowPartial") == "1")
 }

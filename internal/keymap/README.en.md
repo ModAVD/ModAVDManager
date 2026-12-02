@@ -46,3 +46,21 @@ Keyboard codes are `KeyA` to `KeyZ`, `Digit0` to `Digit9`, `Enter`, `Space`, `Ta
 Points are two-element arrays `[x, y]` with values from 0 to 1 across the content area. The joystick radius is a fraction of the shorter content edge, greater than 0 and at most 0.5. The full circle must fit in the reference viewport. Durations are whole milliseconds from 1 through 10000. An isolated modifier tap supports one-shot actions. An immediate modifier hold requires `hold` and conflicts with any combination using that modifier. Windows-reserved combinations are invalid.
 
 The file limit is 8 MiB, with up to 128 profiles and 256 bindings per profile. IDs use 1 to 64 ASCII letters, digits, underscores, or hyphens. Profile names have up to 128 Unicode characters. Viewport width and height are positive integers up to 16384.
+
+## Manual vendor import
+
+In the manager, choose **Import vendor profile**, select the original file, and enter the source game's display width, height, and rotation. Preview to see the decision for each control. Import uses the same file and options. Confirm omissions to import a partial profile. New copies start inactive, and partial profiles keep their omitted row numbers and reason codes in `vendorOrigin`. The package name is classification metadata. Imports use action positions and the ModAVD hint style.
+
+| File format | Accepted controls |
+| --- | --- |
+| LDPlayer JSON KMP | Custom schema 0 profiles with an exact package and a fixed landscape display at rotation 0. The reference dimensions must match the file. Under the standard keyboard settings, unchorded digit keys with three stationary curve points convert to touch holds. The controlled export and hold trace used LDPlayer 14.0.39.0. |
+| MuMu JSON with `info`, `keymaps`, and `param` | Preview identifies rows. Control behavior awaits source verification. |
+
+The file format alone does not identify the installed emulator version. The preview reports an unknown source version. KMP rows for macros, moving curves, keyboard chords, and other controls stay out of the candidate. Conversion does not run a source emulator or a macro.
+
+In the CLI, feed the source file through standard input. Use the same reference options when applying:
+
+```text
+modavd keymap preview-import --vendor ldplayer --width 1280 --height 720 --rotation 0
+modavd keymap import 1 --expect-revision 0 --vendor ldplayer --width 1280 --height 720 --rotation 0 --allow-partial
+```

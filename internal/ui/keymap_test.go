@@ -98,3 +98,46 @@ func TestKeymapCapabilityInInfoAndInstances(t *testing.T) {
 		t.Fatalf("keymap_supported: info=%v instances=%v", info.Root.KeymapSupported, list.KeymapSupported)
 	}
 }
+
+func TestVendorKeymapPreviewAndImport(t *testing.T) {
+	h := newHarness(t, nil)
+	if err := os.MkdirAll(avd.Dir(h.s.root, 1), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{avd.ConfigPath(h.s.root, 1), avd.IniPath(h.s.root, 1)} {
+		if err := os.WriteFile(path, []byte("avd.ini.encoding=UTF-8\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := os.ReadFile("../keymap/testdata/ldplayer-ordinary-click.kmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const query = "vendor=ldplayer&width=1280&height=720&rotation=0"
+	var preview keymap.VendorPreview
+	expect(t, h.do("POST", "/api/keymap/vendor-preview?"+query, data), 200, &preview)
+	if preview.Candidate == nil || !preview.Partial || !preview.Rows[0].Supported {
+		t.Fatalf("missing preview or conversion report: %+v", preview)
+	}
+	const route = "/api/instances/1/keymap"
+	if _, err := os.Stat(keymap.Path(h.s.root, 1)); !os.IsNotExist(err) {
+		t.Fatalf("preview wrote instance file: %v", err)
+	}
+	importPath := route + "/import?revision=0&" + query
+	expectError(t, h.do("POST", importPath, data), 400, errs.InvalidArgument)
+	if _, err := os.Stat(keymap.Path(h.s.root, 1)); !os.IsNotExist(err) {
+		t.Fatalf("unconfirmed import wrote instance file: %v", err)
+	}
+	var doc keymap.Document
+	expect(t, h.do("POST", importPath+"&allowPartial=1", data), 200, &doc)
+	if doc.Revision != 1 || doc.Enabled || doc.ActiveProfileID != "" || len(doc.Profiles) != 1 ||
+		doc.Profiles[0].VendorOrigin == nil || doc.Profiles[0].Bindings[0].Action.Type != "hold" {
+		t.Fatalf("unexpected import state: %+v", doc)
+	}
+	expectError(t, h.do("POST", importPath+"&allowPartial=1", data), 409, errs.Busy)
+	var saved keymap.Document
+	expect(t, h.do("GET", route, nil), 200, &saved)
+	if !reflect.DeepEqual(saved, doc) {
+		t.Fatalf("revision conflict changed the imported profile: %+v", saved)
+	}
+}

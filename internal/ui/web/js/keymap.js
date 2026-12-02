@@ -31,6 +31,7 @@ export async function openKeymap(i) {
   const enabled = h('input', { type: 'checkbox' });
   const error = h('div', { class: 'form-error', role: 'alert', hidden: true });
   const status = h('p', { class: 'dlg-sub', role: 'status' });
+  const vendorWarning = h('p', { class: 'dlg-sub', role: 'status', hidden: true });
   const file = h('input', { type: 'file', accept: '.modavd-keymap.json,.json', hidden: true });
   const add = btn('btn', t('新建方案…'), () => editProfile('new'));
   const duplicate = btn('btn', t('复制方案…'), () => editProfile('duplicate'));
@@ -44,6 +45,15 @@ export async function openKeymap(i) {
     render();
   });
   const importBtn = btn('btn', t('导入方案'), () => file.click());
+  const importVendor = btn('btn', t('导入厂商方案…'), async () => {
+    const { openVendorKeymapImport } = await import('./keymap-vendor.js');
+    openVendorKeymapImport(path, saved.revision, doc => {
+      saved = doc;
+      draft = structuredClone(saved);
+      conflict = false;
+      render(t('已导入方案副本。'));
+    });
+  });
   const exportBtn = btn('btn', t('导出所选方案'), () => run(async () => {
     const res = await api.get(path + '/export?profile=' + encodeURIComponent(draft.activeProfileId), { raw: true });
     await download(res, 'profile.modavd-keymap.json');
@@ -70,8 +80,9 @@ export async function openKeymap(i) {
   });
   const controls = h('fieldset', { class: 'keymap-profiles', 'aria-label': t('方案') }, list,
     h('div', { class: 'keymap-actions' }, add, duplicate, rename, remove),
-    h('label', null, enabled, ' ', t('启用所选方案')), file,
-    h('div', { class: 'keymap-actions' }, importBtn, exportBtn, exportDraft, reload, save));
+    h('label', null, enabled, ' ', t('启用所选方案')),
+    vendorWarning, file,
+    h('div', { class: 'keymap-actions' }, importBtn, importVendor, exportBtn, exportDraft, reload, save));
   const ctl = openDialog({ title: t('按键映射'), sub: quoted(instance(i), i),
     beforeClose: () => !ctl.busy && canDiscard(),
     body: h('div', { class: 'dlg-body' }, controls, status, error,
@@ -118,8 +129,11 @@ export async function openKeymap(i) {
     add.disabled = draft.profiles.length >= 128;
     duplicate.disabled = !hasSelection || add.disabled;
     rename.disabled = remove.disabled = enabled.disabled = !hasSelection;
-    importBtn.disabled = changed;
+    importBtn.disabled = importVendor.disabled = changed;
     const profile = selected();
+    const omitted = profile?.vendorOrigin?.omitted.length || 0;
+    vendorWarning.hidden = !omitted;
+    if (omitted) vendorWarning.textContent = t('厂商导入省略了 {count} 项操作。', { count: omitted });
     // Export uses the saved profile while keeping the draft active selection.
     exportBtn.disabled = !profile || !saved.profiles.some(p => p.id === profile.id && JSON.stringify(p) === JSON.stringify(profile));
     save.disabled = !changed;

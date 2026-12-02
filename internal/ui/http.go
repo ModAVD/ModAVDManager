@@ -62,6 +62,7 @@ func (s *server) routes() {
 	m.HandleFunc("POST /api/instances/{i}/keymap/import", s.handleKeymapWrite)
 	m.HandleFunc("GET /api/instances/{i}/keymap/export", s.handleKeymapExport)
 	m.HandleFunc("POST /api/keymap/draft-export", s.handleKeymapDraftExport)
+	m.HandleFunc("POST /api/keymap/vendor-preview", s.handleKeymapVendorPreview)
 	m.HandleFunc("PUT /api/instances/{i}/proxy", s.handleProxyPut)
 	m.HandleFunc("GET /api/instances/{i}/packages", s.handleProxyPackages)
 	m.HandleFunc("GET /api/proxy/suggest", s.handleProxySuggest)

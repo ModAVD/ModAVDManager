@@ -38,6 +38,8 @@ HTTP 4xx / 5xx with the body `{"error":{"code":"…","message":"…","advice":"�
 
 On Windows, `keymap_supported` indicates that the manager can read and write local profiles. GET `/api/instances/{i}/keymap` reads the instance document. PUT to the same endpoint with `?revision=N` and the edited document to save it. POST a native exchange file to `keymap/import?revision=N` to import copies of its profiles. GET `keymap/export?profile=ID` to export one profile, or omit `profile` to export all. A revision conflict returns 409. POST a valid draft to `/api/keymap/draft-export` to get a native exchange file, then reload and import copies. A draft export accepts any valid draft revision. Responses preserve profile names and binding data in every language. The emulator window reports which mapping is in effect.
 
+POST the source file to `/api/keymap/vendor-preview?vendor=ldplayer&width=1280&height=720&rotation=0` to preview its format, per-row decisions, and any candidate. POST the original file and the same options to the instance `keymap/import` endpoint with `revision=N` to create a copy. Include `allowPartial=1` to accept omitted controls.
+
 | Method | Path | Request | Response |
 | --- | --- | --- | --- |
 | GET | `/api/info` | | `{"version","protocol","root":RootInfo}` |

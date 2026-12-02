@@ -48,5 +48,15 @@
   "选择的方案不存在": "The selected profile does not exist",
   "重新加载最新方案，再应用草稿修改": "Reload the latest profiles, then reapply the draft changes",
   "需要方案数组，上限为 128 套": "An array of up to 128 profiles is required",
-  "需要绑定数组，每套方案上限为 256 个": "An array of up to 256 bindings is required for each profile"
+  "需要绑定数组，每套方案上限为 256 个": "An array of up to 256 bindings is required for each profile",
+  "厂商导入记录无效": "Invalid vendor import record",
+  "没有可转换的操作": "There are no supported controls to import",
+  "存在无法转换的操作，需确认仅导入可用项": "Some controls are unsupported. Confirm to import only the supported controls.",
+  "请提供有效的源方案参考画面": "Enter a valid reference display for the source profile",
+  "不支持此厂商格式": "Unsupported vendor format",
+  "无法识别此雷电 KMP 方案": "Unrecognized LDPlayer KMP profile",
+  "源方案的宽高或方向与参考画面不符": "The source dimensions or orientation do not match the reference display",
+  "无法识别此 MuMu JSON 方案": "Unrecognized MuMu JSON profile",
+  "厂商操作缺少有效类型": "The vendor control is missing a valid type",
+  "厂商操作的位置无效": "The vendor control has an invalid position"
 }

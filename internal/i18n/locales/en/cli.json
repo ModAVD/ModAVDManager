@@ -556,7 +556,6 @@
   "，模块仅按本地记录的校验值核对": ", module verified against the local checksum",
   "，模块来源未知": ", module source unknown",
   "，模块匹配正式发布的校验值": ", module matches the official release checksum",
-  "get 读取实例文件。save 从标准输入读入完整草稿，import 从标准输入读入原生交换文件并添加独立副本。replace 替换指定方案并保留一次撤销，undo-replace 恢复方案。export 导出方案。validate 校验标准输入，--exchange 校验原生交换文件。命令输出 UTF-8 JSON。": "get reads an instance document. save reads a full draft from standard input. import reads a native exchange file from standard input and adds independent copies. replace replaces a profile and creates a backup. undo-replace restores the prior profile. export exports profiles. validate checks standard input. Add --exchange to check a native exchange file. Output is UTF-8 JSON.",
   "管理实例的按键方案": "Manage an instance's keymap profiles",
   "操作": "action",
   "读取时的版本号": "Revision of the last read",
@@ -566,5 +565,11 @@
   "不认识的按键方案操作": "Unknown keymap action",
   "按键方案操作的参数不匹配": "Arguments do not match the keymap action",
   "预期版本号超出范围": "Expected revision is out of range",
-  "请从标准输入传入 UTF-8 JSON 文件": "Pass a UTF-8 JSON file on standard input"
+  "请从标准输入传入 UTF-8 JSON 文件": "Pass a UTF-8 JSON file on standard input",
+  "get 读取实例文件。save 从标准输入读入完整草稿，import 从标准输入读入原生交换文件并添加独立副本。replace 替换指定方案并保留一次撤销，undo-replace 恢复方案。export 导出方案。validate 校验标准输入，--exchange 校验原生交换文件。命令输出 UTF-8 JSON。preview-import 预览厂商方案。import 可用相同选项导入，部分转换须加 --allow-partial。": "get reads the instance document. save reads a full draft from standard input. import adds copies from an exchange file. replace replaces a profile and creates a backup. undo-replace restores it. export exports profiles. validate checks standard input or an exchange file with --exchange. preview-import previews a vendor file. Pass the same options to import it and use --allow-partial to accept omitted controls. Output is UTF-8 JSON.",
+  "厂商方案来源": "Vendor profile source",
+  "源方案画面宽度": "Source display width",
+  "源方案画面高度": "Source display height",
+  "源方案画面旋转角度": "Source display rotation",
+  "确认只导入可转换的厂商操作": "Import only supported vendor controls"
 }

@@ -41,11 +41,12 @@ type Exchange struct {
 }
 
 type Profile struct {
-	ID          string       `json:"id"`
-	Name        string       `json:"name"`
-	Application *Application `json:"application,omitempty"`
-	Viewport    Viewport     `json:"viewport"`
-	Bindings    []Binding    `json:"bindings"`
+	ID           string        `json:"id"`
+	Name         string        `json:"name"`
+	Application  *Application  `json:"application,omitempty"`
+	Viewport     Viewport      `json:"viewport"`
+	Bindings     []Binding     `json:"bindings"`
+	VendorOrigin *VendorOrigin `json:"vendorOrigin,omitempty"`
 }
 
 type Application struct {

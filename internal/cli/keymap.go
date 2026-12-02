@@ -9,9 +9,9 @@ import (
 
 var keymapCommand = &command{
 	name:     "keymap",
-	args:     "version | validate [--exchange] | get <i> | save <i> --expect-revision N | import <i> --expect-revision N | replace <i> --expect-revision N --profile ID | undo-replace <i> --expect-revision N | export <i> [--profile ID]",
+	args:     "version | validate [--exchange] | get <i> | save <i> --expect-revision N | import <i> --expect-revision N | replace <i> --expect-revision N --profile ID | undo-replace <i> --expect-revision N | export <i> [--profile ID] | preview-import --vendor ID --width W --height H --rotation R",
 	summary:  "管理实例的按键方案",
-	details:  "get 读取实例文件。save 从标准输入读入完整草稿，import 从标准输入读入原生交换文件并添加独立副本。replace 替换指定方案并保留一次撤销，undo-replace 恢复方案。export 导出方案。validate 校验标准输入，--exchange 校验原生交换文件。命令输出 UTF-8 JSON。",
+	details:  "get 读取实例文件。save 从标准输入读入完整草稿，import 从标准输入读入原生交换文件并添加独立副本。replace 替换指定方案并保留一次撤销，undo-replace 恢复方案。export 导出方案。validate 校验标准输入，--exchange 校验原生交换文件。命令输出 UTF-8 JSON。preview-import 预览厂商方案。import 可用相同选项导入，部分转换须加 --allow-partial。",
 	posNames: []string{"操作", "实例编号"},
 	minPos:   1,
 	maxPos:   2,
@@ -19,6 +19,11 @@ var keymapCommand = &command{
 		{"expect-revision", kindString, "N", "读取时的版本号"},
 		{"profile", kindString, "ID", "要导出或替换的方案 ID"},
 		{"exchange", kindBool, "", "校验原生交换文件"},
+		{"vendor", kindString, "mumu|ldplayer", "厂商方案来源"},
+		{"width", kindString, "W", "源方案画面宽度"},
+		{"height", kindString, "H", "源方案画面高度"},
+		{"rotation", kindString, "R", "源方案画面旋转角度"},
+		{"allow-partial", kindBool, "", "确认只导入可转换的厂商操作"},
 	},
 	dataOutput: true,
 	final:      true,
@@ -29,17 +34,22 @@ func runKeymap(c *cmdCtx) (any, error) {
 	inv := c.inv
 	action := inv.pos[0]
 	switch action {
-	case "version", "validate", "get", "save", "import", "replace", "undo-replace", "export":
+	case "version", "validate", "get", "save", "import", "replace", "undo-replace", "export", "preview-import":
 	default:
 		return nil, errs.New(errs.Usage, "不认识的按键方案操作").WithAdvice(inv.cmd.usageAdvice())
 	}
-	needsInstance := action != "version" && action != "validate"
-	needsInput := action == "validate" || action == "save" || action == "import" || action == "replace"
+	needsInstance := action != "version" && action != "validate" && action != "preview-import"
+	needsInput := action == "validate" || action == "save" || action == "import" || action == "replace" || action == "preview-import"
 	writes := action == "save" || action == "import" || action == "replace" || action == "undo-replace"
 	profile := inv.strOpt("profile")
+	vendor := inv.isSet("vendor")
+	reference := inv.isSet("width") || inv.isSet("height") || inv.isSet("rotation")
 	if (len(inv.pos) == 2) != needsInstance || inv.isSet("expect-revision") != writes ||
 		inv.isSet("exchange") && action != "validate" || inv.isSet("profile") && action != "export" && action != "replace" ||
-		(inv.isSet("profile") || action == "replace") && profile == "" {
+		(inv.isSet("profile") || action == "replace") && profile == "" ||
+		vendor && action != "preview-import" && action != "import" ||
+		!vendor && (reference || action == "preview-import") ||
+		inv.isSet("allow-partial") && (!vendor || action != "import") {
 		return nil, errs.New(errs.Usage, "按键方案操作的参数不匹配").WithAdvice(inv.cmd.usageAdvice())
 	}
 	if needsInput && c.deps.stdinTerminal(c.stdin) {
@@ -50,6 +60,17 @@ func runKeymap(c *cmdCtx) (any, error) {
 			SchemaVersion int `json:"schemaVersion"`
 			MaxBytes      int `json:"maxBytes"`
 		}{keymap.SchemaVersion, keymap.MaxBytes}, nil
+	}
+	var opts keymap.VendorOptions
+	if vendor {
+		var err error
+		opts, err = keymap.ParseVendorOptions(inv.strOpt("vendor"), inv.strOpt("width"), inv.strOpt("height"), inv.strOpt("rotation"))
+		if err != nil {
+			return nil, err
+		}
+		if action == "preview-import" {
+			return keymap.PreviewVendor(c.stdin, opts)
+		}
 	}
 	if action == "validate" {
 		if inv.boolOpt("exchange") {
@@ -83,6 +104,18 @@ func runKeymap(c *cmdCtx) (any, error) {
 		}
 		return keymap.Save(c.ctx, r, i, expected, doc)
 	case "import", "replace":
+		var exchange keymap.Exchange
+		if vendor {
+			preview, err := keymap.PreviewVendor(c.stdin, opts)
+			if err != nil {
+				return nil, err
+			}
+			exchange, err = preview.Importable(inv.boolOpt("allow-partial"))
+			if err != nil {
+				return nil, err
+			}
+			return keymap.Import(c.ctx, r, i, expected, exchange)
+		}
 		exchange, err := keymap.DecodeExchange(c.stdin)
 		if err != nil {
 			return nil, err

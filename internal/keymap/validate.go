@@ -69,16 +69,22 @@ func validateProfiles(profiles []Profile, uniqueNames bool) error {
 		if p.Application != nil && (len(p.Application.PackageName) > 255 || !packagePattern.MatchString(p.Application.PackageName)) {
 			return invalid(field+".application.packageName", "Android 包名无效")
 		}
-		v := p.Viewport
-		if v.DisplayID != 0 || v.Width <= 0 || v.Height <= 0 || v.Width > 16384 || v.Height > 16384 ||
-			!slices.Contains([]int{0, 90, 180, 270}, v.Rotation) {
+		if !validViewport(p.Viewport) {
 			return invalid(field+".viewport", "参考画面尺寸、显示器或旋转角度无效")
+		}
+		if p.VendorOrigin != nil && !p.VendorOrigin.valid() {
+			return invalid(field+".vendorOrigin", "厂商导入记录无效")
 		}
 		if err := p.validateBindings(field); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func validViewport(v Viewport) bool {
+	return v.DisplayID == 0 && v.Width > 0 && v.Height > 0 && v.Width <= 16384 && v.Height <= 16384 &&
+		slices.Contains([]int{0, 90, 180, 270}, v.Rotation)
 }
 
 func (p Profile) validateBindings(field string) error {
