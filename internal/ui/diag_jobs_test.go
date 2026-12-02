@@ -5,6 +5,9 @@ package ui
 import (
 	"context"
 	"net/http"
+	"os"
+	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -12,6 +15,8 @@ import (
 	"modavd/internal/components"
 	"modavd/internal/errs"
 	"modavd/internal/logx"
+	"modavd/internal/report"
+	"modavd/internal/root"
 )
 
 type fakeDiag struct {
@@ -172,4 +177,76 @@ func TestComponentsRejectedWhileStarting(t *testing.T) {
 	expectError(t, h.do("POST", "/api/components/fetch", fetchBody("")), http.StatusConflict, errs.Busy)
 	close(gate)
 	h.waitJob(sj.ID, stateIs(stateDone))
+}
+
+func TestCollectInstanceSelection(t *testing.T) {
+	old := diagCollect
+	t.Cleanup(func() { diagCollect = old })
+	got := make(chan []int, 1)
+	diagCollect = func(_ context.Context, _ *root.Root, opt report.CollectOptions) (*report.CollectResult, error) {
+		got <- opt.Instances
+		return &report.CollectResult{}, nil
+	}
+	h := newHarness(t, func(o *Options) {
+		o.newDiagBackend = func(log *logx.Logger) diagBackend { return newRealDiagBackend(&root.Root{}, log) }
+	})
+	for _, tc := range []struct {
+		body string
+		want []int
+	}{
+		{`{}`, nil}, {`{"instances":[]}`, []int{}}, {`{"instances":[0,2]}`, []int{0, 2}},
+	} {
+		var j jobView
+		expect(t, h.do("POST", "/api/diag/collect", tc.body), http.StatusAccepted, &j)
+		h.waitJob(j.ID, stateIs(stateDone))
+		if indices := <-got; !reflect.DeepEqual(indices, tc.want) {
+			t.Errorf("%s passed %#v, want %#v", tc.body, indices, tc.want)
+		}
+	}
+	for _, body := range []string{`{"instances":[5]}`, `{"instances":null}`, `{"instances":[null]}`, `{"instances":"0"}`} {
+		expectError(t, h.do("POST", "/api/diag/collect", body), http.StatusBadRequest, errs.InvalidArgument)
+	}
+}
+
+func TestRecentInstancesUseLaunchTime(t *testing.T) {
+	h := newHarness(t, nil)
+	// the size estimate looks for crash dumps under these: a temporary folder, never this computer's
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	t.Setenv("TEMP", t.TempDir())
+	const url = "/api/diag/recent-instances"
+	var res struct {
+		Instances []int            `json:"instances"`
+		Sizes     map[string]int64 `json:"sizes"`
+		Shared    *int64           `json:"shared_bytes"`
+	}
+	expect(t, h.do("GET", url, nil), http.StatusOK, &res)
+	if res.Instances == nil || len(res.Instances) != 0 {
+		t.Fatalf("missing logs: %#v", res)
+	}
+	dir := h.s.root.LogsDir()
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	recent := now.Add(-time.Hour).Format("20060102-150405")
+	old := now.Add(-8 * 24 * time.Hour).Format("20060102-150405")
+	for _, n := range []string{"mas_2-" + recent + ".log", "mas_1-" + recent + "-123456789.log", "mas_3-" + old + ".log", "mas_4-" + recent + "-bootfail", "mas_5-" + recent + ".log", "mas_7-" + recent + "-fake.log"} {
+		if err := os.WriteFile(filepath.Join(dir, n), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "mas_6-"+recent+"-bootfail"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, h.do("GET", url, nil), http.StatusOK, &res)
+	if !reflect.DeepEqual(res.Instances, []int{1, 2, 6}) {
+		t.Errorf("recent boots: %v", res.Instances)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "mas_2-"+recent+".log"), []byte("12345"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, h.do("GET", url, nil), http.StatusOK, &res)
+	if res.Sizes["2"] != 5 || res.Shared == nil {
+		t.Errorf("size estimate: %v, shared %v", res.Sizes, res.Shared)
+	}
 }

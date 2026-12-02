@@ -7,7 +7,7 @@ import { S, instance } from './store.js';
 import { openDialog, toast, toastError } from './ui.js';
 import { quoted } from './format.js';
 import { loadDiagnostics, ksuRiskNote } from './diagnostics.js';
-import { openCheck } from './panels.js';
+import { openComponents } from './panels.js';
 import * as A from './actions.js';
 
 const asking = new Set();
@@ -75,7 +75,7 @@ function ksuInstallRefused(e) {
 }
 
 function needKSUFiles() {
-  openCheck({ ksu: true });
+  openComponents('ksu');
   toast({
     tone: 'info',
     title: t('先导入 KernelSU 组件文件'),

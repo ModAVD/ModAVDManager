@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -25,9 +26,16 @@ func OpenBinaryShell(ctx context.Context, port int, serial, command string) (*Bi
 	if port <= 0 || port == 5037 || port > 65535 {
 		return nil, fmt.Errorf("invalid private adb port %d", port)
 	}
-	addr, service, err := net.SplitHostPort(serial)
+	service, emulator := strings.CutPrefix(serial, "emulator-")
+	if !emulator {
+		addr, tcpPort, err := net.SplitHostPort(serial)
+		if err != nil || addr != "127.0.0.1" {
+			return nil, fmt.Errorf("invalid adb endpoint %q", serial)
+		}
+		service = tcpPort
+	}
 	devicePort, portErr := strconv.ParseUint(service, 10, 16)
-	if err != nil || addr != "127.0.0.1" || portErr != nil || devicePort == 0 {
+	if portErr != nil || devicePort == 0 {
 		return nil, fmt.Errorf("invalid adb endpoint %q", serial)
 	}
 	dial := net.Dialer{Timeout: 5 * time.Second}

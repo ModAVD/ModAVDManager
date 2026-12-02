@@ -69,10 +69,27 @@ func TestSettingsCompatibility(t *testing.T) {
 	if value, _ := legacy.Obj().Get(Key).Obj().Get("future").Str(); value != "keep" {
 		t.Fatal("unknown regional metadata was lost")
 	}
-	if got, err := Read(legacy.Obj()); err != nil || got.LocaleRequest.ID != request.ID {
+	if got, err := Read(legacy.Obj()); err != nil || got.LocaleRequest.ID != request.ID || got.TimeZoneRequest != "" {
 		t.Fatalf("roundtrip: %+v %v", got, err)
 	}
-	for _, raw := range []string{`null`, `"host"`, `{}`, `{"language":"preserve","timeZone":"../UTC"}`, `{"language":"host","timeZone":"host","localeRequest":{"id":"1","locale":"en-US"}}`, `{"language":"preserve","timeZone":"host","localeRequest":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","locale":"en-US"}}`} {
+	if legacy.Obj().Get(Key).Obj().Has("timeZoneRequest") {
+		t.Fatal("an empty time-zone request was written")
+	}
+	zoneRequest, err := NewRequestID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.TimeZoneRequest = zoneRequest
+	s.Set(legacy.Obj())
+	if got, err := Read(legacy.Obj()); err != nil || got.TimeZoneRequest != zoneRequest {
+		t.Fatalf("time-zone request roundtrip: %+v %v", got, err)
+	}
+	s.TimeZoneRequest = ""
+	s.Set(legacy.Obj())
+	if legacy.Obj().Get(Key).Obj().Has("timeZoneRequest") {
+		t.Fatal("a cleared time-zone request was kept")
+	}
+	for _, raw := range []string{`null`, `"host"`, `{}`, `{"language":"preserve","timeZone":"../UTC"}`, `{"language":"host","timeZone":"host","localeRequest":{"id":"1","locale":"en-US"}}`, `{"language":"preserve","timeZone":"host","localeRequest":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","locale":"en-US"}}`, `{"language":"host","timeZone":"host","timeZoneRequest":"1"}`, `{"language":"host","timeZone":"host","timeZoneRequest":true}`} {
 		v, err := jsonord.Parse([]byte(raw))
 		if err != nil {
 			t.Fatal(err)

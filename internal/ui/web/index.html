@@ -15,22 +15,21 @@
 <body>
 <header class="top">
   <div class="brand">
-    <img src="/assets/icon-48.png" width="28" height="28" alt="">
-    <span class="brand-name">ModAVD</span>
+    <button class="brand-link" id="brandLink" type="button" disabled>
+      <img src="/assets/icon-48.png" width="28" height="28" alt="">
+      <span class="brand-name">ModAVD</span>
+    </button>
     <span class="brand-ver" id="ver" hidden></span>
   </div>
   <div class="tools">
-    <button class="tchip" id="rootChip" type="button" title="在资源管理器里打开模拟器目录">
-      <span data-icon="folder"></span><span class="tchip-path" id="rootPath"><span class="sk sk-text"></span></span>
+    <button class="tchip" id="compChip" type="button" aria-haspopup="dialog">
+      <span data-icon="puzzle"></span><span class="lbl" data-t="">组件</span>
     </button>
-    <button class="tchip" id="checkChip" type="button" aria-haspopup="dialog">
-      <span data-icon="shield"></span><span class="lbl" data-t="">电脑检查</span><span class="sep" aria-hidden="true"></span><span class="st loading" id="checkState" data-t="">检查中…</span>
+    <button class="tchip" id="feedbackChip" type="button" aria-haspopup="dialog" aria-label="问题反馈" title="问题反馈">
+      <span data-icon="feedback"></span><span class="lbl" data-t="">问题反馈</span>
     </button>
     <button class="tchip" id="updChip" type="button" aria-haspopup="dialog">
-      <span data-icon="sliders"></span><span class="lbl" data-t="">设置</span><span class="badge upd-dot" id="updBadge" hidden></span>
-    </button>
-    <button class="tchip" id="actBtn" type="button" aria-haspopup="dialog">
-      <span data-icon="pulse"></span><span class="lbl" data-t="">活动</span><span class="badge" id="actBadge" hidden></span>
+      <span data-icon="gear"></span><span class="lbl" data-t="">设置</span><span class="badge upd-dot" id="updBadge" hidden></span>
     </button>
     <div class="iseg" id="themeSeg" role="radiogroup" aria-label="外观">
       <button type="button" role="radio" data-v="system" title="跟随系统" aria-label="跟随系统"><span data-icon="auto"></span></button>
@@ -43,7 +42,6 @@
 <div class="reconnect" id="reconnect" role="status" hidden><span class="spin"></span><span id="reconnectText" data-t="">正在重新连接…</span><button class="link-btn" id="reconnectBtn" type="button" hidden data-t="">重新连接</button></div>
 
 <main class="main">
-  <div id="banner" hidden></div>
   <section aria-labelledby="instTitle">
     <div class="section-head">
       <h1 id="instTitle" data-t="">实例</h1>

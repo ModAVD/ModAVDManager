@@ -1,16 +1,16 @@
 // Instance cards: keyed by index, built once and patched in place (an update never loses the thumbnail).
 // The same elements make both views: cards in a grid, or 56px rows in one surface (.grid.is-list, CSS only).
 
-import { t, colon } from './i18n.js';
+import { t, colon, comma } from './i18n.js';
 import { h, icon, btn, ibtn, keyed, setText, attr } from './dom.js';
-import { S, lastJob, rootBlocked, ksuOffered } from './store.js';
+import { S, lastJob, jobsSorted, rootBlocked, ksuOffered } from './store.js';
 import { label, ownTitle, stripInst, pct, cfgText } from './format.js';
 import * as A from './actions.js';
 import { openMenu } from './ui.js';
 import { openSettings, openDelete } from './forms.js';
 import { openProxy, markOf } from './proxy.js';
 import { openViewer, openLogs } from './viewer.js';
-import { openActivity } from './panels.js';
+import * as panels from './panels.js';
 import { openPlayStore, openGSFID } from './playstore.js';
 import { openKernelSU, openKernelSUModules } from './kernelsu.js';
 import { openGLES32, GLES32_NOTE } from './gles32.js';
@@ -21,7 +21,8 @@ let io;
 let skeleton = null;
 let view = 'card';
 const $apk = () => document.getElementById('apkInput');
-const BLOCKED = t('这个目录现在还不能开机，先按上方提示处理');
+const BLOCKED = t('这个目录现在还不能开机，先在顶栏「组件」里处理');
+const FIRST_START = t('首次开机会做初始化，约 1⁠–⁠2 分钟');
 
 export function initGrid(el) {
   grid = el;
@@ -29,7 +30,7 @@ export function initGrid(el) {
     for (const e of es) if (e.target.card) e.target.card.visible = e.isIntersecting;
     tick();
   }, { rootMargin: '120px' });
-  setInterval(tick, 1000);
+  setInterval(tick, 250);
   addEventListener('focus', tick);
   document.addEventListener('visibilitychange', tick);
   $apk().addEventListener('change', () => {
@@ -59,14 +60,6 @@ function pickApk(i) {
   $apk().click();
 }
 
-// The 开机 button while the root cannot boot: show where the reason is instead of starting a job that fails.
-function goBanner() {
-  const b = document.getElementById('banner');
-  if (!b || b.hidden) return;
-  b.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-  const f = document.getElementById('bannerCheck');
-  if (f) f.focus({ preventScroll: true });
-}
 
 // What a card shows: the instance status refined by the job running on it.
 export function viewState(inst) {
@@ -79,10 +72,12 @@ export function viewState(inst) {
   else if (kind === 'stop' || inst.busy === 'stopping') key = 'stopping';
   else if (kind === 'start' || inst.status === 'starting' || inst.busy === 'starting') key = 'starting';
   else if (inst.status === 'online') key = 'online';
+  // A boot that failed stays the card's state until the next boot (or 重试初始化) starts: that is a newer job, and
+  // this one stops being the last. Nothing on the card closes it.
   let failed = null;
   if (!kind) {
     const lj = lastJob(i);
-    if (lj && lj.state === 'failed' && !S.dismissed.has(lj.id)) failed = lj;
+    if (lj && lj.state === 'failed') failed = lj;
   }
   if (failed && key === 'offline' && failed.kind === 'start') key = 'error';
   return { key, job, kind, failed };
@@ -108,7 +103,7 @@ function skeletonFor(v) {
       sk('sk-pill'), h('div', { class: 'sk-titles' }, sk('sk-title'), sk('sk-sub')), sk('sk-cfg'), sk('sk-addr'), sk('sk-btn')));
   }
   return [0, 1, 2].map(() => h('div', { class: 'card skel', 'aria-hidden': 'true' }, h('div', { class: 'screen sk' }),
-    h('div', { class: 'card-body' }, sk('sk-title'), sk('sk-sub'), sk('sk-adb')), h('div', { class: 'card-actions' }, sk('sk-btn'))));
+    h('div', { class: 'card-body' }, sk('sk-title'), sk('sk-sub')), h('div', { class: 'card-actions' }, sk('sk-btn'))));
 }
 
 export function renderGrid() {
@@ -129,7 +124,7 @@ export function renderGrid() {
 }
 
 function makeCard(i) {
-  const c = { i, url: null, next: 0, last: 0, fail: 0, shm: false, visible: true };
+  const c = { i, url: null, next: 0, last: 0, fail: 0, shm: false, visible: false };
   const view = () => { if (c.inst.status === 'online') openViewer(i); };
   const menu = () => openMenu(c.more, menuItems(c));
   c.img = h('img', { class: 'shot', alt: '', draggable: 'false' });
@@ -145,24 +140,62 @@ function makeCard(i) {
     h('div', { class: 'prog' }, h('div', { class: 'prog-row' }, h('span', { class: 'spin' }), c.progMsg), c.progBar),
     c.peek);
   c.title = h('h2', { class: 'card-title', id: `card-t-${i}` });
-  // 按应用走代理 is on: the mark opens its dialog; red when the guest says it is not working
-  c.pmark = btn('pmark', [icon('shield'), h('span', { text: t('代理') })], () => openProxy(i), { hidden: true });
+  // The marks after the instance name are single-glyph blocks. The rule (the styles are in app.css, with the same text):
+  //  - A mark is an 18px square with exactly one capital letter (10px cap height, 4px above and 4px below at 1x) or one
+  //    12px icon in it. No words, no second letter; what it means goes in its title and aria-label.
+  //  - Today: cat head = 按应用走代理, G = Google Play 商店, K = KernelSU,
+  //    monitor with a slash = 无头 (headless).
+  //  - Order: marks that are always there come first; marks that come and go with the run state come last, so one
+  //    appearing never pushes the others.
+  //  - In the card view the marks sit at the right end of the title line (the name takes the rest of the width), where
+  //    the status label is; when the label is shown the marks are right next to it, on its left. The list view keeps
+  //    them after the name.
+  //  - The card view does not write 运行中 or 已关机: the screen (or the 未开机 placeholder) and the power button already
+  //    say it. The status label shows only for the states in between and the failed ones (开机中, 关机中, 新建中,
+  //    开机失败, 新建失败); for the other two it stays in the DOM for screen readers only (.pill-quiet). The list view
+  //    always shows it (it has a status column). 诊断模式 is on the name's hover text in the card view.
+  //  - The card view is the title and one config line. A new state is another single-glyph block or a hover text, not a
+  //    word and not a line; the label showing or not never changes the card's height.
+  //  - There is no box under the card: nothing is added below the config line, so no state makes a card taller than
+  //    another. The reason of a failure (开机失败, 新建失败) is the status label's hover text, and clicking the label
+  //    opens 问题反馈 at that task; software rendering and a data disk that is nearly full are lines on the name's hover
+  //    text, the first start's setup (about 1–2 minutes) is a line on the 开机 button's hover text.
+  //  - The cat head (pmark) is a single-glyph block too: an icon-only button that opens the 按应用走代理 dialog. It is
+  //    the only mark that is clickable and the only one that can carry a state colour, and only when something is wrong:
+  //    it looks like the other marks while the proxy works (tone ok) or has nothing to report yet (tone info), and takes
+  //    tone-warn / tone-err when the guest says part of it does not work.
+  // 按应用走代理 is on: the mark opens its dialog (title and aria-label are set in updateCard)
+  c.pmark = btn('pmark', icon('cat'), () => openProxy(i), { hidden: true });
   // the Google Play Store is in (InstanceInfo.play_store): a mark only; adding and removing it are in 更多操作
   const store = t('已装 Google Play 商店');
-  c.smark = h('span', { class: 'smark', role: 'img', title: store, 'aria-label': store, hidden: true }, icon('bag'));
+  c.smark = h('span', { class: 'smark', role: 'img', title: store, 'aria-label': store, hidden: true, text: 'G' });
+  // KernelSU is configured: the letter K, the name is in the title and aria-label
   const kernelSU = t('已配置 KernelSU');
-  c.kmark = h('span', { class: 'kmark', role: 'img', title: kernelSU, 'aria-label': kernelSU, hidden: true, text: 'KernelSU' });
+  c.kmark = h('span', { class: 'kmark', role: 'img', title: kernelSU, 'aria-label': kernelSU, hidden: true, text: 'K' });
+  // running without a window (started by the CLI or AUTO-MAS): a mark after the others; it comes and goes with the
+  // run state, so being last it never moves the G or KernelSU marks (ModAVD/ModAVD#377)
+  const headlessTip = t('无头：命令行开的，没有窗口，可以在这里关机');
+  c.hmark = h('span', { class: 'hmark', role: 'img', title: headlessTip, 'aria-label': headlessTip, hidden: true }, icon('monitorOff'));
+  // the line under the name is for the list view (diagnostics mode, the boot message); the card view hides it
   c.sub = h('div', { class: 'card-sub' });
   c.lmsg = h('div', { class: 'card-sub card-lmsg' });
-  c.cfg = h('div', { class: 'card-cfg', title: t('内存 · CPU 核数 · 帧率 · 数据盘（指定大小时）· 数据盘现在实际占的电脑硬盘') });
+  c.cfg = h('span', { 'aria-hidden': 'true' });
+  c.cfgFull = h('span', { class: 'sr-only' });
   c.pillText = h('span');
-  c.pill = h('span', { class: 'pill' }, c.pillText);
+  // 开机失败 and 新建失败: the label is the way to the reason (its hover text) and to the task in 问题反馈 (click, Enter,
+  // Space), landed on the way a click on the glowing 问题反馈 lands on a failure
+  const showFailure = () => { if (c.failure) panels.openActivity(c.failure.job, c.failure.inst); };
+  c.pill = h('span', { class: 'pill', onclick: showFailure,
+    onkeydown: (e) => { if (c.failure && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); showFailure(); } } }, c.pillText);
+  const copyAdb = () => A.copy(c.inst.adb_address);
+  c.adbTag = btn('adb-tag tone-idle', 'ADB', copyAdb);
   c.adb = h('span', { class: 'adb-addr' });
-  c.copy = ibtn('copy', t('复制 adb 地址'), () => A.copy(c.inst.adb_address));
-  c.notes = h('div', { class: 'notes' });
+  c.copy = ibtn('copy', t('复制 adb 地址'), copyAdb);
+  c.adbList = h('div', { class: 'adb' }, c.adb, c.copy);
   c.primary = btn('btn btn-power', null, () => {
     const m = c.primary.dataset.mode;
-    if (m === 'blocked') goBanner();
+    // the root cannot boot: 组件 at what keeps it from booting, instead of starting a job that fails
+    if (m === 'blocked') panels.openComponents();
     else if (m === 'start') A.start(i);
     else if (m === 'stop') A.stop(i);
     else if (m === 'resume') A.resumeCreate(i);
@@ -177,10 +210,9 @@ function makeCard(i) {
   c.lbar = h('div', { class: 'bar card-lbar', 'aria-hidden': 'true' }, c.lfill);
   c.el = h('article', { class: 'card', 'aria-labelledby': `card-t-${i}` }, c.screen,
     h('div', { class: 'card-body' },
-      h('div', { class: 'card-head' }, h('div', { class: 'card-titles' }, h('div', { class: 'card-tline' }, c.title, c.pmark, c.smark, c.kmark), c.sub, c.lmsg), c.pill),
-      c.cfg,
-      h('div', { class: 'adb' }, h('span', { class: 'adb-label', text: 'ADB' }), c.adb, c.copy),
-      c.notes),
+      h('div', { class: 'card-head' }, h('div', { class: 'card-titles' }, h('div', { class: 'card-tline' }, c.title, c.pmark, c.smark, c.kmark, c.hmark), c.sub, c.lmsg), c.pill),
+      h('div', { class: 'card-meta' }, h('div', { class: 'card-cfg' }, c.cfg, c.cfgFull), c.adbTag),
+      c.adbList),
     h('div', { class: 'card-actions' }, c.primary, c.view, h('span', { class: 'spacer' }), c.more),
     c.lbar);
   c.el.card = c;
@@ -195,14 +227,26 @@ function updateCard(c, inst) {
   const live = inst.status === 'online';
   const name = label(inst);
   c.el.dataset.status = v.key;
-  setText(c.title, (c.title.title = name));
-  const sub = [];
-  if (ownTitle(inst)) sub.push(inst.name);
-  const subtitle = sub.join(' · ') || t('编号 {index}', { index: inst.index });
+  setText(c.title, name);
+  const id = [t('编号 {index}', { index: inst.index }), inst.name].filter(Boolean).join(' · ');
+  // diagnostics mode: the list view writes it under the name; the card view has no such line and, while running, no
+  // status label either, so it is a line on the name's hover text (and in the status name screen readers read)
+  const diag = inst.diagnostics ? t('诊断模式') : '';
+  // Two warnings are lines on the name's hover text, one line each, like 诊断模式: software rendering, and a data
+  // disk that is nearly full or a host volume that is low (InstanceInfo.data_space, with its advice). The card has no
+  // box for them; 实例设置 shows the renderer, 电脑检查 the graphics card and the disk.
+  const ds = inst.data_space;
+  const warnings = [inst.software_renderer && t('软件渲染：显卡驱动不可用，游戏会卡'),
+    ds && ds.message && (ds.advice ? ds.message + comma() + ds.advice : ds.message)];
+  c.title.title = [id, ownTitle(inst) && name, diag, ...warnings].filter(Boolean).join('\n');
   const headless = inst.running && inst.window === false && v.key !== 'creating';
-  setText(c.sub, [subtitle, headless && t('无头'), inst.diagnostics && t('诊断模式')].filter(Boolean).join(' · '));
-  c.sub.title = headless ? t('命令行开的，没有窗口，可以在这里关机') : '';
+  c.hmark.hidden = !headless;
+  c.sub.hidden = !diag;
+  setText(c.sub, diag);
   setText(c.cfg, cfgText(inst.config, inst.data_space));
+  const cfgFull = cfgText(inst.config, inst.data_space, true);
+  attr(c.cfg, 'title', cfgFull);
+  setText(c.cfgFull, cfgFull);
 
   let [pt, tone] = PILL[v.key];
   // create's setup: our own job's progress, else what the process doing it (CLI, AUTO-MAS) left in the instance
@@ -210,24 +254,36 @@ function updateCard(c, inst) {
   if (cp != null) pt = t('新建中 {pct}%', { pct: Math.floor(cp) });
   if (v.key === 'error') pt = FAIL[v.failed.kind];
   setText(c.pillText, pt);
-  attr(c.pill, 'class', 'pill tone-' + tone);
+  // the card view leaves 运行中 and 已关机 out (screen and power button say it); the label stays for screen readers
+  // 开机失败 and 新建失败: the hover text is the reason and the advice, the label opens 问题反馈 at the task
+  const failure = failureOf(inst, v);
+  c.failure = failure;
+  attr(c.pill, 'class', 'pill tone-' + tone + (v.key === 'online' || v.key === 'offline' ? ' pill-quiet' : '') + (failure ? ' pill-link' : ''));
+  attr(c.pill, 'title', [failure && (failure.advice ? failure.text + '\n' + failure.advice : failure.text), diag].filter(Boolean).join('\n') || null);
+  attr(c.pill, 'role', failure ? 'button' : diag ? 'img' : null);
+  attr(c.pill, 'tabindex', failure ? '0' : null);
+  attr(c.pill, 'aria-label', diag || failure ? [pt, diag, failure && t('查看详情')].filter(Boolean).join(' · ') : null);
 
-  setText(c.adb, inst.adb_address);
-  attr(c.copy, 'aria-label', t('复制 {adb_address}', { adb_address: inst.adb_address }));
-  c.copy.title = t('复制 adb 地址');
+  const address = inst.adb_address || null;
+  c.adbTag.hidden = c.adbList.hidden = !address;
+  setText(c.adb, address);
+  attr(c.adbTag, 'title', address && address.slice(address.lastIndexOf(':') + 1));
+  const copyLabel = address && t('复制 ADB 地址 {adb_address}', { adb_address: address });
+  attr(c.adbTag, 'aria-label', copyLabel);
+  attr(c.copy, 'aria-label', copyLabel);
   attr(c.more, 'aria-label', t('更多操作：{name}', { name }));
   attr(c.view, 'aria-label', t('打开「{name}」的画面', { name }));
   attr(c.peek, 'aria-label', t('打开「{name}」的画面', { name }));
   const pm = markOf(inst);
   c.pmark.hidden = !pm;
   if (pm) {
-    attr(c.pmark, 'class', 'pmark tone-' + pm.tone);
+    // only a problem takes a state colour; ok and info look like the other marks
+    attr(c.pmark, 'class', 'pmark' + (pm.tone === 'warn' || pm.tone === 'err' ? ' tone-' + pm.tone : ''));
     c.pmark.title = t('按应用走代理：{text}', { text: pm.text });
     attr(c.pmark, 'aria-label', c.pmark.title);
   }
   c.smark.hidden = !inst.play_store;
   c.kmark.hidden = !inst.kernelsu;
-  renderNotes(c, inst, v);
 
   if (!live) {
     dropShot(c);
@@ -247,8 +303,10 @@ function updateCard(c, inst) {
       : v.kind === 'disk-trim' ? t('正在触发磁盘回收…') : v.kind === 'disk-compact' ? t('正在整理磁盘…') : v.kind === 'clone' ? t('正在复制实例…') : t('正在开机…'));
     setText(c.progMsg, msg);
     setText(c.lmsg, msg);
-    // the store's jobs report no percentage while they run (done 0 of 1000): an indeterminate bar, not a stuck 0%
-    const n = store ? null : cp ?? pct(p);
+    // the store's jobs report no percentage while they run (done 0 of 1000): an indeterminate bar, not a stuck 0%.
+    // A start this page did not run (the CLI, AUTO-MAS): the bar that start published (boot_progress), as the boot screen shows it.
+    const own = store ? null : cp ?? pct(p);
+    const n = own ?? (v.key === 'starting' && inst.boot_progress > 0 ? Math.min(inst.boot_progress, 999) / 10 : null);
     for (const [bar, fill] of [[c.progBar, c.progFill], [c.lbar, c.lfill]]) {
       bar.classList.toggle('indet', n == null);
       fill.style.width = n == null ? '' : n.toFixed(1) + '%';
@@ -261,56 +319,39 @@ function updateCard(c, inst) {
   const mode = store ? ['busy', store[0]] : v.key === 'starting' || v.key === 'creating' ? ['busy', pt] : v.key === 'createfail' ? ['resume', t('重试初始化')]
     : v.key === 'stopping' ? ['busy', t('关机中')] : inst.running ? ['stop', t('关机')]
     : blocked ? ['blocked', t('开机')] : ['start', t('开机')];
-  const sig = mode.join();
+  // an instance that has never booted: the first start runs the initial setup (a line on the button's hover text)
+  const first = (mode[0] === 'start' || mode[0] === 'blocked') && !inst.initialized && !inst.creation;
+  const sig = mode.join() + (first ? '!' : '');
   if (sig !== c.psig) {
     c.psig = sig;
     const b = c.primary;
     b.replaceChildren(mode[0] === 'busy' ? h('span', { class: 'spin' }) : icon(mode[0] === 'resume' ? 'refresh' : 'power'), h('span', { text: mode[1] }));
     b.className = 'btn btn-power act-power ' + (mode[0] === 'start' ? 'btn-tonal' : 'btn-secondary');
     b.dataset.mode = mode[0];
-    b.title = mode[0] === 'blocked' ? BLOCKED : '';
+    b.title = [mode[0] === 'blocked' && BLOCKED, first && FIRST_START].filter(Boolean).join('\n');
     attr(b, 'aria-busy', mode[0] === 'busy');
     attr(b, 'aria-disabled', mode[0] === 'busy' || mode[0] === 'blocked');
   }
   if (live && !c.url) tick();
 }
 
-function renderNotes(c, inst, v) {
-  const notes = [];
-  const f = v.key === 'createfail' ? null : v.failed;
+// What the 开机失败 / 新建失败 label says and opens: the reason and the advice (its hover text), and where 问题反馈
+// lands in 最近任务和消息: job, the task's row; inst, for a 新建失败 with no 新建 / 重试初始化 task of this manager
+// behind it (created from the command line), the instance's own row on top of the list. Nothing else is shown on the
+// card about it.
+function failureOf(inst, v) {
   if (v.key === 'createfail') {
-    notes.push({ tone: 'err', ic: 'bad', text: t('新建失败：{reason}', { reason: inst.creation_error || t('初始化没做完') }),
+    // the newest 新建 / 重试初始化 task of this instance, failed or canceled: 问题反馈 lists the instance as that task
+    const job = jobsSorted().find((j) => j.index === inst.index && (j.kind === 'create' || j.kind === 'resume'));
+    return { text: t('新建失败：{reason}', { reason: inst.creation_error || t('初始化没做完') }),
       advice: inst.creation_log ? t('点「重试初始化」再做一次，或在「更多」里删除这台实例；日志 {log}', { log: inst.creation_log })
-        : t('点「重试初始化」再做一次，或在「更多」里删除这台实例') });
+        : t('点「重试初始化」再做一次，或在「更多」里删除这台实例'),
+      job: job ? job.id : null, inst: job ? null : inst.index };
   }
-  if (f) {
-    const e = f.error || {};
-    // 内存不够 is the one failure a setting fixes: offer the setting right there
-    const mem = e.code === 'insufficient_memory';
-    notes.push({ tone: 'err', ic: 'bad', text: (FAIL[f.kind] || t('失败')) + colon() + (e.message || t('原因未知')), advice: e.advice, job: f.id, mem });
-  }
-  if (inst.software_renderer) notes.push({ tone: 'warn', ic: 'alert', text: t('软件渲染：显卡驱动不可用，游戏会卡') });
-  // data disk almost full, or the host volume of an automatic one low (InstanceInfo.data_space): both need the user
-  const ds = inst.data_space;
-  if (ds && ds.message) notes.push({ tone: 'warn', ic: 'alert', text: ds.message, advice: ds.advice });
-  if (!inst.initialized && !inst.running && !inst.creation && v.key !== 'starting' && v.key !== 'creating') notes.push({ tone: 'info', ic: 'info', text: t('首次开机会做初始化，约 1⁠–⁠2 分钟') });
-  const sig = JSON.stringify(notes);
-  if (sig === c.nsig) return;
-  c.nsig = sig;
-  c.notes.replaceChildren(...notes.map((n) => {
-    const full = n.advice ? `${n.text}\n${n.advice}` : n.text;
-    // message and advice clamp separately, so a long message never pushes the advice out of sight
-    return h('div', { class: 'note tone-' + n.tone, title: full }, icon(n.ic),
-      h('div', { class: 'note-main' },
-        h('p', { class: 'note-text', text: n.text }),
-        n.advice && h('p', { class: 'note-text note-adv', text: n.advice }),
-        n.job && h('div', { class: 'note-links' },
-          n.mem && btn('link-btn', t('调小内存'), () => openSettings(c.i, 'memory')),
-          btn('link-btn', t('详情'), openActivity))),
-      n.job && ibtn('x', t('不再显示这条'), () => { S.dismissed.add(n.job); renderGrid(); }));
-  }));
+  if (v.key !== 'error') return null;
+  const e = v.failed.error || {};
+  return { text: (FAIL[v.failed.kind] || t('失败')) + colon() + (e.message || t('原因未知')), advice: e.advice || '', job: v.failed.id };
 }
-
 function menuItems(c) {
   const inst = c.inst;
   const i = c.i;
@@ -324,7 +365,9 @@ function menuItems(c) {
     // create's setup: our own create job is cancelled, one of another process (CLI, AUTO-MAS) is ended by a normal
     // stop with explicit cancellation; either way it shuts down normally and reads create_failed (resumable)
     v.key === 'creating' ? { label: t('取消新建'), icon: 'x', run: () => (v.job && v.job.kind === 'create' ? A.cancelJob(v.job.id) : A.cancelCreate(i)) }
-      : { label: t('强制关机'), icon: 'bolt', disabled: !running || v.key === 'stopping', run: () => A.stop(i, true) },
+      : { label: t('强制关机'), icon: 'bolt', disabled: !running || v.key === 'stopping', run: () => A.stop(i, true),
+        hint: t('除非卡死，不建议用'),
+        title: t('直接结束模拟器，不等安卓关机。最后一次同步后写入的数据可能丢失，下次开机可能会额外检查磁盘。') },
     { sep: true },
     !!(S.list && S.list.game_import_supported) && { label: t('从模拟器导入游戏…'), icon: 'download', disabled: inst.status !== 'online' || !!v.kind, run: async () => (await import('./game-import.js')).openGameImport(i) },
     { label: t('安装 APK…'), icon: 'download', disabled: inst.status !== 'online' || v.kind === 'install', run: () => pickApk(i) },
@@ -341,8 +384,8 @@ function menuItems(c) {
     { label: t('查看日志'), icon: 'file', run: () => openLogs(i) },
     { label: t('打开目录'), icon: 'folder', run: () => A.openFolder('instance', i) },
     { sep: true },
-    { label: t('设置…'), icon: 'sliders', disabled: fresh, run: () => openSettings(i) },
-    { label: t('按应用走代理…'), icon: 'shield', disabled: fresh, run: () => openProxy(i) },
+    { label: t('设置…'), icon: 'gear', disabled: fresh, run: () => openSettings(i) },
+    { label: t('按应用走代理…'), icon: 'cat', disabled: fresh, run: () => openProxy(i) },
     { label: t('删除…'), icon: 'trash', danger: true, disabled: running || busy, hint: running || busy ? t('先关机') : '', run: () => openDelete(i) },
   ];
 }
@@ -384,13 +427,15 @@ function glesItem(inst, i, held) {
     hint: noBridge ? t('要执行桥') : t('只改报的版本，渲染仍是 3.1'), title: GLES32_NOTE, run: () => openGLES32(i, on ? 'off' : 'on') };
 }
 
-// ---- thumbnails: about every 5 s, only while the card view is on screen, the window has focus and no dialog covers
-// the grid (the first frame too). A frame is either read from the emulator's shared memory (cheap; the backend says so
-// in X-Shot-Source) or comes from `adb exec-out screencap`. Without focus (window visible, not minimized) only cards
-// whose last frame came from shared memory go on, about every 12 s. A failing card backs off up to 30 s and a 409 (not
-// booted after all) waits for the next instances event.
-const SHOT_EVERY = 5000;
-const SHOT_EVERY_UNFOCUSED = 12000;
+// ---- thumbnails: only while the card view is on screen, the card is in view and no dialog covers the grid (the first
+// frame too). A frame is either read from the emulator's shared memory (cheap; the backend says so in X-Shot-Source)
+// or comes from `adb exec-out screencap`, which runs a process in the guest. Shared-memory cards refresh about every
+// second while the window has focus and every 2.5 s without it (window visible, not minimized); adb cards about every
+// 5 s with focus and not at all without (ModAVD/ModAVD#361). Each interval counts from when the last frame arrived. A
+// failing card backs off up to 30 s and a 409 (not booted after all) waits for the next instances event.
+const SHOT_EVERY_SHM = 1000;
+const SHOT_EVERY_SHM_UNFOCUSED = 2500;
+const SHOT_EVERY_ADB = 5000;
 function tick() {
   if (view !== 'card') return;
   if (document.visibilityState !== 'visible' || document.querySelector('dialog[open]')) return;
@@ -401,7 +446,7 @@ function tick() {
     if (c.hold && c.hold === S.list) continue;
     if (!focused && !c.shm) continue;
     let due = c.next;
-    if (!focused && !c.fail) due = Math.max(c.next, c.last + SHOT_EVERY_UNFOCUSED);
+    if (!focused && !c.fail) due = Math.max(c.next, c.last + SHOT_EVERY_SHM_UNFOCUSED);
     if (now >= due) shoot(c);
   }
 }
@@ -429,6 +474,7 @@ async function shoot(c) {
     ok = true;
     if (c.inst.status !== 'online' || !c.el.isConnected) return;
     const old = c.url;
+    c.img.classList.toggle('portrait', im.naturalHeight > im.naturalWidth);
     c.img.src = c.url = url;
     url = null;
     if (old) URL.revokeObjectURL(old);
@@ -441,8 +487,8 @@ async function shoot(c) {
     if (ok) {
       c.fail = 0;
       c.shm = shm;
-      c.last = c.next = Date.now();
-      c.next += SHOT_EVERY;
+      c.last = Date.now();
+      c.next = c.last + (c.shm ? SHOT_EVERY_SHM : SHOT_EVERY_ADB);
     } else {
       c.fail++;
       c.next = Date.now() + Math.min(30000, 2000 * 2 ** c.fail);
@@ -455,5 +501,6 @@ function dropShot(c) {
   URL.revokeObjectURL(c.url);
   c.url = null;
   c.img.removeAttribute('src');
+  c.img.classList.remove('portrait');
   c.screen.classList.remove('has-shot');
 }

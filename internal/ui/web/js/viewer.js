@@ -9,6 +9,7 @@ import { label } from './format.js';
 import * as A from './actions.js';
 import { displayTap } from './display.js';
 import { createBootScreen } from './bootview.js';
+import { openComponents } from './panels.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -20,7 +21,8 @@ export function openViewer(i) {
   const phMsg = h('span');
   const phLead = h('span', { class: 'vph-lead' });
   const phSub = h('p', { class: 'vph-sub' });
-  const startBtn = btn('btn btn-tonal', [icon('power'), t('开机')], () => { if (startBtn.getAttribute('aria-disabled') !== 'true') A.start(i); });
+  // the root cannot boot: 开机 opens 组件 at the reason, as on the card
+  const startBtn = btn('btn btn-tonal', [icon('power'), t('开机')], () => { if (startBtn.getAttribute('aria-disabled') !== 'true') A.start(i); else if (rootBlocked()) openComponents(); });
   const ph = h('div', { class: 'ph vph' }, h('span', { class: 'ph-tile' }, h('span', { class: 'ph-num', text: String(i) })),
     h('p', { class: 'vph-text' }, phLead, phMsg), phSub, startBtn);
   const boot = createBootScreen();
@@ -55,7 +57,7 @@ export function openViewer(i) {
     for (const b of keys) attr(b, 'aria-disabled', !live || null);
     phLead.replaceChildren(s === 'wait' || s === 'boot' ? h('span', { class: 'spin' }) : s === 'error' ? icon('alert') : '');
     setText(phMsg, text);
-    setText(phSub, blocked ? t('这个目录现在还不能开机，先按主页上方的提示处理') : sub);
+    setText(phSub, blocked ? t('这个目录现在还不能开机，先在顶栏「组件」里处理') : sub);
     phSub.hidden = !phSub.textContent;
     startBtn.hidden = s !== 'off' || text !== OFF;
     attr(startBtn, 'aria-disabled', blocked || null);
@@ -171,7 +173,7 @@ export function openLogs(i, kind0) {
   // a selection inside the log survives: no refresh while there is one
   const selecting = () => { const s = getSelection(); return !!s && !s.isCollapsed && view.contains(s.anchorNode); };
   const ctl = openDialog({
-    title: t('「{name}」的日志', { name: label(inst) }), sub: `${inst.name} · ${inst.serial}`, cls: 'dlg-logs', light: true,
+    title: t('「{name}」的日志', { name: label(inst) }), sub: inst.serial, cls: 'dlg-logs', light: true,
     body: h('div', { class: 'dlg-body' },
       h('div', { class: 'logs-bar' }, tablist, h('span', { class: 'spacer' }), sel,
         h('label', { class: 'checkbox' }, chk, h('span', { text: t('实时跟随') })), btn('btn btn-secondary', [icon('refresh'), t('刷新')], () => load(true))),

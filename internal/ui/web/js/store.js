@@ -17,8 +17,7 @@ export const S = {
   conn: 'connecting', // connecting | open | lost | auth
   lostAt: 0, // when the event stream went down (0 while it is up)
   pending: {}, // index -> kind while the POST is in flight
-  dismissed: new Set(), // failed job ids the user closed on the card
-  proxyMarks: {}, // index -> {index, tone, text}: the 代理 mark of a running instance (the proxy event)
+  proxyMarks: {}, // index -> {index, tone, text}: the split-arrow mark of a running instance (the proxy event)
 };
 
 const subs = new Set();
@@ -70,15 +69,9 @@ export function rootBlocked() {
 
 // KernelSU (实验) is offered on this root: the root has its files (ready), or the official module can be downloaded
 // (download_available), as GET /api/components kernelsu says. While neither holds (the official module not yet
-// published and nothing imported from the command line) the page shows no way in: not its block in 电脑检查, not
+// published and nothing imported from the command line) the page shows no way in: not its block under 组件, not
 // 「启用 KernelSU」 in an instance's menu. Unknown (the components not read yet) counts as not offered.
 export function ksuOffered() {
   const k = S.components && S.components.kernelsu;
   return !!(k && k.install_supported && (k.ready || k.download_available));
-}
-
-export function runningCount() {
-  let n = 0;
-  for (const j of S.jobs.values()) if (j.state === 'running') n++;
-  return n;
 }

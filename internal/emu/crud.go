@@ -397,6 +397,12 @@ func (m *Manager) Delete(ctx context.Context, i int) (*DeleteResult, error) {
 	} else if err != nil {
 		return nil, err
 	}
+	// a start's bridge task (bridgeboot.go): between the boots it restarts, no other lock is held
+	taskLock, err := m.tryInstanceLock(i, bridgeTaskLock, "正在启动")
+	if err != nil {
+		return nil, err
+	}
+	defer taskLock.Unlock()
 	startLock, err := m.tryInstanceLock(i, "start", "正在启动")
 	if err != nil {
 		return nil, err
@@ -451,8 +457,11 @@ func (m *Manager) Delete(ctx context.Context, i int) (*DeleteResult, error) {
 		return nil, errs.Newf(errs.Internal, "ModAVD 实例 %d 没有删干净，还剩：%s", i, strings.Join(left, "、")).
 			WithAdvice(fmt.Sprintf("关掉占用这些文件的程序后再运行一次 modavd delete %d --yes，会接着删", i))
 	}
+	// Clear the task state while its lock still excludes another start.
+	m.clearBridgeBoot(i)
 	// The lock files can only go once nobody holds them (an open file cannot be deleted).
 	unlock()
+	taskLock.Unlock()
 	m.removeLockFiles(i)
 	if len(leftovers) > 0 {
 		m.Log.Infof("已清掉 ModAVD 实例 %d 的残留", i)

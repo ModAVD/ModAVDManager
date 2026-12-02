@@ -383,9 +383,14 @@ func (m *Manager) removeLockFiles(i int) {
 	os.Remove(m.readyPath(i))
 	os.Remove(m.overlayMarkPath(i))
 	os.Remove(m.createProgressPath(i))
+	os.Remove(m.bootProgressPath(i))
+	os.Remove(m.bootHistoryPath(i))
+	os.Remove(m.lockPath(i, bridgeTaskLock))
+	os.Remove(m.lockPath(i, bridgeBootLock))
 	os.Remove(m.createCancelPath(i))
 	os.Remove(m.guestLockPath(i))
 	os.Remove(m.localeBootPath(i))
+	os.Remove(m.zoneBootPath(i))
 	os.Remove(m.clocksourcePath(i))
 	m.removeBootRecord(i)
 }
@@ -403,6 +408,7 @@ func (m *Manager) rootInfo() RootInfo {
 	info := RootInfo{
 		RegionalSupported:   root.CurrentPlatform().Windows(),
 		GameImportSupported: root.CurrentPlatform().Windows(),
+		HomepageSupported:   root.CurrentPlatform().Windows(),
 		Root:                m.Root.Dir,
 		SDK:                 m.Root.RuntimeSDK(),
 		LocalSDK:            m.Root.LocalSDKRoot() != "",

@@ -19,8 +19,8 @@ import (
 // owned across processes shares activation and message state with its owner), and a hung emulator window would hang the
 // cover with it. So the cover follows the emulator window by itself: Sync, called at every window event of the emulator's
 // process and every 100 ms, puts it where the window is, shows or hides it as the window is, and lifts it to the place
-// right above that window in the z-order (SetWindowPos on the cover only; nothing is ever sent to the other process's
-// window). It never takes the focus (WS_EX_NOACTIVATE, SW_SHOWNOACTIVATE, MA_NOACTIVATE) and swallows the mouse until
+// right above that window in the z-order (SetWindowPos on the cover only). It never takes the focus
+// (WS_EX_NOACTIVATE, SW_SHOWNOACTIVATE, MA_NOACTIVATE) and swallows the mouse until
 // SetPassThrough turns it into a layer that only shows (WS_EX_TRANSPARENT | WS_EX_LAYERED, HTTRANSPARENT). It has no
 // taskbar button (WS_EX_TOOLWINDOW). All of it, the timer, the window-event hooks and the painting, runs on the one OS
 // thread of RunOverlay; other goroutines reach it through Post and Quit. A request to end (Quit, WM_CLOSE, the end of the
@@ -38,6 +38,7 @@ type Geometry struct {
 	Exists    bool
 	Visible   bool // IsWindowVisible
 	Minimized bool // IsIconic
+	Maximized bool // IsZoomed
 	Frame     Rect // GetWindowRect
 	Client    Rect // the client area on the screen
 }
@@ -53,6 +54,9 @@ var (
 	procIsWindow            = moduser32.NewProc("IsWindow")
 	procWindowFromPoint     = moduser32.NewProc("WindowFromPoint")
 	procGetWindowRect       = moduser32.NewProc("GetWindowRect")
+	procIsZoomed            = moduser32.NewProc("IsZoomed")
+	procEnumDisplayMonitors = moduser32.NewProc("EnumDisplayMonitors")
+	procGetMonitorInfoW     = moduser32.NewProc("GetMonitorInfoW")
 	procGetClientRect       = moduser32.NewProc("GetClientRect")
 	procClientToScreen      = moduser32.NewProc("ClientToScreen")
 	procSetWindowPos        = moduser32.NewProc("SetWindowPos")
@@ -60,8 +64,6 @@ var (
 	procInvalidateRect      = moduser32.NewProc("InvalidateRect")
 	procBeginPaint          = moduser32.NewProc("BeginPaint")
 	procEndPaint            = moduser32.NewProc("EndPaint")
-	procGetDC               = moduser32.NewProc("GetDC")
-	procReleaseDC           = moduser32.NewProc("ReleaseDC")
 	procDrawTextW           = moduser32.NewProc("DrawTextW")
 	procLoadCursorW         = moduser32.NewProc("LoadCursorW")
 	procSetCursor           = moduser32.NewProc("SetCursor")
@@ -81,6 +83,7 @@ var (
 	procSetBkMode           = modgdi32.NewProc("SetBkMode")
 	procSetTextColor        = modgdi32.NewProc("SetTextColor")
 	procCreateDIBSection    = modgdi32.NewProc("CreateDIBSection")
+	procGdiFlush            = modgdi32.NewProc("GdiFlush")
 )
 
 const (
@@ -105,6 +108,7 @@ const (
 	swpNoActivate     = 0x0010
 	swpShowWindow     = 0x0040
 	swpNoOwnerZOrder  = 0x0200
+	swpAsyncWindowPos = 0x4000
 	wmPaint           = 0x000F
 	wmEraseBkgnd      = 0x0014
 	wmSetCursor       = 0x0020
@@ -213,6 +217,9 @@ func GeometryOf(hwnd uintptr) Geometry {
 	if v, _, _ := procIsIconic.Call(hwnd); v != 0 {
 		g.Minimized = true
 	}
+	if v, _, _ := procIsZoomed.Call(hwnd); v != 0 {
+		g.Maximized = true
+	}
 	g.Frame, _ = rectOf(procGetWindowRect, hwnd)
 	if cr, ok := rectOf(procGetClientRect, hwnd); ok {
 		pt := [2]int32{cr.Left, cr.Top}
@@ -276,12 +283,20 @@ func CapturePixels(hwnd uintptr, full bool) (*image.RGBA, bool) {
 	if !g.Exists || w <= 0 || h <= 0 || w > 16384 || h > 16384 {
 		return nil, false
 	}
-	screen, _, _ := procGetDC.Call(0)
-	if screen == 0 {
+	src, ok := captureWindowBGRA(hwnd, full, w, h)
+	if !ok {
 		return nil, false
 	}
-	defer procReleaseDC.Call(0, screen)
-	dc, _, _ := procCreateCompatibleDC.Call(screen)
+	for k := 0; k < len(src); k += 4 {
+		src[k], src[k+2], src[k+3] = src[k+2], src[k], 255
+	}
+	return &image.RGBA{Pix: src, Stride: w * 4, Rect: image.Rect(0, 0, w, h)}, true
+}
+
+func captureWindowBGRA(hwnd uintptr, full bool, w, h int) ([]byte, bool) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	dc, _, _ := procCreateCompatibleDC.Call(0)
 	if dc == 0 {
 		return nil, false
 	}
@@ -303,19 +318,15 @@ func CapturePixels(hwnd uintptr, full bool) (*image.RGBA, bool) {
 	if r, _, _ := procPrintWindow.Call(hwnd, dc, flags); r == 0 {
 		return nil, false
 	}
-	src := unsafe.Slice((*byte)(bits), w*h*4)
-	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	for k := 0; k < w*h; k++ {
-		img.Pix[k*4], img.Pix[k*4+1], img.Pix[k*4+2], img.Pix[k*4+3] = src[k*4+2], src[k*4+1], src[k*4], 255
-	}
-	return img, true
+	procGdiFlush.Call()
+	return append([]byte(nil), unsafe.Slice((*byte)(bits), w*h*4)...), true
 }
 
 // ---- the overlay ----------------------------------------------------------------------------------------------
 
 // CoverSpec says where the cover of one emulator window goes.
 type CoverSpec struct {
-	Owner uintptr // the emulator window; a cover is made for each Owner once
+	Owner uintptr // the emulator window; zero is the stand-alone cover during a restart
 	Rect  Rect    // where, in screen pixels
 	Show  bool    // visible now (the owner is shown and not minimized)
 	Main  bool    // the main window's cover (gets the boot screen), else a plain one
@@ -331,6 +342,8 @@ type OverlayOptions struct {
 	Wake func(o *Overlay)
 	// Paint draws one frame of a cover into c.
 	Paint func(c *Canvas, main bool)
+	// PaintDetached draws the stand-alone cover when the emulator has no window.
+	PaintDetached func(c *Canvas)
 	// Ended is called once when the loop ends, before the covers are destroyed (the session or the machine ends, Quit).
 	Ended func()
 	// OnClose is called on the overlay's thread, at once and before the answer, when something asks the overlay to end
@@ -342,6 +355,7 @@ type OverlayOptions struct {
 // Overlay is the running set of covers. Methods marked "any goroutine" may be called from anywhere, the others only
 // from the overlay's own functions.
 type Overlay struct {
+	header   bootHeader
 	opt      OverlayOptions
 	ctl      uintptr
 	covers   map[uintptr]*cover
@@ -355,6 +369,7 @@ type Overlay struct {
 }
 
 type cover struct {
+	input  bootInput
 	hwnd   uintptr
 	owner  uintptr
 	rect   Rect
@@ -429,6 +444,7 @@ func RunOverlay(opt OverlayOptions) error {
 	o.Watch(0)
 	procKillTimer.Call(ctl, timerID)
 	for _, c := range o.covers {
+		c.requestBootInput(false)
 		procDestroyWindow.Call(c.hwnd)
 		c.canvas.release()
 	}
@@ -474,6 +490,9 @@ func (o *Overlay) Quitting() bool { return o.quit.Load() }
 func (o *Overlay) SetPassThrough(on bool) {
 	o.pass = on
 	for _, c := range o.covers {
+		if on {
+			c.requestBootInput(false)
+		}
 		if !setPassThrough(c.hwnd, on) && on {
 			c.dead = true
 			procSetWindowPos.Call(c.hwnd, 0, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoZOrder|swpNoActivate|swpHideWindow)
@@ -575,6 +594,10 @@ func (o *Overlay) place(c *cover, s CoverSpec, w, h int) {
 	after, topmost := insertAfterFor(c.owner)
 	next, _, _ := procGetWindow.Call(c.hwnd, gwHwndNext)
 	zOK := next == c.owner && (exStyleOf(c.hwnd)&wsExTopmost != 0) == topmost
+	if c.owner == 0 {
+		after = hwndNoTopmost
+		zOK = true // place above non-topmost windows once; then respect changes in focus
+	}
 	if c.shown && zOK && !rectChanged {
 		return
 	}
@@ -582,7 +605,7 @@ func (o *Overlay) place(c *cover, s CoverSpec, w, h int) {
 	if !rectChanged {
 		flags |= swpNoMove | swpNoSize
 	}
-	if c.shown && zOK {
+	if zOK && (c.shown || c.owner != 0) {
 		flags |= swpNoZOrder
 	}
 	procSetWindowPos.Call(c.hwnd, after, uintptr(int(s.Rect.Left)), uintptr(int(s.Rect.Top)), uintptr(w), uintptr(h), flags)
@@ -626,6 +649,13 @@ func (o *Overlay) CoverOf(owner uintptr) uintptr {
 // listed are destroyed.
 func (o *Overlay) Sync(specs []CoverSpec) {
 	seen := map[uintptr]bool{}
+	showToolbar := false
+	for _, s := range specs {
+		if s.Main && s.Owner != 0 && windowProperty(s.Owner, bootContentTop) != 0 {
+			showToolbar = true
+			break
+		}
+	}
 	for _, s := range specs {
 		seen[s.Owner] = true
 		c := o.covers[s.Owner]
@@ -637,6 +667,18 @@ func (o *Overlay) Sync(specs []CoverSpec) {
 			o.covers[s.Owner] = c
 		}
 		c.main = s.Main
+		if s.Main && s.Owner != 0 {
+			top := windowProperty(s.Owner, bootContentTop)
+			c.requestBootInput(top != 0 && !o.pass)
+			if top != 0 && top-1 <= uintptr(max(s.Rect.Height(), 0)) && (c.input.accepted || o.pass) {
+				s.Rect.Top += int32(top - 1)
+				if c.input.accepted && s.Show {
+					o.header.remember(s.Owner, int32(top-1))
+				}
+			}
+		} else if !s.Main && showToolbar && (o.pass || !IsWindowEnabled(s.Owner)) {
+			s.Show = false
+		}
 		w, h := s.Rect.Width(), s.Rect.Height()
 		if w <= 0 || h <= 0 || c.dead {
 			s.Show = false
@@ -645,6 +687,7 @@ func (o *Overlay) Sync(specs []CoverSpec) {
 	}
 	for owner, c := range o.covers {
 		if !seen[owner] {
+			c.requestBootInput(false)
 			procDestroyWindow.Call(c.hwnd)
 			c.canvas.release()
 			delete(o.covers, owner)
@@ -874,10 +917,15 @@ func (cv *Canvas) Image(img *image.RGBA) {
 
 // Fill paints the whole frame one colour (0xRRGGBB).
 func (cv *Canvas) Fill(rgb uint32) {
+	cv.FillRect(Rect{Right: int32(cv.w), Bottom: int32(cv.h)}, rgb)
+}
+
+// FillRect paints one rectangle in canvas coordinates (0xRRGGBB).
+func (cv *Canvas) FillRect(r Rect, rgb uint32) {
 	bmi := bitmapInfoHeader{Width: 1, Height: -1, Planes: 1, BitCount: 32, Compression: biRGB}
 	bmi.Size = uint32(unsafe.Sizeof(bmi))
 	px := [4]byte{byte(rgb), byte(rgb >> 8), byte(rgb >> 16), 255}
-	procStretchDIBits.Call(cv.dc, 0, 0, uintptr(cv.w), uintptr(cv.h), 0, 0, 1, 1, uintptr(unsafe.Pointer(&px[0])),
+	procStretchDIBits.Call(cv.dc, uintptr(r.Left), uintptr(r.Top), uintptr(r.Width()), uintptr(r.Height()), 0, 0, 1, 1, uintptr(unsafe.Pointer(&px[0])),
 		uintptr(unsafe.Pointer(&bmi)), dibRGBColors, srcCopy)
 }
 
@@ -930,6 +978,9 @@ func (cv *Canvas) TextAligned(s string, r Rect, px int, rgb uint32, bold, left b
 }
 
 func (o *Overlay) paintCover(dc uintptr, c *cover) {
+	if c.main && !c.input.accepted && !o.pass && o.header.paintWithHeader(dc, c, o.opt.Paint) {
+		return
+	}
 	w, h := c.rect.Width(), c.rect.Height()
 	if w <= 0 || h <= 0 {
 		return
@@ -938,11 +989,61 @@ func (o *Overlay) paintCover(dc uintptr, c *cover) {
 	if !cv.ensure(dc, w, h) {
 		return
 	}
-	o.opt.Paint(cv, c.main)
+	if c.owner == 0 && o.opt.PaintDetached != nil {
+		o.opt.PaintDetached(cv)
+	} else {
+		o.opt.Paint(cv, c.main)
+	}
 	procBitBlt.Call(dc, 0, 0, uintptr(w), uintptr(h), cv.dc, 0, 0, srcCopy)
+}
+
+// MoveBootWindow puts the replacement window at rect's top left corner, and gives it rect's size when size is set,
+// without waiting on the emulator's message loop (the emulator then follows the move as if the user had made it).
+func MoveBootWindow(hwnd uintptr, rect Rect, size bool) {
+	flags := uintptr(swpNoActivate | swpNoZOrder | swpAsyncWindowPos)
+	if !size {
+		flags |= swpNoSize
+	}
+	procSetWindowPos.Call(hwnd, 0, uintptr(int(rect.Left)), uintptr(int(rect.Top)),
+		uintptr(rect.Width()), uintptr(rect.Height()), flags)
+}
+
+// WorkAreas are the work areas of the displays now (the screen less the taskbar), in physical pixels; nil when they
+// cannot be read.
+func WorkAreas() []Rect {
+	workAreaMu.Lock()
+	defer workAreaMu.Unlock()
+	workAreaFound = nil
+	procEnumDisplayMonitors.Call(0, 0, workAreaCb(), 0)
+	out := workAreaFound
+	workAreaFound = nil
+	return out
+}
+
+// The EnumDisplayMonitors callback is created once (syscall.NewCallback slots are never freed); its result is a
+// package variable serialized by workAreaMu.
+var (
+	workAreaMu    sync.Mutex
+	workAreaFound []Rect
+	workAreaCb    = sync.OnceValue(func() uintptr { return syscall.NewCallback(enumWorkAreas) })
+)
+
+func enumWorkAreas(mon, _, _, _ uintptr) uintptr {
+	// MONITORINFO: cbSize, rcMonitor, rcWork, dwFlags
+	var mi struct {
+		Size    uint32
+		Monitor Rect
+		Work    Rect
+		Flags   uint32
+	}
+	mi.Size = uint32(unsafe.Sizeof(mi))
+	if ok, _, _ := procGetMonitorInfoW.Call(mon, uintptr(unsafe.Pointer(&mi))); ok != 0 {
+		workAreaFound = append(workAreaFound, mi.Work)
+	}
+	return 1
 }
 
 // IsEmulatorToolbar: hwnd is the emulator's side toolbar (the tool window titled "Emulator"), not its main window.
 func IsEmulatorToolbar(hwnd uintptr) bool {
-	return windowText(procGetWindowTextW, hwnd) == emulatorToolbarTitle
+	return emulatorToolbar(windowText(procGetClassNameW, hwnd), windowText(procGetWindowTextW, hwnd))
 }

@@ -1,13 +1,10 @@
-// 补全组件: the license dialog (from 电脑检查's 组件 item, the banner and its retry), and 设置 → 组件与问题反馈:
-// component status, 收集问题信息, 复制配置信息. Everything runs as API jobs; closing a dialog does not stop them.
-
-import { t, tNode, comma, stop, gap, colon, paren, cap } from './i18n.js';
-import { h, icon, btn, setText, showError, attr } from './dom.js';
+import { t, tNode, comma, stop, gap, colon, paren, cap, enumComma } from './i18n.js';
+import { h, icon, btn, keyed, setText, showError, attr } from './dom.js';
 import { S, update, subscribe, newestFirst } from './store.js';
 import { api } from './api.js';
 import { openDialog, toast, toastError, copyText } from './ui.js';
-import { openCheck } from './panels.js';
-import { fmtBytes } from './format.js';
+import { fmtBytes, label } from './format.js';
+import { fold } from './fold.js';
 import * as A from './actions.js';
 
 // before a package exists; afterwards the panel shows the note that came with it (what is inside, what may be shared)
@@ -126,44 +123,52 @@ export async function importKernelSU(files) {
   }
 }
 
-// What enabling KernelSU risks, said where it is offered (this block in 电脑检查 and the question before 启用,
+// What enabling KernelSU risks, said where it is offered (this block under 组件 and the question before 启用,
 // kernelsu.js): games may notice the root, and the way back when the instance no longer boots (the instance's
 // 移除 KernelSU, or `modavd ksu <i> uninstall`: back to the stock ramdisk, apps and data kept).
 export const KSU_RISK = t('游戏和应用可能检测到 root，有的游戏会因此拒绝运行或处罚账号；导入的模块在客体内以 root 运行。启用后开不了机时，先关机，再在实例的「更多操作」里点「移除 KernelSU…」，或运行 modavd ksu <编号> uninstall，恢复原版启动。');
-// The known issues said with it (ModAVD/ModAVD#309: with kernelsu.ko loaded, /data does not unmount in time at shutdown;
-// ModAVD/ModAVD#311: its syscall hooks make every system call slower).
-export const KSU_KNOWN = t('已知问题：启用 KernelSU 的实例每次关机会多等几秒，下次开机会多做一遍磁盘检查；原因还在查，见 {issue}。');
+// The known issue said with it (ModAVD/ModAVD#311: its syscall hooks make every system call slower).
 export const KSU_KNOWN_PERF = t('已知问题：启用 KernelSU 后系统调用会变慢，这台实例的性能会比不启用时低一些，见 {issue}。');
-const KSU_ISSUE = 'https://github.com/ModAVD/ModAVD/issues/309';
 const KSU_PERF_ISSUE = 'https://github.com/ModAVD/ModAVD/issues/311';
 
 const issueLink = (href, text) => h('a', { href, target: '_blank', rel: 'noopener noreferrer', text });
 
-// The warning box with all of them, for this block and the question before 启用.
+// The warning box with both, for this block and the question before 启用.
 export function ksuRiskNote() {
   return h('div', { class: 'note-box tone-warn' }, icon('alert'),
     h('span', {}, KSU_RISK,
-      h('br'), tNode(KSU_KNOWN, { issue: issueLink(KSU_ISSUE, 'ModAVD/ModAVD#309') }),
       h('br'), tNode(KSU_KNOWN_PERF, { issue: issueLink(KSU_PERF_ISSUE, 'ModAVD/ModAVD#311') })));
 }
 
+// unfold(b, busy): an optional component's row unfolds by itself when its own download or import starts, so its progress
+// is in sight; folded by hand afterwards, it stays so
+function unfold(b, busy) {
+  if (busy && !b.wasBusy) b.el.open = true;
+  b.wasBusy = busy;
+}
+
+// ksuBox: KernelSU in 组件's 可选组件 (ModAVD/ModAVD#368), a row of that list: its name and its pill; unfolded, the
+// files still missing, what it needs, the risks, the same two buttons as the store's row (下载… first, 使用我自己的文件…
+// after, disabled the same way, hidden once ready) and the file list. One fold: the former 详情 is this one.
 export function ksuBox() {
-  const b = { sig: null };
+  const b = { sig: null, mine: false };
   b.input = h('input', { type: 'file', multiple: true, accept: '.ko,.apk,.zip,*/*', hidden: true, tabindex: '-1', 'aria-hidden': 'true' });
   b.input.addEventListener('change', () => {
     const files = [...b.input.files];
     b.input.value = '';
     b.local = null;
-    importKernelSU(files).catch((e) => { b.local = e; b.sig = null; fillKSUBox(b); });
+    b.mine = true;
+    importKernelSU(files).catch((e) => { b.local = e; b.sig = null; }).finally(() => { b.mine = false; fillKSUBox(b); });
     fillKSUBox(b);
   });
-  b.own = btn('btn btn-secondary btn-sm', [icon('folder'), t('导入 KernelSU 文件…')], () => { if (b.own.getAttribute('aria-disabled') !== 'true') b.input.click(); });
-  b.download = btn('btn btn-secondary btn-sm', [icon('download'), t('下载 KernelSU 组件')], () => {
-    if (b.download.disabled) return;
+  b.download = btn('btn btn-secondary btn-sm', [icon('download'), t('下载…')], () => {
+    if (b.download.getAttribute('aria-disabled') === 'true') return;
     startJob(api.post('/api/components/fetch-ksu', {})).catch(toastError);
   });
+  b.own = btn('btn btn-ghost btn-sm', [icon('folder'), t('使用我自己的文件…')], () => { if (b.own.getAttribute('aria-disabled') !== 'true') b.input.click(); });
   b.pill = h('span', { class: 'pill tone-idle', text: t('没有') });
   b.state = h('p', { class: 'store-state tone-ok', hidden: true });
+  b.missing = h('p', { class: 'store-note', hidden: true });
   b.text = h('span');
   b.cancel = btn('btn btn-ghost btn-sm', t('取消'), () => b.id && A.cancelJob(b.id));
   b.running = h('div', { class: 'diag-running', role: 'status', hidden: true }, h('span', { class: 'spin' }), b.text, b.cancel);
@@ -171,10 +176,9 @@ export function ksuBox() {
   b.choose = h('div', { class: 'diag-actions' }, b.download, b.own);
   b.note = h('p', { class: 'store-note' });
   b.risk = ksuRiskNote();
-  b.links = h('ul');
-  b.el = h('section', { class: 'store-box', 'aria-labelledby': 'ksu-box-t', tabindex: '-1' },
-    h('div', { class: 'store-head' }, h('strong', { id: 'ksu-box-t', text: t('KernelSU 组件（实验）') }), h('span', { class: 'tag', text: t('可选') }), h('span', { class: 'spacer' }), b.pill),
-    b.note, b.risk, b.links, b.state, b.running, b.err, b.choose, b.input);
+  b.links = h('ul', { class: 'ksu-files' });
+  ({ el: b.el, sum: b.sum } = fold('opt-row', [h('span', { class: 'row-title', text: t('KernelSU 组件（实验）') }), b.pill],
+    h('div', { class: 'fold-body' }, b.state, b.missing, b.note, b.risk, b.running, b.err, b.choose, b.links), b.input));
   fillKSUBox(b);
   return b;
 }
@@ -185,14 +189,22 @@ export function fillKSUBox(b) {
   const imp = activeJob('ksu-import');
   const last = imp ? null : latestJob('ksu-import');
   const failed = b.local || (last && last.state === 'failed' ? last.error || {} : null);
-  setText(b.pill, cap(ready ? t('已就绪') : st ? t('没有') : t('未知')));
-  b.pill.className = 'pill tone-' + (ready ? 'ok' : 'idle');
+  // the same as the store's block: both buttons wait while anything puts component files in place
+  const busy = !!(imp || upload || activeJob('components') || activeJob('playstore-import'));
+  const own = !!(imp || b.mine);
+  setText(b.pill, cap(own ? t('进行中') : ready ? t('已就绪') : st ? t('没有') : t('未知')));
+  b.pill.className = 'pill tone-' + (own ? 'warn' : ready ? 'ok' : 'idle');
+  unfold(b, own);
   setText(b.note, t('导入 kernelsu.ko（需匹配当前内核 {ver}）、ksuinit、ksud、KernelSU.apk 与 meta-overlayfs.zip；就绪后可在实例的「更多操作」里启用 KernelSU 并导入模块。', { ver: (st && st.kernel_version) || '—' }));
-  b.download.disabled = !st?.download_available || !!upload || !!imp || !!activeJob('components') || !!activeJob('playstore-import');
+  b.choose.hidden = ready;
+  attr(b.download, 'aria-disabled', busy || !st?.download_available ? true : null);
   b.download.title = !st?.download_available ? t('正式模块尚未发布') : '';
+  attr(b.own, 'aria-disabled', busy ? true : null);
+  const missing = ready ? [] : (st?.files || []).filter((f) => !f.present).map((f) => f.name);
+  b.missing.hidden = !missing.length;
+  if (missing.length) setText(b.missing, t('缺 {files}', { files: missing.join(comma()) }));
   b.links.replaceChildren(...(st?.files || []).filter(f => f.download_url).map(f =>
     h('li', {}, h('a', { href: f.download_url, target: '_blank', rel: 'noopener noreferrer', text: f.name }))));
-  attr(b.own, 'aria-disabled', imp || upload ? true : null);
   b.state.hidden = !ready;
   if (ready) {
     const bits = [t('KernelSU {ver} 组件已就绪，可在实例的「更多操作」里启用并导入模块。', { ver: st.version || '3.3.1' })];
@@ -218,7 +230,7 @@ export function fillKSUBox(b) {
 }
 
 // storeBox: the store's part of 补全组件 (mode 'fetch': a box to tick, checked to start with when asked) and of
-// 电脑检查 (mode 'check': its own row with 下载…). Both offer 「使用我自己的文件…」 and show an import that runs or
+// 组件's 可选组件 (mode 'check': its own row with 下载…). Both offer 「使用我自己的文件…」 and show an import that runs or
 // failed. fillStoreBox updates it from S; b.wanted() says whether the fetch should take the store along.
 export function storeBox(mode, checked) {
   const b = { mode, sig: null };
@@ -228,7 +240,8 @@ export function storeBox(mode, checked) {
     const files = [...b.input.files];
     b.input.value = '';
     b.local = null;
-    importPlayStore(files).catch((e) => { b.local = e; b.sig = null; fillStoreBox(b); });
+    b.mine = true;
+    importPlayStore(files).catch((e) => { b.local = e; b.sig = null; }).finally(() => { b.mine = false; fillStoreBox(b); });
     fillStoreBox(b);
   });
   b.own = btn('btn btn-ghost btn-sm', [icon('folder'), t('使用我自己的文件…')], () => { if (b.own.getAttribute('aria-disabled') !== 'true') b.input.click(); });
@@ -245,13 +258,13 @@ export function storeBox(mode, checked) {
       h('div', { class: 'store-own' }, b.own));
     b.el = h('div', { class: 'store-opt' }, b.choose, b.state, b.running, b.err, b.input);
   } else {
+    // 组件's 可选组件: a row of that list, its name and its pill; unfolded, what it is and its two buttons
     b.pill = h('span', { class: 'pill tone-idle', text: t('没有') });
     b.get = btn('btn btn-secondary btn-sm', [icon('download'), t('下载…')], () => { if (b.get.getAttribute('aria-disabled') !== 'true') openComponentFetch({ playStore: true }); });
     b.choose = h('div', { class: 'diag-actions' }, b.get, b.own);
-    b.el = h('section', { class: 'store-box', 'aria-labelledby': 'store-box-t', tabindex: '-1' },
-      h('div', { class: 'store-head' }, h('strong', { id: 'store-box-t', text: t('Google Play 商店服务') }), h('span', { class: 'tag', text: t('可选') }), h('span', { class: 'spacer' }), b.pill),
-      b.note = h('p', { class: 'store-note' }),
-      b.state, b.running, b.err, b.choose, b.input);
+    b.note = h('p', { class: 'store-note' });
+    ({ el: b.el, sum: b.sum } = fold('opt-row', [h('span', { class: 'row-title', text: t('Google Play 商店服务') }), b.pill],
+      h('div', { class: 'fold-body' }, b.note, b.state, b.running, b.err, b.choose), b.input));
   }
   b.wanted = () => mode === 'fetch' && !!b.box.checked && !b.box.disabled && !(storeStatus() || {}).ready;
   fillStoreBox(b);
@@ -262,7 +275,7 @@ export function fillStoreBox(b) {
   const st = storeStatus();
   const ready = !!(st && st.ready);
   const imp = activeJob('playstore-import');
-  // 电脑检查 has no other place that shows a fetch outside a failed 组件 item: say it here too
+  // 可选组件 has no other place that shows a fetch outside a failed 组件 item: say it here too
   const run = imp || (b.mode === 'check' ? activeJob('components') : null);
   const last = imp ? null : latestJob('playstore-import');
   const failed = b.local || (last && last.state === 'failed' ? last.error || {} : null);
@@ -270,13 +283,18 @@ export function fillStoreBox(b) {
   if (b.label) setText(b.label, t('同时补全 Google Play 商店服务（约 {size}，可选）', { size: storeDownload() }));
   setText(b.note, t('从 Google 官方下载 Google Play 版系统镜像（约 {size}），同样受许可协议约束，只保留商店的五个文件；也可导入 {file} 或五个文件。{note}', { size: storeDownload(), file: storeArchive(), note: storeInstallNote() }));
   if (b.mode === 'check') {
-    setText(b.pill, cap(ready ? t('已就绪') : st ? t('没有') : t('未知')));
-    b.pill.className = 'pill tone-' + (ready ? 'ok' : 'idle');
+    const own = !!(imp || b.mine);
+    setText(b.pill, cap(own ? t('进行中') : ready ? t('已就绪') : st ? t('没有') : t('未知')));
+    b.pill.className = 'pill tone-' + (own ? 'warn' : ready ? 'ok' : 'idle');
+    unfold(b, own);
     for (const x of [b.get, b.own]) attr(x, 'aria-disabled', run || upload ? true : null);
   } else {
     b.box.disabled = !!(imp || upload);
     attr(b.own, 'aria-disabled', run || upload ? true : null);
   }
+  // ready: only the status line, which already says where to add the store; the download / import note is for the
+  // box that has nothing yet
+  b.note.hidden = ready;
   b.state.hidden = !ready;
   if (ready) setText(b.state, storeReadyText(st) + stop() + gap() + storeInstallNote());
   b.running.hidden = !(run || upload);
@@ -304,13 +322,17 @@ export function openComponentFetch(opts) {
     toast({ tone: 'info', title: running.kind === 'components' ? t('组件正在补全') : t('正在导入 Google Play 商店的文件'), text: progressText(running) });
     return;
   }
-  const select = h('select', { class: 'input', id: 'lic-src' }, ...SOURCES.map(([value, text]) => h('option', { value, text })));
-  const custom = h('input', { class: 'input', id: 'lic-urls', placeholder: 'https://example/AndroidSDK/', spellcheck: 'false', autocomplete: 'off' });
-  const customLabel = h('label', { class: 'f-label', for: 'lic-urls', text: t('自定义地址') });
-  const customCtl = h('div', { class: 'f-ctl' }, custom,
+  const select = h('select', { class: 'select', id: 'lic-src', 'aria-describedby': 'lic-src-note', disabled: true },
+    ...SOURCES.map(([value, text]) => h('option', { value, text })));
+  const custom = h('input', { class: 'input', id: 'lic-urls', placeholder: 'https://example/AndroidSDK/', spellcheck: 'false', autocomplete: 'off', disabled: true });
+  const customLabel = h('label', { class: 'f-label', for: 'lic-urls', text: t('自定义地址'), hidden: true });
+  const customCtl = h('div', { class: 'f-ctl', hidden: true }, custom,
     h('p', { class: 'f-hint', text: t('一个或几个 HTTP(S) 目录地址，用逗号分开，按顺序试。不管从哪里下载，文件都按管理器里写好的校验值核对。') }));
   const fields = h('div', { class: 'fields' },
-    h('label', { class: 'f-label', for: 'lic-src', text: t('下载源') }), h('div', { class: 'f-ctl' }, select), customLabel, customCtl);
+    h('label', { class: 'f-label', for: 'lic-src', text: t('下载源') }),
+    h('div', { class: 'f-ctl' }, select,
+      h('p', { class: 'f-hint', id: 'lic-src-note', text: t('同意并下载时会记住所选下载源，modavd components fetch 也用它。') })),
+    customLabel, customCtl);
   const status = h('div', { class: 'form-error', role: 'alert', hidden: true });
   const note = h('p', { class: 'f-hint diag-license-from' });
   const text = h('pre', { class: 'loglines diag-license', tabindex: '0', 'data-empty': t('暂无消息') });
@@ -365,16 +387,16 @@ export function openComponentFetch(opts) {
       showError(status, { message: t('正在导入 Google Play 商店的文件'), advice: t('等它做完再下载') });
       return;
     }
-    agree.disabled = true;
+    agree.disabled = select.disabled = custom.disabled = true;
     const body = { source: p.source, mirror_urls: p.urls };
+    const fetchBody = { accept_license: true, ...body, license_sha256: shown.sha };
     try {
       await api.put('/api/components/source', body);
-      const fetchBody = { accept_license: true, ...body, license_sha256: shown.sha };
       if (store.wanted()) fetchBody.play_store = true;
       await startJob(api.post('/api/components/fetch', fetchBody));
       d.close();
     } catch (e) {
-      agree.disabled = false;
+      agree.disabled = select.disabled = custom.disabled = false;
       fail(e);
     }
   });
@@ -402,22 +424,56 @@ export function openComponentFetch(opts) {
     if (licenseCtl !== d) return; // closed meanwhile
     select.value = SOURCES.some(([v]) => v === saved.source) ? saved.source : 'auto';
     custom.value = (saved.mirror_urls || []).join(',');
+    select.disabled = custom.disabled = false;
     load();
   });
 }
 
-let ctl = null;
+// GITHUB_ATTACH: GitHub's limit for a file attached to an issue (ModAVD/ModAVD#316)
+const GITHUB_ATTACH = 25 * 2 ** 20;
 
-export function openDiagnostics() {
-  if (ctl) return;
-  const componentBox = h('div', { class: 'diag-components', 'data-empty': t('正在读取组件状态…') });
-  const componentError = h('div', { class: 'form-error', role: 'alert', hidden: true });
-  const toCheck = btn('btn btn-ghost', [icon('shield'), t('去电脑检查补全')], () => { ctl.close(); openCheck(); });
-  const compHead = h('div', { class: 'diag-head' }, h('strong', { text: t('组件') }), toCheck);
-  const compNote = h('p', { class: 'f-hint', text: t('缺组件时，在「电脑检查」的组件一项点「补全组件」：先选下载源、读许可协议，同意后才下载。可选的 Google Play 商店服务也在「电脑检查」里补全。') });
-  const componentState = h('p', { class: 'diag-state', hidden: true });
+// estimateText: the rough size of a package with the ticked instances, from GET /api/diag/recent-instances (each
+// instance's own part and the shared part, before compression); '' while there is none.
+export function estimateText(est, ids) {
+  if (!est || typeof est.shared_bytes !== 'number') return '';
+  let n = est.shared_bytes;
+  for (const id of ids) n += (est.sizes || {})[id] || 0;
+  if (est.limit_bytes > 0) n = Math.min(n, est.limit_bytes);
+  return t('预计约 {size}（压缩前）', { size: fmtBytes(n) });
+}
 
-  const collectBtn = btn('btn btn-secondary', [icon('file'), t('收集问题信息')], () => startJob(api.post('/api/diag/collect', {})).catch(toastError));
+// instanceSummary: the folded line over the instance list: which instances the package will have. names are the ticked
+// instances' names (as the cards show them), total how many there are.
+export function instanceSummary(names, total) {
+  if (!names.length) return t('不含实例');
+  if (names.length >= total) return t('全部 {n} 台', { n: total });
+  if (names.length <= 3) return names.join(enumComma());
+  return names.slice(0, 3).join(enumComma()) + ' ' + t('等 {n} 台', { n: names.length });
+}
+
+export function createExportPanel() {
+  const rows = new Map();
+  const choices = h('div', { class: 'pick-list export-instances', role: 'group', 'aria-label': t('选择实例') });
+  const pickText = h('span', { class: 'export-sum' });
+  // folded to start with: the line says what is ticked; opening or closing it never changes the ticks. The fold of 组件
+  // (fold.js), in a list of its own.
+  const { el: pickFold, sum: pickHead } = fold('export-fold', [pickText], choices);
+  attr(pickHead, 'aria-expanded', 'false');
+  pickFold.addEventListener('toggle', () => attr(pickHead, 'aria-expanded', pickFold.open ? 'true' : 'false'));
+  const pick = h('div', { class: 'group export-pick', hidden: true }, pickFold);
+  let recent = null;
+  let est = null;
+  let posting = false;
+  const collectBtn = btn('btn btn-secondary', [icon('file'), t('导出日志')], async () => {
+    if (posting || activeJob('collect-info')) return;
+    posting = true;
+    render();
+    const instances = [...rows].filter(([, row]) => row.check.checked).map(([id]) => id);
+    try {
+      await startJob(api.post('/api/diag/collect', { instances }));
+    } catch (e) { toastError(e); }
+    finally { posting = false; render(); }
+  });
   const configBtn = btn('btn btn-ghost', [icon('copy'), t('复制配置信息')], async () => {
     try {
       const v = await api.get('/api/diag/report-config');
@@ -425,7 +481,7 @@ export function openDiagnostics() {
       openConfig(text, await copyText(text));
     } catch (e) { toastError(e); }
   });
-  const feedbackHead = h('div', { class: 'diag-head' }, h('strong', { text: t('问题反馈') }), h('div', { class: 'diag-actions' }, collectBtn, configBtn));
+  const buttons = h('div', { class: 'diag-actions' }, collectBtn, configBtn);
   let collectID = '';
   const collectText = h('span');
   const collectRunning = h('p', { class: 'diag-running', hidden: true }, h('span', { class: 'spin' }), collectText,
@@ -434,49 +490,36 @@ export function openDiagnostics() {
   let collectSig = null;
   const privacy = h('p', { class: 'f-hint diag-privacy', text: PRIVACY_BEFORE });
 
-  ctl = openDialog({ title: t('组件与问题反馈'), sub: t('组件状态、收集问题信息和复制配置信息'), cls: 'dlg-update', light: true,
-    body: h('div', { class: 'dlg-body' }, compHead, compNote, componentError, componentBox, componentState, feedbackHead, collectRunning, collectResult, privacy) });
-
-  let compSig = null;
+  const scope = h('p', { class: 'f-hint', hidden: true });
+  const size = h('p', { class: 'f-hint export-size', hidden: true });
+  const body = h('div', null, buttons, scope, pick, size, collectRunning, collectResult, privacy);
   const render = () => {
-    const c = S.components;
-    const sig = c && Array.isArray(c.components) ? JSON.stringify(c.components) : '';
-    if (sig !== compSig) {
-      compSig = sig;
-      componentBox.replaceChildren(...(c && Array.isArray(c.components) ? c.components : []).map((x) => h('div', { class: 'comp-row' },
-        h('span', null, x.name || x.id, x.optional && h('span', { class: 'muted', text: t('（可选）') })),
-        h('span', { class: 'v', text: x.version || x.build || '' }),
-        h('span', { class: 'pill tone-' + (x.installed ? 'ok' : x.optional ? 'idle' : 'err'), text: cap(x.installed ? t('已安装') : x.optional ? t('未安装') : t('缺少')) }))));
-    }
-    if (S.componentsError) showError(componentError, S.componentsError);
-    componentError.hidden = !S.componentsError;
-
-    const fj = activeJob('components');
-    const last = fj || latestJob('components');
-    const missing = !!(c && Array.isArray(c.components) && c.components.some((x) => !x.optional && !x.installed));
-    toCheck.hidden = !missing && !fj && last?.state !== 'failed';
-    let state = '';
-    let tone = '';
-    if (fj) state = t('正在补全组件：{progress}', { progress: progressText(fj) });
-    else if (last?.state === 'done') {
-      // the list above is from before: read it again once per finished job
-      if (ctl.refreshedComponentsJob !== last.id && ctl.refreshingComponentsJob !== last.id) {
-        ctl.refreshingComponentsJob = last.id;
-        loadDiagnostics().catch(() => {}).finally(() => { if (ctl) { ctl.refreshedComponentsJob = last.id; update(); } });
-      }
-      [state, tone] = [t('组件补全完成。'), 'tone-ok'];
-    } else if (last?.state === 'failed') [state, tone] = [t('上次补全组件没有成功：{reason}', { reason: last.error?.message || t('原因未知') }), 'tone-err'];
-    else if (last?.state === 'canceled') [state, tone] = [t('上次补全组件已取消。'), 'tone-idle'];
-    setText(componentState, state);
-    componentState.className = 'diag-state ' + tone;
-    componentState.hidden = !state;
-
+    const failed = !S.list && S.loadError;
+    setText(scope, failed ? t('实例列表读取失败，只导出电脑和组件信息。') : '');
+    scope.hidden = !failed;
+    const insts = recent && S.list ? S.list.instances : [];
+    keyed(choices, rows, insts, inst => inst.index, inst => {
+      const check = h('input', { type: 'checkbox', checked: inst.running || recent.has(inst.index) });
+      check.addEventListener('change', render);
+      const name = h('span');
+      return { el: h('label', { class: 'checkbox' }, check, name), check, name };
+    }, (row, inst) => {
+      // the name the card shows; the file name and the number are the hover text, as on the card
+      setText(row.name, label(inst));
+      attr(row.el, 'title', `${inst.name} · ${t('编号 {index}', { index: inst.index })}`);
+    });
+    const ticked = insts.filter(inst => rows.get(inst.index)?.check.checked);
+    pick.hidden = !insts.length;
+    setText(pickText, instanceSummary(ticked.map(label), insts.length));
+    const sizeText = estimateText(est, ticked.map(inst => inst.index));
+    size.hidden = !sizeText;
+    setText(size, sizeText);
     const cj = activeJob('collect-info');
-    collectBtn.disabled = !!cj;
+    collectBtn.disabled = posting || !!cj || (!S.list && !S.loadError) || !recent;
     collectRunning.hidden = !cj;
     if (cj) {
       collectID = cj.id;
-      setText(collectText, t('收集问题信息：{progress}', { progress: progressText(cj) }));
+      setText(collectText, t('导出日志：{progress}', { progress: progressText(cj) }));
     }
     const done = cj ? null : latestJob('collect-info');
     const rsig = done ? `${done.id}:${done.state}` : '';
@@ -486,21 +529,25 @@ export function openDiagnostics() {
       setText(privacy, done?.state === 'done' && done.result?.privacy_note ? done.result.privacy_note : PRIVACY_BEFORE);
     }
   };
-  const un = subscribe(render);
-  ctl.onClose.push(() => { un(); ctl = null; });
-  loadDiagnostics().catch(() => {});
+  // the instances booted lately (ticked to start with, with the running ones) and the size estimate
+  api.get('/api/diag/recent-instances').then((result) => {
+    est = result;
+    recent = new Set(result.instances);
+  }).catch(() => { recent = new Set(); }).finally(render);
   render();
+  return { body, dispose: subscribe(render) };
 }
 
 function collectRows(j) {
   if (!j) return [];
-  if (j.state === 'failed') return [h('p', { class: 'tone-err', text: j.error?.message || t('收集问题信息没有成功。') })];
-  if (j.state === 'canceled') return [h('p', { class: 'tone-idle', text: t('已取消收集问题信息。') })];
+  if (j.state === 'failed') return [h('p', { class: 'tone-err', text: j.error?.message || t('导出日志没有成功。') })];
+  if (j.state === 'canceled') return [h('p', { class: 'tone-idle', text: t('已取消导出日志。') })];
   const r = j.result;
   if (j.state !== 'done' || !r) return [];
-  const rows = [h('p', { class: 'diag-path', text: r.zip_size ? t('问题包：{path}（{size}）', { path: r.zip_path || t('已生成'), size: r.zip_size }) : t('问题包：{path}', { path: r.zip_path || t('已生成') }) }),
-    h('div', { class: 'diag-actions' }, btn('btn btn-ghost', [icon('folder'), t('在资源管理器里显示')],
-      () => api.post('/api/open', { what: 'collect-info', job: j.id }).catch(toastError)))];
+  const rows = [h('p', { class: 'diag-path', text: r.zip_size ? t('问题包：{path}（{size}）', { path: r.zip_path || t('已生成'), size: r.zip_size }) : t('问题包：{path}', { path: r.zip_path || t('已生成') }) })];
+  if (r.zip_bytes > GITHUB_ATTACH) rows.push(h('p', { class: 'f-hint tone-warn export-too-big', text: t('超过 GitHub Issue 附件上限 25 MB：可以少选几台实例再导出，或者删掉包里的 mas、crash 文件夹再上传。') }));
+  rows.push(h('div', { class: 'diag-actions' }, btn('btn btn-ghost', [icon('folder'), t('在资源管理器里显示')],
+    () => api.post('/api/open', { what: 'collect-info', job: j.id }).catch(toastError))));
   if (r.sections?.length) rows.push(h('ul', { class: 'diag-sections' }, ...r.sections.map((x) => h('li', { class: x.error ? 'tone-err' : 'tone-ok', text: x.name + colon() + (x.error || t('完成')) }))));
   else if (r.problems?.length) rows.push(h('p', { class: 'f-hint', text: t('有 {problems} 节没收集成功，原因写在包里的 summary.txt，照样提交就行。', { problems: r.problems.length }) }));
   if (r.mas_found === false) rows.push(h('p', { class: 'f-hint', text: t('没找到 AUTO-MAS 安装目录。用 AUTO-MAS 的，反馈时请另附上它 debug 文件夹里的日志；不用 AUTO-MAS 的不用管。') }));

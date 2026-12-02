@@ -34,7 +34,6 @@ export function reloadComponents() {
   api.get('/api/components').then((v) => { S.components = v; S.componentsError = null; update(); }).catch(() => {});
 }
 const isBoot = (j) => j.kind === 'start';
-const activity = { label: t('查看活动'), run: () => openActivity() };
 // wraps an API action: errors become a toast with the message and advice
 const safe = (fn) => async (...a) => { try { return await fn(...a); } catch (e) { toastError(e); } };
 
@@ -44,7 +43,7 @@ export function onJob(job) {
   const prev = S.jobs.get(job.id);
   if (prev && job.state === 'running' && (prev.state !== 'running' || (prev.progress && job.progress && job.progress.done < prev.progress.done))) return;
   S.jobs.set(job.id, job);
-  // components were just installed: 电脑检查 and the banner read the root again (the server dropped its cached check)
+  // components were just installed: 组件 and its chip in the top bar read the root again (the server dropped its cached check)
   if (job.kind === 'components' && job.state === 'done' && prev && prev.state === 'running') runCheck(true);
   if ((job.kind === 'components' || job.kind === 'playstore-import' || job.kind === 'ksu-import') && job.state !== 'running' && prev && prev.state === 'running') reloadComponents();
   if (job.state !== 'running' && S.watch.delete(job.id)) notify(job);
@@ -62,6 +61,7 @@ function notify(job) {
   const who = job.index < 0 ? '' : quoted(instance(job.index), job.index);
   const r = job.result || {};
   const e = job.error || {};
+  const activity = { label: t('查看详情'), run: () => openActivity(job.id) };
   if (job.state === 'failed') toast({ tone: 'err', title: who ? t('{who}{what}没有成功', { who, what: VERB[job.kind] || '' }) : t('{what}没有成功', { what: VERB[job.kind] || '' }), text: e.message, advice: job.kind === 'playstore-import' ? importAdvice(e) : e.advice, action: activity });
   else if (job.state === 'canceled') { if (isBoot(job)) toast({ tone: 'info', title: t('已停止等待'), text: t('{who}的模拟器会继续开机。', { who }) }); }
   else if (isBoot(job)) {
@@ -179,6 +179,7 @@ export const ksuModuleRemove = (i, id) => run(i, 'ksu-modules/remove', { id });
 export const gles32 = (i, action, onErr) => run(i, 'gles32-' + action, {}, onErr);
 
 export const cancelJob = safe(async (id) => onJob(await api.post(`/api/jobs/${encodeURIComponent(id)}/cancel`)));
+export const openHomepage = safe(() => api.post('/api/open', { what: 'homepage' }));
 export const openFolder = safe((what, index) => api.post('/api/open', index == null ? { what } : { what, index }));
 export const input = safe((i, body) => api.post(`/api/instances/${i}/input`, body));
 

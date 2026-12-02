@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -66,6 +67,27 @@ func TestHumanCollectInfoMatchesScript(t *testing.T) {
 		humanCollectInfo(&b, res)
 		if got := strings.ReplaceAll(b.String(), "\r\n", "\n"); got != want {
 			t.Errorf("%s:\n got  %q\n want %q", c.name, got, want)
+		}
+	}
+}
+
+func TestCollectInstanceFlags(t *testing.T) {
+	for _, tc := range []struct {
+		flags   []string
+		want    []int
+		wantErr bool
+	}{
+		{nil, nil, false},
+		{[]string{"--instance", "0", "--instance=mas_2", "--instance", "2"}, []int{0, 2}, false},
+		{[]string{"--instance=5"}, nil, true}, {[]string{"--instance=abc"}, nil, true},
+	} {
+		inv, err := parseArgs(append([]string{"collect-info"}, tc.flags...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := collectInstances(inv.strsOpt("instance"))
+		if (err != nil) != tc.wantErr || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%v: got %#v, %v; want %#v, wantErr %t", tc.flags, got, err, tc.want, tc.wantErr)
 		}
 	}
 }

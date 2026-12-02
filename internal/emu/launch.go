@@ -28,9 +28,10 @@ const adbServerStartTimeout = 20 * time.Second
 //   - cold boot (-no-snapshot), like MAS does with LDPlayer / MuMu every round;
 //   - the boot animation is turned off only when headless: a window has something to show meanwhile;
 //   - -audio none and -feature -VirtioSndCard: no host sound and no guest sound card (the image's virtio-snd ignores
-//     hw.audio*); qemu CPU on the 1999 main screen 147% -> 104%. Both are left out only for an instance whose sound
-//     switch is on (o.sound, avd.SoundMeta; ModAVD/ModAVD#226), headless or not; the emulator shows its volume button
-//     exactly when it was not started with -audio none;
+//     hw.audio*); qemu CPU on the 1999 main screen 147% -> 104%. Both are left out only for a boot that gets sound
+//     (o.sound): the instance's sound mode (avd.SoundModeMeta; ModAVD/ModAVD#226, #373) is "always", or "window"
+//     and this boot has the window; the emulator shows its volume button exactly when it was not started with
+//     -audio none;
 //   - -save-path: the folder the emulator's screenshot button saves to (o.savePath, screenshotSavePath;
 //     ModAVD/ModAVD#231); left out when empty, and the emulator keeps its own default;
 //   - -memory: the instance's own setting (avd.MemoryFor), hw.ramSize is left alone;
@@ -102,7 +103,7 @@ func buildLaunchArgs(avdName string, console, memoryMB int, o launchOptions, qem
 // screenshot folder.
 type launchOptions struct {
 	headless bool   // no window, no boot animation
-	sound    bool   // the instance's sound switch (avd.SoundMeta): host sound and a guest sound card
+	sound    bool   // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
 	savePath string // -save-path; "" leaves it out
 }
 
@@ -120,6 +121,7 @@ var tscNoWatchdogArgs = []string{"-append", "tsc=nowatchdog"}
 // launchPlan is what prepareLaunch settled before emulator.exe is started.
 type launchPlan struct {
 	args     []string
+	env      []string // added to emulatorEnv: KeepGuestTimeZoneEnv (regionalLaunch)
 	logPath  string
 	memoryMB int
 }
@@ -207,10 +209,16 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, memoryM
 	}
 
 	headless := !window
-	sound := avd.SoundMeta(m.Root.InstanceMeta(i))
+	// ModAVD/ModAVD#373: the sound mode and the way this boot runs decide whether it gets a sound card; config.ini's
+	// hw.audio* say the same. A failed write only leaves those keys behind (the arguments are the real switch).
+	soundMode := avd.SoundModeMeta(m.Root.InstanceMeta(i))
+	sound := soundMode.Card(headless)
+	if _, err := avd.ApplySound(m.Root, i, sound); err != nil {
+		m.Log.Warnf("实例 %d 的声音设置没能写进 config.ini，这次照样按开机参数开机: %v", i, err)
+	}
 	args := buildLaunchArgs(inst.Name, port, memoryMB,
 		launchOptions{headless: headless, sound: sound, savePath: m.screenshotSavePath()}, m.syncIOQemuArgs(inst)...)
-	regionalArgs, err := m.regionalLaunch(i)
+	regionalArgs, regionalEnv, err := m.regionalLaunch(i)
 	if err != nil {
 		return nil, err
 	}
@@ -241,10 +249,16 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, memoryM
 	card := "不带声卡"
 	if sound {
 		card = "带声卡"
+	} else if soundMode == avd.SoundWindow {
+		card = "不带声卡（声音只在带窗口时开启）"
 	}
-	m.Log.Infof("启动 ModAVD 实例 %d（%s，%dp %d Hz，%d MB / %s 核，%s%s，ANDROID_EMU_VK_HIDE_REBAR=%s）: emulator %s",
-		i, mode, inst.Resolution(), inst.FPS(), memoryMB, cpu, balloon, card, hideRebar, strings.Join(args, " "))
-	return &launchPlan{args: args, logPath: logPath, memoryMB: memoryMB}, nil
+	extra := ""
+	if len(regionalEnv) > 0 {
+		extra = "，" + strings.Join(regionalEnv, "，")
+	}
+	m.Log.Infof("启动 ModAVD 实例 %d（%s，%dp %d Hz，%d MB / %s 核，%s%s，ANDROID_EMU_VK_HIDE_REBAR=%s%s）: emulator %s",
+		i, mode, inst.Resolution(), inst.FPS(), memoryMB, cpu, balloon, card, hideRebar, extra, strings.Join(args, " "))
+	return &launchPlan{args: args, env: regionalEnv, logPath: logPath, memoryMB: memoryMB}, nil
 }
 
 // otherRootInstance is the process listening on one of instance i's ports in plan (console, adb, gRPC) when it is the
@@ -343,7 +357,7 @@ func (m *Manager) startEmulator(i int, plan *launchPlan) (host.Process, error) {
 	}
 	p, err := host.StartOrphan(exe, plan.args, host.StartOptions{
 		Dir:        filepath.Dir(exe),
-		Env:        m.emulatorEnv(i, cache),
+		Env:        m.emulatorEnv(i, cache, plan.env...),
 		OutputPath: plan.logPath,
 	})
 	if err != nil {
@@ -363,13 +377,21 @@ func (m *Manager) startEmulator(i int, plan *launchPlan) (host.Process, error) {
 // Darwin keeps unified memory host-visible and does not inject the NVIDIA cache
 // settings. The backend keeps the last environment entry for each name, using
 // the platform's case rules, so these override inherited values.
-func (m *Manager) emulatorEnv(i int, shaderCache string) []string {
-	env := append(m.ADB.Env(), emulatorGPUEnv(shaderCache)...)
+//
+// extra is the launch's own (launchPlan.env, regionalLaunch). KeepGuestTimeZoneEnv is never inherited: only
+// regionalLaunch decides it, so a boot that has to set the time zone does not get it from modavd's own environment.
+func (m *Manager) emulatorEnv(i int, shaderCache string, extra ...string) []string {
+	env := slices.DeleteFunc(m.ADB.Env(), func(kv string) bool {
+		key, _, _ := strings.Cut(kv, "=")
+		return strings.EqualFold(key, KeepGuestTimeZoneEnv)
+	})
+	env = append(env, emulatorGPUEnv(shaderCache)...)
 	// Both the GUI and CLI handle the callback, even when --root points at
 	// another installation which has an older CLI or no CLI of its own.
 	exe, _ := os.Executable()
-	return append(env, "MODAVD_CLI="+exe,
+	env = append(env, "MODAVD_CLI="+exe,
 		root.EnvRoot+"="+m.Root.Dir, "MODAVD_INSTANCE_INDEX="+strconv.Itoa(i))
+	return append(env, extra...)
 }
 
 const SaveUserOrientationArg = "__save-user-orientation"

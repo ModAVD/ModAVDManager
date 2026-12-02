@@ -1,4 +1,4 @@
-// The boot screen of the viewer: the same picture and layout the emulator's window gets (internal/bootscreen, v3.go): the
+// The boot screen of the viewer uses the emulator window's artwork (internal/bootscreen, v3.go): the
 // character in parts that move a little, the screen she holds filling in with the progress, a thin bar under her with the
 // percentage at its right and a line saying what is being done under it. The pictures are the very files of the Go package
 // (served at assets/boot/, rig.json says where each part goes and how it moves); the numbers are bootscreen.js. The page only
@@ -12,6 +12,7 @@ import { bootFraction, bootStage } from './bootscreen.js';
 const STAGE = () => ({
   launch: t('正在启动模拟器…'), android: t('正在等安卓开机…'), vulkan_fix: t('正在挂上客体库补丁…'), tune: t('正在做开机后调优…'),
   ime: t('正在设置输入法…'), first_boot: t('正在做首次初始化…'), sdcard: t('正在等存储就绪…'), boot: t('正在收尾…'),
+  bridge: t('正在更新执行桥…'), 'bridge-restart': t('正在为执行桥重新开机…'),
 });
 
 const BASE = 'assets/boot/';

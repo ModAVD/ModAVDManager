@@ -28,7 +28,8 @@ type updateView struct {
 	CanInstall   bool       `json:"can_install"`    // POST /api/update/apply may be tried
 	// Handoff is what the CLI reported after the last 更新 handed to it (the swap and the manager's restart); null when
 	// no matching hand-off was delivered, or a window has already claimed the notification.
-	Handoff *update.HandoffResult `json:"handoff"`
+	Handoff           *update.HandoffResult `json:"handoff"`
+	LastUpdateFailure *update.HandoffError  `json:"last_update_failure"`
 }
 
 type updatePanel struct {
@@ -49,7 +50,9 @@ func (p *updatePanel) busy() bool {
 func (s *server) updater() *update.Updater { return update.New(s.root, s.log, update.Options{}) }
 
 func (s *server) updateView() updateView {
-	st := s.updater().Status()
+	u := s.updater()
+	st := u.Status()
+	lastFailure := u.LastManagerFailure(st)
 	p := s.upd
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -66,7 +69,8 @@ func (s *server) updateView() updateView {
 		st.Message = c.Message
 	}
 	can := s.canInstall()
-	v := updateView{Status: st, Checking: p.checking, Error: p.err, InstallByCLI: !can, CanInstall: can, Handoff: p.handoff}
+	v := updateView{Status: st, Checking: p.checking, Error: p.err, InstallByCLI: !can, CanInstall: can,
+		Handoff: p.handoff, LastUpdateFailure: lastFailure}
 	if !p.at.IsZero() {
 		v.CheckedAt = p.at.Format(time.RFC3339)
 	}

@@ -556,7 +556,7 @@ func kernelSULKMAdvice(profile kernelsu.Profile, fromPage bool) string {
 	if !kernelSUDownloadReady(profile) {
 		return "正式的 KernelSU 模块尚未发布，管理器里还不能导入 kernelsu.ko；" + own
 	}
-	return "管理器里只能导入正式发布的 KernelSU 模块，可以点「下载 KernelSU 组件」获取；" + own
+	return "管理器里只能导入正式发布的 KernelSU 模块，可以在「KernelSU 组件」那块点「下载…」获取；" + own
 }
 
 func classifyKernelSUImport(files []ImportFile, profile kernelsu.Profile, wantKernel, trusted string, fromPage bool) ([]ksuImportItem, error) {

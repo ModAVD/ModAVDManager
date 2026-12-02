@@ -2,15 +2,16 @@
 
 import { t, translateStatic } from './i18n.js'; // first: it loads the locale (and installs ?mock= before that) before the others run
 import { h, icon, btn, setText, attr, hydrateIcons } from './dom.js';
-import { S, update, subscribe, runningCount } from './store.js';
+import { S, update, subscribe } from './store.js';
 import { api, connectEvents } from './api.js';
 import { initUI } from './ui.js';
 import { initGrid, renderGrid, viewState, setView } from './cards.js';
 import { openCreate, openSettings, openDelete, openDeleteMany } from './forms.js';
 import { openProxy } from './proxy.js';
-import { runCheck, checkSummary, openCheck, openActivity, renderBanner } from './panels.js';
+import { runCheck, openFeedback, openComponents, openActivity, renderComponentsChip, renderFeedbackChip } from './panels.js';
 import { openViewer, openLogs } from './viewer.js';
-import { loadUpdate, onUpdate, renderUpdateChip, openUpdate } from './update.js';
+import { loadUpdate, onUpdate, renderUpdateChip } from './update.js';
+import { openManagerSettings } from './settings-page.js';
 import * as A from './actions.js';
 
 const params = new URLSearchParams(location.search);
@@ -67,10 +68,9 @@ radioRow($('viewSeg'), (v, remember) => {
   if (remember) save('modavd.view', v);
   return v;
 })(params.get('view') || load('modavd.view'), false);
-$('rootChip').onclick = () => A.openFolder('root');
-$('checkChip').onclick = openCheck;
-$('updChip').onclick = openUpdate;
-$('actBtn').onclick = openActivity;
+$('compChip').onclick = () => openComponents();
+$('feedbackChip').onclick = () => openFeedback();
+$('updChip').onclick = () => openManagerSettings();
 $('createBtn').onclick = $('emptyCreate').onclick = openCreate;
 $('deleteManyBtn').onclick = () => openDeleteMany();
 
@@ -87,34 +87,22 @@ function render() {
     const ver = root.version;
     $('ver').hidden = !ver;
     setText($('ver'), ver);
-    const emu = ver || t('版本未知');
-    const build = root.build_id && root.build_id !== ver ? root.build_id : '';
-    $('ver').title = S.info
-      ? (build ? t('模拟器 {emu}（{build}） · 管理器 {mgr}', { emu, build, mgr: S.info.version }) : t('模拟器 {emu} · 管理器 {mgr}', { emu, mgr: S.info.version }))
-      : (build ? t('模拟器 {emu}（{build}）', { emu, build }) : t('模拟器 {emu}', { emu }));
-    if (changed('root', root.root)) {
-      setText($('rootPath'), root.root);
-      $('rootChip').title = t('在资源管理器里打开 {root}', { root: root.root });
+    // the project page opens in the default browser; only where the backend can do that does the name become a link
+    const link = $('brandLink');
+    const canOpen = !!root.homepage_supported;
+    if (link.disabled === canOpen) {
+      link.disabled = !canOpen;
+      link.title = canOpen ? t('在浏览器里打开 GitHub 页') : '';
+      link.onclick = canOpen ? () => A.openHomepage() : null;
     }
   }
 
-  const sum = checkSummary(S.check);
-  const st = $('checkState');
-  if (changed('check', S.checking && !S.check ? 'busy' : sum ? sum.text : S.checkError ? 'fail' : '')) {
-    if (sum) { st.className = 'st tone-' + sum.tone; st.textContent = sum.text; }
-    else if (S.checking) { st.className = 'st loading'; st.replaceChildren(h('span', { class: 'spin' }), t('检查中')); }
-    else if (S.checkError) { st.className = 'st tone-idle'; st.textContent = t('没查成'); }
-    $('checkChip').setAttribute('aria-label', t('电脑检查：{state}', { state: st.textContent }));
-  }
-
+  // 组件: red and glowing while the root cannot boot (no banner on the main page); 问题反馈: red and glowing while a
+  // failure has not been seen (no failure box under the cards). The red of the chip is the whole signal: neither has a
+  // dot, and 问题反馈 has no count of the running tasks (the maintainer on 12-02: 「不要数字和红点」)
+  renderComponentsChip($('compChip'));
+  renderFeedbackChip($('feedbackChip'));
   renderUpdateChip($('updChip'), $('updBadge'));
-
-  const n = runningCount();
-  $('actBadge').hidden = !n;
-  setText($('actBadge'), n);
-  $('actBtn').setAttribute('aria-label', n ? t('活动，{n} 个任务进行中', { n }) : t('活动'));
-
-  renderBanner($('banner'));
 
   const none = !!list && !list.instances.length;
   const failed = !list && S.loadError;
@@ -155,12 +143,13 @@ function render() {
   $('reconnectBtn').hidden = !stale;
   $('grid').classList.toggle('stale', stale && !!list);
 
-  // ?open=create | check | activity | update | settings:<i> | delete:<i> | proxy:<i> | viewer:<i> | logs:<i>  (deep links, screenshots)
+  // ?open=create | components | check (the old name of components) | feedback | activity | update | settings:<i> | delete:<i> | proxy:<i> |
+  // viewer:<i> | logs:<i>  (deep links, screenshots)
   if (!opened && list) {
     opened = true;
     const [k, a] = (params.get('open') || '').split(':');
     const i = Number(a);
-    const fn = { create: openCreate, check: openCheck, activity: openActivity, update: openUpdate, settings: () => openSettings(i), delete: () => openDelete(i),
+    const fn = { create: openCreate, components: () => openComponents(), check: () => openComponents(), activity: () => openActivity(), update: () => openManagerSettings('update'), feedback: () => openFeedback(), settings: () => openSettings(i), delete: () => openDelete(i),
       proxy: () => openProxy(i), viewer: () => openViewer(i), logs: () => openLogs(i, params.get('kind')) }[k];
     if (fn) setTimeout(fn, 30);
   }

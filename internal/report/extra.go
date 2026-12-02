@@ -84,7 +84,23 @@ func (c *collector) managerLogFiles() error {
 			}
 			continue
 		}
-		c.copyTail(f.what+"（"+f.name+"）", src, filepath.Join(c.stage, root.LogsDir, f.name), managerLogTailBytes)
+		dst := filepath.Join(c.stage, root.LogsDir, f.name)
+		if c.opt.Instances != nil {
+			var err error
+			switch {
+			case strings.HasPrefix(f.name, "modavd-ui.log"):
+				err = c.copyManagerLog(src, dst)
+			case strings.HasPrefix(f.name, "modavd-bootwatch.log"):
+				err = c.copyBootWatch(src, dst)
+			default:
+				c.copyTail(f.what+"（"+f.name+"）", src, dst, managerLogTailBytes)
+			}
+			if err != nil {
+				c.L("  " + f.name + "：" + errText(err))
+			}
+			continue
+		}
+		c.copyTail(f.what+"（"+f.name+"）", src, dst, managerLogTailBytes)
 	}
 	return nil
 }
@@ -137,7 +153,7 @@ func (c *collector) adbProcesses() error {
 			path = "（路径读不到）"
 		}
 		c.L(fmt.Sprintf("  pid %d  启动于 %s  %s", p.PID, started, path))
-		if p.CommandLine != "" {
+		if c.opt.Instances == nil && p.CommandLine != "" {
 			c.L("    " + p.CommandLine)
 		}
 	}

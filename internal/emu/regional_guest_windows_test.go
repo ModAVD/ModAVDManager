@@ -239,12 +239,14 @@ func TestRegionalGuest(t *testing.T) {
 	stop(1)
 	m.hostLanguage = func() (string, error) { return "en-US", nil }
 	m.hostTimeZone = func() (string, error) { return "America/New_York", nil }
+	// The time zone was set once, at creation: a later host change does not reach Android (ModAVD/ModAVD#372). This
+	// needs an emulator that knows KeepGuestTimeZoneEnv; an older one sets -timezone (the host's zone) at every boot.
 	start(1)
-	observe(1, "ja-JP", "America/New_York")
+	observe(1, "ja-JP", actualZone)
 	// An edit while running must not be consumed by an ordinary adoption of this process.
 	update(1, UpdateRequest{Language: textPtr("host"), TimeZone: textPtr("Asia/Shanghai")})
 	start(1)
-	observe(1, "ja-JP", "America/New_York")
+	observe(1, "ja-JP", actualZone)
 	stop(1)
 	start(1)
 	observe(1, "en-US", "Asia/Shanghai")

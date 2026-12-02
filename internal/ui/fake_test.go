@@ -153,13 +153,6 @@ func (b fakeBackend) Info(ctx context.Context, i int) (*emu.InstanceInfo, error)
 	return &in, nil
 }
 
-func (b fakeBackend) Regional(ctx context.Context, i int) (*emu.RegionalResult, error) {
-	if _, err := b.Info(ctx, i); err != nil {
-		return nil, err
-	}
-	return &emu.RegionalResult{Index: i, Supported: true, Config: emu.RegionalConfig{Language: "preserve", TimeZone: "preserve"}}, nil
-}
-
 func (b fakeBackend) Create(ctx context.Context, req emu.CreateRequest) (*emu.InstanceInfo, error) {
 	b.f.mu.Lock()
 	b.f.created = append(b.f.created, req)
@@ -236,6 +229,10 @@ func (b fakeBackend) Update(ctx context.Context, i int, req emu.UpdateRequest) (
 	if req.Diagnostics != nil {
 		in.Diagnostics = *req.Diagnostics
 		applied["diagnostics"] = *req.Diagnostics
+	}
+	if req.Sound != nil {
+		in.Config.Sound = *req.Sound
+		applied["sound"] = string(*req.Sound)
 	}
 	if req.BossKey != nil {
 		key, err := bosskey.Normalize(*req.BossKey)
@@ -561,6 +558,9 @@ func newHarness(t *testing.T, mod func(*Options)) *harness {
 	}
 	s.pollEvery = 50 * time.Millisecond
 	s.stopWait = 2 * time.Second
+	// the rotation watcher would dial the temporary root's adb server port, which defaults to the production one
+	// (20050); a test that needs rotations sets its own
+	s.readDisplayRotation = func(context.Context, int, string, func(displayRotation)) {}
 	h.s = s
 	h.ts = httptest.NewUnstartedServer(s)
 	s.port = h.ts.Listener.Addr().(*net.TCPAddr).Port

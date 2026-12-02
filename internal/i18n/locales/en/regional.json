@@ -4,6 +4,7 @@
   "regional 必须是对象": "regional must be an object",
   "regional.language 无效": "regional.language is invalid",
   "regional.localeRequest 无效": "regional.localeRequest is invalid",
+  "regional.timeZoneRequest 无效": "regional.timeZoneRequest is invalid",
   "regional.timeZone 无效": "regional.timeZone is invalid",
   "宿主时区设置只支持 Windows": "Host time zone settings are only supported on Windows",
   "宿主语言设置只支持 Windows": "Host language settings are only supported on Windows",

@@ -124,6 +124,10 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, mode bootSe
 			r.ZygoteRestarted = restarted
 		},
 		func() {
+			// the time zone this boot was to set once is set: later boots keep Android's (ModAVD/ModAVD#372)
+			if err := m.applyZoneOnce(i, mode); err != nil {
+				m.Log.Warnf("实例 %d 没能记下时区已设置，下次开机再设一次: %v", i, err)
+			}
 			if err := m.applyRegional(ctx, i, mode); err != nil {
 				m.Log.Warnf("实例 %d 语言设置未完成，下次继续: %v", i, err)
 				r.LanguagePending = true

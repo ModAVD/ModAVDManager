@@ -284,8 +284,11 @@ func toolDefs() []*toolDef {
 					"disk automatic (%d GB from the next boot, the host only pays for what is written). Not together with "+
 					"data_partition_gb.", avd.AutoDataPartitionGB)}},
 				{"app_keepalive", false, map[string]any{"type": "boolean", "description": "Keep background apps from the next boot. By default, a third-party app is stopped after 60 continuous seconds in the background. Home, the active keyboard, system apps and Google services are exempt."}},
-				{"sound", false, map[string]any{"type": "boolean", "description": "true: host sound and a guest sound " +
-					"card from the next boot, windowed or headless (costs some CPU); false: no sound (the default)."}},
+				{"sound", false, map[string]any{"type": "string", "enum": avd.SoundModes,
+					"description": "Sound from the next boot: always = host sound and a guest sound card in every boot, " +
+						"windowed or headless; window = only in a boot with the emulator window (a headless boot has no sound " +
+						"card); off = no sound (the default). A boot with a sound card costs some CPU. The boolean of older " +
+						"callers is still accepted: true = always, false = off."}},
 			},
 			func(ctx context.Context, b backend, a args, _ func(emu.Progress)) (any, error) {
 				i, err := a.reqInt("index")
@@ -325,7 +328,7 @@ func toolDefs() []*toolDef {
 				if req.AppKeepalive, err = a.optBool("app_keepalive"); err != nil {
 					return nil, err
 				}
-				if req.Sound, err = a.optBool("sound"); err != nil {
+				if req.Sound, err = avd.SoundModeJSON(a["sound"]); err != nil {
 					return nil, err
 				}
 				if req.Title == nil && req.MemoryMB == nil && req.CPU == nil && req.FPS == nil && req.Resolution == nil && req.DPI == nil && req.Orientation == nil &&

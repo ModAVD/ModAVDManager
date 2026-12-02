@@ -1,6 +1,6 @@
 // 补全 / 移除 Google Play 商店 on one instance (API.md "Google Play 商店"): asked first, since the job boots the
 // instance cold once; then its card shows the progress and a toast the outcome. 补全 needs the root's five files:
-// without them it goes to 电脑检查's Google Play 商店服务 (下载 or 使用我自己的文件) instead. 复制 GSF ID reads the
+// without them it goes to the Google Play Store block under 组件 (下载 or 使用我自己的文件) instead. 复制 GSF ID reads the
 // running instance's GSF ID for registering it with Google.
 
 import { t, tNode } from './i18n.js';
@@ -10,7 +10,7 @@ import { S, instance } from './store.js';
 import { openDialog, toast, toastError, copyText } from './ui.js';
 import { quoted } from './format.js';
 import { loadDiagnostics } from './diagnostics.js';
-import { openCheck } from './panels.js';
+import { openComponents } from './panels.js';
 import * as A from './actions.js';
 
 // where a GSF ID is registered (emu.PlayStoreUncertifiedURL; the documentation site's step 6)
@@ -72,7 +72,7 @@ function installRefused(e) {
 }
 
 function needFiles() {
-  openCheck({ playStore: true });
+  openComponents('playStore');
   toast({ tone: 'info', title: t('先补全 Google Play 商店服务'), text: t('这个目录还没有商店的五个文件：在下面下载，或者用自己的文件导入，再给实例补全。'), timeout: 8000 });
 }
 

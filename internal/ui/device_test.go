@@ -289,9 +289,12 @@ func TestOpenFolders(t *testing.T) {
 	expectError(t, h.do("POST", "/api/open", `{"what":"instance"}`), 400, errs.Usage)
 	expectError(t, h.do("POST", "/api/open", `{"what":"instance","index":5}`), 400, errs.InvalidArgument)
 	expectError(t, h.do("POST", "/api/open", `{"what":"desktop"}`), 400, errs.InvalidArgument)
+	// the project page: a fixed address, never one the page names
+	expectError(t, h.do("POST", "/api/open", `{"what":"homepage","url":"https://example.invalid/"}`), 400, errs.Usage)
+	expect(t, h.do("POST", "/api/open", `{"what":"homepage"}`), 200, nil)
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	want := []string{r.Dir, r.LogsDir(), inst}
+	want := []string{r.Dir, r.LogsDir(), inst, "https://github.com/ModAVD/ModAVD"}
 	if strings.Join(h.opened, "|") != strings.Join(want, "|") {
 		t.Fatalf("opened %v, want %v", h.opened, want)
 	}

@@ -278,6 +278,23 @@ func TestUpdateApplyFailures(t *testing.T) {
 }
 
 // Refused before any job: no tools\modavd.exe, or one of another version (it may not know --after-pid / --reopen).
+func TestUpdateApplyFailureBeforeStagingReplacesEarlierHandoff(t *testing.T) {
+	failure := errs.New(errs.UpdateUnavailable, "下载源不可用").WithAdvice("换一个下载源后再试")
+	h := applyHarness(t, &applyFakes{prepErr: failure})
+	older := errs.New(errs.Busy, "管理器没有退出").WithAdvice("关掉管理器再试")
+	u := h.s.updater()
+	if err := update.SaveHandoff(h.s.root, update.NewHandoffResult(uiHandoffID, u.Status(), older, time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	h.waitJob(h.apply().ID, stateIs(stateFailed))
+	var v updateView
+	expect(t, h.do("GET", "/api/update", nil), http.StatusOK, &v)
+	if v.LastResult != nil || v.LastUpdateFailure == nil || v.LastUpdateFailure.Code != failure.Code ||
+		v.LastUpdateFailure.Message != failure.Message || v.LastUpdateFailure.Advice != failure.Advice {
+		t.Fatalf("last failure after prepare stopped before staging: %+v", v.LastUpdateFailure)
+	}
+}
+
 func TestUpdateApplyRefusedUpFront(t *testing.T) {
 	a := &applyFakes{prepared: preparedStatus(), version: "0.0.1"}
 	h := applyHarness(t, a)

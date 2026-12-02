@@ -78,7 +78,7 @@ export function openDialog(o) {
   document.body.append(el);
 
   const opener = document.activeElement;
-  const ctl = { el, form, titleEl, subEl, busy: false, onClose: [], close };
+  const ctl = { el, form, titleEl, subEl, busy: false, onClose: [], isTop: () => stack.at(-1) === ctl, close };
   el.addEventListener('cancel', (e) => { e.preventDefault(); if (!ctl.busy) close(); });
   el.addEventListener('keydown', (e) => {
     if (e.key !== 'Tab') return;
@@ -121,13 +121,15 @@ export function openDialog(o) {
     later(() => {
       el.close();
       el.remove();
-      if (opener && opener.isConnected && opener.focus) opener.focus({ preventScroll: true });
+      const top = stack.at(-1)?.el;
+      const target = opener?.isConnected && (!top || top.contains(opener)) ? opener : top;
+      target?.focus({ preventScroll: true });
     }, 140);
   }
   return ctl;
 }
 
-// ---- menus: [{label, icon, run, disabled, danger, hint} | {sep: true} | falsy]
+// ---- menus: [{label, icon, run, disabled, danger, hint, title} | {sep: true} | falsy]
 let menu = null;
 
 function closeMenu(refocus) {
@@ -153,7 +155,7 @@ export function openMenu(anchor, items) {
       continue;
     }
     const b = btn('menu-item' + (it.danger ? ' danger' : ''), [it.icon && icon(it.icon), h('span', { text: it.label }), it.hint && h('span', { class: 'menu-hint', text: it.hint })],
-      () => { if (!it.disabled) { closeMenu(true); it.run(); } }, { role: 'menuitem', tabindex: '-1', 'aria-disabled': it.disabled && 'true' });
+      () => { if (!it.disabled) { closeMenu(true); it.run(); } }, { role: 'menuitem', tabindex: '-1', 'aria-disabled': it.disabled && 'true', title: it.title });
     el.append(b);
     btns.push(b);
   }

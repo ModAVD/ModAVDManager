@@ -85,6 +85,7 @@ func (l layout) abortStaging(reason string) error {
 	res.Set("action", jsonord.NewString("prepare"))
 	res.Set("ok", jsonord.NewBool(false))
 	res.Set("error", jsonord.NewString(reason))
+	res.Set("at", jsonord.NewString(time.Now().UTC().Format(time.RFC3339Nano)))
 	err := l.writeState(newState(phaseIdle, "lastResult", objVal(res)))
 	l.purgeTrash()
 	return err
