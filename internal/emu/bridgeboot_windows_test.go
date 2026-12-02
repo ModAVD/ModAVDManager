@@ -4,6 +4,7 @@ package emu
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -488,6 +489,20 @@ func TestStartBridgeTaskKeepsBootProgress(t *testing.T) {
 	var seen []Progress
 	var atTune InstanceInfo
 	taskAtTune, restartLockAtTune := false, false
+	// the moment the boot is recorded as set up (status reads online from then on without a task): the task must already
+	// speak for the instance, or status reads online for a moment before the task goes on (the bridge's check, a restart)
+	doneWrites, taskSetUpAtDone := 0, false
+	savedWrite := readyWrite
+	t.Cleanup(func() { readyWrite = savedWrite })
+	readyWrite = func(path string, data []byte, tag string) error {
+		var rec readyRecord
+		if json.Unmarshal(data, &rec) == nil && rec.Done {
+			doneWrites++
+			task, ok := s.m.readBridgeBoot(s.i)
+			taskSetUpAtDone = ok && task.SetUp
+		}
+		return savedWrite(path, data, tag)
+	}
 	res, err := s.m.Start(context.Background(), s.i, StartOptions{Timeout: time.Minute, Progress: func(p Progress) {
 		seen = append(seen, p)
 		if p.Step == "tune" {
@@ -507,6 +522,10 @@ func TestStartBridgeTaskKeepsBootProgress(t *testing.T) {
 	}
 	if restartLockAtTune {
 		t.Error("the restart lock is held during the first boot: a stop would be busy for the whole start")
+	}
+	if doneWrites == 0 || !taskSetUpAtDone {
+		t.Errorf("the setup was recorded done (%d writes) before the task said starting (set up %v): status reads online in between",
+			doneWrites, taskSetUpAtDone)
 	}
 	tune := slices.IndexFunc(seen, func(p Progress) bool { return p.Step == "tune" })
 	if tune < 0 || seen[tune].Done != progressTune {

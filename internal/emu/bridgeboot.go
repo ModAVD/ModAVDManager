@@ -111,6 +111,17 @@ func (b *bridgeBoot) progress(p Progress) {
 	b.emit(step, msg, min(done, progressTotal-1))
 }
 
+// setUp is called right before a boot of the task is recorded as set up (from then on status reads that boot as online):
+// the task speaks for the instance from here, so status goes on saying starting, with no online between the setup's
+// end and the task's own "done". A nil task has nothing to do.
+func (b *bridgeBoot) setUp() {
+	if b == nil || b.state.SetUp {
+		return
+	}
+	b.state.SetUp = true
+	b.publish()
+}
+
 // restart is called right before each bridgeRestart of the task. From the first one until the task ends, a stop that is
 // not the task's own is errs.Busy. errs.Canceled when a stop got there first: one under way holds bridgeBootLock, one
 // that is over has left no qemu. Either way the instance was shut down on purpose (modavd stop, AUTO-MAS stopping its

@@ -643,7 +643,8 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		m.Log.Warnf("实例 %d 开机后 /sdcard 在 %.0f 秒内一直写不进文件；先返回，稍后再写", i, sdcardMountWait.Seconds())
 	}
 	// The setup is done: status reports online from here, and the boot record below lets the boot watch register the
-	// instance with the default adb server.
+	// instance with the default adb server. A bridge task says starting first (bridgeboot.go): no online in between.
+	opt.bridgeBoot.setUp()
 	prog.ready.finish()
 	res.SetupPending = ab.SetupPending
 	res.LanguagePending = ab.LanguagePending
