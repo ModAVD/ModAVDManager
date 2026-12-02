@@ -13,7 +13,7 @@ import (
 )
 
 func TestLDKeymapDiscoveryUsesSelectedInstallation(t *testing.T) {
-	root := testutil.TempDir(t)
+	root := keymapFixtureRoot(t)
 	first := ldKeymapFixture(t, root, "first", "mounted-data", "original")
 	second := ldKeymapFixture(t, root, "second", "second-data", "different")
 	const name = "org.example.game_1280x720.kmp"
@@ -56,7 +56,7 @@ func TestLDKeymapDiscoveryUsesSelectedInstallation(t *testing.T) {
 }
 
 func TestMuMuKeymapDiscoveryChecksOwnerAndEngineRoots(t *testing.T) {
-	root := testutil.TempDir(t)
+	root := keymapFixtureRoot(t)
 	appData := filepath.Join(root, "roaming")
 	t.Setenv("APPDATA", appData)
 	shared := filepath.Join(appData, "Netease", "MuMuPlayer")
@@ -120,7 +120,7 @@ func TestMuMuKeymapDiscoveryChecksOwnerAndEngineRoots(t *testing.T) {
 }
 
 func TestKeymapDiscoveryRejectsAnOverfullDirectory(t *testing.T) {
-	root := testutil.TempDir(t)
+	root := keymapFixtureRoot(t)
 	for n := range keymapMaxEntries + 1 {
 		if err := os.WriteFile(filepath.Join(root, strconv.Itoa(n)), nil, 0o644); err != nil {
 			t.Fatal(err)
@@ -133,7 +133,7 @@ func TestKeymapDiscoveryRejectsAnOverfullDirectory(t *testing.T) {
 }
 
 func TestKeymapReadsRejectLinksAndOversize(t *testing.T) {
-	root := testutil.TempDir(t)
+	root := keymapFixtureRoot(t)
 	outside := filepath.Join(root, "outside", "scheme.kmp")
 	data := filepath.Join(root, "data")
 	putKeymapFixture(t, outside, "external file")
@@ -160,6 +160,16 @@ func TestKeymapReadsRejectLinksAndOversize(t *testing.T) {
 			t.Fatalf("external directory link: %v", err)
 		}
 	})
+}
+
+func keymapFixtureRoot(t *testing.T) string {
+	t.Helper()
+	// The system temp directory can have a linked ancestor, such as /var on macOS.
+	root, err := filepath.EvalSymlinks(testutil.TempDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root
 }
 
 func ldKeymapFixture(t *testing.T, root, install, data, body string) installation {
