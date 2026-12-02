@@ -919,7 +919,7 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   const dialog = r.dialogs[0];
   const controls = all(dialog.options.body);
   const inputs = type => controls.filter(el => el.type === type);
-  const [vendor, rotation] = controls.filter(el => el.tagName === 'SELECT');
+  const [vendor, , , , , rotation] = controls.filter(el => el.tagName === 'SELECT');
   vendor.value = 'ldplayer';
   rotation.value = '0';
   await vendor.dispatch('change');
@@ -949,4 +949,64 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   assert.equal(bytes, requests[1][1]);
   assert.equal(await bytes.text(), 'fixture');
   assert.equal(imported.revision, 12);
+});
+
+test('local vendor keymap stays scoped to the selected install and reviewed source', async () => {
+  const r = { dialogs: [], errors: [], toasts: [] };
+  const imports = [];
+  const { mod } = await load('keymap-vendor.js', {
+    'api.js': { api: {
+      get: async route => {
+        assert.equal(route.split('?')[0], '/api/keymap/vendor-sources');
+        const params = new URLSearchParams(route.split('?')[1]);
+        assert.equal(params.get('vendor'), 'ldplayer');
+        const install = params.get('sourceInstall');
+        if (!install) return ['a', 'b'].map(id => ({ id, path: `Fixture ${id}` }));
+        if (!params.has('sourceIndex')) return [{ index: 2, name: `Instance ${install}` }];
+        assert.equal(params.get('sourceIndex'), '2');
+        return [{ id: `file-${install}`, name: 'org.example.game_1280x720.kmp', shared: true }];
+      },
+      post: async (route, body) => {
+        assert.equal(body, undefined);
+        const params = new URLSearchParams(route.split('?')[1]);
+        assert.equal(params.get('sourceIndex'), '2');
+        assert.equal(params.get('sourceFile'), `file-${params.get('sourceInstall')}`);
+        if (route.startsWith('/api/keymap/vendor-preview?')) {
+          return { source: 'ldplayer', candidate: { profiles: [{}] }, rows: [], sourceHash: `hash-${params.get('sourceInstall')}` };
+        }
+        assert.equal(params.get('sourceInstall'), 'b');
+        assert.equal(params.get('sourceHash'), 'hash-b');
+        assert.equal(params.get('revision'), '11');
+        return { revision: 12 };
+      },
+    } },
+    'dom.js': dom,
+    'i18n.js': { t: text => text },
+    'ui.js': dialogs(r),
+  });
+  mod.openVendorKeymapImport('/api/instances/1/keymap', 11, doc => imports.push(doc));
+  const { options } = r.dialogs[0];
+  const controls = all(options.body);
+  const [vendor, mode, install, instance, scheme, rotation] = controls.filter(el => el.tagName === 'SELECT');
+  const choose = async (select, value) => { select.value = value; await select.dispatch('change'); };
+  const { left: preview, ok: apply } = options.actions;
+  await choose(vendor, 'ldplayer');
+  await choose(mode, 'installed');
+  await choose(rotation, '0');
+  assert.deepEqual(install.childNodes.map(el => el.textContent), ['选择安装', 'Fixture a', 'Fixture b']);
+  await choose(install, 'a');
+  await choose(instance, '2');
+  assert.equal(scheme.childNodes[1].getAttribute('value'), 'file-a');
+  await choose(scheme, 'file-a');
+  await preview.dispatch('click');
+  assert.equal(apply.disabled, false);
+  await choose(install, 'b');
+  assert.equal(apply.disabled, true);
+  assert.equal(scheme.value, '');
+  await choose(instance, '2');
+  assert.equal(scheme.childNodes[1].getAttribute('value'), 'file-b');
+  await choose(scheme, 'file-b');
+  await preview.dispatch('click');
+  await apply.dispatch('click');
+  assert.deepEqual(imports, [{ revision: 12 }]);
 });

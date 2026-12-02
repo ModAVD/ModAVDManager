@@ -707,7 +707,7 @@
   "问题信息已收集": "Problem info collected",
   "问题包只保存在这台电脑上，不会自动上传。生成以后，这里会写明包里有什么、哪些可以公开、哪些不要公开。": "The problem report is only saved on this computer and is never uploaded automatically. Once it is created, this page says what is inside and what can or must not be shared.",
   "问题包已生成。": "The problem report was created.",
-  "正在读取组件状态…": "Reading component status\u2026",
+  "正在读取组件状态…": "Reading component status…",
   "预计约 {size}（压缩前）": "About {size} before compression",
   "超过 GitHub Issue 附件上限 25 MB：可以少选几台实例再导出，或者删掉包里的 mas、crash 文件夹再上传。": "Larger than the 25 MB GitHub allows for an issue attachment: tick fewer instances and export again, or delete the mas and crash folders from the report before uploading.",
   "问题包：{path}": "Problem report: {path}",
@@ -785,7 +785,6 @@
   "操作编号": "Control",
   "转换结果": "Conversion",
   "预览转换": "Preview",
-  "请选择方案文件并填写参考画面。": "Select a profile file and complete the reference display.",
   "格式 {family}，来源版本未知": "{family} format. The source version is unknown.",
   "未知操作": "Unknown control",
   "没有可导入的操作。": "There are no supported controls to import.",
@@ -800,5 +799,15 @@
   "从雷电方案读取画面尺寸，请选择源画面方向。": "The LDPlayer profile supplies the display size. Choose the source rotation.",
   "源画面 {width} × {height}，旋转 {rotation}°": "Source display {width} × {height} at {rotation}°",
   "源和目标的字母、数字使用美式 QWERTY 键位": "Letters and digits use US-QWERTY positions in the source and target",
-  "需确认美式 QWERTY 键盘布局": "Confirm the US-QWERTY keyboard layout"
+  "需确认美式 QWERTY 键盘布局": "Confirm the US-QWERTY keyboard layout",
+  "列表显示该安装共享的方案，与源实例安装的应用无关。": "This list shows profiles shared by the installation, regardless of the apps on the selected instance.",
+  "安装目录": "Installation folder",
+  "方案在同一安装的实例间共享。列表按源实例记录的应用筛选。": "Instances in this installation share profiles. The list shows profiles for apps recorded by the source instance.",
+  "本机模拟器": "Local emulator",
+  "没有找到可选项。可以切换到方案文件手动导入。": "No matches found. Choose Profile file to import manually.",
+  "源实例": "Source instance",
+  "请选择源方案并填写参考画面。": "Choose a profile and enter the reference display.",
+  "读取方式": "Read from",
+  "选择安装": "Select installation",
+  "选择方案": "Select profile"
 }

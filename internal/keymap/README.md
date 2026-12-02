@@ -47,9 +47,11 @@
 
 文件最大 8 MiB，最多 128 套方案，每套最多 256 条绑定。标识用 1 至 64 个 ASCII 字母、数字、下划线或连字符。名称最多 128 个 Unicode 字符。参考画面宽高为不超过 16384 的正整数。
 
-## 手动导入厂商方案
+## 导入厂商方案
 
 在管理器中点「导入厂商方案」，选择原始文件，填写源画面的旋转角度。雷电方案从文件读取宽高，MuMu 方案需手填原始宽高。预览会列出逐项转换结果。导入使用同一份文件和参数。部分转换需要确认，导入副本默认为停用，`vendorOrigin` 会保存省略操作的编号和原因。应用包名用于分类，导入采用工作位置和 ModAVD 的提示样式。雷电受控导出验证了提示偏移会移动标签，客体触摸位置只在一个像素内变化。
+
+在 Windows 上，也可在「读取方式」选「本机模拟器」，依次选择安装目录、源实例和方案。雷电列出所选实例记录的应用在该安装数据目录下的共享自定义 KMP。MuMu 列出属于所选安装的共享 JSON 方案，列表与源实例安装的应用无关。ModAVD 只读取宿主机上的文件。找不到安装、实例或方案时，使用「方案文件」选取原始文件。
 
 | 文件格式 | 可转换的操作 |
 | --- | --- |
@@ -66,3 +68,15 @@
 modavd keymap preview-import --vendor ldplayer --rotation 0 --keyboard-layout us-qwerty
 modavd keymap import 1 --expect-revision 0 --vendor ldplayer --rotation 0 --keyboard-layout us-qwerty --allow-partial
 ```
+
+从本机安装导入时，依次获取安装、实例和方案。下例将源实例 2 的雷电方案导入 ModAVD 实例 1。
+
+```text
+modavd keymap sources --vendor ldplayer
+modavd keymap sources --vendor ldplayer --source-install INSTALL
+modavd keymap sources --vendor ldplayer --source-install INSTALL --source-index 2
+modavd keymap preview-import --vendor ldplayer --source-install INSTALL --source-index 2 --source-file FILE --rotation 0 --keyboard-layout us-qwerty
+modavd keymap import 1 --expect-revision 0 --vendor ldplayer --source-install INSTALL --source-index 2 --source-file FILE --source-hash HASH --rotation 0 --keyboard-layout us-qwerty --allow-partial
+```
+
+`INSTALL` 和 `FILE` 使用相应查询返回的 `id`，`HASH` 使用预览返回的 `sourceHash`。预览后源文件有变更时，重新预览再导入。

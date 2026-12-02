@@ -47,9 +47,11 @@ Points are two-element arrays `[x, y]` with values from 0 to 1 across the conten
 
 The file limit is 8 MiB, with up to 128 profiles and 256 bindings per profile. IDs use 1 to 64 ASCII letters, digits, underscores, or hyphens. Profile names have up to 128 Unicode characters. Viewport width and height are positive integers up to 16384.
 
-## Manual vendor import
+## Vendor import
 
 In the manager, choose **Import vendor profile**, select the original file, and choose the source display rotation. LDPlayer supplies the width and height in its file. For MuMu, enter the original width and height. Preview to see the decision for each control. Import uses the same file and options. Confirm omissions to import a partial profile. New copies start inactive, and partial profiles keep their omitted row numbers and reason codes in `vendorOrigin`. The package name is classification metadata. Imports use action positions and the ModAVD hint style. A controlled LDPlayer export showed hint offsets affect the on-screen label while leaving the guest touch point unchanged within a pixel.
+
+On Windows, you can also set **Read from** to **Local emulator**, then select an installation, a source instance, and a profile. LDPlayer lists shared custom KMP files in the installation's data folder for apps recorded by the source instance. MuMu lists JSON profiles shared by the installation, regardless of the apps installed in the source instance. ModAVD reads files on the host. If discovery cannot find your installation, instance, or profile, select **Profile file** to choose the original file.
 
 | File format | Accepted controls |
 | --- | --- |
@@ -60,9 +62,21 @@ For letters and digits, select the US-QWERTY check box if the source and target 
 
 The file format alone does not identify the installed emulator version. The preview reports an unknown source version. KMP rows for macros, moving curves, keyboard chords, and other controls stay out of the candidate. Conversion does not run a source emulator or a macro.
 
-In the CLI, feed the source file through standard input. Use the same reference options when applying:
+In the CLI, feed the source file through standard input. Use the same reference options for preview and import.
 
 ```text
 modavd keymap preview-import --vendor ldplayer --rotation 0 --keyboard-layout us-qwerty
 modavd keymap import 1 --expect-revision 0 --vendor ldplayer --rotation 0 --keyboard-layout us-qwerty --allow-partial
 ```
+
+For a local emulator, list the installations, instances, and profiles in order. This example imports an LDPlayer profile from source instance 2 to ModAVD instance 1.
+
+```text
+modavd keymap sources --vendor ldplayer
+modavd keymap sources --vendor ldplayer --source-install INSTALL
+modavd keymap sources --vendor ldplayer --source-install INSTALL --source-index 2
+modavd keymap preview-import --vendor ldplayer --source-install INSTALL --source-index 2 --source-file FILE --rotation 0 --keyboard-layout us-qwerty
+modavd keymap import 1 --expect-revision 0 --vendor ldplayer --source-install INSTALL --source-index 2 --source-file FILE --source-hash HASH --rotation 0 --keyboard-layout us-qwerty --allow-partial
+```
+
+Use the listed `id` values for `INSTALL` and `FILE`. Use the preview's `sourceHash` for `HASH`. If the source file changes, preview it again before importing.

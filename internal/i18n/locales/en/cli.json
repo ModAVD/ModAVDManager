@@ -562,7 +562,7 @@
   "按键方案操作的参数不匹配": "Arguments do not match the keymap action",
   "预期版本号超出范围": "Expected revision is out of range",
   "请从标准输入传入 UTF-8 JSON 文件": "Pass a UTF-8 JSON file on standard input",
-  "get 读取实例文件。save 从标准输入读入完整草稿，import 从标准输入读入原生交换文件并添加独立副本。replace 替换指定方案并保留一次撤销，undo-replace 恢复方案。export 导出方案。validate 校验标准输入，--exchange 校验原生交换文件。命令输出 UTF-8 JSON。preview-import 预览厂商方案。import 可用相同选项导入，部分转换须加 --allow-partial。": "get reads the instance document. save reads a full draft from standard input. import adds copies from an exchange file. replace replaces a profile and creates a backup. undo-replace restores it. export exports profiles. validate checks standard input or an exchange file with --exchange. preview-import previews a vendor file. Pass the same options to import it and use --allow-partial to accept omitted controls. Output is UTF-8 JSON.",
+  "get 读取实例文件。save 从标准输入读入完整草稿，import 从标准输入读入原生交换文件并添加独立副本。replace 替换指定方案并保留一次撤销，undo-replace 恢复方案。export 导出方案。validate 校验标准输入，--exchange 校验原生交换文件。命令输出 UTF-8 JSON。sources 逐级列出本机厂商安装、实例和方案。preview-import 从标准输入预览，或使用 --source-install、--source-index 和 --source-file 选择本机方案。import 复用预览选项，本机方案还需要 --source-hash，部分转换须加 --allow-partial。": "get reads the instance document. save reads a full draft from standard input, and import adds copies of profiles from a native exchange file. replace replaces a profile and retains one undo. undo-replace restores it. export writes profiles. validate checks standard input, with --exchange for native exchange files. Output is UTF-8 JSON. sources lists local installations, instances, and profiles. preview-import uses standard input or --source-install, --source-index, and --source-file to select a local profile. import uses the same options. A local profile also requires --source-hash, and a partial conversion requires --allow-partial.",
   "厂商方案来源": "Vendor profile source",
   "源方案画面宽度": "Source display width",
   "源方案画面高度": "Source display height",
@@ -573,5 +573,9 @@
   "用 modavd 或管理器开机时会自动装上，一般不用手动跑。调用包里的 tools\\modavd-bridge.ps1：install 需要时关机再开机，装上；已经装了的只在载荷有变时更新。uninstall 卸掉桥、开机标记和装桥时加的 asg，并记下以后开机不再自动装（退回更早的版本之前要先卸）；再 install 就恢复。实例原来关着的，做完再关掉；开着的，中间冷启动后照原来的方式开回来（带窗口或无头）。verify：只读核对，实例要开着。recover-installer：原地恢复运行中的实例，或在关机状态下备份旧覆盖层以后，从原版系统恢复。": "The manager installs the execution bridge automatically. It uses tools\\modavd-bridge.ps1 to install or update it, restarting if needed. uninstall removes the bridge, its boot marker, and the asg transport setting, and disables automatic installation. Run install to enable it again. Afterward, the instance returns to its original power state and window mode. verify is a read-only check on a running instance. recover-installer repairs a running instance in place or verifies the stock system after the old overlays are backed up while the instance is off.",
   "第二个参数只能是 install、uninstall、verify、recover-installer 或 keep-stock-installer，收到「%s」": "The second argument must be install, uninstall, verify, recover-installer, or keep-stock-installer. Got \"%s\".",
   "装、卸、检查 arm64 执行桥，恢复应用安装器": "Install, remove, or check the arm64 execution bridge, or recover the package installer",
-  "保留原版应用安装器，仍可安装 arm64 执行桥": "Keep the stock package installer while allowing the arm64 execution bridge"
+  "保留原版应用安装器，仍可安装 arm64 执行桥": "Keep the stock package installer while allowing the arm64 execution bridge",
+  "厂商安装 ID": "Emulator installation ID",
+  "厂商实例编号": "Emulator instance index",
+  "本机厂商方案 ID": "Local vendor profile ID",
+  "预览返回的源方案校验值": "Source profile hash returned by preview"
 }

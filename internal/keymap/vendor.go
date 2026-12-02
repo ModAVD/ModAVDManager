@@ -86,6 +86,7 @@ type VendorPreview struct {
 	Source        VendorSource `json:"source"`
 	Family        VendorFamily `json:"family"`
 	SourceVersion string       `json:"sourceVersion"`
+	SourceHash    string       `json:"sourceHash,omitempty"`
 	Viewport      *Viewport    `json:"viewport,omitempty"`
 	Rows          []VendorRow  `json:"rows"`
 	Candidate     *Exchange    `json:"candidate,omitempty"`

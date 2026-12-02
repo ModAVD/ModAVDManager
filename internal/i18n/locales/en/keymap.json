@@ -59,5 +59,8 @@
   "无法识别此 MuMu JSON 方案": "Unrecognized MuMu JSON profile",
   "厂商操作缺少有效类型": "The vendor control is missing a valid type",
   "厂商操作的位置无效": "The vendor control has an invalid position",
-  "不支持此厂商方案的键盘布局": "Unsupported keyboard layout for this vendor profile"
+  "不支持此厂商方案的键盘布局": "Unsupported keyboard layout for this vendor profile",
+  "厂商方案已变更，请重新预览": "The vendor profile changed. Preview it again.",
+  "请选择厂商方案，导入前请先预览": "Select a vendor profile and preview it before importing",
+  "请选择厂商模拟器的安装和实例": "Choose an emulator installation and instance"
 }
