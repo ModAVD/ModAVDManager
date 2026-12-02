@@ -254,8 +254,7 @@ export function openCreate() {
 }
 
 // ---- settings
-// field: 'memory' focuses the memory choice (the card's 「调小内存」 link)
-export function openSettings(i, field) {
+export function openSettings(i) {
   const inst0 = instance(i);
   if (!inst0 || settingsOpen.has(i)) return;
   const cfg = inst0.config || {};
@@ -284,7 +283,7 @@ export function openSettings(i, field) {
   let confirmation = null;
   const ctl = openDialog({
     title: t('设置'), sub: label(inst0), cls: 'drawer', form: true,
-    focus: field === 'memory' ? '#s-memory_mb' : '#s-title',
+    focus: '#s-title',
     body: h('div', { class: 'dlg-body' }, runNote,
       h('h3', { class: 'sec-title', text: t('可以修改') }),
       h('div', { class: 'fields' },

@@ -70,7 +70,7 @@ radioRow($('viewSeg'), (v, remember) => {
 $('rootChip').onclick = () => A.openFolder('root');
 $('checkChip').onclick = openCheck;
 $('updChip').onclick = openUpdate;
-$('actBtn').onclick = openActivity;
+$('actBtn').onclick = () => openActivity();
 $('createBtn').onclick = $('emptyCreate').onclick = openCreate;
 $('deleteManyBtn').onclick = () => openDeleteMany();
 

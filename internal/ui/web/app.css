@@ -329,6 +329,10 @@ button { -webkit-tap-highlight-color: transparent; }
 }
 .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--td); flex: none; }
 .pill.tone-warn::before { animation: pulse 1.6s ease-in-out infinite; }
+/* the 开机失败 / 新建失败 label of a card: it opens 活动 at the task */
+.pill-link { cursor: pointer; }
+.pill-link:hover { box-shadow: inset 0 0 0 1px var(--td); }
+.pill-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 .chip-s {
   display: inline-flex; align-items: center; height: 22px; padding: 0 8px;
@@ -653,22 +657,6 @@ button { -webkit-tap-highlight-color: transparent; }
 .adb { display: none; }
 .adb-addr { color: var(--text-2); white-space: nowrap; font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
 
-.notes { display: flex; flex-direction: column; gap: 4px; }
-.notes:empty { display: none; }
-.note {
-  display: flex; align-items: flex-start; gap: 8px;
-  padding: 6px 4px 6px 8px; border-radius: var(--r-ctl);
-  background: var(--tb); color: var(--tf); font-size: 12px; line-height: 1.5;
-}
-.note > .ic { width: 14px; height: 14px; margin-top: 2px; color: var(--td); }
-.note.tone-err > .ic, .note.tone-warn > .ic { color: var(--tf); }
-.note-main { flex: 1; min-width: 0; padding-right: 4px; }
-.note-text { margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.note-adv { color: var(--text-2); }
-.note-links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 2px; }
-.note .link-btn { color: inherit; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); }
-.note .icon-btn.sm { width: 22px; height: 22px; margin: -2px 0; color: inherit; }
-
 .card-actions { display: flex; align-items: center; gap: 4px; padding: 10px 4px 4px; margin-top: auto; }
 
 /* list view: the same card elements as 56px rows in one surface; the screen and thumbnails are left out */
@@ -680,7 +668,7 @@ button { -webkit-tap-highlight-color: transparent; }
 .is-list .card {
   display: grid; align-items: center; align-content: center;
   grid-template-columns: 84px minmax(0, 1fr) 200px 190px 86px auto 32px;
-  grid-template-areas: "pill title cfg adb power view more" ". notes notes notes notes notes notes";
+  grid-template-areas: "pill title cfg adb power view more";
   column-gap: 16px; min-height: 56px; padding: 8px 12px 8px 16px;
   border: 0; border-top: 1px solid var(--line); border-radius: 0;
   background: transparent; box-shadow: none;
@@ -697,9 +685,6 @@ button { -webkit-tap-highlight-color: transparent; }
 .is-list .act-power { grid-area: power; }
 .is-list .act-view { grid-area: view; }
 .is-list .act-more { grid-area: more; }
-.is-list .notes { grid-area: notes; margin-top: 4px; }
-.is-list .note { padding: 4px 4px 4px 8px; }
-.is-list .note-text { -webkit-line-clamp: 1; }
 .is-list .card.is-busy .card-sub:not(.card-lmsg) { display: none; }
 .is-list .card.is-busy .card-lmsg { display: block; }
 /* a boot with known progress: a short bar under the name column (an indeterminate one adds nothing to the spinner) */
@@ -1075,6 +1060,7 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
 .jobs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .job { padding: 12px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--inset); }
 .job-head { display: flex; align-items: center; gap: 10px; }
+.job.is-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .job-ic { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: var(--sunken); color: var(--text-2); flex: none; }
 .job-ic .ic { width: 17px; height: 17px; }
 .job-titles { flex: 1; min-width: 0; }

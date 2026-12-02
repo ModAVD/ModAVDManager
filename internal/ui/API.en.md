@@ -189,7 +189,7 @@ Some games require GLES 3.2 in their manifest, and the Play store judges ModAVD 
   - After every boot the guest's `/data` free space is read once (`free_bytes` / `total_bytes`, `checked_at` is when); less than 5 GB or less than 10% free, read at the current size, is `low`.
   - `host_bytes`: what the data disk files actually take on the host (sparse: only what was written); `host_free_bytes`: free space of the volume they are on. `-1` when unknown.
   - `state`: `""` (nothing to tell), `low` (the data disk is almost full), `host_low` (automatic data disk and less than 20 GB free on the host volume).
-  - `message` and `advice` are a sentence for people (Chinese) and a suggestion with the command; empty when `state` is `""`. The card shows them as a warning.
+  - `message` and `advice` are a sentence for people (Chinese) and a suggestion with the command; empty when `state` is `""`. The manager writes them on the instance name's hover text on the card (one line each); the card has no box for them.
 
 ### Language and time zone on Windows, `RegionalResult`
 

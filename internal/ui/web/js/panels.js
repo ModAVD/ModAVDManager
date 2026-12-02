@@ -281,8 +281,12 @@ export function renderBanner(el) {
 // ---- activity
 let actCtl = null;
 
-export function openActivity() {
-  if (actCtl) return;
+// jobId (optional): the task to show: the list scrolls to it and marks it (.is-target, aria-current) while the drawer is
+// open. Already open: only the scrolling and marking. An id that is not in the list (gone, or never run here) shows
+// the list as it is.
+export function openActivity(jobId) {
+  const id = typeof jobId === 'string' ? jobId : '';
+  if (actCtl) { actCtl.locate(id); return; }
   const list = h('ul', { class: 'jobs' });
   const empty = h('div', { class: 'act-empty' }, icon('pulse'), h('p', { text: t('还没有任务') }),
     h('p', { class: 'muted', text: t('新建、开机、关机、安装 APK 和磁盘操作都会显示在这里。') }));
@@ -317,6 +321,18 @@ export function openActivity() {
   const un = subscribe(render);
   render();
   logBox.scrollTop = logBox.scrollHeight;
+  let target = null;
+  ctl.locate = (jid) => {
+    if (target) { target.el.classList.remove('is-target'); target.el.removeAttribute('aria-current'); target = null; }
+    const r = jid && rows.get(jid);
+    if (!r) return;
+    target = r;
+    r.el.classList.add('is-target');
+    r.el.setAttribute('aria-current', 'true');
+    // after the drawer's opening has laid out
+    requestAnimationFrame(() => r.el.scrollIntoView({ block: 'center', behavior: 'auto' }));
+  };
+  ctl.locate(id);
   ctl.onClose.push(() => { un(); actCtl = null; });
 }
 

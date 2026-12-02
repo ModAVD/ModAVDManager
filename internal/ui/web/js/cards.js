@@ -1,7 +1,7 @@
 // Instance cards: keyed by index, built once and patched in place (an update never loses the thumbnail).
 // The same elements make both views: cards in a grid, or 56px rows in one surface (.grid.is-list, CSS only).
 
-import { t, colon } from './i18n.js';
+import { t, colon, comma } from './i18n.js';
 import { h, icon, btn, ibtn, keyed, setText, attr } from './dom.js';
 import { S, lastJob, rootBlocked, ksuOffered } from './store.js';
 import { label, ownTitle, stripInst, pct, cfgText } from './format.js';
@@ -22,6 +22,7 @@ let skeleton = null;
 let view = 'card';
 const $apk = () => document.getElementById('apkInput');
 const BLOCKED = t('这个目录现在还不能开机，先按上方提示处理');
+const FIRST_START = t('首次开机会做初始化，约 1⁠–⁠2 分钟');
 
 export function initGrid(el) {
   grid = el;
@@ -79,10 +80,12 @@ export function viewState(inst) {
   else if (kind === 'stop' || inst.busy === 'stopping') key = 'stopping';
   else if (kind === 'start' || inst.status === 'starting' || inst.busy === 'starting') key = 'starting';
   else if (inst.status === 'online') key = 'online';
+  // A boot that failed stays the card's state until the next boot (or 重试初始化) starts: that is a newer job, and
+  // this one stops being the last. Nothing on the card closes it.
   let failed = null;
   if (!kind) {
     const lj = lastJob(i);
-    if (lj && lj.state === 'failed' && !S.dismissed.has(lj.id)) failed = lj;
+    if (lj && lj.state === 'failed') failed = lj;
   }
   if (failed && key === 'offline' && failed.kind === 'start') key = 'error';
   return { key, job, kind, failed };
@@ -161,6 +164,10 @@ function makeCard(i) {
   //    always shows it (it has a status column). 诊断模式 is on the name's hover text in the card view.
   //  - The card view is the title and one config line. A new state is another single-glyph block or a hover text, not a
   //    word and not a line; the label showing or not never changes the card's height.
+  //  - There is no box under the card: nothing is added below the config line, so no state makes a card taller than
+  //    another. The reason of a failure (开机失败, 新建失败) is the status label's hover text, and clicking the label
+  //    opens 活动 at that task; software rendering and a data disk that is nearly full are lines on the name's hover
+  //    text, the first start's setup (about 1–2 minutes) is a line on the 开机 button's hover text.
   //  - The cat head (pmark) is a single-glyph block too: an icon-only button that opens the 按应用走代理 dialog. It is
   //    the only mark that is clickable and the only one that can carry a state colour, and only when something is wrong:
   //    it looks like the other marks while the proxy works (tone ok) or has nothing to report yet (tone info), and takes
@@ -183,13 +190,15 @@ function makeCard(i) {
   c.cfg = h('span', { 'aria-hidden': 'true' });
   c.cfgFull = h('span', { class: 'sr-only' });
   c.pillText = h('span');
-  c.pill = h('span', { class: 'pill' }, c.pillText);
+  // 开机失败 and 新建失败: the label is the way to the reason (its hover text) and to the task in 活动 (click, Enter, Space)
+  const showFailure = () => { if (c.failure) openActivity(c.failure.job); };
+  c.pill = h('span', { class: 'pill', onclick: showFailure,
+    onkeydown: (e) => { if (c.failure && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); showFailure(); } } }, c.pillText);
   const copyAdb = () => A.copy(c.inst.adb_address);
   c.adbTag = btn('adb-tag tone-idle', 'ADB', copyAdb);
   c.adb = h('span', { class: 'adb-addr' });
   c.copy = ibtn('copy', t('复制 adb 地址'), copyAdb);
   c.adbList = h('div', { class: 'adb' }, c.adb, c.copy);
-  c.notes = h('div', { class: 'notes' });
   c.primary = btn('btn btn-power', null, () => {
     const m = c.primary.dataset.mode;
     if (m === 'blocked') goBanner();
@@ -209,8 +218,7 @@ function makeCard(i) {
     h('div', { class: 'card-body' },
       h('div', { class: 'card-head' }, h('div', { class: 'card-titles' }, h('div', { class: 'card-tline' }, c.title, c.pmark, c.smark, c.kmark, c.hmark), c.sub, c.lmsg), c.pill),
       h('div', { class: 'card-meta' }, h('div', { class: 'card-cfg' }, c.cfg, c.cfgFull), c.adbTag),
-      c.adbList,
-      c.notes),
+      c.adbList),
     h('div', { class: 'card-actions' }, c.primary, c.view, h('span', { class: 'spacer' }), c.more),
     c.lbar);
   c.el.card = c;
@@ -230,7 +238,13 @@ function updateCard(c, inst) {
   // diagnostics mode: the list view writes it under the name; the card view has no such line and, while running, no
   // status label either, so it is a line on the name's hover text (and in the status name screen readers read)
   const diag = inst.diagnostics ? t('诊断模式') : '';
-  c.title.title = [id, ownTitle(inst) && name, diag].filter(Boolean).join('\n');
+  // Two warnings are lines on the name's hover text, one line each, like 诊断模式: software rendering, and a data
+  // disk that is nearly full or a host volume that is low (InstanceInfo.data_space, with its advice). The card has no
+  // box for them; 实例设置 shows the renderer, 电脑检查 the graphics card and the disk.
+  const ds = inst.data_space;
+  const warnings = [inst.software_renderer && t('软件渲染：显卡驱动不可用，游戏会卡'),
+    ds && ds.message && (ds.advice ? ds.message + comma() + ds.advice : ds.message)];
+  c.title.title = [id, ownTitle(inst) && name, diag, ...warnings].filter(Boolean).join('\n');
   const headless = inst.running && inst.window === false && v.key !== 'creating';
   c.hmark.hidden = !headless;
   c.sub.hidden = !diag;
@@ -247,10 +261,14 @@ function updateCard(c, inst) {
   if (v.key === 'error') pt = FAIL[v.failed.kind];
   setText(c.pillText, pt);
   // the card view leaves 运行中 and 已关机 out (screen and power button say it); the label stays for screen readers
-  attr(c.pill, 'class', 'pill tone-' + tone + (v.key === 'online' || v.key === 'offline' ? ' pill-quiet' : ''));
-  attr(c.pill, 'title', diag);
-  attr(c.pill, 'role', diag && 'img');
-  attr(c.pill, 'aria-label', diag && pt + ' · ' + diag);
+  // 开机失败 and 新建失败: the hover text is the reason and the advice, the label opens 活动 at the task
+  const failure = failureOf(inst, v);
+  c.failure = failure;
+  attr(c.pill, 'class', 'pill tone-' + tone + (v.key === 'online' || v.key === 'offline' ? ' pill-quiet' : '') + (failure ? ' pill-link' : ''));
+  attr(c.pill, 'title', [failure && (failure.advice ? failure.text + '\n' + failure.advice : failure.text), diag].filter(Boolean).join('\n') || null);
+  attr(c.pill, 'role', failure ? 'button' : diag ? 'img' : null);
+  attr(c.pill, 'tabindex', failure ? '0' : null);
+  attr(c.pill, 'aria-label', diag || failure ? [pt, diag, failure && t('查看详情')].filter(Boolean).join(' · ') : null);
 
   const address = inst.adb_address || null;
   c.adbTag.hidden = c.adbList.hidden = !address;
@@ -272,7 +290,6 @@ function updateCard(c, inst) {
   }
   c.smark.hidden = !inst.play_store;
   c.kmark.hidden = !inst.kernelsu;
-  renderNotes(c, inst, v);
 
   if (!live) {
     dropShot(c);
@@ -306,56 +323,35 @@ function updateCard(c, inst) {
   const mode = store ? ['busy', store[0]] : v.key === 'starting' || v.key === 'creating' ? ['busy', pt] : v.key === 'createfail' ? ['resume', t('重试初始化')]
     : v.key === 'stopping' ? ['busy', t('关机中')] : inst.running ? ['stop', t('关机')]
     : blocked ? ['blocked', t('开机')] : ['start', t('开机')];
-  const sig = mode.join();
+  // an instance that has never booted: the first start runs the initial setup (a line on the button's hover text)
+  const first = (mode[0] === 'start' || mode[0] === 'blocked') && !inst.initialized && !inst.creation;
+  const sig = mode.join() + (first ? '!' : '');
   if (sig !== c.psig) {
     c.psig = sig;
     const b = c.primary;
     b.replaceChildren(mode[0] === 'busy' ? h('span', { class: 'spin' }) : icon(mode[0] === 'resume' ? 'refresh' : 'power'), h('span', { text: mode[1] }));
     b.className = 'btn btn-power act-power ' + (mode[0] === 'start' ? 'btn-tonal' : 'btn-secondary');
     b.dataset.mode = mode[0];
-    b.title = mode[0] === 'blocked' ? BLOCKED : '';
+    b.title = [mode[0] === 'blocked' && BLOCKED, first && FIRST_START].filter(Boolean).join('\n');
     attr(b, 'aria-busy', mode[0] === 'busy');
     attr(b, 'aria-disabled', mode[0] === 'busy' || mode[0] === 'blocked');
   }
   if (live && !c.url) tick();
 }
 
-function renderNotes(c, inst, v) {
-  const notes = [];
-  const f = v.key === 'createfail' ? null : v.failed;
+// What the 开机失败 / 新建失败 label says and opens: the reason and the advice (its hover text) and the job in 活动 (null:
+// none known, 活动 opens without one). Nothing else is shown on the card about it.
+function failureOf(inst, v) {
   if (v.key === 'createfail') {
-    notes.push({ tone: 'err', ic: 'bad', text: t('新建失败：{reason}', { reason: inst.creation_error || t('初始化没做完') }),
+    return { text: t('新建失败：{reason}', { reason: inst.creation_error || t('初始化没做完') }),
       advice: inst.creation_log ? t('点「重试初始化」再做一次，或在「更多」里删除这台实例；日志 {log}', { log: inst.creation_log })
-        : t('点「重试初始化」再做一次，或在「更多」里删除这台实例') });
+        : t('点「重试初始化」再做一次，或在「更多」里删除这台实例'),
+      job: v.failed && v.failed.kind === 'create' ? v.failed.id : null };
   }
-  if (f) {
-    const e = f.error || {};
-    // 内存不够 is the one failure a setting fixes: offer the setting right there
-    const mem = e.code === 'insufficient_memory';
-    notes.push({ tone: 'err', ic: 'bad', text: (FAIL[f.kind] || t('失败')) + colon() + (e.message || t('原因未知')), advice: e.advice, job: f.id, mem });
-  }
-  if (inst.software_renderer) notes.push({ tone: 'warn', ic: 'alert', text: t('软件渲染：显卡驱动不可用，游戏会卡') });
-  // data disk almost full, or the host volume of an automatic one low (InstanceInfo.data_space): both need the user
-  const ds = inst.data_space;
-  if (ds && ds.message) notes.push({ tone: 'warn', ic: 'alert', text: ds.message, advice: ds.advice });
-  if (!inst.initialized && !inst.running && !inst.creation && v.key !== 'starting' && v.key !== 'creating') notes.push({ tone: 'info', ic: 'info', text: t('首次开机会做初始化，约 1⁠–⁠2 分钟') });
-  const sig = JSON.stringify(notes);
-  if (sig === c.nsig) return;
-  c.nsig = sig;
-  c.notes.replaceChildren(...notes.map((n) => {
-    const full = n.advice ? `${n.text}\n${n.advice}` : n.text;
-    // message and advice clamp separately, so a long message never pushes the advice out of sight
-    return h('div', { class: 'note tone-' + n.tone, title: full }, icon(n.ic),
-      h('div', { class: 'note-main' },
-        h('p', { class: 'note-text', text: n.text }),
-        n.advice && h('p', { class: 'note-text note-adv', text: n.advice }),
-        n.job && h('div', { class: 'note-links' },
-          n.mem && btn('link-btn', t('调小内存'), () => openSettings(c.i, 'memory')),
-          btn('link-btn', t('详情'), openActivity))),
-      n.job && ibtn('x', t('不再显示这条'), () => { S.dismissed.add(n.job); renderGrid(); }));
-  }));
+  if (v.key !== 'error') return null;
+  const e = v.failed.error || {};
+  return { text: (FAIL[v.failed.kind] || t('失败')) + colon() + (e.message || t('原因未知')), advice: e.advice || '', job: v.failed.id };
 }
-
 function menuItems(c) {
   const inst = c.inst;
   const i = c.i;
