@@ -62,7 +62,8 @@ const setTheme = radioRow($('themeSeg'), (theme, remember) => {
 const themeParam = params.get('theme');
 setTheme(themeParam || load('modavd.theme'), false);
 if (!themeParam) {
-  syncTheme({ get: () => api.get('/api/theme'), put: (p) => api.put('/api/theme', { preference: p }), local: load('modavd.theme') })
+  syncTheme({ get: () => api.get('/api/theme'), put: (p) => api.put('/api/theme', { preference: p }), local: load('modavd.theme'),
+    picked: () => themePicked })
     .then((theme) => {
       if (!theme || themePicked) return; // a pick made meanwhile wins (it is being saved)
       setTheme(theme, false);

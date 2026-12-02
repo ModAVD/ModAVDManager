@@ -36,6 +36,12 @@ test('an old choice of this profile is moved over once when the back end has non
   assert.deepEqual(b.puts, ['light']);
 });
 
+test('a pick made while the back end was asked is not overwritten by the old copy', async () => {
+  const b = backEnd(null);
+  assert.equal(await syncTheme({ ...b, local: 'light', picked: () => true }), null);
+  assert.deepEqual(b.puts, []);
+});
+
 test('nothing anywhere: system, nothing written', async () => {
   for (const local of [null, '', 'blue']) {
     const b = backEnd(null);
