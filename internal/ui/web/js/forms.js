@@ -241,7 +241,7 @@ export function openCreate() {
           orientation: orientation === 'portrait' ? 'portrait' : undefined, data_partition_gb: d.auto ? undefined : d.gb,
           count: n > 1 ? n : undefined,
         });
-        // several: a job each, run one after another by the server (the later ones wait in 活动)
+        // several: a job each, run one after another by the server (the later ones wait in 问题反馈's 最近任务)
         for (const job of res.jobs || [res]) {
           A.onJob(job);
           S.watch.add(job.id);

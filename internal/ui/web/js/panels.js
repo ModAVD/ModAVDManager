@@ -457,7 +457,11 @@ export function openFeedback() {
   showFeedback(1, { job: p.job, inst: p.inst });
 }
 
-export function openActivity(job) { showFeedback(1, { job }); }
+// openActivity: 问题反馈 at 最近任务和消息, at the row of job (a task id) when it is listed, else at the row of inst (an
+// instance number: a 新建失败 instance with no task, listed on top), else at the section's top. A card's 开机失败 /
+// 新建失败 label and a toast's 查看详情 come here; landing on a row is what a click on the glowing 问题反馈 does, and
+// seen is the same too (listed is seen).
+export function openActivity(job, inst) { showFeedback(1, { job, inst }); }
 
 // ---- activity
 function activityPanel() {

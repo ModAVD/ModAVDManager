@@ -329,7 +329,7 @@ button { -webkit-tap-highlight-color: transparent; }
 }
 .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--td); flex: none; }
 .pill.tone-warn::before { animation: pulse 1.6s ease-in-out infinite; }
-/* the 开机失败 / 新建失败 label of a card: it opens 活动 at the task */
+/* the 开机失败 / 新建失败 label of a card: it opens 问题反馈 at the task */
 .pill-link { cursor: pointer; }
 .pill-link:hover { box-shadow: inset 0 0 0 1px var(--td); }
 .pill-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -1059,7 +1059,6 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
 .jobs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .job { padding: 12px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--inset); }
 .job-head { display: flex; align-items: center; gap: 10px; }
-.job.is-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .job-ic { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: var(--sunken); color: var(--text-2); flex: none; }
 .job-ic .ic { width: 17px; height: 17px; }
 .job-titles { flex: 1; min-width: 0; }

@@ -541,6 +541,42 @@ test('a 新建失败 instance with no task is listed on top of 最近任务和�
   assert.match(rows[0].textContent, /已取消/);
 });
 
+// A card's 开机失败 / 新建失败 label opens 问题反馈 through openActivity(job, inst): it lands there the way a click on the
+// glowing chip does (the row focused, everything listed seen), never a second way of marking a row
+test('openActivity(job, inst) lands on the task, else on the 新建失败 instance row, and counts as seen', async () => {
+  const p = await feedbackPage({ localStorage: storage() });
+  const failed = inst(6, '命令行新建', { status: 'create_failed', creation_error: '首次初始化没做完：安卓开机超时' });
+  p.S.list.instances.push(failed);
+  p.S.jobs.set('j1', job('j1', 'start', 3, 'failed', { error: MEM }));
+  p.S.jobs.set('j2', job('j2', 'stop', 4, 'done'));
+  p.render();
+  assert.ok(p.lit());
+  // a 新建失败 with no task: the instance's own row on top, though a failed task is newer
+  p.P.openActivity(null, 6);
+  assert.equal(p.dialogs.length, 1);
+  const focusedText = () => all(p.dialogs[0].options.body).filter(x => x.focused).map(x => x.textContent);
+  const blur = () => { for (const x of all(p.dialogs[0].options.body)) x.focused = false; };
+  let focused = focusedText();
+  assert.equal(focused.length, 1);
+  assert.match(focused[0], /^新建「命令行新建」新建失败/);
+  p.render();
+  assert.ok(!p.lit(), 'listed is seen, as when the chip is clicked');
+  // the task's row; an id that is not listed falls back to the instance row, then to the section
+  blur();
+  p.P.openActivity('j1', 6);
+  focused = focusedText();
+  assert.match(focused[0], /^开机「终末地」/);
+  blur();
+  p.P.openActivity('j99', 6);
+  assert.match(focusedText()[0], /^新建「命令行新建」/);
+  blur();
+  p.P.openActivity('j99');
+  assert.deepEqual(focusedText(), ['最近任务和消息']);
+  assert.equal(p.dialogs.length, 1, 'the same dialog each time');
+  // no second marking: the row is only focused
+  assert.ok(!all(p.dialogs[0].options.body).some(x => /is-target/.test(x.className || '')));
+});
+
 test('the seen record keeps the last 100 keys', async () => {
   const ls = storage();
   ls.setItem(SEEN, JSON.stringify(Array.from({ length: 100 }, (_, k) => 'job:old' + k + '@')));

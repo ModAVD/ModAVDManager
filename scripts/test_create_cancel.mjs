@@ -195,7 +195,8 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
     'actions.js': { copy: noop, openFolder: noop, stop: noop, onJob: noop },
     'proxy.js': { openProxy, markOf },
     'viewer.js': { openViewer: noop, openLogs: noop },
-    'panels.js': { openActivity: id => activity.push(id === undefined ? null : id) },
+    // where 问题反馈 is opened at: [job, inst] (a task id; an instance number for a 新建失败 with no task)
+    'panels.js': { openActivity: (job, inst) => activity.push([job ?? null, inst ?? null]) },
     'playstore.js': { openPlayStore: noop, openGSFID: noop },
     'kernelsu.js': { openKernelSU: noop, openKernelSUModules: noop },
     'gles32.js': { openGLES32: noop, GLES32_NOTE: '' },
@@ -731,7 +732,7 @@ test('software rendering and a nearly full disk are lines on the name hover text
   assert.equal(c.pill.getAttribute('aria-label'), null, 'the status name for screen readers does not carry them');
 });
 
-test('a failed boot or create: the reason is the status label hover text, and the label opens 活动 at the task', async () => {
+test('a failed boot or create: the reason is the status label hover text, and the label opens 问题反馈 at the task', async () => {
   const h = await settingsHarness({ diagnostics: false });
   const quiet = cls => cls.split(' ').includes('pill-quiet');
   h.state.jobs.clear();
@@ -745,10 +746,10 @@ test('a failed boot or create: the reason is the status label hover text, and th
   assert.match(c.pill.className, /\bpill-link\b/);
   assert.equal(c.el.dataset.status, 'error');
   assert.equal(c.phText.textContent, '上次开机没有成功');
-  // click, Enter and Space open 活动 at the failed job; other keys do nothing
+  // click, Enter and Space open 问题反馈 at the failed job; other keys do nothing
   c.pill.dispatch('click');
   for (const key of ['Enter', ' ', 'a']) for (const fn of c.pill.events.get('keydown')) fn({ key, preventDefault() {} });
-  assert.deepEqual(h.activity, ['j9', 'j9', 'j9']);
+  assert.deepEqual(h.activity, [['j9', null], ['j9', null], ['j9', null]]);
   // with the diagnostics line the title and the name carry it too
   h.patchCard(c, { ...h.inst, status: 'offline', running: false, diagnostics: true });
   assert.equal(c.pill.getAttribute('title'), '开机失败：电脑内存不足，模拟器分不到实例的内存\n请关闭部分程序、调小实例内存\n诊断模式');
@@ -776,7 +777,7 @@ test('a failed boot or create: the reason is the status label hover text, and th
   c.pill.dispatch('click');
   assert.deepEqual(h.activity, []);
 
-  // 新建失败: the reason and the advice (with the log) on hover; its create job when there is one, else 活动 alone
+  // 新建失败: the reason and the advice (with the log) on hover; its create job when there is one, else the instance's own row
   h.state.jobs.clear();
   const created = { ...h.inst, status: 'create_failed', running: false, initialized: false, creation_error: '后台开机做初始化时模拟器退出了', creation_log: 'logs\\mas_3.log' };
   const cf = h.makeCard(created);
@@ -784,14 +785,22 @@ test('a failed boot or create: the reason is the status label hover text, and th
   assert.equal(cf.pill.getAttribute('title'), '新建失败：后台开机做初始化时模拟器退出了\n点「重试初始化」再做一次，或在「更多」里删除这台实例；日志 logs\\mas_3.log');
   assert.equal(cf.pill.getAttribute('aria-label'), '新建失败 · 查看详情');
   cf.pill.dispatch('click');
-  assert.deepEqual(h.activity, [null]);
+  assert.deepEqual(h.activity, [[null, 3]]);
   h.state.jobs.set('j12', { ...failedStart, id: 'j12', kind: 'create' });
   h.patchCard(cf, created);
   cf.pill.dispatch('click');
-  assert.deepEqual(h.activity, [null, 'j12']);
+  assert.deepEqual(h.activity, [[null, 3], ['j12', null]]);
+  // the newest 新建 / 重试初始化 task, failed or canceled, is the row (问题反馈 lists the instance as that task); a newer
+  // task of another kind does not take its place
+  h.state.jobs.set('j13', { ...failedStart, id: 'j13', kind: 'resume', state: 'canceled', created_at: '2026-12-02T10:01:00Z' });
+  h.state.jobs.set('j14', { ...failedStart, id: 'j14', kind: 'disk-info', state: 'done', created_at: '2026-12-02T10:02:00Z' });
+  h.patchCard(cf, created);
+  h.activity.length = 0;
+  cf.pill.dispatch('click');
+  assert.deepEqual(h.activity, [['j13', null]]);
   h.patchCard(cf, { ...created, creation_error: '', creation_log: '' });
   assert.equal(cf.pill.getAttribute('title'), '新建失败：初始化没做完\n点「重试初始化」再做一次，或在「更多」里删除这台实例');
-  // no 调小内存 link, no dismiss button, no 详情 link: the buttons are the thumbnail, the power button and 画面 (更多 has no text) and the ADB tag
+  // no 调小内存 link (it is on the task in 问题反馈), no dismiss button, no 详情 link: the buttons are the thumbnail, the power button and 画面 (更多 has no text) and the ADB tag
   const buttons = descendants(cf.el).filter(x => x.tagName === 'BUTTON').map(x => x.textContent.trim()).filter(Boolean);
   assert.deepEqual(buttons, ['打开画面', 'ADB', '重试初始化', '画面']);
   assert.doesNotMatch(cf.el.textContent, /调小内存|不再显示|详情/);
