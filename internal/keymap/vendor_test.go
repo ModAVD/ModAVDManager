@@ -3,6 +3,7 @@ package keymap
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"reflect"
 	"slices"
@@ -147,5 +148,120 @@ func TestVendorPreviewMuMuRecognizedControls(t *testing.T) {
 	result, err = PreviewVendor(strings.NewReader(conflicting), opts)
 	if err != nil || result.Rows[0].Reason != VendorUnsupportedTrigger {
 		t.Fatalf("contradictory scan code accepted: %+v, %v", result, err)
+	}
+}
+
+func TestVendorPreviewLDPlayerDirectionWheel(t *testing.T) {
+	data := readVendorTestFixture(t, "ldplayer-direction-wheel.kmp")
+	opts := VendorOptions{Source: VendorLDPlayer, KeyboardLayout: VendorUSQWERTY}
+	isolated, err := PreviewVendor(bytes.NewReader(data), opts)
+	wheel := VendorRow{
+		Row: 1, Kind: "ClassKeyboardDisc", Keys: []string{"KeyW", "KeyS", "KeyA", "KeyD"},
+		Reason: VendorUnsupportedAction,
+	}
+	if err != nil || isolated.Candidate != nil || !isolated.Partial || !reflect.DeepEqual(isolated.Rows, []VendorRow{wheel}) {
+		t.Errorf("native direction wheel changed: %+v, %v", isolated, err)
+	}
+
+	var fixture struct {
+		Mappings []json.RawMessage `json:"keyboardMappings"`
+		Info     json.RawMessage   `json:"configInfo"`
+		Config   json.RawMessage   `json:"keyboardConfig"`
+	}
+	if err := json.Unmarshal(data, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	wheelMapping := fixture.Mappings[0]
+	var holds []json.RawMessage
+	for _, key := range "WSADJ" {
+		holds = append(holds, json.RawMessage(fmt.Sprintf(`{ "class": "ClassKeyboardCurve", "data": {
+			"key": %d, "secondKey": 0, "extraData": "",
+			"curve": [{ "x": 2500, "y": 7000, "timing": 0 }, { "x": 2500, "y": 7000, "timing": 15 },
+				{ "x": 2500, "y": 7000, "timing": 31 }]
+		} }`, key)))
+	}
+
+	duplicateMapping := bytes.Replace(wheelMapping, []byte(`"downKey": 83`), []byte(`"downKey": 87, "key": 83`), 1)
+	for _, example := range []struct {
+		name     string
+		position int
+		mapping  json.RawMessage
+		key      string
+		keys     []string
+	}{
+		{"wheel first", 0, wheelMapping, "", wheel.Keys},
+		{"wheel last", len(holds), wheelMapping, "", wheel.Keys},
+		{"duplicate direction and generic key", 0, duplicateMapping, "KeyS", []string{"KeyW", "KeyA", "KeyD"}},
+	} {
+		t.Run(example.name, func(t *testing.T) {
+			fixture.Mappings = slices.Insert(slices.Clone(holds), example.position, example.mapping)
+			input, err := json.Marshal(fixture)
+			if err != nil {
+				t.Fatal(err)
+			}
+			report, err := PreviewVendor(bytes.NewReader(input), opts)
+			if err != nil || report.Candidate == nil || !report.Partial {
+				t.Fatalf("wrong mixed preview: %+v, %v", report, err)
+			}
+			imported, err := report.Importable(true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			profile := imported.Profiles[0]
+			wantOmitted := make([]VendorOmission, 0, len(holds))
+			for i, row := range report.Rows {
+				switch {
+				case i == example.position:
+					wantOmitted = append(wantOmitted, VendorOmission{Row: i + 1, Reason: VendorUnsupportedAction})
+					wantWheel := wheel
+					wantWheel.Row, wantWheel.Key, wantWheel.Keys = i+1, example.key, example.keys
+					if !reflect.DeepEqual(row, wantWheel) {
+						t.Errorf("wheel row = %+v, want %+v", row, wantWheel)
+					}
+				case row.Key != "KeyJ":
+					wantOmitted = append(wantOmitted, VendorOmission{Row: i + 1, Reason: VendorTriggerConflict})
+					if row.Supported || row.Reason != VendorTriggerConflict {
+						t.Errorf("row using wheel key was not omitted: %+v", row)
+					}
+				}
+			}
+			if len(profile.Bindings) != 1 || profile.Bindings[0].Trigger.Code != "KeyJ" ||
+				profile.VendorOrigin == nil || !slices.Equal(profile.VendorOrigin.Omitted, wantOmitted) {
+				t.Fatalf("mixed import candidate = %+v", profile)
+			}
+		})
+	}
+}
+
+func TestVendorPreviewLDPlayerTwoPointHold(t *testing.T) {
+	data := readVendorTestFixture(t, "ldplayer-direction-and-companion.kmp")
+	opts := VendorOptions{Source: VendorLDPlayer, KeyboardLayout: VendorUSQWERTY}
+	report, err := PreviewVendor(bytes.NewReader(data), opts)
+	if err != nil || report.Candidate == nil || !report.Partial || len(report.Rows) != 2 ||
+		report.Rows[0].Reason != VendorUnsupportedAction || !report.Rows[1].Supported {
+		t.Fatalf("unexpected preview of the native wheel and J hold: %+v, %v", report, err)
+	}
+	if _, err := report.Importable(false); err == nil {
+		t.Fatal("the partial import requires consent")
+	}
+	profile := report.Candidate.Profiles[0]
+	if len(profile.Bindings) != 1 ||
+		!reflect.DeepEqual(profile.Bindings[0], Binding{
+			ID: "vendor-2", Trigger: Trigger{Type: "button", Device: "keyboard", Code: "KeyJ"},
+			Action: Action{Type: "hold", Point: []float64{0.7403, 0.3899}},
+		}) {
+		t.Fatalf("unexpected companion binding: %+v", profile.Bindings)
+	}
+	for _, example := range []struct {
+		timing    int
+		supported bool
+	}{{1, false}, {2, true}, {6, true}, {11, true}, {12, false}, {700, false}} {
+		input := bytes.Replace(data, []byte(`"timing": 7`), fmt.Appendf(nil, `"timing": %d`, example.timing), 1)
+		preview, err := PreviewVendor(bytes.NewReader(input), opts)
+		if err != nil || len(preview.Rows) != 2 || preview.Rows[1].Supported != example.supported ||
+			(preview.Candidate != nil) != example.supported ||
+			(!example.supported && preview.Rows[1].Reason != VendorUnverifiedBehavior) {
+			t.Errorf("unexpected preview for a two-point curve with end time %d ms: %+v, %v", example.timing, preview, err)
+		}
 	}
 }

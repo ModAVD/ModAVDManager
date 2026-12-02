@@ -906,8 +906,10 @@ test('vendor keymap previews an LD reference and confirms partial import', async
         return { source: 'ldplayer', family: 'ldplayer-keyboard-mappings-json', partial: true,
           viewport: { width: 1280, height: 720, rotation: 0 },
           candidate: permitted ? { profiles: [{}] } : undefined,
-          rows: [{ row: 1, kind: 'ClassKeyboardCurve', key: 'Digit1', supported: permitted,
-            reason: 'keyboard_layout_required' }] };
+          rows: [
+            { row: 1, kind: 'ClassKeyboardCurve', key: 'Digit1', supported: permitted, reason: 'keyboard_layout_required' },
+            { row: 2, kind: 'ClassKeyboardDisc', keys: ['KeyW', 'KeyS', 'KeyA', 'KeyD'], supported: false, reason: 'unsupported_action' },
+          ] };
       }
       return { revision: 12 };
     } } },
@@ -931,6 +933,8 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   await preview.dispatch('click');
   assert.equal(apply.disabled, true);
   assert.ok(controls.some(el => el.textContent.includes('源画面 1280 × 720')));
+  assert.ok(controls.some(el => el.textContent.includes('KeyW, KeyS, KeyA, KeyD')));
+  assert.ok(controls.some(el => el.textContent.includes('雷电方向盘暂不支持转换')));
   assert.equal(requests.length, 1);
   const [qwerty, partial] = inputs('checkbox');
   qwerty.checked = true;

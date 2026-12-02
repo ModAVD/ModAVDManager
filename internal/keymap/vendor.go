@@ -78,6 +78,7 @@ type VendorRow struct {
 	Row       int          `json:"row"`
 	Kind      string       `json:"kind"`
 	Key       string       `json:"key,omitempty"`
+	Keys      []string     `json:"keys,omitempty"`
 	Supported bool         `json:"supported"`
 	Reason    VendorReason `json:"reason,omitempty"`
 }
@@ -100,10 +101,11 @@ type vendorProfile struct {
 }
 
 type vendorControl struct {
-	kind   string
-	key    string
-	action *Action
-	reason VendorReason
+	kind          string
+	key           string
+	directionKeys []string
+	action        *Action
+	reason        VendorReason
 }
 
 // PreviewVendor converts only controls whose trigger and action semantics are known.
@@ -166,9 +168,14 @@ func buildVendorPreview(source VendorSource, family VendorFamily, input vendorPr
 		if control.key != "" {
 			counts[control.key]++
 		}
+		for _, key := range control.directionKeys {
+			if key != control.key {
+				counts[key]++
+			}
+		}
 	}
 	for i, control := range input.controls {
-		row := VendorRow{Row: i + 1, Kind: control.kind, Key: control.key, Reason: control.reason}
+		row := VendorRow{Row: i + 1, Kind: control.kind, Key: control.key, Keys: control.directionKeys, Reason: control.reason}
 		if control.action != nil {
 			if counts[control.key] > 1 {
 				row.Reason = VendorTriggerConflict

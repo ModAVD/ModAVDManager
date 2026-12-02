@@ -55,12 +55,16 @@ On Windows, you can also set **Read from** to **Local emulator**, then select an
 
 | File format | Accepted controls |
 | --- | --- |
-| LDPlayer JSON KMP | Custom schema 0 profiles with an exact package and a fixed landscape display at rotation 0. Explicit dimensions must match the file. Under the standard keyboard settings, ordinary A–Z, top-row digits, and Space with three stationary curve points convert to touch holds. Hold traces verified Q, W, Space, 1, and 2 on LDPlayer 14.0.39.0. |
+| LDPlayer JSON KMP | Custom schema 0 profiles with an exact package and a fixed landscape display at rotation 0. Explicit dimensions must match the file. Under the standard keyboard settings, ordinary A–Z, top-row digits, and Space with three stationary curve points convert to touch holds. A stationary two-point curve must have a first timing field of 0 and a second of 2 through 11 ms. |
 | MuMu JSON with `info`, `keymaps`, and `param` | Preview identifies rows. Control behavior awaits source verification. |
 
 For letters and digits, select the US-QWERTY check box if the source and target layouts use those key positions. The CLI option is `--keyboard-layout us-qwerty`. Space can be converted without this confirmation.
 
 The file format alone does not identify the installed emulator version. The preview reports an unknown source version. KMP rows for macros, moving curves, keyboard chords, and other controls stay out of the candidate. Conversion does not run a source emulator or a macro.
+
+The preview lists recognized keys for LDPlayer directional wheels. Controls that share those keys are omitted as conflicts. The default wheel saved in the LDPlayer 14.0.39.0 editor moves its touch point through several positions over time. The current ModAVD joystick moves the point immediately when the direction changes. The preview therefore lists directional wheels among the omitted controls.
+
+On LDPlayer 14.0.39.0, Q, W, Space, 1, and 2 produced touch holds with three stationary curve points. Native two-point exports had a second timing field of 2 ms for Y, 7 ms for J and U, and 11 ms for I. Each key held its contact for the actual key press. Two-point conversion uses the range bounded by those samples.
 
 In the CLI, feed the source file through standard input. Use the same reference options for preview and import.
 

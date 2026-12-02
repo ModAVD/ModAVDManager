@@ -3,6 +3,7 @@ package keymap
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 )
 
@@ -132,7 +133,10 @@ func parseLDPlayer(body vendorObject, opts VendorOptions) (vendorProfile, error)
 		control := vendorControl{kind: ldKind(kind), reason: VendorUnsupportedAction}
 		vk, _ := data.integer("key")
 		control.key, _ = vendorVKey(vk)
-		if kind == "ClassKeyboardCurve" {
+		switch kind {
+		case "ClassKeyboardDisc":
+			control.directionKeys = ldPlayerDiscKeys(data)
+		case "ClassKeyboardCurve":
 			point, curveReason, err := ldPlayerPoint(data, field)
 			if err != nil {
 				return vendorProfile{}, err
@@ -288,7 +292,8 @@ func ldPlayerPoint(data vendorObject, field string) ([]float64, VendorReason, er
 	if !stationary {
 		return nil, VendorUnsupportedAction, nil
 	}
-	if len(curve) != 3 {
+	// Native stationary two-point holds were verified at 2, 7, and 11 ms.
+	if len(curve) != 3 && (len(curve) != 2 || previous < 2 || previous > 11) {
 		return nil, VendorUnverifiedBehavior, nil
 	}
 	return []float64{float64(startX) / 10000, float64(startY) / 10000}, "", nil
@@ -296,9 +301,21 @@ func ldPlayerPoint(data vendorObject, field string) ([]float64, VendorReason, er
 
 func ldKind(kind string) string {
 	switch kind {
-	case "ClassKeyboardCurve", "ClassKeyboardMacros", "ClassKeyboardDirection", "ClassMouseDrag":
+	case "ClassKeyboardCurve", "ClassKeyboardMacros", "ClassKeyboardDirection", "ClassKeyboardDisc", "ClassMouseDrag":
 		return kind
 	default:
 		return "unknown"
 	}
+}
+
+func ldPlayerDiscKeys(data vendorObject) []string {
+	var keys []string
+	for _, field := range []string{"upKey", "downKey", "leftKey", "rightKey"} {
+		vk, _ := data.integer(field)
+		code, _ := vendorVKey(vk)
+		if code != "" && !slices.Contains(keys, code) {
+			keys = append(keys, code)
+		}
+	}
+	return keys
 }

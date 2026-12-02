@@ -779,6 +779,7 @@
   "与其他厂商操作共用同一按键": "Shares a key with another vendor control",
   "该操作的行为尚未验证": "Control behavior is unverified",
   "操作类型不受支持": "Unsupported control type",
+  "雷电方向盘暂不支持转换": "LDPlayer directional wheels cannot be converted yet",
   "选择方向": "Choose rotation",
   "仅导入可转换的操作": "Import only supported controls",
   "原操作": "Original control",

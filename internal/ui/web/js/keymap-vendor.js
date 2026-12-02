@@ -76,7 +76,7 @@ export function openVendorKeymapImport(path, revision, onImport) {
     summary.textContent = t('格式 {family}，来源版本未知', { family });
     if (result.viewport) sourceDisplay.textContent = t('源画面 {width} × {height}，旋转 {rotation}°', result.viewport);
     rows.replaceChildren(...result.rows.map(row => h('tr', null, ...[
-      row.row, row.kind === 'unknown' ? t('未知操作') : row.kind, row.key || '', rowDecision(row),
+      row.row, row.kind === 'unknown' ? t('未知操作') : row.kind, row.keys?.join(', ') || row.key || '', rowDecision(row),
     ].map(text => h('td', { text })))));
     partial.hidden = !result.candidate || !result.partial;
     report.hidden = false;
@@ -203,6 +203,9 @@ export function openVendorKeymapImport(path, revision, onImport) {
 
 function rowDecision(row) {
   if (row.supported) return t('可转换');
+  if (row.kind === 'ClassKeyboardDisc' && row.reason === 'unsupported_action') {
+    return t('雷电方向盘暂不支持转换');
+  }
   switch (row.reason) {
     case 'unsupported_trigger': return t('按键格式不受支持');
     case 'unsupported_options': return t('附加设置不受支持');
