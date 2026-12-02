@@ -133,6 +133,8 @@ func parseLDPlayer(body vendorObject, opts VendorOptions) (vendorProfile, error)
 		control := vendorControl{kind: ldKind(kind), reason: VendorUnsupportedAction}
 		vk, _ := data.integer("key")
 		control.key, _ = vendorVKey(vk)
+		secondVK, _ := data.integer("secondKey")
+		control.secondKey, _ = vendorVKey(secondVK)
 		switch kind {
 		case "ClassKeyboardDisc":
 			control.directionKeys = ldPlayerDiscKeys(data)

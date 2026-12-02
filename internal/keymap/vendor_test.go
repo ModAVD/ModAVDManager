@@ -265,3 +265,53 @@ func TestVendorPreviewLDPlayerTwoPointHold(t *testing.T) {
 		}
 	}
 }
+
+func TestVendorPreviewLDPlayerSecondKeyConflict(t *testing.T) {
+	data := readVendorTestFixture(t, "ldplayer-ordinary-click.kmp")
+	var fixture map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	var rows []json.RawMessage
+	if err := json.Unmarshal(fixture["keyboardMappings"], &rows); err != nil {
+		t.Fatal(err)
+	}
+	ordinaryJ := bytes.Replace(rows[0], []byte(`"key": 49`), []byte(`"key": 74`), 1)
+	chord := bytes.Replace(ordinaryJ, []byte(`"key": 74`), []byte(`"key": 75`), 1)
+	chord = bytes.Replace(chord, []byte(`"secondKey": 0`), []byte(`"secondKey": 74`), 1)
+	sameKey := bytes.Replace(chord, []byte(`"secondKey": 74`), []byte(`"secondKey": 75`), 1)
+	for _, example := range []struct {
+		name    string
+		mapping []json.RawMessage
+		want    []VendorReason
+	}{
+		{"ordinary first", []json.RawMessage{ordinaryJ, chord}, []VendorReason{VendorTriggerConflict, VendorUnsupportedOptions}},
+		{"chord first", []json.RawMessage{chord, ordinaryJ}, []VendorReason{VendorUnsupportedOptions, VendorTriggerConflict}},
+		{"same key twice", []json.RawMessage{sameKey}, []VendorReason{VendorUnsupportedOptions}},
+	} {
+		t.Run(example.name, func(t *testing.T) {
+			var err error
+			fixture["keyboardMappings"], err = json.Marshal(append(example.mapping, rows[0]))
+			if err != nil {
+				t.Fatal(err)
+			}
+			input, err := json.Marshal(fixture)
+			if err != nil {
+				t.Fatal(err)
+			}
+			report, err := PreviewVendor(bytes.NewReader(input), VendorOptions{Source: VendorLDPlayer, KeyboardLayout: VendorUSQWERTY})
+			if err != nil || report.Candidate == nil || !report.Partial || len(report.Rows) != len(example.want)+1 {
+				t.Fatalf("unexpected preview: %+v, %v", report, err)
+			}
+			for i, reason := range example.want {
+				if row := report.Rows[i]; row.Supported || row.Reason != reason {
+					t.Errorf("row %d = %+v, want omission %s", i+1, row, reason)
+				}
+			}
+			bindings := report.Candidate.Profiles[0].Bindings
+			if len(bindings) != 1 || bindings[0].Trigger.Code != "Digit1" {
+				t.Fatalf("the import should contain only the unrelated key: %+v", bindings)
+			}
+		})
+	}
+}

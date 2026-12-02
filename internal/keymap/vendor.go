@@ -103,6 +103,7 @@ type vendorProfile struct {
 type vendorControl struct {
 	kind          string
 	key           string
+	secondKey     string
 	directionKeys []string
 	action        *Action
 	reason        VendorReason
@@ -168,8 +169,11 @@ func buildVendorPreview(source VendorSource, family VendorFamily, input vendorPr
 		if control.key != "" {
 			counts[control.key]++
 		}
+		if control.secondKey != "" && control.secondKey != control.key {
+			counts[control.secondKey]++
+		}
 		for _, key := range control.directionKeys {
-			if key != control.key {
+			if key != control.key && key != control.secondKey {
 				counts[key]++
 			}
 		}
