@@ -60,13 +60,13 @@ function mk(i, title, o = {}) {
     path: `${ROOT}\\avd\\mas_${i}.avd`,
     app_proxy: null,
     // the execution bridge (off | pending | installed | unknown) and the Google Play Store's record
-    bridge: o.bridge || (initialized ? 'installed' : 'pending'), play_store: !!o.store, play_store_partial: false, gles32: false,
+    bridge: o.bridge || (initialized ? 'installed' : 'pending'), kernelsu: !!o.ksu, play_store: !!o.store, play_store_partial: false, gles32: false,
     // the data disk on the host and /data after the last boot (API.md 数据盘); o.ds overrides
     data_space: { free_bytes: initialized ? 200 * 2 ** 30 : 0, total_bytes: initialized ? (o.disk || 256) * 2 ** 30 : 0,
       checked_at: initialized ? iso(now() - 3600000) : '', low: false, host_bytes: initialized ? 23 * 2 ** 30 : 2 ** 30, host_free_bytes: 400 * 2 ** 30,
       state: '', message: '', advice: '', ...(o.ds || {}) },
   };
-  Object.defineProperty(inst, '_', { value: { scene: o.scene ?? i, mode: 'game', win: false, fail: o.fail || null, logs: initialized || st !== 'offline', tap: null }, enumerable: false });
+  Object.defineProperty(inst, '_', { value: { scene: o.scene ?? i, mode: 'game', win: false, fail: o.fail || null, proxyErr: !!o.proxyErr, logs: initialized || st !== 'offline', tap: null }, enumerable: false });
   db.insts.set(i, inst);
   if (o.proxy) setProxy(inst, { enabled: true, server: 'socks5://10.0.2.2:7890', apps: o.proxy });
   return inst;
@@ -94,7 +94,7 @@ function proxyActive(inst) {
 function proxyMark(inst) {
   if (!proxyActive(inst) || inst.status !== 'online' || inst.busy) return null;
   const s = inst._.proxy;
-  if (db.proxyfail && inst.index === 0) return { index: inst.index, tone: 'err', text: '代理连不上（名单里的应用现在断网）：127.0.0.1:7890 上没有程序在听' };
+  if ((db.proxyfail && inst.index === 0) || inst._.proxyErr) return { index: inst.index, tone: 'err', text: '代理连不上（名单里的应用现在断网）：127.0.0.1:7890 上没有程序在听' };
   const missing = s.apps.filter((p) => !PKGS.some((k) => k.package === p)).length;
   return { index: inst.index, tone: 'ok', text: `已生效：${s.apps.length} 个应用${missing ? `（${missing} 个还没装）→ ` : ' → '}${s.server}` };
 }
@@ -158,7 +158,11 @@ function setup(sc) {
     mk(2, '重返未来 1999', { status: 'online', upMin: 61, scene: 2 });
     mk(3, '蔚蓝档案', { status: 'offline' });
     mk(4, '日常备用', { status: 'online', upMin: 20, scene: 1, diag: true });
+    mk(5, '终末地 · 三标记', { status: 'online', upMin: 44, scene: 0, store: true, ksu: true, headless: true });
     mk(6, 'Arknights Daily Main Account With A Very Long Name', { status: 'online', upMin: 9, scene: 0, store: true, headless: true });
+    // all four marks, and a proxy mark in its error state (red)
+    mk(7, '星铁 · 四标记', { status: 'online', upMin: 31, scene: 3, store: true, ksu: true, headless: true, proxy: ['com.miHoYo.hkrpg'] });
+    mk(8, '蔚蓝档案 · 代理出错', { status: 'online', upMin: 12, scene: 2, proxy: ['com.example.globalgame'], proxyErr: true });
     return;
   }
   if (sc === 'busy') {

@@ -132,7 +132,7 @@ function descendants(root) {
   return root.childNodes.flatMap(x => x instanceof Element ? [x, ...descendants(x)] : []);
 }
 
-async function settingsHarness({ diagnostics = true, running = true, get, patch, config, bossKeys = { supported: true, taken: [] }, checkTaken = () => false, requestAnimationFrame = () => {} } = {}) {
+async function settingsHarness({ diagnostics = true, running = true, get, patch, config, bossKeys = { supported: true, taken: [] }, checkTaken = () => false, requestAnimationFrame = () => {}, markOf = () => null, openProxy = () => {} } = {}) {
   const requests = [], dialogs = [], toasts = [], errors = [];
   const noop = () => {};
   const h = (tag, props, ...kids) => {
@@ -193,7 +193,7 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
     },
     'ui.js': { openDialog, toast: value => toasts.push(value), openMenu: noop },
     'actions.js': { copy: noop, openFolder: noop, stop: noop, onJob: noop },
-    'proxy.js': { openProxy: noop, markOf: () => null },
+    'proxy.js': { openProxy, markOf },
     'viewer.js': { openViewer: noop, openLogs: noop },
     'panels.js': { openActivity: noop },
     'playstore.js': { openPlayStore: noop, openGSFID: noop },
@@ -597,6 +597,50 @@ test('cards mark an instance that has the Google Play Store', async () => {
   assert.equal(h.makeCard({ ...h.inst }).smark.hidden, true);
   h.patchCard(c, { ...h.inst, play_store: true });
   assert.equal(c.smark.hidden, false);
+});
+
+// ModAVD/ModAVD#305, #315: the marks after the name are single-glyph blocks (the rule is written in cards.js): at most
+// one capital letter or one icon, no words; the meaning is in title and aria-label. The proxy mark is the shield alone.
+test('the proxy mark is a shield button without words, with the state in its title and colour', async () => {
+  const opened = [];
+  let mark = { tone: 'ok', text: '已生效：2 个应用 → socks5://10.0.2.2:7890' };
+  const h = await settingsHarness({ markOf: () => mark, openProxy: i => opened.push(i) });
+  const c = h.makeCard({ ...h.inst, status: 'online', running: true, app_proxy: { enabled: true, server: 's', apps: 2 } });
+  assert.equal(c.pmark.hidden, false);
+  assert.equal(c.pmark.className, 'pmark tone-ok');
+  assert.equal(c.pmark.textContent, '', 'no words in the mark');
+  assert.equal(c.pmark.childNodes.length, 1, 'the shield icon only');
+  const tip = '按应用走代理：已生效：2 个应用 → socks5://10.0.2.2:7890';
+  assert.equal(c.pmark.title, tip);
+  assert.equal(c.pmark.getAttribute('aria-label'), tip);
+  // still a button: a click opens the dialog of this instance
+  c.pmark.dispatch('click');
+  assert.deepEqual(opened, [3]);
+  // the colour follows the state, the shape does not
+  mark = { tone: 'err', text: '代理连不上' };
+  h.patchCard(c, { ...h.inst, status: 'online', running: true, app_proxy: { enabled: true, server: 's', apps: 2 } });
+  assert.equal(c.pmark.className, 'pmark tone-err');
+  assert.equal(c.pmark.textContent, '');
+  assert.equal(c.pmark.getAttribute('aria-label'), '按应用走代理：代理连不上');
+  mark = null;
+  h.patchCard(c, { ...h.inst });
+  assert.equal(c.pmark.hidden, true);
+});
+
+test('every mark after the name is one letter or one icon, never a word', async () => {
+  const h = await settingsHarness({ markOf: () => ({ tone: 'ok', text: 'x' }) });
+  const c = h.makeCard({ ...h.inst, status: 'online', running: true, window: false, play_store: true, kernelsu: true });
+  const text = { pmark: '', smark: 'G', kmark: 'K', hmark: '' };
+  for (const [name, letter] of Object.entries(text)) {
+    const mark = c[name];
+    assert.equal(mark.hidden, false, name);
+    assert.equal(mark.textContent, letter, name);
+    assert.ok(mark.getAttribute('aria-label'), `${name} carries its meaning in aria-label`);
+    // the test's elements keep the title property apart from the attribute; in the page they are the same
+    assert.ok(mark.title || mark.getAttribute('title'), `${name} carries its meaning in title`);
+    if (!letter) assert.equal(mark.childNodes.length, 1, `${name} is one icon`);
+  }
+  assert.equal(c.kmark.getAttribute('title'), '已配置 KernelSU');
 });
 
 const optionValues = select => select.childNodes.map(x => x.value);

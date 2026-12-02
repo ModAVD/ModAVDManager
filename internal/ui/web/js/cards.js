@@ -145,13 +145,25 @@ function makeCard(i) {
     h('div', { class: 'prog' }, h('div', { class: 'prog-row' }, h('span', { class: 'spin' }), c.progMsg), c.progBar),
     c.peek);
   c.title = h('h2', { class: 'card-title', id: `card-t-${i}` });
-  // 按应用走代理 is on: the mark opens its dialog; red when the guest says it is not working
-  c.pmark = btn('pmark', [icon('shield'), h('span', { text: t('代理') })], () => openProxy(i), { hidden: true });
+  // The marks after the instance name are single-glyph blocks. The rule (the styles are in app.css, with the same text):
+  //  - A mark is an 18px square with exactly one capital letter (10px cap height, 4px above and 4px below at 1x) or one
+  //    12px icon in it. No words, no second letter; what it means goes in its title and aria-label.
+  //  - Today: shield = 按应用走代理, G = Google Play 商店, K = KernelSU, monitor with a slash = 无头 (headless).
+  //  - Order: marks that are always there come first; marks that come and go with the run state come last, so one
+  //    appearing never pushes the others.
+  //  - The card view is the title and one config line. A new state is another single-glyph block or a hover text, not a
+  //    word and not a line.
+  //  - The shield (pmark) is a single-glyph block too: an icon-only button that opens the 按应用走代理 dialog. It is the
+  //    only mark that is clickable and the only one with a state colour (tone-* sets its background and icon colour).
+  // 按应用走代理 is on: the mark opens its dialog; red when the guest says it is not working (title and aria-label are
+  // set in updateCard)
+  c.pmark = btn('pmark', icon('shield'), () => openProxy(i), { hidden: true });
   // the Google Play Store is in (InstanceInfo.play_store): a mark only; adding and removing it are in 更多操作
   const store = t('已装 Google Play 商店');
   c.smark = h('span', { class: 'smark', role: 'img', title: store, 'aria-label': store, hidden: true, text: 'G' });
+  // KernelSU is configured: the letter K, the name is in the title and aria-label
   const kernelSU = t('已配置 KernelSU');
-  c.kmark = h('span', { class: 'kmark', role: 'img', title: kernelSU, 'aria-label': kernelSU, hidden: true, text: 'KernelSU' });
+  c.kmark = h('span', { class: 'kmark', role: 'img', title: kernelSU, 'aria-label': kernelSU, hidden: true, text: 'K' });
   // running without a window (started by the CLI or AUTO-MAS): a mark after the others; it comes and goes with the
   // run state, so being last it never moves the G or KernelSU marks (ModAVD/ModAVD#377)
   const headlessTip = t('无头：命令行开的，没有窗口，可以在这里关机');

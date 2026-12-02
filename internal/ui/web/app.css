@@ -595,24 +595,38 @@ button { -webkit-tap-highlight-color: transparent; }
 /* the title and, when 按应用走代理 is on, its mark (a button: it opens the dialog) */
 .card-tline { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .card-tline .card-title { min-width: 0; }
-.pmark {
-  display: inline-flex; align-items: center; gap: 3px; flex: none;
-  height: 18px; padding: 0 6px 0 4px; border: 0; border-radius: 5px;
-  background: var(--tb); color: var(--tf); font-size: 12px; line-height: 1; cursor: pointer;
-}
-.pmark .ic { width: 12px; height: 12px; }
-.pmark:hover { box-shadow: inset 0 0 0 1px var(--td); }
-.pmark:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-/* Instance component marks after the title */
-.smark, .kmark, .hmark {
+/* Marks after the instance name in the card's title line: one rule for all of them, kept in cards.js next to where they are
+   built (the same text is there).
+   Every mark is a single-glyph block: 18px square, with exactly one capital letter (10px cap height, 4px above and 4px
+   below at 1x) or one 12px icon (3px around it) in it. No words and no second letter; what a mark means goes in its
+   title and aria-label. Today: shield = 按应用走代理, G = Google Play 商店, K = KernelSU, monitor with a slash = 无头 (headless).
+   Always-there marks come first, marks that follow the run state come last, so one appearing never pushes the others.
+   The card view is the title and one config line: a new state is another single-glyph block or a hover text, not a word
+   and not a line. The shield is the only mark that is a button (it opens the proxy dialog) and the only one with a
+   state colour (--tb / --tf from .tone-*); the others are static. */
+.pmark, .smark, .kmark, .hmark {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
-  height: 18px; border-radius: 5px;
+  width: 18px; height: 18px; padding: 0; border: 0; border-radius: 5px;
   background: var(--sunken); color: var(--text-2);
 }
-.smark { width: 18px; font-size: 13px; font-weight: 600; line-height: 1; }
-.kmark { padding: 0 5px; font-size: 11px; line-height: 1; }
-.hmark { width: 18px; }
-.hmark .ic { width: 12px; height: 12px; }
+.pmark { background: var(--tb); color: var(--tf); cursor: pointer; }
+.pmark:hover { box-shadow: inset 0 0 0 1px var(--td); }
+.pmark:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.pmark .ic, .hmark .ic { width: 12px; height: 12px; }
+.smark, .kmark { font-size: 13px; font-weight: 600; line-height: 1; }
+/* A letter is centred on its capitals, not on its line box: the font leaves more room above the capitals than below the
+   baseline, so a flex-centred G sat 1.5px low. font-size-adjust fixes the capital height at 10px whatever the font
+   (a 14px size scaled to cap-height 10/14), text-box trims the line to cap height and baseline, and the 4px padding
+   leaves 4px below. The two marks become blocks because text-box does not reach the anonymous box inside a flex
+   container. A browser without either property keeps the flex centring above. */
+@supports (text-box: trim-both cap alphabetic) and (font-size-adjust: cap-height 0.7) {
+  .smark, .kmark {
+    display: block; text-align: center;
+    font-size: 14px; font-size-adjust: cap-height 0.7143;
+    padding-top: 4px;
+    text-box: trim-both cap alphabetic;
+  }
+}
 /* the card view is the title and one config line: the status line (diagnostics mode) is the list view's */
 .grid:not(.is-list) .card-sub { display: none; }
 

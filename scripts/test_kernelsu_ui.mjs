@@ -170,7 +170,9 @@ test('the card marks a configured KernelSU instance and hides the mark after rem
   cards.updateCard(card, { ...inst, kernelsu: true });
   const mark = all(card.el).find(el => el.className === 'kmark');
   assert.equal(mark.hidden, false);
-  assert.equal(mark.textContent, 'KernelSU');
+  // a single-glyph block (see the rule in cards.js): the letter K, the name only in title and aria-label
+  assert.equal(mark.textContent, 'K');
+  assert.equal(mark.getAttribute('title'), '已配置 KernelSU');
   assert.equal(mark.getAttribute('aria-label'), '已配置 KernelSU');
 
   cards.updateCard(card, { ...inst, kernelsu_partial: true });
