@@ -19,8 +19,8 @@ import (
 // owned across processes shares activation and message state with its owner), and a hung emulator window would hang the
 // cover with it. So the cover follows the emulator window by itself: Sync, called at every window event of the emulator's
 // process and every 100 ms, puts it where the window is, shows or hides it as the window is, and lifts it to the place
-// right above that window in the z-order (SetWindowPos on the cover only; nothing is ever sent to the other process's
-// window). It never takes the focus (WS_EX_NOACTIVATE, SW_SHOWNOACTIVATE, MA_NOACTIVATE) and swallows the mouse until
+// right above that window in the z-order (SetWindowPos on the cover only). It never takes the focus
+// (WS_EX_NOACTIVATE, SW_SHOWNOACTIVATE, MA_NOACTIVATE) and swallows the mouse until
 // SetPassThrough turns it into a layer that only shows (WS_EX_TRANSPARENT | WS_EX_LAYERED, HTTRANSPARENT). It has no
 // taskbar button (WS_EX_TOOLWINDOW). All of it, the timer, the window-event hooks and the painting, runs on the one OS
 // thread of RunOverlay; other goroutines reach it through Post and Quit. A request to end (Quit, WM_CLOSE, the end of the
@@ -60,8 +60,6 @@ var (
 	procInvalidateRect      = moduser32.NewProc("InvalidateRect")
 	procBeginPaint          = moduser32.NewProc("BeginPaint")
 	procEndPaint            = moduser32.NewProc("EndPaint")
-	procGetDC               = moduser32.NewProc("GetDC")
-	procReleaseDC           = moduser32.NewProc("ReleaseDC")
 	procDrawTextW           = moduser32.NewProc("DrawTextW")
 	procLoadCursorW         = moduser32.NewProc("LoadCursorW")
 	procSetCursor           = moduser32.NewProc("SetCursor")
@@ -81,6 +79,7 @@ var (
 	procSetBkMode           = modgdi32.NewProc("SetBkMode")
 	procSetTextColor        = modgdi32.NewProc("SetTextColor")
 	procCreateDIBSection    = modgdi32.NewProc("CreateDIBSection")
+	procGdiFlush            = modgdi32.NewProc("GdiFlush")
 )
 
 const (
@@ -276,12 +275,20 @@ func CapturePixels(hwnd uintptr, full bool) (*image.RGBA, bool) {
 	if !g.Exists || w <= 0 || h <= 0 || w > 16384 || h > 16384 {
 		return nil, false
 	}
-	screen, _, _ := procGetDC.Call(0)
-	if screen == 0 {
+	src, ok := captureWindowBGRA(hwnd, full, w, h)
+	if !ok {
 		return nil, false
 	}
-	defer procReleaseDC.Call(0, screen)
-	dc, _, _ := procCreateCompatibleDC.Call(screen)
+	for k := 0; k < len(src); k += 4 {
+		src[k], src[k+2], src[k+3] = src[k+2], src[k], 255
+	}
+	return &image.RGBA{Pix: src, Stride: w * 4, Rect: image.Rect(0, 0, w, h)}, true
+}
+
+func captureWindowBGRA(hwnd uintptr, full bool, w, h int) ([]byte, bool) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	dc, _, _ := procCreateCompatibleDC.Call(0)
 	if dc == 0 {
 		return nil, false
 	}
@@ -303,12 +310,8 @@ func CapturePixels(hwnd uintptr, full bool) (*image.RGBA, bool) {
 	if r, _, _ := procPrintWindow.Call(hwnd, dc, flags); r == 0 {
 		return nil, false
 	}
-	src := unsafe.Slice((*byte)(bits), w*h*4)
-	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	for k := 0; k < w*h; k++ {
-		img.Pix[k*4], img.Pix[k*4+1], img.Pix[k*4+2], img.Pix[k*4+3] = src[k*4+2], src[k*4+1], src[k*4], 255
-	}
-	return img, true
+	procGdiFlush.Call()
+	return append([]byte(nil), unsafe.Slice((*byte)(bits), w*h*4)...), true
 }
 
 // ---- the overlay ----------------------------------------------------------------------------------------------
@@ -342,6 +345,7 @@ type OverlayOptions struct {
 // Overlay is the running set of covers. Methods marked "any goroutine" may be called from anywhere, the others only
 // from the overlay's own functions.
 type Overlay struct {
+	header   bootHeader
 	opt      OverlayOptions
 	ctl      uintptr
 	covers   map[uintptr]*cover
@@ -355,6 +359,7 @@ type Overlay struct {
 }
 
 type cover struct {
+	input  bootInput
 	hwnd   uintptr
 	owner  uintptr
 	rect   Rect
@@ -429,6 +434,7 @@ func RunOverlay(opt OverlayOptions) error {
 	o.Watch(0)
 	procKillTimer.Call(ctl, timerID)
 	for _, c := range o.covers {
+		c.requestBootInput(false)
 		procDestroyWindow.Call(c.hwnd)
 		c.canvas.release()
 	}
@@ -474,6 +480,9 @@ func (o *Overlay) Quitting() bool { return o.quit.Load() }
 func (o *Overlay) SetPassThrough(on bool) {
 	o.pass = on
 	for _, c := range o.covers {
+		if on {
+			c.requestBootInput(false)
+		}
 		if !setPassThrough(c.hwnd, on) && on {
 			c.dead = true
 			procSetWindowPos.Call(c.hwnd, 0, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoZOrder|swpNoActivate|swpHideWindow)
@@ -582,7 +591,7 @@ func (o *Overlay) place(c *cover, s CoverSpec, w, h int) {
 	if !rectChanged {
 		flags |= swpNoMove | swpNoSize
 	}
-	if c.shown && zOK {
+	if zOK && (c.shown || c.owner != 0) {
 		flags |= swpNoZOrder
 	}
 	procSetWindowPos.Call(c.hwnd, after, uintptr(int(s.Rect.Left)), uintptr(int(s.Rect.Top)), uintptr(w), uintptr(h), flags)
@@ -626,6 +635,13 @@ func (o *Overlay) CoverOf(owner uintptr) uintptr {
 // listed are destroyed.
 func (o *Overlay) Sync(specs []CoverSpec) {
 	seen := map[uintptr]bool{}
+	showToolbar := false
+	for _, s := range specs {
+		if s.Main && s.Owner != 0 && windowProperty(s.Owner, bootContentTop) != 0 {
+			showToolbar = true
+			break
+		}
+	}
 	for _, s := range specs {
 		seen[s.Owner] = true
 		c := o.covers[s.Owner]
@@ -637,6 +653,18 @@ func (o *Overlay) Sync(specs []CoverSpec) {
 			o.covers[s.Owner] = c
 		}
 		c.main = s.Main
+		if s.Main && s.Owner != 0 {
+			top := windowProperty(s.Owner, bootContentTop)
+			c.requestBootInput(top != 0 && !o.pass)
+			if top != 0 && top-1 <= uintptr(max(s.Rect.Height(), 0)) && (c.input.accepted || o.pass) {
+				s.Rect.Top += int32(top - 1)
+				if c.input.accepted && s.Show {
+					o.header.remember(s.Owner, int32(top-1))
+				}
+			}
+		} else if !s.Main && showToolbar && (o.pass || !IsWindowEnabled(s.Owner)) {
+			s.Show = false
+		}
 		w, h := s.Rect.Width(), s.Rect.Height()
 		if w <= 0 || h <= 0 || c.dead {
 			s.Show = false
@@ -645,6 +673,7 @@ func (o *Overlay) Sync(specs []CoverSpec) {
 	}
 	for owner, c := range o.covers {
 		if !seen[owner] {
+			c.requestBootInput(false)
 			procDestroyWindow.Call(c.hwnd)
 			c.canvas.release()
 			delete(o.covers, owner)
@@ -930,6 +959,9 @@ func (cv *Canvas) TextAligned(s string, r Rect, px int, rgb uint32, bold, left b
 }
 
 func (o *Overlay) paintCover(dc uintptr, c *cover) {
+	if c.main && !c.input.accepted && !o.pass && o.header.paintWithHeader(dc, c, o.opt.Paint) {
+		return
+	}
 	w, h := c.rect.Width(), c.rect.Height()
 	if w <= 0 || h <= 0 {
 		return
@@ -944,5 +976,5 @@ func (o *Overlay) paintCover(dc uintptr, c *cover) {
 
 // IsEmulatorToolbar: hwnd is the emulator's side toolbar (the tool window titled "Emulator"), not its main window.
 func IsEmulatorToolbar(hwnd uintptr) bool {
-	return windowText(procGetWindowTextW, hwnd) == emulatorToolbarTitle
+	return emulatorToolbar(windowText(procGetClassNameW, hwnd), windowText(procGetWindowTextW, hwnd))
 }

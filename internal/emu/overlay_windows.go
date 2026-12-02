@@ -8,12 +8,14 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
 
+	"modavd/internal/avd"
 	"modavd/internal/bootscreen"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -111,11 +113,27 @@ type overlayRun struct {
 }
 
 func newOverlayRun(m *Manager, i int, log *logx.Logger, watch host.Process, round string) *overlayRun {
-	r := &overlayRun{m: m, i: i, log: log, ops: overlayOS, watch: watch, round: round, screen: bootscreen.NewScreen(),
+	configured := ""
+	if in, err := avd.Get(m.Root, i); err == nil {
+		configured = in.Orientation()
+	}
+	mk, ok := m.readSetupMarker(i)
+	portrait := bootOrientation(mk, ok, round, configured) == avd.OrientationPortrait
+	r := &overlayRun{m: m, i: i, log: log, ops: overlayOS, watch: watch, round: round, screen: bootscreen.NewScreen(portrait),
 		find:   func() (host.Process, bool, error) { return m.findQemu(i) },
 		probe:  func(ctx context.Context) (bool, bool) { return m.bootProbe(ctx, i, 2*time.Second, false) },
 		bootID: func(ctx context.Context) string { _, id, _ := m.guestBoot(ctx, i, false); return id }}
 	return r
+}
+
+// bootOrientation is the orientation this round boots in: the one its setup marker records when it names one, else the
+// configured one. A title-bar rotation saves the next boot's orientation into the config, which a take-over of a running
+// instance must not lay the boot screen out for.
+func bootOrientation(mk setupMarker, ok bool, round, configured string) string {
+	if ok && mk.Round == round && mk.Orientation != "" {
+		return mk.Orientation
+	}
+	return configured
 }
 
 func (r *overlayRun) run() int {
@@ -389,7 +407,7 @@ func (r *overlayRun) maintain(o *win.Overlay, now time.Time) {
 			covered = append(covered, s.Owner)
 		}
 	}
-	r.keeper.Track(q, covered)
+	r.keeper.Track(q, slices.DeleteFunc(covered, o.GuestInputBlocked))
 }
 
 // release turns the covers into a layer the mouse goes through (the input is free at once, whatever the other process's

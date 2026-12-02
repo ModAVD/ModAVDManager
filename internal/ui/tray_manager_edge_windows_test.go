@@ -7,10 +7,9 @@ package ui
 
 import (
 	"fmt"
-	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -56,7 +55,23 @@ func TestTrayManagerEdgeProbe(t *testing.T) {
 		t.Fatal("Edge is required for this probe")
 	}
 	t.Setenv("LOCALAPPDATA", testutil.TempDir(t))
-	profile, foreign := EdgeProfileDir(), EdgeProfileDir()+"-other"
+	f := newFake()
+	newManager := func(f *fake) *server {
+		t.Helper()
+		r, err := root.New(testutil.TempDir(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := newServer(Options{Root: r, newBackend: func(l *logx.Logger) backend { return fakeBackend{f, l} }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(s.cancel)
+		t.Cleanup(s.jobCancel)
+		return s
+	}
+	s, other := newManager(f), newManager(newFake())
+	profile, foreign := edgeProfileDir(s.root.Dir), edgeProfileDir(other.root.Dir)
 	user32 := syscall.NewLazyDLL("user32.dll")
 	post := user32.NewProc("PostMessageW")
 	foreground := user32.NewProc("GetForegroundWindow")
@@ -109,12 +124,8 @@ func TestTrayManagerEdgeProbe(t *testing.T) {
 			}
 		}
 	}()
-	ln, err := net.Listen("tcp", "127.0.0.1:33430")
-	if err != nil {
-		t.Fatal(err)
-	}
 	var pages atomic.Int32
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
 			return
@@ -122,22 +133,11 @@ func TestTrayManagerEdgeProbe(t *testing.T) {
 		pages.Add(1)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprint(w, "<!doctype html><title>ModAVD tray probe</title><input value='page state retained'>")
-	})}
-	go srv.Serve(ln)
+	})
+	srv, otherSrv := httptest.NewServer(handler), httptest.NewServer(handler)
 	defer srv.Close()
-	base := "http://" + ln.Addr().String() + "/"
-	r, err := root.New(testutil.TempDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	f := newFake()
-	s, err := newServer(Options{Root: r, newBackend: func(l *logx.Logger) backend { return fakeBackend{f, l} }})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.jobCancel()
-	defer s.cancel()
-	s.base = base
+	defer otherSrv.Close()
+	s.base, other.base = srv.URL+"/", otherSrv.URL+"/"
 	var events trayEvents
 	s.startTray(func(tip string, ev trayEvents) (trayHost, error) { events = ev; return realNewTray(tip, ev) })
 	if s.tray == nil {
@@ -146,13 +146,14 @@ func TestTrayManagerEdgeProbe(t *testing.T) {
 	defer s.stopTray()
 	tray := s.tray.(winTray)
 	var launches atomic.Int32
-	s.launch = func(url string) (*Window, error) { launches.Add(1); return LaunchWindow(url) }
-	first, err := LaunchWindow(base + "?one")
+	launch := s.launch
+	s.launch = func(url string) (*Window, error) { launches.Add(1); return launch(url) }
+	first, err := launch(s.base + "?one")
 	if err != nil || !first.Edge {
 		t.Fatalf("first launch: %v", err)
 	}
 	wait("first Edge window", func() bool { return len(getWindows(profile)) == 1 })
-	second, err := LaunchWindow(base + "?two")
+	second, err := LaunchWindow(s.root.Dir, s.base+"?two")
 	if err != nil || !second.Edge {
 		t.Fatalf("second launch: %v", err)
 	}
@@ -163,12 +164,11 @@ func TestTrayManagerEdgeProbe(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("second launch did not exercise process handoff")
 	}
-	other := exec.Command(FindEdge(), edgeArgs(base+"?foreign", foreign)...)
-	if err := other.Start(); err != nil {
-		t.Fatal(err)
+	otherWindow, err := other.launch(other.base + "?other")
+	if err != nil || !otherWindow.Edge {
+		t.Fatalf("second root launch: %v", err)
 	}
-	go other.Wait()
-	wait("foreign Edge window", func() bool { return len(getWindows(foreign)) == 1 })
+	wait("second root's Edge window", func() bool { return len(getWindows(foreign)) == 1 })
 	handles := func(ws []win.EdgeWindow) []uintptr {
 		out := []uintptr{}
 		for _, w := range ws {
@@ -201,7 +201,14 @@ func TestTrayManagerEdgeProbe(t *testing.T) {
 		t.Logf("foreground not observed after posted messages; current HWND %d; visibility assertions remain required", h)
 	}
 	unrelated := handles(getWindows(foreign))
-	t.Logf("owned HWNDs %v; foreign HWNDs %v", owned, unrelated)
+	t.Logf("root A HWNDs %v; root B HWNDs %v", owned, unrelated)
+	checkOther := func(visible bool) {
+		t.Helper()
+		ws := getWindows(foreign)
+		if !slices.Equal(handles(ws), unrelated) || ws[0].Visible() != visible {
+			t.Fatalf("root B window changed; expected visible=%v", visible)
+		}
+	}
 	wait("all pages loaded", func() bool { return pages.Load() >= 3 })
 	loads := pages.Load()
 	double := func() {
@@ -224,6 +231,7 @@ func TestTrayManagerEdgeProbe(t *testing.T) {
 	for round := 1; round <= 3; round++ {
 		double()
 		wait("both manager windows hidden", func() bool { return check(false) })
+		checkOther(true)
 		if round == 2 {
 			events.open()
 		} else {
@@ -233,11 +241,9 @@ func TestTrayManagerEdgeProbe(t *testing.T) {
 		if !slices.Equal(handles(getWindows(profile)), owned) {
 			t.Fatal("toggle replaced manager HWNDs")
 		}
-		if !slices.Equal(handles(getWindows(foreign)), unrelated) || !getWindows(foreign)[0].Visible() {
-			t.Fatal("foreign profile affected")
-		}
+		checkOther(true)
 		checkForeground()
-		t.Logf("round %d: hidden/restored both windows; foreign unchanged", round)
+		t.Logf("round %d: hidden/restored both root A windows; root B unchanged", round)
 	}
 	// IsWindowVisible is true even while minimized. Wait for SW_RESTORE itself before foreground activation.
 	minimized := getWindows(profile)[0]
@@ -270,20 +276,26 @@ func TestTrayManagerEdgeProbe(t *testing.T) {
 	// A single click really traverses the native timer to the server backend.
 	post.Call(tray.HWND(), 0x8001, 1, 0x0202)
 	wait("single-click instance restore", func() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.showHidden == 1 })
-	for _, w := range getWindows(profile) {
-		post.Call(w.HWND(), 0x0010, 0, 0)
+	for i, reopen := range []func(){events.open, double} {
+		for _, w := range getWindows(profile) {
+			post.Call(w.HWND(), 0x0010, 0, 0)
+		}
+		wait("root A windows closed", func() bool { return len(getWindows(profile)) == 0 })
+		reopen()
+		wait("root A window reopened", func() bool { return launches.Load() == int32(i+1) && len(getWindows(profile)) == 1 })
+		checkOther(true)
 	}
-	wait("manager windows closed", func() bool { return len(getWindows(profile)) == 0 })
-	double()
-	wait("no-window double click opened manager", func() bool { return launches.Load() == 1 && len(getWindows(profile)) == 1 })
-	t.Log("no-window double click opened one manager window")
+	t.Log("tray menu and double click each reopened root A while root B stayed open")
 	double()
 	wait("new manager window hidden", func() bool { ws := getWindows(profile); return len(ws) == 1 && !ws[0].Visible() })
+	other.onTrayDoubleClick()
+	checkOther(false)
 	s.stopTray()
 	wait("exit restored manager window", func() bool { ws := getWindows(profile); return len(ws) == 1 && ws[0].Visible() })
+	checkOther(false)
 	events.doubleClick()
 	events.open()
-	if launches.Load() != 1 || !getWindows(profile)[0].Visible() {
+	if launches.Load() != 2 || !getWindows(profile)[0].Visible() {
 		t.Fatal("late callback changed window after exit")
 	}
 	t.Logf("exit restored window; page requests before close %d; isolated single click delivered once", loads)

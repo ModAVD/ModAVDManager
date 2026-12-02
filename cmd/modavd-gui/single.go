@@ -1,8 +1,6 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,8 +20,7 @@ import (
 
 // instanceKey is "ui-<16 hex>" for the root (Windows path or macOS directory identity).
 func instanceKey(r *root.Root) string {
-	sum := sha256.Sum256([]byte(managerRootIdentity(r.Dir)))
-	return "ui-" + hex.EncodeToString(sum[:8])
+	return "ui-" + host.ManagerRootKey(r.Dir)
 }
 
 func lockPath(r *root.Root) string  { return filepath.Join(ui.AppDataDir(), instanceKey(r)+".lock") }

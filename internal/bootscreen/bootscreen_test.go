@@ -22,7 +22,7 @@ func frame(t *testing.T, s Screen, w, h int, st State) (*image.RGBA, []Label) {
 
 // filled counts the pixels along the middle of the bar that are lit (coral, or the light on it): the fill.
 func filled(img *image.RGBA, w, h int) int {
-	l := LayoutFor(w, h)
+	l := LayoutFor(w, h, false)
 	n := 0
 	for dx := 0; dx < l.BarW; dx++ {
 		c := img.RGBAAt(l.BarX+dx, l.BarMid)
@@ -38,7 +38,7 @@ func filled(img *image.RGBA, w, h int) int {
 // shape, nothing is cut off, and the bar and the lines are inside the frame.
 // barPix is the rows of the frame around the bar (the character moves on its own clock; the bar is checked by itself).
 func barPix(img *image.RGBA, w, h int) []byte {
-	l := LayoutFor(w, h)
+	l := LayoutFor(w, h, false)
 	var out []byte
 	for y := l.BarY - 8; y < l.BarY+l.BarH+8; y++ {
 		out = append(out, img.Pix[img.PixOffset(l.BarX-8, y):img.PixOffset(l.BarX+l.BarW+8, y)]...)
@@ -47,8 +47,8 @@ func barPix(img *image.RGBA, w, h int) []byte {
 }
 
 func TestScreenLayoutAndLines(t *testing.T) {
-	s := NewScreen()
-	l := LayoutFor(1280, 720)
+	s := NewScreen(false)
+	l := LayoutFor(1280, 720, false)
 	if l.S != 1 || l.BarX != 443 || l.BarY != 646 || l.BarW != 352 || l.BarH != 7 || l.AvatarX != 277 || l.AvatarY != -31 ||
 		l.PctX != 443+352+16 || l.StepY != 646+7+25 {
 		t.Errorf("the 1280x720 layout is not the artwork's: %+v", l)
@@ -56,7 +56,7 @@ func TestScreenLayoutAndLines(t *testing.T) {
 	for _, size := range [][2]int{{1280, 720}, {1920, 1080}, {853, 512}, {960, 720}, {720, 1280}, {800, 800}, {400, 300}} {
 		w, h := size[0], size[1]
 		img, labels := frame(t, s, w, h, State{Progress: 0.4, Step: "正在做开机后调优…"})
-		lay := LayoutFor(w, h)
+		lay := LayoutFor(w, h, false)
 		if lay.BarX < 0 || lay.BarX+lay.BarW > w || lay.BarY+lay.BarH > h || lay.AvatarSize <= 0 {
 			t.Errorf("%dx%d: bar or avatar out of the frame: %+v", w, h, lay)
 		}
@@ -100,16 +100,58 @@ func TestScreenLayoutAndLines(t *testing.T) {
 	}
 }
 
+func TestPortraitBootCompositionSurvivesWindowTurn(t *testing.T) {
+	s := NewScreen(true)
+	for _, st := range []State{
+		{Progress: 1, Step: "Finishing startup"},
+		{Progress: 1, Done: true, DoneFor: 410 * time.Millisecond, Note: "Startup took longer than expected"},
+	} {
+		wide, wideLabels := frame(t, s, 854, 512, st)
+		tall, tallLabels := frame(t, s, 480, 886, st)
+		center := func(img *image.RGBA) image.Point {
+			return img.Bounds().Max.Div(2)
+		}
+		common := image.Rect(-240, -256, 240, 256)
+		if !bytes.Equal(sub(wide, common.Add(center(wide))), sub(tall, common.Add(center(tall)))) {
+			t.Errorf("the centered artwork or progress bar moved when the window turned (done=%t)", st.Done)
+		}
+		if len(wideLabels) != 2 || len(tallLabels) != 2 {
+			t.Fatalf("want percentage and status labels in both windows, got %v and %v", wideLabels, tallLabels)
+		}
+		for i, before := range wideLabels {
+			after := tallLabels[i]
+			before.X -= center(wide).X
+			before.Y -= center(wide).Y
+			after.X -= center(tall).X
+			after.Y -= center(tall).Y
+			if before != after {
+				t.Errorf("label changed around the center: %+v to %+v", before, after)
+			}
+		}
+		y := tallLabels[0].Y + tallLabels[0].H/2
+		filledPixels := 0
+		for x := 0; x < tallLabels[0].X; x++ {
+			c := tall.RGBAAt(x, y)
+			if c.R > 200 && int(c.R)-int(c.G) > 50 {
+				filledPixels++
+			}
+		}
+		if filledPixels <= tall.Bounds().Dx()/2 {
+			t.Errorf("progress bar fills only %d pixels of the %d-pixel portrait window", filledPixels, tall.Bounds().Dx())
+		}
+	}
+}
+
 // With no real percentage the bar is indeterminate: a coral piece runs to and fro along the track (it is alive, and it
 // stays inside the track), the number is "…".
 func TestScreenIndeterminate(t *testing.T) {
-	s := NewScreen()
+	s := NewScreen(false)
 	pos := func(at time.Duration) (first, last int) {
 		img, labels := frame(t, s, 1280, 720, State{Indeterminate: true, Elapsed: at})
 		if labels[0].Text != "…" {
 			t.Fatalf("number %q, want …", labels[0].Text)
 		}
-		l := LayoutFor(1280, 720)
+		l := LayoutFor(1280, 720, false)
 		first, last = -1, -1
 		for dx := 0; dx < l.BarW; dx++ {
 			if c := img.RGBAAt(l.BarX+dx, l.BarMid); c.R > 200 && int(c.R)-int(c.G) > 50 {
@@ -139,7 +181,7 @@ func TestScreenIndeterminate(t *testing.T) {
 
 // The screen is alive while the progress stands still: the light runs along the fill between frames.
 func TestScreenIsAliveAtConstantProgress(t *testing.T) {
-	s := NewScreen()
+	s := NewScreen(false)
 	a, _ := frame(t, s, 1280, 720, State{Progress: 0.5, Elapsed: 0})
 	b, _ := frame(t, s, 1280, 720, State{Progress: 0.5, Elapsed: 600 * time.Millisecond})
 	c, _ := frame(t, s, 1280, 720, State{Progress: 0.5, Elapsed: 1800 * time.Millisecond})
@@ -236,7 +278,7 @@ func TestArtDecodesAndIsSmall(t *testing.T) {
 
 // region is the screen's rectangle in a frame of w x h.
 func screenRect(w, h int) image.Rectangle {
-	l := LayoutFor(w, h)
+	l := LayoutFor(w, h, false)
 	k := float64(l.AvatarSize) / 1024
 	return image.Rect(l.AvatarX+int(250*k), l.AvatarY+int(645*k), l.AvatarX+int(768*k), l.AvatarY+int(858*k))
 }
@@ -263,7 +305,7 @@ func differs(a, b *image.RGBA) int {
 // The character is alive: the hair, the ribbon and the head move between frames; inside one quantum the frame is the same;
 // the movement is small (it never leaves the neighbourhood of the rest position).
 func TestCharacterMovesALittle(t *testing.T) {
-	s := NewScreen()
+	s := NewScreen(false)
 	a, _ := frame(t, s, 1280, 720, State{Progress: 0.3, Elapsed: 0})
 	same, _ := frame(t, s, 1280, 720, State{Progress: 0.3, Elapsed: 30 * time.Millisecond})
 	b, _ := frame(t, s, 1280, 720, State{Progress: 0.3, Elapsed: 700 * time.Millisecond})
@@ -289,7 +331,7 @@ func TestCharacterMovesALittle(t *testing.T) {
 func TestScreenFollowsTheProgress(t *testing.T) {
 	for _, size := range [][2]int{{1280, 720}, {1920, 1080}, {720, 1280}} {
 		w, h := size[0], size[1]
-		s := NewScreen()
+		s := NewScreen(false)
 		r := screenRect(w, h)
 		f0, _ := frame(t, s, w, h, State{Progress: 0})
 		f1, _ := frame(t, s, w, h, State{Progress: 1})
@@ -311,7 +353,7 @@ func TestScreenFollowsTheProgress(t *testing.T) {
 // Ready: the eruption fills the screen, the hair is blown, particles fly outside the screen, and it all fades out; before that
 // the frame is whole at every moment and nothing moves outside the avatar's box.
 func TestEruptionAndFade(t *testing.T) {
-	s := NewScreen()
+	s := NewScreen(false)
 	w, h := 1280, 720
 	r := screenRect(w, h)
 	idle, _ := frame(t, s, w, h, State{Progress: 1, Elapsed: time.Second})
@@ -333,7 +375,7 @@ func TestEruptionAndFade(t *testing.T) {
 		t.Error("the screen at the peak is the idle screen")
 	}
 	// outside the screen: the hair above the head is blown (the forelock is far from the screen) and cinders fly
-	l := LayoutFor(w, h)
+	l := LayoutFor(w, h, false)
 	k := float64(l.AvatarSize) / 1024
 	hair := image.Rect(l.AvatarX+int(400*k), l.AvatarY+int(100*k), l.AvatarX+int(700*k), l.AvatarY+int(280*k))
 	early, _ := frame(t, s, w, h, State{Progress: 1, Elapsed: time.Second, Done: true, DoneFor: 0})
@@ -363,7 +405,7 @@ func TestEruptionAndFade(t *testing.T) {
 func TestScreenAtManySizesAndTheCache(t *testing.T) {
 	for _, size := range [][2]int{{1280, 720}, {1920, 1080}, {853, 512}, {400, 300}, {200, 120}, {80, 60}, {720, 1280}, {1, 1}, {2000, 300}} {
 		w, h := size[0], size[1]
-		s := NewScreen()
+		s := NewScreen(false)
 		for _, st := range []State{{Progress: 0.4}, {Indeterminate: true, Elapsed: time.Second}, {Progress: 1, Done: true, DoneFor: 500 * time.Millisecond}} {
 			img, _ := frame(t, s, w, h, st)
 			if w >= 200 && h >= 120 && img.RGBAAt(w/2, h/2) == img.RGBAAt(1, 1) {
@@ -374,14 +416,15 @@ func TestScreenAtManySizesAndTheCache(t *testing.T) {
 	a, _ := LoadArt()
 	cl := NewCharacterLayer(a)
 	img := image.NewRGBA(image.Rect(0, 0, 640, 360))
-	cl.Draw(img, State{Progress: 0.2, Elapsed: 10 * time.Millisecond})
-	cl.Draw(img, State{Progress: 0.2, Elapsed: 50 * time.Millisecond})
-	cl.Draw(img, State{Progress: 0.205, Elapsed: 60 * time.Millisecond})
+	lay := LayoutFor(640, 360, false)
+	cl.Draw(img, lay, State{Progress: 0.2, Elapsed: 10 * time.Millisecond})
+	cl.Draw(img, lay, State{Progress: 0.2, Elapsed: 50 * time.Millisecond})
+	cl.Draw(img, lay, State{Progress: 0.205, Elapsed: 60 * time.Millisecond})
 	if cl.renders != 1 {
 		t.Errorf("%d renders for three looks inside one quantum and one percent", cl.renders)
 	}
-	cl.Draw(img, State{Progress: 0.2, Elapsed: 90 * time.Millisecond})
-	cl.Draw(img, State{Progress: 0.3, Elapsed: 90 * time.Millisecond})
+	cl.Draw(img, lay, State{Progress: 0.2, Elapsed: 90 * time.Millisecond})
+	cl.Draw(img, lay, State{Progress: 0.3, Elapsed: 90 * time.Millisecond})
 	if cl.renders != 3 {
 		t.Errorf("%d renders, want 3 (a new quantum, then a new progress)", cl.renders)
 	}
@@ -392,11 +435,12 @@ func TestCharacterFrameIsCheap(t *testing.T) {
 	a, _ := LoadArt()
 	cl := NewCharacterLayer(a)
 	img := image.NewRGBA(image.Rect(0, 0, 1920, 1080))
-	cl.Draw(img, State{Progress: 0.4}) // the scaled copies are made once
+	lay := LayoutFor(1920, 1080, false)
+	cl.Draw(img, lay, State{Progress: 0.4}) // the scaled copies are made once
 	begin := time.Now()
 	const n = 20
 	for i := 1; i <= n; i++ {
-		cl.Draw(img, State{Progress: 0.4, Elapsed: time.Duration(i) * 100 * time.Millisecond})
+		cl.Draw(img, lay, State{Progress: 0.4, Elapsed: time.Duration(i) * 100 * time.Millisecond})
 	}
 	per := time.Since(begin) / n
 	t.Logf("one frame of the character at 1920x1080: %v", per)
@@ -450,19 +494,30 @@ func TestDumpPreview(t *testing.T) {
 		{"p040-small", 640, 360, State{Progress: 0.4, Elapsed: 2300 * time.Millisecond}, step},
 		{"indeterminate", 1280, 720, State{Indeterminate: true, Elapsed: 1200 * time.Millisecond}, "正在启动模拟器…"},
 	}
-	s := NewScreen()
+	// an instance set to portrait (ModAVD/ModAVD#364): its window starts landscape and turns once Android has booted
+	portraitShots := []shot{
+		{"portrait-p040-854x480", 854, 480, State{Progress: 0.4, Elapsed: 2300 * time.Millisecond}, step},
+		{"portrait-p040-480x854", 480, 854, State{Progress: 0.4, Elapsed: 2300 * time.Millisecond}, step},
+		{"portrait-p080-720x1280", 720, 1280, State{Progress: 0.8, Elapsed: 3100 * time.Millisecond}, step},
+		{"portrait-done-410-480x854", 480, 854, State{Progress: 1, Elapsed: 4400 * time.Millisecond, Done: true, DoneFor: 410 * time.Millisecond}, "准备好了"},
+	}
 	meta := map[string]any{}
-	for _, sh := range shots {
-		sh.st.Step = sh.step
-		img, labels := frame(t, s, sh.w, sh.h, sh.st)
-		var b bytes.Buffer
-		if err := png.Encode(&b, img); err != nil {
-			t.Fatal(err)
+	for _, set := range []struct {
+		s     Screen
+		shots []shot
+	}{{NewScreen(false), shots}, {NewScreen(true), portraitShots}} {
+		for _, sh := range set.shots {
+			sh.st.Step = sh.step
+			img, labels := frame(t, set.s, sh.w, sh.h, sh.st)
+			var b bytes.Buffer
+			if err := png.Encode(&b, img); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, sh.name+".png"), b.Bytes(), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			meta[sh.name] = map[string]any{"labels": labels, "fade": Fade(sh.st)}
 		}
-		if err := os.WriteFile(filepath.Join(dir, sh.name+".png"), b.Bytes(), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		meta[sh.name] = map[string]any{"labels": labels, "fade": Fade(sh.st)}
 	}
 	j, _ := json.MarshalIndent(meta, "", " ")
 	if err := os.WriteFile(filepath.Join(dir, "labels.json"), j, 0o644); err != nil {

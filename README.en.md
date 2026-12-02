@@ -232,7 +232,7 @@ AUTO-MAS currently prefers the packaged CLI, which preserves the selected preset
 
 ### Import games from MuMu or LDPlayer
 
-Open More actions on the target instance, choose Import games from an emulator, then select the source and games. Selecting a game includes its APKs and OBB files. Expand Android/data to choose resource files or folders. Leave accounts, saves and settings unchecked. Exit the game on both devices during import. You can shut down the source afterward. If LDPlayer 14 and 9 are both installed, the importer uses 14.
+Open More actions on the target instance, choose Import games from an emulator, then select the source and games. Selecting a game includes its APKs and OBB files. Expand Android/data: the files and folders you tick are copied as they are (game resources are usually in files; some games keep saves there too). Login state and saves or settings stored inside the app itself cannot be moved, so sign in again after importing. Exit the game on both instances during import. You can shut down the source afterward. If LDPlayer 14 and 9 are both installed, the importer uses 14.
 
 The Chinese official release of Arknights 2.7.91 stores downloaded resources in `files/Bundles`. For example, to copy from LDPlayer instance 1 to running ModAVD instance 2, run `modavd import-game ldplayer 1 2 com.hypergryph.arknights --data files/Bundles`. Use `mumu` for a MuMu source.
 
