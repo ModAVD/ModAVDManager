@@ -1111,6 +1111,64 @@ func TestOverlayMachineLifecycle(t *testing.T) {
 	}
 }
 
+// ModAVD/ModAVD#383: with the bar of its start published, the cover shows that bar from the launch on (no indeterminate
+// stretch while the emulator starts, Android boots or the setup has not said anything yet), the stage still names what
+// is being done, the bar never reads 100 % before the instance is ready, and the caps and the end are as before.
+func TestOverlayMachineShowsTheStartBar(t *testing.T) {
+	t0 := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	om := newOverlayMachine(t0)
+	at := func(s float64) time.Time { return t0.Add(time.Duration(s * float64(time.Second))) }
+	look := func(s float64, bar int, f func(*overlayIn)) overlayOut {
+		in := overlayIn{Now: at(s), QemuFound: true, StartHeld: true, WatchAlive: true, Tracked: true, Progress: bar}
+		if f != nil {
+			f(&in)
+		}
+		return om.Next(in)
+	}
+	last := -1.0
+	for _, c := range []struct {
+		s     float64
+		bar   int
+		stage string
+		f     func(*overlayIn)
+	}{
+		{0.5, progressLaunch, "launch", func(in *overlayIn) { in.QemuFound = false }},
+		{3, 180, "launch", nil},
+		{12, 420, "android", func(in *overlayIn) { in.Answered = true }},
+		{24, progressBooted, readyStepBoot, func(in *overlayIn) {
+			in.Answered, in.Booted, in.Setup = true, true, bootSetupState{Step: readyStepBoot}
+		}},
+		// the setup's own percentage (40) is not what the cover shows: the start's bar is
+		{25, progressTune, "tune", func(in *overlayIn) {
+			in.Answered, in.Booted, in.Setup = true, true, bootSetupState{Step: "tune", Progress: 40}
+		}},
+		{26, progressTotal, readyStepSDCard, func(in *overlayIn) { // a bar at the total before ready reads below it
+			in.Answered, in.Booted, in.Setup = true, true, bootSetupState{Step: readyStepSDCard, Progress: 95}
+		}},
+	} {
+		o := look(c.s, c.bar, c.f)
+		want := float64(min(c.bar, progressTotal-1)) / progressTotal
+		if o.Exit || o.Release || o.Stage != c.stage || o.Percent != want || o.Percent < last || o.Percent >= 1 {
+			t.Fatalf("at %.1f s (bar %d): %+v, want stage %s at %.3f", c.s, c.bar, o, c.stage, want)
+		}
+		last = o.Percent
+	}
+	o := look(27, progressTotal-1, func(in *overlayIn) { in.Answered, in.Booted, in.Setup = true, true, bootSetupState{Ready: true} })
+	if !o.Release || !o.Done || o.Percent != 1 || o.Stage != "ready" {
+		t.Fatalf("ready: %+v", o)
+	}
+
+	// the cap still gives the windows back, whatever the bar says
+	om = newOverlayMachine(t0)
+	withVar(t, &overlayHardCap, func() time.Duration { return 10 * time.Second })
+	if o := look(11, 400, func(in *overlayIn) { in.Answered = true }); !o.Release || o.Percent != 1 || o.Note == "" {
+		t.Fatalf("past the cap: %+v", o)
+	}
+	if startBarFraction(-5) != 0 || startBarFraction(progressTotal+1) >= 1 {
+		t.Error("startBarFraction out of range")
+	}
+}
+
 // The show of the eruption is as long as the artwork's eruption and its fade.
 func TestOverlayDoneShowCoversTheEruption(t *testing.T) {
 	if overlayDoneShow < bootscreen.EruptionLength() || overlayDoneShow > bootscreen.EruptionLength()+time.Second {

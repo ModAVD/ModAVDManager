@@ -110,7 +110,11 @@ type InstanceInfo struct {
 	// SetupUnfinished: status is online only because the 60 s passed while a start was still setting the boot up; it
 	// names the step that is still running (as SetupStep). "" otherwise.
 	SetupUnfinished string `json:"setup_unfinished"`
-	PID             int    `json:"pid"`
+	// BootProgress: while a start boots or sets up the instance (or its execution bridge task goes on) and status is not
+	// online, the bar of that start, per mille (0–999, never going back): the very Done of its Progress, from the launch
+	// to the end of the setup, the same the boot screen on the emulator's window shows. 0 otherwise.
+	BootProgress int `json:"boot_progress"`
+	PID          int `json:"pid"`
 	// StartedAt is the qemu process start, local time RFC 3339 ("2026-10-28T15:04:05+01:00").
 	StartedAt string `json:"started_at"`
 	// StartedAtMS is the same moment in Unix milliseconds; 0 when not running.

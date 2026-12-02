@@ -985,6 +985,9 @@ type overlayIn struct {
 	WatchAlive bool
 	Setup      bootSetupState // only meaningful once Booted
 	BridgeBoot *bridgeBootState
+	// Progress: the bar of the start of this round (bootprogress.go), per mille; 0 when it has published none. The cover
+	// shows it, so it says what the caller's bar says (ModAVD/ModAVD#383).
+	Progress int
 }
 
 // overlayOut is what the overlay does about it.
@@ -1114,7 +1117,7 @@ func (om *overlayMachine) Next(in overlayIn) overlayOut {
 		om.doneAt = in.Now
 		return overlayOut{Release: true, Done: true, Percent: 1, Stage: "ready", Decided: true}
 	case in.Booted && in.Setup.Step != "" && in.Setup.Step != readyStepBoot:
-		// the setup says how far it is: the bar is that percentage
+		// the setup says how far it is: the bar is that percentage (when the start published none)
 		out.Percent, out.Stage = float64(min(max(in.Setup.Progress, 0), 100))/100, in.Setup.Step
 	case in.Booted:
 		out.Percent, out.Stage = -1, readyStepBoot // no record yet: nothing reliable to show
@@ -1123,8 +1126,18 @@ func (om *overlayMachine) Next(in overlayIn) overlayOut {
 	default:
 		out.Percent, out.Stage = -1, "launch"
 	}
+	// the start's own bar, from the launch to the end of the setup: the stage still says what is being done (a cap that
+	// gave the windows back shows a full bar with its note)
+	if in.Progress > 0 && !out.Release {
+		out.Percent = startBarFraction(in.Progress)
+	}
 	om.lastStage = out.Stage
 	return out
+}
+
+// startBarFraction is a start's bar (per mille) as the cover's 0–1, below 1 until the instance is ready.
+func startBarFraction(done int) float64 {
+	return float64(min(max(done, 0), progressTotal-1)) / progressTotal
 }
 
 // overlayCapPassed: the look is past a cap of the boot (Next's switch below): the setup's 60 s (Setup.Unfinished

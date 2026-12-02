@@ -223,14 +223,17 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	if info.Busy == "" && closing {
 		info.Busy = "stopping"
 	}
+	if info.Status != StatusOnline {
+		info.BootProgress = min(m.startBar(i, startHeld), progressTotal-1)
+	}
 	// "creating" overrides what the boots of that setup look like from outside
 	switch info.Creation {
 	case creationCreating:
 		info.Status, info.Busy = StatusCreating, "creating"
-		info.SetupStep, info.SetupProgress, info.SetupUnfinished = "", 0, ""
+		info.SetupStep, info.SetupProgress, info.SetupUnfinished, info.BootProgress = "", 0, "", 0
 	case creationFailed:
 		info.Status = StatusCreateFailed
-		info.SetupStep, info.SetupProgress, info.SetupUnfinished = "", 0, ""
+		info.SetupStep, info.SetupProgress, info.SetupUnfinished, info.BootProgress = "", 0, "", 0
 	}
 
 	cfg := InstanceConfig{MemoryMB: avd.MemoryFor(m.Root, i), FPS: in.FPS(), Resolution: in.Resolution()}

@@ -47,7 +47,13 @@ type bridgeBoot struct {
 	lock    *host.FileLock // bridgeBootLock, from the first restart on
 	forward func(Progress)
 	overlay *overlayHandle
+	// prep: the first boot is known to be followed by the bridge's install and a restart (bridgePrepLaunch), so it gets
+	// only bridgePrepShare of the bar and the boots after it have room to go on
+	prep bool
 }
+
+// bridgePrepShare: the part of the task's bar (per mille) a first boot that only prepares the bridge's install spreads over.
+const bridgePrepShare = 500
 
 // ownsBridgeTask: a start with opt has a startup task of its own when it wants the bridge. Not a boot watch, not
 // `modavd bridge` (bridgeLocked), not a boot inside a task (bridgeBoot), and not a create's setup: that has its own
@@ -81,13 +87,17 @@ func (b *bridgeBoot) publish() {
 }
 
 // progress is the Progress of the task's boots, put on one bar for the whole task (the boot screen, status and the
-// caller read it; ModAVD/ModAVD#383). The first boot keeps its own values. The bridge's step holds the bar where it is
-// (the script says nothing about how far it is). A boot after a restart spreads over the rest of the bar from where
-// the restart put it. A boot's "done" is not the task's: the bar stays below 100 % until finish.
+// caller read it; ModAVD/ModAVD#383). The first boot keeps its own values, or spreads over the first bridgePrepShare
+// when it is known to be followed by a restart (prep). The bridge's step holds the bar where it is (the script says
+// nothing about how far it is). A boot after a restart spreads over the rest of the bar from where the restart put it.
+// A boot's "done" is not the task's: the bar stays below 100 % until finish.
 func (b *bridgeBoot) progress(p Progress) {
 	step, msg, done := p.Step, p.Message, min(max(p.Done, 0), progressTotal)
-	if b.state.Restarting {
+	switch {
+	case b.state.Restarting:
 		done = b.from + (progressTotal-1-b.from)*done/progressTotal
+	case b.prep:
+		done = done * bridgePrepShare / progressTotal
 	}
 	switch {
 	case step == "bridge":

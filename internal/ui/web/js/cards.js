@@ -247,8 +247,10 @@ function updateCard(c, inst) {
       : v.kind === 'disk-trim' ? t('正在触发磁盘回收…') : v.kind === 'disk-compact' ? t('正在整理磁盘…') : v.kind === 'clone' ? t('正在复制实例…') : t('正在开机…'));
     setText(c.progMsg, msg);
     setText(c.lmsg, msg);
-    // the store's jobs report no percentage while they run (done 0 of 1000): an indeterminate bar, not a stuck 0%
-    const n = store ? null : cp ?? pct(p);
+    // the store's jobs report no percentage while they run (done 0 of 1000): an indeterminate bar, not a stuck 0%.
+    // A start this page did not run (the CLI, AUTO-MAS): the bar that start published (boot_progress), as the boot screen shows it.
+    const own = store ? null : cp ?? pct(p);
+    const n = own ?? (v.key === 'starting' && inst.boot_progress > 0 ? Math.min(inst.boot_progress, 999) / 10 : null);
     for (const [bar, fill] of [[c.progBar, c.progFill], [c.lbar, c.lfill]]) {
       bar.classList.toggle('indet', n == null);
       fill.style.width = n == null ? '' : n.toFixed(1) + '%';

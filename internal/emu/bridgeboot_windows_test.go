@@ -375,6 +375,42 @@ func TestBridgeTaskProgressIsOneBar(t *testing.T) {
 		release()
 	})
 
+	// ModAVD/ModAVD#383: a first boot known to be followed by the bridge's install and a restart (a headless prep boot)
+	// spreads over the first half only, so the boot after the restart has room; the bar still never goes back.
+	t.Run("a prep boot leaves room for the restart", func(t *testing.T) {
+		var seen []Progress
+		task, release := holdBridgeTask(t, m, index, bridgeBootState{Step: "launch"})
+		task.prep = true
+		task.forward = func(p Progress) { seen = append(seen, p) }
+		for _, p := range boot {
+			p.Total = progressTotal
+			task.progress(p)
+		}
+		if last := seen[len(seen)-1]; last.Step != readyStepBoot || last.Done != progressIme*bridgePrepShare/progressTotal {
+			t.Errorf("the prep boot ended at %+v, want %d", last, progressIme*bridgePrepShare/progressTotal)
+		}
+		for _, p := range seen {
+			if p.Done >= bridgePrepShare {
+				t.Errorf("prep boot event %+v past its share %d", p, bridgePrepShare)
+			}
+		}
+		task.progress(Progress{Step: "bridge", Total: progressTotal})
+		if err := task.restart(); err != nil {
+			t.Fatal(err)
+		}
+		from := seen[len(seen)-1].Done
+		for _, p := range boot {
+			p.Total = progressTotal
+			task.progress(p)
+		}
+		if end := seen[len(seen)-1].Done; end-from < 300 {
+			t.Errorf("the boot after the restart moved the bar from %d to %d only", from, end)
+		}
+		task.finish(&StartResult{TotalSeconds: 1}, nil)
+		check(t, seen)
+		release()
+	})
+
 	t.Run("a step that says 100 is not the task's end", func(t *testing.T) {
 		var seen []Progress
 		task, release := holdBridgeTask(t, m, index, bridgeBootState{Step: "launch"})
@@ -432,11 +468,11 @@ func TestStatusOfBridgeTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	if in := infoOf(t, m, i, nil); in.Status != StatusStarting || in.Busy != "starting" || in.SetupStep != "bridge-restart" ||
-		in.SetupProgress != task.state.Done*100/progressTotal || in.Running {
+		in.SetupProgress != task.state.Done*100/progressTotal || in.Running || in.BootProgress != task.state.Done {
 		t.Errorf("between the boots: %+v", in)
 	}
 	release()
-	if in := infoOf(t, m, i, nil); in.Status != StatusOffline || in.SetupStep != "" || in.Busy != "" {
+	if in := infoOf(t, m, i, nil); in.Status != StatusOffline || in.SetupStep != "" || in.Busy != "" || in.BootProgress != 0 {
 		t.Errorf("after the task: %+v", in)
 	}
 }
@@ -489,6 +525,10 @@ func TestStartBridgeTaskKeepsBootProgress(t *testing.T) {
 	if atTune.Status != StatusStarting || atTune.SetupStep != "tune" || atTune.SetupProgress <= 0 ||
 		atTune.SetupProgress > readyAfterBootMax {
 		t.Errorf("status at tune: %+v", atTune)
+	}
+	// ModAVD/ModAVD#383: status (the viewer's boot screen) shows the very bar the caller got
+	if atTune.BootProgress != seen[tune].Done {
+		t.Errorf("status bar at tune %d, the caller's %d", atTune.BootProgress, seen[tune].Done)
 	}
 	if res.Instance.Status != StatusOnline {
 		t.Errorf("result: %+v", res.Instance)

@@ -275,6 +275,8 @@ func (r *overlayRun) poll(ctx context.Context, om *overlayMachine, quit func()) 
 			WatchAlive: !r.watchGone.Load(), Tracked: r.roundTracked()}
 		if task, ok := r.m.readBridgeBoot(r.i); ok && task.Round == r.round {
 			in.BridgeBoot = &task
+		} else if bar, ok := r.m.readBootProgress(r.i); ok && bar.Round == r.round {
+			in.Progress = bar.Done
 		}
 		if found && booted {
 			in.Setup = r.m.bootSetupOf(r.i, q, startHeld, now, snap.guestBootID, r.round)
