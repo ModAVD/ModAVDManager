@@ -605,9 +605,9 @@ test('cards mark an instance that has the Google Play Store', async () => {
 });
 
 // ModAVD/ModAVD#305, #315: the marks after the name are single-glyph blocks (the rule is written in cards.js): at most
-// one capital letter or one icon, no words; the meaning is in title and aria-label. The proxy mark is the split arrow
+// one capital letter or one icon, no words; the meaning is in title and aria-label. The proxy mark is the cat head
 // alone, and looks like the other marks unless something is wrong.
-test('the proxy mark is a split-arrow button without words; only a problem gives it a state colour', async () => {
+test('the proxy mark is a cat-head button without words; only a problem gives it a state colour', async () => {
   const opened = [];
   let mark = { tone: 'ok', text: '已生效：2 个应用 → socks5://10.0.2.2:7890' };
   const h = await settingsHarness({ markOf: () => mark, openProxy: i => opened.push(i) });
@@ -616,7 +616,7 @@ test('the proxy mark is a split-arrow button without words; only a problem gives
   assert.equal(c.pmark.hidden, false);
   assert.equal(c.pmark.className, 'pmark', 'working: no state colour, like the other marks');
   assert.equal(c.pmark.textContent, '', 'no words in the mark');
-  assert.equal(c.pmark.childNodes.length, 1, 'the split-arrow icon only');
+  assert.equal(c.pmark.childNodes.length, 1, 'the cat-head icon only');
   const tip = '按应用走代理：已生效：2 个应用 → socks5://10.0.2.2:7890';
   assert.equal(c.pmark.title, tip);
   assert.equal(c.pmark.getAttribute('aria-label'), tip);

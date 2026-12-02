@@ -148,7 +148,7 @@ function makeCard(i) {
   // The marks after the instance name are single-glyph blocks. The rule (the styles are in app.css, with the same text):
   //  - A mark is an 18px square with exactly one capital letter (10px cap height, 4px above and 4px below at 1x) or one
   //    12px icon in it. No words, no second letter; what it means goes in its title and aria-label.
-  //  - Today: split arrow (one line that forks into two arrows) = 按应用走代理, G = Google Play 商店, K = KernelSU,
+  //  - Today: cat head = 按应用走代理, G = Google Play 商店, K = KernelSU,
   //    monitor with a slash = 无头 (headless).
   //  - Order: marks that are always there come first; marks that come and go with the run state come last, so one
   //    appearing never pushes the others.
@@ -161,12 +161,12 @@ function makeCard(i) {
   //    always shows it (it has a status column). 诊断模式 is on the name's hover text in the card view.
   //  - The card view is the title and one config line. A new state is another single-glyph block or a hover text, not a
   //    word and not a line; the label showing or not never changes the card's height.
-  //  - The split arrow (pmark) is a single-glyph block too: an icon-only button that opens the 按应用走代理 dialog. It is
+  //  - The cat head (pmark) is a single-glyph block too: an icon-only button that opens the 按应用走代理 dialog. It is
   //    the only mark that is clickable and the only one that can carry a state colour, and only when something is wrong:
   //    it looks like the other marks while the proxy works (tone ok) or has nothing to report yet (tone info), and takes
   //    tone-warn / tone-err when the guest says part of it does not work.
   // 按应用走代理 is on: the mark opens its dialog (title and aria-label are set in updateCard)
-  c.pmark = btn('pmark', icon('split'), () => openProxy(i), { hidden: true });
+  c.pmark = btn('pmark', icon('cat'), () => openProxy(i), { hidden: true });
   // the Google Play Store is in (InstanceInfo.play_store): a mark only; adding and removing it are in 更多操作
   const store = t('已装 Google Play 商店');
   c.smark = h('span', { class: 'smark', role: 'img', title: store, 'aria-label': store, hidden: true, text: 'G' });
@@ -389,7 +389,7 @@ function menuItems(c) {
     { label: t('打开目录'), icon: 'folder', run: () => A.openFolder('instance', i) },
     { sep: true },
     { label: t('设置…'), icon: 'sliders', disabled: fresh, run: () => openSettings(i) },
-    { label: t('按应用走代理…'), icon: 'split', disabled: fresh, run: () => openProxy(i) },
+    { label: t('按应用走代理…'), icon: 'cat', disabled: fresh, run: () => openProxy(i) },
     { label: t('删除…'), icon: 'trash', danger: true, disabled: running || busy, hint: running || busy ? t('先关机') : '', run: () => openDelete(i) },
   ];
 }

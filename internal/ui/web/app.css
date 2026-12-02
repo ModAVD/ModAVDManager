@@ -606,14 +606,14 @@ button { -webkit-tap-highlight-color: transparent; }
    built (the same text is there).
    Every mark is a single-glyph block: 18px square, with exactly one capital letter (10px cap height, 4px above and 4px
    below at 1x) or one 12px icon (3px around it) in it. No words and no second letter; what a mark means goes in its
-   title and aria-label. Today: split arrow (a line that forks into two arrows) = 按应用走代理, G = Google Play 商店,
+   title and aria-label. Today: cat head = 按应用走代理, G = Google Play 商店,
    K = KernelSU, monitor with a slash = 无头 (headless).
    Always-there marks come first, marks that follow the run state come last, so one appearing never pushes the others.
    In the card view they are at the right end of the title line. The card view does not write 运行中 or 已关机 (the
    screen and the power button say it): the status label shows only for the states in between and the failed ones, and
    for the other two it is for screen readers only (.pill-quiet).
    The card view is the title and one config line: a new state is another single-glyph block or a hover text, not a word
-   and not a line. The split arrow is the only mark that is a button (it opens the proxy dialog) and the only one that
+   and not a line. The cat head is the only mark that is a button (it opens the proxy dialog) and the only one that
    can have a state colour (--tb / --tf from .tone-*), and only when something is wrong (tone-warn, tone-err): while the
    proxy works it looks like the others; the others are static. */
 .pmark, .smark, .kmark, .hmark {
