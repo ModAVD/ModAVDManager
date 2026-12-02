@@ -43,11 +43,22 @@ test('a pick made while the back end was asked is not overwritten by the old cop
 });
 
 test('nothing anywhere: system, nothing written', async () => {
-  for (const local of [null, '', 'blue']) {
+  // 'system' in the copy is no choice to move: the page writes it there on any first load, and moving it would mark the
+  // back end as saved, so a 浅色 / 深色 kept in another profile could never be moved afterwards
+  for (const local of [null, '', 'blue', 'system']) {
     const b = backEnd(null);
     assert.equal(await syncTheme({ ...b, local }), 'system');
     assert.deepEqual(b.puts, [], String(local));
   }
+});
+
+test('a first load in one profile does not block moving a real choice from another', async () => {
+  const b = backEnd(null);
+  assert.equal(await syncTheme({ ...b, local: null }), 'system'); // the page now copies 'system'
+  assert.equal(await syncTheme({ ...b, local: 'system' }), 'system'); // reloaded
+  assert.deepEqual(b.puts, []);
+  assert.equal(await syncTheme({ ...b, local: 'dark' }), 'dark'); // the other profile, with an old choice
+  assert.deepEqual(b.puts, ['dark']);
 });
 
 test('a back end that cannot be asked leaves what is shown', async () => {
