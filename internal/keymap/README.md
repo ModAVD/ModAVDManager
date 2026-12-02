@@ -49,18 +49,20 @@
 
 ## 手动导入厂商方案
 
-在管理器中点「导入厂商方案」，选择原始文件，填写源游戏画面的宽高和旋转角度。预览会列出逐项转换结果。导入使用同一份文件和参数。部分转换需要确认，导入副本默认为停用，`vendorOrigin` 会保存省略操作的编号和原因。应用包名用于分类，导入采用工作位置和 ModAVD 的提示样式。
+在管理器中点「导入厂商方案」，选择原始文件，填写源画面的旋转角度。雷电方案从文件读取宽高，MuMu 方案需手填原始宽高。预览会列出逐项转换结果。导入使用同一份文件和参数。部分转换需要确认，导入副本默认为停用，`vendorOrigin` 会保存省略操作的编号和原因。应用包名用于分类，导入采用工作位置和 ModAVD 的提示样式。雷电受控导出验证了提示偏移会移动标签，客体触摸位置只在一个像素内变化。
 
 | 文件格式 | 可转换的操作 |
 | --- | --- |
-| 雷电 JSON KMP | 版本字段为 0 的自定义方案，需要确切包名和旋转角度为 0 的固定横屏画面。参考宽高必须与文件相符。使用标准键盘设置时，三点原地曲线上的普通数字键可转换为按住触摸。受控导出和按住测试使用雷电 14.0.39.0。 |
+| 雷电 JSON KMP | 版本字段为 0 的自定义方案，需要确切包名和旋转角度为 0 的固定横屏画面。手填宽高必须与文件相符。使用标准键盘设置时，三点原地曲线上的普通字母键、数字主键盘和空格可转换为按住触摸。在雷电 14.0.39.0 上受控验证了 Q、W、空格、1 和 2 的按住行为。 |
 | 包含 `info`、`keymaps` 和 `param` 的 MuMu JSON | 可预览识别到的操作。操作行为还需在来源端验证。 |
+
+导入字母和数字时，需要确认源与目标都使用美式 QWERTY 键位。命令行选项为 `--keyboard-layout us-qwerty`。空格可直接转换。
 
 文件格式不足以确定已安装的模拟器版本，预览会标为来源版本未知。KMP 中的宏、移动曲线、组合键和其他操作不进入候选方案。转换只读取文件。
 
 命令行从标准输入读取源文件。导入时使用与预览相同的参考画面选项。
 
 ```text
-modavd keymap preview-import --vendor ldplayer --width 1280 --height 720 --rotation 0
-modavd keymap import 1 --expect-revision 0 --vendor ldplayer --width 1280 --height 720 --rotation 0 --allow-partial
+modavd keymap preview-import --vendor ldplayer --rotation 0 --keyboard-layout us-qwerty
+modavd keymap import 1 --expect-revision 0 --vendor ldplayer --rotation 0 --keyboard-layout us-qwerty --allow-partial
 ```

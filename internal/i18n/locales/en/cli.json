@@ -571,5 +571,6 @@
   "源方案画面宽度": "Source display width",
   "源方案画面高度": "Source display height",
   "源方案画面旋转角度": "Source display rotation",
-  "确认只导入可转换的厂商操作": "Import only supported vendor controls"
+  "确认只导入可转换的厂商操作": "Import only supported vendor controls",
+  "确认源和目标使用美式 QWERTY 键盘布局": "Confirm that the source and target use the US-QWERTY keyboard layout"
 }

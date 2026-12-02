@@ -892,3 +892,61 @@ test('offline keymap creates, duplicates, renames, and deletes profiles only on 
   main.close();
   assert.equal(main.closed, true);
 });
+
+test('vendor keymap previews an LD reference and confirms partial import', async () => {
+  const requests = [];
+  const r = { dialogs: [], errors: [], toasts: [] };
+  let imported;
+  const { mod } = await load('keymap-vendor.js', {
+    'api.js': { api: { post: async (route, body) => {
+      requests.push([route, body]);
+      const params = new URLSearchParams(route.split('?')[1]);
+      const permitted = params.get('keyboardLayout') === 'us-qwerty';
+      if (route.startsWith('/api/keymap/vendor-preview?')) {
+        return { source: 'ldplayer', family: 'ldplayer-keyboard-mappings-json', partial: true,
+          viewport: { width: 1280, height: 720, rotation: 0 },
+          candidate: permitted ? { profiles: [{}] } : undefined,
+          rows: [{ row: 1, kind: 'ClassKeyboardCurve', key: 'Digit1', supported: permitted,
+            reason: 'keyboard_layout_required' }] };
+      }
+      return { revision: 12 };
+    } } },
+    'dom.js': dom,
+    'i18n.js': { t: (text, vars) => text.replace(/\{(\w+)\}/g, (token, name) => vars?.[name] ?? token) },
+    'ui.js': dialogs(r),
+  }, { Blob });
+  mod.openVendorKeymapImport('/api/instances/1/keymap', 11, doc => { imported = doc; });
+  const dialog = r.dialogs[0];
+  const controls = all(dialog.options.body);
+  const inputs = type => controls.filter(el => el.type === type);
+  const [vendor, rotation] = controls.filter(el => el.tagName === 'SELECT');
+  vendor.value = 'ldplayer';
+  rotation.value = '0';
+  await vendor.dispatch('change');
+  assert.ok(controls.filter(el => el.tagName === 'LABEL' &&
+    all(el).some(input => input.type === 'number')).every(el => el.hidden));
+  inputs('file')[0].files = [new Blob(['fixture'])];
+  await inputs('file')[0].dispatch('change');
+  const { left: preview, ok: apply } = dialog.options.actions;
+  await preview.dispatch('click');
+  assert.equal(apply.disabled, true);
+  assert.ok(controls.some(el => el.textContent.includes('源画面 1280 × 720')));
+  assert.equal(requests.length, 1);
+  const [qwerty, partial] = inputs('checkbox');
+  qwerty.checked = true;
+  await inputs('file')[0].dispatch('change');
+  assert.equal(qwerty.checked, false);
+  qwerty.checked = true;
+  await qwerty.dispatch('change');
+  await preview.dispatch('click');
+  assert.equal(apply.disabled, true);
+  partial.checked = true;
+  await partial.dispatch('change');
+  assert.equal(apply.disabled, false);
+  await apply.dispatch('click');
+  const [route, bytes] = requests[2];
+  assert.equal(route, '/api/instances/1/keymap/import?vendor=ldplayer&rotation=0&keyboardLayout=us-qwerty&revision=11&allowPartial=1');
+  assert.equal(bytes, requests[1][1]);
+  assert.equal(await bytes.text(), 'fixture');
+  assert.equal(imported.revision, 12);
+});

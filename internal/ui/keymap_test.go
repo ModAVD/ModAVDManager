@@ -113,10 +113,11 @@ func TestVendorKeymapPreviewAndImport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const query = "vendor=ldplayer&width=1280&height=720&rotation=0"
+	const query = "vendor=ldplayer&rotation=0&keyboardLayout=us-qwerty"
 	var preview keymap.VendorPreview
 	expect(t, h.do("POST", "/api/keymap/vendor-preview?"+query, data), 200, &preview)
-	if preview.Candidate == nil || !preview.Partial || !preview.Rows[0].Supported {
+	if preview.Candidate == nil || !preview.Partial || !preview.Rows[0].Supported ||
+		preview.Viewport == nil || preview.Viewport.Width != 1280 || preview.Viewport.Height != 720 {
 		t.Fatalf("missing preview or conversion report: %+v", preview)
 	}
 	const route = "/api/instances/1/keymap"

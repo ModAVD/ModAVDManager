@@ -84,7 +84,11 @@ func validateProfiles(profiles []Profile, uniqueNames bool) error {
 
 func validViewport(v Viewport) bool {
 	return v.DisplayID == 0 && v.Width > 0 && v.Height > 0 && v.Width <= 16384 && v.Height <= 16384 &&
-		slices.Contains([]int{0, 90, 180, 270}, v.Rotation)
+		validRotation(v.Rotation)
+}
+
+func validRotation(degrees int) bool {
+	return slices.Contains([]int{0, 90, 180, 270}, degrees)
 }
 
 func (p Profile) validateBindings(field string) error {

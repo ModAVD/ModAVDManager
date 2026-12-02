@@ -54,7 +54,7 @@ func (s *server) handleKeymapDraftExport(w http.ResponseWriter, r *http.Request)
 
 func parseKeymapVendor(r *http.Request) (keymap.VendorPreview, error) {
 	q := r.URL.Query()
-	opts, err := keymap.ParseVendorOptions(q.Get("vendor"), q.Get("width"), q.Get("height"), q.Get("rotation"))
+	opts, err := keymap.ParseVendorOptions(q.Get("vendor"), q.Get("width"), q.Get("height"), q.Get("rotation"), q.Get("keyboardLayout"))
 	if err != nil {
 		return keymap.VendorPreview{}, err
 	}

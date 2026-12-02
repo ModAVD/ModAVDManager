@@ -9,7 +9,7 @@ import (
 
 var keymapCommand = &command{
 	name:     "keymap",
-	args:     "version | validate [--exchange] | get <i> | save <i> --expect-revision N | import <i> --expect-revision N | replace <i> --expect-revision N --profile ID | undo-replace <i> --expect-revision N | export <i> [--profile ID] | preview-import --vendor ID --width W --height H --rotation R",
+	args:     "version | validate [--exchange] | get <i> | save <i> --expect-revision N | import <i> --expect-revision N | replace <i> --expect-revision N --profile ID | undo-replace <i> --expect-revision N | export <i> [--profile ID] | preview-import --vendor ID [--width W --height H] --rotation R [--keyboard-layout us-qwerty]",
 	summary:  "管理实例的按键方案",
 	details:  "get 读取实例文件。save 从标准输入读入完整草稿，import 从标准输入读入原生交换文件并添加独立副本。replace 替换指定方案并保留一次撤销，undo-replace 恢复方案。export 导出方案。validate 校验标准输入，--exchange 校验原生交换文件。命令输出 UTF-8 JSON。preview-import 预览厂商方案。import 可用相同选项导入，部分转换须加 --allow-partial。",
 	posNames: []string{"操作", "实例编号"},
@@ -23,6 +23,7 @@ var keymapCommand = &command{
 		{"width", kindString, "W", "源方案画面宽度"},
 		{"height", kindString, "H", "源方案画面高度"},
 		{"rotation", kindString, "R", "源方案画面旋转角度"},
+		{"keyboard-layout", kindString, "us-qwerty", "确认源和目标使用美式 QWERTY 键盘布局"},
 		{"allow-partial", kindBool, "", "确认只导入可转换的厂商操作"},
 	},
 	dataOutput: true,
@@ -43,7 +44,7 @@ func runKeymap(c *cmdCtx) (any, error) {
 	writes := action == "save" || action == "import" || action == "replace" || action == "undo-replace"
 	profile := inv.strOpt("profile")
 	vendor := inv.isSet("vendor")
-	reference := inv.isSet("width") || inv.isSet("height") || inv.isSet("rotation")
+	reference := inv.isSet("width") || inv.isSet("height") || inv.isSet("rotation") || inv.isSet("keyboard-layout")
 	if (len(inv.pos) == 2) != needsInstance || inv.isSet("expect-revision") != writes ||
 		inv.isSet("exchange") && action != "validate" || inv.isSet("profile") && action != "export" && action != "replace" ||
 		(inv.isSet("profile") || action == "replace") && profile == "" ||
@@ -64,7 +65,7 @@ func runKeymap(c *cmdCtx) (any, error) {
 	var opts keymap.VendorOptions
 	if vendor {
 		var err error
-		opts, err = keymap.ParseVendorOptions(inv.strOpt("vendor"), inv.strOpt("width"), inv.strOpt("height"), inv.strOpt("rotation"))
+		opts, err = keymap.ParseVendorOptions(inv.strOpt("vendor"), inv.strOpt("width"), inv.strOpt("height"), inv.strOpt("rotation"), inv.strOpt("keyboard-layout"))
 		if err != nil {
 			return nil, err
 		}

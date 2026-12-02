@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -22,10 +23,35 @@ func readVendorTestFixture(t *testing.T, name string) []byte {
 
 func TestVendorPreviewLDPlayer(t *testing.T) {
 	data := readVendorTestFixture(t, "ldplayer-ordinary-click.kmp")
-	result, err := PreviewVendor(bytes.NewReader(data), VendorOptions{Source: VendorLDPlayer, Viewport: ldReference})
+	result, err := PreviewVendor(bytes.NewReader(data), VendorOptions{Source: VendorLDPlayer, Viewport: ldReference, KeyboardLayout: VendorUSQWERTY})
 	if err != nil || result.Candidate == nil || !result.Partial || len(result.Rows) != 2 ||
 		!result.Rows[0].Supported || result.Rows[1].Reason != VendorUnsupportedAction {
 		t.Fatalf("unexpected preview: %+v, %v", result, err)
+	}
+	opts, err := ParseVendorOptions("ldplayer", "", "", "0", "us-qwerty")
+	if err != nil {
+		t.Fatal(err)
+	}
+	derived, err := PreviewVendor(bytes.NewReader(data), opts)
+	if err != nil || !reflect.DeepEqual(derived, result) || derived.Viewport == nil || *derived.Viewport != ldReference {
+		t.Fatalf("file reference differs from explicit reference: %+v, %v", derived, err)
+	}
+	if _, err := ParseVendorOptions("ldplayer", "1280", "", "0", "us-qwerty"); err == nil {
+		t.Fatal("partial override was accepted")
+	}
+	if _, err := ParseVendorOptions("mumu", "", "", "0", ""); err == nil {
+		t.Fatal("MuMu preview did not require explicit dimensions")
+	}
+	opts.KeyboardLayout = ""
+	layoutPreview, err := PreviewVendor(bytes.NewReader(data), opts)
+	if err != nil || layoutPreview.Candidate != nil || layoutPreview.Rows[0].Reason != VendorLayoutRequired {
+		t.Fatalf("VK was converted without a layout confirmation: %+v, %v", layoutPreview, err)
+	}
+	spaceInput := strings.Replace(string(data), `"key": 49`, `"key": 32`, 1)
+	spaceResult, err := PreviewVendor(strings.NewReader(spaceInput), opts)
+	if err != nil || spaceResult.Candidate == nil ||
+		spaceResult.Candidate.Profiles[0].Bindings[0].Trigger.Code != "Space" {
+		t.Fatalf("Space required a positional layout: %+v, %v", spaceResult, err)
 	}
 	if _, err := result.Importable(false); err == nil {
 		t.Fatal("a partial preview applied without consent")
@@ -58,7 +84,7 @@ func TestVendorPreviewLDPlayer(t *testing.T) {
 
 func TestVendorPreviewRejectsAmbiguity(t *testing.T) {
 	input := string(readVendorTestFixture(t, "ldplayer-ordinary-click.kmp"))
-	opts := VendorOptions{Source: VendorLDPlayer, Viewport: ldReference}
+	opts := VendorOptions{Source: VendorLDPlayer, Viewport: ldReference, KeyboardLayout: VendorUSQWERTY}
 	for _, example := range []struct{ name, before, after string }{
 		{"bad point", `"x": 2500`, `"x": 25000`},
 		{"missing point", `"timing": 15`, `"unrecognized": 15`},
@@ -89,7 +115,7 @@ func TestVendorPreviewRejectsAmbiguity(t *testing.T) {
 		{"unknown mode", `"mouseScrollType": 0`, `"mouseScrollType": 0, "gestureOverride": true`, VendorUnsupportedOptions},
 		{"unknown profile option", `"version": 0`, `"version": 0, "modifierMode": 1`, VendorUnsupportedOptions},
 		{"search filter", `"version": 0`, `"version": 0, "search": "alternate"`, VendorUnsupportedOptions},
-		{"non-digit VK", `"key": 49`, `"key": 65`, VendorUnsupportedTrigger},
+		{"unsupported VK", `"key": 49`, `"key": 112`, VendorUnsupportedTrigger},
 		{"unrecognized row option", `"secondKey": 0`, `"secondKey": 0, "loop": true`, VendorUnsupportedOptions},
 	} {
 		t.Run(example.name, func(t *testing.T) {

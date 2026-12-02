@@ -29,22 +29,38 @@ const (
 	VendorUnsupportedOptions VendorReason = "unsupported_options"
 	VendorTriggerConflict    VendorReason = "trigger_conflict"
 	VendorUnverifiedBehavior VendorReason = "unverified_behavior"
+	VendorLayoutRequired     VendorReason = "keyboard_layout_required"
 )
 
+type VendorKeyboardLayout string
+
+const VendorUSQWERTY VendorKeyboardLayout = "us-qwerty"
+
 type VendorOptions struct {
-	Source   VendorSource
-	Viewport Viewport
+	Source         VendorSource
+	Viewport       Viewport
+	KeyboardLayout VendorKeyboardLayout
 }
 
-func ParseVendorOptions(source, width, height, rotation string) (VendorOptions, error) {
-	w, widthErr := strconv.Atoi(width)
-	h, heightErr := strconv.Atoi(height)
-	deg, rotationErr := strconv.Atoi(rotation)
-	viewport := Viewport{Width: w, Height: h, Rotation: deg}
-	if widthErr != nil || heightErr != nil || rotationErr != nil || !validViewport(viewport) {
+func ParseVendorOptions(source, width, height, rotation, layout string) (VendorOptions, error) {
+	deg, err := strconv.Atoi(rotation)
+	if err != nil || !validRotation(deg) {
 		return VendorOptions{}, invalid("viewport", "请提供有效的源方案参考画面")
 	}
-	return VendorOptions{Source: VendorSource(source), Viewport: viewport}, nil
+	opts := VendorOptions{Source: VendorSource(source), Viewport: Viewport{Rotation: deg}, KeyboardLayout: VendorKeyboardLayout(layout)}
+	if !validVendorLayout(opts) {
+		return VendorOptions{}, invalid("keyboardLayout", "不支持此厂商方案的键盘布局")
+	}
+	if opts.Source == VendorLDPlayer && width == "" && height == "" {
+		return opts, nil
+	}
+	w, widthErr := strconv.Atoi(width)
+	h, heightErr := strconv.Atoi(height)
+	opts.Viewport.Width, opts.Viewport.Height = w, h
+	if widthErr != nil || heightErr != nil || !validViewport(opts.Viewport) {
+		return VendorOptions{}, invalid("viewport", "请提供有效的源方案参考画面")
+	}
+	return opts, nil
 }
 
 type VendorOmission struct {
@@ -70,9 +86,16 @@ type VendorPreview struct {
 	Source        VendorSource `json:"source"`
 	Family        VendorFamily `json:"family"`
 	SourceVersion string       `json:"sourceVersion"`
+	Viewport      *Viewport    `json:"viewport,omitempty"`
 	Rows          []VendorRow  `json:"rows"`
 	Candidate     *Exchange    `json:"candidate,omitempty"`
 	Partial       bool         `json:"partial"`
+}
+
+type vendorProfile struct {
+	viewport    Viewport
+	application *Application
+	controls    []vendorControl
 }
 
 type vendorControl struct {
@@ -88,26 +111,35 @@ func PreviewVendor(r io.Reader, opts VendorOptions) (VendorPreview, error) {
 	if family == "" {
 		return VendorPreview{}, invalid("vendor", "不支持此厂商格式")
 	}
-	if !validViewport(opts.Viewport) {
+	if !validVendorLayout(opts) {
+		return VendorPreview{}, invalid("keyboardLayout", "不支持此厂商方案的键盘布局")
+	}
+	v := opts.Viewport
+	derive := opts.Source == VendorLDPlayer && v.Width == 0 && v.Height == 0 &&
+		v.DisplayID == 0 && validRotation(v.Rotation)
+	if !derive && !validViewport(v) {
 		return VendorPreview{}, invalid("viewport", "请提供有效的源方案参考画面")
 	}
 	var body vendorObject
 	if err := decode(r, &body); err != nil {
 		return VendorPreview{}, err
 	}
-	var controls []vendorControl
-	var app *Application
+	profile := vendorProfile{viewport: opts.Viewport}
 	var err error
 	switch opts.Source {
 	case VendorMuMu:
-		controls, err = parseMuMu(body)
+		profile.controls, err = parseMuMu(body)
 	case VendorLDPlayer:
-		controls, app, err = parseLDPlayer(body, opts.Viewport)
+		profile, err = parseLDPlayer(body, opts)
 	}
 	if err != nil {
 		return VendorPreview{}, err
 	}
-	return buildVendorPreview(opts, family, app, controls)
+	return buildVendorPreview(opts.Source, family, profile)
+}
+
+func validVendorLayout(opts VendorOptions) bool {
+	return opts.KeyboardLayout == "" || (opts.Source == VendorLDPlayer && opts.KeyboardLayout == VendorUSQWERTY)
 }
 
 func vendorFamily(source VendorSource) VendorFamily {
@@ -121,17 +153,20 @@ func vendorFamily(source VendorSource) VendorFamily {
 	}
 }
 
-func buildVendorPreview(opts VendorOptions, family VendorFamily, app *Application, controls []vendorControl) (VendorPreview, error) {
-	result := VendorPreview{Source: opts.Source, Family: family, SourceVersion: "unknown", Rows: make([]VendorRow, 0, len(controls))}
-	origin := VendorOrigin{Source: opts.Source, Family: family}
-	profile := Profile{ID: "vendor-import", Name: vendorName(opts.Source), Application: app, Viewport: opts.Viewport, Bindings: []Binding{}}
+func buildVendorPreview(source VendorSource, family VendorFamily, input vendorProfile) (VendorPreview, error) {
+	result := VendorPreview{Source: source, Family: family, SourceVersion: "unknown", Rows: make([]VendorRow, 0, len(input.controls))}
+	if validViewport(input.viewport) {
+		result.Viewport = &input.viewport
+	}
+	origin := VendorOrigin{Source: source, Family: family}
+	profile := Profile{ID: "vendor-import", Name: vendorName(source), Application: input.application, Viewport: input.viewport, Bindings: []Binding{}}
 	counts := make(map[string]int)
-	for _, control := range controls {
+	for _, control := range input.controls {
 		if control.key != "" {
 			counts[control.key]++
 		}
 	}
-	for i, control := range controls {
+	for i, control := range input.controls {
 		row := VendorRow{Row: i + 1, Kind: control.kind, Key: control.key, Reason: control.reason}
 		if control.action != nil {
 			if counts[control.key] > 1 {
@@ -194,7 +229,7 @@ func (o VendorOrigin) valid() bool {
 		}
 		previous = omission.Row
 		switch omission.Reason {
-		case VendorUnsupportedAction, VendorUnsupportedTrigger, VendorUnsupportedOptions, VendorTriggerConflict, VendorUnverifiedBehavior:
+		case VendorUnsupportedAction, VendorUnsupportedTrigger, VendorUnsupportedOptions, VendorTriggerConflict, VendorUnverifiedBehavior, VendorLayoutRequired:
 		default:
 			return false
 		}

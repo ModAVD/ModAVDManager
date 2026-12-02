@@ -58,5 +58,6 @@
   "源方案的宽高或方向与参考画面不符": "The source dimensions or orientation do not match the reference display",
   "无法识别此 MuMu JSON 方案": "Unrecognized MuMu JSON profile",
   "厂商操作缺少有效类型": "The vendor control is missing a valid type",
-  "厂商操作的位置无效": "The vendor control has an invalid position"
+  "厂商操作的位置无效": "The vendor control has an invalid position",
+  "不支持此厂商方案的键盘布局": "Unsupported keyboard layout for this vendor profile"
 }

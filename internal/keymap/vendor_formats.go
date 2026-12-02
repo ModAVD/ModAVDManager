@@ -107,26 +107,27 @@ func muMuKind(kind string) string {
 	}
 }
 
-func parseLDPlayer(body vendorObject, viewport Viewport) ([]vendorControl, *Application, error) {
+func parseLDPlayer(body vendorObject, opts VendorOptions) (vendorProfile, error) {
 	rows, rowsOK := body.arrays("keyboardMappings")
 	info, infoOK := body.object("configInfo")
 	config, configOK := body.object("keyboardConfig")
 	version, versionOK := info.integer("version")
 	if !rowsOK || !infoOK || !configOK || !versionOK || version != 0 || len(body) != 3 {
-		return nil, nil, invalid("vendor", "无法识别此雷电 KMP 方案")
+		return vendorProfile{}, invalid("vendor", "无法识别此雷电 KMP 方案")
 	}
-	application, err := ldPlayerReference(info, viewport)
+	sourceViewport, err := ldPlayerViewport(info, opts.Viewport)
 	if err != nil {
-		return nil, nil, err
+		return vendorProfile{}, err
 	}
-	standard := application != nil && ldPlayerStandard(config)
+	application := ldPlayerApplication(info)
+	standard := sourceViewport.Width != 0 && application != nil && ldPlayerStandard(config)
 	controls := make([]vendorControl, 0, len(rows))
 	for i, row := range rows {
 		field := "keyboardMappings[" + strconv.Itoa(i) + "]"
 		kind, classOK := row.text("class")
 		data, dataOK := row.object("data")
 		if !classOK || kind == "" || !dataOK {
-			return nil, nil, invalid(field, "厂商操作缺少有效类型")
+			return vendorProfile{}, invalid(field, "厂商操作缺少有效类型")
 		}
 		control := vendorControl{kind: ldKind(kind), reason: VendorUnsupportedAction}
 		vk, _ := data.integer("key")
@@ -134,17 +135,19 @@ func parseLDPlayer(body vendorObject, viewport Viewport) ([]vendorControl, *Appl
 		if kind == "ClassKeyboardCurve" {
 			point, curveReason, err := ldPlayerPoint(data, field)
 			if err != nil {
-				return nil, nil, err
+				return vendorProfile{}, err
 			}
 			switch {
 			case curveReason != "":
 				control.reason = curveReason
 			case !standard || len(row) != 2:
 				control.reason = VendorUnsupportedOptions
-			case control.key == "" || vk < '0' || vk > '9':
+			case control.key == "":
 				control.reason = VendorUnsupportedTrigger
 			case !ldPlayerOrdinary(data):
 				control.reason = VendorUnsupportedOptions
+			case control.key != "Space" && opts.KeyboardLayout != VendorUSQWERTY:
+				control.reason = VendorLayoutRequired
 			default:
 				control.reason = ""
 				control.action = &Action{Type: "hold", Point: point}
@@ -152,44 +155,53 @@ func parseLDPlayer(body vendorObject, viewport Viewport) ([]vendorControl, *Appl
 		}
 		controls = append(controls, control)
 	}
-	return controls, application, nil
+	return vendorProfile{viewport: sourceViewport, application: application, controls: controls}, nil
 }
 
-func ldPlayerReference(info vendorObject, viewport Viewport) (*Application, error) {
+func ldPlayerApplication(info vendorObject) *Application {
 	for name := range info {
 		switch name {
 		case "version", "versionMessage", "packageNameType", "packageNamePattern", "resolutionType", "resolutionPattern",
 			"priority", "search", "uniqueness":
 		default:
-			return nil, nil
+			return nil
 		}
 	}
 	for _, field := range []string{"versionMessage", "search", "uniqueness"} {
 		if info.has(field) {
 			if value, ok := info.text(field); !ok || value != "" {
-				return nil, nil
+				return nil
 			}
 		}
 	}
 	if info.has("priority") {
 		if value, ok := info.integer("priority"); !ok || value != 0 {
-			return nil, nil
+			return nil
 		}
 	}
-	resolutionType, resolutionOK := info.integer("resolutionType")
 	packageType, packageOK := info.integer("packageNameType")
 	packageName, nameOK := info.text("packageNamePattern")
-	if !resolutionOK || resolutionType != 1 || !packageOK || packageType != 0 || !nameOK || !packagePattern.MatchString(packageName) {
-		return nil, nil
+	if !packageOK || packageType != 0 || !nameOK || !packagePattern.MatchString(packageName) {
+		return nil
+	}
+	return &Application{PackageName: packageName}
+}
+
+func ldPlayerViewport(info vendorObject, requested Viewport) (Viewport, error) {
+	if resolutionType, ok := info.integer("resolutionType"); !ok || resolutionType != 1 {
+		return Viewport{}, nil
 	}
 	resolution, _ := info.object("resolutionPattern")
 	width, widthOK := resolution.integer("width")
 	height, heightOK := resolution.integer("height")
-	if !widthOK || !heightOK || len(resolution) != 2 ||
-		width != viewport.Width || height != viewport.Height || width <= height || viewport.Rotation != 0 {
-		return nil, invalid("viewport", "源方案的宽高或方向与参考画面不符")
+	source := Viewport{Width: width, Height: height}
+	explicit := requested.Width != 0 || requested.Height != 0
+	if !widthOK || !heightOK || len(resolution) != 2 || !validViewport(source) ||
+		width <= height || requested.Rotation != 0 ||
+		(explicit && (width != requested.Width || height != requested.Height)) {
+		return Viewport{}, invalid("viewport", "源方案的宽高或方向与参考画面不符")
 	}
-	return &Application{PackageName: packageName}, nil
+	return source, nil
 }
 
 func ldPlayerStandard(config vendorObject) bool {

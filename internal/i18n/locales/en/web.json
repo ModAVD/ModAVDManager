@@ -785,7 +785,7 @@
   "操作编号": "Control",
   "转换结果": "Conversion",
   "预览转换": "Preview",
-  "请选择方案文件并填写源画面宽高与方向。": "Select a file and enter the source display size and rotation.",
+  "请选择方案文件并填写参考画面。": "Select a profile file and complete the reference display.",
   "格式 {family}，来源版本未知": "{family} format. The source version is unknown.",
   "未知操作": "Unknown control",
   "没有可导入的操作。": "There are no supported controls to import.",
@@ -796,5 +796,9 @@
   "厂商导入省略了 {count} 项操作。": "Import omitted {count} vendor controls.",
   "导入厂商方案…": "Import vendor profile…",
   "导入采用工作位置和 ModAVD 的提示样式。包名用于分类。": "Imports keep action positions, use ModAVD hints, and use the package name for classification.",
-  "按键": "Key"
+  "按键": "Key",
+  "从雷电方案读取画面尺寸，请选择源画面方向。": "The LDPlayer profile supplies the display size. Choose the source rotation.",
+  "源画面 {width} × {height}，旋转 {rotation}°": "Source display {width} × {height} at {rotation}°",
+  "源和目标的字母、数字使用美式 QWERTY 键位": "Letters and digits use US-QWERTY positions in the source and target",
+  "需确认美式 QWERTY 键盘布局": "Confirm the US-QWERTY keyboard layout"
 }

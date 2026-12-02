@@ -49,18 +49,20 @@ The file limit is 8 MiB, with up to 128 profiles and 256 bindings per profile. I
 
 ## Manual vendor import
 
-In the manager, choose **Import vendor profile**, select the original file, and enter the source game's display width, height, and rotation. Preview to see the decision for each control. Import uses the same file and options. Confirm omissions to import a partial profile. New copies start inactive, and partial profiles keep their omitted row numbers and reason codes in `vendorOrigin`. The package name is classification metadata. Imports use action positions and the ModAVD hint style.
+In the manager, choose **Import vendor profile**, select the original file, and choose the source display rotation. LDPlayer supplies the width and height in its file. For MuMu, enter the original width and height. Preview to see the decision for each control. Import uses the same file and options. Confirm omissions to import a partial profile. New copies start inactive, and partial profiles keep their omitted row numbers and reason codes in `vendorOrigin`. The package name is classification metadata. Imports use action positions and the ModAVD hint style. A controlled LDPlayer export showed hint offsets affect the on-screen label while leaving the guest touch point unchanged within a pixel.
 
 | File format | Accepted controls |
 | --- | --- |
-| LDPlayer JSON KMP | Custom schema 0 profiles with an exact package and a fixed landscape display at rotation 0. The reference dimensions must match the file. Under the standard keyboard settings, unchorded digit keys with three stationary curve points convert to touch holds. The controlled export and hold trace used LDPlayer 14.0.39.0. |
+| LDPlayer JSON KMP | Custom schema 0 profiles with an exact package and a fixed landscape display at rotation 0. Explicit dimensions must match the file. Under the standard keyboard settings, ordinary A–Z, top-row digits, and Space with three stationary curve points convert to touch holds. Hold traces verified Q, W, Space, 1, and 2 on LDPlayer 14.0.39.0. |
 | MuMu JSON with `info`, `keymaps`, and `param` | Preview identifies rows. Control behavior awaits source verification. |
+
+For letters and digits, select the US-QWERTY check box if the source and target layouts use those key positions. The CLI option is `--keyboard-layout us-qwerty`. Space can be converted without this confirmation.
 
 The file format alone does not identify the installed emulator version. The preview reports an unknown source version. KMP rows for macros, moving curves, keyboard chords, and other controls stay out of the candidate. Conversion does not run a source emulator or a macro.
 
 In the CLI, feed the source file through standard input. Use the same reference options when applying:
 
 ```text
-modavd keymap preview-import --vendor ldplayer --width 1280 --height 720 --rotation 0
-modavd keymap import 1 --expect-revision 0 --vendor ldplayer --width 1280 --height 720 --rotation 0 --allow-partial
+modavd keymap preview-import --vendor ldplayer --rotation 0 --keyboard-layout us-qwerty
+modavd keymap import 1 --expect-revision 0 --vendor ldplayer --rotation 0 --keyboard-layout us-qwerty --allow-partial
 ```

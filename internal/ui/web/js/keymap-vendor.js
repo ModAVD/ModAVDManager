@@ -11,6 +11,11 @@ export function openVendorKeymapImport(path, revision, onImport) {
   const dimension = () => h('input', { class: 'input', type: 'number', min: 1, max: 16384, required: true });
   const width = dimension();
   const height = dimension();
+  const widthField = h('label', null, t('参考宽度'), width);
+  const heightField = h('label', null, t('参考高度'), height);
+  const referenceNote = h('p', { class: 'dlg-sub' });
+  const qwerty = h('input', { type: 'checkbox' });
+  const keyboardLayout = h('label', null, qwerty, ' ', t('源和目标的字母、数字使用美式 QWERTY 键位'));
   const rotation = h('select', { class: 'input', required: true },
     h('option', { value: '', text: t('选择方向') }),
     ...[0, 90, 180, 270].map(deg => h('option', { value: deg, text: deg + '°' })));
@@ -24,21 +29,30 @@ export function openVendorKeymapImport(path, revision, onImport) {
       h('thead', null, h('tr', null, ...[t('操作编号'), t('原操作'), t('按键'), t('转换结果')].map(text => h('th', { scope: 'col', text })))),
       rows));
   const summary = h('p', { class: 'dlg-sub', role: 'status' });
+  const sourceDisplay = h('p', { class: 'dlg-sub' });
   let reviewed;
 
   const preview = btn('btn', t('预览转换'), () => run(async () => {
     invalidate();
     const selectedFile = file.files[0];
-    if (!selectedFile || !width.validity.valid || !height.validity.valid || !rotation.value) {
-      throw new Error(t('请选择方案文件并填写源画面宽高与方向。'));
+    const sourceHasSize = vendor.value === 'ldplayer';
+    if (!selectedFile || !rotation.value || (!sourceHasSize && (!width.validity.valid || !height.validity.valid))) {
+      throw new Error(t('请选择方案文件并填写参考画面。'));
     }
     if (selectedFile.size > 8 * 1024 * 1024) throw new Error(t('方案文件超过 8 MiB'));
     const source = new Blob([await selectedFile.arrayBuffer()]);
-    const params = new URLSearchParams({ vendor: vendor.value, width: width.value, height: height.value, rotation: rotation.value });
+    const params = new URLSearchParams({ vendor: vendor.value, rotation: rotation.value });
+    if (!sourceHasSize) {
+      params.set('width', width.value);
+      params.set('height', height.value);
+    } else if (qwerty.checked) {
+      params.set('keyboardLayout', 'us-qwerty');
+    }
     const result = await api.post('/api/keymap/vendor-preview?' + params, source);
     reviewed = { source, params, result };
     const family = result.source === 'mumu' ? 'MuMu JSON' : 'LDPlayer KMP';
     summary.textContent = t('格式 {family}，来源版本未知', { family });
+    if (result.viewport) sourceDisplay.textContent = t('源画面 {width} × {height}，旋转 {rotation}°', result.viewport);
     rows.replaceChildren(...result.rows.map(row => h('tr', null, ...[
       row.row, row.kind === 'unknown' ? t('未知操作') : row.kind, row.key || '', rowDecision(row),
     ].map(text => h('td', { text })))));
@@ -59,27 +73,32 @@ export function openVendorKeymapImport(path, revision, onImport) {
   const fields = h('fieldset', { class: 'keymap-profiles' },
     h('div', { class: 'keymap-view' }, h('label', null, t('厂商方案来源'), vendor)),
     h('label', null, t('方案文件'), file),
-    h('div', { class: 'keymap-view' },
-      h('label', null, t('参考宽度'), width), h('label', null, t('参考高度'), height), h('label', null, t('参考旋转角度'), rotation)),
-    h('p', { class: 'dlg-sub', text: t('填写原方案使用的画面尺寸和方向。') }),
-    summary, report, partial,
+    h('div', { class: 'keymap-view' }, widthField, heightField, h('label', null, t('参考旋转角度'), rotation)),
+    referenceNote, keyboardLayout, summary, sourceDisplay, report, partial,
     h('p', { class: 'dlg-sub', text: t('导入采用工作位置和 ModAVD 的提示样式。包名用于分类。') }));
   const ctl = openDialog({ title: t('导入厂商方案'), beforeClose: () => !ctl.busy,
     body: h('div', { class: 'dlg-body' }, fields, status, error),
     actions: { left: preview, ok: apply } });
   let closeAfterImport = false;
 
-  for (const input of [vendor, file, width, height, rotation]) {
+  for (const input of [vendor, file, width, height, rotation, qwerty]) {
     input.addEventListener('input', invalidate);
     input.addEventListener('change', invalidate);
   }
+  for (const source of [vendor, file]) {
+    source.addEventListener('change', () => { qwerty.checked = false; });
+  }
   consent.addEventListener('change', updateApply);
-  updateApply();
+  invalidate();
 
   function invalidate() {
     reviewed = undefined;
     consent.checked = false;
-    summary.textContent = '';
+    summary.textContent = sourceDisplay.textContent = '';
+    widthField.hidden = heightField.hidden = vendor.value === 'ldplayer';
+    keyboardLayout.hidden = !widthField.hidden;
+    referenceNote.textContent = widthField.hidden ? t('从雷电方案读取画面尺寸，请选择源画面方向。')
+      : t('填写原方案使用的画面尺寸和方向。');
     status.textContent = '';
     error.hidden = true;
     report.hidden = partial.hidden = true;
@@ -113,6 +132,7 @@ function rowDecision(row) {
     case 'unsupported_trigger': return t('按键格式不受支持');
     case 'unsupported_options': return t('附加设置不受支持');
     case 'trigger_conflict': return t('与其他厂商操作共用同一按键');
+    case 'keyboard_layout_required': return t('需确认美式 QWERTY 键盘布局');
     case 'unverified_behavior': return t('该操作的行为尚未验证');
     default: return t('操作类型不受支持');
   }
