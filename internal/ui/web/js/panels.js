@@ -305,7 +305,8 @@ export function renderComponentsChip(chip, dot) {
     const failed = (c.items || []).filter((x) => x.blocking && x.ok === false && !(x.id === 'components' && missing.length));
     why = [missing.length && t('缺少的组件：') + gap() + missing.join(enumComma()), ...failed.map((x) => x.title + t('未通过'))].filter(Boolean);
   }
-  const name = blocked ? t('组件') + ' · ' + t('这个目录现在还不能开机') + (why.length ? comma() + why.join(comma()) : '') : t('组件');
+  // the reasons are sentences of their own (中文 。, English ". "), not a comma list that puts a capital letter after a comma
+  const name = blocked ? t('组件') + ' · ' + [t('这个目录现在还不能开机'), ...why].join(stop() + gap()) : t('组件');
   chip.classList.toggle('is-blocked', blocked);
   attr(chip, 'aria-label', name);
   attr(chip, 'title', name);
@@ -406,9 +407,10 @@ function updateJob(r, j) {
   const name = rootJob ? '' : inst ? label(inst) : defaultName(j.index);
   if (r.name !== name) {
     r.name = name;
-    r.title.replaceChildren(...[rootJob ? cap(KIND[j.kind] || j.kind) : cap(KIND[j.kind] || j.kind) + gap() + quote(name),
-      inst && name !== inst.name && h('span', { class: 'muted', text: inst.name })].filter(Boolean));
+    r.title.replaceChildren(rootJob ? cap(KIND[j.kind] || j.kind) : cap(KIND[j.kind] || j.kind) + gap() + quote(name));
   }
+  // the name the user gave is what is shown; the file name and the number are the hover text, as on the card
+  attr(r.title, 'title', inst ? `${inst.name} · ${t('编号 {index}', { index: inst.index })}` : null);
   const running = j.state === 'running';
   const t0 = parseTime(j.created_at);
   const took = t0 && ((parseTime(j.finished_at) || Date.now()) - t0) / 1000;

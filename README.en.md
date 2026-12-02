@@ -459,7 +459,8 @@ The 4 KiB guest helper in `internal/guest/regional/Regional.java` includes its c
 - The exceptions are in [NOTICE](NOTICE):
   - The Windows time-zone mapping comes from Unicode CLDR 49 under Unicode-3.0. The full license is distributed in NOTICE;
   - The program icons (`cmd/modavd-gui/modavd.ico`, `cmd/modavd-gui/rsrc_windows_amd64.syso`, and the images under `internal/ui/web/assets/`) are ModAVD's own icon and are outside this repository's license;
-  - `internal/avd/testdata/instances_ref.py` is copied from AUTO-MAS (AGPL-3.0-or-later), is used only for tests, runs in a separate process, and is not compiled into the program.
+  - `internal/avd/testdata/instances_ref.py` is copied from AUTO-MAS (AGPL-3.0-or-later), is used only for tests, runs in a separate process, and is not compiled into the program;
+  - The puzzle-piece icon of the Components entry in the top bar (`internal/ui/web/js/dom.js`) is Puzzle Piece 20 Regular from Microsoft's Fluent UI System Icons (MIT). The full license is distributed in NOTICE.
 - The built exes contain the Go standard library and runtime (BSD-3-Clause).
 
 ### KernelSU (experimental)

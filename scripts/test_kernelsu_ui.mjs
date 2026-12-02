@@ -239,7 +239,7 @@ async function ksuBlock(ksu) {
     'dom.js': dom,
     'api.js': { api: { get: async () => components(ksu), post: async path => { r.posts.push(path); return { id: 'j1', kind: 'ksu-import', index: -1, state: 'running' }; } } },
     'ui.js': dialogs(r),
-    'panels.js': { openCheck: noop },
+    'panels.js': {},
     'actions.js': { onJob: noop, notifyJob: noop, cancelJob: noop, importAdvice: e => e.advice || '' },
   });
   m.S.components = components(ksu);

@@ -462,7 +462,8 @@ go test ./...
 - 例外见 [NOTICE](NOTICE)：
   - Windows 时区对照来自 Unicode CLDR 49，按 Unicode-3.0 许可，完整许可随 NOTICE 分发；
   - 程序图标（`cmd/modavd-gui/modavd.ico`、`cmd/modavd-gui/rsrc_windows_amd64.syso`、`internal/ui/web/assets/` 下的图片）是 ModAVD 自己的图标，不在本仓库的许可范围内；
-  - `internal/avd/testdata/instances_ref.py` 复制自 AUTO-MAS（AGPL-3.0-or-later），只供测试、在单独的进程里运行，不编进程序。
+  - `internal/avd/testdata/instances_ref.py` 复制自 AUTO-MAS（AGPL-3.0-or-later），只供测试、在单独的进程里运行，不编进程序；
+  - 顶栏「组件」入口的拼图图标（`internal/ui/web/js/dom.js`）是微软 Fluent UI System Icons 的 Puzzle Piece 20 Regular（MIT），完整许可随 NOTICE 分发。
 - 编出的 exe 含 Go 标准库和运行时（BSD-3-Clause）。
 
 ### KernelSU（实验）

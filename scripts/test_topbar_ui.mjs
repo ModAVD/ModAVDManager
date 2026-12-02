@@ -227,12 +227,12 @@ test('the 组件 chip glows red while the root cannot boot and says why; plain a
   p.P.renderComponentsChip(chip, dot);
   assert.ok(chip.classList.contains('is-blocked'));
   assert.equal(dot.hidden, false);
-  assert.equal(chip.getAttribute('aria-label'), '组件 · 这个目录现在还不能开机，缺少的组件：平台工具（adb）、系统镜像，显卡未通过');
+  assert.equal(chip.getAttribute('aria-label'), '组件 · 这个目录现在还不能开机。缺少的组件：平台工具（adb）、系统镜像。显卡未通过');
   assert.equal(chip.title, chip.getAttribute('aria-label'));
   // a blocking item other than the components alone
   p.S.check = { ready: false, items: [{ id: 'accel', title: '硬件加速', ok: false, blocking: true }], components: [] };
   p.P.renderComponentsChip(chip, dot);
-  assert.equal(chip.getAttribute('aria-label'), '组件 · 这个目录现在还不能开机，硬件加速未通过');
+  assert.equal(chip.getAttribute('aria-label'), '组件 · 这个目录现在还不能开机。硬件加速未通过');
   p.S.check = READY;
   p.P.renderComponentsChip(chip, dot);
   assert.ok(!chip.classList.contains('is-blocked'));
@@ -311,6 +311,8 @@ test('开机 on a card while the root cannot boot says to go to 组件 and opens
 // ---- the page itself: index.html, app.js, app.css, dom.js
 
 const text = name => readFile(new URL(name, web), 'utf8');
+// ic_fluent_puzzle_piece_20_regular.svg of microsoft/fluentui-system-icons (MIT), the path data unchanged
+const FLUENT_PUZZLE_20_REGULAR = 'M11 3C10.3096 3 9.75 3.55964 9.75 4.25V5H6.5C6.22386 5 6 5.22386 6 5.5V8.75H5.25C4.55964 8.75 4 9.30964 4 10C4 10.6904 4.55964 11.25 5.25 11.25H6V14.5C6 14.7761 6.22386 15 6.5 15H9.75V15.75C9.75 16.4404 10.3096 17 11 17C11.6904 17 12.25 16.4404 12.25 15.75V15H15.5C15.7761 15 16 14.7761 16 14.5V12.25H15.25C14.0074 12.25 13 11.2426 13 10C13 8.75736 14.0074 7.75 15.25 7.75H16V5.5C16 5.22386 15.7761 5 15.5 5H12.25V4.25C12.25 3.55964 11.6904 3 11 3ZM8.76373 4C8.88809 2.87501 9.84186 2 11 2C12.1581 2 13.1119 2.87501 13.2363 4H15.5C16.3284 4 17 4.67157 17 5.5V8.75H15.25C14.5596 8.75 14 9.30964 14 10C14 10.6904 14.5596 11.25 15.25 11.25H17V14.5C17 15.3284 16.3284 16 15.5 16H13.2363C13.1119 17.125 12.1581 18 11 18C9.84186 18 8.88809 17.125 8.76373 16H6.5C5.67157 16 5 15.3284 5 14.5V12.2363C3.87501 12.1119 3 11.1581 3 10C3 8.84186 3.87501 7.88809 5 7.76373V5.5C5 4.67157 5.67157 4 6.5 4H8.76373Z';
 
 test('the top bar has 组件, 问题反馈 and 设置 in that order; no banner on the main page', async () => {
   const html = await text('index.html');
@@ -341,7 +343,13 @@ test('the chip glows about once a second, and only stays red under reduced motio
 
 test('the icons: a puzzle piece for 组件, a speech bubble with an exclamation mark for 问题反馈', async () => {
   const js = await text('js/dom.js');
-  assert.match(js, /\n {2}puzzle: '<path d="M5\.25 7\.25h3\.5a2 2 0 1 1 3\.5 0/);
+  // 组件 is the Extensions puzzle piece of the Edge toolbar: Fluent UI System Icons, Puzzle Piece 20 Regular (MIT), filled
+  // and scaled from its 20x20 canvas to the 24x24 one; its credit is in NOTICE
+  assert.match(js, /\n {2}puzzle: '<path fill="currentColor" stroke="none" transform="scale\(1\.2\)" d="M11 3C10\.3096 3 9\.75 3\.55964 /);
+  assert.match(js, /Fluent UI System Icons "Puzzle Piece 20 Regular" \(MIT, Copyright \(c\) Microsoft Corporation; see NOTICE\)/);
+  const d = js.match(/\n {2}puzzle: '<path [^']*? d="([^"]+)"/)[1];
+  assert.equal(d, FLUENT_PUZZLE_20_REGULAR);
+  assert.match(await readFile(new URL('../NOTICE', import.meta.url), 'utf8'), /internal\/ui\/web\/js\/dom\.js[^]*Puzzle Piece[^]*Copyright \(c\) Microsoft Corporation\./);
   assert.match(js, /\n {2}feedback: '<path d="M6 4\.25h12[^']*"\/><path d="M12 7\.6v3\.5M12 13\.35h\.01"\/>'/);
 });
 

@@ -416,7 +416,7 @@ async function diagnostics({ store = false, get } = {}) {
       },
       toast: t => r.toasts.push(t), toastError: noop, copyText: noop,
     },
-    'panels.js': { openCheck: noop },
+    'panels.js': {},
     'actions.js': { onJob: j => r.jobs.push(j), notifyJob: noop, cancelJob: noop, importAdvice: e => e.advice || '' },
   });
   return { ...r, D: m.mod, S: m.S };
