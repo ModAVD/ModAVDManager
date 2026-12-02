@@ -12,6 +12,7 @@ import { bootFraction, bootStage } from './bootscreen.js';
 const STAGE = () => ({
   launch: t('正在启动模拟器…'), android: t('正在等安卓开机…'), vulkan_fix: t('正在挂上客体库补丁…'), tune: t('正在做开机后调优…'),
   ime: t('正在设置输入法…'), first_boot: t('正在做首次初始化…'), sdcard: t('正在等存储就绪…'), boot: t('正在收尾…'),
+  bridge: t('正在更新执行桥…'), 'bridge-restart': t('正在为执行桥重新开机…'),
 });
 
 const BASE = 'assets/boot/';

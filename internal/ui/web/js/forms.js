@@ -15,6 +15,8 @@ const FPS = [60, 30, 15];
 const RESOLUTION_DPI = new Map([[1080, 280], [720, 240]]);
 const DPI = [160, 240, 280, 320, 400, 480];
 const ORIENTATION = [['landscape', t('横屏')], ['portrait', t('竖屏')]];
+// ModAVD/ModAVD#373: when boots get a sound card; 'window' leaves it out of headless boots (AUTO-MAS, scripts)
+const SOUND = [['always', t('一直开启')], ['window', t('只在带窗口时开启')], ['off', t('不开启')]];
 const INDEXES = [0, 1, 2, 3, 4, 6, 7, 8, 9];
 const MIN12 = t('约 1⁠–⁠2 分钟');
 const CREATE_TIME = t('一般要几分钟');
@@ -265,8 +267,10 @@ export function openSettings(i, field) {
   const diagnostics = h('input', { type: 'checkbox', id: 's-diagnostics', checked: initDiagnostics, 'aria-describedby': 's-diagnostics-h' });
   const initKeepalive = cfg.app_keepalive === true;
   const keepalive = h('input', { type: 'checkbox', id: 's-keepalive', checked: initKeepalive, 'aria-describedby': 's-keepalive-h' });
-  const initSound = cfg.sound === true;
-  const sound = h('input', { type: 'checkbox', id: 's-sound', checked: initSound, 'aria-describedby': 's-sound-h' });
+  const initSound = SOUND.some(([v]) => v === cfg.sound) ? cfg.sound : 'off';
+  const sound = h('select', { class: 'select', id: 's-sound', name: 'sound', 'aria-describedby': 's-sound-h' },
+    SOUND.map(([value, text]) => h('option', { value, text })));
+  sound.value = initSound;
   const boss = bossKeyField(inst0.boss_key || '', () => dirty());
   const runNote = h('div', { class: 'note-box tone-warn', role: 'status' }, icon('info'), h('span', { text: t('实例运行中，内存、CPU、帧率、分辨率、DPI、数据盘和声音在下次开机生效。诊断设置立即生效。') }));
   const kv = h('dl', { class: 'kv' });
@@ -292,8 +296,8 @@ export function openSettings(i, field) {
         performance.row,
         display.row,
         disk.rows,
-        inputRow(t('声音'), h('span', { class: 'checkbox p-switch' }, sound),
-          hint(t('下次开机生效，带窗口和无头都有声音。开了会多占一些 CPU。'), 's-sound-h')),
+        inputRow(t('声音'), sound,
+          hint(t('一直开启：带窗口和无头开机都有声音；只在带窗口时开启：无头开机（AUTO-MAS、脚本）不带声卡，省 CPU；不开启：都没有声音。下次开机生效，有声卡时会多占一些 CPU。'), 's-sound-h')),
         inputRow(t('应用保活'), h('span', { class: 'checkbox p-switch' }, keepalive),
           hint(t('下次开机生效。关闭时，第三方应用退到后台满 60 秒后结束，切回前台会取消计时。'), 's-keepalive-h')),
         inputRow(t('诊断模式'), h('span', { class: 'checkbox p-switch' }, diagnostics),
@@ -313,7 +317,7 @@ export function openSettings(i, field) {
     if (title.value.trim() !== initTitle) out.title = title.value.trim();
     if (diagnostics.checked !== initDiagnostics) out.diagnostics = diagnostics.checked;
     if (keepalive.checked !== initKeepalive) out.app_keepalive = keepalive.checked;
-    if (sound.checked !== initSound) out.sound = sound.checked;
+    if (sound.value !== initSound) out.sound = sound.value;
     if (boss.changed()) out.boss_key = boss.value();
     if (regional) Object.assign(out, regional.changes());
     Object.assign(out, performance.changes(), display.changes());

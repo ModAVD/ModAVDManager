@@ -415,6 +415,9 @@ func (m *Manager) installBridge(ctx context.Context, i int, opt StartOptions, re
 		// headless again, and Start gives the window back at the end (afterStartBridge).
 		bopt := opt
 		bopt.Window = opt.Window && run.Code == 0
+		if err := bopt.bridgeBoot.restart(); err != nil {
+			return nil, err
+		}
 		r2, err := m.bridgeRestart(ctx, i, bopt)
 		if err != nil {
 			res.Warnings = append(res.Warnings, col.Messages()...)
@@ -519,6 +522,9 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 		}
 	}
 	if needRestart {
+		if err := opt.bridgeBoot.restart(); err != nil {
+			return nil, err
+		}
 		r2, err := m.bridgeRestart(ctx, i, opt)
 		if err != nil {
 			res.Warnings = append(res.Warnings, col.Messages()...)
@@ -577,7 +583,7 @@ func (m *Manager) bridgeRestart(ctx context.Context, i int, opt StartOptions) (*
 		return nil, err
 	}
 	r, err := bridgeStart(m, ctx, i, StartOptions{Window: opt.Window, Timeout: opt.Timeout, Progress: opt.Progress,
-		NoBridge: true, creating: opt.creating})
+		NoBridge: true, creating: opt.creating, bridgeBoot: opt.bridgeBoot})
 	if err != nil {
 		return nil, err
 	}

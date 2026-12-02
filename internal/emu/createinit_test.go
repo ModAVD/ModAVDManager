@@ -814,6 +814,41 @@ func TestCreateProgressBootLog(t *testing.T) {
 	}
 }
 
+// TestCreateBootHasNoBridgeTask (ModAVD/ModAVD#327 review P2): a create's boot that wants the bridge, through the real
+// Start (fake adb, fake qemu, temporary root), is no bridge startup task: create has its own plan, which goes by each
+// boot's own steps. The end of the boot's setup moves the plan on to the bridge at once; nothing holds it back to jump
+// later, and the bar never goes back.
+func TestCreateBootHasNoBridgeTask(t *testing.T) {
+	s := newStartRun(t)
+	setCap(t, time.Hour)
+	s.owedMarker()
+	var sent []Progress
+	prog := &createProgress{i: s.i, plan: createPlan(stageColdBoot, false, true), fn: func(p Progress) {
+		sent = append(sent, p)
+		if _, err := os.Stat(s.m.bridgeBootPath(s.i)); err == nil || s.m.lockHeld(s.i, bridgeTaskLock) {
+			t.Errorf("a bridge task during the create's boot (at %s)", p.Step)
+		}
+	}}
+	if _, err := s.m.Start(context.Background(), s.i, StartOptions{creating: true, Timeout: time.Minute,
+		Progress: prog.boot}); err != nil {
+		t.Fatal(err)
+	}
+	steps := make([]string, len(sent))
+	for k, p := range sent {
+		steps[k] = p.Step
+		if k > 0 && p.Done < sent[k-1].Done {
+			t.Errorf("the bar went back at %d: %+v", k, sent)
+		}
+	}
+	tune := slices.Index(steps, "tune")
+	if tune < 0 || steps[len(steps)-1] != "setup" || slices.Contains(steps[tune:], "boot") {
+		t.Errorf("steps %v: want the boot's own steps, its setup ending them", steps)
+	}
+	if prog.pos >= len(prog.plan) || prog.plan[prog.pos].step != "bridge" || prog.pos != prog.next("bridge") {
+		t.Errorf("the plan stays at %d of %v, want the bridge's first stage", prog.pos, prog.plan)
+	}
+}
+
 // TestCreateProgressOnDisk: while the setup runs, status / list of another process (another Manager on the root)
 // read its percentage; afterwards the file is gone and the field is 0.
 func TestCreateProgressOnDisk(t *testing.T) {

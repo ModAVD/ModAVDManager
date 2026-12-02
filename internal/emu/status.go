@@ -62,10 +62,10 @@ func (m *Manager) qemuOf(i int) (host.Process, bool, error) {
 	return p, ok, nil
 }
 
-// StopTargets is a snapshot of this root's running or actively creating instances,
-// ascending. Creations also count between their boots, when no qemu exists. Like
-// the process scan, creation metadata / locks need no adb: List would start the
-// private server and ask each instance, up to 5 s out of a 30 s shutdown budget.
+// StopTargets is a sorted snapshot of this root's running instances and instances
+// busy with creation or a bridge task's restart, including gaps without qemu. The process
+// scan, metadata and locks need no adb: List would start the private server and
+// ask each instance, up to 5 s out of a 30 s shutdown budget.
 func (m *Manager) StopTargets(ctx context.Context) ([]int, error) {
 	if err := requireLifecycle(); err != nil {
 		return nil, err
@@ -88,7 +88,7 @@ func (m *Manager) StopTargets(ctx context.Context) ([]int, error) {
 	targets := make([]int, 0, len(indexes))
 	for _, i := range indexes {
 		if _, ok := procs[i]; !ok {
-			if state, _, _ := m.creation(i); state != creationCreating {
+			if state, _, _ := m.creation(i); state != creationCreating && !m.lockHeld(i, bridgeBootLock) {
 				continue
 			}
 		}
@@ -210,17 +210,30 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 		info.SetupUnfinished = setup.Unfinished
 	}
 	info.Busy = busyOf(m.stopping(i), startHeld, m.lockHeld(i, "bridge"))
+	// The bridge's startup task (bridgeboot.go): during its first boot the boot speaks for itself as above; once that
+	// boot is set up, the task is starting until it ends (the bridge's step, its restarts, the gaps without qemu), on
+	// the task's one bar.
+	if task, ok := m.readBridgeBoot(i); booted == nil && ok && (task.SetUp || task.Restarting) {
+		info.Status, info.Busy = StatusStarting, "starting"
+		info.SetupStep, info.SetupProgress, info.SetupUnfinished = task.Step, task.Done*100/progressTotal, ""
+		if task.Restarting && !info.Booted {
+			info.SetupStep = "bridge-restart"
+		}
+	}
 	if info.Busy == "" && closing {
 		info.Busy = "stopping"
+	}
+	if info.Status != StatusOnline {
+		info.BootProgress = min(m.startBar(i, startHeld), progressTotal-1)
 	}
 	// "creating" overrides what the boots of that setup look like from outside
 	switch info.Creation {
 	case creationCreating:
 		info.Status, info.Busy = StatusCreating, "creating"
-		info.SetupStep, info.SetupProgress, info.SetupUnfinished = "", 0, ""
+		info.SetupStep, info.SetupProgress, info.SetupUnfinished, info.BootProgress = "", 0, "", 0
 	case creationFailed:
 		info.Status = StatusCreateFailed
-		info.SetupStep, info.SetupProgress, info.SetupUnfinished = "", 0, ""
+		info.SetupStep, info.SetupProgress, info.SetupUnfinished, info.BootProgress = "", 0, "", 0
 	}
 
 	cfg := InstanceConfig{MemoryMB: avd.MemoryFor(m.Root, i), FPS: in.FPS(), Resolution: in.Resolution()}
@@ -239,7 +252,7 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	if avd.DataDiskAutoMeta(meta) {
 		cfg.DataDiskMode = avd.DataDiskAuto
 	}
-	cfg.Sound = avd.SoundMeta(meta)
+	cfg.Sound = avd.SoundModeMeta(meta)
 	cfg.AppKeepalive = keepBackgroundApps(meta)
 	info.Config = cfg
 

@@ -237,6 +237,10 @@ func (b fakeBackend) Update(ctx context.Context, i int, req emu.UpdateRequest) (
 		in.Diagnostics = *req.Diagnostics
 		applied["diagnostics"] = *req.Diagnostics
 	}
+	if req.Sound != nil {
+		in.Config.Sound = *req.Sound
+		applied["sound"] = string(*req.Sound)
+	}
 	if req.BossKey != nil {
 		key, err := bosskey.Normalize(*req.BossKey)
 		if err != nil {
