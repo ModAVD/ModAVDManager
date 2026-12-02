@@ -4,6 +4,8 @@ package ui
 
 import (
 	"os"
+	"reflect"
+	"slices"
 	"testing"
 
 	"modavd/internal/avd"
@@ -42,5 +44,37 @@ func TestKeymapProfileRoundTrip(t *testing.T) {
 	expect(t, h.do("GET", route+"/export?profile="+doc.ActiveProfileID, nil), 200, &e)
 	if len(e.Profiles) != 1 || e.Profiles[0].Name != doc.Profiles[0].Name || e.Format != keymap.ExchangeFormat {
 		t.Fatalf("export: %+v", e)
+	}
+	// The offline editor sends a complete draft through the existing write endpoint.
+	original := doc.Profiles[0]
+	duplicate := original
+	duplicate.ID, duplicate.Name = "cabinet-copy", "Custom cabinet"
+	duplicate.Bindings = slices.Clone(original.Bindings)
+	for i := range duplicate.Bindings {
+		duplicate.Bindings[i].ID = "copy-" + duplicate.Bindings[i].ID
+	}
+	draft := doc
+	draft.Profiles = []keymap.Profile{
+		duplicate,
+		{
+			ID: "portrait", Name: "Portrait draft",
+			Viewport: keymap.Viewport{DisplayID: 0, Width: 720, Height: 1280, Rotation: 270},
+			Bindings: []keymap.Binding{},
+		},
+	}
+	draft.ActiveProfileID, draft.Enabled = duplicate.ID, false
+	var committed keymap.Document
+	expect(t, h.do("PUT", route+"?revision=2", draft), 200, &committed)
+	if committed.Revision != 3 || committed.Enabled || committed.ActiveProfileID != duplicate.ID ||
+		len(committed.Profiles) != 2 || committed.Profiles[0].Name != "Custom cabinet" ||
+		committed.Profiles[1].Viewport.Rotation != 270 {
+		t.Fatalf("saved offline draft: %+v", committed)
+	}
+	draft.Profiles[0].Name = "Stale named draft"
+	expectError(t, h.do("PUT", route+"?revision=2", draft), 409, errs.Busy)
+	var current keymap.Document
+	expect(t, h.do("GET", route, nil), 200, &current)
+	if !reflect.DeepEqual(current, committed) {
+		t.Fatalf("stale draft changed the saved document: %+v", current)
 	}
 }

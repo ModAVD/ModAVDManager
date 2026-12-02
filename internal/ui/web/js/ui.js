@@ -57,7 +57,7 @@ let seq = 0;
 const focusables = (root) => [...root.querySelectorAll(FOCUSABLE)].filter((n) => !n.disabled && n.tabIndex !== -1
   && n.getClientRects().length && !(n.type === 'radio' && !n.checked));
 
-// o: {title, sub, desc, body, foot | actions: {left, ok}, cls, lead, tools, form, onSubmit, light, focus, alert}
+// o: {title, sub, desc, body, foot | actions: {left, ok}, cls, lead, tools, form, onSubmit, light, focus, alert, beforeClose}
 // desc: id of the element that describes the dialog (default: the sub line). tools: extra controls in the header row.
 // Returns {el, form, titleEl, subEl, busy, onClose: [], close()}.
 export function openDialog(o) {
@@ -110,7 +110,7 @@ export function openDialog(o) {
   f.focus({ preventScroll: true });
 
   function close() {
-    if (ctl.closed) return;
+    if (ctl.closed || (o.beforeClose && !o.beforeClose())) return;
     ctl.closed = true;
     for (const fn of ctl.onClose) {
       try { fn(); } catch (err) { console.error(err); }

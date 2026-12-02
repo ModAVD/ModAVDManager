@@ -5,71 +5,187 @@ import { instance } from './store.js';
 import { quoted } from './format.js';
 import { openDialog, toastError } from './ui.js';
 
+function reference(config = {}) {
+  const { width, height, orientation } = config;
+  return orientation === 'portrait'
+    ? { width: Math.min(width, height), height: Math.max(width, height), rotation: 270 }
+    : { width, height, rotation: 0 };
+}
+
+function copyName(name, profiles) {
+  const names = new Set(profiles.map(p => p.name.toLowerCase()));
+  for (let n = 2; ; n++) {
+    const suffix = ' (' + n + ')';
+    const candidate = [...name].slice(0, 128 - suffix.length).join('') + suffix;
+    if (!names.has(candidate.toLowerCase())) return candidate;
+  }
+}
+
 export async function openKeymap(i) {
   const path = '/api/instances/' + i + '/keymap';
-  let doc;
-  try { doc = await api.get(path); } catch (e) { toastError(e); return; }
+  let saved;
+  try { saved = await api.get(path); } catch (e) { toastError(e); return; }
+  let draft = structuredClone(saved);
   const list = h('select', { class: 'input', 'aria-label': t('方案') });
   const enabled = h('input', { type: 'checkbox' });
   const error = h('div', { class: 'form-error', role: 'alert', hidden: true });
   const status = h('p', { class: 'dlg-sub', role: 'status' });
   const file = h('input', { type: 'file', accept: '.modavd-keymap.json,.json', hidden: true });
+  const add = btn('btn', t('新建方案…'), () => editProfile('new'));
+  const duplicate = btn('btn', t('复制方案…'), () => editProfile('duplicate'));
+  const rename = btn('btn', t('重命名方案…'), () => editProfile('rename'));
+  const remove = btn('btn', t('删除方案…'), () => {
+    const profile = selected();
+    if (!profile || !window.confirm(t('从草稿中删除方案“{name}”？', { name: profile.name }))) return;
+    draft.profiles = draft.profiles.filter(p => p.id !== profile.id);
+    draft.activeProfileId = '';
+    draft.enabled = false;
+    render();
+  });
   const importBtn = btn('btn', t('导入方案'), () => file.click());
   const exportBtn = btn('btn', t('导出所选方案'), () => run(async () => {
-    const res = await api.get(path + '/export?profile=' + encodeURIComponent(list.value), { raw: true });
+    const res = await api.get(path + '/export?profile=' + encodeURIComponent(draft.activeProfileId), { raw: true });
     const url = URL.createObjectURL(await res.blob());
     const a = h('a', { href: url, download: 'profile.modavd-keymap.json' });
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   }));
   const save = btn('btn btn-primary', t('保存'), () => run(async () => {
-    doc = await api.put(path + '?revision=' + doc.revision,
-      { ...doc, activeProfileId: list.value, enabled: enabled.checked });
+    saved = await api.put(path + '?revision=' + saved.revision, draft);
+    draft = structuredClone(saved);
     render(t('已保存。实际生效状态可在模拟器窗口查看。'));
   }));
-  const reload = btn('btn', t('重新加载'), () => run(async () => {
-    doc = await api.get(path);
-    render('');
-  }));
+  const reload = btn('btn', t('重新加载'), () => {
+    if (!canDiscard()) return;
+    return run(async () => {
+      saved = await api.get(path);
+      draft = structuredClone(saved);
+      render();
+    });
+  });
   const controls = h('fieldset', { class: 'keymap-profiles', 'aria-label': t('方案') }, list,
+    h('div', { class: 'keymap-actions' }, add, duplicate, rename, remove),
     h('label', null, enabled, ' ', t('启用所选方案')), file,
     h('div', { class: 'keymap-actions' }, importBtn, exportBtn, reload, save));
-  openDialog({ title: t('按键映射'), sub: quoted(instance(i), i),
+  const ctl = openDialog({ title: t('按键映射'), sub: quoted(instance(i), i),
+    beforeClose: () => !ctl.busy && canDiscard(),
     body: h('div', { class: 'dlg-body' }, controls, status, error,
-      h('p', { class: 'dlg-sub', text: t('在带窗口实例的标题栏打开按键映射，可在游戏画面上编辑。') })) });
+      h('p', { class: 'dlg-sub', text: t('运行支持按键映射的 Windows 模拟器后，可在标题栏编辑控件。旧版模拟器需要升级才能使用方案。') })) });
 
+  function selected() {
+    return draft.profiles.find(p => p.id === draft.activeProfileId);
+  }
+  function dirty() {
+    return JSON.stringify(draft) !== JSON.stringify(saved);
+  }
+  function canDiscard() {
+    return !dirty() || window.confirm(t('放弃未保存的方案修改？'));
+  }
   async function run(action) {
-    if (controls.disabled) return;
-    controls.disabled = true;
+    if (ctl.busy) return;
+    controls.disabled = ctl.busy = true;
     error.hidden = true;
     status.textContent = '';
     try { await action(); } catch (e) { showError(error, e); }
-    finally { controls.disabled = false; }
+    finally { controls.disabled = ctl.busy = false; }
   }
   function render(message) {
     list.replaceChildren(h('option', { value: '', text: t('未选择方案') }),
-      ...doc.profiles.map(p => h('option', { value: p.id, text: p.name })));
-    list.value = doc.activeProfileId;
-    enabled.checked = doc.enabled;
-    updateButtons();
-    status.textContent = message;
+      ...draft.profiles.map(p => h('option', { value: p.id, text: p.name })));
+    list.value = draft.activeProfileId;
+    enabled.checked = draft.enabled;
+    error.hidden = true;
+    updateButtons(message);
   }
-  function updateButtons() {
-    exportBtn.disabled = !list.value;
-    enabled.disabled = !list.value;
-    if (!list.value) enabled.checked = false;
-    save.disabled = doc.activeProfileId === list.value && doc.enabled === enabled.checked;
-    importBtn.disabled = !save.disabled;
+  function updateButtons(message) {
+    const hasSelection = !!draft.activeProfileId;
+    const changed = dirty();
+    add.disabled = draft.profiles.length >= 128;
+    duplicate.disabled = !hasSelection || add.disabled;
+    rename.disabled = remove.disabled = enabled.disabled = !hasSelection;
+    importBtn.disabled = changed;
+    const profile = selected();
+    // Export uses the saved profile while keeping the draft active selection.
+    exportBtn.disabled = !profile || !saved.profiles.some(p => p.id === profile.id && JSON.stringify(p) === JSON.stringify(profile));
+    save.disabled = !changed;
+    status.textContent = message || (changed ? t('有未保存的方案修改。') : '');
+  }
+  function editProfile(mode) {
+    const original = selected();
+    if (mode !== 'new' && !original) return;
+    const title = mode === 'new' ? t('新建方案') : mode === 'duplicate' ? t('复制方案') : t('重命名方案');
+    const name = h('input', { class: 'input', type: 'text', required: true,
+      value: mode === 'new' ? '' : mode === 'rename' ? original.name : copyName(original.name, draft.profiles) });
+    const inputError = h('div', { class: 'form-error', role: 'alert', hidden: true });
+    const viewport = reference(instance(i)?.config);
+    const dimension = value => h('input', { class: 'input', type: 'number', min: 1, max: 16384, required: true,
+      value: Number.isInteger(value) ? value : '' });
+    const width = dimension(viewport.width);
+    const height = dimension(viewport.height);
+    const rotation = h('select', { class: 'input' },
+      ...[0, 90, 180, 270].map(deg => h('option', { value: deg, text: deg + '°' })));
+    rotation.value = String(viewport.rotation);
+    const form = openDialog({ title, form: true,
+      body: h('div', { class: 'dlg-body keymap-profiles' },
+        h('label', null, t('方案名称'), name),
+        mode === 'new' && h('div', { class: 'keymap-view' },
+          h('label', null, t('参考宽度'), width), h('label', null, t('参考高度'), height),
+          h('label', null, t('参考旋转角度'), rotation)),
+        inputError),
+      actions: { ok: h('button', { class: 'btn btn-primary', type: 'submit', text: t('确定') }) },
+      onSubmit() {
+        const value = name.value.trim();
+        if (!value || [...value].length > 128 || /\p{Cc}/u.test(value)) {
+          showError(inputError, { message: t('方案名称需要 1 至 128 个字符，且不能包含控制字符。') });
+          name.focus();
+          return;
+        }
+        if (draft.profiles.some(p => (mode !== 'rename' || p.id !== original.id) && p.name.toLowerCase() === value.toLowerCase())) {
+          showError(inputError, { message: t('方案名称重复') });
+          name.focus();
+          return;
+        }
+        if (mode === 'rename') {
+          original.name = value;
+        } else {
+          if (mode === 'new' && (!width.validity.valid || !height.validity.valid)) {
+            showError(inputError, { message: t('参考宽高需要是 1 至 16384 的整数。') });
+            (!width.validity.valid ? width : height).focus();
+            return;
+          }
+          const profile = mode === 'new'
+            ? { viewport: { displayId: 0, width: +width.value, height: +height.value, rotation: +rotation.value }, bindings: [] }
+            : { ...structuredClone(original), bindings: original.bindings.map(b => ({ ...b, id: crypto.randomUUID() })) };
+          profile.id = crypto.randomUUID();
+          profile.name = value;
+          draft.profiles.push(profile);
+          draft.activeProfileId = profile.id;
+          draft.enabled = false;
+        }
+        render();
+        form.close();
+      } });
   }
   file.onchange = () => {
     const source = file.files[0];
     file.value = '';
-    if (source) run(async () => {
+    if (source && !dirty()) return run(async () => {
       if (source.size > 8 * 1024 * 1024) throw new Error(t('方案文件超过 8 MiB'));
-      doc = await api.post(path + '/import?revision=' + doc.revision, source);
+      saved = await api.post(path + '/import?revision=' + saved.revision, source);
+      draft = structuredClone(saved);
       render(t('已导入方案副本。'));
     });
   };
-  list.onchange = enabled.onchange = updateButtons;
-  render('');
+  list.onchange = () => {
+    draft.activeProfileId = list.value;
+    if (!list.value) enabled.checked = draft.enabled = false;
+    error.hidden = true;
+    updateButtons();
+  };
+  enabled.onchange = () => {
+    draft.enabled = enabled.checked;
+    error.hidden = true;
+    updateButtons();
+  };
+  render();
 }

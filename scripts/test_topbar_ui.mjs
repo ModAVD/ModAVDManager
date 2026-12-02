@@ -762,3 +762,111 @@ test('the viewer says where to go while the root cannot boot', async () => {
   assert.doesNotMatch(js, /主页上方/);
   await turns(1);
 });
+
+// ---- keymap.js: offline profile drafts and revision conflicts
+
+test('offline keymap creates, duplicates, renames, and deletes profiles only on save', async () => {
+  const r = { dialogs: [], errors: [], toasts: [] };
+  const uploads = [];
+  const prompts = [];
+  let confirmed = false;
+  let failSave = true;
+  let ids = 0;
+  let saved = { schemaVersion: 1, revision: 7, enabled: true, activeProfileId: 'old', profiles: [{
+    id: 'old', name: 'Arcade', viewport: { displayId: 0, width: 1280, height: 720, rotation: 0 },
+    bindings: [{ id: 'tap', trigger: { type: 'button', device: 'keyboard', code: 'KeyQ' },
+      action: { type: 'tap', point: [0.2, 0.5], durationMs: 50 } }],
+  }] };
+  const ui = dialogs(r);
+  const setup = ui.openDialog;
+  ui.openDialog = options => {
+    const ctl = setup(options);
+    const close = ctl.close.bind(ctl);
+    ctl.close = () => { if (!options.beforeClose || options.beforeClose()) close(); };
+    return ctl;
+  };
+  const { mod } = await load('keymap.js', {
+    'api.js': { api: {
+      get: async () => structuredClone(saved),
+      put: async (path, data) => {
+        uploads.push([path, structuredClone(data)]);
+        if (failSave) throw new Error('Revision conflict');
+        saved = { ...structuredClone(data), revision: saved.revision + 1 };
+        return structuredClone(saved);
+      },
+    } },
+    'dom.js': { ...dom, h(tag, props, ...kids) {
+      const el = h(tag, props, ...kids);
+      if (props?.value !== undefined) el.value = String(props.value);
+      if (el.type === 'number') {
+        Object.defineProperty(el, 'validity', { get: () => ({ valid: /^\d+$/.test(el.value) && +el.value >= 1 && +el.value <= 16384 }) });
+      }
+      return el;
+    } },
+    'i18n.js': { t: (text, vars) => text.replace('{name}', vars?.name ?? '{name}') },
+    'store.js': { instance: () => ({ config: { width: 1280, height: 720, orientation: 'portrait' } }) },
+    'format.js': { quoted: () => 'Instance 1' },
+    'ui.js': ui,
+  }, { structuredClone, crypto: { randomUUID: () => 'fresh-' + ++ids },
+    window: { confirm: message => { prompts.push(message); return confirmed; } } });
+  await mod.openKeymap(1);
+  const main = r.dialogs[0];
+  const content = () => all(main.options.body);
+  const button = name => content().find(el => el.tagName === 'BUTTON' && el.textContent === name);
+  const list = content().find(el => el.tagName === 'SELECT');
+  const options = () => list.childNodes.map(el => el.textContent);
+  const select = id => { list.value = id; list.onchange(); };
+  const edit = async (buttonName, name) => {
+    await button(buttonName).dispatch('click');
+    const form = r.dialogs.at(-1).options;
+    const input = all(form.body).find(el => el.type === 'text');
+    if (name !== undefined) input.value = name;
+    form.onSubmit();
+    return form;
+  };
+
+  await edit('复制方案…');
+  assert.deepEqual(options(), ['未选择方案', 'Arcade', 'Arcade (2)']);
+  await edit('重命名方案…', 'Named draft');
+  const create = await edit('新建方案…', 'Portrait');
+  assert.deepEqual(all(create.body).filter(el => el.type === 'number').map(el => el.value), ['720', '1280']);
+  assert.equal(all(create.body).find(el => el.tagName === 'SELECT').value, '270');
+  select('old');
+  assert.equal(button('导出所选方案').disabled, false);
+  await button('删除方案…').dispatch('click');
+  assert.ok(options().includes('Arcade'));
+  assert.match(prompts.at(-1), /Arcade/);
+  confirmed = true;
+  await button('删除方案…').dispatch('click');
+  assert.deepEqual(options(), ['未选择方案', 'Named draft', 'Portrait']);
+  assert.equal(list.value, '');
+  const copy = list.childNodes.find(el => el.textContent === 'Named draft');
+  select(copy.value);
+  assert.equal(button('导入方案').disabled, true);
+  assert.equal(button('导出所选方案').disabled, true);
+  assert.equal(uploads.length, 0);
+
+  await button('保存').dispatch('click');
+  assert.deepEqual(options(), ['未选择方案', 'Named draft', 'Portrait']);
+  assert.equal(list.value, copy.value);
+  assert.ok(content().some(el => !el.hidden && el.textContent === 'Revision conflict'));
+  assert.equal(saved.profiles[0].name, 'Arcade');
+  confirmed = false;
+  main.close();
+  assert.equal(main.closed, false);
+  await button('重新加载').dispatch('click');
+  assert.ok(options().includes('Named draft'));
+
+  failSave = false;
+  await button('保存').dispatch('click');
+  assert.equal(uploads[0][0], '/api/instances/1/keymap?revision=7');
+  assert.deepEqual(uploads[1], uploads[0]);
+  assert.equal(saved.revision, 8);
+  assert.equal(saved.enabled, false);
+  assert.equal(saved.profiles[0].id, copy.value);
+  assert.notEqual(saved.profiles[0].bindings[0].id, 'tap');
+  assert.deepEqual(saved.profiles[1].viewport, { displayId: 0, width: 720, height: 1280, rotation: 270 });
+  assert.equal(button('导入方案').disabled, false);
+  main.close();
+  assert.equal(main.closed, true);
+});

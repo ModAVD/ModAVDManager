@@ -1,2 +1,2 @@
-在管理器中导入、导出和切换实例按键方案，或用命令行校验、替换和撤销。
-Import, export and switch keymaps in the manager, or validate, replace and undo a replacement from the CLI.
+离线管理、导入和导出按键方案。命令行支持校验、替换和撤销替换。
+Manage, import, and export keymaps offline. Validate, replace, and undo replacements from the CLI.
