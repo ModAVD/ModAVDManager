@@ -43,9 +43,8 @@ HTTP 4xx / 5xx，体为 `{"error":{"code":"…","message":"…","advice":"…","
 | PUT | `/api/theme` | `{preference: "system"\|"light"\|"dark"}` | 同上；记进这个 Windows 用户的 `%LOCALAPPDATA%\ModAVD\theme.json`。之后开的实例（管理器、命令行、AUTO-MAS 通过命令行开的都算）启动模拟器时带上 `MODAVD_THEME=<它>`，模拟器标题栏和开机遮罩画的标题栏按它配色；已经开着的实例下次开机才换 |
 | GET | `/api/instances` | | `ListResult` |
 | GET | `/api/instances/{i}` | | `InstanceInfo` |
-| GET | `/api/instances/{i}/regional` | | `RegionalResult` |
 | POST | `/api/instances` | `{title?, index?, count?, memory_mb?, cpu?, data_partition_gb?, fps?, resolution?, dpi?, orientation?: string, language?: string, time_zone?: string}` | 202 `Job`（`kind` 是 `create`：不给 `data_partition_gb` 是自动扩盘（256 GB），给了是指定大小；后台开机做完初始化再关机，要几分钟；没给 `index` 时服务端先选好编号，`Job.index` 就是新实例的；结果是 `InstanceInfo`）。新建的实例不带 Google Play 商店（没有 `play_store` 字段，给了回 400），要的话建好后用下面的 `playstore-install`。`count` 是一次建几台（1–9，不给是 1，不能和 `index` 一起给）：大于 1 时服务端先取好这么多个空闲编号（不够就 409 `busy`，一台不建），每台当场开一个 `create` 任务，回 202 `{jobs: [Job…]}`；任务按编号一台做完再做下一台（排着的 `progress.step` 是 `queued`，可以单独取消），每台开建前查实例所在盘的剩余空间，不够那一台失败（`precheck_failed`）；`title` 后面加序号（`T 1`、`T 2`…）；一台失败或取消不影响别的。`fps` 只有 15 / 30 / 60 三档，给了别的值不报错，落到往下最近的一档（1–14 取 15，高于 60 取 60），日志里记一行 |
-| PATCH | `/api/instances/{i}` | `{title?, memory_mb?, cpu?, fps?, resolution?, dpi?, orientation?: string, data_partition_gb?, data_disk_auto?: bool, diagnostics?: bool, sound?: bool, app_keepalive?: bool, boss_key?: string, language?: string, time_zone?: string}` | `UpdateResult`；诊断和老板键立即生效，普通配置（包括 `sound` 和 `app_keepalive`）下次开机生效。`data_partition_gb` 把数据盘改成指定大小（只能改大），`data_disk_auto: true` 改成自动扩盘，两个不能同时给。给了 `boss_key` 时多一个 `boss_key_taken`（bool）：新键当场试注册过，被别的程序占着是 `true`（见下「老板键和托盘」）。`fps` 不在 15 / 30 / 60 三档里时同新建一样落到一档，`warnings` 里说明 |
+| PATCH | `/api/instances/{i}` | `{title?, memory_mb?, cpu?, fps?, resolution?, dpi?, orientation?: string, data_partition_gb?, data_disk_auto?: bool, diagnostics?: bool, sound?: string, app_keepalive?: bool, boss_key?: string, language?: string, time_zone?: string}` | `UpdateResult`；诊断和老板键立即生效，普通配置（包括 `sound` 和 `app_keepalive`）下次开机生效。`sound` 是 `always`（一直开启）、`window`（只在带窗口时开启，无头开机不带声卡）或 `off`（不开启，默认）；老调用方的 `true` / `false` 照旧认，分别等于 `always` / `off`。结果的 `config.sound` 和 `applied.sound` 是这三个字符串之一。`data_partition_gb` 把数据盘改成指定大小（只能改大），`data_disk_auto: true` 改成自动扩盘，两个不能同时给。给了 `boss_key` 时多一个 `boss_key_taken`（bool）：新键当场试注册过，被别的程序占着是 `true`（见下「老板键和托盘」）。`fps` 不在 15 / 30 / 60 三档里时同新建一样落到一档，`warnings` 里说明 |
 | GET | `/api/instances/{i}/diagnostics/preview` | | `{"index","files","bytes"}`：关闭诊断时预计清理的份数、字节，不改配置、不删文件 |
 | DELETE | `/api/instances/{i}?confirm=1` | 不带 `confirm=1` 回 400 `usage` | `DeleteResult` |
 | POST | `/api/instances/{i}/start` | `{launch?: string}` | 202 `Job`：一律带窗口开机（管理器不开无头的，无头开机只走命令行）；实例要先装执行桥时，装桥这几次准备用的开机都无头，装好后正常关机，最后一次带窗口开机（同 `modavd start <i> --window`）；实例已经以无头方式在运行时，任务失败，code 是 `busy`（运行中不切换）。`launch`（`<包名>` 或 `<包名>/<Activity>`，同 `modavd start --launch`）让实例开好后再打开这个应用，并等它到前台（最多 30 秒）；名字格式不对（包括显式给空串）是 400 `invalid_argument`、不建任务，不给这个字段或给 `null` 就不打开应用；应用打不开不算任务失败：`StartResult` 里有 `app`（`{package, component, ok, seconds, code?, message?, advice?}`，`code` 是 `app_not_installed`、`app_launch_failed` 或 `timeout`），任务的警告里也会写。`ModAVD.exe --start` 在管理器已运行时就是把这个请求发给它 |
@@ -65,21 +64,22 @@ HTTP 4xx / 5xx，体为 `{"error":{"code":"…","message":"…","advice":"…","
 | POST | `/api/instances/{i}/gles32-off` | `{}` | 202 `Job`（`kind` 是 `gles32-off`）：去掉上面写进去的行，冷启动后实例改回报 3.1（同 `gles32 <i> off`）；结果是 `GLES32Result`。检查同 `gles32-on` |
 | GET | `/api/instances/{i}/playstore-gsfid` | | `{"index","decimal","hex"}`：开着的实例的 GSF ID（同 `modavd playstore <i> gsfid --json`；十进制是 GSF 记的，十六进制是同一个数，负数按补码），几秒钟。用来到 https://www.google.com/android/uncertified/ 登记。没开机（按最近的列表）或实例上有任务在跑是 409 `busy`；还没有 ID 是 422 `not_ready`，`details.reason` 为 `no_gsf_id`（开着网等一两分钟再试） |
 | POST | `/api/instances/{i}/input` | `{type:"tap", x, y}`（坐标是这台实例显示的像素（1280×720 或 1920×1080，竖屏时宽高对调））或 `{type:"key", key:"back"\|"home"\|"recents"}` | `{}` |
-| GET | `/api/instances/{i}/screenshot` | | `image/png`（`adb exec-out screencap -p`），`Cache-Control: no-store`；没开机回 409 |
+| GET | `/api/instances/{i}/screenshot` | | 当前显示方向的 `image/png`（共享内存的帧在客体方向暂时读不到时按实例设置的方向转），`X-Shot-Source` 为 `shm`（共享内存）或 `adb`（`adb exec-out screencap -p`），`Cache-Control: no-store`；没开机回 409 |
 | GET | `/api/instances/{i}/log?kind=emulator\|logcat&lines=300` | | `text/plain; charset=utf-8`，最新那份日志的末尾；没有回 404 |
 | GET | `/api/instances/{i}/proxy` | | `ProxyView`，见下 |
 | PUT | `/api/instances/{i}/proxy` | `{enabled?: bool, server?: string, apps?: [string]}` | `ProxyView`：给出的项换成新值，没给的不变；一项都没给回 400 `usage`。`server` 可以不写协议（探测出来）或写 `auto`（取这台电脑的代理设置）；第一次打开没给地址也按 `auto`。地址探测不到回 502 `proxy_unavailable`。实例开着就马上生效，几秒内回 |
 | GET | `/api/instances/{i}/packages` | | `{"packages":[{"package","name","uid","system"}]}`：实例里装的第三方应用，加上装了的话「Google Play 服务」（`system: true`）；`name` 是认得的游戏的中文名和「Google Play 服务」，其余是 `""`。认得的游戏在前，然后按包名排。没开机回 409 `busy` |
 | GET | `/api/proxy/suggest` | | `{"server","notes"}`：这台电脑的代理设置（同 `modavd proxy --server auto`），换成实例里看到的地址，设置没说是 SOCKS5 时探测协议；`notes` 说取自哪里。没设代理回 502 `proxy_unavailable` |
 | POST | `/api/proxy/probe` | `{server}` | `{"server","host_addr","kind","udp","udp_error","notes"}`：在这台电脑上探测这个地址：是 SOCKS5 还是 HTTP 代理，SOCKS5 再经它发一个 DNS 查询试 UDP。`server` 换成实例里看到的地址（`127.0.0.1`、`localhost` 记成 `10.0.2.2`），协议换成探测到的，`notes` 说改了什么。连不上回 502 `proxy_unavailable` |
-| POST | `/api/open` | `{what: "root"\|"logs"\|"instance"\|"collect-info", index?, job?}` | `{}`，在资源管理器里打开；`collect-info` 打开那个做完了的收集问题信息任务（`job` 是任务 id）生成的问题包所在的文件夹，不接受页面给的路径 |
+| POST | `/api/open` | `{what: "root"\|"logs"\|"instance"\|"collect-info"\|"homepage", index?, job?}` | `{}`，在资源管理器里打开；`homepage` 用系统默认浏览器打开写死在后端的项目主页（只在 Windows 上，其他平台返回 `unsupported`）；`collect-info` 打开那个做完了的收集问题信息任务（`job` 是任务 id）生成的问题包所在的文件夹，不接受页面给的路径 |
 | GET | `/api/components` | | `{"root","components":[…],"play_store":PlayStoreStatus}`：组件状态；`components` 最后一项是可选的 Google Play 商店的概要（`id` 为 `play-store`，`optional: true`，五个文件都在就是 `installed`），`play_store` 是它的细节，见下 |
 | GET | `/api/components/license` | `?source=auto\|googledownloads_cn\|tencent\|google\|custom&mirror_urls=…`（可重复；不带时用保存的下载源） | `{"license":"全文","license_source":"镜像来源","license_sha256":"全文的 SHA-256"}`：从这个下载源取的许可协议，和补全时取的是同一份；不下载组件 |
 | GET | `/api/components/source` | | 当前组件下载源：`source` 为 `auto`、内置镜像 ID 或 `custom`，以及 `mirror_urls`、`configured` |
 | PUT | `/api/components/source` | `{"source":"auto"\|"googledownloads_cn"\|"tencent"\|"google"\|"custom", "mirror_urls":[...]}` | 保存当前用户的组件下载源；自定义地址只接受 HTTP(S) 目录 |
 | POST | `/api/components/fetch` | `{"accept_license":true, "license_sha256":"…", "source"?:..., "mirror_urls"?:[...]}`（`accept_license` 必须明确为 `true`；`license_sha256` 是看过的那份许可协议的，取自上面的接口，同一个下载源） | 202 `Job`（`kind` 是 `components`，根任务，`index` 为 `-1`）。不带 `source` / `mirror_urls` 时用保存的下载源。后台取到的许可协议和 `license_sha256` 对不上时，任务以 `components_rejected` 失败，什么也不下。`"play_store": true` 再补全可选的 Google Play 商店：根目录还没有五个文件时下 Google Play 版系统镜像（约 1.5 GB），取出五个文件后压缩包和解出的 `system.img` 都删掉，只留这五个；已经有了（下载的或导入的）就跳过 |
 | POST | `/api/components/import-playstore` | `multipart/form-data`，文件字段 `file`，每个文件一个（1–8 个）：Google 官方的 Google Play 版镜像压缩包 `x86_64-34_r14.zip`，或者那五个文件本身（文件名都不限） | 202 `Job`（`kind` 是 `playstore-import`，根任务，`index` 为 `-1`）：「使用我自己的文件」。不下载、不问许可协议。服务端把上传存到临时文件夹，任务结束删掉；任务按大小认出每个文件，压缩包核对 Google 仓库清单的大小和 SHA-1，五个文件各自核对写死的大小和 SHA-256；结果是 `PlayStoreImportResult`。上传本身不对时立即回 400：不是 multipart 是 `usage`，没有 `file` 字段是 `usage`，空文件、超过 8 个、单个比压缩包还大是 `invalid_argument`。文件被拒收时任务以 `components_rejected` 失败，什么也不改，`details.reason`：`unknown_file`（大小既不是压缩包也不是五个文件之一）、`mismatch`（大小对上了、哈希对不上）、`incomplete`（只给了一部分，根目录里又没有其余的）；另一个补全或导入在跑是 409 `busy`；空间不够 422 `precheck_failed` |
-| POST | `/api/diag/collect` | `{out_dir?, stage_dir?, keep_stage?}` | 202 `Job`（`kind` 是 `collect-info`，根任务，`index` 为 `-1`） |
+| GET | `/api/diag/recent-instances` | | `{instances: [...], sizes: {"<编号>": 字节数}, shared_bytes, limit_bytes}`：`instances` 列出本目录最近七天有开机日志或开机失败现场的实例编号；其余是问题包的粗略估算（压缩前，按收集规则只看文件大小，不含 AUTO-MAS 日志和系统事件）：`sizes` 是各实例自己的日志和开机失败现场，`shared_bytes` 是总会带上的管理器日志和近期崩溃转储，`limit_bytes` 是包的总量上限（macOS 20 MiB，没有时为 0） |
+| POST | `/api/diag/collect` | `{instances?, out_dir?, stage_dir?, keep_stage?}` | 省略 `instances` 收集全部实例，空数组只收宿主公共信息，整数数组指定实例编号。202 `Job`（`kind` 是 `collect-info`，根任务，`index` 为 `-1`） |
 | GET | `/api/diag/report-config` | | `{"text":"…"}` |
 | GET | `/api/boss-keys` | | `{"supported","taken"}`：`supported` 是这个管理器有老板键（Windows，托盘图标放成了）；`taken` 是已知被别的程序占着的键（注册或试注册没成），没有是 `[]` |
 | POST | `/api/boss-keys/check` | `{key}` | `{"key","taken"}`：`key` 是存下来的写法（`"Ctrl+Alt+Shift+1"`；`""`、`"none"` 是不要，回 `""`），`taken` 是现在试注册（注册上马上注销）没成；这个管理器自己为别的实例注册着的不算。键写得不对 400 `invalid_argument`，没有老板键 422 `unsupported` |
@@ -101,7 +101,7 @@ HTTP 4xx / 5xx，体为 `{"error":{"code":"…","message":"…","advice":"…","
 - 截图、输入、列应用、取 GSF ID 遇到实例没开机：409，code 是 `busy`。
 - `InstanceInfo` 带 `diagnostics: bool`，开启时带 `diagnostics_since`。PATCH 修改诊断时，`UpdateResult` 带 `diagnostics_cleanup: {files, bytes}`，只报实际删除量。关闭预览包含重新加入普通全根目录 1 GiB 池后需淘汰的其它普通实例旧日志；活跃文件不在预览和删除范围内。预览和提交之间现场可能变化，页面以提交结果为准。关闭部分失败时开关已保存为关，再次提交 `diagnostics: false` 会继续清理和客体恢复。
 - 诊断设置成功但宿主 logcat 由外部程序采集时，`UpdateResult.warnings` 说明未接管；不结束外部进程，也不等待它切换后才返回。前端显示该提示。
-- 电脑检查查的是这台电脑和这个根目录，所有实例共用一份结果，不查内存（模拟器分不到内存时开机报 `insufficient_memory`）。结果会缓存，`refresh=1` 重新执行硬件加速和图形检查。`ready` 为 `false` 时所有实例都开不了机；macOS 无法确认的阻断项也视为未通过。
+- 电脑检查查的是这台电脑和这个根目录，所有实例共用一份结果，不查内存（模拟器分不到内存时开机报 `insufficient_memory`）。结果会缓存，`refresh=1` 重新执行硬件加速和图形检查。`ready` 为 `false` 时所有实例都开不了机；macOS 无法确认的阻断项也视为未通过。页面不在主页上弹横幅，而是让顶栏的「组件」入口变红、一明一暗地闪，点开就是检查结果、必需组件和「补全组件」（还有可选组件）；地址带 `?open=components` 时直接打开它，旧的 `?open=check` 也一样。
 
 ### Job
 
@@ -117,6 +117,7 @@ HTTP 4xx / 5xx，体为 `{"error":{"code":"…","message":"…","advice":"…","
 - `progress.step`：开机用 emu 的 `launch` / `boot` / `tune` / `ime` / `first_boot` / `vulkan_fix` / `done`；关机（含等被取消的开机停下）是 `stop`，安装是 `install`，这两种做完是 `done`；磁盘任务进行中是 `disk_info` / `disk_trim` / `disk_compact`、做完是 `done`；复制实例是 `copy`（`done` / `total` 按复制的字节折成千分比）（进行中没有百分比，`total` 为 0，页面显示不定长进度条；做完 `done` = `total` = 1000）；装执行桥的每一轮是 `bridge`；商店的装、卸进行中是 `playstore-install` / `playstore-uninstall`（没有百分比）、做完是 `done`；导入时核对文件是 `verifying`、解压镜像是 `extracting`（`done` / `total` 是字节）；新建是 `create`、其中几次开机的上述各步（开机做完是 `setup`）、`create_stop`、`done`，几次开机合成一条不回退的进度。`total` 一律 1000。
 - 安装任务的 `result.apk` 是用户上传的文件名，不是服务端的临时路径（临时文件任务结束就删了）。
 - `progress` 在没有进度时为 `null`；`result` 是 `StartResult` / `StopResult` / `InstallResult` / `DiskInfoResult` / `DiskTrimResult` / `DiskCompactResult` / `InstanceInfo`（新建）/ `PlayStoreResult` / `PlayStoreImportResult` / `GLES32Result`，没完成时为 `null`；`error` 失败时是错误对象，否则 `null`。
+- 页面怎么提示失败：卡片下面不放失败提示框。有任务失败（`state` 为 `failed`，什么种类都算；`canceled` 不算），或有实例是 `create_failed` 而管理器里没有它的新建任务（比如命令行建的），而这一条还没在「问题反馈」里看过时，顶栏的「问题反馈」入口和不能开机时的「组件」一样变红、一明一暗地闪，悬停和读屏说是哪几条。点开直接定位到最新的那条（在「最近任务和消息」里，带原因、建议，内存不够的带「调小内存」）；没有任务的 `create_failed` 实例按任务的样子列在最上面。卡片上「开机失败」「新建失败」的状态标签悬停是原因和建议，点它（或按 Enter、空格）同样打开「问题反馈」定位到那条任务；没有任务的新建失败定位到最上面那台实例的那一行。抽屉里列出来就算看过，入口变回原样；看过的记在页面的 `localStorage`（`modavd.feedback.seen:<根目录>`，最近 100 条），刷新不会再闪。软件渲染、磁盘空间这类一直在的状态不算。失败时右下角的提示照旧。
 
 `DiskCompactResult` 保留非负的 `freed_bytes`。`before_on_disk_bytes` 和 `after_on_disk_bytes` 是整理前后宿主实际占用，新增的 `on_disk_delta_bytes` 等于后者减前者，正值表示占用增大。`skipped=true` 表示检查通过、预计收益不足，未重写原盘；此时前后占用相等、变化和释放量均为零。结果还包含 `reclaim_threshold_bytes` 和可省略的 `estimated_reclaimable_bytes`，详见 [整理预算与结果契约](../emu/COMPACT.md)。
 - 同一实例同时只能有一个任务在跑；第二个回 409 `busy`。**例外**：开机任务进行中可以发关机（和 emu 一致：开机中照样能关）。
@@ -191,15 +192,15 @@ Apple Silicon macOS 的组件下载/导入使用 API35 Google Play ARM64 r9，�
   - 每次开机后读一次客体 `/data` 的剩余（`free_bytes` / `total_bytes`，`checked_at` 是那时）；剩余不到 5 GB 或不到 10%、并且读数就是现在这个大小的，是 `low`。
   - `host_bytes`：数据盘文件在电脑上实际占的字节（稀疏文件，只算写进去的）；`host_free_bytes`：它所在的盘的剩余。读不到是 `-1`。
   - `state`：`""`（没什么要说的）、`low`（数据盘快满）、`host_low`（自动扩盘、电脑硬盘剩余不到 20 GB）。
-  - `message`、`advice` 是给人看的一句话和带命令的建议，`state` 为 `""` 时是空的。卡片按它们显示一条警告。
+  - `message`、`advice` 是给人看的一句话和带命令的建议，`state` 为 `""` 时是空的。管理器把它们写在卡片上实例名的悬停提示里（一种一行），卡片上没有提示框。
 
 ### 语言和时区（Windows）`RegionalResult`
 
-`RootInfo.game_import_supported` 在能从模拟器导入游戏时（Windows）为 `true`，否则可省略，页面据此决定显示不显示「从模拟器导入游戏」。`RootInfo.regional_supported` 在支持这组设置时为 `true`，否则可省略。Windows 的 `InstanceInfo.regional` 是只读配置概要：`{language, time_zone, pending_language?, last_language?, error?}`。缺少 `instances.<i>.regional` 的旧实例返回两个 `preserve`，普通开机不会替它补默认值。
+`RootInfo.game_import_supported` 在能从模拟器导入游戏时（Windows）为 `true`，否则可省略，页面据此决定显示不显示「从模拟器导入游戏」。`RootInfo.homepage_supported` 在能用默认浏览器打开项目主页时（Windows）为 `true`，否则可省略，页面据此决定左上角名字可不可点。`RootInfo.regional_supported` 在支持这组设置时为 `true`，否则可省略。Windows 的 `InstanceInfo.regional` 是只读配置概要：`{language, time_zone, pending_language?, pending_time_zone?, last_language?, error?}`；`pending_time_zone: true` 表示下次冷启动要设一次时区。缺少 `instances.<i>.regional` 的旧实例返回两个 `preserve`，普通开机不会替它补默认值。页面不再显示这两项，也不再读安卓里的当前值（ModAVD/ModAVD#372）。
 
-新建、修改接口接受 `language` 和 `time_zone`。语言是 `host`、`preserve` 或 `zh-CN`、`en-US` 等语言标识；时区是 `host`、`preserve` 或 IANA 名称，`UTC` 归一为 `Etc/UTC`。Windows 新建默认两项 `host`。语言每次显式选择只生成一次请求；之后不覆盖安卓里的更改。`preserve` 取消待应用语言。时区 `host` 每次冷启动解析，`preserve` 沿用原来的模拟器检测。运行中修改等下次冷启动生效，接管运行中的实例不会应用刚保存的语言。
+新建、修改接口接受 `language` 和 `time_zone`（页面不发，留给脚本）。语言是 `host`、`preserve` 或 `zh-CN`、`en-US` 等语言标识；时区是 `host`、`preserve` 或 IANA 名称，`UTC` 归一为 `Etc/UTC`。Windows 新建默认两项 `host`。两项都只设一次：新建后第一次开机，或修改后的下次冷启动；之后不覆盖安卓里的更改（时区要随带补丁的模拟器）。`preserve` 取消待应用语言；时区的 `preserve` 是管理器不传时区，由模拟器自己判断（Windows 上模拟器认不出宿主时区，安卓会用 GMT）。运行中修改等下次冷启动生效，接管运行中的实例不会应用刚保存的语言或时区。
 
-`RegionalResult` 是 `{index, supported, config, host_language?, host_time_zone?, host_errors?, guest, guest_error?}`。`config` 是上述概要，`last_language` 只表示上次请求设置的语言。`guest` 是从安卓系统属性读取的 `{language, time_zone}`：`language` 取语言列表的第一项，时区属性没设过时 `time_zone` 是 `""`；关机、忙碌或不可访问时为 `null`。页面按需读一次，不加入实例状态的轮询。宿主时区无法映射时，启动日志警告并回退原检测；读取宿主语言失败则在写入新建/修改前返回 `not_ready`。
+`RegionalResult` 只用于命令行 `modavd regional <i> --json`，HTTP 接口里没有。它是 `{index, supported, config, host_language?, host_time_zone?, host_errors?, guest, guest_error?}`。`config` 是上述概要，`last_language` 只表示上次请求设置的语言。`guest` 是从安卓系统属性读取的 `{language, time_zone}`：`language` 取语言列表的第一项，时区属性没设过时 `time_zone` 是 `""`；关机、忙碌或不可访问时为 `null`。宿主时区无法映射时，启动日志警告、这次不传时区；读取宿主语言失败则在写入新建/修改前返回 `not_ready`。
 
 开机结果的可选 `language_pending: true` 表示本次语言请求失败、后续 `start` 可重试；原有 `setup_pending` 仍只表示待处理的客体库补丁。两个状态都保留本次开机的设置标记。
 
@@ -207,6 +208,7 @@ Apple Silicon macOS 的组件下载/导入使用 API35 Google Play ARM64 r9，�
 
 `update.Status` 的全部字段（和 `modavd update --json` 的 `data` 相同：`root`、`updatable`、`not_updatable_reason`、`current_version`、`current_build`、`source`、`cdk_set`、`checked`、`check_error`、`latest_version`、`latest_source`、`update_available`、`required_automas`、`release_url`、`phase`、`prepared_version`、`last_result`、`recovered`、`updated`、`message`、`notices`），加上 `checking`、`checked_at`（RFC 3339，本次启动后没查过是 `""`）、`error`（上次检查的错误对象，没有是 `null`）、`can_install`（可以试 `POST /api/update/apply`：管理器知道怎么重新打开自己）、`install_by_cli`（`can_install` 的反面：只能用命令行装）、`handoff`（上次点「更新」交给命令行以后命令行留下的结果 `{id, at, ok, updated, version, message, error: {code, message, advice} | null}`；没有收到本次交接 ID、结果已被任一窗口领取、或者结果超过 30 分钟，是 `null`）。
 
+- `last_update_failure` 为管理器发起的更新最近一次失败的详情 `{code, message, advice}`，重新打开管理器仍可查询。成功交接、已安装版本变化或有更新的 `last_result` 后返回 `null`。
 - 只有点「检查更新」或「更新」才联网；没有自动检查。
 - 更新源和 CDK 是当前系统用户的设置，管理器和命令行更新时都按它来；AUTO-MAS 自己的更新器用 AUTO-MAS 的设置。Windows 使用 `%LOCALAPPDATA%\ModAVD\update-settings.json` 和 DPAPI；macOS 使用 `~/Library/Application Support/ModAVD/update-settings.json`，CDK 的随机 AES-GCM 包装密钥保存在当前用户的 Keychain。钥匙串锁定或未授权时保存失败，不弹授权框，不保存明文密钥。
 - 「更新」（`POST /api/update/apply`）：管理器不能在自己运行时换掉自己，所以分三步。
@@ -222,12 +224,15 @@ Apple Silicon macOS 的组件下载/导入使用 API35 Google Play ARM64 r9，�
 
 ## 生命周期
 
-- `ModAVD.exe`（GUI 子系统）启动服务，再用 Edge 的应用模式打开窗口：`msedge --app=<地址> --user-data-dir=%LOCALAPPDATA%\ModAVD\ui-edge2 --disable-features=msImplicitSignin,msEdgeStartupBoost --disable-sync --disable-extensions`。找不到 Edge 时用默认浏览器打开。
+- `ModAVD.exe`（GUI 子系统）启动服务，再用 Edge 的应用模式打开窗口：`msedge --app=<地址> --user-data-dir=%LOCALAPPDATA%\ModAVD\ui-edge2-<根目录哈希> --disable-features=msImplicitSignin,msEdgeStartupBoost --disable-sync --disable-extensions --disable-component-update`。找不到 Edge 时用默认浏览器打开。
+  - 每个 ModAVD 根目录使用独立的 Edge 配置，托盘只操作该根目录的窗口。配置目录里的 `modavd-root.txt` 记着它属于哪个根目录。
   - 管理器自己的配置不登录、不同步、不加载扩展：不然 Edge 会在新配置上自动用 Windows 账户登录，同步装上用户的扩展，扩展的欢迎页再弹出一个完整的浏览器窗口。
+  - 不更新 Edge 组件（`--disable-component-update`）：管理器页面用不到，不然每个根目录的配置都会各下一份，几百 MB。
   - 关掉窗口时不起「启动增强」：不然 Edge 会另起一个 `msedge --no-startup-window`，它不带 `--user-data-dir`，用的是用户自己的配置。
   - 页面声明了不用翻译（`translate="no"`），Edge 的界面语言不是中文时也不会弹「翻译此页」。
   - 0.3.0 及以前用的是 `ui-edge`，没带这些开关，可能已经登着用户的账户、同步进了收藏夹、历史、密码，所以换了新目录。
-  - 新版打开窗口以后删掉旧的 `ui-edge`；还有 Edge 在用它（开着旧版管理器）时跳过，下次打开再删。删不掉只记日志，不影响打开。
+  - 新版打开窗口以后删掉旧的 `ui-edge`；各根目录共用的旧 `ui-edge2` 要 30 天没用过才删（同一台电脑上还没升级的根目录，旧版管理器还在用它，删了旧版会丢主题、视图，还要重新下载 Edge 组件），30 天内用过的只记一行日志。两者都是还有 Edge 在用（开着旧版管理器）时跳过，下次打开再删。删不掉只记日志，不影响打开。
+  - 同时也删掉别的根目录留下的 `ui-edge2-<根目录哈希>`，要同时满足：`modavd-root.txt` 记的是绝对路径、和目录名的哈希对得上，这个根目录已经不存在，配置 30 天没用过（根目录可能只是在没插上的盘上），没有 Edge 在用。没有 `modavd-root.txt` 的不删，只记日志。
 - 同一个根目录只开一个服务：再次双击时，把已有的窗口重新打开。
 - Apple Silicon macOS 默认用系统浏览器打开；`--chrome-window` 可改为 Chrome 应用窗口，使用 `~/Library/Application Support/ModAVD/ui-chrome` 独立配置，关闭同步和扩展。Chrome 不可用时回到默认浏览器。单实例锁和状态也在该用户的 `ModAVD` 目录，目录打开操作交给 Finder；根目录可以自动从外层的 `ModAVD.app` 定位。
 - Windows 上管理器在托盘里放一个图标（见下「老板键和托盘」），关掉窗口不退出，留在托盘里，直到在托盘图标的右键菜单里点「退出」：那时等正在跑的任务做完再退出（有页面开着也退）。托盘图标放不成时照下面的规则。

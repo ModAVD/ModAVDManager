@@ -1,10 +1,15 @@
-// Mock backend for design work: ?mock=normal|empty|notready|busy|many replaces fetch('/api/…') and EventSource with
+// Mock backend for design work: ?mock=normal|empty|notready|busy|many|headless|states replaces fetch('/api/…') and EventSource with
 // an in-memory fake that follows internal/ui/API.md. Extra params: drop=1 (the event stream drops after 1.5 s and
 // stays down), offline=1 (it never connects), shotfail=1 (every screenshot answers 500), diag=components-error|components-fail
 // (component status request or fetch fails), store=download|import (the root has the Google Play Store's five files,
 // fetched or imported), storefail=1 (an instance's 补全 Google Play 商店 fails in the guest and leaves it partial),
 // nogsf=1 (复制 GSF ID finds no ID yet), ksu=none|ready|download (KernelSU's files: a build without the official
-// module and nothing imported; imported; downloadable, the default). window.__mockShots counts
+// module and nothing imported; imported; downloadable, the default), check=notready|missing|warn|accel (the check of notready:
+// components missing and no hardware virtualization; only the components missing; a hint only; no hardware virtualization
+// and a hint, the components there) with the scenario's instances, createfail=1 (one more instance left 新建失败 with no
+// task behind it, as if created from the command line),
+// locale=real (GET / PUT /api/locale go to the real server, so the page can be seen in English; the instances are still the
+// mock's). window.__mockShots counts
 // screenshot requests per instance. Never used in production: the server does not serve /dev/.
 // Screens are drawn on a canvas: abstract shapes only, no real game content.
 
@@ -32,7 +37,7 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 function rootInfo() {
   return {
     root: ROOT, sdk: ROOT + '\\sdk', local_sdk: false, adb_exe: ROOT + '\\sdk\\platform-tools\\adb.exe',
-    adb_server_port: 20050, script_adb_server_port: 20049, game_import_supported: true,
+    adb_server_port: 20050, script_adb_server_port: 20049, game_import_supported: true, homepage_supported: true,
     version: db.ready ? '0.35.0' : '', build: db.ready ? 35 : 0, ...(db.ready ? { build_id: 'mas-35' } : {}),
   };
 }
@@ -46,26 +51,26 @@ function mk(i, title, o = {}) {
   const initialized = o.initialized !== false;
   const inst = {
     index: i, name: 'mas_' + i, title: title || 'mas_' + i, status: st,
-    running: st !== 'offline', booted: st === 'online', busy: st === 'starting' ? 'starting' : '',
+    running: st !== 'offline', window: st !== 'offline' && !o.headless, diagnostics: !!o.diag, booted: st === 'online', busy: st === 'starting' ? 'starting' : '',
     pid: st !== 'offline' ? 9000 + i * 1371 : 0,
     started_at: st !== 'offline' ? iso(now() - (o.upMin || 30) * 60000) : '',
     serial: 'emulator-' + console, adb_address: '127.0.0.1:' + (console + 1),
     ports: { console, adb: console + 1, grpc: console + 2 },
     screencap: { shm: 'SHM_videmulator' + console, shm_ready: st === 'online' },
     // o.disk: a size the user set (manual); without it 自动扩盘 (256 GB)
-    config: { memory_mb: o.mem || 6144, cpu: o.cpu || 6, fps: o.fps || 60, data_partition_gb: o.disk || 256, data_disk_mode: o.disk ? 'manual' : 'auto', resolution: o.resolution || 720, width: o.resolution === 1080 ? 1920 : 1280, height: o.resolution === 1080 ? 1080 : 720, dpi: o.dpi || (o.resolution === 1080 ? 280 : 240), dpi_setting: o.dpi || 0, orientation: o.orientation || 'landscape', app_keepalive: !!o.app_keepalive, sound: !!o.sound },
+    config: { memory_mb: o.mem || 6144, cpu: o.cpu || 6, fps: o.fps || 60, data_partition_gb: o.disk || 256, data_disk_mode: o.disk ? 'manual' : 'auto', resolution: o.resolution || 720, width: o.resolution === 1080 ? 1920 : 1280, height: o.resolution === 1080 ? 1080 : 720, dpi: o.dpi || (o.resolution === 1080 ? 280 : 240), dpi_setting: o.dpi || 0, orientation: o.orientation || 'landscape', app_keepalive: !!o.app_keepalive, sound: o.sound || 'off' },
     initialized, launcher: initialized ? 'µLauncher' : '',
     renderer: initialized ? (o.sw ? SWIFT : GPU) : '', software_renderer: !!o.sw,
     path: `${ROOT}\\avd\\mas_${i}.avd`,
     app_proxy: null,
     // the execution bridge (off | pending | installed | unknown) and the Google Play Store's record
-    bridge: o.bridge || (initialized ? 'installed' : 'pending'), play_store: !!o.store, play_store_partial: false, gles32: false,
+    bridge: o.bridge || (initialized ? 'installed' : 'pending'), kernelsu: !!o.ksu, play_store: !!o.store, play_store_partial: false, gles32: false,
     // the data disk on the host and /data after the last boot (API.md 数据盘); o.ds overrides
     data_space: { free_bytes: initialized ? 200 * 2 ** 30 : 0, total_bytes: initialized ? (o.disk || 256) * 2 ** 30 : 0,
       checked_at: initialized ? iso(now() - 3600000) : '', low: false, host_bytes: initialized ? 23 * 2 ** 30 : 2 ** 30, host_free_bytes: 400 * 2 ** 30,
       state: '', message: '', advice: '', ...(o.ds || {}) },
   };
-  Object.defineProperty(inst, '_', { value: { scene: o.scene ?? i, mode: 'game', win: false, fail: o.fail || null, logs: initialized || st !== 'offline', tap: null }, enumerable: false });
+  Object.defineProperty(inst, '_', { value: { scene: o.scene ?? i, mode: 'game', win: false, fail: o.fail || null, proxyErr: !!o.proxyErr, logs: initialized || st !== 'offline', tap: null }, enumerable: false });
   db.insts.set(i, inst);
   if (o.proxy) setProxy(inst, { enabled: true, server: 'socks5://10.0.2.2:7890', apps: o.proxy });
   return inst;
@@ -93,7 +98,7 @@ function proxyActive(inst) {
 function proxyMark(inst) {
   if (!proxyActive(inst) || inst.status !== 'online' || inst.busy) return null;
   const s = inst._.proxy;
-  if (db.proxyfail && inst.index === 0) return { index: inst.index, tone: 'err', text: '代理连不上（名单里的应用现在断网）：127.0.0.1:7890 上没有程序在听' };
+  if ((db.proxyfail && inst.index === 0) || inst._.proxyErr) return { index: inst.index, tone: 'err', text: '代理连不上（名单里的应用现在断网）：127.0.0.1:7890 上没有程序在听' };
   const missing = s.apps.filter((p) => !PKGS.some((k) => k.package === p)).length;
   return { index: inst.index, tone: 'ok', text: `已生效：${s.apps.length} 个应用${missing ? `（${missing} 个还没装）→ ` : ' → '}${s.server}` };
 }
@@ -148,6 +153,57 @@ function setup(sc) {
     mk(9, '公主连结', { status: 'offline', mem: 5120, cpu: 4, bridge: 'off', ds: { host_free_bytes: 12 * 2 ** 30,
       state: 'host_low', message: '宿主盘只剩 12.0 GB：自动扩盘的数据盘随写入增长，宿主盘满了游戏会写不进去', advice: '腾出宿主盘的空间' } });
     longStart(3, 9);
+    return;
+  }
+  // headless: the card marks (no window, the Google Play Store, diagnostics mode, a long name) side by side, for the card height check
+  if (sc === 'headless') {
+    mk(0, '明日方舟 · 主号', { status: 'online', upMin: 133, scene: 0, store: true, headless: true });
+    mk(1, '星穹铁道', { status: 'online', upMin: 58, scene: 3, headless: true });
+    mk(2, '重返未来 1999', { status: 'online', upMin: 61, scene: 2 });
+    mk(3, '蔚蓝档案', { status: 'offline' });
+    mk(4, '日常备用', { status: 'online', upMin: 20, scene: 1, diag: true });
+    mk(5, '终末地 · 三标记', { status: 'online', upMin: 44, scene: 0, store: true, ksu: true, headless: true });
+    mk(6, 'Arknights Daily Main Account With A Very Long Name', { status: 'online', upMin: 9, scene: 0, store: true, headless: true });
+    // all four marks, and a proxy mark in its error state (red)
+    mk(7, '星铁 · 四标记', { status: 'online', upMin: 31, scene: 3, store: true, ksu: true, headless: true, proxy: ['com.miHoYo.hkrpg'] });
+    mk(8, '蔚蓝档案 · 代理出错', { status: 'online', upMin: 12, scene: 2, proxy: ['com.example.globalgame'], proxyErr: true });
+    // the card view leaves 运行中 and 已关机 out and puts the marks at the right end; 开机中 and 开机失败 keep their label,
+    // with the marks on its left
+    mk(9, '重返未来 · 开机中', { status: 'starting', upMin: 0.3, scene: 2, store: true, headless: true, proxy: ['com.example.globalgame'] });
+    longStart(9, 12, true);
+    mk(10, '终末地 · G 和代理', { status: 'offline', store: true, proxy: ['com.miHoYo.hkrpg'] });
+    oldJob('start', 10, 'failed', 140, 2, { error: { code: MEM_FAIL[0], message: MEM_FAIL[1], advice: MEM_FAIL[2] } });
+    return;
+  }
+  // states: every state a card can be in, for the card height check (a failed boot, a failed create, software
+  // rendering, a full data disk, a first start that is not done yet): all of them are the same height
+  if (sc === 'states') {
+    db.check = 'warn';
+    const HOST_LOW = { host_free_bytes: 12 * 2 ** 30, state: 'host_low', message: '宿主盘只剩 12.0 GB：自动扩盘的数据盘随写入增长，宿主盘满了游戏会写不进去', advice: '腾出宿主盘的空间' };
+    const DISK_LOW = { free_bytes: 1932735283, total_bytes: 47 * 2 ** 30, low: true, state: 'low', message: '数据盘只剩 1.8 GB（共 47.0 GB）',
+      advice: '改成自动扩盘：modavd set 5 --data-gb auto；或者改大：modavd set 5 --data-gb 72（下次开机生效）' };
+    mk(0, '明日方舟 · 主号', { status: 'online', upMin: 133, scene: 0 });
+    mk(1, '星穹铁道', { status: 'offline' });
+    mk(2, '重返未来 · 开机失败', { status: 'offline' });
+    oldJob('start', 2, 'failed', 140, 2, { error: { code: MEM_FAIL[0], message: MEM_FAIL[1], advice: MEM_FAIL[2] } });
+    mk(3, '终末地 · 新建失败（命令行建的）', { status: 'offline', initialized: false });
+    Object.assign(db.insts.get(3), { status: 'create_failed', running: false, window: false, pid: 0, started_at: '', booted: false, busy: '',
+      creation_error: '后台开机做初始化时模拟器退出了（退出码 1）', creation_log: ROOT + '\\logs\\mas_3-20261201-221500.log' });
+    mk(4, '日常备用 · 软件渲染', { status: 'online', upMin: 7, scene: 1, sw: true, mem: 3072, cpu: 2, fps: 30 });
+    mk(5, '碧蓝航线 · 数据盘快满', { status: 'offline', mem: 4096, cpu: 4, fps: 30, disk: 48, ds: DISK_LOW });
+    mk(6, '公主连结 · 宿主盘不足', { status: 'offline', mem: 5120, cpu: 4, bridge: 'off', ds: HOST_LOW });
+    mk(7, '', { status: 'offline', initialized: false, disk: 32 });
+    mk(8, '蔚蓝档案 · 开机中', { status: 'starting', upMin: 0.3, scene: 2 });
+    longStart(8, 18, true);
+    // the worst case: a failed boot with a long reason, software rendering and a nearly full disk at once
+    mk(9, 'Arknights Daily Main Account With A Very Long Name', { status: 'offline', sw: true, store: true, disk: 48, ds: DISK_LOW, fail: MEM_FAIL });
+    oldJob('start', 9, 'failed', 60, 2, { error: { code: MEM_FAIL[0], message: MEM_FAIL[1], advice: MEM_FAIL[2] } });
+    mk(10, '新建失败 · 有任务', { status: 'offline', initialized: false });
+    Object.assign(db.insts.get(10), { status: 'create_failed', running: false, window: false, pid: 0, started_at: '', booted: false, busy: '',
+      creation_error: '新建时开机超时（1200 秒）' });
+    oldJob('create', 10, 'failed', 300, 1200, { error: { code: 'timeout', message: '新建时开机超时（1200 秒）', advice: '点「重试初始化」再做一次' } });
+    mk(11, '日常 · 已关机', { status: 'offline' });
+    oldJob('stop', 11, 'done', 3600, 9, { result: { index: 11, name: 'mas_11', method: 'graceful', synced: true, seconds: 8.6, warnings: [] } });
     return;
   }
   if (sc === 'busy') {
@@ -236,10 +292,15 @@ function checkResult() {
     { id: 'launcher', name: '轻量桌面 µLauncher', version: '0.6.1', build: '', installed: true, optional: true, local_sdk: false },
     { id: 'ime', name: '宿主输入法', version: '1.2.0', build: '', installed: true, optional: true, local_sdk: false },
   ];
-  if (db.check === 'warn') {
+  // accel: another blocking item failed (no hardware virtualization) with a hint beside it, the components all there
+  if (db.check === 'accel') {
+    Object.assign(items[3], { ok: false, reason: '硬件虚拟化（Windows 虚拟机监控程序平台）不可用，ModAVD 无法启动（检查结果：WHPX is not installed）', advice: '先在 BIOS/UEFI 里打开 VT-x/SVM，再在「启用或关闭 Windows 功能」里勾选「Windows 虚拟机监控程序平台」，然后重启' });
+  }
+  if (db.check === 'warn' || db.check === 'accel') {
     Object.assign(items[4], { ok: false, reason: '没有找到能用 Vulkan 的显卡（只有 Microsoft Basic Render Driver）', advice: '安装或更新显卡驱动（NVIDIA / AMD / Intel 官网驱动自带 Vulkan）。没有可用的显卡时模拟器只能软件渲染，游戏会占满 CPU，性能会很差' });
   }
-  if (db.check === 'notready' && !db.componentsReady) Object.assign(items[1], { ok: false, reason: '这个目录里缺少：平台工具（adb）、系统镜像 Android 14 Google APIs x86_64', advice: '在管理器里点「补全组件」，或运行 tools\\modavd.exe components fetch；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后从官方渠道下载 adb 和系统镜像（约 1.5 GB，中断了再运行会接着下），完成后再检查一次' });
+  const missing = (db.check === 'notready' || db.check === 'missing') && !db.componentsReady;
+  if (missing) Object.assign(items[1], { ok: false, reason: '这个目录里缺少：平台工具（adb）、系统镜像 Android 14 Google APIs x86_64', advice: '在管理器里点「补全组件」，或运行 tools\\modavd.exe components fetch；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后从官方渠道下载 adb 和系统镜像（约 1.5 GB，中断了再运行会接着下），完成后再检查一次' });
   if (db.check === 'notready') {
     Object.assign(items[3], { ok: false, reason: '硬件虚拟化（Windows 虚拟机监控程序平台）不可用，ModAVD 无法启动（检查结果：WHPX is not installed）', advice: '先在 BIOS/UEFI 里打开 VT-x/SVM，再在「启用或关闭 Windows 功能」里勾选「Windows 虚拟机监控程序平台」，然后重启' });
     Object.assign(items[4], { ok: null, reason: '查不了 Vulkan：探测程序 8 秒内没有结束' });
@@ -247,7 +308,7 @@ function checkResult() {
     // the host IME is optional and stays missing, also after a fetch (it is not a downloaded component)
     comps[4].installed = false; comps[4].version = '';
   }
-  if (db.check === 'notready' && !db.componentsReady) {
+  if (missing) {
     comps[0].installed = false; comps[0].version = '';
     comps[2].installed = false; comps[2].version = ''; comps[2].build = '';
   }
@@ -511,7 +572,7 @@ function runDiag(j, kind = j.kind, store = false) {
         db.componentsReady = true;
         if (store) db.store = { ready: true, source: 'download' };
         finishJob(j, { root: ROOT, license: 'Android SDK License', license_source: 'Google 中国下载（mock）', components: componentList(), downloads: [] });
-      } else finishJob(j, { zip_path: `${ROOT}\\logs\\ModAVD-问题信息-mock.zip`, zip_size: '1.2 MB', problems: [], mas_found: true, entries: ['summary.txt'],
+      } else finishJob(j, { zip_path: `${ROOT}\\logs\\ModAVD-问题信息-mock.zip`, zip_bytes: 1258291, zip_size: '1.2 MB', problems: [], mas_found: true, entries: ['summary.txt'],
         privacy_note: '隐私提示（mock）：问题包只保存在本机，不会自动上传。\r\n- 可以公开：summary.txt 和日志。\r\n- 不要公开：crash 文件夹。' });
     }
   }, 500);
@@ -533,6 +594,7 @@ function startSeq(inst, j, window) {
     [500, () => {
       Object.assign(inst, { status: 'starting', running: true, busy: 'starting', pid: 10000 + Math.floor(Math.random() * 9000), started_at: iso() });
       inst._.win = !!window;
+      inst.window = !!window;
       inst._.logs = true;
       step(j, 'launch', `实例 ${i} 的模拟器已拉起（pid ${inst.pid}），等安卓开机`, 50);
     }],
@@ -565,6 +627,7 @@ function finishStop(inst, j, force) {
   Object.assign(inst, { status: 'offline', running: false, booted: false, busy: '', pid: 0, started_at: '' });
   inst.screencap.shm_ready = false;
   inst._.win = false;
+  inst.window = false;
   finishJob(j, { index: inst.index, name: inst.name, method: force ? 'force' : 'graceful', synced: true, seconds: force ? 1.2 : 6.4, warnings: [] });
 }
 
@@ -927,7 +990,7 @@ async function handle(url, init) {
       const cj = db.jobs.find((j) => j.id === body.job);
       return cj && cj.kind === 'collect-info' && cj.state === 'done' ? json({}) : errResp('not_found', `任务 ${body.job} 不是做完了的收集问题信息`);
     }
-    if (!['root', 'logs', 'instance'].includes(body.what)) return errResp('invalid_argument', `what 只能是 root、logs、instance 或 collect-info（给的是 "${body.what}"）`);
+    if (!['root', 'logs', 'instance', 'homepage'].includes(body.what)) return errResp('invalid_argument', `what 只能是 root、logs、instance、collect-info 或 homepage（给的是 "${body.what}"）`);
     return json({});
   }
   if (p === '/api/components' && method === 'GET') {
@@ -975,6 +1038,8 @@ async function handle(url, init) {
     if (db.jobs.some((j) => j.kind === 'collect-info' && j.state === 'running')) return errResp('busy', '收集问题信息正在进行');
     const j = newJob('collect-info', -1); runDiag(j); return json(j, 202);
   }
+  if (p === '/api/diag/recent-instances' && method === 'GET') return json({ instances: [...db.insts.values()].filter(x => x.initialized).map(x => x.index),
+    sizes: Object.fromEntries([...db.insts.values()].filter(x => x.initialized).map(x => [x.index, (x.index + 1) * 3 * 2 ** 20])), shared_bytes: 6 * 2 ** 20, limit_bytes: 0 });
   if (p === '/api/diag/report-config' && method === 'GET') return json({ text: `ModAVD mock 配置信息\nroot=${ROOT}` });
   if (p === '/api/check') {
     await sleep(url.searchParams.get('refresh') ? 2400 : 1300);
@@ -1038,7 +1103,10 @@ async function handle(url, init) {
         Object.assign(inst.config, { orientation: body.orientation, width: w, height: inst.config.resolution });
         applied.orientation = body.orientation;
       }
-      for (const k of ['memory_mb', 'cpu', 'fps', 'sound', 'app_keepalive']) if (body[k] != null) { inst.config[k] = k === 'fps' ? snapFPS(body[k]) : body[k]; applied[k] = inst.config[k]; }
+      for (const k of ['memory_mb', 'cpu', 'fps', 'app_keepalive']) if (body[k] != null) { inst.config[k] = k === 'fps' ? snapFPS(body[k]) : body[k]; applied[k] = inst.config[k]; }
+      if (body.sound != null) {
+        inst.config.sound = applied.sound = body.sound === true ? 'always' : body.sound === false ? 'off' : body.sound;
+      }
       // the data disk: 自动扩盘, or a size that can only grow
       if (body.data_disk_auto && body.data_partition_gb != null) return errResp('invalid_argument', '数据盘只能二选一：自动扩盘，或者指定大小');
       if (body.data_disk_auto) {
@@ -1297,12 +1365,24 @@ export function install(scenario, params) {
   if (['none', 'ready', 'download'].includes(params.get('ksu'))) db.ksu = params.get('ksu');
   db.storefail = params.get('storefail') === '1';
   db.nogsf = params.get('nogsf') === '1';
+  db.realLocale = params.get('locale') === 'real';
   window.__mockShots = {};
   setup(scenario);
+  // createfail=1: one more instance left 新建失败 with no task of this manager behind it (created from the command line)
+  if (params.get('createfail') === '1') {
+    const i = INDEXES.find((x) => !db.insts.has(x));
+    if (i != null) {
+      const inst = mk(i, '命令行新建', { initialized: false });
+      Object.assign(inst, { status: 'create_failed', creation: '',
+        creation_error: `实例 ${i} 首次初始化没做完：安卓开机超时（180 秒内没有 sys.boot_completed）`,
+        creation_log: `${ROOT}\\logs\\mas_${i}-create.log` });
+    }
+  }
+  if (['notready', 'missing', 'warn', 'accel'].includes(params.get('check'))) db.check = params.get('check');
   const real = window.fetch.bind(window);
   window.fetch = (input, init = {}) => {
     const url = new URL(typeof input === 'string' ? input : input.url, location.href);
-    if (!url.pathname.startsWith('/api/')) return real(input, init);
+    if (!url.pathname.startsWith('/api/') || (db.realLocale && url.pathname === '/api/locale')) return real(input, init);
     return handle(url, init);
   };
   window.EventSource = MockEventSource;

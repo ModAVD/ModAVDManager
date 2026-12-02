@@ -76,7 +76,22 @@ function h(tag, props, ...kids) {
 }
 const dom = {
   h, icon: () => h('svg'), btn: (cls, kids, fn, more) => h('button', { class: cls, onclick: fn, ...more }, kids),
-  ibtn: (ic, text, fn) => h('button', { onclick: fn, 'aria-label': text }), keyed: noop, add: noop, hydrateIcons: noop,
+  ibtn: (ic, text, fn) => h('button', { onclick: fn, 'aria-label': text }), add: noop, hydrateIcons: noop,
+  // dom.js's keyed on this small DOM: the rows made once, patched every time, in the items' order
+  keyed: (parent, rows, items, key, make, upd) => {
+    const seen = new Set();
+    const els = [];
+    for (const it of items) {
+      const k = key(it);
+      if (!rows.has(k)) rows.set(k, make(it));
+      const row = rows.get(k);
+      upd(row, it);
+      seen.add(k);
+      els.push(row.el);
+    }
+    for (const k of [...rows.keys()]) if (!seen.has(k)) rows.delete(k);
+    parent.replaceChildren(...els);
+  },
   attr: (el, key, value) => value == null || value === false ? el.removeAttribute(key) : el.setAttribute(key, value),
   setText: (el, text) => { el.textContent = text == null ? '' : text; },
   showError: (el, e) => { el.textContent = e.message + (e.advice ? ' / ' + e.advice : ''); el.hidden = false; },
@@ -201,7 +216,7 @@ test('the store items wait while the instance is being created, set up or busy w
 // ---- the question and the way to the files (playstore.js)
 
 async function playstore({ components, loaded, gsfid } = {}) {
-  const r = { dialogs: [], toasts: [], errors: [], checks: [], posts: [], gets: [], copied: [], loads: 0 };
+  const r = { dialogs: [], toasts: [], errors: [], targets: [], posts: [], gets: [], copied: [], loads: 0 };
   let S;
   const m = await load('playstore.js', {
     'dom.js': dom,
@@ -216,7 +231,7 @@ async function playstore({ components, loaded, gsfid } = {}) {
       copyText: async t => { r.copied.push(t); return true; },
     },
     'diagnostics.js': { loadDiagnostics: async () => { r.loads++; if (loaded) S.components = loaded; } },
-    'panels.js': { openCheck: o => r.checks.push(o) },
+    'panels.js': { openComponents: target => r.targets.push(target) },
     'actions.js': { playStore: (i, action, onErr) => r.posts.push({ i, action, onErr }) },
   });
   S = m.S;
@@ -226,12 +241,12 @@ async function playstore({ components, loaded, gsfid } = {}) {
 }
 const files = ready => ({ play_store: { ready, source: ready ? 'download' : '', files: [] } });
 
-test('补全 without the root\'s five files goes to 电脑检查 and starts nothing', async () => {
+test('补全 without the root\'s five files goes to the store block under 组件 and starts nothing', async () => {
   const p = await playstore({ components: files(false) });
   await p.open(3, 'install');
   assert.equal(p.dialogs.length, 0);
   assert.equal(p.posts.length, 0);
-  assert.deepEqual(plain(p.checks), [{ playStore: true }]);
+  assert.deepEqual(p.targets, ['playStore']);
   assert.match(p.toasts[0].title, /先补全 Google Play 商店服务/);
 });
 
@@ -264,18 +279,18 @@ test('the server saying the files are missing leads to them; other refusals are 
   p.dialogs[0].options.onSubmit();
   const onErr = p.posts[0].onErr;
   onErr({ code: 'not_ready', message: '没有五个文件', details: { reason: 'playstore_files_missing' } });
-  assert.deepEqual(plain(p.checks), [{ playStore: true }]);
+  assert.deepEqual(p.targets, ['playStore']);
   assert.equal(p.errors.length, 0);
   const noBridge = { code: 'not_ready', message: '没有执行桥', details: { reason: 'no_bridge' } };
   onErr(noBridge);
   assert.deepEqual(p.errors, [noBridge]);
-  assert.equal(p.checks.length, 1);
+  assert.equal(p.targets.length, 1);
 });
 
 test('移除 asks with its own words and does not need the files', async () => {
   const p = await playstore({ components: files(false) });
   await p.open(3, 'uninstall');
-  assert.equal(p.checks.length, 0);
+  assert.equal(p.targets.length, 0);
   const d = p.dialogs[0];
   assert.equal(d.options.title, '移除 Google Play 商店？');
   assert.match(d.options.body.textContent, /换回系统原来的占位应用/);
@@ -401,7 +416,7 @@ async function diagnostics({ store = false, get } = {}) {
       },
       toast: t => r.toasts.push(t), toastError: noop, copyText: noop,
     },
-    'panels.js': { openCheck: noop },
+    'panels.js': {},
     'actions.js': { onJob: j => r.jobs.push(j), notifyJob: noop, cancelJob: noop, importAdvice: e => e.advice || '' },
   });
   return { ...r, D: m.mod, S: m.S };
@@ -438,6 +453,56 @@ test('the option is off unless asked for, and moot once the files are there', as
   assert.equal(on.wanted(), false);
   assert.equal(on.choose.hidden, true);
   assert.match(on.state.textContent, /已就绪（从 Google 官方下载，r14）/);
+});
+
+test('组件 block: the download and import note is for the box with nothing yet, ready says it once', async () => {
+  const d = await diagnostics();
+  d.S.components = { play_store: { ready: false, download_bytes: 1510752654 } };
+  const b = d.D.storeBox('check');
+  assert.equal(b.note.hidden, false);
+  assert.match(b.note.textContent, /从 Google 官方下载 Google Play 版系统镜像/);
+  assert.match(b.note.textContent, /新建的实例不带商店/);
+  assert.equal(b.state.hidden, true);
+
+  d.S.components = { play_store: { ready: true, source: 'download', version: '14' } };
+  d.D.fillStoreBox(b);
+  assert.equal(b.note.hidden, true);
+  assert.equal(b.state.hidden, false);
+  assert.match(b.state.textContent, /已就绪（从 Google 官方下载，r14）/);
+  const shown = [b.state, b.note].filter(x => !x.hidden).map(x => x.textContent).join('\n');
+  assert.equal(shown.split('新建的实例不带商店').length - 1, 1, 'the install note once');
+  assert.doesNotMatch(shown, /从 Google 官方下载 Google Play 版系统镜像|导入 x86_64/);
+
+  // back to nothing (the files removed): the note comes back
+  d.S.components = { play_store: { ready: false } };
+  d.D.fillStoreBox(b);
+  assert.equal(b.note.hidden, false);
+});
+
+// ModAVD/ModAVD#381: a row of 可选组件 that unfolds (fold.js), its name and pill folded; it unfolds by itself when
+// its own import starts, so the progress is in sight
+test('组件 block: one folding row, folded to start with; its own import unfolds it and its pill says so', async () => {
+  const d = await diagnostics();
+  d.S.components = { play_store: { ready: false } };
+  const b = d.D.storeBox('check');
+  assert.equal(b.el.tagName, 'DETAILS');
+  assert.match(b.el.className, /^fold\b/);
+  assert.equal(b.sum, b.el.childNodes[0]);
+  assert.equal(b.sum.textContent, 'Google Play 商店服务没有');
+  assert.ok(!b.el.open);
+  assert.equal(all(b.el).filter(x => x.tagName === 'DETAILS').length, 0);
+  d.S.jobs.set('j5', { id: 'j5', kind: 'playstore-import', index: -1, state: 'running', created_at: '' });
+  d.D.fillStoreBox(b);
+  assert.equal(b.el.open, true);
+  assert.equal(b.pill.textContent, '进行中');
+  assert.match(b.pill.className, /tone-warn/);
+  // folded by hand while it runs, it stays folded
+  b.el.open = false;
+  d.D.fillStoreBox(b);
+  assert.equal(b.el.open, false);
+  d.S.jobs.set('j5', { id: 'j5', kind: 'playstore-import', index: -1, state: 'done', created_at: '' });
+  d.D.fillStoreBox(b);
+  assert.equal(b.pill.textContent, '没有');
 });
 
 async function agreeIn(d) {
@@ -513,4 +578,152 @@ test('新建 has no Google Play Store choice and never sends play_store', async 
   assert.equal(posts.length, 1);
   assert.equal(posts[0].path, '/api/instances');
   assert.equal('play_store' in posts[0].body, false);
+});
+
+// ---- 导出日志 (ModAVD/ModAVD#316): the size before, the GitHub limit after
+
+test('the estimate adds the ticked instances to the shared part, within the package cap', async () => {
+  const d = await diagnostics();
+  const est = { instances: [0, 2], sizes: { 0: 3 * 2 ** 20, 2: 5 * 2 ** 20 }, shared_bytes: 2 * 2 ** 20, limit_bytes: 0 };
+  assert.equal(d.D.estimateText(est, [0]), '预计约 5 MB（压缩前）');
+  assert.equal(d.D.estimateText(est, [0, 2, 7]), '预计约 10 MB（压缩前）');
+  assert.equal(d.D.estimateText(est, []), '预计约 2 MB（压缩前）');
+  assert.equal(d.D.estimateText({ ...est, limit_bytes: 4 * 2 ** 20 }, [0, 2]), '预计约 4 MB（压缩前）');
+  assert.equal(d.D.estimateText(null, [0]), '');
+  assert.equal(d.D.estimateText({ instances: [] }, [0]), '', 'an older manager without the estimate');
+});
+
+test('a package over 25 MB says to tick fewer instances or drop mas and crash', async () => {
+  for (const [bytes, warned] of [[30 * 2 ** 20, true], [25 * 2 ** 20, false], [undefined, false]]) {
+    const d = await diagnostics({ get: path => path === '/api/diag/recent-instances' ? { instances: [], sizes: {}, shared_bytes: 0 } : undefined });
+    d.S.jobs.set('c1', { id: 'c1', kind: 'collect-info', index: -1, state: 'done', created_at: '',
+      result: { zip_path: 'X\\a.zip', zip_bytes: bytes, zip_size: '30 MB', privacy_note: 'note' } });
+    const panel = d.D.createExportPanel();
+    await turns();
+    const text = panel.body.textContent;
+    assert.equal(/超过 GitHub Issue 附件上限 25 MB/.test(text), warned, String(bytes));
+    assert.match(text, /预计约 0 B（压缩前）/);
+    assert.doesNotMatch(text, /收集问题信息/);
+    panel.dispose();
+  }
+});
+
+// ---- 导出日志: the instances, named as the cards name them, folded to a line of what is ticked
+
+const INSTANCES = [
+  { index: 0, name: 'mas_0', title: 'e2e-a', running: true },
+  { index: 1, name: 'mas_1', title: '', running: true },
+  { index: 2, name: 'mas_2', title: '明日方舟', running: false },
+  { index: 3, name: 'mas_3', title: 'mas_3', running: false },
+  { index: 4, name: 'mas_4', title: '终末地', running: false },
+];
+
+async function exportPanel(instances = INSTANCES, S = {}) {
+  const d = await diagnostics({ get: path => path === '/api/diag/recent-instances' ? { instances: [], sizes: {}, shared_bytes: 0 } : undefined });
+  d.S.list = { instances };
+  Object.assign(d.S, S);
+  const panel = d.D.createExportPanel();
+  await turns();
+  const parts = {
+    panel,
+    pick: all(panel.body).find(x => x.tagName === 'DETAILS'),
+    head: all(panel.body).find(x => x.tagName === 'SUMMARY'),
+    boxes: all(panel.body).filter(x => x.type === 'checkbox'),
+    rows: all(panel.body).filter(x => x.tagName === 'LABEL'),
+  };
+  parts.line = () => parts.head.textContent;
+  parts.tick = async (indexes) => {
+    for (const box of parts.boxes) {
+      box.checked = indexes.includes(parts.boxes.indexOf(box));
+      await box.dispatch('change');
+    }
+  };
+  return parts;
+}
+
+test('the instance line says which instances are ticked: all, their names, a few and the count, or none', async () => {
+  const names = ['A', 'B', 'C', 'D', 'E'];
+  const d = await diagnostics();
+  assert.equal(d.D.instanceSummary(names, 5), '全部 5 台');
+  assert.equal(d.D.instanceSummary(['A', 'B'], 5), 'A、B');
+  assert.equal(d.D.instanceSummary(['A', 'B', 'C'], 5), 'A、B、C');
+  assert.equal(d.D.instanceSummary(['A', 'B', 'C', 'D'], 5), 'A、B、C 等 4 台');
+  assert.equal(d.D.instanceSummary([], 5), '不含实例');
+  assert.equal(d.D.instanceSummary([], 0), '不含实例');
+});
+
+test('the export panel starts folded, on a line naming the running instances by the names the cards show', async () => {
+  const p = await exportPanel();
+  assert.ok(!p.pick.hidden);
+  assert.ok(!p.pick.open);
+  assert.equal(p.head.getAttribute('aria-expanded'), 'false');
+  assert.equal(p.line(), 'e2e-a、emu-1');
+  assert.deepEqual(p.rows.map(x => x.textContent), ['e2e-a', 'emu-1', '明日方舟', 'emu-3', '终末地']);
+  assert.deepEqual(p.boxes.map(x => x.checked), [true, true, false, false, false]);
+});
+
+test('the file name and the number are only the hover text of an instance, never the label', async () => {
+  const p = await exportPanel();
+  assert.doesNotMatch(p.panel.body.textContent, /mas_/);
+  assert.deepEqual(p.rows.map(x => x.getAttribute('title')), ['mas_0 · 编号 0', 'mas_1 · 编号 1', 'mas_2 · 编号 2', 'mas_3 · 编号 3', 'mas_4 · 编号 4']);
+});
+
+test('the line follows the ticks: all, a part by name, many as a few and a count, none', async () => {
+  const p = await exportPanel();
+  await p.tick([0, 1, 2, 3, 4]);
+  assert.equal(p.line(), '全部 5 台');
+  await p.tick([2, 4]);
+  assert.equal(p.line(), '明日方舟、终末地');
+  await p.tick([0, 1, 2, 4]);
+  assert.equal(p.line(), 'e2e-a、emu-1、明日方舟 等 4 台');
+  await p.tick([]);
+  assert.equal(p.line(), '不含实例');
+});
+
+test('opening and closing the list does not change what is ticked, and aria-expanded follows', async () => {
+  const p = await exportPanel();
+  await p.tick([2, 3]);
+  p.pick.open = true;
+  await p.pick.dispatch('toggle');
+  assert.equal(p.head.getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(p.boxes.map(x => x.checked), [false, false, true, true, false]);
+  assert.equal(p.line(), '明日方舟、emu-3');
+  p.pick.open = false;
+  await p.pick.dispatch('toggle');
+  assert.equal(p.head.getAttribute('aria-expanded'), 'false');
+  assert.deepEqual(p.boxes.map(x => x.checked), [false, false, true, true, false]);
+  assert.equal(p.line(), '明日方舟、emu-3');
+});
+
+test('the size estimate and the explanation: no sentence over the list, the size still follows the ticks', async () => {
+  const d = await diagnostics({ get: path => path === '/api/diag/recent-instances'
+    ? { instances: [], sizes: { 0: 3 * 2 ** 20, 1: 5 * 2 ** 20 }, shared_bytes: 2 * 2 ** 20, limit_bytes: 0 } : undefined });
+  d.S.list = { instances: INSTANCES.slice(0, 2) };
+  const panel = d.D.createExportPanel();
+  await turns();
+  assert.doesNotMatch(panel.body.textContent, /勾选要导出的实例|即使不选实例/);
+  assert.match(panel.body.textContent, /预计约 10 MB（压缩前）/);
+  const boxes = all(panel.body).filter(x => x.type === 'checkbox');
+  boxes[1].checked = false;
+  await boxes[1].dispatch('change');
+  assert.match(panel.body.textContent, /预计约 5 MB（压缩前）/);
+  panel.dispose();
+});
+
+test('without a readable instance list the panel says so and shows no list', async () => {
+  const d = await diagnostics({ get: path => path === '/api/diag/recent-instances' ? { instances: [], sizes: {}, shared_bytes: 0 } : undefined });
+  d.S.list = null;
+  d.S.loadError = new Error('x');
+  const panel = d.D.createExportPanel();
+  await turns();
+  assert.match(panel.body.textContent, /实例列表读取失败，只导出电脑和组件信息。/);
+  // the fold's list (fold.js in a .group of its own) is hidden whole
+  assert.ok(all(panel.body).find(x => /\bexport-pick\b/.test(x.className)).hidden);
+  panel.dispose();
+});
+
+test('the instance menu has 查看日志 but no 导出日志: logs are exported from 问题反馈 only', async () => {
+  const { items } = await menuFor({});
+  assert.ok(items.some(x => x.label === '查看日志'));
+  assert.equal(items.some(x => /导出/.test(x.label || '')), false);
 });

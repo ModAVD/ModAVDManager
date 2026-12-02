@@ -34,7 +34,7 @@ const (
 )
 
 func (*macHost) configuration(ctx context.Context, r *root.Root) *ConfigResult {
-	return buildDarwinConfig(ctx, r, &macHost{})
+	return buildDarwinConfig(ctx, r, &macHost{}, darwinInstances(r), CollectOptions{})
 }
 
 // readDarwinText has a bounded source and never follows links below the chosen
@@ -130,7 +130,7 @@ func readDarwinSettings(r *root.Root) darwinSettings {
 	return darwinSettings{object: cfg, runtime: frozen}
 }
 
-func buildDarwinConfig(ctx context.Context, r *root.Root, h Host) *ConfigResult {
+func buildDarwinConfig(ctx context.Context, r *root.Root, h Host, instances []int, opt CollectOptions) *ConfigResult {
 	sanitize := darwinSanitizer(r.Dir)
 	res := &ConfigResult{CPUs: []string{}, GPUs: []string{}, Instances: []ConfigInstance{}, EmulatorBuild: "读不到"}
 	lines := []string{configTitle}
@@ -200,8 +200,10 @@ func buildDarwinConfig(ctx context.Context, r *root.Root, h Host) *ConfigResult 
 		res.Emulator = "读不到（" + settings.problem + "）"
 	}
 	lines = append(lines, "模拟器："+res.Emulator, "硬件加速："+res.Acceleration)
-	instances := darwinInstances(r)
 	for _, index := range instances {
+		if !opt.includes(index) {
+			continue
+		}
 		instance := ConfigInstance{Index: index, Games: []string{}}
 		if settings.object != nil {
 			if value := getCI(getCI(settings.object, "instances").Obj(), strconv.Itoa(index)); value != nil {
@@ -414,8 +416,10 @@ func collectDarwin(ctx context.Context, r *root.Root, h Host, opt CollectOptions
 		}
 	}
 	progress("正在收集：macOS / CPU / 内存 / HVF / Metal")
-	config := buildDarwinConfig(ctx, r, h)
+	available := darwinInstances(r)
+	config := buildDarwinConfig(ctx, r, h, available, opt)
 	lines := []string{"modavd：" + buildinfo.Version, config.Text}
+	lines = append(lines, opt.selectionSummary(available)...)
 	if drive, err := h.Drive(r.Dir); err == nil {
 		lines = append(lines, fmt.Sprintf("实例所在卷：%s，剩余 %s / 共 %s", drive.Format, formatSize(float64(drive.Free)), formatSize(float64(drive.Total))))
 	}
@@ -442,11 +446,11 @@ func collectDarwin(ctx context.Context, r *root.Root, h Host, opt CollectOptions
 			lines = append(lines, "组件 "+component.ID+"："+strings.Join(values, "，"))
 		}
 	}
-	instances := darwinInstances(r)
+	instances := config.Instances
 	progress("正在收集：实例配置白名单")
-	for _, index := range instances {
+	for _, instance := range instances {
 		for _, name := range []string{"config.ini", "hardware-qemu.ini", "emulator-user.ini"} {
-			rel := filepath.Join("avd", root.AvdName(index)+".avd", name)
+			rel := filepath.Join("avd", root.AvdName(instance.Index)+".avd", name)
 			data, err := readDarwinText(r.Dir, rel, false)
 			if err != nil {
 				continue
@@ -465,10 +469,32 @@ func collectDarwin(ctx context.Context, r *root.Root, h Host, opt CollectOptions
 		}
 	}
 	progress("正在收集：本目录模拟器日志（脱敏文本）")
-	var logs []string
-	for _, index := range instances {
+	type logCandidate struct {
+		index    int
+		path     string
+		modified time.Time
+	}
+	var candidates []logCandidate
+	var found, packed [root.MaxIndex + 1]int
+	addLog := func(index int, relative string) {
+		f, err := macos.OpenDiagnostic(r.Dir, relative, false)
+		if os.IsNotExist(err) {
+			return
+		}
+		if err != nil {
+			problems = append(problems, "一个模拟器日志因类型、链接或权限被跳过")
+			return
+		}
+		info, err := f.Stat()
+		f.Close()
+		if err == nil {
+			found[index]++
+			candidates = append(candidates, logCandidate{index, relative, info.ModTime()})
+		}
+	}
+	for _, instance := range instances {
 		for _, name := range []string{"emulator.log", "qemu.log", "launch.log"} {
-			logs = append(logs, filepath.Join("avd", root.AvdName(index)+".avd", name))
+			addLog(instance.Index, filepath.Join("avd", root.AvdName(instance.Index)+".avd", name))
 		}
 	}
 	if dir, err := macos.OpenDiagnostic(r.Dir, "logs", true); err == nil {
@@ -479,33 +505,13 @@ func collectDarwin(ctx context.Context, r *root.Root, h Host, opt CollectOptions
 		}
 		for _, file := range files {
 			if file.Type().IsRegular() && strings.HasSuffix(file.Name(), ".log") {
-				for _, index := range instances {
-					if strings.HasPrefix(file.Name(), root.AvdName(index)+"-") {
-						logs = append(logs, filepath.Join("logs", file.Name()))
+				for _, instance := range instances {
+					if strings.HasPrefix(file.Name(), root.AvdName(instance.Index)+"-") {
+						addLog(instance.Index, filepath.Join("logs", file.Name()))
 						break
 					}
 				}
 			}
-		}
-	}
-	type logCandidate struct {
-		path     string
-		modified time.Time
-	}
-	var candidates []logCandidate
-	for _, relative := range logs {
-		f, err := macos.OpenDiagnostic(r.Dir, relative, false)
-		if os.IsNotExist(err) {
-			continue
-		}
-		if err != nil {
-			problems = append(problems, "一个模拟器日志因类型、链接或权限被跳过")
-			continue
-		}
-		info, err := f.Stat()
-		f.Close()
-		if err == nil {
-			candidates = append(candidates, logCandidate{relative, info.ModTime()})
 		}
 	}
 	sort.Slice(candidates, func(i, j int) bool {
@@ -527,12 +533,25 @@ func collectDarwin(ctx context.Context, r *root.Root, h Host, opt CollectOptions
 			problems = append(problems, "一个模拟器日志因类型、链接或权限被跳过")
 			continue
 		}
-		if err := write(fmt.Sprintf("logs/emulator-%02d.txt", copied), string(data)); err != nil {
+		index := candidates[n].index
+		name := fmt.Sprintf("logs/emulator-%02d.txt", copied)
+		if opt.Instances != nil {
+			name = fmt.Sprintf("logs/%s/emulator-%02d.txt", root.AvdName(index), packed[index])
+		}
+		if err := write(name, string(data)); err != nil {
 			return nil, err
 		}
+		packed[index]++
 		copied++
 	}
 	lines = append(lines, fmt.Sprintf("已收集本目录模拟器日志：%d 份（每份最多 2 MiB，最多 8 份）", copied))
+	if opt.Instances != nil {
+		for index := range found {
+			if opt.includes(index) {
+				lines = append(lines, fmt.Sprintf("%s：找到模拟器日志 %d 份，已打包 %d 份", root.AvdName(index), found[index], packed[index]))
+			}
+		}
+	}
 	if len(problems) > 0 {
 		lines = append(lines, "未完成项目："+strings.Join(problems, "；"))
 	}

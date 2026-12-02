@@ -55,6 +55,7 @@ type CollectOptions struct {
 	StageDir   string // parent of the stage directory; "" = %TEMP%
 	KeepStage  bool   // keep the stage directory
 	NoExplorer bool   // do not open Explorer on the zip (tests, automation)
+	Instances  []int  // nil collects every instance; an empty list collects only shared information
 	// Progress gets the lines the script prints while it works ("正在收集：…").
 	Progress func(msg string)
 	Host     Host // nil: this computer
@@ -91,6 +92,11 @@ type CollectResult struct {
 func Collect(ctx context.Context, r *root.Root, opt CollectOptions) (*CollectResult, error) {
 	if !reportsAvailable {
 		return nil, errs.New(errs.Unsupported, "收集问题信息目前只支持 Windows 和 Apple Silicon macOS")
+	}
+	for _, i := range opt.Instances {
+		if !root.ValidIndex(i) {
+			return nil, errs.Newf(errs.InvalidArgument, "无效的实例编号：%d", i)
+		}
 	}
 	h := opt.Host
 	if h == nil {
@@ -136,6 +142,7 @@ type collector struct {
 	masFound          bool
 	diagnostics       map[int]diagnostics.State
 	diagnosticBytes   map[int]int64
+	selectedMetadata  *jsonord.Value // filtered snapshot, used only for scoped reports
 	stagedLogcats     []stagedLogcat // the logcats emulatorLogs copied into the package, for arknightsLaunches
 	stageError        error          // a partial file could not be removed; do not pack it
 }
@@ -249,13 +256,22 @@ func collect(ctx context.Context, rootDir string, h Host, opt CollectOptions) (r
 	c.progress("ModAVD 问题信息收集")
 	c.progress("ModAVD 目录：" + rootDir)
 	c.L("ModAVD 问题信息")
-	c.L(PrivacyNote)
+	note := PrivacyNote
+	if opt.Instances != nil {
+		note = scopedPrivacyNote
+	}
+	c.L(note)
 	c.L("生成时间：" + start.Format("2006-01-02 15:04:05 -07:00"))
 	// the script names the PowerShell that ran it here
 	c.L("modavd：" + buildinfo.Version + "（" + runtime.Version() + "）")
 
-	var diagErr error
-	c.diagnostics, diagErr = diagnostics.Read(&root.Root{Dir: c.root})
+	metadata, diagErr := opt.metadata(&root.Root{Dir: c.root})
+	if diagErr == nil {
+		c.diagnostics, diagErr = diagnostics.Parse(metadata.Obj())
+	}
+	if opt.Instances != nil {
+		c.selectedMetadata = metadata
+	}
 	if diagErr != nil {
 		msg := "诊断模式状态未知，按普通规则收集：" + errText(diagErr)
 		c.L(msg)
@@ -313,7 +329,7 @@ func collect(ctx context.Context, rootDir string, h Host, opt CollectOptions) (r
 	}
 
 	res := &CollectResult{Stage: stage, Problems: append([]string{}, c.problems...), MasFound: c.masFound,
-		PrivacyNote: PrivacyNote, Entries: []string{}}
+		PrivacyNote: note, Entries: []string{}}
 	res.Summary = strings.Join(c.lines, "\r\n") + "\r\n"
 	if err := writeLinesBOM(filepath.Join(stage, "summary.txt"), c.lines); err != nil {
 		return nil, packFailed(err, stage)
@@ -623,6 +639,7 @@ var avdFiles = []string{"config.ini", "hardware-qemu.ini", "emulator-user.ini"}
 func (c *collector) instanceFiles() error {
 	c.section("实例")
 	avdDir := filepath.Join(c.root, root.AvdDir)
+	var available []int
 	var inis []fs.FileInfo
 	if exists(avdDir) {
 		files, err := listFiles(avdDir)
@@ -631,11 +648,20 @@ func (c *collector) instanceFiles() error {
 		}
 		for _, f := range files {
 			if strings.HasSuffix(strings.ToLower(f.Name()), ".ini") {
-				inis = append(inis, f)
+				name := strings.TrimSuffix(f.Name(), filepath.Ext(f.Name()))
+				if i, ok := diagnosticIndex(name); ok {
+					available = append(available, i)
+				}
+				if c.opt.includesName(name) {
+					inis = append(inis, f)
+				}
 			}
 		}
 	}
-	if len(inis) == 0 {
+	for _, line := range c.opt.selectionSummary(available) {
+		c.L(line)
+	}
+	if len(inis) == 0 && c.opt.Instances == nil {
 		c.L("还没有实例（avd 目录不存在或里面没有 *.ini）。")
 	}
 	// every instance is registered first (its ini is there), so a broken one does not hide it from the live part
@@ -667,7 +693,14 @@ func (c *collector) instanceFiles() error {
 	}
 	cfgPath := filepath.Join(c.root, root.MetadataFile)
 	if exists(cfgPath) {
-		if _, err := copyShared(cfgPath, filepath.Join(c.stage, root.MetadataFile), 0); err != nil {
+		var err error
+		dst := filepath.Join(c.stage, root.MetadataFile)
+		if c.opt.Instances == nil {
+			_, err = copyShared(cfgPath, dst, 0)
+		} else if c.selectedMetadata != nil {
+			err = os.WriteFile(dst, c.selectedMetadata.MarshalPython(), 0600)
+		}
+		if err != nil {
 			c.L("复制 mas-avd.json 失败：" + errText(err))
 		}
 	} else {
@@ -918,6 +951,21 @@ func (c *collector) runningAndAdb() error {
 	}
 	var running []liveTarget
 	for _, q := range qs {
+		cmd := q.CommandLine
+		avd := ""
+		if m := avdArg.FindStringSubmatch(cmd); m != nil {
+			avd = m[1]
+		}
+		port := 0
+		if m := portsArg.FindStringSubmatch(cmd); m != nil {
+			port, _ = strconv.Atoi(m[1])
+		}
+		if c.opt.Instances != nil && (!c.opt.includesName(avd) || otherRootsInstance(c.plan, avd, port)) {
+			if cmd == "" && len(c.instances) > 0 {
+				c.cmdlineUnreadable = true
+			}
+			continue
+		}
 		ct := ""
 		if !q.Started.IsZero() {
 			ct = q.Started.Local().Format("2006-01-02 15:04:05")
@@ -927,21 +975,12 @@ func (c *collector) runningAndAdb() error {
 			c.L(fmt.Sprintf("  内存：提交 %s，工作集 %s（每分钟采样，开机后头 30 分钟每分钟都记，之后变化超过 256 MiB 或满 10 分钟时记录，退出汇总见 modavd-bootwatch.log）",
 				formatSize(float64(q.CommitBytes)), formatSize(float64(q.WorkingSetBytes))))
 		}
-		cmd := q.CommandLine
 		if cmd == "" {
 			c.L("  qemu 命令行读不到（多半是模拟器以管理员身份运行），现场按 adb 设备列表推算")
 			c.cmdlineUnreadable = true
 			continue
 		}
 		c.L("  " + cmd)
-		avd := ""
-		if m := avdArg.FindStringSubmatch(cmd); m != nil {
-			avd = m[1]
-		}
-		port := 0
-		if m := portsArg.FindStringSubmatch(cmd); m != nil {
-			port, _ = strconv.Atoi(m[1])
-		}
 		if avd != "" && containsFold(c.instances, avd) {
 			if otherRootsInstance(c.plan, avd, port) {
 				c.L(fmt.Sprintf("  端口 %d 不是本目录 %s 的（端口段 %d），是别的根目录的同名实例，跳过", port, avd, c.plan.Base))
@@ -1053,7 +1092,7 @@ func (c *collector) emulatorLogs() error {
 	}
 	var names []string
 	addName := func(n string) {
-		if !containsFold(names, n) {
+		if c.opt.includesName(n) && !containsFold(names, n) {
 			names = append(names, n)
 		}
 	}
@@ -1100,7 +1139,7 @@ func (c *collector) emulatorLogs() error {
 	// Keep their original filenames in the archive and count them toward the same log budget.
 	var bridges []string
 	for _, f := range all {
-		if m := bridgeLogName.FindStringSubmatch(f.Name()); m != nil && !containsFold(bridges, m[1]) {
+		if m := bridgeLogName.FindStringSubmatch(f.Name()); m != nil && c.opt.includesName(root.AvdNamePrefix+m[1]) && !containsFold(bridges, m[1]) {
 			bridges = append(bridges, m[1])
 		}
 	}
@@ -1211,7 +1250,8 @@ func (c *collector) emulatorLogs() error {
 	// thread dumps of a start-up that hung, a dozen KB each: the newest 3 by the time in the name, outside the cap
 	var hang []fs.FileInfo
 	for _, f := range all {
-		if hangName.MatchString(f.Name()) {
+		owner, _, _ := strings.Cut(strings.TrimPrefix(strings.ToLower(f.Name()), "startup-"), "-")
+		if hangName.MatchString(f.Name()) && c.opt.includesName(owner) {
 			hang = append(hang, f)
 		}
 	}
@@ -1288,7 +1328,7 @@ func (c *collector) clocksourceLogs(logDir string, all []fs.FileInfo) {
 	var names []string
 	for _, f := range all {
 		m := clocksourceLogName.FindStringSubmatch(f.Name())
-		if m == nil || !f.Mode().IsRegular() {
+		if m == nil || !c.opt.includesName(m[1]) || !f.Mode().IsRegular() {
 			continue
 		}
 		key := strings.ToLower(m[1])
@@ -1336,7 +1376,7 @@ func (c *collector) bootDiagDirs(logDir string) {
 	}
 	var dirs []string
 	for _, e := range entries {
-		if e.IsDir() && bootDiagName.MatchString(e.Name()) {
+		if m := bootDiagName.FindStringSubmatch(e.Name()); e.IsDir() && m != nil && c.opt.includesName(m[1]) {
 			dirs = append(dirs, e.Name())
 		}
 	}
@@ -1445,6 +1485,8 @@ var crashDB = regexp.MustCompile(`(?i)^emu-crash-[0-9]+\.[0-9]+\.[0-9]+-mas\.db$
 
 func (c *collector) crashDumps() error {
 	c.section("模拟器崩溃转储")
+	// a dump does not say which instance crashed, so it is a host source like the Windows events: collected the same
+	// with or without a selection of instances (the scoped privacy note says it may be about other instances)
 	c.L("收集范围：仅 ModAVD 的 emu-crash-<version>-mas.db；近 7 天内最新 3 份")
 	var bases []string
 	for _, b := range []struct{ env, sub string }{{"LOCALAPPDATA", `Temp\AndroidEmulator`}, {"TEMP", "AndroidEmulator"}} {
@@ -1532,7 +1574,7 @@ func (c *collector) crashDumps() error {
 func (c *collector) diagnosticDumps() error {
 	ids := make([]int, 0, len(c.diagnostics))
 	for i, state := range c.diagnostics {
-		if state.Enabled {
+		if state.Enabled && c.opt.includes(i) {
 			ids = append(ids, i)
 		}
 	}
@@ -1902,6 +1944,9 @@ func (c *collector) live() error {
 					continue
 				}
 				name := root.AvdNamePrefix + strconv.Itoa(off/root.PortStep)
+				if !c.opt.includesName(name) {
+					continue
+				}
 				source := "PORT_BASE、PORT_STEP 是后端 constants.py 的常量"
 				if c.plan.Base != root.DefaultPortBase {
 					source = "PORT_BASE 是 mas-avd.json 的 portBase，PORT_STEP 是后端 constants.py 的常量"
@@ -2036,7 +2081,13 @@ func (c *collector) copyBounded(src, dst string, limit int64) (int64, fs.FileInf
 	if c.opt.beforeBoundedRead != nil {
 		c.opt.beforeBoundedRead()
 	}
-	n, err := io.Copy(out, io.LimitReader(zipReader{ctx: ctx, r: in}, limit))
+	snapshot := &io.LimitedReader{R: zipReader{ctx: ctx, r: in}, N: limit}
+	var n int64
+	if c.opt.Instances != nil && filepath.Dir(dst) == filepath.Join(c.stage, root.LogsDir) && hostSampleName.MatchString(filepath.Base(dst)) {
+		n, err = c.opt.copyHostSample(out, snapshot)
+	} else {
+		n, err = io.Copy(out, snapshot)
+	}
 	if e := out.Close(); err == nil {
 		err = e
 	}
@@ -2049,8 +2100,8 @@ func (c *collector) copyBounded(src, dst string, limit int64) (int64, fs.FileInf
 		}
 		return 0, nil, err
 	}
-	if opened.Size() > n {
-		c.L(fmt.Sprintf("  %s：仅复制前 %d 字节，复制结束时源文件 %d 字节（快照截断）", src, n, opened.Size()))
+	if read := limit - snapshot.N; opened.Size() > read {
+		c.L(fmt.Sprintf("  %s：仅复制前 %d 字节，复制结束时源文件 %d 字节（快照截断）", src, read, opened.Size()))
 	}
 	return n, opened, nil
 }

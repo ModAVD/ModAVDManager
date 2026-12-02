@@ -31,7 +31,6 @@ func (s *server) routes() {
 	m.HandleFunc("GET /api/instances", s.handleList)
 	m.HandleFunc("POST /api/instances", s.handleCreate)
 	m.HandleFunc("GET /api/instances/{i}", s.handleGet)
-	m.HandleFunc("GET /api/instances/{i}/regional", s.handleRegional)
 	m.HandleFunc("PATCH /api/instances/{i}", s.handleUpdate)
 	m.HandleFunc("GET /api/instances/{i}/diagnostics/preview", s.handleDiagnosticsPreview)
 	m.HandleFunc("DELETE /api/instances/{i}", s.handleDelete)
@@ -73,6 +72,7 @@ func (s *server) routes() {
 	m.HandleFunc("POST /api/components/import-playstore", s.handleImportPlayStore)
 	m.HandleFunc("POST /api/components/import-ksu", s.handleImportKernelSU)
 	m.HandleFunc("POST /api/components/fetch-ksu", s.handleFetchKernelSU)
+	m.HandleFunc("GET /api/diag/recent-instances", s.handleRecentInstances)
 	m.HandleFunc("POST /api/diag/collect", s.handleDiagCollect)
 	m.HandleFunc("GET /api/diag/report-config", s.handleReportConfig)
 	m.HandleFunc("GET /api/boss-keys", s.handleBossKeys)
@@ -116,8 +116,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mux.ServeHTTP(w, r)
 }
 
-// cookieName carries our port: cookies are per host, not per port, and every manager window shares one Edge profile,
-// so with two roots' managers open a single name would let the later login overwrite the earlier one's cookie.
+// cookieName carries our port because cookies are per host and multiple managers can share a default browser.
 func (s *server) cookieName() string { return cookieBase + "_" + strconv.Itoa(s.port) }
 
 func (s *server) authed(r *http.Request) bool {

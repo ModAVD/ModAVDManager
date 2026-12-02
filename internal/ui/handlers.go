@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"modavd/internal/avd"
 	"modavd/internal/buildinfo"
 	"modavd/internal/components"
 	"modavd/internal/emu"
@@ -197,27 +199,32 @@ func (s *server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Language        *string `json:"language"`
-		TimeZone        *string `json:"time_zone"`
-		Title           *string `json:"title"`
-		Diagnostics     *bool   `json:"diagnostics"`
-		MemoryMB        *int    `json:"memory_mb"`
-		CPU             *int    `json:"cpu"`
-		FPS             *int    `json:"fps"`
-		Resolution      *int    `json:"resolution"`
-		DPI             *int    `json:"dpi"`
-		Orientation     *string `json:"orientation"`
-		DataPartitionGB *int    `json:"data_partition_gb"`
-		DataDiskAuto    bool    `json:"data_disk_auto"`
-		BossKey         *string `json:"boss_key"`
-		AppKeepalive    *bool   `json:"app_keepalive"`
-		Sound           *bool   `json:"sound"`
+		Language        *string         `json:"language"`
+		TimeZone        *string         `json:"time_zone"`
+		Title           *string         `json:"title"`
+		Diagnostics     *bool           `json:"diagnostics"`
+		MemoryMB        *int            `json:"memory_mb"`
+		CPU             *int            `json:"cpu"`
+		FPS             *int            `json:"fps"`
+		Resolution      *int            `json:"resolution"`
+		DPI             *int            `json:"dpi"`
+		Orientation     *string         `json:"orientation"`
+		DataPartitionGB *int            `json:"data_partition_gb"`
+		DataDiskAuto    bool            `json:"data_disk_auto"`
+		BossKey         *string         `json:"boss_key"`
+		AppKeepalive    *bool           `json:"app_keepalive"`
+		Sound           json.RawMessage `json:"sound"` // a mode (always / window / off) or the boolean of older callers
 	}
 	if !decode(w, r, &body) {
 		return
 	}
+	sound, err := avd.SoundModeJSON(body.Sound)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
 	if body.Title == nil && body.MemoryMB == nil && body.CPU == nil && body.FPS == nil && body.Resolution == nil && body.DPI == nil && body.Orientation == nil &&
-		body.DataPartitionGB == nil && !body.DataDiskAuto && body.Diagnostics == nil && body.Sound == nil && body.AppKeepalive == nil && body.BossKey == nil && body.Language == nil && body.TimeZone == nil {
+		body.DataPartitionGB == nil && !body.DataDiskAuto && body.Diagnostics == nil && sound == nil && body.AppKeepalive == nil && body.BossKey == nil && body.Language == nil && body.TimeZone == nil {
 		writeError(w, errs.New(errs.Usage, "没有要改的设置").WithAdvice("至少给出 title、memory_mb、cpu、fps、resolution、dpi、orientation、data_partition_gb、data_disk_auto、language、time_zone、diagnostics、sound、app_keepalive、boss_key 中的一项"))
 		return
 	}
@@ -231,7 +238,7 @@ func (s *server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		Language: body.Language, TimeZone: body.TimeZone,
 		FPS: body.FPS, Resolution: body.Resolution, DPI: body.DPI, Orientation: body.Orientation,
 		DataPartitionGB: body.DataPartitionGB, DataDiskAuto: body.DataDiskAuto,
-		Diagnostics: body.Diagnostics, BossKey: body.BossKey, Sound: body.Sound, AppKeepalive: body.AppKeepalive})
+		Diagnostics: body.Diagnostics, BossKey: body.BossKey, Sound: sound, AppKeepalive: body.AppKeepalive})
 	if err != nil {
 		writeError(w, err)
 		return
@@ -390,6 +397,9 @@ func (s *server) respondJob(w http.ResponseWriter) func(jobView, error) {
 	}
 }
 
+// homepageURL is the project page the title bar opens in the default browser.
+const homepageURL = "https://github.com/ModAVD/ModAVD"
+
 func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 	platform := root.CurrentPlatform()
 	if !platform.Windows() && platform.MirrorOS != "macos" {
@@ -406,6 +416,18 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 	}
 	var dir string
 	switch body.What {
+	case "homepage":
+		// a fixed address, never one the page names; only Windows has a default-browser opener wired up
+		if !platform.Windows() {
+			writeError(w, errs.New(errs.Unsupported, "当前平台暂不支持在浏览器里打开主页"))
+			return
+		}
+		if err := s.openPath(homepageURL); err != nil {
+			writeError(w, errs.Wrap(errs.Internal, err, "在默认浏览器里打开 "+homepageURL+" 失败: "+err.Error()))
+			return
+		}
+		writeJSON(w, http.StatusOK, struct{}{})
+		return
 	case "root":
 		dir = s.root.Dir
 	case "logs":
@@ -438,7 +460,7 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 		}
 		dir = filepath.Dir(zip)
 	default:
-		writeError(w, errs.Newf(errs.InvalidArgument, "what 只能是 root、logs、instance 或 collect-info（给的是 %q）", body.What))
+		writeError(w, errs.Newf(errs.InvalidArgument, "what 只能是 root、logs、instance、collect-info 或 homepage（给的是 %q）", body.What))
 		return
 	}
 	if err := s.openPath(dir); err != nil {
@@ -624,6 +646,12 @@ func (s *server) handleDiagCollect(w http.ResponseWriter, r *http.Request) {
 	var body DiagCollectOptions
 	if !decode(w, r, &body) {
 		return
+	}
+	for _, index := range body.Instances {
+		if !root.ValidIndex(index) {
+			writeError(w, errs.Newf(errs.InvalidArgument, "实例编号 %d 不可用（只能是 0–9，5 除外）", index))
+			return
+		}
 	}
 	v, err := s.startRootJob(kindCollect, func(ctx context.Context, j *job, _ backend) (any, error) {
 		return s.jobDiag(j).Collect(ctx, body, func(p DiagProgress) { s.setDiagProgress(j, p) })

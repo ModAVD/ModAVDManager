@@ -47,16 +47,16 @@ type mxFrameInfo struct {
 // shmMu: one capture at a time, so a library one capture frees is never in use by another.
 var shmMu sync.Mutex
 
-func shmFrame(rootDir, serial string) ([]byte, error) {
+func shmFrame(rootDir, serial string) (sharedFrame, error) {
 	dll := filepath.Join(rootDir, "extras", "modavd_extras.dll")
 	if _, err := os.Stat(dll); err != nil {
-		return nil, err
+		return sharedFrame{}, err
 	}
 	shmMu.Lock()
 	defer shmMu.Unlock()
 	lib, err := syscall.LoadLibrary(dll)
 	if err != nil {
-		return nil, err
+		return sharedFrame{}, err
 	}
 	defer syscall.FreeLibrary(lib)
 	proc := func(name string) (uintptr, error) { return syscall.GetProcAddress(lib, name) }
@@ -64,19 +64,19 @@ func shmFrame(rootDir, serial string) ([]byte, error) {
 	closeH, err2 := proc("modavd_close")
 	capture, err3 := proc("modavd_capture")
 	if err := errors.Join(err1, err2, err3); err != nil {
-		return nil, err
+		return sharedFrame{}, err
 	}
 
 	addr, err := syscall.BytePtrFromString(serial)
 	if err != nil {
-		return nil, err
+		return sharedFrame{}, err
 	}
 	name, _ := syscall.BytePtrFromString("ModAVD manager thumbnail")
 	p := mxOpenParams{AdbAddress: addr, ClientName: name}
 	p.Size = uint32(unsafe.Sizeof(p))
 	var h uintptr
 	if r, _, _ := syscall.SyscallN(open, uintptr(unsafe.Pointer(&p)), uintptr(unsafe.Pointer(&h))); int32(r) != mxOK {
-		return nil, fmt.Errorf("modavd_open: %d", int32(r))
+		return sharedFrame{}, fmt.Errorf("modavd_open: %d", int32(r))
 	}
 	defer syscall.SyscallN(closeH, h)
 
@@ -92,20 +92,21 @@ func shmFrame(rootDir, serial string) ([]byte, error) {
 	info.Size = uint32(unsafe.Sizeof(info))
 	for try := 0; try < 2; try++ { // the screen may change size between the probe and the copy
 		if r := call(nil, &info); r != mxOK {
-			return nil, fmt.Errorf("modavd_capture (probe): %d", r)
+			return sharedFrame{}, fmt.Errorf("modavd_capture (probe): %d", r)
 		}
-		if info.Width <= 0 || info.Height <= 0 || info.Stride < info.Width*4 || int64(info.Stride)*int64(info.Height) > 1<<28 {
-			return nil, errors.New("shared frame has a bad size")
+		size := int64(info.Stride) * int64(info.Height)
+		if info.Width <= 0 || info.Height <= 0 || int64(info.Stride) < int64(info.Width)*4 || size > 1<<28 {
+			return sharedFrame{}, errors.New("shared frame has a bad size")
 		}
-		buf := make([]byte, int(info.Stride)*int(info.Height))
+		buf := make([]byte, int(size))
 		switch r := call(buf, &info); r {
 		case mxOK:
-			return bgraPNG(buf, int(info.Width), int(info.Height), int(info.Stride))
+			return sharedFrame{pixels: buf, width: int(info.Width), height: int(info.Height), stride: int(info.Stride)}, nil
 		case -5: // MODAVD_E_BUFFER: grew in between, probe again
 			continue
 		default:
-			return nil, fmt.Errorf("modavd_capture: %d", r)
+			return sharedFrame{}, fmt.Errorf("modavd_capture: %d", r)
 		}
 	}
-	return nil, errors.New("shared frame kept changing size")
+	return sharedFrame{}, errors.New("shared frame kept changing size")
 }

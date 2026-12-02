@@ -100,7 +100,7 @@ type Options struct {
 	web            fs.FS
 	openPath       func(path string) error
 	launch         func(url string) (*Window, error)
-	removeOld      func(log *logx.Logger) // removeOldEdgeProfile on AppDataDir
+	removeOld      func(log *logx.Logger) // removeOldEdgeProfiles on AppDataDir
 	proxyEvery     time.Duration
 }
 
@@ -134,10 +134,12 @@ type server struct {
 	dev        bool
 	files      map[string]*staticFile
 	openPath   func(path string) error
-	frame      func(rootDir, serial string) ([]byte, error) // a PNG of the instance's screen from shared memory; nil = adb only
+	frame      func(rootDir, serial string) (sharedFrame, error)
 	launch     func(url string) (*Window, error)
 	removeOld  func(log *logx.Logger)
 	mux        *http.ServeMux
+
+	readDisplayRotation func(context.Context, int, string, func(displayRotation))
 
 	pollEvery, pingEvery, exitEvery, idleExit, closeGrace, stopWait, proxyEvery time.Duration
 
@@ -256,19 +258,20 @@ func newServer(opt Options) (*server, error) {
 		marks:      newProxyMarks(),
 		frame:      shmFrame,
 
-		managerWindows: changeManagerWindows,
+		managerWindows:      func(toggle bool) (bool, error) { return changeManagerWindows(opt.Root.Dir, toggle) },
+		readDisplayRotation: watchDisplayRotation,
 	}
 	if s.openPath == nil {
 		s.openPath = shellOpen
 	}
 	if s.launch == nil {
-		s.launch = LaunchWindow
+		s.launch = func(url string) (*Window, error) { return LaunchWindow(opt.Root.Dir, url) }
 		if opt.ChromeWindow {
 			s.launch = LaunchChromeWindow
 		}
 	}
 	if s.removeOld == nil {
-		s.removeOld = func(l *logx.Logger) { removeOldEdgeProfile(AppDataDir(), l) }
+		s.removeOld = func(l *logx.Logger) { removeOldEdgeProfiles(AppDataDir(), opt.Root.Dir, l) }
 	}
 	if opt.proxyEvery > 0 {
 		s.proxyEvery = opt.proxyEvery

@@ -1,7 +1,7 @@
 // Run: node --experimental-vm-modules --test scripts/test_kernelsu_ui.mjs
 // KernelSU (实验) in the manager's page (ModAVD/ModAVD#124): the page offers it only where the root does (GET
 // /api/components kernelsu: ready, or download_available), an instance that has it keeps 移除, and the question
-// before 启用 and the block in 电脑检查 say what it risks and the way back. Runs the page's own modules, stubbing only
+// before 启用 and the block under 组件 say what it risks and the way back. Runs the page's own modules, stubbing only
 // their browser / HTTP neighbours (the same small DOM as test_playstore_ui.mjs).
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -10,8 +10,6 @@ import vm from 'node:vm';
 
 const base = new URL('../internal/ui/web/js/', import.meta.url);
 const noop = () => {};
-const turn = () => new Promise(resolve => setImmediate(resolve));
-const turns = async (n = 6) => { for (let k = 0; k < n; k++) await turn(); };
 
 class Element {
   constructor(tag) {
@@ -55,7 +53,7 @@ class Element {
   addEventListener(type, fn) { this.events.set(type, [...(this.events.get(type) || []), fn]); }
   dispatch(type) { return Promise.all((this.events.get(type) || []).map(fn => fn())); }
   closest() { return null; }
-  focus() {}
+  focus() { this.focused = true; }
   scrollIntoView() {}
   click() { this.clicked = (this.clicked || 0) + 1; }
 }
@@ -84,7 +82,7 @@ const dom = {
 };
 const dialogs = r => ({
   openDialog: o => {
-    const ctl = { options: o, onClose: [], closed: false, close() { if (!this.closed) { this.closed = true; for (const fn of this.onClose) fn(); } } };
+    const ctl = { options: o, onClose: [], closed: false, isTop() { return !this.closed; }, close() { if (!this.closed) { this.closed = true; for (const fn of this.onClose) fn(); } } };
     r.dialogs.push(ctl);
     return ctl;
   },
@@ -170,7 +168,9 @@ test('the card marks a configured KernelSU instance and hides the mark after rem
   cards.updateCard(card, { ...inst, kernelsu: true });
   const mark = all(card.el).find(el => el.className === 'kmark');
   assert.equal(mark.hidden, false);
-  assert.equal(mark.textContent, 'KernelSU');
+  // a single-glyph block (see the rule in cards.js): the letter K, the name only in title and aria-label
+  assert.equal(mark.textContent, 'K');
+  assert.equal(mark.getAttribute('title'), '已配置 KernelSU');
   assert.equal(mark.getAttribute('aria-label'), '已配置 KernelSU');
 
   cards.updateCard(card, { ...inst, kernelsu_partial: true });
@@ -202,37 +202,37 @@ test('an instance that has KernelSU keeps its items, 移除 above all, whatever 
   assert.deepEqual(offered.ksu, ['启用 KernelSU（实验）…', '移除 KernelSU…']);
 });
 
-// ---- 电脑检查 (panels.js): the KernelSU block
+// ---- panels.js: the KernelSU block under 组件 and the instance shortcut to it
 
-async function check(ksu) {
-  const r = { dialogs: [], toasts: [], errors: [], boxes: [] };
-  const box = () => ({ el: h('section'), download: h('button'), own: h('button'), get: h('button') });
+async function componentsAt(ksu, target) {
+  const r = { dialogs: [], toasts: [], errors: [] };
+  const block = { el: h('section'), download: h('button'), own: h('button') };
   const m = await load('panels.js', {
     'dom.js': dom,
-    'api.js': { api: { get: async () => ({ ready: true, items: [], components: [] }) } },
+    'api.js': { api: { get: async () => ({}), post: async () => ({}) } },
     'ui.js': dialogs(r),
     'diagnostics.js': {
       openComponentFetch: noop, activeJob: () => null, latestJob: () => null, progressText: () => '',
-      loadDiagnostics: async () => {}, storeBox: box, fillStoreBox: noop,
-      ksuBox: () => { const b = box(); r.boxes.push(b); return b; }, fillKSUBox: b => { b.filled = (b.filled || 0) + 1; },
+      createExportPanel: () => ({ body: h('div'), dispose: noop }),
+      loadDiagnostics: async () => {}, storeBox: () => ({ el: h('section') }), fillStoreBox: noop,
+      ksuBox: () => block, fillKSUBox: noop,
     },
-    'format.js': { ...Object.fromEntries(FORMAT.map(k => [k, noop])), KIND: {}, KIND_ICON: {}, STATE: {}, STATE_TONE: {} },
+    'format.js': Object.fromEntries([...FORMAT, 'KIND', 'KIND_ICON', 'STATE', 'STATE_TONE'].map(k => [k, k.toUpperCase() === k ? {} : noop])),
     'actions.js': { openFolder: noop, cancelJob: noop },
   });
   m.S.components = components(ksu);
-  m.mod.openCheck({ ksu: true });
-  await turns();
-  return { ...r, S: m.S, ksu: r.boxes[0] };
+  m.S.check = { ready: true, components: [], items: [] };
+  m.mod.openComponents(target);
+  return block;
 }
 
-test('电脑检查 shows the KernelSU block only where the root offers it', async () => {
+test('组件 shows and focuses the KernelSU block only where the root offers it', async () => {
   for (const [state, shown] of [['none', false], ['mac', false], ['ready', true], ['download', true]]) {
-    const c = await check(KSU[state]);
-    assert.equal(c.ksu.el.hidden, !shown, state);
-    assert.equal(!!c.ksu.filled, shown, state);
+    const block = await componentsAt(KSU[state], 'ksu');
+    assert.equal(block.el.hidden, !shown, state);
+    assert.equal(!!block.download.focused, shown, state);
   }
 });
-
 // ---- the block itself (diagnostics.js)
 
 async function ksuBlock(ksu) {
@@ -241,11 +241,11 @@ async function ksuBlock(ksu) {
     'dom.js': dom,
     'api.js': { api: { get: async () => components(ksu), post: async path => { r.posts.push(path); return { id: 'j1', kind: 'ksu-import', index: -1, state: 'running' }; } } },
     'ui.js': dialogs(r),
-    'panels.js': { openCheck: noop },
+    'panels.js': {},
     'actions.js': { onJob: noop, notifyJob: noop, cancelJob: noop, importAdvice: e => e.advice || '' },
   });
   m.S.components = components(ksu);
-  return { ...r, b: m.mod.ksuBox(), D: m.mod };
+  return { ...r, b: m.mod.ksuBox(), D: m.mod, S: m.S };
 }
 
 test('KernelSU component status shows the acquisition source and the LKM verification independently', async () => {
@@ -275,18 +275,63 @@ test('the block says what enabling risks and the way back, and names no module',
   assert.ok(text.includes(D.KSU_RISK));
 });
 
-test('the block says the known shutdown issue and links it', async () => {
+test('the shutdown issue fixed in 0.44.1 (ModAVD/ModAVD#309) is no longer said', async () => {
   const { b } = await ksuBlock(KSU.download);
   const text = b.el.textContent;
-  assert.match(text, /已知问题/);
-  assert.match(text, /每次关机会多等几秒/);
-  assert.match(text, /磁盘检查/);
-  assert.match(text, /ModAVD\/ModAVD#309/);
-  assert.doesNotMatch(text, /\{issue\}|不会丢/);
-  const link = all(b.el).find(x => x.tagName === 'A' && x.getAttribute('href') === 'https://github.com/ModAVD/ModAVD/issues/309');
-  assert.ok(link, 'a link to the issue');
-  assert.equal(link.textContent, 'ModAVD/ModAVD#309');
-  assert.equal(link.getAttribute('target'), '_blank');
+  assert.doesNotMatch(text, /每次关机会多等几秒|磁盘检查|ModAVD\/ModAVD#309/);
+  assert.ok(!all(b.el).some(x => x.tagName === 'A' && /issues\/309$/.test(x.getAttribute('href') || '')));
+});
+
+// ModAVD/ModAVD#381: the block is one row of 可选组件 that unfolds (the fold of fold.js); folded, only its name and its
+// pill; unfolded, the missing files, what it needs, the risks, the buttons and the file list. No fold inside the fold
+// (the former 详情 is this one).
+test('the block is one folding row: its name and pill, everything else inside, no 详情 within', async () => {
+  const files = [
+    { name: 'kernelsu.ko', present: true, download_url: 'https://example/kernelsu.ko' },
+    { name: 'ksud', present: false, download_url: 'https://example/ksud' },
+    { name: 'KernelSU.apk', present: false },
+  ];
+  const { b } = await ksuBlock({ ...KSU.download, files });
+  assert.equal(b.el.tagName, 'DETAILS');
+  assert.match(b.el.className, /\bfold\b/);
+  assert.equal(b.el.hasAttribute('open'), false, 'folded to start with');
+  const sum = b.el.childNodes[0];
+  assert.equal(sum, b.sum);
+  assert.equal(sum.tagName, 'SUMMARY');
+  assert.match(sum.className, /\bfold-head\b/);
+  assert.equal(sum.textContent, 'KernelSU 组件（实验）没有');
+  assert.ok(sum.childNodes.includes(b.pill), 'the pill in the row');
+  // the chevron last, at the row's right end
+  assert.equal(String(sum.childNodes.at(-1).tagName).toLowerCase(), 'svg');
+  assert.equal(all(b.el).filter(x => x.tagName === 'DETAILS').length, 0, 'no fold inside');
+  const inside = b.el.childNodes.slice(1);
+  for (const part of [b.missing, b.note, b.risk, b.links, b.choose]) assert.ok(inside.some(x => x === part || all(x).includes(part)));
+  // the missing ones named, the present one not
+  assert.equal(b.missing.hidden, false);
+  assert.match(b.missing.textContent, /ksud/);
+  assert.match(b.missing.textContent, /KernelSU\.apk/);
+  assert.doesNotMatch(b.missing.textContent, /kernelsu\.ko/);
+  // no 可选 tag: the block is under 可选组件 already
+  assert.ok(!all(b.el).some(x => x.className === 'tag'));
+
+  const ready = await ksuBlock({ ...KSU.ready, files: files.map(f => ({ ...f, present: true })) });
+  assert.equal(ready.b.missing.hidden, true);
+});
+
+test('its buttons are the store block\'s: 下载… then 使用我自己的文件…, styled and disabled the same way', async () => {
+  const { b } = await ksuBlock(KSU.download);
+  const kids = b.choose.childNodes;
+  assert.deepEqual([kids[0], kids[1]], [b.download, b.own]);
+  assert.equal(b.download.textContent, '下载…');
+  assert.equal(b.own.textContent, '使用我自己的文件…');
+  assert.match(b.download.className, /\bbtn-secondary\b/);
+  assert.match(b.own.className, /\bbtn-ghost\b/);
+  assert.equal(b.download.getAttribute('aria-disabled'), null);
+  assert.equal(b.own.getAttribute('aria-disabled'), null);
+  assert.equal(b.choose.hidden, false);
+
+  const ready = await ksuBlock(KSU.ready);
+  assert.equal(ready.b.choose.hidden, true, 'nothing to get once ready, like the store');
 });
 
 test('the block says the known performance issue and links it', async () => {
@@ -301,28 +346,41 @@ test('the block says the known performance issue and links it', async () => {
   assert.equal(link.textContent, 'ModAVD/ModAVD#311');
   assert.equal(link.getAttribute('target'), '_blank');
   assert.equal(link.getAttribute('rel'), 'noopener noreferrer');
-  // each known issue on its own line, the performance one after the shutdown one
+  // on its own line after the risks
   const span = all(b.el).find(x => x.childNodes.includes(link));
   const kids = [...span.childNodes];
-  const i309 = kids.findIndex(x => x.tagName === 'A' && x.textContent === 'ModAVD/ModAVD#309');
+  const iRisk = kids.findIndex(x => typeof x === 'string' && x.includes('游戏和应用可能检测到 root'));
   const i311 = kids.indexOf(link);
-  assert.ok(i309 >= 0 && i311 > i309, 'performance issue after the shutdown one');
-  assert.ok(kids.slice(i309 + 1, i311).some(x => x.tagName === 'BR'), 'on its own line');
+  assert.ok(iRisk >= 0 && i311 > iRisk, 'performance issue after the risks');
+  assert.ok(kids.slice(iRisk + 1, i311).some(x => x.tagName === 'BR'), 'on its own line');
 });
 
-test('下载 KernelSU 组件 can be clicked only when the official module can be downloaded', async () => {
-  const off = await ksuBlock(KSU.ready);
-  assert.equal(off.b.download.disabled, true);
+test('下载… can be clicked only when the official module can be downloaded', async () => {
+  const off = await ksuBlock(KSU.none);
+  assert.equal(off.b.download.getAttribute('aria-disabled'), 'true');
+  assert.equal(off.b.download.title, '正式模块尚未发布');
+  await off.b.download.dispatch('click');
+  assert.deepEqual(off.posts, []);
   const on = await ksuBlock(KSU.download);
-  assert.equal(on.b.download.disabled, false);
+  assert.equal(on.b.download.getAttribute('aria-disabled'), null);
   await on.b.download.dispatch('click');
   assert.deepEqual(on.posts, ['/api/components/fetch-ksu']);
+});
+
+test('while components are being fetched, both buttons wait', async () => {
+  const { b, D, S } = await ksuBlock(KSU.download);
+  S.jobs.set('j9', { id: 'j9', kind: 'components', index: -1, state: 'running' });
+  D.fillKSUBox(b);
+  assert.equal(b.download.getAttribute('aria-disabled'), 'true');
+  assert.equal(b.own.getAttribute('aria-disabled'), 'true');
+  await b.own.dispatch('click');
+  assert.equal(b.input.clicked, undefined);
 });
 
 // ---- the question before 启用 (kernelsu.js)
 
 async function kernelsu(ksu) {
-  const r = { dialogs: [], toasts: [], errors: [], checks: [], posts: [] };
+  const r = { dialogs: [], toasts: [], errors: [], targets: [], posts: [] };
   let S;
   const m = await load('kernelsu.js', {
     'dom.js': dom,
@@ -330,7 +388,7 @@ async function kernelsu(ksu) {
     'ui.js': dialogs(r),
     'format.js': { quoted: (inst, i) => `「实例 ${i}」` },
     'diagnostics.js': { loadDiagnostics: async () => { S.components = components(ksu); }, ksuRiskNote: () => h('div', { text: '风险说明（替身）' }) },
-    'panels.js': { openCheck: o => r.checks.push(o) },
+    'panels.js': { openComponents: target => r.targets.push(target) },
     'actions.js': { ksuInstall: (i, onErr) => r.posts.push(['install', i, onErr]), ksuUninstall: (i, purge) => r.posts.push(['uninstall', i, purge]) },
   });
   S = m.S;
@@ -357,6 +415,54 @@ test('启用 without the files leads to the block, which may download them', asy
   await k.open(3, 'install');
   assert.equal(k.dialogs.length, 0);
   assert.equal(k.posts.length, 0);
-  assert.equal(k.checks.length, 1);
+  assert.deepEqual(k.targets, ['ksu']);
   assert.match(k.toasts[0].text, /下载或导入/);
+});
+
+// ---- panels.js: 组件 opened from a refused 开机 lands on the check item that did not pass (ModAVD/ModAVD#368)
+
+test('组件 opens at the first blocking item when the root cannot boot, unfolding nothing else', async () => {
+  const r = { dialogs: [], toasts: [], errors: [] };
+  const keyed = (parent, map, items, key, create, fill) => {
+    for (const it of items) {
+      if (!map.has(key(it))) map.set(key(it), create(it));
+      fill(map.get(key(it)), it);
+    }
+    parent.replaceChildren(...items.map(it => map.get(key(it)).el));
+  };
+  const m = await load('panels.js', {
+    'dom.js': { ...dom, keyed },
+    'api.js': { api: { get: async () => ({}), post: async () => ({}) } },
+    'ui.js': dialogs(r),
+    'diagnostics.js': { openComponentFetch: noop, activeJob: () => null, latestJob: () => null, progressText: () => '',
+      createExportPanel: () => ({ body: h('div'), dispose: noop }), loadDiagnostics: async () => {},
+      storeBox: () => ({ el: h('section') }), fillStoreBox: noop, ksuBox: () => ({ el: h('section') }), fillKSUBox: noop },
+    'format.js': Object.fromEntries([...FORMAT, 'KIND', 'KIND_ICON', 'STATE', 'STATE_TONE'].map(k => [k, k.toUpperCase() === k ? {} : noop])),
+    'actions.js': { openFolder: noop, cancelJob: noop },
+  });
+  m.S.check = { ready: false, components: [], items: [
+    { id: 'gpu', title: 'GPU', ok: true, blocking: true, reason: 'ok' },
+    { id: 'accel', title: 'Accel', ok: false, blocking: true, reason: 'no hypervisor', advice: 'turn it on' },
+  ] };
+  m.mod.openComponents();
+  const body = r.dialogs[0].options.body;
+  assert.equal(r.dialogs[0].options.title, '组件');
+  const focused = all(body).filter(x => x.focused);
+  assert.equal(focused.length, 1);
+  assert.equal(focused[0].tagName, 'LI');
+  assert.match(focused[0].textContent, /Accel/);
+  const passed = all(body).find(x => x.tagName === 'DETAILS' && /passed/.test(x.className));
+  assert.notEqual(passed.open, true, 'the passed items stay folded');
+
+  // a target among the passed ones: their fold unfolds, and the row is focused
+  m.mod.openComponents('gpu');
+  assert.equal(passed.open, true);
+  const gpu = all(body).filter(x => x.focused && /GPU/.test(x.textContent) && x.tagName === 'LI');
+  assert.equal(gpu.length, 1);
+});
+
+test('KernelSU opened from an instance unfolds its row before focusing its button', async () => {
+  const block = await componentsAt(KSU.download, 'ksu');
+  assert.equal(block.el.open, true);
+  assert.equal(block.download.focused, true);
 });

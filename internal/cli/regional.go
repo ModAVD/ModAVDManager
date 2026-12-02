@@ -29,6 +29,9 @@ func formatRegional(w io.Writer, result *emu.RegionalResult) {
 	if result.Config.PendingLanguage != "" {
 		fmt.Fprintf(w, "待应用语言：%s\n", result.Config.PendingLanguage)
 	}
+	if result.Config.PendingTimeZone {
+		fmt.Fprintln(w, "时区：下次冷启动设置一次")
+	}
 	if result.Config.Error != "" {
 		fmt.Fprintf(w, "配置错误：%s\n", result.Config.Error)
 	}

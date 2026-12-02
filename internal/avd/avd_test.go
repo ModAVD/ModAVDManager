@@ -1047,39 +1047,47 @@ func TestUpdateTitleAndApplied(t *testing.T) {
 	}
 }
 
-// TestUpdateSound: the sound switch (ModAVD/ModAVD#226) is off for a new instance, and Update writes it to
-// instances.<i>.sound and config.ini's hw.audioInput / hw.audioOutput in place, nothing else of config.ini changing.
+// TestUpdateSound: the sound mode (ModAVD/ModAVD#373) is off for a new instance, and Update writes it to
+// instances.<i>.sound as a string and config.ini's hw.audioInput / hw.audioOutput as a windowed boot has them, in
+// place, nothing else of config.ini changing; applied has the mode string.
 func TestUpdateSound(t *testing.T) {
 	r := newRoot(t)
 	if _, err := Create(r, 0, CreateOptions{MemoryMB: 4096, CPU: 4, DataPartitionGB: 64, FPS: 60}); err != nil {
 		t.Fatal(err)
 	}
-	if SoundMeta(r.InstanceMeta(0)) {
-		t.Fatal("a new instance has sound")
+	if m := SoundModeMeta(r.InstanceMeta(0)); m != SoundOff {
+		t.Fatalf("a new instance has sound %q", m)
 	}
 	before := string(readFile(t, ConfigPath(r, 0)))
 	if !strings.Contains(before, "hw.audioInput=no\r\n") || !strings.Contains(before, "hw.audioOutput=no\r\n") {
 		t.Fatalf("new config.ini: %q", before)
 	}
-	for _, on := range []bool{true, false} {
-		applied, err := Update(r, 0, UpdateOptions{Sound: &on})
+	yes := strings.NewReplacer("hw.audioInput=no\r\n", "hw.audioInput=yes\r\n", "hw.audioOutput=no\r\n", "hw.audioOutput=yes\r\n")
+	for _, mode := range []SoundMode{SoundAlways, SoundWindow, SoundOff} {
+		applied, err := Update(r, 0, UpdateOptions{Sound: &mode})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if applied["sound"] != on || len(applied) != 1 {
-			t.Errorf("sound %v: applied %v", on, applied)
+		if applied["sound"] != string(mode) || len(applied) != 1 {
+			t.Errorf("sound %s: applied %v", mode, applied)
 		}
-		if SoundMeta(r.InstanceMeta(0)) != on {
-			t.Errorf("sound %v: instances.0.sound = %v", on, SoundMeta(r.InstanceMeta(0)))
+		if got := SoundModeMeta(r.InstanceMeta(0)); got != mode {
+			t.Errorf("sound %s: instances.0.sound = %q", mode, got)
+		}
+		if s, ok := r.InstanceMeta(0).Get(SoundKey).Str(); !ok || s != string(mode) {
+			t.Errorf("sound %s: stored %v", mode, r.InstanceMeta(0).Get(SoundKey))
 		}
 		want := before
-		if on {
-			want = strings.NewReplacer("hw.audioInput=no\r\n", "hw.audioInput=yes\r\n",
-				"hw.audioOutput=no\r\n", "hw.audioOutput=yes\r\n").Replace(before)
+		if mode != SoundOff {
+			want = yes.Replace(before)
 		}
 		if got := string(readFile(t, ConfigPath(r, 0))); got != want {
-			t.Errorf("sound %v: config\n got %q\nwant %q", on, got, want)
+			t.Errorf("sound %s: config\n got %q\nwant %q", mode, got, want)
 		}
+	}
+	bad := SoundMode("on")
+	if _, err := Update(r, 0, UpdateOptions{Sound: &bad}); errs.CodeOf(err) != errs.InvalidArgument {
+		t.Errorf("sound %q: %v", bad, err)
 	}
 
 	// Sound alone neither validates nor rewrites unrelated values: an old 8 GB data disk is not refused, AUTO-MAS's
@@ -1093,59 +1101,142 @@ func TestUpdateSound(t *testing.T) {
 	if err := r.EditInstanceMeta(0, func(meta *jsonord.Obj) error { meta.Delete("memoryMb"); return nil }); err != nil {
 		t.Fatal(err)
 	}
-	on := true
-	if applied, err := Update(r, 0, UpdateOptions{Sound: &on}); err != nil || fmt.Sprint(applied) != "map[sound:true]" {
+	on := SoundAlways
+	if applied, err := Update(r, 0, UpdateOptions{Sound: &on}); err != nil || fmt.Sprint(applied) != "map[sound:always]" {
 		t.Fatalf("sound on an old instance: %v %v", applied, err)
 	}
-	want := strings.NewReplacer("hw.audioInput=no\r\n", "hw.audioInput=yes\r\n",
-		"hw.audioOutput=no\r\n", "hw.audioOutput=yes\r\n").Replace(cfg)
-	if got := string(readFile(t, ConfigPath(r, 0))); got != want {
-		t.Errorf("sound on an old instance: config\n got %q\nwant %q", got, want)
+	if got := string(readFile(t, ConfigPath(r, 0))); got != yes.Replace(cfg) {
+		t.Errorf("sound on an old instance: config\n got %q\nwant %q", got, yes.Replace(cfg))
 	}
-	if r.InstanceMeta(0).Has("memoryMb") || !SoundMeta(r.InstanceMeta(0)) {
+	if r.InstanceMeta(0).Has("memoryMb") || SoundModeMeta(r.InstanceMeta(0)) != SoundAlways {
 		t.Errorf("sound on an old instance: metadata %v", r.InstanceMeta(0))
 	}
 
 	// Together with a hardware setting it goes the whole way, sound keys included.
 	writeFile(t, ConfigPath(r, 0), []byte(before))
-	off := false
+	off := SoundOff
 	if applied, err := Update(r, 0, UpdateOptions{Sound: &off, CPU: ip(6)}); err != nil ||
-		fmt.Sprint(applied) != "map[cpu:6 sound:false]" {
+		fmt.Sprint(applied) != "map[cpu:6 sound:off]" {
 		t.Fatalf("sound with cpu: %v %v", applied, err)
 	}
 	got := string(readFile(t, ConfigPath(r, 0)))
 	if !strings.Contains(got, "hw.cpu.ncore=6\r\n") || !strings.Contains(got, "hw.audioInput=no\r\n") ||
-		!strings.Contains(got, "hw.audioOutput=no\r\n") || SoundMeta(r.InstanceMeta(0)) {
-		t.Errorf("sound with cpu: sound %v, config %q", SoundMeta(r.InstanceMeta(0)), got)
+		!strings.Contains(got, "hw.audioOutput=no\r\n") || SoundModeMeta(r.InstanceMeta(0)) != SoundOff {
+		t.Errorf("sound with cpu: sound %v, config %q", SoundModeMeta(r.InstanceMeta(0)), got)
 	}
 	writeFile(t, ConfigPath(r, 0), []byte(before))
-	if _, err := Update(r, 0, UpdateOptions{Sound: &on, CPU: ip(4)}); err != nil {
+	window := SoundWindow
+	if _, err := Update(r, 0, UpdateOptions{Sound: &window, CPU: ip(4)}); err != nil {
 		t.Fatal(err)
 	}
 	if got := string(readFile(t, ConfigPath(r, 0))); !strings.Contains(got, "hw.audioOutput=yes\r\n") ||
-		!SoundMeta(r.InstanceMeta(0)) {
-		t.Errorf("sound on with cpu: sound %v, config %q", SoundMeta(r.InstanceMeta(0)), got)
+		SoundModeMeta(r.InstanceMeta(0)) != SoundWindow {
+		t.Errorf("sound window with cpu: sound %v, config %q", SoundModeMeta(r.InstanceMeta(0)), got)
+	}
+	// a bad mode together with other settings writes nothing
+	cpuBefore := string(readFile(t, ConfigPath(r, 0)))
+	if _, err := Update(r, 0, UpdateOptions{Sound: &bad, CPU: ip(2)}); errs.CodeOf(err) != errs.InvalidArgument ||
+		string(readFile(t, ConfigPath(r, 0))) != cpuBefore {
+		t.Errorf("bad sound with cpu: %v", err)
 	}
 }
 
-// TestSoundMeta: only a JSON true turns sound on.
-func TestSoundMeta(t *testing.T) {
-	if SoundMeta(nil) {
+// TestSoundModeMeta: the three mode strings as they are, the booleans from before ModAVD/ModAVD#373 (true always,
+// false off), and off for anything else.
+func TestSoundModeMeta(t *testing.T) {
+	if SoundModeMeta(nil) != SoundOff {
 		t.Error("nil metadata")
 	}
-	for text, want := range map[string]bool{`{}`: false, `{"sound":true}`: true, `{"sound":false}`: false,
-		`{"sound":"true"}`: false, `{"sound":1}`: false} {
+	for text, want := range map[string]SoundMode{`{}`: SoundOff, `{"sound":true}`: SoundAlways, `{"sound":false}`: SoundOff,
+		`{"sound":"always"}`: SoundAlways, `{"sound":"window"}`: SoundWindow, `{"sound":"off"}`: SoundOff,
+		`{"sound":"true"}`: SoundOff, `{"sound":"Always"}`: SoundOff, `{"sound":1}`: SoundOff, `{"sound":null}`: SoundOff} {
 		v, err := jsonord.Parse([]byte(text))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := SoundMeta(v.Obj()); got != want {
-			t.Errorf("%s: SoundMeta = %v, want %v", text, got, want)
+		if got := SoundModeMeta(v.Obj()); got != want {
+			t.Errorf("%s: SoundModeMeta = %q, want %q", text, got, want)
 		}
 	}
 	if fmt.Sprint(SoundConfig(true)) != "[[hw.audioInput yes] [hw.audioOutput yes]]" ||
 		fmt.Sprint(SoundConfig(false)) != "[[hw.audioInput no] [hw.audioOutput no]]" {
 		t.Errorf("SoundConfig: %v %v", SoundConfig(true), SoundConfig(false))
+	}
+}
+
+// TestSoundModeCard: which boots get a sound card, and whether a windowed one does (what Update writes).
+func TestSoundModeCard(t *testing.T) {
+	for _, c := range []struct {
+		mode                 SoundMode
+		window, headless, on bool
+	}{
+		{SoundAlways, true, true, true},
+		{SoundWindow, true, false, true},
+		{SoundOff, false, false, false},
+		{"", false, false, false},
+	} {
+		if c.mode.Card(false) != c.window || c.mode.Card(true) != c.headless || c.mode.On() != c.on {
+			t.Errorf("%q: window %v headless %v on %v", c.mode, c.mode.Card(false), c.mode.Card(true), c.mode.On())
+		}
+	}
+}
+
+// TestParseSoundMode: the command line's and the API's spellings, the old on included.
+func TestParseSoundMode(t *testing.T) {
+	for in, want := range map[string]SoundMode{"always": SoundAlways, "ALWAYS": SoundAlways, "on": SoundAlways, "On": SoundAlways,
+		"window": SoundWindow, " window ": SoundWindow, "off": SoundOff, "OFF": SoundOff} {
+		if got, ok := ParseSoundMode(in); !ok || got != want {
+			t.Errorf("ParseSoundMode(%q) = %q %v, want %q", in, got, ok, want)
+		}
+	}
+	for _, in := range []string{"", "true", "false", "1", "yes", "headless"} {
+		if got, ok := ParseSoundMode(in); ok {
+			t.Errorf("ParseSoundMode(%q) = %q, want refused", in, got)
+		}
+	}
+	for in, want := range map[string]SoundMode{`true`: SoundAlways, `false`: SoundOff, `"always"`: SoundAlways,
+		`"window"`: SoundWindow, `"off"`: SoundOff, `"on"`: SoundAlways, ` "Window" `: SoundWindow} {
+		if got, err := SoundModeJSON([]byte(in)); err != nil || got == nil || *got != want {
+			t.Errorf("SoundModeJSON(%s) = %v %v, want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{``, `null`, ` null `} {
+		if got, err := SoundModeJSON([]byte(in)); err != nil || got != nil {
+			t.Errorf("SoundModeJSON(%q) = %v %v, want absent", in, got, err)
+		}
+	}
+	for _, in := range []string{`1`, `"loud"`, `""`, `["always"]`, `{}`, `"always`} {
+		if got, err := SoundModeJSON([]byte(in)); errs.CodeOf(err) != errs.InvalidArgument {
+			t.Errorf("SoundModeJSON(%s) = %v %v, want invalid", in, got, err)
+		}
+	}
+}
+
+// TestApplySound: a boot writes config.ini's sound keys only when they differ from what it gets.
+func TestApplySound(t *testing.T) {
+	r := newRoot(t)
+	if _, err := Create(r, 0, CreateOptions{MemoryMB: 4096, CPU: 4, DataPartitionGB: 64, FPS: 60}); err != nil {
+		t.Fatal(err)
+	}
+	before := string(readFile(t, ConfigPath(r, 0)))
+	if wrote, err := ApplySound(r, 0, false); err != nil || wrote {
+		t.Fatalf("no card on a new instance: wrote %v %v", wrote, err)
+	}
+	if wrote, err := ApplySound(r, 0, true); err != nil || !wrote {
+		t.Fatalf("card: wrote %v %v", wrote, err)
+	}
+	want := strings.NewReplacer("hw.audioInput=no\r\n", "hw.audioInput=yes\r\n", "hw.audioOutput=no\r\n", "hw.audioOutput=yes\r\n").Replace(before)
+	if got := string(readFile(t, ConfigPath(r, 0))); got != want {
+		t.Errorf("card: config\n got %q\nwant %q", got, want)
+	}
+	if wrote, err := ApplySound(r, 0, true); err != nil || wrote {
+		t.Errorf("card again: wrote %v %v", wrote, err)
+	}
+	if wrote, err := ApplySound(r, 0, false); err != nil || !wrote || string(readFile(t, ConfigPath(r, 0))) != before {
+		t.Errorf("no card again: wrote %v %v", wrote, err)
+	}
+	if _, err := ApplySound(r, 1, true); err == nil {
+		t.Error("an instance that is not there")
 	}
 }
 

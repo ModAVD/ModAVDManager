@@ -7,45 +7,39 @@ import (
 	"image/png"
 )
 
-// turnPortrait turns a landscape PNG 90 degrees clockwise, undoing the guest's ROTATION_270 (user_rotation=3) of a
-// portrait instance: the emulator's shared frame is the wide canvas as is, with the picture's top at the canvas's
-// left edge, while adb screencap already comes out upright. A frame that is not wider than tall is returned as is.
-func turnPortrait(data []byte) ([]byte, error) {
-	src, err := png.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	b := src.Bounds()
-	w, h := b.Dx(), b.Dy()
-	if w <= h {
-		return data, nil
-	}
-	dst := image.NewRGBA(image.Rect(0, 0, h, w))
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			dst.Set(h-1-y, x, src.At(b.Min.X+x, b.Min.Y+y))
-		}
-	}
-	var out bytes.Buffer
-	enc := png.Encoder{CompressionLevel: png.BestSpeed}
-	if err := enc.Encode(&out, dst); err != nil {
-		return nil, err
-	}
-	return out.Bytes(), nil
+type sharedFrame struct {
+	pixels                []byte
+	width, height, stride int
 }
 
-// bgraPNG encodes a packed top-down BGRA frame (stride bytes per row) as PNG. The emulator's alpha is not meaningful
-// for a screen, so the picture is written opaque.
-func bgraPNG(pix []byte, width, height, stride int) ([]byte, error) {
-	if width <= 0 || height <= 0 || stride < width*4 || len(pix) < stride*height {
+func (f sharedFrame) png(rotation displayRotation) ([]byte, error) {
+	if f.width <= 0 || f.height <= 0 || f.stride/4 < f.width || len(f.pixels)/f.stride < f.height {
 		return nil, errors.New("shared frame has a bad size")
 	}
-	img := image.NewRGBA(image.Rect(0, 0, width, height))
-	for y := 0; y < height; y++ {
-		src := pix[y*stride : y*stride+width*4]
-		dst := img.Pix[y*img.Stride : y*img.Stride+width*4]
+	w, h := f.width, f.height
+	if rotation == rotation90 || rotation == rotation270 {
+		w, h = h, w
+	}
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	dstOrigin, dstPixelStep, dstRowStep := 0, 4, img.Stride
+	switch rotation {
+	case rotation0:
+	case rotation90:
+		dstOrigin, dstPixelStep, dstRowStep = (h-1)*img.Stride, -img.Stride, 4
+	case rotation180:
+		dstOrigin, dstPixelStep, dstRowStep = (h-1)*img.Stride+(w-1)*4, -4, -img.Stride
+	case rotation270:
+		dstOrigin, dstPixelStep, dstRowStep = (w-1)*4, img.Stride, -4
+	default:
+		return nil, errors.New("unknown display rotation")
+	}
+	for y := 0; y < f.height; y++ {
+		src := f.pixels[y*f.stride : y*f.stride+f.width*4]
+		pos := dstOrigin + y*dstRowStep
 		for x := 0; x < len(src); x += 4 {
-			dst[x], dst[x+1], dst[x+2], dst[x+3] = src[x+2], src[x+1], src[x], 0xff
+			pixel := img.Pix[pos : pos+4]
+			pixel[0], pixel[1], pixel[2], pixel[3] = src[x+2], src[x+1], src[x], 0xff
+			pos += dstPixelStep
 		}
 	}
 	var b bytes.Buffer

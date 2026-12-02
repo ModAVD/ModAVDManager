@@ -9,6 +9,7 @@
   "写 %s 失败：%v": "Failed to write %s: %v",
   "写不了 %s：目录 %s 不存在（实例可能刚被删除）": "Cannot write %s: folder %s does not exist (the instance may have just been deleted)",
   "分辨率只能选 1080 或 720": "Resolution must be 1080 or 720",
+  "sound 只能是 always（一直开启）、window（只在带窗口时开启）或 off（不开启）；老的 true / false 也认": "sound must be always (always on), window (only with a window) or off (no sound); the old true / false are accepted too",
   "删除 %s 失败：%v": "Failed to delete %s: %v",
   "可能有文件正被占用（实例还开着？）；关掉占用它的程序后再试": "A file may be in use (is the instance still running?); close the program using it and try again",
   "可能正被别的程序独占；关掉占用它的程序后再试": "It may be locked by another program; close the program using it and try again",

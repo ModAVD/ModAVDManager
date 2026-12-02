@@ -276,7 +276,7 @@ func validateMirrorURL(raw string) error {
 // Where the source of a fetch was chosen (Options.SourceOrigin). Empty is the command line: --mirror / --mirror-url
 // when one was given, else the default order.
 const (
-	SourceFromSettings = "settings" // the saved per-user setting (components source, 设置 → 组件下载源)
+	SourceFromSettings = "settings" // the saved per-user setting (components source, remembered from 补全组件's dialog)
 	SourceFromManager  = "manager"  // picked in the manager's license dialog
 )
 

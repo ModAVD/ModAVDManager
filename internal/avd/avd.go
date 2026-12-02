@@ -67,9 +67,10 @@ const (
 	DataDiskModeKey = "dataDiskMode"
 	DataDiskAuto    = "auto"
 	DataDiskManual  = "manual"
-	// SoundKey is instances.<i>.sound in mas-avd.json: true gives the instance a sound card from its next boot
-	// (ModAVD/ModAVD#226); anything else (absent: every instance before it) keeps it without one, the default. The
-	// boot reads only this key; config.ini's hw.audioInput / hw.audioOutput are written along with it (SoundConfig).
+	// SoundKey is instances.<i>.sound in mas-avd.json: the instance's sound mode (SoundMode, ModAVD/ModAVD#373),
+	// "always", "window" or "off". Before #373 it was a boolean (ModAVD/ModAVD#226): true reads as "always", false
+	// as "off"; absent (every instance before #226) is "off", the default. The boot reads only this key (SoundModeMeta)
+	// and writes config.ini's hw.audioInput / hw.audioOutput to match what that boot gets (ApplySound).
 	SoundKey = "sound"
 	// New instances default to 1080p. Existing instances are identified by their dimensions.
 	DefaultResolution = 1080
@@ -81,7 +82,7 @@ const (
 
 // ConfigTemplate is config.ini of a new instance before the per-instance keys (AUTO-MAS _CONFIG_TEMPLATE, same
 // order). Taken from the tuned mas_p0: landscape, host GPU, no device frame, sound keys hw.audioInput / hw.audioOutput
-// set to no (the real switch is -feature -VirtioSndCard; the instance's sound switch, SoundKey, writes them yes),
+// set to no (the real switch is -feature -VirtioSndCard; a boot with sound, SoundKey, writes them yes),
 // hw.mainKeys=yes (no on-screen
 // navigation bar; ModAVD #1).
 var ConfigTemplate = [][2]string{
@@ -353,22 +354,6 @@ func (in *Instance) DataPartitionGB() (int, bool) {
 func DataDiskAutoMeta(meta *jsonord.Obj) bool {
 	s, _ := meta.Get(DataDiskModeKey).Str()
 	return s != DataDiskManual
-}
-
-// SoundMeta: the instance with metadata meta boots with a sound card (SoundKey is true; nil metadata, a missing key or
-// any other value is off).
-func SoundMeta(meta *jsonord.Obj) bool {
-	on, ok := meta.Get(SoundKey).BoolVal()
-	return ok && on
-}
-
-// SoundConfig is config.ini's sound keys for the switch: hw.audioInput and hw.audioOutput, both yes or both no.
-func SoundConfig(on bool) [][2]string {
-	v := "no"
-	if on {
-		v = "yes"
-	}
-	return [][2]string{{"hw.audioInput", v}, {"hw.audioOutput", v}}
 }
 
 // DPIMeta is the density set for the instance with metadata meta (DPIKey), 0 when none is: the resolution's own.
@@ -978,9 +963,10 @@ type UpdateOptions struct {
 	// DataDiskAuto makes the data disk automatic (dataDiskMode auto) and raises it to AutoDataPartitionGB unless it is
 	// larger already. Not together with DataPartitionGB.
 	DataDiskAuto bool
-	// Sound turns the instance's sound card on or off from its next boot: instances.<i>.sound (SoundKey) and
-	// config.ini's hw.audioInput / hw.audioOutput (SoundConfig).
-	Sound *bool
+	// Sound sets the instance's sound mode from its next boot (ModAVD/ModAVD#373): instances.<i>.sound (SoundKey) and
+	// config.ini's hw.audioInput / hw.audioOutput as a windowed boot has them (SoundConfig; each boot writes its own,
+	// ApplySound).
+	Sound *SoundMode
 }
 
 // Update validates requested settings and returns the applied values for the next boot.
@@ -1001,19 +987,22 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if opt.Sound != nil && !opt.Sound.Valid() {
+		return nil, soundModeInvalid()
+	}
 	// Sound alone also works with an old out-of-range data disk.
 	if opt.Sound != nil && opt.Title == nil && opt.MemoryMB == nil && opt.CPU == nil && opt.FPS == nil &&
 		opt.Resolution == nil && opt.DPI == nil && opt.Orientation == nil && opt.DataPartitionGB == nil && !opt.DataDiskAuto {
 		if _, err := r.ReadMetadata(); err != nil {
 			return nil, err
 		}
-		if err := writeInstanceConfig(r, i, SoundConfig(*opt.Sound)); err != nil {
+		if err := writeInstanceConfig(r, i, SoundConfig(opt.Sound.On())); err != nil {
 			return nil, err
 		}
-		if err := r.UpdateInstanceMeta(i, map[string]*jsonord.Value{SoundKey: jsonord.NewBool(*opt.Sound)}); err != nil {
+		if err := r.UpdateInstanceMeta(i, map[string]*jsonord.Value{SoundKey: jsonord.NewString(string(*opt.Sound))}); err != nil {
 			return nil, err
 		}
-		return map[string]any{"sound": *opt.Sound}, nil
+		return soundApplied(map[string]any{}, *opt.Sound), nil
 	}
 	if opt.Title != nil {
 		if err := validateTitle(*opt.Title); err != nil {
@@ -1099,7 +1088,7 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		changes = append(changes, [2]string{"disk.dataPartition.size", strconv.Itoa(data) + "G"})
 	}
 	if opt.Sound != nil {
-		changes = append(changes, SoundConfig(*opt.Sound)...)
+		changes = append(changes, SoundConfig(opt.Sound.On())...)
 	}
 	title := ""
 	if opt.Title != nil {
@@ -1123,7 +1112,7 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		metaChanges[DataDiskModeKey] = jsonord.NewString(DataDiskManual)
 	}
 	if opt.Sound != nil {
-		metaChanges[SoundKey] = jsonord.NewBool(*opt.Sound)
+		metaChanges[SoundKey] = jsonord.NewString(string(*opt.Sound))
 	}
 	if opt.DPI != nil && *opt.DPI != 0 {
 		metaChanges[DPIKey] = jsonord.NewInt(int64(*opt.DPI))
@@ -1168,9 +1157,15 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		}
 	}
 	if opt.Sound != nil {
-		applied["sound"] = *opt.Sound
+		soundApplied(applied, *opt.Sound)
 	}
 	return applied, nil
+}
+
+// soundApplied adds the sound mode to Update's applied values as its string (ModAVD/ModAVD#373).
+func soundApplied(applied map[string]any, m SoundMode) map[string]any {
+	applied["sound"] = string(m)
+	return applied
 }
 
 // SaveUserOrientation records a successful title-bar click while the instance runs.

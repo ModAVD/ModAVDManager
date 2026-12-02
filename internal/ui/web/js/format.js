@@ -15,9 +15,9 @@ export const STATE_TONE = { running: 'warn', done: 'ok', failed: 'err', canceled
 
 const pad = (n) => String(n).padStart(2, '0');
 
-export function fmtMem(mb) {
+export function fmtMem(mb, unit = ' GB') {
   if (!mb) return '—';
-  return mb % 1024 ? (mb / 1024).toFixed(1) + ' GB' : mb / 1024 + ' GB';
+  return (mb % 1024 ? (mb / 1024).toFixed(1) : mb / 1024) + unit;
 }
 
 // The instance's own title; '' when it has none (a new instance's avd.ini.displayname is its file name mas_N).
@@ -193,12 +193,23 @@ export function stopMethod(m) {
   return term ? t('{what}，最后强行结束了模拟器进程', { what }) : what;
 }
 
-// 「内存 6 GB · 6 核 · 60 Hz · 盘 64 GB · 占 12.3 GB」: what each number is, without a hover. The disk size only for a
-// set size (自动扩盘 is the default, nothing to tell); 占 is what the data disk takes on the computer now
-// (space.host_bytes, only what was written), left out when unknown.
-export function cfgText(cfg, space) {
+// The card's config line (ModAVD/ModAVD#376): short, 「6C · 6G · 60 Hz · 盘 64 GB · 占 12.3 GB」, cores first; full
+// (the hover and screen-reader text), 「6 核 CPU · 内存 6 GB · 帧率 60 Hz · 数据盘 64 GB · 占用磁盘 12.3 GB」. The
+// disk size only for a set size (自动扩盘 is the default, nothing to tell); 占 is what the data disk takes on the
+// computer now (space.host_bytes, only what was written), left out when unknown.
+export function cfgText(cfg, space, full = false) {
   cfg = cfg || {};
-  const disk = cfg.data_disk_mode === 'manual' ? t(' · 盘 {gb} GB', { gb: cfg.data_partition_gb || '—' }) : '';
-  const used = space && space.host_bytes >= 0 ? t(' · 占 {size}', { size: fmtBytes(space.host_bytes) }) : '';
-  return t('内存 {mem} · {cpu} 核 · {fps} Hz', { mem: fmtMem(cfg.memory_mb), cpu: cfg.cpu || '—', fps: cfg.fps || '—' }) + disk + used;
+  const cpu = cfg.cpu || '—';
+  const fps = cfg.fps || '—';
+  const fields = [full ? t('{cpu} 核 CPU · 内存 {mem} · 帧率 {fps} Hz', { cpu, mem: fmtMem(cfg.memory_mb), fps })
+    : `${cpu}C · ${fmtMem(cfg.memory_mb, 'G')} · ${fps} Hz`];
+  if (cfg.data_disk_mode === 'manual') {
+    const gb = cfg.data_partition_gb || '—';
+    fields.push(full ? t('数据盘 {gb} GB', { gb }) : t('盘 {gb} GB', { gb }));
+  }
+  if (space && space.host_bytes >= 0) {
+    const size = fmtBytes(space.host_bytes);
+    fields.push(full ? t('占用磁盘 {size}', { size }) : t('占 {size}', { size }));
+  }
+  return fields.join(' · ');
 }

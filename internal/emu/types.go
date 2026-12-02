@@ -3,6 +3,7 @@ package emu
 import (
 	"time"
 
+	"modavd/internal/avd"
 	"modavd/internal/host"
 	"modavd/internal/root"
 )
@@ -49,8 +50,9 @@ type InstanceConfig struct {
 	DPISetting int `json:"dpi_setting"`
 	// Orientation: "landscape" or "portrait" (config.ini hw.initialOrientation; the same wide canvas turned).
 	Orientation string `json:"orientation"`
-	// Sound: the next boot has host sound and a guest sound card (mas-avd.json instances.<i>.sound; off by default).
-	Sound bool `json:"sound"`
+	// Sound: when boots get host sound and a guest sound card (mas-avd.json instances.<i>.sound; ModAVD/ModAVD#373):
+	// "always", "window" (only a boot with the emulator window) or "off" (the default).
+	Sound avd.SoundMode `json:"sound"`
 	// AppKeepalive leaves third-party apps running in the background from the next boot.
 	AppKeepalive bool `json:"app_keepalive"`
 }
@@ -101,12 +103,20 @@ type InstanceInfo struct {
 	// is not done (status is online once it is, or once 60 s have passed since a start began it; see bootready.go).
 	// SetupStep is the step it is at: "boot" (just started), "vulkan_fix", "tune", "ime", "first_boot" or "sdcard";
 	// SetupProgress is 0–100, counted by the steps done, not by time. "" and 0 otherwise.
+	// Also while a start's execution bridge task goes on after its first boot is set up (bridgeboot.go): status stays
+	// "starting" until the task ends, SetupStep is "boot" (finishing), "bridge" (installing or updating the bridge),
+	// "bridge-restart" (shut down and booting again for it, with or without qemu) or a step of the boot after that,
+	// and SetupProgress is the task's one bar (0–99, never going back) instead of the setup's steps.
 	SetupStep     string `json:"setup_step"`
 	SetupProgress int    `json:"setup_progress"`
 	// SetupUnfinished: status is online only because the 60 s passed while a start was still setting the boot up; it
 	// names the step that is still running (as SetupStep). "" otherwise.
 	SetupUnfinished string `json:"setup_unfinished"`
-	PID             int    `json:"pid"`
+	// BootProgress: while a start boots or sets up the instance (or its execution bridge task goes on) and status is not
+	// online, the bar of that start, per mille (0–999, never going back): the very Done of its Progress, from the launch
+	// to the end of the setup, the same the boot screen on the emulator's window shows. 0 otherwise.
+	BootProgress int `json:"boot_progress"`
+	PID          int `json:"pid"`
 	// StartedAt is the qemu process start, local time RFC 3339 ("2026-10-28T15:04:05+01:00").
 	StartedAt string `json:"started_at"`
 	// StartedAtMS is the same moment in Unix milliseconds; 0 when not running.
@@ -140,6 +150,7 @@ type InstanceInfo struct {
 type RootInfo struct {
 	RegionalSupported   bool   `json:"regional_supported,omitempty"`
 	GameImportSupported bool   `json:"game_import_supported,omitempty"`
+	HomepageSupported   bool   `json:"homepage_supported,omitempty"`
 	Root                string `json:"root"`
 	SDK                 string `json:"sdk"`       // the SDK actually used (sdkRoot or <root>\sdk)
 	LocalSDK            bool   `json:"local_sdk"` // mas-avd.json sets sdkRoot
@@ -169,7 +180,7 @@ type ListResult struct {
 
 type CreateRequest struct {
 	Language *string // Windows: host (default), preserve, or a BCP 47 tag. Applied once.
-	TimeZone *string // Windows: host (default), preserve, or an IANA name. Applied at cold launch.
+	TimeZone *string // Windows: host (default), preserve, or an IANA name. Set once, at the first boot (regionalLaunch).
 	Index    *int    // nil = the smallest free index whose ports are free
 	Title    string
 	MemoryMB *int
@@ -195,7 +206,7 @@ type CreateRequest struct {
 
 type UpdateRequest struct {
 	Language    *string // An explicit one-time change on the next cold launch; preserve cancels a pending request.
-	TimeZone    *string
+	TimeZone    *string // Likewise set once, at the next cold launch. Command line only; the UI does not offer it.
 	Diagnostics *bool
 	// BossKey: the instance's boss key ("Ctrl+Alt+Shift+1"; "" or "none" = no boss key). Takes effect at once in a
 	// running manager. Windows only.
@@ -214,8 +225,8 @@ type UpdateRequest struct {
 	// DataDiskAuto switches the data disk to 自动扩盘 (raised to avd.AutoDataPartitionGB at the next boot); not together
 	// with DataPartitionGB.
 	DataDiskAuto bool
-	// Sound turns the sound card on or off from the next boot (avd.SoundKey; ModAVD/ModAVD#226).
-	Sound        *bool
+	// Sound sets the sound mode from the next boot (avd.SoundKey; ModAVD/ModAVD#373).
+	Sound        *avd.SoundMode
 	AppKeepalive *bool
 }
 
@@ -276,6 +287,8 @@ type StartOptions struct {
 	// bridgePrep: the caller (Bridge) knows this launch installs the execution bridge, so it is headless even with
 	// Window (the install's last cold boot gets the window). Start also decides it by itself (bridgePrepLaunch).
 	bridgePrep bool
+	// bridgeBoot carries one startup task through the bridge's internal cold restarts.
+	bridgeBoot *bridgeBoot
 	// launchHeadless: set by Start for start: a launch is headless whatever Window says (a bridge prep boot).
 	launchHeadless bool
 	// Launch: open this app once the instance is booted and set up, and report it in StartResult.App (the instance

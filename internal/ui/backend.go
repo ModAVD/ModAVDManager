@@ -19,7 +19,6 @@ type backend interface {
 	ImportGames(context.Context, int, gamesource.Source, []emu.ImportGame, func(emu.Progress)) ([]emu.GameImportResult, error)
 	List(ctx context.Context) (*emu.ListResult, error)
 	Info(ctx context.Context, i int) (*emu.InstanceInfo, error)
-	Regional(ctx context.Context, i int) (*emu.RegionalResult, error)
 	Create(ctx context.Context, req emu.CreateRequest) (*emu.InstanceInfo, error)
 	// FreeIndex is the index Create picks when none is given.
 	FreeIndex() (int, error)
@@ -103,6 +102,7 @@ func (b managerBackend) RootInfo() emu.RootInfo {
 	info := emu.RootInfo{
 		RegionalSupported:   root.CurrentPlatform().Windows(),
 		GameImportSupported: root.CurrentPlatform().Windows(),
+		HomepageSupported:   root.CurrentPlatform().Windows(),
 		Root:                r.Dir,
 		SDK:                 r.RuntimeSDK(),
 		LocalSDK:            r.LocalSDKRoot() != "",

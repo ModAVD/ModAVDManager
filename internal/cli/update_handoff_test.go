@@ -5,6 +5,8 @@ package cli
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -183,6 +185,33 @@ func TestUpdateHandoffInstallFailsStillReopens(t *testing.T) {
 	if got == nil || got.OK || got.Updated || got.Version != "v0.39.0" || got.Error.Advice != "关掉实例再装" ||
 		got.Message != "0.40.0 已下载并核对好，但现在不能换上" {
 		t.Fatalf("handoff %+v", got)
+	}
+}
+
+func TestUpdateHandoffErrorWithoutStatusKeepsFailure(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	h, r, _ := handoffHarness(t)
+	if err := os.WriteFile(filepath.Join(r.Dir, "modavd-manifest.json"), []byte(`{"version":"v0.39.0"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.updateInstall = func(context.Context, *update.Updater) (*update.Status, error) {
+		return nil, errs.New(errs.Busy, "现在不能换上").WithAdvice("关掉实例再装")
+	}
+	res := h.run(t, nil, "update", "install", "--after-pid", "7", "--handoff-id", string(cliHandoffID), "--reopen", `C:\ModAVD\ModAVD.exe`, "--json")
+	if res.code != 5 {
+		t.Fatalf("exit %d", res.code)
+	}
+	got := update.TakeHandoff(r, cliHandoffID, time.Now())
+	if got == nil || got.OK || got.Version != "" {
+		t.Fatalf("handoff without install status: %+v", got)
+	}
+	u := update.New(r, nil, update.Options{})
+	st := u.Status()
+	if st.CurrentVersion != "v0.39.0" {
+		t.Fatalf("installed version %q", st.CurrentVersion)
+	}
+	if failure := u.LastManagerFailure(st); failure == nil || failure.Message != "现在不能换上" || failure.Advice != "关掉实例再装" {
+		t.Fatalf("saved failure: %+v", failure)
 	}
 }
 

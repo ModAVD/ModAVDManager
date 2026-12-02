@@ -11,6 +11,7 @@ import (
 
 	"modavd/internal/errs"
 	"modavd/internal/root"
+	"modavd/internal/testutil"
 )
 
 const testHandoffID HandoffID = "0123456789abcdef0123456789abcdef"
@@ -41,6 +42,55 @@ func TestHandoffRoundTrip(t *testing.T) {
 	if got == nil || got.OK || got.Updated || got.Message != "现在不能换上" || got.Error == nil ||
 		got.Error.Code != errs.Busy || got.Error.Advice != "先关实例" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+func TestLastHandoffFailurePersistsUntilNewResult(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	r := &root.Root{Dir: testutil.TempDir(t)}
+	l := layout{root: r.Dir}
+	now := time.Now()
+	prepareFails := func() {
+		t.Helper()
+		if err := l.beginStaging(nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.abortStaging("无法核对新版"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prepareFails()
+	reportFailure := func() {
+		t.Helper()
+		u := New(r, nil, Options{})
+		failure := errs.New(errs.Busy, "管理器没有退出").WithAdvice("关掉管理器再试")
+		if err := SaveHandoff(r, NewHandoffResult(testHandoffID, u.Status(), failure, now)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reportFailure()
+	if got := TakeHandoff(r, testHandoffID, now); got == nil || got.OK {
+		t.Fatalf("failed notification: %+v", got)
+	}
+	if got := TakeHandoff(r, testHandoffID, now); got != nil {
+		t.Fatalf("notification was delivered again: %+v", got)
+	}
+	reopened := New(r, nil, Options{})
+	if got := reopened.LastManagerFailure(reopened.Status()); got == nil ||
+		got.Message != "管理器没有退出" || got.Advice != "关掉管理器再试" {
+		t.Fatalf("failed handoff history after restart: %+v", got)
+	}
+	prepareFails()
+	if got := reopened.LastManagerFailure(reopened.Status()); got != nil {
+		t.Fatalf("newer prepare failure did not replace the handoff: %+v", got)
+	}
+	reportFailure()
+	if err := SaveHandoff(r, NewHandoffResult(testHandoffID, reopened.Status(), nil, now)); err != nil {
+		t.Fatal(err)
+	}
+	if got := reopened.LastManagerFailure(reopened.Status()); got != nil {
+		t.Fatalf("successful handoff left a failure: %+v", got)
 	}
 }
 
