@@ -11,7 +11,8 @@ import { openComponentFetch, activeJob, latestJob, progressText, createExportPan
 import { KIND, KIND_ICON, STATE, STATE_TONE, clock, dur, label, quoted, defaultName, parseTime, pct, stripInst, stopMethod, diskInfoText, diskTrimText, diskCompactText, playStoreText, ksuText, gles32Text } from './format.js';
 import * as A from './actions.js';
 
-const advice = (text) => h('div', { class: 'advice' }, icon('bulb'), h('span', { text }));
+// what to do about a failure: a plain line under its reason (no box, no icon: the same as in 组件)
+const advice = (text) => h('div', { class: 'job-adv', text });
 
 // ---- check
 let refreshAgain = false;
@@ -62,9 +63,9 @@ const RANK = (it) => (it.ok === false ? (it.blocking ? 0 : 1) : it.ok == null ? 
 // the required components the 组件 item is about: the emulator has its own item (internal/emu/check.go)
 const missingRequired = (c) => (c?.components || []).filter((x) => !x.optional && !x.installed && x.id !== 'emulator');
 
-// A check item: its name and the pill on one line, below it at most three lines of what was found and what to do
-// (the whole text is the hover text when it is longer). The 组件 item only says how many are missing: the list
-// below names them, with 补全组件.
+// A check item: its name and the pill on one line, below it what was found and what to do, all of it for an item that
+// did not pass (the words to follow), at most three lines for a passed one. The 组件 item only says how many are
+// missing: the list below names them, with 补全组件.
 function checkRow() {
   const r = { title: h('span', { class: 'row-title' }), pill: h('span', { class: 'pill' }), desc: h('p', { class: 'row-desc' }) };
   r.el = h('li', { class: 'row check-item', tabindex: '-1' }, r.title, r.pill, r.desc);
@@ -388,7 +389,7 @@ export function problems() {
   for (const inst of createFailures()) {
     out.push({ key: `create:${inst.index}:${inst.name || ''}:${inst.creation_log || inst.creation_error || ''}`, inst: inst.index, text: quote(label(inst)) });
   }
-  return out;
+  return out.slice(0, SEEN_MAX); // what the record can hold: more than that could never all be seen
 }
 
 // the problems not seen yet
@@ -397,11 +398,16 @@ export function unseenProblems() {
   return s ? problems().filter((p) => !s.keys.has(p.key)) : [];
 }
 
+// The keys are kept oldest first and the record is cut at its front, so the newest failures are what stays: the ones
+// marked now go in at the end, the oldest of them first (problems() is newest first, and at most SEEN_MAX long).
 function markSeen(list) {
   const s = seenKeys();
   const fresh = s ? list.filter((p) => !s.keys.has(p.key)) : [];
   if (!fresh.length) return;
-  for (const p of fresh) s.keys.add(p.key);
+  for (const p of [...list].reverse()) {
+    s.keys.delete(p.key);
+    s.keys.add(p.key);
+  }
   const keys = [...s.keys].slice(-SEEN_MAX);
   s.keys = new Set(keys);
   try { localStorage.setItem(seenStore(s.root), JSON.stringify(keys)); } catch { /* storage blocked: seen until a reload */ }
@@ -409,7 +415,8 @@ function markSeen(list) {
 }
 
 // The 问题反馈 chip: red and glowing like 组件 while a problem has not been seen, its name saying which; plain after.
-export function renderFeedbackChip(chip, dot) {
+// No dot of its own: the red of the chip is enough, and a second red mark would sit next to the running tasks' count.
+export function renderFeedbackChip(chip) {
   const fresh = unseenProblems();
   const tasks = fresh.filter((p) => p.job);
   const creates = fresh.filter((p) => p.inst != null);
@@ -419,7 +426,6 @@ export function renderFeedbackChip(chip, dot) {
   chip.classList.toggle('is-alarm', !!why.length);
   attr(chip, 'aria-label', name);
   attr(chip, 'title', name);
-  dot.hidden = !why.length;
 }
 
 // ---- 问题反馈: 导出日志 and 最近任务和消息 (the check moved to 组件)

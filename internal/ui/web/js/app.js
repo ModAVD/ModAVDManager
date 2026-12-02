@@ -98,10 +98,11 @@ function render() {
     }
   }
 
-  // 组件: red and glowing while the root cannot boot (no banner on the main page); 问题反馈: the same while a failure has
-  // not been seen (no failure box under the cards), and the running tasks' count
+  // 组件: red and glowing, with a dot, while the root cannot boot (no banner on the main page); 问题反馈: red and glowing
+  // while a failure has not been seen (no failure box under the cards, no dot next to the tasks' count), and the
+  // running tasks' count
   renderComponentsChip($('compChip'), $('compBadge'));
-  renderFeedbackChip($('feedbackChip'), $('feedbackBadge'));
+  renderFeedbackChip($('feedbackChip'));
   const n = runningCount();
   $('actBadge').hidden = !n;
   setText($('actBadge'), n);

@@ -962,11 +962,10 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
 .row { padding: 10px 12px; border-top: 1px solid var(--line); }
 .group .row:focus-visible, .fold-head:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--focus); }
 .row-title { min-width: 0; color: var(--text); font-size: 14px; overflow-wrap: anywhere; }
-/* what a row found and what to do: at most three lines, the whole text is the hover text */
-.row-desc {
-  margin: 0; color: var(--text-2); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere;
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
-}
+/* what a row found and what to do: all of it (an item that did not pass says what to do, and that is the point of the
+   row); a passed item, folded away in 其余 N 项已通过, keeps to three lines */
+.row-desc { margin: 0; color: var(--text-2); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.passed .row-desc { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .pill.is-still::before { animation: none; }
 .fold > summary { list-style: none; }
 .fold > summary::-webkit-details-marker { display: none; }
@@ -1058,7 +1057,7 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
 .job-msg span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .job-err { margin-top: 12px; padding: 8px 12px; border-radius: var(--r-ctl); background: var(--err-bg); }
 .job-err strong { display: block; color: var(--err); font-weight: 400; font-size: 13px; overflow-wrap: anywhere; }
-.job-err .advice { background: var(--surface); }
+.job-adv { margin-top: 2px; color: var(--text-2); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
 .job-links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px; }
 .job-links .link-btn { font-size: 13px; }
 .job-res { margin-top: 8px; color: var(--text-2); font-size: 12px; overflow-wrap: anywhere; }

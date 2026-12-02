@@ -405,10 +405,9 @@ const job = (id, kind, index, state, more = {}) => ({ id, kind, index, state, cr
 async function feedbackPage(o = {}) {
   const p = await panels(o);
   p.chip = h('button');
-  p.dot = h('span', { hidden: true });
   p.S.info = ROOT_INFO;
   p.S.list = { root: 'X:\\ModAVD', instances: [inst(3, '终末地'), inst(4, '星铁', { software_renderer: true, data_space: { state: 'low', message: '数据盘只剩 1 GB' } })] };
-  p.render = () => p.P.renderFeedbackChip(p.chip, p.dot);
+  p.render = () => p.P.renderFeedbackChip(p.chip);
   p.name = () => p.chip.getAttribute('aria-label');
   p.lit = () => p.chip.classList.contains('is-alarm');
   return p;
@@ -419,11 +418,9 @@ test('a failed task lights 问题反馈 up like 组件 and names it; nothing fai
   p.render();
   assert.ok(!p.lit());
   assert.equal(p.name(), '问题反馈');
-  assert.equal(p.dot.hidden, true);
   p.S.jobs.set('j2', job('j2', 'start', 3, 'failed', { error: MEM }));
   p.render();
   assert.ok(p.lit());
-  assert.equal(p.dot.hidden, false);
   assert.equal(p.name(), '问题反馈 · 1 个任务失败：开机「终末地」');
   assert.equal(p.chip.title, p.name());
   // a task of the root (no instance): its kind alone
@@ -465,6 +462,12 @@ test('a click on 问题反馈 lands on the newest failure, with why, what to do 
   assert.match(row.textContent, /失败/);
   assert.match(row.textContent, /实例 3 启动失败：电脑内存不足/);
   assert.match(row.textContent, /请关闭部分程序、调小实例内存/);
+  // the advice is a plain line under the reason: no bordered box, no light bulb (as in 组件)
+  const adv = all(row).filter(x => /\bjob-adv\b/.test(x.className || ''));
+  assert.equal(adv.length, 1);
+  assert.equal(adv[0].textContent, '请关闭部分程序、调小实例内存');
+  assert.equal(adv[0].childNodes.length, 1, 'text only');
+  assert.ok(!all(row).some(x => /\badvice\b/.test(x.className || '')), 'no advice box');
   const fix = all(row).find(x => x.tagName === 'BUTTON' && x.textContent === '调小内存');
   assert.ok(fix, '调小内存 on the 内存不够 failure');
   assert.match(fix.className, /link-btn/);
@@ -477,7 +480,8 @@ test('a click on 问题反馈 lands on the newest failure, with why, what to do 
   p.render();
   assert.ok(!p.lit());
   assert.equal(p.name(), '问题反馈');
-  assert.deepEqual(JSON.parse(ls.items.get(SEEN)), ['job:j2@' + p.S.jobs.get('j2').created_at, 'job:j1@' + p.S.jobs.get('j1').created_at]);
+  // oldest first: the record is cut at its front
+  assert.deepEqual(JSON.parse(ls.items.get(SEEN)), ['job:j1@' + p.S.jobs.get('j1').created_at, 'job:j2@' + p.S.jobs.get('j2').created_at]);
   // a reload of the page: the same failures stay seen
   const q = await feedbackPage({ localStorage: ls });
   for (const [k, v] of p.S.jobs) q.S.jobs.set(k, v);
@@ -552,14 +556,43 @@ test('the seen record keeps the last 100 keys', async () => {
   assert.equal(kept.at(-1), 'job:j1@' + p.S.jobs.get('j1').created_at);
 });
 
-test('问题反馈 glows with the very rule of 组件 (no second animation) and its own dot; the page renders it', async () => {
+test('more failures than the record holds at once: the newest are kept, 问题反馈 goes plain and stays so', async () => {
+  const ls = storage();
+  const p = await feedbackPage({ localStorage: ls });
+  const at = (n) => new Date(Date.UTC(2026, 11, 2, 8, 0, n)).toISOString();
+  for (let n = 1; n <= 105; n++) p.S.jobs.set('j' + n, job('j' + n, 'start', 3, 'failed', { error: MEM, created_at: at(n) }));
+  p.render();
+  assert.ok(p.lit());
+  assert.equal(p.P.problems().length, 100, 'what the record could not hold is not a problem to see');
+  p.P.openFeedback();
+  const kept = JSON.parse(ls.items.get(SEEN));
+  assert.equal(kept.length, 100);
+  assert.equal(kept.at(-1), 'job:j105@' + at(105), 'the newest is in the record');
+  assert.equal(kept[0], 'job:j6@' + at(6));
+  p.render();
+  assert.ok(!p.lit(), 'nothing is left unseen, so nothing keeps glowing or redrawing');
+  assert.equal(p.P.unseenProblems().length, 0);
+  // one more failure: it is the one that lights it up, and the record keeps its newest 100
+  p.dialogs.at(-1).close();
+  p.S.jobs.set('j106', job('j106', 'start', 3, 'failed', { error: MEM, created_at: at(106) }));
+  p.render();
+  assert.equal(p.P.unseenProblems().length, 1);
+  p.P.openFeedback();
+  p.render();
+  assert.ok(!p.lit());
+  assert.equal(JSON.parse(ls.items.get(SEEN)).at(-1), 'job:j106@' + at(106));
+});
+
+test('问题反馈 glows with the very rule of 组件 (no second animation) and no dot of its own; the page renders it', async () => {
   const html = await text('index.html');
-  assert.match(html, /id="feedbackChip"[^]*?id="feedbackBadge" hidden/);
+  assert.doesNotMatch(html, /feedbackBadge/);
+  assert.match(html, /id="compBadge" hidden/, '组件 keeps its dot');
+  assert.match(html, /id="actBadge" hidden/, 'and the running tasks keep their count');
   const css = await text('app.css');
   assert.equal([...css.matchAll(/@keyframes chip-alarm/g)].length, 1);
   assert.doesNotMatch(css, /is-blocked|is-failed|feedback-alarm/);
   const app = await text('js/app.js');
-  assert.match(app, /renderFeedbackChip\(\$\('feedbackChip'\), \$\('feedbackBadge'\)\);/);
+  assert.match(app, /renderFeedbackChip\(\$\('feedbackChip'\)\);/);
   assert.match(app, /\$\('feedbackChip'\)\.onclick = \(\) => openFeedback\(\);/);
 });
 
@@ -637,7 +670,7 @@ test('the top bar has 组件, 问题反馈 and 设置 in that order; no banner o
   const ids = [...html.matchAll(/<button class="tchip" id="(\w+)"/g)].map(x => x[1]);
   assert.deepEqual(ids, ['compChip', 'feedbackChip', 'updChip']);
   assert.match(html, /id="compChip"[^>]*>\s*<span data-icon="puzzle"><\/span><span class="lbl" data-t="">组件<\/span><span class="badge upd-dot" id="compBadge" hidden><\/span>/);
-  assert.match(html, /id="feedbackChip"[^>]*>\s*<span data-icon="feedback"><\/span><span class="lbl" data-t="">问题反馈<\/span><span class="badge upd-dot" id="feedbackBadge" hidden><\/span>\s*<\/button>/);
+  assert.match(html, /id="feedbackChip"[^>]*>\s*<span data-icon="feedback"><\/span><span class="lbl" data-t="">问题反馈<\/span>\s*<\/button>/);
   assert.doesNotMatch(html, /id="banner"|checkBadge/);
   const app = await text('js/app.js');
   assert.doesNotMatch(app, /renderBanner|checkBadge/);
@@ -657,6 +690,16 @@ test('the chip glows about once a second, and only stays red under reduced motio
   const reduced = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'));
   assert.match(reduced.slice(0, reduced.indexOf('\n}\n')), /\.tchip\.is-alarm \{ animation: none !important;/);
   assert.doesNotMatch(css, /#banner|\.banner \{|\.banner-actions/);
+});
+
+test('组件: an item that did not pass shows all of its text; only the folded passed ones keep to three lines', async () => {
+  const css = await text('app.css');
+  const rule = (sel) => css.match(new RegExp('\\n' + sel.replace(/[.\\]/g, '\\$&') + ' \\{([^}]*)\\}'))[1];
+  assert.doesNotMatch(rule('.row-desc'), /line-clamp|overflow: hidden/);
+  assert.match(rule('.passed .row-desc'), /-webkit-line-clamp: 3; overflow: hidden/);
+  assert.doesNotMatch(css, /\.check-item \.row-desc \{[^}]*clamp/);
+  assert.match(rule('.job-adv'), /margin-top: 2px; color: var\(--text-2\)/);
+  assert.doesNotMatch(css, /\.job-err \.advice/);
 });
 
 test('the icons: a puzzle piece for 组件, a speech bubble with an exclamation mark for 问题反馈', async () => {
