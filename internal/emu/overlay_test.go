@@ -977,6 +977,8 @@ func TestOverlayMachineBridgeTaskFirstBoot(t *testing.T) {
 		startHeld        bool
 	}{
 		{name: "launch", task: bridgeBootState{Step: "launch", Done: 50}, stage: "launch", percent: .05, startHeld: true},
+		// the task's bar says the boot wait began: Android booting, as on the caller's card (adb has not answered yet)
+		{name: "boot wait", task: bridgeBootState{Step: "boot", Done: 150}, stage: "android", percent: .15, startHeld: true},
 		{name: "android", answered: true, task: bridgeBootState{Step: "boot", Done: 350}, stage: "android", percent: .35, startHeld: true},
 		{name: "booted, no record", answered: true, booted: true, task: bridgeBootState{Step: "boot", Done: 610},
 			stage: readyStepBoot, percent: .61, startHeld: true},
@@ -1133,8 +1135,10 @@ func TestOverlayMachineShowsTheStartBar(t *testing.T) {
 		f     func(*overlayIn)
 	}{
 		{0.5, progressLaunch, "launch", func(in *overlayIn) { in.QemuFound = false }},
-		{3, 180, "launch", nil},
-		{12, 420, "android", func(in *overlayIn) { in.Answered = true }},
+		{1, progressLaunch, "launch", func(in *overlayIn) { in.ProgressStep = "launch" }},
+		// the start waits for Android: the cover says so with the caller's card, before adb answers its own look
+		{3, 180, "android", func(in *overlayIn) { in.ProgressStep = readyStepBoot }},
+		{12, 420, "android", func(in *overlayIn) { in.Answered, in.ProgressStep = true, readyStepBoot }},
 		{24, progressBooted, readyStepBoot, func(in *overlayIn) {
 			in.Answered, in.Booted, in.Setup = true, true, bootSetupState{Step: readyStepBoot}
 		}},
@@ -1429,6 +1433,7 @@ func newOverlayFixture(t *testing.T) *overlayFixture {
 	f.guardian()
 	f.run = newOverlayRun(m, i, logx.Nop(), me, testRound)
 	f.run.bootID = func(context.Context) string { return "" }
+	f.run.workAreas = func() []win.Rect { return nil } // the stand-in's windows are off every display on purpose
 	f.run.find = func() (host.Process, bool, error) { return q, true, nil }
 	f.run.probe = func(context.Context) (bool, bool) { b := f.boot.Load(); return b[0], b[1] }
 	return f

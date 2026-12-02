@@ -988,6 +988,9 @@ type overlayIn struct {
 	// Progress: the bar of the start of this round (bootprogress.go), per mille; 0 when it has published none. The cover
 	// shows it, so it says what the caller's bar says (ModAVD/ModAVD#383).
 	Progress int
+	// ProgressStep is the step of that bar: "boot" once the start waits for Android, which the cover then says too
+	// (before adb answers its own look), as the caller's card does.
+	ProgressStep string
 }
 
 // overlayOut is what the overlay does about it.
@@ -1121,7 +1124,7 @@ func (om *overlayMachine) Next(in overlayIn) overlayOut {
 		out.Percent, out.Stage = float64(min(max(in.Setup.Progress, 0), 100))/100, in.Setup.Step
 	case in.Booted:
 		out.Percent, out.Stage = -1, readyStepBoot // no record yet: nothing reliable to show
-	case in.Answered:
+	case in.Answered || in.ProgressStep == readyStepBoot:
 		out.Percent, out.Stage = -1, "android"
 	default:
 		out.Percent, out.Stage = -1, "launch"
@@ -1148,14 +1151,15 @@ func overlayCapPassed(in overlayIn, started time.Time) bool {
 }
 
 // bridgeTaskStage is the stage of a look during a bridge task's first boot, by the rules without a task: launch,
-// android, the setup's step; and finishing ("boot") once the setup is done while the task goes on.
+// android (also once the task's bar says the boot wait began, as the caller's card does), the setup's step; and
+// finishing ("boot") once the setup is done while the task goes on.
 func bridgeTaskStage(in overlayIn) string {
 	switch {
 	case in.Booted && !in.Setup.Ready && in.Setup.Step != "":
 		return in.Setup.Step
 	case in.Booted:
 		return readyStepBoot
-	case in.Answered:
+	case in.Answered || in.BridgeBoot != nil && in.BridgeBoot.Step == readyStepBoot:
 		return "android"
 	}
 	return "launch"

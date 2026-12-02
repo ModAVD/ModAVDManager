@@ -38,6 +38,7 @@ type Geometry struct {
 	Exists    bool
 	Visible   bool // IsWindowVisible
 	Minimized bool // IsIconic
+	Maximized bool // IsZoomed
 	Frame     Rect // GetWindowRect
 	Client    Rect // the client area on the screen
 }
@@ -53,6 +54,9 @@ var (
 	procIsWindow            = moduser32.NewProc("IsWindow")
 	procWindowFromPoint     = moduser32.NewProc("WindowFromPoint")
 	procGetWindowRect       = moduser32.NewProc("GetWindowRect")
+	procIsZoomed            = moduser32.NewProc("IsZoomed")
+	procEnumDisplayMonitors = moduser32.NewProc("EnumDisplayMonitors")
+	procGetMonitorInfoW     = moduser32.NewProc("GetMonitorInfoW")
 	procGetClientRect       = moduser32.NewProc("GetClientRect")
 	procClientToScreen      = moduser32.NewProc("ClientToScreen")
 	procSetWindowPos        = moduser32.NewProc("SetWindowPos")
@@ -213,6 +217,9 @@ func GeometryOf(hwnd uintptr) Geometry {
 	}
 	if v, _, _ := procIsIconic.Call(hwnd); v != 0 {
 		g.Minimized = true
+	}
+	if v, _, _ := procIsZoomed.Call(hwnd); v != 0 {
+		g.Maximized = true
 	}
 	g.Frame, _ = rectOf(procGetWindowRect, hwnd)
 	if cr, ok := rectOf(procGetClientRect, hwnd); ok {
@@ -958,10 +965,50 @@ func (o *Overlay) paintCover(dc uintptr, c *cover) {
 	procBitBlt.Call(dc, 0, 0, uintptr(w), uintptr(h), cv.dc, 0, 0, srcCopy)
 }
 
-// MoveBootWindow positions the replacement window without waiting on the emulator's message loop.
-func MoveBootWindow(hwnd uintptr, rect Rect) {
+// MoveBootWindow puts the replacement window at rect's top left corner, and gives it rect's size when size is set,
+// without waiting on the emulator's message loop (the emulator then follows the move as if the user had made it).
+func MoveBootWindow(hwnd uintptr, rect Rect, size bool) {
+	flags := uintptr(swpNoActivate | swpNoZOrder | swpAsyncWindowPos)
+	if !size {
+		flags |= swpNoSize
+	}
 	procSetWindowPos.Call(hwnd, 0, uintptr(int(rect.Left)), uintptr(int(rect.Top)),
-		uintptr(rect.Width()), uintptr(rect.Height()), swpNoActivate|swpNoZOrder|swpAsyncWindowPos)
+		uintptr(rect.Width()), uintptr(rect.Height()), flags)
+}
+
+// WorkAreas are the work areas of the displays now (the screen less the taskbar), in physical pixels; nil when they
+// cannot be read.
+func WorkAreas() []Rect {
+	workAreaMu.Lock()
+	defer workAreaMu.Unlock()
+	workAreaFound = nil
+	procEnumDisplayMonitors.Call(0, 0, workAreaCb(), 0)
+	out := workAreaFound
+	workAreaFound = nil
+	return out
+}
+
+// The EnumDisplayMonitors callback is created once (syscall.NewCallback slots are never freed); its result is a
+// package variable serialized by workAreaMu.
+var (
+	workAreaMu    sync.Mutex
+	workAreaFound []Rect
+	workAreaCb    = sync.OnceValue(func() uintptr { return syscall.NewCallback(enumWorkAreas) })
+)
+
+func enumWorkAreas(mon, _, _, _ uintptr) uintptr {
+	// MONITORINFO: cbSize, rcMonitor, rcWork, dwFlags
+	var mi struct {
+		Size    uint32
+		Monitor Rect
+		Work    Rect
+		Flags   uint32
+	}
+	mi.Size = uint32(unsafe.Sizeof(mi))
+	if ok, _, _ := procGetMonitorInfoW.Call(mon, uintptr(unsafe.Pointer(&mi))); ok != 0 {
+		workAreaFound = append(workAreaFound, mi.Work)
+	}
+	return 1
 }
 
 // IsEmulatorToolbar: hwnd is the emulator's side toolbar (the tool window titled "Emulator"), not its main window.

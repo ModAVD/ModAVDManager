@@ -108,10 +108,15 @@ type overlayRun struct {
 	lastDraw    time.Time
 	lastWindow  time.Time
 	watched     uint32
-	lastFrame   win.Rect
-	frameOwner  qemuID
-	placed      qemuID
+	lastFrame   win.Rect // the main window's frame, the place a replacement window is given (restarting)
+	frameOwner  qemuID   // the qemu whose window lastFrame is
 	windowTitle string
+
+	// lastMaximized: that window was maximized. Its frame is the display's work area plus the hidden borders: a
+	// replacement keeps the place the emulator gives it rather than being stretched over the display.
+	lastMaximized bool
+	place         *bootPlace        // the placing of the replacement window, once one shows
+	workAreas     func() []win.Rect // the displays' work areas (win.WorkAreas; tests replace it)
 }
 
 func newOverlayRun(m *Manager, i int, log *logx.Logger, watch host.Process, round string) *overlayRun {
@@ -119,6 +124,7 @@ func newOverlayRun(m *Manager, i int, log *logx.Logger, watch host.Process, roun
 		find:   func() (host.Process, bool, error) { return m.findQemu(i) },
 		probe:  func(ctx context.Context) (bool, bool) { return m.bootProbe(ctx, i, 2*time.Second, false) },
 		bootID: func(ctx context.Context) string { _, id, _ := m.guestBoot(ctx, i, false); return id }}
+	r.workAreas = win.WorkAreas
 	if in, err := m.instance(i); err == nil {
 		r.windowTitle = orText(in.Title, in.Name)
 	}
@@ -276,7 +282,7 @@ func (r *overlayRun) poll(ctx context.Context, om *overlayMachine, quit func()) 
 		if task, ok := r.m.readBridgeBoot(r.i); ok && task.Round == r.round {
 			in.BridgeBoot = &task
 		} else if bar, ok := r.m.readBootProgress(r.i); ok && bar.Round == r.round {
-			in.Progress = bar.Done
+			in.Progress, in.ProgressStep = bar.Done, bar.Step
 		}
 		if found && booted {
 			in.Setup = r.m.bootSetupOf(r.i, q, startHeld, now, snap.guestBootID, r.round)
@@ -397,13 +403,8 @@ func (r *overlayRun) maintain(o *win.Overlay, now time.Time) {
 		if spec.Main {
 			if spec.Show {
 				mainVisible = true
-				if restarting && r.frameOwner != id && r.lastFrame.Width() > 0 && r.placed != id {
-					r.placed = id
-					if g.Frame != r.lastFrame {
-						win.MoveBootWindow(h, r.lastFrame)
-					}
-				} else if !restarting || r.frameOwner == id || g.Frame == r.lastFrame {
-					r.lastFrame, r.frameOwner = g.Frame, id
+				if to, sized, move := r.followMain(id, g, now, restarting); move {
+					win.MoveBootWindow(h, to, sized)
 				}
 			} else if g.Minimized {
 				r.lastFrame = win.Rect{}
@@ -430,6 +431,23 @@ func (r *overlayRun) maintain(o *win.Overlay, now time.Time) {
 		}
 	}
 	r.keeper.Track(q, covered)
+}
+
+// followMain keeps lastFrame on the main window of qemu id, seen visible with geometry g. Restarting, a replacement
+// window is first put where the old one was (overlay_place_windows.go): the move to make, if any, is returned, and
+// lastFrame stays the old place until the placing is done. A replacement of a window that was minimized (no lastFrame)
+// or maximized keeps the place the emulator gives it.
+func (r *overlayRun) followMain(id qemuID, g win.Geometry, now time.Time, restarting bool) (to win.Rect, sized, move bool) {
+	if restarting && r.frameOwner != id && r.lastFrame.Width() > 0 && !r.lastMaximized {
+		if r.place == nil || r.place.owner != id {
+			r.place = newBootPlace(id, r.lastFrame)
+		}
+		if to, sized, move = r.place.next(now, g.Frame, r.workAreas()); !r.place.done {
+			return to, sized, move
+		}
+	}
+	r.lastFrame, r.frameOwner, r.lastMaximized = g.Frame, id, g.Maximized
+	return win.Rect{}, false, false
 }
 
 func (r *overlayRun) paintDetached(c *win.Canvas) {
