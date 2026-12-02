@@ -76,9 +76,3 @@ export function ksuOffered() {
   const k = S.components && S.components.kernelsu;
   return !!(k && k.install_supported && (k.ready || k.download_available));
 }
-
-export function runningCount() {
-  let n = 0;
-  for (const j of S.jobs.values()) if (j.state === 'running') n++;
-  return n;
-}

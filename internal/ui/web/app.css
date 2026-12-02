@@ -452,9 +452,6 @@ button { -webkit-tap-highlight-color: transparent; }
   0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--err-dot) 0%, transparent); }
   50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--err-dot) 55%, transparent), 0 0 16px 4px color-mix(in srgb, var(--err-dot) 60%, transparent); }
 }
-.feedback-tools { display: inline-flex; align-items: center; position: relative; }
-.feedback-tools:has(#actBadge:not([hidden])) .tchip { padding-right: 36px; }
-#actBadge { position: absolute; right: 8px; border: 0; cursor: pointer; }
 
 /* icon radios: the theme toggle and 卡片 / 列表 */
 .iseg {

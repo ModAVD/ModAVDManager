@@ -40,7 +40,6 @@
   "{name} 的当前画面": "Current screen of {name}",
   "{n} / {total} 已安装": "{n} / {total} installed",
   "{n} 个任务失败：": "Failed tasks ({n}):",
-  "{n} 个任务进行中": "{n} task(s) running",
   "{n} 台": "{n} instance(s)",
   "{n} 台实例新建失败：": "Instances not created ({n}):",
   "{n} 台实例没删": "{n} instances not deleted",

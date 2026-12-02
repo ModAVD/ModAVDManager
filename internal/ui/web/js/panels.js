@@ -328,7 +328,7 @@ function goOptional(c) {
 
 // The 组件 chip in the top bar: plain while the root can boot; red, glowing on and off, while it cannot (ModAVD/ModAVD#381:
 // no banner on the main page). Its name says why: the missing components and the other checks that did not pass.
-export function renderComponentsChip(chip, dot) {
+export function renderComponentsChip(chip) {
   const c = S.check;
   const blocked = !!c && c.ready === false;
   let why = [];
@@ -342,7 +342,6 @@ export function renderComponentsChip(chip, dot) {
   chip.classList.toggle('is-alarm', blocked);
   attr(chip, 'aria-label', name);
   attr(chip, 'title', name);
-  dot.hidden = !blocked;
 }
 
 // ---- 问题反馈 lights up for what went wrong just now (ModAVD/ModAVD#381, the maintainer on 12-02: no failure box under
@@ -415,7 +414,7 @@ function markSeen(list) {
 }
 
 // The 问题反馈 chip: red and glowing like 组件 while a problem has not been seen, its name saying which; plain after.
-// No dot of its own: the red of the chip is enough, and a second red mark would sit next to the running tasks' count.
+// No dot and no count on it (nor a dot on 组件): the red of the chip is the whole signal.
 export function renderFeedbackChip(chip) {
   const fresh = unseenProblems();
   const tasks = fresh.filter((p) => p.job);

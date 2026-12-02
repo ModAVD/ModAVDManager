@@ -370,26 +370,23 @@ test('问题反馈 has only 导出日志 and 最近任务和消息: no check, no
 test('the 组件 chip glows red while the root cannot boot and says why; plain and unmarked once it can', async () => {
   const p = await panels();
   const chip = h('button');
-  const dot = h('span', { hidden: true });
   p.S.check = MISSING;
-  p.P.renderComponentsChip(chip, dot);
+  p.P.renderComponentsChip(chip);
   assert.ok(chip.classList.contains('is-alarm'));
-  assert.equal(dot.hidden, false);
   assert.equal(chip.getAttribute('aria-label'), '组件 · 这个目录现在还不能开机。缺少的组件：平台工具（adb）、系统镜像。显卡未通过');
   assert.equal(chip.title, chip.getAttribute('aria-label'));
   // a blocking item other than the components alone
   p.S.check = { ready: false, items: [{ id: 'accel', title: '硬件加速', ok: false, blocking: true }], components: [] };
-  p.P.renderComponentsChip(chip, dot);
+  p.P.renderComponentsChip(chip);
   assert.equal(chip.getAttribute('aria-label'), '组件 · 这个目录现在还不能开机。硬件加速未通过');
   p.S.check = READY;
-  p.P.renderComponentsChip(chip, dot);
+  p.P.renderComponentsChip(chip);
   assert.ok(!chip.classList.contains('is-alarm'));
-  assert.equal(dot.hidden, true);
   assert.equal(chip.getAttribute('aria-label'), '组件');
   assert.doesNotMatch(chip.title, /就绪|通过/);
   // not checked yet (or the check failed to run): not red
   p.S.check = null;
-  p.P.renderComponentsChip(chip, dot);
+  p.P.renderComponentsChip(chip);
   assert.ok(!chip.classList.contains('is-alarm'));
 });
 
@@ -583,12 +580,12 @@ test('more failures than the record holds at once: the newest are kept, 问题�
   assert.equal(JSON.parse(ls.items.get(SEEN)).at(-1), 'job:j106@' + at(106));
 });
 
-test('问题反馈 glows with the very rule of 组件 (no second animation) and no dot of its own; the page renders it', async () => {
+test('问题反馈 glows with the very rule of 组件 (no second animation); neither has a dot or a count; the page renders it', async () => {
   const html = await text('index.html');
-  assert.doesNotMatch(html, /feedbackBadge/);
-  assert.match(html, /id="compBadge" hidden/, '组件 keeps its dot');
-  assert.match(html, /id="actBadge" hidden/, 'and the running tasks keep their count');
+  // the maintainer on 12-02: 「不要数字和红点」: the red of the chip is the whole signal
+  assert.doesNotMatch(html, /feedbackBadge|compBadge|actBadge|feedback-tools/);
   const css = await text('app.css');
+  assert.doesNotMatch(css, /actBadge|feedback-tools/);
   assert.equal([...css.matchAll(/@keyframes chip-alarm/g)].length, 1);
   assert.doesNotMatch(css, /is-blocked|is-failed|feedback-alarm/);
   const app = await text('js/app.js');
@@ -669,7 +666,7 @@ test('the top bar has 组件, 问题反馈 and 设置 in that order; no banner o
   const html = await text('index.html');
   const ids = [...html.matchAll(/<button class="tchip" id="(\w+)"/g)].map(x => x[1]);
   assert.deepEqual(ids, ['compChip', 'feedbackChip', 'updChip']);
-  assert.match(html, /id="compChip"[^>]*>\s*<span data-icon="puzzle"><\/span><span class="lbl" data-t="">组件<\/span><span class="badge upd-dot" id="compBadge" hidden><\/span>/);
+  assert.match(html, /id="compChip"[^>]*>\s*<span data-icon="puzzle"><\/span><span class="lbl" data-t="">组件<\/span>\s*<\/button>/);
   assert.match(html, /id="feedbackChip"[^>]*>\s*<span data-icon="feedback"><\/span><span class="lbl" data-t="">问题反馈<\/span>\s*<\/button>/);
   assert.doesNotMatch(html, /id="banner"|checkBadge/);
   const app = await text('js/app.js');

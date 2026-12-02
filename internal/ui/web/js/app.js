@@ -2,7 +2,7 @@
 
 import { t, translateStatic } from './i18n.js'; // first: it loads the locale (and installs ?mock= before that) before the others run
 import { h, icon, btn, setText, attr, hydrateIcons } from './dom.js';
-import { S, update, subscribe, runningCount, jobsSorted } from './store.js';
+import { S, update, subscribe } from './store.js';
 import { api, connectEvents } from './api.js';
 import { initUI } from './ui.js';
 import { initGrid, renderGrid, viewState, setView } from './cards.js';
@@ -70,7 +70,6 @@ radioRow($('viewSeg'), (v, remember) => {
 })(params.get('view') || load('modavd.view'), false);
 $('compChip').onclick = () => openComponents();
 $('feedbackChip').onclick = () => openFeedback();
-$('actBadge').onclick = () => openActivity(jobsSorted().find(j => j.state === 'running')?.id);
 $('updChip').onclick = () => openManagerSettings();
 $('createBtn').onclick = $('emptyCreate').onclick = openCreate;
 $('deleteManyBtn').onclick = () => openDeleteMany();
@@ -98,17 +97,11 @@ function render() {
     }
   }
 
-  // 组件: red and glowing, with a dot, while the root cannot boot (no banner on the main page); 问题反馈: red and glowing
-  // while a failure has not been seen (no failure box under the cards, no dot next to the tasks' count), and the
-  // running tasks' count
-  renderComponentsChip($('compChip'), $('compBadge'));
+  // 组件: red and glowing while the root cannot boot (no banner on the main page); 问题反馈: red and glowing while a
+  // failure has not been seen (no failure box under the cards). The red of the chip is the whole signal: neither has a
+  // dot, and 问题反馈 has no count of the running tasks (the maintainer on 12-02: 「不要数字和红点」)
+  renderComponentsChip($('compChip'));
   renderFeedbackChip($('feedbackChip'));
-  const n = runningCount();
-  $('actBadge').hidden = !n;
-  setText($('actBadge'), n);
-  const progress = t('{n} 个任务进行中', { n });
-  $('actBadge').setAttribute('aria-label', progress);
-  $('actBadge').title = progress;
   renderUpdateChip($('updChip'), $('updBadge'));
 
   const none = !!list && !list.instances.length;
