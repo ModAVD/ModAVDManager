@@ -1,4 +1,4 @@
-// Mock backend for design work: ?mock=normal|empty|notready|busy|many|headless|states replaces fetch('/api/…') and EventSource with
+// Mock backend for design work: ?mock=normal|empty|notready|busy|many|headless|states|hang replaces fetch('/api/…') and EventSource with
 // an in-memory fake that follows internal/ui/API.md. Extra params: drop=1 (the event stream drops after 1.5 s and
 // stays down), offline=1 (it never connects), shotfail=1 (every screenshot answers 500), diag=components-error|components-fail
 // (component status request or fetch fails), store=download|import (the root has the Google Play Store's five files,
@@ -204,6 +204,17 @@ function setup(sc) {
     oldJob('create', 10, 'failed', 300, 1200, { error: { code: 'timeout', message: '新建时开机超时（1200 秒）', advice: '点「重试初始化」再做一次' } });
     mk(11, '日常 · 已关机', { status: 'offline' });
     oldJob('stop', 11, 'done', 3600, 9, { result: { index: 11, name: 'mas_11', method: 'graceful', synced: true, seconds: 8.6, warnings: [] } });
+    return;
+  }
+  // hang (ModAVD/ModAVD#352): an instance whose guest stopped answering and that nobody stops (closing_itself: its window
+  // was closed, or its emulator hangs and is no longer ended for it) next to one another process is stopping (it holds
+  // the stop lock): 强制关机 is open on the first and grey on the second
+  if (sc === 'hang') {
+    mk(0, '明日方舟 · 主号', { status: 'online', upMin: 133, scene: 0 });
+    mk(1, '星穹铁道 · 客体查不到', { status: 'starting', upMin: 95, scene: 3 });
+    Object.assign(db.insts.get(1), { busy: 'stopping', closing_itself: true });
+    mk(2, '重返未来 · 命令行在关', { status: 'online', upMin: 61, scene: 2 });
+    db.insts.get(2).busy = 'stopping';
     return;
   }
   if (sc === 'busy') {
@@ -641,6 +652,7 @@ function stopSeq(inst, j, force) {
     }
   }
   inst.busy = 'stopping';
+  delete inst.closing_itself; // our stop holds the stop lock
   emit('instances', list());
   log('info', force ? `实例 ${inst.index} 强制关机：先保存数据再关掉` : `实例 ${inst.index} 正在关机`, j.id);
   setTimeout(() => finishStop(inst, j, force), force ? 900 : 2600);
