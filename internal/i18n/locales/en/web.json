@@ -740,5 +740,17 @@
   "KernelSU 组件已下载并校验。": "KernelSU components were downloaded and verified.",
   "正在准备 KernelSU 组件：{progress}": "Preparing KernelSU components: {progress}",
   "正在更新执行桥…": "Updating the execution bridge…",
-  "正在为执行桥重新开机…": "Restarting for the execution bridge…"
+  "正在为执行桥重新开机…": "Restarting for the execution bridge…",
+  "启用所选方案": "Enable the selected profile",
+  "在带窗口实例的标题栏打开按键映射，可在游戏画面上编辑。": "To edit controls on the game screen, open Key mapping from the emulator title bar.",
+  "导入方案": "Import profiles",
+  "导出所选方案": "Export selected profile",
+  "已保存。实际生效状态可在模拟器窗口查看。": "Saved. Check the emulator window for the active mapping.",
+  "已导入方案副本。": "Imported a copy of each profile.",
+  "按键映射": "Key mapping",
+  "按键映射…": "Key mapping…",
+  "方案": "Profile",
+  "方案文件超过 8 MiB": "The profile file exceeds 8 MiB",
+  "未选择方案": "No profile selected",
+  "重新加载": "Reload"
 }

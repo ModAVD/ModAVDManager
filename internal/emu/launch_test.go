@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/avd"
 	"modavd/internal/errs"
 	"modavd/internal/logx"
 	"modavd/internal/root"
@@ -468,5 +469,40 @@ func TestOtherRootInstanceFreshRoot(t *testing.T) {
 func TestJoinInts(t *testing.T) {
 	if got := joinInts([]int{20030, 20032}, ", "); got != "20030, 20032" {
 		t.Errorf("joinInts = %q", got)
+	}
+}
+
+func TestKeymapWindowEnv(t *testing.T) {
+	r, err := root.New(testutil.TempDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{Root: r, ADB: adb.New(r, logx.Nop())}
+	t.Setenv("modavd_keymap_document", "unrelated")
+	if got := keymapLaunchEnv(r, 3, false); len(got) != 0 {
+		t.Fatalf("headless launch has keymap environment: %v", got)
+	}
+	if env := m.emulatorEnv(3, r.ShaderCacheDir()); slices.ContainsFunc(env, func(kv string) bool {
+		return strings.HasPrefix(strings.ToUpper(kv), "MODAVD_KEYMAP_")
+	}) {
+		t.Fatalf("emulator inherited a stale keymap")
+	}
+	window := keymapLaunchEnv(r, 3, true)
+	if !root.CurrentPlatform().Windows() {
+		if len(window) != 0 {
+			t.Fatalf("non-Windows launch has keymap environment: %v", window)
+		}
+		return
+	}
+	env := m.emulatorEnv(3, r.ShaderCacheDir(), window...)
+	for key, want := range map[string]string{
+		"MODAVD_KEYMAP_DOCUMENT": filepath.Join(avd.Dir(r, 3), "modavd-keymap.json"),
+		"MODAVD_KEYMAP_CLI":      filepath.Join(r.Dir, "tools", "modavd.exe"),
+		"MODAVD_KEYMAP_INSTANCE": "3",
+		"MODAVD_KEYMAP_ROOT":     r.Dir,
+	} {
+		if got, ok := lastEnv(env, key); !ok || got != want {
+			t.Errorf("%s = %q (%v), want %q", key, got, ok, want)
+		}
 	}
 }

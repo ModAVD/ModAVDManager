@@ -148,6 +148,7 @@ type InstanceInfo struct {
 
 // RootInfo describes the root a command worked on.
 type RootInfo struct {
+	KeymapSupported     bool   `json:"keymap_supported,omitempty"`
 	RegionalSupported   bool   `json:"regional_supported,omitempty"`
 	GameImportSupported bool   `json:"game_import_supported,omitempty"`
 	HomepageSupported   bool   `json:"homepage_supported,omitempty"`

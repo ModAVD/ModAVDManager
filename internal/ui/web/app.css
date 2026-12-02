@@ -834,6 +834,8 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
   padding: 12px 20px 12px 24px; border-top: 1px solid var(--line); background: var(--surface-2);
 }
 .dlg-foot .left { margin-right: auto; }
+.keymap-profiles { display: grid; gap: 12px; border: 0; padding: 0; margin: 0 0 16px; min-width: 0; }
+.keymap-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .foot-note { margin-right: auto; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
 
 .drawer {

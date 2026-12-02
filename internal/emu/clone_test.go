@@ -17,6 +17,7 @@ import (
 	"modavd/internal/bosskey"
 	"modavd/internal/errs"
 	"modavd/internal/jsonord"
+	"modavd/internal/keymap"
 	"modavd/internal/win"
 )
 
@@ -365,5 +366,36 @@ func TestCloneBackings(t *testing.T) {
 	}
 	if left := instanceLeftovers(m.Root, 2); len(left) != 0 {
 		t.Errorf("snapshots: left %v", left)
+	}
+}
+
+func TestCloneKeymapIsIndependent(t *testing.T) {
+	m, _, _ := cloneTestSetup(t)
+	ctx := context.Background()
+	doc, err := keymap.Load(m.Root, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc.ShowHints = true
+	source, err := keymap.Save(ctx, m.Root, 0, doc.Revision, doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clone, err := m.Clone(ctx, 0, CloneRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := clone.Instance.Index
+	copyDoc, err := keymap.Load(m.Root, index)
+	if err != nil || copyDoc.Revision != source.Revision || !copyDoc.ShowHints {
+		t.Fatalf("copied keymap: %+v, %v", copyDoc, err)
+	}
+	copyDoc.ShowHints = false
+	if _, err := keymap.Save(ctx, m.Root, index, copyDoc.Revision, copyDoc); err != nil {
+		t.Fatal(err)
+	}
+	stillSource, err := keymap.Load(m.Root, 0)
+	if err != nil || stillSource.Revision != source.Revision || !stillSource.ShowHints {
+		t.Fatalf("editing the copy changed source: %+v, %v", stillSource, err)
 	}
 }

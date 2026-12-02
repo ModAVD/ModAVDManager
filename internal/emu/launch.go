@@ -17,6 +17,7 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/errs"
 	"modavd/internal/host"
+	"modavd/internal/keymap"
 	"modavd/internal/root"
 )
 
@@ -258,7 +259,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, memoryM
 	}
 	m.Log.Infof("启动 ModAVD 实例 %d（%s，%dp %d Hz，%d MB / %s 核，%s%s，ANDROID_EMU_VK_HIDE_REBAR=%s%s）: emulator %s",
 		i, mode, inst.Resolution(), inst.FPS(), memoryMB, cpu, balloon, card, hideRebar, extra, strings.Join(args, " "))
-	return &launchPlan{args: args, env: regionalEnv, logPath: logPath, memoryMB: memoryMB}, nil
+	return &launchPlan{args: args, env: append(regionalEnv, keymapLaunchEnv(m.Root, i, window)...), logPath: logPath, memoryMB: memoryMB}, nil
 }
 
 // otherRootInstance is the process listening on one of instance i's ports in plan (console, adb, gRPC) when it is the
@@ -383,7 +384,7 @@ func (m *Manager) startEmulator(i int, plan *launchPlan) (host.Process, error) {
 func (m *Manager) emulatorEnv(i int, shaderCache string, extra ...string) []string {
 	env := slices.DeleteFunc(m.ADB.Env(), func(kv string) bool {
 		key, _, _ := strings.Cut(kv, "=")
-		return strings.EqualFold(key, KeepGuestTimeZoneEnv)
+		return strings.EqualFold(key, KeepGuestTimeZoneEnv) || strings.HasPrefix(strings.ToUpper(key), "MODAVD_KEYMAP_")
 	})
 	env = append(env, emulatorGPUEnv(shaderCache)...)
 	// Both the GUI and CLI handle the callback, even when --root points at
@@ -392,6 +393,18 @@ func (m *Manager) emulatorEnv(i int, shaderCache string, extra ...string) []stri
 	env = append(env, "MODAVD_CLI="+exe,
 		root.EnvRoot+"="+m.Root.Dir, "MODAVD_INSTANCE_INDEX="+strconv.Itoa(i))
 	return append(env, extra...)
+}
+
+func keymapLaunchEnv(r *root.Root, index int, window bool) []string {
+	if !window || !root.CurrentPlatform().Windows() {
+		return nil
+	}
+	return []string{
+		"MODAVD_KEYMAP_DOCUMENT=" + keymap.Path(r, index),
+		"MODAVD_KEYMAP_CLI=" + filepath.Join(r.Dir, "tools", root.CurrentPlatform().CLI()),
+		"MODAVD_KEYMAP_INSTANCE=" + strconv.Itoa(index),
+		"MODAVD_KEYMAP_ROOT=" + r.Dir,
+	}
 }
 
 const SaveUserOrientationArg = "__save-user-orientation"

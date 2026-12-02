@@ -46,11 +46,21 @@ func (o *output) fail(err error) int {
 	return errs.ExitCode(e)
 }
 
-// success prints data (envelope or summary). Non-zero only when the result could not be encoded.
+// success writes the command result in the requested format.
 func (o *output) success(cmd *command, data any) int {
 	if o.json {
 		if !writeJSONLine(o.stdout, okEnvelope{OK: true, Data: data}) {
 			return errs.ExitCode(errs.New(errs.Internal, ""))
+		}
+		return 0
+	}
+	if cmd.dataOutput {
+		line, err := encodeLine(data)
+		if err == nil {
+			_, err = o.stdout.Write(line)
+		}
+		if err != nil {
+			return o.fail(errs.Wrap(errs.Internal, err, "写不出 JSON 结果"))
 		}
 		return 0
 	}

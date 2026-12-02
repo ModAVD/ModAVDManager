@@ -34,6 +34,10 @@ HTTP 4xx / 5xx with the body `{"error":{"code":"…","message":"…","advice":"�
 
 ## Endpoints
 
+### Key mapping
+
+On Windows, `keymap_supported` indicates that the manager can read and write local profiles. GET `/api/instances/{i}/keymap` reads the instance document. PUT to the same endpoint with `?revision=N` and the edited document to save it. POST a native exchange file to `keymap/import?revision=N` to import copies of its profiles. GET `keymap/export?profile=ID` to export one profile, or omit `profile` to export all. A revision conflict returns 409 so the caller can reload. Responses preserve profile names and binding data in every language. The emulator window reports which mapping is in effect.
+
 | Method | Path | Request | Response |
 | --- | --- | --- | --- |
 | GET | `/api/info` | | `{"version","protocol","root":RootInfo}` |
