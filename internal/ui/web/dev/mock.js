@@ -5,7 +5,8 @@
 // fetched or imported), storefail=1 (an instance's 补全 Google Play 商店 fails in the guest and leaves it partial),
 // nogsf=1 (复制 GSF ID finds no ID yet), ksu=none|ready|download (KernelSU's files: a build without the official
 // module and nothing imported; imported; downloadable, the default), check=notready|missing|warn (the check of notready:
-// components missing and no hardware virtualization; only the components missing; a hint only) with the scenario's instances. window.__mockShots counts
+// components missing and no hardware virtualization; only the components missing; a hint only) with the scenario's instances,
+// locale=real (GET / PUT /api/locale go to the real server, so the page can be seen in English). window.__mockShots counts
 // screenshot requests per instance. Never used in production: the server does not serve /dev/.
 // Screens are drawn on a canvas: abstract shapes only, no real game content.
 
@@ -1300,7 +1301,7 @@ export function install(scenario, params) {
   const real = window.fetch.bind(window);
   window.fetch = (input, init = {}) => {
     const url = new URL(typeof input === 'string' ? input : input.url, location.href);
-    if (!url.pathname.startsWith('/api/')) return real(input, init);
+    if (!url.pathname.startsWith('/api/') || (params.get('locale') === 'real' && url.pathname === '/api/locale')) return real(input, init);
     return handle(url, init);
   };
   window.EventSource = MockEventSource;

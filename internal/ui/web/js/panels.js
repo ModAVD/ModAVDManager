@@ -276,9 +276,11 @@ export function openComponents(target) {
   }
   comps.pending = null;
   const item = target || blocker();
-  const destination = (item && comps.check.focus(item)) || comps.sections[0].firstElementChild;
+  const row = item && comps.check.focus(item);
+  const destination = row || comps.sections[0].firstElementChild;
   destination.focus({ preventScroll: true });
-  destination.scrollIntoView({ block: 'start' });
+  // a row: only as far as needed, so the summary above it stays in sight when it fits
+  destination.scrollIntoView({ block: row ? 'nearest' : 'start' });
 }
 
 function goOptional(c) {

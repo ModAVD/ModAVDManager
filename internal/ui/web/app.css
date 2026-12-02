@@ -449,7 +449,7 @@ button { -webkit-tap-highlight-color: transparent; }
 .tchip.is-blocked:hover { background: var(--err-bg); border-color: var(--err); color: var(--err); }
 @keyframes chip-alarm {
   0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--err-dot) 0%, transparent); }
-  50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--err-dot) 45%, transparent), 0 0 14px 3px color-mix(in srgb, var(--err-dot) 55%, transparent); }
+  50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--err-dot) 55%, transparent), 0 0 16px 4px color-mix(in srgb, var(--err-dot) 60%, transparent); }
 }
 .feedback-tools { display: inline-flex; align-items: center; position: relative; }
 .feedback-tools:has(#actBadge:not([hidden])) .tchip { padding-right: 36px; }
