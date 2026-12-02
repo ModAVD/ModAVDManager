@@ -440,6 +440,30 @@ test('the option is off unless asked for, and moot once the files are there', as
   assert.match(on.state.textContent, /已就绪（从 Google 官方下载，r14）/);
 });
 
+test('电脑检查 / 设置 block: the download and import note is for the box with nothing yet, ready says it once', async () => {
+  const d = await diagnostics();
+  d.S.components = { play_store: { ready: false, download_bytes: 1510752654 } };
+  const b = d.D.storeBox('check');
+  assert.equal(b.note.hidden, false);
+  assert.match(b.note.textContent, /从 Google 官方下载 Google Play 版系统镜像/);
+  assert.match(b.note.textContent, /新建的实例不带商店/);
+  assert.equal(b.state.hidden, true);
+
+  d.S.components = { play_store: { ready: true, source: 'download', version: '14' } };
+  d.D.fillStoreBox(b);
+  assert.equal(b.note.hidden, true);
+  assert.equal(b.state.hidden, false);
+  assert.match(b.state.textContent, /已就绪（从 Google 官方下载，r14）/);
+  const shown = [b.state, b.note].filter(x => !x.hidden).map(x => x.textContent).join('\n');
+  assert.equal(shown.split('新建的实例不带商店').length - 1, 1, 'the install note once');
+  assert.doesNotMatch(shown, /从 Google 官方下载 Google Play 版系统镜像|导入 x86_64/);
+
+  // back to nothing (the files removed): the note comes back
+  d.S.components = { play_store: { ready: false } };
+  d.D.fillStoreBox(b);
+  assert.equal(b.note.hidden, false);
+});
+
 async function agreeIn(d) {
   d.D.openComponentFetch({ playStore: true });
   await turns();

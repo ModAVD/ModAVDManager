@@ -168,7 +168,7 @@ export function ksuBox() {
   b.note = h('p', { class: 'store-note' });
   b.risk = ksuRiskNote();
   b.links = h('ul');
-  b.details = h('details', { class: 'ksu-details' }, h('summary', { text: t('详情') }), b.note, b.risk, b.links);
+  b.details = h('details', { class: 'ksu-details' }, h('summary', null, t('详情'), icon('chevron')), b.note, b.risk, b.links);
   b.el = h('section', { class: 'store-box', 'aria-labelledby': 'ksu-box-t', tabindex: '-1' },
     h('div', { class: 'store-head' }, h('strong', { id: 'ksu-box-t', text: t('KernelSU 组件（实验）') }), h('span', { class: 'spacer' }), b.pill),
     b.state, b.missing, b.running, b.err, b.choose, b.details, b.input);
@@ -280,6 +280,9 @@ export function fillStoreBox(b) {
     b.box.disabled = !!(imp || upload);
     attr(b.own, 'aria-disabled', run || upload ? true : null);
   }
+  // ready: only the status line, which already says where to add the store; the download / import note is for the
+  // box that has nothing yet
+  b.note.hidden = ready;
   b.state.hidden = !ready;
   if (ready) setText(b.state, storeReadyText(st) + stop() + gap() + storeInstallNote());
   b.running.hidden = !(run || upload);

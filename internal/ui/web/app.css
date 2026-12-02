@@ -1010,7 +1010,10 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
 .store-box .diag-running, .store-opt .diag-running { margin: 0; overflow-wrap: anywhere; }
 .store-box .form-error, .store-opt .form-error { margin: 0; }
 /* KernelSU's block: what it needs, the risks and the files, folded under 详情 (ModAVD/ModAVD#368) */
-.ksu-details summary { display: inline-flex; color: var(--text-3); font-size: 13px; cursor: pointer; border-radius: 4px; }
+.ksu-details summary { display: inline-flex; align-items: center; gap: 4px; color: var(--text-3); font-size: 13px; cursor: pointer; list-style: none; border-radius: 4px; }
+.ksu-details summary::-webkit-details-marker { display: none; }
+.ksu-details summary .ic { width: 16px; height: 16px; transition: transform var(--t) var(--ease); }
+.ksu-details[open] summary .ic { transform: rotate(180deg); }
 .ksu-details summary:hover { color: var(--text); }
 .ksu-details[open] > summary { margin-bottom: 8px; }
 .ksu-details > :not(summary) + :not(summary) { margin-top: 8px; }

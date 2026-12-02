@@ -290,6 +290,8 @@ test('the block folds what it needs, the risks and the file list under 详情', 
   assert.equal(details.hasAttribute('open'), false, 'folded to start with');
   assert.equal(details.childNodes[0].tagName, 'SUMMARY');
   assert.equal(details.childNodes[0].textContent, '详情');
+  // the arrow of the other folds (必需组件, 查看详情): a chevron icon after the word, so it reads as clickable
+  assert.ok(all(details.childNodes[0]).some(x => String(x.tagName).toLowerCase() === 'svg'), 'a chevron in the summary');
   for (const part of [b.note, b.risk, b.links]) assert.ok(details.childNodes.includes(part));
   const outside = b.el.childNodes.filter(x => x !== details);
   assert.doesNotMatch(outside.map(x => x.textContent).join(''), /游戏和应用可能检测到 root|导入 kernelsu\.ko/);
