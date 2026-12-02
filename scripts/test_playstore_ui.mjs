@@ -479,6 +479,32 @@ test('组件 block: the download and import note is for the box with nothing yet
   assert.equal(b.note.hidden, false);
 });
 
+// ModAVD/ModAVD#381: a row of 可选组件 that unfolds (fold.js), its name and pill folded; it unfolds by itself when
+// its own import starts, so the progress is in sight
+test('组件 block: one folding row, folded to start with; its own import unfolds it and its pill says so', async () => {
+  const d = await diagnostics();
+  d.S.components = { play_store: { ready: false } };
+  const b = d.D.storeBox('check');
+  assert.equal(b.el.tagName, 'DETAILS');
+  assert.match(b.el.className, /^fold\b/);
+  assert.equal(b.sum, b.el.childNodes[0]);
+  assert.equal(b.sum.textContent, 'Google Play 商店服务没有');
+  assert.ok(!b.el.open);
+  assert.equal(all(b.el).filter(x => x.tagName === 'DETAILS').length, 0);
+  d.S.jobs.set('j5', { id: 'j5', kind: 'playstore-import', index: -1, state: 'running', created_at: '' });
+  d.D.fillStoreBox(b);
+  assert.equal(b.el.open, true);
+  assert.equal(b.pill.textContent, '进行中');
+  assert.match(b.pill.className, /tone-warn/);
+  // folded by hand while it runs, it stays folded
+  b.el.open = false;
+  d.D.fillStoreBox(b);
+  assert.equal(b.el.open, false);
+  d.S.jobs.set('j5', { id: 'j5', kind: 'playstore-import', index: -1, state: 'done', created_at: '' });
+  d.D.fillStoreBox(b);
+  assert.equal(b.pill.textContent, '没有');
+});
+
 async function agreeIn(d) {
   d.D.openComponentFetch({ playStore: true });
   await turns();
@@ -691,7 +717,8 @@ test('without a readable instance list the panel says so and shows no list', asy
   const panel = d.D.createExportPanel();
   await turns();
   assert.match(panel.body.textContent, /实例列表读取失败，只导出电脑和组件信息。/);
-  assert.ok(all(panel.body).find(x => x.tagName === 'DETAILS').hidden);
+  // the fold's list (fold.js in a .group of its own) is hidden whole
+  assert.ok(all(panel.body).find(x => /\bexport-pick\b/.test(x.className)).hidden);
   panel.dispose();
 });
 

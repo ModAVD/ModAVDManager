@@ -130,14 +130,14 @@ async function load(entry, stubs, context = {}) {
 
 // ---- panels.js: the two dialogs and the chip
 
-async function panels() {
+async function panels({ running = null } = {}) {
   const r = { dialogs: [], toasts: [], errors: [], fetches: 0 };
   const m = await load('panels.js', {
     'dom.js': dom,
     'api.js': { api: { get: async () => ({}), post: async () => ({}) } },
     'ui.js': dialogs(r),
     'diagnostics.js': {
-      openComponentFetch: () => r.fetches++, activeJob: () => null, latestJob: () => null, progressText: () => '',
+      openComponentFetch: () => r.fetches++, activeJob: kind => (running && running.kind === kind ? running : null), latestJob: () => null, progressText: () => '42%',
       createExportPanel: () => ({ body: h('div', { class: 'export-stub', text: 'EXPORT' }), dispose: noop }),
       loadDiagnostics: async () => {},
       storeBox: () => ({ el: h('section', { class: 'store-box', text: 'Google Play 商店服务' }) }), fillStoreBox: noop,
@@ -195,15 +195,156 @@ test('组件 opened while the root can boot lands on the top, with no item focus
   assert.deepEqual(focused.map(x => x.textContent), ['电脑检查']);
 });
 
-test('组件 opened while components are missing lands on the 组件 row with 补全组件; a click event is no target', async () => {
+test('组件 opened while components are missing lands on the 组件 row; a click event is no target', async () => {
   const p = await panels();
   p.S.check = MISSING;
   p.P.openComponents({ type: 'click' });
   const focused = all(p.dialogs[0].options.body).filter(x => x.focused);
   assert.equal(focused.length, 1);
   assert.equal(focused[0].tagName, 'LI');
-  assert.match(focused[0].textContent, /缺少：平台工具/);
-  assert.match(focused[0].textContent, /补全组件/);
+  // the row only says how many: 必需组件 below names them, with 补全组件 (once, there)
+  assert.match(focused[0].textContent, /^组件未通过缺 2 个必需组件$/);
+  assert.doesNotMatch(focused[0].textContent, /补全组件|平台工具/);
+});
+
+// ---- 组件 in one style (ModAVD/ModAVD#381): a state is a pill at a row's right end, a group is a bordered list, a fold
+// is fold.js's row with the chevron at its right end
+
+const parts = p => {
+  const body = p.dialogs[0].options.body;
+  const [check, optional] = all(body).filter(x => x.tagName === 'SECTION' && x.className === 'manager-section');
+  const groups = all(check).filter(x => /\bgroup\b/.test(x.className));
+  return { body, check, optional, groups, rows: all(groups[0]).filter(x => x.tagName === 'LI'), folds: all(body).filter(x => x.tagName === 'DETAILS') };
+};
+
+test('every check row says its state with a pill at its right end and has no icon', async () => {
+  const p = await panels();
+  p.S.check = { ...MISSING, items: [...MISSING.items, { id: 'vulkan', title: '显卡 Vulkan', ok: false, blocking: false, reason: '没有 Vulkan', advice: '装驱动' }] };
+  p.P.openComponents();
+  const { rows } = parts(p);
+  assert.equal(rows.length, 4);
+  for (const row of rows) {
+    assert.match(row.className, /\brow\b/);
+    assert.ok(!all(row).some(x => x.tagName === 'SVG'), 'no icon in ' + row.textContent);
+    const pills = all(row).filter(x => /\bpill\b/.test(x.className));
+    assert.equal(pills.length, 1, row.textContent);
+    assert.equal(row.childNodes[1], pills[0], 'right after the name');
+  }
+  const pill = row => all(row).find(x => /\bpill\b/.test(x.className));
+  const by = title => rows.find(x => x.childNodes[0].textContent === title);
+  assert.equal(pill(by('组件')).textContent, '未通过');
+  assert.match(pill(by('组件')).className, /tone-err/);
+  // a hint: yellow, not pulsing (nothing runs), and its hover text says it does not block
+  assert.equal(pill(by('显卡 Vulkan')).textContent, '提示');
+  assert.match(pill(by('显卡 Vulkan')).className, /tone-warn is-still/);
+  assert.equal(pill(by('显卡 Vulkan')).title, '不影响开机');
+  assert.equal(pill(by('硬件加速')).textContent, '通过');
+  // the advice is the row's grey text, no box: what was found, then what to do
+  assert.equal(by('显卡 Vulkan').childNodes[2].textContent, '没有 Vulkan。装驱动');
+  assert.ok(!all(p.dialogs[0].options.body).some(x => /\badvice\b|ci-state|ci-ic/.test(x.className)));
+  // the passed one is in the fold, not among the rows on top
+  const [failed] = all(parts(p).groups[0]).filter(x => x.tagName === 'UL');
+  assert.deepEqual(failed.childNodes.map(x => x.childNodes[0].textContent), ['组件', '显卡', '显卡 Vulkan']);
+});
+
+test('三个框: the check items, 必需组件 with 补全组件 as its last row, 可选组件', async () => {
+  const p = await panels();
+  p.S.check = MISSING;
+  p.S.components = OPTIONAL;
+  p.P.openComponents();
+  const { check, optional, groups } = parts(p);
+  assert.equal(groups.length, 2, 'the check items and 必需组件 under 电脑检查');
+  const [items, comps] = groups;
+  assert.match(items.textContent, /其余 1 项已通过/);
+  const fold = comps.childNodes[0];
+  assert.equal(fold.tagName, 'DETAILS');
+  assert.equal(fold.open, true, 'unfolded while one is missing');
+  assert.equal(fold.childNodes[0].textContent, '必需组件1 / 3 已安装');
+  const compRows = all(fold).filter(x => /comp-row/.test(x.className));
+  assert.deepEqual(compRows.map(x => x.childNodes.at(-1).textContent), ['缺少', '缺少', '已安装']);
+  const last = fold.childNodes.at(-1);
+  assert.match(last.className, /\brow comp-fetch\b/);
+  assert.equal(last.hidden, false);
+  assert.match(last.textContent, /先显示许可协议，同意后下载（约 1\.5 GB）/);
+  assert.equal(all(check).filter(x => x.tagName === 'BUTTON' && x.textContent === '补全组件').length, 1, '补全组件 once');
+  assert.ok(all(last).some(x => x.tagName === 'BUTTON' && x.textContent === '补全组件'));
+  // the command line is not said here, and the lamp box is gone
+  assert.doesNotMatch(check.textContent, /components fetch|modavd\.exe/);
+  // when and 重新检查: one small line under the lists
+  const foot = check.childNodes.at(-1).childNodes.at(-1);
+  assert.match(foot.className, /check-foot/);
+  assert.match(foot.textContent, /重新检查/);
+  // 可选组件: one list
+  const opt = all(optional).filter(x => /\bgroup\b/.test(x.className));
+  assert.equal(opt.length, 1);
+  assert.match(opt[0].textContent, /Google Play 商店服务/);
+  assert.match(opt[0].textContent, /KernelSU/);
+});
+
+test('all passed: the verdict alone, quietly; one row 「N 项都已通过」 folded; 必需组件 folded, no 补全组件', async () => {
+  const p = await panels();
+  p.S.check = READY;
+  p.P.openComponents();
+  const { check, groups } = parts(p);
+  const sum = all(check).find(x => /check-sum/.test(x.className));
+  assert.match(sum.className, /tone-ok/);
+  assert.equal(sum.textContent, '这台电脑可以开机');
+  const [items, comps] = groups;
+  const passed = items.childNodes.find(x => x.tagName === 'DETAILS');
+  assert.ok(!passed.open);
+  assert.equal(passed.childNodes[0].textContent, '2 项都已通过');
+  assert.deepEqual(items.childNodes.find(x => x.tagName === 'UL').childNodes, [], 'nothing on top');
+  assert.ok(!comps.childNodes[0].open);
+  assert.equal(all(comps).find(x => /comp-fetch/.test(x.className)).hidden, true);
+});
+
+test('every fold of 组件 is the one of fold.js: the row, the chevron at its right end', async () => {
+  const p = await panels();
+  p.S.check = MISSING;
+  p.S.components = OPTIONAL;
+  p.P.openComponents();
+  const { folds } = parts(p);
+  assert.equal(folds.length, 2, '其余已通过 and 必需组件 (the optional rows are diagnostics.js stubs here)');
+  for (const f of folds) {
+    assert.match(f.className, /^fold\b/);
+    const sum = f.childNodes[0];
+    assert.equal(sum.tagName, 'SUMMARY');
+    assert.equal(sum.className, 'row fold-head');
+    assert.equal(sum.childNodes.at(-1).getAttribute('data-name'), 'chevron');
+  }
+  const js = await readFile(new URL('fold.js', base), 'utf8');
+  assert.match(js, /h\('summary', \{ class: 'row fold-head' \}, head, icon\('chevron', 'fold-chev'\)\)/);
+  // one style for the arrow, nowhere else a summary of its own
+  const css = await text('app.css');
+  assert.match(css, /\.fold\[open\] > \.fold-head > \.fold-chev \{ transform: rotate\(180deg\); \}/);
+  assert.doesNotMatch(css, /\.passed summary|\.comps summary|\.ksu-details|\.job summary|\.store-box \{/);
+  for (const name of ['panels.js', 'diagnostics.js']) {
+    const src = await readFile(new URL(name, base), 'utf8');
+    assert.doesNotMatch(src, /h\('summary'/, name + ' builds its folds with fold()');
+  }
+});
+
+test('while components are fetched, the 组件 row and the missing ones say 正在补全, with the progress in 必需组件', async () => {
+  const p = await panels({ running: { id: 'j1', kind: 'components', state: 'running' } });
+  p.S.check = MISSING;
+  p.P.openComponents();
+  const { rows, groups } = parts(p);
+  const comp = rows.find(x => x.childNodes[0].textContent === '组件');
+  assert.equal(comp.childNodes[1].textContent, '正在补全');
+  assert.match(comp.childNodes[1].className, /tone-warn/);
+  assert.doesNotMatch(comp.childNodes[1].className, /is-still/);
+  const compRows = all(groups[1]).filter(x => /comp-row/.test(x.className));
+  assert.deepEqual(compRows.map(x => x.childNodes.at(-1).textContent), ['正在补全', '正在补全', '已安装']);
+  const fetch = all(groups[1]).find(x => /comp-fetch/.test(x.className));
+  const running = all(fetch).find(x => /diag-running/.test(x.className));
+  assert.equal(running.hidden, false);
+  assert.match(running.textContent, /42%/);
+});
+
+test('the three dialogs keep their sections apart by space, not a line', async () => {
+  const css = await text('app.css');
+  assert.match(css, /\.manager-section \+ \.manager-section \{ margin-top: 28px; \}/);
+  assert.doesNotMatch(css, /\.manager-section \+ \.manager-section \{[^}]*border/);
 });
 
 test('问题反馈 has only 导出日志 and 最近任务和消息: no check, no components', async () => {

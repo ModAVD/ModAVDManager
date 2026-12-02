@@ -5,6 +5,7 @@ import { h, icon, btn, keyed, showError, setText, attr } from './dom.js';
 import { api } from './api.js';
 import { S, update, subscribe, instance, jobsSorted, ksuOffered } from './store.js';
 import { openDialog } from './ui.js';
+import { fold } from './fold.js';
 import { openComponentFetch, activeJob, latestJob, progressText, createExportPanel, loadDiagnostics, storeBox, fillStoreBox, ksuBox, fillKSUBox } from './diagnostics.js';
 import { KIND, KIND_ICON, STATE, STATE_TONE, clock, dur, label, quoted, defaultName, parseTime, pct, stripInst, stopMethod, diskInfoText, diskTrimText, diskCompactText, playStoreText, ksuText, gles32Text } from './format.js';
 import * as A from './actions.js';
@@ -47,40 +48,64 @@ function checkSummary(c) {
   return { tone, blockers, hints, n: items.length };
 }
 
-// ok / not ok / not checked; a failed item that does not block the boot is only a hint
+// One way to say a state in 组件 (ModAVD/ModAVD#381): the pill at the right end of the row. A failed item that does
+// not block the boot is only a hint (yellow, not red, and it does not pulse: nothing is running).
 function itemView(it) {
-  if (it.ok === false && !it.blocking) return ['warn', 'alert', cap(t('提示'))];
-  return it.ok ? ['ok', 'ok', cap(t('通过'))] : it.ok === false ? ['err', 'bad', cap(t('未通过'))] : ['idle', 'unknown', cap(t('未查'))];
+  if (it.ok === false && !it.blocking) return ['warn is-still', cap(t('提示'))];
+  return it.ok ? ['ok', cap(t('通过'))] : it.ok === false ? ['err', cap(t('未通过'))] : ['idle', cap(t('未查'))];
 }
 
 // what needs doing first: blocking failures, then hints, then not checked, then passed (server order within each)
 const RANK = (it) => (it.ok === false ? (it.blocking ? 0 : 1) : it.ok == null ? 2 : 3);
 
+// the required components the 组件 item is about: the emulator has its own item (internal/emu/check.go)
+const missingRequired = (c) => (c?.components || []).filter((x) => !x.optional && !x.installed && x.id !== 'emulator');
+
+// A check item: its name and the pill on one line, below it at most three lines of what was found and what to do
+// (the whole text is the hover text when it is longer). The 组件 item only says how many are missing: the list
+// below names them, with 补全组件.
 function checkRow() {
-  const r = { ic: h('span', { class: 'ci-ic' }), title: h('span'), tag: h('span', { class: 'tag', text: t('不影响开机') }), reason: h('div', { class: 'ci-reason' }), adv: h('div', { class: 'ci-advice' }), state: h('span', { class: 'ci-state' }) };
-  r.el = h('li', { class: 'check-item', tabindex: '-1' }, r.ic, h('div', null, h('div', { class: 'ci-title' }, r.title, r.tag), r.reason, r.adv), r.state);
+  const r = { title: h('span', { class: 'row-title' }), pill: h('span', { class: 'pill' }), desc: h('p', { class: 'row-desc' }) };
+  r.el = h('li', { class: 'row check-item', tabindex: '-1' }, r.title, r.pill, r.desc);
   return r;
 }
 
-// 补全组件 under the 组件 item when it did not pass: the button (license dialog), then the running job's progress
-// with 取消, then, when the last fetch failed, why and 重试. Built once per row and only updated.
-function fetchBox() {
+function fillCheckRow(r, it) {
+  let [tone, word] = itemView(it);
+  const components = it.id === 'components' && it.ok === false;
+  if (components && activeJob('components')) [tone, word] = ['warn', cap(t('正在补全'))];
+  attr(r.pill, 'class', 'pill tone-' + tone);
+  setText(r.pill, word);
+  attr(r.pill, 'title', it.blocking ? null : t('不影响开机'));
+  setText(r.title, it.title);
+  const n = components ? missingRequired(S.check).length : 0;
+  const text = n ? t('缺 {n} 个必需组件', { n }) : [it.reason, it.ok !== true && it.advice].filter(Boolean).join(stop() + gap());
+  setText(r.desc, text);
+  r.desc.hidden = !text;
+  attr(r.desc, 'title', it.ok !== true && it.advice && !n ? text : null);
+}
+
+// 补全组件, the last row of 必需组件 while a required component is missing: what it does in one line and the button
+// (license dialog); the running job's progress with 取消; when the last fetch failed, why and 重试. Built once, updated.
+function fetchRow() {
   const b = { id: '' };
   b.go = btn('btn btn-secondary btn-sm', null, openComponentFetch);
+  b.note = h('span', { class: 'row-desc', text: t('先显示许可协议，同意后下载（约 1.5 GB）') });
   b.text = h('span');
   b.running = h('div', { class: 'diag-running', role: 'status', hidden: true }, h('span', { class: 'spin' }), b.text,
     btn('btn btn-ghost btn-sm', t('取消'), () => b.id && A.cancelJob(b.id)));
   b.err = h('div', { class: 'form-error', role: 'alert', hidden: true });
-  b.el = h('div', { class: 'ci-fetch' }, b.running, b.err, b.go);
+  b.idle = h('div', { class: 'fetch-go' }, b.note, b.go);
+  b.el = h('div', { class: 'row comp-fetch' }, b.err, b.running, b.idle);
   return b;
 }
 
-function fillFetchBox(b) {
+function fillFetchRow(b) {
   const run = activeJob('components');
   const last = run ? null : latestJob('components');
   const failed = last && last.state === 'failed' ? last : null;
   b.running.hidden = !run;
-  b.go.hidden = !!run;
+  b.idle.hidden = !!run;
   if (run) {
     b.id = run.id;
     setText(b.text, progressText(run));
@@ -94,36 +119,25 @@ function fillFetchBox(b) {
   }
 }
 
-function fillCheckRow(r, it) {
-  const [tone, ic, word] = itemView(it);
-  r.el.className = 'check-item tone-' + tone;
-  if (r.icn !== ic) r.ic.replaceChildren(icon((r.icn = ic)));
-  setText(r.title, it.title);
-  r.tag.hidden = it.blocking;
-  setText(r.reason, it.reason);
-  const a = it.ok !== true && it.advice ? it.advice : '';
-  const needsFetch = it.id === 'components' && it.ok === false;
-  if (needsFetch && !r.fetch) r.fetch = fetchBox();
-  if (r.a !== a || r.fetchShown !== needsFetch) {
-    r.a = a;
-    r.fetchShown = needsFetch;
-    r.adv.replaceChildren(a ? advice(a) : '', needsFetch ? r.fetch.el : '');
-  }
-  if (needsFetch) fillFetchBox(r.fetch);
-  setText(r.state, word);
-}
-
+// 电脑检查: the summary (the page's one emphasis), then two lists: the check items (what did not pass on top, the
+// passed ones folded into one row) and 必需组件 (unfolded while one is missing, with 补全组件 as its last row); when
+// it was checked and 重新检查 in a small line under them.
 function checkPanel() {
   const sum = h('div', { class: 'check-sum' });
   const box = h('div', { class: 'form-error', role: 'alert', hidden: true });
   const list = h('ul', { class: 'check-list' });
   const passList = h('ul', { class: 'check-list' });
   const passText = h('span');
-  const passed = h('details', { class: 'passed tone-ok', hidden: true },
-    h('summary', null, icon('ok'), passText, h('span', { class: 'spacer' }), icon('chevron')), passList);
-  const comps = h('details', { class: 'comps', hidden: true });
-  const when = h('span', { class: 'foot-note' });
-  const again = btn('btn btn-secondary', null, () => runCheck(true));
+  const passed = fold('passed', [passText], passList);
+  passed.el.hidden = true;
+  const checks = h('div', { class: 'group' }, list, passed.el);
+  const compsCount = h('span', { class: 'muted' });
+  const compRows = h('div');
+  const fetch = fetchRow();
+  const comps = fold('comps', [h('span', { class: 'row-title', text: t('必需组件') }), compsCount], compRows, fetch.el);
+  const compsBox = h('div', { class: 'group', hidden: true }, comps.el);
+  const when = h('span', { class: 'check-when' });
+  const again = btn('btn btn-ghost btn-sm', null, () => runCheck(true));
   const rows = new Map();
   const passRows = new Map();
   const sigs = [];
@@ -142,10 +156,11 @@ function checkPanel() {
     if (!c) {
       if (S.checking && !list.firstChild) {
         sum.replaceChildren(h('div', { class: 'sk sk-row' }));
-        list.replaceChildren(...[1, 2, 3, 4, 5, 6, 7].map(() => h('li', { class: 'sk sk-row' })));
+        list.replaceChildren(...[1, 2, 3, 4, 5, 6, 7].map(() => h('li', { class: 'row sk sk-row' })));
         sum.classList.add('skel');
         list.classList.add('skel');
       }
+      checks.hidden = !list.firstChild; // no check could run: the error only, no empty list
       return;
     }
     if (list.classList.contains('skel')) {
@@ -154,34 +169,45 @@ function checkPanel() {
       sum.classList.remove('skel');
     }
     const s = checkSummary(c);
+    // all passed: only the verdict, quietly (the list right under it has the count)
     const [head, line] = {
       err: [t('暂时不能开机'), t('{blockers} 项必需检查没通过，按下面的建议处理后再检查一次。', { blockers: s.blockers.length })],
       warn: [t('可以开机，有提示'), t('{hints} 项需要留意，不影响开机。', { hints: s.hints.length })],
-      ok: [t('这台电脑可以开机'), t('{n} 项检查都通过了。', { n: s.n })],
+      ok: [t('这台电脑可以开机'), ''],
     }[s.tone];
     sum.className = 'check-sum tone-' + s.tone;
-    sum.replaceChildren(icon({ ok: 'ok', warn: 'alert', err: 'bad' }[s.tone]), h('div', null, h('strong', { text: head }), h('span', { text: line })));
+    sum.replaceChildren(icon({ ok: 'ok', warn: 'alert', err: 'bad' }[s.tone]), h('div', null, h('strong', { text: head }), line && h('span', { text: line })));
 
     const items = [...(c.items || [])].sort((a, b) => RANK(a) - RANK(b));
     const good = items.filter((x) => x.ok === true);
     keyed(list, rows, items.filter((x) => x.ok !== true), (it) => it.id, checkRow, fillCheckRow);
     keyed(passList, passRows, good, (it) => it.id, checkRow, fillCheckRow);
-    passed.hidden = !good.length;
-    setText(passText, good.length === items.length ? t('查看详情') : t('其余 {n} 项已通过', { n: good.length }));
+    passed.el.hidden = !good.length;
+    checks.hidden = !items.length;
+    setText(passText, good.length === items.length ? t('{n} 项都已通过', { n: good.length }) : t('其余 {n} 项已通过', { n: good.length }));
 
     const cs = (c.components || []).filter((x) => !x.optional);
-    comps.hidden = !cs.length;
-    const sig = JSON.stringify(cs);
+    compsBox.hidden = !cs.length;
+    const fetching = !!activeJob('components');
+    const sig = JSON.stringify([cs, fetching]);
     if (sig !== sigs[1]) {
+      // unfolded when a component is missing (again); folded by hand, it stays so while nothing changes
+      if (cs.some((x) => !x.installed) && JSON.stringify(cs) !== sigs[2]) comps.el.open = true;
       sigs[1] = sig;
-      if (cs.some((x) => !x.installed)) comps.open = true;
-      comps.replaceChildren(
-        h('summary', null, t('必需组件'), h('span', { class: 'muted', text: t('{n} / {total} 已安装', { n: cs.filter((x) => x.installed).length, total: cs.length }) }), h('span', { class: 'spacer' }), icon('chevron')),
-        ...cs.map((x) => h('div', { class: 'comp-row' },
+      sigs[2] = JSON.stringify(cs);
+      setText(compsCount, t('{n} / {total} 已安装', { n: cs.filter((x) => x.installed).length, total: cs.length }));
+      compRows.replaceChildren(...cs.map((x) => {
+        const [tone, word] = x.installed ? ['ok', t('已安装')] : fetching && x.id !== 'emulator' ? ['warn', t('正在补全')] : ['err', t('缺少')];
+        return h('div', { class: 'row comp-row' },
           h('span', { text: x.name }),
           h('span', { class: 'v', text: [x.version, x.build].filter(Boolean).join(' · ') }),
-          h('span', { class: 'pill tone-' + (x.installed ? 'ok' : 'err'), text: cap(x.installed ? t('已安装') : t('缺少')) }))));
+          h('span', { class: 'pill tone-' + tone, text: cap(word) }));
+      }));
     }
+    // 补全组件 only where the 组件 item did not pass (the emulator comes with the package, not from a fetch)
+    const needsFetch = (c.items || []).some((x) => x.id === 'components' && x.ok === false);
+    fetch.el.hidden = !needsFetch;
+    if (needsFetch) fillFetchRow(fetch);
   };
   // focus(id): the row of that check item, the passed ones unfolded first when it is among them (ModAVD/ModAVD#368:
   // 组件 opened from a refused 开机 lands on the item that did not pass); null when there is no such row
@@ -190,22 +216,24 @@ function checkPanel() {
     if (failed) return failed.el;
     const ok = passRows.get(id);
     if (!ok) return null;
-    passed.open = true;
+    passed.el.open = true;
     return ok.el;
   };
   const un = subscribe(render);
   render();
   if (!S.check && !S.checking) runCheck(false);
-  return { body: h('div', null, sum, box, list, passed, comps, h('div', { class: 'section-actions' }, when, again)), dispose: un, focus };
+  return { body: h('div', null, sum, box, checks, compsBox, h('div', { class: 'check-foot' }, when, again)), dispose: un, focus };
 }
 
-// The optional components of the root: the Google Play Store's files, KernelSU's (when this root offers it) and any
-// other optional component the server lists. box(target) is the block of 'playStore' or 'ksu' while it is shown.
+// The optional components of the root, one list: the Google Play Store's files and KernelSU's (when this root offers
+// it), each a row that unfolds to what it is and its buttons, then any other optional component the server lists.
+// box(target) is the row of 'playStore' or 'ksu' while it is shown.
 function optionalPanel() {
   const store = storeBox('check');
   const ksu = ksuBox();
   const error = h('div', { class: 'form-error', role: 'alert', hidden: true });
-  const list = h('div', { class: 'diag-components', 'data-empty': t('正在读取组件状态…') });
+  const list = h('div', { class: 'opt-list', 'data-empty': t('正在读取组件状态…') });
+  const group = h('div', { class: 'group' }, store.el, ksu.el, list);
   let components;
   let shownError;
   const render = () => {
@@ -221,13 +249,14 @@ function optionalPanel() {
     if (components !== S.components) {
       components = S.components;
       const rows = (components?.components || []).filter((component) => component.optional && (component.id !== 'play-store' || !components.play_store));
-      list.replaceChildren(...rows.map((component) => h('div', { class: 'comp-row' },
+      list.replaceChildren(...rows.map((component) => h('div', { class: 'row comp-row' },
         h('span', { text: component.name || component.id }),
         h('span', { class: 'v', text: [component.version, component.build].filter(Boolean).join(' · ') }),
         h('span', { class: 'pill tone-' + (component.installed ? 'ok' : 'idle'),
           text: cap(component.installed ? t('已安装') : t('未安装')) }))));
     }
     list.hidden = !list.childElementCount && !!(components || shownError);
+    group.hidden = store.el.hidden && ksu.el.hidden && list.hidden;
   };
   const un = subscribe(render);
   render();
@@ -236,7 +265,7 @@ function optionalPanel() {
     const b = target === 'playStore' ? store : target === 'ksu' ? ksu : null;
     return b && !b.el.hidden ? b : null;
   };
-  return { body: h('div', null, error, store.el, ksu.el, list), dispose: un, render, box };
+  return { body: h('div', null, error, group), dispose: un, render, box };
 }
 
 // The item that keeps the root from booting: the first blocking check that did not pass, else 组件 when a required
@@ -288,8 +317,9 @@ function goOptional(c) {
   const box = c.optional.box(c.pending);
   if (!box) return;
   c.pending = null;
+  box.el.open = true; // its row unfolded: the buttons are inside
   const element = [box.get || box.download, box.own].find((button) =>
-    button && !button.disabled && !button.closest?.('[hidden]') && button.getAttribute('aria-disabled') !== 'true') || box.el;
+    button && !button.disabled && !button.closest?.('[hidden]') && button.getAttribute('aria-disabled') !== 'true') || box.sum || box.el;
   element.scrollIntoView({ block: 'nearest' });
   element.focus({ preventScroll: true });
 }
@@ -391,8 +421,8 @@ function jobRow(j) {
   r.cancelHint = h('span', { class: 'muted', text: t('只停止等待，模拟器会继续开机。') });
   r.acts = h('div', { class: 'job-acts' }, r.cancel, r.cancelHint);
   r.logs = h('div', { class: 'loglines', 'data-empty': t('暂无消息') });
-  r.sum = h('summary');
-  r.det = h('details', null, r.sum, r.logs);
+  r.sum = h('span');
+  r.det = fold('job-log', [r.sum], r.logs).el;
   r.det.addEventListener('toggle', () => fillJobLog(r));
   r.el = h('li', { class: 'job', tabindex: '-1' },
     h('div', { class: 'job-head' }, h('span', { class: 'job-ic' }, icon(KIND_ICON[j.kind] || 'pulse')), h('div', { class: 'job-titles' }, r.title, r.meta, r.why), r.pill),
@@ -463,7 +493,7 @@ function updateJob(r, j) {
   let n = 0;
   for (const l of S.logs) if (l.job_id === j.id) n++;
   r.det.hidden = !n;
-  if (r.n !== n) r.sum.replaceChildren(t('过程（{n} 条）', { n: (r.n = n) }), icon('chevron'));
+  if (r.n !== n) setText(r.sum, t('过程（{n} 条）', { n: (r.n = n) }));
 }
 
 function fillJobLog(r) {

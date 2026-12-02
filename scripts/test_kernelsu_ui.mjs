@@ -280,27 +280,32 @@ test('the shutdown issue fixed in 0.44.1 (ModAVD/ModAVD#309) is no longer said',
   assert.ok(!all(b.el).some(x => x.tagName === 'A' && /issues\/309$/.test(x.getAttribute('href') || '')));
 });
 
-// ModAVD/ModAVD#368: outside 详情 only the status line, the missing files and the buttons
-test('the block folds what it needs, the risks and the file list under 详情', async () => {
+// ModAVD/ModAVD#381: the block is one row of 可选组件 that unfolds (the fold of fold.js); folded, only its name and its
+// pill; unfolded, the missing files, what it needs, the risks, the buttons and the file list. No fold inside the fold
+// (the former 详情 is this one).
+test('the block is one folding row: its name and pill, everything else inside, no 详情 within', async () => {
   const files = [
     { name: 'kernelsu.ko', present: true, download_url: 'https://example/kernelsu.ko' },
     { name: 'ksud', present: false, download_url: 'https://example/ksud' },
     { name: 'KernelSU.apk', present: false },
   ];
   const { b } = await ksuBlock({ ...KSU.download, files });
-  const details = b.el.childNodes.find(x => x.tagName === 'DETAILS');
-  assert.ok(details, 'a 详情 fold');
-  assert.equal(details.hasAttribute('open'), false, 'folded to start with');
-  assert.equal(details.childNodes[0].tagName, 'SUMMARY');
-  assert.equal(details.childNodes[0].textContent, '详情');
-  // the arrow of the other folds (必需组件, 查看详情): a chevron icon after the word, so it reads as clickable
-  assert.ok(all(details.childNodes[0]).some(x => String(x.tagName).toLowerCase() === 'svg'), 'a chevron in the summary');
-  for (const part of [b.note, b.risk, b.links]) assert.ok(details.childNodes.includes(part));
-  const outside = b.el.childNodes.filter(x => x !== details);
-  assert.doesNotMatch(outside.map(x => x.textContent).join(''), /游戏和应用可能检测到 root|导入 kernelsu\.ko/);
-  // the missing ones named outside, the present one not
+  assert.equal(b.el.tagName, 'DETAILS');
+  assert.match(b.el.className, /\bfold\b/);
+  assert.equal(b.el.hasAttribute('open'), false, 'folded to start with');
+  const sum = b.el.childNodes[0];
+  assert.equal(sum, b.sum);
+  assert.equal(sum.tagName, 'SUMMARY');
+  assert.match(sum.className, /\bfold-head\b/);
+  assert.equal(sum.textContent, 'KernelSU 组件（实验）没有');
+  assert.ok(sum.childNodes.includes(b.pill), 'the pill in the row');
+  // the chevron last, at the row's right end
+  assert.equal(String(sum.childNodes.at(-1).tagName).toLowerCase(), 'svg');
+  assert.equal(all(b.el).filter(x => x.tagName === 'DETAILS').length, 0, 'no fold inside');
+  const inside = b.el.childNodes.slice(1);
+  for (const part of [b.missing, b.note, b.risk, b.links, b.choose]) assert.ok(inside.some(x => x === part || all(x).includes(part)));
+  // the missing ones named, the present one not
   assert.equal(b.missing.hidden, false);
-  assert.ok(outside.includes(b.missing));
   assert.match(b.missing.textContent, /ksud/);
   assert.match(b.missing.textContent, /KernelSU\.apk/);
   assert.doesNotMatch(b.missing.textContent, /kernelsu\.ko/);
@@ -446,4 +451,16 @@ test('组件 opens at the first blocking item when the root cannot boot, unfoldi
   assert.match(focused[0].textContent, /Accel/);
   const passed = all(body).find(x => x.tagName === 'DETAILS' && /passed/.test(x.className));
   assert.notEqual(passed.open, true, 'the passed items stay folded');
+
+  // a target among the passed ones: their fold unfolds, and the row is focused
+  m.mod.openComponents('gpu');
+  assert.equal(passed.open, true);
+  const gpu = all(body).filter(x => x.focused && /GPU/.test(x.textContent) && x.tagName === 'LI');
+  assert.equal(gpu.length, 1);
+});
+
+test('KernelSU opened from an instance unfolds its row before focusing its button', async () => {
+  const block = await componentsAt(KSU.download, 'ksu');
+  assert.equal(block.el.open, true);
+  assert.equal(block.download.focused, true);
 });

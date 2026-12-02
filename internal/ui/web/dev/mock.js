@@ -4,8 +4,9 @@
 // (component status request or fetch fails), store=download|import (the root has the Google Play Store's five files,
 // fetched or imported), storefail=1 (an instance's 补全 Google Play 商店 fails in the guest and leaves it partial),
 // nogsf=1 (复制 GSF ID finds no ID yet), ksu=none|ready|download (KernelSU's files: a build without the official
-// module and nothing imported; imported; downloadable, the default), check=notready|missing|warn (the check of notready:
-// components missing and no hardware virtualization; only the components missing; a hint only) with the scenario's instances,
+// module and nothing imported; imported; downloadable, the default), check=notready|missing|warn|accel (the check of notready:
+// components missing and no hardware virtualization; only the components missing; a hint only; no hardware virtualization
+// and a hint, the components there) with the scenario's instances,
 // locale=real (GET / PUT /api/locale go to the real server, so the page can be seen in English). window.__mockShots counts
 // screenshot requests per instance. Never used in production: the server does not serve /dev/.
 // Screens are drawn on a canvas: abstract shapes only, no real game content.
@@ -238,7 +239,11 @@ function checkResult() {
     { id: 'launcher', name: '轻量桌面 µLauncher', version: '0.6.1', build: '', installed: true, optional: true, local_sdk: false },
     { id: 'ime', name: '宿主输入法', version: '1.2.0', build: '', installed: true, optional: true, local_sdk: false },
   ];
-  if (db.check === 'warn') {
+  // accel: another blocking item failed (no hardware virtualization) with a hint beside it, the components all there
+  if (db.check === 'accel') {
+    Object.assign(items[3], { ok: false, reason: '硬件虚拟化（Windows 虚拟机监控程序平台）不可用，ModAVD 无法启动（检查结果：WHPX is not installed）', advice: '先在 BIOS/UEFI 里打开 VT-x/SVM，再在「启用或关闭 Windows 功能」里勾选「Windows 虚拟机监控程序平台」，然后重启' });
+  }
+  if (db.check === 'warn' || db.check === 'accel') {
     Object.assign(items[4], { ok: false, reason: '没有找到能用 Vulkan 的显卡（只有 Microsoft Basic Render Driver）', advice: '安装或更新显卡驱动（NVIDIA / AMD / Intel 官网驱动自带 Vulkan）。没有可用的显卡时模拟器只能软件渲染，游戏会占满 CPU，性能会很差' });
   }
   const missing = (db.check === 'notready' || db.check === 'missing') && !db.componentsReady;
@@ -1300,7 +1305,7 @@ export function install(scenario, params) {
   db.nogsf = params.get('nogsf') === '1';
   window.__mockShots = {};
   setup(scenario);
-  if (['notready', 'missing', 'warn'].includes(params.get('check'))) db.check = params.get('check');
+  if (['notready', 'missing', 'warn', 'accel'].includes(params.get('check'))) db.check = params.get('check');
   const real = window.fetch.bind(window);
   window.fetch = (input, init = {}) => {
     const url = new URL(typeof input === 'string' ? input : input.url, location.href);

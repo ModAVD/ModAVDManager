@@ -4,6 +4,7 @@ import { S, update, subscribe, newestFirst } from './store.js';
 import { api } from './api.js';
 import { openDialog, toast, toastError, copyText } from './ui.js';
 import { fmtBytes, label } from './format.js';
+import { fold } from './fold.js';
 import * as A from './actions.js';
 
 // before a package exists; afterwards the panel shows the note that came with it (what is inside, what may be shared)
@@ -139,17 +140,25 @@ export function ksuRiskNote() {
       h('br'), tNode(KSU_KNOWN_PERF, { issue: issueLink(KSU_PERF_ISSUE, 'ModAVD/ModAVD#311') })));
 }
 
-// ksuBox: KernelSU in 组件's 可选组件 (ModAVD/ModAVD#368). Outside only its status line and the same two buttons as
-// the store's block (下载… first, 使用我自己的文件… after, disabled the same way, hidden once ready); the files it
-// needs, the risks and the file list are under 详情. The files still missing are named outside.
+// unfold(b, busy): an optional component's row unfolds by itself when its own download or import starts, so its progress
+// is in sight; folded by hand afterwards, it stays so
+function unfold(b, busy) {
+  if (busy && !b.wasBusy) b.el.open = true;
+  b.wasBusy = busy;
+}
+
+// ksuBox: KernelSU in 组件's 可选组件 (ModAVD/ModAVD#368), a row of that list: its name and its pill; unfolded, the
+// files still missing, what it needs, the risks, the same two buttons as the store's row (下载… first, 使用我自己的文件…
+// after, disabled the same way, hidden once ready) and the file list. One fold: the former 详情 is this one.
 export function ksuBox() {
-  const b = { sig: null };
+  const b = { sig: null, mine: false };
   b.input = h('input', { type: 'file', multiple: true, accept: '.ko,.apk,.zip,*/*', hidden: true, tabindex: '-1', 'aria-hidden': 'true' });
   b.input.addEventListener('change', () => {
     const files = [...b.input.files];
     b.input.value = '';
     b.local = null;
-    importKernelSU(files).catch((e) => { b.local = e; b.sig = null; fillKSUBox(b); });
+    b.mine = true;
+    importKernelSU(files).catch((e) => { b.local = e; b.sig = null; }).finally(() => { b.mine = false; fillKSUBox(b); });
     fillKSUBox(b);
   });
   b.download = btn('btn btn-secondary btn-sm', [icon('download'), t('下载…')], () => {
@@ -167,11 +176,9 @@ export function ksuBox() {
   b.choose = h('div', { class: 'diag-actions' }, b.download, b.own);
   b.note = h('p', { class: 'store-note' });
   b.risk = ksuRiskNote();
-  b.links = h('ul');
-  b.details = h('details', { class: 'ksu-details' }, h('summary', null, t('详情'), icon('chevron')), b.note, b.risk, b.links);
-  b.el = h('section', { class: 'store-box', 'aria-labelledby': 'ksu-box-t', tabindex: '-1' },
-    h('div', { class: 'store-head' }, h('strong', { id: 'ksu-box-t', text: t('KernelSU 组件（实验）') }), h('span', { class: 'spacer' }), b.pill),
-    b.state, b.missing, b.running, b.err, b.choose, b.details, b.input);
+  b.links = h('ul', { class: 'ksu-files' });
+  ({ el: b.el, sum: b.sum } = fold('opt-row', [h('span', { class: 'row-title', text: t('KernelSU 组件（实验）') }), b.pill],
+    h('div', { class: 'fold-body' }, b.state, b.missing, b.note, b.risk, b.running, b.err, b.choose, b.links), b.input));
   fillKSUBox(b);
   return b;
 }
@@ -184,8 +191,10 @@ export function fillKSUBox(b) {
   const failed = b.local || (last && last.state === 'failed' ? last.error || {} : null);
   // the same as the store's block: both buttons wait while anything puts component files in place
   const busy = !!(imp || upload || activeJob('components') || activeJob('playstore-import'));
-  setText(b.pill, cap(ready ? t('已就绪') : st ? t('没有') : t('未知')));
-  b.pill.className = 'pill tone-' + (ready ? 'ok' : 'idle');
+  const own = !!(imp || b.mine);
+  setText(b.pill, cap(own ? t('进行中') : ready ? t('已就绪') : st ? t('没有') : t('未知')));
+  b.pill.className = 'pill tone-' + (own ? 'warn' : ready ? 'ok' : 'idle');
+  unfold(b, own);
   setText(b.note, t('导入 kernelsu.ko（需匹配当前内核 {ver}）、ksuinit、ksud、KernelSU.apk 与 meta-overlayfs.zip；就绪后可在实例的「更多操作」里启用 KernelSU 并导入模块。', { ver: (st && st.kernel_version) || '—' }));
   b.choose.hidden = ready;
   attr(b.download, 'aria-disabled', busy || !st?.download_available ? true : null);
@@ -231,7 +240,8 @@ export function storeBox(mode, checked) {
     const files = [...b.input.files];
     b.input.value = '';
     b.local = null;
-    importPlayStore(files).catch((e) => { b.local = e; b.sig = null; fillStoreBox(b); });
+    b.mine = true;
+    importPlayStore(files).catch((e) => { b.local = e; b.sig = null; }).finally(() => { b.mine = false; fillStoreBox(b); });
     fillStoreBox(b);
   });
   b.own = btn('btn btn-ghost btn-sm', [icon('folder'), t('使用我自己的文件…')], () => { if (b.own.getAttribute('aria-disabled') !== 'true') b.input.click(); });
@@ -248,13 +258,13 @@ export function storeBox(mode, checked) {
       h('div', { class: 'store-own' }, b.own));
     b.el = h('div', { class: 'store-opt' }, b.choose, b.state, b.running, b.err, b.input);
   } else {
+    // 组件's 可选组件: a row of that list, its name and its pill; unfolded, what it is and its two buttons
     b.pill = h('span', { class: 'pill tone-idle', text: t('没有') });
     b.get = btn('btn btn-secondary btn-sm', [icon('download'), t('下载…')], () => { if (b.get.getAttribute('aria-disabled') !== 'true') openComponentFetch({ playStore: true }); });
     b.choose = h('div', { class: 'diag-actions' }, b.get, b.own);
-    b.el = h('section', { class: 'store-box', 'aria-labelledby': 'store-box-t', tabindex: '-1' },
-      h('div', { class: 'store-head' }, h('strong', { id: 'store-box-t', text: t('Google Play 商店服务') }), h('span', { class: 'spacer' }), b.pill),
-      b.note = h('p', { class: 'store-note' }),
-      b.state, b.running, b.err, b.choose, b.input);
+    b.note = h('p', { class: 'store-note' });
+    ({ el: b.el, sum: b.sum } = fold('opt-row', [h('span', { class: 'row-title', text: t('Google Play 商店服务') }), b.pill],
+      h('div', { class: 'fold-body' }, b.note, b.state, b.running, b.err, b.choose), b.input));
   }
   b.wanted = () => mode === 'fetch' && !!b.box.checked && !b.box.disabled && !(storeStatus() || {}).ready;
   fillStoreBox(b);
@@ -273,8 +283,10 @@ export function fillStoreBox(b) {
   if (b.label) setText(b.label, t('同时补全 Google Play 商店服务（约 {size}，可选）', { size: storeDownload() }));
   setText(b.note, t('从 Google 官方下载 Google Play 版系统镜像（约 {size}），同样受许可协议约束，只保留商店的五个文件；也可导入 {file} 或五个文件。{note}', { size: storeDownload(), file: storeArchive(), note: storeInstallNote() }));
   if (b.mode === 'check') {
-    setText(b.pill, cap(ready ? t('已就绪') : st ? t('没有') : t('未知')));
-    b.pill.className = 'pill tone-' + (ready ? 'ok' : 'idle');
+    const own = !!(imp || b.mine);
+    setText(b.pill, cap(own ? t('进行中') : ready ? t('已就绪') : st ? t('没有') : t('未知')));
+    b.pill.className = 'pill tone-' + (own ? 'warn' : ready ? 'ok' : 'idle');
+    unfold(b, own);
     for (const x of [b.get, b.own]) attr(x, 'aria-disabled', run || upload ? true : null);
   } else {
     b.box.disabled = !!(imp || upload);
@@ -443,10 +455,12 @@ export function createExportPanel() {
   const rows = new Map();
   const choices = h('div', { class: 'pick-list export-instances', role: 'group', 'aria-label': t('选择实例') });
   const pickText = h('span', { class: 'export-sum' });
-  const pickHead = h('summary', { 'aria-expanded': 'false' }, pickText, h('span', { class: 'spacer' }), icon('chevron'));
-  // folded to start with: the line says what is ticked; opening or closing it never changes the ticks
-  const pick = h('details', { class: 'comps export-pick', hidden: true }, pickHead, choices);
-  pick.addEventListener('toggle', () => attr(pickHead, 'aria-expanded', pick.open ? 'true' : 'false'));
+  // folded to start with: the line says what is ticked; opening or closing it never changes the ticks. The fold of 组件
+  // (fold.js), in a list of its own.
+  const { el: pickFold, sum: pickHead } = fold('export-fold', [pickText], choices);
+  attr(pickHead, 'aria-expanded', 'false');
+  pickFold.addEventListener('toggle', () => attr(pickHead, 'aria-expanded', pickFold.open ? 'true' : 'false'));
+  const pick = h('div', { class: 'group export-pick', hidden: true }, pickFold);
   let recent = null;
   let est = null;
   let posting = false;
