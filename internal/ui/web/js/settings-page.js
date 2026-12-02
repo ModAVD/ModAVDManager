@@ -10,7 +10,7 @@ function languageSelect() {
   const locale = localeView();
   const languages = locale.languages || [];
   const system = languages.find((language) => language.code === locale.system);
-  const select = h('select', { class: 'input', id: 'upd-lang' },
+  const select = h('select', { class: 'select', id: 'upd-lang' },
     h('option', { value: 'auto', text: t('跟随系统（{language}）', { language: system?.name || locale.system }) }),
     languages.map((language) => h('option', { value: language.code, text: language.name })));
   select.value = locale.preference || 'auto';

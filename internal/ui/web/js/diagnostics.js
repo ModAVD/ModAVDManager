@@ -310,7 +310,7 @@ export function openComponentFetch(opts) {
     toast({ tone: 'info', title: running.kind === 'components' ? t('组件正在补全') : t('正在导入 Google Play 商店的文件'), text: progressText(running) });
     return;
   }
-  const select = h('select', { class: 'input', id: 'lic-src', 'aria-describedby': 'lic-src-note', disabled: true },
+  const select = h('select', { class: 'select', id: 'lic-src', 'aria-describedby': 'lic-src-note', disabled: true },
     ...SOURCES.map(([value, text]) => h('option', { value, text })));
   const custom = h('input', { class: 'input', id: 'lic-urls', placeholder: 'https://example/AndroidSDK/', spellcheck: 'false', autocomplete: 'off', disabled: true });
   const customLabel = h('label', { class: 'f-label', for: 'lic-urls', text: t('自定义地址'), hidden: true });
