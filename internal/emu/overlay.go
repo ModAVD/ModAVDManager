@@ -28,7 +28,9 @@ package emu
 // What keeps input out. A cover is a pop-up over the picture area of the main window and over the side toolbar, so mouse
 // input lands on the cover (internal/win cover_windows.go); it has no owner and follows the emulator window with
 // SetWindowPos on itself, so a hung emulator window cannot hang it. The keyboard cannot be covered, so the emulator's
-// windows are also disabled (EnableWindow FALSE) like under a modal dialog. That is state of the other process's
+// windows without selective input support are also disabled (EnableWindow FALSE) like under a modal dialog.
+// Newer QEMU versions acknowledge the cover and disable guest actions while keeping window controls available.
+// The legacy whole-window lock is state of the other process's
 // windows, it has to be given back whatever happens to the cover, and EnableWindow sends a message to the window's own
 // thread and waits, so it is only ever called on a worker (windowKeeper) with a deadline, never on the cover's thread and
 // never in a lifecycle command.
@@ -783,6 +785,17 @@ func (k *windowKeeper) step() {
 		if k.mustNotDisable() {
 			return
 		}
+		if !slices.Contains(covered, uintptr(w.H)) {
+			// A window which now handles guest input itself can give its title bar back.
+			ok, _, gone := setEnabledChecked(k.ops, w, true, overlayEnableDeadline)
+			if ok || gone {
+				k.mu.Lock()
+				delete(k.held, uintptr(w.H))
+				k.mu.Unlock()
+				dropped = true
+			}
+			continue
+		}
 		if w.stateOf(k.ops) == windowOurs && !k.ops.Enabled(uintptr(w.H)) {
 			continue
 		}
@@ -984,18 +997,26 @@ type overlayIn struct {
 	StartHeld  bool
 	WatchAlive bool
 	Setup      bootSetupState // only meaningful once Booted
+	BridgeBoot *bridgeBootState
+	// Progress: the bar of the start of this round (bootprogress.go), per mille; 0 when it has published none. The cover
+	// shows it, so it says what the caller's bar says (ModAVD/ModAVD#383).
+	Progress int
+	// ProgressStep is the step of that bar: "boot" once the start waits for Android, which the cover then says too
+	// (before adb answers its own look), as the caller's card does.
+	ProgressStep string
 }
 
 // overlayOut is what the overlay does about it.
 type overlayOut struct {
-	Exit    bool
-	Reason  string  // why it exits: ready, cap, qemu-gone, qemu-never, start-gone, watch-gone
-	Release bool    // the emulator windows are given back now (the instance is ready, or the cap passed)
-	Note    string  // the step that was not finished, while the cover stays up with its note
-	Percent float64 // the bar, 0 to 1; negative: no real percentage yet (the bar is indeterminate)
-	Stage   string  // launch, android, or the setup step
-	Decided bool    // the poller has looked at the instance at least once (nothing is disabled before)
-	Done    bool    // the instance is ready: the eruption and the fade are shown, for overlayDoneShow, with the windows already given back
+	Exit       bool
+	Reason     string  // why it exits: ready, cap, qemu-gone, qemu-never, start-gone, watch-gone
+	Release    bool    // the emulator windows are given back now (the instance is ready, or the cap passed)
+	Note       string  // the step that was not finished, while the cover stays up with its note
+	Percent    float64 // the bar, 0 to 1; negative: no real percentage yet (the bar is indeterminate)
+	Stage      string  // launch, android, or the setup step
+	Decided    bool    // the poller has looked at the instance at least once (nothing is disabled before)
+	Done       bool    // the instance is ready: the eruption and the fade are shown, for overlayDoneShow, with the windows already given back
+	Restarting bool    // a replacement qemu belongs to the same startup task
 }
 
 // overlayMachine decides, look after look. Not safe for concurrent use.
@@ -1029,11 +1050,14 @@ func (om *overlayMachine) Next(in overlayIn) overlayOut {
 	// process that started it ("start" returns right after it let go) and the start lock say nothing about the picture any
 	// more: only its own length (capped) and the qemu going away end it. Before that, nobody left to start things ends it at once.
 	done := !om.doneAt.IsZero()
+	restarting := in.BridgeBoot != nil && in.BridgeBoot.Restarting
 	switch {
 	case !in.WatchAlive && !done:
 		return overlayOut{Exit: true, Reason: "watch-gone"}
 	case in.QemuFound:
 		om.qemuSeen, om.qemuMissing = true, time.Time{}
+	case restarting:
+		om.qemuMissing = time.Time{}
 	case om.qemuSeen:
 		if om.qemuMissing.IsZero() {
 			om.qemuMissing = in.Now
@@ -1044,7 +1068,7 @@ func (om *overlayMachine) Next(in overlayIn) overlayOut {
 	case in.Now.Sub(om.started) >= overlayStartLimit:
 		return overlayOut{Exit: true, Reason: "qemu-never"}
 	}
-	if in.StartHeld || done {
+	if in.StartHeld || in.BridgeBoot != nil || done {
 		om.noStart = time.Time{}
 	} else {
 		if om.noStart.IsZero() {
@@ -1081,6 +1105,21 @@ func (om *overlayMachine) Next(in overlayIn) overlayOut {
 		}
 		return out
 	}
+	// The bridge's startup task (bridgeboot.go): the bar is the task's, and only the task ends the cover. The stage is
+	// the task's own for what the instance cannot show (the bridge's step, the boots after a restart); during the first
+	// boot it is what the instance shows, as without a task. Until the task speaks for the instance (its first boot set
+	// up, a restart), the caps of a boot without a task still give the windows back: status says online then.
+	if task := in.BridgeBoot; task != nil && in.Now.Sub(om.started) < 2*overlayHardCap()+bridgeScriptTimeout &&
+		(restarting || task.SetUp || task.Step == "bridge" || !overlayCapPassed(in, om.started)) {
+		out.Percent, out.Restarting = float64(task.Done)/progressTotal, restarting
+		if restarting || task.Step == "bridge" {
+			out.Stage = task.Step
+		} else {
+			out.Stage = bridgeTaskStage(in)
+		}
+		om.lastStage = out.Stage
+		return out
+	}
 	switch {
 	case in.Booted && in.Setup.Ready && in.Setup.Unfinished != "":
 		om.releasedAt, om.releasedStep = in.Now, in.Setup.Unfinished
@@ -1094,17 +1133,49 @@ func (om *overlayMachine) Next(in overlayIn) overlayOut {
 		om.doneAt = in.Now
 		return overlayOut{Release: true, Done: true, Percent: 1, Stage: "ready", Decided: true}
 	case in.Booted && in.Setup.Step != "" && in.Setup.Step != readyStepBoot:
-		// the setup says how far it is: the bar is that percentage
+		// the setup says how far it is: the bar is that percentage (when the start published none)
 		out.Percent, out.Stage = float64(min(max(in.Setup.Progress, 0), 100))/100, in.Setup.Step
 	case in.Booted:
 		out.Percent, out.Stage = -1, readyStepBoot // no record yet: nothing reliable to show
-	case in.Answered:
+	case in.Answered || in.ProgressStep == readyStepBoot:
 		out.Percent, out.Stage = -1, "android"
 	default:
 		out.Percent, out.Stage = -1, "launch"
 	}
+	// the start's own bar, from the launch to the end of the setup: the stage still says what is being done (a cap that
+	// gave the windows back shows a full bar with its note)
+	if in.Progress > 0 && !out.Release {
+		out.Percent = startBarFraction(in.Progress)
+	}
 	om.lastStage = out.Stage
 	return out
+}
+
+// startBarFraction is a start's bar (per mille) as the cover's 0–1, below 1 until the instance is ready.
+func startBarFraction(done int) float64 {
+	return float64(min(max(done, 0), progressTotal-1)) / progressTotal
+}
+
+// overlayCapPassed: the look is past a cap of the boot (Next's switch below): the setup's 60 s (Setup.Unfinished
+// names the step), or the overlay's own hard cap while the instance is not set up.
+func overlayCapPassed(in overlayIn, started time.Time) bool {
+	ready := in.Booted && in.Setup.Ready
+	return ready && in.Setup.Unfinished != "" || !ready && in.Now.Sub(started) >= overlayHardCap()
+}
+
+// bridgeTaskStage is the stage of a look during a bridge task's first boot, by the rules without a task: launch,
+// android (also once the task's bar says the boot wait began, as the caller's card does), the setup's step; and
+// finishing ("boot") once the setup is done while the task goes on.
+func bridgeTaskStage(in overlayIn) string {
+	switch {
+	case in.Booted && !in.Setup.Ready && in.Setup.Step != "":
+		return in.Setup.Step
+	case in.Booted:
+		return readyStepBoot
+	case in.Answered || in.BridgeBoot != nil && in.BridgeBoot.Step == readyStepBoot:
+		return "android"
+	}
+	return "launch"
 }
 
 // overlayTitle is the main line of the cover for a stage, in the manager's language.
@@ -1121,6 +1192,10 @@ func overlayTitle(stage string) string {
 		s = "正在设置输入法…"
 	case "first_boot":
 		s = "正在做首次初始化…"
+	case "bridge":
+		s = "正在更新执行桥…"
+	case "bridge-restart":
+		s = "正在为执行桥重新开机…"
 	case readyStepSDCard:
 		s = "正在等存储就绪…"
 	case readyStepBoot:

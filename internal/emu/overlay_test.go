@@ -937,6 +937,123 @@ func TestStartRecordAndMarkerBothFailingStillEndsOnline(t *testing.T) {
 
 // ---- the decisions ------------------------------------------------------------------------------------------------
 
+func TestOverlayMachineKeepsBridgeRestartCovered(t *testing.T) {
+	start := time.Now()
+	om := newOverlayMachine(start)
+	in := overlayIn{Now: start, QemuFound: true, Tracked: true, Booted: true, WatchAlive: true,
+		Setup: bootSetupState{Ready: true}, BridgeBoot: &bridgeBootState{Step: "bridge", Done: 600}}
+	if out := om.Next(in); out.Release || out.Exit || out.Stage != "bridge" || out.Percent != .6 {
+		t.Fatalf("first guest is ready but update is pending: %+v", out)
+	}
+	in.BridgeBoot = &bridgeBootState{Step: "bridge-restart", Done: 650, Restarting: true}
+	in.QemuFound, in.Booted = false, false
+	in.Now = start.Add(time.Second)
+	om.Next(in)
+	in.Now = in.Now.Add(overlayQemuGrace + overlayNoStartGrace)
+	if out := om.Next(in); out.Release || out.Exit || !out.Restarting || out.Percent != .65 {
+		t.Fatalf("no guest between cold boots: %+v", out)
+	}
+	in.QemuFound, in.Booted = true, true
+	in.Now = in.Now.Add(time.Second)
+	in.BridgeBoot = nil
+	if out := om.Next(in); !out.Release || !out.Done || out.Exit || out.Percent != 1 {
+		t.Fatalf("final boot is finished: %+v", out)
+	}
+}
+
+// During the bridge task's first boot the cover says what the instance does, as without a task (not "finishing" while
+// Android boots), on the task's bar; once that boot is set up it stays up, finishing, until the task ends.
+func TestOverlayMachineBridgeTaskFirstBoot(t *testing.T) {
+	start := time.Now()
+	om := newOverlayMachine(start)
+	in := overlayIn{Now: start, QemuFound: true, Tracked: true, WatchAlive: true}
+	for _, tc := range []struct {
+		name             string
+		answered, booted bool
+		setup            bootSetupState
+		task             bridgeBootState
+		stage            string
+		percent          float64
+		startHeld        bool
+	}{
+		{name: "launch", task: bridgeBootState{Step: "launch", Done: 50}, stage: "launch", percent: .05, startHeld: true},
+		// the task's bar says the boot wait began: Android booting, as on the caller's card (adb has not answered yet)
+		{name: "boot wait", task: bridgeBootState{Step: "boot", Done: 150}, stage: "android", percent: .15, startHeld: true},
+		{name: "android", answered: true, task: bridgeBootState{Step: "boot", Done: 350}, stage: "android", percent: .35, startHeld: true},
+		{name: "booted, no record", answered: true, booted: true, task: bridgeBootState{Step: "boot", Done: 610},
+			stage: readyStepBoot, percent: .61, startHeld: true},
+		{name: "setup step", answered: true, booted: true, setup: bootSetupState{Step: "tune", Progress: 40},
+			task: bridgeBootState{Step: "tune", Done: 620}, stage: "tune", percent: .62, startHeld: true},
+		{name: "set up, the task goes on", answered: true, booted: true, setup: bootSetupState{Ready: true},
+			task: bridgeBootState{Step: readyStepBoot, Done: 700, SetUp: true}, stage: readyStepBoot, percent: .7},
+		{name: "after a restart", answered: true, booted: true, setup: bootSetupState{Step: "ime", Progress: 60},
+			task: bridgeBootState{Step: "tune", Done: 900, SetUp: true, Restarting: true}, stage: "tune", percent: .9},
+	} {
+		in.Now = in.Now.Add(time.Second)
+		in.Answered, in.Booted, in.Setup, in.StartHeld = tc.answered, tc.booted, tc.setup, tc.startHeld
+		task := tc.task
+		in.BridgeBoot = &task
+		out := om.Next(in)
+		if d := out.Percent - tc.percent; out.Exit || out.Release || out.Done || out.Stage != tc.stage || d > 1e-9 || d < -1e-9 {
+			t.Errorf("%s: %+v, want stage %s at %.2f", tc.name, out, tc.stage, tc.percent)
+		}
+	}
+	in.Now = in.Now.Add(time.Second)
+	in.BridgeBoot, in.Setup = nil, bootSetupState{Ready: true}
+	if out := om.Next(in); !out.Release || !out.Done {
+		t.Errorf("the task ended: %+v", out)
+	}
+}
+
+// The caps of a boot without a task hold during a task's first boot (status says online at the setup's 60 s then, and
+// the cover must not stay up over an instance in use), and the overlay's own hard cap too. Once the task speaks for
+// the instance (the first boot set up, the bridge's step, a restart) only the task ends the cover.
+func TestOverlayMachineBridgeTaskFirstBootKeepsTheCaps(t *testing.T) {
+	saved := overlayCapNote
+	overlayCapNote = 3 * time.Second
+	t.Cleanup(func() { overlayCapNote = saved })
+	t0 := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	look := func(s float64, setup bootSetupState, booted bool, task bridgeBootState) overlayIn {
+		return overlayIn{Now: t0.Add(time.Duration(s * float64(time.Second))), QemuFound: true, StartHeld: true,
+			WatchAlive: true, Tracked: true, Answered: true, Booted: booted, Setup: setup, BridgeBoot: &task}
+	}
+	capped := bootSetupState{Ready: true, Unfinished: "ime"}
+
+	om := newOverlayMachine(t0)
+	if o := om.Next(look(30, bootSetupState{Step: "ime", Progress: 60}, true, bridgeBootState{Step: "ime", Done: 640})); o.Release {
+		t.Fatalf("before the cap: %+v", o)
+	}
+	if o := om.Next(look(70, capped, true, bridgeBootState{Step: "ime", Done: 640})); o.Exit || !o.Release || o.Note != "ime" {
+		t.Fatalf("the setup's cap in the task's first boot: %+v", o)
+	}
+	if o := om.Next(look(73.1, capped, true, bridgeBootState{Step: readyStepBoot, Done: 640, SetUp: true})); !o.Exit || o.Reason != "cap" {
+		t.Fatalf("after the note: %+v", o)
+	}
+
+	om = newOverlayMachine(t0)
+	hard := overlayHardCap().Seconds() + 1
+	if o := om.Next(look(10, bootSetupState{}, false, bridgeBootState{Step: "boot", Done: 300})); o.Release || o.Stage != "android" {
+		t.Fatalf("Android booting in the task's first boot: %+v", o)
+	}
+	if o := om.Next(look(hard, bootSetupState{}, false, bridgeBootState{Step: "boot", Done: 400})); !o.Release || o.Note != "android" {
+		t.Fatalf("the hard cap in the task's first boot: %+v", o)
+	}
+
+	for _, task := range []bridgeBootState{
+		{Step: readyStepBoot, Done: 640, SetUp: true},
+		{Step: "bridge", Done: 640, SetUp: true},
+		{Step: "ime", Done: 900, SetUp: true, Restarting: true},
+	} {
+		om = newOverlayMachine(t0)
+		if o := om.Next(look(70, capped, true, task)); o.Release || o.Exit || o.Note != "" {
+			t.Errorf("task %+v past the setup's cap: %+v, want the cover held", task, o)
+		}
+		if o := om.Next(look(hard, bootSetupState{}, false, task)); o.Release || o.Exit {
+			t.Errorf("task %+v past the hard cap: %+v, want the cover held", task, o)
+		}
+	}
+}
+
 func TestOverlayMachineLifecycle(t *testing.T) {
 	t0 := time.Date(2026, 11, 27, 22, 0, 0, 0, time.UTC)
 	om := newOverlayMachine(t0)
@@ -993,6 +1110,66 @@ func TestOverlayMachineLifecycle(t *testing.T) {
 	}
 	if o = step(in(32 + overlayDoneShow.Seconds() + 0.05)); !o.Exit || o.Reason != "ready" || !o.Release {
 		t.Fatalf("after the show: %+v", o)
+	}
+}
+
+// ModAVD/ModAVD#383: with the bar of its start published, the cover shows that bar from the launch on (no indeterminate
+// stretch while the emulator starts, Android boots or the setup has not said anything yet), the stage still names what
+// is being done, the bar never reads 100 % before the instance is ready, and the caps and the end are as before.
+func TestOverlayMachineShowsTheStartBar(t *testing.T) {
+	t0 := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	om := newOverlayMachine(t0)
+	at := func(s float64) time.Time { return t0.Add(time.Duration(s * float64(time.Second))) }
+	look := func(s float64, bar int, f func(*overlayIn)) overlayOut {
+		in := overlayIn{Now: at(s), QemuFound: true, StartHeld: true, WatchAlive: true, Tracked: true, Progress: bar}
+		if f != nil {
+			f(&in)
+		}
+		return om.Next(in)
+	}
+	last := -1.0
+	for _, c := range []struct {
+		s     float64
+		bar   int
+		stage string
+		f     func(*overlayIn)
+	}{
+		{0.5, progressLaunch, "launch", func(in *overlayIn) { in.QemuFound = false }},
+		{1, progressLaunch, "launch", func(in *overlayIn) { in.ProgressStep = "launch" }},
+		// the start waits for Android: the cover says so with the caller's card, before adb answers its own look
+		{3, 180, "android", func(in *overlayIn) { in.ProgressStep = readyStepBoot }},
+		{12, 420, "android", func(in *overlayIn) { in.Answered, in.ProgressStep = true, readyStepBoot }},
+		{24, progressBooted, readyStepBoot, func(in *overlayIn) {
+			in.Answered, in.Booted, in.Setup = true, true, bootSetupState{Step: readyStepBoot}
+		}},
+		// the setup's own percentage (40) is not what the cover shows: the start's bar is
+		{25, progressTune, "tune", func(in *overlayIn) {
+			in.Answered, in.Booted, in.Setup = true, true, bootSetupState{Step: "tune", Progress: 40}
+		}},
+		{26, progressTotal, readyStepSDCard, func(in *overlayIn) { // a bar at the total before ready reads below it
+			in.Answered, in.Booted, in.Setup = true, true, bootSetupState{Step: readyStepSDCard, Progress: 95}
+		}},
+	} {
+		o := look(c.s, c.bar, c.f)
+		want := float64(min(c.bar, progressTotal-1)) / progressTotal
+		if o.Exit || o.Release || o.Stage != c.stage || o.Percent != want || o.Percent < last || o.Percent >= 1 {
+			t.Fatalf("at %.1f s (bar %d): %+v, want stage %s at %.3f", c.s, c.bar, o, c.stage, want)
+		}
+		last = o.Percent
+	}
+	o := look(27, progressTotal-1, func(in *overlayIn) { in.Answered, in.Booted, in.Setup = true, true, bootSetupState{Ready: true} })
+	if !o.Release || !o.Done || o.Percent != 1 || o.Stage != "ready" {
+		t.Fatalf("ready: %+v", o)
+	}
+
+	// the cap still gives the windows back, whatever the bar says
+	om = newOverlayMachine(t0)
+	withVar(t, &overlayHardCap, func() time.Duration { return 10 * time.Second })
+	if o := look(11, 400, func(in *overlayIn) { in.Answered = true }); !o.Release || o.Percent != 1 || o.Note == "" {
+		t.Fatalf("past the cap: %+v", o)
+	}
+	if startBarFraction(-5) != 0 || startBarFraction(progressTotal+1) >= 1 {
+		t.Error("startBarFraction out of range")
 	}
 }
 
@@ -1256,6 +1433,7 @@ func newOverlayFixture(t *testing.T) *overlayFixture {
 	f.guardian()
 	f.run = newOverlayRun(m, i, logx.Nop(), me, testRound)
 	f.run.bootID = func(context.Context) string { return "" }
+	f.run.workAreas = func() []win.Rect { return nil } // the stand-in's windows are off every display on purpose
 	f.run.find = func() (host.Process, bool, error) { return q, true, nil }
 	f.run.probe = func(context.Context) (bool, bool) { b := f.boot.Load(); return b[0], b[1] }
 	return f
@@ -1361,6 +1539,69 @@ func TestOverlayRunCoversUntilTheInstanceIsOnline(t *testing.T) {
 		t.Error("still covered")
 	}
 	t.Logf("windows back and cover gone %v after the setup was recorded as done", time.Since(done).Round(10*time.Millisecond))
+}
+
+func TestOverlayRunHoldsItsPlaceBetweenBridgeBoots(t *testing.T) {
+	f := newOverlayFixture(t)
+	lock, free, err := host.TryLock(f.m.lockPath(f.i, bridgeTaskLock))
+	if err != nil || !free {
+		t.Fatalf("startup task lock: %v %v", free, err)
+	}
+	defer lock.Unlock()
+	var current atomic.Pointer[host.Process]
+	first := f.q
+	current.Store(&first)
+	// the instance's qemu as the process scan sees it (the task's restart checks that the old boot still runs)
+	withVar(t, &qemuScan, func([]int) map[int]win.Process {
+		if q := current.Load(); q != nil {
+			return map[int]win.Process{f.i: *q}
+		}
+		return nil
+	})
+	f.run.find = func() (host.Process, bool, error) {
+		if q := current.Load(); q != nil {
+			return *q, true, nil
+		}
+		return host.Process{}, false, nil
+	}
+	job := &bridgeBoot{m: f.m, i: f.i, state: bridgeBootState{Round: testRound, Step: "bridge", Done: 600}}
+	job.publish()
+	f.start()
+	f.waitFor("first window covered", 5*time.Second, f.covered)
+	frame := win.GeometryOf(f.emu.Main).Frame
+	if err := job.restart(); err != nil {
+		t.Fatal(err)
+	}
+	// a failure below must not leave the restart lock held (the temporary root could not be removed)
+	defer job.finish(nil, nil)
+	f.emu.Hide()
+	current.Store(nil)
+	f.waitFor("stand-alone cover at the original frame", 5*time.Second, func() bool {
+		h := win.WindowFromPoint((frame.Left+frame.Right)/2, (frame.Top+frame.Bottom)/2)
+		return h != 0 && h != f.emu.Main && win.GeometryOf(h).Frame == frame
+	})
+	if f.ended.Load() {
+		t.Fatal("overlay exited during the restart")
+	}
+	second := wintest.Start(t)
+	second.Move(int(frame.Left)+60, int(frame.Top)+60, frame.Width(), frame.Height())
+	q, ok := host.FindProcess(second.PID)
+	if !ok {
+		t.Fatal("replacement process not found")
+	}
+	me := f.run.watch
+	f.m.writeWatchInfo(f.i, watchInfo{QemuPID: q.PID, QemuCreated: q.Created, WatchPID: me.PID, WatchCreated: me.Created})
+	current.Store(&q)
+	f.waitFor("replacement window positioned and disabled", 5*time.Second, func() bool {
+		return win.GeometryOf(second.Main).Frame == frame && !win.IsWindowEnabled(second.Main)
+	})
+	f.q = q
+	f.boot.Store(&[2]bool{true, true})
+	f.record(func(r *readyRecord) { r.Done = true })
+	job.finish(nil, nil)
+	if code := f.wait("final setup done", 5*time.Second); code != 0 || !win.IsWindowEnabled(second.Main) {
+		t.Fatalf("replacement window was not restored: exit %d", code)
+	}
 }
 
 // What the overlay does not own it does not touch: Qt's hidden helper window stays hidden, enabled and where it was, and a

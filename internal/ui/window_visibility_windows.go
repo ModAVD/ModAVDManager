@@ -13,8 +13,8 @@ import (
 	"modavd/internal/win"
 )
 
-func changeManagerWindows(toggle bool) (bool, error) {
-	return changeEdgeWindows(EdgeProfileDir(), toggle)
+func changeManagerWindows(rootDir string, toggle bool) (bool, error) {
+	return changeEdgeWindows(edgeProfileDir(rootDir), toggle)
 }
 
 // changeEdgeWindows runs under server.toggleMu. Each action re-reads the actual profile windows: a launch PID or a

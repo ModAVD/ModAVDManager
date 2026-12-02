@@ -87,6 +87,14 @@ function render() {
     const ver = root.version;
     $('ver').hidden = !ver;
     setText($('ver'), ver);
+    // the project page opens in the default browser; only where the backend can do that does the name become a link
+    const link = $('brandLink');
+    const canOpen = !!root.homepage_supported;
+    if (link.disabled === canOpen) {
+      link.disabled = !canOpen;
+      link.title = canOpen ? t('在浏览器里打开 GitHub 页') : '';
+      link.onclick = canOpen ? () => A.openHomepage() : null;
+    }
     const emu = ver || t('版本未知');
     const build = root.build_id && root.build_id !== ver ? root.build_id : '';
     $('ver').title = S.info

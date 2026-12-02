@@ -285,7 +285,7 @@ func formatInfo(w io.Writer, in *emu.InstanceInfo) {
 	kv("内存", fmtMemory(cfg.MemoryMB))
 	kv("核数", intOrDash(cfg.CPU))
 	kv("帧率", intOrDash(cfg.FPS))
-	kv("声音", onOff(cfg.Sound))
+	kv("声音", soundText(cfg.Sound))
 	kv("应用保活", onOff(cfg.AppKeepalive))
 	kv("数据盘", dataDiskText(cfg)+"，"+dataSpaceSummary(in.DataSpace))
 	if in.DataSpace.Message != "" {
@@ -331,6 +331,17 @@ func onOff(on bool) string {
 		return "开"
 	}
 	return "关"
+}
+
+// soundText is a sound mode for people (ModAVD/ModAVD#373), with the words of the settings.
+func soundText(m avd.SoundMode) string {
+	switch m {
+	case avd.SoundAlways:
+		return "一直开启"
+	case avd.SoundWindow:
+		return "只在带窗口时开启"
+	}
+	return "不开启"
 }
 
 // bossKeyText is a boss key for people: "无" when there is none.
@@ -456,8 +467,13 @@ func appliedParts(applied map[string]any) []string {
 			on, _ := v.(bool)
 			parts = append(parts, "应用保活 "+onOff(on))
 		case "sound":
-			on, _ := v.(bool)
-			parts = append(parts, "声音 "+onOff(on))
+			// a mode (ModAVD/ModAVD#373); an older manager's result has the boolean switch it was
+			if on, ok := v.(bool); ok {
+				parts = append(parts, "声音 "+onOff(on))
+			} else {
+				mode, _ := v.(string)
+				parts = append(parts, "声音 "+soundText(avd.SoundMode(mode)))
+			}
 		case "boss_key":
 			key, _ := v.(string)
 			parts = append(parts, "老板键 "+bossKeyText(key))

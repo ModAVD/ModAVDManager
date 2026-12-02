@@ -100,7 +100,7 @@ type Options struct {
 	web            fs.FS
 	openPath       func(path string) error
 	launch         func(url string) (*Window, error)
-	removeOld      func(log *logx.Logger) // removeOldEdgeProfile on AppDataDir
+	removeOld      func(log *logx.Logger) // removeOldEdgeProfiles on AppDataDir
 	proxyEvery     time.Duration
 }
 
@@ -256,19 +256,19 @@ func newServer(opt Options) (*server, error) {
 		marks:      newProxyMarks(),
 		frame:      shmFrame,
 
-		managerWindows: changeManagerWindows,
+		managerWindows: func(toggle bool) (bool, error) { return changeManagerWindows(opt.Root.Dir, toggle) },
 	}
 	if s.openPath == nil {
 		s.openPath = shellOpen
 	}
 	if s.launch == nil {
-		s.launch = LaunchWindow
+		s.launch = func(url string) (*Window, error) { return LaunchWindow(opt.Root.Dir, url) }
 		if opt.ChromeWindow {
 			s.launch = LaunchChromeWindow
 		}
 	}
 	if s.removeOld == nil {
-		s.removeOld = func(l *logx.Logger) { removeOldEdgeProfile(AppDataDir(), l) }
+		s.removeOld = func(l *logx.Logger) { removeOldEdgeProfiles(AppDataDir(), opt.Root.Dir, l) }
 	}
 	if opt.proxyEvery > 0 {
 		s.proxyEvery = opt.proxyEvery
