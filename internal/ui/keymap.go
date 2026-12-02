@@ -42,6 +42,16 @@ func (s *server) handleKeymapExport(w http.ResponseWriter, r *http.Request) {
 	writeKeymap(w, exchange, err)
 }
 
+func (s *server) handleKeymapDraftExport(w http.ResponseWriter, r *http.Request) {
+	doc, err := keymap.DecodeDraft(r.Body)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	exchange, err := keymap.Export(doc, "")
+	writeKeymap(w, exchange, err)
+}
+
 func (s *server) handleKeymapWrite(w http.ResponseWriter, r *http.Request) {
 	i, ok := pathIndex(w, r)
 	if !ok {

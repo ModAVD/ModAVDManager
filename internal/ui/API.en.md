@@ -36,7 +36,7 @@ HTTP 4xx / 5xx with the body `{"error":{"code":"…","message":"…","advice":"�
 
 ### Key mapping
 
-On Windows, `keymap_supported` indicates that the manager can read and write local profiles. GET `/api/instances/{i}/keymap` reads the instance document. PUT to the same endpoint with `?revision=N` and the edited document to save it. POST a native exchange file to `keymap/import?revision=N` to import copies of its profiles. GET `keymap/export?profile=ID` to export one profile, or omit `profile` to export all. A revision conflict returns 409 so the caller can reload. Responses preserve profile names and binding data in every language. The emulator window reports which mapping is in effect.
+On Windows, `keymap_supported` indicates that the manager can read and write local profiles. GET `/api/instances/{i}/keymap` reads the instance document. PUT to the same endpoint with `?revision=N` and the edited document to save it. POST a native exchange file to `keymap/import?revision=N` to import copies of its profiles. GET `keymap/export?profile=ID` to export one profile, or omit `profile` to export all. A revision conflict returns 409. POST a valid draft to `/api/keymap/draft-export` to get a native exchange file, then reload and import copies. A draft export accepts any valid draft revision. Responses preserve profile names and binding data in every language. The emulator window reports which mapping is in effect.
 
 | Method | Path | Request | Response |
 | --- | --- | --- | --- |

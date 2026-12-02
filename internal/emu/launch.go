@@ -399,9 +399,12 @@ func keymapLaunchEnv(r *root.Root, index int, window bool) []string {
 	if !window || !root.CurrentPlatform().Windows() {
 		return nil
 	}
+	// Both Manager and CLI can handle the editor callback. Use the binary
+	// that launched this window so --root can point at an older package.
+	exe, _ := os.Executable()
 	return []string{
 		"MODAVD_KEYMAP_DOCUMENT=" + keymap.Path(r, index),
-		"MODAVD_KEYMAP_CLI=" + filepath.Join(r.Dir, "tools", root.CurrentPlatform().CLI()),
+		"MODAVD_KEYMAP_CLI=" + exe,
 		"MODAVD_KEYMAP_INSTANCE=" + strconv.Itoa(index),
 		"MODAVD_KEYMAP_ROOT=" + r.Dir,
 	}

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"modavd/internal/avd"
+	"modavd/internal/emu"
 	"modavd/internal/errs"
 	"modavd/internal/keymap"
 )
@@ -72,9 +73,28 @@ func TestKeymapProfileRoundTrip(t *testing.T) {
 	}
 	draft.Profiles[0].Name = "Stale named draft"
 	expectError(t, h.do("PUT", route+"?revision=2", draft), 409, errs.Busy)
+	var backup keymap.Exchange
+	expect(t, h.do("POST", "/api/keymap/draft-export", draft), 200, &backup)
+	if len(backup.Profiles) != 2 || backup.Profiles[0].Name != "Stale named draft" {
+		t.Fatalf("exported offline draft: %+v", backup)
+	}
 	var current keymap.Document
 	expect(t, h.do("GET", route, nil), 200, &current)
 	if !reflect.DeepEqual(current, committed) {
 		t.Fatalf("stale draft changed the saved document: %+v", current)
+	}
+}
+
+func TestKeymapCapabilityInInfoAndInstances(t *testing.T) {
+	h := newHarness(t, nil)
+	h.s.mgr = managerBackend{emu.New(h.s.root, h.s.log)}
+	var info struct {
+		Root emu.RootInfo `json:"root"`
+	}
+	var list emu.ListResult
+	expect(t, h.do("GET", "/api/info", nil), 200, &info)
+	expect(t, h.do("GET", "/api/instances", nil), 200, &list)
+	if !info.Root.KeymapSupported || !list.KeymapSupported {
+		t.Fatalf("keymap_supported: info=%v instances=%v", info.Root.KeymapSupported, list.KeymapSupported)
 	}
 }

@@ -769,8 +769,8 @@ test('offline keymap creates, duplicates, renames, and deletes profiles only on 
   const r = { dialogs: [], errors: [], toasts: [] };
   const uploads = [];
   const prompts = [];
+  const exported = [];
   let confirmed = false;
-  let failSave = true;
   let ids = 0;
   let saved = { schemaVersion: 1, revision: 7, enabled: true, activeProfileId: 'old', profiles: [{
     id: 'old', name: 'Arcade', viewport: { displayId: 0, width: 1280, height: 720, rotation: 0 },
@@ -790,14 +790,23 @@ test('offline keymap creates, duplicates, renames, and deletes profiles only on 
       get: async () => structuredClone(saved),
       put: async (path, data) => {
         uploads.push([path, structuredClone(data)]);
-        if (failSave) throw new Error('Revision conflict');
+        if (data.revision !== saved.revision) {
+          throw Object.assign(new Error('Revision conflict'), { details: { reason: 'revision_conflict' } });
+        }
         saved = { ...structuredClone(data), revision: saved.revision + 1 };
         return structuredClone(saved);
+      },
+      post: async (path, draft, options) => {
+        assert.equal(path, '/api/keymap/draft-export');
+        assert.equal(options.raw, true);
+        exported.push(structuredClone(draft));
+        return { blob: async () => 'native exchange' };
       },
     } },
     'dom.js': { ...dom, h(tag, props, ...kids) {
       const el = h(tag, props, ...kids);
       if (props?.value !== undefined) el.value = String(props.value);
+      if (tag === 'a') el.click = noop;
       if (el.type === 'number') {
         Object.defineProperty(el, 'validity', { get: () => ({ valid: /^\d+$/.test(el.value) && +el.value >= 1 && +el.value <= 16384 }) });
       }
@@ -807,7 +816,8 @@ test('offline keymap creates, duplicates, renames, and deletes profiles only on 
     'store.js': { instance: () => ({ config: { width: 1280, height: 720, orientation: 'portrait' } }) },
     'format.js': { quoted: () => 'Instance 1' },
     'ui.js': ui,
-  }, { structuredClone, crypto: { randomUUID: () => 'fresh-' + ++ids },
+  }, { structuredClone, setTimeout: noop, crypto: { randomUUID: () => 'fresh-' + ++ids },
+    URL: { createObjectURL: () => 'blob:profile', revokeObjectURL: noop },
     window: { confirm: message => { prompts.push(message); return confirmed; } } });
   await mod.openKeymap(1);
   const main = r.dialogs[0];
@@ -845,7 +855,10 @@ test('offline keymap creates, duplicates, renames, and deletes profiles only on 
   assert.equal(button('导入方案').disabled, true);
   assert.equal(button('导出所选方案').disabled, true);
   assert.equal(uploads.length, 0);
+  assert.equal(button('导出草稿').hidden, true);
 
+  // Another writer advances the on-disk revision while the dialog is open.
+  saved = { ...saved, revision: 8, showHints: true };
   await button('保存').dispatch('click');
   assert.deepEqual(options(), ['未选择方案', 'Named draft', 'Portrait']);
   assert.equal(list.value, copy.value);
@@ -857,16 +870,25 @@ test('offline keymap creates, duplicates, renames, and deletes profiles only on 
   await button('重新加载').dispatch('click');
   assert.ok(options().includes('Named draft'));
 
-  failSave = false;
-  await button('保存').dispatch('click');
+  assert.equal(button('导出草稿').hidden, false);
+  await button('导出草稿').dispatch('click');
   assert.equal(uploads[0][0], '/api/instances/1/keymap?revision=7');
-  assert.deepEqual(uploads[1], uploads[0]);
+  assert.deepEqual(exported[0], uploads[0][1]);
   assert.equal(saved.revision, 8);
-  assert.equal(saved.enabled, false);
-  assert.equal(saved.profiles[0].id, copy.value);
-  assert.notEqual(saved.profiles[0].bindings[0].id, 'tap');
-  assert.deepEqual(saved.profiles[1].viewport, { displayId: 0, width: 720, height: 1280, rotation: 270 });
+  assert.equal(exported[0].enabled, false);
+  assert.equal(exported[0].profiles[0].id, copy.value);
+  assert.notEqual(exported[0].profiles[0].bindings[0].id, 'tap');
+  assert.deepEqual(exported[0].profiles[1].viewport, { displayId: 0, width: 720, height: 1280, rotation: 270 });
+  confirmed = true;
+  await button('重新加载').dispatch('click');
+  assert.deepEqual(options(), ['未选择方案', 'Arcade']);
+  assert.equal(button('导出草稿').hidden, true);
   assert.equal(button('导入方案').disabled, false);
+  await edit('重命名方案…', 'Retained profile');
+  await button('保存').dispatch('click');
+  assert.equal(uploads[1][0], '/api/instances/1/keymap?revision=8');
+  assert.equal(saved.revision, 9);
+  assert.equal(saved.profiles[0].name, 'Retained profile');
   main.close();
   assert.equal(main.closed, true);
 });

@@ -115,7 +115,7 @@ func (m *Manager) List(ctx context.Context) (*ListResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	res := &ListResult{RootInfo: m.rootInfo(), Instances: make([]InstanceInfo, len(insts))}
+	res := &ListResult{RootInfo: m.RootInfo(), Instances: make([]InstanceInfo, len(insts))}
 	// AUTO-MAS asks the running instances one after another; each getprop may take up to statusAdbTimeout, so ask them
 	// all at once (re-registration is serialized per serial inside adb.Client anyway). A private server that is down
 	// is started once here first, not by every getprop at the same time. Its failure shows in the getprops.

@@ -26,6 +26,7 @@ export async function openKeymap(i) {
   let saved;
   try { saved = await api.get(path); } catch (e) { toastError(e); return; }
   let draft = structuredClone(saved);
+  let conflict = false;
   const list = h('select', { class: 'input', 'aria-label': t('方案') });
   const enabled = h('input', { type: 'checkbox' });
   const error = h('div', { class: 'form-error', role: 'alert', hidden: true });
@@ -45,14 +46,17 @@ export async function openKeymap(i) {
   const importBtn = btn('btn', t('导入方案'), () => file.click());
   const exportBtn = btn('btn', t('导出所选方案'), () => run(async () => {
     const res = await api.get(path + '/export?profile=' + encodeURIComponent(draft.activeProfileId), { raw: true });
-    const url = URL.createObjectURL(await res.blob());
-    const a = h('a', { href: url, download: 'profile.modavd-keymap.json' });
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    await download(res, 'profile.modavd-keymap.json');
+  }));
+  const exportDraft = btn('btn', t('导出草稿'), () => run(async () => {
+    const res = await api.post('/api/keymap/draft-export', draft, { raw: true });
+    await download(res, 'draft.modavd-keymap.json');
+    status.textContent = t('已导出草稿。重新加载后可导入为副本。');
   }));
   const save = btn('btn btn-primary', t('保存'), () => run(async () => {
     saved = await api.put(path + '?revision=' + saved.revision, draft);
     draft = structuredClone(saved);
+    conflict = false;
     render(t('已保存。实际生效状态可在模拟器窗口查看。'));
   }));
   const reload = btn('btn', t('重新加载'), () => {
@@ -60,18 +64,24 @@ export async function openKeymap(i) {
     return run(async () => {
       saved = await api.get(path);
       draft = structuredClone(saved);
+      conflict = false;
       render();
     });
   });
   const controls = h('fieldset', { class: 'keymap-profiles', 'aria-label': t('方案') }, list,
     h('div', { class: 'keymap-actions' }, add, duplicate, rename, remove),
     h('label', null, enabled, ' ', t('启用所选方案')), file,
-    h('div', { class: 'keymap-actions' }, importBtn, exportBtn, reload, save));
+    h('div', { class: 'keymap-actions' }, importBtn, exportBtn, exportDraft, reload, save));
   const ctl = openDialog({ title: t('按键映射'), sub: quoted(instance(i), i),
     beforeClose: () => !ctl.busy && canDiscard(),
     body: h('div', { class: 'dlg-body' }, controls, status, error,
       h('p', { class: 'dlg-sub', text: t('运行支持按键映射的 Windows 模拟器后，可在标题栏编辑控件。旧版模拟器需要升级才能使用方案。') })) });
 
+  async function download(response, filename) {
+    const url = URL.createObjectURL(await response.blob());
+    h('a', { href: url, download: filename }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
   function selected() {
     return draft.profiles.find(p => p.id === draft.activeProfileId);
   }
@@ -86,8 +96,13 @@ export async function openKeymap(i) {
     controls.disabled = ctl.busy = true;
     error.hidden = true;
     status.textContent = '';
-    try { await action(); } catch (e) { showError(error, e); }
-    finally { controls.disabled = ctl.busy = false; }
+    try { await action(); } catch (e) {
+      if (e.details?.reason === 'revision_conflict') {
+        conflict = true;
+        updateButtons();
+      }
+      showError(error, e);
+    } finally { controls.disabled = ctl.busy = false; }
   }
   function render(message) {
     list.replaceChildren(h('option', { value: '', text: t('未选择方案') }),
@@ -108,6 +123,7 @@ export async function openKeymap(i) {
     // Export uses the saved profile while keeping the draft active selection.
     exportBtn.disabled = !profile || !saved.profiles.some(p => p.id === profile.id && JSON.stringify(p) === JSON.stringify(profile));
     save.disabled = !changed;
+    exportDraft.hidden = !conflict || !draft.profiles.length;
     status.textContent = message || (changed ? t('有未保存的方案修改。') : '');
   }
   function editProfile(mode) {
@@ -173,6 +189,7 @@ export async function openKeymap(i) {
       if (source.size > 8 * 1024 * 1024) throw new Error(t('方案文件超过 8 MiB'));
       saved = await api.post(path + '/import?revision=' + saved.revision, source);
       draft = structuredClone(saved);
+      conflict = false;
       render(t('已导入方案副本。'));
     });
   };

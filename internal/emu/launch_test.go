@@ -494,10 +494,15 @@ func TestKeymapWindowEnv(t *testing.T) {
 		}
 		return
 	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(r.Dir, "tools", "modavd.exe"), "old root-local CLI")
 	env := m.emulatorEnv(3, r.ShaderCacheDir(), window...)
 	for key, want := range map[string]string{
 		"MODAVD_KEYMAP_DOCUMENT": filepath.Join(avd.Dir(r, 3), "modavd-keymap.json"),
-		"MODAVD_KEYMAP_CLI":      filepath.Join(r.Dir, "tools", "modavd.exe"),
+		"MODAVD_KEYMAP_CLI":      exe,
 		"MODAVD_KEYMAP_INSTANCE": "3",
 		"MODAVD_KEYMAP_ROOT":     r.Dir,
 	} {
