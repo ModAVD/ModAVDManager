@@ -1003,6 +1003,55 @@ func TestOverlayMachineBridgeTaskFirstBoot(t *testing.T) {
 	}
 }
 
+// The caps of a boot without a task hold during a task's first boot (status says online at the setup's 60 s then, and
+// the cover must not stay up over an instance in use), and the overlay's own hard cap too. Once the task speaks for
+// the instance (the first boot set up, the bridge's step, a restart) only the task ends the cover.
+func TestOverlayMachineBridgeTaskFirstBootKeepsTheCaps(t *testing.T) {
+	saved := overlayCapNote
+	overlayCapNote = 3 * time.Second
+	t.Cleanup(func() { overlayCapNote = saved })
+	t0 := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	look := func(s float64, setup bootSetupState, booted bool, task bridgeBootState) overlayIn {
+		return overlayIn{Now: t0.Add(time.Duration(s * float64(time.Second))), QemuFound: true, StartHeld: true,
+			WatchAlive: true, Tracked: true, Answered: true, Booted: booted, Setup: setup, BridgeBoot: &task}
+	}
+	capped := bootSetupState{Ready: true, Unfinished: "ime"}
+
+	om := newOverlayMachine(t0)
+	if o := om.Next(look(30, bootSetupState{Step: "ime", Progress: 60}, true, bridgeBootState{Step: "ime", Done: 640})); o.Release {
+		t.Fatalf("before the cap: %+v", o)
+	}
+	if o := om.Next(look(70, capped, true, bridgeBootState{Step: "ime", Done: 640})); o.Exit || !o.Release || o.Note != "ime" {
+		t.Fatalf("the setup's cap in the task's first boot: %+v", o)
+	}
+	if o := om.Next(look(73.1, capped, true, bridgeBootState{Step: readyStepBoot, Done: 640, SetUp: true})); !o.Exit || o.Reason != "cap" {
+		t.Fatalf("after the note: %+v", o)
+	}
+
+	om = newOverlayMachine(t0)
+	hard := overlayHardCap().Seconds() + 1
+	if o := om.Next(look(10, bootSetupState{}, false, bridgeBootState{Step: "boot", Done: 300})); o.Release || o.Stage != "android" {
+		t.Fatalf("Android booting in the task's first boot: %+v", o)
+	}
+	if o := om.Next(look(hard, bootSetupState{}, false, bridgeBootState{Step: "boot", Done: 400})); !o.Release || o.Note != "android" {
+		t.Fatalf("the hard cap in the task's first boot: %+v", o)
+	}
+
+	for _, task := range []bridgeBootState{
+		{Step: readyStepBoot, Done: 640, SetUp: true},
+		{Step: "bridge", Done: 640, SetUp: true},
+		{Step: "ime", Done: 900, SetUp: true, Restarting: true},
+	} {
+		om = newOverlayMachine(t0)
+		if o := om.Next(look(70, capped, true, task)); o.Release || o.Exit || o.Note != "" {
+			t.Errorf("task %+v past the setup's cap: %+v, want the cover held", task, o)
+		}
+		if o := om.Next(look(hard, bootSetupState{}, false, task)); o.Release || o.Exit {
+			t.Errorf("task %+v past the hard cap: %+v, want the cover held", task, o)
+		}
+	}
+}
+
 func TestOverlayMachineLifecycle(t *testing.T) {
 	t0 := time.Date(2026, 11, 27, 22, 0, 0, 0, time.UTC)
 	om := newOverlayMachine(t0)

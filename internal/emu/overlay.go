@@ -1088,8 +1088,10 @@ func (om *overlayMachine) Next(in overlayIn) overlayOut {
 	}
 	// The bridge's startup task (bridgeboot.go): the bar is the task's, and only the task ends the cover. The stage is
 	// the task's own for what the instance cannot show (the bridge's step, the boots after a restart); during the first
-	// boot it is what the instance shows, as without a task.
-	if task := in.BridgeBoot; task != nil && in.Now.Sub(om.started) < 2*overlayHardCap()+bridgeScriptTimeout {
+	// boot it is what the instance shows, as without a task. Until the task speaks for the instance (its first boot set
+	// up, a restart), the caps of a boot without a task still give the windows back: status says online then.
+	if task := in.BridgeBoot; task != nil && in.Now.Sub(om.started) < 2*overlayHardCap()+bridgeScriptTimeout &&
+		(restarting || task.SetUp || task.Step == "bridge" || !overlayCapPassed(in, om.started)) {
 		out.Percent, out.Restarting = float64(task.Done)/progressTotal, restarting
 		if restarting || task.Step == "bridge" {
 			out.Stage = task.Step
@@ -1123,6 +1125,13 @@ func (om *overlayMachine) Next(in overlayIn) overlayOut {
 	}
 	om.lastStage = out.Stage
 	return out
+}
+
+// overlayCapPassed: the look is past a cap of the boot (Next's switch below): the setup's 60 s (Setup.Unfinished
+// names the step), or the overlay's own hard cap while the instance is not set up.
+func overlayCapPassed(in overlayIn, started time.Time) bool {
+	ready := in.Booted && in.Setup.Ready
+	return ready && in.Setup.Unfinished != "" || !ready && in.Now.Sub(started) >= overlayHardCap()
 }
 
 // bridgeTaskStage is the stage of a look during a bridge task's first boot, by the rules without a task: launch,

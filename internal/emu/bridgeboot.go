@@ -109,21 +109,26 @@ func (b *bridgeBoot) restart() error {
 	if b == nil {
 		return nil
 	}
-	if b.lock == nil {
-		l, ok, err := b.m.tryOperationLock(b.i, bridgeBootLock)
+	l := b.lock
+	if l == nil {
+		var ok bool
+		var err error
+		if l, ok, err = b.m.tryOperationLock(b.i, bridgeBootLock); err != nil {
+			return err
+		} else if !ok {
+			return b.stopped()
+		}
+	}
+	if _, running, err := b.m.qemuOf(b.i); err != nil || !running {
+		if b.lock == nil {
+			l.Unlock() // taken just now: a task that does not restart does not keep it (a stop is not busy meanwhile)
+		}
 		if err != nil {
 			return err
 		}
-		if !ok {
-			return b.stopped()
-		}
-		b.lock = l
-	}
-	if _, running, err := b.m.qemuOf(b.i); err != nil {
-		return err
-	} else if !running {
 		return b.stopped()
 	}
+	b.lock = l
 	b.state.SetUp, b.state.Restarting = true, true
 	// the first quarter of what is left is the bridge's (its script and the shutdown), the rest the next boot's
 	b.from = b.state.Done + (progressTotal-1-b.state.Done)/4

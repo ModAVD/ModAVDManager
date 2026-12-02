@@ -129,6 +129,14 @@ func TestStopDuringBridgeTaskBeforeRestart(t *testing.T) {
 		if state, ok := m.readBridgeBoot(index); !ok || state.Restarting {
 			t.Errorf("force=%v: task state after the refused restart: %+v %v", force, state, ok)
 		}
+		// the refused restart keeps no lock, and a task that is not restarting is no stop target without qemu (a manager
+		// update does not wait on it)
+		if m.lockHeld(index, bridgeBootLock) {
+			t.Errorf("force=%v: the refused restart kept the restart lock", force)
+		}
+		if targets, err := m.StopTargets(context.Background()); err != nil || len(targets) != 0 {
+			t.Errorf("force=%v: stop targets with the task's first boot stopped: %v, err=%v", force, targets, err)
+		}
 		release()
 		if m.lockHeld(index, bridgeBootLock) || m.lockHeld(index, bridgeTaskLock) {
 			t.Errorf("force=%v: a lock outlived the task", force)
@@ -364,6 +372,17 @@ func TestBridgeTaskProgressIsOneBar(t *testing.T) {
 		}
 		task.finish(&StartResult{TotalSeconds: 1}, nil)
 		check(t, seen)
+		release()
+	})
+
+	t.Run("a step that says 100 is not the task's end", func(t *testing.T) {
+		var seen []Progress
+		task, release := holdBridgeTask(t, m, index, bridgeBootState{Step: "launch"})
+		task.forward = func(p Progress) { seen = append(seen, p) }
+		task.progress(Progress{Step: readyStepSDCard, Done: progressTotal, Total: progressTotal})
+		if len(seen) != 1 || seen[0].Done != progressTotal-1 || seen[0].Step != readyStepSDCard {
+			t.Errorf("events %+v, want %s held at %d", seen, readyStepSDCard, progressTotal-1)
+		}
 		release()
 	})
 
