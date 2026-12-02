@@ -375,7 +375,7 @@ func reopen(r *root.Root, noWindow, chromeWindow bool, log *logx.Logger, id upda
 		return 0
 	}
 	log.Infof("管理器已在运行（%s），重新打开窗口", st.URL)
-	launch := ui.LaunchWindow
+	launch := func(url string) (*ui.Window, error) { return ui.LaunchWindow(r.Dir, url) }
 	if chromeWindow {
 		launch = ui.LaunchChromeWindow
 	}

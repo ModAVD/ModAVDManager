@@ -1081,5 +1081,11 @@
   "实例 %d 的%s": "Instance %d: %s",
   "实例 %d 的%s，已写入 config.ini": "Instance %d: %s, written to config.ini",
   "实例 %d 的帧率没能调整到 15 / 30 / 60 中的一档（config.ini 里是 %d），这次照原样开机: %v": "Instance %d: could not change the frame rate to one of 15 / 30 / 60 (config.ini has %d); starting with it unchanged this time: %v",
-  "已保留 meta-overlayfs，因为可能还有其他模块数据，或无法确认文件归属。处理后可重试彻底移除。": "Kept meta-overlayfs because it may contain other module data or ModAVD could not verify ownership. You can retry the complete removal after resolving this."
+  "已保留 meta-overlayfs，因为可能还有其他模块数据，或无法确认文件归属。处理后可重试彻底移除。": "Kept meta-overlayfs because it may contain other module data or ModAVD could not verify ownership. You can retry the complete removal after resolving this.",
+  "实例 %d 已关掉系统流量提醒和流量上限（应用通知照常）": "Instance %d: the system's data warning and data limit turned off (app notifications still show)",
+  "实例 %d 已关掉系统流量提醒和流量上限（应用通知照常；运营商配置第 %d 轮读回，等了 %d 秒）": "Instance %d: the system's data warning and data limit turned off (app notifications still show; carrier config read back in round %d, after %d s)",
+  "实例 %d 已关掉系统流量提醒和流量上限（应用通知照常；SIM 状态一直是 %s，按运营商配置读回判的，等了 %d 秒）": "Instance %d: the system's data warning and data limit turned off (app notifications still show; the SIM state stayed %s, judged by the carrier config read-back, after %d s)",
+  "实例 %d 没关掉系统流量提醒和流量上限（下次开机重试）: %s": "Instance %d: could not turn off the system's data warning and data limit (will retry at the next boot): %s",
+  "实例 %d 系统流量提醒和流量上限已关，但结果没写进 mas-avd.json，下次开机再做一次: %v": "Instance %d: the system's data warning and data limit are off, but the result was not written to mas-avd.json; doing it once more at the next boot: %v",
+  "推送 %s 失败": "Failed to push %s"
 }

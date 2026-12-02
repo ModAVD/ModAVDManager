@@ -447,9 +447,8 @@ const (
 	eruptionQuantum = 33 * time.Millisecond
 )
 
-func (l *CharacterLayer) Draw(dst *image.RGBA, st State) {
+func (l *CharacterLayer) Draw(dst *image.RGBA, lay Layout, st State) {
 	b := dst.Bounds()
-	lay := LayoutFor(b.Dx(), b.Dy())
 	n := lay.AvatarSize
 	if n < 16 {
 		return
@@ -582,11 +581,11 @@ func (l *CharacterLayer) blend(imgs []*image.RGBA, i int, f float64) *image.RGBA
 // NewScreen is the boot screen: the brand's dark background, the character with the screen she holds, the bar, the
 // percentage and the step line. When the artwork cannot be read (it is embedded, so only a broken build) the picture is the
 // background and the bar.
-func NewScreen() *Stack {
+func NewScreen(portrait bool) *Stack {
 	layers := []Layer{RadialLayer{}}
 	if a, err := LoadArt(); err == nil {
 		layers = append(layers, NewCharacterLayer(a))
 	}
 	layers = append(layers, BarLayer{})
-	return &Stack{Layers: layers, Lines: Lines}
+	return &Stack{Layers: layers, Lines: Lines, portrait: portrait}
 }

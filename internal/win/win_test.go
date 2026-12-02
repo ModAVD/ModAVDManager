@@ -1125,7 +1125,7 @@ func TestSetEmulatorWindowsVisible(t *testing.T) {
 	suffix := fmt.Sprint("ModavdTest", self)
 	main, tool := "Qt5QWindowIcon"+suffix, "Qt5QWindowToolSaveBits"+suffix
 	w := testWindows(t, []testWindow{
-		{class: main, title: "方舟"},                                     // main window, new title: touched
+		{class: main, title: "Emulator"},                               // transient Qt title, before the instance name
 		{class: tool, title: "Emulator", owned: true},                  // toolbar: touched
 		{class: main, title: "APK Installer", owned: true},             // owned by the main window
 		{class: main, title: "Extended Controls - mas_7:20070"},        // upstream's other window
@@ -1133,6 +1133,9 @@ func TestSetEmulatorWindowsVisible(t *testing.T) {
 		{class: "Qt5ScreenChangeObserverWindow" + suffix, title: "方舟"}, // a Qt helper window
 		{class: "ModavdTestWindow" + suffix, title: "Emulator"},        // not a Qt window
 	})
+	if IsEmulatorToolbar(w[0]) || !IsEmulatorToolbar(w[1]) {
+		t.Fatal("main window and toolbar have the same caption but different Qt window types")
+	}
 	visible := func(h uintptr) bool { r, _, _ := procIsWindowVisible.Call(h); return r != 0 }
 	for i, h := range w {
 		if !visible(h) {

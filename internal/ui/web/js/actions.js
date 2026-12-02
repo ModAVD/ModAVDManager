@@ -179,6 +179,7 @@ export const ksuModuleRemove = (i, id) => run(i, 'ksu-modules/remove', { id });
 export const gles32 = (i, action, onErr) => run(i, 'gles32-' + action, {}, onErr);
 
 export const cancelJob = safe(async (id) => onJob(await api.post(`/api/jobs/${encodeURIComponent(id)}/cancel`)));
+export const openHomepage = safe(() => api.post('/api/open', { what: 'homepage' }));
 export const openFolder = safe((what, index) => api.post('/api/open', index == null ? { what } : { what, index }));
 export const input = safe((i, body) => api.post(`/api/instances/${i}/input`, body));
 

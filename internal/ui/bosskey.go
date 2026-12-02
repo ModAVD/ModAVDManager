@@ -250,7 +250,7 @@ func (s *server) onTrayClick() {
 	}
 }
 
-// onTrayDoubleClick toggles every manager Edge window, or opens one when none exists.
+// onTrayDoubleClick toggles this root's manager Edge windows, or opens one when none exists.
 func (s *server) onTrayDoubleClick() { s.trayManagerWindow(true) }
 
 // onTrayOpen restores existing manager windows before opening a new one.
@@ -281,7 +281,7 @@ func (s *server) onTrayExit() {
 	})
 }
 
-// stopTray, when the manager exits: every hidden window is shown first (nothing would be left to bring it back),
+// stopTray, when the manager exits: this root's hidden windows are shown first (nothing would be left to bring them back),
 // then the keys are released and the icon removed.
 func (s *server) stopTray() {
 	if s.tray == nil {

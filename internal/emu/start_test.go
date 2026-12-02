@@ -4,14 +4,18 @@ package emu
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"modavd/internal/adb"
 	"modavd/internal/errs"
@@ -361,19 +365,160 @@ func TestQemuAfterSetup(t *testing.T) {
 		t.Fatal("cannot read our own process")
 	}
 	other := win.Process{PID: 99, Created: 1}
-	if p, gone := qemuAfterSetup(other, self, true); gone || p != self {
-		t.Errorf("found now: %+v %v", p, gone)
+	if p, gone := qemuAfterSetup(other, self, true); !gone || p != other {
+		t.Errorf("different process: %+v %v", p, gone)
+	}
+	if p, gone := qemuAfterSetup(win.Process{}, self, true); gone || p != self {
+		t.Errorf("first identified by the later scan: %+v %v", p, gone)
 	}
 	if p, gone := qemuAfterSetup(self, win.Process{}, false); gone || p != self {
 		t.Errorf("snapshot missed a live one: %+v %v", p, gone)
 	}
 	reused := self
 	reused.Created++ // our PID with another creation time: that process has exited
+	if p, gone := qemuAfterSetup(reused, self, true); !gone || p != reused {
+		t.Errorf("reused PID: %+v %v", p, gone)
+	}
 	if p, gone := qemuAfterSetup(reused, win.Process{}, false); !gone || p != reused {
 		t.Errorf("exited: %+v %v", p, gone)
 	}
 	if _, gone := qemuAfterSetup(win.Process{}, win.Process{}, false); !gone {
 		t.Error("no process at all is not gone")
+	}
+}
+
+func TestStartStopsWhenQemuExitsDuringSetup(t *testing.T) {
+	testStartInterrupted(t, false)
+}
+
+func TestStartCancelsOnWindowClose(t *testing.T) {
+	testStartInterrupted(t, true)
+}
+
+func testStartInterrupted(t *testing.T, closing bool) {
+	steps := []string{"vulkan_fix", "sdcard"}
+	if closing {
+		steps = append(steps, "boot-probe")
+	}
+	for _, step := range steps {
+		t.Run(step, func(t *testing.T) {
+			s := newStartRun(t)
+			s.owedMarker()
+			t.Setenv(fakeAdbSdcardFailEnv, "1")
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			// The fake adb can still report a booted Android while the real
+			// process exits or its window has requested shutdown.
+			interrupt := s.q.Kill
+			wantCode := errs.LaunchFailed
+			if closing {
+				interrupt = testBootCloseEvent(t, s.q)
+				wantCode = errs.Canceled
+			}
+			stopped := make(chan time.Time, 1)
+			stop := sync.OnceFunc(func() {
+				stopped <- time.Now()
+				if err := interrupt(); err != nil {
+					t.Errorf("interrupt test boot: %v", err)
+				}
+			})
+			if step == "boot-probe" {
+				saved := waitBootProbe
+				t.Cleanup(func() { waitBootProbe = saved })
+				waitBootProbe = func(_ *Manager, ctx context.Context, _ int, _ time.Duration, _ bool) (bool, bool) {
+					stop()
+					<-ctx.Done()
+					return true, true
+				}
+			}
+			if step == "sdcard" {
+				go func() {
+					for sleepOrDone(ctx, 20*time.Millisecond) {
+						rec, ok := s.m.readReady(s.i)
+						if ok && rec.Step == step {
+							stop()
+							return
+						}
+					}
+				}()
+			}
+			result, err := s.m.Start(ctx, s.i, StartOptions{NoBridge: true, Progress: func(p Progress) {
+				if step != "sdcard" && p.Step == step {
+					stop()
+				}
+			}})
+			if result != nil || errs.CodeOf(err) != wantCode {
+				t.Fatalf("interrupted start: result %+v, error %v, want %s", result, err, wantCode)
+			}
+			if closing && !s.q.Alive() {
+				t.Fatal("cancelled only after QEMU exited")
+			}
+			select {
+			case when := <-stopped:
+				if elapsed := time.Since(when); elapsed > 5*time.Second {
+					t.Errorf("start kept waiting for %s after exit", elapsed)
+				}
+			default:
+				t.Fatal("start failed before the test ended QEMU")
+			}
+			if rec, ok := s.m.readReady(s.i); ok && rec.Done {
+				t.Error("marked the exited boot as ready")
+			}
+			if _, ok := s.m.readBootRecord(s.i); ok {
+				t.Error("recorded setup completion for the exited QEMU")
+			}
+		})
+	}
+}
+
+func TestWindowCloseAfterReadyLeavesStartComplete(t *testing.T) {
+	s := newStartRun(t)
+	s.owedMarker()
+	signalClosing := testBootCloseEvent(t, s.q)
+	save := readyWrite
+	withVar(t, &readyWrite, func(path string, data []byte, tag string) error {
+		if err := save(path, data, tag); err != nil {
+			return err
+		}
+		var rec readyRecord
+		if err := json.Unmarshal(data, &rec); err != nil {
+			return err
+		}
+		if rec.Done {
+			return signalClosing()
+		}
+		return nil
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	result, err := s.m.Start(ctx, s.i, StartOptions{NoBridge: true})
+	if err != nil || result == nil || !bootWindowClosing(s.q) {
+		t.Fatalf("window closed after ready: result %+v, error %v", result, err)
+	}
+}
+
+func testBootCloseEvent(t *testing.T, q win.Process) func() error {
+	t.Helper()
+	api := syscall.NewLazyDLL("kernel32.dll")
+	name, _ := syscall.UTF16PtrFromString(fmt.Sprintf("Local\\ModAVD.BootClosing.%d.%d", q.PID, q.Created))
+	event, _, err := api.NewProc("CreateEventW").Call(0, 1, 0, uintptr(unsafe.Pointer(name)))
+	if event == 0 {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.CloseHandle(syscall.Handle(event)) })
+	if bootWindowClosing(q) {
+		t.Fatal("unsignaled close event cancelled the boot")
+	}
+	return func() error {
+		if ok, _, err := api.NewProc("SetEvent").Call(event); ok == 0 {
+			return err
+		}
+		other := q
+		other.Created++
+		if bootWindowClosing(other) {
+			return errors.New("close event matched another creation time")
+		}
+		return nil
 	}
 }
 
@@ -577,6 +722,47 @@ func TestWaitBootAdoptedGone(t *testing.T) {
 	_, err = m.waitBoot(context.Background(), 3, 10*time.Second, nil, &q, "", &progressor{}, nil, &stopSeen, nil)
 	if !errors.Is(err, errAdoptedGone) || !stopSeen {
 		t.Fatalf("adopted qemu gone during a stop: %v, stopSeen %v", err, stopSeen)
+	}
+	bootAdbFakes(t, live, true)
+	_, err = m.waitBoot(context.Background(), 3, time.Second, nil, &q, "", &progressor{}, func(win.Process) {
+		t.Error("the old boot took over the replacement QEMU")
+	}, nil, nil)
+	if !errors.Is(err, errAdoptedGone) {
+		t.Fatalf("replaced QEMU: %v", err)
+	}
+}
+
+func TestWaitBootSeesStopDuringAdbProbe(t *testing.T) {
+	m, _ := opsTestManager(t)
+	q, kill := startSleeper(t)
+	var stop *win.FileLock
+	withVar(t, &waitBootFindQemu, func(*Manager, int) (win.Process, bool, error) {
+		if stop != nil {
+			stop.Unlock()
+			stop = nil
+			return win.Process{}, false, nil
+		}
+		return q, true, nil
+	})
+	withVar(t, &waitBootProbe, func(*Manager, context.Context, int, time.Duration, bool) (bool, bool) {
+		var ok bool
+		var err error
+		stop, ok, err = win.TryLock(m.lockPath(3, "stop"))
+		if err != nil || !ok {
+			t.Fatalf("stop lock: %v, %v", ok, err)
+		}
+		kill()
+		return false, false
+	})
+	defer func() {
+		if stop != nil {
+			stop.Unlock()
+		}
+	}()
+	stopSeen := false
+	_, err := m.waitBoot(context.Background(), 3, 10*time.Second, nil, &q, "", &progressor{}, nil, &stopSeen, nil)
+	if !stopSeen || !errors.Is(err, errAdoptedGone) {
+		t.Fatalf("stop during probe: stopSeen=%v, err=%v", stopSeen, err)
 	}
 }
 

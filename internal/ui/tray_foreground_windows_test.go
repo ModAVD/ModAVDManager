@@ -195,7 +195,9 @@ func TestTrayManagerForegroundPermissions(t *testing.T) {
 		command("take")
 		wait("broker foreground", func() bool { return foregroundProbeSnapshot("", false, 0).Foreground == brokerWindow })
 	}
-	window, err := LaunchWindow("about:blank#modavd-foreground-probe")
+	h, fake := trayHarness(t)
+	profile := edgeProfileDir(h.s.root.Dir)
+	window, err := LaunchWindow(h.s.root.Dir, "about:blank#modavd-foreground-probe")
 	if err != nil || !window.Edge {
 		t.Fatalf("Edge launch: %v", err)
 	}
@@ -204,7 +206,7 @@ func TestTrayManagerForegroundPermissions(t *testing.T) {
 	defer func() {
 		until := time.Now().Add(10 * time.Second)
 		for {
-			ws, e := win.EdgeProfileWindows(EdgeProfileDir())
+			ws, e := win.EdgeProfileWindows(profile)
 			if e != nil {
 				t.Error(e)
 			} else {
@@ -228,11 +230,11 @@ func TestTrayManagerForegroundPermissions(t *testing.T) {
 			}
 			time.Sleep(50 * time.Millisecond)
 		}
-		removeProfile(t, EdgeProfileDir()) // wait for this test profile's crash-reporting file handles too
+		removeProfile(t, profile) // wait for this test profile's crash-reporting file handles too
 	}()
 	var windows []win.EdgeWindow
 	wait("one Edge app", func() bool {
-		windows, err = win.EdgeProfileWindows(EdgeProfileDir())
+		windows, err = win.EdgeProfileWindows(profile)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -284,9 +286,7 @@ func TestTrayManagerForegroundPermissions(t *testing.T) {
 		allow.Call(uintptr(brokerPID))
 		take()
 	}
-	h, fake := trayHarness(t)
 	h.s.base = "http://127.0.0.1:33431/"
-	h.s.managerWindows = changeManagerWindows
 	events := fake.ev
 	barrier := make(chan struct{}, 8)
 	tray, err := win.StartTray(win.TrayOptions{NoIcon: true, Events: win.TrayEvents{
