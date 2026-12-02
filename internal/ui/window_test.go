@@ -246,6 +246,7 @@ func TestRemoveOldEdgeProfilesOnlyThoseFolders(t *testing.T) {
 	old, shared := filepath.Join(appData, oldEdgeProfile), filepath.Join(appData, oldSharedEdgeProfile)
 	fakeOldProfile(t, old)
 	fakeOldProfile(t, shared)
+	setAge(t, shared, orphanEdgeProfileAge+24*time.Hour) // the shared one goes only when unused for 30 days
 	own := filepath.Base(edgeProfileDirIn(appData, rootDir))
 	keep := []string{own + `\Default\Preferences`, own + `\Local State`, "ui-46fbca8bcf6316d5.json",
 		"ui-46fbca8bcf6316d5.lock", "update-settings.json", `ui-edge-backup\Local State`, `ui-edge.old\Local State`,
@@ -308,6 +309,8 @@ func TestRemoveOldEdgeProfileInUse(t *testing.T) {
 				old := filepath.Join(appData, name)
 				fakeOldProfile(t, old)
 				release := holdOpen(t, filepath.Join(old, c.file), c.lockfile)
+				// unused for 30 days as far as the change times tell, so only the lockfile or open file keeps it
+				setAge(t, old, orphanEdgeProfileAge+24*time.Hour)
 				var logs logLines
 				removeOldEdgeProfiles(appData, testutil.TempDir(t), logs.logger())
 				requireOldProfile(t, old)
@@ -318,6 +321,7 @@ func TestRemoveOldEdgeProfileInUse(t *testing.T) {
 					t.Errorf("log: %s", m)
 				}
 				release()
+				setAge(t, old, orphanEdgeProfileAge+24*time.Hour) // the lockfile going changed the folder
 				removeOldEdgeProfiles(appData, testutil.TempDir(t), logs.logger())
 				if exists(old) || exists(old+".deleting") {
 					t.Errorf("after Edge exited: old %v, being deleted %v", exists(old), exists(old+".deleting"))
@@ -349,6 +353,79 @@ func TestRemoveOldEdgeProfileLeftover(t *testing.T) {
 				t.Error("leftover not deleted on the next start")
 			}
 		})
+	}
+}
+
+// The shared ui-edge2 that Edge used in the last 30 days stays (an older manager of a root not yet updated may still
+// open it); once unused for longer it goes, unless an Edge holds its lockfile. ui-edge goes whatever its age.
+func TestRemoveSharedEdgeProfileAge(t *testing.T) {
+	month := orphanEdgeProfileAge + 24*time.Hour
+	for _, c := range []struct {
+		name  string
+		age   time.Duration
+		fresh string // file changed just now, the rest month ago; "" for none
+		keep  bool
+	}{
+		{"just used", 0, "", true},
+		{"used 29 days ago", orphanEdgeProfileAge - 24*time.Hour, "", true},
+		{"Local State rewritten just now", month, "Local State", true},
+		{"unused for 31 days", month, "", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			appData := testutil.TempDir(t)
+			old, shared := filepath.Join(appData, oldEdgeProfile), filepath.Join(appData, oldSharedEdgeProfile)
+			fakeOldProfile(t, old) // just used, still deleted
+			fakeOldProfile(t, shared)
+			trash := shared + ".deleting" // a deletion cut short is finished either way
+			fakeOldProfile(t, trash)
+			setAge(t, shared, c.age)
+			if c.fresh != "" {
+				now := time.Now()
+				if err := os.Chtimes(filepath.Join(shared, c.fresh), now, now); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var logs logLines
+			removeOldEdgeProfiles(appData, testutil.TempDir(t), logs.logger())
+			if exists(old) {
+				t.Error("ui-edge left")
+			}
+			if exists(trash) {
+				t.Error("ui-edge2.deleting left")
+			}
+			m := logs.text()
+			if c.keep {
+				requireOldProfile(t, shared)
+				if want := "旧版共用的 Edge 配置 " + shared + " 30 天内还用过"; !strings.Contains(m, want) {
+					t.Errorf("log lacks %q:\n%s", want, m)
+				}
+				return
+			}
+			if exists(shared) {
+				t.Error("ui-edge2 unused for 31 days left")
+			}
+			if want := "删掉了旧版管理器共用的 Edge 配置 " + shared; !strings.Contains(m, want) {
+				t.Errorf("log lacks %q:\n%s", want, m)
+			}
+		})
+	}
+	// unused for 31 days but an Edge holds the lockfile: skipped, deleted once it lets go
+	appData := testutil.TempDir(t)
+	shared := filepath.Join(appData, oldSharedEdgeProfile)
+	fakeOldProfile(t, shared)
+	release := holdOpen(t, filepath.Join(shared, "lockfile"), true)
+	setAge(t, shared, month)
+	var logs logLines
+	removeOldEdgeProfiles(appData, testutil.TempDir(t), logs.logger())
+	requireOldProfile(t, shared)
+	if m := logs.text(); !strings.Contains(m, "旧版管理器的 Edge 配置 "+shared+" 还在用") {
+		t.Errorf("log: %s", m)
+	}
+	release()
+	setAge(t, shared, month)
+	removeOldEdgeProfiles(appData, testutil.TempDir(t), logs.logger())
+	if exists(shared) || exists(shared+".deleting") {
+		t.Errorf("after Edge exited: %v, being deleted %v", exists(shared), exists(shared+".deleting"))
 	}
 }
 

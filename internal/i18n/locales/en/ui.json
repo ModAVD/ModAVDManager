@@ -187,6 +187,7 @@
   "文件 %d": "File %d",
   "新建": "creating",
   "新版交给命令行去换，管理器退出": "The new version is installed by the command line; the manager exits",
+  "旧版共用的 Edge 配置 %s 30 天内还用过（可能还有旧版管理器在用），先不删": "The Edge profile %s that older managers shared was used in the last 30 days (an older manager may still use it); not deleting it yet",
   "旧版管理器的 Edge 配置 %s 还在用（还开着旧版管理器？），下次打开时再删": "The old manager's Edge profile %s is still in use (is the old manager still open?); will delete it the next time the manager opens",
   "旧版管理器的 Edge 配置 %s 还在用，下次打开时再删: %v": "The old manager's Edge profile %s is still in use; will delete it the next time the manager opens: %v",
   "最近一次经代理的连接没成功：%v（这台电脑上能连到代理）": "The last connection through the proxy failed: %v (the proxy is reachable from this computer)",

@@ -120,17 +120,32 @@ var orphanProfileLog = profileLog{
 
 // removeOldEdgeProfiles runs after the manager window of rootDir opened. It deletes the profiles no manager uses any
 // more: ui-edge (managers up to 0.3.0; it may hold copies of the user's favourites, history and passwords that sync
-// brought in), the shared ui-edge2 (before profiles were split per root), and the profiles of roots that are gone
-// (see removeOrphanEdgeProfiles). Failures are only logged; the next start tries again.
+// brought in), the shared ui-edge2 (before profiles were split per root; see removeSharedEdgeProfile), and the profiles
+// of roots that are gone (see removeOrphanEdgeProfiles). Failures are only logged; the next start tries again.
 func removeOldEdgeProfiles(appData, rootDir string, log *logx.Logger) {
 	if removeEdgeProfile(filepath.Join(appData, oldEdgeProfile), oldProfileLog, log) {
 		log.Infof("删掉了旧版管理器的 Edge 配置 %s（里面是以前同步进去的收藏夹、历史、密码的副本）",
 			filepath.Join(appData, oldEdgeProfile))
 	}
-	if removeEdgeProfile(filepath.Join(appData, oldSharedEdgeProfile), oldProfileLog, log) {
-		log.Infof("删掉了旧版管理器共用的 Edge 配置 %s", filepath.Join(appData, oldSharedEdgeProfile))
+	now := time.Now()
+	removeSharedEdgeProfile(appData, now, log)
+	removeOrphanEdgeProfiles(appData, host.ManagerRootKey(rootDir), now, log)
+}
+
+// removeSharedEdgeProfile deletes appData\ui-edge2 only once Edge has not used it for orphanEdgeProfileAge: managers
+// of roots not yet updated on this computer still open their window on it, and deleting it each time such a window is
+// closed would lose their theme and view and have Edge download its components again. Deletion is that of
+// removeEdgeProfile (a profile in use stays); a ui-edge2.deleting left by a deletion cut short is finished at once.
+func removeSharedEdgeProfile(appData string, now time.Time, log *logx.Logger) {
+	dir := filepath.Join(appData, oldSharedEdgeProfile)
+	if st, err := os.Lstat(dir); err == nil && plainDir(st) && now.Sub(edgeProfileUsed(dir)) < orphanEdgeProfileAge {
+		removePlainDir(dir+".deleting", log)
+		log.Infof("旧版共用的 Edge 配置 %s 30 天内还用过（可能还有旧版管理器在用），先不删", dir)
+		return
 	}
-	removeOrphanEdgeProfiles(appData, host.ManagerRootKey(rootDir), time.Now(), log)
+	if removeEdgeProfile(dir, oldProfileLog, log) {
+		log.Infof("删掉了旧版管理器共用的 Edge 配置 %s", dir)
+	}
 }
 
 // removeEdgeProfile deletes the Edge profile dir and nothing else; true when it deleted one. It leaves the folder
