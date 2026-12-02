@@ -400,9 +400,8 @@ func (m *Manager) installBridge(ctx context.Context, i int, opt StartOptions, re
 			// Piggyback the bundled guest installer (InstallerX-Revived) onto the same writable pass and cold boot.
 			if changed, ierr := installerXInstallHook(mm, ctx, i); ierr != nil {
 				if errors.Is(ierr, errInstallerXUnsafe) {
-					mm.Log.Warnf("实例 %d 应用安装器回滚后状态异常，跳过本次冷启动: %v；%s", i, ierr,
-						bridgeUpdateRecovery(i, bridgeMarker(m.Root, i), run.LogFile))
-					break
+					mm.Log.Warnf("实例 %d 应用安装器部署未能确认安全: %v", i, ierr)
+					return res, installerXRecoveryError(i, "true", ierr)
 				}
 				mm.Log.Warnf("实例 %d 没装上应用安装器 InstallerX-Revived，下次开机再试: %v", i, ierr)
 			} else if changed {
@@ -477,8 +476,12 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 		if b.detail != "" {
 			detail = "（" + b.detail + "）"
 		}
-		mm.Log.Warnf("实例 %d 的执行桥文件和根目录里的载荷不一样，但%s%s；更新要冷启动一次，这次先不更新，"+
-			"下次由 modavd 或管理器开机时再更新", i, b.what, detail)
+		if bridgeStale {
+			mm.Log.Warnf("实例 %d 的执行桥文件和根目录里的载荷不一样，但%s%s；更新要冷启动一次，这次先不更新，"+
+				"下次由 modavd 或管理器开机时再更新", i, b.what, detail)
+		} else {
+			mm.Log.Warnf("实例 %d 的应用安装器需要更新，但%s%s；下次由 modavd 或管理器开机时再更新", i, b.what, detail)
+		}
 		res.Warnings = append(res.Warnings, col.Messages()...)
 		return res, nil
 	}
@@ -510,10 +513,8 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 		changed, ierr := installerXInstallHook(mm, ctx, i)
 		if ierr != nil {
 			if errors.Is(ierr, errInstallerXUnsafe) {
-				mm.Log.Warnf("实例 %d 应用安装器回滚后状态异常，跳过本次冷启动: %v；%s", i, ierr,
-					bridgeUpdateRecovery(i, bridgeMarker(m.Root, i), logFile))
-				res.Warnings = append(res.Warnings, col.Messages()...)
-				return res, nil
+				mm.Log.Warnf("实例 %d 应用安装器部署未能确认安全: %v", i, ierr)
+				return res, installerXRecoveryError(i, "true", ierr)
 			}
 			mm.Log.Warnf("实例 %d 没装上应用安装器 InstallerX-Revived，下次开机再试: %v", i, ierr)
 		} else if changed {
@@ -575,6 +576,9 @@ func (m *Manager) bridgeUpdateBlocked(ctx context.Context, i int) (mountBlocker,
 
 // bridgeRestart shuts instance i down and boots it cold, without the bridge step (the caller does that).
 func (m *Manager) bridgeRestart(ctx context.Context, i int, opt StartOptions) (*StartResult, error) {
+	if err := m.installerXPendingError(i); err != nil {
+		return nil, err
+	}
 	sr, err := m.Stop(ctx, i, StopOptions{creating: opt.creating})
 	if err != nil {
 		return nil, err
@@ -640,8 +644,11 @@ func (m *Manager) Bridge(ctx context.Context, i int, action string) (*BridgeResu
 	if err != nil {
 		return nil, err
 	}
-	if err := m.notCreated(i, "不能装卸执行桥"); err != nil {
-		return nil, err
+	installerRecovery := action == "recover-installer" || action == keepStockInstallerAction
+	if !installerRecovery {
+		if err := m.notCreated(i, "不能装卸执行桥"); err != nil {
+			return nil, err
+		}
 	}
 	if !bridgeGuestSupported(in.Config) {
 		if action == "uninstall" {
@@ -668,6 +675,14 @@ func (m *Manager) Bridge(ctx context.Context, i int, action string) (*BridgeResu
 	p, wasRunning, err := bridgeFindQemu(m, i)
 	if err != nil {
 		return nil, err
+	}
+	if installerRecovery {
+		return m.recoverGuestInstaller(ctx, i, res, wasRunning)
+	}
+	if action != "verify" {
+		if err := m.installerXPendingError(i); err != nil {
+			return nil, err
+		}
 	}
 	windowed := false // how the cold boots below come back
 	if wasRunning {
@@ -715,7 +730,19 @@ func (m *Manager) Bridge(ctx context.Context, i int, action string) (*BridgeResu
 			if err != nil {
 				return res, err
 			}
-			if run.Code == 0 && !strings.Contains(run.Last, "什么都没改") {
+			needRestart := run.Code == 0 && !strings.Contains(run.Last, "什么都没改")
+			if run.Code == 0 && installerXOutdatedHook(m, ctx, i) {
+				changed, ierr := installerXInstallHook(m, ctx, i)
+				if errors.Is(ierr, errInstallerXUnsafe) {
+					m.Log.Warnf("实例 %d 应用安装器部署未能确认安全: %v", i, ierr)
+					return res, installerXRecoveryError(i, "true", ierr)
+				}
+				if ierr != nil {
+					res.Warnings = append(res.Warnings, fmt.Sprintf("实例 %d 没装上应用安装器 InstallerX-Revived，下次开机再试: %v", i, ierr))
+				}
+				needRestart = needRestart || changed
+			}
+			if needRestart {
 				sr, err := m.bridgeRestart(ctx, i, StartOptions{Window: windowed})
 				if err != nil {
 					return res, err
@@ -813,7 +840,7 @@ func (m *Manager) Bridge(ctx context.Context, i int, action string) (*BridgeResu
 		}
 		return res, nil
 	}
-	return nil, errs.Newf(errs.Usage, "只能是 install、uninstall 或 verify，收到「%s」", action)
+	return nil, errs.Newf(errs.Usage, "只能是 install、uninstall、verify、recover-installer 或 keep-stock-installer，收到「%s」", action)
 }
 
 func markerExists(path string) bool {

@@ -12,6 +12,7 @@ import { runCheck, openFeedback, openComponents, openActivity, renderComponentsC
 import { openViewer, openLogs } from './viewer.js';
 import { loadUpdate, onUpdate, renderUpdateChip } from './update.js';
 import { openManagerSettings } from './settings-page.js';
+import { normalTheme, syncTheme } from './theme.js';
 import * as A from './actions.js';
 
 const params = new URLSearchParams(location.search);
@@ -43,17 +44,33 @@ function radioRow(el, apply) {
   return set;
 }
 
-// ---- theme: 系统 / 浅色 / 深色, remembered in this browser profile (?theme= for screenshots, not remembered)
+// ---- theme: 系统 / 浅色 / 深色, saved by the back end for this Windows user (the emulators' title bars follow it from
+// their next start; theme.js), copied in this browser profile to show it at once (?theme= for screenshots, not saved)
 hydrateIcons(document.body);
 translateStatic(document); // the locale is loaded by i18n.js before this module runs
+let themePicked = false;
 const setTheme = radioRow($('themeSeg'), (theme, remember) => {
-  if (theme !== 'light' && theme !== 'dark') theme = 'system';
+  theme = normalTheme(theme);
   if (theme === 'system') delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = theme;
-  if (remember) save('modavd.theme', theme);
+  if (remember) {
+    themePicked = true;
+    save('modavd.theme', theme);
+    api.put('/api/theme', { preference: theme }).catch(() => { /* an older back end: this profile still has it */ });
+  }
   return theme;
 });
-setTheme(params.get('theme') || load('modavd.theme'), false);
+const themeParam = params.get('theme');
+setTheme(themeParam || load('modavd.theme'), false);
+if (!themeParam) {
+  syncTheme({ get: () => api.get('/api/theme'), put: (p) => api.put('/api/theme', { preference: p }), local: load('modavd.theme'),
+    picked: () => themePicked })
+    .then((theme) => {
+      if (!theme || themePicked) return; // a pick made meanwhile wins (it is being saved)
+      setTheme(theme, false);
+      save('modavd.theme', theme);
+    });
+}
 
 // ---- the mock backend for design work (?mock=…, never shipped: the server does not serve /dev/) is installed by i18n.js,
 // before the locale is read

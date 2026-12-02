@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"modavd/internal/errs"
 	"modavd/internal/guest"
 	"modavd/internal/testutil"
 )
@@ -48,6 +49,30 @@ func TestSetupGuestInstallerRunsThroughSu(t *testing.T) {
 	wantSu := "su 0 sh -c 'sh " + wantRemote + " postboot'"
 	if !strings.Contains(got, wantSu) {
 		t.Fatalf("adb log missing m.su postboot execution (%s):\n%s", wantSu, got)
+	}
+}
+
+func TestInstallerXStockInstallerCreationKeepsTheBridge(t *testing.T) {
+	m, existing := opsTestInstance(t)
+	i := existing + 1
+	if i == 5 {
+		i++
+	}
+	ctx := context.Background()
+	if _, err := m.Create(ctx, CreateRequest{Index: &i, StockInstaller: true, filesOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !m.keepsStockInstaller(i) || !regularFile(bridgeMarker(m.Root, i)) {
+		t.Fatal("the stock installer option must persist independently of the execution bridge")
+	}
+	if m.installerXOutdated(ctx, i) {
+		t.Fatal("a stock instance must not request an InstallerX update")
+	}
+	if changed, err := m.installGuestInstaller(ctx, i); changed || err != nil {
+		t.Fatalf("a stock instance must not attempt InstallerX installation: changed=%v, err=%v", changed, err)
+	}
+	if _, err := m.recoverGuestInstaller(ctx, i, &BridgeResult{Action: keepStockInstallerAction}, true); errs.CodeOf(err) != errs.NotReady {
+		t.Fatalf("using the stock installer is an offline operation: %v", err)
 	}
 }
 
@@ -162,34 +187,145 @@ func TestInstallAndUpdateBridgeSkipRestartOnInstallerXUnsafe(t *testing.T) {
 		return false, errors.Join(errInstallerXUnsafe, errors.New("unsafe installer apk count after rollback: 2"))
 	}
 
-	// 1) New instance path (installBridge): must skip cold boot and report recovery advice.
+	// A windowed start enters the headless preparation path; neither it nor a headless start may reboot.
 	bridgeGuest = func(*Manager, context.Context, int) string { return "libndk_translation.so" }
-	res, err := m.installBridge(ctx, i, StartOptions{}, &StartResult{Launched: true})
-	if err != nil {
-		t.Fatalf("installBridge on unsafe: %v", err)
-	}
-	if restarts != 0 {
-		t.Fatalf("installBridge must not cold boot on unsafe state, restarts=%d", restarts)
-	}
-	joined := strings.Join(res.Warnings, "\n")
-	if !strings.Contains(joined, "状态异常") || !strings.Contains(joined, "modavd bridge") {
-		t.Fatalf("installBridge missing unsafe recovery advice in warnings: %q", joined)
+	for _, window := range []bool{false, true} {
+		_, err := m.afterStartBridge(ctx, i, StartOptions{Window: window}, true, &StartResult{Launched: true})
+		if errs.DetailsOf(err)[errs.Reason] != installerXUnsafeReason || !strings.Contains(err.Error(), "recover-installer") {
+			t.Fatalf("start (window=%t) recovery error: %v", window, err)
+		}
+		if restarts != 0 {
+			t.Fatalf("start (window=%t) rebooted the unsafe instance", window)
+		}
 	}
 
-	// 2) Upgrade path (updateBridgeLocked), even with bridgeStale=true: must skip cold boot and report recovery advice.
-	restarts = 0
+	// An upgrade must not reboot even when both the bridge and installer changed.
 	bridgeGuest = func(*Manager, context.Context, int) string { return bridgeProp }
 	bridgeOutdatedHook = func(*Manager, context.Context, int) bool { return true }
 	installerXOutdatedHook = func(*Manager, context.Context, int) bool { return true }
-	res, err = m.updateBridgeLocked(ctx, i, StartOptions{}, &StartResult{Launched: true})
-	if err != nil {
-		t.Fatalf("updateBridgeLocked on unsafe: %v", err)
+	if _, err := m.updateBridgeLocked(ctx, i, StartOptions{}, &StartResult{Launched: true}); errs.DetailsOf(err)[errs.Reason] != installerXUnsafeReason {
+		t.Fatalf("upgrade recovery error: %v", err)
 	}
 	if restarts != 0 {
-		t.Fatalf("updateBridgeLocked must not cold boot on unsafe state, restarts=%d", restarts)
+		t.Fatal("upgrade rebooted the unsafe instance")
 	}
-	joined = strings.Join(res.Warnings, "\n")
-	if !strings.Contains(joined, "状态异常") || !strings.Contains(joined, "modavd bridge") {
-		t.Fatalf("updateBridgeLocked missing unsafe recovery advice in warnings: %q", joined)
+}
+
+func TestInstallerXPendingPreventsStartAndBridgeRestart(t *testing.T) {
+	m, i := opsTestInstance(t)
+	ctx := context.Background()
+	if err := m.beginInstallerX(i, ""); err != nil {
+		t.Fatal(err)
+	}
+	for name, call := range map[string]func() error{
+		"start": func() error {
+			_, err := m.Start(ctx, i, StartOptions{Window: true, NoBridge: true})
+			return err
+		},
+		"restart": func() error {
+			_, err := m.bridgeRestart(ctx, i, StartOptions{})
+			return err
+		},
+		"bridge install": func() error {
+			_, err := m.Bridge(ctx, i, "install")
+			return err
+		},
+	} {
+		if err := call(); errs.DetailsOf(err)[errs.Reason] != installerXUnsafeReason {
+			t.Errorf("%s recovery error: %v", name, err)
+		}
+	}
+	if err := writeBridgeMarker(m.Root, i); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Bridge(ctx, i, "recover-installer"); errs.DetailsOf(err)[errs.Reason] != installerXUnsafeReason {
+		t.Fatalf("offline recovery without archive: %v", err)
+	}
+}
+
+func TestInstallerXOnlineRecoveryRefusesDifferentBoot(t *testing.T) {
+	m, i := opsTestInstance(t)
+	if err := writeBridgeMarker(m.Root, i); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.beginInstallerX(i, "e12bdc26-6dd3-4cb5-a597-0e40adce7814"); err != nil {
+		t.Fatal(err)
+	}
+	saved := guestBootRead
+	t.Cleanup(func() { guestBootRead = saved })
+	guestBootRead = func(int, bool) (bool, string, bool) {
+		return true, "148cae1f-a856-4ddc-b5ff-f5bb5f456276", false
+	}
+	_, err := m.recoverGuestInstaller(context.Background(), i, &BridgeResult{Index: i}, true)
+	if !installerXNeedsRecovery(err) || !strings.Contains(err.Error(), "与部署时的开机不同") {
+		t.Fatalf("online recovery on another boot: %v", err)
+	}
+	if regularFile(bridgeMarker(m.Root, i)) || !m.installerXPending(i) {
+		t.Fatal("unsafe writable-system marker was restored after another boot")
+	}
+}
+
+func TestInstallerXParksWritableMarkerUntilCompletion(t *testing.T) {
+	m, i := opsTestInstance(t)
+	active := bridgeMarker(m.Root, i)
+	const bootID = "e12bdc26-6dd3-4cb5-a597-0e40adce7814"
+	for _, online := range []bool{true, false} {
+		if err := os.WriteFile(active, []byte("bridge"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.beginInstallerX(i, bootID); err != nil {
+			t.Fatal(err)
+		}
+		if regularFile(active) || !regularFile(m.installerXParkedPath(i)) || !m.installerXPending(i) {
+			t.Fatal("a direct launch can still see the writable-system marker")
+		}
+		if got, err := os.ReadFile(m.installerXPendingPath(i)); err != nil || string(got) != bootID {
+			t.Fatalf("pending boot=%q err=%v", got, err)
+		}
+		if err := m.finishInstallerX(i, online); err != nil {
+			t.Fatal(err)
+		}
+		if regularFile(active) != online || m.installerXPending(i) {
+			t.Fatalf("unexpected marker layout after completion (online=%t)", online)
+		}
+	}
+}
+
+func TestInstallerXRecoveryParksMarkerAfterInterruptedSetup(t *testing.T) {
+	m, i := opsTestInstance(t)
+	if err := writeBridgeMarker(m.Root, i); err != nil {
+		t.Fatal(err)
+	}
+	const bootID = "e12bdc26-6dd3-4cb5-a597-0e40adce7814"
+	if err := os.WriteFile(m.installerXPendingPath(i), []byte(bootID), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	saved := guestBootRead
+	t.Cleanup(func() { guestBootRead = saved })
+	guestBootRead = func(int, bool) (bool, string, bool) { return true, bootID, false }
+	// This fixture has no adb executable, so guest recovery fails after the host preparation.
+	_, err := m.recoverGuestInstaller(context.Background(), i, &BridgeResult{Index: i}, true)
+	if !installerXNeedsRecovery(err) || regularFile(bridgeMarker(m.Root, i)) || !regularFile(m.installerXParkedPath(i)) {
+		t.Fatalf("recovery after interruption: err=%v, active=%t", err, regularFile(bridgeMarker(m.Root, i)))
+	}
+}
+
+func TestInstallerXOfflineBootFailurePointsToRecoveryRetry(t *testing.T) {
+	m, i := opsTestInstance(t)
+	if err := os.Remove(bridgeMarker(m.Root, i)); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	saved := bridgeStart
+	t.Cleanup(func() { bridgeStart = saved })
+	bridgeStart = func(_ *Manager, _ context.Context, _ int, opt StartOptions) (*StartResult, error) {
+		if !opt.NoBridge || !opt.installerXStockRecovery {
+			t.Fatalf("unexpected stock recovery options: %+v", opt)
+		}
+		return nil, errs.New(errs.Timeout, "boot timed out").WithAdvice("try ordinary start")
+	}
+	_, err := m.Bridge(context.Background(), i, "recover-installer")
+	if !installerXNeedsRecovery(err) || errs.CodeOf(err) != errs.Timeout ||
+		!strings.Contains(errs.As(err).Advice, "recover-installer") || !m.installerXPending(i) {
+		t.Fatalf("stock boot failure: err=%v pending=%t", err, m.installerXPending(i))
 	}
 }

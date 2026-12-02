@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"time"
 	"unsafe"
+
+	"modavd/internal/theme"
 )
 
 // Cover windows: the boot screen laid over the emulator's windows (ModAVD/ModAVD#259, emu overlay.go).
@@ -344,6 +346,9 @@ type OverlayOptions struct {
 	Paint func(c *Canvas, main bool)
 	// PaintDetached draws the stand-alone cover when the emulator has no window.
 	PaintDetached func(c *Canvas)
+	// Palette is the emulator title bar's colours now (theme.Follow), for the bar the cover draws itself where it has no
+	// capture of the real one to show; nil: no bar is drawn, the boot picture covers the whole window then.
+	Palette func() theme.Palette
 	// Ended is called once when the loop ends, before the covers are destroyed (the session or the machine ends, Quit).
 	Ended func()
 	// OnClose is called on the overlay's thread, at once and before the answer, when something asks the overlay to end
@@ -449,6 +454,7 @@ func RunOverlay(opt OverlayOptions) error {
 		c.canvas.release()
 	}
 	o.covers = nil
+	o.header.bar.release()
 	procDestroyWindow.Call(ctl)
 	return nil
 }
@@ -978,7 +984,7 @@ func (cv *Canvas) TextAligned(s string, r Rect, px int, rgb uint32, bold, left b
 }
 
 func (o *Overlay) paintCover(dc uintptr, c *cover) {
-	if c.main && !c.input.accepted && !o.pass && o.header.paintWithHeader(dc, c, o.opt.Paint) {
+	if c.main && !c.input.accepted && !o.pass && o.header.paintWithHeader(dc, c, o.opt.Paint, o.opt.Palette) {
 		return
 	}
 	w, h := c.rect.Width(), c.rect.Height()

@@ -678,7 +678,11 @@ func validateTitle(title string) error {
 
 // ---- create / update / delete ------------------------------------------------------------------------------------
 
+// StockInstallerKey records that a new instance should keep Android's stock installer.
+const StockInstallerKey = "stockInstaller"
+
 type CreateOptions struct {
+	StockInstaller  bool
 	Regional        *regional.Settings // already resolved by emu; stored before the instance becomes visible
 	Title           string             // "" = the AVD name
 	MemoryMB        int
@@ -817,6 +821,9 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 		meta.Set("memoryMb", jsonord.NewInt(int64(memory)))
 		meta.Set("initialized", jsonord.NewBool(false))
 		meta.Set("createdAt", jsonord.NewString(createdAt))
+		if opt.StockInstaller {
+			meta.Set(StockInstallerKey, jsonord.NewBool(true))
+		}
 		if opt.Regional != nil {
 			opt.Regional.Set(meta)
 		}

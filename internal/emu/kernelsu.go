@@ -282,11 +282,16 @@ func (m *Manager) KernelSU(ctx context.Context, i int, action string, purge bool
 	if err != nil {
 		return nil, err
 	}
-	lock, err := m.playStoreLock(i)
+	lock, err := m.lockBridgeOperation(i)
 	if err != nil {
 		return nil, err
 	}
 	defer lock.Unlock()
+	if action != "status" {
+		if err := m.installerXPendingError(i); err != nil {
+			return nil, err
+		}
+	}
 
 	ramdisk := kernelSURamdiskPath(m.Root, i)
 	res := &KernelSUResult{
@@ -397,6 +402,9 @@ func (m *Manager) KernelSU(ctx context.Context, i int, action string, purge bool
 			return res, errs.New(errs.NotReady, "KernelSU 启动文件或构建输入在安装过程中发生变化")
 		}
 		restore := func(startErr error, candidateRunning bool) (*KernelSUResult, error) {
+			if installerXNeedsRecovery(startErr) {
+				return res, startErr
+			}
 			cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), DefaultBootTimeout)
 			defer cancel()
 			if candidateRunning {
@@ -555,7 +563,7 @@ func (m *Manager) KernelSUModules(ctx context.Context, i int) ([]KernelSUModule,
 	if _, err := m.kernelSUCheck(i, "modules"); err != nil {
 		return nil, err
 	}
-	lock, err := m.playStoreLock(i)
+	lock, err := m.lockBridgeOperation(i)
 	if err != nil {
 		return nil, err
 	}
@@ -599,12 +607,15 @@ func (m *Manager) KernelSUInstallModules(ctx context.Context, i int, zipPaths []
 		return metas[a].InstallPriority() < metas[b].InstallPriority()
 	})
 
-	lock, err := m.playStoreLock(i)
+	lock, err := m.lockBridgeOperation(i)
 	if err != nil {
 		return nil, err
 	}
 	defer lock.Unlock()
 	if _, err := m.kernelSUCheck(i, "module-install"); err != nil {
+		return nil, err
+	}
+	if err := m.installerXPendingError(i); err != nil {
 		return nil, err
 	}
 
@@ -638,7 +649,7 @@ func (m *Manager) KernelSUInstallModules(ctx context.Context, i int, zipPaths []
 		return err
 	}
 	fail := func(err error) (*KernelSUModuleInstallResult, error) {
-		if wasRunning || !ours {
+		if wasRunning || !ours || installerXNeedsRecovery(err) {
 			return res, err
 		}
 		w, serr := ksuStop(m, context.WithoutCancel(ctx), i)
@@ -701,12 +712,15 @@ func (m *Manager) KernelSURemoveModule(ctx context.Context, i int, id string, re
 	if !kernelsu.ModuleID.MatchString(id) {
 		return nil, errs.Newf(errs.InvalidArgument, "模块 ID「%s」不合法（须以字母开头，且至少两个字符）", id)
 	}
-	lock, err := m.playStoreLock(i)
+	lock, err := m.lockBridgeOperation(i)
 	if err != nil {
 		return nil, err
 	}
 	defer lock.Unlock()
 	if _, err := m.kernelSUCheck(i, "module-remove"); err != nil {
+		return nil, err
+	}
+	if err := m.installerXPendingError(i); err != nil {
 		return nil, err
 	}
 
@@ -740,7 +754,7 @@ func (m *Manager) KernelSURemoveModule(ctx context.Context, i int, id string, re
 		return err
 	}
 	fail := func(err error) (*KernelSUModuleRemoveResult, error) {
-		if wasRunning || !ours {
+		if wasRunning || !ours || installerXNeedsRecovery(err) {
 			return res, err
 		}
 		w, serr := ksuStop(m, context.WithoutCancel(ctx), i)

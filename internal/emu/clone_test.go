@@ -290,6 +290,20 @@ func TestCloneRefusesWithoutRoom(t *testing.T) {
 	}
 }
 
+func TestCloneRefusesPendingInstallerRecovery(t *testing.T) {
+	m, i := opsTestInstance(t)
+	if err := m.beginInstallerX(i, ""); err != nil {
+		t.Fatal(err)
+	}
+	j := i + 1
+	if _, err := m.Clone(context.Background(), i, CloneRequest{}); !installerXNeedsRecovery(err) {
+		t.Fatalf("clone pending source: %v", err)
+	}
+	if _, err := os.Lstat(avd.Dir(m.Root, j)); !os.IsNotExist(err) {
+		t.Fatalf("target was created: %v", err)
+	}
+}
+
 // filepathWalkSizes adds up every file below dir (more than the clone copies: the skipped files count too).
 func filepathWalkSizes(t *testing.T, dir string, total *uint64) {
 	t.Helper()

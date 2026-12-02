@@ -281,6 +281,9 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 		return nil, err
 	}
 	defer unlockSrc()
+	if err := m.installerXPendingError(src); err != nil {
+		return nil, err
+	}
 	if _, running, err := m.qemuOf(src); err != nil {
 		return nil, err
 	} else if running {

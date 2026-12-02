@@ -794,6 +794,10 @@ func formatInstall(w io.Writer, r *emu.InstallResult) {
 }
 
 func formatBridge(w io.Writer, r *emu.BridgeResult) {
+	if r.Action == "recover-installer" || r.Action == "keep-stock-installer" {
+		fmt.Fprintln(w, r.Message)
+		return
+	}
 	state := "没装"
 	if r.Installed {
 		state = "已装"

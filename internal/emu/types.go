@@ -195,6 +195,8 @@ type CreateRequest struct {
 	// NoBridge: no execution bridge (bridge.go), recorded for good. By default a new instance gets the bridge's boot
 	// marker and create's setup installs it.
 	NoBridge bool
+	// StockInstaller keeps the stock package installer while allowing the execution bridge.
+	StockInstaller bool
 	// Timeout bounds create's whole setup (createinit.go); 0 = DefaultCreateTimeout.
 	Timeout time.Duration
 	// Progress, when set, is told about each step of the setup (same events as StartOptions.Progress, one 0–1000 bar).
@@ -279,6 +281,8 @@ type StartOptions struct {
 	// bridgeLocked: the caller (Bridge) holds the instance's bridge lock, so the install step runs under it instead of
 	// taking it (the lock is per handle: a second TryLock in the same process fails).
 	bridgeLocked bool
+	// installerXStockRecovery allows Bridge to boot once from the original system after the old overlays were archived.
+	installerXStockRecovery bool
 	// kernelSURamdisk is a private trial boot override used during KernelSU installation.
 	kernelSURamdisk string
 	// creating: create's own first boot (crud.go), which may boot an instance whose metadata says creating.

@@ -105,6 +105,9 @@ func (m *Manager) gles32BridgeError(i int, cfg *avd.Ini) error {
 		return errs.WithDetail(errs.New(errs.Unsupported, "arm64 客体没有「报告 GLES 3.2」这一项"),
 			errs.Reason, PlayStoreReasonUnsupported)
 	}
+	if err := m.installerXPendingError(i); err != nil {
+		return err
+	}
 	if !m.bridgeWanted(i, cfg) || !regularFile(bridgeMarker(m.Root, i)) {
 		e := errs.Newf(errs.NotReady, "实例 %d 没有 arm64 执行桥，不按可写系统镜像开机，改不了它报的 GLES 版本", i).
 			WithAdvice(fmt.Sprintf("先运行 modavd bridge %d install 装上执行桥，再开这个开关", i))
@@ -215,11 +218,16 @@ func (m *Manager) GLES32(ctx context.Context, i int, action string) (*GLES32Resu
 	if _, err := m.gles32Check(i, action); err != nil {
 		return nil, err
 	}
-	lock, err := m.playStoreLock(i)
+	lock, err := m.lockBridgeOperation(i)
 	if err != nil {
 		return nil, err
 	}
 	defer lock.Unlock()
+	if action != "status" {
+		if err := m.installerXPendingError(i); err != nil {
+			return nil, err
+		}
+	}
 
 	res := &GLES32Result{Index: i, Action: action, Notes: []string{}, Warnings: []string{}}
 	p, wasRunning, err := playStoreFindQemu(m, i)
@@ -265,7 +273,7 @@ func (m *Manager) GLES32(ctx context.Context, i int, action string) (*GLES32Resu
 	// fail ends a failed run: an instance that was off is shut down again, even after a cancel (best effort; what
 	// stands in the way goes into the warnings and the log, the error stays the one that failed).
 	fail := func(err error) (*GLES32Result, error) {
-		if wasRunning || !ours {
+		if wasRunning || !ours || installerXNeedsRecovery(err) {
 			return res, err
 		}
 		w, serr := playStoreStop(m, context.WithoutCancel(ctx), i)

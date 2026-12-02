@@ -114,6 +114,43 @@ func TestGLES32OnOff(t *testing.T) {
 	}
 }
 
+func TestInstallerXRecoveryPreservesGuestInComponentOperations(t *testing.T) {
+	ctx := context.Background()
+	for _, running := range []bool{false, true} {
+		m, i := opsTestInstance(t)
+		if err := writeBridgeMarker(m.Root, i); err != nil {
+			t.Fatal(err)
+		}
+		if running {
+			if err := m.beginInstallerX(i, "e12bdc26-6dd3-4cb5-a597-0e40adce7814"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		blocked := installerXRecoveryError(i, "true", errInstallerXUnsafe)
+		gl := glHooks{playStoreHooks: playStoreHooks{running: running, startErr: blocked},
+			results: map[string][]string{"on": {gles32ResultReboot}}}
+		gl.install(t)
+		if _, err := m.GLES32(ctx, i, "on"); !installerXNeedsRecovery(err) {
+			t.Fatalf("GLES32 returned %v", err)
+		}
+		store := playStoreHooks{
+			ready: yes(), running: running, startErr: blocked,
+			results: map[string][]string{"install": {playStoreInstalled}},
+		}
+		store.install(t)
+		if _, err := m.PlayStore(ctx, i, "install"); !installerXNeedsRecovery(err) {
+			t.Fatalf("PlayStore returned %v", err)
+		}
+		var want []string
+		if !running {
+			want = []string{"start"}
+		}
+		if !slices.Equal(gl.guestCalls(), want) || !slices.Equal(store.guestCalls(), want) {
+			t.Fatalf("running=%v GLES32 calls %v, PlayStore calls %v, want %v", running, gl.guestCalls(), store.guestCalls(), want)
+		}
+	}
+}
+
 // TestGLES32AlreadyAndPending: a file that already is as asked needs no boot when the guest agrees, one when it does
 // not (an earlier run stopped before its cold boot).
 func TestGLES32AlreadyAndPending(t *testing.T) {
@@ -266,7 +303,7 @@ func TestGLES32TakesBridgeLock(t *testing.T) {
 	writeBridgeMarker(m.Root, i)
 	var h glHooks
 	h.install(t)
-	l, err := m.playStoreLock(i)
+	l, err := m.lockBridgeOperation(i)
 	if err != nil {
 		t.Fatal(err)
 	}

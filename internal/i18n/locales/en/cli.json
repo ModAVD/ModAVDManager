@@ -87,7 +87,6 @@
   "components source 最多带一个下载源": "components source takes at most one download source",
   "disk 动作 %s 没有实现": "disk action %s is not implemented",
   "host|preserve|语言": "host|preserve|LANG",
-  "install、uninstall 或 verify": "install, uninstall or verify",
   "install、uninstall、status 或 gsfid": "install, uninstall, status or gsfid",
   "install、uninstall、status、modules 或 module": "install, uninstall, status, modules, or module",
   "ksu %s 不接受多余参数": "ksu %s does not accept extra arguments",
@@ -419,7 +418,6 @@
   "版本未知": "version unknown",
   "状态": "Status",
   "状态、端口、序列号、截图共享内存、配置、首次初始化、渲染器、路径。": "Status, ports, serial number, screenshot shared memory, configuration, initial setup, renderer, paths.",
-  "用 modavd 或管理器开机时会自动装上，一般不用手动跑。调用包里的 tools\\modavd-bridge.ps1：install 需要时关机再开机，装上；已经装了的只在载荷有变时更新。uninstall 卸掉桥、开机标记和装桥时加的 asg，并记下以后开机不再自动装（退回更早的版本之前要先卸）；再 install 就恢复。实例原来关着的，做完再关掉；开着的，中间冷启动后照原来的方式开回来（带窗口或无头）。verify：只读核对，实例要开着。": "Installed automatically when started with modavd or the manager, so you usually do not need to run it by hand. Calls tools\\modavd-bridge.ps1: install shuts down and restarts if needed, and installs; if it is already installed, it updates only when the payload has changed. uninstall removes the bridge, the boot marker and the asg added when installing the bridge, and records that it should not be installed automatically on later starts (uninstall before going back to an earlier version); install again restores it. If the instance was shut down, it is shut down again afterwards; if it was running, it is started again after the cold start in between the way it was (with window or headless). verify: read-only check, the instance must be running.",
   "用法：%s\n\n%s\n": "Usage: %s\n\n%s\n",
   "用法：%v": "Usage: %v",
   "电脑、模拟器、硬件加速和开着的实例里装的游戏，显示出来并复制到剪贴板（--no-clipboard 不复制）。只读：只在实例开着、它的 adb server 已经在监听时按 adb 主机协议去问，不起 adb server、不调用 adb.exe、不碰 5037；不带用户名、电脑名和完整路径。目前只支持 Windows。": "The PC, emulator, hardware acceleration and the games installed in running instances, shown and copied to the clipboard (--no-clipboard does not copy). Read-only: only when the instance is running and its adb server is already listening, it asks over the adb host protocol; it does not start an adb server, does not call adb.exe and does not touch 5037; no user name, computer name or full paths. Windows only for now.",
@@ -433,7 +431,6 @@
   "秒": "seconds",
   "程序": "Program",
   "端口": "port",
-  "第二个参数只能是 install、uninstall 或 verify，收到「%s」": "The second argument must be install, uninstall or verify, got \"%s\"",
   "第二个参数只能是 install、uninstall、status 或 gsfid，收到「%s」": "The second argument must be install, uninstall, status or gsfid, got \"%s\"",
   "第二个参数只能是 install、uninstall、status、modules 或 module，收到「%s」": "Second argument must be install, uninstall, status, modules, or module, got \"%s\"",
   "第二个参数只能是 on、off 或 status，收到「%s」": "The second argument must be on, off or status, got \"%s\"",
@@ -479,7 +476,6 @@
   "至少给一个选项。诊断模式和老板键立即生效；其它改动下次开机生效。诊断模式最多多用约 4 GiB 磁盘和 48 MiB 客体内存，日志可能含账号信息，只存本机；关闭立即删回平常保留规则。%v数据盘只能改大，游戏数据不动：下次开机时模拟器（0.36 起）扩大磁盘镜像，开机后再在线扩大文件系统。--sound 设这台的声音，下次开机起生效：always（老的 on 也是它）一直开启，带窗口和无头都有声音；window 只在带窗口时开启，无头开机（AUTO-MAS、脚本）不带声卡；默认 off 不开启。有声卡时会多占一些 CPU。--boss-key 是这台的老板键：管理器开着时（窗口关了、留在托盘也算），按一下藏起这台带窗口运行的模拟器窗口，再按一下叫回来；几台设成同一个键就一起藏、一起显示。没设过时编号 0–9 默认 Ctrl+Alt+Shift+编号，超过 9 没有；none 是不要。立即生效，只有 Windows。": "Give at least one option. Diagnostics mode and the boss key take effect immediately; other changes take effect at the next start. Diagnostics mode uses up to about 4 GiB more disk and 48 MiB more guest memory, logs may contain account information and stay on this machine; turning it off immediately deletes back to the normal retention rules. %vThe data disk can only grow, game data is untouched: at the next start the emulator (since 0.36) enlarges the disk image, and after boot the file system is enlarged online. --sound sets this instance's sound from the next start: always (the old on) means always on, with window and headless; window means only with a window, so a headless start (AUTO-MAS, scripts) has no sound card; the default off means no sound. A sound card uses some more CPU. --boss-key is this instance's boss key: while the manager is open (a closed window with the manager in the tray counts too), one press hides this instance's emulator window and another press brings it back; if several instances use the same key they hide and show together. When never set, numbers 0-9 default to Ctrl+Alt+Shift+number, and above 9 there is none; none means no boss key. Takes effect immediately, Windows only.",
   "装、卸、查看 Google Play 商店，取 GSF ID": "Install, remove and check the Google Play Store, get the GSF ID",
   "装、卸、查看 KernelSU，一键导入或移除模块（如 ReZygisk、LSPosed）": "Install, uninstall, or inspect KernelSU and batch-import or remove modules (ReZygisk, LSPosed, etc.)",
-  "装、卸、检查 arm64 执行桥": "Install, remove and check the arm64 execution bridge",
   "装好后保留 downloads 里的 zip（默认装好即删，省 1.5 GB）": "Keep the zip in downloads after installing (by default it is deleted after installing, saving 1.5 GB)",
   "要删除实例 %s，会连同游戏数据一起删掉，确认请加 --yes": "This deletes instances %s together with their game data; add --yes to confirm",
   "要执行的命令": "Command to run",
@@ -572,5 +568,10 @@
   "源方案画面高度": "Source display height",
   "源方案画面旋转角度": "Source display rotation",
   "确认只导入可转换的厂商操作": "Import only supported vendor controls",
-  "确认源和目标使用美式 QWERTY 键盘布局": "Confirm that the source and target use the US-QWERTY keyboard layout"
+  "确认源和目标使用美式 QWERTY 键盘布局": "Confirm that the source and target use the US-QWERTY keyboard layout",
+  "install、uninstall、verify、recover-installer 或 keep-stock-installer": "install, uninstall, verify, recover-installer, or keep-stock-installer",
+  "用 modavd 或管理器开机时会自动装上，一般不用手动跑。调用包里的 tools\\modavd-bridge.ps1：install 需要时关机再开机，装上；已经装了的只在载荷有变时更新。uninstall 卸掉桥、开机标记和装桥时加的 asg，并记下以后开机不再自动装（退回更早的版本之前要先卸）；再 install 就恢复。实例原来关着的，做完再关掉；开着的，中间冷启动后照原来的方式开回来（带窗口或无头）。verify：只读核对，实例要开着。recover-installer：原地恢复运行中的实例，或在关机状态下备份旧覆盖层以后，从原版系统恢复。": "The manager installs the execution bridge automatically. It uses tools\\modavd-bridge.ps1 to install or update it, restarting if needed. uninstall removes the bridge, its boot marker, and the asg transport setting, and disables automatic installation. Run install to enable it again. Afterward, the instance returns to its original power state and window mode. verify is a read-only check on a running instance. recover-installer repairs a running instance in place or verifies the stock system after the old overlays are backed up while the instance is off.",
+  "第二个参数只能是 install、uninstall、verify、recover-installer 或 keep-stock-installer，收到「%s」": "The second argument must be install, uninstall, verify, recover-installer, or keep-stock-installer. Got \"%s\".",
+  "装、卸、检查 arm64 执行桥，恢复应用安装器": "Install, remove, or check the arm64 execution bridge, or recover the package installer",
+  "保留原版应用安装器，仍可安装 arm64 执行桥": "Keep the stock package installer while allowing the arm64 execution bridge"
 }

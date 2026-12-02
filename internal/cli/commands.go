@@ -113,6 +113,7 @@ var (
 	optShellTO       = flagSpec{"timeout", kindInt, "秒", "命令最多执行多少秒（不给用默认值）"}
 	optCheckMB       = flagSpec{"memory", kindString, "M", "不再起作用，留着兼容以前的调用（开机前不查内存）"}
 	optNoBridge      = flagSpec{"no-bridge", kindBool, "", "不装 arm64 执行桥，以后开机也不装（默认 modavd / 管理器开机时自动装上）"}
+	optKeepStock     = flagSpec{"stock-installer", kindBool, "", "保留原版应用安装器，仍可安装 arm64 执行桥"}
 	optAutoMAS       = flagSpec{"automas-version", kindString, "V", "调用方 AUTO-MAS 的版本（新版要求更高的 AUTO-MAS 时不装）"}
 	optAfterPID      = flagSpec{"after-pid", kindInt, "PID", "管理器用：先等这个进程退出（最多 60 秒）再装，只和 install 一起用"}
 	optReopen        = flagSpec{"reopen", kindString, "程序", "管理器用：装完（成不成都）保存本次交接结果，再启动这个程序（完整路径），只和 install 一起用"}
@@ -222,7 +223,7 @@ func init() {
 				"--count N 一次建 N 台：先取 N 个空闲编号（不够就一台不建），再按编号一台一台建，其余选项每台一样，" +
 				"给了 --title 时名称后面加序号（「T 1」「T 2」…）；每台开建前查实例所在盘的剩余空间，低于开机所需就停下，剩下的不建。" +
 				"一台失败不影响后面的；结果分 results 和 failed，有失败时退出码是第一个失败的退出码。",
-			flags: []flagSpec{optIndex, optCount, optTitle, optMemory, optCPU, optDataGB, optFPS, optResolution, optDPI, optOrientation, optLanguage, optTimeZone, optNoBridge, optCreateTimeout, optResume},
+			flags: []flagSpec{optIndex, optCount, optTitle, optMemory, optCPU, optDataGB, optFPS, optResolution, optDPI, optOrientation, optLanguage, optTimeZone, optNoBridge, optKeepStock, optCreateTimeout, optResume},
 			final: true,
 			run:   runCreate, human: humanCreate, exit: exitBatch,
 		},
@@ -345,13 +346,13 @@ func init() {
 			run:   runWindow, human: humanOf(formatWindow),
 		},
 		{
-			name: "bridge", args: "<i> install|uninstall|verify", summary: "装、卸、检查 arm64 执行桥",
+			name: "bridge", args: "<i> install|uninstall|verify|recover-installer|keep-stock-installer", summary: "装、卸、检查 arm64 执行桥，恢复应用安装器",
 			details: "用 modavd 或管理器开机时会自动装上，一般不用手动跑。调用包里的 tools\\modavd-bridge.ps1：" +
 				"install 需要时关机再开机，装上；已经装了的只在载荷有变时更新。uninstall 卸掉桥、开机标记和装桥时加的 asg，" +
 				"并记下以后开机不再自动装（退回更早的版本之前要先卸）；再 install 就恢复。" +
 				"实例原来关着的，做完再关掉；开着的，中间冷启动后照原来的方式开回来（带窗口或无头）。" +
-				"verify：只读核对，实例要开着。",
-			posNames: []string{"实例编号", "install、uninstall 或 verify"}, minPos: 2, maxPos: 2,
+				"verify：只读核对，实例要开着。recover-installer：原地恢复运行中的实例，或在关机状态下备份旧覆盖层以后，从原版系统恢复。",
+			posNames: []string{"实例编号", "install、uninstall、verify、recover-installer 或 keep-stock-installer"}, minPos: 2, maxPos: 2,
 			final: true,
 			run:   runBridge, human: humanOf(formatBridge), exit: exitBridge,
 		},
@@ -670,6 +671,7 @@ func buildCreateRequest(inv *invocation) (emu.CreateRequest, error) {
 	}
 	req.Orientation = strPtrOpt(inv, "orientation")
 	req.NoBridge = inv.boolOpt("no-bridge")
+	req.StockInstaller = inv.boolOpt("stock-installer")
 	if inv.isSet("timeout") {
 		n := inv.intOpt("timeout")
 		if n <= 0 {
@@ -1645,9 +1647,9 @@ func runBridge(c *cmdCtx) (any, error) {
 	}
 	action := strings.ToLower(c.inv.pos[1])
 	switch action {
-	case "install", "uninstall", "verify":
+	case "install", "uninstall", "verify", "recover-installer", "keep-stock-installer":
 	default:
-		return nil, errs.Newf(errs.Usage, "第二个参数只能是 install、uninstall 或 verify，收到「%s」", c.inv.pos[1]).
+		return nil, errs.Newf(errs.Usage, "第二个参数只能是 install、uninstall、verify、recover-installer 或 keep-stock-installer，收到「%s」", c.inv.pos[1]).
 			WithAdvice(findCommand("bridge").usageAdvice())
 	}
 	m, err := c.mgr()

@@ -19,20 +19,29 @@ type ixGuest struct {
 	env      []string
 }
 
+const ixTestBootID = "e12bdc26-6dd3-4cb5-a597-0e40adce7814"
+
 func newIXGuest(t *testing.T) *ixGuest {
 	t.Helper()
+	missing := func(reason string) {
+		t.Helper()
+		if os.Getenv("MODAVD_REQUIRE_INSTALLERX_SH") == "1" {
+			t.Fatalf("InstallerX shell test prerequisites: %s", reason)
+		}
+		t.Skip(reason)
+	}
 	sh, err := exec.LookPath("sh")
 	if err != nil {
-		t.Skip("no sh")
+		missing("no sh")
 	}
 	for _, tool := range []string{"sha256sum", "cut"} {
 		if _, err := exec.LookPath(tool); err != nil {
-			t.Skip("no " + tool)
+			missing("no " + tool)
 		}
 	}
 	base := testutil.TempDir(t)
 	if strings.ContainsAny(base, " \t") {
-		t.Skip("the temporary directory has a space in its path")
+		missing("the temporary directory has a space in its path")
 	}
 	g := &ixGuest{
 		t:    t,
@@ -51,6 +60,7 @@ func newIXGuest(t *testing.T) *ixGuest {
 		}
 	}
 	g.write(g.root+"/system/priv-app/GooglePackageInstaller/GooglePackageInstaller.apk", "stock")
+	g.write(g.root+"/proc/sys/kernel/random/boot_id", ixTestBootID+"\n")
 	g.write(g.root+"/system/priv-app/GooglePackageInstaller/oat/x86_64/GooglePackageInstaller.odex", "stock-odex")
 	stub := func(name, body string) {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
@@ -73,8 +83,17 @@ if [ "$1" = overlay ] && [ "$2" = lookup ]; then
     echo com.android.packageinstaller
   fi
 elif [ "$1" = overlay ] && [ "$2" = enable ]; then
+  if [ -e "$MODAVD_IX_ROOT/overlay.fail" ]; then
+    echo "overlay rejected" >&2
+    exit 1
+  fi
   echo com.rosan.installer.x.revived > "$MODAVD_IX_ROOT/overlay.val"
+elif [ "$1" = overlay ] && [ "$2" = disable ]; then
+  rm -f "$MODAVD_IX_ROOT/overlay.val"
 fi`)
+	if _, err := exec.LookPath("flock"); err != nil {
+		stub("flock", `[ ! -e "$MODAVD_IX_ROOT/flock.fail" ]`)
+	}
 	stub("chcon", `shift
 f=$(cat "$MODAVD_IX_ROOT/chcon.fail" 2>/dev/null)
 if [ -n "$f" ]; then case "$1" in *"$f"*) exit 1 ;; esac; fi
@@ -136,17 +155,21 @@ func (g *ixGuest) write(path, content string) string {
 func (g *ixGuest) stage(apk, xml string) (string, string) {
 	apkSum := g.write(g.dir+"/InstallerXRevived.apk", apk)
 	xmlSum := g.write(g.dir+"/privapp-permissions.xml", xml)
-	g.write(g.dir+"/want.txt", apkSum+" "+xmlSum+"\n")
+	g.write(g.dir+"/want.txt", apkSum+" "+xmlSum+" op\n")
 	return apkSum, xmlSum
 }
 
-func (g *ixGuest) run(action string) (string, int) {
+func (g *ixGuest) run(action string, extra ...string) (string, int) {
 	g.t.Helper()
 	scriptPath, err := LocalFile(filepath.FromSlash(g.dir+"/script"), InstallerX)
 	if err != nil {
 		g.t.Fatal(err)
 	}
-	cmd := exec.Command(g.sh, "-c", stubbedSh, "sh", filepath.ToSlash(scriptPath), action, g.dir)
+	args := []string{"-c", stubbedSh, "sh", filepath.ToSlash(scriptPath), action, g.dir, ixTestBootID}
+	if action == "install" {
+		args = append(args, "op")
+	}
+	cmd := exec.Command(g.sh, append(args, extra...)...)
 	cmd.Env = g.env
 	out, err := cmd.CombinedOutput()
 	code := 0
@@ -277,6 +300,26 @@ func TestInstallerXScriptPostBootIgnoresUserInstalledCopy(t *testing.T) {
 	}
 }
 
+func TestInstallerXScriptProtectsUpdatedSystemInstaller(t *testing.T) {
+	g := newIXGuest(t)
+	g.write(g.root+"/system/priv-app/InstallerXRevived/InstallerXRevived.apk", "system")
+	g.write(g.root+"/pm.path", "package:/data/app/com.rosan.installer.x.revived/base.apk\n")
+	out, code := g.run("postboot")
+	if code != 0 || !strings.Contains(out, "RESULT ok") || strings.Contains(out, "PROTECTION failed") {
+		t.Fatalf("protect updated system app: code=%d out=%q", code, out)
+	}
+	if got, err := os.ReadFile(filepath.FromSlash(g.root + "/overlay.val")); err != nil || strings.TrimSpace(string(got)) != "com.rosan.installer.x.revived" {
+		t.Fatalf("Settings overlay=%q err=%v", got, err)
+	}
+	g.write(g.root+"/overlay.val", "com.android.packageinstaller\n")
+	g.write(g.root+"/overlay.fail", "1")
+	out, code = g.run("postboot")
+	if code != 0 || !strings.Contains(out, "RESULT marked") || !strings.Contains(out, "PROTECTION failed") ||
+		!strings.Contains(out, "overlay rejected") {
+		t.Fatalf("report protection failure: code=%d out=%q", code, out)
+	}
+}
+
 func TestInstallerXScriptRollsBackWhenStockRemovalFails(t *testing.T) {
 	g := newIXGuest(t)
 	g.stage("apk-v1", "<permissions/>")
@@ -364,14 +407,30 @@ func TestInstallerXScriptReportsUnsafeWhenBothInstallersRemain(t *testing.T) {
 	g.write(g.root+"/rm.fail", "GooglePackageInstaller\nInstallerXRevived\n")
 
 	out, code := g.run("install")
-	if code == 0 || !strings.Contains(out, "RESULT unsafe") {
+	if code == 0 || !strings.Contains(out, "RESULT unsafe") || !strings.Contains(out, "GooglePackageInstaller InstallerXRevived") {
 		t.Fatalf("expected RESULT unsafe when 2 installers remain: code=%d out=%q", code, out)
+	}
+	g.assertFile("/data/local/tmp/modavd-installerx-backup/previous", "GooglePackageInstaller\n")
+	if out, code := g.run("check"); code == 0 || !strings.Contains(out, "RESULT unsafe") {
+		t.Fatalf("check before recovery: code=%d out=%q", code, out)
+	}
+	if out, code := g.run("install"); code == 0 || !strings.Contains(out, "earlier installer transaction") {
+		t.Fatalf("pending transaction must not overwrite its backup: code=%d out=%q", code, out)
+	}
+	if err := os.Remove(filepath.FromSlash(g.root + "/rm.fail")); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := g.run("recover"); code != 0 || !strings.Contains(out, "RESULT safe") {
+		t.Fatalf("recover: code=%d out=%q", code, out)
+	}
+	assertSingleSystemInstaller(t, g.root, "GooglePackageInstaller/GooglePackageInstaller.apk", "stock")
+	if _, err := os.Stat(filepath.FromSlash(g.dir + "/want.txt")); !os.IsNotExist(err) {
+		t.Fatalf("the interrupted install was still armed: %v", err)
 	}
 }
 
 func TestInstallerXScriptRestoreDirSubshellScoping(t *testing.T) {
-	// Subdirectory a_dir sorts before sibling file z_after.apk: recursive restore_dir must run in a subshell so
-	// parent src/dst variables are not clobbered and both files land in their original locations.
+	// Two subdirectories and a split APK must all survive rollback; the split still counts as one installer.
 	g := newIXGuest(t)
 	g.write(g.root+"/system/priv-app/GooglePackageInstaller/a_dir/sub.odex", "sub-data")
 	g.write(g.root+"/system/priv-app/GooglePackageInstaller/z_after.apk", "extra-apk")
@@ -379,19 +438,120 @@ func TestInstallerXScriptRestoreDirSubshellScoping(t *testing.T) {
 	g.write(g.root+"/rm.partial", "GooglePackageInstaller")
 
 	out, code := g.run("install")
-	if code == 0 || !strings.Contains(out, "RESULT failed") && !strings.Contains(out, "RESULT unsafe") {
+	if code == 0 || !strings.Contains(out, "RESULT failed") || strings.Contains(out, "RESULT unsafe") {
 		t.Fatalf("expected failure: code=%d out=%q", code, out)
 	}
 	for rel, want := range map[string]string{
-		"/system/priv-app/GooglePackageInstaller/GooglePackageInstaller.apk": "stock",
-		"/system/priv-app/GooglePackageInstaller/a_dir/sub.odex":             "sub-data",
-		"/system/priv-app/GooglePackageInstaller/z_after.apk":                "extra-apk",
+		"/system/priv-app/GooglePackageInstaller/GooglePackageInstaller.apk":             "stock",
+		"/system/priv-app/GooglePackageInstaller/a_dir/sub.odex":                         "sub-data",
+		"/system/priv-app/GooglePackageInstaller/oat/x86_64/GooglePackageInstaller.odex": "stock-odex",
+		"/system/priv-app/GooglePackageInstaller/z_after.apk":                            "extra-apk",
 	} {
 		got, err := os.ReadFile(filepath.FromSlash(g.root + rel))
 		if err != nil || string(got) != want {
 			t.Fatalf("restored %s = %q err=%v, want %q", rel, string(got), err, want)
 		}
 	}
+}
+
+func (g *ixGuest) assertFile(rel, want string) {
+	g.t.Helper()
+	got, err := os.ReadFile(filepath.FromSlash(g.root + rel))
+	if err != nil || string(got) != want {
+		g.t.Fatalf("%s=%q err=%v, want %q", rel, got, err, want)
+	}
+}
+
+func TestInstallerXScriptRestoresPreviousAPKAndXMLOnUpgrade(t *testing.T) {
+	g := newIXGuest(t)
+	g.stage("old-apk", "old-xml")
+	if out, code := g.run("install"); code != 0 || !strings.Contains(out, "RESULT installed") {
+		t.Fatalf("first install: code=%d out=%q", code, out)
+	}
+	g.stage("new-apk", "new-xml")
+	g.write(g.root+"/rm.fail", "GooglePackageInstaller\n")
+	if out, code := g.run("install"); code == 0 || !strings.Contains(out, "RESULT failed") {
+		t.Fatalf("failed upgrade: code=%d out=%q", code, out)
+	}
+	assertSingleSystemInstaller(t, g.root, "InstallerXRevived/InstallerXRevived.apk", "old-apk")
+	g.assertFile("/system/etc/permissions/privapp-permissions-com.rosan.installer.x.revived.xml", "old-xml")
+}
+
+func TestInstallerXScriptCheckFencesInterruptedInstall(t *testing.T) {
+	g := newIXGuest(t)
+	apk, xml := g.stage("new-apk", "new-xml")
+	if out, code := g.run("check"); code != 0 || !strings.Contains(out, "RESULT safe") {
+		t.Fatalf("check: code=%d out=%q", code, out)
+	}
+	g.write(g.dir+"/want.txt", apk+" "+xml+" later-op\n")
+	if out, code := g.run("install"); code == 0 || !strings.Contains(out, "RESULT bad-file") {
+		t.Fatalf("delayed install used a newer request: code=%d out=%q", code, out)
+	}
+	assertSingleSystemInstaller(t, g.root, "GooglePackageInstaller/GooglePackageInstaller.apk", "stock")
+}
+
+func TestInstallerXScriptCheckRecognizesCommittedAPKAndXML(t *testing.T) {
+	g := newIXGuest(t)
+	apk, xml := g.stage("new-apk", "new-xml")
+	if out, code := g.run("check", apk, xml); code != 0 || !strings.Contains(out, "RESULT safe") {
+		t.Fatalf("check without deployment: code=%d out=%q", code, out)
+	}
+	g.stage("new-apk", "new-xml")
+	if out, code := g.run("install"); code != 0 || !strings.Contains(out, "RESULT installed") {
+		t.Fatalf("deploy: code=%d out=%q", code, out)
+	}
+	if out, code := g.run("check", apk, xml); code != 0 || !strings.Contains(out, "RESULT installed") {
+		t.Fatalf("check after deployment: code=%d out=%q", code, out)
+	}
+	g.write(g.root+"/proc/sys/kernel/random/boot_id", "new-boot\n")
+	for _, action := range []string{"check", "recover", "install"} {
+		if out, code := g.run(action); code == 0 || !strings.Contains(out, "RESULT unsafe") {
+			t.Fatalf("%s ignored a changed boot: code=%d out=%q", action, code, out)
+		}
+	}
+}
+
+func TestInstallerXScriptArchivesBackupOnlyOnStock(t *testing.T) {
+	g := newIXGuest(t)
+	backup := "/data/local/tmp/modavd-installerx-backup/previous"
+	g.write(g.root+backup, "GooglePackageInstaller\n")
+	g.write(g.root+"/proc/sys/kernel/random/boot_id", "new-boot\n")
+	if out, code := g.run("recover-stock"); code == 0 || !strings.Contains(out, "RESULT unsafe") {
+		t.Fatalf("restore on another boot: code=%d out=%q", code, out)
+	}
+	g.assertFile(backup, "GooglePackageInstaller\n")
+	g.write(g.root+"/proc/sys/kernel/random/boot_id", ixTestBootID+"\n")
+	g.write(g.root+"/overlay.val", "com.rosan.installer.x.revived\n")
+	if out, code := g.run("recover-stock"); code != 0 || !strings.Contains(out, "RESULT safe") ||
+		strings.Contains(out, "PROTECTION cleanup-unverified") {
+		t.Fatalf("recover on stock: code=%d out=%q", code, out)
+	}
+	if _, err := os.Stat(filepath.FromSlash(g.root + "/overlay.val")); !os.IsNotExist(err) {
+		t.Fatalf("protection overlay remains: %v", err)
+	}
+	tmp := filepath.FromSlash(g.root + "/data/local/tmp")
+	entries, err := os.ReadDir(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var archived string
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "modavd-installerx-archive.") {
+			archived = filepath.Join(tmp, entry.Name(), "backup", "previous")
+		}
+	}
+	if archived == "" {
+		t.Fatalf("journal archive missing in %v", entries)
+	}
+	if got, err := os.ReadFile(archived); err != nil || string(got) != "GooglePackageInstaller\n" {
+		t.Fatalf("archived journal: %q %v", got, err)
+	}
+	g.write(g.root+"/system/priv-app/InstallerXRevived/InstallerXRevived.apk", "system")
+	g.write(g.root+backup, "GooglePackageInstaller\n")
+	if out, code := g.run("recover-stock"); code == 0 || !strings.Contains(out, "RESULT unsafe") {
+		t.Fatalf("refuse to discard journal on non-stock layout: code=%d out=%q", code, out)
+	}
+	g.assertFile(backup, "GooglePackageInstaller\n")
 }
 
 func assertSingleSystemInstaller(t *testing.T, rootSlash, wantRel, wantContent string) {

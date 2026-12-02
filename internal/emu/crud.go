@@ -38,6 +38,9 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 		return nil, err
 	}
 	if req.Resume {
+		if req.StockInstaller {
+			return nil, errs.New(errs.InvalidArgument, "恢复新建时不能更改应用安装器选项")
+		}
 		return m.resumeCreate(ctx, req)
 	}
 	regionalSettings, err := m.newRegional(req.Language, req.TimeZone)
@@ -120,7 +123,8 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 		return nil, err
 	}
 	in, err := avd.Create(m.Root, i, avd.CreateOptions{
-		Title: req.Title, MemoryMB: memory, CPU: cpu, DataPartitionGB: dataGB, DataDiskManual: manualDisk, FPS: fps, Resolution: resolution,
+		StockInstaller: req.StockInstaller,
+		Title:          req.Title, MemoryMB: memory, CPU: cpu, DataPartitionGB: dataGB, DataDiskManual: manualDisk, FPS: fps, Resolution: resolution,
 		DPI: dpi, Orientation: orientation,
 		Creating: !req.filesOnly,
 		Regional: regionalSettings,
@@ -250,6 +254,9 @@ func (m *Manager) resumeCreate(ctx context.Context, req CreateRequest) (*Instanc
 	i := *req.Index
 	in, err := m.instance(i)
 	if err != nil {
+		return nil, err
+	}
+	if err := m.installerXPendingError(i); err != nil {
 		return nil, err
 	}
 	lock, err := m.lockCreation(ctx, i)

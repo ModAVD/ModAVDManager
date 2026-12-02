@@ -31,7 +31,7 @@ jobs:
           $v = (Select-String -LiteralPath go.mod -Pattern '^toolchain\s+go(\S+)' | Select-Object -First 1).Matches.Groups[1].Value
           if (-not $v) { throw 'go.mod has no toolchain line' }
           "version=$v" >> $env:GITHUB_OUTPUT
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ steps.go.outputs.version }}
           cache: false
@@ -44,6 +44,8 @@ jobs:
         run: node --test scripts/test_display_tap.mjs
       - name: disk UI tests
         run: node --test scripts/test_disk_info.mjs scripts/test_compact_format.mjs scripts/test_card_cfg.mjs
+      - name: theme UI tests
+        run: node --test scripts/test_theme_ui.mjs
       - name: gofmt
         shell: pwsh
         run: |
@@ -52,7 +54,12 @@ jobs:
       - name: go vet
         run: go vet ./...
       - name: go test
-        run: go test ./...
+        shell: pwsh
+        run: |
+          $gitRoot = Split-Path -Parent (Split-Path -Parent (Get-Command git).Source)
+          $env:Path = "$(Join-Path $gitRoot 'usr\bin');$env:Path"
+          $env:MODAVD_REQUIRE_INSTALLERX_SH = '1'
+          go test ./...
       - name: cross-platform vet
         shell: pwsh
         run: |
@@ -139,7 +146,7 @@ jobs:
           v=$(sed -nE 's/^toolchain[[:space:]]+go//p' go.mod | head -n 1)
           test -n "$v"
           echo "version=$v" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ steps.go.outputs.version }}
           cache: false

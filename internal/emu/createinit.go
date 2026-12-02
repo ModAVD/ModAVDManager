@@ -395,25 +395,28 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 	if err == nil {
 		err = createCheck(m, cctx, i, bridge, sr)
 	}
-	// Shut down whatever happened (a failed or timed-out boot leaves qemu running by design): the instance must end
-	// stopped, normally, sync first; on its own deadline, since the setup's may be over.
-	if err == nil {
-		prog.stage("create_stop", fmt.Sprintf("实例 %d 初始化做完，先 sync 再正常关机", i))
-	} else {
-		// what the failed setup did not get to was not done: the bar stays where it got to
-		prog.send("create_stop", fmt.Sprintf("实例 %d 初始化没做完，先 sync 再正常关机", i))
-	}
-	sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), createStopTimeout)
-	stopErr := createStop(m, sctx, i)
-	scancel()
-	if err == nil && stopErr != nil {
-		err = errs.Wrap(errs.As(stopErr).Code, stopErr, fmt.Sprintf("实例 %d 初始化做完了，但没能正常关机: %s", i, errs.As(stopErr).Message))
+	// An installer rollback may still need the running guest. All other outcomes shut it down on a separate deadline.
+	installerUnsafe := installerXNeedsRecovery(err)
+	var stopErr error
+	if !installerUnsafe {
+		if err == nil {
+			prog.stage("create_stop", fmt.Sprintf("实例 %d 初始化做完，先 sync 再正常关机", i))
+		} else {
+			prog.send("create_stop", fmt.Sprintf("实例 %d 初始化没做完，先 sync 再正常关机", i))
+		}
+		sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), createStopTimeout)
+		stopErr = createStop(m, sctx, i)
+		scancel()
+		if err == nil && stopErr != nil {
+			err = errs.Wrap(errs.As(stopErr).Code, stopErr, fmt.Sprintf("实例 %d 初始化做完了，但没能正常关机: %s", i, errs.As(stopErr).Message))
+		}
 	}
 	if err == nil {
 		err = m.finishCreation(cctx, i)
 	}
 	if err != nil {
 		switch {
+		case installerUnsafe:
 		case ctx.Err() == nil && cctx.Err() == context.DeadlineExceeded:
 			err = errs.Wrap(errs.Timeout, err, fmt.Sprintf("实例 %d 新建后的初始化 %.0f 分钟没做完", i, timeout.Minutes()))
 		case ctx.Err() != nil && errs.CodeOf(err) != errs.Canceled:
@@ -433,7 +436,10 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 		}
 		e := errs.As(err)
 		m.recordCreationFailure(i, err, logFile)
-		advice := fmt.Sprintf("用 modavd create --resume %d 重新初始化，或者 modavd delete %d --yes 删掉", i, i)
+		advice := e.Advice
+		if !installerUnsafe {
+			advice = fmt.Sprintf("用 modavd create --resume %d 重新初始化，或者 modavd delete %d --yes 删掉", i, i)
+		}
 		if logFile != "" {
 			advice += "；日志见 " + logFile
 		}
@@ -449,6 +455,14 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 // The create watcher must not cancel this shutdown or trigger a second cleanup
 // try. Use the caller's context, as before, rather than the watched setup context.
 func (m *Manager) stopCreateLeftover(ctx context.Context, i int) error {
+	lock, err := m.lockBridgeOperation(i)
+	if err != nil {
+		return err
+	}
+	defer lock.Unlock()
+	if err := m.installerXPendingError(i); err != nil {
+		return err
+	}
 	running, err := createRunning(m, i)
 	if err != nil {
 		e := errs.As(err)

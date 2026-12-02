@@ -383,6 +383,34 @@ func TestCreateFailsThenResumes(t *testing.T) {
 	}
 }
 
+func TestCreateKeepsGuestAvailableForInstallerRecovery(t *testing.T) {
+	m, _ := opsTestManager(t)
+	ctx := context.Background()
+	h := createHooks{
+		start: func(m *Manager, _ context.Context, i int, _ StartOptions) (*StartResult, error) {
+			if err := m.beginInstallerX(i, ""); err != nil {
+				t.Fatal(err)
+			}
+			return &StartResult{Launched: true}, installerXRecoveryError(i, "true", errInstallerXUnsafe)
+		},
+	}
+	h.install(t)
+	i := 6
+	if _, err := m.Create(ctx, CreateRequest{Index: &i}); errs.DetailsOf(err)[errs.Reason] != installerXUnsafeReason ||
+		!strings.Contains(err.Error(), "recover-installer") {
+		t.Fatalf("create recovery error: %v", err)
+	}
+	if h.stopped != 0 || m.creationRecorded(i) != creationFailed {
+		t.Fatalf("unsafe create did not preserve recovery: stopped=%d state=%s", h.stopped, m.creationRecorded(i))
+	}
+	if _, err := m.Create(ctx, CreateRequest{Index: &i, Resume: true}); errs.DetailsOf(err)[errs.Reason] != installerXUnsafeReason {
+		t.Fatalf("resume recovery error: %v", err)
+	}
+	if h.stopped != 0 || len(h.opts) != 1 {
+		t.Fatalf("resumed while recovery was pending: stopped=%d starts=%d", h.stopped, len(h.opts))
+	}
+}
+
 // TestCreateFailureLogIsThisAttempts: a create that fails before the emulator is launched (no adb, no system image)
 // does not point at a log an earlier boot of the index left; one the attempt wrote is named (ModAVD/ModAVD#174).
 func TestCreateFailureLogIsThisAttempts(t *testing.T) {

@@ -155,12 +155,21 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 		return nil, err
 	}
 	m.RecoverOverlay(i)
+	if opt.installerXStockRecovery {
+		if !m.installerXStockRecoveryReady(i) {
+			return nil, installerXRecoveryError(i, "false", errInstallerXUnsafe)
+		}
+	} else if opt.watchQemu == nil {
+		if err := m.installerXPendingError(i); err != nil {
+			return nil, err
+		}
+	}
 	if opt.creating && m.createCanceled(i) {
 		return nil, errs.New(errs.Canceled, "新建初始化已被关机打断")
 	}
 	// A new instance boots only for create's own setup until that is done (createinit.go); the boot watch of that
 	// boot's qemu may adopt it again.
-	if !opt.creating && opt.watchQemu == nil {
+	if !opt.creating && !opt.installerXStockRecovery && opt.watchQemu == nil {
 		if err := m.notCreated(i, "不能开机"); err != nil {
 			return nil, err
 		}
@@ -246,6 +255,13 @@ func (m *Manager) afterStartBridge(ctx context.Context, i int, opt StartOptions,
 	// to install after all): one more cold boot, after a normal shutdown, gives it the window. A running instance
 	// does not switch (StartOptions.Window), so this is never an adopt.
 	if opt.Window && res.Launched && !res.launchWindow {
+		if !opt.bridgeLocked {
+			lock, err := m.lockBridgeOperation(i)
+			if err != nil {
+				return res, err
+			}
+			defer lock.Unlock()
+		}
 		m.Log.Infof("ModAVD 实例 %d 准备阶段无头开机已做完，关机后按要求带窗口开机", i)
 		if err := opt.bridgeBoot.restart(); err != nil {
 			return nil, err
@@ -453,6 +469,10 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				res.LogFile = openLogFile(m.Root.LogsDir(), inst.Name+"-", ".log")
 			}
 		} else {
+			if opt.installerXStockRecovery && !m.installerXStockRecoveryReady(i) ||
+				!opt.installerXStockRecovery && m.installerXPending(i) {
+				return nil, installerXRecoveryError(i, "false", errInstallerXUnsafe)
+			}
 			// no qemu: a marker left here names a boot that is over
 			m.removeSetupMarker(i)
 			m.removeReady(i)

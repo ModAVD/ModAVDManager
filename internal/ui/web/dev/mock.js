@@ -961,6 +961,13 @@ async function handle(url, init) {
     return json({ language: 'zh-CN', preference: db.localePreference || 'auto', system: 'zh-CN',
       languages: [{ code: 'zh-CN', name: '中文' }, { code: 'en', name: 'English' }], messages: {} });
   }
+  if (p === '/api/theme') { // the saved theme: none until the first PUT (the page then moves its own copy over)
+    if (method === 'PUT') {
+      if (!['system', 'light', 'dark'].includes(body.preference)) return errResp('invalid_argument', `不认识的主题 ${JSON.stringify(body.preference)}`);
+      db.theme = body.preference;
+    }
+    return json({ preference: db.theme || 'system', saved: !!db.theme });
+  }
   if (p === '/api/info') return json({ version: '0.1.0', protocol: 1, root: rootInfo() });
   if (p === '/api/instances' && method === 'GET') return json(list());
   if (p === '/api/instances' && method === 'POST') {

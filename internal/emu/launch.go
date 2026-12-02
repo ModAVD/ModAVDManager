@@ -19,6 +19,7 @@ import (
 	"modavd/internal/host"
 	"modavd/internal/keymap"
 	"modavd/internal/root"
+	"modavd/internal/theme"
 )
 
 // adbServerStartTimeout is how long a launch waits for the private server (AUTO-MAS ensure_adb_server default).
@@ -390,8 +391,10 @@ func (m *Manager) emulatorEnv(i int, shaderCache string, extra ...string) []stri
 	// Both the GUI and CLI handle the callback, even when --root points at
 	// another installation which has an older CLI or no CLI of its own.
 	exe, _ := os.Executable()
+	// The title bar's theme is the manager's saved one, the same whoever starts the instance (the manager, the CLI,
+	// AUTO-MAS through the CLI); it is read when the emulator starts (ModAVD/ModAVD#386).
 	env = append(env, "MODAVD_CLI="+exe,
-		root.EnvRoot+"="+m.Root.Dir, "MODAVD_INSTANCE_INDEX="+strconv.Itoa(i))
+		root.EnvRoot+"="+m.Root.Dir, "MODAVD_INSTANCE_INDEX="+strconv.Itoa(i), theme.Env())
 	return append(env, extra...)
 }
 
