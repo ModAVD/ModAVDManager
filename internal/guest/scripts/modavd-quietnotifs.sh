@@ -20,6 +20,15 @@
 #     (inferred=false) is not touched by the system. The network stays as it
 #     is (eth0 up, MOBILE and WIFI validated, nothing restricted).
 #     set-value's "New value" is sometimes the old one: get-value is the check.
+#     Measured 12-02 (headless, 0.44.1): while the default subscription does not
+#     exist yet (from the phone service answering until the SIM state is
+#     LOADED, 1-3 s of every boot) get-value reads the stock values and a
+#     set-value is dropped without a word - not stored either, it does not show
+#     up after the SIM is loaded. After LOADED a set-value is read back at once
+#     for the first key, up to a second later for the next ones. So the set and
+#     the read-back are one round that repeats (a second apart, up to
+#     MODAVD_QUIET_CC_WAIT seconds), and a round counts only when the SIM was
+#     LOADED before its first set-value.
 #   - device_config privacy safety_center_notifications_enabled false: the
 #     Safety Center posts no more notifications (it keeps working otherwise).
 #     A notification it has posted already stays; `cmd safety_center
@@ -29,8 +38,11 @@
 # Prints one line per item, the last one "result: ok" (everything read back as
 # set; exit 0) or "result: failed" (exit 1).
 #
+# MODAVD_QUIET_CC_WAIT (seconds, default 12): how long the carrier config may
+# take to accept the overrides after the boot.
 # MODAVD_QUIET_WAIT (seconds, default 10): how long the policy may take to follow.
 
+CC_WAIT=${MODAVD_QUIET_CC_WAIT:-12}
 WAIT=${MODAVD_QUIET_WAIT:-10}
 fail=0
 
@@ -38,20 +50,59 @@ cc_value() {
 	cmd phone cc get-value "$1" 2>/dev/null | tr -d '\r' | awk -v k="$1" '$1 == k { v = $NF } END { print v }'
 }
 
-cc_ok=1
-for kv in data_warning_threshold_bytes_long=-2 data_limit_threshold_bytes_long=-2 data_rapid_notification_bool=false; do
-	k=${kv%%=*}
-	v=${kv#*=}
-	cmd phone cc set-value -p "$k" "$v" >/dev/null 2>&1
-	got=$(cc_value "$k")
-	if [ "$got" = "$v" ]; then
-		echo "cc: $k=$got"
-	else
-		echo "cc failed: $k=${got:-?} (want $v)"
-		fail=1
+sim_loaded() {
+	case $(getprop gsm.sim.state 2>/dev/null) in
+	*LOADED*) return 0 ;;
+	esac
+	return 1
+}
+
+# One round: the SIM state first, then every key set and read back. cc_out holds the round's lines, cc_ok = 1 when
+# the SIM was loaded and all three read back as set.
+cc_round() {
+	cc_out=
+	cc_ok=1
+	sim=$(getprop gsm.sim.state 2>/dev/null)
+	if ! sim_loaded; then
+		cc_out="cc failed: sim=${sim:-?} (want LOADED)
+"
 		cc_ok=0
 	fi
+	for kv in data_warning_threshold_bytes_long=-2 data_limit_threshold_bytes_long=-2 data_rapid_notification_bool=false; do
+		k=${kv%%=*}
+		v=${kv#*=}
+		cmd phone cc set-value -p "$k" "$v" >/dev/null 2>&1
+		got=$(cc_value "$k")
+		if [ "$got" = "$v" ]; then
+			cc_out="${cc_out}cc: $k=$got
+"
+		else
+			cc_out="${cc_out}cc failed: $k=${got:-?} (want $v)
+"
+			cc_ok=0
+		fi
+	done
+}
+
+rounds=0
+cc_start=$(date +%s 2>/dev/null)
+while :; do
+	rounds=$((rounds + 1))
+	cc_round
+	[ $cc_ok = 1 ] && break
+	# the clock bounds the wait; the round count only guards against a date that prints nothing
+	cc_now=$(date +%s 2>/dev/null)
+	[ $((${cc_now:-0} - ${cc_start:-0})) -ge "$CC_WAIT" ] && break
+	[ $rounds -gt "$CC_WAIT" ] && break
+	sleep 1
 done
+cc_now=$(date +%s 2>/dev/null)
+printf '%s' "$cc_out"
+if [ $cc_ok = 1 ]; then
+	echo "cc wait: rounds=$rounds seconds=$((${cc_now:-0} - ${cc_start:-0}))"
+else
+	fail=1
+fi
 
 # inferred policies that still warn or limit (the user's own ones are theirs)
 pending() {

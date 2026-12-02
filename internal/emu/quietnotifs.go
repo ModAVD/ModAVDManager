@@ -28,13 +28,28 @@ import (
 // and limit and the Safety Center's notifications were turned off.
 const systemNotificationsQuietKey = "systemNotificationsQuiet"
 
-// quietNotificationsTimeout bounds the whole step: the push, the script (it waits up to 10 s for the policy to
-// follow the carrier config) and the metadata write.
+// quietNotificationsTimeout bounds the whole step: the push, the script (it waits up to 12 s for the carrier config
+// to take the overrides and then up to 10 s for the policy to follow it, each with the round that ends the wait: about
+// 30 s at most) and the metadata write.
 const quietNotificationsTimeout = 45 * time.Second
 
 // systemNotificationsQuieted judges the script's output: its last line is "result: ok".
 func systemNotificationsQuieted(out string) bool {
 	return lastNonEmptyLine(out) == "result: ok"
+}
+
+// quietWait is what the script says about the wait for the carrier config ("cc wait: rounds=2 seconds=3"): the round
+// that read back right and the seconds it took; rounds 0 when the script says nothing.
+type quietWait struct{ rounds, seconds int }
+
+func parseQuietWait(out string) quietWait {
+	for _, line := range strings.Split(out, "\n") {
+		var w quietWait
+		if n, _ := fmt.Sscanf(strings.TrimSpace(line), "cc wait: rounds=%d seconds=%d", &w.rounds, &w.seconds); n == 2 {
+			return w
+		}
+	}
+	return quietWait{}
 }
 
 // setupQuietNotifications pushes and runs the script unless the instance has had it. Only warnings: a failure leaves
@@ -55,12 +70,13 @@ func (m *Manager) quietSystemNotifications(ctx context.Context, i int, run func(
 	defer cancel()
 	type result struct {
 		done bool
+		wait quietWait
 		err  error
 	}
 	ch := make(chan result, 1)
 	go func() {
-		done, err := m.tryQuietSystemNotifications(ctx, i, run)
-		ch <- result{done, err}
+		done, wait, err := m.tryQuietSystemNotifications(ctx, i, run)
+		ch <- result{done, wait, err}
 	}()
 	select {
 	case res := <-ch:
@@ -69,6 +85,8 @@ func (m *Manager) quietSystemNotifications(ctx context.Context, i int, run func(
 			m.Log.Warnf("实例 %d 系统流量提醒和安全中心通知已关，但结果没写进 mas-avd.json，下次开机再做一次: %v", i, res.err)
 		case res.err != nil:
 			m.Log.Warnf("实例 %d 没关掉系统流量提醒和安全中心通知（下次开机重试）: %s", i, res.err.Error())
+		case res.done && res.wait.rounds > 0:
+			m.Log.Infof("实例 %d 已关掉系统流量提醒、流量上限和安全中心通知（应用通知照常；运营商配置第 %d 轮读回，等了 %d 秒）", i, res.wait.rounds, res.wait.seconds)
 		case res.done:
 			m.Log.Infof("实例 %d 已关掉系统流量提醒、流量上限和安全中心通知（应用通知照常）", i)
 		}
@@ -77,27 +95,27 @@ func (m *Manager) quietSystemNotifications(ctx context.Context, i int, run func(
 	}
 }
 
-func (m *Manager) tryQuietSystemNotifications(ctx context.Context, i int, run func(context.Context) adb.Result) (bool, error) {
+func (m *Manager) tryQuietSystemNotifications(ctx context.Context, i int, run func(context.Context) adb.Result) (bool, quietWait, error) {
 	meta, err := m.Root.ReadInstanceMeta(i)
 	if err != nil {
-		return false, err
+		return false, quietWait{}, err
 	}
 	if jsonTruthy(meta.Get(systemNotificationsQuietKey)) {
-		return false, nil
+		return false, quietWait{}, nil
 	}
 	if err := ctx.Err(); err != nil {
-		return false, err
+		return false, quietWait{}, err
 	}
 	res := run(ctx)
 	if res.Code != 0 || !systemNotificationsQuieted(res.Out) {
 		if err := ctx.Err(); err != nil {
-			return false, err
+			return false, quietWait{}, err
 		}
-		return false, errors.New(orText(tail(strings.Join(strings.Fields(res.Out), " "), 300), fmt.Sprintf("退出码 %d", res.Code)))
+		return false, quietWait{}, errors.New(orText(tail(strings.Join(strings.Fields(res.Out), " "), 300), fmt.Sprintf("退出码 %d", res.Code)))
 	}
 	err = m.Root.EditInstanceMetaContext(ctx, i, func(meta *jsonord.Obj) error {
 		meta.Set(systemNotificationsQuietKey, jsonord.NewBool(true))
 		return nil
 	})
-	return true, err
+	return true, parseQuietWait(res.Out), err
 }

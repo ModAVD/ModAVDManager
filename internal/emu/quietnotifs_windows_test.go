@@ -14,7 +14,7 @@ import (
 
 func TestSystemNotificationsQuieted(t *testing.T) {
 	for out, want := range map[string]bool{
-		"cc: a=-2\npolicy: no data warning or limit\nsafety_center: notifications off\nresult: ok\n": true,
+		"cc: a=-2\ncc wait: rounds=2 seconds=1\npolicy: no data warning or limit\nsafety_center: notifications off\nresult: ok\n": true,
 		"result: ok\r\n": true,
 		"cc failed: a=-1 (want -2)\nresult: failed\n": false,
 		"result: ok\nsomething\n":                     false,
@@ -22,6 +22,20 @@ func TestSystemNotificationsQuieted(t *testing.T) {
 	} {
 		if got := systemNotificationsQuieted(out); got != want {
 			t.Errorf("systemNotificationsQuieted(%q) = %v, want %v", out, got, want)
+		}
+	}
+}
+
+func TestParseQuietWait(t *testing.T) {
+	for out, want := range map[string]quietWait{
+		"cc: a=-2\ncc wait: rounds=3 seconds=2\npolicy: no data warning or limit\nresult: ok\n": {3, 2},
+		"cc wait: rounds=1 seconds=0\r\nresult: ok\r\n":                                         {1, 0},
+		"cc: a=-2\nresult: ok\n":        {},
+		"cc wait: rounds=x seconds=1\n": {},
+		"":                              {},
+	} {
+		if got := parseQuietWait(out); got != want {
+			t.Errorf("parseQuietWait(%q) = %+v, want %+v", out, got, want)
 		}
 	}
 }

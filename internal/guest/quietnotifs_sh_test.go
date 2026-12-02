@@ -2,11 +2,13 @@ package guest
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"modavd/internal/testutil"
 )
@@ -14,12 +16,15 @@ import (
 // qnGuest is a fake guest for modavd-quietnotifs.sh under a POSIX sh (Git's on Windows). Its state is files in a
 // temporary directory (MODAVD_QN_STATE). Stubs on PATH:
 //   - cmd phone cc set-value -p <key> <value> writes cc.<key> (does nothing when cc.fail exists); get-value prints the
-//     key, its type and the value the way the guest does, the stock value without an override;
+//     key, its type and the value the way the guest does, the stock value without an override. A guest that has
+//     just booted is a file young holding K: the first K get-value calls print the stock value and a set-value
+//     before them is dropped without a word, and gsm.sim.state is READY until then (LOADED afterwards);
 //   - dumpsys netpolicy prints the inferred carrier policy, its warning and limit off once both thresholds are -2
 //     (always the stock ones with policy.stuck), plus the line in user.policy when there is one;
 //   - device_config put / get keep dc.<namespace>.<key> (put does nothing when dc.fail exists);
 //   - cmd safety_center clear-data logs the call (fails when clear.fail exists);
-//   - sleep does nothing.
+//   - getprop gsm.sim.state prints the file sim.state when there is one (a SIM that never loads);
+//   - sleep logs the call and moves the fake clock date +%s prints one second on.
 type qnGuest struct {
 	t          *testing.T
 	sh, state  string
@@ -53,8 +58,11 @@ func newQNGuest(t *testing.T) *qnGuest {
 			t.Fatal(err)
 		}
 	}
+	// young: the guest has not got further than K get-value calls yet (gets counts them)
+	const young = `young() { k=$(cat "$Q/young" 2>/dev/null || echo 0); n=$(cat "$Q/gets" 2>/dev/null || echo 0); [ "$n" -lt "$k" ]; }
+`
 	stub := func(name, body string) {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nQ=$MODAVD_QN_STATE\n"+body+"\n"), 0o755); err != nil {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nQ=$MODAVD_QN_STATE\n"+young+body+"\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -62,13 +70,15 @@ func newQNGuest(t *testing.T) *qnGuest {
 "phone cc set-value")
 	[ "$4" = -p ] || { echo "not persistent: $*" >> "$Q/errors"; exit 1; }
 	[ -e "$Q/cc.fail" ] && { echo "Previous value:"; exit 0; }
+	young && { echo "Previous value:"; exit 0; }
 	printf '%s\n' "$6" > "$Q/cc.$5"; echo "New value:"; exit 0 ;;
 "phone cc get-value")
 	case "$4" in
 	data_rapid_notification_bool) type=BOOLEAN; v=true ;;
 	*) type=LONG; v=-1 ;;
 	esac
-	[ -e "$Q/cc.$4" ] && v=$(cat "$Q/cc.$4")
+	young || { [ -e "$Q/cc.$4" ] && v=$(cat "$Q/cc.$4"); }
+	echo $(( $(cat "$Q/gets" 2>/dev/null || echo 0) + 1 )) > "$Q/gets"
 	printf '%-70s %-15s %s\n' "$4" "$type" "$v"; exit 0 ;;
 "safety_center clear-data ")
 	[ -e "$Q/clear.fail" ] && exit 1
@@ -89,9 +99,15 @@ put) [ -e "$Q/dc.fail" ] && exit 1; printf '%s\n' "$4" > "$Q/dc.$2.$3" ;;
 get) cat "$Q/dc.$2.$3" 2>/dev/null || echo null ;;
 *) exit 1 ;;
 esac`)
-	stub("sleep", `echo s >> "$Q/sleeps"`)
+	stub("getprop", `[ "$1" = gsm.sim.state ] || exit 1
+[ -e "$Q/sim.state" ] && { cat "$Q/sim.state"; exit 0; }
+if young; then echo READY; else echo LOADED; fi`)
+	stub("date", `[ "$1" = +%s ] || exit 1
+cat "$Q/clock" 2>/dev/null || echo 1000000`)
+	stub("sleep", `echo s >> "$Q/sleeps"
+echo $(( $(cat "$Q/clock" 2>/dev/null || echo 1000000) + 1 )) > "$Q/clock"`)
 	g.env = append(os.Environ(), "MODAVD_QN_STATE="+filepath.ToSlash(g.state), "MODAVD_PS_STUBS="+filepath.ToSlash(bin),
-		"MODAVD_QUIET_WAIT=3")
+		"MODAVD_QUIET_WAIT=3", "MODAVD_QUIET_CC_WAIT=3")
 	b, err := Script(QuietNotifs)
 	if err != nil {
 		t.Fatal(err)
@@ -214,6 +230,95 @@ func TestQuietNotifsCarrierConfigNotSet(t *testing.T) {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
 	g.remove("cc.fail")
+	if out, code := g.run(); code != 0 || lastLine(out) != "result: ok" {
+		t.Fatalf("retry: exit %d\n%s", code, out)
+	}
+}
+
+// A guest that has just booted (ModAVD/ModAVD#263 on a device: the first 1-3 s the carrier config prints the stock
+// values and drops a set-value, the SIM is not LOADED yet): set and read back are one round that repeats a second
+// apart, until the guest is up.
+func TestQuietNotifsJustBooted(t *testing.T) {
+	// K get-value calls before it is up: 3 per round, so K = 3 means one lost round, K = 6 two
+	for k, rounds := range map[string]int{"3": 2, "6": 3, "1": 2} {
+		t.Run("K="+k, func(t *testing.T) {
+			g := newQNGuest(t)
+			g.touch("young", k)
+			out, code := g.run()
+			if code != 0 || lastLine(out) != "result: ok" {
+				t.Fatalf("exit %d\n%s", code, out)
+			}
+			if want := fmt.Sprintf("cc wait: rounds=%d seconds=%d", rounds, rounds-1); !strings.Contains(out, want) {
+				t.Errorf("no %q in\n%s", want, out)
+			}
+			if strings.Contains(out, "cc failed") {
+				t.Errorf("a failed round is in the output\n%s", out)
+			}
+			if got := strings.Count(g.read("sleeps"), "s"); got != rounds-1 {
+				t.Errorf("slept %d times, want %d", got, rounds-1)
+			}
+			for key, want := range map[string]string{
+				"cc.data_warning_threshold_bytes_long": "-2",
+				"cc.data_limit_threshold_bytes_long":   "-2",
+				"cc.data_rapid_notification_bool":      "false",
+			} {
+				if got := g.read(key); got != want {
+					t.Errorf("%s = %q, want %q", key, got, want)
+				}
+			}
+			// a clean first round says so
+		})
+	}
+	t.Run("up at once", func(t *testing.T) {
+		g := newQNGuest(t)
+		out, _ := g.run()
+		if !strings.Contains(out, "cc wait: rounds=1 seconds=0") {
+			t.Errorf("no first-round line in\n%s", out)
+		}
+	})
+}
+
+// A guest that never gets up (or MODAVD_QUIET_CC_WAIT of 2 s on a slow one) is a failure after the wait, and the wait
+// has a limit: 2 s are 2 sleeps and 3 rounds, whatever the guest does.
+func TestQuietNotifsNeverUp(t *testing.T) {
+	g := newQNGuest(t)
+	g.touch("young", "1000")
+	g.env = append(g.env, "MODAVD_QUIET_CC_WAIT=2")
+	started := time.Now()
+	out, code := g.run()
+	if took := time.Since(started); took > 30*time.Second {
+		t.Errorf("took %v", took)
+	}
+	if code != 1 || lastLine(out) != "result: failed" ||
+		!strings.Contains(out, "cc failed: sim=READY (want LOADED)") ||
+		!strings.Contains(out, "cc failed: data_warning_threshold_bytes_long=-1 (want -2)") ||
+		strings.Contains(out, "cc wait:") || strings.Contains(out, "policy") {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	if got := strings.Count(g.read("sleeps"), "s"); got != 2 {
+		t.Errorf("slept %d times, want 2", got)
+	}
+	if got := g.read("gets"); got != "9" {
+		t.Errorf("get-value ran %s times, want 9 (3 rounds of 3)", got)
+	}
+	// nothing was stored by the dropped set-values, the Safety Center part is still done
+	if g.read("cc.data_warning_threshold_bytes_long") != "" || g.read("dc.privacy.safety_center_notifications_enabled") != "false" {
+		t.Error("dropped set-value stored, or the Safety Center part not done")
+	}
+}
+
+// The values read back right but the SIM is not LOADED (the set-value may have been dropped by the system after the
+// read): not done, and the failure says why.
+func TestQuietNotifsSimNotLoaded(t *testing.T) {
+	g := newQNGuest(t)
+	g.touch("sim.state", "ABSENT\n")
+	out, code := g.run()
+	if code != 1 || lastLine(out) != "result: failed" ||
+		!strings.Contains(out, "cc failed: sim=ABSENT (want LOADED)") ||
+		!strings.Contains(out, "cc: data_warning_threshold_bytes_long=-2") || strings.Contains(out, "policy") {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	g.remove("sim.state")
 	if out, code := g.run(); code != 0 || lastLine(out) != "result: ok" {
 		t.Fatalf("retry: exit %d\n%s", code, out)
 	}
