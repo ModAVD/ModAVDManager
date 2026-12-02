@@ -8,7 +8,7 @@ import { initUI } from './ui.js';
 import { initGrid, renderGrid, viewState, setView } from './cards.js';
 import { openCreate, openSettings, openDelete, openDeleteMany } from './forms.js';
 import { openProxy } from './proxy.js';
-import { runCheck, openFeedback, openCheck, openActivity, renderBanner } from './panels.js';
+import { runCheck, openFeedback, openComponents, openActivity, renderComponentsChip } from './panels.js';
 import { openViewer, openLogs } from './viewer.js';
 import { loadUpdate, onUpdate, renderUpdateChip } from './update.js';
 import { openManagerSettings } from './settings-page.js';
@@ -68,6 +68,7 @@ radioRow($('viewSeg'), (v, remember) => {
   if (remember) save('modavd.view', v);
   return v;
 })(params.get('view') || load('modavd.view'), false);
+$('compChip').onclick = () => openComponents();
 $('feedbackChip').onclick = () => openFeedback();
 $('actBadge').onclick = () => openActivity(jobsSorted().find(j => j.state === 'running')?.id);
 $('updChip').onclick = () => openManagerSettings();
@@ -97,20 +98,15 @@ function render() {
     }
   }
 
-  const blocked = S.check?.ready === false;
+  // 组件: red and glowing while the root cannot boot (no banner on the main page); 问题反馈: the running tasks' count
+  renderComponentsChip($('compChip'), $('compBadge'));
   const n = runningCount();
-  $('checkBadge').hidden = !blocked;
   $('actBadge').hidden = !n;
   setText($('actBadge'), n);
   const progress = t('{n} 个任务进行中', { n });
   $('actBadge').setAttribute('aria-label', progress);
   $('actBadge').title = progress;
-  const label = [t('问题反馈'), blocked && t('不能开机')].filter(Boolean).join(' · ');
-  $('feedbackChip').setAttribute('aria-label', label);
-  $('feedbackChip').title = label;
   renderUpdateChip($('updChip'), $('updBadge'));
-
-  renderBanner($('banner'));
 
   const none = !!list && !list.instances.length;
   const failed = !list && S.loadError;
@@ -151,12 +147,13 @@ function render() {
   $('reconnectBtn').hidden = !stale;
   $('grid').classList.toggle('stale', stale && !!list);
 
-  // ?open=create | check | activity | update | settings:<i> | delete:<i> | proxy:<i> | viewer:<i> | logs:<i>  (deep links, screenshots)
+  // ?open=create | components | check (the old name of components) | feedback | activity | update | settings:<i> | delete:<i> | proxy:<i> |
+  // viewer:<i> | logs:<i>  (deep links, screenshots)
   if (!opened && list) {
     opened = true;
     const [k, a] = (params.get('open') || '').split(':');
     const i = Number(a);
-    const fn = { create: openCreate, check: openCheck, activity: openActivity, update: () => openManagerSettings('update'), feedback: () => openFeedback(), settings: () => openSettings(i), delete: () => openDelete(i),
+    const fn = { create: openCreate, components: () => openComponents(), check: () => openComponents(), activity: () => openActivity(), update: () => openManagerSettings('update'), feedback: () => openFeedback(), settings: () => openSettings(i), delete: () => openDelete(i),
       proxy: () => openProxy(i), viewer: () => openViewer(i), logs: () => openLogs(i, params.get('kind')) }[k];
     if (fn) setTimeout(fn, 30);
   }

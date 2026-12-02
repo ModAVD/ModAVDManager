@@ -1,7 +1,7 @@
 // Run: node --experimental-vm-modules --test scripts/test_kernelsu_ui.mjs
 // KernelSU (实验) in the manager's page (ModAVD/ModAVD#124): the page offers it only where the root does (GET
 // /api/components kernelsu: ready, or download_available), an instance that has it keeps 移除, and the question
-// before 启用 and the block in 设置 say what it risks and the way back. Runs the page's own modules, stubbing only
+// before 启用 and the block under 组件 say what it risks and the way back. Runs the page's own modules, stubbing only
 // their browser / HTTP neighbours (the same small DOM as test_playstore_ui.mjs).
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -82,7 +82,7 @@ const dom = {
 };
 const dialogs = r => ({
   openDialog: o => {
-    const ctl = { options: o, onClose: [], closed: false, close() { if (!this.closed) { this.closed = true; for (const fn of this.onClose) fn(); } } };
+    const ctl = { options: o, onClose: [], closed: false, isTop() { return !this.closed; }, close() { if (!this.closed) { this.closed = true; for (const fn of this.onClose) fn(); } } };
     r.dialogs.push(ctl);
     return ctl;
   },
@@ -200,34 +200,37 @@ test('an instance that has KernelSU keeps its items, 移除 above all, whatever 
   assert.deepEqual(offered.ksu, ['启用 KernelSU（实验）…', '移除 KernelSU…']);
 });
 
-// ---- settings-page.js: the optional KernelSU block and the instance shortcut to it
+// ---- panels.js: the KernelSU block under 组件 and the instance shortcut to it
 
-async function settings(ksu) {
+async function componentsAt(ksu, target) {
   const r = { dialogs: [], toasts: [], errors: [] };
   const block = { el: h('section'), download: h('button'), own: h('button') };
-  const m = await load('settings-page.js', {
+  const m = await load('panels.js', {
     'dom.js': dom,
+    'api.js': { api: { get: async () => ({}), post: async () => ({}) } },
     'ui.js': dialogs(r),
     'diagnostics.js': {
+      openComponentFetch: noop, activeJob: () => null, latestJob: () => null, progressText: () => '',
+      createExportPanel: () => ({ body: h('div'), dispose: noop }),
       loadDiagnostics: async () => {}, storeBox: () => ({ el: h('section') }), fillStoreBox: noop,
       ksuBox: () => block, fillKSUBox: noop,
     },
-    'actions.js': { openFolder: noop },
-    'update.js': { createUpdatePanel: () => ({ body: h('div'), foot: h('div'), dispose: noop }) },
+    'format.js': Object.fromEntries([...FORMAT, 'KIND', 'KIND_ICON', 'STATE', 'STATE_TONE'].map(k => [k, k.toUpperCase() === k ? {} : noop])),
+    'actions.js': { openFolder: noop, cancelJob: noop },
   });
   m.S.components = components(ksu);
-  m.mod.openManagerSettings('ksu');
+  m.S.check = { ready: true, components: [], items: [] };
+  m.mod.openComponents(target);
   return block;
 }
 
-test('设置 shows and focuses the KernelSU block only where the root offers it', async () => {
+test('组件 shows and focuses the KernelSU block only where the root offers it', async () => {
   for (const [state, shown] of [['none', false], ['mac', false], ['ready', true], ['download', true]]) {
-    const block = await settings(KSU[state]);
+    const block = await componentsAt(KSU[state], 'ksu');
     assert.equal(block.el.hidden, !shown, state);
     assert.equal(!!block.download.focused, shown, state);
   }
 });
-
 // ---- the block itself (diagnostics.js)
 
 async function ksuBlock(ksu) {
@@ -378,7 +381,7 @@ async function kernelsu(ksu) {
     'ui.js': dialogs(r),
     'format.js': { quoted: (inst, i) => `「实例 ${i}」` },
     'diagnostics.js': { loadDiagnostics: async () => { S.components = components(ksu); }, ksuRiskNote: () => h('div', { text: '风险说明（替身）' }) },
-    'settings-page.js': { openManagerSettings: target => r.targets.push(target) },
+    'panels.js': { openComponents: target => r.targets.push(target) },
     'actions.js': { ksuInstall: (i, onErr) => r.posts.push(['install', i, onErr]), ksuUninstall: (i, purge) => r.posts.push(['uninstall', i, purge]) },
   });
   S = m.S;
@@ -409,9 +412,9 @@ test('启用 without the files leads to the block, which may download them', asy
   assert.match(k.toasts[0].text, /下载或导入/);
 });
 
-// ---- panels.js: the banner's 查看 lands on the check item that did not pass (ModAVD/ModAVD#368)
+// ---- panels.js: 组件 opened from a refused 开机 lands on the check item that did not pass (ModAVD/ModAVD#368)
 
-test('the banner\'s 查看 opens 电脑检查 at the first blocking item, unfolding nothing else', async () => {
+test('组件 opens at the first blocking item when the root cannot boot, unfolding nothing else', async () => {
   const r = { dialogs: [], toasts: [], errors: [] };
   const keyed = (parent, map, items, key, create, fill) => {
     for (const it of items) {
@@ -425,7 +428,8 @@ test('the banner\'s 查看 opens 电脑检查 at the first blocking item, unfold
     'api.js': { api: { get: async () => ({}), post: async () => ({}) } },
     'ui.js': dialogs(r),
     'diagnostics.js': { openComponentFetch: noop, activeJob: () => null, latestJob: () => null, progressText: () => '',
-      createExportPanel: () => ({ body: h('div'), dispose: noop }) },
+      createExportPanel: () => ({ body: h('div'), dispose: noop }), loadDiagnostics: async () => {},
+      storeBox: () => ({ el: h('section') }), fillStoreBox: noop, ksuBox: () => ({ el: h('section') }), fillKSUBox: noop },
     'format.js': Object.fromEntries([...FORMAT, 'KIND', 'KIND_ICON', 'STATE', 'STATE_TONE'].map(k => [k, k.toUpperCase() === k ? {} : noop])),
     'actions.js': { openFolder: noop, cancelJob: noop },
   });
@@ -433,11 +437,9 @@ test('the banner\'s 查看 opens 电脑检查 at the first blocking item, unfold
     { id: 'gpu', title: 'GPU', ok: true, blocking: true, reason: 'ok' },
     { id: 'accel', title: 'Accel', ok: false, blocking: true, reason: 'no hypervisor', advice: 'turn it on' },
   ] };
-  const banner = h('div');
-  m.mod.renderBanner(banner);
-  const view = all(banner).find(x => x.getAttribute('id') === 'bannerCheck');
-  await view.dispatch('click');
+  m.mod.openComponents();
   const body = r.dialogs[0].options.body;
+  assert.equal(r.dialogs[0].options.title, '组件');
   const focused = all(body).filter(x => x.focused);
   assert.equal(focused.length, 1);
   assert.equal(focused[0].tagName, 'LI');

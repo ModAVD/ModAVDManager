@@ -1,9 +1,9 @@
-import { t, tNode, comma, stop, gap, colon, paren, cap } from './i18n.js';
+import { t, tNode, comma, stop, gap, colon, paren, cap, enumComma } from './i18n.js';
 import { h, icon, btn, keyed, setText, showError, attr } from './dom.js';
 import { S, update, subscribe, newestFirst } from './store.js';
 import { api } from './api.js';
 import { openDialog, toast, toastError, copyText } from './ui.js';
-import { fmtBytes, defaultName, ownTitle } from './format.js';
+import { fmtBytes, label } from './format.js';
 import * as A from './actions.js';
 
 // before a package exists; afterwards the panel shows the note that came with it (what is inside, what may be shared)
@@ -122,7 +122,7 @@ export async function importKernelSU(files) {
   }
 }
 
-// What enabling KernelSU risks, said where it is offered (this block in 设置 and the question before 启用,
+// What enabling KernelSU risks, said where it is offered (this block under 组件 and the question before 启用,
 // kernelsu.js): games may notice the root, and the way back when the instance no longer boots (the instance's
 // 移除 KernelSU, or `modavd ksu <i> uninstall`: back to the stock ramdisk, apps and data kept).
 export const KSU_RISK = t('游戏和应用可能检测到 root，有的游戏会因此拒绝运行或处罚账号；导入的模块在客体内以 root 运行。启用后开不了机时，先关机，再在实例的「更多操作」里点「移除 KernelSU…」，或运行 modavd ksu <编号> uninstall，恢复原版启动。');
@@ -139,7 +139,7 @@ export function ksuRiskNote() {
       h('br'), tNode(KSU_KNOWN_PERF, { issue: issueLink(KSU_PERF_ISSUE, 'ModAVD/ModAVD#311') })));
 }
 
-// ksuBox: KernelSU in 设置's 可选组件 (ModAVD/ModAVD#368). Outside only its status line and the same two buttons as
+// ksuBox: KernelSU in 组件's 可选组件 (ModAVD/ModAVD#368). Outside only its status line and the same two buttons as
 // the store's block (下载… first, 使用我自己的文件… after, disabled the same way, hidden once ready); the files it
 // needs, the risks and the file list are under 详情. The files still missing are named outside.
 export function ksuBox() {
@@ -221,7 +221,7 @@ export function fillKSUBox(b) {
 }
 
 // storeBox: the store's part of 补全组件 (mode 'fetch': a box to tick, checked to start with when asked) and of
-// 电脑检查 (mode 'check': its own row with 下载…). Both offer 「使用我自己的文件…」 and show an import that runs or
+// 组件's 可选组件 (mode 'check': its own row with 下载…). Both offer 「使用我自己的文件…」 and show an import that runs or
 // failed. fillStoreBox updates it from S; b.wanted() says whether the fetch should take the store along.
 export function storeBox(mode, checked) {
   const b = { mode, sig: null };
@@ -265,7 +265,7 @@ export function fillStoreBox(b) {
   const st = storeStatus();
   const ready = !!(st && st.ready);
   const imp = activeJob('playstore-import');
-  // 电脑检查 has no other place that shows a fetch outside a failed 组件 item: say it here too
+  // 可选组件 has no other place that shows a fetch outside a failed 组件 item: say it here too
   const run = imp || (b.mode === 'check' ? activeJob('components') : null);
   const last = imp ? null : latestJob('playstore-import');
   const failed = b.local || (last && last.state === 'failed' ? last.error || {} : null);
@@ -430,10 +430,24 @@ export function estimateText(est, ids) {
   return t('预计约 {size}（压缩前）', { size: fmtBytes(n) });
 }
 
-export function createExportPanel(index) {
+// instanceSummary: the folded line over the instance list: which instances the package will have. names are the ticked
+// instances' names (as the cards show them), total how many there are.
+export function instanceSummary(names, total) {
+  if (!names.length) return t('不含实例');
+  if (names.length >= total) return t('全部 {n} 台', { n: total });
+  if (names.length <= 3) return names.join(enumComma());
+  return names.slice(0, 3).join(enumComma()) + ' ' + t('等 {n} 台', { n: names.length });
+}
+
+export function createExportPanel() {
   const rows = new Map();
   const choices = h('div', { class: 'pick-list export-instances', role: 'group', 'aria-label': t('选择实例') });
-  let recent = index == null ? null : new Set();
+  const pickText = h('span', { class: 'export-sum' });
+  const pickHead = h('summary', { 'aria-expanded': 'false' }, pickText, h('span', { class: 'spacer' }), icon('chevron'));
+  // folded to start with: the line says what is ticked; opening or closing it never changes the ticks
+  const pick = h('details', { class: 'comps export-pick', hidden: true }, pickHead, choices);
+  pick.addEventListener('toggle', () => attr(pickHead, 'aria-expanded', pick.open ? 'true' : 'false'));
+  let recent = null;
   let est = null;
   let posting = false;
   const collectBtn = btn('btn btn-secondary', [icon('file'), t('导出日志')], async () => {
@@ -462,23 +476,28 @@ export function createExportPanel(index) {
   let collectSig = null;
   const privacy = h('p', { class: 'f-hint diag-privacy', text: PRIVACY_BEFORE });
 
-  const scope = h('p', { class: 'f-hint' });
+  const scope = h('p', { class: 'f-hint', hidden: true });
   const size = h('p', { class: 'f-hint export-size', hidden: true });
-  const body = h('div', null, buttons, scope, choices, size, collectRunning, collectResult, privacy);
+  const body = h('div', null, buttons, scope, pick, size, collectRunning, collectResult, privacy);
   const render = () => {
-    setText(scope, !S.list && S.loadError ? t('实例列表读取失败，只导出电脑和组件信息。')
-      : t('勾选要导出的实例。即使不选实例，也会导出电脑和组件信息。'));
-    keyed(choices, rows, recent && S.list ? S.list.instances : [], inst => inst.index, inst => {
-      const checked = index == null ? inst.running || recent.has(inst.index) : inst.index === index;
-      const check = h('input', { type: 'checkbox', checked });
+    const failed = !S.list && S.loadError;
+    setText(scope, failed ? t('实例列表读取失败，只导出电脑和组件信息。') : '');
+    scope.hidden = !failed;
+    const insts = recent && S.list ? S.list.instances : [];
+    keyed(choices, rows, insts, inst => inst.index, inst => {
+      const check = h('input', { type: 'checkbox', checked: inst.running || recent.has(inst.index) });
       check.addEventListener('change', render);
       const name = h('span');
       return { el: h('label', { class: 'checkbox' }, check, name), check, name };
     }, (row, inst) => {
-      const title = ownTitle(inst);
-      setText(row.name, title ? `${title} · ${inst.name}` : defaultName(inst.index));
+      // the name the card shows; the file name and the number are the hover text, as on the card
+      setText(row.name, label(inst));
+      attr(row.el, 'title', `${inst.name} · ${t('编号 {index}', { index: inst.index })}`);
     });
-    const sizeText = estimateText(est, [...rows].filter(([, row]) => row.check.checked).map(([id]) => id));
+    const ticked = insts.filter(inst => rows.get(inst.index)?.check.checked);
+    pick.hidden = !insts.length;
+    setText(pickText, instanceSummary(ticked.map(label), insts.length));
+    const sizeText = estimateText(est, ticked.map(inst => inst.index));
     size.hidden = !sizeText;
     setText(size, sizeText);
     const cj = activeJob('collect-info');
@@ -496,11 +515,11 @@ export function createExportPanel(index) {
       setText(privacy, done?.state === 'done' && done.result?.privacy_note ? done.result.privacy_note : PRIVACY_BEFORE);
     }
   };
-  // the instances booted lately (ticked to start with when not opened from a card) and the size estimate
+  // the instances booted lately (ticked to start with, with the running ones) and the size estimate
   api.get('/api/diag/recent-instances').then((result) => {
     est = result;
-    if (!recent) recent = new Set(result.instances);
-  }).catch(() => { if (!recent) recent = new Set(); }).finally(render);
+    recent = new Set(result.instances);
+  }).catch(() => { recent = new Set(); }).finally(render);
   render();
   return { body, dispose: subscribe(render) };
 }

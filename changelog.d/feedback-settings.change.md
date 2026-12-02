@@ -1,2 +1,2 @@
-在问题反馈里导出日志、检查电脑和查看最近任务，在设置里管理更新和可选组件。
-Use Problem reports for logs, system checks and recent tasks. Manage updates and optional components in Settings.
+顶栏改为组件、问题反馈、设置三个入口；不能开机时组件入口红色闪烁，主页不再弹横幅。
+The top bar has Components, Problem reports and Settings. Components glows red when instances cannot start; no banner.

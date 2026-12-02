@@ -43,7 +43,7 @@ export function onJob(job) {
   const prev = S.jobs.get(job.id);
   if (prev && job.state === 'running' && (prev.state !== 'running' || (prev.progress && job.progress && job.progress.done < prev.progress.done))) return;
   S.jobs.set(job.id, job);
-  // components were just installed: 电脑检查 and the banner read the root again (the server dropped its cached check)
+  // components were just installed: 组件 and its chip in the top bar read the root again (the server dropped its cached check)
   if (job.kind === 'components' && job.state === 'done' && prev && prev.state === 'running') runCheck(true);
   if ((job.kind === 'components' || job.kind === 'playstore-import' || job.kind === 'ksu-import') && job.state !== 'running' && prev && prev.state === 'running') reloadComponents();
   if (job.state !== 'running' && S.watch.delete(job.id)) notify(job);

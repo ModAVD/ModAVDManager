@@ -70,7 +70,7 @@ export function rootBlocked() {
 
 // KernelSU (实验) is offered on this root: the root has its files (ready), or the official module can be downloaded
 // (download_available), as GET /api/components kernelsu says. While neither holds (the official module not yet
-// published and nothing imported from the command line) the page shows no way in: not its block in Settings, not
+// published and nothing imported from the command line) the page shows no way in: not its block under 组件, not
 // 「启用 KernelSU」 in an instance's menu. Unknown (the components not read yet) counts as not offered.
 export function ksuOffered() {
   const k = S.components && S.components.kernelsu;

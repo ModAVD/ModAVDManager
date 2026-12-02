@@ -21,7 +21,7 @@ let io;
 let skeleton = null;
 let view = 'card';
 const $apk = () => document.getElementById('apkInput');
-const BLOCKED = t('这个目录现在还不能开机，先按上方提示处理');
+const BLOCKED = t('这个目录现在还不能开机，先在顶栏「组件」里处理');
 
 export function initGrid(el) {
   grid = el;
@@ -59,14 +59,6 @@ function pickApk(i) {
   $apk().click();
 }
 
-// The 开机 button while the root cannot boot: show where the reason is instead of starting a job that fails.
-function goBanner() {
-  const b = document.getElementById('banner');
-  if (!b || b.hidden) return;
-  b.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-  const f = document.getElementById('bannerCheck');
-  if (f) f.focus({ preventScroll: true });
-}
 
 // What a card shows: the instance status refined by the job running on it.
 export function viewState(inst) {
@@ -162,7 +154,8 @@ function makeCard(i) {
   c.notes = h('div', { class: 'notes' });
   c.primary = btn('btn btn-power', null, () => {
     const m = c.primary.dataset.mode;
-    if (m === 'blocked') goBanner();
+    // the root cannot boot: 组件 at what keeps it from booting, instead of starting a job that fails
+    if (m === 'blocked') panels.openComponents();
     else if (m === 'start') A.start(i);
     else if (m === 'stop') A.stop(i);
     else if (m === 'resume') A.resumeCreate(i);
@@ -339,7 +332,6 @@ function menuItems(c) {
     // 复制 copies the whole instance (data disk included), so it must be off too
     { label: t('复制实例'), icon: 'copy', disabled: inst.status !== 'offline' || fresh || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.clone(i) },
     { label: t('查看日志'), icon: 'file', run: () => openLogs(i) },
-    { label: t('导出日志'), icon: 'download', run: () => panels.openFeedback(i) },
     { label: t('打开目录'), icon: 'folder', run: () => A.openFolder('instance', i) },
     { sep: true },
     { label: t('设置…'), icon: 'gear', disabled: fresh, run: () => openSettings(i) },

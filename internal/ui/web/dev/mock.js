@@ -4,7 +4,8 @@
 // (component status request or fetch fails), store=download|import (the root has the Google Play Store's five files,
 // fetched or imported), storefail=1 (an instance's 补全 Google Play 商店 fails in the guest and leaves it partial),
 // nogsf=1 (复制 GSF ID finds no ID yet), ksu=none|ready|download (KernelSU's files: a build without the official
-// module and nothing imported; imported; downloadable, the default). window.__mockShots counts
+// module and nothing imported; imported; downloadable, the default), check=notready|missing|warn (the check of notready:
+// components missing and no hardware virtualization; only the components missing; a hint only) with the scenario's instances. window.__mockShots counts
 // screenshot requests per instance. Never used in production: the server does not serve /dev/.
 // Screens are drawn on a canvas: abstract shapes only, no real game content.
 
@@ -239,7 +240,8 @@ function checkResult() {
   if (db.check === 'warn') {
     Object.assign(items[4], { ok: false, reason: '没有找到能用 Vulkan 的显卡（只有 Microsoft Basic Render Driver）', advice: '安装或更新显卡驱动（NVIDIA / AMD / Intel 官网驱动自带 Vulkan）。没有可用的显卡时模拟器只能软件渲染，游戏会占满 CPU，性能会很差' });
   }
-  if (db.check === 'notready' && !db.componentsReady) Object.assign(items[1], { ok: false, reason: '这个目录里缺少：平台工具（adb）、系统镜像 Android 14 Google APIs x86_64', advice: '在管理器里点「补全组件」，或运行 tools\\modavd.exe components fetch；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后从官方渠道下载 adb 和系统镜像（约 1.5 GB，中断了再运行会接着下），完成后再检查一次' });
+  const missing = (db.check === 'notready' || db.check === 'missing') && !db.componentsReady;
+  if (missing) Object.assign(items[1], { ok: false, reason: '这个目录里缺少：平台工具（adb）、系统镜像 Android 14 Google APIs x86_64', advice: '在管理器里点「补全组件」，或运行 tools\\modavd.exe components fetch；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后从官方渠道下载 adb 和系统镜像（约 1.5 GB，中断了再运行会接着下），完成后再检查一次' });
   if (db.check === 'notready') {
     Object.assign(items[3], { ok: false, reason: '硬件虚拟化（Windows 虚拟机监控程序平台）不可用，ModAVD 无法启动（检查结果：WHPX is not installed）', advice: '先在 BIOS/UEFI 里打开 VT-x/SVM，再在「启用或关闭 Windows 功能」里勾选「Windows 虚拟机监控程序平台」，然后重启' });
     Object.assign(items[4], { ok: null, reason: '查不了 Vulkan：探测程序 8 秒内没有结束' });
@@ -247,7 +249,7 @@ function checkResult() {
     // the host IME is optional and stays missing, also after a fetch (it is not a downloaded component)
     comps[4].installed = false; comps[4].version = '';
   }
-  if (db.check === 'notready' && !db.componentsReady) {
+  if (missing) {
     comps[0].installed = false; comps[0].version = '';
     comps[2].installed = false; comps[2].version = ''; comps[2].build = '';
   }
@@ -1294,6 +1296,7 @@ export function install(scenario, params) {
   db.nogsf = params.get('nogsf') === '1';
   window.__mockShots = {};
   setup(scenario);
+  if (['notready', 'missing', 'warn'].includes(params.get('check'))) db.check = params.get('check');
   const real = window.fetch.bind(window);
   window.fetch = (input, init = {}) => {
     const url = new URL(typeof input === 'string' ? input : input.url, location.href);

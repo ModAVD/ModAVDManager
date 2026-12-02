@@ -329,7 +329,7 @@ On Apple Silicon macOS, run the `ModAVD` manager. A `ModAVD.app` placed in the p
 
 Double-click `ModAVD.exe` in the package root: it starts a local server that listens on 127.0.0.1 only, then opens a window in Edge's app mode (`msedge --app`, built into Win10 / 11); if Edge is not found, it uses the default browser. The pages are HTML / CSS / JS embedded in the exe and need no network; it goes online only when you click "Check for updates" in "Settings".
 
-- Features: instance cards (with a screen thumbnail when the instance is online), start and shut down (with progress; it always starts with the window, headless starts are for the CLI only; there is no restart), boss keys (hide / bring back windows, see below), create, settings, delete, Problem reports (export logs, system check, recent tasks and messages), screen viewer (a click is a tap; Back / Home / Recent tasks), logs, install APK, open folder; light / dark / follow system.
+- Features: instance cards (with a screen thumbnail when the instance is online), start and shut down (with progress; it always starts with the window, headless starts are for the CLI only; there is no restart), boss keys (hide / bring back windows, see below), create, settings, delete, Components (system check, required components and fetching them, optional components; the entry in the top bar turns red and glows when instances cannot start), Problem reports (export logs, recent tasks and messages), screen viewer (a click is a tap; Back / Home / Recent tasks), logs, install APK, open folder; light / dark / follow system.
 - Headless instances show "headless" in the card subtitle, with an explanation on hover; they can be shut down in the manager. Hiding a window after a windowed start does not make the instance headless.
 - Instances with the Google Play Store show a shopping bag icon after the name on their card, with an explanation on hover; the CLI's `list` says "Google Play Store installed" in the Notes column.
 - Boss keys (Windows only): each instance has a global hot key; press it once to hide this instance's emulator window, and again to bring it back.
@@ -466,7 +466,7 @@ The 4 KiB guest helper in `internal/guest/regional/Regional.java` includes its c
 
 Available for supported Windows x86_64 Android 14 API 34 images. Import all five components before enabling an instance.
 
-- Download under Settings → Optional components or run `modavd components fetch --kernelsu`. The kernel module is the official [ModAVDKernelSU asset](https://github.com/ModAVD/ModAVDKernelSU/releases), checked against a pinned size and SHA-256.
+- Download under Components → Optional components in the top bar or run `modavd components fetch --kernelsu`. The kernel module is the official [ModAVDKernelSU asset](https://github.com/ModAVD/ModAVDKernelSU/releases), checked against a pinned size and SHA-256.
 - `modavd components import-ksu <file or folder>…`. For a locally built `kernelsu.ko`, add `--lkm-sha256 <SHA256>` with a digest you have verified. The full kernel release must match.
 - `modavd ksu <i> install|status|modules`, `modavd ksu <i> module install <zip>… [--no-reboot]`, or `modavd ksu <i> module remove <id> [--no-reboot]`.
 - If boot fails, run `modavd ksu <i> uninstall` to restore stock boot. The guest app and data remain by default. `--purge --yes` removes only managed KernelSU-specific data and the app, leaving the shared module directory intact.

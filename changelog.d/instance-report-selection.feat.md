@@ -1,2 +1,2 @@
-导出问题包时可以选择实例，从实例卡片打开时默认只选该实例。
-Choose which instances to include in a problem report. Opening export from an instance card selects that instance.
+导出日志时可以选择包含哪些实例，实例列表默认收起，一行写明选了哪些。
+Choose which instances to include when exporting logs. The list is folded to one line saying which are ticked.

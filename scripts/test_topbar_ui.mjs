@@ -1,0 +1,353 @@
+// Run: node --experimental-vm-modules --test scripts/test_topbar_ui.mjs
+// The top bar's three entries (ModAVD/ModAVD#381, changed by the maintainer on 12-02): 组件 (电脑检查 and the required
+// components above, the optional ones below), 问题反馈 (导出日志, 最近任务和消息) and 设置 (更新, 通用). No banner on
+// the main page while the root cannot boot: the 组件 chip turns red and glows instead, and a refused 开机 opens 组件.
+// Runs the page's own modules, stubbing only their browser / HTTP neighbours (the small DOM of test_kernelsu_ui.mjs).
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import vm from 'node:vm';
+
+const web = new URL('../internal/ui/web/', import.meta.url);
+const base = new URL('js/', web);
+const noop = () => {};
+const turns = async (n = 6) => { for (let k = 0; k < n; k++) await new Promise(resolve => setImmediate(resolve)); };
+
+class Element {
+  constructor(tag) {
+    this.tagName = tag.toUpperCase();
+    this.childNodes = [];
+    this.attrs = new Map();
+    this.events = new Map();
+    this.dataset = {};
+    this.style = {};
+    this.checked = false;
+    this.disabled = false;
+    this.hidden = false;
+    this.value = '';
+    this.className = '';
+    this.title = '';
+    this.classList = {
+      toggle: (name, on) => {
+        const names = new Set(this.className.split(' ').filter(Boolean));
+        if (on) names.add(name); else names.delete(name);
+        this.className = [...names].join(' ');
+      },
+      add: name => this.classList.toggle(name, true),
+      remove: name => this.classList.toggle(name, false),
+      contains: name => this.className.split(' ').includes(name),
+    };
+  }
+  append(...kids) {
+    for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false && kid !== '') this.childNodes.push(kid);
+  }
+  replaceChildren(...kids) { this.childNodes = []; this.append(...kids); }
+  get firstChild() { return this.childNodes[0] || null; }
+  get firstElementChild() { return this.childNodes.find(x => x instanceof Element) || null; }
+  get childElementCount() { return this.childNodes.filter(x => x instanceof Element).length; }
+  get textContent() { return this.childNodes.map(x => x instanceof Element ? x.textContent : String(x)).join(''); }
+  set textContent(text) { this.childNodes = [String(text)]; }
+  setAttribute(key, value) {
+    this.attrs.set(key, String(value));
+    if (['id', 'name', 'type', 'class', 'title'].includes(key)) this[key === 'class' ? 'className' : key] = String(value);
+  }
+  getAttribute(key) { return this.attrs.get(key) ?? null; }
+  hasAttribute(key) { return this.attrs.has(key); }
+  removeAttribute(key) { this.attrs.delete(key); }
+  addEventListener(type, fn) { this.events.set(type, [...(this.events.get(type) || []), fn]); }
+  dispatch(type) { return Promise.all((this.events.get(type) || []).map(fn => fn())); }
+  closest() { return null; }
+  focus() { this.focused = true; }
+  scrollIntoView() {}
+}
+const all = root => root.childNodes.flatMap(x => x instanceof Element ? [x, ...all(x)] : []);
+
+function h(tag, props, ...kids) {
+  const el = new Element(tag);
+  for (const [key, value] of Object.entries(props || {})) {
+    if (key === 'checked') el.checked = !!value;
+    else if (value == null || value === false) continue;
+    else if (key === 'text') el.textContent = value;
+    else if (key === 'hidden') el.hidden = value;
+    else if (key.startsWith('on') && typeof value === 'function') el.addEventListener(key.slice(2), value);
+    else el.setAttribute(key, value === true ? '' : value);
+  }
+  el.append(...kids);
+  return el;
+}
+const keyed = (parent, map, items, key, create, fill) => {
+  for (const it of items) {
+    if (!map.has(key(it))) map.set(key(it), create(it));
+    fill(map.get(key(it)), it);
+  }
+  parent.replaceChildren(...items.map(it => map.get(key(it)).el));
+};
+const dom = {
+  h, keyed, icon: name => h('svg', { 'data-name': name }), btn: (cls, kids, fn, more) => h('button', { class: cls, onclick: fn, ...more }, kids),
+  ibtn: (ic, text, fn) => h('button', { onclick: fn, 'aria-label': text }), add: noop, hydrateIcons: noop,
+  attr: (el, key, value) => value == null || value === false ? el.removeAttribute(key) : el.setAttribute(key, value),
+  setText: (el, text) => { el.textContent = text == null ? '' : text; },
+  showError: (el, e) => { el.textContent = e.message + (e.advice ? ' / ' + e.advice : ''); el.hidden = false; },
+};
+const dialogs = r => ({
+  openDialog: o => {
+    const ctl = { options: o, onClose: [], closed: false, isTop() { return !this.closed; }, close() { if (!this.closed) { this.closed = true; for (const fn of this.onClose) fn(); } } };
+    r.dialogs.push(ctl);
+    return ctl;
+  },
+  toast: t => r.toasts.push(t), toastError: e => r.errors.push(e), copyText: noop, openMenu: noop,
+});
+
+async function load(entry, stubs, context = {}) {
+  const ctx = vm.createContext({ requestAnimationFrame: fn => setImmediate(fn), setTimeout, clearTimeout, setInterval: noop, URLSearchParams, console,
+    matchMedia: () => ({ matches: true }), ...context });
+  const cache = new Map();
+  const sources = new Map();
+  async function get(name) {
+    if (cache.has(name)) return cache.get(name);
+    const values = stubs[name];
+    const extra = name === 'cards.js' ? '\nexport { makeCard, updateCard, menuItems };' : '';
+    let text = '';
+    if (!values) {
+      if (!sources.has(name)) sources.set(name, readFile(new URL(name, base), 'utf8'));
+      text = await sources.get(name);
+      if (cache.has(name)) return cache.get(name);
+    }
+    const mod = values
+      ? new vm.SyntheticModule(Object.keys(values), function() {
+        for (const [k, v] of Object.entries(values)) this.setExport(k, v);
+      }, { context: ctx })
+      : new vm.SourceTextModule(text + extra, { context: ctx });
+    cache.set(name, mod);
+    await mod.link(specifier => get(specifier.replace(/^\.\//, '')));
+    return mod;
+  }
+  const mod = await get(entry);
+  await mod.evaluate();
+  const ns = name => cache.get(name)?.namespace;
+  return { mod: mod.namespace, ns, S: ns('store.js')?.S };
+}
+
+// ---- panels.js: the two dialogs and the chip
+
+async function panels() {
+  const r = { dialogs: [], toasts: [], errors: [], fetches: 0 };
+  const m = await load('panels.js', {
+    'dom.js': dom,
+    'api.js': { api: { get: async () => ({}), post: async () => ({}) } },
+    'ui.js': dialogs(r),
+    'diagnostics.js': {
+      openComponentFetch: () => r.fetches++, activeJob: () => null, latestJob: () => null, progressText: () => '',
+      createExportPanel: () => ({ body: h('div', { class: 'export-stub', text: 'EXPORT' }), dispose: noop }),
+      loadDiagnostics: async () => {},
+      storeBox: () => ({ el: h('section', { class: 'store-box', text: 'Google Play 商店服务' }) }), fillStoreBox: noop,
+      ksuBox: () => ({ el: h('section', { class: 'store-box', text: 'KernelSU' }), download: h('button'), own: h('button') }), fillKSUBox: noop,
+    },
+    'actions.js': { openFolder: noop, cancelJob: noop },
+  });
+  return Object.assign(r, { P: m.mod, S: m.S });
+}
+
+const READY = {
+  ready: true,
+  items: [{ id: 'accel', title: '硬件加速', ok: true, blocking: true, reason: 'ok' }, { id: 'components', title: '组件', ok: true, blocking: true, reason: 'ok' }],
+  components: [{ id: 'adb', name: '平台工具（adb）', installed: true }, { id: 'image', name: '系统镜像', installed: true }],
+};
+const MISSING = {
+  ready: false,
+  items: [{ id: 'accel', title: '硬件加速', ok: true, blocking: true, reason: 'ok' },
+    { id: 'components', title: '组件', ok: false, blocking: true, reason: '这个目录里缺少：平台工具（adb）、系统镜像', advice: '补全' },
+    { id: 'gpu', title: '显卡', ok: false, blocking: true, reason: 'no gpu' }],
+  components: [{ id: 'adb', name: '平台工具（adb）', installed: false }, { id: 'image', name: '系统镜像', installed: false },
+    { id: 'emu', name: '模拟器', installed: true }],
+};
+const OPTIONAL = { components: [], play_store: { ready: false }, kernelsu: { install_supported: true, ready: false, download_available: true } };
+
+const titles = dlg => all(dlg.options.body).filter(x => x.tagName === 'H3').map(x => x.textContent);
+
+test('组件 has 电脑检查 above (the items, the required components, 补全组件) and 可选组件 below (the store, KernelSU)', async () => {
+  const p = await panels();
+  p.S.check = MISSING;
+  p.S.components = OPTIONAL;
+  p.P.openComponents();
+  const d = p.dialogs[0];
+  assert.equal(d.options.title, '组件');
+  assert.deepEqual(titles(d), ['电脑检查', '可选组件']);
+  const [check, optional] = all(d.options.body).filter(x => x.tagName === 'SECTION' && x.className === 'manager-section');
+  assert.match(check.textContent, /暂时不能开机/);
+  assert.match(check.textContent, /必需组件/);
+  assert.match(check.textContent, /补全组件/);
+  assert.match(check.textContent, /平台工具（adb）/);
+  assert.doesNotMatch(check.textContent, /Google Play|KernelSU/);
+  assert.match(optional.textContent, /Google Play 商店服务/);
+  assert.match(optional.textContent, /KernelSU/);
+  // 补全组件 in the 组件 row opens the license dialog
+  await all(check).find(x => x.tagName === 'BUTTON' && x.textContent === '补全组件').dispatch('click');
+  assert.equal(p.fetches, 1);
+});
+
+test('组件 opened while the root can boot lands on the top, with no item focused', async () => {
+  const p = await panels();
+  p.S.check = READY;
+  p.S.components = OPTIONAL;
+  p.P.openComponents();
+  const focused = all(p.dialogs[0].options.body).filter(x => x.focused);
+  assert.deepEqual(focused.map(x => x.textContent), ['电脑检查']);
+});
+
+test('组件 opened while components are missing lands on the 组件 row with 补全组件; a click event is no target', async () => {
+  const p = await panels();
+  p.S.check = MISSING;
+  p.P.openComponents({ type: 'click' });
+  const focused = all(p.dialogs[0].options.body).filter(x => x.focused);
+  assert.equal(focused.length, 1);
+  assert.equal(focused[0].tagName, 'LI');
+  assert.match(focused[0].textContent, /缺少：平台工具/);
+  assert.match(focused[0].textContent, /补全组件/);
+});
+
+test('问题反馈 has only 导出日志 and 最近任务和消息: no check, no components', async () => {
+  const p = await panels();
+  p.S.check = MISSING;
+  p.P.openFeedback();
+  const d = p.dialogs[0];
+  assert.equal(d.options.title, '问题反馈');
+  assert.deepEqual(titles(d), ['导出日志', '最近任务和消息']);
+  assert.doesNotMatch(d.options.body.textContent, /电脑检查|必需组件|补全组件|可选组件/);
+  assert.match(d.options.body.textContent, /EXPORT/);
+  p.P.openActivity();
+  assert.equal(p.dialogs.length, 1, 'the same dialog, at 最近任务和消息');
+});
+
+test('the 组件 chip glows red while the root cannot boot and says why; plain and unmarked once it can', async () => {
+  const p = await panels();
+  const chip = h('button');
+  const dot = h('span', { hidden: true });
+  p.S.check = MISSING;
+  p.P.renderComponentsChip(chip, dot);
+  assert.ok(chip.classList.contains('is-blocked'));
+  assert.equal(dot.hidden, false);
+  assert.equal(chip.getAttribute('aria-label'), '组件 · 这个目录现在还不能开机，缺少的组件：平台工具（adb）、系统镜像，显卡未通过');
+  assert.equal(chip.title, chip.getAttribute('aria-label'));
+  // a blocking item other than the components alone
+  p.S.check = { ready: false, items: [{ id: 'accel', title: '硬件加速', ok: false, blocking: true }], components: [] };
+  p.P.renderComponentsChip(chip, dot);
+  assert.equal(chip.getAttribute('aria-label'), '组件 · 这个目录现在还不能开机，硬件加速未通过');
+  p.S.check = READY;
+  p.P.renderComponentsChip(chip, dot);
+  assert.ok(!chip.classList.contains('is-blocked'));
+  assert.equal(dot.hidden, true);
+  assert.equal(chip.getAttribute('aria-label'), '组件');
+  assert.doesNotMatch(chip.title, /就绪|通过/);
+  // not checked yet (or the check failed to run): not red
+  p.S.check = null;
+  p.P.renderComponentsChip(chip, dot);
+  assert.ok(!chip.classList.contains('is-blocked'));
+});
+
+// ---- settings-page.js: 更新 and 通用 only
+
+test('设置 has 更新 and 通用 (language, root folder) and no 可选组件', async () => {
+  const r = { dialogs: [], toasts: [], errors: [] };
+  const m = await load('settings-page.js', {
+    'dom.js': dom,
+    'ui.js': dialogs(r),
+    'actions.js': { openFolder: noop },
+    'update.js': { createUpdatePanel: () => ({ body: h('div'), foot: h('div'), dispose: noop }) },
+  });
+  m.mod.openManagerSettings();
+  const d = r.dialogs[0];
+  assert.equal(d.options.title, '设置');
+  assert.deepEqual(titles(d), ['更新', '通用']);
+  assert.doesNotMatch(d.options.body.textContent, /可选组件|Google Play|KernelSU/);
+  assert.match(d.options.body.textContent, /根目录/);
+});
+
+// ---- cards.js: 开机 while the root cannot boot
+
+test('开机 on a card while the root cannot boot says to go to 组件 and opens it, starting nothing', async () => {
+  const calls = [];
+  const starts = [];
+  const m = await load('cards.js', {
+    'api.js': { api: {} },
+    'dom.js': dom,
+    'format.js': { label: inst => inst.title || 'emu-' + inst.index, ownTitle: noop, stripInst: noop, pct: noop, cfgText: () => '' },
+    'actions.js': { start: i => starts.push(i), stop: noop, resumeCreate: noop },
+    'ui.js': { openMenu: noop },
+    'forms.js': { openSettings: noop, openDelete: noop },
+    'proxy.js': { openProxy: noop, markOf: noop },
+    'viewer.js': { openViewer: noop, openLogs: noop },
+    'panels.js': { openActivity: noop, runCheck: noop, openComponents: (...a) => calls.push(a) },
+    'playstore.js': { openPlayStore: noop, openGSFID: noop },
+    'kernelsu.js': { openKernelSU: noop, openKernelSUModules: noop },
+    'gles32.js': { openGLES32: noop, GLES32_NOTE: '' },
+  }, {
+    IntersectionObserver: class { observe() {} unobserve() {} },
+    addEventListener: noop,
+    document: { getElementById: () => new Element('input'), addEventListener: noop },
+  });
+  m.mod.initGrid(new Element('div'));
+  m.S.check = { ready: false, items: [], components: [] };
+  const card = m.mod.makeCard(3);
+  m.mod.updateCard(card, { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', initialized: true, adb_address: '' });
+  const power = all(card.el).find(x => /btn-power/.test(x.className));
+  assert.equal(power.dataset.mode, 'blocked');
+  assert.equal(power.getAttribute('aria-disabled'), 'true');
+  assert.equal(power.title, '这个目录现在还不能开机，先在顶栏「组件」里处理');
+  assert.doesNotMatch(power.title, /上方/);
+  await power.dispatch('click');
+  assert.equal(calls.length, 1);
+  assert.deepEqual(starts, []);
+  // the root can boot again: 开机 starts it
+  m.S.check = { ready: true, items: [], components: [] };
+  m.mod.updateCard(card, { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', initialized: true, adb_address: '' });
+  assert.equal(power.dataset.mode, 'start');
+  assert.equal(power.title, '');
+  await power.dispatch('click');
+  assert.deepEqual(starts, [3]);
+  assert.equal(calls.length, 1);
+});
+
+// ---- the page itself: index.html, app.js, app.css, dom.js
+
+const text = name => readFile(new URL(name, web), 'utf8');
+
+test('the top bar has 组件, 问题反馈 and 设置 in that order; no banner on the main page', async () => {
+  const html = await text('index.html');
+  const ids = [...html.matchAll(/<button class="tchip" id="(\w+)"/g)].map(x => x[1]);
+  assert.deepEqual(ids, ['compChip', 'feedbackChip', 'updChip']);
+  assert.match(html, /id="compChip"[^>]*>\s*<span data-icon="puzzle"><\/span><span class="lbl" data-t="">组件<\/span><span class="badge upd-dot" id="compBadge" hidden><\/span>/);
+  assert.match(html, /id="feedbackChip"[^>]*>\s*<span data-icon="feedback"><\/span><span class="lbl" data-t="">问题反馈<\/span>\s*<\/button>/);
+  assert.doesNotMatch(html, /id="banner"|checkBadge/);
+  const app = await text('js/app.js');
+  assert.doesNotMatch(app, /renderBanner|checkBadge/);
+  assert.match(app, /\$\('compChip'\)\.onclick = \(\) => openComponents\(\);/);
+  // deep links: the old ?open=check opens 组件 too
+  assert.match(app, /components: \(\) => openComponents\(\), check: \(\) => openComponents\(\)/);
+  assert.match(app, /feedback: \(\) => openFeedback\(\)/);
+  const panels = await text('js/panels.js');
+  assert.doesNotMatch(panels, /renderBanner|bannerCheck/);
+});
+
+test('the chip glows about once a second, and only stays red under reduced motion', async () => {
+  const css = await text('app.css');
+  assert.match(css, /\.tchip\.is-blocked \{[^}]*color: var\(--err\);[^}]*animation: chip-alarm 1s ease-in-out infinite;/);
+  assert.match(css, /\.tchip\.is-blocked > \.ic \{ color: var\(--err\); \}/);
+  assert.match(css, /@keyframes chip-alarm \{[^@]*50% \{ box-shadow:/);
+  const reduced = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'));
+  assert.match(reduced.slice(0, reduced.indexOf('\n}\n')), /\.tchip\.is-blocked \{ animation: none !important;/);
+  assert.doesNotMatch(css, /#banner|\.banner \{|\.banner-actions/);
+});
+
+test('the icons: a puzzle piece for 组件, a speech bubble with an exclamation mark for 问题反馈', async () => {
+  const js = await text('js/dom.js');
+  assert.match(js, /\n {2}puzzle: '<path d="M5\.25 7\.25h3\.5a2 2 0 1 1 3\.5 0/);
+  assert.match(js, /\n {2}feedback: '<path d="M6 4\.25h12[^']*"\/><path d="M12 7\.6v3\.5M12 13\.35h\.01"\/>'/);
+});
+
+test('the viewer says where to go while the root cannot boot', async () => {
+  const js = await text('js/viewer.js');
+  assert.match(js, /这个目录现在还不能开机，先在顶栏「组件」里处理/);
+  assert.doesNotMatch(js, /主页上方/);
+  await turns(1);
+});

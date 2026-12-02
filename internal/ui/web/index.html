@@ -22,9 +22,12 @@
     <span class="brand-ver" id="ver" hidden></span>
   </div>
   <div class="tools">
+    <button class="tchip" id="compChip" type="button" aria-haspopup="dialog">
+      <span data-icon="puzzle"></span><span class="lbl" data-t="">组件</span><span class="badge upd-dot" id="compBadge" hidden></span>
+    </button>
     <div class="feedback-tools">
-      <button class="tchip" id="feedbackChip" type="button" aria-haspopup="dialog">
-        <span data-icon="shield"></span><span class="lbl" data-t="">问题反馈</span><span class="badge upd-dot" id="checkBadge" hidden></span>
+      <button class="tchip" id="feedbackChip" type="button" aria-haspopup="dialog" aria-label="问题反馈" title="问题反馈">
+        <span data-icon="feedback"></span><span class="lbl" data-t="">问题反馈</span>
       </button>
       <button type="button" class="badge" aria-haspopup="dialog" id="actBadge" hidden></button>
     </div>
@@ -42,7 +45,6 @@
 <div class="reconnect" id="reconnect" role="status" hidden><span class="spin"></span><span id="reconnectText" data-t="">正在重新连接…</span><button class="link-btn" id="reconnectBtn" type="button" hidden data-t="">重新连接</button></div>
 
 <main class="main">
-  <div id="banner" hidden></div>
   <section aria-labelledby="instTitle">
     <div class="section-head">
       <h1 id="instTitle" data-t="">实例</h1>

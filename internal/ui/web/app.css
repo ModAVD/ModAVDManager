@@ -329,11 +329,6 @@ button { -webkit-tap-highlight-color: transparent; }
 .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--td); flex: none; }
 .pill.tone-warn::before { animation: pulse 1.6s ease-in-out infinite; }
 
-.chip-s {
-  display: inline-flex; align-items: center; height: 22px; padding: 0 8px;
-  border-radius: 6px; background: var(--sunken); color: var(--text-2);
-  font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums;
-}
 
 .bar { position: relative; height: 4px; border-radius: 2px; background: var(--bar-track); overflow: hidden; }
 .bar > i {
@@ -447,6 +442,15 @@ button { -webkit-tap-highlight-color: transparent; }
   font-size: 12px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums;
 }
 
+/* 组件 while the root cannot boot (ModAVD/ModAVD#381, no banner on the main page): the error colour, and a red glow
+   that comes and goes once a second around the chip (the chip itself stays put); reduced motion keeps only the red */
+.tchip.is-blocked { color: var(--err); border-color: var(--err-dot); animation: chip-alarm 1s ease-in-out infinite; }
+.tchip.is-blocked > .ic { color: var(--err); }
+.tchip.is-blocked:hover { background: var(--err-bg); border-color: var(--err); color: var(--err); }
+@keyframes chip-alarm {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--err-dot) 0%, transparent); }
+  50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--err-dot) 45%, transparent), 0 0 14px 3px color-mix(in srgb, var(--err-dot) 55%, transparent); }
+}
 .feedback-tools { display: inline-flex; align-items: center; position: relative; }
 .feedback-tools:has(#actBadge:not([hidden])) .tchip { padding-right: 36px; }
 #actBadge { position: absolute; right: 8px; border: 0; cursor: pointer; }
@@ -718,24 +722,9 @@ button { -webkit-tap-highlight-color: transparent; }
 .art-knot { fill: #D9574A; }
 .art-dot { fill: var(--ph-dot); }
 
-/* banner */
-#banner { scroll-margin-top: 72px; }
-.banner {
-  display: flex; align-items: flex-start; gap: 16px;
-  margin-top: 20px; padding: 16px 20px;
-  border: 1px solid color-mix(in srgb, var(--err-dot) 30%, var(--line)); border-radius: var(--r-card);
-  background: linear-gradient(color-mix(in srgb, var(--err-dot) 7%, transparent), color-mix(in srgb, var(--err-dot) 7%, transparent)), var(--surface);
-  box-shadow: var(--shadow-1);
-}
+/* the red tile of the error state (实例列表读不出来) */
 .banner-ic { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; background: var(--err-dot); color: var(--on-err-dot); flex: none; }
 .banner-ic .ic { width: 18px; height: 18px; }
-.banner-main { flex: 1; min-width: 0; }
-.banner h2 { font-size: 15px; font-weight: 600; margin-bottom: 4px; }
-.banner p { color: var(--text-2); overflow-wrap: anywhere; }
-.banner-more { margin-top: 6px; color: var(--text-3); font-size: 13px; }
-.banner-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.banner-missing { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; font-size: 13px; }
-.banner-missing .chip-s { background: var(--surface); }
 
 .advice {
   display: flex; align-items: flex-start; gap: 8px;
@@ -1031,6 +1020,12 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
 .export-instances { max-height: 9rem; overflow-y: auto; }
 .pick-list .checkbox input:disabled { opacity: .5; cursor: default; }
 .pick-list .muted { margin-left: auto; font-size: 13px; }
+/* 导出日志: the instances folded to one line of what is ticked (the fold of 必需组件, .comps) */
+.comps.export-pick { margin: 12px 0 16px; }
+.export-pick summary { color: var(--text); }
+.export-pick summary .export-sum { min-width: 0; overflow-wrap: anywhere; }
+.export-pick summary .ic { flex: none; }
+.export-pick .pick-list { margin: 0; padding: 12px; border-top: 1px solid var(--line); }
 .store-own { margin-top: 6px; }
 .store-own .btn { margin-left: -10px; }
 .store-state { margin: 0; color: var(--tf); font-size: 13px; overflow-wrap: anywhere; }
@@ -1172,6 +1167,7 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
   }
   .spin { animation-duration: 1.6s !important; animation-iteration-count: infinite !important; }
   .bar.indet > i { animation: none !important; left: 0; width: 100%; opacity: .45; }
+  .tchip.is-blocked { animation: none !important; box-shadow: 0 0 0 3px var(--err-bg); }
 }
 
 /* ---- narrow windows ----------------------------------------------------------------------------------------- */

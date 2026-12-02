@@ -1,16 +1,15 @@
-// Feedback sections and the boot-check banner.
+// The top bar's 组件 (the check and the components) and 问题反馈 (export logs, recent tasks and messages).
 
-import { t, comma, stop, gap, quote, cap } from './i18n.js';
+import { t, comma, stop, gap, quote, cap, enumComma } from './i18n.js';
 import { h, icon, btn, keyed, showError, setText, attr } from './dom.js';
 import { api } from './api.js';
-import { S, update, subscribe, instance, jobsSorted } from './store.js';
+import { S, update, subscribe, instance, jobsSorted, ksuOffered } from './store.js';
 import { openDialog } from './ui.js';
-import { openComponentFetch, activeJob, latestJob, progressText, createExportPanel } from './diagnostics.js';
+import { openComponentFetch, activeJob, latestJob, progressText, createExportPanel, loadDiagnostics, storeBox, fillStoreBox, ksuBox, fillKSUBox } from './diagnostics.js';
 import { KIND, KIND_ICON, STATE, STATE_TONE, clock, dur, label, quoted, defaultName, parseTime, pct, stripInst, stopMethod, diskInfoText, diskTrimText, diskCompactText, playStoreText, ksuText, gles32Text } from './format.js';
 import * as A from './actions.js';
 
 const advice = (text) => h('div', { class: 'advice' }, icon('bulb'), h('span', { text }));
-const folderBtn = (cls) => btn(cls, [icon('folder'), t('打开目录')], () => A.openFolder('root'));
 
 // ---- check
 let refreshAgain = false;
@@ -185,7 +184,7 @@ function checkPanel() {
     }
   };
   // focus(id): the row of that check item, the passed ones unfolded first when it is among them (ModAVD/ModAVD#368:
-  // the banner's 查看 lands on the item that did not pass); null when there is no such row
+  // 组件 opened from a refused 开机 lands on the item that did not pass); null when there is no such row
   const focus = (id) => {
     const failed = rows.get(id);
     if (failed) return failed.el;
@@ -200,59 +199,141 @@ function checkPanel() {
   return { body: h('div', null, sum, box, list, passed, comps, h('div', { class: 'section-actions' }, when, again)), dispose: un, focus };
 }
 
-let feedback = null;
+// The optional components of the root: the Google Play Store's files, KernelSU's (when this root offers it) and any
+// other optional component the server lists. box(target) is the block of 'playStore' or 'ksu' while it is shown.
+function optionalPanel() {
+  const store = storeBox('check');
+  const ksu = ksuBox();
+  const error = h('div', { class: 'form-error', role: 'alert', hidden: true });
+  const list = h('div', { class: 'diag-components', 'data-empty': t('正在读取组件状态…') });
+  let components;
+  let shownError;
+  const render = () => {
+    store.el.hidden = !S.components?.play_store;
+    if (!store.el.hidden) fillStoreBox(store);
+    ksu.el.hidden = !ksuOffered();
+    if (!ksu.el.hidden) fillKSUBox(ksu);
+    if (shownError !== S.componentsError) {
+      shownError = S.componentsError;
+      if (shownError) showError(error, shownError);
+      error.hidden = !shownError;
+    }
+    if (components !== S.components) {
+      components = S.components;
+      const rows = (components?.components || []).filter((component) => component.optional && (component.id !== 'play-store' || !components.play_store));
+      list.replaceChildren(...rows.map((component) => h('div', { class: 'comp-row' },
+        h('span', { text: component.name || component.id }),
+        h('span', { class: 'v', text: [component.version, component.build].filter(Boolean).join(' · ') }),
+        h('span', { class: 'pill tone-' + (component.installed ? 'ok' : 'idle'),
+          text: cap(component.installed ? t('已安装') : t('未安装')) }))));
+    }
+    list.hidden = !list.childElementCount && !!(components || shownError);
+  };
+  const un = subscribe(render);
+  render();
+  loadDiagnostics().catch(() => {});
+  const box = (target) => {
+    const b = target === 'playStore' ? store : target === 'ksu' ? ksu : null;
+    return b && !b.el.hidden ? b : null;
+  };
+  return { body: h('div', null, error, store.el, ksu.el, list), dispose: un, render, box };
+}
 
-function showFeedback(target, { index, job, item } = {}) {
-  if (!feedback?.ctl.isTop()) {
-    const previous = feedback;
-    const logs = createExportPanel(index);
+// The item that keeps the root from booting: the first blocking check that did not pass, else 组件 when a required
+// component is missing; null while the root can boot.
+function blocker() {
+  const c = S.check;
+  if (!c || c.ready !== false) return null;
+  const first = (c.items || []).find((x) => x.blocking && x.ok === false);
+  return first ? first.id : (c.components || []).some((x) => !x.installed && !x.optional) ? 'components' : null;
+}
+
+// ---- 组件: 电脑检查 (what blocks a boot, the required components and 补全组件) above, 可选组件 below
+let comps = null;
+
+// openComponents(target): the dialog at target: a check item id (its row), 'playStore' or 'ksu' (that block, once the
+// components are read), or nothing: the item that keeps the root from booting, else the top. A click handler passes
+// an event: ignored.
+export function openComponents(target) {
+  if (typeof target !== 'string') target = null;
+  if (!comps?.ctl.isTop()) {
+    const previous = comps;
     const check = checkPanel();
-    const activity = activityPanel();
-    const panels = [[t('导出日志'), logs], [t('电脑检查'), check], [t('最近任务和消息'), activity]];
-    const sections = panels.map(([title, panel]) => h('section', { class: 'manager-section' },
-      h('h3', { class: 'sec-title', text: title, tabindex: '-1' }), panel.body));
-    const ctl = openDialog({ title: t('问题反馈'), cls: 'dlg-check', light: true, body: h('div', { class: 'dlg-body' }, sections) });
-    feedback = { ctl, sections, activity, check };
-    ctl.onClose.push(() => { for (const [, panel] of panels) panel.dispose(); feedback = previous; });
+    const optional = optionalPanel();
+    const sections = [[t('电脑检查'), check, 'components-check'], [t('可选组件'), optional, 'components-optional']].map(([title, panel, id]) =>
+      h('section', { class: 'manager-section', 'aria-labelledby': id }, h('h3', { class: 'sec-title', id, text: title, tabindex: '-1' }), panel.body));
+    const ctl = openDialog({ title: t('组件'), cls: 'dlg-check', light: true, body: h('div', { class: 'dlg-body' }, sections) });
+    const self = { ctl, sections, check, optional, pending: null };
+    // a block of 可选组件 shows up once GET /api/components answers: go there then (the first render after it)
+    self.un = subscribe(() => { if (self.pending) goOptional(self); });
+    comps = self;
+    ctl.onClose.push(() => { check.dispose(); optional.dispose(); self.un(); comps = previous; });
   }
-  const destination = feedback.activity.row(job) || (item && feedback.check.focus(item)) || feedback.sections[target].firstElementChild;
+  if (target === 'playStore' || target === 'ksu') {
+    comps.pending = target;
+    goOptional(comps);
+    return;
+  }
+  comps.pending = null;
+  const item = target || blocker();
+  const destination = (item && comps.check.focus(item)) || comps.sections[0].firstElementChild;
   destination.focus({ preventScroll: true });
   destination.scrollIntoView({ block: 'start' });
 }
 
-export function openFeedback(index) { showFeedback(0, { index }); }
-
-// openCheck(item): 电脑检查, at the row of check item id item when given (a click handler passes an event: ignored)
-export function openCheck(item) { showFeedback(1, { item: typeof item === 'string' ? item : null }); }
-
-export function openActivity(job) { showFeedback(2, { job }); }
-
-// ---- banner: the root cannot boot (a blocking check failed or components are missing)
-export function renderBanner(el) {
-  const c = S.check;
-  const sig = c && !c.ready ? JSON.stringify([c.items, c.components]) : '';
-  if (el.sig === sig) return;
-  el.sig = sig;
-  el.hidden = !sig;
-  if (!sig) { el.replaceChildren(); return; }
-  const blockers = c.items.filter((x) => x.blocking && x.ok === false);
-  const first = blockers[0];
-  const missing = (c.components || []).filter((x) => !x.installed && !x.optional);
-  el.replaceChildren(h('div', { class: 'banner', role: 'status' },
-    h('span', { class: 'banner-ic' }, icon('alert')),
-    h('div', { class: 'banner-main' },
-      h('h2', { text: t('这个目录现在还不能开机') }),
-      first && h('p', { text: first.reason }),
-      first && first.advice && advice(first.id === 'components'
-        ? t('请点下面的「补全组件」打开许可协议并下载，或运行 tools\\modavd.exe components fetch。')
-        : first.advice),
-      missing.length && !(first && first.id === 'components') && h('div', { class: 'banner-missing' },
-        h('span', { class: 'muted', text: t('缺少的组件：') }), missing.map((m) => h('span', { class: 'chip-s', text: m.name }))),
-      blockers.length > 1 && h('p', { class: 'banner-more', text: t('另外还有 {blockers} 项必需检查没通过，详情见电脑检查。', { blockers: blockers.length - 1 }) }),
-      h('div', { class: 'banner-actions' },
-        (first?.id === 'components' || missing.length) && btn('btn btn-secondary', [icon('download'), t('补全组件')], openComponentFetch),
-        btn('btn btn-secondary', [icon('shield'), t('查看')], () => openCheck(first?.id || (missing.length ? 'components' : null)), { id: 'bannerCheck' }), folderBtn('btn btn-ghost')))));
+function goOptional(c) {
+  c.optional.render();
+  const box = c.optional.box(c.pending);
+  if (!box) return;
+  c.pending = null;
+  const element = [box.get || box.download, box.own].find((button) =>
+    button && !button.disabled && !button.closest?.('[hidden]') && button.getAttribute('aria-disabled') !== 'true') || box.el;
+  element.scrollIntoView({ block: 'nearest' });
+  element.focus({ preventScroll: true });
 }
+
+// The 组件 chip in the top bar: plain while the root can boot; red, glowing on and off, while it cannot (ModAVD/ModAVD#381:
+// no banner on the main page). Its name says why: the missing components and the other checks that did not pass.
+export function renderComponentsChip(chip, dot) {
+  const c = S.check;
+  const blocked = !!c && c.ready === false;
+  let why = [];
+  if (blocked) {
+    const missing = (c.components || []).filter((x) => !x.installed && !x.optional).map((x) => x.name);
+    const failed = (c.items || []).filter((x) => x.blocking && x.ok === false && !(x.id === 'components' && missing.length));
+    why = [missing.length && t('缺少的组件：') + gap() + missing.join(enumComma()), ...failed.map((x) => x.title + t('未通过'))].filter(Boolean);
+  }
+  const name = blocked ? t('组件') + ' · ' + t('这个目录现在还不能开机') + (why.length ? comma() + why.join(comma()) : '') : t('组件');
+  chip.classList.toggle('is-blocked', blocked);
+  attr(chip, 'aria-label', name);
+  attr(chip, 'title', name);
+  dot.hidden = !blocked;
+}
+
+// ---- 问题反馈: 导出日志 and 最近任务和消息 (the check moved to 组件)
+let feedback = null;
+
+function showFeedback(target, { job } = {}) {
+  if (!feedback?.ctl.isTop()) {
+    const previous = feedback;
+    const logs = createExportPanel();
+    const activity = activityPanel();
+    const panels = [[t('导出日志'), logs], [t('最近任务和消息'), activity]];
+    const sections = panels.map(([title, panel]) => h('section', { class: 'manager-section' },
+      h('h3', { class: 'sec-title', text: title, tabindex: '-1' }), panel.body));
+    const ctl = openDialog({ title: t('问题反馈'), cls: 'dlg-check', light: true, body: h('div', { class: 'dlg-body' }, sections) });
+    feedback = { ctl, sections, activity };
+    ctl.onClose.push(() => { for (const [, panel] of panels) panel.dispose(); feedback = previous; });
+  }
+  const destination = feedback.activity.row(job) || feedback.sections[target].firstElementChild;
+  destination.focus({ preventScroll: true });
+  destination.scrollIntoView({ block: 'start' });
+}
+
+// openFeedback: 问题反馈, at 导出日志. The instances' own export is gone: the logs are exported from here only.
+export function openFeedback() { showFeedback(0); }
+
+export function openActivity(job) { showFeedback(1, { job }); }
 
 // ---- activity
 function activityPanel() {
