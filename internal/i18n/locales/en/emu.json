@@ -1085,8 +1085,7 @@
   "实例 %d 已关掉系统流量提醒和流量上限（应用通知照常）": "Instance %d: the system's data warning and data limit turned off (app notifications still show)",
   "实例 %d 已关掉系统流量提醒和流量上限（应用通知照常；运营商配置第 %d 轮读回，等了 %d 秒）": "Instance %d: the system's data warning and data limit turned off (app notifications still show; carrier config read back in round %d, after %d s)",
   "实例 %d 已关掉系统流量提醒和流量上限（应用通知照常；SIM 状态一直是 %s，按运营商配置读回判的，等了 %d 秒）": "Instance %d: the system's data warning and data limit turned off (app notifications still show; the SIM state stayed %s, judged by the carrier config read-back, after %d s)",
-  "实例 %d 已关掉安全中心通知（应用通知照常；开机时这一项是 %s）": "Instance %d: the Safety Center notifications turned off (app notifications still show; the setting was %s at boot)",
-  "实例 %d 没关掉系统流量提醒或安全中心通知（下次开机重试）: %s": "Instance %d: could not turn off the system's data warning or Safety Center notifications (will retry at the next boot): %s",
+  "实例 %d 没关掉系统流量提醒和流量上限（下次开机重试）: %s": "Instance %d: could not turn off the system's data warning and data limit (will retry at the next boot): %s",
   "实例 %d 系统流量提醒和流量上限已关，但结果没写进 mas-avd.json，下次开机再做一次: %v": "Instance %d: the system's data warning and data limit are off, but the result was not written to mas-avd.json; doing it once more at the next boot: %v",
   "推送 %s 失败": "Failed to push %s"
 }

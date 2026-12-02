@@ -104,8 +104,8 @@ const (
 	// ResWatch logs every change of Arknights' resource index and manifests, and what they hold when the game reports
 	// that it cannot load them (read-only, modavd only, ModAVD/ModAVD#89).
 	ResWatch = "modavd-reswatch.sh"
-	// QuietNotifs turns off the system's data warning and limit and the Safety Center's notifications; apps'
-	// notifications stay (modavd only, ModAVD/ModAVD#359).
+	// QuietNotifs turns off the system's data warning and limit; apps' notifications stay (modavd only,
+	// ModAVD/ModAVD#359).
 	QuietNotifs = "modavd-quietnotifs.sh"
 )
 
