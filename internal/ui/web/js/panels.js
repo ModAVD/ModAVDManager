@@ -6,6 +6,7 @@ import { api } from './api.js';
 import { S, update, subscribe, instance, jobsSorted, ksuOffered } from './store.js';
 import { openDialog } from './ui.js';
 import { fold } from './fold.js';
+import { openSettings } from './forms.js';
 import { openComponentFetch, activeJob, latestJob, progressText, createExportPanel, loadDiagnostics, storeBox, fillStoreBox, ksuBox, fillKSUBox } from './diagnostics.js';
 import { KIND, KIND_ICON, STATE, STATE_TONE, clock, dur, label, quoted, defaultName, parseTime, pct, stripInst, stopMethod, diskInfoText, diskTrimText, diskCompactText, playStoreText, ksuText, gles32Text } from './format.js';
 import * as A from './actions.js';
@@ -337,16 +338,95 @@ export function renderComponentsChip(chip, dot) {
   }
   // the reasons are sentences of their own (中文 。, English ". "), not a comma list that puts a capital letter after a comma
   const name = blocked ? t('组件') + ' · ' + [t('这个目录现在还不能开机'), ...why].join(stop() + gap()) : t('组件');
-  chip.classList.toggle('is-blocked', blocked);
+  chip.classList.toggle('is-alarm', blocked);
   attr(chip, 'aria-label', name);
   attr(chip, 'title', name);
   dot.hidden = !blocked;
 }
 
+// ---- 问题反馈 lights up for what went wrong just now (ModAVD/ModAVD#381, the maintainer on 12-02: no failure box under
+// the cards; 「在问题反馈哪里闪红然后点进去提示」「就那种动态类的」). A problem is a task of this manager that failed (any
+// kind: 开机, 关机, 新建, 补全组件, 导入, 导出 …; one the user canceled is not), or an instance left 新建失败 with no task
+// of this manager behind it (created from the command line). What always holds (软件渲染, disk space) is no problem here.
+// Seen: once 问题反馈 lists it in front of the user (the drawer opened, at it). The keys seen are kept in this browser
+// profile, per root folder, the last SEEN_MAX of them: a reload does not light the chip up again for the same ones.
+const SEEN_MAX = 100;
+const rootDir = () => S.info?.root?.root || S.list?.root || '';
+const seenStore = (root) => 'modavd.feedback.seen:' + root;
+let seen = null; // { root, keys }
+
+// the keys seen on this root; null until the root is known (nothing lights up, nothing is marked before that)
+function seenKeys() {
+  const root = rootDir();
+  if (!root) return null;
+  if (seen?.root !== root) {
+    let keys = [];
+    try { keys = JSON.parse(localStorage.getItem(seenStore(root)) || '[]'); } catch { keys = []; } // storage blocked: nothing seen yet
+    seen = { root, keys: new Set(Array.isArray(keys) ? keys.filter((k) => typeof k === 'string') : []) };
+  }
+  return seen;
+}
+
+// the instances that read 新建失败 with no 新建 / 重试初始化 task of this manager behind them (a canceled one counts:
+// the user stopped it), by number
+function createFailures() {
+  const jobs = [...S.jobs.values()];
+  return (S.list?.instances || []).filter((inst) => inst.status === 'create_failed'
+    && !jobs.some((j) => j.index === inst.index && (j.kind === 'create' || j.kind === 'resume')));
+}
+
+const jobName = (j) => {
+  if (j.index < 0) return cap(KIND[j.kind] || j.kind);
+  const inst = instance(j.index);
+  return cap(KIND[j.kind] || j.kind) + gap() + quote(inst ? label(inst) : defaultName(j.index));
+};
+
+// The problems, newest task first, then the 新建失败 instances; key: what 「seen」 remembers (a job id with its time: the
+// ids start over with the manager; an instance by number, name and its creation error).
+export function problems() {
+  const out = jobsSorted().filter((j) => j.state === 'failed').map((j) => ({ key: `job:${j.id}@${j.created_at || ''}`, job: j.id, text: jobName(j) }));
+  for (const inst of createFailures()) {
+    out.push({ key: `create:${inst.index}:${inst.name || ''}:${inst.creation_log || inst.creation_error || ''}`, inst: inst.index, text: quote(label(inst)) });
+  }
+  return out;
+}
+
+// the problems not seen yet
+export function unseenProblems() {
+  const s = seenKeys();
+  return s ? problems().filter((p) => !s.keys.has(p.key)) : [];
+}
+
+function markSeen(list) {
+  const s = seenKeys();
+  const fresh = s ? list.filter((p) => !s.keys.has(p.key)) : [];
+  if (!fresh.length) return;
+  for (const p of fresh) s.keys.add(p.key);
+  const keys = [...s.keys].slice(-SEEN_MAX);
+  s.keys = new Set(keys);
+  try { localStorage.setItem(seenStore(s.root), JSON.stringify(keys)); } catch { /* storage blocked: seen until a reload */ }
+  update();
+}
+
+// The 问题反馈 chip: red and glowing like 组件 while a problem has not been seen, its name saying which; plain after.
+export function renderFeedbackChip(chip, dot) {
+  const fresh = unseenProblems();
+  const tasks = fresh.filter((p) => p.job);
+  const creates = fresh.filter((p) => p.inst != null);
+  const why = [tasks.length && t('{n} 个任务失败：', { n: tasks.length }) + gap() + tasks.map((p) => p.text).join(enumComma()),
+    creates.length && t('{n} 台实例新建失败：', { n: creates.length }) + gap() + creates.map((p) => p.text).join(enumComma())].filter(Boolean);
+  const name = why.length ? t('问题反馈') + ' · ' + why.join(stop() + gap()) : t('问题反馈');
+  chip.classList.toggle('is-alarm', !!why.length);
+  attr(chip, 'aria-label', name);
+  attr(chip, 'title', name);
+  dot.hidden = !why.length;
+}
+
 // ---- 问题反馈: 导出日志 and 最近任务和消息 (the check moved to 组件)
 let feedback = null;
 
-function showFeedback(target, { job } = {}) {
+// target: the section (0 导出日志, 1 最近任务和消息); job: a task's row there, inst: a 新建失败 instance's row
+function showFeedback(target, { job, inst } = {}) {
   if (!feedback?.ctl.isTop()) {
     const previous = feedback;
     const logs = createExportPanel();
@@ -358,13 +438,19 @@ function showFeedback(target, { job } = {}) {
     feedback = { ctl, sections, activity };
     ctl.onClose.push(() => { for (const [, panel] of panels) panel.dispose(); feedback = previous; });
   }
-  const destination = feedback.activity.row(job) || feedback.sections[target].firstElementChild;
+  const destination = feedback.activity.row(job) || feedback.activity.instRow(inst) || feedback.sections[target].firstElementChild;
   destination.focus({ preventScroll: true });
   destination.scrollIntoView({ block: 'start' });
 }
 
-// openFeedback: 问题反馈, at 导出日志. The instances' own export is gone: the logs are exported from here only.
-export function openFeedback() { showFeedback(0); }
+// openFeedback: 问题反馈, at 导出日志; while a problem has not been seen, at the newest one in 最近任务和消息 instead (a
+// failed task before a 新建失败 instance). The instances' own export is gone: the logs are exported from here only.
+export function openFeedback() {
+  const fresh = unseenProblems();
+  if (!fresh.length) return showFeedback(0);
+  const p = fresh.find((x) => x.job) || fresh[0];
+  showFeedback(1, { job: p.job, inst: p.inst });
+}
 
 export function openActivity(job) { showFeedback(1, { job }); }
 
@@ -379,9 +465,13 @@ function activityPanel() {
   let first = null;
 
   const render = () => {
-    const jobs = jobsSorted();
-    empty.hidden = jobs.length > 0;
-    keyed(list, rows, jobs, (j) => j.id, jobRow, updateJob);
+    // 新建失败 instances with no task first (the same row as a task), then the tasks, newest first
+    const items = [...createFailures().map((inst) => ({ key: 'create:' + inst.index, inst })), ...jobsSorted().map((job) => ({ key: job.id, job }))];
+    empty.hidden = items.length > 0;
+    keyed(list, rows, items, (x) => x.key, (x) => (x.inst ? createFailRow(x.inst) : jobRow(x.job)),
+      (r, x) => (x.inst ? fillCreateFailRow(r, x.inst) : updateJob(r, x.job)));
+    // what is listed here is in front of the user: seen (问题反馈 goes plain again)
+    markSeen(problems());
     // messages: append what is new; rebuild when the buffer was trimmed at the front
     const logs = S.logs;
     if (logs[0] !== first || logs.length < shown) { logBox.replaceChildren(); shown = 0; first = logs[0]; }
@@ -392,12 +482,36 @@ function activityPanel() {
       shown = logs.length;
       if (atEnd) logBox.scrollTop = logBox.scrollHeight;
     }
-    for (const r of rows.values()) fillJobLog(r);
+    for (const r of rows.values()) if (r.det) fillJobLog(r);
   };
   const un = subscribe(render);
   render();
   logBox.scrollTop = logBox.scrollHeight;
-  return { body: h('div', null, list, empty, h('h4', { class: 'sec-title', text: t('消息') }), logBox), row: id => rows.get(id)?.el, dispose: un };
+  return { body: h('div', null, list, empty, h('h4', { class: 'sec-title', text: t('消息') }), logBox),
+    row: (id) => (id ? rows.get(id)?.el : null), instRow: (i) => (i == null ? null : rows.get('create:' + i)?.el), dispose: un };
+}
+
+// An instance left 新建失败 with no task behind it, in the row of a task: which one, 新建失败, why and what to do.
+function createFailRow() {
+  const r = {};
+  r.title = h('div', { class: 'job-title' });
+  r.err = h('div', { class: 'job-err' });
+  r.el = h('li', { class: 'job', tabindex: '-1' },
+    h('div', { class: 'job-head' }, h('span', { class: 'job-ic' }, icon(KIND_ICON.create)), h('div', { class: 'job-titles' }, r.title),
+      h('span', { class: 'pill tone-err', text: cap(t('新建失败')) })),
+    r.err);
+  return r;
+}
+
+function fillCreateFailRow(r, inst) {
+  setText(r.title, cap(KIND.create) + gap() + quote(label(inst)));
+  attr(r.title, 'title', `${inst.name} · ${t('编号 {index}', { index: inst.index })}`);
+  const tip = inst.creation_log ? t('点「重试初始化」再做一次，或在「更多」里删除这台实例；日志 {log}', { log: inst.creation_log })
+    : t('点「重试初始化」再做一次，或在「更多」里删除这台实例');
+  const sig = (inst.creation_error || '') + tip;
+  if (r.sig === sig) return;
+  r.sig = sig;
+  r.err.replaceChildren(h('strong', { text: inst.creation_error || t('初始化没做完') }), advice(tip));
 }
 
 const logLine = (l) => h('span', { class: 'll ' + (l.level === 'error' || l.level === 'warn' ? l.level : '') },
@@ -475,10 +589,13 @@ function updateJob(r, j) {
 
   const e = j.state === 'failed' && j.error;
   r.err.hidden = !e;
-  const esig = e ? e.message + e.advice : '';
+  // 内存不够 is the one failure a setting fixes: 调小内存 opens the instance's settings at 内存
+  const mem = !!e && e.code === 'insufficient_memory' && !!inst;
+  const esig = e ? [e.message, e.advice, mem].join('\n') : '';
   if (r.esig !== esig) {
     r.esig = esig;
-    r.err.replaceChildren(e ? h('strong', { text: e.message || t('没有成功') }) : '', e && e.advice ? advice(e.advice) : '');
+    r.err.replaceChildren(e ? h('strong', { text: e.message || t('没有成功') }) : '', e && e.advice ? advice(e.advice) : '',
+      mem ? h('div', { class: 'job-links' }, btn('link-btn', t('调小内存'), () => openSettings(j.index, 'memory'))) : '');
   }
   const warns = [...new Set([...(j.warnings || []), ...((j.result && j.result.warnings) || [])])];
   r.warn.hidden = !warns.length;

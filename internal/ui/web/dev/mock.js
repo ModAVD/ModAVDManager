@@ -6,7 +6,8 @@
 // nogsf=1 (复制 GSF ID finds no ID yet), ksu=none|ready|download (KernelSU's files: a build without the official
 // module and nothing imported; imported; downloadable, the default), check=notready|missing|warn|accel (the check of notready:
 // components missing and no hardware virtualization; only the components missing; a hint only; no hardware virtualization
-// and a hint, the components there) with the scenario's instances,
+// and a hint, the components there) with the scenario's instances, createfail=1 (one more instance left 新建失败 with no
+// task behind it, as if created from the command line),
 // locale=real (GET / PUT /api/locale go to the real server, so the page can be seen in English). window.__mockShots counts
 // screenshot requests per instance. Never used in production: the server does not serve /dev/.
 // Screens are drawn on a canvas: abstract shapes only, no real game content.
@@ -1305,6 +1306,16 @@ export function install(scenario, params) {
   db.nogsf = params.get('nogsf') === '1';
   window.__mockShots = {};
   setup(scenario);
+  // createfail=1: one more instance left 新建失败 with no task of this manager behind it (created from the command line)
+  if (params.get('createfail') === '1') {
+    const i = INDEXES.find((x) => !db.insts.has(x));
+    if (i != null) {
+      const inst = mk(i, '命令行新建', { initialized: false });
+      Object.assign(inst, { status: 'create_failed', creation: '',
+        creation_error: `实例 ${i} 首次初始化没做完：安卓开机超时（180 秒内没有 sys.boot_completed）`,
+        creation_log: `${ROOT}\\logs\\mas_${i}-create.log` });
+    }
+  }
   if (['notready', 'missing', 'warn', 'accel'].includes(params.get('check'))) db.check = params.get('check');
   const real = window.fetch.bind(window);
   window.fetch = (input, init = {}) => {

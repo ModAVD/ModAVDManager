@@ -130,9 +130,16 @@ async function load(entry, stubs, context = {}) {
 
 // ---- panels.js: the two dialogs and the chip
 
-async function panels({ running = null } = {}) {
-  const r = { dialogs: [], toasts: [], errors: [], fetches: 0 };
+// a browser profile's localStorage (shared by the loads that pass the same one: a reload of the page)
+const storage = () => {
+  const items = new Map();
+  return { items, getItem: k => (items.has(k) ? items.get(k) : null), setItem: (k, v) => { items.set(k, String(v)); } };
+};
+
+async function panels({ running = null, localStorage } = {}) {
+  const r = { dialogs: [], toasts: [], errors: [], fetches: 0, settings: [] };
   const m = await load('panels.js', {
+    'forms.js': { openSettings: (...a) => r.settings.push(a) },
     'dom.js': dom,
     'api.js': { api: { get: async () => ({}), post: async () => ({}) } },
     'ui.js': dialogs(r),
@@ -144,7 +151,7 @@ async function panels({ running = null } = {}) {
       ksuBox: () => ({ el: h('section', { class: 'store-box', text: 'KernelSU' }), download: h('button'), own: h('button') }), fillKSUBox: noop,
     },
     'actions.js': { openFolder: noop, cancelJob: noop },
-  });
+  }, localStorage ? { localStorage } : {});
   return Object.assign(r, { P: m.mod, S: m.S });
 }
 
@@ -366,7 +373,7 @@ test('the 组件 chip glows red while the root cannot boot and says why; plain a
   const dot = h('span', { hidden: true });
   p.S.check = MISSING;
   p.P.renderComponentsChip(chip, dot);
-  assert.ok(chip.classList.contains('is-blocked'));
+  assert.ok(chip.classList.contains('is-alarm'));
   assert.equal(dot.hidden, false);
   assert.equal(chip.getAttribute('aria-label'), '组件 · 这个目录现在还不能开机。缺少的组件：平台工具（adb）、系统镜像。显卡未通过');
   assert.equal(chip.title, chip.getAttribute('aria-label'));
@@ -376,14 +383,184 @@ test('the 组件 chip glows red while the root cannot boot and says why; plain a
   assert.equal(chip.getAttribute('aria-label'), '组件 · 这个目录现在还不能开机。硬件加速未通过');
   p.S.check = READY;
   p.P.renderComponentsChip(chip, dot);
-  assert.ok(!chip.classList.contains('is-blocked'));
+  assert.ok(!chip.classList.contains('is-alarm'));
   assert.equal(dot.hidden, true);
   assert.equal(chip.getAttribute('aria-label'), '组件');
   assert.doesNotMatch(chip.title, /就绪|通过/);
   // not checked yet (or the check failed to run): not red
   p.S.check = null;
   p.P.renderComponentsChip(chip, dot);
-  assert.ok(!chip.classList.contains('is-blocked'));
+  assert.ok(!chip.classList.contains('is-alarm'));
+});
+
+// ---- 问题反馈 lights up for what went wrong just now (ModAVD/ModAVD#381, 12-02: 「在问题反馈哪里闪红然后点进去提示」
+// 「就那种动态类的」): a failed task, a 新建失败 instance with no task; seen once 问题反馈 lists it
+
+const ROOT_INFO = { version: '0.1.0', root: { root: 'X:\\ModAVD' } };
+const SEEN = 'modavd.feedback.seen:X:\\ModAVD';
+const MEM = { code: 'insufficient_memory', message: '实例 3 启动失败：电脑内存不足', advice: '请关闭部分程序、调小实例内存' };
+const inst = (index, title, more = {}) => ({ index, name: 'mas_' + index, title, status: 'offline', ...more });
+const job = (id, kind, index, state, more = {}) => ({ id, kind, index, state, created_at: '2026-12-02T10:0' + id.slice(1) + ':00+01:00', ...more });
+
+async function feedbackPage(o = {}) {
+  const p = await panels(o);
+  p.chip = h('button');
+  p.dot = h('span', { hidden: true });
+  p.S.info = ROOT_INFO;
+  p.S.list = { root: 'X:\\ModAVD', instances: [inst(3, '终末地'), inst(4, '星铁', { software_renderer: true, data_space: { state: 'low', message: '数据盘只剩 1 GB' } })] };
+  p.render = () => p.P.renderFeedbackChip(p.chip, p.dot);
+  p.name = () => p.chip.getAttribute('aria-label');
+  p.lit = () => p.chip.classList.contains('is-alarm');
+  return p;
+}
+
+test('a failed task lights 问题反馈 up like 组件 and names it; nothing failed: plain', async () => {
+  const p = await feedbackPage({ localStorage: storage() });
+  p.render();
+  assert.ok(!p.lit());
+  assert.equal(p.name(), '问题反馈');
+  assert.equal(p.dot.hidden, true);
+  p.S.jobs.set('j2', job('j2', 'start', 3, 'failed', { error: MEM }));
+  p.render();
+  assert.ok(p.lit());
+  assert.equal(p.dot.hidden, false);
+  assert.equal(p.name(), '问题反馈 · 1 个任务失败：开机「终末地」');
+  assert.equal(p.chip.title, p.name());
+  // a task of the root (no instance): its kind alone
+  p.S.jobs.set('j3', job('j3', 'components', -1, 'failed', { error: { message: '下载失败' } }));
+  p.render();
+  assert.equal(p.name(), '问题反馈 · 2 个任务失败：补全组件、开机「终末地」');
+});
+
+test('canceled tasks, 软件渲染 and disk space do not light it up; nor anything before the root is known', async () => {
+  const p = await feedbackPage({ localStorage: storage() });
+  p.S.jobs.set('j1', job('j1', 'start', 3, 'canceled', { error: { code: 'canceled', message: '已停止等待' } }));
+  p.S.jobs.set('j2', job('j2', 'stop', 4, 'done'));
+  p.render();
+  assert.ok(!p.lit());
+  assert.equal(p.P.problems().length, 0);
+  p.S.jobs.set('j3', job('j3', 'start', 3, 'failed', { error: MEM }));
+  p.S.info = null;
+  p.S.list = { instances: p.S.list.instances };
+  p.render();
+  assert.ok(!p.lit(), 'the root folder not known yet: the seen ones are not known either');
+});
+
+test('a click on 问题反馈 lands on the newest failure, with why, what to do and 调小内存; seen: plain, remembered', async () => {
+  const ls = storage();
+  const p = await feedbackPage({ localStorage: ls });
+  p.S.jobs.set('j1', job('j1', 'stop', 4, 'failed', { error: { message: '关机超时', advice: '再试一次' } }));
+  p.S.jobs.set('j2', job('j2', 'start', 3, 'failed', { error: MEM }));
+  p.S.jobs.set('j3', job('j3', 'start', 4, 'running'));
+  p.render();
+  assert.ok(p.lit());
+  p.P.openFeedback();
+  const d = p.dialogs[0];
+  assert.equal(d.options.title, '问题反馈');
+  const focused = all(d.options.body).filter(x => x.focused);
+  assert.equal(focused.length, 1);
+  const row = focused[0];
+  assert.equal(row.tagName, 'LI');
+  assert.match(row.textContent, /^开机「终末地」/);
+  assert.match(row.textContent, /失败/);
+  assert.match(row.textContent, /实例 3 启动失败：电脑内存不足/);
+  assert.match(row.textContent, /请关闭部分程序、调小实例内存/);
+  const fix = all(row).find(x => x.tagName === 'BUTTON' && x.textContent === '调小内存');
+  assert.ok(fix, '调小内存 on the 内存不够 failure');
+  assert.match(fix.className, /link-btn/);
+  await fix.dispatch('click');
+  assert.deepEqual(p.settings, [[3, 'memory']]);
+  // the other failure has no 调小内存
+  const other = all(d.options.body).find(x => x.tagName === 'LI' && /^关机「星铁」/.test(x.textContent));
+  assert.ok(!all(other).some(x => x.tagName === 'BUTTON' && x.textContent === '调小内存'));
+  // seen: plain again, and kept in this browser profile for this root folder
+  p.render();
+  assert.ok(!p.lit());
+  assert.equal(p.name(), '问题反馈');
+  assert.deepEqual(JSON.parse(ls.items.get(SEEN)), ['job:j2@' + p.S.jobs.get('j2').created_at, 'job:j1@' + p.S.jobs.get('j1').created_at]);
+  // a reload of the page: the same failures stay seen
+  const q = await feedbackPage({ localStorage: ls });
+  for (const [k, v] of p.S.jobs) q.S.jobs.set(k, v);
+  q.render();
+  assert.ok(!q.lit());
+  // a new failure lights it up again; opened from elsewhere (a toast's 查看详情) it is seen too
+  d.close();
+  p.S.jobs.set('j4', job('j4', 'install', 3, 'failed', { error: { message: '安装失败' } }));
+  p.render();
+  assert.ok(p.lit());
+  assert.equal(p.name(), '问题反馈 · 1 个任务失败：安装 APK「终末地」');
+  p.P.openActivity('j4');
+  p.render();
+  assert.ok(!p.lit());
+  // the same job id after the manager started over (ids start from j1 again) is a new failure
+  p.dialogs.at(-1).close();
+  p.S.jobs.set('j2', job('j2', 'start', 3, 'failed', { error: MEM, created_at: '2026-12-03T08:00:00+01:00' }));
+  p.render();
+  assert.ok(p.lit());
+});
+
+test('nothing unseen: 问题反馈 opens at the top as before', async () => {
+  const p = await feedbackPage({ localStorage: storage() });
+  p.S.jobs.set('j1', job('j1', 'start', 3, 'done'));
+  p.P.openFeedback();
+  const focused = all(p.dialogs[0].options.body).filter(x => x.focused);
+  assert.deepEqual(focused.map(x => x.textContent), ['导出日志']);
+});
+
+test('a 新建失败 instance with no task is listed on top of 最近任务和消息, lights the chip up and is landed on', async () => {
+  const ls = storage();
+  const p = await feedbackPage({ localStorage: ls });
+  const failed = inst(6, '命令行新建', { status: 'create_failed', creation_error: '首次初始化没做完：安卓开机超时', creation_log: 'X:\\ModAVD\\logs\\mas_6-create.log' });
+  p.S.list.instances.push(failed);
+  p.S.jobs.set('j1', job('j1', 'start', 3, 'done'));
+  p.render();
+  assert.ok(p.lit());
+  assert.equal(p.name(), '问题反馈 · 1 台实例新建失败：「命令行新建」');
+  p.P.openFeedback();
+  const list = all(p.dialogs[0].options.body).find(x => x.tagName === 'UL' && x.className === 'jobs');
+  const [top, next] = list.childNodes;
+  assert.equal(top.focused, true);
+  assert.match(top.className, /^job$/, 'the row of a task');
+  assert.match(top.textContent, /^新建「命令行新建」新建失败首次初始化没做完：安卓开机超时点「重试初始化」再做一次，或在「更多」里删除这台实例；日志 X:\\ModAVD\\logs\\mas_6-create\.log$/);
+  const pill = all(top).find(x => /\bpill\b/.test(x.className));
+  assert.match(pill.className, /tone-err/);
+  assert.match(next.textContent, /^开机「终末地」/);
+  p.render();
+  assert.ok(!p.lit());
+  // one with a task of this manager behind it (failed or canceled) is that task's row, not a second one
+  const q = await feedbackPage({ localStorage: storage() });
+  q.S.list.instances.push(failed);
+  q.S.jobs.set('j5', job('j5', 'create', 6, 'canceled', { error: { message: '已取消' } }));
+  q.render();
+  assert.ok(!q.lit());
+  q.P.openFeedback();
+  const rows = all(q.dialogs[0].options.body).find(x => x.tagName === 'UL' && x.className === 'jobs').childNodes;
+  assert.equal(rows.length, 1);
+  assert.match(rows[0].textContent, /^新建「命令行新建」/);
+  assert.match(rows[0].textContent, /已取消/);
+});
+
+test('the seen record keeps the last 100 keys', async () => {
+  const ls = storage();
+  ls.setItem(SEEN, JSON.stringify(Array.from({ length: 100 }, (_, k) => 'job:old' + k + '@')));
+  const p = await feedbackPage({ localStorage: ls });
+  p.S.jobs.set('j1', job('j1', 'start', 3, 'failed', { error: MEM }));
+  p.P.openFeedback();
+  const kept = JSON.parse(ls.items.get(SEEN));
+  assert.equal(kept.length, 100);
+  assert.equal(kept[0], 'job:old1@');
+  assert.equal(kept.at(-1), 'job:j1@' + p.S.jobs.get('j1').created_at);
+});
+
+test('问题反馈 glows with the very rule of 组件 (no second animation) and its own dot; the page renders it', async () => {
+  const html = await text('index.html');
+  assert.match(html, /id="feedbackChip"[^]*?id="feedbackBadge" hidden/);
+  const css = await text('app.css');
+  assert.equal([...css.matchAll(/@keyframes chip-alarm/g)].length, 1);
+  assert.doesNotMatch(css, /is-blocked|is-failed|feedback-alarm/);
+  const app = await text('js/app.js');
+  assert.match(app, /renderFeedbackChip\(\$\('feedbackChip'\), \$\('feedbackBadge'\)\);/);
+  assert.match(app, /\$\('feedbackChip'\)\.onclick = \(\) => openFeedback\(\);/);
 });
 
 // ---- settings-page.js: 更新 and 通用 only
@@ -460,7 +637,7 @@ test('the top bar has 组件, 问题反馈 and 设置 in that order; no banner o
   const ids = [...html.matchAll(/<button class="tchip" id="(\w+)"/g)].map(x => x[1]);
   assert.deepEqual(ids, ['compChip', 'feedbackChip', 'updChip']);
   assert.match(html, /id="compChip"[^>]*>\s*<span data-icon="puzzle"><\/span><span class="lbl" data-t="">组件<\/span><span class="badge upd-dot" id="compBadge" hidden><\/span>/);
-  assert.match(html, /id="feedbackChip"[^>]*>\s*<span data-icon="feedback"><\/span><span class="lbl" data-t="">问题反馈<\/span>\s*<\/button>/);
+  assert.match(html, /id="feedbackChip"[^>]*>\s*<span data-icon="feedback"><\/span><span class="lbl" data-t="">问题反馈<\/span><span class="badge upd-dot" id="feedbackBadge" hidden><\/span>\s*<\/button>/);
   assert.doesNotMatch(html, /id="banner"|checkBadge/);
   const app = await text('js/app.js');
   assert.doesNotMatch(app, /renderBanner|checkBadge/);
@@ -474,11 +651,11 @@ test('the top bar has 组件, 问题反馈 and 设置 in that order; no banner o
 
 test('the chip glows about once a second, and only stays red under reduced motion', async () => {
   const css = await text('app.css');
-  assert.match(css, /\.tchip\.is-blocked \{[^}]*color: var\(--err\);[^}]*animation: chip-alarm 1s ease-in-out infinite;/);
-  assert.match(css, /\.tchip\.is-blocked > \.ic \{ color: var\(--err\); \}/);
+  assert.match(css, /\.tchip\.is-alarm \{[^}]*color: var\(--err\);[^}]*animation: chip-alarm 1s ease-in-out infinite;/);
+  assert.match(css, /\.tchip\.is-alarm > \.ic \{ color: var\(--err\); \}/);
   assert.match(css, /@keyframes chip-alarm \{[^@]*50% \{ box-shadow:/);
   const reduced = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'));
-  assert.match(reduced.slice(0, reduced.indexOf('\n}\n')), /\.tchip\.is-blocked \{ animation: none !important;/);
+  assert.match(reduced.slice(0, reduced.indexOf('\n}\n')), /\.tchip\.is-alarm \{ animation: none !important;/);
   assert.doesNotMatch(css, /#banner|\.banner \{|\.banner-actions/);
 });
 

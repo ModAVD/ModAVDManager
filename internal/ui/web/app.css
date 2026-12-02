@@ -442,11 +442,12 @@ button { -webkit-tap-highlight-color: transparent; }
   font-size: 12px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums;
 }
 
-/* 组件 while the root cannot boot (ModAVD/ModAVD#381, no banner on the main page): the error colour, and a red glow
-   that comes and goes once a second around the chip (the chip itself stays put); reduced motion keeps only the red */
-.tchip.is-blocked { color: var(--err); border-color: var(--err-dot); animation: chip-alarm 1s ease-in-out infinite; }
-.tchip.is-blocked > .ic { color: var(--err); }
-.tchip.is-blocked:hover { background: var(--err-bg); border-color: var(--err); color: var(--err); }
+/* 组件 while the root cannot boot, 问题反馈 while a failure has not been seen (ModAVD/ModAVD#381: no banner on the main
+   page, no failure box under the cards): the error colour, and a red glow that comes and goes once a second around the
+   chip (the chip itself stays put); reduced motion keeps only the red. One look for both. */
+.tchip.is-alarm { color: var(--err); border-color: var(--err-dot); animation: chip-alarm 1s ease-in-out infinite; }
+.tchip.is-alarm > .ic { color: var(--err); }
+.tchip.is-alarm:hover { background: var(--err-bg); border-color: var(--err); color: var(--err); }
 @keyframes chip-alarm {
   0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--err-dot) 0%, transparent); }
   50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--err-dot) 55%, transparent), 0 0 16px 4px color-mix(in srgb, var(--err-dot) 60%, transparent); }
@@ -1058,6 +1059,8 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
 .job-err { margin-top: 12px; padding: 8px 12px; border-radius: var(--r-ctl); background: var(--err-bg); }
 .job-err strong { display: block; color: var(--err); font-weight: 400; font-size: 13px; overflow-wrap: anywhere; }
 .job-err .advice { background: var(--surface); }
+.job-links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px; }
+.job-links .link-btn { font-size: 13px; }
 .job-res { margin-top: 8px; color: var(--text-2); font-size: 12px; overflow-wrap: anywhere; }
 .job-warn { list-style: none; margin: 8px 0 0; padding: 8px 12px; border-radius: var(--r-ctl); background: var(--warn-bg); color: var(--warn); font-size: 12px; }
 .job-warn li { display: flex; gap: 8px; align-items: flex-start; }
@@ -1164,7 +1167,7 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
   }
   .spin { animation-duration: 1.6s !important; animation-iteration-count: infinite !important; }
   .bar.indet > i { animation: none !important; left: 0; width: 100%; opacity: .45; }
-  .tchip.is-blocked { animation: none !important; box-shadow: 0 0 0 3px var(--err-bg); }
+  .tchip.is-alarm { animation: none !important; box-shadow: 0 0 0 3px var(--err-bg); }
 }
 
 /* ---- narrow windows ----------------------------------------------------------------------------------------- */

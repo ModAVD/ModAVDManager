@@ -8,7 +8,7 @@ import { initUI } from './ui.js';
 import { initGrid, renderGrid, viewState, setView } from './cards.js';
 import { openCreate, openSettings, openDelete, openDeleteMany } from './forms.js';
 import { openProxy } from './proxy.js';
-import { runCheck, openFeedback, openComponents, openActivity, renderComponentsChip } from './panels.js';
+import { runCheck, openFeedback, openComponents, openActivity, renderComponentsChip, renderFeedbackChip } from './panels.js';
 import { openViewer, openLogs } from './viewer.js';
 import { loadUpdate, onUpdate, renderUpdateChip } from './update.js';
 import { openManagerSettings } from './settings-page.js';
@@ -98,8 +98,10 @@ function render() {
     }
   }
 
-  // 组件: red and glowing while the root cannot boot (no banner on the main page); 问题反馈: the running tasks' count
+  // 组件: red and glowing while the root cannot boot (no banner on the main page); 问题反馈: the same while a failure has
+  // not been seen (no failure box under the cards), and the running tasks' count
   renderComponentsChip($('compChip'), $('compBadge'));
+  renderFeedbackChip($('feedbackChip'), $('feedbackBadge'));
   const n = runningCount();
   $('actBadge').hidden = !n;
   setText($('actBadge'), n);
