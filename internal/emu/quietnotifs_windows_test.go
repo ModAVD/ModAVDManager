@@ -4,6 +4,8 @@ package emu
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -11,7 +13,9 @@ import (
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/jsonord"
 	"modavd/internal/logx"
+	"modavd/internal/root"
 )
 
 func TestSystemNotificationsQuieted(t *testing.T) {
@@ -116,88 +120,174 @@ func (m *Manager) dataAlertsDone(i int) bool {
 	return jsonTruthy(m.Root.InstanceMeta(i).Get(dataAlertsQuietKey))
 }
 
-func (m *Manager) safetyCenterDone(i int) bool {
-	return jsonTruthy(m.Root.InstanceMeta(i).Get(safetyCenterQuietKey))
+// metaFile is mas-avd.json as it is on disk.
+func (m *Manager) metaFile(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(m.Root.Dir, root.MetadataFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
 
-func (m *Manager) quietNotificationsDone(i int) bool {
-	return m.dataAlertsDone(i) && m.safetyCenterDone(i)
+// What the script prints for the Safety Center part: the flag was changed (and was `was`), or was off already.
+func safetyOffOut(was string) string {
+	return "safety_center: notifications off (was " + was + ")\npart safety: ok\n"
 }
 
-// Each part once per instance: an instance that has been through its first boot gets both at its next boot, and later
-// boots neither push nor run the script, so what the user changes afterwards stays.
-func TestQuietSystemNotificationsOnce(t *testing.T) {
-	m, warnings := newSoundTestManager(t)
+const safetyAlreadyOffOut = "safety_center: already off\npart safety: ok\n"
+
+func TestQuietSafetyWas(t *testing.T) {
+	for out, want := range map[string]string{
+		"part data: ok\nsafety_center: notifications off (was true)\npart safety: ok\nresult: ok\n": "true",
+		"safety_center: notifications off (was unset)\r\npart safety: ok\r\n":                       "unset",
+		"safety_center: already off\npart safety: ok\n":                                             "",
+		"safety_center failed: notifications_enabled=true\npart safety: failed\n":                   "",
+		"safety_center: notifications off (was )\n":                                                 "",
+		"safety_center: notifications off (was a b)\n":                                              "",
+		"xsafety_center: notifications off (was true)\n":                                            "",
+		"safety_center: notifications off (was true\n":                                              "",
+		"": "",
+	} {
+		got, ok := quietSafetyWas(out)
+		if got != want || ok != (want != "") {
+			t.Errorf("quietSafetyWas(%q) = %q, %v, want %q", out, got, ok, want)
+		}
+	}
+}
+
+// The data part once per instance (its marker), the Safety Center part at every boot, the first boot of a new
+// instance included: Google services put the flag back at times of their own, so there is no marker for it. The
+// boot that has nothing to do writes nothing to mas-avd.json and says nothing.
+func TestQuietSystemNotificationsEveryBootForSafety(t *testing.T) {
+	m, warnings, infos := newQuietTestManager(t)
+	setInitialized(t, m, 1, false) // the first boot of a new instance
 	ctx := context.Background()
-	guest := &fakeQuietGuest{out: okOut("data", "safety")}
+	guest := &fakeQuietGuest{out: "part data: ok\n" + safetyOffOut("unset") + "result: ok\n"}
 	m.quietSystemNotifications(ctx, 1, func(ctx context.Context, parts []string) adb.Result {
 		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > quietNotificationsTimeout {
 			t.Errorf("adb has no short deadline: %v", deadline)
 		}
 		return guest.run(ctx, parts)
 	})
-	if guest.calls() != 1 || guest.lastParts() != "data safety" || !m.quietNotificationsDone(1) {
-		t.Fatalf("first run: runs %d (%q), markers %v %v", guest.calls(), guest.lastParts(), m.dataAlertsDone(1), m.safetyCenterDone(1))
+	if guest.calls() != 1 || guest.lastParts() != "data safety" || !m.dataAlertsDone(1) {
+		t.Fatalf("first boot: runs %d (%q), data marker %v", guest.calls(), guest.lastParts(), m.dataAlertsDone(1))
 	}
-	m.quietSystemNotifications(ctx, 1, guest.run)
-	m.quietSystemNotifications(ctx, 1, guest.run)
-	if guest.calls() != 1 {
-		t.Fatalf("later boots ran the script again: %d runs", guest.calls())
+	if strings.Contains(m.metaFile(t), "safetyCenterQuiet") || strings.Contains(m.metaFile(t), "systemNotificationsQuiet") {
+		t.Errorf("a marker for the Safety Center part was written:\n%s", m.metaFile(t))
 	}
-	if m.quietNotificationsDone(0) || m.notificationSoundDone(1) || len(*warnings) != 0 {
-		t.Fatalf("other instance done %v, sound marker %v, warnings %q", m.quietNotificationsDone(0), m.notificationSoundDone(1), *warnings)
+	if len(*infos) != 2 || !strings.Contains((*infos)[1], "开机时这一项是 unset") {
+		t.Errorf("first boot's log lines: %q", *infos)
 	}
-}
 
-// The first boot of a new instance (not initialized yet) only does the data part: Google Play services writes the
-// Safety Center flag back some seconds after it was set. The next boot does the other part, and only that one.
-func TestQuietSystemNotificationsSafetyWaitsForFirstBoot(t *testing.T) {
-	m, warnings, infos := newQuietTestManager(t)
-	setInitialized(t, m, 1, false)
-	ctx := context.Background()
-	guest := &fakeQuietGuest{out: okOut("data")}
-	m.quietSystemNotifications(ctx, 1, guest.run)
-	if guest.calls() != 1 || guest.lastParts() != "data" || !m.dataAlertsDone(1) || m.safetyCenterDone(1) {
-		t.Fatalf("first boot: runs %d (%q), markers %v %v", guest.calls(), guest.lastParts(), m.dataAlertsDone(1), m.safetyCenterDone(1))
-	}
-	if !slices.ContainsFunc(*infos, func(s string) bool { return strings.Contains(s, "留到下次开机") }) {
-		t.Errorf("first boot did not say the Safety Center part is left for the next boot: %q", *infos)
-	}
-	m.quietSystemNotifications(ctx, 1, guest.run) // still the first boot (e.g. a resumed create): nothing new to do
-	if guest.calls() != 1 {
-		t.Fatalf("a second run before the instance is initialized did something: %d runs", guest.calls())
-	}
+	// later boots: only the Safety Center part, nothing to do (the flag is off), nothing written, nothing said
+	guest.out = safetyAlreadyOffOut + "result: ok\n"
 	setInitialized(t, m, 1, true)
-	guest.out = okOut("safety")
-	m.quietSystemNotifications(ctx, 1, guest.run)
-	if guest.calls() != 2 || guest.lastParts() != "safety" || !m.quietNotificationsDone(1) {
-		t.Fatalf("next boot: runs %d (%q), markers %v %v", guest.calls(), guest.lastParts(), m.dataAlertsDone(1), m.safetyCenterDone(1))
+	before := m.metaFile(t)
+	*infos = (*infos)[:0]
+	for boot := 2; boot <= 4; boot++ {
+		m.quietSystemNotifications(ctx, 1, guest.run)
+		if guest.calls() != boot || guest.lastParts() != "safety" {
+			t.Fatalf("boot %d: runs %d (%q), want the safety part only", boot, guest.calls(), guest.lastParts())
+		}
 	}
+	if m.metaFile(t) != before {
+		t.Errorf("a boot with nothing to do changed mas-avd.json:\n%s\n--- was\n%s", m.metaFile(t), before)
+	}
+	if len(*infos) != 0 || len(*warnings) != 0 {
+		t.Errorf("a boot with nothing to do said something: %q %q", *infos, *warnings)
+	}
+
+	// the flag was put back since: turned off again, the boot says so, with what it was; no marker either
+	guest.out = safetyOffOut("true") + "result: ok\n"
 	m.quietSystemNotifications(ctx, 1, guest.run)
-	if guest.calls() != 2 || len(*warnings) != 0 {
-		t.Fatalf("after both: runs %d, warnings %q", guest.calls(), *warnings)
+	if len(*infos) != 1 || (*infos)[0] != "实例 1 已关掉安全中心通知（应用通知照常；开机时这一项是 true）" {
+		t.Errorf("log lines: %q", *infos)
+	}
+	if m.metaFile(t) != before || len(*warnings) != 0 {
+		t.Errorf("mas-avd.json changed or warned after turning the flag off again: %q\n%s", *warnings, m.metaFile(t))
+	}
+	if m.dataAlertsDone(0) || m.notificationSoundDone(1) {
+		t.Errorf("other instance's marker %v, sound marker %v", m.dataAlertsDone(0), m.notificationSoundDone(1))
 	}
 }
 
-// A part that did not get done leaves its own marker unset and the next boot does just that part; the part that did
-// get done is recorded even though the script failed as a whole.
+// An instance that has its data marker (set up before, or a boot ago) is asked for the safety part only, new or not;
+// one that has not is asked for both, whatever it did before.
+func TestQuietSystemNotificationsPartsAsked(t *testing.T) {
+	for name, c := range map[string]struct {
+		initialized, data bool
+		want              string
+	}{
+		"new instance, first boot":    {false, false, "data safety"},
+		"new instance, data marker":   {false, true, "safety"},
+		"older instance, no marker":   {true, false, "data safety"},
+		"older instance, data marker": {true, true, "safety"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, _, _ := newQuietTestManager(t)
+			setInitialized(t, m, 1, c.initialized)
+			if c.data {
+				if err := m.Root.EditInstanceMeta(1, func(meta *jsonord.Obj) error {
+					meta.Set(dataAlertsQuietKey, jsonord.NewBool(true))
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			guest := &fakeQuietGuest{out: okOut("data", "safety")}
+			m.quietSystemNotifications(context.Background(), 1, guest.run)
+			if guest.calls() != 1 || guest.lastParts() != c.want {
+				t.Fatalf("runs %d (%q), want %q", guest.calls(), guest.lastParts(), c.want)
+			}
+			if !m.dataAlertsDone(1) {
+				t.Error("no data marker")
+			}
+		})
+	}
+}
+
+// A part that did not get done does not take the other one with it: the data marker is written although the Safety
+// Center part failed (and the next boot asks for the safety part only), and a failed data part leaves its marker
+// unset while the flag that was changed is said.
 func TestQuietSystemNotificationsPartial(t *testing.T) {
-	m, warnings := newSoundTestManager(t)
+	m, warnings, infos := newQuietTestManager(t)
 	ctx := context.Background()
 	guest := &fakeQuietGuest{out: "cc: x=-2\npart data: ok\nsafety_center failed: notifications_enabled=true\npart safety: failed\nresult: failed\n", code: 1}
 	m.quietSystemNotifications(ctx, 1, guest.run)
-	if !m.dataAlertsDone(1) || m.safetyCenterDone(1) || len(*warnings) != 1 || !strings.Contains((*warnings)[0], "safety_center failed") {
-		t.Fatalf("markers %v %v, warnings %q", m.dataAlertsDone(1), m.safetyCenterDone(1), *warnings)
+	if !m.dataAlertsDone(1) || len(*warnings) != 1 || !strings.Contains((*warnings)[0], "safety_center failed") {
+		t.Fatalf("data marker %v, warnings %q", m.dataAlertsDone(1), *warnings)
+	}
+	for _, s := range *infos {
+		if strings.Contains(s, "安全中心") {
+			t.Errorf("the Safety Center part failed, yet: %q", s)
+		}
 	}
 	guest.out, guest.code = okOut("safety"), 0
 	m.quietSystemNotifications(ctx, 1, guest.run)
-	if guest.calls() != 2 || guest.lastParts() != "safety" || !m.quietNotificationsDone(1) {
-		t.Fatalf("retry: runs %d (%q), markers %v %v", guest.calls(), guest.lastParts(), m.dataAlertsDone(1), m.safetyCenterDone(1))
+	if guest.calls() != 2 || guest.lastParts() != "safety" {
+		t.Fatalf("next boot: runs %d (%q)", guest.calls(), guest.lastParts())
+	}
+
+	// the other way round
+	m, warnings, infos = newQuietTestManager(t)
+	guest = &fakeQuietGuest{out: "cc failed: x=-1 (want -2)\npart data: failed\n" + safetyOffOut("true") + "result: failed\n", code: 1}
+	m.quietSystemNotifications(ctx, 1, guest.run)
+	if m.dataAlertsDone(1) || len(*warnings) != 1 || !strings.Contains((*warnings)[0], "cc failed") {
+		t.Fatalf("data marker %v, warnings %q", m.dataAlertsDone(1), *warnings)
+	}
+	if !slices.Contains(*infos, "实例 1 已关掉安全中心通知（应用通知照常；开机时这一项是 true）") {
+		t.Errorf("the flag that was turned off is not in the log: %q", *infos)
+	}
+	guest.out, guest.code = okOut("data", "safety"), 0
+	m.quietSystemNotifications(ctx, 1, guest.run)
+	if guest.calls() != 2 || guest.lastParts() != "data safety" || !m.dataAlertsDone(1) {
+		t.Fatalf("next boot: runs %d (%q), data marker %v", guest.calls(), guest.lastParts(), m.dataAlertsDone(1))
 	}
 }
 
 // A failed run (a check that did not read back, a non-zero exit, a push that failed, a cancelled start) leaves no
-// marker, so the next boot tries again.
+// data marker, so the next boot tries again; a cancelled one writes nothing at all and says nothing of the flag.
 func TestQuietSystemNotificationsRetries(t *testing.T) {
 	for name, c := range map[string]struct {
 		out    string
@@ -205,14 +295,15 @@ func TestQuietSystemNotificationsRetries(t *testing.T) {
 		cancel bool
 		warn   string
 	}{
-		"policy stuck": {out: "cc: x=-2\npolicy failed: warningBytes=2147483648 limitBytes=-1\npart data: failed\npart safety: ok\nresult: failed\n", code: 1, warn: "policy failed"},
+		"policy stuck": {out: "cc: x=-2\npolicy failed: warningBytes=2147483648 limitBytes=-1\npart data: failed\n" + safetyAlreadyOffOut + "result: failed\n", code: 1, warn: "policy failed"},
 		"exit 0 no ok": {out: "cc: x=-2\n", warn: "cc: x=-2"},
 		"push failed":  {out: "推送 modavd-quietnotifs.sh 失败", code: -1, warn: "modavd-quietnotifs.sh"},
 		"no output":    {code: 255, warn: "退出码 255"},
-		"canceled":     {out: okOut("data", "safety"), cancel: true, warn: context.Canceled.Error()},
+		"canceled":     {out: "part data: ok\n" + safetyOffOut("true") + "result: ok\n", cancel: true, warn: context.Canceled.Error()},
 	} {
 		t.Run(name, func(t *testing.T) {
-			m, warnings := newSoundTestManager(t)
+			m, warnings, infos := newQuietTestManager(t)
+			before := m.metaFile(t)
 			guest := &fakeQuietGuest{out: c.out, code: c.code}
 			runCtx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -226,11 +317,14 @@ func TestQuietSystemNotificationsRetries(t *testing.T) {
 			if len(*warnings) != 1 || !strings.Contains((*warnings)[0], c.warn) {
 				t.Fatalf("warnings %q, want one with %q", *warnings, c.warn)
 			}
-			before := guest.calls()
+			if c.cancel && (m.metaFile(t) != before || len(*infos) != 0) {
+				t.Fatalf("a cancelled run wrote or said something: %q\n%s", *infos, m.metaFile(t))
+			}
+			before2 := guest.calls()
 			guest.out, guest.code = okOut("data", "safety"), 0
 			m.quietSystemNotifications(context.Background(), 1, guest.run)
-			if !m.quietNotificationsDone(1) || guest.calls() != before+1 {
-				t.Fatalf("the next boot did not do it: done %v %v, runs %d", m.dataAlertsDone(1), m.safetyCenterDone(1), guest.calls())
+			if !m.dataAlertsDone(1) || guest.calls() != before2+1 || guest.lastParts() != "data safety" {
+				t.Fatalf("the next boot did not do it: done %v, runs %d (%q)", m.dataAlertsDone(1), guest.calls(), guest.lastParts())
 			}
 		})
 	}
@@ -262,7 +356,7 @@ func TestQuietSystemNotificationsDeadline(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("waited for adb past the deadline")
 	}
-	if m.dataAlertsDone(1) || m.safetyCenterDone(1) || len(*warnings) != 1 || !strings.Contains((*warnings)[0], context.DeadlineExceeded.Error()) {
-		t.Fatalf("after timeout: markers %v %v, warnings %q", m.dataAlertsDone(1), m.safetyCenterDone(1), *warnings)
+	if m.dataAlertsDone(1) || len(*warnings) != 1 || !strings.Contains((*warnings)[0], context.DeadlineExceeded.Error()) {
+		t.Fatalf("after timeout: data marker %v, warnings %q", m.dataAlertsDone(1), *warnings)
 	}
 }

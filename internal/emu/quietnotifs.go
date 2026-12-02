@@ -5,15 +5,18 @@ package emu
 // cut eth0) and the Safety Center's recommendations ("Set a screen lock"). Apps' notifications are not touched. What
 // the guest does and why is in the script (modavd-quietnotifs.sh).
 //
-// Two parts, each once per instance and each with its own marker in mas-avd.json, like notificationSoundMuted
-// (notifysound.go): an instance set up before this existed gets them at its next boot, and what the user changes
-// afterwards (a data warning set in Settings is a policy of its own the system keeps anyway) is not undone at every
-// boot.
-//   - data (the warning and limit): from the first boot on, a new instance's first session may well download a game
-//     past the warning, and nothing resets these settings later.
-//   - safety (the Safety Center's notifications): not in the first boot of a new instance. Google Play services writes
-//     the flag back to true some seconds after the script set it (measured 12-02), and this system has no
-//     device_config override to pin it. A boot later it stays. Like the sound, it waits for "initialized".
+// Two parts, done differently:
+//   - data (the warning and limit): once per instance, with its marker dataAlertsQuiet in mas-avd.json, like
+//     notificationSoundMuted (notifysound.go). An instance set up before this existed gets it at its next boot, and
+//     what the user changes afterwards (the user can set a data warning in Settings) is not undone at every boot. From
+//     the first boot on: a new instance's first session may well download a game past the warning.
+//   - safety (the Safety Center's notifications): at every boot, no marker. Google Play services (its configuration
+//     sync) rewrites the privacy group of device_config from the server at times of its own, and this system has no
+//     device_config override to pin the flag (measured 12-02; on a new instance's first boot it put the flag back to
+//     true 17 s after it was set), so "done once" would turn into "not done" without anyone noticing. The flag has no
+//     user interface (adb only), so there is no choice of the user's to overwrite; the script reads it first and
+//     writes nothing when it is off already, so a boot that has nothing to do costs one get and logs nothing. A flag
+//     that was put back during a boot is turned off again at the next one; until then a notification may show.
 //
 // Not before the guest library fixes (afterBoot 0a): their framework restart would kill the phone process the carrier
 // config is set through.
@@ -22,7 +25,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -31,13 +33,13 @@ import (
 	"modavd/internal/jsonord"
 )
 
-// The parts of the script and the instances.<i>.<key> in mas-avd.json that record each one as done.
+// The parts of the script, and the instances.<i>.<key> in mas-avd.json that records the data part as done (the safety
+// part has none: it runs at every boot).
 const (
 	quietPartData   = "data"
 	quietPartSafety = "safety"
 
-	dataAlertsQuietKey   = "dataAlertsQuiet"
-	safetyCenterQuietKey = "safetyCenterQuiet"
+	dataAlertsQuietKey = "dataAlertsQuiet"
 )
 
 // quietNotificationsTimeout bounds the whole step: the push, the script and the metadata write. The script waits for
@@ -84,19 +86,38 @@ func parseQuietWait(out string) quietWait {
 	return quietWait{}
 }
 
-// quietOutcome is what one run did: which parts are done now, whether the Safety Center part was left for the next
-// boot, what the script said about the wait, and the error (a part that was asked for and is not done, or the marker
-// that could not be written).
+// quietSafetyWas is what the script says when it turned the Safety Center flag off ("safety_center: notifications off
+// (was true)"): what the flag was at the boot ("true", "unset"). ok is false when it changed nothing ("already off"),
+// or failed, or the line is not there.
+func quietSafetyWas(out string) (was string, ok bool) {
+	const prefix, suffix = "safety_center: notifications off (was ", ")"
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, prefix) || !strings.HasSuffix(line, suffix) {
+			continue
+		}
+		was = strings.TrimSuffix(strings.TrimPrefix(line, prefix), suffix)
+		if was != "" && !strings.ContainsAny(was, " \t") {
+			return was, true
+		}
+	}
+	return "", false
+}
+
+// quietOutcome is what one run did: which parts are done now, whether the Safety Center flag had to be turned off
+// (and what it was), what the script said about the wait, and the error (a part that was asked for and is not done,
+// or the marker that could not be written).
 type quietOutcome struct {
 	data, safety bool
-	safetyLater  bool
+	safetyWas    string // set when the script turned the flag off: its value at the boot
 	wait         quietWait
 	err          error
 	metaErr      bool
 }
 
-// setupQuietNotifications pushes and runs the script for the parts the instance has not had. Only warnings: a failure
-// leaves that part's marker unset and the next boot tries again (everything the script sets is idempotent).
+// setupQuietNotifications pushes and runs the script: the data part when the instance has not had it, the Safety
+// Center part at every boot. Only warnings: a failure leaves the data marker unset and the next boot tries again
+// (everything the script sets is idempotent).
 func (m *Manager) setupQuietNotifications(ctx context.Context, i int) {
 	m.quietSystemNotifications(ctx, i, func(ctx context.Context, parts []string) adb.Result {
 		remote, ok := m.pushGuestScript(ctx, i, guest.QuietNotifs)
@@ -125,15 +146,12 @@ func (m *Manager) quietSystemNotifications(ctx context.Context, i int, run func(
 				m.Log.Infof("实例 %d 已关掉系统流量提醒和流量上限（应用通知照常）", i)
 			}
 		}
-		if res.safety {
-			m.Log.Infof("实例 %d 已关掉安全中心通知（应用通知照常）", i)
-		}
-		if res.safetyLater {
-			m.Log.Infof("实例 %d 是新实例的第一次开机，安全中心通知留到下次开机再关（这时 Google 服务会把这一项改回去）", i)
+		if res.safetyWas != "" {
+			m.Log.Infof("实例 %d 已关掉安全中心通知（应用通知照常；开机时这一项是 %s）", i, res.safetyWas)
 		}
 		switch {
 		case res.err != nil && res.metaErr:
-			m.Log.Warnf("实例 %d 系统流量提醒或安全中心通知已关，但结果没写进 mas-avd.json，下次开机再做一次: %v", i, res.err)
+			m.Log.Warnf("实例 %d 系统流量提醒和流量上限已关，但结果没写进 mas-avd.json，下次开机再做一次: %v", i, res.err)
 		case res.err != nil:
 			m.Log.Warnf("实例 %d 没关掉系统流量提醒或安全中心通知（下次开机重试）: %s", i, res.err.Error())
 		}
@@ -148,47 +166,39 @@ func (m *Manager) tryQuietSystemNotifications(ctx context.Context, i int, run fu
 		return quietOutcome{err: err}
 	}
 	var out quietOutcome
-	var parts []string
-	if !jsonTruthy(meta.Get(dataAlertsQuietKey)) {
-		parts = append(parts, quietPartData)
-	}
-	if !jsonTruthy(meta.Get(safetyCenterQuietKey)) {
-		if jsonTruthy(meta.Get("initialized")) {
-			parts = append(parts, quietPartSafety)
-		} else {
-			out.safetyLater = true
-		}
-	}
-	if len(parts) == 0 {
-		return out
+	// the Safety Center part at every boot, the first of a new instance included: where the flag is put back the
+	// next boot turns it off again
+	parts := []string{quietPartSafety}
+	dataDone := jsonTruthy(meta.Get(dataAlertsQuietKey))
+	if !dataDone {
+		parts = []string{quietPartData, quietPartSafety}
 	}
 	if err := ctx.Err(); err != nil {
-		out.safetyLater = false
 		out.err = err
 		return out
 	}
 	res := run(ctx, parts)
 	if err := ctx.Err(); err != nil {
-		out.safetyLater = false
 		out.err = err
 		return out
 	}
-	out.data = slices.Contains(parts, quietPartData) && quietPartDone(res.Out, quietPartData)
-	out.safety = slices.Contains(parts, quietPartSafety) && quietPartDone(res.Out, quietPartSafety)
+	out.data = !dataDone && quietPartDone(res.Out, quietPartData)
+	out.safety = quietPartDone(res.Out, quietPartSafety)
+	if out.safety {
+		if was, ok := quietSafetyWas(res.Out); ok {
+			out.safetyWas = was
+		}
+	}
 	out.wait = parseQuietWait(res.Out)
 	if res.Code != 0 || !systemNotificationsQuieted(res.Out) {
 		out.err = errors.New(orText(tail(strings.Join(strings.Fields(res.Out), " "), 300), fmt.Sprintf("退出码 %d", res.Code)))
 	}
-	if !out.data && !out.safety {
+	if !out.data {
+		// nothing to record: the safety part keeps no marker, and a data part done before has its own
 		return out
 	}
 	if err := m.Root.EditInstanceMetaContext(ctx, i, func(meta *jsonord.Obj) error {
-		if out.data {
-			meta.Set(dataAlertsQuietKey, jsonord.NewBool(true))
-		}
-		if out.safety {
-			meta.Set(safetyCenterQuietKey, jsonord.NewBool(true))
-		}
+		meta.Set(dataAlertsQuietKey, jsonord.NewBool(true))
 		return nil
 	}); err != nil {
 		out.err, out.metaErr = err, true

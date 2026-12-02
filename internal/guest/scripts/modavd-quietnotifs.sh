@@ -1,8 +1,8 @@
 #!/system/bin/sh
 # modavd-quietnotifs.sh [data] [safety] - the system's own data usage and Safety
 # Center notifications off; apps' notifications stay. Run as root (adb shell su 0
-# sh ... [parts]). modavd runs each part once per instance (ModAVD/ModAVD#359);
-# with no argument both parts run.
+# sh ... [parts]). modavd runs "data" once per instance and "safety" at every
+# boot (ModAVD/ModAVD#359); with no argument both parts run.
 #
 # Why: bulk traffic goes over eth0 (mas-wifi-fastpath.sh), which Android counts
 # as mobile data. A game download soon passes the default warning (2 GiB), and
@@ -30,23 +30,34 @@
 #     for the first key, up to a second later for the next ones. So the set and
 #     the read-back are one round that repeats (a second apart, up to
 #     MODAVD_QUIET_CC_WAIT seconds), and a round counts only when the SIM was
-#     LOADED before its first set-value. A system whose SIM never gets LOADED
-#     (none, or one that stays ABSENT) would fail for ever that way: when the
-#     wait is used up, a last round that read back right counts, and the output
-#     says the SIM state and that the read-back decided.
+#     LOADED before its first set-value (gsm.sim.state is read once, at the
+#     start of the round). A system whose SIM never gets LOADED (none, or one
+#     that stays ABSENT) would fail for ever that way: when the wait is used up,
+#     a last round that read back right counts, and the output says the SIM
+#     state and that the read-back decided - but only when the SIM is not about
+#     to change: if any comma-separated part of gsm.sim.state is READY or
+#     NOT_READY, or it is empty, the SIM may still come up (and the overrides
+#     set before it did are lost), so that is a failure ("cc failed: sim=...
+#     (want LOADED)") and the next boot tries again.
 #
 # safety - device_config privacy safety_center_notifications_enabled false: the
 #     Safety Center posts no more notifications (it keeps working otherwise).
-#     A notification it has posted already stays; `cmd safety_center
-#     clear-data` withdraws it (its stored issue state is rebuilt at the next
-#     refresh). A failed clear-data is reported, not a failure.
-#     Do not run it in the first boot of a new instance: there Google Play
-#     services (com.google.android.gms, its configuration sync) writes the
-#     flag back to true some seconds after it was set (12-02: 17 s). Measured 12-02
-#     on this image: device_config has no override / clear_override /
-#     list_local_overrides (Android 14 here: only get, put, delete, list, reset
-#     and set_sync_disabled_for_tests), so the flag cannot be pinned against the
-#     sync; set once at a later boot it stays.
+#     It reads the flag first: already false, nothing is written; otherwise it
+#     sets false, reads it back and says what it was ("notifications off (was
+#     true)", "(was unset)"). A notification the Safety Center has posted
+#     already stays; `cmd safety_center clear-data` withdraws it (its stored
+#     issue state is rebuilt at the next refresh), and runs only when the flag
+#     was changed. A failed clear-data is reported, not a failure.
+#     Meant to run at every boot, not once: Google Play services
+#     (com.google.android.gms, its configuration sync) rewrites the privacy
+#     group of device_config from the server at times of its own - on a new
+#     instance's first boot it put the flag back to true 17 s after it was set
+#     (12-02). This image has no way to pin the flag against that: device_config
+#     has no override / clear_override / list_local_overrides (Android 14 here:
+#     only get, put, delete, list, reset and set_sync_disabled_for_tests). The
+#     flag has no user interface (only adb changes it), so there is no choice of
+#     the user's to overwrite; a flag that was put back is turned off again at
+#     the next boot, and until then a notification may show.
 #
 # Prints one line per item, "part data: ok" / "part data: failed" (same for
 # safety) for every part it ran, and last "result: ok" (every part ran as asked;
@@ -81,20 +92,36 @@ cc_value() {
 	cmd phone cc get-value "$1" 2>/dev/null | tr -d '\r' | awk -v k="$1" '$1 == k { v = $NF } END { print v }'
 }
 
-sim_loaded() {
-	case $(getprop gsm.sim.state 2>/dev/null) in
-	*LOADED*) return 0 ;;
-	esac
+# sim_changing STATE: the SIM may still change - a comma-separated part of gsm.sim.state is READY or NOT_READY
+# (whole parts: NOT_READY has READY in it), or there is no state yet
+sim_changing() {
+	[ -n "$1" ] || return 0
+	oldifs=$IFS
+	IFS=,
+	for part in $1; do
+		case $part in
+		READY | NOT_READY)
+			IFS=$oldifs
+			return 0
+			;;
+		esac
+	done
+	IFS=$oldifs
 	return 1
 }
 
-# One round: the SIM state first, then every key set and read back. cc_lines holds the round's lines per key,
-# cc_read_ok = 1 when all three read back as set, cc_sim_ok = 1 when the SIM was loaded before the first set.
+# One round: the SIM state first (read once, kept in cc_sim), then every key set and read back. cc_lines holds the
+# round's lines per key, cc_read_ok = 1 when all three read back as set, cc_sim_ok = 1 when the SIM was loaded
+# before the first set.
 cc_round() {
 	cc_lines=
 	cc_read_ok=1
 	cc_sim_ok=1
-	sim_loaded || cc_sim_ok=0
+	cc_sim=$(getprop gsm.sim.state 2>/dev/null | tr -d '\r')
+	case $cc_sim in
+	*LOADED*) ;;
+	*) cc_sim_ok=0 ;;
+	esac
 	for kv in data_warning_threshold_bytes_long=-2 data_limit_threshold_bytes_long=-2 data_rapid_notification_bool=false; do
 		k=${kv%%=*}
 		v=${kv#*=}
@@ -133,16 +160,15 @@ if want data; then
 	done
 	cc_now=$(date +%s 2>/dev/null)
 	cc_secs=$((${cc_now:-0} - ${cc_start:-0}))
-	sim=$(getprop gsm.sim.state 2>/dev/null)
 	if [ $cc_read_ok = 1 ] && [ $cc_sim_ok = 1 ]; then
 		printf '%s' "$cc_lines"
 		echo "cc wait: rounds=$rounds seconds=$cc_secs"
-	elif [ $cc_read_ok = 1 ]; then
+	elif [ $cc_read_ok = 1 ] && ! sim_changing "$cc_sim"; then
 		printf '%s' "$cc_lines"
-		echo "cc wait: rounds=$rounds seconds=$cc_secs sim=${sim:-?}"
-		echo "cc: sim=${sim:-?} (not LOADED within $CC_WAIT s), judged by the read-back"
+		echo "cc wait: rounds=$rounds seconds=$cc_secs sim=$cc_sim"
+		echo "cc: sim=$cc_sim (not LOADED within $CC_WAIT s), judged by the read-back"
 	else
-		sim_loaded || echo "cc failed: sim=${sim:-?} (want LOADED)"
+		[ $cc_sim_ok = 1 ] || echo "cc failed: sim=${cc_sim:-?} (want LOADED)"
 		printf '%s' "$cc_lines"
 		data_ok=0
 	fi
@@ -171,18 +197,27 @@ if want data; then
 fi
 
 if want safety; then
-	device_config put privacy safety_center_notifications_enabled false >/dev/null 2>&1
-	got=$(device_config get privacy safety_center_notifications_enabled 2>/dev/null | tr -d '\r')
-	if [ "$got" = false ]; then
-		echo "safety_center: notifications off"
-		if ! cmd safety_center clear-data >/dev/null 2>&1; then
-			echo "safety_center: clear-data failed (a notification shown already stays)"
-		fi
+	was=$(device_config get privacy safety_center_notifications_enabled 2>/dev/null | tr -d '\r')
+	if [ "$was" = false ]; then
+		echo "safety_center: already off"
 		echo "part safety: ok"
 	else
-		echo "safety_center failed: notifications_enabled=${got:-?}"
-		echo "part safety: failed"
-		fail=1
+		device_config put privacy safety_center_notifications_enabled false >/dev/null 2>&1
+		got=$(device_config get privacy safety_center_notifications_enabled 2>/dev/null | tr -d '\r')
+		if [ "$got" = false ]; then
+			case $was in
+			'' | null) was=unset ;;
+			esac
+			echo "safety_center: notifications off (was $was)"
+			if ! cmd safety_center clear-data >/dev/null 2>&1; then
+				echo "safety_center: clear-data failed (a notification shown already stays)"
+			fi
+			echo "part safety: ok"
+		else
+			echo "safety_center failed: notifications_enabled=${got:-?}"
+			echo "part safety: failed"
+			fail=1
+		fi
 	fi
 fi
 

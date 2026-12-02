@@ -1,6 +1,7 @@
 package guest
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -21,7 +22,8 @@ import (
 //     before them is dropped without a word, and gsm.sim.state is READY until then (LOADED afterwards);
 //   - dumpsys netpolicy prints the inferred carrier policy, its warning and limit off once both thresholds are -2
 //     (always the stock ones with policy.stuck), plus the line in user.policy when there is one;
-//   - device_config put / get keep dc.<namespace>.<key> (put does nothing when dc.fail exists);
+//   - device_config put / get keep dc.<namespace>.<key> (put does nothing when dc.fail exists, and every put is
+//     logged in dc.puts); get prints null for a key that was never set, like the guest;
 //   - cmd safety_center clear-data logs the call (fails when clear.fail exists);
 //   - getprop gsm.sim.state prints the file sim.state when there is one (a SIM that never loads);
 //   - sleep logs the call and moves the fake clock date +%s prints one second on.
@@ -95,7 +97,7 @@ echo '`+qnStockPolicy+`' | sed "s/%W/$w/; s/%L/$l/"
 [ -e "$Q/user.policy" ] && cat "$Q/user.policy"
 exit 0`)
 	stub("device_config", `case "$1" in
-put) [ -e "$Q/dc.fail" ] && exit 1; printf '%s\n' "$4" > "$Q/dc.$2.$3" ;;
+put) echo "$2 $3 $4" >> "$Q/dc.puts"; [ -e "$Q/dc.fail" ] && exit 1; printf '%s\n' "$4" > "$Q/dc.$2.$3" ;;
 get) cat "$Q/dc.$2.$3" 2>/dev/null || echo null ;;
 *) exit 1 ;;
 esac`)
@@ -133,12 +135,23 @@ func (g *qnGuest) read(name string) string {
 	return strings.TrimSpace(strings.ReplaceAll(string(b), "\r", ""))
 }
 
-// run runs the script (with the parts to do, none = both) and returns its output and exit code; the stubs must have\n// seen no unexpected call.
+// qnRunTimeout bounds one run of the script: a loop that does not end (a wait that is not a number of seconds, a
+// round count that never gets there) fails the test in this time and not at go test's own limit.
+const qnRunTimeout = 60 * time.Second
+
+// run runs the script (with the parts to do, none = both) and returns its output and exit code; the stubs must have
+// seen no unexpected call.
 func (g *qnGuest) run(parts ...string) (string, int) {
 	g.t.Helper()
-	cmd := exec.Command(g.sh, append([]string{"-c", stubbedSh, "sh", filepath.ToSlash(g.scriptPath)}, parts...)...)
+	ctx, cancel := context.WithTimeout(context.Background(), qnRunTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, g.sh, append([]string{"-c", stubbedSh, "sh", filepath.ToSlash(g.scriptPath)}, parts...)...)
 	cmd.Env = g.env
+	cmd.WaitDelay = 5 * time.Second // a child of the killed sh may hold the pipe
 	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		g.t.Fatalf("the script did not end within %v\n%s", qnRunTimeout, out)
+	}
 	code := 0
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
@@ -158,8 +171,8 @@ func lastLine(out string) string {
 }
 
 // A stock instance: the three carrier config overrides are written persistently, the policy follows, the Safety
-// Center's notifications are off and its posted one is withdrawn. A second run (a retry) does the same and still
-// succeeds.
+// Center's notifications are off and its posted one is withdrawn. A second run (a retry, or the next boot) does the
+// carrier config again and finds the flag off already: nothing written to it, no clear-data.
 func TestQuietNotifsStock(t *testing.T) {
 	g := newQNGuest(t)
 	for run := 1; run <= 2; run++ {
@@ -180,8 +193,18 @@ func TestQuietNotifsStock(t *testing.T) {
 		if !strings.Contains(out, "policy: no data warning or limit") {
 			t.Errorf("run %d: no policy line\n%s", run, out)
 		}
-		if got := strings.Count(g.read("clear.log"), "clear"); got != run {
-			t.Errorf("run %d: clear-data ran %d times", run, got)
+		if got := strings.Count(g.read("clear.log"), "clear"); got != 1 {
+			t.Errorf("run %d: clear-data ran %d times, want once (the first run turned the flag off)", run, got)
+		}
+		if got := strings.Count(g.read("dc.puts"), "\n") + 1; g.read("dc.puts") == "" || got != 1 {
+			t.Errorf("run %d: the flag was written %q, want one put in all", run, g.read("dc.puts"))
+		}
+		wantSafety := "safety_center: notifications off (was unset)"
+		if run == 2 {
+			wantSafety = "safety_center: already off"
+		}
+		if !strings.Contains(out, wantSafety+"\n") {
+			t.Errorf("run %d: no %q in\n%s", run, wantSafety, out)
 		}
 	}
 	if g.read("sleeps") != "" {
@@ -326,6 +349,69 @@ func TestQuietNotifsSimNeverLoaded(t *testing.T) {
 	}
 }
 
+// Only a SIM that is not about to change lets the read-back decide: a part of gsm.sim.state (comma-separated, whole
+// parts) that is READY or NOT_READY, or no state at all, is a SIM that may still come up, and the overrides set before
+// it did are lost - so a failure (the next boot tries again), whatever the read-back says.
+func TestQuietNotifsSimStillChanging(t *testing.T) {
+	for _, sim := range []string{"READY", "NOT_READY", "", "ABSENT,READY", "NOT_READY,ABSENT", "READY,NOT_READY", "UNKNOWN,READY,ABSENT"} {
+		t.Run("sim="+sim, func(t *testing.T) {
+			g := newQNGuest(t)
+			g.touch("sim.state", sim+"\n")
+			out, code := g.run()
+			shown := sim
+			if shown == "" {
+				shown = "?"
+			}
+			if code != 1 || lastLine(out) != "result: failed" ||
+				!strings.Contains(out, "cc failed: sim="+shown+" (want LOADED)\n") ||
+				!strings.Contains(out, "part data: failed\n") ||
+				strings.Contains(out, "judged by the read-back") || strings.Contains(out, "cc wait:") || strings.Contains(out, "policy") {
+				t.Fatalf("exit %d\n%s", code, out)
+			}
+			if got := strings.Count(g.read("sleeps"), "s"); got != 3 {
+				t.Errorf("slept %d times, want 3 (the whole wait)", got)
+			}
+			// the Safety Center part does not depend on it
+			if !strings.Contains(out, "part safety: ok\n") {
+				t.Errorf("safety part not done\n%s", out)
+			}
+		})
+	}
+}
+
+// A SIM that is settled without being loaded (none, unknown, waiting for a PIN, several slots none of which is
+// READY / NOT_READY) is judged by the read-back, with the state of the last round said.
+func TestQuietNotifsSimSettledNotLoaded(t *testing.T) {
+	for _, sim := range []string{"ABSENT", "UNKNOWN", "PIN_REQUIRED", "ABSENT,ABSENT", "PIN_REQUIRED,ABSENT"} {
+		t.Run("sim="+sim, func(t *testing.T) {
+			g := newQNGuest(t)
+			g.touch("sim.state", sim+"\n")
+			out, code := g.run("data")
+			if code != 0 || lastLine(out) != "result: ok" ||
+				!strings.Contains(out, "cc wait: rounds=4 seconds=3 sim="+sim+"\n") ||
+				!strings.Contains(out, "cc: sim="+sim+" (not LOADED within 3 s), judged by the read-back\n") ||
+				!strings.Contains(out, "part data: ok\n") || strings.Contains(out, "failed") {
+				t.Fatalf("exit %d\n%s", code, out)
+			}
+		})
+	}
+}
+
+// A SIM with a LOADED part is loaded, whatever the other slots say: the normal way, no wait, no word about the SIM.
+func TestQuietNotifsSimLoadedWithOtherParts(t *testing.T) {
+	for _, sim := range []string{"LOADED", "LOADED,ABSENT", "ABSENT,LOADED", "LOADED,READY"} {
+		t.Run("sim="+sim, func(t *testing.T) {
+			g := newQNGuest(t)
+			g.touch("sim.state", sim+"\n")
+			out, code := g.run("data")
+			if code != 0 || lastLine(out) != "result: ok" || !strings.Contains(out, "cc wait: rounds=1 seconds=0\n") ||
+				strings.Contains(out, "judged by the read-back") || g.read("sleeps") != "" {
+				t.Fatalf("exit %d, sleeps %q\n%s", code, g.read("sleeps"), out)
+			}
+		})
+	}
+}
+
 // The SIM that comes up during the wait: the round that sees it counts, a read-back from before does not.
 func TestQuietNotifsSimLoadsLate(t *testing.T) {
 	g := newQNGuest(t)
@@ -451,6 +537,60 @@ func TestQuietNotifsParts(t *testing.T) {
 		out, code = g.run()
 		if code != 1 || !strings.Contains(out, "part data: failed") || !strings.Contains(out, "part safety: ok") {
 			t.Fatalf("exit %d\n%s", code, out)
+		}
+	})
+}
+
+// The Safety Center part is meant for every boot (Google services put the flag back at times of their own): it reads
+// the flag first and writes nothing when it is off already.
+func TestQuietNotifsSafetyCenterEveryBoot(t *testing.T) {
+	const dc = "dc.privacy.safety_center_notifications_enabled"
+	t.Run("already off", func(t *testing.T) {
+		g := newQNGuest(t)
+		g.touch(dc, "false\n")
+		out, code := g.run("safety")
+		if code != 0 || lastLine(out) != "result: ok" || !strings.Contains(out, "safety_center: already off\n") ||
+			!strings.Contains(out, "part safety: ok\n") || strings.Contains(out, "notifications off") {
+			t.Fatalf("exit %d\n%s", code, out)
+		}
+		if g.read("dc.puts") != "" || g.read("clear.log") != "" || g.read(dc) != "false" {
+			t.Errorf("already off, yet puts %q, clear-data %q, flag %q", g.read("dc.puts"), g.read("clear.log"), g.read(dc))
+		}
+	})
+	t.Run("put back to true", func(t *testing.T) {
+		g := newQNGuest(t)
+		g.touch(dc, "true\n")
+		out, code := g.run("safety")
+		if code != 0 || lastLine(out) != "result: ok" || !strings.Contains(out, "safety_center: notifications off (was true)\n") ||
+			!strings.Contains(out, "part safety: ok\n") {
+			t.Fatalf("exit %d\n%s", code, out)
+		}
+		if g.read(dc) != "false" || strings.Count(g.read("clear.log"), "clear") != 1 ||
+			g.read("dc.puts") != "privacy safety_center_notifications_enabled false" {
+			t.Errorf("flag %q, clear-data %q, puts %q", g.read(dc), g.read("clear.log"), g.read("dc.puts"))
+		}
+		// and the next boot has nothing to do
+		out, code = g.run("safety")
+		if code != 0 || !strings.Contains(out, "safety_center: already off\n") || strings.Count(g.read("clear.log"), "clear") != 1 ||
+			strings.Count(g.read("dc.puts"), "\n") != 0 {
+			t.Fatalf("second run: exit %d, clear-data %q, puts %q\n%s", code, g.read("clear.log"), g.read("dc.puts"), out)
+		}
+	})
+	t.Run("never set", func(t *testing.T) {
+		g := newQNGuest(t)
+		out, code := g.run("safety")
+		if code != 0 || !strings.Contains(out, "safety_center: notifications off (was unset)\n") || g.read(dc) != "false" {
+			t.Fatalf("exit %d, flag %q\n%s", code, g.read(dc), out)
+		}
+	})
+	t.Run("not false after the put", func(t *testing.T) {
+		g := newQNGuest(t)
+		g.touch(dc, "true\n")
+		g.touch("dc.fail", "")
+		out, code := g.run("safety")
+		if code != 1 || lastLine(out) != "result: failed" || !strings.Contains(out, "safety_center failed: notifications_enabled=true\n") ||
+			!strings.Contains(out, "part safety: failed\n") || strings.Contains(out, "notifications off") || g.read("clear.log") != "" {
+			t.Fatalf("exit %d, clear-data %q\n%s", code, g.read("clear.log"), out)
 		}
 	})
 }
