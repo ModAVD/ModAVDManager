@@ -171,7 +171,7 @@ export function openLogs(i, kind0) {
   // a selection inside the log survives: no refresh while there is one
   const selecting = () => { const s = getSelection(); return !!s && !s.isCollapsed && view.contains(s.anchorNode); };
   const ctl = openDialog({
-    title: t('「{name}」的日志', { name: label(inst) }), sub: `${inst.name} · ${inst.serial}`, cls: 'dlg-logs', light: true,
+    title: t('「{name}」的日志', { name: label(inst) }), sub: inst.serial, cls: 'dlg-logs', light: true,
     body: h('div', { class: 'dlg-body' },
       h('div', { class: 'logs-bar' }, tablist, h('span', { class: 'spacer' }), sel,
         h('label', { class: 'checkbox' }, chk, h('span', { text: t('实时跟随') })), btn('btn btn-secondary', [icon('refresh'), t('刷新')], () => load(true))),

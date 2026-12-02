@@ -95,7 +95,7 @@ export function openProxy(i) {
   const save = h('button', { class: 'btn btn-primary', type: 'submit', 'aria-disabled': 'true' }, h('span', { text: t('保存') }));
 
   const ctl = openDialog({
-    title: t('按应用走代理'), sub: `${label(inst0)} · ${inst0.name}`, cls: 'drawer dlg-proxy', form: true, focus: '#p-on',
+    title: t('按应用走代理'), sub: label(inst0), cls: 'drawer dlg-proxy', form: true, focus: '#p-on',
     body: h('div', { class: 'dlg-body' },
       h('p', { class: 'p-intro', text: t('名单里的应用走代理，其余照常直连。代理连不上时名单里的应用断网，不会改走直连。') }),
       loading, form, box),
