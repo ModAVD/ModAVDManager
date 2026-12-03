@@ -3,6 +3,7 @@
 package emu
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,8 +14,8 @@ import (
 	"time"
 
 	"modavd/internal/adb"
-	"modavd/internal/avd"
 	"modavd/internal/errs"
+	"modavd/internal/keymap"
 	"modavd/internal/logx"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
@@ -494,6 +495,7 @@ func TestKeymapWindowEnv(t *testing.T) {
 	}
 	m := &Manager{Root: r, ADB: adb.New(r, logx.Nop())}
 	t.Setenv("modavd_keymap_document", "unrelated")
+	t.Setenv("modavd_keymap_managed_context", "unrelated")
 	if got := keymapLaunchEnv(r, 3, false); len(got) != 0 {
 		t.Fatalf("headless launch has keymap environment: %v", got)
 	}
@@ -516,7 +518,7 @@ func TestKeymapWindowEnv(t *testing.T) {
 	writeTestFile(t, filepath.Join(r.Dir, "tools", "modavd.exe"), "old root-local CLI")
 	env := m.emulatorEnv(3, r.ShaderCacheDir(), window...)
 	for key, want := range map[string]string{
-		"MODAVD_KEYMAP_DOCUMENT": filepath.Join(avd.Dir(r, 3), "modavd-keymap.json"),
+		"MODAVD_KEYMAP_DOCUMENT": keymap.Path(r, 3),
 		"MODAVD_KEYMAP_CLI":      exe,
 		"MODAVD_KEYMAP_INSTANCE": "3",
 		"MODAVD_KEYMAP_ROOT":     r.Dir,
@@ -524,5 +526,11 @@ func TestKeymapWindowEnv(t *testing.T) {
 		if got, ok := lastEnv(env, key); !ok || got != want {
 			t.Errorf("%s = %q (%v), want %q", key, got, ok, want)
 		}
+	}
+	raw, _ := lastEnv(env, "MODAVD_KEYMAP_MANAGED_CONTEXT")
+	var owner map[string]any
+	if err := json.Unmarshal([]byte(raw), &owner); err != nil || owner["root"] != r.Dir ||
+		owner["instance"] != float64(3) || owner["document"] != keymap.Path(r, 3) {
+		t.Errorf("invalid managed keymap context %q: %v", raw, err)
 	}
 }

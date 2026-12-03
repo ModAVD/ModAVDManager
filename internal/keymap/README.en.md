@@ -19,6 +19,8 @@ Use the revision from the last read or successful write for `N`. Each successful
 
 Import creates independent copies and adds a suffix to colliding names. It leaves the current selection and enable setting intact. Replace preserves the target ID, creates new binding IDs, and disables mapping when the target was selected. Undo restores that profile in a new revision. The next successful write consumes or replaces the one backup.
 
+When launching a windowed instance, the manager and CLI pass its root, instance index, and absolute document path in `MODAVD_KEYMAP_MANAGED_CONTEXT`. The editor saves to the instance when all three match the current launch settings. When a standalone snapshot is selected, the settings differ, or an older manager omits the ownership context, the new emulator can still read the profile and **Save a copy** of edits. Restart the instance with the matching manager to save directly to it.
+
 ## Version 1 fields
 
 An instance document has `schemaVersion`, `revision`, `activeProfileId`, `enabled`, and `profiles`. An empty `activeProfileId` means no selection. `showHints` and `hintOpacity` are optional on input and default to false and 0.75. Replacement adds an optional `replacementBackup` with `profile` and `replacedRevision`. The CLI manages this backup and never uses a backup submitted in a draft.

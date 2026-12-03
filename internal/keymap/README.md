@@ -19,6 +19,8 @@
 
 导入会创建独立副本，重名时加后缀，保留当前选择和启用状态。替换保留目标方案的标识，为绑定生成新标识，替换当前所选方案时关闭映射。撤销会提交新版本并恢复备份的方案。下一次成功写入会使用、清除或更新这份备份。
 
+管理器和 CLI 启动带窗口实例时，通过 `MODAVD_KEYMAP_MANAGED_CONTEXT` 传入根目录、实例号及该实例文档的绝对路径。编辑器核对三者与当前启动参数一致后，在实例上保存。单独指定快照、启动上下文不匹配，或旧管理器未声明托管上下文时，新版模拟器仍可读取方案，并通过「另存副本」保存编辑。要直接保存到实例，请使用配套管理器重新启动该实例。
+
 ## 版本 1 字段
 
 实例文档包含 `schemaVersion`、`revision`、`activeProfileId`、`enabled` 和 `profiles`。`activeProfileId` 为空表示未选择方案。`showHints` 和 `hintOpacity` 可省略，默认分别为 false 和 0.75。替换会写入可选的 `replacementBackup`，其中含 `profile` 和 `replacedRevision`。CLI 管理这份备份，草稿传入的备份不参与恢复。
