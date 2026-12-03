@@ -65,7 +65,9 @@ The file format alone does not identify the installed emulator version. The prev
 
 The default directional wheel saved by the LDPlayer 14.0.39.0 editor converts to `ldPlayerJoystick`. The source control must be `ClassKeyboardDisc` type 0 with default keyboard settings and four distinct ordinary keys. Conversion calculates the radius in pixels using the source width, then normalizes it to the shorter edge. The full circle must fit within the display. The preview reports out-of-bounds controls, other modes, and unknown settings. Convertible controls with shared keys are omitted as conflicts. The check includes the second key of a chord.
 
-Enabling a profile with `ldPlayerJoystick` requires a ModAVD emulator that supports LDPlayer directional wheels. Older versions show an error in the emulator window when the profile is selected.
+Enabling a profile with `ldPlayerJoystick` requires a ModAVD emulator that supports LDPlayer directional wheels. An older emulator can keep using the current profile with ordinary actions while the imported copy remains unselected. Selecting a profile with the new action pauses mapping. The emulator reports that it cannot read or apply the profile.
+
+Older Managers reject files containing the new action, even when the profile is unselected. They can still read partial imports that contain only existing actions, such as a profile that keeps ordinary buttons after an out-of-bounds wheel is omitted.
 
 On LDPlayer 14.0.39.0, Q, W, Space, 1, and 2 produced touch holds with three stationary curve points. Native two-point exports had a second timing field of 2 ms for Y, 7 ms for J and U, and 11 ms for I. Each key held its contact for the actual key press. Two-point conversion uses the range bounded by those samples.
 
