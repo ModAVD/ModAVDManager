@@ -152,13 +152,18 @@ func (a Action) validate(field string, v Viewport) error {
 		if !point(a.From) || !point(a.To) || slices.Equal(a.From, a.To) {
 			return invalid(field, "滑动起点与终点必须是画面内的不同坐标")
 		}
-	case "joystick":
+	case "joystick", ldPlayerJoystickAction:
 		if !point(a.Center) || !normalized(a.Radius) || a.Radius <= 0 || a.Radius > 0.5 {
 			return invalid(field, "摇杆中心或半径无效")
 		}
 		short := float64(min(v.Width, v.Height))
 		xRadius, yRadius := a.Radius*short/float64(v.Width), a.Radius*short/float64(v.Height)
-		if a.Center[0] < xRadius || a.Center[0] > 1-xRadius || a.Center[1] < yRadius || a.Center[1] > 1-yRadius {
+		tolerance := 0.0
+		if a.Type == ldPlayerJoystickAction {
+			tolerance = 1e-12
+		}
+		if a.Center[0] < xRadius-tolerance || a.Center[0] > 1-xRadius+tolerance ||
+			a.Center[1] < yRadius-tolerance || a.Center[1] > 1-yRadius+tolerance {
 			return invalid(field, "摇杆必须完整放在画面内")
 		}
 	case "systemKey":
@@ -207,7 +212,7 @@ func reserved(code string, mods int) bool {
 }
 
 func (t Trigger) matches(field, action string) ([]triggerMatch, error) {
-	if (t.Type == "directional") != (action == "joystick") {
+	if (t.Type == "directional") != (action == "joystick" || action == ldPlayerJoystickAction) {
 		return nil, invalid(field, "方向键和摇杆必须成对设置")
 	}
 	switch t.Type {
@@ -284,7 +289,7 @@ func (a *Action) UnmarshalJSON(data []byte) error {
 		fields = []string{"point"}
 	case "swipe":
 		fields = []string{"from", "to", "durationMs"}
-	case "joystick":
+	case "joystick", ldPlayerJoystickAction:
 		fields = []string{"center", "radius"}
 	case "systemKey":
 		fields = []string{"key"}

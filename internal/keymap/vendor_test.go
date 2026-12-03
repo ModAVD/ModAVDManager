@@ -155,13 +155,28 @@ func TestVendorPreviewLDPlayerDirectionWheel(t *testing.T) {
 	data := readVendorTestFixture(t, "ldplayer-direction-wheel.kmp")
 	opts := VendorOptions{Source: VendorLDPlayer, KeyboardLayout: VendorUSQWERTY}
 	isolated, err := PreviewVendor(bytes.NewReader(data), opts)
-	wheel := VendorRow{
-		Row: 1, Kind: "ClassKeyboardDisc", Keys: []string{"KeyW", "KeyS", "KeyA", "KeyD"},
-		Reason: VendorUnsupportedAction,
+	wheel := VendorRow{Row: 1, Kind: "ClassKeyboardDisc", Keys: []string{"KeyW", "KeyS", "KeyA", "KeyD"}, Supported: true}
+	if err != nil || isolated.Candidate == nil || isolated.Partial || !reflect.DeepEqual(isolated.Rows, []VendorRow{wheel}) {
+		t.Fatalf("native direction wheel changed: %+v, %v", isolated, err)
 	}
-	if err != nil || isolated.Candidate != nil || !isolated.Partial || !reflect.DeepEqual(isolated.Rows, []VendorRow{wheel}) {
-		t.Errorf("native direction wheel changed: %+v, %v", isolated, err)
+	binding := isolated.Candidate.Profiles[0].Bindings[0]
+	want := Binding{
+		ID:      "vendor-1",
+		Trigger: Trigger{Type: "directional", Up: "KeyW", Down: "KeyS", Left: "KeyA", Right: "KeyD"},
+		Action:  Action{Type: ldPlayerJoystickAction, Center: []float64{0.2934, 0.5666}, Radius: 98.944 / 720},
 	}
+	if !reflect.DeepEqual(binding, want) {
+		t.Errorf("wrong wheel geometry or key order: %+v, want %+v", binding, want)
+	}
+	exchange, err := json.Marshal(isolated.Candidate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roundTrip, err := DecodeExchange(bytes.NewReader(exchange))
+	if err != nil || !reflect.DeepEqual(roundTrip, *isolated.Candidate) {
+		t.Fatalf("native exchange changed the wheel: %+v, %v", roundTrip, err)
+	}
+	wheel.Supported = false
 
 	var fixture struct {
 		Mappings []json.RawMessage `json:"keyboardMappings"`
@@ -188,10 +203,11 @@ func TestVendorPreviewLDPlayerDirectionWheel(t *testing.T) {
 		mapping  json.RawMessage
 		key      string
 		keys     []string
+		reason   VendorReason
 	}{
-		{"wheel first", 0, wheelMapping, "", wheel.Keys},
-		{"wheel last", len(holds), wheelMapping, "", wheel.Keys},
-		{"duplicate direction and generic key", 0, duplicateMapping, "KeyS", []string{"KeyW", "KeyA", "KeyD"}},
+		{"wheel first", 0, wheelMapping, "", wheel.Keys, VendorTriggerConflict},
+		{"wheel last", len(holds), wheelMapping, "", wheel.Keys, VendorTriggerConflict},
+		{"duplicate direction and generic key", 0, duplicateMapping, "KeyS", []string{"KeyW", "KeyA", "KeyD"}, VendorUnsupportedOptions},
 	} {
 		t.Run(example.name, func(t *testing.T) {
 			fixture.Mappings = slices.Insert(slices.Clone(holds), example.position, example.mapping)
@@ -212,9 +228,10 @@ func TestVendorPreviewLDPlayerDirectionWheel(t *testing.T) {
 			for i, row := range report.Rows {
 				switch {
 				case i == example.position:
-					wantOmitted = append(wantOmitted, VendorOmission{Row: i + 1, Reason: VendorUnsupportedAction})
+					wantOmitted = append(wantOmitted, VendorOmission{Row: i + 1, Reason: example.reason})
 					wantWheel := wheel
 					wantWheel.Row, wantWheel.Key, wantWheel.Keys = i+1, example.key, example.keys
+					wantWheel.Reason = example.reason
 					if !reflect.DeepEqual(row, wantWheel) {
 						t.Errorf("wheel row = %+v, want %+v", row, wantWheel)
 					}
@@ -233,24 +250,81 @@ func TestVendorPreviewLDPlayerDirectionWheel(t *testing.T) {
 	}
 }
 
+func TestVendorPreviewLDPlayerWheelBoundaries(t *testing.T) {
+	input := string(readVendorTestFixture(t, "ldplayer-direction-wheel.kmp"))
+	opts := VendorOptions{Source: VendorLDPlayer, KeyboardLayout: VendorUSQWERTY}
+	for _, test := range []struct {
+		name, before, after string
+		reason              VendorReason
+	}{
+		{"nondefault mode", `"type": 0`, `"type": 1`, VendorUnsupportedAction},
+		{"custom per-wheel option", `"type": 0`, `"type": 0, "acceleration": 1`, VendorUnsupportedOptions},
+		{"custom global mode", `"discType": 0`, `"discType": 1`, VendorUnsupportedOptions},
+		{"custom cancel point", `"cancelPoint": {`, `"cancelPoint": {"extra": true,`, VendorUnsupportedOptions},
+		{"variable viewport", `"resolutionType": 1`, `"resolutionType": 0`, VendorUnsupportedOptions},
+		{"unsupported VK", `"downKey": 83`, `"downKey": 112`, VendorUnsupportedTrigger},
+		{"duplicate VK", `"downKey": 83`, `"downKey": 87`, VendorUnsupportedTrigger},
+		{"outside left", `"x": 2934`, `"x": 772`, VendorInvalidGeometry},
+		{"outside bottom", `"y": 5666`, `"y": 9000`, VendorInvalidGeometry},
+		{"zero radius", `"radius": 773`, `"radius": 0`, VendorInvalidGeometry},
+		{"touches right edge", `"x": 2934`, `"x": 9227`, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			source := strings.Replace(input, test.before, test.after, 1)
+			if source == input {
+				t.Fatal("fixture change did not match")
+			}
+			preview, err := PreviewVendor(strings.NewReader(source), opts)
+			if err != nil || len(preview.Rows) != 1 || preview.Rows[0].Reason != test.reason ||
+				preview.Rows[0].Supported != (test.reason == "") {
+				t.Fatalf("unexpected wheel preview: %+v, %v", preview, err)
+			}
+		})
+	}
+
+	opts.KeyboardLayout = ""
+	preview, err := PreviewVendor(strings.NewReader(input), opts)
+	if err != nil || len(preview.Rows) != 1 || preview.Rows[0].Reason != VendorLayoutRequired || preview.Candidate != nil {
+		t.Fatalf("wheel did not require layout confirmation: %+v, %v", preview, err)
+	}
+	opts.Viewport.Rotation = 90
+	if _, err := PreviewVendor(strings.NewReader(input), opts); err == nil {
+		t.Fatal("wheel accepted a mismatched rotation")
+	}
+}
+
 func TestVendorPreviewLDPlayerTwoPointHold(t *testing.T) {
 	data := readVendorTestFixture(t, "ldplayer-direction-and-companion.kmp")
 	opts := VendorOptions{Source: VendorLDPlayer, KeyboardLayout: VendorUSQWERTY}
 	report, err := PreviewVendor(bytes.NewReader(data), opts)
-	if err != nil || report.Candidate == nil || !report.Partial || len(report.Rows) != 2 ||
-		report.Rows[0].Reason != VendorUnsupportedAction || !report.Rows[1].Supported {
+	if err != nil || report.Candidate == nil || report.Partial || len(report.Rows) != 2 ||
+		!report.Rows[0].Supported || !report.Rows[1].Supported {
 		t.Fatalf("unexpected preview of the native wheel and J hold: %+v, %v", report, err)
 	}
-	if _, err := report.Importable(false); err == nil {
-		t.Fatal("the partial import requires consent")
-	}
 	profile := report.Candidate.Profiles[0]
-	if len(profile.Bindings) != 1 ||
-		!reflect.DeepEqual(profile.Bindings[0], Binding{
+	if len(profile.Bindings) != 2 ||
+		!reflect.DeepEqual(profile.Bindings[1], Binding{
 			ID: "vendor-2", Trigger: Trigger{Type: "button", Device: "keyboard", Code: "KeyJ"},
 			Action: Action{Type: "hold", Point: []float64{0.7403, 0.3899}},
 		}) {
 		t.Fatalf("unexpected companion binding: %+v", profile.Bindings)
+	}
+	outside := bytes.Replace(data, []byte(`"x": 3461`), []byte(`"x": 0`), 1)
+	geometry, err := PreviewVendor(bytes.NewReader(outside), opts)
+	if err != nil || geometry.Candidate == nil || len(geometry.Rows) != 2 || geometry.Rows[0].Reason != VendorInvalidGeometry {
+		t.Fatalf("invalid geometry did not preserve the companion: %+v, %v", geometry, err)
+	}
+	compatible := geometry.Candidate.Profiles[0]
+	if len(compatible.Bindings) != 1 || compatible.Bindings[0].Action.Type != "hold" || compatible.VendorOrigin == nil ||
+		!slices.Equal(compatible.VendorOrigin.Omitted, []VendorOmission{{Row: 1, Reason: VendorUnsupportedOptions}}) {
+		t.Fatalf("legacy-compatible exchange changed: %+v", compatible)
+	}
+	conflicting := bytes.Replace(data, []byte(`"secondKey": 0`), []byte(`"secondKey": 87`), 1)
+	conflict, err := PreviewVendor(bytes.NewReader(conflicting), opts)
+	if err != nil || conflict.Candidate != nil || len(conflict.Rows) != 2 ||
+		conflict.Rows[0].Reason != VendorTriggerConflict || conflict.Rows[1].SecondKey != "KeyW" ||
+		conflict.Rows[1].Reason != VendorUnsupportedOptions {
+		t.Fatalf("second key did not reserve a wheel direction: %+v, %v", conflict, err)
 	}
 	for _, example := range []struct {
 		timing    int
@@ -259,7 +333,7 @@ func TestVendorPreviewLDPlayerTwoPointHold(t *testing.T) {
 		input := bytes.Replace(data, []byte(`"timing": 7`), fmt.Appendf(nil, `"timing": %d`, example.timing), 1)
 		preview, err := PreviewVendor(bytes.NewReader(input), opts)
 		if err != nil || len(preview.Rows) != 2 || preview.Rows[1].Supported != example.supported ||
-			(preview.Candidate != nil) != example.supported ||
+			preview.Candidate == nil || preview.Partial == example.supported ||
 			(!example.supported && preview.Rows[1].Reason != VendorUnverifiedBehavior) {
 			t.Errorf("unexpected preview for a two-point curve with end time %d ms: %+v, %v", example.timing, preview, err)
 		}

@@ -32,6 +32,8 @@ export async function openKeymap(i) {
   const error = h('div', { class: 'form-error', role: 'alert', hidden: true });
   const status = h('p', { class: 'dlg-sub', role: 'status' });
   const vendorWarning = h('p', { class: 'dlg-sub', role: 'status', hidden: true });
+  const runtimeNotice = h('p', { class: 'dlg-sub', role: 'status', hidden: true,
+    text: t('此方案需要支持雷电方向盘的模拟器。') });
   const file = h('input', { type: 'file', accept: '.modavd-keymap.json,.json', hidden: true });
   const add = btn('btn', t('新建方案…'), () => editProfile('new'));
   const duplicate = btn('btn', t('复制方案…'), () => editProfile('duplicate'));
@@ -81,7 +83,7 @@ export async function openKeymap(i) {
   const controls = h('fieldset', { class: 'keymap-profiles', 'aria-label': t('方案') }, list,
     h('div', { class: 'keymap-actions' }, add, duplicate, rename, remove),
     h('label', null, enabled, ' ', t('启用所选方案')),
-    vendorWarning, file,
+    vendorWarning, runtimeNotice, file,
     h('div', { class: 'keymap-actions' }, importBtn, importVendor, exportBtn, exportDraft, reload, save));
   const ctl = openDialog({ title: t('按键映射'), sub: quoted(instance(i), i),
     beforeClose: () => !ctl.busy && canDiscard(),
@@ -131,6 +133,7 @@ export async function openKeymap(i) {
     rename.disabled = remove.disabled = enabled.disabled = !hasSelection;
     importBtn.disabled = importVendor.disabled = changed;
     const profile = selected();
+    runtimeNotice.hidden = !profile?.bindings.some(binding => binding.action.type === 'ldPlayerJoystick');
     const omitted = profile?.vendorOrigin?.omitted.length || 0;
     vendorWarning.hidden = !omitted;
     if (omitted) vendorWarning.textContent = t('厂商导入省略了 {count} 项操作。', { count: omitted });

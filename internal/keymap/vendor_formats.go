@@ -122,6 +122,7 @@ func parseLDPlayer(body vendorObject, opts VendorOptions) (vendorProfile, error)
 	}
 	application := ldPlayerApplication(info)
 	standard := sourceViewport.Width != 0 && application != nil && ldPlayerStandard(config)
+	wheelStandard := standard && ldPlayerWheelDefaults(config)
 	controls := make([]vendorControl, 0, len(rows))
 	for i, row := range rows {
 		field := "keyboardMappings[" + strconv.Itoa(i) + "]"
@@ -130,14 +131,15 @@ func parseLDPlayer(body vendorObject, opts VendorOptions) (vendorProfile, error)
 		if !classOK || kind == "" || !dataOK {
 			return vendorProfile{}, invalid(field, "厂商操作缺少有效类型")
 		}
-		control := vendorControl{kind: ldKind(kind), reason: VendorUnsupportedAction}
+		control := vendorControl{kind: ldKind(kind), reason: VendorUnsupportedAction, directionKeys: ldPlayerDirectionKeys(data)}
 		vk, _ := data.integer("key")
 		control.key, _ = vendorVKey(vk)
 		secondVK, _ := data.integer("secondKey")
 		control.secondKey, _ = vendorVKey(secondVK)
 		switch kind {
 		case "ClassKeyboardDisc":
-			control.directionKeys = ldPlayerDiscKeys(data)
+			control.action, control.reason = ldPlayerWheel(data, sourceViewport, wheelStandard && len(row) == 2,
+				len(control.directionKeys), opts.KeyboardLayout)
 		case "ClassKeyboardCurve":
 			point, curveReason, err := ldPlayerPoint(data, field)
 			if err != nil {
@@ -162,6 +164,70 @@ func parseLDPlayer(body vendorObject, opts VendorOptions) (vendorProfile, error)
 		controls = append(controls, control)
 	}
 	return vendorProfile{viewport: sourceViewport, application: application, controls: controls}, nil
+}
+
+func ldPlayerWheelDefaults(config vendorObject) bool {
+	if !ldPlayerPair(config, "mouseCenter", 5000, 5000) || !ldPlayerPair(config, "cancelPoint", 0, 0) {
+		return false
+	}
+	duration, durationOK := config.integer("advertiseDuration")
+	message, messageOK := config.text("advertiseText")
+	return string(config["advertising"]) == "false" && durationOK && duration == 5000 && messageOK && message == ""
+}
+
+func ldPlayerPair(data vendorObject, field string, x, y int) bool {
+	pair, ok := data.object(field)
+	px, xOK := pair.integer("x")
+	py, yOK := pair.integer("y")
+	return ok && len(pair) == 2 && xOK && yOK && px == x && py == y
+}
+
+func ldPlayerWheel(data vendorObject, view Viewport, standard bool, keyCount int, layout VendorKeyboardLayout) (*Action, VendorReason) {
+	mode, modeOK := data.integer("type")
+	if !modeOK || mode != 0 {
+		return nil, VendorUnsupportedAction
+	}
+	if !standard || !ldPlayerWheelFields(data) {
+		return nil, VendorUnsupportedOptions
+	}
+	if keyCount != 4 {
+		return nil, VendorUnsupportedTrigger
+	}
+	origin, originOK := data.object("origin")
+	x, xOK := origin.integer("x")
+	y, yOK := origin.integer("y")
+	radius, radiusOK := data.integer("radius")
+	if !originOK || len(origin) != 2 || !xOK || !yOK || !radiusOK {
+		return nil, VendorInvalidGeometry
+	}
+	action := Action{Type: ldPlayerJoystickAction, Center: []float64{float64(x) / 10000, float64(y) / 10000},
+		Radius: float64(radius) * float64(view.Width) / (10000 * float64(min(view.Width, view.Height)))}
+	if action.validate("action", view) != nil {
+		return nil, VendorInvalidGeometry
+	}
+	if layout != VendorUSQWERTY {
+		return nil, VendorLayoutRequired
+	}
+	return &action, ""
+}
+
+func ldPlayerWheelFields(data vendorObject) bool {
+	extra, extraOK := data.text("extraData")
+	if !extraOK || extra != "" {
+		return false
+	}
+	for name := range data {
+		switch name {
+		case "type", "origin", "radius", "upKey", "downKey", "leftKey", "rightKey", "extraData", "hintVisible", "hintOffset":
+		case "description", "moreDescription":
+			if _, ok := data.text(name); !ok {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return ldPlayerHints(data)
 }
 
 func ldPlayerApplication(info vendorObject) *Application {
@@ -251,6 +317,10 @@ func ldPlayerOrdinary(data vendorObject) bool {
 			return false
 		}
 	}
+	return ldPlayerHints(data)
+}
+
+func ldPlayerHints(data vendorObject) bool {
 	if raw, found := data["hintVisible"]; found {
 		var visible bool
 		if json.Unmarshal(raw, &visible) != nil {
@@ -303,14 +373,14 @@ func ldPlayerPoint(data vendorObject, field string) ([]float64, VendorReason, er
 
 func ldKind(kind string) string {
 	switch kind {
-	case "ClassKeyboardCurve", "ClassKeyboardMacros", "ClassKeyboardDirection", "ClassKeyboardDisc", "ClassMouseDrag":
+	case "ClassKeyboardCurve", "ClassKeyboardMacros", "ClassKeyboardDirection", "ClassKeyboardDisc", "ClassMouseDrag", "ClassMouseDisc":
 		return kind
 	default:
 		return "unknown"
 	}
 }
 
-func ldPlayerDiscKeys(data vendorObject) []string {
+func ldPlayerDirectionKeys(data vendorObject) []string {
 	var keys []string
 	for _, field := range []string{"upKey", "downKey", "leftKey", "rightKey"} {
 		vk, _ := data.integer(field)

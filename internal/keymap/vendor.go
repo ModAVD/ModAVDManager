@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 )
 
@@ -30,6 +31,7 @@ const (
 	VendorTriggerConflict    VendorReason = "trigger_conflict"
 	VendorUnverifiedBehavior VendorReason = "unverified_behavior"
 	VendorLayoutRequired     VendorReason = "keyboard_layout_required"
+	VendorInvalidGeometry    VendorReason = "invalid_geometry"
 )
 
 type VendorKeyboardLayout string
@@ -78,6 +80,7 @@ type VendorRow struct {
 	Row       int          `json:"row"`
 	Kind      string       `json:"kind"`
 	Key       string       `json:"key,omitempty"`
+	SecondKey string       `json:"secondKey,omitempty"`
 	Keys      []string     `json:"keys,omitempty"`
 	Supported bool         `json:"supported"`
 	Reason    VendorReason `json:"reason,omitempty"`
@@ -179,21 +182,27 @@ func buildVendorPreview(source VendorSource, family VendorFamily, input vendorPr
 		}
 	}
 	for i, control := range input.controls {
-		row := VendorRow{Row: i + 1, Kind: control.kind, Key: control.key, Keys: control.directionKeys, Reason: control.reason}
+		row := VendorRow{Row: i + 1, Kind: control.kind, Key: control.key, SecondKey: control.secondKey,
+			Keys: control.directionKeys, Reason: control.reason}
 		if control.action != nil {
-			if counts[control.key] > 1 {
+			if counts[control.key] > 1 || slices.ContainsFunc(control.directionKeys, func(key string) bool { return counts[key] > 1 }) {
 				row.Reason = VendorTriggerConflict
 			} else {
 				row.Supported = true
-				profile.Bindings = append(profile.Bindings, Binding{
-					ID:      fmt.Sprintf("vendor-%d", row.Row),
-					Trigger: Trigger{Type: "button", Device: "keyboard", Code: control.key},
-					Action:  *control.action,
-				})
+				trigger := Trigger{Type: "button", Device: "keyboard", Code: control.key}
+				if control.action.Type == ldPlayerJoystickAction {
+					keys := control.directionKeys
+					trigger = Trigger{Type: "directional", Up: keys[0], Down: keys[1], Left: keys[2], Right: keys[3]}
+				}
+				profile.Bindings = append(profile.Bindings, Binding{ID: fmt.Sprintf("vendor-%d", row.Row), Trigger: trigger, Action: *control.action})
 			}
 		}
 		if !row.Supported {
-			origin.Omitted = append(origin.Omitted, VendorOmission{Row: row.Row, Reason: row.Reason})
+			storedReason := row.Reason
+			if storedReason == VendorInvalidGeometry {
+				storedReason = VendorUnsupportedOptions
+			}
+			origin.Omitted = append(origin.Omitted, VendorOmission{Row: row.Row, Reason: storedReason})
 		}
 		result.Rows = append(result.Rows, row)
 	}
@@ -241,7 +250,8 @@ func (o VendorOrigin) valid() bool {
 		}
 		previous = omission.Row
 		switch omission.Reason {
-		case VendorUnsupportedAction, VendorUnsupportedTrigger, VendorUnsupportedOptions, VendorTriggerConflict, VendorUnverifiedBehavior, VendorLayoutRequired:
+		case VendorUnsupportedAction, VendorUnsupportedTrigger, VendorUnsupportedOptions, VendorTriggerConflict,
+			VendorUnverifiedBehavior, VendorLayoutRequired:
 		default:
 			return false
 		}

@@ -76,7 +76,8 @@ export function openVendorKeymapImport(path, revision, onImport) {
     summary.textContent = t('格式 {family}，来源版本未知', { family });
     if (result.viewport) sourceDisplay.textContent = t('源画面 {width} × {height}，旋转 {rotation}°', result.viewport);
     rows.replaceChildren(...result.rows.map(row => h('tr', null, ...[
-      row.row, row.kind === 'unknown' ? t('未知操作') : row.kind, row.keys?.join(', ') || row.key || '', rowDecision(row),
+      row.row, row.kind === 'unknown' ? t('未知操作') : row.kind,
+      [...new Set([row.key, row.secondKey, ...(row.keys || [])].filter(Boolean))].join(', '), rowDecision(row),
     ].map(text => h('td', { text })))));
     partial.hidden = !result.candidate || !result.partial;
     report.hidden = false;
@@ -202,16 +203,16 @@ export function openVendorKeymapImport(path, revision, onImport) {
 }
 
 function rowDecision(row) {
-  if (row.supported) return t('可转换');
-  if (row.kind === 'ClassKeyboardDisc' && row.reason === 'unsupported_action') {
-    return t('雷电方向盘暂不支持转换');
+  if (row.supported) {
+    return row.kind === 'ClassKeyboardDisc' ? t('可转换，需使用支持雷电方向盘的模拟器。') : t('可转换');
   }
   switch (row.reason) {
     case 'unsupported_trigger': return t('按键格式不受支持');
     case 'unsupported_options': return t('附加设置不受支持');
     case 'trigger_conflict': return t('与其他厂商操作共用同一按键');
+    case 'invalid_geometry': return t('摇杆中心或半径无效，整个摇杆必须在画面内');
     case 'keyboard_layout_required': return t('需确认美式 QWERTY 键盘布局');
     case 'unverified_behavior': return t('该操作的行为尚未验证');
-    default: return t('操作类型不受支持');
+    default: return row.kind === 'ClassKeyboardDisc' ? t('此雷电方向盘模式不受支持') : t('操作类型不受支持');
   }
 }

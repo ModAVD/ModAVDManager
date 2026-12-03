@@ -16,6 +16,8 @@ const (
 	maxName        = 128
 )
 
+const ldPlayerJoystickAction = "ldPlayerJoystick"
+
 // Document holds the settings requested by the user. The emulator tracks
 // the revision it has actually applied separately.
 type Document struct {

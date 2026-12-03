@@ -908,7 +908,8 @@ test('vendor keymap previews an LD reference and confirms partial import', async
           candidate: permitted ? { profiles: [{}] } : undefined,
           rows: [
             { row: 1, kind: 'ClassKeyboardCurve', key: 'Digit1', supported: permitted, reason: 'keyboard_layout_required' },
-            { row: 2, kind: 'ClassKeyboardDisc', keys: ['KeyW', 'KeyS', 'KeyA', 'KeyD'], supported: false, reason: 'unsupported_action' },
+            { row: 2, kind: 'ClassKeyboardDisc', keys: ['KeyW', 'KeyS', 'KeyA', 'KeyD'], supported: permitted, reason: 'keyboard_layout_required' },
+            { row: 3, kind: 'ClassKeyboardDisc', keys: ['KeyQ', 'KeyE', 'KeyZ', 'KeyC'], supported: false, reason: 'invalid_geometry' },
           ] };
       }
       return { revision: 12 };
@@ -934,7 +935,8 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   assert.equal(apply.disabled, true);
   assert.ok(controls.some(el => el.textContent.includes('源画面 1280 × 720')));
   assert.ok(controls.some(el => el.textContent.includes('KeyW, KeyS, KeyA, KeyD')));
-  assert.ok(controls.some(el => el.textContent.includes('雷电方向盘暂不支持转换')));
+  assert.ok(controls.some(el => el.textContent.includes('需确认美式 QWERTY 键盘布局')));
+  assert.ok(controls.some(el => el.textContent.includes('摇杆中心或半径无效')));
   assert.equal(requests.length, 1);
   const [qwerty, partial] = inputs('checkbox');
   qwerty.checked = true;
@@ -943,6 +945,7 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   qwerty.checked = true;
   await qwerty.dispatch('change');
   await preview.dispatch('click');
+  assert.ok(controls.some(el => el.textContent.includes('可转换，需使用支持雷电方向盘的模拟器。')));
   assert.equal(apply.disabled, true);
   partial.checked = true;
   await partial.dispatch('change');
