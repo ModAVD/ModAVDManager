@@ -7,9 +7,10 @@ import { openDialog, toastError } from './ui.js';
 
 function reference(config = {}) {
   const { width, height, orientation } = config;
-  return orientation === 'portrait'
-    ? { width: Math.min(width, height), height: Math.max(width, height), rotation: 270 }
-    : { width, height, rotation: 0 };
+  const portrait = orientation === 'portrait';
+  const naturalPortrait = height > width;
+  if (portrait === naturalPortrait) return { width, height, rotation: 0 };
+  return { width: height, height: width, rotation: portrait ? 90 : 270 };
 }
 
 function copyName(name, profiles) {

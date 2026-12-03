@@ -27,6 +27,8 @@ An exchange file has `format: "modavd-keymap"`, `schemaVersion: 1`, and a nonemp
 
 Each profile has an `id`, a `name`, a `viewport`, and `bindings`. `application.packageName` is optional metadata for classification. The viewport has `displayId: 0`, `width` and `height` in content pixels, and `rotation` in clockwise degrees (0, 90, 180, or 270). Each binding has its own `id`, `trigger`, and `action`.
 
+The manager defaults a new profile's reference viewport to the instance's canvas size and startup orientation. If the emulator reports a reference mismatch for a portrait profile created by an older manager, select **Adapt to current view** in the emulator's editor. Check the control positions before saving. The reference viewport must match the current display rotation.
+
 | Trigger `type` | Fields |
 | --- | --- |
 | `button` | `device` is `keyboard` or `mouse`, `code` is the key or button, and optional `modifiers` contains distinct `Control`, `Shift`, and `Alt` |

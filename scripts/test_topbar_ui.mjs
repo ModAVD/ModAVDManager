@@ -772,6 +772,7 @@ test('offline keymap creates, duplicates, renames, and deletes profiles only on 
   const exported = [];
   let confirmed = false;
   let ids = 0;
+  let config = { width: 1280, height: 720, orientation: 'portrait' };
   let saved = { schemaVersion: 1, revision: 7, enabled: true, activeProfileId: 'old', profiles: [{
     id: 'old', name: 'Arcade', viewport: { displayId: 0, width: 1280, height: 720, rotation: 0 },
     bindings: [{ id: 'tap', trigger: { type: 'button', device: 'keyboard', code: 'KeyQ' },
@@ -813,7 +814,7 @@ test('offline keymap creates, duplicates, renames, and deletes profiles only on 
       return el;
     } },
     'i18n.js': { t: (text, vars) => text.replace('{name}', vars?.name ?? '{name}') },
-    'store.js': { instance: () => ({ config: { width: 1280, height: 720, orientation: 'portrait' } }) },
+    'store.js': { instance: () => ({ config }) },
     'format.js': { quoted: () => 'Instance 1' },
     'ui.js': ui,
   }, { structuredClone, setTimeout: noop, crypto: { randomUUID: () => 'fresh-' + ++ids },
@@ -835,12 +836,27 @@ test('offline keymap creates, duplicates, renames, and deletes profiles only on 
     return form;
   };
 
+  for (const [width, height, orientation, angle] of [
+    [1280, 720, 'landscape', '0'],
+    [720, 1280, 'portrait', '0'],
+    [720, 1280, 'landscape', '270'],
+  ]) {
+    config = { width, height, orientation };
+    await button('新建方案…').dispatch('click');
+    const form = r.dialogs.at(-1);
+    const fields = all(form.options.body);
+    assert.deepEqual(fields.filter(el => el.type === 'number').map(el => el.value),
+      orientation === 'portrait' ? ['720', '1280'] : ['1280', '720']);
+    assert.equal(fields.find(el => el.tagName === 'SELECT').value, angle);
+    form.close();
+  }
+  config = { width: 1280, height: 720, orientation: 'portrait' };
   await edit('复制方案…');
   assert.deepEqual(options(), ['未选择方案', 'Arcade', 'Arcade (2)']);
   await edit('重命名方案…', 'Named draft');
   const create = await edit('新建方案…', 'Portrait');
   assert.deepEqual(all(create.body).filter(el => el.type === 'number').map(el => el.value), ['720', '1280']);
-  assert.equal(all(create.body).find(el => el.tagName === 'SELECT').value, '270');
+  assert.equal(all(create.body).find(el => el.tagName === 'SELECT').value, '90');
   select('old');
   assert.equal(button('导出所选方案').disabled, false);
   await button('删除方案…').dispatch('click');
@@ -878,7 +894,7 @@ test('offline keymap creates, duplicates, renames, and deletes profiles only on 
   assert.equal(exported[0].enabled, false);
   assert.equal(exported[0].profiles[0].id, copy.value);
   assert.notEqual(exported[0].profiles[0].bindings[0].id, 'tap');
-  assert.deepEqual(exported[0].profiles[1].viewport, { displayId: 0, width: 720, height: 1280, rotation: 270 });
+  assert.deepEqual(exported[0].profiles[1].viewport, { displayId: 0, width: 720, height: 1280, rotation: 90 });
   confirmed = true;
   await button('重新加载').dispatch('click');
   assert.deepEqual(options(), ['未选择方案', 'Arcade']);

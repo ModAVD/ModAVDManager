@@ -27,6 +27,8 @@
 
 每套方案包含 `id`、`name`、`viewport` 和 `bindings`。`application.packageName` 可选，用来分类。参考画面含 `displayId: 0`、以内容像素为单位的 `width` 和 `height`，以及顺时针旋转度数 `rotation`（0、90、180 或 270）。每条绑定有独立的 `id`、`trigger` 和 `action`。
 
+管理器按实例的画布尺寸和启动方向预填新方案的参考画面。对旧版管理器创建的竖屏方案，如果模拟器提示参考画面不匹配，在窗口编辑器中点「适配当前画面」，检查控件位置后保存。参考画面需要与当前显示的实际旋转角度一致。
+
 | 触发 `type` | 字段 |
 | --- | --- |
 | `button` | `device` 为 `keyboard` 或 `mouse`，`code` 为键或按钮，可选的 `modifiers` 含不重复的 `Control`、`Shift`、`Alt` |
