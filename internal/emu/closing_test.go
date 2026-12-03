@@ -3,6 +3,9 @@
 package emu
 
 import (
+	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -49,5 +52,49 @@ func TestClosingItself(t *testing.T) {
 	m.writeSetupMarker(3, mk)
 	if !m.closingItself(3, old, false, now) {
 		t.Error("stale marker: want closing")
+	}
+}
+
+// TestInfoClosingItself (ModAVD/ModAVD#352): an instance whose guest no longer answers and that nobody stops reads
+// busy "stopping" with closing_itself, so the manager keeps 强制关机 open; a stop that holds the stop lock reads
+// busy "stopping" without it.
+func TestInfoClosingItself(t *testing.T) {
+	m, i := opsTestInstance(t)
+	q := win.Process{PID: 4242, Created: filetimeOf(time.Now().Add(-10 * time.Minute))}
+	savedScan, savedBooted := qemuScan, statusBooted
+	t.Cleanup(func() { qemuScan, statusBooted = savedScan, savedBooted })
+	qemuScan = func([]int) map[int]win.Process { return map[int]win.Process{i: q} }
+	answered := false
+	statusBooted = func(*Manager, context.Context, int) (bool, bool) { return false, answered }
+	info := func() *InstanceInfo {
+		t.Helper()
+		in, err := m.Info(context.Background(), i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return in
+	}
+
+	if in := info(); in.Busy != "stopping" || !in.ClosingItself {
+		t.Errorf("guest gone, nobody stopping: busy %q closing_itself %v", in.Busy, in.ClosingItself)
+	}
+	if b, _ := json.Marshal(info()); !strings.Contains(string(b), `"closing_itself":true`) {
+		t.Errorf("JSON without closing_itself: %s", b)
+	}
+	answered = true
+	if in := info(); in.Busy != "" || in.ClosingItself {
+		t.Errorf("guest answers (booting): busy %q closing_itself %v", in.Busy, in.ClosingItself)
+	}
+	if b, _ := json.Marshal(info()); strings.Contains(string(b), "closing_itself") {
+		t.Errorf("closing_itself false is not omitted: %s", b)
+	}
+	answered = false
+	l, ok, err := win.TryLock(m.lockPath(i, "stop"))
+	if err != nil || !ok {
+		t.Fatalf("stop lock: %v %v", ok, err)
+	}
+	defer l.Unlock()
+	if in := info(); in.Busy != "stopping" || in.ClosingItself {
+		t.Errorf("a modavd stop holds the lock: busy %q closing_itself %v", in.Busy, in.ClosingItself)
 	}
 }

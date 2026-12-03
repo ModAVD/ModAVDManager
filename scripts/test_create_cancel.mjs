@@ -76,6 +76,33 @@ test('ordinary force stop does not opt into canceling creation', async () => {
   assert.notEqual(h.requests[0].body.cancel_create, true);
 });
 
+// ModAVD/ModAVD#352: an instance that reads 关机中 only because its guest stopped answering and nobody stops it
+// (closing_itself) may stay so for as long as its emulator hangs; 强制关机 stays open there. A stop that is running
+// (ours, the command line's: no closing_itself) keeps it grey.
+test('force stop stays open on an instance that is going down by itself or hangs', async () => {
+  const h = await harness();
+  const hung = { index: 3, status: 'starting', running: true, busy: 'stopping', closing_itself: true };
+  const force = inst => h.cards.menuItems({ i: 3, inst }).find(x => x && x.label === '强制关机');
+  assert.equal(force(hung).disabled, false);
+  await force(hung).run();
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.requests[0].path, '/api/instances/3/stop');
+  assert.equal(h.requests[0].body.force, true);
+  // another process holds the stop lock: no closing_itself
+  assert.equal(force({ ...hung, closing_itself: undefined }).disabled, true);
+  // this page's own stop runs (or is being sent)
+  h.state.jobs.set('j1', { id: 'j1', kind: 'stop', index: 3, state: 'running', created_at: '2026-12-02T10:00:00Z' });
+  assert.equal(force(hung).disabled, true);
+  h.state.jobs.clear();
+  h.state.pending[3] = 'stop';
+  assert.equal(force(hung).disabled, true);
+  delete h.state.pending[3];
+  // a start of this page is still running: a stop is accepted next to it
+  h.state.jobs.set('j3', { id: 'j3', kind: 'start', index: 3, state: 'running', created_at: '2026-12-02T10:00:00Z' });
+  assert.equal(force(hung).disabled, false);
+  h.state.jobs.clear();
+});
+
 test('import-from-emulator menu entry only where the manager can import', async () => {
   const h = await harness();
   const item = () => h.cards.menuItems({ i: 3, inst: { index: 3, status: 'online', running: true } }).find(x => x && x.label === '从模拟器导入游戏…');

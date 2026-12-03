@@ -17,7 +17,7 @@ const (
 	// The official KernelSU LKM attached to the ModAVDKernelSU release below (its CI built it twice, byte-identical).
 	OfficialLKMSize        = 259360
 	OfficialLKMSHA256      = "c7d4b83f60cb7b0b873ab3b56624de45777620af9a1c66fe64fdbb18be7090f4"
-	OfficialLKMDownloadURL = "https://github.com/ModAVD/ModAVDKernelSU/releases/download/v0.44.1/a14-api34-6.1_kernelsu-v3.3.1_kernelsu.ko"
+	OfficialLKMDownloadURL = "https://github.com/ModAVD/ModAVDKernelSU/releases/download/v0.45.0/a14-api34-6.1_kernelsu-v3.3.1_kernelsu.ko"
 )
 
 // File describes one file stored in <sdk>\kernelsu.

@@ -359,13 +359,18 @@ function menuItems(c) {
   const busy = v.key === 'starting' || v.key === 'stopping' || v.key === 'creating';
   const running = inst.running || v.key === 'starting';
   const fresh = v.key === 'creating' || v.key === 'createfail'; // create's setup is not done
+  // 关机中 only because the guest stopped answering and nobody is stopping it (InstanceInfo.closing_itself): a window
+  // closed, Android powered off, or an emulator that hangs and is no longer ended for it, for as long as it hangs
+  // (ModAVD/ModAVD#352). 强制关机 stays open then; a stop that we, the command line or another process run keeps it
+  // grey. A job of this page other than a start would only get busy back, so it keeps it grey too.
+  const selfClosing = v.key === 'stopping' && inst.closing_itself === true && (!v.kind || v.kind === 'start');
   // no 带窗口开机 (开机 is with the window), no 重启 and no 显示 / 隐藏窗口: the manager never switches how an instance runs
   return [
     v.key === 'starting' && { label: t('关机'), icon: 'power', run: () => A.stop(i) },
     // create's setup: our own create job is cancelled, one of another process (CLI, AUTO-MAS) is ended by a normal
     // stop with explicit cancellation; either way it shuts down normally and reads create_failed (resumable)
     v.key === 'creating' ? { label: t('取消新建'), icon: 'x', run: () => (v.job && v.job.kind === 'create' ? A.cancelJob(v.job.id) : A.cancelCreate(i)) }
-      : { label: t('强制关机'), icon: 'bolt', disabled: !running || v.key === 'stopping', run: () => A.stop(i, true),
+      : { label: t('强制关机'), icon: 'bolt', disabled: !running || (v.key === 'stopping' && !selfClosing), run: () => A.stop(i, true),
         hint: t('除非卡死，不建议用'),
         title: t('直接结束模拟器，不等安卓关机。最后一次同步后写入的数据可能丢失，下次开机可能会额外检查磁盘。') },
     { sep: true },

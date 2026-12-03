@@ -34,7 +34,9 @@ var statusBooted = func(m *Manager, ctx context.Context, i int) (booted, answere
 // marker; a start in progress holds the start lock anyway) and adb no longer reaches the guest. Measured 11-13 on a
 // windowed instance: after WM_CLOSE the guest says sys.powerctl=shutdown, adb loses it at ~3 s and qemu exits at
 // ~7.5 s; that gap read as "starting" (开机中). A guest reboot reads the same until its adbd is back (seconds), then
-// "starting" again; so does a qemu launched outside modavd until its adbd is up.
+// "starting" again; so does a qemu launched outside modavd until its adbd is up. So does an emulator that hangs, for as
+// long as it hangs (no longer ended for it, ModAVD/ModAVD#352): InstanceInfo.ClosingItself tells this from a stop that
+// some modavd runs, so the manager keeps 强制关机 open.
 func (m *Manager) closingItself(i int, p host.Process, answered bool, now time.Time) bool {
 	if answered {
 		return false
@@ -221,7 +223,7 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 		}
 	}
 	if info.Busy == "" && closing {
-		info.Busy = "stopping"
+		info.Busy, info.ClosingItself = "stopping", true
 	}
 	if info.Status != StatusOnline {
 		info.BootProgress = min(m.startBar(i, startHeld), progressTotal-1)
@@ -229,7 +231,7 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	// "creating" overrides what the boots of that setup look like from outside
 	switch info.Creation {
 	case creationCreating:
-		info.Status, info.Busy = StatusCreating, "creating"
+		info.Status, info.Busy, info.ClosingItself = StatusCreating, "creating", false
 		info.SetupStep, info.SetupProgress, info.SetupUnfinished, info.BootProgress = "", 0, "", 0
 	case creationFailed:
 		info.Status = StatusCreateFailed

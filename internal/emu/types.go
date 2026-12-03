@@ -73,6 +73,11 @@ type InstanceInfo struct {
 	// stops and cold boots in it; callers that do not know a value treat it as busy. "stopping" also when no lock is
 	// held but the instance is going down by itself (window closed, Android powered off; see closingItself).
 	Busy string `json:"busy"`
+	// ClosingItself: Busy is "stopping" only because the instance looks like it is going down by itself (closingItself:
+	// adb no longer reaches the guest, and no modavd process holds its stop lock or is booting it). An emulator that
+	// hangs and is not ended for it (ModAVD/ModAVD#352) looks the same and may stay so, so the manager still offers a
+	// force stop then. Never set while a modavd stop runs (stop lock held). Omitted when false.
+	ClosingItself bool `json:"closing_itself,omitempty"`
 	// Bridge (the arm64 execution bridge): "off" (instances.<i>.bridge is false), "pending" (the next start modavd
 	// launches installs it), "installed" (the booted guest runs it) or "unknown". Only a booted guest is asked; an
 	// instance that is off or still booting and has the bridge's boot marker after its first boot reads unknown, since
