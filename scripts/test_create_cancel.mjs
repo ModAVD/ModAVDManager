@@ -17,7 +17,7 @@ async function harness() {
       return { id: 'j2', kind: 'stop', state: 'running', index: 3 };
     } } },
     'dom.js': Object.fromEntries(['h', 'icon', 'btn', 'ibtn', 'keyed', 'setText', 'attr'].map(k => [k, noop])),
-    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskInfoText', 'diskTrimText', 'diskCompactText', 'playStoreText', 'ksuText', 'gles32Text'].map(k => [k, noop])),
+    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskCompactText', 'playStoreText', 'ksuText', 'gles32Text'].map(k => [k, noop])),
     'ui.js': { toast: noop, toastError: e => { throw e; }, copyText: noop, openMenu: noop },
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
@@ -820,7 +820,7 @@ test('a failed boot or create: the reason is the status label hover text, and th
   // the newest 新建 / 重试初始化 task, failed or canceled, is the row (问题反馈 lists the instance as that task); a newer
   // task of another kind does not take its place
   h.state.jobs.set('j13', { ...failedStart, id: 'j13', kind: 'resume', state: 'canceled', created_at: '2026-12-02T10:01:00Z' });
-  h.state.jobs.set('j14', { ...failedStart, id: 'j14', kind: 'disk-info', state: 'done', created_at: '2026-12-02T10:02:00Z' });
+  h.state.jobs.set('j14', { ...failedStart, id: 'j14', kind: 'disk-compact', state: 'done', created_at: '2026-12-02T10:02:00Z' });
   h.patchCard(cf, created);
   h.activity.length = 0;
   cf.pill.dispatch('click');
