@@ -8,7 +8,7 @@ import { activeJob, latestJob, progressText } from './diagnostics.js';
 import { onJob, notifyJob } from './actions.js';
 import { quoted } from './format.js';
 
-const ver = (v) => v?.replace(/^v/, '') || '';
+const ver = (v) => v ? v.replace(/^v/, '') : '';
 let pending = null;
 let handoffResult = null;
 
@@ -38,7 +38,7 @@ async function claimHandoff(x) {
   }
 }
 
-const installable = (v) => !!(v?.can_install && v.updatable && (v.update_available || v.prepared_version)
+const installable = (v) => !!(v?.can_install && v.updatable && (v.update_available || v.prepared_update)
   && !pending && !v.checking && !activeJob('update'));
 
 function confirmInstall(apply) {
@@ -166,7 +166,7 @@ export function createUpdatePanel() {
     clear.hidden = !stored;
 
     setText(current, ver(v?.current_version) || '—');
-    setText(latest, ver(v?.latest_version || v?.prepared_version) || '—');
+    setText(latest, ver(v?.latest_version || (v?.prepared_update && v.prepared_version)) || '—');
     checkBtn.disabled = blocked;
     installBtn.disabled = installing || !installable(v);
     attr(checkBtn, 'aria-busy', checking || null);

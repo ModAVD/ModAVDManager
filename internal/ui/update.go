@@ -20,11 +20,12 @@ const updateCheckTimeout = time.Minute
 // updateView is GET /api/update and the "update" event.
 type updateView struct {
 	*update.Status
-	Checking     bool       `json:"checking"`
-	CheckedAt    string     `json:"checked_at"`     // RFC 3339, "" when not checked since the manager started
-	Error        *errorBody `json:"error"`          // the last check's failure
-	InstallByCLI bool       `json:"install_by_cli"` // 更新 is not offered here (CanInstall false): only the CLI installs
-	CanInstall   bool       `json:"can_install"`    // POST /api/update/apply may be tried
+	Checking       bool       `json:"checking"`
+	CheckedAt      string     `json:"checked_at"`      // RFC 3339, "" when not checked since the manager started
+	Error          *errorBody `json:"error"`           // the last check's failure
+	InstallByCLI   bool       `json:"install_by_cli"`  // 更新 is not offered here (CanInstall false): only the CLI installs
+	CanInstall     bool       `json:"can_install"`     // POST /api/update/apply may be tried
+	PreparedUpdate bool       `json:"prepared_update"` // a staged version newer than the installed one
 	// Handoff is what the CLI reported after the last 更新 handed to it (the swap and the manager's restart); null when
 	// no matching hand-off was delivered, or a window has already claimed the notification.
 	Handoff           *update.HandoffResult `json:"handoff"`
@@ -68,7 +69,7 @@ func (s *server) updateView() updateView {
 		st.Message = c.Message
 	}
 	can := s.canInstall()
-	v := updateView{Status: st, Checking: p.checking, Error: p.err, InstallByCLI: !can, CanInstall: can,
+	v := updateView{Status: st, Checking: p.checking, Error: p.err, InstallByCLI: !can, CanInstall: can, PreparedUpdate: stagedNewer(st),
 		Handoff: p.handoff, LastUpdateFailure: lastFailure}
 	if !p.at.IsZero() {
 		v.CheckedAt = p.at.Format(time.RFC3339)
