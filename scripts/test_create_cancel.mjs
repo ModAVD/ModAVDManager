@@ -159,7 +159,7 @@ function descendants(root) {
   return root.childNodes.flatMap(x => x instanceof Element ? [x, ...descendants(x)] : []);
 }
 
-async function settingsHarness({ diagnostics = true, running = true, get, patch, config, bossKeys = { supported: true, taken: [] }, checkTaken = () => false, requestAnimationFrame = () => {}, markOf = () => null, openProxy = () => {} } = {}) {
+async function settingsHarness({ diagnostics = true, running = true, get, patch, config, bossKeys = { supported: true, taken: [] }, checkTaken = () => false, requestAnimationFrame = () => {}, markOf = () => null, openProxy = () => {}, openViewer = () => {}, start = () => {}, stop = () => {} } = {}) {
   const requests = [], dialogs = [], toasts = [], errors = [], activity = [];
   const noop = () => {};
   const h = (tag, props, ...kids) => {
@@ -219,9 +219,9 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
       showError: (el, error) => { el.textContent = error.message; el.hidden = false; errors.push(error); },
     },
     'ui.js': { openDialog, toast: value => toasts.push(value), openMenu: noop },
-    'actions.js': { copy: noop, openFolder: noop, stop: noop, onJob: noop },
+    'actions.js': { copy: noop, openFolder: noop, stop, start, onJob: noop },
     'proxy.js': { openProxy, markOf },
-    'viewer.js': { openViewer: noop, openLogs: noop },
+    'viewer.js': { openViewer, openLogs: noop },
     // where 问题反馈 is opened at: [job, inst] (a task id; an instance number for a 新建失败 with no task)
     'panels.js': { openActivity: (job, inst) => activity.push([job ?? null, inst ?? null]) },
     'playstore.js': { openPlayStore: noop, openGSFID: noop },
@@ -584,7 +584,7 @@ test('cards mark a headless instance in the title line, after the G and KernelSU
   const running = { ...h.inst, status: 'online', running: true, diagnostics: false };
   const c = h.makeCard({ ...running, window: false, play_store: true });
   const tline = descendants(c.el).find((x) => x.className === 'card-tline');
-  assert.deepEqual(tline.childNodes, [c.title, c.pmark, c.smark, c.kmark, c.hmark]);
+  assert.deepEqual(tline.childNodes, [c.title, c.pmark, c.smark, c.kmark, c.hmark, c.adbTag]);
   assert.equal(c.hmark.className, 'hmark');
   assert.equal(c.hmark.getAttribute('role'), 'img');
   const tip = '无头：命令行开的，没有窗口，可以在这里关机';
@@ -605,15 +605,15 @@ test('cards mark a headless instance in the title line, after the G and KernelSU
   assert.equal(c.hmark.hidden, true, 'a create in progress runs headless but is not marked');
 });
 
-// ModAVD/ModAVD#376: the card's ADB address is a small tag at the end of the config line (the port on hover, the
-// whole address for screen readers), hidden without a port; the config line is short with the full wording on hover
-// and for screen readers.
-test('cards show the ADB tag and the short config line', async () => {
+// ModAVD/ModAVD#435: the card's ADB address is a small robot mark after the title (the full address on hover and
+// for screen readers), hidden without a port; the config line keeps its full wording on hover and for screen readers.
+test('cards show the ADB robot mark and the short config line', async () => {
   const h = await settingsHarness();
   const c = h.makeCard({ ...h.inst, adb_address: '127.0.0.1:20011' });
-  assert.equal(c.adbTag.textContent, 'ADB');
+  assert.equal(c.adbTag.textContent, '');
+  assert.equal(c.adbTag.childNodes.length, 1);
   assert.equal(c.adbTag.hidden, false);
-  assert.equal(c.adbTag.getAttribute('title'), '20011');
+  assert.equal(c.adbTag.getAttribute('title'), '127.0.0.1:20011');
   assert.equal(c.adbTag.getAttribute('aria-label'), '复制 ADB 地址 127.0.0.1:20011');
   assert.equal(c.adb.textContent, '127.0.0.1:20011');
   assert.equal(c.cfg.textContent, '6C · 6G · 60 Hz');
@@ -631,7 +631,7 @@ test('cards mark an instance that has the Google Play Store', async () => {
   const h = await settingsHarness();
   const c = h.makeCard({ ...h.inst, play_store: true });
   const tline = descendants(c.el).find((x) => x.className === 'card-tline');
-  assert.deepEqual(tline.childNodes, [c.title, c.pmark, c.smark, c.kmark, c.hmark]);
+  assert.deepEqual(tline.childNodes, [c.title, c.pmark, c.smark, c.kmark, c.hmark, c.adbTag]);
   assert.equal(c.smark.className, 'smark');
   assert.equal(c.smark.getAttribute('role'), 'img');
   assert.equal(c.smark.getAttribute('aria-label'), '已装 Google Play 商店');
@@ -827,9 +827,9 @@ test('a failed boot or create: the reason is the status label hover text, and th
   assert.deepEqual(h.activity, [['j13', null]]);
   h.patchCard(cf, { ...created, creation_error: '', creation_log: '' });
   assert.equal(cf.pill.getAttribute('title'), '新建失败：初始化没做完\n点「重试初始化」再做一次，或在「更多」里删除这台实例');
-  // no 调小内存 link (it is on the task in 问题反馈), no dismiss button, no 详情 link: the buttons are the thumbnail, the power button and 画面 (更多 has no text) and the ADB tag
+  // no 调小内存 link (it is on the task in 问题反馈), no dismiss button, no 详情 link: the visible text buttons are the retry and 画面 controls
   const buttons = descendants(cf.el).filter(x => x.tagName === 'BUTTON').map(x => x.textContent.trim()).filter(Boolean);
-  assert.deepEqual(buttons, ['打开画面', 'ADB', '重试初始化', '画面']);
+  assert.deepEqual(buttons, ['重试初始化', '画面']);
   assert.doesNotMatch(cf.el.textContent, /调小内存|不再显示|详情/);
   h.state.jobs.clear();
 });
@@ -873,7 +873,30 @@ test('the stylesheet hides the quiet status label for the card view only and kee
   // no box under the card in either view: no styles for it, and the list row is one grid row
   assert.doesNotMatch(css, /\.notes\b|\.note \{|\.note-main|\.note-text|\.note-adv|\.note-links|\.is-list \.note\b/);
   assert.match(rule('.is-list .card'), /grid-template-areas: "pill title cfg adb power view more";/);
+  assert.match(rule('.grid:not(.is-list) .card-actions'), /display: none/);
+  assert.match(rule('.grid:not(.is-list) .card-body'), /gap: 4px/);
+  assert.match(rule('.adb-tag'), /display: inline-grid/);
   assert.match(rule('.pill-link'), /cursor: pointer/);
+});
+
+test('list view keeps the power and screen controls wired to the card', async () => {
+  const opened = [], started = [];
+  const h = await settingsHarness({ openViewer: i => opened.push(i), start: i => started.push(i), running: false });
+  const c = h.makeCard({ ...h.inst, status: 'offline', running: false });
+  assert.ok(c.primary && c.view);
+  assert.equal(c.primary.dataset.mode, 'start');
+  c.primary.dispatch('click');
+  assert.deepEqual(started, [3]);
+  c.view.dispatch('click');
+  assert.deepEqual(opened, []);
+  h.patchCard(c, { ...h.inst, status: 'online', running: true, window: true });
+  c.view.dispatch('click');
+  assert.deepEqual(opened, [3]);
+  c.screen.dispatch('click');
+  assert.deepEqual(opened, [3, 3]);
+  assert.equal(c.screen.getAttribute('role'), 'button');
+  const meta = descendants(c.el).find(x => x.className === 'card-meta');
+  assert.ok(meta.childNodes.includes(c.more), 'the card view more button stays at the config line');
 });
 
 test('every mark after the name is one letter or one icon, never a word', async () => {

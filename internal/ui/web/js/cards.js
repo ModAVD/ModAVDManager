@@ -133,9 +133,19 @@ function makeCard(i) {
   c.progFill = h('i');
   c.progBar = h('div', { class: 'bar' }, c.progFill);
   // no live region here: a boot reports every 2.5 s; the toast at the end says how it went
-  c.peek = btn('peek', h('span', { class: 'peek-chip' }, icon('eye'), t('打开画面')), view);
-  c.screen = h('div', { class: 'screen' },
-    h('div', { class: 'ph' }, h('span', { class: 'ph-tile' }, h('span', { class: 'ph-num', text: String(i) })), c.phText),
+  c.peek = btn('peek', icon('screen'), view);
+  const activateScreen = () => {
+    if (!c.inst) return;
+    if (c.inst.status === 'online') return openViewer(i);
+    const mode = c.primary.dataset.mode;
+    if (mode === 'blocked') panels.openComponents();
+    else if (mode === 'start') A.start(i);
+  };
+  const screenKey = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activateScreen(); } };
+  c.phNum = h('span', { class: 'ph-num', text: String(i) });
+  c.phTile = h('span', { class: 'ph-tile' }, c.phNum);
+  c.screen = h('div', { class: 'screen', role: 'button', onclick: activateScreen, onkeydown: screenKey },
+    h('div', { class: 'ph' }, c.phTile, c.phText),
     c.img,
     h('div', { class: 'prog' }, h('div', { class: 'prog-row' }, h('span', { class: 'spin' }), c.progMsg), c.progBar),
     c.peek);
@@ -188,7 +198,7 @@ function makeCard(i) {
   c.pill = h('span', { class: 'pill', onclick: showFailure,
     onkeydown: (e) => { if (c.failure && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); showFailure(); } } }, c.pillText);
   const copyAdb = () => A.copy(c.inst.adb_address);
-  c.adbTag = btn('adb-tag tone-idle', 'ADB', copyAdb);
+  c.adbTag = btn('adb-tag tone-idle', icon('robot'), copyAdb);
   c.adb = h('span', { class: 'adb-addr' });
   c.copy = ibtn('copy', t('复制 adb 地址'), copyAdb);
   c.adbList = h('div', { class: 'adb' }, c.adb, c.copy);
@@ -210,10 +220,10 @@ function makeCard(i) {
   c.lbar = h('div', { class: 'bar card-lbar', 'aria-hidden': 'true' }, c.lfill);
   c.el = h('article', { class: 'card', 'aria-labelledby': `card-t-${i}` }, c.screen,
     h('div', { class: 'card-body' },
-      h('div', { class: 'card-head' }, h('div', { class: 'card-titles' }, h('div', { class: 'card-tline' }, c.title, c.pmark, c.smark, c.kmark, c.hmark), c.sub, c.lmsg), c.pill),
-      h('div', { class: 'card-meta' }, h('div', { class: 'card-cfg' }, c.cfg, c.cfgFull), c.adbTag),
+      h('div', { class: 'card-head' }, h('div', { class: 'card-titles' }, h('div', { class: 'card-tline' }, c.title, c.pmark, c.smark, c.kmark, c.hmark, c.adbTag), c.sub, c.lmsg), c.pill),
+      h('div', { class: 'card-meta' }, h('div', { class: 'card-cfg' }, c.cfg, c.cfgFull), c.more),
       c.adbList),
-    h('div', { class: 'card-actions' }, c.primary, c.view, h('span', { class: 'spacer' }), c.more),
+    h('div', { class: 'card-actions' }, c.primary, c.view, h('span', { class: 'spacer' })),
     c.lbar);
   c.el.card = c;
   c.gone = () => { io.unobserve(c.el); dropShot(c); };
@@ -267,7 +277,7 @@ function updateCard(c, inst) {
   const address = inst.adb_address || null;
   c.adbTag.hidden = c.adbList.hidden = !address;
   setText(c.adb, address);
-  attr(c.adbTag, 'title', address && address.slice(address.lastIndexOf(':') + 1));
+  attr(c.adbTag, 'title', address);
   const copyLabel = address && t('复制 ADB 地址 {adb_address}', { adb_address: address });
   attr(c.adbTag, 'aria-label', copyLabel);
   attr(c.copy, 'aria-label', copyLabel);
@@ -284,6 +294,8 @@ function updateCard(c, inst) {
   }
   c.smark.hidden = !inst.play_store;
   c.kmark.hidden = !inst.kernelsu;
+
+  c.phTile.replaceChildren((v.key === 'offline' || v.key === 'error') ? icon('power') : c.phNum);
 
   if (!live) {
     dropShot(c);
@@ -332,6 +344,10 @@ function updateCard(c, inst) {
     attr(b, 'aria-busy', mode[0] === 'busy');
     attr(b, 'aria-disabled', mode[0] === 'busy' || mode[0] === 'blocked');
   }
+  const screenInteractive = live || mode[0] === 'start' || mode[0] === 'blocked';
+  attr(c.screen, 'tabindex', screenInteractive ? '0' : null);
+  attr(c.screen, 'aria-disabled', screenInteractive ? null : 'true');
+  attr(c.screen, 'aria-label', live ? t('打开「{name}」的画面', { name }) : mode[0] === 'blocked' ? t('打开组件') : mode[0] === 'start' ? t('开机') : null);
   if (live && !c.url) tick();
 }
 
@@ -367,6 +383,7 @@ function menuItems(c) {
   // no 带窗口开机 (开机 is with the window), no 重启 and no 显示 / 隐藏窗口: the manager never switches how an instance runs
   return [
     v.key === 'starting' && { label: t('关机'), icon: 'power', run: () => A.stop(i) },
+    v.key === 'online' && { label: t('关机'), icon: 'power', run: () => A.stop(i) },
     // create's setup: our own create job is cancelled, one of another process (CLI, AUTO-MAS) is ended by a normal
     // stop with explicit cancellation; either way it shuts down normally and reads create_failed (resumable)
     v.key === 'creating' ? { label: t('取消新建'), icon: 'x', run: () => (v.job && v.job.kind === 'create' ? A.cancelJob(v.job.id) : A.cancelCreate(i)) }
