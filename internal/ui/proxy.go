@@ -15,6 +15,7 @@ import (
 	"modavd/internal/appproxy"
 	"modavd/internal/emu"
 	"modavd/internal/errs"
+	"modavd/internal/jsonord"
 	"modavd/internal/report"
 )
 
@@ -24,13 +25,16 @@ import (
 // instance's state or setting changes.
 
 const (
-	proxyEvery     = 30 * time.Second
-	proxyCheckWait = 20 * time.Second
-	packagesWait   = 15 * time.Second
+	proxyEvery       = 30 * time.Second
+	proxyCheckWait   = 20 * time.Second
+	packagesWait     = 15 * time.Second
+	packagesSaveWait = 3 * time.Second
 	// gmsPackage is the one system app the dialog offers: Google sign-in in a game goes through it.
 	gmsPackage = "com.google.android.gms"
 	gmsName    = "Google Play 服务"
 )
+
+const proxyPackagesKey = "appProxyPackages"
 
 // proxyMark is how the per-app proxy of a running instance is doing, for its card and the dialog.
 type proxyMark struct {
@@ -394,6 +398,89 @@ func notRunning(i int) error {
 	return errs.Newf(errs.Busy, "实例 %d 没有开机", i).WithAdvice("开机后才能列出装了哪些应用；没开机时可以手填包名")
 }
 
+func proxyPackagesValue(pkgs []appPackage) *jsonord.Value {
+	items := make([]*jsonord.Value, 0, len(pkgs))
+	for _, p := range pkgs {
+		o := jsonord.NewObject()
+		o.Obj().Set("package", jsonord.NewString(p.Package))
+		o.Obj().Set("name", jsonord.NewString(p.Name))
+		o.Obj().Set("uid", jsonord.NewInt(int64(p.UID)))
+		o.Obj().Set("system", jsonord.NewBool(p.System))
+		items = append(items, o)
+	}
+	return jsonord.NewArray(items...)
+}
+
+// savedProxyPackages reads the last complete guest package list. A present empty array is a valid observation of a
+// guest with no matching packages, so the bool distinguishes it from an instance that has never been observed.
+func (s *server) savedProxyPackages(i int) ([]appPackage, bool) {
+	items := s.root.InstanceMeta(i).Get(proxyPackagesKey).Items()
+	if items == nil {
+		return nil, false
+	}
+	pkgs := make([]appPackage, 0, len(items))
+	for _, item := range items {
+		o := item.Obj()
+		if o == nil {
+			return nil, false
+		}
+		name, nameOK := o.Get("package").Str()
+		uid, uidOK := o.Get("uid").Int()
+		system, systemOK := o.Get("system").BoolVal()
+		if !nameOK || !uidOK || !systemOK || !appproxy.ValidPackage(name) || uid < 0 || uid > int64(^uint32(0)) {
+			return nil, false
+		}
+		display, _ := o.Get("name").Str()
+		pkgs = append(pkgs, appPackage{Package: name, Name: display, UID: int(uid), System: system})
+	}
+	return pkgs, true
+}
+
+func (s *server) persistProxyPackages(ctx context.Context, i int, pkgs []appPackage) error {
+	return s.root.EditInstanceMetaContext(ctx, i, func(meta *jsonord.Obj) error {
+		meta.Set(proxyPackagesKey, proxyPackagesValue(pkgs))
+		return nil
+	})
+}
+
+// saveProxyPackages is deliberately best effort. It is called beside lifecycle work, and a guest or metadata
+// failure must never turn a successful boot, shutdown or dialog request into an error.
+func (s *server) saveProxyPackages(ctx context.Context, b backend, i int, timeout time.Duration) {
+	res, err := b.Shell(ctx, i, packagesCmd, timeout)
+	if err != nil {
+		s.log.Debugf("实例 %d 记应用名单时读不到客体: %v", i, err)
+		return
+	}
+	pkgs, ok := parsePackages(res.Output)
+	if !ok {
+		s.log.Debugf("实例 %d 记应用名单时客体输出不完整", i)
+		return
+	}
+	writeCtx, cancel := context.WithTimeout(ctx, packagesSaveWait)
+	defer cancel()
+	if err := s.persistProxyPackages(writeCtx, i, pkgs); err != nil {
+		s.log.Debugf("实例 %d 记应用名单失败: %v", i, err)
+	}
+}
+
+func (s *server) saveProxyPackagesAsync(b backend, i int, timeout time.Duration) {
+	go func() {
+		ctx, cancel := context.WithTimeout(s.ctx, timeout)
+		defer cancel()
+		s.saveProxyPackages(ctx, b, i, timeout)
+	}()
+}
+
+func (s *server) persistProxyPackagesAsync(i int, pkgs []appPackage) {
+	go func() {
+		ctx, cancel := context.WithTimeout(s.ctx, packagesSaveWait)
+		defer cancel()
+		if err := s.persistProxyPackages(ctx, i, pkgs); err != nil {
+			s.log.Debugf("实例 %d 记应用名单失败: %v", i, err)
+		}
+	}()
+}
+
 // handleProxyPackages is GET /api/instances/{i}/packages: the apps the dialog lists, from the running guest.
 func (s *server) handleProxyPackages(w http.ResponseWriter, r *http.Request) {
 	i, ok := pathIndex(w, r)
@@ -402,12 +489,24 @@ func (s *server) handleProxyPackages(w http.ResponseWriter, r *http.Request) {
 	}
 	// A recent list that says it is not booted saves an adb call (pm needs Android up anyway).
 	if in, ok := s.hub.cachedInstance(i, statusMaxAge); ok && !in.Booted {
+		if pkgs, found := s.savedProxyPackages(i); found {
+			writeJSON(w, http.StatusOK, struct {
+				Packages []appPackage `json:"packages"`
+			}{pkgs})
+			return
+		}
 		writeError(w, notRunning(i))
 		return
 	}
 	res, err := s.mgr.Shell(r.Context(), i, packagesCmd, packagesWait)
 	if err != nil {
 		if errs.CodeOf(err) == errs.Unsupported { // emu: not running
+			if pkgs, found := s.savedProxyPackages(i); found {
+				writeJSON(w, http.StatusOK, struct {
+					Packages []appPackage `json:"packages"`
+				}{pkgs})
+				return
+			}
 			err = notRunning(i)
 		}
 		writeError(w, err)
@@ -418,6 +517,7 @@ func (s *server) handleProxyPackages(w http.ResponseWriter, r *http.Request) {
 		writeError(w, errs.Newf(errs.Internal, "列不出实例 %d 装的应用：%s", i, orText(clip(strings.TrimSpace(res.Output), 300), "没有输出")))
 		return
 	}
+	s.persistProxyPackagesAsync(i, pkgs)
 	writeJSON(w, http.StatusOK, struct {
 		Packages []appPackage `json:"packages"`
 	}{pkgs})

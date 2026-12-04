@@ -58,7 +58,7 @@ export function openProxy(i) {
   let v = null; // the setting as loaded / saved
   let apps = []; // the list being edited, in its order
   let extra = []; // every name listed or typed in this dialog: an unticked one stays, to tick again
-  let pkgs = null; // the guest's apps (GET packages), null until listed
+  let pkgs = null; // the guest's apps or the last saved snapshot (GET packages), null until listed
   let pkgErr = null;
   let pkgFor = ''; // started_at of the boot pkgs came from
   let stateSig = '';
@@ -248,16 +248,21 @@ export function openProxy(i) {
   }
 
   // the guest's apps: once per boot, when it runs
-  async function loadPackages(inst) {
-    pkgFor = inst.started_at || 'on';
+  async function loadPackages(inst, up) {
+    pkgFor = up ? (inst.started_at || 'on') : 'off';
     pkgErr = null;
     setText(listNote, t('正在读实例里装的应用…'));
     try {
       const r = await api.get(`/api/instances/${i}/packages`);
       pkgs = r.packages;
     } catch (e) {
-      pkgErr = e;
-      pkgFor = '';
+      // An offline instance with no saved snapshot keeps the original empty-list guidance.
+      if (up || e.code !== 'busy') {
+        pkgErr = e;
+        pkgFor = '';
+      } else {
+        pkgs = null;
+      }
     }
     render();
   }
@@ -267,8 +272,8 @@ export function openProxy(i) {
     const inst = instance(i);
     if (!inst) { ctl.close(); return; }
     const up = inst.status === 'online';
-    if (up && pkgFor !== (inst.started_at || 'on') && !pkgErr) loadPackages(inst);
-    if (!up) { pkgs = null; pkgFor = ''; pkgErr = null; }
+    const wanted = up ? (inst.started_at || 'on') : 'off';
+    if (pkgFor !== wanted && !pkgErr) loadPackages(inst, up);
     setText(listNote, pkgErr ? t('列不出实例里装的应用：{message}。可以手填包名。', { message: pkgErr.message })
       : !up ? t('实例没开：开机后这里会列出装了哪些应用；现在可以手填包名。')
         : pkgs ? t('打勾的应用走代理；「没装」的装上就生效。') : t('正在读实例里装的应用…'));

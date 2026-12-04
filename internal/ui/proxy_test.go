@@ -243,6 +243,20 @@ func TestProxyPackages(t *testing.T) {
 		h.f.shells[len(h.f.shells)-1] != packagesCmd {
 		t.Fatalf("packages %+v, shell %q", got.Packages, h.f.shells)
 	}
+	// A successful online read is persisted without delaying the dialog response.
+	deadline := time.Now().Add(time.Second)
+	for {
+		if saved, ok := h.s.savedProxyPackages(3); ok {
+			if !slices.Equal(saved, got.Packages) {
+				t.Fatalf("saved packages %+v, want %+v", saved, got.Packages)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("online package list was not persisted")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 
 	// pm not answering: 500 with what it said
 	h.f.mu.Lock()
@@ -251,12 +265,19 @@ func TestProxyPackages(t *testing.T) {
 	if e := expectError(t, h.do("GET", "/api/instances/3/packages", nil), 500, errs.Internal); !strings.Contains(e.Message, "Can't find service") {
 		t.Fatalf("pm failed: %+v", e)
 	}
-	// emu says it does not run (no recent list): the same 409
+	// emu says it does not run after the list went stale: the saved snapshot is returned.
 	h.f.mu.Lock()
 	h.f.shellErr = errs.New(errs.Unsupported, "ModAVD 实例 3 没有在运行")
 	h.f.mu.Unlock()
+	h.f.put(3, emu.StatusOffline)
 	h.s.hub.dropCached()
-	expectError(t, h.do("GET", "/api/instances/3/packages", nil), 409, errs.Busy)
+	got = struct {
+		Packages []appPackage `json:"packages"`
+	}{}
+	expect(t, h.do("GET", "/api/instances/3/packages", nil), 200, &got)
+	if !slices.Equal(got.Packages, []appPackage{{"com.hypergryph.arknights", "明日方舟（官服）", 10123, false}, {"com.example.tool", "", 10150, false}, {gmsPackage, gmsName, 10120, true}}) {
+		t.Fatalf("saved response %+v", got.Packages)
+	}
 }
 
 // TestProxyMarks: the cards' marks follow the guests of the running instances that have it on, and go with them.
