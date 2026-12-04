@@ -285,7 +285,9 @@ function updateCard(c, inst) {
   c.smark.hidden = !inst.play_store;
   c.kmark.hidden = !inst.kernelsu;
 
-  if (!live) {
+  // Android may leave the last frame visible for a while after the shutdown request. Once the card is in 关机中,
+  // show the stable power placeholder instead of presenting that frame as current.
+  if (!live || v.key === 'stopping') {
     dropShot(c);
     c.fail = 0;
     c.next = 0;
@@ -294,7 +296,7 @@ function updateCard(c, inst) {
   const store = STORE_JOB[v.kind];
   const busy = v.key === 'starting' || v.key === 'stopping' || v.key === 'creating' || v.kind === 'import-game' || v.kind === 'install' || v.kind === 'disk-trim' || v.kind === 'disk-compact' || v.kind === 'clone' || !!store;
   c.el.classList.toggle('is-busy', busy);
-  c.screen.classList.toggle('has-shot', live && !!c.url);
+  c.screen.classList.toggle('has-shot', live && v.key !== 'stopping' && !!c.url);
   c.screen.classList.toggle('busy', busy);
   setText(c.phText, v.key === 'error' ? t('上次开机没有成功') : v.key === 'createfail' ? t('新建时的初始化没做完') : live ? t('正在取画面…') : t('未开机'));
   if (busy) {
@@ -332,7 +334,7 @@ function updateCard(c, inst) {
     attr(b, 'aria-busy', mode[0] === 'busy');
     attr(b, 'aria-disabled', mode[0] === 'busy' || mode[0] === 'blocked');
   }
-  if (live && !c.url) tick();
+  if (live && v.key !== 'stopping' && !c.url) tick();
 }
 
 // What the 开机失败 / 新建失败 label says and opens: the reason and the advice (its hover text), and where 问题反馈
@@ -441,13 +443,16 @@ function glesItem(inst, i, held) {
 const SHOT_EVERY_SHM = 1000;
 const SHOT_EVERY_SHM_UNFOCUSED = 2500;
 const SHOT_EVERY_ADB = 5000;
+// A shutting-down card is still 'online' but shows no frame: the backend keeps answering until the guest is gone.
+const shotAllowed = (c) => !!c.inst && c.inst.status === 'online' && viewState(c.inst).key !== 'stopping';
+
 function tick() {
   if (view !== 'card') return;
   if (document.visibilityState !== 'visible' || document.querySelector('dialog[open]')) return;
   const focused = document.hasFocus();
   const now = Date.now();
   for (const c of cards.values()) {
-    if (!c.inst || c.inst.status !== 'online' || c.inflight || !c.visible) continue;
+    if (!shotAllowed(c) || c.inflight || !c.visible) continue;
     if (c.hold && c.hold === S.list) continue;
     if (!focused && !c.shm) continue;
     let due = c.next;
@@ -477,7 +482,7 @@ async function shoot(c) {
     im.src = url;
     await im.decode();
     ok = true;
-    if (c.inst.status !== 'online' || !c.el.isConnected) return;
+    if (!shotAllowed(c) || !c.el.isConnected) return;
     const old = c.url;
     c.img.classList.toggle('portrait', im.naturalHeight > im.naturalWidth);
     c.img.src = c.url = url;
