@@ -37,10 +37,7 @@ type backend interface {
 	Check(ctx context.Context, opt emu.CheckOptions) (*emu.CheckResult, error)
 	Shell(ctx context.Context, i int, command string, timeout time.Duration) (*emu.ShellResult, error)
 	InstallAPK(ctx context.Context, i int, apkPath string) (*emu.InstallResult, error)
-	// DiskTrim / DiskInfo / DiskCompact are the data-disk reclaim (modavd disk): trim needs the instance booted,
-	// info works either way, compact needs it shut down.
-	DiskTrim(ctx context.Context, i int) (*emu.DiskTrimResult, error)
-	DiskInfo(ctx context.Context, i int) (*emu.DiskInfoResult, error)
+	// DiskCompact rewrites the data disk of a stopped instance.
 	DiskCompact(ctx context.Context, i int) (*emu.DiskCompactResult, error)
 	// PlayStore is `modavd playstore <i> <action>`; PlayStoreCheck what it refuses before touching the instance (no
 	// bridge, the root has not got the files ...), quick enough for a request.

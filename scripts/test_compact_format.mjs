@@ -29,7 +29,7 @@ test('compact text distinguishes skip from rewrite', () => {
   assert.match(text, /占用 4 KB/);
 });
 
-test('trim, fallback info, growth and skipped notifications coexist', async () => {
+test('compact notifications: growth, skip, and a stale snapshot does not reopen a done job', async () => {
   const notices = [];
   const S = { jobs: new Map(), watch: new Set(), logs: [] };
   const scope = { ...i18n, ...fmt, S, instance: () => null, update() {}, toast: (r) => notices.push(r) };
@@ -39,24 +39,17 @@ test('trim, fallback info, growth and skipped notifications coexist', async () =
     scope.accept({ id, index: 2, kind, state: 'done', result });
     return notices.at(-1);
   };
-  const trim = send('trim', 'disk-trim', { discard_max_bytes: 2 ** 30 });
-  assert.match(trim.title, /已触发/);
-  assert.doesNotMatch(trim.title, /已回收|已完成/);
-  assert.match(trim.text, /不等待安卓回收完成/);
-  const info = send('info', 'disk-info', { logical_bytes: 64 * 2 ** 20, warnings: ['正在整理磁盘'] });
-  assert.match(info.text, /正在整理磁盘/);
-  assert.doesNotMatch(info.text, /宿主占用|开机时/);
   const growth = send('growth', 'disk-compact', { before_on_disk_bytes: 32 * 2 ** 20, after_on_disk_bytes: 33 * 2 ** 20, on_disk_delta_bytes: 2 ** 20, freed_bytes: 0 });
   assert.match(growth.text, /增加 1 MB/);
   assert.doesNotMatch(growth.text, /省下|释放/);
   const skip = send('skip', 'disk-compact', { before_on_disk_bytes: 4096, skipped: true, reclaim_threshold_bytes: 16 * 2 ** 20 });
   assert.match(skip.title, /已跳过磁盘重写/);
   assert.match(skip.text, /已跳过重写/);
-  assert.equal(notices.length, 4);
-  // An old progress snapshot must not replace a completed trim request.
-  scope.accept({ id: 'trim', kind: 'disk-trim', state: 'running' });
-  assert.equal(S.jobs.get('trim').state, 'done');
-  assert.equal(notices.length, 4);
+  assert.equal(notices.length, 2);
+  // An old progress snapshot must not replace a completed job.
+  scope.accept({ id: 'growth', kind: 'disk-compact', state: 'running' });
+  assert.equal(S.jobs.get('growth').state, 'done');
+  assert.equal(notices.length, 2);
 });
 
 test('最近任务 shows the name the user gave, never mas_N; the file name and the number are the hover text', async () => {
@@ -86,27 +79,20 @@ test('最近任务 shows the name the user gave, never mas_N; the file name and 
   for (const r of [named, plain, gone, rootJob]) assert.doesNotMatch(JSON.stringify(r.title.kids), /mas_/);
 });
 
-test('activity keeps trim request timing and compact cancellation distinct', async () => {
+test('activity shows compact cancellation while running and the result when done', async () => {
   const element = () => ({ hidden: false, style: {}, classList: { toggle() {} }, replaceChildren() {} });
   const row = () => Object.fromEntries(['title', 'meta', 'pill', 'prog', 'acts', 'cancel', 'cancelHint', 'why', 'err', 'warn', 'res', 'det', 'sum', 'msg', 'pctEl', 'bar', 'fill'].map((k) => [k, element()]));
   const scope = { ...i18n, ...fmt, S: { logs: [] }, instance: () => null, setText: (el, text) => { el.text = text; }, attr() {}, h: element, icon: element };
   vm.runInNewContext(moduleBody(await read('panels.js')) + '\nglobalThis.render = updateJob;', scope);
   const r = row();
   const common = { id: 'one', index: 2, created_at: '2026-11-05T00:00:00Z', finished_at: '2026-11-05T00:00:02Z' };
-  scope.render(r, { ...common, kind: 'disk-trim', state: 'running', finished_at: undefined });
-  assert.equal(r.pill.text, '进行中');
-  assert.match(r.meta.text, /已进行/);
-  assert.doesNotMatch(r.meta.text, /触发请求用时/);
-  scope.render(r, { ...common, kind: 'disk-trim', state: 'done', result: {} });
-  assert.equal(r.pill.text, '已触发');
-  assert.match(r.meta.text, /触发请求用时/);
-  assert.match(r.res.text, /不等待安卓回收完成/);
-  scope.render(r, { ...common, kind: 'disk-compact', state: 'running', progress: { done: 1, total: 10 } });
+  scope.render(r, { ...common, kind: 'disk-compact', state: 'running', finished_at: undefined, progress: { done: 1, total: 10 } });
   assert.equal(r.acts.hidden, false);
   assert.equal(r.cancel.text, '取消整理');
-  assert.doesNotMatch(r.meta.text, /触发请求/);
+  assert.match(r.meta.text, /已进行/);
   scope.render(r, { ...common, kind: 'disk-compact', state: 'done', result: { before_on_disk_bytes: 2 ** 54, after_on_disk_bytes: 2 ** 54, on_disk_delta_bytes: 1, freed_bytes: 0 } });
   assert.match(r.res.text, /增加 1 B/);
   assert.equal(r.acts.hidden, true);
   assert.equal(r.pill.text, '完成');
+  assert.match(r.meta.text, /用时/);
 });
