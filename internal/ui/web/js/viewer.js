@@ -1,4 +1,4 @@
-// 画面 viewer (about 2 frames a second, click = tap) and the log viewer.
+// 画面 viewer (click = tap) and the log viewer.
 
 import { t } from './i18n.js';
 import { h, icon, btn, setText, attr } from './dom.js';
@@ -10,8 +10,6 @@ import * as A from './actions.js';
 import { displayTap } from './display.js';
 import { createBootScreen } from './bootview.js';
 import { openComponents } from './panels.js';
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function openViewer(i) {
   const inst = instance(i);
@@ -29,11 +27,15 @@ export function openViewer(i) {
   const frame = h('div', { class: 'viewer-frame off', role: 'group', 'aria-label': t('「{name}」的画面', { name: label(inst) }) }, img, ph, boot.el);
   const dot = h('span', { class: 'live-dot off' });
   const status = h('span');
+  const adjustable = S.info?.live_screenshots !== false;
+  const fps = h('input', { type: 'range', min: '2', max: '30', value: '15', 'aria-label': t('目标帧率') });
+  const target = h('span', { text: t('目标 {fps} 帧/秒', { fps: fps.value }) });
   const keys = [['back', t('返回')], ['home', t('主页')], ['recents', t('最近任务')]].map(([k, name]) =>
     btn('btn btn-secondary btn-sm', [icon(k), name], () => { if (!frame.classList.contains('off')) A.input(i, { type: 'key', key: k }); }));
   const ctl = openDialog({
     title: t('「{name}」的画面', { name: label(inst) }), sub: t('点按画面即在模拟器上点按 · Esc 关闭'), cls: 'dlg-viewer', light: true,
-    tools: h('div', { class: 'viewer-tools' }, h('span', { class: 'viewer-status' }, dot, status), h('div', { class: 'navkeys' }, keys)),
+    tools: h('div', { class: 'viewer-tools' }, h('span', { class: 'viewer-status' }, dot, status),
+      adjustable && h('label', { class: 'viewer-rate' }, fps, target), h('div', { class: 'navkeys' }, keys)),
     body: h('div', { class: 'dlg-body' }, frame),
   });
   frame.setAttribute('aria-describedby', ctl.subEl.id);
@@ -41,6 +43,9 @@ export function openViewer(i) {
   let alive = true;
   let url = null;
   let state = '';
+  let timer, pending, frameID = '', fail = 0;
+  let sampleStart = performance.now(), frames = 0, actual = 0;
+  const resetRate = () => { sampleStart = performance.now(); frames = actual = 0; };
   // s: live | wait | off | boot | error
   const setState = (s, text = '', sub = '') => {
     const blocked = s === 'off' && rootBlocked();
@@ -53,7 +58,10 @@ export function openViewer(i) {
     frame.classList.toggle('booting', s === 'boot');
     img.hidden = !live;
     dot.classList.toggle('off', !live);
-    setText(status, live ? t('实时 · 约 2 帧/秒') : s === 'wait' ? t('正在取画面…') : t('没有画面'));
+    if (!live) {
+      resetRate();
+      setText(status, s === 'wait' ? t('正在取画面…') : t('没有画面'));
+    }
     for (const b of keys) attr(b, 'aria-disabled', !live || null);
     phLead.replaceChildren(s === 'wait' || s === 'boot' ? h('span', { class: 'spin' }) : s === 'error' ? icon('alert') : '');
     setText(phMsg, text);
@@ -65,47 +73,83 @@ export function openViewer(i) {
   const OFF = t('实例没有开机');
   setState('wait', t('正在取画面…'));
 
-  (async () => {
-    let fail = 0;
-    while (alive) {
-      const t0 = performance.now();
-      let wait = 500;
-      const cur = instance(i);
-      if (!cur) { setState('off', t('这台实例已经不在了')); break; }
-      if (cur.status === 'starting' || S.pending[i] === 'start') { setState('boot', t('正在开机，开好后这里会显示画面')); boot.update(cur); }
-      else if (cur.status !== 'online') setState('off', OFF, t('开机后这里会显示实时画面'));
-      else if (document.visibilityState === 'visible') {
-        let u = null;
-        try {
-          const res = await api.get(`/api/instances/${i}/screenshot`, { raw: true, signal: AbortSignal.timeout(8000) });
-          u = URL.createObjectURL(await res.blob());
-          const im = new Image();
-          im.src = u;
-          await im.decode();
-          fail = 0;
-          if (alive) {
-            img.src = u;
-            if (url) URL.revokeObjectURL(url);
-            url = u;
-            u = null;
-            setState('live');
-          }
-        } catch (e) {
-          if (e.status === 409) setState('off', OFF, t('开机后这里会显示实时画面'));
-          else {
-            fail++;
-            if (e.name === 'TimeoutError') setState('error', t('取画面超时'), t('模拟器可能卡住了，过一会儿会再试'));
-            else setState('error', e.message || t('取不到画面'), e.advice);
-          }
-        }
-        if (u) URL.revokeObjectURL(u);
-        // every frame is an adb screencap: slower while the window is in the background, back off while it fails
-        if (!document.hasFocus()) wait = 2000;
-        if (fail) wait = Math.min(10000, 1000 * 2 ** fail);
-      }
-      await sleep(Math.max(150, wait - (performance.now() - t0)));
+  const schedule = (ms) => {
+    clearTimeout(timer);
+    if (alive && !pending && document.visibilityState === 'visible') timer = setTimeout(poll, ms);
+  };
+  async function poll() {
+    if (!alive || document.visibilityState !== 'visible') return;
+    const t0 = performance.now();
+    const cur = instance(i);
+    if (!cur) { setState('off', t('这台实例已经不在了')); return; }
+    if (cur.status === 'starting' || S.pending[i] === 'start') {
+      frameID = '';
+      setState('boot', t('正在开机，开好后这里会显示画面'));
+      boot.update(cur);
+      schedule(500);
+      return;
     }
-  })();
+    if (cur.status !== 'online') {
+      frameID = '';
+      setState('off', OFF, t('开机后这里会显示实时画面'));
+      schedule(500);
+      return;
+    }
+
+    pending = new AbortController();
+    const signal = AbortSignal.any([pending.signal, AbortSignal.timeout(8000)]);
+    let u;
+    try {
+      const query = adjustable ? `?after=${encodeURIComponent(frameID)}` : '';
+      const res = await api.get(`/api/instances/${i}/screenshot${query}`, { raw: true, signal });
+      if (res.status !== 204) {
+        u = URL.createObjectURL(await res.blob());
+        const im = new Image();
+        im.src = u;
+        await im.decode();
+        signal.throwIfAborted();
+        img.src = u;
+        if (url) URL.revokeObjectURL(url);
+        url = u;
+        u = null;
+        frameID = res.headers.get('X-Shot-Frame') || '';
+        frames++;
+      }
+      signal.throwIfAborted();
+      fail = 0;
+      setState('live');
+      const now = performance.now();
+      if (now - sampleStart >= 1000) {
+        actual = Math.round(frames * 1000 / (now - sampleStart));
+        sampleStart = now;
+        frames = 0;
+      }
+      setText(status, t('实际 {fps} 帧/秒', { fps: actual }));
+    } catch (e) {
+      if (!pending.signal.aborted) {
+        frameID = '';
+        fail++;
+        if (e.status === 409) setState('off', OFF, t('开机后这里会显示实时画面'));
+        else if (e.name === 'TimeoutError') setState('error', t('取画面超时'), t('模拟器可能卡住了，过一会儿会再试'));
+        else setState('error', t('取不到画面'), e.message === t('取不到画面') ? '' : e.message);
+      }
+    } finally {
+      if (u) URL.revokeObjectURL(u);
+      let wait = adjustable ? 1000 / Number(fps.value) : document.hasFocus() ? 500 : 2000;
+      if (fail) wait = Math.min(10000, 500 * 2 ** fail);
+      if (pending.signal.aborted) wait = 0;
+      pending = null;
+      schedule(Math.max(0, wait - (performance.now() - t0)));
+    }
+  }
+  const onVisibility = () => {
+    resetRate();
+    if (document.visibilityState !== 'visible') pending?.abort();
+    schedule(0);
+  };
+  document.addEventListener('visibilitychange', onVisibility);
+  fps.addEventListener('input', () => setText(target, t('目标 {fps} 帧/秒', { fps: fps.value })));
+  schedule(0);
 
   frame.addEventListener('click', (e) => {
     if (frame.classList.contains('off')) return;
@@ -127,7 +171,14 @@ export function openViewer(i) {
     attr(frame, 'aria-label', t('「{name}」的画面', { name: label(cur) }));
     attr(img, 'alt', t('{name} 的当前画面', { name: label(cur) }));
   });
-  ctl.onClose.push(() => { alive = false; un(); if (url) URL.revokeObjectURL(url); });
+  ctl.onClose.push(() => {
+    alive = false;
+    clearTimeout(timer);
+    pending?.abort();
+    document.removeEventListener('visibilitychange', onVisibility);
+    un();
+    if (url) URL.revokeObjectURL(url);
+  });
 }
 
 // ---- logs

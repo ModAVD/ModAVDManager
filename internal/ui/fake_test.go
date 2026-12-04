@@ -77,12 +77,8 @@ type fake struct {
 	toggles     []string
 	showHidden  int
 
-	shot        adb.Result
-	shotDelay   time.Duration
-	shotSerials []string // the serial of each capture
-	adbCalls    atomic.Int32
-	listCalls   atomic.Int32
-	checks      atomic.Int32
+	listCalls atomic.Int32
+	checks    atomic.Int32
 }
 
 type fakeInstall struct {
@@ -497,20 +493,8 @@ func (b fakeBackend) DiskCompact(ctx context.Context, i int) (*emu.DiskCompactRe
 		BeforeOnDiskBytes: 12 << 30, AfterOnDiskBytes: 10 << 30, FreedBytes: 2 << 30}, nil
 }
 
-func (b fakeBackend) AdbRun(ctx context.Context, opt adb.RunOptions, args ...string) adb.Result {
-	b.f.adbCalls.Add(1)
-	b.f.mu.Lock()
-	res, delay := b.f.shot, b.f.shotDelay
-	b.f.shotSerials = append(b.f.shotSerials, opt.Serial)
-	b.f.mu.Unlock()
-	if delay > 0 {
-		select {
-		case <-time.After(delay):
-		case <-ctx.Done():
-			return adb.Result{Code: -1, Out: "已取消"}
-		}
-	}
-	return res
+func (fakeBackend) AdbRun(context.Context, adb.RunOptions, ...string) adb.Result {
+	panic("Windows manager screenshots must use shared memory")
 }
 
 func (b fakeBackend) RootInfo() emu.RootInfo { return fakeRoot }

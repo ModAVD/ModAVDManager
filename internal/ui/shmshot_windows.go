@@ -19,9 +19,14 @@ import (
 // replacing the DLL.
 
 const (
-	mxFmtBGRA = 1
-	mxOK      = 0
+	sharedMemoryScreenshots = true
+	mxFmtBGRA               = 1
+	mxOK                    = 0
 )
+
+func (s *server) capturePlatformFrame(i int, e *shotEntry) ([]byte, string, error) {
+	return s.captureSharedFrame(i, e)
+}
 
 type mxOpenParams struct {
 	Size        uint32
@@ -101,7 +106,10 @@ func shmFrame(rootDir, serial string) (sharedFrame, error) {
 		buf := make([]byte, int(size))
 		switch r := call(buf, &info); r {
 		case mxOK:
-			return sharedFrame{pixels: buf, width: int(info.Width), height: int(info.Height), stride: int(info.Stride)}, nil
+			return sharedFrame{
+				pixels: buf, width: int(info.Width), height: int(info.Height), stride: int(info.Stride),
+				number: info.FrameNumber, timestamp: info.TimestampUs,
+			}, nil
 		case -5: // MODAVD_E_BUFFER: grew in between, probe again
 			continue
 		default:

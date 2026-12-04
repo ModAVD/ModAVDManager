@@ -11,13 +11,11 @@ import (
 	"sync"
 	"time"
 
-	"modavd/internal/adb"
 	"modavd/internal/emu"
 	"modavd/internal/errs"
 )
 
 const (
-	shotTimeout = 10 * time.Second
 	// shotReuse: a capture this young is served again; several views of one instance (list thumbnail, detail) then
 	// cost one screencap.
 	shotReuse = 300 * time.Millisecond
@@ -26,8 +24,6 @@ const (
 	inputTimeout = 10 * time.Second
 )
 
-var pngSignature = []byte("\x89PNG\r\n\x1a\n")
-
 // shotCache holds at most one capture in flight per instance and its last result.
 type shotCache struct {
 	mu sync.Mutex
@@ -35,12 +31,11 @@ type shotCache struct {
 }
 
 type shotEntry struct {
-	data   []byte
-	src    string // shotSourceShm or shotSourceAdb: where data came from
-	at     time.Time
-	flight *shotCall
-	// shmSkip: no shared-memory attempt before this time (the last one failed: library absent, sharing off, old emulator)
-	shmSkip          time.Time
+	data             []byte
+	id               string
+	at               time.Time
+	flight           *shotCall
+	failureLogged    time.Time
 	rotation         *shotRotation
 	rotationRetry    time.Time
 	rotationRevision uint64
@@ -49,17 +44,9 @@ type shotEntry struct {
 type shotCall struct {
 	done chan struct{}
 	data []byte
-	src  string
+	id   string
 	err  error
 }
-
-const (
-	// X-Shot-Source values: the page refreshes thumbnails of an unfocused window only when they come from shared memory.
-	shotSourceShm = "shm"
-	shotSourceAdb = "adb"
-	// shmRetry: how long after a failed shared-memory capture the instance goes straight to adb.
-	shmRetry = 20 * time.Second
-)
 
 func (c *shotCache) entry(i int) *shotEntry {
 	if c.by == nil {
@@ -87,29 +74,36 @@ func (s *server) handleScreenshot(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	data, src, err := s.screenshot(r.Context(), i)
+	query := r.URL.Query()
+	data, id, err := s.screenshot(r.Context(), i, query.Has("after"))
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	h := w.Header()
-	h.Set("Content-Type", "image/png")
-	h.Set("X-Shot-Source", src)
 	h.Set("Cache-Control", "no-store")
+	if id != "" && id == query.Get("after") {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	h.Set("Content-Type", "image/png")
+	if id != "" {
+		h.Set("X-Shot-Frame", id)
+	}
 	h.Set("Content-Length", strconv.Itoa(len(data)))
 	w.WriteHeader(http.StatusOK)
 	w.Write(data)
 }
 
-// screenshot joins the capture in flight, reuses one younger than shotReuse, or starts one. The capture runs on the
-// server's context, so a viewer that goes away does not fail the others waiting for it.
-func (s *server) screenshot(ctx context.Context, i int) ([]byte, string, error) {
+// Live viewers sample a fresh frame. Thumbnails and input validation can reuse a recent one.
+// Both share captures in flight, which outlive any individual caller.
+func (s *server) screenshot(ctx context.Context, i int, live bool) ([]byte, string, error) {
 	s.shots.mu.Lock()
 	e := s.shots.entry(i)
-	if e.data != nil && time.Since(e.at) < shotReuse {
-		data, src := e.data, e.src
+	if !live && e.data != nil && time.Since(e.at) < shotReuse {
+		data, id := e.data, e.id
 		s.shots.mu.Unlock()
-		return data, src, nil
+		return data, id, nil
 	}
 	call := e.flight
 	if call == nil {
@@ -120,30 +114,27 @@ func (s *server) screenshot(ctx context.Context, i int) ([]byte, string, error) 
 	s.shots.mu.Unlock()
 	select {
 	case <-call.done:
-		return call.data, call.src, call.err
+		return call.data, call.id, call.err
 	case <-ctx.Done():
 		return nil, "", errs.Wrap(errs.Canceled, ctx.Err(), "已取消")
 	}
 }
 
 func (s *server) capture(i int, e *shotEntry, call *shotCall) {
-	ctx, cancel := context.WithTimeout(s.ctx, shotTimeout)
-	defer cancel()
 	s.shots.mu.Lock()
-	skip := time.Now().Before(e.shmSkip)
 	revision := e.rotationRevision
 	s.shots.mu.Unlock()
-	data, src, shmFailed, err := s.captureOnce(ctx, i, e, skip)
+	data, id, err := s.captureOnce(i, e)
 	s.shots.mu.Lock()
 	e.flight = nil
-	if shmFailed {
-		e.shmSkip = time.Now().Add(shmRetry)
-	}
-	if err == nil && (src != shotSourceShm || revision == e.rotationRevision) {
-		e.data, e.src, e.at = data, src, time.Now()
+	if err != nil {
+		e.data = nil
+	} else if revision == e.rotationRevision {
+		e.data, e.id, e.at = data, id, time.Now()
+		e.failureLogged = time.Time{}
 	}
 	s.shots.mu.Unlock()
-	call.data, call.src, call.err = data, src, err
+	call.data, call.id, call.err = data, id, err
 	close(call.done)
 }
 
@@ -152,38 +143,47 @@ func notBooted(i int) error {
 	return errs.Newf(errs.Busy, "实例 %d 没有开机", i).WithAdvice("开机后再看画面")
 }
 
-// captureOnce takes the frame from the emulator's shared memory when it can (unless skipShm), else from adb screencap.
-// shmFailed: the shared-memory attempt was made and failed, so the caller holds the next ones back for a while.
-func (s *server) captureOnce(ctx context.Context, i int, e *shotEntry, skipShm bool) (data []byte, src string, shmFailed bool, err error) {
-	// A recent list that says offline saves an adb call (which would also start the private adb server).
+func (s *server) captureOnce(i int, e *shotEntry) ([]byte, string, error) {
 	if in, ok := s.hub.cachedInstance(i, statusMaxAge); ok && !in.Running {
-		return nil, "", false, notBooted(i)
+		return nil, "", notBooted(i)
 	}
-	if !skipShm && s.frame != nil {
-		png, ferr := s.captureSharedFrame(i, e)
-		if ferr == nil {
-			return png, shotSourceShm, false, nil
-		}
-		shmFailed = true
-	}
-	data, err = s.captureAdb(ctx, i)
+	data, id, err := s.capturePlatformFrame(i, e)
 	if err == nil {
-		src = shotSourceAdb
+		return data, id, nil
 	}
-	return data, src, shmFailed, err
+	s.shots.mu.Lock()
+	logFailure := time.Since(e.failureLogged) >= 30*time.Second
+	if sharedMemoryScreenshots && logFailure {
+		e.failureLogged = time.Now()
+	}
+	s.shots.mu.Unlock()
+	if logFailure {
+		s.log.Warnf("实例 %d 共享内存截图失败: %v", i, err)
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, 6*time.Second)
+	defer cancel()
+	in, statusErr := s.instanceNow(ctx, i)
+	if statusErr != nil {
+		return nil, "", statusErr
+	}
+	if !in.Booted {
+		return nil, "", notBooted(i)
+	}
+	if !sharedMemoryScreenshots {
+		return nil, "", err
+	}
+	return nil, "", errs.New(errs.Internal, "取不到画面")
 }
 
 // captureSharedFrame reads the shared frame and turns it upright: by the guest's display rotation when the watcher
 // knows it, else by the instance's setting (fallbackShotRotation; never waiting for the watcher, never adb for it).
-// The watcher starts only once a shared frame was read: an instance without shared memory stays on adb screencap and
-// gets no adb shell for it. A rotation that changes while the frame is read is tried once more; capture does not keep
-// a frame whose rotation changed meanwhile.
-func (s *server) captureSharedFrame(i int, e *shotEntry) ([]byte, error) {
+// The watcher starts only after a shared frame is read. A rotation that changes during the read is tried once more.
+func (s *server) captureSharedFrame(i int, e *shotEntry) ([]byte, string, error) {
 	for attempt := 0; ; attempt++ {
 		before, knownBefore := s.currentShotRotation(e)
 		frame, err := s.frame(s.root.Dir, s.mgr.Serial(i))
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		rotation, known := s.shotRotationFor(i, e)
 		if known && (!knownBefore || before != rotation) && attempt == 0 {
@@ -193,36 +193,20 @@ func (s *server) captureSharedFrame(i int, e *shotEntry) ([]byte, error) {
 		if !known {
 			angle = s.fallbackShotRotation(i, frame)
 		}
-		return frame.png(angle)
-	}
-}
-
-func (s *server) captureAdb(ctx context.Context, i int) ([]byte, error) {
-	res := s.mgr.AdbRun(ctx, adb.RunOptions{Serial: s.mgr.Serial(i), Timeout: shotTimeout, Raw: true},
-		"exec-out", "screencap", "-p")
-	if res.Code == 0 && bytes.HasPrefix(res.Stdout, pngSignature) {
-		return res.Stdout, nil
-	}
-	if ctx.Err() != nil {
-		if s.ctx.Err() != nil {
-			return nil, errs.New(errs.Canceled, "管理器正在退出")
+		var id string
+		if frame.timestamp != 0 || frame.number != 0 {
+			id = fmt.Sprintf("%x-%x-%x", frame.timestamp, frame.number, angle)
+			s.shots.mu.Lock()
+			data := e.data
+			unchanged := data != nil && e.id == id
+			s.shots.mu.Unlock()
+			if unchanged {
+				return data, id, nil
+			}
 		}
-		return nil, errs.Newf(errs.Timeout, "实例 %d 截图超时（%.0f 秒）", i, shotTimeout.Seconds())
+		data, err := frame.png(angle)
+		return data, id, err
 	}
-	// Find out why: an instance that is not (or no longer) booted is the usual reason, and a 409 for it.
-	ictx, cancel := context.WithTimeout(s.ctx, 6*time.Second)
-	defer cancel()
-	info, err := s.mgr.Info(ictx, i)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Booted {
-		return nil, notBooted(i)
-	}
-	if res.Code != 0 {
-		return nil, errs.Newf(errs.Internal, "实例 %d 截图失败: %s", i, clip(res.Out, 300))
-	}
-	return nil, errs.Newf(errs.Internal, "实例 %d 截图的数据不是 PNG（%d 字节）", i, len(res.Stdout))
 }
 
 // clip keeps the first n bytes of s on a rune boundary.
@@ -306,7 +290,7 @@ func (s *server) handleInput(w http.ResponseWriter, r *http.Request) {
 	if body.Type == "tap" {
 		// Config describes the next boot. A running guest may still use the previous
 		// preset, so validate against its screenshot, shared with the viewer cache.
-		data, _, err := s.screenshot(r.Context(), i)
+		data, _, err := s.screenshot(r.Context(), i, false)
 		if err != nil {
 			writeError(w, err)
 			return

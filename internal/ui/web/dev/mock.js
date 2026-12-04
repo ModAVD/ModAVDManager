@@ -966,7 +966,7 @@ async function handle(url, init) {
   const p = url.pathname;
   let body = {};
   if (typeof init.body === 'string') { try { body = JSON.parse(init.body); } catch { return errResp('usage', '请求体不是 JSON'); } }
-  await sleep(p.endsWith('/screenshot') ? 40 : 80 + Math.random() * 120);
+  await sleep(p.endsWith('/screenshot') ? 8 : 80 + Math.random() * 120);
 
   if (p === '/api/locale') { // the page's language: the mock stays Chinese (messages {}); a PUT is remembered and echoed
     if (method === 'PUT' && ['auto', 'zh-CN', 'en'].includes(body.preference)) db.localePreference = body.preference;
@@ -1256,7 +1256,7 @@ async function handle(url, init) {
   if (act === 'screenshot') {
     window.__mockShots[i] = (window.__mockShots[i] || 0) + 1;
     if (inst.status !== 'online') return errResp('busy', `ModAVD 实例 ${i} 没有开机`);
-    if (db.shotfail) return errResp('internal', '截图失败：adb exec-out screencap 退出码 1', '');
+    if (db.shotfail || !inst.screencap.shm_ready) return errResp('internal', '取不到画面', '');
     const blob = await screenshot(inst);
     return new Response(blob, { status: 200, headers: { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' } });
   }

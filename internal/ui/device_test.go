@@ -4,10 +4,9 @@ package ui
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
-	"image"
-	"image/png"
 	"io"
 	"io/fs"
 	"mime/multipart"
@@ -17,11 +16,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
 
-	"modavd/internal/adb"
 	"modavd/internal/emu"
 	"modavd/internal/errs"
 	"modavd/internal/root"
@@ -51,11 +50,21 @@ func TestManagerBackendSerial(t *testing.T) {
 func TestScreenshot(t *testing.T) {
 	h := newHarness(t, nil)
 	h.f.put(3, emu.StatusOnline)
-	png := append(append([]byte{}, pngSignature...), []byte("IHDR rest of the image")...)
-	h.f.mu.Lock()
-	h.f.shot = adb.Result{Code: 0, Stdout: png}
-	h.f.shotDelay = 150 * time.Millisecond
-	h.f.mu.Unlock()
+	frame := sharedFrame{pixels: []byte{12, 34, 56, 0}, width: 1, height: 1, stride: 4}
+	want, err := frame.png(rotation0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	h.s.frame = func(_, serial string) (sharedFrame, error) {
+		if serial != "emulator-21030" {
+			return sharedFrame{}, errors.New("no frame for " + serial)
+		}
+		frame := frame
+		frame.number = uint32(calls.Add(1))
+		time.Sleep(150 * time.Millisecond)
+		return frame, nil
+	}
 
 	// five viewers at once share one capture
 	var wg sync.WaitGroup
@@ -73,60 +82,38 @@ func TestScreenshot(t *testing.T) {
 	}
 	wg.Wait()
 	for _, b := range bodies {
-		if !bytes.Equal(b, png) {
+		if !bytes.Equal(b, want) {
 			t.Fatalf("screenshot body %q", b)
 		}
 	}
-	if n := h.f.adbCalls.Load(); n != 1 {
+	if n := calls.Load(); n != 1 {
 		t.Fatalf("%d captures for five concurrent requests", n)
 	}
-	// the serial is the root's (portBase 21000 in the fake), never counted from 20000 here
-	h.f.mu.Lock()
-	serials := append([]string(nil), h.f.shotSerials...)
-	h.f.mu.Unlock()
-	if len(serials) != 1 || serials[0] != "emulator-21030" {
-		t.Fatalf("captured serials %q", serials)
+	// Cards reuse a recent capture. Live requests sample shared memory again immediately.
+	resp := h.do("GET", "/api/instances/3/screenshot", nil)
+	before := resp.Header.Get("X-Shot-Frame")
+	expect(t, resp, 200, nil)
+	resp = h.do("GET", "/api/instances/3/screenshot?after="+before, nil)
+	if id := resp.Header.Get("X-Shot-Frame"); id == "" || id == before || calls.Load() != 2 {
+		t.Fatalf("live screenshot: old ID=%q, new ID=%q, captures=%d", before, id, calls.Load())
 	}
-	// a capture younger than 300 ms is served again
-	expect(t, h.do("GET", "/api/instances/3/screenshot", nil), 200, nil)
-	if n := h.f.adbCalls.Load(); n != 1 {
-		t.Fatalf("fresh capture not reused (%d captures)", n)
-	}
-	time.Sleep(shotReuse + 50*time.Millisecond)
-	expect(t, h.do("GET", "/api/instances/3/screenshot", nil), 200, nil)
-	if n := h.f.adbCalls.Load(); n != 2 {
-		t.Fatalf("stale capture reused (%d captures)", n)
-	}
-
-	// adb output that is no PNG
-	h.f.mu.Lock()
-	h.f.shot = adb.Result{Code: 0, Stdout: []byte("/system/bin/sh: screencap: not found\r\n")}
-	h.f.shotDelay = 0
-	h.f.mu.Unlock()
-	time.Sleep(shotReuse + 50*time.Millisecond)
-	expectError(t, h.do("GET", "/api/instances/3/screenshot", nil), 500, errs.Internal)
-
-	// not booted: 409; unknown instance: 404
-	h.f.mu.Lock()
-	h.f.shot = adb.Result{Code: 1, Out: "error: device 'emulator-20040' not found"}
-	h.f.mu.Unlock()
+	expect(t, resp, 200, nil)
 	expectError(t, h.do("GET", "/api/instances/4/screenshot", nil), http.StatusConflict, errs.Busy)
 	expectError(t, h.do("GET", "/api/instances/8/screenshot", nil), http.StatusNotFound, errs.NotFound)
 }
 
-func displayPNG(t *testing.T, width, height int) []byte {
-	t.Helper()
-	var b bytes.Buffer
-	if err := png.Encode(&b, image.NewGray(image.Rect(0, 0, width, height))); err != nil {
-		t.Fatal(err)
+func setFrameSize(s *server, width, height int) {
+	frame := sharedFrame{pixels: make([]byte, width*height*4), width: width, height: height, stride: width * 4}
+	s.frame = func(string, string) (sharedFrame, error) { return frame, nil }
+	s.readDisplayRotation = func(_ context.Context, _ int, _ string, publish func(displayRotation)) {
+		publish(rotation0)
 	}
-	return b.Bytes()
 }
 
 func TestInputValidation(t *testing.T) {
 	h := newHarness(t, nil)
 	h.f.put(3, emu.StatusOnline)
-	h.f.shot = adb.Result{Code: 0, Stdout: displayPNG(t, 1280, 720)}
+	setFrameSize(h.s, 1280, 720)
 
 	ok := map[string]string{
 		`{"type":"tap","x":100,"y":200}`:      "input tap 100 200",
@@ -422,7 +409,7 @@ func TestInputUsesLiveDisplayAfterPresetChange(t *testing.T) {
 				in.Config.Width, in.Config.Height = 1920, 1080
 			}
 			h.f.instances[3] = in
-			h.f.shot = adb.Result{Code: 0, Stdout: displayPNG(t, dimensions[0], dimensions[1])}
+			setFrameSize(h.s, dimensions[0], dimensions[1])
 			h.f.mu.Unlock()
 			x, y := dimensions[0]-1, dimensions[1]-1
 			expect(t, h.do("POST", "/api/instances/3/input", fmt.Sprintf(`{"type":"tap","x":%d,"y":%d}`, x, y)), 200, nil)

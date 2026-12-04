@@ -26,10 +26,11 @@ func detached(r *http.Request) context.Context { return context.WithoutCancel(r.
 
 func (s *server) handleInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, struct {
-		Version  string       `json:"version"`
-		Protocol int          `json:"protocol"`
-		Root     emu.RootInfo `json:"root"`
-	}{buildinfo.Version, buildinfo.Protocol, s.mgr.RootInfo()})
+		Version         string       `json:"version"`
+		Protocol        int          `json:"protocol"`
+		Root            emu.RootInfo `json:"root"`
+		LiveScreenshots bool         `json:"live_screenshots"`
+	}{buildinfo.Version, buildinfo.Protocol, s.mgr.RootInfo(), sharedMemoryScreenshots})
 }
 
 func (s *server) handleList(w http.ResponseWriter, r *http.Request) {

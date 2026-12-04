@@ -11,23 +11,19 @@ import (
 	"testing"
 	"time"
 
-	"modavd/internal/adb"
 	"modavd/internal/avd"
 	"modavd/internal/emu"
+	"modavd/internal/errs"
 )
 
 func TestScreenshotSharedMemory(t *testing.T) {
 	h := newHarness(t, nil)
 	h.f.put(3, emu.StatusOnline)
-	frame := sharedFrame{pixels: []byte{12, 34, 56, 0}, width: 1, height: 1, stride: 4}
+	frame := sharedFrame{pixels: []byte{12, 34, 56, 0}, width: 1, height: 1, stride: 4, number: 1}
 	shm, err := frame.png(rotation0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	adbPNG := append(append([]byte{}, pngSignature...), []byte("from adb")...)
-	h.f.mu.Lock()
-	h.f.shot = adb.Result{Code: 0, Stdout: adbPNG}
-	h.f.mu.Unlock()
 
 	var calls atomic.Int32
 	var serial, dir atomic.Value
@@ -45,67 +41,37 @@ func TestScreenshotSharedMemory(t *testing.T) {
 		}
 		return frame, nil
 	}
-	get := func() (string, string) {
-		t.Helper()
-		resp := h.do("GET", "/api/instances/3/screenshot", nil)
-		defer resp.Body.Close()
-		if resp.StatusCode != 200 {
-			t.Fatalf("status %d", resp.StatusCode)
-		}
-		b, _ := io.ReadAll(resp.Body)
-		return string(b), resp.Header.Get("X-Shot-Source")
-	}
-
-	if body, src := get(); body != string(shm) || src != "shm" {
-		t.Fatalf("shared memory capture: %q from %q", body, src)
-	}
-	if n := h.f.adbCalls.Load(); n != 0 {
-		t.Fatalf("%d adb calls for a shared-memory frame", n)
+	resp := h.do("GET", "/api/instances/3/screenshot", nil)
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	id := resp.Header.Get("X-Shot-Frame")
+	if resp.StatusCode != 200 || id == "" || !bytes.Equal(body, shm) {
+		t.Fatalf("shared memory capture: status %d, frame %q", resp.StatusCode, id)
 	}
 	if serial.Load() != "emulator-21030" || dir.Load() != h.s.root.Dir {
 		t.Fatalf("asked for %v in %v", serial.Load(), dir.Load())
 	}
+	expect(t, h.do("GET", "/api/instances/3/screenshot?after="+id, nil), 204, nil)
 
-	// shared memory fails: adb answers, and the next capture does not even try shared memory
+	// A failed read returns an error. A later request can read shared memory again immediately.
 	fail.Store(true)
-	time.Sleep(shotReuse + 50*time.Millisecond)
-	if body, src := get(); body != string(adbPNG) || src != "adb" {
-		t.Fatalf("fallback: %q from %q", body, src)
-	}
+	expectError(t, h.do("GET", "/api/instances/3/screenshot?after="+id, nil), 500, errs.Internal)
 	tried := calls.Load()
-	time.Sleep(shotReuse + 50*time.Millisecond)
-	if _, src := get(); src != "adb" || calls.Load() != tried {
-		t.Fatalf("shared memory retried inside the hold-back (%d -> %d calls)", tried, calls.Load())
-	}
-
-	h.s.frame = func(string, string) (sharedFrame, error) { return sharedFrame{}, nil }
-	h.s.shots.forget(3)
-	if body, src := get(); body != string(adbPNG) || src != "adb" {
-		t.Fatalf("invalid frame: %q from %q", body, src)
-	}
-
-	// no library function at all: adb only
-	h.s.frame = nil
-	h.s.shots.forget(3)
-	if _, src := get(); src != "adb" {
-		t.Fatalf("source %q without frame function", src)
+	fail.Store(false)
+	expect(t, h.do("GET", "/api/instances/3/screenshot", nil), 200, nil)
+	if calls.Load() <= tried {
+		t.Fatal("shared memory was not retried")
 	}
 }
 
-// An instance without a shared frame (no extras library, sharing off) stays on adb screencap and gets no rotation
-// watcher: that is an adb shell in the guest, and a shell for nothing.
 func TestScreenshotWithoutSharedFrameStartsNoRotationWatcher(t *testing.T) {
 	h := newHarness(t, nil)
 	h.f.put(3, emu.StatusOnline)
-	adbPNG := append(append([]byte{}, pngSignature...), []byte("from adb")...)
-	h.f.mu.Lock()
-	h.f.shot = adb.Result{Code: 0, Stdout: adbPNG}
-	h.f.mu.Unlock()
 	var watchers atomic.Int32
 	h.s.readDisplayRotation = func(context.Context, int, string, func(displayRotation)) { watchers.Add(1) }
 	h.s.frame = func(string, string) (sharedFrame, error) { return sharedFrame{}, errors.New("sharing is off") }
 
-	if _, src, err := h.s.screenshot(t.Context(), 3); err != nil || src != shotSourceAdb {
+	if _, src, err := h.s.screenshot(t.Context(), 3, false); errs.CodeOf(err) != errs.Internal {
 		t.Fatalf("screenshot from %q: %v", src, err)
 	}
 	h.s.shots.mu.Lock()
@@ -157,13 +123,13 @@ func TestScreenshotReusesFirstFrameAndRetriesAfterRotation(t *testing.T) {
 	}
 
 	// the watcher has no rotation yet: the first frame does not wait for it
-	first, src, err := h.s.screenshot(t.Context(), 3)
-	if src != shotSourceShm || err != nil {
+	first, src, err := h.s.screenshot(t.Context(), 3, false)
+	if err != nil {
 		t.Fatalf("initial screenshot from %q: %v", src, err)
 	}
 	reads := readFrames.Load()
-	reused, src, err := h.s.screenshot(t.Context(), 3)
-	if src != shotSourceShm || err != nil || !bytes.Equal(first, reused) || readFrames.Load() != reads {
+	reused, src, err := h.s.screenshot(t.Context(), 3, false)
+	if err != nil || !bytes.Equal(first, reused) || readFrames.Load() != reads {
 		t.Fatalf("second request from %q, err=%v, read %d more raw frames", src, err, readFrames.Load()-reads)
 	}
 
@@ -185,13 +151,10 @@ func TestScreenshotReusesFirstFrameAndRetriesAfterRotation(t *testing.T) {
 	e.at = time.Time{}
 	h.s.shots.mu.Unlock()
 	rotateOnRead.Store(true)
-	got, src, err := h.s.screenshot(t.Context(), 3)
+	got, src, err := h.s.screenshot(t.Context(), 3, false)
 	want, encodeErr := after.png(rotation270)
-	if src != shotSourceShm || err != nil || encodeErr != nil || !bytes.Equal(got, want) {
+	if err != nil || encodeErr != nil || !bytes.Equal(got, want) {
 		t.Fatalf("expected a fresh rotated frame, got %q (screenshot error %v, encoding error %v)", src, err, encodeErr)
-	}
-	if n := h.f.adbCalls.Load(); n != 0 {
-		t.Fatalf("%d adb calls", n)
 	}
 }
 
@@ -217,8 +180,8 @@ func TestScreenshotUnknownRotationUsesInstanceSetting(t *testing.T) {
 
 	for i, angle := range map[int]displayRotation{3: rotation270, 4: rotation0} {
 		started := time.Now()
-		got, src, err := h.s.screenshot(t.Context(), i)
-		if err != nil || src != shotSourceShm {
+		got, src, err := h.s.screenshot(t.Context(), i, false)
+		if err != nil {
 			t.Fatalf("instance %d: %q, %v", i, src, err)
 		}
 		if waited := time.Since(started); waited > time.Second {
@@ -231,9 +194,6 @@ func TestScreenshotUnknownRotationUsesInstanceSetting(t *testing.T) {
 		if !bytes.Equal(got, want) {
 			t.Errorf("instance %d: frame not turned by rotation %d", i, angle)
 		}
-	}
-	if n := h.f.adbCalls.Load(); n != 0 {
-		t.Fatalf("%d adb calls while the rotation is unknown", n)
 	}
 	for deadline := time.Now().Add(5 * time.Second); watchers.Load() < 2; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
