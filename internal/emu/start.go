@@ -239,7 +239,7 @@ func (m *Manager) afterStartBridge(ctx context.Context, i int, opt StartOptions,
 	// running instance it adopted (someone may be playing on it: the install restarts adbd and boots it cold).
 	case bridge && res.Launched && m.bridgePending(ctx, i):
 		if opt.bridgeLocked {
-			res, err = m.installBridge(ctx, i, opt, res)
+			res, err = m.installBridge(ctx, i, opt, res, bridgeInstallRounds)
 		} else {
 			res, err = m.finishBridge(ctx, i, opt, res)
 		}
@@ -272,6 +272,14 @@ func (m *Manager) afterStartBridge(ctx context.Context, i int, opt StartOptions,
 			return nil, errs.Wrap(errs.As(err).Code, err, fmt.Sprintf("实例 %d 准备完以后带窗口开机失败: %v", i, err))
 		}
 		r.Warnings = append(append([]string{}, res.Warnings...), r.Warnings...)
+		// The orchestration owns the bridge lock. Retry on this fresh boot if the headless rounds left the
+		// bridge pending. A successful install may need one more windowed cold boot to load the payload.
+		if bridge && r.Launched && m.bridgePending(ctx, i) {
+			r, err = m.installBridge(ctx, i, opt, r, 1)
+			if err != nil {
+				return r, err
+			}
+		}
 		res = r
 	}
 	return res, nil

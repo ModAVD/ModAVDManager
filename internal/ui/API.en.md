@@ -17,7 +17,7 @@ An internal contract. The front end (`web/`) and the back end (`*.go`) are writt
 
 ## Errors
 
-HTTP 4xx / 5xx with the body `{"error":{"code":"…","message":"…","advice":"…","details":{…}}}`. `code` is an error code from `internal/errs`. `details` appears only when there is extra machine-readable information (currently only `boot_diag_dir`, the folder of the guest's state, when a boot fails; see the README). The `error` of a job (see below) has the same shape. Status codes:
+HTTP 4xx / 5xx with the body `{"error":{"code":"…","message":"…","advice":"…","details":{…}}}`. `code` is an error code from `internal/errs`. `details` carries extra machine-readable information when available, including `boot_diag_dir` for guest state saved after a failed boot and `overlay_backup_dir` for system overlays saved during offline installer recovery. Job errors use the same shape. The CLI's `bridge <i> recover-installer --json` also includes the optional `overlay_backup_dir` in its `BridgeResult` when recovery succeeds with a backup. Status codes:
 
 | code | HTTP |
 | --- | --- |

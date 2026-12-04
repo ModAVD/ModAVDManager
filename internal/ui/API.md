@@ -17,7 +17,7 @@
 
 ## 错误
 
-HTTP 4xx / 5xx，体为 `{"error":{"code":"…","message":"…","advice":"…","details":{…}}}`，`code` 是 `internal/errs` 的错误码；`details` 只在有额外的机读信息时出现（现在只有开机失败时客体现场的目录 `boot_diag_dir`，见 README）。任务（jobs）的 `error` 也一样。状态码：
+HTTP 4xx / 5xx，体为 `{"error":{"code":"…","message":"…","advice":"…","details":{…}}}`。`code` 是 `internal/errs` 的错误码。`details` 只在有额外的机读信息时出现，例如开机失败时的客体现场目录 `boot_diag_dir`，或应用安装器离线恢复已备份覆盖层时的 `overlay_backup_dir`。任务（jobs）的 `error` 使用相同结构。命令行 `bridge <i> recover-installer --json` 成功且有备份时，`BridgeResult` 也包含可选的 `overlay_backup_dir`。状态码：
 
 | code | HTTP |
 | --- | --- |
