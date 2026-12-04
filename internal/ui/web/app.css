@@ -582,8 +582,8 @@ button { -webkit-tap-highlight-color: transparent; }
   opacity: 0; transform: translateY(4px);
   transition: opacity .16s var(--ease), transform .16s var(--ease);
 }
-.peek:hover .ic, .peek:focus-visible .ic { opacity: 1; transform: none; }
-.peek:focus-visible { outline-offset: -3px; }
+.screen:hover .peek .ic, .screen:focus-visible .peek .ic { opacity: 1; transform: none; }
+.screen:focus-visible { outline-offset: -3px; }
 .screen.busy .peek .ic { display: none; }
 .screen[role="button"] { cursor: pointer; }
 .screen[aria-disabled="true"] { cursor: default; }

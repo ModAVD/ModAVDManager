@@ -159,7 +159,7 @@ function descendants(root) {
   return root.childNodes.flatMap(x => x instanceof Element ? [x, ...descendants(x)] : []);
 }
 
-async function settingsHarness({ diagnostics = true, running = true, get, patch, config, bossKeys = { supported: true, taken: [] }, checkTaken = () => false, requestAnimationFrame = () => {}, markOf = () => null, openProxy = () => {}, openViewer = () => {}, start = () => {}, stop = () => {} } = {}) {
+async function settingsHarness({ diagnostics = true, running = true, get, patch, config, bossKeys = { supported: true, taken: [] }, checkTaken = () => false, requestAnimationFrame = () => {}, markOf = () => null, openProxy = () => {}, openViewer = () => {}, start = () => {}, stop = () => {}, resumeCreate = () => {} } = {}) {
   const requests = [], dialogs = [], toasts = [], errors = [], activity = [];
   const noop = () => {};
   const h = (tag, props, ...kids) => {
@@ -219,7 +219,7 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
       showError: (el, error) => { el.textContent = error.message; el.hidden = false; errors.push(error); },
     },
     'ui.js': { openDialog, toast: value => toasts.push(value), openMenu: noop },
-    'actions.js': { copy: noop, openFolder: noop, stop, start, onJob: noop },
+    'actions.js': { copy: noop, openFolder: noop, stop, start, resumeCreate, onJob: noop },
     'proxy.js': { openProxy, markOf },
     'viewer.js': { openViewer, openLogs: noop },
     // where 问题反馈 is opened at: [job, inst] (a task id; an instance number for a 新建失败 with no task)
@@ -238,7 +238,7 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
       ? new vm.SyntheticModule(Object.keys(values), function() {
         for (const [key, value] of Object.entries(values)) this.setExport(key, value);
       }, { context })
-      : new vm.SourceTextModule(text + (name === 'cards.js' ? '\nexport { makeCard, updateCard };' : ''), { context });
+      : new vm.SourceTextModule(text + (name === 'cards.js' ? '\nexport { makeCard, updateCard, menuItems };' : ''), { context });
     cache.set(name, mod);
     return mod;
   }
@@ -273,6 +273,8 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
       cards.namespace.updateCard(c, inst);
       return c;
     },
+    cards: cards.namespace,
+    setView: v => cards.namespace.setView(v),
     patchCard: (c, inst) => cards.namespace.updateCard(c, inst),
   };
 }
@@ -899,6 +901,48 @@ test('list view keeps the power and screen controls wired to the card', async ()
   assert.ok(meta.childNodes.includes(c.more), 'the card view more button stays at the config line');
 });
 
+// A card's screen is the one button over the picture: a second button inside it would bubble its click to the screen
+// and open the viewer twice, so the hover glyph is decoration. The power button is hidden in the card view, so what it
+// did moves to the screen (开机, 重试初始化, 打开组件), the 更多 menu (关机, 重试初始化) and the screen's hover text.
+test('card screen: one button, decoration inside, and every hidden power action reachable', async () => {
+  const opened = [], started = [], resumed = [];
+  const h = await settingsHarness({ openViewer: i => opened.push(i), start: i => started.push(i), resumeCreate: i => resumed.push(i), running: false });
+  const c = h.makeCard({ ...h.inst, status: 'online', running: true });
+  assert.equal(c.peek.tagName, 'SPAN');
+  assert.notEqual(c.peek.tagName, 'BUTTON');
+  assert.equal(c.peek.getAttribute('aria-hidden'), 'true');
+  assert.equal(c.peek.getAttribute('aria-label'), null);
+  assert.equal((c.peek.events.get('click') || []).length, 0);
+  c.screen.dispatch('click');
+  assert.deepEqual(opened, [3], 'one click, one viewer');
+  // a failed create: the screen retries the setup
+  const f = h.makeCard({ ...h.inst, status: 'create_failed', running: false, initialized: false });
+  assert.equal(f.primary.dataset.mode, 'resume');
+  assert.equal(f.screen.getAttribute('tabindex'), '0');
+  assert.equal(f.screen.getAttribute('aria-label'), '重试初始化');
+  f.screen.dispatch('click');
+  assert.deepEqual(resumed, [3]);
+  assert.deepEqual(started, []);
+  // a stopped one starts, with the first start's line as the screen's hover text
+  const s = h.makeCard({ ...h.inst, status: 'offline', running: false, initialized: false });
+  assert.equal(s.screen.title, '首次开机会做初始化，约 1⁠–⁠2 分钟');
+  s.screen.dispatch('click');
+  assert.deepEqual(started, [3]);
+  h.patchCard(s, { ...h.inst, status: 'offline', running: false, initialized: true });
+  assert.equal(s.screen.title, null);
+  h.patchCard(s, { ...h.inst, status: 'online', running: true, initialized: false });
+  assert.equal(s.screen.title, null);
+  // the menu: 关机 for a running instance and 重试初始化 for a failed create in the card view, neither in the list view
+  const labels = inst => h.cards.menuItems({ i: 3, inst }).filter(Boolean).map(x => x.label);
+  const on = { index: 3, status: 'online', running: true }, bad = { index: 3, status: 'create_failed', running: false };
+  assert.ok(labels(on).includes('关机'));
+  assert.ok(labels(bad).includes('重试初始化'));
+  h.setView('list');
+  assert.ok(!labels(on).includes('关机'), 'the list view has the power button');
+  assert.ok(!labels(bad).includes('重试初始化'));
+  h.setView('card');
+  assert.ok(labels(on).includes('关机'));
+});
 test('every mark after the name is one letter or one icon, never a word', async () => {
   const h = await settingsHarness({ markOf: () => ({ tone: 'ok', text: 'x' }) });
   const c = h.makeCard({ ...h.inst, status: 'online', running: true, window: false, play_store: true, kernelsu: true });

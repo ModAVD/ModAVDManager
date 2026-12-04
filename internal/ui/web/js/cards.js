@@ -133,13 +133,15 @@ function makeCard(i) {
   c.progFill = h('i');
   c.progBar = h('div', { class: 'bar' }, c.progFill);
   // no live region here: a boot reports every 2.5 s; the toast at the end says how it went
-  c.peek = btn('peek', icon('screen'), view);
+  // decoration only: the screen itself is the button (a nested button would open the viewer twice)
+  c.peek = h('span', { class: 'peek', 'aria-hidden': 'true' }, icon('screen'));
   const activateScreen = () => {
     if (!c.inst) return;
     if (c.inst.status === 'online') return openViewer(i);
     const mode = c.primary.dataset.mode;
     if (mode === 'blocked') panels.openComponents();
     else if (mode === 'start') A.start(i);
+    else if (mode === 'resume') A.resumeCreate(i);
   };
   const screenKey = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activateScreen(); } };
   c.phNum = h('span', { class: 'ph-num', text: String(i) });
@@ -160,8 +162,8 @@ function makeCard(i) {
   //  - In the card view the marks sit at the right end of the title line (the name takes the rest of the width), where
   //    the status label is; when the label is shown the marks are right next to it, on its left. The list view keeps
   //    them after the name.
-  //  - The card view does not write 运行中 or 已关机: the screen (or the 未开机 placeholder) and the power button already
-  //    say it. The status label shows only for the states in between and the failed ones (开机中, 关机中, 新建中,
+  //  - The card view does not write 运行中 or 已关机: the screen (or the 未开机 placeholder) already says it.
+  //    The status label shows only for the states in between and the failed ones (开机中, 关机中, 新建中,
   //    开机失败, 新建失败); for the other two it stays in the DOM for screen readers only (.pill-quiet). The list view
   //    always shows it (it has a status column). 诊断模式 is on the name's hover text in the card view.
   //  - The card view is the title and one config line. A new state is another single-glyph block or a hover text, not a
@@ -169,7 +171,7 @@ function makeCard(i) {
   //  - There is no box under the card: nothing is added below the config line, so no state makes a card taller than
   //    another. The reason of a failure (开机失败, 新建失败) is the status label's hover text, and clicking the label
   //    opens 问题反馈 at that task; software rendering and a data disk that is nearly full are lines on the name's hover
-  //    text, the first start's setup (about 1–2 minutes) is a line on the 开机 button's hover text.
+  //    text, the first start's setup (about 1–2 minutes) is a line on the screen's hover text.
   //  - The cat head (pmark) is a single-glyph block too: an icon-only button that opens the 按应用走代理 dialog. It is
   //    the only mark that is clickable and the only one that can carry a state colour, and only when something is wrong:
   //    it looks like the other marks while the proxy works (tone ok) or has nothing to report yet (tone info), and takes
@@ -283,7 +285,6 @@ function updateCard(c, inst) {
   attr(c.copy, 'aria-label', copyLabel);
   attr(c.more, 'aria-label', t('更多操作：{name}', { name }));
   attr(c.view, 'aria-label', t('打开「{name}」的画面', { name }));
-  attr(c.peek, 'aria-label', t('打开「{name}」的画面', { name }));
   const pm = markOf(inst);
   c.pmark.hidden = !pm;
   if (pm) {
@@ -344,10 +345,12 @@ function updateCard(c, inst) {
     attr(b, 'aria-busy', mode[0] === 'busy');
     attr(b, 'aria-disabled', mode[0] === 'busy' || mode[0] === 'blocked');
   }
-  const screenInteractive = live || mode[0] === 'start' || mode[0] === 'blocked';
+  const screenInteractive = live || mode[0] === 'start' || mode[0] === 'blocked' || mode[0] === 'resume';
   attr(c.screen, 'tabindex', screenInteractive ? '0' : null);
   attr(c.screen, 'aria-disabled', screenInteractive ? null : 'true');
-  attr(c.screen, 'aria-label', live ? t('打开「{name}」的画面', { name }) : mode[0] === 'blocked' ? t('打开组件') : mode[0] === 'start' ? t('开机') : null);
+  attr(c.screen, 'aria-label', live ? t('打开「{name}」的画面', { name }) : mode[0] === 'blocked' ? t('打开组件') : mode[0] === 'start' ? t('开机') : mode[0] === 'resume' ? t('重试初始化') : null);
+  // the card view hides the power button: what its hover text says (why a start is not possible, the first start's setup) is the screen's
+  c.screen.title = mode[0] === 'start' || mode[0] === 'blocked' ? [mode[0] === 'blocked' && BLOCKED, first && FIRST_START].filter(Boolean).join('\n') || null : null;
   if (live && !c.url) tick();
 }
 
@@ -383,7 +386,9 @@ function menuItems(c) {
   // no 带窗口开机 (开机 is with the window), no 重启 and no 显示 / 隐藏窗口: the manager never switches how an instance runs
   return [
     v.key === 'starting' && { label: t('关机'), icon: 'power', run: () => A.stop(i) },
-    v.key === 'online' && { label: t('关机'), icon: 'power', run: () => A.stop(i) },
+    // the card view has no power button (the list view does): the screen starts, and shutting down is here
+    view !== 'list' && v.key === 'online' && { label: t('关机'), icon: 'power', run: () => A.stop(i) },
+    view !== 'list' && v.key === 'createfail' && { label: t('重试初始化'), icon: 'refresh', run: () => A.resumeCreate(i) },
     // create's setup: our own create job is cancelled, one of another process (CLI, AUTO-MAS) is ended by a normal
     // stop with explicit cancellation; either way it shuts down normally and reads create_failed (resumable)
     v.key === 'creating' ? { label: t('取消新建'), icon: 'x', run: () => (v.job && v.job.kind === 'create' ? A.cancelJob(v.job.id) : A.cancelCreate(i)) }
