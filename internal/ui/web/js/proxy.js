@@ -275,7 +275,7 @@ export function openProxy(i) {
     const wanted = up ? (inst.started_at || 'on') : 'off';
     if (pkgFor !== wanted && !pkgErr) loadPackages(inst, up);
     setText(listNote, pkgErr ? t('列不出实例里装的应用：{message}。可以手填包名。', { message: pkgErr.message })
-      : !up ? t('实例没开：开机后这里会列出装了哪些应用；现在可以手填包名。')
+      : !up && !pkgs ? t('实例没开：开机后这里会列出装了哪些应用；现在可以手填包名。')
         : pkgs ? t('打勾的应用走代理；「没装」的装上就生效。') : t('正在读实例里装的应用…'));
     renderApps();
     const s = stateOf(v, inst);

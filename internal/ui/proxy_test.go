@@ -3,8 +3,11 @@
 package ui
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +16,7 @@ import (
 	"modavd/internal/appproxy"
 	"modavd/internal/emu"
 	"modavd/internal/errs"
+	"modavd/internal/jsonord"
 )
 
 func TestMarkOf(t *testing.T) {
@@ -222,6 +226,7 @@ func TestProxyEndpoints(t *testing.T) {
 
 func TestProxyPackages(t *testing.T) {
 	h := newHarness(t, nil)
+	seedInstanceMeta(t, h, 3) // a snapshot is only recorded for an instance that exists
 	h.f.put(3, emu.StatusOnline)
 	expect(t, h.do("GET", "/api/instances", nil), 200, nil) // the list a request may use
 
@@ -330,5 +335,113 @@ func TestProxyMarksPace(t *testing.T) {
 	waitFor(st, "proxy", func(v marksEvent) bool { return len(v.Marks) == 1 && v.Marks[0].Tone == "err" })
 	if h.f.proxyCalls.Load() != asked+1 {
 		t.Fatalf("asked %d times after the change, want 1", h.f.proxyCalls.Load()-asked)
+	}
+}
+
+const proxyPkgOut = "package:com.example.tool uid:10150\n" + systemMarker + "\npackage:com.google.android.gms uid:10120\n"
+
+// seedInstanceMeta gives instances.<i> one key, as a created instance has.
+func seedInstanceMeta(t *testing.T, h *harness, i int) {
+	t.Helper()
+	if err := h.s.root.UpdateInstanceMeta(i, map[string]*jsonord.Value{"memoryMb": jsonord.NewInt(4096)}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func waitSavedPackages(t *testing.T, h *harness, i int) {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for {
+		if _, ok := h.s.savedProxyPackages(i); ok {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("package snapshot was not persisted")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A deleted instance's entry must not come back through a late snapshot write.
+func TestPersistProxyPackagesInstanceGone(t *testing.T) {
+	h := newHarness(t, nil)
+	if h.s.root.HasInstanceMeta(3) {
+		t.Fatal("fresh root already has instances.3")
+	}
+	err := h.s.persistProxyPackages(context.Background(), 3, []appPackage{{Package: "a.b", UID: 10100}})
+	if !errors.Is(err, errInstanceGone) {
+		t.Fatalf("err %v, want errInstanceGone", err)
+	}
+	if h.s.root.HasInstanceMeta(3) {
+		t.Fatal("persist recreated instances.3")
+	}
+	seedInstanceMeta(t, h, 3)
+	if err := h.s.persistProxyPackages(context.Background(), 3, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := h.s.savedProxyPackages(3); !ok {
+		t.Fatal("snapshot not saved for an existing instance")
+	}
+}
+
+// A normal stop reads and records the list before shutdown; a forced one does neither.
+func TestStopSavesProxyPackages(t *testing.T) {
+	h := newHarness(t, nil)
+	seedInstanceMeta(t, h, 3)
+	h.f.put(3, emu.StatusOnline)
+	h.f.mu.Lock()
+	h.f.shellOut = proxyPkgOut
+	h.f.mu.Unlock()
+
+	var forced jobView
+	expect(t, h.do("POST", "/api/instances/3/stop", `{"force":true}`), http.StatusAccepted, &forced)
+	h.waitJob(forced.ID, stateIs(stateDone))
+	h.f.mu.Lock()
+	n := len(h.f.shells)
+	h.f.mu.Unlock()
+	if _, ok := h.s.savedProxyPackages(3); ok || n != 0 {
+		t.Fatalf("forced stop read the guest (%d shells) or saved", n)
+	}
+
+	h.f.put(3, emu.StatusOnline)
+	var graceful jobView
+	expect(t, h.do("POST", "/api/instances/3/stop", `{}`), http.StatusAccepted, &graceful)
+	h.waitJob(graceful.ID, stateIs(stateDone))
+	saved, ok := h.s.savedProxyPackages(3)
+	if !ok || len(saved) != 2 || saved[0].Package != "com.example.tool" {
+		t.Fatalf("saved after graceful stop: %+v, %v", saved, ok)
+	}
+}
+
+// A successful boot refreshes the snapshot in the background.
+func TestStartSavesProxyPackages(t *testing.T) {
+	h := newHarness(t, nil)
+	seedInstanceMeta(t, h, 3)
+	h.f.mu.Lock()
+	h.f.shellOut = proxyPkgOut
+	h.f.mu.Unlock()
+	var start jobView
+	expect(t, h.do("POST", "/api/instances/3/start", nil), http.StatusAccepted, &start)
+	h.waitJob(start.ID, stateIs(stateDone))
+	waitSavedPackages(t, h, 3)
+}
+
+// The hub saying "not booted" answers from the snapshot without asking the guest.
+func TestProxyPackagesCachedOfflineNoShell(t *testing.T) {
+	h := newHarness(t, nil)
+	seedInstanceMeta(t, h, 4)
+	if err := h.s.persistProxyPackages(context.Background(), 4, []appPackage{{Package: "a.b", UID: 10100}}); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, h.do("GET", "/api/instances", nil), 200, nil) // fills the hub's cache: instance 4 is offline
+	var got struct {
+		Packages []appPackage `json:"packages"`
+	}
+	expect(t, h.do("GET", "/api/instances/4/packages", nil), 200, &got)
+	h.f.mu.Lock()
+	n := len(h.f.shells)
+	h.f.mu.Unlock()
+	if len(got.Packages) != 1 || got.Packages[0].Package != "a.b" || n != 0 {
+		t.Fatalf("packages %+v, shells %d", got.Packages, n)
 	}
 }

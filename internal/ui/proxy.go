@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -436,8 +437,15 @@ func (s *server) savedProxyPackages(i int) ([]appPackage, bool) {
 	return pkgs, true
 }
 
+// errInstanceGone: instances.<i> is not in mas-avd.json (deleted meanwhile); EditInstanceMetaContext hands fn an empty
+// object then, and writing the snapshot into it would bring the deleted instance's entry back.
+var errInstanceGone = errors.New("实例的元数据已不存在")
+
 func (s *server) persistProxyPackages(ctx context.Context, i int, pkgs []appPackage) error {
 	return s.root.EditInstanceMetaContext(ctx, i, func(meta *jsonord.Obj) error {
+		if meta.Len() == 0 {
+			return errInstanceGone
+		}
 		meta.Set(proxyPackagesKey, proxyPackagesValue(pkgs))
 		return nil
 	})
@@ -458,7 +466,7 @@ func (s *server) saveProxyPackages(ctx context.Context, b backend, i int, timeou
 	}
 	writeCtx, cancel := context.WithTimeout(ctx, packagesSaveWait)
 	defer cancel()
-	if err := s.persistProxyPackages(writeCtx, i, pkgs); err != nil {
+	if err := s.persistProxyPackages(writeCtx, i, pkgs); err != nil && !errors.Is(err, errInstanceGone) {
 		s.log.Debugf("实例 %d 记应用名单失败: %v", i, err)
 	}
 }
@@ -475,7 +483,7 @@ func (s *server) persistProxyPackagesAsync(i int, pkgs []appPackage) {
 	go func() {
 		ctx, cancel := context.WithTimeout(s.ctx, packagesSaveWait)
 		defer cancel()
-		if err := s.persistProxyPackages(ctx, i, pkgs); err != nil {
+		if err := s.persistProxyPackages(ctx, i, pkgs); err != nil && !errors.Is(err, errInstanceGone) {
 			s.log.Debugf("实例 %d 记应用名单失败: %v", i, err)
 		}
 	}()
