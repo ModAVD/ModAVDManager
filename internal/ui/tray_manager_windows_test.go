@@ -66,7 +66,7 @@ func TestTrayManagerWindowActions(t *testing.T) {
 	}
 }
 
-func TestTrayManagerRestoreOnEveryExit(t *testing.T) {
+func TestTrayManagerExit(t *testing.T) {
 	for _, reason := range []string{"context", "update handoff", "tray menu"} {
 		for _, hidden := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/hidden=%v", reason, hidden), func(t *testing.T) {
@@ -75,6 +75,8 @@ func TestTrayManagerRestoreOnEveryExit(t *testing.T) {
 				s.base = "http://127.0.0.1:33401/"
 				s.exitEvery = time.Millisecond
 				visible := true
+				closed := false
+				s.closeWindow = func() error { closed = true; visible = false; return nil }
 				s.managerWindows = func(toggle bool) (bool, error) {
 					if toggle {
 						visible = !visible
@@ -101,15 +103,13 @@ func TestTrayManagerRestoreOnEveryExit(t *testing.T) {
 				}
 				s.waitForExit(ctx, nil)
 				s.stopTray()
-				if !visible {
-					t.Fatal("exit left manager hidden")
-				}
+				wantClose := reason == "tray menu"
 				tray.ev.doubleClick()
 				tray.ev.open()
 				tray.ev.click()
 				s.stopTray()
-				if !visible {
-					t.Fatal("late callback hid manager")
+				if closed != wantClose || visible == wantClose {
+					t.Fatalf("manager after exit: visible=%v closed=%v", visible, closed)
 				}
 				h.f.mu.Lock()
 				shown := h.f.showHidden

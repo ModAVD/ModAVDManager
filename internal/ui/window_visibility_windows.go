@@ -17,6 +17,20 @@ func changeManagerWindows(rootDir string, toggle bool) (bool, error) {
 	return changeEdgeWindows(edgeProfileDir(rootDir), toggle)
 }
 
+func closeManagerWindows(rootDir string) error {
+	windows, err := win.EdgeProfileWindows(edgeProfileDir(rootDir))
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, w := range windows {
+		if err := w.Close(); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
+}
+
 // changeEdgeWindows runs under server.toggleMu. Each action re-reads the actual profile windows: a launch PID or a
 // cached HWND is not their owner. Wait briefly for the asynchronous changes so the next action sees the new state.
 func changeEdgeWindows(profile string, toggle bool) (bool, error) {

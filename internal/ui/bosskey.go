@@ -262,6 +262,11 @@ func (s *server) trayManagerWindow(toggle bool) {
 	if s.trayStopped || s.base == "" {
 		return
 	}
+	select {
+	case <-s.trayExit:
+		return
+	default:
+	}
 	if found, err := s.managerWindows(toggle); err != nil {
 		s.log.Warnf("没能切换管理器窗口: %v", err)
 		return
@@ -273,7 +278,7 @@ func (s *server) trayManagerWindow(toggle bool) {
 	}
 }
 
-// onTrayExit asks the manager to exit (waitForExit); the hidden windows are shown on the way out (stopTray).
+// onTrayExit asks the manager to drain its jobs before exiting.
 func (s *server) onTrayExit() {
 	s.trayExitOnce.Do(func() {
 		s.log.Infof("在托盘菜单里点了退出")
@@ -281,8 +286,8 @@ func (s *server) onTrayExit() {
 	})
 }
 
-// stopTray, when the manager exits: this root's hidden windows are shown first (nothing would be left to bring them back),
-// then the keys are released and the icon removed.
+// stopTray restores hidden instances, releases the keys and removes the icon.
+// An explicit tray exit also closes this root's manager windows.
 func (s *server) stopTray() {
 	if s.tray == nil {
 		return
@@ -294,8 +299,15 @@ func (s *server) stopTray() {
 	}
 	// Already-dispatched callbacks may arrive after Close. None may hide windows again after cleanup.
 	s.trayStopped = true
-	if _, err := s.managerWindows(false); err != nil {
-		s.log.Warnf("退出前没能显示管理器窗口: %v", err)
+	select {
+	case <-s.trayExit:
+		if err := s.closeWindow(); err != nil {
+			s.log.Warnf("退出前没能关闭管理器窗口: %v", err)
+		}
+	default:
+		if _, err := s.managerWindows(false); err != nil {
+			s.log.Warnf("退出前没能显示管理器窗口: %v", err)
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	if shown, err := s.mgr.ShowHiddenWindows(ctx); err != nil {
