@@ -108,7 +108,7 @@ func TestCopyResourceDoesNotPublishChangedSource(t *testing.T) {
 			fakeStream(t, func(string, string) int { return tc.got })
 			g := &scriptedGuest{}
 			dev := g.device()
-			err := copyResource(context.Background(), dev, dev, full, int64(tc.want), 0, "", p)
+			err := copyResource(context.Background(), dev, dev, full, int64(tc.want), 0, "", false, p)
 			if tc.publish {
 				if err != nil {
 					t.Fatal(err)

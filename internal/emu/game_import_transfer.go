@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -243,46 +244,49 @@ func removeStaleImportDirs(ctx context.Context, d importDevice, parents []string
 	return nil
 }
 
-// An existing directory may already hold settings or completed items from an
-// earlier attempt. Add missing items atomically and compare collisions byte for byte.
+// Merge directories without removing target-only files. Replace differing regular files only on request,
+// using a rename after staging on the destination filesystem.
 const publishResources = `publish() {
  [ ! -L "$2" ] || return 1
- if [ ! -e "$2" ]; then
-   # A game download folder may be a separate mount. mv would fall back to a
-   # non-atomic copy directly into the final name; stage inside that mount instead.
-   srcdev=$(stat -c %d "$1") && dstdev=$(stat -c %d "${2%/*}") || return 1
-   if [ "$srcdev" != "$dstdev" ]; then
-     need=$(du -sk "$1") && avail=$(df -Pk "${2%/*}") || return 1
-     avail=$(echo "$avail" | tail -1 | awk '{print $4}')
-     [ "${need%%[[:space:]]*}" -le "$avail" ] || { echo "$2" >&2; return 74; }
-     # Write down where the staging directory goes before making it: cut short, it is deeper than the cleanup looks.
-     printf '%s\n' "${2%/*}" >> "$mounts" || return 1
-     (tmp=$(mktemp -d "${2%/*}/.modavd-import.XXXXXXXX") || exit 1
-      trap 'rm -rf "$tmp"' EXIT
-      cp -R "$1" "$tmp/item" && publish "$tmp/item" "$2")
-     return $?
-   fi
-   mv -nT "$1" "$2" || return 1
-   [ -e "$1" ] || return 0
- fi
  if [ -d "$1" ] && [ -d "$2" ]; then
    for child in "$1"/* "$1"/.[!.]* "$1"/..?*; do
      [ -e "$child" ] || continue
      publish "$child" "$2/${child##*/}" || return $?
    done
- elif [ -f "$1" ] && [ -f "$2" ] && cmp -s "$1" "$2"; then
    return 0
- else
-   echo "$2" >&2
-   return 73
  fi
+ mode=-nT
+ if [ -e "$2" ]; then
+   if [ -f "$1" ] && [ -f "$2" ]; then
+     cmp -s "$1" "$2" && return 0
+     [ $? = 1 ] || return 1
+     if [ "$overwrite" = true ]; then mode=-fT; fi
+   fi
+   if [ "$mode" = -nT ]; then echo "$2" >&2; return 73; fi
+ fi
+ # A game download folder may be a separate mount. mv would fall back to a
+ # non-atomic copy directly into the final name; stage inside that mount instead.
+ srcdev=$(stat -c %d "$1") && dstdev=$(stat -c %d "${2%/*}") || return 1
+ if [ "$srcdev" != "$dstdev" ]; then
+   need=$(du -sk "$1") && avail=$(df -Pk "${2%/*}") || return 1
+   avail=$(echo "$avail" | tail -1 | awk '{print $4}')
+   [ "${need%%[[:space:]]*}" -le "$avail" ] || { echo "$2" >&2; return 74; }
+   # Write down where the staging directory goes before making it: cut short, it is deeper than the cleanup looks.
+   printf '%s\n' "${2%/*}" >> "$mounts" || return 1
+   (tmp=$(mktemp -d "${2%/*}/.modavd-import.XXXXXXXX") || exit 1
+    trap 'rm -rf "$tmp"' EXIT
+    cp -R "$1" "$tmp/item" && publish "$tmp/item" "$2")
+   return $?
+ fi
+ mv "$mode" "$1" "$2" || return 1
+ [ ! -e "$1" ] || { echo "$2" >&2; return 73; }
 }`
 
 // publishCommand publishes the item name of the staging directory dir as full, writing the staging directories it
 // makes on other mounts down in dir (see importUnstage).
-func publishCommand(dir, name, full string) string {
+func publishCommand(dir, name, full string, overwrite bool) string {
 	staged, final := importQuote(path.Join(dir, name)), importQuote(full)
-	return importLive + publishResources + "\nmounts=" + importQuote(path.Join(dir, importMounts)) + "\npublish " + staged + " " + final
+	return importLive + publishResources + "\nmounts=" + importQuote(path.Join(dir, importMounts)) + "\noverwrite=" + strconv.FormatBool(overwrite) + "\npublish " + staged + " " + final
 }
 
 // importStreamFunc is replaced in tests.
@@ -291,7 +295,7 @@ var importStreamFunc = importStream
 // copyResource transfers one selected resource into a staging directory next to its destination and publishes it.
 // want is the size counted before the transfer: an item whose transferred bytes differ is not published.
 // unreadable is the number of files in it the source shell cannot read (example is one of them), already left out of want.
-func copyResource(ctx context.Context, src, dst importDevice, full string, want int64, unreadable int, example string, p *importProgress) error {
+func copyResource(ctx context.Context, src, dst importDevice, full string, want int64, unreadable int, example string, overwrite bool, p *importProgress) error {
 	parent, name := path.Split(full)
 	parent = strings.TrimSuffix(parent, "/")
 	if name == importMounts {
@@ -341,13 +345,12 @@ func copyResource(ctx context.Context, src, dst importDevice, full string, want 
 	if p.skipped > 0 {
 		dst.m.Log.Warnf("导入 %s 时跳过了 %d 个符号链接或特殊文件（例如 %s）", full, p.skipped, p.skippedExample)
 	}
-	// A source that changed while it was copied must not reach the final directory: a retry would find it there
-	// with other content and stop at already_exists. The deferred cleanup removes only this item's staging directory.
+	// Publish only after the transferred size matches. Cleanup removes this item's staging directory.
 	if got := p.done - before; got != want {
 		return errs.New(errs.Internal, "源文件大小在导入期间发生变化，请退出游戏后重试")
 	}
 	// Stage and destination share a filesystem, so each newly published file arrives whole.
-	_, err = dst.shell(ctx, publishCommand(dir, name, full))
+	_, err = dst.shell(ctx, publishCommand(dir, name, full, overwrite))
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		switch exit.ExitCode() {

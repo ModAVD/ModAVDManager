@@ -33,11 +33,10 @@ func posixShell(t *testing.T) (string, func(script string) (string, error)) {
 		return string(out), err
 	}
 	// The guest's mv (toybox) and GNU mv know -T; BSD mv (macOS) does not. There, -nT is played by a mv that
-	// renames only when the target does not exist, which is all publishResources asks of it: it looks at whether
-	// the source is still there afterwards, and merges when the target was there already.
+	// renames only when the target does not exist. Replacement is exercised only on regular files.
 	shim := ""
 	if _, err := run(`d=$(mktemp -d) && mkdir "$d/a" && mv -nT "$d/a" "$d/b" && [ -d "$d/b" ]; s=$?; rm -rf "$d"; exit $s`); err != nil {
-		shim = `mv() { if [ "$1" = -nT ] && [ $# = 3 ]; then [ -e "$3" ] || [ -L "$3" ] || command mv -n "$2" "$3"; return; fi; command mv "$@"; }` + "\n"
+		shim = `mv() { if [ "$1" = -nT ] && [ $# = 3 ]; then [ -e "$3" ] || [ -L "$3" ] || command mv -n "$2" "$3"; return; fi; if [ "$1" = -fT ] && [ -f "$3" ]; then command mv -f "$2" "$3"; return; fi; command mv "$@"; }` + "\n"
 	}
 	return sh, func(script string) (string, error) { return run(shim + script) }
 }
@@ -99,7 +98,7 @@ df() { printf 'Filesystem 1K-blocks Used Available Use%% Mounted\nx 9 1 999999 1
 				// in the subshell's place.
 				fake += "cp() { command cp \"$@\" || return; command sh -c 'kill -9 \"$PPID\"'; return 99; }\n"
 			}
-			_, err := posix(fake + publishCommand(stage, "dl", mount))
+			_, err := posix(fake + publishCommand(stage, "dl", mount, false))
 			if killed != (err != nil) {
 				t.Fatalf("publish err=%v", err)
 			}
@@ -145,6 +144,40 @@ df() { printf 'Filesystem 1K-blocks Used Available Use%% Mounted\nx 9 1 999999 1
 	}
 }
 
+func TestPublishOverwriteMergesResources(t *testing.T) {
+	_, posix := posixShell(t)
+	parent := filepath.ToSlash(t.TempDir())
+	stage, target := parent+"/.modavd-import.AbCd1234", parent+"/files"
+	writeStageFile(t, stage+"/files/assets", "updated")
+	writeStageFile(t, target+"/assets", "old")
+	writeStageFile(t, target+"/save", "local")
+	// Model a separate resource mount, including the staging copy used for replacement.
+	fake := `stat() { case "$3" in "` + target + `"|"` + target + `"/*) echo 2 ;; *) echo 1 ;; esac; }
+df() { printf 'Filesystem 1K-blocks Used Available Use%% Mounted\nx 9 1 999999 1%% /\n'; }
+`
+	for _, overwrite := range []bool{false, true, true} {
+		out, err := posix(fake + publishCommand(stage, "files", target, overwrite))
+		var exit *exec.ExitError
+		if overwrite && err != nil || !overwrite && (!errors.As(err, &exit) || exit.ExitCode() != 73) {
+			t.Fatalf("overwrite=%v: %v %s", overwrite, err, out)
+		}
+		want := "old"
+		if overwrite {
+			want = "updated"
+		}
+		for file, content := range map[string]string{"assets": want, "save": "local"} {
+			got, err := os.ReadFile(target + "/" + file)
+			if err != nil || string(got) != content {
+				t.Fatalf("%s: %q, %v", file, got, err)
+			}
+		}
+	}
+	writeStageFile(t, stage+"/files/save/child", "file-directory conflict")
+	if _, err := posix(fake + publishCommand(stage, "files", target, true)); err == nil {
+		t.Fatal("replaced a file with a directory")
+	}
+}
+
 // A staging directory whose other ones cannot all be removed is kept, with its list, for the next cleanup; the
 // cleanup goes on with the next one and reports the failure.
 func TestUnstageKeepsTheListWhenARemovalFails(t *testing.T) {
@@ -177,7 +210,7 @@ func TestUnstageKeepsTheListWhenARemovalFails(t *testing.T) {
 // The item's own name cannot be the list's.
 func TestCopyResourceRefusesTheListName(t *testing.T) {
 	g := &scriptedGuest{}
-	err := copyResource(context.Background(), g.device(), g.device(), "/sdcard/Android/data/example.game/files/"+importMounts, 1, 0, "", &importProgress{})
+	err := copyResource(context.Background(), g.device(), g.device(), "/sdcard/Android/data/example.game/files/"+importMounts, 1, 0, "", false, &importProgress{})
 	if errs.CodeOf(err) != errs.InvalidArgument || len(g.scripts) != 0 {
 		t.Fatalf("err=%v scripts=%q", err, g.scripts)
 	}
@@ -208,7 +241,7 @@ func TestCheckNoLiveImport(t *testing.T) {
 		})
 	}
 	// The commands that can outlive their adb client carry the mark.
-	if cmd := publishCommand("/a/.modavd-import.AbCd1234", "x", "/a/x"); !strings.HasPrefix(cmd, importLive) {
+	if cmd := publishCommand("/a/.modavd-import.AbCd1234", "x", "/a/x", false); !strings.HasPrefix(cmd, importLive) {
 		t.Fatalf("publish: %q", cmd)
 	}
 	fakeStream(t, func(string, string) int { return 10 })
@@ -218,7 +251,7 @@ func TestCheckNoLiveImport(t *testing.T) {
 		}
 		return "", nil
 	}}
-	if err := copyAPKs(context.Background(), g.device(), g.device(), "example.game", []string{"/data/app/x/base.apk"}, &importProgress{}); err != nil {
+	if err := copyAPKs(context.Background(), g.device(), g.device(), "example.game", []string{"/data/app/x/base.apk"}, false, &importProgress{}); err != nil {
 		t.Fatal(err)
 	}
 	installs := 0

@@ -638,6 +638,7 @@
   "要求 AUTO-MAS": "AUTO-MAS required",
   "要用的话在实例的「更多操作」菜单里补全": "To use it, add it from the instance's “More actions” menu",
   "要的是 Google 官方的 Google Play 版镜像压缩包 x86_64-34_r14.zip，或者从它里面取出的五个文件。": "Use Google's official Google Play system image archive x86_64-34_r14.zip, or the five files taken out of it.",
+  "覆盖导入（更新已安装的游戏并替换同名资源）": "Overwrite existing games (update installed apps and replace matching resource files)",
   "触发请求用时 {time}": "request took {time}",
   "让{who}把 OpenGL ES 版本报成 3.2（原来是 3.1），Google Play 就不会再把要求 GLES 3.2 的游戏判成不兼容。": "Make {who} report OpenGL ES version 3.2 (it was 3.1), so Google Play no longer treats games that require GLES 3.2 as incompatible.",
   "让{who}把 OpenGL ES 版本改回报 3.1。": "Make {who} report OpenGL ES version 3.1 again.",
