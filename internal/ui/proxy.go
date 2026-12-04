@@ -439,7 +439,7 @@ func (s *server) savedProxyPackages(i int) ([]appPackage, bool) {
 
 // errInstanceGone: instances.<i> is not in mas-avd.json (deleted meanwhile); EditInstanceMetaContext hands fn an empty
 // object then, and writing the snapshot into it would bring the deleted instance's entry back.
-var errInstanceGone = errors.New("实例的元数据已不存在")
+var errInstanceGone = errors.New("instance metadata is gone")
 
 func (s *server) persistProxyPackages(ctx context.Context, i int, pkgs []appPackage) error {
 	return s.root.EditInstanceMetaContext(ctx, i, func(meta *jsonord.Obj) error {

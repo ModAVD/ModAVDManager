@@ -70,7 +70,7 @@ export function openProxy(i) {
   const suggestBtn = btn('btn btn-secondary btn-sm', t('从系统代理读取'), () => suggest());
   const probeBtn = btn('btn btn-secondary btn-sm', t('检测'), () => probe());
   const list = h('div', { class: 'p-apps', role: 'group', 'aria-labelledby': 'p-apps-t' });
-  const listNote = h('p', { class: 'f-hint' });
+  const listNote = h('p', { class: 'f-hint', hidden: true });
   const add = h('input', { class: 'input p-mono', id: 'p-add', autocomplete: 'off', spellcheck: 'false', placeholder: t('包名，比如 com.example.game'), 'aria-label': t('手填包名') });
   const addErr = h('p', { class: 'f-err', role: 'alert', hidden: true });
   const count = h('p', { class: 'f-hint p-count' });
@@ -251,12 +251,11 @@ export function openProxy(i) {
   async function loadPackages(inst, up) {
     pkgFor = up ? (inst.started_at || 'on') : 'off';
     pkgErr = null;
-    setText(listNote, t('正在读实例里装的应用…'));
     try {
       const r = await api.get(`/api/instances/${i}/packages`);
       pkgs = r.packages;
     } catch (e) {
-      // An offline instance with no saved snapshot keeps the original empty-list guidance.
+      // An offline instance with no saved snapshot is not an error: the list just stays empty.
       if (up || e.code !== 'busy') {
         pkgErr = e;
         pkgFor = '';
@@ -274,9 +273,8 @@ export function openProxy(i) {
     const up = inst.status === 'online';
     const wanted = up ? (inst.started_at || 'on') : 'off';
     if (pkgFor !== wanted && !pkgErr) loadPackages(inst, up);
-    setText(listNote, pkgErr ? t('列不出实例里装的应用：{message}。可以手填包名。', { message: pkgErr.message })
-      : !up && !pkgs ? t('实例没开：开机后这里会列出装了哪些应用；现在可以手填包名。')
-        : pkgs ? t('打勾的应用走代理；「没装」的装上就生效。') : t('正在读实例里装的应用…'));
+    listNote.hidden = !pkgErr;
+    setText(listNote, pkgErr ? t('列不出实例里装的应用：{message}。可以手填包名。', { message: pkgErr.message }) : '');
     renderApps();
     const s = stateOf(v, inst);
     if (stateSig === s.tone + s.text) return; // a status region: changed text only
