@@ -49,6 +49,9 @@ func (g *scriptedGuest) device() importDevice {
 		if g.reply != nil {
 			return g.reply(script)
 		}
+		if strings.Contains(script, "ps -A -o NAME") {
+			return "NAME\ninit\nexit:0\n", nil
+		}
 		return "", nil
 	}}
 }

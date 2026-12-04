@@ -356,6 +356,10 @@ func copyResource(ctx context.Context, src, dst importDevice, full string, want 
 	if got := p.done - before; got != want {
 		return errs.New(errs.Internal, "源文件大小在导入期间发生变化，请退出游戏后重试")
 	}
+	// A game may have started during the transfer. Check as shell, before publishing as the app UID.
+	if err := checkGamesStopped(ctx, src, dst.as(""), []ImportGame{{Package: parts[1]}}); err != nil {
+		return err
+	}
 	// Stage and destination share a filesystem, so each newly published file arrives whole.
 	_, err = dst.shell(ctx, publishCommand(dir, name, full, overwrite))
 	var exit *exec.ExitError

@@ -5,11 +5,15 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"modavd/internal/errs"
 	"modavd/internal/logx"
 )
 
@@ -123,5 +127,98 @@ func TestCopyResourceLogsSkippedLinks(t *testing.T) {
 	}
 	if !g.ran("publish()") || len(logged) != 1 || !strings.Contains(logged[0], "1 个符号链接或特殊文件") || !strings.Contains(logged[0], "assets/link") {
 		t.Fatalf("logged=%q scripts=%q", logged, g.scripts)
+	}
+}
+
+// The game can start while the resource is streamed. The completed staging copy must remain unpublished
+// whenever either process query finds the game or fails to confirm that it is stopped.
+func TestCopyResourceChecksGamesAfterTransfer(t *testing.T) {
+	queryErr := errors.New("process query failed")
+	for _, tc := range []struct {
+		name, side, output string
+		err                error
+		code               string
+	}{
+		{"target starts", "target", "NAME\ninit\nexample.game:service\nexit:0\n", nil, errs.PrecheckFailed},
+		{"source starts", "source", "NAME\ninit\nexample.game\nexit:0\n", nil, errs.PrecheckFailed},
+		{"target query fails", "target", "", queryErr, ""},
+		{"source query fails", "source", "", queryErr, ""},
+		{"target query incomplete", "target", "NAME\ninit\n", nil, ""},
+		{"source query incomplete", "source", "NAME\ninit\n", nil, ""},
+	} {
+		for _, overwrite := range []bool{false, true} {
+			mode := "merge"
+			if overwrite {
+				mode = "overwrite"
+			}
+			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+				root := t.TempDir()
+				target, stage := filepath.Join(root, "assets"), filepath.Join(root, ".modavd-import.AbCd1234")
+				old, updated := []byte("old save\x00\n"), make([]byte, 16)
+				if err := os.WriteFile(target, old, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				copied := false
+				fakeStream(t, func(string, string) int { return len(updated) })
+				stream := importStreamFunc
+				importStreamFunc = func(ctx context.Context, src, dst importDevice, read, write string, copyData func(io.Writer, io.Reader) error) error {
+					if err := stream(ctx, src, dst, read, write, copyData); err != nil {
+						return err
+					}
+					writeStageFile(t, filepath.Join(stage, "assets"), string(updated))
+					copied = true
+					return nil
+				}
+				src, dst := &scriptedGuest{}, &scriptedGuest{}
+				processes := func(side string) (string, error) {
+					if !copied {
+						t.Fatal("process query ran before the staging copy completed")
+					}
+					if side == tc.side {
+						return tc.output, tc.err
+					}
+					return "NAME\ninit\nexit:0\n", nil
+				}
+				src.reply = func(script string) (string, error) {
+					if strings.Contains(script, "ps -A -o NAME") {
+						return processes("source")
+					}
+					return "", nil
+				}
+				cleanup := false
+				dst.reply = func(script string) (string, error) {
+					switch {
+					case strings.Contains(script, "ps -A -o NAME"):
+						if strings.Contains(script, "su 10123") {
+							t.Fatal("process query used the app UID")
+						}
+						return processes("target")
+					case strings.Contains(script, "publish()"):
+						return "", os.WriteFile(target, updated, 0o600)
+					case strings.Contains(script, "unstage "):
+						if !strings.Contains(script, "su 10123,10123,9997") {
+							t.Fatal("cleanup lost the app UID")
+						}
+						cleanup = true
+						return "", os.RemoveAll(stage)
+					}
+					return "", nil
+				}
+				err := copyResource(context.Background(), src.device(), dst.device().as("10123,10123,9997"), "/sdcard/Android/data/example.game/files/assets", int64(len(updated)), 0, "", overwrite, &importProgress{})
+				if err == nil || tc.code != "" && errs.CodeOf(err) != tc.code || tc.err != nil && !errors.Is(err, tc.err) {
+					t.Fatalf("err=%v, want code=%q error=%v", err, tc.code, tc.err)
+				}
+				got, readErr := os.ReadFile(target)
+				if readErr != nil || !bytes.Equal(got, old) {
+					t.Fatalf("target=%q err=%v, want %q", got, readErr, old)
+				}
+				if !copied || dst.ran("publish()") || !cleanup {
+					t.Fatalf("copied=%v published=%v cleanup=%v", copied, dst.ran("publish()"), cleanup)
+				}
+				if _, err := os.Stat(stage); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("staging copy left behind: %v", err)
+				}
+			})
+		}
 	}
 }
