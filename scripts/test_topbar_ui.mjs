@@ -765,6 +765,48 @@ test('the viewer says where to go while the root cannot boot', async () => {
 
 // ---- keymap.js: offline profile drafts and revision conflicts
 
+test('a guarded dialog keeps Escape cancelable and releases the toast host on native close', async () => {
+  const body = h('body'), host = h('div');
+  // Track where the browser moves the single toast host when a modal opens or closes.
+  function append(node) {
+    if (node === host) host.parentNode = this;
+  }
+  body.append = append;
+  const { mod } = await load('ui.js', {
+    'dom.js': { ...dom, h(tag, props, ...kids) {
+      const el = h(tag, props, ...kids);
+      if (tag === 'dialog') Object.assign(el, { append, showModal: noop, remove: noop });
+      return el;
+    } },
+    'i18n.js': { t: text => text, cap: text => text },
+  }, { document: { body, getElementById: () => host } });
+  mod.initUI();
+  let finish, prompts = 0, closed = 0;
+  const dlg = mod.openDialog({ title: 'Draft', beforeClose: () => {
+    prompts++;
+    return new Promise(resolve => { finish = resolve; });
+  } });
+  dlg.onClose.push(() => closed++);
+  const escape = () => {
+    const e = { key: 'Escape', preventDefault() { this.defaultPrevented = true; } };
+    for (const handle of dlg.el.events.get('keydown')) handle(e);
+    assert.equal(e.defaultPrevented, true);
+  };
+  for (let i = 1; i <= 3; i++) {
+    escape();
+    escape();
+    assert.equal(prompts, i);
+    finish(false);
+    await turns(1);
+    assert.ok(dlg.isTop());
+    assert.equal(host.parentNode, dlg.el);
+  }
+  await dlg.el.dispatch('close');
+  assert.equal(closed, 1);
+  assert.equal(dlg.isTop(), false);
+  assert.equal(host.parentNode, body);
+});
+
 test('offline keymap creates, duplicates, renames, and deletes profiles only on save', async () => {
   const r = { dialogs: [], errors: [], toasts: [] };
   const uploads = [];
