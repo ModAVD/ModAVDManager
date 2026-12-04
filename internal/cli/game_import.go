@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 
 	"modavd/internal/emu"
 	"modavd/internal/errs"
@@ -16,9 +17,10 @@ func runGameImport(c *cmdCtx) (any, error) {
 		return gamesource.List(c.ctx)
 	}
 	args := c.inv.pos
-	n, err := strconv.Atoi(args[1])
-	source := gamesource.Source{Kind: args[0], Index: n}
-	if err != nil || !source.Valid() {
+	index, id, qualified := strings.Cut(args[1], "@")
+	n, err := strconv.Atoi(index)
+	source := gamesource.Source{Kind: args[0], Index: n, Install: id}
+	if err != nil || !source.Valid() || (qualified && id == "") {
 		return nil, errs.New(errs.Usage, "请输入源模拟器类型（mumu 或 ldplayer）和编号")
 	}
 	m, err := c.mgr()
@@ -46,11 +48,21 @@ func humanGameImport(w io.Writer, data any) {
 	switch r := data.(type) {
 	case []gamesource.Player:
 		for _, p := range r {
+			index := strconv.Itoa(p.Index)
+			name := p.Name
+			if p.Install != "" {
+				index += "@" + p.Install
+				name = p.Edition + " · " + name
+			}
 			if p.Message != "" {
+				if p.Edition != "" {
+					fmt.Fprintf(w, "%s\t-\t%s · %s\n", p.Kind, p.Edition, p.Message)
+					continue
+				}
 				fmt.Fprintf(w, "%s\t-\t%s\n", p.Kind, p.Message)
 				continue
 			}
-			fmt.Fprintf(w, "%s\t%d\t%s\n", p.Kind, p.Index, p.Name)
+			fmt.Fprintf(w, "%s\t%s\t%s\n", p.Kind, index, name)
 		}
 	case []string:
 		for _, p := range r {

@@ -42,7 +42,7 @@ func (r mumuRow) player() (Player, bool) {
 	}
 	// Without administrator rights is_android_started stays false for a running instance.
 	ready := r.Android || (r.Running && r.State == "start_finished" && r.LaunchErr == 0)
-	return Player{Source: Source{"mumu", int(*r.Index)}, Name: *r.Name, Ready: ready, Running: r.Running, Port: int(r.Port), Error: int(r.Error)}, true
+	return Player{Source: Source{Kind: "mumu", Index: int(*r.Index)}, Name: *r.Name, Ready: ready, Running: r.Running, Port: int(r.Port), Error: int(r.Error)}, true
 }
 
 func mumuRowOf(raw json.RawMessage) (Player, bool) {

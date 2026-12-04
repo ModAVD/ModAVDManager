@@ -43,7 +43,14 @@ export async function openGameImport(i) {
   try { players = await api.get('/api/game-sources'); } catch (e) { toastError(e); return; }
   const source = h('select', { class: 'select', 'aria-label': t('源模拟器实例') },
     h('option', { value: '', text: t('选择源模拟器实例') }),
-    players.map((p, i) => h('option', { value: String(i), disabled: !!p.error_code, text: p.index < 0 ? (p.kind === 'mumu' ? 'MuMu' : t('雷电')) + ' · ' + p.error : (p.kind === 'mumu' ? 'MuMu' : t('雷电')) + ' ' + p.index + ' · ' + p.name })));
+    players.map((p, i) => {
+      const label = p.edition || (p.kind === 'mumu' ? 'MuMu' : t('雷电'));
+      return h('option', { value: String(i), disabled: !!p.error_code, text: p.index < 0 ? label + ' · ' + p.error : label + ' ' + p.index + ' · ' + p.name });
+    }));
+  const origin = () => {
+    const { kind, index, installation } = players[Number(source.value)];
+    return { player: kind, source: index, installation };
+  };
   const list = h('div');
   const error = h('div', { class: 'form-error', hidden: true });
   const ok = h('button', { class: 'btn btn-primary', type: 'submit', disabled: true, text: t('导入') });
@@ -58,9 +65,8 @@ export async function openGameImport(i) {
         return { package: g.pkg, data: paths.filter(p => !paths.some(a => p.startsWith(a + '/'))) };
       });
       if (!selected.length) return;
-      const { kind, index } = players[Number(source.value)];
-      const origin = { player: kind, source: index };
-      ctl.close(); importGames(i, origin, selected);
+      const selectedSource = origin();
+      ctl.close(); importGames(i, selectedSource, selected);
     },
   });
   ctl.onClose.push(() => controller?.abort());
@@ -72,16 +78,15 @@ export async function openGameImport(i) {
     games = []; ok.disabled = true; error.hidden = true; list.replaceChildren();
     if (!source.value) return;
     list.textContent = t('正在读取源实例的应用…');
-    const { kind, index } = players[Number(source.value)];
-    const origin = { player: kind, source: index };
+    const selectedSource = origin();
     try {
-      const packages = await request('POST', '/api/game-sources/browse', origin, { signal });
+      const packages = await request('POST', '/api/game-sources/browse', selectedSource, { signal });
       if (signal.aborted) return;
       list.replaceChildren();
       if (!packages.length) list.textContent = t('没有第三方应用');
       for (const pkg of packages) {
         const input = h('input', { type: 'checkbox' }), paths = new Set();
-        const tree = fileTree(origin, pkg, '', paths, signal);
+        const tree = fileTree(selectedSource, pkg, '', paths, signal);
         tree.hidden = true;
         input.onchange = () => { tree.hidden = !input.checked; ok.disabled = !games.some(g => g.input.checked); };
         games.push({ pkg, input, paths });

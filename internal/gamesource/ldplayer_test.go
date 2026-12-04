@@ -16,7 +16,7 @@ func TestLDList2(t *testing.T) {
 		t.Fatal(rows[0])
 	}
 	r := rows[1]
-	if r.Source != (Source{"ldplayer", 2}) || r.Name != "Game, test" || !r.Ready || !r.Running || r.enginePID != 202 {
+	if r.Source != (Source{Kind: "ldplayer", Index: 2}) || r.Name != "Game, test" || !r.Ready || !r.Running || r.enginePID != 202 {
 		t.Fatal(r)
 	}
 	starting, err := parseLDPlayers([]byte("1,Starting,16124758,2558758,2,57424,-1,0,0,0"))

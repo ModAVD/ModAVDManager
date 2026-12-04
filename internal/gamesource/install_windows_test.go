@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -32,11 +33,13 @@ func TestMuMuRegistryDiscovery(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			dirs := mumuRegistryDirs(func(key, value string, view uint32) string {
+			records := mumuRegistryRecords(func(key, value string, view uint32) string {
 				if key != uninstall+tc.key || view != tc.view {
 					return ""
 				}
 				switch value {
+				case "DisplayName":
+					return "Test " + tc.key
 				case "InstallLocation":
 					if tc.uninstallCommand == "" {
 						return root
@@ -49,8 +52,13 @@ func TestMuMuRegistryDiscovery(t *testing.T) {
 				}
 				return ""
 			})
-			if got := mumuExe(dirs); got != want {
-				t.Fatalf("found MuMu control program %q, want %q", got, want)
+			found := mumuInstallationsOf(records)
+			resolved, err := filepath.EvalSymlinks(want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(found) != 1 || !strings.EqualFold(found[0].exe, resolved) || found[0].edition != "Test "+tc.key {
+				t.Fatalf("found %+v, want %q", found, want)
 			}
 		})
 	}
