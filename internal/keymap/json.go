@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"reflect"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"modavd/internal/errs"
@@ -29,7 +31,7 @@ func decode(r io.Reader, v any) error {
 	}
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.UseNumber()
-	if err := readValue(d, "$", 0); err != nil {
+	if err := readValue(d, "$", 0, jsonMembers(reflect.TypeOf(v))); err != nil {
 		return errs.Newf(errs.InvalidArgument, "按键映射 JSON 无效：%s", err)
 	}
 	if _, err := d.Token(); err != io.EOF {
@@ -43,9 +45,35 @@ func decode(r io.Reader, v any) error {
 	return nil
 }
 
-// Unlike encoding/json's struct decoding, reject duplicate keys and nulls at
-// every depth. Qt and Go must agree on the value of every member.
-func readValue(d *json.Decoder, field string, depth int) error {
+type members map[string]members
+
+var membersByType sync.Map
+
+// encoding/json also accepts case-insensitive matches for struct tags. Use the
+// exact tags, including those of the embedded Document in the save request.
+// Maps and raw JSON (including vendor formats) retain their own keys.
+func jsonMembers(t reflect.Type) members {
+	for t.Kind() == reflect.Pointer || t.Kind() == reflect.Slice {
+		t = t.Elem()
+	}
+	if t.Kind() != reflect.Struct {
+		return nil
+	}
+	if cached, ok := membersByType.Load(t); ok {
+		return cached.(members)
+	}
+	fields := members{}
+	for _, f := range reflect.VisibleFields(t) {
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if name != "" && name != "-" {
+			fields[name] = jsonMembers(f.Type)
+		}
+	}
+	membersByType.Store(t, fields)
+	return fields
+}
+
+func readValue(d *json.Decoder, field string, depth int, fields members) error {
 	if depth > 16 {
 		return fmt.Errorf("%s: maximum depth exceeded", field)
 	}
@@ -67,13 +95,17 @@ func readValue(d *json.Decoder, field string, depth int) error {
 				return fmt.Errorf("%s.%s: duplicate key", field, key)
 			}
 			seen[name] = true
-			if err := readValue(d, field+"."+key, depth+1); err != nil {
+			child, ok := fields[key]
+			if fields != nil && !ok {
+				return fmt.Errorf("%s.%s: unknown field", field, key)
+			}
+			if err := readValue(d, field+"."+key, depth+1, child); err != nil {
 				return err
 			}
 		}
 	case json.Delim('['):
 		for i := 0; d.More(); i++ {
-			if err := readValue(d, fmt.Sprintf("%s[%d]", field, i), depth+1); err != nil {
+			if err := readValue(d, fmt.Sprintf("%s[%d]", field, i), depth+1, fields); err != nil {
 				return err
 			}
 		}

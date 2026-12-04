@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -54,6 +55,9 @@ func TestInvalidExchange(t *testing.T) {
 	cases := []struct{ name, from, to, problem string }{
 		{"unknown version", `"schemaVersion": 1`, `"schemaVersion": 2`, "schemaVersion"},
 		{"duplicate member", `"schemaVersion": 1`, `"schemaVersion": 1, "SchemaVersion": 2`, "duplicate key"},
+		{"exchange field case", `"schemaVersion"`, `"schemaversion"`, "schemaversion"},
+		{"nested field case", `"displayId"`, `"displayID"`, "displayID"},
+		{"binding field case", `"trigger"`, `"Trigger"`, "Trigger"},
 		{"unsupported action", `"type": "tap"`, `"type": "macro"`, "not allowed"},
 		{"irrelevant zero", `"type": "hold"`, `"type": "hold", "durationMs": 0`, "not allowed"},
 		{"null value", `"modifiers": []`, `"modifiers": null`, "null is not allowed"},
@@ -76,6 +80,35 @@ func TestInvalidExchange(t *testing.T) {
 				t.Fatalf("expected rejection mentioning %q, got %v", tc.problem, err)
 			}
 		})
+	}
+}
+
+func TestDocumentFieldCase(t *testing.T) {
+	document := `{"schemaVersion":1,"revision":0,"activeProfileId":"","Enabled":false,"profiles":[]}`
+	for _, decode := range []func(io.Reader) (Document, error){DecodeDocument, DecodeDraft} {
+		if _, err := decode(strings.NewReader(document)); errs.CodeOf(err) != errs.InvalidArgument || !strings.Contains(err.Error(), "Enabled") {
+			t.Fatalf("accepted misspelled enabled or returned the wrong error: %v", err)
+		}
+	}
+}
+
+func TestUndoLegacyReplacement(t *testing.T) {
+	r := keymapRoot(t)
+	_, exchange := fixture(t)
+	original := exchange.Profiles[0]
+	doc := emptyDocument()
+	doc.Revision = 1
+	doc.Profiles = []Profile{original, original}
+	doc.Profiles[0].ID, doc.Profiles[0].Name = "active", "Active"
+	doc.Profiles[1].Name = "Replacement"
+	doc.ActiveProfileID, doc.Enabled = "active", true
+	doc.ReplacementBackup = &ReplacementBackup{Profile: original, ReplacedRevision: 1}
+	if err := write(t.Context(), Path(r, 1), doc); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := UndoReplacement(t.Context(), r, 1, 1)
+	if err != nil || !restored.Enabled || restored.ActiveProfileID != "active" || restored.Profiles[1].Name != original.Name {
+		t.Fatalf("undo of legacy backup: %+v, %v", restored, err)
 	}
 }
 

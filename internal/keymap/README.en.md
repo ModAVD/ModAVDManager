@@ -17,13 +17,13 @@ Use `modavd --root <root> keymap` followed by one of these actions. Pass input f
 
 Use the revision from the last read or successful write for `N`. Each successful write advances the revision by one. A concurrent change returns exit code 5 with reason `revision_conflict` in the JSON error details. Reload the document before applying the draft again. The instance file records the requested settings. The emulator window reports the revision actually applied.
 
-Import creates independent copies and adds a suffix to colliding names. It leaves the current selection and enable setting intact. Replace preserves the target ID, creates new binding IDs, and disables mapping when the target was selected. Undo restores that profile in a new revision. The next successful write consumes or replaces the one backup.
+Import creates independent copies and adds a suffix to colliding names. It leaves the current selection and enable setting intact. Replace preserves the target ID, creates new binding IDs, and disables mapping when the target was selected. Undo restores the original profile and its previous enable setting in a new revision. The next successful write consumes or replaces the one backup.
 
 When launching a windowed instance, the manager and CLI pass its root, instance index, and absolute document path in `MODAVD_KEYMAP_MANAGED_CONTEXT`. The editor saves to the instance when all three match the current launch settings. When a standalone snapshot is selected, the settings differ, or an older manager omits the ownership context, the new emulator can still read the profile and **Save a copy** of edits. Restart the instance with the matching manager to save directly to it.
 
 ## Version 1 fields
 
-An instance document has `schemaVersion`, `revision`, `activeProfileId`, `enabled`, and `profiles`. An empty `activeProfileId` means no selection. `showHints` and `hintOpacity` are optional on input and default to false and 0.75. Replacement adds an optional `replacementBackup` with `profile` and `replacedRevision`. The CLI manages this backup and never uses a backup submitted in a draft.
+An instance document has `schemaVersion`, `revision`, `activeProfileId`, `enabled`, and `profiles`. Field names are case-sensitive. An empty `activeProfileId` means no selection. `showHints` and `hintOpacity` are optional on input and default to false and 0.75. Replacement adds an optional `replacementBackup` with `profile`, `replacedRevision`, and `enabled`. Undo keeps the current enable setting if an older backup omits `enabled`. The CLI manages this backup and never uses a backup submitted in a draft.
 
 An exchange file has `format: "modavd-keymap"`, `schemaVersion: 1`, and a nonempty `profiles` array. [Example exchange file](testdata/example.modavd-keymap.json). It carries the mapping definitions only. Native import expects this format.
 
@@ -54,7 +54,7 @@ The file limit is 8 MiB, with up to 128 profiles and 256 bindings per profile. I
 
 ## Vendor import
 
-In the manager, choose **Import vendor profile**, select the original file, and choose the source display rotation. LDPlayer supplies the width and height in its file. For MuMu, enter the original width and height. Preview to see the decision for each control. Import uses the same file and options. Confirm omissions to import a partial profile. New copies start inactive, and partial profiles keep their omitted row numbers and reason codes in `vendorOrigin`. The package name is classification metadata. Imports use action positions and the ModAVD hint style. A controlled LDPlayer export showed hint offsets affect the on-screen label while leaving the guest touch point unchanged within a pixel.
+In the manager, choose **Import vendor profile**. LDPlayer is selected by default. Choose the original KMP file and click **Preview**. The wizard reads the dimensions from the file and uses a fixed rotation of 0°. MuMu supports preview only. Choose the JSON file and enter the original display dimensions and rotation. The preview shows the conversion result for each control. Import uses the same file and options. Confirm omissions to import a partial profile. New copies start inactive, and partial profiles keep their omitted row numbers and reason codes in `vendorOrigin`. The package name is classification metadata. Imports use action positions and the ModAVD hint style. A controlled LDPlayer export showed hint offsets affect the on-screen label while leaving the guest touch point unchanged within a pixel.
 
 On Windows, you can also set **Read from** to **Local emulator**, then select an installation, a source instance, and a profile. LDPlayer lists shared custom KMP files in the installation's data folder for apps recorded by the source instance. MuMu lists JSON profiles shared by the installation, regardless of the apps installed in the source instance. ModAVD reads files on the host. If discovery cannot find your installation, instance, or profile, select **Profile file** to choose the original file.
 
@@ -65,7 +65,7 @@ On Windows, you can also set **Read from** to **Local emulator**, then select an
 
 For letters and digits, select the US-QWERTY check box if the source and target layouts use those key positions. The CLI option is `--keyboard-layout us-qwerty`. Space can be converted without this confirmation.
 
-The file format alone does not identify the installed emulator version. The preview reports an unknown source version. KMP rows for macros, moving curves, keyboard chords, and other controls stay out of the candidate. Conversion does not run a source emulator or a macro.
+The CLI preview reports `sourceVersion` as `unknown` because the file format alone does not identify the installed emulator version. KMP rows for macros, moving curves, keyboard chords, and other controls stay out of the candidate. Conversion does not run a source emulator or a macro.
 
 The default directional wheel saved by the LDPlayer 14.0.39.0 editor converts to `ldPlayerJoystick`. The source control must be `ClassKeyboardDisc` type 0 with default keyboard settings and four distinct ordinary keys. Conversion calculates the radius in pixels using the source width, then normalizes it to the shorter edge. The full circle must fit within the display. The preview reports out-of-bounds controls, other modes, and unknown settings. Convertible controls with shared keys are omitted as conflicts. The check includes the second key of a chord.
 

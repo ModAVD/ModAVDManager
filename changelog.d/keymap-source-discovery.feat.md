@@ -1,2 +1,2 @@
-按键方案可从本机雷电或 MuMu 安装中选择并预览，确认后导入副本。
-Choose and preview keymap profiles from a local LDPlayer or MuMu installation before importing a copy.
+可从本机雷电安装中选择按键方案，预览后导入副本。
+Choose a keymap from a local LDPlayer installation, preview it, and import a copy.

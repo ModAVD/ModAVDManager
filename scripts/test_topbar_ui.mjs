@@ -768,9 +768,8 @@ test('the viewer says where to go while the root cannot boot', async () => {
 test('offline keymap creates, duplicates, renames, and deletes profiles only on save', async () => {
   const r = { dialogs: [], errors: [], toasts: [] };
   const uploads = [];
-  const prompts = [];
   const exported = [];
-  let confirmed = false;
+  const downloads = [];
   let ids = 0;
   let config = { width: 1280, height: 720, orientation: 'portrait' };
   let saved = { schemaVersion: 1, revision: 7, enabled: true, activeProfileId: 'old', profiles: [{
@@ -783,12 +782,16 @@ test('offline keymap creates, duplicates, renames, and deletes profiles only on 
   ui.openDialog = options => {
     const ctl = setup(options);
     const close = ctl.close.bind(ctl);
-    ctl.close = () => { if (!options.beforeClose || options.beforeClose()) close(); };
+    ctl.close = async () => { if (!options.beforeClose || await options.beforeClose()) close(); };
     return ctl;
   };
   const { mod } = await load('keymap.js', {
     'api.js': { api: {
-      get: async () => structuredClone(saved),
+      get: async (path, options) => {
+        if (!options?.raw) return structuredClone(saved);
+        downloads.push(path);
+        return { blob: async () => 'native exchange' };
+      },
       put: async (path, data) => {
         uploads.push([path, structuredClone(data)]);
         if (data.revision !== saved.revision) {
@@ -818,15 +821,22 @@ test('offline keymap creates, duplicates, renames, and deletes profiles only on 
     'format.js': { quoted: () => 'Instance 1' },
     'ui.js': ui,
   }, { structuredClone, setTimeout: noop, crypto: { randomUUID: () => 'fresh-' + ++ids },
-    URL: { createObjectURL: () => 'blob:profile', revokeObjectURL: noop },
-    window: { confirm: message => { prompts.push(message); return confirmed; } } });
+    URL: { createObjectURL: () => 'blob:profile', revokeObjectURL: noop } });
   await mod.openKeymap(1);
   const main = r.dialogs[0];
   const content = () => all(main.options.body);
-  const button = name => content().find(el => el.tagName === 'BUTTON' && el.textContent === name);
-  const list = content().find(el => el.tagName === 'SELECT');
+  const button = name => [...content(), main.options.actions.ok].find(el => el.tagName === 'BUTTON' && el.textContent === name);
+  const [list, active] = content().filter(el => el.tagName === 'SELECT');
   const options = () => list.childNodes.map(el => el.textContent);
   const select = id => { list.value = id; list.onchange(); };
+  const confirm = async (pending, title, accept) => {
+    const alert = r.dialogs.at(-1);
+    assert.equal(alert.options.alert, true);
+    assert.equal(alert.options.title, title);
+    if (accept) await alert.options.actions.ok.dispatch('click');
+    else await alert.close();
+    await pending;
+  };
   const edit = async (buttonName, name) => {
     await button(buttonName).dispatch('click');
     const form = r.dialogs.at(-1).options;
@@ -852,20 +862,24 @@ test('offline keymap creates, duplicates, renames, and deletes profiles only on 
   }
   config = { width: 1280, height: 720, orientation: 'portrait' };
   await edit('复制方案…');
-  assert.deepEqual(options(), ['未选择方案', 'Arcade', 'Arcade (2)']);
+  assert.deepEqual(options(), ['Arcade', 'Arcade (2)']);
+  assert.notEqual(list.value, 'old');
+  assert.equal(active.value, 'old');
   await edit('重命名方案…', 'Named draft');
   const create = await edit('新建方案…', 'Portrait');
   assert.deepEqual(all(create.body).filter(el => el.type === 'number').map(el => el.value), ['720', '1280']);
   assert.equal(all(create.body).find(el => el.tagName === 'SELECT').value, '90');
+  assert.equal(active.value, 'old');
+  await edit('新建方案…', 'Unused');
+  await confirm(button('删除方案…').dispatch('click'), '从草稿中删除方案“Unused”？', true);
+  assert.equal(active.value, 'old');
   select('old');
   assert.equal(button('导出所选方案').disabled, false);
-  await button('删除方案…').dispatch('click');
+  await confirm(button('删除方案…').dispatch('click'), '从草稿中删除方案“Arcade”？', false);
   assert.ok(options().includes('Arcade'));
-  assert.match(prompts.at(-1), /Arcade/);
-  confirmed = true;
-  await button('删除方案…').dispatch('click');
-  assert.deepEqual(options(), ['未选择方案', 'Named draft', 'Portrait']);
-  assert.equal(list.value, '');
+  await confirm(button('删除方案…').dispatch('click'), '从草稿中删除方案“Arcade”？', true);
+  assert.deepEqual(options(), ['Named draft', 'Portrait']);
+  assert.equal(active.value, '');
   const copy = list.childNodes.find(el => el.textContent === 'Named draft');
   select(copy.value);
   assert.equal(button('导入方案').disabled, true);
@@ -876,14 +890,13 @@ test('offline keymap creates, duplicates, renames, and deletes profiles only on 
   // Another writer advances the on-disk revision while the dialog is open.
   saved = { ...saved, revision: 8, showHints: true };
   await button('保存').dispatch('click');
-  assert.deepEqual(options(), ['未选择方案', 'Named draft', 'Portrait']);
+  assert.deepEqual(options(), ['Named draft', 'Portrait']);
   assert.equal(list.value, copy.value);
   assert.ok(content().some(el => !el.hidden && el.textContent === 'Revision conflict'));
   assert.equal(saved.profiles[0].name, 'Arcade');
-  confirmed = false;
-  main.close();
+  await confirm(main.close(), '放弃未保存的方案修改？', false);
   assert.equal(main.closed, false);
-  await button('重新加载').dispatch('click');
+  await confirm(button('重新加载').dispatch('click'), '放弃未保存的方案修改？', false);
   assert.ok(options().includes('Named draft'));
 
   assert.equal(button('导出草稿').hidden, false);
@@ -895,17 +908,30 @@ test('offline keymap creates, duplicates, renames, and deletes profiles only on 
   assert.equal(exported[0].profiles[0].id, copy.value);
   assert.notEqual(exported[0].profiles[0].bindings[0].id, 'tap');
   assert.deepEqual(exported[0].profiles[1].viewport, { displayId: 0, width: 720, height: 1280, rotation: 90 });
-  confirmed = true;
-  await button('重新加载').dispatch('click');
-  assert.deepEqual(options(), ['未选择方案', 'Arcade']);
+  await confirm(button('重新加载').dispatch('click'), '放弃未保存的方案修改？', true);
+  assert.deepEqual(options(), ['Arcade']);
   assert.equal(button('导出草稿').hidden, true);
   assert.equal(button('导入方案').disabled, false);
   await edit('重命名方案…', 'Retained profile');
+  await edit('复制方案…', 'Benched');
+  const bench = list.value;
   await button('保存').dispatch('click');
   assert.equal(uploads[1][0], '/api/instances/1/keymap?revision=8');
   assert.equal(saved.revision, 9);
   assert.equal(saved.profiles[0].name, 'Retained profile');
-  main.close();
+  assert.equal(saved.activeProfileId, 'old');
+  assert.equal(saved.enabled, true);
+  select('old');
+  select(bench);
+  assert.equal(button('保存').disabled, true);
+  await button('导出所选方案').dispatch('click');
+  assert.deepEqual(downloads, ['/api/instances/1/keymap/export?profile=' + bench]);
+  active.value = bench;
+  active.onchange();
+  await button('保存').dispatch('click');
+  assert.equal(saved.activeProfileId, bench);
+  assert.equal(saved.enabled, true);
+  await main.close();
   assert.equal(main.closed, true);
 });
 
@@ -926,11 +952,16 @@ test('vendor keymap previews an LD reference and confirms partial import', async
             { row: 1, kind: 'ClassKeyboardCurve', key: 'Digit1', supported: permitted, reason: 'keyboard_layout_required' },
             { row: 2, kind: 'ClassKeyboardDisc', keys: ['KeyW', 'KeyS', 'KeyA', 'KeyD'], supported: permitted, reason: 'keyboard_layout_required' },
             { row: 3, kind: 'ClassKeyboardDisc', keys: ['KeyQ', 'KeyE', 'KeyZ', 'KeyC'], supported: false, reason: 'invalid_geometry' },
+            { row: 4, kind: 'ClassKeyboardMacros', key: 'Space', supported: false, reason: 'unsupported_action' },
           ] };
       }
       return { revision: 12 };
     } } },
-    'dom.js': dom,
+    'dom.js': { ...dom, h(tag, props, ...kids) {
+      const el = h(tag, props, ...kids);
+      if (tag === 'select') el.value = el.firstChild?.getAttribute('value') ?? '';
+      return el;
+    } },
     'i18n.js': { t: (text, vars) => text.replace(/\{(\w+)\}/g, (token, name) => vars?.[name] ?? token) },
     'ui.js': dialogs(r),
   }, { Blob });
@@ -939,18 +970,36 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   const controls = all(dialog.options.body);
   const inputs = type => controls.filter(el => el.type === type);
   const [vendor, , , , , rotation] = controls.filter(el => el.tagName === 'SELECT');
-  vendor.value = 'ldplayer';
-  rotation.value = '0';
+  const { left: preview, ok: apply } = dialog.options.actions;
+  assert.equal(vendor.value, 'ldplayer');
+  assert.equal(rotation.value, '0');
+  assert.deepEqual(rotation.childNodes.map(el => el.textContent), ['0°']);
+  assert.match(vendor.childNodes[1].textContent, /MuMu.*仅预览/);
+  vendor.value = 'mumu';
   await vendor.dispatch('change');
+  assert.equal(apply.hidden, true);
+  assert.deepEqual(rotation.childNodes.map(el => el.textContent), ['选择方向', '0°', '90°', '180°', '270°']);
+  rotation.value = '90';
+  vendor.value = 'ldplayer';
+  await vendor.dispatch('change');
+  assert.equal(rotation.value, '0');
+  assert.equal(apply.hidden, false);
   assert.ok(controls.filter(el => el.tagName === 'LABEL' &&
     all(el).some(input => input.type === 'number')).every(el => el.hidden));
-  inputs('file')[0].files = [new Blob(['fixture'])];
-  await inputs('file')[0].dispatch('change');
-  const { left: preview, ok: apply } = dialog.options.actions;
+  const file = inputs('file')[0];
+  assert.ok(file.hidden);
+  let picked = false;
+  file.click = () => { picked = true; };
+  await controls.find(el => el.tagName === 'BUTTON' && el.textContent === '选择方案文件…').dispatch('click');
+  assert.ok(picked);
+  file.files = [Object.assign(new Blob(['fixture']), { name: 'profile.kmp' })];
+  await file.dispatch('change');
+  assert.ok(controls.some(el => el.textContent === 'profile.kmp'));
   await preview.dispatch('click');
   assert.equal(apply.disabled, true);
   assert.ok(controls.some(el => el.textContent.includes('源画面 1280 × 720')));
-  assert.ok(controls.some(el => el.textContent.includes('KeyW, KeyS, KeyA, KeyD')));
+  const cells = () => all(dialog.options.body).filter(el => el.tagName === 'TD').map(el => el.textContent);
+  for (const label of ['普通按键', '1', '方向盘', 'W, S, A, D', '宏', '空格']) assert.ok(cells().includes(label));
   assert.ok(controls.some(el => el.textContent.includes('需确认美式 QWERTY 键盘布局')));
   assert.ok(controls.some(el => el.textContent.includes('摇杆中心或半径无效')));
   assert.equal(requests.length, 1);
@@ -961,7 +1010,7 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   qwerty.checked = true;
   await qwerty.dispatch('change');
   await preview.dispatch('click');
-  assert.ok(controls.some(el => el.textContent.includes('可转换，需使用支持雷电方向盘的模拟器。')));
+  assert.ok(cells().includes('可转换'));
   assert.equal(apply.disabled, true);
   partial.checked = true;
   await partial.dispatch('change');

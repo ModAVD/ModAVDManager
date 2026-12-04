@@ -34,6 +34,7 @@ type Document struct {
 type ReplacementBackup struct {
 	Profile          Profile `json:"profile"`
 	ReplacedRevision int64   `json:"replacedRevision"`
+	Enabled          *bool   `json:"enabled,omitempty"`
 }
 
 type Exchange struct {

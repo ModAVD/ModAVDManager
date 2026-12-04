@@ -79,8 +79,23 @@ export function openDialog(o) {
 
   const opener = document.activeElement;
   const ctl = { el, form, titleEl, subEl, busy: false, onClose: [], isTop: () => stack.at(-1) === ctl, close };
-  el.addEventListener('cancel', (e) => { e.preventDefault(); if (!ctl.busy) close(); });
+  let checking = false;
+  el.addEventListener('cancel', (e) => {
+    if (!e.cancelable) return;
+    e.preventDefault();
+    if (!ctl.busy) close();
+  });
+  el.addEventListener('close', () => {
+    if (ctl.closed) return;
+    pop();
+    remove();
+  });
   el.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !e.defaultPrevented) {
+      e.preventDefault();
+      if (!ctl.busy) close();
+      return;
+    }
     if (e.key !== 'Tab') return;
     const list = focusables(el);
     const first = list[0];
@@ -109,21 +124,35 @@ export function openDialog(o) {
   }
   f.focus({ preventScroll: true });
 
-  function close() {
-    if (ctl.closed || (o.beforeClose && !o.beforeClose())) return;
+  function pop() {
     ctl.closed = true;
     for (const fn of ctl.onClose) {
       try { fn(); } catch (err) { console.error(err); }
     }
     stack.splice(stack.indexOf(ctl), 1);
     placeHost();
+  }
+
+  function remove() {
+    el.remove();
+    const top = stack.at(-1)?.el;
+    const target = opener?.isConnected && (!top || top.contains(opener)) ? opener : top;
+    target?.focus({ preventScroll: true });
+  }
+
+  async function close() {
+    if (ctl.closed || checking) return;
+    if (o.beforeClose) {
+      checking = true;
+      try {
+        if (!await o.beforeClose() || ctl.closed) return;
+      } finally { checking = false; }
+    }
+    pop();
     el.classList.add('closing');
     later(() => {
       el.close();
-      el.remove();
-      const top = stack.at(-1)?.el;
-      const target = opener?.isConnected && (!top || top.contains(opener)) ? opener : top;
-      target?.focus({ preventScroll: true });
+      remove();
     }, 140);
   }
   return ctl;

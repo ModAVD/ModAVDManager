@@ -88,7 +88,7 @@ func TestKeymapCLI(t *testing.T) {
 	}
 	reverted := call("", 0, "undo-replace", "3", "--expect-revision", "4")
 	doc, err = keymap.DecodeDocument(strings.NewReader(reverted))
-	if err != nil || doc.Revision != 5 || doc.ReplacementBackup != nil || doc.Profiles[0].Name != "练习方案" {
+	if err != nil || doc.Revision != 5 || doc.ReplacementBackup != nil || !doc.Enabled || doc.ActiveProfileID != id || doc.Profiles[0].Name != "练习方案" {
 		t.Fatalf("invalid undo: %s (%v)", reverted, err)
 	}
 	doc.ReplacementBackup = &keymap.ReplacementBackup{Profile: doc.Profiles[0], ReplacedRevision: 3}

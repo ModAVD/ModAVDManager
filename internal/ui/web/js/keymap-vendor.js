@@ -5,33 +5,32 @@ import { openDialog } from './ui.js';
 
 export function openVendorKeymapImport(path, revision, onImport) {
   const vendor = h('select', { class: 'input' },
-    h('option', { value: 'mumu', text: 'MuMu' }),
-    h('option', { value: 'ldplayer', text: t('雷电') }));
+    h('option', { value: 'ldplayer', text: t('雷电') }),
+    h('option', { value: 'mumu', text: t('MuMu（仅预览）') }));
   const mode = h('select', { class: 'input' },
     h('option', { value: 'file', text: t('方案文件') }),
     h('option', { value: 'installed', text: t('本机模拟器') }));
-  const file = h('input', { type: 'file', class: 'input', accept: '.json,.cfg,.kmp' });
-  const fileField = h('label', null, t('方案文件'), file);
+  const file = h('input', { type: 'file', hidden: true, accept: '.json,.cfg,.kmp' });
+  const fileName = h('span', { role: 'status' });
+  const fileField = h('div', { class: 'keymap-actions' }, file,
+    btn('btn btn-secondary', t('选择方案文件…'), () => file.click()), fileName);
+  file.addEventListener('change', () => { fileName.textContent = file.files[0]?.name || ''; });
   const install = h('select', { class: 'input' });
   const instance = h('select', { class: 'input' });
   const scheme = h('select', { class: 'input' });
-  const shared = h('p', { class: 'dlg-sub' });
   const installedFields = h('div', { hidden: true },
     h('div', { class: 'keymap-view' },
       h('label', null, t('安装目录'), install),
       h('label', null, t('源实例'), instance),
-      h('label', null, t('方案'), scheme)), shared);
+      h('label', null, t('方案'), scheme)));
   const dimension = () => h('input', { class: 'input', type: 'number', min: 1, max: 16384, required: true });
   const width = dimension();
   const height = dimension();
   const widthField = h('label', null, t('参考宽度'), width);
   const heightField = h('label', null, t('参考高度'), height);
-  const referenceNote = h('p', { class: 'dlg-sub' });
   const qwerty = h('input', { type: 'checkbox' });
   const keyboardLayout = h('label', null, qwerty, ' ', t('源和目标的字母、数字使用美式 QWERTY 键位'));
-  const rotation = h('select', { class: 'input', required: true },
-    h('option', { value: '', text: t('选择方向') }),
-    ...[0, 90, 180, 270].map(deg => h('option', { value: deg, text: deg + '°' })));
+  const rotation = h('select', { class: 'input', required: true });
   const error = h('div', { role: 'alert', class: 'form-error', hidden: true });
   const status = h('p', { role: 'status', class: 'dlg-sub' });
   const consent = h('input', { type: 'checkbox' });
@@ -41,18 +40,17 @@ export function openVendorKeymapImport(path, revision, onImport) {
     h('table', null,
       h('thead', null, h('tr', null, ...[t('操作编号'), t('原操作'), t('按键'), t('转换结果')].map(text => h('th', { scope: 'col', text })))),
       rows));
-  const summary = h('p', { class: 'dlg-sub', role: 'status' });
   const sourceDisplay = h('p', { class: 'dlg-sub' });
   let reviewed;
 
-  const preview = btn('btn', t('预览转换'), () => run(async () => {
+  const preview = btn('btn btn-secondary', t('预览转换'), () => run(async () => {
     invalidate();
     const fromInstall = mode.value === 'installed';
     const selectedFile = fromInstall ? null : file.files[0];
     const sourceHasSize = vendor.value === 'ldplayer';
-    if ((!fromInstall && !selectedFile) || (fromInstall && !scheme.value) || !rotation.value ||
-        (!sourceHasSize && (!width.validity.valid || !height.validity.valid))) {
-      throw new Error(t('请选择源方案并填写参考画面。'));
+    if (fromInstall ? !scheme.value : !selectedFile) throw new Error(t('请选择源方案。'));
+    if (!sourceHasSize && (!rotation.value || !width.validity.valid || !height.validity.valid)) {
+      throw new Error(t('填写原方案使用的画面尺寸和方向。'));
     }
     let source;
     const params = new URLSearchParams({ vendor: vendor.value, rotation: rotation.value });
@@ -72,16 +70,14 @@ export function openVendorKeymapImport(path, revision, onImport) {
     }
     const result = await api.post('/api/keymap/vendor-preview?' + params, source);
     reviewed = { source, params, result };
-    const family = result.source === 'mumu' ? 'MuMu JSON' : 'LDPlayer KMP';
-    summary.textContent = t('格式 {family}，来源版本未知', { family });
     if (result.viewport) sourceDisplay.textContent = t('源画面 {width} × {height}，旋转 {rotation}°', result.viewport);
     rows.replaceChildren(...result.rows.map(row => h('tr', null, ...[
-      row.row, row.kind === 'unknown' ? t('未知操作') : row.kind,
-      [...new Set([row.key, row.secondKey, ...(row.keys || [])].filter(Boolean))].join(', '), rowDecision(row),
+      row.row, controlName(row.kind),
+      [...new Set([row.key, row.secondKey, ...(row.keys || [])].filter(Boolean))].map(keyName).join(', '), rowDecision(row),
     ].map(text => h('td', { text })))));
     partial.hidden = !result.candidate || !result.partial;
     report.hidden = false;
-    if (!result.candidate) status.textContent = t('没有可导入的操作。');
+    if (!result.candidate && vendor.value === 'ldplayer') status.textContent = t('没有可导入的操作。');
     updateApply();
   }));
   const apply = btn('btn btn-primary', t('导入方案'), () => run(async () => {
@@ -98,8 +94,7 @@ export function openVendorKeymapImport(path, revision, onImport) {
     h('div', { class: 'keymap-view' }, h('label', null, t('厂商方案来源'), vendor), h('label', null, t('读取方式'), mode)),
     fileField, installedFields,
     h('div', { class: 'keymap-view' }, widthField, heightField, h('label', null, t('参考旋转角度'), rotation)),
-    referenceNote, keyboardLayout, summary, sourceDisplay, report, partial,
-    h('p', { class: 'dlg-sub', text: t('导入采用工作位置和 ModAVD 的提示样式。包名用于分类。') }));
+    keyboardLayout, sourceDisplay, report, partial);
   const ctl = openDialog({ title: t('导入厂商方案'), beforeClose: () => !ctl.busy,
     body: h('div', { class: 'dlg-body' }, fields, status, error),
     actions: { left: preview, ok: apply } });
@@ -137,7 +132,21 @@ export function openVendorKeymapImport(path, revision, onImport) {
     });
   });
   consent.addEventListener('change', updateApply);
+  vendor.addEventListener('change', updateVendorFields);
+  updateVendorFields();
   invalidate();
+
+  function updateVendorFields() {
+    const ldplayer = vendor.value === 'ldplayer';
+    widthField.hidden = heightField.hidden = ldplayer;
+    keyboardLayout.hidden = !ldplayer;
+    apply.hidden = !ldplayer;
+    const angles = ldplayer ? [0] : [0, 90, 180, 270];
+    const options = angles.map(deg => h('option', { value: deg, text: deg + '°' }));
+    if (!ldplayer) options.unshift(h('option', { value: '', text: t('选择方向') }));
+    rotation.replaceChildren(...options);
+    rotation.value = ldplayer ? '0' : '';
+  }
 
   function setOptions(select, placeholder, choices = []) {
     select.replaceChildren(h('option', { value: '', text: placeholder }),
@@ -168,13 +177,7 @@ export function openVendorKeymapImport(path, revision, onImport) {
   function invalidate() {
     reviewed = undefined;
     consent.checked = false;
-    summary.textContent = sourceDisplay.textContent = '';
-    widthField.hidden = heightField.hidden = vendor.value === 'ldplayer';
-    keyboardLayout.hidden = !widthField.hidden;
-    referenceNote.textContent = widthField.hidden ? t('从雷电方案读取画面尺寸，请选择源画面方向。')
-      : t('填写原方案使用的画面尺寸和方向。');
-    shared.textContent = vendor.value === 'ldplayer' ? t('方案在同一安装的实例间共享。列表按源实例记录的应用筛选。')
-      : t('列表显示该安装共享的方案，与源实例安装的应用无关。');
+    sourceDisplay.textContent = '';
     status.textContent = '';
     error.hidden = true;
     report.hidden = partial.hidden = true;
@@ -202,10 +205,31 @@ export function openVendorKeymapImport(path, revision, onImport) {
   }
 }
 
-function rowDecision(row) {
-  if (row.supported) {
-    return row.kind === 'ClassKeyboardDisc' ? t('可转换，需使用支持雷电方向盘的模拟器。') : t('可转换');
+function controlName(kind) {
+  switch (kind) {
+    case 'ClassKeyboardCurve': return t('普通按键');
+    case 'ClassKeyboardDisc': return t('方向盘');
+    case 'ClassKeyboardDirection': return t('方向键');
+    case 'ClassMouseDrag': return t('鼠标拖动');
+    case 'ClassMouseDisc': return t('鼠标方向盘');
+    case 'ClassKeyboardMacros':
+    case 'Macro': return t('宏');
+    case 'Click': return t('点击');
+    case 'Joystick': return t('摇杆');
+    case 'Aim': return t('瞄准');
+    case 'Combo': return t('组合键');
+    case 'Repeat': return t('连击');
+    case 'Swipe': return t('滑动');
+    default: return t('未知操作');
   }
+}
+
+function keyName(code) {
+  return code === 'Space' ? t('空格') : code.replace(/^(Key|Digit)/, '');
+}
+
+function rowDecision(row) {
+  if (row.supported) return t('可转换');
   switch (row.reason) {
     case 'unsupported_trigger': return t('按键格式不受支持');
     case 'unsupported_options': return t('附加设置不受支持');

@@ -83,7 +83,9 @@ func Replace(ctx context.Context, r *root.Root, index int, expected int64, profi
 		next.ID = profileID
 		others := slices.Delete(slices.Clone(doc.Profiles), i, i+1)
 		next.Name = availableName(others, next.Name)
-		doc.ReplacementBackup = &ReplacementBackup{Profile: doc.Profiles[i], ReplacedRevision: doc.Revision + 1}
+		doc.ReplacementBackup = &ReplacementBackup{
+			Profile: doc.Profiles[i], ReplacedRevision: doc.Revision + 1, Enabled: new(doc.Enabled),
+		}
 		doc.Profiles[i] = next
 		if doc.ActiveProfileID == profileID {
 			doc.Enabled = false
@@ -97,9 +99,13 @@ func UndoReplacement(ctx context.Context, r *root.Root, index int, expected int6
 		if doc.ReplacementBackup == nil {
 			return errs.New(errs.NotFound, "没有可以撤销的方案替换")
 		}
-		profile := doc.ReplacementBackup.Profile
+		backup := doc.ReplacementBackup
+		profile := backup.Profile
 		i := findProfile(doc.Profiles, profile.ID)
 		doc.Profiles[i] = profile
+		if backup.Enabled != nil {
+			doc.Enabled = *backup.Enabled
+		}
 		doc.ReplacementBackup = nil
 		return nil
 	})
