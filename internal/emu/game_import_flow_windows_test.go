@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"modavd/internal/errs"
 	"modavd/internal/logx"
 )
 
@@ -25,6 +26,8 @@ func flowGuests(t *testing.T, installed bool) (src, dst *scriptedGuest) {
 	apk := "package:/data/app/~~x/example.game-1/base.apk\n"
 	common := func(script string) (string, bool) {
 		switch {
+		case strings.Contains(script, "ps -A -o NAME"):
+			return "NAME\ninit\nexit:0\n", true
 		case strings.Contains(script, "pm path --user 0"):
 			return apk, true
 		case strings.Contains(script, "sha256sum"):
@@ -170,6 +173,49 @@ func TestImportGameUpdatesInstalledAPKs(t *testing.T) {
 			}
 			if tc.wantError == "" && (res.ResourceBytes != 200 || res.APKBytes != wantAPKBytes) {
 				t.Fatalf("unexpected transfer: %+v", res)
+			}
+		})
+	}
+}
+
+// Installation may start the updated app's receivers, or the user may start either game while APKs transfer.
+func TestImportGameStopsIfGameStartsDuringInstall(t *testing.T) {
+	for _, side := range []string{"target", "source"} {
+		t.Run(side, func(t *testing.T) {
+			resourceWrites := 0
+			fakeStream(t, func(read, write string) int {
+				if !strings.HasPrefix(write, "cat > ") {
+					resourceWrites++
+				}
+				return 100
+			})
+			src, dst := flowGuests(t, true)
+			installed := false
+			sourceReply, targetReply := src.reply, dst.reply
+			src.reply = func(script string) (string, error) {
+				if side == "source" && installed && strings.Contains(script, "ps -A -o NAME") {
+					return "NAME\ninit\nexample.game:service\nexit:0\n", nil
+				}
+				return sourceReply(script)
+			}
+			dst.reply = func(script string) (string, error) {
+				switch {
+				case strings.Contains(script, "sha256sum"):
+					return strings.Repeat("a", 64) + "  /data/app/game/base.apk", nil
+				case strings.Contains(script, "pm install"):
+					installed = true
+				case side == "target" && installed && strings.Contains(script, "ps -A -o NAME"):
+					return "NAME\ninit\nexample.game:service\nexit:0\n", nil
+				}
+				return targetReply(script)
+			}
+			g := ImportGame{Package: "example.game", Data: []string{"files/assets"}, Overwrite: true}
+			_, err := importGame(context.Background(), src.device(), dst.device(), g, nil)
+			if errs.CodeOf(err) != errs.PrecheckFailed || !strings.Contains(err.Error(), "example.game 正在运行") {
+				t.Fatalf("expected a running game to block resource writes, got %v", err)
+			}
+			if !installed || resourceWrites != 0 || dst.ran("publish()") {
+				t.Fatalf("installed=%v resource writes=%d scripts=%q", installed, resourceWrites, dst.scripts)
 			}
 		})
 	}

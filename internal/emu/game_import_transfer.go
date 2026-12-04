@@ -279,7 +279,14 @@ const publishResources = `publish() {
    return $?
  fi
  mv "$mode" "$1" "$2" || return 1
- [ ! -e "$1" ] || { echo "$2" >&2; return 73; }
+ [ -e "$1" ] || return 0
+ # Android's download-disk watcher may have created the directory before mv.
+ if [ -d "$1" ] && [ -d "$2" ]; then
+   publish "$1" "$2"
+   return $?
+ fi
+ echo "$2" >&2
+ return 73
 }`
 
 // publishCommand publishes the item name of the staging directory dir as full, writing the staging directories it

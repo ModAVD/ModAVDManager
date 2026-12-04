@@ -307,6 +307,12 @@ func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progre
 		if err := copyAPKs(ctx, src, dst, g.Package, apks, exists, &p); err != nil {
 			return result, err
 		}
+		// Updating the package can start its receivers. Recheck before writing resources.
+		if len(resources) > 0 {
+			if err := checkGamesStopped(ctx, src, dst, []ImportGame{g}); err != nil {
+				return result, err
+			}
+		}
 	}
 	if len(resources) > 0 {
 		if identity == "" {

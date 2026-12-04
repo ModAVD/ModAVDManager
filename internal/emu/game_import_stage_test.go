@@ -144,6 +144,39 @@ df() { printf 'Filesystem 1K-blocks Used Available Use%% Mounted\nx 9 1 999999 1
 	}
 }
 
+// Android can create a download directory between the existence check and mv -nT.
+// Merge that directory as if it had existed at the start, keeping its own files.
+func TestPublishMergesDirectoryCreatedDuringRename(t *testing.T) {
+	_, posix := posixShell(t)
+	for _, overwrite := range []bool{false, true} {
+		parent := filepath.ToSlash(t.TempDir())
+		stage, target := parent+"/.modavd-import.AbCd1234", parent+"/files"
+		writeStageFile(t, stage+"/files/assets", "source")
+		fake := `stat() { echo 1; }
+mv() {
+ if [ "$1" = -nT ] && [ "$3" = "` + target + `" ] && [ ! -e "$3" ]; then
+   mkdir "$3" && printf local > "$3/save" || return 1
+ fi
+ if [ "$1" = -nT ]; then
+   [ -e "$3" ] || [ -L "$3" ] || command mv -n "$2" "$3"
+   return
+ fi
+ command mv "$@"
+}
+`
+		out, err := posix(fake + publishCommand(stage, "files", target, overwrite))
+		if err != nil {
+			t.Fatalf("overwrite=%v: %v %s", overwrite, err, out)
+		}
+		for file, content := range map[string]string{"assets": "source", "save": "local"} {
+			got, err := os.ReadFile(target + "/" + file)
+			if err != nil || string(got) != content {
+				t.Fatalf("overwrite=%v %s: %q, %v", overwrite, file, got, err)
+			}
+		}
+	}
+}
+
 func TestPublishOverwriteMergesResources(t *testing.T) {
 	_, posix := posixShell(t)
 	parent := filepath.ToSlash(t.TempDir())
