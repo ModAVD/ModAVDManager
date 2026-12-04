@@ -85,7 +85,7 @@ export function viewState(inst) {
 
 const PILL = { online: [t('运行中'), 'ok'], starting: [t('开机中'), 'warn'], stopping: [t('关机中'), 'warn'], offline: [t('已关机'), 'idle'], error: [t('开机失败'), 'err'],
   creating: [t('新建中'), 'warn'], createfail: [t('新建失败'), 'err'] };
-const FAIL = { 'import-game': t('导入游戏失败'), start: t('开机失败'), stop: t('关机失败'), install: t('安装失败'), create: t('新建失败'), 'disk-info': t('查看磁盘占用失败'), 'disk-trim': t('回收磁盘空间失败'), 'disk-compact': t('整理磁盘失败'), clone: t('复制实例失败'),
+const FAIL = { 'import-game': t('导入游戏失败'), start: t('开机失败'), stop: t('关机失败'), install: t('安装失败'), create: t('新建失败'), 'disk-compact': t('整理磁盘失败'), clone: t('复制实例失败'),
   'playstore-install': t('补全 Google Play 商店失败'), 'playstore-uninstall': t('移除 Google Play 商店失败'),
   'ksu-install': t('启用 KernelSU 失败'), 'ksu-uninstall': t('移除 KernelSU 失败'),
   'ksu-module-install': t('导入 KernelSU 模块失败'), 'ksu-module-remove': t('移除 KernelSU 模块失败'),
@@ -285,22 +285,24 @@ function updateCard(c, inst) {
   c.smark.hidden = !inst.play_store;
   c.kmark.hidden = !inst.kernelsu;
 
-  if (!live) {
+  // Android may leave the last frame visible for a while after the shutdown request. Once the card is in 关机中,
+  // show the stable power placeholder instead of presenting that frame as current.
+  if (!live || v.key === 'stopping') {
     dropShot(c);
     c.fail = 0;
     c.next = 0;
     c.hold = null;
   }
   const store = STORE_JOB[v.kind];
-  const busy = v.key === 'starting' || v.key === 'stopping' || v.key === 'creating' || v.kind === 'import-game' || v.kind === 'install' || v.kind === 'disk-trim' || v.kind === 'disk-compact' || v.kind === 'clone' || !!store;
+  const busy = v.key === 'starting' || v.key === 'stopping' || v.key === 'creating' || v.kind === 'import-game' || v.kind === 'install' || v.kind === 'disk-compact' || v.kind === 'clone' || !!store;
   c.el.classList.toggle('is-busy', busy);
-  c.screen.classList.toggle('has-shot', live && !!c.url);
+  c.screen.classList.toggle('has-shot', live && v.key !== 'stopping' && !!c.url);
   c.screen.classList.toggle('busy', busy);
   setText(c.phText, v.key === 'error' ? t('上次开机没有成功') : v.key === 'createfail' ? t('新建时的初始化没做完') : live ? t('正在取画面…') : t('未开机'));
   if (busy) {
     const p = v.job && v.job.progress;
     const msg = (p && stripInst(p.message)) || (store ? store[1] : v.key === 'stopping' ? t('正在关机…') : v.key === 'creating' ? t('正在新建：后台开机做初始化…') : v.kind === 'import-game' ? t('正在导入游戏…') : v.kind === 'install' ? t('正在安装 APK…')
-      : v.kind === 'disk-trim' ? t('正在触发磁盘回收…') : v.kind === 'disk-compact' ? t('正在整理磁盘…') : v.kind === 'clone' ? t('正在复制实例…') : t('正在开机…'));
+      : v.kind === 'disk-compact' ? t('正在整理磁盘…') : v.kind === 'clone' ? t('正在复制实例…') : t('正在开机…'));
     setText(c.progMsg, msg);
     setText(c.lmsg, msg);
     // the store's jobs report no percentage while they run (done 0 of 1000): an indeterminate bar, not a stuck 0%.
@@ -332,7 +334,7 @@ function updateCard(c, inst) {
     attr(b, 'aria-busy', mode[0] === 'busy');
     attr(b, 'aria-disabled', mode[0] === 'busy' || mode[0] === 'blocked');
   }
-  if (live && !c.url) tick();
+  if (live && v.key !== 'stopping' && !c.url) tick();
 }
 
 // What the 开机失败 / 新建失败 label says and opens: the reason and the advice (its hover text), and where 问题反馈
@@ -379,10 +381,7 @@ function menuItems(c) {
     ...storeItems(inst, i, fresh || busy || !!v.kind),
     ...ksuItems(inst, i, fresh || busy || !!v.kind),
     glesItem(inst, i, fresh || busy || !!v.kind),
-    // 磁盘占用 reads only (on or off); 回收 needs the guest booted; 整理 rewrites the data disk file, so the instance must be off.
-    // Any job running on the instance blocks all three (the server would answer busy).
-    { label: t('磁盘占用'), icon: 'info', disabled: !!v.kind, run: () => A.diskInfo(i) },
-    { label: t('回收磁盘空间'), icon: 'refresh', disabled: inst.status !== 'online' || !!v.kind, hint: inst.status !== 'online' ? t('开机后可用') : '', run: () => A.diskTrim(i) },
+    // 整理 rewrites the data disk file, so the instance must be off.
     { label: t('整理磁盘'), icon: 'disk', disabled: inst.status !== 'offline' || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.diskCompact(i) },
     // 复制 copies the whole instance (data disk included), so it must be off too
     { label: t('复制实例'), icon: 'copy', disabled: inst.status !== 'offline' || fresh || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.clone(i) },
@@ -441,13 +440,16 @@ function glesItem(inst, i, held) {
 const SHOT_EVERY_SHM = 1000;
 const SHOT_EVERY_SHM_UNFOCUSED = 2500;
 const SHOT_EVERY_ADB = 5000;
+// A shutting-down card is still 'online' but shows no frame: the backend keeps answering until the guest is gone.
+const shotAllowed = (c) => !!c.inst && c.inst.status === 'online' && viewState(c.inst).key !== 'stopping';
+
 function tick() {
   if (view !== 'card') return;
   if (document.visibilityState !== 'visible' || document.querySelector('dialog[open]')) return;
   const focused = document.hasFocus();
   const now = Date.now();
   for (const c of cards.values()) {
-    if (!c.inst || c.inst.status !== 'online' || c.inflight || !c.visible) continue;
+    if (!shotAllowed(c) || c.inflight || !c.visible) continue;
     if (c.hold && c.hold === S.list) continue;
     if (!focused && !c.shm) continue;
     let due = c.next;
@@ -477,7 +479,7 @@ async function shoot(c) {
     im.src = url;
     await im.decode();
     ok = true;
-    if (c.inst.status !== 'online' || !c.el.isConnected) return;
+    if (!shotAllowed(c) || !c.el.isConnected) return;
     const old = c.url;
     c.img.classList.toggle('portrait', im.naturalHeight > im.naturalWidth);
     c.img.src = c.url = url;

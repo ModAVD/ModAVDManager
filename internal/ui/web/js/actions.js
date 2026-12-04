@@ -4,10 +4,10 @@ import { t, comma, gap } from './i18n.js';
 import { api } from './api.js';
 import { S, update, instance } from './store.js';
 import { toast, toastError, copyText } from './ui.js';
-import { quoted, dur, diskInfoText, diskTrimText, diskCompactText, playStoreText, ksuText, gles32Text } from './format.js';
+import { quoted, dur, diskCompactText, playStoreText, ksuText, gles32Text } from './format.js';
 import { openActivity, runCheck } from './panels.js';
 
-const VERB = { 'import-game': t('导入游戏'), start: t('开机'), stop: t('关机'), install: t('安装 APK'), create: t('新建'), 'disk-info': t('查看磁盘占用'), 'disk-trim': t('回收磁盘空间'), 'disk-compact': t('整理磁盘'), clone: t('复制实例'),
+const VERB = { 'import-game': t('导入游戏'), start: t('开机'), stop: t('关机'), install: t('安装 APK'), create: t('新建'), 'disk-compact': t('整理磁盘'), clone: t('复制实例'),
   components: t('补全组件'), 'collect-info': t('收集问题信息'), 'playstore-install': t('补全 Google Play 商店'), 'playstore-uninstall': t('移除 Google Play 商店'),
   'playstore-import': t('导入 Google Play 商店的文件'), 'ksu-install': t('启用 KernelSU'), 'ksu-uninstall': t('移除 KernelSU'),
   'ksu-import': t('导入 KernelSU 组件文件'), 'ksu-module-install': t('导入 KernelSU 模块'), 'ksu-module-remove': t('移除 KernelSU 模块'),
@@ -75,8 +75,6 @@ function notify(job) {
   else if (job.kind === 'import-game') toast({ title: t('游戏已导入到{who}', { who }) });
   else if (job.kind === 'install') toast({ title: t('安装完成'), text: t('{who}装好了 {name}', { who, name: r.package || 'APK' }) });
   // the sizes are the answer, so they stay long enough to read
-  else if (job.kind === 'disk-info') toast({ tone: 'info', title: t('{who}的磁盘占用', { who }), text: diskInfoText(r), timeout: 9000 });
-  else if (job.kind === 'disk-trim') toast({ title: t('{who}已触发磁盘回收', { who }), text: diskTrimText(), timeout: 6000 });
   else if (job.kind === 'disk-compact') toast({ title: r.skipped ? t('{who}已跳过磁盘重写', { who }) : t('{who}磁盘整理好了', { who }), text: diskCompactText(r), timeout: 6000 });
   else if (job.kind === 'clone' && r.instance) toast({ title: t('{who}已复制成{copy}', { who, copy: quoted(r.instance, r.instance.index) }), text: t('游戏、登录状态和设置都带过去了；两台的设备标识一样，别同时登同一个账号。'), timeout: 9000 });
   else if (job.kind === 'playstore-install') {
@@ -150,9 +148,7 @@ export async function install(i, file) {
   if (await run(i, 'install', fd)) toast({ tone: 'info', title: t('正在安装'), text: `${file.name} → ${quoted(instance(i), i)}` });
 }
 
-// 磁盘占用 reads only and works on or off; 回收磁盘空间 needs the instance booted; 整理磁盘 (copies the whole data disk, minutes) needs it off
-export const diskInfo = (i) => run(i, 'disk-info', {});
-export const diskTrim = (i) => run(i, 'disk-trim', {});
+// 整理磁盘 copies the whole data disk, so it needs the instance off.
 export async function diskCompact(i) {
   if (await run(i, 'disk-compact', {})) toast({ tone: 'info', title: t('正在整理磁盘'), text: t('{who}正在检查并整理，期间不能开机', { who: quoted(instance(i), i) }), timeout: 5000 });
 }

@@ -956,11 +956,26 @@ empty_image() (
     esac
     LC_ALL=C e2fsck -f -n "$1" >/dev/null 2>&1 || exit 1
     probe=$(mktemp -d "$adb/.modavd-meta.XXXXXX") || exit 1
+    loop=
     mounted=
-    trap "if [ -n \"\$mounted\" ]; then umount \"\$probe\"; fi; rmdir \"\$probe\"" EXIT
+    cleanup_image() {
+        if [ -n "$mounted" ]; then
+            # Keep the loop attachment so both mount outcomes use the same teardown.
+            umount -D "$probe" || return 1
+            mounted=
+        fi
+        if [ -n "$loop" ]; then
+            losetup -d "$loop" || return 1
+            loop=
+        fi
+    }
+    trap "cleanup_image; rmdir \"\$probe\"" EXIT
     trap "exit 1" HUP INT TERM
+    # Toybox mount can leave its implicit loop device attached if mounting fails.
+    # Own the attachment explicitly so the backing file cannot pin /data at shutdown.
+    loop=$(losetup -f -r -s "$1") && [ -n "$loop" ] || exit 1
     # noload prevents journal replay, even for a read-only ext4 mount.
-    mount -t ext4 -o loop,ro,noload,nodev,nosuid,noexec "$1" "$probe" || exit 1
+    mount -t ext4 -o ro,noload,nodev,nosuid,noexec "$loop" "$probe" || exit 1
     mounted=1
     # mke2fs leaves an empty lost+found directory in a new image.
     unexpected=$(find "$probe" -mindepth 1 -maxdepth 1 ! -name lost+found -print) || exit 1
@@ -968,8 +983,7 @@ empty_image() (
     if exists "$probe/lost+found"; then
         empty_dir "$probe/lost+found" || exit 1
     fi
-    umount "$probe" || exit 1
-    mounted=
+    cleanup_image
 )
 
 bundled_meta() {
