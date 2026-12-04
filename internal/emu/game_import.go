@@ -76,7 +76,7 @@ func apkHashes(ctx context.Context, d importDevice, files []string) ([]string, e
 	return sums, nil
 }
 
-func copyAPKs(ctx context.Context, src, dst importDevice, pkg string, files []string, replace bool, p *importProgress) error {
+func copyAPKs(ctx context.Context, src, dst importDevice, pkg string, files []string, replace bool, want int64, p *importProgress) error {
 	dir, cleanup, err := dst.stage(ctx, "/data/local/tmp")
 	if err != nil {
 		return err
@@ -86,6 +86,7 @@ func copyAPKs(ctx context.Context, src, dst importDevice, pkg string, files []st
 	if replace {
 		mode = "-r"
 	}
+	before := p.done
 	args := []string{"pm install", mode, "--user 0 --pkg", pkg}
 	for _, f := range files {
 		target := importQuote(path.Join(dir, path.Base(f)))
@@ -94,6 +95,12 @@ func copyAPKs(ctx context.Context, src, dst importDevice, pkg string, files []st
 			return err
 		}
 		args = append(args, target)
+	}
+	if p.done-before != want {
+		return errs.New(errs.Internal, "源文件大小在导入期间发生变化，请退出游戏后重试")
+	}
+	if err := checkGamesStopped(ctx, src, dst, []ImportGame{{Package: pkg}}); err != nil {
+		return err
 	}
 	out, err := dst.shell(ctx, importLive+"chmod 755 "+importQuote(dir)+" && "+strings.Join(args, " "))
 	if err != nil {
@@ -304,7 +311,7 @@ func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progre
 	p := importProgress{pkg: g.Package, total: result.APKBytes + result.ResourceBytes, report: progress}
 	p.update()
 	if !reuse {
-		if err := copyAPKs(ctx, src, dst, g.Package, apks, exists, &p); err != nil {
+		if err := copyAPKs(ctx, src, dst, g.Package, apks, exists, result.APKBytes, &p); err != nil {
 			return result, err
 		}
 		// Updating the package can start its receivers. Recheck before writing resources.

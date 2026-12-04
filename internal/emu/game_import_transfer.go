@@ -244,9 +244,23 @@ func removeStaleImportDirs(ctx context.Context, d importDevice, parents []string
 	return nil
 }
 
-// Merge directories without removing target-only files. Replace differing regular files only on request,
-// using a rename after staging on the destination filesystem.
-const publishResources = `publish() {
+// Two bind mounts can share st_dev while a rename between them still returns EXDEV.
+// Read the Linux mount ID of the open parent directory in this shell's mount namespace.
+const importMountID = `mount_id() (
+ while read -r key value; do
+   if [ "$key" = mnt_id: ]; then
+     case $value in ""|*[!0-9]*) exit 1 ;; esac
+     printf '%s' "$value"
+     exit 0
+   fi
+ done 9<"$1" < /proc/self/fdinfo/9
+ exit 1
+)
+`
+
+// Compare and stage the whole selection before returning any renames to the caller.
+// A copy on another mount lives until the item's deferred cleanup, including on failure.
+const prepareResourceRenames = `publish() {
  [ ! -L "$2" ] || return 1
  if [ -d "$1" ] && [ -d "$2" ]; then
    for child in "$1"/* "$1"/.[!.]* "$1"/..?*; do
@@ -266,34 +280,123 @@ const publishResources = `publish() {
  fi
  # A game download folder may be a separate mount. mv would fall back to a
  # non-atomic copy directly into the final name; stage inside that mount instead.
- srcdev=$(stat -c %d "$1") && dstdev=$(stat -c %d "${2%/*}") || return 1
- if [ "$srcdev" != "$dstdev" ]; then
+ srcmount=$(mount_id "${1%/*}") && dstmount=$(mount_id "${2%/*}") || return 1
+ if [ "$srcmount" != "$dstmount" ]; then
    need=$(du -sk "$1") && avail=$(df -Pk "${2%/*}") || return 1
    avail=$(echo "$avail" | tail -1 | awk '{print $4}')
    [ "${need%%[[:space:]]*}" -le "$avail" ] || { echo "$2" >&2; return 74; }
    # Write down where the staging directory goes before making it: cut short, it is deeper than the cleanup looks.
    printf '%s\n' "${2%/*}" >> "$mounts" || return 1
    (tmp=$(mktemp -d "${2%/*}/.modavd-import.XXXXXXXX") || exit 1
-    trap 'rm -rf "$tmp"' EXIT
-    cp -R "$1" "$tmp/item" && publish "$tmp/item" "$2")
+    cp -R "$1" "$tmp/item" && printf '%s\0%s\0%s\0' "$mode" "$tmp/item" "$2")
    return $?
  fi
- mv "$mode" "$1" "$2" || return 1
- [ -e "$1" ] || return 0
- # Android's download-disk watcher may have created the directory before mv.
- if [ -d "$1" ] && [ -d "$2" ]; then
-   publish "$1" "$2"
-   return $?
- fi
- echo "$2" >&2
- return 73
+ printf '%s\0%s\0%s\0' "$mode" "$1" "$2"
 }`
 
-// publishCommand publishes the item name of the staging directory dir as full, writing the staging directories it
-// makes on other mounts down in dir (see importUnstage).
-func publishCommand(dir, name, full string, overwrite bool) string {
-	staged, final := importQuote(path.Join(dir, name)), importQuote(full)
-	return importLive + publishResources + "\nmounts=" + importQuote(path.Join(dir, importMounts)) + "\noverwrite=" + strconv.FormatBool(overwrite) + "\npublish " + staged + " " + final
+// Only rename here. If a watcher creates a directory, or the mount changes, the
+// caller prepares that entry again and checks both games before resuming.
+const applyResourceRenames = `rename_item() {
+ [ ! -L "$2" ] && [ ! -L "$3" ] || return 1
+ # A directory inspected during preparation may since have been replaced with a link.
+ for parent in "${2%/*}" "${3%/*}"; do
+   physical=$(cd -P "$parent" && pwd -P) || return 1
+   [ "$physical" = "$base${parent#"$root"}" ] || return 1
+ done
+ srcmount=$(mount_id "${2%/*}") && dstmount=$(mount_id "${3%/*}") || return 1
+ if [ "$srcmount" = "$dstmount" ]; then
+   if [ "$1" = -fT ]; then [ -f "$2" ] && [ -f "$3" ] || return 1; fi
+   mv "$1" "$2" "$3" || return 1
+   [ -e "$2" ] || return 0
+   if [ ! -d "$2" ] || [ ! -d "$3" ]; then echo "$3" >&2; return 73; fi
+ fi
+ printf '%s' "$4"
+ exit 0
+}`
+
+func preparePublishCommand(dir, staged, final string, overwrite bool) string {
+	return importLive + prepareResourceRenames + "\nmounts=" + importQuote(path.Join(dir, importMounts)) + "\noverwrite=" + strconv.FormatBool(overwrite) + "\n" + importMountID + "publish " + importQuote(staged) + " " + importQuote(final)
+}
+
+type resourceRename struct {
+	mode, from, to string
+}
+
+// The guest emits NUL-delimited records. Accept only the matching staged path or
+// a destination-volume copy, and validate the whole list before applying any of it.
+func resourceRenames(out, staged, final string, overwrite bool) ([]resourceRename, error) {
+	var plan []resourceRename
+	for out != "" {
+		var move resourceRename
+		for _, field := range []*string{&move.mode, &move.from, &move.to} {
+			var ok bool
+			if *field, out, ok = strings.Cut(out, "\x00"); !ok {
+				return nil, fmt.Errorf("publish: incomplete rename list")
+			}
+		}
+		if move.mode != "-nT" && !(overwrite && move.mode == "-fT") {
+			return nil, fmt.Errorf("publish: invalid rename mode %q", move.mode)
+		}
+		suffix, ok := strings.CutPrefix(move.to, final)
+		if !ok || suffix != "" && (!strings.HasPrefix(suffix, "/") || !resourcePath(suffix[1:])) {
+			return nil, fmt.Errorf("publish: invalid destination %q", move.to)
+		}
+		if move.from != staged+suffix {
+			tmp := path.Dir(move.from)
+			match, _ := path.Match(".modavd-import.????????", path.Base(tmp))
+			if !match || path.Dir(tmp) != path.Dir(move.to) || move.from != path.Join(tmp, "item") {
+				return nil, fmt.Errorf("publish: invalid staging path %q", move.from)
+			}
+		}
+		plan = append(plan, move)
+	}
+	return plan, nil
+}
+
+// Keep the plan on the host and quote its paths when sending them back. Bound
+// command sizes so a large merge fits adb's argument limit and recheck each batch.
+func publishResource(ctx context.Context, dst importDevice, dir, staged, final string, overwrite bool, check func() error) error {
+	out, err := dst.shell(ctx, preparePublishCommand(dir, staged, final, overwrite))
+	if err != nil {
+		return err
+	}
+	plan, err := resourceRenames(out, staged, final, overwrite)
+	if err != nil {
+		return err
+	}
+	for len(plan) > 0 {
+		var cmd strings.Builder
+		cmd.WriteString(importLive + importMountID + applyResourceRenames)
+		cmd.WriteString("\nroot=" + importQuote(path.Dir(dir)) + "\nbase=$(cd -P \"$root\" && pwd -P) || exit 1")
+		count := 0
+		for i, move := range plan {
+			line := "\nrename_item " + move.mode + " " + importQuote(move.from) + " " + importQuote(move.to) + " " + strconv.Itoa(i) + " || exit $?"
+			if i > 0 && cmd.Len()+len(line) > 4*1024 {
+				break
+			}
+			cmd.WriteString(line)
+			count++
+		}
+		if err := check(); err != nil {
+			return err
+		}
+		retry, err := dst.shell(ctx, cmd.String())
+		if err != nil {
+			return err
+		}
+		if retry != "" {
+			i, err := strconv.Atoi(retry)
+			if err != nil || i < 0 || i >= count {
+				return fmt.Errorf("publish: invalid retry index %q", retry)
+			}
+			if err := publishResource(ctx, dst, dir, plan[i].from, plan[i].to, overwrite, check); err != nil {
+				return err
+			}
+			count = i + 1
+		}
+		plan = plan[count:]
+	}
+	return nil
 }
 
 // importStreamFunc is replaced in tests.
@@ -357,11 +460,12 @@ func copyResource(ctx context.Context, src, dst importDevice, full string, want 
 		return errs.New(errs.Internal, "源文件大小在导入期间发生变化，请退出游戏后重试")
 	}
 	// A game may have started during the transfer. Check as shell, before publishing as the app UID.
-	if err := checkGamesStopped(ctx, src, dst.as(""), []ImportGame{{Package: parts[1]}}); err != nil {
+	check := func() error { return checkGamesStopped(ctx, src, dst.as(""), []ImportGame{{Package: parts[1]}}) }
+	if err := check(); err != nil {
 		return err
 	}
 	// Stage and destination share a filesystem, so each newly published file arrives whole.
-	_, err = dst.shell(ctx, publishCommand(dir, name, full, overwrite))
+	err = publishResource(ctx, dst, dir, path.Join(dir, name), full, overwrite, check)
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		switch exit.ExitCode() {

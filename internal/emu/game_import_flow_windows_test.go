@@ -60,7 +60,7 @@ func flowGuests(t *testing.T, installed bool) (src, dst *scriptedGuest) {
 			return "", nil
 		case strings.Contains(script, "pm list packages -U"):
 			return "package:example.game uid:10123\n", nil
-		case strings.Contains(script, "df -Pk"):
+		case strings.Contains(script, "df -Pk") && !strings.Contains(script, "publish()"):
 			return flowDF, nil
 		case strings.Contains(script, "pm install"):
 			return "Success\n", nil
