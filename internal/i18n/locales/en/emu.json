@@ -651,6 +651,7 @@
   "已删除 ModAVD 实例 %d": "Deleted ModAVD instance %d",
   "已发出打开 %s 的请求，但 %.0f 秒内它没有到前台（前台是：%s）": "Asked to open %s, but it was not in front within %.0f seconds (in front: %s)",
   "已取消": "Canceled",
+  "开机被关机打断": "Startup was canceled by a shutdown",
   "已取消复制，没复制完的实例已删掉": "Copy canceled; the unfinished instance was deleted",
   "已取消（qemu-img 没跑完）": "Cancelled (qemu-img did not finish)",
   "已取消（实例 %d 可能仍在关机）": "Cancelled (instance %d may still be shutting down)",
