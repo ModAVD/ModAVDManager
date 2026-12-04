@@ -248,13 +248,18 @@ export function openProxy(i) {
   }
 
   // the guest's apps: once per boot, when it runs
+  // A slow answer to an earlier call (the snapshot read at shutdown) must not overwrite a later one's.
+  let pkgSeq = 0;
   async function loadPackages(inst, up) {
+    const seq = ++pkgSeq;
     pkgFor = up ? (inst.started_at || 'on') : 'off';
     pkgErr = null;
     try {
       const r = await api.get(`/api/instances/${i}/packages`);
+      if (seq !== pkgSeq) return;
       pkgs = r.packages;
     } catch (e) {
+      if (seq !== pkgSeq) return;
       // An offline instance with no saved snapshot is not an error: the list just stays empty.
       if (up || e.code !== 'busy') {
         pkgErr = e;

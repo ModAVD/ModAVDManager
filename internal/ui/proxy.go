@@ -35,8 +35,6 @@ const (
 	gmsName    = "Google Play 服务"
 )
 
-const proxyPackagesKey = "appProxyPackages"
-
 // proxyMark is how the per-app proxy of a running instance is doing, for its card and the dialog.
 type proxyMark struct {
 	Index int    `json:"index"`
@@ -415,7 +413,7 @@ func proxyPackagesValue(pkgs []appPackage) *jsonord.Value {
 // savedProxyPackages reads the last complete guest package list. A present empty array is a valid observation of a
 // guest with no matching packages, so the bool distinguishes it from an instance that has never been observed.
 func (s *server) savedProxyPackages(i int) ([]appPackage, bool) {
-	items := s.root.InstanceMeta(i).Get(proxyPackagesKey).Items()
+	items := s.root.InstanceMeta(i).Get(appproxy.PackagesMetaKey).Items()
 	if items == nil {
 		return nil, false
 	}
@@ -446,7 +444,7 @@ func (s *server) persistProxyPackages(ctx context.Context, i int, pkgs []appPack
 		if meta.Len() == 0 {
 			return errInstanceGone
 		}
-		meta.Set(proxyPackagesKey, proxyPackagesValue(pkgs))
+		meta.Set(appproxy.PackagesMetaKey, proxyPackagesValue(pkgs))
 		return nil
 	})
 }
