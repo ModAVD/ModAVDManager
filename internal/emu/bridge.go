@@ -348,7 +348,7 @@ func (m *Manager) finishBridge(ctx context.Context, i int, opt StartOptions, res
 		res.Warnings = append(res.Warnings, fmt.Sprintf("实例 %d 的执行桥正由另一次 modavd 在装，这次不装", i))
 		return res, nil
 	}
-	r, err := m.installBridge(ctx, i, opt, res)
+	r, err := m.installBridge(ctx, i, opt, res, bridgeInstallRounds)
 	lock.Unlock()
 	// the instance in the result was read under this lock: the install is over now
 	if r != nil && r.Instance.Busy == "bridging" {
@@ -357,14 +357,18 @@ func (m *Manager) finishBridge(ctx context.Context, i int, opt StartOptions, res
 	return r, err
 }
 
-// installBridge is finishBridge with the bridge lock already held by the caller.
-func (m *Manager) installBridge(ctx context.Context, i int, opt StartOptions, res *StartResult) (*StartResult, error) {
+// installBridge runs the given number of installation rounds with the bridge lock already held by the caller.
+func (m *Manager) installBridge(ctx context.Context, i int, opt StartOptions, res *StartResult, maxRounds int) (*StartResult, error) {
 	// The script's notes go to this log; the warnings of the cold boots come with their results (m, not mm, starts them).
 	col := &logx.Collector{}
 	mm := m.withLog(col.Sink())
-	mm.Log.Infof("ModAVD 实例 %d 有执行桥的开机标记，桥还没装：现在装（中间要关机再开机一到两次）", i)
+	if maxRounds == 1 {
+		mm.Log.Infof("实例 %d 在带窗口开机后重试安装执行桥", i)
+	} else {
+		mm.Log.Infof("ModAVD 实例 %d 有执行桥的开机标记，桥还没装：现在装（中间要关机再开机一到两次）", i)
+	}
 	notWritable := 0
-	for round := 1; round <= bridgeInstallRounds; round++ {
+	for round := 1; round <= maxRounds; round++ {
 		if opt.Progress != nil {
 			opt.Progress(Progress{Step: "bridge", Message: fmt.Sprintf("实例 %d 装 arm64 执行桥（第 %d 轮）", i, round),
 				Done: 0, Total: progressTotal})
@@ -375,22 +379,22 @@ func (m *Manager) installBridge(ctx context.Context, i int, opt StartOptions, re
 			return nil, err
 		}
 		if err != nil {
-			mm.Log.Warnf("实例 %d 没装上执行桥，下次开机再试: %v", i, err)
+			mm.Log.Warnf("实例 %d 这轮没装上执行桥: %v", i, err)
 			break
 		}
 		// 0: installed (or already there); 3: this boot was not writable, or the first remount only turned verity off
 		if run.Code != 0 && run.Code != 3 {
-			mm.Log.Warnf("实例 %d 没装上执行桥（退出码 %d：%s），下次开机再试；日志 %s", i, run.Code, run.Last, run.LogFile)
+			mm.Log.Warnf("实例 %d 这轮没装上执行桥（退出码 %d：%s），日志见 %s", i, run.Code, run.Last, run.LogFile)
 			break
 		}
 		if bridgeGuest(mm, ctx, i) == bridgeProp {
 			break
 		}
-		// a second "not writable" in a row: another cold boot will not change that (an emulator without the marker
-		// patch, say)
+		// The windowed retry has no further preparation round. In the regular install, stop after two consecutive
+		// "not writable" results (for example, when the emulator does not have the marker patch).
 		if run.Code == 3 {
-			if notWritable++; notWritable >= 2 {
-				mm.Log.Warnf("实例 %d 冷启动后还是不能写系统分区（%s），不再试；日志 %s", i, run.Last, run.LogFile)
+			if notWritable++; maxRounds == 1 || notWritable >= 2 {
+				mm.Log.Warnf("实例 %d 冷启动后系统分区仍不可写（%s），日志见 %s", i, run.Last, run.LogFile)
 				break
 			}
 		} else {
@@ -427,7 +431,7 @@ func (m *Manager) installBridge(ctx context.Context, i int, opt StartOptions, re
 	}
 	if bridgeGuest(mm, ctx, i) == bridgeProp {
 		mm.Log.Infof("实例 %d 已装好执行桥", i)
-	} else {
+	} else if !opt.Window || res.launchWindow {
 		mm.Log.Warnf("实例 %d 没装上执行桥，下次开机再试；日志见 logs 里的 modavd-bridge-%d-*.log", i, i)
 	}
 	res.Warnings = append(res.Warnings, col.Messages()...)
@@ -597,15 +601,16 @@ func (m *Manager) bridgeRestart(ctx context.Context, i int, opt StartOptions) (*
 
 // BridgeResult is the result of `modavd bridge`.
 type BridgeResult struct {
-	Index     int      `json:"index"`
-	Action    string   `json:"action"`
-	ExitCode  int      `json:"exit_code"` // the script's
-	Installed bool     `json:"installed"` // the guest's native bridge is ours afterwards
-	Message   string   `json:"message"`   // the script's last line
-	LogFile   string   `json:"log_file"`  // the script's whole output
-	Restarted bool     `json:"restarted"` // Bridge stopped and started the instance
-	Stopped   bool     `json:"stopped"`   // it was off before and is off again
-	Warnings  []string `json:"warnings"`
+	Index            int      `json:"index"`
+	Action           string   `json:"action"`
+	ExitCode         int      `json:"exit_code"` // the script's
+	Installed        bool     `json:"installed"` // the guest's native bridge is ours afterwards
+	Message          string   `json:"message"`   // the script's last line
+	LogFile          string   `json:"log_file"`  // the script's whole output
+	Restarted        bool     `json:"restarted"` // Bridge stopped and started the instance
+	Stopped          bool     `json:"stopped"`   // it was off before and is off again
+	Warnings         []string `json:"warnings"`
+	OverlayBackupDir string   `json:"overlay_backup_dir,omitempty"`
 }
 
 // Hooks for the tests (Bridge without an emulator): how Bridge finds the instance's qemu at first, starts it (in

@@ -17,7 +17,7 @@ async function harness() {
       return { id: 'j2', kind: 'stop', state: 'running', index: 3 };
     } } },
     'dom.js': Object.fromEntries(['h', 'icon', 'btn', 'ibtn', 'keyed', 'setText', 'attr'].map(k => [k, noop])),
-    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskInfoText', 'diskTrimText', 'diskCompactText', 'playStoreText', 'ksuText', 'gles32Text'].map(k => [k, noop])),
+    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskCompactText', 'playStoreText', 'ksuText', 'gles32Text'].map(k => [k, noop])),
     'ui.js': { toast: noop, toastError: e => { throw e; }, copyText: noop, openMenu: noop },
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
@@ -238,7 +238,7 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
       ? new vm.SyntheticModule(Object.keys(values), function() {
         for (const [key, value] of Object.entries(values)) this.setExport(key, value);
       }, { context })
-      : new vm.SourceTextModule(text + (name === 'cards.js' ? '\nexport { makeCard, updateCard, menuItems };' : ''), { context });
+      : new vm.SourceTextModule(text + (name === 'cards.js' ? '\nexport { makeCard, updateCard, menuItems, tick, cards };' : ''), { context });
     cache.set(name, mod);
     return mod;
   }
@@ -251,7 +251,7 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
   state.list = { instances: [inst] };
   cache.get('forms.js').namespace.openSettings(3);
   const settings = dialogs[0];
-  return { requests, dialogs, toasts, errors, activity, settings, state, inst, forms: cache.get('forms.js').namespace, update: cache.get('store.js').namespace.update,
+  return { context, requests, dialogs, toasts, errors, activity, settings, state, inst, forms: cache.get('forms.js').namespace, update: cache.get('store.js').namespace.update,
     control: id => settings.form.querySelector('#' + id),
     // a keydown on the boss key field: { code, key, ctrlKey, altKey, shiftKey, metaKey }
     press(e) {
@@ -276,6 +276,8 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
     cards: cards.namespace,
     setView: v => cards.namespace.setView(v),
     patchCard: (c, inst) => cards.namespace.updateCard(c, inst),
+    cardsMap: () => cards.namespace.cards,
+    tickCards: () => cards.namespace.tick(),
   };
 }
 
@@ -822,7 +824,7 @@ test('a failed boot or create: the reason is the status label hover text, and th
   // the newest 新建 / 重试初始化 task, failed or canceled, is the row (问题反馈 lists the instance as that task); a newer
   // task of another kind does not take its place
   h.state.jobs.set('j13', { ...failedStart, id: 'j13', kind: 'resume', state: 'canceled', created_at: '2026-12-02T10:01:00Z' });
-  h.state.jobs.set('j14', { ...failedStart, id: 'j14', kind: 'disk-info', state: 'done', created_at: '2026-12-02T10:02:00Z' });
+  h.state.jobs.set('j14', { ...failedStart, id: 'j14', kind: 'disk-compact', state: 'done', created_at: '2026-12-02T10:02:00Z' });
   h.patchCard(cf, created);
   h.activity.length = 0;
   cf.pill.dispatch('click');
@@ -943,6 +945,64 @@ test('card screen: one button, decoration inside, and every hidden power action 
   h.setView('card');
   assert.ok(labels(on).includes('关机'));
 });
+
+// A card in 关机中 is still status 'online' and the backend still answers /screenshot: no frame may come back.
+// Drives the page's own tick() with a fake fetch; the grid's keyed() is stubbed, so the card is put in the map here.
+async function shotHarness() {
+  const h = await settingsHarness();
+  const shots = [], revoked = [];
+  let n = 0;
+  Object.assign(h.context, {
+    fetch: path => new Promise(resolve => shots.push({ path, answer: () => resolve({ status: 200, ok: true, headers: { get: () => 'shm' }, blob: async () => ({}) }) })),
+    URL: { createObjectURL: () => `blob:${++n}`, revokeObjectURL: url => revoked.push(url) },
+    Image: class { async decode() {} },
+    AbortSignal: { timeout: () => undefined },
+  });
+  Object.assign(h.context.document, { visibilityState: 'visible', hasFocus: () => true, querySelector: () => null });
+  const live = { ...h.inst, status: 'online', running: true, window: false };
+  const c = h.makeCard(live);
+  c.visible = true;
+  c.el.isConnected = true;
+  const map = h.cardsMap();
+  map.set(3, c);
+  return { h, c, live, shots, revoked, tick: () => h.tickCards() };
+}
+
+test('a card that enters 关机中 loses its thumbnail and is not polled again', async () => {
+  const { h, c, live, shots, revoked, tick } = await shotHarness();
+  tick();
+  assert.equal(shots.length, 1);
+  shots[0].answer();
+  await turn(); await turn();
+  assert.ok(c.url, 'the frame is shown while online');
+  assert.ok(c.screen.className.split(' ').includes('has-shot'));
+  h.patchCard(c, { ...live, busy: 'stopping' });
+  assert.equal(c.url, null);
+  assert.ok(!c.screen.className.split(' ').includes('has-shot'));
+  assert.equal(c.img.getAttribute('src'), null);
+  assert.deepEqual(revoked, ['blob:1']);
+  assert.equal(shots.length, 1, 'updateCard does not fetch another frame');
+  tick();
+  assert.equal(shots.length, 1, 'tick skips a stopping card');
+  // back to online (the stop was refused): polling resumes
+  h.patchCard(c, live);
+  tick();
+  assert.equal(shots.length, 2);
+});
+
+test('a frame still in flight when the card enters 关机中 is discarded', async () => {
+  const { h, c, live, shots, revoked, tick } = await shotHarness();
+  tick();
+  assert.equal(shots.length, 1);
+  h.patchCard(c, { ...live, busy: 'stopping' });
+  shots[0].answer();
+  await turn(); await turn();
+  assert.equal(c.url, null);
+  assert.ok(!c.screen.className.split(' ').includes('has-shot'));
+  assert.deepEqual(revoked, ['blob:1'], 'the late frame is released');
+  assert.equal(c.inflight, false);
+});
+
 test('every mark after the name is one letter or one icon, never a word', async () => {
   const h = await settingsHarness({ markOf: () => ({ tone: 'ok', text: 'x' }) });
   const c = h.makeCard({ ...h.inst, status: 'online', running: true, window: false, play_store: true, kernelsu: true });

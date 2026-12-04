@@ -19,6 +19,8 @@ const purgeGuestTools = `#!/bin/sh
 set -eu
 tool=${0##*/}
 printf '%s\n' "$tool" >> "$PURGE_TRACE"
+loop=/dev/block/loop42
+attachment=$PURGE_TRACE.attached
 
 # A simulated mount can touch only the empty probe created by the script.
 safe_probe() {
@@ -37,20 +39,39 @@ case "$tool" in
         [ "$#" -eq 3 ] && [ "$1" = -f ] && [ "$2" = -n ] && [ -f "$3" ] || exit 70
         exit "${PURGE_FSCK_EXIT:-0}"
         ;;
+    losetup)
+        case "$1" in
+            -f)
+                [ "$#" -eq 4 ] && [ "$2" = -r ] && [ "$3" = -s ] && [ -f "$4" ] && [ ! -e "$attachment" ] || exit 70
+                [ "${PURGE_ATTACH_EXIT:-0}" -eq 0 ] || exit "$PURGE_ATTACH_EXIT"
+                : > "$attachment"
+                printf '%s\n' "$loop"
+                ;;
+            -d)
+                [ "$#" -eq 2 ] && [ "$2" = "$loop" ] && [ -f "$attachment" ] || exit 70
+                if [ "${PURGE_DETACH_FAIL_ONCE:-0}" -eq 1 ] && [ ! -e "$PURGE_TRACE.detach-retry" ]; then
+                    : > "$PURGE_TRACE.detach-retry"
+                    exit 1
+                fi
+                rm "$attachment"
+                ;;
+            *) exit 70 ;;
+        esac
+        ;;
     mount)
         [ "$#" -eq 6 ] && [ "$1" = -t ] && [ "$2" = ext4 ] &&
-            [ "$3" = -o ] && [ "$4" = loop,ro,noload,nodev,nosuid,noexec ] &&
-            [ -f "$5" ] && safe_probe "$6" || exit 70
+            [ "$3" = -o ] && [ "$4" = ro,noload,nodev,nosuid,noexec ] &&
+            [ "$5" = "$loop" ] && [ -f "$attachment" ] && safe_probe "$6" || exit 70
         [ "${PURGE_MOUNT_EXIT:-0}" -eq 0 ] || exit "$PURGE_MOUNT_EXIT"
         cp -R "$PURGE_IMAGE/." "$6/"
         ;;
     umount)
-        [ "$#" -eq 1 ] && safe_probe "$1" || exit 70
+        [ "$#" -eq 2 ] && [ "$1" = -D ] && safe_probe "$2" || exit 70
         if [ "${PURGE_UMOUNT_FAIL_ONCE:-0}" -eq 1 ] && [ ! -e "$PURGE_TRACE.retry" ]; then
             : > "$PURGE_TRACE.retry"
             exit 1
         fi
-        find "$1" -mindepth 1 -delete
+        find "$2" -mindepth 1 -delete >/dev/null
         ;;
     *) exit 70 ;;
 esac
@@ -58,7 +79,7 @@ esac
 
 func TestKernelSUGuestPurgeScript(t *testing.T) {
 	const (
-		checked = "tune2fs e2fsck mount umount"
+		checked = "tune2fs e2fsck losetup mount umount losetup"
 		active  = "modules/meta-overlayfs"
 		pending = "modules_update/meta-overlayfs"
 	)
@@ -88,8 +109,10 @@ func TestKernelSUGuestPurgeScript(t *testing.T) {
 		{name: "filesystem not clean", env: []string{"PURGE_FS_STATE=clean with errors"}, keep: true, trace: "tune2fs"},
 		{name: "journal replay needed", env: []string{"PURGE_FS_FEATURE=needs_recovery"}, keep: true, trace: "tune2fs"},
 		{name: "e2fsck fails", env: []string{"PURGE_FSCK_EXIT=4"}, keep: true, trace: "tune2fs e2fsck"},
-		{name: "mount fails", env: []string{"PURGE_MOUNT_EXIT=1"}, keep: true, trace: "tune2fs e2fsck mount"},
-		{name: "unmount fails and cleanup retries", env: []string{"PURGE_UMOUNT_FAIL_ONCE=1"}, keep: true, trace: checked + " umount"},
+		{name: "loop attach fails", env: []string{"PURGE_ATTACH_EXIT=1"}, keep: true, trace: "tune2fs e2fsck losetup"},
+		{name: "mount fails and loop detaches", env: []string{"PURGE_MOUNT_EXIT=1"}, keep: true, trace: "tune2fs e2fsck losetup mount losetup"},
+		{name: "unmount fails and cleanup retries", env: []string{"PURGE_UMOUNT_FAIL_ONCE=1"}, keep: true, trace: "tune2fs e2fsck losetup mount umount umount losetup"},
+		{name: "detach fails and cleanup retries", env: []string{"PURGE_DETACH_FAIL_ONCE=1"}, keep: true, trace: checked + " losetup"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -125,7 +148,7 @@ func TestKernelSUGuestPurgeScript(t *testing.T) {
 			for _, path := range tc.imageFiles {
 				writePurgeFixture(t, filepath.Join(image, path), "keep")
 			}
-			for _, tool := range []string{"tune2fs", "e2fsck", "mount", "umount"} {
+			for _, tool := range []string{"tune2fs", "e2fsck", "losetup", "mount", "umount"} {
 				writePurgeFixture(t, filepath.Join(tools, tool), purgeGuestTools)
 			}
 			writePurgeFixture(t, mountinfo, tc.mountinfo)
@@ -157,7 +180,7 @@ func TestKernelSUGuestPurgeScript(t *testing.T) {
 				"PATH="+tools+string(os.PathListSeparator)+os.Getenv("PATH"),
 				"LC_ALL=C", "PURGE_ADB="+adb, "PURGE_TRACE="+trace, "PURGE_IMAGE="+image,
 				"PURGE_TUNE_EXIT=0", "PURGE_FS_STATE=clean", "PURGE_FS_FEATURE=extent",
-				"PURGE_FSCK_EXIT=0", "PURGE_MOUNT_EXIT=0", "PURGE_UMOUNT_FAIL_ONCE=0")
+				"PURGE_FSCK_EXIT=0", "PURGE_ATTACH_EXIT=0", "PURGE_MOUNT_EXIT=0", "PURGE_UMOUNT_FAIL_ONCE=0", "PURGE_DETACH_FAIL_ONCE=0")
 			cmd.Env = append(cmd.Env, tc.env...)
 			output, err := cmd.CombinedOutput()
 			if err != nil {
@@ -180,6 +203,9 @@ func TestKernelSUGuestPurgeScript(t *testing.T) {
 			}
 			if got := strings.Join(strings.Fields(string(calls)), " "); got != tc.trace {
 				t.Errorf("disk calls = %q, want %q", got, tc.trace)
+			}
+			if _, err := os.Stat(trace + ".attached"); !os.IsNotExist(err) {
+				t.Errorf("expected the probe loop device to be gone, stat: %v", err)
 			}
 		})
 	}

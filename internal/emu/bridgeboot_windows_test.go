@@ -186,7 +186,7 @@ func TestBridgeRestartsGiveUpAfterAStop(t *testing.T) {
 			return m.updateBridgeLocked(ctx, i, opt, &StartResult{Launched: true})
 		},
 		"install": func(ctx context.Context, opt StartOptions) (*StartResult, error) {
-			return m.installBridge(ctx, i, opt, &StartResult{Launched: true})
+			return m.installBridge(ctx, i, opt, &StartResult{Launched: true}, bridgeInstallRounds)
 		},
 		"window": func(ctx context.Context, opt StartOptions) (*StartResult, error) {
 			opt.Window = true
