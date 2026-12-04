@@ -640,18 +640,20 @@ test('问题反馈 glows with the very rule of 组件 (no second animation); nei
 
 // ---- settings-page.js: 更新 and 通用 only
 
-test('设置 has 更新 and 通用 (language, root folder) and no 可选组件', async () => {
+test('设置 opens with one check above update source and general settings', async () => {
   const r = { dialogs: [], toasts: [], errors: [] };
+  let checks = 0;
   const m = await load('settings-page.js', {
     'dom.js': dom,
     'ui.js': dialogs(r),
-    'actions.js': { openFolder: noop },
-    'update.js': { createUpdatePanel: () => ({ body: h('div'), foot: h('div'), dispose: noop }) },
+    'api.js': { api: {} },
+    'update.js': { createUpdatePanel: () => ({ body: h('div'), source: h('div'), check: () => checks++, dispose: noop }) },
   });
   m.mod.openManagerSettings();
   const d = r.dialogs[0];
   assert.equal(d.options.title, '设置');
-  assert.deepEqual(titles(d), ['更新', '通用']);
+  assert.deepEqual(titles(d), ['更新', '更新源', '通用']);
+  assert.equal(checks, 1);
   assert.doesNotMatch(d.options.body.textContent, /可选组件|Google Play|KernelSU/);
   assert.match(d.options.body.textContent, /根目录/);
 });

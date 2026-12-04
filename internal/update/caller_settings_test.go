@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,6 +91,83 @@ func settingsBytes(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+func TestSavedGitHubToken(t *testing.T) {
+	const token = "github_pat_fixture_428"
+	const cdk = "test-mirror-cdk"
+	withSettings(t, SourceMirrorChyan, cdk)
+	value := token
+	if _, err := SaveCredentials("", nil, &value); err != nil {
+		t.Fatal(err)
+	}
+	if b := settingsBytes(t); bytes.Contains(b, []byte(token)) || !bytes.Contains(b, []byte("github_token")) {
+		t.Fatal("credential was not saved as encrypted data")
+	}
+	u := New(writeRoot(t, 36, nil), nil, Options{})
+	seen := map[string]int{}
+	u.httpClient = &http.Client{Transport: sourceTransport(func(req *http.Request) (*http.Response, error) {
+		host := req.URL.Hostname()
+		seen[host]++
+		resp := &http.Response{StatusCode: 200, Header: make(http.Header), Request: req}
+		body := ""
+		auth := req.Header.Get("Authorization")
+		switch host {
+		case "mirrorchyan.com":
+			if req.URL.Query().Has("cdk") || auth != "" {
+				t.Error("mirror version check sent a credential")
+			}
+			body = `{"code":0,"data":{"version_name":"v0.37.0"}}`
+		case "api.github.com":
+			if auth != "Bearer "+token {
+				t.Error("GitHub request missing the saved token")
+			}
+			if req.URL.String() == githubAPI {
+				body = `{"tag_name":"v0.37.0","assets":[{"id":99,"name":"ModAVD-0.37.0-` + platform + `.zip","browser_download_url":"https://github.com/test.zip","size":3}]}`
+			} else {
+				if !strings.HasSuffix(req.URL.Path, "/assets/99") || req.Header.Get("Accept") != "application/octet-stream" {
+					t.Error("expected the binary asset endpoint")
+				}
+				resp.StatusCode = 302
+				resp.Header.Set("Location", "https://release-assets.githubusercontent.com/package.zip")
+			}
+		case "release-assets.githubusercontent.com":
+			if auth != "" {
+				t.Error("download redirect received the token")
+			}
+			body = "zip"
+			if req.Header.Get("Range") == "bytes=0-1" {
+				body, resp.StatusCode = "zi", http.StatusPartialContent
+				resp.Header.Set("Content-Range", "bytes 0-1/3")
+			}
+		default:
+			t.Fatalf("unexpected request to %s", host)
+		}
+		resp.Body = io.NopCloser(strings.NewReader(body))
+		resp.ContentLength = int64(len(body))
+		return resp, nil
+	})}
+	st, err := u.Check(t.Context())
+	if err != nil || st.LatestSource != SourceMirrorChyan || !st.GitHubTokenSet || seen["mirrorchyan.com"] != 1 {
+		t.Fatalf("MirrorChyan check: status=%+v err=%v", st, err)
+	}
+	if _, err := SaveSettings(SourceGitHub, nil); err != nil {
+		t.Fatal(err)
+	}
+	r, err := u.pick(t.Context(), u.status())
+	if err != nil || r == nil {
+		t.Fatalf("GitHub selection: %v", err)
+	}
+	part := filepath.Join(t.TempDir(), "asset.part")
+	if err := u.fetch(t.Context(), r, part, "test"); err != nil || seen["api.github.com"] != 2 || seen["release-assets.githubusercontent.com"] != 1 {
+		t.Fatalf("GitHub authenticated download: %v, requests %v", err, seen)
+	}
+	if b, err := u.rangeRead(t.Context(), r, 0, 2, "test"); err != nil || string(b) != "zi" || seen["api.github.com"] != 3 {
+		t.Fatalf("GitHub authenticated range download failed: %v", err)
+	}
+	if s, err := SaveCredentials("", nil, new(string)); err != nil || s.githubToken != "" || s.CDK() != cdk {
+		t.Fatal("clearing the token did not preserve the CDK")
+	}
 }
 
 // TestCallerSettingsOverride: --source / --cdk-dpapi of one run beat the saved settings, reach MirrorChyan, are

@@ -350,6 +350,13 @@ func TestUpdateSettings(t *testing.T) {
 	}
 	expectError(t, h.do("POST", "/api/update/settings", `{}`), 400, errs.Usage)
 	expectError(t, h.do("POST", "/api/update/settings", `{"source":"ftp"}`), 400, errs.InvalidArgument)
+	resp = h.do("POST", "/api/update/settings", `{"source":"github","github_token":"github_pat_fixture_428"}`)
+	body = readBody(t, resp)
+	if resp.StatusCode != http.StatusOK || strings.Contains(body, "github_pat_fixture_428") ||
+		!strings.Contains(body, `"github_token_set":true`) {
+		t.Fatalf("POST GitHub token: unexpected response %d", resp.StatusCode)
+	}
+	expectError(t, h.do("POST", "/api/update/settings", `{"github_token":"token with spaces"}`), 400, errs.InvalidArgument)
 	// a manager that cannot start itself again (no Options.Reopen) does not install
 	expectError(t, h.do("POST", "/api/update/apply", `{}`), 422, errs.Unsupported)
 }

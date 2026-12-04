@@ -2,8 +2,7 @@ package ui
 
 // The update part of the manager's settings (API.md "更新"): the root's ModAVD package version and update state, the
 // update source (GitHub / MirrorChyan) and the MirrorChyan CDK, a check on request, and 更新 (update_apply.go). The
-// source and CDK are also `modavd update`'s; AUTO-MAS's own updater uses AUTO-MAS's settings. Nothing goes online
-// unless the user clicks 检查更新 or 更新.
+// source and credentials are also used by `modavd update`. Opening the settings page checks the chosen source.
 
 import (
 	"context"
@@ -175,24 +174,25 @@ func (s *server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, v)
 }
 
-// handleUpdateSettings: {source?, cdk?} — cdk "" clears it; it is stored encrypted and never sent back.
+// handleUpdateSettings accepts only settings changes, with an empty credential clearing it.
 func (s *server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Source *string `json:"source"`
-		CDK    *string `json:"cdk"`
+		Source      *string `json:"source"`
+		CDK         *string `json:"cdk"`
+		GitHubToken *string `json:"github_token"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
-	if body.Source == nil && body.CDK == nil {
-		writeError(w, errs.New(errs.Usage, "要给 source 或 cdk"))
+	if body.Source == nil && body.CDK == nil && body.GitHubToken == nil {
+		writeError(w, errs.New(errs.Usage, "请提供要修改的更新设置"))
 		return
 	}
 	source := ""
 	if body.Source != nil {
 		source = *body.Source
 	}
-	if _, err := update.SaveSettings(source, body.CDK); err != nil {
+	if _, err := update.SaveCredentials(source, body.CDK, body.GitHubToken); err != nil {
 		writeError(w, err)
 		return
 	}

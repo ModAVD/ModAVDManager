@@ -26,28 +26,31 @@ import (
 )
 
 const (
-	githubAPI    = "https://api.github.com/repos/ModAVD/ModAVD/releases/latest"
-	mirrorAPI    = "https://mirrorchyan.com/api/resources"
-	mirrorRID    = "ModAVD"
-	apiTimeout   = 15 * time.Second
-	maxAPIBytes  = 4 << 20
-	userAgentApp = "ModAVDManager"
+	githubReleases = "https://api.github.com/repos/ModAVD/ModAVD/releases"
+	githubAPI      = githubReleases + "/latest"
+	mirrorAPI      = "https://mirrorchyan.com/api/resources"
+	mirrorRID      = "ModAVD"
+	apiTimeout     = 15 * time.Second
+	maxAPIBytes    = 4 << 20
+	userAgentApp   = "ModAVDManager"
 )
 
 // release is a version to install and the package to download for it.
 type release struct {
-	source      string // SourceGitHub / SourceMirrorChyan
-	tag         string // GitHub tag_name or MirrorChyan version_name
-	version     Version
-	minAutoMAS  string
-	assetName   string
-	url         string // "" when MirrorChyan gave none (no CDK)
-	size        int64
-	sha256      string // lower hex, "" when unknown
-	topDir      string // legacy GitHub packages only
-	incremental bool
-	base        Version // incremental only
-	pageURL     string
+	source        string // SourceGitHub / SourceMirrorChyan
+	tag           string // GitHub tag_name or MirrorChyan version_name
+	version       Version
+	minAutoMAS    string
+	assetName     string
+	url           string // "" when MirrorChyan gave none (no CDK)
+	size          int64
+	sha256        string // lower hex, "" when unknown
+	topDir        string // legacy GitHub packages only
+	incremental   bool
+	base          Version // incremental only
+	pageURL       string
+	githubAssetID int64
+	githubToken   string
 }
 
 // target is the release as state.json's "target" (the MirrorChyan URL, which is good for one download, is never
@@ -95,6 +98,36 @@ func (u *Updater) client() *http.Client {
 
 // ---- GitHub
 
+// GitHub's downloads can redirect to a CDN. Add the token only to the exact API request; the HTTP client never
+// sees the Authorization header on the request that it uses as the basis for redirects.
+type githubTransport struct {
+	base                    http.RoundTripper
+	endpoint, token, accept string
+}
+
+func (t githubTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.String() == t.endpoint {
+		req = req.Clone(req.Context())
+		req.Header.Set("Authorization", "Bearer "+t.token)
+		req.Header.Set("Accept", t.accept)
+	}
+	return t.base.RoundTrip(req)
+}
+
+func (u *Updater) githubClient(endpoint, token, accept string) *http.Client {
+	c := u.client()
+	if token == "" {
+		return c
+	}
+	base := c.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	copy := *c
+	copy.Transport = githubTransport{base: base, endpoint: endpoint, token: token, accept: accept}
+	return &copy
+}
+
 func (u *Updater) githubLatest(ctx context.Context) (*release, error) {
 	api := u.githubAPI
 	if api == "" {
@@ -106,7 +139,8 @@ func (u *Updater) githubLatest(ctx context.Context) (*release, error) {
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", download.UserAgent())
 	req.Header.Set("Accept-Encoding", "identity")
-	resp, err := u.client().Do(req)
+	token := u.settings().githubToken
+	resp, err := u.githubClient(githubAPI, token, "application/vnd.github+json").Do(req)
 	if err != nil {
 		return nil, sourceError("连不上 GitHub（%s）", download.NetError(err, "")).WithAdvice(hostproxy.Advice())
 	}
@@ -123,6 +157,7 @@ func (u *Updater) githubLatest(ctx context.Context) (*release, error) {
 		Body    string `json:"body"`
 		HTMLURL string `json:"html_url"`
 		Assets  []struct {
+			ID     int64  `json:"id"`
 			Name   string `json:"name"`
 			URL    string `json:"browser_download_url"`
 			Size   int64  `json:"size"`
@@ -152,6 +187,7 @@ func (u *Updater) githubLatest(ctx context.Context) (*release, error) {
 			return nil, sourceError("GitHub 返回的附件信息不完整: %s", a.Name)
 		}
 		r.assetName, r.url, r.size = a.Name, a.URL, a.Size
+		r.githubAssetID, r.githubToken = a.ID, token
 		if m := digestRe.FindStringSubmatch(a.Digest); m != nil {
 			r.sha256 = strings.ToLower(m[1])
 		}
@@ -394,6 +430,16 @@ func hashOr(p string) string {
 	return s
 }
 
+func (u *Updater) assetClient(r *release) (download.Client, string) {
+	d := download.Client{HTTP: u.client(), StallTimeout: u.stallTimeout}
+	if r.source != SourceGitHub || r.githubAssetID <= 0 || r.githubToken == "" {
+		return d, r.url
+	}
+	endpoint := fmt.Sprintf("%s/assets/%d", githubReleases, r.githubAssetID)
+	d.HTTP = u.githubClient(endpoint, r.githubToken, "application/octet-stream")
+	return d, endpoint
+}
+
 // fetch preserves MirrorChyan's fresh-download policy; GitHub can resume a verified range.
 func (u *Updater) fetch(ctx context.Context, r *release, part, label string) error {
 	last := time.Time{}
@@ -403,7 +449,7 @@ func (u *Updater) fetch(ctx context.Context, r *release, part, label string) err
 	if st, err := os.Stat(part); err == nil && st.Size() >= r.size {
 		fresh = true
 	}
-	d := download.Client{HTTP: u.client(), StallTimeout: u.stallTimeout}
+	d, rawURL := u.assetClient(r)
 	var beforeWrite func() error
 	if u.nativeUpdates() {
 		beforeWrite = func() error {
@@ -413,7 +459,7 @@ func (u *Updater) fetch(ctx context.Context, r *release, part, label string) err
 			return u.checkSpace()
 		}
 	}
-	return d.File(ctx, download.FileOptions{URL: r.url, Path: part, Label: label, Size: r.size,
+	return d.File(ctx, download.FileOptions{URL: rawURL, Path: part, Label: label, Size: r.size,
 		Fresh:       fresh,
 		BeforeWrite: beforeWrite,
 		Progress: func(done int64) {

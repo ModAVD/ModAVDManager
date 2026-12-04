@@ -137,7 +137,8 @@ type Status struct {
 	CurrentBuild       string   `json:"current_build"`   // Pkg.BuildId: mas-N (legacy, up to 0.41) or X.Y.Z; "" when unknown
 	Source             string   `json:"source"`          // in effect: --source, else the setting (github / mirrorchyan)
 	CDKSet             bool     `json:"cdk_set"`         // a MirrorChyan CDK is in effect (--cdk-dpapi or saved; never the CDK)
-	Checked            bool     `json:"checked"`         // a source was asked and answered
+	GitHubTokenSet     bool     `json:"github_token_set"`
+	Checked            bool     `json:"checked"` // a source was asked and answered
 	CheckError         string   `json:"check_error"`
 	LatestVersion      string   `json:"latest_version"` // vX.Y.Z of the latest release, "" when not asked
 	LatestSource       string   `json:"latest_source"`
@@ -173,7 +174,7 @@ func (u *Updater) status() *Status {
 	if u.Opt.PackagePath == "" && !u.hasNativeTransaction() && !u.localOperation {
 		set = u.settings()
 	}
-	st := &Status{Root: u.Root.Dir, Source: set.Source, CDKSet: set.HasCDK(), Notices: []string{}}
+	st := &Status{Root: u.Root.Dir, Source: set.Source, CDKSet: set.HasCDK(), GitHubTokenSet: set.githubToken != "", Notices: []string{}}
 	st.NotUpdatableReason = u.notUpdatable()
 	st.Updatable = st.NotUpdatableReason == ""
 	if v, ok := LocalVersion(u.Root); ok {
