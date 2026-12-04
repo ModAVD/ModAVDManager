@@ -12,6 +12,7 @@ import (
 	"modavd/internal/errs"
 )
 
+// diskJob runs POST /api/instances/{i}/{kind} to the end and returns the finished job with its result decoded into out.
 func diskJob(t *testing.T, h *harness, i int, kind string, out any) jobView {
 	t.Helper()
 	var j jobView
@@ -47,6 +48,18 @@ func TestDiskCompactJob(t *testing.T) {
 	}
 }
 
+// emu refuses a compact of an instance that runs; the job fails with its error.
+func TestDiskCompactJobError(t *testing.T) {
+	h := newHarness(t, nil)
+	h.f.diskErr = errs.New(errs.Busy, "实例没有关机").WithAdvice("先关机")
+
+	v := diskJob(t, h, 3, kindDiskCompact, nil)
+	if v.State != stateFailed || v.Error == nil || v.Error.Code != errs.Busy || v.Error.Message != "实例没有关机" ||
+		v.Error.Advice != "先关机" {
+		t.Fatalf("failed compact job %+v (error %+v)", v, v.Error)
+	}
+}
+
 func TestDiskCompactBusy(t *testing.T) {
 	h := newHarness(t, nil)
 	gate := make(chan struct{})
@@ -57,8 +70,12 @@ func TestDiskCompactBusy(t *testing.T) {
 	expectError(t, h.do("POST", "/api/instances/3/disk-compact", `{}`), http.StatusConflict, errs.Busy)
 	expectError(t, h.do("POST", "/api/instances/3/start", `{}`), http.StatusConflict, errs.Busy)
 	expectError(t, h.do("DELETE", "/api/instances/3?confirm=1", nil), http.StatusConflict, errs.Busy)
+	// another instance is not affected
+	var other jobView
+	expect(t, h.do("POST", "/api/instances/4/disk-compact", `{}`), http.StatusAccepted, &other)
 	close(gate)
 	h.waitJob(j.ID, stateIs(stateDone))
+	h.waitJob(other.ID, stateIs(stateDone))
 }
 
 func TestDiskBadRequests(t *testing.T) {
