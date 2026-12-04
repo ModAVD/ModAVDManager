@@ -876,6 +876,12 @@ test('the stylesheet hides the quiet status label for the card view only and kee
   assert.match(rule('.pill-link'), /cursor: pointer/);
 });
 
+test('stopping cards clear the last thumbnail frame before showing shutdown progress', async () => {
+  const cards = await readFile(new URL('../internal/ui/web/js/cards.js', import.meta.url), 'utf8');
+  assert.match(cards, /if \(!live \|\| v\.key === 'stopping'\)/);
+  assert.match(cards, /live && v\.key !== 'stopping' && !!c\.url/);
+});
+
 test('every mark after the name is one letter or one icon, never a word', async () => {
   const h = await settingsHarness({ markOf: () => ({ tone: 'ok', text: 'x' }) });
   const c = h.makeCard({ ...h.inst, status: 'online', running: true, window: false, play_store: true, kernelsu: true });

@@ -285,7 +285,9 @@ function updateCard(c, inst) {
   c.smark.hidden = !inst.play_store;
   c.kmark.hidden = !inst.kernelsu;
 
-  if (!live) {
+  // Android may leave the last frame visible for a while after the shutdown request. Once the card is in 关机中,
+  // show the stable power placeholder instead of presenting that frame as current.
+  if (!live || v.key === 'stopping') {
     dropShot(c);
     c.fail = 0;
     c.next = 0;
@@ -294,7 +296,7 @@ function updateCard(c, inst) {
   const store = STORE_JOB[v.kind];
   const busy = v.key === 'starting' || v.key === 'stopping' || v.key === 'creating' || v.kind === 'import-game' || v.kind === 'install' || v.kind === 'disk-trim' || v.kind === 'disk-compact' || v.kind === 'clone' || !!store;
   c.el.classList.toggle('is-busy', busy);
-  c.screen.classList.toggle('has-shot', live && !!c.url);
+  c.screen.classList.toggle('has-shot', live && v.key !== 'stopping' && !!c.url);
   c.screen.classList.toggle('busy', busy);
   setText(c.phText, v.key === 'error' ? t('上次开机没有成功') : v.key === 'createfail' ? t('新建时的初始化没做完') : live ? t('正在取画面…') : t('未开机'));
   if (busy) {
