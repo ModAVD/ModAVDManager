@@ -61,21 +61,32 @@ func locate(kind string) (installation, error) {
 	if runtime.GOOS != "windows" {
 		return installation{}, errs.New(errs.Unsupported, "从模拟器导入游戏需要 Windows")
 	}
+	if kind != "mumu" && kind != "ldplayer" {
+		return installation{}, errs.New(errs.InvalidArgument, "模拟器类型须为 mumu 或 ldplayer")
+	}
+	if found := installed(kind); len(found) != 0 {
+		return found[0], nil
+	}
+	return installation{}, errs.Newf(errs.NotFound, "找不到模拟器 %s 的控制程序", kind)
+}
+
+func installed(kind string) []installation {
+	var result []installation
 	pf := os.Getenv("ProgramFiles")
 	if kind == "mumu" {
-		if exe := mumuExe(append(mumuDirs(), filepath.Join(pf, "NetEase", "MuMu Player 12"), filepath.Join(pf, "NetEase", "MuMuPlayer"))); exe != "" {
-			return installation{kind: kind, exe: exe}, nil
+		for _, dir := range append(mumuDirs(), filepath.Join(pf, "NetEase", "MuMu Player 12"), filepath.Join(pf, "NetEase", "MuMuPlayer")) {
+			if exe := mumuExe([]string{dir}); exe != "" {
+				result = append(result, installation{kind: kind, exe: exe, data: filepath.Join(dir, "vms")})
+			}
 		}
 	} else if kind == "ldplayer" {
 		for _, i := range ldInstallations() {
 			if filepath.IsAbs(i.exe) && isFile(i.exe) {
-				return i, nil
+				result = append(result, i)
 			}
 		}
-	} else {
-		return installation{}, errs.New(errs.InvalidArgument, "模拟器类型须为 mumu 或 ldplayer")
 	}
-	return installation{}, errs.Newf(errs.NotFound, "找不到模拟器 %s 的控制程序", kind)
+	return result
 }
 func isFile(name string) bool { s, err := os.Stat(name); return err == nil && s.Mode().IsRegular() }
 

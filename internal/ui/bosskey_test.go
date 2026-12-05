@@ -312,12 +312,13 @@ func TestTrayLifetime(t *testing.T) {
 	if clicks != 1 {
 		t.Fatalf("click showed %d times", clicks)
 	}
-	opened := make(chan string, 1)
+	var opened string
 	h2.s.base = "http://127.0.0.1:1/"
-	h2.s.launch = func(url string) (*Window, error) { opened <- url; return nil, nil }
+	h2.s.managerWindows = func(bool) (bool, error) { return false, nil }
+	h2.s.launch = func(url string) (*Window, error) { opened = url; return nil, nil }
 	tray2.ev.open()
-	if u := <-opened; u != "http://127.0.0.1:1/?t="+testToken {
-		t.Fatalf("opened %q", u)
+	if opened != "http://127.0.0.1:1/?t="+testToken {
+		t.Fatalf("opened %q", opened)
 	}
 }
 

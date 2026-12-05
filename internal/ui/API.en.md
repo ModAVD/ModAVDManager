@@ -34,6 +34,14 @@ HTTP 4xx / 5xx with the body `{"error":{"code":"…","message":"…","advice":"�
 
 ## Endpoints
 
+### Key mapping
+
+On Windows, `keymap_supported` indicates that the manager can read and write local profiles. GET `/api/instances/{i}/keymap` reads the instance document. PUT to the same endpoint with `?revision=N` and the edited document to save it. POST a native exchange file to `keymap/import?revision=N` to import copies of its profiles. GET `keymap/export?profile=ID` to export one profile, or omit `profile` to export all. A revision conflict returns 409. POST a valid draft to `/api/keymap/draft-export` to get a native exchange file, then reload and import copies. A draft export accepts any valid draft revision. Responses preserve profile names and binding data in every language. The emulator window reports which mapping is in effect.
+
+POST the source file to `/api/keymap/vendor-preview?vendor=ldplayer&rotation=0&keyboardLayout=us-qwerty` to preview its format, per-row decisions, reference viewport, and any candidate. Rows use `key` and `secondKey` for recognized ordinary keys and `keys` for direction keys. A supported LDPlayer directional wheel converts to an `ldPlayerJoystick` action and requires a compatible emulator. The LDPlayer file supplies the dimensions when both width and height are omitted. POST the original file and the same options to the instance `keymap/import` endpoint with `revision=N` to create a copy. Include `allowPartial=1` to accept omitted controls.
+
+GET `/api/keymap/vendor-sources?vendor=ldplayer` lists installations. Add `sourceInstall` to list instances and `sourceIndex` to list profiles for an instance. LDPlayer filters the list by apps recorded by the source instance. MuMu lists profiles shared by the installation. To preview or import a local profile, send `sourceInstall`, `sourceIndex`, and `sourceFile` in the query and omit the file body. Include the preview's `sourceHash` on import. A changed source file returns 409.
+
 | Method | Path | Request | Response |
 | --- | --- | --- | --- |
 | GET | `/api/info` | | `{"version","protocol","root":RootInfo}` |
