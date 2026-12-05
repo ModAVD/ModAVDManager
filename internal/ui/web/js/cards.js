@@ -153,9 +153,11 @@ function makeCard(i) {
     c.peek);
   c.title = h('h2', { class: 'card-title', id: `card-t-${i}` });
   // The marks after the instance name are single glyphs, with no box behind them. The rule (the styles are in app.css, with the same text):
-  //  - A mark is a 20px box with no background and no outline, with exactly one capital letter (15px, weight 600, 11px cap
-  //    height, 4.5px above and 4.5px below at 1x) or one 16px icon in it. Colour is --text-2 (--tf for the adb tag and a
-  //    proxy mark in tone-warn / tone-err), a hover makes it brighter. No words, no second letter; what it means goes in its title and aria-label.
+  //  - A mark is a 22px box with no background and no outline, with exactly one capital letter (17px, weight 600, 12.47px
+  //    cap height, 4.77px above and below at 1x) or one icon in it. The ink of every mark is 12.47px, centred in the box (y 4.77–17.23);
+  //    the cat head is drawn at 18.07px and the monitor at 16px for that, the ADB tag is the letter A like G and K. Colour is
+  //    --text-2 (--tf for the adb tag, which is a button too, and a proxy mark in tone-warn / tone-err), a hover makes it
+  //    brighter. No words, no second letter; what it means goes in its title and aria-label.
   //  - Today: cat head = 按应用走代理, G = Google Play 商店, K = KernelSU,
   //    monitor with a slash = 无头 (headless).
   //  - Order: marks that are always there come first; marks that come and go with the run state come last, so one
@@ -201,7 +203,7 @@ function makeCard(i) {
   c.pill = h('span', { class: 'pill', onclick: showFailure,
     onkeydown: (e) => { if (c.failure && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); showFailure(); } } }, c.pillText);
   const copyAdb = () => A.copy(c.inst.adb_address);
-  c.adbTag = btn('adb-tag tone-idle', icon('robot'), copyAdb);
+  c.adbTag = btn('adb-tag tone-idle', 'A', copyAdb);
   c.adb = h('span', { class: 'adb-addr' });
   c.copy = ibtn('copy', t('复制 adb 地址'), copyAdb);
   c.adbList = h('div', { class: 'adb' }, c.adb, c.copy);

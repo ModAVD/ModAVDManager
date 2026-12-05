@@ -593,7 +593,7 @@ html.kbd .brand-link:focus-visible { outline: 2px solid var(--accent, currentCol
 .card-body { display: flex; flex-direction: column; gap: 8px; padding: 10px 4px 0; flex: 1; }
 .card-head { display: flex; align-items: flex-start; gap: 12px; }
 .card-titles { flex: 1; min-width: 0; }
-.card-title { font-size: 15px; font-weight: 600; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-title { font-size: 17px; font-weight: 600; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-sub, .card-cfg { color: var(--text-3); font-size: 12px; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .card-meta { display: flex; align-items: center; gap: 8px; margin-top: -4px; }
 .card-cfg { flex: 1; min-width: 0; }
@@ -616,11 +616,11 @@ html.kbd .brand-link:focus-visible { outline: 2px solid var(--accent, currentCol
 .grid:not(.is-list) .card-meta .act-more { width: 18px; height: 18px; border-radius: 5px; }
 /* Marks after the instance name in the card's title line: one rule for all of them, kept in cards.js next to where they are
    built (the same text is there).
-   Every mark is a single glyph with no background box and no outline: a 20px box with exactly one capital letter (15px,
-   600, 11px cap height, 4.5px above and 4.5px below at 1x) or one 16px icon (2px around it) in it. The colour is --text-2
+   Every mark is a single glyph with no background box and no outline: a 22px box with exactly one capital letter (17px,
+   600, 12.47px cap height, 4.77px above and below at 1x) or one icon (the ink of every mark is 12.47px, the capital height of 17px type, centred in the box) in it. The colour is --text-2
    (--tf for the adb tag and for a proxy mark in tone-warn / tone-err), a hover makes it brighter. No words and no second letter; what a mark means goes in its
    title and aria-label. Today: cat head = 按应用走代理, G = Google Play 商店,
-   K = KernelSU, monitor with a slash = 无头 (headless).
+   K = KernelSU, monitor with a slash = 无头 (headless), A = copy the ADB address.
    Always-there marks come first, marks that follow the run state come last, so one appearing never pushes the others.
    In the card view they are at the right end of the title line. The card view does not write 运行中 or 已关机 (the
    screen and the power button say it): the status label shows only for the states in between and the failed ones, and
@@ -631,25 +631,28 @@ html.kbd .brand-link:focus-visible { outline: 2px solid var(--accent, currentCol
    proxy works it looks like the others; the others are static. */
 .pmark, .smark, .kmark, .hmark {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
-  width: 20px; height: 20px; padding: 0; border: 0; border-radius: 0;
+  width: 22px; height: 22px; padding: 0; border: 0; border-radius: 0;
   background: none; color: var(--text-2);
 }
 .pmark { cursor: pointer; }
 .pmark.tone-warn, .pmark.tone-err { color: var(--tf); }
 .pmark:hover { color: var(--text-1); }
 html.kbd .pmark:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.pmark .ic, .hmark .ic { width: 16px; height: 16px; }
-.smark, .kmark { font-size: 15px; font-weight: 600; line-height: 1; }
+/* every mark is 12.47px of ink (the capital height of the 17px letters), y 4.77–17.23 of the 22px box: the monitor drawing is 12.5px tall at
+   16px, so it stays 16px; the cat head is 11.04px tall at 16px, so it is drawn at 18.07px (the same centre). */
+.pmark .ic { width: 18.07px; height: 18.07px; }
+.hmark .ic { width: 16px; height: 16px; }
+.smark, .kmark { font-size: 17px; font-weight: 600; line-height: 1; }
 /* A letter is centred on its capitals, not on its line box: the font leaves more room above the capitals than below the
    baseline, so a flex-centred G sat low. font-size-adjust fixes the capital height at 11px whatever the font
-   (a 15px size scaled to cap-height 11/15), text-box trims the line to cap height and baseline, and the 4.5px padding
-   leaves 4.5px below. The two marks become blocks because text-box does not reach the anonymous box inside a flex
+   (a 17px size scaled to cap-height 12.47/17), text-box trims the line to cap height and baseline, and the 4.77px padding
+   leaves 4.77px below. The two letters become blocks (the A of the ADB tag is the same, in its own rule below) because text-box does not reach the anonymous box inside a flex
    container. A browser without either property keeps the flex centring above. */
 @supports (text-box: trim-both cap alphabetic) and (font-size-adjust: cap-height 0.7) {
   .smark, .kmark {
     display: block; text-align: center;
-    font-size: 15px; font-size-adjust: cap-height 0.7333;
-    padding-top: 4.5px;
+    font-size: 17px; font-size-adjust: cap-height 0.7333;
+    padding-top: 4.77px;
     text-box: trim-both cap alphabetic;
   }
 }
@@ -657,12 +660,19 @@ html.kbd .pmark:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .grid:not(.is-list) .card-sub { display: none; }
 
 .adb-tag {
-  display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; padding: 0;
+  display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; padding: 0;
   border: 0; border-radius: 0;
-  background: none; color: var(--tf);
+  background: none; color: var(--tf); font-family: inherit;
   cursor: pointer;
+  font-size: 17px; font-weight: 600; line-height: 1;
 }
-.adb-tag .ic { width: 16px; height: 16px; }
+@supports (text-box: trim-both cap alphabetic) and (font-size-adjust: cap-height 0.7) {
+  .adb-tag {
+    display: block; text-align: center;
+    font-size-adjust: cap-height 0.7333;
+    text-box: trim-both cap alphabetic; /* a button centres its 12.47px of cap height itself: 4.77px above and below, so no padding-top here */
+  }
+}
 .adb-tag:hover { color: var(--td, var(--tf)); opacity: .8; }
 .adb { display: none; }
 .adb-addr { color: var(--text-2); white-space: nowrap; font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }

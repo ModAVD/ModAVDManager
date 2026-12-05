@@ -619,13 +619,12 @@ test('cards mark a headless instance in the title line, after the G and KernelSU
   assert.equal(c.hmark.hidden, true, 'a create in progress runs headless but is not marked');
 });
 
-// ModAVD/ModAVD#435: the card's ADB address is a small robot mark after the title (the full address on hover and
+// ModAVD/ModAVD#435: the card's ADB address is a small letter A mark after the title (the full address on hover and
 // for screen readers), hidden without a port; the config line keeps its full wording on hover and for screen readers.
-test('cards show the ADB robot mark and the short config line', async () => {
+test('cards show the ADB letter mark and the short config line', async () => {
   const h = await settingsHarness();
   const c = h.makeCard({ ...h.inst, adb_address: '127.0.0.1:20011' });
-  assert.equal(c.adbTag.textContent, '');
-  assert.equal(c.adbTag.childNodes.length, 1);
+  assert.equal(c.adbTag.textContent, 'A');
   assert.equal(c.adbTag.hidden, false);
   assert.equal(c.adbTag.getAttribute('title'), '127.0.0.1:20011');
   assert.equal(c.adbTag.getAttribute('aria-label'), '复制 ADB 地址 127.0.0.1:20011');
@@ -841,8 +840,8 @@ test('a failed boot or create: the reason is the status label hover text, and th
   assert.deepEqual(h.activity, [['j13', null]]);
   h.patchCard(cf, { ...created, creation_error: '', creation_log: '' });
   assert.equal(cf.pill.getAttribute('title'), '新建失败：初始化没做完\n点「重试初始化」再做一次，或在「更多」里删除这台实例');
-  // no 调小内存 link (it is on the task in 问题反馈), no dismiss button, no 详情 link: the visible text buttons are the retry and 画面 controls
-  const buttons = descendants(cf.el).filter(x => x.tagName === 'BUTTON').map(x => x.textContent.trim()).filter(Boolean);
+  // no 调小内存 link (it is on the task in 问题反馈), no dismiss button, no 详情 link: the visible text buttons are the retry and 画面 controls (not the A mark)
+  const buttons = descendants(cf.el).filter(x => x.tagName === 'BUTTON' && x !== cf.adbTag).map(x => x.textContent.trim()).filter(Boolean);
   assert.deepEqual(buttons, ['重试初始化', '画面']);
   assert.doesNotMatch(cf.el.textContent, /调小内存|不再显示|详情/);
   h.state.jobs.clear();
@@ -885,6 +884,7 @@ test('the stylesheet hides the quiet status label for the card view only and kee
   assert.doesNotMatch(rule('.pmark, .smark, .kmark, .hmark'), /var\(--(tb|sunken)\)/, 'no box behind a mark');
   assert.doesNotMatch(rule('.pmark.tone-warn, .pmark.tone-err'), /background/, 'the state colour is the icon only');
   assert.doesNotMatch(rule('.adb-tag'), /var\(--tb\)/);
+  assert.match(rule('.hmark .ic'), /width: 16px; height: 16px/, 'the monitor drawing is 12.5px of ink at 16px, the cap height of the 17px letters');
   assert.match(rule('.pmark.tone-warn, .pmark.tone-err'), /color: var\(--tf\)/);
   // no box under the card in either view: no styles for it, and the list row is one grid row
   assert.doesNotMatch(css, /\.notes\b|\.note \{|\.note-main|\.note-text|\.note-adv|\.note-links|\.is-list \.note\b/);
@@ -892,6 +892,8 @@ test('the stylesheet hides the quiet status label for the card view only and kee
   assert.match(rule('.grid:not(.is-list) .card-actions'), /display: none/);
   assert.match(rule('.grid:not(.is-list) .card-body'), /gap: 4px/);
   assert.match(rule('.adb-tag'), /display: inline-grid/);
+  assert.match(rule('.card-title'), /font-size: 17px/);
+  assert.match(rule('.smark, .kmark'), /font-size: 17px/);
   assert.match(rule('.pill-link'), /cursor: pointer/);
 });
 
