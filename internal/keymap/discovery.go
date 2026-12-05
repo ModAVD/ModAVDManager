@@ -31,11 +31,11 @@ func ListVendorSources(kind, install, index string) (any, error) {
 	return gamesource.KeymapFiles(source)
 }
 
-func vendorKeymapSource(kind, install, index string) (gamesource.KeymapSource, error) {
+func vendorKeymapSource(kind, install, index string) (gamesource.Source, error) {
 	n, err := strconv.Atoi(index)
-	source := gamesource.KeymapSource{Source: gamesource.Source{Kind: kind, Index: n}, Install: install}
-	if err != nil || !source.Source.Valid() || install == "" {
-		return gamesource.KeymapSource{}, errs.New(errs.InvalidArgument, "请选择厂商模拟器的安装和实例")
+	source := gamesource.Source{Kind: kind, Index: n, Install: install}
+	if err != nil || !source.Valid() || install == "" {
+		return gamesource.Source{}, errs.New(errs.InvalidArgument, "请选择厂商模拟器的安装和实例")
 	}
 	return source, nil
 }
@@ -44,7 +44,7 @@ func (s VendorSelection) Preview(input io.Reader, opts VendorOptions, importing 
 	return s.preview(input, opts, importing, gamesource.ReadKeymapFile)
 }
 
-func (s VendorSelection) preview(input io.Reader, opts VendorOptions, importing bool, read func(gamesource.KeymapSource, string, int) ([]byte, error)) (VendorPreview, error) {
+func (s VendorSelection) preview(input io.Reader, opts VendorOptions, importing bool, read func(gamesource.Source, string, int) ([]byte, error)) (VendorPreview, error) {
 	if s == (VendorSelection{}) {
 		return PreviewVendor(input, opts)
 	}

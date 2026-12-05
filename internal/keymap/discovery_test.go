@@ -15,7 +15,7 @@ func TestDiscoveredVendorPreviewGuardsReviewedSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	selection := VendorSelection{Install: "inst-id", Index: "2", File: "file-id"}
-	read := func(source gamesource.KeymapSource, file string, limit int) ([]byte, error) {
+	read := func(source gamesource.Source, file string, limit int) ([]byte, error) {
 		if source.Kind != "ldplayer" || source.Index != 2 || source.Install != selection.Install || file != selection.File || limit != MaxBytes {
 			t.Fatalf("wrong source selection: %+v, %s, %d", source, file, limit)
 		}

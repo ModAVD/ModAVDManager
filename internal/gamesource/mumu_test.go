@@ -163,21 +163,17 @@ func TestMuMuInstallations(t *testing.T) {
 		if err := os.WriteFile(p, nil, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		resolved, err := filepath.EvalSymlinks(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return resolved
+		return p
 	}
 	oldOnly, both := filepath.Join(root, "old"), filepath.Join(root, "both")
 	wantOld := touch("old", "shell", "MuMuManager.exe")
 	touch("both", "shell", "MuMuManager.exe")
 	wantNew := touch("both", "nx_main", "MuMuManager.exe")
-	found := mumuInstallationsOf([]mumuRecord{
+	found := mumuInstallations([]mumuRecord{
 		{dir: "relative"}, {dir: filepath.Join(root, "none")},
-		{oldOnly, "Standard"}, {both, "Arknights"}, {oldOnly + string(filepath.Separator), "Duplicate"},
+		{oldOnly, "Standard"}, {both, "Arknights"}, {oldOnly + string(filepath.Separator), "Duplicate"}, {strings.ToUpper(both), "Duplicate"},
 	})
-	if len(found) != 2 || !strings.EqualFold(found[0].exe, wantOld) || !strings.EqualFold(found[1].exe, wantNew) {
+	if len(found) != 2 || found[0].exe != wantOld || found[1].exe != wantNew || found[1].data != filepath.Join(both, "vms") {
 		t.Fatalf("installations: %+v", found)
 	}
 	for k, port := range []int{16384, 16416} {
@@ -190,16 +186,9 @@ func TestMuMuInstallations(t *testing.T) {
 		rows[0].Install == "" || rows[0].Install == rows[1].Install || rows[1].Edition != "Arknights" {
 		t.Fatalf("rows=%+v, err=%v", rows, err)
 	}
-	i, err := selectInstallation(found, rows[1].Source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, err := i.ready(t.Context(), rows[1].Source)
-	if err != nil || p.Port != 16416 {
+	p, err := found[1].ready(t.Context(), rows[1].Source)
+	if err != nil || p.Port != 16416 || p.Install != rows[1].Install || p.Edition != "Arknights" {
 		t.Fatalf("player=%+v, err=%v", p, err)
-	}
-	if _, err := selectInstallation(found, Source{Kind: "mumu", Install: "unknown"}); errs.CodeOf(err) != errs.NotFound {
-		t.Fatalf("unknown installation: %v", err)
 	}
 }
 

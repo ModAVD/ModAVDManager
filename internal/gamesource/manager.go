@@ -4,7 +4,6 @@ package gamesource
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -40,35 +39,39 @@ type Player struct {
 	enginePID uint32
 }
 
-// run replaces the control program in tests.
+// run replaces the control program in tests. edition is the MuMu product name shown next to its instances.
 type installation struct {
-	kind, exe, data string
-	id, edition     string
-	run             func(ctx context.Context, args ...string) ([]byte, error)
+	kind, exe, data, edition string
+	run                      func(ctx context.Context, args ...string) ([]byte, error)
+}
+
+// id identifies the installation in game import and keymap discovery alike.
+func (i installation) id() string {
+	return keymapID(i.kind + "\x00" + strings.ToLower(filepath.Clean(i.exe)) + "\x00" + strings.ToLower(filepath.Clean(i.data)))
 }
 
 type mumuRecord struct{ dir, edition string }
 
-// mumuInstallationsOf keeps discovery order for callers that omit the installation ID.
-func mumuInstallationsOf(records []mumuRecord) []installation {
+// mumuInstallations keeps one installation per directory (links resolved, case ignored) in discovery order.
+// Older versions keep the control program in shell\.
+func mumuInstallations(records []mumuRecord) []installation {
 	var found []installation
 	seen := make(map[string]bool)
 	for _, record := range records {
-		dir := record.dir
-		if !filepath.IsAbs(dir) {
+		if !filepath.IsAbs(record.dir) {
 			continue
 		}
-		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-			dir = resolved
+		key := record.dir
+		if resolved, err := filepath.EvalSymlinks(key); err == nil {
+			key = resolved
 		}
-		key := strings.ToLower(filepath.Clean(dir))
+		key = strings.ToLower(filepath.Clean(key))
 		if seen[key] {
 			continue
 		}
 		for _, sub := range []string{"nx_main", "shell"} {
-			if exe := filepath.Join(dir, sub, "MuMuManager.exe"); isFile(exe) {
-				id := sha256.Sum256([]byte(key))
-				found = append(found, installation{kind: "mumu", exe: exe, data: filepath.Join(dir, "vms"), id: fmt.Sprintf("%x", id[:8]), edition: record.edition})
+			if exe := filepath.Join(record.dir, sub, "MuMuManager.exe"); isFile(exe) {
+				found = append(found, installation{kind: "mumu", exe: exe, data: filepath.Join(record.dir, "vms"), edition: record.edition})
 				seen[key] = true
 				break
 			}
@@ -77,29 +80,28 @@ func mumuInstallationsOf(records []mumuRecord) []installation {
 	return found
 }
 
-// installations lists every MuMu installation and the first LDPlayer one.
-func installations() []installation {
-	found := installed("mumu")
-	if ld := installed("ldplayer"); len(ld) != 0 {
-		found = append(found, ld[0])
+// locate returns the installation with the source's ID, or the first one found when the source has none.
+func locate(s Source) (installation, error) {
+	if runtime.GOOS != "windows" {
+		return installation{}, errs.New(errs.Unsupported, "从模拟器导入游戏需要 Windows")
 	}
-	return found
-}
-
-func selectInstallation(found []installation, source Source) (installation, error) {
-	for _, i := range found {
-		if i.kind == source.Kind && (source.Install == "" || i.id == source.Install) {
+	if s.Kind != "mumu" && s.Kind != "ldplayer" {
+		return installation{}, errs.New(errs.InvalidArgument, "模拟器类型须为 mumu 或 ldplayer")
+	}
+	for _, i := range installed(s.Kind) {
+		if s.Install == "" || i.id() == s.Install {
 			return i, nil
 		}
 	}
-	return installation{}, errs.Newf(errs.NotFound, "找不到模拟器 %s 的控制程序", source.Kind)
+	return installation{}, errs.Newf(errs.NotFound, "找不到模拟器 %s 的控制程序", s.Kind)
 }
 
+// installed lists the installations of one kind: registered ones first, then the default Program Files folders.
 func installed(kind string) []installation {
 	var result []installation
 	pf := os.Getenv("ProgramFiles")
 	if kind == "mumu" {
-		result = mumuInstallationsOf(append(mumuRecords(),
+		result = mumuInstallations(append(mumuRecords(),
 			mumuRecord{filepath.Join(pf, "NetEase", "MuMu Player 12"), "MuMu Player 12"},
 			mumuRecord{filepath.Join(pf, "NetEase", "MuMuPlayer"), "MuMuPlayer"},
 		))
@@ -112,6 +114,14 @@ func installed(kind string) []installation {
 	}
 	return result
 }
+
+// tag marks a MuMu row with its installation; LDPlayer uses only the first installation and stays untagged.
+func (i installation) tag(p *Player) {
+	if i.kind == "mumu" {
+		p.Install, p.Edition = i.id(), i.edition
+	}
+}
+
 func isFile(name string) bool { s, err := os.Stat(name); return err == nil && s.Mode().IsRegular() }
 
 func (i installation) command(ctx context.Context, args ...string) ([]byte, error) {
@@ -143,7 +153,11 @@ func List(ctx context.Context) ([]Player, error) {
 	if runtime.GOOS != "windows" {
 		return nil, errs.New(errs.Unsupported, "从模拟器导入游戏需要 Windows")
 	}
-	return listAll(ctx, installations())
+	found := installed("mumu")
+	if ld := installed("ldplayer"); len(ld) != 0 {
+		found = append(found, ld[0])
+	}
+	return listAll(ctx, found)
 }
 
 func listAll(ctx context.Context, found []installation) ([]Player, error) {
@@ -158,7 +172,7 @@ func listAll(ctx context.Context, found []installation) ([]Player, error) {
 		}
 		for pos := range list {
 			p := &list[pos]
-			p.Install, p.Edition = i.id, i.edition
+			i.tag(p)
 			if i.kind == "ldplayer" && p.Ready {
 				p.Port = ldPort(i.data, *p)
 			}
@@ -209,10 +223,7 @@ func Ready(ctx context.Context, s Source) (Player, error) {
 	if !s.Valid() {
 		return Player{}, errs.New(errs.InvalidArgument, "请选择源模拟器和实例")
 	}
-	if runtime.GOOS != "windows" {
-		return Player{}, errs.New(errs.Unsupported, "从模拟器导入游戏需要 Windows")
-	}
-	i, err := selectInstallation(installations(), s)
+	i, err := locate(s)
 	if err != nil {
 		return Player{}, err
 	}
@@ -241,7 +252,7 @@ func (i installation) ready(ctx context.Context, s Source) (Player, error) {
 				p.Port = ldPort(i.data, p)
 			}
 			if p.Port > 0 && p.Port <= 65535 {
-				p.Install, p.Edition = i.id, i.edition
+				i.tag(&p)
 				return p, nil
 			}
 		}
