@@ -44,7 +44,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 
 | 方法 | 路径 | 请求 | 返回 |
 | --- | --- | --- | --- |
-| GET | `/api/info` | | `{"version","protocol","root":RootInfo}` |
+| GET | `/api/info` | | `{"version","protocol","root":RootInfo,"live_screenshots":bool}` |
 | GET | `/api/locale` | | `{"language","preference","system","languages":[{code,name}],"messages"}`：管理器现在用的语言（`zh-CN` / `en`）、设置里选的（`auto` 是跟随系统）、跟随系统时会选哪种、可选的语言，以及页面自己那部分字符串的译文（键是中文原文，中文时是 `{}`）。后端发给页面的文字（错误、进度、日志、检查项）已经按 `language` 翻好；命令行 `--json`、MCP、日志和问题包不翻，照旧是中文 |
 | PUT | `/api/locale` | `{preference: "auto"\|"zh-CN"\|"en"}` | 同上；记进这个 Windows 用户的 `%LOCALAPPDATA%\ModAVD\language.json`（命令行也按它选），管理器马上换语言，页面随后重新加载 |
 | GET | `/api/theme` | | `{"preference","saved"}`：界面主题（`system` 跟随系统 / `light` / `dark`），`saved` 是 `false` 时还没存过（按 `system`），页面会把自己浏览器里旧的选择搬过来一次 |
@@ -70,7 +70,8 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | POST | `/api/instances/{i}/gles32-off` | `{}` | 202 `Job`（`kind` 是 `gles32-off`）：去掉上面写进去的行，冷启动后实例改回报 3.1（同 `gles32 <i> off`）；结果是 `GLES32Result`。检查同 `gles32-on` |
 | GET | `/api/instances/{i}/playstore-gsfid` | | `{"index","decimal","hex"}`：开着的实例的 GSF ID（同 `modavd playstore <i> gsfid --json`；十进制是 GSF 记的，十六进制是同一个数，负数按补码），几秒钟。用来到 https://www.google.com/android/uncertified/ 登记。没开机（按最近的列表）或实例上有任务在跑是 409 `busy`；还没有 ID 是 422 `not_ready`，`details.reason` 为 `no_gsf_id`（开着网等一两分钟再试） |
 | POST | `/api/instances/{i}/input` | `{type:"tap", x, y}`（坐标是这台实例显示的像素（1280×720 或 1920×1080，竖屏时宽高对调））或 `{type:"key", key:"back"\|"home"\|"recents"}` | `{}` |
-| GET | `/api/instances/{i}/screenshot` | | 当前显示方向的 `image/png`（共享内存的帧在客体方向暂时读不到时按实例设置的方向转），`X-Shot-Source` 为 `shm`（共享内存）或 `adb`（`adb exec-out screencap -p`），`Cache-Control: no-store`；没开机回 409 |
+| GET | `/api/instances/{i}/screenshot` | 可选查询参数 `after`，填上次返回的 `X-Shot-Frame`，实时取图的首次请求留空 | Windows 上共享内存的当前方向 `image/png` 和帧标识 `X-Shot-Frame`（可用时）。帧没变回 204，没开机回 409，共享内存不可用时报错。`Cache-Control: no-store`。读到客体方向前按实例设置的方向转。macOS 仍使用 adb 截图。 |
+| GET | `/api/instances/{i}/screenshot?format=rgba` | Windows 画面弹窗使用，可选 `after` 同上 | `application/octet-stream`，共享内存的 RGBA 像素，按原始行顺序发送。响应头 `X-Shot-Width`、`X-Shot-Height` 是原始像素尺寸，`X-Shot-Stride` 是每行字节数，`X-Shot-Rotation` 是逆时针旋转角度（0、90、180、270）。`X-Shot-Frame`（可用时）包括方向，帧没变回 204。未开机回 409，共享内存不可用时报错。 |
 | GET | `/api/instances/{i}/log?kind=emulator\|logcat&lines=300` | | `text/plain; charset=utf-8`，最新那份日志的末尾；没有回 404 |
 | GET | `/api/instances/{i}/proxy` | | `ProxyView`，见下 |
 | PUT | `/api/instances/{i}/proxy` | `{enabled?: bool, server?: string, apps?: [string]}` | `ProxyView`：给出的项换成新值，没给的不变；一项都没给回 400 `usage`。`server` 可以不写协议（探测出来）或写 `auto`（取这台电脑的代理设置）；第一次打开没给地址也按 `auto`。地址探测不到回 502 `proxy_unavailable`。实例开着就马上生效，几秒内回 |

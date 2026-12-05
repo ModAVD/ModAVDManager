@@ -134,7 +134,7 @@ type server struct {
 	dev        bool
 	files      map[string]*staticFile
 	openPath   func(path string) error
-	frame      func(rootDir, serial string) (sharedFrame, error)
+	frame      func(rootDir, serial string, format uint32, reuse func(sharedFrame) bool) (sharedFrame, error)
 	launch     func(url string) (*Window, error)
 	removeOld  func(log *logx.Logger)
 	mux        *http.ServeMux

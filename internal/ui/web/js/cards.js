@@ -124,7 +124,7 @@ export function renderGrid() {
 }
 
 function makeCard(i) {
-  const c = { i, url: null, next: 0, last: 0, fail: 0, shm: false, visible: false };
+  const c = { i, url: null, next: 0, last: 0, fail: 0, visible: false };
   const view = () => { if (c.inst.status === 'online') openViewer(i); };
   const menu = () => openMenu(c.more, menuItems(c));
   c.img = h('img', { class: 'shot', alt: '', draggable: 'false' });
@@ -464,14 +464,11 @@ function glesItem(inst, i, held) {
 }
 
 // ---- thumbnails: only while the card view is on screen, the card is in view and no dialog covers the grid (the first
-// frame too). A frame is either read from the emulator's shared memory (cheap; the backend says so in X-Shot-Source)
-// or comes from `adb exec-out screencap`, which runs a process in the guest. Shared-memory cards refresh about every
-// second while the window has focus and every 2.5 s without it (window visible, not minimized); adb cards about every
-// 5 s with focus and not at all without (ModAVD/ModAVD#361). Each interval counts from when the last frame arrived. A
+// frame too). Visible cards refresh about every second with focus and every 2.5 s without it.
+// Each interval counts from when the last frame arrived. A
 // failing card backs off up to 30 s and a 409 (not booted after all) waits for the next instances event.
-const SHOT_EVERY_SHM = 1000;
-const SHOT_EVERY_SHM_UNFOCUSED = 2500;
-const SHOT_EVERY_ADB = 5000;
+const SHOT_EVERY = 1000;
+const SHOT_EVERY_UNFOCUSED = 2500;
 // A shutting-down card is still 'online' but shows no frame: the backend keeps answering until the guest is gone.
 const shotAllowed = (c) => !!c.inst && c.inst.status === 'online' && viewState(c.inst).key !== 'stopping';
 
@@ -479,13 +476,14 @@ function tick() {
   if (view !== 'card') return;
   if (document.visibilityState !== 'visible' || document.querySelector('dialog[open]')) return;
   const focused = document.hasFocus();
+  const live = S.info?.live_screenshots !== false;
+  if (!live && !focused) return;
   const now = Date.now();
   for (const c of cards.values()) {
     if (!shotAllowed(c) || c.inflight || !c.visible) continue;
     if (c.hold && c.hold === S.list) continue;
-    if (!focused && !c.shm) continue;
     let due = c.next;
-    if (!focused && !c.fail) due = Math.max(c.next, c.last + SHOT_EVERY_SHM_UNFOCUSED);
+    if (!focused && !c.fail) due = Math.max(c.next, c.last + SHOT_EVERY_UNFOCUSED);
     if (now >= due) shoot(c);
   }
 }
@@ -495,16 +493,15 @@ async function shoot(c) {
   c.hold = null;
   let url = null;
   let ok = false;
-  let shm = false;
   try {
     const res = await fetch(`/api/instances/${c.i}/screenshot`, { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(8000) });
     if (res.status === 409) {
       c.hold = S.list;
+      dropShot(c);
       ok = true;
       return;
     }
     if (!res.ok) return;
-    shm = res.headers.get('X-Shot-Source') === 'shm';
     url = URL.createObjectURL(await res.blob());
     // decode off screen first: the swap never shows a blank frame, and a broken image counts as a failure
     const im = new Image();
@@ -525,10 +522,10 @@ async function shoot(c) {
     c.inflight = false;
     if (ok) {
       c.fail = 0;
-      c.shm = shm;
       c.last = Date.now();
-      c.next = c.last + (c.shm ? SHOT_EVERY_SHM : SHOT_EVERY_ADB);
+      c.next = c.last + (S.info?.live_screenshots === false ? 5000 : SHOT_EVERY);
     } else {
+      dropShot(c);
       c.fail++;
       c.next = Date.now() + Math.min(30000, 2000 * 2 ** c.fail);
     }
