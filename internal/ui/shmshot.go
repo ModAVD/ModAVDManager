@@ -3,6 +3,7 @@ package ui
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"image"
 	"image/png"
 	"sync"
@@ -27,6 +28,13 @@ type sharedFrame struct {
 	width, height, stride int
 	number                uint32
 	timestamp             uint64
+}
+
+func (f sharedFrame) id(angle displayRotation) string {
+	if f.timestamp == 0 && f.number == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%x-%x-%x", f.timestamp, f.number, angle)
 }
 
 func (f sharedFrame) png(rotation displayRotation) ([]byte, error) {

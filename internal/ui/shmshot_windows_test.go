@@ -26,18 +26,24 @@ func TestScreenshotSharedMemory(t *testing.T) {
 	}
 
 	var calls atomic.Int32
+	var skipped atomic.Int32
 	var serial, dir atomic.Value
 	fail := atomic.Bool{}
-	h.s.readDisplayRotation = func(ctx context.Context, _ int, _ string, publish func(displayRotation)) {
-		publish(rotation0)
+	h.s.readDisplayRotation = func(ctx context.Context, _ int, _ string, _ func(displayRotation)) {
 		<-ctx.Done()
 	}
-	h.s.frame = func(rootDir, ser string) (sharedFrame, error) {
+	h.s.frame = func(rootDir, ser string, reuse func(sharedFrame) bool) (sharedFrame, error) {
 		calls.Add(1)
 		dir.Store(rootDir)
 		serial.Store(ser)
 		if fail.Load() {
 			return sharedFrame{}, errors.New("sharing is off")
+		}
+		metadata := frame
+		metadata.pixels = nil
+		if reuse != nil && reuse(metadata) {
+			skipped.Add(1)
+			return metadata, nil
 		}
 		return frame, nil
 	}
@@ -52,6 +58,9 @@ func TestScreenshotSharedMemory(t *testing.T) {
 		t.Fatalf("asked for %v in %v", serial.Load(), dir.Load())
 	}
 	expect(t, h.do("GET", "/api/instances/3/screenshot?after="+id, nil), 204, nil)
+	if skipped.Load() != 1 {
+		t.Fatal("unchanged frame still copied its pixels")
+	}
 
 	// A failed read returns an error. A later request can read shared memory again immediately.
 	fail.Store(true)
@@ -69,7 +78,9 @@ func TestScreenshotWithoutSharedFrameStartsNoRotationWatcher(t *testing.T) {
 	h.f.put(3, emu.StatusOnline)
 	var watchers atomic.Int32
 	h.s.readDisplayRotation = func(context.Context, int, string, func(displayRotation)) { watchers.Add(1) }
-	h.s.frame = func(string, string) (sharedFrame, error) { return sharedFrame{}, errors.New("sharing is off") }
+	h.s.frame = func(string, string, func(sharedFrame) bool) (sharedFrame, error) {
+		return sharedFrame{}, errors.New("sharing is off")
+	}
 
 	if _, src, err := h.s.screenshot(t.Context(), 3, false); errs.CodeOf(err) != errs.Internal {
 		t.Fatalf("screenshot from %q: %v", src, err)
@@ -85,7 +96,7 @@ func TestScreenshotWithoutSharedFrameStartsNoRotationWatcher(t *testing.T) {
 
 // TestShmFrameWithoutLibrary: a root without extras\modavd_extras.dll just answers an error.
 func TestShmFrameWithoutLibrary(t *testing.T) {
-	if _, err := shmFrame(t.TempDir(), "emulator-21030"); err == nil {
+	if _, err := shmFrame(t.TempDir(), "emulator-21030", nil); err == nil {
 		t.Fatal("no error without the library")
 	}
 }
@@ -109,7 +120,7 @@ func TestScreenshotReusesFirstFrameAndRetriesAfterRotation(t *testing.T) {
 	}
 	var readFrames atomic.Int32
 	var rotateOnRead, rotated atomic.Bool
-	h.s.frame = func(string, string) (sharedFrame, error) {
+	h.s.frame = func(string, string, func(sharedFrame) bool) (sharedFrame, error) {
 		readFrames.Add(1)
 		if rotateOnRead.CompareAndSwap(true, false) {
 			publishAngle.Load().(func(displayRotation))(rotation270)
@@ -176,7 +187,7 @@ func TestScreenshotUnknownRotationUsesInstanceSetting(t *testing.T) {
 		<-ctx.Done()
 	}
 	wide := sharedFrame{pixels: []byte{1, 2, 3, 0, 4, 5, 6, 0}, width: 2, height: 1, stride: 8}
-	h.s.frame = func(string, string) (sharedFrame, error) { return wide, nil }
+	h.s.frame = func(string, string, func(sharedFrame) bool) (sharedFrame, error) { return wide, nil }
 
 	for i, angle := range map[int]displayRotation{3: rotation270, 4: rotation0} {
 		started := time.Now()

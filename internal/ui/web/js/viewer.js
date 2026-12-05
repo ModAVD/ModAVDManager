@@ -44,8 +44,8 @@ export function openViewer(i) {
   let url = null;
   let state = '';
   let timer, pending, frameID = '', fail = 0;
-  let sampleStart = performance.now(), frames = 0, actual = 0;
-  const resetRate = () => { sampleStart = performance.now(); frames = actual = 0; };
+  let sampleStart = performance.now(), frames = 0, actual = null;
+  const resetRate = () => { sampleStart = performance.now(); frames = 0; actual = null; };
   // s: live | wait | off | boot | error
   const setState = (s, text = '', sub = '') => {
     const blocked = s === 'off' && rootBlocked();
@@ -124,14 +124,18 @@ export function openViewer(i) {
         sampleStart = now;
         frames = 0;
       }
-      setText(status, t('实际 {fps} 帧/秒', { fps: actual }));
+      setText(status, actual === null ? t('实时画面')
+        : actual === 0 ? t('画面未变化') : t('实际 {fps} 帧/秒', { fps: actual }));
     } catch (e) {
       if (!pending.signal.aborted) {
         frameID = '';
         fail++;
         if (e.status === 409) setState('off', OFF, t('开机后这里会显示实时画面'));
         else if (e.name === 'TimeoutError') setState('error', t('取画面超时'), t('模拟器可能卡住了，过一会儿会再试'));
-        else setState('error', t('取不到画面'), e.message === t('取不到画面') ? '' : e.message);
+        else {
+          const title = t('取不到画面');
+          setState('error', title, [e.message === title ? '' : e.message, e.advice].filter(Boolean).join(' · '));
+        }
       }
     } finally {
       if (u) URL.revokeObjectURL(u);

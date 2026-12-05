@@ -153,12 +153,16 @@ func (s *server) captureOnce(i int, e *shotEntry) ([]byte, string, error) {
 	}
 	s.shots.mu.Lock()
 	logFailure := time.Since(e.failureLogged) >= 30*time.Second
-	if sharedMemoryScreenshots && logFailure {
+	if logFailure {
 		e.failureLogged = time.Now()
 	}
 	s.shots.mu.Unlock()
 	if logFailure {
-		s.log.Warnf("实例 %d 共享内存截图失败: %v", i, err)
+		if sharedMemoryScreenshots {
+			s.log.Warnf("实例 %d 共享内存截图失败: %v", i, err)
+		} else {
+			s.log.Warnf("实例 %d ADB 截图失败: %v", i, err)
+		}
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 6*time.Second)
 	defer cancel()
@@ -172,7 +176,7 @@ func (s *server) captureOnce(i int, e *shotEntry) ([]byte, string, error) {
 	if !sharedMemoryScreenshots {
 		return nil, "", err
 	}
-	return nil, "", errs.New(errs.Internal, "取不到画面")
+	return nil, "", errs.New(errs.Internal, "取不到画面").WithAdvice("到顶栏「组件」检查共享内存截图组件和设置")
 }
 
 // captureSharedFrame reads the shared frame and turns it upright: by the guest's display rotation when the watcher
@@ -181,7 +185,17 @@ func (s *server) captureOnce(i int, e *shotEntry) ([]byte, string, error) {
 func (s *server) captureSharedFrame(i int, e *shotEntry) ([]byte, string, error) {
 	for attempt := 0; ; attempt++ {
 		before, knownBefore := s.currentShotRotation(e)
-		frame, err := s.frame(s.root.Dir, s.mgr.Serial(i))
+		var reuse func(sharedFrame) bool
+		if attempt == 0 {
+			reuse = func(frame sharedFrame) bool {
+				angle := before.angle
+				if !knownBefore {
+					angle = s.fallbackShotRotation(i, frame)
+				}
+				return s.cachedSharedFrame(e, frame.id(angle)) != nil
+			}
+		}
+		frame, err := s.frame(s.root.Dir, s.mgr.Serial(i), reuse)
 		if err != nil {
 			return nil, "", err
 		}
@@ -193,20 +207,26 @@ func (s *server) captureSharedFrame(i int, e *shotEntry) ([]byte, string, error)
 		if !known {
 			angle = s.fallbackShotRotation(i, frame)
 		}
-		var id string
-		if frame.timestamp != 0 || frame.number != 0 {
-			id = fmt.Sprintf("%x-%x-%x", frame.timestamp, frame.number, angle)
-			s.shots.mu.Lock()
-			data := e.data
-			unchanged := data != nil && e.id == id
-			s.shots.mu.Unlock()
-			if unchanged {
-				return data, id, nil
-			}
+		id := frame.id(angle)
+		if data := s.cachedSharedFrame(e, id); data != nil {
+			return data, id, nil
+		}
+		// A rotation or cache invalidation during a metadata-only read needs a full frame.
+		if frame.pixels == nil && attempt == 0 {
+			continue
 		}
 		data, err := frame.png(angle)
 		return data, id, err
 	}
+}
+
+func (s *server) cachedSharedFrame(e *shotEntry, id string) []byte {
+	s.shots.mu.Lock()
+	defer s.shots.mu.Unlock()
+	if id != "" && e.id == id {
+		return e.data
+	}
+	return nil
 }
 
 // clip keeps the first n bytes of s on a rune boundary.

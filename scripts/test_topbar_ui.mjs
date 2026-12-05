@@ -762,3 +762,77 @@ test('the viewer says where to go while the root cannot boot', async () => {
   assert.doesNotMatch(js, /主页上方/);
   await turns(1);
 });
+
+test('the live viewer skips decoding 204s, pauses when hidden and cancels on close', async () => {
+  const document = new Element('document');
+  document.visibilityState = 'visible';
+  document.removeEventListener = (type, fn) => {
+    document.events.set(type, (document.events.get(type) || []).filter(handler => handler !== fn));
+  };
+  const timers = new Map();
+  const requests = [];
+  const revoked = [];
+  const callbacks = [];
+  let nextTimer = 0, now = 0, decodes = 0, dialog;
+  const visible = { index: 3, status: 'online', title: 'Test' };
+  const { mod } = await load('viewer.js', {
+    'api.js': { api: { get: (path, { signal }) => new Promise((resolve, reject) => {
+      requests.push({ path, signal, resolve });
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    }) } },
+    'i18n.js': { t: text => text },
+    'dom.js': dom,
+    'store.js': { S: { info: {}, pending: {} }, subscribe: () => noop, instance: () => visible, rootBlocked: () => false },
+    'ui.js': { openDialog: options => {
+      dialog = options;
+      return { subEl: { id: 'viewer-sub' }, onClose: callbacks };
+    } },
+    'format.js': { label: inst => inst.title },
+    'actions.js': {},
+    'display.js': { displayTap: noop },
+    'bootview.js': { createBootScreen: () => ({ el: h('div'), update: noop }) },
+    'panels.js': { openComponents: noop },
+  }, {
+    document, AbortController, AbortSignal, performance: { now: () => now },
+    setTimeout: fn => { timers.set(++nextTimer, fn); return nextTimer; },
+    clearTimeout: id => timers.delete(id),
+    URL: { createObjectURL: () => 'blob:frame', revokeObjectURL: url => revoked.push(url) },
+    Image: class { async decode() { decodes++; } },
+  });
+  const tick = () => {
+    assert.equal(timers.size, 1);
+    const [id, fn] = [...timers][0];
+    timers.delete(id);
+    return fn();
+  };
+  mod.openViewer(3);
+  let polling = tick();
+  assert.match(requests[0].path, /\?after=$/);
+  assert.equal(timers.size, 0, 'a request in flight must not queue another poll');
+  requests[0].resolve({ status: 200, blob: async () => ({}), headers: { get: () => 'frame-1' } });
+  await polling;
+  for (const time of [1100, 2200]) {
+    now = time;
+    polling = tick();
+    assert.match(requests.at(-1).path, /\?after=frame-1$/);
+    requests.at(-1).resolve({ status: 204 });
+    await polling;
+  }
+  assert.equal(decodes, 1);
+  assert.match(dialog.tools.textContent, /画面未变化/);
+
+  polling = tick();
+  document.visibilityState = 'hidden';
+  await document.dispatch('visibilitychange');
+  await polling;
+  assert.equal(requests.at(-1).signal.aborted, true);
+  assert.equal(timers.size, 0);
+  document.visibilityState = 'visible';
+  await document.dispatch('visibilitychange');
+  polling = tick();
+  callbacks.forEach(fn => fn());
+  await polling;
+  assert.equal(requests.at(-1).signal.aborted, true);
+  assert.equal(timers.size, 0);
+  assert.deepEqual(revoked, ['blob:frame']);
+});

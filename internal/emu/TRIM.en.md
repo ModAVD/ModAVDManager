@@ -13,7 +13,6 @@ This page records the asynchronous contract of a trim request and how to run the
 | `modavd disk <i> trim` succeeding, and `DiskTrimResult` | The manager confirmed that the instance has booted and that `vdc` announces discard support, and then `sm idle-maint run` over adb/su returned successfully. It does not wait for, or confirm, a successful FITRIM in the guest. The CLI keeps the wording "已触发磁盘回收" (disk reclaim triggered) |
 | The 2 minutes of `diskTrimTimeout`, the 30 seconds of `autoTrimTimeout` | Timeouts for the request round trip; they do not limit how long the background maintenance runs |
 | The seconds in the log of the automatic trim after boot | The host time around the `runIdleMaint` call, that is the adb/su request round trip, not how long the guest took to reclaim. `diskTrimAt` is still the time of the last automatic attempt |
-| GUI `disk-trim` `done`, 100% and `finished_at` | The host request job returned. The time also includes the manager's checks and the job overhead. While running the page shows "已进行" (running for), after the request it shows "已触发" (triggered) and "触发请求用时" (request time) |
 | MCP `trim_disk` succeeding | The same `DiskTrim` return, with no extra check of completion in the guest. `discard_max_bytes` is a declared capability, not the number of bytes reclaimed in this round |
 | vold `Starting trim of /data` | vold starts this round's `/data` trim attempt; it does not prove that the discard was submitted |
 | vold `Trimmed … bytes on /data in …ms` | The explicit success return of the `/data` FITRIM. The script requires exactly one start inside the window, the start and the return from the same process and thread, and the return logged after the start |
@@ -21,7 +20,7 @@ This page records the asynchronous contract of a trim request and how to run the
 | vold `idle maintenance completed` | The maintenance thread ended; this may include other mount points and a failed `/data` trim. It cannot on its own show that `/data` succeeded |
 | `/proc/diskstats` discard counters | The kernel's running totals for the device: completed discard requests, merges, 512-byte sectors and milliseconds. A change is supporting evidence; counters that stay still for a while do not prove the round is over |
 
-The call chain is `internal/cli/commands.go`, `internal/ui/disk.go` or `internal/mcp/tools.go`
+The call chain is `internal/cli/commands.go` or `internal/mcp/tools.go`
 → `internal/emu/disk.go:DiskTrim` → `runIdleMaint` → `Manager.su` → the private adb server.
 The automatic trigger comes from `internal/emu/autotrim.go`. None of these manager paths reads a completion signal from the guest.
 The script watches Android's behaviour through the guest logs of the released package; it needs no AOSP source.
@@ -97,9 +96,9 @@ check and redact the raw JSON before you publish it. When the test is over and y
 
 ```powershell
 python -B -I -X utf8 scripts/test_measure_trim.py
-go test -count=1 -run 'TestDiskJobs|TestDiskTrim|TestToolDefinitions|TestToolCalls' ./internal/ui ./internal/cli ./internal/mcp
+go test -count=1 -run 'TestDiskTrim|TestToolDefinitions|TestToolCalls' ./internal/cli ./internal/mcp
 ```
 
 The parsing tests cover an explicit return, a zero-byte return, maintenance still ending after a real failure, missing logs, old logs, other mount points,
 device numbers, a missing discard field, a process or thread mismatch, overlapping rounds, logs outside the window and counters that stay still.
-The GUI HTTP test checks that the completion message only says "已触发" (triggered), the MCP test checks the tool's public description, and the existing CLI tests keep the exact original wording.
+The MCP test checks the tool's public description, and the existing CLI tests keep the exact original wording.

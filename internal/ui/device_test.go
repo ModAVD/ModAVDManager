@@ -56,7 +56,7 @@ func TestScreenshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	var calls atomic.Int32
-	h.s.frame = func(_, serial string) (sharedFrame, error) {
+	h.s.frame = func(_, serial string, _ func(sharedFrame) bool) (sharedFrame, error) {
 		if serial != "emulator-21030" {
 			return sharedFrame{}, errors.New("no frame for " + serial)
 		}
@@ -104,7 +104,7 @@ func TestScreenshot(t *testing.T) {
 
 func setFrameSize(s *server, width, height int) {
 	frame := sharedFrame{pixels: make([]byte, width*height*4), width: width, height: height, stride: width * 4}
-	s.frame = func(string, string) (sharedFrame, error) { return frame, nil }
+	s.frame = func(string, string, func(sharedFrame) bool) (sharedFrame, error) { return frame, nil }
 	s.readDisplayRotation = func(_ context.Context, _ int, _ string, publish func(displayRotation)) {
 		publish(rotation0)
 	}

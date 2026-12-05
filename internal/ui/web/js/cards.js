@@ -85,7 +85,7 @@ export function viewState(inst) {
 
 const PILL = { online: [t('运行中'), 'ok'], starting: [t('开机中'), 'warn'], stopping: [t('关机中'), 'warn'], offline: [t('已关机'), 'idle'], error: [t('开机失败'), 'err'],
   creating: [t('新建中'), 'warn'], createfail: [t('新建失败'), 'err'] };
-const FAIL = { 'import-game': t('导入游戏失败'), start: t('开机失败'), stop: t('关机失败'), install: t('安装失败'), create: t('新建失败'), 'disk-info': t('查看磁盘占用失败'), 'disk-trim': t('回收磁盘空间失败'), 'disk-compact': t('整理磁盘失败'), clone: t('复制实例失败'),
+const FAIL = { 'import-game': t('导入游戏失败'), start: t('开机失败'), stop: t('关机失败'), install: t('安装失败'), create: t('新建失败'), 'disk-compact': t('整理磁盘失败'), clone: t('复制实例失败'),
   'playstore-install': t('补全 Google Play 商店失败'), 'playstore-uninstall': t('移除 Google Play 商店失败'),
   'ksu-install': t('启用 KernelSU 失败'), 'ksu-uninstall': t('移除 KernelSU 失败'),
   'ksu-module-install': t('导入 KernelSU 模块失败'), 'ksu-module-remove': t('移除 KernelSU 模块失败'),
@@ -133,9 +133,21 @@ function makeCard(i) {
   c.progFill = h('i');
   c.progBar = h('div', { class: 'bar' }, c.progFill);
   // no live region here: a boot reports every 2.5 s; the toast at the end says how it went
-  c.peek = btn('peek', h('span', { class: 'peek-chip' }, icon('eye'), t('打开画面')), view);
-  c.screen = h('div', { class: 'screen' },
-    h('div', { class: 'ph' }, h('span', { class: 'ph-tile' }, h('span', { class: 'ph-num', text: String(i) })), c.phText),
+  // decoration only: the screen itself is the button (a nested button would open the viewer twice)
+  c.peek = h('span', { class: 'peek', 'aria-hidden': 'true' }, icon('screen'));
+  const activateScreen = () => {
+    if (!c.inst) return;
+    if (c.inst.status === 'online') return openViewer(i);
+    const mode = c.primary.dataset.mode;
+    if (mode === 'blocked') panels.openComponents();
+    else if (mode === 'start') A.start(i);
+    else if (mode === 'resume') A.resumeCreate(i);
+  };
+  const screenKey = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activateScreen(); } };
+  c.phNum = h('span', { class: 'ph-num', text: String(i) });
+  c.phTile = h('span', { class: 'ph-tile' }, c.phNum);
+  c.screen = h('div', { class: 'screen', role: 'button', onclick: activateScreen, onkeydown: screenKey },
+    h('div', { class: 'ph' }, c.phTile, c.phText),
     c.img,
     h('div', { class: 'prog' }, h('div', { class: 'prog-row' }, h('span', { class: 'spin' }), c.progMsg), c.progBar),
     c.peek);
@@ -150,8 +162,8 @@ function makeCard(i) {
   //  - In the card view the marks sit at the right end of the title line (the name takes the rest of the width), where
   //    the status label is; when the label is shown the marks are right next to it, on its left. The list view keeps
   //    them after the name.
-  //  - The card view does not write 运行中 or 已关机: the screen (or the 未开机 placeholder) and the power button already
-  //    say it. The status label shows only for the states in between and the failed ones (开机中, 关机中, 新建中,
+  //  - The card view does not write 运行中 or 已关机: the screen (or the 未开机 placeholder) already says it.
+  //    The status label shows only for the states in between and the failed ones (开机中, 关机中, 新建中,
   //    开机失败, 新建失败); for the other two it stays in the DOM for screen readers only (.pill-quiet). The list view
   //    always shows it (it has a status column). 诊断模式 is on the name's hover text in the card view.
   //  - The card view is the title and one config line. A new state is another single-glyph block or a hover text, not a
@@ -159,7 +171,7 @@ function makeCard(i) {
   //  - There is no box under the card: nothing is added below the config line, so no state makes a card taller than
   //    another. The reason of a failure (开机失败, 新建失败) is the status label's hover text, and clicking the label
   //    opens 问题反馈 at that task; software rendering and a data disk that is nearly full are lines on the name's hover
-  //    text, the first start's setup (about 1–2 minutes) is a line on the 开机 button's hover text.
+  //    text, the first start's setup (about 1–2 minutes) is a line on the screen's hover text.
   //  - The cat head (pmark) is a single-glyph block too: an icon-only button that opens the 按应用走代理 dialog. It is
   //    the only mark that is clickable and the only one that can carry a state colour, and only when something is wrong:
   //    it looks like the other marks while the proxy works (tone ok) or has nothing to report yet (tone info), and takes
@@ -188,7 +200,7 @@ function makeCard(i) {
   c.pill = h('span', { class: 'pill', onclick: showFailure,
     onkeydown: (e) => { if (c.failure && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); showFailure(); } } }, c.pillText);
   const copyAdb = () => A.copy(c.inst.adb_address);
-  c.adbTag = btn('adb-tag tone-idle', 'ADB', copyAdb);
+  c.adbTag = btn('adb-tag tone-idle', icon('robot'), copyAdb);
   c.adb = h('span', { class: 'adb-addr' });
   c.copy = ibtn('copy', t('复制 adb 地址'), copyAdb);
   c.adbList = h('div', { class: 'adb' }, c.adb, c.copy);
@@ -210,10 +222,10 @@ function makeCard(i) {
   c.lbar = h('div', { class: 'bar card-lbar', 'aria-hidden': 'true' }, c.lfill);
   c.el = h('article', { class: 'card', 'aria-labelledby': `card-t-${i}` }, c.screen,
     h('div', { class: 'card-body' },
-      h('div', { class: 'card-head' }, h('div', { class: 'card-titles' }, h('div', { class: 'card-tline' }, c.title, c.pmark, c.smark, c.kmark, c.hmark), c.sub, c.lmsg), c.pill),
-      h('div', { class: 'card-meta' }, h('div', { class: 'card-cfg' }, c.cfg, c.cfgFull), c.adbTag),
+      h('div', { class: 'card-head' }, h('div', { class: 'card-titles' }, h('div', { class: 'card-tline' }, c.title, c.pmark, c.smark, c.kmark, c.hmark, c.adbTag), c.sub, c.lmsg), c.pill),
+      h('div', { class: 'card-meta' }, h('div', { class: 'card-cfg' }, c.cfg, c.cfgFull), c.more),
       c.adbList),
-    h('div', { class: 'card-actions' }, c.primary, c.view, h('span', { class: 'spacer' }), c.more),
+    h('div', { class: 'card-actions' }, c.primary, c.view, h('span', { class: 'spacer' })),
     c.lbar);
   c.el.card = c;
   c.gone = () => { io.unobserve(c.el); dropShot(c); };
@@ -267,13 +279,12 @@ function updateCard(c, inst) {
   const address = inst.adb_address || null;
   c.adbTag.hidden = c.adbList.hidden = !address;
   setText(c.adb, address);
-  attr(c.adbTag, 'title', address && address.slice(address.lastIndexOf(':') + 1));
+  attr(c.adbTag, 'title', address);
   const copyLabel = address && t('复制 ADB 地址 {adb_address}', { adb_address: address });
   attr(c.adbTag, 'aria-label', copyLabel);
   attr(c.copy, 'aria-label', copyLabel);
   attr(c.more, 'aria-label', t('更多操作：{name}', { name }));
   attr(c.view, 'aria-label', t('打开「{name}」的画面', { name }));
-  attr(c.peek, 'aria-label', t('打开「{name}」的画面', { name }));
   const pm = markOf(inst);
   c.pmark.hidden = !pm;
   if (pm) {
@@ -285,22 +296,26 @@ function updateCard(c, inst) {
   c.smark.hidden = !inst.play_store;
   c.kmark.hidden = !inst.kernelsu;
 
-  if (!live) {
+  c.phTile.replaceChildren((v.key === 'offline' || v.key === 'error') ? icon('power') : c.phNum);
+
+  // Android may leave the last frame visible for a while after the shutdown request. Once the card is in 关机中,
+  // show the stable power placeholder instead of presenting that frame as current.
+  if (!live || v.key === 'stopping') {
     dropShot(c);
     c.fail = 0;
     c.next = 0;
     c.hold = null;
   }
   const store = STORE_JOB[v.kind];
-  const busy = v.key === 'starting' || v.key === 'stopping' || v.key === 'creating' || v.kind === 'import-game' || v.kind === 'install' || v.kind === 'disk-trim' || v.kind === 'disk-compact' || v.kind === 'clone' || !!store;
+  const busy = v.key === 'starting' || v.key === 'stopping' || v.key === 'creating' || v.kind === 'import-game' || v.kind === 'install' || v.kind === 'disk-compact' || v.kind === 'clone' || !!store;
   c.el.classList.toggle('is-busy', busy);
-  c.screen.classList.toggle('has-shot', live && !!c.url);
+  c.screen.classList.toggle('has-shot', live && v.key !== 'stopping' && !!c.url);
   c.screen.classList.toggle('busy', busy);
   setText(c.phText, v.key === 'error' ? t('上次开机没有成功') : v.key === 'createfail' ? t('新建时的初始化没做完') : live ? t('正在取画面…') : t('未开机'));
   if (busy) {
     const p = v.job && v.job.progress;
     const msg = (p && stripInst(p.message)) || (store ? store[1] : v.key === 'stopping' ? t('正在关机…') : v.key === 'creating' ? t('正在新建：后台开机做初始化…') : v.kind === 'import-game' ? t('正在导入游戏…') : v.kind === 'install' ? t('正在安装 APK…')
-      : v.kind === 'disk-trim' ? t('正在触发磁盘回收…') : v.kind === 'disk-compact' ? t('正在整理磁盘…') : v.kind === 'clone' ? t('正在复制实例…') : t('正在开机…'));
+      : v.kind === 'disk-compact' ? t('正在整理磁盘…') : v.kind === 'clone' ? t('正在复制实例…') : t('正在开机…'));
     setText(c.progMsg, msg);
     setText(c.lmsg, msg);
     // the store's jobs report no percentage while they run (done 0 of 1000): an indeterminate bar, not a stuck 0%.
@@ -332,7 +347,13 @@ function updateCard(c, inst) {
     attr(b, 'aria-busy', mode[0] === 'busy');
     attr(b, 'aria-disabled', mode[0] === 'busy' || mode[0] === 'blocked');
   }
-  if (live && !c.url) tick();
+  const screenInteractive = live || mode[0] === 'start' || mode[0] === 'blocked' || mode[0] === 'resume';
+  attr(c.screen, 'tabindex', screenInteractive ? '0' : null);
+  attr(c.screen, 'aria-disabled', screenInteractive ? null : 'true');
+  attr(c.screen, 'aria-label', live ? t('打开「{name}」的画面', { name }) : mode[0] === 'blocked' ? t('打开组件') : mode[0] === 'start' ? t('开机') : mode[0] === 'resume' ? t('重试初始化') : null);
+  // the card view hides the power button: what its hover text says (why a start is not possible, the first start's setup) is the screen's
+  c.screen.title = mode[0] === 'start' || mode[0] === 'blocked' ? [mode[0] === 'blocked' && BLOCKED, first && FIRST_START].filter(Boolean).join('\n') || null : null;
+  if (live && v.key !== 'stopping' && !c.url) tick();
 }
 
 // What the 开机失败 / 新建失败 label says and opens: the reason and the advice (its hover text), and where 问题反馈
@@ -367,6 +388,9 @@ function menuItems(c) {
   // no 带窗口开机 (开机 is with the window), no 重启 and no 显示 / 隐藏窗口: the manager never switches how an instance runs
   return [
     v.key === 'starting' && { label: t('关机'), icon: 'power', run: () => A.stop(i) },
+    // the card view has no power button (the list view does): the screen starts, and shutting down is here
+    view !== 'list' && v.key === 'online' && { label: t('关机'), icon: 'power', run: () => A.stop(i) },
+    view !== 'list' && v.key === 'createfail' && { label: t('重试初始化'), icon: 'refresh', run: () => A.resumeCreate(i) },
     // create's setup: our own create job is cancelled, one of another process (CLI, AUTO-MAS) is ended by a normal
     // stop with explicit cancellation; either way it shuts down normally and reads create_failed (resumable)
     v.key === 'creating' ? { label: t('取消新建'), icon: 'x', run: () => (v.job && v.job.kind === 'create' ? A.cancelJob(v.job.id) : A.cancelCreate(i)) }
@@ -379,10 +403,7 @@ function menuItems(c) {
     ...storeItems(inst, i, fresh || busy || !!v.kind),
     ...ksuItems(inst, i, fresh || busy || !!v.kind),
     glesItem(inst, i, fresh || busy || !!v.kind),
-    // 磁盘占用 reads only (on or off); 回收 needs the guest booted; 整理 rewrites the data disk file, so the instance must be off.
-    // Any job running on the instance blocks all three (the server would answer busy).
-    { label: t('磁盘占用'), icon: 'info', disabled: !!v.kind, run: () => A.diskInfo(i) },
-    { label: t('回收磁盘空间'), icon: 'refresh', disabled: inst.status !== 'online' || !!v.kind, hint: inst.status !== 'online' ? t('开机后可用') : '', run: () => A.diskTrim(i) },
+    // 整理 rewrites the data disk file, so the instance must be off.
     { label: t('整理磁盘'), icon: 'disk', disabled: inst.status !== 'offline' || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.diskCompact(i) },
     // 复制 copies the whole instance (data disk included), so it must be off too
     { label: t('复制实例'), icon: 'copy', disabled: inst.status !== 'offline' || fresh || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.clone(i) },
@@ -438,6 +459,9 @@ function glesItem(inst, i, held) {
 // failing card backs off up to 30 s and a 409 (not booted after all) waits for the next instances event.
 const SHOT_EVERY = 1000;
 const SHOT_EVERY_UNFOCUSED = 2500;
+// A shutting-down card is still 'online' but shows no frame: the backend keeps answering until the guest is gone.
+const shotAllowed = (c) => !!c.inst && c.inst.status === 'online' && viewState(c.inst).key !== 'stopping';
+
 function tick() {
   if (view !== 'card') return;
   if (document.visibilityState !== 'visible' || document.querySelector('dialog[open]')) return;
@@ -446,7 +470,7 @@ function tick() {
   if (!live && !focused) return;
   const now = Date.now();
   for (const c of cards.values()) {
-    if (!c.inst || c.inst.status !== 'online' || c.inflight || !c.visible) continue;
+    if (!shotAllowed(c) || c.inflight || !c.visible) continue;
     if (c.hold && c.hold === S.list) continue;
     let due = c.next;
     if (!focused && !c.fail) due = Math.max(c.next, c.last + SHOT_EVERY_UNFOCUSED);
@@ -474,7 +498,7 @@ async function shoot(c) {
     im.src = url;
     await im.decode();
     ok = true;
-    if (c.inst.status !== 'online' || !c.el.isConnected) return;
+    if (!shotAllowed(c) || !c.el.isConnected) return;
     const old = c.url;
     c.img.classList.toggle('portrait', im.naturalHeight > im.naturalWidth);
     c.img.src = c.url = url;

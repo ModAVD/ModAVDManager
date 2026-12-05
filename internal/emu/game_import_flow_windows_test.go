@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"modavd/internal/errs"
 	"modavd/internal/logx"
 )
 
@@ -25,6 +26,8 @@ func flowGuests(t *testing.T, installed bool) (src, dst *scriptedGuest) {
 	apk := "package:/data/app/~~x/example.game-1/base.apk\n"
 	common := func(script string) (string, bool) {
 		switch {
+		case strings.Contains(script, "ps -A -o NAME"):
+			return "NAME\ninit\nexit:0\n", true
 		case strings.Contains(script, "pm path --user 0"):
 			return apk, true
 		case strings.Contains(script, "sha256sum"):
@@ -57,7 +60,7 @@ func flowGuests(t *testing.T, installed bool) (src, dst *scriptedGuest) {
 			return "", nil
 		case strings.Contains(script, "pm list packages -U"):
 			return "package:example.game uid:10123\n", nil
-		case strings.Contains(script, "df -Pk"):
+		case strings.Contains(script, "df -Pk") && !strings.Contains(script, "publish()"):
 			return flowDF, nil
 		case strings.Contains(script, "pm install"):
 			return "Success\n", nil
@@ -123,6 +126,101 @@ func TestImportGameRemovesStaleDirsBeforeCopying(t *testing.T) {
 	}
 }
 
+func TestImportGameUpdatesInstalledAPKs(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		overwrite, different bool
+		installResult        string
+		wantError            string
+	}{
+		{"default rejects different APKs", false, true, "", "目标已有不同的"},
+		{"same APK is reused", true, false, "", ""},
+		{"update in place", true, true, "Success", ""},
+		{"Android rejects update", true, true, "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]", "INSTALL_FAILED_UPDATE_INCOMPATIBLE"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fakeStream(t, func(read, write string) int {
+				if strings.HasPrefix(write, "cat > ") {
+					return 100
+				}
+				return 200
+			})
+			src, dst := flowGuests(t, true)
+			reply := dst.reply
+			dst.reply = func(script string) (string, error) {
+				switch {
+				case tc.different && strings.Contains(script, "sha256sum"):
+					return strings.Repeat("a", 64) + "  /data/app/game/base.apk", nil
+				case strings.Contains(script, "pm install"):
+					return tc.installResult, nil
+				}
+				return reply(script)
+			}
+			g := ImportGame{Package: "example.game", Data: []string{"files/assets"}, Overwrite: tc.overwrite}
+			res, err := importGame(context.Background(), src.device(), dst.device(), g, nil)
+			if tc.wantError == "" && err != nil || tc.wantError != "" && (err == nil || !strings.Contains(err.Error(), tc.wantError)) {
+				t.Fatalf("got %v, want %q", err, tc.wantError)
+			}
+			if dst.ran("pm install -r --user 0 --pkg example.game") != (tc.overwrite && tc.different) || dst.ran("uninstall") {
+				t.Fatalf("unexpected install: %q", dst.scripts)
+			}
+			if dst.ran("overwrite=true") != (tc.wantError == "") {
+				t.Fatalf("unexpected resource publish: %q", dst.scripts)
+			}
+			var wantAPKBytes int64
+			if tc.different {
+				wantAPKBytes = 100
+			}
+			if tc.wantError == "" && (res.ResourceBytes != 200 || res.APKBytes != wantAPKBytes) {
+				t.Fatalf("unexpected transfer: %+v", res)
+			}
+		})
+	}
+}
+
+// Installation may start the updated app's receivers, or the user may start either game while APKs transfer.
+func TestImportGameStopsIfGameStartsDuringInstall(t *testing.T) {
+	for _, side := range []string{"target", "source"} {
+		t.Run(side, func(t *testing.T) {
+			resourceWrites := 0
+			fakeStream(t, func(read, write string) int {
+				if !strings.HasPrefix(write, "cat > ") {
+					resourceWrites++
+				}
+				return 100
+			})
+			src, dst := flowGuests(t, true)
+			installed := false
+			sourceReply, targetReply := src.reply, dst.reply
+			src.reply = func(script string) (string, error) {
+				if side == "source" && installed && strings.Contains(script, "ps -A -o NAME") {
+					return "NAME\ninit\nexample.game:service\nexit:0\n", nil
+				}
+				return sourceReply(script)
+			}
+			dst.reply = func(script string) (string, error) {
+				switch {
+				case strings.Contains(script, "sha256sum"):
+					return strings.Repeat("a", 64) + "  /data/app/game/base.apk", nil
+				case strings.Contains(script, "pm install"):
+					installed = true
+				case side == "target" && installed && strings.Contains(script, "ps -A -o NAME"):
+					return "NAME\ninit\nexample.game:service\nexit:0\n", nil
+				}
+				return targetReply(script)
+			}
+			g := ImportGame{Package: "example.game", Data: []string{"files/assets"}, Overwrite: true}
+			_, err := importGame(context.Background(), src.device(), dst.device(), g, nil)
+			if errs.CodeOf(err) != errs.PrecheckFailed || !strings.Contains(err.Error(), "example.game 正在运行") {
+				t.Fatalf("expected a running game to block resource writes, got %v", err)
+			}
+			if !installed || resourceWrites != 0 || dst.ran("publish()") {
+				t.Fatalf("installed=%v resource writes=%d scripts=%q", installed, resourceWrites, dst.scripts)
+			}
+		})
+	}
+}
+
 // A MuMu source keeps some games in /pcgame/game-app/<random>.apk with no base.apk. The single APK installs as is.
 func TestImportGameFromSinglePCGameAPK(t *testing.T) {
 	fakeStream(t, func(read, write string) int { return 100 })
@@ -145,7 +243,7 @@ func TestImportGameFromSinglePCGameAPK(t *testing.T) {
 		t.Fatalf("result=%+v", res)
 	}
 	i := dst.index("pm install")
-	if i < 0 || !strings.Contains(dst.scripts[i], "/Yxmrfz2.apk") || strings.Contains(dst.scripts[i], "base.apk") {
+	if i < 0 || !strings.Contains(dst.scripts[i], "pm install -R ") || !strings.Contains(dst.scripts[i], "/Yxmrfz2.apk") || strings.Contains(dst.scripts[i], "base.apk") {
 		t.Fatalf("install at %d: %q", i, dst.scripts)
 	}
 }

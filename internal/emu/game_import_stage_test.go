@@ -4,6 +4,7 @@ package emu
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -33,11 +34,10 @@ func posixShell(t *testing.T) (string, func(script string) (string, error)) {
 		return string(out), err
 	}
 	// The guest's mv (toybox) and GNU mv know -T; BSD mv (macOS) does not. There, -nT is played by a mv that
-	// renames only when the target does not exist, which is all publishResources asks of it: it looks at whether
-	// the source is still there afterwards, and merges when the target was there already.
+	// renames only when the target does not exist. Replacement is exercised only on regular files.
 	shim := ""
 	if _, err := run(`d=$(mktemp -d) && mkdir "$d/a" && mv -nT "$d/a" "$d/b" && [ -d "$d/b" ]; s=$?; rm -rf "$d"; exit $s`); err != nil {
-		shim = `mv() { if [ "$1" = -nT ] && [ $# = 3 ]; then [ -e "$3" ] || [ -L "$3" ] || command mv -n "$2" "$3"; return; fi; command mv "$@"; }` + "\n"
+		shim = `mv() { if [ "$1" = -nT ] && [ $# = 3 ]; then [ -e "$3" ] || [ -L "$3" ] || command mv -n "$2" "$3"; return; fi; if [ "$1" = -fT ] && [ -f "$3" ]; then command mv -f "$2" "$3"; return; fi; command mv "$@"; }` + "\n"
 	}
 	return sh, func(script string) (string, error) { return run(shim + script) }
 }
@@ -67,11 +67,23 @@ func stagingDirsIn(t *testing.T, dir string) []string {
 	return found
 }
 
+// Run both guest commands and the same host-side check used between preparation and renaming.
+func publishOnDisk(posix func(string) (string, error), fake, stage, name, target string, overwrite bool, check func() error) error {
+	dst := importDevice{exec: func(_ context.Context, args ...string) (string, error) {
+		// Supply the test tree's mount IDs on hosts without Linux fdinfo.
+		script := strings.Replace(args[len(args)-1], importMountID, "", 1)
+		return posix(fake + script)
+	}}
+	return publishResource(context.Background(), dst, stage, stage+"/"+name, target, overwrite, check)
+}
+
+func gamesStopped() error { return nil }
+
 // ModAVD/ModAVD#281 (1): a resource merged into a directory that is another mount gets a staging directory of its
 // own in there, deeper than the cleanup of the resource's parent looks. The publish writes that directory down in
 // the item's staging directory before it makes it, so the cleanup after an interruption removes both. The other mount
-// is played by a stat that gives the directory another device number; the interruption kills the copy's subshell
-// right after cp, as an ended adb session would, without its trap running.
+// is played by giving the directory a different mount ID; the interruption kills the copy's subshell
+// right after cp, as an ended adb session would.
 func TestPublishOnOtherMountIsCleanedAfterInterruption(t *testing.T) {
 	_, posix := posixShell(t)
 	for _, killed := range []bool{false, true} {
@@ -89,7 +101,7 @@ func TestPublishOnOtherMountIsCleanedAfterInterruption(t *testing.T) {
 			writeStageFile(t, stage+"/dl/new.bin", "new")
 			// Not below the resource's parent: a list naming it must not make the cleanup touch it.
 			writeStageFile(t, root+"/elsewhere/.modavd-import.ZZZZ9999/keep", "x")
-			fake := `stat() { case "$3" in "` + mount + `"|"` + mount + `"/*) echo 2 ;; *) echo 1 ;; esac; }
+			fake := `mount_id() { case "$1" in "` + mount + `"|"` + mount + `"/*) echo 2 ;; *) echo 1 ;; esac; }
 df() { printf 'Filesystem 1K-blocks Used Available Use%% Mounted\nx 9 1 999999 1%% /\n'; }
 `
 			if killed {
@@ -99,7 +111,7 @@ df() { printf 'Filesystem 1K-blocks Used Available Use%% Mounted\nx 9 1 999999 1
 				// in the subshell's place.
 				fake += "cp() { command cp \"$@\" || return; command sh -c 'kill -9 \"$PPID\"'; return 99; }\n"
 			}
-			_, err := posix(fake + publishCommand(stage, "dl", mount))
+			err := publishOnDisk(posix, fake, stage, "dl", mount, false, gamesStopped)
 			if killed != (err != nil) {
 				t.Fatalf("publish err=%v", err)
 			}
@@ -122,7 +134,7 @@ df() { printf 'Filesystem 1K-blocks Used Available Use%% Mounted\nx 9 1 999999 1
 					t.Fatal(err)
 				}
 				f.Close()
-			} else if len(deep) != 0 || published != nil {
+			} else if len(deep) != 1 || published != nil {
 				t.Fatalf("left %q, published=%v", deep, published == nil)
 			}
 			// The next import's cleanup of the resource's parent.
@@ -142,6 +154,163 @@ df() { printf 'Filesystem 1K-blocks Used Available Use%% Mounted\nx 9 1 999999 1
 				}
 			}
 		})
+	}
+}
+
+// Simulate a launch during a real comparison or destination-volume copy. The first file
+// in the selection is also pending, so a blocked publish must preserve both old files.
+func TestPublishChecksAfterResourcePreparation(t *testing.T) {
+	_, posix := posixShell(t)
+	for _, operation := range []string{"cmp", "cp"} {
+		for _, side := range []string{"source", "target"} {
+			t.Run(operation+"/"+side, func(t *testing.T) {
+				parent := filepath.ToSlash(t.TempDir())
+				stage, target := parent+"/.modavd-import.AbCd1234", parent+"/files"
+				marker := parent + "/running"
+				for _, name := range []string{"a.bin", "z 'quoted'.bin"} {
+					writeStageFile(t, stage+"/files/"+name, "updated")
+					writeStageFile(t, target+"/"+name, "old")
+				}
+				fake := "mount_id() { echo 1; }\n"
+				if operation == "cp" {
+					fake = `mount_id() { case "$1" in "` + target + `"|"` + target + `"/*) echo 2 ;; *) echo 1 ;; esac; }
+df() { printf 'Filesystem 1K-blocks Used Available Use%% Mounted\nx 9 1 999999 1%% /\n'; }
+`
+				}
+				// Start the game as the operation begins and let the real cmp/cp finish.
+				fake += operation + "() { touch " + importQuote(marker) + " && command " + operation + " \"$@\"; }\n"
+				started := &scriptedGuest{reply: func(string) (string, error) {
+					if _, err := os.Stat(marker); err == nil {
+						return "NAME\ninit\nexample.game:service\nexit:0\n", nil
+					}
+					return "NAME\ninit\nexit:0\n", nil
+				}}
+				src, dst := &scriptedGuest{}, started
+				if side == "source" {
+					src, dst = started, src
+				}
+				check := func() error {
+					return checkGamesStopped(context.Background(), src.device(), dst.device(), []ImportGame{{Package: "example.game"}})
+				}
+				if err := check(); err != nil {
+					t.Fatal(err)
+				}
+				err := publishOnDisk(posix, fake, stage, "files", target, true, check)
+				if errs.CodeOf(err) != errs.PrecheckFailed {
+					t.Fatalf("publish: %v", err)
+				}
+				for _, name := range []string{"a.bin", "z 'quoted'.bin"} {
+					got, err := os.ReadFile(target + "/" + name)
+					if err != nil || string(got) != "old" {
+						t.Fatalf("%s: %q, %v", name, got, err)
+					}
+				}
+				if _, err := posix(importUnstage + "\nunstage " + importQuote(stage) + " " + importQuote(parent)); err != nil {
+					t.Fatal(err)
+				}
+				if len(stagingDirsIn(t, parent))+len(stagingDirsIn(t, target)) != 0 {
+					t.Fatal("staging directories left after cleanup")
+				}
+			})
+		}
+	}
+}
+
+// A game starting after an earlier batch stops the remaining, already-prepared moves.
+func TestPublishRechecksEachBatch(t *testing.T) {
+	const stage, target = "/files/.modavd-import.AbCd1234/item", "/files/item"
+	var plan strings.Builder
+	for i := range 100 {
+		suffix := fmt.Sprintf("/%03d.bin", i)
+		plan.WriteString("-fT\x00" + stage + suffix + "\x00" + target + suffix + "\x00")
+	}
+	renamed, checks := 0, 0
+	dst := importDevice{exec: func(_ context.Context, args ...string) (string, error) {
+		s := args[len(args)-1]
+		if strings.Contains(s, "publish()") {
+			return plan.String(), nil
+		}
+		renamed += strings.Count(s, "\nrename_item -fT ")
+		return "", nil
+	}}
+	running := errors.New("game started")
+	check := func() error {
+		checks++
+		if checks == 2 {
+			return running
+		}
+		return nil
+	}
+	err := publishResource(context.Background(), dst, "/files/.modavd-import.AbCd1234", stage, target, true, check)
+	if !errors.Is(err, running) || checks != 2 || renamed <= 0 || renamed >= 100 {
+		t.Fatalf("checks=%d renamed=%d err=%v", checks, renamed, err)
+	}
+}
+
+// Android can create a download directory between the existence check and mv -nT.
+// Merge that directory as if it had existed at the start, keeping its own files.
+func TestPublishMergesDirectoryCreatedDuringRename(t *testing.T) {
+	_, posix := posixShell(t)
+	for _, overwrite := range []bool{false, true} {
+		parent := filepath.ToSlash(t.TempDir())
+		stage, target := parent+"/.modavd-import.AbCd1234", parent+"/files"
+		writeStageFile(t, stage+"/files/assets", "source")
+		fake := `mount_id() { echo 1; }
+mv() {
+ if [ "$1" = -nT ] && [ "$3" = "` + target + `" ] && [ ! -e "$3" ]; then
+   mkdir "$3" && printf local > "$3/save" || return 1
+ fi
+ if [ "$1" = -nT ]; then
+   [ -e "$3" ] || [ -L "$3" ] || command mv -n "$2" "$3"
+   return
+ fi
+ command mv "$@"
+}
+`
+		err := publishOnDisk(posix, fake, stage, "files", target, overwrite, gamesStopped)
+		if err != nil {
+			t.Fatalf("overwrite=%v: %v", overwrite, err)
+		}
+		for file, content := range map[string]string{"assets": "source", "save": "local"} {
+			got, err := os.ReadFile(target + "/" + file)
+			if err != nil || string(got) != content {
+				t.Fatalf("overwrite=%v %s: %q, %v", overwrite, file, got, err)
+			}
+		}
+	}
+}
+
+func TestPublishOverwriteMergesResources(t *testing.T) {
+	_, posix := posixShell(t)
+	parent := filepath.ToSlash(t.TempDir())
+	stage, target := parent+"/.modavd-import.AbCd1234", parent+"/files"
+	writeStageFile(t, stage+"/files/assets", "updated")
+	writeStageFile(t, target+"/assets", "old")
+	writeStageFile(t, target+"/save", "local")
+	// Model a separate resource mount, including the staging copy used for replacement.
+	fake := `mount_id() { case "$1" in "` + target + `"|"` + target + `"/*) echo 2 ;; *) echo 1 ;; esac; }
+df() { printf 'Filesystem 1K-blocks Used Available Use%% Mounted\nx 9 1 999999 1%% /\n'; }
+`
+	for _, overwrite := range []bool{false, true, true} {
+		err := publishOnDisk(posix, fake, stage, "files", target, overwrite, gamesStopped)
+		var exit *exec.ExitError
+		if overwrite && err != nil || !overwrite && (!errors.As(err, &exit) || exit.ExitCode() != 73) {
+			t.Fatalf("overwrite=%v: %v", overwrite, err)
+		}
+		want := "old"
+		if overwrite {
+			want = "updated"
+		}
+		for file, content := range map[string]string{"assets": want, "save": "local"} {
+			got, err := os.ReadFile(target + "/" + file)
+			if err != nil || string(got) != content {
+				t.Fatalf("%s: %q, %v", file, got, err)
+			}
+		}
+	}
+	writeStageFile(t, stage+"/files/save/child", "file-directory conflict")
+	if err := publishOnDisk(posix, fake, stage, "files", target, true, gamesStopped); err == nil {
+		t.Fatal("replaced a file with a directory")
 	}
 }
 
@@ -177,7 +346,7 @@ func TestUnstageKeepsTheListWhenARemovalFails(t *testing.T) {
 // The item's own name cannot be the list's.
 func TestCopyResourceRefusesTheListName(t *testing.T) {
 	g := &scriptedGuest{}
-	err := copyResource(context.Background(), g.device(), g.device(), "/sdcard/Android/data/example.game/files/"+importMounts, 1, 0, "", &importProgress{})
+	err := copyResource(context.Background(), g.device(), g.device(), "/sdcard/Android/data/example.game/files/"+importMounts, 1, 0, "", false, &importProgress{})
 	if errs.CodeOf(err) != errs.InvalidArgument || len(g.scripts) != 0 {
 		t.Fatalf("err=%v scripts=%q", err, g.scripts)
 	}
@@ -208,17 +377,20 @@ func TestCheckNoLiveImport(t *testing.T) {
 		})
 	}
 	// The commands that can outlive their adb client carry the mark.
-	if cmd := publishCommand("/a/.modavd-import.AbCd1234", "x", "/a/x"); !strings.HasPrefix(cmd, importLive) {
+	if cmd := preparePublishCommand("/a/.modavd-import.AbCd1234", "/a/.modavd-import.AbCd1234/x", "/a/x", false); !strings.HasPrefix(cmd, importLive) {
 		t.Fatalf("publish: %q", cmd)
 	}
 	fakeStream(t, func(string, string) int { return 10 })
 	g := &scriptedGuest{reply: func(script string) (string, error) {
+		if strings.Contains(script, "ps -A -o NAME") {
+			return "NAME\ninit\nexit:0\n", nil
+		}
 		if strings.Contains(script, "pm install") {
 			return "Success\n", nil
 		}
 		return "", nil
 	}}
-	if err := copyAPKs(context.Background(), g.device(), g.device(), "example.game", []string{"/data/app/x/base.apk"}, &importProgress{}); err != nil {
+	if err := copyAPKs(context.Background(), g.device(), g.device(), "example.game", []string{"/data/app/x/base.apk"}, false, 10, &importProgress{}); err != nil {
 		t.Fatal(err)
 	}
 	installs := 0

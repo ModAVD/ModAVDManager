@@ -52,7 +52,7 @@ type mxFrameInfo struct {
 // shmMu: one capture at a time, so a library one capture frees is never in use by another.
 var shmMu sync.Mutex
 
-func shmFrame(rootDir, serial string) (sharedFrame, error) {
+func shmFrame(rootDir, serial string, reuse func(sharedFrame) bool) (sharedFrame, error) {
 	dll := filepath.Join(rootDir, "extras", "modavd_extras.dll")
 	if _, err := os.Stat(dll); err != nil {
 		return sharedFrame{}, err
@@ -102,6 +102,15 @@ func shmFrame(rootDir, serial string) (sharedFrame, error) {
 		size := int64(info.Stride) * int64(info.Height)
 		if info.Width <= 0 || info.Height <= 0 || int64(info.Stride) < int64(info.Width)*4 || size > 1<<28 {
 			return sharedFrame{}, errors.New("shared frame has a bad size")
+		}
+		if reuse != nil {
+			frame := sharedFrame{
+				width: int(info.Width), height: int(info.Height), stride: int(info.Stride),
+				number: info.FrameNumber, timestamp: info.TimestampUs,
+			}
+			if reuse(frame) {
+				return frame, nil
+			}
 		}
 		buf := make([]byte, int(size))
 		switch r := call(buf, &info); r {

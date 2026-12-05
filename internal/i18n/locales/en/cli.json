@@ -370,6 +370,7 @@
   "暂存目录保留在：%v": "Staging folder kept at: %v",
   "暂存目录没删掉：%v": "Staging folder was not deleted: %v",
   "暂存目录的父目录（默认 %TEMP%）": "Parent folder of the staging folder (default %TEMP%)",
+  "更新已安装的游戏并覆盖导入范围内的同名资源": "Update the installed game and overwrite matching resource files in this import",
   "更新源：%s\n": "Update source: %s\n",
   "更新这个根目录的 ModAVD 包（模拟器、组件、脚本和管理器）": "Update the ModAVD package of this root folder (emulator, components, scripts and manager)",
   "最多等 900 秒（游戏安装包有 1–3 GB）。": "Waits up to 900 seconds (game installers are 1-3 GB).",
