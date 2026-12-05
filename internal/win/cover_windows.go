@@ -360,17 +360,18 @@ type OverlayOptions struct {
 // Overlay is the running set of covers. Methods marked "any goroutine" may be called from anywhere, the others only
 // from the overlay's own functions.
 type Overlay struct {
-	header   bootHeader
-	opt      OverlayOptions
-	ctl      uintptr
-	covers   map[uintptr]*cover
-	calls    chan func()
-	done     chan struct{}
-	hooks    []uintptr
-	quit     atomic.Bool
-	pass     bool  // the covers only show (SetPassThrough)
-	alpha    uint8 // how opaque they are while they only show (SetAlpha)
-	alphaSet bool
+	header      bootHeader
+	opt         OverlayOptions
+	ctl         uintptr
+	covers      map[uintptr]*cover
+	calls       chan func()
+	done        chan struct{}
+	hooks       []uintptr
+	wakePending bool // a full scan is already queued on the window thread
+	quit        atomic.Bool
+	pass        bool  // the covers only show (SetPassThrough)
+	alpha       uint8 // how opaque they are while they only show (SetAlpha)
+	alphaSet    bool
 }
 
 type cover struct {
@@ -378,6 +379,7 @@ type cover struct {
 	hwnd   uintptr
 	owner  uintptr
 	rect   Rect
+	inset  int32 // title strip excluded from the main cover's client rectangle
 	shown  bool
 	main   bool
 	canvas Canvas
@@ -578,6 +580,7 @@ func insertAfterFor(owner uintptr) (after uintptr, topmost bool) {
 // never activating anything, so nothing is covered for a moment that should not be): nothing is called when the cover is
 // already as it should be.
 func (o *Overlay) place(c *cover, s CoverSpec, w, h int) {
+	resized := w != c.rect.Width() || h != c.rect.Height()
 	rectChanged := s.Rect != c.rect && w > 0 && h > 0
 	if !s.Show {
 		flags := uintptr(swpNoActivate | swpNoZOrder)
@@ -592,7 +595,9 @@ func (o *Overlay) place(c *cover, s CoverSpec, w, h int) {
 			c.shown = false
 			if rectChanged {
 				c.rect = s.Rect
-				procInvalidateRect.Call(c.hwnd, 0, 0)
+				if resized {
+					procInvalidateRect.Call(c.hwnd, 0, 0)
+				}
 			}
 		}
 		return
@@ -618,7 +623,9 @@ func (o *Overlay) place(c *cover, s CoverSpec, w, h int) {
 	c.shown = true
 	if rectChanged {
 		c.rect = s.Rect
-		procInvalidateRect.Call(c.hwnd, 0, 0)
+		if resized {
+			procInvalidateRect.Call(c.hwnd, 0, 0)
+		}
 	}
 }
 
@@ -673,11 +680,13 @@ func (o *Overlay) Sync(specs []CoverSpec) {
 			o.covers[s.Owner] = c
 		}
 		c.main = s.Main
+		c.inset = 0
 		if s.Main && s.Owner != 0 {
 			top := windowProperty(s.Owner, bootContentTop)
 			c.requestBootInput(top != 0 && !o.pass)
 			if top != 0 && top-1 <= uintptr(max(s.Rect.Height(), 0)) && (c.input.accepted || o.pass) {
-				s.Rect.Top += int32(top - 1)
+				c.inset = int32(top - 1)
+				s.Rect.Top += c.inset
 				if c.input.accepted && s.Show {
 					o.header.remember(s.Owner, int32(top-1))
 				}
@@ -755,6 +764,7 @@ func ctlProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 		}
 		return 0
 	case wmCoverWake:
+		o.wakePending = false
 		if o.opt.Wake != nil && !o.quit.Load() {
 			o.opt.Wake(o)
 		}
@@ -788,8 +798,32 @@ func winEventProc(_, event, hwnd, idObject, _, _, _ uintptr) uintptr {
 	if o == nil || o.ctl == 0 || (idObject != objidWindow && uint32(event) != eventSystemMinStart && uint32(event) != eventSystemMinEnd) {
 		return 0
 	}
-	procPostMessageW.Call(o.ctl, wmCoverWake, 0, 0)
+	// Out-of-context hooks run on the overlay thread. Move the existing bitmap
+	// before waiting for another message, enumerating windows or repainting.
+	if event == eventObjectLocation {
+		if c := o.covers[hwnd]; c != nil && c.shown && c.main {
+			c.followMove()
+		}
+	}
+	if !o.wakePending {
+		ok, _, _ := procPostMessageW.Call(o.ctl, wmCoverWake, 0, 0)
+		o.wakePending = ok != 0
+	}
 	return 0
+}
+
+func (c *cover) followMove() {
+	g := GeometryOf(c.owner)
+	r := g.Client
+	r.Top += c.inset
+	if !g.Visible || g.Minimized || r == c.rect || r.Width() != c.rect.Width() || r.Height() != c.rect.Height() {
+		return // Sync handles visibility, DPI and size changes.
+	}
+	ok, _, _ := procSetWindowPos.Call(c.hwnd, 0, uintptr(r.Left), uintptr(r.Top), 0, 0,
+		swpNoActivate|swpNoSize|swpNoZOrder)
+	if ok != 0 {
+		c.rect = r
+	}
 }
 
 func coverProc(hwnd, msg, wparam, lparam uintptr) uintptr {
