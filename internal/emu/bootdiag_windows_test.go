@@ -10,10 +10,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"modavd/internal/errs"
+	"modavd/internal/host"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
 	"modavd/internal/testutil"
@@ -141,14 +143,29 @@ func TestStartTimeoutSavesBootDiag(t *testing.T) {
 				return matches
 			}
 
+			// The first start is canceled as soon as its boot wait has found the qemu, not after a fixed time: the wait
+			// is reached for sure and none of its 30 s is waited out. The waits poll every 100 ms; the second start
+			// times out after 500 ms.
+			withVar(t, &bootPollInterval, 100*time.Millisecond)
+			var cancelWait atomic.Pointer[context.CancelFunc]
+			find := waitBootFindQemu
+			withVar(t, &waitBootFindQemu, func(m *Manager, i int) (host.Process, bool, error) {
+				p, found, err := find(m, i)
+				if c := cancelWait.Load(); found && c != nil {
+					(*c)()
+				}
+				return p, found, err
+			})
 			ctx, cancel := context.WithCancel(context.Background())
-			time.AfterFunc(1500*time.Millisecond, cancel)
+			defer cancel()
+			cancelWait.Store(&cancel)
 			if _, err := m.Start(ctx, 6, StartOptions{Timeout: 30 * time.Second}); errs.CodeOf(err) != errs.Canceled ||
 				errs.DetailsOf(err)[errs.BootDiagDir] != "" || len(diagDirs()) != 0 {
 				t.Fatalf("canceled start: %v, details %v, dirs %v", err, errs.DetailsOf(err), diagDirs())
 			}
+			cancelWait.Store(nil)
 
-			_, err := m.Start(context.Background(), 6, StartOptions{Timeout: 2 * time.Second})
+			_, err := m.Start(context.Background(), 6, StartOptions{Timeout: 500 * time.Millisecond})
 			dir := errs.DetailsOf(err)[errs.BootDiagDir]
 			if errs.CodeOf(err) != errs.Timeout || dir == "" {
 				t.Fatalf("timed-out start: %v (%s), details %v", err, errs.CodeOf(err), errs.DetailsOf(err))

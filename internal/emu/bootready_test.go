@@ -335,6 +335,7 @@ func TestReadyTrackerFile(t *testing.T) {
 // A record that cannot be written is warned about, nothing is tracked, and the marker's heartbeat stops: status does
 // not wait for a setup it cannot see.
 func TestBeginReadyWriteFailure(t *testing.T) {
+	shortReplaceRetry(t)
 	logs := &logx.Collector{}
 	m := markerTestManager(t)
 	m.Log = logx.New(logs.Sink())
@@ -580,6 +581,9 @@ func newStartRun(t *testing.T) *startRun {
 	r, _ := portPlanRoot(t)
 	logs := &logx.Collector{}
 	m := New(r, logx.New(logs.Sink()))
+	// The fake guest answers inside this process: a start runs some 45 adb commands, and a copy of the test binary per
+	// command was most of each test's time on Windows. The adb process path itself is covered by the port plan tests.
+	m.ADB.Exec = fakeAdbInProcess
 	const i = 6
 	six := i
 	if _, err := m.Create(context.Background(), CreateRequest{filesOnly: true, Index: &six}); err != nil {
@@ -894,6 +898,7 @@ func TestStartPastTheCapReportsOnline(t *testing.T) {
 
 // A record that cannot be written: the start warns, goes on, and status never waits for it.
 func TestStartWithoutARecordIsNotWaitedFor(t *testing.T) {
+	shortReplaceRetry(t)
 	s := newStartRun(t)
 	setCap(t, time.Hour)
 	s.owedMarker()

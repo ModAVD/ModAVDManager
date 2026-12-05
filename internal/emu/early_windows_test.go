@@ -11,6 +11,7 @@ import (
 // TestWaitBootEarly: the boot wait hands each poll where adb answers before the boot has completed to early, until
 // early says done; a poll where adb does not answer does not call it; the boot completing ends the wait.
 func TestWaitBootEarly(t *testing.T) {
+	withVar(t, &bootPollInterval, 100*time.Millisecond)
 	m, _ := opsTestManager(t)
 	q, _ := startSleeper(t)
 	bootAdbFakes(t, q, false)

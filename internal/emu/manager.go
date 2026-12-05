@@ -29,10 +29,13 @@ import (
 	"modavd/internal/root"
 )
 
+// bootPollInterval: how often the boot wait asks whether Android has booted (AUTO-MAS _wait_boot: every second). A
+// variable for tests.
+var bootPollInterval = time.Second
+
 // Timeouts, from AUTO-MAS constants.py where they exist there.
 const (
 	DefaultBootTimeout = 300 * time.Second
-	bootPollInterval   = time.Second
 	statusAdbTimeout   = 5 * time.Second
 	// how long a start waits for an earlier start / stop of the same instance
 	startLockWait = DefaultBootTimeout + 300*time.Second
