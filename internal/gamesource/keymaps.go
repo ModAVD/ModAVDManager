@@ -42,11 +42,6 @@ type KeymapFile struct {
 	Shared bool   `json:"shared"`
 }
 
-type KeymapSource struct {
-	Source
-	Install string
-}
-
 func KeymapInstalls(kind string) ([]KeymapInstall, error) {
 	if runtime.GOOS != "windows" {
 		return nil, errs.New(errs.Unsupported, "查找本机厂商方案需要 Windows")
@@ -61,7 +56,7 @@ func KeymapInstalls(kind string) ([]KeymapInstall, error) {
 			continue
 		}
 		for _, i := range installed(candidate) {
-			id := i.keymapID()
+			id := i.id()
 			if !seen[id] {
 				seen[id] = true
 				list = append(list, KeymapInstall{Kind: candidate, ID: id, Path: i.keymapInstallPath()})
@@ -78,10 +73,6 @@ func (i installation) keymapInstallPath() string {
 	return filepath.Dir(i.exe)
 }
 
-func (i installation) keymapID() string {
-	return keymapID(i.kind + "\x00" + strings.ToLower(filepath.Clean(i.exe)) + "\x00" + strings.ToLower(filepath.Clean(i.data)))
-}
-
 func keymapID(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:])
@@ -92,7 +83,7 @@ func keymapLookup(kind, id string) (installation, error) {
 		return installation{}, errs.New(errs.InvalidArgument, "请选择厂商模拟器的安装")
 	}
 	for _, i := range installed(kind) {
-		if i.keymapID() == id {
+		if i.id() == id {
 			return i, nil
 		}
 	}
@@ -240,7 +231,7 @@ func keymapInstanceName(data, vm *os.Root, kind, dir string) (string, error) {
 	return row.Name, err
 }
 
-func KeymapFiles(source KeymapSource) ([]KeymapFile, error) {
+func KeymapFiles(source Source) ([]KeymapFile, error) {
 	var list []KeymapFile
 	err := withKeymapFiles(source, func(_ *os.Root, files []KeymapFile) error {
 		list = files
@@ -249,7 +240,7 @@ func KeymapFiles(source KeymapSource) ([]KeymapFile, error) {
 	return list, err
 }
 
-func ReadKeymapFile(source KeymapSource, file string, limit int) ([]byte, error) {
+func ReadKeymapFile(source Source, file string, limit int) ([]byte, error) {
 	var body []byte
 	err := withKeymapFiles(source, func(root *os.Root, files []KeymapFile) error {
 		for _, f := range files {
@@ -264,8 +255,8 @@ func ReadKeymapFile(source KeymapSource, file string, limit int) ([]byte, error)
 	return body, err
 }
 
-func withKeymapFiles(source KeymapSource, use func(*os.Root, []KeymapFile) error) error {
-	if !source.Source.Valid() {
+func withKeymapFiles(source Source, use func(*os.Root, []KeymapFile) error) error {
+	if !source.Valid() {
 		return errs.New(errs.InvalidArgument, "请选择源模拟器和实例")
 	}
 	i, err := keymapLookup(source.Kind, source.Install)
@@ -281,7 +272,7 @@ func (i installation) withKeymapFiles(index int, use func(*os.Root, []KeymapFile
 		return err
 	}
 	fileIDs := func(root *os.Root, files []KeymapFile) error {
-		scope := i.keymapID() + "\x00" + strconv.Itoa(index) + "\x00"
+		scope := i.id() + "\x00" + strconv.Itoa(index) + "\x00"
 		for n := range files {
 			files[n].ID = keymapID(scope + files[n].Name)
 		}

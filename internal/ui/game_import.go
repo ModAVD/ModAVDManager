@@ -21,15 +21,16 @@ func (s *server) handleGameList(w http.ResponseWriter, r *http.Request) {
 
 // Keep the source index optional on the wire: zero is a real instance.
 type sourceInput struct {
-	Player string `json:"player"`
-	Index  *int   `json:"source"`
+	Player  string `json:"player"`
+	Index   *int   `json:"source"`
+	Install string `json:"installation,omitempty"`
 }
 
 func (in sourceInput) selection() (gamesource.Source, bool) {
 	if in.Index == nil {
 		return gamesource.Source{}, false
 	}
-	source := gamesource.Source{Kind: in.Player, Index: *in.Index}
+	source := gamesource.Source{Kind: in.Player, Index: *in.Index, Install: in.Install}
 	return source, source.Valid()
 }
 
