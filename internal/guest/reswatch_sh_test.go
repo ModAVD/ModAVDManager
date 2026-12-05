@@ -53,6 +53,7 @@ const (
 
 func newRWGuest(t *testing.T) *rwGuest {
 	t.Helper()
+	testutil.SkipGuestShellOnWindows(t)
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		t.Skip("no sh")

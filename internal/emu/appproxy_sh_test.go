@@ -21,6 +21,7 @@ func TestReplaceDaemonScriptSh(t *testing.T) {
 			t.Fatalf("a single quote (Manager.su puts the script inside single quotes): %s", s)
 		}
 	}
+	testutil.SkipGuestShellOnWindows(t)
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		t.Skip("no sh")

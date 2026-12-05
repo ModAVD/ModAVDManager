@@ -18,6 +18,7 @@ import (
 // files: one current, one different, one missing and, where permissions can deny reading (not as root, not on
 // Windows), one unreadable. Its output goes through payloadStale.
 func TestBridgeGuestHashScriptSh(t *testing.T) {
+	testutil.SkipGuestShellOnWindows(t)
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		t.Skip("no sh")

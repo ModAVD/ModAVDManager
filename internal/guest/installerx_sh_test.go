@@ -30,6 +30,7 @@ func newIXGuest(t *testing.T) *ixGuest {
 		}
 		t.Skip(reason)
 	}
+	testutil.SkipGuestShellOnWindows(t)
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		missing("no sh")
