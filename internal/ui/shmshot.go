@@ -3,13 +3,43 @@ package ui
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"image"
 	"image/png"
+	"sync"
 )
+
+const (
+	mxFmtBGRA = 1
+	mxFmtRGBA = 3
+)
+
+// PNG keeps its compressor and scanline buffers here across thumbnail captures.
+type shotEncoderPool struct{ buffers sync.Pool }
+
+func (p *shotEncoderPool) Get() *png.EncoderBuffer {
+	if b := p.buffers.Get(); b != nil {
+		return b.(*png.EncoderBuffer)
+	}
+	return nil
+}
+
+func (p *shotEncoderPool) Put(b *png.EncoderBuffer) { p.buffers.Put(b) }
+
+var shotEncoder = png.Encoder{CompressionLevel: png.BestSpeed, BufferPool: &shotEncoderPool{}}
 
 type sharedFrame struct {
 	pixels                []byte
 	width, height, stride int
+	number                uint32
+	timestamp             uint64
+}
+
+func (f sharedFrame) id(angle displayRotation) string {
+	if f.timestamp == 0 && f.number == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%x-%x-%x", f.timestamp, f.number, angle)
 }
 
 func (f sharedFrame) png(rotation displayRotation) ([]byte, error) {
@@ -43,8 +73,7 @@ func (f sharedFrame) png(rotation displayRotation) ([]byte, error) {
 		}
 	}
 	var b bytes.Buffer
-	enc := png.Encoder{CompressionLevel: png.BestSpeed}
-	if err := enc.Encode(&b, img); err != nil {
+	if err := shotEncoder.Encode(&b, img); err != nil {
 		return nil, err
 	}
 	return b.Bytes(), nil
