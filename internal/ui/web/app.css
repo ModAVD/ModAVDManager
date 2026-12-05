@@ -1152,7 +1152,9 @@ html.kbd .group .row:focus-visible, html.kbd .fold-head:focus-visible { outline:
 /* viewer: the dialog hugs the 16:9 frame (no side bands), the keys sit in the title row */
 .dlg-viewer { --w: min(1180px, calc((100vh - 176px) * 16 / 9 + 40px)); }
 .dlg-viewer .dlg-body { padding: 0 20px 20px; overflow: hidden; scrollbar-gutter: auto; }
-.viewer-tools { display: flex; align-items: center; gap: 12px; flex: none; margin-top: -2px; }
+.viewer-tools { display: flex; align-items: center; gap: 8px 12px; flex: none; flex-wrap: wrap; margin-top: -2px; }
+.viewer-rate { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; }
+.viewer-rate input { width: 88px; }
 .viewer-frame {
   position: relative; width: 100%; max-height: calc(100vh - 176px); aspect-ratio: 16 / 9; margin: 0 auto;
   border-radius: 10px; overflow: hidden; background: #120D0B; cursor: crosshair; user-select: none;
@@ -1176,9 +1178,6 @@ html.kbd .group .row:focus-visible, html.kbd .fold-head:focus-visible { outline:
   animation: ripple .55s var(--ease) forwards;
 }
 .navkeys { display: flex; gap: 4px; }
-.viewer-status { display: inline-flex; align-items: center; gap: 8px; color: var(--text-3); font-size: 12px; white-space: nowrap; }
-.live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok-dot); }
-.live-dot.off { background: var(--idle-dot); }
 
 /* logs */
 .dlg-logs { --w: 1080px; }
