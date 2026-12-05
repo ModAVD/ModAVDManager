@@ -14,7 +14,8 @@
 // that context and suppresses everything still to be sent for the request. Instances are never stopped by the server:
 // cancelling start_instance only stops waiting (killing qemu would lose guest data).
 //
-// Shutdown, at EOF on in or when ctx ends: nothing more is written, and every call is canceled (start / stop just stop
+// Shutdown, at EOF on in, when ctx ends or when an update of the root asks the server to exit (Options.Exit): nothing
+// more is written, and every call is canceled (start / stop just stop
 // waiting) except the tools that write files without stopping half way (create / update / delete_instance,
 // install_apk, compact_disk, set_app_proxy). The process exits right after Serve returns, so those get up to
 // shutdownWait (30 s) to finish first:
@@ -56,6 +57,9 @@ type Options struct {
 	Version string
 	// Log is the server's own diagnostics (stderr). Never stdout: stdout carries the protocol only.
 	Log *logx.Logger
+	// Exit, when closed, ends the server the way EOF on in does (Serve returns nil): an update of the root is about to
+	// replace this program, and the client's next call starts the new one (update.WatchMCPExit). nil: never.
+	Exit <-chan struct{}
 }
 
 // instructions is handed to the model by the client (initialize / server/discover).
@@ -78,8 +82,8 @@ const (
 	shutdownGrace = 2 * time.Second
 )
 
-// Serve reads requests from in and writes responses / notifications to out until in reaches EOF (returns nil) or
-// ctx ends (errs.Canceled). Either way it returns only after the file-writing calls in flight have finished, at most
+// Serve reads requests from in and writes responses / notifications to out until in reaches EOF or Options.Exit is
+// closed (returns nil) or ctx ends (errs.Canceled). Either way it returns only after the file-writing calls in flight have finished, at most
 // about shutdownWait later (see the package comment).
 func Serve(ctx context.Context, in io.Reader, out io.Writer, opt Options) error {
 	if opt.NewManager == nil {
@@ -101,6 +105,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, opt Options) error 
 type server struct {
 	newBackend    func(log *logx.Logger) (backend, error)
 	log           *logx.Logger
+	exit          <-chan struct{} // Options.Exit
 	info          implementation
 	tools         []*toolDef
 	byName        map[string]*toolDef
@@ -158,6 +163,7 @@ func newServer(opt Options, newBackend func(log *logx.Logger) (backend, error)) 
 	s := &server{
 		newBackend:    newBackend,
 		log:           opt.Log,
+		exit:          opt.Exit,
 		info:          implementation{Name: "modavd", Title: "ModAVD", Version: version},
 		tools:         toolDefs(),
 		byName:        map[string]*toolDef{},
@@ -219,6 +225,10 @@ func (s *server) serve(ctx context.Context, in io.Reader, out io.Writer) error {
 				return nil
 			}
 			return errs.Wrap(errs.Internal, err, "读取标准输入失败")
+		case <-s.exit:
+			s.log.Infof("ModAVD 正在更新，MCP 服务退出；客户端重新连接后用的就是新版")
+			s.shutdown(cancelAll, cancelKeep)
+			return nil
 		case <-ctx.Done():
 			s.log.Infof("MCP 服务被中止")
 			s.shutdown(cancelAll, cancelKeep)

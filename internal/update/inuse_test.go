@@ -141,7 +141,7 @@ func TestWaitUntilUnused(t *testing.T) {
 					return nil, errors.New("scan unavailable")
 				}
 				return c.states[min(scans-1, len(c.states)-1)], nil
-			}, func() time.Time { return clock }, func(d time.Duration) {
+			}, noMCPStop(t), func() time.Time { return clock }, func(d time.Duration) {
 				if d <= 0 || d > 250*time.Millisecond || clock.Sub(start)+d > shutdownHelperWait {
 					t.Fatalf("invalid wait %v at %v", d, clock.Sub(start))
 				}

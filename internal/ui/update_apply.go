@@ -211,7 +211,8 @@ func stagedNewer(st *update.Status) bool {
 }
 
 // beforeStopping refuses what would make the swap fail after the instances were stopped for nothing: another
-// program of the root running (an MCP server, another modavd), an instance being created (it must not be cancelled).
+// program of the root running (another modavd; the root's MCP servers are stopped by the swap itself), an instance
+// being created (it must not be cancelled).
 func (s *server) beforeStopping(ctx context.Context, b backend, version string) error {
 	advice := version + " 已下载并核对好；处理好后再点「更新」，不用重新下载"
 	progs, err := s.programsInUse()
@@ -220,7 +221,7 @@ func (s *server) beforeStopping(ctx context.Context, b backend, version string) 
 	}
 	if len(progs) > 0 {
 		return errs.Newf(errs.Busy, "还有程序在用这个根目录的 modavd：%s。一台实例都没关", strings.Join(progs, "、")).
-			WithAdvice("先关掉它们（比如用 modavd mcp 的 AI 助手、别的命令行窗口）；" + advice)
+			WithAdvice("先关掉它们（比如别的命令行窗口）；" + advice)
 	}
 	list, err := b.List(ctx)
 	if err != nil {

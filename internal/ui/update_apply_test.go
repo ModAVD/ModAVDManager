@@ -267,6 +267,10 @@ func TestUpdateApplyFailures(t *testing.T) {
 			if c.code != errs.UpdateUnavailable && c.code != errs.Internal && !strings.Contains(done.Error.Advice, "不用重新下载") {
 				t.Errorf("advice %q", done.Error.Advice)
 			}
+			// The swap stops the root's MCP servers itself (ModAVD/ModAVD#461): nobody is asked to close them.
+			if strings.Contains(done.Error.Advice, "MCP") || strings.Contains(done.Error.Advice, "mcp") || strings.Contains(done.Error.Advice, "AI 助手") {
+				t.Errorf("advice still asks for the AI assistant: %q", done.Error.Advice)
+			}
 			h.f.mu.Lock()
 			n := len(h.f.stops)
 			h.f.mu.Unlock()
