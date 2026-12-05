@@ -182,6 +182,7 @@ type server struct {
 
 	trayStopped    bool                                      // protected by toggleMu
 	managerWindows func(toggle bool) (found bool, err error) // queries the Edge profile, never a launch PID
+	closeWindow    func() error
 }
 
 func newServer(opt Options) (*server, error) {
@@ -259,6 +260,7 @@ func newServer(opt Options) (*server, error) {
 		frame:      shmFrame,
 
 		managerWindows:      func(toggle bool) (bool, error) { return changeManagerWindows(opt.Root.Dir, toggle) },
+		closeWindow:         func() error { return closeManagerWindows(opt.Root.Dir) },
 		readDisplayRotation: watchDisplayRotation,
 	}
 	if s.openPath == nil {

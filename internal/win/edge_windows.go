@@ -23,6 +23,16 @@ type EdgeWindow struct {
 
 func (w EdgeWindow) HWND() uintptr { return w.hwnd }
 
+// Close requests a normal browser window close for this process identity.
+func (w EdgeWindow) Close() error {
+	if w.valid() {
+		if r, err := call(procPostMessageW, w.hwnd, wmClose, 0, 0); r == 0 {
+			return fmt.Errorf("关闭 Edge 窗口失败: %w", err)
+		}
+	}
+	return nil
+}
+
 func (w EdgeWindow) valid() bool {
 	var pid uint32
 	procGetWindowThreadProcessId.Call(w.hwnd, uintptr(unsafe.Pointer(&pid)))
