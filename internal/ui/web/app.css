@@ -240,8 +240,8 @@ button { -webkit-tap-highlight-color: transparent; }
 .num { font-variant-numeric: tabular-nums; }
 .muted { color: var(--text-3); }
 .spacer { flex: 1; }
-/* .pill-quiet: the card view's status label for 运行中 and 已关机, kept for screen readers (the list view shows it) */
-.sr-only, .grid:not(.is-list) .pill-quiet {
+/* the card view's status label (.pill) is for screen readers only, in every state: the screen says it (the list view shows it) */
+.sr-only, .grid:not(.is-list) .pill {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
   clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
@@ -603,9 +603,8 @@ html.kbd .brand-link:focus-visible { outline: 2px solid var(--accent, currentCol
 /* the title and, when 按应用走代理 is on, its mark (a button: it opens the dialog) */
 .card-tline { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .card-tline .card-title { min-width: 0; }
-/* Card view: the name takes the rest of the title line, so the marks sit at its right end, where the status label is
-   (left of the label when it shows: the gap to it is the head's 8px). The head keeps the label's height (22px + the
-   label's 1px margin) whether or not the label is in the flow, so the card is the same height in every state. The list
+/* Card view: the name takes the rest of the title line, so the marks sit at its right end. The status label is out of the
+   flow in every state; the head keeps a fixed height (23px), so the card is the same height in every state. The list
    view's title is a grid cell: its marks follow the name. */
 .grid:not(.is-list) .card-head { gap: 8px; min-height: 23px; }
 .grid:not(.is-list) .card-tline .card-title { flex: 1; }
@@ -622,9 +621,8 @@ html.kbd .brand-link:focus-visible { outline: 2px solid var(--accent, currentCol
    title and aria-label. Today: cat head = 按应用走代理, G = Google Play 商店,
    K = KernelSU, monitor with a slash = 无头 (headless), A = copy the ADB address.
    Always-there marks come first, marks that follow the run state come last, so one appearing never pushes the others.
-   In the card view they are at the right end of the title line. The card view does not write 运行中 or 已关机 (the
-   screen and the power button say it): the status label shows only for the states in between and the failed ones, and
-   for the other two it is for screen readers only (.pill-quiet).
+   In the card view they are at the right end of the title line. The card view shows no status label in any state (the
+   screen says it: the picture, 未开机, the progress, 开机失败 / 新建失败); the label is for screen readers only (.sr-only).
    The card view is the title and one config line: a new state is another single glyph or a hover text, not a word
    and not a line. The cat head is the only mark that is a button (it opens the proxy dialog) and the only one that
    can have a state colour (--tf from .tone-*; the icon only, never a background), and only when something is wrong (tone-warn, tone-err): while the
