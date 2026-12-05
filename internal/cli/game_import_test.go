@@ -22,7 +22,7 @@ func (*fakeManager) SourceFiles(context.Context, gamesource.Source, string, stri
 
 func TestImportGamesArguments(t *testing.T) {
 	h := newHarness()
-	r := h.run(t, nil, "import-game", "ldplayer", "2", "mas_3", "example.game", "--data", "files/one", "--data", "files/two", "--json")
+	r := h.run(t, nil, "import-game", "ldplayer", "2", "mas_3", "example.game", "--data", "files/one", "--data", "files/two", "--overwrite", "--json")
 	if r.code != 0 {
 		t.Fatal(r.stderr)
 	}
@@ -32,7 +32,7 @@ func TestImportGamesArguments(t *testing.T) {
 }
 
 func (*fakeManager) ImportGames(_ context.Context, target int, source gamesource.Source, games []emu.ImportGame, _ func(emu.Progress)) ([]emu.GameImportResult, error) {
-	if target != 3 || source != (gamesource.Source{Kind: "ldplayer", Index: 2}) || len(games) != 1 || games[0].Package != "example.game" || !slices.Equal(games[0].Data, []string{"files/one", "files/two"}) {
+	if target != 3 || source != (gamesource.Source{Kind: "ldplayer", Index: 2}) || len(games) != 1 || games[0].Package != "example.game" || !games[0].Overwrite || !slices.Equal(games[0].Data, []string{"files/one", "files/two"}) {
 		return nil, fmt.Errorf("unexpected request %v %d %v", source, target, games)
 	}
 	return []emu.GameImportResult{{Package: games[0].Package}}, nil

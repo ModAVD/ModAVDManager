@@ -80,7 +80,7 @@ modavd [--root <目录>] [--json] [--quiet] [--verbose] <命令> [参数]
 | `collect-info [--instance N]… [--out-dir D] [--stage-dir D] [--keep-stage] [--no-explorer]` | 收集问题信息并打包（只读）。可重复给 `--instance N` 选择实例，省略时收集全部实例。宿主公共信息始终收集。除模拟器日志外，还收管理器、开机守护和私有 adb server 的日志（`modavd-ui.log`、`modavd-bootwatch.log`、`adb-server.log` 及其 `.1`，各取最后 5 MB）、所有 adb.exe 进程和 adb server 日志（`%TEMP%\adb.log` 最后 2 MB）、Windows 保留的 TCP 端口（netsh），并指出本目录要用的端口有没有落在里面；摘要里按开机守护的内存记录判断最近几次开机期间宿主内存紧不紧张（开机后头 30 分钟每分钟一条：qemu 工作集、提交和缺页，电脑可用内存、提交和换页，窗口状态，电源，以及开机时还开着的别的模拟器）；ZIP 完成前的 Ctrl+C 返回 `canceled`，删除未完成 ZIP 并清理暂存目录；`--keep-stage` 则保留暂存目录并在错误中给出路径 |
 | `components [status]`、`components source [auto\|googledownloads_cn\|tencent\|google]`、`components fetch [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] [--play-store]`、`components import-playstore <文件或文件夹>…` | 查看、选择或补全 Google 组件（adb 和系统镜像；见「补全 Google 组件」）；`--play-store`、`import-playstore` 补全可选的 Google Play 商店（见下） |
 | `game-sources` / `game-apps <类型> <源>` / `game-files <类型> <源> <包名> [路径]` | 查看 MuMu 和雷电实例、第三方应用和应用的公开资源。类型为 `mumu` 或 `ldplayer`；读取应用时按需启动源实例。 |
-| `import-game <类型> <源> <目标> <包名> [--data 路径]` | 先开目标实例，也可以先按常规流程新建。复制 base、所有 split APK 和公开的 OBB。用 `--data` 选择 `Android/data/<包名>` 下的资源文件或目录，可写多次。管理器入口在目标实例的「更多操作 → 从模拟器导入游戏」。 |
+| `import-game <类型> <源> <目标> <包名> [--data 路径] [--overwrite]` | 先开目标实例，也可以先按常规流程新建。复制 base、所有 split APK 和公开的 OBB。用 `--data` 选择 `Android/data/<包名>` 下的资源文件或目录，可写多次。管理器入口在目标实例的「更多操作 → 从模拟器导入游戏」。 |
 | `window <i> show\|hide`、`install <i> <apk>`、`shell <i> <命令>`、`adb <i> -- <参数>` | 窗口、装 APK、客体命令、adb 透传 |
 | `update [status\|check\|prepare\|install\|recover] [--source github\|mirrorchyan] [--cdk-dpapi BASE64] [--automas-version V]` | 更新根目录里的整个 ModAVD 包，按「设置」里的更新源，或调用方这次传的更新源和 CDK（见「更新 ModAVD」） |
 | `servers`、`version`、`mcp`、`help [命令]` | |
@@ -256,7 +256,7 @@ AUTO-MAS 当前优先调用包内 CLI，这条启动路径保持所选档位。�
 
 《明日方舟》官服 2.7.91 的已下载资源在 `files/Bundles`。例如，从雷电实例 1 复制到已开机的 ModAVD 实例 2，可运行 `modavd import-game ldplayer 1 2 com.hypergryph.arknights --data files/Bundles`。MuMu 源使用 `mumu`。
 
-已有目标可以继续用：安装包相同时复用，不同则提示换一台实例。资源逐项写入，已有同名文件内容不同时停止。取消或失败后可用原来的选择重试。正常取消会清理临时文件，电脑断电可能留下本次的 `.modavd-import.*` 临时目录。命令行的 `apk_bytes` 和 `resource_bytes` 是本次传送的文件字节数。游戏可能仍需补下载，登录请在目标游戏中完成。
+默认复用相同的安装包，遇到不同的安装包、或同名但内容不同的资源文件时停止。要把源游戏的更新导入已有实例，在管理器中勾选「覆盖导入」，或在命令行加上 `--overwrite`。Android 校验签名和版本后原地更新安装包。导入的 OBB 和勾选的资源中，同名普通文件会被替换（包括所选目录里的存档），仅目标实例有的文件会保留。取消或失败后可用原来的选择重试。正常取消会清理临时文件，电脑断电可能留下本次的 `.modavd-import.*` 临时目录。命令行的 `apk_bytes` 和 `resource_bytes` 是本次传送的文件字节数。游戏可能仍需补下载，登录请在目标游戏中完成。
 
 ## 语言和时区（Windows）
 

@@ -1,12 +1,12 @@
-import { t, comma, semi, stop, gap, quote, paren } from './i18n.js';
+import { t, comma, stop, gap, quote, paren } from './i18n.js';
 
 // Formatting for people (text through t(); the Chinese text is the key).
 
-export const KIND = { 'import-game': t('从模拟器导入游戏'), start: t('开机'), stop: t('关机'), install: t('安装 APK'), create: t('新建'), components: t('补全组件'), 'collect-info': t('收集问题信息'), 'disk-info': t('磁盘占用'), 'disk-trim': t('回收磁盘空间'), 'disk-compact': t('整理磁盘'), clone: t('复制实例'),
+export const KIND = { 'import-game': t('从模拟器导入游戏'), start: t('开机'), stop: t('关机'), install: t('安装 APK'), create: t('新建'), components: t('补全组件'), 'collect-info': t('收集问题信息'), 'disk-compact': t('整理磁盘'), clone: t('复制实例'),
   'playstore-install': t('补全 Google Play 商店'), 'playstore-uninstall': t('移除 Google Play 商店'), 'playstore-import': t('导入 Google Play 商店的文件'),
   'ksu-install': t('启用 KernelSU'), 'ksu-uninstall': t('移除 KernelSU'), 'ksu-import': t('导入 KernelSU 组件文件'), 'ksu-module-install': t('导入 KernelSU 模块'), 'ksu-module-remove': t('移除 KernelSU 模块'),
   'gles32-on': t('开启报告 GLES 3.2'), 'gles32-off': t('关闭报告 GLES 3.2') };
-export const KIND_ICON = { 'import-game': 'download', start: 'power', stop: 'stop', install: 'download', create: 'plus', components: 'download', 'collect-info': 'file', 'disk-info': 'disk', 'disk-trim': 'disk', 'disk-compact': 'disk', clone: 'copy',
+export const KIND_ICON = { 'import-game': 'download', start: 'power', stop: 'stop', install: 'download', create: 'plus', components: 'download', 'collect-info': 'file', 'disk-compact': 'disk', clone: 'copy',
   'playstore-install': 'plus', 'playstore-uninstall': 'x', 'playstore-import': 'download',
   'ksu-install': 'plus', 'ksu-uninstall': 'x', 'ksu-import': 'download', 'ksu-module-install': 'download', 'ksu-module-remove': 'x',
   'gles32-on': 'plus', 'gles32-off': 'x' };
@@ -72,24 +72,6 @@ export function fmtBytes(n) {
   if (n >= 2 ** 20) return Math.round(n / 2 ** 20) + ' MB';
   if (n >= 2 ** 10) return Math.round(n / 2 ** 10) + ' KB';
   return n + ' B';
-}
-
-// 磁盘占用 (DiskInfoResult). A running instance has the disk open: allocated and reclaimable are not known then.
-export function diskInfoText(r) {
-  const parts = [];
-  if (r.logical_bytes) parts.push(t('逻辑大小 {size}', { size: fmtBytes(r.logical_bytes) }));
-  if (r.on_disk_bytes != null) parts.push(t('宿主占用 {size}', { size: fmtBytes(r.on_disk_bytes) }));
-  if (r.allocated_bytes != null) parts.push(t('已分配 {size}', { size: fmtBytes(r.allocated_bytes) }));
-  if (r.reclaimable_bytes != null) parts.push(t('可回收约 {size}', { size: fmtBytes(r.reclaimable_bytes) }));
-  let text = parts.join(' · ');
-  if (r.running) text += t('。开机时算不出已分配和可回收，关机后再看');
-  else if (r.reclaimable_bytes != null) text += r.reclaimable_bytes > 0 ? t('。用「整理磁盘」可以收回') : t('。没有可以回收的');
-  const warnings = (r.warnings || []).join(semi());
-  return (text ? text + stop() : '') + (text && warnings ? gap() : '') + warnings;
-}
-
-export function diskTrimText() {
-  return t('不等待安卓回收完成；电脑上的磁盘文件要关机后用「整理磁盘」才会变小。');
 }
 
 export function diskCompactText(r) {

@@ -18,7 +18,7 @@ async function harness() {
       return { id: 'j2', kind: 'stop', state: 'running', index: 3 };
     } } },
     'dom.js': Object.fromEntries(['h', 'icon', 'btn', 'ibtn', 'keyed', 'setText', 'attr'].map(k => [k, noop])),
-    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskInfoText', 'diskTrimText', 'diskCompactText', 'playStoreText', 'ksuText', 'gles32Text'].map(k => [k, noop])),
+    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskCompactText', 'playStoreText', 'ksuText', 'gles32Text'].map(k => [k, noop])),
     'ui.js': { toast: notice => notices.push(notice), toastError: e => { throw e; }, copyText: noop, openMenu: noop },
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
@@ -169,7 +169,7 @@ function descendants(root) {
   return root.childNodes.flatMap(x => x instanceof Element ? [x, ...descendants(x)] : []);
 }
 
-async function settingsHarness({ diagnostics = true, running = true, get, patch, config, bossKeys = { supported: true, taken: [] }, checkTaken = () => false, requestAnimationFrame = () => {}, markOf = () => null, openProxy = () => {} } = {}) {
+async function settingsHarness({ diagnostics = true, running = true, get, patch, config, bossKeys = { supported: true, taken: [] }, checkTaken = () => false, requestAnimationFrame = () => {}, markOf = () => null, openProxy = () => {}, openViewer = () => {}, start = () => {}, stop = () => {}, resumeCreate = () => {} } = {}) {
   const requests = [], dialogs = [], toasts = [], errors = [], activity = [];
   const noop = () => {};
   const h = (tag, props, ...kids) => {
@@ -229,9 +229,9 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
       showError: (el, error) => { el.textContent = error.message; el.hidden = false; errors.push(error); },
     },
     'ui.js': { openDialog, toast: value => toasts.push(value), openMenu: noop },
-    'actions.js': { copy: noop, openFolder: noop, stop: noop, onJob: noop },
+    'actions.js': { copy: noop, openFolder: noop, stop, start, resumeCreate, onJob: noop },
     'proxy.js': { openProxy, markOf },
-    'viewer.js': { openViewer: noop, openLogs: noop },
+    'viewer.js': { openViewer, openLogs: noop },
     // where 问题反馈 is opened at: [job, inst] (a task id; an instance number for a 新建失败 with no task)
     'panels.js': { openActivity: (job, inst) => activity.push([job ?? null, inst ?? null]) },
     'playstore.js': { openPlayStore: noop, openGSFID: noop },
@@ -248,7 +248,7 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
       ? new vm.SyntheticModule(Object.keys(values), function() {
         for (const [key, value] of Object.entries(values)) this.setExport(key, value);
       }, { context })
-      : new vm.SourceTextModule(text + (name === 'cards.js' ? '\nexport { makeCard, updateCard };' : ''), { context });
+      : new vm.SourceTextModule(text + (name === 'cards.js' ? '\nexport { makeCard, updateCard, menuItems, tick, cards };' : ''), { context });
     cache.set(name, mod);
     return mod;
   }
@@ -261,7 +261,7 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
   state.list = { instances: [inst] };
   cache.get('forms.js').namespace.openSettings(3);
   const settings = dialogs[0];
-  return { requests, dialogs, toasts, errors, activity, settings, state, inst, forms: cache.get('forms.js').namespace, update: cache.get('store.js').namespace.update,
+  return { context, requests, dialogs, toasts, errors, activity, settings, state, inst, forms: cache.get('forms.js').namespace, update: cache.get('store.js').namespace.update,
     control: id => settings.form.querySelector('#' + id),
     // a keydown on the boss key field: { code, key, ctrlKey, altKey, shiftKey, metaKey }
     press(e) {
@@ -283,7 +283,11 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
       cards.namespace.updateCard(c, inst);
       return c;
     },
+    cards: cards.namespace,
+    setView: v => cards.namespace.setView(v),
     patchCard: (c, inst) => cards.namespace.updateCard(c, inst),
+    cardsMap: () => cards.namespace.cards,
+    tickCards: () => cards.namespace.tick(),
   };
 }
 
@@ -594,7 +598,7 @@ test('cards mark a headless instance in the title line, after the G and KernelSU
   const running = { ...h.inst, status: 'online', running: true, diagnostics: false };
   const c = h.makeCard({ ...running, window: false, play_store: true });
   const tline = descendants(c.el).find((x) => x.className === 'card-tline');
-  assert.deepEqual(tline.childNodes, [c.title, c.pmark, c.smark, c.kmark, c.hmark]);
+  assert.deepEqual(tline.childNodes, [c.title, c.pmark, c.smark, c.kmark, c.hmark, c.adbTag]);
   assert.equal(c.hmark.className, 'hmark');
   assert.equal(c.hmark.getAttribute('role'), 'img');
   const tip = '无头：命令行开的，没有窗口，可以在这里关机';
@@ -615,15 +619,15 @@ test('cards mark a headless instance in the title line, after the G and KernelSU
   assert.equal(c.hmark.hidden, true, 'a create in progress runs headless but is not marked');
 });
 
-// ModAVD/ModAVD#376: the card's ADB address is a small tag at the end of the config line (the port on hover, the
-// whole address for screen readers), hidden without a port; the config line is short with the full wording on hover
-// and for screen readers.
-test('cards show the ADB tag and the short config line', async () => {
+// ModAVD/ModAVD#435: the card's ADB address is a small robot mark after the title (the full address on hover and
+// for screen readers), hidden without a port; the config line keeps its full wording on hover and for screen readers.
+test('cards show the ADB robot mark and the short config line', async () => {
   const h = await settingsHarness();
   const c = h.makeCard({ ...h.inst, adb_address: '127.0.0.1:20011' });
-  assert.equal(c.adbTag.textContent, 'ADB');
+  assert.equal(c.adbTag.textContent, '');
+  assert.equal(c.adbTag.childNodes.length, 1);
   assert.equal(c.adbTag.hidden, false);
-  assert.equal(c.adbTag.getAttribute('title'), '20011');
+  assert.equal(c.adbTag.getAttribute('title'), '127.0.0.1:20011');
   assert.equal(c.adbTag.getAttribute('aria-label'), '复制 ADB 地址 127.0.0.1:20011');
   assert.equal(c.adb.textContent, '127.0.0.1:20011');
   assert.equal(c.cfg.textContent, '6C · 6G · 60 Hz');
@@ -641,7 +645,7 @@ test('cards mark an instance that has the Google Play Store', async () => {
   const h = await settingsHarness();
   const c = h.makeCard({ ...h.inst, play_store: true });
   const tline = descendants(c.el).find((x) => x.className === 'card-tline');
-  assert.deepEqual(tline.childNodes, [c.title, c.pmark, c.smark, c.kmark, c.hmark]);
+  assert.deepEqual(tline.childNodes, [c.title, c.pmark, c.smark, c.kmark, c.hmark, c.adbTag]);
   assert.equal(c.smark.className, 'smark');
   assert.equal(c.smark.getAttribute('role'), 'img');
   assert.equal(c.smark.getAttribute('aria-label'), '已装 Google Play 商店');
@@ -830,16 +834,16 @@ test('a failed boot or create: the reason is the status label hover text, and th
   // the newest 新建 / 重试初始化 task, failed or canceled, is the row (问题反馈 lists the instance as that task); a newer
   // task of another kind does not take its place
   h.state.jobs.set('j13', { ...failedStart, id: 'j13', kind: 'resume', state: 'canceled', created_at: '2026-12-02T10:01:00Z' });
-  h.state.jobs.set('j14', { ...failedStart, id: 'j14', kind: 'disk-info', state: 'done', created_at: '2026-12-02T10:02:00Z' });
+  h.state.jobs.set('j14', { ...failedStart, id: 'j14', kind: 'disk-compact', state: 'done', created_at: '2026-12-02T10:02:00Z' });
   h.patchCard(cf, created);
   h.activity.length = 0;
   cf.pill.dispatch('click');
   assert.deepEqual(h.activity, [['j13', null]]);
   h.patchCard(cf, { ...created, creation_error: '', creation_log: '' });
   assert.equal(cf.pill.getAttribute('title'), '新建失败：初始化没做完\n点「重试初始化」再做一次，或在「更多」里删除这台实例');
-  // no 调小内存 link (it is on the task in 问题反馈), no dismiss button, no 详情 link: the buttons are the thumbnail, the power button and 画面 (更多 has no text) and the ADB tag
+  // no 调小内存 link (it is on the task in 问题反馈), no dismiss button, no 详情 link: the visible text buttons are the retry and 画面 controls
   const buttons = descendants(cf.el).filter(x => x.tagName === 'BUTTON').map(x => x.textContent.trim()).filter(Boolean);
-  assert.deepEqual(buttons, ['打开画面', 'ADB', '重试初始化', '画面']);
+  assert.deepEqual(buttons, ['重试初始化', '画面']);
   assert.doesNotMatch(cf.el.textContent, /调小内存|不再显示|详情/);
   h.state.jobs.clear();
 });
@@ -883,7 +887,130 @@ test('the stylesheet hides the quiet status label for the card view only and kee
   // no box under the card in either view: no styles for it, and the list row is one grid row
   assert.doesNotMatch(css, /\.notes\b|\.note \{|\.note-main|\.note-text|\.note-adv|\.note-links|\.is-list \.note\b/);
   assert.match(rule('.is-list .card'), /grid-template-areas: "pill title cfg adb power view more";/);
+  assert.match(rule('.grid:not(.is-list) .card-actions'), /display: none/);
+  assert.match(rule('.grid:not(.is-list) .card-body'), /gap: 4px/);
+  assert.match(rule('.adb-tag'), /display: inline-grid/);
   assert.match(rule('.pill-link'), /cursor: pointer/);
+});
+
+test('list view keeps the power and screen controls wired to the card', async () => {
+  const opened = [], started = [];
+  const h = await settingsHarness({ openViewer: i => opened.push(i), start: i => started.push(i), running: false });
+  const c = h.makeCard({ ...h.inst, status: 'offline', running: false });
+  assert.ok(c.primary && c.view);
+  assert.equal(c.primary.dataset.mode, 'start');
+  c.primary.dispatch('click');
+  assert.deepEqual(started, [3]);
+  c.view.dispatch('click');
+  assert.deepEqual(opened, []);
+  h.patchCard(c, { ...h.inst, status: 'online', running: true, window: true });
+  c.view.dispatch('click');
+  assert.deepEqual(opened, [3]);
+  c.screen.dispatch('click');
+  assert.deepEqual(opened, [3, 3]);
+  assert.equal(c.screen.getAttribute('role'), 'button');
+  const meta = descendants(c.el).find(x => x.className === 'card-meta');
+  assert.ok(meta.childNodes.includes(c.more), 'the card view more button stays at the config line');
+});
+
+// A card's screen is the one button over the picture: a second button inside it would bubble its click to the screen
+// and open the viewer twice, so the hover glyph is decoration. The power button is hidden in the card view, so what it
+// did moves to the screen (开机, 重试初始化, 打开组件), the 更多 menu (关机, 重试初始化) and the screen's hover text.
+test('card screen: one button, decoration inside, and every hidden power action reachable', async () => {
+  const opened = [], started = [], resumed = [];
+  const h = await settingsHarness({ openViewer: i => opened.push(i), start: i => started.push(i), resumeCreate: i => resumed.push(i), running: false });
+  const c = h.makeCard({ ...h.inst, status: 'online', running: true });
+  assert.equal(c.peek.tagName, 'SPAN');
+  assert.notEqual(c.peek.tagName, 'BUTTON');
+  assert.equal(c.peek.getAttribute('aria-hidden'), 'true');
+  assert.equal(c.peek.getAttribute('aria-label'), null);
+  assert.equal((c.peek.events.get('click') || []).length, 0);
+  c.screen.dispatch('click');
+  assert.deepEqual(opened, [3], 'one click, one viewer');
+  // a failed create: the screen retries the setup
+  const f = h.makeCard({ ...h.inst, status: 'create_failed', running: false, initialized: false });
+  assert.equal(f.primary.dataset.mode, 'resume');
+  assert.equal(f.screen.getAttribute('tabindex'), '0');
+  assert.equal(f.screen.getAttribute('aria-label'), '重试初始化');
+  f.screen.dispatch('click');
+  assert.deepEqual(resumed, [3]);
+  assert.deepEqual(started, []);
+  // a stopped one starts, with the first start's line as the screen's hover text
+  const s = h.makeCard({ ...h.inst, status: 'offline', running: false, initialized: false });
+  assert.equal(s.screen.title, '首次开机会做初始化，约 1⁠–⁠2 分钟');
+  s.screen.dispatch('click');
+  assert.deepEqual(started, [3]);
+  h.patchCard(s, { ...h.inst, status: 'offline', running: false, initialized: true });
+  assert.equal(s.screen.title, null);
+  h.patchCard(s, { ...h.inst, status: 'online', running: true, initialized: false });
+  assert.equal(s.screen.title, null);
+  // the menu: 关机 for a running instance and 重试初始化 for a failed create in the card view, neither in the list view
+  const labels = inst => h.cards.menuItems({ i: 3, inst }).filter(Boolean).map(x => x.label);
+  const on = { index: 3, status: 'online', running: true }, bad = { index: 3, status: 'create_failed', running: false };
+  assert.ok(labels(on).includes('关机'));
+  assert.ok(labels(bad).includes('重试初始化'));
+  h.setView('list');
+  assert.ok(!labels(on).includes('关机'), 'the list view has the power button');
+  assert.ok(!labels(bad).includes('重试初始化'));
+  h.setView('card');
+  assert.ok(labels(on).includes('关机'));
+});
+
+// A card in 关机中 is still status 'online' and the backend still answers /screenshot: no frame may come back.
+// Drives the page's own tick() with a fake fetch; the grid's keyed() is stubbed, so the card is put in the map here.
+async function shotHarness() {
+  const h = await settingsHarness();
+  const shots = [], revoked = [];
+  let n = 0;
+  Object.assign(h.context, {
+    fetch: path => new Promise(resolve => shots.push({ path, answer: () => resolve({ status: 200, ok: true, headers: { get: () => 'shm' }, blob: async () => ({}) }) })),
+    URL: { createObjectURL: () => `blob:${++n}`, revokeObjectURL: url => revoked.push(url) },
+    Image: class { async decode() {} },
+    AbortSignal: { timeout: () => undefined },
+  });
+  Object.assign(h.context.document, { visibilityState: 'visible', hasFocus: () => true, querySelector: () => null });
+  const live = { ...h.inst, status: 'online', running: true, window: false };
+  const c = h.makeCard(live);
+  c.visible = true;
+  c.el.isConnected = true;
+  const map = h.cardsMap();
+  map.set(3, c);
+  return { h, c, live, shots, revoked, tick: () => h.tickCards() };
+}
+
+test('a card that enters 关机中 loses its thumbnail and is not polled again', async () => {
+  const { h, c, live, shots, revoked, tick } = await shotHarness();
+  tick();
+  assert.equal(shots.length, 1);
+  shots[0].answer();
+  await turn(); await turn();
+  assert.ok(c.url, 'the frame is shown while online');
+  assert.ok(c.screen.className.split(' ').includes('has-shot'));
+  h.patchCard(c, { ...live, busy: 'stopping' });
+  assert.equal(c.url, null);
+  assert.ok(!c.screen.className.split(' ').includes('has-shot'));
+  assert.equal(c.img.getAttribute('src'), null);
+  assert.deepEqual(revoked, ['blob:1']);
+  assert.equal(shots.length, 1, 'updateCard does not fetch another frame');
+  tick();
+  assert.equal(shots.length, 1, 'tick skips a stopping card');
+  // back to online (the stop was refused): polling resumes
+  h.patchCard(c, live);
+  tick();
+  assert.equal(shots.length, 2);
+});
+
+test('a frame still in flight when the card enters 关机中 is discarded', async () => {
+  const { h, c, live, shots, revoked, tick } = await shotHarness();
+  tick();
+  assert.equal(shots.length, 1);
+  h.patchCard(c, { ...live, busy: 'stopping' });
+  shots[0].answer();
+  await turn(); await turn();
+  assert.equal(c.url, null);
+  assert.ok(!c.screen.className.split(' ').includes('has-shot'));
+  assert.deepEqual(revoked, ['blob:1'], 'the late frame is released');
+  assert.equal(c.inflight, false);
 });
 
 test('every mark after the name is one letter or one icon, never a word', async () => {
