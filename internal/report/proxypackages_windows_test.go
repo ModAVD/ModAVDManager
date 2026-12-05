@@ -4,6 +4,7 @@ package report
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,18 +74,80 @@ func TestCollectDropsProxyPackages(t *testing.T) {
 	}
 }
 
-// A mas-avd.json that does not parse is copied as it is in a full report (it was before).
+// A mas-avd.json whose app lists cannot be taken out (it does not parse, or they sit where dropProxyPackages
+// does not look) is not copied at all; one without app lists is copied as it is, even when it does not parse.
 func TestCopyMetadataBadFile(t *testing.T) {
-	dir := testTempDir(t)
-	src, dst := filepath.Join(dir, "src.json"), filepath.Join(dir, "dst.json")
-	const bad = `{"instances": {"1": {"appProxyPackages": [`
-	if err := os.WriteFile(src, []byte(bad), 0o644); err != nil {
+	for _, tc := range []struct {
+		name, text string
+		withheld   bool
+	}{
+		{"broken with lists", `{"instances": {"1": {"appProxyPackages": [{"package":"com.example.secret-app"`, true},
+		{"lists elsewhere", `{"instances": [{"appProxyPackages": [{"package":"com.example.secret-app"}]}]}`, true},
+		{"broken without lists", `{"instances": {"1": {"memoryMb": 4096`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := testTempDir(t)
+			src, dst := filepath.Join(dir, "src.json"), filepath.Join(dir, "dst.json")
+			if err := os.WriteFile(src, []byte(tc.text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			err := copyMetadata(src, dst)
+			b, readErr := os.ReadFile(dst)
+			if tc.withheld {
+				if !errors.Is(err, errMetadataWithheld) {
+					t.Errorf("err = %v, want errMetadataWithheld", err)
+				}
+				if readErr == nil {
+					t.Errorf("dst was written: %q", b)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(b) != tc.text {
+				t.Errorf("got %q", b)
+			}
+		})
+	}
+}
+
+// TestCollectWithholdsBrokenMetadata: a full report of a root whose mas-avd.json has app lists but does not
+// parse has no mas-avd.json and nothing of the lists anywhere in the ZIP, and says why in its log.
+func TestCollectWithholdsBrokenMetadata(t *testing.T) {
+	f := newFixture(t, "full", testTempDir(t), "")
+	guardDials(t, f.adbPort)
+	meta := filepath.Join(f.root, root.MetadataFile)
+	b, err := os.ReadFile(meta)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := copyMetadata(src, dst); err != nil {
+	const marker = "com.example.secret-app"
+	broken := strings.Replace(string(b), `"instances"`, `"appProxyPackages": [{"package": "`+marker+`"}], "instances"`, 1)
+	broken = strings.TrimRight(broken, " \r\n")
+	broken = broken[:len(broken)-1] // cut the closing brace: it no longer parses
+	if err := os.WriteFile(meta, []byte(broken), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(dst); string(b) != bad {
-		t.Errorf("got %q", b)
+	res, err := collect(context.Background(), f.root, f.host, CollectOptions{
+		OutDir: filepath.Join(f.base, "out"), StageDir: filepath.Join(f.base, "stage"), NoExplorer: true,
+		now: func() time.Time { return f.now }, getenv: f.getenv, pid: 4321,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, files := readZip(t, res.ZipPath)
+	if _, ok := files[root.MetadataFile]; ok {
+		t.Error("the archive has mas-avd.json")
+	}
+	said := false
+	for name, data := range files {
+		if strings.Contains(string(data), marker) {
+			t.Errorf("%s in the archive has the app list", name)
+		}
+		said = said || strings.Contains(string(data), "未附 mas-avd.json")
+	}
+	if !said {
+		t.Error("nothing in the archive says mas-avd.json was left out")
 	}
 }
