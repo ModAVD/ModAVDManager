@@ -5,7 +5,33 @@ package win
 import (
 	"testing"
 	"unsafe"
+
+	"modavd/internal/win/wintest"
 )
+
+// During a drag the next full Sync may still be queued. The location event
+// alone must translate the live cover and keep the exposed title strip.
+func TestBootCoverFollowsDragBeforeQueuedSync(t *testing.T) {
+	f := startFakeEmulator(t)
+	h := startOverlay(t, OverlayOptions{})
+	const inset = 32
+	h.on(func(o *Overlay) {
+		procSetPropW.Call(f.Main, uintptr(unsafe.Pointer(bootContentTop)), inset+1)
+		o.Sync(specsFor(f))
+		hwnd := o.CoverOf(f.Main)
+		procSetPropW.Call(f.Main, uintptr(unsafe.Pointer(bootCoverAccepted)), hwnd)
+		o.Sync(specsFor(f))
+		for _, dx := range []int{180, -40, 260} {
+			f.Move(wintest.X+dx, wintest.Y-dx, 640, 400)
+			winEventProc(0, eventObjectLocation, f.Main, objidWindow, 0, 0, 0)
+			want := GeometryOf(f.Main).Client
+			want.Top += inset
+			if got := GeometryOf(hwnd).Frame; got != want {
+				t.Errorf("drag by %d: cover %v, want %v before the queued sync", dx, got, want)
+			}
+		}
+	})
+}
 
 func TestBootCoverWaitsForGuestInputBeforeExposingTitleBar(t *testing.T) {
 	f := startFakeEmulator(t)
