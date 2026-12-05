@@ -461,13 +461,17 @@ func TestPrepareForCloseFakeAdb(t *testing.T) {
 	t.Run("offline, the try ends after offlineRecoverWait", func(t *testing.T) {
 		f.reset(t, "offline:"+serial, "adbd-down:"+serial)
 		stubQemu(t, win.Process{PID: 1}, true)
+		// The timeout is far longer than offlineRecoverWait (2 s) plus the slack below: a try bounded by the timeout
+		// alone would poll the instance that stays offline for the whole 2 minutes. The slack is for the fake adb's
+		// processes, which start and are ended slowly on a busy CI machine (ModAVD/ModAVD#403).
+		const timeout = 2 * time.Minute
 		start := time.Now()
-		if state, reason := f.c.PrepareForClose(ctx, console, 10*time.Second); reason != "" || state != CloseOffline {
+		if state, reason := f.c.PrepareForClose(ctx, console, timeout); reason != "" || state != CloseOffline {
 			t.Errorf("PrepareForClose = %q, %q", state, reason)
 		}
 		// the try takes at most offlineRecoverWait after the first get-state, however long the timeout
-		if took := time.Since(start); took > offlineRecoverWait+3*time.Second {
-			t.Errorf("took %v, want the first get-state and at most %v", took, offlineRecoverWait)
+		if took := time.Since(start); took > offlineRecoverWait+30*time.Second {
+			t.Errorf("took %v with a %v timeout, want the first get-state and at most %v", took, timeout, offlineRecoverWait)
 		}
 	})
 
@@ -486,14 +490,18 @@ func TestPrepareForCloseFakeAdb(t *testing.T) {
 		f.reset(t, "offline:"+serial, "adbd-down:"+serial)
 		stubQemu(t, win.Process{PID: 1}, true)
 		// The timeout, not offlineRecoverWait, ends the try; it leaves the first get-state seconds to answer.
+		// offlineRecoverWait is 2 minutes: a try that went past the timeout would poll the instance that stays offline
+		// until then. The bound below is far from that and leaves the fake adb's processes, which start and are ended
+		// slowly on a busy CI machine, room past the timeout (4.2 s with a 3 s timeout was seen there,
+		// ModAVD/ModAVD#403).
 		setOfflineRecoverWait(t, 2*time.Minute)
 		const timeout = 3 * time.Second
 		start := time.Now()
 		if state, _ := f.c.PrepareForClose(ctx, console, timeout); state != CloseOffline {
 			t.Errorf("state = %q", state)
 		}
-		if took := time.Since(start); took > timeout+time.Second {
-			t.Errorf("took %v with a %v timeout", took, timeout)
+		if took := time.Since(start); took > timeout+30*time.Second {
+			t.Errorf("took %v with a %v timeout (offlineRecoverWait %v)", took, timeout, offlineRecoverWait)
 		}
 	})
 }
@@ -577,10 +585,19 @@ func TestServerStartsAndScriptServer(t *testing.T) {
 	if registered, err := f.c.ShareWithScriptServer(ctx, 20080); err != nil || !registered {
 		t.Fatalf("ShareWithScriptServer = %v %v", registered, err)
 	}
-	if registered, err := f.c.ShareWithScriptServer(ctx, 20080); err != nil || registered {
-		t.Errorf("registered again while listed: %v %v", registered, err)
-	}
+	// The registration has no answer: the fake server notes it on its own goroutine, which on a busy CI machine may
+	// not have run yet when the next look comes (ModAVD/ModAVD#403: registered twice, the second look found an empty
+	// list). The boot watch never looks twice in a row like this (the script server once per restart of it, the
+	// default server every 30 s); wait until the server lists the instance.
 	want := "on:" + strconv.Itoa(scriptPort) + ":20081"
+	for deadline := time.Now().Add(30 * time.Second); !slices.Contains(stateLines(f.state), want); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the script server does not list the instance 30 s after its registration: %v", stateLines(f.state))
+		}
+	}
+	if registered, err := f.c.ShareWithScriptServer(ctx, 20080); err != nil || registered {
+		t.Errorf("registered again while listed: %v %v (state %v)", registered, err, stateLines(f.state))
+	}
 	if n := strings.Count(strings.Join(stateLines(f.state), " "), want); n != 1 {
 		t.Errorf("%s registered %d times: %v", want, n, stateLines(f.state))
 	}
