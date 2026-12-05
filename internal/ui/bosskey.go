@@ -262,11 +262,6 @@ func (s *server) trayManagerWindow(toggle bool) {
 	if s.trayStopped || s.base == "" {
 		return
 	}
-	select {
-	case <-s.trayExit:
-		return
-	default:
-	}
 	if found, err := s.managerWindows(toggle); err != nil {
 		s.log.Warnf("没能切换管理器窗口: %v", err)
 		return

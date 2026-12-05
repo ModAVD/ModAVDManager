@@ -122,6 +122,66 @@ func TestTrayManagerExit(t *testing.T) {
 	}
 }
 
+func TestTrayManagerReopensWhileWaitingForExit(t *testing.T) {
+	h, tray := trayHarness(t)
+	s := h.s
+	s.base = "http://127.0.0.1:33402/"
+	s.exitEvery = time.Millisecond
+	visible := false
+	s.managerWindows = func(toggle bool) (bool, error) {
+		visible = !toggle || !visible
+		return true, nil
+	}
+	closed := false
+	s.closeWindow = func() error {
+		visible, closed = false, true
+		return nil
+	}
+	release := make(chan struct{})
+	if _, err := s.startJob(kindCreate, 3, func(ctx context.Context, _ *job, _ backend) (any, error) {
+		select {
+		case <-release:
+			return nil, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	exitCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	exited := make(chan struct{})
+	go func() {
+		s.waitForExit(exitCtx, nil)
+		close(exited)
+	}()
+	tray.ev.exit()
+	tray.ev.doubleClick()
+	if !visible {
+		t.Error("double click could not restore the window during exit")
+	}
+	tray.ev.doubleClick()
+	tray.ev.open()
+	if !visible {
+		t.Error("open menu item could not restore the window during exit")
+	}
+	select {
+	case <-exited:
+		t.Fatal("manager exited while its job was still running")
+	default:
+	}
+	close(release)
+	select {
+	case <-exited:
+	case <-exitCtx.Done():
+		t.Fatal("manager did not exit when its job finished")
+	}
+	s.stopTray()
+	if !closed || visible {
+		t.Fatal("manager window did not close after the job finished")
+	}
+}
+
 func TestTrayManagerConcurrentExit(t *testing.T) {
 	h, tray := trayHarness(t)
 	s := h.s
