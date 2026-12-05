@@ -318,6 +318,9 @@ func TestCreateSetsUp(t *testing.T) {
 	if len(h.opts) != 1 || !h.opts[0].creating || h.opts[0].NoBridge {
 		t.Fatalf("setup boot options %+v", h.opts)
 	}
+	if got := h.opts[0].Timeout; got != 10*time.Minute {
+		t.Fatalf("initialization boot timeout = %v, want 10m", got)
+	}
 	if len(steps) < 3 || steps[0].Step != "create" || steps[len(steps)-1].Step != "done" || steps[len(steps)-1].Done != progressTotal {
 		t.Fatalf("progress %+v", steps)
 	}
@@ -367,6 +370,9 @@ func TestCreateFailsThenResumes(t *testing.T) {
 	}
 	if len(h.opts) != 1 || !h.opts[0].NoBridge {
 		t.Fatalf("resume did not keep --no-bridge: %+v", h.opts)
+	}
+	if got := h.opts[0].Timeout; got != 10*time.Minute {
+		t.Fatalf("resumed initialization boot timeout = %v, want 10m", got)
 	}
 	if _, err := m.Create(ctx, CreateRequest{Index: &i, Resume: true}); errs.CodeOf(err) != errs.Unsupported {
 		t.Fatalf("resume of a ready instance: %v", err)

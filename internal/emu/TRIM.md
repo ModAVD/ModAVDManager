@@ -13,7 +13,6 @@
 | `modavd disk <i> trim` 成功及 `DiskTrimResult` | 管理器确认实例已开机、`vdc` 宣告支持 discard，随后 adb/su 中的 `sm idle-maint run` 成功返回。未等待或确认客体 FITRIM 成功。CLI 保留“已触发磁盘回收” |
 | `diskTrimTimeout` 的 2 分钟、`autoTrimTimeout` 的 30 秒 | 请求往返的超时，不限制后台维护的执行时间 |
 | 开机后自动 trim 日志里的秒数 | `runIdleMaint` 调用前后的宿主时间差，即 adb/su 请求往返，不是客体回收耗时。`diskTrimAt` 仍是上次自动尝试的时间 |
-| GUI `disk-trim` 的 `done`、100%、`finished_at` | 宿主请求任务返回。时间差还包含管理器检查与任务开销。进行中显示“已进行”，请求结束后显示“已触发”和“触发请求用时” |
 | MCP `trim_disk` 成功 | 同一个 `DiskTrim` 返回，没有额外客体完成检查。`discard_max_bytes` 是能力声明，不是本轮回收字节数 |
 | vold `Starting trim of /data` | vold 开始这一轮 `/data` trim 尝试，并不证明已经成功提交 discard |
 | vold `Trimmed … bytes on /data in …ms` | 对应 `/data` FITRIM 的明确成功返回信号。脚本要求窗口内只有一次开始，且开始、返回的进程和线程相同，返回日志必须排在开始日志之后 |
@@ -21,7 +20,7 @@
 | vold `idle maintenance completed` | 维护线程结束，可能包含其它挂载点及失败的 `/data` trim。不能单独用来判定 `/data` 成功 |
 | `/proc/diskstats` discard 计数 | 内核设备累计的 discard 完成请求数、合并数、512 字节扇区数及毫秒数。计数变化是旁证，暂时稳定不能证明本轮结束 |
 
-调用链是 `internal/cli/commands.go`、`internal/ui/disk.go` 或 `internal/mcp/tools.go`
+调用链是 `internal/cli/commands.go` 或 `internal/mcp/tools.go`
 → `internal/emu/disk.go:DiskTrim` → `runIdleMaint` → `Manager.su` → 私有 adb server。
 自动触发来自 `internal/emu/autotrim.go`。管理器的这些路径都没有读取客体完成信号。
 脚本用正式包的客体日志观测 Android 行为，不需要拉取 AOSP 源码。
@@ -97,9 +96,9 @@ vold 与 diskstats 使用同一客体 uptime 时基，不将宿主墙钟直接�
 
 ```powershell
 python -B -I -X utf8 scripts/test_measure_trim.py
-go test -count=1 -run 'TestDiskJobs|TestDiskTrim|TestToolDefinitions|TestToolCalls' ./internal/ui ./internal/cli ./internal/mcp
+go test -count=1 -run 'TestDiskTrim|TestToolDefinitions|TestToolCalls' ./internal/cli ./internal/mcp
 ```
 
 解析测试覆盖明确返回、零字节返回、真实失败后维护仍结束、缺日志、旧日志、其它挂载点、
 设备号、缺少 discard 字段、进程或线程不匹配、重叠轮次、窗口外日志及稳定计数。
-GUI HTTP 测试检查完成消息只说“已触发”，MCP 测试检查工具公开说明，CLI 现有测试保留准确原文。
+MCP 测试检查工具公开说明，CLI 现有测试保留准确原文。

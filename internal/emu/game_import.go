@@ -18,8 +18,9 @@ import (
 )
 
 type ImportGame struct {
-	Package string   `json:"package"`
-	Data    []string `json:"data,omitempty"`
+	Package   string   `json:"package"`
+	Data      []string `json:"data,omitempty"`
+	Overwrite bool     `json:"overwrite,omitempty"`
 }
 type GameImportResult struct {
 	Package       string `json:"package"`
@@ -75,13 +76,18 @@ func apkHashes(ctx context.Context, d importDevice, files []string) ([]string, e
 	return sums, nil
 }
 
-func copyAPKs(ctx context.Context, src, dst importDevice, pkg string, files []string, p *importProgress) error {
+func copyAPKs(ctx context.Context, src, dst importDevice, pkg string, files []string, replace bool, want int64, p *importProgress) error {
 	dir, cleanup, err := dst.stage(ctx, "/data/local/tmp")
 	if err != nil {
 		return err
 	}
 	defer cleanup()
-	args := []string{"pm install -R --user 0 --pkg", pkg}
+	mode := "-R"
+	if replace {
+		mode = "-r"
+	}
+	before := p.done
+	args := []string{"pm install", mode, "--user 0 --pkg", pkg}
 	for _, f := range files {
 		target := importQuote(path.Join(dir, path.Base(f)))
 		err := importStreamFunc(ctx, src, dst, "cat "+importQuote(f), "cat > "+target, func(w io.Writer, r io.Reader) error { _, err := io.Copy(io.MultiWriter(w, p), r); return err })
@@ -89,6 +95,12 @@ func copyAPKs(ctx context.Context, src, dst importDevice, pkg string, files []st
 			return err
 		}
 		args = append(args, target)
+	}
+	if p.done-before != want {
+		return errs.New(errs.Internal, "源文件大小在导入期间发生变化，请退出游戏后重试")
+	}
+	if err := checkGamesStopped(ctx, src, dst, []ImportGame{{Package: pkg}}); err != nil {
+		return err
 	}
 	out, err := dst.shell(ctx, importLive+"chmod 755 "+importQuote(dir)+" && "+strings.Join(args, " "))
 	if err != nil {
@@ -232,8 +244,9 @@ func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progre
 	if err != nil {
 		return result, err
 	}
-	reuse := slices.Contains(installed, g.Package)
-	if reuse {
+	exists := slices.Contains(installed, g.Package)
+	reuse := false
+	if exists {
 		existing, err := apkPaths(ctx, dst, g.Package)
 		if err != nil {
 			return result, err
@@ -246,10 +259,12 @@ func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progre
 		if err != nil {
 			return result, err
 		}
-		if !slices.Equal(a, b) {
-			return result, errs.Newf(errs.AlreadyExists, "目标已有不同的 %s 安装包，请选另一台实例", g.Package)
+		reuse = slices.Equal(a, b)
+		if !reuse && !g.Overwrite {
+			return result, errs.Newf(errs.AlreadyExists, "目标已有不同的 %s 安装包，请启用覆盖导入或另选实例", g.Package)
 		}
-	} else {
+	}
+	if !reuse {
 		result.APKBytes, err = importSize(ctx, src, apks)
 		if err != nil {
 			return result, err
@@ -281,7 +296,7 @@ func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progre
 		return result, err
 	}
 	var identity string
-	if reuse && len(resources) > 0 {
+	if exists && len(resources) > 0 {
 		if identity, err = appIdentity(ctx, dst, g.Package); err != nil {
 			return result, err
 		}
@@ -296,8 +311,14 @@ func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progre
 	p := importProgress{pkg: g.Package, total: result.APKBytes + result.ResourceBytes, report: progress}
 	p.update()
 	if !reuse {
-		if err := copyAPKs(ctx, src, dst, g.Package, apks, &p); err != nil {
+		if err := copyAPKs(ctx, src, dst, g.Package, apks, exists, result.APKBytes, &p); err != nil {
 			return result, err
+		}
+		// Updating the package can start its receivers. Recheck before writing resources.
+		if len(resources) > 0 {
+			if err := checkGamesStopped(ctx, src, dst, []ImportGame{g}); err != nil {
+				return result, err
+			}
 		}
 	}
 	if len(resources) > 0 {
@@ -315,7 +336,7 @@ func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progre
 		if err := checkGuestSpace(ctx, dst, f, sizes[f]); err != nil {
 			return result, err
 		}
-		if err := copyResource(ctx, src, dst, f, sizes[f], skipped[f].n, skipped[f].example, &p); err != nil {
+		if err := copyResource(ctx, src, dst, f, sizes[f], skipped[f].n, skipped[f].example, g.Overwrite, &p); err != nil {
 			return result, errs.Newf(errs.CodeOf(err), "导入 %s 失败：%v", f, err)
 		}
 	}

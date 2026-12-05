@@ -41,7 +41,7 @@ func runGameImport(c *cmdCtx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return m.ImportGames(c.ctx, target, source, []emu.ImportGame{{Package: args[3], Data: c.inv.strsOpt("data")}}, func(p emu.Progress) { c.log.Infof("%s", p.Message) })
+	return m.ImportGames(c.ctx, target, source, []emu.ImportGame{{Package: args[3], Data: c.inv.strsOpt("data"), Overwrite: c.inv.boolOpt("overwrite")}}, func(p emu.Progress) { c.log.Infof("%s", p.Message) })
 }
 
 func humanGameImport(w io.Writer, data any) {

@@ -8,7 +8,7 @@ import { openDialog } from './ui.js';
 import { fold } from './fold.js';
 import { openSettings } from './forms.js';
 import { openComponentFetch, activeJob, latestJob, progressText, createExportPanel, loadDiagnostics, storeBox, fillStoreBox, ksuBox, fillKSUBox } from './diagnostics.js';
-import { KIND, KIND_ICON, STATE, STATE_TONE, clock, dur, label, quoted, defaultName, parseTime, pct, stripInst, stopMethod, diskInfoText, diskTrimText, diskCompactText, playStoreText, ksuText, gles32Text } from './format.js';
+import { KIND, KIND_ICON, STATE, STATE_TONE, clock, dur, label, quoted, defaultName, parseTime, pct, stripInst, stopMethod, diskCompactText, playStoreText, ksuText, gles32Text } from './format.js';
 import * as A from './actions.js';
 
 // what to do about a failure: a plain line under its reason (no box, no icon: the same as in 组件)
@@ -579,9 +579,9 @@ function updateJob(r, j) {
   const running = j.state === 'running';
   const t0 = parseTime(j.created_at);
   const took = t0 && ((parseTime(j.finished_at) || Date.now()) - t0) / 1000;
-  const tookText = !took ? '' : running ? t('已进行 {time}', { time: dur(took) }) : j.kind === 'disk-trim' ? t('触发请求用时 {time}', { time: dur(took) }) : t('用时 {time}', { time: dur(took) });
+  const tookText = !took ? '' : running ? t('已进行 {time}', { time: dur(took) }) : t('用时 {time}', { time: dur(took) });
   setText(r.meta, clock(j.created_at) + (tookText ? ' · ' + tookText : ''));
-  setText(r.pill, j.kind === 'disk-trim' && j.state === 'done' ? t('已触发') : STATE[j.state] || j.state);
+  setText(r.pill, STATE[j.state] || j.state);
   attr(r.pill, 'class', 'pill tone-' + (STATE_TONE[j.state] || 'idle'));
 
   r.prog.hidden = !running;
@@ -590,7 +590,7 @@ function updateJob(r, j) {
     // 补全 / 移除 Google Play 商店 report no percentage while they run (done 0 of 1000)
     const n = j.kind === 'playstore-install' || j.kind === 'playstore-uninstall' || j.kind.startsWith('gles32-') ? null : pct(p);
     setText(r.msg, (p && stripInst(p.message)) || (j.kind === 'stop' ? t('正在关机…') : j.kind === 'install' ? t('正在安装…')
-      : j.kind === 'disk-info' ? t('正在查看磁盘占用…') : j.kind === 'disk-trim' ? t('正在触发磁盘回收…') : j.kind === 'disk-compact' ? t('正在整理磁盘…') : j.kind === 'clone' ? t('正在复制实例…')
+      : j.kind === 'disk-compact' ? t('正在整理磁盘…') : j.kind === 'clone' ? t('正在复制实例…')
       : j.kind === 'playstore-install' ? t('正在补全 Google Play 商店…') : j.kind === 'playstore-uninstall' ? t('正在移除 Google Play 商店…')
       : j.kind === 'gles32-on' ? t('正在开启报告 GLES 3.2…') : j.kind === 'gles32-off' ? t('正在关闭报告 GLES 3.2…')
       : j.kind === 'playstore-import' ? t('正在核对文件…') : t('进行中…')));
@@ -650,8 +650,6 @@ function resultText(j) {
     const name = r.package || r.apk || 'APK';
     return r.output ? t('已装好 {name}（{output}）', { name, output: r.output.trim() }) : t('已装好 {name}', { name });
   }
-  if (j.kind === 'disk-info') return diskInfoText(r);
-  if (j.kind === 'disk-trim') return diskTrimText();
   if (j.kind === 'disk-compact') return diskCompactText(r);
   if (j.kind === 'clone') return r.instance ? t('已复制成{copy}', { copy: quoted(r.instance, r.instance.index) }) : '';
   if (j.kind === 'components') return t('组件补全完成。');
