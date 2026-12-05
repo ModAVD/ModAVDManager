@@ -697,6 +697,8 @@ func (c *collector) instanceFiles() error {
 		dst := filepath.Join(c.stage, root.MetadataFile)
 		if c.opt.Instances == nil {
 			err = copyMetadata(cfgPath, dst)
+		} else if c.selectedMetadata != nil && hasProxyPackages(c.selectedMetadata) {
+			err = errMetadataWithheld
 		} else if c.selectedMetadata != nil {
 			err = os.WriteFile(dst, c.selectedMetadata.MarshalPython(), 0600)
 		}

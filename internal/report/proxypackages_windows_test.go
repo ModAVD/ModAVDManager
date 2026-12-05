@@ -192,6 +192,42 @@ func TestCollectDropsProxyPackagesAnySpelling(t *testing.T) {
 	}
 }
 
+// TestCollectScopedWithholdsStrayLists: a scoped report of a mas-avd.json with an app list where dropProxyPackages
+// does not look (here at the top level) has no mas-avd.json and nothing of the list anywhere in the ZIP.
+func TestCollectScopedWithholdsStrayLists(t *testing.T) {
+	f := newFixture(t, "full", testTempDir(t), "")
+	guardDials(t, f.adbPort)
+	meta := filepath.Join(f.root, root.MetadataFile)
+	b, err := os.ReadFile(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const marker = "com.example.secret-app"
+	stray := strings.Replace(string(b), `"instances"`, `"appProxyPackages": [{"package": "`+marker+`"}], "instances"`, 1)
+	if stray == string(b) {
+		t.Fatal("the fixture was not rewritten")
+	}
+	if err := os.WriteFile(meta, []byte(stray), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := collect(context.Background(), f.root, f.host, CollectOptions{
+		Instances: []int{1}, OutDir: filepath.Join(f.base, "out"), StageDir: filepath.Join(f.base, "stage"), NoExplorer: true,
+		now: func() time.Time { return f.now }, getenv: f.getenv, pid: 4321,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, files := readZip(t, res.ZipPath)
+	if _, ok := files[root.MetadataFile]; ok {
+		t.Error("the archive has mas-avd.json")
+	}
+	for name, data := range files {
+		if strings.Contains(string(data), marker) {
+			t.Errorf("%s in the archive has the app list", name)
+		}
+	}
+}
+
 // TestCollectWithholdsBrokenMetadata: a full report of a root whose mas-avd.json has app lists but does not
 // parse has no mas-avd.json and nothing of the lists anywhere in the ZIP, and says why in its log.
 func TestCollectWithholdsBrokenMetadata(t *testing.T) {
