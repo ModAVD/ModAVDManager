@@ -135,8 +135,12 @@ function makeCard(i) {
   // no live region here: a boot reports every 2.5 s; the toast at the end says how it went
   // decoration only: the screen itself is the button (a nested button would open the viewer twice)
   c.peek = h('span', { class: 'peek', 'aria-hidden': 'true' }, icon('screen'));
+  // 开机失败 and 新建失败: to the task in 问题反馈, landed on the way a click on the glowing 问题反馈 lands on a failure
+  const showFailure = () => { if (c.failure) panels.openActivity(c.failure.job, c.failure.inst); };
   const activateScreen = () => {
     if (!c.inst) return;
+    // 开机失败 and 新建失败: the screen is the way to 问题反馈 at that task (开机 and 重试初始化 are in 更多)
+    if (c.failure) return showFailure();
     if (c.inst.status === 'online') return openViewer(i);
     const mode = c.primary.dataset.mode;
     if (mode === 'blocked') panels.openComponents();
@@ -163,17 +167,16 @@ function makeCard(i) {
   //  - Order: marks that are always there come first; marks that come and go with the run state come last, so one
   //    appearing never pushes the others.
   //  - In the card view the marks sit at the right end of the title line (the name takes the rest of the width), where
-  //    the status label is; when the label is shown the marks are right next to it, on its left. The list view keeps
-  //    them after the name.
-  //  - The card view does not write 运行中 or 已关机: the screen (or the 未开机 placeholder) already says it.
-  //    The status label shows only for the states in between and the failed ones (开机中, 关机中, 新建中,
-  //    开机失败, 新建失败); for the other two it stays in the DOM for screen readers only (.pill-quiet). The list view
-  //    always shows it (it has a status column). 诊断模式 is on the name's hover text in the card view.
+  //    the status label is in the list view. The list view keeps them after the name.
+  //  - The card view shows no status label in any state (ModAVD/ModAVD#463): the screen already says it (the live picture,
+  //    the 未开机 placeholder, the boot or shutdown progress, 开机失败 / 新建失败). The label stays in the DOM for screen
+  //    readers only (.sr-only in the card view); the list view always shows it (it has a status column).
+  //    诊断模式 is on the name's hover text in the card view.
   //  - The card view is the title and one config line. A new state is another single glyph or a hover text, not a
   //    word and not a line; the label showing or not never changes the card's height.
   //  - There is no box under the card: nothing is added below the config line, so no state makes a card taller than
-  //    another. The reason of a failure (开机失败, 新建失败) is the status label's hover text, and clicking the label
-  //    opens 问题反馈 at that task; software rendering and a data disk that is nearly full are lines on the name's hover
+  //    another. The reason of a failure (开机失败, 新建失败) is the screen's hover text, and clicking the screen
+  //    (Enter, Space) opens 问题反馈 at that task (the list view's label does the same); software rendering and a data disk that is nearly full are lines on the name's hover
   //    text, the first start's setup (about 1–2 minutes) is a line on the screen's hover text.
   //  - The cat head (pmark) is a single glyph too: an icon-only button that opens the 按应用走代理 dialog. It is
   //    the only mark that is clickable and the only one that can carry a state colour, and only when something is wrong:
@@ -197,11 +200,9 @@ function makeCard(i) {
   c.cfg = h('span', { 'aria-hidden': 'true' });
   c.cfgFull = h('span', { class: 'sr-only' });
   c.pillText = h('span');
-  // 开机失败 and 新建失败: the label is the way to the reason (its hover text) and to the task in 问题反馈 (click, Enter,
-  // Space), landed on the way a click on the glowing 问题反馈 lands on a failure
-  const showFailure = () => { if (c.failure) panels.openActivity(c.failure.job, c.failure.inst); };
-  c.pill = h('span', { class: 'pill', onclick: showFailure,
-    onkeydown: (e) => { if (c.failure && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); showFailure(); } } }, c.pillText);
+  // the list view's label is the same way in (the card view's is for screen readers only, with no click)
+  c.pill = h('span', { class: 'pill', onclick: () => { if (getView() === 'list') showFailure(); },
+    onkeydown: (e) => { if (getView() === 'list' && c.failure && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); showFailure(); } } }, c.pillText);
   const copyAdb = () => A.copy(c.inst.adb_address);
   c.adbTag = btn('adb-tag tone-idle', 'A', copyAdb);
   c.adb = h('span', { class: 'adb-addr' });
@@ -268,15 +269,18 @@ function updateCard(c, inst) {
   if (cp != null) pt = t('新建中 {pct}%', { pct: Math.floor(cp) });
   if (v.key === 'error') pt = FAIL[v.failed.kind];
   setText(c.pillText, pt);
-  // the card view leaves 运行中 and 已关机 out (screen and power button say it); the label stays for screen readers
-  // 开机失败 and 新建失败: the hover text is the reason and the advice, the label opens 问题反馈 at the task
+  // The card view shows no label (it is sr-only there, with its text for screen readers); the failure's reason is the
+  // screen's hover text and the screen opens 问题反馈 at the task. The list view's label keeps both.
   const failure = failureOf(inst, v);
   c.failure = failure;
-  attr(c.pill, 'class', 'pill tone-' + tone + (v.key === 'online' || v.key === 'offline' ? ' pill-quiet' : '') + (failure ? ' pill-link' : ''));
-  attr(c.pill, 'title', [failure && (failure.advice ? failure.text + '\n' + failure.advice : failure.text), diag].filter(Boolean).join('\n') || null);
-  attr(c.pill, 'role', failure ? 'button' : diag ? 'img' : null);
-  attr(c.pill, 'tabindex', failure ? '0' : null);
-  attr(c.pill, 'aria-label', diag || failure ? [pt, diag, failure && t('查看详情')].filter(Boolean).join(' · ') : null);
+  const listed = getView() === 'list';
+  const failTip = failure && (failure.advice ? failure.text + '\n' + failure.advice : failure.text);
+  const linked = !!failure && listed;
+  attr(c.pill, 'class', 'pill tone-' + tone + (linked ? ' pill-link' : ''));
+  attr(c.pill, 'title', listed ? [failTip, diag].filter(Boolean).join('\n') || null : null);
+  attr(c.pill, 'role', linked ? 'button' : diag ? 'img' : null);
+  attr(c.pill, 'tabindex', linked ? '0' : null);
+  attr(c.pill, 'aria-label', diag || linked ? [pt, diag, linked && t('查看详情')].filter(Boolean).join(' · ') : null);
 
   const address = inst.adb_address || null;
   c.adbTag.hidden = c.adbList.hidden = !address;
@@ -313,7 +317,7 @@ function updateCard(c, inst) {
   c.el.classList.toggle('is-busy', busy);
   c.screen.classList.toggle('has-shot', live && v.key !== 'stopping' && !!c.url);
   c.screen.classList.toggle('busy', busy);
-  setText(c.phText, v.key === 'error' ? t('上次开机没有成功') : v.key === 'createfail' ? t('新建时的初始化没做完') : live ? t('正在取画面…') : t('未开机'));
+  setText(c.phText, v.key === 'error' ? t('开机失败') : v.key === 'createfail' ? t('新建失败') : live ? t('正在取画面…') : t('未开机'));
   if (busy) {
     const p = v.job && v.job.progress;
     const msg = (p && stripInst(p.message)) || (store ? store[1] : v.key === 'stopping' ? t('正在关机…') : v.key === 'creating' ? t('正在新建：后台开机做初始化…') : v.kind === 'import-game' ? t('正在导入游戏…') : v.kind === 'install' ? t('正在安装 APK…')
@@ -349,16 +353,17 @@ function updateCard(c, inst) {
     attr(b, 'aria-busy', mode[0] === 'busy');
     attr(b, 'aria-disabled', mode[0] === 'busy' || mode[0] === 'blocked');
   }
-  const screenInteractive = live || mode[0] === 'start' || mode[0] === 'blocked' || mode[0] === 'resume';
+  const screenInteractive = live || !!failure || mode[0] === 'start' || mode[0] === 'blocked' || mode[0] === 'resume';
   attr(c.screen, 'tabindex', screenInteractive ? '0' : null);
   attr(c.screen, 'aria-disabled', screenInteractive ? null : 'true');
-  attr(c.screen, 'aria-label', live ? t('打开「{name}」的画面', { name }) : mode[0] === 'blocked' ? t('打开组件') : mode[0] === 'start' ? t('开机') : mode[0] === 'resume' ? t('重试初始化') : null);
+  // a failed boot or create: the screen opens 问题反馈 at the task (the status for screen readers goes with it)
+  attr(c.screen, 'aria-label', failure ? [pt, t('查看详情')].join(' · ') : live ? t('打开「{name}」的画面', { name }) : mode[0] === 'blocked' ? t('打开组件') : mode[0] === 'start' ? t('开机') : mode[0] === 'resume' ? t('重试初始化') : null);
   // the card view hides the power button: what its hover text says (why a start is not possible, the first start's setup) is the screen's
-  c.screen.title = mode[0] === 'start' || mode[0] === 'blocked' ? [mode[0] === 'blocked' && BLOCKED, first && FIRST_START].filter(Boolean).join('\n') || null : null;
+  c.screen.title = failure ? failTip : mode[0] === 'start' || mode[0] === 'blocked' ? [mode[0] === 'blocked' && BLOCKED, first && FIRST_START].filter(Boolean).join('\n') || null : null;
   if (live && v.key !== 'stopping' && !c.url) tick();
 }
 
-// What the 开机失败 / 新建失败 label says and opens: the reason and the advice (its hover text), and where 问题反馈
+// What the 开机失败 / 新建失败 screen says and opens: the reason and the advice (its hover text), and where 问题反馈
 // lands in 最近任务和消息: job, the task's row; inst, for a 新建失败 with no 新建 / 重试初始化 task of this manager
 // behind it (created from the command line), the instance's own row on top of the list. Nothing else is shown on the
 // card about it.
@@ -392,6 +397,8 @@ function menuItems(c) {
     v.key === 'starting' && { label: t('关机'), icon: 'power', run: () => A.stop(i) },
     // the card view has no power button (the list view does): the screen starts, and shutting down is here
     view !== 'list' && v.key === 'online' && { label: t('关机'), icon: 'power', run: () => A.stop(i) },
+    // the screen of a failed boot opens 问题反馈, so the retry is here
+    view !== 'list' && v.key === 'error' && { label: t('开机'), icon: 'power', run: () => (rootBlocked() ? panels.openComponents() : A.start(i)) },
     view !== 'list' && v.key === 'createfail' && { label: t('重试初始化'), icon: 'refresh', run: () => A.resumeCreate(i) },
     // create's setup: our own create job is cancelled, one of another process (CLI, AUTO-MAS) is ended by a normal
     // stop with explicit cancellation; either way it shuts down normally and reads create_failed (resumable)
