@@ -5,11 +5,6 @@
 
 package emu
 
-import (
-	"context"
-	"modavd/internal/host"
-)
+import "context"
 
 func (w *bootWatch) watchHost(context.Context) {}
-
-func (m *Manager) recordStoppedQemu(i int, p host.Process) {}

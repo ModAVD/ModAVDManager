@@ -404,10 +404,12 @@ func (m *Manager) instance(i int) (*avd.Instance, error) {
 	return avd.Get(m.Root, i)
 }
 
-func (m *Manager) rootInfo() RootInfo {
+// RootInfo describes the root without asking any instance.
+func (m *Manager) RootInfo() RootInfo {
 	info := RootInfo{
 		RegionalSupported:   root.CurrentPlatform().Windows(),
 		GameImportSupported: root.CurrentPlatform().Windows(),
+		KeymapSupported:     root.CurrentPlatform().Windows(),
 		HomepageSupported:   root.CurrentPlatform().Windows(),
 		Root:                m.Root.Dir,
 		SDK:                 m.Root.RuntimeSDK(),

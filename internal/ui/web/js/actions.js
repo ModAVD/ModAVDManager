@@ -69,7 +69,11 @@ function notify(job) {
   }
   const activity = { label: t('查看详情'), run: () => openActivity(job.id) };
   if (job.state === 'failed') toast({ tone: 'err', title: who ? t('{who}{what}没有成功', { who, what: VERB[job.kind] || '' }) : t('{what}没有成功', { what: VERB[job.kind] || '' }), text: e.message, advice: job.kind === 'playstore-import' ? importAdvice(e) : e.advice, action: activity });
-  else if (job.state === 'canceled') { if (isBoot(job)) toast({ tone: 'info', title: t('已停止等待'), text: t('{who}的模拟器会继续开机。', { who }) }); }
+  else if (job.state === 'canceled') {
+    if (!isBoot(job)) return;
+    if (e.details?.reason === 'stopped') toast({ tone: 'info', title: t('已取消'), text: e.message });
+    else toast({ tone: 'info', title: t('已停止等待'), text: t('{who}的模拟器会继续开机。', { who }) });
+  }
   else if (isBoot(job)) {
     const w = Math.max((r.warnings || []).length, (job.warnings || []).length);
     toast({ tone: w ? 'warn' : 'ok', title: t('{who}已开机', { who }), action: w ? activity : null,

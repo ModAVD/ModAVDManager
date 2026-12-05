@@ -45,6 +45,7 @@ import (
 	"time"
 
 	"modavd/internal/buildinfo"
+	"modavd/internal/cli"
 	"modavd/internal/emu"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -56,6 +57,10 @@ import (
 )
 
 func main() {
+	// The editor uses this exact argument prefix for its keymap callback.
+	if len(os.Args) >= 4 && os.Args[1] == "--root" && os.Args[3] == "keymap" {
+		os.Exit(cli.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	// Hidden subcommands first, before any flag parsing or root lookup: emu and host re-run this executable as the
 	// spawn helper of host.StartOrphan, as the Vulkan probe child, as the boot watch and as the boot overlay (same routing as internal/cli
 	// Main).

@@ -17,7 +17,7 @@ const RELOGIN = t('关掉这个窗口，再双击 ModAVD 重新打开');
 
 export async function request(method, path, body, opt = {}) {
   const init = { method, credentials: 'same-origin', cache: 'no-store', headers: {} };
-  if (body instanceof FormData) init.body = body;
+  if (body instanceof FormData || (typeof Blob !== 'undefined' && body instanceof Blob)) init.body = body;
   else if (body !== undefined) {
     init.headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(body);

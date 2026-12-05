@@ -435,7 +435,7 @@ func TestCommandTable(t *testing.T) {
 		if c.run == nil || c.summary == "" {
 			t.Errorf("%s: missing run or summary", c.name)
 		}
-		if !c.raw && c.human == nil {
+		if !c.raw && !c.dataOutput && c.human == nil {
 			t.Errorf("%s: no human formatter", c.name)
 		}
 		for _, f := range c.flags {

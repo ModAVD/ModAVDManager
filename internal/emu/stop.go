@@ -52,7 +52,9 @@ package emu
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -61,6 +63,7 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/logx"
+	"modavd/internal/root"
 )
 
 // stopBudget is the worst case of every stop path, counted from the first look for qemu (see the shutdown constants
@@ -193,6 +196,9 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 	}
 	// The qemu this stop handles: restart waits for this very process (PID and creation time) to be gone.
 	res.PID, res.Process = int(p.PID), p
+	// Publish after admission and before guest shutdown work. The boot can now stop its own work, even if
+	// QEMU exits and the stop releases its lock between two boot polls.
+	recorded := mm.recordStoppedQemu(i, p)
 	ops := stopOpsOf(mm, ctx, i, p)
 	if prepare := ops.prepare; prepare != nil {
 		ops.prepare = func() (string, string) {
@@ -212,10 +218,40 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 	res.Seconds = time.Since(started).Seconds()
 	res.Warnings = c.Messages()
 	if err != nil {
+		if recorded && p.Alive() {
+			_ = os.Remove(mm.stoppedQemuPath(i))
+		}
 		return nil, err
 	}
-	mm.recordStoppedQemu(i, p)
 	return res, nil
+}
+
+func (m *Manager) readStoppedQemu(i int) bootRecord {
+	f, err := root.OpenShared(m.stoppedQemuPath(i))
+	if err != nil {
+		return bootRecord{}
+	}
+	defer f.Close()
+	const maxBytes = 1024
+	b, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	var r bootRecord
+	if err != nil || len(b) > maxBytes || json.Unmarshal(b, &r) != nil {
+		return bootRecord{}
+	}
+	return r
+}
+
+func (m *Manager) recordStoppedQemu(i int, q host.Process) bool {
+	r := bootRecord{QemuPID: q.PID, QemuCreated: q.Created}
+	if !r.names(q) {
+		return false
+	}
+	b, err := json.Marshal(r)
+	return err == nil && writeFileReplace(m.stoppedQemuPath(i), b, "stop") == nil
+}
+
+func (m *Manager) bootStopped(i int, q host.Process) bool {
+	return q.PID != 0 && q.Created != 0 && m.readStoppedQemu(i).names(q) && (m.stopping(i) || !q.Alive())
 }
 
 // waitStartingQemu polls find every poll, for up to wait, while starting() says a start holds the start lock.

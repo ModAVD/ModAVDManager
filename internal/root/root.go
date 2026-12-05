@@ -535,6 +535,11 @@ func ReplaceWithRetry(source, target string) error {
 	return replaceWithRetry(context.Background(), source, target)
 }
 
+// ReplaceWithRetryContext is ReplaceWithRetry with a cancellable retry loop.
+func ReplaceWithRetryContext(ctx context.Context, source, target string) error {
+	return replaceWithRetry(ctx, source, target)
+}
+
 func replaceWithRetry(ctx context.Context, source, target string) error {
 	deadline := time.Now().Add(replaceRetry)
 	for {

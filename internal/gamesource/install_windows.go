@@ -28,15 +28,16 @@ func regString(hive syscall.Handle, key, value string, view uint32) string {
 
 const uninstallKey = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\"
 
-func mumuDirs() []string {
-	return mumuRegistryDirs(func(key, name string, view uint32) string {
+// mumuRecords is replaced in tests.
+var mumuRecords = func() []mumuRecord {
+	return mumuRegistryRecords(func(key, name string, view uint32) string {
 		return regString(syscall.HKEY_LOCAL_MACHINE, key, name, view)
 	})
 }
 
-func mumuRegistryDirs(value func(key, name string, view uint32) string) []string {
+func mumuRegistryRecords(value func(key, name string, view uint32) string) []mumuRecord {
 	views := [...]uint32{syscall.KEY_WOW64_64KEY, syscall.KEY_WOW64_32KEY}
-	var dirs []string
+	var records []mumuRecord
 	for _, entry := range []string{
 		"MuMuPlayer",
 		"MuMuPlayer-15.0",
@@ -46,18 +47,25 @@ func mumuRegistryDirs(value func(key, name string, view uint32) string) []string
 		"YXArkNights-12.0",
 	} {
 		key := uninstallKey + entry
+		// The product name of the installation, or the name of its registry key.
+		edition := func(view uint32) string {
+			if name := value(key, "DisplayName", view); name != "" {
+				return name
+			}
+			return entry
+		}
 		for _, view := range views {
 			if dir := value(key, "InstallLocation", view); dir != "" {
-				dirs = append(dirs, dir)
+				records = append(records, mumuRecord{dir, edition(view)})
 			}
 		}
 		for _, view := range views {
 			if dir := mumuUninstallDir(value(key, "UninstallString", view)); dir != "" {
-				dirs = append(dirs, dir)
+				records = append(records, mumuRecord{dir, edition(view)})
 			}
 		}
 	}
-	return dirs
+	return records
 }
 
 // mumuUninstallDir extracts the install directory from the registered uninstaller path.

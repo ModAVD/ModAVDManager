@@ -7,6 +7,7 @@ package update
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -71,27 +72,52 @@ func TestSelfUpdatePathAliases(t *testing.T) {
 					name = kind + "/alias image/" + action
 				}
 				t.Run(name, func(t *testing.T) {
-					real := filepath.Join(testutil.TempDir(t), "root with long name")
-					if err := copyFile(self, filepath.Join(real, "tools", "modavd.exe")); err != nil {
-						t.Fatal(err)
-					}
-					alias := updatePathAlias(t, real, kind)
-					rootPath, imageRoot := alias, real
-					if reverse {
-						rootPath, imageRoot = real, alias
-					}
-					ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-					defer cancel()
-					cmd := exec.CommandContext(ctx, filepath.Join(imageRoot, "tools", "modavd.exe"), "-test.run=^TestSelfUpdatePathAliasChild$", "-test.v")
-					cmd.Env = append(os.Environ(), "MODAVD_PATH_ALIAS_ROOT="+rootPath, "MODAVD_PATH_ALIAS_ACTION="+action)
-					cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-					if out, err := cmd.CombinedOutput(); err != nil {
-						t.Fatalf("self update: %v\n%s", err, out)
+					// A fixture whose image another process held when the child renamed it (a sharing violation on the
+					// rename, ModAVD/ModAVD#403) is made afresh and run again: the child's swap is a step of its own that
+					// cannot simply be repeated on the same fixture. Any other failure fails at once.
+					const attempts = 3
+					for attempt := 1; ; attempt++ {
+						out, err := runPathAliasChild(t, self, kind, reverse, action)
+						if err == nil {
+							return
+						}
+						if attempt < attempts && strings.Contains(string(out), pathAliasImageBusy) {
+							t.Logf("attempt %d: the fixture's image was held by another process, again with a new fixture:\n%s", attempt, out)
+							continue
+						}
+						t.Fatalf("self update (attempt %d): %v\n%s", attempt, err, out)
 					}
 				})
 			}
 		}
 	}
+}
+
+// pathAliasImageBusy starts the child's failure when the rename of its fixture image met a sharing violation: another
+// process (on CI most likely a scanner looking at the freshly written exe) opened it without delete sharing between
+// waitForRename and the rename.
+const pathAliasImageBusy = "fixture image held by another process:"
+
+// runPathAliasChild makes a fixture root with a copy of this test binary as tools\modavd.exe, reached through a path
+// alias of kind (the root through the alias, or the image when reverse), and runs TestSelfUpdatePathAliasChild in that
+// copy with action.
+func runPathAliasChild(t *testing.T, self, kind string, reverse bool, action string) ([]byte, error) {
+	t.Helper()
+	real := filepath.Join(testutil.TempDir(t), "root with long name")
+	if err := copyFile(self, filepath.Join(real, "tools", "modavd.exe")); err != nil {
+		t.Fatal(err)
+	}
+	alias := updatePathAlias(t, real, kind)
+	rootPath, imageRoot := alias, real
+	if reverse {
+		rootPath, imageRoot = real, alias
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, filepath.Join(imageRoot, "tools", "modavd.exe"), "-test.run=^TestSelfUpdatePathAliasChild$", "-test.v")
+	cmd.Env = append(os.Environ(), "MODAVD_PATH_ALIAS_ROOT="+rootPath, "MODAVD_PATH_ALIAS_ACTION="+action)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	return cmd.CombinedOutput()
 }
 
 func TestSelfUpdatePathAliasChild(t *testing.T) {
@@ -141,6 +167,15 @@ func TestSelfUpdatePathAliasChild(t *testing.T) {
 		const share = syscall.FILE_SHARE_READ | syscall.FILE_SHARE_WRITE | syscall.FILE_SHARE_DELETE
 		waitForFixtureImageAccess(t, l.at(rel), deleteAccess, share)
 	}
+	// failRename fails the child; a sharing violation (a rename of the image another process held) is marked for the
+	// parent, which tries again with a new fixture.
+	failRename := func(err error) {
+		t.Helper()
+		if errors.Is(err, errorSharingViolation) {
+			t.Fatalf("%s %v", pathAliasImageBusy, err)
+		}
+		t.Fatal(err)
+	}
 	var err error
 	switch action {
 	case "apply":
@@ -177,7 +212,7 @@ func TestSelfUpdatePathAliasChild(t *testing.T) {
 		u.scan = ownScan(u)
 		waitForRename()
 		if _, err := u.recover(); err != nil {
-			t.Fatal(err)
+			failRename(err)
 		}
 		if phaseOf(l.readState()) != phaseIdle || !isDir(l.emulator()) {
 			t.Fatal("recovery did not commit its result")
@@ -197,7 +232,7 @@ func TestSelfUpdatePathAliasChild(t *testing.T) {
 		t.Fatalf("unknown action: %s", action)
 	}
 	if err != nil {
-		t.Fatal(err)
+		failRename(err)
 	}
 	if got, err := os.ReadFile(l.at(rel)); err != nil || string(got) != action {
 		t.Fatalf("wrong replacement: %q, %v", got, err)

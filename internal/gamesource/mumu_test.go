@@ -4,6 +4,7 @@ package gamesource
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,7 +22,7 @@ func TestParseMuMuCleanDict(t *testing.T) {
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("rows=%v err=%v", rows, err)
 	}
-	if r := rows[0]; r.Source != (Source{"mumu", 0}) || r.Name != "MuMu" || !r.Ready || !r.Running || r.Port != 16384 {
+	if r := rows[0]; r.Source != (Source{Kind: "mumu", Index: 0}) || r.Name != "MuMu" || !r.Ready || !r.Running || r.Port != 16384 {
 		t.Fatal(r)
 	}
 	if r := rows[1]; r.Index != 1 || r.Running || r.Ready || r.Port != 0 {
@@ -73,7 +74,7 @@ func TestParseMuMuSingleInstanceObject(t *testing.T) {
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("rows=%v err=%v", rows, err)
 	}
-	if r := rows[0]; r.Source != (Source{"mumu", 2}) || r.Name != "MuMu-2" || !r.Ready || r.Port != 16416 {
+	if r := rows[0]; r.Source != (Source{Kind: "mumu", Index: 2}) || r.Name != "MuMu-2" || !r.Ready || r.Port != 16416 {
 		t.Fatal(r)
 	}
 	// The index can also be a JSON number.
@@ -146,13 +147,13 @@ func TestReadyUsesPlayerStateFallback(t *testing.T) {
 	}}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	p, err := i.ready(ctx, Source{"mumu", 0})
+	p, err := i.ready(ctx, Source{Kind: "mumu", Index: 0})
 	if err != nil || p.Port != 16384 || !p.Ready || calls != 1 {
 		t.Fatalf("player=%+v err=%v calls=%d", p, err, calls)
 	}
 }
 
-func TestMuMuExeFindsOldShellDirectory(t *testing.T) {
+func TestMuMuInstallations(t *testing.T) {
 	root := t.TempDir()
 	touch := func(parts ...string) string {
 		p := filepath.Join(append([]string{root}, parts...)...)
@@ -168,14 +169,26 @@ func TestMuMuExeFindsOldShellDirectory(t *testing.T) {
 	wantOld := touch("old", "shell", "MuMuManager.exe")
 	touch("both", "shell", "MuMuManager.exe")
 	wantNew := touch("both", "nx_main", "MuMuManager.exe")
-	if got := mumuExe([]string{"relative", filepath.Join(root, "none"), oldOnly}); got != wantOld {
-		t.Fatalf("old layout: %q", got)
+	found := mumuInstallations([]mumuRecord{
+		{dir: "relative"}, {dir: filepath.Join(root, "none")},
+		{oldOnly, "Standard"}, {both, "Arknights"}, {oldOnly + string(filepath.Separator), "Duplicate"}, {strings.ToUpper(both), "Duplicate"},
+	})
+	if len(found) != 2 || found[0].exe != wantOld || found[1].exe != wantNew || found[1].data != filepath.Join(both, "vms") {
+		t.Fatalf("installations: %+v", found)
 	}
-	if got := mumuExe([]string{both}); got != wantNew {
-		t.Fatalf("nx_main must win: %q", got)
+	for k, port := range []int{16384, 16416} {
+		found[k].run = func(context.Context, ...string) ([]byte, error) {
+			return fmt.Appendf(nil, `{"0":{"index":0,"name":"MuMu","adb_port":%d,"is_android_started":true,"is_process_started":true}}`, port), nil
+		}
 	}
-	if got := mumuExe([]string{"", "relative", filepath.Join(root, "none")}); got != "" {
-		t.Fatalf("found %q", got)
+	rows, err := listAll(t.Context(), found)
+	if err != nil || len(rows) != 2 || rows[0].Index != 0 || rows[1].Index != 0 ||
+		rows[0].Install == "" || rows[0].Install == rows[1].Install || rows[1].Edition != "Arknights" {
+		t.Fatalf("rows=%+v, err=%v", rows, err)
+	}
+	p, err := found[1].ready(t.Context(), rows[1].Source)
+	if err != nil || p.Port != 16416 || p.Install != rows[1].Install || p.Edition != "Arknights" {
+		t.Fatalf("player=%+v, err=%v", p, err)
 	}
 }
 
@@ -197,7 +210,7 @@ func TestListKeepsOtherSourcesWhenOneFails(t *testing.T) {
 	if r := rows[0]; r.Kind != "mumu" || r.Index != -1 || r.Error == 0 || !strings.Contains(r.Message, "exit status 1") || r.Valid() {
 		t.Fatal(r)
 	}
-	if r := rows[1]; r.Source != (Source{"ldplayer", 0}) || r.Name != "Offline" || r.Error != 0 {
+	if r := rows[1]; r.Source != (Source{Kind: "ldplayer", Index: 0}) || r.Name != "Offline" || r.Error != 0 {
 		t.Fatal(r)
 	}
 }

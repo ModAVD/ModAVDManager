@@ -158,7 +158,7 @@ func (b *bridgeBoot) restart() error {
 }
 
 func (b *bridgeBoot) stopped() error {
-	return errs.Newf(errs.Canceled, "实例 %d 开机途中被关机，不再为执行桥重启", b.i)
+	return errs.WithDetail(errs.Newf(errs.Canceled, "实例 %d 开机途中被关机，不再为执行桥重启", b.i), errs.Reason, "stopped")
 }
 
 func (b *bridgeBoot) emit(step, message string, done int) {
