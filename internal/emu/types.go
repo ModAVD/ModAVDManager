@@ -349,6 +349,7 @@ type StartResult struct {
 	// launched nothing). A start asked for a window launches headless while the execution bridge is still to be
 	// installed (bridgePrepLaunch); its last boot gets the window.
 	launchWindow bool
+	qemu         host.Process // the boot this result belongs to, including across a bridge restart
 }
 
 type StopOptions struct {

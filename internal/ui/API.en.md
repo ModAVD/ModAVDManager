@@ -127,7 +127,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` lists installations. Add `sourc
 
 `DiskCompactResult` keeps a non-negative `freed_bytes`. `before_on_disk_bytes` and `after_on_disk_bytes` are the actual host usage before and after the compaction, and the new `on_disk_delta_bytes` equals the latter minus the former, where a positive value means the usage grew. `skipped=true` means the checks passed but the expected gain was too small, so the original disk was not rewritten; in that case the usage before and after is equal, and the change and the freed amount are both zero. The result also contains `reclaim_threshold_bytes` and an omittable `estimated_reclaimable_bytes`; see [the compaction budget and result contract](../emu/COMPACT.md) for details.
 - Only one job can run on an instance at a time; a second one gets 409 `busy`. **Exception**: while a boot job is running, a stop can be sent (consistent with emu: a boot in progress can be stopped all the same).
-- Canceling a boot only stops waiting; the emulator keeps booting and is not forcibly ended.
+- Canceling the startup job stops waiting and lets the emulator keep booting. When another `modavd` process accepts a shutdown, the interrupted startup job reports `canceled` with `error.details.reason: "stopped"`.
 - `components`, `playstore-import` and `collect-info` are root folder jobs with `index` `-1`, and only one runs at a time; canceling is passed on to the context of the diagnostics back end. While `components` or `playstore-import` is running, boot, creation, and store install / uninstall return 409 `busy`, and the other way around (they change `sdk\`).
 
 ### Event stream `/api/events`

@@ -283,6 +283,9 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, mode bootSe
 		func() { m.recordClocksource(ctx, inst) },
 	}
 	for k, step := range steps {
+		if m.bootStopped(i, p) {
+			return r, errBootStopped
+		}
 		if err := ctxErr(ctx); err != nil {
 			return r, err
 		}

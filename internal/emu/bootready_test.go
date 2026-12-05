@@ -958,6 +958,91 @@ func TestStartCancelledMidSetupDoesNotStickAtStarting(t *testing.T) {
 
 // Cancelled during the wait for /sdcard (the last part of the setup): that is no completed setup: no "done" record, no
 // boot record (so the default adb server is not told), and Start returns the cancellation.
+func TestStartInterruptedByStop(t *testing.T) {
+	t.Run("graceful during setup", func(t *testing.T) {
+		s := newStartRun(t)
+		s.owedMarker()
+		stopping := make(chan struct{})
+		release := make(chan struct{})
+		stopDone := make(chan error, 1)
+		f := &stopFake{syncOK: true, onGraceful: func() {
+			close(stopping)
+			<-release
+		}}
+		withVar(t, &stopOpsOf, func(*Manager, context.Context, int, win.Process) stopOps { return f.ops() })
+		var started, ready bool
+		defer func() {
+			if started {
+				close(release)
+				if err := <-stopDone; err != nil {
+					t.Errorf("stop: %v", err)
+				}
+			}
+		}()
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		res, err := s.start(ctx, func(step string, _ InstanceInfo) {
+			switch step {
+			case "tune":
+				started = true
+				go func() {
+					_, err := s.m.Stop(t.Context(), s.i, StopOptions{})
+					stopDone <- err
+				}()
+				select {
+				case <-stopping:
+				case <-ctx.Done():
+					t.Fatal("stop did not enter graceful shutdown")
+				}
+			case "done":
+				ready = true
+			}
+		})
+		if !started || ready || res != nil || errs.CodeOf(err) != errs.Canceled || errs.DetailsOf(err)[errs.Reason] != "stopped" {
+			t.Fatalf("stopped start: started=%v ready=%v returned result=%v err=%v", started, ready, res != nil, err)
+		}
+	})
+
+	t.Run("force during boot probe", func(t *testing.T) {
+		s := newStartRun(t)
+		withVar(t, &waitBootFindQemu, func(*Manager, int) (win.Process, bool, error) {
+			return s.q, s.q.Alive(), nil
+		})
+		withVar(t, &stopOpsOf, func(*Manager, context.Context, int, win.Process) stopOps {
+			f := &stopFake{syncOK: true}
+			ops := f.ops()
+			ops.forceKill = func(time.Duration) error { return s.q.Kill() }
+			return ops
+		})
+		withVar(t, &waitBootProbe, func(*Manager, context.Context, int, time.Duration, bool) (bool, bool) {
+			if _, err := s.m.Stop(t.Context(), s.i, StopOptions{Force: true}); err != nil {
+				t.Fatalf("force stop: %v", err)
+			}
+			// A boot-completed reply can arrive after the stopping process has released its lock.
+			return true, true
+		})
+		res, err := s.start(t.Context(), nil)
+		if res != nil || errs.CodeOf(err) != errs.Canceled || errs.DetailsOf(err)[errs.Reason] != "stopped" {
+			t.Fatalf("force-stopped start: returned result=%v err=%v", res != nil, err)
+		}
+	})
+
+	t.Run("failed stop clears its request", func(t *testing.T) {
+		s := newStartRun(t)
+		denied := errors.New("test terminate failure")
+		withVar(t, &stopOpsOf, func(*Manager, context.Context, int, win.Process) stopOps {
+			f := &stopFake{syncOK: true, forceKillErr: denied}
+			return f.ops()
+		})
+		if _, err := s.m.Stop(t.Context(), s.i, StopOptions{Force: true}); !errors.Is(err, denied) {
+			t.Fatalf("stop: %v", err)
+		}
+		if s.m.readStoppedQemu(s.i).names(s.q) || !s.q.Alive() {
+			t.Fatal("failed stop left a request for the live QEMU")
+		}
+	})
+}
+
 func TestStartCancelledDuringSdcardWaitIsNotDone(t *testing.T) {
 	s := newStartRun(t)
 	setCap(t, time.Hour)

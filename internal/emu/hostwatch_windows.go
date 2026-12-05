@@ -447,12 +447,6 @@ func claimHostEvents(dir string) (events []hostsample.Event, paths []string, err
 	return events, paths, err
 }
 
-func (m *Manager) recordStoppedQemu(i int, p host.Process) {
-	// Stop still owns the stop lock. A later observer can identify the same
-	// qemu even after a subsequent instance reuses its PID.
-	_ = saveHostJSON(m.stoppedQemuPath(i), bootRecord{QemuPID: p.PID, QemuCreated: p.Created})
-}
-
 func (w *bootWatch) unexpectedQemuExit() bool {
 	if code, known := w.q.ExitCode(); known && code == 0 {
 		return false
@@ -460,6 +454,5 @@ func (w *bootWatch) unexpectedQemuExit() bool {
 	if w.m.stopping(w.i) {
 		return false
 	}
-	var stopped bootRecord
-	return readHostJSON(w.m.stoppedQemuPath(w.i), &stopped, 1024) != nil || !stopped.names(w.q)
+	return !w.m.readStoppedQemu(w.i).names(w.q)
 }

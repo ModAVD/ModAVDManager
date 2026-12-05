@@ -216,7 +216,11 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 		return nil, err
 	}
 	res.Warnings = col.Messages()
-	return m.afterStartBridge(ctx, i, opt, bridge, res)
+	res, err = m.afterStartBridge(ctx, i, opt, bridge, res)
+	if res != nil && m.bootStopped(i, res.qemu) {
+		return nil, errBootStopped
+	}
+	return res, err
 }
 
 // bridgePrepLaunch: a launch of this start (opt; bridge: Start wants the execution bridge; marker: its boot marker is
@@ -294,6 +298,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// how long after qemu started a marker this start writes stays good (a long timeout_s gives a later deadline)
 	window := setupMarkerWindow(timeout)
 	prog := &progressor{fn: opt.Progress}
+	var stopBefore bootRecord
 
 	if opt.watchQemu != nil {
 		startLock, err := m.watchStartLock(i)
@@ -301,6 +306,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			return nil, err
 		}
 		defer startLock.Unlock()
+		stopBefore = m.readStoppedQemu(i)
 	} else {
 		startLock, err := m.lock(ctx, i, "start", startLockWait, "正由另一次启动开机或做开机后设置")
 		if err != nil {
@@ -317,10 +323,15 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			stopLock.Unlock()
 			return nil, errs.New(errs.Canceled, "新建初始化已被关机打断")
 		}
+		stopBefore = m.readStoppedQemu(i)
 		stopLock.Unlock()
 	}
 	if err := ctxErr(ctx); err != nil {
 		return nil, err
+	}
+	newStop := func() bool {
+		stop := m.readStoppedQemu(i)
+		return stop.QemuPID != 0 && stop != stopBefore
 	}
 
 	var res *StartResult
@@ -477,6 +488,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				res.LogFile = openLogFile(m.Root.LogsDir(), inst.Name+"-", ".log")
 			}
 		} else {
+			if newStop() {
+				return nil, errBootStopped
+			}
 			if opt.installerXStockRecovery && !m.installerXStockRecoveryReady(i) ||
 				!opt.installerXStockRecovery && m.installerXPending(i) {
 				return nil, installerXRecoveryError(i, "false", errInstallerXUnsafe)
@@ -502,6 +516,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			}
 			if err := ctxErr(ctx); err != nil {
 				return nil, err
+			}
+			if newStop() {
+				return nil, errBootStopped
 			}
 			// From here until Android has booted no modavd process re-registers it with the private server: the
 			// emulator registers itself at the end of its boot (status polls would otherwise wait 5 s and warn).
@@ -538,7 +555,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			onQemu(q)
 			if q.PID != 0 && q.Created != 0 && (observed.PID == 0 || differentBootProcess(observed, q)) {
 				observed = q
-				watchBootProcess(waitCtx, q, cancelWait, false)
+				m.watchBootProcess(waitCtx, i, q, cancelWait, false)
 			}
 		}
 		var early func() bool
@@ -551,8 +568,13 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		}
 		qemu, err = m.waitBoot(waitCtx, i, timeout, emulator, adopted, res.LogFile, prog, observe, &stopSeen, early)
 		closing := err == errBootClosing || context.Cause(waitCtx) == errBootClosing || bootWindowClosing(observed)
+		// The stop can finish before we first see QEMU or before the OS is done tearing down the process.
+		stopped := err == errBootStopped || context.Cause(waitCtx) == errBootStopped || newStop()
 		cancelWait(nil)
 		bootLock.Unlock()
+		if stopped {
+			return nil, errBootStopped
+		}
 		if closing {
 			m.removeSetupMarker(i)
 			return nil, errBootClosing
@@ -586,13 +608,16 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	ctx, cancelSetup := context.WithCancelCause(ctx)
 	defer cancelSetup(nil)
 	waitedQemu := qemu
-	watchBootProcess(ctx, waitedQemu, cancelSetup, true)
+	m.watchBootProcess(ctx, i, waitedQemu, cancelSetup, true)
 	exited := func() error {
 		m.removeSetupMarker(i)
 		return errs.Newf(errs.LaunchFailed, "ModAVD 实例 %d 在开机后设置期间退出了（模拟器 pid %d）：%s", i,
 			qemu.PID, orText(logTail(res.LogFile, 8), "日志见 "+m.Root.LogsDir()))
 	}
 	setupStopped := func() error {
+		if context.Cause(ctx) == errBootStopped || newStop() {
+			return errBootStopped
+		}
 		if context.Cause(ctx) == errBootClosing || bootWindowClosing(qemu) {
 			m.removeSetupMarker(i)
 			return errBootClosing
@@ -601,6 +626,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			return exited()
 		}
 		return nil
+	}
+	if stopped := setupStopped(); stopped != nil {
+		return nil, stopped
 	}
 
 	// The guest boot this start sets up (bootRecord, written once the setup is done). An adopted qemu whose record
@@ -690,10 +718,13 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	qemu, gone := qemuAfterSetup(qemu, now, found)
 	if gone {
+		if newStop() {
+			return nil, errBootStopped
+		}
 		return nil, exited()
 	}
 	if waitedQemu.PID == 0 || waitedQemu.Created == 0 {
-		watchBootProcess(ctx, qemu, cancelSetup, true)
+		m.watchBootProcess(ctx, i, qemu, cancelSetup, true)
 	}
 	if !ab.SetupPending && !ab.LanguagePending {
 		m.removeSetupMarker(i)
@@ -747,6 +778,10 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		res.Instance.Busy = ""
 	}
 	res.TotalSeconds = time.Since(t0).Seconds()
+	res.qemu = qemu
+	if newStop() {
+		return nil, errBootStopped
+	}
 	prog.emit("done", fmt.Sprintf("实例 %d 已就绪（共 %.1f 秒）", i, res.TotalSeconds), progressTotal)
 	return res, nil
 }
@@ -816,10 +851,16 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 			onQemu(p)
 		}
 		if found {
+			if m.bootStopped(i, p) {
+				return host.Process{}, errBootStopped
+			}
 			if bootWindowClosing(p) {
 				return host.Process{}, errBootClosing
 			}
 			done, answered := waitBootProbe(m, ctx, i, statusAdbTimeout, !launched)
+			if context.Cause(ctx) == errBootStopped || m.bootStopped(i, p) {
+				return host.Process{}, errBootStopped
+			}
 			if done {
 				return p, nil
 			}
@@ -926,15 +967,20 @@ func (m *Manager) adbUnusableAfterBoot(i int, booted time.Time) error {
 }
 
 var errBootClosing = errs.Wrap(errs.Canceled, context.Canceled, "已取消")
+var errBootStopped = errs.WithDetail(errs.New(errs.Canceled, "开机被关机打断"), errs.Reason, "stopped")
 
-// A window-close request cancels both the boot probe and setup. An ordinary
+// A managed shutdown or window-close request cancels both the boot probe and setup. An ordinary
 // process exit during waitBoot follows its existing adoption/relaunch rules.
-func watchBootProcess(ctx context.Context, q host.Process, cancel context.CancelCauseFunc, setup bool) {
+func (m *Manager) watchBootProcess(ctx context.Context, i int, q host.Process, cancel context.CancelCauseFunc, setup bool) {
 	if q.PID == 0 || q.Created == 0 {
 		return
 	}
 	go func() {
 		for {
+			if m.bootStopped(i, q) {
+				cancel(errBootStopped)
+				return
+			}
 			if bootWindowClosing(q) {
 				cancel(errBootClosing)
 				return
