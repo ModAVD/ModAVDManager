@@ -234,13 +234,14 @@ h1, h2, h3, p { margin: 0; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { -webkit-tap-highlight-color: transparent; }
 :focus { outline: none; }
-:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* the focus ring only for keyboard use (html.kbd, set in app.js): WebView2 focuses a dialog's first control on open and gives\n   the focus back to the opener on close, which a mouse user saw as an error frame. :where keeps the specificity of the old\n   global rule, so the rules below that turn it off still win. */
+:where(html.kbd) :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 ::selection { background: var(--accent-tint-2); }
 .num { font-variant-numeric: tabular-nums; }
 .muted { color: var(--text-3); }
 .spacer { flex: 1; }
-/* .pill-quiet: the card view's status label for 运行中 and 已关机, kept for screen readers (the list view shows it) */
-.sr-only, .grid:not(.is-list) .pill-quiet {
+/* the card view's status label (.pill) is for screen readers only, in every state: the screen says it (the list view shows it) */
+.sr-only, .grid:not(.is-list) .pill {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
   clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
@@ -332,7 +333,7 @@ button { -webkit-tap-highlight-color: transparent; }
 /* the 开机失败 / 新建失败 label of a card: it opens 问题反馈 at the task */
 .pill-link { cursor: pointer; }
 .pill-link:hover { box-shadow: inset 0 0 0 1px var(--td); }
-.pill-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+html.kbd .pill-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 
 .bar { position: relative; height: 4px; border-radius: 2px; background: var(--bar-track); overflow: hidden; }
@@ -393,7 +394,7 @@ button { -webkit-tap-highlight-color: transparent; }
 }
 .seg label:hover span { color: var(--text); }
 .seg input:checked + span { background: var(--seg-on); color: var(--text); box-shadow: var(--shadow-seg); }
-.seg input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 1px; }
+html.kbd .seg input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 1px; }
 
 .checkbox { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; user-select: none; }
 .checkbox input {
@@ -403,7 +404,7 @@ button { -webkit-tap-highlight-color: transparent; }
 }
 .checkbox input:checked { background: var(--accent-text) var(--tick) center / 14px no-repeat; border-color: var(--accent-text); }
 .checkbox.danger input:checked { background-color: var(--danger); background-image: var(--tick-w); border-color: var(--danger); }
-.checkbox input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+html.kbd .checkbox input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* ---- header ----------------------------------------------------------------------------------------------- */
 
@@ -422,7 +423,7 @@ button { -webkit-tap-highlight-color: transparent; }
 .brand-link { display: flex; align-items: center; gap: 10px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: default; }
 .brand-link:not(:disabled) { cursor: pointer; border-radius: 7px; }
 .brand-link:not(:disabled):hover .brand-name { text-decoration: underline; }
-.brand-link:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 3px; }
+html.kbd .brand-link:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 3px; }
 .brand-name { font-size: 15px; font-weight: 600; letter-spacing: .01em; }
 .brand-ver {
   padding: 2px 8px; border-radius: 6px; background: var(--ver-bg);
@@ -602,9 +603,8 @@ button { -webkit-tap-highlight-color: transparent; }
 /* the title and, when 按应用走代理 is on, its mark (a button: it opens the dialog) */
 .card-tline { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .card-tline .card-title { min-width: 0; }
-/* Card view: the name takes the rest of the title line, so the marks sit at its right end, where the status label is
-   (left of the label when it shows: the gap to it is the head's 8px). The head keeps the label's height (22px + the
-   label's 1px margin) whether or not the label is in the flow, so the card is the same height in every state. The list
+/* Card view: the name takes the rest of the title line, so the marks sit at its right end. The status label is out of the
+   flow in every state; the head keeps a fixed height (23px), so the card is the same height in every state. The list
    view's title is a grid cell: its marks follow the name. */
 .grid:not(.is-list) .card-head { gap: 8px; min-height: 23px; }
 .grid:not(.is-list) .card-tline .card-title { flex: 1; }
@@ -615,33 +615,36 @@ button { -webkit-tap-highlight-color: transparent; }
 .grid:not(.is-list) .card-meta .act-more { width: 18px; height: 18px; border-radius: 5px; }
 /* Marks after the instance name in the card's title line: one rule for all of them, kept in cards.js next to where they are
    built (the same text is there).
-   Every mark is a single-glyph block: 18px square, with exactly one capital letter (10px cap height, 4px above and 4px
-   below at 1x) or one 12px icon (3px around it) in it. No words and no second letter; what a mark means goes in its
+   Every mark is a single glyph in an 18px cell with a 1px --line-2 frame (inset box-shadow, radius 5px) and no background colour: exactly one capital
+   letter (14px, 600, 10px cap height, 4px above and below at 1x) or one icon in it, whose ink is 10px too (y 4–14). The colour is --text-2
+   (--tf for the adb tag and for a proxy mark in tone-warn / tone-err). The two marks that are buttons (cat head, A) darken their frame to --text-3 on hover. No words and no second letter; what a mark means goes in its
    title and aria-label. Today: cat head = 按应用走代理, G = Google Play 商店,
-   K = KernelSU, monitor with a slash = 无头 (headless).
+   K = KernelSU, monitor with a slash = 无头 (headless), A = copy the ADB address.
    Always-there marks come first, marks that follow the run state come last, so one appearing never pushes the others.
-   In the card view they are at the right end of the title line. The card view does not write 运行中 or 已关机 (the
-   screen and the power button say it): the status label shows only for the states in between and the failed ones, and
-   for the other two it is for screen readers only (.pill-quiet).
-   The card view is the title and one config line: a new state is another single-glyph block or a hover text, not a word
+   In the card view they are at the right end of the title line. The card view shows no status label in any state (the
+   screen says it: the picture, 未开机, the progress, 开机失败 / 新建失败); the label is for screen readers only (.sr-only).
+   The card view is the title and one config line: a new state is another single glyph or a hover text, not a word
    and not a line. The cat head is the only mark that is a button (it opens the proxy dialog) and the only one that
-   can have a state colour (--tb / --tf from .tone-*), and only when something is wrong (tone-warn, tone-err): while the
+   can have a state colour (--tf from .tone-*; the icon only, never a background), and only when something is wrong (tone-warn, tone-err): while the
    proxy works it looks like the others; the others are static. */
 .pmark, .smark, .kmark, .hmark {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
   width: 18px; height: 18px; padding: 0; border: 0; border-radius: 5px;
-  background: var(--sunken); color: var(--text-2);
+  background: none; color: var(--text-2); box-shadow: inset 0 0 0 1px var(--line-2);
 }
 .pmark { cursor: pointer; }
-.pmark.tone-warn, .pmark.tone-err { background: var(--tb); color: var(--tf); }
-.pmark:hover { box-shadow: inset 0 0 0 1px var(--td, var(--text-3)); }
-.pmark:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.pmark .ic, .hmark .ic { width: 12px; height: 12px; }
-.smark, .kmark { font-size: 13px; font-weight: 600; line-height: 1; }
+.pmark.tone-warn, .pmark.tone-err { color: var(--tf); }
+.pmark:hover { box-shadow: inset 0 0 0 1px var(--text-3); } /* the two marks that are buttons: the frame darkens on hover */
+html.kbd .pmark:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+/* every mark is 10px of ink (the capital height of the 14px letters), y 4–14 of the 18px box: the monitor drawing is 12.5px tall at 16px,
+   so it is drawn at 12.83px; the cat head is 11.04px tall at 16px, so it is drawn at 14.5px (the same centre). */
+.pmark .ic { width: 14.5px; height: 14.5px; }
+.hmark .ic { width: 12.83px; height: 12.83px; }
+.smark, .kmark { font-size: 14px; font-weight: 600; line-height: 1; }
 /* A letter is centred on its capitals, not on its line box: the font leaves more room above the capitals than below the
-   baseline, so a flex-centred G sat 1.5px low. font-size-adjust fixes the capital height at 10px whatever the font
+   baseline, so a flex-centred G sat low. font-size-adjust fixes the capital height at 10px whatever the font
    (a 14px size scaled to cap-height 10/14), text-box trims the line to cap height and baseline, and the 4px padding
-   leaves 4px below. The two marks become blocks because text-box does not reach the anonymous box inside a flex
+   leaves 4px below. The two letters become blocks (the A of the ADB tag is the same, in its own rule below) because text-box does not reach the anonymous box inside a flex
    container. A browser without either property keeps the flex centring above. */
 @supports (text-box: trim-both cap alphabetic) and (font-size-adjust: cap-height 0.7) {
   .smark, .kmark {
@@ -656,12 +659,19 @@ button { -webkit-tap-highlight-color: transparent; }
 
 .adb-tag {
   display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px; padding: 0;
-  border: 0; border-radius: 5px;
-  background: var(--tb); color: var(--tf);
+  border: 0; border-radius: 5px; box-shadow: inset 0 0 0 1px var(--line-2);
+  background: none; color: var(--tf); font-family: inherit;
   cursor: pointer;
+  font-size: 14px; font-weight: 600; line-height: 1;
 }
-.adb-tag .ic { width: 12px; height: 12px; }
-.adb-tag:hover { box-shadow: inset 0 0 0 1px var(--td); }
+@supports (text-box: trim-both cap alphabetic) and (font-size-adjust: cap-height 0.7) {
+  .adb-tag {
+    display: block; text-align: center;
+    font-size-adjust: cap-height 0.7143;
+    text-box: trim-both cap alphabetic; /* a button centres its 10px of cap height itself: 4px above and below, so no padding-top here */
+  }
+}
+.adb-tag:hover { box-shadow: inset 0 0 0 1px var(--text-3); }
 .adb { display: none; }
 .adb-addr { color: var(--text-2); white-space: nowrap; font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
 
@@ -804,7 +814,7 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
 }
 .menu-item > .ic { color: var(--text-3); }
 .menu-item:hover, .menu-item:focus-visible { background: var(--hover); outline: none; }
-.menu-item:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
+html.kbd .menu-item:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
 .menu-item[aria-disabled="true"] { color: var(--text-3); opacity: .55; cursor: default; }
 .menu-item[aria-disabled="true"]:hover { background: transparent; }
 .menu-item.danger, .menu-item.danger > .ic { color: var(--err); }
@@ -1006,7 +1016,7 @@ fieldset.keymap-profiles { border: 0; padding: 0; margin: 0 0 16px; min-width: 0
 .group::before { content: ""; margin-bottom: -1px; }
 .group + .group { margin-top: 8px; }
 .row { padding: 10px 12px; border-top: 1px solid var(--line); }
-.group .row:focus-visible, .fold-head:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--focus); }
+html.kbd .group .row:focus-visible, html.kbd .fold-head:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--focus); }
 .row-title { min-width: 0; color: var(--text); font-size: 14px; overflow-wrap: anywhere; }
 /* what a row found and what to do: all of it (an item that did not pass says what to do, and that is the point of the
    row); a passed item, folded away in 其余 N 项已通过, keeps to three lines */
@@ -1140,7 +1150,9 @@ fieldset.keymap-profiles { border: 0; padding: 0; margin: 0 0 16px; min-width: 0
 /* viewer: the dialog hugs the 16:9 frame (no side bands), the keys sit in the title row */
 .dlg-viewer { --w: min(1180px, calc((100vh - 176px) * 16 / 9 + 40px)); }
 .dlg-viewer .dlg-body { padding: 0 20px 20px; overflow: hidden; scrollbar-gutter: auto; }
-.viewer-tools { display: flex; align-items: center; gap: 12px; flex: none; margin-top: -2px; }
+.viewer-tools { display: flex; align-items: center; gap: 8px 12px; flex: none; flex-wrap: wrap; margin-top: -2px; }
+.viewer-rate { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; }
+.viewer-rate input { width: 88px; }
 .viewer-frame {
   position: relative; width: 100%; max-height: calc(100vh - 176px); aspect-ratio: 16 / 9; margin: 0 auto;
   border-radius: 10px; overflow: hidden; background: #120D0B; cursor: crosshair; user-select: none;
@@ -1164,9 +1176,6 @@ fieldset.keymap-profiles { border: 0; padding: 0; margin: 0 0 16px; min-width: 0
   animation: ripple .55s var(--ease) forwards;
 }
 .navkeys { display: flex; gap: 4px; }
-.viewer-status { display: inline-flex; align-items: center; gap: 8px; color: var(--text-3); font-size: 12px; white-space: nowrap; }
-.live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok-dot); }
-.live-dot.off { background: var(--idle-dot); }
 
 /* logs */
 .dlg-logs { --w: 1080px; }

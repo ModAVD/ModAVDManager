@@ -216,6 +216,30 @@ func TestGitHubTokenUnauthorized(t *testing.T) {
 	}
 }
 
+// TestMirrorErrorKeptWithBadToken: with MirrorChyan chosen, a stale GitHub token must not hide MirrorChyan's own failure (ModAVD#453).
+func TestMirrorErrorKeptWithBadToken(t *testing.T) {
+	withSettings(t, SourceMirrorChyan, "")
+	token := "github_pat_fixture_453"
+	if _, err := SaveCredentials("", nil, &token); err != nil {
+		t.Fatal(err)
+	}
+	u := New(writeRoot(t, 36, nil), nil, Options{})
+	u.httpClient = &http.Client{Transport: sourceTransport(func(req *http.Request) (*http.Response, error) {
+		resp := &http.Response{StatusCode: http.StatusUnauthorized, Header: make(http.Header), Request: req}
+		body := ""
+		if req.URL.Hostname() == "mirrorchyan.com" {
+			resp.StatusCode, body = 200, `{"code":7001,"msg":"fixture mirror failure"}`
+		}
+		resp.Body = io.NopCloser(strings.NewReader(body))
+		return resp, nil
+	})}
+	_, err := u.Check(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "mirrorchyan: 填入的 CDK 已过期") || !strings.Contains(err.Error(), "GitHub token") ||
+		errs.As(err).Advice == "" || strings.Contains(err.Error(), token) {
+		t.Fatalf("expected MirrorChyan's error plus the token note: %v", err)
+	}
+}
+
 // TestCallerSettingsOverride: --source / --cdk-dpapi of one run beat the saved settings, reach MirrorChyan, are
 // reported as in effect, and are never saved, logged or written anywhere in the root.
 func TestCallerSettingsOverride(t *testing.T) {
