@@ -239,11 +239,10 @@ func (u *Updater) latest(ctx context.Context, st *Status) (*release, error) {
 		mirrorErr = err
 	}
 	r, err := u.githubLatest(ctx)
-	if errors.Is(err, errGitHubToken) {
-		return nil, err
-	}
 	if err != nil && mirrorErr != nil {
-		return nil, sourceError("mirrorchyan: %v；github: %v", mirrorErr, errs.As(err).Message)
+		// MirrorChyan is the chosen source: its error leads, and a bad token only explains the GitHub half.
+		return nil, sourceError("mirrorchyan: %v；github: %v", mirrorErr, errs.As(err).Message).
+			WithAdvice(errs.As(err).Advice)
 	}
 	return r, err
 }
