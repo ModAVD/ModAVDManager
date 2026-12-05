@@ -125,8 +125,10 @@ func (g *qnGuest) read(name string) string {
 }
 
 // qnRunTimeout bounds one run of the script: a loop that does not end (a wait that is not a number of seconds, a
-// round count that never gets there) fails the test in this time and not at go test's own limit.
-const qnRunTimeout = 60 * time.Second
+// round count that never gets there) fails the test in this time and not at go test's own limit. The longest runs
+// (the default 12 s wait, 13 rounds of fake guest commands) take about 30 s on a busy CI machine, several side by
+// side (ModAVD/ModAVD#403); the limit is for a run that does not end, not for a slow one.
+const qnRunTimeout = 3 * time.Minute
 
 // run runs the script (with the parts to do, none = data) and returns its output and exit code; the stubs must have
 // seen no unexpected call.
@@ -276,10 +278,11 @@ func TestQuietNotifsNeverUp(t *testing.T) {
 	g := newQNGuest(t)
 	g.touch("young", "1000")
 	g.env = append(g.env, "MODAVD_QUIET_CC_WAIT=2")
-	started := time.Now()
 	out, code := g.run()
-	if took := time.Since(started); took > 30*time.Second {
-		t.Errorf("took %v", took)
+	// the limit by the script's own clock (the fake date and sleep); the wall clock only measures how fast the fake
+	// guest's commands start (ModAVD/ModAVD#403)
+	if got := g.read("clock"); got != "1000002" {
+		t.Errorf("the script's clock ended at %q, want 2 s after 1000000", got)
 	}
 	if code != 1 || lastLine(out) != "result: failed" ||
 		!strings.Contains(out, "cc failed: sim=READY (want LOADED)") ||
@@ -417,16 +420,18 @@ func TestQuietNotifsWaitsFromEnvironment(t *testing.T) {
 			g := newQNGuest(t)
 			g.touch("young", "1000")
 			g.env = append(g.env, "MODAVD_QUIET_CC_WAIT="+bad)
-			started := time.Now()
 			out, code := g.run("data")
-			if took := time.Since(started); took > 30*time.Second {
-				t.Errorf("took %v", took)
-			}
 			if code != 1 || lastLine(out) != "result: failed" {
 				t.Fatalf("exit %d\n%s", code, out)
 			}
 			if got := strings.Count(g.read("sleeps"), "s"); got != 12 {
 				t.Errorf("slept %d times, want the default 12", got)
+			}
+			// The wait by the script's own clock (the fake date and sleep), not by the wall clock: 13 rounds of fake
+			// guest commands under Git's sh take about 30 s on a CI machine, several of these side by side
+			// (ModAVD/ModAVD#403). A loop that does not end is qnRunTimeout's.
+			if got := g.read("clock"); got != "1000012" {
+				t.Errorf("the script's clock ended at %q, want 12 s after 1000000", got)
 			}
 		})
 		t.Run("WAIT="+bad, func(t *testing.T) {

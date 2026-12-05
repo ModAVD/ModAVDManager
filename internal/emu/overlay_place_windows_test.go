@@ -254,9 +254,14 @@ func placeRestart(t *testing.T, old [4]int, minimize bool, first [4]int) (*overl
 	f.start()
 	f.waitFor("first window covered", 5*time.Second, f.covered)
 	if minimize {
+		g := win.GeometryOf(f.emu.Main)
+		cover := win.WindowFromPoint((g.Client.Left+g.Client.Right)/2, (g.Client.Top+g.Client.Bottom)/2)
 		f.emu.Minimize()
-		f.waitFor("minimized", 2*time.Second, func() bool { return win.GeometryOf(f.emu.Main).Minimized })
-		time.Sleep(300 * time.Millisecond) // the overlay looks at it (every 100 ms)
+		f.waitFor("minimized", 10*time.Second, func() bool { return win.GeometryOf(f.emu.Main).Minimized })
+		// The overlay has looked at the minimized window once it has hidden the cover (the same look forgets the old
+		// place). A fixed 300 ms was not always enough on a busy CI machine: the replacement was put at the old place
+		// (ModAVD/ModAVD#403).
+		f.waitFor("the cover hidden with the minimized window", 15*time.Second, func() bool { return !win.GeometryOf(cover).Visible })
 	}
 	if err := job.restart(); err != nil {
 		t.Fatal(err)
