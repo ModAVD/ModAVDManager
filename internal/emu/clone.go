@@ -96,6 +96,9 @@ type cloneFile struct {
 func cloneSkipped(rel string, dir bool) bool {
 	base := filepath.Base(rel)
 	if dir {
+		if strings.EqualFold(rel, installerXBackupDir) {
+			return true
+		}
 		for _, d := range cloneSkipDirs {
 			if strings.EqualFold(rel, d) {
 				return true

@@ -4,6 +4,7 @@ package emu
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"modavd/internal/win"
@@ -35,8 +36,9 @@ func TestBridgePrepLaunch(t *testing.T) {
 // TestStartBridgePrepHeadless: the end of a start that launched an instance whose bridge is still to be installed.
 // With a window asked for, every boot that only prepares (the cold boot after a script run that found the system not
 // writable yet) is headless, and the last boot, a cold boot after a normal stop, has the window: either the one after
-// the install (which loads the bridge), or one more when the instance is left headless. A headless start stays
-// headless throughout. The starts here are fakes (bridgeStart): no emulator, a temporary root.
+// the install (which loads the bridge), or one more when the instance is left headless. That windowed boot can retry
+// installation once with the bridge lock still held. A headless start stays headless throughout.
+// The starts here are fakes (bridgeStart): no emulator, a temporary root.
 func TestStartBridgePrepHeadless(t *testing.T) {
 	m, i := opsTestInstance(t)
 	if err := writeBridgeMarker(m.Root, i); err != nil {
@@ -50,24 +52,29 @@ func TestStartBridgePrepHeadless(t *testing.T) {
 		name         string
 		window       bool  // the start asked for the window
 		launchWindow bool  // how the start launched the first boot
-		locked       bool  // bridgeLocked (no update step: the guest is never asked for hashes)
+		locked       bool  // the caller already holds the bridge lock
 		codes        []int // the script's exit codes, in order (0 after them)
 		loadedAfter  int   // the guest runs the bridge after this many cold boots (-1: never)
+		wantRuns     int   // script invocations during this start
 		want         []bool
 	}{
 		// the production case: marker placed by this start, so the first boot is headless; verity off, install, load
-		{"window, prep launch, three rounds", true, false, false, []int{3, 0, 0}, 2, []bool{false, true}},
+		{"window, prep launch, three rounds", true, false, false, []int{3, 0, 0}, 2, 3, []bool{false, true}},
 		// the marker was there: the first boot had the window (not known before), the prep cold boot does not
-		{"window, windowed launch, three rounds", true, true, false, []int{3, 0, 0}, 2, []bool{false, true}},
-		{"window, prep launch, installed in one round", true, false, false, []int{0, 0}, 1, []bool{true}},
-		// never writable: the prep boot is headless, then one more cold boot with the window
-		{"window, prep launch, not writable twice", true, false, false, []int{3, 3}, -1, []bool{false, true}},
+		{"window, windowed launch, three rounds", true, true, false, []int{3, 0, 0}, 2, 3, []bool{false, true}},
+		{"window, prep launch, installed in one round", true, false, false, []int{0, 0}, 1, 2, []bool{true}},
+		// never writable: give the user the window and keep it open after the retry
+		{"window, prep launch, never writable", true, false, false, []int{3, 3, 3}, -1, 3, []bool{false, true}},
+		{"window, prep launch, retry fails", true, false, false, []int{1, 1}, -1, 2, []bool{true}},
+		{"window, prep launch, retry succeeds", true, false, false, []int{3, 3, 0}, 3, 3, []bool{false, true, true}},
+		{"window, caller holds the lock, retry succeeds", true, false, true, []int{3, 3, 0}, 3, 3, []bool{false, true, true}},
+		{"window, prep launch, fallback already loaded", true, false, false, []int{3, 3}, 2, 2, []bool{false, true}},
 		// the install's boot had the window, the bridge was still missing, the next round's boot only prepared
-		{"window, loaded late", true, false, false, []int{0, 3, 0}, 3, []bool{true, false, true}},
+		{"window, loaded late", true, false, false, []int{0, 3, 0}, 3, 3, []bool{true, false, true}},
 		// prep launch, and the guest has the bridge after all: one cold boot with the window
-		{"window, prep launch, nothing to install", true, false, true, nil, 0, []bool{true}},
-		{"headless, three rounds", false, false, false, []int{3, 0, 0}, 2, []bool{false, false}},
-		{"headless, not writable twice", false, false, false, []int{3, 3}, -1, []bool{false}},
+		{"window, prep launch, nothing to install", true, false, true, nil, 0, 0, []bool{true}},
+		{"headless, three rounds", false, false, false, []int{3, 0, 0}, 2, 3, []bool{false, false}},
+		{"headless, not writable twice", false, false, false, []int{3, 3}, -1, 2, []bool{false}},
 	} {
 		var starts []StartOptions
 		bridgeStart = func(_ *Manager, _ context.Context, _ int, opt StartOptions) (*StartResult, error) {
@@ -83,6 +90,9 @@ func TestStartBridgePrepHeadless(t *testing.T) {
 		}
 		n := 0
 		bridgeScript = func(*Manager, context.Context, int, string, bool) (bridgeRun, error) {
+			if !m.lockHeld(i, "bridge") {
+				t.Fatalf("%s: ran the install script without the bridge lock", c.name)
+			}
 			code := 0
 			if n < len(c.codes) {
 				code = c.codes[n]
@@ -91,9 +101,21 @@ func TestStartBridgePrepHeadless(t *testing.T) {
 			return bridgeRun{Code: code, Last: "done"}, nil
 		}
 		opt := StartOptions{Window: c.window, bridgeLocked: c.locked}
-		res, err := m.afterStartBridge(ctx, i, opt, true, &StartResult{Launched: true, launchWindow: c.launchWindow})
+		res, err := func() (*StartResult, error) {
+			if c.locked {
+				lock, err := m.lockBridgeOperation(i)
+				if err != nil {
+					return nil, err
+				}
+				defer lock.Unlock()
+			}
+			return m.afterStartBridge(ctx, i, opt, true, &StartResult{Launched: true, launchWindow: c.launchWindow})
+		}()
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
+		}
+		if n != c.wantRuns {
+			t.Errorf("%s: ran the install script %d times, want %d", c.name, n, c.wantRuns)
 		}
 		got := make([]bool, len(starts))
 		for k, o := range starts {
@@ -108,6 +130,13 @@ func TestStartBridgePrepHeadless(t *testing.T) {
 		}
 		if res.launchWindow != c.window {
 			t.Errorf("%s: the instance ends with window %v, want %v", c.name, res.launchWindow, c.window)
+		}
+		if c.loadedAfter >= 0 && len(starts) >= c.loadedAfter {
+			for _, warning := range res.Warnings {
+				if strings.Contains(warning, "没装上执行桥，下次开机再试") {
+					t.Errorf("%s: a loaded bridge still warns of a retry: %s", c.name, warning)
+				}
+			}
 		}
 	}
 }
