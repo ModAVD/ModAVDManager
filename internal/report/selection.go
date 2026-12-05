@@ -3,6 +3,7 @@ package report
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -65,22 +66,40 @@ func dropProxyPackages(v *jsonord.Value) {
 	}
 }
 
-// copyMetadata copies mas-avd.json into a full report without the app lists. A file that does not parse is
-// copied as it is.
+// errMetadataWithheld: mas-avd.json has app lists that could not be taken out (it does not parse, or they are
+// somewhere dropProxyPackages does not look), so the report goes without it.
+var errMetadataWithheld = errors.New("mas-avd.json has app lists that could not be removed")
+
+// copyMetadata copies mas-avd.json into a full report without the app lists. The file is read and cleaned outside
+// the report's staging folder, and only the clean copy is written to dst; when the lists cannot be taken out
+// nothing is written and errMetadataWithheld is returned.
 func copyMetadata(src, dst string) error {
-	if _, err := copyShared(src, dst, 0); err != nil {
+	tmp, err := os.CreateTemp("", "modavd-meta-*.json")
+	if err != nil {
 		return err
 	}
-	data, err := os.ReadFile(dst)
-	if err != nil || !bytes.Contains(data, []byte(appproxy.PackagesMetaKey)) {
-		return nil
+	tmpPath := tmp.Name()
+	tmp.Close()
+	defer os.Remove(tmpPath)
+	if _, err := copyShared(src, tmpPath, 0); err != nil {
+		return err
 	}
-	v, err := jsonord.Parse(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}))
-	if err != nil || v.Kind() != jsonord.Object {
-		return nil
+	data, err := os.ReadFile(tmpPath)
+	if err != nil {
+		return err
 	}
-	dropProxyPackages(v)
-	return os.WriteFile(dst, v.MarshalPython(), 0600)
+	if bytes.Contains(data, []byte(appproxy.PackagesMetaKey)) {
+		v, err := jsonord.Parse(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}))
+		if err != nil || v.Kind() != jsonord.Object {
+			return errMetadataWithheld
+		}
+		dropProxyPackages(v)
+		data = v.MarshalPython()
+		if bytes.Contains(data, []byte(appproxy.PackagesMetaKey)) {
+			return errMetadataWithheld
+		}
+	}
+	return os.WriteFile(dst, data, 0600)
 }
 
 func (opt CollectOptions) metadata(r *root.Root) (*jsonord.Value, error) {
