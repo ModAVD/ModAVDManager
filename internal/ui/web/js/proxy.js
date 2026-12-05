@@ -58,7 +58,7 @@ export function openProxy(i) {
   let v = null; // the setting as loaded / saved
   let apps = []; // the list being edited, in its order
   let extra = []; // every name listed or typed in this dialog: an unticked one stays, to tick again
-  let pkgs = null; // the guest's apps (GET packages), null until listed
+  let pkgs = null; // the guest's apps or the last saved snapshot (GET packages), null until listed
   let pkgErr = null;
   let pkgFor = ''; // started_at of the boot pkgs came from
   let stateSig = '';
@@ -70,7 +70,7 @@ export function openProxy(i) {
   const suggestBtn = btn('btn btn-secondary btn-sm', t('从系统代理读取'), () => suggest());
   const probeBtn = btn('btn btn-secondary btn-sm', t('检测'), () => probe());
   const list = h('div', { class: 'p-apps', role: 'group', 'aria-labelledby': 'p-apps-t' });
-  const listNote = h('p', { class: 'f-hint' });
+  const listNote = h('p', { class: 'f-hint', hidden: true });
   const add = h('input', { class: 'input p-mono', id: 'p-add', autocomplete: 'off', spellcheck: 'false', placeholder: t('包名，比如 com.example.game'), 'aria-label': t('手填包名') });
   const addErr = h('p', { class: 'f-err', role: 'alert', hidden: true });
   const count = h('p', { class: 'f-hint p-count' });
@@ -248,16 +248,25 @@ export function openProxy(i) {
   }
 
   // the guest's apps: once per boot, when it runs
-  async function loadPackages(inst) {
-    pkgFor = inst.started_at || 'on';
+  // A slow answer to an earlier call (the snapshot read at shutdown) must not overwrite a later one's.
+  let pkgSeq = 0;
+  async function loadPackages(inst, up) {
+    const seq = ++pkgSeq;
+    pkgFor = up ? (inst.started_at || 'on') : 'off';
     pkgErr = null;
-    setText(listNote, t('正在读实例里装的应用…'));
     try {
       const r = await api.get(`/api/instances/${i}/packages`);
+      if (seq !== pkgSeq) return;
       pkgs = r.packages;
     } catch (e) {
-      pkgErr = e;
-      pkgFor = '';
+      if (seq !== pkgSeq) return;
+      // An offline instance with no saved snapshot is not an error: the list just stays empty.
+      if (up || e.code !== 'busy') {
+        pkgErr = e;
+        pkgFor = '';
+      } else {
+        pkgs = null;
+      }
     }
     render();
   }
@@ -267,11 +276,10 @@ export function openProxy(i) {
     const inst = instance(i);
     if (!inst) { ctl.close(); return; }
     const up = inst.status === 'online';
-    if (up && pkgFor !== (inst.started_at || 'on') && !pkgErr) loadPackages(inst);
-    if (!up) { pkgs = null; pkgFor = ''; pkgErr = null; }
-    setText(listNote, pkgErr ? t('列不出实例里装的应用：{message}。可以手填包名。', { message: pkgErr.message })
-      : !up ? t('实例没开：开机后这里会列出装了哪些应用；现在可以手填包名。')
-        : pkgs ? t('打勾的应用走代理；「没装」的装上就生效。') : t('正在读实例里装的应用…'));
+    const wanted = up ? (inst.started_at || 'on') : 'off';
+    if (pkgFor !== wanted && !pkgErr) loadPackages(inst, up);
+    listNote.hidden = !pkgErr;
+    setText(listNote, pkgErr ? t('列不出实例里装的应用：{message}。可以手填包名。', { message: pkgErr.message }) : '');
     renderApps();
     const s = stateOf(v, inst);
     if (stateSig === s.tone + s.text) return; // a status region: changed text only

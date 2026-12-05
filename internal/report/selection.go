@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"modavd/internal/appproxy"
 	"modavd/internal/jsonord"
 	"modavd/internal/root"
 )
@@ -51,11 +52,43 @@ func (opt CollectOptions) selectionSummary(available []int) []string {
 	return []string{"已选实例：" + names(opt.Instances), "未选实例：" + names(omitted)}
 }
 
+// dropProxyPackages removes instances.<i>.appProxyPackages (the apps installed in the guest) from mas-avd.json.
+func dropProxyPackages(v *jsonord.Value) {
+	for _, key := range v.Obj().Keys() {
+		if !strings.EqualFold(key, "instances") {
+			continue
+		}
+		instances := v.Obj().Get(key).Obj()
+		for _, k := range instances.Keys() {
+			instances.Get(k).Obj().Delete(appproxy.PackagesMetaKey)
+		}
+	}
+}
+
+// copyMetadata copies mas-avd.json into a full report without the app lists. A file that does not parse is
+// copied as it is.
+func copyMetadata(src, dst string) error {
+	if _, err := copyShared(src, dst, 0); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(dst)
+	if err != nil || !bytes.Contains(data, []byte(appproxy.PackagesMetaKey)) {
+		return nil
+	}
+	v, err := jsonord.Parse(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}))
+	if err != nil || v.Kind() != jsonord.Object {
+		return nil
+	}
+	dropProxyPackages(v)
+	return os.WriteFile(dst, v.MarshalPython(), 0600)
+}
+
 func (opt CollectOptions) metadata(r *root.Root) (*jsonord.Value, error) {
 	v, err := r.ReadMetadata()
 	if err != nil || opt.Instances == nil {
 		return v, err
 	}
+	dropProxyPackages(v)
 	for _, key := range v.Obj().Keys() {
 		if !strings.EqualFold(key, "instances") {
 			continue

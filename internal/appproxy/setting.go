@@ -10,6 +10,10 @@ import (
 // MetaKey is the key of an instance's setting in mas-avd.json (instances.<i>.appProxy).
 const MetaKey = "appProxy"
 
+// PackagesMetaKey is the key of the app list the proxy dialog shows for an instance that is off
+// (instances.<i>.appProxyPackages). It is the user's installed apps: problem packs leave it out.
+const PackagesMetaKey = "appProxyPackages"
+
 // Setting is an instance's per-app proxy as modavd keeps it. Server is as the guest reaches the proxy, with its kind
 // (socks5://10.0.2.2:7890). Off keeps the address and the list for next time.
 type Setting struct {
