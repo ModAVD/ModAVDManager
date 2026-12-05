@@ -152,9 +152,10 @@ function makeCard(i) {
     h('div', { class: 'prog' }, h('div', { class: 'prog-row' }, h('span', { class: 'spin' }), c.progMsg), c.progBar),
     c.peek);
   c.title = h('h2', { class: 'card-title', id: `card-t-${i}` });
-  // The marks after the instance name are single-glyph blocks. The rule (the styles are in app.css, with the same text):
-  //  - A mark is an 18px square with exactly one capital letter (10px cap height, 4px above and 4px below at 1x) or one
-  //    12px icon in it. No words, no second letter; what it means goes in its title and aria-label.
+  // The marks after the instance name are single glyphs, with no box behind them. The rule (the styles are in app.css, with the same text):
+  //  - A mark is a 20px box with no background and no outline, with exactly one capital letter (15px, weight 600, 11px cap
+  //    height, 4.5px above and 4.5px below at 1x) or one 16px icon in it. Colour is --text-2 (--tf for the adb tag and a
+  //    proxy mark in tone-warn / tone-err), a hover makes it brighter. No words, no second letter; what it means goes in its title and aria-label.
   //  - Today: cat head = 按应用走代理, G = Google Play 商店, K = KernelSU,
   //    monitor with a slash = 无头 (headless).
   //  - Order: marks that are always there come first; marks that come and go with the run state come last, so one
@@ -166,13 +167,13 @@ function makeCard(i) {
   //    The status label shows only for the states in between and the failed ones (开机中, 关机中, 新建中,
   //    开机失败, 新建失败); for the other two it stays in the DOM for screen readers only (.pill-quiet). The list view
   //    always shows it (it has a status column). 诊断模式 is on the name's hover text in the card view.
-  //  - The card view is the title and one config line. A new state is another single-glyph block or a hover text, not a
+  //  - The card view is the title and one config line. A new state is another single glyph or a hover text, not a
   //    word and not a line; the label showing or not never changes the card's height.
   //  - There is no box under the card: nothing is added below the config line, so no state makes a card taller than
   //    another. The reason of a failure (开机失败, 新建失败) is the status label's hover text, and clicking the label
   //    opens 问题反馈 at that task; software rendering and a data disk that is nearly full are lines on the name's hover
   //    text, the first start's setup (about 1–2 minutes) is a line on the screen's hover text.
-  //  - The cat head (pmark) is a single-glyph block too: an icon-only button that opens the 按应用走代理 dialog. It is
+  //  - The cat head (pmark) is a single glyph too: an icon-only button that opens the 按应用走代理 dialog. It is
   //    the only mark that is clickable and the only one that can carry a state colour, and only when something is wrong:
   //    it looks like the other marks while the proxy works (tone ok) or has nothing to report yet (tone info), and takes
   //    tone-warn / tone-err when the guest says part of it does not work.
@@ -240,7 +241,6 @@ function updateCard(c, inst) {
   const name = label(inst);
   c.el.dataset.status = v.key;
   setText(c.title, name);
-  const id = [t('编号 {index}', { index: inst.index }), inst.name].filter(Boolean).join(' · ');
   // diagnostics mode: the list view writes it under the name; the card view has no such line and, while running, no
   // status label either, so it is a line on the name's hover text (and in the status name screen readers read)
   const diag = inst.diagnostics ? t('诊断模式') : '';
@@ -250,7 +250,7 @@ function updateCard(c, inst) {
   const ds = inst.data_space;
   const warnings = [inst.software_renderer && t('软件渲染：显卡驱动不可用，游戏会卡'),
     ds && ds.message && (ds.advice ? ds.message + comma() + ds.advice : ds.message)];
-  c.title.title = [id, ownTitle(inst) && name, diag, ...warnings].filter(Boolean).join('\n');
+  c.title.title = [ownTitle(inst) && name, diag, ...warnings].filter(Boolean).join('\n');
   const headless = inst.running && inst.window === false && v.key !== 'creating';
   c.hmark.hidden = !headless;
   c.sub.hidden = !diag;

@@ -558,25 +558,25 @@ test('clearing the boss key saves an empty one; a taken key on open is marked; n
 test('cards show diagnostics mode on the list line under the name, on the name\'s hover text and in the status name', async () => {
   const h = await settingsHarness();
   const plain = h.makeCard({ ...h.inst, diagnostics: false });
-  assert.equal(plain.title.title, '编号 3 · mas_3');
+  assert.equal(plain.title.title, '');
   assert.equal(plain.sub.textContent, '');
   assert.equal(plain.sub.hidden, true);
   assert.ok(!plain.pill.getAttribute('title'));
   assert.ok(!plain.pill.getAttribute('aria-label'));
   h.patchCard(plain, { ...h.inst, title: 'Arknights Daily Main Account', diagnostics: false });
-  assert.equal(plain.title.title, '编号 3 · mas_3\nArknights Daily Main Account');
+  assert.equal(plain.title.title, 'Arknights Daily Main Account');
   // the card view has no status label for running and shut down, so diagnostics mode is a line on the name's hover text
   h.patchCard(plain, { ...h.inst, title: 'Arknights Daily Main Account' });
-  assert.equal(plain.title.title, '编号 3 · mas_3\nArknights Daily Main Account\n诊断模式');
+  assert.equal(plain.title.title, 'Arknights Daily Main Account\n诊断模式');
   for (const status of ['online', 'offline']) {
     const inst = { ...h.inst, status, running: status === 'online' };
     h.patchCard(plain, inst);
-    assert.equal(plain.title.title, '编号 3 · mas_3\n诊断模式');
+    assert.equal(plain.title.title, '诊断模式');
     assert.equal(plain.sub.textContent, '诊断模式');
     assert.equal(plain.pill.getAttribute('title'), '诊断模式');
     assert.equal(plain.pill.getAttribute('aria-label'), `${plain.pillText.textContent} · 诊断模式`);
     h.patchCard(plain, { ...inst, diagnostics: undefined });
-    assert.equal(plain.title.title, '编号 3 · mas_3');
+    assert.equal(plain.title.title, '');
     assert.equal(plain.sub.hidden, true);
     assert.ok(!plain.pill.getAttribute('title'));
     assert.ok(!plain.pill.getAttribute('aria-label'));
@@ -760,15 +760,15 @@ test('no state puts a box under the card', async () => {
 test('software rendering and a nearly full disk are lines on the name hover text', async () => {
   const h = await settingsHarness({ diagnostics: false });
   const name = inst => h.makeCard(inst).title.title;
-  assert.equal(name({ ...h.inst }), '编号 3 · mas_3');
-  assert.equal(name({ ...h.inst, software_renderer: true }), '编号 3 · mas_3\n软件渲染：显卡驱动不可用，游戏会卡');
-  assert.equal(name({ ...h.inst, data_space: lowDisk }), '编号 3 · mas_3\n数据盘只剩 1.8 GB（共 47.0 GB），改成自动扩盘：modavd set 3 --data-gb auto');
+  assert.equal(name({ ...h.inst }), '');
+  assert.equal(name({ ...h.inst, software_renderer: true }), '软件渲染：显卡驱动不可用，游戏会卡');
+  assert.equal(name({ ...h.inst, data_space: lowDisk }), '数据盘只剩 1.8 GB（共 47.0 GB），改成自动扩盘：modavd set 3 --data-gb auto');
   // a data_space without a message (the disk is fine) adds nothing; one without advice is the message alone
-  assert.equal(name({ ...h.inst, data_space: { state: '', message: '', advice: '' } }), '编号 3 · mas_3');
-  assert.equal(name({ ...h.inst, data_space: { state: 'host_low', message: '宿主盘只剩 12.0 GB', advice: '' } }), '编号 3 · mas_3\n宿主盘只剩 12.0 GB');
+  assert.equal(name({ ...h.inst, data_space: { state: '', message: '', advice: '' } }), '');
+  assert.equal(name({ ...h.inst, data_space: { state: 'host_low', message: '宿主盘只剩 12.0 GB', advice: '' } }), '宿主盘只剩 12.0 GB');
   // one line each, after the diagnostics line
   assert.equal(name({ ...h.inst, title: '星铁', diagnostics: true, software_renderer: true, data_space: lowDisk }),
-    '编号 3 · mas_3\n星铁\n诊断模式\n软件渲染：显卡驱动不可用，游戏会卡\n数据盘只剩 1.8 GB（共 47.0 GB），改成自动扩盘：modavd set 3 --data-gb auto');
+    '星铁\n诊断模式\n软件渲染：显卡驱动不可用，游戏会卡\n数据盘只剩 1.8 GB（共 47.0 GB），改成自动扩盘：modavd set 3 --data-gb auto');
   const c = h.makeCard({ ...h.inst, software_renderer: true, data_space: lowDisk });
   assert.equal(c.pill.getAttribute('aria-label'), null, 'the status name for screen readers does not carry them');
 });
@@ -882,8 +882,10 @@ test('the stylesheet hides the quiet status label for the card view only and kee
   assert.doesNotMatch(css, /pill-quiet[^{]*\{[^}]*display: none/);
   assert.match(rule('.grid:not(.is-list) .card-head'), /min-height: 23px/);
   assert.match(rule('.grid:not(.is-list) .card-tline .card-title'), /flex: 1/);
-  assert.doesNotMatch(rule('.pmark'), /var\(--tb\)/, 'plain by default');
-  assert.match(rule('.pmark.tone-warn, .pmark.tone-err'), /background: var\(--tb\); color: var\(--tf\)/);
+  assert.doesNotMatch(rule('.pmark, .smark, .kmark, .hmark'), /var\(--(tb|sunken)\)/, 'no box behind a mark');
+  assert.doesNotMatch(rule('.pmark.tone-warn, .pmark.tone-err'), /background/, 'the state colour is the icon only');
+  assert.doesNotMatch(rule('.adb-tag'), /var\(--tb\)/);
+  assert.match(rule('.pmark.tone-warn, .pmark.tone-err'), /color: var\(--tf\)/);
   // no box under the card in either view: no styles for it, and the list row is one grid row
   assert.doesNotMatch(css, /\.notes\b|\.note \{|\.note-main|\.note-text|\.note-adv|\.note-links|\.is-list \.note\b/);
   assert.match(rule('.is-list .card'), /grid-template-areas: "pill title cfg adb power view more";/);
