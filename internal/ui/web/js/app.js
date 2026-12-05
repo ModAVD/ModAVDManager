@@ -76,6 +76,12 @@ if (!themeParam) {
 // before the locale is read
 
 // ---- wiring
+// the focus ring is for the keyboard only (html.kbd): WebView2 focuses a dialog's first control on open and gives the focus
+// back on close, which looked like an error frame to a mouse user. Tab, the arrows, Enter, Space and Escape turn it on, a pointer turns it off.
+const NAV_KEYS = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'Enter', ' ', 'Escape']);
+addEventListener('keydown', (e) => { if (NAV_KEYS.has(e.key)) document.documentElement.classList.add('kbd'); }, true);
+addEventListener('pointerdown', () => document.documentElement.classList.remove('kbd'), true);
+
 initUI();
 initGrid($('grid'));
 // ---- 卡片 / 列表 (?view= for screenshots, not remembered)

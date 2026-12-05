@@ -897,7 +897,7 @@ function shade(hex, amt) {
   return `rgb(${c(n >> 16)},${c((n >> 8) & 255)},${c(n & 255)})`;
 }
 
-async function screenshot(inst) {
+async function screenshot(inst, format) {
   if (!canvas) { canvas = document.createElement('canvas'); canvas.width = 1280; canvas.height = 720; }
   const g = canvas.getContext('2d');
   const t = now() / 1000;
@@ -916,11 +916,19 @@ async function screenshot(inst) {
     g.strokeStyle = 'rgba(253,239,220,.9)'; g.lineWidth = 4;
     g.beginPath(); g.arc(tap.x, tap.y, 26 + (now() - tap.t) / 30, 0, 7); g.stroke();
   }
+  const headers = { 'Cache-Control': 'no-store' };
+  if (format === 'rgba') {
+    const { width, height } = canvas;
+    return new Response(g.getImageData(0, 0, width, height).data, { headers: {
+      ...headers, 'Content-Type': 'application/octet-stream', 'X-Shot-Width': width,
+      'X-Shot-Height': height, 'X-Shot-Stride': width * 4, 'X-Shot-Rotation': 0,
+    } });
+  }
   // toDataURL encodes on this thread: headless --virtual-time-budget does not wait for toBlob's encoder thread.
   const b64 = atob(canvas.toDataURL('image/png').split(',')[1]);
   const bytes = new Uint8Array(b64.length);
   for (let k = 0; k < b64.length; k++) bytes[k] = b64.charCodeAt(k);
-  return new Blob([bytes], { type: 'image/png' });
+  return new Response(bytes, { headers: { ...headers, 'Content-Type': 'image/png' } });
 }
 
 // ---- HTTP ------------------------------------------------------------------------------------------------------------
@@ -971,7 +979,7 @@ async function handle(url, init) {
   const p = url.pathname;
   let body = {};
   if (typeof init.body === 'string') { try { body = JSON.parse(init.body); } catch { return errResp('usage', '请求体不是 JSON'); } }
-  await sleep(p.endsWith('/screenshot') ? 40 : 80 + Math.random() * 120);
+  await sleep(p.endsWith('/screenshot') ? 8 : 80 + Math.random() * 120);
 
   if (p === '/api/locale') { // the page's language: the mock stays Chinese (messages {}); a PUT is remembered and echoed
     if (method === 'PUT' && ['auto', 'zh-CN', 'en'].includes(body.preference)) db.localePreference = body.preference;
@@ -1272,9 +1280,8 @@ async function handle(url, init) {
   if (act === 'screenshot') {
     window.__mockShots[i] = (window.__mockShots[i] || 0) + 1;
     if (inst.status !== 'online') return errResp('busy', `ModAVD 实例 ${i} 没有开机`);
-    if (db.shotfail) return errResp('internal', '截图失败：adb exec-out screencap 退出码 1', '');
-    const blob = await screenshot(inst);
-    return new Response(blob, { status: 200, headers: { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' } });
+    if (db.shotfail || !inst.screencap.shm_ready) return errResp('internal', '取不到画面', '');
+    return screenshot(inst, url.searchParams.get('format'));
   }
   if (act === 'proxy' && method === 'GET') return json(proxyView(inst));
   if (act === 'proxy' && method === 'PUT') {

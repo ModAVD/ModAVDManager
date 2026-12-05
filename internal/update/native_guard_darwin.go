@@ -90,10 +90,16 @@ func (u *Updater) nativeProcessesUsing(programs bool) ([]processUse, error) {
 			}
 			continue
 		}
-		image = key(image)
 		for _, prefix := range prefixes {
-			if strings.HasPrefix(image, prefix) && p.Alive() {
-				uses = append(uses, processUse{PID: p.PID, Name: p.Name})
+			if strings.HasPrefix(key(image), prefix) && p.Alive() {
+				use := processUse{PID: p.PID, Name: p.Name, proc: p}
+				// This root's MCP server is stopped by the swap (stopMCPServers), not refused.
+				if programs && !p.StartedAt().IsZero() {
+					if args, err := p.CommandLine(); err == nil {
+						use.MCP = u.mcpServer(image, args)
+					}
+				}
+				uses = append(uses, use)
 				break
 			}
 		}
@@ -103,7 +109,9 @@ func (u *Updater) nativeProcessesUsing(programs bool) ([]processUse, error) {
 
 // Exclude managed starts through every rename and recovery. macOS allows an
 // executing inode to be renamed; this is advisory exclusion plus a final full
-// process check, not the mandatory Windows PE image-lock mechanism.
+// process check, not the mandatory Windows PE image-lock mechanism. Both checks
+// stop this root's MCP servers (ensureNotInUse), the second one those started
+// again while the locks were being taken.
 func (u *Updater) lockNativeSwap(verb string) (func(), error) {
 	if err := u.ensureNotInUse(verb); err != nil {
 		return nil, err

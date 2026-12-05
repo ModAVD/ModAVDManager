@@ -460,7 +460,7 @@ func init() {
 				"--cdk-dpapi 是用 Windows DPAPI 加密好的 CDK 的 base64，解不开或格式不对是 invalid_argument，CDK 不进日志和输出。" +
 				"不自动联网，只做给出的那一步：" +
 				"status（默认）只看本地；check 查最新版本；prepare 下载、按清单核对、暂存好，实例开着也行；" +
-				"install 需要时先 prepare，再换上 sdk\\emulator 和包里的其他文件，要先关掉所有实例、管理器（包括托盘里的）和 MCP 客户端；" +
+				"install 需要时先 prepare，再换上 sdk\\emulator 和包里的其他文件，要先关掉所有实例和管理器（包括托盘里的），这个根目录开着的 MCP 服务由它自己关掉；" +
 				"recover 补完或退回上次没做完的换上。和 AUTO-MAS 用同一个 .update 目录，能接着对方没做完的做。" +
 				"--automas-version 是调用方 AUTO-MAS 的版本，新版要求更高的 AUTO-MAS 时不装。" +
 				"--after-pid、--reopen、--reopen-arg、--handoff-id 是管理器「设置」里点「更新」时用的：管理器下载核对好、关掉实例后启动这条命令并退出，" +
@@ -2074,9 +2074,12 @@ func runMCP(c *cmdCtx) (any, error) {
 		c.log.Infof("MCP 服务已就绪，根目录 %s", r.Dir)
 	}
 	var mu sync.Mutex
+	// An update of the root this program belongs to asks the server to exit (ModAVD/ModAVD#461).
+	exe, _ := os.Executable()
 	opt := mcp.Options{
 		Version: buildinfo.Version,
 		Log:     c.log,
+		Exit:    update.WatchMCPExit(c.ctx, exe),
 		NewManager: func(log *logx.Logger) (*emu.Manager, error) {
 			mu.Lock()
 			defer mu.Unlock()
