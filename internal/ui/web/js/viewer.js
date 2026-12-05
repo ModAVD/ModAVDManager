@@ -45,7 +45,9 @@ export function openViewer(i) {
   let alive = true;
   let url = null;
   let state = '';
-  let timer, pending, frameID = '', fail = 0;
+  // due: when the current live poll was meant to start. Pacing from it rather than from when the
+  // frame finished keeps the target rate even when the OS rounds each timer up to its tick.
+  let timer, pending, frameID = '', fail = 0, due = 0;
   // s: live | wait | off | boot | error
   const setState = (s, text = '', sub = '') => {
     const blocked = s === 'off' && rootBlocked();
@@ -79,6 +81,7 @@ export function openViewer(i) {
     if (!cur) { setState('off', t('这台实例已经不在了')); return; }
     if (cur.status === 'starting' || S.pending[i] === 'start') {
       frameID = '';
+      due = 0;
       setState('boot', t('正在开机，开好后这里会显示画面'));
       boot.update(cur);
       schedule(500);
@@ -86,6 +89,7 @@ export function openViewer(i) {
     }
     if (cur.status !== 'online') {
       frameID = '';
+      due = 0;
       setState('off', OFF, t('开机后这里会显示实时画面'));
       schedule(500);
       return;
@@ -131,11 +135,20 @@ export function openViewer(i) {
       }
     } finally {
       if (u) URL.revokeObjectURL(u);
-      let wait = liveFrames ? 1000 / Number(fps.value) : document.hasFocus() ? 500 : 2000;
-      if (fail) wait = Math.min(10000, 500 * 2 ** fail);
-      if (pending.signal.aborted) wait = 0;
+      const now = performance.now();
+      let wait;
+      if (pending.signal.aborted || fail) {
+        due = 0;
+        wait = pending.signal.aborted ? 0 : Math.min(10000, 500 * 2 ** fail) - (now - t0);
+      } else if (liveFrames) {
+        // A frame that ran past its slot starts the next one now instead of bursting to catch up.
+        due = Math.max((due || t0) + 1000 / Number(fps.value), now);
+        wait = due - now;
+      } else {
+        wait = (document.hasFocus() ? 500 : 2000) - (now - t0);
+      }
       pending = null;
-      schedule(Math.max(0, wait - (performance.now() - t0)));
+      schedule(Math.max(0, wait));
     }
   }
   const onVisibility = () => {

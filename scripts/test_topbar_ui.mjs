@@ -775,7 +775,7 @@ test('the live viewer draws raw pixels, skips 204s, pauses when hidden and cance
   const requests = [];
   const callbacks = [];
   const draws = [];
-  let nextTimer = 0, dialog;
+  let nextTimer = 0, dialog, clock = 0;
   const visible = { index: 3, status: 'online', title: 'Test' };
   const { mod } = await load('viewer.js', {
     'api.js': { api: { get: (path, { signal }) => new Promise((resolve, reject) => {
@@ -785,6 +785,7 @@ test('the live viewer draws raw pixels, skips 204s, pauses when hidden and cance
     'i18n.js': { t: text => text },
     'dom.js': { ...dom, h(tag, props, ...kids) {
       const el = h(tag, props, ...kids);
+      if (tag === 'input') el.value = props.value; // the target-fps slider, as a browser reflects it
       if (tag === 'canvas') el.getContext = () => ({
         putImageData: image => draws.push(['pixels', [...image.data]]),
         setTransform: (...args) => draws.push(['transform', ...args]),
@@ -802,17 +803,18 @@ test('the live viewer draws raw pixels, skips 204s, pauses when hidden and cance
     'bootview.js': { createBootScreen: () => ({ el: h('div'), update: noop }) },
     'panels.js': { openComponents: noop },
   }, {
-    document, AbortController, AbortSignal, performance: { now: () => 0 },
-    setTimeout: fn => { timers.set(++nextTimer, fn); return nextTimer; },
+    document, AbortController, AbortSignal, performance: { now: () => clock },
+    setTimeout: (fn, ms) => { timers.set(++nextTimer, { fn, ms }); return nextTimer; },
     clearTimeout: id => timers.delete(id),
     ImageData: class { constructor(data) { this.data = data; } },
   });
   const tick = () => {
     assert.equal(timers.size, 1);
-    const [id, fn] = [...timers][0];
+    const [id, { fn }] = [...timers][0];
     timers.delete(id);
     return fn();
   };
+  const nextDelay = () => [...timers.values()][0].ms;
   mod.openViewer(3);
   let polling = tick();
   assert.match(requests[0].path, /\?format=rgba&after=$/);
@@ -821,14 +823,20 @@ test('the live viewer draws raw pixels, skips 204s, pauses when hidden and cance
     arrayBuffer: async () => Uint8Array.of(1, 2, 3, 0, 4, 5, 6, 0, 9, 9, 9, 9).buffer,
     headers: new Headers({ 'X-Shot-Frame': 'frame-1', 'X-Shot-Width': '2', 'X-Shot-Height': '1',
       'X-Shot-Stride': '12', 'X-Shot-Rotation': '90' }) });
+  clock = 10;
   await polling;
+  // Default 15 fps: the next poll is due 66.7 ms after this one started, not after it finished.
+  assert.ok(Math.abs(nextDelay() - (1000 / 15 - 10)) < 1e-9);
   const canvas = all(dialog.body).find(el => el.tagName === 'CANVAS');
   assert.deepEqual([canvas.width, canvas.height], [1, 2]);
   assert.deepEqual(draws, [['pixels', [1, 2, 3, 255, 4, 5, 6, 255]], ['transform', 0, -1, 1, 0, 0, 2], ['draw']]);
+  clock = 78; // the timer fired late, as Windows rounds longer timers up to its 15.6 ms tick
   polling = tick();
   assert.match(requests.at(-1).path, /\?format=rgba&after=frame-1$/);
+  clock = 80;
   requests.at(-1).resolve({ status: 204 });
   await polling;
+  assert.ok(Math.abs(nextDelay() - (2000 / 15 - 80)) < 1e-9, 'a late timer must not push back the next frame');
   assert.equal(draws.length, 3, '204 must keep the canvas as it was');
   assert.equal(all(dialog.tools).some(el => el.classList.contains('viewer-status')), false);
 
