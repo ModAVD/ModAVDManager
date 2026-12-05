@@ -22,6 +22,9 @@ import (
 //     before them is dropped without a word, and gsm.sim.state is READY until then (LOADED afterwards);
 //   - dumpsys netpolicy prints the inferred carrier policy, its warning and limit off once both thresholds are -2
 //     (always the stock ones with policy.stuck), plus the line in user.policy when there is one;
+//   - device_config put / get keep dc.<namespace>.<key> (put does nothing when dc.fail exists, and every put is
+//     logged in dc.puts); get prints null for a key that was never set, like the guest;
+//   - cmd safety_center clear-data logs the call (fails when clear.fail exists);
 //   - getprop gsm.sim.state prints the file sim.state when there is one (a SIM that never loads);
 //   - sleep logs the call and moves the fake clock date +%s prints one second on.
 type qnGuest struct {
@@ -79,6 +82,9 @@ func newQNGuest(t *testing.T) *qnGuest {
 	young || { [ -e "$Q/cc.$4" ] && v=$(cat "$Q/cc.$4"); }
 	echo $(( $(cat "$Q/gets" 2>/dev/null || echo 0) + 1 )) > "$Q/gets"
 	printf '%-70s %-15s %s\n' "$4" "$type" "$v"; exit 0 ;;
+"safety_center clear-data ")
+	[ -e "$Q/clear.fail" ] && exit 1
+	echo clear >> "$Q/clear.log"; echo "Clearing all data…"; exit 0 ;;
 esac
 echo "cmd: unexpected $*" >> "$Q/errors"; exit 255`)
 	stub("dumpsys", `[ "$1" = netpolicy ] || exit 1
@@ -90,6 +96,11 @@ echo "Metered ifaces: {eth0}"
 echo '`+qnStockPolicy+`' | sed "s/%W/$w/; s/%L/$l/"
 [ -e "$Q/user.policy" ] && cat "$Q/user.policy"
 exit 0`)
+	stub("device_config", `case "$1" in
+put) echo "$2 $3 $4" >> "$Q/dc.puts"; [ -e "$Q/dc.fail" ] && exit 1; printf '%s\n' "$4" > "$Q/dc.$2.$3" ;;
+get) cat "$Q/dc.$2.$3" 2>/dev/null || echo null ;;
+*) exit 1 ;;
+esac`)
 	stub("getprop", `[ "$1" = gsm.sim.state ] || exit 1
 [ -e "$Q/sim.state" ] && { cat "$Q/sim.state"; exit 0; }
 if young; then echo READY; else echo LOADED; fi`)
@@ -130,7 +141,7 @@ func (g *qnGuest) read(name string) string {
 // side (ModAVD/ModAVD#403); the limit is for a run that does not end, not for a slow one.
 const qnRunTimeout = 3 * time.Minute
 
-// run runs the script (with the parts to do, none = data) and returns its output and exit code; the stubs must have
+// run runs the script (with the parts to do, none = both) and returns its output and exit code; the stubs must have
 // seen no unexpected call.
 func (g *qnGuest) run(parts ...string) (string, int) {
 	g.t.Helper()
@@ -161,8 +172,9 @@ func lastLine(out string) string {
 	return lines[len(lines)-1]
 }
 
-// A stock instance: the three carrier config overrides are written persistently and the policy follows. A second run
-// (a retry) sets them again and ends the same way.
+// A stock instance: the three carrier config overrides are written persistently, the policy follows, the Safety
+// Center's notifications are off and its posted one is withdrawn. A second run (a retry, or the next boot) does the
+// carrier config again and finds the flag off already: nothing written to it, no clear-data.
 func TestQuietNotifsStock(t *testing.T) {
 	g := newQNGuest(t)
 	for run := 1; run <= 2; run++ {
@@ -171,9 +183,10 @@ func TestQuietNotifsStock(t *testing.T) {
 			t.Fatalf("run %d: exit %d\n%s", run, code, out)
 		}
 		for key, want := range map[string]string{
-			"cc.data_warning_threshold_bytes_long": "-2",
-			"cc.data_limit_threshold_bytes_long":   "-2",
-			"cc.data_rapid_notification_bool":      "false",
+			"cc.data_warning_threshold_bytes_long":           "-2",
+			"cc.data_limit_threshold_bytes_long":             "-2",
+			"cc.data_rapid_notification_bool":                "false",
+			"dc.privacy.safety_center_notifications_enabled": "false",
 		} {
 			if got := g.read(key); got != want {
 				t.Errorf("run %d: %s = %q, want %q", run, key, got, want)
@@ -181,6 +194,19 @@ func TestQuietNotifsStock(t *testing.T) {
 		}
 		if !strings.Contains(out, "policy: no data warning or limit") {
 			t.Errorf("run %d: no policy line\n%s", run, out)
+		}
+		if got := strings.Count(g.read("clear.log"), "clear"); got != 1 {
+			t.Errorf("run %d: clear-data ran %d times, want once (the first run turned the flag off)", run, got)
+		}
+		if got := strings.Count(g.read("dc.puts"), "\n") + 1; g.read("dc.puts") == "" || got != 1 {
+			t.Errorf("run %d: the flag was written %q, want one put in all", run, g.read("dc.puts"))
+		}
+		wantSafety := "safety_center: notifications off (was unset)"
+		if run == 2 {
+			wantSafety = "safety_center: already off"
+		}
+		if !strings.Contains(out, wantSafety+"\n") {
+			t.Errorf("run %d: no %q in\n%s", run, wantSafety, out)
 		}
 	}
 	if g.read("sleeps") != "" {
@@ -209,6 +235,10 @@ func TestQuietNotifsPolicyStuck(t *testing.T) {
 	}
 	if got := strings.Count(g.read("sleeps"), "s"); got != 3 {
 		t.Errorf("slept %d times, want 3", got)
+	}
+	// the Safety Center part is still done
+	if g.read("dc.privacy.safety_center_notifications_enabled") != "false" {
+		t.Error("safety center not done after a policy failure")
 	}
 }
 
@@ -296,9 +326,9 @@ func TestQuietNotifsNeverUp(t *testing.T) {
 	if got := g.read("gets"); got != "9" {
 		t.Errorf("get-value ran %s times, want 9 (3 rounds of 3)", got)
 	}
-	// nothing was stored by the dropped set-values
-	if g.read("cc.data_warning_threshold_bytes_long") != "" {
-		t.Error("dropped set-value stored")
+	// nothing was stored by the dropped set-values, the Safety Center part is still done
+	if g.read("cc.data_warning_threshold_bytes_long") != "" || g.read("dc.privacy.safety_center_notifications_enabled") != "false" {
+		t.Error("dropped set-value stored, or the Safety Center part not done")
 	}
 }
 
@@ -343,6 +373,10 @@ func TestQuietNotifsSimStillChanging(t *testing.T) {
 			}
 			if got := strings.Count(g.read("sleeps"), "s"); got != 3 {
 				t.Errorf("slept %d times, want 3 (the whole wait)", got)
+			}
+			// the Safety Center part does not depend on it
+			if !strings.Contains(out, "part safety: ok\n") {
+				t.Errorf("safety part not done\n%s", out)
 			}
 		})
 	}
@@ -458,23 +492,131 @@ func TestQuietNotifsWaitsFromEnvironment(t *testing.T) {
 	})
 }
 
-// The script's argument is the part to do (the manager asks for "data"), and none means data: it says "part data: ok"
-// when done.
+// The parts are the script's arguments (the manager asks for the ones an instance has not had): data is the carrier
+// config and the policy, safety the Safety Center flag; each says "part <name>: ok" when it is done.
 func TestQuietNotifsParts(t *testing.T) {
-	for _, args := range [][]string{nil, {"data"}} {
+	const dc = "dc.privacy.safety_center_notifications_enabled"
+	t.Run("data only", func(t *testing.T) {
 		g := newQNGuest(t)
-		out, code := g.run(args...)
-		if code != 0 || lastLine(out) != "result: ok" || !strings.Contains(out, "part data: ok\n") ||
-			strings.Contains(out, "safety") {
-			t.Fatalf("args %q: exit %d\n%s", args, code, out)
+		out, code := g.run("data")
+		if code != 0 || lastLine(out) != "result: ok" || !strings.Contains(out, "part data: ok") ||
+			strings.Contains(out, "safety") || g.read(dc) != "" || g.read("clear.log") != "" {
+			t.Fatalf("exit %d, flag %q\n%s", code, g.read(dc), out)
 		}
 		if g.read("cc.data_warning_threshold_bytes_long") != "-2" {
-			t.Errorf("args %q: carrier config not set", args)
+			t.Error("carrier config not set")
 		}
-	}
-	// a part the script does not know is not run: nothing is set, and it has nothing to fail
-	g := newQNGuest(t)
-	if out, code := g.run("other"); code != 0 || strings.Contains(out, "part data") || g.read("gets") != "" {
-		t.Errorf("exit %d, gets %q\n%s", code, g.read("gets"), out)
-	}
+	})
+	t.Run("safety only", func(t *testing.T) {
+		g := newQNGuest(t)
+		out, code := g.run("safety")
+		if code != 0 || lastLine(out) != "result: ok" || !strings.Contains(out, "part safety: ok") ||
+			strings.Contains(out, "part data") || strings.Contains(out, "cc") || g.read(dc) != "false" {
+			t.Fatalf("exit %d, flag %q\n%s", code, g.read(dc), out)
+		}
+		if g.read("cc.data_warning_threshold_bytes_long") != "" || g.read("gets") != "" {
+			t.Error("carrier config touched")
+		}
+	})
+	t.Run("both", func(t *testing.T) {
+		for _, args := range [][]string{nil, {"data", "safety"}} {
+			g := newQNGuest(t)
+			out, code := g.run(args...)
+			if code != 0 || !strings.Contains(out, "part data: ok") || !strings.Contains(out, "part safety: ok") ||
+				strings.Index(out, "part data: ok") > strings.Index(out, "part safety: ok") || g.read(dc) != "false" {
+				t.Fatalf("args %q: exit %d\n%s", args, code, out)
+			}
+		}
+	})
+	// one part failing does not take the other with it, and each says how it went
+	t.Run("one fails", func(t *testing.T) {
+		g := newQNGuest(t)
+		g.touch("dc.fail", "")
+		out, code := g.run()
+		if code != 1 || lastLine(out) != "result: failed" || !strings.Contains(out, "part data: ok") ||
+			!strings.Contains(out, "part safety: failed") {
+			t.Fatalf("exit %d\n%s", code, out)
+		}
+		g = newQNGuest(t)
+		g.touch("cc.fail", "")
+		out, code = g.run()
+		if code != 1 || !strings.Contains(out, "part data: failed") || !strings.Contains(out, "part safety: ok") {
+			t.Fatalf("exit %d\n%s", code, out)
+		}
+	})
+}
+
+// The Safety Center part is meant for every boot (Google services put the flag back at times of their own): it reads
+// the flag first and writes nothing when it is off already.
+func TestQuietNotifsSafetyCenterEveryBoot(t *testing.T) {
+	const dc = "dc.privacy.safety_center_notifications_enabled"
+	t.Run("already off", func(t *testing.T) {
+		g := newQNGuest(t)
+		g.touch(dc, "false\n")
+		out, code := g.run("safety")
+		if code != 0 || lastLine(out) != "result: ok" || !strings.Contains(out, "safety_center: already off\n") ||
+			!strings.Contains(out, "part safety: ok\n") || strings.Contains(out, "notifications off") {
+			t.Fatalf("exit %d\n%s", code, out)
+		}
+		if g.read("dc.puts") != "" || g.read("clear.log") != "" || g.read(dc) != "false" {
+			t.Errorf("already off, yet puts %q, clear-data %q, flag %q", g.read("dc.puts"), g.read("clear.log"), g.read(dc))
+		}
+	})
+	t.Run("put back to true", func(t *testing.T) {
+		g := newQNGuest(t)
+		g.touch(dc, "true\n")
+		out, code := g.run("safety")
+		if code != 0 || lastLine(out) != "result: ok" || !strings.Contains(out, "safety_center: notifications off (was true)\n") ||
+			!strings.Contains(out, "part safety: ok\n") {
+			t.Fatalf("exit %d\n%s", code, out)
+		}
+		if g.read(dc) != "false" || strings.Count(g.read("clear.log"), "clear") != 1 ||
+			g.read("dc.puts") != "privacy safety_center_notifications_enabled false" {
+			t.Errorf("flag %q, clear-data %q, puts %q", g.read(dc), g.read("clear.log"), g.read("dc.puts"))
+		}
+		// and the next boot has nothing to do
+		out, code = g.run("safety")
+		if code != 0 || !strings.Contains(out, "safety_center: already off\n") || strings.Count(g.read("clear.log"), "clear") != 1 ||
+			strings.Count(g.read("dc.puts"), "\n") != 0 {
+			t.Fatalf("second run: exit %d, clear-data %q, puts %q\n%s", code, g.read("clear.log"), g.read("dc.puts"), out)
+		}
+	})
+	t.Run("never set", func(t *testing.T) {
+		g := newQNGuest(t)
+		out, code := g.run("safety")
+		if code != 0 || !strings.Contains(out, "safety_center: notifications off (was unset)\n") || g.read(dc) != "false" {
+			t.Fatalf("exit %d, flag %q\n%s", code, g.read(dc), out)
+		}
+	})
+	t.Run("not false after the put", func(t *testing.T) {
+		g := newQNGuest(t)
+		g.touch(dc, "true\n")
+		g.touch("dc.fail", "")
+		out, code := g.run("safety")
+		if code != 1 || lastLine(out) != "result: failed" || !strings.Contains(out, "safety_center failed: notifications_enabled=true\n") ||
+			!strings.Contains(out, "part safety: failed\n") || strings.Contains(out, "notifications off") || g.read("clear.log") != "" {
+			t.Fatalf("exit %d, clear-data %q\n%s", code, g.read("clear.log"), out)
+		}
+	})
+}
+
+func TestQuietNotifsSafetyCenter(t *testing.T) {
+	t.Run("flag not set", func(t *testing.T) {
+		g := newQNGuest(t)
+		g.touch("dc.fail", "")
+		out, code := g.run()
+		if code != 1 || lastLine(out) != "result: failed" ||
+			!strings.Contains(out, "safety_center failed: notifications_enabled=null") || g.read("clear.log") != "" {
+			t.Fatalf("exit %d, clear %q\n%s", code, g.read("clear.log"), out)
+		}
+	})
+	// clear-data only withdraws a notification already shown: its failure is reported, not a failure
+	t.Run("clear-data fails", func(t *testing.T) {
+		g := newQNGuest(t)
+		g.touch("clear.fail", "")
+		out, code := g.run()
+		if code != 0 || lastLine(out) != "result: ok" || !strings.Contains(out, "clear-data failed") {
+			t.Fatalf("exit %d\n%s", code, out)
+		}
+	})
 }

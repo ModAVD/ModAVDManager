@@ -1,16 +1,18 @@
 #!/system/bin/sh
-# modavd-quietnotifs.sh [data] - the system's own data warning and data limit
-# off; apps' notifications stay. Run as root (adb shell su 0 sh ... [parts]).
-# modavd runs "data" once per instance (ModAVD/ModAVD#359); with no argument it
-# runs too.
+# modavd-quietnotifs.sh [data] [safety] - the system's own data usage and Safety
+# Center notifications off; apps' notifications stay. Run as root (adb shell su 0
+# sh ... [parts]). modavd runs "data" once per instance and "safety" at every
+# boot (ModAVD/ModAVD#359); with no argument both parts run.
 #
 # Why: bulk traffic goes over eth0 (mas-wifi-fastpath.sh), which Android counts
 # as mobile data. A game download soon passes the default warning (2 GiB), and
 # the system posts "Data warning: You've used ... of data" (pkg android, channel
 # NETWORK_ALERTS) again every billing cycle; a data limit, were there one, would
-# cut mobile data and send the traffic over the slow Wi-Fi.
+# cut mobile data and send the traffic over the slow Wi-Fi. The Safety Center's
+# recommendations ("Set a screen lock", channel safety_center_recommendation)
+# mean nothing on an emulator either.
 #
-# What it does (measured 12-01 on 0.44.1, it survives a reboot):
+# What it does (measured 12-01 on 0.44.1, both survive a reboot):
 #
 # data - carrier config, persistent override (-p): data warning and data limit
 #     -2 (DATA_CYCLE_THRESHOLD_DISABLED; -1 would be the system default) and
@@ -38,9 +40,28 @@
 #     set before it did are lost), so that is a failure ("cc failed: sim=...
 #     (want LOADED)") and the next boot tries again.
 #
-# Prints one line per item, "part data: ok" / "part data: failed" for every part
-# it ran, and last "result: ok" (every part ran as asked; exit 0) or
-# "result: failed" (exit 1).
+# safety - device_config privacy safety_center_notifications_enabled false: the
+#     Safety Center posts no more notifications (it keeps working otherwise).
+#     It reads the flag first: already false, nothing is written; otherwise it
+#     sets false, reads it back and says what it was ("notifications off (was
+#     true)", "(was unset)"). A notification the Safety Center has posted
+#     already stays; `cmd safety_center clear-data` withdraws it (its stored
+#     issue state is rebuilt at the next refresh), and runs only when the flag
+#     was changed. A failed clear-data is reported, not a failure.
+#     Meant to run at every boot, not once: Google Play services
+#     (com.google.android.gms, its configuration sync) rewrites the privacy
+#     group of device_config from the server at times of its own - on a new
+#     instance's first boot it put the flag back to true 17 s after it was set
+#     (12-02). This image has no way to pin the flag against that: device_config
+#     has no override / clear_override / list_local_overrides (Android 14 here:
+#     only get, put, delete, list, reset and set_sync_disabled_for_tests). The
+#     flag has no user interface (only adb changes it), so there is no choice of
+#     the user's to overwrite; a flag that was put back is turned off again at
+#     the next boot, and until then a notification may show.
+#
+# Prints one line per item, "part data: ok" / "part data: failed" (same for
+# safety) for every part it ran, and last "result: ok" (every part ran as asked;
+# exit 0) or "result: failed" (exit 1).
 #
 # MODAVD_QUIET_CC_WAIT (seconds, default 12): how long the carrier config may
 # take to accept the overrides after the boot.
@@ -48,7 +69,7 @@
 # Anything but a number of up to four digits is the default.
 
 parts="$*"
-[ -n "$parts" ] || parts="data"
+[ -n "$parts" ] || parts="data safety"
 want() {
 	case " $parts " in
 	*" $1 "*) return 0 ;;
@@ -172,6 +193,31 @@ if want data; then
 	else
 		echo "part data: failed"
 		fail=1
+	fi
+fi
+
+if want safety; then
+	was=$(device_config get privacy safety_center_notifications_enabled 2>/dev/null | tr -d '\r')
+	if [ "$was" = false ]; then
+		echo "safety_center: already off"
+		echo "part safety: ok"
+	else
+		device_config put privacy safety_center_notifications_enabled false >/dev/null 2>&1
+		got=$(device_config get privacy safety_center_notifications_enabled 2>/dev/null | tr -d '\r')
+		if [ "$got" = false ]; then
+			case $was in
+			'' | null) was=unset ;;
+			esac
+			echo "safety_center: notifications off (was $was)"
+			if ! cmd safety_center clear-data >/dev/null 2>&1; then
+				echo "safety_center: clear-data failed (a notification shown already stays)"
+			fi
+			echo "part safety: ok"
+		else
+			echo "safety_center failed: notifications_enabled=${got:-?}"
+			echo "part safety: failed"
+			fail=1
+		fi
 	fi
 fi
 
