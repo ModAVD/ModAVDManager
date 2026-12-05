@@ -20,6 +20,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"modavd/internal/download"
@@ -192,10 +193,14 @@ func (l layout) sameAsLocal(e zipEntry) bool {
 
 // rangeRead is bounded by rangeMaxDirectory for metadata and rangeMaxGroup for small entry groups.
 func (u *Updater) rangeRead(ctx context.Context, r *release, off, n int64, what string) ([]byte, error) {
-	d, rawURL := u.assetClient(r)
+	var rejected atomic.Bool
+	d, rawURL := u.assetClient(r, &rejected)
 	var data []byte
 	err := u.rangeRetry(ctx, off, n, what, func() (err error) {
 		data, err = d.Range(ctx, rawURL, off, n, r.size, what)
+		if rejected.Load() {
+			return errGitHubToken
+		}
 		return err
 	})
 	return data, err
@@ -407,7 +412,8 @@ func (u *Updater) stageRangeGroup(ctx context.Context, r *release, g rangeGroup,
 				err = rerr
 			}
 		}()
-		d, rawURL := u.assetClient(r)
+		var rejected atomic.Bool
+		d, rawURL := u.assetClient(r, &rejected)
 		if err := u.rangeRetry(ctx, g.start, g.length, r.assetName, func() error {
 			if _, err := f.Seek(0, io.SeekStart); err != nil {
 				return err
@@ -415,7 +421,11 @@ func (u *Updater) stageRangeGroup(ctx context.Context, r *release, g rangeGroup,
 			if err := f.Truncate(0); err != nil {
 				return err
 			}
-			return d.RangeTo(ctx, rawURL, g.start, g.length, r.size, r.assetName, f)
+			err := d.RangeTo(ctx, rawURL, g.start, g.length, r.size, r.assetName, f)
+			if rejected.Load() {
+				return errGitHubToken
+			}
+			return err
 		}); err != nil {
 			return err
 		}

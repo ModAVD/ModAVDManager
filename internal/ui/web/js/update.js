@@ -178,7 +178,11 @@ export function createUpdatePanel() {
     const activity = job ? progressText(job) : checking ? t('正在检查…') : installing ? lastJob?.result?.message || t('正在更新…')
       : lastJob?.result?.message || (handoffResult?.ok ? handoffResult.message : '');
     const warning = !checking && !requestError && (job || lastJob)?.warnings?.at(-1);
-    const message = [failure ? '' : activity, warning].filter(Boolean).join('\n');
+    const idle = !checking && !installing;
+    const unavailable = idle && v && !v.can_install && t('这个管理器不能自己更新');
+    const reason = idle && v?.not_updatable_reason;
+    const prepared = idle && !failure && v?.prepared_update && v.message;
+    const message = [...new Set([failure ? '' : activity, unavailable, reason, prepared, warning].filter(Boolean))].join('\n');
     const step = job?.progress;
     attr(bar, 'value', step?.total > 0 ? 100 * step.done / step.total : null);
     bar.hidden = !checking && !installing;

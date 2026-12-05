@@ -29,8 +29,6 @@ const (
 	kindInput      = "input"
 	rootJobIndex   = -1
 
-	kindDiskInfo    = "disk-info"
-	kindDiskTrim    = "disk-trim"
 	kindDiskCompact = "disk-compact"
 
 	// the Google Play Store (playstore.go): an instance's install and uninstall, the root's import of its files
@@ -83,10 +81,6 @@ func kindLabel(kind string) string {
 		return "复制实例"
 	case kindInput:
 		return "发送操作"
-	case kindDiskInfo:
-		return "查看磁盘占用"
-	case kindDiskTrim:
-		return "回收磁盘空间"
 	case kindDiskCompact:
 		return "整理磁盘"
 	case kindPlayStoreInstall:

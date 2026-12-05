@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -167,6 +168,51 @@ func TestSavedGitHubToken(t *testing.T) {
 	}
 	if s, err := SaveCredentials("", nil, new(string)); err != nil || s.githubToken != "" || s.CDK() != cdk {
 		t.Fatal("clearing the token did not preserve the CDK")
+	}
+}
+
+func TestGitHubTokenUnauthorized(t *testing.T) {
+	withSettings(t, SourceGitHub, "")
+	token := "github_pat_fixture_428"
+	if _, err := SaveCredentials("", nil, &token); err != nil {
+		t.Fatal(err)
+	}
+	u := New(writeRoot(t, 36, nil), nil, Options{})
+	r := &release{source: SourceGitHub, url: "https://github.com/test.zip", size: 3,
+		assetName: "test.zip", githubAssetID: 99, githubToken: token}
+	redirect := false
+	u.httpClient = &http.Client{Transport: sourceTransport(func(req *http.Request) (*http.Response, error) {
+		resp := &http.Response{StatusCode: http.StatusUnauthorized, Header: make(http.Header),
+			Body: io.NopCloser(strings.NewReader("")), Request: req}
+		if redirect && req.URL.Host == "api.github.com" {
+			resp.StatusCode = http.StatusFound
+			resp.Header.Set("Location", "https://release-assets.githubusercontent.com/test.zip")
+		}
+		return resp, nil
+	})}
+	expectTokenError := func(err error) {
+		t.Helper()
+		if !errors.Is(err, errGitHubToken) || errs.As(err).Advice == "" || strings.Contains(err.Error(), token) {
+			t.Fatalf("expected guidance about the saved token: %v", err)
+		}
+	}
+	_, err := u.Check(t.Context())
+	expectTokenError(err)
+	_, err = u.pick(t.Context(), u.status())
+	expectTokenError(err)
+	_, err = u.download(t.Context(), r)
+	expectTokenError(err)
+	_, err = u.rangeRead(t.Context(), r, 0, 2, "test")
+	expectTokenError(err)
+	part := filepath.Join(t.TempDir(), "asset.part")
+	redirect = true
+	if err := u.fetch(t.Context(), r, part, "test"); err == nil || errors.Is(err, errGitHubToken) {
+		t.Fatalf("CDN 401 should be a download error: %v", err)
+	}
+	redirect = false
+	r.githubToken = ""
+	if err := u.fetch(t.Context(), r, part, "test"); err == nil || errors.Is(err, errGitHubToken) {
+		t.Fatalf("anonymous 401 should be a download error: %v", err)
 	}
 }
 

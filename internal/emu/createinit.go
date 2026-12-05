@@ -44,6 +44,8 @@ const (
 
 	// DefaultCreateTimeout bounds create's whole setup (create --timeout): three boots, the bridge script, a shutdown.
 	DefaultCreateTimeout = 20 * time.Minute
+	// Disk setup and app compilation on a new guest can take longer than a normal boot.
+	createBootTimeout = 10 * time.Minute
 	// createStopTimeout bounds the shutdown at the end of the setup, also after the setup's own deadline passed.
 	createStopTimeout = 3 * time.Minute
 
@@ -391,7 +393,7 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 	prog.stage("create", fmt.Sprintf("实例 %d：后台无头开机，做完%s后正常关机（一般几分钟）", i, what))
 	m.Log.Infof("实例 %d 新建后的初始化：后台无头开机，做完%s后正常关机", i, what)
 
-	sr, err := createStart(m, cctx, i, StartOptions{creating: true, NoBridge: !bridge, Progress: prog.boot})
+	sr, err := createStart(m, cctx, i, StartOptions{creating: true, NoBridge: !bridge, Timeout: createBootTimeout, Progress: prog.boot})
 	if err == nil {
 		err = createCheck(m, cctx, i, bridge, sr)
 	}

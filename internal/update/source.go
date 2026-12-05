@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"modavd/internal/download"
@@ -34,6 +36,9 @@ const (
 	maxAPIBytes    = 4 << 20
 	userAgentApp   = "ModAVDManager"
 )
+
+var errGitHubToken = errs.New(errs.UpdateUnavailable, "GitHub token 无效或已过期").
+	WithAdvice("到设置里替换或清除 GitHub token")
 
 // release is a version to install and the package to download for it.
 type release struct {
@@ -103,18 +108,24 @@ func (u *Updater) client() *http.Client {
 type githubTransport struct {
 	base                    http.RoundTripper
 	endpoint, token, accept string
+	rejected                *atomic.Bool
 }
 
 func (t githubTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.URL.String() == t.endpoint {
-		req = req.Clone(req.Context())
-		req.Header.Set("Authorization", "Bearer "+t.token)
-		req.Header.Set("Accept", t.accept)
+	if req.URL.String() != t.endpoint {
+		return t.base.RoundTrip(req)
 	}
-	return t.base.RoundTrip(req)
+	req = req.Clone(req.Context())
+	req.Header.Set("Authorization", "Bearer "+t.token)
+	req.Header.Set("Accept", t.accept)
+	resp, err := t.base.RoundTrip(req)
+	if err == nil && resp.StatusCode == http.StatusUnauthorized {
+		t.rejected.Store(true)
+	}
+	return resp, err
 }
 
-func (u *Updater) githubClient(endpoint, token, accept string) *http.Client {
+func (u *Updater) githubClient(endpoint, token, accept string, rejected *atomic.Bool) *http.Client {
 	c := u.client()
 	if token == "" {
 		return c
@@ -123,9 +134,9 @@ func (u *Updater) githubClient(endpoint, token, accept string) *http.Client {
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	copy := *c
-	copy.Transport = githubTransport{base: base, endpoint: endpoint, token: token, accept: accept}
-	return &copy
+	client := *c
+	client.Transport = githubTransport{base: base, endpoint: endpoint, token: token, accept: accept, rejected: rejected}
+	return &client
 }
 
 func (u *Updater) githubLatest(ctx context.Context) (*release, error) {
@@ -140,11 +151,15 @@ func (u *Updater) githubLatest(ctx context.Context) (*release, error) {
 	req.Header.Set("User-Agent", download.UserAgent())
 	req.Header.Set("Accept-Encoding", "identity")
 	token := u.settings().githubToken
-	resp, err := u.githubClient(githubAPI, token, "application/vnd.github+json").Do(req)
+	var rejected atomic.Bool
+	resp, err := u.githubClient(githubAPI, token, "application/vnd.github+json", &rejected).Do(req)
 	if err != nil {
 		return nil, sourceError("连不上 GitHub（%s）", download.NetError(err, "")).WithAdvice(hostproxy.Advice())
 	}
 	defer resp.Body.Close()
+	if rejected.Load() {
+		return nil, errGitHubToken
+	}
 	if resp.StatusCode != http.StatusOK {
 		hint := ""
 		if resp.StatusCode == 403 || resp.StatusCode == 429 {
@@ -378,6 +393,9 @@ func (u *Updater) download(ctx context.Context, r *release) (string, error) {
 		if lastErr == nil {
 			break
 		}
+		if errors.Is(lastErr, errGitHubToken) {
+			return "", lastErr
+		}
 		if u.nativeUpdates() && errs.CodeOf(lastErr) == errs.PrecheckFailed {
 			return "", lastErr
 		}
@@ -430,13 +448,13 @@ func hashOr(p string) string {
 	return s
 }
 
-func (u *Updater) assetClient(r *release) (download.Client, string) {
+func (u *Updater) assetClient(r *release, rejected *atomic.Bool) (download.Client, string) {
 	d := download.Client{HTTP: u.client(), StallTimeout: u.stallTimeout}
 	if r.source != SourceGitHub || r.githubAssetID <= 0 || r.githubToken == "" {
 		return d, r.url
 	}
 	endpoint := fmt.Sprintf("%s/assets/%d", githubReleases, r.githubAssetID)
-	d.HTTP = u.githubClient(endpoint, r.githubToken, "application/octet-stream")
+	d.HTTP = u.githubClient(endpoint, r.githubToken, "application/octet-stream", rejected)
 	return d, endpoint
 }
 
@@ -449,7 +467,8 @@ func (u *Updater) fetch(ctx context.Context, r *release, part, label string) err
 	if st, err := os.Stat(part); err == nil && st.Size() >= r.size {
 		fresh = true
 	}
-	d, rawURL := u.assetClient(r)
+	var rejected atomic.Bool
+	d, rawURL := u.assetClient(r, &rejected)
 	var beforeWrite func() error
 	if u.nativeUpdates() {
 		beforeWrite = func() error {
@@ -459,7 +478,7 @@ func (u *Updater) fetch(ctx context.Context, r *release, part, label string) err
 			return u.checkSpace()
 		}
 	}
-	return d.File(ctx, download.FileOptions{URL: rawURL, Path: part, Label: label, Size: r.size,
+	err := d.File(ctx, download.FileOptions{URL: rawURL, Path: part, Label: label, Size: r.size,
 		Fresh:       fresh,
 		BeforeWrite: beforeWrite,
 		Progress: func(done int64) {
@@ -469,6 +488,10 @@ func (u *Updater) fetch(ctx context.Context, r *release, part, label string) err
 			}
 		},
 	})
+	if rejected.Load() {
+		return errGitHubToken
+	}
+	return err
 }
 
 // hashBytes is SHA-256 in lower hex.

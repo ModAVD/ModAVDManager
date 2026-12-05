@@ -239,6 +239,9 @@ func (u *Updater) latest(ctx context.Context, st *Status) (*release, error) {
 		mirrorErr = err
 	}
 	r, err := u.githubLatest(ctx)
+	if errors.Is(err, errGitHubToken) {
+		return nil, err
+	}
 	if err != nil && mirrorErr != nil {
 		return nil, sourceError("mirrorchyan: %v；github: %v", mirrorErr, errs.As(err).Message)
 	}
@@ -414,6 +417,9 @@ func (u *Updater) pick(ctx context.Context, st *Status) (*release, error) {
 			}
 		}
 		st.CheckError = errs.As(err).Message
+		if errors.Is(err, errGitHubToken) {
+			return nil, err
+		}
 		return nil, errs.Wrap(errs.As(err).Code, err, errs.As(err).Message+hint)
 	}
 	u.fillLatest(st, r)
