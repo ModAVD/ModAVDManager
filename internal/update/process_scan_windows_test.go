@@ -128,7 +128,7 @@ func TestProcessScanUnreadableImageIdentity(t *testing.T) {
 					t.Fatalf("live unreadable process lost Unknown: %+v, %v", uses, err)
 				}
 				return uses, err
-			}, time.Now, func(time.Duration) { t.Fatal("unknown process must block without waiting") })
+			}, noMCPStop(t), time.Now, func(time.Duration) { t.Fatal("unknown process must block without waiting") })
 			if got := errs.CodeOf(err); c.wantBusy && got != errs.Busy || !c.wantBusy && err != nil {
 				t.Fatalf("wantBusy=%v, err=%v", c.wantBusy, err)
 			}

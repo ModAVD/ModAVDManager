@@ -68,7 +68,7 @@
   "保存主题设置失败: %v": "Cannot save the theme setting: %v",
   "保存语言设置失败: %v": "Cannot save the language setting: %v",
   "修改设置": "changing settings",
-  "先关掉它们（比如用 modavd mcp 的 AI 助手、别的命令行窗口）；%v": "Close them first (for example an AI assistant that uses modavd mcp, or other command-line windows); %v",
+  "先关掉它们（比如别的命令行窗口）；%v": "Close them first (for example other command-line windows); %v",
   "先用 GET /api/components/license 取许可协议（和这次一样的下载源），把它的 license_sha256 原样带上": "First get the license agreement with GET /api/components/license (same download source as this request), and send its license_sha256 back unchanged",
   "先阅读许可协议，再发送 accept_license: true": "Read the license agreement first, then send accept_license: true",
   "关掉管理器后运行 tools\\modavd.exe update install": "Close the manager and run tools\\modavd.exe update install",
