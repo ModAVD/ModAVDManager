@@ -68,7 +68,7 @@ func mumuInstallationsOf(records []mumuRecord) []installation {
 		for _, sub := range []string{"nx_main", "shell"} {
 			if exe := filepath.Join(dir, sub, "MuMuManager.exe"); isFile(exe) {
 				id := sha256.Sum256([]byte(key))
-				found = append(found, installation{kind: "mumu", exe: exe, id: fmt.Sprintf("%x", id[:8]), edition: record.edition})
+				found = append(found, installation{kind: "mumu", exe: exe, data: filepath.Join(dir, "vms"), id: fmt.Sprintf("%x", id[:8]), edition: record.edition})
 				seen[key] = true
 				break
 			}
@@ -77,16 +77,11 @@ func mumuInstallationsOf(records []mumuRecord) []installation {
 	return found
 }
 
+// installations lists every MuMu installation and the first LDPlayer one.
 func installations() []installation {
-	pf := os.Getenv("ProgramFiles")
-	found := mumuInstallationsOf(append(mumuRecords(),
-		mumuRecord{filepath.Join(pf, "NetEase", "MuMu Player 12"), "MuMu Player 12"},
-		mumuRecord{filepath.Join(pf, "NetEase", "MuMuPlayer"), "MuMuPlayer"},
-	))
-	for _, i := range ldInstallations() {
-		if filepath.IsAbs(i.exe) && isFile(i.exe) {
-			return append(found, i)
-		}
+	found := installed("mumu")
+	if ld := installed("ldplayer"); len(ld) != 0 {
+		found = append(found, ld[0])
 	}
 	return found
 }
@@ -98,6 +93,24 @@ func selectInstallation(found []installation, source Source) (installation, erro
 		}
 	}
 	return installation{}, errs.Newf(errs.NotFound, "找不到模拟器 %s 的控制程序", source.Kind)
+}
+
+func installed(kind string) []installation {
+	var result []installation
+	pf := os.Getenv("ProgramFiles")
+	if kind == "mumu" {
+		result = mumuInstallationsOf(append(mumuRecords(),
+			mumuRecord{filepath.Join(pf, "NetEase", "MuMu Player 12"), "MuMu Player 12"},
+			mumuRecord{filepath.Join(pf, "NetEase", "MuMuPlayer"), "MuMuPlayer"},
+		))
+	} else if kind == "ldplayer" {
+		for _, i := range ldInstallations() {
+			if filepath.IsAbs(i.exe) && isFile(i.exe) {
+				result = append(result, i)
+			}
+		}
+	}
+	return result
 }
 func isFile(name string) bool { s, err := os.Stat(name); return err == nil && s.Mode().IsRegular() }
 

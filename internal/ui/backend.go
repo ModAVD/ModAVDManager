@@ -8,7 +8,6 @@ import (
 	"modavd/internal/appproxy"
 	"modavd/internal/emu"
 	"modavd/internal/gamesource"
-	"modavd/internal/root"
 )
 
 // backend is the part of emu.Manager the server uses; tests inject a fake. One backend is built per job (its
@@ -90,26 +89,4 @@ func (managerBackend) SuggestAppProxy(ctx context.Context) (*emu.AppProxySuggest
 
 func (managerBackend) ProbeAppProxy(ctx context.Context, server string, withUDP bool) (*emu.AppProxyProbe, error) {
 	return emu.ProbeAppProxy(ctx, server, withUDP)
-}
-
-// RootInfo is what emu fills into ListResult / CheckResult (emu's own helper is unexported); List would cost an adb
-// call per running instance.
-func (b managerBackend) RootInfo() emu.RootInfo {
-	r := b.Root
-	info := emu.RootInfo{
-		RegionalSupported:   root.CurrentPlatform().Windows(),
-		GameImportSupported: root.CurrentPlatform().Windows(),
-		HomepageSupported:   root.CurrentPlatform().Windows(),
-		Root:                r.Dir,
-		SDK:                 r.RuntimeSDK(),
-		LocalSDK:            r.LocalSDKRoot() != "",
-		AdbExe:              r.AdbExe(),
-		AdbServerPort:       r.AdbServerPort(),
-		ScriptAdbServerPort: r.ScriptAdbServerPort(),
-		PortBase:            r.Ports().Base,
-		Version:             r.VersionText(),
-	}
-	build, _ := r.EmulatorBuild()
-	info.SetBuild(build)
-	return info
 }
