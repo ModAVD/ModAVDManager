@@ -42,6 +42,7 @@ const (
 
 func newDDGuest(t *testing.T) *ddGuest {
 	t.Helper()
+	testutil.SkipGuestShellOnWindows(t)
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		t.Skip("no sh")

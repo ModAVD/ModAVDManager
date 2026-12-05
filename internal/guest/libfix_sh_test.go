@@ -50,6 +50,7 @@ func (l lfLib) args() []string {
 
 func newLFGuest(t *testing.T) *lfGuest {
 	t.Helper()
+	testutil.SkipGuestShellOnWindows(t)
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		t.Skip("no sh")

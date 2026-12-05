@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"modavd/internal/errs"
+	"modavd/internal/testutil"
 )
 
 // The functions below take text the source emulator produced, or build commands from it. Nothing here starts adb.
@@ -31,6 +32,7 @@ func TestImportQuote(t *testing.T) {
 }
 
 func TestImportQuoteWithRealShell(t *testing.T) {
+	testutil.SkipGuestShellOnWindows(t)
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		t.Skip("no sh")

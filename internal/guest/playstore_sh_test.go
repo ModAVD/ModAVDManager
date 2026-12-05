@@ -29,6 +29,7 @@ type psGuest struct {
 
 func newPSGuest(t *testing.T) *psGuest {
 	t.Helper()
+	testutil.SkipGuestShellOnWindows(t)
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		t.Skip("no sh")

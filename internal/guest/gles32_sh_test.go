@@ -29,6 +29,7 @@ type glGuest struct {
 
 func newGLGuest(t *testing.T) *glGuest {
 	t.Helper()
+	testutil.SkipGuestShellOnWindows(t)
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		t.Skip("no sh")

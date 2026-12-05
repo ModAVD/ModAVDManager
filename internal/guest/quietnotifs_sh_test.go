@@ -37,6 +37,7 @@ const qnStockPolicy = "  NetworkPolicy{template=NetworkTemplate: matchRule=CARRI
 
 func newQNGuest(t *testing.T) *qnGuest {
 	t.Helper()
+	testutil.SkipGuestShellOnWindows(t)
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		t.Skip("no sh")
