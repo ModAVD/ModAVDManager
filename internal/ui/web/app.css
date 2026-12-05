@@ -842,6 +842,14 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
   padding: 12px 20px 12px 24px; border-top: 1px solid var(--line); background: var(--surface-2);
 }
 .dlg-foot .left { margin-right: auto; }
+.keymap-profiles { display: grid; gap: 12px; }
+fieldset.keymap-profiles { border: 0; padding: 0; margin: 0 0 16px; min-width: 0; }
+.keymap-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.keymap-view { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.keymap-view label, .keymap-profiles > label:has(input[type="text"], select) { display: grid; gap: 4px; }
+.vendor-keymap-report { max-height: 240px; overflow: auto; }
+.vendor-keymap-report table { width: 100%; border-collapse: collapse; }
+.vendor-keymap-report :is(th, td) { text-align: left; padding: 6px; border-bottom: 1px solid var(--line); }
 .foot-note { margin-right: auto; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
 
 .drawer {
@@ -925,9 +933,25 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
 .game-resource-folder { display: flex; align-items: baseline; gap: .4rem; }
 .dlg-update .dlg-body { display: grid; gap: 12px; }
 .upd-panel { display: grid; gap: 12px; }
-.upd-msg { margin: 0; color: var(--text); }
-.upd-cdk { display: flex; gap: 8px; align-items: center; }
-.upd-cdk .input { flex: 1; min-width: 0; }
+.dlg-manager-settings { --w: 660px; height: auto; }
+.dlg-manager-settings .fields { grid-template-columns: 9rem minmax(0, 1fr); align-items: center; }
+.dlg-manager-settings .f-label { padding-top: 0; }
+.dlg-manager-settings .select { width: 100%; }
+.upd-source-choice { grid-column: 2; }
+.upd-version { font-variant-numeric: tabular-nums; }
+.upd-actions, .upd-inline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.upd-inline .input { flex: 1; min-width: min(100%, 12rem); }
+.upd-root { flex-wrap: nowrap; }
+.upd-root .diag-path { margin: 0; flex: 1; min-width: 0; }
+.upd-root .btn { flex: none; }
+.upd-progress { display: grid; gap: 8px; }
+.upd-progress[hidden] { display: none; }
+.upd-progress progress { width: 100%; accent-color: var(--bar-fill); }
+.upd-progress [role="status"] { white-space: pre-line; }
+@media (max-width: 540px) {
+  .dlg-manager-settings .fields { grid-template-columns: minmax(0, 1fr); }
+  .upd-source-choice { grid-column: 1; }
+}
 .upd-dot { background: var(--err); min-width: 8px; height: 8px; padding: 0; }
 /* 按应用走代理 */
 .dlg-proxy { --w: 520px; }
@@ -1142,9 +1166,6 @@ dialog > .toasts .toast.out { animation-name: toast-out-left; }
   animation: ripple .55s var(--ease) forwards;
 }
 .navkeys { display: flex; gap: 4px; }
-.viewer-status { display: inline-flex; align-items: center; gap: 8px; color: var(--text-3); font-size: 12px; white-space: nowrap; }
-.live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok-dot); }
-.live-dot.off { background: var(--idle-dot); }
 
 /* logs */
 .dlg-logs { --w: 1080px; }

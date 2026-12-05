@@ -9,7 +9,12 @@ import (
 	"sync"
 )
 
-// PNG keeps its compressor and scanline buffers here across live captures.
+const (
+	mxFmtBGRA = 1
+	mxFmtRGBA = 3
+)
+
+// PNG keeps its compressor and scanline buffers here across thumbnail captures.
 type shotEncoderPool struct{ buffers sync.Pool }
 
 func (p *shotEncoderPool) Get() *png.EncoderBuffer {

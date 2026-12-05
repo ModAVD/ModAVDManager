@@ -45,10 +45,11 @@ type command struct {
 	// final: a successful result stands even when Ctrl+C came during the run, because it reports a change that was
 	// made (an instance created, stopped ...) or does not depend on the context. Without it such a run fails with
 	// errs.Canceled: a query whose adb calls were killed half way returns what it saw by then.
-	final bool
-	run   func(c *cmdCtx) (any, error)
-	human func(w io.Writer, data any)
-	exit  func(data any, json bool) int // exit code of a successful run; nil = 0
+	final      bool
+	dataOutput bool // stdout carries untranslated application data even without --json
+	run        func(c *cmdCtx) (any, error)
+	human      func(w io.Writer, data any)
+	exit       func(data any, json bool) int // exit code of a successful run; nil = 0
 }
 
 func (c *command) usage() string {
@@ -482,6 +483,7 @@ func init() {
 			raw:     true,
 			run:     runMCP,
 		},
+		keymapCommand,
 		helpCommand(),
 	}
 }

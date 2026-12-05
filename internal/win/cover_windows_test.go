@@ -174,27 +174,44 @@ func windowAt(hwnd, rel uintptr) uintptr {
 }
 
 // The cover follows the window: a move, a minimize and the restore, and hiding and showing it (the boss key).
+//
+// As in the boot screen (emu overlay_windows.go: the window events wake it, and it looks again every 100 ms), the overlay
+// also looks on a timer. With the window events alone the cover did not come back with the shown window on CI for the
+// whole wait, while the steps before it had taken a fraction of a second (ModAVD/ModAVD#403); most likely SW_SHOW's
+// activation raised the window after the "shown" event was answered, with no event of its own that the hook passes on.
 func TestCoverFollowsMoveMinimizeAndHide(t *testing.T) {
 	f := startFakeEmulator(t)
-	h := startOverlay(t, OverlayOptions{Paint: func(c *Canvas, main bool) { c.Fill(0x2A1B14) },
-		Wake: func(o *Overlay) { o.Sync(specsFor(f)) }})
+	h := startOverlay(t, OverlayOptions{TickEvery: 100 * time.Millisecond, Paint: func(c *Canvas, main bool) { c.Fill(0x2A1B14) },
+		Tick: func(o *Overlay) { o.Sync(specsFor(f)) }, Wake: func(o *Overlay) { o.Sync(specsFor(f)) }})
 	var mainCover uintptr
 	h.on(func(o *Overlay) { o.Watch(f.PID); o.Sync(specsFor(f)); mainCover = o.CoverOf(f.Main) })
 
-	waitFor := func(what string, ok func() bool) {
-		t.Helper()
-		deadline := time.Now().Add(5 * time.Second)
-		for !ok() {
-			if time.Now().After(deadline) {
-				t.Fatalf("timed out: %s", what)
-			}
-			time.Sleep(25 * time.Millisecond)
-		}
-	}
 	atCenter := func() bool {
 		g := GeometryOf(f.Main)
 		x, y := center(g.Client)
 		return WindowFromPoint(x, y) == mainCover
+	}
+	// state is what the test looks at, for a failure: the window, its cover, what is on top in the middle of the picture
+	// area and the windows right above and below the cover.
+	state := func() string {
+		g, c := GeometryOf(f.Main), GeometryOf(mainCover)
+		x, y := center(g.Client)
+		top := WindowFromPoint(x, y)
+		below, above := windowAt(mainCover, gwHwndNext), windowAt(mainCover, gwHwndPrev)
+		return fmt.Sprintf("window %#x %+v; cover %#x %+v; on top in the middle %#x (class %q); below the cover %#x, above it %#x (class %q); foreground %#x",
+			f.Main, g, mainCover, c, top, windowText(procGetClassNameW, top), below, above, windowText(procGetClassNameW, above), foregroundWindow())
+	}
+	// On a busy CI machine the overlay may follow late, so the wait is long, and what was there is said when it runs out
+	// (ModAVD/ModAVD#403).
+	waitFor := func(what string, ok func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(15 * time.Second)
+		for !ok() {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out: %s: %s", what, state())
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
 	}
 	if !atCenter() {
 		t.Fatal("not covered at the start")

@@ -640,18 +640,20 @@ test('问题反馈 glows with the very rule of 组件 (no second animation); nei
 
 // ---- settings-page.js: 更新 and 通用 only
 
-test('设置 has 更新 and 通用 (language, root folder) and no 可选组件', async () => {
+test('设置 opens with one check above update source and general settings', async () => {
   const r = { dialogs: [], toasts: [], errors: [] };
+  let checks = 0;
   const m = await load('settings-page.js', {
     'dom.js': dom,
     'ui.js': dialogs(r),
-    'actions.js': { openFolder: noop },
-    'update.js': { createUpdatePanel: () => ({ body: h('div'), foot: h('div'), dispose: noop }) },
+    'api.js': { api: {} },
+    'update.js': { createUpdatePanel: () => ({ body: h('div'), source: h('div'), check: () => checks++, dispose: noop }) },
   });
   m.mod.openManagerSettings();
   const d = r.dialogs[0];
   assert.equal(d.options.title, '设置');
-  assert.deepEqual(titles(d), ['更新', '通用']);
+  assert.deepEqual(titles(d), ['更新', '更新源', '通用']);
+  assert.equal(checks, 1);
   assert.doesNotMatch(d.options.body.textContent, /可选组件|Google Play|KernelSU/);
   assert.match(d.options.body.textContent, /根目录/);
 });
@@ -763,7 +765,7 @@ test('the viewer says where to go while the root cannot boot', async () => {
   await turns(1);
 });
 
-test('the live viewer skips decoding 204s, pauses when hidden and cancels on close', async () => {
+test('the live viewer draws raw pixels, skips 204s, pauses when hidden and cancels on close', async () => {
   const document = new Element('document');
   document.visibilityState = 'visible';
   document.removeEventListener = (type, fn) => {
@@ -771,9 +773,9 @@ test('the live viewer skips decoding 204s, pauses when hidden and cancels on clo
   };
   const timers = new Map();
   const requests = [];
-  const revoked = [];
   const callbacks = [];
-  let nextTimer = 0, now = 0, decodes = 0, dialog;
+  const draws = [];
+  let nextTimer = 0, dialog;
   const visible = { index: 3, status: 'online', title: 'Test' };
   const { mod } = await load('viewer.js', {
     'api.js': { api: { get: (path, { signal }) => new Promise((resolve, reject) => {
@@ -781,7 +783,15 @@ test('the live viewer skips decoding 204s, pauses when hidden and cancels on clo
       signal.addEventListener('abort', () => reject(signal.reason), { once: true });
     }) } },
     'i18n.js': { t: text => text },
-    'dom.js': dom,
+    'dom.js': { ...dom, h(tag, props, ...kids) {
+      const el = h(tag, props, ...kids);
+      if (tag === 'canvas') el.getContext = () => ({
+        putImageData: image => draws.push(['pixels', [...image.data]]),
+        setTransform: (...args) => draws.push(['transform', ...args]),
+        drawImage: () => draws.push(['draw']),
+      });
+      return el;
+    } },
     'store.js': { S: { info: {}, pending: {} }, subscribe: () => noop, instance: () => visible, rootBlocked: () => false },
     'ui.js': { openDialog: options => {
       dialog = options;
@@ -789,15 +799,13 @@ test('the live viewer skips decoding 204s, pauses when hidden and cancels on clo
     } },
     'format.js': { label: inst => inst.title },
     'actions.js': {},
-    'display.js': { displayTap: noop },
     'bootview.js': { createBootScreen: () => ({ el: h('div'), update: noop }) },
     'panels.js': { openComponents: noop },
   }, {
-    document, AbortController, AbortSignal, performance: { now: () => now },
+    document, AbortController, AbortSignal, performance: { now: () => 0 },
     setTimeout: fn => { timers.set(++nextTimer, fn); return nextTimer; },
     clearTimeout: id => timers.delete(id),
-    URL: { createObjectURL: () => 'blob:frame', revokeObjectURL: url => revoked.push(url) },
-    Image: class { async decode() { decodes++; } },
+    ImageData: class { constructor(data) { this.data = data; } },
   });
   const tick = () => {
     assert.equal(timers.size, 1);
@@ -807,19 +815,22 @@ test('the live viewer skips decoding 204s, pauses when hidden and cancels on clo
   };
   mod.openViewer(3);
   let polling = tick();
-  assert.match(requests[0].path, /\?after=$/);
+  assert.match(requests[0].path, /\?format=rgba&after=$/);
   assert.equal(timers.size, 0, 'a request in flight must not queue another poll');
-  requests[0].resolve({ status: 200, blob: async () => ({}), headers: { get: () => 'frame-1' } });
+  requests[0].resolve({ status: 200,
+    arrayBuffer: async () => Uint8Array.of(1, 2, 3, 0, 4, 5, 6, 0, 9, 9, 9, 9).buffer,
+    headers: new Headers({ 'X-Shot-Frame': 'frame-1', 'X-Shot-Width': '2', 'X-Shot-Height': '1',
+      'X-Shot-Stride': '12', 'X-Shot-Rotation': '90' }) });
   await polling;
-  for (const time of [1100, 2200]) {
-    now = time;
-    polling = tick();
-    assert.match(requests.at(-1).path, /\?after=frame-1$/);
-    requests.at(-1).resolve({ status: 204 });
-    await polling;
-  }
-  assert.equal(decodes, 1);
-  assert.match(dialog.tools.textContent, /画面未变化/);
+  const canvas = all(dialog.body).find(el => el.tagName === 'CANVAS');
+  assert.deepEqual([canvas.width, canvas.height], [1, 2]);
+  assert.deepEqual(draws, [['pixels', [1, 2, 3, 255, 4, 5, 6, 255]], ['transform', 0, -1, 1, 0, 0, 2], ['draw']]);
+  polling = tick();
+  assert.match(requests.at(-1).path, /\?format=rgba&after=frame-1$/);
+  requests.at(-1).resolve({ status: 204 });
+  await polling;
+  assert.equal(draws.length, 3, '204 must keep the canvas as it was');
+  assert.equal(all(dialog.tools).some(el => el.classList.contains('viewer-status')), false);
 
   polling = tick();
   document.visibilityState = 'hidden';
@@ -834,5 +845,366 @@ test('the live viewer skips decoding 204s, pauses when hidden and cancels on clo
   await polling;
   assert.equal(requests.at(-1).signal.aborted, true);
   assert.equal(timers.size, 0);
-  assert.deepEqual(revoked, ['blob:frame']);
+});
+
+// ---- keymap.js: offline profile drafts and revision conflicts
+
+test('a guarded dialog keeps Escape cancelable and releases the toast host on native close', async () => {
+  const body = h('body'), host = h('div');
+  // Track where the browser moves the single toast host when a modal opens or closes.
+  function append(node) {
+    if (node === host) host.parentNode = this;
+  }
+  body.append = append;
+  const { mod } = await load('ui.js', {
+    'dom.js': { ...dom, h(tag, props, ...kids) {
+      const el = h(tag, props, ...kids);
+      if (tag === 'dialog') Object.assign(el, { append, showModal: noop, remove: noop });
+      return el;
+    } },
+    'i18n.js': { t: text => text, cap: text => text },
+  }, { document: { body, getElementById: () => host } });
+  mod.initUI();
+  let finish, prompts = 0, closed = 0;
+  const dlg = mod.openDialog({ title: 'Draft', beforeClose: () => {
+    prompts++;
+    return new Promise(resolve => { finish = resolve; });
+  } });
+  dlg.onClose.push(() => closed++);
+  const escape = () => {
+    const e = { key: 'Escape', preventDefault() { this.defaultPrevented = true; } };
+    for (const handle of dlg.el.events.get('keydown')) handle(e);
+    assert.equal(e.defaultPrevented, true);
+  };
+  for (let i = 1; i <= 3; i++) {
+    escape();
+    escape();
+    assert.equal(prompts, i);
+    finish(false);
+    await turns(1);
+    assert.ok(dlg.isTop());
+    assert.equal(host.parentNode, dlg.el);
+  }
+  await dlg.el.dispatch('close');
+  assert.equal(closed, 1);
+  assert.equal(dlg.isTop(), false);
+  assert.equal(host.parentNode, body);
+});
+
+test('offline keymap creates, duplicates, renames, and deletes profiles only on save', async () => {
+  const r = { dialogs: [], errors: [], toasts: [] };
+  const uploads = [];
+  const exported = [];
+  const downloads = [];
+  let ids = 0;
+  let config = { width: 1280, height: 720, orientation: 'portrait' };
+  let saved = { schemaVersion: 1, revision: 7, enabled: true, activeProfileId: 'old', profiles: [{
+    id: 'old', name: 'Arcade', viewport: { displayId: 0, width: 1280, height: 720, rotation: 0 },
+    bindings: [{ id: 'tap', trigger: { type: 'button', device: 'keyboard', code: 'KeyQ' },
+      action: { type: 'tap', point: [0.2, 0.5], durationMs: 50 } }],
+  }] };
+  const ui = dialogs(r);
+  const setup = ui.openDialog;
+  ui.openDialog = options => {
+    const ctl = setup(options);
+    const close = ctl.close.bind(ctl);
+    ctl.close = async () => { if (!options.beforeClose || await options.beforeClose()) close(); };
+    return ctl;
+  };
+  const { mod } = await load('keymap.js', {
+    'api.js': { api: {
+      get: async (path, options) => {
+        if (!options?.raw) return structuredClone(saved);
+        downloads.push(path);
+        return { blob: async () => 'native exchange' };
+      },
+      put: async (path, data) => {
+        uploads.push([path, structuredClone(data)]);
+        if (data.revision !== saved.revision) {
+          throw Object.assign(new Error('Revision conflict'), { details: { reason: 'revision_conflict' } });
+        }
+        saved = { ...structuredClone(data), revision: saved.revision + 1 };
+        return structuredClone(saved);
+      },
+      post: async (path, draft, options) => {
+        assert.equal(path, '/api/keymap/draft-export');
+        assert.equal(options.raw, true);
+        exported.push(structuredClone(draft));
+        return { blob: async () => 'native exchange' };
+      },
+    } },
+    'dom.js': { ...dom, h(tag, props, ...kids) {
+      const el = h(tag, props, ...kids);
+      if (props?.value !== undefined) el.value = String(props.value);
+      if (tag === 'a') el.click = noop;
+      if (el.type === 'number') {
+        Object.defineProperty(el, 'validity', { get: () => ({ valid: /^\d+$/.test(el.value) && +el.value >= 1 && +el.value <= 16384 }) });
+      }
+      return el;
+    } },
+    'i18n.js': { t: (text, vars) => text.replace('{name}', vars?.name ?? '{name}') },
+    'store.js': { instance: () => ({ config }) },
+    'format.js': { quoted: () => 'Instance 1' },
+    'ui.js': ui,
+  }, { structuredClone, setTimeout: noop, crypto: { randomUUID: () => 'fresh-' + ++ids },
+    URL: { createObjectURL: () => 'blob:profile', revokeObjectURL: noop } });
+  await mod.openKeymap(1);
+  const main = r.dialogs[0];
+  const content = () => all(main.options.body);
+  const button = name => [...content(), main.options.actions.ok].find(el => el.tagName === 'BUTTON' && el.textContent === name);
+  const [list, active] = content().filter(el => el.tagName === 'SELECT');
+  const options = () => list.childNodes.map(el => el.textContent);
+  const select = id => { list.value = id; list.onchange(); };
+  const confirm = async (pending, title, accept) => {
+    const alert = r.dialogs.at(-1);
+    assert.equal(alert.options.alert, true);
+    assert.equal(alert.options.title, title);
+    if (accept) await alert.options.actions.ok.dispatch('click');
+    else await alert.close();
+    await pending;
+  };
+  const edit = async (buttonName, name) => {
+    await button(buttonName).dispatch('click');
+    const form = r.dialogs.at(-1).options;
+    const input = all(form.body).find(el => el.type === 'text');
+    if (name !== undefined) input.value = name;
+    form.onSubmit();
+    return form;
+  };
+
+  for (const [width, height, orientation, angle] of [
+    [1280, 720, 'landscape', '0'],
+    [720, 1280, 'portrait', '0'],
+    [720, 1280, 'landscape', '270'],
+  ]) {
+    config = { width, height, orientation };
+    await button('新建方案…').dispatch('click');
+    const form = r.dialogs.at(-1);
+    const fields = all(form.options.body);
+    assert.deepEqual(fields.filter(el => el.type === 'number').map(el => el.value),
+      orientation === 'portrait' ? ['720', '1280'] : ['1280', '720']);
+    assert.equal(fields.find(el => el.tagName === 'SELECT').value, angle);
+    form.close();
+  }
+  config = { width: 1280, height: 720, orientation: 'portrait' };
+  await edit('复制方案…');
+  assert.deepEqual(options(), ['Arcade', 'Arcade (2)']);
+  assert.notEqual(list.value, 'old');
+  assert.equal(active.value, 'old');
+  await edit('重命名方案…', 'Named draft');
+  const create = await edit('新建方案…', 'Portrait');
+  assert.deepEqual(all(create.body).filter(el => el.type === 'number').map(el => el.value), ['720', '1280']);
+  assert.equal(all(create.body).find(el => el.tagName === 'SELECT').value, '90');
+  assert.equal(active.value, 'old');
+  await edit('新建方案…', 'Unused');
+  await confirm(button('删除方案…').dispatch('click'), '从草稿中删除方案“Unused”？', true);
+  assert.equal(active.value, 'old');
+  select('old');
+  assert.equal(button('导出所选方案').disabled, false);
+  await confirm(button('删除方案…').dispatch('click'), '从草稿中删除方案“Arcade”？', false);
+  assert.ok(options().includes('Arcade'));
+  await confirm(button('删除方案…').dispatch('click'), '从草稿中删除方案“Arcade”？', true);
+  assert.deepEqual(options(), ['Named draft', 'Portrait']);
+  assert.equal(active.value, '');
+  const copy = list.childNodes.find(el => el.textContent === 'Named draft');
+  select(copy.value);
+  assert.equal(button('导入方案').disabled, true);
+  assert.equal(button('导出所选方案').disabled, true);
+  assert.equal(uploads.length, 0);
+  assert.equal(button('导出草稿').hidden, true);
+
+  // Another writer advances the on-disk revision while the dialog is open.
+  saved = { ...saved, revision: 8, showHints: true };
+  await button('保存').dispatch('click');
+  assert.deepEqual(options(), ['Named draft', 'Portrait']);
+  assert.equal(list.value, copy.value);
+  assert.ok(content().some(el => !el.hidden && el.textContent === 'Revision conflict'));
+  assert.equal(saved.profiles[0].name, 'Arcade');
+  await confirm(main.close(), '放弃未保存的方案修改？', false);
+  assert.equal(main.closed, false);
+  await confirm(button('重新加载').dispatch('click'), '放弃未保存的方案修改？', false);
+  assert.ok(options().includes('Named draft'));
+
+  assert.equal(button('导出草稿').hidden, false);
+  await button('导出草稿').dispatch('click');
+  assert.equal(uploads[0][0], '/api/instances/1/keymap?revision=7');
+  assert.deepEqual(exported[0], uploads[0][1]);
+  assert.equal(saved.revision, 8);
+  assert.equal(exported[0].enabled, false);
+  assert.equal(exported[0].profiles[0].id, copy.value);
+  assert.notEqual(exported[0].profiles[0].bindings[0].id, 'tap');
+  assert.deepEqual(exported[0].profiles[1].viewport, { displayId: 0, width: 720, height: 1280, rotation: 90 });
+  await confirm(button('重新加载').dispatch('click'), '放弃未保存的方案修改？', true);
+  assert.deepEqual(options(), ['Arcade']);
+  assert.equal(button('导出草稿').hidden, true);
+  assert.equal(button('导入方案').disabled, false);
+  await edit('重命名方案…', 'Retained profile');
+  await edit('复制方案…', 'Benched');
+  const bench = list.value;
+  await button('保存').dispatch('click');
+  assert.equal(uploads[1][0], '/api/instances/1/keymap?revision=8');
+  assert.equal(saved.revision, 9);
+  assert.equal(saved.profiles[0].name, 'Retained profile');
+  assert.equal(saved.activeProfileId, 'old');
+  assert.equal(saved.enabled, true);
+  select('old');
+  select(bench);
+  assert.equal(button('保存').disabled, true);
+  await button('导出所选方案').dispatch('click');
+  assert.deepEqual(downloads, ['/api/instances/1/keymap/export?profile=' + bench]);
+  active.value = bench;
+  active.onchange();
+  await button('保存').dispatch('click');
+  assert.equal(saved.activeProfileId, bench);
+  assert.equal(saved.enabled, true);
+  await main.close();
+  assert.equal(main.closed, true);
+});
+
+test('vendor keymap previews an LD reference and confirms partial import', async () => {
+  const requests = [];
+  const r = { dialogs: [], errors: [], toasts: [] };
+  let imported;
+  const { mod } = await load('keymap-vendor.js', {
+    'api.js': { api: { post: async (route, body) => {
+      requests.push([route, body]);
+      const params = new URLSearchParams(route.split('?')[1]);
+      const permitted = params.get('keyboardLayout') === 'us-qwerty';
+      if (route.startsWith('/api/keymap/vendor-preview?')) {
+        return { source: 'ldplayer', family: 'ldplayer-keyboard-mappings-json', partial: true,
+          viewport: { width: 1280, height: 720, rotation: 0 },
+          candidate: permitted ? { profiles: [{}] } : undefined,
+          rows: [
+            { row: 1, kind: 'ClassKeyboardCurve', key: 'Digit1', supported: permitted, reason: 'keyboard_layout_required' },
+            { row: 2, kind: 'ClassKeyboardDisc', keys: ['KeyW', 'KeyS', 'KeyA', 'KeyD'], supported: permitted, reason: 'keyboard_layout_required' },
+            { row: 3, kind: 'ClassKeyboardDisc', keys: ['KeyQ', 'KeyE', 'KeyZ', 'KeyC'], supported: false, reason: 'invalid_geometry' },
+            { row: 4, kind: 'ClassKeyboardMacros', key: 'Space', supported: false, reason: 'unsupported_action' },
+          ] };
+      }
+      return { revision: 12 };
+    } } },
+    'dom.js': { ...dom, h(tag, props, ...kids) {
+      const el = h(tag, props, ...kids);
+      if (tag === 'select') el.value = el.firstChild?.getAttribute('value') ?? '';
+      return el;
+    } },
+    'i18n.js': { t: (text, vars) => text.replace(/\{(\w+)\}/g, (token, name) => vars?.[name] ?? token) },
+    'ui.js': dialogs(r),
+  }, { Blob });
+  mod.openVendorKeymapImport('/api/instances/1/keymap', 11, doc => { imported = doc; });
+  const dialog = r.dialogs[0];
+  const controls = all(dialog.options.body);
+  const inputs = type => controls.filter(el => el.type === type);
+  const [vendor, , , , , rotation] = controls.filter(el => el.tagName === 'SELECT');
+  const { left: preview, ok: apply } = dialog.options.actions;
+  assert.equal(vendor.value, 'ldplayer');
+  assert.equal(rotation.value, '0');
+  assert.deepEqual(rotation.childNodes.map(el => el.textContent), ['0°']);
+  assert.match(vendor.childNodes[1].textContent, /MuMu.*仅预览/);
+  vendor.value = 'mumu';
+  await vendor.dispatch('change');
+  assert.equal(apply.hidden, true);
+  assert.deepEqual(rotation.childNodes.map(el => el.textContent), ['选择方向', '0°', '90°', '180°', '270°']);
+  rotation.value = '90';
+  vendor.value = 'ldplayer';
+  await vendor.dispatch('change');
+  assert.equal(rotation.value, '0');
+  assert.equal(apply.hidden, false);
+  assert.ok(controls.filter(el => el.tagName === 'LABEL' &&
+    all(el).some(input => input.type === 'number')).every(el => el.hidden));
+  const file = inputs('file')[0];
+  assert.ok(file.hidden);
+  let picked = false;
+  file.click = () => { picked = true; };
+  await controls.find(el => el.tagName === 'BUTTON' && el.textContent === '选择方案文件…').dispatch('click');
+  assert.ok(picked);
+  file.files = [Object.assign(new Blob(['fixture']), { name: 'profile.kmp' })];
+  await file.dispatch('change');
+  assert.ok(controls.some(el => el.textContent === 'profile.kmp'));
+  await preview.dispatch('click');
+  assert.equal(apply.disabled, true);
+  assert.ok(controls.some(el => el.textContent.includes('源画面 1280 × 720')));
+  const cells = () => all(dialog.options.body).filter(el => el.tagName === 'TD').map(el => el.textContent);
+  for (const label of ['普通按键', '1', '方向盘', 'W, S, A, D', '宏', '空格']) assert.ok(cells().includes(label));
+  assert.ok(controls.some(el => el.textContent.includes('需确认美式 QWERTY 键盘布局')));
+  assert.ok(controls.some(el => el.textContent.includes('摇杆中心或半径无效')));
+  assert.equal(requests.length, 1);
+  const [qwerty, partial] = inputs('checkbox');
+  qwerty.checked = true;
+  await inputs('file')[0].dispatch('change');
+  assert.equal(qwerty.checked, false);
+  qwerty.checked = true;
+  await qwerty.dispatch('change');
+  await preview.dispatch('click');
+  assert.ok(cells().includes('可转换'));
+  assert.equal(apply.disabled, true);
+  partial.checked = true;
+  await partial.dispatch('change');
+  assert.equal(apply.disabled, false);
+  await apply.dispatch('click');
+  const [route, bytes] = requests[2];
+  assert.equal(route, '/api/instances/1/keymap/import?vendor=ldplayer&rotation=0&keyboardLayout=us-qwerty&revision=11&allowPartial=1');
+  assert.equal(bytes, requests[1][1]);
+  assert.equal(await bytes.text(), 'fixture');
+  assert.equal(imported.revision, 12);
+});
+
+test('local vendor keymap stays scoped to the selected install and reviewed source', async () => {
+  const r = { dialogs: [], errors: [], toasts: [] };
+  const imports = [];
+  const { mod } = await load('keymap-vendor.js', {
+    'api.js': { api: {
+      get: async route => {
+        assert.equal(route.split('?')[0], '/api/keymap/vendor-sources');
+        const params = new URLSearchParams(route.split('?')[1]);
+        assert.equal(params.get('vendor'), 'ldplayer');
+        const install = params.get('sourceInstall');
+        if (!install) return ['a', 'b'].map(id => ({ id, path: `Fixture ${id}` }));
+        if (!params.has('sourceIndex')) return [{ index: 2, name: `Instance ${install}` }];
+        assert.equal(params.get('sourceIndex'), '2');
+        return [{ id: `file-${install}`, name: 'org.example.game_1280x720.kmp', shared: true }];
+      },
+      post: async (route, body) => {
+        assert.equal(body, undefined);
+        const params = new URLSearchParams(route.split('?')[1]);
+        assert.equal(params.get('sourceIndex'), '2');
+        assert.equal(params.get('sourceFile'), `file-${params.get('sourceInstall')}`);
+        if (route.startsWith('/api/keymap/vendor-preview?')) {
+          return { source: 'ldplayer', candidate: { profiles: [{}] }, rows: [], sourceHash: `hash-${params.get('sourceInstall')}` };
+        }
+        assert.equal(params.get('sourceInstall'), 'b');
+        assert.equal(params.get('sourceHash'), 'hash-b');
+        assert.equal(params.get('revision'), '11');
+        return { revision: 12 };
+      },
+    } },
+    'dom.js': dom,
+    'i18n.js': { t: text => text },
+    'ui.js': dialogs(r),
+  });
+  mod.openVendorKeymapImport('/api/instances/1/keymap', 11, doc => imports.push(doc));
+  const { options } = r.dialogs[0];
+  const controls = all(options.body);
+  const [vendor, mode, install, instance, scheme, rotation] = controls.filter(el => el.tagName === 'SELECT');
+  const choose = async (select, value) => { select.value = value; await select.dispatch('change'); };
+  const { left: preview, ok: apply } = options.actions;
+  await choose(vendor, 'ldplayer');
+  await choose(mode, 'installed');
+  await choose(rotation, '0');
+  assert.deepEqual(install.childNodes.map(el => el.textContent), ['选择安装', 'Fixture a', 'Fixture b']);
+  await choose(install, 'a');
+  await choose(instance, '2');
+  assert.equal(scheme.childNodes[1].getAttribute('value'), 'file-a');
+  await choose(scheme, 'file-a');
+  await preview.dispatch('click');
+  assert.equal(apply.disabled, false);
+  await choose(install, 'b');
+  assert.equal(apply.disabled, true);
+  assert.equal(scheme.value, '');
+  await choose(instance, '2');
+  assert.equal(scheme.childNodes[1].getAttribute('value'), 'file-b');
+  await choose(scheme, 'file-b');
+  await preview.dispatch('click');
+  await apply.dispatch('click');
+  assert.deepEqual(imports, [{ revision: 12 }]);
 });

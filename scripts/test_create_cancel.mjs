@@ -7,6 +7,7 @@ import vm from 'node:vm';
 
 async function harness() {
   const requests = [];
+  const notices = [];
   const context = vm.createContext({ requestAnimationFrame() {} });
   const base = new URL('../internal/ui/web/js/', import.meta.url);
   const cache = new Map();
@@ -18,7 +19,7 @@ async function harness() {
     } } },
     'dom.js': Object.fromEntries(['h', 'icon', 'btn', 'ibtn', 'keyed', 'setText', 'attr'].map(k => [k, noop])),
     'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskCompactText', 'playStoreText', 'ksuText', 'gles32Text'].map(k => [k, noop])),
-    'ui.js': { toast: noop, toastError: e => { throw e; }, copyText: noop, openMenu: noop },
+    'ui.js': { toast: notice => notices.push(notice), toastError: e => { throw e; }, copyText: noop, openMenu: noop },
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
     'viewer.js': { openViewer: noop, openLogs: noop },
@@ -45,8 +46,17 @@ async function harness() {
   const cards = await load('cards.js');
   await cards.evaluate();
   const state = cache.get('store.js').namespace.S;
-  return { cards: cards.namespace, state, requests };
+  return { cards: cards.namespace, actions: cache.get('actions.js').namespace, state, requests, notices };
 }
+
+test('a shutdown that canceled startup reports the shutdown cause', async () => {
+  const h = await harness();
+  const start = { kind: 'start', index: 3, state: 'canceled' };
+  h.actions.notifyJob({ ...start, error: { message: '开机被关机打断', details: { reason: 'stopped' } } });
+  h.actions.notifyJob(start);
+  assert.equal(h.notices[0].text, '开机被关机打断');
+  assert.match(h.notices[1].text, /继续开机/);
+});
 
 test('cancel creation started by another process requests explicit graceful interruption', async () => {
   const h = await harness();

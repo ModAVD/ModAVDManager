@@ -342,7 +342,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if lang := i18n.Current(); !inv.json {
 		raw := inv.cmd != nil && inv.cmd.raw
 		forced := os.Getenv(i18n.EnvVar) != ""
-		if !raw && (inv.cmd == nil || inv.cmd.name != "shell") && (forced || writerIsTerminal(stdout)) {
+		if !raw && (inv.cmd == nil || inv.cmd.name != "shell" && (!inv.cmd.dataOutput || inv.help)) && (forced || writerIsTerminal(stdout)) {
 			stdout = i18n.Writer(stdout, lang)
 		}
 		if !raw && (forced || writerIsTerminal(stderr)) {

@@ -38,6 +38,7 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
+	"modavd/internal/keymap"
 	"modavd/internal/root"
 )
 
@@ -415,7 +416,7 @@ func (m *Manager) cloneCopy(ctx context.Context, src int, srcDir, dstDir string,
 			report(false)
 			continue
 		}
-		if err := copyFileSync(ctx, from, to, buf, func(n int64) { done += n; report(false) }); err != nil {
+		if err := m.copyCloneFile(ctx, src, f.rel, from, to, buf, func(n int64) { done += n; report(false) }); err != nil {
 			return done, err
 		}
 		if f.rebase != "" {
@@ -434,6 +435,23 @@ func (m *Manager) cloneCopy(ctx context.Context, src int, srcDir, dstDir string,
 	}
 	report(true)
 	return done, nil
+}
+
+func (m *Manager) copyCloneFile(ctx context.Context, index int, rel, from, to string, buf []byte, added func(int64)) error {
+	if strings.EqualFold(rel, keymap.FileName) {
+		// Match Delete's lock order. Keep the source stable only while this
+		// small file is copied, so a disk copy need not block keymap editing.
+		lock, err := m.Root.LockInstanceConfig(index)
+		if err != nil {
+			return err
+		}
+		var copied int64
+		err = copyFileSync(ctx, from, to, buf, func(n int64) { copied += n })
+		lock.Unlock()
+		added(copied)
+		return err
+	}
+	return copyFileSync(ctx, from, to, buf, added)
 }
 
 // copyFileSync copies one file (a new file at to) and flushes it to disk; added is called with each chunk's size.

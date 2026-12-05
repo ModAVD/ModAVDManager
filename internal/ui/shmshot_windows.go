@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -20,7 +21,6 @@ import (
 
 const (
 	sharedMemoryScreenshots = true
-	mxFmtBGRA               = 1
 	mxOK                    = 0
 )
 
@@ -52,7 +52,7 @@ type mxFrameInfo struct {
 // shmMu: one capture at a time, so a library one capture frees is never in use by another.
 var shmMu sync.Mutex
 
-func shmFrame(rootDir, serial string, reuse func(sharedFrame) bool) (sharedFrame, error) {
+func shmFrame(rootDir, serial string, format uint32, reuse func(sharedFrame) bool) (sharedFrame, error) {
 	dll := filepath.Join(rootDir, "extras", "modavd_extras.dll")
 	if _, err := os.Stat(dll); err != nil {
 		return sharedFrame{}, err
@@ -76,7 +76,7 @@ func shmFrame(rootDir, serial string, reuse func(sharedFrame) bool) (sharedFrame
 	if err != nil {
 		return sharedFrame{}, err
 	}
-	name, _ := syscall.BytePtrFromString("ModAVD manager thumbnail")
+	name, _ := syscall.BytePtrFromString("ModAVD Manager")
 	p := mxOpenParams{AdbAddress: addr, ClientName: name}
 	p.Size = uint32(unsafe.Sizeof(p))
 	var h uintptr
@@ -90,7 +90,8 @@ func shmFrame(rootDir, serial string, reuse func(sharedFrame) bool) (sharedFrame
 		if len(buf) > 0 {
 			b, n = uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf))
 		}
-		r, _, _ := syscall.SyscallN(capture, h, 0, mxFmtBGRA, 0, b, n, uintptr(unsafe.Pointer(info)))
+		r, _, _ := syscall.SyscallN(capture, h, 0, uintptr(format), 0, b, n, uintptr(unsafe.Pointer(info)))
+		runtime.KeepAlive(buf)
 		return int32(r)
 	}
 	var info mxFrameInfo
@@ -115,8 +116,12 @@ func shmFrame(rootDir, serial string, reuse func(sharedFrame) bool) (sharedFrame
 		buf := make([]byte, int(size))
 		switch r := call(buf, &info); r {
 		case mxOK:
+			actualSize := int64(info.Stride) * int64(info.Height)
+			if info.Width <= 0 || info.Height <= 0 || int64(info.Stride) < int64(info.Width)*4 || actualSize > int64(len(buf)) {
+				return sharedFrame{}, errors.New("shared frame has a bad size")
+			}
 			return sharedFrame{
-				pixels: buf, width: int(info.Width), height: int(info.Height), stride: int(info.Stride),
+				pixels: buf[:actualSize], width: int(info.Width), height: int(info.Height), stride: int(info.Stride),
 				number: info.FrameNumber, timestamp: info.TimestampUs,
 			}, nil
 		case -5: // MODAVD_E_BUFFER: grew in between, probe again

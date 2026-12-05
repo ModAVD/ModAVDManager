@@ -972,7 +972,11 @@ func TestStopKillsQemuLaunchedDuringWait(t *testing.T) {
 	var heldDuringWait atomic.Bool
 	var m *Manager
 	var i int
-	qemu := win.Process{PID: 4242, Name: "qemu-system-x86_64-headless.exe", Created: filetimeOf(time.Now())}
+	// The qemu is created when it appears, during the wait of each Stop below, as a start's would be. One created once
+	// for both Stops was older than the second Stop's wait by the time the first Stop took, and on a busy CI machine
+	// more than justLaunched's 2 s of slack: the second Stop rightly took it for one that was there all along and
+	// shut it down gracefully (ModAVD/ModAVD#403).
+	var qemu atomic.Pointer[win.Process]
 	f := &stopFake{}
 	m, i, _ = stopTestSetup(t, f, func() map[int]win.Process {
 		// 1: Stop's first look; 2, 3: the wait; 4: it appears
@@ -980,8 +984,11 @@ func TestStopKillsQemuLaunchedDuringWait(t *testing.T) {
 		if n == 2 {
 			heldDuringWait.Store(m.lockHeld(i, "stop"))
 		}
+		if n == 4 {
+			qemu.Store(&win.Process{PID: 4242, Name: "qemu-system-x86_64-headless.exe", Created: filetimeOf(time.Now())})
+		}
 		if n >= 4 {
-			return map[int]win.Process{i: qemu}
+			return map[int]win.Process{i: *qemu.Load()}
 		}
 		return map[int]win.Process{}
 	})
@@ -989,7 +996,7 @@ func TestStopKillsQemuLaunchedDuringWait(t *testing.T) {
 	if err != nil || st.Method != "launching_kill" || st.Synced || len(st.Warnings) != 0 {
 		t.Fatalf("stop: %+v %v", st, err)
 	}
-	if st.PID != 4242 || st.Process != qemu {
+	if st.PID != 4242 || qemu.Load() == nil || st.Process != *qemu.Load() {
 		t.Fatalf("qemu of the result: pid %d process %+v", st.PID, st.Process)
 	}
 	if got := strings.Join(f.calls, ","); got != "console_kill,alive" {

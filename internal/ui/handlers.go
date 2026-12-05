@@ -352,7 +352,12 @@ func (s *server) startInstanceJob(i int, launch *string) (jobView, error) {
 		target = &t
 	}
 	return s.startJob(kindStart, i, func(ctx context.Context, j *job, b backend) (any, error) {
-		return b.Start(ctx, i, emu.StartOptions{Window: true, Progress: s.progressFn(j), Launch: target})
+		res, err := b.Start(ctx, i, emu.StartOptions{Window: true, Progress: s.progressFn(j), Launch: target})
+		if err == nil {
+			// The boot's after-boot work has completed. Refresh the package snapshot without extending the start job.
+			s.saveProxyPackagesAsync(b, i, packagesWait)
+		}
+		return res, err
 	})
 }
 
@@ -371,6 +376,10 @@ func (s *server) handleStop(w http.ResponseWriter, r *http.Request) {
 	s.respondJob(w)(s.startJob(kindStop, i, func(ctx context.Context, j *job, b backend) (any, error) {
 		s.stopStarts(ctx, j, i)
 		s.setProgress(j, jobProgress{Step: "stop", Message: fmt.Sprintf("实例 %d 正在关机", i), Total: progressTotal})
+		if !body.Force {
+			// Android is still reachable here. A short snapshot attempt must never hold up normal shutdown.
+			s.saveProxyPackages(ctx, b, i, packagesSaveWait)
+		}
 		res, err := b.Stop(ctx, i, emu.StopOptions{Force: body.Force, CancelCreate: body.CancelCreate})
 		if err != nil {
 			return nil, err

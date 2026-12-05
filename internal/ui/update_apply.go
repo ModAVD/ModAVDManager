@@ -87,7 +87,7 @@ func (s *server) applyReady() error {
 }
 
 func (s *server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
-	// Confirmed: the running instances the user agreed to have shut down (the page's second confirmation). Absent:
+	// Confirmed: the running instances the user agreed to have shut down. Absent:
 	// whatever runs when the download is done is stopped, as before.
 	var body struct {
 		Confirmed *[]int `json:"confirmed"`

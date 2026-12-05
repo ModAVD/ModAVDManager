@@ -290,15 +290,17 @@ func TestTrayManagerEdgeProbe(t *testing.T) {
 	wait("new manager window hidden", func() bool { ws := getWindows(profile); return len(ws) == 1 && !ws[0].Visible() })
 	other.onTrayDoubleClick()
 	checkOther(false)
+	events.exit()
+	s.waitForExit(t.Context(), nil)
 	s.stopTray()
-	wait("exit restored manager window", func() bool { ws := getWindows(profile); return len(ws) == 1 && ws[0].Visible() })
+	wait("exit closed manager window", func() bool { return len(getWindows(profile)) == 0 })
 	checkOther(false)
 	events.doubleClick()
 	events.open()
-	if launches.Load() != 2 || !getWindows(profile)[0].Visible() {
-		t.Fatal("late callback changed window after exit")
+	if launches.Load() != 2 || len(getWindows(profile)) != 0 {
+		t.Fatal("late callback opened window after exit")
 	}
-	t.Logf("exit restored window; page requests before close %d; isolated single click delivered once", loads)
+	t.Logf("exit closed root A window; root B remained hidden; page requests before close %d", loads)
 	// Record only process identities belonging to our profiles; no unrelated command line is logged.
 	ps, _ := win.ListProcesses()
 	for _, p := range ps {

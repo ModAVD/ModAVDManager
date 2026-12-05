@@ -7,14 +7,19 @@ import { S, subscribe, instance, rootBlocked } from './store.js';
 import { openDialog } from './ui.js';
 import { label } from './format.js';
 import * as A from './actions.js';
-import { displayTap } from './display.js';
+import { displayTap, paintFrame } from './display.js';
 import { createBootScreen } from './bootview.js';
 import { openComponents } from './panels.js';
 
 export function openViewer(i) {
   const inst = instance(i);
   if (!inst) return;
-  const img = h('img', { class: 'vshot', alt: t('{name} 的当前画面', { name: label(inst) }), draggable: 'false' });
+  const liveFrames = S.info?.live_screenshots !== false;
+  const screenName = t('{name} 的当前画面', { name: label(inst) });
+  const screen = liveFrames
+    ? h('canvas', { class: 'vshot', role: 'img', 'aria-label': screenName })
+    : h('img', { class: 'vshot', alt: screenName, draggable: 'false' });
+  const unrotated = liveFrames && h('canvas');
   // not live: the card's placeholder (number tile on the dot pattern), what is going on, and 开机 when it is off
   const phMsg = h('span');
   const phLead = h('span', { class: 'vph-lead' });
@@ -24,18 +29,15 @@ export function openViewer(i) {
   const ph = h('div', { class: 'ph vph' }, h('span', { class: 'ph-tile' }, h('span', { class: 'ph-num', text: String(i) })),
     h('p', { class: 'vph-text' }, phLead, phMsg), phSub, startBtn);
   const boot = createBootScreen();
-  const frame = h('div', { class: 'viewer-frame off', role: 'group', 'aria-label': t('「{name}」的画面', { name: label(inst) }) }, img, ph, boot.el);
-  const dot = h('span', { class: 'live-dot off' });
-  const status = h('span');
-  const adjustable = S.info?.live_screenshots !== false;
+  const frame = h('div', { class: 'viewer-frame off', role: 'group', 'aria-label': t('「{name}」的画面', { name: label(inst) }) }, screen, ph, boot.el);
   const fps = h('input', { type: 'range', min: '2', max: '30', value: '15', 'aria-label': t('目标帧率') });
   const target = h('span', { text: t('目标 {fps} 帧/秒', { fps: fps.value }) });
   const keys = [['back', t('返回')], ['home', t('主页')], ['recents', t('最近任务')]].map(([k, name]) =>
     btn('btn btn-secondary btn-sm', [icon(k), name], () => { if (!frame.classList.contains('off')) A.input(i, { type: 'key', key: k }); }));
   const ctl = openDialog({
     title: t('「{name}」的画面', { name: label(inst) }), sub: t('点按画面即在模拟器上点按 · Esc 关闭'), cls: 'dlg-viewer', light: true,
-    tools: h('div', { class: 'viewer-tools' }, h('span', { class: 'viewer-status' }, dot, status),
-      adjustable && h('label', { class: 'viewer-rate' }, fps, target), h('div', { class: 'navkeys' }, keys)),
+    tools: h('div', { class: 'viewer-tools' },
+      liveFrames && h('label', { class: 'viewer-rate' }, fps, target), h('div', { class: 'navkeys' }, keys)),
     body: h('div', { class: 'dlg-body' }, frame),
   });
   frame.setAttribute('aria-describedby', ctl.subEl.id);
@@ -44,8 +46,6 @@ export function openViewer(i) {
   let url = null;
   let state = '';
   let timer, pending, frameID = '', fail = 0;
-  let sampleStart = performance.now(), frames = 0, actual = null;
-  const resetRate = () => { sampleStart = performance.now(); frames = 0; actual = null; };
   // s: live | wait | off | boot | error
   const setState = (s, text = '', sub = '') => {
     const blocked = s === 'off' && rootBlocked();
@@ -56,12 +56,7 @@ export function openViewer(i) {
     ph.hidden = live || s === 'boot';
     boot.el.hidden = s !== 'boot';
     frame.classList.toggle('booting', s === 'boot');
-    img.hidden = !live;
-    dot.classList.toggle('off', !live);
-    if (!live) {
-      resetRate();
-      setText(status, s === 'wait' ? t('正在取画面…') : t('没有画面'));
-    }
+    screen.hidden = !live;
     for (const b of keys) attr(b, 'aria-disabled', !live || null);
     phLead.replaceChildren(s === 'wait' || s === 'boot' ? h('span', { class: 'spin' }) : s === 'error' ? icon('alert') : '');
     setText(phMsg, text);
@@ -100,32 +95,29 @@ export function openViewer(i) {
     const signal = AbortSignal.any([pending.signal, AbortSignal.timeout(8000)]);
     let u;
     try {
-      const query = adjustable ? `?after=${encodeURIComponent(frameID)}` : '';
+      const query = liveFrames ? `?format=rgba&after=${encodeURIComponent(frameID)}` : '';
       const res = await api.get(`/api/instances/${i}/screenshot${query}`, { raw: true, signal });
       if (res.status !== 204) {
-        u = URL.createObjectURL(await res.blob());
-        const im = new Image();
-        im.src = u;
-        await im.decode();
-        signal.throwIfAborted();
-        img.src = u;
-        if (url) URL.revokeObjectURL(url);
-        url = u;
-        u = null;
+        if (liveFrames) {
+          const data = await res.arrayBuffer();
+          signal.throwIfAborted();
+          paintFrame(screen, unrotated, res.headers, data);
+        } else {
+          u = URL.createObjectURL(await res.blob());
+          const im = new Image();
+          im.src = u;
+          await im.decode();
+          signal.throwIfAborted();
+          screen.src = u;
+          if (url) URL.revokeObjectURL(url);
+          url = u;
+          u = null;
+        }
         frameID = res.headers.get('X-Shot-Frame') || '';
-        frames++;
       }
       signal.throwIfAborted();
       fail = 0;
       setState('live');
-      const now = performance.now();
-      if (now - sampleStart >= 1000) {
-        actual = Math.round(frames * 1000 / (now - sampleStart));
-        sampleStart = now;
-        frames = 0;
-      }
-      setText(status, actual === null ? t('实时画面')
-        : actual === 0 ? t('画面未变化') : t('实际 {fps} 帧/秒', { fps: actual }));
     } catch (e) {
       if (!pending.signal.aborted) {
         frameID = '';
@@ -139,7 +131,7 @@ export function openViewer(i) {
       }
     } finally {
       if (u) URL.revokeObjectURL(u);
-      let wait = adjustable ? 1000 / Number(fps.value) : document.hasFocus() ? 500 : 2000;
+      let wait = liveFrames ? 1000 / Number(fps.value) : document.hasFocus() ? 500 : 2000;
       if (fail) wait = Math.min(10000, 500 * 2 ** fail);
       if (pending.signal.aborted) wait = 0;
       pending = null;
@@ -147,7 +139,6 @@ export function openViewer(i) {
     }
   }
   const onVisibility = () => {
-    resetRate();
     if (document.visibilityState !== 'visible') pending?.abort();
     schedule(0);
   };
@@ -159,7 +150,9 @@ export function openViewer(i) {
     if (frame.classList.contains('off')) return;
     const r = frame.getBoundingClientRect();
     // The screenshot is the running display; config may already describe the next boot.
-    const tap = displayTap(r, img.naturalWidth, img.naturalHeight, e.clientX, e.clientY);
+    const width = liveFrames ? screen.width : screen.naturalWidth;
+    const height = liveFrames ? screen.height : screen.naturalHeight;
+    const tap = displayTap(r, width, height, e.clientX, e.clientY);
     if (!tap) return;
     const rip = h('span', { class: 'ripple' });
     rip.style.left = (e.clientX - r.left) + 'px';
@@ -173,7 +166,7 @@ export function openViewer(i) {
     if (!cur) return;
     setText(ctl.titleEl, t('「{name}」的画面', { name: label(cur) }));
     attr(frame, 'aria-label', t('「{name}」的画面', { name: label(cur) }));
-    attr(img, 'alt', t('{name} 的当前画面', { name: label(cur) }));
+    attr(screen, liveFrames ? 'aria-label' : 'alt', t('{name} 的当前画面', { name: label(cur) }));
   });
   ctl.onClose.push(() => {
     alive = false;

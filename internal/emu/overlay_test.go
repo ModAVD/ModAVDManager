@@ -528,7 +528,9 @@ func TestKeeperDoesNotWaitForAWindowThatDoesNotAnswer(t *testing.T) {
 	f.ops.hang[342] = hang
 	begin := time.Now()
 	f.k.Release()
-	if d := time.Since(begin); d > 50*time.Millisecond {
+	// one that waited for the window would take overlayEnableDeadline (300 ms here) or not return at all; a busy CI
+	// machine may hold up a goroutine for some tens of milliseconds (ModAVD/ModAVD#403)
+	if d := time.Since(begin); d > 250*time.Millisecond {
 		t.Errorf("Release took %v", d)
 	}
 	eventually(t, "the window that answers is enabled", 3*time.Second, func() bool { return f.ops.Enabled(341) })
@@ -542,10 +544,22 @@ func TestKeeperDoesNotWaitForAWindowThatDoesNotAnswer(t *testing.T) {
 		t.Fatalf("the mark after the close: %+v %v (want only window 342)", k, ok)
 	}
 	close(hang)
-	eventually(t, "the later layer gives it back", 3*time.Second, func() bool {
-		f.m.recoverOverlayMark(f.i, "", f.ops)
-		return f.ops.Enabled(342)
-	})
+	// The keeper's own call into 342, stuck until now, may enable the window by itself right after this; a recovery that
+	// ran while that call was still under way skips the window (one call per window) and keeps the mark for the next try,
+	// as the boot watch would a second later. So the later layer is done when the mark is gone, not as soon as the window
+	// is enabled (ModAVD/ModAVD#403: "the mark stays" after one such recovery).
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		_, done := f.m.recoverOverlayMark(f.i, "", f.ops)
+		if done && f.ops.Enabled(342) {
+			break
+		}
+		if time.Now().After(deadline) {
+			k, ok := f.m.readOverlayMark(f.i)
+			t.Fatalf("the later layer did not give it back: done %v, 342 enabled %v, mark %+v %v", done, f.ops.Enabled(342), k, ok)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	if _, ok := f.m.readOverlayMark(f.i); ok {
 		t.Error("the mark stays")
 	}

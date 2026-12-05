@@ -75,6 +75,10 @@ func (s *server) handleScreenshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	query := r.URL.Query()
+	if query.Get("format") == "rgba" {
+		s.handleRawScreenshot(w, r, i, query.Get("after"))
+		return
+	}
 	data, id, err := s.screenshot(r.Context(), i, query.Has("after"))
 	if err != nil {
 		writeError(w, err)
@@ -95,8 +99,46 @@ func (s *server) handleScreenshot(w http.ResponseWriter, r *http.Request) {
 	w.Write(data)
 }
 
-// Live viewers sample a fresh frame. Thumbnails and input validation can reuse a recent one.
-// Both share captures in flight, which outlive any individual caller.
+func (s *server) handleRawScreenshot(w http.ResponseWriter, r *http.Request, i int, after string) {
+	if !sharedMemoryScreenshots {
+		s.handleNoAPI(w, r)
+		return
+	}
+	if in, ok := s.hub.cachedInstance(i, statusMaxAge); ok && !in.Running {
+		writeError(w, notBooted(i))
+		return
+	}
+	s.shots.mu.Lock()
+	e := s.shots.entry(i)
+	s.shots.mu.Unlock()
+	ctx := r.Context()
+	frame, rotation, id, err := s.readSharedFrame(i, e, mxFmtRGBA, func(id string) bool { return id == after })
+	if ctx.Err() != nil {
+		return
+	}
+	if err != nil {
+		writeError(w, s.screenshotError(ctx, i, e, err))
+		return
+	}
+	h := w.Header()
+	h.Set("Cache-Control", "no-store")
+	if id != "" && id == after {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	h.Set("Content-Type", "application/octet-stream")
+	h.Set("Content-Length", strconv.Itoa(len(frame.pixels)))
+	h.Set("X-Shot-Width", strconv.Itoa(frame.width))
+	h.Set("X-Shot-Height", strconv.Itoa(frame.height))
+	h.Set("X-Shot-Stride", strconv.Itoa(frame.stride))
+	h.Set("X-Shot-Rotation", strconv.Itoa(int(rotation)*90))
+	if id != "" {
+		h.Set("X-Shot-Frame", id)
+	}
+	w.Write(frame.pixels)
+}
+
+// Thumbnails and input validation can reuse a recent PNG and share its capture in flight.
 func (s *server) screenshot(ctx context.Context, i int, live bool) ([]byte, string, error) {
 	s.shots.mu.Lock()
 	e := s.shots.entry(i)
@@ -148,9 +190,13 @@ func (s *server) captureOnce(i int, e *shotEntry) ([]byte, string, error) {
 		return nil, "", notBooted(i)
 	}
 	data, id, err := s.capturePlatformFrame(i, e)
-	if err == nil {
-		return data, id, nil
+	if err != nil {
+		return nil, "", s.screenshotError(s.ctx, i, e, err)
 	}
+	return data, id, nil
+}
+
+func (s *server) screenshotError(ctx context.Context, i int, e *shotEntry, err error) error {
 	s.shots.mu.Lock()
 	logFailure := time.Since(e.failureLogged) >= 30*time.Second
 	if logFailure {
@@ -164,40 +210,56 @@ func (s *server) captureOnce(i int, e *shotEntry) ([]byte, string, error) {
 			s.log.Warnf("实例 %d ADB 截图失败: %v", i, err)
 		}
 	}
-	ctx, cancel := context.WithTimeout(s.ctx, 6*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	in, statusErr := s.instanceNow(ctx, i)
 	if statusErr != nil {
-		return nil, "", statusErr
+		return statusErr
 	}
 	if !in.Booted {
-		return nil, "", notBooted(i)
+		return notBooted(i)
 	}
 	if !sharedMemoryScreenshots {
-		return nil, "", err
+		return err
 	}
-	return nil, "", errs.New(errs.Internal, "取不到画面").WithAdvice("到顶栏「组件」检查共享内存截图组件和设置")
+	return errs.New(errs.Internal, "取不到画面").WithAdvice("到顶栏「组件」检查共享内存截图组件和设置")
 }
 
-// captureSharedFrame reads the shared frame and turns it upright: by the guest's display rotation when the watcher
-// knows it, else by the instance's setting (fallbackShotRotation; never waiting for the watcher, never adb for it).
-// The watcher starts only after a shared frame is read. A rotation that changes during the read is tried once more.
 func (s *server) captureSharedFrame(i int, e *shotEntry) ([]byte, string, error) {
+	var cached []byte
+	frame, angle, id, err := s.readSharedFrame(i, e, mxFmtBGRA, func(id string) bool {
+		cached = s.cachedSharedFrame(e, id)
+		return cached != nil
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	if cached != nil {
+		return cached, id, nil
+	}
+	data, err := frame.png(angle)
+	return data, id, err
+}
+
+// readSharedFrame shares the rotation watcher between raw frames and thumbnails. If a
+// metadata-only read can no longer be reused, or rotation changed, read again with pixels.
+func (s *server) readSharedFrame(i int, e *shotEntry, format uint32, reusable func(string) bool) (sharedFrame, displayRotation, string, error) {
 	for attempt := 0; ; attempt++ {
 		before, knownBefore := s.currentShotRotation(e)
-		var reuse func(sharedFrame) bool
+		var skipPixels func(sharedFrame) bool
 		if attempt == 0 {
-			reuse = func(frame sharedFrame) bool {
+			skipPixels = func(frame sharedFrame) bool {
 				angle := before.angle
 				if !knownBefore {
 					angle = s.fallbackShotRotation(i, frame)
 				}
-				return s.cachedSharedFrame(e, frame.id(angle)) != nil
+				id := frame.id(angle)
+				return id != "" && reusable(id)
 			}
 		}
-		frame, err := s.frame(s.root.Dir, s.mgr.Serial(i), reuse)
+		frame, err := s.frame(s.root.Dir, s.mgr.Serial(i), format, skipPixels)
 		if err != nil {
-			return nil, "", err
+			return frame, rotation0, "", err
 		}
 		rotation, known := s.shotRotationFor(i, e)
 		if known && (!knownBefore || before != rotation) && attempt == 0 {
@@ -208,15 +270,10 @@ func (s *server) captureSharedFrame(i int, e *shotEntry) ([]byte, string, error)
 			angle = s.fallbackShotRotation(i, frame)
 		}
 		id := frame.id(angle)
-		if data := s.cachedSharedFrame(e, id); data != nil {
-			return data, id, nil
-		}
-		// A rotation or cache invalidation during a metadata-only read needs a full frame.
-		if frame.pixels == nil && attempt == 0 {
+		if reuse := reusable(id); !reuse && frame.pixels == nil && attempt == 0 {
 			continue
 		}
-		data, err := frame.png(angle)
-		return data, id, err
+		return frame, angle, id, nil
 	}
 }
 
@@ -309,7 +366,7 @@ func (s *server) handleInput(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Type == "tap" {
 		// Config describes the next boot. A running guest may still use the previous
-		// preset, so validate against its screenshot, shared with the viewer cache.
+		// preset, so validate against the current screenshot dimensions.
 		data, _, err := s.screenshot(r.Context(), i, false)
 		if err != nil {
 			writeError(w, err)

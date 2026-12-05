@@ -37,6 +37,6 @@ func (s *server) capturePlatformFrame(i int, _ *shotEntry) ([]byte, string, erro
 }
 
 // shmFrame: the screenshot library is Windows only; elsewhere thumbnails stay on adb.
-func shmFrame(rootDir, serial string, _ func(sharedFrame) bool) (sharedFrame, error) {
+func shmFrame(rootDir, serial string, _ uint32, _ func(sharedFrame) bool) (sharedFrame, error) {
 	return sharedFrame{}, errors.New("shared-memory screenshots are not available on this platform")
 }

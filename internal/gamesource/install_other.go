@@ -3,5 +3,6 @@
 
 package gamesource
 
-func mumuDirs() []string              { return nil }
+var mumuRecords = func() []mumuRecord { return nil }
+
 func ldInstallations() []installation { return nil }

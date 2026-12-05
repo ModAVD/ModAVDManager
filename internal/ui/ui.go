@@ -134,7 +134,7 @@ type server struct {
 	dev        bool
 	files      map[string]*staticFile
 	openPath   func(path string) error
-	frame      func(rootDir, serial string, reuse func(sharedFrame) bool) (sharedFrame, error)
+	frame      func(rootDir, serial string, format uint32, reuse func(sharedFrame) bool) (sharedFrame, error)
 	launch     func(url string) (*Window, error)
 	removeOld  func(log *logx.Logger)
 	mux        *http.ServeMux
@@ -182,6 +182,7 @@ type server struct {
 
 	trayStopped    bool                                      // protected by toggleMu
 	managerWindows func(toggle bool) (found bool, err error) // queries the Edge profile, never a launch PID
+	closeWindow    func() error
 }
 
 func newServer(opt Options) (*server, error) {
@@ -259,6 +260,7 @@ func newServer(opt Options) (*server, error) {
 		frame:      shmFrame,
 
 		managerWindows:      func(toggle bool) (bool, error) { return changeManagerWindows(opt.Root.Dir, toggle) },
+		closeWindow:         func() error { return closeManagerWindows(opt.Root.Dir) },
 		readDisplayRotation: watchDisplayRotation,
 	}
 	if s.openPath == nil {

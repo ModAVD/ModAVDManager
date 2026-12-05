@@ -126,6 +126,9 @@
   "实例 %d 正在移除模块 %s（会冷启动一次）": "Instance %d is removing module %s (will cold boot once)",
   "实例 %d 没有开机": "Instance %d is not running",
   "实例 %d 的文件夹不存在: %s": "The folder of instance %d does not exist: %s",
+  "实例 %d 记应用名单失败: %v": "Instance %d: failed to save app list: %v",
+  "实例 %d 记应用名单时客体输出不完整": "Instance %d: incomplete guest output while saving app list",
+  "实例 %d 记应用名单时读不到客体: %v": "Instance %d: cannot read the guest while saving app list: %v",
   "实例 %d 还没有%s": "Instance %d has no %s yet",
   "实例 %d：%s": "Instance %d: %s",
   "实例 %v ": "instance %v ",
@@ -269,7 +272,6 @@
   "补全组件": "fetching components",
   "补全组件必须明确同意许可协议": "Fetching components requires explicitly accepting the license agreement",
   "补全组件要带上看过的许可协议的 license_sha256": "Fetching components requires the license_sha256 of the license agreement you read",
-  "要给 source 或 cdk": "source or cdk is required",
   "规则挂不上：%v；名单里的应用现在直连": "The rules could not be applied: %v; apps on the list connect directly now",
   "规则没挂上：名单里的应用现在直连": "The rules were not applied: apps on the list connect directly now",
   "规则缺了几条，正在补上": "Some rules are missing; adding them",
@@ -297,10 +299,13 @@
   "这个连接不支持事件流": "This connection does not support event streams",
   "退出前显示了 %d 台实例藏起来的窗口": "Showed the hidden windows of %d instances before exiting",
   "退出前没能显示管理器窗口: %v": "Could not show the manager window before exiting: %v",
+  "退出前没能关闭管理器窗口: %v": "Could not close the manager window before exiting: %v",
   "退出前没能显示藏起来的窗口: %s": "Could not show the hidden window before exiting: %s",
   "问不到客体里的状态：%v": "Cannot query the state inside the guest: %v",
   "问题包已经不在了: %s": "The problem report no longer exists: %s",
   "页面文件没有打包进程序": "The page files are not bundled into the program",
   "（%d 个还没装）": " (%d not installed yet)",
-  "（UDP 不通）": " (UDP unreachable)"
+  "（UDP 不通）": " (UDP unreachable)",
+  "请提供要修改的更新设置": "Provide an update setting to change",
+  "缺少有效的按键方案版本号": "A valid keymap revision is required"
 }

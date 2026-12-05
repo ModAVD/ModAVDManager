@@ -32,7 +32,7 @@ func TestScreenshotSharedMemory(t *testing.T) {
 	h.s.readDisplayRotation = func(ctx context.Context, _ int, _ string, _ func(displayRotation)) {
 		<-ctx.Done()
 	}
-	h.s.frame = func(rootDir, ser string, reuse func(sharedFrame) bool) (sharedFrame, error) {
+	h.s.frame = func(rootDir, ser string, _ uint32, reuse func(sharedFrame) bool) (sharedFrame, error) {
 		calls.Add(1)
 		dir.Store(rootDir)
 		serial.Store(ser)
@@ -73,12 +73,67 @@ func TestScreenshotSharedMemory(t *testing.T) {
 	}
 }
 
+func TestScreenshotRawFrame(t *testing.T) {
+	h := newHarness(t, nil)
+	h.f.put(3, emu.StatusOnline)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	h.s.shots.mu.Lock()
+	e := h.s.shots.entry(3)
+	e.rotation = &shotRotation{ctx: ctx, cancel: cancel, known: true, angle: rotation90}
+	h.s.shots.mu.Unlock()
+	frame := sharedFrame{pixels: []byte{1, 2, 3, 0, 4, 5, 6, 0, 0, 0, 0, 0},
+		width: 2, height: 1, stride: 12, number: 1}
+	var copies atomic.Int32
+	h.s.frame = func(_, _ string, format uint32, skip func(sharedFrame) bool) (sharedFrame, error) {
+		if format != mxFmtRGBA {
+			return sharedFrame{}, errors.New("expected the library's RGBA format")
+		}
+		if skip != nil && skip(frame) {
+			metadata := frame
+			metadata.pixels = nil
+			return metadata, nil
+		}
+		copies.Add(1)
+		return frame, nil
+	}
+	const path = "/api/instances/3/screenshot?format=rgba&after="
+	first := h.do("GET", path, nil)
+	body, err := io.ReadAll(first.Body)
+	first.Body.Close()
+	id := first.Header.Get("X-Shot-Frame")
+	if err != nil || first.StatusCode != 200 || id == "" || !bytes.Equal(body, frame.pixels) {
+		t.Fatalf("raw capture: status=%d id=%q body=%v err=%v", first.StatusCode, id, body, err)
+	}
+	for key, value := range map[string]string{
+		"Content-Type": "application/octet-stream", "Content-Length": "12", "Cache-Control": "no-store",
+		"X-Shot-Width": "2", "X-Shot-Height": "1", "X-Shot-Stride": "12", "X-Shot-Rotation": "90",
+	} {
+		if got := first.Header.Get(key); got != value {
+			t.Errorf("%s = %q, want %q", key, got, value)
+		}
+	}
+	expect(t, h.do("GET", path+id, nil), 204, nil)
+	if copies.Load() != 1 {
+		t.Fatalf("copied %d raw frames before rotation, want 1", copies.Load())
+	}
+	h.s.shots.mu.Lock()
+	e.rotation.angle = rotation270
+	e.invalidateShotRotation()
+	h.s.shots.mu.Unlock()
+	rotated := h.do("GET", path+id, nil)
+	expect(t, rotated, 200, nil)
+	if rotated.Header.Get("X-Shot-Rotation") != "270" || rotated.Header.Get("X-Shot-Frame") == id || copies.Load() != 2 {
+		t.Fatal("rotation must return new raw pixels and rotation metadata even when the frame number stays the same")
+	}
+}
+
 func TestScreenshotWithoutSharedFrameStartsNoRotationWatcher(t *testing.T) {
 	h := newHarness(t, nil)
 	h.f.put(3, emu.StatusOnline)
 	var watchers atomic.Int32
 	h.s.readDisplayRotation = func(context.Context, int, string, func(displayRotation)) { watchers.Add(1) }
-	h.s.frame = func(string, string, func(sharedFrame) bool) (sharedFrame, error) {
+	h.s.frame = func(string, string, uint32, func(sharedFrame) bool) (sharedFrame, error) {
 		return sharedFrame{}, errors.New("sharing is off")
 	}
 
@@ -96,7 +151,7 @@ func TestScreenshotWithoutSharedFrameStartsNoRotationWatcher(t *testing.T) {
 
 // TestShmFrameWithoutLibrary: a root without extras\modavd_extras.dll just answers an error.
 func TestShmFrameWithoutLibrary(t *testing.T) {
-	if _, err := shmFrame(t.TempDir(), "emulator-21030", nil); err == nil {
+	if _, err := shmFrame(t.TempDir(), "emulator-21030", mxFmtBGRA, nil); err == nil {
 		t.Fatal("no error without the library")
 	}
 }
@@ -120,7 +175,7 @@ func TestScreenshotReusesFirstFrameAndRetriesAfterRotation(t *testing.T) {
 	}
 	var readFrames atomic.Int32
 	var rotateOnRead, rotated atomic.Bool
-	h.s.frame = func(string, string, func(sharedFrame) bool) (sharedFrame, error) {
+	h.s.frame = func(string, string, uint32, func(sharedFrame) bool) (sharedFrame, error) {
 		readFrames.Add(1)
 		if rotateOnRead.CompareAndSwap(true, false) {
 			publishAngle.Load().(func(displayRotation))(rotation270)
@@ -187,7 +242,7 @@ func TestScreenshotUnknownRotationUsesInstanceSetting(t *testing.T) {
 		<-ctx.Done()
 	}
 	wide := sharedFrame{pixels: []byte{1, 2, 3, 0, 4, 5, 6, 0}, width: 2, height: 1, stride: 8}
-	h.s.frame = func(string, string, func(sharedFrame) bool) (sharedFrame, error) { return wide, nil }
+	h.s.frame = func(string, string, uint32, func(sharedFrame) bool) (sharedFrame, error) { return wide, nil }
 
 	for i, angle := range map[int]displayRotation{3: rotation270, 4: rotation0} {
 		started := time.Now()

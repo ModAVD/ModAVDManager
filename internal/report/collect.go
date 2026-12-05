@@ -696,7 +696,7 @@ func (c *collector) instanceFiles() error {
 		var err error
 		dst := filepath.Join(c.stage, root.MetadataFile)
 		if c.opt.Instances == nil {
-			_, err = copyShared(cfgPath, dst, 0)
+			err = copyMetadata(cfgPath, dst)
 		} else if c.selectedMetadata != nil {
 			err = os.WriteFile(dst, c.selectedMetadata.MarshalPython(), 0600)
 		}
