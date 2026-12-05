@@ -695,6 +695,7 @@ func TestStartNoSwitchWhileRunning(t *testing.T) {
 // the instance once more); an emulator.exe this start launched that exits is a plain launch failure. A stop of the
 // instance holding its lock during the wait is reported (stopSeen), and only for an adopted qemu.
 func TestWaitBootAdoptedGone(t *testing.T) {
+	withVar(t, &bootPollInterval, 100*time.Millisecond)
 	m, _ := opsTestManager(t)
 	q, kill := startSleeper(t)
 	kill()
@@ -733,6 +734,7 @@ func TestWaitBootAdoptedGone(t *testing.T) {
 }
 
 func TestWaitBootSeesStopDuringAdbProbe(t *testing.T) {
+	withVar(t, &bootPollInterval, 100*time.Millisecond)
 	m, _ := opsTestManager(t)
 	q, kill := startSleeper(t)
 	var stop *win.FileLock

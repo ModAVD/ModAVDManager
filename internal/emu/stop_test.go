@@ -373,12 +373,12 @@ func TestStopOpsShutdownExitCode(t *testing.T) {
 		t.Fatal("cannot read our own process")
 	}
 	ops := m.stopOpsFor(context.Background(), 6, running)
-	const window = 1500 * time.Millisecond
+	const window = 800 * time.Millisecond // four of the five calls wait it out
 
 	t.Setenv(fakeAdbSvcExitEnv, "255")
 	began := time.Now()
 	why := ops.graceful(window)
-	if took := time.Since(began); took < window || why != "2 秒内没有自己退出" {
+	if took := time.Since(began); took < window || why != "1 秒内没有自己退出" {
 		t.Errorf("exit 255: %q after %v, want the whole %v", why, took, window)
 	}
 
@@ -400,7 +400,7 @@ func TestStopOpsShutdownExitCode(t *testing.T) {
 		t.Setenv(fakeAdbProbeExitEnv, probe.code)
 		began = time.Now()
 		why = ops.graceful(window)
-		if took := time.Since(began); took < window || why != "2 秒内没有自己退出" {
+		if took := time.Since(began); took < window || why != "1 秒内没有自己退出" {
 			t.Errorf("exit 0, %s: %q after %v, want the whole %v", name, why, took, window)
 		}
 	}

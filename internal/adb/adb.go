@@ -62,6 +62,11 @@ type Client struct {
 	Log            *logx.Logger
 	Booting        func(serial string) bool
 	OnReregistered func(serial string)
+	// Exec, when set, runs each adb command in place of an adb.exe process (tests: a guest faked inside the test
+	// process, where a process per command costs most of the test). It gets the arguments after adb.exe, writes what
+	// adb would print to stdout and stderr, and returns adb's exit code; ctx ends at the command's timeout. Nil (always,
+	// outside tests) runs Root.AdbExe(). Clients Derive makes keep it.
+	Exec func(ctx context.Context, args []string, stdout, stderr io.Writer) int
 
 	// hooks tracks the OnReregistered runs of this client and of the clients Derive made from it. Nil for a Client
 	// written as a literal, which then shares literalHooks.
@@ -72,10 +77,10 @@ func New(r *root.Root, log *logx.Logger) *Client {
 	return &Client{Root: r, Log: log, hooks: &hookGroup{}}
 }
 
-// Derive is a client on the same root with another logger and OnReregistered (Booting is kept). It shares c's hook
+// Derive is a client on the same root with another logger and OnReregistered (Booting and Exec are kept). It shares c's hook
 // tracking, so WaitHooks on either one also waits for the hooks the other started.
 func (c *Client) Derive(log *logx.Logger, onReregistered func(serial string)) *Client {
-	return &Client{Root: c.Root, Log: log, Booting: c.Booting, OnReregistered: onReregistered, hooks: c.hookGroup()}
+	return &Client{Root: c.Root, Log: log, Booting: c.Booting, OnReregistered: onReregistered, Exec: c.Exec, hooks: c.hookGroup()}
 }
 
 // literalHooks tracks the hooks of clients not made by New or Derive.
@@ -550,6 +555,9 @@ func (c *Client) execAdb(ctx context.Context, raw bool, out io.Writer, limit, ti
 	}
 	tctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
+	if c.Exec != nil {
+		return c.execHook(ctx, tctx, raw, out, args, cmdArgs, timedOut)
+	}
 	cmd := exec.CommandContext(tctx, c.Root.AdbExe(), cmdArgs...)
 	cmd.Env = c.Env()
 	host.HideConsoleCmd(cmd)
@@ -587,7 +595,31 @@ func (c *Client) execAdb(ctx context.Context, raw bool, out io.Writer, limit, ti
 		}
 		return timedOut()
 	}
-	code := cmd.ProcessState.ExitCode()
+	return result(cmd.ProcessState.ExitCode(), raw, out, &stdout, &stderr)
+}
+
+// execHook is execAdb through Client.Exec: the same outputs and the same timeout and cancel results.
+func (c *Client) execHook(ctx, tctx context.Context, raw bool, out io.Writer, args, cmdArgs []string, timedOut func() Result) Result {
+	var stdout, stderr bytes.Buffer
+	var w1, w2 io.Writer = &stdout, &stdout // merged, in order, as one pipe
+	switch {
+	case out != nil:
+		w1, w2 = out, &stderr
+	case raw:
+		w2 = &stderr
+	}
+	code := c.Exec(tctx, cmdArgs, w1, w2)
+	if tctx.Err() != nil {
+		if ctx.Err() != nil {
+			return failed(raw, fmt.Sprintf("adb %s 已取消", strings.Join(args, " ")))
+		}
+		return timedOut()
+	}
+	return result(code, raw, out, &stdout, &stderr)
+}
+
+// result is the Result of an adb run that exited with code (execAdb).
+func result(code int, raw bool, out io.Writer, stdout, stderr *bytes.Buffer) Result {
 	if out != nil {
 		text := strings.TrimSpace(decodeOutput(stderr.Bytes()))
 		return Result{Code: code, Out: text, Stderr: text}

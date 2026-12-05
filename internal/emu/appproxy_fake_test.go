@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -43,7 +44,7 @@ var (
 )
 
 // fakeProxyGuest answers the per-app proxy's adb calls; handled is false for the others.
-func fakeProxyGuest(args []string) (handled bool, code int) {
+func fakeProxyGuest(args []string, out io.Writer) (handled bool, code int) {
 	dir := os.Getenv(fakeProxyEnv)
 	if dir == "" {
 		return false, 0
@@ -91,10 +92,10 @@ func fakeProxyGuest(args []string) (handled bool, code int) {
 		return true, 0
 	case strings.HasPrefix(cmd, "sha256sum "+proxyExe):
 		if s := read("sum"); s != "" {
-			fmt.Printf("%s  %s\n", s, proxyExe)
+			fmt.Fprintf(out, "%s  %s\n", s, proxyExe)
 			return true, 0
 		}
-		fmt.Printf("sha256sum: %s: No such file or directory\n", proxyExe)
+		fmt.Fprintf(out, "sha256sum: %s: No such file or directory\n", proxyExe)
 		return true, 1
 	case strings.HasPrefix(cmd, "test -x "+proxyExe):
 		if read("sum") != "" {
@@ -109,7 +110,7 @@ func fakeProxyGuest(args []string) (handled bool, code int) {
 	}
 	script := strings.TrimSuffix(strings.TrimPrefix(cmd, "su 0 sh -c '"), "'")
 	if _, err := os.Stat(filepath.Join(dir, "mute")); err == nil {
-		fmt.Println("error: closed")
+		fmt.Fprintln(out, "error: closed")
 		return true, 1
 	}
 	if strings.Contains(script, "mv -f "+proxyExe+".new "+proxyExe) {
@@ -147,7 +148,7 @@ func fakeProxyGuest(args []string) (handled bool, code int) {
 		st.Rules = read("rules")
 	}
 	b, _ := json.Marshal(st)
-	fmt.Println(string(b))
+	fmt.Fprintln(out, string(b))
 	if st.Rules != appproxy.RulesOK && verb == "start" {
 		return true, 1
 	}

@@ -773,3 +773,58 @@ func TestReregisterFakeAdb(t *testing.T) {
 		}
 	})
 }
+
+// TestRunThroughExec: with Client.Exec set, Run hands it what adb.exe would get (after the server check) and makes the
+// same Result of what it writes and returns; a deadline or a cancel while it runs are adb's timeout and cancel; Derive
+// keeps it.
+func TestRunThroughExec(t *testing.T) {
+	f := newFakeAdb(t)
+	ctx := context.Background()
+	if ok, err := f.c.EnsureServer(ctx, 10*time.Second); err != nil || !ok {
+		t.Fatalf("fake server did not start: %v %v", ok, err)
+	}
+	var got [][]string
+	f.c.Exec = func(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+		got = append(got, args)
+		switch args[len(args)-1] {
+		case "hang":
+			<-ctx.Done()
+			return -1
+		case "both":
+			io.WriteString(stdout, "out\n")
+			io.WriteString(stderr, "err\n")
+			return 3
+		}
+		io.WriteString(stdout, "device\n")
+		return 0
+	}
+	port := strconv.Itoa(f.c.Root.AdbServerPort())
+	if res := f.c.Run(ctx, RunOptions{Serial: "emulator-20080"}, "get-state"); res.Code != 0 || res.Out != "device" {
+		t.Errorf("get-state: %+v", res)
+	}
+	if want := []string{"-P", port, "-s", "emulator-20080", "get-state"}; len(got) != 1 || !slices.Equal(got[0], want) {
+		t.Errorf("args %q, want %q", got, want)
+	}
+	if res := f.c.Run(ctx, RunOptions{}, "both"); res.Code != 3 || res.Out != "out\nerr" {
+		t.Errorf("merged: %+v", res)
+	}
+	if res := f.c.Run(ctx, RunOptions{Raw: true}, "both"); res.Code != 3 || string(res.Stdout) != "out\n" || res.Stderr != "err" || res.Out != "err" {
+		t.Errorf("raw: %+v", res)
+	}
+	var out strings.Builder
+	if res := f.c.Run(ctx, RunOptions{Stdout: &out}, "both"); res.Code != 3 || out.String() != "out\n" || res.Out != "err" {
+		t.Errorf("stdout writer: %+v, %q", res, out.String())
+	}
+	if res := f.c.Run(ctx, RunOptions{Timeout: 100 * time.Millisecond}, "hang"); res.Code != -1 || res.Out != "adb hang 超时（0 秒）" {
+		t.Errorf("timeout: %+v", res)
+	}
+	cctx, cancel := context.WithCancel(ctx)
+	time.AfterFunc(100*time.Millisecond, cancel)
+	if res := f.c.Run(cctx, RunOptions{Timeout: time.Minute}, "hang"); res.Code != -1 || res.Out != "adb hang 已取消" {
+		t.Errorf("cancel: %+v", res)
+	}
+	got = nil
+	if res := f.c.Derive(logx.Nop(), nil).Run(ctx, RunOptions{}, "get-state"); res.Code != 0 || len(got) != 1 {
+		t.Errorf("derived client: %+v, %d calls", res, len(got))
+	}
+}
