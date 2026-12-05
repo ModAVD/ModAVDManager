@@ -153,11 +153,11 @@ function makeCard(i) {
     c.peek);
   c.title = h('h2', { class: 'card-title', id: `card-t-${i}` });
   // The marks after the instance name are single glyphs, with no box behind them. The rule (the styles are in app.css, with the same text):
-  //  - A mark is a 22px box with no background and no outline, with exactly one capital letter (17px, weight 600, 12.47px
-  //    cap height, 4.77px above and below at 1x) or one icon in it. The ink of every mark is 12.47px, centred in the box (y 4.77–17.23);
-  //    the cat head is drawn at 18.07px and the monitor at 16px for that, the ADB tag is the letter A like G and K. Colour is
-  //    --text-2 (--tf for the adb tag, which is a button too, and a proxy mark in tone-warn / tone-err), a hover makes it
-  //    brighter. No words, no second letter; what it means goes in its title and aria-label.
+  //  - A mark is an 18px cell with a 1px --line-2 frame (inset box-shadow, radius 5px) and no background colour, with exactly one capital
+  //    letter (14px, weight 600, 10px cap height, 4px above and below at 1x) or one icon in it. The ink of every mark is 10px, y 4–14;
+  //    the cat head is drawn at 14.5px and the monitor at 12.83px for that, the ADB tag is the letter A like G and K. Colour is
+  //    --text-2 (--tf for the adb tag, which is a button too, and a proxy mark in tone-warn / tone-err; the icon only, never a background).
+  //    The two buttons (cat head, A) darken the frame to --text-3 on hover. No words, no second letter; what it means goes in its title and aria-label.
   //  - Today: cat head = 按应用走代理, G = Google Play 商店, K = KernelSU,
   //    monitor with a slash = 无头 (headless).
   //  - Order: marks that are always there come first; marks that come and go with the run state come last, so one

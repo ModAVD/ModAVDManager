@@ -881,10 +881,10 @@ test('the stylesheet hides the quiet status label for the card view only and kee
   assert.doesNotMatch(css, /pill-quiet[^{]*\{[^}]*display: none/);
   assert.match(rule('.grid:not(.is-list) .card-head'), /min-height: 23px/);
   assert.match(rule('.grid:not(.is-list) .card-tline .card-title'), /flex: 1/);
-  assert.doesNotMatch(rule('.pmark, .smark, .kmark, .hmark'), /var\(--(tb|sunken)\)/, 'no box behind a mark');
+  assert.doesNotMatch(rule('.pmark, .smark, .kmark, .hmark'), /var\(--(tb|sunken)\)/, 'no background colour behind a mark');
   assert.doesNotMatch(rule('.pmark.tone-warn, .pmark.tone-err'), /background/, 'the state colour is the icon only');
   assert.doesNotMatch(rule('.adb-tag'), /var\(--tb\)/);
-  assert.match(rule('.hmark .ic'), /width: 16px; height: 16px/, 'the monitor drawing is 12.5px of ink at 16px, the cap height of the 17px letters');
+  assert.match(rule('.hmark .ic'), /width: 12\.83px; height: 12\.83px/, 'the monitor drawing is 12.5px of ink at 16px: 10px at 12.83px, the cap height of the 14px letters');
   assert.match(rule('.pmark.tone-warn, .pmark.tone-err'), /color: var\(--tf\)/);
   // no box under the card in either view: no styles for it, and the list row is one grid row
   assert.doesNotMatch(css, /\.notes\b|\.note \{|\.note-main|\.note-text|\.note-adv|\.note-links|\.is-list \.note\b/);
@@ -892,8 +892,9 @@ test('the stylesheet hides the quiet status label for the card view only and kee
   assert.match(rule('.grid:not(.is-list) .card-actions'), /display: none/);
   assert.match(rule('.grid:not(.is-list) .card-body'), /gap: 4px/);
   assert.match(rule('.adb-tag'), /display: inline-grid/);
-  assert.match(rule('.card-title'), /font-size: 17px/);
-  assert.match(rule('.smark, .kmark'), /font-size: 17px/);
+  assert.match(rule('.card-title'), /font-size: 15px/);
+  assert.match(rule('.smark, .kmark'), /font-size: 14px/);
+  assert.match(rule('.pmark, .smark, .kmark, .hmark'), /box-shadow: inset 0 0 0 1px var\(--line-2\)/, 'a thin frame, no background colour');
   assert.match(rule('.pill-link'), /cursor: pointer/);
 });
 
