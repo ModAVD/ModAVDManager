@@ -296,6 +296,7 @@
   "这个连接不支持事件流": "This connection does not support event streams",
   "退出前显示了 %d 台实例藏起来的窗口": "Showed the hidden windows of %d instances before exiting",
   "退出前没能显示管理器窗口: %v": "Could not show the manager window before exiting: %v",
+  "退出前没能关闭管理器窗口: %v": "Could not close the manager window before exiting: %v",
   "退出前没能显示藏起来的窗口: %s": "Could not show the hidden window before exiting: %s",
   "问不到客体里的状态：%v": "Cannot query the state inside the guest: %v",
   "问题包已经不在了: %s": "The problem report no longer exists: %s",

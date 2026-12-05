@@ -12,6 +12,7 @@
   "关闭%s的进程节流失败: %v": "Failed to turn off power throttling of %s: %v",
   "关闭进程节流": "turn off power throttling",
   "切换 Edge 窗口失败: %w": "Failed to switch the Edge window: %w",
+  "关闭 Edge 窗口失败: %w": "Failed to close the Edge window: %w",
   "启动 %s 失败: %v": "Failed to start %s: %v",
   "启动 %s 失败：中转进程 %.0f 秒内没有回报": "Failed to start %s: the relay process did not report back within %.0f seconds",
   "启动 %s 失败：中转进程没有正常回报（退出码 %d）: %s": "Failed to start %s: the relay process did not report back properly (exit code %d): %s",
