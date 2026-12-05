@@ -41,13 +41,16 @@ func (g *scriptedGuest) device() importDevice {
 		g.mu.Lock()
 		g.scripts = append(g.scripts, script)
 		g.mu.Unlock()
-		if strings.Contains(script, "mktemp -d") {
+		if strings.Contains(script, "&& mktemp -d") {
 			// mktemp -d '<parent>/.modavd-import.XXXXXXXX', possibly inside the su wrapper's extra quoting
 			parent := mktempParent.FindStringSubmatch(script)[1]
 			return parent + "/.modavd-import.AbCd1234\n", nil
 		}
 		if g.reply != nil {
 			return g.reply(script)
+		}
+		if strings.Contains(script, "ps -A -o NAME") {
+			return "NAME\ninit\nexit:0\n", nil
 		}
 		return "", nil
 	}}
@@ -91,6 +94,39 @@ func fakeStream(t *testing.T, size func(read, write string) int) {
 	}
 }
 
+func TestCopyAPKsChecksStagedSplitsBeforeInstall(t *testing.T) {
+	for _, tc := range []struct{ name, side, code string }{
+		{"target starts", "target", errs.PrecheckFailed},
+		{"source starts", "source", errs.PrecheckFailed},
+		{"size changed", "", errs.Internal},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			copied := 0
+			fakeStream(t, func(string, string) int { copied++; return 10 })
+			src, dst := &scriptedGuest{}, &scriptedGuest{}
+			reply := func(string) (string, error) {
+				if copied != 2 {
+					t.Fatalf("process check before both APKs arrived: %d", copied)
+				}
+				return "NAME\ninit\nexample.game:service\nexit:0\n", nil
+			}
+			want := int64(20)
+			switch tc.side {
+			case "source":
+				src.reply = reply
+			case "target":
+				dst.reply = reply
+			default:
+				want++
+			}
+			err := copyAPKs(context.Background(), src.device(), dst.device(), "example.game", []string{"/app/base.apk", "/app/split.apk"}, true, want, &importProgress{done: 42})
+			if errs.CodeOf(err) != tc.code || dst.ran("pm install") || !dst.ran("unstage ") {
+				t.Fatalf("install after %s: %v; commands %q", tc.name, err, dst.scripts)
+			}
+		})
+	}
+}
+
 // ModAVD/ModAVD#271: an item whose transferred size differs from the size counted at the start is not published.
 func TestCopyResourceDoesNotPublishChangedSource(t *testing.T) {
 	const full = "/sdcard/Android/data/example.game/files/assets"
@@ -108,7 +144,7 @@ func TestCopyResourceDoesNotPublishChangedSource(t *testing.T) {
 			fakeStream(t, func(string, string) int { return tc.got })
 			g := &scriptedGuest{}
 			dev := g.device()
-			err := copyResource(context.Background(), dev, dev, full, int64(tc.want), 0, "", p)
+			err := copyResource(context.Background(), dev, dev, full, int64(tc.want), 0, "", false, p)
 			if tc.publish {
 				if err != nil {
 					t.Fatal(err)
