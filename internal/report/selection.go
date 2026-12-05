@@ -53,7 +53,8 @@ func (opt CollectOptions) selectionSummary(available []int) []string {
 	return []string{"已选实例：" + names(opt.Instances), "未选实例：" + names(omitted)}
 }
 
-// dropProxyPackages removes instances.<i>.appProxyPackages (the apps installed in the guest) from mas-avd.json.
+// dropProxyPackages removes instances.<i>.appProxyPackages (the apps installed in the guest) from mas-avd.json. Keys
+// are matched on their decoded text and without regard to case, the way encoding/json reads the file back.
 func dropProxyPackages(v *jsonord.Value) {
 	for _, key := range v.Obj().Keys() {
 		if !strings.EqualFold(key, "instances") {
@@ -61,18 +62,44 @@ func dropProxyPackages(v *jsonord.Value) {
 		}
 		instances := v.Obj().Get(key).Obj()
 		for _, k := range instances.Keys() {
-			instances.Get(k).Obj().Delete(appproxy.PackagesMetaKey)
+			inst := instances.Get(k).Obj()
+			for _, name := range inst.Keys() {
+				if strings.EqualFold(name, appproxy.PackagesMetaKey) {
+					inst.Delete(name)
+				}
+			}
 		}
 	}
 }
 
-// errMetadataWithheld: mas-avd.json has app lists that could not be taken out (it does not parse, or they are
-// somewhere dropProxyPackages does not look), so the report goes without it.
-var errMetadataWithheld = errors.New("mas-avd.json has app lists that could not be removed")
+// hasProxyPackages reports whether an app list key is anywhere in v, at any depth.
+func hasProxyPackages(v *jsonord.Value) bool {
+	switch v.Kind() {
+	case jsonord.Object:
+		for _, key := range v.Obj().Keys() {
+			if strings.EqualFold(key, appproxy.PackagesMetaKey) || hasProxyPackages(v.Obj().Get(key)) {
+				return true
+			}
+		}
+	case jsonord.Array:
+		for _, item := range v.Items() {
+			if hasProxyPackages(item) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// errMetadataWithheld: mas-avd.json does not parse, or still has app lists after dropProxyPackages (they are
+// somewhere it does not look), so the report goes without it.
+var errMetadataWithheld = errors.New("mas-avd.json could not be cleaned of app lists")
 
 // copyMetadata copies mas-avd.json into a full report without the app lists. The file is read and cleaned outside
-// the report's staging folder, and only the clean copy is written to dst; when the lists cannot be taken out
-// nothing is written and errMetadataWithheld is returned.
+// the report's staging folder, and only the clean copy is written to dst. Nothing is decided on the raw text, where
+// one key can be spelled several ways: the file is parsed, the app lists are taken out of the parsed tree, and the
+// copy is written from that tree. When the file does not parse, or the tree still has an app list, nothing is
+// written and errMetadataWithheld is returned.
 func copyMetadata(src, dst string) error {
 	tmp, err := os.CreateTemp("", "modavd-meta-*.json")
 	if err != nil {
@@ -88,18 +115,15 @@ func copyMetadata(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	if bytes.Contains(data, []byte(appproxy.PackagesMetaKey)) {
-		v, err := jsonord.Parse(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}))
-		if err != nil || v.Kind() != jsonord.Object {
-			return errMetadataWithheld
-		}
-		dropProxyPackages(v)
-		data = v.MarshalPython()
-		if bytes.Contains(data, []byte(appproxy.PackagesMetaKey)) {
-			return errMetadataWithheld
-		}
+	v, err := jsonord.Parse(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}))
+	if err != nil || v.Kind() != jsonord.Object {
+		return errMetadataWithheld
 	}
-	return os.WriteFile(dst, data, 0600)
+	dropProxyPackages(v)
+	if hasProxyPackages(v) {
+		return errMetadataWithheld
+	}
+	return os.WriteFile(dst, v.MarshalPython(), 0600)
 }
 
 func (opt CollectOptions) metadata(r *root.Root) (*jsonord.Value, error) {

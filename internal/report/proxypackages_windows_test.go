@@ -74,16 +74,26 @@ func TestCollectDropsProxyPackages(t *testing.T) {
 	}
 }
 
-// A mas-avd.json whose app lists cannot be taken out (it does not parse, or they sit where dropProxyPackages
-// does not look) is not copied at all; one without app lists is copied as it is, even when it does not parse.
-func TestCopyMetadataBadFile(t *testing.T) {
+// A mas-avd.json that does not parse is not copied at all, whether or not it seems to have app lists; so is one
+// with an app list where dropProxyPackages does not look. A parsed file is copied from the parsed tree, with the
+// lists taken out under any spelling of the key.
+func TestCopyMetadata(t *testing.T) {
+	const marker = "com.example.secret-app"
 	for _, tc := range []struct {
 		name, text string
 		withheld   bool
 	}{
-		{"broken with lists", `{"instances": {"1": {"appProxyPackages": [{"package":"com.example.secret-app"`, true},
-		{"lists elsewhere", `{"instances": [{"appProxyPackages": [{"package":"com.example.secret-app"}]}]}`, true},
-		{"broken without lists", `{"instances": {"1": {"memoryMb": 4096`, false},
+		{"broken with lists", `{"instances": {"1": {"appProxyPackages": [{"package":"` + marker + `"`, true},
+		{"broken without lists", `{"instances": {"1": {"memoryMb": 4096`, true},
+		{"empty", ``, true},
+		{"not an object", `[1, 2]`, true},
+		{"lists elsewhere", `{"instances": [{"appProxyPackages": [{"package":"` + marker + `"}]}]}`, true},
+		{"lists at top level", `{"appProxyPackages": [{"package":"` + marker + `"}], "instances": {}}`, true},
+		{"plain", `{"instances": {"1": {"memoryMb": 4096}}}`, false},
+		{"escaped key", `{"instances": {"1": {"memoryMb": 4096, "\u0061ppProxyPackages": [{"package":"` + marker + `"}]}}}`, false},
+		{"other case", `{"instances": {"1": {"memoryMb": 4096, "APPPROXYPACKAGES": [{"package":"` + marker + `"}], "appproxypackages": []}}}`, false},
+		{"escaped instances", `{"\u0049nstances": {"1": {"memoryMb": 4096, "\u0041ppProxy\u0050ackages": [{"package":"` + marker + `"}]}}}`, false},
+		{"with BOM", "\xef\xbb\xbf" + `{"instances": {"1": {"memoryMb": 4096, "appProxyPackages": [{"package":"` + marker + `"}]}}}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := testTempDir(t)
@@ -105,10 +115,80 @@ func TestCopyMetadataBadFile(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if string(b) != tc.text {
-				t.Errorf("got %q", b)
+			if strings.Contains(strings.ToLower(string(b)), strings.ToLower(appproxy.PackagesMetaKey)) || strings.Contains(string(b), marker) {
+				t.Errorf("the copy has the app list: %s", b)
+			}
+			if _, err := jsonord.Parse(b); err != nil {
+				t.Fatalf("the copy does not parse: %v\n%s", err, b)
+			}
+			if !strings.Contains(string(b), "4096") {
+				t.Errorf("other keys are gone: %s", b)
 			}
 		})
+	}
+}
+
+// TestCollectDropsProxyPackagesAnySpelling: a full report of a mas-avd.json that spells the key in a way the file's
+// writer never does (an escaped letter, other case, duplicates) has none of the app list in the ZIP.
+func TestCollectDropsProxyPackagesAnySpelling(t *testing.T) {
+	f := newFixture(t, "full", testTempDir(t), "")
+	guardDials(t, f.adbPort)
+	meta := filepath.Join(f.root, root.MetadataFile)
+	b, err := os.ReadFile(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := jsonord.Parse(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const marker = "com.example.secret-app"
+	pkgs, err := jsonord.Parse([]byte(`[{"package":"` + marker + `","name":"Secret","uid":10123,"system":false}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst := v.Obj().Get("instances").Obj().Get("1").Obj()
+	inst.Set("ZZESCAPED", pkgs)
+	inst.Set("ZZUPPER", pkgs)
+	inst.Set("ZZMIXED", pkgs)
+	text := strings.NewReplacer(
+		`"ZZESCAPED"`, `"\u0061ppProxyPackages"`,
+		`"ZZUPPER"`, `"APPPROXYPACKAGES"`,
+		`"ZZMIXED"`, `"AppProxy\u0050ackages"`,
+		`"instances"`, `"\u0049nstances"`,
+	).Replace(string(v.MarshalPython()))
+	if !strings.Contains(text, `\u0061ppProxyPackages`) || !strings.Contains(text, `\u0049nstances`) {
+		t.Fatal("the fixture was not rewritten")
+	}
+	if err := os.WriteFile(meta, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := collect(context.Background(), f.root, f.host, CollectOptions{
+		OutDir: filepath.Join(f.base, "out"), StageDir: filepath.Join(f.base, "stage"), NoExplorer: true,
+		now: func() time.Time { return f.now }, getenv: f.getenv, pid: 4321,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, files := readZip(t, res.ZipPath)
+	out, ok := files[root.MetadataFile]
+	if !ok {
+		t.Fatal("no mas-avd.json in the archive")
+	}
+	for name, data := range files {
+		if strings.Contains(string(data), marker) {
+			t.Errorf("%s in the archive has the app list", name)
+		}
+	}
+	if strings.Contains(strings.ToLower(string(out)), "proxypackages") {
+		t.Errorf("the archive's mas-avd.json still has the key:\n%s", out)
+	}
+	got, err := jsonord.Parse(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Obj().Get("Instances").Obj().Get("1").Obj().Has("memoryMb") {
+		t.Errorf("other keys of instance 1 are gone:\n%s", out)
 	}
 }
 

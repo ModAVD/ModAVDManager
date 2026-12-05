@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"modavd/internal/buildinfo"
+	"modavd/internal/jsonord"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
 )
@@ -388,6 +389,15 @@ func TestCollectMatchesScript(t *testing.T) {
 				if err != nil {
 					t.Errorf("%s: %v", entry, err)
 					continue
+				}
+				if entry == root.MetadataFile {
+					// the report writes the parsed file back out, not the bytes it read
+					v, err := jsonord.Parse(want)
+					if err != nil {
+						t.Errorf("%s: %v", entry, err)
+						continue
+					}
+					want = v.MarshalPython()
 				}
 				if f.sc.Limits != nil && int64(len(want)) > f.sc.Limits.MasTail && strings.HasPrefix(entry, "mas/") {
 					want = want[int64(len(want))-f.sc.Limits.MasTail:]

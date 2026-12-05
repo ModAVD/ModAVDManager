@@ -701,7 +701,7 @@ func (c *collector) instanceFiles() error {
 			err = os.WriteFile(dst, c.selectedMetadata.MarshalPython(), 0600)
 		}
 		if errors.Is(err, errMetadataWithheld) {
-			c.L("未附 mas-avd.json：它解析不了，里面的应用清单去不掉")
+			c.L("未附 mas-avd.json：它解析不了，或者里面的应用清单去不掉")
 		} else if err != nil {
 			c.L("复制 mas-avd.json 失败：" + errText(err))
 		}
