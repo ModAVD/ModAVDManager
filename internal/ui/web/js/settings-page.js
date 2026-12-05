@@ -1,11 +1,11 @@
 import { t, localeView, setPreference } from './i18n.js';
-import { h, icon, btn, setText } from './dom.js';
+import { h, icon, btn, setText, showError } from './dom.js';
 import { S, subscribe } from './store.js';
-import { openDialog, toastError } from './ui.js';
-import { openFolder } from './actions.js';
+import { openDialog } from './ui.js';
+import { api } from './api.js';
 import { createUpdatePanel } from './update.js';
 
-function languageSelect() {
+function languageSelect(error) {
   const locale = localeView();
   const languages = locale.languages || [];
   const system = languages.find((language) => language.code === locale.system);
@@ -15,13 +15,14 @@ function languageSelect() {
   select.value = locale.preference || 'auto';
   select.addEventListener('change', async () => {
     select.disabled = true;
+    error.hidden = true;
     try {
       await setPreference(select.value);
       location.reload();
     } catch (e) {
       select.disabled = false;
       select.value = locale.preference || 'auto';
-      toastError(e);
+      showError(error, e);
     }
   });
   return select;
@@ -34,22 +35,27 @@ function section(id, title, ...children) {
 
 let current = null;
 
-// 设置: 更新, then 通用 (the language and the root folder). The components are under 组件 in the top bar (panels.js
-// openComponents), not here. target 'update' lands on 更新.
+// target 'update' focuses the update section when opening Settings from a deep link.
 export function openManagerSettings(target) {
   if (current) {
     current.go(target);
     return;
   }
   const update = createUpdatePanel();
-  const updates = section('manager-update', t('更新'), update.body, update.foot);
+  const updates = section('manager-update', t('更新'), update.body);
+  const sources = section('manager-update-source', t('更新源'), update.source);
   const path = h('span', { class: 'diag-path' });
-  const folder = btn('btn btn-secondary btn-sm', [icon('folder'), t('打开目录')], () => openFolder('root'));
+  const error = h('div', { class: 'form-error', role: 'alert', hidden: true });
+  const folder = btn('btn btn-secondary btn-sm', [icon('folder'), t('打开目录')], async () => {
+    error.hidden = true;
+    try { await api.post('/api/open', { what: 'root' }); }
+    catch (e) { showError(error, e); }
+  });
   const general = section('manager-general', t('通用'), h('div', { class: 'fields' },
-    h('label', { class: 'f-label', for: 'upd-lang', text: t('语言') }), languageSelect(),
-    h('span', { class: 'f-label', text: t('根目录') }), h('div', { class: 'f-ctl' }, path, h('div', null, folder))));
-  const ctl = openDialog({ title: t('设置'), cls: 'dlg-check', light: true,
-    body: h('div', { class: 'dlg-body' }, updates, general) });
+    h('label', { class: 'f-label', for: 'upd-lang', text: t('语言') }), languageSelect(error),
+    h('span', { class: 'f-label', text: t('根目录') }), h('div', { class: 'f-ctl upd-inline upd-root' }, path, folder)), error);
+  const ctl = openDialog({ title: t('设置'), cls: 'dlg-check dlg-manager-settings', light: true,
+    body: h('div', { class: 'dlg-body' }, updates, sources, general) });
 
   function go(target) {
     if (target !== 'update') return;
@@ -68,4 +74,5 @@ export function openManagerSettings(target) {
   ctl.onClose.push(() => { unsubscribe(); update.dispose(); current = null; });
   render();
   go(target);
+  update.check();
 }

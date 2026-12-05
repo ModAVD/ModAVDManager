@@ -19,13 +19,12 @@ const (
 	SourceMirrorChyan = "mirrorchyan"
 )
 
-// Settings are the user's update choices, set in the manager (设置 → 更新) and used by `modavd update` (AUTO-MAS
-// calls it): which source to download from, and the MirrorChyan CDK. Settings
-// use the per-user ModAVD configuration directory. The CDK is encrypted with
-// Windows DPAPI or a macOS Keychain wrapping key, never written or logged clear.
+// Settings are the user's update source and credentials, shared by the manager and `modavd update`.
+// The per-user file encrypts credentials with Windows DPAPI or a macOS Keychain wrapping key.
 type Settings struct {
-	Source string // SourceGitHub or SourceMirrorChyan
-	cdk    string
+	Source      string // SourceGitHub or SourceMirrorChyan
+	cdk         string
+	githubToken string
 }
 
 // CDK is the MirrorChyan CDK ("" when none).
@@ -35,13 +34,15 @@ func (s Settings) CDK() string { return s.cdk }
 func (s Settings) HasCDK() bool { return s.cdk != "" }
 
 type settingsFile struct {
-	Source string `json:"source"`
-	CDK    string `json:"cdk,omitempty"` // base64 of the platform-protected blob
+	Source      string `json:"source"`
+	CDK         string `json:"cdk,omitempty"` // base64 of the platform-protected blob
+	GitHubToken string `json:"github_token,omitempty"`
 }
 
 // cdkEntropy binds the protected blob to this use. It is DPAPI's optional
 // entropy on Windows and the Keychain key purpose / authenticated data on macOS.
 var cdkEntropy = []byte("ModAVD update: MirrorChyan CDK")
+var githubTokenEntropy = []byte("ModAVD update: GitHub token")
 
 func settingsSupported() bool {
 	p := root.CurrentPlatform()
@@ -79,12 +80,19 @@ func LoadSettings() Settings {
 	if f.Source == SourceMirrorChyan {
 		s.Source = SourceMirrorChyan
 	}
-	if blob, err := base64.StdEncoding.DecodeString(f.CDK); err == nil && len(blob) > 0 {
-		if plain, err := host.Unprotect(blob, cdkEntropy); err == nil {
-			s.cdk = strings.TrimSpace(string(plain))
+	s.cdk = unprotectSetting(f.CDK, cdkEntropy)
+	s.githubToken = unprotectSetting(f.GitHubToken, githubTokenEntropy)
+	return s
+}
+
+func unprotectSetting(value string, entropy []byte) string {
+	if blob, err := base64.StdEncoding.DecodeString(value); err == nil && len(blob) > 0 {
+		if plain, err := host.Unprotect(blob, entropy); err == nil {
+			defer clear(plain)
+			return strings.TrimSpace(string(plain))
 		}
 	}
-	return s
+	return ""
 }
 
 // checkCDK is cdk trimmed, or invalid_argument when it cannot be a MirrorChyan CDK. The error never quotes it.
@@ -133,12 +141,37 @@ func CallerCDK(b64 string) (string, error) {
 	return v, nil
 }
 
-// SaveSettings changes the source (when not "") and the CDK (when cdk is not nil; "" clears it).
+// SaveSettings changes the source and CDK, preserving the GitHub token.
 func SaveSettings(source string, cdk *string) (Settings, error) {
-	s := LoadSettings()
+	return SaveCredentials(source, cdk, nil)
+}
+
+// SaveCredentials preserves omitted values. An empty credential clears the stored value.
+func SaveCredentials(source string, cdk, token *string) (Settings, error) {
+	var s Settings
 	if !settingsSupported() {
 		return s, errs.New(errs.Unsupported, "当前平台暂不支持保存更新设置")
 	}
+	path := settingsPath()
+	if path == "" {
+		return s, errs.New(errs.Internal, "找不到当前用户的配置目录，无法保存更新设置")
+	}
+	dirMode := os.FileMode(0o755)
+	if runtime.GOOS == "darwin" {
+		dirMode = 0o700
+	}
+	if err := os.MkdirAll(filepath.Dir(path), dirMode); err != nil {
+		return s, errs.Wrap(errs.Internal, err, "保存更新设置失败: "+err.Error())
+	}
+	lock, ok, err := host.TryLock(path + ".lock")
+	if err != nil {
+		return s, errs.Wrap(errs.Internal, err, "保存更新设置失败: "+err.Error())
+	}
+	if !ok {
+		return s, errs.New(errs.Busy, "正在保存更新设置，请稍后再试")
+	}
+	defer lock.Unlock()
+	s = LoadSettings()
 	switch source {
 	case "":
 	case SourceGitHub, SourceMirrorChyan:
@@ -153,6 +186,15 @@ func SaveSettings(source string, cdk *string) (Settings, error) {
 		}
 		s.cdk = v
 	}
+	if token != nil {
+		v := strings.TrimSpace(*token)
+		if len(v) > 256 || strings.ContainsFunc(v, func(r rune) bool {
+			return !(r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r == '_')
+		}) {
+			return s, errs.New(errs.InvalidArgument, "GitHub token 的格式不对")
+		}
+		s.githubToken = v
+	}
 	f := settingsFile{Source: s.Source}
 	if s.cdk != "" {
 		blob, err := host.Protect([]byte(s.cdk), cdkEntropy)
@@ -161,20 +203,16 @@ func SaveSettings(source string, cdk *string) (Settings, error) {
 		}
 		f.CDK = base64.StdEncoding.EncodeToString(blob)
 	}
+	if s.githubToken != "" {
+		blob, err := host.Protect([]byte(s.githubToken), githubTokenEntropy)
+		if err != nil {
+			return s, errs.Wrap(errs.Internal, err, "加密 GitHub token 失败")
+		}
+		f.GitHubToken = base64.StdEncoding.EncodeToString(blob)
+	}
 	b, err := json.MarshalIndent(f, "", "  ")
 	if err != nil {
 		return s, errs.Wrap(errs.Internal, err, "保存更新设置失败")
-	}
-	path := settingsPath()
-	if path == "" {
-		return s, errs.New(errs.Internal, "找不到当前用户的配置目录，无法保存更新设置")
-	}
-	dirMode := os.FileMode(0o755)
-	if runtime.GOOS == "darwin" {
-		dirMode = 0o700
-	}
-	if err := os.MkdirAll(filepath.Dir(path), dirMode); err != nil {
-		return s, errs.Wrap(errs.Internal, err, "保存更新设置失败: "+err.Error())
 	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {

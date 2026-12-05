@@ -961,6 +961,11 @@ function validate(b, create) {
 
 const runningJobOf = (i) => db.jobs.find((j) => j.index === i && j.state === 'running');
 
+const updateView = {
+  source: 'github', cdk_set: false, github_token_set: false, current_version: 'v0.45.0',
+  latest_version: '', updatable: true, can_install: true, checking: false,
+};
+
 async function handle(url, init) {
   const method = (init.method || 'GET').toUpperCase();
   const p = url.pathname;
@@ -981,6 +986,34 @@ async function handle(url, init) {
     return json({ preference: db.theme || 'system', saved: !!db.theme });
   }
   if (p === '/api/info') return json({ version: '0.1.0', protocol: 1, root: rootInfo() });
+  if (p === '/api/update') return json(updateView);
+  if (p === '/api/update/check' && method === 'POST') {
+    await sleep(400);
+    Object.assign(updateView, { checked: true, latest_version: 'v0.46.0', update_available: true });
+    return json(updateView);
+  }
+  if (p === '/api/update/settings' && method === 'POST') {
+    if (body.cdk && /[\s&?#=]/.test(body.cdk)) return errResp('invalid_argument', 'CDK 的格式不对');
+    if (body.github_token && /[^a-zA-Z0-9_]/.test(body.github_token)) return errResp('invalid_argument', 'GitHub token 的格式不对');
+    if ('cdk' in body) updateView.cdk_set = !!body.cdk;
+    if ('github_token' in body) updateView.github_token_set = !!body.github_token;
+    if ('source' in body) updateView.source = body.source;
+    return json(updateView);
+  }
+  if (p === '/api/update/apply' && method === 'POST') {
+    const j = newJob('update', -1);
+    (async () => {
+      for (const progress of [200, 400, 600, 800, 1000]) {
+        step(j, 'downloading', `正在下载：${progress / 10}%`, progress);
+        await sleep(350);
+      }
+      updateView.current_version = updateView.latest_version;
+      updateView.update_available = false;
+      finishJob(j, { message: '已更新到 ' + updateView.current_version });
+      emit('update', updateView);
+    })();
+    return json(j, 202);
+  }
   if (p === '/api/instances' && method === 'GET') return json(list());
   if (p === '/api/instances' && method === 'POST') {
     if ('play_store' in body) return errResp('usage', '新建不带 Google Play 商店（没有 play_store 字段）', '建好后在实例的「更多操作」里补全');
