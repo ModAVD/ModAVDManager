@@ -98,6 +98,63 @@ const dialogs = r => ({
   toast: t => r.toasts.push(t), toastError: e => r.errors.push(e), copyText: noop, openMenu: noop,
 });
 
+test('game import reflects parent selection in loaded and newly opened resource folders', async () => {
+  const r = { dialogs: [], toasts: [], errors: [] };
+  const imports = [];
+  const resources = new Map([
+    ['', [{ name: 'files', directory: true }, { name: 'files-extra', directory: true }]],
+    ['files', [{ name: 'Unity', directory: true }, { name: 'save.dat', directory: false }]],
+    ['files/Unity', [{ name: 'assets.bin', directory: false }]],
+  ]);
+  const { mod } = await load('game-import.js', {
+    'dom.js': dom,
+    'ui.js': dialogs(r),
+    'i18n.js': { t: text => text },
+    'store.js': { instance: i => ({ index: i }) },
+    'format.js': { quoted: (_inst, i) => String(i) },
+    'actions.js': { importGames: (...args) => imports.push(JSON.parse(JSON.stringify(args))) },
+    'api.js': {
+      api: { get: async () => [{ kind: 'mumu', index: 2, installation: 'fixture', name: 'Source' }] },
+      request: async (_method, _url, body) => body.path == null ? ['example.game'] : resources.get(body.path),
+    },
+  }, { AbortController });
+  await mod.openGameImport(3);
+  const { body, onSubmit } = r.dialogs[0].options;
+  const source = all(body).find(el => el.tagName === 'SELECT');
+  source.value = '0';
+  await source.onchange();
+  const [, game] = all(body).filter(el => el.tagName === 'INPUT');
+  const check = path => all(body).find(el => el.getAttribute('aria-label') === path);
+  const detail = name => all(body).find(el => el.tagName === 'DETAILS' && el.firstChild.textContent === name);
+  const select = (input, checked) => { input.checked = checked; input.onchange(); };
+  const expand = async tree => { tree.open = true; await tree.ontoggle(); };
+  select(game, true);
+  await expand(all(body).find(el => el.tagName === 'DETAILS'));
+  const parent = check('files');
+  const other = check('files-extra');
+  select(parent, true);
+  await expand(detail('files'));
+  await expand(detail('Unity'));
+  const unity = check('files/Unity');
+  const save = check('files/save.dat');
+  const asset = check('files/Unity/assets.bin');
+  assert.deepEqual([unity, save, asset].map(el => [el.checked, el.disabled]), [[true, true], [true, true], [true, true]]);
+  assert.deepEqual([other.checked, other.disabled], [false, false]);
+  select(parent, false);
+  assert.deepEqual([unity, save, asset].map(el => [el.checked, el.disabled]), [[false, false], [false, false], [false, false]]);
+  select(unity, true);
+  select(parent, true);
+  assert.equal(detail('files').open, true);
+  select(parent, false);
+  assert.deepEqual([unity.checked, unity.disabled], [true, false]);
+  assert.deepEqual([asset.checked, asset.disabled], [true, true]);
+  select(parent, true);
+  onSubmit();
+  assert.deepEqual(imports, [[3, { player: 'mumu', source: 2, installation: 'fixture' },
+    [{ package: 'example.game', overwrite: false, data: ['files'] }]]]);
+  assert.deepEqual(r.errors, []);
+});
+
 async function load(entry, stubs, context = {}) {
   const ctx = vm.createContext({ requestAnimationFrame: fn => setImmediate(fn), setTimeout, clearTimeout, setInterval: noop, URLSearchParams, console,
     matchMedia: () => ({ matches: true }), ...context });
