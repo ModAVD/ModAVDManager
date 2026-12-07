@@ -4,6 +4,7 @@ package win
 
 import (
 	"errors"
+	"fmt"
 	"image"
 	"runtime"
 	"sync"
@@ -74,8 +75,9 @@ var (
 	procSetProcessDPICtx    = moduser32.NewProc("SetProcessDpiAwarenessContext")
 	procSetProcessDPIAware  = moduser32.NewProc("SetProcessDPIAware")
 	procPrintWindow         = moduser32.NewProc("PrintWindow")
+	procSetLastError        = modkernel32.NewProc("SetLastError")
+	procGetGuiResources     = moduser32.NewProc("GetGuiResources")
 	procCreateCompatibleDC  = modgdi32.NewProc("CreateCompatibleDC")
-	procCreateCompatibleBmp = modgdi32.NewProc("CreateCompatibleBitmap")
 	procSelectObject        = modgdi32.NewProc("SelectObject")
 	procDeleteObject        = modgdi32.NewProc("DeleteObject")
 	procDeleteDC            = modgdi32.NewProc("DeleteDC")
@@ -355,6 +357,42 @@ type OverlayOptions struct {
 	// the hard way: a close of one of its windows ("close"), the end of the session ("endsession"). The process may be
 	// ended right after the answer to the end of the session, so whatever has to be put back is put back in here.
 	OnClose func(why string)
+	// OnGDIFailure is told of a drawing call that failed (the canvas could not be made, text could not be drawn, the frame
+	// could not be put on the window); nil: they go unreported. Of each call the first failure is reported, then at most
+	// one a minute, each with the count so far. The canvas that failed is made anew for the next frame.
+	OnGDIFailure func(f GDIFailure)
+}
+
+// GDIFailure is one drawing call of the overlay that failed.
+type GDIFailure struct {
+	Op     string        // the call: "CreateDIBSection", "DrawTextW", "BitBlt", ...
+	Err    syscall.Errno // the thread's last error right after it; 0: the call set none (most GDI calls do not)
+	Count  int           // failures of this call so far, this one included
+	Detail string        // what it was drawing: the size of the canvas
+}
+
+// gdiReporter passes the overlay's failed drawing calls on to OnGDIFailure, at most one of a kind a minute.
+type gdiReporter struct {
+	limit  failureLimiter
+	report func(GDIFailure)
+}
+
+func (g *gdiReporter) fail(op string, errno syscall.Errno, detail string) {
+	if g == nil || g.report == nil {
+		return
+	}
+	if total, ok := g.limit.note(op, time.Now()); ok {
+		g.report(GDIFailure{Op: op, Err: errno, Count: total, Detail: detail})
+	}
+}
+
+// gdiCall runs a drawing call with the thread's last error cleared first, so the error read after it is its own and not one
+// left by an earlier call (most GDI calls set none when they fail). The callers run on a thread locked to the goroutine.
+func gdiCall(p *syscall.LazyProc, args ...uintptr) (uintptr, syscall.Errno) {
+	procSetLastError.Call(0)
+	r, _, e := p.Call(args...)
+	en, _ := e.(syscall.Errno)
+	return r, en
 }
 
 // Overlay is the running set of covers. Methods marked "any goroutine" may be called from anywhere, the others only
@@ -362,6 +400,7 @@ type OverlayOptions struct {
 type Overlay struct {
 	header   bootHeader
 	opt      OverlayOptions
+	gdi      gdiReporter
 	ctl      uintptr
 	covers   map[uintptr]*cover
 	calls    chan func()
@@ -401,6 +440,8 @@ func RunOverlay(opt OverlayOptions) error {
 		return errOverlayRun
 	}
 	o := &Overlay{opt: opt, covers: map[uintptr]*cover{}, calls: make(chan func(), 64), done: make(chan struct{})}
+	o.gdi = gdiReporter{limit: failureLimiter{every: time.Minute}, report: opt.OnGDIFailure}
+	o.header.bar.gdi = &o.gdi
 	overlayCur.Store(o)
 	overlayStartMu.Unlock()
 	defer overlayCur.Store(nil)
@@ -721,6 +762,7 @@ func (o *Overlay) newCover(s CoverSpec) *cover {
 		return nil
 	}
 	c := &cover{hwnd: hwnd, owner: s.Owner, main: s.Main}
+	c.canvas.gdi = &o.gdi
 	if o.pass && !setPassThrough(hwnd, true) {
 		c.dead = true
 	} else if o.pass && o.alphaSet {
@@ -810,7 +852,10 @@ func coverProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 		return 1
 	case wmPaint:
 		var ps paintStruct
-		dc, _, _ := procBeginPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
+		dc, e := gdiCall(procBeginPaint, hwnd, uintptr(unsafe.Pointer(&ps)))
+		if o != nil && dc == 0 { // the frame is not drawn: whatever the window showed stays
+			o.gdi.fail("BeginPaint", e, guiObjects())
+		}
 		if o != nil && dc != 0 {
 			if c := o.cover(hwnd); c != nil && o.opt.Paint != nil {
 				o.paintCover(dc, c)
@@ -847,78 +892,154 @@ func coverProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 
 // ---- painting -------------------------------------------------------------------------------------------------
 
-// Canvas is what Paint draws on: one frame, double-buffered, shown when Paint returns.
+// Canvas is what Paint draws on: one frame, double-buffered, shown when Paint returns. The frame is a top-down 32-bit DIB
+// section selected into a memory DC: pictures and fills are written straight into its pixels (every pixel of the frame,
+// every frame, so nothing of an earlier frame can show through), text is drawn on it with GDI. A drawing call that fails
+// is reported (gdi) and the frame is made anew for the next paint.
 type Canvas struct {
 	w, h   int
-	dc     uintptr // memory DC with the frame bitmap
-	bmp    uintptr
-	old    uintptr
+	dc     uintptr        // memory DC with the frame bitmap
+	bmp    uintptr        // the DIB section
+	old    uintptr        // the bitmap the DC came with
+	bits   unsafe.Pointer // the DIB's pixels, w*h*4 bytes of BGRA, top row first
 	fonts  map[int]uintptr
-	bgra   []byte
-	target uintptr // the window's DC while painting
+	gdi    *gdiReporter // where failed drawing calls go (nil: nowhere)
+	stale  bool         // a drawing call failed: the next ensure makes the frame anew
+	frames int          // pictures laid on this canvas so far (Image), for the reports
 }
 
 func (cv *Canvas) release() {
-	if cv.dc != 0 {
-		procSelectObject.Call(cv.dc, cv.old)
-		procDeleteObject.Call(cv.bmp)
-		procDeleteDC.Call(cv.dc)
-		cv.dc, cv.bmp = 0, 0
-	}
+	cv.freeFrame()
 	for _, f := range cv.fonts {
 		procDeleteObject.Call(f)
 	}
 	cv.fonts = nil
 }
 
-func (cv *Canvas) ensure(dc uintptr, w, h int) bool {
-	if cv.dc != 0 && cv.w == w && cv.h == h {
-		return true
-	}
+func (cv *Canvas) freeFrame() {
 	if cv.dc != 0 {
 		procSelectObject.Call(cv.dc, cv.old)
 		procDeleteObject.Call(cv.bmp)
 		procDeleteDC.Call(cv.dc)
-		cv.dc = 0
 	}
-	mem, _, _ := procCreateCompatibleDC.Call(dc)
+	cv.dc, cv.bmp, cv.old, cv.bits = 0, 0, 0, nil
+}
+
+// fail reports a failed drawing call and has the frame made anew for the next paint.
+func (cv *Canvas) fail(op string, errno syscall.Errno) {
+	cv.failDetail(op, errno, "")
+}
+
+// failDetail is fail with more of what was being drawn.
+func (cv *Canvas) failDetail(op string, errno syscall.Errno, more string) {
+	cv.stale = true
+	d := fmt.Sprintf("画布 %dx%d，第 %d 帧，%s", cv.w, cv.h, cv.frames, guiObjects())
+	if more != "" {
+		d = more + "，" + d
+	}
+	cv.gdi.fail(op, errno, d)
+}
+
+// guiObjects says how many GDI and USER objects this process holds now (a leak runs into the limit of 10 000 per process,
+// after which drawing calls fail).
+func guiObjects() string {
+	gdi, user := GUIObjects()
+	return fmt.Sprintf("GDI 对象 %d、USER 对象 %d", gdi, user)
+}
+
+// GUIObjects are the numbers of GDI and USER objects this process holds (GetGuiResources; -1 when they cannot be read).
+func GUIObjects() (gdi, user int) {
+	self, err := syscall.GetCurrentProcess()
+	if err != nil {
+		return -1, -1
+	}
+	g, _, _ := procGetGuiResources.Call(uintptr(self), 0)
+	u, _, _ := procGetGuiResources.Call(uintptr(self), 1)
+	return int(g), int(u)
+}
+
+func (cv *Canvas) ensure(dc uintptr, w, h int) bool {
+	if cv.dc != 0 && !cv.stale && cv.w == w && cv.h == h {
+		return true
+	}
+	cv.freeFrame()
+	cv.stale = false
+	cv.w, cv.h = w, h
+	if w <= 0 || h <= 0 {
+		return false
+	}
+	mem, e := gdiCall(procCreateCompatibleDC, dc)
 	if mem == 0 {
+		cv.fail("CreateCompatibleDC", e)
 		return false
 	}
-	bmp, _, _ := procCreateCompatibleBmp.Call(dc, uintptr(w), uintptr(h))
-	if bmp == 0 {
+	bmi := bitmapInfoHeader{Width: int32(w), Height: -int32(h), Planes: 1, BitCount: 32, Compression: biRGB}
+	bmi.Size = uint32(unsafe.Sizeof(bmi))
+	var bits unsafe.Pointer
+	bmp, e := gdiCall(procCreateDIBSection, mem, uintptr(unsafe.Pointer(&bmi)), dibRGBColors, uintptr(unsafe.Pointer(&bits)), 0, 0)
+	if bmp == 0 || bits == nil {
+		if bmp != 0 {
+			procDeleteObject.Call(bmp)
+		}
 		procDeleteDC.Call(mem)
+		cv.fail("CreateDIBSection", e)
 		return false
 	}
-	cv.old, _, _ = procSelectObject.Call(mem, bmp)
-	cv.dc, cv.bmp, cv.w, cv.h = mem, bmp, w, h
+	old, e := gdiCall(procSelectObject, mem, bmp)
+	if old == 0 || old == hgdiError {
+		procDeleteObject.Call(bmp)
+		procDeleteDC.Call(mem)
+		cv.fail("SelectObject", e)
+		return false
+	}
+	cv.dc, cv.bmp, cv.old, cv.bits = mem, bmp, old, bits
 	return true
+}
+
+// hgdiError is HGDI_ERROR, what SelectObject returns for a region it could not select.
+const hgdiError = ^uintptr(0)
+
+// pixels are the frame's pixels (nil when there is no frame), after GDI has finished what it batched: text drawn with GDI
+// may still be in the thread's batch, and a write to the pixels before it is done would be drawn over.
+func (cv *Canvas) pixels() []byte {
+	if cv.dc == 0 || cv.bits == nil {
+		return nil
+	}
+	if r, e := gdiCall(procGdiFlush); r == 0 {
+		cv.fail("GdiFlush", e)
+	}
+	return unsafe.Slice((*byte)(cv.bits), cv.w*cv.h*4)
+}
+
+// blit copies the frame to (x, y) of the DC dst (a window's); a failure is reported and the frame is made anew next time.
+func (cv *Canvas) blit(dst uintptr, x, y int) {
+	if r, e := gdiCall(procBitBlt, dst, uintptr(x), uintptr(y), uintptr(cv.w), uintptr(cv.h), cv.dc, 0, 0, srcCopy); r == 0 {
+		cv.fail("BitBlt", e)
+	}
 }
 
 // Size of the frame in pixels.
 func (cv *Canvas) Size() (int, int) { return cv.w, cv.h }
 
-// Image draws img (its size is the frame's) over the whole frame.
-func (cv *Canvas) Image(img *image.RGBA) {
-	w, h := img.Bounds().Dx(), img.Bounds().Dy()
-	if w <= 0 || h <= 0 || cv.dc == 0 {
-		return
+// Image draws img (its size is the frame's; another size is scaled to it) over the whole frame. False: it was not drawn
+// (there is no frame, or img is empty), which is reported; the caller then paints the frame some other way, so that
+// nothing of an earlier frame stays (ModAVD/ModAVD#472).
+func (cv *Canvas) Image(img *image.RGBA) bool {
+	cv.frames++
+	px := cv.pixels()
+	if px == nil {
+		cv.failDetail("Image", 0, "没有画布")
+		return false
 	}
-	if len(cv.bgra) != w*h*4 {
-		cv.bgra = make([]byte, w*h*4)
+	if !copyRGBAToBGRA(px, cv.w, cv.h, img) {
+		src := "源图为空"
+		if img != nil {
+			src = fmt.Sprintf("源 %dx%d（每行 %d 字节，%d 字节）", img.Bounds().Dx(), img.Bounds().Dy(), img.Stride, len(img.Pix))
+		}
+		cv.failDetail("Image", 0, src)
+		return false
 	}
-	src := img.Pix
-	if img.Stride != w*4 {
-		return
-	}
-	dst := cv.bgra
-	for k := 0; k+3 < len(src); k += 4 {
-		dst[k], dst[k+1], dst[k+2], dst[k+3] = src[k+2], src[k+1], src[k], 255
-	}
-	bmi := bitmapInfoHeader{Width: int32(w), Height: -int32(h), Planes: 1, BitCount: 32, Compression: biRGB}
-	bmi.Size = uint32(unsafe.Sizeof(bmi))
-	procStretchDIBits.Call(cv.dc, 0, 0, uintptr(cv.w), uintptr(cv.h), 0, 0, uintptr(w), uintptr(h),
-		uintptr(unsafe.Pointer(&dst[0])), uintptr(unsafe.Pointer(&bmi)), dibRGBColors, srcCopy)
+	return true
 }
 
 // Fill paints the whole frame one colour (0xRRGGBB).
@@ -928,11 +1049,9 @@ func (cv *Canvas) Fill(rgb uint32) {
 
 // FillRect paints one rectangle in canvas coordinates (0xRRGGBB).
 func (cv *Canvas) FillRect(r Rect, rgb uint32) {
-	bmi := bitmapInfoHeader{Width: 1, Height: -1, Planes: 1, BitCount: 32, Compression: biRGB}
-	bmi.Size = uint32(unsafe.Sizeof(bmi))
-	px := [4]byte{byte(rgb), byte(rgb >> 8), byte(rgb >> 16), 255}
-	procStretchDIBits.Call(cv.dc, uintptr(r.Left), uintptr(r.Top), uintptr(r.Width()), uintptr(r.Height()), 0, 0, 1, 1, uintptr(unsafe.Pointer(&px[0])),
-		uintptr(unsafe.Pointer(&bmi)), dibRGBColors, srcCopy)
+	if px := cv.pixels(); px != nil {
+		fillBGRA(px, cv.w, cv.h, int(r.Left), int(r.Top), int(r.Right), int(r.Bottom), rgb)
+	}
 }
 
 func (cv *Canvas) font(px int, bold bool) uintptr {
@@ -948,8 +1067,12 @@ func (cv *Canvas) font(px int, bold bool) uintptr {
 	if bold {
 		weight = fwBold
 	}
-	f, _, _ := procCreateFontW.Call(uintptr(-px&0xFFFFFFFF), 0, 0, 0, weight, 0, 0, 0, defaultCharset, 0, 0, antialiasedQual, 0,
+	f, e := gdiCall(procCreateFontW, uintptr(-px&0xFFFFFFFF), 0, 0, 0, weight, 0, 0, 0, defaultCharset, 0, 0, antialiasedQual, 0,
 		uintptr(unsafe.Pointer(face)))
+	if f == 0 {
+		cv.gdi.fail("CreateFontW", e, fmt.Sprintf("%d px", px)) // not kept: the next text tries again
+		return 0
+	}
 	if cv.fonts == nil {
 		cv.fonts = map[int]uintptr{}
 	}
@@ -971,16 +1094,22 @@ func (cv *Canvas) TextAligned(s string, r Rect, px int, rgb uint32, bold, left b
 	if err != nil {
 		return
 	}
-	f := cv.font(px, bold)
-	old, _, _ := procSelectObject.Call(cv.dc, f)
+	var old uintptr
+	if f := cv.font(px, bold); f != 0 { // without the font the text is drawn in the DC's own
+		old, _, _ = procSelectObject.Call(cv.dc, f)
+	}
 	procSetBkMode.Call(cv.dc, transparentBk)
 	procSetTextColor.Call(cv.dc, uintptr(rgb&0xFF)<<16|uintptr(rgb>>8&0xFF)<<8|uintptr(rgb>>16&0xFF))
 	flags := uintptr(dtCenter | dtVCenter | dtNoPrefix | dtEndEllipsis | dtSingleLine)
 	if left {
 		flags = dtVCenter | dtNoPrefix | dtEndEllipsis | dtSingleLine // DT_LEFT is 0
 	}
-	procDrawTextW.Call(cv.dc, uintptr(unsafe.Pointer(u)), ^uintptr(0), uintptr(unsafe.Pointer(&r)), flags)
-	procSelectObject.Call(cv.dc, old)
+	if n, e := gdiCall(procDrawTextW, cv.dc, uintptr(unsafe.Pointer(u)), ^uintptr(0), uintptr(unsafe.Pointer(&r)), flags); n == 0 {
+		cv.fail("DrawTextW", e)
+	}
+	if old != 0 {
+		procSelectObject.Call(cv.dc, old)
+	}
 }
 
 func (o *Overlay) paintCover(dc uintptr, c *cover) {
@@ -1000,7 +1129,7 @@ func (o *Overlay) paintCover(dc uintptr, c *cover) {
 	} else {
 		o.opt.Paint(cv, c.main)
 	}
-	procBitBlt.Call(dc, 0, 0, uintptr(w), uintptr(h), cv.dc, 0, 0, srcCopy)
+	cv.blit(dc, 0, 0)
 }
 
 // MoveBootWindow puts the replacement window at rect's top left corner, and gives it rect's size when size is set,

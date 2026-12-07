@@ -214,14 +214,26 @@ func (r *overlayRun) run() int {
 			r.quitReq.Store(true)
 			r.keeper.Close(why, time.Second) // the process may be ended right after the answer: the windows go back now
 		},
+		OnGDIFailure: r.gdiFailed,
 	})
 	cancel()
 	if err != nil {
 		r.log.Errorf("实例 %d 开机遮罩出错: %v", r.i, err)
 		return 1
 	}
-	r.log.Infof("实例 %d 开机遮罩结束，用了 %.1f 秒", r.i, time.Since(r.start).Seconds())
+	gdi, user := win.GUIObjects()
+	r.log.Infof("实例 %d 开机遮罩结束，用了 %.1f 秒（结束时 GDI 对象 %d、USER 对象 %d）", r.i, time.Since(r.start).Seconds(), gdi, user)
 	return 0
+}
+
+// gdiFailed writes down a drawing call of the overlay that failed (at most one of a kind a minute, win counts the rest):
+// the evidence for a picture that went wrong on a machine we cannot reproduce it on (ModAVD/ModAVD#472).
+func (r *overlayRun) gdiFailed(f win.GDIFailure) {
+	code := "没有错误码"
+	if f.Err != 0 {
+		code = "错误码 " + strconv.FormatUint(uint64(f.Err), 10) + " " + f.Err.Error()
+	}
+	r.log.Warnf("实例 %d 开机遮罩绘制失败: %s（%s，%s），累计 %d 次，下一帧重画", r.i, f.Op, f.Detail, code, f.Count)
 }
 
 // overlaySnap is what the slow looks (adb) found out, read by the poller without waiting for them.
@@ -509,7 +521,10 @@ func (r *overlayRun) paint(c *win.Canvas, main bool) {
 	}
 	st := r.state(time.Now())
 	labels := r.screen.Draw(r.frame, st)
-	c.Image(r.frame)
+	if !c.Image(r.frame) {
+		// the picture did not go on (win reported why): the background, not what the last frame left (ModAVD/ModAVD#472)
+		c.Fill(bootscreen.Background)
+	}
 	for _, l := range labels {
 		c.TextAligned(l.Text, win.Rect{Left: int32(l.X), Top: int32(l.Y), Right: int32(l.X + l.W), Bottom: int32(l.Y + l.H)}, l.Px, l.RGB, l.Bold, l.Left)
 	}

@@ -3,6 +3,7 @@
 package win
 
 import (
+	"fmt"
 	"sync/atomic"
 	"time"
 	"unsafe"
@@ -102,11 +103,14 @@ func (b *bootHeader) paintWithHeader(dc uintptr, c *cover, paint func(*Canvas, b
 	paint(&c.canvas, true)
 	// Paint the boot picture below the captured strip, just like the cover
 	// beside the live title bar. Both thus retain their original dimensions.
-	procBitBlt.Call(dc, 0, uintptr(strip), uintptr(w), uintptr(body), c.canvas.dc, 0, 0, srcCopy)
+	c.canvas.blit(dc, 0, strip)
 	bmi := bitmapInfoHeader{Width: int32(w), Height: -int32(strip), Planes: 1, BitCount: 32, Compression: biRGB}
 	bmi.Size = uint32(unsafe.Sizeof(bmi))
-	procStretchDIBits.Call(dc, 0, 0, uintptr(w), uintptr(strip), 0, 0, uintptr(w), uintptr(strip),
-		uintptr(unsafe.Pointer(&f.bgra[0])), uintptr(unsafe.Pointer(&bmi)), dibRGBColors, srcCopy)
+	// StretchDIBits answers the number of scan lines it copied: 0 (or GDI_ERROR) is a failure.
+	if n, e := gdiCall(procStretchDIBits, dc, 0, 0, uintptr(w), uintptr(strip), 0, 0, uintptr(w), uintptr(strip),
+		uintptr(unsafe.Pointer(&f.bgra[0])), uintptr(unsafe.Pointer(&bmi)), dibRGBColors, srcCopy); int32(n) <= 0 {
+		c.canvas.gdi.fail("StretchDIBits", e, fmt.Sprintf("标题栏 %dx%d，%s", w, strip, guiObjects()))
+	}
 	return true
 }
 
@@ -127,11 +131,11 @@ func (b *bootHeader) paintDrawnHeader(dc uintptr, c *cover, paint func(*Canvas, 
 		return false
 	}
 	paint(&c.canvas, true)
-	procBitBlt.Call(dc, 0, uintptr(strip), uintptr(w), uintptr(body), c.canvas.dc, 0, 0, srcCopy)
+	c.canvas.blit(dc, 0, strip)
 	p := palette()
 	b.bar.Fill(p.Background)
 	left, px := headerLayout(strip)
 	b.bar.TextAligned(b.title, Rect{Left: int32(left), Right: int32(max(w-left, left)), Bottom: int32(strip)}, px, p.Text, false, true)
-	procBitBlt.Call(dc, 0, 0, uintptr(w), uintptr(strip), b.bar.dc, 0, 0, srcCopy)
+	b.bar.blit(dc, 0, 0)
 	return true
 }
