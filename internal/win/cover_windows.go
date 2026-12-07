@@ -386,13 +386,16 @@ func (g *gdiReporter) fail(op string, errno syscall.Errno, detail string) {
 	}
 }
 
-// gdiCall runs a drawing call with the thread's last error cleared first, so the error read after it is its own and not one
-// left by an earlier call (most GDI calls set none when they fail). The callers run on a thread locked to the goroutine.
-func gdiCall(p *syscall.LazyProc, args ...uintptr) (uintptr, syscall.Errno) {
-	procSetLastError.Call(0)
-	r, _, e := p.Call(args...)
-	en, _ := e.(syscall.Errno)
-	return r, en
+// clearLastError clears the thread's last error before a drawing call, so the error read after it (errnoOf) is its own and
+// not one left by an earlier call (most GDI calls set none when they fail). The callers run on a thread locked to the
+// goroutine. The call itself stays at the caller, a LazyProc.Call with any pointer converted in its argument list: only
+// there does Go keep what the pointer points to alive and in place for the call (a ...uintptr helper would not).
+func clearLastError() { procSetLastError.Call(0) }
+
+// errnoOf is the Errno of a LazyProc.Call's error (0 when there is none).
+func errnoOf(err error) syscall.Errno {
+	en, _ := err.(syscall.Errno)
+	return en
 }
 
 // Overlay is the running set of covers. Methods marked "any goroutine" may be called from anywhere, the others only
@@ -852,9 +855,10 @@ func coverProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 		return 1
 	case wmPaint:
 		var ps paintStruct
-		dc, e := gdiCall(procBeginPaint, hwnd, uintptr(unsafe.Pointer(&ps)))
+		clearLastError()
+		dc, _, e := procBeginPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
 		if o != nil && dc == 0 { // the frame is not drawn: whatever the window showed stays
-			o.gdi.fail("BeginPaint", e, guiObjects())
+			o.gdi.fail("BeginPaint", errnoOf(e), guiObjects())
 		}
 		if o != nil && dc != 0 {
 			if c := o.cover(hwnd); c != nil && o.opt.Paint != nil {
@@ -968,28 +972,31 @@ func (cv *Canvas) ensure(dc uintptr, w, h int) bool {
 	if w <= 0 || h <= 0 {
 		return false
 	}
-	mem, e := gdiCall(procCreateCompatibleDC, dc)
+	clearLastError()
+	mem, _, e := procCreateCompatibleDC.Call(dc)
 	if mem == 0 {
-		cv.fail("CreateCompatibleDC", e)
+		cv.fail("CreateCompatibleDC", errnoOf(e))
 		return false
 	}
 	bmi := bitmapInfoHeader{Width: int32(w), Height: -int32(h), Planes: 1, BitCount: 32, Compression: biRGB}
 	bmi.Size = uint32(unsafe.Sizeof(bmi))
 	var bits unsafe.Pointer
-	bmp, e := gdiCall(procCreateDIBSection, mem, uintptr(unsafe.Pointer(&bmi)), dibRGBColors, uintptr(unsafe.Pointer(&bits)), 0, 0)
+	clearLastError()
+	bmp, _, e := procCreateDIBSection.Call(mem, uintptr(unsafe.Pointer(&bmi)), dibRGBColors, uintptr(unsafe.Pointer(&bits)), 0, 0)
 	if bmp == 0 || bits == nil {
 		if bmp != 0 {
 			procDeleteObject.Call(bmp)
 		}
 		procDeleteDC.Call(mem)
-		cv.fail("CreateDIBSection", e)
+		cv.fail("CreateDIBSection", errnoOf(e))
 		return false
 	}
-	old, e := gdiCall(procSelectObject, mem, bmp)
+	clearLastError()
+	old, _, e := procSelectObject.Call(mem, bmp)
 	if old == 0 || old == hgdiError {
 		procDeleteObject.Call(bmp)
 		procDeleteDC.Call(mem)
-		cv.fail("SelectObject", e)
+		cv.fail("SelectObject", errnoOf(e))
 		return false
 	}
 	cv.dc, cv.bmp, cv.old, cv.bits = mem, bmp, old, bits
@@ -1005,16 +1012,18 @@ func (cv *Canvas) pixels() []byte {
 	if cv.dc == 0 || cv.bits == nil {
 		return nil
 	}
-	if r, e := gdiCall(procGdiFlush); r == 0 {
-		cv.fail("GdiFlush", e)
+	clearLastError()
+	if r, _, e := procGdiFlush.Call(); r == 0 {
+		cv.fail("GdiFlush", errnoOf(e))
 	}
 	return unsafe.Slice((*byte)(cv.bits), cv.w*cv.h*4)
 }
 
 // blit copies the frame to (x, y) of the DC dst (a window's); a failure is reported and the frame is made anew next time.
 func (cv *Canvas) blit(dst uintptr, x, y int) {
-	if r, e := gdiCall(procBitBlt, dst, uintptr(x), uintptr(y), uintptr(cv.w), uintptr(cv.h), cv.dc, 0, 0, srcCopy); r == 0 {
-		cv.fail("BitBlt", e)
+	clearLastError()
+	if r, _, e := procBitBlt.Call(dst, uintptr(x), uintptr(y), uintptr(cv.w), uintptr(cv.h), cv.dc, 0, 0, srcCopy); r == 0 {
+		cv.fail("BitBlt", errnoOf(e))
 	}
 }
 
@@ -1067,10 +1076,11 @@ func (cv *Canvas) font(px int, bold bool) uintptr {
 	if bold {
 		weight = fwBold
 	}
-	f, e := gdiCall(procCreateFontW, uintptr(-px&0xFFFFFFFF), 0, 0, 0, weight, 0, 0, 0, defaultCharset, 0, 0, antialiasedQual, 0,
+	clearLastError()
+	f, _, e := procCreateFontW.Call(uintptr(-px&0xFFFFFFFF), 0, 0, 0, weight, 0, 0, 0, defaultCharset, 0, 0, antialiasedQual, 0,
 		uintptr(unsafe.Pointer(face)))
 	if f == 0 {
-		cv.gdi.fail("CreateFontW", e, fmt.Sprintf("%d px", px)) // not kept: the next text tries again
+		cv.gdi.fail("CreateFontW", errnoOf(e), fmt.Sprintf("%d px", px)) // not kept: the next text tries again
 		return 0
 	}
 	if cv.fonts == nil {
@@ -1104,8 +1114,9 @@ func (cv *Canvas) TextAligned(s string, r Rect, px int, rgb uint32, bold, left b
 	if left {
 		flags = dtVCenter | dtNoPrefix | dtEndEllipsis | dtSingleLine // DT_LEFT is 0
 	}
-	if n, e := gdiCall(procDrawTextW, cv.dc, uintptr(unsafe.Pointer(u)), ^uintptr(0), uintptr(unsafe.Pointer(&r)), flags); n == 0 {
-		cv.fail("DrawTextW", e)
+	clearLastError()
+	if n, _, e := procDrawTextW.Call(cv.dc, uintptr(unsafe.Pointer(u)), ^uintptr(0), uintptr(unsafe.Pointer(&r)), flags); n == 0 {
+		cv.fail("DrawTextW", errnoOf(e))
 	}
 	if old != 0 {
 		procSelectObject.Call(cv.dc, old)

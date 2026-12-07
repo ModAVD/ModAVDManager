@@ -107,9 +107,10 @@ func (b *bootHeader) paintWithHeader(dc uintptr, c *cover, paint func(*Canvas, b
 	bmi := bitmapInfoHeader{Width: int32(w), Height: -int32(strip), Planes: 1, BitCount: 32, Compression: biRGB}
 	bmi.Size = uint32(unsafe.Sizeof(bmi))
 	// StretchDIBits answers the number of scan lines it copied: 0 (or GDI_ERROR) is a failure.
-	if n, e := gdiCall(procStretchDIBits, dc, 0, 0, uintptr(w), uintptr(strip), 0, 0, uintptr(w), uintptr(strip),
+	clearLastError()
+	if n, _, e := procStretchDIBits.Call(dc, 0, 0, uintptr(w), uintptr(strip), 0, 0, uintptr(w), uintptr(strip),
 		uintptr(unsafe.Pointer(&f.bgra[0])), uintptr(unsafe.Pointer(&bmi)), dibRGBColors, srcCopy); int32(n) <= 0 {
-		c.canvas.gdi.fail("StretchDIBits", e, fmt.Sprintf("标题栏 %dx%d，%s", w, strip, guiObjects()))
+		c.canvas.gdi.fail("StretchDIBits", errnoOf(e), fmt.Sprintf("标题栏 %dx%d，%s", w, strip, guiObjects()))
 	}
 	return true
 }
