@@ -256,7 +256,7 @@ func (m *Manager) SetAppProxy(ctx context.Context, i int, c appproxy.Change) (*A
 	m.Log.Infof("已写入实例 %d 的按应用走代理：%s", i, settingText(next))
 	if next.Active() {
 		if srv, err := appproxy.ParseServer(next.Server); err == nil {
-			if _, err := appproxy.Probe(ctx, hostAddr(srv.Addr), false, netip.AddrPort{}); err != nil {
+			if _, err := appproxy.Probe(ctx, appproxy.Server{Addr: hostAddr(srv.Addr)}, false, netip.AddrPort{}); err != nil {
 				res.Notes = append(res.Notes, "现在连不上这个代理，名单里的应用会断网："+err.Error())
 			}
 		}
@@ -323,7 +323,7 @@ func (m *Manager) TestAppProxy(ctx context.Context, i int) (*AppProxyTestResult,
 	cfg := s.GuestConfig()
 	resolver, _ := cfg.Resolver()
 	res := &AppProxyTestResult{Index: i, Server: s.Server, HostAddr: hostAddr(srv.Addr).String(), Notes: []string{}}
-	if res.ProbeResult, err = appproxy.Probe(ctx, hostAddr(srv.Addr), true, resolver); err != nil {
+	if res.ProbeResult, err = appproxy.Probe(ctx, appproxy.Server{Addr: hostAddr(srv.Addr)}, true, resolver); err != nil {
 		return nil, errs.New(errs.ProxyUnavailable, err.Error())
 	}
 	if res.Kind != srv.Scheme {
@@ -363,8 +363,9 @@ func ProbeAppProxy(ctx context.Context, server string, withUDP bool) (*AppProxyP
 		return nil, errs.New(errs.InvalidArgument, err.Error())
 	}
 	resolver, _ := (&appproxy.Config{}).Resolver()
-	res := &AppProxyProbe{HostAddr: hostAddr(srv.Addr).String(), Notes: []string{}}
-	if res.ProbeResult, err = appproxy.Probe(ctx, hostAddr(srv.Addr), withUDP, resolver); err != nil {
+	hostServer := appproxy.Server{Scheme: srv.Scheme, Addr: hostAddr(srv.Addr)}
+	res := &AppProxyProbe{HostAddr: hostServer.Addr.String(), Notes: []string{}}
+	if res.ProbeResult, err = appproxy.Probe(ctx, hostServer, withUDP, resolver); err != nil {
 		return nil, errs.New(errs.ProxyUnavailable, err.Error())
 	}
 	found := appproxy.Server{Scheme: res.Kind, Addr: srv.Addr}
@@ -432,7 +433,7 @@ func autoServer(ctx context.Context) (string, string, error) {
 	}
 	kind := sg.Kind
 	if kind != "socks5" {
-		r, err := appproxy.Probe(ctx, sg.Addr, false, netip.AddrPort{})
+		r, err := appproxy.Probe(ctx, appproxy.Server{Addr: sg.Addr}, false, netip.AddrPort{})
 		switch {
 		case err == nil:
 			kind = r.Kind
@@ -456,7 +457,7 @@ func withKind(ctx context.Context, typed string) (string, error) {
 	if !ok || err != nil {
 		return "", errs.Newf(errs.InvalidArgument, "代理地址要写成 socks5://IP:端口 或 http://IP:端口，收到「%s」", typed)
 	}
-	r, err := appproxy.Probe(ctx, hostAddr(ap), false, netip.AddrPort{})
+	r, err := appproxy.Probe(ctx, appproxy.Server{Addr: hostAddr(ap)}, false, netip.AddrPort{})
 	if err != nil {
 		return "", errs.New(errs.ProxyUnavailable, err.Error()).
 			WithAdvice("代理软件开着时再试，或者写全：socks5://" + v + " 或 http://" + v)

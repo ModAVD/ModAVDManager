@@ -6,8 +6,11 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"modavd/internal/appproxy"
@@ -190,10 +193,33 @@ func TestProbeAppProxy(t *testing.T) {
 		!strings.Contains(r.Notes[1], "改成了 http://10.0.2.2:"+port(httpP)) {
 		t.Fatalf("other kind: %+v %v", r, err)
 	}
-	// the guest's own address: probed on the host's loopback, kept as it is
-	r, err = ProbeAppProxy(ctx, "http://10.0.2.2:"+port(httpP), false)
-	if err != nil || r.Server != "http://10.0.2.2:"+port(httpP) || r.HostAddr != "127.0.0.1:"+port(httpP) || len(r.Notes) != 0 {
+	// The guest's HTTP address goes straight to HTTP on the host's loopback.
+	var connections atomic.Int32
+	httpFirst := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect {
+			t.Errorf("expected CONNECT, got %s", r.Method)
+		}
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	httpFirst.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			connections.Add(1)
+		}
+	}
+	httpFirst.Start()
+	t.Cleanup(httpFirst.Close)
+	hostAddress := httpFirst.Listener.Addr().String()
+	guestServer := fmt.Sprintf("http://10.0.2.2:%d", httpFirst.Listener.Addr().(*net.TCPAddr).Port)
+	r, err = ProbeAppProxy(ctx, guestServer, true)
+	if err != nil || r.Server != guestServer || r.HostAddr != hostAddress || r.UDP != "unsupported" || len(r.Notes) != 0 {
 		t.Fatalf("guest address: %+v %v", r, err)
+	}
+	if got := connections.Load(); got != 1 {
+		t.Errorf("explicit HTTP opened %d connections, want only the HTTP probe", got)
+	}
+	r, err = ProbeAppProxy(ctx, "http://10.0.2.2:"+port(socks), false)
+	if err != nil || r.Kind != "socks5" || len(r.Notes) != 1 || !strings.Contains(r.Notes[0], "改成了 socks5://") {
+		t.Fatalf("explicit HTTP with a SOCKS5 port: %+v %v", r, err)
 	}
 	for in, code := range map[string]string{
 		"":                                       errs.Usage,
