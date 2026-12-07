@@ -7,10 +7,22 @@ import { instance } from './store.js';
 import { quoted } from './format.js';
 import { importGames } from './actions.js';
 
+function hasSelectedAncestor(path, selected) {
+  for (const parent of selected) {
+    if (path.startsWith(parent + '/')) return true;
+  }
+  return false;
+}
+
 // Load one level at a time. Expanding a folder never selects it for import.
-function fileTree(source, pkg, rel, selected, signal) {
+function fileTree(source, pkg, rel, selected, signal, checks = new Map()) {
   const summary = h('summary', { text: rel ? rel.split('/').pop() : t('选择 Android/data 资源…') });
   const tree = h('details', { class: 'game-resource-tree' }, summary);
+  const syncCheck = (path, input) => {
+    const inherited = hasSelectedAncestor(path, selected);
+    input.checked = inherited || selected.has(path);
+    input.disabled = inherited;
+  };
   let loaded = false;
   tree.ontoggle = async () => {
     if (!tree.open || loaded) return;
@@ -21,10 +33,16 @@ function fileTree(source, pkg, rel, selected, signal) {
       for (const item of rows) {
         const path = rel ? rel + '/' + item.name : item.name;
         const input = h('input', { type: 'checkbox', 'aria-label': path });
-        const branch = item.directory ? fileTree(source, pkg, path, selected, signal) : null;
+        const branch = item.directory ? fileTree(source, pkg, path, selected, signal, checks) : null;
+        checks.set(path, input);
+        syncCheck(path, input);
         input.onchange = () => {
           if (input.checked) selected.add(path); else selected.delete(path);
-          if (branch && input.checked) branch.open = false;
+          if (branch) {
+            for (const [child, check] of checks) {
+              if (child.startsWith(path + '/')) syncCheck(child, check);
+            }
+          }
         };
         tree.append(branch ? h('div', { class: 'game-resource-folder' }, input, branch)
           : h('div', null, h('label', null, input, ' ', item.name)));
@@ -64,7 +82,7 @@ export async function openGameImport(i) {
     onSubmit() {
       const selected = games.filter(g => g.input.checked).map(g => {
         const paths = [...g.paths].sort();
-        return { package: g.pkg, overwrite: overwrite.checked, data: paths.filter(p => !paths.some(a => p.startsWith(a + '/'))) };
+        return { package: g.pkg, overwrite: overwrite.checked, data: paths.filter(p => !hasSelectedAncestor(p, paths)) };
       });
       if (!selected.length) return;
       const selectedSource = origin();
