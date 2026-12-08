@@ -909,42 +909,71 @@ test('the live viewer retries an unchanged frame once at 30 fps and keeps the ne
 
   all(dialog.tools).find(el => el.tagName === 'INPUT').value = '30';
   const period = 1000 / 30;
-  for (const reply of [{ status: 204 }, frame('frame-2')]) {
+  // One regular poll: wait for its timer, answer it `took` ms later, and return when it started.
+  const slot = async (reply, took = 2) => {
     clock += nextDelay();
     const regular = clock;
     polling = tick();
-    clock += 2;
-    requests.at(-1).resolve({ status: 204 });
-    await polling;
-    assert.equal(nextDelay(), 6, '30 fps may take one more sample');
-    clock += nextDelay();
-    polling = tick();
-    assert.match(requests.at(-1).path, /\?format=rgba&after=frame-1$/);
-    assert.equal(timers.size, 0, 'the regular poll must wait for the retry to finish');
-    clock += 1;
+    clock += took;
     requests.at(-1).resolve(reply);
     await polling;
-    assert.ok(Math.abs(clock + nextDelay() - (regular + period)) < 1e-9, 'keep the next regular poll on its original cadence');
-  }
-  assert.equal(draws.length, 6, 'a new frame received on the retry is drawn');
+    return regular;
+  };
+  const onCadence = regular => Math.abs(clock + nextDelay() - (regular + period)) < 1e-9;
+  // The 15 fps slot above drew nothing, so this unchanged frame is not retried.
+  let regular = await slot({ status: 204 });
+  assert.notEqual(nextDelay(), 6, 'no retry unless the previous slot drew a new frame');
+  assert.ok(onCadence(regular));
+  await slot(frame('frame-2'));
+  assert.equal(draws.length, 6);
+
+  regular = await slot({ status: 204 });
+  assert.equal(nextDelay(), 6, '30 fps may take one more sample after a new frame');
   clock += nextDelay();
   polling = tick();
   assert.match(requests.at(-1).path, /\?format=rgba&after=frame-2$/);
-  clock += period - 3;
+  assert.equal(timers.size, 0, 'the regular poll must wait for the retry to finish');
+  clock += 1;
   requests.at(-1).resolve({ status: 204 });
   await polling;
-  assert.ok(Math.abs(nextDelay() - 3) < 1e-9, 'skip the retry when the next regular poll is too close');
+  assert.ok(onCadence(regular), 'keep the next regular poll on its original cadence');
+  // A still screen: from the second unchanged slot on, poll once per frame only.
+  for (let n = 0; n < 2; n++) {
+    regular = await slot({ status: 204 });
+    assert.notEqual(nextDelay(), 6, 'only the first of several unchanged slots is retried');
+    assert.ok(onCadence(regular), 'wait for the next regular poll instead');
+  }
+  assert.equal(draws.length, 6);
 
+  // A new frame from a regular poll allows the retry again.
+  await slot(frame('frame-3'));
+  assert.equal(draws.length, 9);
+  regular = await slot({ status: 204 });
+  assert.equal(nextDelay(), 6);
   clock += nextDelay();
   polling = tick();
-  requests.at(-1).resolve({ status: 204 });
+  assert.match(requests.at(-1).path, /\?format=rgba&after=frame-3$/);
+  clock += 1;
+  requests.at(-1).resolve(frame('frame-4'));
   await polling;
-  assert.equal(nextDelay(), 6);
+  assert.ok(onCadence(regular), 'keep the next regular poll on its original cadence');
+  assert.equal(draws.length, 12, 'a new frame received on the retry is drawn');
+
+  // So does a new frame from the retry.
+  await slot({ status: 204 }, 0);
+  assert.equal(nextDelay(), 6, 'a new frame from the retry allows the next retry');
   clock += period + 1;
   polling = tick();
-  requests.at(-1).resolve(frame('frame-3'));
+  requests.at(-1).resolve(frame('frame-5'));
   await polling;
   assert.ok(Math.abs(nextDelay() - (period - 1)) < 1e-9, 'a late retry timer takes the regular slot');
+  assert.equal(draws.length, 15);
+
+  await slot({ status: 204 }, period - 3);
+  assert.match(requests.at(-1).path, /\?format=rgba&after=frame-5$/);
+  assert.ok(Math.abs(nextDelay() - 3) < 1e-9, 'skip the retry when the next regular poll is too close');
+  await slot(frame('frame-6'));
+  assert.equal(draws.length, 18);
 
   clock += nextDelay();
   const due = clock + period;
@@ -962,14 +991,14 @@ test('the live viewer retries an unchanged frame once at 30 fps and keeps the ne
   await polling;
   assert.equal(slowRetry.signal.aborted, true);
   slowRetry.resolve(frame('too-late'));
-  assert.equal(draws.length, 9);
+  assert.equal(draws.length, 18);
   assert.equal(nextDelay(), 0, 'do not back off after an optional retry times out');
 
-  clock += nextDelay();
-  polling = tick();
-  assert.match(requests.at(-1).path, /\?format=rgba&after=frame-3$/);
-  requests.at(-1).resolve({ status: 204 });
-  await polling;
+  regular = await slot({ status: 204 });
+  assert.match(requests.at(-1).path, /\?format=rgba&after=frame-6$/);
+  assert.ok(onCadence(regular), 'a retry that timed out drew nothing, so the next unchanged slot is not retried');
+  await slot(frame('frame-7'));
+  await slot({ status: 204 });
   assert.equal(nextDelay(), 6);
   const requestCount = requests.length;
   document.visibilityState = 'hidden';
