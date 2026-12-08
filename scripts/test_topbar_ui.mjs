@@ -822,7 +822,7 @@ test('the viewer says where to go while the root cannot boot', async () => {
   await turns(1);
 });
 
-test('the live viewer draws raw pixels, skips 204s, pauses when hidden and cancels on close', async () => {
+test('the live viewer retries an unchanged frame once at 30 fps and keeps the next frame due', async () => {
   const document = new Element('document');
   document.visibilityState = 'visible';
   document.removeEventListener = (type, fn) => {
@@ -872,14 +872,15 @@ test('the live viewer draws raw pixels, skips 204s, pauses when hidden and cance
     return fn();
   };
   const nextDelay = () => [...timers.values()][0].ms;
+  const frame = id => ({ status: 200,
+    arrayBuffer: async () => Uint8Array.of(1, 2, 3, 0, 4, 5, 6, 0, 9, 9, 9, 9).buffer,
+    headers: new Headers({ 'X-Shot-Frame': id, 'X-Shot-Width': '2', 'X-Shot-Height': '1',
+      'X-Shot-Stride': '12', 'X-Shot-Rotation': '90' }) });
   mod.openViewer(3);
   let polling = tick();
   assert.match(requests[0].path, /\?format=rgba&after=$/);
   assert.equal(timers.size, 0, 'a request in flight must not queue another poll');
-  requests[0].resolve({ status: 200,
-    arrayBuffer: async () => Uint8Array.of(1, 2, 3, 0, 4, 5, 6, 0, 9, 9, 9, 9).buffer,
-    headers: new Headers({ 'X-Shot-Frame': 'frame-1', 'X-Shot-Width': '2', 'X-Shot-Height': '1',
-      'X-Shot-Stride': '12', 'X-Shot-Rotation': '90' }) });
+  requests[0].resolve(frame('frame-1'));
   clock = 10;
   await polling;
   // Default 15 fps: the next poll is due 66.7 ms after this one started, not after it finished.
@@ -897,6 +898,58 @@ test('the live viewer draws raw pixels, skips 204s, pauses when hidden and cance
   assert.equal(draws.length, 3, '204 must keep the canvas as it was');
   assert.equal(all(dialog.tools).some(el => el.classList.contains('viewer-status')), false);
 
+  all(dialog.tools).find(el => el.tagName === 'INPUT').value = '30';
+  const period = 1000 / 30;
+  for (const reply of [{ status: 204 }, frame('frame-2')]) {
+    clock += nextDelay();
+    const regular = clock;
+    polling = tick();
+    clock += 2;
+    requests.at(-1).resolve({ status: 204 });
+    await polling;
+    assert.equal(nextDelay(), 6, '30 fps may take one more sample');
+    clock += nextDelay();
+    polling = tick();
+    assert.match(requests.at(-1).path, /\?format=rgba&after=frame-1$/);
+    assert.equal(timers.size, 0, 'the regular poll must wait for the retry to finish');
+    clock += 1;
+    requests.at(-1).resolve(reply);
+    await polling;
+    assert.ok(Math.abs(clock + nextDelay() - (regular + period)) < 1e-9, 'keep the next regular poll on its original cadence');
+  }
+  assert.equal(draws.length, 6, 'a new frame received on the retry is drawn');
+  clock += nextDelay();
+  polling = tick();
+  assert.match(requests.at(-1).path, /\?format=rgba&after=frame-2$/);
+  clock += period - 3;
+  requests.at(-1).resolve({ status: 204 });
+  await polling;
+  assert.ok(Math.abs(nextDelay() - 3) < 1e-9, 'skip the retry when the next regular poll is too close');
+
+  clock += nextDelay();
+  polling = tick();
+  requests.at(-1).resolve({ status: 204 });
+  await polling;
+  assert.equal(nextDelay(), 6);
+  clock += period + 1;
+  polling = tick();
+  requests.at(-1).resolve(frame('frame-3'));
+  await polling;
+  assert.ok(Math.abs(nextDelay() - (period - 1)) < 1e-9, 'a late retry timer takes the regular slot');
+
+  clock += nextDelay();
+  polling = tick();
+  requests.at(-1).resolve({ status: 204 });
+  await polling;
+  assert.equal(nextDelay(), 6);
+  const requestCount = requests.length;
+  document.visibilityState = 'hidden';
+  await document.dispatch('visibilitychange');
+  assert.equal(timers.size, 0, 'hiding also cancels a scheduled retry');
+  assert.equal(requests.length, requestCount);
+
+  document.visibilityState = 'visible';
+  await document.dispatch('visibilitychange');
   polling = tick();
   document.visibilityState = 'hidden';
   await document.dispatch('visibilitychange');

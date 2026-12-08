@@ -11,6 +11,8 @@ import { displayTap, paintFrame } from './display.js';
 import { createBootScreen } from './bootview.js';
 import { openComponents } from './panels.js';
 
+const FRAME_RETRY_DELAY_MS = 6;
+
 export function openViewer(i) {
   const inst = instance(i);
   if (!inst) return;
@@ -70,13 +72,19 @@ export function openViewer(i) {
   const OFF = t('实例没有开机');
   setState('wait', t('正在取画面…'));
 
-  const schedule = (ms) => {
+  const schedule = (ms, retry = false) => {
     clearTimeout(timer);
-    if (alive && !pending && document.visibilityState === 'visible') timer = setTimeout(poll, ms);
+    if (alive && !pending && document.visibilityState === 'visible') timer = setTimeout(() => poll(retry), ms);
   };
-  async function poll() {
+  async function poll(scheduledRetry) {
     if (!alive || document.visibilityState !== 'visible') return;
     const t0 = performance.now();
+    // If the timer fired after the next frame was due, use it as the regular poll.
+    const retry = scheduledRetry && t0 < due;
+    if (retry && fps.value !== '30') {
+      schedule(due - t0);
+      return;
+    }
     const cur = instance(i);
     if (!cur) { setState('off', t('这台实例已经不在了')); return; }
     if (cur.status === 'starting' || S.pending[i] === 'start') {
@@ -98,10 +106,12 @@ export function openViewer(i) {
     pending = new AbortController();
     const signal = AbortSignal.any([pending.signal, AbortSignal.timeout(8000)]);
     let u;
+    let unchanged = false;
     try {
       const query = liveFrames ? `?format=rgba&after=${encodeURIComponent(frameID)}` : '';
       const res = await api.get(`/api/instances/${i}/screenshot${query}`, { raw: true, signal });
-      if (res.status !== 204) {
+      unchanged = res.status === 204;
+      if (!unchanged) {
         if (liveFrames) {
           const data = await res.arrayBuffer();
           signal.throwIfAborted();
@@ -137,18 +147,23 @@ export function openViewer(i) {
       if (u) URL.revokeObjectURL(u);
       const now = performance.now();
       let wait;
+      let retryNext = false;
       if (pending.signal.aborted || fail) {
         due = 0;
         wait = pending.signal.aborted ? 0 : Math.min(10000, 500 * 2 ** fail) - (now - t0);
       } else if (liveFrames) {
-        // A frame that ran past its slot starts the next one now instead of bursting to catch up.
-        due = Math.max((due || t0) + 1000 / Number(fps.value), now);
+        // A regular poll that ran past its slot starts the next one now instead of bursting to catch up.
+        if (!retry) due = Math.max((due || t0) + 1000 / Number(fps.value), now);
         wait = due - now;
+        if (unchanged && !retry && fps.value === '30' && wait > FRAME_RETRY_DELAY_MS) {
+          retryNext = true;
+          wait = FRAME_RETRY_DELAY_MS;
+        }
       } else {
         wait = (document.hasFocus() ? 500 : 2000) - (now - t0);
       }
       pending = null;
-      schedule(Math.max(0, wait));
+      schedule(Math.max(0, wait), retryNext);
     }
   }
   const onVisibility = () => {
