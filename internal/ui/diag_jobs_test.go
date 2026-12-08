@@ -210,14 +210,9 @@ func TestCollectInstanceSelection(t *testing.T) {
 
 func TestRecentInstancesUseLaunchTime(t *testing.T) {
 	h := newHarness(t, nil)
-	// the size estimate looks for crash dumps under these: a temporary folder, never this computer's
-	t.Setenv("LOCALAPPDATA", t.TempDir())
-	t.Setenv("TEMP", t.TempDir())
 	const url = "/api/diag/recent-instances"
 	var res struct {
-		Instances []int            `json:"instances"`
-		Sizes     map[string]int64 `json:"sizes"`
-		Shared    *int64           `json:"shared_bytes"`
+		Instances []int `json:"instances"`
 	}
 	expect(t, h.do("GET", url, nil), http.StatusOK, &res)
 	if res.Instances == nil || len(res.Instances) != 0 {
@@ -241,12 +236,5 @@ func TestRecentInstancesUseLaunchTime(t *testing.T) {
 	expect(t, h.do("GET", url, nil), http.StatusOK, &res)
 	if !reflect.DeepEqual(res.Instances, []int{1, 2, 6}) {
 		t.Errorf("recent boots: %v", res.Instances)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "mas_2-"+recent+".log"), []byte("12345"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	expect(t, h.do("GET", url, nil), http.StatusOK, &res)
-	if res.Sizes["2"] != 5 || res.Shared == nil {
-		t.Errorf("size estimate: %v, shared %v", res.Sizes, res.Shared)
 	}
 }

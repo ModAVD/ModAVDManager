@@ -1091,8 +1091,7 @@ async function handle(url, init) {
     if (db.jobs.some((j) => j.kind === 'collect-info' && j.state === 'running')) return errResp('busy', '收集问题信息正在进行');
     const j = newJob('collect-info', -1); runDiag(j); return json(j, 202);
   }
-  if (p === '/api/diag/recent-instances' && method === 'GET') return json({ instances: [...db.insts.values()].filter(x => x.initialized).map(x => x.index),
-    sizes: Object.fromEntries([...db.insts.values()].filter(x => x.initialized).map(x => [x.index, (x.index + 1) * 3 * 2 ** 20])), shared_bytes: 6 * 2 ** 20, limit_bytes: 0 });
+  if (p === '/api/diag/recent-instances' && method === 'GET') return json({ instances: [...db.insts.values()].filter(x => x.initialized).map(x => x.index) });
   if (p === '/api/diag/report-config' && method === 'GET') return json({ text: `ModAVD mock 配置信息\nroot=${ROOT}` });
   if (p === '/api/check') {
     await sleep(url.searchParams.get('refresh') ? 2400 : 1300);

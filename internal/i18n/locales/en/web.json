@@ -654,7 +654,6 @@
   "问题包只保存在这台电脑上，不会自动上传。生成以后，这里会写明包里有什么、哪些可以公开、哪些不要公开。": "The problem report is only saved on this computer and is never uploaded automatically. Once it is created, this page says what is inside and what can or must not be shared.",
   "问题包已生成。": "The problem report was created.",
   "正在读取组件状态…": "Reading component status…",
-  "预计约 {size}（压缩前）": "About {size} before compression",
   "超过 GitHub Issue 附件上限 25 MB：可以少选几台实例再导出，或者删掉包里的 mas、crash 文件夹再上传。": "Larger than the 25 MB GitHub allows for an issue attachment: tick fewer instances and export again, or delete the mas and crash folders from the report before uploading.",
   "问题包：{path}": "Problem report: {path}",
   "问题包：{path}（{size}）": "Problem report: {path} ({size})",

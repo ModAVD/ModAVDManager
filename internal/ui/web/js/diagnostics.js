@@ -432,16 +432,6 @@ export function openComponentFetch(opts) {
 // GITHUB_ATTACH: GitHub's limit for a file attached to an issue (ModAVD/ModAVD#316)
 const GITHUB_ATTACH = 25 * 2 ** 20;
 
-// estimateText: the rough size of a package with the ticked instances, from GET /api/diag/recent-instances (each
-// instance's own part and the shared part, before compression); '' while there is none.
-export function estimateText(est, ids) {
-  if (!est || typeof est.shared_bytes !== 'number') return '';
-  let n = est.shared_bytes;
-  for (const id of ids) n += (est.sizes || {})[id] || 0;
-  if (est.limit_bytes > 0) n = Math.min(n, est.limit_bytes);
-  return t('预计约 {size}（压缩前）', { size: fmtBytes(n) });
-}
-
 // instanceSummary: the folded line over the instance list: which instances the package will have. names are the ticked
 // instances' names (as the cards show them), total how many there are.
 export function instanceSummary(names, total) {
@@ -462,7 +452,6 @@ export function createExportPanel() {
   pickFold.addEventListener('toggle', () => attr(pickHead, 'aria-expanded', pickFold.open ? 'true' : 'false'));
   const pick = h('div', { class: 'group export-pick', hidden: true }, pickFold);
   let recent = null;
-  let est = null;
   let posting = false;
   const collectBtn = btn('btn btn-secondary', [icon('file'), t('导出日志')], async () => {
     if (posting || activeJob('collect-info')) return;
@@ -491,8 +480,7 @@ export function createExportPanel() {
   const privacy = h('p', { class: 'f-hint diag-privacy', text: PRIVACY_BEFORE });
 
   const scope = h('p', { class: 'f-hint', hidden: true });
-  const size = h('p', { class: 'f-hint export-size', hidden: true });
-  const body = h('div', null, buttons, scope, pick, size, collectRunning, collectResult, privacy);
+  const body = h('div', null, buttons, scope, pick, collectRunning, collectResult, privacy);
   const render = () => {
     const failed = !S.list && S.loadError;
     setText(scope, failed ? t('实例列表读取失败，只导出电脑和组件信息。') : '');
@@ -511,9 +499,6 @@ export function createExportPanel() {
     const ticked = insts.filter(inst => rows.get(inst.index)?.check.checked);
     pick.hidden = !insts.length;
     setText(pickText, instanceSummary(ticked.map(label), insts.length));
-    const sizeText = estimateText(est, ticked.map(inst => inst.index));
-    size.hidden = !sizeText;
-    setText(size, sizeText);
     const cj = activeJob('collect-info');
     collectBtn.disabled = posting || !!cj || (!S.list && !S.loadError) || !recent;
     collectRunning.hidden = !cj;
@@ -529,9 +514,8 @@ export function createExportPanel() {
       setText(privacy, done?.state === 'done' && done.result?.privacy_note ? done.result.privacy_note : PRIVACY_BEFORE);
     }
   };
-  // the instances booted lately (ticked to start with, with the running ones) and the size estimate
+  // Preselect recently booted instances along with running ones.
   api.get('/api/diag/recent-instances').then((result) => {
-    est = result;
     recent = new Set(result.instances);
   }).catch(() => { recent = new Set(); }).finally(render);
   render();
