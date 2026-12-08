@@ -144,8 +144,9 @@ jobs:
         if: env.FULL == 'true'
         run: go vet ./...
       # Guest shell script tests are skipped on Windows (Git's sh is far too slow); Linux and macOS run them.
-      # scripts/ci-gotest.ps1 runs go test -json, reruns the tests that failed once (not the ones that may be real
-      # product races, not build failures or panics) and writes the slowest tests to the step summary.
+      # scripts/ci-gotest.ps1 runs go test -json and reruns the tests that failed once. Only the tests listed in
+      # scripts/ci-retry-allowlist.txt turn green when the rerun passes; any other failure still fails the step (the
+      # summary says whether its rerun passed). It also writes the slowest tests to the step summary.
       - name: go test
         if: env.FULL == 'true'
         shell: pwsh

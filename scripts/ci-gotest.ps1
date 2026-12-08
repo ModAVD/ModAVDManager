@@ -5,10 +5,15 @@
 
 .DESCRIPTION
   - The log shows what `go test` prints: one `ok` line per passing package and the full output of every failing test.
-  - Tests that failed are rerun once (`go test -count=1 -run '^(A|B)$' <package>`). A rerun that passes gives a
-    `::warning::` and a step-summary entry and the step succeeds; a rerun that fails fails the step.
-  - Never rerun (the step fails at once): tests named in -NoRetry (suspected product races), build failures, panics,
-    timeouts, and a package that fails without naming a failed test.
+  - Tests that failed are rerun once (`go test -count=1 -run '^(A|B)$' <package>`) to collect evidence. Whether the
+    step may turn green is decided by -AllowlistPath (scripts/ci-retry-allowlist.txt):
+      * a test on the allowlist that fails the first run and passes the rerun gives a `::warning::` and a step-summary
+        entry, and does not fail the step;
+      * a test that is not on the allowlist is rerun too, and the summary says whether it passed or failed the
+        rerun, but the step fails either way (a human decides whether to add it to the allowlist);
+      * a test marked `!` in the file is never rerun and always fails the step (suspected product race);
+      * build failures, panics, timeouts and a package that fails without naming a failed test are never rerun.
+    Subtests are matched by their top-level test name.
   - The raw `-json` stream of both runs is kept in -JsonDir for the artifact; the step summary lists the slowest tests
     of -SlowPackage and the slowest packages.
 #>
@@ -17,8 +22,7 @@ param(
     [string[]]$Packages = @('./...'),
     [string]$JsonDir = $(if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }),
     [string]$SummaryPath = $env:GITHUB_STEP_SUMMARY,
-    # Top-level test names that are never rerun: #403 marks them "check whether this is a product race first".
-    [string[]]$NoRetry = @('TestServerStartsAndScriptServer', 'TestStopKillsQemuLaunchedDuringWait', 'TestImageGatesSurviveDirectorySwapAndRecovery'),
+    [string]$AllowlistPath = (Join-Path $PSScriptRoot 'ci-retry-allowlist.txt'),
     [string]$SlowPackage = 'internal/emu',
     [int]$Top = 20
 )
@@ -116,6 +120,27 @@ function Add-Summary([string]$Text) {
 
 function Get-TopLevel([string]$Name) { ($Name -split '/', 2)[0] }
 
+# One entry per line: [!][<package path suffix> ]<TestName>  with `#` comments (see the header of the file).
+function Read-Allowlist([string]$Path) {
+    $entries = [Collections.Generic.List[object]]::new()
+    if (-not (Test-Path -LiteralPath $Path)) { throw "allowlist $Path not found" }
+    foreach ($line in [IO.File]::ReadAllLines($Path)) {
+        $text = ($line -replace '#.*$', '').Trim()
+        if (-not $text) { continue }
+        $never = $text.StartsWith('!')
+        if ($never) { $text = $text.Substring(1).Trim() }
+        $parts = @($text -split '\s+')
+        $name = $parts[-1]
+        $pkgSuffix = if ($parts.Count -gt 1) { $parts[0] } else { '' }
+        $entries.Add([pscustomobject]@{ Never = $never; Pkg = $pkgSuffix; Name = $name })
+    }
+    , $entries
+}
+function Find-Entry($Entries, [string]$Pkg, [string]$Name, [bool]$Never) {
+    @($Entries | Where-Object { $_.Never -eq $Never -and $_.Name -ceq $Name -and (-not $_.Pkg -or $Pkg -eq $_.Pkg -or $Pkg.EndsWith('/' + $_.Pkg)) }).Count -gt 0
+}
+$allowlist = Read-Allowlist $AllowlistPath
+
 New-Item -ItemType Directory -Force -Path $JsonDir | Out-Null
 $firstJson = Join-Path $JsonDir 'gotest.json'
 $rerunJson = Join-Path $JsonDir 'gotest-rerun.json'
@@ -157,20 +182,21 @@ if ($first.PkgFail.Count -gt 0 -or $first.Failed.Count -eq 0) {
 }
 
 $byPkg = [ordered]@{}
-$blocked = [Collections.Generic.List[string]]::new()
+$never = [Collections.Generic.List[string]]::new()     # marked "!": never rerun, always fails
 foreach ($f in $first.Failed) {
     $topName = Get-TopLevel $f.Test
-    if ($NoRetry -contains $topName) {
+    if (Find-Entry $allowlist $f.Pkg $topName $true) {
         $label = "$($f.Pkg) $topName"
-        if (-not $blocked.Contains($label)) { $blocked.Add($label) }
+        if (-not $never.Contains($label)) { $never.Add($label) }
         continue
     }
     if (-not $byPkg.Contains($f.Pkg)) { $byPkg[$f.Pkg] = [Collections.Generic.List[string]]::new() }
     if (-not $byPkg[$f.Pkg].Contains($topName)) { $byPkg[$f.Pkg].Add($topName) }
 }
 
-$flaky = [Collections.Generic.List[string]]::new()
-$stillFailing = [Collections.Generic.List[string]]::new()
+$flaky = [Collections.Generic.List[string]]::new()            # on the allowlist, failed then passed: green
+$unlistedPassed = [Collections.Generic.List[string]]::new()   # not on the allowlist, failed then passed: still red
+$stillFailing = [Collections.Generic.List[string]]::new()     # failed twice
 $n = 0
 foreach ($pkg in $byPkg.Keys) {
     $names = @($byPkg[$pkg])
@@ -181,31 +207,33 @@ foreach ($pkg in $byPkg.Keys) {
     $failedAgain = @($re.Failed | ForEach-Object { Get-TopLevel $_.Test } | Select-Object -Unique)
     $broken = $re.PkgFail.Count -gt 0 -or $re.ExitCode -ne 0
     foreach ($name in $names) {
-        if ($broken -or $failedAgain -contains $name) { $stillFailing.Add("$pkg $name") } else { $flaky.Add("$pkg $name") }
-    }
-    if ($re.Failed.Count -gt 0 -or $re.PkgFail.Count -gt 0 -or $re.ExitCode -ne 0) {
-        Write-Host "::error::rerun of $pkg still fails: $($names -join ', ')"
+        $label = "$pkg $name"
+        if ($broken -or $failedAgain -contains $name) { $stillFailing.Add($label) }
+        elseif (Find-Entry $allowlist $pkg $name $false) { $flaky.Add($label) }
+        else { $unlistedPassed.Add($label) }
     }
 }
 
-foreach ($label in $flaky) { Write-Host "::warning title=Flaky test::$label failed the first run and passed on rerun" }
-foreach ($label in $blocked) { Write-Host "::error title=Test failed::$label failed (not rerun: listed as a suspected product race)" }
+foreach ($label in $flaky) { Write-Host "::warning title=Flaky test::$label failed the first run and passed on rerun (on the retry allowlist)" }
+foreach ($label in $unlistedPassed) { Write-Host "::error title=Unregistered flaky test::$label failed the first run and passed on rerun, but it is not on scripts/ci-retry-allowlist.txt, so the step still fails. If this is environment or test jitter, add it to the list." }
+foreach ($label in $never) { Write-Host "::error title=Test failed::$label failed (not rerun: marked as a suspected product race)" }
 foreach ($label in $stillFailing) { Write-Host "::error title=Test failed::$label failed twice" }
 
 $out = [Text.StringBuilder]::new()
 if ($flaky.Count -gt 0) {
-    [void]$out.AppendLine('### Flaky tests (failed the first run, passed on rerun)')
+    [void]$out.AppendLine('### Flaky tests on the allowlist (failed the first run, passed on rerun)')
     [void]$out.AppendLine('')
     foreach ($label in $flaky) { [void]$out.AppendLine("- ``$label``") }
     [void]$out.AppendLine('')
 }
-if ($blocked.Count -gt 0 -or $stillFailing.Count -gt 0) {
+if ($unlistedPassed.Count -gt 0 -or $stillFailing.Count -gt 0 -or $never.Count -gt 0) {
     [void]$out.AppendLine('### Failed tests')
     [void]$out.AppendLine('')
-    foreach ($label in $blocked) { [void]$out.AppendLine("- ``$label`` (not rerun: suspected product race, see ModAVD/ModAVD#403)") }
-    foreach ($label in $stillFailing) { [void]$out.AppendLine("- ``$label`` (failed twice)") }
+    foreach ($label in $unlistedPassed) { [void]$out.AppendLine("- ``$label``: 未登记：第一次失败、重跑通过。确认是环境或测试抖动的，加进 ``scripts/ci-retry-allowlist.txt``；未登记的失败不会被重跑放行，步骤仍然失败。") }
+    foreach ($label in $stillFailing) { [void]$out.AppendLine("- ``$label``: " + $(if (Find-Entry $allowlist ($label -split ' ')[0] ($label -split ' ')[1] $false) { 'failed twice (on the allowlist, but the rerun failed too)' } else { '未登记：第一次失败、重跑仍失败' })) }
+    foreach ($label in $never) { [void]$out.AppendLine("- ``$label``: not rerun, suspected product race (see ModAVD/ModAVD#403)") }
 }
 Add-Summary $out.ToString()
 
-if ($blocked.Count -gt 0 -or $stillFailing.Count -gt 0) { exit 1 }
+if ($unlistedPassed.Count -gt 0 -or $stillFailing.Count -gt 0 -or $never.Count -gt 0) { exit 1 }
 exit 0
