@@ -515,7 +515,7 @@ func (r *Root) writeMetadata(ctx context.Context, v *jsonord.Value) error {
 		os.Remove(tmp)
 		return errs.Wrap(errs.Internal, err, fmt.Sprintf("写 %s 失败：%v", tmp, err))
 	}
-	if err := replaceWithRetry(ctx, tmp, path); err != nil {
+	if err := ReplaceWithRetryContext(ctx, tmp, path); err != nil {
 		os.Remove(tmp)
 		return errs.Wrap(errs.Internal, err, fmt.Sprintf("替换 %s 失败：%v", path, err)).
 			WithAdvice("可能正被别的程序独占；关掉占用它的程序后再试")
@@ -541,22 +541,23 @@ func writeFileSync(path string, data []byte) error {
 // ReplaceWithRetry renames source over target, retrying for up to 3 s while target (or source) is open somewhere
 // (AUTO-MAS replace_with_retry). Any open handle blocks the rename, delete sharing or not (see OpenShared).
 func ReplaceWithRetry(source, target string) error {
-	return replaceWithRetry(context.Background(), source, target)
+	return ReplaceWithRetryContext(context.Background(), source, target)
 }
 
 // ReplaceWithRetryContext is ReplaceWithRetry with a cancellable retry loop.
 func ReplaceWithRetryContext(ctx context.Context, source, target string) error {
-	return replaceWithRetry(ctx, source, target)
+	return RetryRename(ctx, func() error { return os.Rename(source, target) })
 }
 
-func replaceWithRetry(ctx context.Context, source, target string) error {
+// RetryRename retries a rename on transient sharing errors using the same limit as ReplaceWithRetry.
+func RetryRename(ctx context.Context, rename func() error) error {
 	deadline := time.Now().Add(replaceRetry)
 	for {
 		// The rename commits the write. A timed-out retry must never publish the staged file.
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		err := os.Rename(source, target)
+		err := rename()
 		if err == nil || !retryableReplaceError(err) || !time.Now().Before(deadline) {
 			return err
 		}
