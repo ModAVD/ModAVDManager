@@ -11,6 +11,8 @@ import { displayTap, paintFrame } from './display.js';
 import { createBootScreen } from './bootview.js';
 import { openComponents } from './panels.js';
 
+const FRAME_RETRY_DELAY_MS = 6;
+
 export function openViewer(i) {
   const inst = instance(i);
   if (!inst) return;
@@ -48,6 +50,9 @@ export function openViewer(i) {
   // due: when the current live poll was meant to start. Pacing from it rather than from when the
   // frame finished keeps the target rate even when the OS rounds each timer up to its tick.
   let timer, pending, frameID = '', fail = 0, due = 0;
+  // fresh: the last slot drew a new frame, so its next 204 may be retried once. A still screen then
+  // polls once per frame. Starts false: the first poll asks with no frame ID and always gets one.
+  let fresh = false;
   // s: live | wait | off | boot | error
   const setState = (s, text = '', sub = '') => {
     const blocked = s === 'off' && rootBlocked();
@@ -70,13 +75,19 @@ export function openViewer(i) {
   const OFF = t('实例没有开机');
   setState('wait', t('正在取画面…'));
 
-  const schedule = (ms) => {
+  const schedule = (ms, retry = false) => {
     clearTimeout(timer);
-    if (alive && !pending && document.visibilityState === 'visible') timer = setTimeout(poll, ms);
+    if (alive && !pending && document.visibilityState === 'visible') timer = setTimeout(() => poll(retry), ms);
   };
-  async function poll() {
+  async function poll(scheduledRetry) {
     if (!alive || document.visibilityState !== 'visible') return;
     const t0 = performance.now();
+    // If the timer fired after the next frame was due, use it as the regular poll.
+    const retry = scheduledRetry && t0 < due;
+    if (retry && fps.value !== '30') {
+      schedule(due - t0);
+      return;
+    }
     const cur = instance(i);
     if (!cur) { setState('off', t('这台实例已经不在了')); return; }
     if (cur.status === 'starting' || S.pending[i] === 'start') {
@@ -96,16 +107,23 @@ export function openViewer(i) {
     }
 
     pending = new AbortController();
-    const signal = AbortSignal.any([pending.signal, AbortSignal.timeout(8000)]);
+    const timeout = retry ? Math.max(0, Math.floor(due - performance.now())) : 8000;
+    const signal = AbortSignal.any([pending.signal, AbortSignal.timeout(timeout)]);
     let u;
+    let unchanged = false;
     try {
       const query = liveFrames ? `?format=rgba&after=${encodeURIComponent(frameID)}` : '';
       const res = await api.get(`/api/instances/${i}/screenshot${query}`, { raw: true, signal });
-      if (res.status !== 204) {
+      unchanged = res.status === 204;
+      if (!unchanged) {
         if (liveFrames) {
           const data = await res.arrayBuffer();
           signal.throwIfAborted();
+          // Too late to draw: fresh stays false and the regular poll fetches this frame again.
+          if (retry && performance.now() >= due) return;
           paintFrame(screen, unrotated, res.headers, data);
+          // A frame from either the regular poll or the retry allows the next retry.
+          fresh = true;
         } else {
           u = URL.createObjectURL(await res.blob());
           const im = new Image();
@@ -123,7 +141,10 @@ export function openViewer(i) {
       fail = 0;
       setState('live');
     } catch (e) {
-      if (!pending.signal.aborted) {
+      // Only regular polls report errors and back off. A failed retry leaves the current frame alone.
+      // fresh is left as is: a failed regular poll clears frameID, so the next reply is a new frame,
+      // and a retry only runs after fresh was used up.
+      if (!retry && !pending.signal.aborted) {
         frameID = '';
         fail++;
         if (e.status === 409) setState('off', OFF, t('开机后这里会显示实时画面'));
@@ -137,18 +158,26 @@ export function openViewer(i) {
       if (u) URL.revokeObjectURL(u);
       const now = performance.now();
       let wait;
+      let retryNext = false;
       if (pending.signal.aborted || fail) {
+        // A cancelled poll (hidden or closed) keeps fresh; showing the window again starts a regular poll.
         due = 0;
         wait = pending.signal.aborted ? 0 : Math.min(10000, 500 * 2 ** fail) - (now - t0);
       } else if (liveFrames) {
-        // A frame that ran past its slot starts the next one now instead of bursting to catch up.
-        due = Math.max((due || t0) + 1000 / Number(fps.value), now);
+        // A regular poll that ran past its slot starts the next one now instead of bursting to catch up.
+        if (!retry) due = Math.max((due || t0) + 1000 / Number(fps.value), now);
         wait = due - now;
+        if (unchanged && !retry && fresh && fps.value === '30' && wait > FRAME_RETRY_DELAY_MS) {
+          retryNext = true;
+          wait = FRAME_RETRY_DELAY_MS;
+        }
+        // Any 204, retried or not, uses up the retry until a new frame is drawn again.
+        if (unchanged) fresh = false;
       } else {
         wait = (document.hasFocus() ? 500 : 2000) - (now - t0);
       }
       pending = null;
-      schedule(Math.max(0, wait));
+      schedule(Math.max(0, wait), retryNext);
     }
   }
   const onVisibility = () => {
