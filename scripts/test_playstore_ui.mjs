@@ -584,7 +584,7 @@ test('新建 has no Google Play Store choice and never sends play_store', async 
 
 test('a package over 25 MB says to tick fewer instances or drop mas and crash', async () => {
   for (const [bytes, warned] of [[30 * 2 ** 20, true], [25 * 2 ** 20, false], [undefined, false]]) {
-    const d = await diagnostics({ get: path => path === '/api/diag/recent-instances' ? { instances: [], sizes: {}, shared_bytes: 0 } : undefined });
+    const d = await diagnostics({ get: path => path === '/api/diag/recent-instances' ? { instances: [] } : undefined });
     const zipSize = bytes == null ? undefined : `${bytes / 2 ** 20} MB`;
     d.S.jobs.set('c1', { id: 'c1', kind: 'collect-info', index: -1, state: 'done', created_at: '',
       result: { zip_path: 'X\\a.zip', zip_bytes: bytes, zip_size: zipSize, privacy_note: 'note' } });
@@ -610,7 +610,7 @@ const INSTANCES = [
 ];
 
 async function exportPanel(instances = INSTANCES, S = {}) {
-  const d = await diagnostics({ get: path => path === '/api/diag/recent-instances' ? { instances: [], sizes: {}, shared_bytes: 0 } : undefined });
+  const d = await diagnostics({ get: path => path === '/api/diag/recent-instances' ? { instances: [] } : undefined });
   d.S.list = { instances };
   Object.assign(d.S, S);
   const panel = d.D.createExportPanel();
@@ -688,7 +688,7 @@ test('opening and closing the list does not change what is ticked, and aria-expa
 
 test('the export picker changes its selection summary without displaying a pre-compression estimate', async () => {
   const d = await diagnostics({ get: path => path === '/api/diag/recent-instances'
-    ? { instances: [], sizes: { 0: 3 * 2 ** 20, 1: 5 * 2 ** 20 }, shared_bytes: 2 * 2 ** 20, limit_bytes: 0 } : undefined });
+    ? { instances: [] } : undefined });
   d.S.list = { instances: INSTANCES.slice(0, 2) };
   const panel = d.D.createExportPanel();
   await turns();
@@ -704,7 +704,7 @@ test('the export picker changes its selection summary without displaying a pre-c
 });
 
 test('without a readable instance list the panel says so and shows no list', async () => {
-  const d = await diagnostics({ get: path => path === '/api/diag/recent-instances' ? { instances: [], sizes: {}, shared_bytes: 0 } : undefined });
+  const d = await diagnostics({ get: path => path === '/api/diag/recent-instances' ? { instances: [] } : undefined });
   d.S.list = null;
   d.S.loadError = new Error('x');
   const panel = d.D.createExportPanel();
