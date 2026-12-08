@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -17,7 +18,8 @@ import (
 //   - pgrep -u <uid> prints a pid when <root>/running lists the uid; pgrep -f finds nothing (no watcher);
 //   - truncate makes the file, mke2fs writes "ext4" into it and logs the call, tune2fs -l prints the state in
 //     <root>/fsstate (clean without it);
-//   - losetup keeps its table in <root>/loops; mount adds a line to mountinfo and logs its options, umount takes the
+//   - losetup keeps its table in <root>/loops and refuses an image path of more than 63 bytes, as the toybox one of the
+//     guest does; mount adds a line to mountinfo and logs its options, umount takes the
 //     line out and frees the loop device of an image, as the kernel does;
 //   - df reports <root>/free_kb (30 GB without it); nohup starts nothing;
 //   - mke2fs, mount and umount fail (doing nothing) on a path containing what <root>/<name>.fail holds.
@@ -100,7 +102,8 @@ echo "$*" >> "$R/mke2fs.log"`)
 	stub("tune2fs", `echo "Filesystem state:         $(cat "$R/fsstate" 2>/dev/null || echo clean)"`)
 	stub("losetup", `case "$1" in
 -a) cat "$R/loops" 2>/dev/null ;;
--f) n=$(( $(grep -c . "$R/loops" 2>/dev/null) + 7 ))
+-f) [ ${#3} -gt $(( ${#R} + 63 )) ] && { echo "losetup: ${3#$R} > 64 bytes" >&2; exit 1; }
+    n=$(( $(grep -c . "$R/loops" 2>/dev/null) + 7 ))
     echo "/dev/block/loop$n: [fd00]:12 (${3#$R})" >> "$R/loops"; echo "/dev/block/loop$n" ;;
 -d) grep -v "^$2:" "$R/loops" > "$R/loops.new"; cp "$R/loops.new" "$R/loops" ;;
 esac`)
@@ -208,11 +211,49 @@ func (g *ddGuest) calls(log string) int {
 	return 0
 }
 
+// ddEntry is an entry of LIST in the script: package:folder:short name of the disk directory.
+type ddEntry struct{ pkg, rel, short string }
+
+// ddList reads LIST from the script itself.
+func ddList(t *testing.T) []ddEntry {
+	t.Helper()
+	b, err := Script(DownloadDisk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^LIST="([^"]*)"`).FindSubmatch(b)
+	if m == nil {
+		t.Fatal("no LIST in the script")
+	}
+	var list []ddEntry
+	for _, e := range strings.Fields(string(m[1])) {
+		f := strings.Split(e, ":")
+		if len(f) != 3 || f[0] == "" || f[1] == "" || f[2] == "" {
+			t.Fatalf("LIST entry %q is not package:folder:short", e)
+		}
+		list = append(list, ddEntry{f[0], f[1], f[2]})
+	}
+	return list
+}
+
+// ddShort is the directory name of a listed package's disk.
+func ddShort(t *testing.T, pkg string) string {
+	t.Helper()
+	for _, e := range ddList(t) {
+		if e.pkg == pkg {
+			return e.short
+		}
+	}
+	t.Fatalf("%s is not in LIST", pkg)
+	return ""
+}
+
 const (
-	ddDisk  = ddBase + "/" + ddPkg
-	ddInner = ddDisk + "/inner"
-	ddLower = ddMedia + "/" + ddPkg + ddRel
-	ddOver  = ddView + "/" + ddPkg + ddRel
+	ddShortMain = "ak"
+	ddDisk      = ddBase + "/" + ddShortMain
+	ddInner     = ddDisk + "/inner"
+	ddLower     = ddMedia + "/" + ddPkg + ddRel
+	ddOver      = ddView + "/" + ddPkg + ddRel
 )
 
 func (g *ddGuest) wantOnDisk(what string) {
@@ -224,7 +265,7 @@ func (g *ddGuest) wantOnDisk(what string) {
 
 func (g *ddGuest) wantNoDisk(what string) {
 	g.t.Helper()
-	if g.mountedOn(ddInner) || g.mountedOn(ddOver) || g.exists(ddDisk) {
+	if g.mountedOn(ddInner) || g.mountedOn(ddOver) || g.exists(ddDisk) || g.exists(ddBase+"/"+ddPkg) {
 		g.t.Fatalf("%s: a disk is there; mountinfo:\n%s", what, g.read("/proc/self/mountinfo"))
 	}
 }
@@ -246,22 +287,126 @@ func TestDownloadDiskNotInstalled(t *testing.T) {
 // Every game on the list gets a disk of its own, on its own folder.
 func TestDownloadDiskEveryListedGame(t *testing.T) {
 	g := newDDGuest(t)
-	pkgs := []string{"com.hypergryph.arknights", "com.hypergryph.arknights.bilibili", "com.hypergryph.endfield"}
-	for n, pkg := range pkgs {
-		g.mkdir("/data/data/" + pkg)
-		g.write("/data/data/"+pkg+".owner", "1019"+string(rune('4'+n))+":1019"+string(rune('4'+n)))
+	list := ddList(t)
+	if len(list) < 3 {
+		t.Fatalf("LIST has %d entries", len(list))
+	}
+	for n, e := range list {
+		g.mkdir("/data/data/" + e.pkg)
+		g.write("/data/data/"+e.pkg+".owner", "1019"+string(rune('4'+n))+":1019"+string(rune('4'+n)))
 	}
 	out := g.run("once")
-	for _, pkg := range pkgs {
-		if !g.mountedOn(ddBase+"/"+pkg+"/inner") || !g.mountedOn(ddView+"/"+pkg+ddRel) {
-			t.Errorf("%s: not on its disk; mountinfo:\n%s", pkg, g.read("/proc/self/mountinfo"))
+	for _, e := range list {
+		if !g.mountedOn(ddBase+"/"+e.short+"/inner") || !g.mountedOn(ddView+"/"+e.pkg+"/"+e.rel) {
+			t.Errorf("%s: not on its disk; mountinfo:\n%s", e.pkg, g.read("/proc/self/mountinfo"))
 		}
-		if !strings.Contains(out, pkg+": disk mounted (new image)") {
-			t.Errorf("%s: output %q", pkg, out)
+		if !strings.Contains(out, e.pkg+": disk mounted (new image)") {
+			t.Errorf("%s: output %q", e.pkg, out)
 		}
 	}
-	if g.calls("mke2fs.log") != len(pkgs) {
+	if g.calls("mke2fs.log") != len(list) {
 		t.Errorf("%d images made", g.calls("mke2fs.log"))
+	}
+}
+
+// The guest's losetup takes an image path of 63 bytes at most (ModAVD/ModAVD#473): the directory of every game is a short
+// name, and the names differ.
+func TestDownloadDiskImagePathsFitLosetup(t *testing.T) {
+	seen := map[string]string{}
+	for _, e := range ddList(t) {
+		img := ddBase + "/" + e.short + "/dl.img"
+		if len(img) > 63 {
+			t.Errorf("%s: %s is %d bytes", e.pkg, img, len(img))
+		}
+		if strings.ContainsAny(e.short, "/. ") {
+			t.Errorf("%s: short name %q", e.pkg, e.short)
+		}
+		if other, dup := seen[e.short]; dup {
+			t.Errorf("%s and %s share the directory %q", e.pkg, other, e.short)
+		}
+		seen[e.short] = e.pkg
+	}
+}
+
+// The Bilibili build of Arknights: its package name made the old image path 70 bytes, which losetup refused.
+func TestDownloadDiskBilibili(t *testing.T) {
+	const pkg = "com.hypergryph.arknights.bilibili"
+	g := newDDGuest(t)
+	g.mkdir("/data/data/" + pkg)
+	g.write("/data/data/"+pkg+".owner", "10195:10195")
+	out := g.run("once")
+	short := ddShort(t, pkg)
+	if !g.mountedOn(ddBase+"/"+short+"/inner") || !g.mountedOn(ddView+"/"+pkg+ddRel) {
+		t.Errorf("not on its disk; mountinfo:\n%s", g.read("/proc/self/mountinfo"))
+	}
+	if !strings.Contains(out, pkg+": disk mounted (new image)") || strings.Contains(out, "does not mount") {
+		t.Errorf("output %q", out)
+	}
+	if st := g.run("status"); !strings.Contains(st, pkg+": on its disk") {
+		t.Errorf("status %q", st)
+	}
+}
+
+// A disk made under the package name (before the short names) moves with the download in it.
+func TestDownloadDiskMigratesOldDirectory(t *testing.T) {
+	oldDir := ddBase + "/" + ddPkg
+	setup := func(g *ddGuest) {
+		g.install()
+		g.launched()
+		g.write(oldDir+"/dl.img", "ext4\n")
+		g.write(oldDir+"/inner/upper/file_1/download/a.downloading", "in flight")
+		g.mkdir(oldDir + "/inner/lower")
+		g.mkdir(oldDir + "/inner/work")
+	}
+
+	g := newDDGuest(t)
+	setup(g)
+	// the image is still attached to a loop device, as after a lost mount
+	g.write("/loops", "/dev/block/loop9: [fd00]:12 ("+oldDir+"/dl.img)\n")
+	out := g.run("once")
+	g.wantOnDisk("migrated")
+	if !strings.Contains(out, "disk mounted (kept image)") || g.calls("mke2fs.log") != 0 {
+		t.Errorf("output %q, %d mke2fs", out, g.calls("mke2fs.log"))
+	}
+	if g.read(ddInner+"/upper/file_1/download/a.downloading") != "in flight" {
+		t.Error("the download in flight is gone")
+	}
+	if g.exists(oldDir) {
+		t.Error("the old directory is still there")
+	}
+	if strings.Contains(g.read("/loops"), oldDir) {
+		t.Errorf("the old loop device is still attached: %q", g.read("/loops"))
+	}
+
+	// both there: the new one rules, the old one goes
+	g = newDDGuest(t)
+	setup(g)
+	g.write(ddDisk+"/dl.img", "ext4\n")
+	g.write(ddInner+"/upper/new.txt", "new")
+	g.run("once")
+	g.wantOnDisk("both directories")
+	if g.exists(oldDir) || g.read(ddInner+"/upper/new.txt") != "new" || g.exists(ddInner+"/upper/file_1") {
+		t.Error("the old directory was not dropped, or the new one was touched")
+	}
+
+	// still mounted: not touched
+	g = newDDGuest(t)
+	setup(g)
+	g.write("/proc/self/mountinfo", g.read("/proc/self/mountinfo")+"\n50 22 7:56 / "+oldDir+"/inner rw,noatime - ext4 /dev/block/loop9 rw\n")
+	g.run("once")
+	if !g.exists(oldDir + "/inner/upper/file_1/download/a.downloading") {
+		t.Error("a mounted old disk was moved")
+	}
+
+	// the game is gone: the old directory does not stay either, with "once" or "off"
+	for _, action := range []string{"once", "off"} {
+		g = newDDGuest(t)
+		g.write(oldDir+"/dl.img", "ext4\n")
+		g.mkdir(oldDir + "/inner")
+		g.run(action)
+		if g.exists(oldDir) || g.exists(ddDisk) {
+			t.Errorf("%s: a disk directory is left", action)
+		}
 	}
 }
 
@@ -438,7 +583,7 @@ func TestDownloadDiskBadImage(t *testing.T) {
 	g.write("/mount.fail", "ext4")
 	out := g.run("once")
 	g.wantNoDisk("image does not mount")
-	if !strings.Contains(out, "the image does not mount, starting a new one") {
+	if !strings.Contains(out, "the image does not mount (mount: failed), starting a new one") {
 		t.Errorf("output %q", out)
 	}
 	g.remove("/mount.fail")
@@ -507,6 +652,9 @@ func TestDownloadDiskCannotBeMade(t *testing.T) {
 	g.run("once")
 	if g.mountedOn(ddInner) || g.mountedOn(ddOver) {
 		t.Errorf("after a failed overlay mount:\n%s", g.read("/proc/self/mountinfo"))
+	}
+	if st := g.run("status"); !strings.Contains(st, "cannot mount the disk on") || !strings.Contains(st, "(mount: failed)") {
+		t.Errorf("status %q", st)
 	}
 	g.remove("/mount.fail")
 	g.run("once")

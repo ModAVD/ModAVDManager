@@ -34,8 +34,11 @@
 # discard hands the blocks of deleted packages back to /data: without it the
 # image grew to 13.5 GB for 8 MB of files and filled a 32 GB data disk.
 #
+# The disk of a game lives in $BASE/<short name>/, not <package name>: the toybox losetup of the guest refuses an
+# image path of more than 63 bytes, and the one of com.hypergryph.arknights.bilibili was 70 (ModAVD/ModAVD#473).
+#
 # What a pass does for each entry of LIST (package:folder below the package's
-# Android/data directory), never while a process of the package is running:
+# Android/data directory:short name of the disk's directory), never while a process of the package is running:
 #   - package not installed: remove its disk, if any;
 #   - folder missing (never started, or app data cleared): what an old image
 #     holds belongs to an earlier life of the app, so it goes; the folder is
@@ -45,7 +48,8 @@
 #   - otherwise: make the image if missing, mount both layers.
 # The watcher repeats this, so a game installed after boot gets its disk
 # before its first start, and a mount lost with the shared storage (framework
-# restart) comes back.
+# restart) comes back. A disk found under the package name (before the short names) is moved to its new directory
+# first, with the download that was in it.
 
 R=${MODAVD_DLDISK_ROOT:-}
 TAG=modavd-dldisk
@@ -55,7 +59,7 @@ VIEW=$R/mnt/user/0/emulated/0/Android/data
 MI=$R/proc/self/mountinfo
 # Endfield uses the same downloader: same folder, same 8 KB writes (11-15: 15700 write calls for 124 MB in 10 s,
 # 5.5 times that written to the data disk). Its packages are up to 1.6 GB each, two at a time.
-LIST="com.hypergryph.arknights:files/HGGameUpdate/HGDownload com.hypergryph.arknights.bilibili:files/HGGameUpdate/HGDownload com.hypergryph.endfield:files/HGGameUpdate/HGDownload"
+LIST="com.hypergryph.arknights:files/HGGameUpdate/HGDownload:ak com.hypergryph.arknights.bilibili:files/HGGameUpdate/HGDownload:akb com.hypergryph.endfield:files/HGGameUpdate/HGDownload:ef"
 SIZE=16G
 MIN_FREE_KB=2097152
 TICK=3
@@ -76,6 +80,8 @@ uid_of() { stat -c %u "$R/data/data/$1" 2>/dev/null; }
 running() { [ -n "$(pgrep -u "$1" 2>/dev/null | head -1)" ]; }
 loop_of() { losetup -a 2>/dev/null | grep -F "${1#$R}" | head -1 | cut -d: -f1; }
 label_of() { ls -Zd "$1" 2>/dev/null | cut -d' ' -f1; }
+# a message of a failed command on one line
+flat() { printf '%s' "$1" | tr '\n\r' '  '; }
 # files other than the index the game keeps at the top of the folder
 busy() { [ -n "$(find "$1" -type f ! -path "$1/index.json" 2>/dev/null | head -1)" ]; }
 
@@ -91,7 +97,7 @@ mkpath() {
     done
 }
 
-# drop <package>: unmount and delete its disk; fails while something still uses it
+# drop <directory name>: unmount and delete a disk; fails while something still uses it
 drop() {
     dd=$BASE/$1
     [ -d "$dd" ] || return 0
@@ -103,46 +109,71 @@ drop() {
     rm -rf "$dd"
 }
 
-# open_image <package>: the image mounted on its inner directory (journal replay included)
+# open_image <directory name>: the image mounted on its inner directory (journal replay included); what the failed
+# command said is left in OPEN_ERR
 open_image() {
     dd=$BASE/$1
+    OPEN_ERR=
     mounted "$dd/inner" && return 0
     l=$(loop_of "$dd/dl.img")
-    [ -n "$l" ] || l=$(losetup -f -s "$dd/dl.img")
-    [ -n "$l" ] || return 1
-    mount -t ext4 -o noatime,data=journal,commit=3,discard "$l" "$dd/inner"
+    if [ -z "$l" ]; then
+        l=$(losetup -f -s "$dd/dl.img" 2>&1) || { OPEN_ERR=$(flat "$l"); return 1; }
+    fi
+    if ! err=$(mount -t ext4 -o noatime,data=journal,commit=3,discard "$l" "$dd/inner" 2>&1); then
+        OPEN_ERR=$(flat "$err")
+        return 1
+    fi
+}
+
+# migrate <package> <directory name>: a disk made under the package name moves to its short directory, the download
+# in it with it. Not while it is still mounted (a pass of this boot has not touched it yet, so that does not happen).
+migrate() {
+    old=$BASE/$1; new=$BASE/$2
+    [ -d "$old" ] || return 0
+    v=$(cat "$old/view" 2>/dev/null)
+    if [ -n "$v" ] && mounted "$v"; then return 0; fi
+    if mounted "$old/inner"; then return 0; fi
+    if [ -d "$new" ]; then
+        # the new one rules
+        drop "$1" && say "$1: the old disk directory is removed"
+        return 0
+    fi
+    l=$(loop_of "$old/dl.img")
+    [ -n "$l" ] && losetup -d "$l" 2>/dev/null
+    if mv "$old" "$new"; then say "$1: the disk moved to ${new#$R}"; else say "$1: cannot move the disk to ${new#$R}"; fi
 }
 
 setup() {
-    pkg=$1; rel=$2
-    d=$BASE/$pkg; img=$d/dl.img; in=$d/inner
+    pkg=$1; rel=$2; sn=$3
+    migrate "$pkg" "$sn"
+    d=$BASE/$sn; img=$d/dl.img; in=$d/inner
     lower=$MEDIA/$pkg/$rel; view=$VIEW/$pkg/$rel
     uid=$(uid_of "$pkg")
     if [ -z "$uid" ]; then
         [ -d "$d" ] || return 0
-        drop "$pkg" && rm -f "$BASE/.$pkg.note" && say "$pkg: not installed any more, disk removed"
+        drop "$sn" && rm -f "$BASE/.$pkg.note" && say "$pkg: not installed any more, disk removed"
         return 0
     fi
     if mounted "$view"; then
         # still good unless the app's data was cleared under it or the image went read-only on an error
         if [ -d "$lower" ] && ! read_only "$in"; then note "$pkg" "on its disk"; return 0; fi
         running "$uid" && return 0
-        drop "$pkg" || return 0
+        drop "$sn" || return 0
     fi
     running "$uid" && return 0
     [ -d "$VIEW" ] || return 0
     if [ ! -d "$lower" ]; then
-        drop "$pkg" || return 0
+        drop "$sn" || return 0
         mkpath "$pkg" "$rel" "$uid" || { note "$pkg" "cannot make ${lower#$R}"; return 0; }
     elif busy "$lower"; then
-        drop "$pkg" || return 0
+        drop "$sn" || return 0
         note "$pkg" "a download is under way in the plain folder, the disk comes when it is done"
         return 0
     fi
     kept=kept
     if [ -f "$img" ] && tune2fs -l "$img" 2>/dev/null | grep -q "^Filesystem state:.*error"; then
         say "$pkg: the image has file system errors, starting a new one"
-        drop "$pkg" || return 0
+        drop "$sn" || return 0
     fi
     if [ ! -f "$img" ]; then
         free=$(df -k "$R/data" 2>/dev/null | awk 'NR == 2 { print $4 }')
@@ -152,10 +183,10 @@ setup() {
             rm -rf "$d"; note "$pkg" "cannot make the image"; return 0; }
         kept=new
     fi
-    if ! open_image "$pkg"; then
+    if ! open_image "$sn"; then
         # the game downloads again what was in flight
-        say "$pkg: the image does not mount, starting a new one"
-        drop "$pkg"
+        say "$pkg: the image does not mount (${OPEN_ERR:-no message}), starting a new one"
+        drop "$sn"
         return 0
     fi
     mkdir -p "$in/lower" "$in/upper" "$in/work" || return 0
@@ -167,12 +198,12 @@ setup() {
     # the journalled ext4, consistent after any stop
     rm -rf "$in/work/work/incompat"
     echo "$view" > "$d/view"
-    if mount -t overlay overlay -o "lowerdir=$in/lower,upperdir=$in/upper,workdir=$in/work,volatile" "$view"; then
+    if err=$(mount -t overlay overlay -o "lowerdir=$in/lower,upperdir=$in/upper,workdir=$in/work,volatile" "$view" 2>&1); then
         note "$pkg" "on its disk"
         say "$pkg: disk mounted ($kept image)"
     else
         umount "$in"
-        note "$pkg" "cannot mount the disk on ${view#$R}"
+        note "$pkg" "cannot mount the disk on ${view#$R} ($(flat "$err"))"
     fi
 }
 
@@ -183,7 +214,10 @@ pass() {
         [ -n "$(find "$BASE/.lock" -maxdepth 0 -mmin +1 2>/dev/null)" ] && rmdir "$BASE/.lock" 2>/dev/null
         return 0
     fi
-    for e in $LIST; do setup "${e%%:*}" "${e#*:}"; done
+    for e in $LIST; do
+        rest=${e#*:}
+        setup "${e%%:*}" "${rest%%:*}" "${rest#*:}"
+    done
     rmdir "$BASE/.lock"
 }
 
@@ -219,8 +253,9 @@ off)
     for p in $(watchers); do [ "$p" != "$$" ] && kill "$p"; done
     rmdir "$BASE/.lock" 2>/dev/null
     for e in $LIST; do
-        pkg=${e%%:*}; rel=${e#*:}
-        d=$BASE/$pkg; lower=$MEDIA/$pkg/$rel
+        pkg=${e%%:*}; rest=${e#*:}; rel=${rest%%:*}; sn=${rest#*:}
+        migrate "$pkg" "$sn"
+        d=$BASE/$sn; lower=$MEDIA/$pkg/$rel
         [ -d "$d" ] || continue
         uid=$(uid_of "$pkg")
         if [ -n "$uid" ] && running "$uid"; then
@@ -228,13 +263,13 @@ off)
             continue
         fi
         # hand the downloads in flight back to the plain folder
-        if [ -n "$uid" ] && [ -d "$lower" ] && [ -f "$d/dl.img" ] && open_image "$pkg" &&
+        if [ -n "$uid" ] && [ -d "$lower" ] && [ -f "$d/dl.img" ] && open_image "$sn" &&
             [ -n "$(find "$d/inner/upper" -mindepth 1 2>/dev/null | head -1)" ]; then
             v=$(cat "$d/view" 2>/dev/null)
             if [ -n "$v" ] && mounted "$v"; then umount "$v" || { say "$pkg: disk in use, kept"; continue; }; fi
             cp -a "$d/inner/upper/." "$lower/" || { say "$pkg: could not copy the downloads back, disk kept"; continue; }
         fi
-        drop "$pkg" && rm -f "$BASE/.$pkg.note" && say "$pkg: disk removed"
+        drop "$sn" && rm -f "$BASE/.$pkg.note" && say "$pkg: disk removed"
     done
     ;;
 status)
