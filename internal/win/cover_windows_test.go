@@ -216,11 +216,11 @@ func TestCoverFollowsMoveMinimizeAndHide(t *testing.T) {
 		return fmt.Sprintf("window %#x %+v; cover %#x %+v; on top in the middle %#x (class %q); below the cover %#x, above it %#x (class %q); foreground %#x",
 			f.Main, g, mainCover, c, top, windowText(procGetClassNameW, top), below, above, windowText(procGetClassNameW, above), foregroundWindow())
 	}
-	// On a busy CI machine the overlay may follow late, so the wait is long, and what was there is said when it runs out
-	// (ModAVD/ModAVD#403).
+	// On a busy CI machine the overlay may follow late, so the wait is long (30 s: it only has to end before nothing is
+	// moving at all), and what was there is said when it runs out (ModAVD/ModAVD#403).
 	waitFor := func(what string, ok func() bool) {
 		t.Helper()
-		deadline := time.Now().Add(15 * time.Second)
+		deadline := time.Now().Add(30 * time.Second)
 		for !ok() {
 			if time.Now().After(deadline) {
 				t.Fatalf("timed out: %s: %s", what, state())

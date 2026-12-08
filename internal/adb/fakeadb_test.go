@@ -718,7 +718,7 @@ func TestReregisterFakeAdb(t *testing.T) {
 	t.Run("offline, adbd does not answer", func(t *testing.T) {
 		f.reset(t, "offline:"+serial, "adbd-down:"+serial)
 		stubQemu(t, old, true)
-		ctx, cancel := context.WithTimeout(ctx, reregisterStateTimeout+reregisterWait+5*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, reregisterStateTimeout+reregisterWait+20*time.Second)
 		defer cancel()
 		var reconnectStarted time.Time
 		logger := f.c.Log
@@ -735,7 +735,10 @@ func TestReregisterFakeAdb(t *testing.T) {
 		if ctx.Err() != nil {
 			t.Errorf("Reregister reached the test deadline after %v: %v", time.Since(start), ctx.Err())
 		}
-		const reconnectLimit = reregisterWait + 2*time.Second
+		// The poll stops after reregisterWait; the fake adb's processes start and end slowly on a busy CI machine (7.8 s with
+		// a 5 s wait was seen there, ModAVD/ModAVD#403), so the bound only has to be far from "polls until the test's
+		// own deadline" (the ctx above, which a loop that never stops would run into and fail on).
+		const reconnectLimit = reregisterWait + 15*time.Second
 		if reconnectStarted.IsZero() {
 			t.Error("Reregister did not start reconnecting")
 		} else if took := time.Since(reconnectStarted); took > reconnectLimit {

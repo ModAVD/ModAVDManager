@@ -252,7 +252,7 @@ func placeRestart(t *testing.T, old [4]int, minimize bool, first [4]int) (*overl
 	job.publish()
 	f.emu.Move(old[0], old[1], old[2], old[3])
 	f.start()
-	f.waitFor("first window covered", 5*time.Second, f.covered)
+	f.waitFor("first window covered", placeLimit, f.covered)
 	if minimize {
 		g := win.GeometryOf(f.emu.Main)
 		cover := topAt((g.Client.Left+g.Client.Right)/2, (g.Client.Top+g.Client.Bottom)/2)
@@ -285,12 +285,31 @@ func placeRestart(t *testing.T, old [4]int, minimize bool, first [4]int) (*overl
 		f.boot.Store(&[2]bool{true, true})
 		f.record(func(r *readyRecord) { r.Done = true })
 		job.finish(nil, nil)
-		f.wait("the overlay's end", 10*time.Second)
+		f.wait("the overlay's end", placeLimit)
 	})
 	return f, second
 }
 
 func frameOf(e *wintest.Emulator) win.Rect { return win.GeometryOf(e.Main).Frame }
+
+// placeLimit is how long these tests wait for the overlay to put a window somewhere (or to end): it only has to be
+// longer than anything that is not stuck. 3 and 5 s were not enough on a busy CI machine (ModAVD/ModAVD#403); a window
+// that is never put there still fails, after this long, with where it is.
+const placeLimit = 20 * time.Second
+
+// waitFrame waits until the window of e has the frame want, and fails with where it is (and its state) if it has not
+// within placeLimit.
+func waitFrame(t *testing.T, e *wintest.Emulator, want win.Rect, what string) {
+	t.Helper()
+	deadline := time.Now().Add(placeLimit)
+	for frameOf(e) != want {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: window %#x at %+v, want %v (after %v; foreground %#x)", what, e.Main, win.GeometryOf(e.Main), want,
+				placeLimit, foregroundNow())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
 
 // The replacement window moves itself back to its own place once after it was put (the emulator's own move to
 // window.x/y): it is put again and ends at the old place. Once it has stayed there, a move from outside (the user's,
@@ -299,21 +318,9 @@ func TestOverlayRunPlacesTheReplacementAgain(t *testing.T) {
 	x, y := wintest.X, wintest.Y
 	_, second := placeRestart(t, [4]int{x + 40, y + 30, 640, 400}, false, [4]int{x + 300, y + 300, 640, 400})
 	target := rectAt(int32(x+40), int32(y+30), 640, 400)
-	deadline := time.Now().Add(5 * time.Second)
-	for frameOf(second) != target {
-		if time.Now().After(deadline) {
-			t.Fatalf("not put at the old place: %v", frameOf(second))
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	waitFrame(t, second, target, "not put at the old place")
 	second.Move(x+300, y+300, 640, 400) // the emulator's own move, right after
-	deadline = time.Now().Add(3 * time.Second)
-	for frameOf(second) != target {
-		if time.Now().After(deadline) {
-			t.Fatalf("not put back: %v", frameOf(second))
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	waitFrame(t, second, target, "not put back")
 	time.Sleep(placeSteady + 700*time.Millisecond) // steady there: the placing is done
 	away := rectAt(int32(x+500), int32(y+120), 640, 400)
 	second.Move(x+500, y+120, 640, 400)
@@ -329,26 +336,14 @@ func TestOverlayRunPlacesTheReplacementAfterItTurns(t *testing.T) {
 	x, y := wintest.X, wintest.Y
 	_, second := placeRestart(t, [4]int{x + 100, y, 400, 700}, false, [4]int{x, y + 100, 700, 400})
 	middle := rectAt(int32(x+100+200-350), int32(y+350-200), 700, 400)
-	deadline := time.Now().Add(5 * time.Second)
-	for frameOf(second) != middle {
-		if time.Now().After(deadline) {
-			t.Fatalf("landscape replacement at %v, want %v (its own size, the old middle)", frameOf(second), middle)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	waitFrame(t, second, middle, "landscape replacement not at its own size and the old middle")
 	time.Sleep(time.Second)
 	if got := frameOf(second); got != middle {
 		t.Fatalf("landscape replacement changed to %v before turning", got)
 	}
 	second.Move(x+250, y+120, 225, 400) // turned, smaller and elsewhere
 	target := rectAt(int32(x+100), int32(y), 400, 700)
-	deadline = time.Now().Add(3 * time.Second)
-	for frameOf(second) != target {
-		if time.Now().After(deadline) {
-			t.Fatalf("turned replacement at %v, want %v", frameOf(second), target)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	waitFrame(t, second, target, "turned replacement not at the old place and size")
 }
 
 // The old window was minimized: the replacement keeps the place the emulator gives it.
@@ -356,7 +351,7 @@ func TestOverlayRunLeavesTheReplacementOfAMinimizedWindow(t *testing.T) {
 	x, y := wintest.X, wintest.Y
 	f, second := placeRestart(t, [4]int{x + 40, y + 30, 640, 400}, true, [4]int{x + 300, y + 300, 640, 400})
 	own := rectAt(int32(x+300), int32(y+300), 640, 400)
-	f.waitFor("replacement disabled", 5*time.Second, func() bool { return !win.IsWindowEnabled(second.Main) })
+	f.waitFor("replacement disabled", placeLimit, func() bool { return !win.IsWindowEnabled(second.Main) })
 	time.Sleep(time.Second)
 	if got := frameOf(second); got != own {
 		t.Fatalf("the replacement of a minimized window was moved to %v", got)

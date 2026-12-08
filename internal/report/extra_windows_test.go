@@ -68,7 +68,7 @@ func TestCollectManagerLogsAdbAndPorts(t *testing.T) {
 
 	if !strings.Contains(s, "\r\n== Windows 保留的 TCP 端口（netsh） ==\r\n") ||
 		!strings.Contains(s, "\r\n       50000       50059     *\r\n") || !strings.Contains(s, "\r\n本目录要用的端口都不在保留范围里\r\n") {
-		t.Errorf("ports section:\n%s", s)
+		t.Errorf("ports section (adb port %d, problems %q):\n%s", f.adbPort, res.Problems, s)
 	}
 	// none of them failed or has a timing line
 	for _, name := range []string{sectionManagerLogs, sectionAdbProcesses, sectionPortExcluded} {

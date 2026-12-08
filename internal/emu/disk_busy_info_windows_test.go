@@ -100,11 +100,13 @@ func diskBusyHeader(t *testing.T, r *root.Root, i int) string {
 
 func assertDiskBusy(t *testing.T, f func(context.Context) error) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	// "Promptly" means: not by waiting until the context ends. The bounds are far from what a slow CI machine takes
+	// (1.8 s were seen there before the busy answer, ModAVD/ModAVD#403) and far below a wait that never ends.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	begin := time.Now()
 	err := f(ctx)
-	if errs.CodeOf(err) != errs.Busy || !strings.Contains(err.Error(), "正在整理磁盘") || time.Since(begin) >= time.Second {
+	if errs.CodeOf(err) != errs.Busy || !strings.Contains(err.Error(), "正在整理磁盘") || time.Since(begin) >= 5*time.Second {
 		t.Fatalf("wanted prompt compact busy, elapsed=%v err=%v", time.Since(begin), err)
 	}
 }
@@ -191,7 +193,7 @@ func TestDiskBusyDetectedWhileWaiting(t *testing.T) {
 	}
 	defer start.Unlock()
 	done := make(chan error, 1)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	go func() { _, err := m.Start(ctx, 3, StartOptions{}); done <- err }()
 	// Introduce disk ownership after the start has entered its wait. This also
