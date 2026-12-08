@@ -1,4 +1,10 @@
 {
+  "GDI 对象 %d、USER 对象 %d": null,
+  "标题栏 %dx%d，%s": null,
+  "没有画布": null,
+  "源图为空": null,
+  "源 %dx%d（每行 %d 字节，%d 字节）": null,
+  "画布 %dx%d，第 %d 帧，%s": null,
   "%s 失败（PDH 0x%08X）": null,
   "%s 读不到（状态 0x%08X）": null,
   "%s已经退出，无法%s": "%s has exited, cannot %s",
