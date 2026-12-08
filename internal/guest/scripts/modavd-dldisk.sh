@@ -126,13 +126,14 @@ open_image() {
 }
 
 # migrate <package> <directory name>: a disk made under the package name moves to its short directory, the download
-# in it with it. Not while it is still mounted (a pass of this boot has not touched it yet, so that does not happen).
+# in it with it. Fails while the old disk cannot be let go (still under the game's folder, or its image does not
+# unmount): the caller then leaves this game alone for the pass, so no second disk is made beside the old one.
 migrate() {
     old=$BASE/$1; new=$BASE/$2
     [ -d "$old" ] || return 0
     v=$(cat "$old/view" 2>/dev/null)
-    if [ -n "$v" ] && mounted "$v"; then return 0; fi
-    if mounted "$old/inner"; then return 0; fi
+    if [ -n "$v" ] && mounted "$v"; then return 1; fi
+    if mounted "$old/inner"; then umount "$old/inner" || return 1; fi
     if [ -d "$new" ]; then
         # the new one rules
         drop "$1" && say "$1: the old disk directory is removed"
@@ -140,12 +141,14 @@ migrate() {
     fi
     l=$(loop_of "$old/dl.img")
     [ -n "$l" ] && losetup -d "$l" 2>/dev/null
-    if mv "$old" "$new"; then say "$1: the disk moved to ${new#$R}"; else say "$1: cannot move the disk to ${new#$R}"; fi
+    if ! mv "$old" "$new"; then say "$1: cannot move the disk to ${new#$R}"; return 1; fi
+    say "$1: the disk moved to ${new#$R}"
+    return 0
 }
 
 setup() {
     pkg=$1; rel=$2; sn=$3
-    migrate "$pkg" "$sn"
+    migrate "$pkg" "$sn" || return 0
     d=$BASE/$sn; img=$d/dl.img; in=$d/inner
     lower=$MEDIA/$pkg/$rel; view=$VIEW/$pkg/$rel
     uid=$(uid_of "$pkg")
@@ -254,7 +257,7 @@ off)
     rmdir "$BASE/.lock" 2>/dev/null
     for e in $LIST; do
         pkg=${e%%:*}; rest=${e#*:}; rel=${rest%%:*}; sn=${rest#*:}
-        migrate "$pkg" "$sn"
+        migrate "$pkg" "$sn" || { say "$pkg: disk in use, kept"; continue; }
         d=$BASE/$sn; lower=$MEDIA/$pkg/$rel
         [ -d "$d" ] || continue
         uid=$(uid_of "$pkg")

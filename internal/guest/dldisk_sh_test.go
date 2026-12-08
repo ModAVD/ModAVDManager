@@ -389,13 +389,42 @@ func TestDownloadDiskMigratesOldDirectory(t *testing.T) {
 		t.Error("the old directory was not dropped, or the new one was touched")
 	}
 
-	// still mounted: not touched
+	// the old disk is still under the game's folder: left alone, and no second disk beside it
+	g = newDDGuest(t)
+	setup(g)
+	base := g.read("/proc/self/mountinfo") + "\n"
+	g.write(oldDir+"/view", g.root+ddOver+"\n")
+	g.write("/proc/self/mountinfo", base+"50 22 7:56 / "+oldDir+"/inner rw,noatime - ext4 /dev/block/loop9 rw\n"+
+		"51 22 0:60 / "+ddOver+" rw,relatime - overlay overlay rw\n")
+	// the app's data was cleared under it: without the old disk in the way the script would make a disk here
+	g.remove(ddMedia + "/" + ddPkg + "/files")
+	for _, action := range []string{"once", "off"} {
+		g.run(action)
+		if !g.exists(oldDir+"/inner/upper/file_1/download/a.downloading") || g.exists(ddDisk) || g.calls("mke2fs.log") != 0 {
+			t.Errorf("%s: old disk there %v, new directory %v, %d mke2fs", action,
+				g.exists(oldDir+"/inner/upper/file_1/download/a.downloading"), g.exists(ddDisk), g.calls("mke2fs.log"))
+		}
+	}
+
+	// the folder lost its mount (the shared storage came back), the old image is still mounted: the image is let go
+	// and moves, and the download in it carries on
+	g.launched()
+	g.write("/proc/self/mountinfo", base+"50 22 7:56 / "+oldDir+"/inner rw,noatime - ext4 /dev/block/loop9 rw\n")
+	out = g.run("once")
+	g.wantOnDisk("old image still mounted")
+	if !strings.Contains(out, "disk mounted (kept image)") || g.calls("mke2fs.log") != 0 || g.exists(oldDir) ||
+		g.read(ddInner+"/upper/file_1/download/a.downloading") != "in flight" {
+		t.Errorf("output %q, %d mke2fs, old directory %v", out, g.calls("mke2fs.log"), g.exists(oldDir))
+	}
+
+	// the old image does not unmount: nothing is made this pass
 	g = newDDGuest(t)
 	setup(g)
 	g.write("/proc/self/mountinfo", g.read("/proc/self/mountinfo")+"\n50 22 7:56 / "+oldDir+"/inner rw,noatime - ext4 /dev/block/loop9 rw\n")
+	g.write("/umount.fail", oldDir+"/inner")
 	g.run("once")
-	if !g.exists(oldDir + "/inner/upper/file_1/download/a.downloading") {
-		t.Error("a mounted old disk was moved")
+	if !g.exists(oldDir+"/dl.img") || g.exists(ddDisk) || g.calls("mke2fs.log") != 0 {
+		t.Error("the old disk could not be let go and something was made or moved")
 	}
 
 	// the game is gone: the old directory does not stay either, with "once" or "off"
