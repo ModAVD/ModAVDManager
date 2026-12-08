@@ -3,8 +3,10 @@
 package emu
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -171,6 +173,71 @@ func TestAppProxySetting(t *testing.T) {
 		if in, _ := m.Info(ctx, i); in.AppProxy == nil {
 			t.Error("a bad value: no summary at all")
 		}
+	}
+}
+
+// startMixedProxy listens on a loopback port that answers both a SOCKS5 greeting and an HTTP CONNECT.
+func startMixedProxy(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				br := bufio.NewReader(c)
+				if b, err := br.Peek(1); err == nil && b[0] == 5 {
+					var g [3]byte
+					if _, err := io.ReadFull(br, g[:]); err == nil {
+						c.Write([]byte{5, 0})
+					}
+					return
+				}
+				for {
+					line, err := br.ReadString('\n')
+					if err != nil {
+						return
+					}
+					if line == "\r\n" {
+						break
+					}
+				}
+				c.Write([]byte("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n"))
+			}()
+		}
+	}()
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+// TestAppProxyTestKeepsSavedScheme: a mixed port saved as http stays http when tested, with no scheme mismatch note.
+func TestAppProxyTestKeepsSavedScheme(t *testing.T) {
+	m, _ := opsTestManager(t)
+	ctx := context.Background()
+	i := 3
+	_, err := m.Create(ctx, CreateRequest{filesOnly: true, Index: &i})
+	opsSkipIfNotImplemented(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := startMixedProxy(t)
+	server := fmt.Sprintf("http://127.0.0.1:%d", port)
+	r, err := m.SetAppProxy(ctx, i, appproxy.Change{Server: &server})
+	if err != nil || r.Server != fmt.Sprintf("http://10.0.2.2:%d", port) {
+		t.Fatalf("save: %+v %v", r, err)
+	}
+	tr, err := m.TestAppProxy(ctx, i)
+	if err != nil || tr.Kind != "http" || tr.UDPError != "" {
+		t.Fatalf("test: %+v %v", tr, err)
+	}
+	if strings.Contains(tr.UDPError, "那个端口说的是") {
+		t.Fatalf("scheme mismatch note: %q", tr.UDPError)
 	}
 }
 

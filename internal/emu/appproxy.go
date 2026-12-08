@@ -323,7 +323,7 @@ func (m *Manager) TestAppProxy(ctx context.Context, i int) (*AppProxyTestResult,
 	cfg := s.GuestConfig()
 	resolver, _ := cfg.Resolver()
 	res := &AppProxyTestResult{Index: i, Server: s.Server, HostAddr: hostAddr(srv.Addr).String(), Notes: []string{}}
-	if res.ProbeResult, err = appproxy.Probe(ctx, appproxy.Server{Addr: hostAddr(srv.Addr)}, true, resolver); err != nil {
+	if res.ProbeResult, err = appproxy.Probe(ctx, appproxy.Server{Scheme: srv.Scheme, Addr: hostAddr(srv.Addr)}, true, resolver); err != nil {
 		return nil, errs.New(errs.ProxyUnavailable, err.Error())
 	}
 	if res.Kind != srv.Scheme {
