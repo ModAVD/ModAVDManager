@@ -431,6 +431,7 @@ type gracefulFake struct {
 	svcTimeouts      []time.Duration // the limit each of them got
 	waits            []time.Duration // every waitExit
 	sleepShortWaits  bool            // a waitExit of up to a second really takes its time (the pause between commands)
+	burnFirstWait    time.Duration   // the first waitExit (the pause) takes this long, whatever it was asked for
 }
 
 // nextAnswer takes the first answer of seq, leaving the last one in place.
@@ -477,6 +478,9 @@ func (f *gracefulFake) steps() gracefulSteps {
 			f.calls = append(f.calls, "wait")
 			f.waitFor = d
 			f.waits = append(f.waits, d)
+			if len(f.waits) == 1 && f.burnFirstWait > 0 {
+				time.Sleep(f.burnFirstWait)
+			}
 			if f.sleepShortWaits && d <= time.Second {
 				time.Sleep(d)
 			}
@@ -660,6 +664,11 @@ func TestGracefulShutdownResend(t *testing.T) {
 			for _, w := range f.waits {
 				waited += w
 			}
+			for n, timeout := range f.svcTimeouts {
+				if timeout <= 0 { // adb.Client reads that as its 20 s default
+					t.Errorf("command %d got a limit of %v", n+1, timeout)
+				}
+			}
 			if len(f.svcTimeouts) > 1 && f.svcTimeouts[1] > c.window-gap {
 				t.Errorf("second command got %v of a %v window after one pause of %v", f.svcTimeouts[1], c.window, gap)
 			}
@@ -671,6 +680,45 @@ func TestGracefulShutdownResend(t *testing.T) {
 			}
 			if c.sends > 1 && c.why != "" && !strings.Contains(why, fmt.Sprintf("关机命令一共发了 %d 次", c.sends)) {
 				t.Errorf("why %q does not say it was sent %d times", why, c.sends)
+			}
+		})
+	}
+}
+
+// A pause that takes longer than it was given must not end in a command with nothing left of the window: adb.Client
+// takes a limit of 0 or less for its 20 s default, which would eat the time of the sync and the console kill after it.
+// Woken with less than shutdownResendMinLeft left, or already past the deadline, with qemu still there: no second
+// command, no adb call at all, straight to "did not exit within the window". The fake pause burns the time for real.
+func TestGracefulShutdownResendNeedsRoom(t *testing.T) {
+	const gap = 100 * time.Millisecond
+	normal := probeOut("", "")
+	killed := adb.Result{Code: 137}
+	cases := []struct {
+		name   string
+		window time.Duration
+		burn   time.Duration // what the pause takes
+		sends  int
+		why    string
+	}{
+		{"woken with less than the minimum left", time.Second, 950 * time.Millisecond, 1, "1 秒内没有自己退出"},
+		{"woken past the deadline", time.Second, 1200 * time.Millisecond, 1, "1 秒内没有自己退出"},
+		{"enough left: the second command goes out", 5 * time.Second, gap, 3, "关机命令自己返回了"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			setResend(t, 2, gap)
+			old := shutdownResendMinLeft
+			shutdownResendMinLeft = 200 * time.Millisecond
+			t.Cleanup(func() { shutdownResendMinLeft = old })
+			f := gracefulFake{svc: killed, probe: normal, alive: []bool{true}, burnFirstWait: c.burn}
+			why := gracefulShutdown(logx.Nop(), 3, c.window, f.steps())
+			if f.sends != c.sends || !strings.HasPrefix(why, c.why) {
+				t.Errorf("%d commands (%s), why = %q; want %d, %q", f.sends, strings.Join(f.calls, ","), why, c.sends, c.why)
+			}
+			for n, timeout := range f.svcTimeouts {
+				if timeout <= 0 {
+					t.Errorf("command %d got a limit of %v", n+1, timeout)
+				}
 			}
 		})
 	}

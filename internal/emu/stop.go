@@ -106,6 +106,8 @@ var (
 	// window, so no limit moves.
 	shutdownResends   = 2
 	shutdownResendGap = 3 * time.Second
+	// shutdownResendMinLeft is the least that must be left of the window for a resend to go out after the pause.
+	shutdownResendMinLeft = time.Second
 )
 
 // stopOpsOf builds the side effects of a stop on qemu p (Manager.stopOpsFor); a variable so a test can drive Stop
@@ -417,6 +419,12 @@ func gracefulShutdown(log *logx.Logger, i int, window time.Duration, s gracefulS
 			shutdownResendGap.Seconds())
 		s.waitExit(shutdownResendGap)
 		if !s.alive() {
+			break
+		}
+		// The pause may have taken longer than it was given. adb.Client takes a limit of 0 or less for "use the default"
+		// (20 s), so a command sent with nothing left of the window would eat the time of the sync and the console kill
+		// after it: only a window that still has room for the command and the look at the guest gets another one.
+		if window-time.Since(started) < shutdownResendMinLeft {
 			break
 		}
 	}
