@@ -23,24 +23,15 @@ type ProbeResult struct {
 
 const probeTimeout = 3 * time.Second
 
-// Probe asks what speaks at addr, as the host reaches it (127.0.0.1:7890 for the guest's 10.0.2.2:7890): a SOCKS5
-// greeting first, then an HTTP CONNECT to a closed local port (an HTTP proxy answers it with an error, without going
-// anywhere). Mixed ports (Clash and its kin) speak both and come out as SOCKS5. withUDP also opens a UDP association
-// and sends one DNS query through it to resolver.
-func Probe(ctx context.Context, addr netip.AddrPort, withUDP bool, resolver netip.AddrPort) (ProbeResult, error) {
-	var r ProbeResult
-	socks, err := probeSOCKS(ctx, addr)
-	switch {
-	case err != nil && !errors.Is(err, errNotSOCKS5):
-		return r, err
-	case socks:
-		r.Kind = "socks5"
-	default:
-		if err := probeHTTP(ctx, addr); err != nil {
-			return r, fmt.Errorf("%s 上的程序既不说 SOCKS5，也不说 HTTP 代理（%v）", addr, err)
-		}
-		r.Kind = "http"
+// Probe detects the protocol at the host-side address. It tries HTTP first when
+// Scheme is "http". Automatic detection prefers SOCKS5 on mixed ports.
+// withUDP also tries a DNS query through a SOCKS5 association.
+func Probe(ctx context.Context, server Server, withUDP bool, resolver netip.AddrPort) (ProbeResult, error) {
+	kind, err := probeKind(ctx, server)
+	if err != nil {
+		return ProbeResult{}, err
 	}
+	r := ProbeResult{Kind: kind}
 	if !withUDP {
 		return r, nil
 	}
@@ -48,8 +39,33 @@ func Probe(ctx context.Context, addr netip.AddrPort, withUDP bool, resolver neti
 		r.UDP = "unsupported"
 		return r, nil
 	}
-	r.UDP, r.UDPError = probeUDP(ctx, addr, resolver)
+	r.UDP, r.UDPError = probeUDP(ctx, server.Addr, resolver)
 	return r, nil
+}
+
+func probeKind(ctx context.Context, server Server) (string, error) {
+	httpFirst := server.Scheme == "http"
+	var httpErr error
+	if httpFirst {
+		httpErr = probeHTTP(ctx, server.Addr)
+		if httpErr == nil {
+			return "http", nil
+		}
+	}
+	socks, err := probeSOCKS(ctx, server.Addr)
+	if err != nil && !errors.Is(err, errNotSOCKS5) {
+		return "", err
+	}
+	if socks {
+		return "socks5", nil
+	}
+	if !httpFirst {
+		httpErr = probeHTTP(ctx, server.Addr)
+	}
+	if httpErr != nil {
+		return "", fmt.Errorf("%s 上的程序既不说 SOCKS5，也不说 HTTP 代理（%v）", server.Addr, httpErr)
+	}
+	return "http", nil
 }
 
 func probeConn(ctx context.Context, addr netip.AddrPort) (net.Conn, error) {

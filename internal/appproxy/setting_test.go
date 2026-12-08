@@ -83,17 +83,17 @@ func TestProbe(t *testing.T) {
 		{testproxy.ModeHTTP, "http", "unsupported"},
 	} {
 		p := startProxy(t, c.mode, "", "", func(netip.AddrPort) netip.AddrPort { return resolverAddr })
-		r, err := Probe(context.Background(), p.Addr(), true, netip.MustParseAddrPort("1.1.1.1:53"))
+		r, err := Probe(context.Background(), Server{Addr: p.Addr()}, true, netip.MustParseAddrPort("1.1.1.1:53"))
 		if err != nil || r.Kind != c.kind || r.UDP != c.udp {
 			t.Errorf("%s: %+v %v", c.mode, r, err)
 		}
 	}
-	if _, err := Probe(context.Background(), deadServer(t).Addr, false, netip.AddrPort{}); err == nil ||
+	if _, err := Probe(context.Background(), deadServer(t), false, netip.AddrPort{}); err == nil ||
 		!strings.Contains(err.Error(), "连不上") {
 		t.Errorf("nobody there: %v", err)
 	}
 	s := oneShot(t, "SSH-2.0-x\r\n")
-	if _, err := Probe(context.Background(), s.Addr, false, netip.AddrPort{}); err == nil {
+	if _, err := Probe(context.Background(), s, false, netip.AddrPort{}); err == nil {
 		t.Error("not a proxy taken for one")
 	}
 }

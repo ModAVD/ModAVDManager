@@ -3,11 +3,16 @@
 package emu
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"modavd/internal/appproxy"
@@ -171,6 +176,71 @@ func TestAppProxySetting(t *testing.T) {
 	}
 }
 
+// startMixedProxy listens on a loopback port that answers both a SOCKS5 greeting and an HTTP CONNECT.
+func startMixedProxy(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				br := bufio.NewReader(c)
+				if b, err := br.Peek(1); err == nil && b[0] == 5 {
+					var g [3]byte
+					if _, err := io.ReadFull(br, g[:]); err == nil {
+						c.Write([]byte{5, 0})
+					}
+					return
+				}
+				for {
+					line, err := br.ReadString('\n')
+					if err != nil {
+						return
+					}
+					if line == "\r\n" {
+						break
+					}
+				}
+				c.Write([]byte("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n"))
+			}()
+		}
+	}()
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+// TestAppProxyTestKeepsSavedScheme: a mixed port saved as http stays http when tested, with no scheme mismatch note.
+func TestAppProxyTestKeepsSavedScheme(t *testing.T) {
+	m, _ := opsTestManager(t)
+	ctx := context.Background()
+	i := 3
+	_, err := m.Create(ctx, CreateRequest{filesOnly: true, Index: &i})
+	opsSkipIfNotImplemented(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := startMixedProxy(t)
+	server := fmt.Sprintf("http://127.0.0.1:%d", port)
+	r, err := m.SetAppProxy(ctx, i, appproxy.Change{Server: &server})
+	if err != nil || r.Server != fmt.Sprintf("http://10.0.2.2:%d", port) {
+		t.Fatalf("save: %+v %v", r, err)
+	}
+	tr, err := m.TestAppProxy(ctx, i)
+	if err != nil || tr.Kind != "http" || tr.UDPError != "" {
+		t.Fatalf("test: %+v %v", tr, err)
+	}
+	if strings.Contains(tr.UDPError, "那个端口说的是") {
+		t.Fatalf("scheme mismatch note: %q", tr.UDPError)
+	}
+}
+
 // TestProbeAppProxy: the manager's 检测. No UDP proxy here (a real one would send the DNS query out).
 func TestProbeAppProxy(t *testing.T) {
 	ctx := context.Background()
@@ -190,10 +260,33 @@ func TestProbeAppProxy(t *testing.T) {
 		!strings.Contains(r.Notes[1], "改成了 http://10.0.2.2:"+port(httpP)) {
 		t.Fatalf("other kind: %+v %v", r, err)
 	}
-	// the guest's own address: probed on the host's loopback, kept as it is
-	r, err = ProbeAppProxy(ctx, "http://10.0.2.2:"+port(httpP), false)
-	if err != nil || r.Server != "http://10.0.2.2:"+port(httpP) || r.HostAddr != "127.0.0.1:"+port(httpP) || len(r.Notes) != 0 {
+	// The guest's HTTP address goes straight to HTTP on the host's loopback.
+	var connections atomic.Int32
+	httpFirst := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect {
+			t.Errorf("expected CONNECT, got %s", r.Method)
+		}
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	httpFirst.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			connections.Add(1)
+		}
+	}
+	httpFirst.Start()
+	t.Cleanup(httpFirst.Close)
+	hostAddress := httpFirst.Listener.Addr().String()
+	guestServer := fmt.Sprintf("http://10.0.2.2:%d", httpFirst.Listener.Addr().(*net.TCPAddr).Port)
+	r, err = ProbeAppProxy(ctx, guestServer, true)
+	if err != nil || r.Server != guestServer || r.HostAddr != hostAddress || r.UDP != "unsupported" || len(r.Notes) != 0 {
 		t.Fatalf("guest address: %+v %v", r, err)
+	}
+	if got := connections.Load(); got != 1 {
+		t.Errorf("explicit HTTP opened %d connections, want only the HTTP probe", got)
+	}
+	r, err = ProbeAppProxy(ctx, "http://10.0.2.2:"+port(socks), false)
+	if err != nil || r.Kind != "socks5" || len(r.Notes) != 1 || !strings.Contains(r.Notes[0], "改成了 socks5://") {
+		t.Fatalf("explicit HTTP with a SOCKS5 port: %+v %v", r, err)
 	}
 	for in, code := range map[string]string{
 		"":                                       errs.Usage,
