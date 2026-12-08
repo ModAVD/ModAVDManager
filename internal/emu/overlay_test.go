@@ -14,8 +14,10 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"modavd/internal/bootscreen"
 	"modavd/internal/host"
@@ -1482,8 +1484,32 @@ func (f *overlayFixture) windowsEnabled() (bool, bool) {
 func (f *overlayFixture) covered() bool {
 	g := win.GeometryOf(f.emu.Main)
 	x, y := (g.Client.Left+g.Client.Right)/2, (g.Client.Top+g.Client.Bottom)/2
-	top := win.WindowFromPoint(x, y)
-	return top != 0 && top != f.emu.Main
+	top := topAt(x, y)
+	return top != 0 && top != f.emu.Main && top != f.emu.Sub
+}
+
+var (
+	procChildWindowFromPointEx = syscall.NewLazyDLL("user32.dll").NewProc("ChildWindowFromPointEx")
+	procScreenToClient         = syscall.NewLazyDLL("user32.dll").NewProc("ScreenToClient")
+)
+
+// topAt is the window on top at screen point (x, y) as it shows: the top-level window there (WindowFromPoint), then down
+// through its child windows that are visible, enabled and not transparent to the mouse. The cover of an emulator window is
+// a child window of it, and WindowFromPoint does not look into the children of a disabled window (the overlay disables
+// the emulator windows of a QEMU that does not block the guest input itself).
+func topAt(x, y int32) uintptr {
+	w := win.WindowFromPoint(x, y)
+	for w != 0 {
+		pt := [2]int32{x, y}
+		procScreenToClient.Call(w, uintptr(unsafe.Pointer(&pt[0])))
+		// CWP_SKIPINVISIBLE | CWP_SKIPDISABLED | CWP_SKIPTRANSPARENT; POINT is passed by value as one 64-bit argument
+		c, _, _ := procChildWindowFromPointEx.Call(w, uintptr(uint64(uint32(pt[0]))|uint64(uint32(pt[1]))<<32), 0x1|0x2|0x4)
+		if c == 0 || c == w {
+			return w
+		}
+		w = c
+	}
+	return 0
 }
 
 func (f *overlayFixture) wait(what string, d time.Duration) int {
@@ -1512,10 +1538,10 @@ func TestOverlayRunCoversUntilTheInstanceIsOnline(t *testing.T) {
 	// the cover is over the picture area (the client area), not the title bar around it
 	g := win.GeometryOf(f.emu.Main)
 	cx, cy := (g.Client.Left+g.Client.Right)/2, (g.Client.Top+g.Client.Bottom)/2
-	if cover := win.WindowFromPoint(cx, cy); win.GeometryOf(cover).Frame != g.Client {
+	if cover := topAt(cx, cy); win.GeometryOf(cover).Frame != g.Client {
 		t.Errorf("cover at %+v, want the client area %+v", win.GeometryOf(cover).Frame, g.Client)
 	}
-	if top := win.WindowFromPoint(cx, g.Frame.Top+4); top != f.emu.Main {
+	if top := topAt(cx, g.Frame.Top+4); top != f.emu.Main {
 		t.Errorf("the title bar is covered (top window %#x)", top)
 	}
 	k, ok := f.m.readOverlayMark(f.i)
@@ -1528,7 +1554,7 @@ func TestOverlayRunCoversUntilTheInstanceIsOnline(t *testing.T) {
 		}
 	}
 	tg := win.GeometryOf(f.emu.Tool)
-	if top := win.WindowFromPoint((tg.Frame.Left+tg.Frame.Right)/2, (tg.Frame.Top+tg.Frame.Bottom)/2); top == f.emu.Tool || top == 0 {
+	if top := topAt((tg.Frame.Left+tg.Frame.Right)/2, (tg.Frame.Top+tg.Frame.Bottom)/2); top == f.emu.Tool || top == 0 {
 		t.Error("the toolbar is not covered")
 	}
 
@@ -1598,7 +1624,7 @@ func TestOverlayRunHoldsItsPlaceBetweenBridgeBoots(t *testing.T) {
 	f.emu.Hide()
 	current.Store(nil)
 	f.waitFor("stand-alone cover at the original frame", 5*time.Second, func() bool {
-		h := win.WindowFromPoint((frame.Left+frame.Right)/2, (frame.Top+frame.Bottom)/2)
+		h := topAt((frame.Left+frame.Right)/2, (frame.Top+frame.Bottom)/2)
 		return h != 0 && h != f.emu.Main && win.GeometryOf(h).Frame == frame
 	})
 	if f.ended.Load() {
@@ -1717,7 +1743,7 @@ func TestOverlayRunCapPutsTheWindowsBackAndKeepsANote(t *testing.T) {
 	f.start()
 	f.waitFor("the windows disabled", 10*time.Second, func() bool { a, b := f.windowsEnabled(); return !a && !b })
 	gm := win.GeometryOf(f.emu.Main)
-	cover := win.WindowFromPoint((gm.Client.Left+gm.Client.Right)/2, (gm.Client.Top+gm.Client.Bottom)/2)
+	cover := topAt((gm.Client.Left+gm.Client.Right)/2, (gm.Client.Top+gm.Client.Bottom)/2)
 	coverVisible := func() bool { return cover != 0 && cover != f.emu.Main && win.GeometryOf(cover).Visible }
 	at := time.Now()
 	f.record(func(r *readyRecord) { r.DeadlineMS = readyClockMS() - 1; r.Step = "ime" })
@@ -1729,7 +1755,7 @@ func TestOverlayRunCapPutsTheWindowsBackAndKeepsANote(t *testing.T) {
 	// emulator window again (the cover is a layer that only shows)
 	g := win.GeometryOf(f.emu.Main)
 	cx, cy := (g.Client.Left+g.Client.Right)/2, (g.Client.Top+g.Client.Bottom)/2
-	if top := win.WindowFromPoint(cx, cy); top != f.emu.Main {
+	if top := topAt(cx, cy); top != f.emu.Main {
 		t.Errorf("after the cap the mouse still lands on %#x, not on the emulator window %#x", top, f.emu.Main)
 	}
 	if !coverVisible() {
@@ -2301,7 +2327,7 @@ func TestOverlayPreview(t *testing.T) {
 			f.start()
 			f.waitFor("covered", 10*time.Second, func() bool { return f.covered() })
 			time.Sleep(700 * time.Millisecond)
-			cover := win.WindowFromPoint(int32(wintest.X+size[0]/2), int32(wintest.Y+size[1]/2+30))
+			cover := topAt(int32(wintest.X+size[0]/2), int32(wintest.Y+size[1]/2+30))
 			img, ok := win.CapturePixels(cover, false)
 			if !ok {
 				t.Fatalf("cannot read the cover back")

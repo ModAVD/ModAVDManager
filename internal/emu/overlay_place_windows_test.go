@@ -255,7 +255,7 @@ func placeRestart(t *testing.T, old [4]int, minimize bool, first [4]int) (*overl
 	f.waitFor("first window covered", 5*time.Second, f.covered)
 	if minimize {
 		g := win.GeometryOf(f.emu.Main)
-		cover := win.WindowFromPoint((g.Client.Left+g.Client.Right)/2, (g.Client.Top+g.Client.Bottom)/2)
+		cover := topAt((g.Client.Left+g.Client.Right)/2, (g.Client.Top+g.Client.Bottom)/2)
 		f.emu.Minimize()
 		f.waitFor("minimized", 10*time.Second, func() bool { return win.GeometryOf(f.emu.Main).Minimized })
 		// The overlay has looked at the minimized window once it has hidden the cover (the same look forgets the old

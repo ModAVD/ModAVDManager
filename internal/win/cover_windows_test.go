@@ -139,13 +139,20 @@ func TestCoverIsOnTopAndTheEmulatorWindowsTakeNoInput(t *testing.T) {
 	if got := WindowFromPoint(mx, mainG.Frame.Top+5); got != f.Main {
 		t.Errorf("top window on the title bar: %#x, want the emulator window %#x", got, f.Main)
 	}
-	// the cover has no owner (an owner would tie its input queue to the emulator window's thread) and sits right above
-	// the emulator window
-	if owner := windowOwner(mainCover); owner != 0 {
-		t.Errorf("owner of the cover %#x, want none", owner)
+	// each cover is a layered child window of its emulator window, on top of the emulator's own child windows (the picture)
+	for _, c := range []struct{ cover, window uintptr }{{mainCover, f.Main}, {toolCover, f.Tool}} {
+		if p := parentOf(c.cover); p != c.window {
+			t.Errorf("parent of the cover %#x is %#x, want the emulator window %#x", c.cover, p, c.window)
+		}
+		if above := windowAt(c.cover, gwHwndPrev); above != 0 {
+			t.Errorf("a child window %#x is above the cover %#x", above, c.cover)
+		}
+		if exStyleOf(c.cover)&wsExLayered == 0 {
+			t.Errorf("the cover %#x is not layered (gfxstream's picture would show over it)", c.cover)
+		}
 	}
-	if next := windowAt(mainCover, gwHwndNext); next != f.Main {
-		t.Errorf("the window right below the cover is %#x, want the emulator window %#x", next, f.Main)
+	if !above(mainCover, f.Sub) {
+		t.Error("the picture's child window is above the cover")
 	}
 	if fg := foregroundWindow(); fg == mainCover || fg == toolCover || (fg == f.Main && before != f.Main) {
 		t.Errorf("a cover or an emulator window took the foreground (%#x, was %#x)", fg, before)
@@ -166,7 +173,15 @@ func TestCoverIsOnTopAndTheEmulatorWindowsTakeNoInput(t *testing.T) {
 	}
 }
 
-func windowOwner(hwnd uintptr) uintptr { return windowAt(hwnd, gwOwner) }
+func parentOf(hwnd uintptr) uintptr {
+	r, _, _ := moduser32.NewProc("GetAncestor").Call(hwnd, 1) // GA_PARENT
+	return r
+}
+
+func desktopWindow() uintptr {
+	r, _, _ := moduser32.NewProc("GetDesktopWindow").Call()
+	return r
+}
 
 func windowAt(hwnd, rel uintptr) uintptr {
 	r, _, _ := procGetWindow.Call(hwnd, rel)
@@ -361,25 +376,24 @@ func TestHelperWindowIsNeverTouched(t *testing.T) {
 
 var procSendMessageW = moduser32.NewProc("SendMessageW")
 
-// A cover stays right above its emulator window: when the window is raised over it (the user clicks the emulator window
-// in the taskbar), the next look puts the cover back above it (SetWindowPos on the cover only).
-func TestCoverStaysAboveItsWindowWhenRaised(t *testing.T) {
+// A child window the emulator makes after the cover (gfxstream makes its picture's window again) comes on top of the
+// emulator window's children; the next look puts the cover back above it (SetWindowPos on the cover only).
+func TestCoverStaysAboveANewChildWindowOfTheEmulator(t *testing.T) {
 	f := startFakeEmulator(t)
 	h := startOverlay(t, OverlayOptions{TickEvery: 50 * time.Millisecond, Paint: func(c *Canvas, main bool) { c.Fill(0x2A1B14) },
 		Tick: func(o *Overlay) { o.Sync(specsFor(f)) }, Wake: func(o *Overlay) { o.Sync(specsFor(f)) }})
 	var mainCover uintptr
 	h.on(func(o *Overlay) { o.Watch(f.PID); o.Sync(specsFor(f)); mainCover = o.CoverOf(f.Main) })
-	procSetWindowPos.Call(f.Main, 0, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate) // HWND_TOP: over the cover
+	var sub uintptr
+	if _, err := fmt.Sscanf(f.Do(t, "sub"), "SUB %d", &sub); err != nil || sub == 0 {
+		t.Fatalf("the stand-in made no child window: %v", err)
+	}
 	deadline := time.Now().Add(5 * time.Second)
-	for windowAt(mainCover, gwHwndNext) != f.Main && time.Now().Before(deadline) {
+	for !above(mainCover, sub) && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
-	if next := windowAt(mainCover, gwHwndNext); next != f.Main {
-		t.Fatalf("the cover is not back right above the emulator window (below it: %#x)", next)
-	}
-	x, y := center(GeometryOf(f.Main).Client)
-	if WindowFromPoint(x, y) != mainCover {
-		t.Error("the middle of the picture area is not covered after the window was raised")
+	if !above(mainCover, sub) || windowAt(mainCover, gwHwndPrev) != 0 {
+		t.Fatalf("the cover is not back on top of the emulator window's children (above it: %#x)", windowAt(mainCover, gwHwndPrev))
 	}
 }
 
@@ -437,11 +451,11 @@ func TestAlphaFadesTheCoversThatOnlyShow(t *testing.T) {
 	h.on(func(o *Overlay) {
 		o.Watch(f.PID)
 		o.Sync(specsFor(f))
-		o.SetAlpha(90) // not passing through yet: nothing is layered, nothing changes
+		o.SetAlpha(90) // not passing through yet: the cover stays opaque
 		mainCover = o.CoverOf(f.Main)
 	})
-	if _, ok := getAlpha(mainCover); ok {
-		t.Error("a cover that takes the mouse is a layered window")
+	if a, ok := getAlpha(mainCover); !ok || a != 255 {
+		t.Errorf("a cover that takes the mouse: alpha %d (layered %v), want an opaque layered child window", a, ok)
 	}
 	h.on(func(o *Overlay) { o.SetPassThrough(true); o.SetAlpha(100) })
 	if a, ok := getAlpha(mainCover); !ok || a != 100 {
@@ -454,6 +468,11 @@ func TestAlphaFadesTheCoversThatOnlyShow(t *testing.T) {
 	h.on(func(o *Overlay) { o.Sync(nil); o.Sync(specsFor(f)); mainCover = o.CoverOf(f.Main) })
 	if a, ok := getAlpha(mainCover); !ok || a != 0 {
 		t.Errorf("a cover made later: alpha %d (layered %v), want 0", a, ok)
+	}
+	// taking the mouse again, a child cover is opaque again and still layered
+	h.on(func(o *Overlay) { o.SetPassThrough(false) })
+	if a, ok := getAlpha(mainCover); !ok || a != 255 {
+		t.Errorf("after pass-through was turned off: alpha %d (layered %v), want 255", a, ok)
 	}
 }
 
@@ -479,11 +498,22 @@ func TestQuitSurvivesALostMessage(t *testing.T) {
 func TestCloseAndEndSessionAskTheOverlayToEnd(t *testing.T) {
 	for _, c := range []struct {
 		name string
-		send func(cover uintptr)
+		send func(t *testing.T, cover uintptr)
 		why  string
 	}{
-		{"close", func(cover uintptr) { moduser32.NewProc("PostMessageW").Call(cover, wmClose, 0, 0) }, "close"},
-		{"end of the session", func(cover uintptr) { procSendMessageW.Call(cover, wmEndSession, 1, 0) }, "endsession"},
+		{"close", func(_ *testing.T, cover uintptr) { moduser32.NewProc("PostMessageW").Call(cover, wmClose, 0, 0) }, "close"},
+		{"end of the session", func(_ *testing.T, cover uintptr) { procSendMessageW.Call(cover, wmEndSession, 1, 0) }, "endsession"},
+		// the covers are child windows, which Windows does not tell of the end: the control window, a top-level one, hears it
+		{"end of the session at the control window", func(t *testing.T, _ uintptr) {
+			ctl := overlayCur.Load().ctl
+			if p := parentOf(ctl); p != desktopWindow() {
+				t.Errorf("the control window's parent is %#x, want the desktop %#x (a top-level window)", p, desktopWindow())
+			}
+			if r, _, _ := procSendMessageW.Call(ctl, wmQueryEndSession, 0, 0); r != 1 {
+				t.Errorf("WM_QUERYENDSESSION at the control window answered %d, want 1", r)
+			}
+			procSendMessageW.Call(ctl, wmEndSession, 1, 0)
+		}, "endsession"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := startFakeEmulator(t)
@@ -496,7 +526,7 @@ func TestCloseAndEndSessionAskTheOverlayToEnd(t *testing.T) {
 			if r, _, _ := procSendMessageW.Call(cover, wmQueryEndSession, 0, 0); r != 1 {
 				t.Errorf("WM_QUERYENDSESSION answered %d, want 1", r)
 			}
-			c.send(cover)
+			c.send(t, cover)
 			select {
 			case why := <-closed:
 				if why != c.why {
@@ -593,8 +623,8 @@ func above(a, b uintptr) bool {
 	return false
 }
 
-// A third party's always-on-top window over the emulator window stays over the cover: the cover is not topmost, never
-// lands above that window, and is back right above the emulator window when that is raised.
+// A third party's always-on-top window over the emulator window stays over the cover: the cover is a child window of the
+// emulator window, so it is in that window's place in the z-order and nothing has to keep it there, raised or not.
 func TestCoverNeverGoesOverAThirdPartyTopmostWindow(t *testing.T) {
 	f := startFakeEmulator(t)
 	g := GeometryOf(f.Main)
@@ -606,14 +636,11 @@ func TestCoverNeverGoesOverAThirdPartyTopmostWindow(t *testing.T) {
 	h.on(func(o *Overlay) { o.Watch(f.PID); o.Sync(specsFor(f)); cover = o.CoverOf(f.Main) })
 	check := func(when string) {
 		t.Helper()
-		if exStyleOf(cover)&wsExTopmost != 0 {
-			t.Errorf("%s: the cover is topmost", when)
+		if parentOf(cover) != f.Main {
+			t.Errorf("%s: the cover is not a child window of the emulator window", when)
 		}
 		if WindowFromPoint(cx, cy) != top {
 			t.Errorf("%s: the third party's topmost window is not on top at its place (%#x)", when, WindowFromPoint(cx, cy))
-		}
-		if !above(top, cover) {
-			t.Errorf("%s: the topmost window is not above the cover", when)
 		}
 		if WindowFromPoint(cx+60, cy+60) != cover {
 			t.Errorf("%s: the rest of the picture area is not covered", when)
@@ -621,80 +648,35 @@ func TestCoverNeverGoesOverAThirdPartyTopmostWindow(t *testing.T) {
 	}
 	check("at the start")
 	procSetWindowPos.Call(f.Main, 0, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate) // the emulator window is raised
-	deadline := time.Now().Add(5 * time.Second)
-	for windowAt(cover, gwHwndNext) != f.Main && time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
-	}
-	if windowAt(cover, gwHwndNext) != f.Main {
-		t.Fatal("the cover is not back above the raised emulator window")
-	}
-	check("after the emulator window was raised")
+	check("right after the emulator window was raised")
 }
 
-// An always-on-top emulator window gets an always-on-top cover right above it; when it is no longer on top the cover is not
-// either. (The stand-in's side toolbar is the window that can be put on top from here: the stand-in's main window does not
-// take that from another process.)
-func TestCoverFollowsTheTopmostStateOfTheEmulatorWindow(t *testing.T) {
-	f := startFakeEmulator(t)
-	h := startOverlay(t, OverlayOptions{TickEvery: 50 * time.Millisecond, Paint: func(c *Canvas, main bool) { c.Fill(0x2A1B14) },
-		Tick: func(o *Overlay) { o.Sync(specsFor(f)) }, Wake: func(o *Overlay) { o.Sync(specsFor(f)) }})
-	var cover uintptr
-	h.on(func(o *Overlay) { o.Watch(f.PID); o.Sync(specsFor(f)); cover = o.CoverOf(f.Tool) })
-	wait := func(what string, ok func() bool) {
-		t.Helper()
-		deadline := time.Now().Add(5 * time.Second)
-		for !ok() && time.Now().Before(deadline) {
-			time.Sleep(20 * time.Millisecond)
-		}
-		if !ok() {
-			next, prev := windowAt(cover, gwHwndNext), windowAt(f.Tool, gwHwndPrev)
-			t.Fatalf("timed out: %s (cover %#x topmost %v; below it %#x class %q; tool %#x topmost %v; above the tool %#x class %q topmost %v)",
-				what, cover, exStyleOf(cover)&wsExTopmost != 0, next, windowText(procGetClassNameW, next),
-				f.Tool, exStyleOf(f.Tool)&wsExTopmost != 0, prev, windowText(procGetClassNameW, prev), exStyleOf(prev)&wsExTopmost != 0)
-		}
-	}
-	procSetWindowPos.Call(f.Tool, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
-	wait("a topmost cover right above the topmost window", func() bool {
-		return exStyleOf(cover)&wsExTopmost != 0 && windowAt(cover, gwHwndNext) == f.Tool
-	})
-	procSetWindowPos.Call(f.Tool, hwndNoTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
-	wait("a cover that is not topmost, right above the window", func() bool {
-		return exStyleOf(cover)&wsExTopmost == 0 && windowAt(cover, gwHwndNext) == f.Tool
-	})
-}
-
-// Two emulator windows over each other: each cover stays right above its own window, so the window that is above the other
-// keeps its cover above it and the lower one's cover does not come over it.
+// Two emulator windows over each other: each cover goes with its own window, so at the overlap the upper window's cover is
+// on top, at once and whichever window is raised; nothing waits for a look of the overlay.
 func TestCoversOfTwoOverlappingEmulatorsStayWithTheirWindows(t *testing.T) {
 	f1, f2 := startFakeEmulator(t), startFakeEmulator(t)
 	specs := func() []CoverSpec { return append(specsFor(f1), specsFor(f2)...) }
-	h := startOverlay(t, OverlayOptions{TickEvery: 50 * time.Millisecond, Paint: func(c *Canvas, main bool) { c.Fill(0x2A1B14) },
-		Tick: func(o *Overlay) { o.Sync(specs()) }, Wake: func(o *Overlay) { o.Sync(specs()) }})
+	h := startOverlay(t, OverlayOptions{Paint: func(c *Canvas, main bool) { c.Fill(0x2A1B14) }})
 	var c1, c2 uintptr
 	h.on(func(o *Overlay) { o.Sync(specs()); c1, c2 = o.CoverOf(f1.Main), o.CoverOf(f2.Main) })
-	raise := func() { procSetWindowPos.Call(f2.Main, 0, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate) } // f2 over f1
-	raise()
-	deadline := time.Now().Add(5 * time.Second)
-	ok := func() bool {
-		return windowAt(c1, gwHwndNext) == f1.Main && windowAt(c2, gwHwndNext) == f2.Main && above(f2.Main, c1) && above(c2, f2.Main)
+	x, y := center(GeometryOf(f2.Main).Client) // the stand-ins are at the same place
+	root := func(hwnd uintptr) uintptr {
+		r, _, _ := moduser32.NewProc("GetAncestor").Call(hwnd, 2) // GA_ROOT
+		return r
 	}
-	for !ok() && time.Now().Before(deadline) {
-		// f2 over f1 is what the test sets up, not what it checks: when something else on the desktop brought f1 back over
-		// f2 (Windows activating it, say), put f2 over it again. A cover of f1 that goes over f2 does not raise f1, so it is
-		// still caught.
-		if above(f1.Main, f2.Main) {
-			t.Logf("f1 came back over f2: raising f2 again")
-			raise()
+	for _, c := range []struct {
+		window, cover uintptr
+	}{{f2.Main, c2}, {f1.Main, c1}, {f2.Main, c2}} {
+		procSetWindowPos.Call(c.window, 0, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
+		got := WindowFromPoint(x, y)
+		if root(got) != c.window {
+			// something else on the desktop (Windows activating the other one, say) put the other window on top again: what
+			// is checked is that the window on top has its own cover there
+			t.Logf("%#x is not on top after it was raised (on top: %#x)", c.window, root(got))
 		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	if !ok() {
-		t.Fatalf("below c1 %#x (f1 %#x), below c2 %#x (f2 %#x), f2 over c1 %v, c2 over f2 %v", windowAt(c1, gwHwndNext), f1.Main,
-			windowAt(c2, gwHwndNext), f2.Main, above(f2.Main, c1), above(c2, f2.Main))
-	}
-	x, y := center(GeometryOf(f2.Main).Client)
-	if got := WindowFromPoint(x, y); got != c2 {
-		t.Errorf("the top window at the overlap is %#x, want the upper emulator's cover %#x", got, c2)
+		if want := map[uintptr]uintptr{f1.Main: c1, f2.Main: c2}[root(got)]; got != want {
+			t.Errorf("at the overlap: %#x (window %#x), want that window's cover %#x", got, root(got), want)
+		}
 	}
 }
 
@@ -751,5 +733,75 @@ func TestMoveBootWindowAndWorkAreas(t *testing.T) {
 				t.Errorf("work area %v", w)
 			}
 		}
+	}
+}
+
+// The emulator window goes (the emulator closes it, or Qt makes a new native window) and takes its child, the cover, with
+// it. That waits for the overlay's thread to answer, which it does at once; the overlay then knows the cover is gone, and
+// the next look drops it (the window is no longer listed) or makes a new one (it still is), and nothing is done to the old
+// handle.
+func TestCoverGoesWithItsDestroyedWindow(t *testing.T) {
+	f := startFakeEmulator(t)
+	h := startOverlay(t, OverlayOptions{Paint: func(c *Canvas, main bool) { c.Fill(0x2A1B14) }})
+	var cover uintptr
+	h.on(func(o *Overlay) { o.Sync(specsFor(f)); cover = o.CoverOf(f.Main) })
+	if cover == 0 {
+		t.Fatal("no cover")
+	}
+	var ms int
+	if _, err := fmt.Sscanf(f.Do(t, "destroy"), "DESTROYED %d", &ms); err != nil {
+		t.Fatal(err)
+	}
+	if ms > 2000 {
+		t.Errorf("destroying the emulator window took %d ms", ms)
+	}
+	t.Logf("the emulator window and its cover destroyed in %d ms", ms)
+	h.on(func(o *Overlay) {
+		if got := o.CoverOf(f.Main); got != 0 {
+			t.Errorf("the overlay still has the cover %#x of a destroyed window", got)
+		}
+		// still listed (a look made before the window went): no new cover for a window that is gone, nothing else breaks
+		o.Sync([]CoverSpec{{Owner: f.Main, Rect: Rect{0, 0, 640, 400}, Show: true, Main: true}})
+		if got := o.CoverOf(f.Main); got != 0 {
+			t.Errorf("a cover %#x was made for a destroyed window", got)
+		}
+		o.Sync(specsFor(f))
+		if len(o.covers) != 1 || o.CoverOf(f.Tool) == 0 {
+			t.Errorf("covers %v, want the toolbar's only", o.covers)
+		}
+		o.SetPassThrough(true)
+		o.SetAlpha(10)
+		o.Invalidate()
+	})
+	if ok, _, _ := procIsWindow.Call(cover); ok != 0 {
+		t.Errorf("the cover %#x is still a window", cover)
+	}
+}
+
+// An emulator window that does not answer does not hold up the overlay: covers are made, placed, painted, made pass-through,
+// faded and destroyed while the emulator's window thread sleeps.
+func TestOverlayDoesNotWaitForAHungEmulatorWindow(t *testing.T) {
+	f := startFakeEmulator(t)
+	h := startOverlay(t, OverlayOptions{Paint: func(c *Canvas, main bool) { c.Fill(0x2A1B14) }})
+	h.on(func(o *Overlay) { o.Sync(specsFor(f)) })
+	specs := specsFor(f)
+	if got := f.Do(t, "hang 3000"); got != "HANGING" {
+		t.Fatalf("the stand-in said %q", got)
+	}
+	start := time.Now()
+	h.on(func(o *Overlay) {
+		procSetPropW.Call(f.Main, uintptr(unsafe.Pointer(bootContentTop)), 33)
+		o.Sync(specs)
+		o.Invalidate()
+		o.SetPassThrough(true)
+		o.SetAlpha(100)
+		o.Sync(nil)
+		o.Sync(specs)
+		o.SetPassThrough(false)
+	})
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("the overlay waited %v for a hung emulator window", d)
+	} else {
+		t.Logf("the overlay's work took %v while the emulator window did not answer", d)
 	}
 }

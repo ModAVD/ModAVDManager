@@ -36,10 +36,11 @@ type bootInput struct {
 }
 
 // Both processes write only their own HWND. If either process exits, Windows
-// destroys its half of the binding along with its windows.
+// destroys its half of the binding along with its windows; so does the
+// emulator window when it takes its child, the cover, along (c.hwnd is 0 then).
 func (c *cover) requestBootInput(on bool) {
-	if !on {
-		if c.input.requested {
+	if !on || c.hwnd == 0 {
+		if c.input.requested && c.hwnd != 0 {
 			procRemovePropW.Call(c.hwnd, uintptr(unsafe.Pointer(bootCoverTarget)))
 			procPostMessageW.Call(c.owner, bootCoverChanged, c.hwnd, 0)
 		}
