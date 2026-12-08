@@ -5,6 +5,8 @@ package update
 // state write here is flushed before the next rename (AUTO-MAS writes without flushing; both read the same files).
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -298,7 +300,7 @@ func selfExe() string {
 
 // swapIn is AUTO-MAS swap_in: the two renames of sdk\emulator with the root files, each step recorded first.
 // Returns the installed version.
-func (u *Updater) swapIn() (string, error) {
+func (u *Updater) swapIn(ctx context.Context) (string, error) {
 	l := u.l
 	st := l.readState()
 	if err := l.checkStaged(st); err != nil {
@@ -350,8 +352,11 @@ func (u *Updater) swapIn() (string, error) {
 	if err := os.MkdirAll(l.previous(), 0o755); err != nil {
 		return "", u.recoverAfter(err)
 	}
-	if err := rename(l.emulator(), l.previousEmulator()); err != nil {
+	if err := root.RetryRename(ctx, func() error { return rename(l.emulator(), l.previousEmulator()) }); err != nil {
 		l.backToStaged(st)
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return "", errs.Wrap(errs.Canceled, err, "已取消")
+		}
 		return "", swapBlocked("模拟器文件还在被占用（%v），什么都没动。请先关掉所有实例和用到模拟器的程序再装", err)
 	}
 	st.Set("swap", stepVal(stepOldMoved))

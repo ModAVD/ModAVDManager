@@ -625,7 +625,7 @@ func (u *Updater) install(ctx context.Context, handoff bool) (*Status, error) {
 		return u.finish(st), errs.Wrap(errs.Canceled, err, "已取消")
 	}
 	u.step("installing", "正在换上新版")
-	version, err := u.swapIn()
+	version, err := u.swapIn(ctx)
 	out := u.finish(st)
 	if err != nil {
 		if errs.CodeOf(err) == errs.Busy {

@@ -140,6 +140,61 @@ func TestInstallBlocksRawAndSharedSDKStarts(t *testing.T) {
 	}
 }
 
+func TestInstallWaitsForTransientSDKDirectoryUse(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		code string
+	}{
+		{name: "short read"},
+		{name: "long read", code: errs.Busy},
+		{name: "canceled", code: errs.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u, _ := imageUpdate(t)
+			path := filepath.Join(u.l.emulator(), "scan-target.dat")
+			if err := os.WriteFile(path, []byte("old SDK"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.code == errs.Busy {
+				t.Cleanup(root.SetReplaceRetryForTest(150 * time.Millisecond))
+			}
+			scans := 0
+			u.scan = func(bool) ([]processUse, error) {
+				scans++
+				if scans != 2 {
+					return nil, nil
+				}
+				// A pathname-based read blocks the directory rename, even with delete sharing.
+				f, err := root.OpenShared(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { f.Close() })
+				if tc.code == "" {
+					timer := time.AfterFunc(250*time.Millisecond, func() { f.Close() })
+					t.Cleanup(func() { timer.Stop() })
+				} else if tc.code == errs.Canceled {
+					timer := time.AfterFunc(250*time.Millisecond, cancel)
+					t.Cleanup(func() { timer.Stop() })
+				}
+				return nil, nil
+			}
+			st, err := u.Install(ctx)
+			if tc.code == "" {
+				if err != nil || !st.Updated || st.Phase != phaseIdle || scans != 2 {
+					t.Fatalf("install after short SDK read: scans=%d status=%+v err=%v", scans, st, err)
+				}
+				return
+			}
+			if errs.CodeOf(err) != tc.code || st.Updated || st.Phase != phaseStaged || !isFile(path) {
+				t.Fatalf("interrupted swap: status=%+v err=%v", st, err)
+			}
+		})
+	}
+}
+
 func TestImageGatesSurviveDirectorySwapAndRecovery(t *testing.T) {
 	for _, recovering := range []bool{false, true} {
 		t.Run(map[bool]string{false: "install", true: "recover"}[recovering], func(t *testing.T) {
