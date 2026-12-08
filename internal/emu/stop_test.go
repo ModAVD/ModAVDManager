@@ -375,14 +375,21 @@ func TestStopOpsShutdownExitCode(t *testing.T) {
 	ops := m.stopOpsFor(context.Background(), 6, running)
 	const window = 800 * time.Millisecond // four of the five calls wait it out
 
+	// 255: adbd goes away with the shutdown, so the probe fails too, and qemu is waited for to the end of the window
 	t.Setenv(fakeAdbSvcExitEnv, "255")
+	t.Setenv(fakeAdbProbeEnv, "error: closed\n")
+	t.Setenv(fakeAdbProbeExitEnv, "255")
 	began := time.Now()
 	why := ops.graceful(window)
 	if took := time.Since(began); took < window || why != "1 秒内没有自己退出" {
 		t.Errorf("exit 255: %q after %v, want the whole %v", why, took, window)
 	}
 
+	// 0, and the guest answers the probe normally: no shutdown under way; the window (800 ms) has no room for a resend
+	// pause (shutdownResendGap), so the fallback starts at once
 	t.Setenv(fakeAdbSvcExitEnv, "0")
+	t.Setenv(fakeAdbProbeEnv, "req=\nctl=\n"+shutdownProbeEnd+"\n")
+	t.Setenv(fakeAdbProbeExitEnv, "0")
 	began = time.Now()
 	why = ops.graceful(window)
 	if took := time.Since(began); took >= window || !strings.HasPrefix(why, "关机命令自己返回了，客体照常应答、没有关机的迹象，安卓没有开始关机") {
@@ -416,6 +423,25 @@ type gracefulFake struct {
 	calls    []string
 	probeFor time.Duration
 	waitFor  time.Duration
+	// svcSeq / probeSeq: the answers of the successive shutdown commands / probes (the last one repeats); empty: svc /
+	// probe above for all of them.
+	svcSeq, probeSeq []adb.Result
+	exitsAfterSends  int             // > 0: qemu exits during the first waitExit after this many shutdown commands
+	sends            int             // shutdown commands sent
+	svcTimeouts      []time.Duration // the limit each of them got
+	waits            []time.Duration // every waitExit
+	sleepShortWaits  bool            // a waitExit of up to a second really takes its time (the pause between commands)
+}
+
+// nextAnswer takes the first answer of seq, leaving the last one in place.
+func nextAnswer(seq []adb.Result, def adb.Result) (adb.Result, []adb.Result) {
+	if len(seq) == 0 {
+		return def, seq
+	}
+	if len(seq) == 1 {
+		return seq[0], seq
+	}
+	return seq[0], seq[1:]
 }
 
 func (f *gracefulFake) steps() gracefulSteps {
@@ -423,13 +449,19 @@ func (f *gracefulFake) steps() gracefulSteps {
 	return gracefulSteps{
 		shutdown: func(timeout time.Duration) adb.Result {
 			f.calls = append(f.calls, "shutdown")
+			f.sends++
+			f.svcTimeouts = append(f.svcTimeouts, timeout)
 			time.Sleep(f.svcTakes)
-			return f.svc
+			var r adb.Result
+			r, f.svcSeq = nextAnswer(f.svcSeq, f.svc)
+			return r
 		},
 		probe: func(timeout time.Duration) adb.Result {
 			f.calls = append(f.calls, "probe")
 			f.probeFor = timeout
-			return f.probe
+			var r adb.Result
+			r, f.probeSeq = nextAnswer(f.probeSeq, f.probe)
+			return r
 		},
 		alive: func() bool {
 			if gone {
@@ -444,7 +476,11 @@ func (f *gracefulFake) steps() gracefulSteps {
 		waitExit: func(d time.Duration) {
 			f.calls = append(f.calls, "wait")
 			f.waitFor = d
-			if f.exitsAt == "wait" {
+			f.waits = append(f.waits, d)
+			if f.sleepShortWaits && d <= time.Second {
+				time.Sleep(d)
+			}
+			if f.exitsAt == "wait" || (f.exitsAfterSends > 0 && f.sends >= f.exitsAfterSends) {
 				gone = true
 			}
 		},
@@ -461,6 +497,7 @@ func probeOut(req, ctl string) adb.Result {
 // either property has not begun, and that falls back at once.
 func TestGracefulShutdownAfterExitZero(t *testing.T) {
 	const window = 20 * time.Second
+	setResend(t, 0, shutdownResendGap) // the resend has its own test below
 	cases := []struct {
 		name     string
 		f        gracefulFake
@@ -497,11 +534,11 @@ func TestGracefulShutdownAfterExitZero(t *testing.T) {
 			gracefulFake{alive: []bool{false}},
 			"shutdown,wait", "", ""},
 		{"svc 255 (adbd gone), qemu exits",
-			gracefulFake{svc: adb.Result{Code: 255}, alive: []bool{true}, exitsAt: "wait"},
-			"shutdown,wait", "", ""},
+			gracefulFake{svc: adb.Result{Code: 255}, probe: adb.Result{Code: 255, Out: "error: closed"}, alive: []bool{true}, exitsAt: "wait"},
+			"shutdown,probe,wait", "", ""},
 		{"svc failed early, qemu never exits",
-			gracefulFake{svc: adb.Result{Code: 1, Out: "error: device offline"}, alive: []bool{true}},
-			"shutdown,wait", "20 秒内没有自己退出；关机命令返回码 1: error: device offline", ""},
+			gracefulFake{svc: adb.Result{Code: 1, Out: "error: device offline"}, probe: adb.Result{Code: 1, Out: "error: device offline"}, alive: []bool{true}},
+			"shutdown,probe,wait", "20 秒内没有自己退出；关机命令返回码 1: error: device offline", ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -526,6 +563,164 @@ func TestGracefulShutdownAfterExitZero(t *testing.T) {
 				t.Errorf("logs %q do not name %q", info, c.logsSign)
 			}
 		})
+	}
+}
+
+// setResend sets shutdownResends / shutdownResendGap for the test.
+func setResend(t *testing.T, resends int, gap time.Duration) {
+	t.Helper()
+	oldResends, oldGap := shutdownResends, shutdownResendGap
+	shutdownResends, shutdownResendGap = resends, gap
+	t.Cleanup(func() { shutdownResends, shutdownResendGap = oldResends, oldGap })
+}
+
+// ModAVD/ModAVD#320: the shutdown command that was sent while the guardian restarted zygote after the guest's own
+// reboot is killed at once and the guest takes no notice of it; waiting for the whole window ended in sync + kill.
+// Whatever code the command came back with, a guest that answers the probe normally without a shutdown property gets
+// it again after the pause, at most shutdownResends times, all inside the window; one that is shutting down (a
+// property set, or adbd gone) is never sent it again.
+func TestGracefulShutdownResend(t *testing.T) {
+	const window = 5 * time.Second // the pause between commands is 100 ms here, slept for real
+	const gap = 100 * time.Millisecond
+	normal := probeOut("", "")
+	adbdGone := adb.Result{Code: 255, Out: "error: closed"}
+	killed := adb.Result{Code: 137}
+	cases := []struct {
+		name    string
+		f       gracefulFake
+		resends int
+		window  time.Duration
+		calls   string
+		sends   int
+		why     string // "" = shut down; a prefix otherwise
+	}{
+		{name: "killed once, second command takes",
+			f:       gracefulFake{svcSeq: []adb.Result{killed, {Code: 255}}, probeSeq: []adb.Result{normal, adbdGone}, alive: []bool{true}, exitsAfterSends: 2},
+			resends: 2, window: window, calls: "shutdown,probe,wait,shutdown,probe,wait", sends: 2},
+		{name: "killed twice, third command takes",
+			f: gracefulFake{svcSeq: []adb.Result{killed, killed, {Code: 255}}, probeSeq: []adb.Result{normal, normal, adbdGone},
+				alive: []bool{true}, exitsAfterSends: 3},
+			resends: 2, window: window, calls: "shutdown,probe,wait,shutdown,probe,wait,shutdown,probe,wait", sends: 3},
+		{name: "returns 0 without effect, second command takes",
+			f:       gracefulFake{svcSeq: []adb.Result{{}, {Code: 255}}, probeSeq: []adb.Result{normal, adbdGone}, alive: []bool{true}, exitsAfterSends: 2},
+			resends: 2, window: window, calls: "shutdown,probe,wait,shutdown,probe,wait", sends: 2},
+		{name: "never takes notice: limited to the resends, then the fallback at once",
+			f:       gracefulFake{svc: killed, probe: normal, alive: []bool{true}},
+			resends: 2, window: window, calls: "shutdown,probe,wait,shutdown,probe,wait,shutdown,probe", sends: 3,
+			why: "关机命令自己返回了，客体照常应答、没有关机的迹象，安卓没有开始关机"},
+		{name: "one resend allowed",
+			f:       gracefulFake{svc: killed, probe: normal, alive: []bool{true}},
+			resends: 1, window: window, calls: "shutdown,probe,wait,shutdown,probe", sends: 2,
+			why: "关机命令自己返回了，客体照常应答、没有关机的迹象，安卓没有开始关机"},
+		{name: "shutdown under way (property set): not sent again",
+			f:       gracefulFake{svc: killed, probe: probeOut("0userrequested", ""), alive: []bool{true}, exitsAt: "wait"},
+			resends: 2, window: window, calls: "shutdown,probe,wait", sends: 1},
+		{name: "adbd gone after the command: not sent again",
+			f:       gracefulFake{svc: adb.Result{Code: 255}, probe: adbdGone, alive: []bool{true}, exitsAt: "wait"},
+			resends: 2, window: window, calls: "shutdown,probe,wait", sends: 1},
+		{name: "probe cut short: not sent again",
+			f:       gracefulFake{svc: killed, probe: adb.Result{Out: "req="}, alive: []bool{true}, exitsAt: "wait"},
+			resends: 2, window: window, calls: "shutdown,probe,wait", sends: 1},
+		{name: "shutdown under way but qemu never exits: one command, the window is waited out",
+			f:       gracefulFake{svc: adb.Result{Code: 255}, probe: probeOut("", "shutdown,userrequested"), alive: []bool{true}},
+			resends: 2, window: window, calls: "shutdown,probe,wait", sends: 1, why: "5 秒内没有自己退出"},
+		{name: "qemu exits during the pause: no second command",
+			f:       gracefulFake{svc: killed, probe: normal, alive: []bool{true}, exitsAt: "wait"},
+			resends: 2, window: window, calls: "shutdown,probe,wait,wait", sends: 1},
+		{name: "no room for a pause in the window: the fallback at once",
+			f:       gracefulFake{svc: killed, probe: normal, alive: []bool{true}},
+			resends: 2, window: gap, calls: "shutdown,probe", sends: 1,
+			why: "关机命令自己返回了，客体照常应答、没有关机的迹象，安卓没有开始关机"},
+		{name: "resends switched off",
+			f:       gracefulFake{svc: killed, probe: normal, alive: []bool{true}},
+			resends: 0, window: window, calls: "shutdown,probe", sends: 1,
+			why: "关机命令自己返回了，客体照常应答、没有关机的迹象，安卓没有开始关机"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			setResend(t, c.resends, gap)
+			f := c.f
+			f.sleepShortWaits = true
+			began := time.Now()
+			why := gracefulShutdown(logx.Nop(), 3, c.window, f.steps())
+			if took := time.Since(began); took > 2*time.Second { // only the pauses take time
+				t.Errorf("took %v", took)
+			}
+			if got := strings.Join(f.calls, ","); got != c.calls {
+				t.Errorf("calls %s, want %s", got, c.calls)
+			}
+			if f.sends != c.sends {
+				t.Errorf("%d shutdown commands, want %d", f.sends, c.sends)
+			}
+			if (c.why == "") != (why == "") || !strings.HasPrefix(why, c.why) {
+				t.Errorf("why = %q, want %q", why, c.why)
+			}
+			// Nothing leaves the window: every pause and wait together with what the commands were given.
+			var waited time.Duration
+			for _, w := range f.waits {
+				waited += w
+			}
+			if len(f.svcTimeouts) > 1 && f.svcTimeouts[1] > c.window-gap {
+				t.Errorf("second command got %v of a %v window after one pause of %v", f.svcTimeouts[1], c.window, gap)
+			}
+			if waited > c.window {
+				t.Errorf("waited %v in all, window %v", waited, c.window)
+			}
+			if len(f.waits) > 1 && f.waits[0] != gap {
+				t.Errorf("first pause %v, want %v", f.waits[0], gap)
+			}
+			if c.sends > 1 && c.why != "" && !strings.Contains(why, fmt.Sprintf("关机命令一共发了 %d 次", c.sends)) {
+				t.Errorf("why %q does not say it was sent %d times", why, c.sends)
+			}
+		})
+	}
+}
+
+// The real side effects send it again too: a command that the guest killed at once (rc 137, fake adb exit code) is
+// followed by the probe and the same command again, all to the instance on the private server.
+func TestStopOpsShutdownResend(t *testing.T) {
+	r, log := portPlanRoot(t)
+	m := New(r, logx.Nop())
+	six := 6
+	if _, err := m.Create(context.Background(), CreateRequest{filesOnly: true, Index: &six}); err != nil {
+		t.Fatal(err)
+	}
+	running, ok := win.FindProcess(uint32(os.Getpid())) // a qemu that does not exit
+	if !ok {
+		t.Fatal("cannot read our own process")
+	}
+	setResend(t, 2, 50*time.Millisecond)
+	t.Setenv(fakeAdbSvcExitEnv, "137")
+	ops := m.stopOpsFor(context.Background(), 6, running)
+	if err := os.Remove(log); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	began := time.Now()
+	why := ops.graceful(1500 * time.Millisecond)
+	if took := time.Since(began); took > 1400*time.Millisecond || !strings.HasPrefix(why, "关机命令自己返回了") ||
+		!strings.Contains(why, "关机命令一共发了 3 次") {
+		t.Errorf("after %v: %q", took, why)
+	}
+	b, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cmds []string
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var args []string
+		if err := json.Unmarshal([]byte(line), &args); err != nil {
+			t.Fatalf("fake adb log line %q: %v", line, err)
+		}
+		if !strings.Contains(strings.Join(args, " "), "-s emulator-21060 ") || args[0] != "-P" || args[1] != fmt.Sprint(r.AdbServerPort()) {
+			t.Errorf("adb %q: not instance 6 on the private server", args)
+		}
+		if i := slices.Index(args, "shell"); i >= 0 {
+			cmds = append(cmds, strings.Join(args[i+1:], " "))
+		}
+	}
+	if len(cmds) != 6 || cmds[0] != "svc power shutdown" || cmds[2] != "svc power shutdown" || cmds[4] != "svc power shutdown" ||
+		cmds[1] != guestShutdownProbe || cmds[3] != guestShutdownProbe || cmds[5] != guestShutdownProbe {
+		t.Errorf("shell commands %q", cmds)
 	}
 }
 
