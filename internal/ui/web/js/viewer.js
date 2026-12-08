@@ -104,7 +104,8 @@ export function openViewer(i) {
     }
 
     pending = new AbortController();
-    const signal = AbortSignal.any([pending.signal, AbortSignal.timeout(8000)]);
+    const timeout = retry ? Math.max(0, Math.floor(due - performance.now())) : 8000;
+    const signal = AbortSignal.any([pending.signal, AbortSignal.timeout(timeout)]);
     let u;
     let unchanged = false;
     try {
@@ -115,6 +116,7 @@ export function openViewer(i) {
         if (liveFrames) {
           const data = await res.arrayBuffer();
           signal.throwIfAborted();
+          if (retry && performance.now() >= due) return;
           paintFrame(screen, unrotated, res.headers, data);
         } else {
           u = URL.createObjectURL(await res.blob());
@@ -133,7 +135,8 @@ export function openViewer(i) {
       fail = 0;
       setState('live');
     } catch (e) {
-      if (!pending.signal.aborted) {
+      // Only regular polls report errors and back off. A failed retry leaves the current frame alone.
+      if (!retry && !pending.signal.aborted) {
         frameID = '';
         fail++;
         if (e.status === 409) setState('off', OFF, t('开机后这里会显示实时画面'));

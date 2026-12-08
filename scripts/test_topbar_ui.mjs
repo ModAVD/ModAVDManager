@@ -830,6 +830,7 @@ test('the live viewer retries an unchanged frame once at 30 fps and keeps the ne
   };
   const timers = new Map();
   const requests = [];
+  const timeouts = [];
   const callbacks = [];
   const draws = [];
   let nextTimer = 0, dialog, clock = 0;
@@ -860,7 +861,15 @@ test('the live viewer retries an unchanged frame once at 30 fps and keeps the ne
     'bootview.js': { createBootScreen: () => ({ el: h('div'), update: noop }) },
     'panels.js': { openComponents: noop },
   }, {
-    document, AbortController, AbortSignal, performance: { now: () => clock },
+    document, AbortController, performance: { now: () => clock },
+    AbortSignal: {
+      any: signals => AbortSignal.any(signals),
+      timeout: ms => {
+        const controller = new AbortController();
+        timeouts.push({ expires: clock + ms, controller });
+        return controller.signal;
+      },
+    },
     setTimeout: (fn, ms) => { timers.set(++nextTimer, { fn, ms }); return nextTimer; },
     clearTimeout: id => timers.delete(id),
     ImageData: class { constructor(data) { this.data = data; } },
@@ -938,7 +947,27 @@ test('the live viewer retries an unchanged frame once at 30 fps and keeps the ne
   assert.ok(Math.abs(nextDelay() - (period - 1)) < 1e-9, 'a late retry timer takes the regular slot');
 
   clock += nextDelay();
+  const due = clock + period;
   polling = tick();
+  clock += 25;
+  requests.at(-1).resolve({ status: 204 });
+  await polling;
+  clock += nextDelay();
+  polling = tick();
+  const slowRetry = requests.at(-1);
+  const { expires, controller } = timeouts.at(-1);
+  assert.ok(expires <= due && due - expires < 1, 'a retry must time out by the next regular poll');
+  clock = due;
+  controller.abort(new DOMException('Retry ran out of time', 'TimeoutError'));
+  await polling;
+  assert.equal(slowRetry.signal.aborted, true);
+  slowRetry.resolve(frame('too-late'));
+  assert.equal(draws.length, 9);
+  assert.equal(nextDelay(), 0, 'do not back off after an optional retry times out');
+
+  clock += nextDelay();
+  polling = tick();
+  assert.match(requests.at(-1).path, /\?format=rgba&after=frame-3$/);
   requests.at(-1).resolve({ status: 204 });
   await polling;
   assert.equal(nextDelay(), 6);
