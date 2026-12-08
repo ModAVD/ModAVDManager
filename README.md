@@ -235,7 +235,7 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
 - 明日方舟的下载目录放在一块单独的「下载盘」上（客体脚本 `modavd-dldisk.sh`，只在 Windows 上）。游戏下资源时每写 7 KB 就 fsync 一次，在普通目录里每次都要等，约 8–11 MiB/s；在下载盘上 fsync 立即返回，整个目录每 3 秒落一次盘，实测 73–95 MiB/s。
   - 模拟器被强杀或电脑崩溃以后，下载目录回到最后一次落盘时的样子，最多少 3 秒的进度，游戏接着下。解压出来的资源、账号、设置不在这块盘上，和以前一样。
   - 守护每 3 秒看一次：游戏装上以后、第一次启动之前就把盘挂好；游戏开着时不动它；普通目录里有下到一半的，等那一轮下完再挂；卸载游戏或清了它的应用数据，盘跟着删。
-  - 盘是客体里的 `/data/local/tmp/modavd-dldisk/<包名>/dl.img`，一个最大 16 GB 的稀疏文件，删掉的包占的空间会还给数据盘。下载比解压快，下好的包会先堆在盘里：下整包资源时，数据盘的占用高峰比以前多约 6 GB。数据盘剩余不到 2 GB 时不建盘。
+  - 盘是客体里 `/data/local/tmp/modavd-dldisk/` 下每个游戏一个短名目录（明日方舟 `ak`、B 服 `akb`、终末地 `ef`）里的 `dl.img`，一个最大 16 GB 的稀疏文件，删掉的包占的空间会还给数据盘。下载比解压快，下好的包会先堆在盘里：下整包资源时，数据盘的占用高峰比以前多约 6 GB。数据盘剩余不到 2 GB 时不建盘。
   - 名单里是明日方舟官服 `com.hypergryph.arknights`、B 服 `com.hypergryph.arknights.bilibili`（B 服没有实测，目录相同），以及明日方舟：终末地 `com.hypergryph.endfield`（同一套下载器，目录和写法相同）。
   - 设环境变量 `MODAVD_DL_DISK=off` 再开机：把盘里还没下完的搬回普通目录，删掉盘，不再起守护。
 - 明日方舟（官服、B 服）的资源索引和清单有人盯着（客体脚本 `modavd-reswatch.sh`，只在 Windows 上，只读），用来查偶尔整包重下的原因（ModAVD/ModAVD#89）。
@@ -371,7 +371,7 @@ Apple Silicon macOS 可运行 `ModAVD` 管理器；`ModAVD.app` 放在包根目�
 - 只做明确要求的那一步，不自动联网、不在后台下载：
   - `modavd update`（`status`）只看本地；`check` 查最新版本；
   - `prepare` 下载、解包、按包里的 `modavd-manifest.json` 逐文件核对、暂存好，实例开着也行；
-  - `install` 需要时先 `prepare`，再换上 `sdk\emulator` 和包里的其他文件。要先关掉所有实例、管理器（包括托盘里的）和 MCP 客户端，有程序在用就什么都不动（退出码 5），暂存的新版留着，下次直接换；
+  - `install` 需要时先 `prepare`，再换上 `sdk\emulator` 和包里的其他文件。要先关掉所有实例和管理器（包括托盘里的）；这个根目录开着的 MCP 服务（`modavd mcp`）由它自己关掉，AI 助手下次调用时用的就是新版。别的程序在用就什么都不动（退出码 5），暂存的新版留着，下次直接换；
   - `recover` 补完或退回上次没做完的换上（每一步开始前也会先做）。
 - 更新源在管理器的「设置」里选：GitHub（`ModAVD/ModAVD` 的最新 Release；先按区间只下变了的文件、没变的从本地复制，服务器不认 Range、变了的超过整包 40% 或 3000 个文件、取回的数据或拼好后的清单核对不过时改下整包，原因写进 `notices`）或 Mirror 酱（填了 CDK 才能下载，能拿到增量包；出错时改从 GitHub 下，并在结果的 `notices` 里写明）。GitHub token 可留空，填好后用于管理器和命令行的 GitHub 版本查询及下载。CDK 和 token 用 Windows DPAPI 加密存在 `%LOCALAPPDATA%\ModAVD\update-settings.json`，只有这个 Windows 用户能解开，不写日志、不出现在命令行和接口返回里。
 - 调用方传这一次的设置（`status`、`check`、`prepare`、`install` 都可以带，`recover` 不带；只盖过「设置」里的，不保存，`status` 等结果里的 `source`、`cdk_set` 是这次生效的）：

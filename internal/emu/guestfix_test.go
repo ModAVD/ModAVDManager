@@ -641,6 +641,7 @@ func TestGuestFixConstants(t *testing.T) {
 }
 
 func TestWriteFileReplace(t *testing.T) {
+	shortReplaceRetry(t)
 	dir := testutil.TempDir(t)
 	path := filepath.Join(dir, ndkfix.CacheName)
 	if err := writeFileReplace(path, []byte("first"), "1-0"); err != nil {

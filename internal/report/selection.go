@@ -3,6 +3,7 @@ package report
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -52,7 +53,8 @@ func (opt CollectOptions) selectionSummary(available []int) []string {
 	return []string{"已选实例：" + names(opt.Instances), "未选实例：" + names(omitted)}
 }
 
-// dropProxyPackages removes instances.<i>.appProxyPackages (the apps installed in the guest) from mas-avd.json.
+// dropProxyPackages removes instances.<i>.appProxyPackages (the apps installed in the guest) from mas-avd.json. Keys
+// are matched on their decoded text and without regard to case, the way encoding/json reads the file back.
 func dropProxyPackages(v *jsonord.Value) {
 	for _, key := range v.Obj().Keys() {
 		if !strings.EqualFold(key, "instances") {
@@ -60,26 +62,67 @@ func dropProxyPackages(v *jsonord.Value) {
 		}
 		instances := v.Obj().Get(key).Obj()
 		for _, k := range instances.Keys() {
-			instances.Get(k).Obj().Delete(appproxy.PackagesMetaKey)
+			inst := instances.Get(k).Obj()
+			for _, name := range inst.Keys() {
+				if strings.EqualFold(name, appproxy.PackagesMetaKey) {
+					inst.Delete(name)
+				}
+			}
 		}
 	}
 }
 
-// copyMetadata copies mas-avd.json into a full report without the app lists. A file that does not parse is
-// copied as it is.
+// hasProxyPackages reports whether an app list key is anywhere in v, at any depth.
+func hasProxyPackages(v *jsonord.Value) bool {
+	switch v.Kind() {
+	case jsonord.Object:
+		for _, key := range v.Obj().Keys() {
+			if strings.EqualFold(key, appproxy.PackagesMetaKey) || hasProxyPackages(v.Obj().Get(key)) {
+				return true
+			}
+		}
+	case jsonord.Array:
+		for _, item := range v.Items() {
+			if hasProxyPackages(item) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// errMetadataWithheld: mas-avd.json does not parse, or still has app lists after dropProxyPackages (they are
+// somewhere it does not look), so the report goes without it.
+var errMetadataWithheld = errors.New("mas-avd.json could not be cleaned of app lists")
+
+// copyMetadata copies mas-avd.json into a full report without the app lists. The file is read and cleaned outside
+// the report's staging folder, and only the clean copy is written to dst. Nothing is decided on the raw text, where
+// one key can be spelled several ways: the file is parsed, the app lists are taken out of the parsed tree, and the
+// copy is written from that tree. When the file does not parse, or the tree still has an app list, nothing is
+// written and errMetadataWithheld is returned.
 func copyMetadata(src, dst string) error {
-	if _, err := copyShared(src, dst, 0); err != nil {
+	tmp, err := os.CreateTemp("", "modavd-meta-*.json")
+	if err != nil {
 		return err
 	}
-	data, err := os.ReadFile(dst)
-	if err != nil || !bytes.Contains(data, []byte(appproxy.PackagesMetaKey)) {
-		return nil
+	tmpPath := tmp.Name()
+	tmp.Close()
+	defer os.Remove(tmpPath)
+	if _, err := copyShared(src, tmpPath, 0); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(tmpPath)
+	if err != nil {
+		return err
 	}
 	v, err := jsonord.Parse(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}))
 	if err != nil || v.Kind() != jsonord.Object {
-		return nil
+		return errMetadataWithheld
 	}
 	dropProxyPackages(v)
+	if hasProxyPackages(v) {
+		return errMetadataWithheld
+	}
 	return os.WriteFile(dst, v.MarshalPython(), 0600)
 }
 

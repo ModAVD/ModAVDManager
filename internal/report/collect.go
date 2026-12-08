@@ -697,10 +697,14 @@ func (c *collector) instanceFiles() error {
 		dst := filepath.Join(c.stage, root.MetadataFile)
 		if c.opt.Instances == nil {
 			err = copyMetadata(cfgPath, dst)
+		} else if c.selectedMetadata != nil && hasProxyPackages(c.selectedMetadata) {
+			err = errMetadataWithheld
 		} else if c.selectedMetadata != nil {
 			err = os.WriteFile(dst, c.selectedMetadata.MarshalPython(), 0600)
 		}
-		if err != nil {
+		if errors.Is(err, errMetadataWithheld) {
+			c.L("未附 mas-avd.json：它解析不了，或者里面的应用清单去不掉")
+		} else if err != nil {
 			c.L("复制 mas-avd.json 失败：" + errText(err))
 		}
 	} else {

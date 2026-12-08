@@ -154,9 +154,7 @@ func (s *server) runShotRotation(i int, e *shotEntry, r *shotRotation) {
 
 func (e *shotEntry) invalidateShotRotation() {
 	e.rotationRevision++
-	if e.src == shotSourceShm {
-		e.data = nil
-	}
+	e.data = nil
 }
 
 // Read events beginning just before the snapshot so a switch during dumpsys is visible.

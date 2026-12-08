@@ -124,7 +124,7 @@ export function renderGrid() {
 }
 
 function makeCard(i) {
-  const c = { i, url: null, next: 0, last: 0, fail: 0, shm: false, visible: false };
+  const c = { i, url: null, next: 0, last: 0, fail: 0, visible: false };
   const view = () => { if (c.inst.status === 'online') openViewer(i); };
   const menu = () => openMenu(c.more, menuItems(c));
   c.img = h('img', { class: 'shot', alt: '', draggable: 'false' });
@@ -135,8 +135,12 @@ function makeCard(i) {
   // no live region here: a boot reports every 2.5 s; the toast at the end says how it went
   // decoration only: the screen itself is the button (a nested button would open the viewer twice)
   c.peek = h('span', { class: 'peek', 'aria-hidden': 'true' }, icon('screen'));
+  // 开机失败 and 新建失败: to the task in 问题反馈, landed on the way a click on the glowing 问题反馈 lands on a failure
+  const showFailure = () => { if (c.failure) panels.openActivity(c.failure.job, c.failure.inst); };
   const activateScreen = () => {
     if (!c.inst) return;
+    // 开机失败 and 新建失败: the screen is the way to 问题反馈 at that task (开机 and 重试初始化 are in 更多)
+    if (c.failure) return showFailure();
     if (c.inst.status === 'online') return openViewer(i);
     const mode = c.primary.dataset.mode;
     if (mode === 'blocked') panels.openComponents();
@@ -152,27 +156,29 @@ function makeCard(i) {
     h('div', { class: 'prog' }, h('div', { class: 'prog-row' }, h('span', { class: 'spin' }), c.progMsg), c.progBar),
     c.peek);
   c.title = h('h2', { class: 'card-title', id: `card-t-${i}` });
-  // The marks after the instance name are single-glyph blocks. The rule (the styles are in app.css, with the same text):
-  //  - A mark is an 18px square with exactly one capital letter (10px cap height, 4px above and 4px below at 1x) or one
-  //    12px icon in it. No words, no second letter; what it means goes in its title and aria-label.
+  // The marks after the instance name are single glyphs, with no box behind them. The rule (the styles are in app.css, with the same text):
+  //  - A mark is an 18px cell with a 1px --line-2 frame (inset box-shadow, radius 5px) and no background colour, with exactly one capital
+  //    letter (14px, weight 600, 10px cap height, 4px above and below at 1x) or one icon in it. The ink of every mark is 10px, y 4–14;
+  //    the cat head is drawn at 14.5px and the monitor at 12.83px for that, the ADB tag is the letter A like G and K. Colour is
+  //    --text-2 (--tf for the adb tag, which is a button too, and a proxy mark in tone-warn / tone-err; the icon only, never a background).
+  //    The two buttons (cat head, A) darken the frame to --text-3 on hover. No words, no second letter; what it means goes in its title and aria-label.
   //  - Today: cat head = 按应用走代理, G = Google Play 商店, K = KernelSU,
   //    monitor with a slash = 无头 (headless).
   //  - Order: marks that are always there come first; marks that come and go with the run state come last, so one
   //    appearing never pushes the others.
   //  - In the card view the marks sit at the right end of the title line (the name takes the rest of the width), where
-  //    the status label is; when the label is shown the marks are right next to it, on its left. The list view keeps
-  //    them after the name.
-  //  - The card view does not write 运行中 or 已关机: the screen (or the 未开机 placeholder) already says it.
-  //    The status label shows only for the states in between and the failed ones (开机中, 关机中, 新建中,
-  //    开机失败, 新建失败); for the other two it stays in the DOM for screen readers only (.pill-quiet). The list view
-  //    always shows it (it has a status column). 诊断模式 is on the name's hover text in the card view.
-  //  - The card view is the title and one config line. A new state is another single-glyph block or a hover text, not a
+  //    the status label is in the list view. The list view keeps them after the name.
+  //  - The card view shows no status label in any state (ModAVD/ModAVD#463): the screen already says it (the live picture,
+  //    the 未开机 placeholder, the boot or shutdown progress, 开机失败 / 新建失败). The label stays in the DOM for screen
+  //    readers only (.sr-only in the card view); the list view always shows it (it has a status column).
+  //    诊断模式 is on the name's hover text in the card view.
+  //  - The card view is the title and one config line. A new state is another single glyph or a hover text, not a
   //    word and not a line; the label showing or not never changes the card's height.
   //  - There is no box under the card: nothing is added below the config line, so no state makes a card taller than
-  //    another. The reason of a failure (开机失败, 新建失败) is the status label's hover text, and clicking the label
-  //    opens 问题反馈 at that task; software rendering and a data disk that is nearly full are lines on the name's hover
+  //    another. The reason of a failure (开机失败, 新建失败) is the screen's hover text, and clicking the screen
+  //    (Enter, Space) opens 问题反馈 at that task (the list view's label does the same); software rendering and a data disk that is nearly full are lines on the name's hover
   //    text, the first start's setup (about 1–2 minutes) is a line on the screen's hover text.
-  //  - The cat head (pmark) is a single-glyph block too: an icon-only button that opens the 按应用走代理 dialog. It is
+  //  - The cat head (pmark) is a single glyph too: an icon-only button that opens the 按应用走代理 dialog. It is
   //    the only mark that is clickable and the only one that can carry a state colour, and only when something is wrong:
   //    it looks like the other marks while the proxy works (tone ok) or has nothing to report yet (tone info), and takes
   //    tone-warn / tone-err when the guest says part of it does not work.
@@ -194,13 +200,11 @@ function makeCard(i) {
   c.cfg = h('span', { 'aria-hidden': 'true' });
   c.cfgFull = h('span', { class: 'sr-only' });
   c.pillText = h('span');
-  // 开机失败 and 新建失败: the label is the way to the reason (its hover text) and to the task in 问题反馈 (click, Enter,
-  // Space), landed on the way a click on the glowing 问题反馈 lands on a failure
-  const showFailure = () => { if (c.failure) panels.openActivity(c.failure.job, c.failure.inst); };
-  c.pill = h('span', { class: 'pill', onclick: showFailure,
-    onkeydown: (e) => { if (c.failure && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); showFailure(); } } }, c.pillText);
+  // the list view's label is the same way in (the card view's is for screen readers only, with no click)
+  c.pill = h('span', { class: 'pill', onclick: () => { if (getView() === 'list') showFailure(); },
+    onkeydown: (e) => { if (getView() === 'list' && c.failure && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); showFailure(); } } }, c.pillText);
   const copyAdb = () => A.copy(c.inst.adb_address);
-  c.adbTag = btn('adb-tag tone-idle', icon('robot'), copyAdb);
+  c.adbTag = btn('adb-tag tone-idle', 'A', copyAdb);
   c.adb = h('span', { class: 'adb-addr' });
   c.copy = ibtn('copy', t('复制 adb 地址'), copyAdb);
   c.adbList = h('div', { class: 'adb' }, c.adb, c.copy);
@@ -240,7 +244,6 @@ function updateCard(c, inst) {
   const name = label(inst);
   c.el.dataset.status = v.key;
   setText(c.title, name);
-  const id = [t('编号 {index}', { index: inst.index }), inst.name].filter(Boolean).join(' · ');
   // diagnostics mode: the list view writes it under the name; the card view has no such line and, while running, no
   // status label either, so it is a line on the name's hover text (and in the status name screen readers read)
   const diag = inst.diagnostics ? t('诊断模式') : '';
@@ -250,7 +253,7 @@ function updateCard(c, inst) {
   const ds = inst.data_space;
   const warnings = [inst.software_renderer && t('软件渲染：显卡驱动不可用，游戏会卡'),
     ds && ds.message && (ds.advice ? ds.message + comma() + ds.advice : ds.message)];
-  c.title.title = [id, ownTitle(inst) && name, diag, ...warnings].filter(Boolean).join('\n');
+  c.title.title = [ownTitle(inst) && name, diag, ...warnings].filter(Boolean).join('\n');
   const headless = inst.running && inst.window === false && v.key !== 'creating';
   c.hmark.hidden = !headless;
   c.sub.hidden = !diag;
@@ -266,15 +269,18 @@ function updateCard(c, inst) {
   if (cp != null) pt = t('新建中 {pct}%', { pct: Math.floor(cp) });
   if (v.key === 'error') pt = FAIL[v.failed.kind];
   setText(c.pillText, pt);
-  // the card view leaves 运行中 and 已关机 out (screen and power button say it); the label stays for screen readers
-  // 开机失败 and 新建失败: the hover text is the reason and the advice, the label opens 问题反馈 at the task
+  // The card view shows no label (it is sr-only there, with its text for screen readers); the failure's reason is the
+  // screen's hover text and the screen opens 问题反馈 at the task. The list view's label keeps both.
   const failure = failureOf(inst, v);
   c.failure = failure;
-  attr(c.pill, 'class', 'pill tone-' + tone + (v.key === 'online' || v.key === 'offline' ? ' pill-quiet' : '') + (failure ? ' pill-link' : ''));
-  attr(c.pill, 'title', [failure && (failure.advice ? failure.text + '\n' + failure.advice : failure.text), diag].filter(Boolean).join('\n') || null);
-  attr(c.pill, 'role', failure ? 'button' : diag ? 'img' : null);
-  attr(c.pill, 'tabindex', failure ? '0' : null);
-  attr(c.pill, 'aria-label', diag || failure ? [pt, diag, failure && t('查看详情')].filter(Boolean).join(' · ') : null);
+  const listed = getView() === 'list';
+  const failTip = failure && (failure.advice ? failure.text + '\n' + failure.advice : failure.text);
+  const linked = !!failure && listed;
+  attr(c.pill, 'class', 'pill tone-' + tone + (linked ? ' pill-link' : ''));
+  attr(c.pill, 'title', listed ? [failTip, diag].filter(Boolean).join('\n') || null : null);
+  attr(c.pill, 'role', linked ? 'button' : diag ? 'img' : null);
+  attr(c.pill, 'tabindex', linked ? '0' : null);
+  attr(c.pill, 'aria-label', diag || linked ? [pt, diag, linked && t('查看详情')].filter(Boolean).join(' · ') : null);
 
   const address = inst.adb_address || null;
   c.adbTag.hidden = c.adbList.hidden = !address;
@@ -311,7 +317,7 @@ function updateCard(c, inst) {
   c.el.classList.toggle('is-busy', busy);
   c.screen.classList.toggle('has-shot', live && v.key !== 'stopping' && !!c.url);
   c.screen.classList.toggle('busy', busy);
-  setText(c.phText, v.key === 'error' ? t('上次开机没有成功') : v.key === 'createfail' ? t('新建时的初始化没做完') : live ? t('正在取画面…') : t('未开机'));
+  setText(c.phText, v.key === 'error' ? t('开机失败') : v.key === 'createfail' ? t('新建失败') : live ? t('正在取画面…') : t('未开机'));
   if (busy) {
     const p = v.job && v.job.progress;
     const msg = (p && stripInst(p.message)) || (store ? store[1] : v.key === 'stopping' ? t('正在关机…') : v.key === 'creating' ? t('正在新建：后台开机做初始化…') : v.kind === 'import-game' ? t('正在导入游戏…') : v.kind === 'install' ? t('正在安装 APK…')
@@ -347,16 +353,17 @@ function updateCard(c, inst) {
     attr(b, 'aria-busy', mode[0] === 'busy');
     attr(b, 'aria-disabled', mode[0] === 'busy' || mode[0] === 'blocked');
   }
-  const screenInteractive = live || mode[0] === 'start' || mode[0] === 'blocked' || mode[0] === 'resume';
+  const screenInteractive = live || !!failure || mode[0] === 'start' || mode[0] === 'blocked' || mode[0] === 'resume';
   attr(c.screen, 'tabindex', screenInteractive ? '0' : null);
   attr(c.screen, 'aria-disabled', screenInteractive ? null : 'true');
-  attr(c.screen, 'aria-label', live ? t('打开「{name}」的画面', { name }) : mode[0] === 'blocked' ? t('打开组件') : mode[0] === 'start' ? t('开机') : mode[0] === 'resume' ? t('重试初始化') : null);
+  // a failed boot or create: the screen opens 问题反馈 at the task (the status for screen readers goes with it)
+  attr(c.screen, 'aria-label', failure ? [pt, t('查看详情')].join(' · ') : live ? t('打开「{name}」的画面', { name }) : mode[0] === 'blocked' ? t('打开组件') : mode[0] === 'start' ? t('开机') : mode[0] === 'resume' ? t('重试初始化') : null);
   // the card view hides the power button: what its hover text says (why a start is not possible, the first start's setup) is the screen's
-  c.screen.title = mode[0] === 'start' || mode[0] === 'blocked' ? [mode[0] === 'blocked' && BLOCKED, first && FIRST_START].filter(Boolean).join('\n') || null : null;
+  c.screen.title = failure ? failTip : mode[0] === 'start' || mode[0] === 'blocked' ? [mode[0] === 'blocked' && BLOCKED, first && FIRST_START].filter(Boolean).join('\n') || null : null;
   if (live && v.key !== 'stopping' && !c.url) tick();
 }
 
-// What the 开机失败 / 新建失败 label says and opens: the reason and the advice (its hover text), and where 问题反馈
+// What the 开机失败 / 新建失败 screen says and opens: the reason and the advice (its hover text), and where 问题反馈
 // lands in 最近任务和消息: job, the task's row; inst, for a 新建失败 with no 新建 / 重试初始化 task of this manager
 // behind it (created from the command line), the instance's own row on top of the list. Nothing else is shown on the
 // card about it.
@@ -390,6 +397,8 @@ function menuItems(c) {
     v.key === 'starting' && { label: t('关机'), icon: 'power', run: () => A.stop(i) },
     // the card view has no power button (the list view does): the screen starts, and shutting down is here
     view !== 'list' && v.key === 'online' && { label: t('关机'), icon: 'power', run: () => A.stop(i) },
+    // the screen of a failed boot opens 问题反馈, so the retry is here
+    view !== 'list' && v.key === 'error' && { label: t('开机'), icon: 'power', run: () => (rootBlocked() ? panels.openComponents() : A.start(i)) },
     view !== 'list' && v.key === 'createfail' && { label: t('重试初始化'), icon: 'refresh', run: () => A.resumeCreate(i) },
     // create's setup: our own create job is cancelled, one of another process (CLI, AUTO-MAS) is ended by a normal
     // stop with explicit cancellation; either way it shuts down normally and reads create_failed (resumable)
@@ -455,14 +464,11 @@ function glesItem(inst, i, held) {
 }
 
 // ---- thumbnails: only while the card view is on screen, the card is in view and no dialog covers the grid (the first
-// frame too). A frame is either read from the emulator's shared memory (cheap; the backend says so in X-Shot-Source)
-// or comes from `adb exec-out screencap`, which runs a process in the guest. Shared-memory cards refresh about every
-// second while the window has focus and every 2.5 s without it (window visible, not minimized); adb cards about every
-// 5 s with focus and not at all without (ModAVD/ModAVD#361). Each interval counts from when the last frame arrived. A
+// frame too). Visible cards refresh about every second with focus and every 2.5 s without it.
+// Each interval counts from when the last frame arrived. A
 // failing card backs off up to 30 s and a 409 (not booted after all) waits for the next instances event.
-const SHOT_EVERY_SHM = 1000;
-const SHOT_EVERY_SHM_UNFOCUSED = 2500;
-const SHOT_EVERY_ADB = 5000;
+const SHOT_EVERY = 1000;
+const SHOT_EVERY_UNFOCUSED = 2500;
 // A shutting-down card is still 'online' but shows no frame: the backend keeps answering until the guest is gone.
 const shotAllowed = (c) => !!c.inst && c.inst.status === 'online' && viewState(c.inst).key !== 'stopping';
 
@@ -470,13 +476,14 @@ function tick() {
   if (view !== 'card') return;
   if (document.visibilityState !== 'visible' || document.querySelector('dialog[open]')) return;
   const focused = document.hasFocus();
+  const live = S.info?.live_screenshots !== false;
+  if (!live && !focused) return;
   const now = Date.now();
   for (const c of cards.values()) {
     if (!shotAllowed(c) || c.inflight || !c.visible) continue;
     if (c.hold && c.hold === S.list) continue;
-    if (!focused && !c.shm) continue;
     let due = c.next;
-    if (!focused && !c.fail) due = Math.max(c.next, c.last + SHOT_EVERY_SHM_UNFOCUSED);
+    if (!focused && !c.fail) due = Math.max(c.next, c.last + SHOT_EVERY_UNFOCUSED);
     if (now >= due) shoot(c);
   }
 }
@@ -486,16 +493,15 @@ async function shoot(c) {
   c.hold = null;
   let url = null;
   let ok = false;
-  let shm = false;
   try {
     const res = await fetch(`/api/instances/${c.i}/screenshot`, { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(8000) });
     if (res.status === 409) {
       c.hold = S.list;
+      dropShot(c);
       ok = true;
       return;
     }
     if (!res.ok) return;
-    shm = res.headers.get('X-Shot-Source') === 'shm';
     url = URL.createObjectURL(await res.blob());
     // decode off screen first: the swap never shows a blank frame, and a broken image counts as a failure
     const im = new Image();
@@ -516,10 +522,10 @@ async function shoot(c) {
     c.inflight = false;
     if (ok) {
       c.fail = 0;
-      c.shm = shm;
       c.last = Date.now();
-      c.next = c.last + (c.shm ? SHOT_EVERY_SHM : SHOT_EVERY_ADB);
+      c.next = c.last + (S.info?.live_screenshots === false ? 5000 : SHOT_EVERY);
     } else {
+      dropShot(c);
       c.fail++;
       c.next = Date.now() + Math.min(30000, 2000 * 2 ** c.fail);
     }

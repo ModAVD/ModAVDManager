@@ -15,12 +15,14 @@ import (
 
 	"modavd/internal/errs"
 	"modavd/internal/logx"
+	"modavd/internal/testutil"
 )
 
 // posixShell runs guest scripts with a real POSIX shell on this computer (the test is skipped without one). Git for
 // Windows keeps its tools in ..\usr\bin; Windows' own find.exe and sort.exe must not be the ones that run.
 func posixShell(t *testing.T) (string, func(script string) (string, error)) {
 	t.Helper()
+	testutil.SkipGuestShellOnWindows(t)
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		t.Skip("no sh")

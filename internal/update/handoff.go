@@ -232,9 +232,10 @@ func (u *Updater) LastManagerFailure(st *Status) *HandoffError {
 	return &record.Failure
 }
 
-// ProgramsInUse lists the other processes running this root's ModAVD.exe or tools\modavd.exe (an MCP server, another
-// CLI ...), this process and the short-lived shutdown helpers aside. An install refuses them, so the manager asks
-// before it stops any instance (the emulators themselves are what it stops, so they are not listed).
+// ProgramsInUse lists the other processes running this root's ModAVD.exe or tools\modavd.exe (another CLI ...), this
+// process, the short-lived shutdown helpers and this root's MCP servers (the install stops those itself) aside. An
+// install refuses them, so the manager asks before it stops any instance (the emulators themselves are what it stops,
+// so they are not listed).
 func (u *Updater) ProgramsInUse() ([]string, error) {
 	uses, err := u.processesUsing(true)
 	if err != nil {
@@ -242,7 +243,7 @@ func (u *Updater) ProgramsInUse() ([]string, error) {
 	}
 	var out []string
 	for _, p := range uses {
-		if p.RootProgram && !p.ShutdownHelper {
+		if p.RootProgram && !p.ShutdownHelper && !p.MCP {
 			out = append(out, fmt.Sprintf("%s（pid %d）", p.Name, p.PID))
 		}
 	}

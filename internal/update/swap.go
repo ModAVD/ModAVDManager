@@ -600,6 +600,8 @@ type processUse struct {
 	Unknown        bool // its path could not be read; matched by name
 	ShutdownHelper bool // verified root executable and complete shutdown-helper argv
 	RootProgram    bool // verified ModAVD.exe or tools/modavd.exe of this root
+	MCP            bool // this root's MCP server (mcpServer), with a known creation time: stopped, not refused
+	proc           mcpProcess
 }
 
 // emulatorNames are the image names that count as the emulator's when a process's path cannot be read (another
@@ -609,7 +611,8 @@ var emulatorNames = []string{"qemu-system", "emulator", "netsimd"}
 
 // processesUsing lists the processes whose image is under <root>\sdk\emulator (emulator, qemu, netsimd ...): running
 // exes do not stop a directory rename, so they are checked first. With programs, also the other processes running the
-// root's ModAVD.exe or tools\modavd.exe (the manager, MCP servers, helpers), which the swap replaces.
+// root's ModAVD.exe or tools\modavd.exe (the manager, MCP servers, helpers), which the swap replaces. MCP servers are
+// marked: the swap stops them (stopMCPServers) instead of refusing them.
 func (u *Updater) processesUsing(programs bool) ([]processUse, error) {
 	scan := u.scan
 	if scan == nil {
@@ -636,7 +639,8 @@ func scanWithProgramRetries(programs bool, scan func(bool) ([]processUse, error)
 			if p.Unknown || (!p.ShutdownHelper && !p.RootProgram) {
 				return uses, nil
 			}
-			if p.RootProgram && !p.ShutdownHelper {
+			// An MCP server does not end by itself; the swap stops it.
+			if p.RootProgram && !p.ShutdownHelper && !p.MCP {
 				haveProgram = true
 			}
 		}
@@ -702,7 +706,9 @@ func (u *Updater) scanProcesses(programs bool, list func() ([]host.Process, erro
 			}
 			out = append(out, processUse{PID: p.PID, Name: p.Name,
 				RootProgram:    progs[lp],
-				ShutdownHelper: err == nil && u.shutdownHelper(path, args)})
+				ShutdownHelper: err == nil && u.shutdownHelper(path, args),
+				MCP:            err == nil && progs[lp] && !p.StartedAt().IsZero() && u.mcpServer(path, args),
+				proc:           p})
 		}
 	}
 	return out, nil
@@ -723,7 +729,17 @@ func realOrSame(p string) string {
 }
 
 func (u *Updater) ensureNotInUse(verb string) error {
-	return waitUntilUnused(verb, u.processesUsing, time.Now, time.Sleep)
+	return waitUntilUnused(verb, u.processesUsing, u.stopMCP, time.Now, time.Sleep)
+}
+
+// onlyMCP: every use is one of this root's MCP servers.
+func onlyMCP(uses []processUse) bool {
+	for _, p := range uses {
+		if !p.MCP {
+			return false
+		}
+	}
+	return len(uses) > 0
 }
 
 // lockForSwap first lets shutdown helpers exit, then excludes managed and raw
@@ -769,6 +785,16 @@ func (u *Updater) lockForSwap(verb string) (unlock func(), err error) {
 	uses, err := u.processesUsing(true)
 	if err != nil {
 		return nil, errs.Wrap(errs.Internal, err, "查不了有没有程序在用模拟器文件，什么都没动: "+err.Error())
+	}
+	if onlyMCP(uses) {
+		// An AI assistant started its MCP server again since ensureNotInUse: stop it too, under the locks, and check
+		// once more.
+		if err := u.stopMCP(uses); err != nil {
+			return nil, err
+		}
+		if uses, err = u.processesUsing(true); err != nil {
+			return nil, errs.Wrap(errs.Internal, err, "查不了有没有程序在用模拟器文件，什么都没动: "+err.Error())
+		}
 	}
 	if len(uses) != 0 {
 		return nil, processesBlocked(verb, uses)
@@ -828,9 +854,13 @@ func roundToken(s string) bool {
 const shutdownHelperWait = 30 * time.Second
 
 // Keep scanning the entire root: helpers are never ignored, and any other use blocks immediately.
-// One deadline covers all helpers, including helpers first seen on a later scan.
-func waitUntilUnused(verb string, scan func(bool) ([]processUse, error), now func() time.Time, sleep func(time.Duration)) error {
+// One deadline covers all helpers, including helpers first seen on a later scan. This root's MCP servers are stopped
+// (stopMCP), once, when nothing but them and helpers is left; the helpers' deadline starts again after that. A server
+// seen again on a later scan blocks like any other program.
+func waitUntilUnused(verb string, scan func(bool) ([]processUse, error), stopMCP func([]processUse) error,
+	now func() time.Time, sleep func(time.Duration)) error {
 	deadline := now().Add(shutdownHelperWait)
+	stopped := false
 	var uses []processUse
 	for {
 		var err error
@@ -842,11 +872,22 @@ func waitUntilUnused(verb string, scan func(bool) ([]processUse, error), now fun
 			return nil
 		}
 		helperOnly := true
+		var servers []processUse
 		for _, p := range uses {
-			if !p.ShutdownHelper || p.Unknown {
+			if p.MCP && !stopped {
+				servers = append(servers, p)
+			} else if !p.ShutdownHelper || p.Unknown {
 				helperOnly = false
 				break
 			}
+		}
+		if helperOnly && len(servers) > 0 {
+			if err := stopMCP(servers); err != nil {
+				return err
+			}
+			stopped = true
+			deadline = now().Add(shutdownHelperWait)
+			continue
 		}
 		left := deadline.Sub(now())
 		if !helperOnly || left <= 0 {
@@ -866,6 +907,6 @@ func processesBlocked(verb string, uses []processUse) error {
 		}
 		parts = append(parts, s+"）")
 	}
-	return swapBlocked("还有程序在用模拟器或管理器的文件：%s。什么都没动，请先关掉所有实例、管理器（包括托盘里的，在托盘图标的菜单里退出）和 MCP 客户端再%s",
+	return swapBlocked("还有程序在用模拟器或管理器的文件：%s。什么都没动，请先关掉所有实例和管理器（包括托盘里的，在托盘图标的菜单里退出）再%s",
 		strings.Join(parts, "、"), verb)
 }

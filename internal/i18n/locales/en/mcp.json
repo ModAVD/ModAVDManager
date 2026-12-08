@@ -6,6 +6,7 @@
   "MCP 服务没有设置实例管理器（NewManager）": "The MCP server has no instance manager set (NewManager)",
   "MCP 服务被中止": "MCP server was aborted",
   "MCP 消息编码失败: %v": "Failed to encode MCP message: %v",
+  "ModAVD 正在更新，MCP 服务退出；客户端重新连接后用的就是新版": "ModAVD is updating, MCP server exiting; the client gets the new version when it reconnects",
   "apk_path 不能为空": "apk_path cannot be empty",
   "apk_path 必须是宿主机上的绝对路径: %s": "apk_path must be an absolute path on the host: %s",
   "command 不能为空": "command cannot be empty",

@@ -37,6 +37,7 @@ func vkFiles(pkg string) string { return vkMedia + "/" + pkg + "/files" }
 
 func newVKGuest(t *testing.T) *vkGuest {
 	t.Helper()
+	testutil.SkipGuestShellOnWindows(t)
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		t.Skip("no sh")

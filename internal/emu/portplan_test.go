@@ -170,7 +170,15 @@ func startFake(t *testing.T, exe, mode string, listen int, args ...string) win.P
 	return p
 }
 
-func fakeAdbClientMain(args []string) int {
+func fakeAdbClientMain(args []string) int { return fakeAdbClient(args, os.Stdout) }
+
+// fakeAdbInProcess is fakeAdbClient as adb.Client.Exec: the same answers without a process per command.
+func fakeAdbInProcess(_ context.Context, args []string, stdout, _ io.Writer) int {
+	return fakeAdbClient(args, stdout)
+}
+
+// fakeAdbClient is the fake adb client: it logs args and writes the guest's answer to out.
+func fakeAdbClient(args []string, out io.Writer) int {
 	if slices.Contains(args, "logcat") && os.Getenv(fakeLogcatStreamEnv) != "" {
 		return fakeLogcatStream(args)
 	}
@@ -179,7 +187,7 @@ func fakeAdbClientMain(args []string) int {
 		f.Write(append(line, '\n'))
 		f.Close()
 	}
-	if handled, code := fakeProxyGuest(args); handled {
+	if handled, code := fakeProxyGuest(args, out); handled {
 		return code
 	}
 	all := strings.Join(args, " ")
@@ -189,38 +197,38 @@ func fakeAdbClientMain(args []string) int {
 	case strings.Contains(all, sdcardProbeMarker) && os.Getenv(fakeAdbSdcardFailEnv) != "":
 		return 1 // /sdcard never accepts a file
 	case strings.Contains(all, "org.modavd.regional.Regional"):
-		fmt.Print(os.Getenv(fakeAdbRegionalAppliedEnv))
+		fmt.Fprint(out, os.Getenv(fakeAdbRegionalAppliedEnv))
 		code, _ := strconv.Atoi(os.Getenv(fakeAdbRegionalExitEnv))
 		return code
 	case strings.Contains(all, "getprop persist.sys.locale"):
-		fmt.Print(os.Getenv(fakeAdbRegionalPropertiesEnv))
+		fmt.Fprint(out, os.Getenv(fakeAdbRegionalPropertiesEnv))
 		code, _ := strconv.Atoi(os.Getenv(fakeAdbRegionalExitEnv))
 		return code
 	case strings.Contains(all, "get-state"):
-		fmt.Println("device")
+		fmt.Fprintln(out, "device")
 	case strings.Contains(all, "sys.boot_completed"):
 		if os.Getenv(fakeAdbNoBootEnv) == "" {
-			fmt.Println("1")
+			fmt.Fprintln(out, "1")
 		}
 	case strings.Contains(all, "topResumedActivity") && os.Getenv(fakeAdbForegroundEnv) != "":
-		fmt.Println(os.Getenv(fakeAdbForegroundEnv))
+		fmt.Fprintln(out, os.Getenv(fakeAdbForegroundEnv))
 	case strings.Contains(all, "KEYCODE_HOME"): // guestHomeScript: what is in front
-		fmt.Println(cmp.Or(os.Getenv(fakeAdbHomeEnv), "home"))
+		fmt.Fprintln(out, cmp.Or(os.Getenv(fakeAdbHomeEnv), "home"))
 	case strings.Contains(all, guestShutdownCommand):
 		code, _ := strconv.Atoi(os.Getenv(fakeAdbSvcExitEnv))
 		return code
 	case strings.Contains(all, shutdownProbeEnd): // guestShutdownProbe
-		if out, ok := os.LookupEnv(fakeAdbProbeEnv); ok {
-			fmt.Print(out)
+		if probe, ok := os.LookupEnv(fakeAdbProbeEnv); ok {
+			fmt.Fprint(out, probe)
 		} else {
-			fmt.Println("req=\nctl=\n" + shutdownProbeEnd)
+			fmt.Fprintln(out, "req=\nctl=\n"+shutdownProbeEnd)
 		}
 		code, _ := strconv.Atoi(os.Getenv(fakeAdbProbeExitEnv))
 		return code
 	case strings.Contains(all, "logcat -d -b all"): // bootdiag.go
-		fmt.Println("11-04 10:00:00.000 E zygote: fake")
+		fmt.Fprintln(out, "11-04 10:00:00.000 E zygote: fake")
 	case strings.HasSuffix(all, "shell getprop"):
-		fmt.Println("[sys.boot_completed]: []")
+		fmt.Fprintln(out, "[sys.boot_completed]: []")
 	}
 	return 0
 }

@@ -36,6 +36,7 @@ func bootAdbFakes(t *testing.T, q win.Process, booted bool) *atomic.Int32 {
 // Android booted but adb never answers: the wait tries to register the instance, stops adbAfterBootWait after the
 // emulator reported the boot (not at the far timeout), and says Android is up; at the timeout, it says the same.
 func TestWaitBootAdbUnusableAfterBoot(t *testing.T) {
+	withVar(t, &bootPollInterval, 100*time.Millisecond) // what is waited here is the timeout, not the polls
 	m, _ := opsTestManager(t)
 	q, _ := startSleeper(t)
 	tries := bootAdbFakes(t, q, true)
@@ -70,6 +71,7 @@ func TestWaitBootAdbUnusableAfterBoot(t *testing.T) {
 
 // Without a boot report from the emulator nothing changes: no register tries, the plain timeout.
 func TestWaitBootNoBootReport(t *testing.T) {
+	withVar(t, &bootPollInterval, 100*time.Millisecond) // what is waited here is the timeout, not the polls
 	m, _ := opsTestManager(t)
 	q, _ := startSleeper(t)
 	tries := bootAdbFakes(t, q, false)
@@ -85,6 +87,7 @@ func TestWaitBootNoBootReport(t *testing.T) {
 // A boot wait that times out on a boot whose emulator log says Windows refused the virtual machine (ModAVD/ModAVD#301)
 // says so: timeout with the reason hypervisor_access_denied.
 func TestWaitBootTimeoutHypervisorDenied(t *testing.T) {
+	withVar(t, &bootPollInterval, 100*time.Millisecond) // what is waited here is the timeout, not the polls
 	m, _ := opsTestManager(t)
 	q, _ := startSleeper(t)
 	bootAdbFakes(t, q, false)

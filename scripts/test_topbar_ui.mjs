@@ -98,6 +98,63 @@ const dialogs = r => ({
   toast: t => r.toasts.push(t), toastError: e => r.errors.push(e), copyText: noop, openMenu: noop,
 });
 
+test('game import reflects parent selection in loaded and newly opened resource folders', async () => {
+  const r = { dialogs: [], toasts: [], errors: [] };
+  const imports = [];
+  const resources = new Map([
+    ['', [{ name: 'files', directory: true }, { name: 'files-extra', directory: true }]],
+    ['files', [{ name: 'Unity', directory: true }, { name: 'save.dat', directory: false }]],
+    ['files/Unity', [{ name: 'assets.bin', directory: false }]],
+  ]);
+  const { mod } = await load('game-import.js', {
+    'dom.js': dom,
+    'ui.js': dialogs(r),
+    'i18n.js': { t: text => text },
+    'store.js': { instance: i => ({ index: i }) },
+    'format.js': { quoted: (_inst, i) => String(i) },
+    'actions.js': { importGames: (...args) => imports.push(JSON.parse(JSON.stringify(args))) },
+    'api.js': {
+      api: { get: async () => [{ kind: 'mumu', index: 2, installation: 'fixture', name: 'Source' }] },
+      request: async (_method, _url, body) => body.path == null ? ['example.game'] : resources.get(body.path),
+    },
+  }, { AbortController });
+  await mod.openGameImport(3);
+  const { body, onSubmit } = r.dialogs[0].options;
+  const source = all(body).find(el => el.tagName === 'SELECT');
+  source.value = '0';
+  await source.onchange();
+  const [, game] = all(body).filter(el => el.tagName === 'INPUT');
+  const check = path => all(body).find(el => el.getAttribute('aria-label') === path);
+  const detail = name => all(body).find(el => el.tagName === 'DETAILS' && el.firstChild.textContent === name);
+  const select = (input, checked) => { input.checked = checked; input.onchange(); };
+  const expand = async tree => { tree.open = true; await tree.ontoggle(); };
+  select(game, true);
+  await expand(all(body).find(el => el.tagName === 'DETAILS'));
+  const parent = check('files');
+  const other = check('files-extra');
+  select(parent, true);
+  await expand(detail('files'));
+  await expand(detail('Unity'));
+  const unity = check('files/Unity');
+  const save = check('files/save.dat');
+  const asset = check('files/Unity/assets.bin');
+  assert.deepEqual([unity, save, asset].map(el => [el.checked, el.disabled]), [[true, true], [true, true], [true, true]]);
+  assert.deepEqual([other.checked, other.disabled], [false, false]);
+  select(parent, false);
+  assert.deepEqual([unity, save, asset].map(el => [el.checked, el.disabled]), [[false, false], [false, false], [false, false]]);
+  select(unity, true);
+  select(parent, true);
+  assert.equal(detail('files').open, true);
+  select(parent, false);
+  assert.deepEqual([unity.checked, unity.disabled], [true, false]);
+  assert.deepEqual([asset.checked, asset.disabled], [true, true]);
+  select(parent, true);
+  onSubmit();
+  assert.deepEqual(imports, [[3, { player: 'mumu', source: 2, installation: 'fixture' },
+    [{ package: 'example.game', overwrite: false, data: ['files'] }]]]);
+  assert.deepEqual(r.errors, []);
+});
+
 async function load(entry, stubs, context = {}) {
   const ctx = vm.createContext({ requestAnimationFrame: fn => setImmediate(fn), setTimeout, clearTimeout, setInterval: noop, URLSearchParams, console,
     matchMedia: () => ({ matches: true }), ...context });
@@ -763,6 +820,96 @@ test('the viewer says where to go while the root cannot boot', async () => {
   assert.match(js, /这个目录现在还不能开机，先在顶栏「组件」里处理/);
   assert.doesNotMatch(js, /主页上方/);
   await turns(1);
+});
+
+test('the live viewer draws raw pixels, skips 204s, pauses when hidden and cancels on close', async () => {
+  const document = new Element('document');
+  document.visibilityState = 'visible';
+  document.removeEventListener = (type, fn) => {
+    document.events.set(type, (document.events.get(type) || []).filter(handler => handler !== fn));
+  };
+  const timers = new Map();
+  const requests = [];
+  const callbacks = [];
+  const draws = [];
+  let nextTimer = 0, dialog, clock = 0;
+  const visible = { index: 3, status: 'online', title: 'Test' };
+  const { mod } = await load('viewer.js', {
+    'api.js': { api: { get: (path, { signal }) => new Promise((resolve, reject) => {
+      requests.push({ path, signal, resolve });
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    }) } },
+    'i18n.js': { t: text => text },
+    'dom.js': { ...dom, h(tag, props, ...kids) {
+      const el = h(tag, props, ...kids);
+      if (tag === 'input') el.value = props.value; // the target-fps slider, as a browser reflects it
+      if (tag === 'canvas') el.getContext = () => ({
+        putImageData: image => draws.push(['pixels', [...image.data]]),
+        setTransform: (...args) => draws.push(['transform', ...args]),
+        drawImage: () => draws.push(['draw']),
+      });
+      return el;
+    } },
+    'store.js': { S: { info: {}, pending: {} }, subscribe: () => noop, instance: () => visible, rootBlocked: () => false },
+    'ui.js': { openDialog: options => {
+      dialog = options;
+      return { subEl: { id: 'viewer-sub' }, onClose: callbacks };
+    } },
+    'format.js': { label: inst => inst.title },
+    'actions.js': {},
+    'bootview.js': { createBootScreen: () => ({ el: h('div'), update: noop }) },
+    'panels.js': { openComponents: noop },
+  }, {
+    document, AbortController, AbortSignal, performance: { now: () => clock },
+    setTimeout: (fn, ms) => { timers.set(++nextTimer, { fn, ms }); return nextTimer; },
+    clearTimeout: id => timers.delete(id),
+    ImageData: class { constructor(data) { this.data = data; } },
+  });
+  const tick = () => {
+    assert.equal(timers.size, 1);
+    const [id, { fn }] = [...timers][0];
+    timers.delete(id);
+    return fn();
+  };
+  const nextDelay = () => [...timers.values()][0].ms;
+  mod.openViewer(3);
+  let polling = tick();
+  assert.match(requests[0].path, /\?format=rgba&after=$/);
+  assert.equal(timers.size, 0, 'a request in flight must not queue another poll');
+  requests[0].resolve({ status: 200,
+    arrayBuffer: async () => Uint8Array.of(1, 2, 3, 0, 4, 5, 6, 0, 9, 9, 9, 9).buffer,
+    headers: new Headers({ 'X-Shot-Frame': 'frame-1', 'X-Shot-Width': '2', 'X-Shot-Height': '1',
+      'X-Shot-Stride': '12', 'X-Shot-Rotation': '90' }) });
+  clock = 10;
+  await polling;
+  // Default 15 fps: the next poll is due 66.7 ms after this one started, not after it finished.
+  assert.ok(Math.abs(nextDelay() - (1000 / 15 - 10)) < 1e-9);
+  const canvas = all(dialog.body).find(el => el.tagName === 'CANVAS');
+  assert.deepEqual([canvas.width, canvas.height], [1, 2]);
+  assert.deepEqual(draws, [['pixels', [1, 2, 3, 255, 4, 5, 6, 255]], ['transform', 0, -1, 1, 0, 0, 2], ['draw']]);
+  clock = 78; // the timer fired late, as Windows rounds longer timers up to its 15.6 ms tick
+  polling = tick();
+  assert.match(requests.at(-1).path, /\?format=rgba&after=frame-1$/);
+  clock = 80;
+  requests.at(-1).resolve({ status: 204 });
+  await polling;
+  assert.ok(Math.abs(nextDelay() - (2000 / 15 - 80)) < 1e-9, 'a late timer must not push back the next frame');
+  assert.equal(draws.length, 3, '204 must keep the canvas as it was');
+  assert.equal(all(dialog.tools).some(el => el.classList.contains('viewer-status')), false);
+
+  polling = tick();
+  document.visibilityState = 'hidden';
+  await document.dispatch('visibilitychange');
+  await polling;
+  assert.equal(requests.at(-1).signal.aborted, true);
+  assert.equal(timers.size, 0);
+  document.visibilityState = 'visible';
+  await document.dispatch('visibilitychange');
+  polling = tick();
+  callbacks.forEach(fn => fn());
+  await polling;
+  assert.equal(requests.at(-1).signal.aborted, true);
+  assert.equal(timers.size, 0);
 });
 
 // ---- keymap.js: offline profile drafts and revision conflicts

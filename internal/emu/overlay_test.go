@@ -23,6 +23,7 @@ import (
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
+	"modavd/internal/root"
 	"modavd/internal/win"
 	"modavd/internal/win/wintest"
 )
@@ -142,6 +143,12 @@ func withVar[T any](t *testing.T, v *T, val T) {
 	saved := *v
 	*v = val
 	t.Cleanup(func() { *v = saved })
+}
+
+// shortReplaceRetry: a replace meant to keep failing (a folder where the file goes, the target held open) gives up
+// after a moment instead of root's 3 s.
+func shortReplaceRetry(t *testing.T) {
+	t.Cleanup(root.SetReplaceRetryForTest(200 * time.Millisecond))
 }
 
 // winsOf names windows as an overlay's mark does: of qemu q, with the class the fake gives.

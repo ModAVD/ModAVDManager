@@ -374,8 +374,17 @@ func (r *Root) ManifestPath() string   { return filepath.Join(r.Dir, ManifestFil
 
 // ---- mas-avd.json ------------------------------------------------------------------------------------------------
 
-// replaceRetry: AUTO-MAS _REPLACE_RETRY_SECONDS.
-const replaceRetry = 3 * time.Second
+// replaceRetry: AUTO-MAS _REPLACE_RETRY_SECONDS. A variable for tests (SetReplaceRetryForTest).
+var replaceRetry = 3 * time.Second
+
+// SetReplaceRetryForTest makes ReplaceWithRetry give up after d instead of 3 s until restore is called. Only for tests
+// whose replace is meant to keep failing (the target held open, a folder in its place): they need not wait out the
+// whole retry each time.
+func SetReplaceRetryForTest(d time.Duration) (restore func()) {
+	old := replaceRetry
+	replaceRetry = d
+	return func() { replaceRetry = old }
+}
 
 // metadataLockWait bounds the wait for another modavd's read-modify-write (each takes milliseconds, plus at most
 // replaceRetry). A variable for tests.

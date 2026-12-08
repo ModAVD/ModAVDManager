@@ -1410,6 +1410,68 @@ func TestEOFLetsWritesFinish(t *testing.T) {
 	}
 }
 
+// TestUpdateExitShutsDown: an update's request to exit (Options.Exit) shuts the server down the way EOF does: the
+// running start is canceled, the delete finishes first, nothing more is written, Serve returns nil and says why.
+func TestUpdateExitShutsDown(t *testing.T) {
+	deleting := make(chan struct{})
+	release := make(chan struct{})
+	deleteCtx := make(chan error, 1)
+	startCtx := make(chan error, 1)
+	f := &fake{
+		del: func(ctx context.Context, i int) (*emu.DeleteResult, error) {
+			close(deleting)
+			<-release
+			deleteCtx <- ctx.Err()
+			return &emu.DeleteResult{Index: i}, nil
+		},
+		start: func(ctx context.Context, i int, opt emu.StartOptions) (*emu.StartResult, error) {
+			<-ctx.Done()
+			startCtx <- ctx.Err()
+			return nil, errs.Wrap(errs.Canceled, ctx.Err(), "已取消")
+		},
+	}
+	exit := make(chan struct{})
+	h := newHarness(t, f, func(s *server) { s.exit = exit })
+	h.sendJSON(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": modernParams(
+		map[string]any{"name": "start_instance", "arguments": map[string]any{"index": 1}}, nil)})
+	h.sendJSON(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": modernParams(
+		map[string]any{"name": "delete_instance", "arguments": map[string]any{"index": 2, "confirm": true}}, nil)})
+	<-deleting
+	waitCalls(t, f, 2)
+	close(exit)
+	select {
+	case err := <-startCtx:
+		if err != context.Canceled {
+			t.Fatalf("start ctx %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the start was not canceled")
+	}
+	select {
+	case err := <-h.done:
+		t.Fatalf("Serve returned (%v) while the delete was still running", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+	close(release)
+	if err := <-deleteCtx; err != nil {
+		t.Fatalf("the delete was canceled: %v", err)
+	}
+	select {
+	case err := <-h.done:
+		if err != nil {
+			t.Fatalf("Serve after the exit request: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve did not return once the delete was done")
+	}
+	for line := range h.lines {
+		t.Fatalf("output after the exit request: %s", line)
+	}
+	if !h.logs.contains("ModAVD 正在更新，MCP 服务退出") || !h.logs.contains("等 1 个正在写文件的请求做完再退出") {
+		t.Fatalf("exit not logged: %v", h.logs.lines)
+	}
+}
+
 // TestShutdownWaitIsBounded: a write that does not finish in time is canceled and Serve returns anyway.
 func TestShutdownWaitIsBounded(t *testing.T) {
 	deleting := make(chan struct{})

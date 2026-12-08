@@ -18,6 +18,7 @@ import (
 
 	"modavd/internal/errs"
 	"modavd/internal/logx"
+	"modavd/internal/testutil"
 )
 
 // scriptedGuest answers the shell commands of the import code the way a guest would, and records every script.
@@ -215,6 +216,7 @@ func TestRemoveStaleImportDirsKeepsGoingAfterAFailure(t *testing.T) {
 
 // Runs the generated command with a real POSIX shell (skipped without one) on a temporary directory.
 func TestRemoveStaleImportDirsOnDisk(t *testing.T) {
+	testutil.SkipGuestShellOnWindows(t)
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		t.Skip("no sh")

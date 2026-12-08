@@ -53,13 +53,9 @@ jobs:
           if ($bad) { $bad; throw 'gofmt required' }
       - name: go vet
         run: go vet ./...
+      # Guest shell script tests are skipped on Windows (Git's sh is far too slow); Linux and macOS run them.
       - name: go test
-        shell: pwsh
-        run: |
-          $gitRoot = Split-Path -Parent (Split-Path -Parent (Get-Command git).Source)
-          $env:Path = "$(Join-Path $gitRoot 'usr\bin');$env:Path"
-          $env:MODAVD_REQUIRE_INSTALLERX_SH = '1'
-          go test ./...
+        run: go test ./...
       - name: cross-platform vet
         shell: pwsh
         run: |
@@ -153,6 +149,9 @@ jobs:
       - name: go vet
         run: go vet ./...
       - name: go test
+        # Linux must run the InstallerX guest script tests, not skip them for a missing tool.
+        env:
+          MODAVD_REQUIRE_INSTALLERX_SH: ${{ matrix.os == 'ubuntu-24.04' && '1' || '' }}
         run: go test ./...
 
   create-cancel:

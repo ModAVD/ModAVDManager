@@ -212,7 +212,9 @@ func (g *fakeShutdownGuest) run(command string, timeout time.Duration) adb.Resul
 	return adb.Result{Code: 127, Out: "unexpected " + command}
 }
 
-var shutdownNow = time.Date(2026, 11, 29, 21, 5, 7, 0, time.Local)
+// shutdownNow is a function, not a package variable: time.Local read at package init costs every copy of this test
+// binary that runs as a fake adb / qemu / helper tens of milliseconds on Windows (the zone is looked up in the registry).
+func shutdownNow() time.Time { return time.Date(2026, 11, 29, 21, 5, 7, 0, time.Local) }
 
 func linesAt(lines []clockLine, level logx.Level) []string {
 	var out []string
@@ -258,7 +260,7 @@ func TestRecordBeforeShutdownDownloads(t *testing.T) {
 	} {
 		m, lines := clockManager(t)
 		g := &fakeShutdownGuest{downloads: c.res, kernel: kernel}
-		m.recordBeforeShutdown(2, 3*time.Second, g.run, func() time.Time { return shutdownNow })
+		m.recordBeforeShutdown(2, 3*time.Second, g.run, shutdownNow)
 		if !slices.Equal(linesAt(*lines, logx.Warn), c.warns) {
 			t.Errorf("%s: warnings %q", c.name, linesAt(*lines, logx.Warn))
 		}
@@ -338,7 +340,7 @@ func TestRecordBeforeShutdownKernelUnread(t *testing.T) {
 // The file: the agreed name (the problem report collects it), the comment line, an empty line, the log with LF.
 func TestSaveShutdownKernelLog(t *testing.T) {
 	m, _ := clockManager(t)
-	path, err := m.saveShutdownKernelLog(3, adb.Result{Out: "<6>[    0.000000] a\r\n<3>[   12.5] EXT4-fs error\r\n"}, shutdownNow)
+	path, err := m.saveShutdownKernelLog(3, adb.Result{Out: "<6>[    0.000000] a\r\n<3>[   12.5] EXT4-fs error\r\n"}, shutdownNow())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +351,7 @@ func TestSaveShutdownKernelLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "# 实例 3 关机前的客体内核日志，读于 " + shutdownNow.Format(time.RFC3339) + "；来源 adb shell su 0 logcat -b kernel -d\n" +
+	want := "# 实例 3 关机前的客体内核日志，读于 " + shutdownNow().Format(time.RFC3339) + "；来源 adb shell su 0 logcat -b kernel -d\n" +
 		"\n<6>[    0.000000] a\n<3>[   12.5] EXT4-fs error\n"
 	if string(b) != want {
 		t.Fatalf("content %q\nwant %q", b, want)
@@ -370,7 +372,7 @@ func TestShutdownKernelLogContentTruncates(t *testing.T) {
 		fmt.Fprintf(&log, "<6>[%10d.000000] 第 %d 行 kernel line\n", k, k)
 	}
 	full := log.String()
-	b := shutdownKernelLogContent(1, full, shutdownNow, shutdownKernelLogMax)
+	b := shutdownKernelLogContent(1, full, shutdownNow(), shutdownKernelLogMax)
 	if len(b) > shutdownKernelLogMax {
 		t.Fatalf("%d bytes, over %d", len(b), shutdownKernelLogMax)
 	}
@@ -392,7 +394,7 @@ func TestShutdownKernelLogContentTruncates(t *testing.T) {
 
 	// one huge line: cut at a character start, still within the limit
 	huge := strings.Repeat("内核", 200)
-	b = shutdownKernelLogContent(1, huge, shutdownNow, 600)
+	b = shutdownKernelLogContent(1, huge, shutdownNow(), 600)
 	if len(b) > 600 || !strings.HasSuffix(huge, string(b[strings.LastIndex(string(b), "\n\n")+2:])) {
 		t.Fatalf("huge line: %d bytes %q", len(b), b)
 	}
@@ -409,7 +411,7 @@ func TestShutdownKernelLogContentTruncates(t *testing.T) {
 	}
 	full = log.String()
 	for limit := 1000; limit < 1400; limit++ {
-		b := shutdownKernelLogContent(1, full, shutdownNow, limit)
+		b := shutdownKernelLogContent(1, full, shutdownNow(), limit)
 		parts := strings.SplitN(string(b), "\n", 4)
 		body := parts[3]
 		cut := len(full) - len(body)
@@ -435,7 +437,7 @@ func TestShutdownKernelLogKeepsFive(t *testing.T) {
 		}
 	}
 	for k := range 7 {
-		if _, err := m.saveShutdownKernelLog(3, adb.Result{Out: "k\n"}, shutdownNow.Add(time.Duration(k)*time.Second)); err != nil {
+		if _, err := m.saveShutdownKernelLog(3, adb.Result{Out: "k\n"}, shutdownNow().Add(time.Duration(k)*time.Second)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -449,7 +451,7 @@ func TestShutdownKernelLogKeepsFive(t *testing.T) {
 	}
 	want := append([]string{}, others...)
 	for k := 2; k < 7; k++ {
-		want = append(want, "mas_3-"+shutdownNow.Add(time.Duration(k)*time.Second).Format("20060102-150405")+"-kernel.txt")
+		want = append(want, "mas_3-"+shutdownNow().Add(time.Duration(k)*time.Second).Format("20060102-150405")+"-kernel.txt")
 	}
 	slices.Sort(kept)
 	slices.Sort(want)
