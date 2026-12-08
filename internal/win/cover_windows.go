@@ -17,16 +17,33 @@ import (
 
 // Cover windows: the boot screen laid over the emulator's windows (ModAVD/ModAVD#259, emu overlay.go).
 //
-// A cover is a pop-up window with no owner: an owner would tie its input queue to the emulator window's thread (a window
-// owned across processes shares activation and message state with its owner), and a hung emulator window would hang the
-// cover with it. So the cover follows the emulator window by itself: Sync, called at every window event of the emulator's
-// process and every 100 ms, puts it where the window is, shows or hides it as the window is, and lifts it to the place
-// right above that window in the z-order (SetWindowPos on the cover only). It never takes the focus
-// (WS_EX_NOACTIVATE, SW_SHOWNOACTIVATE, MA_NOACTIVATE) and swallows the mouse until
-// SetPassThrough turns it into a layer that only shows (WS_EX_TRANSPARENT | WS_EX_LAYERED, HTTRANSPARENT). It has no
-// taskbar button (WS_EX_TOOLWINDOW). All of it, the timer, the window-event hooks and the painting, runs on the one OS
-// thread of RunOverlay; other goroutines reach it through Post and Quit. A request to end (Quit, WM_CLOSE, the end of the
-// session) is a flag that the loop looks at on every turn, not only a posted message.
+// The cover of an emulator window is a child window of it (WS_CHILD, made with the emulator window as its parent, across
+// the two processes), over its client area and on top of its other child windows. The desktop composes a child with its
+// parent, so a moved window takes its cover along in the same frame: a cover that was a window of its own lagged a fast
+// drag by up to about 210 pixels whatever it did, because the two windows of two processes were moved in different frames
+// (ModAVD/ModAVD#452). Sync, called at every window event of the emulator's process and every 100 ms, only sizes the
+// cover to the client area (and the title strip it leaves open, BootContentTop), keeps it above the emulator's own child
+// windows and shows or hides it as the window is shown or minimized.
+//
+// The cover is layered (WS_EX_LAYERED, opaque until SetAlpha): gfxstream presents the picture in a child window of its
+// own, and a plain child window over it is drawn under that picture; a layered one is composed above it. Windows makes
+// layered child windows only for a program whose manifest names Windows 8 or later (both exes' does, winres).
+//
+// What a child across two processes costs: Windows joins the input queues of the two window threads, and destroying the
+// emulator window destroys the cover with it, which waits for the overlay's thread to answer (measured: DestroyWindow of
+// the parent waits as long as the cover's thread does not pump). So nothing on this thread may block for long: it never
+// sends to the emulator's windows or waits on them (EnableWindow and PrintWindow run on goroutines of their own, emu
+// overlay.go and boot_header_windows.go), and the emulator's windows are only read here (GetWindowRect, GetProp). When
+// the overlay's process ends, its windows go with it and the emulator window is untouched.
+//
+// The stand-alone cover of a restart (no emulator window, Owner 0) is a pop-up window of its own as before.
+//
+// A cover never takes the focus (MA_NOACTIVATE) and swallows the mouse until SetPassThrough turns it into a layer that
+// only shows (WS_EX_TRANSPARENT | WS_EX_LAYERED, which hit-testing skips). All of it, the timer, the window-event hooks
+// and the painting, runs on the one OS thread of RunOverlay; other goroutines reach it through Post and Quit. A request to
+// end (Quit, WM_CLOSE, the end of the session) is a flag that the loop looks at on every turn, not only a posted message.
+// The session's end reaches the overlay through its control window, a hidden top-level window (child windows do not get
+// WM_QUERYENDSESSION).
 
 // Rect is a rectangle in screen pixels (right and bottom are not part of it, as RECT).
 type Rect struct{ Left, Top, Right, Bottom int32 }
@@ -89,56 +106,60 @@ var (
 )
 
 const (
-	wsPopup           = 0x80000000
-	wsExToolWindow    = 0x00000080
-	wsExNoActivate    = 0x08000000
-	wsExTopmost       = 0x00000008
-	swShowNoActivate  = 4
-	gwlExStyle        = ^uintptr(19) // GWL_EXSTYLE (-20)
-	wsExLayered       = 0x00080000
-	wsExTransparent   = 0x00000020
-	lwaAlpha          = 0x2
-	htTransparent     = ^uintptr(0) // HTTRANSPARENT (-1)
-	hwndTopmost       = ^uintptr(0) // HWND_TOPMOST (-1)
-	hwndNoTopmost     = ^uintptr(1) // HWND_NOTOPMOST (-2)
-	swpHideWindow     = 0x0080
-	gwHwndNext        = 2
-	gwHwndPrev        = 3
-	swpNoSize         = 0x0001
-	swpNoMove         = 0x0002
-	swpNoZOrder       = 0x0004
-	swpNoActivate     = 0x0010
-	swpShowWindow     = 0x0040
-	swpNoOwnerZOrder  = 0x0200
-	swpAsyncWindowPos = 0x4000
-	wmPaint           = 0x000F
-	wmEraseBkgnd      = 0x0014
-	wmSetCursor       = 0x0020
-	wmMouseActivate   = 0x0021
-	wmNcHitTest       = 0x0084
-	wmClose           = 0x0010
-	wmQueryEndSession = 0x0011
-	wmPrint           = 0x0317
-	wmPrintClient     = 0x0318
-	wmEndSession      = 0x0016
-	htClient          = 1
-	maNoActivate      = 3
-	idcArrow          = 32512
-	srcCopy           = 0x00CC0020
-	biRGB             = 0
-	dibRGBColors      = 0
-	transparentBk     = 1
-	dtCenter          = 0x1
-	dtVCenter         = 0x4
-	dtSingleLine      = 0x20
-	dtNoPrefix        = 0x800
-	dtEndEllipsis     = 0x8000
-	dtWordBreak       = 0x10
-	fwBold            = 700
-	fwNormal          = 400
-	antialiasedQual   = 4
-	defaultCharset    = 1
-	pwRenderFull      = 2
+	wsPopup            = 0x80000000
+	wsChild            = 0x40000000
+	wsClipSiblings     = 0x04000000
+	wsExToolWindow     = 0x00000080
+	wsExNoActivate     = 0x08000000
+	wsExNoParentNotify = 0x00000004
+	wsExTopmost        = 0x00000008
+	swShowNoActivate   = 4
+	gwlExStyle         = ^uintptr(19) // GWL_EXSTYLE (-20)
+	wsExLayered        = 0x00080000
+	wsExTransparent    = 0x00000020
+	lwaAlpha           = 0x2
+	htTransparent      = ^uintptr(0) // HTTRANSPARENT (-1)
+	hwndTop            = 0
+	hwndNoTopmost      = ^uintptr(1) // HWND_NOTOPMOST (-2)
+	swpHideWindow      = 0x0080
+	gwHwndNext         = 2
+	gwHwndPrev         = 3
+	swpNoSize          = 0x0001
+	swpNoMove          = 0x0002
+	swpNoZOrder        = 0x0004
+	swpNoActivate      = 0x0010
+	swpShowWindow      = 0x0040
+	swpNoOwnerZOrder   = 0x0200
+	swpAsyncWindowPos  = 0x4000
+	wmPaint            = 0x000F
+	wmEraseBkgnd       = 0x0014
+	wmSetCursor        = 0x0020
+	wmMouseActivate    = 0x0021
+	wmNcHitTest        = 0x0084
+	wmClose            = 0x0010
+	wmNcDestroy        = 0x0082
+	wmQueryEndSession  = 0x0011
+	wmPrint            = 0x0317
+	wmPrintClient      = 0x0318
+	wmEndSession       = 0x0016
+	htClient           = 1
+	maNoActivate       = 3
+	idcArrow           = 32512
+	srcCopy            = 0x00CC0020
+	biRGB              = 0
+	dibRGBColors       = 0
+	transparentBk      = 1
+	dtCenter           = 0x1
+	dtVCenter          = 0x4
+	dtSingleLine       = 0x20
+	dtNoPrefix         = 0x800
+	dtEndEllipsis      = 0x8000
+	dtWordBreak        = 0x10
+	fwBold             = 700
+	fwNormal           = 400
+	antialiasedQual    = 4
+	defaultCharset     = 1
+	pwRenderFull       = 2
 
 	// WinEvents: object show / hide / destroy / location change, and system minimize start / end
 	eventObjectDestroy     = 0x8001
@@ -157,7 +178,6 @@ const (
 	timerID        = 1
 	wmCoverWake    = wmApp + 10
 	wmCoverCall    = wmApp + 11
-	hwndMessage    = ^uintptr(2) // HWND_MESSAGE (-3)
 )
 
 type paintStruct struct {
@@ -329,9 +349,11 @@ func captureWindowBGRA(hwnd uintptr, full bool, w, h int) ([]byte, bool) {
 // CoverSpec says where the cover of one emulator window goes.
 type CoverSpec struct {
 	Owner uintptr // the emulator window; zero is the stand-alone cover during a restart
-	Rect  Rect    // where, in screen pixels
-	Show  bool    // visible now (the owner is shown and not minimized)
-	Main  bool    // the main window's cover (gets the boot screen), else a plain one
+	// Rect is where the stand-alone cover goes, in screen pixels. The cover of an owner is a child window of it over its
+	// client area as Sync finds it, so Rect does not place it.
+	Rect Rect
+	Show bool // visible now (the owner is shown and not minimized)
+	Main bool // the main window's cover (gets the boot screen), else a plain one
 }
 
 // OverlayOptions of RunOverlay. Every function runs on the overlay's thread.
@@ -367,7 +389,7 @@ type Overlay struct {
 	calls       chan func()
 	done        chan struct{}
 	hooks       []uintptr
-	wakePending bool // a full scan is already queued on the window thread
+	wakePending bool // a Wake is already posted: the window events of a drag come by the hundred, one look is enough
 	quit        atomic.Bool
 	pass        bool  // the covers only show (SetPassThrough)
 	alpha       uint8 // how opaque they are while they only show (SetAlpha)
@@ -375,11 +397,11 @@ type Overlay struct {
 }
 
 type cover struct {
-	input  bootInput
-	hwnd   uintptr
-	owner  uintptr
+	input bootInput
+	hwnd  uintptr // 0 once the window is gone (its parent, the emulator window, took it along)
+	owner uintptr
+	// rect is where the cover is: in the owner's client coordinates for a child cover, on the screen for the stand-alone one
 	rect   Rect
-	inset  int32 // title strip excluded from the main cover's client rectangle
 	shown  bool
 	main   bool
 	canvas Canvas
@@ -422,7 +444,8 @@ func RunOverlay(opt OverlayOptions) error {
 		}
 	}
 	name, _ := syscall.UTF16PtrFromString(ctlClassName)
-	ctl, err := call(procCreateWindowExW, 0, uintptr(unsafe.Pointer(name)), 0, 0, 0, 0, 0, 0, hwndMessage, 0, inst, 0)
+	// a hidden top-level window, not a message-only one: it gets the end of the session when every cover is a child window
+	ctl, err := call(procCreateWindowExW, wsExToolWindow|wsExNoActivate, uintptr(unsafe.Pointer(name)), 0, wsPopup, 0, 0, 0, 0, 0, 0, inst, 0)
 	if ctl == 0 {
 		return errors.New("建遮罩控制窗口失败: " + err.Error())
 	}
@@ -451,9 +474,7 @@ func RunOverlay(opt OverlayOptions) error {
 	o.Watch(0)
 	procKillTimer.Call(ctl, timerID)
 	for _, c := range o.covers {
-		c.requestBootInput(false)
-		procDestroyWindow.Call(c.hwnd)
-		c.canvas.release()
+		c.destroy()
 	}
 	o.covers = nil
 	o.header.bar.release()
@@ -498,10 +519,13 @@ func (o *Overlay) Quitting() bool { return o.quit.Load() }
 func (o *Overlay) SetPassThrough(on bool) {
 	o.pass = on
 	for _, c := range o.covers {
+		if c.hwnd == 0 {
+			continue
+		}
 		if on {
 			c.requestBootInput(false)
 		}
-		if !setPassThrough(c.hwnd, on) && on {
+		if !setPassThrough(c.hwnd, on, c.owner != 0) && on {
 			c.dead = true
 			procSetWindowPos.Call(c.hwnd, 0, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoZOrder|swpNoActivate|swpHideWindow)
 			c.shown = false
@@ -520,7 +544,7 @@ func (o *Overlay) SetAlpha(a uint8) {
 		return
 	}
 	for _, c := range o.covers {
-		if !c.dead {
+		if !c.dead && c.hwnd != 0 {
 			setCoverAlpha(c.hwnd, a)
 		}
 	}
@@ -534,20 +558,29 @@ func setCoverAlpha(hwnd uintptr, a uint8) {
 var setExStyle = func(hwnd, style uintptr) { procSetWindowLongPtrW.Call(hwnd, gwlExStyle, style) }
 
 // setPassThrough sets or clears the layer-that-only-shows style and reports whether the window has it (or not) afterwards.
-func setPassThrough(hwnd uintptr, on bool) bool {
+// A child cover is layered all along (it would be drawn under gfxstream's picture otherwise): only WS_EX_TRANSPARENT
+// comes and goes, and it is opaque again when it takes the mouse again.
+func setPassThrough(hwnd uintptr, on, child bool) bool {
+	bits, keep := uintptr(wsExLayered|wsExTransparent), uintptr(0)
+	if child {
+		bits, keep = wsExTransparent, wsExLayered
+	}
 	style := exStyleOf(hwnd)
 	if on {
-		style |= wsExLayered | wsExTransparent
+		style |= bits
 	} else {
-		style &^= wsExLayered | wsExTransparent
+		style &^= bits
 	}
 	setExStyle(hwnd, style)
 	got := exStyleOf(hwnd) & (wsExLayered | wsExTransparent)
-	if !on {
-		return got == 0
-	}
-	if got != wsExLayered|wsExTransparent {
+	if !on && got != keep {
 		return false
+	}
+	if on && got != wsExLayered|wsExTransparent {
+		return false
+	}
+	if !on && !child {
+		return true
 	}
 	r, _, _ := procSetLayeredAttrs.Call(hwnd, 0, 255, lwaAlpha)
 	return r != 0
@@ -558,71 +591,53 @@ func exStyleOf(hwnd uintptr) uintptr {
 	return style
 }
 
-// insertAfterFor is where a cover of owner goes in the z-order: right above the owner, in the owner's layer. The cover is
-// topmost exactly when the owner is. Above a non-topmost owner it is put under the window that is above the owner, unless
-// that is a topmost window (a third party's): then at the top of the non-topmost windows, which never makes the cover
-// topmost and never puts it over that window.
-func insertAfterFor(owner uintptr) (after uintptr, topmost bool) {
-	prev, _, _ := procGetWindow.Call(owner, gwHwndPrev)
-	if exStyleOf(owner)&wsExTopmost != 0 {
-		if prev == 0 {
-			return hwndTopmost, true
-		}
-		return prev, true
+// place makes cover c sit at r (in its owner's client coordinates for a child cover, on the screen for the stand-alone
+// one) and be shown or not, with one SetWindowPos on the cover (position, size, z-order and visibility together, never
+// activating anything): nothing is called when the cover is already as it should be. A child cover is kept above the
+// emulator window's own child windows (gfxstream's picture is one, and it can be made again); the stand-alone cover is put
+// above the windows that are not topmost when it is shown, and left where focus changes put it after that.
+func (o *Overlay) place(c *cover, r Rect, show bool) {
+	w, h := r.Width(), r.Height()
+	if w <= 0 || h <= 0 || c.dead {
+		show = false
 	}
-	if prev == 0 || exStyleOf(prev)&wsExTopmost != 0 {
-		return hwndNoTopmost, false
-	}
-	return prev, false
-}
-
-// place makes cover c what s says with one SetWindowPos on the cover (position, size, z-order and visibility together,
-// never activating anything, so nothing is covered for a moment that should not be): nothing is called when the cover is
-// already as it should be.
-func (o *Overlay) place(c *cover, s CoverSpec, w, h int) {
-	resized := w != c.rect.Width() || h != c.rect.Height()
-	rectChanged := s.Rect != c.rect && w > 0 && h > 0
-	if !s.Show {
-		flags := uintptr(swpNoActivate | swpNoZOrder)
-		if c.shown {
-			flags |= swpHideWindow
-		}
-		if c.shown || rectChanged {
-			if !rectChanged {
+	moved := r != c.rect && w > 0 && h > 0
+	resized := moved && (w != c.rect.Width() || h != c.rect.Height())
+	if !show {
+		if c.shown || moved {
+			flags := uintptr(swpNoActivate | swpNoZOrder)
+			if c.shown {
+				flags |= swpHideWindow
+			}
+			if !moved {
 				flags |= swpNoMove | swpNoSize
 			}
-			procSetWindowPos.Call(c.hwnd, 0, uintptr(int(s.Rect.Left)), uintptr(int(s.Rect.Top)), uintptr(w), uintptr(h), flags)
+			procSetWindowPos.Call(c.hwnd, 0, uintptr(int(r.Left)), uintptr(int(r.Top)), uintptr(w), uintptr(h), flags)
 			c.shown = false
-			if rectChanged {
-				c.rect = s.Rect
-				if resized {
-					procInvalidateRect.Call(c.hwnd, 0, 0)
-				}
-			}
 		}
-		return
+	} else {
+		after, zOK := uintptr(hwndTop), true
+		if c.owner != 0 {
+			above, _, _ := procGetWindow.Call(c.hwnd, gwHwndPrev)
+			zOK = above == 0
+		} else if !c.shown {
+			after, zOK = hwndNoTopmost, false
+		}
+		if c.shown && zOK && !moved {
+			return
+		}
+		flags := uintptr(swpNoActivate | swpShowWindow)
+		if !moved {
+			flags |= swpNoMove | swpNoSize
+		}
+		if zOK {
+			flags |= swpNoZOrder
+		}
+		procSetWindowPos.Call(c.hwnd, after, uintptr(int(r.Left)), uintptr(int(r.Top)), uintptr(w), uintptr(h), flags)
+		c.shown = true
 	}
-	after, topmost := insertAfterFor(c.owner)
-	next, _, _ := procGetWindow.Call(c.hwnd, gwHwndNext)
-	zOK := next == c.owner && (exStyleOf(c.hwnd)&wsExTopmost != 0) == topmost
-	if c.owner == 0 {
-		after = hwndNoTopmost
-		zOK = true // place above non-topmost windows once; then respect changes in focus
-	}
-	if c.shown && zOK && !rectChanged {
-		return
-	}
-	flags := uintptr(swpNoActivate | swpShowWindow)
-	if !rectChanged {
-		flags |= swpNoMove | swpNoSize
-	}
-	if zOK && (c.shown || c.owner != 0) {
-		flags |= swpNoZOrder
-	}
-	procSetWindowPos.Call(c.hwnd, after, uintptr(int(s.Rect.Left)), uintptr(int(s.Rect.Top)), uintptr(w), uintptr(h), flags)
-	c.shown = true
-	if rectChanged {
-		c.rect = s.Rect
+	if moved {
+		c.rect = r
 		if resized {
 			procInvalidateRect.Call(c.hwnd, 0, 0)
 		}
@@ -672,65 +687,92 @@ func (o *Overlay) Sync(specs []CoverSpec) {
 	for _, s := range specs {
 		seen[s.Owner] = true
 		c := o.covers[s.Owner]
+		if c != nil && c.hwnd == 0 { // the emulator window took its cover along: a new one if the window is still there
+			c.destroy()
+			delete(o.covers, s.Owner)
+			c = nil
+		}
+		r := s.Rect
+		if s.Owner != 0 {
+			cr, _ := rectOf(procGetClientRect, s.Owner)
+			r = Rect{Right: cr.Right, Bottom: cr.Bottom}
+		}
 		if c == nil {
-			c = o.newCover(s)
+			c = o.newCover(s.Owner, s.Main, r)
 			if c == nil {
 				continue
 			}
 			o.covers[s.Owner] = c
 		}
 		c.main = s.Main
-		c.inset = 0
+		show := s.Show
 		if s.Main && s.Owner != 0 {
 			top := windowProperty(s.Owner, bootContentTop)
 			c.requestBootInput(top != 0 && !o.pass)
-			if top != 0 && top-1 <= uintptr(max(s.Rect.Height(), 0)) && (c.input.accepted || o.pass) {
-				c.inset = int32(top - 1)
-				s.Rect.Top += c.inset
+			if top != 0 && top-1 <= uintptr(max(r.Height(), 0)) && (c.input.accepted || o.pass) {
+				r.Top += int32(top - 1)
 				if c.input.accepted && s.Show {
 					o.header.remember(s.Owner, int32(top-1))
 				}
 			}
 		} else if !s.Main && showToolbar && (o.pass || !IsWindowEnabled(s.Owner)) {
-			s.Show = false
+			show = false
 		}
-		w, h := s.Rect.Width(), s.Rect.Height()
-		if w <= 0 || h <= 0 || c.dead {
-			s.Show = false
-		}
-		o.place(c, s, w, h)
+		o.place(c, r, show)
 	}
 	for owner, c := range o.covers {
 		if !seen[owner] {
-			c.requestBootInput(false)
-			procDestroyWindow.Call(c.hwnd)
-			c.canvas.release()
+			c.destroy()
 			delete(o.covers, owner)
 		}
 	}
 }
 
+// destroy ends the cover: the binding with QEMU, the window (unless its parent took it along already), the bitmaps.
+func (c *cover) destroy() {
+	c.requestBootInput(false)
+	if c.hwnd != 0 {
+		procDestroyWindow.Call(c.hwnd)
+		c.hwnd = 0
+	}
+	c.canvas.release()
+}
+
 // Invalidate asks for a repaint of every shown cover.
 func (o *Overlay) Invalidate() {
 	for _, c := range o.covers {
-		if c.shown {
+		if c.shown && c.hwnd != 0 {
 			procInvalidateRect.Call(c.hwnd, 0, 0)
 		}
 	}
 }
 
-func (o *Overlay) newCover(s CoverSpec) *cover {
+// newCover makes the cover of owner, hidden (place shows it): a layered child window of owner at r (its client
+// coordinates), opaque until it only shows; for owner 0 the stand-alone pop-up window at r on the screen, which has no
+// taskbar button and does not activate. nil when Windows does not make it.
+func (o *Overlay) newCover(owner uintptr, main bool, r Rect) *cover {
 	inst, _, _ := procGetModuleHandleW.Call(0)
 	cls, _ := syscall.UTF16PtrFromString(coverClassName)
-	w, h := max(s.Rect.Width(), 1), max(s.Rect.Height(), 1)
-	// created hidden (no WS_VISIBLE) and without an owner; ShowWindow(SW_SHOWNOACTIVATE) shows it without taking the focus
-	hwnd, _ := call(procCreateWindowExW, wsExToolWindow|wsExNoActivate, uintptr(unsafe.Pointer(cls)), 0, wsPopup,
-		uintptr(int(s.Rect.Left)), uintptr(int(s.Rect.Top)), uintptr(w), uintptr(h), 0, 0, inst, 0)
+	w, h := max(r.Width(), 1), max(r.Height(), 1)
+	ex, style := uintptr(wsExToolWindow|wsExNoActivate), uintptr(wsPopup)
+	if owner != 0 {
+		// WS_EX_NOPARENTNOTIFY: Qt is told nothing about a window it did not make
+		ex, style = wsExLayered|wsExNoParentNotify, wsChild|wsClipSiblings
+	}
+	hwnd, _ := call(procCreateWindowExW, ex, uintptr(unsafe.Pointer(cls)), 0, style,
+		uintptr(int(r.Left)), uintptr(int(r.Top)), uintptr(w), uintptr(h), owner, 0, inst, 0)
 	if hwnd == 0 {
 		return nil
 	}
-	c := &cover{hwnd: hwnd, owner: s.Owner, main: s.Main}
-	if o.pass && !setPassThrough(hwnd, true) {
+	c := &cover{hwnd: hwnd, owner: owner, main: main}
+	if owner != 0 {
+		// a layered window shows nothing until it has its attributes
+		if ok, _, _ := procSetLayeredAttrs.Call(hwnd, 0, 255, lwaAlpha); ok == 0 {
+			procDestroyWindow.Call(hwnd)
+			return nil
+		}
+	}
+	if o.pass && !setPassThrough(hwnd, true, owner != 0) {
 		c.dead = true
 	} else if o.pass && o.alphaSet {
 		setCoverAlpha(hwnd, o.alpha)
@@ -793,37 +835,17 @@ func ctlProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 	return r
 }
 
-func winEventProc(_, event, hwnd, idObject, _, _, _ uintptr) uintptr {
+func winEventProc(_, event, _, idObject, _, _, _ uintptr) uintptr {
 	o := overlayCur.Load()
 	if o == nil || o.ctl == 0 || (idObject != objidWindow && uint32(event) != eventSystemMinStart && uint32(event) != eventSystemMinEnd) {
 		return 0
 	}
-	// Out-of-context hooks run on the overlay thread. Move the existing bitmap
-	// before waiting for another message, enumerating windows or repainting.
-	if event == eventObjectLocation {
-		if c := o.covers[hwnd]; c != nil && c.shown && c.main {
-			c.followMove()
-		}
-	}
+	// out-of-context hooks run on the overlay's thread: one Wake in the queue at a time
 	if !o.wakePending {
 		ok, _, _ := procPostMessageW.Call(o.ctl, wmCoverWake, 0, 0)
 		o.wakePending = ok != 0
 	}
 	return 0
-}
-
-func (c *cover) followMove() {
-	g := GeometryOf(c.owner)
-	r := g.Client
-	r.Top += c.inset
-	if !g.Visible || g.Minimized || r == c.rect || r.Width() != c.rect.Width() || r.Height() != c.rect.Height() {
-		return // Sync handles visibility, DPI and size changes.
-	}
-	ok, _, _ := procSetWindowPos.Call(c.hwnd, 0, uintptr(r.Left), uintptr(r.Top), 0, 0,
-		swpNoActivate|swpNoSize|swpNoZOrder)
-	if ok != 0 {
-		c.rect = r
-	}
 }
 
 func coverProc(hwnd, msg, wparam, lparam uintptr) uintptr {
@@ -836,6 +858,14 @@ func coverProc(hwnd, msg, wparam, lparam uintptr) uintptr {
 		return htClient
 	case wmMouseActivate:
 		return maNoActivate
+	case wmNcDestroy:
+		// a child cover goes with its parent, the emulator window (closed, or a new native window of Qt's): Sync makes a
+		// new one when the window is still listed, and the handle is never used again
+		if o != nil {
+			if c := o.cover(hwnd); c != nil {
+				c.hwnd, c.shown = 0, false
+			}
+		}
 	case wmEraseBkgnd:
 		return 1
 	case wmSetCursor:

@@ -63,14 +63,18 @@ const manifest = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 `
 
 // target is one exe: the package folder (relative to the module root) its .syso goes into, and what its manifest and
-// version information say.
+// version information say. A test target gets the manifest only: internal/win/wintest is imported by tests alone, so its
+// .syso goes into the test binaries of internal/win and internal/emu, which then run with the exes' manifest (the boot
+// cover is a layered child window, which Windows makes only for a program whose manifest names Windows 8 or later).
 type target struct {
 	dir, exe, assembly, description string
+	test                            bool
 }
 
 var targets = []target{
 	{dir: "cmd/modavd-gui", exe: "ModAVD.exe", assembly: "ModAVD.Manager", description: "ModAVD manager"},
 	{dir: ".", exe: "modavd.exe", assembly: "ModAVD.CLI", description: "ModAVD command line and MCP server"},
+	{dir: "internal/win/wintest", assembly: "ModAVD.Test", test: true},
 }
 
 const (
@@ -122,6 +126,10 @@ func main() {
 		if err := os.WriteFile(out, files[t.dir], 0o644); err != nil {
 			fail(err)
 		}
+		if t.test {
+			fmt.Printf("%s: %d bytes (manifest for tests)\n", out, len(files[t.dir]))
+			continue
+		}
 		fmt.Printf("%s: %d bytes (%s, version %s)\n", out, len(files[t.dir]), t.exe, buildinfo.Version)
 	}
 }
@@ -164,9 +172,12 @@ func build(root string) (map[string][]byte, error) {
 	}
 	files := map[string][]byte{}
 	for _, t := range targets {
-		res := append(slices.Clone(icons),
-			resource{typ: rtManifest, id: 1, data: []byte(strings.Replace(manifest, "{{NAME}}", t.assembly, 1))},
-			resource{typ: rtVersion, id: 1, data: versionInfo(version, buildinfo.Version, t)})
+		man := resource{typ: rtManifest, id: 1, data: []byte(strings.Replace(manifest, "{{NAME}}", t.assembly, 1))}
+		if t.test {
+			files[t.dir] = coff([]resource{man})
+			continue
+		}
+		res := append(slices.Clone(icons), man, resource{typ: rtVersion, id: 1, data: versionInfo(version, buildinfo.Version, t)})
 		files[t.dir] = coff(res)
 	}
 	return files, nil

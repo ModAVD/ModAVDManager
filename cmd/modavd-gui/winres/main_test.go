@@ -19,8 +19,8 @@ func TestSysoUpToDate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(files) != 2 {
-		t.Fatalf("build wrote %d files, want 2", len(files))
+	if len(files) != len(targets) {
+		t.Fatalf("build wrote %d files, want %d", len(files), len(targets))
 	}
 	for dir, want := range files {
 		got, err := os.ReadFile(filepath.Join(root, dir, sysoName))
