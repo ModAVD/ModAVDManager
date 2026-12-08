@@ -961,8 +961,6 @@ func TestStartCancelledMidSetupDoesNotStickAtStarting(t *testing.T) {
 	}
 }
 
-// Cancelled during the wait for /sdcard (the last part of the setup): that is no completed setup: no "done" record, no
-// boot record (so the default adb server is not told), and Start returns the cancellation.
 func TestStartInterruptedByStop(t *testing.T) {
 	t.Run("graceful during setup", func(t *testing.T) {
 		s := newStartRun(t)
@@ -1046,8 +1044,29 @@ func TestStartInterruptedByStop(t *testing.T) {
 			t.Fatal("failed stop left a request for the live QEMU")
 		}
 	})
+
+	t.Run("released stop request for live QEMU does not cancel startup", func(t *testing.T) {
+		s := newStartRun(t)
+		s.owedMarker()
+		withVar(t, &waitBootProbe, func(*Manager, context.Context, int, time.Duration, bool) (bool, bool) {
+			// Simulate observing the record of a failed stop after its lock is released.
+			if !s.m.recordStoppedQemu(s.i, s.q) {
+				t.Fatal("could not publish stop record")
+			}
+			return true, true
+		})
+		res, err := s.start(t.Context(), nil)
+		if err != nil || res == nil {
+			t.Fatalf("start with a live QEMU and no active stop: result=%+v err=%v", res, err)
+		}
+		if rec, ok := s.m.readReady(s.i); !ok || !rec.Done || !s.q.Alive() {
+			t.Fatalf("startup did not finish: ready=%+v found=%v alive=%v", rec, ok, s.q.Alive())
+		}
+	})
 }
 
+// Cancelled during the wait for /sdcard (the last part of the setup): that is no completed setup: no "done" record, no
+// boot record (so the default adb server is not told), and Start returns the cancellation.
 func TestStartCancelledDuringSdcardWaitIsNotDone(t *testing.T) {
 	s := newStartRun(t)
 	setCap(t, time.Hour)

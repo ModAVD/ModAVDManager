@@ -331,7 +331,8 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	newStop := func() bool {
 		stop := m.readStoppedQemu(i)
-		return stop.QemuPID != 0 && stop != stopBefore
+		// Use the recorded process even before this start has observed QEMU.
+		return stop != stopBefore && m.bootStopped(i, host.Process{PID: stop.QemuPID, Created: stop.QemuCreated})
 	}
 
 	var res *StartResult
