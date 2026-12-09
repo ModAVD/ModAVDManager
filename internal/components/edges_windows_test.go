@@ -155,9 +155,12 @@ func TestRetryDelayAndCancel(t *testing.T) {
 			cancel()
 		}
 	})
+	// 取消这半段把重试间隔拉到 20 秒、只断言 10 秒内返回：慢机器上多出的零点几
+	// 秒、几秒不会误报，而取消不生效就会等满 20 秒，仍能抓住。
+	retryDelay = 20 * time.Second
 	start := time.Now()
 	_, err := Fetch(ctx, tempRoot(t), o)
-	if errs.CodeOf(err) != errs.Canceled || len(m2.zipReqs()) != 1 || time.Since(start) > time.Second {
+	if errs.CodeOf(err) != errs.Canceled || len(m2.zipReqs()) != 1 || time.Since(start) > 10*time.Second {
 		t.Fatal(fmt.Sprint(err), len(m2.zipReqs()), time.Since(start))
 	}
 }
