@@ -21,8 +21,9 @@ package emu
 //
 // Time limits: AUTO-MAS gives close 30 s in all, see the shutdown constants in manager.go (worst case 28 s,
 // stopBudget). The graceful path counts from the first look for qemu: Android gets until gracefulDeadline, and the
-// fallback the rest of the budget (fallbackKillTimeout). A shutdown command that comes back with 0 is followed by one
-// look at the guest (guestShutdownProbe, at most shutdownProbeTimeout), inside that same window, so it moves no limit.
+// fallback the rest of the budget (fallbackKillTimeout). A shutdown command that comes back while qemu still runs is
+// followed by a look at the guest (guestShutdownProbe, at most shutdownProbeTimeout), and one that has not begun to
+// shut down gets the command again (shutdownResends, shutdownResendGap), all inside that same window, so no limit moves.
 // Making the private adb usable (adb.Client.PrepareForClose) takes at most adbServerStartOnClose, the try to bring an
 // offline instance back (ModAVD/ModAVD#292) included. adb commands here never re-register (that costs 5 s more),
 // and starting the private server counts against the command's own limit (TotalTimeout). Between prepare and HOME,
@@ -100,6 +101,13 @@ var (
 	startingQemuWait = 10 * time.Second
 	startingQemuPoll = 500 * time.Millisecond
 	homeWait         = 2 * time.Second
+	// shutdownResends is how many times gracefulShutdown sends the shutdown command again when the guest took no
+	// notice of it, shutdownResendGap how long it waits before each (ModAVD/ModAVD#320). Both inside the graceful
+	// window, so no limit moves.
+	shutdownResends   = 2
+	shutdownResendGap = 3 * time.Second
+	// shutdownResendMinLeft is the least that must be left of the window for a resend to go out after the pause.
+	shutdownResendMinLeft = time.Second
 )
 
 // stopOpsOf builds the side effects of a stop on qemu p (Manager.stopOpsFor); a variable so a test can drive Stop
@@ -357,31 +365,67 @@ type gracefulSteps struct {
 // qemu to exit by itself; "" when it did, else why not (stopOps.graceful).
 //
 // The command waits for the device to go off: adb loses adbd on the way (exit 255, about 2.4 s after it), or it runs
-// all of window while the framework takes its time, so a code other than 0 says nothing about the shutdown and only
-// qemu's exit counts. It can also come back with 0 while qemu still runs, and that alone tells nothing either: svc
-// returns by itself with a usage text or an unknown subcommand (no shutdown under way, and waiting would only use up
-// the budget), but it has also come back with 0 while Android was in its low-level shutdown with adbd already gone
-// (ModAVD/ModAVD#291; why is not known, so nothing here depends on the reason). So it then looks once more, within
-// shutdownProbeTimeout: only a guest that still answers normally (the probe runs to its end) and shows neither
-// shutdown property has not begun to shut down, and the fallback starts at once. Everything else counts as a shutdown
-// under way and waits for qemu as usual: a property set, and also an adb that fails or a probe cut short (offline,
-// device not found, closed, a timeout), because adbd going away right after the command is what a shutdown does. A
-// guest that hangs instead costs the rest of the window, as a command that runs all of it does. The probe counts
-// against window.
+// all of window while the framework takes its time, so its exit code says nothing about the shutdown by itself and
+// only qemu's exit counts. It can come back with 0 while qemu still runs: svc returns by itself with a usage text or an
+// unknown subcommand (no shutdown under way, and waiting would only use up the budget), but it has also come back with
+// 0 while Android was in its low-level shutdown with adbd already gone (ModAVD/ModAVD#291; why is not known, so
+// nothing here depends on the reason). And it can come back with anything else, and at once, without a shutdown
+// (ModAVD/ModAVD#320: sent within a second of the guardian restarting zygote after the guest rebooted itself, svc is
+// killed, rc 137). So whatever it came back with, it looks once more, within shutdownProbeTimeout: only a guest that
+// still answers normally (the probe runs to its end) and shows neither shutdown property has not begun to shut down.
+// Everything else counts as a shutdown under way and waits for qemu as usual: a property set, and also an adb that
+// fails or a probe cut short (offline, device not found, closed, a timeout), because adbd going away right after the
+// command is what a shutdown does. A guest that has not begun gets the command again after shutdownResendGap, at most
+// shutdownResends times (a command that arrives while a shutdown runs is ignored by Android, so one that is only late
+// to show its properties does no harm); when that is used up, or the window has no room left for another round, the
+// fallback starts at once. A guest that hangs instead costs the rest of the window, as a command that runs all of it
+// does. The probes and the pauses count against window.
 func gracefulShutdown(log *logx.Logger, i int, window time.Duration, s gracefulSteps) string {
 	started := time.Now()
-	res := s.shutdown(window)
-	ran := time.Since(started)
-	if res.Code == 0 && s.alive() {
-		if left := window - ran; left > 0 {
-			probe := s.probe(min(shutdownProbeTimeout, left))
-			sign := shutdownSign(probe)
-			if sign == "" && s.alive() {
-				// with the probe's own output: an empty property may also be one the shell cannot read
-				return fmt.Sprintf("关机命令自己返回了，客体照常应答、没有关机的迹象，安卓没有开始关机: %s；查关机状态: %s",
-					res.Out, strings.Join(outputLines(probe.Out), " "))
+	var res adb.Result
+	var ran, timeout time.Duration
+	for sent := 1; ; sent++ {
+		timeout = window - time.Since(started)
+		sentAt := time.Now()
+		res = s.shutdown(timeout)
+		ran = time.Since(sentAt)
+		left := window - time.Since(started)
+		if left <= 0 || !s.alive() {
+			break
+		}
+		// Whatever the command came back with, look at the guest: only one that answers normally and shows neither
+		// property has not begun to shut down.
+		probe := s.probe(min(shutdownProbeTimeout, left))
+		sign := shutdownSign(probe)
+		if sign != "" || !s.alive() {
+			if res.Code == 0 {
+				log.Infof("ModAVD 实例 %d 的关机命令返回了 0，看来安卓已经在关机（%s），照常等模拟器自己退出", i, orText(sign, "模拟器已退出"))
 			}
-			log.Infof("ModAVD 实例 %d 的关机命令返回了 0，看来安卓已经在关机（%s），照常等模拟器自己退出", i, orText(sign, "模拟器已退出"))
+			break
+		}
+		// The guest took no notice of the command (ModAVD/ModAVD#320: sent while the guardian restarts zygote after a
+		// reboot of the guest, svc was killed within 0.2 s and nothing came of it, and waiting for the whole window only
+		// ended in the kill). Send it again after a pause, a few times at most, all inside the same window.
+		if sent > shutdownResends || window-time.Since(started) <= shutdownResendGap {
+			// with the probe's own output: an empty property may also be one the shell cannot read
+			reason := fmt.Sprintf("关机命令自己返回了，客体照常应答、没有关机的迹象，安卓没有开始关机: %s；查关机状态: %s",
+				res.Out, strings.Join(outputLines(probe.Out), " "))
+			if sent > 1 {
+				reason += fmt.Sprintf("；关机命令一共发了 %d 次", sent)
+			}
+			return reason
+		}
+		log.Infof("ModAVD 实例 %d 的关机命令返回码 %d，但客体照常应答、没有关机的迹象，%.0f 秒后再发一次关机命令", i, res.Code,
+			shutdownResendGap.Seconds())
+		s.waitExit(shutdownResendGap)
+		if !s.alive() {
+			break
+		}
+		// The pause may have taken longer than it was given. adb.Client takes a limit of 0 or less for "use the default"
+		// (20 s), so a command sent with nothing left of the window would eat the time of the sync and the console kill
+		// after it: only a window that still has room for the command and the look at the guest gets another one.
+		if window-time.Since(started) < shutdownResendMinLeft {
+			break
 		}
 	}
 	if remaining := window - time.Since(started); remaining > 0 {
@@ -389,7 +433,7 @@ func gracefulShutdown(log *logx.Logger, i int, window time.Duration, s gracefulS
 	}
 	if s.alive() {
 		// one that failed before the window was over says why; one that ran all of it only timed out
-		if res.Code != 0 && res.Out != "" && ran < window {
+		if res.Code != 0 && res.Out != "" && ran < timeout {
 			return fmt.Sprintf("%.0f 秒内没有自己退出；关机命令返回码 %d: %s", window.Seconds(), res.Code, res.Out)
 		}
 		return fmt.Sprintf("%.0f 秒内没有自己退出", window.Seconds())
