@@ -145,7 +145,8 @@ func TestNextUpdateCleansExitedProgramTrash(t *testing.T) {
 			child := occupancyChild(t, cli)
 			f := newSources(t, 36, zipOf(t, 36, pkgFiles(36, nil), false))
 			u := f.updater(r)
-			if err := u.l.toTrash(cli); err != nil {
+			// the child runs from cli: a scanner that has just looked at the exe may hold it for a moment
+			if err := retryBusy(func() error { return u.l.toTrash(cli) }); err != nil {
 				t.Fatal(err)
 			}
 			u.l.purgeTrash()

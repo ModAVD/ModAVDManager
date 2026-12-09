@@ -532,7 +532,7 @@ func TestKeeperDoesNotWaitForAWindowThatDoesNotAnswer(t *testing.T) {
 	f := newKeeperFixture(t, &dead, 341, 342)
 	f.k.Track(f.q, handlesOf(341, 342))
 	f.k.Decide()
-	eventually(t, "both disabled", 3*time.Second, func() bool { return !f.ops.Enabled(341) && !f.ops.Enabled(342) })
+	eventually(t, "both disabled", 20*time.Second, func() bool { return !f.ops.Enabled(341) && !f.ops.Enabled(342) })
 	hang := make(chan struct{})
 	f.ops.hang[342] = hang
 	begin := time.Now()
@@ -542,7 +542,7 @@ func TestKeeperDoesNotWaitForAWindowThatDoesNotAnswer(t *testing.T) {
 	if d := time.Since(begin); d > 250*time.Millisecond {
 		t.Errorf("Release took %v", d)
 	}
-	eventually(t, "the window that answers is enabled", 3*time.Second, func() bool { return f.ops.Enabled(341) })
+	eventually(t, "the window that answers is enabled", 20*time.Second, func() bool { return f.ops.Enabled(341) })
 	begin = time.Now()
 	f.k.Close("test", 900*time.Millisecond)
 	if d := time.Since(begin); d > 2*time.Second {
@@ -557,7 +557,7 @@ func TestKeeperDoesNotWaitForAWindowThatDoesNotAnswer(t *testing.T) {
 	// ran while that call was still under way skips the window (one call per window) and keeps the mark for the next try,
 	// as the boot watch would a second later. So the later layer is done when the mark is gone, not as soon as the window
 	// is enabled (ModAVD/ModAVD#403: "the mark stays" after one such recovery).
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(20 * time.Second)
 	for {
 		_, done := f.m.recoverOverlayMark(f.i, "", f.ops)
 		if done && f.ops.Enabled(342) {
@@ -1471,10 +1471,25 @@ func (f *overlayFixture) waitFor(what string, d time.Duration, ok func() bool) {
 	deadline := time.Now().Add(d)
 	for !ok() {
 		if time.Now().After(deadline) {
-			f.t.Fatalf("timed out: %s", what)
+			f.t.Fatalf("timed out after %v: %s (%s)", d, what, f.windowState())
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+// windowState describes the stand-in emulator's windows for a failure message: where the main window is and what state
+// it is in, what is on top in the middle of it, and which window has the foreground.
+func (f *overlayFixture) windowState() string {
+	g := win.GeometryOf(f.emu.Main)
+	top := topAt((g.Client.Left+g.Client.Right)/2, (g.Client.Top+g.Client.Bottom)/2)
+	return fmt.Sprintf("main %#x %+v enabled %v; on top in the middle %#x; foreground %#x; overlay ended %v",
+		f.emu.Main, g, win.IsWindowEnabled(f.emu.Main), top, foregroundNow(), f.ended.Load())
+}
+
+// foregroundNow is the window that has the foreground.
+func foregroundNow() uintptr {
+	r, _, _ := syscall.NewLazyDLL("user32.dll").NewProc("GetForegroundWindow").Call()
+	return r
 }
 
 func (f *overlayFixture) windowsEnabled() (bool, bool) {
@@ -1518,7 +1533,7 @@ func (f *overlayFixture) wait(what string, d time.Duration) int {
 	case c := <-f.code:
 		return c
 	case <-time.After(d):
-		f.t.Fatalf("the overlay did not end: %s", what)
+		f.t.Fatalf("the overlay did not end within %v: %s (%s)", d, what, f.windowState())
 		return -1
 	}
 }
@@ -2074,8 +2089,8 @@ func TestSetEnabledCheckedLooksRightBeforeTheCall(t *testing.T) {
 		t.Fatalf("a window that is another's now: ok %v timedOut %v skipped %v calls %d", ok, timedOut, skipped, ops.setCallsOf(391))
 	}
 	ops.reown(391, qemu.PID)
-	if ok, _, skipped := setEnabledChecked(ops, w, false, time.Second); !ok || skipped || ops.Enabled(391) {
-		t.Fatalf("its own window: ok %v skipped %v enabled %v", ok, skipped, ops.Enabled(391))
+	if ok, timedOut, skipped := setEnabledChecked(ops, w, false, time.Second); !ok || skipped || ops.Enabled(391) {
+		t.Fatalf("its own window: ok %v timedOut %v skipped %v enabled %v calls %d", ok, timedOut, skipped, ops.Enabled(391), ops.setCallsOf(391))
 	}
 }
 

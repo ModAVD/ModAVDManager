@@ -899,15 +899,20 @@ func TestFetchManifestLimits(t *testing.T) {
 	setup(t, ptSpec(pt))
 	doc := manifestDoc(testLicense)
 
+	// The document is padded with white space (still well-formed) to 1000 bytes: at 20 ms a byte the whole takes about
+	// 20 s, so nothing but ManifestTimeout (1 s) ends the fetch, and a slow CI machine may take several seconds past it
+	// (5.4 s was seen, ModAVD/ModAVD#403) without the bound below, 10 s, being near the 20 s of a timeout that does not
+	// work.
+	dribbled := doc + strings.Repeat(" ", max(0, 1000-len(doc)))
 	slow := newMirror(t, map[string][]byte{"pt.zip": pt})
 	slow.serveManifest = func(w http.ResponseWriter, r *http.Request) {
 		fl := w.(http.Flusher)
-		for k := range len(doc) {
-			if _, err := io.WriteString(w, doc[k:k+1]); err != nil || r.Context().Err() != nil {
+		for k := range len(dribbled) {
+			if _, err := io.WriteString(w, dribbled[k:k+1]); err != nil || r.Context().Err() != nil {
 				return
 			}
 			fl.Flush()
-			time.Sleep(20 * time.Millisecond) // never a stall, but the whole takes about 8 s
+			time.Sleep(20 * time.Millisecond) // never a stall, but the whole takes about 20 s
 		}
 	}
 	o := opts(slow)
@@ -915,7 +920,7 @@ func TestFetchManifestLimits(t *testing.T) {
 	started := time.Now()
 	out := fetch(t, nil, tempRoot(t), o)
 	wantCode(t, out.err, errs.ComponentsUnavailable)
-	if !strings.Contains(out.err.Error(), "整个过程超过") || time.Since(started) > 4*time.Second || len(slow.zipReqs()) != 0 {
+	if !strings.Contains(out.err.Error(), "整个过程超过") || time.Since(started) > 10*time.Second || len(slow.zipReqs()) != 0 {
 		t.Fatalf("after %v: %v, %d zip requests", time.Since(started), out.err, len(slow.zipReqs()))
 	}
 

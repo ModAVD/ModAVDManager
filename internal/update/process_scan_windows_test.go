@@ -88,6 +88,7 @@ func TestInstallAfterProcessSnapshotExit(t *testing.T) {
 					return path, err
 				})
 			}
+			longerReplaceRetry(t) // the child exits during the scan; the swap follows at once
 			st, err := u.Install(context.Background())
 			if err != nil || !st.Updated || st.Phase != phaseIdle || scans != 3 || reads != 2 ||
 				read(t, r, "sdk/emulator/emulator.exe") != "emulator mas-37" {

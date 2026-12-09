@@ -7,7 +7,6 @@ package update
 
 import (
 	"context"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -112,7 +111,8 @@ func runPathAliasChild(t *testing.T, self, kind string, reverse bool, action str
 	if reverse {
 		rootPath, imageRoot = real, alias
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	// the child waits up to busyRetryTotal for its image to be free before it swaps; this is only the bound for a hang
+	ctx, cancel := context.WithTimeout(context.Background(), busyRetryTotal+20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, filepath.Join(imageRoot, "tools", "modavd.exe"), "-test.run=^TestSelfUpdatePathAliasChild$", "-test.v")
 	cmd.Env = append(os.Environ(), "MODAVD_PATH_ALIAS_ROOT="+rootPath, "MODAVD_PATH_ALIAS_ACTION="+action)
@@ -167,11 +167,11 @@ func TestSelfUpdatePathAliasChild(t *testing.T) {
 		const share = syscall.FILE_SHARE_READ | syscall.FILE_SHARE_WRITE | syscall.FILE_SHARE_DELETE
 		waitForFixtureImageAccess(t, l.at(rel), deleteAccess, share)
 	}
-	// failRename fails the child; a sharing violation (a rename of the image another process held) is marked for the
-	// parent, which tries again with a new fixture.
+	// failRename fails the child; a sharing violation or access denied (a rename of the image another process held) is
+	// marked for the parent, which tries again with a new fixture.
 	failRename := func(err error) {
 		t.Helper()
-		if errors.Is(err, errorSharingViolation) {
+		if transientBusy(err) {
 			t.Fatalf("%s %v", pathAliasImageBusy, err)
 		}
 		t.Fatal(err)

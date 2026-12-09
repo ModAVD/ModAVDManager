@@ -86,6 +86,7 @@ func TestInstallBlocksRawAndSharedSDKStarts(t *testing.T) {
 	for _, mode := range []string{"direct", "shared SDK", "hardlink", "renamed PE"} {
 		t.Run(mode, func(t *testing.T) {
 			u, image := imageUpdate(t)
+			longerReplaceRetry(t) // the install is expected to go through once the probes have exited
 			r := u.Root
 			path := r.EmulatorExe()
 			switch mode {
@@ -358,6 +359,7 @@ func TestRunningSDKHardlinkOutsideRootBlocksUpdate(t *testing.T) {
 	assertStartLocks(t, u.Root, false)
 	p.Kill()
 	p.Wait()
+	longerReplaceRetry(t) // only for this install, which has to go through: the refusal above did not wait for it
 	if st, err = u.Install(context.Background()); err != nil || !st.Updated {
 		t.Fatalf("install after outside process exit: %+v %v", st, err)
 	}

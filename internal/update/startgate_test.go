@@ -60,7 +60,7 @@ func waitForFixtureImageAccess(t *testing.T, path string, access, share uint32) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(busyRetryTotal)
 	for {
 		handle, err := syscall.CreateFile(ptr, access, share, nil, syscall.OPEN_EXISTING, 0, 0)
 		if err == nil {
@@ -69,7 +69,7 @@ func waitForFixtureImageAccess(t *testing.T, path string, access, share uint32) 
 			}
 			return
 		}
-		if !errors.Is(err, errorSharingViolation) || time.Now().After(deadline) {
+		if !transientBusy(err) || time.Now().After(deadline) {
 			t.Fatalf("waiting for fixture image %s (access %#x, share %#x): %v", path, access, share, err)
 		}
 		time.Sleep(25 * time.Millisecond)
@@ -214,7 +214,10 @@ func TestInstallHoldsAllStartLocksThroughCommit(t *testing.T) {
 			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("install never reached metadata commit")
+			_, errPrev := os.Stat(filepath.Join(r.Dir, ".update", "previous", "emulator"))
+			_, errNew := os.Stat(filepath.Join(r.Dir, "sdk", "emulator", "emulator.exe"))
+			t.Fatalf("install never reached metadata commit: phase %q; old SDK under .update/previous: %v; new emulator.exe in place: %v",
+				phaseOf(u.l.readState()), errPrev, errNew)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
