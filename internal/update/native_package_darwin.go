@@ -439,17 +439,34 @@ func arm64MachO(p string) (bool, error) {
 		return false, nil
 	}
 	m := binary.BigEndian.Uint32(magic[:])
-	if m != macho.Magic32 && m != macho.Magic64 && m != 0xcefaedfe && m != 0xcffaedfe && m != macho.MagicFat && m != 0xbebafeca {
-		return false, nil
-	}
-	if fat, err := macho.OpenFat(p); err == nil {
-		defer fat.Close()
-		for _, a := range fat.Arches {
-			if a.Cpu == macho.CpuArm64 {
-				return true, nil
+	switch m {
+	case macho.Magic32, 0xcefaedfe:
+		return true, packageError("不支持 32 位 Mach-O: %s", p)
+	case 0xcafebabf, 0xbfbafeca, 0xbebafeca:
+		return true, packageError("不支持此 fat Mach-O 格式: %s", p)
+	case macho.MagicFat:
+		fat, err := macho.OpenFat(p)
+		if err == nil {
+			defer fat.Close()
+			for _, a := range fat.Arches {
+				if a.Cpu == macho.CpuArm64 {
+					return true, nil
+				}
+			}
+			return true, packageError("Mach-O 缺少 ARM64: %s", p)
+		}
+		if filepath.Ext(p) == ".class" {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			out, err := nativeCommandOutput(ctx, "/usr/bin/file", "-b", p)
+			if err == nil && strings.HasPrefix(string(out), "compiled Java class data,") {
+				return false, nil
 			}
 		}
-		return true, packageError("Mach-O 缺少 ARM64: %s", p)
+		return true, packageError("fat Mach-O 损坏: %s", p)
+	case macho.Magic64, 0xcffaedfe:
+	default:
+		return false, nil
 	}
 	thin, err := macho.Open(p)
 	if err != nil {

@@ -35,39 +35,58 @@ var ErrNoProxyDaemon = errors.New("这个 modavd 编的时候没带按应用走�
 // a large compressed blob inside an exe is what antivirus models take for a dropper's payload.
 func ProxyDaemon() ([]byte, error) { return ProxyDaemonForABI("x86_64") }
 
-// ProxyDaemonForABI selects a packaged Linux guest executable. The historical
-// filename stays reserved for x86_64; ARM64 never falls back to that executable.
-func ProxyDaemonForABI(abi string) ([]byte, error) {
-	name := ProxyDaemonName
-	machine := elf.EM_X86_64
+// ProxyDaemonTarget describes the same Linux executable to the packager and the runtime.
+type ProxyDaemonTarget struct {
+	Filename string
+	GoArch   string
+	Machine  elf.Machine
+	abi      string
+}
+
+func ProxyDaemonBuildTarget(abi string) (ProxyDaemonTarget, error) {
 	switch abi {
 	case "x86_64":
+		return ProxyDaemonTarget{Filename: ProxyDaemonName, GoArch: "amd64", Machine: elf.EM_X86_64, abi: abi}, nil
 	case "arm64-v8a", "arm64", "aarch64":
-		name += "-arm64"
-		machine = elf.EM_AARCH64
+		return ProxyDaemonTarget{Filename: ProxyDaemonName + "-arm64", GoArch: "arm64", Machine: elf.EM_AARCH64, abi: abi}, nil
 	default:
-		return nil, fmt.Errorf("不支持的客体代理 ABI：%s", abi)
+		return ProxyDaemonTarget{}, fmt.Errorf("不支持的客体代理 ABI：%s", abi)
 	}
-	b, err := proxyd.ReadFile("proxyd/" + name)
+}
+
+// ProxyDaemonForABI selects the embedded Linux ELF for the requested guest ABI.
+func ProxyDaemonForABI(abi string) ([]byte, error) {
+	target, err := ProxyDaemonBuildTarget(abi)
+	if err != nil {
+		return nil, err
+	}
+	b, err := proxyd.ReadFile("proxyd/" + target.Filename)
 	if err != nil {
 		if abi == "x86_64" {
 			return nil, ErrNoProxyDaemon
 		}
-		return nil, fmt.Errorf("此构建未附带 ARM64 客体代理程序 %s", name)
+		return nil, fmt.Errorf("此构建未附带 ARM64 客体代理程序 %s", target.Filename)
 	}
+	if err := target.Validate(b); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+func (target ProxyDaemonTarget) Validate(b []byte) error {
 	if len(b) > 64<<20 {
-		return nil, errors.New("客体代理程序过大")
+		return errors.New("客体代理程序过大")
 	}
 	exe, err := elf.NewFile(bytes.NewReader(b))
 	if err != nil {
-		return nil, fmt.Errorf("客体代理不是 ELF：%w", err)
+		return fmt.Errorf("客体代理不是 ELF：%w", err)
 	}
 	defer exe.Close()
-	if exe.Class != elf.ELFCLASS64 || exe.Data != elf.ELFDATA2LSB || exe.Machine != machine ||
+	if exe.Class != elf.ELFCLASS64 || exe.Data != elf.ELFDATA2LSB || exe.Machine != target.Machine ||
 		(exe.Type != elf.ET_EXEC && exe.Type != elf.ET_DYN) {
-		return nil, fmt.Errorf("客体代理的 ELF 架构与 %s 不匹配", abi)
+		return fmt.Errorf("客体代理的 ELF 架构与 %s 不匹配", target.abi)
 	}
-	return b, nil
+	return nil
 }
 
 // LocalProxyDaemon is LocalFile for the daemon.

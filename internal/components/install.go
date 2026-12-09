@@ -90,6 +90,9 @@ func (f *fetcher) install(ctx context.Context, c root.SDKComponent, zipPath stri
 		return "", canceled(ctx)
 	}
 	if f.darwin() {
+		if err := writeSDKReceipt(ctx, c, extracted, f.sdkLicenses[c.LicenseID]); err != nil {
+			return "", err
+		}
 		if err := f.platformPaths(); err != nil {
 			return "", err
 		}
@@ -315,11 +318,24 @@ func (f *fetcher) checkStaged(c root.SDKComponent, staging string) error {
 // deflate are refused, an entry is never written twice, and the files get the zip's times (DOS fields, local time,
 // as the script sets them).
 func (f *fetcher) extract(ctx context.Context, c root.SDKComponent, zipPath, staging string) error {
-	zr, err := zip.OpenReader(zipPath)
+	file, err := os.Open(zipPath)
 	if err != nil {
 		return rejected("压缩包打不开：%v", err)
 	}
-	defer zr.Close()
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return rejected("压缩包打不开：%v", err)
+	}
+	if f.darwin() {
+		if err := verifySDKArchive(ctx, c, file, info); err != nil {
+			return err
+		}
+	}
+	zr, err := zip.NewReader(file, info.Size())
+	if err != nil {
+		return rejected("压缩包打不开：%v", err)
+	}
 	prefix := strings.TrimRight(c.ArchiveRoot, "/") + "/"
 	total := int64(0)
 	if f.darwin() && len(zr.File) > 20000 {
@@ -399,6 +415,12 @@ func (f *fetcher) extract(ctx context.Context, c root.SDKComponent, zipPath, sta
 		}
 		if when, ok := dosTime(e.ModifiedDate, e.ModifiedTime); ok {
 			os.Chtimes(dest, time.Time{}, when)
+		}
+	}
+	if f.darwin() {
+		after, err := file.Stat()
+		if err != nil || !sameSDKFile(info, after) {
+			return rejected("解压期间 SDK 归档发生变化：%s", c.ID)
 		}
 	}
 	m.finish(done)

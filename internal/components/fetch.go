@@ -170,15 +170,16 @@ type Result struct {
 }
 
 type fetcher struct {
-	r       *root.Root
-	o       Options
-	sdk     string
-	mirrors []Mirror
-	client  *http.Client
-	logFile *os.File
-	where   string        // what the run was doing, for the log when it fails (the script's $Where)
-	input   *bufio.Reader // shared by the separate component-license questions
-	asides  []string      // old directories moved during this run, also included in errors
+	r           *root.Root
+	o           Options
+	sdk         string
+	mirrors     []Mirror
+	client      *http.Client
+	logFile     *os.File
+	where       string                       // what the run was doing, for the log when it fails (the script's $Where)
+	input       *bufio.Reader                // shared by the separate component-license questions
+	asides      []string                     // old directories moved during this run, also included in errors
+	sdkLicenses map[string]sdkLicenseReceipt // explicit consent in this Darwin fetch run
 }
 
 // CheckTimeouts fills in the defaults and checks the script's ranges (1-600 s, 1-600 s, 1-1800 s).
@@ -728,6 +729,7 @@ func (f *fetcher) acceptLicenses(ctx context.Context, todo []root.SDKComponent, 
 	if err := f.checkAgreedLicense(text); err != nil {
 		return err
 	}
+	f.sdkLicenses = make(map[string]sdkLicenseReceipt, len(licenses))
 	for _, l := range licenses {
 		var needed []root.SDKComponent
 		for _, c := range todo {
@@ -738,6 +740,9 @@ func (f *fetcher) acceptLicenses(ctx context.Context, todo []root.SDKComponent, 
 		if len(needed) != 0 {
 			if err := f.consentLicense(l.text, l.from, needed, l.id); err != nil {
 				return err
+			}
+			f.sdkLicenses[l.id] = sdkLicenseReceipt{
+				ID: l.id, SHA256: LicenseSHA256(l.text + "\n"), AcceptedAt: time.Now().UTC(),
 			}
 		}
 	}
