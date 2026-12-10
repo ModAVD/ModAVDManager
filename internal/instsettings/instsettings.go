@@ -313,8 +313,10 @@ func parse(data []byte) (map[string]fileValue, []string) {
 	if err := toml.Unmarshal(data, &doc); err != nil {
 		var de *toml.DecodeError
 		if errors.As(err, &de) {
+			// the decoder's own words ("expected keyword \"nan\"") mean nothing to the user: show the line and the usual fix
 			row, _ := de.Position()
-			return nil, []string{fmt.Sprintf("%s 第 %d 行写得不对（%s），这次整份按默认值", FileName, row, de.Error())}
+			return nil, []string{fmt.Sprintf("%s 第 %d 行写得不对：%s。值要写成 true / false，或者用英文双引号括起来的文字；这次整份按默认值",
+				FileName, row, lineText(data, row))}
 		}
 		return nil, []string{fmt.Sprintf("%s 读不懂（%v），这次整份按默认值", FileName, err)}
 	}
@@ -348,6 +350,22 @@ func parse(data []byte) (map[string]fileValue, []string) {
 		return nil, []string{fmt.Sprintf("%s 读不懂（%v），这次整份按默认值", FileName, err)}
 	}
 	return vals, warnings
+}
+
+// lineText is line row (from 1) of data as the user wrote it, trimmed and cut to 80 characters.
+func lineText(data []byte, row int) string {
+	lines := strings.Split(string(data), "\n")
+	if row < 1 || row > len(lines) {
+		return "（找不到这一行）"
+	}
+	s := strings.TrimSpace(lines[row-1])
+	if r := []rune(s); len(r) > 80 {
+		s = string(r[:80]) + "…"
+	}
+	if s == "" {
+		return "（空行）"
+	}
+	return s
 }
 
 func headerText(k unstable.Kind, name string) string {

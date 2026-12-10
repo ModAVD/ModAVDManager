@@ -155,10 +155,23 @@ func TestBrokenFileIsDefaults(t *testing.T) {
 			}
 		})
 	}
-	// the line is named
+	// the line is named and shown as written, not in the decoder's words
 	_, warns := parse([]byte("[guest]\ndownload_disk = false\nresource_watch = \n"))
-	if len(warns) != 1 || !strings.Contains(warns[0], "第 3 行") {
+	if len(warns) != 1 || !strings.Contains(warns[0], "第 3 行") || !strings.Contains(warns[0], "：resource_watch =。") {
 		t.Errorf("warnings %q", warns)
+	}
+	_, warns = parse([]byte("[guest]\ndownload_disk = nope\n"))
+	if len(warns) != 1 || !strings.Contains(warns[0], "第 2 行写得不对：download_disk = nope。") || strings.Contains(warns[0], "nan") {
+		t.Errorf("warnings %q", warns)
+	}
+}
+
+func TestLineText(t *testing.T) {
+	data := []byte("a\n\n  b = 1  \n" + strings.Repeat("长", 90))
+	for row, want := range map[int]string{1: "a", 2: "（空行）", 3: "b = 1", 4: strings.Repeat("长", 80) + "…", 0: "（找不到这一行）", 9: "（找不到这一行）"} {
+		if got := lineText(data, row); got != want {
+			t.Errorf("line %d: %q, want %q", row, got, want)
+		}
 	}
 }
 

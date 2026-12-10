@@ -4,7 +4,7 @@
   "%s 第 %d 行": "%s line %d",
   "%s 第 %d 行 %s = %s": "%s line %d %s = %s",
   "%s 第 %d 行 %s 的值 %s 不认识（只能是 %s），按默认值 %s": "%[1]s line %[2]d: unknown value %[4]s for %[3]s (only %[5]s), using the default %[6]s",
-  "%s 第 %d 行写得不对（%s），这次整份按默认值": "%s line %d is not valid (%s); the whole file is ignored for this start",
+  "%s 第 %d 行写得不对：%s。值要写成 true / false，或者用英文双引号括起来的文字；这次整份按默认值": "%s line %d is not valid: %s. Values are true / false, or text in straight double quotes; the whole file is ignored for this start",
   "%s 第 %d 行的开关 %s 不认识，不用它%s": "%s line %d: unknown switch %s, ignored%s",
   "%s 第 %d 行的段 %s 不认识，它下面的开关都不用（认识的段：%s）": "%s line %d: unknown section %s, the switches under it are ignored (known sections: %s)",
   "%s 读不了，这次全按默认值: %v": "Cannot read %s, using the defaults for this start: %v",
@@ -17,7 +17,9 @@
   "明日方舟、终末地的下载目录放在单独的下载盘上，下载快得多（只在 Windows 上）。默认 true。怀疑下载出问题和它有关时改成 false：下次开机把没下完的搬回原来的目录、删掉下载盘。": null,
   "环境变量 %v": "environment variable %v",
   "默认值": "the default",
+  "（找不到这一行）": "(line not found)",
   "（数组）": "(an array)",
+  "（空行）": "(an empty line)",
   "（是不是要写在 [%v] 下面？）": " (did you mean to put it under [%v]?)",
   "（表）": "(a table)"
 }
