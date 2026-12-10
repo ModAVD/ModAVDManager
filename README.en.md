@@ -244,7 +244,7 @@ On Apple Silicon macOS, downloads and imports use Android 15 Google Play `arm64-
 - A new instance gets a template with every switch commented out (at its default); an existing instance gets one at its next start if it has none, and one that is there is never replaced. Cloning an instance copies it, deleting an instance deletes it.
 - It is read once per start: a change takes effect at the next start. Deleting it means all defaults.
 - Order: the environment variable (when not empty), then this file, then the default. The environment variables still work, for A/B tests and troubleshooting.
-- A broken file never stops a start: a syntax error makes the whole file count as defaults; an unknown switch, section or value only that line. The manager's log names the line and the switch. When a switch is not at its default, the start log lists it in one line. Problem reports carry the selected instances' file.
+- A broken file never stops a start: a syntax error makes the whole file count as defaults; an unknown switch, section or value only that line. The manager's log names the line and the switch. When a switch is not at its default, the start log lists it in one line. Problem reports do not carry the file itself, only a summary for the selected instances: each switch's effective value and where it came from (the default, the file's line, or the environment variable's name).
 - The switches so far (the defaults are what ModAVD did before):
 
 | Switch | Default | Environment variable | What it does |

@@ -97,16 +97,19 @@ func TestInstanceSettingsFileFollowsInstance(t *testing.T) {
 	if !planned {
 		t.Fatalf("%s not in the clone plan: %+v", instsettings.FileName, files)
 	}
-	if _, err := m.Clone(context.Background(), 0, CloneRequest{Title: "副本"}); err != nil {
+	// the clone takes the first index whose ports are free on this computer, not always 1
+	res, err := m.Clone(context.Background(), 0, CloneRequest{Title: "副本"})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if b, err := os.ReadFile(instsettings.Path(avd.Dir(m.Root, 1))); err != nil || string(b) != edited {
+	dst := res.Instance.Index
+	if b, err := os.ReadFile(instsettings.Path(avd.Dir(m.Root, dst))); err != nil || string(b) != edited {
 		t.Fatalf("clone's file: %q, %v", b, err)
 	}
-	if _, err := m.Delete(context.Background(), 1); err != nil {
+	if _, err := m.Delete(context.Background(), dst); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(instsettings.Path(avd.Dir(m.Root, 1))); !os.IsNotExist(err) {
+	if _, err := os.Stat(instsettings.Path(avd.Dir(m.Root, dst))); !os.IsNotExist(err) {
 		t.Fatalf("left after delete: %v", err)
 	}
 	if b, _ := os.ReadFile(instsettings.Path(src.Dir)); string(b) != edited {

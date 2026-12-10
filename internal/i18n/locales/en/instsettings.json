@@ -9,7 +9,6 @@
   "%s 第 %d 行有一个不认识的开关，不用它%s": "%s line %d: an unknown switch, ignored%s",
   "%s 第 %d 行有一个不认识的段，它下面的开关都不用（认识的段：%s）": "%s line %d: an unknown section, the switches under it are ignored (known sections: %s)",
   "%s 读不了，这次全按默认值: %v": "Cannot read %s, using the defaults for this start: %v",
-  "%s（环境变量 %s）": "%s (environment variable %s)",
   "modavd.toml 整理后的内容：每个已识别的开关的有效值和来源，再加上这次读文件的警告。": "modavd.toml, tidied: each known switch's effective value and where it came from, plus the warnings of this read.",
   "modavd.toml 读不懂，这次整份按默认值": "Cannot parse modavd.toml; the whole file is ignored for this start",
   "不让 Windows 给 qemu 降速（EcoQoS：放到能效核、降频），无头和在后台的实例也全速跑（只在 Windows 上）。默认 true。想让后台实例省电、少占性能核时改成 false。": null,

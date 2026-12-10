@@ -372,10 +372,11 @@ func TestPrecedence(t *testing.T) {
 		t.Errorf("EmulatorEnv with the variable set = %q", env)
 	}
 	want := []string{
-		"emulator.whpx_kernel_irqchip（环境变量 ANDROID_EMU_WHPX_KERNEL_IRQCHIP=0）",
+		// the variables are named, not quoted: this line goes to the log and into problem reports
+		"emulator.whpx_kernel_irqchip = 由模拟器按环境变量 ANDROID_EMU_WHPX_KERNEL_IRQCHIP 决定",
 		"host.qos_boost = false（modavd.toml 第 5 行）",
 		"guest.download_disk = false（modavd.toml 第 7 行）",
-		"guest.resource_watch = false（环境变量 MODAVD_RES_WATCH= Off）",
+		"guest.resource_watch = false（环境变量 MODAVD_RES_WATCH）",
 	}
 	if nd := s.NonDefault(); !reflect.DeepEqual(nd, want) {
 		t.Errorf("NonDefault\n%q\nwant\n%q", nd, want)

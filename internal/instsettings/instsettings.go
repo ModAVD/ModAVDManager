@@ -273,17 +273,19 @@ func (s Settings) Origin(key string) string {
 
 // NonDefault lists the switches that are not at their default this start, each as "key = value（where）"; an
 // environment variable that is set always counts (whpx_kernel_irqchip's means whatever the emulator makes of it).
+// The line goes to the manager's log and so into problem reports: a variable is named, never quoted (its value is
+// whatever was typed), the same as in Summary.
 func (s Settings) NonDefault() []string {
 	var out []string
 	for _, o := range options {
 		org := s.origins[o.key]
 		switch {
 		case org.source == Env && o.fromEnv != nil:
-			out = append(out, fmt.Sprintf("%s（环境变量 %s）", o.key, org.text))
+			out = append(out, fmt.Sprintf("%s = 由模拟器按环境变量 %s 决定", o.key, o.env))
 		case org.source != Default && o.current(s) != o.def:
 			where := fmt.Sprintf("%s 第 %d 行", FileName, org.line)
 			if org.source == Env {
-				where = "环境变量 " + org.text
+				where = "环境变量 " + o.env
 			}
 			out = append(out, fmt.Sprintf("%s = %s（%s）", o.key, quoted(o, o.current(s)), where))
 		}
