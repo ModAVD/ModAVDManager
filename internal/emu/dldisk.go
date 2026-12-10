@@ -87,7 +87,12 @@ func downloadDiskState(state string) string {
 	case strings.HasPrefix(state, "less than 2 GB free"):
 		return "数据盘剩余不到 2 GB，没挂"
 	case strings.HasPrefix(state, "the disk failed 3 times"):
-		return "下载盘连续 3 次没挂上，本次开机不再重试，游戏用普通目录下载"
+		// keep what failed the last time: it is the only clue in the manager's log
+		msg := "下载盘连续 3 次没挂上，本次开机不再重试，游戏用普通目录下载"
+		if i := strings.Index(state, "(last: "); i >= 0 {
+			msg += "（最后一次：" + strings.TrimSuffix(state[i+len("(last: "):], ")") + "）"
+		}
+		return msg
 	}
 	return state
 }

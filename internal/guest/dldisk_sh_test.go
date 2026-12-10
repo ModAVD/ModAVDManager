@@ -726,6 +726,7 @@ func TestDownloadDiskGivesUpAfterThreeFailures(t *testing.T) {
 		t.Errorf("status %q", st)
 	}
 }
+
 func TestDownloadDiskFailureCountResetsOnSuccess(t *testing.T) {
 	g := newDDGuest(t)
 	g.install()
@@ -793,6 +794,7 @@ func TestDownloadDiskGiveUpIsPerGame(t *testing.T) {
 		t.Errorf("the other game is affected: %q", st)
 	}
 }
+
 func TestDownloadDiskOff(t *testing.T) {
 	g := newDDGuest(t)
 	g.install()
