@@ -1,6 +1,6 @@
 import { api } from './api.js';
 import { h, btn, showError } from './dom.js';
-import { t } from './i18n.js';
+import { enumComma, t } from './i18n.js';
 import { openDialog } from './ui.js';
 
 export function openVendorKeymapImport(path, revision, onImport) {
@@ -71,14 +71,14 @@ export function openVendorKeymapImport(path, revision, onImport) {
     const result = await api.post('/api/keymap/vendor-preview?' + params, source);
     reviewed = { source, params, result };
     if (result.viewport) sourceDisplay.textContent = t('源画面 {width} × {height}，旋转 {rotation}°', result.viewport);
-    rows.replaceChildren(...result.rows.map(row => h('tr', null, ...[
-      row.row, controlName(row.kind),
-      [...new Set([row.key, row.secondKey, ...(row.keys || [])].filter(Boolean))].map(keyName).join(', '), rowDecision(row),
-    ].map(text => h('td', { text })))));
+    rows.replaceChildren(...result.rows.map(previewRow));
     partial.hidden = !result.candidate || !result.partial;
     report.hidden = false;
-    if (!result.candidate && vendor.value === 'ldplayer') status.textContent = t('没有可导入的操作。');
-    updateApply();
+    if (result.candidate) {
+      status.textContent = t('导入会创建副本，当前启用的方案保持不变。');
+    } else {
+      status.textContent = vendor.value === 'mumu' ? t('此 MuMu 方案仅可预览。') : t('没有可导入的操作。');
+    }
   }));
   const apply = btn('btn btn-primary', t('导入方案'), () => run(async () => {
     if (!reviewed?.result.candidate || (reviewed.result.partial && !consent.checked)) return;
@@ -140,7 +140,7 @@ export function openVendorKeymapImport(path, revision, onImport) {
     const ldplayer = vendor.value === 'ldplayer';
     widthField.hidden = heightField.hidden = ldplayer;
     keyboardLayout.hidden = !ldplayer;
-    apply.hidden = !ldplayer;
+    updateApply();
     const angles = ldplayer ? [0] : [0, 90, 180, 270];
     const options = angles.map(deg => h('option', { value: deg, text: deg + '°' }));
     if (!ldplayer) options.unshift(h('option', { value: '', text: t('选择方向') }));
@@ -185,7 +185,9 @@ export function openVendorKeymapImport(path, revision, onImport) {
   }
 
   function updateApply() {
-    apply.disabled = !reviewed?.result.candidate || (!!reviewed.result.partial && !consent.checked);
+    const result = reviewed?.result;
+    apply.hidden = vendor.value === 'mumu' && !result?.candidate;
+    apply.disabled = ctl.busy || !result?.candidate || (!!result.partial && !consent.checked);
   }
 
   async function run(action) {
@@ -205,8 +207,27 @@ export function openVendorKeymapImport(path, revision, onImport) {
   }
 }
 
+function previewRow(row) {
+  const kind = controlName(row.kind);
+  const references = (row.references || []).map(({ key, row: target }) => Number.isInteger(target) && target > 0
+    ? t('{key}（第 {row} 项）', { key: keyName(key), row: target })
+    : keyName(key));
+  const features = [...new Set((row.features || [])
+    .filter(feature => feature !== 'key_reference' || references.length === 0)
+    .map(featureName).filter(label => label && label !== kind))];
+  const keys = [...new Set([row.key, row.secondKey, ...(row.keys || [])].filter(Boolean))];
+  return h('tr', null,
+    h('th', { scope: 'row', text: row.row }),
+    h('td', null, kind,
+      features.length > 0 && h('div', { text: features.join(enumComma()) }),
+      references.length > 0 && h('div', { text: t('引用 {keys}', { keys: references.join(enumComma()) }) })),
+    h('td', { text: keys.map(keyName).join(enumComma()) }),
+    h('td', { text: rowDecision(row) }));
+}
+
 function controlName(kind) {
   switch (kind) {
+    case 'ClassKeyboardPoint': return t('固定点');
     case 'ClassKeyboardCurve': return t('普通按键');
     case 'ClassKeyboardDisc': return t('方向盘');
     case 'ClassKeyboardDirection': return t('方向键');
@@ -224,8 +245,30 @@ function controlName(kind) {
   }
 }
 
+function featureName(feature) {
+  switch (feature) {
+    case 'fixed_point': return t('固定点');
+    case 'tap_sequence': return t('顺序点击');
+    case 'key_reference': return t('按键引用');
+    case 'key_release': return t('松键步骤');
+    case 'multi_touch': return t('多指触控');
+    case 'mouse_input': return t('鼠标输入');
+    default: return '';
+  }
+}
+
 function keyName(code) {
-  return code === 'Space' ? t('空格') : code.replace(/^(Key|Digit)/, '');
+  switch (code) {
+    case 'Space': return t('空格');
+    case 'BracketLeft': return '[';
+    case 'BracketRight': return ']';
+    case 'MouseLeft': return t('鼠标左键');
+    case 'MouseRight': return t('鼠标右键');
+    case 'MouseMiddle': return t('鼠标中键');
+    case 'MouseBack': return t('鼠标后退键');
+    case 'MouseForward': return t('鼠标前进键');
+    default: return code.replace(/^(Key|Digit)/, '');
+  }
 }
 
 function rowDecision(row) {
@@ -234,7 +277,9 @@ function rowDecision(row) {
     case 'unsupported_trigger': return t('按键格式不受支持');
     case 'unsupported_options': return t('附加设置不受支持');
     case 'trigger_conflict': return t('与其他厂商操作共用同一按键');
-    case 'invalid_geometry': return t('摇杆中心或半径无效，整个摇杆必须在画面内');
+    case 'invalid_geometry': return row.kind === 'ClassKeyboardDisc'
+      ? t('摇杆中心或半径无效，整个摇杆必须在画面内')
+      : t('点击位置必须在源画面内');
     case 'keyboard_layout_required': return t('需确认美式 QWERTY 键盘布局');
     case 'unverified_behavior': return t('该操作的行为尚未验证');
     default: return row.kind === 'ClassKeyboardDisc' ? t('此雷电方向盘模式不受支持') : t('操作类型不受支持');

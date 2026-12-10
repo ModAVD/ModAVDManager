@@ -151,6 +151,40 @@ func TestVendorPreviewMuMuRecognizedControls(t *testing.T) {
 	}
 }
 
+func TestMuMuClickPreviewBoundaries(t *testing.T) {
+	input := string(readVendorTestFixture(t, "mumu-click-and-macro.json"))
+	opts := VendorOptions{Source: VendorMuMu, Viewport: ldReference}
+	for _, test := range []struct {
+		name, old, replacement string
+		reason                 VendorReason
+		badGeometry            bool
+	}{
+		{"click", `"description": "Example"`, `"description": "Other hint"`, VendorUnverifiedBehavior, false},
+		{"invalid point", `"rel_x": 0.25`, `"rel_x": 1.01`, "", true},
+		{"mouse device", `"device": "keyboard"`, `"device": "mouse"`, VendorUnsupportedTrigger, false},
+		{"unknown trigger option", `"virtual_key": 81`, `"virtual_key": 81, "modifiers": ["Shift"]`, VendorUnsupportedOptions, false},
+		{"unknown click option", `"type": "Click"`, `"type": "Click", "repeat": true`, VendorUnsupportedOptions, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			src := strings.Replace(input, test.old, test.replacement, 1)
+			if src == input {
+				t.Fatal("mutation did not change the fixture")
+			}
+			preview, err := PreviewVendor(strings.NewReader(src), opts)
+			if test.badGeometry {
+				if err == nil {
+					t.Fatalf("accepted invalid geometry: %+v", preview)
+				}
+				return
+			}
+			if err != nil || preview.Candidate != nil || len(preview.Rows) != 2 ||
+				preview.Rows[0].Reason != test.reason || !slices.Equal(preview.Rows[0].Features, []string{"fixed_point"}) {
+				t.Fatalf("unexpected MuMu preview: %+v, %v", preview, err)
+			}
+		})
+	}
+}
+
 func TestVendorPreviewLDPlayerDirectionWheel(t *testing.T) {
 	data := readVendorTestFixture(t, "ldplayer-direction-wheel.kmp")
 	opts := VendorOptions{Source: VendorLDPlayer, KeyboardLayout: VendorUSQWERTY}

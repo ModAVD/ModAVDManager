@@ -77,13 +77,20 @@ type VendorOrigin struct {
 }
 
 type VendorRow struct {
-	Row       int          `json:"row"`
-	Kind      string       `json:"kind"`
-	Key       string       `json:"key,omitempty"`
-	SecondKey string       `json:"secondKey,omitempty"`
-	Keys      []string     `json:"keys,omitempty"`
-	Supported bool         `json:"supported"`
-	Reason    VendorReason `json:"reason,omitempty"`
+	Row        int               `json:"row"`
+	Kind       string            `json:"kind"`
+	Key        string            `json:"key,omitempty"`
+	SecondKey  string            `json:"secondKey,omitempty"`
+	Keys       []string          `json:"keys,omitempty"`
+	Supported  bool              `json:"supported"`
+	Reason     VendorReason      `json:"reason,omitempty"`
+	Features   []string          `json:"features,omitempty"`
+	References []VendorReference `json:"references,omitempty"`
+}
+
+type VendorReference struct {
+	Key string `json:"key"`
+	Row int    `json:"row,omitempty"`
 }
 
 type VendorPreview struct {
@@ -110,6 +117,8 @@ type vendorControl struct {
 	directionKeys []string
 	action        *Action
 	reason        VendorReason
+	features      []string
+	references    []string
 }
 
 // PreviewVendor converts only controls whose trigger and action semantics are known.
@@ -168,9 +177,11 @@ func buildVendorPreview(source VendorSource, family VendorFamily, input vendorPr
 	origin := VendorOrigin{Source: source, Family: family}
 	profile := Profile{ID: "vendor-import", Name: vendorName(source), Application: input.application, Viewport: input.viewport, Bindings: []Binding{}}
 	counts := make(map[string]int)
-	for _, control := range input.controls {
+	primaryRows := make(map[string]int)
+	for i, control := range input.controls {
 		if control.key != "" {
 			counts[control.key]++
+			primaryRows[control.key] = i + 1
 		}
 		if control.secondKey != "" && control.secondKey != control.key {
 			counts[control.secondKey]++
@@ -183,7 +194,14 @@ func buildVendorPreview(source VendorSource, family VendorFamily, input vendorPr
 	}
 	for i, control := range input.controls {
 		row := VendorRow{Row: i + 1, Kind: control.kind, Key: control.key, SecondKey: control.secondKey,
-			Keys: control.directionKeys, Reason: control.reason}
+			Keys: control.directionKeys, Reason: control.reason, Features: control.features}
+		for _, key := range control.references {
+			reference := VendorReference{Key: key}
+			if counts[key] == 1 {
+				reference.Row = primaryRows[key]
+			}
+			row.References = append(row.References, reference)
+		}
 		if control.action != nil {
 			if counts[control.key] > 1 || slices.ContainsFunc(control.directionKeys, func(key string) bool { return counts[key] > 1 }) {
 				row.Reason = VendorTriggerConflict

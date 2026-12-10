@@ -142,7 +142,15 @@ func point(p []float64) bool { return len(p) == 2 && normalized(p[0]) && normali
 
 func duration(n int) bool { return n >= 1 && n <= 10000 }
 
+const (
+	maxSequenceSteps      = 64
+	maxSequenceDurationMS = 60000
+)
+
 func (a Action) validate(field string, v Viewport) error {
+	if a.Type != "sequence" && a.Steps != nil {
+		return invalid(field+".steps", "只有序列动作支持步骤")
+	}
 	switch a.Type {
 	case "tap", "hold":
 		if !point(a.Point) {
@@ -170,11 +178,51 @@ func (a Action) validate(field string, v Viewport) error {
 		if a.Key != "BACK" && a.Key != "HOME" {
 			return invalid(field+".key", "系统动作只支持返回和主页")
 		}
+	case "sequence":
+		if a.Point != nil || a.From != nil || a.To != nil || a.Center != nil || a.Radius != 0 || a.DurationMS != 0 || a.Key != "" {
+			return invalid(field, "序列动作只能设置步骤")
+		}
+		return validateSequence(a.Steps, field+".steps")
 	default:
 		return invalid(field+".type", "不支持此动作")
 	}
 	if (a.Type == "tap" || a.Type == "swipe") && !duration(a.DurationMS) {
 		return invalid(field+".durationMs", "时长必须是 1 到 10000 毫秒")
+	}
+	return nil
+}
+
+func validateSequence(steps []Step, field string) error {
+	if len(steps) < 1 || len(steps) > maxSequenceSteps {
+		return invalid(field, "序列必须有 1 到 64 步")
+	}
+	total := 0
+	hasTap := false
+	for i, step := range steps {
+		stepField := fmt.Sprintf("%s[%d]", field, i)
+		switch step.Type {
+		case "tap":
+			if !point(step.Point) {
+				return invalid(stepField+".point", "位置必须是画面内的归一化坐标")
+			}
+			hasTap = true
+		case "wait":
+			if step.Point != nil {
+				return invalid(stepField+".point", "等待步骤不能设置位置")
+			}
+		default:
+			return invalid(stepField+".type", "序列步骤只支持轻按和等待")
+		}
+		if !duration(step.DurationMS) {
+			return invalid(stepField+".durationMs", "时长必须是 1 到 10000 毫秒")
+		}
+		total += step.DurationMS
+	}
+	if !hasTap {
+		return invalid(field, "序列至少需要一个轻按步骤")
+	}
+	if total > maxSequenceDurationMS {
+		return invalid(field, "序列总时长不能超过 60000 毫秒")
 	}
 	return nil
 }
@@ -212,6 +260,9 @@ func reserved(code string, mods int) bool {
 }
 
 func (t Trigger) matches(field, action string) ([]triggerMatch, error) {
+	if action == "sequence" && t.Type != "button" {
+		return nil, invalid(field, "序列动作需要按键或鼠标按钮触发")
+	}
 	if (t.Type == "directional") != (action == "joystick" || action == ldPlayerJoystickAction) {
 		return nil, invalid(field, "方向键和摇杆必须成对设置")
 	}
@@ -293,6 +344,20 @@ func (a *Action) UnmarshalJSON(data []byte) error {
 		fields = []string{"center", "radius"}
 	case "systemKey":
 		fields = []string{"key"}
+	case "sequence":
+		fields = []string{"steps"}
+	}
+	return variantFields(data, fields)
+}
+
+func (s *Step) UnmarshalJSON(data []byte) error {
+	type plain Step
+	if err := json.Unmarshal(data, (*plain)(s)); err != nil {
+		return err
+	}
+	fields := []string{"durationMs"}
+	if s.Type == "tap" {
+		fields = append(fields, "point")
 	}
 	return variantFields(data, fields)
 }
