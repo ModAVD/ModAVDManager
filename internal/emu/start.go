@@ -329,6 +329,8 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	if err := ctxErr(ctx); err != nil {
 		return nil, err
 	}
+	// the instance's modavd.toml, once for this start: the launch and the after-boot setup go by it
+	settings := m.bootSettings(inst)
 	newStop := func() bool {
 		stop := m.readStoppedQemu(i)
 		// Use the recorded process even before this start has observed QEMU.
@@ -511,7 +513,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				m.Log.Infof("ModAVD 实例 %d 开机后要装 arm64 执行桥（要冷启动一到两次）：准备阶段无头开机，装好后再带窗口开机", i)
 			}
 			m.warnStaleScreenshotShm(i)
-			plan, err := m.prepareLaunch(ctx, inst, launchWindow, opt.kernelSURamdisk)
+			plan, err := m.prepareLaunch(ctx, inst, settings, launchWindow, opt.kernelSURamdisk)
 			if err != nil {
 				return nil, err
 			}
@@ -698,7 +700,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	if mode == setupOwed && previous.names(qemu) && marker.Orientation == "" {
 		orientation = ""
 	}
-	ab, err := m.afterBoot(ctx, inst, mode, orientation, owedUntil, res.LogFile, prog)
+	ab, err := m.afterBoot(ctx, inst, settings, mode, orientation, owedUntil, res.LogFile, prog)
 	if stopped := setupStopped(); stopped != nil {
 		return nil, stopped
 	}

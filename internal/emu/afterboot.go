@@ -17,6 +17,7 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/guest"
 	"modavd/internal/host"
+	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/root"
 )
@@ -83,11 +84,12 @@ const (
 // Ordinary failures are only warnings; an unsupported host API stops the boot. ctx is checked between the steps
 // (errs.Canceled then). mode
 // says what this boot is owed (bootSetup); until is the deadline of its setup marker (zero without one), which the
-// warning of a deferred guest library fix names.
+// warning of a deferred guest library fix names. settings is the instance's modavd.toml as this start read it.
 //
 // Not done any more (as in AUTO-MAS): `gsm meter on|off` (each call makes the image's MeterService install a 2 GB
 // test plan, i.e. it creates the limit), and /data nobarrier (replaced by disk write-through at launch).
-func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation string, until time.Time, logPath string,
+func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings instsettings.Settings, mode bootSetup, orientation string,
+	until time.Time, logPath string,
 	prog *progressor) (afterBootResult, error) {
 	var r afterBootResult
 	i := inst.Index
@@ -146,7 +148,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, mode bootSe
 				spare = planHost(nil, hostCPUs(host.L3Groups()), m.otherQemus(p, cores), cores).Spare
 				return
 			}
-			note, plan := m.tuneHostScheduling(p, cores)
+			note, plan := m.tuneHostScheduling(p, cores, settings)
 			spare = plan.Spare
 			m.Log.Infof("实例 %d 宿主调度: %s", i, note)
 			if root.CurrentPlatform().Windows() {
@@ -271,11 +273,11 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, mode bootSe
 		func() { m.autoTrim(ctx, i, mode) },
 		// 12) download disks (dldisk.go). After the guest library fixes (0a): the framework restart there remounts the
 		//     shared storage, and a disk mounted on it before would be gone with it
-		func() { m.setupDownloadDisk(ctx, i) },
+		func() { m.setupDownloadDisk(ctx, i, settings) },
 		// 12a) Arknights' resource files watched, and what they hold when the game cannot load them (reswatch.go,
 		//      ModAVD/ModAVD#89). Also after 0a: a scene compares /data/media with the FUSE view, which the framework
 		//      restart there mounts anew. Every mode, an adopted instance too: the script starts no second watcher
-		func() { m.setupResWatch(ctx, i) },
+		func() { m.setupResWatch(ctx, i, settings) },
 		// 12b) listed games that have not chosen a display mode start in Vulkan (vkmode.go, ModAVD#222)
 		func() { m.setupVulkanMode(ctx, i) },
 		// 13) the guest's clock source into the log, its kernel log's clock lines saved when an x86_64 guest is not on
@@ -315,8 +317,8 @@ func affinityLockPath() string {
 // no better than default). Only pinned when the L3 sizes differ; otherwise Windows decides. Which group: see planHost
 // (ModAVD#34: pinning every instance to the big group left the other CCD idle). Only p is changed; every other qemu
 // on the host, production's included, is only read. Returns the note for the log and the plan (its Spare sizes the
-// busy loops of setupIdlepoll).
-func (m *Manager) tuneHostScheduling(p host.Process, cores int) (string, hostPlan) {
+// busy loops of setupIdlepoll). settings says whether qemu's power throttling is turned off (qos_boost).
+func (m *Manager) tuneHostScheduling(p host.Process, cores int, settings instsettings.Settings) (string, hostPlan) {
 	if !root.CurrentPlatform().Windows() {
 		plan := planHost(nil, hostCPUs(nil), m.otherQemus(p, cores), cores)
 		return "使用系统默认调度", plan
@@ -327,7 +329,8 @@ func (m *Manager) tuneHostScheduling(p host.Process, cores int) (string, hostPla
 	} else {
 		notes = append(notes, "优先级高于正常")
 	}
-	notes = append(notes, qosBoostNote(os.Getenv(envQoSBoost), func() error { return host.DisableExecutionThrottling(p) }))
+	notes = append(notes, qosBoostNote(settings.QoSBoost, settings.Origin(instsettings.KeyQoSBoost),
+		func() error { return host.DisableExecutionThrottling(p) }))
 	groups := host.L3Groups()
 	if hasBigL3(groups) {
 		lock, ok, err := host.Lock(affinityLockPath(), affinityLockWait)
@@ -356,16 +359,16 @@ func (m *Manager) tuneHostScheduling(p host.Process, cores int) (string, hostPla
 	return strings.Join(notes, "，"), plan
 }
 
-// envQoSBoost set to "off" leaves the execution speed throttling of qemu to Windows (A/B runs, and the way back).
-// By default it is turned off (ModAVD/ModAVD#290): a headless or background instance is otherwise an EcoQoS candidate,
-// which on hybrid processors means the efficiency cores and lower clocks for the translated game's main thread.
-const envQoSBoost = "MODAVD_QOS_BOOST"
+// The execution speed throttling of qemu is turned off by default (ModAVD/ModAVD#290): a headless or background
+// instance is otherwise an EcoQoS candidate, which on hybrid processors means the efficiency cores and lower clocks for
+// the translated game's main thread. MODAVD_QOS_BOOST=off or qos_boost = false in the instance's modavd.toml
+// (instsettings) leave it to Windows (A/B runs, and the way back).
 
-// qosBoostNote runs disable (host.DisableExecutionThrottling) unless env (the value of envQoSBoost) is "off", and says
-// what came of it for the scheduling line. A Windows without the switch is no failure.
-func qosBoostNote(env string, disable func() error) string {
-	if strings.EqualFold(strings.TrimSpace(env), "off") {
-		return "按 " + envQoSBoost + "=off 不关进程节流"
+// qosBoostNote runs disable (host.DisableExecutionThrottling) when on, and says what came of it for the scheduling
+// line; off, why names what turned it off (instsettings.Settings.Origin). A Windows without the switch is no failure.
+func qosBoostNote(on bool, why string, disable func() error) string {
+	if !on {
+		return "按 " + why + " 不关进程节流"
 	}
 	switch err := disable(); {
 	case err == nil:

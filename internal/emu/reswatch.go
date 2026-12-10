@@ -3,11 +3,11 @@ package emu
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
 	"modavd/internal/guest"
+	"modavd/internal/instsettings"
 	"modavd/internal/root"
 )
 
@@ -22,16 +22,16 @@ import (
 // On by default: it is for the user's machine, where the failure happens and where nobody would turn on a switch
 // beforehand. Windows only so far, like the download disk next to it.
 
-// envResWatch set to "off" stops the watcher and starts none.
-const envResWatch = "MODAVD_RES_WATCH"
+// MODAVD_RES_WATCH=off, or resource_watch = false in the instance's modavd.toml (instsettings), stops the watcher and
+// starts none.
 
 // resWatchTimeout: daemon only starts the two loops in the background and waits up to a second for them (the
 // baseline pass with its md5s runs in the watcher, not here).
 const resWatchTimeout = 20 * time.Second
 
 // setupResWatch starts the watcher and the logcat reader of the resource files, unless they run already (an adopted
-// instance: the script starts at most one of each).
-func (m *Manager) setupResWatch(ctx context.Context, i int) {
+// instance: the script starts at most one of each). settings: off by resource_watch.
+func (m *Manager) setupResWatch(ctx context.Context, i int, settings instsettings.Settings) {
 	if !root.CurrentPlatform().Windows() {
 		return
 	}
@@ -39,9 +39,9 @@ func (m *Manager) setupResWatch(ctx context.Context, i int) {
 	if !ok {
 		return
 	}
-	if strings.EqualFold(strings.TrimSpace(os.Getenv(envResWatch)), "off") {
+	if !settings.ResourceWatch {
 		m.shell(ctx, i, "su 0 sh "+remote+" off", resWatchTimeout)
-		m.Log.Infof("实例 %d 资源文件监视: 已按 %s=off 关闭", i, envResWatch)
+		m.Log.Infof("实例 %d 资源文件监视: 已按 %s 关闭", i, settings.Origin(instsettings.KeyResourceWatch))
 		return
 	}
 	started := m.shell(ctx, i, "su 0 sh "+remote+" daemon", resWatchTimeout).Out

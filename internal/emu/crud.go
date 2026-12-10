@@ -17,6 +17,7 @@ import (
 	"modavd/internal/diagnostics"
 	"modavd/internal/errs"
 	"modavd/internal/host"
+	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
 	"modavd/internal/root"
@@ -142,6 +143,11 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 		m.Log.Warnf("实例 %d 的%s", i, avd.FPSAdjusted(*req.FPS, fps))
 	}
 	m.Log.Infof("已新建 ModAVD 实例 %d（内存 %d MB / %d 核 / 数据盘 %s / 帧率 %d）", i, memory, cpu, disk, fps)
+	// the instance's settings file with every switch at its default (instsettings, ModAVD/ModAVD#491); a start writes
+	// it as well when it is missing, so a failure here costs nothing
+	if _, err := instsettings.EnsureTemplate(in.Dir); err != nil {
+		m.Log.Warnf("实例 %d 没能写设置文件模板 %s，开机时再补: %v", i, instsettings.Path(in.Dir), err)
+	}
 	if req.NoBridge {
 		// recorded, so no start installs it (bridge.go)
 		if err := m.setBridgeWanted(i, false); err != nil {

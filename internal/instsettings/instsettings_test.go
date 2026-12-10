@@ -1,0 +1,433 @@
+package instsettings
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func noEnv(string) string { return "" }
+
+func envOf2(m map[string]string) func(string) string {
+	return func(k string) string { return m[k] }
+}
+
+func write(t *testing.T, dir, text string) {
+	t.Helper()
+	if err := os.WriteFile(Path(dir), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDefaults(t *testing.T) {
+	want := Settings{WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DownloadDisk: true, ResourceWatch: true}
+	if got := Defaults(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("Defaults() = %+v, want %+v", got, want)
+	}
+	// no file: the defaults, no warning, nothing listed, nothing for the emulator
+	s, warns := Load(t.TempDir(), noEnv)
+	if len(warns) != 0 || s.WHPXKernelIRQChip != IRQChipAuto || !s.SyncIO || !s.QoSBoost || !s.DownloadDisk || !s.ResourceWatch {
+		t.Fatalf("Load without file: %+v %q", s, warns)
+	}
+	if nd := s.NonDefault(); len(nd) != 0 {
+		t.Fatalf("NonDefault without file: %q", nd)
+	}
+	if env := s.EmulatorEnv(true); env != nil {
+		t.Fatalf("EmulatorEnv without file: %q", env)
+	}
+	if got := s.Origin(KeyDownloadDisk); got != "默认值" {
+		t.Fatalf("Origin = %q", got)
+	}
+}
+
+func TestTemplateIsAllDefaults(t *testing.T) {
+	tpl := string(Template())
+	vals, warns := parse([]byte(tpl))
+	if len(vals) != 0 || len(warns) != 0 {
+		t.Fatalf("template sets %v, warnings %q", vals, warns)
+	}
+	if !strings.HasPrefix(tpl, "# ModAVD 实例设置。改完下次开机生效；删掉这个文件等于全部用默认值") {
+		t.Fatalf("template head: %q", tpl[:80])
+	}
+	// uncommenting every switch line gives exactly the defaults
+	var lines []string
+	for _, line := range strings.Split(tpl, "\n") {
+		for _, o := range options {
+			if strings.HasPrefix(line, "# "+o.name()+" = ") {
+				line = strings.TrimPrefix(line, "# ")
+			}
+		}
+		lines = append(lines, line)
+	}
+	vals, warns = parse([]byte(strings.Join(lines, "\n")))
+	if len(warns) != 0 || len(vals) != len(options) {
+		t.Fatalf("uncommented template: %v %q", vals, warns)
+	}
+	for _, o := range options {
+		if vals[o.key].value != o.def {
+			t.Errorf("%s = %q, default %q", o.key, vals[o.key].value, o.def)
+		}
+		// each switch has its comment in both languages
+		if !strings.Contains(tpl, "# "+o.zh+"\n# "+o.en+"\n# "+o.name()+" = ") {
+			t.Errorf("%s: comment missing", o.key)
+		}
+	}
+}
+
+func TestParseValues(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "\xef\xbb\xbf# comment\r\n[emulator]\r\nwhpx_kernel_irqchip = \"OFF\"\r\nsync_io = false\r\n"+
+		"[host]\nqos_boost = false\n[guest]\ndownload_disk = false\nresource_watch = false\n")
+	s, warns := Load(dir, noEnv)
+	if len(warns) != 0 {
+		t.Fatalf("warnings: %q", warns)
+	}
+	want := Settings{WHPXKernelIRQChip: IRQChipOff}
+	s2 := s
+	s2.origins = nil
+	if !reflect.DeepEqual(s2, want) {
+		t.Fatalf("got %+v", s2)
+	}
+	if got := s.Origin(KeyDownloadDisk); got != "modavd.toml 第 8 行 download_disk = false" {
+		t.Errorf("Origin = %q", got)
+	}
+	if got := s.Origin(KeyWHPXKernelIRQChip); got != `modavd.toml 第 3 行 whpx_kernel_irqchip = "off"` {
+		t.Errorf("Origin = %q", got)
+	}
+	nd := s.NonDefault()
+	if len(nd) != 5 || nd[0] != `emulator.whpx_kernel_irqchip = "off"（modavd.toml 第 3 行）` ||
+		nd[3] != "guest.download_disk = false（modavd.toml 第 8 行）" {
+		t.Errorf("NonDefault = %q", nd)
+	}
+	if env := s.EmulatorEnv(true); !reflect.DeepEqual(env, []string{"ANDROID_EMU_WHPX_KERNEL_IRQCHIP=0"}) {
+		t.Errorf("EmulatorEnv = %q", env)
+	}
+	if env := s.EmulatorEnv(false); env != nil {
+		t.Errorf("EmulatorEnv off Windows = %q", env)
+	}
+}
+
+func TestParseOtherForms(t *testing.T) {
+	// dotted keys at the top, an inline table, explicit defaults (not listed as non-default)
+	vals, warns := parse([]byte("emulator.whpx_kernel_irqchip = \"on\"\nguest = { download_disk = false, resource_watch = true }\n" +
+		"[host]\nqos_boost = true\n"))
+	if len(warns) != 0 {
+		t.Fatalf("warnings %q", warns)
+	}
+	s := resolve(vals, noEnv)
+	if s.WHPXKernelIRQChip != IRQChipOn || s.DownloadDisk || !s.ResourceWatch || !s.QoSBoost || !s.SyncIO {
+		t.Fatalf("got %+v", s)
+	}
+	if nd := s.NonDefault(); len(nd) != 2 {
+		t.Errorf("NonDefault = %q", nd)
+	}
+	if env := s.EmulatorEnv(true); !reflect.DeepEqual(env, []string{"ANDROID_EMU_WHPX_KERNEL_IRQCHIP=2"}) {
+		t.Errorf("EmulatorEnv = %q", env)
+	}
+	// "auto" written out: nothing for the emulator
+	s = resolve(map[string]fileValue{KeyWHPXKernelIRQChip: {value: IRQChipAuto, line: 1}}, noEnv)
+	if env := s.EmulatorEnv(true); env != nil {
+		t.Errorf("auto: EmulatorEnv = %q", env)
+	}
+}
+
+// A broken document is the defaults and one warning naming the line; it never fails.
+func TestBrokenFileIsDefaults(t *testing.T) {
+	for name, text := range map[string]string{
+		"syntax":          "[guest]\ndownload_disk = false\nresource_watch = \n",
+		"no equals":       "[guest]\ndownload_disk false\n",
+		"duplicate key":   "[guest]\ndownload_disk = false\ndownload_disk = true\n",
+		"duplicate table": "[guest]\ndownload_disk = false\n[guest]\nresource_watch = false\n",
+		"bad utf-8":       "[guest]\n# \xff\xfe\ndownload_disk = false\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			write(t, dir, text)
+			s, warns := Load(dir, noEnv)
+			s.origins = nil
+			if !reflect.DeepEqual(s, Defaults()) {
+				t.Errorf("got %+v, want the defaults", s)
+			}
+			if len(warns) != 1 || !strings.Contains(warns[0], "这次整份按默认值") || !strings.Contains(warns[0], "modavd.toml") {
+				t.Errorf("warnings %q", warns)
+			}
+		})
+	}
+	// the line is named with the usual fix, not in the decoder's words and without the line itself
+	_, warns := parse([]byte("[guest]\ndownload_disk = false\nresource_watch = \n"))
+	want := "modavd.toml 第 3 行写得不对（值要写成 true / false，或者用英文双引号括起来的文字），这次整份按默认值"
+	if len(warns) != 1 || warns[0] != want {
+		t.Errorf("warnings %q, want %q", warns, want)
+	}
+	_, warns = parse([]byte("[guest]\ndownload_disk = nope\n"))
+	if len(warns) != 1 || !strings.Contains(warns[0], "第 2 行写得不对") || strings.Contains(warns[0], "nope") ||
+		strings.Contains(warns[0], "download_disk") || strings.Contains(warns[0], "nan") {
+		t.Errorf("warnings %q", warns)
+	}
+}
+
+// What the person wrote is never in a warning: not the broken line, not an unknown name or table, not a wrong value.
+// The warnings reach the manager's log and the problem report.
+func TestWarningsDoNotQuoteTheFile(t *testing.T) {
+	const secret = "SecretMarker"
+	for name, text := range map[string]string{
+		"syntax error line":   "[guest]\n" + secret + "_a = = \n",
+		"unterminated string": "[guest]\ndownload_disk = \"" + secret + "\n",
+		"unknown switch":      "[guest]\n" + secret + "_b = true\n",
+		"unknown table":       "[" + secret + "_c]\nsync_io = false\n",
+		"unknown table array": "[[" + secret + "_d]]\nsync_io = false\n",
+		"unknown dotted":      secret + "_e.sync_io = false\n",
+		"wrong string value":  "[emulator]\nwhpx_kernel_irqchip = \"" + secret + "_f\"\n",
+		"wrong type":          "[emulator]\nsync_io = \"" + secret + "_g\"\n",
+		"array value":         "[emulator]\nsync_io = [\"" + secret + "_h\"]\n",
+		"inline table":        "[emulator]\nsync_io = { " + secret + "_i = 1 }\n",
+		"comment and switch":  "# " + secret + " in a comment\n[host]\nqos_boost = false # " + secret + "\n" + secret + "_j = 1\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			write(t, dir, text)
+			_, warns := Load(dir, noEnv)
+			if len(warns) == 0 && name != "comment and switch" {
+				t.Fatal("no warning")
+			}
+			for _, w := range warns {
+				if strings.Contains(w, secret) {
+					t.Errorf("warning quotes the file: %q", w)
+				}
+			}
+			for _, l := range Summary(dir, noEnv) {
+				if strings.Contains(l, secret) {
+					t.Errorf("summary quotes the file: %q", l)
+				}
+			}
+		})
+	}
+}
+
+// A key with a dot in quotes is one key of that name, not table and switch: only table path + key parts that make
+// exactly (known table, known switch) are a switch.
+func TestDottedKeysMatchBySegment(t *testing.T) {
+	// quoted: one segment holding a dot, under a table or at the top: not a switch, and it must not override the real one
+	vals, warns := parse([]byte("[guest]\ndownload_disk = true\n\"guest.download_disk\" = false\n"))
+	if !reflect.DeepEqual(vals, map[string]fileValue{KeyDownloadDisk: {value: "true", line: 2}}) {
+		t.Errorf("values %v", vals)
+	}
+	if !reflect.DeepEqual(warns, []string{"modavd.toml 第 3 行有一个不认识的开关，不用它"}) {
+		t.Errorf("warnings %q", warns)
+	}
+	vals, warns = parse([]byte("\"guest.download_disk\" = false\n\"emulator.sync_io\" = false\n"))
+	if len(vals) != 0 || len(warns) != 2 {
+		t.Errorf("quoted at the top: values %v warnings %q", vals, warns)
+	}
+	// the dot in quotes between known parts, other ways round
+	vals, warns = parse([]byte("[\"guest.more\"]\ndownload_disk = false\n"))
+	if len(vals) != 0 || len(warns) != 1 {
+		t.Errorf("quoted table: values %v warnings %q", vals, warns)
+	}
+	vals, warns = parse([]byte("[guest]\n\"download_disk.x\" = false\nguest.download_disk = false\n"))
+	if len(vals) != 0 || len(warns) != 2 {
+		t.Errorf("deeper path: values %v warnings %q", vals, warns)
+	}
+	// the two-segment dotted key, bare, at the top: the same key as [guest] download_disk, accepted; quotes round one
+	// segment ("guest".download_disk, guest."download_disk") do not change that
+	for _, text := range []string{
+		"guest.download_disk = false\n",
+		"\"guest\".download_disk = false\n",
+		"guest.\"download_disk\" = false\n",
+		"[guest]\n\"download_disk\" = false\n",
+		"[\"guest\"]\ndownload_disk = false\n",
+		"guest = { download_disk = false }\n",
+		"[guest]\nx = 1\n",
+	} {
+		vals, warns = parse([]byte(text))
+		if text == "[guest]\nx = 1\n" {
+			if len(vals) != 0 || len(warns) != 1 {
+				t.Errorf("%q: values %v warnings %q", text, vals, warns)
+			}
+			continue
+		}
+		if len(warns) != 0 || len(vals) != 1 || vals[KeyDownloadDisk].value != "false" {
+			t.Errorf("%q: values %v warnings %q", text, vals, warns)
+		}
+	}
+	// whole load: the dotted key at the top takes effect
+	dir := t.TempDir()
+	write(t, dir, "guest.download_disk = false\n")
+	if s, warns := Load(dir, noEnv); len(warns) != 0 || s.DownloadDisk {
+		t.Errorf("Load: %+v %q", s, warns)
+	}
+}
+
+func TestSummary(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "# private note about Dave\n[emulator]\nwhpx_kernel_irqchip = \"on\"\nsync_io = \"maybe\"\n"+
+		"[host]\nqos_boost = false\n[guest]\nresource_watch = false  # why\nmy_secret = 1\n")
+	got := strings.Join(Summary(dir, envOf2(map[string]string{"MODAVD_RES_WATCH": "off", "MODAVD_DL_DISK": "true"})), "\n")
+	want := strings.Join([]string{
+		"modavd.toml 整理后的内容：每个已识别的开关的有效值和来源，再加上这次读文件的警告。",
+		"文件里用户自己写的注释和其它文字不收集；环境变量以生成问题包这一刻的为准。",
+		"",
+		`emulator.whpx_kernel_irqchip = "on"（modavd.toml 第 3 行）`,
+		"emulator.sync_io = true（默认值）",
+		"host.qos_boost = false（modavd.toml 第 6 行）",
+		"guest.download_disk = true（环境变量 MODAVD_DL_DISK）",
+		"guest.resource_watch = false（环境变量 MODAVD_RES_WATCH）",
+		"",
+		"警告：",
+		`- modavd.toml 第 4 行 emulator.sync_io 的值不认识（只能是 true / false），按默认值 true`,
+		"- modavd.toml 第 9 行有一个不认识的开关，不用它",
+	}, "\n")
+	if got != want {
+		t.Errorf("Summary\n%s\nwant\n%s", got, want)
+	}
+	for _, leak := range []string{"Dave", "why", "my_secret", "maybe", "=off", "=true"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("Summary has %q", leak)
+		}
+	}
+	// the emulator's own variable: what the file says is not used
+	got = strings.Join(Summary(dir, envOf2(map[string]string{IRQChipEnv: "2"})), "\n")
+	if !strings.Contains(got, "emulator.whpx_kernel_irqchip = 由模拟器按环境变量 ANDROID_EMU_WHPX_KERNEL_IRQCHIP 决定\n") {
+		t.Errorf("Summary with %s:\n%s", IRQChipEnv, got)
+	}
+	// no warnings
+	dir = t.TempDir()
+	write(t, dir, string(Template()))
+	got = strings.Join(Summary(dir, noEnv), "\n")
+	if !strings.HasSuffix(got, "\n\n警告：无") {
+		t.Errorf("Summary of the template:\n%s", got)
+	}
+}
+
+// An unknown switch, table or value is left out with a warning naming its line; the rest of the file still counts.
+func TestBadEntriesAreSkipped(t *testing.T) {
+	text := strings.Join([]string{
+		"[emulator]",
+		`whpx_kernel_irqchip = "maybe"`, // 2: unknown value
+		`sync_io = "off"`,               // 3: a string for a boolean
+		"sync_oi = false",               // 4: unknown switch
+		"[guest]",
+		"download_disk = false", // 6: fine
+		"qos_boost = false",     // 7: known name, wrong table
+		"[emulater]",            // 8: unknown table
+		"sync_io = false",       // 9: under it, not used
+		"[[extra]]",             // 10: an array of tables
+		"resource_watch = false",
+		"[guest.more]", // 12
+		"x = 1",
+	}, "\n")
+	vals, warns := parse([]byte(text))
+	if !reflect.DeepEqual(vals, map[string]fileValue{KeyDownloadDisk: {value: "false", line: 6}}) {
+		t.Errorf("values %v", vals)
+	}
+	want := []string{
+		`modavd.toml 第 2 行 emulator.whpx_kernel_irqchip 的值不认识（只能是 "auto" / "on" / "off"），按默认值 "auto"`,
+		`modavd.toml 第 3 行 emulator.sync_io 的值不认识（只能是 true / false），按默认值 true`,
+		"modavd.toml 第 4 行有一个不认识的开关，不用它",
+		"modavd.toml 第 7 行有一个不认识的开关，不用它（是不是要写在 [host] 下面？）",
+		"modavd.toml 第 8 行有一个不认识的段，它下面的开关都不用（认识的段：emulator、host、guest）",
+		"modavd.toml 第 10 行有一个不认识的段，它下面的开关都不用（认识的段：emulator、host、guest）",
+		"modavd.toml 第 12 行有一个不认识的段，它下面的开关都不用（认识的段：emulator、host、guest）",
+	}
+	if !reflect.DeepEqual(warns, want) {
+		t.Errorf("warnings\n%s\nwant\n%s", strings.Join(warns, "\n"), strings.Join(want, "\n"))
+	}
+	dir := t.TempDir()
+	write(t, dir, text)
+	s, _ := Load(dir, noEnv)
+	if s.DownloadDisk || !s.SyncIO || !s.QoSBoost || !s.ResourceWatch || s.WHPXKernelIRQChip != IRQChipAuto {
+		t.Errorf("got %+v", s)
+	}
+}
+
+// The order: a set environment variable, the file, the default.
+func TestPrecedence(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "[emulator]\nwhpx_kernel_irqchip = \"on\"\nsync_io = false\n[host]\nqos_boost = false\n[guest]\ndownload_disk = false\n")
+	env := map[string]string{
+		"MODAVD_SYNC_IO":   "on",   // wins over the file's false
+		"MODAVD_QOS_BOOST": "",     // empty: the file's false
+		"MODAVD_RES_WATCH": " Off", // wins over the default
+		IRQChipEnv:         "0",    // inherited by the emulator: the file's "on" is not used
+	}
+	s, warns := Load(dir, envOf2(env))
+	if len(warns) != 0 {
+		t.Fatalf("warnings %q", warns)
+	}
+	if !s.SyncIO || s.QoSBoost || s.DownloadDisk || s.ResourceWatch {
+		t.Errorf("got %+v", s)
+	}
+	for key, want := range map[string]Source{KeySyncIO: Env, KeyQoSBoost: File, KeyDownloadDisk: File, KeyResourceWatch: Env,
+		KeyWHPXKernelIRQChip: Env} {
+		if got := s.Source(key); got != want {
+			t.Errorf("Source(%s) = %v, want %v", key, got, want)
+		}
+	}
+	if got := s.Origin(KeyResourceWatch); got != "MODAVD_RES_WATCH= Off" {
+		t.Errorf("Origin = %q", got)
+	}
+	if env := s.EmulatorEnv(true); env != nil {
+		t.Errorf("EmulatorEnv with the variable set = %q", env)
+	}
+	want := []string{
+		// the variables are named, not quoted: this line goes to the log and into problem reports
+		"emulator.whpx_kernel_irqchip = 由模拟器按环境变量 ANDROID_EMU_WHPX_KERNEL_IRQCHIP 决定",
+		"host.qos_boost = false（modavd.toml 第 5 行）",
+		"guest.download_disk = false（modavd.toml 第 7 行）",
+		"guest.resource_watch = false（环境变量 MODAVD_RES_WATCH）",
+	}
+	if nd := s.NonDefault(); !reflect.DeepEqual(nd, want) {
+		t.Errorf("NonDefault\n%q\nwant\n%q", nd, want)
+	}
+	// without the variables the file counts
+	s, _ = Load(dir, noEnv)
+	if s.SyncIO || s.WHPXKernelIRQChip != IRQChipOn || !s.ResourceWatch {
+		t.Errorf("file only: %+v", s)
+	}
+	// without the file the variables still count
+	s, _ = Load(t.TempDir(), envOf2(map[string]string{"MODAVD_DL_DISK": "OFF"}))
+	if s.DownloadDisk || !s.SyncIO {
+		t.Errorf("env only: %+v", s)
+	}
+}
+
+func TestUnreadableFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(Path(dir), 0o755); err != nil { // a folder by that name
+		t.Fatal(err)
+	}
+	s, warns := Load(dir, noEnv)
+	s.origins = nil
+	if !reflect.DeepEqual(s, Defaults()) || len(warns) != 1 || !strings.Contains(warns[0], "读不了") {
+		t.Fatalf("got %+v %q", s, warns)
+	}
+}
+
+func TestEnsureTemplate(t *testing.T) {
+	dir := t.TempDir()
+	created, err := EnsureTemplate(dir)
+	if err != nil || !created {
+		t.Fatalf("EnsureTemplate = %v, %v", created, err)
+	}
+	b, err := os.ReadFile(Path(dir))
+	if err != nil || string(b) != string(Template()) {
+		t.Fatalf("written %q, %v", b, err)
+	}
+	// an existing file is never replaced, whatever it holds (an empty one included)
+	for _, text := range []string{"[guest]\ndownload_disk = false\n", "", "not toml at all ["} {
+		write(t, dir, text)
+		created, err := EnsureTemplate(dir)
+		if err != nil || created {
+			t.Fatalf("EnsureTemplate over %q = %v, %v", text, created, err)
+		}
+		if b, _ := os.ReadFile(Path(dir)); string(b) != text {
+			t.Fatalf("file replaced: %q", b)
+		}
+	}
+	// a folder that is not there: an error, no panic
+	if _, err := EnsureTemplate(filepath.Join(dir, "missing")); err == nil {
+		t.Fatal("no error for a missing folder")
+	}
+}

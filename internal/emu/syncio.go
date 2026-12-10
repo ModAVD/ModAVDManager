@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"modavd/internal/avd"
+	"modavd/internal/instsettings"
 	"modavd/internal/root"
 )
 
@@ -32,7 +32,8 @@ import (
 //
 // Windows only: the other hosts use another accelerator and were not measured.
 const (
-	// envSyncIO set to "off" starts the emulator without the two arguments (A/B runs, and the way back).
+	// envSyncIO set to "off" starts the emulator without the two arguments (A/B runs, and the way back), as does
+	// sync_io = false in the instance's modavd.toml (instsettings); the variable wins over the file.
 	envSyncIO = "MODAVD_SYNC_IO"
 	// cstFileName is the table in the instance's own folder, rewritten when the CPU count changes.
 	cstFileName  = "modavd-cst.aml"
@@ -41,10 +42,10 @@ const (
 	cstMaxCPUs = 255
 )
 
-// syncIOQemuArgs is what goes after -qemu for the two changes above. The table is optional: when it cannot be
-// written or named on the command line, the instance starts without it.
-func (m *Manager) syncIOQemuArgs(inst *avd.Instance) []string {
-	if !root.CurrentPlatform().Windows() || strings.EqualFold(strings.TrimSpace(os.Getenv(envSyncIO)), "off") {
+// syncIOQemuArgs is what goes after -qemu for the two changes above, none when settings has them off. The table is
+// optional: when it cannot be written or named on the command line, the instance starts without it.
+func (m *Manager) syncIOQemuArgs(inst *avd.Instance, settings instsettings.Settings) []string {
+	if !root.CurrentPlatform().Windows() || !settings.SyncIO {
 		return nil
 	}
 	args := []string{"-global", "virtio-blk-pci.ioeventfd=off"}

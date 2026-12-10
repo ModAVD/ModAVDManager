@@ -15,6 +15,7 @@ import (
 
 	"modavd/internal/avd"
 	"modavd/internal/errs"
+	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
 	"modavd/internal/regional"
@@ -167,7 +168,7 @@ func TestRegionalLaunchPlanEnv(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p, err := m.launchPlanFor(context.Background(), inst, 3072, false)
+		p, err := m.launchPlanFor(context.Background(), inst, instsettings.Defaults(), 3072, false)
 		if errs.CodeOf(err) == errs.Busy {
 			t.Skipf("ports of instance 6 in use on this machine: %v", err)
 		}

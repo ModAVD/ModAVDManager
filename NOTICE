@@ -2,7 +2,7 @@ ModAVDManager
 Copyright 2026 qiyinxi
 
 本仓库的代码按 GNU Affero General Public License 第 3 版或（由你选择）任何更新的版本发布
-（SPDX：AGPL-3.0-or-later），全文见 LICENSE。下面五项例外或另有来源。
+（SPDX：AGPL-3.0-or-later），全文见 LICENSE。下面六项例外或另有来源。
 
 一、图标与美术（不在本仓库的许可范围内）
 
@@ -106,6 +106,37 @@ SPDX-License-Identifier: Unicode-3.0
 MIT License
 
 Copyright (c) Microsoft Corporation.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+SPDX-License-Identifier: MIT
+
+六、go-toml
+
+  编出的 ModAVD.exe 和 modavd.exe 包含 go-toml v2（https://github.com/pelletier/go-toml，
+  模块 github.com/pelletier/go-toml/v2，版本见 go.mod），用来读实例设置文件 modavd.toml。
+  Copyright (c) 2021 - 2023 Thomas Pelletier，按 MIT 许可发布，许可全文如下。
+
+The MIT License (MIT)
+
+go-toml v2
+Copyright (c) 2021 - 2023 Thomas Pelletier
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

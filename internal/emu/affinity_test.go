@@ -238,27 +238,29 @@ func TestQemuCoresCommandLine(t *testing.T) {
 	}
 }
 
-// The QoS boost (ModAVD/ModAVD#290): MODAVD_QOS_BOOST=off skips the call; a Windows without the switch is a skip,
-// not a failure; any other error is named.
+// The QoS boost (ModAVD/ModAVD#290): off (MODAVD_QOS_BOOST=off, qos_boost = false) skips the call and names why; a
+// Windows without the switch is a skip, not a failure; any other error is named.
 func TestQoSBoostNote(t *testing.T) {
 	cases := []struct {
-		name, env string
-		err       error
-		called    bool
-		want      string
+		name   string
+		on     bool
+		why    string
+		err    error
+		called bool
+		want   string
 	}{
-		{"default", "", nil, true, "已关进程节流"},
-		{"on", "on", nil, true, "已关进程节流"},
-		{"off", "off", nil, false, "按 MODAVD_QOS_BOOST=off 不关进程节流"},
-		{"OFF spaced", " OFF ", nil, false, "按 MODAVD_QOS_BOOST=off 不关进程节流"},
-		{"unsupported", "", errs.New(errs.Unsupported, "x"), true, "系统不支持关进程节流，跳过"},
-		{"wrapped unsupported", "", errs.Wrap(errs.Internal, errs.New(errs.Unsupported, "x"), "y"), true,
+		{"default", true, "默认值", nil, true, "已关进程节流"},
+		{"off by env", false, "MODAVD_QOS_BOOST=off", nil, false, "按 MODAVD_QOS_BOOST=off 不关进程节流"},
+		{"off by file", false, "modavd.toml 第 5 行 qos_boost = false", nil, false,
+			"按 modavd.toml 第 5 行 qos_boost = false 不关进程节流"},
+		{"unsupported", true, "", errs.New(errs.Unsupported, "x"), true, "系统不支持关进程节流，跳过"},
+		{"wrapped unsupported", true, "", errs.Wrap(errs.Internal, errs.New(errs.Unsupported, "x"), "y"), true,
 			"系统不支持关进程节流，跳过"},
-		{"failed", "", errs.New(errs.Internal, "拒绝访问"), true, "关进程节流失败（拒绝访问）"},
+		{"failed", true, "", errs.New(errs.Internal, "拒绝访问"), true, "关进程节流失败（拒绝访问）"},
 	}
 	for _, c := range cases {
 		called := false
-		got := qosBoostNote(c.env, func() error { called = true; return c.err })
+		got := qosBoostNote(c.on, c.why, func() error { called = true; return c.err })
 		if got != c.want || called != c.called {
 			t.Errorf("%s: %q called %v, want %q called %v", c.name, got, called, c.want, c.called)
 		}

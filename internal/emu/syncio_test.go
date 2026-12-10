@@ -14,6 +14,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	"modavd/internal/instsettings"
 	"modavd/internal/logx"
 	"modavd/internal/root"
 )
@@ -173,14 +174,14 @@ func TestSyncIOQemuArgs(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"-global", "virtio-blk-pci.ioeventfd=off", "-acpitable", "file=" + rel}
-	if got := m.syncIOQemuArgs(inst); !reflect.DeepEqual(got, want) {
+	if got := m.syncIOQemuArgs(inst, envSettings(inst)); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %q\nwant %q", got, want)
 	}
 	if b, err := os.ReadFile(filepath.Join(inst.Dir, cstFileName)); err != nil || !bytes.Equal(b, cstTable(4, cstLatencyUs)) {
 		t.Errorf("table for the instance's 4 CPUs: %d bytes, err %v", len(b), err)
 	}
 	// they end up after the manager's other QEMU arguments
-	args := buildLaunchArgs("mas_3", 20030, 4096, launchOptions{headless: true}, m.syncIOQemuArgs(inst)...)
+	args := buildLaunchArgs("mas_3", 20030, 4096, launchOptions{headless: true}, m.syncIOQemuArgs(inst, envSettings(inst))...)
 	if n := len(masArgsHeadless); !reflect.DeepEqual(args[:n], masArgsHeadless) || !reflect.DeepEqual(args[n:], want) {
 		t.Errorf("launch arguments: %q", args)
 	}
@@ -196,7 +197,7 @@ func TestSyncIOQemuArgs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got := m.syncIOQemuArgs(&avd.Instance{Index: 3, Name: "mas_3", Dir: inst.Dir, Config: ini})
+		got := m.syncIOQemuArgs(&avd.Instance{Index: 3, Name: "mas_3", Dir: inst.Dir, Config: ini}, envSettings(inst))
 		if !reflect.DeepEqual(got, want[:2]) {
 			t.Errorf("config %q: got %q", cfg, got)
 		}
@@ -207,7 +208,7 @@ func TestSyncIOQemuArgs(t *testing.T) {
 
 	// the table cannot be written (the instance folder is gone): still the disk argument
 	gone := &avd.Instance{Index: 3, Name: "mas_3", Dir: filepath.Join(m.Root.AvdHome(), "mas_8.avd"), Config: inst.Config}
-	if got := m.syncIOQemuArgs(gone); !reflect.DeepEqual(got, want[:2]) {
+	if got := m.syncIOQemuArgs(gone, envSettings(gone)); !reflect.DeepEqual(got, want[:2]) {
 		t.Errorf("missing folder: got %q", got)
 	}
 }
@@ -216,10 +217,10 @@ func TestSyncIOOff(t *testing.T) {
 	m, inst := syncIOManager(t)
 	for _, v := range []string{"off", "OFF", " off "} {
 		t.Setenv(envSyncIO, v)
-		if got := m.syncIOQemuArgs(inst); got != nil {
+		if got := m.syncIOQemuArgs(inst, envSettings(inst)); got != nil {
 			t.Errorf("%s=%q: got %q", envSyncIO, v, got)
 		}
-		if got := buildLaunchArgs("mas_3", 20030, 4096, launchOptions{headless: true}, m.syncIOQemuArgs(inst)...); !reflect.DeepEqual(got, masArgsHeadless) {
+		if got := buildLaunchArgs("mas_3", 20030, 4096, launchOptions{headless: true}, m.syncIOQemuArgs(inst, envSettings(inst))...); !reflect.DeepEqual(got, masArgsHeadless) {
 			t.Errorf("%s=%q: launch arguments %q", envSyncIO, v, got)
 		}
 	}
@@ -229,8 +230,27 @@ func TestSyncIOOff(t *testing.T) {
 	// anything else is not "off"
 	for _, v := range []string{"0", "no", "on"} {
 		t.Setenv(envSyncIO, v)
-		if got := m.syncIOQemuArgs(inst); len(got) != 4 {
+		if got := m.syncIOQemuArgs(inst, envSettings(inst)); len(got) != 4 {
 			t.Errorf("%s=%q: got %q", envSyncIO, v, got)
 		}
 	}
+
+	// sync_io = false in the instance's modavd.toml (ModAVD/ModAVD#491): off as well, unless the variable is set
+	if err := os.WriteFile(instsettings.Path(inst.Dir), []byte("[emulator]\nsync_io = false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(envSyncIO, "")
+	if got := m.syncIOQemuArgs(inst, envSettings(inst)); got != nil {
+		t.Errorf("sync_io = false: got %q", got)
+	}
+	t.Setenv(envSyncIO, "on")
+	if got := m.syncIOQemuArgs(inst, envSettings(inst)); len(got) != 4 {
+		t.Errorf("sync_io = false, %s=on: got %q", envSyncIO, got)
+	}
+}
+
+// envSettings is inst's modavd.toml under this process's environment, as a start reads it.
+func envSettings(inst *avd.Instance) instsettings.Settings {
+	s, _ := instsettings.Load(inst.Dir, os.Getenv)
+	return s
 }

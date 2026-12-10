@@ -1,0 +1,551 @@
+// Package instsettings is the instance's own settings file, <root>\avd\mas_<i>.avd\modavd.toml (ModAVD/ModAVD#491):
+// advanced switches a person edits by hand, with a comment on each. It lives in the instance's folder, so copying an
+// instance copies it and deleting one deletes it. mas-avd.json keeps what the manager itself maintains and what the
+// manager's pages and `modavd set` change; nothing moves from there to here.
+//
+// Each start reads it once (Load): a switch's environment variable when set (non-empty) wins, then the file, then the
+// default. A file that is broken in any way never stops a start: a syntax error makes the whole file count as absent,
+// an unknown switch or value only that line, and each is one warning naming the line. A warning never repeats what the
+// person wrote (the line, a name, a value): it can end up in the manager's log and the problem report, and a hand-edited
+// file may hold anything. It names the line, our own switch or table name where it is a known one, the kind of error and
+// the fix.
+//
+// A switch is one entry of options: the template, the parser and the summary of what is not default all come from
+// there, so the next one (a list of packages for ModAVD/ModAVD#488, the chain properties of #489) is an entry plus a
+// field.
+package instsettings
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/pelletier/go-toml/v2"
+	"github.com/pelletier/go-toml/v2/unstable"
+)
+
+// FileName is the file in the instance's folder.
+const FileName = "modavd.toml"
+
+// Path is the settings file of the instance whose folder is dir.
+func Path(dir string) string { return filepath.Join(dir, FileName) }
+
+// EffectiveFileName is the tidied version of the file in a problem report (Summary).
+const EffectiveFileName = FileName + ".effective.txt"
+
+// The switches' keys, section.name as written in the file.
+const (
+	KeyWHPXKernelIRQChip = "emulator.whpx_kernel_irqchip"
+	KeySyncIO            = "emulator.sync_io"
+	KeyQoSBoost          = "host.qos_boost"
+	KeyDownloadDisk      = "guest.download_disk"
+	KeyResourceWatch     = "guest.resource_watch"
+)
+
+// The values of whpx_kernel_irqchip.
+const (
+	IRQChipAuto = "auto"
+	IRQChipOn   = "on"
+	IRQChipOff  = "off"
+)
+
+// IRQChipEnv is the emulator's own variable for the local APIC under WHPX (ModAVD/ModAVD#487): 2 forces it into the
+// hypervisor, 0 keeps it in QEMU, unset leaves it to the emulator (Windows 11 yes, Windows 10 no). modavd's own
+// environment reaches the emulator as it is, so when it is set the file's value is not used.
+const IRQChipEnv = "ANDROID_EMU_WHPX_KERNEL_IRQCHIP"
+
+// Settings is what a start goes by. The zero value is not the defaults: use Defaults or Load.
+type Settings struct {
+	WHPXKernelIRQChip string // auto | on | off
+	SyncIO            bool
+	QoSBoost          bool
+	DownloadDisk      bool
+	ResourceWatch     bool
+
+	origins map[string]origin // by key; a key that is not there has its default
+}
+
+// Source is where a switch's value came from.
+type Source int
+
+const (
+	Default Source = iota
+	File
+	Env
+)
+
+type origin struct {
+	source Source
+	text   string // Env: NAME=value as set; File: the value as written
+	line   int    // File: its line
+}
+
+// option is one switch.
+type option struct {
+	key    string
+	env    string   // the environment variable that wins over the file
+	values []string // the allowed values of a string switch; nil: a boolean
+	def    string   // the default as written in the file: true / false or one of values
+	zh, en string   // the comment above it in the template: what it does, when to change it
+	// fromEnv is the value an environment variable set to v (non-empty) means; nil: a boolean that "off" (any case,
+	// spaces around) turns off and any other value on, as these variables always worked
+	fromEnv func(v string) string
+	field   func(s *Settings) any // *bool or *string
+}
+
+var options = []option{
+	{
+		key: KeyWHPXKernelIRQChip, env: IRQChipEnv, values: []string{IRQChipAuto, IRQChipOn, IRQChipOff}, def: IRQChipAuto,
+		zh: "把本地 APIC 交给 Windows 的虚拟化层（只在 Windows 上）。auto：Windows 11 交、Windows 10 不交；on：都交；off：都不交。" +
+			"默认 auto。Windows 10 上开机慢、游戏加载时 CPU 跑满可以试 on；改了以后开不了机、卡住就改回 auto。",
+		en: "Hands the local APIC to the Windows hypervisor (Windows only). auto: on Windows 11, not on Windows 10; " +
+			"on: always; off: never. Default auto. Try on if starts and game loading are slow on Windows 10; " +
+			"go back to auto if the instance then hangs or does not start.",
+		// the variable reaches the emulator as is: what it means is the emulator's business, auto here means "not ours"
+		fromEnv: func(string) string { return IRQChipAuto },
+		field:   func(s *Settings) any { return &s.WHPXKernelIRQChip },
+	},
+	{
+		key: KeySyncIO, env: "MODAVD_SYNC_IO", def: "true",
+		zh: "开机带两个读写参数（-global virtio-blk-pci.ioeventfd=off 和空闲状态表），游戏下载这类小块写盘快得多（只在 Windows 上）。" +
+			"默认 true。只在排查读写问题、做对比时改成 false。",
+		en: "Starts with two disk I/O arguments (-global virtio-blk-pci.ioeventfd=off and the idle state table), which make " +
+			"small synchronous writes such as game downloads much faster (Windows only). Default true. Set false only " +
+			"to look into a disk problem or to compare.",
+		field: func(s *Settings) any { return &s.SyncIO },
+	},
+	{
+		key: KeyQoSBoost, env: "MODAVD_QOS_BOOST", def: "true",
+		zh: "不让 Windows 给 qemu 降速（EcoQoS：放到能效核、降频），无头和在后台的实例也全速跑（只在 Windows 上）。" +
+			"默认 true。想让后台实例省电、少占性能核时改成 false。",
+		en: "Keeps Windows from slowing qemu down (EcoQoS: efficiency cores, lower clocks), so headless and background " +
+			"instances run at full speed (Windows only). Default true. Set false to let background instances save power.",
+		field: func(s *Settings) any { return &s.QoSBoost },
+	},
+	{
+		key: KeyDownloadDisk, env: "MODAVD_DL_DISK", def: "true",
+		zh: "明日方舟、终末地的下载目录放在单独的下载盘上，下载快得多（只在 Windows 上）。默认 true。" +
+			"怀疑下载出问题和它有关时改成 false：下次开机把没下完的搬回原来的目录、删掉下载盘。",
+		en: "Puts the download folders of Arknights and Arknights: Endfield on a download disk of their own, which makes " +
+			"downloads much faster (Windows only). Default true. Set false if a download problem may come from it: the " +
+			"next start moves unfinished downloads back and deletes the disk.",
+		field: func(s *Settings) any { return &s.DownloadDisk },
+	},
+	{
+		key: KeyResourceWatch, env: "MODAVD_RES_WATCH", def: "true",
+		zh: "客体里监视明日方舟的资源文件，游戏报资源加载失败时把当时的情况写进日志，问题包会带上；只读，不改游戏文件（只在 Windows 上）。" +
+			"默认 true。不想要它时改成 false。",
+		en: "Watches Arknights' resource files in the guest and logs what they held when the game fails to load them; " +
+			"the problem report carries that log. Read-only, the game's files are not changed (Windows only). " +
+			"Default true. Set false if you do not want it.",
+		field: func(s *Settings) any { return &s.ResourceWatch },
+	},
+}
+
+// sections are the file's tables, in template order.
+var sections = []string{"emulator", "host", "guest"}
+
+func (o option) section() string { s, _, _ := strings.Cut(o.key, "."); return s }
+func (o option) name() string    { _, n, _ := strings.Cut(o.key, "."); return n }
+
+func optionOf(key string) (option, bool) {
+	for _, o := range options {
+		if o.key == key {
+			return o, true
+		}
+	}
+	return option{}, false
+}
+
+// optionAt is the switch at path: the table path and the key's parts together are exactly two segments, a known
+// table and a known switch. "guest.download_disk" in quotes is one segment that happens to hold a dot, not that switch.
+func optionAt(path []string) (option, bool) {
+	if len(path) != 2 {
+		return option{}, false
+	}
+	for _, o := range options {
+		if o.section() == path[0] && o.name() == path[1] {
+			return o, true
+		}
+	}
+	return option{}, false
+}
+
+// set puts value (valid for o) into s.
+func (o option) set(s *Settings, value string) {
+	switch p := o.field(s).(type) {
+	case *bool:
+		*p = value == "true"
+	case *string:
+		*p = value
+	}
+}
+
+// current is o's value in s as the file would write it.
+func (o option) current(s Settings) string {
+	switch p := o.field(&s).(type) {
+	case *bool:
+		return strconv.FormatBool(*p)
+	case *string:
+		return *p
+	}
+	return ""
+}
+
+// Defaults is every switch at its default.
+func Defaults() Settings {
+	var s Settings
+	for _, o := range options {
+		o.set(&s, o.def)
+	}
+	return s
+}
+
+// Load reads dir's modavd.toml and the environment through getenv (os.Getenv outside tests): a switch's variable when
+// set wins, then the file, then the default. warnings say what of the file was not used and why, one line each; a
+// missing file is no warning, one that cannot be read counts as absent with a warning.
+func Load(dir string, getenv func(string) string) (Settings, []string) {
+	var file map[string]fileValue
+	var warnings []string
+	data, err := os.ReadFile(Path(dir))
+	switch {
+	case err == nil:
+		file, warnings = parse(data)
+	case !errors.Is(err, fs.ErrNotExist):
+		warnings = append(warnings, fmt.Sprintf("%s 读不了，这次全按默认值: %v", FileName, err))
+	}
+	return resolve(file, getenv), warnings
+}
+
+// resolve applies the order: environment, file, default.
+func resolve(file map[string]fileValue, getenv func(string) string) Settings {
+	s := Defaults()
+	s.origins = map[string]origin{}
+	for _, o := range options {
+		if v := envOf(o, getenv); v != "" {
+			value := "true"
+			if o.fromEnv != nil {
+				value = o.fromEnv(v)
+			} else if strings.EqualFold(strings.TrimSpace(v), "off") {
+				value = "false"
+			}
+			o.set(&s, value)
+			s.origins[o.key] = origin{source: Env, text: o.env + "=" + v}
+			continue
+		}
+		if fv, ok := file[o.key]; ok {
+			o.set(&s, fv.value)
+			s.origins[o.key] = origin{source: File, text: fv.value, line: fv.line}
+		}
+	}
+	return s
+}
+
+func envOf(o option, getenv func(string) string) string {
+	if o.env == "" || getenv == nil {
+		return ""
+	}
+	return getenv(o.env)
+}
+
+// Source is where key's value came from.
+func (s Settings) Source(key string) Source { return s.origins[key].source }
+
+// Origin names where key's value came from, for a log line: "MODAVD_DL_DISK=off", "modavd.toml 第 12 行
+// download_disk = false", or "默认值".
+func (s Settings) Origin(key string) string {
+	o := s.origins[key]
+	switch o.source {
+	case Env:
+		return o.text
+	case File:
+		opt, _ := optionOf(key)
+		return fmt.Sprintf("%s 第 %d 行 %s = %s", FileName, o.line, opt.name(), quoted(opt, o.text))
+	}
+	return "默认值"
+}
+
+// NonDefault lists the switches that are not at their default this start, each as "key = value（where）"; an
+// environment variable that is set always counts (whpx_kernel_irqchip's means whatever the emulator makes of it).
+// The line goes to the manager's log and so into problem reports: a variable is named, never quoted (its value is
+// whatever was typed), the same as in Summary.
+func (s Settings) NonDefault() []string {
+	var out []string
+	for _, o := range options {
+		org := s.origins[o.key]
+		switch {
+		case org.source == Env && o.fromEnv != nil:
+			out = append(out, fmt.Sprintf("%s = 由模拟器按环境变量 %s 决定", o.key, o.env))
+		case org.source != Default && o.current(s) != o.def:
+			where := fmt.Sprintf("%s 第 %d 行", FileName, org.line)
+			if org.source == Env {
+				where = "环境变量 " + o.env
+			}
+			out = append(out, fmt.Sprintf("%s = %s（%s）", o.key, quoted(o, o.current(s)), where))
+		}
+	}
+	return out
+}
+
+// Summary is what the problem report carries in place of the file itself (ModAVD/ModAVD#491): a hand-edited file can
+// hold anything (notes, names, paths), so it is never copied. One line per known switch with its effective value and
+// where that came from (the default, the file's line, or the environment variable's name, not its value), then this
+// read's warnings. Only our own words and the person's choice of a known switch's value appear in it.
+func Summary(dir string, getenv func(string) string) []string {
+	s, warnings := Load(dir, getenv)
+	out := []string{
+		"modavd.toml 整理后的内容：每个已识别的开关的有效值和来源，再加上这次读文件的警告。",
+		"文件里用户自己写的注释和其它文字不收集；环境变量以生成问题包这一刻的为准。",
+		"",
+	}
+	for _, o := range options {
+		org := s.origins[o.key]
+		var value, where string
+		switch {
+		case org.source == Env && o.fromEnv != nil:
+			// the variable is the emulator's own: what it makes of it is the emulator's business
+			out = append(out, fmt.Sprintf("%s = 由模拟器按环境变量 %s 决定", o.key, o.env))
+			continue
+		case org.source == Env:
+			value, where = quoted(o, o.current(s)), "环境变量 "+o.env
+		case org.source == File:
+			value, where = quoted(o, o.current(s)), fmt.Sprintf("%s 第 %d 行", FileName, org.line)
+		default:
+			value, where = quoted(o, o.current(s)), "默认值"
+		}
+		out = append(out, fmt.Sprintf("%s = %s（%s）", o.key, value, where))
+	}
+	out = append(out, "")
+	if len(warnings) == 0 {
+		return append(out, "警告：无")
+	}
+	out = append(out, "警告：")
+	for _, w := range warnings {
+		out = append(out, "- "+w)
+	}
+	return out
+}
+
+// EmulatorEnv is what emulator.exe gets on top of what it inherits from modavd for these settings: the file's
+// whpx_kernel_irqchip = on / off on Windows. Nothing when the variable is set in modavd's environment (it is
+// inherited as is) or the value is auto.
+func (s Settings) EmulatorEnv(windows bool) []string {
+	if !windows || s.Source(KeyWHPXKernelIRQChip) != File {
+		return nil
+	}
+	switch s.WHPXKernelIRQChip {
+	case IRQChipOn:
+		return []string{IRQChipEnv + "=2"}
+	case IRQChipOff:
+		return []string{IRQChipEnv + "=0"}
+	}
+	return nil
+}
+
+func quoted(o option, v string) string {
+	if o.values != nil {
+		return strconv.Quote(v)
+	}
+	return v
+}
+
+// ---- parsing -----------------------------------------------------------------------------------------------------
+
+// fileValue is one switch as the file sets it: its value (valid for the switch) and line.
+type fileValue struct {
+	value string
+	line  int
+}
+
+var utf8BOM = []byte{0xef, 0xbb, 0xbf}
+
+// parse reads the file's switches. A document that is not valid TOML gives nothing and one warning (the whole file
+// at its defaults); otherwise each unknown table, switch or value is left out with a warning naming its line.
+func parse(data []byte) (map[string]fileValue, []string) {
+	data = bytes.TrimPrefix(data, utf8BOM) // Notepad may write one
+	// the full decoder first: it also rejects what the parser below lets through (a key set twice, a table defined twice)
+	var doc map[string]any
+	if err := toml.Unmarshal(data, &doc); err != nil {
+		var de *toml.DecodeError
+		if errors.As(err, &de) {
+			// the decoder's own words ("expected keyword \"nan\"") mean nothing to the user, and may quote the line: name the
+			// line and the usual fix only
+			row, _ := de.Position()
+			return nil, []string{fmt.Sprintf("%s 第 %d 行写得不对（值要写成 true / false，或者用英文双引号括起来的文字），这次整份按默认值",
+				FileName, row)}
+		}
+		return nil, []string{"modavd.toml 读不懂，这次整份按默认值"}
+	}
+	vals := map[string]fileValue{}
+	var warnings []string
+	warn := func(format string, args ...any) { warnings = append(warnings, fmt.Sprintf(format, args...)) }
+	var p unstable.Parser
+	p.Reset(data)
+	var table []string // the current [table]; nil at the top
+	skip := false      // the current table is unknown (warned once at its header)
+	for p.NextExpression() {
+		e := p.Expression()
+		switch e.Kind {
+		case unstable.Table, unstable.ArrayTable:
+			parts, line := keyOf(&p, e.Key())
+			table, skip = parts, false
+			if e.Kind == unstable.ArrayTable || len(parts) != 1 || !slices.Contains(sections, parts[0]) {
+				warn("%s 第 %d 行有一个不认识的段，它下面的开关都不用（认识的段：%s）", FileName, line, strings.Join(sections, "、"))
+				skip = true
+			}
+		case unstable.KeyValue:
+			if !skip {
+				keyValue(&p, table, e, vals, warn)
+			}
+		}
+	}
+	if p.Error() != nil {
+		// not expected after Unmarshal accepted the document
+		return nil, []string{"modavd.toml 读不懂，这次整份按默认值"}
+	}
+	return vals, warnings
+}
+
+// keyOf is a (dotted) key's parts and the line it starts on.
+func keyOf(p *unstable.Parser, it unstable.Iterator) ([]string, int) {
+	var parts []string
+	line := 0
+	for it.Next() {
+		n := it.Node()
+		if line == 0 {
+			line = p.Shape(n.Raw).Start.Line
+		}
+		parts = append(parts, string(n.Data))
+	}
+	return parts, line
+}
+
+// keyValue takes one key = value under table into vals. An inline table is walked into.
+func keyValue(p *unstable.Parser, table []string, e *unstable.Node, vals map[string]fileValue, warn func(string, ...any)) {
+	parts, line := keyOf(p, e.Key())
+	path := append(slices.Clone(table), parts...)
+	v := e.Value()
+	if v.Kind == unstable.InlineTable {
+		it := v.Children()
+		for it.Next() {
+			if c := it.Node(); c.Kind == unstable.KeyValue {
+				keyValue(p, path, c, vals, warn)
+			}
+		}
+		return
+	}
+	o, ok := optionAt(path)
+	if !ok {
+		warn("%s 第 %d 行有一个不认识的开关，不用它%s", FileName, line, suggestion(path))
+		return
+	}
+	value, ok := valueOf(o, v)
+	if !ok {
+		warn("%s 第 %d 行 %s 的值不认识（只能是 %s），按默认值 %s", FileName, line, o.key, allowed(o), quoted(o, o.def))
+		return
+	}
+	vals[o.key] = fileValue{value: value, line: line}
+}
+
+// valueOf is v as a value of o: a TOML boolean for a boolean switch, one of the listed strings (any case) for a
+// string switch.
+func valueOf(o option, v *unstable.Node) (string, bool) {
+	if o.values == nil {
+		if v.Kind == unstable.Bool {
+			return string(v.Data), true
+		}
+		return "", false
+	}
+	if v.Kind != unstable.String {
+		return "", false
+	}
+	s := strings.ToLower(strings.TrimSpace(string(v.Data)))
+	return s, slices.Contains(o.values, s)
+}
+
+func allowed(o option) string {
+	if o.values == nil {
+		return "true / false"
+	}
+	q := make([]string, len(o.values))
+	for k, v := range o.values {
+		q[k] = strconv.Quote(v)
+	}
+	return strings.Join(q, " / ")
+}
+
+// suggestion points a known switch name written under the wrong table (or none) to where it belongs.
+func suggestion(path []string) string {
+	last := path[len(path)-1]
+	for _, o := range options {
+		if o.name() == last {
+			return "（是不是要写在 [" + o.section() + "] 下面？）"
+		}
+	}
+	return ""
+}
+
+// ---- template ----------------------------------------------------------------------------------------------------
+
+// Template is the file a new instance gets, and an instance without one at its next start: every switch commented
+// out, i.e. at its default.
+func Template() []byte {
+	var b strings.Builder
+	b.WriteString("# ModAVD 实例设置。改完下次开机生效；删掉这个文件等于全部用默认值（下次开机会再写一份这样的模板）。\n")
+	b.WriteString("# ModAVD instance settings. Changes take effect at the next start; deleting this file means all " +
+		"defaults (the next start writes this template again).\n")
+	b.WriteString("# 要改哪个开关，就去掉它那一行开头的 # 再改值。写错了的行不会挡开机，按默认值处理，管理器日志里有警告。\n")
+	b.WriteString("# To change a switch, remove the # at the start of its line and edit the value. A line written " +
+		"wrong does not stop a start: it is taken as the default, with a warning in the manager's log.\n")
+	for _, sec := range sections {
+		fmt.Fprintf(&b, "\n[%s]\n", sec)
+		for _, o := range options {
+			if o.section() != sec {
+				continue
+			}
+			fmt.Fprintf(&b, "\n# %s\n# %s\n", o.zh, o.en)
+			line := "# " + o.name() + " = " + quoted(o, o.def)
+			if o.values != nil {
+				line += "   # " + strings.Join(o.values, " | ")
+			}
+			b.WriteString(line + "\n")
+		}
+	}
+	return []byte(b.String())
+}
+
+// EnsureTemplate writes Template into dir when it has no modavd.toml; one that is there, whatever it holds, is never
+// replaced. created says whether this call wrote it.
+func EnsureTemplate(dir string) (created bool, err error) {
+	path := Path(dir)
+	if _, err := os.Lstat(path); err == nil || !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	// O_EXCL: a file that appeared meanwhile (another start, the user) stays as it is
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	_, err = f.Write(Template())
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		// half a template would only be warned about at every start: none is better, the next start tries again
+		os.Remove(path)
+		return false, err
+	}
+	return true, nil
+}

@@ -18,6 +18,7 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/errs"
 	"modavd/internal/host"
+	"modavd/internal/instsettings"
 	"modavd/internal/keymap"
 	"modavd/internal/root"
 	"modavd/internal/theme"
@@ -124,14 +125,15 @@ var tscNoWatchdogArgs = []string{"-append", "tsc=nowatchdog"}
 // launchPlan is what prepareLaunch settled before emulator.exe is started.
 type launchPlan struct {
 	args     []string
-	env      []string // added to emulatorEnv: KeepGuestTimeZoneEnv (regionalLaunch)
+	env      []string // added to emulatorEnv: KeepGuestTimeZoneEnv (regionalLaunch), modavd.toml's (EmulatorEnv), the keymap's
 	logPath  string
 	memoryMB int
 }
 
 // prepareLaunch is AUTO-MAS _launch up to the Popen: the root's ports, components, another root's instance on our
 // ports, host checks against the memory -memory will get, then launchPlanFor. Errors stop the start.
-func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, window bool, kernelSURamdisk ...string) (*launchPlan, error) {
+func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, settings instsettings.Settings, window bool,
+	kernelSURamdisk ...string) (*launchPlan, error) {
 	i := inst.Index
 	// mas-avd.json's portBase and adb server ports (root.CheckPorts): nothing is started on ports that are not this
 	// root's to use. Every boot comes through here: start, create's setup, the bridge's cold boot.
@@ -162,12 +164,14 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, window 
 	if err := ctxErr(ctx); err != nil {
 		return nil, err
 	}
-	return m.launchPlanFor(ctx, inst, memoryMB, window, kernelSURamdisk...)
+	return m.launchPlanFor(ctx, inst, settings, memoryMB, window, kernelSURamdisk...)
 }
 
 // launchPlanFor is the rest of prepareLaunch, once the checks passed: the instance's ports in the root's plan (free?),
-// the private adb server, the selected display preset, old logs, the log file name, the emulator's arguments.
-func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, memoryMB int, window bool, kernelSURamdisk ...string) (*launchPlan, error) {
+// the private adb server, the selected display preset, old logs, the log file name, the emulator's arguments and the
+// variables settings (the instance's modavd.toml) adds to its environment.
+func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, settings instsettings.Settings, memoryMB int, window bool,
+	kernelSURamdisk ...string) (*launchPlan, error) {
 	i := inst.Index
 	port := m.Root.Ports().Console(i)
 	busy, err := host.BusyPorts([]int{port, port + 1, port + 2})
@@ -220,7 +224,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, memoryM
 		m.Log.Warnf("实例 %d 的声音设置没能写进 config.ini，这次照样按开机参数开机: %v", i, err)
 	}
 	args := buildLaunchArgs(inst.Name, port, memoryMB,
-		launchOptions{headless: headless, sound: sound, savePath: m.screenshotSavePath()}, m.syncIOQemuArgs(inst)...)
+		launchOptions{headless: headless, sound: sound, savePath: m.screenshotSavePath()}, m.syncIOQemuArgs(inst, settings)...)
 	regionalArgs, regionalEnv, err := m.regionalLaunch(i)
 	if err != nil {
 		return nil, err
@@ -255,13 +259,17 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, memoryM
 	} else if soundMode == avd.SoundWindow {
 		card = "不带声卡（声音只在带窗口时开启）"
 	}
+	// whpx_kernel_irqchip of modavd.toml (ModAVD/ModAVD#487, #491); ANDROID_EMU_WHPX_KERNEL_IRQCHIP set in modavd's own
+	// environment is inherited as it is and adds nothing here
+	settingsEnv := settings.EmulatorEnv(root.CurrentPlatform().Windows())
 	extra := ""
-	if len(regionalEnv) > 0 {
-		extra = "，" + strings.Join(regionalEnv, "，")
+	if added := append(slices.Clone(regionalEnv), settingsEnv...); len(added) > 0 {
+		extra = "，" + strings.Join(added, "，")
 	}
 	m.Log.Infof("启动 ModAVD 实例 %d（%s，%dp %d Hz，%d MB / %s 核，%s%s，ANDROID_EMU_VK_HIDE_REBAR=%s%s）: emulator %s",
 		i, mode, inst.Resolution(), inst.FPS(), memoryMB, cpu, balloon, card, hideRebar, extra, strings.Join(args, " "))
-	return &launchPlan{args: args, env: append(regionalEnv, keymapLaunchEnv(m.Root, i, window)...), logPath: logPath, memoryMB: memoryMB}, nil
+	env := append(append(regionalEnv, settingsEnv...), keymapLaunchEnv(m.Root, i, window)...)
+	return &launchPlan{args: args, env: env, logPath: logPath, memoryMB: memoryMB}, nil
 }
 
 // otherRootInstance is the process listening on one of instance i's ports in plan (console, adb, gRPC) when it is the
