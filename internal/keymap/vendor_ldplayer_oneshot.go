@@ -193,9 +193,11 @@ func ldPlayerMacroOmission(data vendorObject, lines []string, view Viewport, sta
 	}
 	switch wait[0] {
 	case 12, 30, 163:
-		// The measured macros run again after a second press during playback.
-		// A native sequence ignores that press.
-		return VendorUnsupportedAction
+		if !slices.Equal(start, end) {
+			// LDPlayer preserved presses received during these two-point macros.
+			// A native sequence ignores them during playback.
+			return VendorIncompatibleRetrigger
+		}
 	}
 	if key != "Space" && layout != VendorUSQWERTY {
 		return VendorLayoutRequired

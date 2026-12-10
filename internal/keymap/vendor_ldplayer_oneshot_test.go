@@ -23,7 +23,7 @@ func TestLDPlayerOneShotPreview(t *testing.T) {
 				t.Errorf("fixed-point row %d: %+v", i+1, row)
 			}
 		} else if row.Key != key || !reflect.DeepEqual(row.Features, []string{"tap_sequence"}) ||
-			row.Supported || row.Reason != VendorUnsupportedAction {
+			row.Supported || row.Reason != VendorIncompatibleRetrigger {
 			t.Errorf("macro row %d: %+v", i+1, row)
 		}
 	}
@@ -35,6 +35,11 @@ func TestLDPlayerOneShotPreview(t *testing.T) {
 	if profile.Application != nil || len(profile.Bindings) != len(points) || profile.VendorOrigin == nil ||
 		len(profile.VendorOrigin.Omitted) != 6 {
 		t.Fatalf("unexpected wildcard import: %+v", profile)
+	}
+	for i, omission := range profile.VendorOrigin.Omitted[:3] {
+		if omission != (VendorOmission{Row: i + 4, Reason: VendorUnsupportedAction}) {
+			t.Errorf("incompatible macro stored a preview-only reason: %+v", omission)
+		}
 	}
 	for i, binding := range profile.Bindings {
 		want := Action{Type: "hold", Point: points[i]}
@@ -83,6 +88,7 @@ func TestLDPlayerOneShotBoundaries(t *testing.T) {
 		{"zero wait", "wait 12", "wait 0", 4, VendorUnsupportedOptions},
 		{"too long wait", "wait 12", "wait 10001", 4, VendorUnsupportedOptions},
 		{"unverified wait", "wait 12", "wait 42", 4, VendorUnverifiedBehavior},
+		{"same point twice", "touch 400 210", "touch 300 140", 4, VendorUnverifiedBehavior},
 		{"extra release command", `touch 400 210"`, `touch 400 210\ronup"`, 4, VendorUnsupportedAction},
 		{"signed coordinate", "touch 300 140", "touch +300 140", 4, VendorUnsupportedAction},
 		{"Unicode separator", "touch 300 140", "touch\u00a0300 140", 4, VendorUnsupportedAction},
@@ -109,7 +115,7 @@ func TestLDPlayerOneShotBoundaries(t *testing.T) {
 	opts.KeyboardLayout = ""
 	preview, err := PreviewVendor(strings.NewReader(data), opts)
 	if err != nil || len(preview.Rows) != 9 || preview.Rows[0].Reason != VendorLayoutRequired ||
-		preview.Rows[2].Reason != VendorLayoutRequired || preview.Rows[3].Reason != VendorUnsupportedAction ||
+		preview.Rows[2].Reason != VendorLayoutRequired || preview.Rows[3].Reason != VendorIncompatibleRetrigger ||
 		!preview.Rows[1].Supported || preview.Candidate == nil ||
 		len(preview.Candidate.Profiles[0].Bindings) != 1 || preview.Candidate.Profiles[0].Bindings[0].Trigger.Code != "Space" {
 		t.Fatalf("missing layout requirement: %+v, %v", preview, err)
@@ -146,8 +152,8 @@ func TestLDPlayerPreviewPreservesLegacyPartialImport(t *testing.T) {
 		t.Fatalf("unexpected imported profile: %+v", profile)
 	}
 	var want []VendorOmission
-	for _, row := range preview.Rows[3:8] {
-		want = append(want, VendorOmission{Row: row.Row, Reason: row.Reason})
+	for row := 4; row <= 8; row++ {
+		want = append(want, VendorOmission{Row: row, Reason: VendorUnsupportedAction})
 	}
 	if !slices.Equal(profile.VendorOrigin.Omitted, want) {
 		t.Fatalf("wrong omissions: %+v", profile.VendorOrigin.Omitted)

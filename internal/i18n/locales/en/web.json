@@ -727,6 +727,7 @@
   "附加设置不受支持": "Unsupported control options",
   "与其他厂商操作共用同一按键": "Shares a key with another vendor control",
   "该操作的行为尚未验证": "Control behavior is unverified",
+  "运行时重按行为不兼容": "Repeated presses during playback are incompatible",
   "操作类型不受支持": "Unsupported control type",
   "此雷电方向盘模式不受支持": "Unsupported LDPlayer directional wheel mode",
   "摇杆中心或半径无效，整个摇杆必须在画面内": "Invalid joystick center or radius. The entire joystick must fit inside the display.",

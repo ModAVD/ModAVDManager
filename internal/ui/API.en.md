@@ -42,6 +42,8 @@ POST the source file to `/api/keymap/vendor-preview?vendor=ldplayer&rotation=0&k
 
 A preview row can include a `features` array with `fixed_point`, `tap_sequence`, `key_reference`, `key_release`, `multi_touch`, or `mouse_input`. The `supported` and `reason` fields describe whether the row can be imported. Each entry in the optional `references` array contains the referenced `key`. When the key uniquely matches a source row, the entry also contains its one-based `row` number.
 
+The preview reason `incompatible_retrigger` means a confirmed difference in how LDPlayer and ModAVD handle another press during playback. Instance documents and exchange files save such omissions as `unsupported_action` in `vendorOrigin`.
+
 GET `/api/keymap/vendor-sources?vendor=ldplayer` lists installations. Add `sourceInstall` to list instances and `sourceIndex` to list profiles for an instance. LDPlayer filters the list by apps recorded by the source instance. MuMu lists profiles shared by the installation. To preview or import a local profile, send `sourceInstall`, `sourceIndex`, and `sourceFile` in the query and omit the file body. Include the preview's `sourceHash` on import. A changed source file returns 409.
 
 | Method | Path | Request | Response |
