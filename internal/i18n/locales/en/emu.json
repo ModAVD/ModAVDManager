@@ -787,6 +787,8 @@
   "显示": "Display",
   "显示模式文件写不进去": "The display mode file cannot be written",
   "有一轮下载是在普通目录里开始的，等它下完再挂": "A download round started in a normal folder; wait for it to finish before mounting",
+  "下载盘连续 3 次没挂上，本次开机不再重试，游戏用普通目录下载": "The download disk failed to mount 3 times; no more tries until the next boot, the game downloads into its normal folder",
+  "（最后一次：%v）": " (last time: %v)",
   "有安装正在进行": "an install is in progress",
   "有应用在前台": "an app is in the foreground",
   "未声明": "not declared",
