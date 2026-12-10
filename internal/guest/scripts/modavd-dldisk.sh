@@ -46,6 +46,9 @@
 #   - folder holds a download that began without the disk: leave the game
 #     alone, remove a stale disk; the disk comes once that download is done;
 #   - otherwise: make the image if missing, mount both layers.
+# Failing to make or mount the disk of a game three times (this boot) ends the tries for that game until the next boot:
+# otherwise a failure that stays would make a 16 GB image and run mke2fs every TICK for ever. The game then downloads
+# into its plain folder, status says why, and a success clears the count (ModAVD/ModAVD#473).
 # The watcher repeats this, so a game installed after boot gets its disk
 # before its first start, and a mount lost with the shared storage (framework
 # restart) comes back. A disk found under the package name (before the short names) is moved to its new directory
@@ -63,6 +66,7 @@ LIST="com.hypergryph.arknights:files/HGGameUpdate/HGDownload:ak com.hypergryph.a
 SIZE=16G
 MIN_FREE_KB=2097152
 TICK=3
+MAX_FAILS=3
 
 say() { echo "$TAG: $*"; /system/bin/log -t $TAG "$*" 2>/dev/null; }
 
@@ -73,6 +77,17 @@ note() {
     mkdir -p "$BASE" && echo "$2" > "$f"
     say "$1: $2"
 }
+
+# count_fail <package> <what failed>: one more failure of the disk of this game this boot; the third ends the tries
+count_fail() {
+    f=$BASE/.$1.fails
+    n=$(cat "$f" 2>/dev/null)
+    n=$(( ${n:-0} + 1 ))
+    mkdir -p "$BASE" && echo "$n" > "$f"
+    [ "$n" -ge $MAX_FAILS ] && note "$1" "the disk failed $MAX_FAILS times, no more tries until the next boot (last: $2)"
+    return 0
+}
+gave_up() { [ "$(cat "$BASE/.$1.fails" 2>/dev/null || echo 0)" -ge $MAX_FAILS ]; }
 
 mounted() { grep -q " ${1#$R} " "$MI" 2>/dev/null; }
 read_only() { grep " ${1#$R} " "$MI" 2>/dev/null | grep -q " ro[, ]"; }
@@ -154,9 +169,10 @@ setup() {
     uid=$(uid_of "$pkg")
     if [ -z "$uid" ]; then
         [ -d "$d" ] || return 0
-        drop "$sn" && rm -f "$BASE/.$pkg.note" && say "$pkg: not installed any more, disk removed"
+        drop "$sn" && rm -f "$BASE/.$pkg.note" "$BASE/.$pkg.fails" && say "$pkg: not installed any more, disk removed"
         return 0
     fi
+    gave_up "$pkg" && return 0
     if mounted "$view"; then
         # still good unless the app's data was cleared under it or the image went read-only on an error
         if [ -d "$lower" ] && ! read_only "$in"; then note "$pkg" "on its disk"; return 0; fi
@@ -183,30 +199,34 @@ setup() {
         if [ "${free:-0}" -lt $MIN_FREE_KB ]; then note "$pkg" "less than 2 GB free on /data, no disk"; return 0; fi
         mkdir -p "$in" && truncate -s $SIZE "$img" && chmod 600 "$img" &&
             mke2fs -F -q -t ext4 -b 4096 -m 0 -J size=512 "$img" > /dev/null 2>&1 || {
-            rm -rf "$d"; note "$pkg" "cannot make the image"; return 0; }
+            rm -rf "$d"; note "$pkg" "cannot make the image"; count_fail "$pkg" "cannot make the image"; return 0; }
         kept=new
     fi
     if ! open_image "$sn"; then
         # the game downloads again what was in flight
         say "$pkg: the image does not mount (${OPEN_ERR:-no message}), starting a new one"
         drop "$sn"
+        count_fail "$pkg" "the image does not mount (${OPEN_ERR:-no message})"
         return 0
     fi
     mkdir -p "$in/lower" "$in/upper" "$in/work" || return 0
     o=$(stat -c %u:%g "$lower"); m=$(stat -c %a "$lower"); c=$(label_of "$lower")
     for x in "$in/lower" "$in/upper"; do
-        chown "$o" "$x" && chmod "$m" "$x" && chcon "$c" "$x" || { note "$pkg" "cannot label the disk"; umount "$in"; return 0; }
+        chown "$o" "$x" && chmod "$m" "$x" && chcon "$c" "$x" || { note "$pkg" "cannot label the disk"; umount "$in"; count_fail "$pkg" "cannot label the disk"; return 0; }
     done
     # a volatile overlay refuses to mount again while this marker of its last mount is there; what is under it is
     # the journalled ext4, consistent after any stop
     rm -rf "$in/work/work/incompat"
     echo "$view" > "$d/view"
     if err=$(mount -t overlay overlay -o "lowerdir=$in/lower,upperdir=$in/upper,workdir=$in/work,volatile" "$view" 2>&1); then
+        rm -f "$BASE/.$pkg.fails"
         note "$pkg" "on its disk"
         say "$pkg: disk mounted ($kept image)"
     else
         umount "$in"
-        note "$pkg" "cannot mount the disk on ${view#$R} ($(flat "$err"))"
+        msg="cannot mount the disk on ${view#$R} ($(flat "$err"))"
+        note "$pkg" "$msg"
+        count_fail "$pkg" "$msg"
     fi
 }
 
@@ -231,7 +251,7 @@ daemon)
     if [ -z "$(watchers)" ]; then
         # first call of this boot: nothing of the last boot is running any more
         rmdir "$BASE/.lock" 2>/dev/null
-        rm -f "$BASE"/.*.note 2>/dev/null
+        rm -f "$BASE"/.*.note "$BASE"/.*.fails 2>/dev/null
     fi
     i=0
     while [ ! -d "$VIEW" ] && [ $i -lt 20 ]; do sleep 1; i=$((i + 1)); done
@@ -272,7 +292,7 @@ off)
             if [ -n "$v" ] && mounted "$v"; then umount "$v" || { say "$pkg: disk in use, kept"; continue; }; fi
             cp -a "$d/inner/upper/." "$lower/" || { say "$pkg: could not copy the downloads back, disk kept"; continue; }
         fi
-        drop "$sn" && rm -f "$BASE/.$pkg.note" && say "$pkg: disk removed"
+        drop "$sn" && rm -f "$BASE/.$pkg.note" "$BASE/.$pkg.fails" && say "$pkg: disk removed"
     done
     ;;
 status)

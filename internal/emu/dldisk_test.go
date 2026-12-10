@@ -17,9 +17,10 @@ func TestDownloadDiskReport(t *testing.T) {
 	// every state the script reports, and one this build does not know
 	for state, want := range map[string]string{
 		"nothing done yet": "游戏开着，等它退出后再挂",
-		"a download is under way in the plain folder, the disk comes when it is done": "有一轮下载是在普通目录里开始的，等它下完再挂",
-		"less than 2 GB free on /data, no disk":                                       "数据盘剩余不到 2 GB，没挂",
-		"cannot make the image":                                                       "cannot make the image",
+		"a download is under way in the plain folder, the disk comes when it is done":              "有一轮下载是在普通目录里开始的，等它下完再挂",
+		"less than 2 GB free on /data, no disk":                                                    "数据盘剩余不到 2 GB，没挂",
+		"the disk failed 3 times, no more tries until the next boot (last: cannot make the image)": "下载盘连续 3 次没挂上，本次开机不再重试，游戏用普通目录下载",
+		"cannot make the image": "cannot make the image",
 	} {
 		warn, msg = downloadDiskReport(1, "", "watchers: 7\ncom.hypergryph.arknights: "+state+"\n")
 		if warn || msg != "实例 1 下载盘: 守护已起（pid 7）；com.hypergryph.arknights（"+want+"）" {
