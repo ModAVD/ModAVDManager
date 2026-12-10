@@ -8,7 +8,7 @@
 
 > **版本提示（`main` 与 Release）**：本文按仓库 `main` 的实现编写，可能比最新发布的版本多出还没发版的改动。已发布的版本见 [Releases](https://github.com/ModAVD/ModAVDManager/releases)；使用已发布包时，请以对应 Release 的说明和包内版本为准。
 
-使用说明和参与开发的说明在 ModAVD 文档站：[管理器和命令行](https://modavd.github.io/components/manager)、[开发：管理器和命令行](https://modavd.github.io/develop/manager)。
+使用说明和参与开发的说明在 ModAVD 文档站：[管理器](https://modavd.github.io/guide/manager)、[命令行](https://modavd.github.io/reference/cli)、[开发：管理器和命令行](https://modavd.github.io/develop/manager)。
 
 - [这是什么](#这是什么)
 - [和 ModAVD 的关系](#和-modavd-的关系)

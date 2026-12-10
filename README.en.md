@@ -8,7 +8,7 @@ The management program for [ModAVD](https://github.com/ModAVD/ModAVD): the graph
 
 > **Version note (`main` and Releases)**: This document describes the implementation on the repository's `main`, which may have changes that are not released yet. Published versions are on the [Releases](https://github.com/ModAVD/ModAVDManager/releases) page; if you use a published package, go by the notes of the matching Release and the version inside the package.
 
-Usage instructions and guidance for contributing are on the ModAVD documentation site: [The manager and the CLI](https://modavd.github.io/en/components/manager), [Development: the manager and the CLI](https://modavd.github.io/en/develop/manager).
+Usage instructions and guidance for contributing are on the ModAVD documentation site: [The manager](https://modavd.github.io/en/guide/manager), [The CLI](https://modavd.github.io/en/reference/cli), [Development: the manager and the CLI](https://modavd.github.io/en/develop/manager).
 
 - [What this is](#what-this-is)
 - [How it relates to ModAVD](#how-it-relates-to-modavd)
