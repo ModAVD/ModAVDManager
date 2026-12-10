@@ -1241,12 +1241,18 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   const requests = [];
   const r = { dialogs: [], errors: [], toasts: [] };
   let imported;
+  let mumuCandidate;
   const { mod } = await load('keymap-vendor.js', {
     'api.js': { api: { post: async (route, body) => {
       requests.push([route, body]);
       const params = new URLSearchParams(route.split('?')[1]);
       const permitted = params.get('keyboardLayout') === 'us-qwerty';
       if (route.startsWith('/api/keymap/vendor-preview?')) {
+        if (params.get('vendor') === 'mumu') {
+          return { candidate: mumuCandidate, rows: [
+            { row: 1, kind: 'Click', key: 'KeyA', supported: !!mumuCandidate, reason: 'unverified_behavior' },
+          ] };
+        }
         return { source: 'ldplayer', family: 'ldplayer-keyboard-mappings-json', partial: true,
           viewport: { width: 1280, height: 720, rotation: 0 },
           candidate: permitted ? { profiles: [{}] } : undefined,
@@ -1254,7 +1260,12 @@ test('vendor keymap previews an LD reference and confirms partial import', async
             { row: 1, kind: 'ClassKeyboardCurve', key: 'Digit1', supported: permitted, reason: 'keyboard_layout_required' },
             { row: 2, kind: 'ClassKeyboardDisc', keys: ['KeyW', 'KeyS', 'KeyA', 'KeyD'], supported: permitted, reason: 'keyboard_layout_required' },
             { row: 3, kind: 'ClassKeyboardDisc', keys: ['KeyQ', 'KeyE', 'KeyZ', 'KeyC'], supported: false, reason: 'invalid_geometry' },
-            { row: 4, kind: 'ClassKeyboardMacros', key: 'Space', supported: false, reason: 'unsupported_action' },
+            { row: 4, kind: 'ClassKeyboardMacros', key: 'Space', supported: false, reason: 'unsupported_action',
+              features: ['key_reference', 'key_release', 'multi_touch', 'unknown_feature'],
+              references: [{ key: 'BracketLeft', row: 3 }, { key: 'Digit0' }] },
+            { row: 5, kind: 'ClassKeyboardPoint', key: 'KeyD', supported: permitted, features: ['fixed_point'] },
+            { row: 6, kind: 'ClassKeyboardMacros', key: 'KeyR', supported: permitted, features: ['tap_sequence'] },
+            { row: 7, kind: 'UnknownVendorAction', key: 'MouseBack', supported: false },
           ] };
       }
       return { revision: 12 };
@@ -1264,7 +1275,7 @@ test('vendor keymap previews an LD reference and confirms partial import', async
       if (tag === 'select') el.value = el.firstChild?.getAttribute('value') ?? '';
       return el;
     } },
-    'i18n.js': { t: (text, vars) => text.replace(/\{(\w+)\}/g, (token, name) => vars?.[name] ?? token) },
+    'i18n.js': { t: (text, vars) => text.replace(/\{(\w+)\}/g, (token, name) => vars?.[name] ?? token), enumComma: () => '、' },
     'ui.js': dialogs(r),
   }, { Blob });
   mod.openVendorKeymapImport('/api/instances/1/keymap', 11, doc => { imported = doc; });
@@ -1276,19 +1287,35 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   assert.equal(vendor.value, 'ldplayer');
   assert.equal(rotation.value, '0');
   assert.deepEqual(rotation.childNodes.map(el => el.textContent), ['0°']);
-  assert.match(vendor.childNodes[1].textContent, /MuMu.*仅预览/);
+  assert.equal(vendor.childNodes[1].textContent, 'MuMu（仅预览）');
+  const file = inputs('file')[0];
   vendor.value = 'mumu';
   await vendor.dispatch('change');
   assert.equal(apply.hidden, true);
   assert.deepEqual(rotation.childNodes.map(el => el.textContent), ['选择方向', '0°', '90°', '180°', '270°']);
   rotation.value = '90';
+  const [width, height] = inputs('number');
+  width.value = '1280';
+  height.value = '720';
+  for (const input of [width, height]) input.validity = { valid: true };
+  file.files = [Object.assign(new Blob(['fixture']), { name: 'mumu.json' })];
+  await preview.dispatch('click');
+  assert.equal(apply.hidden, true);
+  assert.equal(apply.disabled, true);
+  assert.ok(controls.some(el => el.textContent === '此 MuMu 方案仅可预览。'));
+  await apply.dispatch('click');
+  assert.equal(requests.length, 1);
+  mumuCandidate = { profiles: [{}] };
+  await preview.dispatch('click');
+  assert.equal(apply.hidden, false);
+  assert.equal(apply.disabled, false);
+  requests.length = 0;
   vendor.value = 'ldplayer';
   await vendor.dispatch('change');
   assert.equal(rotation.value, '0');
   assert.equal(apply.hidden, false);
   assert.ok(controls.filter(el => el.tagName === 'LABEL' &&
     all(el).some(input => input.type === 'number')).every(el => el.hidden));
-  const file = inputs('file')[0];
   assert.ok(file.hidden);
   let picked = false;
   file.click = () => { picked = true; };
@@ -1301,7 +1328,10 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   assert.equal(apply.disabled, true);
   assert.ok(controls.some(el => el.textContent.includes('源画面 1280 × 720')));
   const cells = () => all(dialog.options.body).filter(el => el.tagName === 'TD').map(el => el.textContent);
-  for (const label of ['普通按键', '1', '方向盘', 'W, S, A, D', '宏', '空格']) assert.ok(cells().includes(label));
+  for (const label of ['普通按键', '1', '方向盘', 'W、S、A、D', '空格', '固定点', '宏顺序点击', '未知操作', '鼠标后退键']) {
+    assert.ok(cells().includes(label), label);
+  }
+  assert.ok(cells().includes('宏松键步骤、多指触控引用 [（第 3 项）、0'));
   assert.ok(controls.some(el => el.textContent.includes('需确认美式 QWERTY 键盘布局')));
   assert.ok(controls.some(el => el.textContent.includes('摇杆中心或半径无效')));
   assert.equal(requests.length, 1);
@@ -1314,13 +1344,20 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   await preview.dispatch('click');
   assert.ok(cells().includes('可转换'));
   assert.equal(apply.disabled, true);
+  await apply.dispatch('click');
+  assert.equal(requests.length, 2);
+  partial.checked = true;
+  await partial.dispatch('change');
+  await preview.dispatch('click');
+  assert.equal(partial.checked, false);
+  assert.equal(apply.disabled, true);
   partial.checked = true;
   await partial.dispatch('change');
   assert.equal(apply.disabled, false);
   await apply.dispatch('click');
-  const [route, bytes] = requests[2];
+  const [route, bytes] = requests[3];
   assert.equal(route, '/api/instances/1/keymap/import?vendor=ldplayer&rotation=0&keyboardLayout=us-qwerty&revision=11&allowPartial=1');
-  assert.equal(bytes, requests[1][1]);
+  assert.equal(bytes, requests[2][1]);
   assert.equal(await bytes.text(), 'fixture');
   assert.equal(imported.revision, 12);
 });
@@ -1355,7 +1392,7 @@ test('local vendor keymap stays scoped to the selected install and reviewed sour
       },
     } },
     'dom.js': dom,
-    'i18n.js': { t: text => text },
+    'i18n.js': { t: text => text, enumComma: () => '、' },
     'ui.js': dialogs(r),
   });
   mod.openVendorKeymapImport('/api/instances/1/keymap', 11, doc => imports.push(doc));

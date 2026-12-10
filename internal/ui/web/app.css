@@ -859,7 +859,8 @@ fieldset.keymap-profiles { border: 0; padding: 0; margin: 0 0 16px; min-width: 0
 .keymap-view label, .keymap-profiles > label:has(input[type="text"], select) { display: grid; gap: 4px; }
 .vendor-keymap-report { max-height: 240px; overflow: auto; }
 .vendor-keymap-report table { width: 100%; border-collapse: collapse; }
-.vendor-keymap-report :is(th, td) { text-align: left; padding: 6px; border-bottom: 1px solid var(--line); }
+.vendor-keymap-report :is(th, td) { text-align: left; vertical-align: top; padding: 6px; border-bottom: 1px solid var(--line); }
+.vendor-keymap-report thead th { position: sticky; top: 0; background: var(--surface); }
 .foot-note { margin-right: auto; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
 
 .drawer {

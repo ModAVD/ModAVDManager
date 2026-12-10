@@ -91,6 +91,13 @@ type Action struct {
 	Radius     float64   `json:"radius,omitempty"`
 	DurationMS int       `json:"durationMs,omitempty"`
 	Key        string    `json:"key,omitempty"`
+	Steps      []Step    `json:"steps,omitempty"`
+}
+
+type Step struct {
+	Type       string    `json:"type"`
+	Point      []float64 `json:"point,omitempty"`
+	DurationMS int       `json:"durationMs"`
 }
 
 func emptyDocument() Document {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 var set1Letters = [26]int{
@@ -27,6 +28,28 @@ func vendorVKey(vk int) (string, int) {
 	}
 }
 
+func ldPlayerDisplayKey(vk int) string {
+	switch vk {
+	case 1:
+		return "MouseLeft"
+	case 2:
+		return "MouseRight"
+	case 4:
+		return "MouseMiddle"
+	case 5:
+		return "MouseBack"
+	case 6:
+		return "MouseForward"
+	case 219:
+		return "BracketLeft"
+	case 221:
+		return "BracketRight"
+	default:
+		key, _ := vendorVKey(vk)
+		return key
+	}
+}
+
 func parseMuMu(body vendorObject) ([]vendorControl, error) {
 	rows, rowsOK := body.arrays("keymaps")
 	_, infoOK := body.object("info")
@@ -45,6 +68,7 @@ func parseMuMu(body vendorObject) ([]vendorControl, error) {
 		key, _ := row.object("key")
 		control.key = muMuKey(key)
 		if kind == "Click" {
+			control.features = []string{"fixed_point"}
 			err := checkMuMuPoint(row, field)
 			if err != nil {
 				return nil, err
@@ -120,9 +144,10 @@ func parseLDPlayer(body vendorObject, opts VendorOptions) (vendorProfile, error)
 	if err != nil {
 		return vendorProfile{}, err
 	}
-	application := ldPlayerApplication(info)
+	application, packageMatch := ldPlayerApplication(info)
 	standard := sourceViewport.Width != 0 && application != nil && ldPlayerStandard(config)
 	wheelStandard := standard && ldPlayerWheelDefaults(config)
+	oneShotStandard := sourceViewport.Width != 0 && packageMatch && ldPlayerOneShotConfig(config)
 	controls := make([]vendorControl, 0, len(rows))
 	for i, row := range rows {
 		field := "keyboardMappings[" + strconv.Itoa(i) + "]"
@@ -133,9 +158,11 @@ func parseLDPlayer(body vendorObject, opts VendorOptions) (vendorProfile, error)
 		}
 		control := vendorControl{kind: ldKind(kind), reason: VendorUnsupportedAction, directionKeys: ldPlayerDirectionKeys(data)}
 		vk, _ := data.integer("key")
-		control.key, _ = vendorVKey(vk)
+		key, _ := vendorVKey(vk)
+		control.key = ldPlayerDisplayKey(vk)
 		secondVK, _ := data.integer("secondKey")
-		control.secondKey, _ = vendorVKey(secondVK)
+		control.secondKey = ldPlayerDisplayKey(secondVK)
+		rowStandard := oneShotStandard && len(row) == 2
 		switch kind {
 		case "ClassKeyboardDisc":
 			control.action, control.reason = ldPlayerWheel(data, sourceViewport, wheelStandard && len(row) == 2,
@@ -150,7 +177,7 @@ func parseLDPlayer(body vendorObject, opts VendorOptions) (vendorProfile, error)
 				control.reason = curveReason
 			case !standard || len(row) != 2:
 				control.reason = VendorUnsupportedOptions
-			case control.key == "":
+			case key == "":
 				control.reason = VendorUnsupportedTrigger
 			case !ldPlayerOrdinary(data):
 				control.reason = VendorUnsupportedOptions
@@ -160,6 +187,16 @@ func parseLDPlayer(body vendorObject, opts VendorOptions) (vendorProfile, error)
 				control.reason = ""
 				control.action = &Action{Type: "hold", Point: point}
 			}
+		case "ClassKeyboardPoint":
+			control.features = []string{"fixed_point"}
+			control.action, control.reason = ldPlayerFixedPoint(data, rowStandard, key, opts.KeyboardLayout)
+		case "ClassKeyboardMacros":
+			lines := ldPlayerMacroLines(data)
+			control.features, control.references = ldPlayerMacroFeatures(lines)
+			control.reason = ldPlayerMacroOmission(data, lines, sourceViewport, rowStandard, key, opts.KeyboardLayout)
+		}
+		if vk >= 1 && vk <= 6 && control.key != "" && !slices.Contains(control.features, "mouse_input") {
+			control.features = append(control.features, "mouse_input")
 		}
 		controls = append(controls, control)
 	}
@@ -230,33 +267,37 @@ func ldPlayerWheelFields(data vendorObject) bool {
 	return ldPlayerHints(data)
 }
 
-func ldPlayerApplication(info vendorObject) *Application {
+func ldPlayerApplication(info vendorObject) (*Application, bool) {
 	for name := range info {
 		switch name {
 		case "version", "versionMessage", "packageNameType", "packageNamePattern", "resolutionType", "resolutionPattern",
 			"priority", "search", "uniqueness":
 		default:
-			return nil
+			return nil, false
 		}
 	}
 	for _, field := range []string{"versionMessage", "search", "uniqueness"} {
 		if info.has(field) {
 			if value, ok := info.text(field); !ok || value != "" {
-				return nil
+				return nil, false
 			}
 		}
 	}
 	if info.has("priority") {
 		if value, ok := info.integer("priority"); !ok || value != 0 {
-			return nil
+			return nil, false
 		}
 	}
 	packageType, packageOK := info.integer("packageNameType")
 	packageName, nameOK := info.text("packageNamePattern")
-	if !packageOK || packageType != 0 || !nameOK || !packagePattern.MatchString(packageName) {
-		return nil
+	if !packageOK || !nameOK || len(packageName) > 255 {
+		return nil, false
 	}
-	return &Application{PackageName: packageName}
+	if packageType == 0 && packagePattern.MatchString(packageName) {
+		return &Application{PackageName: packageName}, true
+	}
+	prefix, wildcard := strings.CutSuffix(packageName, ".*")
+	return nil, packageType == 1 && wildcard && packagePattern.MatchString(prefix)
 }
 
 func ldPlayerViewport(info vendorObject, requested Viewport) (Viewport, error) {
@@ -373,7 +414,7 @@ func ldPlayerPoint(data vendorObject, field string) ([]float64, VendorReason, er
 
 func ldKind(kind string) string {
 	switch kind {
-	case "ClassKeyboardCurve", "ClassKeyboardMacros", "ClassKeyboardDirection", "ClassKeyboardDisc", "ClassMouseDrag", "ClassMouseDisc":
+	case "ClassKeyboardCurve", "ClassKeyboardPoint", "ClassKeyboardMacros", "ClassKeyboardDirection", "ClassKeyboardDisc", "ClassMouseDrag", "ClassMouseDisc":
 		return kind
 	default:
 		return "unknown"
