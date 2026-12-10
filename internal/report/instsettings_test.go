@@ -3,6 +3,7 @@ package report
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"modavd/internal/instsettings"
@@ -10,14 +11,16 @@ import (
 	"modavd/internal/testutil"
 )
 
-// The selected instance's modavd.toml goes into the report as it is (ModAVD/ModAVD#491); an instance that is not
-// selected, or has none, adds nothing, and the file alone does not make an instance count as complete.
+// The selected instance's modavd.toml does not go into the report as it is (ModAVD/ModAVD#491): it is hand-edited and
+// may hold anything. The report gets a tidied version: each known switch's value and where it came from, plus the
+// warnings. An instance that is not selected, or has no file, adds nothing, and the file alone does not make an
+// instance count as complete.
 func TestCollectInstanceSettingsFile(t *testing.T) {
 	r := clockRoot(t, nil)
 	avdDir := filepath.Join(r, root.AvdDir)
-	text := "[guest]\ndownload_disk = false\n"
 	for _, name := range []string{"mas_1", "mas_2"} {
-		if err := os.WriteFile(filepath.Join(avdDir, name+".avd", instsettings.FileName), []byte(name+text), 0o644); err != nil {
+		text := "# private note: " + name + " belongs to Dave\n[guest]\ndownload_disk = false # SecretComment\nSecretSwitch = \"SecretValue\"\n"
+		if err := os.WriteFile(filepath.Join(avdDir, name+".avd", instsettings.FileName), []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -25,15 +28,38 @@ func TestCollectInstanceSettingsFile(t *testing.T) {
 	if err := c.instanceFiles(); err != nil {
 		t.Fatal(err)
 	}
-	b, err := os.ReadFile(filepath.Join(c.stage, root.AvdDir, "mas_1.avd", instsettings.FileName))
-	if err != nil || string(b) != "mas_1"+text {
-		t.Fatalf("mas_1's file in the report: %q, %v", b, err)
+	out := filepath.Join(c.stage, root.AvdDir, "mas_1.avd")
+	if _, err := os.Stat(filepath.Join(out, instsettings.FileName)); err == nil {
+		t.Fatal("the settings file itself is in the report")
 	}
-	if _, err := os.Stat(filepath.Join(c.stage, root.AvdDir, "mas_2.avd", instsettings.FileName)); err == nil {
+	b, err := os.ReadFile(filepath.Join(out, instsettings.EffectiveFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(b)
+	for _, want := range []string{
+		"guest.download_disk = false（modavd.toml 第 3 行）",
+		"emulator.sync_io = true（默认值）",
+		"modavd.toml 第 4 行有一个不认识的开关，不用它",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the tidied file lacks %q:\n%s", want, got)
+		}
+	}
+	for _, leak := range []string{"Dave", "private note", "SecretComment", "SecretSwitch", "SecretValue"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("what the person wrote (%q) is in the report:\n%s", leak, got)
+		}
+	}
+	// the file list names the settings file, never its contents
+	if files, _ := os.ReadFile(filepath.Join(out, "_files.txt")); strings.Contains(string(files), "Secret") {
+		t.Errorf("_files.txt: %s", files)
+	}
+	if _, err := os.Stat(filepath.Join(c.stage, root.AvdDir, "mas_2.avd", instsettings.EffectiveFileName)); err == nil {
 		t.Fatal("the file of an instance that was not selected is in the report")
 	}
 	// it passes the archive's filter
-	if forbiddenEntry("avd/mas_1.avd/" + instsettings.FileName) {
+	if forbiddenEntry("avd/mas_1.avd/" + instsettings.EffectiveFileName) {
 		t.Fatal("left out of the archive")
 	}
 
@@ -43,8 +69,8 @@ func TestCollectInstanceSettingsFile(t *testing.T) {
 	if err := c.instanceFiles(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(c.stage, root.AvdDir, "mas_1.avd", instsettings.FileName)); err == nil {
-		t.Fatal("a file that is not there was collected")
+	if _, err := os.Stat(filepath.Join(c.stage, root.AvdDir, "mas_1.avd", instsettings.EffectiveFileName)); err == nil {
+		t.Fatal("a file that is not there was reported")
 	}
 
 	// only the settings file: still broken

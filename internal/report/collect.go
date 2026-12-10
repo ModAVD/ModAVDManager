@@ -757,10 +757,13 @@ func (c *collector) instanceFilesOf(avdDir string, ini fs.FileInfo, name string)
 	if line := clocksourceLine(avdDir, name); line != "" {
 		c.L("  " + line)
 	}
-	// the instance's settings file (ModAVD/ModAVD#491): switches a person edits by hand, no personal data. Not in
+	// the instance's settings file (ModAVD/ModAVD#491) is hand-edited and may hold anything, so it is not copied: the
+	// report gets the tidied version (each known switch's value and where it came from, plus the warnings). Not in
 	// avdFiles, which also decide whether the instance is broken
 	if isFile(filepath.Join(dir, instsettings.FileName)) {
-		present = append(present, instsettings.FileName)
+		if err := writeLinesBOM(filepath.Join(outDir, instsettings.EffectiveFileName), instsettings.Summary(dir, os.Getenv)); err != nil {
+			c.L("  写 " + instsettings.EffectiveFileName + " 失败：" + errText(err))
+		}
 	}
 	for _, fn := range present {
 		if _, err := copyShared(filepath.Join(dir, fn), filepath.Join(outDir, fn), 0); err != nil {

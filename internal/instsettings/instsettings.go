@@ -5,7 +5,10 @@
 //
 // Each start reads it once (Load): a switch's environment variable when set (non-empty) wins, then the file, then the
 // default. A file that is broken in any way never stops a start: a syntax error makes the whole file count as absent,
-// an unknown switch or value only that line, and each is one warning naming the line.
+// an unknown switch or value only that line, and each is one warning naming the line. A warning never repeats what the
+// person wrote (the line, a name, a value): it can end up in the manager's log and the problem report, and a hand-edited
+// file may hold anything. It names the line, our own switch or table name where it is a known one, the kind of error and
+// the fix.
 //
 // A switch is one entry of options: the template, the parser and the summary of what is not default all come from
 // there, so the next one (a list of packages for ModAVD/ModAVD#488, the chain properties of #489) is an entry plus a
@@ -32,6 +35,9 @@ const FileName = "modavd.toml"
 
 // Path is the settings file of the instance whose folder is dir.
 func Path(dir string) string { return filepath.Join(dir, FileName) }
+
+// EffectiveFileName is the tidied version of the file in a problem report (Summary).
+const EffectiveFileName = FileName + ".effective.txt"
 
 // The switches' keys, section.name as written in the file.
 const (
@@ -157,6 +163,20 @@ func optionOf(key string) (option, bool) {
 	return option{}, false
 }
 
+// optionAt is the switch at path: the table path and the key's parts together are exactly two segments, a known
+// table and a known switch. "guest.download_disk" in quotes is one segment that happens to hold a dot, not that switch.
+func optionAt(path []string) (option, bool) {
+	if len(path) != 2 {
+		return option{}, false
+	}
+	for _, o := range options {
+		if o.section() == path[0] && o.name() == path[1] {
+			return o, true
+		}
+	}
+	return option{}, false
+}
+
 // set puts value (valid for o) into s.
 func (o option) set(s *Settings, value string) {
 	switch p := o.field(s).(type) {
@@ -271,6 +291,45 @@ func (s Settings) NonDefault() []string {
 	return out
 }
 
+// Summary is what the problem report carries in place of the file itself (ModAVD/ModAVD#491): a hand-edited file can
+// hold anything (notes, names, paths), so it is never copied. One line per known switch with its effective value and
+// where that came from (the default, the file's line, or the environment variable's name, not its value), then this
+// read's warnings. Only our own words and the person's choice of a known switch's value appear in it.
+func Summary(dir string, getenv func(string) string) []string {
+	s, warnings := Load(dir, getenv)
+	out := []string{
+		"modavd.toml 整理后的内容：每个已识别的开关的有效值和来源，再加上这次读文件的警告。",
+		"文件里用户自己写的注释和其它文字不收集；环境变量以生成问题包这一刻的为准。",
+		"",
+	}
+	for _, o := range options {
+		org := s.origins[o.key]
+		var value, where string
+		switch {
+		case org.source == Env && o.fromEnv != nil:
+			// the variable is the emulator's own: what it makes of it is the emulator's business
+			out = append(out, fmt.Sprintf("%s = 由模拟器按环境变量 %s 决定", o.key, o.env))
+			continue
+		case org.source == Env:
+			value, where = quoted(o, o.current(s)), "环境变量 "+o.env
+		case org.source == File:
+			value, where = quoted(o, o.current(s)), fmt.Sprintf("%s 第 %d 行", FileName, org.line)
+		default:
+			value, where = quoted(o, o.current(s)), "默认值"
+		}
+		out = append(out, fmt.Sprintf("%s = %s（%s）", o.key, value, where))
+	}
+	out = append(out, "")
+	if len(warnings) == 0 {
+		return append(out, "警告：无")
+	}
+	out = append(out, "警告：")
+	for _, w := range warnings {
+		out = append(out, "- "+w)
+	}
+	return out
+}
+
 // EmulatorEnv is what emulator.exe gets on top of what it inherits from modavd for these settings: the file's
 // whpx_kernel_irqchip = on / off on Windows. Nothing when the variable is set in modavd's environment (it is
 // inherited as is) or the value is auto.
@@ -313,12 +372,13 @@ func parse(data []byte) (map[string]fileValue, []string) {
 	if err := toml.Unmarshal(data, &doc); err != nil {
 		var de *toml.DecodeError
 		if errors.As(err, &de) {
-			// the decoder's own words ("expected keyword \"nan\"") mean nothing to the user: show the line and the usual fix
+			// the decoder's own words ("expected keyword \"nan\"") mean nothing to the user, and may quote the line: name the
+			// line and the usual fix only
 			row, _ := de.Position()
-			return nil, []string{fmt.Sprintf("%s 第 %d 行写得不对：%s。值要写成 true / false，或者用英文双引号括起来的文字；这次整份按默认值",
-				FileName, row, lineText(data, row))}
+			return nil, []string{fmt.Sprintf("%s 第 %d 行写得不对（值要写成 true / false，或者用英文双引号括起来的文字），这次整份按默认值",
+				FileName, row)}
 		}
-		return nil, []string{fmt.Sprintf("%s 读不懂（%v），这次整份按默认值", FileName, err)}
+		return nil, []string{"modavd.toml 读不懂，这次整份按默认值"}
 	}
 	vals := map[string]fileValue{}
 	var warnings []string
@@ -333,10 +393,8 @@ func parse(data []byte) (map[string]fileValue, []string) {
 		case unstable.Table, unstable.ArrayTable:
 			parts, line := keyOf(&p, e.Key())
 			table, skip = parts, false
-			name := strings.Join(parts, ".")
 			if e.Kind == unstable.ArrayTable || len(parts) != 1 || !slices.Contains(sections, parts[0]) {
-				warn("%s 第 %d 行的段 %s 不认识，它下面的开关都不用（认识的段：%s）", FileName, line, headerText(e.Kind, name),
-					strings.Join(sections, "、"))
+				warn("%s 第 %d 行有一个不认识的段，它下面的开关都不用（认识的段：%s）", FileName, line, strings.Join(sections, "、"))
 				skip = true
 			}
 		case unstable.KeyValue:
@@ -345,34 +403,11 @@ func parse(data []byte) (map[string]fileValue, []string) {
 			}
 		}
 	}
-	if err := p.Error(); err != nil {
+	if p.Error() != nil {
 		// not expected after Unmarshal accepted the document
-		return nil, []string{fmt.Sprintf("%s 读不懂（%v），这次整份按默认值", FileName, err)}
+		return nil, []string{"modavd.toml 读不懂，这次整份按默认值"}
 	}
 	return vals, warnings
-}
-
-// lineText is line row (from 1) of data as the user wrote it, trimmed and cut to 80 characters.
-func lineText(data []byte, row int) string {
-	lines := strings.Split(string(data), "\n")
-	if row < 1 || row > len(lines) {
-		return "（找不到这一行）"
-	}
-	s := strings.TrimSpace(lines[row-1])
-	if r := []rune(s); len(r) > 80 {
-		s = string(r[:80]) + "…"
-	}
-	if s == "" {
-		return "（空行）"
-	}
-	return s
-}
-
-func headerText(k unstable.Kind, name string) string {
-	if k == unstable.ArrayTable {
-		return "[[" + name + "]]"
-	}
-	return "[" + name + "]"
 }
 
 // keyOf is a (dotted) key's parts and the line it starts on.
@@ -403,19 +438,17 @@ func keyValue(p *unstable.Parser, table []string, e *unstable.Node, vals map[str
 		}
 		return
 	}
-	key := strings.Join(path, ".")
-	o, ok := optionOf(key)
+	o, ok := optionAt(path)
 	if !ok {
-		warn("%s 第 %d 行的开关 %s 不认识，不用它%s", FileName, line, key, suggestion(path))
+		warn("%s 第 %d 行有一个不认识的开关，不用它%s", FileName, line, suggestion(path))
 		return
 	}
 	value, ok := valueOf(o, v)
 	if !ok {
-		warn("%s 第 %d 行 %s 的值 %s 不认识（只能是 %s），按默认值 %s", FileName, line, key, rawValue(p, v),
-			allowed(o), quoted(o, o.def))
+		warn("%s 第 %d 行 %s 的值不认识（只能是 %s），按默认值 %s", FileName, line, o.key, allowed(o), quoted(o, o.def))
 		return
 	}
-	vals[key] = fileValue{value: value, line: line}
+	vals[o.key] = fileValue{value: value, line: line}
 }
 
 // valueOf is v as a value of o: a TOML boolean for a boolean switch, one of the listed strings (any case) for a
@@ -443,22 +476,6 @@ func allowed(o option) string {
 		q[k] = strconv.Quote(v)
 	}
 	return strings.Join(q, " / ")
-}
-
-// rawValue is v as written, for the warning; a container is only named.
-func rawValue(p *unstable.Parser, v *unstable.Node) string {
-	switch v.Kind {
-	case unstable.Array:
-		return "（数组）"
-	case unstable.InlineTable:
-		return "（表）"
-	case unstable.String:
-		return strconv.Quote(string(v.Data))
-	}
-	if v.Raw.Length > 0 {
-		return string(p.Raw(v.Raw))
-	}
-	return string(v.Data)
 }
 
 // suggestion points a known switch name written under the wrong table (or none) to where it belongs.

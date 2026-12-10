@@ -69,7 +69,8 @@ func TestBootSettingsBrokenFile(t *testing.T) {
 		t.Fatalf("broken file not at the defaults: %+v", s)
 	}
 	logged := strings.Join(c.lines, "\n")
-	if !strings.Contains(logged, "实例 2 的设置文件: modavd.toml 第 3 行写得不对") || !strings.Contains(logged, "这次整份按默认值") {
+	if !strings.Contains(logged, "实例 2 的设置文件: modavd.toml 第 3 行写得不对") || !strings.Contains(logged, "这次整份按默认值") ||
+		strings.Contains(logged, "maybe") {
 		t.Errorf("log:\n%s", logged)
 	}
 	// a value that parses but is not allowed: that line only
@@ -81,7 +82,7 @@ func TestBootSettingsBrokenFile(t *testing.T) {
 		t.Fatalf("got %+v", s)
 	}
 	if logged := strings.Join(c.lines, "\n"); !strings.Contains(logged,
-		`实例 2 的设置文件: modavd.toml 第 3 行 guest.resource_watch 的值 "maybe" 不认识（只能是 true / false），按默认值 true`) {
+		`实例 2 的设置文件: modavd.toml 第 3 行 guest.resource_watch 的值不认识（只能是 true / false），按默认值 true`) || strings.Contains(logged, "maybe") {
 		t.Errorf("log:\n%s", logged)
 	}
 	// the folder is not there: no template, the defaults, a warning, no panic

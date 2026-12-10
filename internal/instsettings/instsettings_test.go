@@ -155,23 +155,149 @@ func TestBrokenFileIsDefaults(t *testing.T) {
 			}
 		})
 	}
-	// the line is named and shown as written, not in the decoder's words
+	// the line is named with the usual fix, not in the decoder's words and without the line itself
 	_, warns := parse([]byte("[guest]\ndownload_disk = false\nresource_watch = \n"))
-	if len(warns) != 1 || !strings.Contains(warns[0], "第 3 行") || !strings.Contains(warns[0], "：resource_watch =。") {
-		t.Errorf("warnings %q", warns)
+	want := "modavd.toml 第 3 行写得不对（值要写成 true / false，或者用英文双引号括起来的文字），这次整份按默认值"
+	if len(warns) != 1 || warns[0] != want {
+		t.Errorf("warnings %q, want %q", warns, want)
 	}
 	_, warns = parse([]byte("[guest]\ndownload_disk = nope\n"))
-	if len(warns) != 1 || !strings.Contains(warns[0], "第 2 行写得不对：download_disk = nope。") || strings.Contains(warns[0], "nan") {
+	if len(warns) != 1 || !strings.Contains(warns[0], "第 2 行写得不对") || strings.Contains(warns[0], "nope") ||
+		strings.Contains(warns[0], "download_disk") || strings.Contains(warns[0], "nan") {
 		t.Errorf("warnings %q", warns)
 	}
 }
 
-func TestLineText(t *testing.T) {
-	data := []byte("a\n\n  b = 1  \n" + strings.Repeat("长", 90))
-	for row, want := range map[int]string{1: "a", 2: "（空行）", 3: "b = 1", 4: strings.Repeat("长", 80) + "…", 0: "（找不到这一行）", 9: "（找不到这一行）"} {
-		if got := lineText(data, row); got != want {
-			t.Errorf("line %d: %q, want %q", row, got, want)
+// What the person wrote is never in a warning: not the broken line, not an unknown name or table, not a wrong value.
+// The warnings reach the manager's log and the problem report.
+func TestWarningsDoNotQuoteTheFile(t *testing.T) {
+	const secret = "SecretMarker"
+	for name, text := range map[string]string{
+		"syntax error line":   "[guest]\n" + secret + "_a = = \n",
+		"unterminated string": "[guest]\ndownload_disk = \"" + secret + "\n",
+		"unknown switch":      "[guest]\n" + secret + "_b = true\n",
+		"unknown table":       "[" + secret + "_c]\nsync_io = false\n",
+		"unknown table array": "[[" + secret + "_d]]\nsync_io = false\n",
+		"unknown dotted":      secret + "_e.sync_io = false\n",
+		"wrong string value":  "[emulator]\nwhpx_kernel_irqchip = \"" + secret + "_f\"\n",
+		"wrong type":          "[emulator]\nsync_io = \"" + secret + "_g\"\n",
+		"array value":         "[emulator]\nsync_io = [\"" + secret + "_h\"]\n",
+		"inline table":        "[emulator]\nsync_io = { " + secret + "_i = 1 }\n",
+		"comment and switch":  "# " + secret + " in a comment\n[host]\nqos_boost = false # " + secret + "\n" + secret + "_j = 1\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			write(t, dir, text)
+			_, warns := Load(dir, noEnv)
+			if len(warns) == 0 && name != "comment and switch" {
+				t.Fatal("no warning")
+			}
+			for _, w := range warns {
+				if strings.Contains(w, secret) {
+					t.Errorf("warning quotes the file: %q", w)
+				}
+			}
+			for _, l := range Summary(dir, noEnv) {
+				if strings.Contains(l, secret) {
+					t.Errorf("summary quotes the file: %q", l)
+				}
+			}
+		})
+	}
+}
+
+// A key with a dot in quotes is one key of that name, not table and switch: only table path + key parts that make
+// exactly (known table, known switch) are a switch.
+func TestDottedKeysMatchBySegment(t *testing.T) {
+	// quoted: one segment holding a dot, under a table or at the top: not a switch, and it must not override the real one
+	vals, warns := parse([]byte("[guest]\ndownload_disk = true\n\"guest.download_disk\" = false\n"))
+	if !reflect.DeepEqual(vals, map[string]fileValue{KeyDownloadDisk: {value: "true", line: 2}}) {
+		t.Errorf("values %v", vals)
+	}
+	if !reflect.DeepEqual(warns, []string{"modavd.toml 第 3 行有一个不认识的开关，不用它"}) {
+		t.Errorf("warnings %q", warns)
+	}
+	vals, warns = parse([]byte("\"guest.download_disk\" = false\n\"emulator.sync_io\" = false\n"))
+	if len(vals) != 0 || len(warns) != 2 {
+		t.Errorf("quoted at the top: values %v warnings %q", vals, warns)
+	}
+	// the dot in quotes between known parts, other ways round
+	vals, warns = parse([]byte("[\"guest.more\"]\ndownload_disk = false\n"))
+	if len(vals) != 0 || len(warns) != 1 {
+		t.Errorf("quoted table: values %v warnings %q", vals, warns)
+	}
+	vals, warns = parse([]byte("[guest]\n\"download_disk.x\" = false\nguest.download_disk = false\n"))
+	if len(vals) != 0 || len(warns) != 2 {
+		t.Errorf("deeper path: values %v warnings %q", vals, warns)
+	}
+	// the two-segment dotted key, bare, at the top: the same key as [guest] download_disk, accepted; quotes round one
+	// segment ("guest".download_disk, guest."download_disk") do not change that
+	for _, text := range []string{
+		"guest.download_disk = false\n",
+		"\"guest\".download_disk = false\n",
+		"guest.\"download_disk\" = false\n",
+		"[guest]\n\"download_disk\" = false\n",
+		"[\"guest\"]\ndownload_disk = false\n",
+		"guest = { download_disk = false }\n",
+		"[guest]\nx = 1\n",
+	} {
+		vals, warns = parse([]byte(text))
+		if text == "[guest]\nx = 1\n" {
+			if len(vals) != 0 || len(warns) != 1 {
+				t.Errorf("%q: values %v warnings %q", text, vals, warns)
+			}
+			continue
 		}
+		if len(warns) != 0 || len(vals) != 1 || vals[KeyDownloadDisk].value != "false" {
+			t.Errorf("%q: values %v warnings %q", text, vals, warns)
+		}
+	}
+	// whole load: the dotted key at the top takes effect
+	dir := t.TempDir()
+	write(t, dir, "guest.download_disk = false\n")
+	if s, warns := Load(dir, noEnv); len(warns) != 0 || s.DownloadDisk {
+		t.Errorf("Load: %+v %q", s, warns)
+	}
+}
+
+func TestSummary(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "# private note about Dave\n[emulator]\nwhpx_kernel_irqchip = \"on\"\nsync_io = \"maybe\"\n"+
+		"[host]\nqos_boost = false\n[guest]\nresource_watch = false  # why\nmy_secret = 1\n")
+	got := strings.Join(Summary(dir, envOf2(map[string]string{"MODAVD_RES_WATCH": "off", "MODAVD_DL_DISK": "true"})), "\n")
+	want := strings.Join([]string{
+		"modavd.toml 整理后的内容：每个已识别的开关的有效值和来源，再加上这次读文件的警告。",
+		"文件里用户自己写的注释和其它文字不收集；环境变量以生成问题包这一刻的为准。",
+		"",
+		`emulator.whpx_kernel_irqchip = "on"（modavd.toml 第 3 行）`,
+		"emulator.sync_io = true（默认值）",
+		"host.qos_boost = false（modavd.toml 第 6 行）",
+		"guest.download_disk = true（环境变量 MODAVD_DL_DISK）",
+		"guest.resource_watch = false（环境变量 MODAVD_RES_WATCH）",
+		"",
+		"警告：",
+		`- modavd.toml 第 4 行 emulator.sync_io 的值不认识（只能是 true / false），按默认值 true`,
+		"- modavd.toml 第 9 行有一个不认识的开关，不用它",
+	}, "\n")
+	if got != want {
+		t.Errorf("Summary\n%s\nwant\n%s", got, want)
+	}
+	for _, leak := range []string{"Dave", "why", "my_secret", "maybe", "=off", "=true"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("Summary has %q", leak)
+		}
+	}
+	// the emulator's own variable: what the file says is not used
+	got = strings.Join(Summary(dir, envOf2(map[string]string{IRQChipEnv: "2"})), "\n")
+	if !strings.Contains(got, "emulator.whpx_kernel_irqchip = 由模拟器按环境变量 ANDROID_EMU_WHPX_KERNEL_IRQCHIP 决定\n") {
+		t.Errorf("Summary with %s:\n%s", IRQChipEnv, got)
+	}
+	// no warnings
+	dir = t.TempDir()
+	write(t, dir, string(Template()))
+	got = strings.Join(Summary(dir, noEnv), "\n")
+	if !strings.HasSuffix(got, "\n\n警告：无") {
+		t.Errorf("Summary of the template:\n%s", got)
 	}
 }
 
@@ -197,13 +323,13 @@ func TestBadEntriesAreSkipped(t *testing.T) {
 		t.Errorf("values %v", vals)
 	}
 	want := []string{
-		`modavd.toml 第 2 行 emulator.whpx_kernel_irqchip 的值 "maybe" 不认识（只能是 "auto" / "on" / "off"），按默认值 "auto"`,
-		`modavd.toml 第 3 行 emulator.sync_io 的值 "off" 不认识（只能是 true / false），按默认值 true`,
-		"modavd.toml 第 4 行的开关 emulator.sync_oi 不认识，不用它",
-		"modavd.toml 第 7 行的开关 guest.qos_boost 不认识，不用它（是不是要写在 [host] 下面？）",
-		"modavd.toml 第 8 行的段 [emulater] 不认识，它下面的开关都不用（认识的段：emulator、host、guest）",
-		"modavd.toml 第 10 行的段 [[extra]] 不认识，它下面的开关都不用（认识的段：emulator、host、guest）",
-		"modavd.toml 第 12 行的段 [guest.more] 不认识，它下面的开关都不用（认识的段：emulator、host、guest）",
+		`modavd.toml 第 2 行 emulator.whpx_kernel_irqchip 的值不认识（只能是 "auto" / "on" / "off"），按默认值 "auto"`,
+		`modavd.toml 第 3 行 emulator.sync_io 的值不认识（只能是 true / false），按默认值 true`,
+		"modavd.toml 第 4 行有一个不认识的开关，不用它",
+		"modavd.toml 第 7 行有一个不认识的开关，不用它（是不是要写在 [host] 下面？）",
+		"modavd.toml 第 8 行有一个不认识的段，它下面的开关都不用（认识的段：emulator、host、guest）",
+		"modavd.toml 第 10 行有一个不认识的段，它下面的开关都不用（认识的段：emulator、host、guest）",
+		"modavd.toml 第 12 行有一个不认识的段，它下面的开关都不用（认识的段：emulator、host、guest）",
 	}
 	if !reflect.DeepEqual(warns, want) {
 		t.Errorf("warnings\n%s\nwant\n%s", strings.Join(warns, "\n"), strings.Join(want, "\n"))
