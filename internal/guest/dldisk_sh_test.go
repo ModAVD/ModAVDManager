@@ -727,6 +727,55 @@ func TestDownloadDiskGivesUpAfterThreeFailures(t *testing.T) {
 	}
 }
 
+// The game is uninstalled after the tries ran out. The failed image left no directory, yet the count must go, so the
+// game installed again in the same boot gets its tries back.
+func TestDownloadDiskUninstallAfterGivingUpForgetsFailures(t *testing.T) {
+	g := newDDGuest(t)
+	g.install()
+	g.launched()
+	g.write("/mke2fs.fail", "dl.img")
+	for i := 0; i < 3; i++ {
+		g.run("once")
+	}
+	if n := g.calls("mke2fs.attempts"); n != 3 {
+		t.Fatalf("%d mke2fs attempts in three passes", n)
+	}
+	if !g.exists(ddBase + "/." + ddPkg + ".fails") {
+		t.Fatal("no failure count after three failures")
+	}
+	g.remove("/data/data/" + ddPkg)
+	g.remove(ddMedia + "/" + ddPkg)
+	g.run("once")
+	if g.exists(ddBase+"/."+ddPkg+".fails") || g.exists(ddBase+"/."+ddPkg+".note") {
+		t.Error("the failure count outlived the uninstall")
+	}
+	// installed again, the cause gone: it tries again and the disk is there
+	g.remove("/mke2fs.fail")
+	g.install()
+	g.launched()
+	g.run("once")
+	if n := g.calls("mke2fs.attempts"); n != 4 {
+		t.Errorf("%d mke2fs attempts, want 4 after the reinstall", n)
+	}
+	g.wantOnDisk("reinstalled")
+}
+
+// off with no disk directory (the image failed) also forgets the failure count.
+func TestDownloadDiskOffForgetsFailuresWithoutDisk(t *testing.T) {
+	g := newDDGuest(t)
+	g.install()
+	g.launched()
+	g.write("/mke2fs.fail", "dl.img")
+	g.run("once")
+	if !g.exists(ddBase + "/." + ddPkg + ".fails") {
+		t.Fatal("no failure count after a failure")
+	}
+	g.run("off")
+	if g.exists(ddBase + "/." + ddPkg + ".fails") {
+		t.Error("off left the failure count")
+	}
+}
+
 func TestDownloadDiskFailureCountResetsOnSuccess(t *testing.T) {
 	g := newDDGuest(t)
 	g.install()

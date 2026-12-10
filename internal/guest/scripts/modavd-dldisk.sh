@@ -168,7 +168,8 @@ setup() {
     lower=$MEDIA/$pkg/$rel; view=$VIEW/$pkg/$rel
     uid=$(uid_of "$pkg")
     if [ -z "$uid" ]; then
-        [ -d "$d" ] || return 0
+        # no disk to remove (the image failed and its directory went): still forget the failures, a reinstall starts afresh
+        [ -d "$d" ] || { rm -f "$BASE/.$pkg.note" "$BASE/.$pkg.fails"; return 0; }
         drop "$sn" && rm -f "$BASE/.$pkg.note" "$BASE/.$pkg.fails" && say "$pkg: not installed any more, disk removed"
         return 0
     fi
@@ -279,7 +280,7 @@ off)
         pkg=${e%%:*}; rest=${e#*:}; rel=${rest%%:*}; sn=${rest#*:}
         migrate "$pkg" "$sn" || { say "$pkg: disk in use, kept"; continue; }
         d=$BASE/$sn; lower=$MEDIA/$pkg/$rel
-        [ -d "$d" ] || continue
+        [ -d "$d" ] || { rm -f "$BASE/.$pkg.fails"; continue; }
         uid=$(uid_of "$pkg")
         if [ -n "$uid" ] && running "$uid"; then
             say "$pkg: running, its disk stays until the next boot"
