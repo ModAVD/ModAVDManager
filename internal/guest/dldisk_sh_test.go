@@ -22,6 +22,7 @@ import (
 //     guest does; mount adds a line to mountinfo and logs its options, umount takes the
 //     line out and frees the loop device of an image, as the kernel does;
 //   - df reports <root>/free_kb (30 GB without it); nohup starts nothing;
+//   - mke2fs logs every call in mke2fs.attempts, also a failing one;
 //   - mke2fs, mount and umount fail (doing nothing) on a path containing what <root>/<name>.fail holds.
 //
 // What the "image" holds is simply the inner directory: it stays when the image is unmounted and goes when the script
@@ -97,6 +98,7 @@ exit 0`)
 	stub("truncate", `[ "$1" = -s ] || exit 1
 : > "$3"`)
 	stub("mke2fs", `for a in "$@"; do img=$a; done
+echo "$*" >> "$R/mke2fs.attempts"
 `+fails("mke2fs", "$img")+`echo ext4 > "$img"
 echo "$*" >> "$R/mke2fs.log"`)
 	stub("tune2fs", `echo "Filesystem state:         $(cat "$R/fsstate" 2>/dev/null || echo clean)"`)
@@ -688,6 +690,158 @@ func TestDownloadDiskCannotBeMade(t *testing.T) {
 	g.remove("/mount.fail")
 	g.run("once")
 	g.wantOnDisk("in the end")
+}
+
+func TestDownloadDiskGivesUpAfterThreeFailures(t *testing.T) {
+	g := newDDGuest(t)
+	g.install()
+	g.launched()
+	g.write("/mke2fs.fail", "dl.img")
+	for i := 0; i < 3; i++ {
+		g.run("once")
+	}
+	if n := g.calls("mke2fs.attempts"); n != 3 {
+		t.Fatalf("%d mke2fs attempts in three passes", n)
+	}
+	want := "the disk failed 3 times, no more tries until the next boot (last: cannot make the image)"
+	if st := g.run("status"); !strings.Contains(st, want) {
+		t.Fatalf("status %q", st)
+	}
+	// later passes do not try, even once the cause is gone
+	g.remove("/mke2fs.fail")
+	for i := 0; i < 3; i++ {
+		g.run("once")
+	}
+	g.wantNoDisk("given up")
+	if n := g.calls("mke2fs.attempts"); n != 3 {
+		t.Errorf("%d mke2fs attempts, want 3", n)
+	}
+	if st := g.run("status"); !strings.Contains(st, want) {
+		t.Errorf("status %q", st)
+	}
+	// the next boot: the daemon clears the count and tries again
+	g.run("daemon")
+	g.wantOnDisk("after the next boot")
+	if st := g.run("status"); !strings.Contains(st, ddPkg+": on its disk") {
+		t.Errorf("status %q", st)
+	}
+}
+
+// The game is uninstalled after the tries ran out. The failed image left no directory, yet the count must go, so the
+// game installed again in the same boot gets its tries back.
+func TestDownloadDiskUninstallAfterGivingUpForgetsFailures(t *testing.T) {
+	g := newDDGuest(t)
+	g.install()
+	g.launched()
+	g.write("/mke2fs.fail", "dl.img")
+	for i := 0; i < 3; i++ {
+		g.run("once")
+	}
+	if n := g.calls("mke2fs.attempts"); n != 3 {
+		t.Fatalf("%d mke2fs attempts in three passes", n)
+	}
+	if !g.exists(ddBase + "/." + ddPkg + ".fails") {
+		t.Fatal("no failure count after three failures")
+	}
+	g.remove("/data/data/" + ddPkg)
+	g.remove(ddMedia + "/" + ddPkg)
+	g.run("once")
+	if g.exists(ddBase+"/."+ddPkg+".fails") || g.exists(ddBase+"/."+ddPkg+".note") {
+		t.Error("the failure count outlived the uninstall")
+	}
+	// installed again, the cause gone: it tries again and the disk is there
+	g.remove("/mke2fs.fail")
+	g.install()
+	g.launched()
+	g.run("once")
+	if n := g.calls("mke2fs.attempts"); n != 4 {
+		t.Errorf("%d mke2fs attempts, want 4 after the reinstall", n)
+	}
+	g.wantOnDisk("reinstalled")
+}
+
+// off with no disk directory (the image failed) also forgets the failure count.
+func TestDownloadDiskOffForgetsFailuresWithoutDisk(t *testing.T) {
+	g := newDDGuest(t)
+	g.install()
+	g.launched()
+	g.write("/mke2fs.fail", "dl.img")
+	g.run("once")
+	if !g.exists(ddBase + "/." + ddPkg + ".fails") {
+		t.Fatal("no failure count after a failure")
+	}
+	g.run("off")
+	if g.exists(ddBase + "/." + ddPkg + ".fails") {
+		t.Error("off left the failure count")
+	}
+}
+
+func TestDownloadDiskFailureCountResetsOnSuccess(t *testing.T) {
+	g := newDDGuest(t)
+	g.install()
+	g.launched()
+	// two failures, a success, two more failures: still trying
+	g.write("/mount.fail", "overlay")
+	g.run("once")
+	g.run("once")
+	g.remove("/mount.fail")
+	g.run("once")
+	g.wantOnDisk("success after two failures")
+	if g.exists(ddBase + "/." + ddPkg + ".fails") {
+		t.Error("the count stays after a success")
+	}
+	g.write("/proc/self/mountinfo", "22 1 253:0 / / ro,relatime - ext4 /dev/root ro\n")
+	g.write("/loops", "")
+	g.write("/mount.fail", "overlay")
+	g.run("once")
+	g.run("once")
+	g.remove("/mount.fail")
+	g.run("once")
+	g.wantOnDisk("two more failures do not end the tries")
+}
+
+func TestDownloadDiskGiveUpIsPerGame(t *testing.T) {
+	g := newDDGuest(t)
+	g.install()
+	g.launched()
+	// a second listed game, installed and launched
+	other := ""
+	for _, e := range ddList(t) {
+		if e.pkg != ddPkg {
+			other = e.pkg
+			break
+		}
+	}
+	if other == "" {
+		t.Skip("one listed game only")
+	}
+	g.mkdir("/data/data/" + other)
+	g.write("/data/data/"+other+".owner", "10195:10195")
+	for _, e := range ddList(t) {
+		if e.pkg != other {
+			continue
+		}
+		p := ddMedia
+		for _, seg := range strings.Split(other+"/"+e.rel, "/") {
+			p += "/" + seg
+			g.mkdir(p)
+			g.write(p+".owner", "10195:1078")
+			g.write(p+".mode", "2770")
+			g.write(p+".label", ddLabel)
+		}
+	}
+	// only the first game's images fail
+	g.write("/mke2fs.fail", "/"+ddShortMain+"/")
+	for i := 0; i < 4; i++ {
+		g.run("once")
+	}
+	st := g.run("status")
+	if !strings.Contains(st, ddPkg+": the disk failed 3 times") {
+		t.Errorf("status %q", st)
+	}
+	if !strings.Contains(st, other+": on its disk") {
+		t.Errorf("the other game is affected: %q", st)
+	}
 }
 
 func TestDownloadDiskOff(t *testing.T) {
