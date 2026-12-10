@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"modavd/internal/errs"
+	"modavd/internal/instsettings"
 )
 
 func TestQemuUnsupportedReachesOperations(t *testing.T) {
@@ -52,7 +53,7 @@ func TestQemuUnsupportedReachesOperations(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			_, err = m.afterBoot(ctx, in, setupLaunched, in.Orientation(), time.Time{}, "", nil)
+			_, err = m.afterBoot(ctx, in, instsettings.Defaults(), setupLaunched, in.Orientation(), time.Time{}, "", nil)
 			return err
 		},
 	} {

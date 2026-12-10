@@ -3,11 +3,11 @@ package emu
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
 	"modavd/internal/guest"
+	"modavd/internal/instsettings"
 	"modavd/internal/root"
 )
 
@@ -20,9 +20,8 @@ import (
 // On by default: nobody finds a switch for this, and a download ten times slower is what people notice.
 // Windows only so far: that is where it was measured (API 34 guest, GKI 6.1).
 
-// envDownloadDisk set to "off" removes the disks at the next boot (the downloads in flight go back into the plain
-// folders) and starts no watcher.
-const envDownloadDisk = "MODAVD_DL_DISK"
+// MODAVD_DL_DISK=off, or download_disk = false in the instance's modavd.toml (instsettings), removes the disks at the
+// next boot (the downloads in flight go back into the plain folders) and starts no watcher.
 
 // downloadDiskTimeout covers the script's wait for the shared storage (20 s), making an image (about a second) and
 // the journal replay of one that was in use at a hard kill.
@@ -30,8 +29,9 @@ const downloadDiskTimeout = 90 * time.Second
 
 // setupDownloadDisk starts the watcher, which makes one pass before it returns: the disks are in place before the
 // boot is reported as done and a script starts the game. It has to come after the guest library fixes: their
-// framework restart remounts the shared storage and takes everything mounted on it along.
-func (m *Manager) setupDownloadDisk(ctx context.Context, i int) {
+// framework restart remounts the shared storage and takes everything mounted on it along. settings: off by
+// download_disk.
+func (m *Manager) setupDownloadDisk(ctx context.Context, i int, settings instsettings.Settings) {
 	if !root.CurrentPlatform().Windows() {
 		return
 	}
@@ -39,9 +39,9 @@ func (m *Manager) setupDownloadDisk(ctx context.Context, i int) {
 	if !ok {
 		return
 	}
-	if strings.EqualFold(strings.TrimSpace(os.Getenv(envDownloadDisk)), "off") {
+	if !settings.DownloadDisk {
 		res := m.shell(ctx, i, "su 0 sh "+remote+" off", downloadDiskTimeout)
-		m.Log.Infof("实例 %d 下载盘: 已按 %s=off 关闭%s", i, envDownloadDisk, downloadDiskNotes(res.Out))
+		m.Log.Infof("实例 %d 下载盘: 已按 %s 关闭%s", i, settings.Origin(instsettings.KeyDownloadDisk), downloadDiskNotes(res.Out))
 		return
 	}
 	started := m.shell(ctx, i, "su 0 sh "+remote+" daemon", downloadDiskTimeout).Out

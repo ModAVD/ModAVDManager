@@ -22,6 +22,7 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/errs"
 	"modavd/internal/host"
+	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
 	"modavd/internal/root"
@@ -510,7 +511,7 @@ func TestPortBaseRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(`{"portBase": 21000, "adbServerPort": 20050, "scriptAdbServerPort": 21098}`)
-	if _, err := m.prepareLaunch(ctx, inst, false); errs.CodeOf(err) != errs.InvalidArgument {
+	if _, err := m.prepareLaunch(ctx, inst, instsettings.Defaults(), false); errs.CodeOf(err) != errs.InvalidArgument {
 		t.Errorf("prepareLaunch = %v", err)
 	}
 	// nor does anything else that would start or use an adb server: the production one, here
@@ -584,7 +585,7 @@ func TestLaunchPlanPorts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := m.launchPlanFor(context.Background(), inst, 3072, false)
+	plan, err := m.launchPlanFor(context.Background(), inst, instsettings.Defaults(), 3072, false)
 	if errs.CodeOf(err) == errs.Busy {
 		t.Skipf("ports of instance 6 in use on this machine: %v", err)
 	}
@@ -629,7 +630,7 @@ func TestLaunchPlanFPS(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := m.launchPlanFor(context.Background(), inst, 3072, false); errs.CodeOf(err) == errs.Busy {
+		if _, err := m.launchPlanFor(context.Background(), inst, instsettings.Defaults(), 3072, false); errs.CodeOf(err) == errs.Busy {
 			t.Skipf("ports of instance 6 in use on this machine: %v", err)
 		} else if err != nil {
 			t.Fatal(err)
@@ -682,7 +683,7 @@ func TestLaunchPlanSound(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		plan, err := m.launchPlanFor(context.Background(), inst, 3072, window)
+		plan, err := m.launchPlanFor(context.Background(), inst, instsettings.Defaults(), 3072, window)
 		if errs.CodeOf(err) == errs.Busy {
 			t.Skipf("ports of instance 6 in use on this machine: %v", err)
 		}

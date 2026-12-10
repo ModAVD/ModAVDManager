@@ -4,7 +4,7 @@
 
 <!-- README.md and README.en.md match section by section: if you change one, change the other in the same PR. -->
 
-The management program for [ModAVD](https://github.com/ModAVD/ModAVD): the graphical manager `ModAVD.exe`, and the CLI and MCP server `modavd.exe`. Written in Go, standard library only. It currently supports Windows x64 only; the platform-specific parts are already split into a platform layer. For the plans for other platforms, see [ModAVD#27](https://github.com/ModAVD/ModAVD/issues/27).
+The management program for [ModAVD](https://github.com/ModAVD/ModAVD): the graphical manager `ModAVD.exe`, and the CLI and MCP server `modavd.exe`. Written in Go; besides the standard library it uses only the TOML parser go-toml (for the instance settings file). It currently supports Windows x64 only; the platform-specific parts are already split into a platform layer. For the plans for other platforms, see [ModAVD#27](https://github.com/ModAVD/ModAVD/issues/27).
 
 > **Version note (`main` and Releases)**: This document describes the implementation on the repository's `main`, which may have changes that are not released yet. Published versions are on the [Releases](https://github.com/ModAVD/ModAVDManager/releases) page; if you use a published package, go by the notes of the matching Release and the version inside the package.
 
@@ -221,8 +221,8 @@ On Apple Silicon macOS, downloads and imports use Android 15 Google Play `arm64-
 - Many small disk writes (downloads, for example) are made faster on Windows by two extra QEMU arguments at boot. What "written" means stays the same: a request completes once the data is in the host file.
   - `-global virtio-blk-pci.ioeventfd=off`: the vCPU thread handles disk requests itself, with fewer thread hand-offs.
   - `-acpitable`: the guest gets an idle-state table (`modavd-cst.aml` in the instance folder, generated for its CPU count). While it waits for a disk request it busy-waits briefly (200 µs at most) before halting, and halts as usual otherwise.
-  - Boot with the environment variable `MODAVD_SYNC_IO=off` to leave both arguments out.
-- Without the table (`MODAVD_SYNC_IO=off`, an instance whose CPU count cannot be read, or a table path that does not fit on QEMU's command line), the earlier method is used: while the guest does many small disk writes it runs one busy loop per vCPU (`mas-idlepoll.sh`) so the vCPUs do not halt.
+  - Boot with `sync_io = false` in the instance settings file (or the environment variable `MODAVD_SYNC_IO=off`) to leave both arguments out.
+- Without the table (`sync_io` off, an instance whose CPU count cannot be read, or a table path that does not fit on QEMU's command line), the earlier method is used: while the guest does many small disk writes it runs one busy loop per vCPU (`mas-idlepoll.sh`) so the vCPUs do not halt.
   - The number of loops never exceeds what the host has left: logical processors minus the vCPUs of every qemu (this instance's included; counted within its group when pinned).
   - So on machines with fewer than twice as many logical processors as the instance has vCPUs, even a single instance gets fewer loops: a default 6-core instance gets 2 on an 8-thread machine and none on 6 threads or fewer, and downloads are slower than with all loops (measured on a 7950X3D, 1–2 loops do about as well as none).
   - This is a deliberate trade-off: it leaves processors for qemu's own threads, Windows and other programs.
@@ -231,13 +231,32 @@ On Apple Silicon macOS, downloads and imports use Android 15 Google Play `arm64-
   - A watcher looks every 3 seconds: the disk is mounted once the game is installed, before its first start; a running game is left alone; a download that began in the plain folder finishes there first; uninstalling the game or clearing its app data removes the disk.
   - The disk is `dl.img` in a short directory per game under `/data/local/tmp/modavd-dldisk/` in the guest (`ak` for Arknights, `akb` for its Bilibili build, `ef` for Endfield), a sparse file of at most 16 GB; space of deleted packages goes back to the data disk. Downloading is faster than unpacking, so finished packages queue up on the disk: during a full resource download the data disk's peak use is about 6 GB higher than before. No disk is made when the data disk has less than 2 GB free.
   - The list holds Arknights, official `com.hypergryph.arknights` and bilibili `com.hypergryph.arknights.bilibili` (not tested on the latter; the folder is the same), and Arknights: Endfield `com.hypergryph.endfield` (same downloader, same folder and write pattern).
-  - Boot with the environment variable `MODAVD_DL_DISK=off` to move unfinished downloads back into the plain folder, delete the disk and start no watcher.
+  - Boot with `download_disk = false` in the instance settings file (or the environment variable `MODAVD_DL_DISK=off`) to move unfinished downloads back into the plain folder, delete the disk and start no watcher.
 - Arknights' resource index and manifests (official and bilibili) are watched (guest script `modavd-reswatch.sh`, Windows only, read-only), to find out why the game now and then downloads all its resources again (ModAVD/ModAVD#89).
   - A watcher looks at `*.idx`, `hot_update_list.json` and `persistent_res_list.json` in `Bundles` every 3 seconds and logs a line to the guest log only when one changed (size, modification time, md5); when the game reports a resource load error, it logs at once what those files look like in each storage view, the memory state and the kernel log. Problem reports carry the guest log.
-  - Nothing is written into the game's folders, and the log is not read while neither game is installed. Boot with the environment variable `MODAVD_RES_WATCH=off` to stop it and start none.
+  - Nothing is written into the game's folders, and the log is not read while neither game is installed. Boot with `resource_watch = false` in the instance settings file (or the environment variable `MODAVD_RES_WATCH=off`) to stop it and start none.
 - Honkai: Star Rail (official `com.miHoYo.hkrpg` and bilibili `com.miHoYo.hkrpg.bilibili`, not tested on the latter) gets its display mode set to Vulkan in advance (guest script `modavd-vkmode.sh`, Windows only). At its first start the game picks OpenGL ES on its own and closes on ModAVD about fifteen seconds later; in Vulkan mode (Normal Mode under Settings > Graphics > Display Settings in the game) it runs.
   - A watcher looks every 3 seconds: once the game is installed, before its first start, it writes `vulkancaps.bin` and `customvulkancaps.bin` in the game's `Android/data/<package>/files`. A game already stuck in OpenGL ES after such a crash is switched to Vulkan as well, at the next boot or once it has exited.
   - A display mode chosen in the game's settings (`customvulkancaps.bin` is there and not empty) is left alone; so is a running game; no folder is made for a game that is not installed.
+
+**The instance settings file `modavd.toml`** (ModAVD/ModAVD#491): one per instance folder, `<root>\avd\mas_<i>.avd\modavd.toml`, for advanced switches you edit by hand. Each switch has two comment lines above it, in Chinese and English: what it does, its default and when to change it.
+
+- A new instance gets a template with every switch commented out (at its default); an existing instance gets one at its next start if it has none, and one that is there is never replaced. Cloning an instance copies it, deleting an instance deletes it.
+- It is read once per start: a change takes effect at the next start. Deleting it means all defaults.
+- Order: the environment variable (when not empty), then this file, then the default. The environment variables still work, for A/B tests and troubleshooting.
+- A broken file never stops a start: a syntax error makes the whole file count as defaults; an unknown switch, section or value only that line. The manager's log names the line and the switch. When a switch is not at its default, the start log lists it in one line. Problem reports carry the selected instances' file.
+- The switches so far (the defaults are what ModAVD did before):
+
+| Switch | Default | Environment variable | What it does |
+| --- | --- | --- | --- |
+| `[emulator] whpx_kernel_irqchip` | `"auto"` | `ANDROID_EMU_WHPX_KERNEL_IRQCHIP` | Whether the local APIC goes to the Windows hypervisor: `auto` leaves it to the emulator (yes on Windows 11, no on Windows 10), `on` sets `2`, `off` sets `0` (ModAVD/ModAVD#487) |
+| `[emulator] sync_io` | `true` | `MODAVD_SYNC_IO=off` | Whether a start gets the two disk I/O arguments above |
+| `[host] qos_boost` | `true` | `MODAVD_QOS_BOOST=off` | Keeps Windows from slowing qemu down (EcoQoS) |
+| `[guest] download_disk` | `true` | `MODAVD_DL_DISK=off` | The download disk above |
+| `[guest] resource_watch` | `true` | `MODAVD_RES_WATCH=off` | The resource file watch above |
+
+- All of them only take effect on Windows. `mas-avd.json` is unchanged: what the manager maintains itself and the settings the manager's pages and `modavd set` change stay there.
+
 Two display presets are available: 1080p is 1920×1080 / DPI 280; 720p is 1280×720 / DPI 240. New instances default to 1080p. 720p uses fewer resources. The manager forms, CLI `--resolution 1080|720` and MCP `resolution` share these presets. Existing landscape or portrait 1920×1080 instances stay at 1080p; other configurations, including missing dimensions, stay at 720p. Changing the preset updates width, height and the default DPI together, preserves orientation, and takes effect at the next cold boot. No runtime `wm size` or `wm density` is used. Update the resolution in your automation tool as well.
 
 Changing the resolution in the manager's Display row resets DPI to the default for that resolution. You can then choose 160, 240, 280, 320, 400, or 480. CLI `--dpi` and MCP `dpi` accept the same values and keep the existing DPI setting when you change only the resolution. Use `--dpi auto` to follow the resolution again. The orientation is landscape by default. When you switch to portrait (`--orientation portrait`), the canvas stays wide, config.ini's `hw.initialOrientation` is set to portrait, and Android turns to portrait after boot. Both DPI and orientation take effect at the next boot.
@@ -417,7 +436,7 @@ pwsh -NoProfile -File build.ps1 -Out <dir> -Go <go.exe of go1.26.5>
 - Which go: `-Go`; if not given, the environment variable `MODAVD_GO`; otherwise the go on PATH. If the version differs from the `toolchain` in `go.mod`, it reports an error and never quietly builds with another version.
 - It uses `-trimpath -buildvcs=false` and does not use `-X` to write the version number: the same source gives byte-identical results on any machine and in any directory.
 - It does not pass `-s -w`, so the exes keep their symbol table; both carry version information (product name, description, version) from the committed `rsrc_windows_amd64.syso` files (one in the root for `modavd.exe`, one in `cmd/modavd-gui/` for `ModAVD.exe`). Unsigned, stripped Go programs are what the machine-learning rules of antivirus programs flag most. After changing the version in `internal/buildinfo`, the icon or the manifest, run `go generate ./cmd/modavd-gui` and commit both .syso files; a unit test fails until then.
-- It uses the standard library only, with no third-party dependencies, and builds offline too (`GOPROXY=off`).
+- Its only third-party dependency is go-toml (`github.com/pelletier/go-toml/v2`, MIT), pinned by version and hash in `go.mod` and `go.sum`. `build.ps1` runs `go mod download` first (no network when the module cache has it), then builds with `GOPROXY=off`.
 - `.gitattributes` makes all text files in the repository LF (binary files such as icons excepted): `go:embed` embeds the bytes in the working tree, and an exe built from CRLF files would differ.
 
 ## Testing
@@ -475,7 +494,7 @@ The 4 KiB guest helper in `internal/guest/regional/Regional.java` includes its c
   - The program icons (`cmd/modavd-gui/modavd.ico`, `cmd/modavd-gui/rsrc_windows_amd64.syso`, and the images under `internal/ui/web/assets/`) are ModAVD's own icon and are outside this repository's license;
   - `internal/avd/testdata/instances_ref.py` is copied from AUTO-MAS (AGPL-3.0-or-later), is used only for tests, runs in a separate process, and is not compiled into the program;
   - The puzzle-piece icon of the Components entry in the top bar (`internal/ui/web/js/dom.js`) is Puzzle Piece 20 Regular from Microsoft's Fluent UI System Icons (MIT). The full license is distributed in NOTICE.
-- The built exes contain the Go standard library and runtime (BSD-3-Clause).
+- The built exes contain the Go standard library and runtime (BSD-3-Clause) and go-toml (MIT); see `NOTICE`.
 
 ### KernelSU (experimental)
 

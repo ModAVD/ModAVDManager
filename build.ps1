@@ -41,6 +41,15 @@ try {
     if ($have -ne $want) { throw "Go version $have does not match go.mod toolchain $want ($Go)" }
     Push-Location $src
     try {
+        # The one module dependency (go-toml, pinned in go.mod and go.sum) into the module cache with the caller's
+        # GOPROXY (Go's default when unset); no network when it is there already. Everything after runs with GOPROXY=off.
+        $env:GOPROXY = if ($saved['GOPROXY']) { $saved['GOPROXY'] } else { 'https://proxy.golang.org,direct' }
+        try {
+            & $Go mod download
+            if ($LASTEXITCODE) { throw "go mod download failed ($LASTEXITCODE)" }
+        } finally {
+            $env:GOPROXY = 'off'
+        }
         # A modavd-proxyd.gz from a build before the daemon went in uncompressed would be embedded too.
         Remove-Item -LiteralPath (Join-Path $src 'internal\guest\proxyd\modavd-proxyd.gz') -Force -ErrorAction SilentlyContinue
         if ($Test) {

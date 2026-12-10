@@ -28,6 +28,7 @@ import (
 	"modavd/internal/components"
 	"modavd/internal/diagnostics"
 	"modavd/internal/errs"
+	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/root"
 )
@@ -755,6 +756,11 @@ func (c *collector) instanceFilesOf(avdDir string, ini fs.FileInfo, name string)
 	}
 	if line := clocksourceLine(avdDir, name); line != "" {
 		c.L("  " + line)
+	}
+	// the instance's settings file (ModAVD/ModAVD#491): switches a person edits by hand, no personal data. Not in
+	// avdFiles, which also decide whether the instance is broken
+	if isFile(filepath.Join(dir, instsettings.FileName)) {
+		present = append(present, instsettings.FileName)
 	}
 	for _, fn := range present {
 		if _, err := copyShared(filepath.Join(dir, fn), filepath.Join(outDir, fn), 0); err != nil {

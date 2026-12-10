@@ -16,6 +16,7 @@ import (
 
 	"modavd/internal/avd"
 	"modavd/internal/errs"
+	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/root"
 	"modavd/internal/win"
@@ -108,7 +109,7 @@ func TestBusyPortDetails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = m.launchPlanFor(context.Background(), in, 6144, false)
+	_, err = m.launchPlanFor(context.Background(), in, instsettings.Defaults(), 6144, false)
 	wantErrorDetails(t, err, map[string]string{errs.Reason: "port_in_use"})
 }
 
