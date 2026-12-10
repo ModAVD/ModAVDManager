@@ -47,6 +47,9 @@ case "$tool" in
         ;;
     e2fsck)
         [ "$#" -eq 3 ] && [ "$1" = -f ] && [ "$2" = -n ] && [ -f "$3" ] || exit 70
+        if [ "${PURGE_IMAGE_CHANGED:-0}" -eq 1 ]; then
+            touch -m -t 200001010000 "$3"
+        fi
         exit "${PURGE_FSCK_EXIT:-0}"
         ;;
     losetup)
@@ -97,6 +100,7 @@ func TestKernelSUGuestPurgeScript(t *testing.T) {
 	const (
 		checked  = "tune2fs e2fsck losetup mount umount losetup"
 		readOnly = "tune2fs e2fsck losetup"
+		fallback = readOnly + " losetup mount umount losetup"
 		active   = "modules/meta-overlayfs"
 		pending  = "modules_update/meta-overlayfs"
 	)
@@ -114,9 +118,12 @@ func TestKernelSUGuestPurgeScript(t *testing.T) {
 		{name: "empty bundle", trace: checked},
 		{name: "pending bundle", staged: true, trace: checked},
 		{name: "default image is empty without mounting", rawImage: "empty", trace: readOnly},
-		{name: "default image with a changed root record", rawImage: "changed root", keep: true, trace: readOnly},
-		{name: "default image with a recovery file", rawImage: "recovered file", keep: true, trace: readOnly},
+		{name: "alternate directory records verified by mount", rawImage: "changed root", trace: fallback},
+		{name: "default image with a changed root record", rawImage: "changed root", imageFiles: []string{"unexpected"}, keep: true, trace: fallback},
+		{name: "default image with a recovery file", rawImage: "recovered file", imageFiles: []string{"lost+found/recovered"}, keep: true, trace: fallback},
+		{name: "alternate directory records with a failed mount", rawImage: "changed root", env: []string{"PURGE_MOUNT_EXIT=1"}, keep: true, trace: readOnly + " losetup mount losetup"},
 		{name: "default image attached to a loop", rawImage: "empty", env: []string{"PURGE_IMAGE_ATTACHED=1"}, keep: true, trace: readOnly},
+		{name: "image changed during verification", rawImage: "changed root", env: []string{"PURGE_IMAGE_CHANGED=1"}, keep: true, trace: readOnly},
 		{name: "other installed module", guestFiles: map[string]string{"modules/user-module/file": "keep"}, keep: true},
 		{name: "other pending module", guestFiles: map[string]string{"modules_update/user-module/file": "keep"}, keep: true},
 		{name: "unknown module file", guestFiles: map[string]string{active + "/.unknown": "keep"}, keep: true, trace: checked},

@@ -1018,9 +1018,14 @@ empty_image() (
         [ "$(ext4_number "First inode")" = 11 ] && [ "$(ext4_number "Inode count")" = 131072 ] &&
         [ "$(ext4_number "Block count")" = 524288 ] && [ "$(stat -c "%s" "$1")" = 2147483648 ]; then
         attached=$(losetup -j "$1") && [ -z "$attached" ] || exit 1
-        empty_bundled_ext4 "$1" || exit 1
-        regular_file "$1" && [ "$(stat -c "%d:%i:%s:%y:%z" "$1")" = "$identity" ]
-        exit $?
+        verified_empty=
+        empty_bundled_ext4 "$1" && verified_empty=1
+        regular_file "$1" && [ "$(stat -c "%d:%i:%s:%y:%z" "$1")" = "$identity" ] || exit 1
+        if [ -n "$verified_empty" ]; then
+            exit 0
+        fi
+        # The byte check recognizes one layout. Try the regular read-only mount
+        # when the image stayed unchanged but its layout did not match.
     fi
     probe=$(mktemp -d "$adb/.modavd-meta.XXXXXX") || exit 1
     loop=
