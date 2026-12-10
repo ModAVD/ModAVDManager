@@ -4,6 +4,8 @@ package emu
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -32,7 +34,15 @@ case "$tool" in
     tune2fs)
         [ "$#" -eq 2 ] && [ "$1" = -l ] && [ -f "$2" ] || exit 70
         printf 'Filesystem state:       %s\n' "${PURGE_FS_STATE:-clean}"
-        printf 'Filesystem features:    %s ext_attr\n' "${PURGE_FS_FEATURE:-extent}"
+        if [ "${PURGE_BUNDLED:-0}" -eq 1 ]; then
+            printf '%s\n' \
+                'Filesystem features:    ext_attr dir_index filetype extent sparse_super large_file huge_file uninit_bg dir_nlink extra_isize' \
+                'First block:            0' 'Block size:             4096' 'Blocks per group:       32768' \
+                'Inode size:             256' 'First inode:            11' 'Inode count:            131072' \
+                'Block count:            524288' 'Free inodes:            131061'
+        else
+            printf 'Filesystem features:    %s ext_attr\n' "${PURGE_FS_FEATURE:-extent}"
+        fi
         exit "${PURGE_TUNE_EXIT:-0}"
         ;;
     e2fsck)
@@ -41,6 +51,12 @@ case "$tool" in
         ;;
     losetup)
         case "$1" in
+            -j)
+                [ "$#" -eq 2 ] && [ -f "$2" ] || exit 70
+                if [ "${PURGE_IMAGE_ATTACHED:-0}" -eq 1 ]; then
+                    printf '%s\n' "$loop"
+                fi
+                ;;
             -f)
                 [ "$#" -eq 4 ] && [ "$2" = -r ] && [ "$3" = -s ] && [ -f "$4" ] && [ ! -e "$attachment" ] || exit 70
                 [ "${PURGE_ATTACH_EXIT:-0}" -eq 0 ] || exit "$PURGE_ATTACH_EXIT"
@@ -79,9 +95,10 @@ esac
 
 func TestKernelSUGuestPurgeScript(t *testing.T) {
 	const (
-		checked = "tune2fs e2fsck losetup mount umount losetup"
-		active  = "modules/meta-overlayfs"
-		pending = "modules_update/meta-overlayfs"
+		checked  = "tune2fs e2fsck losetup mount umount losetup"
+		readOnly = "tune2fs e2fsck losetup"
+		active   = "modules/meta-overlayfs"
+		pending  = "modules_update/meta-overlayfs"
 	)
 	for _, tc := range []struct {
 		name       string
@@ -90,11 +107,16 @@ func TestKernelSUGuestPurgeScript(t *testing.T) {
 		env        []string
 		mountinfo  string
 		staged     bool
+		rawImage   string
 		keep       bool
 		trace      string
 	}{
 		{name: "empty bundle", trace: checked},
 		{name: "pending bundle", staged: true, trace: checked},
+		{name: "default image is empty without mounting", rawImage: "empty", trace: readOnly},
+		{name: "default image with a changed root record", rawImage: "changed root", keep: true, trace: readOnly},
+		{name: "default image with a recovery file", rawImage: "recovered file", keep: true, trace: readOnly},
+		{name: "default image attached to a loop", rawImage: "empty", env: []string{"PURGE_IMAGE_ATTACHED=1"}, keep: true, trace: readOnly},
 		{name: "other installed module", guestFiles: map[string]string{"modules/user-module/file": "keep"}, keep: true},
 		{name: "other pending module", guestFiles: map[string]string{"modules_update/user-module/file": "keep"}, keep: true},
 		{name: "unknown module file", guestFiles: map[string]string{active + "/.unknown": "keep"}, keep: true, trace: checked},
@@ -138,7 +160,12 @@ func TestKernelSUGuestPurgeScript(t *testing.T) {
 			const mountScript = "#!/bin/sh\nexit 0\n"
 			writePurgeFixture(t, filepath.Join(adb, module, "module.prop"), properties)
 			writePurgeFixture(t, filepath.Join(adb, module, "metamount.sh"), mountScript)
-			writePurgeFixture(t, filepath.Join(adb, module, "modules.img"), "test image")
+			moduleImage := filepath.Join(adb, module, "modules.img")
+			if tc.rawImage == "" {
+				writePurgeFixture(t, moduleImage, "test image")
+			} else {
+				writePurgeExt4Fixture(t, moduleImage, tc.rawImage)
+			}
 			if err := os.Symlink(filepath.Join(adb, active), filepath.Join(adb, "metamodule")); err != nil {
 				t.Fatal(err)
 			}
@@ -163,6 +190,7 @@ func TestKernelSUGuestPurgeScript(t *testing.T) {
 			}{
 				{`(?m)^adb=/data/adb$`, "adb=" + strings.ReplaceAll(importQuote(adb), "$", "$$")},
 				{`/proc/self/mountinfo`, strings.ReplaceAll(importQuote(mountinfo), "$", "$$")},
+				{`2147483648`, "40960"},
 				{`(same_file "\$1/module\.prop" )[0-9a-f]{64}`,
 					fmt.Sprintf("${1}%x", sha256.Sum256([]byte(properties)))},
 				{`(metamount\.sh\) digest=)[0-9a-f]{64}`,
@@ -181,6 +209,9 @@ func TestKernelSUGuestPurgeScript(t *testing.T) {
 				"LC_ALL=C", "PURGE_ADB="+adb, "PURGE_TRACE="+trace, "PURGE_IMAGE="+image,
 				"PURGE_TUNE_EXIT=0", "PURGE_FS_STATE=clean", "PURGE_FS_FEATURE=extent",
 				"PURGE_FSCK_EXIT=0", "PURGE_ATTACH_EXIT=0", "PURGE_MOUNT_EXIT=0", "PURGE_UMOUNT_FAIL_ONCE=0", "PURGE_DETACH_FAIL_ONCE=0")
+			if tc.rawImage != "" {
+				cmd.Env = append(cmd.Env, "PURGE_BUNDLED=1")
+			}
 			cmd.Env = append(cmd.Env, tc.env...)
 			output, err := cmd.CombinedOutput()
 			if err != nil {
@@ -208,6 +239,51 @@ func TestKernelSUGuestPurgeScript(t *testing.T) {
 				t.Errorf("expected the probe loop device to be gone, stat: %v", err)
 			}
 		})
+	}
+}
+
+// Use real directory bytes and od with an abbreviated image. The disk tools
+// supply the checked superblock geometry, and the script uses the fixture size.
+func writePurgeExt4Fixture(t *testing.T, path, layout string) {
+	t.Helper()
+	const blockSize = 4096
+	const tableBlock = 2
+	const rootBlock = 4
+	const foundBlock = 6
+	image := make([]byte, 10*blockSize)
+	binary.LittleEndian.PutUint32(image[blockSize+8:], tableBlock)
+	for _, dir := range []struct{ inode, block, blocks int }{
+		{2, rootBlock, 1},
+		{11, foundBlock, 4},
+	} {
+		inode := image[tableBlock*blockSize+(dir.inode-1)*256:]
+		binary.LittleEndian.PutUint32(inode[0:], 0x4000)
+		binary.LittleEndian.PutUint32(inode[4:], uint32(dir.blocks*blockSize))
+		binary.LittleEndian.PutUint32(inode[32:], 0x80000)
+		binary.LittleEndian.PutUint32(inode[40:], 0x0001f30a)
+		binary.LittleEndian.PutUint32(inode[44:], 4)
+		binary.LittleEndian.PutUint32(inode[56:], uint32(dir.blocks))
+		binary.LittleEndian.PutUint32(inode[60:], uint32(dir.block))
+	}
+	for offset, data := range map[int]string{
+		rootBlock * blockSize:  "020000000c0001022e000000020000000c0002022e2e00000b000000e80f0a026c6f73742b666f756e64",
+		foundBlock * blockSize: "0b0000000c0001022e00000002000000f40f02022e2e",
+		7 * blockSize:          "0000000000100000",
+		8 * blockSize:          "0000000000100000",
+		9 * blockSize:          "0000000000100000",
+	} {
+		if _, err := hex.Decode(image[offset:], []byte(data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	switch layout {
+	case "changed root":
+		image[rootBlock*blockSize+32] = 'x'
+	case "recovered file":
+		image[7*blockSize] = 12
+	}
+	if err := os.WriteFile(path, image, 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 
