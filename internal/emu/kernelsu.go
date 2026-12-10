@@ -945,8 +945,64 @@ empty_dir() {
         children=$(find "$1" -mindepth 1 -maxdepth 1 -print) && [ -z "$children" ]
 }
 
+ext4_number() {
+    printf "%s\n" "$superblock" | sed -n "s/^$1:[[:space:]]*\([0-9][0-9]*\)[[:space:]]*$/\1/p"
+}
+
+ext4_hex() {
+    bytes=$(od -An -v -tx1 -j "$2" -N "$3" "$1") || return 1
+    printf "%s" "$bytes" | tr -d "[:space:]"
+}
+
+# Accept only directory inodes with the expected size and one inline extent.
+ext4_dir_block() (
+    blocks=$3
+    words=$(od -An -v -tu4 -j "$2" -N 112 "$1") || exit 1
+    set -- $words
+    [ "$#" -eq 28 ] || exit 1
+    # Little-endian inode words through i_size_high. The i_block extent
+    # header has magic 0xf30a, one entry, capacity four and depth zero.
+    [ "$(($1 & 61440))" -eq 16384 ] && [ "$2" -eq "$((blocks * 4096))" ] &&
+        [ "$9" -eq 524288 ] && [ "${28}" -eq 0 ] &&
+        [ "${11}" -eq 127754 ] && [ "${12}" -eq 4 ] &&
+        [ "${14}" -eq 0 ] && [ "${15}" -eq "$blocks" ] &&
+        [ "${16}" -gt 0 ] && [ "$((${16} + blocks))" -le 524288 ] || exit 1
+    printf "%s\n" "${16}"
+)
+
+# The stock kernel cannot use the original KernelSU label for loop I/O.
+# Read only the known 2 GiB layout created by Android 14 meta-overlayfs.
+empty_bundled_ext4() (
+    image=$1
+    [ "$(ext4_number "Free inodes")" = 131061 ] || exit 1
+    # Inode table pointer in group descriptor zero (block 1, byte 8).
+    table=$(od -An -v -tu4 -j 4104 -N 4 "$image") || exit 1
+    set -- $table
+    [ "$#" -eq 1 ] && [ "$1" -gt 0 ] && [ "$1" -lt 32768 ] || exit 1
+    table=$(($1 * 4096))
+    # Inodes 2 (root) and 11 (lost+found), with 256 bytes per inode.
+    root_block=$(ext4_dir_block "$image" "$((table + 256))" 1) || exit 1
+    found_block=$(ext4_dir_block "$image" "$((table + 2560))" 4) || exit 1
+
+    # The root block contains only ".", "..", and inode 11 named "lost+found".
+    # The final record spans the rest of the block.
+    dot=020000000c0001022e000000
+    dotdot=020000000c0002022e2e0000
+    found=0b000000e80f0a026c6f73742b666f756e64
+    [ "$(ext4_hex "$image" "$((root_block * 4096))" 42)" = "$dot$dotdot$found" ] || exit 1
+
+    # In lost+found, ".." spans the rest of the first block. Each other
+    # block is a single free record (inode zero, record length 4096).
+    found_dots=0b0000000c0001022e00000002000000f40f02022e2e
+    [ "$(ext4_hex "$image" "$((found_block * 4096))" 22)" = "$found_dots" ] || exit 1
+    for offset in 1 2 3; do
+        [ "$(ext4_hex "$image" "$(((found_block + offset) * 4096))" 8)" = 0000000000100000 ] || exit 1
+    done
+)
+
 empty_image() (
     regular_file "$1" || exit 1
+    identity=$(stat -c "%d:%i:%s:%y:%z" "$1") || exit 1
     # A read-only mount can expose an incomplete directory tree if recovery is pending.
     superblock=$(LC_ALL=C tune2fs -l "$1") || exit 1
     printf "%s\n" "$superblock" | grep -Eq "^Filesystem state:[[:space:]]+clean$" || exit 1
@@ -955,6 +1011,22 @@ empty_image() (
         *" needs_recovery "*) exit 1 ;;
     esac
     LC_ALL=C e2fsck -f -n "$1" >/dev/null 2>&1 || exit 1
+    bundled_features="ext_attr dir_index filetype extent sparse_super large_file huge_file uninit_bg dir_nlink extra_isize"
+    if printf "%s\n" "$features" | grep -Eq "^Filesystem features:[[:space:]]+$bundled_features[[:space:]]*$" &&
+        [ "$(ext4_number "First block")" = 0 ] && [ "$(ext4_number "Block size")" = 4096 ] &&
+        [ "$(ext4_number "Blocks per group")" = 32768 ] && [ "$(ext4_number "Inode size")" = 256 ] &&
+        [ "$(ext4_number "First inode")" = 11 ] && [ "$(ext4_number "Inode count")" = 131072 ] &&
+        [ "$(ext4_number "Block count")" = 524288 ] && [ "$(stat -c "%s" "$1")" = 2147483648 ]; then
+        attached=$(losetup -j "$1") && [ -z "$attached" ] || exit 1
+        verified_empty=
+        empty_bundled_ext4 "$1" && verified_empty=1
+        regular_file "$1" && [ "$(stat -c "%d:%i:%s:%y:%z" "$1")" = "$identity" ] || exit 1
+        if [ -n "$verified_empty" ]; then
+            exit 0
+        fi
+        # The byte check recognizes one layout. Try the regular read-only mount
+        # when the image stayed unchanged but its layout did not match.
+    fi
     probe=$(mktemp -d "$adb/.modavd-meta.XXXXXX") || exit 1
     loop=
     mounted=
