@@ -282,6 +282,7 @@ function rowDecision(row) {
       : t('点击位置必须在源画面内');
     case 'keyboard_layout_required': return t('需确认美式 QWERTY 键盘布局');
     case 'unverified_behavior': return t('该操作的行为尚未验证');
+    case 'incompatible_retrigger': return t('运行时重按行为不兼容');
     default: return row.kind === 'ClassKeyboardDisc' ? t('此雷电方向盘模式不受支持') : t('操作类型不受支持');
   }
 }

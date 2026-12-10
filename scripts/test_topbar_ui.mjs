@@ -1240,6 +1240,8 @@ test('offline keymap creates, duplicates, renames, and deletes profiles only on 
 test('vendor keymap previews an LD reference and confirms partial import', async () => {
   const requests = [];
   const r = { dialogs: [], errors: [], toasts: [] };
+  const en = JSON.parse(await readFile(new URL('../internal/i18n/locales/en/web.json', import.meta.url), 'utf8'));
+  let language = 'zh';
   let imported;
   let mumuCandidate;
   const { mod } = await load('keymap-vendor.js', {
@@ -1264,7 +1266,7 @@ test('vendor keymap previews an LD reference and confirms partial import', async
               features: ['key_reference', 'key_release', 'multi_touch', 'unknown_feature'],
               references: [{ key: 'BracketLeft', row: 3 }, { key: 'Digit0' }] },
             { row: 5, kind: 'ClassKeyboardPoint', key: 'KeyD', supported: permitted, features: ['fixed_point'] },
-            { row: 6, kind: 'ClassKeyboardMacros', key: 'KeyR', supported: permitted, features: ['tap_sequence'] },
+            { row: 6, kind: 'ClassKeyboardMacros', key: 'KeyR', supported: false, reason: 'incompatible_retrigger', features: ['tap_sequence'] },
             { row: 7, kind: 'UnknownVendorAction', key: 'MouseBack', supported: false },
           ] };
       }
@@ -1275,7 +1277,8 @@ test('vendor keymap previews an LD reference and confirms partial import', async
       if (tag === 'select') el.value = el.firstChild?.getAttribute('value') ?? '';
       return el;
     } },
-    'i18n.js': { t: (text, vars) => text.replace(/\{(\w+)\}/g, (token, name) => vars?.[name] ?? token), enumComma: () => '、' },
+    'i18n.js': { t: (text, vars) => (language === 'en' ? en[text] ?? text : text)
+      .replace(/\{(\w+)\}/g, (token, name) => vars?.[name] ?? token), enumComma: () => '、' },
     'ui.js': dialogs(r),
   }, { Blob });
   mod.openVendorKeymapImport('/api/instances/1/keymap', 11, doc => { imported = doc; });
@@ -1332,6 +1335,8 @@ test('vendor keymap previews an LD reference and confirms partial import', async
     assert.ok(cells().includes(label), label);
   }
   assert.ok(cells().includes('宏松键步骤、多指触控引用 [（第 3 项）、0'));
+  assert.ok(cells().includes('运行时重按行为不兼容'));
+  assert.ok(cells().includes('操作类型不受支持'));
   assert.ok(controls.some(el => el.textContent.includes('需确认美式 QWERTY 键盘布局')));
   assert.ok(controls.some(el => el.textContent.includes('摇杆中心或半径无效')));
   assert.equal(requests.length, 1);
@@ -1360,6 +1365,10 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   assert.equal(bytes, requests[2][1]);
   assert.equal(await bytes.text(), 'fixture');
   assert.equal(imported.revision, 12);
+
+  language = 'en';
+  await preview.dispatch('click');
+  assert.ok(cells().includes('Repeated presses during playback are incompatible'));
 });
 
 test('local vendor keymap stays scoped to the selected install and reviewed source', async () => {

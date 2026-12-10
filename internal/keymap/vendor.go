@@ -25,13 +25,14 @@ const (
 type VendorReason string
 
 const (
-	VendorUnsupportedAction  VendorReason = "unsupported_action"
-	VendorUnsupportedTrigger VendorReason = "unsupported_trigger"
-	VendorUnsupportedOptions VendorReason = "unsupported_options"
-	VendorTriggerConflict    VendorReason = "trigger_conflict"
-	VendorUnverifiedBehavior VendorReason = "unverified_behavior"
-	VendorLayoutRequired     VendorReason = "keyboard_layout_required"
-	VendorInvalidGeometry    VendorReason = "invalid_geometry"
+	VendorUnsupportedAction     VendorReason = "unsupported_action"
+	VendorUnsupportedTrigger    VendorReason = "unsupported_trigger"
+	VendorUnsupportedOptions    VendorReason = "unsupported_options"
+	VendorTriggerConflict       VendorReason = "trigger_conflict"
+	VendorUnverifiedBehavior    VendorReason = "unverified_behavior"
+	VendorIncompatibleRetrigger VendorReason = "incompatible_retrigger"
+	VendorLayoutRequired        VendorReason = "keyboard_layout_required"
+	VendorInvalidGeometry       VendorReason = "invalid_geometry"
 )
 
 type VendorKeyboardLayout string
@@ -217,8 +218,11 @@ func buildVendorPreview(source VendorSource, family VendorFamily, input vendorPr
 		}
 		if !row.Supported {
 			storedReason := row.Reason
-			if storedReason == VendorInvalidGeometry {
+			switch storedReason {
+			case VendorInvalidGeometry:
 				storedReason = VendorUnsupportedOptions
+			case VendorIncompatibleRetrigger:
+				storedReason = VendorUnsupportedAction
 			}
 			origin.Omitted = append(origin.Omitted, VendorOmission{Row: row.Row, Reason: storedReason})
 		}

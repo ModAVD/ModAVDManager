@@ -74,7 +74,11 @@ The CLI preview reports `sourceVersion` as `unknown` because the file format alo
 
 The LDPlayer preview can label fixed points, tap sequences, key references, key release actions, multi-touch, and mouse input. When a key reference uniquely matches a trigger in the source profile, the preview shows the target row number. The preview omits the source macro text.
 
-The two-tap macros with waits of 12, 30, or 163 milliseconds in the tested LDPlayer profile remain preview-only. When the same key was pressed again during playback, a second run followed the first, for four taps in all. ModAVD's `sequence` ignores another press of the same binding during playback.
+The two-tap macros with waits of 12, 30, or 163 milliseconds in the tested LDPlayer profile remain preview-only. In rapid bursts of 3 to 6 presses, LDPlayer kept every trigger and produced 6 to 12 taps. ModAVD's `sequence` ignores another press of the same binding during playback. The preview reports the incompatible behavior.
+
+In the LDPlayer probe, the left and right bracket keys produced 3 and 4 touches when pressed separately. When both keys were held, the later press moved the first three shared touches. Releasing the left bracket first lifted the first three touches. Releasing the right bracket first lifted all four. Both rows remain preview-only.
+
+In the test profile, A and S reference the bracket controls. Releasing either key lifts the touches and then produces another tap. Tests at two host cursor positions showed that the first tap from Q or E follows the cursor. Q then makes 3 touches and E makes 4. After those touches lift, both keys tap the same fixed point. These controls remain preview-only.
 
 The default directional wheel saved by the LDPlayer 14.0.39.0 editor converts to `ldPlayerJoystick`. The source control must be `ClassKeyboardDisc` type 0 with default keyboard settings and four distinct ordinary keys. Conversion calculates the radius in pixels using the source width, then normalizes it to the shorter edge. The full circle must fit within the display. The preview reports out-of-bounds controls, other modes, and unknown settings. Convertible controls with shared keys are omitted as conflicts. The check includes the second key of a chord.
 
