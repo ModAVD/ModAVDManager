@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
 
-async function loadWindowUI() {
+async function loadWindowUI({ webview = true } = {}) {
   const messages = [];
   const listeners = {};
   const makeElement = (id) => ({
@@ -23,13 +23,14 @@ async function loadWindowUI() {
     getElementById(id) { return elements[id]; },
     addEventListener(type, fn) { listeners[`document:${type}`] = fn; },
   };
+  const windowObject = {
+    devicePixelRatio: 1.5,
+    matchMedia: () => ({ matches: false }),
+    ResizeObserver: class { observe() {} },
+  };
+  if (webview) windowObject.chrome = { webview: { postMessage: (message) => messages.push(message) } };
   const context = {
-    window: {
-      chrome: { webview: { postMessage: (message) => messages.push(message) } },
-      devicePixelRatio: 1.5,
-      matchMedia: () => ({ matches: false }),
-      ResizeObserver: class { observe() {} },
-    },
+    window: windowObject,
     document,
     addEventListener(type, fn) { listeners[`window:${type}`] = fn; },
     JSON, Math, console,
@@ -37,7 +38,7 @@ async function loadWindowUI() {
   };
   context.window.window = context.window;
   vm.runInNewContext(await readFile(new URL('../internal/ui/web/js/window-ui.js', import.meta.url), 'utf8'), context);
-  listeners['window:DOMContentLoaded']();
+  listeners['window:DOMContentLoaded']?.();
   return { context, elements, listeners, messages };
 }
 
@@ -46,7 +47,9 @@ test('window controls are installed only for WebView2 and report scaled regions'
   assert.equal(messages[0].startsWith('wails:non-client-region:'), true);
   const payload = JSON.parse(messages[0].slice('wails:non-client-region:'.length));
   assert.equal(payload.version, 1);
-  assert.deepEqual(payload.regions[1], { kind: 'minimize', left: 15, top: 30, right: 84, bottom: 84 });
+  // The whole top bar must not be a caption region: that would swallow the header buttons.
+  assert.deepEqual(payload.regions.map((region) => region.kind), ['minimize', 'maximize', 'close']);
+  assert.deepEqual(payload.regions[0], { kind: 'minimize', left: 15, top: 30, right: 84, bottom: 84 });
   listeners['windowMinimize:click']({ preventDefault() {}, stopPropagation() {} });
   assert.equal(messages.at(-1), 'modavd:window:minimize');
   listeners['windowMaximize:click']({ preventDefault() {}, stopPropagation() {} });
@@ -55,4 +58,10 @@ test('window controls are installed only for WebView2 and report scaled regions'
   assert.equal(messages.at(-1), 'modavd:window:close');
   listeners['window:modavd-window-maximized']?.({ detail: { maximized: true } });
   assert.equal(elements.windowMaximize.firstElementChild.textContent, '\uE923');
+});
+
+test('nothing is installed without the WebView2 bridge', async () => {
+  const { listeners, messages } = await loadWindowUI({ webview: false });
+  assert.deepEqual(messages, []);
+  assert.deepEqual(Object.keys(listeners), []);
 });

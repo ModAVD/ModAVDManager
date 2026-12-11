@@ -722,10 +722,11 @@ func (u *Updater) scanProcesses(programs bool, list func() ([]host.Process, erro
 	return out, nil
 }
 
+// isUIWindowArgs matches the Wails child behind the manager window:
+// <ModAVD.exe> __ui-window <page URL> <root key> <parent PID> <theme> (internal/ui/window.go).
+// argv[0] is the image path on Windows.
 func isUIWindowArgs(args []string, rootDir string) bool {
-	key := host.ManagerRootKey(rootDir)
-	return (len(args) >= 3 && args[1] == "__ui-window" && args[2] == key) ||
-		(len(args) >= 2 && args[0] == "__ui-window" && args[1] == key)
+	return len(args) >= 4 && args[1] == "__ui-window" && args[3] == host.ManagerRootKey(rootDir)
 }
 
 func l2abs(p string) string {

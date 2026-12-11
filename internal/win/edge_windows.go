@@ -89,6 +89,7 @@ var (
 	procIsIconic      = moduser32.NewProc("IsIconic")
 	edgeWindowMu      sync.Mutex
 	edgeWindowTargets map[uint32]Process
+	edgeWindowClasses map[string]bool
 	edgeWindowsFound  []EdgeWindow
 	edgeWindowEnumCb  = sync.OnceValue(func() uintptr { return syscall.NewCallback(enumEdgeWindows) })
 )
@@ -100,9 +101,10 @@ func enumEdgeWindows(hwnd, _ uintptr) uintptr {
 	if !ok {
 		return 1
 	}
-	// Chrome_WidgetWin_0 and titleless windows are browser helpers. Include owned top-level dialogs too: they
-	// belong to this dedicated profile and must not be left behind when the manager is hidden.
-	if windowText(procGetClassNameW, hwnd) == "Chrome_WidgetWin_1" && windowText(procGetWindowTextW, hwnd) != "" {
+	// Helper windows (Chrome_WidgetWin_0 and the like) and titleless ones are not the window to show or close.
+	// Include owned top-level dialogs too: they belong to this dedicated profile and must not be left behind
+	// when the manager is hidden.
+	if edgeWindowClasses[windowText(procGetClassNameW, hwnd)] && windowText(procGetWindowTextW, hwnd) != "" {
 		edgeWindowsFound = append(edgeWindowsFound, EdgeWindow{hwnd: hwnd, process: p})
 	}
 	return 1
@@ -143,30 +145,49 @@ func EdgeProfileWindows(profile string) ([]EdgeWindow, error) {
 			targets[p.PID] = p
 		}
 	}
-	return edgeProcessWindows(targets)
+	return edgeProcessWindows(targets, edgeWindowClass)
 }
 
-// ProcessWindows finds top-level Chromium windows owned by one process. Wails
-// uses the same WebView2 window class as Edge, but its child PID is the stable
-// identity, so no profile command line is needed.
-func ProcessWindows(pid uint32) ([]EdgeWindow, error) {
+// edgeWindowClass is Edge's top-level app window class.
+const edgeWindowClass = "Chrome_WidgetWin_1"
+
+// ProcessWindows finds the titled top-level windows of one process in the given window classes. The
+// Wails child has its own top-level class rather than Edge's, but its PID is the stable identity, so
+// no profile command line is needed.
+func ProcessWindows(pid uint32, classes ...string) ([]EdgeWindow, error) {
 	procs, err := ListProcesses()
 	if err != nil {
 		return nil, err
 	}
 	for _, p := range procs {
 		if p.PID == pid && p.Created != 0 && p.Alive() {
-			return edgeProcessWindows(map[uint32]Process{pid: p})
+			all, err := edgeProcessWindows(map[uint32]Process{pid: p}, classes...)
+			if err != nil {
+				return nil, err
+			}
+			// A Wails app also owns a hidden, disabled main-thread window of the same class;
+			// it must never be shown, hidden or closed.
+			var out []EdgeWindow
+			for _, w := range all {
+				if IsWindowEnabled(w.HWND()) {
+					out = append(out, w)
+				}
+			}
+			return out, nil
 		}
 	}
 	return nil, nil
 }
 
-func edgeProcessWindows(targets map[uint32]Process) ([]EdgeWindow, error) {
+func edgeProcessWindows(targets map[uint32]Process, classes ...string) ([]EdgeWindow, error) {
 	edgeWindowMu.Lock()
 	defer edgeWindowMu.Unlock()
 	edgeWindowTargets, edgeWindowsFound = targets, nil
-	defer func() { edgeWindowTargets, edgeWindowsFound = nil, nil }()
+	edgeWindowClasses = make(map[string]bool, len(classes))
+	for _, c := range classes {
+		edgeWindowClasses[c] = true
+	}
+	defer func() { edgeWindowTargets, edgeWindowClasses, edgeWindowsFound = nil, nil, nil }()
 	if r, err := call(procEnumWindows, edgeWindowEnumCb(), 0); r == 0 {
 		return nil, err
 	}

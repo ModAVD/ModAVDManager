@@ -12,11 +12,11 @@
       right: Math.ceil(rect.right * scale), bottom: Math.ceil(rect.bottom * scale) };
   };
 
+  // Only the three caption buttons are reported. The rest of the top bar is dragged
+  // through app-region: drag / no-drag, so its buttons keep receiving clicks.
   const updateRegions = () => {
     const scale = window.devicePixelRatio || 1;
     const regions = [];
-    const top = document.querySelector('.top');
-    if (top) regions.push(regionFor(top, 'caption', scale));
     for (const [id, kind] of [['windowMinimize', 'minimize'], ['windowMaximize', 'maximize'], ['windowClose', 'close']]) {
       const button = document.getElementById(id);
       if (button) regions.push(regionFor(button, kind, scale));

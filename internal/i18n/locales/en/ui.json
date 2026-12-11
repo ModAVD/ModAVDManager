@@ -18,7 +18,7 @@
   "Chrome 管理器窗口只支持 Apple Silicon macOS": "The Chrome manager window is only supported on Apple Silicon macOS",
   "Edge 和默认浏览器都打不开: %w": "Could not open Edge or the default browser: %w",
   "Edge 把窗口交给了已在运行的 Edge；之后按页面连接判断窗口是否关闭": "Edge handed its window to an already running Edge; from now on the window is considered closed based on the page connection",
-  "Edge 窗口未在一秒内响应显示切换": "The Edge window did not respond to the show/hide switch within one second",
+  "管理器窗口未在一秒内响应显示切换": "The manager window did not respond to the show/hide switch within one second",
   "Edge 配置 %s 记的根目录 %s 和目录名对不上，不删": "The root folder %[2]s recorded in Edge profile %[1]s does not match the folder name; not deleting it",
   "Edge 配置 %s 里没有可用的根目录记录，不知道是哪个根目录的，不删: %v": "Edge profile %s has no usable record of its root folder, so its root is unknown; not deleting it: %v",
   "Google Play 服务": "Google Play services",

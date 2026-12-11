@@ -420,7 +420,9 @@ func Run(ctx context.Context, opt Options) error {
 	if startErr == nil {
 		s.waitForExit(ctx, w)
 	}
-	if s.tray == nil && w != nil && w.Wails {
+	// Close the Wails child and wait for it even with the tray: the updater's swap scans for
+	// this root's programs as soon as this process exits.
+	if w != nil && w.Wails {
 		if err := s.closeWindow(); err != nil {
 			s.log.Warnf("退出前没能关闭 Wails 管理器窗口: %v", err)
 		}
@@ -449,14 +451,32 @@ func (s *server) openManagerWindow(pageURL string) (*Window, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.windowMu.Lock()
-	if w != nil && w.Wails {
-		s.windowPID = w.PID
-	} else {
-		s.windowPID = 0
-	}
-	s.windowMu.Unlock()
+	s.rememberWindow(w)
 	return w, nil
+}
+
+// rememberWindow records the Wails child behind the current manager window. It forgets the child
+// once it exits: a PID kept past that could be reused by an unrelated process, whose windows the
+// tray and the exit cleanup would then hide or close.
+func (s *server) rememberWindow(w *Window) {
+	var pid uint32
+	if w != nil && w.Wails {
+		pid = w.PID
+	}
+	s.windowMu.Lock()
+	s.windowPID = pid
+	s.windowMu.Unlock()
+	if pid == 0 || w.Done == nil {
+		return
+	}
+	go func() {
+		<-w.Done
+		s.windowMu.Lock()
+		if s.windowPID == pid {
+			s.windowPID = 0
+		}
+		s.windowMu.Unlock()
+	}()
 }
 
 // waitForExit returns when the manager should exit: ctx ended (jobs cancelled, waited for briefly), or the window is

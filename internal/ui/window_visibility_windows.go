@@ -18,7 +18,7 @@ func changeManagerWindows(rootDir string, toggle bool) (bool, error) {
 }
 
 func changeWailsWindows(pid uint32, toggle bool) (bool, error) {
-	return changeChromiumWindows(func() ([]win.EdgeWindow, error) { return win.ProcessWindows(pid) }, toggle)
+	return changeChromiumWindows(func() ([]win.EdgeWindow, error) { return win.ProcessWindows(pid, wailsWindowClass) }, toggle)
 }
 
 func closeManagerWindows(rootDir string) error {
@@ -36,7 +36,7 @@ func closeManagerWindows(rootDir string) error {
 }
 
 func closeWailsWindows(pid uint32) error {
-	windows, err := win.ProcessWindows(pid)
+	windows, err := win.ProcessWindows(pid, wailsWindowClass)
 	if err != nil {
 		return err
 	}
@@ -88,7 +88,7 @@ func changeChromiumWindows(find func() ([]win.EdgeWindow, error), toggle bool) (
 			break
 		}
 		if time.Now().After(deadline) {
-			failures = append(failures, fmt.Errorf("Edge 窗口未在一秒内响应显示切换"))
+			failures = append(failures, fmt.Errorf("管理器窗口未在一秒内响应显示切换"))
 			break
 		}
 		time.Sleep(10 * time.Millisecond)

@@ -433,17 +433,17 @@ html.kbd .brand-link:focus-visible { outline: 2px solid var(--accent, currentCol
 
 .window-controls { display: none; align-self: stretch; margin-right: calc(-1 * max(var(--page-pad), calc((100% - var(--page-max)) / 2 + var(--page-pad)))); }
 .wails-window .window-controls { display: flex; }
-.wails-window .top { app-region: drag; }
-.wails-window .top .tools, .wails-window .top .brand-link, .wails-window .window-controls { app-region: no-drag; }
+.wails-window .top { -webkit-app-region: drag; app-region: drag; }
+.wails-window .top .tools, .wails-window .top .brand-link, .wails-window .window-controls { -webkit-app-region: no-drag; app-region: no-drag; }
 .window-controls button {
   display: grid; place-items: center; width: 46px; height: 56px; padding: 0;
-  border: 0; background: transparent; color: var(--text-2); font: 16px/1 'Segoe MDL2 Assets', 'Segoe Fluent Icons', sans-serif;
+  border: 0; background: transparent; color: var(--text-2); font: 16px/1 'Segoe Fluent Icons', 'Segoe MDL2 Assets', sans-serif;
   cursor: pointer; transition: background-color .15s ease, color .15s ease;
 }
 .window-controls button:hover { background: var(--surface-2); color: var(--text); }
 .window-controls button:active { background: var(--line); }
-.window-controls button:last-child:hover, .window-controls button:last-child:active { background: #c42b1c; color: #fff; }
-.wails-window .top { --wails-non-client-region: caption; }
+.window-controls button:last-child:hover { background: #c42b1c; color: #fff; }
+.window-controls button:last-child:active { background: #8b1a10; color: #fff; }
 .wails-window #windowMinimize { --wails-non-client-region: minimize; }
 .wails-window #windowMaximize { --wails-non-client-region: maximize; }
 .wails-window #windowClose { --wails-non-client-region: close; }
