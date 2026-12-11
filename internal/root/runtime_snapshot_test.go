@@ -80,3 +80,23 @@ func TestRuntimeSnapshotPreservesDefaultSDKAndLegacyAdb(t *testing.T) {
 		}
 	}
 }
+
+func TestLaunchRuntimePinsLegacyDefaults(t *testing.T) {
+	r, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(r.MetadataPath(), []byte(`{"sdkRoot":false,"adbServerPort":"oops"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	target, err := r.LaunchRuntime()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(r.MetadataPath(), []byte(`{"sdkRoot":"replacement","adbServerPort":30050}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if target.RuntimeSDK() != r.SDK() || target.AdbServerPort() != DefaultAdbServerPort {
+		t.Fatalf("runtime changed: %s port %d", target.RuntimeSDK(), target.AdbServerPort())
+	}
+}

@@ -26,18 +26,8 @@ func (r *Root) runtimeMetadata() *jsonord.Obj {
 
 // LaunchRuntime captures the effective SDK and ports together. A normal
 // launch keeps the defaults that RuntimeSDK and Ports use for legacy data.
-func (r *Root) LaunchRuntime() *Root {
-	return r.withRoutingMetadata(r.runtimeMetadata())
-}
-
-func (r *Root) withRoutingMetadata(metadata *jsonord.Obj) *Root {
-	routing := jsonord.NewObject().Obj()
-	for _, key := range []string{"sdkRoot", MetadataPortBase, "adbServerPort", "scriptAdbServerPort"} {
-		if metadata.Has(key) {
-			routing.Set(key, metadata.Get(key))
-		}
-	}
-	return &Root{Dir: r.Dir, runtime: routing}
+func (r *Root) LaunchRuntime() (*Root, error) {
+	return r.resolveRuntime(r.runtimeMetadata())
 }
 
 // SnapshotRuntime resolves all routing keys from one strict read. A running helper retains its already-validated
@@ -62,7 +52,12 @@ func (r *Root) SnapshotRuntime() (*Root, error) {
 			return nil, fmt.Errorf("无法确认运行 SDK 路径")
 		}
 	}
-	frozen := r.withRoutingMetadata(v.Obj())
+	return r.resolveRuntime(v.Obj())
+}
+
+// Keep only resolved routing values in the snapshot passed to callers.
+func (r *Root) resolveRuntime(metadata *jsonord.Obj) (*Root, error) {
+	frozen := &Root{Dir: r.Dir, runtime: metadata}
 	if err := frozen.CheckAdbPorts(); err != nil {
 		return nil, err
 	}

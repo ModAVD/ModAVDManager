@@ -374,7 +374,11 @@ func (m *Manager) startEmulator(i int, plan *launchPlan, spawn func(string, []st
 			return host.Process{}, err
 		}
 		defer lock.Unlock()
-		m = m.withRuntime(m.Root.LaunchRuntime())
+		target, err := m.Root.LaunchRuntime()
+		if err != nil {
+			return host.Process{}, err
+		}
+		m = m.withRuntime(target)
 		if err := keymap.CheckLaunch(m.Root, i, m.Root.EmulatorExe()); err != nil {
 			return host.Process{}, err
 		}
