@@ -12,7 +12,8 @@ import (
 )
 
 // The selected instance's modavd.toml does not go into the report as it is (ModAVD/ModAVD#491): it is hand-edited and
-// may hold anything. The report gets a tidied version: each known switch's value and where it came from, plus the
+// may hold anything. The report gets a tidied version: each known switch auto (and what that is now) or pinned to which
+// value where, plus the
 // warnings. An instance that is not selected, or has no file, adds nothing, and the file alone does not make an
 // instance count as complete.
 func TestCollectInstanceSettingsFile(t *testing.T) {
@@ -38,8 +39,9 @@ func TestCollectInstanceSettingsFile(t *testing.T) {
 	}
 	got := string(b)
 	for _, want := range []string{
-		"guest.download_disk = false（modavd.toml 第 3 行）",
-		"emulator.sync_io = true（默认值）",
+		"guest.download_disk = 固定为 false（modavd.toml 第 3 行）",
+		"emulator.sync_io = auto（开）",
+		"guest.ndk_fast_sigsegv = auto（明日方舟官服、B 服）",
 		"modavd.toml 第 4 行有一个不认识的开关，不用它",
 	} {
 		if !strings.Contains(got, want) {

@@ -191,7 +191,7 @@ func (m *Manager) reportDirectChain(ctx context.Context, inst *avd.Instance, set
 			now = readDirectChainState(again.Out)
 		}
 	}
-	userSet := settings.Source(instsettings.KeyNDKDirectChain) != instsettings.Default
+	userSet := settings.Source(instsettings.KeyNDKDirectChain) != instsettings.Auto
 	if warn, msg := directChainReport(i, want, before, now, userSet); msg != "" {
 		if warn {
 			m.Log.Warnf("%s", msg)
@@ -202,7 +202,7 @@ func (m *Manager) reportDirectChain(ctx context.Context, inst *avd.Instance, set
 }
 
 // directChainReport judges the properties read back (now) against want; before is what was set until this start's
-// setDirectChain. No message when nothing is wanted and nothing was on, nor for the default list on an instance
+// setDirectChain. No message when nothing is wanted and nothing was on, nor for the auto list on an instance
 // without the execution bridge (`start --no-bridge` chose that). The message says the list was written, never that
 // the games run chained: only a bridge with the chainer does that, and its logcat lines are the proof.
 func directChainReport(i int, want []string, before, now directChainState, userSet bool) (warn bool, msg string) {
