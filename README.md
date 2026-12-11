@@ -47,7 +47,7 @@
 | `emu` | 开机、开机后调优、首次初始化、执行桥、关机、状态、电脑检查 | `manager.py`、`precheck.py` |
 | `adb` | 私有 adb server、重新登记、模拟器控制台 | `host.py` |
 | `win` | 进程、命令行、端口、脱离进程树的启动、文件锁 | `host.py`、`windows/process.py` |
-| `vkfix`、`ndkfix`、`hmfix`、`guestpatch`、`apk`、`guest` | 客体 Vulkan 驱动补丁、ARM 转译层补丁（WFE / WFI / SEV / SEVL 当 NOP；可选再缩小二级翻译表）、客体图形库补丁（关掉 gfxstream 看门狗线程）和这些补丁的清单、APK 清单、推进客体的脚本 | `vulkanfix.py`、`res/avd/guest/` |
+| `vkfix`、`ndkfix`、`hmfix`、`guestpatch`、`apk`、`guest` | 客体 Vulkan 驱动补丁、ARM 转译层补丁（WFE / WFI / SEV / SEVL 当 NOP；默认再缩小二级翻译表）、客体图形库补丁（关掉 gfxstream 看门狗线程）和这些补丁的清单、APK 清单、推进客体的脚本 | `vulkanfix.py`、`res/avd/guest/` |
 | `cli`、`mcp`、`ui` | 命令行、MCP、管理器的 HTTP 服务和页面 | — |
 
 `internal/guest/scripts/*.sh` 和 AUTO-MAS `res/avd/guest/` 下的脚本是同一份，改的时候两边要一起改。
@@ -264,7 +264,7 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
 | `[guest] ndk_fast_sigsegv` | `["com.hypergryph.arknights", "com.hypergryph.arknights.bilibili"]` | `MODAVD_NDK_FAST_SIGSEGV=<包名>,<包名>`，`0` 表示一个都不要 | 名单里的游戏关掉 ARM 转译层的 `accurate-sigsegv`（ModAVD/ModAVD#488），默认是明日方舟官服和 B 服，见下 |
 | `[guest] ndk_direct_chain` | `["com.hypergryph.arknights", "com.hypergryph.arknights.bilibili"]` | `MODAVD_NDK_DIRECT_CHAIN=<包名>,<包名>`，`0` 表示一个都不要 | 名单里的游戏打开 ARM 转译层的直接链接（ModAVD/ModAVD#489），默认是明日方舟官服和 B 服，见下 |
 | `[guest] gfx_watchdog_patch` | `true` | `MODAVD_GFX_WD_PATCH=0` | 开机后给客体图形库 `/vendor/lib64/libandroidemu.so` 挂补丁：每个用 GL / Vulkan 的进程里不再起 gfxstream 的看门狗线程（它只在一次图形调用等宿主超过 5 秒时往客体日志写一行，上游已删掉），游戏少占 1–5 % 单核。补丁库照 Vulkan 驱动补丁的办法在本机从镜像自己的库生成，只认核对过的原库哈希 |
-| `[guest] ndk_table_patch` | `false` | `MODAVD_NDK_TABLE_PATCH=1` | 试验中。ARM 转译层补丁之上再改它的二级翻译表：按 4 字节对齐的地址索引，每张表从 128 MB 缩到 32 MB，星铁实测每个游戏进程的翻译表写脏内存从 381 MiB 降到 152 MiB。同一个位置挂的是另一份补丁库（缓存文件名、哈希都不同），开关改了下次开机就换过来。合法的 ARM64 代码不会受影响；故意跳到不对齐地址的代码可能出错，所以默认关 |
+| `[guest] ndk_table_patch` | `true` | `MODAVD_NDK_TABLE_PATCH=0` | ARM 转译层补丁之上再改它的二级翻译表：按 4 字节对齐的地址索引，每张表从 128 MB 缩到 32 MB。每个游戏进程的翻译表写脏内存，明日方舟到主页时从 150 MiB 降到 57 MiB，星铁从 381 MiB 降到 152 MiB。同一个位置挂的是另一份补丁库（缓存文件名、哈希都不同），开关改了下次开机就换过来。合法的 ARM64 代码不会受影响；故意跳到不对齐地址的代码可能出错，游戏崩溃、卡住、算错时把它关掉：文件里写 `ndk_table_patch = false`，或者设 `MODAVD_NDK_TABLE_PATCH=0` |
 
 `MODAVD_*` 这几个开关的环境变量写 1 打开、0 关闭（on / off、true / false、yes / no 也认）；`MODAVD_NDK_FAST_SIGSEGV`、`MODAVD_NDK_DIRECT_CHAIN` 写英文逗号隔开的包名（比如 `MODAVD_NDK_FAST_SIGSEGV=com.hypergryph.arknights,com.example.game`，每个包名前后的空格不算），写 `0` 表示一个都不要。别的值不认，照文件和默认值来。
 

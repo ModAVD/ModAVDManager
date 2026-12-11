@@ -223,12 +223,12 @@ var options = []option{
 		field: func(s *Settings) any { return &s.GfxWatchdogPatch },
 	},
 	{
-		key: KeyNDKTablePatch, env: "MODAVD_NDK_TABLE_PATCH", def: "false",
-		zh: "试验中：ARM 转译层的二级翻译表改成按 4 字节对齐的地址索引，表缩到四分之一，每个跑 ARM 代码的游戏进程少占约 230 MB 内存" +
-			"（只对 x86_64 实例）。默认 false。开了以后游戏崩溃、卡住、算错就改回 false。",
-		en: "Experimental: the ARM translation layer's second-level translation table is indexed by 4-byte aligned " +
-			"addresses and shrinks to a quarter, about 230 MB less memory per game process running ARM code (x86_64 " +
-			"instances only). Default false. Set it back to false if games then crash, hang or misbehave.",
+		key: KeyNDKTablePatch, env: "MODAVD_NDK_TABLE_PATCH", def: "true",
+		zh: "ARM 转译层的二级翻译表改成按 4 字节对齐的地址索引，表缩到四分之一，每个跑 ARM 代码的游戏进程少占约 90–230 MB 内存" +
+			"（只对 x86_64 实例）。默认 true。游戏崩溃、卡住、算错，或者怀疑和它有关时改成 false。",
+		en: "The ARM translation layer's second-level translation table is indexed by 4-byte aligned addresses and " +
+			"shrinks to a quarter, about 90–230 MB less memory per game process running ARM code (x86_64 instances " +
+			"only). Default true. Set false if games crash, hang or misbehave, or if it may be the cause of a problem.",
 		field: func(s *Settings) any { return &s.NDKTablePatch },
 	},
 }

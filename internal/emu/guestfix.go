@@ -59,8 +59,8 @@ func (m *Manager) logGuestPatchSwitches(i int, settings instsettings.Settings) {
 	if !settings.GfxWatchdogPatch {
 		m.Log.Infof("实例 %d 客体图形库看门狗补丁: 已按 %s 关闭，这次开机不挂", i, settings.Origin(instsettings.KeyGfxWatchdogPatch))
 	}
-	if settings.NDKTablePatch {
-		m.Log.Infof("实例 %d ARM 转译层二级翻译表补丁（试验中）: 已按 %s 打开，这次开机挂含它的转译层补丁", i,
+	if !settings.NDKTablePatch {
+		m.Log.Infof("实例 %d ARM 转译层二级翻译表补丁: 已按 %s 关闭，这次开机挂不含它的转译层补丁", i,
 			settings.Origin(instsettings.KeyNDKTablePatch))
 	}
 }
@@ -72,8 +72,8 @@ func (m *Manager) logGuestPatchSwitches(i int, settings instsettings.Settings) {
 //   - the ARM translation layer /system/lib64/libndk_translation.so (ModAVD/ModAVD#131): WFE, WFI, SEV and SEVL run as
 //     NOP instead of SIGILL (Unity 6 spin locks, World of Airports). zygote loads it before it forks any app, with or
 //     without the execution bridge (whose shim opens the same path and hands apps off the gate list back to it).
-//     With modavd.toml's guest.ndk_table_patch (off by default) its second-level translation table is a quarter the
-//     size on top (ndkfix table.go): another cache file and hash for the same target, picked at each start;
+//     Unless modavd.toml's guest.ndk_table_patch is false, its second-level translation table is a quarter the size on
+//     top (ndkfix table.go): another cache file and hash for the same target, picked at each start;
 //   - the graphics library /vendor/lib64/libandroidemu.so (internal/hmfix), unless modavd.toml's
 //     guest.gfx_watchdog_patch is false: no gfxstream watchdog thread in GL / Vulkan processes, which costs games 1–5 %
 //     of a core and only logs.

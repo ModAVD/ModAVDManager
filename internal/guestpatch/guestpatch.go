@@ -54,7 +54,7 @@ func NDK() Profile {
 }
 
 // NDKTable is NDK with the translation table patch on top (internal/ndkfix table.go; modavd.toml
-// guest.ndk_table_patch, off by default). The same image library, mounted at the same path in place of NDK (one file
+// guest.ndk_table_patch, on by default). The same image library, mounted at the same path in place of NDK (one file
 // can only be mounted once), with its own cache name and hash: the switch picks the one or the other file, neither
 // overwrites the other, and NDK's stays byte for byte what it was.
 func NDKTable() Profile {
@@ -75,7 +75,7 @@ func HealthMonitor() Profile {
 // instsettings); the zero value is not the defaults.
 type Options struct {
 	GfxWatchdog bool // HealthMonitor: guest.gfx_watchdog_patch, on by default
-	NDKTable    bool // NDKTable in place of NDK: guest.ndk_table_patch, off by default
+	NDKTable    bool // NDKTable in place of NDK: guest.ndk_table_patch, on by default
 }
 
 // ForABI selects the patches for the instance's guest ABI, independently of the manager's host architecture. Only

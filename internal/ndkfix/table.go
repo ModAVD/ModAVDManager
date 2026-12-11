@@ -1,6 +1,6 @@
 package ndkfix
 
-// The table patch (modavd.toml guest.ndk_table_patch, off by default) goes on top of the HINT patch: the translation
+// The table patch (modavd.toml guest.ndk_table_patch, on by default) goes on top of the HINT patch: the translation
 // cache's second-level table is indexed by pc>>2 instead of pc, a quarter of its size.
 //
 // The translator looks guest code up in a two-level table of host entry points: the first level by pc >> 24, the
@@ -21,11 +21,12 @@ package ndkfix
 // Build-id, symbols, the .bss offsets and the map layout the execution bridge's companion relies on stay as they are.
 // Two guest code entry points within the same 4 bytes would share a slot: valid ARM64 code never has them (none of
 // about 3 million region entries measured in Star Rail and Endfield had a pc that is not a multiple of 4). Code that
-// jumps to an unaligned address on purpose could break a neighbouring entry, which is why the patch is a switch and
-// off by default.
+// jumps to an unaligned address on purpose could break a neighbouring entry, which is why the patch is a switch.
 //
 // Reference: the Python patch mkb2.py and its independent check (2026-11-28); on the device Star Rail ran 10 minutes
-// with every benchmark checksum unchanged.
+// with every benchmark checksum unchanged. 2026-12-11 Arknights reached its home screen and ran a full round of daily
+// tasks with it (together with the other start-up patches), with the tables' dirty memory at the home screen down from
+// 150 MiB to 57 MiB per process; that made it on by default.
 
 import (
 	"bytes"

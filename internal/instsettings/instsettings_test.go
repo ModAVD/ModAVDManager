@@ -23,14 +23,14 @@ func write(t *testing.T, dir, text string) {
 
 func TestDefaults(t *testing.T) {
 	want := Settings{WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DownloadDisk: true, ResourceWatch: true,
-		NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain, GfxWatchdogPatch: true}
+		NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain, GfxWatchdogPatch: true, NDKTablePatch: true}
 	if got := Defaults(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Defaults() = %+v, want %+v", got, want)
 	}
 	// no file: the defaults, no warning, nothing listed; the emulator gets the local APIC in the hypervisor (#487)
 	s, warns := Load(t.TempDir(), noEnv)
 	if len(warns) != 0 || s.WHPXKernelIRQChip != IRQChipAuto || !s.SyncIO || !s.QoSBoost || !s.DownloadDisk || !s.ResourceWatch ||
-		!s.GfxWatchdogPatch {
+		!s.GfxWatchdogPatch || !s.NDKTablePatch {
 		t.Fatalf("Load without file: %+v %q", s, warns)
 	}
 	if nd := s.NonDefault(); len(nd) != 0 {
@@ -84,7 +84,7 @@ func TestTemplateIsAllDefaults(t *testing.T) {
 func TestParseValues(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "\xef\xbb\xbf# comment\r\n[emulator]\r\nwhpx_kernel_irqchip = \"OFF\"\r\nsync_io = false\r\n"+
-		"[host]\nqos_boost = false\n[guest]\ndownload_disk = false\nresource_watch = false\ngfx_watchdog_patch = false\n")
+		"[host]\nqos_boost = false\n[guest]\ndownload_disk = false\nresource_watch = false\ngfx_watchdog_patch = false\nndk_table_patch = false\n")
 	s, warns := Load(dir, noEnv)
 	if len(warns) != 0 {
 		t.Fatalf("warnings: %q", warns)
@@ -102,8 +102,9 @@ func TestParseValues(t *testing.T) {
 		t.Errorf("Origin = %q", got)
 	}
 	nd := s.NonDefault()
-	if len(nd) != 6 || nd[0] != `emulator.whpx_kernel_irqchip = "off"（modavd.toml 第 3 行）` ||
-		nd[3] != "guest.download_disk = false（modavd.toml 第 8 行）" || nd[5] != "guest.gfx_watchdog_patch = false（modavd.toml 第 10 行）" {
+	if len(nd) != 7 || nd[0] != `emulator.whpx_kernel_irqchip = "off"（modavd.toml 第 3 行）` ||
+		nd[3] != "guest.download_disk = false（modavd.toml 第 8 行）" || nd[5] != "guest.gfx_watchdog_patch = false（modavd.toml 第 10 行）" ||
+		nd[6] != "guest.ndk_table_patch = false（modavd.toml 第 11 行）" {
 		t.Errorf("NonDefault = %q", nd)
 	}
 	if env := s.EmulatorEnv(true); !reflect.DeepEqual(env, []string{"ANDROID_EMU_WHPX_KERNEL_IRQCHIP=0"}) {
@@ -282,7 +283,7 @@ func TestSummary(t *testing.T) {
 		`guest.ndk_fast_sigsegv = ["com.hypergryph.arknights", "com.hypergryph.arknights.bilibili"]（默认值）`,
 		`guest.ndk_direct_chain = ["com.hypergryph.arknights", "com.hypergryph.arknights.bilibili"]（默认值）`,
 		"guest.gfx_watchdog_patch = true（默认值）",
-		"guest.ndk_table_patch = false（默认值）",
+		"guest.ndk_table_patch = true（默认值）",
 		"",
 		"警告：",
 		`- modavd.toml 第 4 行 emulator.sync_io 的值不认识（只能是 true / false），按默认值 true`,
@@ -444,40 +445,40 @@ func TestGfxWatchdogPatch(t *testing.T) {
 	}
 }
 
-// The translation table patch: off by default; the file or MODAVD_NDK_TABLE_PATCH=1 turn it on, 0 in the variable
-// turns off what the file turned on, a value it does not understand is not used; on is listed as not default and lands
-// in the problem report's summary.
+// The translation table patch: on by default; the file or MODAVD_NDK_TABLE_PATCH=0 turn it off, 1 in the variable
+// turns on what the file turned off, a value it does not understand is not used; off is listed as not default and
+// lands in the problem report's summary.
 func TestNDKTablePatch(t *testing.T) {
 	dir := t.TempDir()
-	if s, _ := Load(dir, noEnv); s.NDKTablePatch || s.Source(KeyNDKTablePatch) != Default {
+	if s, _ := Load(dir, noEnv); !s.NDKTablePatch || s.Source(KeyNDKTablePatch) != Default {
 		t.Fatalf("default: %+v", s)
 	}
-	write(t, dir, "[guest]\nndk_table_patch = true\n")
+	write(t, dir, "[guest]\nndk_table_patch = false\n")
 	s, warns := Load(dir, noEnv)
-	if len(warns) != 0 || !s.NDKTablePatch || s.Source(KeyNDKTablePatch) != File || !s.GfxWatchdogPatch {
+	if len(warns) != 0 || s.NDKTablePatch || s.Source(KeyNDKTablePatch) != File || !s.GfxWatchdogPatch {
 		t.Fatalf("file: %+v %q", s, warns)
 	}
-	if nd := s.NonDefault(); !reflect.DeepEqual(nd, []string{"guest.ndk_table_patch = true（modavd.toml 第 2 行）"}) {
+	if nd := s.NonDefault(); !reflect.DeepEqual(nd, []string{"guest.ndk_table_patch = false（modavd.toml 第 2 行）"}) {
 		t.Errorf("NonDefault = %q", nd)
 	}
-	if s, _ := Load(dir, envOf2(map[string]string{"MODAVD_NDK_TABLE_PATCH": "0"})); s.NDKTablePatch || s.Source(KeyNDKTablePatch) != Env {
-		t.Errorf("variable 0 over the file's true: %+v", s)
+	if s, _ := Load(dir, envOf2(map[string]string{"MODAVD_NDK_TABLE_PATCH": "1"})); !s.NDKTablePatch || s.Source(KeyNDKTablePatch) != Env {
+		t.Errorf("variable 1 over the file's false: %+v", s)
 	}
-	if s, _ := Load(t.TempDir(), envOf2(map[string]string{"MODAVD_NDK_TABLE_PATCH": "1"})); !s.NDKTablePatch || s.Source(KeyNDKTablePatch) != Env {
-		t.Errorf("variable 1: %+v", s)
+	if s, _ := Load(t.TempDir(), envOf2(map[string]string{"MODAVD_NDK_TABLE_PATCH": "0"})); s.NDKTablePatch || s.Source(KeyNDKTablePatch) != Env {
+		t.Errorf("variable 0: %+v", s)
 	}
-	// a value it does not understand turns nothing on: the default stays, one warning naming the variable
-	if s, warns := Load(t.TempDir(), envOf2(map[string]string{"MODAVD_NDK_TABLE_PATCH": "enable"})); s.NDKTablePatch ||
+	// a value it does not understand turns nothing off: the default stays, one warning naming the variable
+	if s, warns := Load(t.TempDir(), envOf2(map[string]string{"MODAVD_NDK_TABLE_PATCH": "disable"})); !s.NDKTablePatch ||
 		s.Source(KeyNDKTablePatch) != Default || len(warns) != 1 || !strings.Contains(warns[0], "MODAVD_NDK_TABLE_PATCH") {
-		t.Errorf("variable enable: %+v %q", s, warns)
+		t.Errorf("variable disable: %+v %q", s, warns)
 	}
 	// a string is not a boolean: the default stays, one warning naming the switch
-	write(t, dir, "[guest]\nndk_table_patch = \"yes\"\n")
-	if s, warns := Load(dir, noEnv); s.NDKTablePatch || len(warns) != 1 || !strings.Contains(warns[0], "guest.ndk_table_patch 的值不认识") {
+	write(t, dir, "[guest]\nndk_table_patch = \"no\"\n")
+	if s, warns := Load(dir, noEnv); !s.NDKTablePatch || len(warns) != 1 || !strings.Contains(warns[0], "guest.ndk_table_patch 的值不认识") {
 		t.Errorf("string value: %+v %q", s, warns)
 	}
-	write(t, dir, "[guest]\nndk_table_patch = true\n")
-	if got := strings.Join(Summary(dir, noEnv), "\n"); !strings.Contains(got, "\nguest.ndk_table_patch = true（modavd.toml 第 2 行）\n") {
+	write(t, dir, "[guest]\nndk_table_patch = false\n")
+	if got := strings.Join(Summary(dir, noEnv), "\n"); !strings.Contains(got, "\nguest.ndk_table_patch = false（modavd.toml 第 2 行）\n") {
 		t.Errorf("Summary:\n%s", got)
 	}
 }
