@@ -19,7 +19,8 @@
 //
 // A switch is one entry of options: the template, the parser, what auto stands for and the summary of what is pinned
 // all come from there, so the next one is an entry plus a field. A switch is a boolean, a string out of a fixed set,
-// or a list of package names (ndk_fast_sigsegv, ModAVD/ModAVD#488; ndk_direct_chain, ModAVD/ModAVD#489).
+// or a list of package names (bridge_games, ModAVD/ModAVD#506; ndk_fast_sigsegv, ModAVD/ModAVD#488; ndk_direct_chain,
+// ModAVD/ModAVD#489).
 package instsettings
 
 import (
@@ -53,6 +54,7 @@ const (
 	KeyQoSBoost          = "host.qos_boost"
 	KeyDownloadDisk      = "guest.download_disk"
 	KeyResourceWatch     = "guest.resource_watch"
+	KeyBridgeGames       = "guest.bridge_games"
 	KeyNDKFastSigsegv    = "guest.ndk_fast_sigsegv"
 	KeyNDKDirectChain    = "guest.ndk_direct_chain"
 	KeyGfxWatchdogPatch  = "guest.gfx_watchdog_patch"
@@ -63,6 +65,17 @@ const (
 // AutoValue is what a switch is written as (in quotes in the file, as is in its variable) to follow this version's
 // recommendation; not writing it at all is the same.
 const AutoValue = "auto"
+
+// BridgeGamesEnv is the variable of bridge_games: package names separated by commas, 0 for none, or auto.
+const BridgeGamesEnv = "MODAVD_BRIDGE_GAMES"
+
+// bridgeGamesAuto is what bridge_games' auto stands for, joined: the games the execution bridge is for in this version
+// (ModAVD/ModAVD#506), the same as the list built into the bridge. Onmyoji's 7 channel packages and Ruyuan's China
+// server only start with it (their hardening calls arm64 hooks from native code); Ruyuan and Arknights, official and
+// Bilibili servers, for its protection of the translation layer's locks across a fork their ARM code makes itself.
+const bridgeGamesAuto = "com.netease.onmyoji,com.netease.onmyoji.wyzymnqsd_cps,com.netease.onmyoji.bili," +
+	"com.netease.onmyoji.huawei,com.netease.onmyoji.nearme.gamecenter,com.netease.onmyoji.vivo,com.tencent.tmgp.yys.zqb," +
+	"com.lingxigames.yuan.cn,com.hypergryph.arknights,com.hypergryph.arknights.bilibili"
 
 // NDKFastSigsegvEnv is the variable of ndk_fast_sigsegv: package names separated by commas, 0 for none (it then also
 // empties the file's list and the recommended one), or auto (as if unset).
@@ -107,6 +120,9 @@ type Settings struct {
 	QoSBoost          bool
 	DownloadDisk      bool
 	ResourceWatch     bool
+	// BridgeGames are the packages the execution bridge is for (ModAVD/ModAVD#506): every other app runs as without
+	// it. In the order written, each once; nil: none
+	BridgeGames []string
 	// NDKFastSigsegv are the packages whose processes run the ARM translation layer without accurate-sigsegv
 	// (ModAVD/ModAVD#488), in the order written, each once; nil: none
 	NDKFastSigsegv []string
@@ -211,6 +227,20 @@ var options = []option{
 			"the problem report carries that log. Read-only, the game's files are not changed (Windows only). " +
 			"Set false if you do not want it.",
 		field: func(s *Settings) any { return &s.ResourceWatch },
+	},
+	{
+		key: KeyBridgeGames, env: BridgeGamesEnv, list: true, auto: bridgeGamesAuto,
+		autoZh: "阴阳师（7 个渠道包）、如鸢国服、明日方舟官服和 B 服",
+		autoEn: "Onmyoji (7 channel packages), Ruyuan China server, Arknights official and Bilibili servers",
+		zh: "执行桥只对这些游戏（写包名）生效，别的应用和没装执行桥一样。阴阳师各渠道包、如鸢国服要靠它才开得了；" +
+			"如鸢、明日方舟加进来是为了它给转译层加的 fork 保护。自己写的名单整个替换推荐名单，要留着的游戏也要写上：" +
+			"去掉阴阳师、如鸢，它们就开不了。实例要带执行桥（默认带）。",
+		en: "The execution bridge works for these games (package names) only; every other app runs as without it. " +
+			"The Onmyoji channel packages and the China server of Ruyuan only start with it; Ruyuan and Arknights are on " +
+			"it for the fork protection it adds to the translation layer. A list of your own replaces the recommended " +
+			"one as a whole, so write the games to keep too: without it Onmyoji and Ruyuan do not start. Needs the " +
+			"execution bridge (installed by default).",
+		field: func(s *Settings) any { return &s.BridgeGames },
 	},
 	{
 		key: KeyNDKFastSigsegv, env: NDKFastSigsegvEnv, list: true, auto: ndkFastSigsegvAuto,
@@ -521,19 +551,37 @@ func (s Settings) Fixed() []string {
 	return out
 }
 
-// describe is o's line in Fixed and Summary, and whether o is pinned (not auto).
+// describe is o's line in Fixed and Summary, "key = " and its Describe, and whether o is pinned (not auto).
 func (s Settings) describe(o option) (string, bool) {
+	text, pinned := s.value(o)
+	return o.key + " = " + text, pinned
+}
+
+// Describe is what key is set to, in the words of Fixed and Summary: "auto（阴阳师……）", "固定为 [\"com.a.b\"]（modavd.toml
+// 第 3 行）", "固定为 []（环境变量 MODAVD_…）". For a log line of the step that applies the switch; "" for a key that is
+// not a switch.
+func (s Settings) Describe(key string) string {
+	o, ok := optionOf(key)
+	if !ok {
+		return ""
+	}
+	text, _ := s.value(o)
+	return text
+}
+
+// value is Describe of o, and whether o is pinned.
+func (s Settings) value(o option) (string, bool) {
 	org := s.origins[o.key]
 	switch {
 	case org.source == Env && o.passThrough:
 		// the variable is the emulator's own: what it makes of it is the emulator's business
-		return fmt.Sprintf("%s = 由模拟器按环境变量 %s 决定", o.key, o.env), true
+		return fmt.Sprintf("由模拟器按环境变量 %s 决定", o.env), true
 	case org.source == Env:
-		return fmt.Sprintf("%s = 固定为 %s（环境变量 %s）", o.key, quoted(o, o.current(s)), o.env), true
+		return fmt.Sprintf("固定为 %s（环境变量 %s）", quoted(o, o.current(s)), o.env), true
 	case org.source == File:
-		return fmt.Sprintf("%s = 固定为 %s（%s 第 %d 行）", o.key, quoted(o, o.current(s)), FileName, org.line), true
+		return fmt.Sprintf("固定为 %s（%s 第 %d 行）", quoted(o, o.current(s)), FileName, org.line), true
 	}
-	return fmt.Sprintf("%s = auto（%s）", o.key, o.autoText()), false
+	return fmt.Sprintf("auto（%s）", o.autoText()), false
 }
 
 // Summary is what the problem report carries in place of the file itself (ModAVD/ModAVD#491): a hand-edited file can
