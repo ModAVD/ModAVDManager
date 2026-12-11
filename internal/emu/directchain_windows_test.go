@@ -141,3 +141,22 @@ func TestDirectChainCleared(t *testing.T) {
 		t.Errorf("scripts %q, log %q", scripts, msgs)
 	}
 }
+
+// The list set empty, the first read fails (nothing written) and the read-back finds the switch an earlier start of
+// this boot set still on: it is turned off there and confirmed, not only warned about.
+func TestDirectChainClearedAfterFailedRead(t *testing.T) {
+	on := chainBridge + "[modavd.chain]: [1]\n[modavd.chain.target]: [com.hypergryph.arknights]\nzygote64_pid=9\n"
+	off := chainBridge + "[modavd.chain]: [0]\n[modavd.chain.target]: [com.hypergryph.arknights]\nzygote64_pid=9\n"
+	scripts, msgs := runDirectChain(t, directChainOff(t), [][2]string{{"", "fails"}, {on, ""}, {off, ""}})
+	if !reflect.DeepEqual(scripts, []string{"su 0 sh -c 'setprop modavd.chain 0'"}) {
+		t.Errorf("scripts %q", scripts)
+	}
+	if len(msgs) != 1 || !strings.Contains(msgs[0], "名单已清空") {
+		t.Errorf("log %q", msgs)
+	}
+	// the switch stays on after that: the warning, not "cleared"
+	scripts, msgs = runDirectChain(t, directChainOff(t), [][2]string{{"", "fails"}, {on, ""}, {on, ""}})
+	if len(scripts) != 1 || len(msgs) != 1 || !strings.Contains(msgs[0], "没关上") {
+		t.Errorf("scripts %q, log %q", scripts, msgs)
+	}
+}

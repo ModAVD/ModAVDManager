@@ -179,8 +179,20 @@ func (m *Manager) reportDirectChain(ctx context.Context, inst *avd.Instance, set
 		}
 		return
 	}
+	now := readDirectChainState(res.Out)
+	if target, _, _ := directChainTargets(want); target == "" && now.on {
+		// The list is empty and the switch an earlier start of this boot set is still on: setDirectChain could not
+		// read the guest (so it wrote nothing) or its write did not take. Turn it off here once and read it back; a
+		// switch still on after that is the warning below.
+		before.on = true
+		if r := m.su(ctx, i, directChainScript(now, ""), 0); r.Code != 0 {
+			m.Log.Debugf("实例 %d 直接链接: 关总开关失败: %s", i, orText(tail(r.Out, 200), fmt.Sprintf("退出码 %d", r.Code)))
+		} else if again := m.shell(ctx, i, directChainProbe, 0); again.Code == 0 {
+			now = readDirectChainState(again.Out)
+		}
+	}
 	userSet := settings.Source(instsettings.KeyNDKDirectChain) != instsettings.Default
-	if warn, msg := directChainReport(i, want, before, readDirectChainState(res.Out), userSet); msg != "" {
+	if warn, msg := directChainReport(i, want, before, now, userSet); msg != "" {
 		if warn {
 			m.Log.Warnf("%s", msg)
 		} else {
