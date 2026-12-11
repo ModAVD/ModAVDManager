@@ -140,12 +140,14 @@ last_played() {
     echo "$_best"
 }
 
-# boot_replay <pkg>: this boot's replay; a manifest whose files mostly changed is removed
+# boot_replay <pkg>: this boot's replay; a manifest whose files mostly changed is removed. --method read: pread
+# every range into a buffer. readahead() / posix_fadvise() are hints only: measured on an instance (12-11) the former
+# default auto left 49 % of the ranges in the cache, read 100 % (the tool's default since, given here all the same)
 boot_replay() {
     pkg=$1
-    set --
+    set -- --method read
     mt=$(awk '/^MemTotal:/ { print $2; exit }' "$R/proc/meminfo" 2>/dev/null)
-    case "$mt" in '' | *[!0-9]*) ;; *) [ "$mt" -lt $SMALL_KB ] && set -- --max-mb $SMALL_MB ;; esac
+    case "$mt" in '' | *[!0-9]*) ;; *) [ "$mt" -lt $SMALL_KB ] && set -- "$@" --max-mb $SMALL_MB ;; esac
     echo "replaying $pkg" > "$DIR/.b.state"
     run_logged "$DIR/$pkg.replay.log" replay "$DIR/$pkg.pf" "$@"
     rc=$?

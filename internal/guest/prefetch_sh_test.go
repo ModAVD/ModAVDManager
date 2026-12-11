@@ -207,7 +207,7 @@ func TestPrefetchBootReplay(t *testing.T) {
 	g.manifest(pfPkg, 300, 1000)
 	g.run("daemon") // the per-boot markers
 	g.run("boot-replay", pfPkg)
-	if log := g.binLog(); log != "replay "+g.root+pfDir+"/"+pfPkg+".pf" {
+	if log := g.binLog(); log != "replay "+g.root+pfDir+"/"+pfPkg+".pf --method read" {
 		t.Fatalf("tool called with %q", log)
 	}
 	if got := g.read(pfDir + "/.b.state"); got != "replayed "+pfPkg+": 30 of 30 files, 40 ranges, 12.0 MB requested in 0.50 s "+
@@ -224,7 +224,7 @@ func TestPrefetchBootReplay(t *testing.T) {
 	g.write("/proc/meminfo", "MemTotal:        2900000 kB\n")
 	os.Remove(g.path("/bin.log"))
 	g.run("boot-replay", pfPkg)
-	if log := g.binLog(); !strings.HasSuffix(log, ".pf --max-mb 200") {
+	if log := g.binLog(); !strings.HasSuffix(log, ".pf --method read --max-mb 200") {
 		t.Fatalf("small guest: tool called with %q", log)
 	}
 	// most files changed since the recording: the manifest goes
