@@ -125,6 +125,10 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			r.SetupPending = pending
 			r.ZygoteRestarted = restarted
 		},
+		// 0a') accurate-sigsegv off for the games in modavd.toml's ndk_fast_sigsegv (nosigsegv.go, ModAVD/ModAVD#488):
+		//      the execution bridge reads it when a game's process starts, so right after the framework restart of 0a,
+		//      before anything below can start a game. Every mode: an adopted instance gets an edited list too
+		func() { m.setupNoSigsegv(ctx, inst, settings) },
 		func() {
 			// the time zone this boot was to set once is set: later boots keep Android's (ModAVD/ModAVD#372)
 			if err := m.applyZoneOnce(i, mode); err != nil {

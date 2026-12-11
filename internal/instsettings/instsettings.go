@@ -12,8 +12,8 @@
 // switch or table name where it is a known one, the kind of error and the fix.
 //
 // A switch is one entry of options: the template, the parser and the summary of what is not default all come from
-// there, so the next one (a list of packages for ModAVD/ModAVD#488, the chain properties of #489) is an entry plus a
-// field.
+// there, so the next one (the chain properties of ModAVD/ModAVD#489) is an entry plus a field. A switch is a boolean,
+// a string out of a fixed set, or a list of package names (ndk_fast_sigsegv, ModAVD/ModAVD#488).
 package instsettings
 
 import (
@@ -47,7 +47,21 @@ const (
 	KeyQoSBoost          = "host.qos_boost"
 	KeyDownloadDisk      = "guest.download_disk"
 	KeyResourceWatch     = "guest.resource_watch"
+	KeyNDKFastSigsegv    = "guest.ndk_fast_sigsegv"
 )
+
+// NDKFastSigsegvEnv is the variable of ndk_fast_sigsegv: package names separated by commas, or 0 for none (it then
+// also empties the file's list and the default).
+const NDKFastSigsegvEnv = "MODAVD_NDK_FAST_SIGSEGV"
+
+// ndkFastSigsegvDefault is ndk_fast_sigsegv's default, joined: Arknights, official and Bilibili servers (ModAVD/ModAVD#488:
+// home screen 8 % sooner with 15 % less game CPU on a loaded host, a full round of daily tasks with no hang or crash on
+// the official server; the Bilibili server is the same game, not tested on its own).
+const ndkFastSigsegvDefault = "com.hypergryph.arknights,com.hypergryph.arknights.bilibili"
+
+// MaxPackageLen is the longest package name the list takes: the bridge shim reads the package out of the app's
+// code-cache path into 128 bytes.
+const MaxPackageLen = 127
 
 // The values of whpx_kernel_irqchip.
 const (
@@ -69,6 +83,9 @@ type Settings struct {
 	QoSBoost          bool
 	DownloadDisk      bool
 	ResourceWatch     bool
+	// NDKFastSigsegv are the packages whose processes run the ARM translation layer without accurate-sigsegv
+	// (ModAVD/ModAVD#488), in the order written, each once; nil: none
+	NDKFastSigsegv []string
 
 	origins map[string]origin // by key; a key that is not there has its default
 }
@@ -88,17 +105,22 @@ type origin struct {
 	line   int    // File: its line
 }
 
-// option is one switch.
+// option is one switch: a boolean, a string out of values, or a list of package names.
 type option struct {
 	key    string
 	env    string   // the environment variable that wins over the file
-	values []string // the allowed values of a string switch; nil: a boolean
-	def    string   // the default as written in the file: true / false or one of values
-	zh, en string   // the comment above it in the template: what it does, when to change it
-	// fromEnv is the value an environment variable set to v (non-empty) means; nil: a boolean, which the variable sets
-	// with 1 / 0 (also on / off, true / false, yes / no; any case, spaces around), any other value is not used
-	fromEnv func(v string) string
-	field   func(s *Settings) any // *bool or *string
+	values []string // the allowed values of a string switch; nil: a boolean or a list
+	// list: a list of package names, written in the file as an array of strings and kept here as one string, the names
+	// joined by commas ("" for none); the variable holds them separated by commas, 0 for none
+	list bool
+	def  string // the default as written in the file: true / false, one of values, or the joined list
+	zh   string // the comment above it in the template: what it does, when to change it
+	en   string
+	// passThrough: the variable belongs to the emulator, which inherits it as is; when it is set the switch counts as
+	// def here and its value is the emulator's business. Otherwise a boolean's variable takes 1 / 0 (also on / off,
+	// true / false, yes / no; any case, spaces around), a list's package names, and any other value is not used.
+	passThrough bool
+	field       func(s *Settings) any // *bool, *string or *[]string
 }
 
 var options = []option{
@@ -110,8 +132,8 @@ var options = []option{
 			"(Windows only). auto and on: hand it over (Windows 10 and 11 alike); off: keep it in the emulator. " +
 			"Default auto. Set off if the instance does not start, hangs or a game misbehaves.",
 		// the variable reaches the emulator as is: what it means is the emulator's business, auto here means "not ours"
-		fromEnv: func(string) string { return IRQChipAuto },
-		field:   func(s *Settings) any { return &s.WHPXKernelIRQChip },
+		passThrough: true,
+		field:       func(s *Settings) any { return &s.WHPXKernelIRQChip },
 	},
 	{
 		key: KeySyncIO, env: "MODAVD_SYNC_IO", def: "true",
@@ -147,6 +169,18 @@ var options = []option{
 			"the problem report carries that log. Read-only, the game's files are not changed (Windows only). " +
 			"Default true. Set false if you do not want it.",
 		field: func(s *Settings) any { return &s.ResourceWatch },
+	},
+	{
+		key: KeyNDKFastSigsegv, env: NDKFastSigsegvEnv, list: true, def: ndkFastSigsegvDefault,
+		zh: "这些游戏（写包名）关掉 ARM 转译层的 accurate-sigsegv：NEON、浮点多的代码快不少，CPU 吃紧的机器上加载更快。" +
+			"默认是明日方舟官服和 B 服。想关掉就写成 []，只留一个就只写那一个；写了就整个替换默认名单。" +
+			"有的游戏靠 SIGSEGV 恢复执行，关掉后会卡死，只加验证过的游戏；写进去的游戏卡死、闪退就把它删掉。实例要带执行桥（默认带）。",
+		en: "These games (package names) run the ARM translation layer without accurate-sigsegv: code heavy in NEON and " +
+			"floating point runs much faster, and games load faster on a busy CPU. Default: Arknights, official and " +
+			"Bilibili servers. Write [] to turn it off, or list only the one to keep; a list replaces the default as a " +
+			"whole. Some games resume after SIGSEGV and hang without it, so add only games checked to work, and remove " +
+			"a game that hangs or crashes. Needs the execution bridge (installed by default).",
+		field: func(s *Settings) any { return &s.NDKFastSigsegv },
 	},
 }
 
@@ -186,18 +220,84 @@ func (o option) set(s *Settings, value string) {
 		*p = value == "true"
 	case *string:
 		*p = value
+	case *[]string:
+		*p = nil
+		if value != "" {
+			*p = strings.Split(value, ",")
+		}
 	}
 }
 
-// current is o's value in s as the file would write it.
+// current is o's value in s as the file would write it (a list: the names joined by commas).
 func (o option) current(s Settings) string {
 	switch p := o.field(&s).(type) {
 	case *bool:
 		return strconv.FormatBool(*p)
 	case *string:
 		return *p
+	case *[]string:
+		return strings.Join(*p, ",")
 	}
 	return ""
+}
+
+// ValidPackage says whether name is an Android package name the list takes: at least two parts separated by dots,
+// each a letter followed by letters, digits or underscores, at most MaxPackageLen bytes in all. Only such names reach
+// the guest's shell and property names, and the warnings never need to quote one.
+func ValidPackage(name string) bool {
+	if name == "" || len(name) > MaxPackageLen {
+		return false
+	}
+	parts := strings.Split(name, ".")
+	if len(parts) < 2 {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" {
+			return false
+		}
+		for k, c := range part {
+			letter := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+			if !letter && (k == 0 || !(c >= '0' && c <= '9' || c == '_')) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// packageList joins names (all valid, each once in the order first written); ok=false when one is not a valid
+// package name.
+func packageList(names []string) (string, bool) {
+	var out []string
+	for _, n := range names {
+		if !ValidPackage(n) {
+			return "", false
+		}
+		if !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	return strings.Join(out, ","), true
+}
+
+// envList reads a list's variable: package names separated by commas (spaces around each, empty pieces skipped), or 0
+// for none. ok=false for anything else, a variable with no name in it included.
+func envList(v string) (string, bool) {
+	v = strings.TrimSpace(v)
+	if v == "0" {
+		return "", true
+	}
+	var names []string
+	for _, n := range strings.Split(v, ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			names = append(names, n)
+		}
+	}
+	if len(names) == 0 {
+		return "", false
+	}
+	return packageList(names)
 }
 
 // Defaults is every switch at its default.
@@ -234,19 +334,16 @@ func resolve(file map[string]fileValue, getenv func(string) string) (Settings, [
 	var warnings []string
 	for _, o := range options {
 		if v := envOf(o, getenv); v != "" {
-			value := ""
-			if o.fromEnv != nil {
-				value = o.fromEnv(v)
-			} else if b, ok := envBool(v); ok {
-				value = strconv.FormatBool(b)
-			} else {
-				// never the value: it is whatever was typed, and this goes to the log and the problem report
-				warnings = append(warnings, fmt.Sprintf("环境变量 %s 的值不认识，这次没用它：写 1 打开、0 关闭", o.env))
-			}
-			if value != "" {
+			if value, ok := o.envValue(v); ok {
 				o.set(&s, value)
 				s.origins[o.key] = origin{source: Env, text: o.env + "=" + v}
 				continue
+			}
+			// never the value: it is whatever was typed, and this goes to the log and the problem report
+			if o.list {
+				warnings = append(warnings, fmt.Sprintf("环境变量 %s 的值不认识，这次没用它：写英文逗号隔开的包名，写 0 表示一个都不要", o.env))
+			} else {
+				warnings = append(warnings, fmt.Sprintf("环境变量 %s 的值不认识，这次没用它：写 1 打开、0 关闭", o.env))
 			}
 		}
 		if fv, ok := file[o.key]; ok {
@@ -255,6 +352,20 @@ func resolve(file map[string]fileValue, getenv func(string) string) (Settings, [
 		}
 	}
 	return s, warnings
+}
+
+// envValue is the value o's variable set to v (non-empty) means; ok=false when it is not understood.
+func (o option) envValue(v string) (string, bool) {
+	switch {
+	case o.passThrough:
+		return o.def, true
+	case o.list:
+		return envList(v)
+	case o.values == nil:
+		b, ok := envBool(v)
+		return strconv.FormatBool(b), ok
+	}
+	return "", false // a string switch of our own with a variable: none so far
 }
 
 // envBool reads a switch's variable: 1 / true / on / yes turn it on, 0 / false / off / no off (any case, spaces around).
@@ -301,7 +412,7 @@ func (s Settings) NonDefault() []string {
 	for _, o := range options {
 		org := s.origins[o.key]
 		switch {
-		case org.source == Env && o.fromEnv != nil:
+		case org.source == Env && o.passThrough:
 			out = append(out, fmt.Sprintf("%s = 由模拟器按环境变量 %s 决定", o.key, o.env))
 		case org.source != Default && o.current(s) != o.def:
 			where := fmt.Sprintf("%s 第 %d 行", FileName, org.line)
@@ -329,7 +440,7 @@ func Summary(dir string, getenv func(string) string) []string {
 		org := s.origins[o.key]
 		var value, where string
 		switch {
-		case org.source == Env && o.fromEnv != nil:
+		case org.source == Env && o.passThrough:
 			// the variable is the emulator's own: what it makes of it is the emulator's business
 			out = append(out, fmt.Sprintf("%s = 由模拟器按环境变量 %s 决定", o.key, o.env))
 			continue
@@ -368,8 +479,19 @@ func (s Settings) EmulatorEnv(windows bool) []string {
 	return []string{IRQChipEnv + "=2"}
 }
 
+// quoted is v as the file writes it: a string switch's value in quotes, a list as a TOML array of quoted names.
 func quoted(o option, v string) string {
-	if o.values != nil {
+	switch {
+	case o.list:
+		if v == "" {
+			return "[]"
+		}
+		names := strings.Split(v, ",")
+		for k, n := range names {
+			names[k] = strconv.Quote(n)
+		}
+		return "[" + strings.Join(names, ", ") + "]"
+	case o.values != nil:
 		return strconv.Quote(v)
 	}
 	return v
@@ -474,8 +596,26 @@ func keyValue(p *unstable.Parser, table []string, e *unstable.Node, vals map[str
 }
 
 // valueOf is v as a value of o: a TOML boolean for a boolean switch, one of the listed strings (any case) for a
-// string switch.
+// string switch, an array of package names (strings, each a valid name; the empty array is none) for a list.
 func valueOf(o option, v *unstable.Node) (string, bool) {
+	if o.list {
+		if v.Kind != unstable.Array {
+			return "", false
+		}
+		var names []string
+		it := v.Children()
+		for it.Next() {
+			c := it.Node()
+			if c.Kind == unstable.Comment {
+				continue
+			}
+			if c.Kind != unstable.String {
+				return "", false
+			}
+			names = append(names, string(c.Data))
+		}
+		return packageList(names)
+	}
 	if o.values == nil {
 		if v.Kind == unstable.Bool {
 			return string(v.Data), true
@@ -490,6 +630,9 @@ func valueOf(o option, v *unstable.Node) (string, bool) {
 }
 
 func allowed(o option) string {
+	if o.list {
+		return `英文双引号括起来的包名列表，比如 ["com.hypergryph.arknights"]`
+	}
 	if o.values == nil {
 		return "true / false"
 	}

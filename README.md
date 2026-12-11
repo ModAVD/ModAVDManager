@@ -252,7 +252,7 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
 - 每次开机读一次，改完下次开机生效；删掉等于全用默认值。
 - 优先级：环境变量 > 这个文件 > 默认值，环境变量只在值认得时才盖过文件。环境变量照旧能用，留给 A/B 测试和排障。
 - 写坏了不挡开机：语法错整份按默认值，开关名、段名或值不认识就只忽略那一行，管理器日志里写清哪一行、哪个开关。有不是默认值的开关生效时，开机日志里写一行列出来。问题包不带这份文件的原文，只带选中实例的设置摘要：每个开关的有效值和来源（默认值、文件第几行、环境变量名）。
-- 现在有这几个开关（默认值都是现在的做法）：
+- 现在有这几个开关（除了 `ndk_fast_sigsegv`，默认值都是以前的做法）：
 
 | 开关 | 默认 | 对应的环境变量 | 管什么 |
 | --- | --- | --- | --- |
@@ -261,10 +261,17 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
 | `[host] qos_boost` | `true` | `MODAVD_QOS_BOOST=0` | 不让 Windows 给 qemu 降速（EcoQoS） |
 | `[guest] download_disk` | `true` | `MODAVD_DL_DISK=0` | 上面的下载盘 |
 | `[guest] resource_watch` | `true` | `MODAVD_RES_WATCH=0` | 上面的资源文件监视 |
+| `[guest] ndk_fast_sigsegv` | `["com.hypergryph.arknights", "com.hypergryph.arknights.bilibili"]` | `MODAVD_NDK_FAST_SIGSEGV=<包名>,<包名>`，`0` 表示一个都不要 | 名单里的游戏关掉 ARM 转译层的 `accurate-sigsegv`（ModAVD/ModAVD#488），默认是明日方舟官服和 B 服，见下 |
 
-`MODAVD_*` 这几个环境变量写 1 打开、0 关闭（on / off、true / false、yes / no 也认）；别的值不认，照文件和默认值来。
+`MODAVD_*` 这几个开关的环境变量写 1 打开、0 关闭（on / off、true / false、yes / no 也认）；`MODAVD_NDK_FAST_SIGSEGV` 写英文逗号隔开的包名（比如 `MODAVD_NDK_FAST_SIGSEGV=com.hypergryph.arknights,com.example.game`，每个包名前后的空格不算），写 `0` 表示一个都不要。别的值不认，照文件和默认值来。
 
-- 都只在 Windows 上起作用。`mas-avd.json` 不变：管理器自己维护的状态，以及界面和 `modavd set` 能改的设置还在那里。
+- `ndk_fast_sigsegv` 写成包名列表，比如 `ndk_fast_sigsegv = ["com.hypergryph.arknights"]`，写 `[]` 表示一个都不要。
+  - 镜像给转译层开着 `accurate-sigsegv`。名单里的游戏关掉它，NEON、浮点多的代码快不少：明日方舟在 6 核、有负载的机器上到主页快约 8 %，游戏进程少用约 15 % 的 CPU；关掉后跑完一整轮日常（MAA）没有卡死、闪退。
+  - 默认名单是明日方舟官服 `com.hypergryph.arknights` 和 B 服 `com.hypergryph.arknights.bilibili`（B 服没有单独实测，游戏本体和官服一样）。想关掉，就把名单写成 `[]`（或者设 `MODAVD_NDK_FAST_SIGSEGV=0`）；只想去掉其中一个，就把剩下的那个写进名单。
+  - 代价：靠 SIGSEGV 处理函数恢复执行的程序关掉后会卡死，所以只写验证过的游戏；写进去的游戏卡死、闪退就删掉它。写了名单就整个替换默认名单，要保留明日方舟就把它也写上。
+  - 开机时管理器给名单里每个包设一个客体属性 `modavd.ndk.nosigsegv.<包名>=1`（名单里删掉的设回 `0`），执行桥在这个游戏的进程启动时读它，只改这个进程的转译层标志，别的标志不动。改了名单，下次开机后再启动的游戏才按新名单。
+  - 要实例带执行桥（默认带）；自己写了名单、实例却没装执行桥时，日志里有警告。包名只认字母、数字、下划线和点（至少两段、每段字母开头）；写错一个，整行不用。
+- 除了 `ndk_fast_sigsegv`，都只在 Windows 上起作用。`mas-avd.json` 不变：管理器自己维护的状态，以及界面和 `modavd set` 能改的设置还在那里。
 
 分辨率只有两档：1080p 为 1920×1080 / DPI 280，720p 为 1280×720 / DPI 240。新建默认 1080p，720p 更省资源。管理器的新建和实例设置、CLI `--resolution 1080|720`、MCP `resolution` 使用同一套档位。已有实例按宽高识别：横屏或竖屏的 1920×1080 保持 1080p，其余配置及缺字段的旧配置保持 720p。换档联动宽、高和默认 DPI，保留方向，下次冷启动生效；不使用运行时 `wm size` 或 `wm density`。自动化工具里的分辨率也要跟着改。
 

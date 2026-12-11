@@ -246,7 +246,7 @@ On Apple Silicon macOS, downloads and imports use Android 15 Google Play `arm64-
 - It is read once per start: a change takes effect at the next start. Deleting it means all defaults.
 - Order: the environment variable, then this file, then the default; a variable wins over the file only when its value is understood. The environment variables still work, for A/B tests and troubleshooting.
 - A broken file never stops a start: a syntax error makes the whole file count as defaults; an unknown switch, section or value only that line. The manager's log names the line and the switch. When a switch is not at its default, the start log lists it in one line. Problem reports do not carry the file itself, only a summary for the selected instances: each switch's effective value and where it came from (the default, the file's line, or the environment variable's name).
-- The switches so far (the defaults are what ModAVD did before):
+- The switches so far (apart from `ndk_fast_sigsegv`, the defaults are what ModAVD did before):
 
 | Switch | Default | Environment variable | What it does |
 | --- | --- | --- | --- |
@@ -255,10 +255,17 @@ On Apple Silicon macOS, downloads and imports use Android 15 Google Play `arm64-
 | `[host] qos_boost` | `true` | `MODAVD_QOS_BOOST=0` | Keeps Windows from slowing qemu down (EcoQoS) |
 | `[guest] download_disk` | `true` | `MODAVD_DL_DISK=0` | The download disk above |
 | `[guest] resource_watch` | `true` | `MODAVD_RES_WATCH=0` | The resource file watch above |
+| `[guest] ndk_fast_sigsegv` | `["com.hypergryph.arknights", "com.hypergryph.arknights.bilibili"]` | `MODAVD_NDK_FAST_SIGSEGV=<package>,<package>`, `0` for none | The listed games run the ARM translation layer without `accurate-sigsegv` (ModAVD/ModAVD#488); by default Arknights (official and Bilibili servers), see below |
 
-Write 1 to turn a `MODAVD_*` environment variable on and 0 to turn it off (on / off, true / false and yes / no also work); any other value is not used, and the file and the default apply.
+Write 1 to turn a `MODAVD_*` switch's environment variable on and 0 to turn it off (on / off, true / false and yes / no also work); `MODAVD_NDK_FAST_SIGSEGV` takes package names separated by commas (such as `MODAVD_NDK_FAST_SIGSEGV=com.hypergryph.arknights,com.example.game`; spaces around a name do not count), or `0` for none. Any other value is not used, and the file and the default apply.
 
-- All of them only take effect on Windows. `mas-avd.json` is unchanged: what the manager maintains itself and the settings the manager's pages and `modavd set` change stay there.
+- `ndk_fast_sigsegv` is a list of package names, such as `ndk_fast_sigsegv = ["com.hypergryph.arknights"]`; `[]` means none.
+  - The image runs the translation layer with `accurate-sigsegv` on. The listed games run without it, and code heavy in NEON and floating point gets much faster: on a loaded 6-core host Arknights reached its home screen about 8 % sooner, with about 15 % less CPU in the game process, and ran a full round of daily tasks (MAA) without it with no hang or crash.
+  - The default list is Arknights, official server `com.hypergryph.arknights` and Bilibili server `com.hypergryph.arknights.bilibili` (the Bilibili server was not tested on its own; the game itself is the same). To turn it off, write the list as `[]` (or set `MODAVD_NDK_FAST_SIGSEGV=0`); to drop only one of them, list the other one.
+  - The price: a program that resumes from its SIGSEGV handler hangs without it, so list only games checked to work, and remove a game that hangs or crashes. A list you write replaces the default list as a whole: to keep Arknights, list it as well.
+  - At every start the manager sets a guest property `modavd.ndk.nosigsegv.<package>=1` for each listed package (and `0` for one taken off the list). The execution bridge reads it when that game's process starts and changes the translation layer's flags of that process only; the other flags stay. After editing the list, games started after the next start of the instance follow it.
+  - Needs the execution bridge on the instance (installed by default); when you wrote a list yourself and the instance has no execution bridge, the log has a warning. A package name may hold letters, digits, underscores and dots (two parts at least, each starting with a letter); one wrong name and the whole line is not used.
+- Apart from `ndk_fast_sigsegv`, all of them only take effect on Windows. `mas-avd.json` is unchanged: what the manager maintains itself and the settings the manager's pages and `modavd set` change stay there.
 
 Two display presets are available: 1080p is 1920×1080 / DPI 280; 720p is 1280×720 / DPI 240. New instances default to 1080p. 720p uses fewer resources. The manager forms, CLI `--resolution 1080|720` and MCP `resolution` share these presets. Existing landscape or portrait 1920×1080 instances stay at 1080p; other configurations, including missing dimensions, stay at 720p. Changing the preset updates width, height and the default DPI together, preserves orientation, and takes effect at the next cold boot. No runtime `wm size` or `wm density` is used. Update the resolution in your automation tool as well.
 
