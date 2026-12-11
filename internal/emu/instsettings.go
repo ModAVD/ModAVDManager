@@ -21,7 +21,7 @@ func (m *Manager) bootSettings(inst *avd.Instance) instsettings.Settings {
 	}
 	s, warnings := instsettings.Load(inst.Dir, os.Getenv)
 	for _, w := range warnings {
-		m.Log.Warnf("实例 %d 的设置文件: %s", i, w)
+		m.Log.Warnf("实例 %d 的设置: %s", i, w)
 	}
 	if changed := s.NonDefault(); len(changed) > 0 {
 		m.Log.Infof("实例 %d 这次开机不是默认值的设置: %s", i, strings.Join(changed, "；"))

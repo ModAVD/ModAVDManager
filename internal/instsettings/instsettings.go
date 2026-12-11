@@ -3,12 +3,13 @@
 // instance copies it and deleting one deletes it. mas-avd.json keeps what the manager itself maintains and what the
 // manager's pages and `modavd set` change; nothing moves from there to here.
 //
-// Each start reads it once (Load): a switch's environment variable when set (non-empty) wins, then the file, then the
-// default. A file that is broken in any way never stops a start: a syntax error makes the whole file count as absent,
-// an unknown switch or value only that line, and each is one warning naming the line. A warning never repeats what the
-// person wrote (the line, a name, a value): it can end up in the manager's log and the problem report, and a hand-edited
-// file may hold anything. It names the line, our own switch or table name where it is a known one, the kind of error and
-// the fix.
+// Each start reads it once (Load): a switch's environment variable when set (non-empty) and understood (1 / 0, also
+// on / off, true / false, yes / no) wins, then the file, then the default. A file that is broken in any way never
+// stops a start: a syntax error makes the whole file count as absent, an unknown switch or value only that line, and
+// each is one warning naming the line. An environment variable whose value is not understood is not used (one warning
+// naming the variable). A warning never repeats what the person wrote (the line, a name, a value): it can end up in
+// the manager's log and the problem report, and a hand-edited file may hold anything. It names the line, our own
+// switch or table name where it is a known one, the kind of error and the fix.
 //
 // A switch is one entry of options: the template, the parser and the summary of what is not default all come from
 // there, so the next one (a list of packages for ModAVD/ModAVD#488, the chain properties of #489) is an entry plus a
@@ -93,8 +94,8 @@ type option struct {
 	values []string // the allowed values of a string switch; nil: a boolean
 	def    string   // the default as written in the file: true / false or one of values
 	zh, en string   // the comment above it in the template: what it does, when to change it
-	// fromEnv is the value an environment variable set to v (non-empty) means; nil: a boolean that "off" (any case,
-	// spaces around) turns off and any other value on, as these variables always worked
+	// fromEnv is the value an environment variable set to v (non-empty) means; nil: a boolean, which the variable sets
+	// with 1 / 0 (also on / off, true / false, yes / no; any case, spaces around), any other value is not used
 	fromEnv func(v string) string
 	field   func(s *Settings) any // *bool or *string
 }
@@ -208,8 +209,9 @@ func Defaults() Settings {
 }
 
 // Load reads dir's modavd.toml and the environment through getenv (os.Getenv outside tests): a switch's variable when
-// set wins, then the file, then the default. warnings say what of the file was not used and why, one line each; a
-// missing file is no warning, one that cannot be read counts as absent with a warning.
+// set and understood wins, then the file, then the default. warnings say what was not used and why, one line each: a
+// missing file is no warning, one that cannot be read counts as absent with a warning, and a variable whose value is
+// not understood is not used, with a warning.
 func Load(dir string, getenv func(string) string) (Settings, []string) {
 	var file map[string]fileValue
 	var warnings []string
@@ -220,31 +222,49 @@ func Load(dir string, getenv func(string) string) (Settings, []string) {
 	case !errors.Is(err, fs.ErrNotExist):
 		warnings = append(warnings, fmt.Sprintf("%s 读不了，这次全按默认值: %v", FileName, err))
 	}
-	return resolve(file, getenv), warnings
+	s, envWarnings := resolve(file, getenv)
+	return s, append(warnings, envWarnings...)
 }
 
-// resolve applies the order: environment, file, default.
-func resolve(file map[string]fileValue, getenv func(string) string) Settings {
+// resolve applies the order: environment, file, default. The warnings are the variables whose value is not understood.
+func resolve(file map[string]fileValue, getenv func(string) string) (Settings, []string) {
 	s := Defaults()
 	s.origins = map[string]origin{}
+	var warnings []string
 	for _, o := range options {
 		if v := envOf(o, getenv); v != "" {
-			value := "true"
+			value := ""
 			if o.fromEnv != nil {
 				value = o.fromEnv(v)
-			} else if strings.EqualFold(strings.TrimSpace(v), "off") {
-				value = "false"
+			} else if b, ok := envBool(v); ok {
+				value = strconv.FormatBool(b)
+			} else {
+				// never the value: it is whatever was typed, and this goes to the log and the problem report
+				warnings = append(warnings, fmt.Sprintf("环境变量 %s 的值不认识，这次没用它：写 1 打开、0 关闭", o.env))
 			}
-			o.set(&s, value)
-			s.origins[o.key] = origin{source: Env, text: o.env + "=" + v}
-			continue
+			if value != "" {
+				o.set(&s, value)
+				s.origins[o.key] = origin{source: Env, text: o.env + "=" + v}
+				continue
+			}
 		}
 		if fv, ok := file[o.key]; ok {
 			o.set(&s, fv.value)
 			s.origins[o.key] = origin{source: File, text: fv.value, line: fv.line}
 		}
 	}
-	return s
+	return s, warnings
+}
+
+// envBool reads a switch's variable: 1 / true / on / yes turn it on, 0 / false / off / no off (any case, spaces around).
+func envBool(v string) (on, ok bool) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "on", "yes":
+		return true, true
+	case "0", "false", "off", "no":
+		return false, true
+	}
+	return false, false
 }
 
 func envOf(o option, getenv func(string) string) string {
@@ -257,7 +277,7 @@ func envOf(o option, getenv func(string) string) string {
 // Source is where key's value came from.
 func (s Settings) Source(key string) Source { return s.origins[key].source }
 
-// Origin names where key's value came from, for a log line: "MODAVD_DL_DISK=off", "modavd.toml 第 12 行
+// Origin names where key's value came from, for a log line: "MODAVD_DL_DISK=0", "modavd.toml 第 12 行
 // download_disk = false", or "默认值".
 func (s Settings) Origin(key string) string {
 	o := s.origins[key]

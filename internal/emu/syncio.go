@@ -32,7 +32,7 @@ import (
 //
 // Windows only: the other hosts use another accelerator and were not measured.
 const (
-	// envSyncIO set to "off" starts the emulator without the two arguments (A/B runs, and the way back), as does
+	// envSyncIO set to "0" starts the emulator without the two arguments (A/B runs, and the way back), as does
 	// sync_io = false in the instance's modavd.toml (instsettings); the variable wins over the file.
 	envSyncIO = "MODAVD_SYNC_IO"
 	// cstFileName is the table in the instance's own folder, rewritten when the CPU count changes.

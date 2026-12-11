@@ -361,7 +361,7 @@ func (m *Manager) tuneHostScheduling(p host.Process, cores int, settings instset
 
 // The execution speed throttling of qemu is turned off by default (ModAVD/ModAVD#290): a headless or background
 // instance is otherwise an EcoQoS candidate, which on hybrid processors means the efficiency cores and lower clocks for
-// the translated game's main thread. MODAVD_QOS_BOOST=off or qos_boost = false in the instance's modavd.toml
+// the translated game's main thread. MODAVD_QOS_BOOST=0 or qos_boost = false in the instance's modavd.toml
 // (instsettings) leave it to Windows (A/B runs, and the way back).
 
 // qosBoostNote runs disable (host.DisableExecutionThrottling) when on, and says what came of it for the scheduling

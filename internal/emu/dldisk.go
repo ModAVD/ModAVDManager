@@ -20,7 +20,7 @@ import (
 // On by default: nobody finds a switch for this, and a download ten times slower is what people notice.
 // Windows only so far: that is where it was measured (API 34 guest, GKI 6.1).
 
-// MODAVD_DL_DISK=off, or download_disk = false in the instance's modavd.toml (instsettings), removes the disks at the
+// MODAVD_DL_DISK=0, or download_disk = false in the instance's modavd.toml (instsettings), removes the disks at the
 // next boot (the downloads in flight go back into the plain folders) and starts no watcher.
 
 // downloadDiskTimeout covers the script's wait for the shared storage (20 s), making an image (about a second) and
