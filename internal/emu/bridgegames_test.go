@@ -43,14 +43,14 @@ func TestBridgeGamesScript(t *testing.T) {
 	}{
 		{"nothing changes", managed("com.a.b"), []string{"com.a.b"}, ""},
 		{"empty, already managed", managed(), nil, ""},
-		// the per-package properties first, the switch last
+		// the per-package properties first, the switch last, each only when the one before it went through
 		{"first time", bridgeGamesState{}, []string{"com.a.b", "com.c.d"},
-			"setprop modavd.gate.on.com.a.b 1; setprop modavd.gate.on.com.c.d 1; setprop modavd.gate.managed 1"},
+			"setprop modavd.gate.on.com.a.b 1 && setprop modavd.gate.on.com.c.d 1 && setprop modavd.gate.managed 1"},
 		// none: managed with no package on, not "unset" (that is the built-in list)
 		{"none, first time", bridgeGamesState{}, nil, "setprop modavd.gate.managed 1"},
 		{"managed set to something else", bridgeGamesState{managed: "0"}, nil, "setprop modavd.gate.managed 1"},
 		{"edited", managed("com.a.b", "com.c.d"), []string{"com.e.f", "com.c.d"},
-			"setprop modavd.gate.on.com.e.f 1; setprop modavd.gate.on.com.a.b 0"},
+			"setprop modavd.gate.on.com.e.f 1 && setprop modavd.gate.on.com.a.b 0"},
 		{"cleared", managed("com.a.b"), nil, "setprop modavd.gate.on.com.a.b 0"},
 	} {
 		if got := bridgeGamesScript(c.s, c.want); got != c.script {
@@ -78,7 +78,7 @@ func TestBridgeGamesReport(t *testing.T) {
 			bridgeGamesState{managed: "1", on: []string{"com.a.a", "com.z.z"}}, false,
 			strings.Replace(written, "%s", `固定为 ["com.z.z", "com.a.a"]（modavd.toml 第 2 行）`, 1)},
 		{"none", nil, "固定为 []（modavd.toml 第 2 行）", bridgeGamesState{managed: "1"}, false,
-			"实例 3 执行桥游戏名单已写进客体属性: 固定为 []（modavd.toml 第 2 行），之后启动的应用都不走执行桥"},
+			"实例 3 执行桥游戏名单已写进客体属性: 固定为 []（modavd.toml 第 2 行）（名单是空的：执行桥认这些属性的话，之后启动的应用都不走执行桥）"},
 		{"not managed", two, auto, bridgeGamesState{on: []string{"com.a.a", "com.z.z"}}, true,
 			"实例 3 执行桥游戏名单没设上：要的 com.z.z、com.a.a，读回 modavd.gate.managed=无、名单里的 com.a.a、com.z.z"},
 		{"one missing", two, auto, bridgeGamesState{managed: "1", on: []string{"com.a.a"}}, true,
@@ -86,7 +86,9 @@ func TestBridgeGamesReport(t *testing.T) {
 		{"one left on", nil, "固定为 []（环境变量 MODAVD_BRIDGE_GAMES）", bridgeGamesState{managed: "1", on: []string{"com.a.a"}}, true,
 			"实例 3 执行桥游戏名单没设上：要的 无，读回 modavd.gate.managed=1、名单里的 com.a.a"},
 		{"override set by hand", two, auto, bridgeGamesState{managed: "1", on: []string{"com.a.a", "com.z.z"}, target: "none"}, true,
-			strings.Replace(written, "%s", auto, 1) + "；但设了 modavd.gate.target（排障用），执行桥这时按它、不按这个名单"},
+			"实例 3 执行桥游戏名单已写进客体属性: " + auto + "；但设了 modavd.gate.target（排障用），执行桥这时按它、不按这个名单"},
+		{"override set by hand, none", nil, "固定为 []（modavd.toml 第 2 行）", bridgeGamesState{managed: "1", target: "com.a.a"}, true,
+			"实例 3 执行桥游戏名单已写进客体属性: 固定为 []（modavd.toml 第 2 行）；但设了 modavd.gate.target（排障用），执行桥这时按它、不按这个名单"},
 	} {
 		warn, msg := bridgeGamesReport(3, c.want, c.desc, c.now)
 		if warn != c.warn || msg != c.msg {

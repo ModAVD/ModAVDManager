@@ -57,6 +57,35 @@ func TestTranslate(t *testing.T) {
 	}
 }
 
+// A switch of modavd.toml in the words of instsettings ("auto（…）", "固定为 …（…）") inside another line, in the real
+// table: the line of the step that applies bridge_games (ModAVD/ModAVD#506) and the start's line of pinned settings
+// (ModAVD/ModAVD#491). Each is translated by the key it was made from, the switch's words as an argument of it.
+func TestSettingsWordsInALine(t *testing.T) {
+	const written = "Instance 3: the execution bridge's game list is written to the guest properties: "
+	const read = " (the execution bridge reads it when a game's process starts; where it takes effect, logcat has a gate: line with source=managed)"
+	for _, tc := range []struct{ in, want string }{
+		// what auto stands for has brackets of its own
+		{"实例 3 执行桥游戏名单已写进客体属性: auto（阴阳师（7 个渠道包）、如鸢国服、明日方舟官服和 B 服）（执行桥在游戏进程启动时读它，生效时 logcat 有 source=managed 的 gate: 行）",
+			written + "auto (Onmyoji (7 channel packages), Ruyuan China server, Arknights official and Bilibili servers)" + read},
+		{`实例 3 执行桥游戏名单已写进客体属性: 固定为 ["com.z.z", "com.a.a"]（modavd.toml 第 2 行）（执行桥在游戏进程启动时读它，生效时 logcat 有 source=managed 的 gate: 行）`,
+			written + `pinned to ["com.z.z", "com.a.a"] (modavd.toml line 2)` + read},
+		{"实例 3 执行桥游戏名单已写进客体属性: 固定为 []（环境变量 MODAVD_BRIDGE_GAMES）（名单是空的：执行桥认这些属性的话，之后启动的应用都不走执行桥）",
+			written + "pinned to [] (environment variable MODAVD_BRIDGE_GAMES) (the list is empty: if the execution bridge reads these properties, apps started from now on do not use it)"},
+		{"实例 3 执行桥游戏名单已写进客体属性: auto（阴阳师（7 个渠道包）、如鸢国服、明日方舟官服和 B 服）；但设了 modavd.gate.target（排障用），执行桥这时按它、不按这个名单",
+			written + "auto (Onmyoji (7 channel packages), Ruyuan China server, Arknights official and Bilibili servers); but modavd.gate.target is set (for troubleshooting), and the execution bridge goes by it instead of this list"},
+		{"实例 3 这次开机固定了的设置（其余都是 auto）: host.qos_boost = 固定为 false（modavd.toml 第 6 行）",
+			"Instance 3 settings pinned for this start (the rest are auto): host.qos_boost = pinned to false (modavd.toml line 6)"},
+		{`实例 3 这次开机固定了的设置（其余都是 auto）: guest.bridge_games = 固定为 ["com.a.b"]（环境变量 MODAVD_BRIDGE_GAMES）`,
+			`Instance 3 settings pinned for this start (the rest are auto): guest.bridge_games = pinned to ["com.a.b"] (environment variable MODAVD_BRIDGE_GAMES)`},
+		{"实例 3 这次开机固定了的设置（其余都是 auto）: emulator.whpx_kernel_irqchip = 由模拟器按环境变量 ANDROID_EMU_WHPX_KERNEL_IRQCHIP 决定",
+			"Instance 3 settings pinned for this start (the rest are auto): emulator.whpx_kernel_irqchip = decided by the emulator from the environment variable ANDROID_EMU_WHPX_KERNEL_IRQCHIP"},
+	} {
+		if got := Translate(English, tc.in); got != tc.want {
+			t.Errorf("%q:\n got %q\nwant %q", tc.in, got, tc.want)
+		}
+	}
+}
+
 func TestParseFormat(t *testing.T) {
 	segs := parseFormat("a %d b %[3]s c %%d %v %.1f%%")
 	var verbs []string

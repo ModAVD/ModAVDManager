@@ -96,7 +96,7 @@ func TestSetupBridgeGamesAuto(t *testing.T) {
 	for _, pkg := range settings.BridgeGames {
 		cmds = append(cmds, "setprop modavd.gate.on."+pkg+" 1")
 	}
-	want := "su 0 sh -c '" + strings.Join(append(cmds, "setprop modavd.gate.managed 1"), "; ") + "'"
+	want := "su 0 sh -c '" + strings.Join(append(cmds, "setprop modavd.gate.managed 1"), " && ") + "'"
 	if !reflect.DeepEqual(scripts, []string{want}) {
 		t.Errorf("scripts %q", scripts)
 	}
@@ -119,7 +119,7 @@ func TestSetupBridgeGamesPinned(t *testing.T) {
 		{gateBridge + gateProps("com.hypergryph.arknights") + "[modavd.gate.on.com.netease.onmyoji]: [0]\n", ""},
 	})
 	if !reflect.DeepEqual(scripts, []string{
-		"su 0 sh -c 'setprop modavd.gate.on.com.hypergryph.arknights 1; setprop modavd.gate.on.com.netease.onmyoji 0'"}) {
+		"su 0 sh -c 'setprop modavd.gate.on.com.hypergryph.arknights 1 && setprop modavd.gate.on.com.netease.onmyoji 0'"}) {
 		t.Errorf("scripts %q", scripts)
 	}
 	if len(msgs) != 1 || !strings.Contains(msgs[0], `名单已写进客体属性: 固定为 ["com.hypergryph.arknights"]（modavd.toml 第 2 行）（`) {
@@ -133,7 +133,7 @@ func TestSetupBridgeGamesPinned(t *testing.T) {
 	if !reflect.DeepEqual(scripts, []string{"su 0 sh -c 'setprop modavd.gate.managed 1'"}) {
 		t.Errorf("[]: scripts %q", scripts)
 	}
-	if len(msgs) != 1 || !strings.Contains(msgs[0], "固定为 []（modavd.toml 第 2 行），之后启动的应用都不走执行桥") {
+	if len(msgs) != 1 || !strings.Contains(msgs[0], "固定为 []（modavd.toml 第 2 行）（名单是空的：执行桥认这些属性的话，之后启动的应用都不走执行桥）") {
 		t.Errorf("[]: log %q", msgs)
 	}
 }
@@ -155,6 +155,31 @@ func TestSetupBridgeGamesNoBridge(t *testing.T) {
 	arm.Set("abi.type", "arm64-v8a")
 	if scripts, msgs := runSetupBridgeGames(t, arm, bridgeGamesFile(t, `["com.a.b"]`), nil); len(scripts)+len(msgs) != 0 {
 		t.Errorf("arm64: %q %q", scripts, msgs)
+	}
+}
+
+// A script that fails (a setprop did, and those after it did not run): one warning with what su said, and no read-back
+// that could call it written.
+func TestSetupBridgeGamesScriptFails(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	logs := &allLines{}
+	m := New(r, logx.New(logs.sink))
+	getprops, scripts := 0, 0
+	m.ADB.Exec = func(_ context.Context, args []string, stdout, _ io.Writer) int {
+		switch cmd := args[len(args)-1]; {
+		case cmd == "getprop":
+			getprops++
+			fmt.Fprint(stdout, gateBridge)
+		case strings.HasPrefix(cmd, "su 0 "):
+			scripts++
+			fmt.Fprint(stdout, "setprop: failed to set property")
+			return 1
+		}
+		return 0
+	}
+	m.setupBridgeGames(context.Background(), &avd.Instance{Index: 2, Name: "mas_2", Config: avd.NewIni()}, instsettings.Defaults())
+	if getprops != 1 || scripts != 1 || !reflect.DeepEqual(logs.lines, []string{"实例 2 执行桥游戏名单没设上: setprop: failed to set property"}) {
+		t.Errorf("%d getprops, %d scripts, log %q", getprops, scripts, logs.lines)
 	}
 }
 

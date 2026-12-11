@@ -66,6 +66,8 @@ func readBridgeGamesState(out string) bridgeGamesState {
 // bridgeGamesScript sets the properties from s to want: 1 for those wanted and not on, 0 for those on and not wanted,
 // and modavd.gate.managed = 1 last, so that the bridge goes by the per-package properties only once they are in place.
 // "" when nothing changes. want holds valid package names only (instsettings), so they go into the script as they are.
+// The commands are chained with &&: when one fails the rest do not run, so the switch is not turned on over a list
+// that is only half there (the bridge then keeps to its built-in list) and su's exit code says so.
 func bridgeGamesScript(s bridgeGamesState, want []string) string {
 	var cmds []string
 	for _, pkg := range want {
@@ -81,7 +83,7 @@ func bridgeGamesScript(s bridgeGamesState, want []string) string {
 	if s.managed != "1" {
 		cmds = append(cmds, "setprop "+gateManagedProp+" 1")
 	}
-	return strings.Join(cmds, "; ")
+	return strings.Join(cmds, " && ")
 }
 
 // setupBridgeGames puts the properties in line with settings' bridge_games and logs what came of it.
@@ -134,14 +136,15 @@ func bridgeGamesReport(i int, want []string, desc string, now bridgeGamesState) 
 		return true, fmt.Sprintf("实例 %d 执行桥游戏名单没设上：要的 %s，读回 %s=%s、名单里的 %s", i, pkgsText(want),
 			gateManagedProp, orText(now.managed, "无"), pkgsText(now.on))
 	}
-	if len(want) == 0 {
-		msg = fmt.Sprintf("实例 %d 执行桥游戏名单已写进客体属性: %s，之后启动的应用都不走执行桥", i, desc)
-	} else {
-		msg = fmt.Sprintf("实例 %d 执行桥游戏名单已写进客体属性: %s（执行桥在游戏进程启动时读它，生效时 logcat 有 source=managed 的 gate: 行）", i, desc)
-	}
 	if now.target != "" {
-		// set by hand for troubleshooting: it wins over the list above
-		return true, msg + fmt.Sprintf("；但设了 %s（排障用），执行桥这时按它、不按这个名单", gateTargetProp)
+		// set by hand for troubleshooting: it wins over the list, so nothing on how the list would show in logcat. One
+		// format string of its own, not a tail glued to the lines below: a message is translated by the key it was made
+		// from (i18n), and one made of two is matched by neither
+		return true, fmt.Sprintf("实例 %d 执行桥游戏名单已写进客体属性: %s；但设了 %s（排障用），执行桥这时按它、不按这个名单", i, desc, gateTargetProp)
 	}
-	return false, msg
+	if len(want) == 0 {
+		// no listed process, so no gate: line either; still "if the bridge reads them", as for a list with games
+		return false, fmt.Sprintf("实例 %d 执行桥游戏名单已写进客体属性: %s（名单是空的：执行桥认这些属性的话，之后启动的应用都不走执行桥）", i, desc)
+	}
+	return false, fmt.Sprintf("实例 %d 执行桥游戏名单已写进客体属性: %s（执行桥在游戏进程启动时读它，生效时 logcat 有 source=managed 的 gate: 行）", i, desc)
 }
