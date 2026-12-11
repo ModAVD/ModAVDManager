@@ -94,7 +94,7 @@ func TestMain(m *testing.M) {
 	}
 	// No test may reach the machine's default adb server (5037): boot watches registering there are faked.
 	shareDefaultAdbServer = func(context.Context, int) (bool, error) { return false, nil }
-	os.Exit(m.Run())
+	os.Exit(testutil.RunWithTempUserDirs(m))
 }
 
 // fakeAdbServerMain listens on MODAVD_EMU_FAKE_ADB_PORT (if set) and waits, at most 2 minutes, until it is ended.

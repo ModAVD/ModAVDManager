@@ -49,7 +49,7 @@
 | `joystick` | `center` 和 `radius`，与 `directional` 触发配对 |
 | `ldPlayerJoystick` | `center` 和 `radius`，与 `directional` 触发配对。保留雷电默认方向盘的触点移动和松键行为。 |
 | `systemKey` | `key` 为 `BACK` 或 `HOME` |
-| `guestKey` | `key` 为 `ESCAPE`。`mode` 为 `pulse` 时发送一次按下和松开，为 `hold` 时跟随触发键并在取消时松开。触发键限无修饰键的键盘字母、主键盘数字或空格。 |
+| `guestKey` | `key` 为 `ESCAPE`。`mode` 为 `pulse` 时发送一次按下和松开，为 `hold` 时跟随触发键并在取消时松开。不同绑定共用同一个客体 Escape。保持期间触发 `pulse` 会立即松开 Escape，之后松开原触发键不会再次发送松开事件。触发键限无修饰键的键盘字母、主键盘数字或空格。 |
 
 位置用 `[x, y]` 表示，数值在 0 到 1 之间，相对于内容画面。摇杆半径相对于内容画面的短边，大于 0 且最多为 0.5。整个圆必须在参考画面内。时长为 1 至 10000 的整数毫秒。单独轻按支持一次性动作。立即按住只支持 `hold`，并与使用同一修饰键的组合冲突。Windows 保留的组合键无效。
 

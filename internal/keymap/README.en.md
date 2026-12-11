@@ -49,7 +49,7 @@ Keyboard codes are `KeyA` to `KeyZ`, `Digit0` to `Digit9`, `Enter`, `Space`, `Ta
 | `joystick` | `center` and `radius`. Use with a `directional` trigger |
 | `ldPlayerJoystick` | `center` and `radius`. Use with a `directional` trigger. Preserves the touch movement and key release behavior of the default LDPlayer directional wheel. |
 | `systemKey` | `key` is `BACK` or `HOME` |
-| `guestKey` | `key` is `ESCAPE`. Mode `pulse` sends one press and release. Mode `hold` follows the trigger and releases on cancellation. Use an unmodified keyboard letter, top-row digit or Space. |
+| `guestKey` | `key` is `ESCAPE`. Mode `pulse` sends one press and release. Mode `hold` follows the trigger and releases on cancellation. Bindings share the same guest Escape key. A pulse during a hold releases Escape immediately. Releasing the original trigger later sends no second release. Use an unmodified keyboard letter, top-row digit or Space. |
 
 Points are two-element arrays `[x, y]` with values from 0 to 1 across the content area. The joystick radius is a fraction of the shorter content edge, greater than 0 and at most 0.5. The full circle must fit in the reference viewport. Durations are whole milliseconds from 1 through 10000. An isolated modifier tap supports one-shot actions. An immediate modifier hold requires `hold` and conflicts with any combination using that modifier. Windows-reserved combinations are invalid.
 
