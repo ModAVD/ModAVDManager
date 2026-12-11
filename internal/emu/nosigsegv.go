@@ -13,14 +13,17 @@ import (
 // accurate-sigsegv off per game (ModAVD/ModAVD#488). The image turns the ARM translation layer's accurate-sigsegv flag
 // on for every app; without it the optimizing tier stops splitting a block at every memory access that may fault (NEON
 // loops 0.59-0.66 of the time, scalar float 0.85; Arknights at its home screen 8 % sooner with 15 % less game CPU on a
-// loaded 6-core host), but code whose SIGSEGV handler edits the context and resumes hangs there. So it is an advanced
-// switch, off by default: the games listed in ndk_fast_sigsegv of the instance's modavd.toml (instsettings).
+// loaded 6-core host), but code whose SIGSEGV handler edits the context and resumes hangs there. So it goes per game:
+// the games listed in ndk_fast_sigsegv of the instance's modavd.toml (instsettings), Arknights by default (a full round
+// of its daily tasks ran without it with no hang or crash).
 //
 // The execution bridge's shim reads one property per package, noSigsegvPrefix + <package> = 1, when that package's
-// process starts, before the translation layer reads its flags (ModAVD bridge/nbshim, same PR series). One property
+// process starts, before the translation layer reads its flags (ModAVD bridge/nbshim, ModAVD/ModAVD#512). One property
 // per package because a non-ro property value holds at most 91 bytes, a handful of package names. Properties are gone
 // at the next boot, so every boot sets them; one left at 1 by an earlier start of this boot whose list had it is set to
-// 0. A game started before this step keeps the flags it started with.
+// 0. A game started before this step keeps the flags it started with. An older shim of the same name does not read
+// them, and the manager cannot tell (an adopted instance keeps the bridge it booted with), so the log says the list
+// was written, not that it took effect: the shim's own logcat line says that.
 
 // noSigsegvPrefix is the properties' prefix; the shim reads the same.
 const noSigsegvPrefix = "modavd.ndk.nosigsegv."
@@ -100,9 +103,17 @@ func (m *Manager) setupNoSigsegv(ctx context.Context, inst *avd.Instance, settin
 			m.Log.Warnf("实例 %d 转译层 accurate-sigsegv 名单没设上: %s", i, orText(tail(r.Out, 200), fmt.Sprintf("退出码 %d", r.Code)))
 			return
 		}
-		on, bridge = noSigsegvState(m.shell(ctx, i, "getprop", 0).Out)
+		// read back: an output that cannot be read is no proof of anything, an empty list least of all
+		r := m.shell(ctx, i, "getprop", 0)
+		if r.Code != 0 {
+			m.Log.Warnf("实例 %d 转译层 accurate-sigsegv 名单写了但读不回客体属性，没确认: %s", i,
+				orText(tail(r.Out, 200), fmt.Sprintf("退出码 %d", r.Code)))
+			return
+		}
+		on, bridge = noSigsegvState(r.Out)
 	}
-	if warn, msg := noSigsegvReport(i, want, before, on, bridge); msg != "" {
+	userSet := settings.Source(instsettings.KeyNDKFastSigsegv) != instsettings.Default
+	if warn, msg := noSigsegvReport(i, want, before, on, bridge, userSet); msg != "" {
 		if warn {
 			m.Log.Warnf("%s", msg)
 		} else {
@@ -112,9 +123,12 @@ func (m *Manager) setupNoSigsegv(ctx context.Context, inst *avd.Instance, settin
 }
 
 // noSigsegvReport judges the properties read back (on, sorted) against want; before is what was on until this step.
-// Where the list came from is in the start's line of settings not at their default (bootSettings). No message when
-// nothing is wanted and nothing was on.
-func noSigsegvReport(i int, want, before, on []string, bridge string) (warn bool, msg string) {
+// Where the list came from is in the start's line of settings not at their default (bootSettings); userSet says it is
+// not the default list. No message when nothing is wanted and nothing was on, nor for the default list on an instance
+// without the execution bridge (`start --no-bridge` chose that; a warning at every start would be noise). The message
+// says the list was written, never that the games run without the flag: only a shim that reads the properties does
+// that, and its logcat line is the proof.
+func noSigsegvReport(i int, want, before, on []string, bridge string, userSet bool) (warn bool, msg string) {
 	if !slices.Equal(slices.Sorted(slices.Values(want)), on) {
 		return true, fmt.Sprintf("实例 %d 转译层 accurate-sigsegv 名单没设上：要关的 %s，读回 %s", i, pkgsText(want), pkgsText(on))
 	}
@@ -125,10 +139,14 @@ func noSigsegvReport(i int, want, before, on []string, bridge string) (warn bool
 		return false, fmt.Sprintf("实例 %d 转译层 accurate-sigsegv: 名单已清空，之后启动的应用都照常开着", i)
 	}
 	if bridge != bridgeProp {
+		if !userSet {
+			return false, ""
+		}
 		return true, fmt.Sprintf("实例 %d 转译层 accurate-sigsegv 名单（%s）不起作用：实例没装执行桥（%s）", i, pkgsText(want),
 			orText(bridge, "没有原生桥"))
 	}
-	return false, fmt.Sprintf("实例 %d 转译层 accurate-sigsegv: 这些游戏之后启动时关掉: %s", i, pkgsText(want))
+	return false, fmt.Sprintf("实例 %d 转译层 accurate-sigsegv 名单已写进客体属性: %s（执行桥在这些游戏启动时读它，生效时 logcat 有 ModAvdNB 的 nosigsegv 行）",
+		i, pkgsText(want))
 }
 
 func pkgsText(pkgs []string) string {

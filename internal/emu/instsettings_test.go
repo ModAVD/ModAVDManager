@@ -3,6 +3,7 @@ package emu
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,7 +27,8 @@ func TestBootSettings(t *testing.T) {
 	if b, err := os.ReadFile(instsettings.Path(dir)); err != nil || string(b) != string(instsettings.Template()) {
 		t.Fatalf("template: %q, %v", b, err)
 	}
-	if !s.DownloadDisk || !s.SyncIO || s.WHPXKernelIRQChip != instsettings.IRQChipAuto {
+	if !s.DownloadDisk || !s.SyncIO || s.WHPXKernelIRQChip != instsettings.IRQChipAuto ||
+		!slices.Equal(s.NDKFastSigsegv, []string{"com.hypergryph.arknights", "com.hypergryph.arknights.bilibili"}) {
 		t.Fatalf("defaults: %+v", s)
 	}
 	if msgs := strings.Join(c.lines, "\n"); !strings.Contains(msgs, "实例 4 补上了设置文件模板") || strings.Contains(msgs, "不是默认值") {

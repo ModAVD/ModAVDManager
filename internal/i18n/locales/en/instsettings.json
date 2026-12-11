@@ -24,6 +24,6 @@
   "默认值": "the default",
   "环境变量 %s 的值不认识，这次没用它：写英文逗号隔开的包名，写 0 表示一个都不要": "The value of the environment variable %s is not understood and is not used this time: write package names separated by commas, or 0 for none",
   "英文双引号括起来的包名列表，比如 [\"com.hypergryph.arknights\"]": "a list of package names in straight double quotes, such as [\"com.hypergryph.arknights\"]",
-  "这些游戏（写包名，比如 [\"com.hypergryph.arknights\"]）关掉 ARM 转译层的 accurate-sigsegv：NEON、浮点多的代码快不少，CPU 吃紧的机器上加载更快。有的游戏靠 SIGSEGV 恢复执行，关掉后会卡死，只写验证过的游戏。默认空。写进去的游戏卡死、闪退就把它删掉。实例要带执行桥（默认带）。": null,
+  "这些游戏（写包名）关掉 ARM 转译层的 accurate-sigsegv：NEON、浮点多的代码快不少，CPU 吃紧的机器上加载更快。默认是明日方舟官服和 B 服。想关掉就写成 []，只留一个就只写那一个；写了就整个替换默认名单。有的游戏靠 SIGSEGV 恢复执行，关掉后会卡死，只加验证过的游戏；写进去的游戏卡死、闪退就把它删掉。实例要带执行桥（默认带）。": null,
   "（是不是要写在 [%v] 下面？）": " (did you mean to put it under [%v]?)"
 }

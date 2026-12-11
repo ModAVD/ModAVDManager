@@ -22,7 +22,8 @@ func write(t *testing.T, dir, text string) {
 }
 
 func TestDefaults(t *testing.T) {
-	want := Settings{WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DownloadDisk: true, ResourceWatch: true}
+	want := Settings{WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DownloadDisk: true, ResourceWatch: true,
+		NDKFastSigsegv: defaultNoSigsegv}
 	if got := Defaults(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Defaults() = %+v, want %+v", got, want)
 	}
@@ -84,7 +85,7 @@ func TestParseValues(t *testing.T) {
 	if len(warns) != 0 {
 		t.Fatalf("warnings: %q", warns)
 	}
-	want := Settings{WHPXKernelIRQChip: IRQChipOff}
+	want := Settings{WHPXKernelIRQChip: IRQChipOff, NDKFastSigsegv: defaultNoSigsegv}
 	s2 := s
 	s2.origins = nil
 	if !reflect.DeepEqual(s2, want) {
@@ -274,7 +275,7 @@ func TestSummary(t *testing.T) {
 		"host.qos_boost = false（modavd.toml 第 6 行）",
 		"guest.download_disk = true（环境变量 MODAVD_DL_DISK）",
 		"guest.resource_watch = false（环境变量 MODAVD_RES_WATCH）",
-		"guest.ndk_fast_sigsegv = []（默认值）",
+		`guest.ndk_fast_sigsegv = ["com.hypergryph.arknights", "com.hypergryph.arknights.bilibili"]（默认值）`,
 		"",
 		"警告：",
 		`- modavd.toml 第 4 行 emulator.sync_io 的值不认识（只能是 true / false），按默认值 true`,
@@ -488,9 +489,22 @@ func TestEnvSwitchValues(t *testing.T) {
 	}
 }
 
-// ndk_fast_sigsegv (ModAVD/ModAVD#488): an array of package names in the file, each kept once in the order written;
-// an empty array is none; anything else is that line not used, with a warning that does not quote it.
+// defaultNoSigsegv is ndk_fast_sigsegv's default: Arknights, official and Bilibili servers.
+var defaultNoSigsegv = []string{"com.hypergryph.arknights", "com.hypergryph.arknights.bilibili"}
+
+// ndk_fast_sigsegv (ModAVD/ModAVD#488): Arknights by default; an array of package names in the file replaces that,
+// each kept once in the order written; an empty array is none (and so not the default); anything else is that line
+// not used (the default list applies), with a warning that does not quote it.
 func TestPackageListInFile(t *testing.T) {
+	// no file, or the template: the default list, not listed as changed
+	if s, warns := Load(t.TempDir(), noEnv); len(warns) != 0 || !reflect.DeepEqual(s.NDKFastSigsegv, defaultNoSigsegv) ||
+		len(s.NonDefault()) != 0 || s.Source(KeyNDKFastSigsegv) != Default {
+		t.Fatalf("no file: %q %q %q", s.NDKFastSigsegv, warns, s.NonDefault())
+	}
+	if !strings.Contains(string(Template()),
+		"\n# ndk_fast_sigsegv = [\"com.hypergryph.arknights\", \"com.hypergryph.arknights.bilibili\"]\n") {
+		t.Errorf("template:\n%s", Template())
+	}
 	dir := t.TempDir()
 	write(t, dir, "[guest]\nndk_fast_sigsegv = [\"com.hypergryph.arknights\", \"com.example.Game_2\", \"com.hypergryph.arknights\"]\n")
 	s, warns := Load(dir, noEnv)
@@ -515,9 +529,18 @@ func TestPackageListInFile(t *testing.T) {
 		if len(warns) != 0 || !reflect.DeepEqual(s.NDKFastSigsegv, want) {
 			t.Errorf("%q: got %q %q", text, s.NDKFastSigsegv, warns)
 		}
-		if len(want) == 0 && len(s.NonDefault()) != 0 {
-			t.Errorf("%q: an empty list counts as not default: %q", text, s.NonDefault())
-		}
+	}
+	// turned off: the empty list is not the default and says so
+	write(t, dir, "[guest]\nndk_fast_sigsegv = []\n")
+	s, _ = Load(dir, noEnv)
+	if nd := s.NonDefault(); !reflect.DeepEqual(nd, []string{"guest.ndk_fast_sigsegv = []（modavd.toml 第 2 行）"}) {
+		t.Errorf("NonDefault of [] = %q", nd)
+	}
+	// the default written out is the default
+	write(t, dir, "[guest]\nndk_fast_sigsegv = [\"com.hypergryph.arknights\", \"com.hypergryph.arknights.bilibili\"]\n")
+	if s, warns := Load(dir, noEnv); len(warns) != 0 || !reflect.DeepEqual(s.NDKFastSigsegv, defaultNoSigsegv) ||
+		len(s.NonDefault()) != 0 {
+		t.Errorf("the default written out: %q %q %q", s.NDKFastSigsegv, warns, s.NonDefault())
 	}
 	const secret = "SecretMarker"
 	for name, text := range map[string]string{
@@ -536,8 +559,9 @@ func TestPackageListInFile(t *testing.T) {
 	} {
 		write(t, dir, text)
 		s, warns := Load(dir, noEnv)
-		want := `modavd.toml 第 2 行 guest.ndk_fast_sigsegv 的值不认识（只能是 英文双引号括起来的包名列表，比如 ["com.hypergryph.arknights"]），按默认值 []`
-		if s.NDKFastSigsegv != nil || !reflect.DeepEqual(warns, []string{want}) {
+		want := `modavd.toml 第 2 行 guest.ndk_fast_sigsegv 的值不认识（只能是 英文双引号括起来的包名列表，比如 ["com.hypergryph.arknights"]），` +
+			`按默认值 ["com.hypergryph.arknights", "com.hypergryph.arknights.bilibili"]`
+		if !reflect.DeepEqual(s.NDKFastSigsegv, defaultNoSigsegv) || !reflect.DeepEqual(warns, []string{want}) {
 			t.Errorf("%s: got %q %q", name, s.NDKFastSigsegv, warns)
 		}
 		for _, l := range Summary(dir, noEnv) {
@@ -579,10 +603,13 @@ func TestPackageListEnv(t *testing.T) {
 			t.Errorf("%q: got %q %v %q", v, s.NDKFastSigsegv, s.Source(KeyNDKFastSigsegv), warns)
 		}
 	}
-	// 0 empties the file's list: listed as not default only when that differs from the default, which it does not
+	// 0 empties the file's list and the default: Arknights off, listed as not default
 	s, _ := Load(dir, envOf2(map[string]string{NDKFastSigsegvEnv: "0"}))
-	if nd := s.NonDefault(); len(nd) != 0 {
+	if nd := s.NonDefault(); !reflect.DeepEqual(nd, []string{"guest.ndk_fast_sigsegv = []（环境变量 MODAVD_NDK_FAST_SIGSEGV）"}) {
 		t.Errorf("NonDefault with 0 = %q", nd)
+	}
+	if s, warns := Load(t.TempDir(), envOf2(map[string]string{NDKFastSigsegvEnv: "0"})); len(warns) != 0 || s.NDKFastSigsegv != nil {
+		t.Errorf("0 without a file: %q %q", s.NDKFastSigsegv, warns)
 	}
 	s, _ = Load(dir, envOf2(map[string]string{NDKFastSigsegvEnv: "com.c.d,org.e.f"}))
 	if nd := s.NonDefault(); !reflect.DeepEqual(nd, []string{`guest.ndk_fast_sigsegv = ["com.c.d", "org.e.f"]（环境变量 MODAVD_NDK_FAST_SIGSEGV）`}) {

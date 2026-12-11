@@ -51,8 +51,13 @@ const (
 )
 
 // NDKFastSigsegvEnv is the variable of ndk_fast_sigsegv: package names separated by commas, or 0 for none (it then
-// also empties the file's list).
+// also empties the file's list and the default).
 const NDKFastSigsegvEnv = "MODAVD_NDK_FAST_SIGSEGV"
+
+// ndkFastSigsegvDefault is ndk_fast_sigsegv's default, joined: Arknights, official and Bilibili servers (ModAVD/ModAVD#488:
+// home screen 8 % sooner with 15 % less game CPU on a loaded host, a full round of daily tasks with no hang or crash on
+// the official server; the Bilibili server is the same game, not tested on its own).
+const ndkFastSigsegvDefault = "com.hypergryph.arknights,com.hypergryph.arknights.bilibili"
 
 // MaxPackageLen is the longest package name the list takes: the bridge shim reads the package out of the app's
 // code-cache path into 128 bytes.
@@ -165,14 +170,15 @@ var options = []option{
 		field: func(s *Settings) any { return &s.ResourceWatch },
 	},
 	{
-		key: KeyNDKFastSigsegv, env: NDKFastSigsegvEnv, list: true, def: "",
-		zh: "这些游戏（写包名，比如 [\"com.hypergryph.arknights\"]）关掉 ARM 转译层的 accurate-sigsegv：NEON、浮点多的代码快不少，" +
-			"CPU 吃紧的机器上加载更快。有的游戏靠 SIGSEGV 恢复执行，关掉后会卡死，只写验证过的游戏。默认空。" +
-			"写进去的游戏卡死、闪退就把它删掉。实例要带执行桥（默认带）。",
-		en: "These games (package names, such as [\"com.hypergryph.arknights\"]) run the ARM translation layer without " +
-			"accurate-sigsegv: code heavy in NEON and floating point runs much faster, and games load faster on a busy " +
-			"CPU. Some games resume after SIGSEGV and hang without it, so list only games checked to work. Default empty. " +
-			"Remove a game that hangs or crashes. Needs the execution bridge (installed by default).",
+		key: KeyNDKFastSigsegv, env: NDKFastSigsegvEnv, list: true, def: ndkFastSigsegvDefault,
+		zh: "这些游戏（写包名）关掉 ARM 转译层的 accurate-sigsegv：NEON、浮点多的代码快不少，CPU 吃紧的机器上加载更快。" +
+			"默认是明日方舟官服和 B 服。想关掉就写成 []，只留一个就只写那一个；写了就整个替换默认名单。" +
+			"有的游戏靠 SIGSEGV 恢复执行，关掉后会卡死，只加验证过的游戏；写进去的游戏卡死、闪退就把它删掉。实例要带执行桥（默认带）。",
+		en: "These games (package names) run the ARM translation layer without accurate-sigsegv: code heavy in NEON and " +
+			"floating point runs much faster, and games load faster on a busy CPU. Default: Arknights, official and " +
+			"Bilibili servers. Write [] to turn it off, or list only the one to keep; a list replaces the default as a " +
+			"whole. Some games resume after SIGSEGV and hang without it, so add only games checked to work, and remove " +
+			"a game that hangs or crashes. Needs the execution bridge (installed by default).",
 		field: func(s *Settings) any { return &s.NDKFastSigsegv },
 	},
 }
