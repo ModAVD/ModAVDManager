@@ -116,7 +116,7 @@ func TestParseOtherForms(t *testing.T) {
 	if len(warns) != 0 {
 		t.Fatalf("warnings %q", warns)
 	}
-	s := resolve(vals, noEnv)
+	s, _ := resolve(vals, noEnv)
 	if s.WHPXKernelIRQChip != IRQChipOn || s.DownloadDisk || !s.ResourceWatch || !s.QoSBoost || !s.SyncIO {
 		t.Fatalf("got %+v", s)
 	}
@@ -127,7 +127,7 @@ func TestParseOtherForms(t *testing.T) {
 		t.Errorf("EmulatorEnv = %q", env)
 	}
 	// "auto" written out: nothing for the emulator
-	s = resolve(map[string]fileValue{KeyWHPXKernelIRQChip: {value: IRQChipAuto, line: 1}}, noEnv)
+	s, _ = resolve(map[string]fileValue{KeyWHPXKernelIRQChip: {value: IRQChipAuto, line: 1}}, noEnv)
 	if env := s.EmulatorEnv(true); env != nil {
 		t.Errorf("auto: EmulatorEnv = %q", env)
 	}
@@ -429,5 +429,60 @@ func TestEnsureTemplate(t *testing.T) {
 	// a folder that is not there: an error, no panic
 	if _, err := EnsureTemplate(filepath.Join(dir, "missing")); err == nil {
 		t.Fatal("no error for a missing folder")
+	}
+}
+
+// A switch's variable: 1 / true / on / yes turn it on, 0 / false / off / no off (any case, spaces around); any other
+// value is not used (the file, then the default) and is one warning that does not repeat the value.
+func TestEnvSwitchValues(t *testing.T) {
+	const warning = "环境变量 MODAVD_QOS_BOOST 的值不认识，这次没用它：写 1 打开、0 关闭"
+	// qos_boost is on by default; the file below turns it off
+	const fileFalse = "[host]\nqos_boost = false\n"
+	for _, c := range []struct {
+		env  string
+		file string
+		want bool
+	}{
+		{"1", "", true}, {"true", "", true}, {"on", "", true}, {"yes", "", true}, {" 1 ", "", true}, {"TRUE", "", true},
+		{"0", "", false}, {"false", "", false}, {"off", "", false}, {"no", "", false}, {" 0 ", "", false},
+		{"On", fileFalse, true}, {"1", fileFalse, true}, {"0", fileFalse, false},
+	} {
+		dir := t.TempDir()
+		if c.file != "" {
+			write(t, dir, c.file)
+		}
+		s, warns := Load(dir, envOf2(map[string]string{"MODAVD_QOS_BOOST": c.env}))
+		if s.QoSBoost != c.want || s.Source(KeyQoSBoost) != Env || len(warns) != 0 {
+			t.Errorf("env %q file %q: QoSBoost %v source %v warnings %q, want %v from Env", c.env, c.file, s.QoSBoost,
+				s.Source(KeyQoSBoost), warns, c.want)
+		}
+		if got := s.Origin(KeyQoSBoost); got != "MODAVD_QOS_BOOST="+c.env {
+			t.Errorf("env %q: Origin = %q", c.env, got)
+		}
+	}
+	for _, bad := range []string{"2", "enable", " maybe "} {
+		// not in the file: the default
+		s, warns := Load(t.TempDir(), envOf2(map[string]string{"MODAVD_QOS_BOOST": bad}))
+		if !s.QoSBoost || s.Source(KeyQoSBoost) != Default || !reflect.DeepEqual(warns, []string{warning}) {
+			t.Errorf("env %q, no file: %v %v %q", bad, s.QoSBoost, s.Source(KeyQoSBoost), warns)
+		}
+		// in the file: the file
+		dir := t.TempDir()
+		write(t, dir, fileFalse)
+		s, warns = Load(dir, envOf2(map[string]string{"MODAVD_QOS_BOOST": bad}))
+		if s.QoSBoost || s.Source(KeyQoSBoost) != File || !reflect.DeepEqual(warns, []string{warning}) {
+			t.Errorf("env %q, file false: %v %v %q", bad, s.QoSBoost, s.Source(KeyQoSBoost), warns)
+		}
+		if strings.Contains(strings.Join(warns, "\n"), strings.TrimSpace(bad)) {
+			t.Errorf("warning repeats the value %q: %q", bad, warns)
+		}
+		// the summary carries the warning too
+		if sum := strings.Join(Summary(dir, envOf2(map[string]string{"MODAVD_QOS_BOOST": bad})), "\n"); !strings.Contains(sum, "- "+warning) {
+			t.Errorf("Summary lacks the warning:\n%s", sum)
+		}
+	}
+	// empty is not set: no warning
+	if _, warns := Load(t.TempDir(), envOf2(map[string]string{"MODAVD_QOS_BOOST": ""})); len(warns) != 0 {
+		t.Errorf("empty variable: warnings %q", warns)
 	}
 }

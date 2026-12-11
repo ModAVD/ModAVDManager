@@ -228,7 +228,7 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
 - 下载这类小块密集写盘，在 Windows 上靠开机时多给 QEMU 的两个参数加速，「写完」的含义不变（数据进了宿主文件才算完成）：
   - `-global virtio-blk-pci.ioeventfd=off`：读写请求由 vCPU 线程直接处理，少几次线程交接。
   - `-acpitable`：给客体一张空闲状态表（实例目录里的 `modavd-cst.aml`，按核数生成）。客体等读写完成时先忙等一小段（最多 200 µs）再停机，其余时候照常停机。
-  - 实例设置文件里写 `sync_io = false`（或设环境变量 `MODAVD_SYNC_IO=off`）再开机，这两个参数都不带。
+  - 实例设置文件里写 `sync_io = false`（或设环境变量 `MODAVD_SYNC_IO=0`）再开机，这两个参数都不带。
 - 表没带上时（`sync_io` 关了、实例读不出核数，或者表的路径放不进 QEMU 命令行），退回原来的办法：小块密集写盘时客体里每个 vCPU 起一个忙等循环（`mas-idlepoll.sh`），不让 vCPU 停机。
   - 循环数不超过宿主的余量：逻辑核数减去所有 qemu 的 vCPU 数（含本实例；绑了核就按那一组算）。
   - 所以逻辑核数不到本实例 vCPU 两倍的电脑上，只开一台也会少开：默认 6 核的实例在 8 线程的电脑上只开 2 个，6 线程及以下不开，下载会比开满时慢（在 7950X3D 上实测，1–2 个循环和不开差不多）。
@@ -238,10 +238,10 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
   - 守护每 3 秒看一次：游戏装上以后、第一次启动之前就把盘挂好；游戏开着时不动它；普通目录里有下到一半的，等那一轮下完再挂；卸载游戏或清了它的应用数据，盘跟着删。
   - 盘是客体里 `/data/local/tmp/modavd-dldisk/` 下每个游戏一个短名目录（明日方舟 `ak`、B 服 `akb`、终末地 `ef`）里的 `dl.img`，一个最大 16 GB 的稀疏文件，删掉的包占的空间会还给数据盘。下载比解压快，下好的包会先堆在盘里：下整包资源时，数据盘的占用高峰比以前多约 6 GB。数据盘剩余不到 2 GB 时不建盘。
   - 名单里是明日方舟官服 `com.hypergryph.arknights`、B 服 `com.hypergryph.arknights.bilibili`（B 服没有实测，目录相同），以及明日方舟：终末地 `com.hypergryph.endfield`（同一套下载器，目录和写法相同）。
-  - 实例设置文件里写 `download_disk = false`（或设环境变量 `MODAVD_DL_DISK=off`）再开机：把盘里还没下完的搬回普通目录，删掉盘，不再起守护。
+  - 实例设置文件里写 `download_disk = false`（或设环境变量 `MODAVD_DL_DISK=0`）再开机：把盘里还没下完的搬回普通目录，删掉盘，不再起守护。
 - 明日方舟（官服、B 服）的资源索引和清单有人盯着（客体脚本 `modavd-reswatch.sh`，只在 Windows 上，只读），用来查偶尔整包重下的原因（ModAVD/ModAVD#89）。
   - 守护每 3 秒看一次 `Bundles` 里的 `*.idx`、`hot_update_list.json`、`persistent_res_list.json`，文件变了才往客体日志记一行大小、修改时间和 md5；游戏报资源加载失败时，当场记下这些文件在几处存储视图里的状态、内存和内核日志。问题包带着客体日志。
-  - 不往游戏目录写任何东西；没装这两个游戏时不读日志。实例设置文件里写 `resource_watch = false`（或设环境变量 `MODAVD_RES_WATCH=off`）再开机就停掉、不再起。
+  - 不往游戏目录写任何东西；没装这两个游戏时不读日志。实例设置文件里写 `resource_watch = false`（或设环境变量 `MODAVD_RES_WATCH=0`）再开机就停掉、不再起。
 - 崩坏：星穹铁道（官服 `com.miHoYo.hkrpg`、B 服 `com.miHoYo.hkrpg.bilibili`，B 服没有实测）的显示模式预先设成 Vulkan（客体脚本 `modavd-vkmode.sh`，只在 Windows 上）。游戏第一次启动时自己选 OpenGL ES，在 ModAVD 上十几秒后闪退；在游戏设置里的显示设置（Display Settings）选 Vulkan 模式就正常。
   - 守护每 3 秒看一次：游戏装上以后、第一次启动之前，在它的 `Android/data/<包名>/files` 里写好 `vulkancaps.bin`、`customvulkancaps.bin`。已经因为闪退停在 OpenGL ES 的，下次开机或游戏退出后也改成 Vulkan。
   - 在游戏设置里选过显示模式的（`customvulkancaps.bin` 已经在、不是空文件）不动；游戏开着时不动；没装的游戏不建任何目录。
@@ -257,10 +257,12 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
 | 开关 | 默认 | 对应的环境变量 | 管什么 |
 | --- | --- | --- | --- |
 | `[emulator] whpx_kernel_irqchip` | `"auto"` | `ANDROID_EMU_WHPX_KERNEL_IRQCHIP` | 本地 APIC 交不交给 Windows 的虚拟化层：`auto` 由模拟器定（Windows 11 交、Windows 10 不交），`on` 设成 `2`，`off` 设成 `0`（ModAVD/ModAVD#487） |
-| `[emulator] sync_io` | `true` | `MODAVD_SYNC_IO=off` | 开机带不带上面那两个读写参数 |
-| `[host] qos_boost` | `true` | `MODAVD_QOS_BOOST=off` | 不让 Windows 给 qemu 降速（EcoQoS） |
-| `[guest] download_disk` | `true` | `MODAVD_DL_DISK=off` | 上面的下载盘 |
-| `[guest] resource_watch` | `true` | `MODAVD_RES_WATCH=off` | 上面的资源文件监视 |
+| `[emulator] sync_io` | `true` | `MODAVD_SYNC_IO=0` | 开机带不带上面那两个读写参数 |
+| `[host] qos_boost` | `true` | `MODAVD_QOS_BOOST=0` | 不让 Windows 给 qemu 降速（EcoQoS） |
+| `[guest] download_disk` | `true` | `MODAVD_DL_DISK=0` | 上面的下载盘 |
+| `[guest] resource_watch` | `true` | `MODAVD_RES_WATCH=0` | 上面的资源文件监视 |
+
+环境变量写 1 打开、0 关闭（on / off、true / false 也认）；别的值不认，照文件和默认值来。
 
 - 都只在 Windows 上起作用。`mas-avd.json` 不变：管理器自己维护的状态，以及界面和 `modavd set` 能改的设置还在那里。
 

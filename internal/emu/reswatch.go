@@ -22,7 +22,7 @@ import (
 // On by default: it is for the user's machine, where the failure happens and where nobody would turn on a switch
 // beforehand. Windows only so far, like the download disk next to it.
 
-// MODAVD_RES_WATCH=off, or resource_watch = false in the instance's modavd.toml (instsettings), stops the watcher and
+// MODAVD_RES_WATCH=0, or resource_watch = false in the instance's modavd.toml (instsettings), stops the watcher and
 // starts none.
 
 // resWatchTimeout: daemon only starts the two loops in the background and waits up to a second for them (the
