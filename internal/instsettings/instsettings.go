@@ -12,8 +12,8 @@
 // switch or table name where it is a known one, the kind of error and the fix.
 //
 // A switch is one entry of options: the template, the parser and the summary of what is not default all come from
-// there, so the next one (the chain properties of ModAVD/ModAVD#489) is an entry plus a field. A switch is a boolean,
-// a string out of a fixed set, or a list of package names (ndk_fast_sigsegv, ModAVD/ModAVD#488).
+// there, so the next one is an entry plus a field. A switch is a boolean, a string out of a fixed set, or a list of
+// package names (ndk_fast_sigsegv, ModAVD/ModAVD#488; ndk_direct_chain, ModAVD/ModAVD#489).
 package instsettings
 
 import (
@@ -48,6 +48,7 @@ const (
 	KeyDownloadDisk      = "guest.download_disk"
 	KeyResourceWatch     = "guest.resource_watch"
 	KeyNDKFastSigsegv    = "guest.ndk_fast_sigsegv"
+	KeyNDKDirectChain    = "guest.ndk_direct_chain"
 )
 
 // NDKFastSigsegvEnv is the variable of ndk_fast_sigsegv: package names separated by commas, or 0 for none (it then
@@ -58,6 +59,15 @@ const NDKFastSigsegvEnv = "MODAVD_NDK_FAST_SIGSEGV"
 // home screen 8 % sooner with 15 % less game CPU on a loaded host, a full round of daily tasks with no hang or crash on
 // the official server; the Bilibili server is the same game, not tested on its own).
 const ndkFastSigsegvDefault = "com.hypergryph.arknights,com.hypergryph.arknights.bilibili"
+
+// NDKDirectChainEnv is the variable of ndk_direct_chain: package names separated by commas, or 0 for none.
+const NDKDirectChainEnv = "MODAVD_NDK_DIRECT_CHAIN"
+
+// ndkDirectChainDefault is ndk_direct_chain's default, joined: Arknights, official and Bilibili servers
+// (ModAVD/ModAVD#489: on the official server the chainer at stage 3 ran to the home screen and on, with clean counters
+// and the cold start unchanged within the noise; the frame CPU of the home screen 11-12 % lower with the same change
+// made by hand. The Bilibili server is the same game, not tested on its own).
+const ndkDirectChainDefault = "com.hypergryph.arknights,com.hypergryph.arknights.bilibili"
 
 // MaxPackageLen is the longest package name the list takes: the bridge shim reads the package out of the app's
 // code-cache path into 128 bytes.
@@ -86,6 +96,9 @@ type Settings struct {
 	// NDKFastSigsegv are the packages whose processes run the ARM translation layer without accurate-sigsegv
 	// (ModAVD/ModAVD#488), in the order written, each once; nil: none
 	NDKFastSigsegv []string
+	// NDKDirectChain are the packages whose processes get the translation layer's direct chaining (ModAVD/ModAVD#489,
+	// the execution bridge's chainer), in the order written, each once; nil: none
+	NDKDirectChain []string
 
 	origins map[string]origin // by key; a key that is not there has its default
 }
@@ -181,6 +194,18 @@ var options = []option{
 			"whole. Some games resume after SIGSEGV and hang without it, so add only games checked to work, and remove " +
 			"a game that hangs or crashes. Needs the execution bridge (installed by default).",
 		field: func(s *Settings) any { return &s.NDKFastSigsegv },
+	},
+	{
+		key: KeyNDKDirectChain, env: NDKDirectChainEnv, list: true, def: ndkDirectChainDefault,
+		zh: "这些游戏（写包名）打开 ARM 转译层的直接链接：优化过的代码块之间直接跳转，少一次查表，进游戏以后每帧少用一些 CPU。" +
+			"默认是明日方舟官服和 B 服。想关掉就写成 []，只留一个就只写那一个；写了就整个替换默认名单。" +
+			"只加验证过的游戏；写进去的游戏卡死、闪退就把它删掉。改了要下次开机才生效。实例要带执行桥（默认带）。",
+		en: "These games (package names) get the ARM translation layer's direct chaining: optimized code blocks jump " +
+			"straight to each other instead of through a table lookup, so a game uses a bit less CPU per frame. Default: " +
+			"Arknights, official and Bilibili servers. Write [] to turn it off, or list only the one to keep; a list " +
+			"replaces the default as a whole. Add only games checked to work, and remove a game that hangs or crashes. " +
+			"A change takes effect at the next start of the instance. Needs the execution bridge (installed by default).",
+		field: func(s *Settings) any { return &s.NDKDirectChain },
 	},
 }
 
