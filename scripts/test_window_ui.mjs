@@ -32,8 +32,9 @@ async function loadWindowUI({ webview = true } = {}) {
   const context = {
     window: windowObject,
     document,
+    location: { href: 'http://127.0.0.1:8765/?mock=normal', origin: 'http://127.0.0.1:8765' },
     addEventListener(type, fn) { listeners[`window:${type}`] = fn; },
-    JSON, Math, console,
+    JSON, Math, console, URL,
     ResizeObserver: class { observe() {} },
   };
   context.window.window = context.window;
@@ -58,6 +59,15 @@ test('window controls are installed only for WebView2 and report scaled regions'
   assert.equal(messages.at(-1), 'modavd:window:close');
   listeners['window:modavd-window-maximized']?.({ detail: { maximized: true } });
   assert.equal(elements.windowMaximize.firstElementChild.textContent, '\uE923');
+  const clickLink = (href) => {
+    let prevented = false;
+    listeners['document:click']({ target: { closest: () => ({ href }) },
+      preventDefault() { prevented = true; }, stopPropagation() {} });
+    return prevented;
+  };
+  assert.equal(clickLink('https://example.com/help'), true);
+  assert.equal(messages.at(-1), 'modavd:open:https://example.com/help');
+  assert.equal(clickLink('http://127.0.0.1:8765/settings'), false);
 });
 
 test('nothing is installed without the WebView2 bridge', async () => {

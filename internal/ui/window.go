@@ -20,6 +20,7 @@ import (
 	"modavd/internal/host"
 	"modavd/internal/logx"
 	"modavd/internal/theme"
+	"modavd/internal/win"
 )
 
 // Window is the manager window that LaunchWindow opened.
@@ -90,6 +91,8 @@ const (
 	// non-client regions. WebView2 documents their first supported runtime as
 	// 131.0.2903.40.
 	minimumWebView2Version = "131.0.2903.40"
+	// wailsWindowWait caps how long launch waits for the Wails window to show.
+	wailsWindowWait = 10 * time.Second
 )
 
 func launchWailsWindow(rootDir, pageURL string) (*Window, error) {
@@ -101,7 +104,7 @@ func launchWailsWindow(rootDir, pageURL string) (*Window, error) {
 	if theme.IsDark(theme.Preference()) {
 		themeName = "dark"
 	}
-	profile := filepath.Join(AppDataDir(), "ui-wv2-"+host.ManagerRootKey(rootDir))
+	profile := filepath.Join(AppDataDir(), rootWebviewProfilePrefix+host.ManagerRootKey(rootDir))
 	if err := markEdgeProfile(profile, rootDir); err != nil {
 		// The child can still use the directory. Marker cleanup is best effort.
 	}
@@ -116,20 +119,46 @@ func launchWailsWindow(rootDir, pageURL string) (*Window, error) {
 		waitErr <- err
 		close(done)
 	}()
-	// A child which cannot initialize WebView2 exits with the reserved code.
-	// Give it a short startup window so the old Edge path remains available.
-	select {
-	case err := <-waitErr:
-		if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == 73 {
-			return nil, errors.New("WebView2 窗口起不来")
+	// A child which cannot initialize WebView2 exits with the reserved code, and that can
+	// come later than any fixed guess. Wails shows the window only after the page loaded,
+	// so wait for the visible window, with a cap for a very slow page.
+	w := &Window{Wails: true, PID: uint32(cmd.Process.Pid), Started: time.Now(), Done: done}
+	deadline := time.Now().Add(wailsWindowWait)
+	for {
+		if wailsWindowVisible(w.PID) {
+			return w, nil
 		}
-		if err == nil {
-			return nil, errors.New("WebView2 窗口过早退出")
+		select {
+		case err := <-waitErr:
+			if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == 73 {
+				return nil, errors.New("WebView2 窗口起不来")
+			}
+			if err == nil {
+				return w, nil // closed before it showed: nothing to fall back to
+			}
+			return nil, err
+		default:
 		}
-		return nil, err
-	case <-time.After(2 * time.Second):
-		return &Window{Wails: true, PID: uint32(cmd.Process.Pid), Started: time.Now(), Done: done}, nil
+		if time.Now().After(deadline) {
+			return w, nil // still loading: keep it rather than open a second window
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+// wailsWindowVisible reports whether the Wails child has shown its top-level window.
+// Wails shows it after the page has loaded, so a WebView2 failure never shows one.
+func wailsWindowVisible(pid uint32) bool {
+	windows, err := win.ProcessWindows(pid, wailsWindowClass)
+	if err != nil {
+		return false
+	}
+	for _, w := range windows {
+		if w.Visible() {
+			return true
+		}
+	}
+	return false
 }
 
 func webview2Available() bool {
@@ -210,7 +239,7 @@ const (
 // rootEdgeProfilePrefix + host.ManagerRootKey(root) is a root's own profile; edgeProfileRootFile in it names the root.
 const (
 	rootEdgeProfilePrefix    = "ui-edge2-"
-	rootWebviewProfilePrefix = "ui-wv2-"
+	rootWebviewProfilePrefix = host.WebviewProfilePrefix
 	edgeProfileRootFile      = "modavd-root.txt"
 	// A profile whose root is gone is kept this long after Edge last used it: the root may only be on a drive that
 	// is not plugged in.

@@ -54,6 +54,7 @@
     if (target.origin !== location.origin) {
       event.preventDefault();
       event.stopPropagation();
+      post(`modavd:open:${target.href}`);
     }
   }, true);
   addEventListener('DOMContentLoaded', () => {
@@ -72,5 +73,6 @@
     if (box && window.ResizeObserver) new ResizeObserver(updateRegions).observe(box);
     updateRegions();
     window.modavdWindowTheme(document.documentElement.dataset.theme || 'system');
+    post('modavd:window:state');
   });
 })();

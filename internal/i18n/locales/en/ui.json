@@ -28,7 +28,6 @@
   "Wails 窗口启动失败（%v），退回 Edge 窗口": "The Wails window failed to start (%v); falling back to an Edge window",
   "Wails 管理器窗口没有在五秒内退出": "The Wails manager window did not exit within five seconds",
   "WebView2 窗口起不来": "The WebView2 window could not start",
-  "WebView2 窗口过早退出": "The WebView2 window exited too early",
   "[%s] %s%s失败: %s": "[%s] Failed: %s%s: %s",
   "[%s] %s%s完成": "[%s] Finished: %s%s",
   "[%s] %s%s已取消": "[%s] Canceled: %s%s",

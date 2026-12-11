@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"modavd/internal/host"
 	"modavd/internal/logx"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
@@ -444,6 +445,20 @@ func rootProfile(t *testing.T, appData, rootDir string, marked bool, age time.Du
 	return dir
 }
 
+// webviewProfile is rootProfile for the WebView2 data directory (ui-wv2-<key>).
+func webviewProfile(t *testing.T, appData, rootDir string, marked bool, age time.Duration) string {
+	t.Helper()
+	dir := filepath.Join(appData, rootWebviewProfilePrefix+host.ManagerRootKey(rootDir))
+	fakeOldProfile(t, dir)
+	if marked {
+		if err := markEdgeProfile(dir, rootDir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setAge(t, dir, age)
+	return dir
+}
+
 // setAge sets the change time of dir, its Local State and root file to age ago.
 func setAge(t *testing.T, dir string, age time.Duration) {
 	t.Helper()
@@ -504,15 +519,28 @@ func TestRemoveOrphanEdgeProfiles(t *testing.T) {
 	// a deletion cut short
 	trash := filepath.Join(appData, rootEdgeProfilePrefix+strings.Repeat("0", 16)+".deleting")
 	fakeOldProfile(t, trash)
+	// the WebView2 data directory has its own prefix and is cleaned up the same way
+	orphanWebviewRoot := gone()
+	orphanWebview := webviewProfile(t, appData, orphanWebviewRoot, true, month)
+	ownWebview := webviewProfile(t, appData, own, true, month)
+	trashWebview := filepath.Join(appData, rootWebviewProfilePrefix+strings.Repeat("1", 16)+".deleting")
+	fakeOldProfile(t, trashWebview)
 
 	var logs logLines
 	removeOldEdgeProfiles(appData, own, logs.logger())
 	if exists(orphan) || exists(orphan+".deleting") {
 		t.Errorf("orphan profile left: %v, being deleted: %v", exists(orphan), exists(orphan+".deleting"))
 	}
+	if exists(orphanWebview) || exists(orphanWebview+".deleting") {
+		t.Errorf("orphan webview profile left: %v, being deleted: %v", exists(orphanWebview), exists(orphanWebview+".deleting"))
+	}
 	if exists(trash) {
 		t.Error("leftover .deleting not deleted")
 	}
+	if exists(trashWebview) {
+		t.Error("leftover webview .deleting not deleted")
+	}
+	requireOldProfile(t, ownWebview)
 	for _, dir := range append([]string{recent, there, unmarked, ownDir, mismatch, relative, inUse}, oddNames...) {
 		requireOldProfile(t, dir)
 		if exists(dir + ".deleting") {
@@ -522,6 +550,7 @@ func TestRemoveOrphanEdgeProfiles(t *testing.T) {
 	m := logs.text()
 	for _, want := range []string{
 		"删掉了已不在的根目录 " + orphanRoot + " 的 Edge 配置 " + orphan,
+		"删掉了已不在的根目录 " + orphanWebviewRoot + " 的 Edge 配置 " + orphanWebview,
 		"根目录 " + recentRoot + " 已不在，它的 Edge 配置 " + recent + " 30 天内还用过",
 		"Edge 配置 " + unmarked + " 里没有可用的根目录记录",
 		"Edge 配置 " + relative + " 里没有可用的根目录记录",
@@ -532,7 +561,7 @@ func TestRemoveOrphanEdgeProfiles(t *testing.T) {
 			t.Errorf("log lacks %q:\n%s", want, m)
 		}
 	}
-	for _, dir := range append([]string{there, ownDir}, oddNames...) {
+	for _, dir := range append([]string{there, ownDir, ownWebview}, oddNames...) {
 		if strings.Contains(m, dir) {
 			t.Errorf("log mentions %s:\n%s", dir, m)
 		}

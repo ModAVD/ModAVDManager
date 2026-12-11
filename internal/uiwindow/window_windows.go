@@ -7,6 +7,7 @@ package uiwindow
 
 import (
 	_ "embed"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -16,6 +17,8 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
+
+	"modavd/internal/host"
 )
 
 //go:embed modavd.ico
@@ -47,7 +50,8 @@ func Run(args []string) int {
 	}
 
 	var window *application.WebviewWindow
-	app := application.New(application.Options{
+	var app *application.App
+	app = application.New(application.Options{
 		Name:                        "ModAVD",
 		Icon:                        icon,
 		DisableDefaultSignalHandler: true,
@@ -57,7 +61,7 @@ func Run(args []string) int {
 		ErrorHandler: func(error) {},
 		RawMessageHandler: func(_ application.Window, message string, origin *application.OriginInfo) {
 			if window != nil {
-				handleMessage(window, message, origin, parsed.Scheme+"://"+parsed.Host)
+				handleMessage(app, window, message, origin, parsed.Scheme+"://"+parsed.Host)
 			}
 		},
 	})
@@ -115,7 +119,7 @@ func webviewDataDir(rootKey string) string {
 	if base == "" {
 		base = os.TempDir()
 	}
-	return filepath.Join(base, "ModAVD", "ui-wv2-"+rootKey)
+	return filepath.Join(base, "ModAVD", host.WebviewProfilePrefix+rootKey)
 }
 
 func waitForParent(pid uint32, window *application.WebviewWindow) {
@@ -135,7 +139,7 @@ func waitForParent(pid uint32, window *application.WebviewWindow) {
 
 // handleMessage is kept separate so the source check is easy to test and to
 // audit. Wails passes origin information for every raw postMessage call.
-func handleMessage(window *application.WebviewWindow, message string, origin *application.OriginInfo, expected string) {
+func handleMessage(app *application.App, window *application.WebviewWindow, message string, origin *application.OriginInfo, expected string) {
 	// Wails v3.1.0 does not populate IsMainFrame on Windows. Matching both
 	// source URLs is the equivalent check for this page, which has no frames.
 	if origin == nil || !sameOrigin(origin.Origin, expected) || !sameOrigin(origin.TopOrigin, expected) {
@@ -152,12 +156,29 @@ func handleMessage(window *application.WebviewWindow, message string, origin *ap
 		}
 	case message == "modavd:window:close":
 		window.Close()
+	case message == "modavd:window:state":
+		// The page may load after a maximise (or not at all before one): it asks for the
+		// state instead of relying on having heard the event.
+		window.ExecJS(fmt.Sprintf("window.dispatchEvent(new CustomEvent('modavd-window-maximized',{detail:{maximized:%v}}))",
+			window.IsMaximised()))
 	case strings.HasPrefix(message, "modavd:theme:"):
 		theme := strings.TrimPrefix(message, "modavd:theme:")
 		if validTheme(theme) {
 			window.SetBackgroundColour(background(theme))
 		}
+	case strings.HasPrefix(message, "modavd:open:"):
+		openExternal(app, strings.TrimPrefix(message, "modavd:open:"))
 	}
+}
+
+// openExternal opens a link of the manager page in the default browser. Only http(s)
+// leaves the child: the page needs a browser for a link, not a shell for a scheme.
+func openExternal(app *application.App, raw string) {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return
+	}
+	_ = app.Browser.OpenURL(u.String())
 }
 
 func sameOrigin(value, expected string) bool {
