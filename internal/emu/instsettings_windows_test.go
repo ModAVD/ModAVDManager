@@ -13,7 +13,8 @@ import (
 	"modavd/internal/logx"
 )
 
-// The launch goes by the instance's modavd.toml (ModAVD/ModAVD#491): whpx_kernel_irqchip = "off" puts
+// The launch goes by the instance's modavd.toml (ModAVD/ModAVD#491): the default puts
+// ANDROID_EMU_WHPX_KERNEL_IRQCHIP=2 into the emulator's environment, whpx_kernel_irqchip = "off" puts
 // ANDROID_EMU_WHPX_KERNEL_IRQCHIP=0 into the emulator's environment and sync_io = false leaves out the two disk
 // arguments; the variable set in modavd's own environment is inherited as it is and wins. Test root only.
 func TestInstanceSettingsLaunchPlan(t *testing.T) {
@@ -48,8 +49,9 @@ func TestInstanceSettingsLaunchPlan(t *testing.T) {
 	if !slices.Contains(p.args, "virtio-blk-pci.ioeventfd=off") {
 		t.Errorf("default: no disk arguments: %v", p.args)
 	}
-	if v, _ := lastEnv(env, instsettings.IRQChipEnv); v != "" {
-		t.Errorf("default: %s=%s", instsettings.IRQChipEnv, v)
+	// auto: the local APIC goes to the hypervisor on Windows 10 too (ModAVD/ModAVD#487)
+	if v, ok := lastEnv(env, instsettings.IRQChipEnv); !ok || v != "2" {
+		t.Errorf("default: %q %v", v, ok)
 	}
 
 	writeTestFile(t, instsettings.Path(inst.Dir), "[emulator]\nwhpx_kernel_irqchip = \"off\"\nsync_io = false\n")
