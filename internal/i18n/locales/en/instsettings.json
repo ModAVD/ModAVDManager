@@ -15,7 +15,7 @@
   "不让 Windows 给 qemu 降速（EcoQoS：放到能效核、降频），无头和在后台的实例也全速跑（只在 Windows 上）。默认 true。想让后台实例省电、少占性能核时改成 false。": null,
   "客体里监视明日方舟的资源文件，游戏报资源加载失败时把当时的情况写进日志，问题包会带上；只读，不改游戏文件（只在 Windows 上）。默认 true。不想要它时改成 false。": null,
   "开机带两个读写参数（-global virtio-blk-pci.ioeventfd=off 和空闲状态表），游戏下载这类小块写盘快得多（只在 Windows 上）。默认 true。只在排查读写问题、做对比时改成 false。": null,
-  "把本地 APIC 交给 Windows 的虚拟化层（只在 Windows 上）。auto：Windows 11 交、Windows 10 不交；on：都交；off：都不交。默认 auto。Windows 10 上开机慢、游戏加载时 CPU 跑满可以试 on；改了以后开不了机、卡住就改回 auto。": null,
+  "把本地 APIC 交给 Windows 的虚拟化层，开机和游戏加载时 CPU 占用更低（只在 Windows 上）。auto 和 on：交（Windows 10、11 都交）；off：不交，留在模拟器里。默认 auto。开不了机、卡住或游戏异常时改成 off。": null,
   "文件里用户自己写的注释和其它文字不收集；环境变量以生成问题包这一刻的为准。": "Comments and other text the person wrote in the file are not collected; environment variables are as they are when the report is made.",
   "明日方舟、终末地的下载目录放在单独的下载盘上，下载快得多（只在 Windows 上）。默认 true。怀疑下载出问题和它有关时改成 false：下次开机把没下完的搬回原来的目录、删掉下载盘。": null,
   "环境变量 %v": "environment variable %v",
@@ -23,5 +23,9 @@
   "警告：": "Warnings:",
   "警告：无": "Warnings: none",
   "默认值": "the default",
+  "环境变量 %s 的值不认识，这次没用它：写英文逗号隔开的包名，写 0 表示一个都不要": "The value of the environment variable %s is not understood and is not used this time: write package names separated by commas, or 0 for none",
+  "英文双引号括起来的包名列表，比如 [\"com.hypergryph.arknights\"]": "a list of package names in straight double quotes, such as [\"com.hypergryph.arknights\"]",
+  "这些游戏（写包名）关掉 ARM 转译层的 accurate-sigsegv：NEON、浮点多的代码快不少，CPU 吃紧的机器上加载更快。默认是明日方舟官服和 B 服。想关掉就写成 []，只留一个就只写那一个；写了就整个替换默认名单。有的游戏靠 SIGSEGV 恢复执行，关掉后会卡死，只加验证过的游戏；写进去的游戏卡死、闪退就把它删掉。实例要带执行桥（默认带）。": null,
+  "这些游戏（写包名）打开 ARM 转译层的直接链接：优化过的代码块之间直接跳转，少一次查表，进游戏以后每帧少用一些 CPU。默认是明日方舟官服和 B 服。想关掉就写成 []，只留一个就只写那一个；写了就整个替换默认名单。只加验证过的游戏；写进去的游戏卡死、闪退就把它删掉。改了要下次开机才生效。实例要带执行桥（默认带）。": null,
   "（是不是要写在 [%v] 下面？）": " (did you mean to put it under [%v]?)"
 }
