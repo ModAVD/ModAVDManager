@@ -268,8 +268,16 @@ func (s *server) trayManagerWindow(toggle bool) {
 	} else if found {
 		return
 	}
-	if _, err := s.launch(s.base + "?t=" + s.token); err != nil {
+	if w, err := s.launch(s.base + "?t=" + s.token); err != nil {
 		s.log.Errorf("打不开管理器窗口: %v", err)
+	} else {
+		s.windowMu.Lock()
+		if w != nil && w.Wails {
+			s.windowPID = w.PID
+		} else {
+			s.windowPID = 0
+		}
+		s.windowMu.Unlock()
 	}
 }
 

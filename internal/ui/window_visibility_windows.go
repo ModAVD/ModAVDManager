@@ -17,8 +17,26 @@ func changeManagerWindows(rootDir string, toggle bool) (bool, error) {
 	return changeEdgeWindows(edgeProfileDir(rootDir), toggle)
 }
 
+func changeWailsWindows(pid uint32, toggle bool) (bool, error) {
+	return changeChromiumWindows(func() ([]win.EdgeWindow, error) { return win.ProcessWindows(pid) }, toggle)
+}
+
 func closeManagerWindows(rootDir string) error {
 	windows, err := win.EdgeProfileWindows(edgeProfileDir(rootDir))
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, w := range windows {
+		if err := w.Close(); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func closeWailsWindows(pid uint32) error {
+	windows, err := win.ProcessWindows(pid)
 	if err != nil {
 		return err
 	}
@@ -34,7 +52,11 @@ func closeManagerWindows(rootDir string) error {
 // changeEdgeWindows runs under server.toggleMu. Each action re-reads the actual profile windows: a launch PID or a
 // cached HWND is not their owner. Wait briefly for the asynchronous changes so the next action sees the new state.
 func changeEdgeWindows(profile string, toggle bool) (bool, error) {
-	windows, err := win.EdgeProfileWindows(profile)
+	return changeChromiumWindows(func() ([]win.EdgeWindow, error) { return win.EdgeProfileWindows(profile) }, toggle)
+}
+
+func changeChromiumWindows(find func() ([]win.EdgeWindow, error), toggle bool) (bool, error) {
+	windows, err := find()
 	if err != nil || len(windows) == 0 {
 		return false, err
 	}

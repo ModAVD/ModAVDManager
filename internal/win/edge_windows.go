@@ -146,6 +146,22 @@ func EdgeProfileWindows(profile string) ([]EdgeWindow, error) {
 	return edgeProcessWindows(targets)
 }
 
+// ProcessWindows finds top-level Chromium windows owned by one process. Wails
+// uses the same WebView2 window class as Edge, but its child PID is the stable
+// identity, so no profile command line is needed.
+func ProcessWindows(pid uint32) ([]EdgeWindow, error) {
+	procs, err := ListProcesses()
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range procs {
+		if p.PID == pid && p.Created != 0 && p.Alive() {
+			return edgeProcessWindows(map[uint32]Process{pid: p})
+		}
+	}
+	return nil, nil
+}
+
 func edgeProcessWindows(targets map[uint32]Process) ([]EdgeWindow, error) {
 	edgeWindowMu.Lock()
 	defer edgeWindowMu.Unlock()

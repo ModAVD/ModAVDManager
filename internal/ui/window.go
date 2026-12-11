@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -18,12 +19,16 @@ import (
 
 	"modavd/internal/host"
 	"modavd/internal/logx"
+	"modavd/internal/theme"
 )
 
 // Window is the manager window that LaunchWindow opened.
 type Window struct {
-	// Edge: an Edge app window; false = the default browser (nothing to wait for).
+	// Edge is an Edge app window. Wails is the native child process. Both have
+	// Done and PID when applicable. A default browser has neither.
 	Edge    bool
+	Wails   bool
+	PID     uint32
 	Started time.Time
 	// Done is closed when the Edge process exits; nil for the default browser. An Edge that finds one already
 	// running on the same profile hands the window to it and exits at once.
@@ -33,10 +38,33 @@ type Window struct {
 // LaunchWindow opens the login URL in the root's own Edge app window, or in the default browser when Edge
 // is missing or does not start.
 func LaunchWindow(rootDir, url string) (*Window, error) {
+	return launchWindow(rootDir, url, nil)
+}
+
+// LaunchWindowLogged is LaunchWindow with one-line diagnostics for the Wails
+// fallback path. The CLI uses it when opening a second window too.
+func LaunchWindowLogged(rootDir, url string, log *logx.Logger) (*Window, error) {
+	return launchWindow(rootDir, url, log)
+}
+
+func launchWindow(rootDir, pageURL string, log *logx.Logger) (*Window, error) {
+	if os.Getenv("MODAVD_UI_WINDOW") == "edge" {
+		if log != nil {
+			log.Infof("MODAVD_UI_WINDOW=edge，按设置退回 Edge 窗口")
+		}
+	} else if !webview2Available() {
+		if log != nil {
+			log.Infof("没有满足要求的 WebView2 运行时，退回 Edge 窗口")
+		}
+	} else if w, err := launchWailsWindow(rootDir, pageURL); err == nil {
+		return w, nil
+	} else if log != nil {
+		log.Infof("Wails 窗口启动失败（%v），退回 Edge 窗口", err)
+	}
 	if exe := FindEdge(); exe != "" {
 		profile := edgeProfileDir(rootDir)
 		markEdgeProfile(profile, rootDir) // best effort: without it the profile is only never cleaned up
-		cmd := exec.Command(exe, edgeArgs(url, profile)...)
+		cmd := exec.Command(exe, edgeArgs(pageURL, profile)...)
 		if err := cmd.Start(); err == nil {
 			done := make(chan struct{})
 			go func() {
@@ -46,10 +74,92 @@ func LaunchWindow(rootDir, url string) (*Window, error) {
 			return &Window{Edge: true, Started: time.Now(), Done: done}, nil
 		}
 	}
-	if err := shellOpen(url); err != nil {
+	if err := shellOpen(pageURL); err != nil {
 		return nil, fmt.Errorf("Edge 和默认浏览器都打不开: %w", err)
 	}
 	return &Window{Started: time.Now()}, nil
+}
+
+const (
+	uiWindowArg       = "__ui-window"
+	webview2ProductID = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+	// Wails v3.1.0 uses Settings9 and CompositionController4 for the native
+	// non-client regions. WebView2 documents their first supported runtime as
+	// 131.0.2903.40.
+	minimumWebView2Version = "131.0.2903.40"
+)
+
+func launchWailsWindow(rootDir, pageURL string) (*Window, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	themeName := "light"
+	if theme.IsDark(theme.Preference()) {
+		themeName = "dark"
+	}
+	profile := filepath.Join(AppDataDir(), "ui-wv2-"+host.ManagerRootKey(rootDir))
+	if err := markEdgeProfile(profile, rootDir); err != nil {
+		// The child can still use the directory. Marker cleanup is best effort.
+	}
+	cmd := exec.Command(exe, uiWindowArg, pageURL, host.ManagerRootKey(rootDir), strconv.Itoa(os.Getpid()), themeName)
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	done := make(chan struct{})
+	waitErr := make(chan error, 1)
+	go func() {
+		err := cmd.Wait()
+		waitErr <- err
+		close(done)
+	}()
+	// A child which cannot initialize WebView2 exits with the reserved code.
+	// Give it a short startup window so the old Edge path remains available.
+	select {
+	case err := <-waitErr:
+		if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == 73 {
+			return nil, errors.New("WebView2 窗口起不来")
+		}
+		if err == nil {
+			return nil, errors.New("WebView2 窗口过早退出")
+		}
+		return nil, err
+	case <-time.After(2 * time.Second):
+		return &Window{Wails: true, PID: uint32(cmd.Process.Pid), Started: time.Now(), Done: done}, nil
+	}
+}
+
+func webview2Available() bool {
+	for _, key := range []syscall.Handle{syscall.HKEY_CURRENT_USER, syscall.HKEY_LOCAL_MACHINE} {
+		for _, view := range []uint32{0x0100, 0x0200} {
+			version := regValue(key, `SOFTWARE\Microsoft\EdgeUpdate\Clients\`+webview2ProductID, "pv", view)
+			if version != "" && compareVersions(version, minimumWebView2Version) >= 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func compareVersions(a, b string) int {
+	parse := func(s string) []int {
+		parts := strings.SplitN(s, ".", 4)
+		out := make([]int, 4)
+		for i, p := range parts {
+			out[i], _ = strconv.Atoi(p)
+		}
+		return out
+	}
+	aa, bb := parse(a), parse(b)
+	for i := range aa {
+		if aa[i] < bb[i] {
+			return -1
+		}
+		if aa[i] > bb[i] {
+			return 1
+		}
+	}
+	return 0
 }
 
 // AppDataDir is %LOCALAPPDATA%\ModAVD (the manager's state files and Edge profile).
@@ -96,8 +206,9 @@ const (
 
 // rootEdgeProfilePrefix + host.ManagerRootKey(root) is a root's own profile; edgeProfileRootFile in it names the root.
 const (
-	rootEdgeProfilePrefix = "ui-edge2-"
-	edgeProfileRootFile   = "modavd-root.txt"
+	rootEdgeProfilePrefix    = "ui-edge2-"
+	rootWebviewProfilePrefix = "ui-wv2-"
+	edgeProfileRootFile      = "modavd-root.txt"
 	// A profile whose root is gone is kept this long after Edge last used it: the root may only be on a drive that
 	// is not plugged in.
 	orphanEdgeProfileAge = 30 * 24 * time.Hour
@@ -193,12 +304,12 @@ func removeOrphanEdgeProfiles(appData, ownKey string, now time.Time, log *logx.L
 	for _, e := range entries {
 		name := e.Name()
 		if base, ok := strings.CutSuffix(name, ".deleting"); ok {
-			if key, ok := rootEdgeProfileKey(base); ok && key != ownKey {
+			if key, ok := rootProfileKey(base); ok && key != ownKey {
 				removePlainDir(filepath.Join(appData, name), log)
 			}
 			continue
 		}
-		key, ok := rootEdgeProfileKey(name)
+		key, ok := rootProfileKey(name)
 		if !ok || key == ownKey {
 			continue
 		}
@@ -231,7 +342,18 @@ func removeOrphanEdgeProfiles(appData, ownKey string, now time.Time, log *logx.L
 // rootEdgeProfileKey is <key> of a folder named exactly ui-edge2-<key>, key being 16 lower-case hex digits as
 // host.ManagerRootKey makes it.
 func rootEdgeProfileKey(name string) (string, bool) {
-	key, ok := strings.CutPrefix(name, rootEdgeProfilePrefix)
+	return rootProfileKeyWithPrefix(name, rootEdgeProfilePrefix)
+}
+
+func rootProfileKey(name string) (string, bool) {
+	if key, ok := rootProfileKeyWithPrefix(name, rootEdgeProfilePrefix); ok {
+		return key, true
+	}
+	return rootProfileKeyWithPrefix(name, rootWebviewProfilePrefix)
+}
+
+func rootProfileKeyWithPrefix(name, prefix string) (string, bool) {
+	key, ok := strings.CutPrefix(name, prefix)
 	if !ok || len(key) != 16 {
 		return "", false
 	}
@@ -357,6 +479,39 @@ func regDefault(root syscall.Handle, path string, view uint32) string {
 	}
 	buf := make([]uint16, size/2+1)
 	if syscall.RegQueryValueEx(k, nil, nil, &typ, (*byte)(unsafe.Pointer(&buf[0])), &size) != nil {
+		return ""
+	}
+	s := strings.Trim(strings.TrimSpace(syscall.UTF16ToString(buf)), `"`)
+	if typ == syscall.REG_EXPAND_SZ {
+		s = expandEnv(s)
+	}
+	return s
+}
+
+// regValue reads a named REG_SZ / REG_EXPAND_SZ value from a registry key.
+func regValue(root syscall.Handle, path, name string, view uint32) string {
+	p, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return ""
+	}
+	value, err := syscall.UTF16PtrFromString(name)
+	if err != nil {
+		return ""
+	}
+	var k syscall.Handle
+	if syscall.RegOpenKeyEx(root, p, 0, syscall.KEY_QUERY_VALUE|view, &k) != nil {
+		return ""
+	}
+	defer syscall.RegCloseKey(k)
+	var typ, size uint32
+	if syscall.RegQueryValueEx(k, value, nil, &typ, nil, &size) != nil || size < 2 || size > 64<<10 {
+		return ""
+	}
+	if typ != syscall.REG_SZ && typ != syscall.REG_EXPAND_SZ {
+		return ""
+	}
+	buf := make([]uint16, size/2+1)
+	if syscall.RegQueryValueEx(k, value, nil, &typ, (*byte)(unsafe.Pointer(&buf[0])), &size) != nil {
 		return ""
 	}
 	s := strings.Trim(strings.TrimSpace(syscall.UTF16ToString(buf)), `"`)

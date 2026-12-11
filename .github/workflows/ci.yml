@@ -129,6 +129,9 @@ jobs:
       - name: theme UI tests
         if: env.FULL == 'true'
         run: node --test scripts/test_theme_ui.mjs
+      - name: window UI tests
+        if: env.FULL == 'true'
+        run: node --test scripts/test_window_ui.mjs
       - name: gofmt
         if: env.FULL == 'true'
         shell: pwsh

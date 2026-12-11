@@ -183,6 +183,8 @@ type server struct {
 	trayStopped    bool                                      // protected by toggleMu
 	managerWindows func(toggle bool) (found bool, err error) // queries the Edge profile, never a launch PID
 	closeWindow    func() error
+	windowPID      uint32 // Wails child process, when the current manager window uses it
+	windowMu       sync.Mutex
 }
 
 func newServer(opt Options) (*server, error) {
@@ -267,10 +269,28 @@ func newServer(opt Options) (*server, error) {
 		s.openPath = shellOpen
 	}
 	if s.launch == nil {
-		s.launch = func(url string) (*Window, error) { return LaunchWindow(opt.Root.Dir, url) }
+		s.launch = func(url string) (*Window, error) { return LaunchWindowLogged(opt.Root.Dir, url, lg) }
 		if opt.ChromeWindow {
 			s.launch = LaunchChromeWindow
 		}
+	}
+	s.managerWindows = func(toggle bool) (bool, error) {
+		s.windowMu.Lock()
+		pid := s.windowPID
+		s.windowMu.Unlock()
+		if pid != 0 {
+			return changeWailsWindows(pid, toggle)
+		}
+		return changeManagerWindows(opt.Root.Dir, toggle)
+	}
+	s.closeWindow = func() error {
+		s.windowMu.Lock()
+		pid := s.windowPID
+		s.windowMu.Unlock()
+		if pid != 0 {
+			return closeWailsWindows(pid)
+		}
+		return closeManagerWindows(opt.Root.Dir)
 	}
 	if s.removeOld == nil {
 		s.removeOld = func(l *logx.Logger) { removeOldEdgeProfiles(AppDataDir(), opt.Root.Dir, l) }
@@ -380,10 +400,12 @@ func Run(ctx context.Context, opt Options) error {
 	}
 	var w *Window
 	if opt.OpenWindow && startErr == nil {
-		if w, err = s.launch(base + "?t=" + s.token); err != nil {
+		if w, err = s.openManagerWindow(base + "?t=" + s.token); err != nil {
 			s.log.Errorf("打不开管理器窗口: %v", err)
-		} else if w.Edge {
+		} else if w != nil && w.Edge {
 			s.log.Infof("已用 %s 应用窗口打开管理器", appBrowserName())
+		} else if w != nil && w.Wails {
+			s.log.Infof("已用 Wails 原生窗口打开管理器")
 		} else {
 			if runtime.GOOS == "darwin" {
 				s.log.Infof("已用默认浏览器打开管理器")
@@ -397,6 +419,16 @@ func Run(ctx context.Context, opt Options) error {
 
 	if startErr == nil {
 		s.waitForExit(ctx, w)
+	}
+	if s.tray == nil && w != nil && w.Wails {
+		if err := s.closeWindow(); err != nil {
+			s.log.Warnf("退出前没能关闭 Wails 管理器窗口: %v", err)
+		}
+		select {
+		case <-w.Done:
+		case <-time.After(5 * time.Second):
+			s.log.Warnf("Wails 管理器窗口没有在五秒内退出")
+		}
 	}
 	s.stopTray()
 
@@ -412,6 +444,21 @@ func Run(ctx context.Context, opt Options) error {
 	return startErr
 }
 
+func (s *server) openManagerWindow(pageURL string) (*Window, error) {
+	w, err := s.launch(pageURL)
+	if err != nil {
+		return nil, err
+	}
+	s.windowMu.Lock()
+	if w != nil && w.Wails {
+		s.windowPID = w.PID
+	} else {
+		s.windowPID = 0
+	}
+	s.windowMu.Unlock()
+	return w, nil
+}
+
 // waitForExit returns when the manager should exit: ctx ended (jobs cancelled, waited for briefly), or the window is
 // gone and no job runs. A window counts as gone when the Edge process we started exited (unless it was a hand-off to
 // a running Edge) and no event stream is connected for closeGrace, or when no event stream has been connected for
@@ -421,7 +468,7 @@ func Run(ctx context.Context, opt Options) error {
 // icon's menu, which then ends it once no job runs, whether or not a page is still open.
 func (s *server) waitForExit(ctx context.Context, w *Window) {
 	var edgeDone <-chan struct{}
-	if w != nil {
+	if w != nil && (w.Edge || w.Wails) {
 		edgeDone = w.Done
 	}
 	resident := s.tray != nil
@@ -450,7 +497,7 @@ func (s *server) waitForExit(ctx context.Context, w *Window) {
 			return
 		case <-edgeDone:
 			edgeDone = nil
-			if time.Since(w.Started) < edgeHandoffWindow {
+			if w.Edge && time.Since(w.Started) < edgeHandoffWindow {
 				if runtime.GOOS == "darwin" {
 					s.log.Infof("Chrome 把窗口交给了已在运行的 Chrome；之后按页面连接判断窗口是否关闭")
 				} else {
