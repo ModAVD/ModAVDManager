@@ -15,10 +15,17 @@ import (
 
 // fakeLogcat builds a logcat in threadtime format, as modavd's __logcat writes it (made-up lines; the game's own
 // messages are shortened from what it logs).
-type fakeLogcat struct{ lines []string }
+type fakeLogcat struct {
+	lines []string
+	day   string // of the lines added next ("11-29" when empty)
+}
 
 func (l *fakeLogcat) add(clock string, pid, tid int, level, tag, msg string) {
-	l.lines = append(l.lines, fmt.Sprintf("11-29 %s %5d %5d %s %-8s: %s", clock, pid, tid, level, tag, msg))
+	day := l.day
+	if day == "" {
+		day = "11-29"
+	}
+	l.lines = append(l.lines, fmt.Sprintf("%s %s %5d %5d %s %-8s: %s", day, clock, pid, tid, level, tag, msg))
 }
 
 func (l *fakeLogcat) procStart(clock string, pid int, pkg, process string) {
@@ -772,5 +779,108 @@ func TestArknightsStopRequestStepsInOtherCopy(t *testing.T) {
 		if !strings.Contains(got, w) {
 			t.Errorf("no %q in:\n%s", w, got)
 		}
+	}
+}
+
+// The system writes the Force stopping line before it deals with the process, so the game's login can come in the
+// same millisecond after it. A copy that has both lines knows the order; two copies merged do not, and a step within
+// the request's millisecond is not counted as found by it.
+func TestArknightsStopRequestSameMillisecond(t *testing.T) {
+	dir := testutil.TempDir(t)
+	var one, a, b fakeLogcat
+	steps := func(l *fakeLogcat, pid int) {
+		l.procStart("13:00:00.000", pid, arkBiliPkg, arkBiliPkg)
+		l.splash("13:00:01.000", pid)
+		l.u8Login("13:00:10.000", pid)
+	}
+	steps(&one, 7301)
+	one.forceStop("13:00:30.000", arkBiliPkg, 6000)
+	one.gameLogin("13:00:30.000", 7301)
+	steps(&a, 7302) // two copies, both with the stop and the login after it
+	a.forceStop("13:00:30.000", arkBiliPkg, 6000)
+	a.gameLogin("13:00:30.000", 7302)
+	b.procStart("13:00:00.000", 7302, arkBiliPkg, arkBiliPkg)
+	b.forceStop("13:00:30.000", arkBiliPkg, 6000)
+	b.gameLogin("13:00:30.000", 7302)
+	c := &collector{ctx: context.Background(), stage: dir}
+	c.stagedLogcats = []stagedLogcat{
+		writeArk(t, dir, "logcat-mas_b-20261129-130000.txt", one.text()),
+		writeArk(t, dir, "logcat-mas_c-20261129-130100.txt", b.text()),
+		writeArk(t, dir, "logcat-mas_c-20261129-125900.txt", a.text()),
+	}
+	if err := c.arknightsLaunches(); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(c.lines, "\n")
+	t.Logf("section:\n%s", got)
+	for _, w := range []string{
+		"\n  mas_b 11-29 13:00:00.000 pid 7301（bilibili 服）：正常；进度：游戏登录 13:00:30.000；强停请求 13:00:30.000（pid 6000 发起，此时已到SDK 登录）；登录 13:00:10.000；游戏登录 13:00:30.000\n",
+		"\n  mas_b 被请求强停 1 个，其中请求时已到游戏登录的 0 个",
+		"\n  mas_c 11-29 13:00:00.000 pid 7302（bilibili 服）：正常；进度：游戏登录 13:00:30.000；强停请求 13:00:30.000（pid 6000 发起，此时已到SDK 登录）；登录 13:00:10.000；游戏登录 13:00:30.000\n",
+		"\n  mas_c 被请求强停 1 个，其中请求时已到游戏登录的 0 个",
+	} {
+		if !strings.Contains(got, w) {
+			t.Errorf("no %q in:\n%s", w, got)
+		}
+	}
+}
+
+// Across midnight: the request at 23:59:59.990, the login 20 ms later, on the next day, which as a clock reading is
+// the earlier one.
+func TestArknightsStopRequestAcrossMidnight(t *testing.T) {
+	dir := testutil.TempDir(t)
+	var a, b fakeLogcat
+	a.procStart("23:59:50.000", 7401, arkBiliPkg, arkBiliPkg)
+	a.splash("23:59:51.000", 7401)
+	a.u8Login("23:59:55.000", 7401)
+	b.procStart("23:59:50.000", 7401, arkBiliPkg, arkBiliPkg)
+	b.forceStop("23:59:59.990", arkBiliPkg, 6000)
+	b.day = "11-30"
+	b.gameLogin("00:00:00.010", 7401)
+	c := &collector{ctx: context.Background(), stage: dir}
+	c.stagedLogcats = []stagedLogcat{
+		writeArk(t, dir, "logcat-mas_d-20261129-235930.txt", b.text()),
+		writeArk(t, dir, "logcat-mas_d-20261129-235900.txt", a.text()),
+	}
+	if err := c.arknightsLaunches(); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(c.lines, "\n")
+	t.Logf("section:\n%s", got)
+	for _, w := range []string{
+		"\n  mas_d 11-29 23:59:50.000 pid 7401（bilibili 服）：正常；进度：游戏登录 00:00:00.010；强停请求 23:59:59.990（pid 6000 发起，此时已到SDK 登录）；登录 23:59:55.000；游戏登录 00:00:00.010\n",
+		"\n  mas_d 被请求强停 1 个，其中请求时已到游戏登录的 0 个",
+	} {
+		if !strings.Contains(got, w) {
+			t.Errorf("no %q in:\n%s", w, got)
+		}
+	}
+}
+
+// The Init faileds and the downloads of two copies are merged each on its own: one copy has the classified Init failed
+// (and the other the same one, its stack cut off) and the SDK login, the other a short download. One of each is not
+// a tie to break by the count.
+func TestArknightsMergeInitFailedAndDownloads(t *testing.T) {
+	dir := testutil.TempDir(t)
+	var a, b fakeLogcat
+	a.procStart("14:00:00.000", 7501, arkBiliPkg, arkBiliPkg)
+	a.initFailed("14:00:05.000", 7501, arkInitDeep, arkReload)
+	a.u8Login("14:00:10.000", 7501)
+	b.procStart("14:00:00.000", 7501, arkBiliPkg, arkBiliPkg)
+	b.download("14:00:02.000", "14:00:02.300", arkBiliPkg, 300)
+	b.initFailed("14:00:05.000", 7501) // the same one, no stack
+	c := &collector{ctx: context.Background(), stage: dir}
+	c.stagedLogcats = []stagedLogcat{
+		writeArk(t, dir, "logcat-mas_e-20261129-140100.txt", b.text()),
+		writeArk(t, dir, "logcat-mas_e-20261129-135900.txt", a.text()),
+	}
+	if err := c.arknightsLaunches(); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(c.lines, "\n")
+	t.Logf("section:\n%s", got)
+	want := "\n  mas_e 11-29 14:00:00.000 pid 7501（bilibili 服）：重载失败；Init failed 14:00:05.000 B（点开始后的重载）；下载 14:00:02.000 0.3 秒；进度：SDK 登录 14:00:10.000；登录 14:00:10.000\n"
+	if !strings.Contains(got, want) {
+		t.Errorf("no %q in:\n%s", want, got)
 	}
 }

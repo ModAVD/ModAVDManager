@@ -98,7 +98,7 @@ type arkProc struct {
 	// steps(), 0 none). The system writes the line before it deals with the process, so a step can come after it:
 	// what came after is not what the request found.
 	stopStep int
-	// The first time of each step the game's own process got to (see steps): login is the SDK's (the official
+	// The first time (with its date) of each step the game's own process got to (see steps): login is the SDK's (the official
 	// server's "login with custom data" or the bilibili server's U8SDK login), gameLogin the game's own login (its
 	// analytics event; only the time is kept, the line has the account in it), home the main screen.
 	splash, load, update, login, gameLogin, home string
@@ -137,16 +137,76 @@ func (p *arkProc) stopAtGameLogin() bool { return p.stopStep > arkGameLoginStep 
 // arkGameLoginStep is the index of the game's login in steps().
 const arkGameLoginStep = 4
 
+// mergeInitFailed is the Init faileds of both copies, once each (by time); one both have is kept with its kind when
+// one copy classified it and the other did not.
+func mergeInitFailed(a, b []arkInitFailed) []arkInitFailed {
+	out := append([]arkInitFailed(nil), a...)
+	for _, f := range b {
+		seen := false
+		for i := range out {
+			if out[i].time == f.time {
+				seen = true
+				if out[i].kind == "类型不明" {
+					out[i].kind = f.kind
+				}
+			}
+		}
+		if !seen {
+			out = append(out, f)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].time < out[j].time })
+	return out
+}
+
+// info is how much a download record says: its stop and length (2), a stop with no length (1), or none (0).
+func (d arkDownload) info() int {
+	switch {
+	case d.open:
+		return 0
+	case d.ms < 0:
+		return 1
+	}
+	return 2
+}
+
+// mergeDownloads is the downloads of both copies, once each (by the start; one with no known start by its length);
+// of one both have, the record that says more (the later copy when they say as much).
+func mergeDownloads(a, b []arkDownload) []arkDownload {
+	key := func(d arkDownload) string {
+		if d.start == "" {
+			return "?" + strconv.FormatInt(d.ms, 10)
+		}
+		return d.start
+	}
+	out := append([]arkDownload(nil), a...)
+	for _, d := range b {
+		seen := false
+		for i := range out {
+			if key(out[i]) == key(d) {
+				seen = true
+				if d.info() >= out[i].info() {
+					out[i] = d
+				}
+			}
+		}
+		if !seen {
+			out = append(out, d)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].start < out[j].start })
+	return out
+}
+
 // merge is one process read from two files: when the capture restarts within one boot, the new logcat replays the
 // guest's ring buffer, so a process can be in both, each with a part of it (the main buffer rolled over at the start
 // of the later one, or the earlier one ended before the process did). Each step is the earlier time of the two, the
-// forced stop is the one a copy has (with the steps it had got to), the Init faileds and downloads are the copy's with
-// more of them (the later one when they have as many: it goes on further), and the end of the log is the later copy's.
+// forced stop is the one a copy has (with the steps it had got to), the Init faileds and downloads are the ones of both
+// (mergeInitFailed, mergeDownloads), and the end of the log is the later copy's.
 func (p *arkProc) merge(nw *arkProc) *arkProc {
 	m := *nw
-	if len(p.initFailed)+len(p.downloads) > len(nw.initFailed)+len(nw.downloads) {
-		m.initFailed, m.downloads, m.dlStart, m.dlOpen = p.initFailed, p.downloads, p.dlStart, p.dlOpen
-	}
+	m.initFailed = mergeInitFailed(p.initFailed, nw.initFailed)
+	m.downloads = mergeDownloads(p.downloads, nw.downloads)
 	first := func(a, b string) string {
 		if a == "" || b != "" && b < a {
 			return b
@@ -166,10 +226,11 @@ func (p *arkProc) merge(nw *arkProc) *arkProc {
 		m.forceStop, m.forcedBy, m.stopStep = p.forceStop, p.forcedBy, p.stopStep
 	}
 	if m.forceStop != "" {
-		// the copy with the request may have seen none of the steps before it: the merged steps say, by time (the
-		// same day's clock reads as text; what came after the line is not counted)
+		// the copy with the request may have seen none of the steps before it: the merged steps say, by time. Only a
+		// step strictly earlier counts: within one millisecond the order of the lines is lost (a copy that has both
+		// lines took its snapshot by it).
 		for i, st := range m.steps() {
-			if st.time != "" && st.time <= m.forceStop {
+			if st.time != "" && st.time < m.forceStop {
 				m.stopStep = max(m.stopStep, i+1)
 			}
 		}
@@ -229,14 +290,14 @@ func (p *arkProc) line() string {
 	if len(p.initFailed) > 0 {
 		var fails []string
 		for _, f := range p.initFailed {
-			fails = append(fails, f.time+" "+f.kind)
+			fails = append(fails, arkClock(f.time)+" "+f.kind)
 		}
 		parts = append(parts, "Init failed "+shownItems(fails))
 	}
 	if len(p.downloads) > 0 {
 		var ds []string
 		for _, d := range p.downloads {
-			start := orQuestion(d.start)
+			start := orQuestion(arkClock(d.start))
 			switch {
 			case d.open && d.eof:
 				ds = append(ds, start+" 到日志结束没停")
@@ -252,7 +313,7 @@ func (p *arkProc) line() string {
 	}
 	last, lastAt := p.progress()
 	if last != "" {
-		parts = append(parts, "进度："+last+" "+lastAt)
+		parts = append(parts, "进度："+last+" "+arkClock(lastAt))
 	}
 	if p.forceStop != "" {
 		var notes []string
@@ -266,22 +327,31 @@ func (p *arkProc) line() string {
 		if len(notes) > 0 {
 			by = "（" + strings.Join(notes, "，") + "）"
 		}
-		parts = append(parts, "强停请求 "+p.forceStop+by)
+		parts = append(parts, "强停请求 "+arkClock(p.forceStop)+by)
 	}
 	if p.login != "" {
-		parts = append(parts, "登录 "+p.login)
+		parts = append(parts, "登录 "+arkClock(p.login))
 	}
 	if p.gameLogin != "" {
-		parts = append(parts, "游戏登录 "+p.gameLogin)
+		parts = append(parts, "游戏登录 "+arkClock(p.gameLogin))
 	}
 	if p.home != "" {
-		parts = append(parts, "主页 "+p.home)
+		parts = append(parts, "主页 "+arkClock(p.home))
 	}
 	s := head + "：" + strings.Join(parts, "；")
 	if p.cut {
 		s += "（这份 logcat 拷进问题包时截断在这个进程里，后面的记录没有）"
 	}
 	return s
+}
+
+// arkClock is the time of day of a stamp ("MM-DD HH:MM:SS.mmm"): the times are kept with their dates (to compare
+// them across midnight), the summary shows the clock as the logcat has it.
+func arkClock(stamp string) string {
+	if len(stamp) > 6 && stamp[5] == ' ' {
+		return stamp[6:]
+	}
+	return stamp
 }
 
 func orQuestion(s string) string {
@@ -467,9 +537,9 @@ func arkScanFile(ctx context.Context, s *arkScan, instance string, lf stagedLogc
 			return
 		}
 		lm := arkLogLine.FindStringSubmatch(line)
-		var stamp, t, lpid, tag, msg string
+		var stamp, lpid, tag, msg string
 		if lm != nil {
-			stamp, t, lpid, tag, msg = lm[1]+" "+lm[2], lm[2], lm[3], lm[6], lm[7]
+			stamp, lpid, tag, msg = lm[1]+" "+lm[2], lm[3], lm[6], lm[7]
 		}
 		// the resource watch: its own tag, or the tag's name in a line that is not threadtime
 		if tag == arkWatchTag || lm == nil && strings.Contains(line, arkWatchTag) {
@@ -495,7 +565,7 @@ func arkScanFile(ctx context.Context, s *arkScan, instance string, lf stagedLogc
 		}
 		if lm != nil {
 			for _, p := range open {
-				p.see(stamp, t, lpid, tag, msg, &pending)
+				p.see(stamp, lpid, tag, msg, &pending)
 			}
 		}
 	}
@@ -580,26 +650,26 @@ func arkStackKind(line string) (kind string, done bool) {
 }
 
 // see applies one threadtime line to the process: the game's own lines by its pid, the system's about its package.
-func (p *arkProc) see(stamp, t, lpid, tag, msg string, pending *[]arkPending) {
+func (p *arkProc) see(stamp, lpid, tag, msg string, pending *[]arkPending) {
 	if lpid == p.pid {
 		switch {
 		case strings.Contains(msg, "[ResourceManager] Init failed"):
-			p.initFailed = append(p.initFailed, arkInitFailed{time: t, kind: "类型不明"})
+			p.initFailed = append(p.initFailed, arkInitFailed{time: stamp, kind: "类型不明"})
 			*pending = append(*pending, arkPending{p: p, i: len(p.initFailed) - 1, left: arkStackLines - 1})
 		case p.login == "" && (strings.Contains(msg, "login with custom data") ||
 			tag == "U8SDK" && strings.Contains(msg, "u8sdk begin to call login")):
-			p.login = t
+			p.login = stamp
 		case p.gameLogin == "" && strings.Contains(msg, "setData") && strings.Contains(msg, `"action":"login"`):
 			// only the time: the line carries the account
-			p.gameLogin = t
+			p.gameLogin = stamp
 		case p.home == "" && strings.Contains(msg, "Torappu.UI.Home.HomeMainState:OnEnter()"):
-			p.home = t
+			p.home = stamp
 		case p.splash == "" && strings.Contains(msg, "Torappu.SplashController:Start()"):
-			p.splash = t
+			p.splash = stamp
 		case p.load == "" && strings.Contains(msg, "_LoadInitialAssetsImpl"):
-			p.load = t
+			p.load = stamp
 		case p.update == "" && strings.Contains(msg, "GetLatestGame():Action.execute():result"):
-			p.update = t
+			p.update = stamp
 		}
 	}
 	service := p.pkg + "/"
@@ -611,7 +681,7 @@ func (p *arkProc) see(stamp, t, lpid, tag, msg string, pending *[]arkPending) {
 			// a start without its stop: keep the one before, its length unknown
 			p.downloads = append(p.downloads, arkDownload{start: p.dlStart, ms: -1})
 		}
-		p.dlStart, p.dlOpen = t, true
+		p.dlStart, p.dlOpen = stamp, true
 	case tag == "am_foreground_service_stop" && strings.Contains(msg, service) && strings.Contains(msg, "HGDownloadService"):
 		about()
 		// [user,component,...,duration ms (the ninth),...]
@@ -629,7 +699,7 @@ func (p *arkProc) see(stamp, t, lpid, tag, msg string, pending *[]arkPending) {
 		p.dlStart, p.dlOpen = "", false
 	case p.forceStop == "" && strings.HasPrefix(msg, "Force stopping "+p.pkg+" "):
 		about()
-		p.forceStop = t
+		p.forceStop = stamp
 		for i, st := range p.steps() {
 			if st.time != "" {
 				p.stopStep = i + 1
