@@ -191,11 +191,7 @@ func parseLDPlayer(body vendorObject, opts VendorOptions) (vendorProfile, error)
 			control.features = []string{"fixed_point"}
 			control.action, control.reason = ldPlayerFixedPoint(data, rowStandard, key, opts.KeyboardLayout)
 		case "ClassKeyboardMacros":
-			source, _ := data.text("macros")
-			macro := parseLDMacro(source, sourceViewport)
-			control.macro = &macro
-			control.features, control.references = macro.features, macro.references
-			control.reason = ldMacroReason(data, macro, sourceViewport, rowStandard, key, opts.KeyboardLayout)
+			control.macro = readLDMacroControl(data, rowStandard, key, opts.KeyboardLayout)
 		}
 		if vk >= 1 && vk <= 6 && control.key != "" && !slices.Contains(control.features, "mouse_input") {
 			control.features = append(control.features, "mouse_input")

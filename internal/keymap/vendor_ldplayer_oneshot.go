@@ -92,16 +92,35 @@ func ldPlayerFixedPoint(data vendorObject, standard bool, key string, layout Ven
 	return &Action{Type: "hold", Point: position}, ""
 }
 
-func ldMacroReason(data vendorObject, macro ldMacro, view Viewport, standard bool, key string, layout VendorKeyboardLayout) VendorReason {
+type ldMacroControl struct {
+	program      ldProgram
+	optionsIssue VendorReason
+	triggerIssue VendorReason
+}
+
+func readLDMacroControl(data vendorObject, standard bool, key string, layout VendorKeyboardLayout) *ldMacroControl {
+	source, _ := data.text("macros")
+	control := &ldMacroControl{program: parseLDMacro(source)}
+	if !standard || !ldPlayerOneShotFields(data, "origin", "macros") {
+		control.optionsIssue = VendorUnsupportedOptions
+	} else if _, ok := ldPlayerPosition(data, "origin"); !ok {
+		control.optionsIssue = VendorInvalidGeometry
+	}
+	if key == "" {
+		control.triggerIssue = VendorUnsupportedTrigger
+	} else if key != "Space" && layout != VendorUSQWERTY {
+		control.triggerIssue = VendorLayoutRequired
+	}
+	return control
+}
+
+func (c *ldMacroControl) reason(macro ldMacro, view Viewport) VendorReason {
 	pair := macro.twoTap
 	if macro.aliasKey == "" && macro.sourcePoint == nil && pair == nil {
 		return VendorUnsupportedAction
 	}
-	if !standard || !ldPlayerOneShotFields(data, "origin", "macros") {
-		return VendorUnsupportedOptions
-	}
-	if _, ok := ldPlayerPosition(data, "origin"); !ok {
-		return VendorInvalidGeometry
+	if c.optionsIssue != "" {
+		return c.optionsIssue
 	}
 	if pair != nil {
 		if pair.width != view.Width || pair.height != view.Height {
@@ -114,15 +133,15 @@ func ldMacroReason(data vendorObject, macro ldMacro, view Viewport, standard boo
 			return VendorUnsupportedOptions
 		}
 	}
-	if key == "" {
+	if c.triggerIssue == VendorUnsupportedTrigger {
 		return VendorUnsupportedTrigger
 	}
 	// LDPlayer preserved presses received during the measured two-point macros.
 	if pair != nil && pair.start != pair.end && (pair.wait == 12 || pair.wait == 30 || pair.wait == 163) {
 		return VendorIncompatibleRetrigger
 	}
-	if key != "Space" && layout != VendorUSQWERTY {
-		return VendorLayoutRequired
+	if c.triggerIssue != "" {
+		return c.triggerIssue
 	}
 	if pair != nil || macro.sourcePoint != nil {
 		return VendorUnverifiedBehavior
@@ -132,43 +151,61 @@ func ldMacroReason(data vendorObject, macro ldMacro, view Viewport, standard boo
 
 // Resolve against the original rows so neither row order nor another lowered macro
 // can turn a missing or unsupported target into a native action.
-func lowerLDMacro(source vendorControl, sourceRow int, keys vendorKeyIndex, controls []vendorControl) (VendorReason, []VendorDiagnostic) {
-	m := source.macro
-	reason := source.reason
-	if reason == "" {
-		reason = VendorUnsupportedAction
-		if keys.counts[source.key] > 1 {
-			reason = VendorTriggerConflict
+func (c *ldMacroControl) preview(row *VendorRow, view Viewport, keys vendorKeyIndex, controls []vendorControl) {
+	m := analyzeLDMacro(c.program, view)
+	for _, feature := range row.Features {
+		m.feature(feature)
+	}
+	row.Features = m.features
+	row.Reason = c.reason(m, view)
+	if m.sourcePoint != nil && row.Reason == VendorUnverifiedBehavior {
+		row.SourcePoint = m.sourcePoint
+		row.MacroBasis = m.basis
+	}
+	for _, d := range m.diagnostics {
+		if d.Code == "unverified_size" || d.Code == "unverified_aspect_ratio" {
+			row.MacroBasis = m.basis
+			break
 		}
 	}
-	diagnostics := slices.Clone(m.diagnostics)
+
+	aliasEligible := row.Reason == ""
+	if aliasEligible {
+		row.Reason = VendorUnsupportedAction
+		if keys.counts[row.Key] > 1 {
+			row.Reason = VendorTriggerConflict
+		}
+	}
+	row.Diagnostics = m.diagnostics
 	for i, key := range m.references {
-		row := keys.ownerRows[key]
+		ref := VendorReference{Key: key}
 		var code string
-		switch {
-		case keys.counts[key] > 1:
+		if keys.counts[key] > 1 {
 			code = "ambiguous_target"
-		case row == 0:
-			code = "missing_target"
-		case row == sourceRow:
-			code = "self_reference"
-		default:
-			control := controls[row-1]
-			if control.key != key || control.kind != "ClassKeyboardPoint" || control.action == nil || control.action.Type != "hold" {
-				code = "unsupported_target"
-			} else if key == m.aliasKey && source.reason == "" {
-				// LDPlayer releases the shared contact when either key is released.
-				// Native holds allocate independent contacts for the two bindings.
-				code = string(VendorIncompatibleSharedTouch)
-				if reason != VendorTriggerConflict {
-					reason = VendorIncompatibleSharedTouch
+		} else {
+			ref.Row = keys.ownerRows[key]
+			switch ref.Row {
+			case 0:
+				code = "missing_target"
+			case row.Row:
+				code = "self_reference"
+			default:
+				target := controls[ref.Row-1]
+				if target.key != key || target.kind != "ClassKeyboardPoint" || target.action == nil || target.action.Type != "hold" {
+					code = "unsupported_target"
+				} else if key == m.aliasKey && aliasEligible {
+					// The source aliases one contact. Native holds own separate contacts.
+					code = string(VendorIncompatibleSharedTouch)
+					if row.Reason != VendorTriggerConflict {
+						row.Reason = VendorIncompatibleSharedTouch
+					}
 				}
 			}
 		}
+		row.References = append(row.References, ref)
 		if code != "" {
-			diagnostics = append(diagnostics, VendorDiagnostic{Line: m.refLines[i], Code: code})
+			row.Diagnostics = append(row.Diagnostics, VendorDiagnostic{Line: m.refLines[i], Code: code})
 		}
 	}
-	sort.SliceStable(diagnostics, func(i, j int) bool { return diagnostics[i].Line < diagnostics[j].Line })
-	return reason, diagnostics
+	sort.SliceStable(row.Diagnostics, func(i, j int) bool { return row.Diagnostics[i].Line < row.Diagnostics[j].Line })
 }

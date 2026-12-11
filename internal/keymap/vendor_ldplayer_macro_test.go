@@ -1,19 +1,24 @@
 package keymap
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 )
 
+func ldPreviewForTest(text string, view Viewport) ldMacro {
+	return analyzeLDMacro(parseLDMacro(text), view)
+}
+
 func TestParseLDMacroKeyReferences(t *testing.T) {
 	view := Viewport{Width: 1280, Height: 720}
-	m := parseLDMacro("\rsize 1024 768\r\nkey-down\tSpAcE\nonup\rkey-up space\r", view)
+	m := ldPreviewForTest("\rsize 1024 768\r\nkey-down\tSpAcE\nonup\rkey-up space\r", view)
 	if m.aliasKey != "Space" || m.basis == nil || m.basis.Width != 1024 || m.basis.Height != 768 || len(m.diagnostics) != 0 ||
 		!slices.Equal(m.references, []string{"Space"}) || !slices.Equal(m.refLines, []int{3}) {
 		t.Fatalf("unexpected hold alias: %+v", m)
 	}
-	m = parseLDMacro("key a\nkey A\nkey-down LBUTTON\nkey [\nkey ]\nkey 0", view)
+	m = ldPreviewForTest("key a\nkey A\nkey-down LBUTTON\nkey [\nkey ]\nkey 0", view)
 	if m.aliasKey != "" || !slices.Equal(m.references, []string{"KeyA", "BracketLeft", "BracketRight", "Digit0"}) ||
 		!slices.Equal(m.refLines, []int{1, 4, 5, 6}) || !slices.Equal(m.features, []string{"key_reference", "mouse_input"}) {
 		t.Fatalf("unexpected references: %+v", m)
@@ -25,7 +30,7 @@ func TestParseLDMacroKeyReferences(t *testing.T) {
 		"key-down lbutton\nonup\nkey-up LBUTTON",
 		"key-down a\nonup\nunknown\nkey-up a",
 	} {
-		if m := parseLDMacro(script, view); m.aliasKey != "" {
+		if m := ldPreviewForTest(script, view); m.aliasKey != "" {
 			t.Errorf("unexpected executable alias for %q", script)
 		}
 	}
@@ -45,9 +50,9 @@ func TestParseLDMacroDiagnostics(t *testing.T) {
 		{"size 800 600\ntouch 1 2 800 20 48", []VendorDiagnostic{{Line: 2, Code: "unverified_aspect_ratio"}, {Line: 2, Code: "invalid_geometry"}}},
 		{"size 1280 720\nwait 10001\npress-2 10 721\ntouch 1 2 3 4 5 6", []VendorDiagnostic{{Line: 2, Code: "invalid_duration"}, {Line: 3, Code: "invalid_geometry"}, {Line: 4, Code: "invalid_arguments"}}},
 	} {
-		got := parseLDMacro(tc.script, view)
+		got := ldPreviewForTest(tc.script, view)
 		if !slices.Equal(got.diagnostics, tc.want) || got.aliasKey != "" {
-			t.Errorf("parseLDMacro(%q): %+v, want diagnostics %+v", tc.script, got, tc.want)
+			t.Errorf("ldPreviewForTest(%q): %+v, want diagnostics %+v", tc.script, got, tc.want)
 		}
 	}
 }
@@ -55,17 +60,17 @@ func TestParseLDMacroDiagnostics(t *testing.T) {
 func TestLDMacroSourcePoint(t *testing.T) {
 	view := Viewport{Width: 2560, Height: 1440}
 	for _, program := range []string{"size 1280 960\ntouch 320 320", "size 1280 720\ntouch 320 240"} {
-		m := parseLDMacro(program, view)
+		m := ldPreviewForTest(program, view)
 		if m.sourcePoint == nil || *m.sourcePoint != [2]int{640, 480} || len(m.diagnostics) != 0 {
 			t.Fatalf("unexpected projection: %+v", m)
 		}
 	}
 	for _, program := range []string{"touch 320 320", "size 1280 960\ntouch 1280 320", "size 1280 960\ntouch 320 320\nwait 1"} {
-		if m := parseLDMacro(program, view); m.sourcePoint != nil {
+		if m := ldPreviewForTest(program, view); m.sourcePoint != nil {
 			t.Fatalf("unexpected point for %q", program)
 		}
 	}
-	m := parseLDMacro("size 1280 720\nondown bogus\ntouch 300 140\nwait 12\ntouch 400 210", view)
+	m := ldPreviewForTest("size 1280 720\nondown bogus\ntouch 300 140\nwait 12\ntouch 400 210", view)
 	if m.twoTap != nil || len(m.diagnostics) == 0 {
 		t.Fatalf("invalid ondown accepted: %+v", m)
 	}
@@ -73,22 +78,89 @@ func TestLDMacroSourcePoint(t *testing.T) {
 
 func TestParseLDMacroTwoTapShape(t *testing.T) {
 	view := Viewport{Width: 1280, Height: 720}
-	m := parseLDMacro("size 1280 720\ntouch 7 9\nwait 0\ntouch 1280 0", view)
+	m := ldPreviewForTest("size 1280 720\ntouch 7 9\nwait 0\ntouch 1280 0", view)
 	want := ldTwoTap{width: 1280, height: 720, start: [2]int{7, 9}, end: [2]int{1280, 0}, wait: 0}
 	if m.twoTap == nil || *m.twoTap != want || len(m.diagnostics) != 2 {
 		t.Fatalf("legacy shape or boundary diagnostics lost: %+v", m)
 	}
-	m = parseLDMacro("size 1280 720\ntouch 7 9 21 23\nwait 12\ntouch 5 2", view)
+	m = ldPreviewForTest("size 1280 720\ntouch 7 9 21 23\nwait 12\ntouch 5 2", view)
 	if m.twoTap != nil {
 		t.Fatal("swipe recognized as a point tap")
 	}
-	m = parseLDMacro("key "+strings.Repeat("1 ", 65536)+"\nkey-down 1\nonup\nkey-up 1", view)
+	m = ldPreviewForTest("key "+strings.Repeat("1 ", 65536)+"\nkey-down 1\nonup\nkey-up 1", view)
 	if m.aliasKey != "" || len(m.diagnostics) != 1 || m.diagnostics[0].Code != "invalid_arguments" ||
 		!slices.Equal(m.references, []string{"Digit1"}) {
 		t.Fatalf("unexpected long-line result: %+v", m)
 	}
-	m = parseLDMacro(strings.Repeat("key 1\n", maxSequenceSteps+1), view)
+	m = ldPreviewForTest(strings.Repeat("key 1\n", maxSequenceSteps+1), view)
 	if len(m.diagnostics) != 1 || m.diagnostics[0].Code != "too_many_instructions" || len(m.references) != 1 {
 		t.Fatalf("oversized macro not bounded: %+v", m)
+	}
+}
+
+func TestLDProgramRetainsOrderedOperands(t *testing.T) {
+	source := "size 1280 720\r\nondown\r\nkey f\nkey-down LBUTTON\npress-7 11 12\npress-3 13 14\nwait 19\n\nonup\rrelease\rkey-up lbutton\rtouch 21 22 31 32 110\nmouse-move 41 42"
+	p := parseLDMacro(source)
+	wait, swipeTime := 19, 110
+	wantDown := []ldInstruction{
+		{op: "size", line: 1, size: &Viewport{Width: 1280, Height: 720}},
+		{op: "ondown", line: 2},
+		{op: "key", line: 3, key: "KeyF"},
+		{op: "key-down", line: 4, key: "MouseLeft"},
+		{op: "press-N", line: 5, slot: 7, from: &[2]int{11, 12}},
+		{op: "press-N", line: 6, slot: 3, from: &[2]int{13, 14}},
+		{op: "wait", line: 7, durationMS: &wait},
+	}
+	wantUp := []ldInstruction{
+		{op: "onup", line: 9},
+		{op: "release", line: 10},
+		{op: "key-up", line: 11, key: "MouseLeft"},
+		{op: "touch", line: 12, from: &[2]int{21, 22}, to: &[2]int{31, 32}, durationMS: &swipeTime},
+		{op: "mouse-move", line: 13, from: &[2]int{41, 42}},
+	}
+	if len(p.diagnostics) != 0 || !reflect.DeepEqual(p.down, wantDown) || !reflect.DeepEqual(p.up, wantUp) {
+		t.Fatalf("unexpected ordered program: %+v", p)
+	}
+
+}
+
+func TestLDProgramPhaseBoundariesAndBudget(t *testing.T) {
+	p := parseLDMacro("key-down d\nonup bogus\nunknown\nonup\nkey-up d")
+	if len(p.down) != 3 || p.down[1].op != "onup" || !p.down[1].malformed || p.down[2].op != "unknown" ||
+		len(p.up) != 2 || p.up[0].line != 4 || len(p.diagnostics) != 2 {
+		t.Fatalf("malformed directive changed phase or hid an unknown action: %+v", p)
+	}
+	p = parseLDMacro("size 1280 720\nondown\n" + strings.Repeat("wait 1\n", maxSequenceSteps) + "onup\nkey a")
+	if len(p.down) != maxSequenceSteps+2 || len(p.up) != 1 || !slices.Equal(p.diagnostics, []VendorDiagnostic{{Line: maxSequenceSteps + 4, Code: "too_many_instructions"}}) {
+		t.Fatalf("budget crossed or empty release phase lost: %+v", p)
+	}
+}
+
+func TestLDProgramInvalidDirectivesHaveNoEffect(t *testing.T) {
+	p := parseLDMacro("key d\nondown bad\nonup bad\ntype=lbutton bad\nkey 2")
+	m := analyzeLDMacro(p, Viewport{Width: 1280, Height: 720})
+	if len(p.up) != 0 || len(p.down) != 5 || !slices.Equal(m.features, []string{"key_reference"}) ||
+		!slices.Equal(m.diagnostics, []VendorDiagnostic{{Line: 2, Code: "invalid_arguments"}, {Line: 3, Code: "invalid_arguments"}, {Line: 4, Code: "invalid_arguments"}}) {
+		t.Fatalf("malformed directives affected the program: %+v, preview %+v", p, m)
+	}
+	p = parseLDMacro(strings.Repeat("key 1\n", maxSequenceSteps) + "onup bogus\nkey 2")
+	if len(p.down) != maxSequenceSteps || !slices.Equal(p.diagnostics, []VendorDiagnostic{{Line: maxSequenceSteps + 1, Code: "too_many_instructions"}}) {
+		t.Fatalf("invalid phase marker escaped budget: %+v", p)
+	}
+}
+
+func TestLDProgramCanBeAnalyzedForDifferentViews(t *testing.T) {
+	p := parseLDMacro("size 800 600\ntouch 240 270")
+	for _, tc := range []struct {
+		view  Viewport
+		point [2]int
+	}{
+		{Viewport{Width: 800, Height: 600}, [2]int{240, 270}},
+		{Viewport{Width: 1280, Height: 720}, [2]int{384, 324}},
+	} {
+		m := analyzeLDMacro(p, tc.view)
+		if len(m.diagnostics) != 0 || m.sourcePoint == nil || *m.sourcePoint != tc.point {
+			t.Fatalf("projection into %+v: %+v", tc.view, m)
+		}
 	}
 }

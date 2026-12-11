@@ -128,8 +128,7 @@ type vendorControl struct {
 	action        *Action
 	reason        VendorReason
 	features      []string
-	references    []string
-	macro         *ldMacro
+	macro         *ldMacroControl
 }
 
 // PreviewVendor converts only controls whose trigger and action semantics are known.
@@ -219,25 +218,8 @@ func buildVendorPreview(source VendorSource, family VendorFamily, input vendorPr
 	for i, control := range input.controls {
 		row := VendorRow{Row: i + 1, Kind: control.kind, Key: control.key, SecondKey: control.secondKey,
 			Keys: control.directionKeys, Reason: control.reason, Features: control.features}
-		for _, key := range control.references {
-			reference := VendorReference{Key: key}
-			if keys.counts[key] == 1 {
-				reference.Row = keys.ownerRows[key]
-			}
-			row.References = append(row.References, reference)
-		}
 		if control.macro != nil {
-			row.Reason, row.Diagnostics = lowerLDMacro(control, i+1, keys, input.controls)
-			if control.macro.sourcePoint != nil && control.reason == VendorUnverifiedBehavior {
-				row.SourcePoint = control.macro.sourcePoint
-				row.MacroBasis = control.macro.basis
-			}
-			for _, issue := range row.Diagnostics {
-				if issue.Code == "unverified_size" || issue.Code == "unverified_aspect_ratio" {
-					row.MacroBasis = control.macro.basis
-					break
-				}
-			}
+			control.macro.preview(&row, input.viewport, keys, input.controls)
 		}
 		if control.action != nil {
 			if keys.counts[control.key] > 1 || slices.ContainsFunc(control.directionKeys, func(key string) bool { return keys.counts[key] > 1 }) {
