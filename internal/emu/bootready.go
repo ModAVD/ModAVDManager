@@ -366,7 +366,12 @@ func readyStepText(step string) string {
 // needReady starts the record of a take-over that finds it has real work to do (the instance is not initialized, or the
 // host input method is installed or replaced), if it has none yet.
 func (p *progressor) needReady() {
-	if p != nil && p.ready == nil && p.lazyReady != nil {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.ready == nil && p.lazyReady != nil {
 		p.ready, p.lazyReady = p.lazyReady(), nil
 		p.ready.step(p.lastStep)
 	}
@@ -375,6 +380,8 @@ func (p *progressor) needReady() {
 // readyStep tells the record the step the setup is at.
 func (p *progressor) readyStep(step string) {
 	if p != nil {
+		p.mu.Lock()
+		defer p.mu.Unlock()
 		p.ready.step(step)
 	}
 }

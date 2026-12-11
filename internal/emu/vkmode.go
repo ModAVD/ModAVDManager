@@ -31,8 +31,7 @@ func (m *Manager) setupVulkanMode(ctx context.Context, i int) {
 	if !ok {
 		return
 	}
-	started := m.shell(ctx, i, "su 0 sh "+remote+" daemon", vulkanModeTimeout).Out
-	status := m.shell(ctx, i, "su 0 sh "+remote+" status", 0).Out
+	started, status := cutStatus(m.shell(ctx, i, withStatus("su 0 sh "+remote+" daemon", remote), vulkanModeTimeout).Out)
 	if warn, msg := vulkanModeReport(i, started, status); warn {
 		m.Log.Warnf("%s", msg)
 	} else {
