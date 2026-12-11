@@ -256,7 +256,7 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
 
 | 开关 | 默认 | 对应的环境变量 | 管什么 |
 | --- | --- | --- | --- |
-| `[emulator] whpx_kernel_irqchip` | `"auto"` | `ANDROID_EMU_WHPX_KERNEL_IRQCHIP` | 本地 APIC 交不交给 Windows 的虚拟化层：`auto` 由模拟器定（Windows 11 交、Windows 10 不交），`on` 设成 `2`，`off` 设成 `0`（ModAVD/ModAVD#487） |
+| `[emulator] whpx_kernel_irqchip` | `"auto"` | `ANDROID_EMU_WHPX_KERNEL_IRQCHIP` | 本地 APIC 交不交给 Windows 的虚拟化层：`auto` 和 `on` 都设成 `2`（Windows 10、11 都交），`off` 设成 `0`（留在模拟器里，开不了机、卡住时的退路）（ModAVD/ModAVD#487） |
 | `[emulator] sync_io` | `true` | `MODAVD_SYNC_IO=0` | 开机带不带上面那两个读写参数 |
 | `[host] qos_boost` | `true` | `MODAVD_QOS_BOOST=0` | 不让 Windows 给 qemu 降速（EcoQoS） |
 | `[guest] download_disk` | `true` | `MODAVD_DL_DISK=0` | 上面的下载盘 |

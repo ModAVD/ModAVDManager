@@ -250,7 +250,7 @@ On Apple Silicon macOS, downloads and imports use Android 15 Google Play `arm64-
 
 | Switch | Default | Environment variable | What it does |
 | --- | --- | --- | --- |
-| `[emulator] whpx_kernel_irqchip` | `"auto"` | `ANDROID_EMU_WHPX_KERNEL_IRQCHIP` | Whether the local APIC goes to the Windows hypervisor: `auto` leaves it to the emulator (yes on Windows 11, no on Windows 10), `on` sets `2`, `off` sets `0` (ModAVD/ModAVD#487) |
+| `[emulator] whpx_kernel_irqchip` | `"auto"` | `ANDROID_EMU_WHPX_KERNEL_IRQCHIP` | Whether the local APIC goes to the Windows hypervisor: `auto` and `on` set `2` (Windows 10 and 11 alike), `off` sets `0` (keeps it in the emulator; the way back if an instance does not start or hangs) (ModAVD/ModAVD#487) |
 | `[emulator] sync_io` | `true` | `MODAVD_SYNC_IO=0` | Whether a start gets the two disk I/O arguments above |
 | `[host] qos_boost` | `true` | `MODAVD_QOS_BOOST=0` | Keeps Windows from slowing qemu down (EcoQoS) |
 | `[guest] download_disk` | `true` | `MODAVD_DL_DISK=0` | The download disk above |

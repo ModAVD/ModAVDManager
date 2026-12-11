@@ -81,8 +81,9 @@ const (
 )
 
 // IRQChipEnv is the emulator's own variable for the local APIC under WHPX (ModAVD/ModAVD#487): 2 forces it into the
-// hypervisor, 0 keeps it in QEMU, unset leaves it to the emulator (Windows 11 yes, Windows 10 no). modavd's own
-// environment reaches the emulator as it is, so when it is set the file's value is not used.
+// hypervisor, 0 keeps it in QEMU, unset leaves it to the emulator (Windows 11 yes, Windows 10 no). The manager always
+// sets it on Windows (EmulatorEnv), so auto means the hypervisor on Windows 10 too. modavd's own environment reaches
+// the emulator as it is, so when it is set the file's value is not used.
 const IRQChipEnv = "ANDROID_EMU_WHPX_KERNEL_IRQCHIP"
 
 // Settings is what a start goes by. The zero value is not the defaults: use Defaults or Load.
@@ -138,11 +139,11 @@ type option struct {
 var options = []option{
 	{
 		key: KeyWHPXKernelIRQChip, env: IRQChipEnv, values: []string{IRQChipAuto, IRQChipOn, IRQChipOff}, def: IRQChipAuto,
-		zh: "把本地 APIC 交给 Windows 的虚拟化层（只在 Windows 上）。auto：Windows 11 交、Windows 10 不交；on：都交；off：都不交。" +
-			"默认 auto。Windows 10 上开机慢、游戏加载时 CPU 跑满可以试 on；改了以后开不了机、卡住就改回 auto。",
-		en: "Hands the local APIC to the Windows hypervisor (Windows only). auto: on Windows 11, not on Windows 10; " +
-			"on: always; off: never. Default auto. Try on if starts and game loading are slow on Windows 10; " +
-			"go back to auto if the instance then hangs or does not start.",
+		zh: "把本地 APIC 交给 Windows 的虚拟化层，开机和游戏加载时 CPU 占用更低（只在 Windows 上）。" +
+			"auto 和 on：交（Windows 10、11 都交）；off：不交，留在模拟器里。默认 auto。开不了机、卡住或游戏异常时改成 off。",
+		en: "Hands the local APIC to the Windows hypervisor, which lowers CPU use while starting and loading games " +
+			"(Windows only). auto and on: hand it over (Windows 10 and 11 alike); off: keep it in the emulator. " +
+			"Default auto. Set off if the instance does not start, hangs or a game misbehaves.",
 		// the variable reaches the emulator as is: what it means is the emulator's business, auto here means "not ours"
 		passThrough: true,
 		field:       func(s *Settings) any { return &s.WHPXKernelIRQChip },
@@ -488,20 +489,19 @@ func Summary(dir string, getenv func(string) string) []string {
 	return out
 }
 
-// EmulatorEnv is what emulator.exe gets on top of what it inherits from modavd for these settings: the file's
-// whpx_kernel_irqchip = on / off on Windows. Nothing when the variable is set in modavd's environment (it is
-// inherited as is) or the value is auto.
+// EmulatorEnv is what emulator.exe gets on top of what it inherits from modavd for these settings, on Windows only:
+// whpx_kernel_irqchip off is ANDROID_EMU_WHPX_KERNEL_IRQCHIP=0, on and auto are =2. The emulator by itself keeps the
+// local APIC in QEMU on Windows 10 (ModAVD/ModAVD#487); auto hands it to the hypervisor there too, as on Windows 11,
+// where 2 is what the emulator does anyway. Nothing when the variable is set in modavd's environment: it is inherited
+// as is.
 func (s Settings) EmulatorEnv(windows bool) []string {
-	if !windows || s.Source(KeyWHPXKernelIRQChip) != File {
+	if !windows || s.Source(KeyWHPXKernelIRQChip) == Env {
 		return nil
 	}
-	switch s.WHPXKernelIRQChip {
-	case IRQChipOn:
-		return []string{IRQChipEnv + "=2"}
-	case IRQChipOff:
+	if s.WHPXKernelIRQChip == IRQChipOff {
 		return []string{IRQChipEnv + "=0"}
 	}
-	return nil
+	return []string{IRQChipEnv + "=2"}
 }
 
 // quoted is v as the file writes it: a string switch's value in quotes, a list as a TOML array of quoted names.
