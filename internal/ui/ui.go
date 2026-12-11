@@ -183,7 +183,8 @@ type server struct {
 	trayStopped    bool                                      // protected by toggleMu
 	managerWindows func(toggle bool) (found bool, err error) // queries the Edge profile, never a launch PID
 	closeWindow    func() error
-	windowPID      uint32 // Wails child process, when the current manager window uses it
+	windowPID      uint32          // Wails child process, when the current manager window uses it
+	windowDone     <-chan struct{} // closed when that child exits
 	windowMu       sync.Mutex
 }
 
@@ -421,13 +422,14 @@ func Run(ctx context.Context, opt Options) error {
 		s.waitForExit(ctx, w)
 	}
 	// Close the Wails child and wait for it even with the tray: the updater's swap scans for
-	// this root's programs as soon as this process exits.
-	if w != nil && w.Wails {
+	// this root's programs as soon as this process exits. The window may have been reopened
+	// from the tray, so this is the server's current one, not the launch at startup.
+	if done := s.managerWindowDone(); done != nil {
 		if err := s.closeWindow(); err != nil {
 			s.log.Warnf("退出前没能关闭 Wails 管理器窗口: %v", err)
 		}
 		select {
-		case <-w.Done:
+		case <-done:
 		case <-time.After(5 * time.Second):
 			s.log.Warnf("Wails 管理器窗口没有在五秒内退出")
 		}
@@ -460,23 +462,32 @@ func (s *server) openManagerWindow(pageURL string) (*Window, error) {
 // tray and the exit cleanup would then hide or close.
 func (s *server) rememberWindow(w *Window) {
 	var pid uint32
+	var done <-chan struct{}
 	if w != nil && w.Wails {
-		pid = w.PID
+		pid, done = w.PID, w.Done
 	}
 	s.windowMu.Lock()
-	s.windowPID = pid
+	s.windowPID, s.windowDone = pid, done
 	s.windowMu.Unlock()
-	if pid == 0 || w.Done == nil {
+	if pid == 0 || done == nil {
 		return
 	}
 	go func() {
-		<-w.Done
+		<-done
 		s.windowMu.Lock()
 		if s.windowPID == pid {
-			s.windowPID = 0
+			s.windowPID, s.windowDone = 0, nil
 		}
 		s.windowMu.Unlock()
 	}()
+}
+
+// managerWindowDone is the Done channel of the current Wails child, or nil when the current
+// manager window is not a Wails one.
+func (s *server) managerWindowDone() <-chan struct{} {
+	s.windowMu.Lock()
+	defer s.windowMu.Unlock()
+	return s.windowDone
 }
 
 // waitForExit returns when the manager should exit: ctx ended (jobs cancelled, waited for briefly), or the window is
