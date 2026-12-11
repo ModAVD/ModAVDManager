@@ -81,7 +81,7 @@ func noSigsegvScript(on, want []string) string {
 }
 
 // setupNoSigsegv puts the properties in line with settings' ndk_fast_sigsegv and logs what came of it. Nothing to log
-// when the list is empty and no property was on.
+// when the list is empty and no property was on; a guest whose properties cannot be read is a warning either way.
 func (m *Manager) setupNoSigsegv(ctx context.Context, inst *avd.Instance, settings instsettings.Settings) {
 	if !bridgeGuestSupported(inst.Config) {
 		return // a native ARM64 guest has no translation layer
@@ -90,9 +90,13 @@ func (m *Manager) setupNoSigsegv(ctx context.Context, inst *avd.Instance, settin
 	want := settings.NDKFastSigsegv
 	res := m.shell(ctx, i, "getprop", 0)
 	if res.Code != 0 {
+		detail := orText(tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code))
 		if len(want) > 0 {
-			m.Log.Warnf("实例 %d 转译层 accurate-sigsegv 名单没设上（读不了客体属性）: %s", i,
-				orText(tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code)))
+			m.Log.Warnf("实例 %d 转译层 accurate-sigsegv 名单没设上（读不了客体属性）: %s", i, detail)
+		} else {
+			// an empty list is one somebody wrote (the default is not empty): on an instance that was already running,
+			// a property an earlier start of this boot set may still be 1, and nothing here cleared it
+			m.Log.Warnf("实例 %d 转译层 accurate-sigsegv 名单设成了空，但读不了客体属性，没确认这次开机早先设过的有没有清掉: %s", i, detail)
 		}
 		return
 	}
