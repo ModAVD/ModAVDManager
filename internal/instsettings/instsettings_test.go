@@ -26,7 +26,7 @@ func TestDefaults(t *testing.T) {
 	if got := Defaults(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Defaults() = %+v, want %+v", got, want)
 	}
-	// no file: the defaults, no warning, nothing listed, nothing for the emulator
+	// no file: the defaults, no warning, nothing listed; the emulator gets the local APIC in the hypervisor (#487)
 	s, warns := Load(t.TempDir(), noEnv)
 	if len(warns) != 0 || s.WHPXKernelIRQChip != IRQChipAuto || !s.SyncIO || !s.QoSBoost || !s.DownloadDisk || !s.ResourceWatch {
 		t.Fatalf("Load without file: %+v %q", s, warns)
@@ -34,8 +34,11 @@ func TestDefaults(t *testing.T) {
 	if nd := s.NonDefault(); len(nd) != 0 {
 		t.Fatalf("NonDefault without file: %q", nd)
 	}
-	if env := s.EmulatorEnv(true); env != nil {
+	if env := s.EmulatorEnv(true); !reflect.DeepEqual(env, []string{"ANDROID_EMU_WHPX_KERNEL_IRQCHIP=2"}) {
 		t.Fatalf("EmulatorEnv without file: %q", env)
+	}
+	if env := s.EmulatorEnv(false); env != nil {
+		t.Fatalf("EmulatorEnv without file off Windows: %q", env)
 	}
 	if got := s.Origin(KeyDownloadDisk); got != "默认值" {
 		t.Fatalf("Origin = %q", got)
@@ -126,9 +129,9 @@ func TestParseOtherForms(t *testing.T) {
 	if env := s.EmulatorEnv(true); !reflect.DeepEqual(env, []string{"ANDROID_EMU_WHPX_KERNEL_IRQCHIP=2"}) {
 		t.Errorf("EmulatorEnv = %q", env)
 	}
-	// "auto" written out: nothing for the emulator
+	// "auto" written out: the same as on, Windows 10 included
 	s, _ = resolve(map[string]fileValue{KeyWHPXKernelIRQChip: {value: IRQChipAuto, line: 1}}, noEnv)
-	if env := s.EmulatorEnv(true); env != nil {
+	if env := s.EmulatorEnv(true); !reflect.DeepEqual(env, []string{"ANDROID_EMU_WHPX_KERNEL_IRQCHIP=2"}) {
 		t.Errorf("auto: EmulatorEnv = %q", env)
 	}
 }
