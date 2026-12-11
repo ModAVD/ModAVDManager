@@ -141,6 +141,10 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		//     Next to the tone (0) in kind, but after 0a: its framework restart would kill the phone process the
 		//     carrier config is set through; after the proxy, which it would otherwise hold up (up to its 60 s)
 		func() { m.setupQuietNotifications(ctx, i) },
+		// 0c) launch prefetch (prefetch.go, ModAVD/ModAVD#509): as early as it can, so that the replay is done before a
+		//     script starts the game; after 0a and 0b, whose framework restarts would drop what it read through the
+		//     FUSE view. Every mode: the script replays once per boot and starts no second watcher
+		func() { m.setupLaunchPrefetch(ctx, inst, settings) },
 		func() {
 			prog.emit("tune", fmt.Sprintf("实例 %d 开机后调优", i), progressTune)
 			// 1) host scheduling: priority, X3D pinning; what the host has left sizes the busy loops of 8b

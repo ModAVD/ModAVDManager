@@ -47,6 +47,7 @@ const (
 	KeyQoSBoost          = "host.qos_boost"
 	KeyDownloadDisk      = "guest.download_disk"
 	KeyResourceWatch     = "guest.resource_watch"
+	KeyLaunchPrefetch    = "guest.launch_prefetch"
 )
 
 // The values of whpx_kernel_irqchip.
@@ -68,6 +69,7 @@ type Settings struct {
 	QoSBoost          bool
 	DownloadDisk      bool
 	ResourceWatch     bool
+	LaunchPrefetch    bool
 
 	origins map[string]origin // by key; a key that is not there has its default
 }
@@ -146,6 +148,15 @@ var options = []option{
 			"the problem report carries that log. Read-only, the game's files are not changed (Windows only). " +
 			"Default true. Set false if you do not want it.",
 		field: func(s *Settings) any { return &s.ResourceWatch },
+	},
+	{
+		key: KeyLaunchPrefetch, env: "MODAVD_LAUNCH_PREFETCH", def: "true",
+		zh: "开机后在后台把最近玩的游戏上次启动读过的文件先读进内存，开机后第一次开游戏快一些；只读，不改游戏文件（只在 Windows 上）。" +
+			"默认 true。怀疑开机后卡、内存不够时可以改成 false。",
+		en: "After a boot, reads in the background the files the game played last read at its last start, so that its " +
+			"first start after the boot is faster. Read-only, the game's files are not changed (Windows only). Default " +
+			"true. Set false if the instance seems slow or short of memory right after a boot.",
+		field: func(s *Settings) any { return &s.LaunchPrefetch },
 	},
 }
 

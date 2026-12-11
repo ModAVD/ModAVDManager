@@ -22,13 +22,15 @@ func write(t *testing.T, dir, text string) {
 }
 
 func TestDefaults(t *testing.T) {
-	want := Settings{WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DownloadDisk: true, ResourceWatch: true}
+	want := Settings{WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DownloadDisk: true, ResourceWatch: true,
+		LaunchPrefetch: true}
 	if got := Defaults(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Defaults() = %+v, want %+v", got, want)
 	}
 	// no file: the defaults, no warning, nothing listed, nothing for the emulator
 	s, warns := Load(t.TempDir(), noEnv)
-	if len(warns) != 0 || s.WHPXKernelIRQChip != IRQChipAuto || !s.SyncIO || !s.QoSBoost || !s.DownloadDisk || !s.ResourceWatch {
+	if len(warns) != 0 || s.WHPXKernelIRQChip != IRQChipAuto || !s.SyncIO || !s.QoSBoost || !s.DownloadDisk || !s.ResourceWatch ||
+		!s.LaunchPrefetch {
 		t.Fatalf("Load without file: %+v %q", s, warns)
 	}
 	if nd := s.NonDefault(); len(nd) != 0 {
@@ -79,7 +81,7 @@ func TestTemplateIsAllDefaults(t *testing.T) {
 func TestParseValues(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "\xef\xbb\xbf# comment\r\n[emulator]\r\nwhpx_kernel_irqchip = \"OFF\"\r\nsync_io = false\r\n"+
-		"[host]\nqos_boost = false\n[guest]\ndownload_disk = false\nresource_watch = false\n")
+		"[host]\nqos_boost = false\n[guest]\ndownload_disk = false\nresource_watch = false\nlaunch_prefetch = false\n")
 	s, warns := Load(dir, noEnv)
 	if len(warns) != 0 {
 		t.Fatalf("warnings: %q", warns)
@@ -97,7 +99,7 @@ func TestParseValues(t *testing.T) {
 		t.Errorf("Origin = %q", got)
 	}
 	nd := s.NonDefault()
-	if len(nd) != 5 || nd[0] != `emulator.whpx_kernel_irqchip = "off"（modavd.toml 第 3 行）` ||
+	if len(nd) != 6 || nd[0] != `emulator.whpx_kernel_irqchip = "off"（modavd.toml 第 3 行）` ||
 		nd[3] != "guest.download_disk = false（modavd.toml 第 8 行）" {
 		t.Errorf("NonDefault = %q", nd)
 	}
@@ -274,6 +276,7 @@ func TestSummary(t *testing.T) {
 		"host.qos_boost = false（modavd.toml 第 6 行）",
 		"guest.download_disk = true（环境变量 MODAVD_DL_DISK）",
 		"guest.resource_watch = false（环境变量 MODAVD_RES_WATCH）",
+		"guest.launch_prefetch = true（默认值）",
 		"",
 		"警告：",
 		`- modavd.toml 第 4 行 emulator.sync_io 的值不认识（只能是 true / false），按默认值 true`,
@@ -337,7 +340,7 @@ func TestBadEntriesAreSkipped(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, text)
 	s, _ := Load(dir, noEnv)
-	if s.DownloadDisk || !s.SyncIO || !s.QoSBoost || !s.ResourceWatch || s.WHPXKernelIRQChip != IRQChipAuto {
+	if s.DownloadDisk || !s.SyncIO || !s.QoSBoost || !s.ResourceWatch || !s.LaunchPrefetch || s.WHPXKernelIRQChip != IRQChipAuto {
 		t.Errorf("got %+v", s)
 	}
 }
@@ -347,20 +350,21 @@ func TestPrecedence(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "[emulator]\nwhpx_kernel_irqchip = \"on\"\nsync_io = false\n[host]\nqos_boost = false\n[guest]\ndownload_disk = false\n")
 	env := map[string]string{
-		"MODAVD_SYNC_IO":   "on",   // wins over the file's false
-		"MODAVD_QOS_BOOST": "",     // empty: the file's false
-		"MODAVD_RES_WATCH": " Off", // wins over the default
-		IRQChipEnv:         "0",    // inherited by the emulator: the file's "on" is not used
+		"MODAVD_SYNC_IO":         "on",   // wins over the file's false
+		"MODAVD_QOS_BOOST":       "",     // empty: the file's false
+		"MODAVD_RES_WATCH":       " Off", // wins over the default
+		"MODAVD_LAUNCH_PREFETCH": "0",    // wins over the default
+		IRQChipEnv:               "0",    // inherited by the emulator: the file's "on" is not used
 	}
 	s, warns := Load(dir, envOf2(env))
 	if len(warns) != 0 {
 		t.Fatalf("warnings %q", warns)
 	}
-	if !s.SyncIO || s.QoSBoost || s.DownloadDisk || s.ResourceWatch {
+	if !s.SyncIO || s.QoSBoost || s.DownloadDisk || s.ResourceWatch || s.LaunchPrefetch {
 		t.Errorf("got %+v", s)
 	}
 	for key, want := range map[string]Source{KeySyncIO: Env, KeyQoSBoost: File, KeyDownloadDisk: File, KeyResourceWatch: Env,
-		KeyWHPXKernelIRQChip: Env} {
+		KeyLaunchPrefetch: Env, KeyWHPXKernelIRQChip: Env} {
 		if got := s.Source(key); got != want {
 			t.Errorf("Source(%s) = %v, want %v", key, got, want)
 		}
@@ -377,13 +381,14 @@ func TestPrecedence(t *testing.T) {
 		"host.qos_boost = false（modavd.toml 第 5 行）",
 		"guest.download_disk = false（modavd.toml 第 7 行）",
 		"guest.resource_watch = false（环境变量 MODAVD_RES_WATCH）",
+		"guest.launch_prefetch = false（环境变量 MODAVD_LAUNCH_PREFETCH）",
 	}
 	if nd := s.NonDefault(); !reflect.DeepEqual(nd, want) {
 		t.Errorf("NonDefault\n%q\nwant\n%q", nd, want)
 	}
 	// without the variables the file counts
 	s, _ = Load(dir, noEnv)
-	if s.SyncIO || s.WHPXKernelIRQChip != IRQChipOn || !s.ResourceWatch {
+	if s.SyncIO || s.WHPXKernelIRQChip != IRQChipOn || !s.ResourceWatch || !s.LaunchPrefetch {
 		t.Errorf("file only: %+v", s)
 	}
 	// without the file the variables still count

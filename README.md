@@ -242,6 +242,10 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
 - 明日方舟（官服、B 服）的资源索引和清单有人盯着（客体脚本 `modavd-reswatch.sh`，只在 Windows 上，只读），用来查偶尔整包重下的原因（ModAVD/ModAVD#89）。
   - 守护每 3 秒看一次 `Bundles` 里的 `*.idx`、`hot_update_list.json`、`persistent_res_list.json`，文件变了才往客体日志记一行大小、修改时间和 md5；游戏报资源加载失败时，当场记下这些文件在几处存储视图里的状态、内存和内核日志。问题包带着客体日志。
   - 不往游戏目录写任何东西；没装这两个游戏时不读日志。实例设置文件里写 `resource_watch = false`（或设环境变量 `MODAVD_RES_WATCH=0`）再开机就停掉、不再起。
+- 开机后在后台把最近玩的那个游戏上一次启动读过的文件先读进客体内存（启动预读，客体脚本 `modavd-prefetch.sh` 加包里的客体程序 `sdk\emulator\resources\modavd\modavd-prefetch`，只在 Windows 上，ModAVD/ModAVD#509）。冷开机后第一次开游戏，比同一次开机里再开一次慢约 3.7 秒（明日方舟实测），其中约 2.2 秒是读盘多出来的。
+  - 游戏在前台、进程起来 2 分钟以后，还没有它的清单就录一份：游戏的文件（安装包、`lib`、`oat`、应用数据、`Android/data`、`obb`）里哪些部分在内存里，最多 400 MB。之后每次开机在后台把最近玩的那个游戏的清单读一遍（低优先级；客体内存不到 3.5 GB 的最多读 200 MB）。
+  - 只读，不改游戏的任何文件；清单放在客体的 `/data/local/modavd-prefetch/`。游戏更新过、清单里一半以上的文件变了，就删掉清单，下次玩的时候重录。
+  - 实例设置文件里写 `launch_prefetch = false`（或设环境变量 `MODAVD_LAUNCH_PREFETCH=0`）再开机就停掉、不再起，清单留着。包里没有这个客体程序（旧版的包）时跳过，日志里写一行。
 - 崩坏：星穹铁道（官服 `com.miHoYo.hkrpg`、B 服 `com.miHoYo.hkrpg.bilibili`，B 服没有实测）的显示模式预先设成 Vulkan（客体脚本 `modavd-vkmode.sh`，只在 Windows 上）。游戏第一次启动时自己选 OpenGL ES，在 ModAVD 上十几秒后闪退；在游戏设置里的显示设置（Display Settings）选 Vulkan 模式就正常。
   - 守护每 3 秒看一次：游戏装上以后、第一次启动之前，在它的 `Android/data/<包名>/files` 里写好 `vulkancaps.bin`、`customvulkancaps.bin`。已经因为闪退停在 OpenGL ES 的，下次开机或游戏退出后也改成 Vulkan。
   - 在游戏设置里选过显示模式的（`customvulkancaps.bin` 已经在、不是空文件）不动；游戏开着时不动；没装的游戏不建任何目录。
@@ -261,6 +265,7 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
 | `[host] qos_boost` | `true` | `MODAVD_QOS_BOOST=0` | 不让 Windows 给 qemu 降速（EcoQoS） |
 | `[guest] download_disk` | `true` | `MODAVD_DL_DISK=0` | 上面的下载盘 |
 | `[guest] resource_watch` | `true` | `MODAVD_RES_WATCH=0` | 上面的资源文件监视 |
+| `[guest] launch_prefetch` | `true` | `MODAVD_LAUNCH_PREFETCH=0` | 上面的启动预读 |
 
 环境变量写 1 打开、0 关闭（on / off、true / false 也认）；别的值不认，照文件和默认值来。
 
