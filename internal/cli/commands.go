@@ -284,11 +284,11 @@ func init() {
 				"实例还没有 arm64 执行桥时，设置做完后自动装上（中间关机再开机一两次）；--no-bridge 这次不装，" +
 				"用 bridge uninstall 卸过或新建时带 --no-bridge 的实例不装，接管已经在运行的实例时也不装。" +
 				"--launch 包名[/Activity] 在上面都做完以后打开这个应用（桌面快捷方式、脚本里「开机并直接进游戏」用）：" +
-				"只给包名就打开它的桌面启动入口，给了 Activity（.Main 或完整类名）就直接打开那个；打开后等它到前台，最多 30 秒。" +
+				"只给包名就打开它的桌面启动入口，给了 Activity（.Main 或完整类名）就直接打开那个；打开后等它到前台，最多 30 秒；只给了包名而它本来就是前台时不再发 am start，直接算成功。" +
 				"包名和 Activity 开机前先检查，格式不对（只许字母、数字、下划线和点）就报错、不开机。" +
 				"没装这个应用不算开机失败：实例照常开着，结果的 app 里 ok 是 false、code 是 app_not_installed，退出码 3；" +
 				"打不开（没有启动入口、am start 报错）是 app_launch_failed，退出码 7；30 秒没到前台是 timeout，退出码 6。" +
-				"--json 的 data.app 是 {package, component, ok, seconds, code, message, advice}。",
+				"--json 的 data.app 是 {package, component, ok, state, seconds, code, message, advice}，state 只在 ok 时有：launched（这个应用的进程原本不在，这次冷启动）、resumed（进程在后台，这次切回前台）、already-running（只给了包名而它本来就是前台，没有发 am start）；读不出进程在不在按 launched 算。",
 			flags:    []flagSpec{optWindow, optHeadless, optTimeout, optBootNoBridge, optLaunch},
 			posNames: []string{"实例编号"}, minPos: 1, maxPos: 1,
 			final: true,

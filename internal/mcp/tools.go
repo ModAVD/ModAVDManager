@@ -392,9 +392,11 @@ func toolDefs() []*toolDef {
 					"description": "App to open once the instance is booted and set up: a package name (its launcher " +
 						"activity is opened) or <package>/<activity> (.Main or a full class name). Only letters, digits, " +
 						"underscores and dots are accepted; a bad name fails before anything boots. An instance that is " +
-						"running already just opens it. Waits up to 30 s for the app to be in front. The result's app " +
-						"says how it went (ok, or code app_not_installed / app_launch_failed / timeout with message and " +
-						"advice); the instance is up either way, so a failure to open the app is not a tool error."}},
+						"running already just opens it, except that a package name alone that is in front already is not started " +
+						"again. Waits up to 30 s for the app to be in front. The result's app says how it went (ok with " +
+						"state launched = it had no process, resumed = it was in the background, already-running = it was in " +
+						"front already; or code app_not_installed / app_launch_failed / timeout with message and advice); " +
+						"the instance is up either way, so a failure to open the app is not a tool error."}},
 			},
 			func(ctx context.Context, b backend, a args, progress func(emu.Progress)) (any, error) {
 				i, err := a.reqInt("index")

@@ -114,18 +114,31 @@ func javaName(s string, classStart bool) bool {
 	return true
 }
 
+// What AppLaunch.State says about how the app got to the front (only set when OK).
+const (
+	// AppLaunched: the app had no process before the request (a cold start), or that could not be read.
+	AppLaunched = "launched"
+	// AppResumed: the app had a process but was not in front; this request brought it back.
+	AppResumed = "resumed"
+	// AppAlreadyRunning: a package without an activity was asked for and it was the resumed activity already; no
+	// am start was sent.
+	AppAlreadyRunning = "already-running"
+)
+
 // AppLaunch is what start --launch did (StartResult.App). OK means the app is the resumed activity; otherwise Code
 // (errs.AppNotInstalled, errs.AppLaunchFailed, errs.Timeout, errs.Canceled), Message and Advice say why. The instance
 // itself is up either way.
 type AppLaunch struct {
 	Package string `json:"package"`
 	// Component is the activity that was started, "<package>/<class>"; empty when none was found.
-	Component string  `json:"component,omitempty"`
-	OK        bool    `json:"ok"`
-	Seconds   float64 `json:"seconds"`
-	Code      string  `json:"code,omitempty"`
-	Message   string  `json:"message,omitempty"`
-	Advice    string  `json:"advice,omitempty"`
+	Component string `json:"component,omitempty"`
+	OK        bool   `json:"ok"`
+	// State is how the app got to the front: AppLaunched, AppResumed or AppAlreadyRunning. Only set when OK.
+	State   string  `json:"state,omitempty"`
+	Seconds float64 `json:"seconds"`
+	Code    string  `json:"code,omitempty"`
+	Message string  `json:"message,omitempty"`
+	Advice  string  `json:"advice,omitempty"`
 }
 
 // Err is the failure as an error (nil when OK).
@@ -160,6 +173,33 @@ func (m *Manager) appGuest(i int) appGuest {
 // foregroundTopScript prints "top: " and the first topResumedActivity / mResumedActivity line of dumpsys (see
 // foregroundProbeScript).
 const foregroundTopScript = `echo "top: $(dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity')"`
+
+// appProbeScript prints "pid: " and the pids of pkg (nothing when it has no process), then foregroundTopScript's
+// line: one guest call answers both questions launchApp asks before it starts anything. pkg is a checked package name.
+func appProbeScript(pkg string) string {
+	return `echo "pid: $(pidof ` + pkg + `)"; ` + foregroundTopScript
+}
+
+// parseAppPid reads the "pid:" line of appProbeScript: running when it lists pids; ok=false when the line is missing
+// or holds something that is no pid list (adb or the shell failed).
+func parseAppPid(out string) (running, ok bool) {
+	for _, line := range outputLines(out) {
+		v, found := strings.CutPrefix(strings.TrimSpace(line), "pid:")
+		if !found {
+			continue
+		}
+		fields := strings.Fields(v)
+		for _, f := range fields {
+			for _, r := range f {
+				if r < '0' || r > '9' {
+					return false, false
+				}
+			}
+		}
+		return len(fields) > 0, true
+	}
+	return false, false
+}
 
 // launchApp opens t in the guest and waits for it to be in front. It never returns an error: a failure is the result.
 func launchApp(ctx context.Context, g appGuest, t AppTarget) *AppLaunch {
@@ -200,6 +240,25 @@ func launchApp(ctx context.Context, g appGuest, t AppTarget) *AppLaunch {
 	}
 	res.Component = component
 
+	// One look before anything is started: is there a process, and what is in front. A process that cannot be read
+	// counts as none (state launched: the caller waits for the app to load, the safe side).
+	probe := g.shell(ctx, appProbeScript(t.Package), 15*time.Second)
+	if ctx.Err() != nil {
+		return fail(errs.Canceled, "已取消", "")
+	}
+	running, _ := parseAppPid(probe.Out)
+	if top, _, topOK, _ := parseForegroundProbe(probe.Out); topOK && t.Activity == "" {
+		if pkg, none, ok := resumedPackage(top); ok && !none && pkg == t.Package {
+			res.OK, res.State = true, AppAlreadyRunning
+			res.Seconds = time.Since(start).Seconds()
+			return res
+		}
+	}
+	state := AppLaunched
+	if running {
+		state = AppResumed
+	}
+
 	if failed, why := amStartFailed(g.shell(ctx, "am start -n "+component, 30*time.Second)); failed {
 		return fail(errs.AppLaunchFailed, fmt.Sprintf("打开 %s 失败：%s", component, why), "")
 	}
@@ -218,7 +277,7 @@ func launchApp(ctx context.Context, g appGuest, t AppTarget) *AppLaunch {
 			if pkg, none, ok := resumedPackage(top); ok && !none {
 				front = pkg
 				if pkg == t.Package {
-					res.OK = true
+					res.OK, res.State = true, state
 					res.Seconds = time.Since(start).Seconds()
 					return res
 				}

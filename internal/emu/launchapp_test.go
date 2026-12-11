@@ -2,6 +2,7 @@ package emu
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -61,8 +62,10 @@ type fakeApp struct {
 	pmPath   adb.Result
 	resolve  adb.Result
 	amStart  adb.Result
-	tops     []string // successive foregroundTopScript outputs; the last one repeats
-	probes   int
+	// pre answers the look before the start (appProbeScript); nil: no process and nothing in front.
+	pre    *adb.Result
+	tops   []string // successive foregroundTopScript outputs; the last one repeats
+	probes int
 	// probe, when set, answers a look at the front instead of tops (k counts from 0); it gets the context of the call.
 	probe func(ctx context.Context, k int) adb.Result
 }
@@ -78,6 +81,11 @@ func (f *fakeApp) guest() appGuest {
 				return f.resolve
 			case strings.HasPrefix(command, "am start "):
 				return f.amStart
+			case strings.HasPrefix(command, `echo "pid: `):
+				if f.pre != nil {
+					return *f.pre
+				}
+				return adb.Result{Out: "pid: \r\ntop: topResumedActivity=null\r\n"}
 			case command == foregroundTopScript:
 				k := f.probes
 				f.probes++
@@ -114,6 +122,7 @@ func TestLaunchAppResolvesLauncherActivity(t *testing.T) {
 	want := []string{
 		"pm path com.hypergryph.arknights",
 		"cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER com.hypergryph.arknights",
+		appProbeScript("com.hypergryph.arknights"),
 		"am start -n com.hypergryph.arknights/com.u8.sdk.U8UnityContext",
 		foregroundTopScript, foregroundTopScript, foregroundTopScript,
 	}
@@ -136,7 +145,7 @@ func TestLaunchAppGivenActivityNeedsNoLookup(t *testing.T) {
 			t.Errorf("looked the activity up: %q", c)
 		}
 	}
-	if got := f.commands[1]; got != "am start -n com.example.app/.Main" {
+	if got := f.commands[2]; got != "am start -n com.example.app/.Main" {
 		t.Errorf("start command %q", got)
 	}
 }
@@ -150,6 +159,140 @@ func TestLaunchAppAlreadyInFront(t *testing.T) {
 	r := launchApp(context.Background(), f.guest(), AppTarget{Package: "com.example.app", Activity: ".Main"})
 	if !r.OK || f.probes != 1 {
 		t.Fatalf("%+v probes %d", r, f.probes)
+	}
+}
+
+func amStarts(f *fakeApp) (n int) {
+	for _, c := range f.commands {
+		if strings.HasPrefix(c, "am start ") {
+			n++
+		}
+	}
+	return n
+}
+
+// The state says what the call did: no process before -> launched; a process in the back -> resumed; the package
+// alone and it is in front already -> already-running, and no am start at all.
+func TestLaunchAppState(t *testing.T) {
+	const pkg = "com.example.app"
+	pre := func(pids, top string) *adb.Result { return &adb.Result{Out: "pid: " + pids + "\r\n" + top} }
+	home := topOf("com.android.launcher3/.Launcher")
+	front := topOf(pkg + "/.Main")
+	for _, c := range []struct {
+		name     string
+		target   AppTarget
+		pre      *adb.Result
+		want     string
+		amStarts int
+	}{
+		{"cold start", AppTarget{Package: pkg}, pre("", home), AppLaunched, 1},
+		{"cold start, nothing in front", AppTarget{Package: pkg}, pre("", "top: topResumedActivity=null\r\n"), AppLaunched, 1},
+		{"process in the back", AppTarget{Package: pkg}, pre("1234", home), AppResumed, 1},
+		{"several pids in the back", AppTarget{Package: pkg}, pre("1234 1250", home), AppResumed, 1},
+		{"another app in front", AppTarget{Package: pkg}, pre("1234", topOf("com.other.app/.Main")), AppResumed, 1},
+		{"package only, in front already", AppTarget{Package: pkg}, pre("1234", front), AppAlreadyRunning, 0},
+		{"package only, in front, pid not read", AppTarget{Package: pkg}, pre("x?", front), AppAlreadyRunning, 0},
+		{"activity given, cold", AppTarget{Package: pkg, Activity: ".Main"}, pre("", home), AppLaunched, 1},
+		{"activity given, in the back", AppTarget{Package: pkg, Activity: ".Main"}, pre("1234", home), AppResumed, 1},
+		// with an activity the start is always sent, even when the app is in front: the activity may be another one
+		{"activity given, in front already", AppTarget{Package: pkg, Activity: ".Main"}, pre("1234", front), AppResumed, 1},
+		// a process that cannot be read counts as none: the caller waits for the load
+		{"pid line missing", AppTarget{Package: pkg}, &adb.Result{Out: home}, AppLaunched, 1},
+		{"pid line garbage", AppTarget{Package: pkg}, pre("sh: pidof: not found", home), AppLaunched, 1},
+		{"probe failed", AppTarget{Package: pkg}, &adb.Result{Code: 1, Out: "error: device offline"}, AppLaunched, 1},
+		{"probe empty", AppTarget{Package: pkg}, &adb.Result{}, AppLaunched, 1},
+	} {
+		f := &fakeApp{t: t, pmPath: adb.Result{Out: installed}, pre: c.pre, tops: []string{front},
+			resolve: adb.Result{Out: pkg + "/.Main\r\n"}}
+		r := launchApp(context.Background(), f.guest(), c.target)
+		if !r.OK || r.State != c.want || r.Code != "" || r.Component != pkg+"/.Main" {
+			t.Errorf("%s: %+v", c.name, r)
+			continue
+		}
+		if n := amStarts(f); n != c.amStarts {
+			t.Errorf("%s: %d am start in %q", c.name, n, f.commands)
+		}
+		if c.amStarts == 0 && f.probes != 0 {
+			t.Errorf("%s: waited for the front although it was there", c.name)
+		}
+		// the look before the start is one guest call that reads both
+		pre := 0
+		for _, cmd := range f.commands {
+			if cmd == appProbeScript(pkg) {
+				pre++
+			}
+		}
+		if pre != 1 {
+			t.Errorf("%s: %d looks before the start in %q", c.name, pre, f.commands)
+		}
+	}
+}
+
+// Only a success has a state; the JSON has no "state" for a failure.
+func TestLaunchAppFailureHasNoState(t *testing.T) {
+	const pkg = "com.example.app"
+	front := topOf(pkg + "/.Main")
+	cases := map[string]*fakeApp{
+		"not installed": {pmPath: adb.Result{Code: 1}},
+		"pm unreadable": {pmPath: adb.Result{Code: 1, Out: "error: device offline"}},
+		"no launcher":   {pmPath: adb.Result{Out: installed}, resolve: adb.Result{Out: "No activity found"}},
+		"start refused": {pmPath: adb.Result{Out: installed}, resolve: adb.Result{Out: pkg + "/.Main\r\n"},
+			pre: &adb.Result{Out: "pid: 12\r\ntop: topResumedActivity=null\r\n"}, amStart: adb.Result{Out: "Error: Activity class does not exist."}},
+		"timeout": {pmPath: adb.Result{Out: installed}, resolve: adb.Result{Out: pkg + "/.Main\r\n"},
+			pre: &adb.Result{Out: "pid: 12\r\ntop: topResumedActivity=null\r\n"}, tops: []string{topOf("com.other.app/.Main")}},
+	}
+	for name, f := range cases {
+		f.t = t
+		r := launchApp(context.Background(), f.guest(), AppTarget{Package: pkg})
+		if r.OK || r.State != "" {
+			t.Errorf("%s: %+v", name, r)
+		}
+		b, _ := json.Marshal(r)
+		if strings.Contains(string(b), `"state"`) {
+			t.Errorf("%s: %s", name, b)
+		}
+	}
+	// canceled while the look before the start runs
+	ctx, cancel := context.WithCancel(context.Background())
+	f := &fakeApp{t: t, pmPath: adb.Result{Out: installed}, resolve: adb.Result{Out: pkg + "/.Main\r\n"}, tops: []string{front}}
+	g := f.guest()
+	inner := g.shell
+	g.shell = func(ctx context.Context, c string, d time.Duration) adb.Result {
+		if strings.HasPrefix(c, `echo "pid: `) {
+			cancel()
+			return adb.Result{Out: "pid: \r\n" + front}
+		}
+		return inner(ctx, c, d)
+	}
+	r := launchApp(ctx, g, AppTarget{Package: pkg})
+	if r.OK || r.State != "" || r.Code != errs.Canceled || amStarts(f) != 0 {
+		t.Errorf("canceled: %+v", r)
+	}
+	// the success has it
+	f = &fakeApp{t: t, pmPath: adb.Result{Out: installed}, resolve: adb.Result{Out: pkg + "/.Main\r\n"}, tops: []string{front}}
+	b, _ := json.Marshal(launchApp(context.Background(), f.guest(), AppTarget{Package: pkg}))
+	if !strings.Contains(string(b), `"state":"launched"`) {
+		t.Errorf("success JSON: %s", b)
+	}
+}
+
+func TestParseAppPid(t *testing.T) {
+	for _, c := range []struct {
+		out         string
+		running, ok bool
+	}{
+		{"pid: 1234\r\ntop: x\r\n", true, true},
+		{"pid: 1234 1250\n", true, true},
+		{"pid:\n", false, true},
+		{"pid: \r\n", false, true},
+		{"top: x\n", false, false},
+		{"", false, false},
+		{"pid: sh: pidof: not found\n", false, false},
+		{"pid: 12a\n", false, false},
+	} {
+		if running, ok := parseAppPid(c.out); running != c.running || ok != c.ok {
+			t.Errorf("%q: %v %v", c.out, running, ok)
+		}
 	}
 }
 
@@ -308,7 +451,7 @@ func TestLaunchAppCommandsOnlyCarryCheckedNames(t *testing.T) {
 		tops: []string{topOf("com.hypergryph.arknights/com.u8.sdk.U8UnityContext")}}
 	launchApp(context.Background(), f.guest(), AppTarget{Package: "com.hypergryph.arknights"})
 	for _, c := range f.commands {
-		if c != foregroundTopScript && strings.ContainsAny(c, ";&|`$'\"<>(){}\\\n") {
+		if c != foregroundTopScript && c != appProbeScript("com.hypergryph.arknights") && strings.ContainsAny(c, ";&|`$'\"<>(){}\\\n") {
 			t.Errorf("command with a shell character: %q", c)
 		}
 	}
