@@ -274,6 +274,7 @@ func TestSummary(t *testing.T) {
 		"host.qos_boost = false（modavd.toml 第 6 行）",
 		"guest.download_disk = true（环境变量 MODAVD_DL_DISK）",
 		"guest.resource_watch = false（环境变量 MODAVD_RES_WATCH）",
+		"guest.ndk_fast_sigsegv = []（默认值）",
 		"",
 		"警告：",
 		`- modavd.toml 第 4 行 emulator.sync_io 的值不认识（只能是 true / false），按默认值 true`,
@@ -484,5 +485,118 @@ func TestEnvSwitchValues(t *testing.T) {
 	// empty is not set: no warning
 	if _, warns := Load(t.TempDir(), envOf2(map[string]string{"MODAVD_QOS_BOOST": ""})); len(warns) != 0 {
 		t.Errorf("empty variable: warnings %q", warns)
+	}
+}
+
+// ndk_fast_sigsegv (ModAVD/ModAVD#488): an array of package names in the file, each kept once in the order written;
+// an empty array is none; anything else is that line not used, with a warning that does not quote it.
+func TestPackageListInFile(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "[guest]\nndk_fast_sigsegv = [\"com.hypergryph.arknights\", \"com.example.Game_2\", \"com.hypergryph.arknights\"]\n")
+	s, warns := Load(dir, noEnv)
+	if len(warns) != 0 || !reflect.DeepEqual(s.NDKFastSigsegv, []string{"com.hypergryph.arknights", "com.example.Game_2"}) {
+		t.Fatalf("got %q %q", s.NDKFastSigsegv, warns)
+	}
+	if got := s.Origin(KeyNDKFastSigsegv); got != `modavd.toml 第 2 行 ndk_fast_sigsegv = ["com.hypergryph.arknights", "com.example.Game_2"]` {
+		t.Errorf("Origin = %q", got)
+	}
+	if nd := s.NonDefault(); !reflect.DeepEqual(nd, []string{
+		`guest.ndk_fast_sigsegv = ["com.hypergryph.arknights", "com.example.Game_2"]（modavd.toml 第 2 行）`}) {
+		t.Errorf("NonDefault = %q", nd)
+	}
+	// written out empty, multi-line with a trailing comma, as a dotted key
+	for text, want := range map[string][]string{
+		"[guest]\nndk_fast_sigsegv = []\n":                                   nil,
+		"[guest]\nndk_fast_sigsegv = [\n  \"com.a.b\",\n  \"org.c.d\",\n]\n": {"com.a.b", "org.c.d"},
+		"guest.ndk_fast_sigsegv = [\"com.a.b\"]\n":                           {"com.a.b"},
+	} {
+		write(t, dir, text)
+		s, warns := Load(dir, noEnv)
+		if len(warns) != 0 || !reflect.DeepEqual(s.NDKFastSigsegv, want) {
+			t.Errorf("%q: got %q %q", text, s.NDKFastSigsegv, warns)
+		}
+		if len(want) == 0 && len(s.NonDefault()) != 0 {
+			t.Errorf("%q: an empty list counts as not default: %q", text, s.NonDefault())
+		}
+	}
+	const secret = "SecretMarker"
+	for name, text := range map[string]string{
+		"a string":        "[guest]\nndk_fast_sigsegv = \"com.a." + secret + "\"\n",
+		"a boolean":       "[guest]\nndk_fast_sigsegv = true\n",
+		"a number in it":  "[guest]\nndk_fast_sigsegv = [\"com.a.b\", 1]\n",
+		"one part":        "[guest]\nndk_fast_sigsegv = [\"com.a.b\", \"" + secret + "\"]\n",
+		"a space":         "[guest]\nndk_fast_sigsegv = [\"com.a.b \"]\n",
+		"a shell char":    "[guest]\nndk_fast_sigsegv = [\"com.a;" + secret + ".b\"]\n",
+		"a digit first":   "[guest]\nndk_fast_sigsegv = [\"com.1" + secret + ".b\"]\n",
+		"an empty part":   "[guest]\nndk_fast_sigsegv = [\"com..b\"]\n",
+		"an empty name":   "[guest]\nndk_fast_sigsegv = [\"\"]\n",
+		"too long":        "[guest]\nndk_fast_sigsegv = [\"com." + strings.Repeat("a", MaxPackageLen) + "\"]\n",
+		"a nested array":  "[guest]\nndk_fast_sigsegv = [[\"com.a.b\"]]\n",
+		"an inline table": "[guest]\nndk_fast_sigsegv = [{ x = \"com.a.b\" }]\n",
+	} {
+		write(t, dir, text)
+		s, warns := Load(dir, noEnv)
+		want := `modavd.toml 第 2 行 guest.ndk_fast_sigsegv 的值不认识（只能是 英文双引号括起来的包名列表，比如 ["com.hypergryph.arknights"]），按默认值 []`
+		if s.NDKFastSigsegv != nil || !reflect.DeepEqual(warns, []string{want}) {
+			t.Errorf("%s: got %q %q", name, s.NDKFastSigsegv, warns)
+		}
+		for _, l := range Summary(dir, noEnv) {
+			if strings.Contains(l, secret) {
+				t.Errorf("%s: summary quotes the file: %q", name, l)
+			}
+		}
+	}
+}
+
+func TestValidPackage(t *testing.T) {
+	for _, ok := range []string{"com.hypergryph.arknights", "a.b", "com.netease.onmyoji.mi", "Com.Ex_1.A9", "a." + strings.Repeat("b", MaxPackageLen-2)} {
+		if !ValidPackage(ok) {
+			t.Errorf("ValidPackage(%q) = false", ok)
+		}
+	}
+	for _, bad := range []string{"", "com", ".a.b", "a.b.", "a..b", "1a.b", "a.1b", "_a.b", "a.b-c", "a.b c", "a/b.c", "a.b;c",
+		"a.b'c", "a.b$c", "a.\u00e9", "a." + strings.Repeat("b", MaxPackageLen-1)} {
+		if ValidPackage(bad) {
+			t.Errorf("ValidPackage(%q) = true", bad)
+		}
+	}
+}
+
+// MODAVD_NDK_FAST_SIGSEGV: package names separated by commas, or 0 for none; it wins over the file. Anything else is
+// not used, with a warning that does not repeat it.
+func TestPackageListEnv(t *testing.T) {
+	const warning = "环境变量 MODAVD_NDK_FAST_SIGSEGV 的值不认识，这次没用它：写英文逗号隔开的包名，写 0 表示一个都不要"
+	dir := t.TempDir()
+	write(t, dir, "[guest]\nndk_fast_sigsegv = [\"com.a.b\"]\n")
+	for v, want := range map[string][]string{
+		"com.c.d":                       {"com.c.d"},
+		" com.c.d , org.e.f,,com.c.d ,": {"com.c.d", "org.e.f"},
+		"0":                             nil,
+		" 0 ":                           nil,
+	} {
+		s, warns := Load(dir, envOf2(map[string]string{NDKFastSigsegvEnv: v}))
+		if len(warns) != 0 || !reflect.DeepEqual(s.NDKFastSigsegv, want) || s.Source(KeyNDKFastSigsegv) != Env {
+			t.Errorf("%q: got %q %v %q", v, s.NDKFastSigsegv, s.Source(KeyNDKFastSigsegv), warns)
+		}
+	}
+	// 0 empties the file's list: listed as not default only when that differs from the default, which it does not
+	s, _ := Load(dir, envOf2(map[string]string{NDKFastSigsegvEnv: "0"}))
+	if nd := s.NonDefault(); len(nd) != 0 {
+		t.Errorf("NonDefault with 0 = %q", nd)
+	}
+	s, _ = Load(dir, envOf2(map[string]string{NDKFastSigsegvEnv: "com.c.d,org.e.f"}))
+	if nd := s.NonDefault(); !reflect.DeepEqual(nd, []string{`guest.ndk_fast_sigsegv = ["com.c.d", "org.e.f"]（环境变量 MODAVD_NDK_FAST_SIGSEGV）`}) {
+		t.Errorf("NonDefault = %q", nd)
+	}
+	for _, bad := range []string{",", " , ", "1", "on", "com", "com.a.b;SecretMarker", "com.a.b,SecretMarker"} {
+		s, warns := Load(dir, envOf2(map[string]string{NDKFastSigsegvEnv: bad}))
+		if !reflect.DeepEqual(s.NDKFastSigsegv, []string{"com.a.b"}) || s.Source(KeyNDKFastSigsegv) != File ||
+			!reflect.DeepEqual(warns, []string{warning}) {
+			t.Errorf("%q: got %q %v %q", bad, s.NDKFastSigsegv, s.Source(KeyNDKFastSigsegv), warns)
+		}
+	}
+	// empty is not set
+	if s, warns := Load(dir, envOf2(map[string]string{NDKFastSigsegvEnv: ""})); len(warns) != 0 || s.Source(KeyNDKFastSigsegv) != File {
+		t.Errorf("empty variable: %v %q", s.Source(KeyNDKFastSigsegv), warns)
 	}
 }

@@ -14,7 +14,7 @@ import (
 // A start's reading: the template when there is none (never over one that is there), a warning per line not used,
 // one line naming what is not default; a broken file is the defaults and the start goes on.
 func TestBootSettings(t *testing.T) {
-	for _, env := range []string{envSyncIO, "MODAVD_QOS_BOOST", "MODAVD_DL_DISK", "MODAVD_RES_WATCH", instsettings.IRQChipEnv} {
+	for _, env := range []string{envSyncIO, "MODAVD_QOS_BOOST", "MODAVD_DL_DISK", "MODAVD_RES_WATCH", instsettings.NDKFastSigsegvEnv, instsettings.IRQChipEnv} {
 		t.Setenv(env, "")
 	}
 	dir := t.TempDir()
@@ -56,7 +56,7 @@ func TestBootSettings(t *testing.T) {
 }
 
 func TestBootSettingsBrokenFile(t *testing.T) {
-	for _, env := range []string{envSyncIO, "MODAVD_QOS_BOOST", "MODAVD_DL_DISK", "MODAVD_RES_WATCH", instsettings.IRQChipEnv} {
+	for _, env := range []string{envSyncIO, "MODAVD_QOS_BOOST", "MODAVD_DL_DISK", "MODAVD_RES_WATCH", instsettings.NDKFastSigsegvEnv, instsettings.IRQChipEnv} {
 		t.Setenv(env, "")
 	}
 	dir := t.TempDir()
