@@ -884,3 +884,35 @@ func TestArknightsMergeInitFailedAndDownloads(t *testing.T) {
 		t.Errorf("no %q in:\n%s", want, got)
 	}
 }
+
+// Two copies with different stop requests of one start (the later copy's buffer has lost the first): the first request
+// is the one listed, with its own sender and what it found; the second one's steps are not its.
+func TestArknightsTwoStopRequests(t *testing.T) {
+	dir := testutil.TempDir(t)
+	var a, b fakeLogcat
+	a.procStart("12:30:00.000", 7601, arkBiliPkg, arkBiliPkg)
+	a.splash("12:30:01.000", 7601)
+	a.u8Login("12:30:05.000", 7601)
+	a.forceStop("12:30:10.000", arkBiliPkg, 6000)
+	b.procStart("12:30:00.000", 7601, arkBiliPkg, arkBiliPkg)
+	b.gameLogin("12:30:20.000", 7601)
+	b.forceStop("12:30:30.000", arkBiliPkg, 6001)
+	c := &collector{ctx: context.Background(), stage: dir}
+	c.stagedLogcats = []stagedLogcat{
+		writeArk(t, dir, "logcat-mas_f-20261129-123100.txt", b.text()),
+		writeArk(t, dir, "logcat-mas_f-20261129-122900.txt", a.text()),
+	}
+	if err := c.arknightsLaunches(); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(c.lines, "\n")
+	t.Logf("section:\n%s", got)
+	for _, w := range []string{
+		"\n  mas_f 11-29 12:30:00.000 pid 7601（bilibili 服）：正常；进度：游戏登录 12:30:20.000；强停请求 12:30:10.000（pid 6000 发起，此时已到SDK 登录）；登录 12:30:05.000；游戏登录 12:30:20.000\n",
+		"\n  mas_f 被请求强停 1 个，其中请求时已到游戏登录的 0 个",
+	} {
+		if !strings.Contains(got, w) {
+			t.Errorf("no %q in:\n%s", w, got)
+		}
+	}
+}

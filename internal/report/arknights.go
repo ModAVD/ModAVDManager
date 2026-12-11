@@ -217,10 +217,16 @@ func (p *arkProc) merge(nw *arkProc) *arkProc {
 	m.login, m.gameLogin, m.home = first(p.login, nw.login), first(p.gameLogin, nw.gameLogin), first(p.home, nw.home)
 	switch {
 	case p.forceStop != "" && nw.forceStop != "":
-		// both have the request; a copy that lost the early steps saw fewer of them: the later of the two
-		m.forceStop, m.forcedBy, m.stopStep = first(p.forceStop, nw.forceStop), p.forcedBy, max(p.stopStep, nw.stopStep)
-		if m.forcedBy == "" {
-			m.forcedBy = nw.forcedBy
+		switch {
+		case p.forceStop == nw.forceStop:
+			// the same request in both; a copy that lost the early steps saw fewer of them: the later of the two
+			m.forcedBy, m.stopStep = p.forcedBy, max(p.stopStep, nw.stopStep)
+			if m.forcedBy == "" {
+				m.forcedBy = nw.forcedBy
+			}
+		case p.forceStop < nw.forceStop:
+			// two requests (the later copy's buffer no longer has the first): the first, with its own sender and steps
+			m.forceStop, m.forcedBy, m.stopStep = p.forceStop, p.forcedBy, p.stopStep
 		}
 	case p.forceStop != "":
 		m.forceStop, m.forcedBy, m.stopStep = p.forceStop, p.forcedBy, p.stopStep
