@@ -40,6 +40,7 @@ type fakeManager struct {
 	shell   func(i int, cmd string, timeout time.Duration) (*emu.ShellResult, error)
 	adb     func(i int, args []string, stdout, stderr io.Writer) (int, error)
 	install func(i int, apk string) (*emu.InstallResult, error)
+	launch  func(i int, t emu.AppTarget) (*emu.LaunchResult, error)
 	create  func(req emu.CreateRequest) (*emu.InstanceInfo, error)
 	update  func(i int, req emu.UpdateRequest) (*emu.UpdateResult, error)
 	del     func(i int) (*emu.DeleteResult, error)
@@ -239,6 +240,14 @@ func (f *fakeManager) InstallAPK(ctx context.Context, i int, apkPath string) (*e
 		return f.install(i, apkPath)
 	}
 	return &emu.InstallResult{Index: i, APK: apkPath, Output: "Success"}, nil
+}
+
+func (f *fakeManager) LaunchApp(ctx context.Context, i int, t emu.AppTarget) (*emu.LaunchResult, error) {
+	f.record("launch " + itoa(i) + " " + t.String())
+	if f.launch != nil {
+		return f.launch(i, t)
+	}
+	return &emu.LaunchResult{Instance: i, App: &emu.AppLaunch{Package: t.Package, Component: t.Package + "/.Main", OK: true, State: emu.AppLaunched, Seconds: 1.5}}, nil
 }
 
 func (f *fakeManager) EnsureServers(ctx context.Context) (*emu.ServersResult, error) {

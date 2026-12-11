@@ -295,6 +295,13 @@ func init() {
 			run:   runStart, human: humanOf(formatStart), exit: exitStart,
 		},
 		{
+			name: "launch", args: "<i> <包名[/Activity]>", summary: "在已开机的实例上打开一个应用，绝不开机",
+			details:  "和 start --launch 打开应用的那一步一样（查装没装、找桌面启动入口、等它到前台，最多 30 秒），但只在已经运行的实例上做，绝不开机、不做开机后的设置：实例没有在运行报 unsupported（退出码 4），正在开机、做开机后的设置或正在关机报 busy（退出码 5）。只给包名就打开它的桌面启动入口，给了 包名/Activity（.Main 或完整类名）就直接打开那个；只给包名而它本来就是前台时不再发 am start。包名和 Activity 先检查，格式不对（只许字母、数字、下划线和点）报 invalid_argument，不碰实例。没装这个应用是 app_not_installed，退出码 3；打不开（没有启动入口、am start 报错）是 app_launch_failed，退出码 7；30 秒没到前台是 timeout，退出码 6；这些时信封里的 ok 仍是 true。--json 的 data 是 {instance, app}，app 是 {package, component, ok, state, seconds, code, message, advice}，state 同 start --launch：launched（进程原本不在，冷启动）、resumed（进程在后台，切回前台）、already-running（只给了包名而它本来就是前台，没有发 am start）；读不出进程在不在按 launched 算。",
+			posNames: []string{"实例编号", "包名[/Activity]"}, minPos: 2, maxPos: 2,
+			final: true,
+			run:   runLaunch, human: humanOf(formatLaunch), exit: exitStart,
+		},
+		{
 			name: "stop", args: "<i> [--force] [--cancel-create] | stop --all [--force]", summary: "关机",
 			details: "先让 Android 正常关机，不成再 sync 后结束 qemu；--force 跳过正常关机，先 sync 再结束。" +
 				"新建中的实例默认报 busy，--force 也不例外；确实要打断请加 --cancel-create，之后用 create --resume N 重做。" +
@@ -805,7 +812,10 @@ func buildStartOptions(inv *invocation) (emu.StartOptions, error) {
 // exitStart: the instance is up but the app asked for with --launch could not be opened: the exit code of that
 // failure (the envelope still says ok, the same as stop --all with a failed instance).
 func exitStart(data any, _ bool) int {
-	if r, ok := data.(*emu.StartResult); ok {
+	switch r := data.(type) {
+	case *emu.StartResult:
+		return errs.ExitCode(r.App.Err())
+	case *emu.LaunchResult:
 		return errs.ExitCode(r.App.Err())
 	}
 	return 0
@@ -1167,6 +1177,22 @@ func runStart(c *cmdCtx) (any, error) {
 		r.Warnings = []string{}
 	}
 	return r, nil
+}
+
+func runLaunch(c *cmdCtx) (any, error) {
+	i, err := parseIndex(c.inv.pos[0])
+	if err != nil {
+		return nil, err
+	}
+	t, err := emu.ParseAppTarget(c.inv.pos[1])
+	if err != nil {
+		return nil, err
+	}
+	m, err := c.mgr()
+	if err != nil {
+		return nil, err
+	}
+	return m.LaunchApp(c.ctx, i, t)
 }
 
 func runStop(c *cmdCtx) (any, error) {

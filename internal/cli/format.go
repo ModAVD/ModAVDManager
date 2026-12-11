@@ -580,16 +580,31 @@ func formatStart(w io.Writer, r *emu.StartResult) {
 		fmt.Fprintf(w, "logcat：%s\n", r.LogcatFile)
 	}
 	writeWarnings(w, r.Warnings)
-	if a := r.App; a != nil {
-		if a.OK {
-			fmt.Fprintf(w, "已打开应用 %s（%.1f 秒）\n", a.Component, a.Seconds)
-		} else {
-			fmt.Fprintf(w, "没能打开应用 %s（%s）：%s\n", a.Package, a.Code, a.Message)
-			if a.Advice != "" {
-				fmt.Fprintf(w, "建议：%s\n", a.Advice)
-			}
-		}
+	writeAppLaunch(w, r.App)
+}
+
+// writeAppLaunch says how opening the app went (start --launch, launch); nothing for nil.
+func writeAppLaunch(w io.Writer, a *emu.AppLaunch) {
+	if a == nil {
+		return
 	}
+	if a.OK {
+		// already-running has no component: nothing was looked up
+		name := a.Component
+		if name == "" {
+			name = a.Package
+		}
+		fmt.Fprintf(w, "已打开应用 %s（%.1f 秒）\n", name, a.Seconds)
+		return
+	}
+	fmt.Fprintf(w, "没能打开应用 %s（%s）：%s\n", a.Package, a.Code, a.Message)
+	if a.Advice != "" {
+		fmt.Fprintf(w, "建议：%s\n", a.Advice)
+	}
+}
+
+func formatLaunch(w io.Writer, r *emu.LaunchResult) {
+	writeAppLaunch(w, r.App)
 }
 
 // stopMethodText describes StopResult.Method.

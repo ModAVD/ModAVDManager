@@ -1146,5 +1146,7 @@
   "无法记录应用安装器的覆盖层备份目录": "Could not record the package installer overlay backup directory.",
   "无法读取应用安装器的覆盖层备份记录": "Could not read the package installer overlay backup record.",
   "用 modavd stop %d 关机，再运行 modavd bridge %d recover-installer 备份旧覆盖层并从原版系统恢复": "Use modavd stop %d to shut down, then run modavd bridge %d recover-installer to back up the old overlays and recover the stock installer.",
-  "覆盖层备份目标不可用 %s": "The overlay backup destination is unavailable: %s"
+  "覆盖层备份目标不可用 %s": "The overlay backup destination is unavailable: %s",
+  "ModAVD 实例 %d 正在关机，不能打开应用": "ModAVD instance %d is shutting down; cannot open an app",
+  "ModAVD 实例 %d 正在开机或做开机后设置，不能打开应用": "ModAVD instance %d is booting or doing its post-boot setup; cannot open an app"
 }

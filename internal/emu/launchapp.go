@@ -130,7 +130,8 @@ const (
 // itself is up either way.
 type AppLaunch struct {
 	Package string `json:"package"`
-	// Component is the activity that was started, "<package>/<class>"; empty when none was found.
+	// Component is the activity that was started, "<package>/<class>"; empty when none was found, and when the app was
+	// in front already (State already-running: nothing was looked up or started).
 	Component string `json:"component,omitempty"`
 	OK        bool   `json:"ok"`
 	// State is how the app got to the front: AppLaunched, AppResumed or AppAlreadyRunning. Only set when OK.
@@ -225,6 +226,23 @@ func launchApp(ctx context.Context, g appGuest, t AppTarget) *AppLaunch {
 		return fail(errs.AppLaunchFailed, fmt.Sprintf("查不出应用 %s 装没装：%s", t.Package, tail(out.Out, 200)), "")
 	}
 
+	// One look before anything is started: is there a process, and what is in front. A process that cannot be read
+	// counts as none (state launched: the caller waits for the app to load, the safe side).
+	probe := g.shell(ctx, appProbeScript(t.Package), 15*time.Second)
+	if ctx.Err() != nil {
+		return fail(errs.Canceled, "已取消", "")
+	}
+	running, _ := parseAppPid(probe.Out)
+	// A package alone that is in front already needs nothing else, not even its launcher entry (an app without one,
+	// opened some other way, is no failure then).
+	if top, _, topOK, _ := parseForegroundProbe(probe.Out); topOK && t.Activity == "" {
+		if pkg, none, ok := resumedPackage(top); ok && !none && pkg == t.Package {
+			res.OK, res.State = true, AppAlreadyRunning
+			res.Seconds = time.Since(start).Seconds()
+			return res
+		}
+	}
+
 	component := ""
 	if t.Activity != "" {
 		component = t.Package + "/" + t.Activity
@@ -239,21 +257,6 @@ func launchApp(ctx context.Context, g appGuest, t AppTarget) *AppLaunch {
 		component = c
 	}
 	res.Component = component
-
-	// One look before anything is started: is there a process, and what is in front. A process that cannot be read
-	// counts as none (state launched: the caller waits for the app to load, the safe side).
-	probe := g.shell(ctx, appProbeScript(t.Package), 15*time.Second)
-	if ctx.Err() != nil {
-		return fail(errs.Canceled, "已取消", "")
-	}
-	running, _ := parseAppPid(probe.Out)
-	if top, _, topOK, _ := parseForegroundProbe(probe.Out); topOK && t.Activity == "" {
-		if pkg, none, ok := resumedPackage(top); ok && !none && pkg == t.Package {
-			res.OK, res.State = true, AppAlreadyRunning
-			res.Seconds = time.Since(start).Seconds()
-			return res
-		}
-	}
 	state := AppLaunched
 	if running {
 		state = AppResumed
@@ -356,9 +359,46 @@ func (m *Manager) openApp(ctx context.Context, i int, t AppTarget) *AppLaunch {
 	m.Log.Infof("实例 %d 正在打开应用 %s", i, t)
 	r := launchApp(ctx, appGuestOf(m, i), t)
 	if r.OK {
-		m.Log.Infof("实例 %d 已打开应用 %s（%.1f 秒）", i, r.Component, r.Seconds)
+		m.Log.Infof("实例 %d 已打开应用 %s（%.1f 秒）", i, orText(r.Component, r.Package), r.Seconds)
 	} else {
 		m.Log.Warnf("实例 %d 没能打开应用 %s：%s", i, t, r.Message)
 	}
 	return r
+}
+
+// LaunchResult is what `modavd launch` returns: the instance and what became of the app.
+type LaunchResult struct {
+	Instance int        `json:"instance"`
+	App      *AppLaunch `json:"app"`
+}
+
+// LaunchApp opens t on a running instance (`modavd launch <i> <package>[/<activity>]`) and never boots anything: the
+// start --launch app step without the start. The name is checked first, before the instance is looked at.
+// errs.Unsupported when the instance does not run; errs.Busy while a start (boot, after-boot setup) or a stop of it is
+// under way, which would end the app or restart zygote under it. Like Shell, it then holds no lock: it reads the
+// locks once and goes on, and a stop that begins afterwards ends the app with the instance, as it would for a shell
+// command. A failure to open the app is the result's (App.Code), not an error: the instance is up either way.
+func (m *Manager) LaunchApp(ctx context.Context, i int, t AppTarget) (*LaunchResult, error) {
+	if err := t.Validate(); err != nil {
+		return nil, err
+	}
+	if _, err := m.instance(i); err != nil {
+		return nil, err
+	}
+	// Before the process check: while a start is booting the instance, qemu may not run yet, and "busy" is the truth.
+	switch {
+	case m.stopping(i):
+		return nil, errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 正在关机，不能打开应用", i),
+			map[string]string{errs.Reason: "locked", errs.Lock: "stop"})
+	case m.lockHeld(i, "start"):
+		return nil, errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 正在开机或做开机后设置，不能打开应用", i),
+			map[string]string{errs.Reason: "locked", errs.Lock: "start"})
+	}
+	if _, running, err := m.qemuOf(i); err != nil {
+		return nil, err
+	} else if !running {
+		return nil, errs.Newf(errs.Unsupported, "ModAVD 实例 %d 没有在运行", i)
+	}
+	app := m.openApp(ctx, i, t)
+	return &LaunchResult{Instance: i, App: app}, nil
 }

@@ -121,8 +121,8 @@ func TestLaunchAppResolvesLauncherActivity(t *testing.T) {
 	}
 	want := []string{
 		"pm path com.hypergryph.arknights",
+		appProbeScript("com.hypergryph.arknights"), // before the launcher entry is looked up: it may not be needed
 		"cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER com.hypergryph.arknights",
-		appProbeScript("com.hypergryph.arknights"),
 		"am start -n com.hypergryph.arknights/com.u8.sdk.U8UnityContext",
 		foregroundTopScript, foregroundTopScript, foregroundTopScript,
 	}
@@ -205,7 +205,12 @@ func TestLaunchAppState(t *testing.T) {
 		f := &fakeApp{t: t, pmPath: adb.Result{Out: installed}, pre: c.pre, tops: []string{front},
 			resolve: adb.Result{Out: pkg + "/.Main\r\n"}}
 		r := launchApp(context.Background(), f.guest(), c.target)
-		if !r.OK || r.State != c.want || r.Code != "" || r.Component != pkg+"/.Main" {
+		// already-running looked nothing up and started nothing: no component
+		wantComponent := pkg + "/.Main"
+		if c.want == AppAlreadyRunning {
+			wantComponent = ""
+		}
+		if !r.OK || r.State != c.want || r.Code != "" || r.Component != wantComponent {
 			t.Errorf("%s: %+v", c.name, r)
 			continue
 		}
@@ -317,6 +322,37 @@ func TestLaunchAppPackageManagerUnreachable(t *testing.T) {
 	r := launchApp(context.Background(), f.guest(), AppTarget{Package: "com.example.app"})
 	if r.OK || r.Code != errs.AppLaunchFailed || !strings.Contains(r.Message, "device offline") || errs.ExitCode(r.Err()) != 7 {
 		t.Fatalf("%+v", r)
+	}
+}
+
+// An app without a launcher entry that is in front already is no failure when asked for by its package: the look at
+// the front comes before the lookup of the entry, which is not made (and nothing is started). When it is not in front
+// the missing entry still fails the call, and with an Activity given the entry is never looked up.
+func TestLaunchAppInFrontNeedsNoLauncherEntry(t *testing.T) {
+	const pkg = "com.example.app"
+	f := &fakeApp{t: t, pmPath: adb.Result{Out: installed}, resolve: adb.Result{Out: "No activity found\r\n"},
+		pre: &adb.Result{Out: "pid: 77\r\n" + topOf(pkg+"/.Hidden")}}
+	r := launchApp(context.Background(), f.guest(), AppTarget{Package: pkg})
+	if !r.OK || r.State != AppAlreadyRunning || r.Component != "" || r.Code != "" {
+		t.Fatalf("%+v", r)
+	}
+	for _, c := range f.commands {
+		if strings.HasPrefix(c, "cmd package") || strings.HasPrefix(c, "am start") {
+			t.Errorf("went on: %q", c)
+		}
+	}
+	if fmt.Sprint(f.commands) != fmt.Sprint([]string{"pm path " + pkg, appProbeScript(pkg)}) || f.probes != 0 {
+		t.Errorf("commands %q, probes %d", f.commands, f.probes)
+	}
+
+	// not in front: no entry, no start
+	f = &fakeApp{t: t, pmPath: adb.Result{Out: installed}, resolve: adb.Result{Out: "No activity found\r\n"},
+		pre: &adb.Result{Out: "pid: 77\r\n" + topOf("com.android.launcher3/.Launcher")}}
+	if r := launchApp(context.Background(), f.guest(), AppTarget{Package: pkg}); r.OK || r.Code != errs.AppLaunchFailed || r.State != "" {
+		t.Fatalf("not in front: %+v", r)
+	}
+	if amStarts(f) != 0 {
+		t.Errorf("started without an entry: %q", f.commands)
 	}
 }
 
