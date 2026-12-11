@@ -60,6 +60,7 @@ const (
 	KeyGfxWatchdogPatch  = "guest.gfx_watchdog_patch"
 	KeyNDKTablePatch     = "guest.ndk_table_patch"
 	KeyLaunchPrefetch    = "guest.launch_prefetch"
+	KeyBakeLibPatches    = "guest.bake_lib_patches"
 )
 
 // AutoValue is what a switch is written as (in quotes in the file, as is in its variable) to follow this version's
@@ -136,6 +137,8 @@ type Settings struct {
 	NDKTablePatch bool
 	// LaunchPrefetch replays the last-played game's start-up reads into the guest page cache after a boot
 	LaunchPrefetch bool
+	// BakeLibPatches writes the guest library patches into the overlay of an instance with a writable system image
+	BakeLibPatches bool
 
 	origins map[string]origin // by key; a key that is not there is auto
 }
@@ -291,6 +294,16 @@ var options = []option{
 			"first start after the boot is faster. Read-only, the game's files are not changed (Windows only). Set " +
 			"false if the instance seems slow or short of memory right after a boot.",
 		field: func(s *Settings) any { return &s.LaunchPrefetch },
+	},
+	{
+		key: KeyBakeLibPatches, env: "MODAVD_BAKE_LIB_PATCHES", auto: "true",
+		zh: "带执行桥的实例（默认带）把上面这些客体库补丁写进实例自己的系统覆盖层，之后每次开机不用再挂补丁、重启 zygote，" +
+			"开机快约 3 秒（只对 x86_64 实例）。怀疑和它有关时改成 false：下次开机删掉写进去的文件，再下一次起回到每次开机挂补丁。",
+		en: "On instances with the execution bridge (installed by default), writes the guest library patches above into the " +
+			"instance's own system overlay, so that later starts need neither the mount nor a zygote restart and finish " +
+			"about 3 s sooner (x86_64 instances only). Set false if it may cause a problem: the next start deletes the " +
+			"written files, and the starts after it mount the patches as before.",
+		field: func(s *Settings) any { return &s.BakeLibPatches },
 	},
 }
 

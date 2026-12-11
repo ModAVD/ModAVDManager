@@ -4,8 +4,29 @@
 # as root by modavd (internal/emu/guestfix.go, ModAVD/ModAVD#131):
 #   sh libfix.sh mount  <target> <cache> <upload> <orig sha256> <fix sha256> [<target> <cache> <upload> <orig> <fix>]...
 #   sh libfix.sh revert <target> <fix sha256> [<target> <fix sha256>]...
+#   sh libfix.sh bake   [image=<id>] <target> <cache> <orig sha256> <fix sha256> [<target> <cache> <orig> <fix>]...
+#   sh libfix.sh unbake <target> [<target>]...
 # The patched files are made on the host from the image's own libraries (internal/vkfix, internal/ndkfix) and never
-# shipped. The image is never written: a mount lasts until the guest shuts down, revert takes it away sooner.
+# shipped. mount never writes the image: a mount lasts until the guest shuts down, revert takes it away sooner.
+#
+# bake writes the patched copy into the instance's own system / vendor overlay (only an instance booted with a writable
+# system image has one: the execution bridge's), so that the next boots find the image's file patched (IMAGE_PATCHED)
+# and need neither the mount nor the zygote restart (ModAVD/ModAVD#520). What it wrote is recorded next to the
+# overlay's upper directory, in <upper>/../modavd-libfix.baked, one line "<target> <fix> <orig> <image id>": the record
+# is how mount and unbake tell our files from anything else in the overlay, and it goes with the overlay. bake writes
+# through a second, plain bind mount of the overlay (the target itself stays covered by this boot's mount, so no
+# process ever opens a half-written file); copy-up keeps the file's SELinux label. Its lines:
+#   BAKED <sha256>           written now          BAKED_ALREADY      the overlay has it already
+#   NO_OVERLAY               no writable overlay  SKIPPED <why> ...  left alone (cache, upper not ours, image, unbaked)
+#   FAILED <step> ...        remount / write did not take (the record line stays: the next mount mounts over it)
+# unbake deletes our files from the upper directory itself (through the overlay a delete would leave a whiteout that
+# hides the image's file too) and their record lines: "<target> UNBAKED" or NOT_BAKED. The running boot keeps what it
+# has opened; the next boot sees the image's file. A target unbaked in this boot is not baked again before the next
+# one (the overlay may still show the deleted file): /dev/.modavd-libfix-unbaked lists them.
+#
+# mount knows our baked files: a record whose image id or original differs (another image) is unbaked and the target
+# left alone this boot (SKIPPED baked); one with another fix (a manager update, a switch in modavd.toml) prints
+# "<target> BAKED_OLD <its fix>" and is mounted over like the image's original, for bake to rewrite after the boot.
 #
 # Each patched copy stays in its <cache> (in /data/local/tmp) for the next boots. The cache is relabelled like
 # <target>, which adb cannot write any more, so the host uploads to <upload> and the script takes that in.
@@ -34,7 +55,9 @@ R=${MODAVD_LIBFIX_ROOT:-}
 MI=$R/proc/self/mountinfo
 
 sum() { sha256sum "$R$1" 2>/dev/null | cut -d' ' -f1; }
+rsum() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
 label() { ls -Z "$R$1" 2>/dev/null | cut -d' ' -f1; }
+lsz() { ls -Z "$1" 2>/dev/null | cut -d' ' -f1; }
 mounted() { grep -qF " $1 " "$MI"; }
 
 finish() {
@@ -42,10 +65,59 @@ finish() {
   exit 0
 }
 
+UNBAKED=$R/dev/.modavd-libfix-unbaked
+SIDE=$R/mnt/modavd-libfix
+
+# overlay <target>: sets mp (the mount point of the overlay <target> is in), up (its upper directory) and rec (our
+# record next to it); 1 when <target> is in no overlay with an upper directory.
+overlay() {
+  mp= up=
+  while read -r _ _ _ _ m _ rest; do
+    case "$rest" in "- overlay "* | *" - overlay "*) ;; *) continue ;; esac
+    case "$1" in "$m"/*) ;; *) continue ;; esac
+    [ ${#m} -gt ${#mp} ] || continue
+    u=${rest##*upperdir=}
+    [ "$u" = "$rest" ] && continue
+    mp=$m up=${u%%,*}
+  done < "$MI"
+  [ -n "$up" ] || return 1
+  rec=$R${up%/upper}/modavd-libfix.baked
+  return 0
+}
+
+# baked <target>: our record line's fix, orig and image id after the target ("" when not ours); overlay first.
+baked() {
+  [ -f "$rec" ] || return 0
+  while read -r a rest; do [ "$a" = "$1" ] && { echo "$rest"; break; }; done < "$rec"
+}
+
+# drop <target>: takes its line out of the record, and the record away when it is empty (overlay first).
+drop() {
+  [ -f "$rec" ] || return 0
+  while read -r a rest; do [ "$a" = "$1" ] || echo "$a $rest"; done < "$rec" > "$rec.tmp"
+  if [ -s "$rec.tmp" ]; then mv "$rec.tmp" "$rec"; else rm -f "$rec.tmp" "$rec"; fi
+}
+
+# claim <target> <fix> <orig>: our record line for it, written before the file (a write cut short is still ours).
+claim() {
+  drop "$1"
+  echo "$1 $2 $3 $IMG" >> "$rec"
+}
+
+# unbake_one <target>: deletes our file in the upper directory itself and the record line (overlay first).
+unbake_one() {
+  rm -f "$R$up${1#"$mp"}"
+  drop "$1"
+  echo "$1" >> "$UNBAKED"
+}
+
+IMG=-
+case $2 in image=*) IMG=${2#image=}; a=$1; shift 2; set -- "$a" "$@" ;; esac
+
 case $1 in
 mount)
   shift
-  [ $# -gt 0 ] && [ $(($# % 5)) -eq 0 ] || { echo "usage: libfix.sh mount (<target> <cache> <upload> <orig> <fix>)..."; exit 2; }
+  [ $# -gt 0 ] && [ $(($# % 5)) -eq 0 ] || { echo "usage: libfix.sh mount [image=<id>] (<target> <cache> <upload> <orig> <fix>)..."; exit 2; }
   need=0
   ready=
   while [ $# -ge 5 ]; do
@@ -54,6 +126,20 @@ mount)
     if mounted "$t"; then echo "$t ALREADY $(sum "$t")"; continue; fi
     [ -e "$R$t" ] || { echo "$t ABSENT"; continue; }
     cur=$(sum "$t")
+    b=
+    overlay "$t" && b=$(baked "$t")
+    if [ -n "$b" ] && [ ! -e "$R$up${t#"$mp"}" ]; then drop "$t"; b=; fi
+    if [ -n "$b" ]; then
+      bf=${b%% *} bi=${b##* } bo=${b#* }; bo=${bo%% *}
+      if [ "$bo" != "$o" ] || [ "$bi" != "$IMG" ]; then
+        unbake_one "$t"
+        echo "$t SKIPPED baked $bf for image $bi (unbaked: the next boot has the image's own)"
+        continue
+      fi
+      if [ "$bf" = "$f" ] && [ "$cur" = "$f" ]; then echo "$t IMAGE_PATCHED"; continue; fi
+      echo "$t BAKED_OLD $bf"
+      cur=$o
+    fi
     [ "$cur" = "$f" ] && { echo "$t IMAGE_PATCHED"; continue; }
     [ "$cur" = "$o" ] || { echo "$t SKIPPED image $cur"; continue; }
     if [ "$(sum "$c")" != "$f" ]; then
@@ -91,6 +177,59 @@ mount)
   done
   finish $changed
   ;;
+bake)
+  shift
+  [ $# -gt 0 ] && [ $(($# % 4)) -eq 0 ] || { echo "usage: libfix.sh bake [image=<id>] (<target> <cache> <orig> <fix>)..."; exit 2; }
+  todo=
+  while [ $# -ge 4 ]; do
+    t=$1 c=$2 o=$3 f=$4
+    shift 4
+    overlay "$t" || { echo "$t NO_OVERLAY"; continue; }
+    grep -qxF "$t" "$UNBAKED" 2>/dev/null && { echo "$t SKIPPED unbaked this boot"; continue; }
+    U=$R$up${t#"$mp"}
+    b=$(baked "$t")
+    if [ -n "$b" ]; then
+      [ "$b" = "$f $o $IMG" ] && [ "$(rsum "$U")" = "$f" ] && { echo "$t BAKED_ALREADY"; continue; }
+    elif [ -e "$U" ]; then
+      echo "$t SKIPPED upper $(rsum "$U")"; continue
+    fi
+    [ "$(sum "$c")" = "$f" ] || { echo "$t SKIPPED cache"; continue; }
+    # this boot has our fix mounted over the target: mount found the image's original there before it mounted
+    { mounted "$t" && [ "$(sum "$t")" = "$f" ]; } || { echo "$t SKIPPED not mounted"; continue; }
+    todo="$todo $t $c $o $f $mp $up"
+  done
+  [ -n "$todo" ] || { echo DONE; exit 0; }
+  out=$(remount 2>&1) || { set -- $todo; while [ $# -ge 6 ]; do echo "$1 FAILED remount $(echo $out | tail -c 200)"; shift 6; done; echo DONE; exit 0; }
+  set -- $todo
+  while [ $# -ge 6 ]; do
+    t=$1 c=$2 o=$3 f=$4 mp=$5 up=$6
+    shift 6
+    rec=$R${up%/upper}/modavd-libfix.baked
+    U=$R$up${t#"$mp"}
+    l=$(label "$t")
+    claim "$t" "$f" "$o"
+    mkdir -p "$SIDE"
+    if ! mount --bind "$R$mp" "$SIDE"; then echo "$t FAILED bind"; continue; fi
+    w=$SIDE${t#"$mp"}
+    mkdir -p "${w%/*}"
+    cat "$R$c" > "$w" && chmod 644 "$w" && { [ "$(lsz "$w")" = "$l" ] || chcon "$l" "$w"; }
+    sync
+    umount "$SIDE"
+    rmdir "$SIDE" 2>/dev/null
+    got=$(rsum "$U") now=$(lsz "$U")
+    if [ "$got" = "$f" ] && [ -n "$l" ] && [ "$now" = "$l" ]; then echo "$t BAKED $got"; else echo "$t FAILED write $got $now"; fi
+  done
+  echo DONE
+  ;;
+unbake)
+  shift
+  [ $# -gt 0 ] || { echo "usage: libfix.sh unbake <target>..."; exit 2; }
+  for t in "$@"; do
+    if overlay "$t" && [ -n "$(baked "$t")" ]; then unbake_one "$t"; echo "$t UNBAKED"; else echo "$t NOT_BAKED"; fi
+  done
+  sync
+  echo DONE
+  ;;
 revert)
   shift
   [ $# -gt 0 ] && [ $(($# % 2)) -eq 0 ] || { echo "usage: libfix.sh revert (<target> <fix>)..."; exit 2; }
@@ -109,7 +248,7 @@ revert)
   finish $changed
   ;;
 *)
-  echo "usage: libfix.sh mount|revert ..."
+  echo "usage: libfix.sh mount|revert|bake|unbake ..."
   exit 2
   ;;
 esac

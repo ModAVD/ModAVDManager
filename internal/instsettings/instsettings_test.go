@@ -23,14 +23,15 @@ func write(t *testing.T, dir, text string) {
 
 func TestDefaults(t *testing.T) {
 	want := Settings{WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DownloadDisk: true, ResourceWatch: true,
-		BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain, GfxWatchdogPatch: true, NDKTablePatch: true, LaunchPrefetch: true}
+		BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain, GfxWatchdogPatch: true, NDKTablePatch: true, LaunchPrefetch: true,
+		BakeLibPatches: true}
 	if got := Defaults(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Defaults() = %+v, want %+v", got, want)
 	}
 	// no file: auto everywhere, no warning, nothing pinned; the emulator gets the local APIC in the hypervisor (#487)
 	s, warns := Load(t.TempDir(), noEnv)
 	if len(warns) != 0 || s.WHPXKernelIRQChip != IRQChipAuto || !s.SyncIO || !s.QoSBoost || !s.DownloadDisk || !s.ResourceWatch ||
-		!s.GfxWatchdogPatch || !s.NDKTablePatch || !s.LaunchPrefetch {
+		!s.GfxWatchdogPatch || !s.NDKTablePatch || !s.LaunchPrefetch || !s.BakeLibPatches {
 		t.Fatalf("Load without file: %+v %q", s, warns)
 	}
 	if nd := s.Fixed(); len(nd) != 0 {
@@ -210,7 +211,7 @@ func TestAutoInEnv(t *testing.T) {
 func TestParseValues(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "\xef\xbb\xbf# comment\r\n[emulator]\r\nwhpx_kernel_irqchip = \"OFF\"\r\nsync_io = false\r\n"+
-		"[host]\nqos_boost = false\n[guest]\ndownload_disk = false\nresource_watch = false\ngfx_watchdog_patch = false\nndk_table_patch = false\nlaunch_prefetch = false\n")
+		"[host]\nqos_boost = false\n[guest]\ndownload_disk = false\nresource_watch = false\ngfx_watchdog_patch = false\nndk_table_patch = false\nlaunch_prefetch = false\nbake_lib_patches = false\n")
 	s, warns := Load(dir, noEnv)
 	if len(warns) != 0 {
 		t.Fatalf("warnings: %q", warns)
@@ -228,10 +229,11 @@ func TestParseValues(t *testing.T) {
 		t.Errorf("Origin = %q", got)
 	}
 	nd := s.Fixed()
-	if len(nd) != 8 || nd[0] != `emulator.whpx_kernel_irqchip = 固定为 "off"（modavd.toml 第 3 行）` ||
+	if len(nd) != 9 || nd[0] != `emulator.whpx_kernel_irqchip = 固定为 "off"（modavd.toml 第 3 行）` ||
 		nd[3] != "guest.download_disk = 固定为 false（modavd.toml 第 8 行）" || nd[5] != "guest.gfx_watchdog_patch = 固定为 false（modavd.toml 第 10 行）" ||
 		nd[6] != "guest.ndk_table_patch = 固定为 false（modavd.toml 第 11 行）" ||
-		nd[7] != "guest.launch_prefetch = 固定为 false（modavd.toml 第 12 行）" {
+		nd[7] != "guest.launch_prefetch = 固定为 false（modavd.toml 第 12 行）" ||
+		nd[8] != "guest.bake_lib_patches = 固定为 false（modavd.toml 第 13 行）" {
 		t.Errorf("Fixed = %q", nd)
 	}
 	if env := s.EmulatorEnv(true); !reflect.DeepEqual(env, []string{"ANDROID_EMU_WHPX_KERNEL_IRQCHIP=0"}) {
@@ -419,6 +421,7 @@ func TestSummary(t *testing.T) {
 		"guest.gfx_watchdog_patch = auto（开）",
 		"guest.ndk_table_patch = auto（开）",
 		"guest.launch_prefetch = auto（开）",
+		"guest.bake_lib_patches = auto（开）",
 		"",
 		"警告：",
 		`- modavd.toml 第 4 行 emulator.sync_io 的值不认识（只能是 true / false / "auto"），按 auto（开）`,
@@ -1009,5 +1012,25 @@ func TestBridgeGamesList(t *testing.T) {
 	}
 	if got := s.Describe("guest.no_such_switch"); got != "" {
 		t.Errorf("Describe of an unknown key = %q", got)
+	}
+}
+
+// TestBakeLibPatches: on by default (auto); false in [guest] or MODAVD_BAKE_LIB_PATCHES=0 turns it off, and the
+// variable wins over the file.
+func TestBakeLibPatches(t *testing.T) {
+	dir := t.TempDir()
+	if s, _ := Load(dir, noEnv); !s.BakeLibPatches || s.Source(KeyBakeLibPatches) != Auto {
+		t.Fatalf("default: %+v", s)
+	}
+	write(t, dir, "[guest]\nbake_lib_patches = false\n")
+	s, warns := Load(dir, noEnv)
+	if len(warns) != 0 || s.BakeLibPatches || s.Origin(KeyBakeLibPatches) != "modavd.toml 第 2 行 bake_lib_patches = false" {
+		t.Errorf("file: %+v %q %q", s, warns, s.Origin(KeyBakeLibPatches))
+	}
+	if s, _ := Load(dir, envOf2(map[string]string{"MODAVD_BAKE_LIB_PATCHES": "1"})); !s.BakeLibPatches || s.Source(KeyBakeLibPatches) != Env {
+		t.Errorf("variable over the file: %+v", s)
+	}
+	if s, _ := Load(t.TempDir(), envOf2(map[string]string{"MODAVD_BAKE_LIB_PATCHES": "0"})); s.BakeLibPatches {
+		t.Errorf("variable 0: %+v", s)
 	}
 }

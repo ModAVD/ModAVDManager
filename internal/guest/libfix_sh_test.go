@@ -71,6 +71,8 @@ func newLFGuest(t *testing.T) *lfGuest {
 	}
 	g.write("/proc/self/mountinfo", "22 1 253:0 / / ro,relatime - ext4 /dev/root ro\n")
 	g.write("/data/local/tmp/.keep", "")
+	g.write("/dev/.keep", "")
+	g.write("/mnt/.keep", "")
 	for _, l := range []lfLib{lfNDK, lfVK} {
 		g.write(l.target, l.orig)
 	}
@@ -88,13 +90,25 @@ if [ -n "$f" ]; then case "` + path + `" in *"$f"*) echo "` + what + `: failed" 
 `
 	}
 	stub("mount", `[ "$1" = --bind ] || { echo "mount: unexpected $*" >&2; exit 1; }
-`+fails("mount", "$3")+`[ -e "$3.under" ] || cp "$3" "$3.under"
+`+fails("mount", "$3")+`if [ -d "$2" ]; then
+  up=$(grep "^${2#$R} " "$R/sidemap" | cut -d' ' -f2)
+  [ -n "$up" ] || { echo "mount: no overlay at $2" >&2; exit 1; }
+  echo "$2" >> "$R/sidebind.log"
+  echo "$3 $R$up" >> "$R/side.open"
+  exit
+fi
+[ -e "$3.under" ] || cp "$3" "$3.under"
 cp "$2" "$3"
 echo "40 22 253:5 /local/tmp/x ${3#$R} rw,relatime - ext4 /dev/block/vdc rw" >> "$R/proc/self/mountinfo"`)
 	stub("umount", `[ "$1" = -l ] && shift
 echo "$1" >> "$R/umount.log"
+up=$(grep "^$1 " "$R/side.open" 2>/dev/null | cut -d' ' -f2)
+if [ -n "$up" ]; then cp -r "$1"/. "$up"/ && rm -rf "$1"/* "$R/side.open"; exit; fi
 cp "$1.under" "$1" && rm -f "$1.under"
 grep -vF " ${1#$R} " "$R/proc/self/mountinfo" > "$R/mountinfo.new"; cp "$R/mountinfo.new" "$R/proc/self/mountinfo"`)
+	stub("remount", `echo remount >> "$R/remount.log"
+[ -e "$R/remount.fail" ] && { echo "remount: Permission denied"; exit 1; }
+echo "Remount succeeded"`)
 	stub("chcon", fails("chcon", "$2")+`printf %s "$1" > "$2.label"`)
 	stub("ls", `[ "$1" = -Z ] || { echo "ls: unexpected $*" >&2; exit 1; }
 [ -e "$2" ] || exit 1
@@ -341,7 +355,8 @@ func TestLibFixRevert(t *testing.T) {
 
 func TestLibFixUsage(t *testing.T) {
 	g := newLFGuest(t)
-	for _, args := range [][]string{{}, {"mount"}, {"mount", "a", "b"}, {"revert", "a"}, {"frobnicate"}} {
+	for _, args := range [][]string{{}, {"mount"}, {"mount", "a", "b"}, {"revert", "a"}, {"frobnicate"}, {"bake"},
+		{"bake", "image=x", "a", "b", "c"}, {"unbake"}, {"mount", "image=x"}} {
 		_, last, out := g.run(args...)
 		if !strings.HasPrefix(last, "usage: ") {
 			t.Errorf("%q: %s", args, out)

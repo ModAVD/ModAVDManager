@@ -1,0 +1,378 @@
+package guest
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+// The fake guest's writable overlays (an instance booted with a writable system image, the execution bridge's): /system
+// and /vendor are overlays whose upper directories are in /mnt/scratch. The mount stub's bind of a directory (bake's
+// second view of an overlay) starts empty, and its umount moves what bake wrote there into the upper directory, as
+// copy-up would have; reboot then shows the upper file as the target, as the overlay does on the next boot.
+var lfUpper = map[string]string{"/system": "/mnt/scratch/overlay/system/upper", "/vendor": "/mnt/scratch/overlay/vendor/upper"}
+
+const lfImage = "image=sys1-ven1"
+
+// lfNDK2 is another fix of lfNDK's library (a manager update, or modavd.toml's ndk_table_patch): another cache, the
+// same original.
+var lfNDK2 = lfLib{lfNDK.target, "/data/local/tmp/libndk_translation.table.so", lfNDK.upload, lfNDK.orig, "ndk patched v2"}
+
+func (g *lfGuest) overlays() {
+	g.t.Helper()
+	mi, _ := g.read("/proc/self/mountinfo")
+	side := ""
+	for mp, up := range lfUpper {
+		mi += "68 22 0:24 / " + mp + " ro,noatime shared:18 - overlay overlay ro,seclabel,lowerdir=" + mp + ",upperdir=" + up +
+			",workdir=" + strings.TrimSuffix(up, "/upper") + "/work,userxattr,override_creds=off\n"
+		g.write(up+"/.keep", "")
+		side += mp + " " + up + "\n"
+	}
+	g.write("/proc/self/mountinfo", mi)
+	g.write("/sidemap", side)
+}
+
+// upper is the file of l's target in the upper directory ("", false when there is none).
+func (g *lfGuest) upper(l lfLib) (string, bool) {
+	for mp, up := range lfUpper {
+		if rest, ok := strings.CutPrefix(l.target, mp+"/"); ok {
+			return g.read(up + "/" + rest)
+		}
+	}
+	return "", false
+}
+
+func (g *lfGuest) record(mp string) string {
+	s, _ := g.read(strings.TrimSuffix(lfUpper[mp], "/upper") + "/modavd-libfix.baked")
+	return s
+}
+
+// reboot is a new boot of the fake guest: this boot's mounts and the unbaked list are gone, and each target is the
+// upper directory's file if there is one, else the image's (lower) original.
+func (g *lfGuest) reboot(libs ...lfLib) {
+	g.t.Helper()
+	mi, _ := g.read("/proc/self/mountinfo")
+	var keep []string
+	for _, line := range strings.SplitAfter(mi, "\n") {
+		if !strings.Contains(line, " - ext4 /dev/block/vdc ") {
+			keep = append(keep, line)
+		}
+	}
+	g.write("/proc/self/mountinfo", strings.Join(keep, ""))
+	for _, l := range libs {
+		os.Remove(g.path(l.target + ".under"))
+		if u, ok := g.upper(l); ok {
+			g.write(l.target, u)
+		} else {
+			g.write(l.target, l.orig)
+		}
+	}
+	for _, f := range []string{"/dev/.modavd-libfix-unbaked", "/setprop.log", "/remount.log", "/sidebind.log", "/umount.log"} {
+		os.Remove(g.path(f))
+	}
+}
+
+func (g *lfGuest) bake(libs ...lfLib) (map[string]string, string, string) {
+	args := []string{"bake", lfImage}
+	for _, l := range libs {
+		args = append(args, l.target, l.cache, lfSum(l.orig), lfSum(l.fix))
+	}
+	return g.run(args...)
+}
+
+func (g *lfGuest) mountImage(image string, libs ...lfLib) (map[string]string, string, string) {
+	args := []string{"mount", image}
+	for _, l := range libs {
+		args = append(args, l.args()...)
+	}
+	return g.run(args...)
+}
+
+func (g *lfGuest) count(file string) int {
+	s, _ := g.read(file)
+	return strings.Count(s, "\n")
+}
+
+// bakedBoot: a boot that mounted both fixes, then baked them into the overlays (what afterBoot does on a writable
+// instance).
+func bakedBoot(t *testing.T) *lfGuest {
+	g := newLFGuest(t)
+	g.overlays()
+	g.cache(lfNDK)
+	g.cache(lfVK)
+	if st, last, out := g.mountImage(lfImage, lfVK, lfNDK); st[lfNDK.target] != "MOUNTED "+lfSum(lfNDK.fix) || last != "RESTARTED" {
+		t.Fatalf("mount: %v %s\n%s", st, last, out)
+	}
+	st, last, out := g.bake(lfVK, lfNDK)
+	if st[lfNDK.target] != "BAKED "+lfSum(lfNDK.fix) || st[lfVK.target] != "BAKED "+lfSum(lfVK.fix) || last != "DONE" {
+		t.Fatalf("bake: %v %s\n%s", st, last, out)
+	}
+	return g
+}
+
+// TestLibFixBake: bake writes both fixes into the overlays' upper directories (through a second view of each overlay,
+// one remount, the target's label kept) and records them; the next boot finds the image's files patched and neither
+// mounts nor restarts zygote, and bake has nothing more to do.
+func TestLibFixBake(t *testing.T) {
+	g := bakedBoot(t)
+	for _, l := range []lfLib{lfNDK, lfVK} {
+		if u, ok := g.upper(l); !ok || u != l.fix {
+			t.Errorf("%s in the upper directory: %q %v", l.target, u, ok)
+		}
+		want, _ := g.read(l.target + ".under.label")
+		if want == "" {
+			want, _ = g.read(l.target + ".label")
+		}
+		for mp, up := range lfUpper {
+			if rest, ok := strings.CutPrefix(l.target, mp+"/"); ok {
+				if got, _ := g.read(up + "/" + rest + ".label"); got != want {
+					t.Errorf("%s: upper label %q, want %q", l.target, got, want)
+				}
+			}
+		}
+	}
+	if r := g.record("/system"); r != lfNDK.target+" "+lfSum(lfNDK.fix)+" "+lfSum(lfNDK.orig)+" sys1-ven1\n" {
+		t.Errorf("system record %q", r)
+	}
+	if r := g.record("/vendor"); !strings.HasPrefix(r, lfVK.target+" "+lfSum(lfVK.fix)+" ") {
+		t.Errorf("vendor record %q", r)
+	}
+	if n := g.count("/remount.log"); n != 1 {
+		t.Errorf("remount %d times, want once", n)
+	}
+	if n := g.count("/sidebind.log"); n != 2 {
+		t.Errorf("%d second views, want 2", n)
+	}
+	if _, err := os.Lstat(g.path("/mnt/modavd-libfix")); err == nil {
+		t.Error("the second view was left")
+	}
+	if !g.mountedOver(lfNDK.target) || !g.mountedOver(lfVK.target) {
+		t.Error("bake took this boot's mounts away")
+	}
+
+	g.reboot(lfNDK, lfVK)
+	st, last, out := g.mountImage(lfImage, lfVK, lfNDK)
+	if st[lfNDK.target] != "IMAGE_PATCHED" || st[lfVK.target] != "IMAGE_PATCHED" || last != "UNCHANGED" || g.restarts() != 0 {
+		t.Fatalf("next boot: %v %s\n%s", st, last, out)
+	}
+	if g.mountedOver(lfNDK.target) || g.mountedOver(lfVK.target) {
+		t.Error("mounted over a baked library")
+	}
+	st, last, out = g.bake(lfVK, lfNDK)
+	if st[lfNDK.target] != "BAKED_ALREADY" || st[lfVK.target] != "BAKED_ALREADY" || last != "DONE" || g.count("/remount.log") != 0 {
+		t.Errorf("bake again: %v %s\n%s", st, last, out)
+	}
+}
+
+// TestLibFixBakeNewFix: the record names another fix of the same original (a manager update, ndk_table_patch switched):
+// mount says BAKED_OLD and mounts this boot's fix over it with the zygote restart; bake rewrites the file in the
+// overlay (no unbake, so it may do that in the same boot), and the boot after that has the new one in the image.
+func TestLibFixBakeNewFix(t *testing.T) {
+	g := bakedBoot(t)
+	g.reboot(lfNDK, lfVK)
+	g.cache(lfNDK2)
+	st, last, out := g.mountImage(lfImage, lfVK, lfNDK2)
+	if !strings.Contains(out, lfNDK.target+" BAKED_OLD "+lfSum(lfNDK.fix)) || st[lfNDK.target] != "MOUNTED "+lfSum(lfNDK2.fix) ||
+		st[lfVK.target] != "IMAGE_PATCHED" || last != "RESTARTED" {
+		t.Fatalf("mount: %v %s\n%s", st, last, out)
+	}
+	st, last, out = g.bake(lfVK, lfNDK2)
+	if st[lfNDK.target] != "BAKED "+lfSum(lfNDK2.fix) || st[lfVK.target] != "BAKED_ALREADY" || last != "DONE" {
+		t.Fatalf("bake: %v %s\n%s", st, last, out)
+	}
+	if r := g.record("/system"); r != lfNDK.target+" "+lfSum(lfNDK2.fix)+" "+lfSum(lfNDK.orig)+" sys1-ven1\n" {
+		t.Errorf("record %q", r)
+	}
+	g.reboot(lfNDK, lfVK)
+	st, last, out = g.mountImage(lfImage, lfVK, lfNDK2)
+	if st[lfNDK.target] != "IMAGE_PATCHED" || last != "UNCHANGED" {
+		t.Errorf("next boot: %v %s\n%s", st, last, out)
+	}
+	// and back to the first fix: the same way round
+	st, last, out = g.mountImage(lfImage, lfNDK)
+	if !strings.Contains(out, "BAKED_OLD "+lfSum(lfNDK2.fix)) || st[lfNDK.target] != "MOUNTED "+lfSum(lfNDK.fix) || last != "RESTARTED" {
+		t.Errorf("switched back: %v %s\n%s", st, last, out)
+	}
+}
+
+// TestLibFixBakeOtherImage: a record made for another image (its id) or another original is unbaked by mount, straight
+// in the upper directory (no whiteout: the image's own file is what the next boot sees), and the target is left alone
+// this boot; bake does not write it again before the next boot, which mounts and restarts as without the overlay.
+func TestLibFixBakeOtherImage(t *testing.T) {
+	for _, c := range []struct {
+		name, image string
+		lib         lfLib
+	}{
+		{"image id", "image=sys2-ven2", lfNDK},
+		{"original", lfImage, lfLib{lfNDK.target, lfNDK.cache, lfNDK.upload, "ndk original 2", lfNDK.fix}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g := bakedBoot(t)
+			g.reboot(lfNDK, lfVK)
+			st, last, out := g.mountImage(c.image, c.lib)
+			if !strings.HasPrefix(st[lfNDK.target], "SKIPPED baked "+lfSum(lfNDK.fix)) || last != "UNCHANGED" || g.restarts() != 0 {
+				t.Fatalf("mount: %v %s\n%s", st, last, out)
+			}
+			if _, ok := g.upper(lfNDK); ok {
+				t.Error("the baked file was left in the upper directory")
+			}
+			if r := g.record("/system"); r != "" {
+				t.Errorf("record left: %q", r)
+			}
+			if _, ok := g.upper(lfVK); !ok || g.record("/vendor") == "" {
+				t.Error("the other overlay's file was touched")
+			}
+			st, _, out = g.run("bake", c.image, c.lib.target, c.lib.cache, lfSum(c.lib.orig), lfSum(c.lib.fix))
+			if st[lfNDK.target] != "SKIPPED unbaked this boot" {
+				t.Errorf("bake in the same boot: %v\n%s", st, out)
+			}
+			g.reboot(lfNDK)
+			if got, _ := g.read(lfNDK.target); got != lfNDK.orig {
+				t.Fatalf("next boot sees %q, want the image's own", got)
+			}
+			st, last, out = g.mountImage(lfImage, lfNDK)
+			if st[lfNDK.target] != "MOUNTED "+lfSum(lfNDK.fix) || last != "RESTARTED" {
+				t.Errorf("next boot: %v %s\n%s", st, last, out)
+			}
+		})
+	}
+}
+
+// TestLibFixUnbake: unbake deletes our files from the upper directories and the records; the boot after that has the
+// image's originals and mounts as before. A second unbake, or one of a target never baked, finds nothing.
+func TestLibFixUnbake(t *testing.T) {
+	g := bakedBoot(t)
+	st, last, out := g.run("unbake", lfNDK.target, lfVK.target)
+	if st[lfNDK.target] != "UNBAKED" || st[lfVK.target] != "UNBAKED" || last != "DONE" || g.restarts() != 1 {
+		t.Fatalf("unbake: %v %s\n%s", st, last, out)
+	}
+	for _, l := range []lfLib{lfNDK, lfVK} {
+		if _, ok := g.upper(l); ok {
+			t.Errorf("%s still in the upper directory", l.target)
+		}
+	}
+	if g.record("/system") != "" || g.record("/vendor") != "" {
+		t.Error("records left")
+	}
+	for _, mp := range []string{"/system", "/vendor"} {
+		if _, ok := g.read(strings.TrimSuffix(lfUpper[mp], "/upper") + "/modavd-libfix.baked"); ok {
+			t.Errorf("empty record file left for %s", mp)
+		}
+	}
+	st, _, out = g.run("unbake", lfNDK.target, "/system/lib64/libother.so")
+	if st[lfNDK.target] != "NOT_BAKED" || !strings.Contains(out, "/system/lib64/libother.so NOT_BAKED") {
+		t.Errorf("again: %v\n%s", st, out)
+	}
+	g.reboot(lfNDK, lfVK)
+	st, last, out = g.mountImage(lfImage, lfVK, lfNDK)
+	if st[lfNDK.target] != "MOUNTED "+lfSum(lfNDK.fix) || st[lfVK.target] != "MOUNTED "+lfSum(lfVK.fix) || last != "RESTARTED" {
+		t.Errorf("next boot: %v %s\n%s", st, last, out)
+	}
+}
+
+// TestLibFixBakeLeftAlone: no writable overlay, a file in the upper directory that is not ours, a bad cache, a target
+// without this boot's mount: nothing is written and nothing remounted.
+func TestLibFixBakeLeftAlone(t *testing.T) {
+	g := newLFGuest(t)
+	g.cache(lfNDK)
+	g.cache(lfVK)
+	g.mountImage(lfImage, lfVK, lfNDK)
+	st, last, out := g.bake(lfVK, lfNDK)
+	if st[lfNDK.target] != "NO_OVERLAY" || st[lfVK.target] != "NO_OVERLAY" || last != "DONE" {
+		t.Errorf("no overlay: %v %s\n%s", st, last, out)
+	}
+
+	g = newLFGuest(t)
+	g.overlays()
+	g.cache(lfNDK)
+	g.cache(lfVK)
+	g.write(lfUpper["/system"]+"/lib64/libndk_translation.so", "someone else's")
+	g.mountImage(lfImage, lfVK, lfNDK)
+	g.write(lfVK.cache, "a bad cache")
+	st, last, out = g.bake(lfVK, lfNDK)
+	if st[lfNDK.target] != "SKIPPED upper "+lfSum("someone else's") || st[lfVK.target] != "SKIPPED cache" || last != "DONE" {
+		t.Errorf("not ours, bad cache: %v %s\n%s", st, last, out)
+	}
+	if u, _ := g.upper(lfNDK); u != "someone else's" || g.record("/system") != "" || g.count("/remount.log") != 0 {
+		t.Error("a file that is not ours was touched")
+	}
+
+	g = newLFGuest(t)
+	g.overlays()
+	g.cache(lfNDK)
+	st, _, out = g.bake(lfNDK)
+	if st[lfNDK.target] != "SKIPPED not mounted" || g.count("/remount.log") != 0 {
+		t.Errorf("not mounted: %v\n%s", st, out)
+	}
+}
+
+// TestLibFixBakeFailures: a remount that fails writes nothing (no record either); a write that does not take leaves the
+// record line, so the next boot mounts over whatever is there (BAKED_OLD) and bake writes it again.
+func TestLibFixBakeFailures(t *testing.T) {
+	g := newLFGuest(t)
+	g.overlays()
+	g.cache(lfNDK)
+	g.mountImage(lfImage, lfNDK)
+	g.write("/remount.fail", "")
+	st, last, out := g.bake(lfNDK)
+	if !strings.HasPrefix(st[lfNDK.target], "FAILED remount") || last != "DONE" {
+		t.Fatalf("remount: %v %s\n%s", st, last, out)
+	}
+	if _, ok := g.upper(lfNDK); ok || g.record("/system") != "" {
+		t.Error("written although remount failed")
+	}
+	os.Remove(g.path("/remount.fail"))
+
+	g = newLFGuest(t)
+	g.overlays()
+	g.cache(lfNDK)
+	g.mountImage(lfImage, lfNDK)
+	g.write("/mount.fail", "modavd-libfix")
+	st, _, out = g.bake(lfNDK)
+	if st[lfNDK.target] != "FAILED bind" || g.record("/system") == "" {
+		t.Fatalf("bind: %v\n%s", st, out)
+	}
+	os.Remove(g.path("/mount.fail"))
+	// a write cut short: the record is there, the upper file is not the fix
+	g.write(lfUpper["/system"]+"/lib64/libndk_translation.so", "half a write")
+	g.reboot(lfNDK)
+	st, last, out = g.mountImage(lfImage, lfNDK)
+	if !strings.Contains(out, "BAKED_OLD "+lfSum(lfNDK.fix)) || st[lfNDK.target] != "MOUNTED "+lfSum(lfNDK.fix) || last != "RESTARTED" {
+		t.Fatalf("after a cut write: %v %s\n%s", st, last, out)
+	}
+	if st, _, out = g.bake(lfNDK); st[lfNDK.target] != "BAKED "+lfSum(lfNDK.fix) {
+		t.Errorf("bake after a cut write: %v\n%s", st, out)
+	}
+	// the record without its file (the upper directory emptied by someone): forgotten, the image's file is checked
+	g.write(lfUpper["/system"]+"/lib64/libndk_translation.so", "")
+	os.Remove(g.path(lfUpper["/system"] + "/lib64/libndk_translation.so"))
+	g.reboot(lfNDK)
+	if st, last, out = g.mountImage(lfImage, lfNDK); st[lfNDK.target] != "MOUNTED "+lfSum(lfNDK.fix) || last != "RESTARTED" ||
+		strings.Contains(out, "BAKED_OLD") || g.record("/system") != "" {
+		t.Errorf("record without file: %v %s %q\n%s", st, last, g.record("/system"), out)
+	}
+}
+
+// TestLibFixBakeRecordOff: the record has to match, not only the file: bake rewrites a file whose record names another
+// image id (BAKED, the record fixed), and mount does not take a file that happens to hold this fix while the record
+// names another one as patched (BAKED_OLD: mounted over, then baked again).
+func TestLibFixBakeRecordOff(t *testing.T) {
+	g := bakedBoot(t)
+	rec := strings.TrimSuffix(lfUpper["/system"], "/upper") + "/modavd-libfix.baked"
+	r := g.record("/system")
+	g.write(rec, strings.Replace(r, " sys1-ven1", " sys0-ven0", 1))
+	st, _, out := g.bake(lfNDK)
+	if st[lfNDK.target] != "BAKED "+lfSum(lfNDK.fix) || g.record("/system") != r {
+		t.Fatalf("bake with another image id recorded: %v %q\n%s", st, g.record("/system"), out)
+	}
+
+	g.reboot(lfNDK, lfVK)
+	g.write(rec, strings.Replace(r, lfSum(lfNDK.fix), lfSum("another fix"), 1))
+	st, last, out := g.mountImage(lfImage, lfNDK)
+	if !strings.Contains(out, "BAKED_OLD "+lfSum("another fix")) || st[lfNDK.target] != "MOUNTED "+lfSum(lfNDK.fix) || last != "RESTARTED" {
+		t.Fatalf("record naming another fix: %v %s\n%s", st, last, out)
+	}
+	if st, _, out = g.bake(lfNDK); st[lfNDK.target] != "BAKED "+lfSum(lfNDK.fix) || g.record("/system") != r {
+		t.Errorf("bake after: %v %q\n%s", st, g.record("/system"), out)
+	}
+}
