@@ -416,6 +416,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			m.writeSetupMarker(i, *marker)
 		}
 	}
+	// the data prefetch of the launch (dataprefetch.go) ends with this start, whichever way it ends
+	endDataPrefetch := func() {}
+	defer func() { endDataPrefetch() }()
 	// A second round only when the qemu the first one adopted exited before Android was up (errAdoptedGone).
 	for round := 1; ; round++ {
 		res, launchedAt, marker, mode = &StartResult{}, time.Time{}, nil, setupAdopted
@@ -529,6 +532,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				return nil, err
 			}
 			m.startDiagnosticArchive(i)
+			// the data disk's start into the host's file cache while qemu starts (dataprefetch.go): not waited for
+			endDataPrefetch()
+			endDataPrefetch = m.startDataPrefetch(ctx, inst, settings)
 			p, err := m.startEmulator(i, plan)
 			if err != nil {
 				bootLock.Unlock()
