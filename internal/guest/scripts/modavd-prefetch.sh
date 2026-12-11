@@ -161,6 +161,9 @@ boot_replay() {
         rm -f "$DIR/$pkg.pf"
         say "$pkg: $changed of $n files changed since the recording (the game updated): manifest removed, recorded again at the next run"
         echo "stale $pkg ($changed of $n files changed)" > "$DIR/.b.state"
+    elif [ $rc -eq 4 ] && [ -n "$sum" ]; then
+        # the tool read part of the plan: deadline, signal, a read error or a file shorter than its ranges
+        echo "partial $pkg: $(echo "$sum" | sed 's/^replay: [^:]*: //')" > "$DIR/.b.state"
     elif [ $rc -ne 0 ] || [ -z "$sum" ]; then
         echo "failed $pkg (exit $rc)" > "$DIR/.b.state"
     else

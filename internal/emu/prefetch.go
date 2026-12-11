@@ -156,6 +156,9 @@ func prefetchBootState(state string) string {
 	case strings.HasPrefix(state, "replayed "):
 		pkg, rest, _ := strings.Cut(strings.TrimPrefix(state, "replayed "), ":")
 		return "本次开机已回放 " + pkg + "（" + strings.TrimSpace(rest) + "）"
+	case strings.HasPrefix(state, "partial "):
+		pkg, rest, _ := strings.Cut(strings.TrimPrefix(state, "partial "), ":")
+		return "本次开机只回放了 " + pkg + " 的一部分（" + strings.TrimSpace(rest) + "）"
 	case strings.HasPrefix(state, "stale "):
 		return "本次开机的清单已过期（游戏更新过），删掉了，下次玩的时候重录: " + strings.TrimPrefix(state, "stale ")
 	case strings.HasPrefix(state, "failed "):

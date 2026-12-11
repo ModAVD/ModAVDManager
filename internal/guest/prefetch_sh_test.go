@@ -15,7 +15,7 @@ import (
 // standing for /, with a fake /proc (uptime, meminfo, boot_id, <pid>/cmdline and stat), /dev/cpuset/top-app and
 // /data/app. The tool at /data/local/tmp/modavd-prefetch is a script that logs its arguments to <root>/bin.log:
 // record writes a manifest of <root>/rec.mb MB (default 100); replay prints the tool's summary line with the counts
-// of <root>/replay.counts ("<files> <gone>", default "30 0"). Stubs on PATH: pgrep -f looks up <root>/procs (lines
+// of <root>/replay.counts ("<files> <gone>", default "30 0") and exits with <root>/replay.rc (default 0). Stubs on PATH: pgrep -f looks up <root>/procs (lines
 // "<pid> <command line>"), nohup logs what it would start to <root>/nohup.log, nice runs the rest, getconf says 100,
 // sleep returns at once.
 type pfGuest struct {
@@ -85,6 +85,7 @@ replay)
     n=${1:-30}; gone=${2:-0}
     echo "replay: MemFree 400 -> 300 MB, Cached 100 -> 200 MB (kernel numbers, before / after)"
     echo "replay: pkg : $((n - gone)) of $n files, 40 ranges, 12.0 MB requested in 0.50 s (24 MB/s), skipped: gone $gone size 0 mtime 0, io errors 0, planned 12.0 MB"
+    rc=$(cat "$R/replay.rc" 2>/dev/null); exit ${rc:-0}
     ;;
 show) echo "show $2" ;;
 esac
@@ -236,6 +237,20 @@ func TestPrefetchBootReplay(t *testing.T) {
 	if got := g.read(pfDir + "/.b.state"); got != "stale "+pfPkg+" (16 of 30 files changed)" || !strings.Contains(out, "manifest removed") {
 		t.Fatalf("stale: state %q, out %q", got, out)
 	}
+	// the tool read only part of the plan (exit 4): partial, not replayed; nothing read (exit 5): failed
+	g.manifest(pfPkg, 300, 1000)
+	g.write("/replay.counts", "30 0\n")
+	g.write("/replay.rc", "4\n")
+	g.run("boot-replay", pfPkg)
+	if got := g.read(pfDir + "/.b.state"); !strings.HasPrefix(got, "partial "+pfPkg+": 30 of 30 files,") {
+		t.Fatalf("partial: state %q", got)
+	}
+	g.write("/replay.rc", "5\n")
+	g.run("boot-replay", pfPkg)
+	if got := g.read(pfDir + "/.b.state"); got != "failed "+pfPkg+" (exit 5)" {
+		t.Fatalf("nothing read: state %q", got)
+	}
+	os.Remove(g.path("/replay.rc"))
 	// half of them is not stale yet
 	g.manifest(pfPkg, 300, 1000)
 	g.write("/replay.counts", "30 15\n")

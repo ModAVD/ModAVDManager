@@ -27,6 +27,8 @@ func TestLaunchPrefetchReport(t *testing.T) {
 		"not started": "本次开机还没回放",
 		"replayed com.x: 12 of 30 files, 40 ranges, 12.0 MB requested in 0.50 s (24 MB/s), skipped: gone 0 size 0 mtime 1": "本次开机已回放 com.x" +
 			"（12 of 30 files, 40 ranges, 12.0 MB requested in 0.50 s (24 MB/s), skipped: gone 0 size 0 mtime 1）",
+		"partial com.x: 9 of 30 files, 20 ranges, 8.0 MB read in 120.00 s (0 MB/s), skipped: gone 0 size 0 mtime 0, io errors 0, short reads 0, partial files 1, planned 40.0 MB, STOPPED (deadline or signal), PARTIAL": "本次开机只回放了 com.x 的一部分" +
+			"（9 of 30 files, 20 ranges, 8.0 MB read in 120.00 s (0 MB/s), skipped: gone 0 size 0 mtime 0, io errors 0, short reads 0, partial files 1, planned 40.0 MB, STOPPED (deadline or signal), PARTIAL）",
 		"stale com.x (20 of 30 files changed)": "本次开机的清单已过期（游戏更新过），删掉了，下次玩的时候重录: com.x (20 of 30 files changed)",
 		"failed com.x (exit 3)":                "本次开机回放失败: com.x (exit 3)",
 		"something new":                        "something new",
