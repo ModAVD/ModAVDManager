@@ -6,12 +6,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"modavd/internal/host"
+	"modavd/internal/root"
 )
 
 // adbLogCommands is the fake adb log as one string per command (its args joined).
@@ -58,6 +63,13 @@ func TestStartLanesKeepOrderAndWaitSDCardAlongside(t *testing.T) {
 		"dirty_expire_centisecs", "page_reporting_order"} {
 		if k := firstIndex(cmds, sub); k < 0 || k > clock {
 			t.Errorf("%q at %d, clock source at %d", sub, k, clock)
+		}
+	}
+	// the download disk before the resource watch and the display mode preset
+	dl := firstIndex(cmds, "modavd-dldisk.sh daemon")
+	for _, sub := range []string{"modavd-reswatch.sh daemon", "modavd-vkmode.sh daemon"} {
+		if k := firstIndex(cmds, sub); dl < 0 || k < dl {
+			t.Errorf("%q at %d, download disk at %d", sub, k, dl)
 		}
 	}
 	// merged shells
@@ -196,4 +208,79 @@ func minusAll(a, b []string) []string {
 		}
 	}
 	return left
+}
+
+// The boot wait asks again as soon as the emulator writes bootcompleted.ini, not a poll later; only once: should
+// getprop still say no, the polls go on at their pace.
+func TestWaitBootWakesOnBootReport(t *testing.T) {
+	withVar(t, &bootPollInterval, 5*time.Second)
+	withVar(t, &bootReportPoll, 20*time.Millisecond)
+	m, _ := opsTestManager(t)
+	q, _ := startSleeper(t)
+	bootAdbFakes(t, q, false)
+	var reportedAt atomic.Int64 // unix ms the emulator "wrote" the file; 0 before
+	emulatorReportedBoot = func(*root.Root, int, host.Process) bool { return reportedAt.Load() != 0 }
+	var probes atomic.Int32
+	saved := waitBootProbe
+	t.Cleanup(func() { waitBootProbe = saved })
+	waitBootProbe = func(_ *Manager, _ context.Context, _ int, _ time.Duration, _ bool) (bool, bool) {
+		probes.Add(1)
+		return reportedAt.Load() != 0, true
+	}
+	time.AfterFunc(700*time.Millisecond, func() { reportedAt.Store(time.Now().UnixMilli()) })
+	if _, err := m.waitBoot(context.Background(), 3, time.Minute, &q, nil, "", &progressor{}, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(time.UnixMilli(reportedAt.Load())); d > time.Second {
+		t.Errorf("returned %v after the report", d)
+	}
+	if n := probes.Load(); n != 2 {
+		t.Errorf("%d probes", n)
+	}
+}
+
+// Once woken by the report, a getprop that still says no waits a whole poll: the file is not looked at again.
+func TestWaitBootWakesOnBootReportOnce(t *testing.T) {
+	withVar(t, &bootPollInterval, 600*time.Millisecond)
+	withVar(t, &bootReportPoll, 20*time.Millisecond)
+	m, _ := opsTestManager(t)
+	q, _ := startSleeper(t)
+	bootAdbFakes(t, q, true)
+	var probes atomic.Int32
+	saved := waitBootProbe
+	t.Cleanup(func() { waitBootProbe = saved })
+	waitBootProbe = func(_ *Manager, _ context.Context, _ int, _ time.Duration, _ bool) (bool, bool) {
+		return probes.Add(1) >= 4, true
+	}
+	t0 := time.Now()
+	if _, err := m.waitBoot(context.Background(), 3, time.Minute, &q, nil, "", &progressor{}, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	// probe 1, woken after ~20 ms, probe 2, two whole polls (probes 3, 4): about 1.2 s
+	if d := time.Since(t0); d < time.Second || d > 3*time.Second {
+		t.Errorf("waited %v", d)
+	}
+}
+
+// A cancel seen by a lane ends it at its next step, and the others with it; nothing after the lanes runs.
+func TestAfterBootLanesStopOnCancel(t *testing.T) {
+	s := newStartRun(t)
+	setCap(t, time.Hour)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.m.ADB.Exec = func(c context.Context, args []string, stdout, stderr io.Writer) int {
+		if strings.Contains(strings.Join(args, " "), "modavd-dldisk.sh daemon") {
+			cancel()
+		}
+		return fakeAdbInProcess(c, args, stdout, stderr)
+	}
+	if _, err := s.start(ctx, nil); err == nil {
+		t.Fatal("no error")
+	}
+	cmds := adbLogCommands(t)
+	for _, sub := range []string{"modavd-reswatch.sh", "modavd-vkmode.sh daemon", "current_clocksource"} {
+		if k := firstIndex(cmds, sub); k >= 0 {
+			t.Errorf("%q sent after the cancel (%d)", sub, k)
+		}
+	}
 }

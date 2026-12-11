@@ -746,7 +746,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// setup leaves it to here.
 	sdcardReady := ab.SDCardReady
 	if !ab.SDCardChecked {
-		prog.ready.sdcard()
+		prog.readySDCard()
 		sdcardReady = m.waitSDCard(ctx, i)
 	}
 	if stopped := setupStopped(); stopped != nil {

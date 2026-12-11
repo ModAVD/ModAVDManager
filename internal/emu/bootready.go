@@ -377,6 +377,15 @@ func (p *progressor) needReady() {
 	}
 }
 
+// readySDCard tells the record the setup waits for /sdcard (readyTracker.sdcard).
+func (p *progressor) readySDCard() {
+	if p != nil {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.ready.sdcard()
+	}
+}
+
 // readyStep tells the record the step the setup is at.
 func (p *progressor) readyStep(step string) {
 	if p != nil {

@@ -370,14 +370,23 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			}
 		}()
 	}
-	// /sdcard (see waitSDCard), alongside: the framework restarts that take it away (0a, 0b) are behind
-	wg.Add(1)
+	// /sdcard (see waitSDCard), alongside: the framework restarts that take it away (0a, 0b) are behind. Once the
+	// lanes are done and it is still not there, the setup's record says that is what it waits for.
+	sdcard := make(chan struct{})
 	go func() {
-		defer wg.Done()
-		r.SDCardChecked = true
+		defer close(sdcard)
 		r.SDCardReady = m.waitSDCardUntil(ctx, i, halt)
 	}()
+	r.SDCardChecked = true
 	wg.Wait()
+	select {
+	case <-sdcard:
+	default:
+		if !halt() {
+			prog.readySDCard()
+		}
+		<-sdcard
+	}
 	if m.bootStopped(i, p) {
 		return r, errBootStopped
 	}
