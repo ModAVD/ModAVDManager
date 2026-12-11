@@ -3,13 +3,13 @@
 // instance copies it and deleting one deletes it. mas-avd.json keeps what the manager itself maintains and what the
 // manager's pages and `modavd set` change; nothing moves from there to here.
 //
-// Each start reads it once (Load): a switch's environment variable when set (non-empty) and understood (1 / 0, also on /
-// off, true / false, yes / no) wins, then the file, then the default. A file that is broken in any way never stops a start: a syntax error makes the whole file count as absent,
-// an unknown switch or value only that line, and each is one warning naming the line. An environment variable whose value is
-// not understood is not used (one warning naming the variable). A warning never repeats what the
-// person wrote (the line, a name, a value): it can end up in the manager's log and the problem report, and a hand-edited
-// file may hold anything. It names the line, our own switch or table name where it is a known one, the kind of error and
-// the fix.
+// Each start reads it once (Load): a switch's environment variable when set (non-empty) and understood (1 / 0, also
+// on / off, true / false, yes / no) wins, then the file, then the default. A file that is broken in any way never
+// stops a start: a syntax error makes the whole file count as absent, an unknown switch or value only that line, and
+// each is one warning naming the line. An environment variable whose value is not understood is not used (one warning
+// naming the variable). A warning never repeats what the person wrote (the line, a name, a value): it can end up in
+// the manager's log and the problem report, and a hand-edited file may hold anything. It names the line, our own
+// switch or table name where it is a known one, the kind of error and the fix.
 //
 // A switch is one entry of options: the template, the parser and the summary of what is not default all come from
 // there, so the next one (a list of packages for ModAVD/ModAVD#488, the chain properties of #489) is an entry plus a
@@ -209,8 +209,9 @@ func Defaults() Settings {
 }
 
 // Load reads dir's modavd.toml and the environment through getenv (os.Getenv outside tests): a switch's variable when
-// set wins, then the file, then the default. warnings say what of the file was not used and why, one line each; a
-// missing file is no warning, one that cannot be read counts as absent with a warning; so is an environment variable\n// whose value is not understood (it is not used).
+// set and understood wins, then the file, then the default. warnings say what was not used and why, one line each: a
+// missing file is no warning, one that cannot be read counts as absent with a warning, and a variable whose value is
+// not understood is not used, with a warning.
 func Load(dir string, getenv func(string) string) (Settings, []string) {
 	var file map[string]fileValue
 	var warnings []string
