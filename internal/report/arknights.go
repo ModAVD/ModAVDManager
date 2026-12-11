@@ -165,6 +165,15 @@ func (p *arkProc) merge(nw *arkProc) *arkProc {
 	case p.forceStop != "":
 		m.forceStop, m.forcedBy, m.stopStep = p.forceStop, p.forcedBy, p.stopStep
 	}
+	if m.forceStop != "" {
+		// the copy with the request may have seen none of the steps before it: the merged steps say, by time (the
+		// same day's clock reads as text; what came after the line is not counted)
+		for i, st := range m.steps() {
+			if st.time != "" && st.time <= m.forceStop {
+				m.stopStep = max(m.stopStep, i+1)
+			}
+		}
+	}
 	if p.last > m.last {
 		m.last = p.last
 	}

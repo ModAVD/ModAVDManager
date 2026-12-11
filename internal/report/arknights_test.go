@@ -741,3 +741,36 @@ func TestArknightsStopRequestSnapshot(t *testing.T) {
 		t.Errorf("a step after the request counted as before it:\n%s", got)
 	}
 }
+
+// The copy that has the stop request has none of the steps before it (they are in the other copy): the request is
+// still said to have found them, but not the step that came after the line.
+func TestArknightsStopRequestStepsInOtherCopy(t *testing.T) {
+	dir := testutil.TempDir(t)
+	var a, b fakeLogcat
+	a.procStart("12:20:00.000", 7201, arkBiliPkg, arkBiliPkg)
+	a.splash("12:20:01.000", 7201)
+	a.loadAssets("12:20:03.000", 7201)
+	a.updateResult("12:20:05.000", 7201)
+	a.u8Login("12:20:10.000", 7201)
+	b.procStart("12:20:00.000", 7201, arkBiliPkg, arkBiliPkg)
+	b.forceStop("12:20:30.000", arkBiliPkg, 6000)
+	b.gameLogin("12:20:30.020", 7201)
+	c := &collector{ctx: context.Background(), stage: dir}
+	c.stagedLogcats = []stagedLogcat{
+		writeArk(t, dir, "logcat-mas_a-20261129-122100.txt", b.text()),
+		writeArk(t, dir, "logcat-mas_a-20261129-121900.txt", a.text()),
+	}
+	if err := c.arknightsLaunches(); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(c.lines, "\n")
+	t.Logf("section:\n%s", got)
+	for _, w := range []string{
+		"\n  mas_a 11-29 12:20:00.000 pid 7201（bilibili 服）：正常；进度：游戏登录 12:20:30.020；强停请求 12:20:30.000（pid 6000 发起，此时已到SDK 登录）；登录 12:20:10.000；游戏登录 12:20:30.020\n",
+		"\n  mas_a 被请求强停 1 个，其中请求时已到游戏登录的 0 个",
+	} {
+		if !strings.Contains(got, w) {
+			t.Errorf("no %q in:\n%s", w, got)
+		}
+	}
+}
