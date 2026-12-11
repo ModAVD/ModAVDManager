@@ -416,6 +416,7 @@
   "实例 %d 开机守护记不下自己是谁（%v）：开机遮罩会因此不禁用模拟器窗口": null,
   "实例 %d 开机画面没起来（开机照常进行，只是没有遮罩）: %v": "Instance %d: the boot screen did not start (the boot goes on without the cover): %v",
   "实例 %d 开机过程中挂客体库补丁（Vulkan 驱动、ARM 转译层、图形库）": "Instance %d: mounting the guest library patch during boot (Vulkan driver, ARM translation layer, graphics library)",
+  "实例 %d ARM 转译层二级翻译表补丁: 已按 %s 关闭，这次开机挂不含它的转译层补丁": "Instance %d ARM translation layer table patch: turned off by %s, the translation layer patch without it is attached this boot",
   "实例 %d 客体图形库看门狗补丁: 已按 %s 关闭，这次开机不挂": "Instance %d graphics library watchdog patch: turned off by %s, not attached this boot",
   "实例 %d 开机遮罩出错: %v": null,
   "实例 %d 开机遮罩把 %d 个模拟器窗口恢复成能操作（%s）": null,

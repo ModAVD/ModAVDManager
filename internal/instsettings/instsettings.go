@@ -50,6 +50,7 @@ const (
 	KeyNDKFastSigsegv    = "guest.ndk_fast_sigsegv"
 	KeyNDKDirectChain    = "guest.ndk_direct_chain"
 	KeyGfxWatchdogPatch  = "guest.gfx_watchdog_patch"
+	KeyNDKTablePatch     = "guest.ndk_table_patch"
 )
 
 // NDKFastSigsegvEnv is the variable of ndk_fast_sigsegv: package names separated by commas, or 0 for none (it then
@@ -102,6 +103,8 @@ type Settings struct {
 	NDKDirectChain []string
 	// GfxWatchdogPatch mounts the guest graphics library without gfxstream's watchdog thread
 	GfxWatchdogPatch bool
+	// NDKTablePatch mounts the ARM translation layer variant with the smaller second-level translation table
+	NDKTablePatch bool
 
 	origins map[string]origin // by key; a key that is not there has its default
 }
@@ -218,6 +221,15 @@ var options = []option{
 			"writes logs); games use 1–5 % of a core less (x86_64 instances only). Default true. Set false to get its " +
 			"\"graphics call waited over 5 s for the host\" lines in the guest log back, or if the patch may cause a problem.",
 		field: func(s *Settings) any { return &s.GfxWatchdogPatch },
+	},
+	{
+		key: KeyNDKTablePatch, env: "MODAVD_NDK_TABLE_PATCH", def: "true",
+		zh: "ARM 转译层的二级翻译表改成按 4 字节对齐的地址索引，表缩到四分之一，每个跑 ARM 代码的游戏进程少占约 90–230 MB 内存" +
+			"（只对 x86_64 实例）。默认 true。游戏崩溃、卡住、算错，或者怀疑和它有关时改成 false。",
+		en: "The ARM translation layer's second-level translation table is indexed by 4-byte aligned addresses and " +
+			"shrinks to a quarter, about 90–230 MB less memory per game process running ARM code (x86_64 instances " +
+			"only). Default true. Set false if games crash, hang or misbehave, or if it may be the cause of a problem.",
+		field: func(s *Settings) any { return &s.NDKTablePatch },
 	},
 }
 

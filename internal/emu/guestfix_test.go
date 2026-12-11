@@ -619,6 +619,22 @@ func TestGuestLibFixes(t *testing.T) {
 		ps[1].GuestPath != ndkfix.GuestPath {
 		t.Errorf("x86_64, watchdog patch off: %v %v", ps, err)
 	}
+	// at the defaults (guest.ndk_table_patch = true) the translation layer's profile is the table variant
+	if ps[1].FixSHA256 != ndkfix.TableFixSHA256 || ps[1].CacheName != ndkfix.TableCacheName {
+		t.Errorf("x86_64 at the defaults: translation layer %+v", ps[1])
+	}
+	// guest.ndk_table_patch = false: the HINT-only profile, same place in the list
+	hint := def
+	hint.NDKTablePatch = false
+	if ps, err := m.guestLibFixes(x86, hint); err != nil || len(ps) != 3 || ps[1].GuestPath != ndkfix.GuestPath ||
+		ps[1].FixSHA256 != ndkfix.FixSHA256 || ps[1].CacheName != ndkfix.CacheName {
+		t.Errorf("x86_64, table patch off: %v %v", ps, err)
+	}
+	table := def
+	// ARM64 has no translation layer, with the switch or without
+	if ps, err := m.guestLibFixes(&avd.Instance{Index: 2, Config: mustIni("abi.type=arm64-v8a\n")}, table); ps != nil || err == nil {
+		t.Errorf("arm64 with the table patch: %v %v", ps, err)
+	}
 	if ps, err := m.guestLibFixes(&avd.Instance{Index: 2, Config: mustIni("abi.type=arm64-v8a\nhw.cpu.arch=arm64\n")}, def); ps != nil || err == nil || !strings.Contains(err.Error(), "没有 ARM 转译层") {
 		t.Errorf("arm64: %v %v", ps, err)
 	}
@@ -645,6 +661,21 @@ func TestLogGuestPatchSwitches(t *testing.T) {
 	m.logGuestPatchSwitches(3, s)
 	if want := "实例 3 客体图形库看门狗补丁: 已按 modavd.toml 第 2 行 gfx_watchdog_patch = false 关闭，这次开机不挂"; len(c.lines) != 1 || c.lines[0] != want {
 		t.Errorf("off: %q, want %q", c.lines, want)
+	}
+	c.lines = nil
+	writeSettingsFile(t, dir, "[guest]\nndk_table_patch = false\n")
+	s, _ = instsettings.Load(dir, func(string) string { return "" })
+	m.logGuestPatchSwitches(3, s)
+	if want := "实例 3 ARM 转译层二级翻译表补丁: 已按 modavd.toml 第 2 行 ndk_table_patch = false 关闭，这次开机挂不含它的转译层补丁"; len(c.lines) != 1 || c.lines[0] != want {
+		t.Errorf("table off: %q, want %q", c.lines, want)
+	}
+	// written as at the default: nothing said
+	c.lines = nil
+	writeSettingsFile(t, dir, "[guest]\nndk_table_patch = true\n")
+	s, _ = instsettings.Load(dir, func(string) string { return "" })
+	m.logGuestPatchSwitches(3, s)
+	if len(c.lines) != 0 {
+		t.Errorf("table on in the file: %q", c.lines)
 	}
 }
 

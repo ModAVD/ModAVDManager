@@ -53,6 +53,17 @@ func NDK() Profile {
 		CacheName: ndkfix.CacheName, OrigSHA256: ndkfix.OrigSHA256, FixSHA256: ndkfix.FixSHA256, Patch: ndkfix.Patch}
 }
 
+// NDKTable is NDK with the translation table patch on top (internal/ndkfix table.go; modavd.toml
+// guest.ndk_table_patch, on by default). The same image library, mounted at the same path in place of NDK (one file
+// can only be mounted once), with its own cache name and hash: the switch picks the one or the other file, neither
+// overwrites the other, and NDK's stays byte for byte what it was.
+func NDKTable() Profile {
+	return Profile{Name: "ARM 转译层补丁（含二级翻译表）", Lib: "ARM 转译层库",
+		GuestPath: ndkfix.GuestPath, CachePath: guestCacheDir + ndkfix.TableCacheName, UploadPath: ndkfix.UploadPath,
+		CacheName: ndkfix.TableCacheName, OrigSHA256: ndkfix.OrigSHA256, FixSHA256: ndkfix.TableFixSHA256,
+		Patch: ndkfix.PatchTable}
+}
+
 // HealthMonitor turns off the guest graphics library's watchdog thread (gfxstream HealthMonitor, internal/hmfix).
 func HealthMonitor() Profile {
 	return Profile{Name: "客体图形库看门狗补丁", Lib: "客体图形库",
@@ -64,6 +75,7 @@ func HealthMonitor() Profile {
 // instsettings); the zero value is not the defaults.
 type Options struct {
 	GfxWatchdog bool // HealthMonitor: guest.gfx_watchdog_patch, on by default
+	NDKTable    bool // NDKTable in place of NDK: guest.ndk_table_patch, on by default
 }
 
 // ForABI selects the patches for the instance's guest ABI, independently of the manager's host architecture. Only
@@ -73,7 +85,11 @@ type Options struct {
 func ForABI(abi string, o Options) []Profile {
 	switch abi {
 	case "x86_64":
-		ps := []Profile{Vulkan(), NDK()}
+		ndk := NDK()
+		if o.NDKTable {
+			ndk = NDKTable()
+		}
+		ps := []Profile{Vulkan(), ndk}
 		if o.GfxWatchdog {
 			ps = append(ps, HealthMonitor())
 		}
