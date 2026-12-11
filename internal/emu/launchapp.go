@@ -374,10 +374,11 @@ type LaunchResult struct {
 
 // LaunchApp opens t on a running instance (`modavd launch <i> <package>[/<activity>]`) and never boots anything: the
 // start --launch app step without the start. The name is checked first, before the instance is looked at.
-// errs.Unsupported when the instance does not run; errs.Busy while a start (boot, after-boot setup) or a stop of it is
-// under way, which would end the app or restart zygote under it. Like Shell, it then holds no lock: it reads the
-// locks once and goes on, and a stop that begins afterwards ends the app with the instance, as it would for a shell
-// command. A failure to open the app is the result's (App.Code), not an error: the instance is up either way.
+// errs.Unsupported when the instance does not run; errs.Busy while a start of it is not through (its boot, the
+// after-boot setup, the execution bridge's install with its restarts, a creation's setup) or a stop is under way: the
+// app would be ended by what comes next. Like Shell, it holds no lock itself: it reads the locks once and goes on, and
+// a stop that begins afterwards ends the app with the instance, as it would for a shell command.
+// A failure to open the app is the result's (App.Code), not an error: the instance is up either way.
 func (m *Manager) LaunchApp(ctx context.Context, i int, t AppTarget) (*LaunchResult, error) {
 	if err := t.Validate(); err != nil {
 		return nil, err
@@ -386,6 +387,12 @@ func (m *Manager) LaunchApp(ctx context.Context, i int, t AppTarget) (*LaunchRes
 		return nil, err
 	}
 	// Before the process check: while a start is booting the instance, qemu may not run yet, and "busy" is the truth.
+	// A start is more than its one boot: the first start of an instance goes on after that boot (and after the start
+	// lock is let go) with the execution bridge's install, which shuts the instance down and boots it again once or
+	// twice, all of it under bridgeTaskLock (bridgeboot.go); `modavd bridge`, Play Store and GLES 3.2 changes restart it
+	// under the bridge lock, and a new instance boots for its setup under create's. Between two of those boots qemu runs
+	// and no start lock is held, but the app would not survive the next restart: the same locks and creation state
+	// that status reads for busy are what is read here.
 	switch {
 	case m.stopping(i):
 		return nil, errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 正在关机，不能打开应用", i),
@@ -393,11 +400,21 @@ func (m *Manager) LaunchApp(ctx context.Context, i int, t AppTarget) (*LaunchRes
 	case m.lockHeld(i, "start"):
 		return nil, errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 正在开机或做开机后设置，不能打开应用", i),
 			map[string]string{errs.Reason: "locked", errs.Lock: "start"})
+	case m.lockHeld(i, bridgeTaskLock):
+		return nil, errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 的开机流程还没走完（在装执行桥，中间会关机再开机），不能打开应用", i).
+			WithAdvice("等 modavd status 里的 busy 没有了再试"), map[string]string{errs.Reason: "locked", errs.Lock: bridgeTaskLock})
+	case m.lockHeld(i, "bridge"):
+		return nil, errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 正在装卸执行桥、Google Play 商店或改 GLES 3.2 开关，不能打开应用", i).
+			WithAdvice("等 modavd status 里的 busy 没有了再试"), map[string]string{errs.Reason: "locked", errs.Lock: "bridge"})
 	}
 	if _, running, err := m.qemuOf(i); err != nil {
 		return nil, err
 	} else if !running {
 		return nil, errs.Newf(errs.Unsupported, "ModAVD 实例 %d 没有在运行", i)
+	}
+	// a new instance that boots for its setup (busy), or whose setup failed (not_ready), is no place for an app yet
+	if err := m.notCreated(i, "不能打开应用"); err != nil {
+		return nil, err
 	}
 	app := m.openApp(ctx, i, t)
 	return &LaunchResult{Instance: i, App: app}, nil

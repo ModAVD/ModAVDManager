@@ -1148,5 +1148,9 @@
   "用 modavd stop %d 关机，再运行 modavd bridge %d recover-installer 备份旧覆盖层并从原版系统恢复": "Use modavd stop %d to shut down, then run modavd bridge %d recover-installer to back up the old overlays and recover the stock installer.",
   "覆盖层备份目标不可用 %s": "The overlay backup destination is unavailable: %s",
   "ModAVD 实例 %d 正在关机，不能打开应用": "ModAVD instance %d is shutting down; cannot open an app",
-  "ModAVD 实例 %d 正在开机或做开机后设置，不能打开应用": "ModAVD instance %d is booting or doing its post-boot setup; cannot open an app"
+  "ModAVD 实例 %d 正在开机或做开机后设置，不能打开应用": "ModAVD instance %d is booting or doing its post-boot setup; cannot open an app",
+  "ModAVD 实例 %d 的开机流程还没走完（在装执行桥，中间会关机再开机），不能打开应用": "The start of ModAVD instance %d is not through yet (the execution bridge is being installed, with shutdowns and boots in between); cannot open an app",
+  "ModAVD 实例 %d 正在装卸执行桥、Google Play 商店或改 GLES 3.2 开关，不能打开应用": "ModAVD instance %d is installing or removing the execution bridge or the Google Play Store, or changing the GLES 3.2 switch; cannot open an app",
+  "不能打开应用": "cannot open an app",
+  "等 modavd status 里的 busy 没有了再试": "Try again when busy in modavd status is gone"
 }

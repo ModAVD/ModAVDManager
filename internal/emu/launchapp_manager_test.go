@@ -124,8 +124,8 @@ func TestLaunchAppFailureIsTheResults(t *testing.T) {
 	}
 }
 
-// While a start (boot, after-boot setup) or a stop holds the instance, launch is busy and touches nothing: a start
-// still booting has no qemu to find yet, so that is busy too and not "not running".
+// While a start (boot, after-boot setup, the bridge's install and restarts) or a stop holds the instance, launch is busy
+// and touches nothing: a start still booting has no qemu to find yet, so that is busy too and not "not running".
 func TestLaunchAppBusyWhileStartOrStop(t *testing.T) {
 	for _, c := range []struct {
 		lock    string
@@ -136,6 +136,11 @@ func TestLaunchAppBusyWhileStartOrStop(t *testing.T) {
 		{"start", true, "正在开机"},
 		{"start", false, "正在开机"},
 		{"stop", false, "正在关机"},
+		// The execution bridge's install after the first boot: qemu runs, no start lock and no stop lock is held (the
+		// start let go of its own), but the task is not through and restarts the instance once or twice more.
+		{"bridge-task", true, "开机流程还没走完"},
+		{"bridge-task", false, "开机流程还没走完"}, // the gap between two restarts has no qemu
+		{"bridge", true, "正在装卸执行桥"},
 	} {
 		f := &fakeApp{t: t, pmPath: adb.Result{Out: installed}}
 		m, i, _, guests, boots := launchTestManager(t, c.running, f)
@@ -157,6 +162,39 @@ func TestLaunchAppBusyWhileStartOrStop(t *testing.T) {
 			if res, err := m.LaunchApp(context.Background(), i, AppTarget{Package: "com.example.app"}); err != nil || res == nil {
 				t.Errorf("%s after unlock: %+v, %v", c.lock, res, err)
 			}
+		}
+	}
+}
+
+// A new instance whose setup is still running (creation state "creating" with its lock held) boots on its own account:
+// launch is busy then, a setup that failed is not ready (not_ready), and neither reaches the guest.
+func TestLaunchAppWaitsForCreation(t *testing.T) {
+	for _, c := range []struct {
+		state string
+		lock  bool
+		code  string
+	}{
+		{creationCreating, true, errs.Busy},
+		{creationFailed, false, errs.NotReady},
+	} {
+		f := &fakeApp{t: t, pmPath: adb.Result{Out: installed}}
+		m, i, _, guests, boots := launchTestManager(t, true, f)
+		if err := m.setCreation(i, c.state, "x", ""); err != nil {
+			t.Fatal(err)
+		}
+		if c.lock {
+			l, ok, err := win.TryLock(m.lockPath(i, "create"))
+			if err != nil || !ok {
+				t.Fatalf("TryLock: %v %v", ok, err)
+			}
+			defer l.Unlock()
+		}
+		res, err := m.LaunchApp(context.Background(), i, AppTarget{Package: "com.example.app"})
+		if res != nil || errs.CodeOf(err) != c.code {
+			t.Fatalf("%s: %+v, %v", c.state, res, err)
+		}
+		if guests.Load() != 0 || boots.Load() != 0 || len(f.commands) != 0 {
+			t.Errorf("%s: guests %d, boots %d, commands %q", c.state, guests.Load(), boots.Load(), f.commands)
 		}
 	}
 }
