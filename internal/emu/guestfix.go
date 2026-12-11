@@ -16,6 +16,7 @@ import (
 	"modavd/internal/guest"
 	"modavd/internal/guestpatch"
 	"modavd/internal/host"
+	"modavd/internal/instsettings"
 	"modavd/internal/root"
 )
 
@@ -26,8 +27,9 @@ const (
 
 // guestLibFixes uses the instance's configured ABI, never the host OS. The instance was read successfully by the
 // start path, so use that snapshot instead of opening config.ini a second time; a missing abi.type is the legacy
-// x86_64 default used by the manager's bridge support checks.
-func (m *Manager) guestLibFixes(inst *avd.Instance) ([]guestpatch.Profile, error) {
+// x86_64 default used by the manager's bridge support checks. settings (the instance's modavd.toml) leaves out the
+// patches switched off there.
+func (m *Manager) guestLibFixes(inst *avd.Instance, settings instsettings.Settings) ([]guestpatch.Profile, error) {
 	if inst == nil || inst.Config == nil {
 		return nil, fmt.Errorf("读取实例客体架构: 实例配置为空")
 	}
@@ -35,7 +37,7 @@ func (m *Manager) guestLibFixes(inst *avd.Instance) ([]guestpatch.Profile, error
 	if abi == "" {
 		abi = "x86_64"
 	}
-	profiles := guestpatch.ForABI(abi)
+	profiles := guestpatch.ForABI(abi, guestPatchOptions(settings))
 	if len(profiles) == 0 {
 		if abi == "arm64-v8a" {
 			return nil, fmt.Errorf("ARM64 客体直接跑 ARM 代码，没有 ARM 转译层；API35 的 Vulkan 补丁也尚未验收，保留镜像原库，" +
@@ -46,13 +48,29 @@ func (m *Manager) guestLibFixes(inst *avd.Instance) ([]guestpatch.Profile, error
 	return profiles, nil
 }
 
+// guestPatchOptions are the switches of settings that select guest library patches.
+func guestPatchOptions(settings instsettings.Settings) guestpatch.Options {
+	return guestpatch.Options{GfxWatchdog: settings.GfxWatchdogPatch}
+}
+
+// logGuestPatchSwitches says, once per start, which optional guest library patches settings turned away from their
+// default, and by what (instsettings.Settings.Origin).
+func (m *Manager) logGuestPatchSwitches(i int, settings instsettings.Settings) {
+	if !settings.GfxWatchdogPatch {
+		m.Log.Infof("实例 %d 客体图形库看门狗补丁: 已按 %s 关闭，这次开机不挂", i, settings.Origin(instsettings.KeyGfxWatchdogPatch))
+	}
+}
+
 // ensureGuestFixes bind-mounts the patched guest libraries made on this host over the image's own and restarts
 // zygote once, for verified API34 x86_64 guests (internal/guestpatch):
 //   - the Vulkan encoder /vendor/lib64/libvulkan_enc.so (AUTO-MAS _ensure_vulkan_fix; launcher -VulkanFix; user
 //     10-16): Star Rail's descriptor templates (khrfix) and Endfield's unlocked vkBindImageMemory lookups (bindlock);
 //   - the ARM translation layer /system/lib64/libndk_translation.so (ModAVD/ModAVD#131): WFE, WFI, SEV and SEVL run as
 //     NOP instead of SIGILL (Unity 6 spin locks, World of Airports). zygote loads it before it forks any app, with or
-//     without the execution bridge (whose shim opens the same path and hands apps off the gate list back to it).
+//     without the execution bridge (whose shim opens the same path and hands apps off the gate list back to it);
+//   - the graphics library /vendor/lib64/libandroidemu.so (internal/hmfix), unless modavd.toml's
+//     guest.gfx_watchdog_patch is false: no gfxstream watchdog thread in GL / Vulkan processes, which costs games 1–5 %
+//     of a core and only logs.
 //
 // Games that use none of these paths are unaffected. ARM64 guests run ARM code natively, and API35's Vulkan has not
 // been validated: they keep their original libraries.
@@ -75,13 +93,15 @@ func (m *Manager) guestLibFixes(inst *avd.Instance) ([]guestpatch.Profile, error
 //
 // Nothing is written to the image: the mounts end with the guest's shutdown (libfix.sh revert takes them away within
 // a boot). Failures are only logged. Returns whether zygote was restarted, and whether a fix is still owed.
-func (m *Manager) ensureGuestFixes(ctx context.Context, inst *avd.Instance, mode bootSetup, until time.Time) (restarted, pending bool) {
+func (m *Manager) ensureGuestFixes(ctx context.Context, inst *avd.Instance, settings instsettings.Settings, mode bootSetup,
+	until time.Time) (restarted, pending bool) {
 	i := inst.Index
-	profiles, err := m.guestLibFixes(inst)
+	profiles, err := m.guestLibFixes(inst, settings)
 	if err != nil {
 		m.Log.Warnf("实例 %d 客体库补丁未执行: %v", i, err)
 		return false, false
 	}
+	m.logGuestPatchSwitches(i, settings)
 	if mode == setupAdopted {
 		res := m.shell(ctx, i, guestFixCheckScript(profiles), 0)
 		for _, r := range guestFixCheckReports(i, res.Out, profiles) {
@@ -114,9 +134,10 @@ func (m *Manager) ensureGuestFixes(ctx context.Context, inst *avd.Instance, mode
 // done=false: the guest is not that far yet (adb error, zygote not running): the boot wait asks again at its next
 // poll. Everything else is done, also a failure or a boot that completed meanwhile: afterBoot's guest fix step then
 // mounts what is still missing, after the boot as before. restarted: zygote was restarted here.
-func (m *Manager) earlyGuestFixes(ctx context.Context, inst *avd.Instance, prog *progressor) (done, restarted bool) {
+func (m *Manager) earlyGuestFixes(ctx context.Context, inst *avd.Instance, settings instsettings.Settings,
+	prog *progressor) (done, restarted bool) {
 	i := inst.Index
-	profiles, err := m.guestLibFixes(inst)
+	profiles, err := m.guestLibFixes(inst, settings)
 	if err != nil {
 		return true, false // afterBoot's step says why
 	}
@@ -133,7 +154,7 @@ func (m *Manager) earlyGuestFixes(ctx context.Context, inst *avd.Instance, prog 
 	if !ok {
 		return true, false
 	}
-	prog.emit("vulkan_fix", fmt.Sprintf("实例 %d 开机过程中挂客体库补丁（Vulkan 驱动、ARM 转译层）", i), 0)
+	prog.emit("vulkan_fix", fmt.Sprintf("实例 %d 开机过程中挂客体库补丁（Vulkan 驱动、ARM 转译层、图形库）", i), 0)
 	g := m.guestIO(ctx, i)
 	restarted, _ = m.mountGuestFixes(ctx, i, guestFixIO{
 		guestIO: g,

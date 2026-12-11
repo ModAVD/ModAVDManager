@@ -19,6 +19,7 @@
   "文件里用户自己写的注释和其它文字不收集；环境变量以生成问题包这一刻的为准。": "Comments and other text the person wrote in the file are not collected; environment variables are as they are when the report is made.",
   "明日方舟、终末地的下载目录放在单独的下载盘上，下载快得多（只在 Windows 上）。默认 true。怀疑下载出问题和它有关时改成 false：下次开机把没下完的搬回原来的目录、删掉下载盘。": null,
   "环境变量 %v": "environment variable %v",
+  "给客体图形库打补丁，关掉每个用 GL / Vulkan 的进程里的看门狗线程（它只打日志），游戏少占 1–5 % 单核（只对 x86_64 实例）。默认 true。要看客体日志里「图形调用等宿主超过 5 秒」的记录、或者怀疑这个补丁出了问题时改成 false。": null,
   "警告：": "Warnings:",
   "警告：无": "Warnings: none",
   "默认值": "the default",

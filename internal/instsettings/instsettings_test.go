@@ -22,13 +22,15 @@ func write(t *testing.T, dir, text string) {
 }
 
 func TestDefaults(t *testing.T) {
-	want := Settings{WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DownloadDisk: true, ResourceWatch: true}
+	want := Settings{WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DownloadDisk: true, ResourceWatch: true,
+		GfxWatchdogPatch: true}
 	if got := Defaults(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Defaults() = %+v, want %+v", got, want)
 	}
 	// no file: the defaults, no warning, nothing listed, nothing for the emulator
 	s, warns := Load(t.TempDir(), noEnv)
-	if len(warns) != 0 || s.WHPXKernelIRQChip != IRQChipAuto || !s.SyncIO || !s.QoSBoost || !s.DownloadDisk || !s.ResourceWatch {
+	if len(warns) != 0 || s.WHPXKernelIRQChip != IRQChipAuto || !s.SyncIO || !s.QoSBoost || !s.DownloadDisk || !s.ResourceWatch ||
+		!s.GfxWatchdogPatch {
 		t.Fatalf("Load without file: %+v %q", s, warns)
 	}
 	if nd := s.NonDefault(); len(nd) != 0 {
@@ -79,7 +81,7 @@ func TestTemplateIsAllDefaults(t *testing.T) {
 func TestParseValues(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "\xef\xbb\xbf# comment\r\n[emulator]\r\nwhpx_kernel_irqchip = \"OFF\"\r\nsync_io = false\r\n"+
-		"[host]\nqos_boost = false\n[guest]\ndownload_disk = false\nresource_watch = false\n")
+		"[host]\nqos_boost = false\n[guest]\ndownload_disk = false\nresource_watch = false\ngfx_watchdog_patch = false\n")
 	s, warns := Load(dir, noEnv)
 	if len(warns) != 0 {
 		t.Fatalf("warnings: %q", warns)
@@ -97,8 +99,8 @@ func TestParseValues(t *testing.T) {
 		t.Errorf("Origin = %q", got)
 	}
 	nd := s.NonDefault()
-	if len(nd) != 5 || nd[0] != `emulator.whpx_kernel_irqchip = "off"（modavd.toml 第 3 行）` ||
-		nd[3] != "guest.download_disk = false（modavd.toml 第 8 行）" {
+	if len(nd) != 6 || nd[0] != `emulator.whpx_kernel_irqchip = "off"（modavd.toml 第 3 行）` ||
+		nd[3] != "guest.download_disk = false（modavd.toml 第 8 行）" || nd[5] != "guest.gfx_watchdog_patch = false（modavd.toml 第 10 行）" {
 		t.Errorf("NonDefault = %q", nd)
 	}
 	if env := s.EmulatorEnv(true); !reflect.DeepEqual(env, []string{"ANDROID_EMU_WHPX_KERNEL_IRQCHIP=0"}) {
@@ -274,6 +276,7 @@ func TestSummary(t *testing.T) {
 		"host.qos_boost = false（modavd.toml 第 6 行）",
 		"guest.download_disk = true（环境变量 MODAVD_DL_DISK）",
 		"guest.resource_watch = false（环境变量 MODAVD_RES_WATCH）",
+		"guest.gfx_watchdog_patch = true（默认值）",
 		"",
 		"警告：",
 		`- modavd.toml 第 4 行 emulator.sync_io 的值不认识（只能是 true / false），按默认值 true`,
@@ -390,6 +393,48 @@ func TestPrecedence(t *testing.T) {
 	s, _ = Load(t.TempDir(), envOf2(map[string]string{"MODAVD_DL_DISK": "OFF"}))
 	if s.DownloadDisk || !s.SyncIO {
 		t.Errorf("env only: %+v", s)
+	}
+}
+
+// The graphics library's watchdog patch (hmfix): on by default, the file or MODAVD_GFX_WD_PATCH=0 turn it off; the
+// variable wins over the file either way, a value it does not understand is not used; off is listed as not default and
+// lands in the problem report's summary.
+func TestGfxWatchdogPatch(t *testing.T) {
+	dir := t.TempDir()
+	if s, _ := Load(dir, noEnv); !s.GfxWatchdogPatch || s.Source(KeyGfxWatchdogPatch) != Default {
+		t.Fatalf("default: %+v", s)
+	}
+	write(t, dir, "[guest]\ngfx_watchdog_patch = false\n")
+	s, warns := Load(dir, noEnv)
+	if len(warns) != 0 || s.GfxWatchdogPatch || s.Source(KeyGfxWatchdogPatch) != File {
+		t.Fatalf("file: %+v %q", s, warns)
+	}
+	if nd := s.NonDefault(); !reflect.DeepEqual(nd, []string{"guest.gfx_watchdog_patch = false（modavd.toml 第 2 行）"}) {
+		t.Errorf("NonDefault = %q", nd)
+	}
+	if got := s.Origin(KeyGfxWatchdogPatch); got != "modavd.toml 第 2 行 gfx_watchdog_patch = false" {
+		t.Errorf("Origin = %q", got)
+	}
+	// the variable wins over the file: 1 turns it on, 0 off
+	if s, _ := Load(dir, envOf2(map[string]string{"MODAVD_GFX_WD_PATCH": "1"})); !s.GfxWatchdogPatch || s.Source(KeyGfxWatchdogPatch) != Env {
+		t.Errorf("variable on over the file's false: %+v", s)
+	}
+	if s, _ := Load(t.TempDir(), envOf2(map[string]string{"MODAVD_GFX_WD_PATCH": "0"})); s.GfxWatchdogPatch || s.Source(KeyGfxWatchdogPatch) != Env {
+		t.Errorf("variable 0: %+v", s)
+	}
+	// a value it does not understand: not used, the file's false stays, one warning naming the variable
+	s, warns = Load(dir, envOf2(map[string]string{"MODAVD_GFX_WD_PATCH": "2"}))
+	if s.GfxWatchdogPatch || s.Source(KeyGfxWatchdogPatch) != File || len(warns) != 1 || !strings.Contains(warns[0], "MODAVD_GFX_WD_PATCH") {
+		t.Errorf("variable 2: %+v %q", s, warns)
+	}
+	// written under the wrong table: not used, pointed to [guest]
+	write(t, dir, "[host]\ngfx_watchdog_patch = false\n")
+	if s, warns := Load(dir, noEnv); !s.GfxWatchdogPatch || len(warns) != 1 || !strings.Contains(warns[0], "[guest]") {
+		t.Errorf("wrong table: %+v %q", s, warns)
+	}
+	write(t, dir, "[guest]\ngfx_watchdog_patch = false\n")
+	if got := strings.Join(Summary(dir, noEnv), "\n"); !strings.Contains(got, "\nguest.gfx_watchdog_patch = false（modavd.toml 第 2 行）\n") {
+		t.Errorf("Summary:\n%s", got)
 	}
 }
 

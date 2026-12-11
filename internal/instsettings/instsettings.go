@@ -47,6 +47,7 @@ const (
 	KeyQoSBoost          = "host.qos_boost"
 	KeyDownloadDisk      = "guest.download_disk"
 	KeyResourceWatch     = "guest.resource_watch"
+	KeyGfxWatchdogPatch  = "guest.gfx_watchdog_patch"
 )
 
 // The values of whpx_kernel_irqchip.
@@ -68,6 +69,7 @@ type Settings struct {
 	QoSBoost          bool
 	DownloadDisk      bool
 	ResourceWatch     bool
+	GfxWatchdogPatch  bool
 
 	origins map[string]origin // by key; a key that is not there has its default
 }
@@ -146,6 +148,15 @@ var options = []option{
 			"the problem report carries that log. Read-only, the game's files are not changed (Windows only). " +
 			"Default true. Set false if you do not want it.",
 		field: func(s *Settings) any { return &s.ResourceWatch },
+	},
+	{
+		key: KeyGfxWatchdogPatch, env: "MODAVD_GFX_WD_PATCH", def: "true",
+		zh: "给客体图形库打补丁，关掉每个用 GL / Vulkan 的进程里的看门狗线程（它只打日志），游戏少占 1–5 % 单核（只对 x86_64 实例）。" +
+			"默认 true。要看客体日志里「图形调用等宿主超过 5 秒」的记录、或者怀疑这个补丁出了问题时改成 false。",
+		en: "Patches the guest graphics library so that GL / Vulkan processes run without its watchdog thread (it only " +
+			"writes logs); games use 1–5 % of a core less (x86_64 instances only). Default true. Set false to get its " +
+			"\"graphics call waited over 5 s for the host\" lines in the guest log back, or if the patch may cause a problem.",
+		field: func(s *Settings) any { return &s.GfxWatchdogPatch },
 	},
 }
 

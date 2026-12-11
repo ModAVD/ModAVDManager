@@ -114,14 +114,14 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		//    Safety Center's, about 18 s after the boot)
 		func() { m.setupNotificationSound(ctx, i) },
 		func() {
-			// 0a) the guest library fixes (Vulkan driver, ARM translation layer). A launched boot of an initialized
-			//     instance has mounted them during the boot animation already (earlyGuestFixes): this only finds them
-			//     mounted. Otherwise mounting them restarts zygote, system_server and every app, so it comes first:
-			//     everything below then runs on the framework that stays, and a change the package manager writes
-			//     with a delay (the stock launcher removed by the first-boot setup) is not lost with the restart.
+			// 0a) the guest library fixes (Vulkan driver, ARM translation layer, graphics library). A launched boot of an
+			//     initialized instance has mounted them during the boot animation already (earlyGuestFixes): this only
+			//     finds them mounted. Otherwise mounting them restarts zygote, system_server and every app, so it comes
+			//     first: everything below then runs on the framework that stays, and a change the package manager
+			//     writes with a delay (the stock launcher removed by the first-boot setup) is not lost with the restart.
 			//     The progress step keeps its name vulkan_fix (API, GUI, create)
-			prog.emit("vulkan_fix", fmt.Sprintf("实例 %d 客体库补丁（Vulkan 驱动、ARM 转译层）", i), progressVulkanFix)
-			restarted, pending := m.ensureGuestFixes(ctx, inst, mode, until)
+			prog.emit("vulkan_fix", fmt.Sprintf("实例 %d 客体库补丁（Vulkan 驱动、ARM 转译层、图形库）", i), progressVulkanFix)
+			restarted, pending := m.ensureGuestFixes(ctx, inst, settings, mode, until)
 			r.SetupPending = pending
 			r.ZygoteRestarted = restarted
 		},
