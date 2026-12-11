@@ -116,7 +116,7 @@ func (m *Manager) setupNoSigsegv(ctx context.Context, inst *avd.Instance, settin
 		}
 		on, bridge = noSigsegvState(r.Out)
 	}
-	userSet := settings.Source(instsettings.KeyNDKFastSigsegv) != instsettings.Default
+	userSet := settings.Source(instsettings.KeyNDKFastSigsegv) != instsettings.Auto
 	if warn, msg := noSigsegvReport(i, want, before, on, bridge, userSet); msg != "" {
 		if warn {
 			m.Log.Warnf("%s", msg)
@@ -127,8 +127,8 @@ func (m *Manager) setupNoSigsegv(ctx context.Context, inst *avd.Instance, settin
 }
 
 // noSigsegvReport judges the properties read back (on, sorted) against want; before is what was on until this step.
-// Where the list came from is in the start's line of settings not at their default (bootSettings); userSet says it is
-// not the default list. No message when nothing is wanted and nothing was on, nor for the default list on an instance
+// Where the list came from is in the start's line of pinned settings (bootSettings); userSet says it is pinned, not
+// auto. No message when nothing is wanted and nothing was on, nor for the auto list on an instance
 // without the execution bridge (`start --no-bridge` chose that; a warning at every start would be noise). The message
 // says the list was written, never that the games run without the flag: only a shim that reads the properties does
 // that, and its logcat line is the proof.

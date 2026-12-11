@@ -3,17 +3,23 @@
 // instance copies it and deleting one deletes it. mas-avd.json keeps what the manager itself maintains and what the
 // manager's pages and `modavd set` change; nothing moves from there to here.
 //
-// Each start reads it once (Load): a switch's environment variable when set (non-empty) and understood (1 / 0, also
-// on / off, true / false, yes / no) wins, then the file, then the default. A file that is broken in any way never
-// stops a start: a syntax error makes the whole file count as absent, an unknown switch or value only that line, and
-// each is one warning naming the line. An environment variable whose value is not understood is not used (one warning
-// naming the variable). A warning never repeats what the person wrote (the line, a name, a value): it can end up in
-// the manager's log and the problem report, and a hand-edited file may hold anything. It names the line, our own
-// switch or table name where it is a known one, the kind of error and the fix.
+// Every switch is "auto" unless the person pins it: a switch not written, or written "auto", follows what this version
+// of ModAVD recommends (option.auto, one place per switch in the table below), and a later version may recommend
+// something else without touching anyone's file. Only true / false (one of the fixed values of a string switch, a list
+// of one's own for a list) pins a switch, the recommended value written out included.
 //
-// A switch is one entry of options: the template, the parser and the summary of what is not default all come from
-// there, so the next one is an entry plus a field. A switch is a boolean, a string out of a fixed set, or a list of
-// package names (ndk_fast_sigsegv, ModAVD/ModAVD#488; ndk_direct_chain, ModAVD/ModAVD#489).
+// Each start reads it once (Load): a switch's environment variable when set (non-empty), not auto and understood
+// (1 / 0, also on / off, true / false, yes / no) wins, then the file, then auto. A variable set to auto (any case) is
+// as if unset. A file that is broken in any way never stops a start: a syntax error makes the whole file count as
+// absent (all auto), an unknown switch or value only that line, and each is one warning naming the line. An
+// environment variable whose value is not understood is not used (one warning naming the variable). A warning never
+// repeats what the person wrote (the line, a name, a value): it can end up in the manager's log and the problem report,
+// and a hand-edited file may hold anything. It names the line, our own switch or table name where it is a known one,
+// the kind of error and the fix.
+//
+// A switch is one entry of options: the template, the parser, what auto stands for and the summary of what is pinned
+// all come from there, so the next one is an entry plus a field. A switch is a boolean, a string out of a fixed set,
+// or a list of package names (ndk_fast_sigsegv, ModAVD/ModAVD#488; ndk_direct_chain, ModAVD/ModAVD#489).
 package instsettings
 
 import (
@@ -54,23 +60,27 @@ const (
 	KeyLaunchPrefetch    = "guest.launch_prefetch"
 )
 
-// NDKFastSigsegvEnv is the variable of ndk_fast_sigsegv: package names separated by commas, or 0 for none (it then
-// also empties the file's list and the default).
+// AutoValue is what a switch is written as (in quotes in the file, as is in its variable) to follow this version's
+// recommendation; not writing it at all is the same.
+const AutoValue = "auto"
+
+// NDKFastSigsegvEnv is the variable of ndk_fast_sigsegv: package names separated by commas, 0 for none (it then also
+// empties the file's list and the recommended one), or auto (as if unset).
 const NDKFastSigsegvEnv = "MODAVD_NDK_FAST_SIGSEGV"
 
-// ndkFastSigsegvDefault is ndk_fast_sigsegv's default, joined: Arknights, official and Bilibili servers (ModAVD/ModAVD#488:
-// home screen 8 % sooner with 15 % less game CPU on a loaded host, a full round of daily tasks with no hang or crash on
-// the official server; the Bilibili server is the same game, not tested on its own).
-const ndkFastSigsegvDefault = "com.hypergryph.arknights,com.hypergryph.arknights.bilibili"
+// ndkFastSigsegvAuto is what ndk_fast_sigsegv's auto stands for, joined: Arknights, official and Bilibili servers
+// (ModAVD/ModAVD#488: home screen 8 % sooner with 15 % less game CPU on a loaded host, a full round of daily tasks with
+// no hang or crash on the official server; the Bilibili server is the same game, not tested on its own).
+const ndkFastSigsegvAuto = "com.hypergryph.arknights,com.hypergryph.arknights.bilibili"
 
-// NDKDirectChainEnv is the variable of ndk_direct_chain: package names separated by commas, or 0 for none.
+// NDKDirectChainEnv is the variable of ndk_direct_chain: package names separated by commas, 0 for none, or auto.
 const NDKDirectChainEnv = "MODAVD_NDK_DIRECT_CHAIN"
 
-// ndkDirectChainDefault is ndk_direct_chain's default, joined: Arknights, official and Bilibili servers
+// ndkDirectChainAuto is what ndk_direct_chain's auto stands for, joined: Arknights, official and Bilibili servers
 // (ModAVD/ModAVD#489: on the official server the chainer at stage 3 ran to the home screen and on, with clean counters
 // and the cold start unchanged within the noise; the frame CPU of the home screen 11-12 % lower with the same change
 // made by hand. The Bilibili server is the same game, not tested on its own).
-const ndkDirectChainDefault = "com.hypergryph.arknights,com.hypergryph.arknights.bilibili"
+const ndkDirectChainAuto = "com.hypergryph.arknights,com.hypergryph.arknights.bilibili"
 
 // MaxPackageLen is the longest package name the list takes: the bridge shim reads the package out of the app's
 // code-cache path into 128 bytes.
@@ -78,7 +88,7 @@ const MaxPackageLen = 127
 
 // The values of whpx_kernel_irqchip.
 const (
-	IRQChipAuto = "auto"
+	IRQChipAuto = AutoValue
 	IRQChipOn   = "on"
 	IRQChipOff  = "off"
 )
@@ -89,9 +99,10 @@ const (
 // the emulator as it is, so when it is set the file's value is not used.
 const IRQChipEnv = "ANDROID_EMU_WHPX_KERNEL_IRQCHIP"
 
-// Settings is what a start goes by. The zero value is not the defaults: use Defaults or Load.
+// Settings is what a start goes by: each field the value in effect, auto already resolved. The zero value is not
+// the recommendation: use Defaults or Load.
 type Settings struct {
-	WHPXKernelIRQChip string // auto | on | off
+	WHPXKernelIRQChip string // auto | on | off (auto is resolved by EmulatorEnv)
 	SyncIO            bool
 	QoSBoost          bool
 	DownloadDisk      bool
@@ -109,15 +120,18 @@ type Settings struct {
 	// LaunchPrefetch replays the last-played game's start-up reads into the guest page cache after a boot
 	LaunchPrefetch bool
 
-	origins map[string]origin // by key; a key that is not there has its default
+	origins map[string]origin // by key; a key that is not there is auto
 }
 
 // Source is where a switch's value came from.
 type Source int
 
 const (
-	Default Source = iota
+	// Auto: not written, written "auto", or its variable set to auto: what this version recommends (option.auto)
+	Auto Source = iota
+	// File: pinned in the file (true / false, a fixed value, a list)
 	File
+	// Env: pinned by the switch's environment variable
 	Env
 )
 
@@ -131,116 +145,120 @@ type origin struct {
 type option struct {
 	key    string
 	env    string   // the environment variable that wins over the file
-	values []string // the allowed values of a string switch; nil: a boolean or a list
+	values []string // the allowed values of a string switch (AutoValue among them); nil: a boolean or a list
 	// list: a list of package names, written in the file as an array of strings and kept here as one string, the names
 	// joined by commas ("" for none); the variable holds them separated by commas, 0 for none
 	list bool
-	def  string // the default as written in the file: true / false, one of values, or the joined list
-	zh   string // the comment above it in the template: what it does, when to change it
-	en   string
+	// auto is what auto stands for in this version, as a pinned value would be written: true / false, one of values
+	// (a string switch whose own value auto is resolved later: AutoValue), or the joined list. This is the one place to
+	// change a recommendation; nobody's file needs to change with it.
+	auto string
+	// autoZh / autoEn say in words what auto is now, for the template and the summary; empty for a boolean (开 / 关)
+	autoZh, autoEn string
+	zh, en         string // the comment above it in the template: what it does, when to pin it
 	// passThrough: the variable belongs to the emulator, which inherits it as is; when it is set the switch counts as
-	// def here and its value is the emulator's business. Otherwise a boolean's variable takes 1 / 0 (also on / off,
-	// true / false, yes / no; any case, spaces around), a list's package names, and any other value is not used.
+	// auto here and its value is the emulator's business. Otherwise a boolean's variable takes 1 / 0 (also on / off,
+	// true / false, yes / no; any case, spaces around), a list's package names, auto is as if unset, and any other
+	// value is not used.
 	passThrough bool
 	field       func(s *Settings) any // *bool, *string or *[]string
 }
 
 var options = []option{
 	{
-		key: KeyWHPXKernelIRQChip, env: IRQChipEnv, values: []string{IRQChipAuto, IRQChipOn, IRQChipOff}, def: IRQChipAuto,
+		key: KeyWHPXKernelIRQChip, env: IRQChipEnv, values: []string{IRQChipAuto, IRQChipOn, IRQChipOff}, auto: IRQChipAuto,
+		autoZh: "交给虚拟化层，Windows 10、11 都交", autoEn: "hand it to the hypervisor, on Windows 10 and 11 alike",
 		zh: "把本地 APIC 交给 Windows 的虚拟化层，开机和游戏加载时 CPU 占用更低（只在 Windows 上）。" +
-			"auto 和 on：交（Windows 10、11 都交）；off：不交，留在模拟器里。默认 auto。开不了机、卡住或游戏异常时改成 off。",
+			"on：交（Windows 10、11 都交）；off：不交，留在模拟器里。开不了机、卡住或游戏异常时改成 off。",
 		en: "Hands the local APIC to the Windows hypervisor, which lowers CPU use while starting and loading games " +
-			"(Windows only). auto and on: hand it over (Windows 10 and 11 alike); off: keep it in the emulator. " +
-			"Default auto. Set off if the instance does not start, hangs or a game misbehaves.",
+			"(Windows only). on: hand it over (Windows 10 and 11 alike); off: keep it in the emulator. " +
+			"Set off if the instance does not start, hangs or a game misbehaves.",
 		// the variable reaches the emulator as is: what it means is the emulator's business, auto here means "not ours"
 		passThrough: true,
 		field:       func(s *Settings) any { return &s.WHPXKernelIRQChip },
 	},
 	{
-		key: KeySyncIO, env: "MODAVD_SYNC_IO", def: "true",
+		key: KeySyncIO, env: "MODAVD_SYNC_IO", auto: "true",
 		zh: "开机带两个读写参数（-global virtio-blk-pci.ioeventfd=off 和空闲状态表），游戏下载这类小块写盘快得多（只在 Windows 上）。" +
-			"默认 true。只在排查读写问题、做对比时改成 false。",
+			"只在排查读写问题、做对比时改成 false。",
 		en: "Starts with two disk I/O arguments (-global virtio-blk-pci.ioeventfd=off and the idle state table), which make " +
-			"small synchronous writes such as game downloads much faster (Windows only). Default true. Set false only " +
-			"to look into a disk problem or to compare.",
+			"small synchronous writes such as game downloads much faster (Windows only). Set false only to look into a " +
+			"disk problem or to compare.",
 		field: func(s *Settings) any { return &s.SyncIO },
 	},
 	{
-		key: KeyQoSBoost, env: "MODAVD_QOS_BOOST", def: "true",
+		key: KeyQoSBoost, env: "MODAVD_QOS_BOOST", auto: "true",
 		zh: "不让 Windows 给 qemu 降速（EcoQoS：放到能效核、降频），无头和在后台的实例也全速跑（只在 Windows 上）。" +
-			"默认 true。想让后台实例省电、少占性能核时改成 false。",
+			"想让后台实例省电、少占性能核时改成 false。",
 		en: "Keeps Windows from slowing qemu down (EcoQoS: efficiency cores, lower clocks), so headless and background " +
-			"instances run at full speed (Windows only). Default true. Set false to let background instances save power.",
+			"instances run at full speed (Windows only). Set false to let background instances save power.",
 		field: func(s *Settings) any { return &s.QoSBoost },
 	},
 	{
-		key: KeyDownloadDisk, env: "MODAVD_DL_DISK", def: "true",
-		zh: "明日方舟、终末地的下载目录放在单独的下载盘上，下载快得多（只在 Windows 上）。默认 true。" +
+		key: KeyDownloadDisk, env: "MODAVD_DL_DISK", auto: "true",
+		zh: "明日方舟、终末地的下载目录放在单独的下载盘上，下载快得多（只在 Windows 上）。" +
 			"怀疑下载出问题和它有关时改成 false：下次开机把没下完的搬回原来的目录、删掉下载盘。",
 		en: "Puts the download folders of Arknights and Arknights: Endfield on a download disk of their own, which makes " +
-			"downloads much faster (Windows only). Default true. Set false if a download problem may come from it: the " +
-			"next start moves unfinished downloads back and deletes the disk.",
+			"downloads much faster (Windows only). Set false if a download problem may come from it: the next start " +
+			"moves unfinished downloads back and deletes the disk.",
 		field: func(s *Settings) any { return &s.DownloadDisk },
 	},
 	{
-		key: KeyResourceWatch, env: "MODAVD_RES_WATCH", def: "true",
+		key: KeyResourceWatch, env: "MODAVD_RES_WATCH", auto: "true",
 		zh: "客体里监视明日方舟的资源文件，游戏报资源加载失败时把当时的情况写进日志，问题包会带上；只读，不改游戏文件（只在 Windows 上）。" +
-			"默认 true。不想要它时改成 false。",
+			"不想要它时改成 false。",
 		en: "Watches Arknights' resource files in the guest and logs what they held when the game fails to load them; " +
 			"the problem report carries that log. Read-only, the game's files are not changed (Windows only). " +
-			"Default true. Set false if you do not want it.",
+			"Set false if you do not want it.",
 		field: func(s *Settings) any { return &s.ResourceWatch },
 	},
 	{
-		key: KeyNDKFastSigsegv, env: NDKFastSigsegvEnv, list: true, def: ndkFastSigsegvDefault,
+		key: KeyNDKFastSigsegv, env: NDKFastSigsegvEnv, list: true, auto: ndkFastSigsegvAuto,
+		autoZh: "明日方舟官服、B 服", autoEn: "Arknights, official and Bilibili servers",
 		zh: "这些游戏（写包名）关掉 ARM 转译层的 accurate-sigsegv：NEON、浮点多的代码快不少，CPU 吃紧的机器上加载更快。" +
-			"默认是明日方舟官服和 B 服。想关掉就写成 []，只留一个就只写那一个；写了就整个替换默认名单。" +
 			"有的游戏靠 SIGSEGV 恢复执行，关掉后会卡死，只加验证过的游戏；写进去的游戏卡死、闪退就把它删掉。实例要带执行桥（默认带）。",
 		en: "These games (package names) run the ARM translation layer without accurate-sigsegv: code heavy in NEON and " +
-			"floating point runs much faster, and games load faster on a busy CPU. Default: Arknights, official and " +
-			"Bilibili servers. Write [] to turn it off, or list only the one to keep; a list replaces the default as a " +
-			"whole. Some games resume after SIGSEGV and hang without it, so add only games checked to work, and remove " +
-			"a game that hangs or crashes. Needs the execution bridge (installed by default).",
+			"floating point runs much faster, and games load faster on a busy CPU. Some games resume after SIGSEGV and " +
+			"hang without it, so add only games checked to work, and remove a game that hangs or crashes. Needs the " +
+			"execution bridge (installed by default).",
 		field: func(s *Settings) any { return &s.NDKFastSigsegv },
 	},
 	{
-		key: KeyNDKDirectChain, env: NDKDirectChainEnv, list: true, def: ndkDirectChainDefault,
+		key: KeyNDKDirectChain, env: NDKDirectChainEnv, list: true, auto: ndkDirectChainAuto,
+		autoZh: "明日方舟官服、B 服", autoEn: "Arknights, official and Bilibili servers",
 		zh: "这些游戏（写包名）打开 ARM 转译层的直接链接：优化过的代码块之间直接跳转，少一次查表，进游戏以后每帧少用一些 CPU。" +
-			"默认是明日方舟官服和 B 服。想关掉就写成 []，只留一个就只写那一个；写了就整个替换默认名单。" +
 			"只加验证过的游戏；写进去的游戏卡死、闪退就把它删掉。改了要下次开机才生效。实例要带执行桥（默认带）。",
 		en: "These games (package names) get the ARM translation layer's direct chaining: optimized code blocks jump " +
-			"straight to each other instead of through a table lookup, so a game uses a bit less CPU per frame. Default: " +
-			"Arknights, official and Bilibili servers. Write [] to turn it off, or list only the one to keep; a list " +
-			"replaces the default as a whole. Add only games checked to work, and remove a game that hangs or crashes. " +
-			"A change takes effect at the next start of the instance. Needs the execution bridge (installed by default).",
+			"straight to each other instead of through a table lookup, so a game uses a bit less CPU per frame. Add only " +
+			"games checked to work, and remove a game that hangs or crashes. A change takes effect at the next start of " +
+			"the instance. Needs the execution bridge (installed by default).",
 		field: func(s *Settings) any { return &s.NDKDirectChain },
 	},
 	{
-		key: KeyGfxWatchdogPatch, env: "MODAVD_GFX_WD_PATCH", def: "true",
+		key: KeyGfxWatchdogPatch, env: "MODAVD_GFX_WD_PATCH", auto: "true",
 		zh: "给客体图形库打补丁，关掉每个用 GL / Vulkan 的进程里的看门狗线程（它只打日志），游戏少占 1–5 % 单核（只对 x86_64 实例）。" +
-			"默认 true。要看客体日志里「图形调用等宿主超过 5 秒」的记录、或者怀疑这个补丁出了问题时改成 false。",
+			"要看客体日志里「图形调用等宿主超过 5 秒」的记录、或者怀疑这个补丁出了问题时改成 false。",
 		en: "Patches the guest graphics library so that GL / Vulkan processes run without its watchdog thread (it only " +
-			"writes logs); games use 1–5 % of a core less (x86_64 instances only). Default true. Set false to get its " +
-			"\"graphics call waited over 5 s for the host\" lines in the guest log back, or if the patch may cause a problem.",
+			"writes logs); games use 1–5 % of a core less (x86_64 instances only). Set false to get its \"graphics call " +
+			"waited over 5 s for the host\" lines in the guest log back, or if the patch may cause a problem.",
 		field: func(s *Settings) any { return &s.GfxWatchdogPatch },
 	},
 	{
-		key: KeyNDKTablePatch, env: "MODAVD_NDK_TABLE_PATCH", def: "true",
+		key: KeyNDKTablePatch, env: "MODAVD_NDK_TABLE_PATCH", auto: "true",
 		zh: "ARM 转译层的二级翻译表改成按 4 字节对齐的地址索引，表缩到四分之一，每个跑 ARM 代码的游戏进程少占约 90–230 MB 内存" +
-			"（只对 x86_64 实例）。默认 true。游戏崩溃、卡住、算错，或者怀疑和它有关时改成 false。",
+			"（只对 x86_64 实例）。游戏崩溃、卡住、算错，或者怀疑和它有关时改成 false。",
 		en: "The ARM translation layer's second-level translation table is indexed by 4-byte aligned addresses and " +
 			"shrinks to a quarter, about 90–230 MB less memory per game process running ARM code (x86_64 instances " +
-			"only). Default true. Set false if games crash, hang or misbehave, or if it may be the cause of a problem.",
+			"only). Set false if games crash, hang or misbehave, or if it may be the cause of a problem.",
 		field: func(s *Settings) any { return &s.NDKTablePatch },
 	},
 	{
-		key: KeyLaunchPrefetch, env: "MODAVD_LAUNCH_PREFETCH", def: "true",
+		key: KeyLaunchPrefetch, env: "MODAVD_LAUNCH_PREFETCH", auto: "true",
 		zh: "开机后在后台把最近玩的游戏上次启动读过的文件先读进内存，开机后第一次开游戏快一些；只读，不改游戏文件（只在 Windows 上）。" +
-			"默认 true。怀疑开机后卡、内存不够时可以改成 false。",
+			"怀疑开机后卡、内存不够时可以改成 false。",
 		en: "After a boot, reads in the background the files the game played last read at its last start, so that its " +
-			"first start after the boot is faster. Read-only, the game's files are not changed (Windows only). Default " +
-			"true. Set false if the instance seems slow or short of memory right after a boot.",
+			"first start after the boot is faster. Read-only, the game's files are not changed (Windows only). Set " +
+			"false if the instance seems slow or short of memory right after a boot.",
 		field: func(s *Settings) any { return &s.LaunchPrefetch },
 	},
 }
@@ -250,6 +268,27 @@ var sections = []string{"emulator", "host", "guest"}
 
 func (o option) section() string { s, _, _ := strings.Cut(o.key, "."); return s }
 func (o option) name() string    { _, n, _ := strings.Cut(o.key, "."); return n }
+
+// autoText is what auto is now, in words: 开 / 关 for a boolean.
+func (o option) autoText() string {
+	switch {
+	case o.autoZh != "":
+		return o.autoZh
+	case o.auto == "true":
+		return "开"
+	}
+	return "关"
+}
+
+func (o option) autoTextEn() string {
+	switch {
+	case o.autoEn != "":
+		return o.autoEn
+	case o.auto == "true":
+		return "on"
+	}
+	return "off"
+}
 
 func optionOf(key string) (option, bool) {
 	for _, o := range options {
@@ -301,6 +340,9 @@ func (o option) current(s Settings) string {
 	}
 	return ""
 }
+
+// isAuto says whether v (a string value in the file, or a variable) is auto: any case, spaces around.
+func isAuto(v string) bool { return strings.EqualFold(strings.TrimSpace(v), AutoValue) }
 
 // ValidPackage says whether name is an Android package name the list takes: at least two parts separated by dots,
 // each a letter followed by letters, digits or underscores, at most MaxPackageLen bytes in all. Only such names reach
@@ -361,18 +403,18 @@ func envList(v string) (string, bool) {
 	return packageList(names)
 }
 
-// Defaults is every switch at its default.
+// Defaults is every switch at auto: what this version recommends.
 func Defaults() Settings {
 	var s Settings
 	for _, o := range options {
-		o.set(&s, o.def)
+		o.set(&s, o.auto)
 	}
 	return s
 }
 
 // Load reads dir's modavd.toml and the environment through getenv (os.Getenv outside tests): a switch's variable when
-// set and understood wins, then the file, then the default. warnings say what was not used and why, one line each: a
-// missing file is no warning, one that cannot be read counts as absent with a warning, and a variable whose value is
+// set, not auto and understood wins, then the file, then auto. warnings say what was not used and why, one line each:
+// a missing file is no warning, one that cannot be read counts as absent with a warning, and a variable whose value is
 // not understood is not used, with a warning.
 func Load(dir string, getenv func(string) string) (Settings, []string) {
 	var file map[string]fileValue
@@ -382,19 +424,20 @@ func Load(dir string, getenv func(string) string) (Settings, []string) {
 	case err == nil:
 		file, warnings = parse(data)
 	case !errors.Is(err, fs.ErrNotExist):
-		warnings = append(warnings, fmt.Sprintf("%s 读不了，这次全按默认值: %v", FileName, err))
+		warnings = append(warnings, fmt.Sprintf("%s 读不了，这次全按 auto: %v", FileName, err))
 	}
 	s, envWarnings := resolve(file, getenv)
 	return s, append(warnings, envWarnings...)
 }
 
-// resolve applies the order: environment, file, default. The warnings are the variables whose value is not understood.
+// resolve applies the order: environment, file, auto. The warnings are the variables whose value is not understood.
 func resolve(file map[string]fileValue, getenv func(string) string) (Settings, []string) {
 	s := Defaults()
 	s.origins = map[string]origin{}
 	var warnings []string
 	for _, o := range options {
-		if v := envOf(o, getenv); v != "" {
+		// auto in our own variable is as if unset; the emulator's own is the emulator's business whatever it holds
+		if v := envOf(o, getenv); v != "" && (o.passThrough || !isAuto(v)) {
 			if value, ok := o.envValue(v); ok {
 				o.set(&s, value)
 				s.origins[o.key] = origin{source: Env, text: o.env + "=" + v}
@@ -402,12 +445,12 @@ func resolve(file map[string]fileValue, getenv func(string) string) (Settings, [
 			}
 			// never the value: it is whatever was typed, and this goes to the log and the problem report
 			if o.list {
-				warnings = append(warnings, fmt.Sprintf("环境变量 %s 的值不认识，这次没用它：写英文逗号隔开的包名，写 0 表示一个都不要", o.env))
+				warnings = append(warnings, fmt.Sprintf("环境变量 %s 的值不认识，这次没用它：写英文逗号隔开的包名，写 0 表示一个都不要，写 auto 跟随推荐", o.env))
 			} else {
-				warnings = append(warnings, fmt.Sprintf("环境变量 %s 的值不认识，这次没用它：写 1 打开、0 关闭", o.env))
+				warnings = append(warnings, fmt.Sprintf("环境变量 %s 的值不认识，这次没用它：写 1 打开、0 关闭、auto 跟随推荐", o.env))
 			}
 		}
-		if fv, ok := file[o.key]; ok {
+		if fv, ok := file[o.key]; ok && !fv.auto {
 			o.set(&s, fv.value)
 			s.origins[o.key] = origin{source: File, text: fv.value, line: fv.line}
 		}
@@ -415,11 +458,11 @@ func resolve(file map[string]fileValue, getenv func(string) string) (Settings, [
 	return s, warnings
 }
 
-// envValue is the value o's variable set to v (non-empty) means; ok=false when it is not understood.
+// envValue is the value o's variable set to v (non-empty, not auto) means; ok=false when it is not understood.
 func (o option) envValue(v string) (string, bool) {
 	switch {
 	case o.passThrough:
-		return o.def, true
+		return o.auto, true
 	case o.list:
 		return envList(v)
 	case o.values == nil:
@@ -447,11 +490,11 @@ func envOf(o option, getenv func(string) string) string {
 	return getenv(o.env)
 }
 
-// Source is where key's value came from.
+// Source is where key's value came from: Auto, or pinned in the File or by the Env variable.
 func (s Settings) Source(key string) Source { return s.origins[key].source }
 
 // Origin names where key's value came from, for a log line: "MODAVD_DL_DISK=0", "modavd.toml 第 12 行
-// download_disk = false", or "默认值".
+// download_disk = false", or "auto（这一版的推荐）".
 func (s Settings) Origin(key string) string {
 	o := s.origins[key]
 	switch o.source {
@@ -461,58 +504,53 @@ func (s Settings) Origin(key string) string {
 		opt, _ := optionOf(key)
 		return fmt.Sprintf("%s 第 %d 行 %s = %s", FileName, o.line, opt.name(), quoted(opt, o.text))
 	}
-	return "默认值"
+	return "auto（这一版的推荐）"
 }
 
-// NonDefault lists the switches that are not at their default this start, each as "key = value（where）"; an
-// environment variable that is set always counts (whpx_kernel_irqchip's means whatever the emulator makes of it).
-// The line goes to the manager's log and so into problem reports: a variable is named, never quoted (its value is
-// whatever was typed), the same as in Summary.
-func (s Settings) NonDefault() []string {
+// Fixed lists the switches pinned this start, each as "key = 固定为 value（where）", the recommended value written out
+// included; the rest are auto. An environment variable that is set always counts (whpx_kernel_irqchip's means
+// whatever the emulator makes of it). The line goes to the manager's log and so into problem reports: a variable is
+// named, never quoted (its value is whatever was typed), the same as in Summary.
+func (s Settings) Fixed() []string {
 	var out []string
 	for _, o := range options {
-		org := s.origins[o.key]
-		switch {
-		case org.source == Env && o.passThrough:
-			out = append(out, fmt.Sprintf("%s = 由模拟器按环境变量 %s 决定", o.key, o.env))
-		case org.source != Default && o.current(s) != o.def:
-			where := fmt.Sprintf("%s 第 %d 行", FileName, org.line)
-			if org.source == Env {
-				where = "环境变量 " + o.env
-			}
-			out = append(out, fmt.Sprintf("%s = %s（%s）", o.key, quoted(o, o.current(s)), where))
+		if line, pinned := s.describe(o); pinned {
+			out = append(out, line)
 		}
 	}
 	return out
 }
 
+// describe is o's line in Fixed and Summary, and whether o is pinned (not auto).
+func (s Settings) describe(o option) (string, bool) {
+	org := s.origins[o.key]
+	switch {
+	case org.source == Env && o.passThrough:
+		// the variable is the emulator's own: what it makes of it is the emulator's business
+		return fmt.Sprintf("%s = 由模拟器按环境变量 %s 决定", o.key, o.env), true
+	case org.source == Env:
+		return fmt.Sprintf("%s = 固定为 %s（环境变量 %s）", o.key, quoted(o, o.current(s)), o.env), true
+	case org.source == File:
+		return fmt.Sprintf("%s = 固定为 %s（%s 第 %d 行）", o.key, quoted(o, o.current(s)), FileName, org.line), true
+	}
+	return fmt.Sprintf("%s = auto（%s）", o.key, o.autoText()), false
+}
+
 // Summary is what the problem report carries in place of the file itself (ModAVD/ModAVD#491): a hand-edited file can
-// hold anything (notes, names, paths), so it is never copied. One line per known switch with its effective value and
-// where that came from (the default, the file's line, or the environment variable's name, not its value), then this
-// read's warnings. Only our own words and the person's choice of a known switch's value appear in it.
+// hold anything (notes, names, paths), so it is never copied. One line per known switch: auto and what it is now, or
+// pinned to which value where (the file's line, or the environment variable's name, not its value), then this read's
+// warnings. Only our own words and the person's choice of a known switch's value appear in it.
 func Summary(dir string, getenv func(string) string) []string {
 	s, warnings := Load(dir, getenv)
 	out := []string{
 		"modavd.toml 整理后的内容：每个已识别的开关的有效值和来源，再加上这次读文件的警告。",
+		"auto 是跟随这一版 ModAVD 的推荐，括号里是它现在是什么；固定为 … 是用户写死的值。",
 		"文件里用户自己写的注释和其它文字不收集；环境变量以生成问题包这一刻的为准。",
 		"",
 	}
 	for _, o := range options {
-		org := s.origins[o.key]
-		var value, where string
-		switch {
-		case org.source == Env && o.passThrough:
-			// the variable is the emulator's own: what it makes of it is the emulator's business
-			out = append(out, fmt.Sprintf("%s = 由模拟器按环境变量 %s 决定", o.key, o.env))
-			continue
-		case org.source == Env:
-			value, where = quoted(o, o.current(s)), "环境变量 "+o.env
-		case org.source == File:
-			value, where = quoted(o, o.current(s)), fmt.Sprintf("%s 第 %d 行", FileName, org.line)
-		default:
-			value, where = quoted(o, o.current(s)), "默认值"
-		}
-		out = append(out, fmt.Sprintf("%s = %s（%s）", o.key, value, where))
+		line, _ := s.describe(o)
+		out = append(out, line)
 	}
 	out = append(out, "")
 	if len(warnings) == 0 {
@@ -560,16 +598,18 @@ func quoted(o option, v string) string {
 
 // ---- parsing -----------------------------------------------------------------------------------------------------
 
-// fileValue is one switch as the file sets it: its value (valid for the switch) and line.
+// fileValue is one switch as the file sets it: its value (valid for the switch) and line; auto: written "auto" (value
+// is then the switch's auto, and the switch is not pinned).
 type fileValue struct {
 	value string
 	line  int
+	auto  bool
 }
 
 var utf8BOM = []byte{0xef, 0xbb, 0xbf}
 
 // parse reads the file's switches. A document that is not valid TOML gives nothing and one warning (the whole file
-// at its defaults); otherwise each unknown table, switch or value is left out with a warning naming its line.
+// at auto); otherwise each unknown table, switch or value is left out with a warning naming its line.
 func parse(data []byte) (map[string]fileValue, []string) {
 	data = bytes.TrimPrefix(data, utf8BOM) // Notepad may write one
 	// the full decoder first: it also rejects what the parser below lets through (a key set twice, a table defined twice)
@@ -580,10 +620,10 @@ func parse(data []byte) (map[string]fileValue, []string) {
 			// the decoder's own words ("expected keyword \"nan\"") mean nothing to the user, and may quote the line: name the
 			// line and the usual fix only
 			row, _ := de.Position()
-			return nil, []string{fmt.Sprintf("%s 第 %d 行写得不对（值要写成 true / false，或者用英文双引号括起来的文字），这次整份按默认值",
+			return nil, []string{fmt.Sprintf("%s 第 %d 行写得不对（值要写成 true / false，或者用英文双引号括起来的文字，比如 \"auto\"），这次整份按 auto",
 				FileName, row)}
 		}
-		return nil, []string{"modavd.toml 读不懂，这次整份按默认值"}
+		return nil, []string{"modavd.toml 读不懂，这次整份按 auto"}
 	}
 	vals := map[string]fileValue{}
 	var warnings []string
@@ -610,7 +650,7 @@ func parse(data []byte) (map[string]fileValue, []string) {
 	}
 	if p.Error() != nil {
 		// not expected after Unmarshal accepted the document
-		return nil, []string{"modavd.toml 读不懂，这次整份按默认值"}
+		return nil, []string{"modavd.toml 读不懂，这次整份按 auto"}
 	}
 	return vals, warnings
 }
@@ -648,20 +688,24 @@ func keyValue(p *unstable.Parser, table []string, e *unstable.Node, vals map[str
 		warn("%s 第 %d 行有一个不认识的开关，不用它%s", FileName, line, suggestion(path))
 		return
 	}
-	value, ok := valueOf(o, v)
+	value, auto, ok := valueOf(o, v)
 	if !ok {
-		warn("%s 第 %d 行 %s 的值不认识（只能是 %s），按默认值 %s", FileName, line, o.key, allowed(o), quoted(o, o.def))
+		warn("%s 第 %d 行 %s 的值不认识（只能是 %s），按 auto（%s）", FileName, line, o.key, allowed(o), o.autoText())
 		return
 	}
-	vals[o.key] = fileValue{value: value, line: line}
+	vals[o.key] = fileValue{value: value, line: line, auto: auto}
 }
 
-// valueOf is v as a value of o: a TOML boolean for a boolean switch, one of the listed strings (any case) for a
-// string switch, an array of package names (strings, each a valid name; the empty array is none) for a list.
-func valueOf(o option, v *unstable.Node) (string, bool) {
+// valueOf is v as a value of o: the string "auto" (any case) for any switch; a TOML boolean for a boolean switch, one
+// of the listed strings (any case) for a string switch, an array of package names (strings, each a valid name; the
+// empty array is none) for a list. auto says it was auto (value is then o.auto).
+func valueOf(o option, v *unstable.Node) (value string, auto, ok bool) {
+	if v.Kind == unstable.String && isAuto(string(v.Data)) {
+		return o.auto, true, true
+	}
 	if o.list {
 		if v.Kind != unstable.Array {
-			return "", false
+			return "", false, false
 		}
 		var names []string
 		it := v.Children()
@@ -671,31 +715,32 @@ func valueOf(o option, v *unstable.Node) (string, bool) {
 				continue
 			}
 			if c.Kind != unstable.String {
-				return "", false
+				return "", false, false
 			}
 			names = append(names, string(c.Data))
 		}
-		return packageList(names)
+		value, ok := packageList(names)
+		return value, false, ok
 	}
 	if o.values == nil {
 		if v.Kind == unstable.Bool {
-			return string(v.Data), true
+			return string(v.Data), false, true
 		}
-		return "", false
+		return "", false, false
 	}
 	if v.Kind != unstable.String {
-		return "", false
+		return "", false, false
 	}
 	s := strings.ToLower(strings.TrimSpace(string(v.Data)))
-	return s, slices.Contains(o.values, s)
+	return s, false, slices.Contains(o.values, s)
 }
 
 func allowed(o option) string {
 	if o.list {
-		return `英文双引号括起来的包名列表，比如 ["com.hypergryph.arknights"]`
+		return `"auto"，或者英文双引号括起来的包名列表，比如 ["com.hypergryph.arknights"]`
 	}
 	if o.values == nil {
-		return "true / false"
+		return `true / false / "auto"`
 	}
 	q := make([]string, len(o.values))
 	for k, v := range o.values {
@@ -718,23 +763,27 @@ func suggestion(path []string) string {
 // ---- template ----------------------------------------------------------------------------------------------------
 
 // Template is the file a new instance gets, and an instance without one at its next start: every switch commented
-// out, i.e. at its default.
+// out as "auto", with what auto is now and how to pin it.
 func Template() []byte {
 	var b strings.Builder
-	b.WriteString("# ModAVD 实例设置。改完下次开机生效；删掉这个文件等于全部用默认值（下次开机会再写一份这样的模板）。\n")
-	b.WriteString("# ModAVD instance settings. Changes take effect at the next start; deleting this file means all " +
-		"defaults (the next start writes this template again).\n")
-	b.WriteString("# 要改哪个开关，就去掉它那一行开头的 # 再改值。写错了的行不会挡开机，按默认值处理，管理器日志里有警告。\n")
-	b.WriteString("# To change a switch, remove the # at the start of its line and edit the value. A line written " +
-		"wrong does not stop a start: it is taken as the default, with a warning in the manager's log.\n")
+	b.WriteString("# ModAVD 实例设置。改完下次开机生效；删掉这个文件等于全部 auto（下次开机会再写一份这样的模板）。\n")
+	b.WriteString("# ModAVD instance settings. Changes take effect at the next start; deleting this file means all auto " +
+		"(the next start writes this template again).\n")
+	b.WriteString("# 开关不写或写 \"auto\"，都跟随这一版 ModAVD 的推荐，新版本可能改推荐。想固定，就去掉那一行开头的 #，" +
+		"写 true / false（名单写自己的列表）。写错了的行不会挡开机，按 auto 处理，管理器日志里有警告。\n")
+	b.WriteString("# A switch left out or written \"auto\" follows what this version of ModAVD recommends, and a new version " +
+		"may recommend something else. To pin one, remove the # at the start of its line and write true / false (or " +
+		"your own list). A line written wrong does not stop a start: it is taken as auto, with a warning in the " +
+		"manager's log.\n")
 	for _, sec := range sections {
 		fmt.Fprintf(&b, "\n[%s]\n", sec)
 		for _, o := range options {
 			if o.section() != sec {
 				continue
 			}
-			fmt.Fprintf(&b, "\n# %s\n# %s\n", o.zh, o.en)
-			line := "# " + o.name() + " = " + quoted(o, o.def)
+			zh, en := o.pinHint()
+			fmt.Fprintf(&b, "\n# %s\n# %s\n# %s\n# %s\n", o.zh, o.en, zh, en)
+			line := "# " + o.name() + " = " + strconv.Quote(AutoValue)
 			if o.values != nil {
 				line += "   # " + strings.Join(o.values, " | ")
 			}
@@ -742,6 +791,27 @@ func Template() []byte {
 		}
 	}
 	return []byte(b.String())
+}
+
+// pinHint is the template's line under a switch's comment: what auto is now and how to pin it, in both languages.
+func (o option) pinHint() (zh, en string) {
+	switch {
+	case o.list:
+		return fmt.Sprintf("auto 现在是：%s。想固定就写包名列表，比如 [\"com.hypergryph.arknights\"]，写了就整个替换推荐名单；写 [] 表示一个都不要。", o.autoText()),
+			fmt.Sprintf("auto is now: %s. To pin it, write a list of package names, such as [\"com.hypergryph.arknights\"], "+
+				"which replaces the recommended list as a whole; [] means none.", o.autoTextEn())
+	case o.values != nil:
+		var fixed []string
+		for _, v := range o.values {
+			if v != AutoValue {
+				fixed = append(fixed, strconv.Quote(v))
+			}
+		}
+		return fmt.Sprintf("auto 现在是：%s。想固定就写 %s。", o.autoText(), strings.Join(fixed, " 或 ")),
+			fmt.Sprintf("auto is now: %s. To pin it, write %s.", o.autoTextEn(), strings.Join(fixed, " or "))
+	}
+	return fmt.Sprintf("auto 现在是：%s。想固定就写 true 或 false。", o.autoText()),
+		fmt.Sprintf("auto is now: %s. To pin it, write true or false.", o.autoTextEn())
 }
 
 // EnsureTemplate writes Template into dir when it has no modavd.toml; one that is there, whatever it holds, is never

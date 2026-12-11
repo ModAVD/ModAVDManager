@@ -27,14 +27,19 @@ func TestDefaults(t *testing.T) {
 	if got := Defaults(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Defaults() = %+v, want %+v", got, want)
 	}
-	// no file: the defaults, no warning, nothing listed; the emulator gets the local APIC in the hypervisor (#487)
+	// no file: auto everywhere, no warning, nothing pinned; the emulator gets the local APIC in the hypervisor (#487)
 	s, warns := Load(t.TempDir(), noEnv)
 	if len(warns) != 0 || s.WHPXKernelIRQChip != IRQChipAuto || !s.SyncIO || !s.QoSBoost || !s.DownloadDisk || !s.ResourceWatch ||
 		!s.GfxWatchdogPatch || !s.NDKTablePatch || !s.LaunchPrefetch {
 		t.Fatalf("Load without file: %+v %q", s, warns)
 	}
-	if nd := s.NonDefault(); len(nd) != 0 {
-		t.Fatalf("NonDefault without file: %q", nd)
+	if nd := s.Fixed(); len(nd) != 0 {
+		t.Fatalf("Fixed without file: %q", nd)
+	}
+	for _, o := range options {
+		if s.Source(o.key) != Auto {
+			t.Errorf("Source(%s) = %v without file", o.key, s.Source(o.key))
+		}
 	}
 	if env := s.EmulatorEnv(true); !reflect.DeepEqual(env, []string{"ANDROID_EMU_WHPX_KERNEL_IRQCHIP=2"}) {
 		t.Fatalf("EmulatorEnv without file: %q", env)
@@ -42,21 +47,21 @@ func TestDefaults(t *testing.T) {
 	if env := s.EmulatorEnv(false); env != nil {
 		t.Fatalf("EmulatorEnv without file off Windows: %q", env)
 	}
-	if got := s.Origin(KeyDownloadDisk); got != "默认值" {
+	if got := s.Origin(KeyDownloadDisk); got != "auto（这一版的推荐）" {
 		t.Fatalf("Origin = %q", got)
 	}
 }
 
-func TestTemplateIsAllDefaults(t *testing.T) {
+func TestTemplateIsAllAuto(t *testing.T) {
 	tpl := string(Template())
 	vals, warns := parse([]byte(tpl))
 	if len(vals) != 0 || len(warns) != 0 {
 		t.Fatalf("template sets %v, warnings %q", vals, warns)
 	}
-	if !strings.HasPrefix(tpl, "# ModAVD 实例设置。改完下次开机生效；删掉这个文件等于全部用默认值") {
+	if !strings.HasPrefix(tpl, "# ModAVD 实例设置。改完下次开机生效；删掉这个文件等于全部 auto") {
 		t.Fatalf("template head: %q", tpl[:80])
 	}
-	// uncommenting every switch line gives exactly the defaults
+	// uncommenting every switch line gives auto everywhere: nothing pinned
 	var lines []string
 	for _, line := range strings.Split(tpl, "\n") {
 		for _, o := range options {
@@ -70,14 +75,134 @@ func TestTemplateIsAllDefaults(t *testing.T) {
 	if len(warns) != 0 || len(vals) != len(options) {
 		t.Fatalf("uncommented template: %v %q", vals, warns)
 	}
+	s, _ := resolve(vals, noEnv)
+	if nd := s.Fixed(); len(nd) != 0 {
+		t.Errorf("uncommented template pins %q", nd)
+	}
 	for _, o := range options {
-		if vals[o.key].value != o.def {
-			t.Errorf("%s = %q, default %q", o.key, vals[o.key].value, o.def)
+		if !vals[o.key].auto || vals[o.key].value != o.auto {
+			t.Errorf("%s = %+v, want auto %q", o.key, vals[o.key], o.auto)
 		}
-		// each switch has its comment in both languages
-		if !strings.Contains(tpl, "# "+o.zh+"\n# "+o.en+"\n# "+o.name()+" = ") {
+		// each switch has its comment in both languages, then what auto is now and how to pin it, then key = "auto"
+		zh, en := o.pinHint()
+		if !strings.Contains(tpl, "# "+o.zh+"\n# "+o.en+"\n# "+zh+"\n# "+en+"\n# "+o.name()+` = "auto"`) {
 			t.Errorf("%s: comment missing", o.key)
 		}
+	}
+	for _, want := range []string{
+		"\n# auto 现在是：开。想固定就写 true 或 false。\n# auto is now: on. To pin it, write true or false.\n# sync_io = \"auto\"\n",
+		"\n# auto 现在是：交给虚拟化层，Windows 10、11 都交。想固定就写 \"on\" 或 \"off\"。\n" +
+			"# auto is now: hand it to the hypervisor, on Windows 10 and 11 alike. To pin it, write \"on\" or \"off\".\n" +
+			"# whpx_kernel_irqchip = \"auto\"   # auto | on | off\n",
+		"\n# auto 现在是：明日方舟官服、B 服。想固定就写包名列表，比如 [\"com.hypergryph.arknights\"]，写了就整个替换推荐名单；写 [] 表示一个都不要。\n",
+	} {
+		if !strings.Contains(tpl, want) {
+			t.Errorf("template lacks %q:\n%s", want, tpl)
+		}
+	}
+}
+
+// "auto" in the file, for every kind of switch and in any case, is the same as not writing it: the recommendation,
+// not pinned, "auto（…）" in the summary.
+func TestAutoInFile(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "[emulator]\nwhpx_kernel_irqchip = \"Auto\"\nsync_io = \" AUTO \"\n[host]\nqos_boost = \"auto\"\n"+
+		"[guest]\nndk_fast_sigsegv = \"auto\"\nndk_direct_chain = \"auto\"\nlaunch_prefetch = \"auto\"\n")
+	s, warns := Load(dir, noEnv)
+	if len(warns) != 0 {
+		t.Fatalf("warnings %q", warns)
+	}
+	got := s
+	got.origins = nil
+	if !reflect.DeepEqual(got, Defaults()) {
+		t.Fatalf("got %+v, want the recommendation", got)
+	}
+	if nd := s.Fixed(); len(nd) != 0 {
+		t.Errorf("Fixed = %q", nd)
+	}
+	for _, key := range []string{KeyWHPXKernelIRQChip, KeySyncIO, KeyQoSBoost, KeyNDKFastSigsegv, KeyNDKDirectChain, KeyLaunchPrefetch} {
+		if s.Source(key) != Auto {
+			t.Errorf("Source(%s) = %v", key, s.Source(key))
+		}
+	}
+	if env := s.EmulatorEnv(true); !reflect.DeepEqual(env, []string{"ANDROID_EMU_WHPX_KERNEL_IRQCHIP=2"}) {
+		t.Errorf("EmulatorEnv = %q", env)
+	}
+	sum := strings.Join(Summary(dir, noEnv), "\n")
+	for _, want := range []string{
+		"\nemulator.whpx_kernel_irqchip = auto（交给虚拟化层，Windows 10、11 都交）\n",
+		"\nemulator.sync_io = auto（开）\n",
+		"\nguest.ndk_fast_sigsegv = auto（明日方舟官服、B 服）\n",
+		"\nguest.ndk_direct_chain = auto（明日方舟官服、B 服）\n",
+		"\n警告：无",
+	} {
+		if !strings.Contains(sum, want) {
+			t.Errorf("Summary lacks %q:\n%s", want, sum)
+		}
+	}
+	// "auto" is a string: bare it is not TOML, and the whole file is auto with one warning naming the line
+	write(t, dir, "[guest]\ndownload_disk = false\nsync_io = auto\n")
+	if s, warns := Load(dir, noEnv); !s.DownloadDisk || len(warns) != 1 || !strings.Contains(warns[0], "第 3 行写得不对") {
+		t.Errorf("bare auto: %+v %q", s, warns)
+	}
+}
+
+// What auto stands for is the table's entry: changing it changes every instance that did not pin the switch, and none
+// that did.
+func TestAutoFollowsTheTable(t *testing.T) {
+	k := -1
+	for i, o := range options {
+		if o.key == KeySyncIO {
+			k = i
+		}
+	}
+	saved := options[k].auto
+	options[k].auto = "false"
+	defer func() { options[k].auto = saved }()
+	dir := t.TempDir()
+	if s, _ := Load(dir, noEnv); s.SyncIO || s.Source(KeySyncIO) != Auto {
+		t.Errorf("no file: %+v", s)
+	}
+	write(t, dir, "[emulator]\nsync_io = \"auto\"\n")
+	if s, _ := Load(dir, noEnv); s.SyncIO {
+		t.Errorf("auto: %+v", s)
+	}
+	if sum := strings.Join(Summary(dir, noEnv), "\n"); !strings.Contains(sum, "\nemulator.sync_io = auto（关）\n") {
+		t.Errorf("Summary:\n%s", sum)
+	}
+	write(t, dir, "[emulator]\nsync_io = true\n")
+	s, _ := Load(dir, noEnv)
+	if !s.SyncIO || s.Source(KeySyncIO) != File {
+		t.Errorf("pinned true: %+v", s)
+	}
+	if nd := s.Fixed(); !reflect.DeepEqual(nd, []string{"emulator.sync_io = 固定为 true（modavd.toml 第 2 行）"}) {
+		t.Errorf("Fixed = %q", nd)
+	}
+}
+
+// A variable set to auto (any case, spaces around) is as if unset: the file, then the recommendation, no warning.
+func TestAutoInEnv(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "[host]\nqos_boost = false\n[guest]\nndk_fast_sigsegv = [\"com.a.b\"]\n")
+	env := envOf2(map[string]string{"MODAVD_QOS_BOOST": " Auto ", NDKFastSigsegvEnv: "AUTO", "MODAVD_DL_DISK": "auto"})
+	s, warns := Load(dir, env)
+	if len(warns) != 0 {
+		t.Fatalf("warnings %q", warns)
+	}
+	if s.QoSBoost || s.Source(KeyQoSBoost) != File || !reflect.DeepEqual(s.NDKFastSigsegv, []string{"com.a.b"}) ||
+		s.Source(KeyNDKFastSigsegv) != File || !s.DownloadDisk || s.Source(KeyDownloadDisk) != Auto {
+		t.Errorf("got %+v", s)
+	}
+	if nd := s.Fixed(); !reflect.DeepEqual(nd, []string{
+		"host.qos_boost = 固定为 false（modavd.toml 第 2 行）",
+		`guest.ndk_fast_sigsegv = 固定为 ["com.a.b"]（modavd.toml 第 4 行）`,
+	}) {
+		t.Errorf("Fixed = %q", nd)
+	}
+	// the emulator's own variable is passed on whatever it holds: auto there is the emulator's business
+	if s, _ := Load(t.TempDir(), envOf2(map[string]string{IRQChipEnv: "auto"})); s.Source(KeyWHPXKernelIRQChip) != Env ||
+		s.EmulatorEnv(true) != nil {
+		t.Errorf("%s=auto: %v %q", IRQChipEnv, s.Source(KeyWHPXKernelIRQChip), s.EmulatorEnv(true))
 	}
 }
 
@@ -101,12 +226,12 @@ func TestParseValues(t *testing.T) {
 	if got := s.Origin(KeyWHPXKernelIRQChip); got != `modavd.toml 第 3 行 whpx_kernel_irqchip = "off"` {
 		t.Errorf("Origin = %q", got)
 	}
-	nd := s.NonDefault()
-	if len(nd) != 8 || nd[0] != `emulator.whpx_kernel_irqchip = "off"（modavd.toml 第 3 行）` ||
-		nd[3] != "guest.download_disk = false（modavd.toml 第 8 行）" || nd[5] != "guest.gfx_watchdog_patch = false（modavd.toml 第 10 行）" ||
-		nd[6] != "guest.ndk_table_patch = false（modavd.toml 第 11 行）" ||
-		nd[7] != "guest.launch_prefetch = false（modavd.toml 第 12 行）" {
-		t.Errorf("NonDefault = %q", nd)
+	nd := s.Fixed()
+	if len(nd) != 8 || nd[0] != `emulator.whpx_kernel_irqchip = 固定为 "off"（modavd.toml 第 3 行）` ||
+		nd[3] != "guest.download_disk = 固定为 false（modavd.toml 第 8 行）" || nd[5] != "guest.gfx_watchdog_patch = 固定为 false（modavd.toml 第 10 行）" ||
+		nd[6] != "guest.ndk_table_patch = 固定为 false（modavd.toml 第 11 行）" ||
+		nd[7] != "guest.launch_prefetch = 固定为 false（modavd.toml 第 12 行）" {
+		t.Errorf("Fixed = %q", nd)
 	}
 	if env := s.EmulatorEnv(true); !reflect.DeepEqual(env, []string{"ANDROID_EMU_WHPX_KERNEL_IRQCHIP=0"}) {
 		t.Errorf("EmulatorEnv = %q", env)
@@ -117,7 +242,7 @@ func TestParseValues(t *testing.T) {
 }
 
 func TestParseOtherForms(t *testing.T) {
-	// dotted keys at the top, an inline table, explicit defaults (not listed as non-default)
+	// dotted keys at the top, an inline table; values that equal the recommendation written out are pinned all the same
 	vals, warns := parse([]byte("emulator.whpx_kernel_irqchip = \"on\"\nguest = { download_disk = false, resource_watch = true }\n" +
 		"[host]\nqos_boost = true\n"))
 	if len(warns) != 0 {
@@ -127,21 +252,26 @@ func TestParseOtherForms(t *testing.T) {
 	if s.WHPXKernelIRQChip != IRQChipOn || s.DownloadDisk || !s.ResourceWatch || !s.QoSBoost || !s.SyncIO {
 		t.Fatalf("got %+v", s)
 	}
-	if nd := s.NonDefault(); len(nd) != 2 {
-		t.Errorf("NonDefault = %q", nd)
+	if nd := s.Fixed(); !reflect.DeepEqual(nd, []string{
+		`emulator.whpx_kernel_irqchip = 固定为 "on"（modavd.toml 第 1 行）`,
+		"host.qos_boost = 固定为 true（modavd.toml 第 4 行）",
+		"guest.download_disk = 固定为 false（modavd.toml 第 2 行）",
+		"guest.resource_watch = 固定为 true（modavd.toml 第 2 行）",
+	}) {
+		t.Errorf("Fixed = %q", nd)
 	}
 	if env := s.EmulatorEnv(true); !reflect.DeepEqual(env, []string{"ANDROID_EMU_WHPX_KERNEL_IRQCHIP=2"}) {
 		t.Errorf("EmulatorEnv = %q", env)
 	}
 	// "auto" written out: the same as on, Windows 10 included
-	s, _ = resolve(map[string]fileValue{KeyWHPXKernelIRQChip: {value: IRQChipAuto, line: 1}}, noEnv)
+	s, _ = resolve(map[string]fileValue{KeyWHPXKernelIRQChip: {value: IRQChipAuto, line: 1, auto: true}}, noEnv)
 	if env := s.EmulatorEnv(true); !reflect.DeepEqual(env, []string{"ANDROID_EMU_WHPX_KERNEL_IRQCHIP=2"}) {
 		t.Errorf("auto: EmulatorEnv = %q", env)
 	}
 }
 
-// A broken document is the defaults and one warning naming the line; it never fails.
-func TestBrokenFileIsDefaults(t *testing.T) {
+// A broken document is all auto and one warning naming the line; it never fails.
+func TestBrokenFileIsAuto(t *testing.T) {
 	for name, text := range map[string]string{
 		"syntax":          "[guest]\ndownload_disk = false\nresource_watch = \n",
 		"no equals":       "[guest]\ndownload_disk false\n",
@@ -155,16 +285,16 @@ func TestBrokenFileIsDefaults(t *testing.T) {
 			s, warns := Load(dir, noEnv)
 			s.origins = nil
 			if !reflect.DeepEqual(s, Defaults()) {
-				t.Errorf("got %+v, want the defaults", s)
+				t.Errorf("got %+v, want auto", s)
 			}
-			if len(warns) != 1 || !strings.Contains(warns[0], "这次整份按默认值") || !strings.Contains(warns[0], "modavd.toml") {
+			if len(warns) != 1 || !strings.Contains(warns[0], "这次整份按 auto") || !strings.Contains(warns[0], "modavd.toml") {
 				t.Errorf("warnings %q", warns)
 			}
 		})
 	}
 	// the line is named with the usual fix, not in the decoder's words and without the line itself
 	_, warns := parse([]byte("[guest]\ndownload_disk = false\nresource_watch = \n"))
-	want := "modavd.toml 第 3 行写得不对（值要写成 true / false，或者用英文双引号括起来的文字），这次整份按默认值"
+	want := "modavd.toml 第 3 行写得不对（值要写成 true / false，或者用英文双引号括起来的文字，比如 \"auto\"），这次整份按 auto"
 	if len(warns) != 1 || warns[0] != want {
 		t.Errorf("warnings %q, want %q", warns, want)
 	}
@@ -270,25 +400,26 @@ func TestDottedKeysMatchBySegment(t *testing.T) {
 func TestSummary(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "# private note about Dave\n[emulator]\nwhpx_kernel_irqchip = \"on\"\nsync_io = \"maybe\"\n"+
-		"[host]\nqos_boost = false\n[guest]\nresource_watch = false  # why\nmy_secret = 1\n")
+		"[host]\nqos_boost = false\n[guest]\nresource_watch = false  # why\nmy_secret = 1\nlaunch_prefetch = \"auto\"\n")
 	got := strings.Join(Summary(dir, envOf2(map[string]string{"MODAVD_RES_WATCH": "off", "MODAVD_DL_DISK": "true"})), "\n")
 	want := strings.Join([]string{
 		"modavd.toml 整理后的内容：每个已识别的开关的有效值和来源，再加上这次读文件的警告。",
+		"auto 是跟随这一版 ModAVD 的推荐，括号里是它现在是什么；固定为 … 是用户写死的值。",
 		"文件里用户自己写的注释和其它文字不收集；环境变量以生成问题包这一刻的为准。",
 		"",
-		`emulator.whpx_kernel_irqchip = "on"（modavd.toml 第 3 行）`,
-		"emulator.sync_io = true（默认值）",
-		"host.qos_boost = false（modavd.toml 第 6 行）",
-		"guest.download_disk = true（环境变量 MODAVD_DL_DISK）",
-		"guest.resource_watch = false（环境变量 MODAVD_RES_WATCH）",
-		`guest.ndk_fast_sigsegv = ["com.hypergryph.arknights", "com.hypergryph.arknights.bilibili"]（默认值）`,
-		`guest.ndk_direct_chain = ["com.hypergryph.arknights", "com.hypergryph.arknights.bilibili"]（默认值）`,
-		"guest.gfx_watchdog_patch = true（默认值）",
-		"guest.ndk_table_patch = true（默认值）",
-		"guest.launch_prefetch = true（默认值）",
+		`emulator.whpx_kernel_irqchip = 固定为 "on"（modavd.toml 第 3 行）`,
+		"emulator.sync_io = auto（开）",
+		"host.qos_boost = 固定为 false（modavd.toml 第 6 行）",
+		"guest.download_disk = 固定为 true（环境变量 MODAVD_DL_DISK）",
+		"guest.resource_watch = 固定为 false（环境变量 MODAVD_RES_WATCH）",
+		"guest.ndk_fast_sigsegv = auto（明日方舟官服、B 服）",
+		"guest.ndk_direct_chain = auto（明日方舟官服、B 服）",
+		"guest.gfx_watchdog_patch = auto（开）",
+		"guest.ndk_table_patch = auto（开）",
+		"guest.launch_prefetch = auto（开）",
 		"",
 		"警告：",
-		`- modavd.toml 第 4 行 emulator.sync_io 的值不认识（只能是 true / false），按默认值 true`,
+		`- modavd.toml 第 4 行 emulator.sync_io 的值不认识（只能是 true / false / "auto"），按 auto（开）`,
 		"- modavd.toml 第 9 行有一个不认识的开关，不用它",
 	}, "\n")
 	if got != want {
@@ -308,7 +439,7 @@ func TestSummary(t *testing.T) {
 	dir = t.TempDir()
 	write(t, dir, string(Template()))
 	got = strings.Join(Summary(dir, noEnv), "\n")
-	if !strings.HasSuffix(got, "\n\n警告：无") {
+	if !strings.HasSuffix(got, "\n\n警告：无") || strings.Contains(got, "= 固定为") {
 		t.Errorf("Summary of the template:\n%s", got)
 	}
 }
@@ -335,8 +466,8 @@ func TestBadEntriesAreSkipped(t *testing.T) {
 		t.Errorf("values %v", vals)
 	}
 	want := []string{
-		`modavd.toml 第 2 行 emulator.whpx_kernel_irqchip 的值不认识（只能是 "auto" / "on" / "off"），按默认值 "auto"`,
-		`modavd.toml 第 3 行 emulator.sync_io 的值不认识（只能是 true / false），按默认值 true`,
+		`modavd.toml 第 2 行 emulator.whpx_kernel_irqchip 的值不认识（只能是 "auto" / "on" / "off"），按 auto（交给虚拟化层，Windows 10、11 都交）`,
+		`modavd.toml 第 3 行 emulator.sync_io 的值不认识（只能是 true / false / "auto"），按 auto（开）`,
 		"modavd.toml 第 4 行有一个不认识的开关，不用它",
 		"modavd.toml 第 7 行有一个不认识的开关，不用它（是不是要写在 [host] 下面？）",
 		"modavd.toml 第 8 行有一个不认识的段，它下面的开关都不用（认识的段：emulator、host、guest）",
@@ -354,15 +485,15 @@ func TestBadEntriesAreSkipped(t *testing.T) {
 	}
 }
 
-// The order: a set environment variable, the file, the default.
+// The order: a set environment variable, the file, auto.
 func TestPrecedence(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "[emulator]\nwhpx_kernel_irqchip = \"on\"\nsync_io = false\n[host]\nqos_boost = false\n[guest]\ndownload_disk = false\n")
 	env := map[string]string{
 		"MODAVD_SYNC_IO":         "on",   // wins over the file's false
 		"MODAVD_QOS_BOOST":       "",     // empty: the file's false
-		"MODAVD_RES_WATCH":       " Off", // wins over the default
-		"MODAVD_LAUNCH_PREFETCH": "0",    // wins over the default
+		"MODAVD_RES_WATCH":       " Off", // wins over auto
+		"MODAVD_LAUNCH_PREFETCH": "0",    // wins over auto
 		IRQChipEnv:               "0",    // inherited by the emulator: the file's "on" is not used
 	}
 	s, warns := Load(dir, envOf2(env))
@@ -373,7 +504,7 @@ func TestPrecedence(t *testing.T) {
 		t.Errorf("got %+v", s)
 	}
 	for key, want := range map[string]Source{KeySyncIO: Env, KeyQoSBoost: File, KeyDownloadDisk: File, KeyResourceWatch: Env,
-		KeyLaunchPrefetch: Env, KeyWHPXKernelIRQChip: Env} {
+		KeyLaunchPrefetch: Env, KeyWHPXKernelIRQChip: Env, KeyGfxWatchdogPatch: Auto} {
 		if got := s.Source(key); got != want {
 			t.Errorf("Source(%s) = %v, want %v", key, got, want)
 		}
@@ -387,13 +518,15 @@ func TestPrecedence(t *testing.T) {
 	want := []string{
 		// the variables are named, not quoted: this line goes to the log and into problem reports
 		"emulator.whpx_kernel_irqchip = 由模拟器按环境变量 ANDROID_EMU_WHPX_KERNEL_IRQCHIP 决定",
-		"host.qos_boost = false（modavd.toml 第 5 行）",
-		"guest.download_disk = false（modavd.toml 第 7 行）",
-		"guest.resource_watch = false（环境变量 MODAVD_RES_WATCH）",
-		"guest.launch_prefetch = false（环境变量 MODAVD_LAUNCH_PREFETCH）",
+		// pinned to what auto is now: still pinned
+		"emulator.sync_io = 固定为 true（环境变量 MODAVD_SYNC_IO）",
+		"host.qos_boost = 固定为 false（modavd.toml 第 5 行）",
+		"guest.download_disk = 固定为 false（modavd.toml 第 7 行）",
+		"guest.resource_watch = 固定为 false（环境变量 MODAVD_RES_WATCH）",
+		"guest.launch_prefetch = 固定为 false（环境变量 MODAVD_LAUNCH_PREFETCH）",
 	}
-	if nd := s.NonDefault(); !reflect.DeepEqual(nd, want) {
-		t.Errorf("NonDefault\n%q\nwant\n%q", nd, want)
+	if nd := s.Fixed(); !reflect.DeepEqual(nd, want) {
+		t.Errorf("Fixed\n%q\nwant\n%q", nd, want)
 	}
 	// without the variables the file counts
 	s, _ = Load(dir, noEnv)
@@ -407,21 +540,21 @@ func TestPrecedence(t *testing.T) {
 	}
 }
 
-// The graphics library's watchdog patch (hmfix): on by default, the file or MODAVD_GFX_WD_PATCH=0 turn it off; the
-// variable wins over the file either way, a value it does not understand is not used; off is listed as not default and
-// lands in the problem report's summary.
+// The graphics library's watchdog patch (hmfix): auto is on, the file or MODAVD_GFX_WD_PATCH=0 turn it off; the
+// variable wins over the file either way, a value it does not understand is not used; pinned off is listed and lands
+// in the problem report's summary.
 func TestGfxWatchdogPatch(t *testing.T) {
 	dir := t.TempDir()
-	if s, _ := Load(dir, noEnv); !s.GfxWatchdogPatch || s.Source(KeyGfxWatchdogPatch) != Default {
-		t.Fatalf("default: %+v", s)
+	if s, _ := Load(dir, noEnv); !s.GfxWatchdogPatch || s.Source(KeyGfxWatchdogPatch) != Auto {
+		t.Fatalf("auto: %+v", s)
 	}
 	write(t, dir, "[guest]\ngfx_watchdog_patch = false\n")
 	s, warns := Load(dir, noEnv)
 	if len(warns) != 0 || s.GfxWatchdogPatch || s.Source(KeyGfxWatchdogPatch) != File {
 		t.Fatalf("file: %+v %q", s, warns)
 	}
-	if nd := s.NonDefault(); !reflect.DeepEqual(nd, []string{"guest.gfx_watchdog_patch = false（modavd.toml 第 2 行）"}) {
-		t.Errorf("NonDefault = %q", nd)
+	if nd := s.Fixed(); !reflect.DeepEqual(nd, []string{"guest.gfx_watchdog_patch = 固定为 false（modavd.toml 第 2 行）"}) {
+		t.Errorf("Fixed = %q", nd)
 	}
 	if got := s.Origin(KeyGfxWatchdogPatch); got != "modavd.toml 第 2 行 gfx_watchdog_patch = false" {
 		t.Errorf("Origin = %q", got)
@@ -444,26 +577,26 @@ func TestGfxWatchdogPatch(t *testing.T) {
 		t.Errorf("wrong table: %+v %q", s, warns)
 	}
 	write(t, dir, "[guest]\ngfx_watchdog_patch = false\n")
-	if got := strings.Join(Summary(dir, noEnv), "\n"); !strings.Contains(got, "\nguest.gfx_watchdog_patch = false（modavd.toml 第 2 行）\n") {
+	if got := strings.Join(Summary(dir, noEnv), "\n"); !strings.Contains(got, "\nguest.gfx_watchdog_patch = 固定为 false（modavd.toml 第 2 行）\n") {
 		t.Errorf("Summary:\n%s", got)
 	}
 }
 
-// The translation table patch: on by default; the file or MODAVD_NDK_TABLE_PATCH=0 turn it off, 1 in the variable
-// turns on what the file turned off, a value it does not understand is not used; off is listed as not default and
-// lands in the problem report's summary.
+// The translation table patch: auto is on; the file or MODAVD_NDK_TABLE_PATCH=0 turn it off, 1 in the variable
+// turns on what the file turned off, a value it does not understand is not used; pinned off is listed and lands in
+// the problem report's summary.
 func TestNDKTablePatch(t *testing.T) {
 	dir := t.TempDir()
-	if s, _ := Load(dir, noEnv); !s.NDKTablePatch || s.Source(KeyNDKTablePatch) != Default {
-		t.Fatalf("default: %+v", s)
+	if s, _ := Load(dir, noEnv); !s.NDKTablePatch || s.Source(KeyNDKTablePatch) != Auto {
+		t.Fatalf("auto: %+v", s)
 	}
 	write(t, dir, "[guest]\nndk_table_patch = false\n")
 	s, warns := Load(dir, noEnv)
 	if len(warns) != 0 || s.NDKTablePatch || s.Source(KeyNDKTablePatch) != File || !s.GfxWatchdogPatch {
 		t.Fatalf("file: %+v %q", s, warns)
 	}
-	if nd := s.NonDefault(); !reflect.DeepEqual(nd, []string{"guest.ndk_table_patch = false（modavd.toml 第 2 行）"}) {
-		t.Errorf("NonDefault = %q", nd)
+	if nd := s.Fixed(); !reflect.DeepEqual(nd, []string{"guest.ndk_table_patch = 固定为 false（modavd.toml 第 2 行）"}) {
+		t.Errorf("Fixed = %q", nd)
 	}
 	if s, _ := Load(dir, envOf2(map[string]string{"MODAVD_NDK_TABLE_PATCH": "1"})); !s.NDKTablePatch || s.Source(KeyNDKTablePatch) != Env {
 		t.Errorf("variable 1 over the file's false: %+v", s)
@@ -471,18 +604,18 @@ func TestNDKTablePatch(t *testing.T) {
 	if s, _ := Load(t.TempDir(), envOf2(map[string]string{"MODAVD_NDK_TABLE_PATCH": "0"})); s.NDKTablePatch || s.Source(KeyNDKTablePatch) != Env {
 		t.Errorf("variable 0: %+v", s)
 	}
-	// a value it does not understand turns nothing off: the default stays, one warning naming the variable
+	// a value it does not understand turns nothing off: auto stays, one warning naming the variable
 	if s, warns := Load(t.TempDir(), envOf2(map[string]string{"MODAVD_NDK_TABLE_PATCH": "disable"})); !s.NDKTablePatch ||
-		s.Source(KeyNDKTablePatch) != Default || len(warns) != 1 || !strings.Contains(warns[0], "MODAVD_NDK_TABLE_PATCH") {
+		s.Source(KeyNDKTablePatch) != Auto || len(warns) != 1 || !strings.Contains(warns[0], "MODAVD_NDK_TABLE_PATCH") {
 		t.Errorf("variable disable: %+v %q", s, warns)
 	}
-	// a string is not a boolean: the default stays, one warning naming the switch
+	// a string other than "auto" is not a boolean: auto stays, one warning naming the switch
 	write(t, dir, "[guest]\nndk_table_patch = \"no\"\n")
 	if s, warns := Load(dir, noEnv); !s.NDKTablePatch || len(warns) != 1 || !strings.Contains(warns[0], "guest.ndk_table_patch 的值不认识") {
 		t.Errorf("string value: %+v %q", s, warns)
 	}
 	write(t, dir, "[guest]\nndk_table_patch = false\n")
-	if got := strings.Join(Summary(dir, noEnv), "\n"); !strings.Contains(got, "\nguest.ndk_table_patch = false（modavd.toml 第 2 行）\n") {
+	if got := strings.Join(Summary(dir, noEnv), "\n"); !strings.Contains(got, "\nguest.ndk_table_patch = 固定为 false（modavd.toml 第 2 行）\n") {
 		t.Errorf("Summary:\n%s", got)
 	}
 }
@@ -494,7 +627,7 @@ func TestUnreadableFile(t *testing.T) {
 	}
 	s, warns := Load(dir, noEnv)
 	s.origins = nil
-	if !reflect.DeepEqual(s, Defaults()) || len(warns) != 1 || !strings.Contains(warns[0], "读不了") {
+	if !reflect.DeepEqual(s, Defaults()) || len(warns) != 1 || !strings.Contains(warns[0], "读不了，这次全按 auto") {
 		t.Fatalf("got %+v %q", s, warns)
 	}
 }
@@ -526,11 +659,29 @@ func TestEnsureTemplate(t *testing.T) {
 	}
 }
 
+// An older file keeps working: what it pinned stays pinned, the template of an earlier version (every switch commented
+// out at the value it had then) is all auto.
+func TestOlderFiles(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "# ModAVD 实例设置。删掉这个文件等于全部用默认值\n[emulator]\n# sync_io = true\nwhpx_kernel_irqchip = \"auto\"\n"+
+		"[guest]\n# download_disk = true\nndk_fast_sigsegv = [\"com.hypergryph.arknights\", \"com.hypergryph.arknights.bilibili\"]\nresource_watch = false\n")
+	s, warns := Load(dir, noEnv)
+	if len(warns) != 0 || s.ResourceWatch || !s.SyncIO || !s.DownloadDisk || !reflect.DeepEqual(s.NDKFastSigsegv, defaultNoSigsegv) {
+		t.Fatalf("got %+v %q", s, warns)
+	}
+	if nd := s.Fixed(); !reflect.DeepEqual(nd, []string{
+		"guest.resource_watch = 固定为 false（modavd.toml 第 8 行）",
+		`guest.ndk_fast_sigsegv = 固定为 ["com.hypergryph.arknights", "com.hypergryph.arknights.bilibili"]（modavd.toml 第 7 行）`,
+	}) {
+		t.Errorf("Fixed = %q", nd)
+	}
+}
+
 // A switch's variable: 1 / true / on / yes turn it on, 0 / false / off / no off (any case, spaces around); any other
-// value is not used (the file, then the default) and is one warning that does not repeat the value.
+// value is not used (the file, then auto) and is one warning that does not repeat the value.
 func TestEnvSwitchValues(t *testing.T) {
-	const warning = "环境变量 MODAVD_QOS_BOOST 的值不认识，这次没用它：写 1 打开、0 关闭"
-	// qos_boost is on by default; the file below turns it off
+	const warning = "环境变量 MODAVD_QOS_BOOST 的值不认识，这次没用它：写 1 打开、0 关闭、auto 跟随推荐"
+	// qos_boost is auto (on); the file below turns it off
 	const fileFalse = "[host]\nqos_boost = false\n"
 	for _, c := range []struct {
 		env  string
@@ -555,9 +706,9 @@ func TestEnvSwitchValues(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"2", "enable", " maybe "} {
-		// not in the file: the default
+		// not in the file: auto
 		s, warns := Load(t.TempDir(), envOf2(map[string]string{"MODAVD_QOS_BOOST": bad}))
-		if !s.QoSBoost || s.Source(KeyQoSBoost) != Default || !reflect.DeepEqual(warns, []string{warning}) {
+		if !s.QoSBoost || s.Source(KeyQoSBoost) != Auto || !reflect.DeepEqual(warns, []string{warning}) {
 			t.Errorf("env %q, no file: %v %v %q", bad, s.QoSBoost, s.Source(KeyQoSBoost), warns)
 		}
 		// in the file: the file
@@ -581,23 +732,22 @@ func TestEnvSwitchValues(t *testing.T) {
 	}
 }
 
-// defaultNoSigsegv is ndk_fast_sigsegv's default: Arknights, official and Bilibili servers.
+// defaultNoSigsegv is what ndk_fast_sigsegv's auto stands for: Arknights, official and Bilibili servers.
 var defaultNoSigsegv = []string{"com.hypergryph.arknights", "com.hypergryph.arknights.bilibili"}
 
-// defaultDirectChain is ndk_direct_chain's default: Arknights, official and Bilibili servers.
+// defaultDirectChain is what ndk_direct_chain's auto stands for: Arknights, official and Bilibili servers.
 var defaultDirectChain = []string{"com.hypergryph.arknights", "com.hypergryph.arknights.bilibili"}
 
-// ndk_fast_sigsegv (ModAVD/ModAVD#488): Arknights by default; an array of package names in the file replaces that,
-// each kept once in the order written; an empty array is none (and so not the default); anything else is that line
-// not used (the default list applies), with a warning that does not quote it.
+// ndk_fast_sigsegv (ModAVD/ModAVD#488): auto is Arknights; an array of package names in the file replaces that and
+// pins it, each kept once in the order written; an empty array is none; anything else is that line not used (auto
+// applies), with a warning that does not quote it.
 func TestPackageListInFile(t *testing.T) {
-	// no file, or the template: the default list, not listed as changed
+	// no file, or the template: the auto list, not pinned
 	if s, warns := Load(t.TempDir(), noEnv); len(warns) != 0 || !reflect.DeepEqual(s.NDKFastSigsegv, defaultNoSigsegv) ||
-		len(s.NonDefault()) != 0 || s.Source(KeyNDKFastSigsegv) != Default {
-		t.Fatalf("no file: %q %q %q", s.NDKFastSigsegv, warns, s.NonDefault())
+		len(s.Fixed()) != 0 || s.Source(KeyNDKFastSigsegv) != Auto {
+		t.Fatalf("no file: %q %q %q", s.NDKFastSigsegv, warns, s.Fixed())
 	}
-	if !strings.Contains(string(Template()),
-		"\n# ndk_fast_sigsegv = [\"com.hypergryph.arknights\", \"com.hypergryph.arknights.bilibili\"]\n") {
+	if !strings.Contains(string(Template()), "\n# ndk_fast_sigsegv = \"auto\"\n") {
 		t.Errorf("template:\n%s", Template())
 	}
 	dir := t.TempDir()
@@ -609,9 +759,9 @@ func TestPackageListInFile(t *testing.T) {
 	if got := s.Origin(KeyNDKFastSigsegv); got != `modavd.toml 第 2 行 ndk_fast_sigsegv = ["com.hypergryph.arknights", "com.example.Game_2"]` {
 		t.Errorf("Origin = %q", got)
 	}
-	if nd := s.NonDefault(); !reflect.DeepEqual(nd, []string{
-		`guest.ndk_fast_sigsegv = ["com.hypergryph.arknights", "com.example.Game_2"]（modavd.toml 第 2 行）`}) {
-		t.Errorf("NonDefault = %q", nd)
+	if nd := s.Fixed(); !reflect.DeepEqual(nd, []string{
+		`guest.ndk_fast_sigsegv = 固定为 ["com.hypergryph.arknights", "com.example.Game_2"]（modavd.toml 第 2 行）`}) {
+		t.Errorf("Fixed = %q", nd)
 	}
 	// written out empty, multi-line with a trailing comma, as a dotted key
 	for text, want := range map[string][]string{
@@ -625,17 +775,17 @@ func TestPackageListInFile(t *testing.T) {
 			t.Errorf("%q: got %q %q", text, s.NDKFastSigsegv, warns)
 		}
 	}
-	// turned off: the empty list is not the default and says so
+	// turned off: the empty list is pinned and says so
 	write(t, dir, "[guest]\nndk_fast_sigsegv = []\n")
 	s, _ = Load(dir, noEnv)
-	if nd := s.NonDefault(); !reflect.DeepEqual(nd, []string{"guest.ndk_fast_sigsegv = []（modavd.toml 第 2 行）"}) {
-		t.Errorf("NonDefault of [] = %q", nd)
+	if nd := s.Fixed(); !reflect.DeepEqual(nd, []string{"guest.ndk_fast_sigsegv = 固定为 []（modavd.toml 第 2 行）"}) {
+		t.Errorf("Fixed of [] = %q", nd)
 	}
-	// the default written out is the default
+	// the auto list written out is the same list, but pinned: a later version's recommendation does not reach it
 	write(t, dir, "[guest]\nndk_fast_sigsegv = [\"com.hypergryph.arknights\", \"com.hypergryph.arknights.bilibili\"]\n")
 	if s, warns := Load(dir, noEnv); len(warns) != 0 || !reflect.DeepEqual(s.NDKFastSigsegv, defaultNoSigsegv) ||
-		len(s.NonDefault()) != 0 {
-		t.Errorf("the default written out: %q %q %q", s.NDKFastSigsegv, warns, s.NonDefault())
+		s.Source(KeyNDKFastSigsegv) != File || len(s.Fixed()) != 1 {
+		t.Errorf("the auto list written out: %q %q %q", s.NDKFastSigsegv, warns, s.Fixed())
 	}
 	const secret = "SecretMarker"
 	for name, text := range map[string]string{
@@ -651,11 +801,12 @@ func TestPackageListInFile(t *testing.T) {
 		"too long":        "[guest]\nndk_fast_sigsegv = [\"com." + strings.Repeat("a", MaxPackageLen) + "\"]\n",
 		"a nested array":  "[guest]\nndk_fast_sigsegv = [[\"com.a.b\"]]\n",
 		"an inline table": "[guest]\nndk_fast_sigsegv = [{ x = \"com.a.b\" }]\n",
+		"auto in a list":  "[guest]\nndk_fast_sigsegv = [\"auto\"]\n",
 	} {
 		write(t, dir, text)
 		s, warns := Load(dir, noEnv)
-		want := `modavd.toml 第 2 行 guest.ndk_fast_sigsegv 的值不认识（只能是 英文双引号括起来的包名列表，比如 ["com.hypergryph.arknights"]），` +
-			`按默认值 ["com.hypergryph.arknights", "com.hypergryph.arknights.bilibili"]`
+		want := `modavd.toml 第 2 行 guest.ndk_fast_sigsegv 的值不认识（只能是 "auto"，或者英文双引号括起来的包名列表，比如 ["com.hypergryph.arknights"]），` +
+			`按 auto（明日方舟官服、B 服）`
 		if !reflect.DeepEqual(s.NDKFastSigsegv, defaultNoSigsegv) || !reflect.DeepEqual(warns, []string{want}) {
 			t.Errorf("%s: got %q %q", name, s.NDKFastSigsegv, warns)
 		}
@@ -681,10 +832,10 @@ func TestValidPackage(t *testing.T) {
 	}
 }
 
-// MODAVD_NDK_FAST_SIGSEGV: package names separated by commas, or 0 for none; it wins over the file. Anything else is
-// not used, with a warning that does not repeat it.
+// MODAVD_NDK_FAST_SIGSEGV: package names separated by commas, 0 for none, auto as if unset; it wins over the file.
+// Anything else is not used, with a warning that does not repeat it.
 func TestPackageListEnv(t *testing.T) {
-	const warning = "环境变量 MODAVD_NDK_FAST_SIGSEGV 的值不认识，这次没用它：写英文逗号隔开的包名，写 0 表示一个都不要"
+	const warning = "环境变量 MODAVD_NDK_FAST_SIGSEGV 的值不认识，这次没用它：写英文逗号隔开的包名，写 0 表示一个都不要，写 auto 跟随推荐"
 	dir := t.TempDir()
 	write(t, dir, "[guest]\nndk_fast_sigsegv = [\"com.a.b\"]\n")
 	for v, want := range map[string][]string{
@@ -698,40 +849,45 @@ func TestPackageListEnv(t *testing.T) {
 			t.Errorf("%q: got %q %v %q", v, s.NDKFastSigsegv, s.Source(KeyNDKFastSigsegv), warns)
 		}
 	}
-	// 0 empties the file's list and the default: Arknights off, listed as not default
+	// 0 empties the file's list and the auto one: Arknights off, listed as pinned
 	s, _ := Load(dir, envOf2(map[string]string{NDKFastSigsegvEnv: "0"}))
-	if nd := s.NonDefault(); !reflect.DeepEqual(nd, []string{"guest.ndk_fast_sigsegv = []（环境变量 MODAVD_NDK_FAST_SIGSEGV）"}) {
-		t.Errorf("NonDefault with 0 = %q", nd)
+	if nd := s.Fixed(); !reflect.DeepEqual(nd, []string{"guest.ndk_fast_sigsegv = 固定为 []（环境变量 MODAVD_NDK_FAST_SIGSEGV）"}) {
+		t.Errorf("Fixed with 0 = %q", nd)
 	}
 	if s, warns := Load(t.TempDir(), envOf2(map[string]string{NDKFastSigsegvEnv: "0"})); len(warns) != 0 || s.NDKFastSigsegv != nil {
 		t.Errorf("0 without a file: %q %q", s.NDKFastSigsegv, warns)
 	}
 	s, _ = Load(dir, envOf2(map[string]string{NDKFastSigsegvEnv: "com.c.d,org.e.f"}))
-	if nd := s.NonDefault(); !reflect.DeepEqual(nd, []string{`guest.ndk_fast_sigsegv = ["com.c.d", "org.e.f"]（环境变量 MODAVD_NDK_FAST_SIGSEGV）`}) {
-		t.Errorf("NonDefault = %q", nd)
+	if nd := s.Fixed(); !reflect.DeepEqual(nd, []string{`guest.ndk_fast_sigsegv = 固定为 ["com.c.d", "org.e.f"]（环境变量 MODAVD_NDK_FAST_SIGSEGV）`}) {
+		t.Errorf("Fixed = %q", nd)
 	}
-	for _, bad := range []string{",", " , ", "1", "on", "com", "com.a.b;SecretMarker", "com.a.b,SecretMarker"} {
+	for _, bad := range []string{",", " , ", "1", "on", "com", "com.a.b;SecretMarker", "com.a.b,SecretMarker", "auto,com.c.d"} {
 		s, warns := Load(dir, envOf2(map[string]string{NDKFastSigsegvEnv: bad}))
 		if !reflect.DeepEqual(s.NDKFastSigsegv, []string{"com.a.b"}) || s.Source(KeyNDKFastSigsegv) != File ||
 			!reflect.DeepEqual(warns, []string{warning}) {
 			t.Errorf("%q: got %q %v %q", bad, s.NDKFastSigsegv, s.Source(KeyNDKFastSigsegv), warns)
 		}
 	}
-	// empty is not set
-	if s, warns := Load(dir, envOf2(map[string]string{NDKFastSigsegvEnv: ""})); len(warns) != 0 || s.Source(KeyNDKFastSigsegv) != File {
-		t.Errorf("empty variable: %v %q", s.Source(KeyNDKFastSigsegv), warns)
+	// empty is not set, nor is auto
+	for _, v := range []string{"", "auto", " Auto "} {
+		if s, warns := Load(dir, envOf2(map[string]string{NDKFastSigsegvEnv: v})); len(warns) != 0 || s.Source(KeyNDKFastSigsegv) != File {
+			t.Errorf("variable %q: %v %q", v, s.Source(KeyNDKFastSigsegv), warns)
+		}
+	}
+	if s, warns := Load(t.TempDir(), envOf2(map[string]string{NDKFastSigsegvEnv: "auto"})); len(warns) != 0 ||
+		s.Source(KeyNDKFastSigsegv) != Auto || !reflect.DeepEqual(s.NDKFastSigsegv, defaultNoSigsegv) {
+		t.Errorf("auto without a file: %q %v %q", s.NDKFastSigsegv, s.Source(KeyNDKFastSigsegv), warns)
 	}
 }
 
-// ndk_direct_chain (ModAVD/ModAVD#489) is a second package list with its own key and variable: Arknights by default,
+// ndk_direct_chain (ModAVD/ModAVD#489) is a second package list with its own key and variable: auto is Arknights,
 // the file's array replaces it, [] and MODAVD_NDK_DIRECT_CHAIN=0 turn it off, and it never touches ndk_fast_sigsegv.
 func TestDirectChainList(t *testing.T) {
 	s, warns := Load(t.TempDir(), noEnv)
-	if len(warns) != 0 || !reflect.DeepEqual(s.NDKDirectChain, defaultDirectChain) || s.Source(KeyNDKDirectChain) != Default {
+	if len(warns) != 0 || !reflect.DeepEqual(s.NDKDirectChain, defaultDirectChain) || s.Source(KeyNDKDirectChain) != Auto {
 		t.Fatalf("no file: %q %q", s.NDKDirectChain, warns)
 	}
-	if !strings.Contains(string(Template()),
-		"\n# ndk_direct_chain = [\"com.hypergryph.arknights\", \"com.hypergryph.arknights.bilibili\"]\n") {
+	if !strings.Contains(string(Template()), "\n# ndk_direct_chain = \"auto\"\n") {
 		t.Errorf("template:\n%s", Template())
 	}
 	dir := t.TempDir()
@@ -740,10 +896,10 @@ func TestDirectChainList(t *testing.T) {
 	if len(warns) != 0 || !reflect.DeepEqual(s.NDKDirectChain, []string{"com.hypergryph.arknights"}) || s.NDKFastSigsegv != nil {
 		t.Fatalf("file: %q %q %q", s.NDKDirectChain, s.NDKFastSigsegv, warns)
 	}
-	if nd := s.NonDefault(); !reflect.DeepEqual(nd, []string{
-		"guest.ndk_fast_sigsegv = []（modavd.toml 第 3 行）",
-		`guest.ndk_direct_chain = ["com.hypergryph.arknights"]（modavd.toml 第 2 行）`}) {
-		t.Errorf("NonDefault = %q", nd)
+	if nd := s.Fixed(); !reflect.DeepEqual(nd, []string{
+		"guest.ndk_fast_sigsegv = 固定为 []（modavd.toml 第 3 行）",
+		`guest.ndk_direct_chain = 固定为 ["com.hypergryph.arknights"]（modavd.toml 第 2 行）`}) {
+		t.Errorf("Fixed = %q", nd)
 	}
 	write(t, dir, "[guest]\nndk_direct_chain = []\n")
 	if s, warns := Load(dir, noEnv); len(warns) != 0 || s.NDKDirectChain != nil ||
@@ -757,7 +913,13 @@ func TestDirectChainList(t *testing.T) {
 	}
 	s, warns = Load(dir, envOf2(map[string]string{NDKDirectChainEnv: "on"}))
 	if !reflect.DeepEqual(s.NDKDirectChain, []string{"com.a.b"}) || !reflect.DeepEqual(warns,
-		[]string{"环境变量 MODAVD_NDK_DIRECT_CHAIN 的值不认识，这次没用它：写英文逗号隔开的包名，写 0 表示一个都不要"}) {
+		[]string{"环境变量 MODAVD_NDK_DIRECT_CHAIN 的值不认识，这次没用它：写英文逗号隔开的包名，写 0 表示一个都不要，写 auto 跟随推荐"}) {
 		t.Errorf("variable on: %q %q", s.NDKDirectChain, warns)
+	}
+	// the file's "auto": the recommended list, not pinned
+	write(t, dir, "[guest]\nndk_direct_chain = \"AUTO\"\n")
+	if s, warns := Load(dir, noEnv); len(warns) != 0 || !reflect.DeepEqual(s.NDKDirectChain, defaultDirectChain) ||
+		s.Source(KeyNDKDirectChain) != Auto {
+		t.Errorf("auto: %q %v %q", s.NDKDirectChain, s.Source(KeyNDKDirectChain), warns)
 	}
 }

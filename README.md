@@ -250,38 +250,41 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
   - 守护每 3 秒看一次：游戏装上以后、第一次启动之前，在它的 `Android/data/<包名>/files` 里写好 `vulkancaps.bin`、`customvulkancaps.bin`。已经因为闪退停在 OpenGL ES 的，下次开机或游戏退出后也改成 Vulkan。
   - 在游戏设置里选过显示模式的（`customvulkancaps.bin` 已经在、不是空文件）不动；游戏开着时不动；没装的游戏不建任何目录。
 
-**实例设置文件 `modavd.toml`**（ModAVD/ModAVD#491）：每个实例目录里一份 `<根>\avd\mas_<i>.avd\modavd.toml`，放只能手改的高级开关，每个开关上面有中英两行注释，说明做什么、默认值、什么时候该改。
+**实例设置文件 `modavd.toml`**（ModAVD/ModAVD#491）：每个实例目录里一份 `<根>\avd\mas_<i>.avd\modavd.toml`，放只能手改的高级开关，每个开关上面有中英注释，说明做什么、`auto` 现在是什么、什么时候该固定成别的值。
 
-- 新建实例时写一份模板，开关都注释着（用默认值）；已有的实例开机时没有就补一份，有了绝不覆盖。复制实例时跟着复制，删除实例时一起删。
-- 每次开机读一次，改完下次开机生效；删掉等于全用默认值。
-- 优先级：环境变量 > 这个文件 > 默认值，环境变量只在值认得时才盖过文件。环境变量照旧能用，留给 A/B 测试和排障。
-- 写坏了不挡开机：语法错整份按默认值，开关名、段名或值不认识就只忽略那一行，管理器日志里写清哪一行、哪个开关。有不是默认值的开关生效时，开机日志里写一行列出来。问题包不带这份文件的原文，只带选中实例的设置摘要：每个开关的有效值和来源（默认值、文件第几行、环境变量名）。
-- 现在有这几个开关（除了 `ndk_fast_sigsegv`、`ndk_direct_chain`，默认值都是以前的做法）：
+- 每个开关都可以写 `"auto"`，不写也一样是 `auto`：跟随这一版 ModAVD 的推荐，推荐值由 ModAVD 每个版本自己定。只有写了 `true` / `false`（`whpx_kernel_irqchip` 写 `"on"` / `"off"`，名单写自己的列表）才算固定，写的值和推荐一样也算。
+- 新建实例时写一份模板，每个开关都注释着写成 `key = "auto"`；已有的实例开机时没有就补一份，有了绝不覆盖（以前写了 `true` / `false` 或名单的照旧认，算固定）。复制实例时跟着复制，删除实例时一起删。
+- 每次开机读一次，改完下次开机生效；删掉等于全是 `auto`。
+- 优先级：环境变量 > 这个文件 > `auto`，环境变量只在值认得时才盖过文件；环境变量写 `auto`（不分大小写）等于没设。环境变量照旧能用，留给 A/B 测试和排障。
+- 写坏了不挡开机：语法错整份按 `auto`，开关名、段名或值不认识就只忽略那一行（那个开关按 `auto`），管理器日志里写清哪一行、哪个开关。有固定了的开关时，开机日志里写一行列出来（「固定为 …」和来源）。问题包不带这份文件的原文，只带选中实例的设置摘要：每个开关写成 `auto（开）`、`auto（明日方舟官服、B 服）` 这样，或者「固定为 false（modavd.toml 第 N 行）」「固定为 …（环境变量 X）」（只写环境变量名，不写值）。
+- 现在有这几个开关：
 
-| 开关 | 默认 | 对应的环境变量 | 管什么 |
+| 开关 | `auto` 现在是 | 对应的环境变量 | 管什么 |
 | --- | --- | --- | --- |
-| `[emulator] whpx_kernel_irqchip` | `"auto"` | `ANDROID_EMU_WHPX_KERNEL_IRQCHIP` | 本地 APIC 交不交给 Windows 的虚拟化层：`auto` 和 `on` 都设成 `2`（Windows 10、11 都交），`off` 设成 `0`（留在模拟器里，开不了机、卡住时的退路）（ModAVD/ModAVD#487） |
-| `[emulator] sync_io` | `true` | `MODAVD_SYNC_IO=0` | 开机带不带上面那两个读写参数 |
-| `[host] qos_boost` | `true` | `MODAVD_QOS_BOOST=0` | 不让 Windows 给 qemu 降速（EcoQoS） |
-| `[guest] download_disk` | `true` | `MODAVD_DL_DISK=0` | 上面的下载盘 |
-| `[guest] resource_watch` | `true` | `MODAVD_RES_WATCH=0` | 上面的资源文件监视 |
-| `[guest] ndk_fast_sigsegv` | `["com.hypergryph.arknights", "com.hypergryph.arknights.bilibili"]` | `MODAVD_NDK_FAST_SIGSEGV=<包名>,<包名>`，`0` 表示一个都不要 | 名单里的游戏关掉 ARM 转译层的 `accurate-sigsegv`（ModAVD/ModAVD#488），默认是明日方舟官服和 B 服，见下 |
-| `[guest] ndk_direct_chain` | `["com.hypergryph.arknights", "com.hypergryph.arknights.bilibili"]` | `MODAVD_NDK_DIRECT_CHAIN=<包名>,<包名>`，`0` 表示一个都不要 | 名单里的游戏打开 ARM 转译层的直接链接（ModAVD/ModAVD#489），默认是明日方舟官服和 B 服，见下 |
-| `[guest] gfx_watchdog_patch` | `true` | `MODAVD_GFX_WD_PATCH=0` | 开机后给客体图形库 `/vendor/lib64/libandroidemu.so` 挂补丁：每个用 GL / Vulkan 的进程里不再起 gfxstream 的看门狗线程（它只在一次图形调用等宿主超过 5 秒时往客体日志写一行，上游已删掉），游戏少占 1–5 % 单核。补丁库照 Vulkan 驱动补丁的办法在本机从镜像自己的库生成，只认核对过的原库哈希 |
-| `[guest] ndk_table_patch` | `true` | `MODAVD_NDK_TABLE_PATCH=0` | ARM 转译层补丁之上再改它的二级翻译表：按 4 字节对齐的地址索引，每张表从 128 MB 缩到 32 MB。每个游戏进程的翻译表写脏内存，明日方舟到主页时从 150 MiB 降到 57 MiB，星铁从 381 MiB 降到 152 MiB。同一个位置挂的是另一份补丁库（缓存文件名、哈希都不同），开关改了下次开机就换过来。合法的 ARM64 代码不会受影响；故意跳到不对齐地址的代码可能出错，游戏崩溃、卡住、算错时把它关掉：文件里写 `ndk_table_patch = false`，或者设 `MODAVD_NDK_TABLE_PATCH=0` |
-| `[guest] launch_prefetch` | `true` | `MODAVD_LAUNCH_PREFETCH=0` | 上面的启动预读 |
+| `[emulator] whpx_kernel_irqchip` | 交给虚拟化层（Windows 10、11 都交） | `ANDROID_EMU_WHPX_KERNEL_IRQCHIP` | 本地 APIC 交不交给 Windows 的虚拟化层：`auto` 和 `on` 都设成 `2`（Windows 10、11 都交），`off` 设成 `0`（留在模拟器里，开不了机、卡住时的退路）（ModAVD/ModAVD#487） |
+| `[emulator] sync_io` | 开 | `MODAVD_SYNC_IO=0` | 开机带不带上面那两个读写参数 |
+| `[host] qos_boost` | 开 | `MODAVD_QOS_BOOST=0` | 不让 Windows 给 qemu 降速（EcoQoS） |
+| `[guest] download_disk` | 开 | `MODAVD_DL_DISK=0` | 上面的下载盘 |
+| `[guest] resource_watch` | 开 | `MODAVD_RES_WATCH=0` | 上面的资源文件监视 |
+| `[guest] ndk_fast_sigsegv` | 明日方舟官服、B 服 | `MODAVD_NDK_FAST_SIGSEGV=<包名>,<包名>`，`0` 表示一个都不要 | 名单里的游戏关掉 ARM 转译层的 `accurate-sigsegv`（ModAVD/ModAVD#488），见下 |
+| `[guest] ndk_direct_chain` | 明日方舟官服、B 服 | `MODAVD_NDK_DIRECT_CHAIN=<包名>,<包名>`，`0` 表示一个都不要 | 名单里的游戏打开 ARM 转译层的直接链接（ModAVD/ModAVD#489），见下 |
+| `[guest] gfx_watchdog_patch` | 开 | `MODAVD_GFX_WD_PATCH=0` | 开机后给客体图形库 `/vendor/lib64/libandroidemu.so` 挂补丁：每个用 GL / Vulkan 的进程里不再起 gfxstream 的看门狗线程（它只在一次图形调用等宿主超过 5 秒时往客体日志写一行，上游已删掉），游戏少占 1–5 % 单核。补丁库照 Vulkan 驱动补丁的办法在本机从镜像自己的库生成，只认核对过的原库哈希 |
+| `[guest] ndk_table_patch` | 开 | `MODAVD_NDK_TABLE_PATCH=0` | ARM 转译层补丁之上再改它的二级翻译表：按 4 字节对齐的地址索引，每张表从 128 MB 缩到 32 MB。每个游戏进程的翻译表写脏内存，明日方舟到主页时从 150 MiB 降到 57 MiB，星铁从 381 MiB 降到 152 MiB。同一个位置挂的是另一份补丁库（缓存文件名、哈希都不同），开关改了下次开机就换过来。合法的 ARM64 代码不会受影响；故意跳到不对齐地址的代码可能出错，游戏崩溃、卡住、算错时把它关掉：文件里写 `ndk_table_patch = false`，或者设 `MODAVD_NDK_TABLE_PATCH=0` |
+| `[guest] launch_prefetch` | 开 | `MODAVD_LAUNCH_PREFETCH=0` | 上面的启动预读 |
 
-`MODAVD_*` 这几个开关的环境变量写 1 打开、0 关闭（on / off、true / false、yes / no 也认）；`MODAVD_NDK_FAST_SIGSEGV`、`MODAVD_NDK_DIRECT_CHAIN` 写英文逗号隔开的包名（比如 `MODAVD_NDK_FAST_SIGSEGV=com.hypergryph.arknights,com.example.game`，每个包名前后的空格不算），写 `0` 表示一个都不要。别的值不认，照文件和默认值来。
+不写或写 `"auto"` 都按当前版本的推荐，新版本可能改推荐；想固定就写 `true` / `false` 或自己的名单。
 
-- `ndk_fast_sigsegv` 写成包名列表，比如 `ndk_fast_sigsegv = ["com.hypergryph.arknights"]`，写 `[]` 表示一个都不要。
+`MODAVD_*` 这几个开关的环境变量写 1 打开、0 关闭（on / off、true / false、yes / no 也认），写 `auto` 等于没设；`MODAVD_NDK_FAST_SIGSEGV`、`MODAVD_NDK_DIRECT_CHAIN` 写英文逗号隔开的包名（比如 `MODAVD_NDK_FAST_SIGSEGV=com.hypergryph.arknights,com.example.game`，每个包名前后的空格不算），写 `0` 表示一个都不要。别的值不认，照文件和 `auto` 来。
+
+- `ndk_fast_sigsegv` 写 `"auto"`（推荐名单），或者写成包名列表，比如 `ndk_fast_sigsegv = ["com.hypergryph.arknights"]`，写 `[]` 表示一个都不要。
   - 镜像给转译层开着 `accurate-sigsegv`。名单里的游戏关掉它，NEON、浮点多的代码快不少：明日方舟在 6 核、有负载的机器上到主页快约 8 %，游戏进程少用约 15 % 的 CPU；关掉后跑完一整轮日常（MAA）没有卡死、闪退。
-  - 默认名单是明日方舟官服 `com.hypergryph.arknights` 和 B 服 `com.hypergryph.arknights.bilibili`（B 服没有单独实测，游戏本体和官服一样）。想关掉，就把名单写成 `[]`（或者设 `MODAVD_NDK_FAST_SIGSEGV=0`）；只想去掉其中一个，就把剩下的那个写进名单。
-  - 代价：靠 SIGSEGV 处理函数恢复执行的程序关掉后会卡死，所以只写验证过的游戏；写进去的游戏卡死、闪退就删掉它。写了名单就整个替换默认名单，要保留明日方舟就把它也写上。
+  - `auto` 现在的名单是明日方舟官服 `com.hypergryph.arknights` 和 B 服 `com.hypergryph.arknights.bilibili`（B 服没有单独实测，游戏本体和官服一样）。想关掉，就把名单写成 `[]`（或者设 `MODAVD_NDK_FAST_SIGSEGV=0`）；只想去掉其中一个，就把剩下的那个写进名单。
+  - 代价：靠 SIGSEGV 处理函数恢复执行的程序关掉后会卡死，所以只写验证过的游戏；写进去的游戏卡死、闪退就删掉它。写了名单就整个替换推荐名单（以后版本加进推荐的游戏也不会加到你的名单里），要保留明日方舟就把它也写上。
   - 开机时管理器给名单里每个包设一个客体属性 `modavd.ndk.nosigsegv.<包名>=1`（名单里删掉的设回 `0`），执行桥在这个游戏的进程启动时读它，只改这个进程的转译层标志，别的标志不动。改了名单，下次开机后再启动的游戏才按新名单。
   - 要实例带执行桥（默认带）；自己写了名单、实例却没装执行桥时，日志里有警告。包名只认字母、数字、下划线和点（至少两段、每段字母开头）；写错一个，整行不用。
 - `ndk_direct_chain` 也写成包名列表，写法和上面一样，写 `[]` 表示一个都不要。
-  - 转译层优化过的代码块之间，原来每次都先查转译表、再间接跳过去。名单里的游戏由执行桥里的链接器把这些出口改成直接跳到目标代码，进游戏以后每帧少用一些 CPU：明日方舟主界面约少 11–12 %，星铁主线程约少 13 %（星铁、终末地只用早一点的代码试过，默认不带它们）。启动快慢不变。
-  - 默认名单是明日方舟官服和 B 服（B 服没有单独实测，游戏本体和官服一样）。想关掉，就把名单写成 `[]`（或者设 `MODAVD_NDK_DIRECT_CHAIN=0`）；只想去掉其中一个，就把剩下的那个写进名单。写进去的游戏卡死、闪退就删掉它。
+  - 转译层优化过的代码块之间，原来每次都先查转译表、再间接跳过去。名单里的游戏由执行桥里的链接器把这些出口改成直接跳到目标代码，进游戏以后每帧少用一些 CPU：明日方舟主界面约少 11–12 %，星铁主线程约少 13 %（星铁、终末地只用早一点的代码试过，推荐名单里没有它们）。启动快慢不变。
+  - `auto` 现在的名单是明日方舟官服和 B 服（B 服没有单独实测，游戏本体和官服一样）。想关掉，就把名单写成 `[]`（或者设 `MODAVD_NDK_DIRECT_CHAIN=0`）；只想去掉其中一个，就把剩下的那个写进名单。写进去的游戏卡死、闪退就删掉它。
   - 开机时管理器设三个客体属性：`modavd.chain=1`（总开关）、`modavd.chain.stage=3`、`modavd.chain.target=<名单，逗号隔开>`；名单空了就把 `modavd.chain` 设回 `0`。总开关是 zygote 启动时读的，所以在挂客体库补丁重启 zygote 之前设好；实例原来就开着、zygote 没在那之后重启过的，日志里写明这次开机不生效、下次开机才生效。名单在游戏的进程启动时读。属性值最长 91 字节，放不下的包名不写，日志里有警告。
   - 链接器只认镜像里的那一版转译层（ndk_translation 0.2.3）；对不上时一个字节都不改，logcat 里标签 `modavd_chain` 的 `install:` 行写原因；生效时同一个标签下有游戏进程的 `enable:` 行。要实例带执行桥（默认带），没装时的警告和上面一样。
 - `gfx_watchdog_patch`、`ndk_table_patch` 只对 x86_64 实例起作用，和宿主系统无关；除了它们和 `ndk_fast_sigsegv`、`ndk_direct_chain`，都只在 Windows 上起作用。`mas-avd.json` 不变：管理器自己维护的状态，以及界面和 `modavd set` 能改的设置还在那里。
