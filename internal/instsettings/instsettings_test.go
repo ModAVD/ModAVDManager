@@ -23,21 +23,24 @@ func write(t *testing.T, dir, text string) {
 
 func TestDefaults(t *testing.T) {
 	want := Settings{WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DownloadDisk: true, ResourceWatch: true,
-		LaunchPrefetch: true}
+		NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain, GfxWatchdogPatch: true, NDKTablePatch: true, LaunchPrefetch: true}
 	if got := Defaults(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Defaults() = %+v, want %+v", got, want)
 	}
-	// no file: the defaults, no warning, nothing listed, nothing for the emulator
+	// no file: the defaults, no warning, nothing listed; the emulator gets the local APIC in the hypervisor (#487)
 	s, warns := Load(t.TempDir(), noEnv)
 	if len(warns) != 0 || s.WHPXKernelIRQChip != IRQChipAuto || !s.SyncIO || !s.QoSBoost || !s.DownloadDisk || !s.ResourceWatch ||
-		!s.LaunchPrefetch {
+		!s.GfxWatchdogPatch || !s.NDKTablePatch || !s.LaunchPrefetch {
 		t.Fatalf("Load without file: %+v %q", s, warns)
 	}
 	if nd := s.NonDefault(); len(nd) != 0 {
 		t.Fatalf("NonDefault without file: %q", nd)
 	}
-	if env := s.EmulatorEnv(true); env != nil {
+	if env := s.EmulatorEnv(true); !reflect.DeepEqual(env, []string{"ANDROID_EMU_WHPX_KERNEL_IRQCHIP=2"}) {
 		t.Fatalf("EmulatorEnv without file: %q", env)
+	}
+	if env := s.EmulatorEnv(false); env != nil {
+		t.Fatalf("EmulatorEnv without file off Windows: %q", env)
 	}
 	if got := s.Origin(KeyDownloadDisk); got != "默认值" {
 		t.Fatalf("Origin = %q", got)
@@ -81,12 +84,12 @@ func TestTemplateIsAllDefaults(t *testing.T) {
 func TestParseValues(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "\xef\xbb\xbf# comment\r\n[emulator]\r\nwhpx_kernel_irqchip = \"OFF\"\r\nsync_io = false\r\n"+
-		"[host]\nqos_boost = false\n[guest]\ndownload_disk = false\nresource_watch = false\nlaunch_prefetch = false\n")
+		"[host]\nqos_boost = false\n[guest]\ndownload_disk = false\nresource_watch = false\ngfx_watchdog_patch = false\nndk_table_patch = false\nlaunch_prefetch = false\n")
 	s, warns := Load(dir, noEnv)
 	if len(warns) != 0 {
 		t.Fatalf("warnings: %q", warns)
 	}
-	want := Settings{WHPXKernelIRQChip: IRQChipOff}
+	want := Settings{WHPXKernelIRQChip: IRQChipOff, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
 	s2 := s
 	s2.origins = nil
 	if !reflect.DeepEqual(s2, want) {
@@ -99,8 +102,10 @@ func TestParseValues(t *testing.T) {
 		t.Errorf("Origin = %q", got)
 	}
 	nd := s.NonDefault()
-	if len(nd) != 6 || nd[0] != `emulator.whpx_kernel_irqchip = "off"（modavd.toml 第 3 行）` ||
-		nd[3] != "guest.download_disk = false（modavd.toml 第 8 行）" {
+	if len(nd) != 8 || nd[0] != `emulator.whpx_kernel_irqchip = "off"（modavd.toml 第 3 行）` ||
+		nd[3] != "guest.download_disk = false（modavd.toml 第 8 行）" || nd[5] != "guest.gfx_watchdog_patch = false（modavd.toml 第 10 行）" ||
+		nd[6] != "guest.ndk_table_patch = false（modavd.toml 第 11 行）" ||
+		nd[7] != "guest.launch_prefetch = false（modavd.toml 第 12 行）" {
 		t.Errorf("NonDefault = %q", nd)
 	}
 	if env := s.EmulatorEnv(true); !reflect.DeepEqual(env, []string{"ANDROID_EMU_WHPX_KERNEL_IRQCHIP=0"}) {
@@ -128,9 +133,9 @@ func TestParseOtherForms(t *testing.T) {
 	if env := s.EmulatorEnv(true); !reflect.DeepEqual(env, []string{"ANDROID_EMU_WHPX_KERNEL_IRQCHIP=2"}) {
 		t.Errorf("EmulatorEnv = %q", env)
 	}
-	// "auto" written out: nothing for the emulator
+	// "auto" written out: the same as on, Windows 10 included
 	s, _ = resolve(map[string]fileValue{KeyWHPXKernelIRQChip: {value: IRQChipAuto, line: 1}}, noEnv)
-	if env := s.EmulatorEnv(true); env != nil {
+	if env := s.EmulatorEnv(true); !reflect.DeepEqual(env, []string{"ANDROID_EMU_WHPX_KERNEL_IRQCHIP=2"}) {
 		t.Errorf("auto: EmulatorEnv = %q", env)
 	}
 }
@@ -276,6 +281,10 @@ func TestSummary(t *testing.T) {
 		"host.qos_boost = false（modavd.toml 第 6 行）",
 		"guest.download_disk = true（环境变量 MODAVD_DL_DISK）",
 		"guest.resource_watch = false（环境变量 MODAVD_RES_WATCH）",
+		`guest.ndk_fast_sigsegv = ["com.hypergryph.arknights", "com.hypergryph.arknights.bilibili"]（默认值）`,
+		`guest.ndk_direct_chain = ["com.hypergryph.arknights", "com.hypergryph.arknights.bilibili"]（默认值）`,
+		"guest.gfx_watchdog_patch = true（默认值）",
+		"guest.ndk_table_patch = true（默认值）",
 		"guest.launch_prefetch = true（默认值）",
 		"",
 		"警告：",
@@ -398,6 +407,86 @@ func TestPrecedence(t *testing.T) {
 	}
 }
 
+// The graphics library's watchdog patch (hmfix): on by default, the file or MODAVD_GFX_WD_PATCH=0 turn it off; the
+// variable wins over the file either way, a value it does not understand is not used; off is listed as not default and
+// lands in the problem report's summary.
+func TestGfxWatchdogPatch(t *testing.T) {
+	dir := t.TempDir()
+	if s, _ := Load(dir, noEnv); !s.GfxWatchdogPatch || s.Source(KeyGfxWatchdogPatch) != Default {
+		t.Fatalf("default: %+v", s)
+	}
+	write(t, dir, "[guest]\ngfx_watchdog_patch = false\n")
+	s, warns := Load(dir, noEnv)
+	if len(warns) != 0 || s.GfxWatchdogPatch || s.Source(KeyGfxWatchdogPatch) != File {
+		t.Fatalf("file: %+v %q", s, warns)
+	}
+	if nd := s.NonDefault(); !reflect.DeepEqual(nd, []string{"guest.gfx_watchdog_patch = false（modavd.toml 第 2 行）"}) {
+		t.Errorf("NonDefault = %q", nd)
+	}
+	if got := s.Origin(KeyGfxWatchdogPatch); got != "modavd.toml 第 2 行 gfx_watchdog_patch = false" {
+		t.Errorf("Origin = %q", got)
+	}
+	// the variable wins over the file: 1 turns it on, 0 off
+	if s, _ := Load(dir, envOf2(map[string]string{"MODAVD_GFX_WD_PATCH": "1"})); !s.GfxWatchdogPatch || s.Source(KeyGfxWatchdogPatch) != Env {
+		t.Errorf("variable on over the file's false: %+v", s)
+	}
+	if s, _ := Load(t.TempDir(), envOf2(map[string]string{"MODAVD_GFX_WD_PATCH": "0"})); s.GfxWatchdogPatch || s.Source(KeyGfxWatchdogPatch) != Env {
+		t.Errorf("variable 0: %+v", s)
+	}
+	// a value it does not understand: not used, the file's false stays, one warning naming the variable
+	s, warns = Load(dir, envOf2(map[string]string{"MODAVD_GFX_WD_PATCH": "2"}))
+	if s.GfxWatchdogPatch || s.Source(KeyGfxWatchdogPatch) != File || len(warns) != 1 || !strings.Contains(warns[0], "MODAVD_GFX_WD_PATCH") {
+		t.Errorf("variable 2: %+v %q", s, warns)
+	}
+	// written under the wrong table: not used, pointed to [guest]
+	write(t, dir, "[host]\ngfx_watchdog_patch = false\n")
+	if s, warns := Load(dir, noEnv); !s.GfxWatchdogPatch || len(warns) != 1 || !strings.Contains(warns[0], "[guest]") {
+		t.Errorf("wrong table: %+v %q", s, warns)
+	}
+	write(t, dir, "[guest]\ngfx_watchdog_patch = false\n")
+	if got := strings.Join(Summary(dir, noEnv), "\n"); !strings.Contains(got, "\nguest.gfx_watchdog_patch = false（modavd.toml 第 2 行）\n") {
+		t.Errorf("Summary:\n%s", got)
+	}
+}
+
+// The translation table patch: on by default; the file or MODAVD_NDK_TABLE_PATCH=0 turn it off, 1 in the variable
+// turns on what the file turned off, a value it does not understand is not used; off is listed as not default and
+// lands in the problem report's summary.
+func TestNDKTablePatch(t *testing.T) {
+	dir := t.TempDir()
+	if s, _ := Load(dir, noEnv); !s.NDKTablePatch || s.Source(KeyNDKTablePatch) != Default {
+		t.Fatalf("default: %+v", s)
+	}
+	write(t, dir, "[guest]\nndk_table_patch = false\n")
+	s, warns := Load(dir, noEnv)
+	if len(warns) != 0 || s.NDKTablePatch || s.Source(KeyNDKTablePatch) != File || !s.GfxWatchdogPatch {
+		t.Fatalf("file: %+v %q", s, warns)
+	}
+	if nd := s.NonDefault(); !reflect.DeepEqual(nd, []string{"guest.ndk_table_patch = false（modavd.toml 第 2 行）"}) {
+		t.Errorf("NonDefault = %q", nd)
+	}
+	if s, _ := Load(dir, envOf2(map[string]string{"MODAVD_NDK_TABLE_PATCH": "1"})); !s.NDKTablePatch || s.Source(KeyNDKTablePatch) != Env {
+		t.Errorf("variable 1 over the file's false: %+v", s)
+	}
+	if s, _ := Load(t.TempDir(), envOf2(map[string]string{"MODAVD_NDK_TABLE_PATCH": "0"})); s.NDKTablePatch || s.Source(KeyNDKTablePatch) != Env {
+		t.Errorf("variable 0: %+v", s)
+	}
+	// a value it does not understand turns nothing off: the default stays, one warning naming the variable
+	if s, warns := Load(t.TempDir(), envOf2(map[string]string{"MODAVD_NDK_TABLE_PATCH": "disable"})); !s.NDKTablePatch ||
+		s.Source(KeyNDKTablePatch) != Default || len(warns) != 1 || !strings.Contains(warns[0], "MODAVD_NDK_TABLE_PATCH") {
+		t.Errorf("variable disable: %+v %q", s, warns)
+	}
+	// a string is not a boolean: the default stays, one warning naming the switch
+	write(t, dir, "[guest]\nndk_table_patch = \"no\"\n")
+	if s, warns := Load(dir, noEnv); !s.NDKTablePatch || len(warns) != 1 || !strings.Contains(warns[0], "guest.ndk_table_patch 的值不认识") {
+		t.Errorf("string value: %+v %q", s, warns)
+	}
+	write(t, dir, "[guest]\nndk_table_patch = false\n")
+	if got := strings.Join(Summary(dir, noEnv), "\n"); !strings.Contains(got, "\nguest.ndk_table_patch = false（modavd.toml 第 2 行）\n") {
+		t.Errorf("Summary:\n%s", got)
+	}
+}
+
 func TestUnreadableFile(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Mkdir(Path(dir), 0o755); err != nil { // a folder by that name
@@ -489,5 +578,186 @@ func TestEnvSwitchValues(t *testing.T) {
 	// empty is not set: no warning
 	if _, warns := Load(t.TempDir(), envOf2(map[string]string{"MODAVD_QOS_BOOST": ""})); len(warns) != 0 {
 		t.Errorf("empty variable: warnings %q", warns)
+	}
+}
+
+// defaultNoSigsegv is ndk_fast_sigsegv's default: Arknights, official and Bilibili servers.
+var defaultNoSigsegv = []string{"com.hypergryph.arknights", "com.hypergryph.arknights.bilibili"}
+
+// defaultDirectChain is ndk_direct_chain's default: Arknights, official and Bilibili servers.
+var defaultDirectChain = []string{"com.hypergryph.arknights", "com.hypergryph.arknights.bilibili"}
+
+// ndk_fast_sigsegv (ModAVD/ModAVD#488): Arknights by default; an array of package names in the file replaces that,
+// each kept once in the order written; an empty array is none (and so not the default); anything else is that line
+// not used (the default list applies), with a warning that does not quote it.
+func TestPackageListInFile(t *testing.T) {
+	// no file, or the template: the default list, not listed as changed
+	if s, warns := Load(t.TempDir(), noEnv); len(warns) != 0 || !reflect.DeepEqual(s.NDKFastSigsegv, defaultNoSigsegv) ||
+		len(s.NonDefault()) != 0 || s.Source(KeyNDKFastSigsegv) != Default {
+		t.Fatalf("no file: %q %q %q", s.NDKFastSigsegv, warns, s.NonDefault())
+	}
+	if !strings.Contains(string(Template()),
+		"\n# ndk_fast_sigsegv = [\"com.hypergryph.arknights\", \"com.hypergryph.arknights.bilibili\"]\n") {
+		t.Errorf("template:\n%s", Template())
+	}
+	dir := t.TempDir()
+	write(t, dir, "[guest]\nndk_fast_sigsegv = [\"com.hypergryph.arknights\", \"com.example.Game_2\", \"com.hypergryph.arknights\"]\n")
+	s, warns := Load(dir, noEnv)
+	if len(warns) != 0 || !reflect.DeepEqual(s.NDKFastSigsegv, []string{"com.hypergryph.arknights", "com.example.Game_2"}) {
+		t.Fatalf("got %q %q", s.NDKFastSigsegv, warns)
+	}
+	if got := s.Origin(KeyNDKFastSigsegv); got != `modavd.toml 第 2 行 ndk_fast_sigsegv = ["com.hypergryph.arknights", "com.example.Game_2"]` {
+		t.Errorf("Origin = %q", got)
+	}
+	if nd := s.NonDefault(); !reflect.DeepEqual(nd, []string{
+		`guest.ndk_fast_sigsegv = ["com.hypergryph.arknights", "com.example.Game_2"]（modavd.toml 第 2 行）`}) {
+		t.Errorf("NonDefault = %q", nd)
+	}
+	// written out empty, multi-line with a trailing comma, as a dotted key
+	for text, want := range map[string][]string{
+		"[guest]\nndk_fast_sigsegv = []\n":                                   nil,
+		"[guest]\nndk_fast_sigsegv = [\n  \"com.a.b\",\n  \"org.c.d\",\n]\n": {"com.a.b", "org.c.d"},
+		"guest.ndk_fast_sigsegv = [\"com.a.b\"]\n":                           {"com.a.b"},
+	} {
+		write(t, dir, text)
+		s, warns := Load(dir, noEnv)
+		if len(warns) != 0 || !reflect.DeepEqual(s.NDKFastSigsegv, want) {
+			t.Errorf("%q: got %q %q", text, s.NDKFastSigsegv, warns)
+		}
+	}
+	// turned off: the empty list is not the default and says so
+	write(t, dir, "[guest]\nndk_fast_sigsegv = []\n")
+	s, _ = Load(dir, noEnv)
+	if nd := s.NonDefault(); !reflect.DeepEqual(nd, []string{"guest.ndk_fast_sigsegv = []（modavd.toml 第 2 行）"}) {
+		t.Errorf("NonDefault of [] = %q", nd)
+	}
+	// the default written out is the default
+	write(t, dir, "[guest]\nndk_fast_sigsegv = [\"com.hypergryph.arknights\", \"com.hypergryph.arknights.bilibili\"]\n")
+	if s, warns := Load(dir, noEnv); len(warns) != 0 || !reflect.DeepEqual(s.NDKFastSigsegv, defaultNoSigsegv) ||
+		len(s.NonDefault()) != 0 {
+		t.Errorf("the default written out: %q %q %q", s.NDKFastSigsegv, warns, s.NonDefault())
+	}
+	const secret = "SecretMarker"
+	for name, text := range map[string]string{
+		"a string":        "[guest]\nndk_fast_sigsegv = \"com.a." + secret + "\"\n",
+		"a boolean":       "[guest]\nndk_fast_sigsegv = true\n",
+		"a number in it":  "[guest]\nndk_fast_sigsegv = [\"com.a.b\", 1]\n",
+		"one part":        "[guest]\nndk_fast_sigsegv = [\"com.a.b\", \"" + secret + "\"]\n",
+		"a space":         "[guest]\nndk_fast_sigsegv = [\"com.a.b \"]\n",
+		"a shell char":    "[guest]\nndk_fast_sigsegv = [\"com.a;" + secret + ".b\"]\n",
+		"a digit first":   "[guest]\nndk_fast_sigsegv = [\"com.1" + secret + ".b\"]\n",
+		"an empty part":   "[guest]\nndk_fast_sigsegv = [\"com..b\"]\n",
+		"an empty name":   "[guest]\nndk_fast_sigsegv = [\"\"]\n",
+		"too long":        "[guest]\nndk_fast_sigsegv = [\"com." + strings.Repeat("a", MaxPackageLen) + "\"]\n",
+		"a nested array":  "[guest]\nndk_fast_sigsegv = [[\"com.a.b\"]]\n",
+		"an inline table": "[guest]\nndk_fast_sigsegv = [{ x = \"com.a.b\" }]\n",
+	} {
+		write(t, dir, text)
+		s, warns := Load(dir, noEnv)
+		want := `modavd.toml 第 2 行 guest.ndk_fast_sigsegv 的值不认识（只能是 英文双引号括起来的包名列表，比如 ["com.hypergryph.arknights"]），` +
+			`按默认值 ["com.hypergryph.arknights", "com.hypergryph.arknights.bilibili"]`
+		if !reflect.DeepEqual(s.NDKFastSigsegv, defaultNoSigsegv) || !reflect.DeepEqual(warns, []string{want}) {
+			t.Errorf("%s: got %q %q", name, s.NDKFastSigsegv, warns)
+		}
+		for _, l := range Summary(dir, noEnv) {
+			if strings.Contains(l, secret) {
+				t.Errorf("%s: summary quotes the file: %q", name, l)
+			}
+		}
+	}
+}
+
+func TestValidPackage(t *testing.T) {
+	for _, ok := range []string{"com.hypergryph.arknights", "a.b", "com.netease.onmyoji.mi", "Com.Ex_1.A9", "a." + strings.Repeat("b", MaxPackageLen-2)} {
+		if !ValidPackage(ok) {
+			t.Errorf("ValidPackage(%q) = false", ok)
+		}
+	}
+	for _, bad := range []string{"", "com", ".a.b", "a.b.", "a..b", "1a.b", "a.1b", "_a.b", "a.b-c", "a.b c", "a/b.c", "a.b;c",
+		"a.b'c", "a.b$c", "a.\u00e9", "a." + strings.Repeat("b", MaxPackageLen-1)} {
+		if ValidPackage(bad) {
+			t.Errorf("ValidPackage(%q) = true", bad)
+		}
+	}
+}
+
+// MODAVD_NDK_FAST_SIGSEGV: package names separated by commas, or 0 for none; it wins over the file. Anything else is
+// not used, with a warning that does not repeat it.
+func TestPackageListEnv(t *testing.T) {
+	const warning = "环境变量 MODAVD_NDK_FAST_SIGSEGV 的值不认识，这次没用它：写英文逗号隔开的包名，写 0 表示一个都不要"
+	dir := t.TempDir()
+	write(t, dir, "[guest]\nndk_fast_sigsegv = [\"com.a.b\"]\n")
+	for v, want := range map[string][]string{
+		"com.c.d":                       {"com.c.d"},
+		" com.c.d , org.e.f,,com.c.d ,": {"com.c.d", "org.e.f"},
+		"0":                             nil,
+		" 0 ":                           nil,
+	} {
+		s, warns := Load(dir, envOf2(map[string]string{NDKFastSigsegvEnv: v}))
+		if len(warns) != 0 || !reflect.DeepEqual(s.NDKFastSigsegv, want) || s.Source(KeyNDKFastSigsegv) != Env {
+			t.Errorf("%q: got %q %v %q", v, s.NDKFastSigsegv, s.Source(KeyNDKFastSigsegv), warns)
+		}
+	}
+	// 0 empties the file's list and the default: Arknights off, listed as not default
+	s, _ := Load(dir, envOf2(map[string]string{NDKFastSigsegvEnv: "0"}))
+	if nd := s.NonDefault(); !reflect.DeepEqual(nd, []string{"guest.ndk_fast_sigsegv = []（环境变量 MODAVD_NDK_FAST_SIGSEGV）"}) {
+		t.Errorf("NonDefault with 0 = %q", nd)
+	}
+	if s, warns := Load(t.TempDir(), envOf2(map[string]string{NDKFastSigsegvEnv: "0"})); len(warns) != 0 || s.NDKFastSigsegv != nil {
+		t.Errorf("0 without a file: %q %q", s.NDKFastSigsegv, warns)
+	}
+	s, _ = Load(dir, envOf2(map[string]string{NDKFastSigsegvEnv: "com.c.d,org.e.f"}))
+	if nd := s.NonDefault(); !reflect.DeepEqual(nd, []string{`guest.ndk_fast_sigsegv = ["com.c.d", "org.e.f"]（环境变量 MODAVD_NDK_FAST_SIGSEGV）`}) {
+		t.Errorf("NonDefault = %q", nd)
+	}
+	for _, bad := range []string{",", " , ", "1", "on", "com", "com.a.b;SecretMarker", "com.a.b,SecretMarker"} {
+		s, warns := Load(dir, envOf2(map[string]string{NDKFastSigsegvEnv: bad}))
+		if !reflect.DeepEqual(s.NDKFastSigsegv, []string{"com.a.b"}) || s.Source(KeyNDKFastSigsegv) != File ||
+			!reflect.DeepEqual(warns, []string{warning}) {
+			t.Errorf("%q: got %q %v %q", bad, s.NDKFastSigsegv, s.Source(KeyNDKFastSigsegv), warns)
+		}
+	}
+	// empty is not set
+	if s, warns := Load(dir, envOf2(map[string]string{NDKFastSigsegvEnv: ""})); len(warns) != 0 || s.Source(KeyNDKFastSigsegv) != File {
+		t.Errorf("empty variable: %v %q", s.Source(KeyNDKFastSigsegv), warns)
+	}
+}
+
+// ndk_direct_chain (ModAVD/ModAVD#489) is a second package list with its own key and variable: Arknights by default,
+// the file's array replaces it, [] and MODAVD_NDK_DIRECT_CHAIN=0 turn it off, and it never touches ndk_fast_sigsegv.
+func TestDirectChainList(t *testing.T) {
+	s, warns := Load(t.TempDir(), noEnv)
+	if len(warns) != 0 || !reflect.DeepEqual(s.NDKDirectChain, defaultDirectChain) || s.Source(KeyNDKDirectChain) != Default {
+		t.Fatalf("no file: %q %q", s.NDKDirectChain, warns)
+	}
+	if !strings.Contains(string(Template()),
+		"\n# ndk_direct_chain = [\"com.hypergryph.arknights\", \"com.hypergryph.arknights.bilibili\"]\n") {
+		t.Errorf("template:\n%s", Template())
+	}
+	dir := t.TempDir()
+	write(t, dir, "[guest]\nndk_direct_chain = [\"com.hypergryph.arknights\"]\nndk_fast_sigsegv = []\n")
+	s, warns = Load(dir, noEnv)
+	if len(warns) != 0 || !reflect.DeepEqual(s.NDKDirectChain, []string{"com.hypergryph.arknights"}) || s.NDKFastSigsegv != nil {
+		t.Fatalf("file: %q %q %q", s.NDKDirectChain, s.NDKFastSigsegv, warns)
+	}
+	if nd := s.NonDefault(); !reflect.DeepEqual(nd, []string{
+		"guest.ndk_fast_sigsegv = []（modavd.toml 第 3 行）",
+		`guest.ndk_direct_chain = ["com.hypergryph.arknights"]（modavd.toml 第 2 行）`}) {
+		t.Errorf("NonDefault = %q", nd)
+	}
+	write(t, dir, "[guest]\nndk_direct_chain = []\n")
+	if s, warns := Load(dir, noEnv); len(warns) != 0 || s.NDKDirectChain != nil ||
+		!reflect.DeepEqual(s.NDKFastSigsegv, defaultNoSigsegv) {
+		t.Errorf("[]: %q %q %q", s.NDKDirectChain, s.NDKFastSigsegv, warns)
+	}
+	write(t, dir, "[guest]\nndk_direct_chain = [\"com.a.b\"]\n")
+	if s, warns := Load(dir, envOf2(map[string]string{NDKDirectChainEnv: "0"})); len(warns) != 0 || s.NDKDirectChain != nil ||
+		s.Source(KeyNDKDirectChain) != Env || !reflect.DeepEqual(s.NDKFastSigsegv, defaultNoSigsegv) {
+		t.Errorf("variable 0: %q %v %q", s.NDKDirectChain, s.Source(KeyNDKDirectChain), warns)
+	}
+	s, warns = Load(dir, envOf2(map[string]string{NDKDirectChainEnv: "on"}))
+	if !reflect.DeepEqual(s.NDKDirectChain, []string{"com.a.b"}) || !reflect.DeepEqual(warns,
+		[]string{"环境变量 MODAVD_NDK_DIRECT_CHAIN 的值不认识，这次没用它：写英文逗号隔开的包名，写 0 表示一个都不要"}) {
+		t.Errorf("variable on: %q %q", s.NDKDirectChain, warns)
 	}
 }

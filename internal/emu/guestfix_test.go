@@ -15,6 +15,8 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/avd"
 	"modavd/internal/guestpatch"
+	"modavd/internal/hmfix"
+	"modavd/internal/instsettings"
 	"modavd/internal/logx"
 	"modavd/internal/ndkfix"
 	"modavd/internal/testutil"
@@ -587,9 +589,10 @@ func TestMountGuestFixes(t *testing.T) {
 	}
 }
 
-// TestGuestLibFixes: the patches follow the instance's configured guest ABI; ARM64 and unknown or unreadable ABIs
-// get none (and say why).
+// TestGuestLibFixes: the patches follow the instance's configured guest ABI and its modavd.toml; ARM64 and unknown or
+// unreadable ABIs get none (and say why).
 func TestGuestLibFixes(t *testing.T) {
+	def := instsettings.Defaults()
 	m := markerTestManager(t)
 	write := func(i int, body string) {
 		p := avd.ConfigPath(m.Root, i)
@@ -603,18 +606,76 @@ func TestGuestLibFixes(t *testing.T) {
 	write(1, "abi.type=x86_64\nhw.cpu.arch=x86_64\n")
 	write(2, "abi.type=arm64-v8a\nhw.cpu.arch=arm64\n")
 	write(3, "hw.cpu.arch=mips\nabi.type=mips\n")
-	ps, err := m.guestLibFixes(&avd.Instance{Index: 1, Config: mustIni("abi.type=x86_64\nhw.cpu.arch=x86_64\n")})
-	if err != nil || len(ps) != 2 || ps[0].GuestPath != vkfix.GuestPath || ps[1].GuestPath != ndkfix.GuestPath {
+	x86 := &avd.Instance{Index: 1, Config: mustIni("abi.type=x86_64\nhw.cpu.arch=x86_64\n")}
+	ps, err := m.guestLibFixes(x86, def)
+	if err != nil || len(ps) != 3 || ps[0].GuestPath != vkfix.GuestPath || ps[1].GuestPath != ndkfix.GuestPath ||
+		ps[2].GuestPath != hmfix.GuestPath {
 		t.Errorf("x86_64: %v %v", ps, err)
 	}
-	if ps, err := m.guestLibFixes(&avd.Instance{Index: 2, Config: mustIni("abi.type=arm64-v8a\nhw.cpu.arch=arm64\n")}); ps != nil || err == nil || !strings.Contains(err.Error(), "没有 ARM 转译层") {
+	// guest.gfx_watchdog_patch = false: the graphics library is left out, the other two stay
+	off := def
+	off.GfxWatchdogPatch = false
+	if ps, err := m.guestLibFixes(x86, off); err != nil || len(ps) != 2 || ps[0].GuestPath != vkfix.GuestPath ||
+		ps[1].GuestPath != ndkfix.GuestPath {
+		t.Errorf("x86_64, watchdog patch off: %v %v", ps, err)
+	}
+	// at the defaults (guest.ndk_table_patch = true) the translation layer's profile is the table variant
+	if ps[1].FixSHA256 != ndkfix.TableFixSHA256 || ps[1].CacheName != ndkfix.TableCacheName {
+		t.Errorf("x86_64 at the defaults: translation layer %+v", ps[1])
+	}
+	// guest.ndk_table_patch = false: the HINT-only profile, same place in the list
+	hint := def
+	hint.NDKTablePatch = false
+	if ps, err := m.guestLibFixes(x86, hint); err != nil || len(ps) != 3 || ps[1].GuestPath != ndkfix.GuestPath ||
+		ps[1].FixSHA256 != ndkfix.FixSHA256 || ps[1].CacheName != ndkfix.CacheName {
+		t.Errorf("x86_64, table patch off: %v %v", ps, err)
+	}
+	table := def
+	// ARM64 has no translation layer, with the switch or without
+	if ps, err := m.guestLibFixes(&avd.Instance{Index: 2, Config: mustIni("abi.type=arm64-v8a\n")}, table); ps != nil || err == nil {
+		t.Errorf("arm64 with the table patch: %v %v", ps, err)
+	}
+	if ps, err := m.guestLibFixes(&avd.Instance{Index: 2, Config: mustIni("abi.type=arm64-v8a\nhw.cpu.arch=arm64\n")}, def); ps != nil || err == nil || !strings.Contains(err.Error(), "没有 ARM 转译层") {
 		t.Errorf("arm64: %v %v", ps, err)
 	}
-	if ps, err := m.guestLibFixes(&avd.Instance{Index: 3, Config: mustIni("hw.cpu.arch=mips\nabi.type=mips\n")}); ps != nil || err == nil || !strings.Contains(err.Error(), `"mips"`) {
+	if ps, err := m.guestLibFixes(&avd.Instance{Index: 3, Config: mustIni("hw.cpu.arch=mips\nabi.type=mips\n")}, def); ps != nil || err == nil || !strings.Contains(err.Error(), `"mips"`) {
 		t.Errorf("mips: %v %v", ps, err)
 	}
-	if ps, err := m.guestLibFixes(&avd.Instance{Index: 4, Config: mustIni("hw.cpu.arch=x86_64\n")}); err != nil || len(ps) != 2 {
+	if ps, err := m.guestLibFixes(&avd.Instance{Index: 4, Config: mustIni("hw.cpu.arch=x86_64\n")}, def); err != nil || len(ps) != 3 {
 		t.Errorf("missing abi.type defaults to x86_64: %v %v", ps, err)
+	}
+}
+
+// TestLogGuestPatchSwitches: a patch switched off in modavd.toml is one info line naming where that came from; at the
+// defaults nothing is said.
+func TestLogGuestPatchSwitches(t *testing.T) {
+	c := &allLines{}
+	m := &Manager{Log: logx.New(c.sink)}
+	m.logGuestPatchSwitches(3, instsettings.Defaults())
+	if len(c.lines) != 0 {
+		t.Errorf("defaults: %q", c.lines)
+	}
+	dir := t.TempDir()
+	writeSettingsFile(t, dir, "[guest]\ngfx_watchdog_patch = false\n")
+	s, _ := instsettings.Load(dir, func(string) string { return "" })
+	m.logGuestPatchSwitches(3, s)
+	if want := "实例 3 客体图形库看门狗补丁: 已按 modavd.toml 第 2 行 gfx_watchdog_patch = false 关闭，这次开机不挂"; len(c.lines) != 1 || c.lines[0] != want {
+		t.Errorf("off: %q, want %q", c.lines, want)
+	}
+	c.lines = nil
+	writeSettingsFile(t, dir, "[guest]\nndk_table_patch = false\n")
+	s, _ = instsettings.Load(dir, func(string) string { return "" })
+	m.logGuestPatchSwitches(3, s)
+	if want := "实例 3 ARM 转译层二级翻译表补丁: 已按 modavd.toml 第 2 行 ndk_table_patch = false 关闭，这次开机挂不含它的转译层补丁"; len(c.lines) != 1 || c.lines[0] != want {
+		t.Errorf("table off: %q, want %q", c.lines, want)
+	}
+	// written as at the default: nothing said
+	c.lines = nil
+	writeSettingsFile(t, dir, "[guest]\nndk_table_patch = true\n")
+	s, _ = instsettings.Load(dir, func(string) string { return "" })
+	m.logGuestPatchSwitches(3, s)
+	if len(c.lines) != 0 {
+		t.Errorf("table on in the file: %q", c.lines)
 	}
 }
 

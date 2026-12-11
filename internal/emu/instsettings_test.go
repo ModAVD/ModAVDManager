@@ -3,6 +3,7 @@ package emu
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,8 +15,7 @@ import (
 // A start's reading: the template when there is none (never over one that is there), a warning per line not used,
 // one line naming what is not default; a broken file is the defaults and the start goes on.
 func TestBootSettings(t *testing.T) {
-	for _, env := range []string{envSyncIO, "MODAVD_QOS_BOOST", "MODAVD_DL_DISK", "MODAVD_RES_WATCH", "MODAVD_LAUNCH_PREFETCH",
-		instsettings.IRQChipEnv} {
+	for _, env := range []string{envSyncIO, "MODAVD_QOS_BOOST", "MODAVD_DL_DISK", "MODAVD_RES_WATCH", instsettings.NDKFastSigsegvEnv, instsettings.NDKDirectChainEnv, "MODAVD_GFX_WD_PATCH", "MODAVD_NDK_TABLE_PATCH", "MODAVD_LAUNCH_PREFETCH", instsettings.IRQChipEnv} {
 		t.Setenv(env, "")
 	}
 	dir := t.TempDir()
@@ -27,7 +27,8 @@ func TestBootSettings(t *testing.T) {
 	if b, err := os.ReadFile(instsettings.Path(dir)); err != nil || string(b) != string(instsettings.Template()) {
 		t.Fatalf("template: %q, %v", b, err)
 	}
-	if !s.DownloadDisk || !s.SyncIO || s.WHPXKernelIRQChip != instsettings.IRQChipAuto {
+	if !s.DownloadDisk || !s.SyncIO || s.WHPXKernelIRQChip != instsettings.IRQChipAuto ||
+		!slices.Equal(s.NDKFastSigsegv, []string{"com.hypergryph.arknights", "com.hypergryph.arknights.bilibili"}) {
 		t.Fatalf("defaults: %+v", s)
 	}
 	if msgs := strings.Join(c.lines, "\n"); !strings.Contains(msgs, "实例 4 补上了设置文件模板") || strings.Contains(msgs, "不是默认值") {
@@ -57,8 +58,7 @@ func TestBootSettings(t *testing.T) {
 }
 
 func TestBootSettingsBrokenFile(t *testing.T) {
-	for _, env := range []string{envSyncIO, "MODAVD_QOS_BOOST", "MODAVD_DL_DISK", "MODAVD_RES_WATCH", "MODAVD_LAUNCH_PREFETCH",
-		instsettings.IRQChipEnv} {
+	for _, env := range []string{envSyncIO, "MODAVD_QOS_BOOST", "MODAVD_DL_DISK", "MODAVD_RES_WATCH", instsettings.NDKFastSigsegvEnv, instsettings.NDKDirectChainEnv, "MODAVD_GFX_WD_PATCH", "MODAVD_NDK_TABLE_PATCH", "MODAVD_LAUNCH_PREFETCH", instsettings.IRQChipEnv} {
 		t.Setenv(env, "")
 	}
 	dir := t.TempDir()
