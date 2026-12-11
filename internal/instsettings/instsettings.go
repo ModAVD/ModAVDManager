@@ -48,6 +48,7 @@ const (
 	KeyDownloadDisk      = "guest.download_disk"
 	KeyResourceWatch     = "guest.resource_watch"
 	KeyGfxWatchdogPatch  = "guest.gfx_watchdog_patch"
+	KeyNDKTablePatch     = "guest.ndk_table_patch"
 )
 
 // The values of whpx_kernel_irqchip.
@@ -70,6 +71,7 @@ type Settings struct {
 	DownloadDisk      bool
 	ResourceWatch     bool
 	GfxWatchdogPatch  bool
+	NDKTablePatch     bool
 
 	origins map[string]origin // by key; a key that is not there has its default
 }
@@ -157,6 +159,15 @@ var options = []option{
 			"writes logs); games use 1–5 % of a core less (x86_64 instances only). Default true. Set false to get its " +
 			"\"graphics call waited over 5 s for the host\" lines in the guest log back, or if the patch may cause a problem.",
 		field: func(s *Settings) any { return &s.GfxWatchdogPatch },
+	},
+	{
+		key: KeyNDKTablePatch, env: "MODAVD_NDK_TABLE_PATCH", def: "false",
+		zh: "试验中：ARM 转译层的二级翻译表改成按 4 字节对齐的地址索引，表缩到四分之一，每个跑 ARM 代码的游戏进程少占约 230 MB 内存" +
+			"（只对 x86_64 实例）。默认 false。开了以后游戏崩溃、卡住、算错就改回 false。",
+		en: "Experimental: the ARM translation layer's second-level translation table is indexed by 4-byte aligned " +
+			"addresses and shrinks to a quarter, about 230 MB less memory per game process running ARM code (x86_64 " +
+			"instances only). Default false. Set it back to false if games then crash, hang or misbehave.",
+		field: func(s *Settings) any { return &s.NDKTablePatch },
 	},
 }
 

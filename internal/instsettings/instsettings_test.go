@@ -277,6 +277,7 @@ func TestSummary(t *testing.T) {
 		"guest.download_disk = true（环境变量 MODAVD_DL_DISK）",
 		"guest.resource_watch = false（环境变量 MODAVD_RES_WATCH）",
 		"guest.gfx_watchdog_patch = true（默认值）",
+		"guest.ndk_table_patch = false（默认值）",
 		"",
 		"警告：",
 		`- modavd.toml 第 4 行 emulator.sync_io 的值不认识（只能是 true / false），按默认值 true`,
@@ -434,6 +435,44 @@ func TestGfxWatchdogPatch(t *testing.T) {
 	}
 	write(t, dir, "[guest]\ngfx_watchdog_patch = false\n")
 	if got := strings.Join(Summary(dir, noEnv), "\n"); !strings.Contains(got, "\nguest.gfx_watchdog_patch = false（modavd.toml 第 2 行）\n") {
+		t.Errorf("Summary:\n%s", got)
+	}
+}
+
+// The translation table patch: off by default; the file or MODAVD_NDK_TABLE_PATCH=1 turn it on, 0 in the variable
+// turns off what the file turned on, a value it does not understand is not used; on is listed as not default and lands
+// in the problem report's summary.
+func TestNDKTablePatch(t *testing.T) {
+	dir := t.TempDir()
+	if s, _ := Load(dir, noEnv); s.NDKTablePatch || s.Source(KeyNDKTablePatch) != Default {
+		t.Fatalf("default: %+v", s)
+	}
+	write(t, dir, "[guest]\nndk_table_patch = true\n")
+	s, warns := Load(dir, noEnv)
+	if len(warns) != 0 || !s.NDKTablePatch || s.Source(KeyNDKTablePatch) != File || !s.GfxWatchdogPatch {
+		t.Fatalf("file: %+v %q", s, warns)
+	}
+	if nd := s.NonDefault(); !reflect.DeepEqual(nd, []string{"guest.ndk_table_patch = true（modavd.toml 第 2 行）"}) {
+		t.Errorf("NonDefault = %q", nd)
+	}
+	if s, _ := Load(dir, envOf2(map[string]string{"MODAVD_NDK_TABLE_PATCH": "0"})); s.NDKTablePatch || s.Source(KeyNDKTablePatch) != Env {
+		t.Errorf("variable 0 over the file's true: %+v", s)
+	}
+	if s, _ := Load(t.TempDir(), envOf2(map[string]string{"MODAVD_NDK_TABLE_PATCH": "1"})); !s.NDKTablePatch || s.Source(KeyNDKTablePatch) != Env {
+		t.Errorf("variable 1: %+v", s)
+	}
+	// a value it does not understand turns nothing on: the default stays, one warning naming the variable
+	if s, warns := Load(t.TempDir(), envOf2(map[string]string{"MODAVD_NDK_TABLE_PATCH": "enable"})); s.NDKTablePatch ||
+		s.Source(KeyNDKTablePatch) != Default || len(warns) != 1 || !strings.Contains(warns[0], "MODAVD_NDK_TABLE_PATCH") {
+		t.Errorf("variable enable: %+v %q", s, warns)
+	}
+	// a string is not a boolean: the default stays, one warning naming the switch
+	write(t, dir, "[guest]\nndk_table_patch = \"yes\"\n")
+	if s, warns := Load(dir, noEnv); s.NDKTablePatch || len(warns) != 1 || !strings.Contains(warns[0], "guest.ndk_table_patch 的值不认识") {
+		t.Errorf("string value: %+v %q", s, warns)
+	}
+	write(t, dir, "[guest]\nndk_table_patch = true\n")
+	if got := strings.Join(Summary(dir, noEnv), "\n"); !strings.Contains(got, "\nguest.ndk_table_patch = true（modavd.toml 第 2 行）\n") {
 		t.Errorf("Summary:\n%s", got)
 	}
 }
