@@ -59,6 +59,24 @@ func TestBridgeGamesScript(t *testing.T) {
 	}
 }
 
+// The two steps of a change on a guest where the switch is on already: off, then on.
+func TestBridgeGamesOffOn(t *testing.T) {
+	s := bridgeGamesState{managed: "1", on: []string{"com.a.b", "com.c.d"}}
+	want := []string{"com.e.f", "com.c.d"}
+	if got := bridgeGamesOff(s, want); !reflect.DeepEqual(got, []string{"setprop modavd.gate.on.com.a.b 0"}) {
+		t.Errorf("off: %q", got)
+	}
+	if got := bridgeGamesOn(s, want); !reflect.DeepEqual(got, []string{"setprop modavd.gate.on.com.e.f 1"}) {
+		t.Errorf("on: %q", got)
+	}
+	if got := bridgeGamesOff(s, []string{"com.c.d", "com.a.b"}); got != nil {
+		t.Errorf("nothing off: %q", got)
+	}
+	if got := bridgeGamesOn(s, nil); got != nil {
+		t.Errorf("nothing on: %q", got)
+	}
+}
+
 func TestBridgeGamesReport(t *testing.T) {
 	const auto = "auto（阴阳师（7 个渠道包）、如鸢国服）"
 	const written = "实例 3 执行桥游戏名单已写进客体属性: %s（执行桥在游戏进程启动时读它，生效时 logcat 有 source=managed 的 gate: 行）"

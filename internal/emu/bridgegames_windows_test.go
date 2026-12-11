@@ -24,6 +24,13 @@ const gateBridge = "[ro.dalvik.vm.native.bridge]: [libmodavd_bridge.so]\n"
 // recorded. It returns the scripts and its lines of the log, any level.
 func runSetupBridgeGames(t *testing.T, cfg *avd.Ini, settings instsettings.Settings, getprops [][2]string) (scripts, msgs []string) {
 	t.Helper()
+	return runSetupBridgeGamesSu(t, cfg, settings, getprops, nil)
+}
+
+// runSetupBridgeGamesSu is runSetupBridgeGames with the su scripts answered in turn too (out, and "" for exit code 0 or
+// anything else for 1); past the end of sus, or with sus nil, a script goes through with no output.
+func runSetupBridgeGamesSu(t *testing.T, cfg *avd.Ini, settings instsettings.Settings, getprops, sus [][2]string) (scripts, msgs []string) {
+	t.Helper()
 	r, _ := portPlanRoot(t)
 	logs := &allLines{}
 	m := New(r, logx.New(logs.sink))
@@ -43,7 +50,14 @@ func runSetupBridgeGames(t *testing.T, cfg *avd.Ini, settings instsettings.Setti
 				return 1
 			}
 		case strings.HasPrefix(cmd, "su 0 "):
+			k := len(scripts)
 			scripts = append(scripts, cmd)
+			if k < len(sus) {
+				fmt.Fprint(stdout, sus[k][0])
+				if sus[k][1] != "" {
+					return 1
+				}
+			}
 		}
 		return 0
 	}
@@ -114,12 +128,15 @@ func TestSetupBridgeGamesAuto(t *testing.T) {
 // A list written in the file replaces the recommended one: what an earlier start of this boot turned on and the list
 // no longer has goes to 0.
 func TestSetupBridgeGamesPinned(t *testing.T) {
+	// the switch is on already (an earlier start of this boot, or an instance taken over): off first, read back, then on
 	scripts, msgs := runSetupBridgeGames(t, avd.NewIni(), bridgeGamesFile(t, `["com.hypergryph.arknights"]`), [][2]string{
 		{gateBridge + gateProps("com.netease.onmyoji"), ""},
+		{gateBridge + gateProps() + "[modavd.gate.on.com.netease.onmyoji]: [0]\n", ""},
 		{gateBridge + gateProps("com.hypergryph.arknights") + "[modavd.gate.on.com.netease.onmyoji]: [0]\n", ""},
 	})
 	if !reflect.DeepEqual(scripts, []string{
-		"su 0 sh -c 'setprop modavd.gate.on.com.hypergryph.arknights 1 && setprop modavd.gate.on.com.netease.onmyoji 0'"}) {
+		"su 0 sh -c 'setprop modavd.gate.on.com.netease.onmyoji 0'",
+		"su 0 sh -c 'setprop modavd.gate.on.com.hypergryph.arknights 1'"}) {
 		t.Errorf("scripts %q", scripts)
 	}
 	if len(msgs) != 1 || !strings.Contains(msgs[0], `名单已写进客体属性: 固定为 ["com.hypergryph.arknights"]（modavd.toml 第 2 行）（`) {
@@ -180,6 +197,59 @@ func TestSetupBridgeGamesScriptFails(t *testing.T) {
 	m.setupBridgeGames(context.Background(), &avd.Instance{Index: 2, Name: "mas_2", Config: avd.NewIni()}, instsettings.Defaults())
 	if getprops != 1 || scripts != 1 || !reflect.DeepEqual(logs.lines, []string{"实例 2 执行桥游戏名单没设上: setprop: failed to set property"}) {
 		t.Errorf("%d getprops, %d scripts, log %q", getprops, scripts, logs.lines)
+	}
+}
+
+// A list changed from A to B on a running instance (the switch is on already): a step that fails never leaves A and B
+// both on, is tried again once in all, and the warning says what the guest has now, as read back.
+func TestSetupBridgeGamesSwitchFails(t *testing.T) {
+	const a, b, c = "com.a.a", "com.b.b", "com.c.c"
+	settings := bridgeGamesFile(t, `["com.b.b", "com.c.c"]`)
+	const offA = "su 0 sh -c 'setprop modavd.gate.on.com.a.a 0'"
+	const onBC = "su 0 sh -c 'setprop modavd.gate.on.com.b.b 1 && setprop modavd.gate.on.com.c.c 1'"
+	const onC = "su 0 sh -c 'setprop modavd.gate.on.com.c.c 1'"
+	fail := [2]string{"setprop: failed to set property", "1"}
+
+	// turning A off fails, and again: B is never written, the guest keeps A (a part of the old list, not A+B)
+	scripts, msgs := runSetupBridgeGamesSu(t, avd.NewIni(), settings,
+		[][2]string{{gateBridge + gateProps(a), ""}, {gateBridge + gateProps(a), ""}, {gateBridge + gateProps(a), ""}},
+		[][2]string{fail, fail})
+	if !reflect.DeepEqual(scripts, []string{offA, offA}) || !reflect.DeepEqual(msgs, []string{
+		"实例 2 执行桥游戏名单没改完（实例在运行，试了两次）: setprop: failed to set property；要的 com.b.b、com.c.c，读回 modavd.gate.managed=1、客体里现在名单里的 com.a.a"}) {
+		t.Errorf("off fails: %q %q", scripts, msgs)
+	}
+
+	// the first try of turning A off fails, the second goes through; then B and C on: retried once, so it gets there
+	scripts, msgs = runSetupBridgeGamesSu(t, avd.NewIni(), settings,
+		[][2]string{{gateBridge + gateProps(a), ""}, {gateBridge + gateProps(a), ""}, {gateBridge + gateProps(), ""}, {gateBridge + gateProps(b, c), ""}},
+		[][2]string{fail})
+	if !reflect.DeepEqual(scripts, []string{offA, offA, onBC}) || len(msgs) != 1 || !strings.Contains(msgs[0], "名单已写进客体属性: 固定为") {
+		t.Errorf("off fails once: %q %q", scripts, msgs)
+	}
+
+	// A goes off; turning B and C on stops half way, twice (no retry left after the one used): the guest has B, not A
+	scripts, msgs = runSetupBridgeGamesSu(t, avd.NewIni(), settings,
+		[][2]string{{gateBridge + gateProps(a), ""}, {gateBridge + gateProps(), ""}, {gateBridge + gateProps(b), ""}, {gateBridge + gateProps(b), ""}},
+		[][2]string{{"", ""}, fail, fail})
+	if !reflect.DeepEqual(scripts, []string{offA, onBC, onC}) || !reflect.DeepEqual(msgs, []string{
+		"实例 2 执行桥游戏名单没改完（实例在运行，试了两次）: setprop: failed to set property；要的 com.b.b、com.c.c，读回 modavd.gate.managed=1、客体里现在名单里的 com.b.b"}) {
+		t.Errorf("on fails: %q %q", scripts, msgs)
+	}
+
+	// su says it went through but the read-back does not have it (A still on), twice: what was read back
+	scripts, msgs = runSetupBridgeGamesSu(t, avd.NewIni(), settings,
+		[][2]string{{gateBridge + gateProps(a), ""}, {gateBridge + gateProps(a), ""}, {gateBridge + gateProps(a), ""}}, nil)
+	if !reflect.DeepEqual(scripts, []string{offA, offA}) || !reflect.DeepEqual(msgs, []string{
+		"实例 2 执行桥游戏名单没改完（实例在运行，试了两次，写了但读回不对）：要的 com.b.b、com.c.c，读回 modavd.gate.managed=1、客体里现在名单里的 com.a.a"}) {
+		t.Errorf("read back wrong: %q %q", scripts, msgs)
+	}
+
+	// the read-back after a step fails: not confirmed, no retry, nothing more written
+	scripts, msgs = runSetupBridgeGamesSu(t, avd.NewIni(), settings,
+		[][2]string{{gateBridge + gateProps(a), ""}, {gateBridge + gateProps(), ""}, {"", "fails"}}, nil)
+	if !reflect.DeepEqual(scripts, []string{offA, onBC}) || len(msgs) != 1 ||
+		!strings.Contains(msgs[0], "实例 2 执行桥游戏名单改到一半读不回客体属性，没确认客体里现在生效的是哪些") {
+		t.Errorf("read back fails: %q %q", scripts, msgs)
 	}
 }
 

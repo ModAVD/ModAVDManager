@@ -67,7 +67,8 @@ func readBridgeGamesState(out string) bridgeGamesState {
 // and modavd.gate.managed = 1 last, so that the bridge goes by the per-package properties only once they are in place.
 // "" when nothing changes. want holds valid package names only (instsettings), so they go into the script as they are.
 // The commands are chained with &&: when one fails the rest do not run, so the switch is not turned on over a list
-// that is only half there (the bridge then keeps to its built-in list) and su's exit code says so.
+// that is only half there (the bridge then keeps to its built-in list) and su's exit code says so. For a guest where
+// the switch is not 1 yet (a cold start); where it is, switchBridgeGames.
 func bridgeGamesScript(s bridgeGamesState, want []string) string {
 	var cmds []string
 	for _, pkg := range want {
@@ -84,6 +85,71 @@ func bridgeGamesScript(s bridgeGamesState, want []string) string {
 		cmds = append(cmds, "setprop "+gateManagedProp+" 1")
 	}
 	return strings.Join(cmds, " && ")
+}
+
+// bridgeGamesOff is the commands that set to 0 the packages on in s and not in want; bridgeGamesOn those that set to 1
+// the packages in want and not on in s. Used, in this order, on a guest where modavd.gate.managed is 1 already.
+func bridgeGamesOff(s bridgeGamesState, want []string) []string {
+	var cmds []string
+	for _, pkg := range s.on {
+		if !slices.Contains(want, pkg) {
+			cmds = append(cmds, "setprop "+gateOnPrefix+pkg+" 0")
+		}
+	}
+	return cmds
+}
+
+func bridgeGamesOn(s bridgeGamesState, want []string) []string {
+	var cmds []string
+	for _, pkg := range want {
+		if !slices.Contains(s.on, pkg) {
+			cmds = append(cmds, "setprop "+gateOnPrefix+pkg+" 1")
+		}
+	}
+	return cmds
+}
+
+// switchBridgeGames changes the list on a guest where modavd.gate.managed is 1 already (an instance taken over while it
+// runs, or started again in the same boot): the bridge goes by the per-package properties from the first write, so
+// writing all of them in one script could stop half way with the old list and the new one both on (A+B). It sets the
+// packages that go to 0 first and reads them back, and only once none is left on sets the new ones to 1 and reads
+// back again: a step that fails leaves a part of the old list or a part of the new, never both. A write that fails or a
+// read-back that is not what was written is tried again once (once in all, not once per step); after that the warning
+// says what the guest has now, as read back. A read-back that fails is not confirmed, and the log says so.
+// It returns the state read back last and whether to go on to the report.
+func (m *Manager) switchBridgeGames(ctx context.Context, i int, s bridgeGamesState, want []string) (bridgeGamesState, bool) {
+	retried := false
+	for _, step := range []func(bridgeGamesState, []string) []string{bridgeGamesOff, bridgeGamesOn} {
+		for {
+			cmds := step(s, want)
+			if len(cmds) == 0 {
+				break
+			}
+			w := m.su(ctx, i, strings.Join(cmds, " && "), 0)
+			r := m.shell(ctx, i, "getprop", 0)
+			if r.Code != 0 {
+				m.Log.Warnf("实例 %d 执行桥游戏名单改到一半读不回客体属性，没确认客体里现在生效的是哪些: %s", i, orText(tail(r.Out, 200), fmt.Sprintf("退出码 %d", r.Code)))
+				return s, false
+			}
+			s = readBridgeGamesState(r.Out)
+			if len(step(s, want)) == 0 && s.managed == "1" {
+				break
+			}
+			if !retried {
+				retried = true
+				continue
+			}
+			if w.Code != 0 {
+				m.Log.Warnf("实例 %d 执行桥游戏名单没改完（实例在运行，试了两次）: %s；要的 %s，读回 %s=%s、客体里现在名单里的 %s", i,
+					orText(tail(w.Out, 200), fmt.Sprintf("退出码 %d", w.Code)), pkgsText(want), gateManagedProp, orText(s.managed, "无"), pkgsText(s.on))
+			} else {
+				m.Log.Warnf("实例 %d 执行桥游戏名单没改完（实例在运行，试了两次，写了但读回不对）：要的 %s，读回 %s=%s、客体里现在名单里的 %s", i,
+					pkgsText(want), gateManagedProp, orText(s.managed, "无"), pkgsText(s.on))
+			}
+			return s, false
+		}
+	}
+	return s, true
 }
 
 // setupBridgeGames puts the properties in line with settings' bridge_games and logs what came of it.
@@ -108,7 +174,13 @@ func (m *Manager) setupBridgeGames(ctx context.Context, inst *avd.Instance, sett
 		}
 		return
 	}
-	if script := bridgeGamesScript(s, want); script != "" {
+	if s.managed == "1" {
+		// the switch is on already: the list is changed in two steps, see switchBridgeGames
+		var ok bool
+		if s, ok = m.switchBridgeGames(ctx, i, s, want); !ok {
+			return
+		}
+	} else if script := bridgeGamesScript(s, want); script != "" {
 		if r := m.su(ctx, i, script, 0); r.Code != 0 {
 			m.Log.Warnf("实例 %d 执行桥游戏名单没设上: %s", i, orText(tail(r.Out, 200), fmt.Sprintf("退出码 %d", r.Code)))
 			return
