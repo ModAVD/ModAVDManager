@@ -1,6 +1,7 @@
 package keymap
 
 import (
+	"bytes"
 	"reflect"
 	"slices"
 	"strings"
@@ -70,7 +71,11 @@ func TestLDMacroSourcePoint(t *testing.T) {
 			t.Fatalf("unexpected point for %q", program)
 		}
 	}
-	m := ldPreviewForTest("size 1280 720\nondown bogus\ntouch 300 140\nwait 12\ntouch 400 210", view)
+	m := ldPreviewForTest("size 2560 1440\nondown\ntouch 511 342 120", view)
+	if m.sourcePoint == nil || *m.sourcePoint != [2]int{511, 342} || m.singleTap == nil || m.singleTap.line != 3 || m.singleTap.durationMS == nil || *m.singleTap.durationMS != 120 {
+		t.Fatalf("timed touch lost its source coordinates or time: %+v", m)
+	}
+	m = ldPreviewForTest("size 1280 720\nondown bogus\ntouch 300 140\nwait 12\ntouch 400 210", view)
 	if m.twoTap != nil || len(m.diagnostics) == 0 {
 		t.Fatalf("invalid ondown accepted: %+v", m)
 	}
@@ -162,5 +167,63 @@ func TestLDProgramCanBeAnalyzedForDifferentViews(t *testing.T) {
 		if len(m.diagnostics) != 0 || m.sourcePoint == nil || *m.sourcePoint != tc.point {
 			t.Fatalf("projection into %+v: %+v", tc.view, m)
 		}
+	}
+}
+
+func TestSingleTouchImportBoundaries(t *testing.T) {
+	programs := []string{
+		"size 1280 720\ntouch 419 118 40",
+		"size 1280 720\nondown\ntouch 738 221 120",
+		"size 640 480\ntouch 213 117",
+		"size 1280 720\ntouch 738 221 120\nwait 2",
+		"size 1280 720\ntouch 409 311 700 411 120",
+		"size 640 480\ntouch 100 100 40",
+		"size 1280 720\ntouch 1280 118 40",
+	}
+	preview, err := PreviewVendor(bytes.NewReader(macroFixture(t, programs, false)), VendorOptions{Source: VendorLDPlayer, KeyboardLayout: VendorUSQWERTY})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !preview.Partial || len(preview.Rows) != len(programs)+1 {
+		t.Fatalf("unexpected preview: %+v", preview)
+	}
+	for i, tc := range []struct {
+		point [2]int
+		issue VendorDiagnostic
+	}{
+		{[2]int{419, 118}, VendorDiagnostic{Line: 2, Code: "unmapped_touch_time"}},
+		{[2]int{738, 221}, VendorDiagnostic{Line: 3, Code: "unmapped_touch_time"}},
+		{[2]int{426, 175}, VendorDiagnostic{Line: 2, Code: "unmapped_tap_retrigger"}},
+	} {
+		row := preview.Rows[i]
+		if row.Supported || row.Reason != VendorUnverifiedBehavior || row.SourcePoint == nil || *row.SourcePoint != tc.point || !slices.Equal(row.Diagnostics, []VendorDiagnostic{tc.issue}) {
+			t.Fatalf("unexpected timed tap preview: %+v", row)
+		}
+	}
+	for _, row := range preview.Rows[3:len(programs)] {
+		if row.Supported || row.SourcePoint != nil || slices.ContainsFunc(row.Diagnostics, func(d VendorDiagnostic) bool {
+			return d.Code == "unmapped_touch_time" || d.Code == "unmapped_tap_retrigger"
+		}) {
+			t.Fatalf("overstated timing observation: %+v", row)
+		}
+	}
+	if _, err := preview.Importable(false); err == nil {
+		t.Fatal("partial import accepted without consent")
+	}
+	exchange, err := preview.Importable(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := Import(t.Context(), keymapRoot(t), 1, 0, exchange)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exported, err := Export(doc, doc.Profiles[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bs := exported.Profiles[0].Bindings
+	if len(bs) != 1 || bs[0].Trigger.Code != "Digit1" || bs[0].Action.Type != "hold" {
+		t.Fatalf("unexpected retained bindings: %+v", bs)
 	}
 }

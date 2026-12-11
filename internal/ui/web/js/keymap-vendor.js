@@ -286,6 +286,8 @@ function macroDiagnostic(code) {
     case 'invalid_arguments': return t('指令参数无效');
     case 'unknown_key': return t('无法识别键名');
     case 'invalid_duration': return t('时长超出允许范围');
+    case 'unmapped_touch_time': return t('touch 的第三个参数不能直接用作原生点按的触点持续时长');
+    case 'unmapped_tap_retrigger': return t('尚未验证能同时保留短触点和密集重按的原生点按设置');
     case 'missing_size': return t('使用坐标前需要声明 size');
     case 'invalid_size': return t('size 的宽高无效');
     case 'duplicate_size': return t('重复的 size 声明');

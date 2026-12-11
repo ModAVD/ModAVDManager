@@ -1275,9 +1275,13 @@ test('vendor keymap previews an LD reference and confirms partial import', async
               references: [{ key: 'Digit1', row: 1 }], diagnostics: [{ line: 3, code: 'incompatible_shared_touch' }] },
             { row: 9, kind: 'ClassKeyboardMacros', key: 'KeyG', supported: false, reason: 'incompatible_shared_touch' },
             { row: 10, kind: 'ClassKeyboardMacros', key: 'KeyH', supported: false, reason: 'unverified_behavior',
-              macroBasis: { width: 640, height: 480, rotation: 0 }, sourcePoint: [0, 719] },
+              macroBasis: { width: 640, height: 480, rotation: 0 }, sourcePoint: [0, 719],
+              diagnostics: [{ line: 2, code: 'unmapped_tap_retrigger' }] },
+            { row: 11, kind: 'ClassKeyboardMacros', key: 'KeyJ', supported: false, reason: 'unverified_behavior',
+              macroBasis: { width: 1280, height: 720, rotation: 0 }, sourcePoint: [300, 240],
+              diagnostics: [{ line: 4, code: 'unmapped_touch_time' }] },
             ...[[12.5, 31], [8], [1, 2, 3], [1280, 720], '1,2'].map((sourcePoint, i) =>
-              ({ row: 11 + i, kind: 'ClassKeyboardMacros', supported: false, reason: 'unverified_behavior', sourcePoint })),
+              ({ row: 12 + i, kind: 'ClassKeyboardMacros', supported: false, reason: 'unverified_behavior', sourcePoint })),
           ] };
       }
       return { revision: 12 };
@@ -1347,7 +1351,9 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   assert.ok(cells().includes('宏松键步骤、多指触控引用 [（第 3 项）、0'));
   const details = () => all(dialog.options.body).filter(el => el.tagName === 'DIV').map(el => el.textContent);
   assert.ok(details().includes('宏基准 1024 × 768'));
-  assert.deepEqual(details().filter(s => s.startsWith('源画面落点')), ['源画面落点（0, 719）']);
+  assert.deepEqual(details().filter(s => s.startsWith('源画面落点')), ['源画面落点（0, 719）', '源画面落点（300, 240）']);
+  assert.ok(details().includes('宏第 2 行 · 尚未验证能同时保留短触点和密集重按的原生点按设置'));
+  assert.ok(details().includes('宏第 4 行 · touch 的第三个参数不能直接用作原生点按的触点持续时长'));
   assert.ok(details().includes('宏第 2 行 · 纵横比不同时的坐标换算尚未验证'));
   assert.ok(details().includes('宏第 5 行 · 未找到引用的按键'));
   assert.ok(!cells().some(text => text.includes('future_diagnostic') || text.includes('宏第 9 行')));
@@ -1388,7 +1394,9 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   await preview.dispatch('click');
   assert.ok(cells().includes('Repeated presses during playback are incompatible'));
   assert.ok(details().includes('Macro size 1024 × 768'));
-  assert.deepEqual(details().filter(s => s.startsWith('Source display point')), ['Source display point (0, 719)']);
+  assert.deepEqual(details().filter(s => s.startsWith('Source display point')), ['Source display point (0, 719)', 'Source display point (300, 240)']);
+  assert.ok(details().includes('Macro line 2 · No native tap setting has been verified to preserve both the short contact and closely spaced presses'));
+  assert.ok(details().includes("Macro line 4 · The third touch argument cannot be used directly as the native tap's contact duration"));
   assert.ok(details().includes('Macro line 2 · Coordinate mapping between these aspect ratios is unverified'));
   assert.ok(details().includes('Macro line 5 · Referenced key not found'));
   assert.ok(cells().includes('Macro line 3 · In LDPlayer, the alias and target key share one touch. Releasing either key lifts that touch.'));

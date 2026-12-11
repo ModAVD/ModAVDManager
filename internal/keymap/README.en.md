@@ -74,6 +74,8 @@ The CLI preview reports `sourceVersion` as `unknown` because the file format alo
 
 For an isolated two-coordinate `touch x y`, the preview scales each axis from the declared `size` to the KMP reference canvas and rounds down to a pixel. An Android display override can crop that canvas. In the sample without `size`, the guest received only a key event.
 
+For an isolated three-argument `touch x y t` whose basis matches the reference display, the preview also shows the predicted source point. LDPlayer 14.0.39.0 produced brief contacts with t set to 10, 40, or 120. Copying 40 or 120 into a native tap’s `durationMs` held the contact longer. With t omitted, a native configuration that preserves rapid re-presses has yet to be verified. The importer reports `unmapped_touch_time` for the timed form and `unmapped_tap_retrigger` for the untimed form. Independent supported controls remain importable.
+
 The LDPlayer preview can label fixed points, tap sequences, key references, key release actions, multi-touch, and mouse input. When a key reference uniquely matches a trigger in the source profile, the preview shows the target row number. The preview omits the source macro text.
 
 The two-tap macros with waits of 12, 30, or 163 milliseconds in the tested LDPlayer profile remain preview-only. In rapid bursts of 3 to 6 presses, LDPlayer kept every trigger and produced 6 to 12 taps. ModAVD's `sequence` ignores another press of the same binding during playback. The preview reports the incompatible behavior.

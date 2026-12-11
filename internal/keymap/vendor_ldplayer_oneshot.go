@@ -158,9 +158,15 @@ func (c *ldMacroControl) preview(row *VendorRow, view Viewport, keys vendorKeyIn
 	}
 	row.Features = m.features
 	row.Reason = c.reason(m, view)
-	if m.sourcePoint != nil && row.Reason == VendorUnverifiedBehavior {
+	row.Diagnostics = m.diagnostics
+	if m.singleTap != nil && row.Reason == VendorUnverifiedBehavior {
 		row.SourcePoint = m.sourcePoint
 		row.MacroBasis = m.basis
+		code := "unmapped_tap_retrigger"
+		if m.singleTap.durationMS != nil {
+			code = "unmapped_touch_time"
+		}
+		row.Diagnostics = append(row.Diagnostics, VendorDiagnostic{Line: m.singleTap.line, Code: code})
 	}
 	for _, d := range m.diagnostics {
 		if d.Code == "unverified_size" || d.Code == "unverified_aspect_ratio" {
@@ -176,7 +182,6 @@ func (c *ldMacroControl) preview(row *VendorRow, view Viewport, keys vendorKeyIn
 			row.Reason = VendorTriggerConflict
 		}
 	}
-	row.Diagnostics = m.diagnostics
 	for i, key := range m.references {
 		ref := VendorReference{Key: key}
 		var code string

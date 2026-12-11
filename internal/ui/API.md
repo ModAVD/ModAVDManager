@@ -46,7 +46,9 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 
 雷电宏预览行可带 `diagnostics` 数组。每项包含宏正文中从 1 开始的 `line` 和机器可读的 `code`，例如 `missing_target` 或 `duplicate_onup`。同一宏可以报告多个问题。行内可附 `macroBasis`，记录宏声明的基准宽高。预览的 `viewport` 给出方案的参考画面。客户端遇到未知诊断代码时仍应展示该行已有的转换结果。
 
-通过校验的 `size W H` 加单条 `touch X Y` 可返回 `sourcePoint: [x, y]`，以两个整像素坐标预估该操作在参考画面上的落点。归一化坐标为 `X/W` 和 `Y/H`。缺少 `size`、带点按时长或包含其他操作的宏省略该字段。该宏仍仅可预览。Android 动态更改显示尺寸后，实际客体坐标可能不同。
+通过校验的 `size W H` 加单条 `touch X Y` 可返回 `sourcePoint: [x, y]`。两个整像素坐标用 `X/W` 和 `Y/H` 估算该操作在参考画面上的落点。缺少 `size` 或包含其他操作时省略该字段。带时间参数的 `touch X Y T` 还要求 `size` 与参考画面宽高一致。带落点的宏仅可预览，导入时省略。Android 动态更改显示尺寸后，实际客体坐标可能不同。
+
+宏返回落点时，预览会在 `touch` 指令所在行给出诊断。无时间参数的 `touch X Y` 报告 `unmapped_tap_retrigger`，表示尚未验证能同时保留短触点和密集重按的原生点按设置。带时间参数的 `touch X Y T` 报告 `unmapped_touch_time`，表示 `T` 不能直接用作原生点按的触点持续时长。
 
 `incompatible_retrigger` 表示该行已确认与 ModAVD 的运行中重按行为不兼容。`incompatible_shared_touch` 表示雷电固定点别名与目标键同时按住时共用一个触点，松开任一键就会抬起该触点。预览省略该别名，并用同一诊断代码标明引用所在的宏行。这两种原因只用于预览，实例文档及交换文件的 `vendorOrigin` 均使用 `unsupported_action`。
 

@@ -1,2 +1,2 @@
-雷电宏导入预览逐行显示诊断，并说明固定点别名因共享触点而被省略 (ModAVD/ModAVD#402)
-LDPlayer previews flag macro errors by line and explain shared-touch alias omissions
+雷电宏预览逐行提示点按时序差异和因共享触点省略的别名 (ModAVD/ModAVD#402)
+LDPlayer macro previews explain tap timing differences and omitted shared-touch aliases by line

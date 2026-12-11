@@ -13,6 +13,7 @@ type ldMacro struct {
 	basis                *Viewport
 	twoTap               *ldTwoTap
 	sourcePoint          *[2]int
+	singleTap            *ldInstruction
 }
 
 type ldTwoTap struct {
@@ -46,7 +47,7 @@ func analyzeLDMacro(p ldProgram, view Viewport) ldMacro {
 	}
 	// A single two-coordinate touch can be projected into the source canvas.
 	// Android display overrides can crop that canvas afterwards.
-	singleTouch := len(up) == 0 && len(down) == 1 && down[0].plainTouch()
+	singleTouch := len(up) == 0 && len(down) == 1 && down[0].op == "touch" && down[0].from != nil && down[0].to == nil
 	var touches, waits int
 	var seenSize bool
 	for _, phase := range [][]ldInstruction{p.down, p.up} {
@@ -78,7 +79,7 @@ func analyzeLDMacro(p ldProgram, view Viewport) ldMacro {
 				}
 			}
 			if ins.op == "touch" || ins.op == "press-N" || ins.op == "mouse-move" {
-				m.checkCoordinates(ins, seenSize, view, singleTouch)
+				m.checkCoordinates(ins, seenSize, view, singleTouch && ins.durationMS == nil)
 			}
 		}
 	}
@@ -93,6 +94,7 @@ func analyzeLDMacro(p ldProgram, view Viewport) ldMacro {
 		if singleTouch {
 			xy := down[0].from
 			m.sourcePoint = &[2]int{xy[0] * view.Width / m.basis.Width, xy[1] * view.Height / m.basis.Height}
+			m.singleTap = &down[0]
 		}
 		if len(down) == 1 && len(up) == 2 && down[0].op == "key-down" && up[1].op == "key-up" &&
 			down[0].key != "MouseLeft" && down[0].key == up[1].key {

@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func aliasFixture(t *testing.T, programs []string, targetFirst bool) []byte {
+func macroFixture(t *testing.T, programs []string, targetFirst bool) []byte {
 	t.Helper()
 	var fixture map[string]json.RawMessage
 	if err := json.Unmarshal(readVendorTestFixture(t, "ldplayer-point-and-macros.kmp"), &fixture); err != nil {
@@ -50,7 +50,7 @@ func aliasFixture(t *testing.T, programs []string, targetFirst bool) []byte {
 
 func TestLDPlayerHoldAliasImportExport(t *testing.T) {
 	for _, targetFirst := range []bool{false, true} {
-		body := aliasFixture(t, []string{"key-down 1\ronup\rkey-up 1", "size 640 480\nondown\nkey-down 1\nonup\nkey-up 1"}, targetFirst)
+		body := macroFixture(t, []string{"key-down 1\ronup\rkey-up 1", "size 640 480\nondown\nkey-down 1\nonup\nkey-up 1"}, targetFirst)
 		opts := VendorOptions{Source: VendorLDPlayer, KeyboardLayout: VendorUSQWERTY}
 		preview, err := PreviewVendor(bytes.NewReader(body), opts)
 		if err != nil {
@@ -113,7 +113,7 @@ func TestLDPlayerHoldAliasImportExport(t *testing.T) {
 
 func TestLDPlayerMacroReportsAllBrokenTargets(t *testing.T) {
 	programs := []string{"key-down z\nkey-up f\nkey g\nkey 1", "key-down f\nonup\nkey-up f", "key-down 1\nkey-up 1"}
-	preview, err := PreviewVendor(bytes.NewReader(aliasFixture(t, programs, false)), VendorOptions{Source: VendorLDPlayer, KeyboardLayout: VendorUSQWERTY})
+	preview, err := PreviewVendor(bytes.NewReader(macroFixture(t, programs, false)), VendorOptions{Source: VendorLDPlayer, KeyboardLayout: VendorUSQWERTY})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestLDPlayerMacroReportsAllBrokenTargets(t *testing.T) {
 }
 
 func TestAliasReportsTriggerConflictAndMissingTarget(t *testing.T) {
-	fixture := aliasFixture(t, []string{"key-down z\nonup\nkey-up z"}, false)
+	fixture := macroFixture(t, []string{"key-down z\nonup\nkey-up z"}, false)
 	body := bytes.Replace(fixture, []byte(`"key":70`), []byte(`"key":49`), 1)
 	preview, err := PreviewVendor(bytes.NewReader(body), VendorOptions{Source: VendorLDPlayer, KeyboardLayout: VendorUSQWERTY})
 	if err != nil {

@@ -731,6 +731,8 @@
   "指令参数无效": "Invalid instruction arguments",
   "无法识别键名": "Unknown key name",
   "时长超出允许范围": "Duration outside the supported range",
+  "touch 的第三个参数不能直接用作原生点按的触点持续时长": "The third touch argument cannot be used directly as the native tap's contact duration",
+  "尚未验证能同时保留短触点和密集重按的原生点按设置": "No native tap setting has been verified to preserve both the short contact and closely spaced presses",
   "使用坐标前需要声明 size": "Declare size before using coordinates",
   "size 的宽高无效": "Invalid width or height in size",
   "重复的 size 声明": "Duplicate size declaration",
