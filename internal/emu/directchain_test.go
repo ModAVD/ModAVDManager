@@ -1,124 +1,16 @@
 package emu
 
 import (
-	"context"
 	"fmt"
-	"io"
 	"reflect"
 	"strings"
 	"testing"
-
-	"modavd/internal/avd"
-	"modavd/internal/instsettings"
-	"modavd/internal/logx"
 )
 
-// A start's direct chaining against a guest answered in this process: setDirectChain, then reportDirectChain, as
-// afterBoot runs them. probes are the outputs of directChainProbe in turn (out, exit code), every su script is
-// recorded. It returns the scripts and the lines of the log about it, any level but debug.
-func runDirectChain(t *testing.T, settings instsettings.Settings, probes [][2]string) (scripts, msgs []string) {
-	t.Helper()
-	r, _ := portPlanRoot(t)
-	logs := &allLines{}
-	m := New(r, logx.New(logs.sink))
-	n := 0
-	m.ADB.Exec = func(_ context.Context, args []string, stdout, _ io.Writer) int {
-		cmd := args[len(args)-1]
-		switch {
-		case cmd == directChainProbe:
-			if n >= len(probes) {
-				t.Errorf("probe #%d: not expected", n+1)
-				return 1
-			}
-			p := probes[n]
-			n++
-			fmt.Fprint(stdout, p[0])
-			if p[1] != "" {
-				return 1
-			}
-		case strings.HasPrefix(cmd, "su 0 "):
-			scripts = append(scripts, cmd)
-		}
-		return 0
-	}
-	inst := &avd.Instance{Index: 2, Name: "mas_2", Config: avd.NewIni()}
-	before := m.setDirectChain(context.Background(), inst, settings)
-	m.reportDirectChain(context.Background(), inst, settings, before)
-	if n != len(probes) {
-		t.Errorf("%d probes, want %d", n, len(probes))
-	}
-	for _, l := range logs.lines {
-		if strings.Contains(l, "转译层直接链接") { // not the debug lines
-			msgs = append(msgs, l)
-		}
-	}
-	return scripts, msgs
-}
+// The functions that decide; setDirectChain and reportDirectChain as a whole are in directchain_windows_test.go (their
+// fake adb server is Windows only).
 
-const (
-	chainBridge  = "[ro.dalvik.vm.native.bridge]: [libmodavd_bridge.so]\n"
-	chainDefault = "com.hypergryph.arknights,com.hypergryph.arknights.bilibili"
-)
-
-// The default list on a fresh boot: stage, target, the zygote marker, then the master switch, in one root script; the
-// zygote restarted afterwards (a new pid), so the log says written, without a "next boot".
-func TestDirectChainDefault(t *testing.T) {
-	scripts, msgs := runDirectChain(t, instsettings.Defaults(), [][2]string{
-		{chainBridge + "zygote64_pid=812\n", ""},
-		{chainBridge + "[modavd.chain]: [1]\n[modavd.chain.stage]: [3]\n[modavd.chain.target]: [" + chainDefault + "]\n" +
-			"[modavd.mgr.chain.zygote]: [812]\nzygote64_pid=1544\n", ""},
-	})
-	want := "su 0 sh -c 'setprop modavd.chain.stage 3; setprop modavd.chain.target " + chainDefault +
-		"; setprop modavd.mgr.chain.zygote 812; setprop modavd.chain 1'"
-	if !reflect.DeepEqual(scripts, []string{want}) {
-		t.Errorf("scripts %q", scripts)
-	}
-	if len(msgs) != 1 || !strings.Contains(msgs[0], "名单已写进客体属性: com.hypergryph.arknights、com.hypergryph.arknights.bilibili") ||
-		strings.Contains(msgs[0], "下次开机") {
-		t.Errorf("log %q", msgs)
-	}
-}
-
-// Set before (earlyGuestFixes) and the same zygote still runs: nothing to write, and the log says the next boot.
-func TestDirectChainZygoteNotRestarted(t *testing.T) {
-	set := chainBridge + "[modavd.chain]: [1]\n[modavd.chain.stage]: [3]\n[modavd.chain.target]: [" + chainDefault + "]\n" +
-		"[modavd.mgr.chain.zygote]: [812]\nzygote64_pid=812\n"
-	scripts, msgs := runDirectChain(t, instsettings.Defaults(), [][2]string{{set, ""}, {set, ""}})
-	if len(scripts) != 0 {
-		t.Errorf("scripts %q", scripts)
-	}
-	if len(msgs) != 1 || !strings.Contains(msgs[0], "下次开机才生效") {
-		t.Errorf("log %q", msgs)
-	}
-}
-
-// An empty list turns the switch off; a failed read-back is not confirmed, least of all as cleared.
-func TestDirectChainCleared(t *testing.T) {
-	settings, warns := instsettings.Load(t.TempDir(), func(k string) string {
-		if k == instsettings.NDKDirectChainEnv {
-			return "0"
-		}
-		return ""
-	})
-	if len(warns) != 0 || settings.NDKDirectChain != nil {
-		t.Fatalf("settings %q %q", settings.NDKDirectChain, warns)
-	}
-	on := chainBridge + "[modavd.chain]: [1]\n[modavd.chain.target]: [com.hypergryph.arknights]\nzygote64_pid=9\n"
-	scripts, msgs := runDirectChain(t, settings, [][2]string{
-		{on, ""},
-		{chainBridge + "[modavd.chain]: [0]\n[modavd.chain.target]: [com.hypergryph.arknights]\nzygote64_pid=9\n", ""},
-	})
-	if !reflect.DeepEqual(scripts, []string{"su 0 sh -c 'setprop modavd.chain 0'"}) {
-		t.Errorf("scripts %q", scripts)
-	}
-	if len(msgs) != 1 || !strings.Contains(msgs[0], "名单已清空") {
-		t.Errorf("log %q", msgs)
-	}
-	_, msgs = runDirectChain(t, instsettings.Defaults(), [][2]string{{"", "fails"}, {"", "fails"}})
-	if len(msgs) != 1 || !strings.Contains(msgs[0], "读不回客体属性，没确认") {
-		t.Errorf("log %q", msgs)
-	}
-}
+const chainDefault = "com.hypergryph.arknights,com.hypergryph.arknights.bilibili"
 
 func TestReadDirectChainState(t *testing.T) {
 	out := strings.Join([]string{
@@ -225,6 +117,9 @@ func TestDirectChainReport(t *testing.T) {
 			fmt.Sprintf(written, "com.hypergryph.arknights") + "；这次开机的 zygote 在总开关打开之前就起来了，下次开机才生效"},
 		{"dropped", []string{long, "com.hypergryph.arknights"}, directChainState{}, set(long, "20", "10", bridgeProp), true, true,
 			fmt.Sprintf(written, long) + "；属性放不下，没写进去的: com.hypergryph.arknights"},
+		// a list whose names all are too long: a warning, not "cleared" and not silence
+		{"all dropped", []string{"com." + strings.Repeat("b", 88)}, set("com.a.b", "", "", ""), directChainState{bridge: bridgeProp}, true, true,
+			"实例 3 转译层直接链接名单一个都没写进去，属性放不下: com." + strings.Repeat("b", 88)},
 		{"cleared", nil, set("com.a.b", "", "", ""), directChainState{target: "com.a.b", bridge: bridgeProp}, true, false,
 			"实例 3 转译层直接链接: 名单已清空，之后启动的游戏都不链接"},
 		{"not off", nil, set("com.a.b", "", "", ""), set("com.a.b", "", "", bridgeProp), true, true,

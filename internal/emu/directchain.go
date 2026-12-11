@@ -169,8 +169,13 @@ func (m *Manager) reportDirectChain(ctx context.Context, inst *avd.Instance, set
 	want := settings.NDKDirectChain
 	res := m.shell(ctx, i, directChainProbe, 0)
 	if res.Code != 0 {
+		detail := orText(tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code))
 		if len(want) > 0 {
-			m.Log.Warnf("实例 %d 转译层直接链接名单读不回客体属性，没确认: %s", i, orText(tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code)))
+			m.Log.Warnf("实例 %d 转译层直接链接名单读不回客体属性，没确认: %s", i, detail)
+		} else {
+			// an empty list is one somebody wrote (the default is not empty): on an instance that was already running,
+			// the switch an earlier start of this boot set may still be 1 (as setupNoSigsegv warns for its list)
+			m.Log.Warnf("实例 %d 转译层直接链接名单设成了空，但读不了客体属性，没确认这次开机早先打开的有没有关上: %s", i, detail)
 		}
 		return
 	}
@@ -193,6 +198,10 @@ func directChainReport(i int, want []string, before, now directChainState, userS
 	if target == "" {
 		if now.on {
 			return true, fmt.Sprintf("实例 %d 转译层直接链接没关上：读回 %s=1", i, directChainProp)
+		}
+		if len(dropped) > 0 {
+			// names were written and not one of them fits: nothing is chained, which is not "cleared"
+			return true, fmt.Sprintf("实例 %d 转译层直接链接名单一个都没写进去，属性放不下: %s", i, pkgsText(dropped))
 		}
 		if before.on {
 			return false, fmt.Sprintf("实例 %d 转译层直接链接: 名单已清空，之后启动的游戏都不链接", i)
