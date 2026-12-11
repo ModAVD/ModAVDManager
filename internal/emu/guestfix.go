@@ -16,6 +16,7 @@ import (
 	"modavd/internal/guest"
 	"modavd/internal/guestpatch"
 	"modavd/internal/host"
+	"modavd/internal/instsettings"
 	"modavd/internal/root"
 )
 
@@ -114,7 +115,10 @@ func (m *Manager) ensureGuestFixes(ctx context.Context, inst *avd.Instance, mode
 // done=false: the guest is not that far yet (adb error, zygote not running): the boot wait asks again at its next
 // poll. Everything else is done, also a failure or a boot that completed meanwhile: afterBoot's guest fix step then
 // mounts what is still missing, after the boot as before. restarted: zygote was restarted here.
-func (m *Manager) earlyGuestFixes(ctx context.Context, inst *avd.Instance, prog *progressor) (done, restarted bool) {
+//
+// settings' ndk_direct_chain goes into the guest's properties right before the mount (directchain.go): zygote reads
+// the chainer's master switch when it starts, so it has to be set before this restart.
+func (m *Manager) earlyGuestFixes(ctx context.Context, inst *avd.Instance, settings instsettings.Settings, prog *progressor) (done, restarted bool) {
 	i := inst.Index
 	profiles, err := m.guestLibFixes(inst)
 	if err != nil {
@@ -133,6 +137,7 @@ func (m *Manager) earlyGuestFixes(ctx context.Context, inst *avd.Instance, prog 
 	if !ok {
 		return true, false
 	}
+	m.setDirectChain(ctx, inst, settings)
 	prog.emit("vulkan_fix", fmt.Sprintf("实例 %d 开机过程中挂客体库补丁（Vulkan 驱动、ARM 转译层）", i), 0)
 	g := m.guestIO(ctx, i)
 	restarted, _ = m.mountGuestFixes(ctx, i, guestFixIO{

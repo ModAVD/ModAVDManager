@@ -99,7 +99,8 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	if !ok || cores <= 0 {
 		cores = avd.DefaultCPU
 	}
-	spare := 0 // set by step 1
+	spare := 0                       // set by step 1
+	var chainBefore directChainState // set by step 0a-
 	if err := ctxErr(ctx); err != nil {
 		return r, err
 	}
@@ -113,6 +114,11 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		//    ModAVD/ModAVD#280): first of all, before the guest posts a notification the sound would play for (the
 		//    Safety Center's, about 18 s after the boot)
 		func() { m.setupNotificationSound(ctx, i) },
+		// 0a-) direct chaining for the games in modavd.toml's ndk_direct_chain (directchain.go, ModAVD/ModAVD#489): zygote
+		//      reads the chainer's master switch when it starts, so before the zygote restart of 0a (a launched boot of
+		//      an instance set up before has set it already, before earlyGuestFixes' restart). Every mode: an adopted
+		//      instance gets an edited list too; reported after 0a, which may restart zygote
+		func() { chainBefore = m.setDirectChain(ctx, inst, settings) },
 		func() {
 			// 0a) the guest library fixes (Vulkan driver, ARM translation layer). A launched boot of an initialized
 			//     instance has mounted them during the boot animation already (earlyGuestFixes): this only finds them
@@ -129,6 +135,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		//      the execution bridge reads it when a game's process starts, so right after the framework restart of 0a,
 		//      before anything below can start a game. Every mode: an adopted instance gets an edited list too
 		func() { m.setupNoSigsegv(ctx, inst, settings) },
+		func() { m.reportDirectChain(ctx, inst, settings, chainBefore) },
 		func() {
 			// the time zone this boot was to set once is set: later boots keep Android's (ModAVD/ModAVD#372)
 			if err := m.applyZoneOnce(i, mode); err != nil {

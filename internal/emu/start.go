@@ -564,7 +564,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		var early func() bool
 		if mode == setupLaunched && m.initialized(i) {
 			early = func() bool {
-				done, restarted := m.earlyGuestFixes(waitCtx, inst, prog)
+				done, restarted := m.earlyGuestFixes(waitCtx, inst, settings, prog)
 				earlyRestarted = earlyRestarted || restarted
 				return done
 			}

@@ -23,7 +23,7 @@ func write(t *testing.T, dir, text string) {
 
 func TestDefaults(t *testing.T) {
 	want := Settings{WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DownloadDisk: true, ResourceWatch: true,
-		NDKFastSigsegv: defaultNoSigsegv}
+		NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
 	if got := Defaults(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Defaults() = %+v, want %+v", got, want)
 	}
@@ -85,7 +85,7 @@ func TestParseValues(t *testing.T) {
 	if len(warns) != 0 {
 		t.Fatalf("warnings: %q", warns)
 	}
-	want := Settings{WHPXKernelIRQChip: IRQChipOff, NDKFastSigsegv: defaultNoSigsegv}
+	want := Settings{WHPXKernelIRQChip: IRQChipOff, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
 	s2 := s
 	s2.origins = nil
 	if !reflect.DeepEqual(s2, want) {
@@ -276,6 +276,7 @@ func TestSummary(t *testing.T) {
 		"guest.download_disk = true（环境变量 MODAVD_DL_DISK）",
 		"guest.resource_watch = false（环境变量 MODAVD_RES_WATCH）",
 		`guest.ndk_fast_sigsegv = ["com.hypergryph.arknights", "com.hypergryph.arknights.bilibili"]（默认值）`,
+		`guest.ndk_direct_chain = ["com.hypergryph.arknights", "com.hypergryph.arknights.bilibili"]（默认值）`,
 		"",
 		"警告：",
 		`- modavd.toml 第 4 行 emulator.sync_io 的值不认识（只能是 true / false），按默认值 true`,
@@ -492,6 +493,9 @@ func TestEnvSwitchValues(t *testing.T) {
 // defaultNoSigsegv is ndk_fast_sigsegv's default: Arknights, official and Bilibili servers.
 var defaultNoSigsegv = []string{"com.hypergryph.arknights", "com.hypergryph.arknights.bilibili"}
 
+// defaultDirectChain is ndk_direct_chain's default: Arknights, official and Bilibili servers.
+var defaultDirectChain = []string{"com.hypergryph.arknights", "com.hypergryph.arknights.bilibili"}
+
 // ndk_fast_sigsegv (ModAVD/ModAVD#488): Arknights by default; an array of package names in the file replaces that,
 // each kept once in the order written; an empty array is none (and so not the default); anything else is that line
 // not used (the default list applies), with a warning that does not quote it.
@@ -625,5 +629,44 @@ func TestPackageListEnv(t *testing.T) {
 	// empty is not set
 	if s, warns := Load(dir, envOf2(map[string]string{NDKFastSigsegvEnv: ""})); len(warns) != 0 || s.Source(KeyNDKFastSigsegv) != File {
 		t.Errorf("empty variable: %v %q", s.Source(KeyNDKFastSigsegv), warns)
+	}
+}
+
+// ndk_direct_chain (ModAVD/ModAVD#489) is a second package list with its own key and variable: Arknights by default,
+// the file's array replaces it, [] and MODAVD_NDK_DIRECT_CHAIN=0 turn it off, and it never touches ndk_fast_sigsegv.
+func TestDirectChainList(t *testing.T) {
+	s, warns := Load(t.TempDir(), noEnv)
+	if len(warns) != 0 || !reflect.DeepEqual(s.NDKDirectChain, defaultDirectChain) || s.Source(KeyNDKDirectChain) != Default {
+		t.Fatalf("no file: %q %q", s.NDKDirectChain, warns)
+	}
+	if !strings.Contains(string(Template()),
+		"\n# ndk_direct_chain = [\"com.hypergryph.arknights\", \"com.hypergryph.arknights.bilibili\"]\n") {
+		t.Errorf("template:\n%s", Template())
+	}
+	dir := t.TempDir()
+	write(t, dir, "[guest]\nndk_direct_chain = [\"com.hypergryph.arknights\"]\nndk_fast_sigsegv = []\n")
+	s, warns = Load(dir, noEnv)
+	if len(warns) != 0 || !reflect.DeepEqual(s.NDKDirectChain, []string{"com.hypergryph.arknights"}) || s.NDKFastSigsegv != nil {
+		t.Fatalf("file: %q %q %q", s.NDKDirectChain, s.NDKFastSigsegv, warns)
+	}
+	if nd := s.NonDefault(); !reflect.DeepEqual(nd, []string{
+		"guest.ndk_fast_sigsegv = []（modavd.toml 第 3 行）",
+		`guest.ndk_direct_chain = ["com.hypergryph.arknights"]（modavd.toml 第 2 行）`}) {
+		t.Errorf("NonDefault = %q", nd)
+	}
+	write(t, dir, "[guest]\nndk_direct_chain = []\n")
+	if s, warns := Load(dir, noEnv); len(warns) != 0 || s.NDKDirectChain != nil ||
+		!reflect.DeepEqual(s.NDKFastSigsegv, defaultNoSigsegv) {
+		t.Errorf("[]: %q %q %q", s.NDKDirectChain, s.NDKFastSigsegv, warns)
+	}
+	write(t, dir, "[guest]\nndk_direct_chain = [\"com.a.b\"]\n")
+	if s, warns := Load(dir, envOf2(map[string]string{NDKDirectChainEnv: "0"})); len(warns) != 0 || s.NDKDirectChain != nil ||
+		s.Source(KeyNDKDirectChain) != Env || !reflect.DeepEqual(s.NDKFastSigsegv, defaultNoSigsegv) {
+		t.Errorf("variable 0: %q %v %q", s.NDKDirectChain, s.Source(KeyNDKDirectChain), warns)
+	}
+	s, warns = Load(dir, envOf2(map[string]string{NDKDirectChainEnv: "on"}))
+	if !reflect.DeepEqual(s.NDKDirectChain, []string{"com.a.b"}) || !reflect.DeepEqual(warns,
+		[]string{"环境变量 MODAVD_NDK_DIRECT_CHAIN 的值不认识，这次没用它：写英文逗号隔开的包名，写 0 表示一个都不要"}) {
+		t.Errorf("variable on: %q %q", s.NDKDirectChain, warns)
 	}
 }
