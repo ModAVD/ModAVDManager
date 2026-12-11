@@ -239,13 +239,14 @@ func TestWaitBootWakesOnBootReport(t *testing.T) {
 	}
 }
 
-// Once woken by the report, a getprop that still says no waits a whole poll: the file is not looked at again.
+// Once woken by the report, a getprop that still says no waits a whole poll: the file is not looked at again, and an
+// adb that answers is not re-registered.
 func TestWaitBootWakesOnBootReportOnce(t *testing.T) {
 	withVar(t, &bootPollInterval, 600*time.Millisecond)
 	withVar(t, &bootReportPoll, 20*time.Millisecond)
 	m, _ := opsTestManager(t)
 	q, _ := startSleeper(t)
-	bootAdbFakes(t, q, true)
+	tries := bootAdbFakes(t, q, true)
 	var probes atomic.Int32
 	saved := waitBootProbe
 	t.Cleanup(func() { waitBootProbe = saved })
@@ -259,6 +260,10 @@ func TestWaitBootWakesOnBootReportOnce(t *testing.T) {
 	// probe 1, woken after ~20 ms, probe 2, two whole polls (probes 3, 4): about 1.2 s
 	if d := time.Since(t0); d < time.Second || d > 3*time.Second {
 		t.Errorf("waited %v", d)
+	}
+	// adb answered all along: not the case of an Android up behind an adb that does not answer
+	if n := tries.Load(); n != 0 {
+		t.Errorf("%d register tries", n)
 	}
 }
 
@@ -281,6 +286,12 @@ func TestAfterBootLanesStopOnCancel(t *testing.T) {
 	for _, sub := range []string{"modavd-reswatch.sh", "modavd-vkmode.sh daemon", "current_clocksource"} {
 		if k := firstIndex(cmds, sub); k >= 0 {
 			t.Errorf("%q sent after the cancel (%d)", sub, k)
+		}
+	}
+	// a step run on the canceled context sends nothing (adb returns at once) but logs its failure
+	for _, msg := range s.logs.Messages() {
+		if strings.Contains(msg, "modavd-reswatch.sh") || strings.Contains(msg, "时钟源") {
+			t.Errorf("a step ran after the cancel: %s", msg)
 		}
 	}
 }
