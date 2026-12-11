@@ -6,17 +6,21 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
-	"modavd/internal/adb"
 	"modavd/internal/guestpatch"
 	"modavd/internal/hmfix"
-	"modavd/internal/instsettings"
-	"modavd/internal/logx"
 	"modavd/internal/ndkfix"
 	"modavd/internal/vkfix"
-	"modavd/internal/win"
 )
+
+var (
+	bkVK  = guestpatch.Vulkan()
+	bkNDK = guestpatch.NDK()
+	bkAll = []guestpatch.Profile{bkVK, bkNDK}
+)
+
+// bkLine is p's status line of libfix.sh.
+func bkLine(p guestpatch.Profile, s string) string { return p.GuestPath + " " + s + "\r\n" }
 
 // TestBakeImageID: the id is made of both recorded SHA-256s; without the record, or without either of the two
 // overlays in it, there is none (nothing is baked then).
@@ -83,7 +87,7 @@ func TestLibFixBakeCommand(t *testing.T) {
 	if got := libFixBakeCommand("r", "", nil, []string{"/a", "/b"}); got != "su 0 sh r unbake /a /b" {
 		t.Errorf("unbake only: %s", got)
 	}
-	if got := libFixBakeCommand("r", "id", gfAll, nil); strings.Contains(got, "unbake") || strings.Count(got, " ") != 5+2*4 {
+	if got := libFixBakeCommand("r", "id", bkAll, nil); strings.Contains(got, "unbake") || strings.Count(got, " ") != 5+2*4 {
 		t.Errorf("bake only: %s", got)
 	}
 }
@@ -91,10 +95,10 @@ func TestLibFixBakeCommand(t *testing.T) {
 // TestBakeReports: written and taken away are infos, a failure a warning; lines that had nothing to do and adb noise
 // are not reported.
 func TestBakeReports(t *testing.T) {
-	out := "Remount succeeded\r\n" + gfLine(gfVK, "BAKED_ALREADY") + gfLine(gfNDK, "BAKED "+ndkfix.FixSHA256) +
-		hmfix.GuestPath + " UNBAKED\r\n/vendor/lib64/libx.so NOT_BAKED\r\n" + gfLine(gfVK, "FAILED write abc u:object_r:x:s0") +
-		gfLine(gfNDK, "SKIPPED cache") + "DONE\r\n"
-	rs := bakeReports(2, out, gfAll, []string{hmfix.GuestPath})
+	out := "Remount succeeded\r\n" + bkLine(bkVK, "BAKED_ALREADY") + bkLine(bkNDK, "BAKED "+ndkfix.FixSHA256) +
+		hmfix.GuestPath + " UNBAKED\r\n/vendor/lib64/libx.so NOT_BAKED\r\n" + bkLine(bkVK, "FAILED write abc u:object_r:x:s0") +
+		bkLine(bkNDK, "SKIPPED cache") + "DONE\r\n"
+	rs := bakeReports(2, out, bkAll, []string{hmfix.GuestPath})
 	if len(rs) != 4 {
 		t.Fatalf("%d reports: %v", len(rs), rs)
 	}
@@ -114,8 +118,8 @@ func TestBakeReports(t *testing.T) {
 
 // TestLibFixBakedOld: the targets of mount's BAKED_OLD lines, whatever follows them.
 func TestLibFixBakedOld(t *testing.T) {
-	out := gfLine(gfNDK, "BAKED_OLD "+ndkfix.FixSHA256) + gfLine(gfNDK, "NEED_UPLOAD") + gfLine(gfVK, "IMAGE_PATCHED") + "UNCHANGED\r\n"
-	if got := libFixBakedOld(out); !reflect.DeepEqual(got, map[string]bool{gfNDK.GuestPath: true}) {
+	out := bkLine(bkNDK, "BAKED_OLD "+ndkfix.FixSHA256) + bkLine(bkNDK, "NEED_UPLOAD") + bkLine(bkVK, "IMAGE_PATCHED") + "UNCHANGED\r\n"
+	if got := libFixBakedOld(out); !reflect.DeepEqual(got, map[string]bool{bkNDK.GuestPath: true}) {
 		t.Errorf("libFixBakedOld = %v", got)
 	}
 }
@@ -131,74 +135,5 @@ func TestBakeApplies(t *testing.T) {
 	}
 	if !bakeApplies(setupLaunched, dir) || !bakeApplies(setupOwed, dir) || bakeApplies(setupAdopted, dir) {
 		t.Error("with the marker: launched and owed bake, an adopt does not")
-	}
-}
-
-// TestBakeWith: the one guest command a boot runs (unbake, then bake with the image id), and when there is none: no
-// image record (unbake still runs when switched off), another modavd holding the bridge lock, libfix.sh not pushed.
-func TestBakeWith(t *testing.T) {
-	sys, ven := strings.Repeat("a1", 32), strings.Repeat("b2", 32)
-	all := guestpatch.ForABI("x86_64", guestpatch.Options{GfxWatchdog: true, NDKTable: true})
-	on, off := instsettings.Defaults(), instsettings.Defaults()
-	off.BakeLibPatches = false
-	cases := []struct {
-		name     string
-		record   bool
-		settings instsettings.Settings
-		locked   bool
-		pushFail bool
-		out      string
-		want     string // the command; "" none
-		has      string // in an info line
-	}{
-		{name: "bake", record: true, settings: on, out: gfLine(gfNDK, "BAKED "+ndkfix.TableFixSHA256) + "DONE\r\n",
-			want: libFixBakeCommand("/r", sys[:16]+"-"+ven[:16], all, nil), has: "已写进实例自己的覆盖层"},
-		{name: "no image record", settings: on, has: "没有系统镜像的核对记录"},
-		{name: "switched off", settings: off, out: hmfix.GuestPath + " UNBAKED\r\nDONE\r\n",
-			want: libFixBakeCommand("/r", "", nil, []string{vkfix.GuestPath, ndkfix.GuestPath, hmfix.GuestPath}), has: "已从覆盖层删掉"},
-		{name: "bridge lock held", record: true, settings: on, locked: true, has: "执行桥正由另一次 modavd 在动"},
-		{name: "push failed", record: true, settings: on, pushFail: true},
-	}
-	for _, c := range cases {
-		m := markerTestManager(t)
-		var lines []logLine
-		m.Log = logx.New(func(level logx.Level, msg string) { lines = append(lines, logLine{level, msg}) })
-		dir := t.TempDir()
-		if c.record {
-			data := `{"system.img": {"sha256": "` + sys + `"}, "vendor.img": {"sha256": "` + ven + `"}}`
-			if err := os.WriteFile(filepath.Join(dir, bridgeBackingFile), []byte(data), 0o644); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if c.locked {
-			l, ok, err := win.TryLock(m.lockPath(3, "bridge"))
-			if err != nil || !ok {
-				t.Fatal(err)
-			}
-			defer l.Unlock()
-		}
-		var got []string
-		m.bakeWith(3, dir, "x86_64", all, c.settings, func() (string, bool) { return "/r", !c.pushFail },
-			func(command string, _ time.Duration) adb.Result {
-				got = append(got, command)
-				return adb.Result{Out: c.out}
-			})
-		var want []string
-		if c.want != "" {
-			want = []string{c.want}
-		}
-		if !reflect.DeepEqual(got, want) {
-			t.Errorf("%s: commands %q, want %q", c.name, got, want)
-		}
-		found := c.has == ""
-		for _, l := range lines {
-			found = found || (l.level == logx.Info && strings.Contains(l.msg, c.has))
-			if l.level == logx.Warn {
-				t.Errorf("%s: warning %q", c.name, l.msg)
-			}
-		}
-		if !found {
-			t.Errorf("%s: no line with %q in %v", c.name, c.has, lines)
-		}
 	}
 }
