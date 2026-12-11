@@ -35,6 +35,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/signal"
 	"runtime"
@@ -78,6 +79,8 @@ func main() {
 			os.Exit(emu.RunBootOverlay(os.Args[2:], os.Stderr))
 		case versionArg:
 			os.Exit(printVersion())
+		case "__ui-window":
+			os.Exit(runUIWindow(os.Args[2:]))
 		}
 	}
 	if exe, err := os.Executable(); err == nil {
@@ -380,7 +383,18 @@ func reopen(r *root.Root, noWindow, chromeWindow bool, log *logx.Logger, id upda
 		return 0
 	}
 	log.Infof("管理器已在运行（%s），重新打开窗口", st.URL)
-	launch := func(url string) (*ui.Window, error) { return ui.LaunchWindow(r.Dir, url) }
+	if runtime.GOOS == "windows" && !chromeWindow {
+		status, _, postErr := postManager(st, "api/window", struct{}{})
+		if postErr == nil && status >= http.StatusOK && status < http.StatusMultipleChoices {
+			return 0
+		}
+		if postErr != nil {
+			log.Warnf("请已运行的管理器打开 Wails 窗口失败，改用备用窗口: %v", postErr)
+		} else if status != http.StatusNotFound {
+			log.Warnf("管理器打开 Wails 窗口返回 HTTP %d，改用备用窗口", status)
+		}
+	}
+	launch := func(url string) (*ui.Window, error) { return ui.LaunchWindowLogged(r.Dir, url, log) }
 	if chromeWindow {
 		launch = ui.LaunchChromeWindow
 	}

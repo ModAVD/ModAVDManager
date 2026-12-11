@@ -10,6 +10,7 @@
 
 - 根目录的 `main.go` 是命令行和 MCP 服务 `modavd.exe` 的入口，`cmd/modavd-gui/` 是图形管理器 `ModAVD.exe` 的入口，`cmd/modavd-proxyd/` 是装进实例里的按应用代理（客体一侧，Linux）。`internal/` 是它们的实现。
 - `build.ps1` 负责构建（输出 `out\tools\modavd.exe`、`out\ModAVD.exe`），`release/` 保存管理器各版的发布说明和校验和，`changelog.d/` 保存发版条目（见 `changelog.d/README.md`），`scripts/` 放页面脚本的 Node 测试、仓库检查和测量脚本。
+- Wails v3 单独升级，不并入每月的 Go 模块依赖更新；升级后按 Windows 窗口核对清单重新验证。
 
 ## 测试
 

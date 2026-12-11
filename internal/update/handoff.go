@@ -243,7 +243,7 @@ func (u *Updater) ProgramsInUse() ([]string, error) {
 	}
 	var out []string
 	for _, p := range uses {
-		if p.RootProgram && !p.ShutdownHelper && !p.MCP {
+		if p.RootProgram && !p.UIWindow && !p.ShutdownHelper && !p.MCP {
 			out = append(out, fmt.Sprintf("%s（pid %d）", p.Name, p.PID))
 		}
 	}

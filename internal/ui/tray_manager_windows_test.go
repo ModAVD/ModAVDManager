@@ -66,6 +66,25 @@ func TestTrayManagerWindowActions(t *testing.T) {
 	}
 }
 
+func TestTrayManagerWindowActionsStopAtExit(t *testing.T) {
+	h, tray := trayHarness(t)
+	h.s.base = "http://127.0.0.1:33403/"
+	h.s.managerWindows = func(bool) (bool, error) {
+		t.Error("looked for a window while closing")
+		return false, nil
+	}
+	launches := 0
+	h.s.launch = func(string) (*Window, error) { launches++; return &Window{}, nil }
+	h.s.toggleMu.Lock()
+	h.s.windowClosing = true
+	h.s.toggleMu.Unlock()
+	tray.ev.doubleClick()
+	tray.ev.open()
+	if launches != 0 {
+		t.Fatalf("launched %d windows while closing", launches)
+	}
+}
+
 func TestTrayManagerExit(t *testing.T) {
 	for _, reason := range []string{"context", "update handoff", "tray menu"} {
 		for _, hidden := range []bool{false, true} {

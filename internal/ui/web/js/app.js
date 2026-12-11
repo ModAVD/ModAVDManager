@@ -48,11 +48,13 @@ function radioRow(el, apply) {
 // their next start; theme.js), copied in this browser profile to show it at once (?theme= for screenshots, not saved)
 hydrateIcons(document.body);
 translateStatic(document); // the locale is loaded by i18n.js before this module runs
+window.modavdWindowLabels = { maximize: t('最大化'), restore: t('还原') };
 let themePicked = false;
 const setTheme = radioRow($('themeSeg'), (theme, remember) => {
   theme = normalTheme(theme);
   if (theme === 'system') delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = theme;
+  window.modavdWindowTheme?.(theme);
   if (remember) {
     themePicked = true;
     save('modavd.theme', theme);
