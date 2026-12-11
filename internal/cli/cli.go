@@ -19,7 +19,13 @@
 //	start <i> [--window|--headless] [--timeout 300] [--launch PKG[/ACTIVITY]]   emu.StartResult (running the other way
 //	                                                      than asked: busy; with --launch the result has "app", and a
 //	                                                      failure to open the app is the exit code of its error:
-//	                                                      app_not_installed 3, timeout 6, app_launch_failed 7)
+//	                                                      app_not_installed 3, timeout 6, app_launch_failed 7;
+//	                                                      app.state, set when ok: launched = no process before, resumed =
+//	                                                      brought back from the background, already-running = package only
+//	                                                      and in front already, no am start sent)
+//	launch <i> <PKG[/ACTIVITY]>                           emu.LaunchResult {instance,app}: opens the app on a running instance,
+//	                                                      never boots (not running: unsupported 4; being started or stopped:
+//	                                                      busy 5); app as with start --launch, same exit codes
 //	stop <i> [--force]                                    emu.StopResult
 //	stop --all [--force]                                  StopAllResult {"results":[StopResult],"failed":[{index,error}]}
 //	check [--memory M]                                    emu.CheckResult (exit 0 even when not ready: see "ready")
@@ -168,6 +174,7 @@ type manager interface {
 	KernelSUInstallModules(ctx context.Context, i int, zipPaths []string, restart bool) (*emu.KernelSUModuleInstallResult, error)
 	KernelSURemoveModule(ctx context.Context, i int, id string, restart bool) (*emu.KernelSUModuleRemoveResult, error)
 	GLES32(ctx context.Context, i int, action string) (*emu.GLES32Result, error)
+	LaunchApp(ctx context.Context, i int, t emu.AppTarget) (*emu.LaunchResult, error)
 	DiskTrim(ctx context.Context, i int) (*emu.DiskTrimResult, error)
 	DiskInfo(ctx context.Context, i int) (*emu.DiskInfoResult, error)
 	DiskCompact(ctx context.Context, i int) (*emu.DiskCompactResult, error)
