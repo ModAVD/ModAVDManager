@@ -94,7 +94,11 @@ type arkProc struct {
 	dlStart                   string
 	dlOpen                    bool
 	forceStop, forcedBy       string
-	// The first time of each step the game's own process got to (see arkSteps): login is the SDK's (the official
+	// stopStep: the last step the process had got to when the system wrote the Force stopping line (1-based into
+	// steps(), 0 none). The system writes the line before it deals with the process, so a step can come after it:
+	// what came after is not what the request found.
+	stopStep int
+	// The first time of each step the game's own process got to (see steps): login is the SDK's (the official
 	// server's "login with custom data" or the bilibili server's U8SDK login), gameLogin the game's own login (its
 	// analytics event; only the time is kept, the line has the account in it), home the main screen.
 	splash, load, update, login, gameLogin, home string
@@ -127,20 +131,44 @@ func (p *arkProc) progress() (name, at string) {
 // may be gone from a log whose buffer rolled over).
 func (p *arkProc) reachedGameLogin() bool { return p.gameLogin != "" || p.home != "" }
 
-// score is how much of the process a copy has: when the capture restarts within one boot, the new logcat replays the
-// guest's ring buffer, so a process can be in two files, the later copy with more of it or, its main buffer rolled
-// over, with less.
-func (p *arkProc) score() int {
-	n := len(p.initFailed) + len(p.downloads)
-	for _, s := range p.steps() {
-		if s.time != "" {
-			n++
+// stopAtGameLogin: the process had got to the game's own login (or the main screen) when the stop was requested.
+func (p *arkProc) stopAtGameLogin() bool { return p.stopStep > arkGameLoginStep }
+
+// arkGameLoginStep is the index of the game's login in steps().
+const arkGameLoginStep = 4
+
+// merge is one process read from two files: when the capture restarts within one boot, the new logcat replays the
+// guest's ring buffer, so a process can be in both, each with a part of it (the main buffer rolled over at the start
+// of the later one, or the earlier one ended before the process did). Each step is the earlier time of the two, the
+// forced stop is the one a copy has (with the steps it had got to), the Init faileds and downloads are the copy's with
+// more of them (the later one when they have as many: it goes on further), and the end of the log is the later copy's.
+func (p *arkProc) merge(nw *arkProc) *arkProc {
+	m := *nw
+	if len(p.initFailed)+len(p.downloads) > len(nw.initFailed)+len(nw.downloads) {
+		m.initFailed, m.downloads, m.dlStart, m.dlOpen = p.initFailed, p.downloads, p.dlStart, p.dlOpen
+	}
+	first := func(a, b string) string {
+		if a == "" || b != "" && b < a {
+			return b
 		}
+		return a
 	}
-	if p.forceStop != "" {
-		n++
+	m.splash, m.load, m.update = first(p.splash, nw.splash), first(p.load, nw.load), first(p.update, nw.update)
+	m.login, m.gameLogin, m.home = first(p.login, nw.login), first(p.gameLogin, nw.gameLogin), first(p.home, nw.home)
+	switch {
+	case p.forceStop != "" && nw.forceStop != "":
+		// both have the request; a copy that lost the early steps saw fewer of them: the later of the two
+		m.forceStop, m.forcedBy, m.stopStep = first(p.forceStop, nw.forceStop), p.forcedBy, max(p.stopStep, nw.stopStep)
+		if m.forcedBy == "" {
+			m.forcedBy = nw.forcedBy
+		}
+	case p.forceStop != "":
+		m.forceStop, m.forcedBy, m.stopStep = p.forceStop, p.forcedBy, p.stopStep
 	}
-	return n
+	if p.last > m.last {
+		m.last = p.last
+	}
+	return &m
 }
 
 // arkPending is an Init failed whose stack is still being read.
@@ -222,14 +250,14 @@ func (p *arkProc) line() string {
 		if p.forcedBy != "" {
 			notes = append(notes, "pid "+p.forcedBy+" 发起")
 		}
-		if last != "" {
-			notes = append(notes, "在"+last+"之后")
+		if p.stopStep > 0 {
+			notes = append(notes, "此时已到"+p.steps()[p.stopStep-1].name)
 		}
 		by := ""
 		if len(notes) > 0 {
 			by = "（" + strings.Join(notes, "，") + "）"
 		}
-		parts = append(parts, "强停 "+p.forceStop+by)
+		parts = append(parts, "强停请求 "+p.forceStop+by)
 	}
 	if p.login != "" {
 		parts = append(parts, "登录 "+p.login)
@@ -290,8 +318,7 @@ type arkScan struct {
 	blockSeen map[string]bool
 }
 
-// addProcs adds one file's processes; a process an earlier file had is kept once, the copy with more of it (the later
-// one when they have as much: it goes on further).
+// addProcs adds one file's processes; a process an earlier file had is kept once, the two copies merged.
 func (s *arkScan) addProcs(procs []*arkProc) {
 	if s.procSeen == nil {
 		s.procSeen = map[string]int{}
@@ -303,9 +330,7 @@ func (s *arkScan) addProcs(procs []*arkProc) {
 		}
 		key := p.start + " " + p.pid
 		if i, ok := s.procSeen[key]; ok {
-			if p.score() >= s.procs[i].score() {
-				s.procs[i] = p
-			}
+			s.procs[i] = s.procs[i].merge(p)
 			continue
 		}
 		s.procSeen[key] = len(s.procs)
@@ -596,6 +621,11 @@ func (p *arkProc) see(stamp, t, lpid, tag, msg string, pending *[]arkPending) {
 	case p.forceStop == "" && strings.HasPrefix(msg, "Force stopping "+p.pkg+" "):
 		about()
 		p.forceStop = t
+		for i, st := range p.steps() {
+			if st.time != "" {
+				p.stopStep = i + 1
+			}
+		}
 		if m := arkForcedBy.FindStringSubmatch(msg); m != nil {
 			p.forcedBy = m[1]
 		}
@@ -687,7 +717,7 @@ func (c *collector) arknightsLaunches() error {
 				count[p.verdict()]++
 				if p.forceStop != "" {
 					forced++
-					if p.reachedGameLogin() {
+					if p.stopAtGameLogin() {
 						forcedLogin++
 					}
 				}
@@ -698,7 +728,7 @@ func (c *collector) arknightsLaunches() error {
 			}
 			c.L("  " + r.name + " 合计：" + strings.Join(parts, "、"))
 			if forced > 0 {
-				c.L(fmt.Sprintf("  %s 被强停 %d 个，其中已到游戏登录的 %d 个", r.name, forced, forcedLogin))
+				c.L(fmt.Sprintf("  %s 被请求强停 %d 个，其中请求时已到游戏登录的 %d 个", r.name, forced, forcedLogin))
 			}
 		}
 	}

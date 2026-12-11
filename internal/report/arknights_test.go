@@ -203,7 +203,7 @@ func TestArknightsLaunches(t *testing.T) {
 		"",
 		"== " + sectionArknights + " ==",
 		"每个游戏主进程一行（时间是 logcat 原文的客体时间，没有换算；重载失败的下次启动会整包重下，见 ModAVD/ModAVD#89）：",
-		"  mas_0 11-29 16:00:00.000 pid 3001：重载失败；Init failed 16:00:05.000 B（点开始后的重载）；下载 16:00:02.000 0.3 秒；强停 16:00:08.000（pid 4384 发起）",
+		"  mas_0 11-29 16:00:00.000 pid 3001：重载失败；Init failed 16:00:05.000 B（点开始后的重载）；下载 16:00:02.000 0.3 秒；强停请求 16:00:08.000（pid 4384 发起）",
 		"  mas_0 11-29 16:01:00.000 pid 3101：重载失败；Init failed 16:01:20.000 B2（检查更新后的重载）；下载 16:01:25.000 到进程结束没停",
 		"  mas_0 11-29 16:02:00.000 pid 3201：启动时初始化失败；Init failed 16:02:03.000 A（Awake）",
 		"  mas_0 11-29 16:03:00.000 pid 3301：启动时初始化失败；Init failed 16:03:03.000 A-重试",
@@ -214,11 +214,11 @@ func TestArknightsLaunches(t *testing.T) {
 		"  mas_0 11-29 16:12:00.000 pid 3801：长下载；下载 16:12:10.000 到日志结束没停",
 		"  mas_0 11-29 17:00:00.000 pid 9001：没到登录",
 		"  mas_0 合计：正常 1、重载失败 2、启动时初始化失败 3、长下载 2、没到登录 2",
-		"  mas_0 被强停 1 个，其中已到游戏登录的 0 个",
-		"  mas_1 11-29 08:00:00.000 pid 5001（bilibili 服）：正常；下载 08:00:05.000 0.5 秒；进度：SDK 登录 08:00:10.000；强停 08:00:20.000（pid 6000 发起，在SDK 登录之后）；登录 08:00:10.000",
+		"  mas_0 被请求强停 1 个，其中请求时已到游戏登录的 0 个",
+		"  mas_1 11-29 08:00:00.000 pid 5001（bilibili 服）：正常；下载 08:00:05.000 0.5 秒；进度：SDK 登录 08:00:10.000；强停请求 08:00:20.000（pid 6000 发起，此时已到SDK 登录）；登录 08:00:10.000",
 		"  mas_1 11-29 08:00:01.000 pid 5101：没到登录",
 		"  mas_1 合计：正常 1、重载失败 0、启动时初始化失败 0、长下载 0、没到登录 1",
-		"  mas_1 被强停 1 个，其中已到游戏登录的 0 个",
+		"  mas_1 被请求强停 1 个，其中请求时已到游戏登录的 0 个",
 		"客体资源守护（modavd-reswatch）记下的 Init failed 现场（每个实例最近 3 块，每块最多 40 行，原样）：",
 		"  mas_0：logcat-mas_0-20261129-155959.txt 第 15 行起",
 		"    11-29 16:00:05.100  2500  2500 I modavd-reswatch: Init failed 现场 begin pid=3001",
@@ -573,11 +573,11 @@ func TestArknightsProgress(t *testing.T) {
 	t.Logf("section:\n%s", got)
 	want := []string{
 		"  mas_5 11-29 10:00:00.000 pid 3001：正常；进度：主页 10:00:20.000；登录 10:00:10.000；游戏登录 10:00:11.000；主页 10:00:20.000",
-		"  mas_5 11-29 10:10:00.000 pid 5001（bilibili 服）：正常；进度：游戏登录 10:10:11.000；强停 10:10:30.000（pid 6000 发起，在游戏登录之后）；登录 10:10:10.000；游戏登录 10:10:11.000",
-		"  mas_5 11-29 10:20:00.000 pid 5101（bilibili 服）：没到登录；进度：检查更新返回 10:20:05.000；强停 10:20:30.000（pid 6001 发起，在检查更新返回之后）",
+		"  mas_5 11-29 10:10:00.000 pid 5001（bilibili 服）：正常；进度：游戏登录 10:10:11.000；强停请求 10:10:30.000（pid 6000 发起，此时已到游戏登录）；登录 10:10:10.000；游戏登录 10:10:11.000",
+		"  mas_5 11-29 10:20:00.000 pid 5101（bilibili 服）：没到登录；进度：检查更新返回 10:20:05.000；强停请求 10:20:30.000（pid 6001 发起，此时已到检查更新返回）",
 		"  mas_5 11-29 10:30:00.000 pid 5201（bilibili 服）：正常；进度：主页 10:30:20.000；登录 10:30:10.000；游戏登录 10:30:11.000；主页 10:30:20.000",
 		"  mas_5 合计：正常 3、重载失败 0、启动时初始化失败 0、长下载 0、没到登录 1",
-		"  mas_5 被强停 2 个，其中已到游戏登录的 1 个",
+		"  mas_5 被请求强停 2 个，其中请求时已到游戏登录的 1 个",
 	}
 	for _, w := range want {
 		if !strings.Contains(got, "\n"+w+"\n") && !strings.HasSuffix(got, "\n"+w) {
@@ -606,9 +606,9 @@ func TestArknightsProgressNone(t *testing.T) {
 	}
 	got := strings.Join(c.lines, "\n")
 	for _, w := range []string{
-		"\n  mas_6 11-29 10:00:00.000 pid 3001（bilibili 服）：没到登录；强停 10:00:30.000\n",
+		"\n  mas_6 11-29 10:00:00.000 pid 3001（bilibili 服）：没到登录；强停请求 10:00:30.000\n",
 		"\n  mas_6 11-29 10:10:00.000 pid 3101（bilibili 服）：没到登录；进度：Splash 10:10:01.000\n",
-		"\n  mas_6 被强停 1 个，其中已到游戏登录的 0 个",
+		"\n  mas_6 被请求强停 1 个，其中请求时已到游戏登录的 0 个",
 	} {
 		if !strings.Contains(got, w) {
 			t.Errorf("no %q in:\n%s", w, got)
@@ -670,5 +670,74 @@ func TestArknightsProgressReplayed(t *testing.T) {
 		if !strings.Contains(got, w) {
 			t.Errorf("no %q in:\n%s", w, got)
 		}
+	}
+}
+
+// The capture restarted within one boot and the process is in both files, each with a part of it: the first has the
+// early steps, the second (its main buffer rolled over there) the later steps and the forced stop. Merged, it is one
+// start with all of it.
+func TestArknightsProgressSplitAcrossFiles(t *testing.T) {
+	dir := testutil.TempDir(t)
+	var a, b fakeLogcat
+	a.procStart("12:00:00.000", 7001, arkBiliPkg, arkBiliPkg)
+	a.splash("12:00:01.000", 7001)
+	a.loadAssets("12:00:03.000", 7001)
+	a.updateResult("12:00:05.000", 7001)
+	a.u8Login("12:00:10.000", 7001)
+	b.procStart("12:00:00.000", 7001, arkBiliPkg, arkBiliPkg)
+	b.u8Login("12:00:10.000", 7001) // in both
+	b.gameLogin("12:00:11.000", 7001)
+	b.home("12:00:20.000", 7001)
+	b.forceStop("12:00:30.000", arkBiliPkg, 6000)
+	c := &collector{ctx: context.Background(), stage: dir}
+	c.stagedLogcats = []stagedLogcat{
+		writeArk(t, dir, "logcat-mas_8-20261129-120100.txt", b.text()),
+		writeArk(t, dir, "logcat-mas_8-20261129-115900.txt", a.text()),
+	}
+	if err := c.arknightsLaunches(); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(c.lines, "\n")
+	t.Logf("section:\n%s", got)
+	for _, w := range []string{
+		"\n  mas_8 11-29 12:00:00.000 pid 7001（bilibili 服）：正常；进度：主页 12:00:20.000；强停请求 12:00:30.000（pid 6000 发起，此时已到主页）；登录 12:00:10.000；游戏登录 12:00:11.000；主页 12:00:20.000\n",
+		"\n  mas_8 合计：正常 1、重载失败 0、启动时初始化失败 0、长下载 0、没到登录 0\n  mas_8 被请求强停 1 个，其中请求时已到游戏登录的 1 个",
+	} {
+		if !strings.Contains(got, w) {
+			t.Errorf("no %q in:\n%s", w, got)
+		}
+	}
+	if n := strings.Count(got, "pid 7001"); n != 1 {
+		t.Errorf("pid 7001 listed %d times", n)
+	}
+}
+
+// Android writes the Force stopping line before it deals with the process, so a step can come after the line: the
+// request is said to have found only what was there before it.
+func TestArknightsStopRequestSnapshot(t *testing.T) {
+	dir := testutil.TempDir(t)
+	var l fakeLogcat
+	l.procStart("12:10:00.000", 7101, arkBiliPkg, arkBiliPkg)
+	l.splash("12:10:01.000", 7101)
+	l.u8Login("12:10:10.000", 7101)
+	l.forceStop("12:10:30.000", arkBiliPkg, 6000)
+	l.gameLogin("12:10:30.020", 7101) // after the line
+	c := &collector{ctx: context.Background(), stage: dir}
+	c.stagedLogcats = []stagedLogcat{writeArk(t, dir, "logcat-mas_9-20261129-121000.txt", l.text())}
+	if err := c.arknightsLaunches(); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(c.lines, "\n")
+	t.Logf("section:\n%s", got)
+	for _, w := range []string{
+		"\n  mas_9 11-29 12:10:00.000 pid 7101（bilibili 服）：正常；进度：游戏登录 12:10:30.020；强停请求 12:10:30.000（pid 6000 发起，此时已到SDK 登录）；登录 12:10:10.000；游戏登录 12:10:30.020\n",
+		"\n  mas_9 被请求强停 1 个，其中请求时已到游戏登录的 0 个",
+	} {
+		if !strings.Contains(got, w) {
+			t.Errorf("no %q in:\n%s", w, got)
+		}
+	}
+	if strings.Contains(got, "此时已到游戏登录") {
+		t.Errorf("a step after the request counted as before it:\n%s", got)
 	}
 }
