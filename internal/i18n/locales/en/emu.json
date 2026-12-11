@@ -596,6 +596,7 @@
   "实例 %d 转译层 accurate-sigsegv 名单设成了空，但读不了客体属性，没确认这次开机早先设过的有没有清掉: %s": "Instance %d: the translation layer's accurate-sigsegv list is set empty, but the guest properties cannot be read: not confirmed that what an earlier start of this boot set is cleared: %s",
   "实例 %d 转译层 accurate-sigsegv 名单写了但读不回客体属性，没确认: %s": "Instance %d: the translation layer's accurate-sigsegv list was written but the guest properties could not be read back, not confirmed: %s",
   "没有原生桥": "no native bridge",
+  "实例 %d 直接链接: 关总开关失败: %s": "Instance %d direct chaining: turning the master switch off failed: %s",
   "实例 %d 直接链接: 读不了客体属性: %s": "Instance %d direct chaining: cannot read the guest properties: %s",
   "实例 %d 直接链接: 设属性失败: %s": "Instance %d direct chaining: setting the properties failed: %s",
   "实例 %d 转译层直接链接名单读不回客体属性，没确认: %s": "Instance %d: the guest properties of the translation layer's direct chaining list could not be read back, not confirmed: %s",
