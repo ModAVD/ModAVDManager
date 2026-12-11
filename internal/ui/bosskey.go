@@ -259,7 +259,7 @@ func (s *server) onTrayOpen() { s.trayManagerWindow(false) }
 func (s *server) trayManagerWindow(toggle bool) {
 	s.toggleMu.Lock()
 	defer s.toggleMu.Unlock()
-	if s.trayStopped || s.base == "" {
+	if s.trayStopped || s.windowClosing || s.base == "" {
 		return
 	}
 	if found, err := s.managerWindows(toggle); err != nil {
@@ -268,8 +268,10 @@ func (s *server) trayManagerWindow(toggle bool) {
 	} else if found {
 		return
 	}
-	if _, err := s.launch(s.base + "?t=" + s.token); err != nil {
+	if w, err := s.launch(s.base + "?t=" + s.token); err != nil {
 		s.log.Errorf("打不开管理器窗口: %v", err)
+	} else {
+		s.rememberWindow(w)
 	}
 }
 

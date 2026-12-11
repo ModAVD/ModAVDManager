@@ -36,6 +36,7 @@
   "管理器地址不对": "Invalid manager address",
   "管理器崩溃: %v\n%s": "Manager crashed: %v\\n%s",
   "管理器已在运行（%s），重新打开窗口": "The manager is already running (%s); reopening the window",
+  "管理器打开 Wails 窗口返回 HTTP %d，改用备用窗口": "The manager returned HTTP %d while opening its Wails window; using the fallback window",
   "管理器接收更新结果失败（HTTP %d）": "The manager failed to receive the update result (HTTP %d)",
   "管理器没有受理开实例 %d 的请求": "The manager did not accept the request to start instance %d",
   "管理器没有接受开机请求（HTTP %d）": "The manager did not accept the start request (HTTP %d)",
@@ -43,6 +44,7 @@
   "请关掉已经打开的管理器窗口，等十几秒后再打开；还不行就在任务管理器里结束 ModAVD.exe。": "Close the open manager window, wait about ten seconds, and open it again. If that does not help, end ModAVD.exe in Task Manager.",
   "请关掉已经打开的管理器页面，等一分钟后再打开；还不行就在活动监视器里结束 ModAVD 管理器。": "Close the open manager page, wait a minute, and open it again. If that does not help, end the ModAVD manager in Activity Monitor.",
   "请已运行的管理器开实例 %d 失败: %v": "Asking the running manager to start instance %d failed: %v",
+  "请已运行的管理器打开 Wails 窗口失败，改用备用窗口: %v": "Failed to ask the running manager to open its Wails window; using the fallback window: %v",
   "调试": "Debug",
   "这个根目录的 ModAVD 管理器已经在运行，但找不到它的地址。\n\n%v\n\n根目录：%v": "The ModAVD manager for this root folder is already running, but its address cannot be found.\\n\\n%v\\n\\nRoot folder: %v",
   "错误": "Error"

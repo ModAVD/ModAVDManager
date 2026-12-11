@@ -12,12 +12,17 @@ import (
 
 type Window struct {
 	Edge    bool
+	Wails   bool
+	PID     uint32
 	Started time.Time
 	Done    <-chan struct{}
 }
 
 func LaunchWindow(string, string) (*Window, error) {
 	return nil, errs.New(errs.Unsupported, "当前平台暂不支持窗口操作")
+}
+func LaunchWindowLogged(root, url string, _ *logx.Logger) (*Window, error) {
+	return LaunchWindow(root, url)
 }
 func AppDataDir() string {
 	base, _ := os.UserCacheDir()

@@ -157,3 +157,13 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 SPDX-License-Identifier: MIT
+
+七、Wails v3 及其间接依赖
+
+  github.com/wailsapp/wails/v3 v3.1.0（及编译产物中随附的
+  github.com/coder/websocket、github.com/ebitengine/purego、github.com/go-ole/go-ole、
+  github.com/godbus/dbus/v5、golang.org/x/sys、golang.org/x/term）按各自上游仓库中的
+  MIT、BSD-2-Clause、BSD-3-Clause 或 Apache-2.0 许可发布。完整许可证随 Go 模块缓存提供，
+  上游来源分别为 https://github.com/wailsapp/wails、https://github.com/coder/websocket、
+  https://github.com/ebitengine/purego、https://github.com/go-ole/go-ole、
+  https://github.com/godbus/dbus、https://go.dev/

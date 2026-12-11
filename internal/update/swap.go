@@ -605,6 +605,7 @@ type processUse struct {
 	Unknown        bool // its path could not be read; matched by name
 	ShutdownHelper bool // verified root executable and complete shutdown-helper argv
 	RootProgram    bool // verified ModAVD.exe or tools/modavd.exe of this root
+	UIWindow       bool // the manager's Wails child (__ui-window), shown separately from the CLI
 	MCP            bool // this root's MCP server (mcpServer), with a known creation time: stopped, not refused
 	proc           mcpProcess
 }
@@ -709,14 +710,23 @@ func (u *Updater) scanProcesses(programs bool, list func() ([]host.Process, erro
 			if err != nil && !p.Alive() {
 				continue // It may also exit after ImagePath succeeded.
 			}
+			uiWindow := err == nil && progs[lp] && isUIWindowArgs(args, u.l.root)
 			out = append(out, processUse{PID: p.PID, Name: p.Name,
 				RootProgram:    progs[lp],
+				UIWindow:       uiWindow,
 				ShutdownHelper: err == nil && u.shutdownHelper(path, args),
 				MCP:            err == nil && progs[lp] && !p.StartedAt().IsZero() && u.mcpServer(path, args),
 				proc:           p})
 		}
 	}
 	return out, nil
+}
+
+// isUIWindowArgs matches the Wails child behind the manager window:
+// <ModAVD.exe> __ui-window <page URL> <root key> <parent PID> <theme> (internal/ui/window.go).
+// argv[0] is the image path on Windows.
+func isUIWindowArgs(args []string, rootDir string) bool {
+	return len(args) >= 4 && args[1] == "__ui-window" && args[3] == host.ManagerRootKey(rootDir)
 }
 
 func l2abs(p string) string {
