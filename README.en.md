@@ -244,7 +244,7 @@ On Apple Silicon macOS, downloads and imports use Android 15 Google Play `arm64-
 
 - A new instance gets a template with every switch commented out (at its default); an existing instance gets one at its next start if it has none, and one that is there is never replaced. Cloning an instance copies it, deleting an instance deletes it.
 - It is read once per start: a change takes effect at the next start. Deleting it means all defaults.
-- Order: the environment variable (when not empty), then this file, then the default. The environment variables still work, for A/B tests and troubleshooting.
+- Order: the environment variable, then this file, then the default; a variable wins over the file only when its value is understood. The environment variables still work, for A/B tests and troubleshooting.
 - A broken file never stops a start: a syntax error makes the whole file count as defaults; an unknown switch, section or value only that line. The manager's log names the line and the switch. When a switch is not at its default, the start log lists it in one line. Problem reports do not carry the file itself, only a summary for the selected instances: each switch's effective value and where it came from (the default, the file's line, or the environment variable's name).
 - The switches so far (the defaults are what ModAVD did before):
 
@@ -256,7 +256,7 @@ On Apple Silicon macOS, downloads and imports use Android 15 Google Play `arm64-
 | `[guest] download_disk` | `true` | `MODAVD_DL_DISK=0` | The download disk above |
 | `[guest] resource_watch` | `true` | `MODAVD_RES_WATCH=0` | The resource file watch above |
 
-Write 1 to turn an environment variable on and 0 to turn it off (on / off and true / false also work); any other value is not used, and the file and the default apply.
+Write 1 to turn a `MODAVD_*` environment variable on and 0 to turn it off (on / off, true / false and yes / no also work); any other value is not used, and the file and the default apply.
 
 - All of them only take effect on Windows. `mas-avd.json` is unchanged: what the manager maintains itself and the settings the manager's pages and `modavd set` change stay there.
 
