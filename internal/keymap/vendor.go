@@ -181,28 +181,31 @@ func vendorFamily(source VendorSource) VendorFamily {
 }
 
 type vendorKeyIndex struct {
-	counts      map[string]int
-	primaryRows map[string]int
+	counts    map[string]int
+	ownerRows map[string]int
 }
 
 func indexVendorKeys(controls []vendorControl) vendorKeyIndex {
 	counts := make(map[string]int)
-	primaryRows := make(map[string]int)
+	ownerRows := make(map[string]int)
+	record := func(key string, row int) {
+		counts[key]++
+		ownerRows[key] = row
+	}
 	for i, control := range controls {
 		if control.key != "" {
-			counts[control.key]++
-			primaryRows[control.key] = i + 1
+			record(control.key, i+1)
 		}
 		if control.secondKey != "" && control.secondKey != control.key {
-			counts[control.secondKey]++
+			record(control.secondKey, i+1)
 		}
 		for _, key := range control.directionKeys {
 			if key != control.key && key != control.secondKey {
-				counts[key]++
+				record(key, i+1)
 			}
 		}
 	}
-	return vendorKeyIndex{counts: counts, primaryRows: primaryRows}
+	return vendorKeyIndex{counts: counts, ownerRows: ownerRows}
 }
 
 func buildVendorPreview(source VendorSource, family VendorFamily, input vendorProfile) (VendorPreview, error) {
@@ -219,7 +222,7 @@ func buildVendorPreview(source VendorSource, family VendorFamily, input vendorPr
 		for _, key := range control.references {
 			reference := VendorReference{Key: key}
 			if keys.counts[key] == 1 {
-				reference.Row = keys.primaryRows[key]
+				reference.Row = keys.ownerRows[key]
 			}
 			row.References = append(row.References, reference)
 		}

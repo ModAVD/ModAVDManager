@@ -141,3 +141,31 @@ func TestAliasReportsTriggerConflictAndMissingTarget(t *testing.T) {
 		t.Fatalf("conflict lost or candidate created: %+v", preview)
 	}
 }
+
+func TestMacroReferencesDirectionalAndSecondaryKeys(t *testing.T) {
+	body := readVendorTestFixture(t, "ldplayer-direction-and-companion.kmp")
+	// Give the companion a secondary key K. W still belongs to the direction pad.
+	body = bytes.Replace(body, []byte(`"secondKey": 0`), []byte(`"secondKey": 75`), 1)
+	body = bytes.Replace(body, []byte(`"keyboardMappings": [`), []byte(`"keyboardMappings": [
+      {"class":"ClassKeyboardMacros","data":{"key":70,"macros":"key w\nkey k\nkey z"}},`), 1)
+	x, err := PreviewVendor(bytes.NewReader(body), VendorOptions{Source: VendorLDPlayer, KeyboardLayout: VendorUSQWERTY})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := x.Rows[0]
+	refs := []VendorReference{{Key: "KeyW", Row: 2}, {Key: "KeyK", Row: 3}, {Key: "KeyZ"}}
+	diag := []VendorDiagnostic{{Line: 1, Code: "unsupported_target"}, {Line: 2, Code: "unsupported_target"}, {Line: 3, Code: "missing_target"}}
+	if row.Supported || !slices.Equal(row.References, refs) || !slices.Equal(row.Diagnostics, diag) {
+		t.Fatalf("references %+v, diagnostics %+v", row.References, row.Diagnostics)
+	}
+	// A second binding using W removes its unique owner.
+	body = bytes.Replace(body, []byte(`"secondKey": 75`), []byte(`"secondKey": 87`), 1)
+	x, err = PreviewVendor(bytes.NewReader(body), VendorOptions{Source: VendorLDPlayer, KeyboardLayout: VendorUSQWERTY})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row = x.Rows[0]
+	if row.References[0].Row != 0 || row.Diagnostics[0].Code != "ambiguous_target" {
+		t.Fatalf("ambiguous reference: %+v", row)
+	}
+}

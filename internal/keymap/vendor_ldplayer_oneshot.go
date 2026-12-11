@@ -143,7 +143,7 @@ func lowerLDMacro(source vendorControl, sourceRow int, keys vendorKeyIndex, cont
 	}
 	diagnostics := slices.Clone(m.diagnostics)
 	for i, key := range m.references {
-		row := keys.primaryRows[key]
+		row := keys.ownerRows[key]
 		var code string
 		switch {
 		case keys.counts[key] > 1:
@@ -154,7 +154,7 @@ func lowerLDMacro(source vendorControl, sourceRow int, keys vendorKeyIndex, cont
 			code = "self_reference"
 		default:
 			control := controls[row-1]
-			if control.kind != "ClassKeyboardPoint" || control.action == nil || control.action.Type != "hold" {
+			if control.key != key || control.kind != "ClassKeyboardPoint" || control.action == nil || control.action.Type != "hold" {
 				code = "unsupported_target"
 			} else if key == m.aliasKey && source.reason == "" {
 				// LDPlayer releases the shared contact when either key is released.
