@@ -760,19 +760,26 @@ func TestDownloadDiskUninstallAfterGivingUpForgetsFailures(t *testing.T) {
 	g.wantOnDisk("reinstalled")
 }
 
-// off with no disk directory (the image failed) also forgets the failure count.
+// Even without a disk directory after a failed image creation, off clears both files.
 func TestDownloadDiskOffForgetsFailuresWithoutDisk(t *testing.T) {
 	g := newDDGuest(t)
 	g.install()
 	g.launched()
 	g.write("/mke2fs.fail", "dl.img")
 	g.run("once")
-	if !g.exists(ddBase + "/." + ddPkg + ".fails") {
-		t.Fatal("no failure count after a failure")
+	prefix := ddBase + "/." + ddPkg
+	if !g.exists(prefix+".fails") || !g.exists(prefix+".note") {
+		t.Fatal("missing failure count or note after a failure")
+	}
+	if st := g.run("status"); !strings.Contains(st, ddPkg+": cannot make the image") {
+		t.Fatalf("status before off: %q", st)
 	}
 	g.run("off")
-	if g.exists(ddBase + "/." + ddPkg + ".fails") {
-		t.Error("off left the failure count")
+	if g.exists(prefix+".fails") || g.exists(prefix+".note") {
+		t.Error("off left the failure count or note")
+	}
+	if st := g.run("status"); !strings.Contains(st, ddPkg+": nothing done yet") {
+		t.Errorf("status after off: %q", st)
 	}
 }
 
