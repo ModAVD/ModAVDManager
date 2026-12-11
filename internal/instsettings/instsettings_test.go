@@ -23,7 +23,7 @@ func write(t *testing.T, dir, text string) {
 
 func TestDefaults(t *testing.T) {
 	want := Settings{WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DownloadDisk: true, ResourceWatch: true,
-		NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain, GfxWatchdogPatch: true, NDKTablePatch: true, LaunchPrefetch: true}
+		BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain, GfxWatchdogPatch: true, NDKTablePatch: true, LaunchPrefetch: true}
 	if got := Defaults(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Defaults() = %+v, want %+v", got, want)
 	}
@@ -107,7 +107,7 @@ func TestTemplateIsAllAuto(t *testing.T) {
 func TestAutoInFile(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "[emulator]\nwhpx_kernel_irqchip = \"Auto\"\nsync_io = \" AUTO \"\n[host]\nqos_boost = \"auto\"\n"+
-		"[guest]\nndk_fast_sigsegv = \"auto\"\nndk_direct_chain = \"auto\"\nlaunch_prefetch = \"auto\"\n")
+		"[guest]\nbridge_games = \"Auto\"\nndk_fast_sigsegv = \"auto\"\nndk_direct_chain = \"auto\"\nlaunch_prefetch = \"auto\"\n")
 	s, warns := Load(dir, noEnv)
 	if len(warns) != 0 {
 		t.Fatalf("warnings %q", warns)
@@ -120,7 +120,7 @@ func TestAutoInFile(t *testing.T) {
 	if nd := s.Fixed(); len(nd) != 0 {
 		t.Errorf("Fixed = %q", nd)
 	}
-	for _, key := range []string{KeyWHPXKernelIRQChip, KeySyncIO, KeyQoSBoost, KeyNDKFastSigsegv, KeyNDKDirectChain, KeyLaunchPrefetch} {
+	for _, key := range []string{KeyWHPXKernelIRQChip, KeySyncIO, KeyQoSBoost, KeyBridgeGames, KeyNDKFastSigsegv, KeyNDKDirectChain, KeyLaunchPrefetch} {
 		if s.Source(key) != Auto {
 			t.Errorf("Source(%s) = %v", key, s.Source(key))
 		}
@@ -132,6 +132,7 @@ func TestAutoInFile(t *testing.T) {
 	for _, want := range []string{
 		"\nemulator.whpx_kernel_irqchip = auto（交给虚拟化层，Windows 10、11 都交）\n",
 		"\nemulator.sync_io = auto（开）\n",
+		"\nguest.bridge_games = auto（阴阳师（7 个渠道包）、如鸢国服）\n",
 		"\nguest.ndk_fast_sigsegv = auto（明日方舟官服、B 服）\n",
 		"\nguest.ndk_direct_chain = auto（明日方舟官服、B 服）\n",
 		"\n警告：无",
@@ -214,7 +215,7 @@ func TestParseValues(t *testing.T) {
 	if len(warns) != 0 {
 		t.Fatalf("warnings: %q", warns)
 	}
-	want := Settings{WHPXKernelIRQChip: IRQChipOff, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
+	want := Settings{WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
 	s2 := s
 	s2.origins = nil
 	if !reflect.DeepEqual(s2, want) {
@@ -412,6 +413,7 @@ func TestSummary(t *testing.T) {
 		"host.qos_boost = 固定为 false（modavd.toml 第 6 行）",
 		"guest.download_disk = 固定为 true（环境变量 MODAVD_DL_DISK）",
 		"guest.resource_watch = 固定为 false（环境变量 MODAVD_RES_WATCH）",
+		"guest.bridge_games = auto（阴阳师（7 个渠道包）、如鸢国服）",
 		"guest.ndk_fast_sigsegv = auto（明日方舟官服、B 服）",
 		"guest.ndk_direct_chain = auto（明日方舟官服、B 服）",
 		"guest.gfx_watchdog_patch = auto（开）",
@@ -921,5 +923,91 @@ func TestDirectChainList(t *testing.T) {
 	if s, warns := Load(dir, noEnv); len(warns) != 0 || !reflect.DeepEqual(s.NDKDirectChain, defaultDirectChain) ||
 		s.Source(KeyNDKDirectChain) != Auto {
 		t.Errorf("auto: %q %v %q", s.NDKDirectChain, s.Source(KeyNDKDirectChain), warns)
+	}
+}
+
+// defaultBridgeGames is what bridge_games' auto stands for: Onmyoji's 7 channel packages and Ruyuan's China server,
+// the list built into the execution bridge (ModAVD/ModAVD#506). Not Arknights.
+var defaultBridgeGames = []string{"com.netease.onmyoji", "com.netease.onmyoji.wyzymnqsd_cps", "com.netease.onmyoji.bili",
+	"com.netease.onmyoji.huawei", "com.netease.onmyoji.nearme.gamecenter", "com.netease.onmyoji.vivo", "com.tencent.tmgp.yys.zqb",
+	"com.lingxigames.yuan.cn"}
+
+// bridge_games (ModAVD/ModAVD#506) is a package list with its own key and variable: auto is the recommended list, the
+// file's array replaces it as a whole, [] and MODAVD_BRIDGE_GAMES=0 are none, and it touches no other list. Describe
+// words it as the summary does.
+func TestBridgeGamesList(t *testing.T) {
+	const autoText = "auto（阴阳师（7 个渠道包）、如鸢国服）"
+	s, warns := Load(t.TempDir(), noEnv)
+	if len(warns) != 0 || !reflect.DeepEqual(s.BridgeGames, defaultBridgeGames) || s.Source(KeyBridgeGames) != Auto ||
+		len(s.Fixed()) != 0 || s.Describe(KeyBridgeGames) != autoText {
+		t.Fatalf("no file: %q %q %q", s.BridgeGames, warns, s.Describe(KeyBridgeGames))
+	}
+	tpl := string(Template())
+	for _, want := range []string{
+		"\n# auto 现在是：阴阳师（7 个渠道包）、如鸢国服。想固定就写包名列表",
+		"\n# auto is now: Onmyoji (7 channel packages), Ruyuan China server. To pin it",
+		"\n# bridge_games = \"auto\"\n",
+	} {
+		if !strings.Contains(tpl, want) {
+			t.Errorf("template lacks %q:\n%s", want, tpl)
+		}
+	}
+	dir := t.TempDir()
+	write(t, dir, "[guest]\nbridge_games = [\"com.hypergryph.arknights\", \"com.netease.onmyoji\"]\nndk_direct_chain = []\n")
+	s, warns = Load(dir, noEnv)
+	if len(warns) != 0 || !reflect.DeepEqual(s.BridgeGames, []string{"com.hypergryph.arknights", "com.netease.onmyoji"}) ||
+		s.Source(KeyBridgeGames) != File || s.NDKDirectChain != nil || !reflect.DeepEqual(s.NDKFastSigsegv, defaultNoSigsegv) {
+		t.Fatalf("file: %q %q %q", s.BridgeGames, s.NDKDirectChain, warns)
+	}
+	if got := s.Describe(KeyBridgeGames); got != `固定为 ["com.hypergryph.arknights", "com.netease.onmyoji"]（modavd.toml 第 2 行）` {
+		t.Errorf("Describe = %q", got)
+	}
+	if nd := s.Fixed(); !reflect.DeepEqual(nd, []string{
+		`guest.bridge_games = 固定为 ["com.hypergryph.arknights", "com.netease.onmyoji"]（modavd.toml 第 2 行）`,
+		"guest.ndk_direct_chain = 固定为 []（modavd.toml 第 3 行）"}) {
+		t.Errorf("Fixed = %q", nd)
+	}
+	// [] is none, pinned
+	write(t, dir, "[guest]\nbridge_games = []\n")
+	if s, warns := Load(dir, noEnv); len(warns) != 0 || s.BridgeGames != nil || s.Source(KeyBridgeGames) != File ||
+		s.Describe(KeyBridgeGames) != "固定为 []（modavd.toml 第 2 行）" {
+		t.Errorf("[]: %q %q %q", s.BridgeGames, warns, s.Describe(KeyBridgeGames))
+	}
+	// the variable: a list, 0 for none, auto as if unset, anything else a warning and the file
+	write(t, dir, "[guest]\nbridge_games = [\"com.a.b\"]\n")
+	for v, want := range map[string][]string{"com.c.d, org.e.f": {"com.c.d", "org.e.f"}, "0": nil} {
+		s, warns := Load(dir, envOf2(map[string]string{BridgeGamesEnv: v}))
+		if len(warns) != 0 || !reflect.DeepEqual(s.BridgeGames, want) || s.Source(KeyBridgeGames) != Env {
+			t.Errorf("variable %q: %q %v %q", v, s.BridgeGames, s.Source(KeyBridgeGames), warns)
+		}
+	}
+	if s, _ := Load(dir, envOf2(map[string]string{BridgeGamesEnv: "0"})); s.Describe(KeyBridgeGames) != "固定为 []（环境变量 MODAVD_BRIDGE_GAMES）" {
+		t.Errorf("Describe with 0 = %q", s.Describe(KeyBridgeGames))
+	}
+	for _, v := range []string{"auto", " AUTO "} {
+		if s, warns := Load(dir, envOf2(map[string]string{BridgeGamesEnv: v})); len(warns) != 0 || s.Source(KeyBridgeGames) != File ||
+			!reflect.DeepEqual(s.BridgeGames, []string{"com.a.b"}) {
+			t.Errorf("variable %q: %q %v %q", v, s.BridgeGames, s.Source(KeyBridgeGames), warns)
+		}
+	}
+	s, warns = Load(dir, envOf2(map[string]string{BridgeGamesEnv: "on"}))
+	if !reflect.DeepEqual(s.BridgeGames, []string{"com.a.b"}) || !reflect.DeepEqual(warns,
+		[]string{"环境变量 MODAVD_BRIDGE_GAMES 的值不认识，这次没用它：写英文逗号隔开的包名，写 0 表示一个都不要，写 auto 跟随推荐"}) {
+		t.Errorf("variable on: %q %q", s.BridgeGames, warns)
+	}
+	// the file's "auto": the recommended list, not pinned; a value not understood is auto with a warning
+	write(t, dir, "[guest]\nbridge_games = \"auto\"\n")
+	if s, warns := Load(dir, noEnv); len(warns) != 0 || !reflect.DeepEqual(s.BridgeGames, defaultBridgeGames) ||
+		s.Source(KeyBridgeGames) != Auto {
+		t.Errorf("auto: %q %v %q", s.BridgeGames, s.Source(KeyBridgeGames), warns)
+	}
+	write(t, dir, "[guest]\nbridge_games = true\n")
+	if s, warns := Load(dir, noEnv); !reflect.DeepEqual(s.BridgeGames, defaultBridgeGames) || !reflect.DeepEqual(warns, []string{
+		`modavd.toml 第 2 行 guest.bridge_games 的值不认识（只能是 "auto"，或者英文双引号括起来的包名列表，比如 ["com.hypergryph.arknights"]），` +
+			"按 auto（阴阳师（7 个渠道包）、如鸢国服）"}) {
+		t.Errorf("true: %q %q", s.BridgeGames, warns)
+	}
+	if got := s.Describe("guest.no_such_switch"); got != "" {
+		t.Errorf("Describe of an unknown key = %q", got)
 	}
 }

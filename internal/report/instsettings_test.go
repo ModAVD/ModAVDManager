@@ -41,6 +41,7 @@ func TestCollectInstanceSettingsFile(t *testing.T) {
 	for _, want := range []string{
 		"guest.download_disk = 固定为 false（modavd.toml 第 3 行）",
 		"emulator.sync_io = auto（开）",
+		"guest.bridge_games = auto（阴阳师（7 个渠道包）、如鸢国服）",
 		"guest.ndk_fast_sigsegv = auto（明日方舟官服、B 服）",
 		"modavd.toml 第 4 行有一个不认识的开关，不用它",
 	} {
