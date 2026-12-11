@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -155,6 +156,37 @@ func availableName(profiles []Profile, name string) string {
 	}
 }
 
+func requiresGuestKey(p Profile) bool {
+	return slices.ContainsFunc(p.Bindings, func(b Binding) bool { return b.Action.Type == "guestKey" })
+}
+
+func documentRequiresGuestKey(d Document) bool {
+	return slices.ContainsFunc(d.Profiles, requiresGuestKey) || d.ReplacementBackup != nil && requiresGuestKey(d.ReplacementBackup.Profile)
+}
+
+// An older window can select a baseline profile even when an upgraded Manager
+// retains existing extended profiles for export. Disallow adding or editing
+// such a profile during recovery and never select one on the old window.
+func compatibleGuestKeyRecovery(before, after Document) bool {
+	for _, p := range after.Profiles {
+		if !requiresGuestKey(p) {
+			continue
+		}
+		i := findProfile(before.Profiles, p.ID)
+		if p.ID == after.ActiveProfileID || i < 0 || !reflect.DeepEqual(p, before.Profiles[i]) {
+			return false
+		}
+	}
+	if b := after.ReplacementBackup; b != nil && requiresGuestKey(b.Profile) {
+		if reflect.DeepEqual(b, before.ReplacementBackup) {
+			return true
+		}
+		i := findProfile(before.Profiles, b.Profile.ID)
+		return i >= 0 && reflect.DeepEqual(before.Profiles[i], b.Profile)
+	}
+	return true
+}
+
 func update(ctx context.Context, r *root.Root, index int, expected int64, change func(*Document) error) (Document, error) {
 	if err := ctx.Err(); err != nil {
 		return Document{}, err
@@ -177,12 +209,24 @@ func update(ctx context.Context, r *root.Root, index int, expected int64, change
 	if doc.Revision == MaxRevision {
 		return Document{}, invalid("revision", "版本号超出范围")
 	}
+	// Replace and undo can modify the profile slice in place.
+	prior := doc
+	prior.Profiles = slices.Clone(doc.Profiles)
 	if err := change(&doc); err != nil {
 		return Document{}, err
 	}
 	doc.Revision = expected + 1
 	if err := doc.validate(); err != nil {
 		return Document{}, err
+	}
+	if documentRequiresGuestKey(doc) && !compatibleGuestKeyRecovery(prior, doc) {
+		caps, err := CapabilitiesFor(r, index)
+		if err != nil {
+			return Document{}, err
+		}
+		if !caps.SupportsExecute(GuestKeyEscape) || !caps.SupportsEdit(GuestKeyEscape) {
+			return Document{}, errs.New(errs.NotReady, "当前窗口组件未确认支持执行和编辑客体 Escape，无法保存该方案")
+		}
 	}
 	if err := write(ctx, Path(r, index), doc); err != nil {
 		return Document{}, errs.Wrap(errs.Internal, err, "保存实例的按键映射失败")

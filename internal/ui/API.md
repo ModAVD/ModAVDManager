@@ -40,6 +40,10 @@ Windows 上的 `keymap_supported` 表示管理器可读写实例的本地方案�
 
 POST 到 `/api/keymap/vendor-preview?vendor=ldplayer&rotation=0&keyboardLayout=us-qwerty` 可预览厂商方案。请求体是源文件，预览返回格式、逐项决定、参考画面和可用候选方案。识别的普通按键用 `key` 和 `secondKey` 返回，方向键用 `keys` 返回。支持的雷电方向盘会生成 `ldPlayerJoystick` 动作，需要支持雷电方向盘的模拟器。雷电方案在宽高同时省略时从文件读取。将文件和相同参数发到实例的 `keymap/import`，附 `revision=N` 写入独立副本。存在省略项时须显式传 `allowPartial=1`。
 
+通用端点 `/api/keymap/vendor-preview` 使用基础动作集。管理器向导将相同请求发到 `POST /api/instances/{i}/keymap/vendor-preview`，以目标实例为准生成候选方案。`GET /api/instances/{i}/keymap/capabilities` 返回 `source`（`live`、`offline` 或 `unknown`）以及 `execute` 和 `edit` 两个能力标识数组。客体 Escape 的导入要求两个数组均含 `guestKey.escape.v1`。缺少任一能力的短按引用行报告 `runtime_capability_required`，在雷电失焦后仍按住 Escape 的行报告 `incompatible_key_cancel`。这两种预览原因在 `vendorOrigin` 中记为 `unsupported_action`。
+
+有候选方案的实例预览会返回 `candidateHash`。向导将它与 `revision` 一起传给实例的 `keymap/import`。服务端重新计算候选方案，若摘要不同则返回 409，客户端须重新预览。省略 `candidateHash` 的厂商导入沿用通用预览的基础动作集。
+
 GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInstall` 时列出该安装的实例，再带 `sourceIndex` 时列出可选方案。雷电方案按源实例记录的应用筛选。MuMu 返回安装共享的方案。对于本机方案，预览和导入都传 `sourceInstall`、`sourceIndex` 和 `sourceFile`，无需文件请求体。导入还须附上预览返回的 `sourceHash`。源文件在预览后有变更时返回 409。
 
 预览行可带 `features` 数组，值为 `fixed_point`、`tap_sequence`、`key_reference`、`key_release`、`multi_touch` 或 `mouse_input`。导入资格由 `supported` 与 `reason` 表示。可选的 `references` 数组中，每项有被引用的 `key`。该键唯一对应到源方案的某行时，同时写入从 1 开始的 `row`。

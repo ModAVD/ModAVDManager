@@ -10,6 +10,7 @@ type ldMacro struct {
 	refLines             []int
 	diagnostics          []VendorDiagnostic
 	aliasKey             string
+	pulseKey             string
 	basis                *Viewport
 	twoTap               *ldTwoTap
 	sourcePoint          *[2]int
@@ -99,6 +100,10 @@ func analyzeLDMacro(p ldProgram, view Viewport) ldMacro {
 		if len(down) == 1 && len(up) == 2 && down[0].op == "key-down" && up[1].op == "key-up" &&
 			down[0].key != "MouseLeft" && down[0].key == up[1].key {
 			m.aliasKey = down[0].key
+		}
+		if len(down) == 2 && len(up) == 0 && down[0].op == "key-down" && down[1].op == "key-up" &&
+			down[0].key != "MouseLeft" && down[0].key == down[1].key {
+			m.pulseKey = down[0].key
 		}
 	}
 	// Keep the measured two-point shape for the existing timing and geometry diagnostics.

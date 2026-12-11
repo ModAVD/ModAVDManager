@@ -3,6 +3,7 @@
 package emu
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/avd"
 	"modavd/internal/errs"
 	"modavd/internal/keymap"
 	"modavd/internal/logx"
@@ -518,10 +520,12 @@ func TestKeymapWindowEnv(t *testing.T) {
 	writeTestFile(t, filepath.Join(r.Dir, "tools", "modavd.exe"), "old root-local CLI")
 	env := m.emulatorEnv(3, r.ShaderCacheDir(), window...)
 	for key, want := range map[string]string{
-		"MODAVD_KEYMAP_DOCUMENT": keymap.Path(r, 3),
-		"MODAVD_KEYMAP_CLI":      exe,
-		"MODAVD_KEYMAP_INSTANCE": "3",
-		"MODAVD_KEYMAP_ROOT":     r.Dir,
+		"MODAVD_KEYMAP_DOCUMENT":          keymap.Path(r, 3),
+		"MODAVD_KEYMAP_MANAGER_PROTOCOL":  "1",
+		"MODAVD_KEYMAP_CAPABILITY_REPORT": keymap.Path(r, 3) + ".capabilities.json",
+		"MODAVD_KEYMAP_CLI":               exe,
+		"MODAVD_KEYMAP_INSTANCE":          "3",
+		"MODAVD_KEYMAP_ROOT":              r.Dir,
 	} {
 		if got, ok := lastEnv(env, key); !ok || got != want {
 			t.Errorf("%s = %q (%v), want %q", key, got, ok, want)
@@ -532,5 +536,87 @@ func TestKeymapWindowEnv(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &owner); err != nil || owner["root"] != r.Dir ||
 		owner["instance"] != float64(3) || owner["document"] != keymap.Path(r, 3) {
 		t.Errorf("invalid managed keymap context %q: %v", raw, err)
+	}
+}
+
+const selectedGuestKeyDocument = `{"schemaVersion":1,"revision":1,"activeProfileId":"guest","enabled":false,"profiles":[{
+        "id":"guest","name":"Guest","viewport":{"width":640,"height":480},"bindings":[{
+            "id":"esc","trigger":{"type":"button","device":"keyboard","code":"KeyR"},
+            "action":{"type":"guestKey","key":"ESCAPE","mode":"hold"}}]}]}`
+
+func TestStartWindowChecksSelectedKeymapBeforeSpawning(t *testing.T) {
+	r, err := root.New(testutil.TempDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, keymap.Path(r, 3), selectedGuestKeyDocument)
+	plan := &launchPlan{logPath: filepath.Join(r.LogsDir(), "launch.log"), args: masArgsWindow}
+	m := New(r, nil)
+	if _, err := m.startEmulator(3, plan, win.StartOrphan); errs.CodeOf(err) != errs.Unsupported {
+		t.Fatalf("window launch: %v", err)
+	}
+	// This root has no emulator.exe. Reaching the ordinary launch error
+	// confirms that a headless boot did not try to load the keymap.
+	plan.args = masArgsHeadless
+	if _, err := m.startEmulator(3, plan, win.StartOrphan); errs.CodeOf(err) != errs.LaunchFailed {
+		t.Fatalf("headless launch: %v", err)
+	}
+}
+
+func TestWindowLauncherSerializesKeymapSave(t *testing.T) {
+	r, err := root.New(testutil.TempDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, avd.IniPath(r, 3), "avd.ini.encoding=UTF-8")
+	writeTestFile(t, avd.ConfigPath(r, 3), "avd.ini.encoding=UTF-8")
+	oldSDK, oldExe := r.RuntimeSDK(), r.EmulatorExe()
+	copyTestExe(t, oldExe)
+	t.Setenv(fakeAdbEnv, "qemu")
+	t.Setenv(fakeAdbPortEnv, "")
+	draft, err := keymap.DecodeDraft(strings.NewReader(selectedGuestKeyDocument))
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft.Revision = 0
+	save := make(chan error, 1)
+	spawn := func(exe string, args []string, options win.StartOptions) (win.Process, error) {
+		lock, free, err := win.TryLock(r.ConfigLockPath(3))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if free {
+			lock.Unlock()
+			t.Fatal("keymap writer could enter between preflight and launch")
+		}
+		writeTestFile(t, r.MetadataPath(), `{"sdkRoot":"replacement-sdk"}`)
+		if sdk, _ := lastEnv(options.Env, "ANDROID_SDK_ROOT"); sdk != oldSDK || exe != oldExe {
+			t.Fatalf("launch target changed: %s, %s", exe, sdk)
+		}
+		started := make(chan struct{})
+		go func() {
+			close(started)
+			_, err := keymap.Save(context.Background(), r, 3, 0, draft)
+			save <- err
+		}()
+		<-started
+		return win.StartOrphan(exe, args, options)
+	}
+	m := New(r, nil)
+	p, err := m.startEmulator(3, &launchPlan{logPath: filepath.Join(r.LogsDir(), "launch.log"), args: masArgsWindow}, spawn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { p.Kill(); p.Wait(5 * time.Second) })
+	if err := <-save; errs.CodeOf(err) != errs.NotReady {
+		t.Fatalf("selection during launch: %v", err)
+	}
+	c, err := keymap.CapabilitiesFor(r, 3)
+	if err != nil || c.Source != "unknown" {
+		t.Fatalf("launcher before QEMU window: %+v, %v", c, err)
+	}
+	d, err := keymap.Load(r, 3)
+	if err != nil || d.Revision != 0 || d.ActiveProfileID != "" {
+		t.Fatalf("keymap changed: %+v, %v", d, err)
 	}
 }

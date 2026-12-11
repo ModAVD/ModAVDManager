@@ -356,8 +356,7 @@ func runtimeAvdDir(dir string, q host.Process) string {
 // startEmulator starts emulator.exe with StartOrphan (AUTO-MAS launch_emulator): never as our child, so whoever ends
 // modavd's process tree (an MCP client disconnecting, a job object) cannot cut the guest's power. Output goes to
 // plan.logPath, the working directory is the emulator's own.
-func (m *Manager) startEmulator(i int, plan *launchPlan) (host.Process, error) {
-	exe := m.Root.EmulatorExe()
+func (m *Manager) startEmulator(i int, plan *launchPlan, spawn func(string, []string, host.StartOptions) (host.Process, error)) (host.Process, error) {
 	cache := m.Root.ShaderCacheDir()
 	if err := os.MkdirAll(cache, 0o755); err != nil {
 		return host.Process{}, errs.Wrap(errs.Internal, err, fmt.Sprintf("建着色器缓存目录 %s 失败: %v", cache, err))
@@ -366,7 +365,22 @@ func (m *Manager) startEmulator(i int, plan *launchPlan) (host.Process, error) {
 		return host.Process{}, errs.Wrap(errs.Internal, err, fmt.Sprintf("建日志目录 %s 失败: %v",
 			filepath.Dir(plan.logPath), err))
 	}
-	p, err := host.StartOrphan(exe, plan.args, host.StartOptions{
+	window := root.CurrentPlatform().Windows() && !slices.Contains(plan.args, "-no-window")
+	if window {
+		// Keymap writes take this same lock and probe the running process.
+		// Release it only after the launcher exists or its spawn has failed.
+		lock, err := m.Root.LockInstanceConfig(i)
+		if err != nil {
+			return host.Process{}, err
+		}
+		defer lock.Unlock()
+		m = m.withRuntime(m.Root.LaunchRuntime())
+		if err := keymap.CheckLaunch(m.Root, i, m.Root.EmulatorExe()); err != nil {
+			return host.Process{}, err
+		}
+	}
+	exe := m.Root.EmulatorExe()
+	p, err := spawn(exe, plan.args, host.StartOptions{
 		Dir:        filepath.Dir(exe),
 		Env:        m.emulatorEnv(i, cache, plan.env...),
 		OutputPath: plan.logPath,
@@ -424,6 +438,8 @@ func keymapLaunchEnv(r *root.Root, index int, window bool) []string {
 	}{r.Dir, index, document})
 	return []string{
 		"MODAVD_KEYMAP_DOCUMENT=" + document,
+		"MODAVD_KEYMAP_MANAGER_PROTOCOL=1",
+		"MODAVD_KEYMAP_CAPABILITY_REPORT=" + document + ".capabilities.json",
 		"MODAVD_KEYMAP_MANAGED_CONTEXT=" + string(owner),
 		"MODAVD_KEYMAP_CLI=" + exe,
 		"MODAVD_KEYMAP_INSTANCE=" + strconv.Itoa(index),

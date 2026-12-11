@@ -92,6 +92,7 @@ type Action struct {
 	DurationMS int       `json:"durationMs,omitempty"`
 	Key        string    `json:"key,omitempty"`
 	Steps      []Step    `json:"steps,omitempty"`
+	Mode       string    `json:"mode,omitempty"`
 }
 
 type Step struct {

@@ -34,10 +34,10 @@ func ldPlayerOneShotConfig(config vendorObject) bool {
 	return ldPlayerStandard(ordinary) && ldPlayerWheelDefaults(ordinary)
 }
 
-func ldPlayerOneShotFields(data vendorObject, allowed ...string) bool {
+func ldPlayerControlFields(data vendorObject, extraData string, allowed ...string) bool {
 	second, secondOK := data.integer("secondKey")
 	extra, extraOK := data.text("extraData")
-	if !secondOK || second != 0 || !extraOK || extra != "" || !ldPlayerHints(data) {
+	if !secondOK || second != 0 || !extraOK || extra != extraData || !ldPlayerHints(data) {
 		return false
 	}
 	for name := range data {
@@ -71,7 +71,7 @@ func ldPlayerFixedPoint(data vendorObject, standard bool, key string, layout Ven
 	if !ok || mode != 0 {
 		return nil, VendorUnsupportedAction
 	}
-	if !standard || !ldPlayerOneShotFields(data, "point", "type", "downDuration", "upDuration", "downDurationEx", "upDurationEx") {
+	if !standard || !ldPlayerControlFields(data, "", "point", "type", "downDuration", "upDuration", "downDurationEx", "upDurationEx") {
 		return nil, VendorUnsupportedOptions
 	}
 	for _, field := range []string{"downDuration", "upDuration", "downDurationEx", "upDurationEx"} {
@@ -101,7 +101,7 @@ type ldMacroControl struct {
 func readLDMacroControl(data vendorObject, standard bool, key string, layout VendorKeyboardLayout) *ldMacroControl {
 	source, _ := data.text("macros")
 	control := &ldMacroControl{program: parseLDMacro(source)}
-	if !standard || !ldPlayerOneShotFields(data, "origin", "macros") {
+	if !standard || !ldPlayerControlFields(data, "", "origin", "macros") {
 		control.optionsIssue = VendorUnsupportedOptions
 	} else if _, ok := ldPlayerPosition(data, "origin"); !ok {
 		control.optionsIssue = VendorInvalidGeometry
@@ -116,7 +116,7 @@ func readLDMacroControl(data vendorObject, standard bool, key string, layout Ven
 
 func (c *ldMacroControl) reason(macro ldMacro, view Viewport) VendorReason {
 	pair := macro.twoTap
-	if macro.aliasKey == "" && macro.sourcePoint == nil && pair == nil {
+	if macro.aliasKey == "" && macro.pulseKey == "" && macro.sourcePoint == nil && pair == nil {
 		return VendorUnsupportedAction
 	}
 	if c.optionsIssue != "" {
@@ -151,7 +151,7 @@ func (c *ldMacroControl) reason(macro ldMacro, view Viewport) VendorReason {
 
 // Resolve against the original rows so neither row order nor another lowered macro
 // can turn a missing or unsupported target into a native action.
-func (c *ldMacroControl) preview(row *VendorRow, view Viewport, keys vendorKeyIndex, controls []vendorControl) {
+func (c *ldMacroControl) preview(row *VendorRow, view Viewport, keys vendorKeyIndex, controls []vendorControl, capabilities Capabilities) *Action {
 	m := analyzeLDMacro(c.program, view)
 	for _, feature := range row.Features {
 		m.feature(feature)
@@ -175,13 +175,14 @@ func (c *ldMacroControl) preview(row *VendorRow, view Viewport, keys vendorKeyIn
 		}
 	}
 
-	aliasEligible := row.Reason == ""
-	if aliasEligible {
+	referenceEligible := row.Reason == ""
+	if referenceEligible {
 		row.Reason = VendorUnsupportedAction
 		if keys.counts[row.Key] > 1 {
 			row.Reason = VendorTriggerConflict
 		}
 	}
+	var action *Action
 	for i, key := range m.references {
 		ref := VendorReference{Key: key}
 		var code string
@@ -196,9 +197,19 @@ func (c *ldMacroControl) preview(row *VendorRow, view Viewport, keys vendorKeyIn
 				code = "self_reference"
 			default:
 				target := controls[ref.Row-1]
-				if target.key != key || target.kind != "ClassKeyboardPoint" || target.action == nil || target.action.Type != "hold" {
+				switch {
+				case target.key == key && target.escapeTarget && key == m.pulseKey:
+					if referenceEligible && row.Reason != VendorTriggerConflict {
+						if capabilities.SupportsExecute(GuestKeyEscape) && capabilities.SupportsEdit(GuestKeyEscape) {
+							row.Reason = ""
+							action = &Action{Type: "guestKey", Key: "ESCAPE", Mode: "pulse"}
+						} else {
+							row.Reason = VendorRuntimeCapabilityRequired
+						}
+					}
+				case target.key != key || target.kind != "ClassKeyboardPoint" || target.action == nil || target.action.Type != "hold":
 					code = "unsupported_target"
-				} else if key == m.aliasKey && aliasEligible {
+				case key == m.aliasKey && referenceEligible:
 					// The source aliases one contact. Native holds own separate contacts.
 					code = string(VendorIncompatibleSharedTouch)
 					if row.Reason != VendorTriggerConflict {
@@ -213,4 +224,5 @@ func (c *ldMacroControl) preview(row *VendorRow, view Viewport, keys vendorKeyIn
 		}
 	}
 	sort.SliceStable(row.Diagnostics, func(i, j int) bool { return row.Diagnostics[i].Line < row.Diagnostics[j].Line })
+	return action
 }

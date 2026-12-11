@@ -68,7 +68,7 @@ export function openVendorKeymapImport(path, revision, onImport) {
     } else if (qwerty.checked) {
       params.set('keyboardLayout', 'us-qwerty');
     }
-    const result = await api.post('/api/keymap/vendor-preview?' + params, source);
+    const result = await api.post(path + '/vendor-preview?' + params, source);
     reviewed = { source, params, result };
     if (result.viewport) sourceDisplay.textContent = t('源画面 {width} × {height}，旋转 {rotation}°', result.viewport);
     rows.replaceChildren(...result.rows.map(row => previewRow(row, result.viewport)));
@@ -84,6 +84,7 @@ export function openVendorKeymapImport(path, revision, onImport) {
     if (!reviewed?.result.candidate || (reviewed.result.partial && !consent.checked)) return;
     const params = new URLSearchParams(reviewed.params);
     params.set('revision', revision);
+    if (reviewed.result.candidateHash) params.set('candidateHash', reviewed.result.candidateHash);
     if (consent.checked) params.set('allowPartial', '1');
     if (reviewed.result.sourceHash) params.set('sourceHash', reviewed.result.sourceHash);
     const doc = await api.post(path + '/import?' + params, reviewed.source);
@@ -321,6 +322,8 @@ function rowDecision(row) {
     case 'unverified_behavior': return t('该操作的行为尚未验证');
     case 'incompatible_shared_touch':
       return row.diagnostics?.some(d => d.code === row.reason) ? '' : macroDiagnostic(row.reason);
+    case 'runtime_capability_required': return t('当前实例未确认支持客体 Escape');
+    case 'incompatible_key_cancel': return t('雷电在失焦后仍保持 Escape 按下');
     case 'incompatible_retrigger': return t('运行时重按行为不兼容');
     default: return row.kind === 'ClassKeyboardDisc' ? t('此雷电方向盘模式不受支持') : t('操作类型不受支持');
   }

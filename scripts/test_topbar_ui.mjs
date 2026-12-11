@@ -1249,7 +1249,7 @@ test('vendor keymap previews an LD reference and confirms partial import', async
       requests.push([route, body]);
       const params = new URLSearchParams(route.split('?')[1]);
       const permitted = params.get('keyboardLayout') === 'us-qwerty';
-      if (route.startsWith('/api/keymap/vendor-preview?')) {
+      if (route.startsWith('/api/instances/7/keymap/vendor-preview?')) {
         if (params.get('vendor') === 'mumu') {
           return { candidate: mumuCandidate, rows: [
             { row: 1, kind: 'Click', key: 'KeyA', supported: !!mumuCandidate, reason: 'unverified_behavior' },
@@ -1258,6 +1258,7 @@ test('vendor keymap previews an LD reference and confirms partial import', async
         return { source: 'ldplayer', family: 'ldplayer-keyboard-mappings-json', partial: true,
           viewport: { width: 1280, height: 720, rotation: 0 },
           candidate: permitted ? { profiles: [{}] } : undefined,
+          candidateHash: permitted ? 'candidate-hash' : undefined,
           rows: [
             { row: 1, kind: 'ClassKeyboardCurve', key: 'Digit1', supported: permitted, reason: 'keyboard_layout_required' },
             { row: 2, kind: 'ClassKeyboardDisc', keys: ['KeyW', 'KeyS', 'KeyA', 'KeyD'], supported: permitted, reason: 'keyboard_layout_required' },
@@ -1280,8 +1281,10 @@ test('vendor keymap previews an LD reference and confirms partial import', async
             { row: 11, kind: 'ClassKeyboardMacros', key: 'KeyJ', supported: false, reason: 'unverified_behavior',
               macroBasis: { width: 1280, height: 720, rotation: 0 }, sourcePoint: [300, 240],
               diagnostics: [{ line: 4, code: 'unmapped_touch_time' }] },
+            { row: 12, kind: 'ClassKeyboardMacros', key: 'KeyP', supported: false, reason: 'runtime_capability_required' },
+            { row: 13, kind: 'ClassKeyboardCurve', key: 'Digit0', supported: false, reason: 'incompatible_key_cancel' },
             ...[[12.5, 31], [8], [1, 2, 3], [1280, 720], '1,2'].map((sourcePoint, i) =>
-              ({ row: 12 + i, kind: 'ClassKeyboardMacros', supported: false, reason: 'unverified_behavior', sourcePoint })),
+              ({ row: 14 + i, kind: 'ClassKeyboardMacros', supported: false, reason: 'unverified_behavior', sourcePoint })),
           ] };
       }
       return { revision: 12 };
@@ -1295,7 +1298,7 @@ test('vendor keymap previews an LD reference and confirms partial import', async
       .replace(/\{(\w+)\}/g, (token, name) => vars?.[name] ?? token), enumComma: () => '、' },
     'ui.js': dialogs(r),
   }, { Blob });
-  mod.openVendorKeymapImport('/api/instances/1/keymap', 11, doc => { imported = doc; });
+  mod.openVendorKeymapImport('/api/instances/7/keymap', 11, doc => { imported = doc; });
   const dialog = r.dialogs[0];
   const controls = all(dialog.options.body);
   const inputs = type => controls.filter(el => el.type === type);
@@ -1359,6 +1362,8 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   assert.ok(!cells().some(text => text.includes('future_diagnostic') || text.includes('宏第 9 行')));
   assert.ok(cells().includes('运行时重按行为不兼容'));
   assert.ok(cells().includes('操作类型不受支持'));
+  assert.ok(cells().includes('当前实例未确认支持客体 Escape'));
+  assert.ok(cells().includes('雷电在失焦后仍保持 Escape 按下'));
   assert.ok(cells().includes('宏第 3 行 · 在雷电中，别名键与目标键共用一个触点，松开任一键就会抬起该触点'));
   assert.ok(cells().includes('在雷电中，别名键与目标键共用一个触点，松开任一键就会抬起该触点'));
   assert.ok(controls.some(el => el.textContent.includes('需确认美式 QWERTY 键盘布局')));
@@ -1385,7 +1390,11 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   assert.equal(apply.disabled, false);
   await apply.dispatch('click');
   const [route, bytes] = requests[3];
-  assert.equal(route, '/api/instances/1/keymap/import?vendor=ldplayer&rotation=0&keyboardLayout=us-qwerty&revision=11&allowPartial=1');
+  const request = new URL(route, 'http://localhost');
+  assert.equal(request.pathname, '/api/instances/7/keymap/import');
+  assert.deepEqual(Object.fromEntries(request.searchParams), {
+    vendor: 'ldplayer', rotation: '0', keyboardLayout: 'us-qwerty', revision: '11', allowPartial: '1', candidateHash: 'candidate-hash',
+  });
   assert.equal(bytes, requests[2][1]);
   assert.equal(await bytes.text(), 'fixture');
   assert.equal(imported.revision, 12);
@@ -1393,6 +1402,8 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   language = 'en';
   await preview.dispatch('click');
   assert.ok(cells().includes('Repeated presses during playback are incompatible'));
+  assert.ok(cells().includes('Guest Escape support has not been confirmed for this instance'));
+  assert.ok(cells().includes('LDPlayer keeps Escape pressed after focus loss'));
   assert.ok(details().includes('Macro size 1024 × 768'));
   assert.deepEqual(details().filter(s => s.startsWith('Source display point')), ['Source display point (0, 719)', 'Source display point (300, 240)']);
   assert.ok(details().includes('Macro line 2 · No native tap setting has been verified to preserve both the short contact and closely spaced presses'));
@@ -1423,11 +1434,12 @@ test('local vendor keymap stays scoped to the selected install and reviewed sour
         const params = new URLSearchParams(route.split('?')[1]);
         assert.equal(params.get('sourceIndex'), '2');
         assert.equal(params.get('sourceFile'), `file-${params.get('sourceInstall')}`);
-        if (route.startsWith('/api/keymap/vendor-preview?')) {
-          return { source: 'ldplayer', candidate: { profiles: [{}] }, rows: [], sourceHash: `hash-${params.get('sourceInstall')}` };
+        if (route.startsWith('/api/instances/1/keymap/vendor-preview?')) {
+          return { source: 'ldplayer', candidate: { profiles: [{}] }, rows: [], sourceHash: `hash-${params.get('sourceInstall')}`, candidateHash: `candidate-${params.get('sourceInstall')}` };
         }
         assert.equal(params.get('sourceInstall'), 'b');
         assert.equal(params.get('sourceHash'), 'hash-b');
+        assert.equal(params.get('candidateHash'), 'candidate-b');
         assert.equal(params.get('revision'), '11');
         return { revision: 12 };
       },

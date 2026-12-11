@@ -25,15 +25,17 @@ const (
 type VendorReason string
 
 const (
-	VendorUnsupportedAction       VendorReason = "unsupported_action"
-	VendorUnsupportedTrigger      VendorReason = "unsupported_trigger"
-	VendorUnsupportedOptions      VendorReason = "unsupported_options"
-	VendorTriggerConflict         VendorReason = "trigger_conflict"
-	VendorUnverifiedBehavior      VendorReason = "unverified_behavior"
-	VendorIncompatibleRetrigger   VendorReason = "incompatible_retrigger"
-	VendorIncompatibleSharedTouch VendorReason = "incompatible_shared_touch"
-	VendorLayoutRequired          VendorReason = "keyboard_layout_required"
-	VendorInvalidGeometry         VendorReason = "invalid_geometry"
+	VendorUnsupportedAction         VendorReason = "unsupported_action"
+	VendorUnsupportedTrigger        VendorReason = "unsupported_trigger"
+	VendorUnsupportedOptions        VendorReason = "unsupported_options"
+	VendorTriggerConflict           VendorReason = "trigger_conflict"
+	VendorUnverifiedBehavior        VendorReason = "unverified_behavior"
+	VendorIncompatibleRetrigger     VendorReason = "incompatible_retrigger"
+	VendorIncompatibleSharedTouch   VendorReason = "incompatible_shared_touch"
+	VendorIncompatibleKeyCancel     VendorReason = "incompatible_key_cancel"
+	VendorRuntimeCapabilityRequired VendorReason = "runtime_capability_required"
+	VendorLayoutRequired            VendorReason = "keyboard_layout_required"
+	VendorInvalidGeometry           VendorReason = "invalid_geometry"
 )
 
 type VendorKeyboardLayout string
@@ -44,6 +46,7 @@ type VendorOptions struct {
 	Source         VendorSource
 	Viewport       Viewport
 	KeyboardLayout VendorKeyboardLayout
+	Capabilities   Capabilities
 }
 
 func ParseVendorOptions(source, width, height, rotation, layout string) (VendorOptions, error) {
@@ -108,6 +111,7 @@ type VendorPreview struct {
 	Family        VendorFamily `json:"family"`
 	SourceVersion string       `json:"sourceVersion"`
 	SourceHash    string       `json:"sourceHash,omitempty"`
+	CandidateHash string       `json:"candidateHash,omitempty"`
 	Viewport      *Viewport    `json:"viewport,omitempty"`
 	Rows          []VendorRow  `json:"rows"`
 	Candidate     *Exchange    `json:"candidate,omitempty"`
@@ -129,6 +133,7 @@ type vendorControl struct {
 	reason        VendorReason
 	features      []string
 	macro         *ldMacroControl
+	escapeTarget  bool
 }
 
 // PreviewVendor converts only controls whose trigger and action semantics are known.
@@ -161,7 +166,7 @@ func PreviewVendor(r io.Reader, opts VendorOptions) (VendorPreview, error) {
 	if err != nil {
 		return VendorPreview{}, err
 	}
-	return buildVendorPreview(opts.Source, family, profile)
+	return buildVendorPreview(opts.Source, family, profile, opts.Capabilities)
 }
 
 func validVendorLayout(opts VendorOptions) bool {
@@ -207,7 +212,7 @@ func indexVendorKeys(controls []vendorControl) vendorKeyIndex {
 	return vendorKeyIndex{counts: counts, ownerRows: ownerRows}
 }
 
-func buildVendorPreview(source VendorSource, family VendorFamily, input vendorProfile) (VendorPreview, error) {
+func buildVendorPreview(source VendorSource, family VendorFamily, input vendorProfile, capabilities Capabilities) (VendorPreview, error) {
 	result := VendorPreview{Source: source, Family: family, SourceVersion: "unknown", Rows: make([]VendorRow, 0, len(input.controls))}
 	if validViewport(input.viewport) {
 		result.Viewport = &input.viewport
@@ -219,12 +224,12 @@ func buildVendorPreview(source VendorSource, family VendorFamily, input vendorPr
 		row := VendorRow{Row: i + 1, Kind: control.kind, Key: control.key, SecondKey: control.secondKey,
 			Keys: control.directionKeys, Reason: control.reason, Features: control.features}
 		if control.macro != nil {
-			control.macro.preview(&row, input.viewport, keys, input.controls)
+			control.action = control.macro.preview(&row, input.viewport, keys, input.controls, capabilities)
 		}
-		if control.action != nil {
+		if control.action != nil || control.escapeTarget {
 			if keys.counts[control.key] > 1 || slices.ContainsFunc(control.directionKeys, func(key string) bool { return keys.counts[key] > 1 }) {
 				row.Reason = VendorTriggerConflict
-			} else {
+			} else if control.action != nil {
 				row.Supported = true
 				trigger := Trigger{Type: "button", Device: "keyboard", Code: control.key}
 				if control.action.Type == ldPlayerJoystickAction {
@@ -239,7 +244,7 @@ func buildVendorPreview(source VendorSource, family VendorFamily, input vendorPr
 			switch storedReason {
 			case VendorInvalidGeometry:
 				storedReason = VendorUnsupportedOptions
-			case VendorIncompatibleRetrigger, VendorIncompatibleSharedTouch:
+			case VendorIncompatibleRetrigger, VendorIncompatibleSharedTouch, VendorIncompatibleKeyCancel, VendorRuntimeCapabilityRequired:
 				storedReason = VendorUnsupportedAction
 			}
 			origin.Omitted = append(origin.Omitted, VendorOmission{Row: row.Row, Reason: storedReason})
