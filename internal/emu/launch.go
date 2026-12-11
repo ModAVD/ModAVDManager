@@ -30,7 +30,9 @@ const adbServerStartTimeout = 20 * time.Second
 // buildLaunchArgs is the emulator.exe argument list: AUTO-MAS build_launch_args item for item, then no netsim (each
 // switch was verified on real instances; the long reasons for AUTO-MAS's switches are in its docstring):
 //   - cold boot (-no-snapshot), like MAS does with LDPlayer / MuMu every round;
-//   - the boot animation is turned off only when headless: a window has something to show meanwhile;
+//   - no boot animation (-no-boot-anim), with the window too: the manager's boot cover hides the window until the
+//     boot is done (overlay.go), so nobody sees it, and without it the boot completes 1–2.5 s sooner (12-11, a
+//     windowed 4-core instance: 27.3–28.7 -> 26.2 s until start returns);
 //   - -audio none and -feature -VirtioSndCard: no host sound and no guest sound card (the image's virtio-snd ignores
 //     hw.audio*); qemu CPU on the 1999 main screen 147% -> 104%. Both are left out only for a boot that gets sound
 //     (o.sound): the instance's sound mode (avd.SoundModeMeta; ModAVD/ModAVD#226, #373) is "always", or "window"
@@ -72,8 +74,9 @@ func buildLaunchArgs(avdName string, console, memoryMB int, o launchOptions, qem
 		args = append(args, "-save-path", o.savePath)
 	}
 	if o.headless {
-		args = append(args, "-no-window", "-no-boot-anim")
+		args = append(args, "-no-window")
 	}
+	args = append(args, "-no-boot-anim")
 	if p := root.CurrentPlatform(); p.MirrorOS == "macos" && p.GuestABI == "arm64-v8a" {
 		// API35 uses guest ANGLE over Vulkan/MoltenVK for GLES3.1 on Apple
 		// Silicon. -gpu host alone selects the older host GLES translation path.
@@ -106,7 +109,7 @@ func buildLaunchArgs(avdName string, console, memoryMB int, o launchOptions, qem
 // launchOptions are the per-boot choices of buildLaunchArgs. The zero value is a windowed boot without sound or
 // screenshot folder.
 type launchOptions struct {
-	headless bool   // no window, no boot animation
+	headless bool   // no window
 	sound    bool   // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
 	savePath string // -save-path; "" leaves it out
 }
