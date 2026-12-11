@@ -94,18 +94,48 @@ type arkProc struct {
 	dlStart                   string
 	dlOpen                    bool
 	forceStop, forcedBy       string
-	login                     string
-	last                      string // the time (with the date) of its last line, or of the system's last about it
-	cut                       bool   // the logcat's copy ends inside this process
+	// The first time of each step the game's own process got to (see arkSteps): login is the SDK's (the official
+	// server's "login with custom data" or the bilibili server's U8SDK login), gameLogin the game's own login (its
+	// analytics event; only the time is kept, the line has the account in it), home the main screen.
+	splash, load, update, login, gameLogin, home string
+	last                                         string // the time (with the date) of its last line, or of the system's last about it
+	cut                                          bool   // the logcat's copy ends inside this process
 }
+
+// arkStep is one step of a start of the game, in the order they come.
+type arkStep struct{ name, time string }
+
+// steps are the process's steps, in order (the time is empty for one it did not get to).
+func (p *arkProc) steps() []arkStep {
+	return []arkStep{
+		{"Splash", p.splash}, {"开始加载", p.load}, {"检查更新返回", p.update},
+		{"SDK 登录", p.login}, {"游戏登录", p.gameLogin}, {"主页", p.home},
+	}
+}
+
+// progress is the last step the process got to (name empty: none).
+func (p *arkProc) progress() (name, at string) {
+	for _, s := range p.steps() {
+		if s.time != "" {
+			name, at = s.name, s.time
+		}
+	}
+	return name, at
+}
+
+// reachedGameLogin: the game's own login or the main screen was reached (the latter implies the former, but the line
+// may be gone from a log whose buffer rolled over).
+func (p *arkProc) reachedGameLogin() bool { return p.gameLogin != "" || p.home != "" }
 
 // score is how much of the process a copy has: when the capture restarts within one boot, the new logcat replays the
 // guest's ring buffer, so a process can be in two files, the later copy with more of it or, its main buffer rolled
 // over, with less.
 func (p *arkProc) score() int {
 	n := len(p.initFailed) + len(p.downloads)
-	if p.login != "" {
-		n++
+	for _, s := range p.steps() {
+		if s.time != "" {
+			n++
+		}
 	}
 	if p.forceStop != "" {
 		n++
@@ -144,7 +174,7 @@ func (p *arkProc) verdict() string {
 		return "启动时初始化失败"
 	case p.longDownload():
 		return "长下载"
-	case p.login != "":
+	case p.login != "" || p.reachedGameLogin():
 		return "正常"
 	}
 	return "没到登录"
@@ -183,15 +213,32 @@ func (p *arkProc) line() string {
 		}
 		parts = append(parts, "下载 "+shownItems(ds))
 	}
+	last, lastAt := p.progress()
+	if last != "" {
+		parts = append(parts, "进度："+last+" "+lastAt)
+	}
 	if p.forceStop != "" {
-		by := ""
+		var notes []string
 		if p.forcedBy != "" {
-			by = "（pid " + p.forcedBy + " 发起）"
+			notes = append(notes, "pid "+p.forcedBy+" 发起")
+		}
+		if last != "" {
+			notes = append(notes, "在"+last+"之后")
+		}
+		by := ""
+		if len(notes) > 0 {
+			by = "（" + strings.Join(notes, "，") + "）"
 		}
 		parts = append(parts, "强停 "+p.forceStop+by)
 	}
 	if p.login != "" {
 		parts = append(parts, "登录 "+p.login)
+	}
+	if p.gameLogin != "" {
+		parts = append(parts, "游戏登录 "+p.gameLogin)
+	}
+	if p.home != "" {
+		parts = append(parts, "主页 "+p.home)
 	}
 	s := head + "：" + strings.Join(parts, "；")
 	if p.cut {
@@ -474,7 +521,10 @@ func readLogLine(r *bufio.Reader) ([]byte, error) {
 func arkInteresting(line string) bool {
 	return strings.Contains(line, "Init failed") || strings.Contains(line, "login with custom data") ||
 		strings.Contains(line, "HGDownloadService") || strings.Contains(line, "Force stopping ") ||
-		strings.Contains(line, arkWatchTag)
+		strings.Contains(line, arkWatchTag) ||
+		strings.Contains(line, "u8sdk begin to call login") || strings.Contains(line, `"action":"login"`) ||
+		strings.Contains(line, "HomeMainState:OnEnter") || strings.Contains(line, "SplashController:Start") ||
+		strings.Contains(line, "_LoadInitialAssetsImpl") || strings.Contains(line, "GetLatestGame():Action.execute():result")
 }
 
 // arkStackKind reads a line after an Init failed: the kind when it names one, done when the search ends there (a kind,
@@ -502,8 +552,20 @@ func (p *arkProc) see(stamp, t, lpid, tag, msg string, pending *[]arkPending) {
 		case strings.Contains(msg, "[ResourceManager] Init failed"):
 			p.initFailed = append(p.initFailed, arkInitFailed{time: t, kind: "类型不明"})
 			*pending = append(*pending, arkPending{p: p, i: len(p.initFailed) - 1, left: arkStackLines - 1})
-		case p.login == "" && strings.Contains(msg, "login with custom data"):
+		case p.login == "" && (strings.Contains(msg, "login with custom data") ||
+			tag == "U8SDK" && strings.Contains(msg, "u8sdk begin to call login")):
 			p.login = t
+		case p.gameLogin == "" && strings.Contains(msg, "setData") && strings.Contains(msg, `"action":"login"`):
+			// only the time: the line carries the account
+			p.gameLogin = t
+		case p.home == "" && strings.Contains(msg, "Torappu.UI.Home.HomeMainState:OnEnter()"):
+			p.home = t
+		case p.splash == "" && strings.Contains(msg, "Torappu.SplashController:Start()"):
+			p.splash = t
+		case p.load == "" && strings.Contains(msg, "_LoadInitialAssetsImpl"):
+			p.load = t
+		case p.update == "" && strings.Contains(msg, "GetLatestGame():Action.execute():result"):
+			p.update = t
 		}
 	}
 	service := p.pkg + "/"
@@ -614,6 +676,7 @@ func (c *collector) arknightsLaunches() error {
 				continue
 			}
 			count := map[string]int{}
+			var forced, forcedLogin int
 			if skip := len(r.scan.procs) - arkShownProcs; skip > 0 {
 				c.L(fmt.Sprintf("  %s：更早的 %d 个进程不逐个列，只算进合计", r.name, skip))
 			}
@@ -622,12 +685,21 @@ func (c *collector) arknightsLaunches() error {
 					c.L("  " + p.line())
 				}
 				count[p.verdict()]++
+				if p.forceStop != "" {
+					forced++
+					if p.reachedGameLogin() {
+						forcedLogin++
+					}
+				}
 			}
 			var parts []string
 			for _, v := range arkVerdicts {
 				parts = append(parts, fmt.Sprintf("%s %d", v, count[v]))
 			}
 			c.L("  " + r.name + " 合计：" + strings.Join(parts, "、"))
+			if forced > 0 {
+				c.L(fmt.Sprintf("  %s 被强停 %d 个，其中已到游戏登录的 %d 个", r.name, forced, forcedLogin))
+			}
 		}
 	}
 	header := false
