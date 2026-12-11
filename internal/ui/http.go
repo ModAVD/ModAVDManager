@@ -102,6 +102,12 @@ func (s *server) routes() {
 func (s *server) handleWindow(w http.ResponseWriter, _ *http.Request) {
 	s.toggleMu.Lock()
 	defer s.toggleMu.Unlock()
+	if s.windowClosing {
+		// Exiting (an update hand-off reopens the manager): a window started now would only
+		// race the exit, and its page would outlive the server.
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	found, err := s.managerWindows(false)
 	if err != nil {
 		writeError(w, err)

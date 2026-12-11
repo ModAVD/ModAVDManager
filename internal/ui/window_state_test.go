@@ -3,6 +3,8 @@ package ui
 import (
 	"testing"
 	"time"
+
+	"modavd/internal/logx"
 )
 
 func TestRememberWindowKeepsTheCurrentChild(t *testing.T) {
@@ -40,5 +42,44 @@ func TestRememberWindowKeepsTheCurrentChild(t *testing.T) {
 	s.rememberWindow(&Window{Edge: true})
 	if s.managerWindowDone() != nil {
 		t.Fatal("an Edge window was recorded as a Wails child")
+	}
+}
+
+func TestExitWaitsForInFlightWindowLaunch(t *testing.T) {
+	s := &server{}
+	s.log = logx.Nop()
+	done := make(chan struct{})
+	launching, registered, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		// A tray launch holds toggleMu while it confirms the child, then registers it.
+		s.toggleMu.Lock()
+		close(launching)
+		<-release
+		s.rememberWindow(&Window{Wails: true, PID: 7, Done: done})
+		close(registered)
+		s.toggleMu.Unlock()
+	}()
+	<-launching
+	closed := make(chan struct{}, 1)
+	s.closeWindow = func() error { closed <- struct{}{}; return nil }
+	exited := make(chan struct{})
+	go func() { s.closeManagerWindowForExit(); close(exited) }()
+	select {
+	case <-closed:
+		t.Fatal("closed before the in-flight launch registered its child")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	<-registered
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the registered window was not closed")
+	}
+	close(done)
+	select {
+	case <-exited:
+	case <-time.After(2 * time.Second):
+		t.Fatal("exit did not finish after the child exited")
 	}
 }

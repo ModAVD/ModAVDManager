@@ -259,7 +259,7 @@ func (s *server) onTrayOpen() { s.trayManagerWindow(false) }
 func (s *server) trayManagerWindow(toggle bool) {
 	s.toggleMu.Lock()
 	defer s.toggleMu.Unlock()
-	if s.trayStopped || s.base == "" {
+	if s.trayStopped || s.windowClosing || s.base == "" {
 		return
 	}
 	if found, err := s.managerWindows(toggle); err != nil {

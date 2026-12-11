@@ -186,6 +186,7 @@ type server struct {
 	windowPID      uint32          // Wails child process, when the current manager window uses it
 	windowDone     <-chan struct{} // closed when that child exits
 	windowMu       sync.Mutex
+	windowClosing  bool // protected by toggleMu: the manager is exiting, no window opens any more
 }
 
 func newServer(opt Options) (*server, error) {
@@ -421,19 +422,7 @@ func Run(ctx context.Context, opt Options) error {
 	if startErr == nil {
 		s.waitForExit(ctx, w)
 	}
-	// Close the Wails child and wait for it even with the tray: the updater's swap scans for
-	// this root's programs as soon as this process exits. The window may have been reopened
-	// from the tray, so this is the server's current one, not the launch at startup.
-	if done := s.managerWindowDone(); done != nil {
-		if err := s.closeWindow(); err != nil {
-			s.log.Warnf("退出前没能关闭 Wails 管理器窗口: %v", err)
-		}
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			s.log.Warnf("Wails 管理器窗口没有在五秒内退出")
-		}
-	}
+	s.closeManagerWindowForExit()
 	s.stopTray()
 
 	s.log.Infof("管理器退出")
@@ -488,6 +477,29 @@ func (s *server) managerWindowDone() <-chan struct{} {
 	s.windowMu.Lock()
 	defer s.windowMu.Unlock()
 	return s.windowDone
+}
+
+// closeManagerWindowForExit closes the Wails child behind the current manager window and waits
+// for it, even with the tray: the updater's swap scans for this root's programs as soon as this
+// process exits. The window may have been reopened from the tray, so this is the server's current
+// one, not the launch at startup. Holding toggleMu makes the snapshot wait for a launch still
+// confirming its child, and windowClosing keeps the tray and the HTTP entry from starting another.
+func (s *server) closeManagerWindowForExit() {
+	s.toggleMu.Lock()
+	defer s.toggleMu.Unlock()
+	s.windowClosing = true
+	done := s.managerWindowDone()
+	if done == nil {
+		return
+	}
+	if err := s.closeWindow(); err != nil {
+		s.log.Warnf("退出前没能关闭 Wails 管理器窗口: %v", err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		s.log.Warnf("Wails 管理器窗口没有在五秒内退出")
+	}
 }
 
 // waitForExit returns when the manager should exit: ctx ended (jobs cancelled, waited for briefly), or the window is
