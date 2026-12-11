@@ -15,7 +15,8 @@ import (
 // standing for /, with a fake /proc (uptime, meminfo, boot_id, <pid>/cmdline and stat), /dev/cpuset/top-app and
 // /data/app. The tool at /data/local/tmp/modavd-prefetch is a script that logs its arguments to <root>/bin.log:
 // record writes a manifest of <root>/rec.mb MB (default 100); replay prints the tool's summary line with the counts
-// of <root>/replay.counts ("<files> <gone>", default "30 0") and exits with <root>/replay.rc (default 0). Stubs on PATH: pgrep -f looks up <root>/procs (lines
+// of <root>/replay.counts ("<files> <gone>", default "30 0") and exits with <root>/replay.rc (default 0); a --dry-run takes the counts of <root>/check.counts when there is one.
+// Stubs on PATH: pgrep -f looks up <root>/procs (lines
 // "<pid> <command line>"), nohup logs what it would start to <root>/nohup.log, nice runs the rest, getconf says 100,
 // sleep returns at once.
 type pfGuest struct {
@@ -81,7 +82,9 @@ record)
     echo "record: wrote $3"
     ;;
 replay)
-    set -- $(cat "$R/replay.counts" 2>/dev/null)
+    counts="$R/replay.counts"
+    case " $* " in *" --dry-run "*) [ -f "$R/check.counts" ] && counts="$R/check.counts" ;; esac
+    set -- $(cat "$counts" 2>/dev/null)
     n=${1:-30}; gone=${2:-0}
     echo "replay: MemFree 400 -> 300 MB, Cached 100 -> 200 MB (kernel numbers, before / after)"
     echo "replay: pkg : $((n - gone)) of $n files, 40 ranges, 12.0 MB requested in 0.50 s (24 MB/s), skipped: gone $gone size 0 mtime 0, io errors 0, planned 12.0 MB"
@@ -225,9 +228,29 @@ func TestPrefetchBootReplay(t *testing.T) {
 	g.write("/proc/meminfo", "MemTotal:        2900000 kB\n")
 	os.Remove(g.path("/bin.log"))
 	g.run("boot-replay", pfPkg)
-	if log := g.binLog(); !strings.HasSuffix(log, ".pf --method read --max-mb 200") {
+	if log := g.binLog(); !strings.HasSuffix(log, ".pf --method read --max-mb 200\nreplay "+g.root+pfDir+"/"+pfPkg+".pf --dry-run") {
 		t.Fatalf("small guest: tool called with %q", log)
 	}
+	// there the part read is a sample: most of it changed but not most of the manifest (the dry run): kept
+	g.write("/replay.counts", "30 16\n")
+	g.write("/check.counts", "300 16\n")
+	g.run("boot-replay", pfPkg)
+	if !g.exists(pfDir + "/" + pfPkg + ".pf") {
+		t.Fatal("small guest: manifest removed on what the capped replay saw")
+	}
+	if got := g.read(pfDir + "/.b.state"); !strings.HasPrefix(got, "replayed "+pfPkg+": 14 of 30 files,") {
+		t.Fatalf("small guest: state %q", got)
+	}
+	// most of all of it changed: removed
+	g.write("/check.counts", "300 200\n")
+	g.run("boot-replay", pfPkg)
+	if g.exists(pfDir + "/" + pfPkg + ".pf") {
+		t.Fatal("small guest: stale manifest kept")
+	}
+	os.Remove(g.path("/check.counts"))
+	g.write("/replay.counts", "30 0\n")
+	g.manifest(pfPkg, 300, 1000)
+	g.write("/proc/meminfo", "MemTotal:        4000000 kB\n")
 	// most files changed since the recording: the manifest goes
 	g.write("/replay.counts", "30 16\n")
 	out := g.run("boot-replay", pfPkg)
@@ -305,6 +328,41 @@ func TestPrefetchWatcherRecords(t *testing.T) {
 	g.run("tick")
 	if n := strings.Count(g.binLog(), "record "+pfOther); n != 2 {
 		t.Fatalf("next boot: %d records", n)
+	}
+}
+
+// The app seen last is the one that came to the foreground last, also when it comes back after another (A, B, A).
+func TestPrefetchSeenFollowsTheForeground(t *testing.T) {
+	g := newPFGuest(t)
+	g.app(pfPkg, "4242", 990)
+	g.app(pfOther, "5000", 990)
+	seen := func(pkg string) string { return g.read(pfDir + "/" + pkg + ".seen") }
+	g.write("/dev/cpuset/top-app/cgroup.procs", "4242\n")
+	g.run("tick")
+	if seen(pfPkg) == "" {
+		t.Fatal("A: not seen")
+	}
+	// staying in the foreground does not write it again
+	g.write(pfDir+"/"+pfPkg+".seen", "1\n")
+	g.run("tick")
+	if got := seen(pfPkg); got != "1" {
+		t.Fatalf("A again: seen rewritten to %q", got)
+	}
+	g.write("/dev/cpuset/top-app/cgroup.procs", "5000\n")
+	g.run("tick")
+	if got := seen(pfOther); got == "" || got == "1" {
+		t.Fatalf("B: seen %q", got)
+	}
+	g.write(pfDir+"/"+pfOther+".seen", "2\n")
+	g.write("/dev/cpuset/top-app/cgroup.procs", "4242\n")
+	g.run("tick")
+	if got := seen(pfPkg); got == "1" || got == "" {
+		t.Fatalf("back to A: seen %q", got)
+	}
+	g.manifest(pfPkg, 300, 1000)
+	g.manifest(pfOther, 300, 1000)
+	if out := g.run("daemon"); !strings.Contains(g.read("/nohup.log"), "boot-replay "+pfPkg) {
+		t.Fatalf("A, B, A: replays %q (%s)", g.read("/nohup.log"), out)
 	}
 }
 

@@ -32,7 +32,8 @@
 # the games measured). A replay that finds more than half of the files changed removes the manifest; the next run of
 # the game records a new one. A manifest of less than MIN_MB is kept (so the app is not recorded again) but never
 # replayed. Only the game played last is replayed: several manifests would take several times the memory. On a guest
-# with less than 3.5 GB the replay reads at most 200 MB.
+# with less than 3.5 GB the replay reads at most 200 MB; whether its manifest is out of date is then judged by a dry
+# run over all of it, not by the part read. "Played last" is the app that came to the foreground last.
 #
 # Every line the tool prints also goes to logcat (tag modavd-prefetch), which the problem report carries.
 
@@ -143,18 +144,29 @@ last_played() {
 # boot_replay <pkg>: this boot's replay; a manifest whose files mostly changed is removed. --method read: pread
 # every range into a buffer. readahead() / posix_fadvise() are hints only: measured on an instance (12-11) the former
 # default auto left 49 % of the ranges in the cache, read 100 % (the tool's default since, given here all the same)
+# summary_of <log>: the tool's last summary line,
+# "replay: <pkg> : <done> of <n> files, ... skipped: gone <g> size <s> mtime <m>, ..."
+summary_of() { grep '^replay: .* files, .*skipped: ' "$1" 2>/dev/null | tail -n 1; }
+
 boot_replay() {
     pkg=$1
     set -- --method read
+    capped=
     mt=$(awk '/^MemTotal:/ { print $2; exit }' "$R/proc/meminfo" 2>/dev/null)
-    case "$mt" in '' | *[!0-9]*) ;; *) [ "$mt" -lt $SMALL_KB ] && set -- "$@" --max-mb $SMALL_MB ;; esac
+    case "$mt" in '' | *[!0-9]*) ;; *) [ "$mt" -lt $SMALL_KB ] && set -- "$@" --max-mb $SMALL_MB && capped=1 ;; esac
     echo "replaying $pkg" > "$DIR/.b.state"
     run_logged "$DIR/$pkg.replay.log" replay "$DIR/$pkg.pf" "$@"
     rc=$?
-    # "replay: <pkg> : <done> of <n> files, ... skipped: gone <g> size <s> mtime <m>, ..."
-    sum=$(grep '^replay: .* files, .*skipped: ' "$DIR/$pkg.replay.log" | tail -n 1)
-    n=$(echo "$sum" | sed -n 's/.* of \([0-9]*\) files,.*/\1/p')
-    sk=$(echo "$sum" | sed -n 's/.*skipped: gone \([0-9]*\) size \([0-9]*\) mtime \([0-9]*\),.*/\1 \2 \3/p')
+    sum=$(summary_of "$DIR/$pkg.replay.log")
+    # whether the manifest is out of date is judged on all of it: a replay cut to SMALL_MB looked at the first files
+    # only, so then a dry run (it only checks the files, reads nothing) looks at every one
+    full=$sum
+    if [ -n "$capped" ]; then
+        run_logged "$DIR/$pkg.check.log" replay "$DIR/$pkg.pf" --dry-run
+        full=$(summary_of "$DIR/$pkg.check.log")
+    fi
+    n=$(echo "$full" | sed -n 's/.* of \([0-9]*\) files,.*/\1/p')
+    sk=$(echo "$full" | sed -n 's/.*skipped: gone \([0-9]*\) size \([0-9]*\) mtime \([0-9]*\),.*/\1 \2 \3/p')
     set -f; set -- $sk; set +f
     changed=$((${1:-0} + ${2:-0} + ${3:-0}))
     if [ -n "$n" ] && [ "$n" -gt 0 ] && [ $((changed * 2)) -gt "$n" ]; then
@@ -174,10 +186,15 @@ boot_replay() {
 # tick: one look at the foreground
 tick() {
     newboot
-    foreground | while read -r pid pkg; do
-        if [ ! -e "$DIR/.b.seen.$pkg" ]; then
-            date +%s > "$DIR/$pkg.seen" && : > "$DIR/.b.seen.$pkg"
-        fi
+    fg=$(foreground)
+    # .b.fg: the apps in the foreground at the last look; written only when that changes (not every TICK)
+    now=$(echo "$fg" | awk 'NF == 2 { print $2 }')
+    was=$(cat "$DIR/.b.fg" 2>/dev/null)
+    [ "$now" = "$was" ] || echo "$now" > "$DIR/.b.fg"
+    echo "$fg" | while read -r pid pkg; do
+        [ -n "$pkg" ] || continue
+        # came to the foreground since the last look (also back, after another app): it is the app seen last
+        echo "$was" | grep -qxF "$pkg" || date +%s > "$DIR/$pkg.seen"
         [ -f "$DIR/$pkg.pf" ] && continue
         [ -e "$DIR/.b.rec.$pkg" ] && continue
         age=$(age_of "$pid")
