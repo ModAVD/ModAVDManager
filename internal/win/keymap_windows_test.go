@@ -1,6 +1,7 @@
 package win
 
 import (
+	"os"
 	"testing"
 	"unsafe"
 )
@@ -25,5 +26,34 @@ func TestEmulatorKeymapProtocolOnMainWindow(t *testing.T) {
 	set(f.Main, 1)
 	if !EmulatorWindowKeymapProtocol(f.PID) {
 		t.Fatal("main window's protocol was not found")
+	}
+}
+
+func TestKeymapProtocolUsesMarkedWindowRegardlessOfInstanceTitle(t *testing.T) {
+	const main = "Qt653QWindowIcon"
+	for _, title := range []string{"Display 1", "My Extended Controls"} {
+		t.Run(title, func(t *testing.T) {
+			pid := uint32(os.Getpid())
+			w := testWindows(t, []testWindow{
+				{class: main, title: title},
+				{class: main, title: title, owned: true},
+				{class: "Qt653QWindowToolSaveBits", title: "Emulator"},
+				{class: "Qt653QWindowPopupDropShadowSaveBits", title: title},
+			})
+			for _, hwnd := range w[1:] {
+				if ok, _, err := procSetPropW.Call(hwnd, uintptr(unsafe.Pointer(keymapWindowProtocolProperty)), 1); ok == 0 {
+					t.Fatal(err)
+				}
+			}
+			if EmulatorWindowKeymapProtocol(pid) {
+				t.Fatal("accepted a marked dialog, tool or popup")
+			}
+			if ok, _, err := procSetPropW.Call(w[0], uintptr(unsafe.Pointer(keymapWindowProtocolProperty)), 1); ok == 0 {
+				t.Fatal(err)
+			}
+			if !EmulatorWindowKeymapProtocol(pid) {
+				t.Fatalf("protocol not found on marked main window %q", title)
+			}
+		})
 	}
 }

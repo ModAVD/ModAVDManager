@@ -7,18 +7,10 @@ var keymapWindowProtocolProperty, _ = syscall.UTF16PtrFromString("ModAVD.Keymap.
 // EmulatorWindowKeymapProtocol checks the protocol published on the live
 // main window. A file left by another launch cannot set this property.
 func EmulatorWindowKeymapProtocol(pid uint32) bool {
-	windows, err := emulatorWindows(pid)
-	if err != nil {
-		return false
-	}
-	for _, hwnd := range windows {
-		if IsEmulatorToolbar(hwnd) {
-			continue
-		}
-		value := windowProperty(hwnd, keymapWindowProtocolProperty)
-		if value == 1 && WindowProcessID(hwnd) == pid {
-			return true
-		}
-	}
-	return false
+	// The instance may be named "Display 1" or "Extended Controls". Qt sets
+	// the protocol property on the main HWND regardless of its title.
+	windows, err := matchingProcessWindows(pid, func(hwnd uintptr, class string, owned bool) bool {
+		return qtMainWindow(class, owned) && windowProperty(hwnd, keymapWindowProtocolProperty) == 1 && WindowProcessID(hwnd) == pid
+	})
+	return err == nil && len(windows) > 0
 }

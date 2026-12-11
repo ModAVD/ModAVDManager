@@ -24,6 +24,7 @@ const (
 type windowSearch struct {
 	pid   uint32
 	found []uintptr
+	match func(hwnd uintptr, class string, owned bool) bool
 }
 
 var (
@@ -42,7 +43,7 @@ func windowText(p *syscall.LazyProc, hwnd uintptr) string {
 	return syscall.UTF16ToString(buf[:n])
 }
 
-// enumWindowsProc collects the target's emulator windows (emulatorWindow). The process has many other hidden windows
+// enumWindowsProc collects the matching top-level windows of one process. The process has many other hidden windows
 // (OpenGL, IME, Qt's own) that must not be touched. Windows destroyed meanwhile just read as empty.
 func enumWindowsProc(hwnd, _ uintptr) uintptr {
 	var pid uint32
@@ -51,7 +52,7 @@ func enumWindowsProc(hwnd, _ uintptr) uintptr {
 		return 1
 	}
 	owner, _, _ := procGetWindow.Call(hwnd, gwOwner)
-	if emulatorWindow(windowText(procGetClassNameW, hwnd), windowText(procGetWindowTextW, hwnd), owner != 0) {
+	if windowTarget.match(hwnd, windowText(procGetClassNameW, hwnd), owner != 0) {
 		windowTarget.found = append(windowTarget.found, hwnd)
 	}
 	return 1
@@ -69,16 +70,18 @@ func enumWindowsProc(hwnd, _ uintptr) uintptr {
 // Extended Controls and the "Display <n>" windows of extra displays. The side toolbar (full toolbar mode) is the tool
 // window titled "Emulator".
 func emulatorWindow(class, title string, owned bool) bool {
-	_, kind, ok := strings.Cut(class, "QWindow")
-	switch {
-	case !ok || !strings.HasPrefix(class, "Qt") || title == "":
-		return false
-	case emulatorToolbar(class, title):
-		return true
-	case owned || strings.HasPrefix(kind, "Tool") || strings.HasPrefix(kind, "Popup"):
+	if title == "" {
 		return false
 	}
-	return !strings.Contains(title, "Extended Controls") && !displayTitle(title)
+	if strings.HasPrefix(class, "Qt") && emulatorToolbar(class, title) {
+		return true
+	}
+	return qtMainWindow(class, owned) && !strings.Contains(title, "Extended Controls") && !displayTitle(title)
+}
+
+func qtMainWindow(class string, owned bool) bool {
+	_, kind, ok := strings.Cut(class, "QWindow")
+	return !owned && ok && strings.HasPrefix(class, "Qt") && !strings.HasPrefix(kind, "Tool") && !strings.HasPrefix(kind, "Popup")
 }
 
 func emulatorToolbar(class, title string) bool {
@@ -93,6 +96,12 @@ func displayTitle(t string) bool {
 
 // emulatorWindows are the main window and the side toolbar of emulator process pid (emulatorWindow).
 func emulatorWindows(pid uint32) ([]uintptr, error) {
+	return matchingProcessWindows(pid, func(hwnd uintptr, class string, owned bool) bool {
+		return emulatorWindow(class, windowText(procGetWindowTextW, hwnd), owned)
+	})
+}
+
+func matchingProcessWindows(pid uint32, match func(hwnd uintptr, class string, owned bool) bool) ([]uintptr, error) {
 	for _, p := range []*syscall.LazyProc{procEnumWindows, procGetWindowThreadProcessId, procGetClassNameW,
 		procGetWindowTextW, procGetWindow, procShowWindowAsync, procIsWindowVisible} {
 		if err := p.Find(); err != nil {
@@ -101,7 +110,7 @@ func emulatorWindows(pid uint32) ([]uintptr, error) {
 	}
 	cb := windowEnumCb()
 	windowMu.Lock()
-	windowTarget = windowSearch{pid: pid}
+	windowTarget = windowSearch{pid: pid, match: match}
 	r, _, e := procEnumWindows.Call(cb, 0)
 	found := windowTarget.found
 	windowTarget = windowSearch{}
