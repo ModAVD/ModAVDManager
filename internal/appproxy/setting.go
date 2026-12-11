@@ -46,7 +46,7 @@ const Auto = "auto"
 // Change is an edit of a Setting, from the command line, MCP or the manager window. Nil fields stay as they are.
 type Change struct {
 	Enabled *bool
-	Server  *string   // a proxy address as typed on the host, or Auto
+	Server  *string   // a proxy address, Auto, or "" to clear while off
 	Apps    *[]string // the whole list
 	Add     []string
 	Remove  []string
@@ -74,7 +74,9 @@ func (s Setting) Apply(c Change, auto Resolver) (Setting, []string, error) {
 		a := Auto
 		server = &a
 	}
-	if server != nil {
+	if server != nil && *server == "" {
+		out.Server = ""
+	} else if server != nil {
 		v := strings.TrimSpace(*server)
 		if strings.EqualFold(v, Auto) {
 			if auto == nil {

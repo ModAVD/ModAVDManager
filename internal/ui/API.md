@@ -162,6 +162,8 @@ data: {}                    每 15 秒
 
 `ProxyView` 是 `AppProxyResult` 的全部字段（和 `modavd proxy <i> --json` 的 `data` 相同：`index`、`enabled`、`server`、`apps`、`dns`、`applied`、`notes`、`guest`、`guest_error`、`error`；`guest_error` 是实例开着但问不到客体时的原因），加上 `mark`：实例开着、开完了机、没在开机或关机、设置开着且名单不空时是一个 `ProxyMark`，否则是 `null`。
 
+用 `PUT` 传 `{"enabled":false,"server":""}` 清除代理地址并关闭代理，保留应用名单，等同于 `modavd proxy <i> --clear`（或 `--server=`）。只传 `{"enabled":false}` 会保留地址。代理仍开着时不能把地址设为空。
+
 - `applied`：GET 是 `""`；PUT 是 `now`（客体里已生效）、`failed`（客体没接受，`error` 说为什么）、`booting`（正在开机，开完马上生效）、`next_boot`（没开机）、`off`（关了，客体里不留它的程序和规则）。
 - `ProxyMark` 是 `{"index","tone","text"}`：
   - `ok`：客体里的程序在跑、规则就位，代理通着。

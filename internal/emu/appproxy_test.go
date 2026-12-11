@@ -51,6 +51,42 @@ func noHostProxy(t *testing.T) {
 	}
 }
 
+func TestAppProxyClearServer(t *testing.T) {
+	m, _ := opsTestManager(t)
+	ctx := t.Context()
+	i := 3
+	if _, err := m.Create(ctx, CreateRequest{filesOnly: true, Index: &i}); err != nil {
+		t.Fatal(err)
+	}
+	old, err := jsonord.Parse([]byte(`{"enabled":true,"server":"http://10.0.2.2:7890","apps":["a.b"],"dns":"1.1.1.1:53","extra":"keep"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Root.UpdateInstanceMeta(i, map[string]*jsonord.Value{appproxy.MetaKey: old}); err != nil {
+		t.Fatal(err)
+	}
+	empty, off := "", false
+	if _, err := m.SetAppProxy(ctx, i, appproxy.Change{Server: &empty}); errs.CodeOf(err) != errs.InvalidArgument {
+		t.Fatalf("clear while enabled: %v", err)
+	}
+	if r, err := m.AppProxy(ctx, i); err != nil || !r.Enabled || r.Server != "http://10.0.2.2:7890" {
+		t.Fatalf("rejected change: %+v %v", r, err)
+	}
+	for range 2 {
+		r, err := m.SetAppProxy(ctx, i, appproxy.Change{Enabled: &off, Server: &empty})
+		if err != nil || r.Enabled || r.Server != "" || r.Applied != "off" {
+			t.Fatalf("clear: %+v %v", r, err)
+		}
+		r, err = m.AppProxy(ctx, i)
+		if err != nil || r.Enabled || r.Server != "" || !slices.Equal(r.Apps, []string{"a.b"}) || r.DNS != "1.1.1.1:53" {
+			t.Fatalf("read back: %+v %v", r, err)
+		}
+		if v, _ := m.Root.InstanceMeta(i).Get(appproxy.MetaKey).Obj().Get("extra").Str(); v != "keep" {
+			t.Fatal("lost unknown setting")
+		}
+	}
+}
+
 func TestAppProxySetting(t *testing.T) {
 	m, _ := opsTestManager(t)
 	ctx := context.Background()
