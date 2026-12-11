@@ -132,7 +132,7 @@ func TestAutoInFile(t *testing.T) {
 	for _, want := range []string{
 		"\nemulator.whpx_kernel_irqchip = auto（交给虚拟化层，Windows 10、11 都交）\n",
 		"\nemulator.sync_io = auto（开）\n",
-		"\nguest.bridge_games = auto（阴阳师（7 个渠道包）、如鸢国服、明日方舟官服和 B 服）\n",
+		"\nguest.bridge_games = auto（阴阳师（7 个渠道包）、如鸢国服）\n",
 		"\nguest.ndk_fast_sigsegv = auto（明日方舟官服、B 服）\n",
 		"\nguest.ndk_direct_chain = auto（明日方舟官服、B 服）\n",
 		"\n警告：无",
@@ -413,7 +413,7 @@ func TestSummary(t *testing.T) {
 		"host.qos_boost = 固定为 false（modavd.toml 第 6 行）",
 		"guest.download_disk = 固定为 true（环境变量 MODAVD_DL_DISK）",
 		"guest.resource_watch = 固定为 false（环境变量 MODAVD_RES_WATCH）",
-		"guest.bridge_games = auto（阴阳师（7 个渠道包）、如鸢国服、明日方舟官服和 B 服）",
+		"guest.bridge_games = auto（阴阳师（7 个渠道包）、如鸢国服）",
 		"guest.ndk_fast_sigsegv = auto（明日方舟官服、B 服）",
 		"guest.ndk_direct_chain = auto（明日方舟官服、B 服）",
 		"guest.gfx_watchdog_patch = auto（开）",
@@ -926,17 +926,17 @@ func TestDirectChainList(t *testing.T) {
 	}
 }
 
-// defaultBridgeGames is what bridge_games' auto stands for: Onmyoji's 7 channel packages, Ruyuan's China server and
-// Arknights, official and Bilibili servers, the list built into the execution bridge (ModAVD/ModAVD#506).
+// defaultBridgeGames is what bridge_games' auto stands for: Onmyoji's 7 channel packages and Ruyuan's China server,
+// the list built into the execution bridge (ModAVD/ModAVD#506). Not Arknights.
 var defaultBridgeGames = []string{"com.netease.onmyoji", "com.netease.onmyoji.wyzymnqsd_cps", "com.netease.onmyoji.bili",
 	"com.netease.onmyoji.huawei", "com.netease.onmyoji.nearme.gamecenter", "com.netease.onmyoji.vivo", "com.tencent.tmgp.yys.zqb",
-	"com.lingxigames.yuan.cn", "com.hypergryph.arknights", "com.hypergryph.arknights.bilibili"}
+	"com.lingxigames.yuan.cn"}
 
 // bridge_games (ModAVD/ModAVD#506) is a package list with its own key and variable: auto is the recommended list, the
 // file's array replaces it as a whole, [] and MODAVD_BRIDGE_GAMES=0 are none, and it touches no other list. Describe
 // words it as the summary does.
 func TestBridgeGamesList(t *testing.T) {
-	const autoText = "auto（阴阳师（7 个渠道包）、如鸢国服、明日方舟官服和 B 服）"
+	const autoText = "auto（阴阳师（7 个渠道包）、如鸢国服）"
 	s, warns := Load(t.TempDir(), noEnv)
 	if len(warns) != 0 || !reflect.DeepEqual(s.BridgeGames, defaultBridgeGames) || s.Source(KeyBridgeGames) != Auto ||
 		len(s.Fixed()) != 0 || s.Describe(KeyBridgeGames) != autoText {
@@ -944,8 +944,8 @@ func TestBridgeGamesList(t *testing.T) {
 	}
 	tpl := string(Template())
 	for _, want := range []string{
-		"\n# auto 现在是：阴阳师（7 个渠道包）、如鸢国服、明日方舟官服和 B 服。想固定就写包名列表",
-		"\n# auto is now: Onmyoji (7 channel packages), Ruyuan China server, Arknights official and Bilibili servers. To pin it",
+		"\n# auto 现在是：阴阳师（7 个渠道包）、如鸢国服。想固定就写包名列表",
+		"\n# auto is now: Onmyoji (7 channel packages), Ruyuan China server. To pin it",
 		"\n# bridge_games = \"auto\"\n",
 	} {
 		if !strings.Contains(tpl, want) {
@@ -1004,7 +1004,7 @@ func TestBridgeGamesList(t *testing.T) {
 	write(t, dir, "[guest]\nbridge_games = true\n")
 	if s, warns := Load(dir, noEnv); !reflect.DeepEqual(s.BridgeGames, defaultBridgeGames) || !reflect.DeepEqual(warns, []string{
 		`modavd.toml 第 2 行 guest.bridge_games 的值不认识（只能是 "auto"，或者英文双引号括起来的包名列表，比如 ["com.hypergryph.arknights"]），` +
-			"按 auto（阴阳师（7 个渠道包）、如鸢国服、明日方舟官服和 B 服）"}) {
+			"按 auto（阴阳师（7 个渠道包）、如鸢国服）"}) {
 		t.Errorf("true: %q %q", s.BridgeGames, warns)
 	}
 	if got := s.Describe("guest.no_such_switch"); got != "" {

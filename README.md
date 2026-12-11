@@ -266,7 +266,7 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
 | `[host] qos_boost` | 开 | `MODAVD_QOS_BOOST=0` | 不让 Windows 给 qemu 降速（EcoQoS） |
 | `[guest] download_disk` | 开 | `MODAVD_DL_DISK=0` | 上面的下载盘 |
 | `[guest] resource_watch` | 开 | `MODAVD_RES_WATCH=0` | 上面的资源文件监视 |
-| `[guest] bridge_games` | 阴阳师（7 个渠道包）、如鸢国服、明日方舟官服和 B 服 | `MODAVD_BRIDGE_GAMES=<包名>,<包名>`，`0` 表示一个都不要 | 执行桥对哪些游戏生效（ModAVD/ModAVD#506），见下 |
+| `[guest] bridge_games` | 阴阳师（7 个渠道包）、如鸢国服 | `MODAVD_BRIDGE_GAMES=<包名>,<包名>`，`0` 表示一个都不要 | 执行桥对哪些游戏生效（ModAVD/ModAVD#506），见下 |
 | `[guest] ndk_fast_sigsegv` | 明日方舟官服、B 服 | `MODAVD_NDK_FAST_SIGSEGV=<包名>,<包名>`，`0` 表示一个都不要 | 名单里的游戏关掉 ARM 转译层的 `accurate-sigsegv`（ModAVD/ModAVD#488），见下 |
 | `[guest] ndk_direct_chain` | 明日方舟官服、B 服 | `MODAVD_NDK_DIRECT_CHAIN=<包名>,<包名>`，`0` 表示一个都不要 | 名单里的游戏打开 ARM 转译层的直接链接（ModAVD/ModAVD#489），见下 |
 | `[guest] gfx_watchdog_patch` | 开 | `MODAVD_GFX_WD_PATCH=0` | 开机后给客体图形库 `/vendor/lib64/libandroidemu.so` 挂补丁：每个用 GL / Vulkan 的进程里不再起 gfxstream 的看门狗线程（它只在一次图形调用等宿主超过 5 秒时往客体日志写一行，上游已删掉），游戏少占 1–5 % 单核。补丁库照 Vulkan 驱动补丁的办法在本机从镜像自己的库生成，只认核对过的原库哈希 |
@@ -278,9 +278,9 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
 `MODAVD_*` 这几个开关的环境变量写 1 打开、0 关闭（on / off、true / false、yes / no 也认），写 `auto` 等于没设；`MODAVD_BRIDGE_GAMES`、`MODAVD_NDK_FAST_SIGSEGV`、`MODAVD_NDK_DIRECT_CHAIN` 写英文逗号隔开的包名（比如 `MODAVD_NDK_FAST_SIGSEGV=com.hypergryph.arknights,com.example.game`，每个包名前后的空格不算），写 `0` 表示一个都不要。别的值不认，照文件和 `auto` 来。
 
 - `bridge_games` 写 `"auto"`（推荐名单），或者写成包名列表，比如 `bridge_games = ["com.netease.onmyoji", "com.hypergryph.arknights"]`，写 `[]` 表示一个都不要。
-  - 执行桥只对名单里的游戏生效，别的应用和没装执行桥一样。阴阳师各渠道包、如鸢国服要靠它才开得了；如鸢、明日方舟加进来是为了它给转译层加的 fork 保护（游戏的 ARM 代码自己发 clone 时，子进程不会卡在转译层的锁上）。
-  - `auto` 现在的名单是阴阳师的 7 个渠道包（`com.netease.onmyoji`、`com.netease.onmyoji.wyzymnqsd_cps`、`com.netease.onmyoji.bili`、`com.netease.onmyoji.huawei`、`com.netease.onmyoji.nearme.gamecenter`、`com.netease.onmyoji.vivo`、`com.tencent.tmgp.yys.zqb`）、如鸢国服 `com.lingxigames.yuan.cn`、明日方舟官服 `com.hypergryph.arknights` 和 B 服 `com.hypergryph.arknights.bilibili`，和执行桥里编进去的默认名单一样；以后版本改推荐，没固定的实例跟着变。
-  - 写了名单就整个替换推荐名单，要留着的游戏也写上：去掉阴阳师、如鸢，它们就开不了。想给推荐名单外的游戏用执行桥，就把推荐的那些连同它一起写进去。
+  - 执行桥只对名单里的游戏生效，别的应用和没装执行桥一样。阴阳师各渠道包、如鸢国服要靠它才开得了；如鸢加进来也是为了它给转译层加的 fork 保护（游戏的 ARM 代码自己发 clone 时，子进程不会卡在转译层的锁上）。
+  - `auto` 现在的名单是阴阳师的 7 个渠道包（`com.netease.onmyoji`、`com.netease.onmyoji.wyzymnqsd_cps`、`com.netease.onmyoji.bili`、`com.netease.onmyoji.huawei`、`com.netease.onmyoji.nearme.gamecenter`、`com.netease.onmyoji.vivo`、`com.tencent.tmgp.yys.zqb`）和如鸢国服 `com.lingxigames.yuan.cn`，和执行桥里编进去的默认名单一样，没有明日方舟；以后版本改推荐，没固定的实例跟着变。
+  - 写了名单就整个替换推荐名单，要留着的游戏也写上：去掉阴阳师、如鸢，它们就开不了。想给推荐名单外的游戏（比如明日方舟）用执行桥，就把推荐的那些连同它一起写进去。
   - 开机时管理器先给名单里每个包设客体属性 `modavd.gate.on.<包名>=1`（这次开机早先设过、现在不在名单里的设回 `0`），再设 `modavd.gate.managed=1`，执行桥从此只按这些属性、不再按自己编进去的名单；名单是空的就只设 `modavd.gate.managed=1`，一个游戏都不开。执行桥在游戏进程启动时判断，改了名单，下次开机后再启动的游戏才按新名单。日志里写「名单已写进客体属性」：旧版执行桥不认这些属性，照旧按自己的名单，管理器分不出来；生效时 logcat 里执行桥的 `gate:` 行带 `source=managed`。手动设了 `modavd.gate.target`（排障用）时执行桥按它，管理器不碰它，日志里有警告。
   - 只对带执行桥的实例设（默认带）；自己写了名单、实例却没装执行桥时，日志里有警告。包名的规矩和下面的名单一样。
 - `ndk_fast_sigsegv` 写 `"auto"`（推荐名单），或者写成包名列表，比如 `ndk_fast_sigsegv = ["com.hypergryph.arknights"]`，写 `[]` 表示一个都不要。

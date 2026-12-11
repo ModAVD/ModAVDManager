@@ -85,7 +85,7 @@ func gateProps(on ...string) string {
 // summary's words, and says written, not taken effect.
 func TestSetupBridgeGamesAuto(t *testing.T) {
 	settings := instsettings.Defaults()
-	if len(settings.BridgeGames) != 10 {
+	if len(settings.BridgeGames) != 8 {
 		t.Fatalf("auto list %q", settings.BridgeGames)
 	}
 	scripts, msgs := runSetupBridgeGames(t, avd.NewIni(), settings, [][2]string{
@@ -101,7 +101,7 @@ func TestSetupBridgeGamesAuto(t *testing.T) {
 		t.Errorf("scripts %q", scripts)
 	}
 	if len(msgs) != 1 || !strings.Contains(msgs[0],
-		"实例 2 执行桥游戏名单已写进客体属性: auto（阴阳师（7 个渠道包）、如鸢国服、明日方舟官服和 B 服）（") {
+		"实例 2 执行桥游戏名单已写进客体属性: auto（阴阳师（7 个渠道包）、如鸢国服）（") {
 		t.Errorf("log %q", msgs)
 	}
 	// the next start of the same boot: all set already, nothing written, the same line

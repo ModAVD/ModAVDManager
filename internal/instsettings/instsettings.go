@@ -71,11 +71,12 @@ const BridgeGamesEnv = "MODAVD_BRIDGE_GAMES"
 
 // bridgeGamesAuto is what bridge_games' auto stands for, joined: the games the execution bridge is for in this version
 // (ModAVD/ModAVD#506), the same as the list built into the bridge. Onmyoji's 7 channel packages and Ruyuan's China
-// server only start with it (their hardening calls arm64 hooks from native code); Ruyuan and Arknights, official and
-// Bilibili servers, for its protection of the translation layer's locks across a fork their ARM code makes itself.
+// server only start with it (their hardening calls arm64 hooks from native code); Ruyuan also for its protection of
+// the translation layer's locks across a fork its ARM code makes itself. Arknights is not on it (12-11: pretranslation
+// saved it no time, and it was never seen to fork); a list of package names can add it.
 const bridgeGamesAuto = "com.netease.onmyoji,com.netease.onmyoji.wyzymnqsd_cps,com.netease.onmyoji.bili," +
 	"com.netease.onmyoji.huawei,com.netease.onmyoji.nearme.gamecenter,com.netease.onmyoji.vivo,com.tencent.tmgp.yys.zqb," +
-	"com.lingxigames.yuan.cn,com.hypergryph.arknights,com.hypergryph.arknights.bilibili"
+	"com.lingxigames.yuan.cn"
 
 // NDKFastSigsegvEnv is the variable of ndk_fast_sigsegv: package names separated by commas, 0 for none (it then also
 // empties the file's list and the recommended one), or auto (as if unset).
@@ -230,13 +231,13 @@ var options = []option{
 	},
 	{
 		key: KeyBridgeGames, env: BridgeGamesEnv, list: true, auto: bridgeGamesAuto,
-		autoZh: "阴阳师（7 个渠道包）、如鸢国服、明日方舟官服和 B 服",
-		autoEn: "Onmyoji (7 channel packages), Ruyuan China server, Arknights official and Bilibili servers",
+		autoZh: "阴阳师（7 个渠道包）、如鸢国服",
+		autoEn: "Onmyoji (7 channel packages), Ruyuan China server",
 		zh: "执行桥只对这些游戏（写包名）生效，别的应用和没装执行桥一样。阴阳师各渠道包、如鸢国服要靠它才开得了；" +
-			"如鸢、明日方舟加进来是为了它给转译层加的 fork 保护。自己写的名单整个替换推荐名单，要留着的游戏也要写上：" +
+			"如鸢加进来也是为了它给转译层加的 fork 保护。自己写的名单整个替换推荐名单，要留着的游戏也要写上：" +
 			"去掉阴阳师、如鸢，它们就开不了。实例要带执行桥（默认带）。",
 		en: "The execution bridge works for these games (package names) only; every other app runs as without it. " +
-			"The Onmyoji channel packages and the China server of Ruyuan only start with it; Ruyuan and Arknights are on " +
+			"The Onmyoji channel packages and the China server of Ruyuan only start with it; Ruyuan is also on " +
 			"it for the fork protection it adds to the translation layer. A list of your own replaces the recommended " +
 			"one as a whole, so write the games to keep too: without it Onmyoji and Ruyuan do not start. Needs the " +
 			"execution bridge (installed by default).",

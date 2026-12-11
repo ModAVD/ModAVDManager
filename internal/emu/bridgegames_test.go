@@ -60,7 +60,7 @@ func TestBridgeGamesScript(t *testing.T) {
 }
 
 func TestBridgeGamesReport(t *testing.T) {
-	const auto = "auto（阴阳师（7 个渠道包）、如鸢国服、明日方舟官服和 B 服）"
+	const auto = "auto（阴阳师（7 个渠道包）、如鸢国服）"
 	const written = "实例 3 执行桥游戏名单已写进客体属性: %s（执行桥在游戏进程启动时读它，生效时 logcat 有 source=managed 的 gate: 行）"
 	two := []string{"com.z.z", "com.a.a"}
 	for _, c := range []struct {
