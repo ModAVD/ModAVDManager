@@ -51,6 +51,7 @@ const (
 	KeyNDKDirectChain    = "guest.ndk_direct_chain"
 	KeyGfxWatchdogPatch  = "guest.gfx_watchdog_patch"
 	KeyNDKTablePatch     = "guest.ndk_table_patch"
+	KeyLaunchPrefetch    = "guest.launch_prefetch"
 )
 
 // NDKFastSigsegvEnv is the variable of ndk_fast_sigsegv: package names separated by commas, or 0 for none (it then
@@ -105,6 +106,8 @@ type Settings struct {
 	GfxWatchdogPatch bool
 	// NDKTablePatch mounts the ARM translation layer variant with the smaller second-level translation table
 	NDKTablePatch bool
+	// LaunchPrefetch replays the last-played game's start-up reads into the guest page cache after a boot
+	LaunchPrefetch bool
 
 	origins map[string]origin // by key; a key that is not there has its default
 }
@@ -230,6 +233,15 @@ var options = []option{
 			"shrinks to a quarter, about 90–230 MB less memory per game process running ARM code (x86_64 instances " +
 			"only). Default true. Set false if games crash, hang or misbehave, or if it may be the cause of a problem.",
 		field: func(s *Settings) any { return &s.NDKTablePatch },
+	},
+	{
+		key: KeyLaunchPrefetch, env: "MODAVD_LAUNCH_PREFETCH", def: "true",
+		zh: "开机后在后台把最近玩的游戏上次启动读过的文件先读进内存，开机后第一次开游戏快一些；只读，不改游戏文件（只在 Windows 上）。" +
+			"默认 true。怀疑开机后卡、内存不够时可以改成 false。",
+		en: "After a boot, reads in the background the files the game played last read at its last start, so that its " +
+			"first start after the boot is faster. Read-only, the game's files are not changed (Windows only). Default " +
+			"true. Set false if the instance seems slow or short of memory right after a boot.",
+		field: func(s *Settings) any { return &s.LaunchPrefetch },
 	},
 }
 

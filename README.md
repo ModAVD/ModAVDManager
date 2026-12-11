@@ -242,6 +242,10 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
 - 明日方舟（官服、B 服）的资源索引和清单有人盯着（客体脚本 `modavd-reswatch.sh`，只在 Windows 上，只读），用来查偶尔整包重下的原因（ModAVD/ModAVD#89）。
   - 守护每 3 秒看一次 `Bundles` 里的 `*.idx`、`hot_update_list.json`、`persistent_res_list.json`，文件变了才往客体日志记一行大小、修改时间和 md5；游戏报资源加载失败时，当场记下这些文件在几处存储视图里的状态、内存和内核日志。问题包带着客体日志。
   - 不往游戏目录写任何东西；没装这两个游戏时不读日志。实例设置文件里写 `resource_watch = false`（或设环境变量 `MODAVD_RES_WATCH=0`）再开机就停掉、不再起。
+- 开机后在后台把最近玩的那个游戏上一次启动读过的文件先读进客体内存（启动预读，客体脚本 `modavd-prefetch.sh` 加包里的客体程序 `sdk\emulator\resources\modavd\modavd-prefetch`，只在 Windows 上，ModAVD/ModAVD#509）。冷开机后第一次开游戏，比同一次开机里再开一次慢约 3.7 秒（明日方舟实测），其中约 2.2 秒是读盘多出来的。和别的几项启动优化一起上机时，冷开机后第一次开明日方舟，到出现开始按钮之前读盘从 109–181 MB 降到 50–80 MB。
+  - 游戏在前台、进程起来 2 分钟以后，还没有它的清单就录一份：游戏的文件（安装包、`lib`、`oat`、应用数据、`Android/data`、`obb`）里哪些部分在内存里，最多 400 MB。之后每次开机在后台把最近玩的那个游戏的清单读一遍（低优先级；客体内存不到 3.5 GB 的最多读 200 MB）。
+  - 只读，不改游戏的任何文件；清单放在客体的 `/data/local/modavd-prefetch/`。游戏更新过、清单里一半以上的文件变了，就删掉清单，下次玩的时候重录。
+  - 实例设置文件里写 `launch_prefetch = false`（或设环境变量 `MODAVD_LAUNCH_PREFETCH=0`）再开机就停掉、不再起，清单留着。包里没有这个客体程序（旧版的包）时跳过，日志里写一行。
 - 崩坏：星穹铁道（官服 `com.miHoYo.hkrpg`、B 服 `com.miHoYo.hkrpg.bilibili`，B 服没有实测）的显示模式预先设成 Vulkan（客体脚本 `modavd-vkmode.sh`，只在 Windows 上）。游戏第一次启动时自己选 OpenGL ES，在 ModAVD 上十几秒后闪退；在游戏设置里的显示设置（Display Settings）选 Vulkan 模式就正常。
   - 守护每 3 秒看一次：游戏装上以后、第一次启动之前，在它的 `Android/data/<包名>/files` 里写好 `vulkancaps.bin`、`customvulkancaps.bin`。已经因为闪退停在 OpenGL ES 的，下次开机或游戏退出后也改成 Vulkan。
   - 在游戏设置里选过显示模式的（`customvulkancaps.bin` 已经在、不是空文件）不动；游戏开着时不动；没装的游戏不建任何目录。
@@ -265,6 +269,7 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
 | `[guest] ndk_direct_chain` | `["com.hypergryph.arknights", "com.hypergryph.arknights.bilibili"]` | `MODAVD_NDK_DIRECT_CHAIN=<包名>,<包名>`，`0` 表示一个都不要 | 名单里的游戏打开 ARM 转译层的直接链接（ModAVD/ModAVD#489），默认是明日方舟官服和 B 服，见下 |
 | `[guest] gfx_watchdog_patch` | `true` | `MODAVD_GFX_WD_PATCH=0` | 开机后给客体图形库 `/vendor/lib64/libandroidemu.so` 挂补丁：每个用 GL / Vulkan 的进程里不再起 gfxstream 的看门狗线程（它只在一次图形调用等宿主超过 5 秒时往客体日志写一行，上游已删掉），游戏少占 1–5 % 单核。补丁库照 Vulkan 驱动补丁的办法在本机从镜像自己的库生成，只认核对过的原库哈希 |
 | `[guest] ndk_table_patch` | `true` | `MODAVD_NDK_TABLE_PATCH=0` | ARM 转译层补丁之上再改它的二级翻译表：按 4 字节对齐的地址索引，每张表从 128 MB 缩到 32 MB。每个游戏进程的翻译表写脏内存，明日方舟到主页时从 150 MiB 降到 57 MiB，星铁从 381 MiB 降到 152 MiB。同一个位置挂的是另一份补丁库（缓存文件名、哈希都不同），开关改了下次开机就换过来。合法的 ARM64 代码不会受影响；故意跳到不对齐地址的代码可能出错，游戏崩溃、卡住、算错时把它关掉：文件里写 `ndk_table_patch = false`，或者设 `MODAVD_NDK_TABLE_PATCH=0` |
+| `[guest] launch_prefetch` | `true` | `MODAVD_LAUNCH_PREFETCH=0` | 上面的启动预读 |
 
 `MODAVD_*` 这几个开关的环境变量写 1 打开、0 关闭（on / off、true / false、yes / no 也认）；`MODAVD_NDK_FAST_SIGSEGV`、`MODAVD_NDK_DIRECT_CHAIN` 写英文逗号隔开的包名（比如 `MODAVD_NDK_FAST_SIGSEGV=com.hypergryph.arknights,com.example.game`，每个包名前后的空格不算），写 `0` 表示一个都不要。别的值不认，照文件和默认值来。
 
