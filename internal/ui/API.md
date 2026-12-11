@@ -44,7 +44,11 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 
 预览行可带 `features` 数组，值为 `fixed_point`、`tap_sequence`、`key_reference`、`key_release`、`multi_touch` 或 `mouse_input`。导入资格由 `supported` 与 `reason` 表示。可选的 `references` 数组中，每项有被引用的 `key`。该键唯一对应到源方案的某行时，同时写入从 1 开始的 `row`。
 
-`incompatible_retrigger` 表示该行已确认与 ModAVD 的运行中重按行为不兼容。此原因用于预览，实例文档及交换文件的 `vendorOrigin` 使用 `unsupported_action`。
+雷电宏预览行可带 `diagnostics` 数组。每项包含宏正文中从 1 开始的 `line` 和机器可读的 `code`，例如 `missing_target` 或 `duplicate_onup`。同一宏可以报告多个问题。行内可附 `macroBasis`，记录宏声明的基准宽高。预览的 `viewport` 给出方案的参考画面。客户端遇到未知诊断代码时仍应展示该行已有的转换结果。
+
+通过校验的 `size W H` 加单条 `touch X Y` 可返回 `sourcePoint: [x, y]`，以两个整像素坐标预估该操作在参考画面上的落点。归一化坐标为 `X/W` 和 `Y/H`。缺少 `size`、带点按时长或包含其他操作的宏省略该字段。该宏仍仅可预览。Android 动态更改显示尺寸后，实际客体坐标可能不同。
+
+`incompatible_retrigger` 表示该行已确认与 ModAVD 的运行中重按行为不兼容。`incompatible_shared_touch` 表示雷电固定点别名与目标键同时按住时共用一个触点，松开任一键就会抬起该触点。预览省略该别名，并用同一诊断代码标明引用所在的宏行。这两种原因只用于预览，实例文档及交换文件的 `vendorOrigin` 均使用 `unsupported_action`。
 
 | 方法 | 路径 | 请求 | 返回 |
 | --- | --- | --- | --- |

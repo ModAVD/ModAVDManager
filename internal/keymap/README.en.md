@@ -70,7 +70,9 @@ LDPlayer `ClassKeyboardPoint` converts to a fixed-point `hold` when the type is 
 
 For letters and digits, select the US-QWERTY check box if the source and target layouts use those key positions. The CLI option is `--keyboard-layout us-qwerty`. Space can be converted without this confirmation.
 
-The CLI preview reports `sourceVersion` as `unknown` because the file format alone does not identify the installed emulator version. KMP rows for macros, moving curves, keyboard chords, and other controls stay out of the candidate. Conversion does not run a source emulator or a macro.
+The CLI preview reports `sourceVersion` as `unknown` because the file format alone does not identify the installed emulator version. The preview resolves a fixed-point alias when its press phase contains only `key-down K` and its release phase contains only `key-up K`. Both must refer to the same unique, convertible fixed-point control in the source file. In 24 overlapping-key trials LDPlayer shared one contact and lifted it on the first release. Native holds own separate contacts. The candidate therefore keeps the original fixed point and the preview reports `incompatible_shared_touch` on each alias. The preview reports immediate press/release pairs, additional actions, ambiguous references, and calls to other macros. Conversion does not run a source emulator or a macro.
+
+For an isolated two-coordinate `touch x y`, the preview scales each axis from the declared `size` to the KMP reference canvas and rounds down to a pixel. An Android display override can crop that canvas. In the sample without `size`, the guest received only a key event.
 
 The LDPlayer preview can label fixed points, tap sequences, key references, key release actions, multi-touch, and mouse input. When a key reference uniquely matches a trigger in the source profile, the preview shows the target row number. The preview omits the source macro text.
 
