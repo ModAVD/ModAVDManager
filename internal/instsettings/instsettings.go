@@ -49,6 +49,7 @@ const (
 	KeyResourceWatch     = "guest.resource_watch"
 	KeyNDKFastSigsegv    = "guest.ndk_fast_sigsegv"
 	KeyNDKDirectChain    = "guest.ndk_direct_chain"
+	KeyGfxWatchdogPatch  = "guest.gfx_watchdog_patch"
 )
 
 // NDKFastSigsegvEnv is the variable of ndk_fast_sigsegv: package names separated by commas, or 0 for none (it then
@@ -99,6 +100,8 @@ type Settings struct {
 	// NDKDirectChain are the packages whose processes get the translation layer's direct chaining (ModAVD/ModAVD#489,
 	// the execution bridge's chainer), in the order written, each once; nil: none
 	NDKDirectChain []string
+	// GfxWatchdogPatch mounts the guest graphics library without gfxstream's watchdog thread
+	GfxWatchdogPatch bool
 
 	origins map[string]origin // by key; a key that is not there has its default
 }
@@ -206,6 +209,15 @@ var options = []option{
 			"replaces the default as a whole. Add only games checked to work, and remove a game that hangs or crashes. " +
 			"A change takes effect at the next start of the instance. Needs the execution bridge (installed by default).",
 		field: func(s *Settings) any { return &s.NDKDirectChain },
+	},
+	{
+		key: KeyGfxWatchdogPatch, env: "MODAVD_GFX_WD_PATCH", def: "true",
+		zh: "给客体图形库打补丁，关掉每个用 GL / Vulkan 的进程里的看门狗线程（它只打日志），游戏少占 1–5 % 单核（只对 x86_64 实例）。" +
+			"默认 true。要看客体日志里「图形调用等宿主超过 5 秒」的记录、或者怀疑这个补丁出了问题时改成 false。",
+		en: "Patches the guest graphics library so that GL / Vulkan processes run without its watchdog thread (it only " +
+			"writes logs); games use 1–5 % of a core less (x86_64 instances only). Default true. Set false to get its " +
+			"\"graphics call waited over 5 s for the host\" lines in the guest log back, or if the patch may cause a problem.",
+		field: func(s *Settings) any { return &s.GfxWatchdogPatch },
 	},
 }
 

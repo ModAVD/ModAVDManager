@@ -259,7 +259,7 @@ func TestFormatStart(t *testing.T) {
 	want := "实例 3（星铁）已开机：开机 31.2 秒，合计 58.0 秒\n" +
 		"adb 地址：127.0.0.1:20031（私有 adb server 上是 emulator-20030）\n" +
 		"已完成首次初始化\n" +
-		"挂上了客体库补丁（Vulkan 驱动、ARM 转译层），zygote 已重启（应用都重新开始）\n" +
+		"挂上了客体库补丁（Vulkan 驱动、ARM 转译层、图形库），zygote 已重启（应用都重新开始）\n" +
 		"模拟器日志：D:\\r\\logs\\mas_3-1.log\n" +
 		"警告：idlepoll 没装上\n"
 	if buf.String() != want {
