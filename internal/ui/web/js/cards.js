@@ -6,7 +6,7 @@ import { h, icon, btn, ibtn, keyed, setText, attr } from './dom.js';
 import { S, lastJob, jobsSorted, rootBlocked, ksuOffered } from './store.js';
 import { label, ownTitle, stripInst, pct, cfgText } from './format.js';
 import * as A from './actions.js';
-import { openMenu } from './ui.js';
+import * as ui from './ui.js';
 import { openSettings, openDelete } from './forms.js';
 import { openProxy, markOf } from './proxy.js';
 import { openViewer, openLogs } from './viewer.js';
@@ -79,7 +79,7 @@ export function viewState(inst) {
     const lj = lastJob(i);
     if (lj && lj.state === 'failed') failed = lj;
   }
-  if (failed && key === 'offline' && failed.kind === 'start') key = 'error';
+  if (failed && key === 'offline' && (failed.kind === 'start' || failed.kind === 'bridge-restore')) key = 'error';
   return { key, job, kind, failed };
 }
 
@@ -89,12 +89,12 @@ const FAIL = { 'import-game': t('导入游戏失败'), start: t('开机失败'),
   'playstore-install': t('补全 Google Play 商店失败'), 'playstore-uninstall': t('移除 Google Play 商店失败'),
   'ksu-install': t('启用 KernelSU 失败'), 'ksu-uninstall': t('移除 KernelSU 失败'),
   'ksu-module-install': t('导入 KernelSU 模块失败'), 'ksu-module-remove': t('移除 KernelSU 模块失败'),
-  'gles32-on': t('开启报告 GLES 3.2 失败'), 'gles32-off': t('关闭报告 GLES 3.2 失败') };
+  'bridge-restore': t('恢复执行桥失败'), 'gles32-on': t('开启报告 GLES 3.2 失败'), 'gles32-off': t('关闭报告 GLES 3.2 失败') };
 // 补全 / 移除 Google Play 商店: stops and boots the instance cold; the card is busy with it the whole time
 const STORE_JOB = { 'playstore-install': [t('补全商店中'), t('正在补全 Google Play 商店…')], 'playstore-uninstall': [t('移除商店中'), t('正在移除 Google Play 商店…')],
   'ksu-install': [t('启用 KernelSU 中'), t('正在启用 KernelSU…')], 'ksu-uninstall': [t('移除 KernelSU 中'), t('正在移除 KernelSU…')],
   'ksu-module-install': [t('导入模块中'), t('正在导入 KernelSU 模块…')], 'ksu-module-remove': [t('移除模块中'), t('正在移除 KernelSU 模块…')],
-  'gles32-on': [t('改版本中'), t('正在开启报告 GLES 3.2…')], 'gles32-off': [t('改版本中'), t('正在关闭报告 GLES 3.2…')] };
+  'bridge-restore': [t('恢复中'), t('正在恢复执行桥…')], 'gles32-on': [t('改版本中'), t('正在开启报告 GLES 3.2…')], 'gles32-off': [t('改版本中'), t('正在关闭报告 GLES 3.2…')] };
 
 function skeletonFor(v) {
   const sk = (cls) => h('div', { class: 'sk ' + cls });
@@ -126,7 +126,7 @@ export function renderGrid() {
 function makeCard(i) {
   const c = { i, url: null, next: 0, last: 0, fail: 0, visible: false };
   const view = () => { if (c.inst.status === 'online') openViewer(i); };
-  const menu = () => openMenu(c.more, menuItems(c));
+  const menu = () => ui.openMenu(c.more, menuItems(c));
   c.img = h('img', { class: 'shot', alt: '', draggable: 'false' });
   c.phText = h('span', { class: 'ph-text' });
   c.progMsg = h('span', { class: 'prog-msg' });
@@ -144,7 +144,7 @@ function makeCard(i) {
     if (c.inst.status === 'online') return openViewer(i);
     const mode = c.primary.dataset.mode;
     if (mode === 'blocked') panels.openComponents();
-    else if (mode === 'start') A.start(i);
+    else if (mode === 'start') startOrRestore(c.inst);
     else if (mode === 'resume') A.resumeCreate(i);
   };
   const screenKey = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activateScreen(); } };
@@ -212,7 +212,7 @@ function makeCard(i) {
     const m = c.primary.dataset.mode;
     // the root cannot boot: 组件 at what keeps it from booting, instead of starting a job that fails
     if (m === 'blocked') panels.openComponents();
-    else if (m === 'start') A.start(i);
+    else if (m === 'start') startOrRestore(c.inst);
     else if (m === 'stop') A.stop(i);
     else if (m === 'resume') A.resumeCreate(i);
   });
@@ -339,7 +339,7 @@ function updateCard(c, inst) {
   const blocked = rootBlocked();
   const mode = store ? ['busy', store[0]] : v.key === 'starting' || v.key === 'creating' ? ['busy', pt] : v.key === 'createfail' ? ['resume', t('重试初始化')]
     : v.key === 'stopping' ? ['busy', t('关机中')] : inst.running ? ['stop', t('关机')]
-    : blocked ? ['blocked', t('开机')] : ['start', t('开机')];
+    : blocked ? ['blocked', t('开机')] : ['start', inst.bridge_recovery ? t('恢复执行桥') : t('开机')];
   // an instance that has never booted: the first start runs the initial setup (a line on the button's hover text)
   const first = (mode[0] === 'start' || mode[0] === 'blocked') && !inst.initialized && !inst.creation;
   const sig = mode.join() + (first ? '!' : '');
@@ -357,7 +357,7 @@ function updateCard(c, inst) {
   attr(c.screen, 'tabindex', screenInteractive ? '0' : null);
   attr(c.screen, 'aria-disabled', screenInteractive ? null : 'true');
   // a failed boot or create: the screen opens 问题反馈 at the task (the status for screen readers goes with it)
-  attr(c.screen, 'aria-label', failure ? [pt, t('查看详情')].join(' · ') : live ? t('打开「{name}」的画面', { name }) : mode[0] === 'blocked' ? t('打开组件') : mode[0] === 'start' ? t('开机') : mode[0] === 'resume' ? t('重试初始化') : null);
+  attr(c.screen, 'aria-label', failure ? [pt, t('查看详情')].join(' · ') : live ? t('打开「{name}」的画面', { name }) : mode[0] === 'blocked' ? t('打开组件') : mode[0] === 'start' ? mode[1] : mode[0] === 'resume' ? t('重试初始化') : null);
   // the card view hides the power button: what its hover text says (why a start is not possible, the first start's setup) is the screen's
   c.screen.title = failure ? failTip : mode[0] === 'start' || mode[0] === 'blocked' ? [mode[0] === 'blocked' && BLOCKED, first && FIRST_START].filter(Boolean).join('\n') || null : null;
   if (live && v.key !== 'stopping' && !c.url) tick();
@@ -380,6 +380,21 @@ function failureOf(inst, v) {
   const e = v.failed.error || {};
   return { text: (FAIL[v.failed.kind] || t('失败')) + colon() + (e.message || t('原因未知')), advice: e.advice || '', job: v.failed.id };
 }
+function startOrRestore(inst) {
+  const i = inst.index;
+  if (!inst.bridge_recovery) return A.start(i);
+  const ctl = ui.openDialog({
+    title: t('恢复更新前的执行桥？'), cls: 'dlg-store', form: true,
+    sub: label(inst),
+    body: h('div', { class: 'dlg-body' }, h('p', { class: 'store-q', text: t('将系统覆盖层恢复到更新前并开机。保留应用数据、Play 商店和 GLES 设置。下次有新版本时会继续自动更新。') })),
+    actions: { ok: h('button', { type: 'submit', class: 'btn btn-primary', text: t('恢复并开机') }) },
+    onSubmit() {
+      ctl.close();
+      A.restoreBridge(i);
+    },
+  });
+}
+
 function menuItems(c) {
   const inst = c.inst;
   const i = c.i;
@@ -398,7 +413,10 @@ function menuItems(c) {
     // the card view has no power button (the list view does): the screen starts, and shutting down is here
     view !== 'list' && v.key === 'online' && { label: t('关机'), icon: 'power', run: () => A.stop(i) },
     // the screen of a failed boot opens 问题反馈, so the retry is here
-    view !== 'list' && v.key === 'error' && { label: t('开机'), icon: 'power', run: () => (rootBlocked() ? panels.openComponents() : A.start(i)) },
+    inst.bridge_recovery && { label: t('恢复更新前的执行桥'), icon: 'refresh',
+      disabled: running || busy || fresh || !!v.kind || !!inst.busy || rootBlocked(),
+      hint: running ? t('请先正常关机') : '', run: () => startOrRestore(inst) },
+    !inst.bridge_recovery && view !== 'list' && v.key === 'error' && { label: t('开机'), icon: 'power', run: () => (rootBlocked() ? panels.openComponents() : A.start(i)) },
     view !== 'list' && v.key === 'createfail' && { label: t('重试初始化'), icon: 'refresh', run: () => A.resumeCreate(i) },
     // create's setup: our own create job is cancelled, one of another process (CLI, AUTO-MAS) is ended by a normal
     // stop with explicit cancellation; either way it shuts down normally and reads create_failed (resumable)

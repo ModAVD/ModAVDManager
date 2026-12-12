@@ -329,6 +329,13 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	if err := ctxErr(ctx); err != nil {
 		return nil, err
 	}
+	// Check under the start lock too: an update or an interrupted restore may
+	// have published a pending record while we waited for another boot.
+	if !opt.bridgeRecovery && opt.watchQemu == nil && !opt.installerXStockRecovery {
+		if err := m.bridgePendingError(i); err != nil {
+			return nil, err
+		}
+	}
 	// the instance's modavd.toml, once for this start: the launch and the after-boot setup go by it
 	settings := m.bootSettings(inst)
 	newStop := func() bool {
@@ -516,6 +523,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			plan, err := m.prepareLaunch(ctx, inst, settings, launchWindow, opt.kernelSURamdisk)
 			if err != nil {
 				return nil, err
+			}
+			if opt.bridgeMarker && opt.bridgeBoot != nil && regularFile(filepath.Join(inst.Dir, "system.img.qcow2")) {
+				res.bridgeSnapshot = opt.bridgeBoot.prepareBackup(ctx)
 			}
 			if err := ctxErr(ctx); err != nil {
 				return nil, err

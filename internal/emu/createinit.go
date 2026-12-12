@@ -462,7 +462,7 @@ func (m *Manager) stopCreateLeftover(ctx context.Context, i int) error {
 		return err
 	}
 	defer lock.Unlock()
-	if err := m.installerXPendingError(i); err != nil {
+	if err := m.overlayPendingError(i); err != nil {
 		return err
 	}
 	running, err := createRunning(m, i)

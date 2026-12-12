@@ -361,6 +361,17 @@ func (s *server) startInstanceJob(i int, launch *string) (jobView, error) {
 	})
 }
 
+func (s *server) handleRestoreBridge(w http.ResponseWriter, r *http.Request) {
+	i, ok := pathIndex(w, r)
+	if !ok || !decode(w, r, &struct{}{}) {
+		return
+	}
+	s.respondJob(w)(s.startJob(kindBridgeRestore, i, func(ctx context.Context, j *job, b backend) (any, error) {
+		s.setProgress(j, jobProgress{Step: kindBridgeRestore, Message: "正在恢复执行桥…", Total: progressTotal})
+		return b.RestoreBridge(ctx, i)
+	}))
+}
+
 func (s *server) handleStop(w http.ResponseWriter, r *http.Request) {
 	i, ok := pathIndex(w, r)
 	if !ok {

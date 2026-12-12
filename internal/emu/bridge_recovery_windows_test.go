@@ -1,0 +1,253 @@
+//go:build windows
+
+package emu
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"modavd/internal/avd"
+	"modavd/internal/errs"
+	"modavd/internal/host"
+	"modavd/internal/testutil"
+)
+
+const oldBridgeID = `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`
+
+func bridgeUpdateFixture(t *testing.T, m *Manager, i int) *StartResult {
+	t.Helper()
+	dir := avd.Dir(m.Root, i)
+	if err := os.MkdirAll(m.bridgePayloadDir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range bridgePayload {
+		if err := os.WriteFile(filepath.Join(m.bridgePayloadDir(), f.name), []byte(f.name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, n := range systemOverlayFiles {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("old "+n), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snap, err := backupBridgeFiles(context.Background(), dir, m.bridgePayloadID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &StartResult{Launched: true, bridgeSnapshot: snap}
+}
+
+func TestRestoreBridgeAfterUpdateBootFailure(t *testing.T) {
+	ctx := context.Background()
+	m, i := opsTestInstance(t)
+	dir := avd.Dir(m.Root, i)
+	if err := m.setPlayStoreWanted(i, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.setGLES32Wanted(i, true); err != nil {
+		t.Fatal(err)
+	}
+	copyTestExe(t, m.Root.AdbExe())
+	startFake(t, m.Root.AdbExe(), "server", m.Root.AdbServerPort())
+	t.Setenv(fakeAdbEnv, "client")
+	t.Setenv(fakeAdbLogEnv, filepath.Join(testutil.TempDir(t), "adb.log"))
+	t.Setenv(fakeAdbForegroundEnv, "top: topResumedActivity=null\nhome: de.jrpie.android.launcher/de.jrpie.android.launcher.ui.HomeActivity")
+	res := bridgeUpdateFixture(t, m, i)
+	read := func(path string) []byte {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	write := func(name, s string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(s), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("userdata-qemu.img.qcow2", "user data")
+	meta := read(m.Root.MetadataPath())
+	config := read(filepath.Join(dir, "config.ini"))
+	withVar(t, &bridgeGuestIDHook, func(*Manager, context.Context, int) string { return oldBridgeID })
+	withVar(t, &installerXOutdatedHook, func(*Manager, context.Context, int) bool { return false })
+	installs := 0
+	withVar(t, &bridgeScript, func(*Manager, context.Context, int, string, bool) (bridgeRun, error) {
+		installs++
+		if !m.bridgeRecoveryPending(i) {
+			t.Fatal("guest touched before recording recovery state")
+		}
+		write("system.img.qcow2", "updated")
+		return bridgeRun{Last: "updated", LogFile: "bridge.log"}, nil
+	})
+	withVar(t, &bridgeStart, func(_ *Manager, _ context.Context, _ int, opt StartOptions) (*StartResult, error) {
+		if !opt.NoBridge || !opt.bridgeRecovery {
+			t.Fatalf("unguarded boot: %+v", opt)
+		}
+		return nil, errs.WithDetail(errs.New(errs.Timeout, "boot failed"), "boot_diag_dir", "diag")
+	})
+	_, err := m.updateBridge(ctx, i, StartOptions{}, res)
+	if errs.CodeOf(err) != errs.Timeout || errs.DetailsOf(err)[errs.Reason] != bridgeRecoveryReason || errs.DetailsOf(err)["boot_diag_dir"] != "diag" || !strings.Contains(errs.As(err).Advice, "bridge.log") {
+		t.Fatal(err)
+	}
+	m = New(m.Root, nil) // the manager was reopened
+	if !m.mustInfo(t, i).BridgeRecovery {
+		t.Fatal("missing recovery action")
+	}
+	if _, err = m.Start(ctx, i, StartOptions{NoBridge: true}); errs.DetailsOf(err)[errs.Reason] != bridgeRecoveryReason {
+		t.Fatal(err)
+	}
+	if err = m.GLES32Check(i, "off"); errs.DetailsOf(err)[errs.Reason] != bridgeRecoveryReason {
+		t.Fatal(err)
+	}
+	if _, err = m.Bridge(ctx, i, "uninstall"); errs.DetailsOf(err)[errs.Reason] != bridgeRecoveryReason {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"start", "stop", "bridge", "guest", "create", bridgeTaskLock, bridgeBootLock, "disk"} {
+		l, ok, e := host.TryLock(m.lockPath(i, kind))
+		if e != nil || !ok {
+			t.Fatalf("lock %s: %v", kind, e)
+		}
+		_, err = m.RestoreBridge(ctx, i)
+		l.Unlock()
+		if errs.CodeOf(err) != errs.Busy {
+			t.Fatalf("lock %s: %v", kind, err)
+		}
+	}
+	running := true
+	withVar(t, &bridgeFindQemu, func(*Manager, int) (host.Process, bool, error) { return host.Process{}, running, nil })
+	if _, err = m.RestoreBridge(ctx, i); errs.CodeOf(err) != errs.Busy {
+		t.Fatal(err)
+	}
+	running = false
+	write(installerXPendingName, "pending")
+	if _, err = m.RestoreBridge(ctx, i); !installerXNeedsRecovery(err) || m.mustInfo(t, i).BridgeRecovery {
+		t.Fatal(err)
+	}
+	if err = os.Remove(m.installerXPendingPath(i)); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(bridgeBackupDir, "vendor.img.qcow2"), "damaged")
+	if _, err = m.RestoreBridge(ctx, i); errs.CodeOf(err) != errs.NotReady || string(read(filepath.Join(dir, "system.img.qcow2"))) != "updated" {
+		t.Fatal(err)
+	}
+	write(filepath.Join(bridgeBackupDir, "vendor.img.qcow2"), "old vendor.img.qcow2")
+	// A failed verification boot must leave the same original backup usable.
+	if _, err = m.RestoreBridge(ctx, i); errs.CodeOf(err) != errs.Timeout || !m.bridgeRecoveryPending(i) {
+		t.Fatal(err)
+	}
+	write("vendor.img.qcow2", "interrupted")
+	withVar(t, &bridgeGuest, func(*Manager, context.Context, int) string { return bridgeProp })
+	bridgeStart = func(_ *Manager, _ context.Context, _ int, opt StartOptions) (*StartResult, error) {
+		if !opt.Window || !opt.bridgeRecovery || !opt.NoBridge || !m.bridgeRecoveryPending(i) {
+			t.Fatal(opt)
+		}
+		for _, n := range systemOverlayFiles {
+			if string(read(filepath.Join(dir, n))) != "old "+n {
+				t.Fatal(n)
+			}
+		}
+		return &StartResult{Launched: true}, nil
+	}
+	if _, err = m.RestoreBridge(ctx, i); err != nil {
+		t.Fatal(err)
+	}
+	if m.bridgeRecoveryPending(i) || m.mustInfo(t, i).BridgeRecovery || !bytes.Equal(meta, read(m.Root.MetadataPath())) || !bytes.Equal(config, read(filepath.Join(dir, "config.ini"))) || string(read(filepath.Join(dir, "userdata-qemu.img.qcow2"))) != "user data" {
+		t.Fatal("unexpected state after restore")
+	}
+	if _, err = m.RestoreBridge(ctx, i); errs.CodeOf(err) != errs.NotReady {
+		t.Fatal(err)
+	}
+	r, err := m.updateBridgeLocked(ctx, i, StartOptions{}, &StartResult{Launched: true})
+	if err != nil || installs != 1 || len(r.Warnings) != 0 {
+		t.Fatalf("failed payload retried: %d %+v %v", installs, r, err)
+	}
+	if err = os.WriteFile(filepath.Join(m.bridgePayloadDir(), bridgePayload[0].name), []byte("new"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	b := &bridgeBoot{m: m, i: i}
+	defer b.finish(nil, nil)
+	if b.prepareBackup(ctx) == nil {
+		t.Fatal("new payload not eligible")
+	}
+}
+
+func TestRestoreBridgeOldInstanceWithoutVendor(t *testing.T) {
+	m, i := opsTestInstance(t)
+	dir := avd.Dir(m.Root, i)
+	res := bridgeUpdateFixture(t, m, i)
+	if err := os.Remove(filepath.Join(dir, "vendor.img.qcow2")); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := backupBridgeFiles(context.Background(), dir, res.bridgeSnapshot.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap.Previous = oldBridgeID
+	data, _ := json.Marshal(snap)
+	if err := writeOverlayRecord(filepath.Join(dir, bridgePendingFile), string(data)); err != nil {
+		t.Fatal(err)
+	}
+	withVar(t, &bridgeFindQemu, func(*Manager, int) (host.Process, bool, error) { return host.Process{}, false, nil })
+	withVar(t, &bridgeStart, func(*Manager, context.Context, int, StartOptions) (*StartResult, error) { return &StartResult{}, nil })
+	if _, err := m.RestoreBridge(context.Background(), i); errs.CodeOf(err) != errs.NotReady || !m.bridgeRecoveryPending(i) {
+		t.Fatalf("adopted boot accepted: %v", err)
+	}
+	if markerExists(filepath.Join(dir, "vendor.img.qcow2")) {
+		t.Fatal("unexpected vendor overlay")
+	}
+}
+func TestBridgeUpdateKeepsUncertainChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		exit        int
+		last, after string
+		pending     bool
+	}{
+		{"script failed before changes", 1, "error", oldBridgeID, false},
+		{"nonzero after partial replacement", 1, "error", strings.Repeat("b", 64), true},
+		{"sync failed after all replacements", 1, "error", "current", true},
+		{"adb lost after script", 1, "error", "", true},
+		{"no-op", 0, "什么都没改", "current", false},
+		{"cold boot still stale", 0, "updated", oldBridgeID, true},
+		{"cold boot unreadable", 0, "updated", "", true},
+		{"cold boot confirmed", 0, "updated", "current", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, i := opsTestInstance(t)
+			res := bridgeUpdateFixture(t, m, i)
+			copyTestExe(t, m.Root.AdbExe())
+			startFake(t, m.Root.AdbExe(), "server", m.Root.AdbServerPort())
+			t.Setenv(fakeAdbEnv, "client")
+			t.Setenv(fakeAdbLogEnv, filepath.Join(testutil.TempDir(t), "adb.log"))
+			t.Setenv(fakeAdbForegroundEnv, "top: topResumedActivity=null\nhome: de.jrpie.android.launcher/de.jrpie.android.launcher.ui.HomeActivity")
+			guest := oldBridgeID
+			withVar(t, &bridgeGuestIDHook, func(*Manager, context.Context, int) string { return guest })
+			withVar(t, &installerXOutdatedHook, func(*Manager, context.Context, int) bool { return false })
+			withVar(t, &bridgeScript, func(*Manager, context.Context, int, string, bool) (bridgeRun, error) {
+				guest = tc.after
+				if guest == "current" {
+					guest = m.bridgePayloadID()
+				}
+				return bridgeRun{Code: tc.exit, Last: tc.last}, nil
+			})
+			boots := 0
+			withVar(t, &bridgeStart, func(*Manager, context.Context, int, StartOptions) (*StartResult, error) {
+				boots++
+				return &StartResult{Launched: true}, nil
+			})
+			_, err := m.updateBridge(context.Background(), i, StartOptions{}, res)
+			if (err != nil) != tc.pending || m.bridgeRecoveryPending(i) != tc.pending ||
+				markerExists(filepath.Join(avd.Dir(m.Root, i), bridgeBackupDir)) != tc.pending ||
+				(boots == 1) != (tc.last == "updated") {
+				t.Fatalf("pending=%t, cold boots=%d, err=%v", m.bridgeRecoveryPending(i), boots, err)
+			}
+		})
+	}
+}

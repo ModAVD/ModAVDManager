@@ -30,6 +30,7 @@ type backend interface {
 	// Clone copies a stopped instance into a new one (modavd clone): minutes for a large data disk, so a job.
 	Clone(ctx context.Context, i int, req emu.CloneRequest) (*emu.CloneResult, error)
 	Start(ctx context.Context, i int, opt emu.StartOptions) (*emu.StartResult, error)
+	RestoreBridge(ctx context.Context, i int) (*emu.StartResult, error)
 	Stop(ctx context.Context, i int, opt emu.StopOptions) (*emu.StopResult, error)
 	// StopTargets is what `stop --all` stops: the running or actively creating instances (设置 → 更新 stops them).
 	StopTargets(ctx context.Context) ([]int, error)
