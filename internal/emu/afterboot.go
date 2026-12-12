@@ -108,7 +108,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	if err := ctxErr(ctx); err != nil {
 		return r, err
 	}
-	p, running, err := m.findQemu(i)
+	p, running, err := afterBootFindQemu(m, i)
 	if err != nil {
 		return r, err
 	}
@@ -329,33 +329,41 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		return r, ctxErr(ctx)
 	}
 
-	// Every lane holds the order its steps need: 8b sizes its loops by 1's spare; 3 names the memory 2 opened; 12a
-	// and 12b come after the download disk 12. Steps of different lanes have no order between them. The clock source
-	// (13) is read after all of them.
+	// Every lane holds the order its steps need: 8b sizes its loops by 1's spare; 3 names the memory 2 opened; the
+	// download disk's first round (12) judges free space on the file system 3b grew; 12a and 12b come after 12. Steps
+	// of different lanes have no order between them. The clock source (13) is read after all of them.
 	lanes := [][]func(){
-		{tune, idlepoll, dataSpace, writeback, balloon, trim},
+		{tune, idlepoll, writeback, balloon, trim},
 		{shot, diskLog, cpuinfo},
 		{persistent, installSources, ime, firstBoot, keepalive},
 		{network},
 		{logs},
 		{orient},
-		{dlDisk, resWatch, vkMode},
+		{dataSpace, dlDisk, resWatch, vkMode},
 	}
 	var (
 		wg      sync.WaitGroup
 		done    atomic.Int32
 		stopped atomic.Bool
+		latch   sync.Once
+		stopErr error // why the lanes stopped, as first seen: a stop request taken back later still stopped them
 	)
 	done.Store(int32(len(steps)))
 	halt := func() bool {
 		if stopped.Load() {
 			return true
 		}
-		if ctx.Err() != nil || m.bootStopped(i, p) {
-			stopped.Store(true)
-			return true
+		var why error
+		if err := ctxErr(ctx); err != nil {
+			why = err
+		} else if m.bootStopped(i, p) {
+			why = errBootStopped
 		}
-		return false
+		if why == nil {
+			return false
+		}
+		latch.Do(func() { stopErr = why; stopped.Store(true) })
+		return true
 	}
 	for _, lane := range lanes {
 		wg.Add(1)
@@ -387,6 +395,14 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		}
 		<-sdcard
 	}
+	if stopped.Load() {
+		return r, stopErr
+	}
+	// The answer the sdcard lane got may be seconds old: Android can restart under the same QEMU while the lanes run
+	// (bootwatch.go). Ask once more now; only a no sends start back to its own timed wait.
+	if r.SDCardReady && m.shell(ctx, i, sdcardProbe, statusAdbTimeout).Code != 0 {
+		r.SDCardChecked, r.SDCardReady = false, false
+	}
 	if m.bootStopped(i, p) {
 		return r, errBootStopped
 	}
@@ -397,6 +413,10 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	prog.readyPercent(total, total)
 	return r, ctxErr(ctx)
 }
+
+// afterBootFindQemu is how afterBoot finds the qemu it tunes and checks for a stop (m.findQemu, the real scan; a
+// variable for the tests).
+var afterBootFindQemu = (*Manager).findQemu
 
 // afterBootParallel: the tuning steps of afterBoot run in lanes (false: one after another, as before 12-11; a
 // variable for the tests).

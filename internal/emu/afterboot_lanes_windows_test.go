@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -65,8 +66,12 @@ func TestStartLanesKeepOrderAndWaitSDCardAlongside(t *testing.T) {
 			t.Errorf("%q at %d, clock source at %d", sub, k, clock)
 		}
 	}
-	// the download disk before the resource watch and the display mode preset
+	// the download disk after the data file system is grown (its first round judges the free space), before the
+	// resource watch and the display mode preset
 	dl := firstIndex(cmds, "modavd-dldisk.sh daemon")
+	if grow := firstIndex(cmds, "stat -f -c"); grow < 0 || dl < grow {
+		t.Errorf("download disk at %d, data space read at %d", dl, grow)
+	}
 	for _, sub := range []string{"modavd-reswatch.sh daemon", "modavd-vkmode.sh daemon"} {
 		if k := firstIndex(cmds, sub); dl < 0 || k < dl {
 			t.Errorf("%q at %d, download disk at %d", sub, k, dl)
@@ -196,6 +201,87 @@ func TestSleepUntilReported(t *testing.T) {
 	cancel()
 	if sleepUntilReported(ctx, time.Second, func() bool { return false }) {
 		t.Error("true after cancel")
+	}
+}
+
+// The sdcard lane's yes is not taken on trust: /sdcard asked once more after the lanes; when that says no (Android
+// restarted under the same QEMU meanwhile), start waits for it again.
+func TestStartRechecksSDCardAfterLanes(t *testing.T) {
+	s := newStartRun(t)
+	setCap(t, time.Hour)
+	var probes atomic.Int32
+	s.m.ADB.Exec = func(c context.Context, args []string, stdout, stderr io.Writer) int {
+		code := fakeAdbInProcess(c, args, stdout, stderr)
+		if strings.Contains(strings.Join(args, " "), sdcardProbeMarker) && probes.Add(1) == 2 {
+			return 1 // the lane's probe said yes, the one after the lanes says no
+		}
+		return code
+	}
+	if _, err := s.start(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	cmds := adbLogCommands(t)
+	clock := firstIndex(cmds, "current_clocksource")
+	last := -1
+	for k, c := range cmds {
+		if strings.Contains(c, sdcardProbeMarker) {
+			last = k
+		}
+	}
+	if n := probes.Load(); n < 3 || last < clock {
+		t.Errorf("%d probes, the last at %d, clock source at %d: the stale yes was taken", n, last, clock)
+	}
+}
+
+// A stop request one lane saw ends the setup even when it is taken back before the lanes are joined (a stop that
+// was canceled, QEMU still alive): the skipped steps are not passed off as done.
+func TestAfterBootLanesKeepAWithdrawnStop(t *testing.T) {
+	s := newStartRun(t)
+	setCap(t, time.Hour)
+	withVar(t, &afterBootFindQemu, func(*Manager, int) (host.Process, bool, error) { return s.q, true, nil })
+	locked, unlocked := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	var unlock func()
+	s.m.ADB.Exec = func(c context.Context, args []string, stdout, stderr io.Writer) int {
+		cmd := strings.Join(args, " ")
+		switch {
+		case strings.Contains(cmd, "modavd-dldisk.sh daemon"):
+			once.Do(func() {
+				if !s.m.recordStoppedQemu(s.i, s.q) {
+					t.Error("could not record the stop")
+				}
+				l, err := s.m.lock(context.Background(), s.i, "stop", time.Second, "正在关机")
+				if err != nil {
+					t.Error(err)
+				}
+				unlock = func() {
+					if l != nil {
+						l.Unlock()
+					}
+				}
+				close(locked)
+			})
+		case strings.Contains(cmd, "hide_error_dialogs"):
+			// the settings lane ends this step with the stop requested: its next halt sees it. The request is taken
+			// back right after, well before the start's own 250 ms watch is sure to look.
+			<-locked
+			defer time.AfterFunc(30*time.Millisecond, func() { unlock(); close(unlocked) })
+		case strings.Contains(cmd, "SurfaceFlinger 1004"):
+			// the screenshot lane is mid-step through the whole stop and finishes it after the take-back: the stop
+			// its neighbour saw still holds it
+			<-unlocked
+		}
+		return fakeAdbInProcess(c, args, stdout, stderr)
+	}
+	// an error, not online: the end of a start that writes the setup done is not reached
+	if _, err := s.start(context.Background(), nil); err == nil {
+		t.Fatal("started as if never stopped")
+	}
+	cmds := adbLogCommands(t)
+	for _, sub := range []string{"current_clocksource", "write_cache"} {
+		if k := firstIndex(cmds, sub); k >= 0 {
+			t.Errorf("setup went on after the stop: %q sent (%d)", sub, k)
+		}
 	}
 }
 
