@@ -193,8 +193,21 @@ func TestRestoreBridgeAfterUpdateBootFailure(t *testing.T) {
 		}
 		return &StartResult{Launched: true}, nil
 	}
-	if _, err = m.RestoreBridge(ctx, i); err != nil {
+	// Keep one backup open for reading. The restore can copy it, but Windows
+	// refuses the cleanup until the handle closes. Do not race a just-deleted
+	// directory by recreating it to simulate a leftover backup.
+	leftover := filepath.Join(dir, bridgeBackupDir, "system.img.qcow2")
+	pin, err := host.OpenStableRead(leftover)
+	if err != nil {
 		t.Fatal(err)
+	}
+	_, err = m.RestoreBridge(ctx, i)
+	pin.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !markerExists(leftover) {
+		t.Fatal("expected a locked backup after restore")
 	}
 	if m.bridgeRecoveryPending(i) || m.mustInfo(t, i).BridgeRecovery || !bytes.Equal(meta, read(m.Root.MetadataPath())) || !bytes.Equal(config, read(filepath.Join(dir, "config.ini"))) || string(read(filepath.Join(dir, "userdata-qemu.img.qcow2"))) != "user data" {
 		t.Fatal("unexpected state after restore")
@@ -202,11 +215,7 @@ func TestRestoreBridgeAfterUpdateBootFailure(t *testing.T) {
 	if _, err = m.RestoreBridge(ctx, i); errs.CodeOf(err) != errs.NotReady {
 		t.Fatal(err)
 	}
-	// A crash during cleanup must not strand a large backup on a cache hit.
-	if err := os.Mkdir(filepath.Join(dir, bridgeBackupDir), 0700); err != nil {
-		t.Fatal(err)
-	}
-	write(filepath.Join(bridgeBackupDir, "system.img.qcow2"), "leftover")
+	// Even a cache hit must clean up the backup that was previously locked.
 	r, err := m.updateBridge(ctx, i, StartOptions{}, &StartResult{Launched: true})
 	if err != nil || installs != 1 || len(r.Warnings) != 0 || markerExists(filepath.Join(dir, bridgeBackupDir)) {
 		t.Fatalf("failed payload retried: %d %+v %v", installs, r, err)
