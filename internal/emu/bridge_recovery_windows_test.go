@@ -292,7 +292,7 @@ func TestRestoreBridgeOldInstanceWithoutVendor(t *testing.T) {
 }
 
 func TestBridgeUpdateAdviceTranslation(t *testing.T) {
-	for _, advice := range []string{"", "请先正常关机"} {
+	for _, advice := range []string{"", "用完整的新包覆盖解压一次", "模拟器要用 ModAVD 的发布包：从 https://github.com/ModAVD/ModAVD/releases 下载 ModAVD-<版本>-win-x64.zip，整个解压到这个目录"} {
 		for _, log := range []string{"", "bridge.log"} {
 			e := bridgeRecoveryError(3, errs.New(errs.LaunchFailed, "failed").WithAdvice(advice), log)
 			en := i18n.Translate(i18n.English, e.Advice)

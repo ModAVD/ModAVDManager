@@ -207,6 +207,9 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	if ownTask != nil && m.bridgeRecoveryPending(i) {
 		opt.retrySnapshot, err = ownTask.resumeUpdate(ctx)
 		if err != nil {
+			if ctx.Err() != nil && m.bridgeRecoveryPending(i) && !m.installerXPending(i) && errs.DetailsOf(err)[errs.BridgeRecovery] == "" {
+				return nil, bridgeRecoveryError(i, err, "")
+			}
 			return nil, err
 		}
 	}
