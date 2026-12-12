@@ -396,6 +396,9 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 	sr, err := createStart(m, cctx, i, StartOptions{creating: true, NoBridge: !bridge, Timeout: createBootTimeout, Progress: prog.boot})
 	if err == nil {
 		err = createCheck(m, cctx, i, bridge, sr)
+		if err == nil && bridge && sr.Launched && root.CurrentPlatform().Windows() {
+			m.tryAutoTrim(cctx, i, true)
+		}
 	}
 	// An installer rollback may still need the running guest. All other outcomes shut it down on a separate deadline.
 	installerUnsafe := installerXNeedsRecovery(err)

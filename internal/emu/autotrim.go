@@ -13,7 +13,9 @@ import (
 	"fmt"
 	"time"
 
+	"modavd/internal/avd"
 	"modavd/internal/jsonord"
+	"modavd/internal/root"
 )
 
 const (
@@ -39,16 +41,6 @@ func shouldAutoTrim(lastUnix, nowUnix int64) bool {
 	return time.Duration(nowUnix-lastUnix)*time.Second >= autoTrimInterval
 }
 
-// readDiskTrimAt is the Unix time stored for instance i; 0 when there is none or it cannot be read.
-func (m *Manager) readDiskTrimAt(i int) int64 {
-	meta := m.Root.InstanceMeta(i)
-	if meta == nil {
-		return 0
-	}
-	n, _ := meta.Get(diskTrimAtKey).Int()
-	return n
-}
-
 func (m *Manager) writeDiskTrimAt(i int, unix int64) error {
 	return m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
 		meta.Set(diskTrimAtKey, jsonord.NewInt(unix))
@@ -64,16 +56,34 @@ func (m *Manager) writeDiskTrimAt(i int, unix int64) error {
 // out is retried after the interval, not at every boot, so the most a boot ever waits for it is autoTrimProbeTimeout +
 // autoTrimTimeout once a day.
 func (m *Manager) autoTrim(ctx context.Context, i int, mode bootSetup) {
+	if mode != setupAdopted {
+		m.tryAutoTrim(ctx, i, false)
+	}
+}
+
+// afterBridge is true only after create has checked the final boot.
+func (m *Manager) tryAutoTrim(ctx context.Context, i int, afterBridge bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			m.Log.Warnf("实例 %d 开机后自动回收磁盘空间出错，已跳过: %v", i, r)
 		}
 	}()
-	if mode == setupAdopted || ctx.Err() != nil || m.Root == nil {
+	if ctx.Err() != nil || m.Root == nil {
 		return
 	}
-	if !shouldAutoTrim(m.readDiskTrimAt(i), time.Now().Unix()) {
+	meta := m.Root.InstanceMeta(i)
+	last, _ := meta.Get(diskTrimAtKey).Int()
+	if !shouldAutoTrim(last, time.Now().Unix()) || (afterBridge && last > 0) {
 		return
+	}
+	// A trim before bridge installation would miss space it frees and consume
+	// the daily attempt. Use the same decision as create, even in the separate
+	// boot watch or when the installer has temporarily moved the marker.
+	if !afterBridge && last <= 0 && root.CurrentPlatform().Windows() && metaText(meta.Get("creationState")) == creationCreating {
+		cfg, _ := avd.ReadIni(avd.ConfigPath(m.Root, i))
+		if m.bridgeWanted(i, cfg) {
+			return
+		}
 	}
 	maxBytes, ok := m.probeDiscardMax(ctx, i, autoTrimProbeTimeout)
 	if ctx.Err() != nil {

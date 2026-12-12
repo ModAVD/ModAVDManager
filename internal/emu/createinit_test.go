@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -59,6 +60,182 @@ func (h *createHooks) install(t *testing.T) {
 		return nil
 	}
 	createRunning = func(*Manager, int) (bool, error) { return h.running, nil }
+}
+
+type trimGuest struct {
+	discard             int64
+	probes, trims, code int
+}
+
+func (g *trimGuest) exec(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	switch args[len(args)-1] {
+	case "su 0 sh -c 'cat " + vdcDiscardMaxPath + "'":
+		g.probes++
+		fmt.Fprintln(stdout, g.discard)
+		return 0
+	case "su 0 sh -c 'sm idle-maint run'":
+		g.trims++
+		return g.code
+	default:
+		return fakeAdbInProcess(ctx, args, stdout, stderr)
+	}
+}
+
+func TestCreateBridgeDefersFirstAutoTrim(t *testing.T) {
+	for _, noBridge := range []bool{false, true} {
+		t.Run(fmt.Sprintf("noBridge=%v", noBridge), func(t *testing.T) {
+			r, _ := portPlanRoot(t)
+			m := New(r, nil)
+			g := &trimGuest{discard: 1 << 31}
+			m.ADB.Exec = g.exec
+			i := 6
+			check := func(want int) {
+				t.Helper()
+				at, _ := r.InstanceMeta(i).Get(diskTrimAtKey).Int()
+				if g.probes != want || g.trims != want || (at > 0) != (want > 0) {
+					t.Fatalf("probes=%d trims=%d diskTrimAt=%d, want %d attempts", g.probes, g.trims, at, want)
+				}
+			}
+			var h createHooks
+			h.start = func(m *Manager, ctx context.Context, i int, opt StartOptions) (*StartResult, error) {
+				// Failure to place the writable marker does not cancel the
+				// boot. Only a later resume can finish installing the bridge.
+				if h.check != nil {
+					if err := os.Remove(bridgeMarker(r, i)); err != nil {
+						t.Fatal(err)
+					}
+				} else if !noBridge {
+					if err := writeBridgeMarker(r, i); err != nil {
+						t.Fatal(err)
+					}
+				}
+				m.autoTrim(ctx, i, setupLaunched)
+				if noBridge {
+					check(1)
+				} else {
+					check(0)
+					// After a guest-only reboot the independent boot watch has
+					// neither the creator's context nor its StartOptions.
+					watch := New(r, nil)
+					watch.ADB.Exec = g.exec
+					watch.autoTrim(t.Context(), i, setupOwed)
+					check(0)
+					// The bridge installer restarts the instance during the same create.
+					m.autoTrim(ctx, i, setupLaunched)
+					check(0)
+				}
+				return &StartResult{Launched: true, HostIME: true}, nil
+			}
+			h.onStop = func(*Manager, int) {
+				if h.check == nil {
+					check(1)
+				} else {
+					check(0)
+				}
+			}
+			h.install(t)
+			ctx := t.Context()
+			if !noBridge {
+				h.check = errs.New(errs.NotReady, "bridge install failed")
+			}
+			_, err := m.Create(ctx, CreateRequest{Index: &i, NoBridge: noBridge})
+			if !noBridge {
+				if errs.CodeOf(err) != errs.NotReady {
+					t.Fatalf("bridge failure: %v", err)
+				}
+				check(0)
+				h.check = nil
+				_, err = m.Create(ctx, CreateRequest{Index: &i, Resume: true})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(1)
+			m.autoTrim(ctx, i, setupLaunched)
+			m.autoTrim(ctx, i, setupOwed)
+			check(1)
+		})
+	}
+}
+
+func TestCreateTrimCanceledAfterCheck(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	g := &trimGuest{discard: 1 << 31}
+	m.ADB.Exec = g.exec
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	h := createHooks{start: func(*Manager, context.Context, int, StartOptions) (*StartResult, error) {
+		return &StartResult{Launched: true, HostIME: true}, nil
+	}}
+	h.install(t)
+	createCheck = func(*Manager, context.Context, int, bool, *StartResult) error {
+		cancel()
+		return nil
+	}
+	i := 6
+	if _, err := m.Create(ctx, CreateRequest{Index: &i}); errs.CodeOf(err) != errs.Canceled {
+		t.Fatalf("create: %v", err)
+	}
+	if g.probes != 0 || g.trims != 0 || r.InstanceMeta(i).Has(diskTrimAtKey) || h.stopped != 1 {
+		t.Fatal("canceled create attempted a trim or skipped shutdown")
+	}
+}
+
+func TestAutoTrimRetryAfterCreate(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	ctx := t.Context()
+	i := 6
+	g := &trimGuest{code: 1}
+	m.ADB.Exec = g.exec
+	// The default create hook returns Launched=false. Passing the final check
+	// must not turn an adopted boot into a trim opportunity.
+	var h createHooks
+	h.install(t)
+	if _, err := m.Create(ctx, CreateRequest{Index: &i}); err != nil {
+		t.Fatal(err)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	trimAt := func() int64 {
+		at, _ := r.InstanceMeta(i).Get(diskTrimAtKey).Int()
+		return at
+	}
+	m.autoTrim(canceled, i, setupLaunched)
+	m.autoTrim(ctx, i, setupAdopted)
+	if g.probes != 0 || g.trims != 0 || trimAt() != 0 {
+		t.Fatal("cancellation or adoption triggered a trim")
+	}
+	m.autoTrim(ctx, i, setupLaunched)
+	if g.probes != 1 || g.trims != 0 || trimAt() != 0 {
+		t.Fatal("missing discard support consumed an attempt")
+	}
+	g.discard = 1 << 31
+	m.autoTrim(ctx, i, setupOwed)
+	at := trimAt()
+	m.autoTrim(ctx, i, setupLaunched)
+	if g.probes != 2 || g.trims != 1 || at == 0 || trimAt() != at {
+		t.Fatalf("failed request: probes=%d trims=%d at=%d", g.probes, g.trims, at)
+	}
+	// An older manager may already have tried before a failed installation.
+	// A due retry on --resume keeps its usual place during boot.
+	if err := m.setCreation(i, creationFailed, "failed", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.writeDiskTrimAt(i, time.Now().Add(-autoTrimInterval).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	h.start = func(m *Manager, ctx context.Context, i int, _ StartOptions) (*StartResult, error) {
+		m.autoTrim(ctx, i, setupLaunched)
+		if g.trims != 2 {
+			t.Fatal("resume delayed a due retry")
+		}
+		return &StartResult{Launched: true, HostIME: true}, nil
+	}
+	if _, err := m.Create(ctx, CreateRequest{Index: &i, Resume: true}); err != nil || g.trims != 2 {
+		t.Fatalf("resume: trims=%d err=%v", g.trims, err)
+	}
 }
 
 // TestCreateResumeStopsLeftover: --resume shuts down (normally) the emulator the failed setup left running, then sets
