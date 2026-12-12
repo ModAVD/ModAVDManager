@@ -65,6 +65,7 @@ func (h *createHooks) install(t *testing.T) {
 type trimGuest struct {
 	discard             int64
 	probes, trims, code int
+	onTrim              func(context.Context)
 }
 
 func (g *trimGuest) exec(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -75,6 +76,9 @@ func (g *trimGuest) exec(ctx context.Context, args []string, stdout, stderr io.W
 		return 0
 	case "su 0 sh -c 'sm idle-maint run'":
 		g.trims++
+		if g.onTrim != nil {
+			g.onTrim(ctx)
+		}
 		return g.code
 	default:
 		return fakeAdbInProcess(ctx, args, stdout, stderr)
@@ -189,6 +193,60 @@ func TestCreateTrimCanceledAfterCheck(t *testing.T) {
 	}
 }
 
+func TestCreateBridgeTrimBudget(t *testing.T) {
+	const reserve = createStopTimeout + stopLockWait
+	for _, tc := range []struct {
+		name     string
+		timeout  time.Duration
+		cancel   bool
+		attempts int
+	}{
+		{"short deadline", 2 * time.Second, false, 0},
+		{"slow request", reserve + 2*time.Second, false, 1},
+		{"caller cancels during request", DefaultCreateTimeout, true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := portPlanRoot(t)
+			m := New(r, nil)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var createDeadline time.Time
+			h := createHooks{start: func(_ *Manager, boot context.Context, _ int, _ StartOptions) (*StartResult, error) {
+				createDeadline, _ = boot.Deadline()
+				return &StartResult{Launched: true, HostIME: true}, nil
+			}}
+			h.install(t)
+			g := &trimGuest{discard: 1 << 31}
+			g.onTrim = func(request context.Context) {
+				if tc.cancel {
+					cancel()
+				}
+				select {
+				case <-request.Done():
+				case <-time.After(5 * time.Second):
+					t.Error("slow request did not stop within the trim budget")
+				}
+				if deadline, ok := request.Deadline(); !ok || deadline.After(createDeadline.Add(-reserve)) {
+					t.Error("trim did not reserve time for shutdown and completion")
+				}
+			}
+			m.ADB.Exec = g.exec
+			i := 6
+			info, err := m.Create(ctx, CreateRequest{Index: &i, Timeout: tc.timeout})
+			if tc.cancel {
+				if errs.CodeOf(err) != errs.Canceled {
+					t.Errorf("cancel: %v", err)
+				}
+			} else if err != nil || info.Creation != "" || info.Status != StatusOffline {
+				t.Errorf("create: %+v %v", info, err)
+			}
+			if h.stopped != 1 || g.probes != tc.attempts || g.trims != tc.attempts || r.InstanceMeta(i).Has(diskTrimAtKey) {
+				t.Fatalf("stops=%d probes=%d trims=%d recorded=%v", h.stopped, g.probes, g.trims, r.InstanceMeta(i).Has(diskTrimAtKey))
+			}
+		})
+	}
+}
+
 func TestAutoTrimRetryAfterCreate(t *testing.T) {
 	r, _ := portPlanRoot(t)
 	m := New(r, nil)
@@ -234,7 +292,7 @@ func TestAutoTrimRetryAfterCreate(t *testing.T) {
 	if err := m.setCreation(i, creationFailed, "failed", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.writeDiskTrimAt(i, time.Now().Add(-autoTrimInterval).Unix()); err != nil {
+	if err := m.writeDiskTrimAt(ctx, i, time.Now().Add(-autoTrimInterval).Unix()); err != nil {
 		t.Fatal(err)
 	}
 	h.start = func(m *Manager, ctx context.Context, i int, _ StartOptions) (*StartResult, error) {

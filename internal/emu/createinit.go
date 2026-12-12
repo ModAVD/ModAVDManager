@@ -397,7 +397,7 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 	if err == nil {
 		err = createCheck(m, cctx, i, bridge, sr)
 		if err == nil && bridge && sr.Launched && root.CurrentPlatform().Windows() {
-			m.tryAutoTrim(cctx, i, true)
+			m.trimAfterBridge(cctx, i)
 		}
 	}
 	// An installer rollback may still need the running guest. All other outcomes shut it down on a separate deadline.
@@ -454,6 +454,23 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 	prog.stage("done", fmt.Sprintf("实例 %d 新建完成，已关机；第一次开机不用再做初始化", i))
 	m.Log.Infof("实例 %d 新建完成", i)
 	return m.Info(ctx, i)
+}
+
+// trimAfterBridge is optional. Keep the shutdown budget and finishCreation's
+// lock wait out of the time the discard probe and idle-maint request can use.
+func (m *Manager) trimAfterBridge(ctx context.Context, i int) {
+	deadline, ok := ctx.Deadline()
+	until := deadline.Add(-createStopTimeout - stopLockWait)
+	now := time.Now()
+	if !ok || !until.After(now) {
+		return
+	}
+	if limit := now.Add(autoTrimTimeout); limit.Before(until) {
+		until = limit
+	}
+	trimCtx, cancel := context.WithDeadline(ctx, until)
+	defer cancel()
+	m.tryAutoTrim(trimCtx, i, true)
 }
 
 // stopCreateLeftover ends the failed attempt's qemu before a resume boots again.

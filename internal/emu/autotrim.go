@@ -41,8 +41,8 @@ func shouldAutoTrim(lastUnix, nowUnix int64) bool {
 	return time.Duration(nowUnix-lastUnix)*time.Second >= autoTrimInterval
 }
 
-func (m *Manager) writeDiskTrimAt(i int, unix int64) error {
-	return m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
+func (m *Manager) writeDiskTrimAt(ctx context.Context, i int, unix int64) error {
+	return m.Root.EditInstanceMetaContext(ctx, i, func(meta *jsonord.Obj) error {
 		meta.Set(diskTrimAtKey, jsonord.NewInt(unix))
 		return nil
 	})
@@ -109,7 +109,13 @@ func (m *Manager) tryAutoTrim(ctx context.Context, i int, afterBridge bool) {
 		m.Log.Warnf("实例 %d 开机后触发磁盘回收失败，%.0f 小时后再试: %s", i, autoTrimInterval.Hours(),
 			orText(tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code)))
 	}
-	if err := m.writeDiskTrimAt(i, time.Now().Unix()); err != nil {
+	// Keep the normal boot's write policy. After bridge setup, even waiting
+	// for the metadata lock must fit within the optional trim's deadline.
+	writeCtx := context.Background()
+	if afterBridge {
+		writeCtx = ctx
+	}
+	if err := m.writeDiskTrimAt(writeCtx, i, time.Now().Unix()); err != nil {
 		m.Log.Warnf("实例 %d 记不下这次自动回收的时间（下次开机会再回收一次）: %v", i, err)
 	}
 }
