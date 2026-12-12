@@ -809,7 +809,7 @@ func formatInstall(w io.Writer, r *emu.InstallResult) {
 }
 
 func formatBridge(w io.Writer, r *emu.BridgeResult) {
-	if r.Action == "recover-installer" || r.Action == "keep-stock-installer" {
+	if r.Action == "restore" || r.Action == "keep-current" || r.Action == "recover-installer" || r.Action == "keep-stock-installer" {
 		fmt.Fprintln(w, r.Message)
 		if r.OverlayBackupDir != "" {
 			fmt.Fprintf(w, "系统覆盖层备份目录：%s\n", r.OverlayBackupDir)

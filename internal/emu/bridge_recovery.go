@@ -29,7 +29,9 @@ const (
 )
 
 type bridgeSnapshot struct {
-	Retry            bool              `json:"retry,omitempty"` // the install script has not yet reported a result
+	Retry            bool              `json:"retry,omitempty"`         // the install script has not yet reported a result
+	RetryBoot        bool              `json:"retry_boot,omitempty"`    // install succeeded; allow one boot without reinstalling
+	PreviousQemu     uint64            `json:"previous_qemu,omitempty"` // creation time before the install
 	MissingTransport bool              `json:"missing_transport,omitempty"`
 	Previous         string            `json:"previous"`
 	Payload          string            `json:"payload"`
@@ -64,7 +66,7 @@ func readBridgeSnapshot(dir string) *bridgeSnapshot {
 	}
 	data, err := os.ReadFile(pending)
 	var snap bridgeSnapshot
-	if err != nil || json.Unmarshal(data, &snap) != nil || !isSHA256Hex(snap.Payload) || !isSHA256Hex(snap.Previous) {
+	if err != nil || json.Unmarshal(data, &snap) != nil || !isSHA256Hex(snap.Payload) || !isSHA256Hex(snap.Previous) || snap.Retry && snap.RetryBoot {
 		return nil
 	}
 	return &snap
@@ -79,7 +81,11 @@ func (s *bridgeSnapshot) save(dir string) error {
 }
 
 func bridgeUpdateRecovery(i int, logFile string) string {
-	s := fmt.Sprintf("若实例仍在运行，请先正常关机。然后在管理器中打开实例 %d 的「更多操作」，选择「恢复更新前的执行桥」。", i)
+	s := fmt.Sprintf("若实例仍在运行，请先正常关机。然后在管理器中打开实例 %d 的「更多操作」，选择「恢复更新前的执行桥」，或运行 modavd bridge %d restore。", i, i)
+	return bridgeLogAdvice(s, logFile)
+}
+
+func bridgeLogAdvice(s, logFile string) string {
 	if logFile != "" {
 		s += "\n"
 		s += "执行桥脚本的日志：" + logFile
@@ -87,20 +93,62 @@ func bridgeUpdateRecovery(i int, logFile string) string {
 	return s
 }
 
+// Never infer a host failure from message text, a generic timeout or a failed
+// verification. WHPX denial can surface as a timeout with a specific reason.
+func retryBridgeBoot(err error) bool {
+	switch errs.DetailsOf(err)[errs.Reason] {
+	case "stopped", "canceled", "port_in_use", "port_other_root", "window_mismatch", errs.HypervisorAccessDenied:
+		return true
+	}
+	switch errs.CodeOf(err) {
+	case errs.Canceled:
+		return !errors.Is(err, context.DeadlineExceeded)
+	case errs.PortConflict, errs.InsufficientMemory:
+		return true
+	}
+	return false
+}
+
+func (s *bridgeSnapshot) bootFailure(ctx context.Context, dir string, i int, err error, logFile string) error {
+	if errs.CodeOf(err) == errs.Canceled && errors.Is(context.Cause(ctx), errBootStopped) {
+		err = errs.WithDetail(err, errs.Reason, "stopped")
+	}
+	if retryBridgeBoot(err) {
+		s.RetryBoot = true
+		if saveErr := s.save(dir); saveErr == nil {
+			return bridgeRetryError(i, err, logFile)
+		}
+	}
+	return bridgeRecoveryError(i, err, logFile)
+}
+
+func bridgeRetryError(i int, err error, logFile string) *errs.Error {
+	hint := fmt.Sprintf("执行桥文件已更新。请再次开机或运行 modavd start %d 核对新版本。若仍无法开机，正常关机后可运行 modavd bridge %d restore。", i, i)
+	return withBridgeAdvice(err, bridgeLogAdvice(hint, logFile))
+}
+
 // Add the recovery path without hiding the boot failure (e.g. port conflict or WHPX).
 func bridgeRecoveryError(i int, err error, logFile string) *errs.Error {
+	return withBridgeAdvice(err, bridgeUpdateRecovery(i, logFile))
+}
+
+func withBridgeAdvice(err error, hint string) *errs.Error {
 	e := errs.WithDetail(err, errs.BridgeRecovery, "true")
 	if errs.DetailsOf(err)[errs.Reason] == "" {
 		e.Details[errs.Reason] = bridgeRecoveryReason
 	}
-	return e.WithAdvice(strings.TrimSpace(e.Advice + "\n" + bridgeUpdateRecovery(i, logFile)))
+	return e.WithAdvice(strings.TrimSpace(e.Advice + "\n" + hint))
 }
 
 func (m *Manager) bridgePendingError(i int) error {
 	if !m.bridgeRecoveryPending(i) {
 		return nil
 	}
-	return bridgeRecoveryError(i, errs.Newf(errs.NotReady, "实例 %d 的执行桥更新后尚未确认开机成功", i), "")
+	err := errs.Newf(errs.NotReady, "实例 %d 的执行桥更新后尚未确认开机成功", i)
+	if s := readBridgeSnapshot(avd.Dir(m.Root, i)); s != nil && s.RetryBoot {
+		return bridgeRetryError(i, err, "")
+	}
+	return bridgeRecoveryError(i, err, "")
 }
 
 func (m *Manager) overlayPendingError(i int) error {
@@ -256,9 +304,66 @@ func (m *Manager) finishBridgeUpdate(i int, checked string) error {
 	return os.Remove(filepath.Join(dir, bridgePendingFile))
 }
 
+// The bridge and task locks stay held across this boot. Never run install again
+// here. A cancellation before shutdown may leave the old process alive with
+// new files on disk but the old libraries in memory.
+func (m *Manager) confirmBridgeBoot(ctx context.Context, i int, opt StartOptions, snap *bridgeSnapshot) (*StartResult, error) {
+	dir := avd.Dir(m.Root, i)
+	if !regularFile(bridgeMarker(m.Root, i)) || !regularFile(filepath.Join(dir, "system.img.qcow2")) {
+		return nil, bridgeRecoveryError(i, errs.New(errs.NotReady, "执行桥开机标记或系统覆盖层缺失，请从实例备份恢复"), "")
+	}
+	retry := opt.bridgeBoot != nil
+	if snap.Retry || snap.RetryBoot {
+		snap.Retry, snap.RetryBoot = false, false
+		if err := snap.save(dir); err != nil {
+			return nil, bridgeRecoveryError(i, err, "")
+		}
+	}
+	res, err := bridgeStart(m, ctx, i, StartOptions{Window: opt.Window, Headless: opt.Headless, Timeout: opt.Timeout,
+		Progress: opt.Progress, bridgeBoot: opt.bridgeBoot, NoBridge: true, bridgeLocked: true, bridgeRecovery: true})
+	if err != nil {
+		if retry {
+			return nil, snap.bootFailure(ctx, dir, i, err, "")
+		}
+		return nil, bridgeRecoveryError(i, err, "")
+	}
+	if !res.Launched && (!retry || snap.PreviousQemu == 0 || res.qemu.Created <= snap.PreviousQemu) {
+		err := errs.Newf(errs.Busy, "请先正常关闭实例 %d，再开机核对更新后的执行桥", i)
+		if retry {
+			snap.RetryBoot = true
+			if e := snap.save(dir); e != nil {
+				return nil, bridgeRecoveryError(i, e, "")
+			}
+			return nil, bridgeRetryError(i, err, "")
+		}
+		return nil, err
+	}
+	id := bridgeGuestIDHook(m, ctx, i)
+	if err := ctxErr(ctx); err != nil {
+		if retry {
+			return nil, snap.bootFailure(ctx, dir, i, err, "")
+		}
+		return nil, bridgeRecoveryError(i, err, "")
+	}
+	// Only an explicit keep-current may also accept the complete previous payload.
+	if id != snap.Payload && (retry || id != snap.Previous) {
+		return nil, bridgeRecoveryError(i, errs.Newf(errs.NotReady, "实例 %d 冷启动后未能确认执行桥文件与更新一致", i), "")
+	}
+	if err := m.finishBridgeUpdate(i, id); err != nil {
+		return nil, bridgeRecoveryError(i, err, "")
+	}
+	m.discardUnusedBridgeBackup(i)
+	res.Instance.BridgeRecovery, res.Instance.BridgeRetry, res.Instance.Busy = false, false, ""
+	return res, nil
+}
+
 // RestoreBridge is an explicit manager action on a stopped instance. Never stop a running
 // instance on the user's behalf, including one left running by a timed-out cold boot.
 func (m *Manager) RestoreBridge(ctx context.Context, i int) (*StartResult, error) {
+	return m.recoverBridge(ctx, i, false)
+}
+
+func (m *Manager) recoverBridge(ctx context.Context, i int, keep bool) (*StartResult, error) {
 	if err := requireWindows(); err != nil {
 		return nil, err
 	}
@@ -291,6 +396,18 @@ func (m *Manager) RestoreBridge(ctx context.Context, i int) (*StartResult, error
 		return nil, err
 	}
 	dir := avd.Dir(m.Root, i)
+	if keep {
+		if _, running, err := bridgeFindQemu(m, i); err != nil {
+			return nil, err
+		} else if running {
+			return nil, errs.Newf(errs.Busy, "请先正常关闭实例 %d，再开机核对更新后的执行桥", i)
+		}
+		snap := readBridgeSnapshot(dir)
+		if snap == nil {
+			return nil, errs.New(errs.NotReady, "执行桥恢复记录损坏，请从实例备份恢复")
+		}
+		return m.confirmBridgeBoot(ctx, i, StartOptions{Window: true}, snap)
+	}
 	snap, err := m.restoreBridgeFiles(ctx, i, dir, false)
 	if err != nil {
 		return nil, err
@@ -334,9 +451,8 @@ func (m *Manager) restoreBridgeTransport(i int, dir string) error {
 	return nil
 }
 
-// A script interrupted between renames must not leave the instance blocked or
-// boot the mixed files. Roll back offline once, then let the normal boot retry
-// the update under the same bridge lock. A failed cold boot needs user recovery.
+// A failed script may leave mixed files, so restore offline before retrying it.
+// A completed script followed by a host failure only needs a verification boot.
 func (b *bridgeBoot) resumeUpdate(ctx context.Context) (*bridgeSnapshot, error) {
 	m, i := b.m, b.i
 	lock, err := m.lockBridgeOperation(i)
@@ -347,7 +463,28 @@ func (b *bridgeBoot) resumeUpdate(ctx context.Context) (*bridgeSnapshot, error) 
 	if err := m.installerXPendingError(i); err != nil {
 		return nil, err
 	}
-	return m.restoreBridgeFiles(ctx, i, avd.Dir(m.Root, i), true)
+	dir := avd.Dir(m.Root, i)
+	if snap := readBridgeSnapshot(dir); snap != nil && !snap.Retry {
+		if snap.RetryBoot {
+			return snap, nil
+		}
+		// A slow boot can finish after a timeout. Do not try launching on
+		// speculation: first prove a newer process is up with the exact target.
+		if snap.PreviousQemu != 0 {
+			q, running, err := bridgeFindQemu(m, i)
+			if err != nil {
+				return nil, err
+			}
+			if running && q.Created > snap.PreviousQemu {
+				if up, _, _ := m.guestBoot(ctx, i, true); up && bridgeGuestIDHook(m, ctx, i) == snap.Payload {
+					snap.RetryBoot = true
+					return snap, nil
+				}
+			}
+		}
+		return nil, m.bridgePendingError(i)
+	}
+	return m.restoreBridgeFiles(ctx, i, dir, true)
 }
 
 func (m *Manager) restoreBridgeFiles(ctx context.Context, i int, dir string, automatic bool) (*bridgeSnapshot, error) {
@@ -370,7 +507,8 @@ func (m *Manager) restoreBridgeFiles(ctx context.Context, i int, dir string, aut
 		return nil, err
 	}
 	backup := filepath.Join(dir, bridgeBackupDir)
-	invalid := errs.New(errs.NotReady, "执行桥备份缺失或校验失败，未能恢复")
+	invalid := errs.New(errs.NotReady, "执行桥备份缺失或校验失败，未能恢复").
+		WithAdvice(fmt.Sprintf("请先备份实例。若要保留当前系统覆盖层，关机后运行 modavd bridge %d keep-current。会带窗口开机，核对执行桥成功后才清除恢复记录和临时备份。", i))
 	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
 		return nil, invalid
 	}
@@ -410,8 +548,8 @@ func (m *Manager) restoreBridgeFiles(ctx context.Context, i int, dir string, aut
 	if err := ctxErr(ctx); err != nil {
 		return nil, err
 	}
-	if snap.Retry {
-		snap.Retry = false
+	if snap.Retry || snap.RetryBoot || snap.PreviousQemu != 0 {
+		snap.Retry, snap.RetryBoot, snap.PreviousQemu = false, false, 0
 		if err := snap.save(dir); err != nil {
 			return nil, err
 		}

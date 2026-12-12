@@ -212,6 +212,9 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 			}
 			return nil, err
 		}
+		if snap := opt.retrySnapshot; snap != nil && snap.RetryBoot {
+			return m.confirmBridgeBoot(ctx, i, opt, snap)
+		}
 	}
 	opt.bridgeMarker = bridge
 	// A launch that is known to be followed by the bridge's install and cold boots only prepares the instance: it is

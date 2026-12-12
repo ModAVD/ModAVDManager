@@ -296,8 +296,13 @@ func TestBridgeUpdateAdviceTranslation(t *testing.T) {
 		for _, log := range []string{"", "bridge.log"} {
 			e := bridgeRecoveryError(3, errs.New(errs.LaunchFailed, "failed").WithAdvice(advice), log)
 			en := i18n.Translate(i18n.English, e.Advice)
-			if i18n.HasHan(en) || !strings.Contains(en, "Restore the previous execution bridge") || !strings.Contains(en, log) {
+			if i18n.HasHan(en) || !strings.Contains(en, "Restore the previous execution bridge") || !strings.Contains(en, "modavd bridge 3 restore") || !strings.Contains(en, log) {
 				t.Fatalf("untranslated: %q", en)
+			}
+			e = bridgeRetryError(3, errs.New(errs.LaunchFailed, "failed").WithAdvice(advice), log)
+			en = i18n.Translate(i18n.English, e.Advice)
+			if i18n.HasHan(en) || !strings.Contains(en, "modavd start 3") || !strings.Contains(en, "modavd bridge 3 restore") || !strings.Contains(en, log) {
+				t.Fatal(en)
 			}
 		}
 	}
@@ -396,5 +401,184 @@ func TestBridgeUpdateKeepsUncertainChanges(t *testing.T) {
 				t.Fatalf("retry: boots=%d err=%v", boots, err)
 			}
 		})
+	}
+}
+
+func TestBridgeUpdateRetryAfterHostFailure(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		code, reason string
+		retry        bool
+	}{
+		{errs.Busy, "port_in_use", true},
+		{errs.Busy, "port_other_root", true},
+		{errs.LaunchFailed, errs.HypervisorAccessDenied, true},
+		{errs.Timeout, errs.HypervisorAccessDenied, true},
+		{errs.Canceled, "stopped", true},
+		{errs.Canceled, "canceled", true},
+		{errs.Canceled, "", true},
+		{errs.InsufficientMemory, "", true},
+		{errs.LaunchFailed, "", false},
+		{errs.NotReady, "", false},
+		{errs.Timeout, "", false},
+	} {
+		t.Run(tc.code+"_"+tc.reason, func(t *testing.T) {
+			m, i := opsTestInstance(t)
+			dir := avd.Dir(m.Root, i)
+			res := bridgeUpdateFixture(t, m, i)
+			res.qemu.Created = 20
+			copyTestExe(t, m.Root.AdbExe())
+			startFake(t, m.Root.AdbExe(), "server", m.Root.AdbServerPort())
+			t.Setenv(fakeAdbEnv, "client")
+			t.Setenv(fakeAdbLogEnv, filepath.Join(testutil.TempDir(t), "adb.log"))
+			t.Setenv(fakeAdbForegroundEnv, "top: topResumedActivity=null\nhome: de.jrpie.android.launcher/de.jrpie.android.launcher.ui.HomeActivity")
+			guest := oldBridgeID
+			withVar(t, &bridgeGuestIDHook, func(*Manager, context.Context, int) string { return guest })
+			withVar(t, &installerXOutdatedHook, func(*Manager, context.Context, int) bool { return false })
+			installs, boots := 0, 0
+			withVar(t, &bridgeScript, func(*Manager, context.Context, int, string, bool) (bridgeRun, error) {
+				installs++
+				guest = m.bridgePayloadID()
+				return bridgeRun{Last: "updated", LogFile: "test.log"}, os.WriteFile(filepath.Join(dir, "system.img.qcow2"), []byte("new"), 0600)
+			})
+			withVar(t, &bridgeStart, func(_ *Manager, _ context.Context, _ int, opt StartOptions) (*StartResult, error) {
+				boots++
+				if boots == 1 {
+					return nil, errs.WithDetail(errs.New(tc.code, "failure").WithAdvice("original"), errs.Reason, tc.reason)
+				}
+				saved := readBridgeSnapshot(dir)
+				if saved == nil || saved.Retry || saved.RetryBoot || saved.PreviousQemu != 20 || !m.lockHeld(i, "bridge") || !m.lockHeld(i, bridgeTaskLock) || !opt.NoBridge || !opt.bridgeRecovery || !opt.Window {
+					t.Fatalf("unguarded retry: %+v %+v", saved, opt)
+				}
+				return &StartResult{Launched: true}, nil
+			})
+			_, err := m.updateBridge(ctx, i, StartOptions{}, res)
+			if errs.CodeOf(err) != tc.code || tc.reason != "" && errs.DetailsOf(err)[errs.Reason] != tc.reason || !strings.Contains(errs.As(err).Advice, "original") || !strings.Contains(errs.As(err).Advice, "test.log") || !strings.Contains(errs.As(err).Advice, " restore") || strings.Contains(errs.As(err).Advice, "modavd start") != tc.retry {
+				t.Fatal(err)
+			}
+			m = New(m.Root, nil)
+			info := m.mustInfo(t, i)
+			if !info.BridgeRecovery || info.BridgeRetry != tc.retry {
+				t.Fatalf("%+v", info)
+			}
+			if _, err = m.Start(ctx, i, StartOptions{NoBridge: true}); err == nil {
+				t.Fatal("no-bridge bypassed recovery")
+			}
+			_, err = m.Start(ctx, i, StartOptions{Window: true})
+			if !tc.retry {
+				if err == nil || boots != 1 || !m.bridgeRecoveryPending(i) || !markerExists(filepath.Join(dir, bridgeBackupDir)) {
+					t.Fatal(err, boots)
+				}
+				return
+			}
+			got, _ := os.ReadFile(filepath.Join(dir, "system.img.qcow2"))
+			checked, _ := os.ReadFile(filepath.Join(dir, bridgeCheckedFile))
+			if err != nil || string(got) != "new" || string(checked) != guest || installs != 1 || boots != 2 || m.bridgeRecoveryPending(i) || markerExists(filepath.Join(dir, bridgeBackupDir)) {
+				t.Fatalf("boots=%d installs=%d overlay=%q checked=%q err=%v", boots, installs, got, checked, err)
+			}
+		})
+	}
+}
+
+func TestBridgeUpdateRetryVerification(t *testing.T) {
+	ctx := context.Background()
+	m, i := opsTestInstance(t)
+	dir := avd.Dir(m.Root, i)
+	s := bridgeUpdateFixture(t, m, i).bridgeSnapshot
+	s.Previous, s.PreviousQemu, s.RetryBoot = oldBridgeID, 10, true
+	stopped, cancel := context.WithCancelCause(ctx)
+	cancel(errBootStopped)
+	e := s.bootFailure(stopped, dir, i, ctxErr(stopped), "")
+	if errs.DetailsOf(e)[errs.Reason] != "stopped" || !strings.Contains(errs.As(e).Advice, "modavd start") {
+		t.Fatal(e)
+	}
+	if retryBridgeBoot(errs.Wrap(errs.Canceled, context.DeadlineExceeded, "timeout")) {
+		t.Fatal("deadline is not a user cancellation")
+	}
+	guest := s.Payload
+	withVar(t, &bridgeGuestIDHook, func(*Manager, context.Context, int) string { return guest })
+	boots := 0
+	q := host.Process{PID: 1, Created: 10}
+	up := false
+	withVar(t, &bridgeFindQemu, func(*Manager, int) (host.Process, bool, error) { return q, true, nil })
+	withVar(t, &guestBootRead, func(int, bool) (bool, string, bool) { return up, "", false })
+	var failure error
+	withVar(t, &bridgeStart, func(*Manager, context.Context, int, StartOptions) (*StartResult, error) {
+		boots++
+		return &StartResult{qemu: q}, failure
+	})
+	start := func(ok bool, want int) {
+		t.Helper()
+		_, err := m.Start(ctx, i, StartOptions{})
+		if (err == nil) != ok || boots != want || m.bridgeRecoveryPending(i) == ok || markerExists(filepath.Join(dir, bridgeBackupDir)) == ok {
+			t.Fatalf("boot %d want %d err=%v", boots, want, err)
+		}
+	}
+	save := func() {
+		t.Helper()
+		if err := s.save(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save()
+	start(false, 1) // cancellation left the original qemu with updated files
+	q.Created = 11
+	failure = errBootStopped
+	start(false, 2) // another explicit stop, never loop within one start
+	failure = errs.New(errs.Timeout, "timeout")
+	start(false, 3)
+	failure = nil
+	start(false, 3) // no launch on an unconfirmed timeout
+	up = true
+	guest = oldBridgeID
+	start(false, 3)
+	save()
+	start(false, 4) // even a successful boot of the old payload cannot commit
+	guest = ""
+	start(false, 4)
+	save()
+	start(false, 5)
+	guest = s.Payload
+	start(true, 6) // now the running guest demonstrably loaded the target
+}
+
+func TestBridgeUpdateMissingBackup(t *testing.T) {
+	m, i := opsTestInstance(t)
+	ctx := context.Background()
+	dir := avd.Dir(m.Root, i)
+	s := bridgeUpdateFixture(t, m, i).bridgeSnapshot
+	s.Previous = oldBridgeID
+	if err := s.save(dir); err != nil {
+		t.Fatal(err)
+	}
+	removeBackupFiles(filepath.Join(dir, bridgeBackupDir))
+	if _, err := m.Bridge(ctx, i, "restore"); errs.CodeOf(err) != errs.NotReady || !strings.Contains(errs.As(err).Advice, "keep-current") {
+		t.Fatal(err)
+	}
+	guest := ""
+	withVar(t, &bridgeGuestIDHook, func(*Manager, context.Context, int) string { return guest })
+	running := true
+	withVar(t, &bridgeFindQemu, func(*Manager, int) (host.Process, bool, error) { return host.Process{}, running, nil })
+	boots := 0
+	withVar(t, &bridgeStart, func(_ *Manager, _ context.Context, _ int, opt StartOptions) (*StartResult, error) {
+		boots++
+		if !opt.NoBridge || !opt.Window || !opt.bridgeRecovery || !m.lockHeld(i, "bridge") || !m.lockHeld(i, bridgeTaskLock) || !m.lockHeld(i, bridgeBootLock) {
+			t.Fatal(opt)
+		}
+		return &StartResult{Launched: true}, nil
+	})
+	if _, err := m.Bridge(ctx, i, "keep-current"); errs.CodeOf(err) != errs.Busy || boots != 0 {
+		t.Fatal(err)
+	}
+	running = false
+	for _, id := range []string{"", strings.Repeat("b", 64)} {
+		guest = id
+		if _, err := m.Bridge(ctx, i, "keep-current"); err == nil || !m.bridgeRecoveryPending(i) {
+			t.Fatal(err)
+		}
+	}
+	guest = s.Payload
+	if r, err := m.Bridge(ctx, i, "keep-current"); err != nil || !r.Installed || m.bridgeRecoveryPending(i) || boots != 3 {
+		t.Fatal(r, err)
 	}
 }

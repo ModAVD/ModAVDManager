@@ -549,6 +549,7 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 			}
 		} else {
 			snap.Retry = false
+			snap.PreviousQemu = res.qemu.Created
 			if err := snap.save(dir); err != nil {
 				return nil, bridgeRecoveryError(i, err, logFile)
 			}
@@ -572,7 +573,7 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 	if needRestart {
 		if err := opt.bridgeBoot.restart(); err != nil {
 			if opt.bridgeRecovery {
-				return nil, bridgeRecoveryError(i, err, logFile)
+				return nil, snap.bootFailure(ctx, dir, i, err, logFile)
 			}
 			return nil, err
 		}
@@ -583,12 +584,16 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 				return nil, err
 			}
 			failure := errs.Wrap(errs.CodeOf(err), err, fmt.Sprintf("实例 %d 更新执行桥后关机再开机失败: %v", i, errs.As(err).Message)).WithAdvice(errs.As(err).Advice)
-			return nil, bridgeRecoveryError(i, failure, logFile)
+			return nil, snap.bootFailure(ctx, dir, i, failure, logFile)
 		}
 		r2.Warnings = append(res.Warnings, r2.Warnings...)
 		res = r2
 		if opt.bridgeRecovery {
-			if !r2.Launched || bridgeGuestIDHook(mm, ctx, i) != snap.Payload {
+			installed := bridgeGuestIDHook(mm, ctx, i)
+			if err := ctxErr(ctx); err != nil {
+				return nil, snap.bootFailure(ctx, dir, i, err, logFile)
+			}
+			if !r2.Launched || installed != snap.Payload {
 				return nil, bridgeRecoveryError(i, errs.Newf(errs.NotReady, "实例 %d 冷启动后未能确认执行桥文件与更新一致", i), logFile)
 			}
 			if err := m.finishBridgeUpdate(i, snap.Payload); err != nil {
@@ -677,10 +682,18 @@ func init() { bridgeStart = (*Manager).Start }
 //     translator.
 //   - verify: the script's read-only verify; the instance must be running.
 //
-// An instance that was off is stopped again.
+// An instance that was off is stopped again except for restore and keep-current,
+// which start the instance with a window to verify the selected overlays.
 func (m *Manager) Bridge(ctx context.Context, i int, action string) (*BridgeResult, error) {
 	if err := requireWindows(); err != nil {
 		return nil, err
+	}
+	if action == "restore" || action == "keep-current" {
+		r, err := m.recoverBridge(ctx, i, action == "keep-current")
+		if err != nil {
+			return nil, err
+		}
+		return &BridgeResult{Index: i, Action: action, Installed: true, Message: fmt.Sprintf("实例 %d 已开机并核对执行桥", i), Warnings: r.Warnings}, nil
 	}
 	in, err := m.instance(i)
 	if err != nil {
@@ -897,7 +910,7 @@ func (m *Manager) Bridge(ctx context.Context, i int, action string) (*BridgeResu
 		}
 		return res, nil
 	}
-	return nil, errs.Newf(errs.Usage, "只能是 install、uninstall、verify、recover-installer 或 keep-stock-installer，收到「%s」", action)
+	return nil, errs.Newf(errs.Usage, "只能是 install、uninstall、verify、restore、keep-current、recover-installer 或 keep-stock-installer，收到「%s」", action)
 }
 
 func markerExists(path string) bool {
