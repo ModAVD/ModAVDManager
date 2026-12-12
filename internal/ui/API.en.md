@@ -120,7 +120,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` lists installations. Add `sourc
 
 Settings → General → Storage scans the current root folder only when you click Check usage or Refresh. Counts allocated file bytes, excluding holes in sparse files. Hard links count once under the first path encountered. SDKs and problem reports outside the root folder are excluded.
 
-- `total_bytes` sums `instances_bytes`, `components_bytes` (including programs and the SDK), `cache_bytes` (including downloads and updates), `logs_bytes` (including problem reports in the root folder) and `other_bytes`.
+- `total_bytes` sums `instances_bytes`, `components_bytes` (including programs and the SDK), `cache_bytes` (including downloads, updates and installation files under `sdk/.staging`), `logs_bytes` (including problem reports in the root folder) and `other_bytes`.
 - `instances` is sorted by `index`. Each instance's `total_bytes` includes its data disk (`data_bytes`), system and vendor overlays (`overlay_bytes`) and remaining files such as caches and snapshots (`other_bytes`).
 - `free_bytes` is the available space on the volume containing the root folder, or `null` if unknown. Totals exclude unreadable entries (`unreadable`) and skipped symbolic links and reparse points (`skipped_links`). Both counters count a skipped subtree once.
 

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -78,7 +79,15 @@ func scan(ctx context.Context, dir string, size func(*os.File, string, fs.FileIn
 			result.Unreadable++
 			return nil
 		}
-		info, err := base.Lstat(filepath.FromSlash(path))
+		// Windows already enumerated the file attributes. Root.Lstat
+		// would request read access and miss exclusively opened disks.
+		var info fs.FileInfo
+		var err error
+		if runtime.GOOS == "windows" && !d.IsDir() {
+			info, err = d.Info()
+		} else {
+			info, err = base.Lstat(filepath.FromSlash(path))
+		}
 		if err != nil || isLink(info) {
 			if err != nil {
 				result.Unreadable++
@@ -148,7 +157,14 @@ func (r *Result) add(byIndex map[int]*Instance, path string, n uint64) {
 			inst.OtherBytes += n
 		}
 		return
-	case root.SDKDir, root.ComponentsDir, root.GuestPatchDir, "tools", "modavd.exe":
+	case root.SDKDir:
+		if strings.HasPrefix(rest, ".staging/") {
+			r.CacheBytes += n
+		} else {
+			r.ComponentsBytes += n
+		}
+		return
+	case root.ComponentsDir, root.GuestPatchDir, "tools", "modavd.exe", "modavd.app", "modavd":
 		r.ComponentsBytes += n
 		return
 	case root.ShaderCacheDir, "downloads", ".update":

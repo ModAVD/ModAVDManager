@@ -63,3 +63,28 @@ func TestAllocationRejectsReplacedParent(t *testing.T) {
 		t.Fatal("followed a redirected parent")
 	}
 }
+
+// A running instance can hold a disk without sharing read access. The
+// directory entry and FILE_READ_ATTRIBUTES are still available.
+func TestExclusiveDisk(t *testing.T) {
+	dir := testutil.TempDir(t)
+	path := fixture(t, dir, "avd/mas_3.avd/userdata-qemu.img")
+	r := &root.Root{Dir: dir}
+	before, err := Scan(t.Context(), r)
+	if err != nil || before.TotalBytes == 0 {
+		t.Fatalf("initial scan %+v %v", before, err)
+	}
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := windows.CreateFile(p, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(h)
+	got, err := Scan(t.Context(), r)
+	if err != nil || got.TotalBytes != before.TotalBytes || got.Unreadable != 0 {
+		t.Fatalf("want %d bytes, got %+v %v", before.TotalBytes, got, err)
+	}
+}

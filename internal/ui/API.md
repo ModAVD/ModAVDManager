@@ -120,7 +120,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 
 在「设置 → 通用 → 存储」点「查看用量」或「重新统计」时才扫描当前根目录。按文件实际分配的字节数统计，跳过稀疏文件的空洞。硬链接只算首次遇到的路径。根目录外的 SDK 和问题包不在统计范围内。
 
-- `total_bytes` 是 `instances_bytes`、`components_bytes`（含程序和 SDK）、`cache_bytes`（含下载和更新目录）、`logs_bytes`（含根目录里的问题包）和 `other_bytes` 之和。
+- `total_bytes` 是 `instances_bytes`、`components_bytes`（含程序和 SDK）、`cache_bytes`（含下载和更新目录、安装暂存目录 `sdk/.staging`）、`logs_bytes`（含根目录里的问题包）和 `other_bytes` 之和。
 - `instances` 按 `index` 排序。每台的 `total_bytes` 包括数据盘 `data_bytes`、系统和 vendor 覆盖层 `overlay_bytes`，以及缓存、快照等 `other_bytes`。
 - `free_bytes` 是根目录所在卷可用的字节数，未知时为 `null`。合计不含无法读取的项目（`unreadable`）及跳过的符号链接和重解析点（`skipped_links`）。两个计数都按条目计算，整棵子目录跳过时只计一次。
 

@@ -33,6 +33,7 @@ func TestBreakdown(t *testing.T) {
 		"avd/mas_2.avd/system.img.qcow2", "avd/mas_2.avd/vendor.img.qcow2", "avd/mas_2.avd/snapshots/disk",
 		"AVD/MAS_12.AVD/cache.img", "avd/mas_1.avd.old/data", "avd/mas_1.ini.old", "extra.txt",
 		"sdk/emulator/emulator.exe", "sdk/system-images/system.img", "components/ime.apk", "guest-patches/x", "tools/modavd.exe", "ModAVD.exe",
+		"ModAVD.app/Contents/MacOS/ModAVD", "modavd", "sdk/.staging/platform-tools/adb.exe",
 		"logs/session", "ModAVD-问题信息-2026.zip", "downloads/file.part", ".update/download/item", "shader-cache/a",
 		"avd/mas_2.avd/missing",
 	} {
@@ -47,8 +48,8 @@ func TestBreakdown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.TotalBytes != 21 || got.InstancesBytes != 7 || got.OtherBytes != 3 || got.ComponentsBytes != 6 ||
-		got.CacheBytes != 3 || got.LogsBytes != 2 || got.FreeBytes != nil || got.Unreadable != 1 || got.SkippedLinks != 0 {
+	if got.TotalBytes != 24 || got.InstancesBytes != 7 || got.OtherBytes != 3 || got.ComponentsBytes != 8 ||
+		got.CacheBytes != 4 || got.LogsBytes != 2 || got.FreeBytes != nil || got.Unreadable != 1 || got.SkippedLinks != 0 {
 		t.Fatalf("usage %+v", got)
 	}
 	want := Instance{Index: 2, TotalBytes: 6, DataBytes: 2, OverlayBytes: 2, OtherBytes: 2}
