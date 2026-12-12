@@ -73,13 +73,18 @@ func (m *Manager) tryAutoTrim(ctx context.Context, i int, afterBridge bool) {
 	}
 	meta := m.Root.InstanceMeta(i)
 	last, _ := meta.Get(diskTrimAtKey).Int()
-	if !shouldAutoTrim(last, time.Now().Unix()) || (afterBridge && last > 0) {
+	if !shouldAutoTrim(last, time.Now().Unix()) {
 		return
 	}
-	// A trim before bridge installation would miss space it frees and consume
-	// the daily attempt. Use the same decision as create, even in the separate
-	// boot watch or when the installer has temporarily moved the marker.
-	if !afterBridge && last <= 0 && root.CurrentPlatform().Windows() && metaText(meta.Get("creationState")) == creationCreating {
+	state := metaText(meta.Get("creationState"))
+	if afterBridge {
+		if state != creationCreating || last > 0 {
+			return
+		}
+	} else if last <= 0 && root.CurrentPlatform().Windows() && (state == creationCreating || state == creationFailed) {
+		// Reserve the first attempt for the verified installation. Both the
+		// boot watch and installer recovery can run before create --resume,
+		// even with the writable marker temporarily removed.
 		cfg, _ := avd.ReadIni(avd.ConfigPath(m.Root, i))
 		if m.bridgeWanted(i, cfg) {
 			return

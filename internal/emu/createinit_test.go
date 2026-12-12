@@ -144,6 +144,13 @@ func TestCreateBridgeDefersFirstAutoTrim(t *testing.T) {
 					t.Fatalf("bridge failure: %v", err)
 				}
 				check(0)
+				// A failed create can still boot for installer recovery, or
+				// the boot watch can pick up a guest reboot before --resume.
+				recovery := New(r, nil)
+				recovery.ADB.Exec = g.exec
+				recovery.autoTrim(ctx, i, setupOwed)
+				recovery.autoTrim(ctx, i, setupLaunched)
+				check(0)
 				h.check = nil
 				_, err = m.Create(ctx, CreateRequest{Index: &i, Resume: true})
 			}
@@ -206,6 +213,10 @@ func TestAutoTrimRetryAfterCreate(t *testing.T) {
 	m.autoTrim(ctx, i, setupAdopted)
 	if g.probes != 0 || g.trims != 0 || trimAt() != 0 {
 		t.Fatal("cancellation or adoption triggered a trim")
+	}
+	m.tryAutoTrim(ctx, i, true)
+	if g.probes != 0 {
+		t.Fatal("post-install attempt without a creation state")
 	}
 	m.autoTrim(ctx, i, setupLaunched)
 	if g.probes != 1 || g.trims != 0 || trimAt() != 0 {
