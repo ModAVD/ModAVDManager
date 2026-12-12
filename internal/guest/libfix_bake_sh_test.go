@@ -72,6 +72,16 @@ func (g *lfGuest) reboot(libs ...lfLib) {
 	}
 }
 
+// view shows each target as the overlay does after bake: the upper directory's file where nothing is mounted over it
+// (the fake second view only lands in the upper directory when bake unmounts it, after the target's bind came off).
+func (g *lfGuest) view(libs ...lfLib) {
+	for _, l := range libs {
+		if u, ok := g.upper(l); ok && !g.mountedOver(l.target) {
+			g.write(l.target, u)
+		}
+	}
+}
+
 func (g *lfGuest) bake(libs ...lfLib) (map[string]string, string, string) {
 	args := []string{"bake", lfImage}
 	for _, l := range libs {
@@ -107,6 +117,7 @@ func bakedBoot(t *testing.T) *lfGuest {
 	if st[lfNDK.target] != "BAKED "+lfSum(lfNDK.fix) || st[lfVK.target] != "BAKED "+lfSum(lfVK.fix) || last != "DONE" {
 		t.Fatalf("bake: %v %s\n%s", st, last, out)
 	}
+	g.view(lfVK, lfNDK)
 	return g
 }
 
@@ -146,8 +157,12 @@ func TestLibFixBake(t *testing.T) {
 	if _, err := os.Lstat(g.path("/mnt/modavd-libfix")); err == nil {
 		t.Error("the second view was left")
 	}
-	if !g.mountedOver(lfNDK.target) || !g.mountedOver(lfVK.target) {
-		t.Error("bake took this boot's mounts away")
+	// nothing is renamed onto a mount point: this boot's binds came off, the overlay shows the same fixes now
+	g.view(lfNDK, lfVK)
+	for _, l := range []lfLib{lfNDK, lfVK} {
+		if s, _ := g.read(l.target); g.mountedOver(l.target) || s != l.fix {
+			t.Errorf("%s after bake: mounted %v, %q", l.target, g.mountedOver(l.target), s)
+		}
 	}
 
 	g.reboot(lfNDK, lfVK)
@@ -271,7 +286,7 @@ func TestLibFixUnbake(t *testing.T) {
 }
 
 // TestLibFixBakeLeftAlone: no writable overlay, a file in the upper directory that is not ours, a bad cache, a target
-// without this boot's mount: nothing is written and nothing remounted.
+// without this boot's mount or with another file mounted over it: nothing is written and nothing remounted.
 func TestLibFixBakeLeftAlone(t *testing.T) {
 	g := newLFGuest(t)
 	g.cache(lfNDK)
@@ -303,6 +318,13 @@ func TestLibFixBakeLeftAlone(t *testing.T) {
 	st, _, out = g.bake(lfNDK)
 	if st[lfNDK.target] != "SKIPPED not mounted" || g.count("/remount.log") != 0 {
 		t.Errorf("not mounted: %v\n%s", st, out)
+	}
+	// something else mounted over it this boot
+	mi, _ := g.read("/proc/self/mountinfo")
+	g.write("/proc/self/mountinfo", mi+"40 22 253:5 /local/tmp/y "+lfNDK.target+" rw,relatime - ext4 /dev/block/vdc rw\n")
+	g.write(lfNDK.target, "mounted by someone else")
+	if st, _, out = g.bake(lfNDK); st[lfNDK.target] != "SKIPPED not mounted" || g.count("/remount.log") != 0 {
+		t.Errorf("another file mounted: %v\n%s", st, out)
 	}
 }
 

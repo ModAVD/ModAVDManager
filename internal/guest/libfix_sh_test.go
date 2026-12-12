@@ -106,6 +106,9 @@ echo "40 22 253:5 /local/tmp/x ${3#$R} rw,relatime - ext4 /dev/block/vdc rw" >> 
 echo "$1" >> "$R/umount.log"
 up=$(grep "^$1 " "$R/side.open" 2>/dev/null | cut -d' ' -f2)
 if [ -n "$up" ]; then cp -r "$1"/. "$up"/ && rm -rf "$1"/* "$R/side.open"; exit; fi
+# under an overlay the file now shown is the upper directory's, if it has one
+g=${1#$R}
+while read -r m u; do case "$g" in "$m"/*) [ -e "$R$u${g#"$m"}" ] && cp "$R$u${g#"$m"}" "$1.under" ;; esac; done < "$R/sidemap" 2>/dev/null
 cp "$1.under" "$1" && rm -f "$1.under"
 grep -vF " ${1#$R} " "$R/proc/self/mountinfo" > "$R/mountinfo.new"; cp "$R/mountinfo.new" "$R/proc/self/mountinfo"`)
 	stub("remount", `echo remount >> "$R/remount.log"
@@ -117,9 +120,11 @@ echo "Remount succeeded"`)
 echo "$(cat "$2.label" 2>/dev/null || echo u:object_r:shell_data_file:s0) $2"`)
 	stub("setprop", `echo "$*" >> "$R/setprop.log"`)
 	// mv and rm are the real ones (the stub directory is PATH's first entry), mv taking the label along; both fail on
-	// what <root>/mv.fail or rm.fail holds
+	// what <root>/mv.fail or rm.fail holds, and mv onto a file of that name with a bind mount on it (EBUSY: nothing is
+	// renamed onto a mount point)
 	stub("mv", `[ "$1" = -f ] && shift
-`+fails("mv", "$2")+`P=${PATH#*:}
+`+fails("mv", "$2")+`if grep -q "/${2##*/} rw,relatime - ext4 " "$R/proc/self/mountinfo"; then echo "mv: $2: Device or resource busy" >&2; exit 1; fi
+P=${PATH#*:}
 PATH=$P command mv -f "$1" "$2" || exit 1
 if [ -e "$1.label" ]; then PATH=$P command mv -f "$1.label" "$2.label"; else PATH=$P command rm -f "$2.label"; fi`)
 	// cat is the real one, but writes only the first 3 bytes of a file whose path contains what <root>/cat.short holds

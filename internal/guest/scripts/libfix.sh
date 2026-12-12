@@ -14,10 +14,11 @@
 # and need neither the mount nor the zygote restart (ModAVD/ModAVD#520). What it wrote is recorded next to the
 # overlay's upper directory, in <upper>/../modavd-libfix.baked, one line "<target> <fix> <orig> <image id>": the record
 # is how mount and unbake tell our files from anything else in the overlay, and it goes with the overlay. bake writes
-# through a second, plain bind mount of the overlay (the target itself stays covered by this boot's mount, so no
-# process ever opens a half-written file). It writes a new file next to the target (.<name>.modavd-new) with the
-# target's SELinux label, checks it, syncs and renames it over the target, so a write cut short (no space, power off)
-# leaves the file that was there whole for the next cold boot. <orig> - is a file the image does not have (the manager's
+# through a second, plain bind mount of the overlay. It writes a new file next to the target (.<name>.modavd-new) with
+# the target's SELinux label, checks it and syncs; then it takes this boot's bind of the fix off the target (nothing
+# can be renamed onto a mount point; lazily, so what has it open keeps it) and renames the new file over the target,
+# which is the same fix. A write cut short (no space, power off) leaves the file that was there whole for the next
+# cold boot. <orig> - is a file the image does not have (the manager's
 # init script for direct chaining): written without a mount this boot, labelled like the files next to it, and left
 # alone when the image has one after all. Its lines:
 #   BAKED <sha256>           written now          BAKED_ALREADY      the overlay has it already
@@ -207,9 +208,11 @@ bake)
       echo "$t SKIPPED image $(sum "$t")"; continue
     fi
     [ "$(sum "$c")" = "$f" ] || { echo "$t SKIPPED cache"; continue; }
-    # this boot has our fix mounted over the target: mount found the image's original there before it mounted (a new
-    # file, <orig> -, is not mounted: the image has none)
-    [ "$o" = - ] || { mounted "$t" && [ "$(sum "$t")" = "$f" ]; } || { echo "$t SKIPPED not mounted"; continue; }
+    # this boot has our fix mounted over the target (mount found the image's original there before it mounted), or
+    # took that mount off when it put the fix into the upper directory; a new file, <orig> -, is not mounted: the image
+    # has none
+    [ "$o" = - ] || { [ "$(sum "$t")" = "$f" ] && { mounted "$t" || [ "$(rsum "$U")" = "$f" ]; }; } ||
+      { echo "$t SKIPPED not mounted"; continue; }
     todo="$todo $t $c $o $f $mp $up"
   done
   [ -n "$todo" ] || { echo DONE; exit 0; }
@@ -230,10 +233,18 @@ bake)
     n=${w%/*}/.${w##*/}.modavd-new
     mkdir -p "${w%/*}"
     # a new file next to it, checked and on disk before one rename puts it in place: a write cut short (no space,
-    # power off) leaves the file that was there whole, and the next cold boot's first zygote never maps half a library
+    # power off) leaves the file that was there whole, and the next cold boot's first zygote never maps half a library.
+    # Nothing can be renamed onto a mount point, so this boot's bind of the fix comes off right before (lazily: what
+    # has it open keeps it); the file there afterwards is the same fix.
     rm -f "$n"
+    um= ok=
     if cat "$R$c" > "$n" && chmod 644 "$n" && { [ "$(lsz "$n")" = "$l" ] || chcon "$l" "$n"; } &&
-      [ "$(rsum "$n")" = "$f" ] && [ "$(lsz "$n")" = "$l" ] && sync && mv -f "$n" "$w"; then :; else rm -f "$n"; fi
+      [ "$(rsum "$n")" = "$f" ] && [ "$(lsz "$n")" = "$l" ] && sync; then
+      mounted "$t" && umount -l "$R$t" && um=1
+      # the rename did not take: the bind goes back on, so this boot runs as before
+      if mv -f "$n" "$w"; then ok=1; elif [ -n "$um" ]; then mount --bind "$R$c" "$R$t"; fi
+    fi
+    [ -n "$ok" ] || rm -f "$n"
     sync
     umount "$SIDE"
     rmdir "$SIDE" 2>/dev/null
