@@ -23,7 +23,9 @@
 # alone when the image has one after all. Its lines:
 #   BAKED <sha256>           written now          BAKED_ALREADY      the overlay has it already
 #   NO_OVERLAY               no writable overlay  SKIPPED <why> ...  left alone (cache, upper not ours, image, unbaked)
-#   FAILED <step> ...        remount / write did not take (the record line stays: the next mount mounts over it)
+#   FAILED <step> ...        remount / record / write did not take (a record that did not take leaves the record and
+#                            the library as they were; after a write that did not, the record line stays and the next
+#                            mount mounts over it)
 # unbake deletes our files from the upper directory itself (through the overlay a delete would leave a whiteout that
 # hides the image's file too) and their record lines: "<target> UNBAKED", NOT_BAKED, or FAILED delete (the file is
 # still there: the record line stays, for the next try). The running boot keeps what it has opened; the next boot sees
@@ -98,25 +100,30 @@ baked() {
   while read -r a rest; do [ "$a" = "$1" ] && { echo "$rest"; break; }; done < "$rec"
 }
 
-# drop <target>: takes its line out of the record, and the record away when it is empty (overlay first).
-drop() {
-  [ -f "$rec" ] || return 0
-  while read -r a rest; do [ "$a" = "$1" ] || echo "$a $rest"; done < "$rec" > "$rec.tmp"
-  if [ -s "$rec.tmp" ]; then mv "$rec.tmp" "$rec"; else rm -f "$rec.tmp" "$rec"; fi
+# rewrite <target> [<line>]: the record without <target>'s line, plus <line>, in one step: the whole new record is
+# written next to it, read back and synced, then renamed over it (no record left when it would be empty). A write
+# cut short anywhere leaves the old record as it was: 1 then. Overlay first.
+rewrite() {
+  new=$([ -f "$rec" ] && while read -r a rest; do [ "$a" = "$1" ] || echo "$a $rest"; done < "$rec"; [ -n "$2" ] && echo "$2")
+  if [ -z "$new" ]; then rm -f "$rec.tmp" "$rec"; [ ! -e "$rec" ]; return; fi
+  printf '%s\n' "$new" > "$rec.tmp" && [ "$(cat "$rec.tmp")" = "$new" ] && sync && mv -f "$rec.tmp" "$rec" && return 0
+  rm -f "$rec.tmp"
+  return 1
 }
 
-# claim <target> <fix> <orig>: our record line for it, written before the file (a write cut short is still ours).
-claim() {
-  drop "$1"
-  echo "$1 $2 $3 $IMG" >> "$rec"
-}
+# drop <target>: takes its line out of the record (rewrite).
+drop() { rewrite "$1"; }
+
+# claim <target> <fix> <orig>: our record line for it, in place of the one it had, written before the file (a write
+# cut short is still ours); 1, record unchanged, when that did not take.
+claim() { rewrite "$1" "$1 $2 $3 $IMG"; }
 
 # unbake_one <target>: deletes our file in the upper directory itself and then the record line (overlay first); 1,
-# record kept for the next try, when the file is still there.
+# record kept for the next try, when the file is still there or the record could not be rewritten.
 unbake_one() {
   rm -f "$R$up${1#"$mp"}"
   [ -e "$R$up${1#"$mp"}" ] && return 1
-  drop "$1"
+  drop "$1" || return 1
   echo "$1" >> "$UNBAKED"
 }
 
@@ -226,7 +233,8 @@ bake)
     l=$(label "$t")
     # a new file takes the label of the files next to it
     [ "$o" = - ] && for s in "$R${t%/*}"/*; do [ -f "$s" ] && { l=$(lsz "$s"); break; }; done
-    claim "$t" "$f" "$o"
+    # the record first, or nothing: a library whose line did not take is not replaced
+    claim "$t" "$f" "$o" || { echo "$t FAILED record"; continue; }
     mkdir -p "$SIDE"
     if ! mount --bind "$R$mp" "$SIDE"; then echo "$t FAILED bind"; continue; fi
     w=$SIDE${t#"$mp"}

@@ -148,7 +148,7 @@ func (m *Manager) ensureGuestFixes(ctx context.Context, inst *avd.Instance, sett
 // the chainer's master switch when it starts, so it has to be set before this restart. With the fixes baked into the
 // overlay (guestbake.go) there is no restart; the baked init script sets the switch before the first zygote, but in the
 // boot where the list starts naming a game (the script is not baked yet) this function turned it on itself, and then
-// restarts zygote once on its own (chainRestart).
+// restarts zygote once on its own (chainRestart); a boot that has completed by then goes without it until the next.
 func (m *Manager) earlyGuestFixes(ctx context.Context, inst *avd.Instance, settings instsettings.Settings, prog *progressor) (done, restarted bool) {
 	i := inst.Index
 	profiles, err := m.guestLibFixes(inst, settings)

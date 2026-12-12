@@ -547,3 +547,46 @@ func TestLibFixBakeNewFile(t *testing.T) {
 		t.Error("written although the image has one")
 	}
 }
+
+// TestLibFixBakeRecordFails: the record is rewritten in one step (the whole new record renamed over it): a rewrite that
+// does not take leaves the old record and the old library as they were (FAILED record), so the whole library stays
+// ours and can still be unbaked; a delete whose record line cannot be taken out is a FAILED delete, done again later.
+func TestLibFixBakeRecordFails(t *testing.T) {
+	g := bakedBoot(t)
+	g.reboot(lfNDK, lfVK)
+	g.cache(lfNDK2)
+	g.mountImage(lfImage, lfNDK2)
+	before := g.record("/system")
+	g.write("/mv.fail", "modavd-libfix.baked")
+	if st, _, out := g.bake(lfNDK2); st[lfNDK.target] != "FAILED record" {
+		t.Fatalf("bake: %v\n%s", st, out)
+	}
+	if g.record("/system") != before {
+		t.Errorf("record changed: %q, was %q", g.record("/system"), before)
+	}
+	if u, _ := g.upper(lfNDK); u != lfNDK.fix {
+		t.Errorf("upper file: %q, want the old fix", u)
+	}
+	if _, ok := g.read(strings.TrimSuffix(lfUpper["/system"], "/upper") + "/modavd-libfix.baked.tmp"); ok {
+		t.Error("record .tmp left behind")
+	}
+	os.Remove(g.path("/mv.fail"))
+	// a new record that reads back short (the write came out short)
+	g.write("/cat.short", "modavd-libfix.baked.tmp")
+	if st, _, out := g.bake(lfNDK2); st[lfNDK.target] != "FAILED record" || g.record("/system") != before {
+		t.Fatalf("short record: %v %q\n%s", st, g.record("/system"), out)
+	}
+	os.Remove(g.path("/cat.short"))
+	if st, _, out := g.bake(lfNDK2); st[lfNDK.target] != "BAKED "+lfSum(lfNDK2.fix) {
+		t.Fatalf("bake again: %v\n%s", st, out)
+	}
+
+	g.write("/rm.fail", "modavd-libfix.baked")
+	if st, _, out := g.run("unbake", lfNDK.target); st[lfNDK.target] != "FAILED delete" || g.record("/system") == "" {
+		t.Fatalf("unbake: %v %q\n%s", st, g.record("/system"), out)
+	}
+	os.Remove(g.path("/rm.fail"))
+	if st, _, out := g.run("unbake", lfNDK.target); st[lfNDK.target] != "UNBAKED" || g.record("/system") != "" {
+		t.Errorf("unbake again: %v %q\n%s", st, g.record("/system"), out)
+	}
+}
