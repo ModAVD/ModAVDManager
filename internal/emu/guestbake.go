@@ -2,6 +2,8 @@ package emu
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -37,6 +39,11 @@ import (
 //     deleted from the upper directory (unbake). That boot still runs them (it has them open); the next one is the
 //     image's own, with the mount and restart as before for what is still switched on.
 //   - Nothing is baked in a boot that only adopts a running instance, nor while another modavd holds the bridge lock.
+//   - Direct chaining (directchain.go) needs its master switch set before zygote starts, which the restart gave it.
+//     With the fixes baked there is no restart, so the switch goes into the overlay too: an init script
+//     (chainSwitchRC) that sets modavd.chain=1 at post-fs-data, before the first zygote. It is baked while
+//     ndk_direct_chain names a game and unbaked when the list is empty or baking is off; the boot where the list
+//     changes runs without it (directChainReport says so), the next one with it.
 //
 // Taking the bridge off (modavd-bridge.ps1 uninstall) ends the writable boots: the overlays, and our files in them,
 // are no longer used. Should the bridge come back, the records come back with them and mount checks them again.
@@ -115,6 +122,39 @@ func bakePlan(abi string, profiles []guestpatch.Profile, on bool) (bake []guestp
 	return bake, unbake
 }
 
+// chainSwitchRC is the init script baked for direct chaining's master switch, chainSwitchProfile its entry for
+// libfix.sh bake: no original in the image ("-"), the cache written by the bake command itself.
+const chainSwitchRC = "# ModAVD: the master switch of direct chaining, set before the first zygote (ModAVD/ModAVD#520)\n" +
+	"on post-fs-data\n    setprop " + directChainProp + " 1\n"
+
+var chainSwitchProfile = guestpatch.Profile{
+	Name:       "转译层直接链接总开关（开机脚本）",
+	GuestPath:  "/system/etc/init/modavd-chain.rc",
+	CachePath:  "/data/local/tmp/modavd-chain.rc",
+	OrigSHA256: "-",
+	FixSHA256:  sha256Hex([]byte(chainSwitchRC)),
+}
+
+// chainSwitchPlan adds direct chaining's switch to bakePlan's result: baked with the fixes while ndk_direct_chain has a
+// target that fits, unbaked otherwise. Nothing for a guest without the translation layer (ARM64).
+func chainSwitchPlan(abi string, bake []guestpatch.Profile, unbake []string, on bool, chain []string) ([]guestpatch.Profile, []string) {
+	if len(guestpatch.AllForABI(abi)) == 0 {
+		return bake, unbake
+	}
+	if target, _, _ := directChainTargets(chain); on && target != "" {
+		return append(bake, chainSwitchProfile), unbake
+	}
+	return bake, append(unbake, chainSwitchProfile.GuestPath)
+}
+
+// sha256Hex is the hex SHA-256 of b.
+func sha256Hex(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
+
+// chainSwitchWrite is the shell command that writes chainSwitchRC to its cache (no % or ' in it).
+func chainSwitchWrite() string {
+	return "printf '" + strings.ReplaceAll(chainSwitchRC, "\n", `\n`) + "' > " + chainSwitchProfile.CachePath
+}
+
 // bakeGuestFixes is afterBoot's step after the guest library fixes: on a writable instance, write this boot's fixes
 // into the overlay, and take away the ones not wanted any more (see above). Results only go to the log.
 func (m *Manager) bakeGuestFixes(ctx context.Context, inst *avd.Instance, settings instsettings.Settings, mode bootSetup) {
@@ -139,6 +179,7 @@ func (m *Manager) bakeWith(i int, dir, abi string, profiles []guestpatch.Profile
 	push func() (string, bool), shell func(string, time.Duration) adb.Result) {
 	image := bakeImageID(dir)
 	bake, unbake := bakePlan(abi, profiles, settings.BakeLibPatches)
+	bake, unbake = chainSwitchPlan(abi, bake, unbake, settings.BakeLibPatches, settings.NDKDirectChain)
 	if image == "" {
 		if bake != nil {
 			m.Log.Infof("实例 %d 客体库补丁不写进覆盖层: 没有系统镜像的核对记录（%s），每次开机照旧挂", i, bridgeBackingFile)
@@ -162,7 +203,13 @@ func (m *Manager) bakeWith(i int, dir, abi string, profiles []guestpatch.Profile
 	if !ok {
 		return
 	}
-	res := shell(libFixBakeCommand(remote, image, bake, unbake), guestFixScriptTimeout)
+	cmd := libFixBakeCommand(remote, image, bake, unbake)
+	for _, p := range bake {
+		if p.GuestPath == chainSwitchProfile.GuestPath {
+			cmd = chainSwitchWrite() + "; " + cmd
+		}
+	}
+	res := shell(cmd, guestFixScriptTimeout)
 	for _, r := range bakeReports(i, res.Out, bake, unbake) {
 		m.logReport(r)
 	}

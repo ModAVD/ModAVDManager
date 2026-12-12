@@ -137,3 +137,62 @@ func TestBakeApplies(t *testing.T) {
 		t.Error("with the marker: launched and owed bake, an adopt does not")
 	}
 }
+
+// TestChainSwitchPlan: direct chaining's init script is baked with the fixes while the list has a target that fits,
+// unbaked otherwise (baking off, an empty list, no name that fits); nothing for an ARM64 guest.
+func TestChainSwitchPlan(t *testing.T) {
+	ark := []string{"com.hypergryph.arknights"}
+	bake, unbake := chainSwitchPlan("x86_64", bkAll, []string{"/u"}, true, ark)
+	if len(bake) != len(bkAll)+1 || bake[len(bake)-1].GuestPath != chainSwitchProfile.GuestPath || !reflect.DeepEqual(unbake, []string{"/u"}) {
+		t.Errorf("on: %v %v", bake, unbake)
+	}
+	for name, c := range map[string]struct {
+		on    bool
+		chain []string
+	}{"off": {false, ark}, "empty": {true, nil}, "too long": {true, []string{strings.Repeat("a", directChainTargetMax+1)}}} {
+		bake, unbake := chainSwitchPlan("", bkAll, nil, c.on, c.chain)
+		if len(bake) != len(bkAll) || !reflect.DeepEqual(unbake, []string{chainSwitchProfile.GuestPath}) {
+			t.Errorf("%s: %v %v", name, bake, unbake)
+		}
+	}
+	if bake, unbake := chainSwitchPlan("arm64-v8a", nil, nil, true, ark); bake != nil || unbake != nil {
+		t.Errorf("arm64: %v %v", bake, unbake)
+	}
+}
+
+// TestChainSwitchWrite: the command writes exactly chainSwitchRC (what its SHA-256 says) to the cache, and the script
+// sets the master switch at post-fs-data.
+func TestChainSwitchWrite(t *testing.T) {
+	cmd := chainSwitchWrite()
+	body, ok := strings.CutPrefix(cmd, "printf '")
+	body, rest, ok2 := strings.Cut(body, "' > ")
+	if !ok || !ok2 || rest != chainSwitchProfile.CachePath || strings.ContainsAny(body, "%'\n") {
+		t.Fatalf("command: %q", cmd)
+	}
+	if strings.ReplaceAll(body, `\n`, "\n") != chainSwitchRC || chainSwitchProfile.FixSHA256 != sha256Hex([]byte(chainSwitchRC)) {
+		t.Errorf("content: %q", body)
+	}
+	if !strings.Contains(chainSwitchRC, "on post-fs-data\n    setprop modavd.chain 1\n") || chainSwitchProfile.OrigSHA256 != "-" {
+		t.Errorf("script: %q", chainSwitchRC)
+	}
+}
+
+// TestChainRestart: zygote is restarted on its own only when setDirectChain turned the switch on in a running zygote
+// for a list with a target.
+func TestChainRestart(t *testing.T) {
+	ark := []string{"com.hypergryph.arknights"}
+	for _, c := range []struct {
+		before directChainState
+		chain  []string
+		want   bool
+	}{
+		{directChainState{zygote: "123"}, ark, true},
+		{directChainState{on: true, zygote: "123"}, ark, false}, // the baked script had it on
+		{directChainState{zygote: "123"}, nil, false},
+		{directChainState{}, ark, false}, // the guest could not be read
+	} {
+		if got := chainRestart(c.before, c.chain); got != c.want {
+			t.Errorf("chainRestart(%+v, %v) = %v", c.before, c.chain, got)
+		}
+	}
+}

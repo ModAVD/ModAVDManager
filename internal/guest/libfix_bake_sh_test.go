@@ -378,7 +378,7 @@ func TestLibFixBakeRecordOff(t *testing.T) {
 }
 
 // TestLibFixBakeCutWrite: the new file goes in by one rename after it is checked, so a write that does not get there
-// (here the rename fails) leaves the file that was there whole: none at the first bake (the next boot forgets the
+// (here the rename fails, or the copy comes out short) leaves the file that was there whole: none at the first bake (the next boot forgets the
 // record and mounts over the image's original), the old fix at a rewrite (BAKED_OLD, mounted over, written again). No
 // .modavd-new file is left behind.
 func TestLibFixBakeCutWrite(t *testing.T) {
@@ -420,6 +420,15 @@ func TestLibFixBakeCutWrite(t *testing.T) {
 		t.Error(".modavd-new left behind")
 	}
 	os.Remove(g.path("/mv.fail"))
+	// a copy that came out short without an error: checked before the rename, so the old fix stays
+	g.write("/cat.short", "libndk_translation.table")
+	if st, _, out := g.bake(lfNDK2); !strings.HasPrefix(st[lfNDK.target], "FAILED write") {
+		t.Fatalf("short copy: %v\n%s", st, out)
+	}
+	if u, _ := g.upper(lfNDK); u != lfNDK.fix {
+		t.Errorf("upper file after a short copy: %q, want the old fix whole", u)
+	}
+	os.Remove(g.path("/cat.short"))
 	g.reboot(lfNDK, lfVK)
 	st, last, out := g.mountImage(lfImage, lfNDK2)
 	// the record names the fix that did not get there; the file is the old one, whole: not taken as patched
@@ -458,5 +467,61 @@ func TestLibFixUnbakeDeleteFails(t *testing.T) {
 	os.Remove(g.path("/rm.fail"))
 	if st, _, out = g.mountImage("image=sys2-ven2", lfNDK); !strings.HasPrefix(st[lfNDK.target], "SKIPPED baked ") || g.record("/system") != "" {
 		t.Errorf("mount again: %v %q\n%s", st, g.record("/system"), out)
+	}
+}
+
+// TestLibFixBakeNewFile: a file the image does not have (<orig> -, the manager's init script for direct chaining) is
+// written without a mount this boot, labelled like the files next to it, recorded like the fixes and unbaked the same
+// way; it is left alone when the image has one.
+func TestLibFixBakeNewFile(t *testing.T) {
+	const target, cache, rc = "/system/etc/init/modavd-chain.rc", "/data/local/tmp/modavd-chain.rc", "on post-fs-data\n"
+	upperFile := lfUpper["/system"] + "/etc/init/modavd-chain.rc"
+	// run only reads the fixes' lines
+	of := func(out string) string {
+		for _, line := range strings.Split(strings.ReplaceAll(out, "\r", ""), "\n") {
+			if rest, ok := strings.CutPrefix(strings.TrimSpace(line), target+" "); ok {
+				return rest
+			}
+		}
+		return ""
+	}
+	g := newLFGuest(t)
+	g.overlays()
+	g.write("/system/etc/init/other.rc", "service x /system/bin/x\n")
+	g.write("/system/etc/init/other.rc.label", "u:object_r:system_file:s0")
+	g.write(cache, rc)
+	_, last, out := g.run("bake", lfImage, target, cache, "-", lfSum(rc))
+	if of(out) != "BAKED "+lfSum(rc) || last != "DONE" {
+		t.Fatalf("bake: %s\n%s", last, out)
+	}
+	if u, _ := g.read(upperFile); u != rc {
+		t.Errorf("upper file: %q", u)
+	}
+	if l, _ := g.read(upperFile + ".label"); l != "u:object_r:system_file:s0" {
+		t.Errorf("label: %q", l)
+	}
+	if r := g.record("/system"); r != target+" "+lfSum(rc)+" - sys1-ven1\n" {
+		t.Errorf("record: %q", r)
+	}
+	g.write(target, rc) // the overlay shows it now
+	if _, _, out = g.run("bake", lfImage, target, cache, "-", lfSum(rc)); of(out) != "BAKED_ALREADY" {
+		t.Errorf("again:\n%s", out)
+	}
+	if _, _, out = g.run("unbake", target); of(out) != "UNBAKED" || g.record("/system") != "" {
+		t.Errorf("unbake: %q\n%s", g.record("/system"), out)
+	}
+	if _, ok := g.read(upperFile); ok {
+		t.Error("still in the upper directory")
+	}
+
+	g = newLFGuest(t)
+	g.overlays()
+	g.write(target, "the image's own\n")
+	g.write(cache, rc)
+	if _, _, out = g.run("bake", lfImage, target, cache, "-", lfSum(rc)); !strings.HasPrefix(of(out), "SKIPPED image ") {
+		t.Errorf("image has one:\n%s", out)
+	}
+	if _, ok := g.read(upperFile); ok || g.record("/system") != "" {
+		t.Error("written although the image has one")
 	}
 }

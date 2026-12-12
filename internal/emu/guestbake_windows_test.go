@@ -20,13 +20,16 @@ import (
 	"modavd/internal/win"
 )
 
-// TestBakeWith: the one guest command a boot runs (unbake, then bake with the image id), and when there is none: no
-// image record (unbake still runs when switched off), another modavd holding the bridge lock, libfix.sh not pushed.
+// TestBakeWith: the one guest command a boot runs (unbake, then bake with the image id; with direct chaining's init
+// script, its cache written first), and when there is none: no image record (unbake still runs when switched off), another modavd holding the bridge lock, libfix.sh not pushed.
 func TestBakeWith(t *testing.T) {
 	sys, ven := strings.Repeat("a1", 32), strings.Repeat("b2", 32)
 	all := guestpatch.ForABI("x86_64", guestpatch.Options{GfxWatchdog: true, NDKTable: true})
 	on, off := instsettings.Defaults(), instsettings.Defaults()
 	off.BakeLibPatches = false
+	noChain := instsettings.Defaults()
+	noChain.NDKDirectChain = nil
+	withRC := append(append([]guestpatch.Profile(nil), all...), chainSwitchProfile)
 	cases := []struct {
 		name     string
 		record   bool
@@ -38,10 +41,12 @@ func TestBakeWith(t *testing.T) {
 		has      string // in an info line
 	}{
 		{name: "bake", record: true, settings: on, out: gfLine(gfNDK, "BAKED "+ndkfix.TableFixSHA256) + "DONE\r\n",
-			want: libFixBakeCommand("/r", sys[:16]+"-"+ven[:16], all, nil), has: "已写进实例自己的覆盖层"},
+			want: chainSwitchWrite() + "; " + libFixBakeCommand("/r", sys[:16]+"-"+ven[:16], withRC, nil), has: "已写进实例自己的覆盖层"},
+		{name: "empty direct chaining list", record: true, settings: noChain, out: "DONE\r\n",
+			want: libFixBakeCommand("/r", sys[:16]+"-"+ven[:16], all, []string{chainSwitchProfile.GuestPath})},
 		{name: "no image record", settings: on, has: "没有系统镜像的核对记录"},
 		{name: "switched off", settings: off, out: hmfix.GuestPath + " UNBAKED\r\nDONE\r\n",
-			want: libFixBakeCommand("/r", "", nil, []string{vkfix.GuestPath, ndkfix.GuestPath, hmfix.GuestPath}), has: "已从覆盖层删掉"},
+			want: libFixBakeCommand("/r", "", nil, []string{vkfix.GuestPath, ndkfix.GuestPath, hmfix.GuestPath, chainSwitchProfile.GuestPath}), has: "已从覆盖层删掉"},
 		{name: "bridge lock held", record: true, settings: on, locked: true, has: "执行桥正由另一次 modavd 在动"},
 		{name: "push failed", record: true, settings: on, pushFail: true},
 	}

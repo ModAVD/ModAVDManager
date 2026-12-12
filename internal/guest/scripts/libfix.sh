@@ -17,19 +17,22 @@
 # through a second, plain bind mount of the overlay (the target itself stays covered by this boot's mount, so no
 # process ever opens a half-written file). It writes a new file next to the target (.<name>.modavd-new) with the
 # target's SELinux label, checks it, syncs and renames it over the target, so a write cut short (no space, power off)
-# leaves the file that was there whole for the next cold boot. Its lines:
+# leaves the file that was there whole for the next cold boot. <orig> - is a file the image does not have (the manager's
+# init script for direct chaining): written without a mount this boot, labelled like the files next to it, and left
+# alone when the image has one after all. Its lines:
 #   BAKED <sha256>           written now          BAKED_ALREADY      the overlay has it already
 #   NO_OVERLAY               no writable overlay  SKIPPED <why> ...  left alone (cache, upper not ours, image, unbaked)
 #   FAILED <step> ...        remount / write did not take (the record line stays: the next mount mounts over it)
 # unbake deletes our files from the upper directory itself (through the overlay a delete would leave a whiteout that
 # hides the image's file too) and their record lines: "<target> UNBAKED", NOT_BAKED, or FAILED delete (the file is
-# still there: the record line stays, for the next try). The running boot keeps what it
-# has opened; the next boot sees the image's file. A target unbaked in this boot is not baked again before the next
-# one (the overlay may still show the deleted file): /dev/.modavd-libfix-unbaked lists them.
+# still there: the record line stays, for the next try). The running boot keeps what it has opened; the next boot sees
+# the image's file. A target unbaked in this boot is not baked again before the next one (the overlay may still show
+# the deleted file): /dev/.modavd-libfix-unbaked lists them.
 #
 # mount knows our baked files: a record whose image id or original differs (another image) is unbaked and the target
-# left alone this boot (SKIPPED baked, or FAILED delete when the file stays); one with another fix (a manager update, a switch in modavd.toml) prints
-# "<target> BAKED_OLD <its fix>" and is mounted over like the image's original, for bake to rewrite after the boot.
+# left alone this boot (SKIPPED baked, or FAILED delete when the file stays); one with another fix (a manager update,
+# a switch in modavd.toml) prints "<target> BAKED_OLD <its fix>" and is mounted over like the image's original, for
+# bake to rewrite after the boot.
 #
 # Each patched copy stays in its <cache> (in /data/local/tmp) for the next boots. The cache is relabelled like
 # <target>, which adb cannot write any more, so the host uploads to <upload> and the script takes that in.
@@ -200,10 +203,13 @@ bake)
       [ "$b" = "$f $o $IMG" ] && [ "$(rsum "$U")" = "$f" ] && { echo "$t BAKED_ALREADY"; continue; }
     elif [ -e "$U" ]; then
       echo "$t SKIPPED upper $(rsum "$U")"; continue
+    elif [ "$o" = - ] && [ -e "$R$t" ]; then
+      echo "$t SKIPPED image $(sum "$t")"; continue
     fi
     [ "$(sum "$c")" = "$f" ] || { echo "$t SKIPPED cache"; continue; }
-    # this boot has our fix mounted over the target: mount found the image's original there before it mounted
-    { mounted "$t" && [ "$(sum "$t")" = "$f" ]; } || { echo "$t SKIPPED not mounted"; continue; }
+    # this boot has our fix mounted over the target: mount found the image's original there before it mounted (a new
+    # file, <orig> -, is not mounted: the image has none)
+    [ "$o" = - ] || { mounted "$t" && [ "$(sum "$t")" = "$f" ]; } || { echo "$t SKIPPED not mounted"; continue; }
     todo="$todo $t $c $o $f $mp $up"
   done
   [ -n "$todo" ] || { echo DONE; exit 0; }
@@ -215,6 +221,8 @@ bake)
     rec=$R${up%/upper}/modavd-libfix.baked
     U=$R$up${t#"$mp"}
     l=$(label "$t")
+    # a new file takes the label of the files next to it
+    [ "$o" = - ] && for s in "$R${t%/*}"/*; do [ -f "$s" ] && { l=$(lsz "$s"); break; }; done
     claim "$t" "$f" "$o"
     mkdir -p "$SIDE"
     if ! mount --bind "$R$mp" "$SIDE"; then echo "$t FAILED bind"; continue; fi

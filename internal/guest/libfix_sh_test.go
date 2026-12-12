@@ -13,7 +13,7 @@ import (
 )
 
 // lfGuest is a fake guest for libfix.sh under a POSIX sh (Git's on Windows): MODAVD_LIBFIX_ROOT is a temporary
-// directory standing for /, with a fake /proc/self/mountinfo. mount, umount, chcon, ls, setprop, mv and rm are stubs on
+// directory standing for /, with a fake /proc/self/mountinfo. mount, umount, chcon, ls, setprop, mv, rm and cat are stubs on
 // PATH:
 //   - mount --bind <src> <dst> keeps the file under it as <dst>.under, copies src over dst and adds dst's guest path to
 //     mountinfo; umount [-l] <dst> puts the file under it back and takes the line out (umount.log records the calls);
@@ -122,6 +122,12 @@ echo "$(cat "$2.label" 2>/dev/null || echo u:object_r:shell_data_file:s0) $2"`)
 `+fails("mv", "$2")+`P=${PATH#*:}
 PATH=$P command mv -f "$1" "$2" || exit 1
 if [ -e "$1.label" ]; then PATH=$P command mv -f "$1.label" "$2.label"; else PATH=$P command rm -f "$2.label"; fi`)
+	// cat is the real one, but writes only the first 3 bytes of a file whose path contains what <root>/cat.short holds
+	// (a write that came out short and still said it worked)
+	stub("cat", `P=${PATH#*:}
+s=$(PATH=$P command cat "$R/cat.short" 2>/dev/null)
+if [ -n "$s" ] && [ $# = 1 ]; then case "$1" in *"$s"*) PATH=$P exec head -c 3 "$1" ;; esac; fi
+PATH=$P exec cat "$@"`)
 	stub("rm", `for a in "$@"; do case "$a" in -*) ;; *)
 `+fails("rm", "$a")+`;; esac; done
 P=${PATH#*:}
