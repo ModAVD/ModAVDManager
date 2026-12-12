@@ -260,6 +260,7 @@ On Apple Silicon macOS, downloads and imports use Android 15 Google Play `arm64-
 | `[emulator] whpx_kernel_irqchip` | hand it to the hypervisor (Windows 10 and 11 alike) | `ANDROID_EMU_WHPX_KERNEL_IRQCHIP` | Whether the local APIC goes to the Windows hypervisor: `auto` and `on` set `2` (Windows 10 and 11 alike), `off` sets `0` (keeps it in the emulator; the way back if an instance does not start or hangs) (ModAVD/ModAVD#487) |
 | `[emulator] sync_io` | on | `MODAVD_SYNC_IO=0` | Whether a start gets the two disk I/O arguments above |
 | `[host] qos_boost` | on | `MODAVD_QOS_BOOST=0` | Keeps Windows from slowing qemu down (EcoQoS) |
+| `[host] data_prefetch` | on | `MODAVD_DATA_PREFETCH=0` | While starting, reads the first 2 GB of the data disk file into the Windows file cache in the background (skipped below 4 GB of available memory) |
 | `[guest] download_disk` | on | `MODAVD_DL_DISK=0` | The download disk above |
 | `[guest] resource_watch` | on | `MODAVD_RES_WATCH=0` | The resource file watch above |
 | `[guest] bridge_games` | Onmyoji (7 channel packages), Ruyuan China server | `MODAVD_BRIDGE_GAMES=<package>,<package>`, `0` for none | Which games the execution bridge works for (ModAVD/ModAVD#506), see below |

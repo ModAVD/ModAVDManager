@@ -52,6 +52,7 @@ const (
 	KeyWHPXKernelIRQChip = "emulator.whpx_kernel_irqchip"
 	KeySyncIO            = "emulator.sync_io"
 	KeyQoSBoost          = "host.qos_boost"
+	KeyDataPrefetch      = "host.data_prefetch"
 	KeyDownloadDisk      = "guest.download_disk"
 	KeyResourceWatch     = "guest.resource_watch"
 	KeyBridgeGames       = "guest.bridge_games"
@@ -120,6 +121,7 @@ type Settings struct {
 	WHPXKernelIRQChip string // auto | on | off (auto is resolved by EmulatorEnv)
 	SyncIO            bool
 	QoSBoost          bool
+	DataPrefetch      bool
 	DownloadDisk      bool
 	ResourceWatch     bool
 	// BridgeGames are the packages the execution bridge is for (ModAVD/ModAVD#506): every other app runs as without
@@ -213,6 +215,17 @@ var options = []option{
 		en: "Keeps Windows from slowing qemu down (EcoQoS: efficiency cores, lower clocks), so headless and background " +
 			"instances run at full speed (Windows only). Set false to let background instances save power.",
 		field: func(s *Settings) any { return &s.QoSBoost },
+	},
+	{
+		key: KeyDataPrefetch, env: "MODAVD_DATA_PREFETCH", auto: "true",
+		zh: "开机时在后台把实例数据盘文件（userdata-qemu.img.qcow2）的前 2 GB 顺序读一遍、放进 Windows 的文件缓存，" +
+			"目的是缓存是冷的时候开机少等磁盘（冷缓存下的收益还没实测）；只读，不改文件，可用内存不到 4 GB 时不读（只在 Windows 上）。" +
+			"觉得开机时磁盘太忙、内存不够时改成 false。",
+		en: "While the instance starts, reads the first 2 GB of the instance's data disk file (userdata-qemu.img.qcow2) " +
+			"front to back in the background to put it into the Windows file cache, so that a boot with a cold cache waits less " +
+			"for the disk (the gain with a cold cache has not been measured). Read-only, the file is not changed; skipped when less than 4 GB of memory is available (Windows only). " +
+			"Set false if the disk is too busy or memory too short during a boot.",
+		field: func(s *Settings) any { return &s.DataPrefetch },
 	},
 	{
 		key: KeyDownloadDisk, env: "MODAVD_DL_DISK", auto: "true",

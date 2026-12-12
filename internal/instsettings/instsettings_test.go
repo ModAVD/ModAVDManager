@@ -22,7 +22,7 @@ func write(t *testing.T, dir, text string) {
 }
 
 func TestDefaults(t *testing.T) {
-	want := Settings{WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DownloadDisk: true, ResourceWatch: true,
+	want := Settings{WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
 		BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain, GfxWatchdogPatch: true, NDKTablePatch: true, LaunchPrefetch: true,
 		BakeLibPatches: true}
 	if got := Defaults(); !reflect.DeepEqual(got, want) {
@@ -30,7 +30,7 @@ func TestDefaults(t *testing.T) {
 	}
 	// no file: auto everywhere, no warning, nothing pinned; the emulator gets the local APIC in the hypervisor (#487)
 	s, warns := Load(t.TempDir(), noEnv)
-	if len(warns) != 0 || s.WHPXKernelIRQChip != IRQChipAuto || !s.SyncIO || !s.QoSBoost || !s.DownloadDisk || !s.ResourceWatch ||
+	if len(warns) != 0 || s.WHPXKernelIRQChip != IRQChipAuto || !s.SyncIO || !s.QoSBoost || !s.DataPrefetch || !s.DownloadDisk || !s.ResourceWatch ||
 		!s.GfxWatchdogPatch || !s.NDKTablePatch || !s.LaunchPrefetch || !s.BakeLibPatches {
 		t.Fatalf("Load without file: %+v %q", s, warns)
 	}
@@ -107,7 +107,7 @@ func TestTemplateIsAllAuto(t *testing.T) {
 // not pinned, "auto（…）" in the summary.
 func TestAutoInFile(t *testing.T) {
 	dir := t.TempDir()
-	write(t, dir, "[emulator]\nwhpx_kernel_irqchip = \"Auto\"\nsync_io = \" AUTO \"\n[host]\nqos_boost = \"auto\"\n"+
+	write(t, dir, "[emulator]\nwhpx_kernel_irqchip = \"Auto\"\nsync_io = \" AUTO \"\n[host]\nqos_boost = \"auto\"\ndata_prefetch = \"AUTO\"\n"+
 		"[guest]\nbridge_games = \"Auto\"\nndk_fast_sigsegv = \"auto\"\nndk_direct_chain = \"auto\"\nlaunch_prefetch = \"auto\"\n")
 	s, warns := Load(dir, noEnv)
 	if len(warns) != 0 {
@@ -121,7 +121,7 @@ func TestAutoInFile(t *testing.T) {
 	if nd := s.Fixed(); len(nd) != 0 {
 		t.Errorf("Fixed = %q", nd)
 	}
-	for _, key := range []string{KeyWHPXKernelIRQChip, KeySyncIO, KeyQoSBoost, KeyBridgeGames, KeyNDKFastSigsegv, KeyNDKDirectChain, KeyLaunchPrefetch} {
+	for _, key := range []string{KeyWHPXKernelIRQChip, KeySyncIO, KeyQoSBoost, KeyDataPrefetch, KeyBridgeGames, KeyNDKFastSigsegv, KeyNDKDirectChain, KeyLaunchPrefetch} {
 		if s.Source(key) != Auto {
 			t.Errorf("Source(%s) = %v", key, s.Source(key))
 		}
@@ -211,7 +211,7 @@ func TestAutoInEnv(t *testing.T) {
 func TestParseValues(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "\xef\xbb\xbf# comment\r\n[emulator]\r\nwhpx_kernel_irqchip = \"OFF\"\r\nsync_io = false\r\n"+
-		"[host]\nqos_boost = false\n[guest]\ndownload_disk = false\nresource_watch = false\ngfx_watchdog_patch = false\nndk_table_patch = false\nlaunch_prefetch = false\nbake_lib_patches = false\n")
+		"[host]\nqos_boost = false\ndata_prefetch = false\n[guest]\ndownload_disk = false\nresource_watch = false\ngfx_watchdog_patch = false\nndk_table_patch = false\nlaunch_prefetch = false\nbake_lib_patches = false\n")
 	s, warns := Load(dir, noEnv)
 	if len(warns) != 0 {
 		t.Fatalf("warnings: %q", warns)
@@ -222,18 +222,18 @@ func TestParseValues(t *testing.T) {
 	if !reflect.DeepEqual(s2, want) {
 		t.Fatalf("got %+v", s2)
 	}
-	if got := s.Origin(KeyDownloadDisk); got != "modavd.toml 第 8 行 download_disk = false" {
+	if got := s.Origin(KeyDownloadDisk); got != "modavd.toml 第 9 行 download_disk = false" {
 		t.Errorf("Origin = %q", got)
 	}
 	if got := s.Origin(KeyWHPXKernelIRQChip); got != `modavd.toml 第 3 行 whpx_kernel_irqchip = "off"` {
 		t.Errorf("Origin = %q", got)
 	}
 	nd := s.Fixed()
-	if len(nd) != 9 || nd[0] != `emulator.whpx_kernel_irqchip = 固定为 "off"（modavd.toml 第 3 行）` ||
-		nd[3] != "guest.download_disk = 固定为 false（modavd.toml 第 8 行）" || nd[5] != "guest.gfx_watchdog_patch = 固定为 false（modavd.toml 第 10 行）" ||
-		nd[6] != "guest.ndk_table_patch = 固定为 false（modavd.toml 第 11 行）" ||
-		nd[7] != "guest.launch_prefetch = 固定为 false（modavd.toml 第 12 行）" ||
-		nd[8] != "guest.bake_lib_patches = 固定为 false（modavd.toml 第 13 行）" {
+	if len(nd) != 10 || nd[0] != `emulator.whpx_kernel_irqchip = 固定为 "off"（modavd.toml 第 3 行）` ||
+		nd[3] != "host.data_prefetch = 固定为 false（modavd.toml 第 7 行）" || nd[4] != "guest.download_disk = 固定为 false（modavd.toml 第 9 行）" || nd[6] != "guest.gfx_watchdog_patch = 固定为 false（modavd.toml 第 11 行）" ||
+		nd[7] != "guest.ndk_table_patch = 固定为 false（modavd.toml 第 12 行）" ||
+		nd[8] != "guest.launch_prefetch = 固定为 false（modavd.toml 第 13 行）" ||
+		nd[9] != "guest.bake_lib_patches = 固定为 false（modavd.toml 第 14 行）" {
 		t.Errorf("Fixed = %q", nd)
 	}
 	if env := s.EmulatorEnv(true); !reflect.DeepEqual(env, []string{"ANDROID_EMU_WHPX_KERNEL_IRQCHIP=0"}) {
@@ -413,6 +413,7 @@ func TestSummary(t *testing.T) {
 		`emulator.whpx_kernel_irqchip = 固定为 "on"（modavd.toml 第 3 行）`,
 		"emulator.sync_io = auto（开）",
 		"host.qos_boost = 固定为 false（modavd.toml 第 6 行）",
+		"host.data_prefetch = auto（开）",
 		"guest.download_disk = 固定为 true（环境变量 MODAVD_DL_DISK）",
 		"guest.resource_watch = 固定为 false（环境变量 MODAVD_RES_WATCH）",
 		"guest.bridge_games = auto（阴阳师（7 个渠道包）、如鸢国服）",
@@ -1012,6 +1013,47 @@ func TestBridgeGamesList(t *testing.T) {
 	}
 	if got := s.Describe("guest.no_such_switch"); got != "" {
 		t.Errorf("Describe of an unknown key = %q", got)
+	}
+}
+
+// data_prefetch (ModAVD/ModAVD#525): auto is on, false in the file or 0 in the variable turns it off, the variable wins,
+// and the template names it under [host].
+func TestDataPrefetchSwitch(t *testing.T) {
+	dir := t.TempDir()
+	if s, warns := Load(dir, noEnv); !s.DataPrefetch || s.Source(KeyDataPrefetch) != Auto || len(warns) != 0 {
+		t.Fatalf("no file: %v %v %q", s.DataPrefetch, s.Source(KeyDataPrefetch), warns)
+	}
+	write(t, dir, "[host]\ndata_prefetch = false\n")
+	s, warns := Load(dir, noEnv)
+	if s.DataPrefetch || s.Source(KeyDataPrefetch) != File || len(warns) != 0 ||
+		s.Origin(KeyDataPrefetch) != "modavd.toml 第 2 行 data_prefetch = false" {
+		t.Fatalf("file false: %v %v %q %q", s.DataPrefetch, s.Source(KeyDataPrefetch), warns, s.Origin(KeyDataPrefetch))
+	}
+	if got := s.Describe(KeyDataPrefetch); got != "固定为 false（modavd.toml 第 2 行）" {
+		t.Errorf("Describe = %q", got)
+	}
+	write(t, dir, "[host]\ndata_prefetch = true\n")
+	if s, _ := Load(dir, noEnv); !s.DataPrefetch || s.Source(KeyDataPrefetch) != File {
+		t.Errorf("file true: %v %v", s.DataPrefetch, s.Source(KeyDataPrefetch))
+	}
+	// the variable wins over the file; auto in it is as unset
+	s, warns = Load(dir, envOf2(map[string]string{"MODAVD_DATA_PREFETCH": "0"}))
+	if s.DataPrefetch || s.Source(KeyDataPrefetch) != Env || len(warns) != 0 ||
+		s.Origin(KeyDataPrefetch) != "MODAVD_DATA_PREFETCH=0" {
+		t.Errorf("env 0: %v %v %q %q", s.DataPrefetch, s.Source(KeyDataPrefetch), warns, s.Origin(KeyDataPrefetch))
+	}
+	if s, _ := Load(dir, envOf2(map[string]string{"MODAVD_DATA_PREFETCH": "auto"})); !s.DataPrefetch || s.Source(KeyDataPrefetch) != File {
+		t.Errorf("env auto: %v %v", s.DataPrefetch, s.Source(KeyDataPrefetch))
+	}
+	// a value that is not understood is not a switch's value
+	write(t, dir, "[guest]\ndata_prefetch = false\n")
+	if s, warns := Load(dir, noEnv); !s.DataPrefetch || len(warns) != 1 || !strings.Contains(warns[0], "[host]") {
+		t.Errorf("wrong table: %v %q", s.DataPrefetch, warns)
+	}
+	tmpl := string(Template())
+	if i, j := strings.Index(tmpl, "[host]"), strings.Index(tmpl, "# data_prefetch = \"auto\""); i < 0 || j < i ||
+		!strings.Contains(tmpl, "auto 现在是：开") || strings.Index(tmpl, "[guest]") < j {
+		t.Errorf("template: data_prefetch not under [host]")
 	}
 }
 

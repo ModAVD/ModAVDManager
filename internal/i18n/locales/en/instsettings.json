@@ -25,6 +25,7 @@
   "modavd.toml 整理后的内容：每个已识别的开关的有效值和来源，再加上这次读文件的警告。": "modavd.toml, tidied: each known switch's effective value and where it came from, plus the warnings of this read.",
   "auto 是跟随这一版 ModAVD 的推荐，括号里是它现在是什么；固定为 … 是用户写死的值。": "auto follows what this version of ModAVD recommends, shown in brackets; pinned to … is a value the person set.",
   "modavd.toml 读不懂，这次整份按 auto": "Cannot parse modavd.toml; the whole file is taken as auto for this start",
+  "开机时在后台把实例数据盘文件（userdata-qemu.img.qcow2）的前 2 GB 顺序读一遍、放进 Windows 的文件缓存，目的是缓存是冷的时候开机少等磁盘（冷缓存下的收益还没实测）；只读，不改文件，可用内存不到 4 GB 时不读（只在 Windows 上）。觉得开机时磁盘太忙、内存不够时改成 false。": null,
   "不让 Windows 给 qemu 降速（EcoQoS：放到能效核、降频），无头和在后台的实例也全速跑（只在 Windows 上）。想让后台实例省电、少占性能核时改成 false。": null,
   "客体里监视明日方舟的资源文件，游戏报资源加载失败时把当时的情况写进日志，问题包会带上；只读，不改游戏文件（只在 Windows 上）。不想要它时改成 false。": null,
   "开机带两个读写参数（-global virtio-blk-pci.ioeventfd=off 和空闲状态表），游戏下载这类小块写盘快得多（只在 Windows 上）。只在排查读写问题、做对比时改成 false。": null,
