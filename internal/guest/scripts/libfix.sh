@@ -15,17 +15,20 @@
 # overlay's upper directory, in <upper>/../modavd-libfix.baked, one line "<target> <fix> <orig> <image id>": the record
 # is how mount and unbake tell our files from anything else in the overlay, and it goes with the overlay. bake writes
 # through a second, plain bind mount of the overlay (the target itself stays covered by this boot's mount, so no
-# process ever opens a half-written file); copy-up keeps the file's SELinux label. Its lines:
+# process ever opens a half-written file). It writes a new file next to the target (.<name>.modavd-new) with the
+# target's SELinux label, checks it, syncs and renames it over the target, so a write cut short (no space, power off)
+# leaves the file that was there whole for the next cold boot. Its lines:
 #   BAKED <sha256>           written now          BAKED_ALREADY      the overlay has it already
 #   NO_OVERLAY               no writable overlay  SKIPPED <why> ...  left alone (cache, upper not ours, image, unbaked)
 #   FAILED <step> ...        remount / write did not take (the record line stays: the next mount mounts over it)
 # unbake deletes our files from the upper directory itself (through the overlay a delete would leave a whiteout that
-# hides the image's file too) and their record lines: "<target> UNBAKED" or NOT_BAKED. The running boot keeps what it
+# hides the image's file too) and their record lines: "<target> UNBAKED", NOT_BAKED, or FAILED delete (the file is
+# still there: the record line stays, for the next try). The running boot keeps what it
 # has opened; the next boot sees the image's file. A target unbaked in this boot is not baked again before the next
 # one (the overlay may still show the deleted file): /dev/.modavd-libfix-unbaked lists them.
 #
 # mount knows our baked files: a record whose image id or original differs (another image) is unbaked and the target
-# left alone this boot (SKIPPED baked); one with another fix (a manager update, a switch in modavd.toml) prints
+# left alone this boot (SKIPPED baked, or FAILED delete when the file stays); one with another fix (a manager update, a switch in modavd.toml) prints
 # "<target> BAKED_OLD <its fix>" and is mounted over like the image's original, for bake to rewrite after the boot.
 #
 # Each patched copy stays in its <cache> (in /data/local/tmp) for the next boots. The cache is relabelled like
@@ -104,9 +107,11 @@ claim() {
   echo "$1 $2 $3 $IMG" >> "$rec"
 }
 
-# unbake_one <target>: deletes our file in the upper directory itself and the record line (overlay first).
+# unbake_one <target>: deletes our file in the upper directory itself and then the record line (overlay first); 1,
+# record kept for the next try, when the file is still there.
 unbake_one() {
   rm -f "$R$up${1#"$mp"}"
+  [ -e "$R$up${1#"$mp"}" ] && return 1
   drop "$1"
   echo "$1" >> "$UNBAKED"
 }
@@ -132,8 +137,11 @@ mount)
     if [ -n "$b" ]; then
       bf=${b%% *} bi=${b##* } bo=${b#* }; bo=${bo%% *}
       if [ "$bo" != "$o" ] || [ "$bi" != "$IMG" ]; then
-        unbake_one "$t"
-        echo "$t SKIPPED baked $bf for image $bi (unbaked: the next boot has the image's own)"
+        if unbake_one "$t"; then
+          echo "$t SKIPPED baked $bf for image $bi (unbaked: the next boot has the image's own)"
+        else
+          echo "$t FAILED delete baked $bf for image $bi"
+        fi
         continue
       fi
       if [ "$bf" = "$f" ] && [ "$cur" = "$f" ]; then echo "$t IMAGE_PATCHED"; continue; fi
@@ -211,8 +219,13 @@ bake)
     mkdir -p "$SIDE"
     if ! mount --bind "$R$mp" "$SIDE"; then echo "$t FAILED bind"; continue; fi
     w=$SIDE${t#"$mp"}
+    n=${w%/*}/.${w##*/}.modavd-new
     mkdir -p "${w%/*}"
-    cat "$R$c" > "$w" && chmod 644 "$w" && { [ "$(lsz "$w")" = "$l" ] || chcon "$l" "$w"; }
+    # a new file next to it, checked and on disk before one rename puts it in place: a write cut short (no space,
+    # power off) leaves the file that was there whole, and the next cold boot's first zygote never maps half a library
+    rm -f "$n"
+    if cat "$R$c" > "$n" && chmod 644 "$n" && { [ "$(lsz "$n")" = "$l" ] || chcon "$l" "$n"; } &&
+      [ "$(rsum "$n")" = "$f" ] && [ "$(lsz "$n")" = "$l" ] && sync && mv -f "$n" "$w"; then :; else rm -f "$n"; fi
     sync
     umount "$SIDE"
     rmdir "$SIDE" 2>/dev/null
@@ -225,7 +238,9 @@ unbake)
   shift
   [ $# -gt 0 ] || { echo "usage: libfix.sh unbake <target>..."; exit 2; }
   for t in "$@"; do
-    if overlay "$t" && [ -n "$(baked "$t")" ]; then unbake_one "$t"; echo "$t UNBAKED"; else echo "$t NOT_BAKED"; fi
+    if ! overlay "$t" || [ -z "$(baked "$t")" ]; then echo "$t NOT_BAKED"
+    elif unbake_one "$t"; then echo "$t UNBAKED"
+    else echo "$t FAILED delete"; fi
   done
   sync
   echo DONE

@@ -13,12 +13,14 @@ import (
 )
 
 // lfGuest is a fake guest for libfix.sh under a POSIX sh (Git's on Windows): MODAVD_LIBFIX_ROOT is a temporary
-// directory standing for /, with a fake /proc/self/mountinfo. mount, umount, chcon, ls and setprop are stubs on PATH:
+// directory standing for /, with a fake /proc/self/mountinfo. mount, umount, chcon, ls, setprop, mv and rm are stubs on
+// PATH:
 //   - mount --bind <src> <dst> keeps the file under it as <dst>.under, copies src over dst and adds dst's guest path to
 //     mountinfo; umount [-l] <dst> puts the file under it back and takes the line out (umount.log records the calls);
-//   - a file's label is in <file>.label (none: shell_data_file); chcon writes it, ls -Z prints it;
+//   - a file's label is in <file>.label (none: shell_data_file); chcon writes it, ls -Z prints it, mv takes it along;
 //   - setprop appends its arguments to setprop.log;
-//   - chcon and mount fail (doing nothing) on a path containing what <root>/chcon.fail or mount.fail holds.
+//   - chcon, mount, mv and rm fail (doing nothing) on a path containing what <root>/chcon.fail, mount.fail, mv.fail or
+//     rm.fail holds.
 type lfGuest struct {
 	t        *testing.T
 	sh, root string
@@ -114,6 +116,16 @@ echo "Remount succeeded"`)
 [ -e "$2" ] || exit 1
 echo "$(cat "$2.label" 2>/dev/null || echo u:object_r:shell_data_file:s0) $2"`)
 	stub("setprop", `echo "$*" >> "$R/setprop.log"`)
+	// mv and rm are the real ones (the stub directory is PATH's first entry), mv taking the label along; both fail on
+	// what <root>/mv.fail or rm.fail holds
+	stub("mv", `[ "$1" = -f ] && shift
+`+fails("mv", "$2")+`P=${PATH#*:}
+PATH=$P command mv -f "$1" "$2" || exit 1
+if [ -e "$1.label" ]; then PATH=$P command mv -f "$1.label" "$2.label"; else PATH=$P command rm -f "$2.label"; fi`)
+	stub("rm", `for a in "$@"; do case "$a" in -*) ;; *)
+`+fails("rm", "$a")+`;; esac; done
+P=${PATH#*:}
+PATH=$P exec rm "$@"`)
 	g.env = append(os.Environ(), "MODAVD_LIBFIX_ROOT="+g.root, "MODAVD_PS_STUBS="+filepath.ToSlash(bin))
 	return g
 }

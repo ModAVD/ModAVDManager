@@ -376,3 +376,87 @@ func TestLibFixBakeRecordOff(t *testing.T) {
 		t.Errorf("bake after: %v %q\n%s", st, g.record("/system"), out)
 	}
 }
+
+// TestLibFixBakeCutWrite: the new file goes in by one rename after it is checked, so a write that does not get there
+// (here the rename fails) leaves the file that was there whole: none at the first bake (the next boot forgets the
+// record and mounts over the image's original), the old fix at a rewrite (BAKED_OLD, mounted over, written again). No
+// .modavd-new file is left behind.
+func TestLibFixBakeCutWrite(t *testing.T) {
+	newFile := lfUpper["/system"] + "/lib64/.libndk_translation.so.modavd-new"
+	g := newLFGuest(t)
+	g.overlays()
+	g.cache(lfNDK)
+	g.mountImage(lfImage, lfNDK)
+	g.write("/mv.fail", "libndk")
+	st, _, out := g.bake(lfNDK)
+	if !strings.HasPrefix(st[lfNDK.target], "FAILED write") {
+		t.Fatalf("first bake: %v\n%s", st, out)
+	}
+	if _, ok := g.upper(lfNDK); ok {
+		t.Error("a file in the upper directory although the rename failed")
+	}
+	if _, ok := g.read(newFile); ok {
+		t.Error(".modavd-new left behind")
+	}
+	os.Remove(g.path("/mv.fail"))
+	g.reboot(lfNDK)
+	if st, last, out := g.mountImage(lfImage, lfNDK); st[lfNDK.target] != "MOUNTED "+lfSum(lfNDK.fix) || last != "RESTARTED" ||
+		g.record("/system") != "" {
+		t.Fatalf("next boot: %v %s %q\n%s", st, last, g.record("/system"), out)
+	}
+
+	g = bakedBoot(t)
+	g.reboot(lfNDK, lfVK)
+	g.cache(lfNDK2)
+	g.mountImage(lfImage, lfNDK2)
+	g.write("/mv.fail", "libndk")
+	if st, _, out := g.bake(lfNDK2); !strings.HasPrefix(st[lfNDK.target], "FAILED write") {
+		t.Fatalf("rewrite: %v\n%s", st, out)
+	}
+	if u, _ := g.upper(lfNDK); u != lfNDK.fix {
+		t.Errorf("upper file after a failed rewrite: %q, want the old fix whole", u)
+	}
+	if _, ok := g.read(newFile); ok {
+		t.Error(".modavd-new left behind")
+	}
+	os.Remove(g.path("/mv.fail"))
+	g.reboot(lfNDK, lfVK)
+	st, last, out := g.mountImage(lfImage, lfNDK2)
+	// the record names the fix that did not get there; the file is the old one, whole: not taken as patched
+	if !strings.Contains(out, "BAKED_OLD "+lfSum(lfNDK2.fix)) || st[lfNDK.target] != "MOUNTED "+lfSum(lfNDK2.fix) || last != "RESTARTED" {
+		t.Fatalf("boot after the failed rewrite: %v %s\n%s", st, last, out)
+	}
+	if st, _, out := g.bake(lfNDK2); st[lfNDK.target] != "BAKED "+lfSum(lfNDK2.fix) {
+		t.Errorf("bake again: %v\n%s", st, out)
+	}
+}
+
+// TestLibFixUnbakeDeleteFails: a delete that does not take keeps the record line (FAILED delete), so a later unbake
+// still finds the file as ours and deletes it; mount does the same with a record of another image.
+func TestLibFixUnbakeDeleteFails(t *testing.T) {
+	g := bakedBoot(t)
+	g.write("/rm.fail", "libndk_translation.so")
+	st, last, out := g.run("unbake", lfNDK.target, lfVK.target)
+	if st[lfNDK.target] != "FAILED delete" || st[lfVK.target] != "UNBAKED" || last != "DONE" {
+		t.Fatalf("unbake: %v %s\n%s", st, last, out)
+	}
+	if _, ok := g.upper(lfNDK); !ok || !strings.Contains(g.record("/system"), lfNDK.target+" ") {
+		t.Fatalf("file or record gone: %q", g.record("/system"))
+	}
+	os.Remove(g.path("/rm.fail"))
+	if st, _, out = g.run("unbake", lfNDK.target); st[lfNDK.target] != "UNBAKED" || g.record("/system") != "" {
+		t.Errorf("unbake again: %v %q\n%s", st, g.record("/system"), out)
+	}
+
+	g = bakedBoot(t)
+	g.reboot(lfNDK, lfVK)
+	g.write("/rm.fail", "libndk_translation.so")
+	st, _, out = g.mountImage("image=sys2-ven2", lfNDK)
+	if !strings.HasPrefix(st[lfNDK.target], "FAILED delete baked ") || !strings.Contains(g.record("/system"), lfNDK.target+" ") {
+		t.Fatalf("mount, another image: %v %q\n%s", st, g.record("/system"), out)
+	}
+	os.Remove(g.path("/rm.fail"))
+	if st, _, out = g.mountImage("image=sys2-ven2", lfNDK); !strings.HasPrefix(st[lfNDK.target], "SKIPPED baked ") || g.record("/system") != "" {
+		t.Errorf("mount again: %v %q\n%s", st, g.record("/system"), out)
+	}
+}
