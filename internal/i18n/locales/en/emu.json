@@ -1215,5 +1215,7 @@
   "实例 %d 已从覆盖层删掉写进去的 %s，下次开机起用镜像原版": "Instance %d: deleted %s written into the overlay; from the next start the image's own is used",
   "实例 %d %s没写进覆盖层（下次开机照旧挂）: %s": "Instance %d: %s not written into the overlay (mounted at the next start as before): %s",
   "实例 %d %s这次不写进覆盖层: %s": "Instance %d: %s not written into the overlay this time: %s",
-  "实例 %d 覆盖层里的旧版客体库补丁（%s）换不了新版，已删掉，下次开机按原版重新挂: %s": "Instance %d: the older guest library patches in the overlay (%s) cannot be replaced by the new version; deleted, the next start mounts them again from the originals: %s"
+  "实例 %d 覆盖层里的旧版客体库补丁（%s）换不了新版，已删掉，下次开机按原版重新挂: %s": "Instance %d: the older guest library patches in the overlay (%s) cannot be replaced by the new version; deleted, the next start mounts them again from the originals: %s",
+  "转译层直接链接总开关（开机脚本）": "the master switch of the translation layer's direct chaining (an init script)",
+  "实例 %d 转译层直接链接的总开关这次开机才打开，重启一次 zygote 让它生效（之后的开机由覆盖层里的开机脚本在 zygote 之前打开）": "Instance %d: the master switch of the translation layer's direct chaining was only turned on in this boot; zygote is restarted once so it takes effect (later boots have it on before zygote, from the init script in the overlay)"
 }
