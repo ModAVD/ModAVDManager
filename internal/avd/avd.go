@@ -379,6 +379,18 @@ func (in *Instance) Display(dpi int) (width, height, density int) {
 // orientation: portrait when the height is larger.
 func (in *Instance) Orientation() string { return orientationFor(in.Config) }
 
+// EngineKind reports the engine selection encoded by the AVD. Existing and
+// externally created instances stay classic when the marker is absent or not
+// understood. The next-generation trampoline uses 10 or higher to bypass the
+// classic fallback, while 2 explicitly selects the classic engine.
+func (in *Instance) EngineKind() root.EngineKind {
+	force, err := strconv.Atoi(strings.TrimSpace(in.Config.Value("trampoline.force_version")))
+	if err == nil && force >= 10 {
+		return root.EngineNextGen
+	}
+	return root.EngineClassic
+}
+
 func orientationFor(cfg *Ini) string {
 	v, _ := cfg.Get("hw.initialOrientation")
 	for _, o := range OrientationChoices {
@@ -682,6 +694,9 @@ func validateTitle(title string) error {
 const StockInstallerKey = "stockInstaller"
 
 type CreateOptions struct {
+	// ImageProfile is empty for the host's default classic image. API 37 is
+	// opt-in until the next-generation engine and its compatibility gates land.
+	ImageProfile    string
 	StockInstaller  bool
 	Regional        *regional.Settings // already resolved by emu; stored before the instance becomes visible
 	Title           string             // "" = the AVD name
@@ -716,9 +731,16 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	if !root.ValidIndex(i) {
 		return nil, errs.Newf(errs.InvalidArgument, "实例编号 %d 不可用（只能是 0–9，5 除外）", i)
 	}
+	profile, ok := root.ImageProfileByID(opt.ImageProfile)
+	if !ok {
+		return nil, errs.Newf(errs.InvalidArgument, "未知或当前平台不支持的系统镜像档位：%s", opt.ImageProfile)
+	}
 	memory, cpu, dataGB, err := ValidateOptions(&opt.MemoryMB, &opt.CPU, &opt.DataPartitionGB)
 	if err != nil {
 		return nil, err
+	}
+	if profile.MinMemoryMB > memory {
+		return nil, errs.Newf(errs.InvalidArgument, "%s 至少需要 %d MB 内存", profile.SystemImageName, profile.MinMemoryMB)
 	}
 	fps, _, err := ValidateFPS(&opt.FPS)
 	if err != nil {
@@ -760,10 +782,9 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	for _, kv := range ConfigTemplate {
 		cfg.Set(kv[0], kv[1])
 	}
-	p := root.CurrentPlatform()
-	cfg.Set("abi.type", p.GuestABI)
-	cfg.Set("hw.cpu.arch", p.GuestArch)
-	cfg.Set("target", p.TargetAPI)
+	cfg.Set("abi.type", profile.GuestABI)
+	cfg.Set("hw.cpu.arch", profile.GuestArch)
+	cfg.Set("target", profile.TargetAPI)
 	// in the template's place (landscape there): the emulator turns its window when this and the size disagree
 	cfg.Set(display[4][0], display[4][1])
 	for _, kv := range [][2]string{
@@ -777,7 +798,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 		{"hw.lcd.height", display[1][1]},
 		{"hw.lcd.density", display[2][1]},
 		{"hw.lcd.vsync", strconv.Itoa(fps)},
-		{"image.sysdir.1", p.SystemImageDir + string(filepath.Separator)},
+		{"image.sysdir.1", profile.SystemImageDir + string(filepath.Separator)},
 	} {
 		cfg.Set(kv[0], kv[1])
 	}
@@ -785,7 +806,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	ini.Set("avd.ini.encoding", "UTF-8")
 	ini.Set("path", dir)
 	ini.Set("path.rel", filepath.Join(root.AvdDir, name+".avd"))
-	ini.Set("target", p.TargetAPI)
+	ini.Set("target", profile.TargetAPI)
 
 	if err := os.MkdirAll(r.AvdHome(), 0o755); err != nil {
 		return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("建不了目录 %s：%v", r.AvdHome(), err))

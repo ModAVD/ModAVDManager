@@ -34,11 +34,15 @@ type Screencap struct {
 }
 
 type InstanceConfig struct {
-	MemoryMB        int `json:"memory_mb"` // what the next boot passes as -memory
-	CPU             int `json:"cpu"`
-	FPS             int `json:"fps"`
-	Resolution      int `json:"resolution"`
-	DataPartitionGB int `json:"data_partition_gb"`
+	// ImageProfile is the selected guest image contract. Empty means an old or
+	// externally created AVD whose image directory is not in our profile table.
+	ImageProfile    string          `json:"image_profile"`
+	Engine          root.EngineKind `json:"engine"`
+	MemoryMB        int             `json:"memory_mb"` // what the next boot passes as -memory
+	CPU             int             `json:"cpu"`
+	FPS             int             `json:"fps"`
+	Resolution      int             `json:"resolution"`
+	DataPartitionGB int             `json:"data_partition_gb"`
 	// DataDiskMode: "auto" (自动扩盘: the data partition is avd.AutoDataPartitionGB and the host pays only for what is
 	// written; also an instance whose mas-avd.json says nothing) or "manual" (DataPartitionGB as the user set it).
 	DataDiskMode string `json:"data_disk_mode"`
@@ -185,12 +189,15 @@ type ListResult struct {
 }
 
 type CreateRequest struct {
-	Language *string // Windows: host (default), preserve, or a BCP 47 tag. Applied once.
-	TimeZone *string // Windows: host (default), preserve, or an IANA name. Set once, at the first boot (regionalLaunch).
-	Index    *int    // nil = the smallest free index whose ports are free
-	Title    string
-	MemoryMB *int
-	CPU      *int
+	// ImageProfile is empty for the existing classic API 34 default. API 37 is
+	// an explicit classic-engine bring-up profile until next-gen launch support lands.
+	ImageProfile string
+	Language     *string // Windows: host (default), preserve, or a BCP 47 tag. Applied once.
+	TimeZone     *string // Windows: host (default), preserve, or an IANA name. Set once, at the first boot (regionalLaunch).
+	Index        *int    // nil = the smallest free index whose ports are free
+	Title        string
+	MemoryMB     *int
+	CPU          *int
 	// DataPartitionGB is a data partition size the user chose (manual); nil: 自动扩盘 (avd.AutoDataPartitionGB).
 	DataPartitionGB *int
 	FPS             *int

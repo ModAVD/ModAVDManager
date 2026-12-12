@@ -14,6 +14,7 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
+	"modavd/internal/root"
 )
 
 // qemuScan, when a test sets it, replaces the process scan behind List, Info, StopTargets and qemuOf (not findQemu), so
@@ -238,7 +239,10 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 		info.SetupStep, info.SetupProgress, info.SetupUnfinished, info.BootProgress = "", 0, "", 0
 	}
 
-	cfg := InstanceConfig{MemoryMB: avd.MemoryFor(m.Root, i), FPS: in.FPS(), Resolution: in.Resolution()}
+	cfg := InstanceConfig{Engine: in.EngineKind(), MemoryMB: avd.MemoryFor(m.Root, i), FPS: in.FPS(), Resolution: in.Resolution()}
+	if p, ok := root.ImageProfileForSystemDir(in.Config.Value("image.sysdir.1")); ok {
+		cfg.ImageProfile = p.ID
+	}
 	if n, ok := in.CPU(); ok {
 		cfg.CPU = n
 	}

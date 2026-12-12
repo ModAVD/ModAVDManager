@@ -257,12 +257,12 @@ func TestBuildCreateRequest(t *testing.T) {
 	if req.Index != nil || req.MemoryMB != nil || req.CPU != nil || req.DataPartitionGB != nil || req.FPS != nil || req.Resolution != nil || req.Title != "" {
 		t.Errorf("defaults: %+v, want all nil", req)
 	}
-	req, err = buildCreateRequest(mustParse(t, "create", "--index", "mas_4", "--title", "星铁", "--memory", "6G",
+	req, err = buildCreateRequest(mustParse(t, "create", "--index", "mas_4", "--image-profile", "classic-api37", "--title", "星铁", "--memory", "6G",
 		"--cpu", "4", "--data-gb", "128", "--fps", "30", "--resolution", "720"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if req.Index == nil || *req.Index != 4 || req.Title != "星铁" || req.MemoryMB == nil || *req.MemoryMB != 6144 ||
+	if req.Index == nil || *req.Index != 4 || req.ImageProfile != "classic-api37" || req.Title != "星铁" || req.MemoryMB == nil || *req.MemoryMB != 6144 ||
 		req.CPU == nil || *req.CPU != 4 || req.DataPartitionGB == nil || *req.DataPartitionGB != 128 ||
 		req.FPS == nil || *req.FPS != 30 || req.Resolution == nil || *req.Resolution != 720 {
 		t.Errorf("all options: %+v", req)

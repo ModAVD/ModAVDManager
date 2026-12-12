@@ -156,6 +156,9 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 	if missing := m.Root.Missing(); len(missing) > 0 {
 		return nil, m.Root.MissingError(missing)
 	}
+	if err := m.checkImageProfile(inst); err != nil {
+		return nil, err
+	}
 	ports := m.Root.Ports()
 	// The same-numbered instance of another root without a port plan of its own (production D:\ModAVD next to a test
 	// root that sets no portBase) runs on exactly our ports. Said before the host checks, which would otherwise fail
@@ -175,6 +178,36 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 		return nil, err
 	}
 	return m.launchPlanFor(ctx, inst, settings, memoryMB, window, kernelSURamdisk...)
+}
+
+// checkImageProfile validates the image selected by this AVD instead of
+// assuming every instance uses the root's default API 34 image. Unknown image
+// directories remain readable for externally created AVDs.
+func (m *Manager) checkImageProfile(inst *avd.Instance) error {
+	profile, ok := root.ImageProfileForSystemDir(inst.Config.Value("image.sysdir.1"))
+	if !ok {
+		return nil
+	}
+	if profile.MinEmulatorVersion != "" {
+		got, gotOK := root.ParseEmuBuild(m.Root.EmulatorVersion())
+		min, minOK := root.ParseEmuBuild(profile.MinEmulatorVersion)
+		if !gotOK || !minOK || !got.AtLeast(min) {
+			return errs.Newf(errs.NotReady, "%s 需要 Android 模拟器 %s 或更新版本，当前是 %s", profile.SystemImageName,
+				profile.MinEmulatorVersion, m.Root.EmulatorVersion()).WithAdvice("先更新 ModAVD 的模拟器组件，再使用这个实验档位")
+		}
+	}
+	imageDir := filepath.Join(m.Root.RuntimeSDK(), profile.SystemImageDir)
+	missing := []string{}
+	for _, name := range []string{"system.img", "vendor.img", "kernel-ranchu", "ramdisk.img"} {
+		if !regularFile(filepath.Join(imageDir, name)) {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) > 0 {
+		return errs.Newf(errs.NotReady, "%s 不完整，缺少 %s", profile.SystemImageName, strings.Join(missing, "、")).
+			WithAdvice(fmt.Sprintf("把 %s 解压到 %s", profile.ArchiveURL, imageDir))
+	}
+	return nil
 }
 
 // launchPlanFor is the rest of prepareLaunch, once the checks passed: the instance's ports in the root's plan (free?),

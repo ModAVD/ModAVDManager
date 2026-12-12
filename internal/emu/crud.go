@@ -124,6 +124,7 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 		return nil, err
 	}
 	in, err := avd.Create(m.Root, i, avd.CreateOptions{
+		ImageProfile:   req.ImageProfile,
 		StockInstaller: req.StockInstaller,
 		Title:          req.Title, MemoryMB: memory, CPU: cpu, DataPartitionGB: dataGB, DataDiskManual: manualDisk, FPS: fps, Resolution: resolution,
 		DPI: dpi, Orientation: orientation,
