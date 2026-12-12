@@ -121,7 +121,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		func() { chainBefore = m.setDirectChain(ctx, inst, settings) },
 		func() {
 			// 0a) the guest library fixes (Vulkan driver, ARM translation layer, graphics library). A launched boot of an
-			//     initialized instance has mounted them during the boot animation already (earlyGuestFixes): this only
+			//     initialized instance has mounted them while it booted already (earlyGuestFixes): this only
 			//     finds them mounted. Otherwise mounting them restarts zygote, system_server and every app, so it comes
 			//     first: everything below then runs on the framework that stays, and a change the package manager
 			//     writes with a delay (the stock launcher removed by the first-boot setup) is not lost with the restart.

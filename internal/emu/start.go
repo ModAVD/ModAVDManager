@@ -550,7 +550,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			prog.emit("launch", fmt.Sprintf("实例 %d 的模拟器已拉起（pid %d），等安卓开机", i, p.PID), progressLaunch)
 		}
 
-		// A launched boot of an instance set up before mounts the guest library fixes under the boot animation; the
+		// A launched boot of an instance set up before mounts the guest library fixes while it boots; the
 		// first boot of a new one leaves them to afterBoot (system_server's very first start is not cut short).
 		waitCtx, cancelWait := context.WithCancelCause(ctx)
 		var observed host.Process
