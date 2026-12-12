@@ -278,7 +278,7 @@ function controlName(kind) {
 function featureName(feature) {
   switch (feature) {
     case 'fixed_point': return t('固定点');
-    case 'tap_sequence': return t('顺序点击');
+    case 'tap_sequence': return t('连续点按');
     case 'key_reference': return t('按键引用');
     case 'key_release': return t('松键步骤');
     case 'multi_touch': return t('多指触控');

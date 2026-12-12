@@ -172,7 +172,7 @@ func TestWindowLaunchGateAfterSDKChange(t *testing.T) {
 	if attach, err := CheckLaunch(r, 1, r.EmulatorExe()); errs.CodeOf(err) != errs.Unsupported || attach {
 		t.Fatalf("unlisted guest key: attach=%t err=%v", attach, err)
 	}
-	if err := os.WriteFile(qemu, capabilityImage(t, ".mdkey", manifestV1+"\x00"), 0600); err != nil {
+	if err := os.WriteFile(qemu, capabilityImage(t, ".mdkey", extendedManifestV1+"\x00"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if attach, err := CheckLaunch(r, 1, r.EmulatorExe()); err != nil || !attach {

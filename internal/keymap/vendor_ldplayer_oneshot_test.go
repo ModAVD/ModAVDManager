@@ -70,6 +70,52 @@ func TestLDPlayerOneShotPreview(t *testing.T) {
 	}
 }
 
+func TestLDPlayerOneShotConfigVariants(t *testing.T) {
+	data := string(escapeFixture(t, escapeCurve, escapeMacro))
+	opts := VendorOptions{Source: VendorLDPlayer, KeyboardLayout: VendorUSQWERTY, Capabilities: escapeCapabilities()}
+	want, err := PreviewVendor(strings.NewReader(data), opts)
+	if err != nil || want.Candidate == nil || len(want.Candidate.Profiles[0].Bindings) != 4 {
+		t.Fatalf("unexpected reference preview: %+v, %v", want, err)
+	}
+	for _, test := range []struct{ name, old, replacement string }{
+		{"implicit latency", `,"hireslatency":0`, ""},
+		{"empty cursor", `"cursor":"lolCursor"`, `"cursor":""`},
+		{"default scroll", `"mouseScrollType":2`, `"mouseScrollType":0`},
+		{"disabled message", `"advertising":true`, `"advertising":false`},
+		{"zero display duration", `"advertiseDuration":5000`, `"advertiseDuration":0`},
+		{"custom message", `"advertiseDuration":5000,"advertiseText":""`, `"advertiseDuration":1700,"advertiseText":"Probe"`},
+		{"no message fields", `"advertising":true,"advertiseDuration":5000,"advertiseText":"",`, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			source := strings.Replace(data, test.old, test.replacement, 1)
+			if source == data {
+				t.Fatal("mutation did not change the fixture")
+			}
+			got, err := PreviewVendor(strings.NewReader(source), opts)
+			if err != nil || !reflect.DeepEqual(got, want) {
+				t.Fatalf("variant changed the preview: %+v, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestLDPlayerOneShotConfigKeepsLegacyGates(t *testing.T) {
+	data := string(readVendorTestFixture(t, "ldplayer-direction-and-companion.kmp"))
+	opts := VendorOptions{Source: VendorLDPlayer, KeyboardLayout: VendorUSQWERTY}
+	for _, test := range []struct{ old, replacement string }{
+		{`"mouseScrollType": 0`, `"mouseScrollType": 2`},
+		{`"advertising": false`, `"advertising": true`},
+		{`"discType": 0`, `"discType": 0, "hireslatency": 0`},
+	} {
+		source := strings.Replace(data, test.old, test.replacement, 1)
+		got, err := PreviewVendor(strings.NewReader(source), opts)
+		if err != nil || got.Candidate != nil || len(got.Rows) != 2 ||
+			got.Rows[0].Reason != VendorUnsupportedOptions || got.Rows[1].Reason != VendorUnsupportedOptions {
+			t.Errorf("%s changed wheel or curve eligibility: %+v, %v", test.replacement, got, err)
+		}
+	}
+}
+
 func TestLDPlayerOneShotBoundaries(t *testing.T) {
 	data := string(readVendorTestFixture(t, "ldplayer-point-and-macros.kmp"))
 	opts := VendorOptions{Source: VendorLDPlayer, KeyboardLayout: VendorUSQWERTY}
@@ -95,6 +141,20 @@ func TestLDPlayerOneShotBoundaries(t *testing.T) {
 		{"ambiguous package", "org.example.*", "org.*.example", 4, VendorUnsupportedOptions},
 		{"unknown package mode", `"packageNameType": 1`, `"packageNameType": 2`, 4, VendorUnsupportedOptions},
 		{"unknown latency", `"hireslatency": 0`, `"hireslatency": 1`, 4, VendorUnsupportedOptions},
+		{"invalid latency", `"hireslatency": 0`, `"hireslatency": "0"`, 1, VendorUnsupportedOptions},
+		{"unknown cursor", `"lolCursor"`, `"otherCursor"`, 1, VendorUnsupportedOptions},
+		{"missing cursor", `"cursor": "lolCursor",`, "", 1, VendorUnsupportedOptions},
+		{"missing scroll", `"mouseScrollType": 2,`, "", 1, VendorUnsupportedOptions},
+		{"disc mode", `"discType": 0`, `"discType": 1`, 1, VendorUnsupportedOptions},
+		{"global command", `"extraData": "", "hireslatency"`, `"extraData": "command", "hireslatency"`, 1, VendorUnsupportedOptions},
+		{"invalid advertising", `"advertising": true`, `"advertising": 1`, 1, VendorUnsupportedOptions},
+		{"negative display duration", `"advertiseDuration": 5000`, `"advertiseDuration": -1`, 1, VendorUnsupportedOptions},
+		{"invalid display duration", `"advertiseDuration": 5000`, `"advertiseDuration": "5000"`, 1, VendorUnsupportedOptions},
+		{"invalid display text", `"advertiseText": ""`, `"advertiseText": {}`, 1, VendorUnsupportedOptions},
+		{"mouse center", `"x": 5000`, `"x": 5010`, 1, VendorUnsupportedOptions},
+		{"cancel target", `"cancelPoint": { "x": 0`, `"cancelPoint": { "x": 1`, 1, VendorUnsupportedOptions},
+		{"cancel shortcut", `"cancelKey": 0`, `"cancelKey": 68`, 1, VendorUnsupportedOptions},
+		{"cancel mode", `"cancelMode": 0`, `"cancelMode": 1`, 1, VendorUnsupportedOptions},
 		{"unknown scroll", `"mouseScrollType": 2`, `"mouseScrollType": 1`, 4, VendorUnsupportedOptions},
 		{"unknown config field", `"hireslatency": 0`, `"hireslatency": 0, "otherOption": false`, 4, VendorUnsupportedOptions},
 		{"mouse trigger", `"key": 82`, `"key": 6`, 4, VendorUnsupportedTrigger},

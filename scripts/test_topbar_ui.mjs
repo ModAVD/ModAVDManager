@@ -1391,7 +1391,7 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   assert.equal(apply.disabled, true);
   assert.ok(controls.some(el => el.textContent.includes('源画面 1280 × 720')));
   const cells = () => all(dialog.options.body).filter(el => el.tagName === 'TD').map(el => el.textContent);
-  for (const label of ['普通按键', '1', '方向盘', 'W、S、A、D', '空格', '固定点', '宏顺序点击', '未知操作', '鼠标后退键']) {
+  for (const label of ['普通按键', '1', '方向盘', 'W、S、A、D', '空格', '固定点', '宏连续点按', '未知操作', '鼠标后退键']) {
     assert.ok(cells().includes(label), label);
   }
   assert.ok(cells().includes('宏松键步骤、多指触控引用 [（第 3 项）、0'));

@@ -6,32 +6,27 @@ import (
 )
 
 func ldPlayerOneShotConfig(config vendorObject) bool {
-	if ldPlayerStandard(config) {
-		mouseCenter := !config.has("mouseCenter") || ldPlayerPair(config, "mouseCenter", 5000, 5000)
-		cancelPoint := !config.has("cancelPoint") || ldPlayerPair(config, "cancelPoint", 0, 0)
-		advertiseDuration, durationOK := config.integer("advertiseDuration")
-		advertiseText, textOK := config.text("advertiseText")
-		return mouseCenter && cancelPoint &&
-			(!config.has("advertiseDuration") || durationOK && advertiseDuration == 5000) &&
-			(!config.has("advertiseText") || textOK && advertiseText == "")
-	}
-	// These settings occur together in the KMP used for the fixed-point and
-	// single-run macro tests. Other converters retain their own defaults.
-	scroll, scrollOK := config.integer("mouseScrollType")
-	latency, latencyOK := config.integer("hireslatency")
-	cursor, cursorOK := config.text("cursor")
-	if !scrollOK || scroll != 2 || !latencyOK || latency != 0 || !cursorOK || cursor != "lolCursor" ||
-		string(config["advertising"]) != "true" || len(config) != 12 {
+	// LDPlayer 14.0.39.0 kept fixed holds and immediate Escape pulses
+	// across these variants. An omitted hireslatency changed tap timing,
+	// so this check must not authorize timed macros.
+	scroll, ok := config.integer("mouseScrollType")
+	if !ok || (scroll != 0 && scroll != 2) || !ldPlayerCommonConfig(config) {
 		return false
 	}
-	ordinary := make(vendorObject, len(config)-1)
-	for field, value := range config {
-		ordinary[field] = value
+	if latency, ok := config.integer("hireslatency"); config.has("hireslatency") && (!ok || latency != 0) {
+		return false
 	}
-	delete(ordinary, "hireslatency")
-	ordinary["mouseScrollType"] = []byte("0")
-	ordinary["advertising"] = []byte("false")
-	return ldPlayerStandard(ordinary) && ldPlayerWheelDefaults(ordinary)
+	if raw, found := config["advertising"]; found && string(raw) != "true" && string(raw) != "false" {
+		return false
+	}
+	if duration, ok := config.integer("advertiseDuration"); config.has("advertiseDuration") && (!ok || duration < 0) {
+		return false
+	}
+	if _, ok := config.text("advertiseText"); config.has("advertiseText") && !ok {
+		return false
+	}
+	return (!config.has("mouseCenter") || ldPlayerPair(config, "mouseCenter", 5000, 5000)) &&
+		(!config.has("cancelPoint") || ldPlayerPair(config, "cancelPoint", 0, 0))
 }
 
 func ldPlayerControlFields(data vendorObject, extraData string, allowed ...string) bool {

@@ -149,7 +149,7 @@ const (
 
 func (a Action) validate(field string, v Viewport) error {
 	if a.Type != "sequence" && a.Steps != nil {
-		return invalid(field+".steps", "只有序列动作支持步骤")
+		return invalid(field+".steps", "只有连续点按支持步骤")
 	}
 	if a.Type != "guestKey" && a.Mode != "" {
 		return invalid(field+".mode", "只有客体键动作能指定按松方式")
@@ -187,7 +187,7 @@ func (a Action) validate(field string, v Viewport) error {
 		}
 	case "sequence":
 		if a.Point != nil || a.From != nil || a.To != nil || a.Center != nil || a.Radius != 0 || a.DurationMS != 0 || a.Key != "" {
-			return invalid(field, "序列动作只能设置步骤")
+			return invalid(field, "连续点按只能设置步骤")
 		}
 		return validateSequence(a.Steps, field+".steps")
 	default:
@@ -201,7 +201,7 @@ func (a Action) validate(field string, v Viewport) error {
 
 func validateSequence(steps []Step, field string) error {
 	if len(steps) < 1 || len(steps) > maxSequenceSteps {
-		return invalid(field, "序列必须有 1 到 64 步")
+		return invalid(field, "连续点按必须有 1 到 64 步")
 	}
 	total := 0
 	hasTap := false
@@ -218,7 +218,7 @@ func validateSequence(steps []Step, field string) error {
 				return invalid(stepField+".point", "等待步骤不能设置位置")
 			}
 		default:
-			return invalid(stepField+".type", "序列步骤只支持轻按和等待")
+			return invalid(stepField+".type", "连续点按只支持点按和等待两种步骤")
 		}
 		if !duration(step.DurationMS) {
 			return invalid(stepField+".durationMs", "时长必须是 1 到 10000 毫秒")
@@ -226,10 +226,10 @@ func validateSequence(steps []Step, field string) error {
 		total += step.DurationMS
 	}
 	if !hasTap {
-		return invalid(field, "序列至少需要一个轻按步骤")
+		return invalid(field, "连续点按至少需要一个点按步骤")
 	}
 	if total > maxSequenceDurationMS {
-		return invalid(field, "序列总时长不能超过 60000 毫秒")
+		return invalid(field, "连续点按总时长不能超过 60000 毫秒")
 	}
 	return nil
 }
@@ -271,7 +271,7 @@ func (t Trigger) matches(field, action string) ([]triggerMatch, error) {
 		return nil, invalid(field, "客体键需要普通字母、数字或空格单键")
 	}
 	if action == "sequence" && t.Type != "button" {
-		return nil, invalid(field, "序列动作需要按键或鼠标按钮触发")
+		return nil, invalid(field, "连续点按需要按键或鼠标按钮触发")
 	}
 	if (t.Type == "directional") != (action == "joystick" || action == ldPlayerJoystickAction) {
 		return nil, invalid(field, "方向键和摇杆必须成对设置")

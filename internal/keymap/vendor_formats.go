@@ -333,12 +333,19 @@ func ldPlayerViewport(info vendorObject, requested Viewport) (Viewport, error) {
 }
 
 func ldPlayerStandard(config vendorObject) bool {
+	scroll, ok := config.integer("mouseScrollType")
+	return ok && scroll == 0 && !config.has("hireslatency") &&
+		(!config.has("advertising") || string(config["advertising"]) == "false") &&
+		ldPlayerCommonConfig(config)
+}
+
+func ldPlayerCommonConfig(config vendorObject) bool {
 	extra, extraOK := config.text("extraData")
 	cursor, cursorOK := config.text("cursor")
 	if !extraOK || extra != "" || !cursorOK || (cursor != "" && cursor != "lolCursor") {
 		return false
 	}
-	for _, field := range []string{"discType", "cancelKey", "cancelMode", "mouseScrollType"} {
+	for _, field := range []string{"discType", "cancelKey", "cancelMode"} {
 		if n, ok := config.integer(field); !ok || n != 0 {
 			return false
 		}
@@ -346,14 +353,8 @@ func ldPlayerStandard(config vendorObject) bool {
 	for field := range config {
 		switch field {
 		case "mouseCenter", "mouseScrollType", "discType", "advertising", "advertiseDuration", "advertiseText",
-			"cancelPoint", "cancelKey", "cancelMode", "cursor", "extraData":
+			"cancelPoint", "cancelKey", "cancelMode", "cursor", "extraData", "hireslatency":
 		default:
-			return false
-		}
-	}
-	if raw, found := config["advertising"]; found {
-		var ads bool
-		if json.Unmarshal(raw, &ads) != nil || ads {
 			return false
 		}
 	}
