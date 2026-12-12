@@ -300,6 +300,17 @@ func (s *server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+func (s *server) handleArrangeWindows(w http.ResponseWriter, r *http.Request) {
+	count, err := s.mgr.ArrangeWindows(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Count int `json:"count"`
+	}{count})
+}
+
 // handleClone is POST /api/instances/{i}/clone {"title"}: copies the stopped instance into a new one (emu clone.go).
 // The job is the source's (its card shows the copy's progress); the new instance shows up when it is done. emu
 // refuses a running source and a volume without room; canceling the job removes the half-made copy.

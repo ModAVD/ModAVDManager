@@ -98,6 +98,12 @@ $('feedbackChip').onclick = () => openFeedback();
 $('updChip').onclick = () => openManagerSettings();
 $('createBtn').onclick = $('emptyCreate').onclick = openCreate;
 $('deleteManyBtn').onclick = () => openDeleteMany();
+$('arrangeBtn').onclick = async () => {
+  const button = $('arrangeBtn');
+  button.disabled = true;
+  try { await A.arrangeWindows(); }
+  finally { button.disabled = false; }
+};
 
 const failBox = $('failState');
 const sigs = {};
@@ -143,6 +149,7 @@ function render() {
   }
   $('createBtn').hidden = none || !!failed;
   $('deleteManyBtn').hidden = none || !!failed || !list || list.instances.length < 2;
+  $('arrangeBtn').hidden = !!failed || !root?.arrange_windows_supported || !list || list.instances.length < 2;
   $('viewSeg').hidden = none || !!failed;
   $('summary').hidden = none;
   $('grid').hidden = !!failed || none;

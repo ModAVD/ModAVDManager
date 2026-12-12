@@ -37,7 +37,7 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 function rootInfo() {
   return {
     root: ROOT, sdk: ROOT + '\\sdk', local_sdk: false, adb_exe: ROOT + '\\sdk\\platform-tools\\adb.exe',
-    adb_server_port: 20050, script_adb_server_port: 20049, game_import_supported: true, homepage_supported: true,
+    adb_server_port: 20050, script_adb_server_port: 20049, game_import_supported: true, homepage_supported: true, arrange_windows_supported: true,
     version: db.ready ? '0.35.0' : '', build: db.ready ? 35 : 0, ...(db.ready ? { build_id: 'mas-35' } : {}),
   };
 }
@@ -1104,6 +1104,10 @@ async function handle(url, init) {
   }
   if (p === '/api/diag/recent-instances' && method === 'GET') return json({ instances: [...db.insts.values()].filter(x => x.initialized).map(x => x.index) });
   if (p === '/api/diag/report-config' && method === 'GET') return json({ text: `ModAVD mock 配置信息\nroot=${ROOT}` });
+  if (p === '/api/windows/arrange' && method === 'POST') {
+    const count = [...db.insts.values()].filter(x => x.running && x.window).length;
+    return json({ count: count > 1 ? count : 0 });
+  }
   if (p === '/api/check') {
     await sleep(url.searchParams.get('refresh') ? 2400 : 1300);
     return json(checkResult());

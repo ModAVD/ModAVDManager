@@ -72,6 +72,7 @@ func (s *server) routes() {
 	m.HandleFunc("POST /api/proxy/probe", s.handleProxyProbe)
 	m.HandleFunc("POST /api/open", s.handleOpen)
 	m.HandleFunc("POST /api/window", s.handleWindow)
+	m.HandleFunc("POST /api/windows/arrange", s.handleArrangeWindows)
 	m.HandleFunc("GET /api/components", s.handleComponents)
 	m.HandleFunc("GET /api/components/license", s.handleComponentLicense)
 	m.HandleFunc("GET /api/components/source", s.handleComponentSource)

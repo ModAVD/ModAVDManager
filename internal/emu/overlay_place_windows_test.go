@@ -292,6 +292,20 @@ func placeRestart(t *testing.T, old [4]int, minimize bool, first [4]int) (*overl
 
 func frameOf(e *wintest.Emulator) win.Rect { return win.GeometryOf(e.Main).Frame }
 
+func TestOverlayDoesNotShowDetachedCoverWithoutDesktop(t *testing.T) {
+	r := &overlayRun{lastFrame: rectAt(100, 100, 400, 300)}
+	r.out.Store(&overlayOut{Restarting: true})
+	var shown bool
+	err := win.RunOverlay(win.OverlayOptions{Wake: func(o *win.Overlay) {
+		r.maintain(o, time.Now())
+		shown = o.CoverOf(0) != 0
+		o.Quit()
+	}})
+	if err != nil || shown {
+		t.Fatalf("detached cover with unknown virtual desktop: shown %v, error %v", shown, err)
+	}
+}
+
 // placeLimit is how long these tests wait for the overlay to put a window somewhere (or to end): it only has to be
 // longer than anything that is not stuck. 3 and 5 s were not enough on a busy CI machine (ModAVD/ModAVD#403); a window
 // that is never put there still fails, after this long, with where it is.

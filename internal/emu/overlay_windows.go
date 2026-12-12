@@ -89,6 +89,9 @@ type overlayRun struct {
 	bootID func(ctx context.Context) string // the guest's boot_id ("" when it cannot be read)
 	fixed  atomic.Pointer[overlayOut]       // tests: publish this instead of the machine's decision (pictures of a state)
 
+	desktopForeground func(syscall.GUID) uintptr
+	stillForeground   func(uintptr) bool
+
 	start time.Time
 	// the poller's last answer, read by the window thread
 	out  atomic.Pointer[overlayOut]
@@ -120,6 +123,55 @@ type overlayRun struct {
 	lastMaximized bool
 	place         *bootPlace        // the placing of the replacement window, once one shows
 	workAreas     func() []win.Rect // the displays' work areas (win.WorkAreas; tests replace it)
+	desktopWindow atomic.Pointer[overlayDesktopWindow]
+	desktopState  atomic.Pointer[overlayDesktopState]
+}
+
+type overlayDesktopWindow struct {
+	handle uintptr
+	pid    uint32
+}
+
+type overlayDesktopState struct {
+	window     *overlayDesktopWindow
+	foreground uintptr
+}
+
+// Desktop registration is a call to the Windows shell. Keep it off the
+// overlay thread so a busy shell cannot hold up painting or QEMU's teardown.
+func (r *overlayRun) trackDesktop(ctx context.Context) {
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	var last *overlayDesktopWindow
+	var id syscall.GUID
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			window := r.desktopWindow.Load()
+			if window != last {
+				last, id = window, syscall.GUID{}
+			}
+			if window == nil {
+				continue
+			}
+			if win.WindowProcessID(window.handle) == window.pid {
+				id = win.WindowDesktop(window.handle)
+			}
+			if out := r.out.Load(); out != nil && out.Restarting {
+				r.desktopState.Store(&overlayDesktopState{window, r.desktopForeground(id)})
+			} else {
+				r.desktopState.Store(nil)
+			}
+		}
+	}
+}
+
+func (r *overlayRun) showDetached() bool {
+	state := r.desktopState.Load()
+	return r.lastFrame.Width() > 0 && state != nil && state.window == r.desktopWindow.Load() &&
+		r.stillForeground(state.foreground)
 }
 
 func newOverlayRun(m *Manager, i int, log *logx.Logger, watch host.Process, round string) *overlayRun {
@@ -134,6 +186,8 @@ func newOverlayRun(m *Manager, i int, log *logx.Logger, watch host.Process, roun
 		probe:  func(ctx context.Context) (bool, bool) { return m.bootProbe(ctx, i, 2*time.Second, false) },
 		bootID: func(ctx context.Context) string { _, id, _ := m.guestBoot(ctx, i, false); return id }}
 	r.workAreas = win.WorkAreas
+	r.desktopForeground = win.DesktopForeground
+	r.stillForeground = win.StillForeground
 	if in, err := m.instance(i); err == nil {
 		r.windowTitle = orText(in.Title, in.Name)
 	}
@@ -189,6 +243,7 @@ func (r *overlayRun) run() int {
 		}
 	}()
 	go r.poll(ctx, om, quit)
+	go r.trackDesktop(ctx)
 
 	// whatever ends the loop (a panic included), the windows are given back and the mark is deleted
 	defer r.keeper.Close("exit", 3*time.Second)
@@ -407,7 +462,7 @@ func (r *overlayRun) maintain(o *win.Overlay, now time.Time) {
 	restarting := out != nil && out.Restarting && !r.released
 	qp := r.qemu.Load()
 	if qp == nil {
-		if restarting && r.lastFrame.Width() > 0 {
+		if restarting && r.showDetached() {
 			o.Sync([]win.CoverSpec{{Rect: r.lastFrame, Main: true, Show: true}})
 		} else {
 			o.Sync(nil)
@@ -426,21 +481,28 @@ func (r *overlayRun) maintain(o *win.Overlay, now time.Time) {
 	}
 	var specs []win.CoverSpec
 	id := qemuID{q.PID, q.Created}
-	mainVisible := false
+	var mainCloaked, mainShown bool
 	for _, h := range wins {
 		g := win.GeometryOf(h)
 		if !g.Exists {
 			continue
 		}
-		spec := win.CoverSpec{Owner: h, Show: g.Visible && !g.Minimized, Main: !r.ops.IsToolbar(h)}
+		spec := win.CoverSpec{Owner: h, Show: g.Visible && !g.Minimized && !g.Cloaked, Main: !r.ops.IsToolbar(h)}
 		if spec.Main {
+			mainCloaked = mainCloaked || g.Cloaked
 			if spec.Show {
-				mainVisible = true
+				mainShown = true
 				if to, sized, move := r.followMain(id, g, now, restarting); move {
 					win.MoveBootWindow(h, to, sized)
 				}
 			} else if g.Minimized {
 				r.lastFrame = win.Rect{}
+			}
+			if r.frameOwner == id {
+				window := overlayDesktopWindow{h, pid}
+				if previous := r.desktopWindow.Load(); previous == nil || *previous != window {
+					r.desktopWindow.Store(&window)
+				}
 			}
 			spec.Rect = g.Client
 		} else {
@@ -448,7 +510,12 @@ func (r *overlayRun) maintain(o *win.Overlay, now time.Time) {
 		}
 		specs = append(specs, spec)
 	}
-	if restarting && !mainVisible && r.lastFrame.Width() > 0 {
+	if !mainShown {
+		for i := range specs {
+			specs[i].Show = false
+		}
+	}
+	if restarting && !mainShown && !mainCloaked && r.showDetached() {
 		specs = append(specs, win.CoverSpec{Rect: r.lastFrame, Main: true, Show: true})
 	}
 	o.Sync(specs)

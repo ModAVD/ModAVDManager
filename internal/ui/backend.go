@@ -71,6 +71,7 @@ type backend interface {
 	BossKeyTargets(ctx context.Context) ([]emu.BossKeyTarget, error)
 	ToggleBossKey(ctx context.Context, key string) (*emu.BossKeyToggle, error)
 	ShowHiddenWindows(ctx context.Context) ([]int, error)
+	ArrangeWindows(ctx context.Context) (int, error)
 }
 
 // managerBackend adapts *emu.Manager.

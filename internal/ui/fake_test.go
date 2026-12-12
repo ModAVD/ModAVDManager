@@ -254,6 +254,8 @@ func (b fakeBackend) ToggleBossKey(ctx context.Context, key string) (*emu.BossKe
 	return &emu.BossKeyToggle{Key: key}, nil
 }
 
+func (b fakeBackend) ArrangeWindows(context.Context) (int, error) { return 2, nil }
+
 func (b fakeBackend) ShowHiddenWindows(ctx context.Context) ([]int, error) {
 	b.f.mu.Lock()
 	defer b.f.mu.Unlock()
