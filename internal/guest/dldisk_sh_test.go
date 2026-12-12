@@ -1,12 +1,14 @@
 package guest
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"modavd/internal/testutil"
 )
@@ -68,6 +70,7 @@ func newDDGuest(t *testing.T) *ddGuest {
 	}
 	g.write("/proc/self/mountinfo", "22 1 253:0 / / ro,relatime - ext4 /dev/root ro\n")
 	g.write(ddMedia+".label", ddLabel)
+	g.write("/proc/sys/kernel/random/boot_id", "boot1\n")
 
 	stub := func(name, body string) {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nR=$MODAVD_DLDISK_ROOT\n"+body+"\n"), 0o755); err != nil {
@@ -115,11 +118,21 @@ if [ "$3" = -o ]; then opts=$4; dev=$5; else opts=$5; dev=$3; fi
 dir=$6
 `+fails("mount", "$2 $dir")+`echo "$2 $opts ${dir#$R}" >> "$R/mount.log"
 echo "50 22 7:56 / ${dir#$R} rw,noatime - $2 $dev rw,$opts" >> "$R/proc/self/mountinfo"`)
-	stub("umount", fails("umount", "$1")+`echo "${1#$R}" >> "$R/umount.log"
+	stub("umount", `if [ -f "$R/busy" ]; then echo "Device or resource busy" >&2; exit 1; fi
+`+fails("umount", "$1")+`echo "${1#$R}" >> "$R/umount.log"
 dev=$(grep " ${1#$R} " "$R/proc/self/mountinfo" | awk '{print $(NF-1)}')
 grep -vF " ${1#$R} " "$R/proc/self/mountinfo" > "$R/mountinfo.new"; cp "$R/mountinfo.new" "$R/proc/self/mountinfo"
 case "$dev" in /dev/block/loop*) grep -v "^$dev:" "$R/loops" > "$R/loops.new"; cp "$R/loops.new" "$R/loops" ;; esac
 exit 0`)
+	stub("timeout", `shift; exec "$@"`)
+	stub("am", `echo "$*" >> "$R/am.log"
+rm -f "$R/busy" "$R/running"`)
+	// Advance a cancelled shutdown without sleeping. The next real shutdown is after the hold expires.
+	stub("sleep", `if [ "$1" = 0.25 ] && [ -f "$R/shutting-down" ]; then rm -f "$R/busy" "$R/running"; fi
+[ -f "$R/cancel" ] || exit 0
+echo tick >> "$R/ticks"
+[ "$(grep -c tick "$R/ticks")" -lt 12 ] || echo 0shutdown > "$R/shutdown"`)
+	stub("getprop", `[ "$1" = sys.shutdown.requested ] && cat "$R/shutdown" 2>/dev/null`)
 	// "daemon" starts the watcher through nohup: here that starts nothing, so no loop is left running on the host
 	stub("nohup", `exit 0`)
 	stub("df", `echo "Filesystem 1K-blocks Used Available Use% Mounted on"
@@ -167,6 +180,12 @@ func (g *ddGuest) remove(p string) {
 // run runs `sh modavd-dldisk.sh <action>` and returns its output.
 func (g *ddGuest) run(action string) string {
 	g.t.Helper()
+	out, _ := g.runResult(action)
+	return out
+}
+
+func (g *ddGuest) runResult(action string) (string, error) {
+	g.t.Helper()
 	b, err := Script(DownloadDisk)
 	if err != nil {
 		g.t.Fatal(err)
@@ -175,12 +194,17 @@ func (g *ddGuest) run(action string) string {
 	if err := os.WriteFile(script, b, 0o644); err != nil {
 		g.t.Fatal(err)
 	}
-	cmd := exec.Command(g.sh, "-c", stubbedSh, "sh", filepath.ToSlash(script), action)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, g.sh, "-c", stubbedSh, "sh", filepath.ToSlash(script), action)
 	cmd.Env = g.env
-	b, _ = cmd.CombinedOutput()
+	b, err = cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		g.t.Fatal(ctx.Err())
+	}
 	out := strings.ReplaceAll(string(b), "\r", "")
 	g.t.Logf("%s: %s", action, out) // shown when the test fails
-	return out
+	return out, err
 }
 
 func (g *ddGuest) mountedOn(p string) bool {
@@ -902,5 +926,122 @@ func TestDownloadDiskOff(t *testing.T) {
 	out = g.run("off")
 	if !g.exists(ddInner+"/upper/file_3/c.downloading") || !strings.Contains(out, "disk in use, kept") {
 		t.Errorf("after a refused unmount: output %q", out)
+	}
+}
+
+// A manager release must let /data go without turning an ordinary shutdown into off.
+func TestDownloadDiskRelease(t *testing.T) {
+	g := newDDGuest(t)
+	g.install()
+	g.launched()
+	g.run("once")
+	g.wantOnDisk("before release")
+	g.write(ddInner+"/upper/a.downloading", "partial")
+	g.write(ddDisk+"/view", g.root+"/elsewhere\n")
+	for range 2 {
+		if out, err := g.runResult("release"); err != nil {
+			t.Fatalf("release: %v: %s", err, out)
+		}
+	}
+	g.run("once") // a pass racing shutdown must not put the disk back
+	if g.read("/umount.log") != ddOver+"\n"+ddInner || g.mountedOn(ddOver) || g.mountedOn(ddInner) ||
+		g.read("/loops") != "" || g.exists("/am.log") {
+		t.Fatalf("mounts after release: %s, unmounts: %s", g.read("/proc/self/mountinfo"), g.read("/umount.log"))
+	}
+	if !g.exists(ddDisk+"/dl.img") || g.read(ddInner+"/upper/a.downloading") != "partial" || g.exists(ddLower+"/a.downloading") {
+		t.Error("release deleted the image, lost the download or copied it back")
+	}
+	g.write("/proc/sys/kernel/random/boot_id", "boot2\n")
+	g.run("daemon")
+	g.wantOnDisk("next boot")
+	if g.calls("mke2fs.log") != 1 || g.read(ddInner+"/upper/a.downloading") != "partial" {
+		t.Error("did not reuse the image")
+	}
+}
+
+func TestDownloadDiskReleaseBusy(t *testing.T) {
+	g := newDDGuest(t)
+	g.install()
+	g.run("once")
+	g.write("/busy", "")
+	g.write("/running", ddUID+"\n")
+	g.write("/shutdown", "0userrequested\n")
+	if out, err := g.runResult("watch"); err == nil || !strings.Contains(out, "disk still busy") || g.exists("/am.log") {
+		t.Fatalf("watcher should not call am during shutdown: %v, %s", err, out)
+	}
+	g.wantOnDisk("view busy")
+	g.remove("/shutdown")
+	g.remove("/busy") // still running, between writes
+	if out, err := g.runResult("release"); err != nil || g.read("/am.log") != "force-stop --user 0 "+ddPkg ||
+		g.read("/umount.log") != ddOver+"\n"+ddInner {
+		t.Fatalf("failed to retry busy view for its owner: %v, %s", err, out)
+	}
+}
+
+func TestDownloadDiskReleaseDuringAndroidShutdown(t *testing.T) {
+	g := newDDGuest(t)
+	g.install()
+	g.run("once")
+	g.write("/running", ddUID+"\n")
+	g.write("/shutting-down", "")
+	g.write("/shutdown", "0userrequested\n")
+	if out, err := g.runResult("watch"); err != nil || g.exists("/am.log") ||
+		g.read("/umount.log") != ddOver+"\n"+ddInner || g.read("/loops") != "" {
+		t.Fatalf("watcher did not wait for Android to stop the owner: %v, %s", err, out)
+	}
+}
+
+func TestDownloadDiskReleaseDoesNotTouchForeignMount(t *testing.T) {
+	g := newDDGuest(t)
+	g.install()
+	g.run("once")
+	g.write("/running", ddUID+"\n")
+	mi := strings.Replace(g.read("/proc/self/mountinfo"), "upperdir="+g.root+ddInner+"/upper", "upperdir=/other", 1)
+	g.write("/proc/self/mountinfo", mi+"\n")
+	if out, err := g.runResult("release"); err == nil || g.exists("/umount.log") || g.exists("/am.log") {
+		t.Fatalf("foreign mount at the same path: %v, %s", err, out)
+	}
+	g.wantOnDisk("unrelated overlay")
+}
+
+func TestDownloadDiskReleaseRacingPass(t *testing.T) {
+	g := newDDGuest(t)
+	g.install()
+	g.run("once")
+	g.mkdir(ddBase + "/.lock")
+	if out, err := g.runResult("release"); err == nil || !g.exists(ddBase+"/.lock") || !strings.Contains(out, "setup still busy") {
+		t.Fatalf("did not respect a pass in progress: %v, %s", err, out)
+	}
+	g.wantOnDisk("setup in progress")
+	g.remove(ddBase + "/.lock")
+	g.write("/shutdown", "1reboot\n")
+	if out, err := g.runResult("watch"); err != nil || g.read("/umount.log") != ddOver+"\n"+ddInner || g.read("/loops") != "" {
+		t.Fatalf("watcher did not retry release at shutdown: %v, %s", err, out)
+	}
+}
+
+func TestDownloadDiskReleaseCancelled(t *testing.T) {
+	g := newDDGuest(t)
+	g.install()
+	g.run("once")
+	g.run("release")
+	g.write("/cancel", "")
+	if out, err := g.runResult("watch"); err != nil || g.calls("mount.log") != 4 ||
+		g.calls("umount.log") != 4 || g.calls("mke2fs.log") != 1 {
+		t.Fatalf("watcher did not remount after a cancelled shutdown and release on a later shutdown: %v, %s", err, out)
+	}
+}
+
+// init may have already unmounted inner. The overlay still pins the loop.
+func TestDownloadDiskReleaseAfterInnerUnmount(t *testing.T) {
+	g := newDDGuest(t)
+	g.install()
+	g.run("once")
+	mi := g.read("/proc/self/mountinfo")
+	g.write("/proc/self/mountinfo", mi[strings.LastIndex(mi, "\n")+1:]+"\n")
+	const other = "/dev/block/loop99: [fd00]:12 (" + ddDisk + "/dl.img.bak)"
+	g.write("/loops", other+"\n"+g.read("/loops")+"\n")
+	if out, err := g.runResult("release"); err != nil || g.read("/umount.log") != ddOver || g.read("/loops") != other {
+		t.Fatalf("wrong view or loop after inner disappeared: %v, %s, loops %q", err, out, g.read("/loops"))
 	}
 }

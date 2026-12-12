@@ -1,6 +1,15 @@
 package emu
 
-import "testing"
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"modavd/internal/guest"
+)
 
 func TestDownloadDiskReport(t *testing.T) {
 	// the watcher runs, one listed game is installed and on its disk
@@ -45,5 +54,63 @@ func TestDownloadDiskNotes(t *testing.T) {
 	}
 	if got := downloadDiskNotes("\n"); got != "" {
 		t.Errorf("no notes: %q", got)
+	}
+}
+
+func TestDownloadDiskProbe(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	dir := t.TempDir()
+	disk := filepath.Join(dir, "modavd-dldisk", "ak")
+	if err := os.MkdirAll(disk, 0755); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want string) {
+		t.Helper()
+		cmd := exec.Command("sh", "-c", strings.ReplaceAll(downloadDiskProbe, guest.RemoteDir, ".")+"echo home")
+		cmd.Dir = dir
+		if got, err := cmd.Output(); err != nil || string(got) != want {
+			t.Fatalf("probe: %q, want %q, err=%v", got, want, err)
+		}
+	}
+	check("home\n")
+	if err := os.WriteFile(filepath.Join(disk, "dl.img"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("dldisk\nhome\n")
+}
+
+// A missing or older guest copy must never run as root. The fake su replaces
+// the file before consuming stdin to check that it receives the verified copy.
+func TestDownloadDiskReleaseCommand(t *testing.T) {
+	for _, tool := range []string{"sh", "head", "sha256sum"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("no %s", tool)
+		}
+	}
+	script, err := guest.Script(guest.DownloadDisk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	command := `su() { [ "$*" = "0 sh -s release" ] || exit 1; echo changed > "$p"; cat; }; ` +
+		strings.ReplaceAll(downloadDiskReleaseCommand(), guest.RemoteDir, ".")
+	for _, data := range [][]byte{nil, []byte("old"), append(bytes.Clone(script), 'x'), script} {
+		if data != nil {
+			if err := os.WriteFile(filepath.Join(dir, guest.DownloadDisk), data, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cmd := exec.Command("sh", "-c", command)
+		cmd.Dir = dir
+		got, err := cmd.Output()
+		var want []byte
+		if bytes.Equal(data, script) {
+			want = script
+		}
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("guest script of %d bytes: got %d bytes, want %d, err=%v", len(data), len(got), len(want), err)
+		}
 	}
 }

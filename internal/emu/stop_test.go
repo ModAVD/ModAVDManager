@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"slices"
@@ -188,6 +189,48 @@ func TestRunStopSendsAppHome(t *testing.T) {
 	}
 }
 
+func TestRunStopDownloadDiskRelease(t *testing.T) {
+	saved := homeWait
+	t.Cleanup(func() { homeWait = saved })
+	homeWait = 20 * time.Millisecond
+	f := &stopFake{homeApp: true, syncOK: true, gracefulWhy: "timeout"}
+	ops := f.ops()
+	ops.releaseDownloadDisk = func(timeout time.Duration) {
+		if timeout != 2*time.Second || time.Since(f.at["home"]) < homeWait {
+			t.Fatalf("release timeout %v, %v after HOME", timeout, time.Since(f.at["home"]))
+		}
+		f.calls = append(f.calls, "release")
+	}
+	method, synced, err, _ := runStopOps(context.Background(), false, ops)
+	if err != nil || method != "sync_kill" || !synced ||
+		strings.Join(f.calls, ",") != "prepare,home,release,sync,graceful,sync,console_kill,alive" {
+		t.Fatalf("fallback: %s %v %v %v", method, synced, err, f.calls)
+	}
+
+	short, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	canceled, stop := context.WithCancel(context.Background())
+	stop()
+	for _, tc := range []struct {
+		ctx     context.Context
+		elapsed time.Duration
+		force   bool
+	}{
+		{context.Background(), 7 * time.Second, false},
+		{context.Background(), 0, true},
+		{short, 0, false},
+		{canceled, 0, false},
+	} {
+		f = &stopFake{syncOK: true}
+		ops = f.ops()
+		ops.releaseDownloadDisk = func(time.Duration) { t.Fatalf("unexpected release: %+v", tc) }
+		_, _, err = runStop(tc.ctx, logx.Nop(), 3, tc.force, time.Now().Add(-tc.elapsed), ops)
+		if !slices.Contains(f.calls, "sync") || (err != nil) != (tc.ctx.Err() != nil) {
+			t.Fatalf("stop %+v: %v %v", tc, f.calls, err)
+		}
+	}
+}
+
 // A failed sync before the shutdown command is a warning; the shutdown goes ahead.
 func TestRunStopSyncBeforeShutdownFails(t *testing.T) {
 	f := &stopFake{}
@@ -324,10 +367,21 @@ func TestStopOpsShutdownCommands(t *testing.T) {
 	if sent, failure := ops.home(homeTimeout); sent || failure != "" {
 		t.Fatalf("home screen in front: sent %v, %q", sent, failure)
 	}
-	t.Setenv(fakeAdbHomeEnv, "app")
+	ops.releaseDownloadDisk(downloadDiskReleaseTimeout) // no disk: no extra command
+	t.Setenv(fakeAdbHomeEnv, "dldisk\r\napp")
 	if sent, failure := ops.home(homeTimeout); !sent || failure != "" {
 		t.Fatalf("app in front: sent %v, %q", sent, failure)
 	}
+	// An old script or a busy disk may reject release. The original sync and shutdown must still work.
+	m.ADB.Exec = func(ctx context.Context, args []string, out, stderr io.Writer) int {
+		code := fakeAdbInProcess(ctx, args, out, stderr)
+		if slices.Contains(args, downloadDiskReleaseCommand()) {
+			return 2
+		}
+		return code
+	}
+	ops.releaseDownloadDisk(downloadDiskReleaseTimeout)
+	m.ADB.Exec = nil
 	if ok, out := ops.sync(shutdownSyncTimeout); !ok {
 		t.Fatalf("sync: %s", out)
 	}
@@ -352,7 +406,7 @@ func TestStopOpsShutdownCommands(t *testing.T) {
 			cmds = append(cmds, strings.Join(args[i+1:], " "))
 		}
 	}
-	if !slices.Equal(cmds, []string{guestHomeScript, guestHomeScript, "sync", "svc power shutdown"}) {
+	if !slices.Equal(cmds, []string{guestHomeScript, guestHomeScript, downloadDiskReleaseCommand(), "sync", "svc power shutdown"}) {
 		t.Fatalf("shell commands %q", cmds)
 	}
 }

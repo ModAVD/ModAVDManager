@@ -57,6 +57,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -90,7 +91,8 @@ const shutdownProbeTimeout = 2 * time.Second
 
 // guestHomeScript presses HOME unless nothing or the home screen is in front (the top resumed activity is the home
 // activity's package), and says which: "app" when it pressed it, "home" when not.
-const guestHomeScript = `home=$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tail -n 1); ` +
+// An extra "dldisk" line indicates a download disk to release before sync.
+const guestHomeScript = downloadDiskProbe + `home=$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tail -n 1); ` +
 	`top=$(dumpsys activity activities | grep -m 1 topResumedActivity); ` +
 	`case "$top" in ""|*=null*|*" ${home%%/*}/"*) echo home ;; *) input keyevent KEYCODE_HOME && echo app ;; esac`
 
@@ -365,6 +367,8 @@ type stopOps struct {
 	// home sends an app in the foreground home within timeout (guestHomeScript): sent, and adb's output when the
 	// command failed ("" when it ran).
 	home func(timeout time.Duration) (bool, string)
+	// releaseDownloadDisk is optional, only after HOME and only ahead of the normal shutdown sync.
+	releaseDownloadDisk func(timeout time.Duration)
 	// graceful asks Android to shut down and waits up to window for qemu to exit by itself; "" when it did, else why
 	// not.
 	graceful func(window time.Duration) string
@@ -535,6 +539,16 @@ func runStop(ctx context.Context, log *logx.Logger, i int, force bool, started t
 	if err := sendHome(ctx, log, i, ops.home); err != nil {
 		return "graceful", false, err
 	}
+	// A download disk can hold /data busy through shutdown. Only spend spare
+	// time on it, leaving the full sync timeout and Android's minimum window.
+	left := gracefulWindow(time.Since(started))
+	if deadline, ok := ctx.Deadline(); ok {
+		left = min(left, time.Until(deadline))
+	}
+	if ops.releaseDownloadDisk != nil && ctx.Err() == nil &&
+		left >= downloadDiskReleaseTimeout+shutdownSyncTimeout+gracefulWindowMin {
+		ops.releaseDownloadDisk(downloadDiskReleaseTimeout)
+	}
 	// Before the shutdown command, while adbd surely answers (see the header comment). A failure is only a warning.
 	presynced := syncBeforeShutdown(log, i, ops.sync)
 	if err := stopCanceled(ctx, i); err != nil {
@@ -650,6 +664,7 @@ func (m *Manager) stopOpsFor(ctx context.Context, i int, p host.Process) stopOps
 	closeRun := func(timeout time.Duration, args ...string) adb.Result {
 		return m.ADB.Run(ctx, adb.RunOptions{Serial: serial, Timeout: timeout, Reregister: false, TotalTimeout: true}, args...)
 	}
+	var hasDownloadDisk bool
 	return stopOps{
 		prepare: func() (string, string) { return m.ADB.PrepareForClose(ctx, console, adbServerStartOnClose) },
 		beforeShutdown: func(budget time.Duration) {
@@ -662,7 +677,19 @@ func (m *Manager) stopOpsFor(ctx context.Context, i int, p host.Process) stopOps
 			if res.Code != 0 {
 				return false, fmt.Sprintf("返回码 %d: %s", res.Code, res.Out)
 			}
-			return strings.TrimSpace(res.Out) == "app", ""
+			lines := outputLines(strings.TrimSpace(res.Out))
+			hasDownloadDisk = slices.Contains(lines, "dldisk")
+			return slices.Contains(lines, "app"), ""
+		},
+		releaseDownloadDisk: func(timeout time.Duration) {
+			if !hasDownloadDisk || !root.CurrentPlatform().Windows() {
+				return
+			}
+			if command := downloadDiskReleaseCommand(); command != "" {
+				if res := closeRun(timeout, "shell", command); res.Code != 0 {
+					m.Log.Debugf("modavd-dldisk.sh release (mas_%d): rc=%d", i, res.Code)
+				}
+			}
 		},
 		graceful: func(window time.Duration) string {
 			return gracefulShutdown(m.Log, i, window, gracefulSteps{

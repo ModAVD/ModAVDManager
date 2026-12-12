@@ -2,6 +2,7 @@ package emu
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"strings"
 	"time"
@@ -26,6 +27,28 @@ import (
 // downloadDiskTimeout covers the script's wait for the shared storage (20 s), making an image (about a second) and
 // the journal replay of one that was in use at a hard kill.
 const downloadDiskTimeout = 90 * time.Second
+
+// Piggyback on HOME. A watcher runs even on guests without a game, so look
+// for an image, not the watcher or its directory. No extra adb round trip.
+const downloadDiskProbe = `for img in ` + guest.RemoteDir + `/modavd-dldisk/*/dl.img; do ` +
+	`if [ -f "$img" ]; then echo dldisk; break; fi; done; `
+
+const downloadDiskReleaseTimeout = 2 * time.Second
+
+// Only run the embedded version of the script as root. Read a bounded
+// snapshot as shell and pass those same bytes to su, never reopen a path
+// under /data/local/tmp after checking it. The sentinel keeps trailing LFs.
+func downloadDiskReleaseCommand() string {
+	script, err := guest.Script(guest.DownloadDisk)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf(`p=%s; [ -f "$p" ] && [ ! -L "$p" ] || exit 0; `+
+		`s=$(head -c %d "$p" && echo x) || exit 1; s=${s%%x}; `+
+		`set -- $(printf %%s "$s" | sha256sum); [ "$1" = %x ] || exit 0; `+
+		`printf %%s "$s" | su 0 sh -s release`,
+		guest.Remote(guest.DownloadDisk), len(script)+1, sha256.Sum256(script))
+}
 
 // setupDownloadDisk starts the watcher, which makes one pass before it returns: the disks are in place before the
 // boot is reported as done and a script starts the game. It has to come after the guest library fixes: their
