@@ -453,4 +453,3 @@ func TickCount64() int64 {
 	r, _, _ := procGetTickCount64.Call()
 	return int64(r)
 }
-

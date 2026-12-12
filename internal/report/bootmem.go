@@ -140,7 +140,7 @@ func bootMemoryText(boots []*bootMemoryBoot) []string {
 			out = append(out, fmt.Sprintf("  头 %d 分钟：%s", hostmem.DenseMinutes, d))
 		}
 		if later := hostmem.Judge(b.samples, hostmem.DenseMinutes, -1); later.Samples > 0 {
-			out = append(out, fmt.Sprintf("  %d 分钟以后（只记变化大的和每 10 分钟一次）：%s", hostmem.DenseMinutes, later.Details()))
+			out = append(out, fmt.Sprintf("  %d 分钟以后（读得到宿主进程 CPU 时每分钟一条，读不到时只记变化大的和每 10 分钟一次）：%s", hostmem.DenseMinutes, later.Details()))
 		}
 		if len(b.topCPU) > 0 {
 			cpu := make([]hostmem.CPUProcess, 0, len(b.topCPU))
@@ -170,4 +170,3 @@ func bootMemoryText(boots []*bootMemoryBoot) []string {
 	}
 	return out
 }
-

@@ -77,5 +77,8 @@
   "退出": "Exit",
   "遮罩已经在这个进程里开着": null,
   "锁文件 %s 加锁失败: %v": "Failed to lock lock file %s: %v",
-  "锁文件 %s 查询失败: %v": "Failed to query lock file %s: %v"
+  "锁文件 %s 查询失败: %v": "Failed to query lock file %s: %v",
+  "读取优先级": "read priority",
+  "这个 Windows 版本没有 GetPriorityClass": "This Windows version has no GetPriorityClass",
+  "读取%s的优先级失败: %v": "Failed to read the priority of %s: %v"
 }

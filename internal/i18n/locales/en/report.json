@@ -5,7 +5,7 @@
   "    ……这块后面还有 %d 行没列，见 logs\\%s": null,
   "    本 ModAVD 目录的 avd 下没有这个实例，跳过": null,
   "    状态不是 device，跳过": null,
-  "  %d 分钟以后（只记变化大的和每 10 分钟一次）：%s": null,
+  "  %d 分钟以后（读得到宿主进程 CPU 时每分钟一条，读不到时只记变化大的和每 10 分钟一次）：%s": null,
   "  %s 出错：%s": null,
   "    写盘失败期间另有 %d 次采样中断": null,
   "  %s：事件发生时没有可用的宿主采样": null,
@@ -432,5 +432,6 @@
   "实例根所在盘": null,
   "无法读取宿主存储信息": "Could not read host storage information",
   "  没有匹配实例盘或归属未知的事件。": null,
-  "实例目录尚未创建，以下按 ModAVD 根目录查询。": null
+  "实例目录尚未创建，以下按 ModAVD 根目录查询。": null,
+  "  宿主 CPU 前几名（采样最高）：%v": null
 }

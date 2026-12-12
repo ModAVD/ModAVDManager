@@ -1244,5 +1244,18 @@
   "实例 %d %s这次不写进覆盖层: %s": "Instance %d: %s not written into the overlay this time: %s",
   "实例 %d 覆盖层里的旧版客体库补丁（%s）换不了新版，已删掉，下次开机按原版重新挂: %s": "Instance %d: the older guest library patches in the overlay (%s) cannot be replaced by the new version; deleted, the next start mounts them again from the originals: %s",
   "转译层直接链接总开关（开机脚本）": "the master switch of the translation layer's direct chaining (an init script)",
-  "实例 %d 转译层直接链接的总开关这次开机才打开，重启一次 zygote 让它生效（之后的开机由覆盖层里的开机脚本在 zygote 之前打开）": "Instance %d: the master switch of the translation layer's direct chaining was only turned on in this boot; zygote is restarted once so it takes effect (later boots have it on before zygote, from the init script in the overlay)"
+  "实例 %d 转译层直接链接的总开关这次开机才打开，重启一次 zygote 让它生效（之后的开机由覆盖层里的开机脚本在 zygote 之前打开）": "Instance %d: the master switch of the translation layer's direct chaining was only turned on in this boot; zygote is restarted once so it takes effect (later boots have it on before zygote, from the init script in the overlay)",
+  "实际优先级读不到（%v）": "actual priority unreadable (%v)",
+  "实际优先级 %s（0x%x）": "actual priority %s (0x%x)",
+  "实际亲和性掩码读不到（%v）": "actual affinity mask unreadable (%v)",
+  "实际亲和性掩码 0x%x": "actual affinity mask 0x%x",
+  "实际进程节流状态读不到（%v）": "actual power throttling state unreadable (%v)",
+  "实际进程节流 controlled=%t、throttled=%t": "actual power throttling controlled=%t, throttled=%t",
+  "低": "idle",
+  "低于正常": "below normal",
+  "正常": "normal",
+  "高于正常": "above normal",
+  "高": "high",
+  "实时": "realtime",
+  "宿主 CPU 前几名：%v": null
 }

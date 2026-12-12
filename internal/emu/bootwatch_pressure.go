@@ -329,4 +329,3 @@ func (w *bootWatch) logOtherEmulators(now time.Time, bootS int64, procs []host.P
 		logx.Fields{hostmem.OthersField: hostmem.Others{Instance: w.i, QemuPID: w.q.PID, QemuCreated: w.q.Created,
 			BootS: bootS, List: list}})
 }
-

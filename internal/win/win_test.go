@@ -1178,4 +1178,3 @@ func TestSetEmulatorWindowsVisible(t *testing.T) {
 		t.Errorf("parent process: %d %v", n, err)
 	}
 }
-

@@ -143,4 +143,3 @@ func call(p *syscall.LazyProc, args ...uintptr) (r uintptr, err error) {
 	}
 	return r, e
 }
-

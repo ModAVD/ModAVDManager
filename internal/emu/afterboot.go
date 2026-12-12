@@ -456,7 +456,7 @@ func priorityClassText(class uint32) string {
 	switch class {
 	case 0x40:
 		return "低"
-	case 0x400:
+	case 0x4000:
 		return "低于正常"
 	case 0x20:
 		return "正常"

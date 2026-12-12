@@ -753,4 +753,3 @@ func (m *Manager) watchStartLock(i int) (*host.FileLock, error) {
 	}
 	return l, nil
 }
-

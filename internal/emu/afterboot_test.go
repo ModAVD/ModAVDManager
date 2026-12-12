@@ -233,4 +233,3 @@ func TestAppendInstanceLog(t *testing.T) {
 		t.Fatalf("log = %q", b)
 	}
 }
-

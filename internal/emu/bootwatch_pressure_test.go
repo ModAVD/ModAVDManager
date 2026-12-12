@@ -292,4 +292,3 @@ func TestBootWatchTopCPU(t *testing.T) {
 		t.Fatalf("top CPU = %+v, want qemu near 50%% and no new processes", got)
 	}
 }
-
