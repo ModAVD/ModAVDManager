@@ -123,8 +123,8 @@ const (
 	// ResWatch logs every change of Arknights' resource index and manifests, and what they hold when the game reports
 	// that it cannot load them (read-only, modavd only, ModAVD/ModAVD#89).
 	ResWatch = "modavd-reswatch.sh"
-	// QuietNotifs turns off the system's data warning and limit; apps' notifications stay (modavd only,
-	// ModAVD/ModAVD#359).
+	// QuietNotifs turns off the system's data warning and limit and the Safety Center's notifications; apps'
+	// notifications stay (modavd only, ModAVD/ModAVD#359).
 	QuietNotifs = "modavd-quietnotifs.sh"
 	// LaunchPrefetch replays into the page cache, after a boot, the file ranges the game played last read at its last
 	// start, and records them while there is no record (read-only for the game's files, modavd only,
