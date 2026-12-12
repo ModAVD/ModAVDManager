@@ -49,8 +49,9 @@ type bridgeBoot struct {
 	overlay *overlayHandle
 	// prep: the first boot is known to be followed by the bridge's install and a restart (bridgePrepLaunch), so it gets
 	// only bridgePrepShare of the bar and the boots after it have room to go on
-	prep       bool
-	backupLock *host.FileLock
+	prep        bool
+	backupLock  *host.FileLock
+	confirmQemu *host.Process // a late verification may only adopt this boot, never launch
 }
 
 // bridgePrepShare: the part of the task's bar (per mille) a first boot that only prepares the bridge's install spreads over.

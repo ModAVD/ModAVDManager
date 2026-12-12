@@ -343,6 +343,9 @@ func (m *Manager) confirmBridgeBoot(ctx context.Context, i int, opt StartOptions
 	if retry && m.bootStopped(i, res.qemu) {
 		return nil, snap.bootFailure(ctx, dir, i, errBootStopped, "")
 	}
+	if retry && bootWindowClosing(res.qemu) {
+		return nil, snap.bootFailure(ctx, dir, i, errBootClosing, "")
+	}
 	if err := ctxErr(ctx); err != nil {
 		if retry {
 			return nil, snap.bootFailure(ctx, dir, i, err, "")
@@ -481,6 +484,10 @@ func (b *bridgeBoot) resumeUpdate(ctx context.Context) (*bridgeSnapshot, error) 
 			}
 			if running && q.Created > snap.PreviousQemu {
 				if up, _, _ := m.guestBoot(ctx, i, true); up && bridgeGuestIDHook(m, ctx, i, true) == snap.Payload {
+					if m.bootStopped(i, q) || bootWindowClosing(q) {
+						return nil, bridgeRecoveryError(i, errBootStopped, "")
+					}
+					b.confirmQemu = &q
 					snap.RetryBoot = true
 					return snap, nil
 				}

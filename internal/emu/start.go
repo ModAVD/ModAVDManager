@@ -458,15 +458,20 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		if err != nil {
 			return nil, err
 		}
-		if w := opt.watchQemu; w != nil && (!running || p.PID != w.PID || p.Created != w.Created) {
-			// the watched qemu is gone (or replaced): a boot watch never launches an emulator
-			return nil, errs.Newf(errs.LaunchFailed, "实例 %d 的模拟器（pid %d）已不在运行", i, w.PID)
-		}
 		if running && opt.watchQemu == nil && m.guestShuttingDown(ctx, i) {
 			var err error
 			if p, running, err = m.waitShutdown(ctx, i, p, prog); err != nil {
 				return nil, err
 			}
+		}
+		// A boot watch and a late verification after a timeout can only adopt
+		// the observed qemu. An intervening shutdown must not launch another one.
+		only := opt.watchQemu
+		if only == nil && opt.bridgeBoot != nil {
+			only = opt.bridgeBoot.confirmQemu
+		}
+		if only != nil && (!running || p.PID != only.PID || p.Created != only.Created) {
+			return nil, errs.Newf(errs.LaunchFailed, "实例 %d 的模拟器（pid %d）已不在运行", i, only.PID)
 		}
 		// no switch between window and headless while it runs (StartOptions.Window); when that cannot be told, it is
 		// adopted as it runs
@@ -621,7 +626,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		if err == nil {
 			break
 		}
-		if relaunchAfterAdoptedGone(round, opt.watchQemu != nil, err, time.Since(adoptedAt), stopSeen) {
+		if relaunchAfterAdoptedGone(round, only != nil, err, time.Since(adoptedAt), stopSeen) {
 			// Most likely a guest that was powering off and no longer answered adb, so guestShuttingDown could not
 			// tell: boot the instance as asked. Its setup marker, if any, names a boot that is over now.
 			m.Log.Infof("ModAVD 实例 %d 接管的模拟器（pid %d）没等安卓开机完成就退出了（多半是正在关机），重新开机",

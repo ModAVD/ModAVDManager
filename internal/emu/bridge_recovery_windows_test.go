@@ -503,7 +503,9 @@ func TestBridgeUpdateRetryVerification(t *testing.T) {
 			if !m.recordStoppedQemu(i, q) {
 				t.Fatal("failed to record stop")
 			}
-			return ""
+			if q.Created == 11 {
+				return ""
+			}
 		}
 		return guest
 	})
@@ -512,8 +514,11 @@ func TestBridgeUpdateRetryVerification(t *testing.T) {
 	withVar(t, &bridgeFindQemu, func(*Manager, int) (host.Process, bool, error) { return q, true, nil })
 	withVar(t, &guestBootRead, func(int, bool) (bool, string, bool) { return up, "", false })
 	var failure error
-	withVar(t, &bridgeStart, func(*Manager, context.Context, int, StartOptions) (*StartResult, error) {
+	withVar(t, &bridgeStart, func(_ *Manager, _ context.Context, _ int, opt StartOptions) (*StartResult, error) {
 		boots++
+		if boots == 7 && (opt.bridgeBoot.confirmQemu == nil || opt.bridgeBoot.confirmQemu.Created != q.Created) {
+			t.Fatal("late verification was not bound to the running process")
+		}
 		return &StartResult{qemu: q}, failure
 	})
 	start := func(ok bool, want int) {
@@ -558,7 +563,30 @@ func TestBridgeUpdateRetryVerification(t *testing.T) {
 	q.Created++
 	s.RetryBoot = false
 	save()
+	stopOnRead = true
+	start(false, 6) // an independent stop during the late probe must not cause a new launch
+	stopOnRead = false
+	q.Created++
 	start(true, 7) // now the running guest demonstrably loaded the target
+}
+
+func TestBridgeUpdateLateGuestGone(t *testing.T) {
+	m, i := opsTestInstance(t)
+	dir := avd.Dir(m.Root, i)
+	s := bridgeUpdateFixture(t, m, i).bridgeSnapshot
+	s.Previous, s.PreviousQemu = oldBridgeID, 10
+	if err := s.save(dir); err != nil {
+		t.Fatal(err)
+	}
+	withVar(t, &bridgeFindQemu, func(*Manager, int) (host.Process, bool, error) { return host.Process{PID: 1, Created: 11}, true, nil })
+	withVar(t, &guestBootRead, func(int, bool) (bool, string, bool) { return true, "", false })
+	withVar(t, &bridgeGuestIDHook, func(*Manager, context.Context, int, bool) string { return s.Payload })
+	withVar(t, &startFindQemu, func(*Manager, int) (host.Process, bool, error) { return host.Process{}, false, nil })
+	_, err := m.Start(context.Background(), i, StartOptions{})
+	saved := readBridgeSnapshot(dir)
+	if errs.CodeOf(err) != errs.LaunchFailed || saved == nil || saved.RetryBoot || !markerExists(filepath.Join(dir, bridgeBackupDir)) {
+		t.Fatal(err, saved)
+	}
 }
 
 func TestBridgeUpdateMissingBackup(t *testing.T) {
