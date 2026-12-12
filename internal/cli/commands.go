@@ -320,6 +320,11 @@ func init() {
 			run:   runCheck, human: humanOf(formatCheck),
 		},
 		{
+			name: "usage", summary: "查看根目录的存储用量和磁盘剩余空间",
+			details: "按实际占用统计实例、组件、缓存和日志。跳过符号链接和重解析点，读不到的项目不计入合计。--json 的大小单位为字节，free_bytes 为 null 表示剩余空间未知。",
+			run:     runUsage, human: humanOf(formatUsage),
+		},
+		{
 			name: "report-config", args: "[--no-clipboard]", summary: "复制电脑配置和实例里装的游戏",
 			details: "电脑、模拟器、硬件加速和开着的实例里装的游戏，显示出来并复制到剪贴板（--no-clipboard 不复制）。" +
 				"只读：只在实例开着、它的 adb server 已经在监听时按 adb 主机协议去问，不起 adb server、不调用 adb.exe、不碰 5037；" +

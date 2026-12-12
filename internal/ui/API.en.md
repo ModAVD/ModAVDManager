@@ -49,6 +49,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` lists installations. Add `sourc
 | Method | Path | Request | Response |
 | --- | --- | --- | --- |
 | GET | `/api/info` | | `{"version","protocol","root":RootInfo,"live_screenshots":bool}` |
+| GET | `/api/usage` | | Storage usage, identical to `data` from `modavd usage --json` |
 | GET | `/api/locale` | | `{"language","preference","system","languages":[{code,name}],"messages"}`: the language the manager shows now (`zh-CN` / `en`), the one chosen in the settings (`auto` follows the system), what `auto` picks, the languages on offer, and the translations of the page's own strings (keyed by the Chinese text; `{}` in Chinese). Text the back end sends to the page (errors, progress, logs, check items) is already translated into `language`; the CLI's `--json`, MCP, logs and problem reports are not translated and stay Chinese |
 | PUT | `/api/locale` | `{preference: "auto"\|"zh-CN"\|"en"}` | as above; saved for this Windows user in `%LOCALAPPDATA%\ModAVD\language.json` (the CLI follows it too); the manager switches at once and the page reloads |
 | GET | `/api/theme` | | `{"preference","saved"}`: the interface theme (`system` follows the system, `light`, `dark`); `saved` is `false` while none has been saved (it reads as `system`), and the page then moves its browser's old choice over once |
@@ -114,6 +115,14 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` lists installations. Add `sourc
 - `InstanceInfo` carries `diagnostics: bool`, and `diagnostics_since` when it is on. When PATCH changes diagnostics, `UpdateResult` carries `diagnostics_cleanup: {files, bytes}`, reporting only what was actually deleted. The preview for turning it off includes old logs of other ordinary instances that must be evicted after rejoining the ordinary root-wide 1 GiB pool; active files are outside the scope of both the preview and the deletion. The state on disk may change between the preview and the commit, so the page goes by the result of the commit. If turning it off partly fails, the switch is already saved as off, and submitting `diagnostics: false` again continues the cleanup and the guest restoration.
 - When the diagnostics setting succeeds but the host logcat is collected by an external program, `UpdateResult.warnings` says that it was not taken over; the external process is not ended, and the call does not wait for it to switch before returning. The front end shows this notice.
 - The computer check covers this computer and this root folder: one result shared by every instance, and host memory is not checked (a boot the emulator cannot get memory for fails with `insufficient_memory`). The result is cached; `refresh=1` re-runs the hardware acceleration and the graphics checks. When `ready` is `false`, no instance can boot; on macOS, a blocker that cannot be confirmed also counts as not passed. The page shows no banner on the main page: the "Components" entry in the top bar turns red and glows on and off instead, and opens the check results, the required components and "Fetch components" (and the optional components). `?open=components` in the address opens it directly, and so does the older `?open=check`.
+
+### Storage usage `/api/usage`
+
+Settings → General → Storage scans the current root folder only when you click Check usage or Refresh. Counts allocated file bytes, excluding holes in sparse files. Hard links count once under the first path encountered. SDKs and problem reports outside the root folder are excluded.
+
+- `total_bytes` sums `instances_bytes`, `components_bytes` (including programs and the SDK), `cache_bytes` (including downloads and updates), `logs_bytes` (including problem reports in the root folder) and `other_bytes`.
+- `instances` is sorted by `index`. Each instance's `total_bytes` includes its data disk (`data_bytes`), system and vendor overlays (`overlay_bytes`) and remaining files such as caches and snapshots (`other_bytes`).
+- `free_bytes` is the available space on the volume containing the root folder, or `null` if unknown. Totals exclude unreadable entries (`unreadable`) and skipped symbolic links and reparse points (`skipped_links`). Both counters count a skipped subtree once.
 
 ### Job
 

@@ -14,6 +14,7 @@ import (
 
 	"modavd/internal/errs"
 	"modavd/internal/root"
+	"modavd/internal/usage"
 )
 
 // maxJSONBody: every JSON request body is a handful of fields.
@@ -24,6 +25,7 @@ func (s *server) routes() {
 	m.HandleFunc("/", s.handleStatic)
 	m.HandleFunc("/api/", s.handleNoAPI)
 	m.HandleFunc("GET /api/info", s.handleInfo)
+	m.HandleFunc("GET /api/usage", s.handleUsage)
 	m.HandleFunc("GET /api/locale", s.handleLocale)
 	m.HandleFunc("PUT /api/locale", s.handleSetLocale)
 	m.HandleFunc("GET /api/theme", s.handleTheme)
@@ -95,6 +97,15 @@ func (s *server) routes() {
 	m.HandleFunc("POST /api/update/handoff/take", s.handleUpdateHandoffTake)
 	m.HandleFunc("POST /api/update/handoff/receive", s.handleUpdateHandoffReceive)
 	s.mux = m
+}
+
+func (s *server) handleUsage(w http.ResponseWriter, r *http.Request) {
+	result, err := usage.Scan(r.Context(), s.root)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 // handleWindow restores the existing manager window, or opens one when the

@@ -993,6 +993,17 @@ async function handle(url, init) {
     }
     return json({ preference: db.theme || 'system', saved: !!db.theme });
   }
+  if (p === '/api/usage' && method === 'GET') {
+    const instances = list().instances.map(({ index, data_space }) => {
+      const data_bytes = Math.max(0, data_space.host_bytes);
+      return { index, total_bytes: data_bytes + 192 * 2 ** 20, data_bytes, overlay_bytes: 128 * 2 ** 20, other_bytes: 64 * 2 ** 20 };
+    });
+    const instances_bytes = instances.reduce((sum, i) => sum + i.total_bytes, 0);
+    const components_bytes = 5 * 2 ** 30, cache_bytes = 128 * 2 ** 20, logs_bytes = 12 * 2 ** 20;
+    return json({ instances, instances_bytes, components_bytes, cache_bytes, logs_bytes, other_bytes: 0,
+      total_bytes: instances_bytes + components_bytes + cache_bytes + logs_bytes, free_bytes: 400 * 2 ** 30,
+      unreadable: 0, skipped_links: 0 });
+  }
   if (p === '/api/info') return json({ version: '0.1.0', protocol: 1, root: rootInfo() });
   if (p === '/api/update') return json(updateView);
   if (p === '/api/update/check' && method === 'POST') {

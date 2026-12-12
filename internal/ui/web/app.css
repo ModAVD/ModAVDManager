@@ -965,6 +965,17 @@ fieldset.keymap-profiles { border: 0; padding: 0; margin: 0 0 16px; min-width: 0
 .dlg-manager-settings .fields { grid-template-columns: 9rem minmax(0, 1fr); align-items: center; }
 .dlg-manager-settings .f-label { padding-top: 0; }
 .dlg-manager-settings .select { width: 100%; }
+.usage:not(:empty) { margin-top: 12px; padding: 12px 16px; border-radius: 8px; background: var(--sunken); font-variant-numeric: tabular-nums; }
+.usage-row, .usage summary { padding-block: 4px; overflow-wrap: anywhere; }
+.usage-row { display: flex; justify-content: space-between; gap: 8px; }
+.usage-row > span { flex: none; }
+.usage > .usage-row:first-child { font-weight: 600; }
+.usage > .usage-row:nth-child(2) { margin-bottom: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.usage details { margin-inline-start: 1em; color: var(--text-2); }
+.usage summary { cursor: pointer; }
+.usage summary span { float: right; margin-inline-start: 8px; }
+.usage details .usage-row { margin-inline-start: 1.2em; }
+.usage-warning { color: var(--danger); }
 .upd-source-choice { grid-column: 2; }
 .upd-version { font-variant-numeric: tabular-nums; }
 .upd-actions, .upd-inline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
