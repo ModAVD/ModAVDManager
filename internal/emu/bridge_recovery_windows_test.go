@@ -97,6 +97,7 @@ func TestRestoreBridgeAfterUpdateBootFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	m = New(m.Root, nil) // the manager was reopened
+	m.discardUnusedBridgeBackup(i)
 	if !m.mustInfo(t, i).BridgeRecovery {
 		t.Fatal("missing recovery action")
 	}
@@ -126,18 +127,44 @@ func TestRestoreBridgeAfterUpdateBootFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	running = false
-	write(installerXPendingName, "pending")
+	const bootID = "e12bdc26-6dd3-4cb5-a597-0e40adce7814"
+	if err := m.beginInstallerX(i, bootID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = m.RestoreBridge(ctx, i); !installerXNeedsRecovery(err) || m.mustInfo(t, i).BridgeRecovery {
 		t.Fatal(err)
 	}
-	if err = os.Remove(m.installerXPendingPath(i)); err != nil {
+	if _, err = m.Bridge(ctx, i, keepStockInstallerAction); !installerXNeedsRecovery(err) {
 		t.Fatal(err)
 	}
+	running = true
+	withVar(t, &guestBootRead, func(int, bool) (bool, string, bool) { return true, bootID, false })
+	withVar(t, &installerXRecoveryHook, func(_ *Manager, _ context.Context, _ int, action, id string) error {
+		if action != "recover" || id != bootID {
+			t.Fatal(action, id)
+		}
+		return nil
+	})
+	repaired, err := m.Bridge(ctx, i, "recover-installer")
+	if err != nil || !strings.Contains(repaired.Message, "恢复更新前的执行桥") || m.installerXPending(i) || !m.bridgeRecoveryPending(i) {
+		t.Fatalf("installer + bridge: %+v %v", repaired, err)
+	}
+	running = false
 	write(filepath.Join(bridgeBackupDir, "vendor.img.qcow2"), "damaged")
 	if _, err = m.RestoreBridge(ctx, i); errs.CodeOf(err) != errs.NotReady || string(read(filepath.Join(dir, "system.img.qcow2"))) != "updated" {
 		t.Fatal(err)
 	}
 	write(filepath.Join(bridgeBackupDir, "vendor.img.qcow2"), "old vendor.img.qcow2")
+	// A sharing violation after the marker was parked leaves a safe retry.
+	locked, err := host.OpenStableRead(filepath.Join(dir, "vendor.img.qcow2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = m.RestoreBridge(ctx, i)
+	locked.Close()
+	if err == nil || markerExists(bridgeMarker(m.Root, i)) || !m.bridgeRecoveryPending(i) {
+		t.Fatalf("incomplete restore exposed: %v", err)
+	}
 	// A failed verification boot must leave the same original backup usable.
 	if _, err = m.RestoreBridge(ctx, i); errs.CodeOf(err) != errs.Timeout || !m.bridgeRecoveryPending(i) {
 		t.Fatal(err)
@@ -164,8 +191,13 @@ func TestRestoreBridgeAfterUpdateBootFailure(t *testing.T) {
 	if _, err = m.RestoreBridge(ctx, i); errs.CodeOf(err) != errs.NotReady {
 		t.Fatal(err)
 	}
-	r, err := m.updateBridgeLocked(ctx, i, StartOptions{}, &StartResult{Launched: true})
-	if err != nil || installs != 1 || len(r.Warnings) != 0 {
+	// A crash during cleanup must not strand a large backup on a cache hit.
+	if err := os.Mkdir(filepath.Join(dir, bridgeBackupDir), 0700); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(bridgeBackupDir, "system.img.qcow2"), "leftover")
+	r, err := m.updateBridge(ctx, i, StartOptions{}, &StartResult{Launched: true})
+	if err != nil || installs != 1 || len(r.Warnings) != 0 || markerExists(filepath.Join(dir, bridgeBackupDir)) {
 		t.Fatalf("failed payload retried: %d %+v %v", installs, r, err)
 	}
 	if err = os.WriteFile(filepath.Join(m.bridgePayloadDir(), bridgePayload[0].name), []byte("new"), 0600); err != nil {
@@ -178,11 +210,27 @@ func TestRestoreBridgeAfterUpdateBootFailure(t *testing.T) {
 	}
 }
 
+func TestBridgeUpdateBackupSpace(t *testing.T) {
+	m, i := opsTestInstance(t)
+	bridgeUpdateFixture(t, m, i)
+	b := &bridgeBoot{m: m, i: i}
+	defer b.finish(nil, nil)
+	withVar(t, &hostDiskFree, func(string) (uint64, error) { return (minFreeDiskGBToBoot << 30) + 200<<20, nil })
+	if b.prepareBackup(context.Background()) != nil || markerExists(filepath.Join(avd.Dir(m.Root, i), bridgeBackupDir)) || m.bridgeRecoveryPending(i) {
+		t.Fatal("backup consumed boot headroom")
+	}
+}
+
 func TestRestoreBridgeOldInstanceWithoutVendor(t *testing.T) {
 	m, i := opsTestInstance(t)
 	dir := avd.Dir(m.Root, i)
 	res := bridgeUpdateFixture(t, m, i)
 	if err := os.Remove(filepath.Join(dir, "vendor.img.qcow2")); err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(dir, "config.ini")
+	initial := "abi.type=x86_64\r\nhw.ramSize=4096\r\n"
+	if err := os.WriteFile(config, []byte(initial), 0600); err != nil {
 		t.Fatal(err)
 	}
 	snap, err := backupBridgeFiles(context.Background(), dir, res.bridgeSnapshot.Payload)
@@ -195,14 +243,54 @@ func TestRestoreBridgeOldInstanceWithoutVendor(t *testing.T) {
 		t.Fatal(err)
 	}
 	withVar(t, &bridgeFindQemu, func(*Manager, int) (host.Process, bool, error) { return host.Process{}, false, nil })
+	vendor := filepath.Join(dir, "vendor.img.qcow2")
+	if err := os.WriteFile(vendor, []byte("new vendor"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	extra := "# user setting\r\nhw.cpu.ncore=4\r\n"
+	if err := os.WriteFile(config, []byte(initial+"hw.gltransport=asg\r\n"+extra), 0600); err != nil {
+		t.Fatal(err)
+	}
 	withVar(t, &bridgeStart, func(*Manager, context.Context, int, StartOptions) (*StartResult, error) { return &StartResult{}, nil })
 	if _, err := m.RestoreBridge(context.Background(), i); errs.CodeOf(err) != errs.NotReady || !m.bridgeRecoveryPending(i) {
 		t.Fatalf("adopted boot accepted: %v", err)
 	}
-	if markerExists(filepath.Join(dir, "vendor.img.qcow2")) {
+	if markerExists(vendor) {
 		t.Fatal("unexpected vendor overlay")
 	}
+	if got, err := os.ReadFile(config); err != nil || string(got) != initial+extra {
+		t.Fatalf("restore config: %q %v", got, err)
+	}
+	if err := os.WriteFile(vendor, []byte("new vendor after retry"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	changed := initial + extra + "hw.gltransport=pipe\r\n"
+	if err := os.WriteFile(config, []byte(changed), 0600); err != nil {
+		t.Fatal(err)
+	}
+	withVar(t, &bridgeGuestIDHook, func(*Manager, context.Context, int) string { return oldBridgeID })
+	bridgeStart = func(*Manager, context.Context, int, StartOptions) (*StartResult, error) {
+		return &StartResult{Launched: true}, nil
+	}
+	if _, err := m.RestoreBridge(context.Background(), i); err != nil || markerExists(vendor) || m.bridgeRecoveryPending(i) {
+		t.Fatalf("retry after creating vendor: %v", err)
+	}
+	if got, err := os.ReadFile(config); err != nil || string(got) != changed {
+		t.Fatalf("clobbered transport: %q %v", got, err)
+	}
 }
+
+func TestBridgeUpdateRecoveryKeepsBootError(t *testing.T) {
+	for _, reason := range []string{"port_in_use", errs.HypervisorAccessDenied, "stopped"} {
+		cause := errs.WithDetail(errs.New(errs.LaunchFailed, "boot").WithAdvice("check the port"), errs.Reason, reason)
+		err := bridgeRecoveryError(3, cause, "")
+		if errs.DetailsOf(err)[errs.Reason] != reason || errs.DetailsOf(err)[errs.BridgeRecovery] != "true" ||
+			!strings.Contains(err.Advice, cause.Advice) || !strings.Contains(err.Advice, "更多操作") {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestBridgeUpdateKeepsUncertainChanges(t *testing.T) {
 	for _, tc := range []struct {
 		name        string

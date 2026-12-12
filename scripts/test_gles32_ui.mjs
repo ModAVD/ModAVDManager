@@ -267,6 +267,13 @@ test('bridge restore posts an empty body and tells the user when updates resume'
   assert.match(a.toasts[0].text, /自动更新/);
 });
 
+test('a canceled update with recovery pending keeps the specific advice', async () => {
+  const a = await actions();
+  a.mod.notifyJob({ id: 'j3', kind: 'start', index: 3, state: 'canceled',
+    error: { message: 'stopped', advice: 'restore', details: { reason: 'stopped', bridge_recovery: 'true' } } });
+  assert.equal(a.toasts[0].advice, 'restore');
+});
+
 test('gles32 posts to gles32-on / gles32-off as an instance job', async () => {
   const a = await actions();
   await a.mod.gles32(3, 'on');

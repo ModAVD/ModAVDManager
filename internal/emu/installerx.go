@@ -84,6 +84,7 @@ const keepStockInstallerAction = "keep-stock-installer"
 // Hooks for tests (without a running emulator).
 var (
 	installerXInstallHook    = (*Manager).installGuestInstaller
+	installerXRecoveryHook   = (*Manager).runInstallerXRecovery
 	installerXOutdatedHook   = (*Manager).installerXOutdated
 	installerXFallbackSHA256 = installerXPinnedSHA256
 )
@@ -676,7 +677,7 @@ func (m *Manager) recoverGuestInstaller(ctx context.Context, i int, res *BridgeR
 	} else if err := m.beginInstallerX(i, bootID); err != nil {
 		return nil, err
 	}
-	if err := m.runInstallerXRecovery(ctx, i, "recover", bootID); err != nil {
+	if err := installerXRecoveryHook(m, ctx, i, "recover", bootID); err != nil {
 		return nil, installerXRecoveryError(i, "true", err)
 	}
 	if err := m.finishInstallerX(i, true); err != nil {
@@ -708,7 +709,7 @@ func (m *Manager) recoverInstallerFromStock(ctx context.Context, i int, res *Bri
 	recoveryErr := errInstallerXUnsafe
 	_, bootID, _ := m.guestBoot(ctx, i, true)
 	if isUUID(bootID) {
-		recoveryErr = m.runInstallerXRecovery(ctx, i, "recover-stock", bootID)
+		recoveryErr = installerXRecoveryHook(m, ctx, i, "recover-stock", bootID)
 	}
 	if recoveryErr == nil {
 		m.shell(ctx, i, "su 0 rm -rf "+installerXGuestDir, 0)

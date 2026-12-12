@@ -346,9 +346,7 @@ func (m *Manager) finishBridge(ctx context.Context, i int, opt StartOptions, res
 		return res, nil
 	}
 	r, err := m.installBridge(ctx, i, opt, res, bridgeInstallRounds)
-	if res.bridgeSnapshot != nil {
-		m.discardUnusedBridgeBackup(i)
-	}
+	m.discardUnusedBridgeBackup(i)
 	lock.Unlock()
 	// the instance in the result was read under this lock: the install is over now
 	if r != nil && r.Instance.Busy == "bridging" {
@@ -446,7 +444,7 @@ func (m *Manager) installBridge(ctx context.Context, i int, opt StartOptions, re
 //
 // The files the guest has keep working, so the update waits for a later start while an install holds the guest lock
 // or an app is in the foreground once the setup is done (someone began to use the instance meanwhile; the update
-// restarts adbd and boots cold), and a script that fails is only a warning, as in finishBridge.
+// restarts adbd and boots cold). A failed script is a warning only when the guest files are unchanged.
 func (m *Manager) updateBridge(ctx context.Context, i int, opt StartOptions, res *StartResult) (*StartResult, error) {
 	lock, ok, err := m.takeBridgeLock(i, opt.bridgeBoot)
 	if err != nil {
@@ -458,9 +456,7 @@ func (m *Manager) updateBridge(ctx context.Context, i int, opt StartOptions, res
 		return res, nil
 	}
 	r, err := m.updateBridgeLocked(ctx, i, opt, res)
-	if res.bridgeSnapshot != nil {
-		m.discardUnusedBridgeBackup(i)
-	}
+	m.discardUnusedBridgeBackup(i)
 	lock.Unlock()
 	// the instance in the result was read under this lock: the update is over now
 	if r != nil && r.Instance.Busy == "bridging" {
@@ -483,7 +479,7 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 	}
 	if bridgeStale {
 		last, _ := os.ReadFile(checked)
-		if id != "" && string(last) == "hold "+id {
+		if string(last) == "hold "+id {
 			bridgeStale = false
 		} else if snap == nil || snap.Payload != id {
 			if string(last) == id {
@@ -539,7 +535,7 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 				if err == nil {
 					err = errs.Newf(errs.NotReady, "实例 %d 的执行桥更新结果无法确认（退出码 %d）", i, run.Code)
 				}
-				return nil, errs.WithDetail(err, errs.Reason, bridgeRecoveryReason).WithAdvice(bridgeUpdateRecovery(i, logFile))
+				return nil, bridgeRecoveryError(i, err, logFile)
 			}
 			if e := os.Remove(pending); e != nil {
 				return nil, errs.Wrap(errs.Internal, e, "无法清除执行桥备份记录")
@@ -572,6 +568,9 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 	}
 	if needRestart {
 		if err := opt.bridgeBoot.restart(); err != nil {
+			if opt.bridgeRecovery {
+				return nil, bridgeRecoveryError(i, err, logFile)
+			}
 			return nil, err
 		}
 		r2, err := m.bridgeRestart(ctx, i, opt)
@@ -580,13 +579,14 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 			if !opt.bridgeRecovery || m.installerXPending(i) {
 				return nil, err
 			}
-			return nil, errs.WithDetail(errs.Wrap(errs.CodeOf(err), err, fmt.Sprintf("实例 %d 更新执行桥后关机再开机失败: %v", i, err)), errs.Reason, bridgeRecoveryReason).WithAdvice(bridgeUpdateRecovery(i, logFile))
+			failure := errs.Wrap(errs.CodeOf(err), err, fmt.Sprintf("实例 %d 更新执行桥后关机再开机失败: %v", i, errs.As(err).Message)).WithAdvice(errs.As(err).Advice)
+			return nil, bridgeRecoveryError(i, failure, logFile)
 		}
 		r2.Warnings = append(res.Warnings, r2.Warnings...)
 		res = r2
 		if opt.bridgeRecovery {
 			if !r2.Launched || bridgeGuestIDHook(mm, ctx, i) != snap.Payload {
-				return nil, errs.WithDetail(errs.Newf(errs.NotReady, "实例 %d 冷启动后未能确认执行桥文件与更新一致", i), errs.Reason, bridgeRecoveryReason).WithAdvice(bridgeUpdateRecovery(i, logFile))
+				return nil, bridgeRecoveryError(i, errs.Newf(errs.NotReady, "实例 %d 冷启动后未能确认执行桥文件与更新一致", i), logFile)
 			}
 			if err := m.finishBridgeUpdate(i, snap.Payload); err != nil {
 				return nil, errs.Wrap(errs.Internal, err, "未能保存执行桥更新结果").WithAdvice(bridgeUpdateRecovery(i, logFile))
@@ -716,10 +716,20 @@ func (m *Manager) Bridge(ctx context.Context, i int, action string) (*BridgeResu
 		return nil, err
 	}
 	if installerRecovery {
-		if !m.installerXPending(i) {
-			if err := m.bridgePendingError(i); err != nil {
-				return nil, err
+		if m.bridgeRecoveryPending(i) {
+			// Do not change the installer preference and then restore an overlay
+			// with a different installer. Repair its pending transaction first.
+			if !m.installerXPending(i) {
+				return nil, m.bridgePendingError(i)
 			}
+			if action == keepStockInstallerAction {
+				return nil, m.installerXPendingError(i)
+			}
+			r, err := m.recoverGuestInstaller(ctx, i, res, wasRunning)
+			if err == nil {
+				r.Message = bridgeUpdateRecovery(i, "")
+			}
+			return r, err
 		}
 		return m.recoverGuestInstaller(ctx, i, res, wasRunning)
 	}

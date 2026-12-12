@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"modavd/internal/avd"
 	"modavd/internal/errs"
@@ -28,9 +29,10 @@ const (
 )
 
 type bridgeSnapshot struct {
-	Previous string            `json:"previous"`
-	Payload  string            `json:"payload"`
-	Files    map[string]string `json:"files"`
+	MissingTransport bool              `json:"missing_transport,omitempty"`
+	Previous         string            `json:"previous"`
+	Payload          string            `json:"payload"`
+	Files            map[string]string `json:"files"`
 }
 
 func (m *Manager) bridgePayloadID() string {
@@ -62,11 +64,20 @@ func bridgeUpdateRecovery(i int, logFile string) string {
 	return s
 }
 
+// Add the recovery path without hiding the boot failure (e.g. port conflict or WHPX).
+func bridgeRecoveryError(i int, err error, logFile string) *errs.Error {
+	e := errs.WithDetail(err, errs.BridgeRecovery, "true")
+	if errs.DetailsOf(err)[errs.Reason] == "" {
+		e.Details[errs.Reason] = bridgeRecoveryReason
+	}
+	return e.WithAdvice(strings.TrimSpace(e.Advice + " " + bridgeUpdateRecovery(i, logFile)))
+}
+
 func (m *Manager) bridgePendingError(i int) error {
 	if !m.bridgeRecoveryPending(i) {
 		return nil
 	}
-	return errs.WithDetail(errs.Newf(errs.NotReady, "实例 %d 的执行桥更新后尚未确认开机成功", i).WithAdvice(bridgeUpdateRecovery(i, "")), errs.Reason, bridgeRecoveryReason)
+	return bridgeRecoveryError(i, errs.Newf(errs.NotReady, "实例 %d 的执行桥更新后尚未确认开机成功", i), "")
 }
 
 func (m *Manager) overlayPendingError(i int) error {
@@ -101,6 +112,7 @@ func removeBackupFiles(dir string) {
 		return
 	}
 	os.Remove(filepath.Join(dir, "restore.tmp"))
+	os.Remove(filepath.Join(dir, "parked-marker"))
 	for _, name := range systemOverlayFiles {
 		os.Remove(filepath.Join(dir, name))
 	}
@@ -143,12 +155,19 @@ func backupBridgeFiles(ctx context.Context, dir, payload string) (*bridgeSnapsho
 	if err := os.Mkdir(backup, 0700); err != nil {
 		return nil, err
 	}
-	snap := &bridgeSnapshot{Payload: payload, Files: map[string]string{}}
-	buf := make([]byte, 1024*1024)
+	config, err := avd.ReadIni(filepath.Join(dir, "config.ini"))
+	if err != nil {
+		return nil, err
+	}
+	_, configured := config.Get("hw.gltransport")
+	snap := &bridgeSnapshot{Payload: payload, Files: map[string]string{}, MissingTransport: !configured}
+	// Leave room for the next cold boot and the largest temporary restore copy.
+	var total, largest uint64
 	for _, name := range systemOverlayFiles {
-		src, dst := filepath.Join(dir, name), filepath.Join(backup, name)
+		src := filepath.Join(dir, name)
 		fi, err := os.Lstat(src)
 		if name == "vendor.img.qcow2" && errors.Is(err, fs.ErrNotExist) {
+			snap.Files[name] = "absent"
 			continue
 		}
 		if err != nil {
@@ -157,18 +176,27 @@ func backupBridgeFiles(ctx context.Context, dir, payload string) (*bridgeSnapsho
 		if !fi.Mode().IsRegular() || fi.Size() == 0 && name != bridgeMarkerName {
 			return nil, fs.ErrInvalid
 		}
-		free, err := host.DiskFree(dir)
-		if err != nil {
-			return nil, err
-		}
-		if free < uint64(fi.Size())*2+compactSpaceSlack {
-			return nil, errs.New(errs.PrecheckFailed, "磁盘空间不足以备份和恢复执行桥")
-		}
+		total += uint64(fi.Size())
+		largest = max(largest, uint64(fi.Size()))
 		source, err := host.OpenStableRead(src)
 		if err != nil {
 			return nil, err
 		}
 		defer source.Close()
+	}
+	free, err := hostDiskFree(dir)
+	if err != nil {
+		return nil, err
+	}
+	if free < total+max(minFreeDiskGBToBoot<<30, largest)+compactSpaceSlack {
+		return nil, errs.New(errs.PrecheckFailed, "磁盘空间不足以备份和恢复执行桥")
+	}
+	buf := make([]byte, 1024*1024)
+	for _, name := range systemOverlayFiles {
+		if snap.Files[name] == "absent" {
+			continue
+		}
+		src, dst := filepath.Join(dir, name), filepath.Join(backup, name)
 		if err := copyFileSync(ctx, src, dst, buf, func(int64) {}); err != nil {
 			return nil, err
 		}
@@ -246,10 +274,10 @@ func (m *Manager) RestoreBridge(ctx context.Context, i int) (*StartResult, error
 	}
 	res, err := bridgeStart(m, ctx, i, StartOptions{Window: true, NoBridge: true, bridgeLocked: true, bridgeRecovery: true})
 	if err != nil {
-		return nil, errs.WithDetail(err, errs.Reason, bridgeRecoveryReason).WithAdvice(bridgeUpdateRecovery(i, ""))
+		return nil, bridgeRecoveryError(i, err, "")
 	}
 	if res == nil || !res.Launched || bridgeGuestIDHook(m, ctx, i) != snap.Previous {
-		return nil, errs.Newf(errs.NotReady, "实例 %d 未能确认恢复后的执行桥已加载", i).WithAdvice(bridgeUpdateRecovery(i, ""))
+		return nil, bridgeRecoveryError(i, errs.Newf(errs.NotReady, "实例 %d 未能确认恢复后的执行桥已加载", i), "")
 	}
 	if err := m.finishBridgeUpdate(i, "hold "+snap.Payload); err != nil {
 		return nil, errs.Wrap(errs.Internal, err, "未能保存执行桥恢复结果").WithAdvice(bridgeUpdateRecovery(i, ""))
@@ -258,6 +286,29 @@ func (m *Manager) RestoreBridge(ctx context.Context, i int) (*StartResult, error
 	res.Instance.BridgeRecovery = false
 	res.Instance.Busy = ""
 	return res, nil
+}
+
+// install may append this line and record ownership on the writable marker.
+// Restore only that exact addition. Keep any other edits made since the backup.
+func (m *Manager) restoreBridgeTransport(i int, dir string) error {
+	lock, err := m.Root.LockInstanceConfig(i)
+	if err != nil {
+		return err
+	}
+	defer lock.Unlock()
+	path := filepath.Join(dir, "config.ini")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	lines := strings.SplitAfter(string(data), "\n")
+	for k, line := range lines {
+		if strings.TrimRight(line, "\r\n") == "hw.gltransport=asg" {
+			lines[k] = ""
+			return writeOverlayRecord(path, strings.Join(lines, ""))
+		}
+	}
+	return nil
 }
 
 func (m *Manager) restoreBridgeFiles(ctx context.Context, i int, dir string) (*bridgeSnapshot, error) {
@@ -298,8 +349,8 @@ func (m *Manager) restoreBridgeFiles(ctx context.Context, i int, dir string) (*b
 	}
 	// Preflight every file before touching any active overlay. Only use fixed names.
 	for _, name := range systemOverlayFiles {
-		if name == "vendor.img.qcow2" && snap.Files[name] == "" {
-			if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, fs.ErrNotExist) {
+		if name == "vendor.img.qcow2" && snap.Files[name] == "absent" {
+			if fi, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, fs.ErrNotExist) && (err != nil || !fi.Mode().IsRegular()) {
 				return nil, invalid
 			}
 			continue
@@ -309,19 +360,40 @@ func (m *Manager) restoreBridgeFiles(ctx context.Context, i int, dir string) (*b
 			return nil, invalid
 		}
 	}
+	// Direct emulator launches do not take Manager locks. A missing marker keeps
+	// them off writable overlays until all files are restored, even after a crash.
+	if err := ctxErr(ctx); err != nil {
+		return nil, err
+	}
+	if err := host.MoveFileReplaceThrough(bridgeMarker(m.Root, i), filepath.Join(backup, "parked-marker")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	if snap.MissingTransport {
+		if err := m.restoreBridgeTransport(i, dir); err != nil {
+			return nil, err
+		}
+	}
 	buf := make([]byte, 1024*1024)
-	defer os.Remove(filepath.Join(backup, "restore.tmp"))
-	for _, name := range systemOverlayFiles {
-		if snap.Files[name] == "" {
+	tmp := filepath.Join(backup, "restore.tmp")
+	defer os.Remove(tmp)
+	for _, name := range []string{"system.img.qcow2", "vendor.img.qcow2", bridgeMarkerName} {
+		if name == "vendor.img.qcow2" && snap.Files[name] == "absent" {
+			// A writable boot can create a vendor overlay that did not exist on
+			// this old instance. Park it even on a retry after a failed restore boot.
+			if err := host.MoveFileReplaceThrough(filepath.Join(dir, name), filepath.Join(backup, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return nil, err
+			}
 			continue
 		}
-		tmp := filepath.Join(backup, "restore.tmp")
 		os.Remove(tmp)
 		if err := copyFileSync(ctx, filepath.Join(backup, name), tmp, buf, func(int64) {}); err != nil {
 			return nil, err
 		}
 		if hash, err := bridgeFileHash(ctx, tmp); err != nil || hash != snap.Files[name] {
 			return nil, invalid
+		}
+		if err := ctxErr(ctx); err != nil {
+			return nil, err
 		}
 		if err := host.MoveFileReplaceThrough(tmp, filepath.Join(dir, name)); err != nil {
 			return nil, errs.Wrap(errs.Internal, err, "无法还原执行桥的系统覆盖层").WithAdvice(bridgeUpdateRecovery(i, ""))
