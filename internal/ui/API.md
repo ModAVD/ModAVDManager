@@ -132,7 +132,8 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 - 页面怎么提示失败：卡片下面不放失败提示框。有任务失败（`state` 为 `failed`，什么种类都算；`canceled` 不算），或有实例是 `create_failed` 而管理器里没有它的新建任务（比如命令行建的），而这一条还没在「问题反馈」里看过时，顶栏的「问题反馈」入口和不能开机时的「组件」一样变红、一明一暗地闪，悬停和读屏说是哪几条。点开直接定位到最新的那条（在「最近任务和消息」里，带原因、建议，内存不够的带「调小内存」）；没有任务的 `create_failed` 实例按任务的样子列在最上面。卡片视图不显示状态标签（读屏照旧读得到状态名）；「开机失败」「新建失败」时画面区写着失败，悬停是原因和建议，点画面区（或按 Enter、空格）打开「问题反馈」定位到那条任务（开机失败的重新开机在「更多」里；列表视图的状态标签照旧）；没有任务的新建失败定位到最上面那台实例的那一行。抽屉里列出来就算看过，入口变回原样；看过的记在页面的 `localStorage`（`modavd.feedback.seen:<根目录>`，最近 100 条），刷新不会再闪。软件渲染、磁盘空间这类一直在的状态不算。失败时右下角的提示照旧。
 
 `DiskCompactResult` 保留非负的 `freed_bytes`。`before_on_disk_bytes` 和 `after_on_disk_bytes` 是整理前后宿主实际占用，新增的 `on_disk_delta_bytes` 等于后者减前者，正值表示占用增大。`skipped=true` 表示检查通过、预计收益不足，未重写原盘；此时前后占用相等、变化和释放量均为零。结果还包含 `reclaim_threshold_bytes` 和可省略的 `estimated_reclaimable_bytes`，详见 [整理预算与结果契约](../emu/COMPACT.md)。
-- 同一实例同时只能有一个任务在跑；第二个回 409 `busy`。**例外**：开机任务进行中可以发关机（和 emu 一致：开机中照样能关）。
+- 同一实例同时只能有一个任务在跑，第二个回 409 `busy`。普通开机过程中仍可关机。
+- Windows 上，从执行桥第一次需要关机重开到这次开机任务结束，普通关机和强制关机都返回 409 `busy`（`error.details.reason` 为 `starting`）。若请求通过预检后才开始重启，或重启进度不可读，接口可能先返回 202，随后关机任务以同样的 `busy` 失败。两种情况都不会取消开机任务。
 - 主动取消开机任务只停止等待，模拟器继续开机。关机打断开机时，开机任务返回 `canceled`，并带 `error.details.reason: "stopped"`。同一进程或不同进程发起关机都可能打断开机。
 - `components`、`playstore-import` 和 `collect-info` 是根目录任务，`index` 为 `-1`，同时只跑一个；取消会传给诊断后端上下文。`components`、`playstore-import` 在跑时，开机、新建、商店的装卸回 409 `busy`，反过来也一样（它们会改 `sdk\`）。
 
@@ -161,6 +162,8 @@ data: {}                    每 15 秒
 ### 按应用走代理 `ProxyView`、`ProxyMark`
 
 `ProxyView` 是 `AppProxyResult` 的全部字段（和 `modavd proxy <i> --json` 的 `data` 相同：`index`、`enabled`、`server`、`apps`、`dns`、`applied`、`notes`、`guest`、`guest_error`、`error`；`guest_error` 是实例开着但问不到客体时的原因），加上 `mark`：实例开着、开完了机、没在开机或关机、设置开着且名单不空时是一个 `ProxyMark`，否则是 `null`。
+
+用 `PUT` 传 `{"enabled":false,"server":""}` 清除代理地址并关闭代理，保留应用名单，等同于 `modavd proxy <i> --clear`（或 `--server=`）。只传 `{"enabled":false}` 会保留地址。代理仍开着时不能把地址设为空。
 
 - `applied`：GET 是 `""`；PUT 是 `now`（客体里已生效）、`failed`（客体没接受，`error` 说为什么）、`booting`（正在开机，开完马上生效）、`next_boot`（没开机）、`off`（关了，客体里不留它的程序和规则）。
 - `ProxyMark` 是 `{"index","tone","text"}`：

@@ -8,7 +8,7 @@ import (
 )
 
 func TestLocalizeJSON(t *testing.T) {
-	in := []byte(`{"message":"3 秒","advice":"3 秒","title":"3 秒","warnings":["3 秒"],"big":12345678901234567890,` +
+	in := []byte(`{"summary":"3 秒","message":"3 秒","advice":"3 秒","title":"3 秒","warnings":["3 秒"],"big":12345678901234567890,` +
 		`"items":[{"title":"3 秒","reason":"3 秒","id":"3 秒"}],"details":{"reason":"3 秒"},"job":{"error":{"code":"3 秒","message":"3 秒"}}}` + "\n")
 	if got := localizeJSON(in); string(got) != string(in) {
 		t.Fatalf("Chinese changed the bytes: %s", got)
@@ -27,7 +27,7 @@ func TestLocalizeJSON(t *testing.T) {
 	item := v["items"].([]any)[0].(map[string]any)
 	job := v["job"].(map[string]any)["error"].(map[string]any)
 	for name, got := range map[string]any{
-		"message": v["message"], "advice": v["advice"], "warnings": v["warnings"].([]any)[0],
+		"summary": v["summary"], "message": v["message"], "advice": v["advice"], "warnings": v["warnings"].([]any)[0],
 		"item title": item["title"], "item reason": item["reason"], "job error": job["message"],
 	} {
 		if got != en {

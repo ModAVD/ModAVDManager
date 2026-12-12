@@ -131,7 +131,8 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` lists installations. Add `sourc
 - `progress` is `null` when there is no progress; `result` is a `StartResult` / `StopResult` / `InstallResult` / `DiskCompactResult` / `InstanceInfo` (creation) / `PlayStoreResult` / `PlayStoreImportResult` / `GLES32Result`, and `null` until the job completes; `error` is the error object when the job failed, otherwise `null`.
 
 `DiskCompactResult` keeps a non-negative `freed_bytes`. `before_on_disk_bytes` and `after_on_disk_bytes` are the actual host usage before and after the compaction, and the new `on_disk_delta_bytes` equals the latter minus the former, where a positive value means the usage grew. `skipped=true` means the checks passed but the expected gain was too small, so the original disk was not rewritten; in that case the usage before and after is equal, and the change and the freed amount are both zero. The result also contains `reclaim_threshold_bytes` and an omittable `estimated_reclaimable_bytes`; see [the compaction budget and result contract](../emu/COMPACT.md) for details.
-- Only one job can run on an instance at a time; a second one gets 409 `busy`. **Exception**: while a boot job is running, a stop can be sent (consistent with emu: a boot in progress can be stopped all the same).
+- Only one job can run on an instance at a time. A second one gets 409 `busy`. You can still shut down during ordinary startup.
+- On Windows, from the first restart for the execution bridge until the startup job ends, both shutdown and force stop return 409 `busy` with `error.details.reason` set to `starting`. If the restart begins after the initial check or the progress record is unavailable, the request may return 202 and the stop job then fails with the same `busy` error. In either case the startup job continues.
 - Canceling the startup job stops waiting and lets the emulator keep booting. A shutdown initiated by the same process or a different process can interrupt startup. The interrupted job reports `canceled` with `error.details.reason: "stopped"`.
 - `components`, `playstore-import` and `collect-info` are root folder jobs with `index` `-1`, and only one runs at a time; canceling is passed on to the context of the diagnostics back end. While `components` or `playstore-import` is running, boot, creation, and store install / uninstall return 409 `busy`, and the other way around (they change `sdk\`).
 
@@ -160,6 +161,8 @@ data: {}                    every 15 seconds
 ### Per-app proxy `ProxyView`, `ProxyMark`
 
 `ProxyView` is all the fields of `AppProxyResult` (the same as the `data` of `modavd proxy <i> --json`: `index`, `enabled`, `server`, `apps`, `dns`, `applied`, `notes`, `guest`, `guest_error`, `error`; `guest_error` is the reason when the instance is running but the guest cannot be queried), plus `mark`: a `ProxyMark` when the instance is running, has finished booting, is not booting or shutting down, and the setting is on with a non-empty list; otherwise `null`.
+
+Send `{"enabled":false,"server":""}` with `PUT` to clear the address and turn off the proxy while keeping the app list. This is equivalent to `modavd proxy <i> --clear` (or `--server=`). Sending only `{"enabled":false}` keeps the address. An empty address is invalid if the proxy stays on.
 
 - `applied`: `""` for GET; for PUT it is `now` (already in effect in the guest), `failed` (the guest did not accept it, `error` says why), `booting` (booting; takes effect right after the boot completes), `next_boot` (not running), `off` (turned off; neither its program nor its rules remain in the guest).
 - `ProxyMark` is `{"index","tone","text"}`:
