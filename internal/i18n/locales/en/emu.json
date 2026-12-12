@@ -236,8 +236,6 @@
   "修正 %s 需要 %s 空闲空间（含临时副本），请腾出空间再开机": "Fixing %s needs %s of free space (including a temporary copy); free up space and start again",
   "候选镜像与实例记录的大小或 SHA-256 不符": "The candidate image does not match the size or SHA-256 recorded for the instance",
   "候选镜像类型或大小不符": "The candidate image type or size does not match",
-  "偏好 %s 的值类型不支持": "The value type of preference %s is not supported",
-  "偏好 %s 里有客体命令放不下的字符": "Preference %s contains characters that cannot be put into a guest command",
   "先 modavd start %d": "Run modavd start %d first",
   "先 modavd stop %d，关机后再复制": "Run modavd stop %d first, then copy it once it is shut down",
   "先 modavd stop %d，关机后再整理": "Run modavd stop %d first, then compact after it shuts down",
@@ -671,11 +669,6 @@
   "实例 %d 转译层直接链接名单已写进客体属性: %s（执行桥在这些游戏启动时读它，生效时 logcat 有 modavd_chain 的 enable 行）": "Instance %d: the translation layer's direct chaining list is written to the guest properties: %s (the execution bridge reads it when these games start; where it takes effect, logcat has a modavd_chain enable line)",
   "实例 %d 转译层直接链接名单设成了空，但读不了客体属性，没确认这次开机早先打开的有没有关上: %s": "Instance %d: the translation layer's direct chaining list is set empty, but the guest properties cannot be read: not confirmed that what an earlier start of this boot turned on is off: %s",
   "实例 %d 转译层直接链接名单一个都没写进去，属性放不下: %s": "Instance %d: not one name of the translation layer's direct chaining list was written, they do not fit into the property: %s",
-  "实例 %d 轻量桌面偏好没预置上: %v": "Instance %d: lightweight launcher preferences were not preset: %v",
-  "实例 %d 轻量桌面偏好没预置上（%s）: %s": "Instance %d: lightweight launcher preferences were not preset (%s): %s",
-  "实例 %d 轻量桌面已预置: 跳过引导、应用列表不弹键盘、双击桌面不锁屏、不申请通知权限": "Instance %d lightweight launcher preset: skip the intro, no keyboard in the app list, double tap on the desktop does not lock the screen, no notification permission request",
-  "实例 %d 轻量桌面没写出默认偏好（或偏好版本不是 %d），跳过预置: %s": "Instance %d: the lightweight launcher did not write its default preferences (or the preference version is not %d); skipping the preset: %s",
-  "实例 %d 轻量桌面通知权限没预设上: %s": "Instance %d: the lightweight launcher notification permission was not preset: %s",
   "实例 %d 还没有 GSF ID": "Instance %d does not have a GSF ID yet",
   "实例 %d 还没有启用 KernelSU": "KernelSU is not enabled on instance %d",
   "实例 %d 还没设代理地址": "Instance %d does not have a proxy address yet",
@@ -1244,5 +1237,7 @@
   "实例 %d %s这次不写进覆盖层: %s": "Instance %d: %s not written into the overlay this time: %s",
   "实例 %d 覆盖层里的旧版客体库补丁（%s）换不了新版，已删掉，下次开机按原版重新挂: %s": "Instance %d: the older guest library patches in the overlay (%s) cannot be replaced by the new version; deleted, the next start mounts them again from the originals: %s",
   "转译层直接链接总开关（开机脚本）": "the master switch of the translation layer's direct chaining (an init script)",
-  "实例 %d 转译层直接链接的总开关这次开机才打开，重启一次 zygote 让它生效（之后的开机由覆盖层里的开机脚本在 zygote 之前打开）": "Instance %d: the master switch of the translation layer's direct chaining was only turned on in this boot; zygote is restarted once so it takes effect (later boots have it on before zygote, from the init script in the overlay)"
+  "实例 %d 转译层直接链接的总开关这次开机才打开，重启一次 zygote 让它生效（之后的开机由覆盖层里的开机脚本在 zygote 之前打开）": "Instance %d: the master switch of the translation layer's direct chaining was only turned on in this boot; zygote is restarted once so it takes effect (later boots have it on before zygote, from the init script in the overlay)",
+  "实例 %d 已切换应用列表桌面，但初始化记录没更新: %v": "Instance %d switched to the app list launcher, but its setup record was not updated: %v",
+  "实例 %d 桌面已换成应用列表": "Instance %d now uses the app list launcher"
 }

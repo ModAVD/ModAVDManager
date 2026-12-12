@@ -43,7 +43,6 @@
   "系统镜像 Android 15 Google APIs arm64-v8a": "System image Android 15 Google APIs arm64-v8a",
   "系统镜像（Android 14 Google APIs x86_64）": "System image (Android 14 Google APIs x86_64)",
   "系统镜像（Android 15 Google APIs arm64-v8a）": "System image (Android 15 Google APIs arm64-v8a)",
-  "轻量桌面 µLauncher": "Lightweight launcher µLauncher",
   "运行 SDK 路径必须是绝对路径": "The run SDK path must be absolute",
   "运行快照的 %s 不合规": "%s in the run snapshot is not allowed",
   "运行快照的两个 adb server 端口不能相同": "The two adb server ports in the run snapshot must differ",
@@ -51,5 +50,6 @@
   "这个目录里缺少：%v": "This folder is missing: %v",
   "这份文件没有被改动；请修好它（JSON 格式）后再试": "This file was not changed; fix it (JSON format) and try again",
   "；ModAVD.app 放在根目录，或 modavd 放在根目录或 tools 文件夹里时会自动找到": "; it is found automatically when ModAVD.app is in the root folder, or modavd is in the root folder or its tools folder",
-  "；modavd.exe 放在根目录或根目录的 tools 文件夹里时会自动找到": "; it is found automatically when modavd.exe is in the root folder or its tools folder"
+  "；modavd.exe 放在根目录或根目录的 tools 文件夹里时会自动找到": "; it is found automatically when modavd.exe is in the root folder or its tools folder",
+  "应用列表桌面": "App list launcher"
 }

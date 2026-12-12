@@ -103,7 +103,7 @@ func opsTestComponents(adb, emulator, image bool) []root.ComponentStatus {
 		{ID: "platform-tools", Name: "平台工具（adb）", Installed: adb},
 		{ID: "emulator", Name: "Android 模拟器", Installed: emulator},
 		{ID: "system-image", Name: "系统镜像 Android 14 Google APIs x86_64", Installed: image},
-		{ID: "launcher", Name: "轻量桌面 µLauncher", Optional: true},
+		{ID: "launcher", Name: "应用列表桌面", Optional: true},
 		{ID: "ime", Name: "宿主输入法", Optional: true},
 	}
 }

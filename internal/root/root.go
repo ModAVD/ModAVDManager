@@ -226,7 +226,7 @@ const (
 	ManifestFile        = "modavd-manifest.json"
 	SystemImageDir      = `system-images\android-34\google_apis\x86_64`
 	MacOSSystemImageDir = "system-images/android-35/google_apis/arm64-v8a"
-	LauncherAPKName     = "de.jrpie.android.launcher_57.apk"
+	LauncherAPKName     = "com.modavd.applist_1.apk"
 	ImeAPKName          = "modavd-ime.apk"
 	InstallerAPKName    = "installerx-revived.apk"
 )
@@ -862,9 +862,9 @@ const (
 	EmulatorName         = "Android 模拟器（emulator）"
 	SystemImageName      = "系统镜像 Android 14 Google APIs x86_64"
 	MacOSSystemImageName = "系统镜像 Android 15 Google APIs arm64-v8a"
-	LauncherName         = "轻量桌面 µLauncher"
-	LauncherVersion      = "0.2.12"
-	LauncherAPKSize      = 4099556
+	LauncherName         = "应用列表桌面"
+	LauncherVersion      = "1.0.0"
+	LauncherAPKSize      = 16595
 	ImeName              = "宿主输入法 org.modavd.ime"
 	InstallerName        = "应用安装器 InstallerX-Revived"
 )
@@ -872,15 +872,16 @@ const (
 // Packages ModAVD itself puts in an instance, in one place so the guest code in emu and report-config (which must not
 // list them as games) cannot drift apart.
 const (
-	LauncherPackage  = "de.jrpie.android.launcher"     // the light launcher µLauncher
-	HostImePackage   = "org.modavd.ime"                // the host input method
-	InstallerPackage = "com.rosan.installer.x.revived" // bundled package installer (InstallerX-Revived)
+	LauncherPackage       = "com.modavd.applist"            // the list-only HOME launcher
+	LegacyLauncherPackage = "de.jrpie.android.launcher"     // µLauncher used by older instances
+	HostImePackage        = "org.modavd.ime"                // the host input method
+	InstallerPackage      = "com.rosan.installer.x.revived" // bundled package installer (InstallerX-Revived)
 	// FossifyLauncherPackage: the earlier light launcher; instances created before µLauncher still have it.
 	FossifyLauncherPackage = "org.fossify.home"
 )
 
 // OwnPackages are the packages above: not games.
-var OwnPackages = []string{LauncherPackage, HostImePackage, InstallerPackage, FossifyLauncherPackage}
+var OwnPackages = []string{LauncherPackage, LegacyLauncherPackage, HostImePackage, InstallerPackage, FossifyLauncherPackage}
 
 // Advice for missing components (AUTO-MAS FETCH_COMPONENTS_ADVICE / PACKAGE_ADVICE; "回来点「检查」" is AUTO-MAS's
 // button, here it is the check command).
@@ -923,7 +924,7 @@ func readProperties(path string) map[string]string {
 // Components lists platform-tools, emulator, system-image (required) and launcher, ime (optional), in that order.
 // platform-tools and system-image are SDKComponents, installed when Present (on Windows adb.exe; system.img,
 // vendor.img, kernel-ranchu, ramdisk.img); the emulator needs emulator.exe + qemu\windows-x86_64\qemu-system-x86_64.exe.
-// Launcher counts when the APK has its exact size 4099556; ime when components\modavd-ime.apk exists.
+// Launcher counts when the APK has its exact size 16595; ime when components\modavd-ime.apk exists.
 func (r *Root) Components() []ComponentStatus {
 	sdk := r.RuntimeSDK()
 	local := r.LocalSDKRoot() != ""

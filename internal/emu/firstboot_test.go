@@ -3,6 +3,7 @@
 package emu
 
 import (
+	"context"
 	"os"
 	"reflect"
 	"strings"
@@ -13,76 +14,6 @@ import (
 	"modavd/internal/root"
 	"modavd/internal/testutil"
 )
-
-// The reference strings below were printed by AUTO-MAS's own code (manager._shared_prefs_entry over
-// LIGHT_LAUNCHER_PRESET_PREFS, and the script _preset_light_launcher builds).
-var masPresetEntries = []string{
-	`<boolean name="internal.started_before" value="true" />`,
-	`<boolean name="functionality.search_auto_keyboard" value="false" />`,
-	`<string name="action.double_click">{&quot;type&quot;:&quot;action:launcher&quot;,&quot;value&quot;:&quot;nop&quot;}</string>`,
-}
-
-const masPresetScript = `sed -i -e "/name=\"internal.started_before\"/d" -e "/name=\"functionality.search_auto_keyboard\"/d" -e "/name=\"action.double_click\"/d" -e "s#</map>#<boolean name=\"internal.started_before\" value=\"true\" /><boolean name=\"functionality.search_auto_keyboard\" value=\"false\" /><string name=\"action.double_click\">{\&quot;type\&quot;:\&quot;action:launcher\&quot;,\&quot;value\&quot;:\&quot;nop\&quot;}</string></map>#" /data/data/de.jrpie.android.launcher/shared_prefs/de.jrpie.android.launcher_preferences.xml && chown $(stat -c %u:%g /data/data/de.jrpie.android.launcher/shared_prefs) /data/data/de.jrpie.android.launcher/shared_prefs/de.jrpie.android.launcher_preferences.xml && chmod 660 /data/data/de.jrpie.android.launcher/shared_prefs/de.jrpie.android.launcher_preferences.xml && restorecon /data/data/de.jrpie.android.launcher/shared_prefs/de.jrpie.android.launcher_preferences.xml && cat /data/data/de.jrpie.android.launcher/shared_prefs/de.jrpie.android.launcher_preferences.xml`
-
-func TestSharedPrefsEntry(t *testing.T) {
-	for k, p := range lightLauncherPresetPrefs {
-		got, err := sharedPrefsEntry(p.Key, p.Value)
-		if err != nil || got != masPresetEntries[k] {
-			t.Errorf("%s: got %q, %v; want %q", p.Key, got, err, masPresetEntries[k])
-		}
-	}
-	got, err := sharedPrefsEntry("k", `a&b<c>"d"`)
-	if err != nil || got != `<string name="k">a&amp;b&lt;c&gt;&quot;d&quot;</string>` {
-		t.Errorf("escaping: %q, %v", got, err)
-	}
-	// characters the single-quoted su script / the sed command would interpret are refused
-	for _, bad := range []string{"it's", "a#b", `back\slash`, "$HOME", "`id`", "two\nlines"} {
-		if _, err := sharedPrefsEntry("k", bad); err == nil {
-			t.Errorf("%q accepted", bad)
-		}
-	}
-	if _, err := sharedPrefsEntry("k", 3); err == nil {
-		t.Error("an int value was accepted")
-	}
-}
-
-func TestPresetPrefsScript(t *testing.T) {
-	got, err := presetPrefsScript(lightLauncherPrefsFile, lightLauncherPresetPrefs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != masPresetScript {
-		t.Errorf("preset script differs from AUTO-MAS:\n got %s\nwant %s", got, masPresetScript)
-	}
-	// it goes through su 0 sh -c '<script>', which cannot hold single quotes
-	if strings.Contains(got, "'") {
-		t.Error("preset script contains a single quote")
-	}
-	if _, err := presetPrefsScript(lightLauncherPrefsFile, []sharedPref{{"k", "a'b"}}); err == nil {
-		t.Error("bad value accepted")
-	}
-}
-
-func TestFirstBootConstants(t *testing.T) {
-	masDebloat := []string{
-		"com.google.android.googlequicksearchbox", "com.google.android.youtube", "com.google.android.apps.youtube.music",
-		"com.google.android.gm", "com.google.android.apps.messaging", "com.google.android.dialer",
-		"com.google.android.contacts", "com.google.android.apps.photos", "com.google.android.apps.maps",
-		"com.google.android.apps.docs", "com.google.android.calendar", "com.google.android.deskclock",
-		"com.google.android.apps.wellbeing", "com.google.android.as", "com.google.android.as.oss",
-		"com.google.android.projection.gearhead", "com.google.android.marvin.talkback",
-		"com.google.android.apps.restore", "com.google.android.feedback",
-		"com.google.android.printservice.recommendation", "com.google.android.markup",
-	}
-	if !reflect.DeepEqual(debloatPackages, masDebloat) {
-		t.Errorf("debloat list differs from AUTO-MAS DEBLOAT_PACKAGES: %q", debloatPackages)
-	}
-	if lightLauncherPrefsVersion != 101 || lightLauncherWakeReceiver != "de.jrpie.android.launcher/.actions.lock.LauncherDeviceAdmin" ||
-		lightLauncherHome != "de.jrpie.android.launcher/.ui.HomeActivity" || pixelLauncherPackage != "com.google.android.apps.nexuslauncher" ||
-		lightLauncherPrefsFile != "/data/data/de.jrpie.android.launcher/shared_prefs/de.jrpie.android.launcher_preferences.xml" {
-		t.Error("light launcher constants differ from AUTO-MAS constants.py")
-	}
-}
 
 func TestGlesRenderer(t *testing.T) {
 	out := "------------RE GLES------------\r\nGLES: Google (NVIDIA Corporation), Android Emulator OpenGL ES Translator (NVIDIA GeForce RTX 4080/PCIe/SSE2), OpenGL ES 3.0\r\n"
@@ -197,5 +128,27 @@ func TestJSONTruthy(t *testing.T) {
 	}
 	if jsonTruthy(nil) {
 		t.Error("a missing key is truthy")
+	}
+}
+
+// TestEnsureListLauncherSkips: an instance already on the list launcher, or a root without the APK, is left alone
+// without any adb call (m.ADB is nil, a call would panic).
+func TestEnsureListLauncherSkips(t *testing.T) {
+	dir := testutil.TempDir(t)
+	r, err := root.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := `{"instances": {"1": {"initialized": true, "launcher": "` + lightLauncherPackage + `"}, ` +
+		`"2": {"initialized": true, "launcher": "` + legacyLauncherPackage + `"}}}`
+	if err := os.WriteFile(r.MetadataPath(), []byte(meta), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{Root: r, Log: logx.Nop()}
+	m.ensureListLauncher(context.Background(), 1) // already switched
+	m.ensureListLauncher(context.Background(), 2) // still µLauncher, but no APK in components
+	m.ensureListLauncher(context.Background(), 3) // no entry
+	if s, _ := r.InstanceMeta(2).Get("launcher").Str(); s != legacyLauncherPackage {
+		t.Errorf("launcher of instance 2 = %q", s)
 	}
 }
