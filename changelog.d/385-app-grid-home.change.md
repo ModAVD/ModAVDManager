@@ -1,2 +1,2 @@
-实例的桌面直接是全部应用的网格，不再先进只有日期时间的那一页
-The instance's home screen is now a grid of all apps, without the date-and-time page in front
+开机直接显示全部应用。老实例下次重新开机时切换桌面，保留你选的第三方桌面
+Home opens to the app grid. Existing instances switch on the next cold boot and keep any third-party home you chose

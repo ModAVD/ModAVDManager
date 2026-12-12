@@ -267,10 +267,8 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			prog.readyStep(readyStepTune)
 			return
 		}
-		// 9a) move existing instances from µLauncher or Pixel to the list-only HOME launcher
-		if mode != setupAdopted {
-			m.ensureListLauncher(ctx, i)
-		}
+		// 9a) a resumed setup may already have a game in front. Only migrate HOME on a fresh launch.
+		m.ensureListLauncher(i, mode, m.guestIO(ctx, i))
 		// 9b) the stock launcher stays removed (pixellauncher.go): an older start lost its removal to a restart
 		if mode != setupAdopted {
 			m.ensurePixelLauncherRemoved(ctx, i)

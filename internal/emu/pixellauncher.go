@@ -77,7 +77,8 @@ func (m *Manager) ensurePixelLauncherRemoved(ctx context.Context, i int) {
 		m.Log.Debugf("实例 %d 读不出原生桌面在不在: %s", i, tail(res.Out, 200))
 		return
 	}
-	if !pixelLauncherListed(res.Out) {
+	// The user may have deliberately restored Pixel and selected it or another HOME.
+	if !pixelLauncherListed(res.Out) || !isDefaultHome(m.guestIO(ctx, i), lightLauncherPackage) {
 		return
 	}
 	ok, saved, out := m.removePixelLauncher(ctx, i)

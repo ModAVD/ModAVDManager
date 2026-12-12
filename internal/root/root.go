@@ -226,7 +226,7 @@ const (
 	ManifestFile        = "modavd-manifest.json"
 	SystemImageDir      = `system-images\android-34\google_apis\x86_64`
 	MacOSSystemImageDir = "system-images/android-35/google_apis/arm64-v8a"
-	LauncherAPKName     = "com.modavd.applist_1.apk"
+	LauncherAPKName     = "com.modavd.applist_2.apk"
 	ImeAPKName          = "modavd-ime.apk"
 	InstallerAPKName    = "installerx-revived.apk"
 )
@@ -863,8 +863,9 @@ const (
 	SystemImageName      = "系统镜像 Android 14 Google APIs x86_64"
 	MacOSSystemImageName = "系统镜像 Android 15 Google APIs arm64-v8a"
 	LauncherName         = "应用列表桌面"
-	LauncherVersion      = "1.0.0"
-	LauncherAPKSize      = 16595
+	LauncherVersion      = "1.1.0"
+	LauncherVersionCode  = 2
+	LauncherAPKSize      = 20691
 	ImeName              = "宿主输入法 org.modavd.ime"
 	InstallerName        = "应用安装器 InstallerX-Revived"
 )
@@ -924,7 +925,7 @@ func readProperties(path string) map[string]string {
 // Components lists platform-tools, emulator, system-image (required) and launcher, ime (optional), in that order.
 // platform-tools and system-image are SDKComponents, installed when Present (on Windows adb.exe; system.img,
 // vendor.img, kernel-ranchu, ramdisk.img); the emulator needs emulator.exe + qemu\windows-x86_64\qemu-system-x86_64.exe.
-// Launcher counts when the APK has its exact size 16595; ime when components\modavd-ime.apk exists.
+// Launcher counts when the APK has its exact release size; ime when components\modavd-ime.apk exists.
 func (r *Root) Components() []ComponentStatus {
 	sdk := r.RuntimeSDK()
 	local := r.LocalSDKRoot() != ""

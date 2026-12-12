@@ -2,10 +2,10 @@ package emu
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
 
-	"modavd/internal/adb"
 	"modavd/internal/jsonord"
 	"modavd/internal/root"
 )
@@ -67,7 +67,7 @@ func (m *Manager) firstBootInit(ctx context.Context, i int) {
 		failures = append(failures, "禁用预装应用: "+tail(res.Out, 200))
 	}
 
-	launcher := m.installLauncher(ctx, i, true)
+	launcher := m.installLauncher(ctx, i)
 
 	// Without a usable GPU driver the guest falls back to SwiftShader: the picture is right, but the title screen
 	// alone takes 6.6 cores. Record it and say so instead of putting up with it silently.
@@ -120,23 +120,50 @@ func (m *Manager) writeInitMeta(i int, ok bool, launcher, renderer string, softw
 		meta.Set("renderer", jsonord.NewString(renderer))
 		meta.Set("softwareRenderer", jsonord.NewBool(software))
 		meta.Set("initErrors", jsonord.NewArray(errsList...))
+		if launcher == lightLauncherPackage {
+			meta.Set("launcherVersionCode", jsonord.NewInt(root.LauncherVersionCode))
+		}
 		return nil
 	})
 }
 
-// installLauncher installs the list-only launcher, makes it home and removes the stock launcher for user 0
-// (AUTO-MAS _install_launcher). Returns the launcher in use: its package, or "pixel" when the package has none or a
-// step failed. removePixel is false when an initialized instance is switched over: ensurePixelLauncherRemoved runs
-// right after and only removes the stock launcher when it is still listed (on older instances it is long gone).
-func (m *Manager) installLauncher(ctx context.Context, i int, removePixel bool) string {
-	apkPath := m.Root.LauncherAPK()
-	if !regularFile(apkPath) {
-		return "pixel"
-	}
-	res := m.ADB.Run(ctx, adb.RunOptions{Serial: m.Root.Ports().Serial(i), Timeout: installLauncherTimeout, Reregister: true},
-		"install", "-r", apkPath)
+// A resolver, a failed query or a malformed component is never consent to replace a user's HOME.
+const resolveHome = "cmd package resolve-activity --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.HOME"
+
+func isDefaultHome(g guestIO, pkg string) bool {
+	res := g.shell(resolveHome, 0)
+	_, ok := parseLauncherComponent(pkg, res.Out)
+	return res.Code == 0 && ok
+}
+
+func (m *Manager) installListAPK(i int, g guestIO) bool {
+	res := g.adb(installLauncherTimeout, "install", "-r", m.Root.LauncherAPK())
 	if res.Code != 0 || !strings.Contains(res.Out, "Success") {
 		m.Log.Warnf("实例 %d 安装轻量桌面失败: %s", i, res.Out)
+		return false
+	}
+	return true
+}
+
+func (m *Manager) setListHome(i int, g guestIO) bool {
+	// Verify the switch before uninstalling any launcher or recording success.
+	if res := g.shell("cmd package set-home-activity --user 0 "+lightLauncherHome, 0); res.Code != 0 || !isDefaultHome(g, lightLauncherPackage) {
+		m.Log.Warnf("实例 %d 设置轻量桌面失败: %s", i, res.Out)
+		return false
+	}
+	return true
+}
+
+func (m *Manager) showListHome(i int, g guestIO) {
+	if res := g.shell("input keyevent KEYCODE_HOME", 0); res.Code != 0 {
+		m.Log.Warnf("实例 %d 回到轻量桌面失败: %s", i, res.Out)
+	}
+}
+
+// installLauncher sets up a new instance. Only the stock launcher needs removing on a fresh image.
+func (m *Manager) installLauncher(ctx context.Context, i int) string {
+	g := m.guestIO(ctx, i)
+	if !regularFile(m.Root.LauncherAPK()) || !m.installListAPK(i, g) || !m.setListHome(i, g) {
 		return "pixel"
 	}
 
@@ -146,47 +173,76 @@ func (m *Manager) installLauncher(ctx context.Context, i int, removePixel bool) 
 	// only the wallpaper on the first boot. Uninstalling sends PACKAGE_REMOVED, which it ignores (10-08). The removal
 	// is waited for until it is on disk (pixelLauncherRemoveScript); one that fails is retried at the next boot
 	// (ensurePixelLauncherRemoved), the light launcher is home all the same.
-	if res := m.shell(ctx, i, "cmd package set-home-activity "+lightLauncherHome, 0); res.Code != 0 {
-		m.Log.Warnf("实例 %d 设置轻量桌面失败: %s", i, res.Out)
-		return "pixel"
+	ok, saved, out := m.removePixelLauncher(ctx, i)
+	if r := pixelLauncherRemoveReport(i, "卸载原生 Pixel 桌面", ok, saved, out); r.warn {
+		m.logReport(r)
 	}
-	// The old µLauncher used a different package and signing key. Remove its user install only after the new HOME is set.
-	_ = m.shell(ctx, i, "pm uninstall --user 0 "+legacyLauncherPackage, 0)
-	if removePixel {
-		ok, saved, out := m.removePixelLauncher(ctx, i)
-		if r := pixelLauncherRemoveReport(i, "卸载原生 Pixel 桌面", ok, saved, out); r.warn {
-			m.logReport(r)
-		}
-	}
-	if res := m.shell(ctx, i, "input keyevent KEYCODE_HOME", 0); res.Code != 0 {
-		m.Log.Warnf("实例 %d 回到轻量桌面失败: %s", i, res.Out)
-	}
+	m.showListHome(i, g)
 	return lightLauncherPackage
 }
 
-// ensureListLauncher upgrades an initialized instance that still points at µLauncher or Pixel. The component is
-// optional, so a missing APK leaves the existing desktop untouched and the next boot can retry after the package is
-// supplied.
-func (m *Manager) ensureListLauncher(ctx context.Context, i int) {
+// Older managers did not record the version. Upgrade in place only while our launcher is still HOME.
+// A newer or unreadable version, or a signer mismatch, must never lead to an uninstall.
+func (m *Manager) updateListLauncher(i int, g guestIO) bool {
+	res := g.shell("pm list packages --show-versioncode --user 0 "+lightLauncherPackage, 0)
+	if res.Code != 0 {
+		return false
+	}
+	for _, line := range outputLines(res.Out) {
+		v, ok := strings.CutPrefix(strings.TrimSpace(line), "package:"+lightLauncherPackage+" versionCode:")
+		if !ok {
+			continue
+		}
+		code, err := strconv.ParseUint(v, 10, 64)
+		if err != nil || code == 0 || code > root.LauncherVersionCode {
+			return false
+		}
+		return code == root.LauncherVersionCode || (isDefaultHome(g, lightLauncherPackage) && m.installListAPK(i, g))
+	}
+	return false
+}
+
+// ensureListLauncher only migrates an initialized instance on a fresh launch. The previous start may have
+// been interrupted while the emulator kept running, so even setupOwed can have a user app in front.
+func (m *Manager) ensureListLauncher(i int, mode bootSetup, g guestIO) {
+	if mode != setupLaunched || !regularFile(m.Root.LauncherAPK()) {
+		return
+	}
 	meta := m.Root.InstanceMeta(i)
 	if meta == nil {
 		return
 	}
-	if launcher, _ := meta.Get("launcher").Str(); launcher == lightLauncherPackage {
-		return
-	}
-	if !regularFile(m.Root.LauncherAPK()) {
-		return
-	}
-	if launcher := m.installLauncher(ctx, i, false); launcher != lightLauncherPackage {
+	// The record says what we installed, not what the user has since selected in Settings.
+	previous, _ := meta.Get("launcher").Str()
+	switch previous {
+	case lightLauncherPackage:
+		if code, _ := meta.Get("launcherVersionCode").Int(); code >= root.LauncherVersionCode || !m.updateListLauncher(i, g) {
+			return
+		}
+	case legacyLauncherPackage, "pixel":
+		if previous == "pixel" {
+			previous = pixelLauncherPackage
+		}
+		if !isDefaultHome(g, previous) || !m.installListAPK(i, g) || !m.setListHome(i, g) {
+			return
+		}
+		// Pixel is handled by ensurePixelLauncherRemoved, which checks whether it is still installed.
+		if previous == legacyLauncherPackage {
+			g.shell("pm uninstall --user 0 "+legacyLauncherPackage, 0)
+		}
+		m.showListHome(i, g)
+	default:
 		return
 	}
 	if err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
 		meta.Set("launcher", jsonord.NewString(lightLauncherPackage))
+		meta.Set("launcherVersionCode", jsonord.NewInt(root.LauncherVersionCode))
 		return nil
 	}); err != nil {
 		m.Log.Warnf("实例 %d 已切换应用列表桌面，但初始化记录没更新: %v", i, err)
 		return
 	}
-	m.Log.Infof("实例 %d 桌面已换成应用列表", i)
+	if previous != lightLauncherPackage {
+		m.Log.Infof("实例 %d 桌面已换成应用列表", i)
+	}
 }

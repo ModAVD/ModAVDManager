@@ -349,7 +349,7 @@ func TestPortPlanReachesEveryAdbCall(t *testing.T) {
 	if err := os.WriteFile(r.LauncherAPK(), []byte("not really an apk"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	call("installLauncher", func() { m.installLauncher(ctx, 6, true) })
+	call("installLauncher", func() { m.installLauncher(ctx, 6) })
 	call("ensureLogcat", func() { m.ensureLogcat(ctx, 6) })
 
 	// the logcat capture is started detached: give it a moment to write its line
