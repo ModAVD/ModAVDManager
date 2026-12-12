@@ -45,8 +45,9 @@ const (
 	kindKernelSUModuleRemove  = "ksu-module-remove"
 
 	// the reported GLES 3.2 (gles32.go): an instance's switch on and off
-	kindGLES32On  = "gles32-on"
-	kindGLES32Off = "gles32-off"
+	kindBridgeRestore = "bridge-restore"
+	kindGLES32On      = "gles32-on"
+	kindGLES32Off     = "gles32-off"
 
 	stateRunning  = "running"
 	stateDone     = "done"
@@ -100,6 +101,8 @@ func kindLabel(kind string) string {
 		return "导入 KernelSU 模块"
 	case kindKernelSUModuleRemove:
 		return "移除 KernelSU 模块"
+	case kindBridgeRestore:
+		return "恢复执行桥"
 	case kindGLES32On:
 		return "开启报告 GLES 3.2"
 	case kindGLES32Off:
@@ -120,7 +123,7 @@ func bootJob(kind string) bool {
 	switch kind {
 	case kindStart, kindCreate, "restart", kindPlayStoreInstall, kindPlayStoreUninstall,
 		kindKernelSUInstall, kindKernelSUUninstall, kindKernelSUModuleInstall, kindKernelSUModuleRemove,
-		kindGLES32On, kindGLES32Off:
+		kindBridgeRestore, kindGLES32On, kindGLES32Off:
 		return true
 	}
 	return false
@@ -428,7 +431,12 @@ func (s *server) runJob(ctx context.Context, j *job, b backend, fn jobFunc) {
 func (s *server) finishJob(ctx context.Context, j *job, res any, err error) {
 	if err != nil && ctx.Err() != nil && errs.CodeOf(err) != errs.Canceled {
 		// whatever broke after a cancel broke because of it (an adb killed half way ...)
-		err = errs.Wrap(errs.Canceled, err, "已取消")
+		canceled := errs.Wrap(errs.Canceled, err, "已取消")
+		// Canceling verification still leaves an explicit recovery step.
+		if errs.DetailsOf(err)[errs.BridgeRecovery] == "true" {
+			canceled.WithAdvice(errs.As(err).Advice)
+		}
+		err = canceled
 	}
 	s.jobs.mu.Lock()
 	v := &j.view

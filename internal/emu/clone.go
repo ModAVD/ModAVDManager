@@ -97,7 +97,7 @@ type cloneFile struct {
 func cloneSkipped(rel string, dir bool) bool {
 	base := filepath.Base(rel)
 	if dir {
-		if strings.EqualFold(rel, installerXBackupDir) {
+		if strings.EqualFold(rel, installerXBackupDir) || strings.EqualFold(rel, bridgeBackupDir) {
 			return true
 		}
 		for _, d := range cloneSkipDirs {
@@ -284,7 +284,7 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 		return nil, err
 	}
 	defer unlockSrc()
-	if err := m.installerXPendingError(src); err != nil {
+	if err := m.overlayPendingError(src); err != nil {
 		return nil, err
 	}
 	if _, running, err := m.qemuOf(src); err != nil {

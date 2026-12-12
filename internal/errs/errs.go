@@ -51,6 +51,7 @@ const (
 // Keys of Error.Details.
 const (
 	BootDiagDir               = "boot_diag_dir"      // where a failed boot's guest state was saved (logs\<instance>-<time>-bootfail)
+	BridgeRecovery            = "bridge_recovery"    // an execution bridge backup remains available
 	InstallerOverlayBackupDir = "overlay_backup_dir" // where InstallerX offline recovery moved system overlays
 	Reason                    = "reason"             // busy: running, locked, starting, stopping, window_mismatch, port_in_use, port_other_root; start: HypervisorAccessDenied
 	Lock                      = "lock"               // the lock category when Reason is locked

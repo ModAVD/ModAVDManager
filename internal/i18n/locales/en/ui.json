@@ -166,6 +166,8 @@
   "建不了临时文件夹 %v: %v": "Cannot create temporary folder %v: %v",
   "建不了临时文件夹: %v": "Cannot create the temporary folder: %v",
   "建不了日志文件夹 %v: %v": "Cannot create log folder %v: %v",
+  "恢复执行桥": "Restore execution bridge",
+  "正在恢复执行桥…": "Restoring the execution bridge…",
   "开启报告 GLES 3.2": "turning on GLES 3.2 reporting",
   "开机": "starting",
   "开机后再看画面": "Start the instance first to see the screen",

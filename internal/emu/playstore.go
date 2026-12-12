@@ -184,7 +184,7 @@ func (m *Manager) playStoreBridgeError(i int, cfg *avd.Ini) error {
 		return errs.WithDetail(errs.New(errs.Unsupported, "arm64 客体没有 Google Play 商店这一项"),
 			errs.Reason, PlayStoreReasonUnsupported)
 	}
-	if err := m.installerXPendingError(i); err != nil {
+	if err := m.overlayPendingError(i); err != nil {
 		return err
 	}
 	if !m.bridgeWanted(i, cfg) || !regularFile(bridgeMarker(m.Root, i)) {
@@ -401,7 +401,7 @@ func (m *Manager) PlayStore(ctx context.Context, i int, action string) (*PlaySto
 	}
 	defer lock.Unlock()
 	if action != "status" {
-		if err := m.installerXPendingError(i); err != nil {
+		if err := m.overlayPendingError(i); err != nil {
 			return nil, err
 		}
 	}

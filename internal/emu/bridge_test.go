@@ -295,12 +295,13 @@ func TestBridgeGuestHashScript(t *testing.T) {
 	}
 }
 
-// TestBridgeUpdateRecovery: the advice after a failed cold boot leads to a lasting way back (uninstall records the
-// opt-out, so no later start writes the marker again), names the marker, and does not end in an empty log path.
+// Advice must work with the Play Store and GLES 3.2 enabled.
 func TestBridgeUpdateRecovery(t *testing.T) {
-	marker := `C:\ModAVD\avd\mas_3.avd\` + bridgeMarkerName
-	s := bridgeUpdateRecovery(3, marker, "")
-	for _, want := range []string{"modavd stop 3", marker, "modavd bridge 3 uninstall", "modavd bridge 3 install"} {
+	s := bridgeUpdateRecovery(3, "")
+	if strings.Contains(s, "uninstall") {
+		t.Fatal(s)
+	}
+	for _, want := range []string{"正常关机", "实例 3", "恢复更新前的执行桥"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("%q not in %q", want, s)
 		}
@@ -308,7 +309,7 @@ func TestBridgeUpdateRecovery(t *testing.T) {
 	if strings.Contains(s, "日志") {
 		t.Errorf("no log file, yet: %q", s)
 	}
-	if s := bridgeUpdateRecovery(3, marker, `C:\ModAVD\logs\b.log`); !strings.HasSuffix(s, `C:\ModAVD\logs\b.log`) {
+	if s := bridgeUpdateRecovery(3, `C:\ModAVD\logs\b.log`); !strings.HasSuffix(s, `C:\ModAVD\logs\b.log`) {
 		t.Errorf("log file not named: %q", s)
 	}
 }
@@ -347,7 +348,12 @@ func TestPayloadStale(t *testing.T) {
 		{"empty", "", false, false},
 		{"adb error", "error: device offline\n", false, false},
 	} {
-		if stale, known := payloadStale(want, c.out); stale != c.stale || known != c.known {
+		id := guestPayloadID(c.out, false)
+		full := guestPayloadID(c.out, true)
+		if strings.Contains(c.out, "- /") && full != "" || !strings.Contains(c.out, "- /") && full != id {
+			t.Fatalf("%s: complete probe %q", c.name, full)
+		}
+		if stale, known := id != "" && id != bridgeHashesID(want), id != ""; stale != c.stale || known != c.known {
 			t.Errorf("%s: stale=%v known=%v, want %v %v", c.name, stale, known, c.stale, c.known)
 		}
 	}

@@ -52,7 +52,7 @@ const (
 	installerXScriptTimeout = 2 * time.Minute
 )
 
-var installerXOverlayFiles = [...]string{bridgeMarkerName, "system.img.qcow2", "vendor.img.qcow2"}
+var systemOverlayFiles = [...]string{bridgeMarkerName, "system.img.qcow2", "vendor.img.qcow2"}
 
 // installerXPermissionsXML is the exact API 34 privileged-permission allowlist verified on Android 14 with
 // ro.control_privapp_permissions=enforce (READ_INSTALLED_SESSION_PATHS and MANAGE_APP_OPS_MODES are signature|installer
@@ -84,6 +84,7 @@ const keepStockInstallerAction = "keep-stock-installer"
 // Hooks for tests (without a running emulator).
 var (
 	installerXInstallHook    = (*Manager).installGuestInstaller
+	installerXRecoveryHook   = (*Manager).runInstallerXRecovery
 	installerXOutdatedHook   = (*Manager).installerXOutdated
 	installerXFallbackSHA256 = installerXPinnedSHA256
 )
@@ -288,7 +289,7 @@ func (m *Manager) installerXPending(i int) bool {
 }
 
 func (m *Manager) installerXStockRecoveryReady(i int) bool {
-	for _, name := range installerXOverlayFiles {
+	for _, name := range systemOverlayFiles {
 		if _, err := os.Lstat(filepath.Join(avd.Dir(m.Root, i), name)); !errors.Is(err, fs.ErrNotExist) {
 			return false
 		}
@@ -300,8 +301,8 @@ func (m *Manager) installerXBackupRefPath(i int) string {
 	return filepath.Join(avd.Dir(m.Root, i), installerXBackupDir, installerXBackupRef)
 }
 
-// rememberInstallerXBackup commits the selected directory name before any overlay is moved.
-func rememberInstallerXBackup(ref, id string) error {
+// writeOverlayRecord flushes recovery state before any overlay is moved or changed.
+func writeOverlayRecord(ref, id string) error {
 	f, err := os.CreateTemp(filepath.Dir(ref), ".pending-")
 	if err != nil {
 		return err
@@ -354,7 +355,7 @@ func (m *Manager) archiveInstallerXOverlays(ctx context.Context, i int) (string,
 		return "", errs.Wrap(errs.NotReady, err, "无法读取应用安装器的覆盖层备份记录")
 	}
 	var files []string
-	for _, name := range installerXOverlayFiles {
+	for _, name := range systemOverlayFiles {
 		info, err := os.Lstat(filepath.Join(dir, name))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -384,7 +385,7 @@ func (m *Manager) archiveInstallerXOverlays(ctx context.Context, i int) (string,
 			}
 		}
 		id := newRound()
-		if err := rememberInstallerXBackup(ref, id); err != nil {
+		if err := writeOverlayRecord(ref, id); err != nil {
 			return "", errs.Wrap(errs.Internal, err, "无法记录应用安装器的覆盖层备份目录")
 		}
 		backup = filepath.Join(backupRoot, id)
@@ -676,7 +677,7 @@ func (m *Manager) recoverGuestInstaller(ctx context.Context, i int, res *BridgeR
 	} else if err := m.beginInstallerX(i, bootID); err != nil {
 		return nil, err
 	}
-	if err := m.runInstallerXRecovery(ctx, i, "recover", bootID); err != nil {
+	if err := installerXRecoveryHook(m, ctx, i, "recover", bootID); err != nil {
 		return nil, installerXRecoveryError(i, "true", err)
 	}
 	if err := m.finishInstallerX(i, true); err != nil {
@@ -708,7 +709,7 @@ func (m *Manager) recoverInstallerFromStock(ctx context.Context, i int, res *Bri
 	recoveryErr := errInstallerXUnsafe
 	_, bootID, _ := m.guestBoot(ctx, i, true)
 	if isUUID(bootID) {
-		recoveryErr = m.runInstallerXRecovery(ctx, i, "recover-stock", bootID)
+		recoveryErr = installerXRecoveryHook(m, ctx, i, "recover-stock", bootID)
 	}
 	if recoveryErr == nil {
 		m.shell(ctx, i, "su 0 rm -rf "+installerXGuestDir, 0)

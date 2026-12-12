@@ -388,7 +388,11 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if err != nil {
 		if ctx.Err() != nil && errs.CodeOf(err) != errs.Canceled {
 			// Whatever broke after Ctrl+C broke because of it (an adb killed half way ...).
-			err = errs.Wrap(errs.Canceled, err, "已取消")
+			canceled := errs.Wrap(errs.Canceled, err, "已取消")
+			if errs.DetailsOf(err)[errs.BridgeRecovery] == "true" {
+				canceled.WithAdvice(errs.As(err).Advice)
+			}
+			err = canceled
 		}
 		return out.fail(err)
 	}

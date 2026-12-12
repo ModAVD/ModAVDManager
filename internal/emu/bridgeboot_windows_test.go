@@ -172,7 +172,12 @@ func TestBridgeRestartsGiveUpAfterAStop(t *testing.T) {
 	withVar(t, &bridgeScript, func(*Manager, context.Context, int, string, bool) (bridgeRun, error) {
 		return bridgeRun{Code: 0, Last: "updated"}, nil
 	})
-	withVar(t, &bridgeOutdatedHook, func(*Manager, context.Context, int) bool { return true })
+	withVar(t, &bridgeGuestIDHook, func(*Manager, context.Context, int, bool) string {
+		if restarts != 0 {
+			return m.bridgePayloadID()
+		}
+		return oldBridgeID
+	})
 	withVar(t, &installerXOutdatedHook, func(*Manager, context.Context, int) bool { return false })
 	withVar(t, &installerXInstallHook, func(*Manager, context.Context, int) (bool, error) { return false, nil })
 	withVar(t, &bridgeGuest, func(*Manager, context.Context, int) string { return "libndk_translation.so" })
@@ -189,7 +194,7 @@ func TestBridgeRestartsGiveUpAfterAStop(t *testing.T) {
 	})
 	paths := map[string]func(context.Context, StartOptions) (*StartResult, error){
 		"update": func(ctx context.Context, opt StartOptions) (*StartResult, error) {
-			return m.updateBridgeLocked(ctx, i, opt, &StartResult{Launched: true})
+			return m.updateBridgeLocked(ctx, i, opt, bridgeUpdateFixture(t, m, i))
 		},
 		"install": func(ctx context.Context, opt StartOptions) (*StartResult, error) {
 			return m.installBridge(ctx, i, opt, &StartResult{Launched: true}, bridgeInstallRounds)

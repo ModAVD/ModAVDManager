@@ -82,7 +82,9 @@ type InstanceInfo struct {
 	// launches installs it), "installed" (the booted guest runs it) or "unknown". Only a booted guest is asked; an
 	// instance that is off or still booting and has the bridge's boot marker after its first boot reads unknown, since
 	// the marker stays while the bridge is installed and also after a failed install.
-	Bridge string `json:"bridge"`
+	Bridge         string `json:"bridge"`
+	BridgeRecovery bool   `json:"bridge_recovery,omitempty"`
+	BridgeRetry    bool   `json:"bridge_retry,omitempty"`
 	// PlayStore: the Google Play Store was put in (mas-avd.json instances.<i>.playStore, set by `playstore <i>
 	// install`, cleared by uninstall; playstore.go). Read from that record only; `playstore <i> status` asks the guest.
 	PlayStore bool `json:"play_store"`
@@ -285,7 +287,9 @@ type StartOptions struct {
 	NoBridge bool
 	// bridgeLocked: the caller (Bridge) holds the instance's bridge lock, so the install step runs under it instead of
 	// taking it (the lock is per handle: a second TryLock in the same process fails).
-	bridgeLocked bool
+	bridgeLocked   bool
+	retrySnapshot  *bridgeSnapshot // retry an interrupted script on a restored offline snapshot
+	bridgeRecovery bool            // internal cold boot while an execution bridge update is pending
 	// installerXStockRecovery allows Bridge to boot once from the original system after the old overlays were archived.
 	installerXStockRecovery bool
 	// kernelSURamdisk is a private trial boot override used during KernelSU installation.
@@ -348,8 +352,9 @@ type StartResult struct {
 	// launchWindow: the qemu this call launched has the emulator window (false for a headless launch, and when it
 	// launched nothing). A start asked for a window launches headless while the execution bridge is still to be
 	// installed (bridgePrepLaunch); its last boot gets the window.
-	launchWindow bool
-	qemu         host.Process // the boot this result belongs to, including across a bridge restart
+	launchWindow   bool
+	bridgeSnapshot *bridgeSnapshot
+	qemu           host.Process // the boot this result belongs to, including across a bridge restart
 }
 
 type StopOptions struct {

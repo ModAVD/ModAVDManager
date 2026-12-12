@@ -288,7 +288,7 @@ func (m *Manager) KernelSU(ctx context.Context, i int, action string, purge bool
 	}
 	defer lock.Unlock()
 	if action != "status" {
-		if err := m.installerXPendingError(i); err != nil {
+		if err := m.overlayPendingError(i); err != nil {
 			return nil, err
 		}
 	}
@@ -615,7 +615,7 @@ func (m *Manager) KernelSUInstallModules(ctx context.Context, i int, zipPaths []
 	if _, err := m.kernelSUCheck(i, "module-install"); err != nil {
 		return nil, err
 	}
-	if err := m.installerXPendingError(i); err != nil {
+	if err := m.overlayPendingError(i); err != nil {
 		return nil, err
 	}
 
@@ -720,7 +720,7 @@ func (m *Manager) KernelSURemoveModule(ctx context.Context, i int, id string, re
 	if _, err := m.kernelSUCheck(i, "module-remove"); err != nil {
 		return nil, err
 	}
-	if err := m.installerXPendingError(i); err != nil {
+	if err := m.overlayPendingError(i); err != nil {
 		return nil, err
 	}
 

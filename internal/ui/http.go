@@ -53,6 +53,7 @@ func (s *server) routes() {
 	m.HandleFunc("GET /api/instances/{i}/ksu-modules", s.handleKernelSUModules)
 	m.HandleFunc("POST /api/instances/{i}/ksu-modules/install", s.handleKernelSUModuleInstall)
 	m.HandleFunc("POST /api/instances/{i}/ksu-modules/remove", s.handleKernelSUModuleRemove)
+	m.HandleFunc("POST /api/instances/{i}/bridge-restore", s.handleRestoreBridge)
 	m.HandleFunc("POST /api/instances/{i}/gles32-on", s.handleGLES32("on"))
 	m.HandleFunc("POST /api/instances/{i}/gles32-off", s.handleGLES32("off"))
 	m.HandleFunc("POST /api/instances/{i}/input", s.handleInput)
