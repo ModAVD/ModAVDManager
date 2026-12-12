@@ -314,23 +314,6 @@ func TestBridgeUpdateRecovery(t *testing.T) {
 	}
 }
 
-func payloadStale(want map[string]string, out string) (bool, bool) {
-	targets := make([]string, 0, len(want))
-	for target := range want {
-		targets = append(targets, target)
-	}
-	got := guestHashes(targets, out)
-	if got == nil {
-		return false, false
-	}
-	for target, hash := range want {
-		if got[target] != hash {
-			return true, true
-		}
-	}
-	return false, true
-}
-
 func targetOf(k int) string { return bridgePayload[k].target }
 
 // TestPayloadStale: the guest's answer to bridgeGuestHashScript against the package's payload. A file that differs
@@ -365,7 +348,8 @@ func TestPayloadStale(t *testing.T) {
 		{"empty", "", false, false},
 		{"adb error", "error: device offline\n", false, false},
 	} {
-		if stale, known := payloadStale(want, c.out); stale != c.stale || known != c.known {
+		id := guestPayloadID(c.out)
+		if stale, known := id != "" && id != bridgeHashesID(want), id != ""; stale != c.stale || known != c.known {
 			t.Errorf("%s: stale=%v known=%v, want %v %v", c.name, stale, known, c.stale, c.known)
 		}
 	}
