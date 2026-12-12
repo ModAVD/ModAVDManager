@@ -44,6 +44,15 @@ func bridgeUpdateFixture(t *testing.T, m *Manager, i int) *StartResult {
 	return &StartResult{Launched: true, bridgeSnapshot: snap}
 }
 
+func bridgeUpdateHomeScreen(t *testing.T, m *Manager) {
+	t.Helper()
+	copyTestExe(t, m.Root.AdbExe())
+	startFake(t, m.Root.AdbExe(), "server", m.Root.AdbServerPort())
+	t.Setenv(fakeAdbEnv, "client")
+	t.Setenv(fakeAdbLogEnv, filepath.Join(testutil.TempDir(t), "adb.log"))
+	t.Setenv(fakeAdbForegroundEnv, "top: topResumedActivity=null\nhome: de.jrpie.android.launcher/de.jrpie.android.launcher.ui.HomeActivity")
+}
+
 func TestRestoreBridgeAfterUpdateBootFailure(t *testing.T) {
 	ctx := context.Background()
 	m, i := opsTestInstance(t)
@@ -54,11 +63,7 @@ func TestRestoreBridgeAfterUpdateBootFailure(t *testing.T) {
 	if err := m.setGLES32Wanted(i, true); err != nil {
 		t.Fatal(err)
 	}
-	copyTestExe(t, m.Root.AdbExe())
-	startFake(t, m.Root.AdbExe(), "server", m.Root.AdbServerPort())
-	t.Setenv(fakeAdbEnv, "client")
-	t.Setenv(fakeAdbLogEnv, filepath.Join(testutil.TempDir(t), "adb.log"))
-	t.Setenv(fakeAdbForegroundEnv, "top: topResumedActivity=null\nhome: de.jrpie.android.launcher/de.jrpie.android.launcher.ui.HomeActivity")
+	bridgeUpdateHomeScreen(t, m)
 	res := bridgeUpdateFixture(t, m, i)
 	read := func(path string) []byte {
 		t.Helper()
@@ -377,11 +382,7 @@ func TestBridgeUpdateKeepsUncertainChanges(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m, i := opsTestInstance(t)
 			res := bridgeUpdateFixture(t, m, i)
-			copyTestExe(t, m.Root.AdbExe())
-			startFake(t, m.Root.AdbExe(), "server", m.Root.AdbServerPort())
-			t.Setenv(fakeAdbEnv, "client")
-			t.Setenv(fakeAdbLogEnv, filepath.Join(testutil.TempDir(t), "adb.log"))
-			t.Setenv(fakeAdbForegroundEnv, "top: topResumedActivity=null\nhome: de.jrpie.android.launcher/de.jrpie.android.launcher.ui.HomeActivity")
+			bridgeUpdateHomeScreen(t, m)
 			guest := oldBridgeID
 			withVar(t, &bridgeGuestIDHook, func(*Manager, context.Context, int, bool) string { return guest })
 			withVar(t, &installerXOutdatedHook, func(*Manager, context.Context, int) bool { return false })
@@ -466,11 +467,7 @@ func TestBridgeUpdateRetryAfterHostFailure(t *testing.T) {
 			dir := avd.Dir(m.Root, i)
 			res := bridgeUpdateFixture(t, m, i)
 			res.qemu.Created = 20
-			copyTestExe(t, m.Root.AdbExe())
-			startFake(t, m.Root.AdbExe(), "server", m.Root.AdbServerPort())
-			t.Setenv(fakeAdbEnv, "client")
-			t.Setenv(fakeAdbLogEnv, filepath.Join(testutil.TempDir(t), "adb.log"))
-			t.Setenv(fakeAdbForegroundEnv, "top: topResumedActivity=null\nhome: de.jrpie.android.launcher/de.jrpie.android.launcher.ui.HomeActivity")
+			bridgeUpdateHomeScreen(t, m)
 			guest := oldBridgeID
 			withVar(t, &bridgeGuestIDHook, func(*Manager, context.Context, int, bool) string { return guest })
 			withVar(t, &installerXOutdatedHook, func(*Manager, context.Context, int) bool { return false })
@@ -671,5 +668,100 @@ func TestBridgeUpdateMissingBackup(t *testing.T) {
 	guest = s.Payload
 	if r, err := m.Bridge(ctx, i, "keep-current"); err != nil || !r.Installed || m.bridgeRecoveryPending(i) || boots != 3 {
 		t.Fatal(r, err)
+	}
+}
+
+// Simulate the owner of QEMU's actual named close event exiting while the
+// hash probe is still unwinding. The calling context itself stays live.
+func TestBridgeUpdateWindowCloseDuringProbe(t *testing.T) {
+	ctx := context.Background()
+	me, ok := host.FindProcess(uint32(os.Getpid()))
+	if !ok || me.Created == 0 {
+		t.Fatal("missing test process")
+	}
+	for _, tc := range []struct {
+		name         string
+		retry, close bool
+	}{
+		{"first", false, true},
+		{"retry", true, true},
+		{"unrelated event", false, false},
+		{"unknown on retry", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, i := opsTestInstance(t)
+			dir := avd.Dir(m.Root, i)
+			res := bridgeUpdateFixture(t, m, i)
+			res.qemu.Created = me.Created - 1
+			bridgeUpdateHomeScreen(t, m)
+			installs, boots, reads := 0, 0, 0
+			withVar(t, &installerXOutdatedHook, func(*Manager, context.Context, int) bool { return false })
+			withVar(t, &bridgeScript, func(*Manager, context.Context, int, string, bool) (bridgeRun, error) {
+				installs++
+				return bridgeRun{Last: "updated"}, nil
+			})
+			withVar(t, &bridgeStart, func(*Manager, context.Context, int, StartOptions) (*StartResult, error) {
+				boots++
+				if tc.retry && boots == 1 {
+					return nil, errs.WithDetail(errs.New(errs.Busy, "port"), errs.Reason, "port_in_use")
+				}
+				q := me
+				if reads != 0 {
+					q.Created += 2 // another cold boot
+				} else if !tc.close {
+					q.Created++ // process exit without a matching window-close event
+				}
+				return &StartResult{Launched: true, qemu: q}, nil
+			})
+			withVar(t, &bridgeGuestIDHook, func(_ *Manager, probe context.Context, _ int, complete bool) string {
+				if !complete {
+					return oldBridgeID
+				}
+				reads++
+				if reads > 1 {
+					return m.bridgePayloadID()
+				}
+				t.Run("close event", func(t *testing.T) {
+					if err := testBootCloseEvent(t, me)(); err != nil {
+						t.Fatal(err)
+					}
+					if tc.retry && tc.close {
+						select {
+						case <-probe.Done():
+						case <-time.After(2 * time.Second):
+							t.Error("close did not interrupt verification")
+						}
+					}
+				}) // release the event owner's handle before returning
+				return ""
+			})
+			_, err := m.updateBridge(ctx, i, StartOptions{Window: true}, res)
+			if tc.retry {
+				if errs.DetailsOf(err)[errs.Reason] != "port_in_use" {
+					t.Fatal(err)
+				}
+				_, err = m.Start(ctx, i, StartOptions{Window: true})
+			}
+			saved := readBridgeSnapshot(dir)
+			if saved == nil || saved.Retry || saved.RetryBoot != tc.close || reads != 1 || !markerExists(filepath.Join(dir, bridgeBackupDir)) || ctx.Err() != nil {
+				t.Fatalf("pending after probe: %+v reads=%d error=%v", saved, reads, err)
+			}
+			if tc.close && (errs.CodeOf(err) != errs.Canceled || !strings.Contains(errs.As(err).Advice, "modavd start")) {
+				t.Fatal(err)
+			}
+			before := boots
+			m = New(m.Root, nil)
+			_, err = m.Start(ctx, i, StartOptions{Window: true})
+			if !tc.close {
+				if errs.CodeOf(err) != errs.NotReady || boots != before || !m.bridgeRecoveryPending(i) {
+					t.Fatal("unknown failure was retried", err)
+				}
+				return
+			}
+			checked, _ := os.ReadFile(filepath.Join(dir, bridgeCheckedFile))
+			if err != nil || installs != 1 || boots != before+1 || reads != 2 || string(checked) != saved.Payload || m.bridgeRecoveryPending(i) {
+				t.Fatalf("normal retry: installs=%d boots=%d reads=%d checked=%q error=%v", installs, boots, reads, checked, err)
+			}
+		})
 	}
 }

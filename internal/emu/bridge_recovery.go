@@ -320,6 +320,24 @@ func (m *Manager) finishBridgeUpdate(i int, checked string) error {
 	return os.Remove(filepath.Join(dir, bridgePendingFile))
 }
 
+// The boot's own watcher has stopped by the time we verify the new files.
+// Keep watching through both adb reads. Only a matching stop or close is
+// proof of an intentional shutdown; a process exit alone is not.
+func (m *Manager) probeUpdatedBridge(ctx context.Context, i int, q host.Process) (string, error) {
+	defer retainBootCloseEvent(q)()
+	probe, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	m.watchBootProcess(probe, i, q, cancel, false)
+	id := bridgeGuestIDHook(m, probe, i, true)
+	switch {
+	case context.Cause(probe) == errBootStopped || m.bootStopped(i, q):
+		return "", errBootStopped
+	case context.Cause(probe) == errBootClosing || bootWindowClosing(q):
+		return "", errBootClosing
+	}
+	return id, ctxErr(ctx)
+}
+
 // The bridge and task locks stay held across this boot. Never run install again
 // here. A cancellation before shutdown may leave the old process alive with
 // new files on disk but the old libraries in memory.
@@ -354,15 +372,8 @@ func (m *Manager) confirmBridgeBoot(ctx context.Context, i int, opt StartOptions
 		}
 		return nil, err
 	}
-	id := bridgeGuestIDHook(m, ctx, i, true)
-	// A stop from another CLI need not cancel this caller's context.
-	if retry && m.bootStopped(i, res.qemu) {
-		return nil, snap.bootFailure(ctx, dir, i, errBootStopped, "")
-	}
-	if retry && bootWindowClosing(res.qemu) {
-		return nil, snap.bootFailure(ctx, dir, i, errBootClosing, "")
-	}
-	if err := ctxErr(ctx); err != nil {
+	id, err := m.probeUpdatedBridge(ctx, i, res.qemu)
+	if err != nil {
 		if retry {
 			return nil, snap.bootFailure(ctx, dir, i, err, "")
 		}

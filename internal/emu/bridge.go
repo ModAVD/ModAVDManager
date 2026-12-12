@@ -596,8 +596,8 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 		r2.Warnings = append(res.Warnings, r2.Warnings...)
 		res = r2
 		if opt.bridgeRecovery {
-			installed := bridgeGuestIDHook(mm, ctx, i, true)
-			if err := ctxErr(ctx); err != nil {
+			installed, err := mm.probeUpdatedBridge(ctx, i, r2.qemu)
+			if err != nil {
 				return nil, snap.bootFailure(ctx, dir, i, err, logFile)
 			}
 			if !r2.Launched || installed != snap.Payload {
