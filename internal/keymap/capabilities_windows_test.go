@@ -83,7 +83,7 @@ func TestCapabilitySourceAfterSDKChange(t *testing.T) {
 	assert := func(source string, process host.Process, want bool) {
 		t.Helper()
 		c := capabilitiesForProcess(r, 1, process, source)
-		if c.Source != source || c.SupportsExecute(GuestKeyEscape) != want {
+		if c.Source != source || c.CanExecuteGuestKey(guestKeyEscape) != want {
 			t.Fatalf("got %+v for %s, want execute %v", c, source, want)
 		}
 	}
@@ -94,6 +94,17 @@ func TestCapabilitySourceAfterSDKChange(t *testing.T) {
 	assert("offline", host.Process{}, false)
 	install(runtimeExe(), newImage)
 	assert("offline", host.Process{}, true)
+	if err := os.WriteFile(r.MetadataPath(), []byte(`{"sdkRoot":"new-sdk","adbServerPort":"oops"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	assert("offline", host.Process{}, true)
+	if err := os.WriteFile(r.MetadataPath(), []byte(`{"sdkRoot":`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if c := capabilitiesForProcess(r, 1, host.Process{}, "offline"); c.Source != "unknown" || len(c.GuestKeys) > 0 {
+		t.Fatalf("guessed capabilities from unreadable metadata: %+v", c)
+	}
+	setSDK("new-sdk")
 	assert("unknown", host.Process{}, false)
 	assert("live", host.Process{PID: 345, Created: 123}, false)
 	setSDK("old-sdk")
@@ -106,7 +117,7 @@ func TestWindowLaunchGateAfterSDKChange(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{broken"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckLaunch(r, 1, r.EmulatorExe()); err != nil {
+	if attach, err := CheckLaunch(r, 1, r.EmulatorExe()); err != nil || !attach {
 		t.Fatalf("malformed legacy keymap blocked boot: %v", err)
 	}
 	_, ex := fixture(t)
@@ -116,6 +127,7 @@ func TestWindowLaunchGateAfterSDKChange(t *testing.T) {
 	legacy.Name = "Legacy"
 	profile.Bindings = []Binding{{ID: "guest", Trigger: Trigger{Type: "button", Device: "keyboard", Code: "KeyR"}, Action: Action{Type: "guestKey", Key: "ESCAPE", Mode: "hold"}}}
 	doc := emptyDocument()
+	doc.Enabled = true
 	doc.Profiles = []Profile{profile, legacy}
 	save := func(active string) []byte {
 		t.Helper()
@@ -130,25 +142,46 @@ func TestWindowLaunchGateAfterSDKChange(t *testing.T) {
 		return b
 	}
 	save(legacy.ID)
-	if err := CheckLaunch(r, 1, r.EmulatorExe()); err != nil {
+	if attach, err := CheckLaunch(r, 1, r.EmulatorExe()); err != nil || !attach {
 		t.Fatalf("legacy profile in a mixed document: %v", err)
 	}
 	original := save(profile.ID)
-	if err := CheckLaunch(r, 1, r.EmulatorExe()); errs.CodeOf(err) != errs.Unsupported {
+	if attach, err := CheckLaunch(r, 1, r.EmulatorExe()); errs.CodeOf(err) != errs.Unsupported || attach {
 		t.Fatalf("selected extension on unmarked SDK: %v", err)
 	}
 	if current, err := os.ReadFile(path); err != nil || !bytes.Equal(current, original) {
 		t.Fatalf("precheck modified document: %v", err)
 	}
+	doc.Enabled = false
+	original = save(profile.ID)
+	if attach, err := CheckLaunch(r, 1, r.EmulatorExe()); err != nil || attach {
+		t.Fatalf("disabled selection must not reach the older Qt parser: attach=%t err=%v", attach, err)
+	}
+	if current, err := os.ReadFile(path); err != nil || !bytes.Equal(current, original) {
+		t.Fatalf("precheck modified disabled document: %v", err)
+	}
 	qemu := filepath.Join(r.RuntimeSDK(), "emulator", "qemu", "windows-x86_64", "qemu-system-x86_64.exe")
 	if err := os.MkdirAll(filepath.Dir(qemu), 0700); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(qemu, capabilityImage(t, ".mdkey", `{"protocol":1,"execute":["guestKey.v1"],"edit":["guestKey.v1"],"guestKeys":[]}`+"\x00"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	doc.Enabled = true
+	save(profile.ID)
+	if attach, err := CheckLaunch(r, 1, r.EmulatorExe()); errs.CodeOf(err) != errs.Unsupported || attach {
+		t.Fatalf("unlisted guest key: attach=%t err=%v", attach, err)
+	}
 	if err := os.WriteFile(qemu, capabilityImage(t, ".mdkey", manifestV1+"\x00"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckLaunch(r, 1, r.EmulatorExe()); err != nil {
+	if attach, err := CheckLaunch(r, 1, r.EmulatorExe()); err != nil || !attach {
 		t.Fatalf("capable runtime: %v", err)
+	}
+	doc.Enabled = false
+	save(profile.ID)
+	if attach, err := CheckLaunch(r, 1, r.EmulatorExe()); err != nil || !attach {
+		t.Fatalf("disabled but compatible: attach=%t err=%v", attach, err)
 	}
 }
 
@@ -162,7 +195,7 @@ func TestCapabilityReportThroughInstanceJunction(t *testing.T) {
 	realDoc := filepath.Join(realDir, FileName)
 	aliasDoc := filepath.Join(alias, FileName)
 	process := host.Process{PID: 42, Created: 134000000000000001}
-	report := map[string]any{"protocol": 1, "pid": 42, "creationTime": "134000000000000001", "instance": 1, "execute": []string{GuestKeyEscape}, "edit": []string{GuestKeyEscape}}
+	report := map[string]any{"protocol": 1, "pid": 42, "creationTime": "134000000000000001", "instance": 1, "execute": []string{guestKeyV1}, "edit": []string{guestKeyV1}, "guestKeys": []string{guestKeyEscape}}
 	for _, tt := range []struct {
 		requested, reported string
 		want                bool
@@ -178,7 +211,7 @@ func TestCapabilityReportThroughInstanceJunction(t *testing.T) {
 		if err := os.WriteFile(realDoc+".capabilities.json", data, 0600); err != nil {
 			t.Fatal(err)
 		}
-		if got := liveCapabilities(tt.requested, 1, process).SupportsEdit(GuestKeyEscape); got != tt.want {
+		if got := liveCapabilities(tt.requested, 1, process).CanEditGuestKey(guestKeyEscape); got != tt.want {
 			t.Errorf("report %q for %q: %v", tt.reported, tt.requested, got)
 		}
 	}

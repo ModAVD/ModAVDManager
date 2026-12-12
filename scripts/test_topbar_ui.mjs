@@ -1304,6 +1304,12 @@ test('vendor keymap previews an LD reference and confirms partial import', async
               features: ['key_reference', 'key_release', 'multi_touch', 'unknown_feature'],
               references: [{ key: 'BracketLeft', row: 3 }, { key: 'Digit0' }],
               macroBasis: { width: 1024, height: 768, rotation: 0 },
+              macroTimeline: [
+                { line: 2, phase: 'down', offsetMs: 0, op: 'press-N', slot: 3 },
+                { line: 4, phase: 'up', offsetMs: 0, op: 'key-up', key: 'BracketLeft' },
+                { line: 5, phase: 'up', offsetMs: 0, op: 'wait', waitMs: 24 },
+                { line: 6, phase: 'up', offsetMs: 24, op: 'touch' },
+              ],
               diagnostics: [{ line: 2, code: 'unverified_aspect_ratio' }, { line: 5, code: 'missing_target' },
                 { line: 9, code: 'future_diagnostic' }] },
             { row: 5, kind: 'ClassKeyboardPoint', key: 'KeyD', supported: permitted, features: ['fixed_point'] },
@@ -1391,6 +1397,11 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   assert.ok(cells().includes('宏松键步骤、多指触控引用 [（第 3 项）、0'));
   const details = () => all(dialog.options.body).filter(el => el.tagName === 'DIV').map(el => el.textContent);
   assert.ok(details().includes('宏基准 1024 × 768'));
+  const timeline = all(dialog.options.body).find(el => el.tagName === 'DETAILS');
+  assert.ok(timeline.textContent.includes('按下阶段第 2 行 · 0 毫秒 · press-3'));
+  assert.ok(timeline.textContent.includes('松开阶段第 4 行 · 0 毫秒 · key-up ['));
+  assert.ok(details().includes('第 5 行 · 0 毫秒 · 等待 24 毫秒'));
+  assert.ok(details().includes('第 6 行 · 24 毫秒 · touch'));
   assert.deepEqual(details().filter(s => s.startsWith('源画面落点')), ['源画面落点（0, 719）', '源画面落点（300, 240）']);
   assert.ok(details().includes('宏第 2 行 · 尚未验证能同时保留短触点和密集重按的原生点按设置'));
   assert.ok(details().includes('宏第 4 行 · touch 的第三个参数不能直接用作原生点按的触点持续时长'));

@@ -17,31 +17,47 @@ import (
 	"modavd/internal/root"
 )
 
-const GuestKeyEscape = "guestKey.escape.v1"
-const capabilityLimit = 16 << 10
+const (
+	capabilityLimit = 16 << 10
+	guestKeyV1      = "guestKey.v1"
+	guestKeyEscape  = "ESCAPE"
+)
 
 type Capabilities struct {
-	Source  string   `json:"source"`
-	Execute []string `json:"execute"`
-	Edit    []string `json:"edit"`
+	Source    string   `json:"source"`
+	Protocol  int      `json:"protocol"`
+	Execute   []string `json:"execute"`
+	Edit      []string `json:"edit"`
+	GuestKeys []string `json:"guestKeys"`
 }
 
-func (c Capabilities) SupportsExecute(feature string) bool {
-	return slices.Contains(c.Execute, feature)
+func (c Capabilities) supportsGuestKey(features []string, key string) bool {
+	return c.Protocol == 1 && slices.Contains(features, guestKeyV1) && slices.Contains(c.GuestKeys, key)
 }
-func (c Capabilities) SupportsEdit(feature string) bool { return slices.Contains(c.Edit, feature) }
+
+func (c Capabilities) CanExecuteGuestKey(key string) bool { return c.supportsGuestKey(c.Execute, key) }
+func (c Capabilities) CanEditGuestKey(key string) bool    { return c.supportsGuestKey(c.Edit, key) }
+
+func (c Capabilities) canSaveGuestKey(key string) bool {
+	return c.CanExecuteGuestKey(key) && c.CanEditGuestKey(key)
+}
 
 type capabilityRecord struct {
-	Protocol int      `json:"protocol"`
-	Execute  []string `json:"execute"`
-	Edit     []string `json:"edit"`
+	Protocol  int      `json:"protocol"`
+	Execute   []string `json:"execute"`
+	Edit      []string `json:"edit"`
+	GuestKeys []string `json:"guestKeys"`
 }
 
 func (c capabilityRecord) result(source string) Capabilities {
+	result := Capabilities{Source: source, Protocol: 1, Execute: []string{}, Edit: []string{}, GuestKeys: []string{}}
 	if c.Protocol == 1 && c.Execute != nil && c.Edit != nil {
-		return Capabilities{source, c.Execute, c.Edit}
+		result.Execute, result.Edit = c.Execute, c.Edit
+		if c.GuestKeys != nil {
+			result.GuestKeys = c.GuestKeys
+		}
 	}
-	return Capabilities{source, []string{}, []string{}}
+	return result
 }
 
 func CapabilitiesFor(r *root.Root, index int) (Capabilities, error) {
@@ -58,7 +74,7 @@ func CapabilitiesFor(r *root.Root, index int) (Capabilities, error) {
 func capabilitiesForProcess(r *root.Root, index int, p host.Process, source string) Capabilities {
 	switch source {
 	case "offline":
-		target, err := r.SnapshotRuntime()
+		target, err := r.PreviewLaunchRuntime()
 		if err != nil {
 			return capabilityRecord{}.result("unknown")
 		}
@@ -180,17 +196,24 @@ func readPECapabilities(r io.ReaderAt) capabilityRecord {
 	return record
 }
 
-// Only the selected profile is parsed by a windowed QEMU. The on-disk
-// executable will run next even if an older instance just shut down.
-func CheckLaunch(r *root.Root, index int, emulatorExe string) error {
+// CheckLaunch says whether to pass the keymap context to the next window.
+// Older Qt versions parse the selected profile even when mapping is disabled.
+// In that case omit the context for this boot without rewriting the document.
+func CheckLaunch(r *root.Root, index int, emulatorExe string) (attach bool, err error) {
 	doc, err := read(Path(r, index))
 	if err != nil {
 		// Qt already handles invalid or unreadable keymaps by leaving mapping off.
-		return nil
+		return true, nil
 	}
 	i := findProfile(doc.Profiles, doc.ActiveProfileID)
-	if i >= 0 && requiresGuestKey(doc.Profiles[i]) && !diskCapabilities(emulatorExe).SupportsExecute(GuestKeyEscape) {
-		return errs.New(errs.Unsupported, "当前模拟器组件无法执行所选按键方案的 Escape 动作").WithAdvice("请更新模拟器组件，或在管理器中切换按键方案后再启动")
+	if i < 0 || !requiresGuestKey(doc.Profiles[i]) {
+		return true, nil
 	}
-	return nil
+	if doc.Profiles[i].supportsGuestKeys(diskCapabilities(emulatorExe).CanExecuteGuestKey) {
+		return true, nil
+	}
+	if !doc.Enabled {
+		return false, nil
+	}
+	return false, errs.New(errs.Unsupported, "当前模拟器组件无法执行所选按键方案的 Escape 动作").WithAdvice("请更新模拟器组件，或在管理器中停用按键映射或切换方案后再启动")
 }

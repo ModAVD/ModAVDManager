@@ -12,6 +12,48 @@ func ldPreviewForTest(text string, view Viewport) ldMacro {
 	return analyzeLDMacro(parseLDMacro(text), view)
 }
 
+func TestLDPlayerPreviewCumulativeWaits(t *testing.T) {
+	programs := []string{
+		"size 1280 720\r\nondown\nkey-down 1\nwait 12\n\nwait 7\nkey-up 1\nonup\npress-3 10 20\nwait 24\nrelease\nwait 2",
+		"size 1280 720\ntouch 10 20 40\nwait 47\ntouch 30 40\nwait 83\ntouch 50 60",
+		"wait 10\nunknown\nwait 5",
+		"wait 0\nkey 1",
+		"key-down 1\nkey-up 1\nonup",
+	}
+	preview, err := PreviewVendor(bytes.NewReader(macroFixture(t, programs, false)), VendorOptions{
+		Source: VendorLDPlayer, KeyboardLayout: VendorUSQWERTY,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []VendorMacroStep{
+		{Line: 3, Phase: "down", Op: "key-down", Key: "Digit1"},
+		{Line: 4, Phase: "down", Op: "wait", WaitMS: 12},
+		{Line: 6, Phase: "down", Op: "wait", OffsetMS: 12, WaitMS: 7},
+		{Line: 7, Phase: "down", Op: "key-up", OffsetMS: 19, Key: "Digit1"},
+		{Line: 9, Phase: "up", Op: "press-N", Slot: 3},
+		{Line: 10, Phase: "up", Op: "wait", WaitMS: 24},
+		{Line: 11, Phase: "up", Op: "release", OffsetMS: 24},
+		{Line: 12, Phase: "up", Op: "wait", OffsetMS: 24, WaitMS: 2},
+	}
+	if got := preview.Rows[0].MacroTimeline; !slices.Equal(got, want) {
+		t.Fatalf("unexpected phase timing: %+v", got)
+	}
+	if got := preview.Rows[1].MacroTimeline; len(got) != 5 || got[2].OffsetMS != 47 || got[4].OffsetMS != 130 {
+		t.Fatalf("only explicit waits advance the clock: %+v", got)
+	}
+	for _, row := range preview.Rows[2:4] {
+		if len(row.MacroTimeline) != 0 || len(row.Diagnostics) == 0 {
+			t.Fatalf("malformed program exposed partial timing: %+v", row)
+		}
+	}
+	for _, row := range preview.Rows[:len(programs)] {
+		if row.Supported {
+			t.Fatalf("timing preview enabled a binding: %+v", row)
+		}
+	}
+}
+
 func TestParseLDMacroKeyReferences(t *testing.T) {
 	view := Viewport{Width: 1280, Height: 720}
 	m := ldPreviewForTest("\rsize 1024 768\r\nkey-down\tSpAcE\nonup\rkey-up space\r", view)
@@ -33,6 +75,28 @@ func TestParseLDMacroKeyReferences(t *testing.T) {
 	} {
 		if m := ldPreviewForTest(script, view); m.aliasKey != "" {
 			t.Errorf("unexpected executable alias for %q", script)
+		}
+	}
+}
+
+func TestLDPlayerPreviewInputRequirements(t *testing.T) {
+	data := macroFixture(t, []string{
+		"key-down g\nonup\nkey-up g",
+		"size 1280 720\npress-3 20 40\npress-4 80 100\nonup\nrelease",
+		"key-down i\nkey-up i",
+		"type=lbutton",
+	}, false)
+	result, err := PreviewVendor(bytes.NewReader(data), VendorOptions{Source: VendorLDPlayer, KeyboardLayout: VendorUSQWERTY})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []VendorDiagnostic{
+		{Line: 1, Code: "unmapped_contact_slots"}, {Line: 2, Code: "unmapped_contact_slots"},
+		{Line: 1, Code: "unmapped_cursor_input"}, {Line: 1, Code: "unmapped_cursor_input"},
+	} {
+		row := result.Rows[i]
+		if row.Supported || !slices.Equal(row.Diagnostics, []VendorDiagnostic{want}) {
+			t.Fatalf("row %d: got %+v, want %v", row.Row, row.Diagnostics, want)
 		}
 	}
 }

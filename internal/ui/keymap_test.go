@@ -132,7 +132,7 @@ func TestVendorKeymapPreviewAndImport(t *testing.T) {
 	}
 	var caps keymap.Capabilities
 	expect(t, h.do("GET", route+"/capabilities", nil), 200, &caps)
-	if caps.Source == "" || caps.SupportsExecute(keymap.GuestKeyEscape) {
+	if caps.Source == "" || caps.Protocol != 1 || caps.Execute == nil || caps.Edit == nil || caps.GuestKeys == nil || len(caps.GuestKeys) != 0 {
 		t.Fatalf("unexpected fixture capability: %+v", caps)
 	}
 	var targeted keymap.VendorPreview

@@ -539,7 +539,7 @@ func TestKeymapWindowEnv(t *testing.T) {
 	}
 }
 
-const selectedGuestKeyDocument = `{"schemaVersion":1,"revision":1,"activeProfileId":"guest","enabled":false,"profiles":[{
+const selectedGuestKeyDocument = `{"schemaVersion":1,"revision":1,"activeProfileId":"guest","enabled":true,"profiles":[{
         "id":"guest","name":"Guest","viewport":{"width":640,"height":480},"bindings":[{
             "id":"esc","trigger":{"type":"button","device":"keyboard","code":"KeyR"},
             "action":{"type":"guestKey","key":"ESCAPE","mode":"hold"}}]}]}`
@@ -552,14 +552,98 @@ func TestStartWindowChecksSelectedKeymapBeforeSpawning(t *testing.T) {
 	writeTestFile(t, keymap.Path(r, 3), selectedGuestKeyDocument)
 	plan := &launchPlan{logPath: filepath.Join(r.LogsDir(), "launch.log"), args: masArgsWindow}
 	m := New(r, nil)
-	if _, err := m.startEmulator(3, plan, win.StartOrphan); errs.CodeOf(err) != errs.Unsupported {
+	if _, err := m.startEmulator(t.Context(), 3, plan, nil, win.StartOrphan); errs.CodeOf(err) != errs.Unsupported {
 		t.Fatalf("window launch: %v", err)
 	}
 	// This root has no emulator.exe. Reaching the ordinary launch error
 	// confirms that a headless boot did not try to load the keymap.
 	plan.args = masArgsHeadless
-	if _, err := m.startEmulator(3, plan, win.StartOrphan); errs.CodeOf(err) != errs.LaunchFailed {
+	if _, err := m.startEmulator(t.Context(), 3, plan, nil, win.StartOrphan); errs.CodeOf(err) != errs.LaunchFailed {
 		t.Fatalf("headless launch: %v", err)
+	}
+}
+
+func TestWindowLaunchOmitsDisabledIncompatibleKeymap(t *testing.T) {
+	r, err := root.New(testutil.TempDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MODAVD_KEYMAP_DOCUMENT", keymap.Path(r, 3))
+	plan := &launchPlan{logPath: filepath.Join(r.LogsDir(), "launch.log"), args: masArgsWindow, env: []string{"TEST_SETTING=1"}}
+	m := New(r, nil)
+	disabled := strings.Replace(selectedGuestKeyDocument, `"enabled":true`, `"enabled":false`, 1)
+	for _, tc := range []struct {
+		doc    string
+		attach bool
+	}{
+		{disabled, false},
+		{strings.Replace(disabled, `"activeProfileId":"guest"`, `"activeProfileId":""`, 1), true},
+	} {
+		writeTestFile(t, keymap.Path(r, 3), tc.doc)
+		spawn := func(_ string, _ []string, opts win.StartOptions) (win.Process, error) {
+			if value, _ := lastEnv(opts.Env, "TEST_SETTING"); value != "1" {
+				t.Fatal("lost launch settings")
+			}
+			path, present := lastEnv(opts.Env, "MODAVD_KEYMAP_DOCUMENT")
+			if present != tc.attach || present && path != keymap.Path(r, 3) {
+				t.Fatalf("document=%q present=%t want attached=%t", path, present, tc.attach)
+			}
+			return win.Process{PID: 42}, nil
+		}
+		if p, err := m.startEmulator(t.Context(), 3, plan, nil, spawn); err != nil || p.PID != 42 {
+			t.Fatalf("launch: %+v %v", p, err)
+		}
+	}
+}
+
+func TestWindowLaunchCanceledWhileWaitingForConfigLock(t *testing.T) {
+	r, err := root.New(testutil.TempDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(r.AvdHome(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := r.LockInstanceConfig(3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Unlock()
+	m := New(r, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	spawned := false
+	spawn := func(string, []string, win.StartOptions) (win.Process, error) {
+		spawned = true
+		return win.Process{}, nil
+	}
+	logDir := filepath.Join(r.LogsDir(), "waiting")
+	plan := &launchPlan{logPath: filepath.Join(logDir, "launch.log"), args: masArgsWindow}
+	done := make(chan error, 1)
+	go func() {
+		_, err := m.startEmulator(ctx, 3, plan, nil, spawn)
+		done <- err
+	}()
+	// The log directory is created just before attempting the config lock.
+	eventually(t, "launcher waiting for config", 2*time.Second, func() bool {
+		_, err := os.Stat(logDir)
+		return err == nil
+	})
+	cancel()
+	lock.Unlock()
+	if err := <-done; errs.CodeOf(err) != errs.Canceled || spawned {
+		t.Fatalf("canceled launch: spawned=%t err=%v", spawned, err)
+	}
+	if _, err := m.startEmulator(t.Context(), 3, plan, func() bool { return true }, spawn); err != errBootStopped || spawned {
+		t.Fatalf("stop before spawn: spawned=%t err=%v", spawned, err)
+	}
+	late, cancelLate := context.WithCancel(t.Context())
+	defer cancelLate()
+	if _, err := m.startEmulator(late, 3, plan, func() bool { cancelLate(); return false }, spawn); errs.CodeOf(err) != errs.Canceled || spawned {
+		t.Fatalf("cancel before spawn: spawned=%t err=%v", spawned, err)
+	}
+	if _, err := m.startEmulator(t.Context(), 3, plan, nil, spawn); err != nil || !spawned {
+		t.Fatalf("next launch could not take the lock: spawned=%t err=%v", spawned, err)
 	}
 }
 
@@ -603,7 +687,7 @@ func TestWindowLauncherSerializesKeymapSave(t *testing.T) {
 		return win.StartOrphan(exe, args, options)
 	}
 	m := New(r, nil)
-	p, err := m.startEmulator(3, &launchPlan{logPath: filepath.Join(r.LogsDir(), "launch.log"), args: masArgsWindow}, spawn)
+	p, err := m.startEmulator(t.Context(), 3, &launchPlan{logPath: filepath.Join(r.LogsDir(), "launch.log"), args: masArgsWindow}, nil, spawn)
 	if err != nil {
 		t.Fatal(err)
 	}

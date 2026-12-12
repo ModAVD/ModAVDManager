@@ -36,6 +36,12 @@ func TestKeymapCLI(t *testing.T) {
 		}
 		return out.String()
 	}
+	var caps keymap.Capabilities
+	result := call("", 0, "capabilities", "3")
+	if err := json.Unmarshal([]byte(result), &caps); err != nil || caps.Source == "" || caps.Protocol != 1 ||
+		caps.Execute == nil || caps.Edit == nil || caps.GuestKeys == nil || len(caps.Execute)+len(caps.Edit)+len(caps.GuestKeys) != 0 {
+		t.Fatalf("expected protocol 1 with empty arrays: %s (%v)", result, err)
+	}
 	vendorFile, err := os.ReadFile("../keymap/testdata/ldplayer-ordinary-click.kmp")
 	if err != nil {
 		t.Fatal(err)

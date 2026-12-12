@@ -82,18 +82,31 @@ type VendorOrigin struct {
 }
 
 type VendorRow struct {
-	Row         int                `json:"row"`
-	Kind        string             `json:"kind"`
-	Key         string             `json:"key,omitempty"`
-	SecondKey   string             `json:"secondKey,omitempty"`
-	Keys        []string           `json:"keys,omitempty"`
-	Supported   bool               `json:"supported"`
-	Reason      VendorReason       `json:"reason,omitempty"`
-	Features    []string           `json:"features,omitempty"`
-	References  []VendorReference  `json:"references,omitempty"`
-	Diagnostics []VendorDiagnostic `json:"diagnostics,omitempty"`
-	MacroBasis  *Viewport          `json:"macroBasis,omitempty"`
-	SourcePoint *[2]int            `json:"sourcePoint,omitempty"`
+	Row           int                `json:"row"`
+	Kind          string             `json:"kind"`
+	Key           string             `json:"key,omitempty"`
+	SecondKey     string             `json:"secondKey,omitempty"`
+	Keys          []string           `json:"keys,omitempty"`
+	Supported     bool               `json:"supported"`
+	Reason        VendorReason       `json:"reason,omitempty"`
+	Features      []string           `json:"features,omitempty"`
+	References    []VendorReference  `json:"references,omitempty"`
+	Diagnostics   []VendorDiagnostic `json:"diagnostics,omitempty"`
+	MacroBasis    *Viewport          `json:"macroBasis,omitempty"`
+	SourcePoint   *[2]int            `json:"sourcePoint,omitempty"`
+	MacroTimeline []VendorMacroStep  `json:"macroTimeline,omitempty"`
+}
+
+// OffsetMS counts explicit waits before this instruction within its phase.
+// It makes no claim about dispatch latency, contact duration or re-entry.
+type VendorMacroStep struct {
+	Line     int    `json:"line"`
+	Phase    string `json:"phase"`
+	OffsetMS int    `json:"offsetMs"`
+	Op       string `json:"op"`
+	Key      string `json:"key,omitempty"`
+	Slot     int    `json:"slot,omitempty"`
+	WaitMS   int    `json:"waitMs,omitempty"`
 }
 
 type VendorDiagnostic struct {

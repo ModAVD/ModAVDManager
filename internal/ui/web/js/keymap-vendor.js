@@ -229,10 +229,30 @@ function previewRow(row, viewport) {
     h('td', null, rowDecision(row),
       row.macroBasis && h('div', { text: t('宏基准 {width} × {height}', row.macroBasis) }),
       hasPoint && h('div', { text: t('源画面落点（{x}, {y}）', { x: point[0], y: point[1] }) }),
+      row.macroTimeline?.length > 1 && macroTimeline(row.macroTimeline),
       ...(row.diagnostics || []).map(({ line, code }) => {
         const issue = macroDiagnostic(code);
         return issue && h('div', { text: t('宏第 {line} 行 · {issue}', { line, issue }) });
       })));
+}
+
+function macroTimeline(steps) {
+  const details = h('details', null, h('summary', { text: t('宏步骤与累计等待') }));
+  let phase;
+  for (const step of steps) {
+    if (step.phase !== phase) {
+      phase = step.phase;
+      details.append(h('strong', { text: phase === 'up' ? t('松开阶段') : t('按下阶段') }));
+    }
+    let action = step.op;
+    if (step.key) action += ' ' + keyName(step.key);
+    if (step.op === 'press-N') action = 'press-' + step.slot;
+    if (step.op === 'wait') action = t('等待 {ms} 毫秒', { ms: step.waitMs });
+    details.append(h('div', { text: t('第 {line} 行 · {ms} 毫秒 · {action}', {
+      line: step.line, ms: step.offsetMs, action,
+    }) }));
+  }
+  return details;
 }
 
 function controlName(kind) {
@@ -304,7 +324,9 @@ function macroDiagnostic(code) {
     case 'missing_target': return t('未找到引用的按键');
     case 'ambiguous_target': return t('引用的按键对应多个操作');
     case 'self_reference': return t('宏引用了自身');
-    case 'unsupported_target': return t('引用的操作无法转换为固定点');
+    case 'unsupported_target': return t('当前无法保留引用目标的操作或时序');
+    case 'unmapped_contact_slots': return t('无法保留编号触点的共享和释放规则');
+    case 'unmapped_cursor_input': return t('操作依赖当前光标位置，无法转换为固定点');
     default: return '';
   }
 }

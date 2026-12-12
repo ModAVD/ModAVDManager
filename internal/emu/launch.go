@@ -278,7 +278,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	}
 	m.Log.Infof("启动 ModAVD 实例 %d（%s，%dp %d Hz，%d MB / %s 核，%s%s，ANDROID_EMU_VK_HIDE_REBAR=%s%s）: emulator %s",
 		i, mode, inst.Resolution(), inst.FPS(), memoryMB, cpu, balloon, card, hideRebar, extra, strings.Join(args, " "))
-	env := append(append(regionalEnv, settingsEnv...), keymapLaunchEnv(m.Root, i, window)...)
+	env := append(regionalEnv, settingsEnv...)
 	return &launchPlan{args: args, env: env, logPath: logPath, memoryMB: memoryMB}, nil
 }
 
@@ -366,7 +366,8 @@ func runtimeAvdDir(dir string, q host.Process) string {
 // startEmulator starts emulator.exe with StartOrphan (AUTO-MAS launch_emulator): never as our child, so whoever ends
 // modavd's process tree (an MCP client disconnecting, a job object) cannot cut the guest's power. Output goes to
 // plan.logPath, the working directory is the emulator's own.
-func (m *Manager) startEmulator(i int, plan *launchPlan, spawn func(string, []string, host.StartOptions) (host.Process, error)) (host.Process, error) {
+func (m *Manager) startEmulator(ctx context.Context, i int, plan *launchPlan, newStop func() bool,
+	spawn func(string, []string, host.StartOptions) (host.Process, error)) (host.Process, error) {
 	cache := m.Root.ShaderCacheDir()
 	if err := os.MkdirAll(cache, 0o755); err != nil {
 		return host.Process{}, errs.Wrap(errs.Internal, err, fmt.Sprintf("建着色器缓存目录 %s 失败: %v", cache, err))
@@ -375,8 +376,8 @@ func (m *Manager) startEmulator(i int, plan *launchPlan, spawn func(string, []st
 		return host.Process{}, errs.Wrap(errs.Internal, err, fmt.Sprintf("建日志目录 %s 失败: %v",
 			filepath.Dir(plan.logPath), err))
 	}
-	window := root.CurrentPlatform().Windows() && !slices.Contains(plan.args, "-no-window")
-	if window {
+	env := plan.env
+	if root.CurrentPlatform().Windows() && !slices.Contains(plan.args, "-no-window") {
 		// Keymap writes take this same lock and probe the running process.
 		// Release it only after the launcher exists or its spawn has failed.
 		lock, err := m.Root.LockInstanceConfig(i)
@@ -384,21 +385,34 @@ func (m *Manager) startEmulator(i int, plan *launchPlan, spawn func(string, []st
 			return host.Process{}, err
 		}
 		defer lock.Unlock()
+		if err := ctxErr(ctx); err != nil {
+			return host.Process{}, err
+		}
 		target, err := m.Root.LaunchRuntime()
 		if err != nil {
 			return host.Process{}, err
 		}
 		m = m.withRuntime(target)
-		if err := keymap.CheckLaunch(m.Root, i, m.Root.EmulatorExe()); err != nil {
+		attach, err := keymap.CheckLaunch(m.Root, i, m.Root.EmulatorExe())
+		if err != nil {
 			return host.Process{}, err
 		}
+		env = append(env, keymapLaunchEnv(m.Root, i, attach)...)
 	}
 	exe := m.Root.EmulatorExe()
-	p, err := spawn(exe, plan.args, host.StartOptions{
+	options := host.StartOptions{
 		Dir:        filepath.Dir(exe),
-		Env:        m.emulatorEnv(i, cache, plan.env...),
+		Env:        m.emulatorEnv(i, cache, env...),
 		OutputPath: plan.logPath,
-	})
+	}
+	// Lock acquisition and reading the selected keymap can both take time.
+	if newStop != nil && newStop() {
+		return host.Process{}, errBootStopped
+	}
+	if err := ctxErr(ctx); err != nil {
+		return host.Process{}, err
+	}
+	p, err := spawn(exe, plan.args, options)
 	if err != nil {
 		return host.Process{}, errs.Wrap(errs.LaunchFailed, err,
 			fmt.Sprintf("ModAVD 实例 %d 启动失败（%s 没能运行）: %v", i, root.CurrentPlatform().Emulator, err))
@@ -435,8 +449,8 @@ func (m *Manager) emulatorEnv(i int, shaderCache string, extra ...string) []stri
 	return append(env, extra...)
 }
 
-func keymapLaunchEnv(r *root.Root, index int, window bool) []string {
-	if !window || !root.CurrentPlatform().Windows() {
+func keymapLaunchEnv(r *root.Root, index int, attach bool) []string {
+	if !attach || !root.CurrentPlatform().Windows() {
 		return nil
 	}
 	// Both Manager and CLI can handle the editor callback. Use the binary

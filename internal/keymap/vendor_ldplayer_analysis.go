@@ -9,6 +9,7 @@ type ldMacro struct {
 	features, references []string
 	refLines             []int
 	diagnostics          []VendorDiagnostic
+	timeline             []VendorMacroStep
 	aliasKey             string
 	pulseKey             string
 	basis                *Viewport
@@ -33,9 +34,55 @@ func (m *ldMacro) report(line int, code string) {
 	m.diagnostics = append(m.diagnostics, VendorDiagnostic{Line: line, Code: code})
 }
 
+// Report the first input requirement that prevents a direct conversion.
+// Callers referencing this control report it at their own reference line.
+func (p ldProgram) inputRequirement() VendorDiagnostic {
+	if len(p.diagnostics) != 0 {
+		return VendorDiagnostic{}
+	}
+	for _, phase := range [][]ldInstruction{p.down, p.up} {
+		for _, ins := range phase {
+			switch {
+			case ins.slot != 0:
+				return VendorDiagnostic{Line: ins.line, Code: "unmapped_contact_slots"}
+			case ins.key == "MouseLeft" || ins.op == "type=lbutton":
+				return VendorDiagnostic{Line: ins.line, Code: "unmapped_cursor_input"}
+			}
+		}
+	}
+	return VendorDiagnostic{}
+}
+
+// Keep explicit waits, including consecutive and trailing ones. A release
+// starts a new clock, even if the press phase is still running.
+func (p ldProgram) timeline() []VendorMacroStep {
+	if len(p.diagnostics) != 0 {
+		return nil
+	}
+	var steps []VendorMacroStep
+	appendPhase := func(phase string, instructions []ldInstruction) {
+		offset := 0
+		for _, ins := range instructions {
+			switch ins.op {
+			case "size", "ondown", "onup":
+				continue
+			}
+			step := VendorMacroStep{Line: ins.line, Phase: phase, OffsetMS: offset, Op: ins.op, Key: ins.key, Slot: ins.slot}
+			if ins.op == "wait" {
+				step.WaitMS = *ins.durationMS
+				offset += step.WaitMS
+			}
+			steps = append(steps, step)
+		}
+	}
+	appendPhase("down", p.down)
+	appendPhase("up", p.up)
+	return steps
+}
+
 // analyzeLDMacro projects the ordered source program into the vendor preview.
 func analyzeLDMacro(p ldProgram, view Viewport) ldMacro {
-	m := ldMacro{diagnostics: slices.Clone(p.diagnostics)}
+	m := ldMacro{diagnostics: slices.Clone(p.diagnostics), timeline: p.timeline()}
 	down, up := p.down, p.up
 	if len(down) > 0 && down[0].op == "size" {
 		if size := down[0].size; size != nil && validViewport(*size) {
@@ -97,14 +144,7 @@ func analyzeLDMacro(p ldProgram, view Viewport) ldMacro {
 			m.sourcePoint = &[2]int{xy[0] * view.Width / m.basis.Width, xy[1] * view.Height / m.basis.Height}
 			m.singleTap = &down[0]
 		}
-		if len(down) == 1 && len(up) == 2 && down[0].op == "key-down" && up[1].op == "key-up" &&
-			down[0].key != "MouseLeft" && down[0].key == up[1].key {
-			m.aliasKey = down[0].key
-		}
-		if len(down) == 2 && len(up) == 0 && down[0].op == "key-down" && down[1].op == "key-up" &&
-			down[0].key != "MouseLeft" && down[0].key == down[1].key {
-			m.pulseKey = down[0].key
-		}
+		m.classifyKeyPair(len(up) != 0)
 	}
 	// Keep the measured two-point shape for the existing timing and geometry diagnostics.
 	if len(up) == 0 && len(down) == 3 && down[0].plainTouch() && down[1].op == "wait" && down[1].durationMS != nil && down[2].plainTouch() &&
@@ -113,6 +153,22 @@ func analyzeLDMacro(p ldProgram, view Viewport) ldMacro {
 		m.twoTap = &ldTwoTap{width: basis.Width, height: basis.Height, start: *down[0].from, end: *down[2].from, wait: *down[1].durationMS}
 	}
 	return m
+}
+
+func (m *ldMacro) classifyKeyPair(hasReleasePhase bool) {
+	if len(m.timeline) != 2 {
+		return
+	}
+	start, end := m.timeline[0], m.timeline[1]
+	if start.Phase != "down" || start.Op != "key-down" || end.Op != "key-up" ||
+		start.Key == "MouseLeft" || start.Key != end.Key {
+		return
+	}
+	if end.Phase == "up" {
+		m.aliasKey = start.Key
+	} else if !hasReleasePhase {
+		m.pulseKey = start.Key
+	}
 }
 
 func (ins ldInstruction) plainTouch() bool {

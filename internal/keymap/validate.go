@@ -156,7 +156,7 @@ func (a Action) validate(field string, v Viewport) error {
 	}
 	switch a.Type {
 	case "guestKey":
-		if a.Key != "ESCAPE" || (a.Mode != "hold" && a.Mode != "pulse") || a.Point != nil || a.Center != nil || a.From != nil || a.To != nil || a.Radius != 0 || a.DurationMS != 0 {
+		if a.Key != guestKeyEscape || (a.Mode != "hold" && a.Mode != "pulse") || a.Point != nil || a.Center != nil || a.From != nil || a.To != nil || a.Radius != 0 || a.DurationMS != 0 {
 			return invalid(field, "客体键只支持按住或短按 Escape")
 		}
 	case "tap", "hold":
@@ -328,6 +328,11 @@ func (t *Trigger) UnmarshalJSON(data []byte) error {
 	fields := []string{}
 	switch t.Type {
 	case "button":
+		// Saving omits empty modifiers. Keep an unchanged profile equal
+		// across a get/save round trip during SDK downgrade recovery.
+		if len(t.Modifiers) == 0 {
+			t.Modifiers = nil
+		}
 		fields = []string{"device", "code", "modifiers"}
 	case "modifier":
 		fields = []string{"key", "mode"}

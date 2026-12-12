@@ -30,6 +30,19 @@ func (r *Root) LaunchRuntime() (*Root, error) {
 	return r.resolveRuntime(r.runtimeMetadata())
 }
 
+// PreviewLaunchRuntime applies the same legacy defaults as LaunchRuntime,
+// but must not guess an SDK from an unreadable file before a keymap write.
+func (r *Root) PreviewLaunchRuntime() (*Root, error) {
+	if r.runtime != nil {
+		return r, nil
+	}
+	v, err := r.ReadMetadata()
+	if err != nil {
+		return nil, err
+	}
+	return r.resolveRuntime(v.Obj())
+}
+
 // SnapshotRuntime resolves all routing keys from one strict read. A running helper retains its already-validated
 // snapshot even if the live metadata becomes unreadable. Policy and all deletion reads still use ReadMetadata.
 func (r *Root) SnapshotRuntime() (*Root, error) {

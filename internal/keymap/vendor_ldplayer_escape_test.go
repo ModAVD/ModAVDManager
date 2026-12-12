@@ -41,8 +41,13 @@ func escapeFixture(t *testing.T, extraRows ...string) []byte {
 	return encoded
 }
 
+func escapeCapabilities() Capabilities {
+	return Capabilities{Protocol: 1, Execute: []string{guestKeyV1}, Edit: []string{guestKeyV1}, GuestKeys: []string{guestKeyEscape}}
+}
+
 func TestLDPlayerEscapePulseRequiresTargetCapabilities(t *testing.T) {
-	feature := []string{GuestKeyEscape}
+	feature := []string{guestKeyV1}
+	keys := []string{guestKeyEscape}
 	for _, tc := range []struct {
 		name      string
 		caps      Capabilities
@@ -50,10 +55,14 @@ func TestLDPlayerEscapePulseRequiresTargetCapabilities(t *testing.T) {
 	}{
 		{name: "unspecified"},
 		{name: "unknown", caps: Capabilities{Source: "unknown"}},
-		{name: "newer identifier", caps: Capabilities{Execute: []string{"guestKey.escape.v2"}, Edit: []string{"guestKey.escape.v2"}}},
-		{name: "execute only", caps: Capabilities{Execute: feature}},
-		{name: "edit only", caps: Capabilities{Edit: feature}},
-		{name: "both", caps: Capabilities{Execute: feature, Edit: feature}, supported: true},
+		{name: "missing protocol", caps: Capabilities{Execute: feature, Edit: feature, GuestKeys: keys}},
+		{name: "newer identifier", caps: Capabilities{Protocol: 1, Execute: []string{"guestKey.v2"}, Edit: []string{"guestKey.v2"}, GuestKeys: keys}},
+		{name: "execute only", caps: Capabilities{Protocol: 1, Execute: feature, Edit: []string{}, GuestKeys: keys}},
+		{name: "edit only", caps: Capabilities{Protocol: 1, Execute: []string{}, Edit: feature, GuestKeys: keys}},
+		{name: "missing table", caps: Capabilities{Protocol: 1, Execute: feature, Edit: feature}},
+		{name: "empty table", caps: Capabilities{Protocol: 1, Execute: feature, Edit: feature, GuestKeys: []string{}}},
+		{name: "another key", caps: Capabilities{Protocol: 1, Execute: feature, Edit: feature, GuestKeys: []string{"HOME"}}},
+		{name: "both", caps: escapeCapabilities(), supported: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, rows := range [][]string{{escapeMacro, escapeCurve}, {escapeCurve, escapeMacro}} {
@@ -114,9 +123,8 @@ func TestLDPlayerEscapePulseRequiresTargetCapabilities(t *testing.T) {
 }
 
 func TestLDPlayerEscapePulsePhaseDeclarations(t *testing.T) {
-	feature := []string{GuestKeyEscape}
 	opts := VendorOptions{Source: VendorLDPlayer, KeyboardLayout: VendorUSQWERTY,
-		Capabilities: Capabilities{Execute: feature, Edit: feature}}
+		Capabilities: escapeCapabilities()}
 	preview := func(prefix string) VendorPreview {
 		t.Helper()
 		macro := strings.Replace(escapeMacro, "key-down m", prefix+"key-down m", 1)
@@ -174,7 +182,7 @@ func TestLDPlayerEscapePulseRequiresVerifiedInput(t *testing.T) {
 				t.Fatal("mutation did not change the fixture")
 			}
 			opts := VendorOptions{Source: VendorLDPlayer, KeyboardLayout: VendorUSQWERTY,
-				Capabilities: Capabilities{Execute: []string{GuestKeyEscape}, Edit: []string{GuestKeyEscape}}}
+				Capabilities: escapeCapabilities()}
 			preview, err := PreviewVendor(bytes.NewReader(altered), opts)
 			if err != nil {
 				t.Fatal(err)
@@ -196,7 +204,7 @@ func TestLDPlayerEscapePulseRequiresVerifiedInput(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := VendorOptions{Source: VendorLDPlayer, KeyboardLayout: tc.layout,
-				Capabilities: Capabilities{Execute: []string{GuestKeyEscape}, Edit: []string{GuestKeyEscape}}}
+				Capabilities: escapeCapabilities()}
 			body := escapeFixture(t, escapeCurve, tc.macro)
 			// Free Space for the macro to exercise the target layout gate independently.
 			body = bytes.Replace(body, []byte(`"key":32`), []byte(`"key":65`), 1)

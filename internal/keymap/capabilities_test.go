@@ -38,7 +38,7 @@ func capabilityImage(t *testing.T, name, manifest string) []byte {
 	return image.Bytes()
 }
 
-const manifestV1 = `{"protocol":1,"execute":["guestKey.escape.v1"],"edit":[]}`
+const manifestV1 = `{"protocol":1,"guestKeys":["ESCAPE"],"execute":["guestKey.v1"],"edit":[]}`
 
 func TestPECapabilityManifest(t *testing.T) {
 	for _, tt := range []struct {
@@ -49,13 +49,21 @@ func TestPECapabilityManifest(t *testing.T) {
 		{"unrelated string", ".rdata", manifestV1 + "\x00", false},
 		{"no terminator", ".mdkey", manifestV1, false},
 		{"past terminator", ".mdkey", manifestV1 + "\x00extra\x00", false},
-		{"wrong protocol", ".mdkey", `{"protocol":2,"execute":["guestKey.escape.v1"],"edit":[]}` + "\x00", false},
-		{"missing editor list", ".mdkey", `{"protocol":1,"execute":["guestKey.escape.v1"]}` + "\x00", false},
-		{"duplicate member", ".mdkey", `{"protocol":2,"protocol":1,"execute":["guestKey.escape.v1"],"edit":[]}` + "\x00", false},
+		{"wrong protocol", ".mdkey", `{"protocol":2,"guestKeys":["ESCAPE"],"execute":["guestKey.v1"],"edit":[]}` + "\x00", false},
+		{"no protocol", ".mdkey", `{"guestKeys":["ESCAPE"],"execute":["guestKey.v1"],"edit":[]}` + "\x00", false},
+		{"no table", ".mdkey", `{"protocol":1,"execute":["guestKey.v1"],"edit":[]}` + "\x00", false},
+		{"empty table", ".mdkey", `{"protocol":1,"guestKeys":[],"execute":["guestKey.v1"],"edit":[]}` + "\x00", false},
+		{"another key", ".mdkey", `{"protocol":1,"guestKeys":["BACK"],"execute":["guestKey.v1"],"edit":[]}` + "\x00", false},
+		{"key case", ".mdkey", `{"protocol":1,"guestKeys":["Escape"],"execute":["guestKey.v1"],"edit":[]}` + "\x00", false},
+		{"field case", ".mdkey", `{"protocol":1,"guestkeys":["ESCAPE"],"execute":["guestKey.v1"],"edit":[]}` + "\x00", false},
+		{"feature case", ".mdkey", `{"protocol":1,"guestKeys":["ESCAPE"],"execute":["guestkey.v1"],"edit":[]}` + "\x00", false},
+		{"invalid key type", ".mdkey", `{"protocol":1,"guestKeys":[111,"ESCAPE"],"execute":["guestKey.v1"],"edit":[]}` + "\x00", false},
+		{"missing editor list", ".mdkey", `{"protocol":1,"guestKeys":["ESCAPE"],"execute":["guestKey.v1"]}` + "\x00", false},
+		{"duplicate member", ".mdkey", `{"protocol":2,"protocol":1,"guestKeys":["ESCAPE"],"execute":["guestKey.v1"],"edit":[]}` + "\x00", false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			c := readPECapabilities(bytes.NewReader(capabilityImage(t, tt.section, tt.data))).result("offline")
-			if c.SupportsExecute(GuestKeyEscape) != tt.ok || c.SupportsEdit(GuestKeyEscape) {
+			if c.Protocol != 1 || c.GuestKeys == nil || c.CanExecuteGuestKey(guestKeyEscape) != tt.ok || c.CanEditGuestKey(guestKeyEscape) {
 				t.Fatalf("capabilities = %+v", c)
 			}
 		})
@@ -74,9 +82,13 @@ func TestCapabilityReportIdentity(t *testing.T) {
 		{"another PID", "pid", 43, false}, {"other instance", "instance", 1, false},
 		{"missing instance zero", "instance", nil, false}, {"other document", "document", doc + ".old", false},
 		{"protocol", "protocol", 2, false}, {"relative path", "document", filepath.Base(doc), false},
+		{"missing protocol", "protocol", nil, false},
+		{"missing table", "guestKeys", nil, false}, {"empty table", "guestKeys", []string{}, false},
+		{"wrong key", "guestKeys", []string{"BACK"}, false}, {"key case", "guestKeys", []string{"escape"}, false},
+		{"malformed table", "guestKeys", "ESCAPE", false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			report := map[string]any{"protocol": 1, "pid": 42, "creationTime": "134000000000000001", "instance": 0, "document": doc, "execute": []string{GuestKeyEscape}, "edit": []string{GuestKeyEscape}}
+			report := map[string]any{"protocol": 1, "pid": 42, "creationTime": "134000000000000001", "instance": 0, "document": doc, "execute": []string{guestKeyV1}, "edit": []string{guestKeyV1}, "guestKeys": []string{guestKeyEscape}}
 			if tt.field != "" {
 				report[tt.field] = tt.value
 			}
@@ -91,7 +103,7 @@ func TestCapabilityReportIdentity(t *testing.T) {
 				t.Fatal(err)
 			}
 			c := liveCapabilities(doc, 0, process)
-			if c.Source != "live" || c.SupportsExecute(GuestKeyEscape) != tt.ok || c.SupportsEdit(GuestKeyEscape) != tt.ok {
+			if c.Source != "live" || c.Protocol != 1 || c.GuestKeys == nil || c.CanExecuteGuestKey(guestKeyEscape) != tt.ok || c.CanEditGuestKey(guestKeyEscape) != tt.ok {
 				t.Fatalf("capabilities = %+v", c)
 			}
 		})

@@ -94,6 +94,7 @@ func ldPlayerFixedPoint(data vendorObject, standard bool, key string, layout Ven
 
 type ldMacroControl struct {
 	program      ldProgram
+	requirement  VendorDiagnostic
 	optionsIssue VendorReason
 	triggerIssue VendorReason
 }
@@ -101,6 +102,7 @@ type ldMacroControl struct {
 func readLDMacroControl(data vendorObject, standard bool, key string, layout VendorKeyboardLayout) *ldMacroControl {
 	source, _ := data.text("macros")
 	control := &ldMacroControl{program: parseLDMacro(source)}
+	control.requirement = control.program.inputRequirement()
 	if !standard || !ldPlayerControlFields(data, "", "origin", "macros") {
 		control.optionsIssue = VendorUnsupportedOptions
 	} else if _, ok := ldPlayerPosition(data, "origin"); !ok {
@@ -157,8 +159,12 @@ func (c *ldMacroControl) preview(row *VendorRow, view Viewport, keys vendorKeyIn
 		m.feature(feature)
 	}
 	row.Features = m.features
+	row.MacroTimeline = m.timeline
 	row.Reason = c.reason(m, view)
 	row.Diagnostics = m.diagnostics
+	if c.requirement.Code != "" {
+		row.Diagnostics = append(row.Diagnostics, c.requirement)
+	}
 	if m.singleTap != nil && row.Reason == VendorUnverifiedBehavior {
 		row.SourcePoint = m.sourcePoint
 		row.MacroBasis = m.basis
@@ -200,13 +206,15 @@ func (c *ldMacroControl) preview(row *VendorRow, view Viewport, keys vendorKeyIn
 				switch {
 				case target.key == key && target.escapeTarget && key == m.pulseKey:
 					if referenceEligible && row.Reason != VendorTriggerConflict {
-						if capabilities.SupportsExecute(GuestKeyEscape) && capabilities.SupportsEdit(GuestKeyEscape) {
+						if capabilities.canSaveGuestKey(guestKeyEscape) {
 							row.Reason = ""
-							action = &Action{Type: "guestKey", Key: "ESCAPE", Mode: "pulse"}
+							action = &Action{Type: "guestKey", Key: guestKeyEscape, Mode: "pulse"}
 						} else {
 							row.Reason = VendorRuntimeCapabilityRequired
 						}
 					}
+				case target.key == key && target.macro != nil && target.macro.requirement.Code != "":
+					code = target.macro.requirement.Code
 				case target.key != key || target.kind != "ClassKeyboardPoint" || target.action == nil || target.action.Type != "hold":
 					code = "unsupported_target"
 				case key == m.aliasKey && referenceEligible:

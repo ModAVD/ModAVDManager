@@ -542,7 +542,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			// the data disk's start into the host's file cache while qemu starts (dataprefetch.go): not waited for
 			endDataPrefetch()
 			endDataPrefetch = m.startDataPrefetch(ctx, inst, settings)
-			p, err := m.startEmulator(i, plan, host.StartOrphan)
+			p, err := m.startEmulator(ctx, i, plan, newStop, host.StartOrphan)
 			if err != nil {
 				bootLock.Unlock()
 				return nil, err
