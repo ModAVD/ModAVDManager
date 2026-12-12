@@ -219,11 +219,11 @@ var options = []option{
 	{
 		key: KeyDataPrefetch, env: "MODAVD_DATA_PREFETCH", auto: "true",
 		zh: "开机时在后台把实例数据盘文件（userdata-qemu.img.qcow2）的前 2 GB 顺序读一遍、放进 Windows 的文件缓存，" +
-			"电脑刚开机、缓存是冷的时候开机更快；只读，不改文件，可用内存不到 4 GB 时不读（只在 Windows 上）。" +
+			"目的是缓存是冷的时候开机少等磁盘（冷缓存下的收益还没实测）；只读，不改文件，可用内存不到 4 GB 时不读（只在 Windows 上）。" +
 			"觉得开机时磁盘太忙、内存不够时改成 false。",
 		en: "While the instance starts, reads the first 2 GB of the instance's data disk file (userdata-qemu.img.qcow2) " +
-			"front to back in the background to put it into the Windows file cache, so that a boot with a cold cache is " +
-			"faster. Read-only, the file is not changed; skipped when less than 4 GB of memory is available (Windows only). " +
+			"front to back in the background to put it into the Windows file cache, so that a boot with a cold cache waits less " +
+			"for the disk (the gain with a cold cache has not been measured). Read-only, the file is not changed; skipped when less than 4 GB of memory is available (Windows only). " +
 			"Set false if the disk is too busy or memory too short during a boot.",
 		field: func(s *Settings) any { return &s.DataPrefetch },
 	},

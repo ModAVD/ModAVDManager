@@ -1,2 +1,2 @@
-电脑刚开机后第一次启动实例时，提前把数据盘读进缓存 (ModAVD/ModAVD#525)
-When an instance starts, the first 2 GB of its data disk is read into the file cache in the background
+Windows 启动实例时，在后台提前读数据盘文件的前 2 GB (ModAVD/ModAVD#525)
+When an instance starts on Windows, the first 2 GB of its data disk file is read ahead in the background
