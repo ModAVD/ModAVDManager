@@ -430,7 +430,12 @@ func (s *server) runJob(ctx context.Context, j *job, b backend, fn jobFunc) {
 func (s *server) finishJob(ctx context.Context, j *job, res any, err error) {
 	if err != nil && ctx.Err() != nil && errs.CodeOf(err) != errs.Canceled {
 		// whatever broke after a cancel broke because of it (an adb killed half way ...)
-		err = errs.Wrap(errs.Canceled, err, "已取消")
+		canceled := errs.Wrap(errs.Canceled, err, "已取消")
+		// Canceling verification still leaves an explicit recovery step.
+		if errs.DetailsOf(err)[errs.BridgeRecovery] == "true" {
+			canceled.WithAdvice(errs.As(err).Advice)
+		}
+		err = canceled
 	}
 	s.jobs.mu.Lock()
 	v := &j.view
