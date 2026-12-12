@@ -647,7 +647,7 @@ function stopSeq(inst, j, force) {
     if (s.index === inst.index && s.state === 'running' && s.kind === 'start') {
       s.state = 'canceled';
       s.finished_at = iso();
-      s.error = { code: 'canceled', message: '开机被关机打断', advice: '' };
+      s.error = { code: 'canceled', message: '开机被关机打断', advice: '', details: { reason: 'stopped' } };
       emit('job', s);
     }
   }

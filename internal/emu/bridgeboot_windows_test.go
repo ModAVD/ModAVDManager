@@ -116,8 +116,14 @@ func TestStopDuringBridgeTaskBeforeRestart(t *testing.T) {
 		}
 		withVar(t, &stopOpsOf, func(*Manager, context.Context, int, win.Process) stopOps { return fake.ops() })
 
-		res, err := m.Stop(context.Background(), index, StopOptions{Force: force})
-		if err != nil || res.Method == "already_offline" || len(fake.calls) == 0 {
+		prepared := false
+		res, err := m.Stop(context.Background(), index, StopOptions{Force: force, BeforeShutdown: func() {
+			if prepared || !m.lockHeld(index, "stop") || !m.lockHeld(index, bridgeBootLock) {
+				t.Fatal("prepare must run once under both locks")
+			}
+			prepared = true
+		}})
+		if !prepared || err != nil || res.Method == "already_offline" || len(fake.calls) == 0 {
 			t.Fatalf("force=%v: stop during the task's first boot: result=%+v err=%v calls=%v", force, res, err, fake.calls)
 		}
 		if errs.CodeOf(duringStop) != errs.Canceled || task.state.Restarting {
@@ -250,7 +256,8 @@ func TestStopBusyWhileBridgeTaskRestarts(t *testing.T) {
 	}
 
 	for _, force := range []bool{false, true} {
-		if _, err := m.Stop(context.Background(), index, StopOptions{Force: force}); errs.CodeOf(err) != errs.Busy {
+		opt := StopOptions{Force: force, BeforeShutdown: func() { t.Fatal("busy stop canceled the start") }}
+		if _, err := m.Stop(context.Background(), index, opt); errs.CodeOf(err) != errs.Busy {
 			t.Errorf("external stop with force=%v returned %v, want busy", force, err)
 		}
 	}
