@@ -214,6 +214,9 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
   - 值格式不合规时，`status`、`list`、`info` 按 20000 段看；旧版可用的 5500、49100–65400 配置仍按原段看状态和关机。这两种情况都拒绝开机和新建（`invalid_argument`），`check` 多一行「端口段」说明原因。
   - 改之前先关掉这个根目录的所有实例。设了 `portBase` 的根目录不要加进 AUTO-MAS。
 - 模拟器、adb server、logcat 都经一个立即退出的中间进程拉起，不在 modavd 的进程树里：调用方结束 modavd（Ctrl+C、MCP 客户端断开）不会带走模拟器。
+- Windows 上，管理器和命令行启动模拟器时，默认在模拟器进程里关闭 OBS、小黑盒、WeGame、Epic Online Services 和 Steam 的 Vulkan 捕获或叠加层（ModAVD/ModAVD#353）。只用这些层清单里的开关，保留显卡驱动的选卡逻辑。
+  - 需要录制或排查显示问题时，先设环境变量 `MODAVD_DISABLE_VULKAN_OVERLAYS=0` 再启动管理器或命令行，实例下次开机恢复原来的行为。模拟器自带的 gfxstream 仍按自己的规则处理隐式层。
+  - 如果已设 `ANDROID_EMU_RENDERDOC`、`VK_INSTANCE_LAYERS` 或 `VK_LOADER_LAYERS_ENABLE`、`VK_LOADER_LAYERS_ALLOW`、`VK_LOADER_LAYERS_DISABLE` 中的任一个，管理器不加这些开关。单独设过某一层的开关时，只跳过那一层。
 - 宿主 logcat 由 `tools\modavd.exe` 的独立采集进程写入 `logs\logcat-mas_<i>-<时间>.txt`，启动命令或管理器退出后仍继续；这次开机的 qemu 退出后，采集进程主动结束自己的 adb 并退出。每满 256 MiB 在下一处换行切分，同一条 adb 输出流接着写新文件；关闭的分段每台留最新 10 份，并计入 `logs\` 的 1 GiB 清理上限，正在写的文件不计入。
 - 开机成功后，每台实例另有一个同样不在进程树里的开机守护，随 qemu 退出而结束。客体自己重启（qemu 没退）后，它补做开机调优和客体库补丁（Vulkan 驱动、ARM 转译层、图形库），绝不拉起新的模拟器。
 - 同一实例的开机、关机按 `<根>\avd\.mas_<i>.{start,boot,stop}.lock` 排队：开机等前一次开机和关机做完；关机可以打断正在开机的实例。
