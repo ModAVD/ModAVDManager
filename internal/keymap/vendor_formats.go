@@ -13,6 +13,8 @@ var set1Letters = [26]int{
 	0x31, 0x18, 0x19, 0x10, 0x13, 0x1f, 0x14, 0x16, 0x2f, 0x11, 0x2d, 0x15, 0x2c,
 }
 
+const ldPlayerRawEscape = "SendRawKey 27"
+
 func vendorVKey(vk int) (string, int) {
 	switch {
 	case vk >= 'A' && vk <= 'Z':
@@ -168,13 +170,28 @@ func parseLDPlayer(body vendorObject, opts VendorOptions) (vendorProfile, error)
 			control.action, control.reason = ldPlayerWheel(data, sourceViewport, wheelStandard && len(row) == 2,
 				len(control.directionKeys), opts.KeyboardLayout)
 		case "ClassKeyboardCurve":
-			point, curveReason, err := ldPlayerPoint(data, field)
+			extra, _ := data.text("extraData")
+			rawEscape := extra == ldPlayerRawEscape
+			point, curveReason, err := ldPlayerPoint(data, field, rawEscape)
 			if err != nil {
 				return vendorProfile{}, err
 			}
 			switch {
 			case curveReason != "":
 				control.reason = curveReason
+			case rawEscape:
+				switch {
+				case !rowStandard || !ldPlayerControlFields(data, ldPlayerRawEscape, "curve"):
+					control.reason = VendorUnsupportedOptions
+				case key == "":
+					control.reason = VendorUnsupportedTrigger
+				case key != "Space" && opts.KeyboardLayout != VendorUSQWERTY:
+					control.reason = VendorLayoutRequired
+				default:
+					control.escapeTarget = true
+					// LDPlayer leaves the raw key down across focus loss. ModAVD cancels immediately.
+					control.reason = VendorIncompatibleKeyCancel
+				}
 			case !standard || len(row) != 2:
 				control.reason = VendorUnsupportedOptions
 			case key == "":
@@ -191,9 +208,7 @@ func parseLDPlayer(body vendorObject, opts VendorOptions) (vendorProfile, error)
 			control.features = []string{"fixed_point"}
 			control.action, control.reason = ldPlayerFixedPoint(data, rowStandard, key, opts.KeyboardLayout)
 		case "ClassKeyboardMacros":
-			lines := ldPlayerMacroLines(data)
-			control.features, control.references = ldPlayerMacroFeatures(lines)
-			control.reason = ldPlayerMacroOmission(data, lines, sourceViewport, rowStandard, key, opts.KeyboardLayout)
+			control.macro = readLDMacroControl(data, rowStandard, key, opts.KeyboardLayout)
 		}
 		if vk >= 1 && vk <= 6 && control.key != "" && !slices.Contains(control.features, "mouse_input") {
 			control.features = append(control.features, "mouse_input")
@@ -379,7 +394,7 @@ func ldPlayerHints(data vendorObject) bool {
 	return true
 }
 
-func ldPlayerPoint(data vendorObject, field string) ([]float64, VendorReason, error) {
+func ldPlayerPoint(data vendorObject, field string, rawEscape bool) ([]float64, VendorReason, error) {
 	curve, ok := data.arrays("curve")
 	if !ok || len(curve) < 2 {
 		return nil, "", invalid(field+".curve", "厂商操作的位置无效")
@@ -404,6 +419,13 @@ func ldPlayerPoint(data vendorObject, field string) ([]float64, VendorReason, er
 	}
 	if !stationary {
 		return nil, VendorUnsupportedAction, nil
+	}
+	if rawEscape {
+		// SendRawKey replaces the stationary two-point touch with keyboard input.
+		if len(curve) != 2 {
+			return nil, VendorUnverifiedBehavior, nil
+		}
+		return nil, "", nil
 	}
 	// Native stationary two-point holds were verified at 2, 7, and 11 ms.
 	if len(curve) != 3 && (len(curve) != 2 || previous < 2 || previous > 11) {

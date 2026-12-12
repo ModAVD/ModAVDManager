@@ -1,0 +1,196 @@
+package keymap
+
+import (
+	"bytes"
+	"debug/pe"
+	"encoding/binary"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"modavd/internal/avd"
+	"modavd/internal/errs"
+	"modavd/internal/host"
+	"modavd/internal/root"
+)
+
+const GuestKeyEscape = "guestKey.escape.v1"
+const capabilityLimit = 16 << 10
+
+type Capabilities struct {
+	Source  string   `json:"source"`
+	Execute []string `json:"execute"`
+	Edit    []string `json:"edit"`
+}
+
+func (c Capabilities) SupportsExecute(feature string) bool {
+	return slices.Contains(c.Execute, feature)
+}
+func (c Capabilities) SupportsEdit(feature string) bool { return slices.Contains(c.Edit, feature) }
+
+type capabilityRecord struct {
+	Protocol int      `json:"protocol"`
+	Execute  []string `json:"execute"`
+	Edit     []string `json:"edit"`
+}
+
+func (c capabilityRecord) result(source string) Capabilities {
+	if c.Protocol == 1 && c.Execute != nil && c.Edit != nil {
+		return Capabilities{source, c.Execute, c.Edit}
+	}
+	return Capabilities{source, []string{}, []string{}}
+}
+
+func CapabilitiesFor(r *root.Root, index int) (Capabilities, error) {
+	if _, err := avd.Get(r, index); err != nil {
+		return Capabilities{}, err
+	}
+	if !root.CurrentPlatform().Windows() {
+		return capabilityRecord{}.result("unknown"), nil
+	}
+	process, source := keymapProcess(r, index)
+	return capabilitiesForProcess(r, index, process, source), nil
+}
+
+func capabilitiesForProcess(r *root.Root, index int, p host.Process, source string) Capabilities {
+	switch source {
+	case "offline":
+		target, err := r.SnapshotRuntime()
+		if err != nil {
+			return capabilityRecord{}.result("unknown")
+		}
+		return diskCapabilities(target.EmulatorExe())
+	case "live":
+		c := liveCapabilities(Path(r, index), index, p)
+		if (len(c.Execute) > 0 || len(c.Edit) > 0) && liveWindowSupportsProtocol(p) {
+			return c
+		}
+	}
+	return capabilityRecord{}.result(source)
+}
+
+// The editor writes beside its own document. Its report must describe this
+// launch, including the full FILETIME (a JSON number would lose precision).
+func liveCapabilities(document string, index int, p host.Process) Capabilities {
+	var report struct {
+		capabilityRecord
+		PID          uint32 `json:"pid"`
+		CreationTime string `json:"creationTime"`
+		Instance     *int   `json:"instance"`
+		Document     string `json:"document"`
+	}
+	f, err := root.OpenShared(document + ".capabilities.json")
+	unavailable := capabilityRecord{}.result("live")
+	if err != nil {
+		return unavailable
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() || st.Size() > capabilityLimit {
+		return unavailable
+	}
+	data, err := io.ReadAll(io.LimitReader(f, capabilityLimit+1))
+	if err != nil || len(data) > capabilityLimit || decode(bytes.NewReader(data), &report) != nil {
+		return unavailable
+	}
+	if p.PID == 0 || report.PID != p.PID || p.Created == 0 || report.CreationTime != strconv.FormatUint(p.Created, 10) ||
+		report.Instance == nil || *report.Instance != index || !sameDocumentPath(report.Document, document) {
+		return unavailable
+	}
+	return report.capabilityRecord.result("live")
+}
+
+// Both the launch root and the Manager root can name this instance through
+// a junction. The document itself need not exist until the first save.
+func sameDocumentPath(a, b string) bool {
+	if !filepath.IsAbs(a) || !filepath.IsAbs(b) || !strings.EqualFold(filepath.Base(a), filepath.Base(b)) {
+		return false
+	}
+	left, right := filepath.Dir(a), filepath.Dir(b)
+	if left == right {
+		return true
+	}
+	l, err := os.Stat(left)
+	if err != nil || !l.IsDir() {
+		return false
+	}
+	r, err := os.Stat(right)
+	return err == nil && r.IsDir() && os.SameFile(l, r)
+}
+
+func diskCapabilities(emulatorExe string) Capabilities {
+	platform := root.CurrentPlatform()
+	qemu := filepath.Join(filepath.Dir(emulatorExe), "qemu", platform.QemuDir, platform.QEMU)
+	f, err := root.OpenShared(qemu)
+	if err != nil {
+		return capabilityRecord{}.result("offline")
+	}
+	defer f.Close()
+	return readPECapabilities(f).result("offline")
+}
+
+// Read only the section table and the bounded manifest. A QEMU image can
+// have a large COFF symbol table, which debug/pe.NewFile reads eagerly.
+func readPECapabilities(r io.ReaderAt) capabilityRecord {
+	var dos [64]byte
+	if _, err := r.ReadAt(dos[:], 0); err != nil || string(dos[:2]) != "MZ" {
+		return capabilityRecord{}
+	}
+	offset := int64(binary.LittleEndian.Uint32(dos[60:]))
+	const maxSections = 96 // Windows PE loader limit
+	headers := io.NewSectionReader(r, offset, 1<<20)
+	var signature [4]byte
+	var hdr pe.FileHeader
+	if _, err := io.ReadFull(headers, signature[:]); err != nil || string(signature[:]) != "PE\x00\x00" ||
+		binary.Read(headers, binary.LittleEndian, &hdr) != nil || hdr.Machine != pe.IMAGE_FILE_MACHINE_AMD64 ||
+		hdr.Characteristics&pe.IMAGE_FILE_EXECUTABLE_IMAGE == 0 || hdr.Characteristics&pe.IMAGE_FILE_DLL != 0 ||
+		hdr.NumberOfSections > maxSections || hdr.SizeOfOptionalHeader < 2 {
+		return capabilityRecord{}
+	}
+	var magic uint16
+	if binary.Read(headers, binary.LittleEndian, &magic) != nil || magic != 0x20b {
+		return capabilityRecord{}
+	}
+	headers.Seek(int64(hdr.SizeOfOptionalHeader)-2, io.SeekCurrent)
+	var record capabilityRecord
+	found := false
+	for range hdr.NumberOfSections {
+		var section pe.SectionHeader32
+		if binary.Read(headers, binary.LittleEndian, &section) != nil {
+			return capabilityRecord{}
+		}
+		if string(section.Name[:]) != ".mdkey\x00\x00" {
+			continue
+		}
+		if found || section.VirtualSize == 0 || section.VirtualSize > capabilityLimit || section.VirtualSize > section.SizeOfRawData || section.PointerToRawData == 0 {
+			return capabilityRecord{}
+		}
+		found = true
+		data := make([]byte, section.VirtualSize)
+		if _, err := r.ReadAt(data, int64(section.PointerToRawData)); err != nil || data[len(data)-1] != 0 {
+			return capabilityRecord{}
+		}
+		if decode(bytes.NewReader(bytes.TrimRight(data, "\x00")), &record) != nil {
+			return capabilityRecord{}
+		}
+	}
+	return record
+}
+
+// Only the selected profile is parsed by a windowed QEMU. The on-disk
+// executable will run next even if an older instance just shut down.
+func CheckLaunch(r *root.Root, index int, emulatorExe string) error {
+	doc, err := read(Path(r, index))
+	if err != nil {
+		// Qt already handles invalid or unreadable keymaps by leaving mapping off.
+		return nil
+	}
+	i := findProfile(doc.Profiles, doc.ActiveProfileID)
+	if i >= 0 && requiresGuestKey(doc.Profiles[i]) && !diskCapabilities(emulatorExe).SupportsExecute(GuestKeyEscape) {
+		return errs.New(errs.Unsupported, "当前模拟器组件无法执行所选按键方案的 Escape 动作").WithAdvice("请更新模拟器组件，或在管理器中切换按键方案后再启动")
+	}
+	return nil
+}

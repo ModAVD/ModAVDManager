@@ -36,6 +36,27 @@ func TestKeymapCLI(t *testing.T) {
 		}
 		return out.String()
 	}
+	vendorFile, err := os.ReadFile("../keymap/testdata/ldplayer-ordinary-click.kmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	vendorArgs := []string{"--vendor", "ldplayer", "--rotation", "0", "--keyboard-layout", "us-qwerty"}
+	for _, tc := range []struct {
+		args     []string
+		targeted bool
+	}{
+		{[]string{"preview-import"}, false},
+		{[]string{"preview-import", "3"}, true},
+	} {
+		var preview keymap.VendorPreview
+		result := call(string(vendorFile), 0, append(tc.args, vendorArgs...)...)
+		if err := json.Unmarshal([]byte(result), &preview); err != nil || preview.Candidate == nil ||
+			(len(preview.CandidateHash) == 64) != tc.targeted {
+			t.Fatalf("unexpected preview for %v: %s (%v)", tc.args, result, err)
+		}
+	}
+	importArgs := []string{"import", "3", "--expect-revision", "0", "--allow-partial", "--candidate-hash", "changed"}
+	call(string(vendorFile), 5, append(importArgs, vendorArgs...)...)
 	want := call("", 0, "get", "mas_3")
 	if _, err := keymap.DecodeDocument(strings.NewReader(want)); err != nil {
 		t.Fatalf("get: %v (%s)", err, want)

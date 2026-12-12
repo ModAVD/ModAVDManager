@@ -25,14 +25,17 @@ const (
 type VendorReason string
 
 const (
-	VendorUnsupportedAction     VendorReason = "unsupported_action"
-	VendorUnsupportedTrigger    VendorReason = "unsupported_trigger"
-	VendorUnsupportedOptions    VendorReason = "unsupported_options"
-	VendorTriggerConflict       VendorReason = "trigger_conflict"
-	VendorUnverifiedBehavior    VendorReason = "unverified_behavior"
-	VendorIncompatibleRetrigger VendorReason = "incompatible_retrigger"
-	VendorLayoutRequired        VendorReason = "keyboard_layout_required"
-	VendorInvalidGeometry       VendorReason = "invalid_geometry"
+	VendorUnsupportedAction         VendorReason = "unsupported_action"
+	VendorUnsupportedTrigger        VendorReason = "unsupported_trigger"
+	VendorUnsupportedOptions        VendorReason = "unsupported_options"
+	VendorTriggerConflict           VendorReason = "trigger_conflict"
+	VendorUnverifiedBehavior        VendorReason = "unverified_behavior"
+	VendorIncompatibleRetrigger     VendorReason = "incompatible_retrigger"
+	VendorIncompatibleSharedTouch   VendorReason = "incompatible_shared_touch"
+	VendorIncompatibleKeyCancel     VendorReason = "incompatible_key_cancel"
+	VendorRuntimeCapabilityRequired VendorReason = "runtime_capability_required"
+	VendorLayoutRequired            VendorReason = "keyboard_layout_required"
+	VendorInvalidGeometry           VendorReason = "invalid_geometry"
 )
 
 type VendorKeyboardLayout string
@@ -43,6 +46,7 @@ type VendorOptions struct {
 	Source         VendorSource
 	Viewport       Viewport
 	KeyboardLayout VendorKeyboardLayout
+	Capabilities   Capabilities
 }
 
 func ParseVendorOptions(source, width, height, rotation, layout string) (VendorOptions, error) {
@@ -78,15 +82,23 @@ type VendorOrigin struct {
 }
 
 type VendorRow struct {
-	Row        int               `json:"row"`
-	Kind       string            `json:"kind"`
-	Key        string            `json:"key,omitempty"`
-	SecondKey  string            `json:"secondKey,omitempty"`
-	Keys       []string          `json:"keys,omitempty"`
-	Supported  bool              `json:"supported"`
-	Reason     VendorReason      `json:"reason,omitempty"`
-	Features   []string          `json:"features,omitempty"`
-	References []VendorReference `json:"references,omitempty"`
+	Row         int                `json:"row"`
+	Kind        string             `json:"kind"`
+	Key         string             `json:"key,omitempty"`
+	SecondKey   string             `json:"secondKey,omitempty"`
+	Keys        []string           `json:"keys,omitempty"`
+	Supported   bool               `json:"supported"`
+	Reason      VendorReason       `json:"reason,omitempty"`
+	Features    []string           `json:"features,omitempty"`
+	References  []VendorReference  `json:"references,omitempty"`
+	Diagnostics []VendorDiagnostic `json:"diagnostics,omitempty"`
+	MacroBasis  *Viewport          `json:"macroBasis,omitempty"`
+	SourcePoint *[2]int            `json:"sourcePoint,omitempty"`
+}
+
+type VendorDiagnostic struct {
+	Line int    `json:"line"`
+	Code string `json:"code"`
 }
 
 type VendorReference struct {
@@ -99,6 +111,7 @@ type VendorPreview struct {
 	Family        VendorFamily `json:"family"`
 	SourceVersion string       `json:"sourceVersion"`
 	SourceHash    string       `json:"sourceHash,omitempty"`
+	CandidateHash string       `json:"candidateHash,omitempty"`
 	Viewport      *Viewport    `json:"viewport,omitempty"`
 	Rows          []VendorRow  `json:"rows"`
 	Candidate     *Exchange    `json:"candidate,omitempty"`
@@ -119,7 +132,8 @@ type vendorControl struct {
 	action        *Action
 	reason        VendorReason
 	features      []string
-	references    []string
+	macro         *ldMacroControl
+	escapeTarget  bool
 }
 
 // PreviewVendor converts only controls whose trigger and action semantics are known.
@@ -152,7 +166,7 @@ func PreviewVendor(r io.Reader, opts VendorOptions) (VendorPreview, error) {
 	if err != nil {
 		return VendorPreview{}, err
 	}
-	return buildVendorPreview(opts.Source, family, profile)
+	return buildVendorPreview(opts.Source, family, profile, opts.Capabilities)
 }
 
 func validVendorLayout(opts VendorOptions) bool {
@@ -170,43 +184,52 @@ func vendorFamily(source VendorSource) VendorFamily {
 	}
 }
 
-func buildVendorPreview(source VendorSource, family VendorFamily, input vendorProfile) (VendorPreview, error) {
+type vendorKeyIndex struct {
+	counts    map[string]int
+	ownerRows map[string]int
+}
+
+func indexVendorKeys(controls []vendorControl) vendorKeyIndex {
+	counts := make(map[string]int)
+	ownerRows := make(map[string]int)
+	record := func(key string, row int) {
+		counts[key]++
+		ownerRows[key] = row
+	}
+	for i, control := range controls {
+		if control.key != "" {
+			record(control.key, i+1)
+		}
+		if control.secondKey != "" && control.secondKey != control.key {
+			record(control.secondKey, i+1)
+		}
+		for _, key := range control.directionKeys {
+			if key != control.key && key != control.secondKey {
+				record(key, i+1)
+			}
+		}
+	}
+	return vendorKeyIndex{counts: counts, ownerRows: ownerRows}
+}
+
+func buildVendorPreview(source VendorSource, family VendorFamily, input vendorProfile, capabilities Capabilities) (VendorPreview, error) {
 	result := VendorPreview{Source: source, Family: family, SourceVersion: "unknown", Rows: make([]VendorRow, 0, len(input.controls))}
 	if validViewport(input.viewport) {
 		result.Viewport = &input.viewport
 	}
 	origin := VendorOrigin{Source: source, Family: family}
 	profile := Profile{ID: "vendor-import", Name: vendorName(source), Application: input.application, Viewport: input.viewport, Bindings: []Binding{}}
-	counts := make(map[string]int)
-	primaryRows := make(map[string]int)
-	for i, control := range input.controls {
-		if control.key != "" {
-			counts[control.key]++
-			primaryRows[control.key] = i + 1
-		}
-		if control.secondKey != "" && control.secondKey != control.key {
-			counts[control.secondKey]++
-		}
-		for _, key := range control.directionKeys {
-			if key != control.key && key != control.secondKey {
-				counts[key]++
-			}
-		}
-	}
+	keys := indexVendorKeys(input.controls)
 	for i, control := range input.controls {
 		row := VendorRow{Row: i + 1, Kind: control.kind, Key: control.key, SecondKey: control.secondKey,
 			Keys: control.directionKeys, Reason: control.reason, Features: control.features}
-		for _, key := range control.references {
-			reference := VendorReference{Key: key}
-			if counts[key] == 1 {
-				reference.Row = primaryRows[key]
-			}
-			row.References = append(row.References, reference)
+		if control.macro != nil {
+			control.action = control.macro.preview(&row, input.viewport, keys, input.controls, capabilities)
 		}
-		if control.action != nil {
-			if counts[control.key] > 1 || slices.ContainsFunc(control.directionKeys, func(key string) bool { return counts[key] > 1 }) {
+		if control.action != nil || control.escapeTarget {
+			if keys.counts[control.key] > 1 || slices.ContainsFunc(control.directionKeys, func(key string) bool { return keys.counts[key] > 1 }) {
 				row.Reason = VendorTriggerConflict
-			} else {
+			} else if control.action != nil {
 				row.Supported = true
 				trigger := Trigger{Type: "button", Device: "keyboard", Code: control.key}
 				if control.action.Type == ldPlayerJoystickAction {
@@ -221,7 +244,7 @@ func buildVendorPreview(source VendorSource, family VendorFamily, input vendorPr
 			switch storedReason {
 			case VendorInvalidGeometry:
 				storedReason = VendorUnsupportedOptions
-			case VendorIncompatibleRetrigger:
+			case VendorIncompatibleRetrigger, VendorIncompatibleSharedTouch, VendorIncompatibleKeyCancel, VendorRuntimeCapabilityRequired:
 				storedReason = VendorUnsupportedAction
 			}
 			origin.Omitted = append(origin.Omitted, VendorOmission{Row: row.Row, Reason: storedReason})

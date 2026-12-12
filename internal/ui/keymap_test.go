@@ -120,17 +120,34 @@ func TestVendorKeymapPreviewAndImport(t *testing.T) {
 		preview.Viewport == nil || preview.Viewport.Width != 1280 || preview.Viewport.Height != 720 {
 		t.Fatalf("missing preview or conversion report: %+v", preview)
 	}
+	expectError(t, h.do("POST", "/api/instances/8/keymap/vendor-preview?"+query, data), 404, errs.NotFound)
+	mumu, err := os.ReadFile("../keymap/testdata/mumu-click-and-macro.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectError(t, h.do("POST", "/api/instances/8/keymap/vendor-preview?vendor=mumu&rotation=0&width=1280&height=720", mumu), 404, errs.NotFound)
 	const route = "/api/instances/1/keymap"
 	if _, err := os.Stat(keymap.Path(h.s.root, 1)); !os.IsNotExist(err) {
 		t.Fatalf("preview wrote instance file: %v", err)
 	}
+	var caps keymap.Capabilities
+	expect(t, h.do("GET", route+"/capabilities", nil), 200, &caps)
+	if caps.Source == "" || caps.SupportsExecute(keymap.GuestKeyEscape) {
+		t.Fatalf("unexpected fixture capability: %+v", caps)
+	}
+	var targeted keymap.VendorPreview
+	expect(t, h.do("POST", route+"/vendor-preview?"+query, data), 200, &targeted)
+	if len(targeted.CandidateHash) != 64 || preview.CandidateHash != "" {
+		t.Fatalf("missing or unexpected candidate hash: %+v", targeted)
+	}
 	importPath := route + "/import?revision=0&" + query
+	expectError(t, h.do("POST", importPath+"&allowPartial=1&candidateHash=changed", data), 409, errs.Busy)
 	expectError(t, h.do("POST", importPath, data), 400, errs.InvalidArgument)
 	if _, err := os.Stat(keymap.Path(h.s.root, 1)); !os.IsNotExist(err) {
 		t.Fatalf("unconfirmed import wrote instance file: %v", err)
 	}
 	var doc keymap.Document
-	expect(t, h.do("POST", importPath+"&allowPartial=1", data), 200, &doc)
+	expect(t, h.do("POST", importPath+"&allowPartial=1&candidateHash="+targeted.CandidateHash, data), 200, &doc)
 	if doc.Revision != 1 || doc.Enabled || doc.ActiveProfileID != "" || len(doc.Profiles) != 1 ||
 		doc.Profiles[0].VendorOrigin == nil || doc.Profiles[0].Bindings[0].Action.Type != "hold" {
 		t.Fatalf("unexpected import state: %+v", doc)

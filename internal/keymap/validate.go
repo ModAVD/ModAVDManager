@@ -151,7 +151,14 @@ func (a Action) validate(field string, v Viewport) error {
 	if a.Type != "sequence" && a.Steps != nil {
 		return invalid(field+".steps", "只有序列动作支持步骤")
 	}
+	if a.Type != "guestKey" && a.Mode != "" {
+		return invalid(field+".mode", "只有客体键动作能指定按松方式")
+	}
 	switch a.Type {
+	case "guestKey":
+		if a.Key != "ESCAPE" || (a.Mode != "hold" && a.Mode != "pulse") || a.Point != nil || a.Center != nil || a.From != nil || a.To != nil || a.Radius != 0 || a.DurationMS != 0 {
+			return invalid(field, "客体键只支持按住或短按 Escape")
+		}
 	case "tap", "hold":
 		if !point(a.Point) {
 			return invalid(field+".point", "位置必须是画面内的归一化坐标")
@@ -260,6 +267,9 @@ func reserved(code string, mods int) bool {
 }
 
 func (t Trigger) matches(field, action string) ([]triggerMatch, error) {
+	if action == "guestKey" && (t.Type != "button" || t.Device != "keyboard" || len(t.Modifiers) != 0 || !(t.Code == "Space" || strings.HasPrefix(t.Code, "Key") || strings.HasPrefix(t.Code, "Digit"))) {
+		return nil, invalid(field, "客体键需要普通字母、数字或空格单键")
+	}
 	if action == "sequence" && t.Type != "button" {
 		return nil, invalid(field, "序列动作需要按键或鼠标按钮触发")
 	}
@@ -342,6 +352,8 @@ func (a *Action) UnmarshalJSON(data []byte) error {
 		fields = []string{"from", "to", "durationMs"}
 	case "joystick", ldPlayerJoystickAction:
 		fields = []string{"center", "radius"}
+	case "guestKey":
+		fields = []string{"key", "mode"}
 	case "systemKey":
 		fields = []string{"key"}
 	case "sequence":

@@ -9,6 +9,7 @@
 | `version` | | 支持的 `schemaVersion` 和 `maxBytes` |
 | `validate [--exchange]` | 实例文档，或加 `--exchange` 校验交换文件 | 校验后的对象 |
 | `get <i>` | | 实例文档 |
+| `capabilities <i>` | | 目标实例的能力来源 `source`、可执行动作 `execute` 和可编辑动作 `edit` |
 | `save <i> --expect-revision N` | 版本号为 N 的完整草稿 | 保存后的文档 |
 | `import <i> --expect-revision N` | 交换文件 | 保存后的文档，导入的方案和绑定使用新标识 |
 | `replace <i> --expect-revision N --profile ID` | 仅包含一套方案的交换文件 | 保存后的文档，附旧方案备份 |
@@ -48,6 +49,7 @@
 | `joystick` | `center` 和 `radius`，与 `directional` 触发配对 |
 | `ldPlayerJoystick` | `center` 和 `radius`，与 `directional` 触发配对。保留雷电默认方向盘的触点移动和松键行为。 |
 | `systemKey` | `key` 为 `BACK` 或 `HOME` |
+| `guestKey` | `key` 为 `ESCAPE`。`mode` 为 `pulse` 时发送一次按下和松开，为 `hold` 时跟随触发键并在取消时松开。不同绑定共用同一个客体 Escape。保持期间触发 `pulse` 会立即松开 Escape，之后松开原触发键不会再次发送松开事件。触发键限无修饰键的键盘字母、主键盘数字或空格。 |
 
 位置用 `[x, y]` 表示，数值在 0 到 1 之间，相对于内容画面。摇杆半径相对于内容画面的短边，大于 0 且最多为 0.5。整个圆必须在参考画面内。时长为 1 至 10000 的整数毫秒。单独轻按支持一次性动作。立即按住只支持 `hold`，并与使用同一修饰键的组合冲突。Windows 保留的组合键无效。
 
@@ -70,7 +72,13 @@
 
 导入字母和数字时，需要确认源与目标都使用美式 QWERTY 键位。命令行选项为 `--keyboard-layout us-qwerty`。空格可直接转换。
 
-命令行预览的 `sourceVersion` 为 `unknown`，因为文件格式不足以确定已安装的模拟器版本。KMP 中的宏、移动曲线、组合键和其他操作不进入候选方案。转换只读取文件。
+命令行预览的 `sourceVersion` 为 `unknown`，因为文件格式不足以确定已安装的模拟器版本。固定点别名可识别并定位到目标键。按下阶段只能有 `key-down K`，松开阶段只能有 `key-up K`，两处的 K 必须指向同一份方案中唯一且可转换的普通固定点。在 24 组交叠按键对照中，雷电共用一个触点，先松开任一键就抬起。ModAVD 的独立 hold 各自持有触点，因此导入候选只保留原始固定点，别名预览标记为 `incompatible_shared_touch`。立即按松、额外动作、歧义引用和宏间调用会逐项报告。转换只读取文件。
+
+孤立的两参数 `touch x y` 使用声明的 `size`。预览按各轴比例换算到 KMP 参考画面，显示取整后的预测落点。动态覆盖 Android 分辨率可能裁切画面，因此这个点仅表示源方案位置。缺少 `size` 的对照样本只收到了客体键。
+
+对于同一参考尺寸内的独立三参数 `touch x y t`，预览也显示源画面落点。雷电 14.0.39.0 上，t 为 10、40、120 的样本均产生短触点。以 40 或 120 作为原生 tap 的 `durationMs` 会延长实际按住时间。省略 t 时，密集重按也没有得到经验证的原生对应设置。导入器对前者报告 `unmapped_touch_time`，对后者报告 `unmapped_tap_retrigger`，并保留同方案中可独立导入的普通键。
+
+若按下阶段只含紧邻的 `key-down K` 和 `key-up K`，且 K 唯一指向经验证的 `SendRawKey 27` 原地曲线，导入器可生成客体 Escape 短按（Android 键码 111）。目标实例的 `execute` 和 `edit` 必须都含 `guestKey.escape.v1`，否则该行标记为 `runtime_capability_required`。在 #402 的 19 行原件中，通用预览可导入 D、空格和 1，兼容实例还可导入 F。直接绑定 Escape 的 0 在雷电失焦后仍保持按下，与原生取消时松键的行为不同，始终标记为 `incompatible_key_cancel`。
 
 雷电预览可标记定点、多次轻按、按键引用、松键动作、多指和鼠标输入。能唯一匹配到源方案触发键的引用会显示目标行号。预览结果不包含原始宏文本。
 
@@ -86,13 +94,19 @@
 
 旧版管理器会拒绝包含新动作的文件，即使相应方案未被选中。只含旧动作的部分导入仍可在旧版管理器中读取，例如省略越界方向盘后只保留普通按键的方案。
 
+添加、修改或选中含 `guestKey` 的方案时，若实例缺少执行或编辑能力，管理器拒绝写入，保留原文件和版本号。切换到只含旧动作的方案后，可以继续用旧窗口运行。若要回退管理器，旧版 CLI 会校验整个文档，包括未选方案和替换备份。回退前对每个含新动作的实例执行以下步骤。
+
+1. 用新版 `keymap get <i>` 将完整文档另存为 UTF-8 JSON，保留其中的 `replacementBackup`。若要单独留存方案，用 `keymap export <i> [--profile ID]` 导出交换文件。
+2. 在完整文档的副本中删除各方案的 `guestKey` 绑定或整套方案，移除 `replacementBackup`。选中旧版兼容的方案，或将 `activeProfileId` 设为空字符串、`enabled` 设为 `false`。用目标旧版 CLI 的 `keymap validate` 从标准输入校验副本。
+3. 将校验通过的副本交给新版 `keymap save <i> --expect-revision N`，N 取草稿的 `revision`。用新版 `keymap get <i>` 重新读取，确认目标旧版 `keymap validate` 可以读取保存结果，再切换管理器。
+
 在雷电 14.0.39.0 上验证了 Q、W、空格、1 和 2 的三点原地按住映射。原生编辑器保存的两点样本中，Y 的第二个时间字段为 2 毫秒，J 和 U 为 7 毫秒，I 为 11 毫秒。这些键均按实际按键时长保持触点。两点转换使用这些样本的最小值和最大值作为范围。
 
-命令行从标准输入读取源文件。导入时使用与预览相同的参考画面选项。
+命令行从标准输入读取源文件。`preview-import` 省略实例号时按通用动作预览。指定实例号会检查运行中的窗口，关机时检查下次启动所用的组件。可用 `keymap capabilities <i>` 查看结果。导入时使用同一份文件和选项，将实例预览的 `candidateHash` 填入 `CANDIDATE`。若组件变化使候选方案改变，请重新预览。管理器向导会自动传入该值。命令行导入厂商文件时省略 `--candidate-hash`，只会导入通用动作。
 
 ```text
-modavd keymap preview-import --vendor ldplayer --rotation 0 --keyboard-layout us-qwerty
-modavd keymap import 1 --expect-revision 0 --vendor ldplayer --rotation 0 --keyboard-layout us-qwerty --allow-partial
+modavd keymap preview-import 1 --vendor ldplayer --rotation 0 --keyboard-layout us-qwerty
+modavd keymap import 1 --expect-revision 0 --vendor ldplayer --candidate-hash CANDIDATE --rotation 0 --keyboard-layout us-qwerty --allow-partial
 ```
 
 从本机安装导入时，依次获取安装、实例和方案。下例将源实例 2 的雷电方案导入 ModAVD 实例 1。
@@ -101,8 +115,8 @@ modavd keymap import 1 --expect-revision 0 --vendor ldplayer --rotation 0 --keyb
 modavd keymap sources --vendor ldplayer
 modavd keymap sources --vendor ldplayer --source-install INSTALL
 modavd keymap sources --vendor ldplayer --source-install INSTALL --source-index 2
-modavd keymap preview-import --vendor ldplayer --source-install INSTALL --source-index 2 --source-file FILE --rotation 0 --keyboard-layout us-qwerty
-modavd keymap import 1 --expect-revision 0 --vendor ldplayer --source-install INSTALL --source-index 2 --source-file FILE --source-hash HASH --rotation 0 --keyboard-layout us-qwerty --allow-partial
+modavd keymap preview-import 1 --vendor ldplayer --source-install INSTALL --source-index 2 --source-file FILE --rotation 0 --keyboard-layout us-qwerty
+modavd keymap import 1 --expect-revision 0 --vendor ldplayer --candidate-hash CANDIDATE --source-install INSTALL --source-index 2 --source-file FILE --source-hash HASH --rotation 0 --keyboard-layout us-qwerty --allow-partial
 ```
 
 `INSTALL` 和 `FILE` 使用相应查询返回的 `id`，`HASH` 使用预览返回的 `sourceHash`。预览后源文件有变更时，重新预览再导入。

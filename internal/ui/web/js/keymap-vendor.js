@@ -68,10 +68,10 @@ export function openVendorKeymapImport(path, revision, onImport) {
     } else if (qwerty.checked) {
       params.set('keyboardLayout', 'us-qwerty');
     }
-    const result = await api.post('/api/keymap/vendor-preview?' + params, source);
+    const result = await api.post(path + '/vendor-preview?' + params, source);
     reviewed = { source, params, result };
     if (result.viewport) sourceDisplay.textContent = t('源画面 {width} × {height}，旋转 {rotation}°', result.viewport);
-    rows.replaceChildren(...result.rows.map(previewRow));
+    rows.replaceChildren(...result.rows.map(row => previewRow(row, result.viewport)));
     partial.hidden = !result.candidate || !result.partial;
     report.hidden = false;
     if (result.candidate) {
@@ -84,6 +84,7 @@ export function openVendorKeymapImport(path, revision, onImport) {
     if (!reviewed?.result.candidate || (reviewed.result.partial && !consent.checked)) return;
     const params = new URLSearchParams(reviewed.params);
     params.set('revision', revision);
+    if (reviewed.result.candidateHash) params.set('candidateHash', reviewed.result.candidateHash);
     if (consent.checked) params.set('allowPartial', '1');
     if (reviewed.result.sourceHash) params.set('sourceHash', reviewed.result.sourceHash);
     const doc = await api.post(path + '/import?' + params, reviewed.source);
@@ -207,8 +208,11 @@ export function openVendorKeymapImport(path, revision, onImport) {
   }
 }
 
-function previewRow(row) {
+function previewRow(row, viewport) {
   const kind = controlName(row.kind);
+  const point = row.sourcePoint;
+  const hasPoint = Array.isArray(point) && point.length === 2 && point.every(Number.isInteger)
+    && point[0] >= 0 && point[0] < viewport?.width && point[1] >= 0 && point[1] < viewport?.height;
   const references = (row.references || []).map(({ key, row: target }) => Number.isInteger(target) && target > 0
     ? t('{key}（第 {row} 项）', { key: keyName(key), row: target })
     : keyName(key));
@@ -222,7 +226,13 @@ function previewRow(row) {
       features.length > 0 && h('div', { text: features.join(enumComma()) }),
       references.length > 0 && h('div', { text: t('引用 {keys}', { keys: references.join(enumComma()) }) })),
     h('td', { text: keys.map(keyName).join(enumComma()) }),
-    h('td', { text: rowDecision(row) }));
+    h('td', null, rowDecision(row),
+      row.macroBasis && h('div', { text: t('宏基准 {width} × {height}', row.macroBasis) }),
+      hasPoint && h('div', { text: t('源画面落点（{x}, {y}）', { x: point[0], y: point[1] }) }),
+      ...(row.diagnostics || []).map(({ line, code }) => {
+        const issue = macroDiagnostic(code);
+        return issue && h('div', { text: t('宏第 {line} 行 · {issue}', { line, issue }) });
+      })));
 }
 
 function controlName(kind) {
@@ -271,6 +281,34 @@ function keyName(code) {
   }
 }
 
+function macroDiagnostic(code) {
+  switch (code) {
+    case 'unknown_instruction': return t('指令未获支持');
+    case 'invalid_arguments': return t('指令参数无效');
+    case 'unknown_key': return t('无法识别键名');
+    case 'invalid_duration': return t('时长超出允许范围');
+    case 'unmapped_touch_time': return t('touch 的第三个参数不能直接用作原生点按的触点持续时长');
+    case 'unmapped_tap_retrigger': return t('尚未验证能同时保留短触点和密集重按的原生点按设置');
+    case 'missing_size': return t('使用坐标前需要声明 size');
+    case 'invalid_size': return t('size 的宽高无效');
+    case 'duplicate_size': return t('重复的 size 声明');
+    case 'misplaced_size': return t('size 必须放在宏的开头');
+    case 'misplaced_ondown': return t('ondown 必须位于按下段开头');
+    case 'duplicate_onup': return t('重复的 onup 指令');
+    case 'unknown_viewport': return t('无法确定源画面尺寸');
+    case 'unverified_size': return t('尺寸不同时的坐标换算尚未验证');
+    case 'unverified_aspect_ratio': return t('纵横比不同时的坐标换算尚未验证');
+    case 'invalid_geometry': return t('坐标超出宏的基准画面');
+    case 'too_many_instructions': return t('宏的指令过多');
+    case 'incompatible_shared_touch': return t('在雷电中，别名键与目标键共用一个触点，松开任一键就会抬起该触点');
+    case 'missing_target': return t('未找到引用的按键');
+    case 'ambiguous_target': return t('引用的按键对应多个操作');
+    case 'self_reference': return t('宏引用了自身');
+    case 'unsupported_target': return t('引用的操作无法转换为固定点');
+    default: return '';
+  }
+}
+
 function rowDecision(row) {
   if (row.supported) return t('可转换');
   switch (row.reason) {
@@ -282,6 +320,10 @@ function rowDecision(row) {
       : t('点击位置必须在源画面内');
     case 'keyboard_layout_required': return t('需确认美式 QWERTY 键盘布局');
     case 'unverified_behavior': return t('该操作的行为尚未验证');
+    case 'incompatible_shared_touch':
+      return row.diagnostics?.some(d => d.code === row.reason) ? '' : macroDiagnostic(row.reason);
+    case 'runtime_capability_required': return t('当前实例未确认支持客体 Escape');
+    case 'incompatible_key_cancel': return t('雷电在失焦后仍保持 Escape 按下');
     case 'incompatible_retrigger': return t('运行时重按行为不兼容');
     default: return row.kind === 'ClassKeyboardDisc' ? t('此雷电方向盘模式不受支持') : t('操作类型不受支持');
   }

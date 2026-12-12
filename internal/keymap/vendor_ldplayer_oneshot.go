@@ -2,8 +2,7 @@ package keymap
 
 import (
 	"slices"
-	"strconv"
-	"strings"
+	"sort"
 )
 
 func ldPlayerOneShotConfig(config vendorObject) bool {
@@ -35,10 +34,10 @@ func ldPlayerOneShotConfig(config vendorObject) bool {
 	return ldPlayerStandard(ordinary) && ldPlayerWheelDefaults(ordinary)
 }
 
-func ldPlayerOneShotFields(data vendorObject, allowed ...string) bool {
+func ldPlayerControlFields(data vendorObject, extraData string, allowed ...string) bool {
 	second, secondOK := data.integer("secondKey")
 	extra, extraOK := data.text("extraData")
-	if !secondOK || second != 0 || !extraOK || extra != "" || !ldPlayerHints(data) {
+	if !secondOK || second != 0 || !extraOK || extra != extraData || !ldPlayerHints(data) {
 		return false
 	}
 	for name := range data {
@@ -72,7 +71,7 @@ func ldPlayerFixedPoint(data vendorObject, standard bool, key string, layout Ven
 	if !ok || mode != 0 {
 		return nil, VendorUnsupportedAction
 	}
-	if !standard || !ldPlayerOneShotFields(data, "point", "type", "downDuration", "upDuration", "downDurationEx", "upDurationEx") {
+	if !standard || !ldPlayerControlFields(data, "", "point", "type", "downDuration", "upDuration", "downDurationEx", "upDurationEx") {
 		return nil, VendorUnsupportedOptions
 	}
 	for _, field := range []string{"downDuration", "upDuration", "downDurationEx", "upDurationEx"} {
@@ -93,133 +92,137 @@ func ldPlayerFixedPoint(data vendorObject, standard bool, key string, layout Ven
 	return &Action{Type: "hold", Point: position}, ""
 }
 
-func ldPlayerMacroLines(data vendorObject) []string {
+type ldMacroControl struct {
+	program      ldProgram
+	optionsIssue VendorReason
+	triggerIssue VendorReason
+}
+
+func readLDMacroControl(data vendorObject, standard bool, key string, layout VendorKeyboardLayout) *ldMacroControl {
 	source, _ := data.text("macros")
-	return strings.Split(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(source), "\n")
-}
-
-func ldPlayerMacroFeatures(lines []string) (features, references []string) {
-	var touches, waits int
-	addFeature := func(value string) {
-		if !slices.Contains(features, value) {
-			features = append(features, value)
-		}
-	}
-	for _, line := range lines {
-		words := strings.Fields(line)
-		if len(words) == 0 {
-			continue
-		}
-		switch words[0] {
-		case "touch":
-			touches++
-		case "wait":
-			waits++
-		case "key-down", "key-up":
-			if len(words) != 2 {
-				continue
-			}
-			key := ldPlayerMacroKey(words[1])
-			if key != "" && !slices.Contains(references, key) {
-				addFeature("key_reference")
-				references = append(references, key)
-			}
-			if words[1] == "lbutton" {
-				addFeature("mouse_input")
-			}
-		case "onup":
-			addFeature("key_release")
-		case "press-1", "press-2", "press-3", "press-4":
-			addFeature("multi_touch")
-		case "mouse-move", "type=lbutton":
-			addFeature("mouse_input")
-		}
-	}
-	if touches > 1 && waits > 0 {
-		addFeature("tap_sequence")
-	} else if touches > 0 {
-		addFeature("fixed_point")
-	}
-	return features, references
-}
-
-func ldPlayerMacroKey(word string) string {
-	if len(word) != 1 {
-		return ""
-	}
-	switch c := word[0]; {
-	case c >= 'a' && c <= 'z':
-		return ldPlayerDisplayKey(int(c-'a') + 'A')
-	case c >= 'A' && c <= 'Z' || c >= '0' && c <= '9':
-		return ldPlayerDisplayKey(int(c))
-	case c == '[':
-		return "BracketLeft"
-	case c == ']':
-		return "BracketRight"
-	default:
-		return ""
-	}
-}
-
-func ldPlayerMacroOmission(data vendorObject, lines []string, view Viewport, standard bool, key string, layout VendorKeyboardLayout) VendorReason {
-	if len(lines) > 0 && lines[len(lines)-1] == "" {
-		lines = lines[:len(lines)-1]
-	}
-	if len(lines) != 4 {
-		return VendorUnsupportedAction
-	}
-	sizes, sizeOK := ldPlayerMacroNumbers(lines[0], "size", 2)
-	start, startOK := ldPlayerMacroNumbers(lines[1], "touch", 2)
-	wait, waitOK := ldPlayerMacroNumbers(lines[2], "wait", 1)
-	end, endOK := ldPlayerMacroNumbers(lines[3], "touch", 2)
-	if !sizeOK || !startOK || !waitOK || !endOK {
-		return VendorUnsupportedAction
-	}
-	if !standard || !ldPlayerOneShotFields(data, "origin", "macros") {
-		return VendorUnsupportedOptions
-	}
-	if sizes[0] != view.Width || sizes[1] != view.Height {
-		return VendorUnsupportedOptions
-	}
-	if _, ok := ldPlayerPosition(data, "origin"); !ok ||
-		start[0] >= view.Width || start[1] >= view.Height || end[0] >= view.Width || end[1] >= view.Height {
-		return VendorInvalidGeometry
-	}
-	if !duration(wait[0]) {
-		return VendorUnsupportedOptions
+	control := &ldMacroControl{program: parseLDMacro(source)}
+	if !standard || !ldPlayerControlFields(data, "", "origin", "macros") {
+		control.optionsIssue = VendorUnsupportedOptions
+	} else if _, ok := ldPlayerPosition(data, "origin"); !ok {
+		control.optionsIssue = VendorInvalidGeometry
 	}
 	if key == "" {
-		return VendorUnsupportedTrigger
+		control.triggerIssue = VendorUnsupportedTrigger
+	} else if key != "Space" && layout != VendorUSQWERTY {
+		control.triggerIssue = VendorLayoutRequired
 	}
-	switch wait[0] {
-	case 12, 30, 163:
-		if !slices.Equal(start, end) {
-			// LDPlayer preserved presses received during these two-point macros.
-			// A native sequence ignores them during playback.
-			return VendorIncompatibleRetrigger
-		}
-	}
-	if key != "Space" && layout != VendorUSQWERTY {
-		return VendorLayoutRequired
-	}
-	return VendorUnverifiedBehavior
+	return control
 }
 
-func ldPlayerMacroNumbers(line, command string, count int) ([]int, bool) {
-	words := strings.FieldsFunc(line, func(c rune) bool { return c == ' ' || c == '\t' })
-	if len(words) != count+1 || words[0] != command {
-		return nil, false
+func (c *ldMacroControl) reason(macro ldMacro, view Viewport) VendorReason {
+	pair := macro.twoTap
+	if macro.aliasKey == "" && macro.pulseKey == "" && macro.sourcePoint == nil && pair == nil {
+		return VendorUnsupportedAction
 	}
-	numbers := make([]int, 0, count)
-	for _, word := range words[1:] {
-		if strings.ContainsFunc(word, func(c rune) bool { return c < '0' || c > '9' }) {
-			return nil, false
-		}
-		number, err := strconv.Atoi(word)
-		if err != nil {
-			return nil, false
-		}
-		numbers = append(numbers, number)
+	if c.optionsIssue != "" {
+		return c.optionsIssue
 	}
-	return numbers, true
+	if pair != nil {
+		if pair.width != view.Width || pair.height != view.Height {
+			return VendorUnsupportedOptions
+		}
+		if pair.start[0] >= view.Width || pair.start[1] >= view.Height || pair.end[0] >= view.Width || pair.end[1] >= view.Height {
+			return VendorInvalidGeometry
+		}
+		if !duration(pair.wait) {
+			return VendorUnsupportedOptions
+		}
+	}
+	if c.triggerIssue == VendorUnsupportedTrigger {
+		return VendorUnsupportedTrigger
+	}
+	// LDPlayer preserved presses received during the measured two-point macros.
+	if pair != nil && pair.start != pair.end && (pair.wait == 12 || pair.wait == 30 || pair.wait == 163) {
+		return VendorIncompatibleRetrigger
+	}
+	if c.triggerIssue != "" {
+		return c.triggerIssue
+	}
+	if pair != nil || macro.sourcePoint != nil {
+		return VendorUnverifiedBehavior
+	}
+	return ""
+}
+
+// Resolve against the original rows so neither row order nor another lowered macro
+// can turn a missing or unsupported target into a native action.
+func (c *ldMacroControl) preview(row *VendorRow, view Viewport, keys vendorKeyIndex, controls []vendorControl, capabilities Capabilities) *Action {
+	m := analyzeLDMacro(c.program, view)
+	for _, feature := range row.Features {
+		m.feature(feature)
+	}
+	row.Features = m.features
+	row.Reason = c.reason(m, view)
+	row.Diagnostics = m.diagnostics
+	if m.singleTap != nil && row.Reason == VendorUnverifiedBehavior {
+		row.SourcePoint = m.sourcePoint
+		row.MacroBasis = m.basis
+		code := "unmapped_tap_retrigger"
+		if m.singleTap.durationMS != nil {
+			code = "unmapped_touch_time"
+		}
+		row.Diagnostics = append(row.Diagnostics, VendorDiagnostic{Line: m.singleTap.line, Code: code})
+	}
+	for _, d := range m.diagnostics {
+		if d.Code == "unverified_size" || d.Code == "unverified_aspect_ratio" {
+			row.MacroBasis = m.basis
+			break
+		}
+	}
+
+	referenceEligible := row.Reason == ""
+	if referenceEligible {
+		row.Reason = VendorUnsupportedAction
+		if keys.counts[row.Key] > 1 {
+			row.Reason = VendorTriggerConflict
+		}
+	}
+	var action *Action
+	for i, key := range m.references {
+		ref := VendorReference{Key: key}
+		var code string
+		if keys.counts[key] > 1 {
+			code = "ambiguous_target"
+		} else {
+			ref.Row = keys.ownerRows[key]
+			switch ref.Row {
+			case 0:
+				code = "missing_target"
+			case row.Row:
+				code = "self_reference"
+			default:
+				target := controls[ref.Row-1]
+				switch {
+				case target.key == key && target.escapeTarget && key == m.pulseKey:
+					if referenceEligible && row.Reason != VendorTriggerConflict {
+						if capabilities.SupportsExecute(GuestKeyEscape) && capabilities.SupportsEdit(GuestKeyEscape) {
+							row.Reason = ""
+							action = &Action{Type: "guestKey", Key: "ESCAPE", Mode: "pulse"}
+						} else {
+							row.Reason = VendorRuntimeCapabilityRequired
+						}
+					}
+				case target.key != key || target.kind != "ClassKeyboardPoint" || target.action == nil || target.action.Type != "hold":
+					code = "unsupported_target"
+				case key == m.aliasKey && referenceEligible:
+					// The source aliases one contact. Native holds own separate contacts.
+					code = string(VendorIncompatibleSharedTouch)
+					if row.Reason != VendorTriggerConflict {
+						row.Reason = VendorIncompatibleSharedTouch
+					}
+				}
+			}
+		}
+		row.References = append(row.References, ref)
+		if code != "" {
+			row.Diagnostics = append(row.Diagnostics, VendorDiagnostic{Line: m.refLines[i], Code: code})
+		}
+	}
+	sort.SliceStable(row.Diagnostics, func(i, j int) bool { return row.Diagnostics[i].Line < row.Diagnostics[j].Line })
+	return action
 }

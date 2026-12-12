@@ -529,7 +529,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				return nil, err
 			}
 			m.startDiagnosticArchive(i)
-			p, err := m.startEmulator(i, plan)
+			p, err := m.startEmulator(i, plan, host.StartOrphan)
 			if err != nil {
 				bootLock.Unlock()
 				return nil, err

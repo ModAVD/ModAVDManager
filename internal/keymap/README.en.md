@@ -9,6 +9,7 @@ Use `modavd --root <root> keymap` followed by one of these actions. Pass input f
 | `version` | | Supported `schemaVersion` and `maxBytes` |
 | `validate [--exchange]` | Instance document, or exchange file with `--exchange` | Validated object |
 | `get <i>` | | Instance document |
+| `capabilities <i>` | | Capability `source` and the actions the target instance can `execute` and `edit` |
 | `save <i> --expect-revision N` | Full draft with revision N | Saved document |
 | `import <i> --expect-revision N` | Exchange file | Saved document with new profile and binding IDs |
 | `replace <i> --expect-revision N --profile ID` | Exchange file containing one profile | Saved document with a backup of the old profile |
@@ -48,6 +49,7 @@ Keyboard codes are `KeyA` to `KeyZ`, `Digit0` to `Digit9`, `Enter`, `Space`, `Ta
 | `joystick` | `center` and `radius`. Use with a `directional` trigger |
 | `ldPlayerJoystick` | `center` and `radius`. Use with a `directional` trigger. Preserves the touch movement and key release behavior of the default LDPlayer directional wheel. |
 | `systemKey` | `key` is `BACK` or `HOME` |
+| `guestKey` | `key` is `ESCAPE`. Mode `pulse` sends one press and release. Mode `hold` follows the trigger and releases on cancellation. Bindings share the same guest Escape key. A pulse during a hold releases Escape immediately. Releasing the original trigger later sends no second release. Use an unmodified keyboard letter, top-row digit or Space. |
 
 Points are two-element arrays `[x, y]` with values from 0 to 1 across the content area. The joystick radius is a fraction of the shorter content edge, greater than 0 and at most 0.5. The full circle must fit in the reference viewport. Durations are whole milliseconds from 1 through 10000. An isolated modifier tap supports one-shot actions. An immediate modifier hold requires `hold` and conflicts with any combination using that modifier. Windows-reserved combinations are invalid.
 
@@ -70,7 +72,13 @@ LDPlayer `ClassKeyboardPoint` converts to a fixed-point `hold` when the type is 
 
 For letters and digits, select the US-QWERTY check box if the source and target layouts use those key positions. The CLI option is `--keyboard-layout us-qwerty`. Space can be converted without this confirmation.
 
-The CLI preview reports `sourceVersion` as `unknown` because the file format alone does not identify the installed emulator version. KMP rows for macros, moving curves, keyboard chords, and other controls stay out of the candidate. Conversion does not run a source emulator or a macro.
+The CLI preview reports `sourceVersion` as `unknown` because the file format alone does not identify the installed emulator version. The preview resolves a fixed-point alias when its press phase contains only `key-down K` and its release phase contains only `key-up K`. Both must refer to the same unique, convertible fixed-point control in the source file. In 24 overlapping-key trials LDPlayer shared one contact and lifted it on the first release. Native holds own separate contacts. The candidate therefore keeps the original fixed point and the preview reports `incompatible_shared_touch` on each alias. The preview reports immediate press/release pairs, additional actions, ambiguous references, and calls to other macros. Conversion does not run a source emulator or a macro.
+
+For an isolated two-coordinate `touch x y`, the preview scales each axis from the declared `size` to the KMP reference canvas and rounds down to a pixel. An Android display override can crop that canvas. In the sample without `size`, the guest received only a key event.
+
+For an isolated three-argument `touch x y t` whose basis matches the reference display, the preview also shows the predicted source point. LDPlayer 14.0.39.0 produced brief contacts with t set to 10, 40, or 120. Copying 40 or 120 into a native tap’s `durationMs` held the contact longer. With t omitted, a native configuration that preserves rapid re-presses has yet to be verified. The importer reports `unmapped_touch_time` for the timed form and `unmapped_tap_retrigger` for the untimed form. Independent supported controls remain importable.
+
+A press phase containing only adjacent `key-down K` and `key-up K` instructions can produce a guest Escape pulse (Android keycode 111) if K uniquely identifies a verified stationary `SendRawKey 27` curve. The target must advertise `guestKey.escape.v1` in both `execute` and `edit`. Otherwise the preview reports `runtime_capability_required`. In the 19-row file from #402, the portable preview imports D, Space and 1. A compatible instance also imports F. The direct Escape binding on 0 stays pressed when LDPlayer loses focus. Native holds release on cancellation, so the preview always reports `incompatible_key_cancel` for that row.
 
 The LDPlayer preview can label fixed points, tap sequences, key references, key release actions, multi-touch, and mouse input. When a key reference uniquely matches a trigger in the source profile, the preview shows the target row number. The preview omits the source macro text.
 
@@ -86,13 +94,19 @@ Enabling a profile with `ldPlayerJoystick` requires a ModAVD emulator that suppo
 
 Older Managers reject files containing the new action, even when the profile is unselected. They can still read partial imports that contain only existing actions, such as a profile that keeps ordinary buttons after an out-of-bounds wheel is omitted.
 
+Adding, editing or selecting a profile with `guestKey` requires both execution and editing support. If either is missing, the Manager rejects the write and preserves the original file and revision. To continue using an older emulator, select a profile containing only compatible actions. To downgrade the Manager itself, first prepare each affected instance. The older CLI validates every profile in the document, including inactive profiles and the replacement backup.
+
+1. With the newer CLI, save the full output of `keymap get <i>` as a separate UTF-8 JSON file, including any `replacementBackup`. Use `keymap export <i> [--profile ID]` to keep separate exchange copies of profiles as needed.
+2. In a copy of the full document, remove all `guestKey` bindings or their profiles and remove `replacementBackup`. Select a compatible profile, or set `activeProfileId` to an empty string and `enabled` to `false`. Pass the copy on standard input to the older CLI’s `keymap validate`.
+3. Pass the validated copy to the newer CLI’s `keymap save <i> --expect-revision N`, using the draft’s `revision` for N. Read the saved result with the newer `keymap get <i>` and verify it with the older `keymap validate` before switching Managers.
+
 On LDPlayer 14.0.39.0, Q, W, Space, 1, and 2 produced touch holds with three stationary curve points. Native two-point exports had a second timing field of 2 ms for Y, 7 ms for J and U, and 11 ms for I. Each key held its contact for the actual key press. Two-point conversion uses the range bounded by those samples.
 
-In the CLI, feed the source file through standard input. Use the same reference options for preview and import.
+In the CLI, pass the source file on standard input. Without an instance number, `preview-import` uses the portable set of actions. With an instance, it checks the running window or, for a stopped instance, the component selected for the next launch. Inspect the result with `keymap capabilities <i>`. Import the same source with the same options and use the instance preview’s `candidateHash` for `CANDIDATE`. If a component change alters the candidate, preview again. The Manager wizard passes this hash automatically. A CLI vendor import without `--candidate-hash` uses the portable actions only.
 
 ```text
-modavd keymap preview-import --vendor ldplayer --rotation 0 --keyboard-layout us-qwerty
-modavd keymap import 1 --expect-revision 0 --vendor ldplayer --rotation 0 --keyboard-layout us-qwerty --allow-partial
+modavd keymap preview-import 1 --vendor ldplayer --rotation 0 --keyboard-layout us-qwerty
+modavd keymap import 1 --expect-revision 0 --vendor ldplayer --candidate-hash CANDIDATE --rotation 0 --keyboard-layout us-qwerty --allow-partial
 ```
 
 For a local emulator, list the installations, instances, and profiles in order. This example imports an LDPlayer profile from source instance 2 to ModAVD instance 1.
@@ -101,8 +115,8 @@ For a local emulator, list the installations, instances, and profiles in order. 
 modavd keymap sources --vendor ldplayer
 modavd keymap sources --vendor ldplayer --source-install INSTALL
 modavd keymap sources --vendor ldplayer --source-install INSTALL --source-index 2
-modavd keymap preview-import --vendor ldplayer --source-install INSTALL --source-index 2 --source-file FILE --rotation 0 --keyboard-layout us-qwerty
-modavd keymap import 1 --expect-revision 0 --vendor ldplayer --source-install INSTALL --source-index 2 --source-file FILE --source-hash HASH --rotation 0 --keyboard-layout us-qwerty --allow-partial
+modavd keymap preview-import 1 --vendor ldplayer --source-install INSTALL --source-index 2 --source-file FILE --rotation 0 --keyboard-layout us-qwerty
+modavd keymap import 1 --expect-revision 0 --vendor ldplayer --candidate-hash CANDIDATE --source-install INSTALL --source-index 2 --source-file FILE --source-hash HASH --rotation 0 --keyboard-layout us-qwerty --allow-partial
 ```
 
 Use the listed `id` values for `INSTALL` and `FILE`. Use the preview's `sourceHash` for `HASH`. If the source file changes, preview it again before importing.

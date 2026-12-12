@@ -1,4 +1,11 @@
 {
+  "只有客体键动作能指定按松方式": "Only guest-key actions accept a press mode",
+  "客体键只支持按住或短按 Escape": "Guest keys support only a held or pulsed Escape",
+  "客体键需要普通字母、数字或空格单键": "A guest key needs a single unmodified letter, digit, or Space",
+  "当前窗口组件未确认支持执行和编辑客体 Escape，无法保存该方案": "Cannot save this profile because guest Escape execution and editing have not been confirmed for this window component",
+  "可导入的键位已变化，请重新预览": "The importable bindings changed. Preview them again.",
+  "当前模拟器组件无法执行所选按键方案的 Escape 动作": "This emulator component cannot execute the Escape action in the selected keymap",
+  "请更新模拟器组件，或在管理器中切换按键方案后再启动": "Update the emulator component or select a compatible keymap in the manager before starting",
   "Android 包名无效": "Invalid Android package name",
   "不支持此修饰键": "Unsupported modifier",
   "不支持此动作": "Unsupported action",

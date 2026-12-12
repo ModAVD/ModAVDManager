@@ -1,4 +1,5 @@
 {
+  "缺少预览候选校验值": "Missing the checksum of the reviewed candidate",
   "%d 个应用": "%d apps",
   "%s 不是 .apk 安装包（.xapk、拆分安装包暂不支持）": "%s is not an .apk package (.xapk and split packages are not supported yet)",
   "%s 不是普通文件夹，不删": "%s is not a regular folder, not deleting it",
