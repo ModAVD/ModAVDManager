@@ -948,6 +948,9 @@ func TestPriorityAndAffinity(t *testing.T) {
 	if err := SetAboveNormalPriority(p); err != nil {
 		t.Fatal(err)
 	}
+	if class, err := GetPriorityClass(p); err != nil || class != aboveNormalPriorityClass {
+		t.Errorf("GetPriorityClass = 0x%x, %v, want 0x%x", class, err, aboveNormalPriorityClass)
+	}
 	h, err := syscall.OpenProcess(processQueryLimitedInformation, false, p.PID)
 	if err != nil {
 		t.Fatal(err)
@@ -1175,3 +1178,4 @@ func TestSetEmulatorWindowsVisible(t *testing.T) {
 		t.Errorf("parent process: %d %v", n, err)
 	}
 }
+
