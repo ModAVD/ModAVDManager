@@ -76,7 +76,7 @@ func TestRestoreBridgeAfterUpdateBootFailure(t *testing.T) {
 	write("userdata-qemu.img.qcow2", "user data")
 	meta := read(m.Root.MetadataPath())
 	config := read(filepath.Join(dir, "config.ini"))
-	withVar(t, &bridgeGuestIDHook, func(*Manager, context.Context, int) string { return oldBridgeID })
+	withVar(t, &bridgeGuestIDHook, func(*Manager, context.Context, int, bool) string { return oldBridgeID })
 	withVar(t, &installerXOutdatedHook, func(*Manager, context.Context, int) bool { return false })
 	installs := 0
 	withVar(t, &bridgeScript, func(*Manager, context.Context, int, string, bool) (bridgeRun, error) {
@@ -279,7 +279,7 @@ func TestRestoreBridgeOldInstanceWithoutVendor(t *testing.T) {
 	if err := os.WriteFile(config, []byte(changed), 0600); err != nil {
 		t.Fatal(err)
 	}
-	withVar(t, &bridgeGuestIDHook, func(*Manager, context.Context, int) string { return oldBridgeID })
+	withVar(t, &bridgeGuestIDHook, func(*Manager, context.Context, int, bool) string { return oldBridgeID })
 	bridgeStart = func(*Manager, context.Context, int, StartOptions) (*StartResult, error) {
 		return &StartResult{Launched: true}, nil
 	}
@@ -344,7 +344,7 @@ func TestBridgeUpdateKeepsUncertainChanges(t *testing.T) {
 			t.Setenv(fakeAdbLogEnv, filepath.Join(testutil.TempDir(t), "adb.log"))
 			t.Setenv(fakeAdbForegroundEnv, "top: topResumedActivity=null\nhome: de.jrpie.android.launcher/de.jrpie.android.launcher.ui.HomeActivity")
 			guest := oldBridgeID
-			withVar(t, &bridgeGuestIDHook, func(*Manager, context.Context, int) string { return guest })
+			withVar(t, &bridgeGuestIDHook, func(*Manager, context.Context, int, bool) string { return guest })
 			withVar(t, &installerXOutdatedHook, func(*Manager, context.Context, int) bool { return false })
 			withVar(t, &bridgeScript, func(*Manager, context.Context, int, string, bool) (bridgeRun, error) {
 				guest = tc.after
@@ -433,7 +433,7 @@ func TestBridgeUpdateRetryAfterHostFailure(t *testing.T) {
 			t.Setenv(fakeAdbLogEnv, filepath.Join(testutil.TempDir(t), "adb.log"))
 			t.Setenv(fakeAdbForegroundEnv, "top: topResumedActivity=null\nhome: de.jrpie.android.launcher/de.jrpie.android.launcher.ui.HomeActivity")
 			guest := oldBridgeID
-			withVar(t, &bridgeGuestIDHook, func(*Manager, context.Context, int) string { return guest })
+			withVar(t, &bridgeGuestIDHook, func(*Manager, context.Context, int, bool) string { return guest })
 			withVar(t, &installerXOutdatedHook, func(*Manager, context.Context, int) bool { return false })
 			installs, boots := 0, 0
 			withVar(t, &bridgeScript, func(*Manager, context.Context, int, string, bool) (bridgeRun, error) {
@@ -496,9 +496,18 @@ func TestBridgeUpdateRetryVerification(t *testing.T) {
 		t.Fatal("deadline is not a user cancellation")
 	}
 	guest := s.Payload
-	withVar(t, &bridgeGuestIDHook, func(*Manager, context.Context, int) string { return guest })
-	boots := 0
 	q := host.Process{PID: 1, Created: 10}
+	stopOnRead := false
+	withVar(t, &bridgeGuestIDHook, func(*Manager, context.Context, int, bool) string {
+		if stopOnRead {
+			if !m.recordStoppedQemu(i, q) {
+				t.Fatal("failed to record stop")
+			}
+			return ""
+		}
+		return guest
+	})
+	boots := 0
 	up := false
 	withVar(t, &bridgeFindQemu, func(*Manager, int) (host.Process, bool, error) { return q, true, nil })
 	withVar(t, &guestBootRead, func(int, bool) (bool, string, bool) { return up, "", false })
@@ -539,7 +548,17 @@ func TestBridgeUpdateRetryVerification(t *testing.T) {
 	save()
 	start(false, 5)
 	guest = s.Payload
-	start(true, 6) // now the running guest demonstrably loaded the target
+	save()
+	stopOnRead = true
+	start(false, 6)
+	if got := readBridgeSnapshot(dir); got == nil || !got.RetryBoot {
+		t.Fatal("stop during hash verification lost retry")
+	}
+	stopOnRead = false
+	q.Created++
+	s.RetryBoot = false
+	save()
+	start(true, 7) // now the running guest demonstrably loaded the target
 }
 
 func TestBridgeUpdateMissingBackup(t *testing.T) {
@@ -556,7 +575,12 @@ func TestBridgeUpdateMissingBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	guest := ""
-	withVar(t, &bridgeGuestIDHook, func(*Manager, context.Context, int) string { return guest })
+	withVar(t, &bridgeGuestIDHook, func(_ *Manager, _ context.Context, _ int, requireAll bool) string {
+		if !requireAll {
+			t.Fatal("keep-current accepted a partial probe")
+		}
+		return guest
+	})
 	running := true
 	withVar(t, &bridgeFindQemu, func(*Manager, int) (host.Process, bool, error) { return host.Process{}, running, nil })
 	boots := 0

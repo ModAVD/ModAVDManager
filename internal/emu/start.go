@@ -231,7 +231,7 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 		return nil, err
 	}
 	if snap := opt.retrySnapshot; snap != nil {
-		if !res.Launched || bridgeGuestIDHook(m, ctx, i) != snap.Previous {
+		if !res.Launched || bridgeGuestIDHook(m, ctx, i, false) != snap.Previous {
 			return nil, m.bridgePendingError(i)
 		}
 		if err := m.finishBridgeUpdate(i, snap.Previous); err != nil {

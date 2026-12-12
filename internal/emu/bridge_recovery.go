@@ -338,7 +338,11 @@ func (m *Manager) confirmBridgeBoot(ctx context.Context, i int, opt StartOptions
 		}
 		return nil, err
 	}
-	id := bridgeGuestIDHook(m, ctx, i)
+	id := bridgeGuestIDHook(m, ctx, i, true)
+	// A stop from another CLI need not cancel this caller's context.
+	if retry && m.bootStopped(i, res.qemu) {
+		return nil, snap.bootFailure(ctx, dir, i, errBootStopped, "")
+	}
 	if err := ctxErr(ctx); err != nil {
 		if retry {
 			return nil, snap.bootFailure(ctx, dir, i, err, "")
@@ -416,7 +420,7 @@ func (m *Manager) recoverBridge(ctx context.Context, i int, keep bool) (*StartRe
 	if err != nil {
 		return nil, bridgeRecoveryError(i, err, "")
 	}
-	if res == nil || !res.Launched || bridgeGuestIDHook(m, ctx, i) != snap.Previous {
+	if res == nil || !res.Launched || bridgeGuestIDHook(m, ctx, i, false) != snap.Previous {
 		return nil, bridgeRecoveryError(i, errs.Newf(errs.NotReady, "实例 %d 未能确认恢复后的执行桥已加载", i), "")
 	}
 	if err := m.finishBridgeUpdate(i, "hold "+snap.Payload); err != nil {
@@ -476,7 +480,7 @@ func (b *bridgeBoot) resumeUpdate(ctx context.Context) (*bridgeSnapshot, error) 
 				return nil, err
 			}
 			if running && q.Created > snap.PreviousQemu {
-				if up, _, _ := m.guestBoot(ctx, i, true); up && bridgeGuestIDHook(m, ctx, i) == snap.Payload {
+				if up, _, _ := m.guestBoot(ctx, i, true); up && bridgeGuestIDHook(m, ctx, i, true) == snap.Payload {
 					snap.RetryBoot = true
 					return snap, nil
 				}

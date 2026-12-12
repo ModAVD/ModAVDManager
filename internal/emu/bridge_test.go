@@ -348,7 +348,11 @@ func TestPayloadStale(t *testing.T) {
 		{"empty", "", false, false},
 		{"adb error", "error: device offline\n", false, false},
 	} {
-		id := guestPayloadID(c.out)
+		id := guestPayloadID(c.out, false)
+		full := guestPayloadID(c.out, true)
+		if strings.Contains(c.out, "- /") && full != "" || !strings.Contains(c.out, "- /") && full != id {
+			t.Fatalf("%s: complete probe %q", c.name, full)
+		}
 		if stale, known := id != "" && id != bridgeHashesID(want), id != ""; stale != c.stale || known != c.known {
 			t.Errorf("%s: stale=%v known=%v, want %v %v", c.name, stale, known, c.stale, c.known)
 		}

@@ -203,10 +203,17 @@ func bridgeGuestHashScript(targets []string) string {
 
 // guestPayloadID uses the same order as the host. A missing file is a
 // known difference; a failed or incomplete probe never confirms an update.
-func guestPayloadID(out string) string {
+func guestPayloadID(out string, requireAll bool) string {
 	got := guestHashes(bridgePayloadTargets(), out)
 	if got == nil {
 		return ""
+	}
+	if requireAll {
+		for _, target := range bridgePayloadTargets() {
+			if got[target] == "-" {
+				return ""
+			}
+		}
 	}
 	return bridgeHashesID(got)
 }
@@ -240,7 +247,7 @@ func isSHA256Hex(s string) bool {
 	return true
 }
 
-func (m *Manager) guestBridgeID(ctx context.Context, i int) string {
+func (m *Manager) guestBridgeID(ctx context.Context, i int, requireAll bool) string {
 	if !regularFile(bridgeMarker(m.Root, i)) || m.guestBridge(ctx, i) != bridgeProp {
 		return ""
 	}
@@ -248,7 +255,7 @@ func (m *Manager) guestBridgeID(ctx context.Context, i int) string {
 	if res.Code != 0 {
 		return ""
 	}
-	return guestPayloadID(res.Out)
+	return guestPayloadID(res.Out, requireAll)
 }
 
 // bridgeRun is one run of modavd-bridge.ps1.
@@ -467,7 +474,7 @@ func (m *Manager) updateBridge(ctx context.Context, i int, opt StartOptions, res
 func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOptions,
 	res *StartResult) (*StartResult, error) {
 	id := m.bridgePayloadID()
-	before := bridgeGuestIDHook(m, ctx, i)
+	before := bridgeGuestIDHook(m, ctx, i, false)
 	bridgeStale := id != "" && before != "" && before != id
 	snap := res.bridgeSnapshot
 	dir := avd.Dir(m.Root, i)
@@ -528,7 +535,7 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 		if err != nil || run.Code != 0 || strings.Contains(run.Last, "什么都没改") {
 			// A failed install can already have renamed some or all of the files.
 			// Release the backup only if we can prove that the guest did not change.
-			after := bridgeGuestIDHook(mm, ctx, i)
+			after := bridgeGuestIDHook(mm, ctx, i, false)
 			noop := err == nil && run.Code == 0
 			if after != before && !(noop && after == id) {
 				if err == nil {
@@ -589,7 +596,7 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 		r2.Warnings = append(res.Warnings, r2.Warnings...)
 		res = r2
 		if opt.bridgeRecovery {
-			installed := bridgeGuestIDHook(mm, ctx, i)
+			installed := bridgeGuestIDHook(mm, ctx, i, true)
 			if err := ctxErr(ctx); err != nil {
 				return nil, snap.bootFailure(ctx, dir, i, err, logFile)
 			}

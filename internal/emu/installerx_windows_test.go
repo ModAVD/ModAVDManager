@@ -102,7 +102,7 @@ func TestUpdateBridgeWithInstallerX(t *testing.T) {
 
 	// 1) Only InstallerX is outdated (bridge up to date): installs InstallerX and reboots once.
 	restarts, bridgeRuns, ixInstalls := 0, 0, 0
-	bridgeGuestIDHook = func(*Manager, context.Context, int) string { return m.bridgePayloadID() }
+	bridgeGuestIDHook = func(*Manager, context.Context, int, bool) string { return m.bridgePayloadID() }
 	bridgeStart = func(_ *Manager, _ context.Context, _ int, _ StartOptions) (*StartResult, error) {
 		restarts++
 		return &StartResult{Launched: true}, nil
@@ -146,7 +146,7 @@ func TestUpdateBridgeWithInstallerX(t *testing.T) {
 
 	// 3) Both bridge and InstallerX outdated: runs both and performs a single combined cold reboot.
 	restarts, bridgeRuns, ixInstalls = 0, 0, 0
-	bridgeGuestIDHook = func(*Manager, context.Context, int) string {
+	bridgeGuestIDHook = func(*Manager, context.Context, int, bool) string {
 		if restarts == 0 {
 			return oldBridgeID
 		}
@@ -209,7 +209,7 @@ func TestInstallAndUpdateBridgeSkipRestartOnInstallerXUnsafe(t *testing.T) {
 
 	// An upgrade must not reboot even when both the bridge and installer changed.
 	bridgeGuest = func(*Manager, context.Context, int) string { return bridgeProp }
-	bridgeGuestIDHook = func(*Manager, context.Context, int) string { return oldBridgeID }
+	bridgeGuestIDHook = func(*Manager, context.Context, int, bool) string { return oldBridgeID }
 	installerXOutdatedHook = func(*Manager, context.Context, int) bool { return true }
 	if _, err := m.updateBridgeLocked(ctx, i, StartOptions{}, bridgeUpdateFixture(t, m, i)); errs.DetailsOf(err)[errs.Reason] != installerXUnsafeReason {
 		t.Fatalf("upgrade recovery error: %v", err)

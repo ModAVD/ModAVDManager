@@ -166,7 +166,7 @@ func TestBridgeRestartsGiveUpAfterAStop(t *testing.T) {
 	withVar(t, &bridgeScript, func(*Manager, context.Context, int, string, bool) (bridgeRun, error) {
 		return bridgeRun{Code: 0, Last: "updated"}, nil
 	})
-	withVar(t, &bridgeGuestIDHook, func(*Manager, context.Context, int) string {
+	withVar(t, &bridgeGuestIDHook, func(*Manager, context.Context, int, bool) string {
 		if restarts != 0 {
 			return m.bridgePayloadID()
 		}
