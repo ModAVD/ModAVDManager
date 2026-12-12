@@ -84,6 +84,7 @@ type InstanceInfo struct {
 	// the marker stays while the bridge is installed and also after a failed install.
 	Bridge         string `json:"bridge"`
 	BridgeRecovery bool   `json:"bridge_recovery,omitempty"`
+	BridgeRetry    bool   `json:"bridge_retry,omitempty"`
 	// PlayStore: the Google Play Store was put in (mas-avd.json instances.<i>.playStore, set by `playstore <i>
 	// install`, cleared by uninstall; playstore.go). Read from that record only; `playstore <i> status` asks the guest.
 	PlayStore bool `json:"play_store"`
@@ -287,7 +288,8 @@ type StartOptions struct {
 	// bridgeLocked: the caller (Bridge) holds the instance's bridge lock, so the install step runs under it instead of
 	// taking it (the lock is per handle: a second TryLock in the same process fails).
 	bridgeLocked   bool
-	bridgeRecovery bool // internal cold boot while an execution bridge update is pending
+	retrySnapshot  *bridgeSnapshot // retry an interrupted script on a restored offline snapshot
+	bridgeRecovery bool            // internal cold boot while an execution bridge update is pending
 	// installerXStockRecovery allows Bridge to boot once from the original system after the old overlays were archived.
 	installerXStockRecovery bool
 	// kernelSURamdisk is a private trial boot override used during KernelSU installation.

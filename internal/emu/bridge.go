@@ -24,7 +24,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -517,10 +516,10 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 			opt.Progress(Progress{Step: "bridge", Message: fmt.Sprintf("实例 %d 更新 arm64 执行桥", i), Done: 0,
 				Total: progressTotal})
 		}
+		snap.Retry = snap.Previous == ""
 		snap.Previous = before
-		record, _ := json.Marshal(snap)
 		pending := filepath.Join(dir, bridgePendingFile)
-		if err := writeOverlayRecord(pending, string(record)); err != nil {
+		if err := snap.save(dir); err != nil {
 			res.Warnings = append(res.Warnings, fmt.Sprintf("实例 %d 保存执行桥备份记录失败，下次开机再更新：%v", i, err))
 			return res, nil
 		}
@@ -549,6 +548,10 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 				mm.Log.Warnf("实例 %d 没更新上执行桥（退出码 %d：%s），下次开机再试；日志 %s", i, run.Code, run.Last, run.LogFile)
 			}
 		} else {
+			snap.Retry = false
+			if err := snap.save(dir); err != nil {
+				return nil, bridgeRecoveryError(i, err, logFile)
+			}
 			opt.bridgeRecovery = true
 			needRestart = true
 		}

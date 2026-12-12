@@ -14,6 +14,7 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/errs"
 	"modavd/internal/host"
+	"modavd/internal/i18n"
 	"modavd/internal/testutil"
 )
 
@@ -150,6 +151,16 @@ func TestRestoreBridgeAfterUpdateBootFailure(t *testing.T) {
 		t.Fatalf("installer + bridge: %+v %v", repaired, err)
 	}
 	running = false
+	// Even a missed process must not let restoration touch a live disk.
+	dataWriter, err := os.OpenFile(filepath.Join(dir, "userdata-qemu.img.qcow2"), os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = m.RestoreBridge(ctx, i)
+	dataWriter.Close()
+	if errs.CodeOf(err) != errs.Busy || !markerExists(bridgeMarker(m.Root, i)) || string(read(filepath.Join(dir, "system.img.qcow2"))) != "updated" {
+		t.Fatalf("live disk accepted: %v", err)
+	}
 	write(filepath.Join(bridgeBackupDir, "vendor.img.qcow2"), "damaged")
 	if _, err = m.RestoreBridge(ctx, i); errs.CodeOf(err) != errs.NotReady || string(read(filepath.Join(dir, "system.img.qcow2"))) != "updated" {
 		t.Fatal(err)
@@ -280,6 +291,18 @@ func TestRestoreBridgeOldInstanceWithoutVendor(t *testing.T) {
 	}
 }
 
+func TestBridgeUpdateAdviceTranslation(t *testing.T) {
+	for _, advice := range []string{"", "请先正常关机"} {
+		for _, log := range []string{"", "bridge.log"} {
+			e := bridgeRecoveryError(3, errs.New(errs.LaunchFailed, "failed").WithAdvice(advice), log)
+			en := i18n.Translate(i18n.English, e.Advice)
+			if i18n.HasHan(en) || !strings.Contains(en, "Restore the previous execution bridge") || !strings.Contains(en, log) {
+				t.Fatalf("untranslated: %q", en)
+			}
+		}
+	}
+}
+
 func TestBridgeUpdateRecoveryKeepsBootError(t *testing.T) {
 	for _, reason := range []string{"port_in_use", errs.HypervisorAccessDenied, "stopped"} {
 		cause := errs.WithDetail(errs.New(errs.LaunchFailed, "boot").WithAdvice("check the port"), errs.Reason, reason)
@@ -335,6 +358,42 @@ func TestBridgeUpdateKeepsUncertainChanges(t *testing.T) {
 				markerExists(filepath.Join(avd.Dir(m.Root, i), bridgeBackupDir)) != tc.pending ||
 				(boots == 1) != (tc.last == "updated") {
 				t.Fatalf("pending=%t, cold boots=%d, err=%v", m.bridgeRecoveryPending(i), boots, err)
+			}
+			if !tc.pending {
+				return
+			}
+			ctx := context.Background()
+			b, release := holdBridgeTask(t, m, i, bridgeBootState{})
+			defer release()
+			snap, err := b.resumeUpdate(ctx)
+			if tc.exit == 0 {
+				if err == nil || snap != nil {
+					t.Fatal("automatic retry after a failed cold boot")
+				}
+				return
+			}
+			if err != nil || snap == nil || snap.Retry || snap.Previous != oldBridgeID {
+				t.Fatalf("script interruption: %+v %v", snap, err)
+			}
+			if saved := readBridgeSnapshot(avd.Dir(m.Root, i)); saved == nil || saved.Retry {
+				t.Fatal("retry was not consumed")
+			}
+			if err := m.finishBridgeUpdate(i, snap.Previous); err != nil {
+				t.Fatal(err)
+			}
+			guest = oldBridgeID
+			bridgeScript = func(*Manager, context.Context, int, string, bool) (bridgeRun, error) {
+				saved := readBridgeSnapshot(avd.Dir(m.Root, i))
+				if saved == nil || saved.Retry || saved.Previous != oldBridgeID {
+					t.Fatal("retry lost backup or rearmed")
+				}
+				guest = m.bridgePayloadID()
+				return bridgeRun{Last: "updated"}, nil
+			}
+			// A normal launch hands this restored snapshot back to updateBridge.
+			_, err = m.updateBridgeLocked(ctx, i, StartOptions{}, &StartResult{Launched: true, bridgeSnapshot: snap})
+			if err != nil || boots != 1 || m.bridgeRecoveryPending(i) {
+				t.Fatalf("retry: boots=%d err=%v", boots, err)
 			}
 		})
 	}

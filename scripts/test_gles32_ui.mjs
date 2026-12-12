@@ -146,6 +146,17 @@ test('an instance with the switch off offers 开启, which asks gles32.js to tur
   assert.deepEqual(calls, [[3, 'on']]);
 });
 
+test('an interrupted script allows a normal retry as well as explicit restore', async () => {
+  const failed = [{ id: 's', index: 3, kind: 'start', state: 'failed' }];
+  const pending = { bridge_recovery: true };
+  const cold = await menuFor(pending, failed);
+  assert.ok(!cold.items.some(x => x.label === '开机'));
+  const script = await menuFor({ ...pending, bridge_retry: true }, failed);
+  assert.ok(script.items.some(x => x.label === '开机'));
+  script.items.find(x => x.label === '恢复更新前的执行桥').run();
+  assert.equal(script.calls[0].actions.ok.textContent, '恢复并开机');
+});
+
 test('an instance with the switch on offers 关闭 instead', async () => {
   const { gl, calls } = await menuFor({ gles32: true, status: 'online', running: true });
   assert.equal(gl.label, '关闭报告 GLES 3.2（实验）…');

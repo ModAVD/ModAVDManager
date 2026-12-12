@@ -29,6 +29,7 @@ const (
 )
 
 type bridgeSnapshot struct {
+	Retry            bool              `json:"retry,omitempty"` // the install script has not yet reported a result
 	MissingTransport bool              `json:"missing_transport,omitempty"`
 	Previous         string            `json:"previous"`
 	Payload          string            `json:"payload"`
@@ -56,9 +57,31 @@ func (m *Manager) bridgeRecoveryPending(i int) bool {
 	return !errors.Is(err, fs.ErrNotExist)
 }
 
+func readBridgeSnapshot(dir string) *bridgeSnapshot {
+	pending := filepath.Join(dir, bridgePendingFile)
+	if fi, err := os.Lstat(pending); err != nil || !fi.Mode().IsRegular() || fi.Size() > 1<<20 {
+		return nil
+	}
+	data, err := os.ReadFile(pending)
+	var snap bridgeSnapshot
+	if err != nil || json.Unmarshal(data, &snap) != nil || !isSHA256Hex(snap.Payload) || !isSHA256Hex(snap.Previous) {
+		return nil
+	}
+	return &snap
+}
+
+func (s *bridgeSnapshot) save(dir string) error {
+	data, err := json.Marshal(s)
+	if err != nil {
+		return err
+	}
+	return writeOverlayRecord(filepath.Join(dir, bridgePendingFile), string(data))
+}
+
 func bridgeUpdateRecovery(i int, logFile string) string {
 	s := fmt.Sprintf("若实例仍在运行，请先正常关机。然后在管理器中打开实例 %d 的「更多操作」，选择「恢复更新前的执行桥」。", i)
 	if logFile != "" {
+		s += "\n"
 		s += "执行桥脚本的日志：" + logFile
 	}
 	return s
@@ -70,7 +93,7 @@ func bridgeRecoveryError(i int, err error, logFile string) *errs.Error {
 	if errs.DetailsOf(err)[errs.Reason] == "" {
 		e.Details[errs.Reason] = bridgeRecoveryReason
 	}
-	return e.WithAdvice(strings.TrimSpace(e.Advice + " " + bridgeUpdateRecovery(i, logFile)))
+	return e.WithAdvice(strings.TrimSpace(e.Advice + "\n" + bridgeUpdateRecovery(i, logFile)))
 }
 
 func (m *Manager) bridgePendingError(i int) error {
@@ -268,7 +291,7 @@ func (m *Manager) RestoreBridge(ctx context.Context, i int) (*StartResult, error
 		return nil, err
 	}
 	dir := avd.Dir(m.Root, i)
-	snap, err := m.restoreBridgeFiles(ctx, i, dir)
+	snap, err := m.restoreBridgeFiles(ctx, i, dir, false)
 	if err != nil {
 		return nil, err
 	}
@@ -311,7 +334,23 @@ func (m *Manager) restoreBridgeTransport(i int, dir string) error {
 	return nil
 }
 
-func (m *Manager) restoreBridgeFiles(ctx context.Context, i int, dir string) (*bridgeSnapshot, error) {
+// A script interrupted between renames must not leave the instance blocked or
+// boot the mixed files. Roll back offline once, then let the normal boot retry
+// the update under the same bridge lock. A failed cold boot needs user recovery.
+func (b *bridgeBoot) resumeUpdate(ctx context.Context) (*bridgeSnapshot, error) {
+	m, i := b.m, b.i
+	lock, err := m.lockBridgeOperation(i)
+	if err != nil {
+		return nil, err
+	}
+	b.backupLock = lock
+	if err := m.installerXPendingError(i); err != nil {
+		return nil, err
+	}
+	return m.restoreBridgeFiles(ctx, i, avd.Dir(m.Root, i), true)
+}
+
+func (m *Manager) restoreBridgeFiles(ctx context.Context, i int, dir string, automatic bool) (*bridgeSnapshot, error) {
 	for _, kind := range []string{"start", "stop", "create", "guest"} {
 		l, ok, err := m.tryOperationLock(i, kind)
 		if err != nil {
@@ -335,14 +374,20 @@ func (m *Manager) restoreBridgeFiles(ctx context.Context, i int, dir string) (*b
 	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
 		return nil, invalid
 	}
-	pending := filepath.Join(dir, bridgePendingFile)
-	if fi, err := os.Lstat(pending); err != nil || !fi.Mode().IsRegular() || fi.Size() > 1<<20 {
+	snap := readBridgeSnapshot(dir)
+	if snap == nil {
 		return nil, invalid
 	}
-	data, err := os.ReadFile(pending)
-	var snap bridgeSnapshot
-	if err != nil || json.Unmarshal(data, &snap) != nil || !isSHA256Hex(snap.Payload) || !isSHA256Hex(snap.Previous) {
-		return nil, invalid
+	if automatic && !snap.Retry {
+		return nil, m.bridgePendingError(i)
+	}
+	// A process scan can miss a direct emulator launch. Pin the active data
+	// disk against writers before touching the marker, config or system files.
+	disk, err := host.OpenStableRead(filepath.Join(dir, "userdata-qemu.img.qcow2"))
+	if err == nil {
+		defer disk.Close()
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, errs.Wrap(errs.Busy, err, fmt.Sprintf("请先正常关闭实例 %d，再恢复执行桥", i))
 	}
 	if fi, err := os.Lstat(backup); err != nil || !fi.IsDir() {
 		return nil, invalid
@@ -364,6 +409,12 @@ func (m *Manager) restoreBridgeFiles(ctx context.Context, i int, dir string) (*b
 	// them off writable overlays until all files are restored, even after a crash.
 	if err := ctxErr(ctx); err != nil {
 		return nil, err
+	}
+	if snap.Retry {
+		snap.Retry = false
+		if err := snap.save(dir); err != nil {
+			return nil, err
+		}
 	}
 	if err := host.MoveFileReplaceThrough(bridgeMarker(m.Root, i), filepath.Join(backup, "parked-marker")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
@@ -399,5 +450,5 @@ func (m *Manager) restoreBridgeFiles(ctx context.Context, i int, dir string) (*b
 			return nil, errs.Wrap(errs.Internal, err, "无法还原执行桥的系统覆盖层").WithAdvice(bridgeUpdateRecovery(i, ""))
 		}
 	}
-	return &snap, nil
+	return snap, nil
 }

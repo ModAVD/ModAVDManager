@@ -204,6 +204,12 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 			lock.Unlock()
 		}
 	}
+	if ownTask != nil && m.bridgeRecoveryPending(i) {
+		opt.retrySnapshot, err = ownTask.resumeUpdate(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
 	opt.bridgeMarker = bridge
 	// A launch that is known to be followed by the bridge's install and cold boots only prepares the instance: it is
 	// headless, and the window comes with the last boot (afterStartBridge).
@@ -213,7 +219,19 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	}
 	res, err := mm.start(ctx, inst, opt, t0)
 	if err != nil {
+		if opt.retrySnapshot != nil {
+			return nil, bridgeRecoveryError(i, err, "")
+		}
 		return nil, err
+	}
+	if snap := opt.retrySnapshot; snap != nil {
+		if !res.Launched || bridgeGuestIDHook(m, ctx, i) != snap.Previous {
+			return nil, m.bridgePendingError(i)
+		}
+		if err := m.finishBridgeUpdate(i, snap.Previous); err != nil {
+			return nil, bridgeRecoveryError(i, err, "")
+		}
+		snap.Payload = m.bridgePayloadID()
 	}
 	res.Warnings = col.Messages()
 	res, err = m.afterStartBridge(ctx, i, opt, bridge, res)
@@ -331,7 +349,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	// Check under the start lock too: an update or an interrupted restore may
 	// have published a pending record while we waited for another boot.
-	if !opt.bridgeRecovery && opt.watchQemu == nil && !opt.installerXStockRecovery {
+	if !opt.bridgeRecovery && opt.retrySnapshot == nil && opt.watchQemu == nil && !opt.installerXStockRecovery {
 		if err := m.bridgePendingError(i); err != nil {
 			return nil, err
 		}
@@ -524,7 +542,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			if err != nil {
 				return nil, err
 			}
-			if opt.bridgeMarker && opt.bridgeBoot != nil && regularFile(filepath.Join(inst.Dir, "system.img.qcow2")) {
+			if opt.retrySnapshot != nil {
+				res.bridgeSnapshot = opt.retrySnapshot
+			} else if opt.bridgeMarker && opt.bridgeBoot != nil && regularFile(filepath.Join(inst.Dir, "system.img.qcow2")) {
 				res.bridgeSnapshot = opt.bridgeBoot.prepareBackup(ctx)
 			}
 			if err := ctxErr(ctx); err != nil {

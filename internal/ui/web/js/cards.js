@@ -339,7 +339,7 @@ function updateCard(c, inst) {
   const blocked = rootBlocked();
   const mode = store ? ['busy', store[0]] : v.key === 'starting' || v.key === 'creating' ? ['busy', pt] : v.key === 'createfail' ? ['resume', t('重试初始化')]
     : v.key === 'stopping' ? ['busy', t('关机中')] : inst.running ? ['stop', t('关机')]
-    : blocked ? ['blocked', t('开机')] : ['start', inst.bridge_recovery ? t('恢复执行桥') : t('开机')];
+    : blocked ? ['blocked', t('开机')] : ['start', inst.bridge_recovery && !inst.bridge_retry ? t('恢复执行桥') : t('开机')];
   // an instance that has never booted: the first start runs the initial setup (a line on the button's hover text)
   const first = (mode[0] === 'start' || mode[0] === 'blocked') && !inst.initialized && !inst.creation;
   const sig = mode.join() + (first ? '!' : '');
@@ -380,9 +380,9 @@ function failureOf(inst, v) {
   const e = v.failed.error || {};
   return { text: (FAIL[v.failed.kind] || t('失败')) + colon() + (e.message || t('原因未知')), advice: e.advice || '', job: v.failed.id };
 }
-function startOrRestore(inst) {
+function startOrRestore(inst, explicit = false) {
   const i = inst.index;
-  if (!inst.bridge_recovery) return A.start(i);
+  if (!inst.bridge_recovery || inst.bridge_retry && !explicit) return A.start(i);
   const ctl = ui.openDialog({
     title: t('恢复更新前的执行桥？'), cls: 'dlg-store', form: true,
     sub: label(inst),
@@ -415,8 +415,8 @@ function menuItems(c) {
     // the screen of a failed boot opens 问题反馈, so the retry is here
     !!inst.bridge_recovery && { label: t('恢复更新前的执行桥'), icon: 'refresh',
       disabled: running || busy || fresh || !!v.kind || !!inst.busy || rootBlocked(),
-      hint: running ? t('请先正常关机') : '', run: () => startOrRestore(inst) },
-    !inst.bridge_recovery && view !== 'list' && v.key === 'error' && { label: t('开机'), icon: 'power', run: () => (rootBlocked() ? panels.openComponents() : A.start(i)) },
+      hint: running ? t('请先正常关机') : '', run: () => startOrRestore(inst, true) },
+    (!inst.bridge_recovery || !!inst.bridge_retry) && view !== 'list' && v.key === 'error' && { label: t('开机'), icon: 'power', run: () => (rootBlocked() ? panels.openComponents() : A.start(i)) },
     view !== 'list' && v.key === 'createfail' && { label: t('重试初始化'), icon: 'refresh', run: () => A.resumeCreate(i) },
     // create's setup: our own create job is cancelled, one of another process (CLI, AUTO-MAS) is ended by a normal
     // stop with explicit cancellation; either way it shuts down normally and reads create_failed (resumable)
