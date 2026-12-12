@@ -1288,7 +1288,9 @@ async function handle(url, init) {
     const s = { ...(inst._.proxy || { enabled: false, server: '', apps: [] }) };
     const notes = [];
     if (body.enabled != null) s.enabled = body.enabled;
-    if (body.server != null || (s.enabled && !s.server)) {
+    if (!s.enabled && body.server === '') {
+      s.server = '';
+    } else if (body.server != null || (s.enabled && !s.server)) {
       if (body.server == null || body.server === 'auto') {
         s.server = 'socks5://10.0.2.2:7890';
         notes.push('代理地址取自Windows 代理设置：127.0.0.1:7890');
