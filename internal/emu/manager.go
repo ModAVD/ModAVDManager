@@ -410,18 +410,19 @@ func (m *Manager) instance(i int) (*avd.Instance, error) {
 // RootInfo describes the root without asking any instance.
 func (m *Manager) RootInfo() RootInfo {
 	info := RootInfo{
-		RegionalSupported:   root.CurrentPlatform().Windows(),
-		GameImportSupported: root.CurrentPlatform().Windows(),
-		KeymapSupported:     root.CurrentPlatform().Windows(),
-		HomepageSupported:   root.CurrentPlatform().Windows(),
-		Root:                m.Root.Dir,
-		SDK:                 m.Root.RuntimeSDK(),
-		LocalSDK:            m.Root.LocalSDKRoot() != "",
-		AdbExe:              m.Root.AdbExe(),
-		AdbServerPort:       m.Root.AdbServerPort(),
-		ScriptAdbServerPort: m.Root.ScriptAdbServerPort(),
-		PortBase:            m.Root.Ports().Base,
-		Version:             m.Root.VersionText(),
+		RegionalSupported:       root.CurrentPlatform().Windows(),
+		GameImportSupported:     root.CurrentPlatform().Windows(),
+		KeymapSupported:         root.CurrentPlatform().Windows(),
+		HomepageSupported:       root.CurrentPlatform().Windows(),
+		ArrangeWindowsSupported: root.CurrentPlatform().Windows(),
+		Root:                    m.Root.Dir,
+		SDK:                     m.Root.RuntimeSDK(),
+		LocalSDK:                m.Root.LocalSDKRoot() != "",
+		AdbExe:                  m.Root.AdbExe(),
+		AdbServerPort:           m.Root.AdbServerPort(),
+		ScriptAdbServerPort:     m.Root.ScriptAdbServerPort(),
+		PortBase:                m.Root.Ports().Base,
+		Version:                 m.Root.VersionText(),
 	}
 	b, _ := m.Root.EmulatorBuild()
 	info.SetBuild(b)

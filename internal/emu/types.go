@@ -153,18 +153,19 @@ type InstanceInfo struct {
 
 // RootInfo describes the root a command worked on.
 type RootInfo struct {
-	KeymapSupported     bool   `json:"keymap_supported,omitempty"`
-	RegionalSupported   bool   `json:"regional_supported,omitempty"`
-	GameImportSupported bool   `json:"game_import_supported,omitempty"`
-	HomepageSupported   bool   `json:"homepage_supported,omitempty"`
-	Root                string `json:"root"`
-	SDK                 string `json:"sdk"`       // the SDK actually used (sdkRoot or <root>\sdk)
-	LocalSDK            bool   `json:"local_sdk"` // mas-avd.json sets sdkRoot
-	AdbExe              string `json:"adb_exe"`
-	AdbServerPort       int    `json:"adb_server_port"`        // the private server modavd and the emulator use
-	ScriptAdbServerPort int    `json:"script_adb_server_port"` // the server scripts should use for these instances
-	PortBase            int    `json:"port_base"`              // console port of instance i = PortBase + 10*i (portBase)
-	Version             string `json:"version"`                // "0.35.0"; "" when the emulator's build is unknown
+	KeymapSupported         bool   `json:"keymap_supported,omitempty"`
+	RegionalSupported       bool   `json:"regional_supported,omitempty"`
+	GameImportSupported     bool   `json:"game_import_supported,omitempty"`
+	HomepageSupported       bool   `json:"homepage_supported,omitempty"`
+	ArrangeWindowsSupported bool   `json:"arrange_windows_supported,omitempty"`
+	Root                    string `json:"root"`
+	SDK                     string `json:"sdk"`       // the SDK actually used (sdkRoot or <root>\sdk)
+	LocalSDK                bool   `json:"local_sdk"` // mas-avd.json sets sdkRoot
+	AdbExe                  string `json:"adb_exe"`
+	AdbServerPort           int    `json:"adb_server_port"`        // the private server modavd and the emulator use
+	ScriptAdbServerPort     int    `json:"script_adb_server_port"` // the server scripts should use for these instances
+	PortBase                int    `json:"port_base"`              // console port of instance i = PortBase + 10*i (portBase)
+	Version                 string `json:"version"`                // "0.35.0"; "" when the emulator's build is unknown
 	// BuildID is the emulator's build ID (Pkg.BuildId): "mas-41" (legacy, up to 0.41) or the version it was built
 	// for, "0.42.0"; omitted when unknown.
 	BuildID string `json:"build_id,omitempty"`

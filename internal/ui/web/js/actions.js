@@ -179,6 +179,10 @@ export const gles32 = (i, action, onErr) => run(i, 'gles32-' + action, {}, onErr
 
 export const cancelJob = safe(async (id) => onJob(await api.post(`/api/jobs/${encodeURIComponent(id)}/cancel`)));
 export const openHomepage = safe(() => api.post('/api/open', { what: 'homepage' }));
+export const arrangeWindows = safe(async () => {
+  const { count } = await api.post('/api/windows/arrange');
+  toast({ title: count ? t('已排列 {n} 个窗口', { n: count }) : t('同一显示器上至少需要两个可见的实例窗口') });
+});
 export const openFolder = safe((what, index) => api.post('/api/open', index == null ? { what } : { what, index }));
 export const input = safe((i, body) => api.post(`/api/instances/${i}/input`, body));
 
