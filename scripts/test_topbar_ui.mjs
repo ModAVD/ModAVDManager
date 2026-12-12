@@ -715,6 +715,43 @@ test('设置 opens with one check above update source and general settings', asy
   assert.match(d.options.body.textContent, /根目录/);
 });
 
+test('storage scans on demand, shows partial totals and cancels on close', async () => {
+  const r = { dialogs: [] };
+  const requests = [];
+  const get = (path, { signal }) => new Promise((resolve, reject) => {
+    requests.push({ path, signal, resolve });
+    signal.addEventListener('abort', () => reject(new Error('aborted')));
+  });
+  const m = await load('settings-page.js', {
+    'dom.js': dom, 'ui.js': dialogs(r), 'api.js': { api: { get } },
+    'update.js': { createUpdatePanel: () => ({ body: h('div'), source: h('div'), check: noop, dispose: noop }) },
+  }, { AbortController });
+  m.S.list = { instances: [{ index: 2, title: 'Test game' }] };
+  m.mod.openManagerSettings();
+  const d = r.dialogs[0];
+  const body = d.options.body;
+  assert.equal(requests.length, 0);
+  const button = all(body).find(el => el.tagName === 'BUTTON' && el.textContent === '查看用量');
+  const pending = button.dispatch('click');
+  assert.equal(button.disabled, true);
+  await button.dispatch('click');
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].path, '/api/usage');
+  requests[0].resolve({ total_bytes: 10240, free_bytes: null, instances_bytes: 9216,
+    instances: [{ index: 2, total_bytes: 9216, data_bytes: 8192, overlay_bytes: 1024, other_bytes: 0 }],
+    components_bytes: 1024, cache_bytes: 0, logs_bytes: 0, other_bytes: 0, unreadable: 3, skipped_links: 1 });
+  await pending;
+  assert.match(body.textContent, /根目录总占用10 KB磁盘剩余空间—全部实例9 KBTest game9 KB数据盘8 KB/);
+  assert.match(body.textContent, /有 3 项无法读取.*已跳过 1 个链接/);
+  assert.equal(button.disabled, false);
+  const refresh = button.dispatch('click');
+  assert.doesNotMatch(body.textContent, /Test game/);
+  d.close();
+  assert.ok(requests[1].signal.aborted);
+  await refresh;
+  assert.doesNotMatch(body.textContent, /aborted/);
+});
+
 // ---- cards.js: 开机 while the root cannot boot
 
 test('开机 on a card while the root cannot boot says to go to 组件 and opens it, starting nothing', async () => {
