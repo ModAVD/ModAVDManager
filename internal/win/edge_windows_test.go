@@ -47,12 +47,14 @@ func TestEdgeProcessWindows(t *testing.T) {
 		{class: "Chrome_WidgetWin_1", title: ""},
 		{class: "Chrome_WidgetWin_1", title: "dialog", owned: true},
 		{class: fmt.Sprint("OtherWindow", os.Getpid()), title: "other app"},
+		{class: "WailsWebviewWindow", title: "wails manager"},
+		{class: "WailsWebviewWindow", title: "wails hidden mainthread", disabled: true},
 	})
 	p, ok := FindProcess(uint32(os.Getpid()))
 	if !ok {
 		t.Fatal("self not found")
 	}
-	found, err := edgeProcessWindows(map[uint32]Process{p.PID: p})
+	found, err := edgeProcessWindows(map[uint32]Process{p.PID: p}, edgeWindowClass)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +105,30 @@ func TestEdgeProcessWindows(t *testing.T) {
 			t.Fatalf("unrelated window %d hidden", h)
 		}
 	}
-	found, err = edgeProcessWindows(map[uint32]Process{})
+	// The Wails manager window has its own top-level class: the Edge lookup must leave it alone, and
+	// the Wails lookup must find it, but never the app's hidden disabled main-thread window.
+	found, err = edgeProcessWindows(map[uint32]Process{p.PID: p}, "WailsWebviewWindow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wails []uintptr
+	for _, w := range found {
+		wails = append(wails, w.HWND())
+	}
+	slices.Sort(wails)
+	wantWails := []uintptr{windows[6], windows[7]}
+	slices.Sort(wantWails)
+	if !slices.Equal(wails, wantWails) {
+		t.Fatalf("wails windows %v, want %v", wails, wantWails)
+	}
+	found, err = ProcessWindows(p.PID, "WailsWebviewWindow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 1 || found[0].HWND() != windows[6] {
+		t.Fatalf("process windows %v, want only %d", found, windows[6])
+	}
+	found, err = edgeProcessWindows(map[uint32]Process{}, edgeWindowClass)
 	if err != nil || len(found) != 0 {
 		t.Fatalf("empty targets: %v %v", found, err)
 	}

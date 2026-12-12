@@ -22,7 +22,7 @@ import (
 // On by default: it is for the user's machine, where the failure happens and where nobody would turn on a switch
 // beforehand. Windows only so far, like the download disk next to it.
 
-// MODAVD_RES_WATCH=off, or resource_watch = false in the instance's modavd.toml (instsettings), stops the watcher and
+// MODAVD_RES_WATCH=0, or resource_watch = false in the instance's modavd.toml (instsettings), stops the watcher and
 // starts none.
 
 // resWatchTimeout: daemon only starts the two loops in the background and waits up to a second for them (the
@@ -44,8 +44,7 @@ func (m *Manager) setupResWatch(ctx context.Context, i int, settings instsetting
 		m.Log.Infof("实例 %d 资源文件监视: 已按 %s 关闭", i, settings.Origin(instsettings.KeyResourceWatch))
 		return
 	}
-	started := m.shell(ctx, i, "su 0 sh "+remote+" daemon", resWatchTimeout).Out
-	status := m.shell(ctx, i, "su 0 sh "+remote+" status", 0).Out
+	started, status := cutStatus(m.shell(ctx, i, withStatus("su 0 sh "+remote+" daemon", remote), resWatchTimeout).Out)
 	if warn, msg := resWatchReport(i, started, status); warn {
 		m.Log.Warnf("%s", msg)
 	} else {

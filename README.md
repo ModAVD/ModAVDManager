@@ -47,7 +47,7 @@
 | `emu` | 开机、开机后调优、首次初始化、执行桥、关机、状态、电脑检查 | `manager.py`、`precheck.py` |
 | `adb` | 私有 adb server、重新登记、模拟器控制台 | `host.py` |
 | `win` | 进程、命令行、端口、脱离进程树的启动、文件锁 | `host.py`、`windows/process.py` |
-| `vkfix`、`ndkfix`、`guestpatch`、`apk`、`guest` | 客体 Vulkan 驱动补丁、ARM 转译层补丁（WFE / WFI / SEV / SEVL 当 NOP）和这两个补丁的清单、APK 清单、推进客体的脚本 | `vulkanfix.py`、`res/avd/guest/` |
+| `vkfix`、`ndkfix`、`hmfix`、`guestpatch`、`apk`、`guest` | 客体 Vulkan 驱动补丁、ARM 转译层补丁（WFE / WFI / SEV / SEVL 当 NOP；默认再缩小二级翻译表）、客体图形库补丁（关掉 gfxstream 看门狗线程）和这些补丁的清单、APK 清单、推进客体的脚本 | `vulkanfix.py`、`res/avd/guest/` |
 | `cli`、`mcp`、`ui` | 命令行、MCP、管理器的 HTTP 服务和页面 | — |
 
 `internal/guest/scripts/*.sh` 和 AUTO-MAS `res/avd/guest/` 下的脚本是同一份，改的时候两边要一起改。
@@ -61,13 +61,15 @@ modavd [--root <目录>] [--json] [--quiet] [--verbose] <命令> [参数]
 | 命令 | 说明 |
 | --- | --- |
 | `list` | 全部实例和状态 |
+| `usage [--json]` | 按实际占用列出根目录里的实例、程序和组件、下载和缓存、日志及其他文件，并显示所在磁盘的剩余空间。也可以在管理器「设置 → 通用 → 存储」点「查看用量」 |
 | `info <i>` / `status <i>` | 一台实例的详细信息 / 状态 |
 | `create [--index N] [--title T] [--memory 6G] [--cpu N] [--data-gb auto\|N] [--fps 15\|30\|60] [--resolution 1080\|720] [--dpi auto\|N] [--orientation landscape\|portrait] [--no-bridge] [--timeout 1200]`、`create --resume N` | 新建（数据盘默认自动扩盘，见下），并在后台无头开机一次把初始化做完再关机（见下）。默认带 arm64 执行桥；`--no-bridge` 记下这台不要桥，以后开机也不装。新建的实例不带 Google Play 商店，要的话建好后用 `playstore <i> install`。`--resume N` 重做新建失败的那台的初始化 |
 | `set <i> [--title T] [--memory M] [--cpu N] [--fps 15\|30\|60] [--resolution 1080\|720] [--dpi auto\|N] [--orientation landscape\|portrait] [--data-gb auto\|N] [--diagnostics on\|off] [--sound always\|window\|off] [--app-keepalive on\|off] [--boss-key 组合\|none]` | 修改；诊断模式和老板键立即生效，其余设置下次开机生效。`--data-gb auto` 改成自动扩盘，`--data-gb N` 改成指定大小（见下）；大小只能改大，游戏数据不动：模拟器（0.36 起）开机时扩磁盘镜像，开机后在线扩文件系统。0.36 之前按 16 GB 及以下建的盘只能扩到下一个备份组之前（16 GB 约到 30 GB）。`--sound` 设这台的声音，下次开机起生效：`always`（一直开启，老的 `on` 也是它）带窗口和无头都有声音；`window`（只在带窗口时开启）无头开机（AUTO-MAS、脚本）不带声卡；默认 `off`（不开启）不带声卡；有声卡时会多占一些 CPU。记在 `mas-avd.json` 的 `instances.<i>.sound`（`always` / `window` / `off`；老版本写的 `true` 当 `always`，`false` 当 `off`）。`--boss-key` 是这台的老板键（见「管理器 ModAVD.exe」一节），比如 `Ctrl+Alt+Shift+1`，`none` 是不要，只有 Windows。 |
-| `proxy <i> [on\|off\|test] [--server URL\|auto] [--add 包名] [--remove 包名] [--apps 包名]` | 按应用走代理：名单里的应用走代理，其余直连（见下） |
+| `proxy <i> [on\|off\|test] [--server URL\|auto \| --clear] [--add 包名] [--remove 包名] [--apps 包名]` | 按应用走代理：名单里的应用走代理，其余直连（见下） |
 | `delete <i> --yes` | 删除已关机的实例，连同游戏数据 |
 | `clone <i> [--title T]` | 把已关机的实例整份复制成一台新实例（游戏、登录状态、设置都带上）：新实例用最小的空闲编号和它的端口，其余设置照源实例；数据盘整份复制，两台互不影响，可用空间不够时报错（`precheck_failed`）、什么都不复制；失败或取消时复制到一半的会删掉。两台的安卓设备标识（Android ID、GSF ID）相同 |
-| `start <i> [--window \| --headless] [--timeout 300] [--no-bridge] [--launch 包名[/Activity]]` | 开机（默认无头，`--window` 带窗口），等开完并做完开机后的设置，返回前确认 `/sdcard` 能写进文件（一般这时早已就绪；最多再等 60 秒，到点只警告）；实例正在关机时（比如刚点了模拟器窗口的 ×）先等它关完（最多 30 秒）再开机；实例还没有执行桥时接着装上，`--no-bridge` 这次不装；装桥要冷启动一两次，带 `--window` 时这几次准备用的开机都无头，装好后正常关机，最后一次才带窗口开机（实例还没有开机标记、一定要装桥时，第一次开机就无头；有标记的要开起来才知道装没装，第一次照样带窗口）。运行中不换方式：实例已经在运行时，给了 `--window` / `--headless` 而它不是这种方式，就报错（退出码 5），不接管也不重启，要换先 `stop` 再 `start`；两个都不给就照原样接管。`--launch` 在上面都做完以后打开一个应用（桌面快捷方式、脚本里「开机并直接进游戏」用）：只给包名就打开它的桌面启动入口（`cmd package resolve-activity` 解出），给了 `包名/Activity`（`.Main` 或完整类名）就直接打开那个，然后等它到前台（最多 30 秒）；实例已经开着就直接打开。包名和 Activity 开机前先检查，只许字母、数字、下划线和点（不支持带 `$` 的内部类），不合格报 `invalid_argument`、不开机。没装这个应用不算开机失败，实例照常开着：`--json` 的 `data.app` 是 `{package, component, ok, seconds, code, message, advice}`，`ok:false` 时 `code` 是 `app_not_installed`（退出码 3）、`app_launch_failed`（没有桌面启动入口或 `am start` 报错，退出码 7）、`timeout`（30 秒没到前台，退出码 6），信封里的 `ok` 仍是 `true`。MCP `start_instance` 有同名可选参数 `launch`，结果里同样有 `app`（不算工具错误） |
+| `start <i> [--window \| --headless] [--timeout 300] [--no-bridge] [--launch 包名[/Activity]]` | 开机（默认无头，`--window` 带窗口），等开完并做完开机后的设置，返回前确认 `/sdcard` 能写进文件（一般这时早已就绪；最多再等 60 秒，到点只警告）；实例正在关机时（比如刚点了模拟器窗口的 ×）先等它关完（最多 30 秒）再开机；实例还没有执行桥时接着装上，`--no-bridge` 这次不装；装桥要冷启动一两次，带 `--window` 时这几次准备用的开机都无头，装好后正常关机，最后一次才带窗口开机（实例还没有开机标记、一定要装桥时，第一次开机就无头；有标记的要开起来才知道装没装，第一次照样带窗口）。运行中不换方式：实例已经在运行时，给了 `--window` / `--headless` 而它不是这种方式，就报错（退出码 5），不接管也不重启，要换先 `stop` 再 `start`；两个都不给就照原样接管。`--launch` 在上面都做完以后打开一个应用（桌面快捷方式、脚本里「开机并直接进游戏」用）：只给包名就打开它的桌面启动入口（`cmd package resolve-activity` 解出），给了 `包名/Activity`（`.Main` 或完整类名）就直接打开那个，然后等它到前台（最多 30 秒）；实例已经开着就直接打开，只给包名而它本来就是前台时不再发 `am start`，直接算成功。包名和 Activity 开机前先检查，只许字母、数字、下划线和点（不支持带 `$` 的内部类），不合格报 `invalid_argument`、不开机。没装这个应用不算开机失败，实例照常开着：`--json` 的 `data.app` 是 `{package, component, ok, state, seconds, code, message, advice}`。`ok:true` 时有 `state`：`launched`（这个应用的进程原本不在，这次冷启动）、`resumed`（进程在后台，这次切回前台）、`already-running`（只给了包名而它本来就是前台，没有发 `am start`）；读不出进程在不在按 `launched` 算。`ok:false` 时没有 `state`，`code` 是 `app_not_installed`（退出码 3）、`app_launch_failed`（没有桌面启动入口或 `am start` 报错，退出码 7）、`timeout`（30 秒没到前台，退出码 6），信封里的 `ok` 仍是 `true`。MCP `start_instance` 有同名可选参数 `launch`，结果里同样有 `app`（不算工具错误） |
+| `launch <i> <包名[/Activity]>` | 在**已经开着**的实例上打开一个应用，**绝不开机**（给脚本和 AUTO-MAS 用：实例中途被关掉时，不会像 `start --launch` 那样把它重新开起来）。打开的做法和 `start --launch` 一样：只给包名就打开它的桌面启动入口，给了 `包名/Activity` 就直接打开那个，然后等它到前台（最多 30 秒）；只给包名而它本来就是前台时不再发 `am start`。包名和 Activity 先检查，格式不对报 `invalid_argument`、不碰实例。实例没在运行报 `unsupported`（退出码 4），正在开机、做开机后的设置或正在关机报 `busy`（退出码 5）。`--json` 的 `data` 是 `{instance, app}`，`app` 同 `start --launch` 的 `data.app`（`{package, component, ok, state, seconds, code, message, advice}`，`state` 是 `launched` / `resumed` / `already-running`）；应用没能打开时退出码和 `start --launch` 一样：`app_not_installed` 3、`timeout` 6、`app_launch_failed` 7，信封里的 `ok` 仍是 `true` |
 | `stop <i> [--force] [--cancel-create]`、`stop --all [--force]` | 关机：前台开着应用时先按 HOME，等 2 秒让它保存；再 sync，让安卓正常关机（前台应用先收到暂停、停止），不成再 sync + kill；`--force` 是 sync + 强杀。新建中默认拒绝，`--cancel-create` 显式取消；`--all` 也关闭新建中的实例，结果标记 `interrupted_create: true`；结果的 `adb_state` 写明关机前私有 adb server 上这台实例的状态（`device`、`registered`、`recovered`、`offline`、`unknown`、`not_found`、`server_down`），走了 `sync_kill`、`console_kill` 时可以看它 |
 | `bridge <i> install\|uninstall\|verify\|recover-installer` | 装、卸、检查 arm64 执行桥，或恢复应用安装器（见下） |
 | `playstore <i> install\|uninstall\|status` | 给实例补全、移除、查看 Google Play 商店（见下） |
@@ -155,6 +157,7 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
 - 名单里的应用（按包名）的 TCP、UDP 和 DNS 都走设好的代理，别的应用照旧直连。不用 VPN：客体里一个 root 守护进程（`modavd-proxyd`，随 `modavd.exe` 带进去）按应用的 uid 用策略路由和透明代理接走它们的流量，应用和系统都看不到 VPN。
 - `modavd proxy <i>` 查看：开关、地址、名单；实例开着时附上客体里的实际状态（规则在不在、代理连没连上、名单里哪些还没装）。
 - `on` 打开、`off` 关掉（地址和名单留着）；`--server` 改地址，`--add` / `--remove` 增删，`--apps` 整个换掉名单（可写多次或用逗号隔开，`--apps ""` 清空）；可以和 `on` 一起给。名单最多 64 个。
+- `modavd proxy <i> --clear` 清除已存的代理地址并关闭代理，保留应用名单。`--server=` 或传入空字符串也可以。Windows PowerShell 可能丢掉空字符串，建议用 `--clear`。`--clear` 不能与 `on`、`test` 或 `--server` 同用。清除后再次 `on` 时，不给地址就按 `auto` 查找。
 - 地址写 `socks5://IP:端口` 或 `http://IP:端口`；`127.0.0.1`、`localhost` 记成实例里看到的 `10.0.2.2`；不写协议就在这台电脑上探测。`--server auto`（第一次 `on` 没给地址时也是）取这台电脑的代理设置：先看 `ALL_PROXY`、`HTTPS_PROXY`、`HTTP_PROXY`，再看 Windows「Internet 选项」里手动设的代理（有 `socks=` 时优先），再探测是 SOCKS5 还是 HTTP。只认 IPv4 地址和 localhost。
 - 代理软件的混合端口（Clash 系的 7890、7897 之类）会被认成 SOCKS5，TCP、UDP、DNS 都能走。只给 HTTP 代理时只转 TCP 和 DNS，名单里的应用的 UDP 不通。
 - **代理断了，名单里的应用就断网**，不会悄悄改走直连。DNS 经代理用 TCP 问 `1.1.1.1`，名单里的应用的 IPv6 一律不通（让它们用 IPv4）。
@@ -214,7 +217,7 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
   - 改之前先关掉这个根目录的所有实例。设了 `portBase` 的根目录不要加进 AUTO-MAS。
 - 模拟器、adb server、logcat 都经一个立即退出的中间进程拉起，不在 modavd 的进程树里：调用方结束 modavd（Ctrl+C、MCP 客户端断开）不会带走模拟器。
 - 宿主 logcat 由 `tools\modavd.exe` 的独立采集进程写入 `logs\logcat-mas_<i>-<时间>.txt`，启动命令或管理器退出后仍继续；这次开机的 qemu 退出后，采集进程主动结束自己的 adb 并退出。每满 256 MiB 在下一处换行切分，同一条 adb 输出流接着写新文件；关闭的分段每台留最新 10 份，并计入 `logs\` 的 1 GiB 清理上限，正在写的文件不计入。
-- 开机成功后，每台实例另有一个同样不在进程树里的开机守护，随 qemu 退出而结束。客体自己重启（qemu 没退）后，它补做开机调优和客体库补丁（Vulkan 驱动、ARM 转译层），绝不拉起新的模拟器。
+- 开机成功后，每台实例另有一个同样不在进程树里的开机守护，随 qemu 退出而结束。客体自己重启（qemu 没退）后，它补做开机调优和客体库补丁（Vulkan 驱动、ARM 转译层、图形库），绝不拉起新的模拟器。
 - 同一实例的开机、关机按 `<根>\avd\.mas_<i>.{start,boot,stop}.lock` 排队：开机等前一次开机和关机做完；关机可以打断正在开机的实例。
 
 **开机后调优里的宿主调度**：
@@ -227,7 +230,7 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
 - 下载这类小块密集写盘，在 Windows 上靠开机时多给 QEMU 的两个参数加速，「写完」的含义不变（数据进了宿主文件才算完成）：
   - `-global virtio-blk-pci.ioeventfd=off`：读写请求由 vCPU 线程直接处理，少几次线程交接。
   - `-acpitable`：给客体一张空闲状态表（实例目录里的 `modavd-cst.aml`，按核数生成）。客体等读写完成时先忙等一小段（最多 200 µs）再停机，其余时候照常停机。
-  - 实例设置文件里写 `sync_io = false`（或设环境变量 `MODAVD_SYNC_IO=off`）再开机，这两个参数都不带。
+  - 实例设置文件里写 `sync_io = false`（或设环境变量 `MODAVD_SYNC_IO=0`）再开机，这两个参数都不带。
 - 表没带上时（`sync_io` 关了、实例读不出核数，或者表的路径放不进 QEMU 命令行），退回原来的办法：小块密集写盘时客体里每个 vCPU 起一个忙等循环（`mas-idlepoll.sh`），不让 vCPU 停机。
   - 循环数不超过宿主的余量：逻辑核数减去所有 qemu 的 vCPU 数（含本实例；绑了核就按那一组算）。
   - 所以逻辑核数不到本实例 vCPU 两倍的电脑上，只开一台也会少开：默认 6 核的实例在 8 线程的电脑上只开 2 个，6 线程及以下不开，下载会比开满时慢（在 7950X3D 上实测，1–2 个循环和不开差不多）。
@@ -237,31 +240,65 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
   - 守护每 3 秒看一次：游戏装上以后、第一次启动之前就把盘挂好；游戏开着时不动它；普通目录里有下到一半的，等那一轮下完再挂；卸载游戏或清了它的应用数据，盘跟着删。
   - 盘是客体里 `/data/local/tmp/modavd-dldisk/` 下每个游戏一个短名目录（明日方舟 `ak`、B 服 `akb`、终末地 `ef`）里的 `dl.img`，一个最大 16 GB 的稀疏文件，删掉的包占的空间会还给数据盘。下载比解压快，下好的包会先堆在盘里：下整包资源时，数据盘的占用高峰比以前多约 6 GB。数据盘剩余不到 2 GB 时不建盘。
   - 名单里是明日方舟官服 `com.hypergryph.arknights`、B 服 `com.hypergryph.arknights.bilibili`（B 服没有实测，目录相同），以及明日方舟：终末地 `com.hypergryph.endfield`（同一套下载器，目录和写法相同）。
-  - 实例设置文件里写 `download_disk = false`（或设环境变量 `MODAVD_DL_DISK=off`）再开机：把盘里还没下完的搬回普通目录，删掉盘，不再起守护。
+  - 实例设置文件里写 `download_disk = false`（或设环境变量 `MODAVD_DL_DISK=0`）再开机：把盘里还没下完的搬回普通目录，删掉盘，不再起守护。
 - 明日方舟（官服、B 服）的资源索引和清单有人盯着（客体脚本 `modavd-reswatch.sh`，只在 Windows 上，只读），用来查偶尔整包重下的原因（ModAVD/ModAVD#89）。
   - 守护每 3 秒看一次 `Bundles` 里的 `*.idx`、`hot_update_list.json`、`persistent_res_list.json`，文件变了才往客体日志记一行大小、修改时间和 md5；游戏报资源加载失败时，当场记下这些文件在几处存储视图里的状态、内存和内核日志。问题包带着客体日志。
-  - 不往游戏目录写任何东西；没装这两个游戏时不读日志。实例设置文件里写 `resource_watch = false`（或设环境变量 `MODAVD_RES_WATCH=off`）再开机就停掉、不再起。
+  - 不往游戏目录写任何东西；没装这两个游戏时不读日志。实例设置文件里写 `resource_watch = false`（或设环境变量 `MODAVD_RES_WATCH=0`）再开机就停掉、不再起。
+- 开机后在后台把最近玩的那个游戏上一次启动读过的文件先读进客体内存（启动预读，客体脚本 `modavd-prefetch.sh` 加包里的客体程序 `sdk\emulator\resources\modavd\modavd-prefetch`，只在 Windows 上，ModAVD/ModAVD#509）。冷开机后第一次开游戏，比同一次开机里再开一次慢约 3.7 秒（明日方舟实测），其中约 2.2 秒是读盘多出来的。和别的几项启动优化一起上机时，冷开机后第一次开明日方舟，到出现开始按钮之前读盘从 109–181 MB 降到 50–80 MB。
+  - 游戏在前台、进程起来 2 分钟以后，还没有它的清单就录一份：游戏的文件（安装包、`lib`、`oat`、应用数据、`Android/data`、`obb`）里哪些部分在内存里，最多 400 MB。之后每次开机在后台把最近玩的那个游戏的清单读一遍（低优先级；客体内存不到 3.5 GB 的最多读 200 MB）。
+  - 只读，不改游戏的任何文件；清单放在客体的 `/data/local/modavd-prefetch/`。游戏更新过、清单里一半以上的文件变了，就删掉清单，下次玩的时候重录。
+  - 实例设置文件里写 `launch_prefetch = false`（或设环境变量 `MODAVD_LAUNCH_PREFETCH=0`）再开机就停掉、不再起，清单留着。包里没有这个客体程序（旧版的包）时跳过，日志里写一行。
 - 崩坏：星穹铁道（官服 `com.miHoYo.hkrpg`、B 服 `com.miHoYo.hkrpg.bilibili`，B 服没有实测）的显示模式预先设成 Vulkan（客体脚本 `modavd-vkmode.sh`，只在 Windows 上）。游戏第一次启动时自己选 OpenGL ES，在 ModAVD 上十几秒后闪退；在游戏设置里的显示设置（Display Settings）选 Vulkan 模式就正常。
   - 守护每 3 秒看一次：游戏装上以后、第一次启动之前，在它的 `Android/data/<包名>/files` 里写好 `vulkancaps.bin`、`customvulkancaps.bin`。已经因为闪退停在 OpenGL ES 的，下次开机或游戏退出后也改成 Vulkan。
   - 在游戏设置里选过显示模式的（`customvulkancaps.bin` 已经在、不是空文件）不动；游戏开着时不动；没装的游戏不建任何目录。
 
-**实例设置文件 `modavd.toml`**（ModAVD/ModAVD#491）：每个实例目录里一份 `<根>\avd\mas_<i>.avd\modavd.toml`，放只能手改的高级开关，每个开关上面有中英两行注释，说明做什么、默认值、什么时候该改。
+**实例设置文件 `modavd.toml`**（ModAVD/ModAVD#491）：每个实例目录里一份 `<根>\avd\mas_<i>.avd\modavd.toml`，放只能手改的高级开关，每个开关上面有中英注释，说明做什么、`auto` 现在是什么、什么时候该固定成别的值。
 
-- 新建实例时写一份模板，开关都注释着（用默认值）；已有的实例开机时没有就补一份，有了绝不覆盖。复制实例时跟着复制，删除实例时一起删。
-- 每次开机读一次，改完下次开机生效；删掉等于全用默认值。
-- 优先级：环境变量（非空）> 这个文件 > 默认值。环境变量照旧能用，留给 A/B 测试和排障。
-- 写坏了不挡开机：语法错整份按默认值，开关名、段名或值不认识就只忽略那一行，管理器日志里写清哪一行、哪个开关。有不是默认值的开关生效时，开机日志里写一行列出来。问题包不带这份文件的原文，只带选中实例的设置摘要：每个开关的有效值和来源（默认值、文件第几行、环境变量名）。
-- 现在有这几个开关（默认值都是现在的做法）：
+- 每个开关都可以写 `"auto"`，不写也一样是 `auto`：跟随这一版 ModAVD 的推荐，推荐值由 ModAVD 每个版本自己定。只有写了 `true` / `false`（`whpx_kernel_irqchip` 写 `"on"` / `"off"`，名单写自己的列表）才算固定，写的值和推荐一样也算。
+- 新建实例时写一份模板，每个开关都注释着写成 `key = "auto"`；已有的实例开机时没有就补一份，有了绝不覆盖（以前写了 `true` / `false` 或名单的照旧认，算固定）。复制实例时跟着复制，删除实例时一起删。
+- 每次开机读一次，改完下次开机生效；删掉等于全是 `auto`。
+- 优先级：环境变量 > 这个文件 > `auto`，环境变量只在值认得时才盖过文件；环境变量写 `auto`（不分大小写）等于没设。环境变量照旧能用，留给 A/B 测试和排障。
+- 写坏了不挡开机：语法错整份按 `auto`，开关名、段名或值不认识就只忽略那一行（那个开关按 `auto`），管理器日志里写清哪一行、哪个开关。有固定了的开关时，开机日志里写一行列出来（「固定为 …」和来源）。问题包不带这份文件的原文，只带选中实例的设置摘要：每个开关写成 `auto（开）`、`auto（明日方舟官服、B 服）` 这样，或者「固定为 false（modavd.toml 第 N 行）」「固定为 …（环境变量 X）」（只写环境变量名，不写值）。
+- 现在有这几个开关：
 
-| 开关 | 默认 | 对应的环境变量 | 管什么 |
+| 开关 | `auto` 现在是 | 对应的环境变量 | 管什么 |
 | --- | --- | --- | --- |
-| `[emulator] whpx_kernel_irqchip` | `"auto"` | `ANDROID_EMU_WHPX_KERNEL_IRQCHIP` | 本地 APIC 交不交给 Windows 的虚拟化层：`auto` 由模拟器定（Windows 11 交、Windows 10 不交），`on` 设成 `2`，`off` 设成 `0`（ModAVD/ModAVD#487） |
-| `[emulator] sync_io` | `true` | `MODAVD_SYNC_IO=off` | 开机带不带上面那两个读写参数 |
-| `[host] qos_boost` | `true` | `MODAVD_QOS_BOOST=off` | 不让 Windows 给 qemu 降速（EcoQoS） |
-| `[guest] download_disk` | `true` | `MODAVD_DL_DISK=off` | 上面的下载盘 |
-| `[guest] resource_watch` | `true` | `MODAVD_RES_WATCH=off` | 上面的资源文件监视 |
+| `[emulator] whpx_kernel_irqchip` | 交给虚拟化层（Windows 10、11 都交） | `ANDROID_EMU_WHPX_KERNEL_IRQCHIP` | 本地 APIC 交不交给 Windows 的虚拟化层：`auto` 和 `on` 都设成 `2`（Windows 10、11 都交），`off` 设成 `0`（留在模拟器里，开不了机、卡住时的退路）（ModAVD/ModAVD#487） |
+| `[emulator] sync_io` | 开 | `MODAVD_SYNC_IO=0` | 开机带不带上面那两个读写参数 |
+| `[host] qos_boost` | 开 | `MODAVD_QOS_BOOST=0` | 不让 Windows 给 qemu 降速（EcoQoS） |
+| `[host] data_prefetch` | 开 | `MODAVD_DATA_PREFETCH=0` | 开机时在后台把数据盘文件的前 2 GB 读进 Windows 的文件缓存（可用内存不到 4 GB 时不读） |
+| `[guest] download_disk` | 开 | `MODAVD_DL_DISK=0` | 上面的下载盘 |
+| `[guest] resource_watch` | 开 | `MODAVD_RES_WATCH=0` | 上面的资源文件监视 |
+| `[guest] bridge_games` | 阴阳师（7 个渠道包）、如鸢国服 | `MODAVD_BRIDGE_GAMES=<包名>,<包名>`，`0` 表示一个都不要 | 执行桥对哪些游戏生效（ModAVD/ModAVD#506），见下 |
+| `[guest] ndk_fast_sigsegv` | 明日方舟官服、B 服 | `MODAVD_NDK_FAST_SIGSEGV=<包名>,<包名>`，`0` 表示一个都不要 | 名单里的游戏关掉 ARM 转译层的 `accurate-sigsegv`（ModAVD/ModAVD#488），见下 |
+| `[guest] ndk_direct_chain` | 明日方舟官服、B 服 | `MODAVD_NDK_DIRECT_CHAIN=<包名>,<包名>`，`0` 表示一个都不要 | 名单里的游戏打开 ARM 转译层的直接链接（ModAVD/ModAVD#489），见下 |
+| `[guest] gfx_watchdog_patch` | 开 | `MODAVD_GFX_WD_PATCH=0` | 开机后给客体图形库 `/vendor/lib64/libandroidemu.so` 挂补丁：每个用 GL / Vulkan 的进程里不再起 gfxstream 的看门狗线程（它只在一次图形调用等宿主超过 5 秒时往客体日志写一行，上游已删掉），游戏少占 1–5 % 单核。补丁库照 Vulkan 驱动补丁的办法在本机从镜像自己的库生成，只认核对过的原库哈希 |
+| `[guest] ndk_table_patch` | 开 | `MODAVD_NDK_TABLE_PATCH=0` | ARM 转译层补丁之上再改它的二级翻译表：按 4 字节对齐的地址索引，每张表从 128 MB 缩到 32 MB。每个游戏进程的翻译表写脏内存，明日方舟到主页时从 150 MiB 降到 57 MiB，星铁从 381 MiB 降到 152 MiB。同一个位置挂的是另一份补丁库（缓存文件名、哈希都不同），开关改了下次开机就换过来。合法的 ARM64 代码不会受影响；故意跳到不对齐地址的代码可能出错，游戏崩溃、卡住、算错时把它关掉：文件里写 `ndk_table_patch = false`，或者设 `MODAVD_NDK_TABLE_PATCH=0` |
+| `[guest] launch_prefetch` | 开 | `MODAVD_LAUNCH_PREFETCH=0` | 上面的启动预读 |
+| `[guest] bake_lib_patches` | 开 | `MODAVD_BAKE_LIB_PATCHES=0` | 带执行桥的实例（默认带，按可写系统镜像开机）在一次挂过客体库补丁的开机之后，把同样的补丁库写进实例自己的 system / vendor 覆盖层（在实例的 `system.img.qcow2` 里），并在覆盖层旁记下写了哪个文件、对应哪个原版和系统镜像。之后开机看到镜像里已是补丁版，就不挂、不重启 zygote，开机快约 3 秒（init 要等第一个 zygote 起来满 5 秒才起第二个）。补丁换了版本（管理器升级、`ndk_table_patch` 改了）的那次开机照旧挂上新的并重启，开完机改写覆盖层里的文件；系统镜像换了就删掉写进去的文件。`ndk_direct_chain` 名单里有游戏时，还写一个开机脚本，在第一个 zygote 之前打开直接链接的总开关（以前靠那次 zygote 重启才打开）；名单清空就删掉。名单刚加上游戏的那次开机，管理器在开机过程中打开总开关、补重启一次 zygote；要是那时安卓已经开完，这次开机不生效，下次开机由开机脚本打开。改成 `false`：下次开机删掉写进去的文件（那次开机还用着），再下一次起照旧每次开机挂。没装执行桥的实例不受影响 |
 
-- 都只在 Windows 上起作用。`mas-avd.json` 不变：管理器自己维护的状态，以及界面和 `modavd set` 能改的设置还在那里。
+不写或写 `"auto"` 都按当前版本的推荐，新版本可能改推荐；想固定就写 `true` / `false` 或自己的名单。
+
+`MODAVD_*` 这几个开关的环境变量写 1 打开、0 关闭（on / off、true / false、yes / no 也认），写 `auto` 等于没设；`MODAVD_BRIDGE_GAMES`、`MODAVD_NDK_FAST_SIGSEGV`、`MODAVD_NDK_DIRECT_CHAIN` 写英文逗号隔开的包名（比如 `MODAVD_NDK_FAST_SIGSEGV=com.hypergryph.arknights,com.example.game`，每个包名前后的空格不算），写 `0` 表示一个都不要。别的值不认，照文件和 `auto` 来。
+
+- `bridge_games` 写 `"auto"`（推荐名单），或者写成包名列表，比如 `bridge_games = ["com.netease.onmyoji", "com.hypergryph.arknights"]`，写 `[]` 表示一个都不要。
+  - 执行桥只对名单里的游戏生效，别的应用和没装执行桥一样。阴阳师各渠道包、如鸢国服要靠它才开得了；如鸢加进来也是为了它给转译层加的 fork 保护（游戏的 ARM 代码自己发 clone 时，子进程不会卡在转译层的锁上）。
+  - `auto` 现在的名单是阴阳师的 7 个渠道包（`com.netease.onmyoji`、`com.netease.onmyoji.wyzymnqsd_cps`、`com.netease.onmyoji.bili`、`com.netease.onmyoji.huawei`、`com.netease.onmyoji.nearme.gamecenter`、`com.netease.onmyoji.vivo`、`com.tencent.tmgp.yys.zqb`）和如鸢国服 `com.lingxigames.yuan.cn`，和执行桥里编进去的默认名单一样，没有明日方舟；以后版本改推荐，没固定的实例跟着变。
+  - 写了名单就整个替换推荐名单，要留着的游戏也写上：去掉阴阳师、如鸢，它们就开不了。想给推荐名单外的游戏（比如明日方舟）用执行桥，就把推荐的那些连同它一起写进去。
+  - 开机时管理器先给名单里每个包设客体属性 `modavd.gate.on.<包名>=1`（这次开机早先设过、现在不在名单里的设回 `0`），再设 `modavd.gate.managed=1`，执行桥从此只按这些属性、不再按自己编进去的名单；名单是空的就只设 `modavd.gate.managed=1`，一个游戏都不开。执行桥在游戏进程启动时判断，改了名单，下次开机后再启动的游戏才按新名单。日志里写「名单已写进客体属性」：旧版执行桥不认这些属性，照旧按自己的名单，管理器分不出来；生效时 logcat 里执行桥的 `gate:` 行带 `source=managed`。手动设了 `modavd.gate.target`（排障用）时执行桥按它，管理器不碰它，日志里有警告。
+  - 只对带执行桥的实例设（默认带）；自己写了名单、实例却没装执行桥时，日志里有警告。包名的规矩和下面的名单一样。
+- `ndk_fast_sigsegv` 写 `"auto"`（推荐名单），或者写成包名列表，比如 `ndk_fast_sigsegv = ["com.hypergryph.arknights"]`，写 `[]` 表示一个都不要。
+  - 镜像给转译层开着 `accurate-sigsegv`。名单里的游戏关掉它，NEON、浮点多的代码快不少：明日方舟在 6 核、有负载的机器上到主页快约 8 %，游戏进程少用约 15 % 的 CPU；关掉后跑完一整轮日常（MAA）没有卡死、闪退。
+  - `auto` 现在的名单是明日方舟官服 `com.hypergryph.arknights` 和 B 服 `com.hypergryph.arknights.bilibili`（B 服没有单独实测，游戏本体和官服一样）。想关掉，就把名单写成 `[]`（或者设 `MODAVD_NDK_FAST_SIGSEGV=0`）；只想去掉其中一个，就把剩下的那个写进名单。
+  - 代价：靠 SIGSEGV 处理函数恢复执行的程序关掉后会卡死，所以只写验证过的游戏；写进去的游戏卡死、闪退就删掉它。写了名单就整个替换推荐名单（以后版本加进推荐的游戏也不会加到你的名单里），要保留明日方舟就把它也写上。
+  - 开机时管理器给名单里每个包设一个客体属性 `modavd.ndk.nosigsegv.<包名>=1`（名单里删掉的设回 `0`），执行桥在这个游戏的进程启动时读它，只改这个进程的转译层标志，别的标志不动。改了名单，下次开机后再启动的游戏才按新名单。
+  - 要实例带执行桥（默认带）；自己写了名单、实例却没装执行桥时，日志里有警告。包名只认字母、数字、下划线和点（至少两段、每段字母开头）；写错一个，整行不用。
+- `ndk_direct_chain` 也写成包名列表，写法和上面一样，写 `[]` 表示一个都不要。
+  - 转译层优化过的代码块之间，原来每次都先查转译表、再间接跳过去。名单里的游戏由执行桥里的链接器把这些出口改成直接跳到目标代码，进游戏以后每帧少用一些 CPU：明日方舟主界面约少 11–12 %，星铁主线程约少 13 %（星铁、终末地只用早一点的代码试过，推荐名单里没有它们）。启动快慢不变。
+  - `auto` 现在的名单是明日方舟官服和 B 服（B 服没有单独实测，游戏本体和官服一样）。想关掉，就把名单写成 `[]`（或者设 `MODAVD_NDK_DIRECT_CHAIN=0`）；只想去掉其中一个，就把剩下的那个写进名单。写进去的游戏卡死、闪退就删掉它。
+  - 开机时管理器设三个客体属性：`modavd.chain=1`（总开关）、`modavd.chain.stage=3`、`modavd.chain.target=<名单，逗号隔开>`；名单空了就把 `modavd.chain` 设回 `0`。总开关是 zygote 启动时读的，所以在挂客体库补丁重启 zygote 之前设好；实例原来就开着、zygote 没在那之后重启过的，日志里写明这次开机不生效、下次开机才生效。名单在游戏的进程启动时读。属性值最长 91 字节，放不下的包名不写，日志里有警告。
+  - 链接器只认镜像里的那一版转译层（ndk_translation 0.2.3）；对不上时一个字节都不改，logcat 里标签 `modavd_chain` 的 `install:` 行写原因；生效时同一个标签下有游戏进程的 `enable:` 行。要实例带执行桥（默认带），没装时的警告和上面一样。
+- `gfx_watchdog_patch`、`ndk_table_patch`、`bake_lib_patches` 只对 x86_64 实例起作用，和宿主系统无关；除了它们和 `bridge_games`、`ndk_fast_sigsegv`、`ndk_direct_chain`，都只在 Windows 上起作用。`mas-avd.json` 不变：管理器自己维护的状态，以及界面和 `modavd set` 能改的设置还在那里。
 
 分辨率只有两档：1080p 为 1920×1080 / DPI 280，720p 为 1280×720 / DPI 240。新建默认 1080p，720p 更省资源。管理器的新建和实例设置、CLI `--resolution 1080|720`、MCP `resolution` 使用同一套档位。已有实例按宽高识别：横屏或竖屏的 1920×1080 保持 1080p，其余配置及缺字段的旧配置保持 720p。换档联动宽、高和默认 DPI，保留方向，下次冷启动生效；不使用运行时 `wm size` 或 `wm density`。自动化工具里的分辨率也要跟着改。
 
@@ -459,7 +496,7 @@ go test ./...
 | `MODAVD_TEST_LIVE` | 设成 `1` 才跑碰真实环境的测试：看本机正在运行的模拟器、起真的 adb server。会碰到本机正在用的实例，平时不要设。 |
 
 - `internal/avd`、`internal/root`、`internal/jsonord` 有一部分测试用 Python 3 运行 AUTO-MAS 的原始逻辑（如 `internal/avd/testdata/instances_ref.py`），和 Go 的输出逐字节对照，所以要装 Python 3。
-- 有几项测试只读本机 `D:\ModAVD` 下的现成文件（`mas-avd.json`、实例配置、组件 APK），没有就跳过；`MODAVD_TEST_METADATA` 可以另指一份 `mas-avd.json`，`MODAVD_TEST_SDK` 另指一个带 `platform-tools\adb.exe` 的 SDK，`MODAVD_TEST_VKLIBS` 指向放着原版和打过补丁的 `libvulkan_enc.so` 的目录（Vulkan 修复的逐字节对照），`MODAVD_TEST_NDKLIBS` 指向放着镜像原版 `libndk_translation.so` 和补丁版 `libndk_translation.hintnop1.so` 的目录（ARM 转译层补丁的逐字节对照）。
+- 有几项测试只读本机 `D:\ModAVD` 下的现成文件（`mas-avd.json`、实例配置、组件 APK），没有就跳过；`MODAVD_TEST_METADATA` 可以另指一份 `mas-avd.json`，`MODAVD_TEST_SDK` 另指一个带 `platform-tools\adb.exe` 的 SDK，`MODAVD_TEST_VKLIBS` 指向放着原版和打过补丁的 `libvulkan_enc.so` 的目录（Vulkan 修复的逐字节对照），`MODAVD_TEST_NDKLIBS` 指向放着镜像原版 `libndk_translation.so` 和补丁版 `libndk_translation.hintnop1.so` 的目录（ARM 转译层补丁的逐字节对照；放上 `libndk_translation.hintnop1-b2tab1.so` 时也对照二级翻译表补丁），`MODAVD_TEST_HMLIBS` 指向放着镜像原版 `libandroidemu.so` 和补丁版 `libandroidemu.hmoff1.so` 的目录（客体图形库补丁的逐字节对照）。
 - CI（`.github/workflows/ci.yml`）在 PR、合并队列、推送到 `release/**` 分支和手动触发时运行（推送到 main 不再跑，合并队列已经验过同一份内容）：`windows-2025` 上跑格式检查、`go vet`、`go test`、`build.ps1`、隐私扫描和作者检查，`go test` 里失败的测试只有登记在 `scripts/ci-retry-allowlist.txt` 的才会在重跑通过后放行；Ubuntu 上跑 `go vet`（含 `GOOS=darwin GOARCH=arm64` 的交叉检查）和 `go test`，macOS 上跑 `go vet`、`go test`（合并队列里跳过）。只改 `*.md` 和 `changelog.d/` 的 PR 跳过其中的 Go 部分。
 
 语言/时区的真实客体验收用 `python scripts/test_regional_guest.py --root <本工作树/out/全新测试根> --legacy-cli <旧版命令行> --lock <共享验收锁文件>`。测试根须复制独立 SDK，并明确设置 `portBase: 34100`、`adbServerPort: 34198`、`scriptAdbServerPort: 34199`、`shareDefaultAdbServer: false`。脚本验证这些条件；测试持有独占句柄直到正常关机和清理完成。英文宿主及宿主时区变化采用注入输入，不代替两种真实 Windows 的验收。

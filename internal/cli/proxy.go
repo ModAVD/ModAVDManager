@@ -14,6 +14,7 @@ import (
 var (
 	optProxyServer = flagSpec{"server", kindString, "URL",
 		"代理地址：socks5://IP:端口 或 http://IP:端口（127.0.0.1、localhost 记成实例里看到的 10.0.2.2；不写协议就探测）；auto：取这台电脑的代理设置"}
+	optProxyClear  = flagSpec{"clear", kindBool, "", "清除代理地址并关闭代理，保留应用名单（等同于 --server=，PowerShell 建议用 --clear）"}
 	optProxyAdd    = flagSpec{"add", kindStrings, "包名", "加进名单，可写多次或用逗号隔开"}
 	optProxyRemove = flagSpec{"remove", kindStrings, "包名", "从名单里去掉，可写多次或用逗号隔开"}
 	optProxyApps   = flagSpec{"apps", kindStrings, "包名", "整个换掉名单，可写多次或用逗号隔开（--apps \"\" 清空）"}
@@ -21,7 +22,7 @@ var (
 
 func proxyCommand() *command {
 	return &command{
-		name: "proxy", args: "<i> [on|off|test] [--server URL|auto] [--add 包名] [--remove 包名] [--apps 包名]",
+		name: "proxy", args: "<i> [on|off|test] [--server URL|auto | --clear] [--add 包名] [--remove 包名] [--apps 包名]",
 		summary: "按应用走代理：名单里的应用走代理，其余直连",
 		details: "不带别的参数是查看：开关、地址、名单，实例开着时附上客体里的实际状态（规则、代理连没连上、各应用装没装）。" +
 			"on 打开（第一次没给地址就当 --server auto），off 关掉（地址和名单留着）；--server、--add、--remove、--apps 改设置，可以和 on 一起给。" +
@@ -30,7 +31,7 @@ func proxyCommand() *command {
 			"test 在这台电脑上探测代理：是什么协议、UDP 能不能用。" +
 			"海外游戏用 Google 登录的，把 Google Play 服务（com.google.android.gms）也加进名单。" +
 			"探测不到代理是退出码 9（proxy_unavailable）。",
-		flags:    []flagSpec{optProxyServer, optProxyAdd, optProxyRemove, optProxyApps},
+		flags:    []flagSpec{optProxyServer, optProxyClear, optProxyAdd, optProxyRemove, optProxyApps},
 		posNames: []string{"实例编号", "on、off 或 test"}, minPos: 1, maxPos: 2,
 		final: true,
 		run:   runProxy, human: humanProxy,
@@ -72,7 +73,7 @@ func buildProxyChange(inv *invocation, action string) (appproxy.Change, error) {
 		on := action == "on"
 		ch.Enabled = &on
 	case "test":
-		for _, f := range []string{"server", "add", "remove", "apps"} {
+		for _, f := range []string{"server", "clear", "add", "remove", "apps"} {
 			if inv.isSet(f) {
 				return ch, errs.Newf(errs.Usage, "test 不和 --%s 一起用：先改设置，再 test", f)
 			}
@@ -82,9 +83,20 @@ func buildProxyChange(inv *invocation, action string) (appproxy.Change, error) {
 		return ch, errs.Newf(errs.Usage, "第二个参数只能是 on、off 或 test，收到「%s」", action).
 			WithAdvice(findCommand("proxy").usageAdvice())
 	}
-	if inv.isSet("server") {
-		s := inv.strOpt("server")
-		ch.Server = &s
+	clearServer := inv.boolOpt("clear")
+	if clearServer && inv.isSet("server") {
+		return ch, errs.New(errs.Usage, "--clear 和 --server 不能一起用")
+	}
+	if clearServer || inv.isSet("server") {
+		server := inv.strOpt("server")
+		if server == "" {
+			if action == "on" {
+				return ch, errs.New(errs.Usage, "清除代理地址时不能同时打开代理")
+			}
+			off := false
+			ch.Enabled = &off
+		}
+		ch.Server = &server
 	}
 	if inv.isSet("apps") {
 		apps := appproxy.SplitApps(inv.strsOpt("apps"))

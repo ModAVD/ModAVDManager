@@ -12,19 +12,26 @@
 //	status <i>                                            StatusResult {index,name,status,running,booted,window,busy,pid,creation,creation_error,creation_log,creation_progress,setup_step,setup_progress,setup_unfinished,serial,adb_address,ports,data_space}
 //	create [--index N] [--title T] [--memory M] [--cpu N] [--data-gb auto|N] [--fps 15|30|60]   emu.InstanceInfo
 //	set <i> [--title T] [--memory M] [--cpu N] [--fps 15|30|60]  emu.UpdateResult (at least one option)
-//	proxy <i> [on|off] [--server URL|auto] [--add P] [--remove P] [--apps P]   emu.AppProxyResult
+//	proxy <i> [on|off] [--server URL|auto | --clear] [--add P] [--remove P] [--apps P]   emu.AppProxyResult
 //	proxy <i> test                                        emu.AppProxyTestResult
 //	delete <i> --yes                                      emu.DeleteResult (without --yes: usage error)
 //	clone <i> [--title T]                                 emu.CloneResult {source,instance,copied_bytes}
 //	start <i> [--window|--headless] [--timeout 300] [--launch PKG[/ACTIVITY]]   emu.StartResult (running the other way
 //	                                                      than asked: busy; with --launch the result has "app", and a
 //	                                                      failure to open the app is the exit code of its error:
-//	                                                      app_not_installed 3, timeout 6, app_launch_failed 7)
+//	                                                      app_not_installed 3, timeout 6, app_launch_failed 7;
+//	                                                      app.state, set when ok: launched = no process before, resumed =
+//	                                                      brought back from the background, already-running = package only
+//	                                                      and in front already, no am start sent)
+//	launch <i> <PKG[/ACTIVITY]>                           emu.LaunchResult {instance,app}: opens the app on a running instance,
+//	                                                      never boots (not running: unsupported 4; being started or stopped:
+//	                                                      busy 5); app as with start --launch, same exit codes
 //	stop <i> [--force]                                    emu.StopResult
 //	stop --all [--force]                                  StopAllResult {"results":[StopResult],"failed":[{index,error}]}
 //	check [--memory M]                                    emu.CheckResult (exit 0 even when not ready: see "ready")
 //	components [status]                                   ComponentsStatusResult {"root","components":[emu.ComponentStatus]}
 //	components fetch [--accept-license] [--mirror ID] [--mirror-url URL]... [--keep-downloads]   components.Result
+//	usage                                                 usage.Result (allocated bytes under this root)
 //	report-config [--no-clipboard]                        read-only configuration and installed-game report
 //	collect-info [--out-dir D] [--stage-dir D] ...        read-only diagnostics zip
 //	window <i> show|hide                                  emu.WindowResult
@@ -168,6 +175,7 @@ type manager interface {
 	KernelSUInstallModules(ctx context.Context, i int, zipPaths []string, restart bool) (*emu.KernelSUModuleInstallResult, error)
 	KernelSURemoveModule(ctx context.Context, i int, id string, restart bool) (*emu.KernelSUModuleRemoveResult, error)
 	GLES32(ctx context.Context, i int, action string) (*emu.GLES32Result, error)
+	LaunchApp(ctx context.Context, i int, t emu.AppTarget) (*emu.LaunchResult, error)
 	DiskTrim(ctx context.Context, i int) (*emu.DiskTrimResult, error)
 	DiskInfo(ctx context.Context, i int) (*emu.DiskInfoResult, error)
 	DiskCompact(ctx context.Context, i int) (*emu.DiskCompactResult, error)

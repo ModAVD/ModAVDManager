@@ -11,3 +11,5 @@ func realNewTray(string, trayEvents) (trayHost, error) {
 
 func changeManagerWindows(string, bool) (bool, error) { return false, nil }
 func closeManagerWindows(string) error                { return nil }
+func changeWailsWindows(uint32, bool) (bool, error)   { return false, nil }
+func closeWailsWindows(uint32) error                  { return nil }

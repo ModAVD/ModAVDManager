@@ -10,6 +10,7 @@
 <link rel="icon" href="/assets/modavd.ico" sizes="any">
 <link rel="icon" type="image/png" sizes="32x32" href="/assets/icon-32.png">
 <link rel="stylesheet" href="/app.css">
+<script src="/js/window-ui.js"></script>
 <script type="module" src="/js/app.js"></script>
 </head>
 <body>
@@ -36,6 +37,11 @@
       <button type="button" role="radio" data-v="light" title="浅色" aria-label="浅色"><span data-icon="sun"></span></button>
       <button type="button" role="radio" data-v="dark" title="深色" aria-label="深色"><span data-icon="moon"></span></button>
     </div>
+  </div>
+  <div class="window-controls" id="windowControls" aria-label="窗口控制">
+    <button id="windowMinimize" type="button" title="最小化" aria-label="最小化"><span aria-hidden="true">&#xE921;</span></button>
+    <button id="windowMaximize" type="button" title="最大化" aria-label="最大化"><span aria-hidden="true">&#xE922;</span></button>
+    <button id="windowClose" type="button" title="关闭" aria-label="关闭"><span aria-hidden="true">&#xE8BB;</span></button>
   </div>
 </header>
 

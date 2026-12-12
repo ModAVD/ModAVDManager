@@ -107,8 +107,12 @@ func localizeValue(lang string, v any, text, listElem bool) any {
 		}
 		return x
 	case map[string]any:
+		// A problem report's summary is the contents of summary.txt. Only the
+		// separate privacy note and other UI messages follow the language.
+		_, hasZip := x["zip_path"]
+		_, hasPrivacyNote := x["privacy_note"]
 		for k, e := range x {
-			if machineKeys[k] {
+			if machineKeys[k] || k == "summary" && hasZip && hasPrivacyNote {
 				continue
 			}
 			if arr, ok := e.([]any); ok && textLists[k] {

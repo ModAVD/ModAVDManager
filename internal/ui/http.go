@@ -14,6 +14,7 @@ import (
 
 	"modavd/internal/errs"
 	"modavd/internal/root"
+	"modavd/internal/usage"
 )
 
 // maxJSONBody: every JSON request body is a handful of fields.
@@ -24,6 +25,7 @@ func (s *server) routes() {
 	m.HandleFunc("/", s.handleStatic)
 	m.HandleFunc("/api/", s.handleNoAPI)
 	m.HandleFunc("GET /api/info", s.handleInfo)
+	m.HandleFunc("GET /api/usage", s.handleUsage)
 	m.HandleFunc("GET /api/locale", s.handleLocale)
 	m.HandleFunc("PUT /api/locale", s.handleSetLocale)
 	m.HandleFunc("GET /api/theme", s.handleTheme)
@@ -71,6 +73,7 @@ func (s *server) routes() {
 	m.HandleFunc("GET /api/proxy/suggest", s.handleProxySuggest)
 	m.HandleFunc("POST /api/proxy/probe", s.handleProxyProbe)
 	m.HandleFunc("POST /api/open", s.handleOpen)
+	m.HandleFunc("POST /api/window", s.handleWindow)
 	m.HandleFunc("GET /api/components", s.handleComponents)
 	m.HandleFunc("GET /api/components/license", s.handleComponentLicense)
 	m.HandleFunc("GET /api/components/source", s.handleComponentSource)
@@ -96,6 +99,42 @@ func (s *server) routes() {
 	m.HandleFunc("POST /api/update/handoff/take", s.handleUpdateHandoffTake)
 	m.HandleFunc("POST /api/update/handoff/receive", s.handleUpdateHandoffReceive)
 	s.mux = m
+}
+
+func (s *server) handleUsage(w http.ResponseWriter, r *http.Request) {
+	result, err := usage.Scan(r.Context(), s.root)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// handleWindow restores the existing manager window, or opens one when the
+// command line is asking an already-running manager to show itself.
+func (s *server) handleWindow(w http.ResponseWriter, _ *http.Request) {
+	s.toggleMu.Lock()
+	defer s.toggleMu.Unlock()
+	if s.windowClosing {
+		// Exiting (an update hand-off reopens the manager): a window started now would only
+		// race the exit, and its page would outlive the server.
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	found, err := s.managerWindows(false)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if found {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if _, err := s.openManagerWindow(s.base + "?t=" + s.token); err != nil {
+		writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // ServeHTTP applies the checks every request goes through, then routes.

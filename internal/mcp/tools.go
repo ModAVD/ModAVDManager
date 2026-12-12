@@ -392,9 +392,11 @@ func toolDefs() []*toolDef {
 					"description": "App to open once the instance is booted and set up: a package name (its launcher " +
 						"activity is opened) or <package>/<activity> (.Main or a full class name). Only letters, digits, " +
 						"underscores and dots are accepted; a bad name fails before anything boots. An instance that is " +
-						"running already just opens it. Waits up to 30 s for the app to be in front. The result's app " +
-						"says how it went (ok, or code app_not_installed / app_launch_failed / timeout with message and " +
-						"advice); the instance is up either way, so a failure to open the app is not a tool error."}},
+						"running already just opens it, except that a package name alone that is in front already is not started " +
+						"again. Waits up to 30 s for the app to be in front. The result's app says how it went (ok with " +
+						"state launched = it had no process, resumed = it was in the background, already-running = it was in " +
+						"front already; or code app_not_installed / app_launch_failed / timeout with message and advice); " +
+						"the instance is up either way, so a failure to open the app is not a tool error."}},
 			},
 			func(ctx context.Context, b backend, a args, progress func(emu.Progress)) (any, error) {
 				i, err := a.reqInt("index")
@@ -611,7 +613,7 @@ func toolDefs() []*toolDef {
 					"the server and the list)."}},
 				{"server", false, map[string]any{"type": "string", "description": "socks5://IP:port or " +
 					"http://IP:port; 127.0.0.1 / localhost are stored as the guest's 10.0.2.2; \"auto\": the host's " +
-					"proxy setting."}},
+					"proxy setting. While off, omit server to keep the address or pass an empty string to clear it."}},
 				{"apps", false, map[string]any{"type": "array", "items": map[string]any{"type": "string"},
 					"maxItems": appproxy.MaxApps, "description": "The whole list of package names (replaces it)."}},
 				{"add_apps", false, map[string]any{"type": "array", "items": map[string]any{"type": "string"},

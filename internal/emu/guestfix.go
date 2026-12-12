@@ -16,6 +16,7 @@ import (
 	"modavd/internal/guest"
 	"modavd/internal/guestpatch"
 	"modavd/internal/host"
+	"modavd/internal/instsettings"
 	"modavd/internal/root"
 )
 
@@ -26,8 +27,9 @@ const (
 
 // guestLibFixes uses the instance's configured ABI, never the host OS. The instance was read successfully by the
 // start path, so use that snapshot instead of opening config.ini a second time; a missing abi.type is the legacy
-// x86_64 default used by the manager's bridge support checks.
-func (m *Manager) guestLibFixes(inst *avd.Instance) ([]guestpatch.Profile, error) {
+// x86_64 default used by the manager's bridge support checks. settings (the instance's modavd.toml) leaves out the
+// patches switched off there.
+func (m *Manager) guestLibFixes(inst *avd.Instance, settings instsettings.Settings) ([]guestpatch.Profile, error) {
 	if inst == nil || inst.Config == nil {
 		return nil, fmt.Errorf("读取实例客体架构: 实例配置为空")
 	}
@@ -35,7 +37,7 @@ func (m *Manager) guestLibFixes(inst *avd.Instance) ([]guestpatch.Profile, error
 	if abi == "" {
 		abi = "x86_64"
 	}
-	profiles := guestpatch.ForABI(abi)
+	profiles := guestpatch.ForABI(abi, guestPatchOptions(settings))
 	if len(profiles) == 0 {
 		if abi == "arm64-v8a" {
 			return nil, fmt.Errorf("ARM64 客体直接跑 ARM 代码，没有 ARM 转译层；API35 的 Vulkan 补丁也尚未验收，保留镜像原库，" +
@@ -46,6 +48,23 @@ func (m *Manager) guestLibFixes(inst *avd.Instance) ([]guestpatch.Profile, error
 	return profiles, nil
 }
 
+// guestPatchOptions are the switches of settings that select guest library patches.
+func guestPatchOptions(settings instsettings.Settings) guestpatch.Options {
+	return guestpatch.Options{GfxWatchdog: settings.GfxWatchdogPatch, NDKTable: settings.NDKTablePatch}
+}
+
+// logGuestPatchSwitches says, once per start, which optional guest library patches settings turned away from their
+// default, and by what (instsettings.Settings.Origin).
+func (m *Manager) logGuestPatchSwitches(i int, settings instsettings.Settings) {
+	if !settings.GfxWatchdogPatch {
+		m.Log.Infof("实例 %d 客体图形库看门狗补丁: 已按 %s 关闭，这次开机不挂", i, settings.Origin(instsettings.KeyGfxWatchdogPatch))
+	}
+	if !settings.NDKTablePatch {
+		m.Log.Infof("实例 %d ARM 转译层二级翻译表补丁: 已按 %s 关闭，这次开机挂不含它的转译层补丁", i,
+			settings.Origin(instsettings.KeyNDKTablePatch))
+	}
+}
+
 // ensureGuestFixes bind-mounts the patched guest libraries made on this host over the image's own and restarts
 // zygote once, for verified API34 x86_64 guests (internal/guestpatch):
 //   - the Vulkan encoder /vendor/lib64/libvulkan_enc.so (AUTO-MAS _ensure_vulkan_fix; launcher -VulkanFix; user
@@ -53,6 +72,11 @@ func (m *Manager) guestLibFixes(inst *avd.Instance) ([]guestpatch.Profile, error
 //   - the ARM translation layer /system/lib64/libndk_translation.so (ModAVD/ModAVD#131): WFE, WFI, SEV and SEVL run as
 //     NOP instead of SIGILL (Unity 6 spin locks, World of Airports). zygote loads it before it forks any app, with or
 //     without the execution bridge (whose shim opens the same path and hands apps off the gate list back to it).
+//     Unless modavd.toml's guest.ndk_table_patch is false, its second-level translation table is a quarter the size on
+//     top (ndkfix table.go): another cache file and hash for the same target, picked at each start;
+//   - the graphics library /vendor/lib64/libandroidemu.so (internal/hmfix), unless modavd.toml's
+//     guest.gfx_watchdog_patch is false: no gfxstream watchdog thread in GL / Vulkan processes, which costs games 1–5 %
+//     of a core and only logs.
 //
 // Games that use none of these paths are unaffected. ARM64 guests run ARM code natively, and API35's Vulkan has not
 // been validated: they keep their original libraries.
@@ -73,15 +97,19 @@ func (m *Manager) guestLibFixes(inst *avd.Instance) ([]guestpatch.Profile, error
 //     SetupPending, so a start after the app is closed or the install is done (before until, the marker's deadline)
 //     mounts it, or the next boot does.
 //
-// Nothing is written to the image: the mounts end with the guest's shutdown (libfix.sh revert takes them away within
-// a boot). Failures are only logged. Returns whether zygote was restarted, and whether a fix is still owed.
-func (m *Manager) ensureGuestFixes(ctx context.Context, inst *avd.Instance, mode bootSetup, until time.Time) (restarted, pending bool) {
+// The mounts write nothing to the image: they end with the guest's shutdown (libfix.sh revert takes them away within a
+// boot). An instance with a writable system image (the execution bridge's) also gets the fixes written into its own
+// overlay after the boot (guestbake.go), so that its next boots find them there and skip the mount and the restart.
+// Failures are only logged. Returns whether zygote was restarted, and whether a fix is still owed.
+func (m *Manager) ensureGuestFixes(ctx context.Context, inst *avd.Instance, settings instsettings.Settings, mode bootSetup,
+	until time.Time) (restarted, pending bool) {
 	i := inst.Index
-	profiles, err := m.guestLibFixes(inst)
+	profiles, err := m.guestLibFixes(inst, settings)
 	if err != nil {
 		m.Log.Warnf("实例 %d 客体库补丁未执行: %v", i, err)
 		return false, false
 	}
+	m.logGuestPatchSwitches(i, settings)
 	if mode == setupAdopted {
 		res := m.shell(ctx, i, guestFixCheckScript(profiles), 0)
 		for _, r := range guestFixCheckReports(i, res.Out, profiles) {
@@ -98,6 +126,7 @@ func (m *Manager) ensureGuestFixes(ctx context.Context, inst *avd.Instance, mode
 	return m.mountGuestFixes(ctx, i, guestFixIO{
 		guestIO: g,
 		remote:  remote,
+		image:   bakeImageID(inst.Dir),
 		library: func(p guestpatch.Profile) string { return m.patchedGuestLibrary(ctx, i, p) },
 		waitBack: func(uiBefore string) bool {
 			return m.waitFrameworkBack(ctx, g, uiBefore, frameworkBackTimeout)
@@ -107,16 +136,22 @@ func (m *Manager) ensureGuestFixes(ctx context.Context, inst *avd.Instance, mode
 
 // earlyGuestFixes mounts the guest library fixes of a launched boot while that boot is still on its way: adb answers,
 // zygote runs, sys.boot_completed is not 1 yet. The zygote restart then cuts short a framework start nobody has seen,
-// and a window keeps showing the boot animation until the restarted framework is up, instead of the home screen going
+// and a window stays under the boot cover until the restarted framework is up, instead of the home screen going
 // away and coming back after the boot (11-15). Measured on a 1080p instance: adb answers about 11 s after the launch,
 // the boot completes about 5 s later.
 //
 // done=false: the guest is not that far yet (adb error, zygote not running): the boot wait asks again at its next
 // poll. Everything else is done, also a failure or a boot that completed meanwhile: afterBoot's guest fix step then
 // mounts what is still missing, after the boot as before. restarted: zygote was restarted here.
-func (m *Manager) earlyGuestFixes(ctx context.Context, inst *avd.Instance, prog *progressor) (done, restarted bool) {
+//
+// settings' ndk_direct_chain goes into the guest's properties right before the mount (directchain.go): zygote reads
+// the chainer's master switch when it starts, so it has to be set before this restart. With the fixes baked into the
+// overlay (guestbake.go) there is no restart; the baked init script sets the switch before the first zygote, but in the
+// boot where the list starts naming a game (the script is not baked yet) this function turned it on itself, and then
+// restarts zygote once on its own (chainRestart); a boot that has completed by then goes without it until the next.
+func (m *Manager) earlyGuestFixes(ctx context.Context, inst *avd.Instance, settings instsettings.Settings, prog *progressor) (done, restarted bool) {
 	i := inst.Index
-	profiles, err := m.guestLibFixes(inst)
+	profiles, err := m.guestLibFixes(inst, settings)
 	if err != nil {
 		return true, false // afterBoot's step says why
 	}
@@ -133,11 +168,13 @@ func (m *Manager) earlyGuestFixes(ctx context.Context, inst *avd.Instance, prog 
 	if !ok {
 		return true, false
 	}
-	prog.emit("vulkan_fix", fmt.Sprintf("实例 %d 开机过程中挂客体库补丁（Vulkan 驱动、ARM 转译层）", i), 0)
+	chainBefore := m.setDirectChain(ctx, inst, settings)
+	prog.emit("vulkan_fix", fmt.Sprintf("实例 %d 开机过程中挂客体库补丁（Vulkan 驱动、ARM 转译层、图形库）", i), 0)
 	g := m.guestIO(ctx, i)
 	restarted, _ = m.mountGuestFixes(ctx, i, guestFixIO{
 		guestIO: g,
 		remote:  remote,
+		image:   bakeImageID(inst.Dir),
 		library: func(p guestpatch.Profile) string { return m.patchedGuestLibrary(ctx, i, p) },
 		waitBack: func(uiBefore string) bool {
 			// The boot may have completed right before the restart: sys.boot_completed then stays 1 while the
@@ -149,7 +186,20 @@ func (m *Manager) earlyGuestFixes(ctx context.Context, inst *avd.Instance, prog 
 		},
 		early: true,
 	}, profiles, false, time.Time{})
+	if !restarted && chainRestart(chainBefore, settings.NDKDirectChain) && !m.bootCompleted(ctx, i, statusAdbTimeout, false) {
+		if r := m.su(ctx, i, "setprop ctl.restart zygote", 0); r.Code == 0 {
+			m.Log.Infof("实例 %d 转译层直接链接的总开关这次开机才打开，重启一次 zygote 让它生效（之后的开机由覆盖层里的开机脚本在 zygote 之前打开）", i)
+			restarted = true
+		}
+	}
 	return true, restarted
+}
+
+// chainRestart: setDirectChain (before is what it found) turned direct chaining's master switch on in a running zygote,
+// for a list that has a target: that zygote does not have the chainer, a restarted one will.
+func chainRestart(before directChainState, chain []string) bool {
+	target, _, _ := directChainTargets(chain)
+	return target != "" && !before.on && before.zygote != ""
 }
 
 // earlyBootProbe prints the zygote service state and sys.boot_completed (no root needed).
@@ -180,6 +230,7 @@ func earlyBootState(res adb.Result) (bootState, bool) {
 type guestFixIO struct {
 	guestIO
 	remote   string                            // libfix.sh in the guest (pushed already)
+	image    string                            // the base images' id for libfix.sh (bakeImageID); "" none
 	library  func(p guestpatch.Profile) string // the host's patched copy (patchedGuestLibrary); "" when it cannot be had
 	waitBack func(uiBefore string) bool        // after the zygote restart (waitFrameworkBack)
 	early    bool                              // during the boot (earlyGuestFixes): the messages say so
@@ -251,10 +302,11 @@ func (m *Manager) owedMountGate(i int, g guestIO) (release func(), b mountBlocke
 	return l.Unlock, mountBlocker{}, true
 }
 
-// libFixMountCommand runs `libfix.sh mount` as root for profiles.
-func libFixMountCommand(remote string, profiles []guestpatch.Profile) string {
+// libFixMountCommand runs `libfix.sh mount` as root for profiles, with the base images' id when there is one (it checks
+// the fixes baked into the overlay against it, guestbake.go).
+func libFixMountCommand(remote, image string, profiles []guestpatch.Profile) string {
 	var b strings.Builder
-	b.WriteString("su 0 sh " + remote + " mount")
+	b.WriteString("su 0 sh " + remote + " mount" + libFixImageArg(image))
 	for _, p := range profiles {
 		for _, a := range []string{p.GuestPath, p.CachePath, p.UploadPath, p.OrigSHA256, p.FixSHA256} {
 			b.WriteString(" " + a)
@@ -288,7 +340,7 @@ func (m *Manager) mountGuestFixes(ctx context.Context, i int, fx guestFixIO, pro
 		}
 		if allowed {
 			defer release()
-			return fx.shell(libFixMountCommand(fx.remote, ps), guestFixScriptTimeout).Out, true, false
+			return fx.shell(libFixMountCommand(fx.remote, fx.image, ps), guestFixScriptTimeout).Out, true, false
 		}
 		if !first {
 			// the first run said NEED_UPLOAD and mounted nothing: ps all want mounting. The uploads stay in the guest,
@@ -327,6 +379,7 @@ func (m *Manager) mountGuestFixes(ctx context.Context, i int, fx guestFixIO, pro
 			}
 		}
 	}
+	m.unbakeStale(i, fx, out, uploadFailed)
 	if needUpload {
 		if len(next) == 0 {
 			return false, false

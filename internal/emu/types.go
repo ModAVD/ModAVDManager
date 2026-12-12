@@ -357,6 +357,9 @@ type StopOptions struct {
 	Force bool
 	// CancelCreate: allow interrupting a creation. Independent of Force: normally shut Android down first.
 	CancelCreate bool
+	// BeforeShutdown lets the manager cancel its pending start and save
+	// the package list only after this stop owns the restart lock.
+	BeforeShutdown func()
 	// creating: the setup's own shutdown or bridge restart, while it holds the create lock.
 	creating bool
 }

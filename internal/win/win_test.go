@@ -990,6 +990,7 @@ func TestPriorityAndAffinity(t *testing.T) {
 type testWindow struct {
 	class, title string
 	owned        bool
+	disabled     bool
 }
 
 // testWindows creates visible 1x1 tool windows far off-screen (never activated, no taskbar button) on a thread that
@@ -1035,9 +1036,13 @@ func testWindows(t *testing.T, specs []testWindow) []uintptr {
 				owner = hwnds[0]
 			}
 			off := -32000
-			const wsExToolWindow, wsExNoActivate, wsPopup, wsVisible = 0x80, 0x08000000, 0x80000000, 0x10000000
+			const wsExToolWindow, wsExNoActivate, wsPopup, wsVisible, wsDisabled = 0x80, 0x08000000, 0x80000000, 0x10000000, 0x08000000
+			style := uintptr(wsPopup | wsVisible)
+			if s.disabled {
+				style |= wsDisabled
+			}
 			h, _, err := procCreateWindowExW.Call(wsExToolWindow|wsExNoActivate, uintptr(unsafe.Pointer(cls)),
-				uintptr(unsafe.Pointer(title)), wsPopup|wsVisible, uintptr(off), uintptr(off), 1, 1, owner, 0, inst, 0)
+				uintptr(unsafe.Pointer(title)), style, uintptr(off), uintptr(off), 1, 1, owner, 0, inst, 0)
 			if h == 0 {
 				ready <- result{err: fmt.Errorf("CreateWindowExW %q: %v", s.title, err)}
 				return

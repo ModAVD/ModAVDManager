@@ -567,7 +567,7 @@ func formatStart(w io.Writer, r *emu.StartResult) {
 		fmt.Fprintln(w, "已完成首次初始化")
 	}
 	if r.ZygoteRestarted {
-		fmt.Fprintln(w, "挂上了客体库补丁（Vulkan 驱动、ARM 转译层），zygote 已重启（应用都重新开始）")
+		fmt.Fprintln(w, "挂上了客体库补丁（Vulkan 驱动、ARM 转译层、图形库），zygote 已重启（应用都重新开始）")
 	}
 	if r.SetupPending {
 		fmt.Fprintf(w, "这次开机的一次性设置（首次初始化、客体库补丁）还没做完，再运行一次 modavd start %d 补完\n",
@@ -580,16 +580,31 @@ func formatStart(w io.Writer, r *emu.StartResult) {
 		fmt.Fprintf(w, "logcat：%s\n", r.LogcatFile)
 	}
 	writeWarnings(w, r.Warnings)
-	if a := r.App; a != nil {
-		if a.OK {
-			fmt.Fprintf(w, "已打开应用 %s（%.1f 秒）\n", a.Component, a.Seconds)
-		} else {
-			fmt.Fprintf(w, "没能打开应用 %s（%s）：%s\n", a.Package, a.Code, a.Message)
-			if a.Advice != "" {
-				fmt.Fprintf(w, "建议：%s\n", a.Advice)
-			}
-		}
+	writeAppLaunch(w, r.App)
+}
+
+// writeAppLaunch says how opening the app went (start --launch, launch); nothing for nil.
+func writeAppLaunch(w io.Writer, a *emu.AppLaunch) {
+	if a == nil {
+		return
 	}
+	if a.OK {
+		// already-running has no component: nothing was looked up
+		name := a.Component
+		if name == "" {
+			name = a.Package
+		}
+		fmt.Fprintf(w, "已打开应用 %s（%.1f 秒）\n", name, a.Seconds)
+		return
+	}
+	fmt.Fprintf(w, "没能打开应用 %s（%s）：%s\n", a.Package, a.Code, a.Message)
+	if a.Advice != "" {
+		fmt.Fprintf(w, "建议：%s\n", a.Advice)
+	}
+}
+
+func formatLaunch(w io.Writer, r *emu.LaunchResult) {
+	writeAppLaunch(w, r.App)
 }
 
 // stopMethodText describes StopResult.Method.

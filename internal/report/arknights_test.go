@@ -15,10 +15,17 @@ import (
 
 // fakeLogcat builds a logcat in threadtime format, as modavd's __logcat writes it (made-up lines; the game's own
 // messages are shortened from what it logs).
-type fakeLogcat struct{ lines []string }
+type fakeLogcat struct {
+	lines []string
+	day   string // of the lines added next ("11-29" when empty)
+}
 
 func (l *fakeLogcat) add(clock string, pid, tid int, level, tag, msg string) {
-	l.lines = append(l.lines, fmt.Sprintf("11-29 %s %5d %5d %s %-8s: %s", clock, pid, tid, level, tag, msg))
+	day := l.day
+	if day == "" {
+		day = "11-29"
+	}
+	l.lines = append(l.lines, fmt.Sprintf("%s %s %5d %5d %s %-8s: %s", day, clock, pid, tid, level, tag, msg))
 }
 
 func (l *fakeLogcat) procStart(clock string, pid int, pkg, process string) {
@@ -42,6 +49,41 @@ func (l *fakeLogcat) download(startClock, stopClock, pkg string, ms int) {
 
 func (l *fakeLogcat) login(clock string, pid int) {
 	l.add(clock, pid, pid, "D", "HypergryphSDK", "login with custom data")
+}
+
+// The bilibili server's SDK login (the official server prints "login with custom data" instead).
+func (l *fakeLogcat) u8Login(clock string, pid int) {
+	l.add(clock, pid, pid, "D", "U8SDK", "u8sdk begin to call login...")
+}
+
+// arkFakeUID is made up; the summary must never have it.
+const arkFakeUID = "9999000011112222"
+
+// The game's own login, as several tags write it at once (the first one's time is taken).
+func (l *fakeLogcat) gameLogin(clock string, pid int) {
+	for _, tag := range []string{"HypergryphSDK", "HG_GameBI", "HG_ExtConfig"} {
+		l.add(clock, pid, pid+90, "D", tag, `setData extension with #code = 2, #param = {"action":"login","uid":"`+arkFakeUID+`","platform":1,"channel":"1"}`)
+	}
+}
+
+func (l *fakeLogcat) home(clock string, pid int) {
+	l.add(clock, pid, pid+90, "I", "Unity", "Torappu.UI.Home.HomeMainState:OnEnter()")
+}
+
+func (l *fakeLogcat) splash(clock string, pid int) {
+	l.add(clock, pid, pid+90, "I", "Unity", "Torappu.SplashController:Start()")
+}
+
+func (l *fakeLogcat) loadAssets(clock string, pid int) {
+	l.add(clock, pid, pid+90, "W", "Unity", "Torappu.GlobalInitializerAndUpdater:_LoadInitialAssetsImpl(Boolean)")
+}
+
+func (l *fakeLogcat) updateResult(clock string, pid int) {
+	l.add(clock, pid, pid+90, "I", "Unity", `HGGameUpdateSDK.GetLatestGame():Action.execute():result: {"code":0,"version":"80.0.0","action":0}`)
+}
+
+func (l *fakeLogcat) forceStop(clock, pkg string, from int) {
+	l.add(clock, 777, 882, "I", "ActivityManager", fmt.Sprintf("Force stopping %s appid=10194 user=0: from pid %d", pkg, from))
 }
 
 func (l *fakeLogcat) filler(clock string, n int) {
@@ -168,20 +210,22 @@ func TestArknightsLaunches(t *testing.T) {
 		"",
 		"== " + sectionArknights + " ==",
 		"每个游戏主进程一行（时间是 logcat 原文的客体时间，没有换算；重载失败的下次启动会整包重下，见 ModAVD/ModAVD#89）：",
-		"  mas_0 11-29 16:00:00.000 pid 3001：重载失败；Init failed 16:00:05.000 B（点开始后的重载）；下载 16:00:02.000 0.3 秒；强停 16:00:08.000（pid 4384 发起）",
+		"  mas_0 11-29 16:00:00.000 pid 3001：重载失败；Init failed 16:00:05.000 B（点开始后的重载）；下载 16:00:02.000 0.3 秒；强停请求 16:00:08.000（pid 4384 发起）",
 		"  mas_0 11-29 16:01:00.000 pid 3101：重载失败；Init failed 16:01:20.000 B2（检查更新后的重载）；下载 16:01:25.000 到进程结束没停",
 		"  mas_0 11-29 16:02:00.000 pid 3201：启动时初始化失败；Init failed 16:02:03.000 A（Awake）",
 		"  mas_0 11-29 16:03:00.000 pid 3301：启动时初始化失败；Init failed 16:03:03.000 A-重试",
 		"  mas_0 11-29 16:04:00.000 pid 3401：启动时初始化失败；Init failed 16:04:03.000 类型不明",
-		"  mas_0 11-29 16:05:00.000 pid 3501：长下载；下载 16:05:10.000 156.3 秒；登录 16:08:00.000",
-		"  mas_0 11-29 16:10:00.000 pid 3601：正常；下载 16:10:10.000 0.4 秒；登录 16:10:30.000",
+		"  mas_0 11-29 16:05:00.000 pid 3501：长下载；下载 16:05:10.000 156.3 秒；进度：SDK 登录 16:08:00.000；登录 16:08:00.000",
+		"  mas_0 11-29 16:10:00.000 pid 3601：正常；下载 16:10:10.000 0.4 秒；进度：SDK 登录 16:10:30.000；登录 16:10:30.000",
 		"  mas_0 11-29 16:11:00.000 pid 3701：没到登录",
 		"  mas_0 11-29 16:12:00.000 pid 3801：长下载；下载 16:12:10.000 到日志结束没停",
 		"  mas_0 11-29 17:00:00.000 pid 9001：没到登录",
 		"  mas_0 合计：正常 1、重载失败 2、启动时初始化失败 3、长下载 2、没到登录 2",
-		"  mas_1 11-29 08:00:00.000 pid 5001（bilibili 服）：正常；下载 08:00:05.000 0.5 秒；强停 08:00:20.000（pid 6000 发起）；登录 08:00:10.000",
+		"  mas_0 被请求强停 1 个，其中请求时已到游戏登录的 0 个",
+		"  mas_1 11-29 08:00:00.000 pid 5001（bilibili 服）：正常；下载 08:00:05.000 0.5 秒；进度：SDK 登录 08:00:10.000；强停请求 08:00:20.000（pid 6000 发起，此时已到SDK 登录）；登录 08:00:10.000",
 		"  mas_1 11-29 08:00:01.000 pid 5101：没到登录",
 		"  mas_1 合计：正常 1、重载失败 0、启动时初始化失败 0、长下载 0、没到登录 1",
+		"  mas_1 被请求强停 1 个，其中请求时已到游戏登录的 0 个",
 		"客体资源守护（modavd-reswatch）记下的 Init failed 现场（每个实例最近 3 块，每块最多 40 行，原样）：",
 		"  mas_0：logcat-mas_0-20261129-155959.txt 第 15 行起",
 		"    11-29 16:00:05.100  2500  2500 I modavd-reswatch: Init failed 现场 begin pid=3001",
@@ -273,8 +317,8 @@ func TestArknightsLaunchesReplayedBuffer(t *testing.T) {
 	got := strings.Join(c.lines, "\n")
 	t.Logf("section:\n%s", got)
 	for _, w := range []string{
-		"\n  mas_3 11-29 14:37:00.000 pid 3001：长下载；下载 14:37:05.000 290.0 秒；登录 14:42:00.000\n",
-		"\n  mas_3 11-29 14:30:00.000 pid 2901（bilibili 服）：正常；登录 14:30:30.000\n",
+		"\n  mas_3 11-29 14:37:00.000 pid 3001：长下载；下载 14:37:05.000 290.0 秒；进度：SDK 登录 14:42:00.000；登录 14:42:00.000\n",
+		"\n  mas_3 11-29 14:30:00.000 pid 2901（bilibili 服）：正常；进度：SDK 登录 14:30:30.000；登录 14:30:30.000\n",
 		"\n  mas_3 11-29 14:50:00.000 pid 3101：重载失败；Init failed 14:50:05.000 B（点开始后的重载）\n",
 		"\n  mas_3 合计：正常 1、重载失败 1、启动时初始化失败 0、长下载 1、没到登录 0\n",
 	} {
@@ -329,7 +373,7 @@ func TestArknightsCutOnlyRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := strings.Join(c.lines, "\n")
-	if !strings.Contains(got, "\n  mas_0 11-29 09:00:00.000 pid 3001（bilibili 服）：正常；登录 09:00:30.000\n") ||
+	if !strings.Contains(got, "\n  mas_0 11-29 09:00:00.000 pid 3001（bilibili 服）：正常；进度：SDK 登录 09:00:30.000；登录 09:00:30.000\n") ||
 		!strings.Contains(got, "\n  mas_0 11-29 11:00:00.000 pid 3101：没到登录（这份 logcat 拷进问题包时截断在这个进程里，后面的记录没有）\n") {
 		t.Errorf("got:\n%s", got)
 	}
@@ -489,5 +533,386 @@ func TestCollectKernelLogs(t *testing.T) {
 	}
 	if len(c.stagedLogcats) != 1 || c.stagedLogcats[0].instance != "mas_0" {
 		t.Errorf("staged logcats %+v", c.stagedLogcats)
+	}
+}
+
+// ModAVD/ModAVD#518: the bilibili server has no "login with custom data"; its SDK login is the U8SDK line, and both
+// servers get the game's own login and the main screen. The summary says how far each start got.
+func TestArknightsProgress(t *testing.T) {
+	dir := testutil.TempDir(t)
+	var l fakeLogcat
+	// official: all the way to the main screen
+	l.procStart("10:00:00.000", 3001, arkPkg, arkPkg)
+	l.splash("10:00:01.000", 3001)
+	l.loadAssets("10:00:03.000", 3001)
+	l.updateResult("10:00:05.000", 3001)
+	l.login("10:00:10.000", 3001)
+	l.gameLogin("10:00:11.000", 3001)
+	l.home("10:00:20.000", 3001)
+	// bilibili: the game's login, then killed
+	l.procStart("10:10:00.000", 5001, arkBiliPkg, arkBiliPkg)
+	l.splash("10:10:01.000", 5001)
+	l.loadAssets("10:10:03.000", 5001)
+	l.updateResult("10:10:05.000", 5001)
+	l.u8Login("10:10:10.000", 5001)
+	l.gameLogin("10:10:11.000", 5001)
+	l.forceStop("10:10:30.000", arkBiliPkg, 6000)
+	// bilibili: the update check came back, then killed (another pid's U8 login does not count)
+	l.procStart("10:20:00.000", 5101, arkBiliPkg, arkBiliPkg)
+	l.splash("10:20:01.000", 5101)
+	l.loadAssets("10:20:03.000", 5101)
+	l.u8Login("10:20:04.000", 4000)
+	l.updateResult("10:20:05.000", 5101)
+	l.forceStop("10:20:30.000", arkBiliPkg, 6001)
+	// bilibili: on the main screen (the first time of each is kept; another pid's game login does not count)
+	l.procStart("10:30:00.000", 5201, arkBiliPkg, arkBiliPkg)
+	l.gameLogin("10:30:05.000", 4242)
+	l.u8Login("10:30:10.000", 5201)
+	l.gameLogin("10:30:11.000", 5201)
+	l.home("10:30:20.000", 5201)
+	l.home("10:30:40.000", 5201)
+	c := &collector{ctx: context.Background(), stage: dir}
+	c.stagedLogcats = []stagedLogcat{writeArk(t, dir, "logcat-mas_5-20261129-100000.txt", l.text())}
+	if err := c.arknightsLaunches(); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(c.lines, "\n")
+	t.Logf("section:\n%s", got)
+	want := []string{
+		"  mas_5 11-29 10:00:00.000 pid 3001：正常；进度：主页 10:00:20.000；登录 10:00:10.000；游戏登录 10:00:11.000；主页 10:00:20.000",
+		"  mas_5 11-29 10:10:00.000 pid 5001（bilibili 服）：正常；进度：游戏登录 10:10:11.000；强停请求 10:10:30.000（pid 6000 发起，此时已到游戏登录）；登录 10:10:10.000；游戏登录 10:10:11.000",
+		"  mas_5 11-29 10:20:00.000 pid 5101（bilibili 服）：没到登录；进度：检查更新返回 10:20:05.000；强停请求 10:20:30.000（pid 6001 发起，此时已到检查更新返回）",
+		"  mas_5 11-29 10:30:00.000 pid 5201（bilibili 服）：正常；进度：主页 10:30:20.000；登录 10:30:10.000；游戏登录 10:30:11.000；主页 10:30:20.000",
+		"  mas_5 合计：正常 3、重载失败 0、启动时初始化失败 0、长下载 0、没到登录 1",
+		"  mas_5 被请求强停 2 个，其中请求时已到游戏登录的 1 个",
+	}
+	for _, w := range want {
+		if !strings.Contains(got, "\n"+w+"\n") && !strings.HasSuffix(got, "\n"+w) {
+			t.Errorf("no %q", w)
+		}
+	}
+	// the account is in the game's login line and must not get into the summary
+	if strings.Contains(got, arkFakeUID) || strings.Contains(got, "uid") {
+		t.Errorf("the account in the summary:\n%s", got)
+	}
+}
+
+// A start with no step of the progress and no forced-stop sender has no progress clause; a start with no forced stop
+// has no forced-stop sentence in its total.
+func TestArknightsProgressNone(t *testing.T) {
+	dir := testutil.TempDir(t)
+	var l fakeLogcat
+	l.procStart("10:00:00.000", 3001, arkBiliPkg, arkBiliPkg)
+	l.add("10:00:30.000", 777, 882, "I", "ActivityManager", "Force stopping "+arkBiliPkg+" appid=10194 user=0")
+	l.procStart("10:10:00.000", 3101, arkBiliPkg, arkBiliPkg)
+	l.splash("10:10:01.000", 3101)
+	c := &collector{ctx: context.Background(), stage: dir}
+	c.stagedLogcats = []stagedLogcat{writeArk(t, dir, "logcat-mas_6-20261129-100000.txt", l.text())}
+	if err := c.arknightsLaunches(); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(c.lines, "\n")
+	for _, w := range []string{
+		"\n  mas_6 11-29 10:00:00.000 pid 3001（bilibili 服）：没到登录；强停请求 10:00:30.000\n",
+		"\n  mas_6 11-29 10:10:00.000 pid 3101（bilibili 服）：没到登录；进度：Splash 10:10:01.000\n",
+		"\n  mas_6 被请求强停 1 个，其中请求时已到游戏登录的 0 个",
+	} {
+		if !strings.Contains(got, w) {
+			t.Errorf("no %q in:\n%s", w, got)
+		}
+	}
+	c = &collector{ctx: context.Background(), stage: dir}
+	c.stagedLogcats = []stagedLogcat{writeArk(t, dir, "logcat-mas_6-20261129-100000.txt", "11-29 10:00:00.000   777   834 I am_proc_start: [0,9001,10193,"+arkPkg+",next-top-activity,{x}]\n")}
+	if err := c.arknightsLaunches(); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(c.lines, "\n"); strings.Contains(got, "强停") {
+		t.Errorf("a forced-stop sentence with none forced:\n%s", got)
+	}
+}
+
+// The progress markers pass the cheap pre-filter, and a replayed process keeps the copy with more of them.
+func TestArknightsProgressReplayed(t *testing.T) {
+	for _, line := range []string{
+		"12-11 17:37:57.070 30789 30789 D U8SDK   : u8sdk begin to call login...",
+		`12-11 17:02:04.571  4245  4391 D HG_GameBI: setData extension with #code = 2, #param = {"action":"login","uid":"x"}`,
+		"12-11 17:02:16.265  4245  4391 I Unity   : Torappu.UI.Home.HomeMainState:OnEnter()",
+		"12-11 17:01:12.232  4245  4391 I Unity   : Torappu.SplashController:Start()",
+		"12-11 17:01:20.111  4245  4391 W Unity   : Torappu.GlobalInitializerAndUpdater:_LoadInitialAssetsImpl(Boolean)",
+		`12-11 17:01:21.928  4245  4391 I Unity   : HGGameUpdateSDK.GetLatestGame():Action.execute():result: {"code":0}`,
+	} {
+		if !arkInteresting(line) {
+			t.Errorf("not interesting: %s", line)
+		}
+	}
+	dir := testutil.TempDir(t)
+	var a fakeLogcat // the earlier copy: 2901 with more, 2902 with less
+	a.procStart("14:30:00.000", 2901, arkBiliPkg, arkBiliPkg)
+	a.u8Login("14:30:30.000", 2901)
+	a.gameLogin("14:30:31.000", 2901)
+	a.home("14:30:40.000", 2901)
+	a.procStart("14:40:00.000", 2902, arkBiliPkg, arkBiliPkg)
+	a.splash("14:40:01.000", 2902)
+	var b fakeLogcat // the later: the buffer rolled over for 2901, 2902 went on
+	b.procStart("14:30:00.000", 2901, arkBiliPkg, arkBiliPkg)
+	b.splash("14:30:01.000", 2901)
+	b.procStart("14:40:00.000", 2902, arkBiliPkg, arkBiliPkg)
+	b.splash("14:40:01.000", 2902)
+	b.u8Login("14:40:30.000", 2902)
+	b.gameLogin("14:40:31.000", 2902)
+	c := &collector{ctx: context.Background(), stage: dir}
+	c.stagedLogcats = []stagedLogcat{
+		writeArk(t, dir, "logcat-mas_7-20261129-143800.txt", b.text()),
+		writeArk(t, dir, "logcat-mas_7-20261129-143000.txt", a.text()),
+	}
+	if err := c.arknightsLaunches(); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(c.lines, "\n")
+	for _, w := range []string{
+		"\n  mas_7 11-29 14:30:00.000 pid 2901（bilibili 服）：正常；进度：主页 14:30:40.000；登录 14:30:30.000；游戏登录 14:30:31.000；主页 14:30:40.000\n",
+		"\n  mas_7 11-29 14:40:00.000 pid 2902（bilibili 服）：正常；进度：游戏登录 14:40:31.000；登录 14:40:30.000；游戏登录 14:40:31.000\n",
+		"\n  mas_7 合计：正常 2、",
+	} {
+		if !strings.Contains(got, w) {
+			t.Errorf("no %q in:\n%s", w, got)
+		}
+	}
+}
+
+// The capture restarted within one boot and the process is in both files, each with a part of it: the first has the
+// early steps, the second (its main buffer rolled over there) the later steps and the forced stop. Merged, it is one
+// start with all of it.
+func TestArknightsProgressSplitAcrossFiles(t *testing.T) {
+	dir := testutil.TempDir(t)
+	var a, b fakeLogcat
+	a.procStart("12:00:00.000", 7001, arkBiliPkg, arkBiliPkg)
+	a.splash("12:00:01.000", 7001)
+	a.loadAssets("12:00:03.000", 7001)
+	a.updateResult("12:00:05.000", 7001)
+	a.u8Login("12:00:10.000", 7001)
+	b.procStart("12:00:00.000", 7001, arkBiliPkg, arkBiliPkg)
+	b.u8Login("12:00:10.000", 7001) // in both
+	b.gameLogin("12:00:11.000", 7001)
+	b.home("12:00:20.000", 7001)
+	b.forceStop("12:00:30.000", arkBiliPkg, 6000)
+	c := &collector{ctx: context.Background(), stage: dir}
+	c.stagedLogcats = []stagedLogcat{
+		writeArk(t, dir, "logcat-mas_8-20261129-120100.txt", b.text()),
+		writeArk(t, dir, "logcat-mas_8-20261129-115900.txt", a.text()),
+	}
+	if err := c.arknightsLaunches(); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(c.lines, "\n")
+	t.Logf("section:\n%s", got)
+	for _, w := range []string{
+		"\n  mas_8 11-29 12:00:00.000 pid 7001（bilibili 服）：正常；进度：主页 12:00:20.000；强停请求 12:00:30.000（pid 6000 发起，此时已到主页）；登录 12:00:10.000；游戏登录 12:00:11.000；主页 12:00:20.000\n",
+		"\n  mas_8 合计：正常 1、重载失败 0、启动时初始化失败 0、长下载 0、没到登录 0\n  mas_8 被请求强停 1 个，其中请求时已到游戏登录的 1 个",
+	} {
+		if !strings.Contains(got, w) {
+			t.Errorf("no %q in:\n%s", w, got)
+		}
+	}
+	if n := strings.Count(got, "pid 7001"); n != 1 {
+		t.Errorf("pid 7001 listed %d times", n)
+	}
+}
+
+// Android writes the Force stopping line before it deals with the process, so a step can come after the line: the
+// request is said to have found only what was there before it.
+func TestArknightsStopRequestSnapshot(t *testing.T) {
+	dir := testutil.TempDir(t)
+	var l fakeLogcat
+	l.procStart("12:10:00.000", 7101, arkBiliPkg, arkBiliPkg)
+	l.splash("12:10:01.000", 7101)
+	l.u8Login("12:10:10.000", 7101)
+	l.forceStop("12:10:30.000", arkBiliPkg, 6000)
+	l.gameLogin("12:10:30.020", 7101) // after the line
+	c := &collector{ctx: context.Background(), stage: dir}
+	c.stagedLogcats = []stagedLogcat{writeArk(t, dir, "logcat-mas_9-20261129-121000.txt", l.text())}
+	if err := c.arknightsLaunches(); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(c.lines, "\n")
+	t.Logf("section:\n%s", got)
+	for _, w := range []string{
+		"\n  mas_9 11-29 12:10:00.000 pid 7101（bilibili 服）：正常；进度：游戏登录 12:10:30.020；强停请求 12:10:30.000（pid 6000 发起，此时已到SDK 登录）；登录 12:10:10.000；游戏登录 12:10:30.020\n",
+		"\n  mas_9 被请求强停 1 个，其中请求时已到游戏登录的 0 个",
+	} {
+		if !strings.Contains(got, w) {
+			t.Errorf("no %q in:\n%s", w, got)
+		}
+	}
+	if strings.Contains(got, "此时已到游戏登录") {
+		t.Errorf("a step after the request counted as before it:\n%s", got)
+	}
+}
+
+// The copy that has the stop request has none of the steps before it (they are in the other copy): the request is
+// still said to have found them, but not the step that came after the line.
+func TestArknightsStopRequestStepsInOtherCopy(t *testing.T) {
+	dir := testutil.TempDir(t)
+	var a, b fakeLogcat
+	a.procStart("12:20:00.000", 7201, arkBiliPkg, arkBiliPkg)
+	a.splash("12:20:01.000", 7201)
+	a.loadAssets("12:20:03.000", 7201)
+	a.updateResult("12:20:05.000", 7201)
+	a.u8Login("12:20:10.000", 7201)
+	b.procStart("12:20:00.000", 7201, arkBiliPkg, arkBiliPkg)
+	b.forceStop("12:20:30.000", arkBiliPkg, 6000)
+	b.gameLogin("12:20:30.020", 7201)
+	c := &collector{ctx: context.Background(), stage: dir}
+	c.stagedLogcats = []stagedLogcat{
+		writeArk(t, dir, "logcat-mas_a-20261129-122100.txt", b.text()),
+		writeArk(t, dir, "logcat-mas_a-20261129-121900.txt", a.text()),
+	}
+	if err := c.arknightsLaunches(); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(c.lines, "\n")
+	t.Logf("section:\n%s", got)
+	for _, w := range []string{
+		"\n  mas_a 11-29 12:20:00.000 pid 7201（bilibili 服）：正常；进度：游戏登录 12:20:30.020；强停请求 12:20:30.000（pid 6000 发起，此时已到SDK 登录）；登录 12:20:10.000；游戏登录 12:20:30.020\n",
+		"\n  mas_a 被请求强停 1 个，其中请求时已到游戏登录的 0 个",
+	} {
+		if !strings.Contains(got, w) {
+			t.Errorf("no %q in:\n%s", w, got)
+		}
+	}
+}
+
+// The system writes the Force stopping line before it deals with the process, so the game's login can come in the
+// same millisecond after it. A copy that has both lines knows the order; two copies merged do not, and a step within
+// the request's millisecond is not counted as found by it.
+func TestArknightsStopRequestSameMillisecond(t *testing.T) {
+	dir := testutil.TempDir(t)
+	var one, a, b fakeLogcat
+	steps := func(l *fakeLogcat, pid int) {
+		l.procStart("13:00:00.000", pid, arkBiliPkg, arkBiliPkg)
+		l.splash("13:00:01.000", pid)
+		l.u8Login("13:00:10.000", pid)
+	}
+	steps(&one, 7301)
+	one.forceStop("13:00:30.000", arkBiliPkg, 6000)
+	one.gameLogin("13:00:30.000", 7301)
+	steps(&a, 7302) // two copies, both with the stop and the login after it
+	a.forceStop("13:00:30.000", arkBiliPkg, 6000)
+	a.gameLogin("13:00:30.000", 7302)
+	b.procStart("13:00:00.000", 7302, arkBiliPkg, arkBiliPkg)
+	b.forceStop("13:00:30.000", arkBiliPkg, 6000)
+	b.gameLogin("13:00:30.000", 7302)
+	c := &collector{ctx: context.Background(), stage: dir}
+	c.stagedLogcats = []stagedLogcat{
+		writeArk(t, dir, "logcat-mas_b-20261129-130000.txt", one.text()),
+		writeArk(t, dir, "logcat-mas_c-20261129-130100.txt", b.text()),
+		writeArk(t, dir, "logcat-mas_c-20261129-125900.txt", a.text()),
+	}
+	if err := c.arknightsLaunches(); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(c.lines, "\n")
+	t.Logf("section:\n%s", got)
+	for _, w := range []string{
+		"\n  mas_b 11-29 13:00:00.000 pid 7301（bilibili 服）：正常；进度：游戏登录 13:00:30.000；强停请求 13:00:30.000（pid 6000 发起，此时已到SDK 登录）；登录 13:00:10.000；游戏登录 13:00:30.000\n",
+		"\n  mas_b 被请求强停 1 个，其中请求时已到游戏登录的 0 个",
+		"\n  mas_c 11-29 13:00:00.000 pid 7302（bilibili 服）：正常；进度：游戏登录 13:00:30.000；强停请求 13:00:30.000（pid 6000 发起，此时已到SDK 登录）；登录 13:00:10.000；游戏登录 13:00:30.000\n",
+		"\n  mas_c 被请求强停 1 个，其中请求时已到游戏登录的 0 个",
+	} {
+		if !strings.Contains(got, w) {
+			t.Errorf("no %q in:\n%s", w, got)
+		}
+	}
+}
+
+// Across midnight: the request at 23:59:59.990, the login 20 ms later, on the next day, which as a clock reading is
+// the earlier one.
+func TestArknightsStopRequestAcrossMidnight(t *testing.T) {
+	dir := testutil.TempDir(t)
+	var a, b fakeLogcat
+	a.procStart("23:59:50.000", 7401, arkBiliPkg, arkBiliPkg)
+	a.splash("23:59:51.000", 7401)
+	a.u8Login("23:59:55.000", 7401)
+	b.procStart("23:59:50.000", 7401, arkBiliPkg, arkBiliPkg)
+	b.forceStop("23:59:59.990", arkBiliPkg, 6000)
+	b.day = "11-30"
+	b.gameLogin("00:00:00.010", 7401)
+	c := &collector{ctx: context.Background(), stage: dir}
+	c.stagedLogcats = []stagedLogcat{
+		writeArk(t, dir, "logcat-mas_d-20261129-235930.txt", b.text()),
+		writeArk(t, dir, "logcat-mas_d-20261129-235900.txt", a.text()),
+	}
+	if err := c.arknightsLaunches(); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(c.lines, "\n")
+	t.Logf("section:\n%s", got)
+	for _, w := range []string{
+		"\n  mas_d 11-29 23:59:50.000 pid 7401（bilibili 服）：正常；进度：游戏登录 00:00:00.010；强停请求 23:59:59.990（pid 6000 发起，此时已到SDK 登录）；登录 23:59:55.000；游戏登录 00:00:00.010\n",
+		"\n  mas_d 被请求强停 1 个，其中请求时已到游戏登录的 0 个",
+	} {
+		if !strings.Contains(got, w) {
+			t.Errorf("no %q in:\n%s", w, got)
+		}
+	}
+}
+
+// The Init faileds and the downloads of two copies are merged each on its own: one copy has the classified Init failed
+// (and the other the same one, its stack cut off) and the SDK login, the other a short download. One of each is not
+// a tie to break by the count.
+func TestArknightsMergeInitFailedAndDownloads(t *testing.T) {
+	dir := testutil.TempDir(t)
+	var a, b fakeLogcat
+	a.procStart("14:00:00.000", 7501, arkBiliPkg, arkBiliPkg)
+	a.initFailed("14:00:05.000", 7501, arkInitDeep, arkReload)
+	a.u8Login("14:00:10.000", 7501)
+	b.procStart("14:00:00.000", 7501, arkBiliPkg, arkBiliPkg)
+	b.download("14:00:02.000", "14:00:02.300", arkBiliPkg, 300)
+	b.initFailed("14:00:05.000", 7501) // the same one, no stack
+	c := &collector{ctx: context.Background(), stage: dir}
+	c.stagedLogcats = []stagedLogcat{
+		writeArk(t, dir, "logcat-mas_e-20261129-140100.txt", b.text()),
+		writeArk(t, dir, "logcat-mas_e-20261129-135900.txt", a.text()),
+	}
+	if err := c.arknightsLaunches(); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(c.lines, "\n")
+	t.Logf("section:\n%s", got)
+	want := "\n  mas_e 11-29 14:00:00.000 pid 7501（bilibili 服）：重载失败；Init failed 14:00:05.000 B（点开始后的重载）；下载 14:00:02.000 0.3 秒；进度：SDK 登录 14:00:10.000；登录 14:00:10.000\n"
+	if !strings.Contains(got, want) {
+		t.Errorf("no %q in:\n%s", want, got)
+	}
+}
+
+// Two copies with different stop requests of one start (the later copy's buffer has lost the first): the first request
+// is the one listed, with its own sender and what it found; the second one's steps are not its.
+func TestArknightsTwoStopRequests(t *testing.T) {
+	dir := testutil.TempDir(t)
+	var a, b fakeLogcat
+	a.procStart("12:30:00.000", 7601, arkBiliPkg, arkBiliPkg)
+	a.splash("12:30:01.000", 7601)
+	a.u8Login("12:30:05.000", 7601)
+	a.forceStop("12:30:10.000", arkBiliPkg, 6000)
+	b.procStart("12:30:00.000", 7601, arkBiliPkg, arkBiliPkg)
+	b.gameLogin("12:30:20.000", 7601)
+	b.forceStop("12:30:30.000", arkBiliPkg, 6001)
+	c := &collector{ctx: context.Background(), stage: dir}
+	c.stagedLogcats = []stagedLogcat{
+		writeArk(t, dir, "logcat-mas_f-20261129-123100.txt", b.text()),
+		writeArk(t, dir, "logcat-mas_f-20261129-122900.txt", a.text()),
+	}
+	if err := c.arknightsLaunches(); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(c.lines, "\n")
+	t.Logf("section:\n%s", got)
+	for _, w := range []string{
+		"\n  mas_f 11-29 12:30:00.000 pid 7601（bilibili 服）：正常；进度：游戏登录 12:30:20.000；强停请求 12:30:10.000（pid 6000 发起，此时已到SDK 登录）；登录 12:30:05.000；游戏登录 12:30:20.000\n",
+		"\n  mas_f 被请求强停 1 个，其中请求时已到游戏登录的 0 个",
+	} {
+		if !strings.Contains(got, w) {
+			t.Errorf("no %q in:\n%s", w, got)
+		}
 	}
 }

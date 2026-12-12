@@ -12,11 +12,14 @@ import (
 type Window struct {
 	// Edge is the historical name of the owned app-window flag; macOS uses Chrome.
 	Edge    bool
+	Wails   bool
+	PID     uint32
 	Started time.Time
 	Done    <-chan struct{}
 }
 
-func LaunchWindow(_, url string) (*Window, error) { return launchChromeWindow(url, false) }
+func LaunchWindow(_, url string) (*Window, error)                       { return launchChromeWindow(url, false) }
+func LaunchWindowLogged(_, url string, _ *logx.Logger) (*Window, error) { return LaunchWindow("", url) }
 
 func launchChromeWindow(url string, chrome bool) (*Window, error) {
 	w, err := host.LaunchManagerWindow(url, chrome)

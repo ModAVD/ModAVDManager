@@ -126,7 +126,16 @@ const (
 	// QuietNotifs turns off the system's data warning and limit; apps' notifications stay (modavd only,
 	// ModAVD/ModAVD#359).
 	QuietNotifs = "modavd-quietnotifs.sh"
+	// LaunchPrefetch replays into the page cache, after a boot, the file ranges the game played last read at its last
+	// start, and records them while there is no record (read-only for the game's files, modavd only,
+	// ModAVD/ModAVD#509). It runs PrefetchTool.
+	LaunchPrefetch = "modavd-prefetch.sh"
 )
+
+// PrefetchTool is the guest program LaunchPrefetch runs: built from ModAVD's prefetch/ with the NDK and carried by
+// the package next to the execution bridge (sdk\emulator\resources\modavd), not by modavd itself. It goes to
+// Remote(PrefetchTool).
+const PrefetchTool = "modavd-prefetch"
 
 // RemoteDir is where the scripts go in the guest.
 const RemoteDir = "/data/local/tmp"

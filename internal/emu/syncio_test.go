@@ -215,7 +215,7 @@ func TestSyncIOQemuArgs(t *testing.T) {
 
 func TestSyncIOOff(t *testing.T) {
 	m, inst := syncIOManager(t)
-	for _, v := range []string{"off", "OFF", " off "} {
+	for _, v := range []string{"off", "OFF", " off ", "0", "no"} {
 		t.Setenv(envSyncIO, v)
 		if got := m.syncIOQemuArgs(inst, envSettings(inst)); got != nil {
 			t.Errorf("%s=%q: got %q", envSyncIO, v, got)
@@ -227,8 +227,8 @@ func TestSyncIOOff(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(inst.Dir, cstFileName)); err == nil {
 		t.Error("switched off, yet a table was written")
 	}
-	// anything else is not "off"
-	for _, v := range []string{"0", "no", "on"} {
+	// anything else is not off
+	for _, v := range []string{"1", "yes", "on", "enable"} {
 		t.Setenv(envSyncIO, v)
 		if got := m.syncIOQemuArgs(inst, envSettings(inst)); len(got) != 4 {
 			t.Errorf("%s=%q: got %q", envSyncIO, v, got)
