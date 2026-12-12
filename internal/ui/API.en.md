@@ -161,6 +161,8 @@ data: {}                    every 15 seconds
 
 `ProxyView` is all the fields of `AppProxyResult` (the same as the `data` of `modavd proxy <i> --json`: `index`, `enabled`, `server`, `apps`, `dns`, `applied`, `notes`, `guest`, `guest_error`, `error`; `guest_error` is the reason when the instance is running but the guest cannot be queried), plus `mark`: a `ProxyMark` when the instance is running, has finished booting, is not booting or shutting down, and the setting is on with a non-empty list; otherwise `null`.
 
+Send `{"enabled":false,"server":""}` with `PUT` to clear the address and turn off the proxy while keeping the app list. This is equivalent to `modavd proxy <i> --clear` (or `--server=`). Sending only `{"enabled":false}` keeps the address. An empty address is invalid if the proxy stays on.
+
 - `applied`: `""` for GET; for PUT it is `now` (already in effect in the guest), `failed` (the guest did not accept it, `error` says why), `booting` (booting; takes effect right after the boot completes), `next_boot` (not running), `off` (turned off; neither its program nor its rules remain in the guest).
 - `ProxyMark` is `{"index","tone","text"}`:
   - `ok`: the program in the guest is running, the rules are in place, and the proxy is reachable.

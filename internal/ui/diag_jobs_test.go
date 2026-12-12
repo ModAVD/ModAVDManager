@@ -14,6 +14,7 @@ import (
 
 	"modavd/internal/components"
 	"modavd/internal/errs"
+	"modavd/internal/i18n"
 	"modavd/internal/logx"
 	"modavd/internal/report"
 	"modavd/internal/root"
@@ -177,6 +178,29 @@ func TestComponentsRejectedWhileStarting(t *testing.T) {
 	expectError(t, h.do("POST", "/api/components/fetch", fetchBody("")), http.StatusConflict, errs.Busy)
 	close(gate)
 	h.waitJob(sj.ID, stateIs(stateDone))
+}
+
+func TestCollectEnglishKeepsReportSummary(t *testing.T) {
+	defer i18n.Set(i18n.Current())
+	i18n.Set(i18n.English)
+	const summary = report.PrivacyNote + "\r\n收集耗时：7.0 秒\r\n"
+	old := diagCollect
+	t.Cleanup(func() { diagCollect = old })
+	diagCollect = func(context.Context, *root.Root, report.CollectOptions) (*report.CollectResult, error) {
+		return &report.CollectResult{ZipPath: "report.zip", Summary: summary, PrivacyNote: report.PrivacyNote}, nil
+	}
+	h := newHarness(t, func(o *Options) {
+		o.newDiagBackend = func(log *logx.Logger) diagBackend { return newRealDiagBackend(&root.Root{}, log) }
+	})
+	var j jobView
+	expect(t, h.do("POST", "/api/diag/collect", "{}"), http.StatusAccepted, &j)
+	res := h.waitJob(j.ID, stateIs(stateDone)).Result.(map[string]any)
+	if res["summary"] != summary {
+		t.Errorf("report summary translated: %q", res["summary"])
+	}
+	if note := i18n.T(report.PrivacyNote); note == report.PrivacyNote || res["privacy_note"] != note {
+		t.Errorf("privacy note not localized: %q", res["privacy_note"])
+	}
 }
 
 func TestCollectInstanceSelection(t *testing.T) {
