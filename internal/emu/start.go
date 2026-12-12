@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"modavd/internal/adb"
@@ -57,11 +58,15 @@ type progressor struct {
 	bootExpect time.Duration
 	// bootTick: how often the boot wait moves the bar; zero: bootTickInterval
 	bootTick time.Duration
+	// mu: the after-boot setup runs its steps in parallel lanes (afterBoot), each of which may report
+	mu sync.Mutex
 }
 
 // readyPercent tells the setup's record that done of total after-boot steps are done.
 func (p *progressor) readyPercent(done, total int) {
 	if p != nil {
+		p.mu.Lock()
+		defer p.mu.Unlock()
 		p.ready.percent(done, total)
 	}
 }
@@ -70,6 +75,8 @@ func (p *progressor) emit(step, msg string, done int) {
 	if p == nil {
 		return
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	switch step {
 	case "vulkan_fix", "tune", "ime", "first_boot":
 		p.lastStep = step
@@ -550,7 +557,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			prog.emit("launch", fmt.Sprintf("实例 %d 的模拟器已拉起（pid %d），等安卓开机", i, p.PID), progressLaunch)
 		}
 
-		// A launched boot of an instance set up before mounts the guest library fixes under the boot animation; the
+		// A launched boot of an instance set up before mounts the guest library fixes while it boots; the
 		// first boot of a new one leaves them to afterBoot (system_server's very first start is not cut short).
 		waitCtx, cancelWait := context.WithCancelCause(ctx)
 		var observed host.Process
@@ -735,9 +742,13 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// Callers write to /sdcard right after start (10-31 measurements): it is not there yet at sys.boot_completed,
 	// takes another 1–3 s to accept a new file after it is mounted, and the zygote restart of the guest library fixes
 	// takes it
-	// away again for about 7 s. Usually ready long before the setup is done, so this costs nothing then.
-	prog.ready.sdcard()
-	sdcardReady := m.waitSDCard(ctx, i)
+	// away again for about 7 s. The setup's lanes wait for it alongside, after those restarts (afterBoot); a serial
+	// setup leaves it to here.
+	sdcardReady := ab.SDCardReady
+	if !ab.SDCardChecked {
+		prog.readySDCard()
+		sdcardReady = m.waitSDCard(ctx, i)
+	}
 	if stopped := setupStopped(); stopped != nil {
 		return nil, stopped
 	}
@@ -837,6 +848,7 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 	nextTick, nextReport := started.Add(tick), started.Add(bootReportInterval)
 	// booted: when the emulator was first seen to report Android booted; lastRegister: the last RegisterBooted try
 	var booted, lastRegister time.Time
+	wokeOnReport := false // the wait was cut short by bootcompleted.ini (see the sleep below)
 	for {
 		if err := ctxErr(ctx); err != nil {
 			return host.Process{}, err
@@ -853,6 +865,7 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 			// before the getprop, which may take seconds: a cancel then must find qemu already recorded
 			onQemu(p)
 		}
+		answered := false
 		if found {
 			if m.bootStopped(i, p) {
 				return host.Process{}, errBootStopped
@@ -860,7 +873,8 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 			if bootWindowClosing(p) {
 				return host.Process{}, errBootClosing
 			}
-			done, answered := waitBootProbe(m, ctx, i, statusAdbTimeout, !launched)
+			var done bool
+			done, answered = waitBootProbe(m, ctx, i, statusAdbTimeout, !launched)
 			if context.Cause(ctx) == errBootStopped || m.bootStopped(i, p) {
 				return host.Process{}, errBootStopped
 			}
@@ -878,7 +892,8 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 		// Android is up but adb does not answer: register the instance with a private server that came up (or was
 		// restarted) after the emulator's own registration, and stop waiting once that has not helped for a while.
 		if found {
-			if booted.IsZero() && emulatorReportedBoot(m.Root, i, p) {
+			// (adb answering, only not booted yet, is the moment between the guest's report and the emulator's file)
+			if booted.IsZero() && !answered && emulatorReportedBoot(m.Root, i, p) {
 				booted = time.Now()
 				m.Log.Infof("实例 %d 的模拟器已报告安卓开机完成，等私有 adb 连上", i)
 			}
@@ -924,8 +939,37 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 			}
 			nextTick = now.Add(tick)
 		}
-		if !sleepOrDone(ctx, bootPollInterval) {
+		// the emulator writes bootcompleted.ini when the guest reports the boot done: asked again at once then, not up to
+		// a poll later (half a second of every boot on average)
+		// (once per boot: should getprop still say no, the polls go on at their pace)
+		watch := found && booted.IsZero() && !wokeOnReport
+		if !sleepUntilReported(ctx, bootPollInterval, func() bool {
+			if watch && emulatorReportedBoot(m.Root, i, p) {
+				wokeOnReport = true
+			}
+			return wokeOnReport && watch
+		}) {
 			return host.Process{}, ctxErr(ctx)
+		}
+	}
+}
+
+// bootReportPoll: how often the boot wait looks at bootcompleted.ini between two polls (a stat, no adb).
+var bootReportPoll = 100 * time.Millisecond
+
+// sleepUntilReported sleeps d, or less once reported says yes (looked at every bootReportPoll); false when ctx ended.
+func sleepUntilReported(ctx context.Context, d time.Duration, reported func() bool) bool {
+	end := time.Now().Add(d)
+	for {
+		left := time.Until(end)
+		if left <= 0 {
+			return true
+		}
+		if !sleepOrDone(ctx, min(left, bootReportPoll)) {
+			return false
+		}
+		if reported() {
+			return true
 		}
 	}
 }

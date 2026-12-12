@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"modavd/internal/adb"
@@ -61,6 +63,8 @@ type afterBootResult struct {
 	// SetupPending: a guest library fix this boot still needs was left out (an app was in the foreground or an install
 	// was running, see ensureGuestFixes); the setup marker has to stay so that a later start mounts it.
 	SetupPending bool
+	// SDCardChecked: the lanes waited for /sdcard alongside (waitSDCardUntil); SDCardReady is what came of it
+	SDCardChecked, SDCardReady bool
 }
 
 // bootSetup is how much of a boot's one-time setup a start owes.
@@ -104,7 +108,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	if err := ctxErr(ctx); err != nil {
 		return r, err
 	}
-	p, running, err := m.findQemu(i)
+	p, running, err := afterBootFindQemu(m, i)
 	if err != nil {
 		return r, err
 	}
@@ -121,7 +125,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		func() { chainBefore = m.setDirectChain(ctx, inst, settings) },
 		func() {
 			// 0a) the guest library fixes (Vulkan driver, ARM translation layer, graphics library). A launched boot of an
-			//     initialized instance has mounted them during the boot animation already (earlyGuestFixes): this only
+			//     initialized instance has mounted them while it booted already (earlyGuestFixes): this only
 			//     finds them mounted. Otherwise mounting them restarts zygote, system_server and every app, so it comes
 			//     first: everything below then runs on the framework that stays, and a change the package manager
 			//     writes with a delay (the stock launcher removed by the first-boot setup) is not lost with the restart.
@@ -158,153 +162,152 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		//     script starts the game; after 0a and 0b, whose framework restarts would drop what it read through the
 		//     FUSE view. Every mode: the script replays once per boot and starts no second watcher
 		func() { m.setupLaunchPrefetch(ctx, inst, settings) },
-		func() {
-			prog.emit("tune", fmt.Sprintf("实例 %d 开机后调优", i), progressTune)
-			// 1) host scheduling: priority, X3D pinning; what the host has left sizes the busy loops of 8b
-			if !running {
-				spare = planHost(nil, hostCPUs(host.L3Groups()), m.otherQemus(p, cores), cores).Spare
-				return
-			}
-			note, plan := m.tuneHostScheduling(p, cores, settings)
-			spare = plan.Spare
-			m.Log.Infof("实例 %d 宿主调度: %s", i, note)
-			if root.CurrentPlatform().Windows() {
-				// hybrid cores or not (ModAVD/ModAVD#290): whether the line above matters on this host
-				m.Log.Infof("实例 %d 宿主处理器核: %s", i, host.CoreClassesText(host.CoreClasses()))
-			}
-		},
-		func() {
-			if !root.CurrentPlatform().Windows() {
-				return
-			}
-			// 2) screenshot shared memory: SHM_videmulator<port> only exists while streaming, and a static screen
-			//    stays black in it, so force one SurfaceFlinger repaint afterwards (1004 needs root)
-			if _, err := adb.Console(ctx, port, "screenrecord webrtc start", 10*time.Second); err != nil {
-				m.Log.Warnf("实例 %d 开启截图共享内存失败: %v", i, err)
-			}
-			m.shell(ctx, i, "su 0 service call SurfaceFlinger 1004", 0)
-		},
-		func() {
-			// 3) disk and screenshot channel state into the log (write_cache is root-only)
-			wc := m.su(ctx, i, "cat /sys/block/vd*/queue/write_cache | sort -u", 0)
-			if !root.CurrentPlatform().Windows() {
-				m.Log.Infof("实例 %d 磁盘缓存: %s", i, orText(joinNonEmptyLines(wc.Out, " / "), "读不到"))
-				return
-			}
-			shm := "缺失"
-			if host.SharedMemoryExists(shmName(ports, i)) {
-				shm = "在"
-			}
-			m.Log.Infof("实例 %d 磁盘缓存: %s；截图共享内存 %s: %s", i, orText(joinNonEmptyLines(wc.Out, " / "), "读不到"),
-				shmName(ports, i), shm)
-		},
-		// 3b) data partition raised by `set --data-gb` or the automatic growth: the emulator grew the disk, grow the
-		//     file system (online); then record /data's free space for the next start's automatic growth (autogrow.go)
-		func() { m.checkDataSpace(ctx, i) },
-		// 4) shorter guest dirty writeback (less lost on a hard kill; not persistent, so every boot)
-		func() { m.setupGuestWriteback(ctx, i) },
-		// 5) free page reporting: binding the driver resets the order to pageblock_order, set it afterwards
-		func() { m.setupBalloon(ctx, i) },
-		func() {
-			// 6) cpuinfo of the ARM translation layer: one entry per vCPU, or Unity picks the lowest quality
-			if !bridgeGuestSupported(inst.Config) {
-				return // native ARM64 guests have no x86-to-ARM translation layer
-			}
-			if remote, ok := m.pushGuestScript(ctx, i, guest.CPUInfoBind); ok {
-				res := m.shell(ctx, i, "su 0 sh "+remote, 0)
-				m.Log.Infof("实例 %d ARM 转译 cpuinfo: %s 核", i, orText(strings.TrimSpace(res.Out), "?"))
-			}
-		},
-		func() {
-			// 7) nobody taps crash / ANR dialogs on an unattended instance and they cover the game (persistent)
-			m.shell(ctx, i, "settings put global hide_error_dialogs 1", 0)
-		},
-		func() {
-			// 7b) NetworkWatchlistService hashes every APK in full once a day has passed since the last boot (about
-			//     4 GB into the page cache, the whole guest RAM then stays resident on the host). Read when
-			//     system_server starts: effective from the next boot
-			res := m.shell(ctx, i, "settings put global network_watchlist_enabled 0", 0)
-			if res.Code != 0 {
-				m.Log.Warnf("实例 %d 关闭 NetworkWatchlistService 失败（下次开机仍会把安装包整个读一遍）: %s",
-					i, orText(tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code)))
-			}
-		},
-		func() {
-			// 7c) installing APKs from any source (persistent; every boot covers newly installed apps): an emulator
-			//     is no phone. Toggles the user changed stay; every install still asks in the system installer
-			res := m.shell(ctx, i, allowInstallSourcesScript, 0)
-			if res.Code != 0 {
-				m.Log.Warnf("实例 %d 放开「安装未知应用」没做完（这些来源装 APK 仍会被拦）: %s",
-					i, orText(tail(strings.Join(strings.Fields(res.Out), " "), 300), fmt.Sprintf("退出码 %d", res.Code)))
-			} else if strings.TrimSpace(res.Out) != "" {
-				m.Log.Debugf("实例 %d 本次允许安装未知应用: %s", i, strings.Join(strings.Fields(res.Out), " "))
-			}
-		},
-		// 7d) host input method: install, enable, make it the default by the rules (every boot)
-		// (logPath is this boot's emulator log unless the instance was simply adopted)
-		func() {
-			r.HostIME = m.setupHostIme(ctx, i, mode != setupAdopted, logPath, prog)
-			m.setupGuestInstaller(ctx, i)
-			prog.readyStep(readyStepTune)
-		},
-		// 8) network: Wi-Fi always on (games then skip "not on Wi-Fi" prompts); fastpath sends bulk traffic over
-		//    eth0 (the virtual Wi-Fi alone does about 6 MB/s). The Wi-Fi switch persists in /data: set every boot
-		func() { m.setupNetwork(ctx, i) },
-		// 8b) no vCPU halts while the data disk is busy with small requests (see the script's header)
-		func() { m.setupIdlepoll(ctx, i, idlepollCap(cores, spare)) },
-		func() {
-			// 9) guest logs follow the latest per-instance policy, including after a guest-only reboot.
-			if _, err := m.applyDiagnosticGuest(ctx, i); err != nil {
-				m.Log.Warnf("实例 %d 设置日志缓冲区失败: %v", i, err)
-			}
-			r.LogcatFile = m.ensureLogcat(ctx, i)
-		},
-		func() {
-			if !m.initialized(i) {
-				prog.needReady()
-				prog.emit("first_boot", fmt.Sprintf("实例 %d 首次开机初始化", i), progressFirstBoot)
-				m.firstBootInit(ctx, i)
-				r.FirstBoot = true
-				prog.readyStep(readyStepTune)
-				return
-			}
-			// 9b) the stock launcher stays removed (pixellauncher.go): an older start lost its removal to a restart
-			if mode != setupAdopted {
-				m.ensurePixelLauncherRemoved(ctx, i)
-			}
-		},
-		func() {
-			// Changing the switch while running takes effect after reboot. Adopting an
-			// already configured boot must keep the current watcher and its timers.
-			if mode != setupAdopted {
-				m.setupAppKeepalive(ctx, i)
-			}
-		},
-		// 10) A plain adopt keeps this boot's orientation, including a turn made after boot.
-		func() {
-			if mode != setupAdopted || r.FirstBoot {
-				m.setupOrientation(ctx, inst, orientation)
-			}
-		},
-		// 10b) hand the clusters the guest freed back to the host, at most once a day (best effort, see autotrim.go)
-		func() { m.autoTrim(ctx, i, mode) },
-		// 12) download disks (dldisk.go). After the guest library fixes (0a): the framework restart there remounts the
-		//     shared storage, and a disk mounted on it before would be gone with it
-		func() { m.setupDownloadDisk(ctx, i, settings) },
-		// 12a) Arknights' resource files watched, and what they hold when the game cannot load them (reswatch.go,
-		//      ModAVD/ModAVD#89). Also after 0a: a scene compares /data/media with the FUSE view, which the framework
-		//      restart there mounts anew. Every mode, an adopted instance too: the script starts no second watcher
-		func() { m.setupResWatch(ctx, i, settings) },
-		// 12b) listed games that have not chosen a display mode start in Vulkan (vkmode.go, ModAVD#222)
-		func() { m.setupVulkanMode(ctx, i) },
-		// 12c) the guest library fixes of 0a written into the instance's own overlay when it boots with a writable system
-		//      image (guestbake.go, ModAVD/ModAVD#520): its next boots skip the mount and the zygote restart. Late:
-		//      nothing of this boot needs it, and only a boot that has something to write takes a second or two
-		func() { m.bakeGuestFixes(ctx, inst, settings, mode) },
-		// 13) the guest's clock source into the log, its kernel log's clock lines saved when an x86_64 guest is not on
-		//     tsc (clocksource.go, ModAVD#110). Last: the later the one read, the more of a fallback during boot it sees
-		func() { m.recordClocksource(ctx, inst) },
+		func() { prog.emit("tune", fmt.Sprintf("实例 %d 开机后调优", i), progressTune) },
 	}
+
+	// The tuning below runs after the framework restarts of 0a and 0b. Each step is a few adb round trips (an adb.exe,
+	// a guest shell, often a Java command) that wait on nothing but the guest; run one after another they took about
+	// 5 s of every boot (12-11, ModAVD/ModAVD#521). On an initialized instance they run in parallel lanes, a lane
+	// keeping the order its steps need; the first boot of a new instance keeps the serial order of tail (its setup
+	// installs, removes and restarts things the other steps would race with).
+	tune := func() {
+		// 1) host scheduling: priority, X3D pinning; what the host has left sizes the busy loops of 8b
+		if !running {
+			spare = planHost(nil, hostCPUs(host.L3Groups()), m.otherQemus(p, cores), cores).Spare
+			return
+		}
+		note, plan := m.tuneHostScheduling(p, cores, settings)
+		spare = plan.Spare
+		m.Log.Infof("实例 %d 宿主调度: %s", i, note)
+		if root.CurrentPlatform().Windows() {
+			// hybrid cores or not (ModAVD/ModAVD#290): whether the line above matters on this host
+			m.Log.Infof("实例 %d 宿主处理器核: %s", i, host.CoreClassesText(host.CoreClasses()))
+		}
+	}
+	shot := func() {
+		if !root.CurrentPlatform().Windows() {
+			return
+		}
+		// 2) screenshot shared memory: SHM_videmulator<port> only exists while streaming, and a static screen
+		//    stays black in it, so force one SurfaceFlinger repaint afterwards (1004 needs root)
+		if _, err := adb.Console(ctx, port, "screenrecord webrtc start", 10*time.Second); err != nil {
+			m.Log.Warnf("实例 %d 开启截图共享内存失败: %v", i, err)
+		}
+		m.shell(ctx, i, "su 0 service call SurfaceFlinger 1004", 0)
+	}
+	diskLog := func() {
+		// 3) disk and screenshot channel state into the log (write_cache is root-only); after 2, whose memory it names
+		wc := m.su(ctx, i, "cat /sys/block/vd*/queue/write_cache | sort -u", 0)
+		if !root.CurrentPlatform().Windows() {
+			m.Log.Infof("实例 %d 磁盘缓存: %s", i, orText(joinNonEmptyLines(wc.Out, " / "), "读不到"))
+			return
+		}
+		shm := "缺失"
+		if host.SharedMemoryExists(shmName(ports, i)) {
+			shm = "在"
+		}
+		m.Log.Infof("实例 %d 磁盘缓存: %s；截图共享内存 %s: %s", i, orText(joinNonEmptyLines(wc.Out, " / "), "读不到"),
+			shmName(ports, i), shm)
+	}
+	// 3b) data partition raised by `set --data-gb` or the automatic growth: the emulator grew the disk, grow the
+	//     file system (online); then record /data's free space for the next start's automatic growth (autogrow.go)
+	dataSpace := func() { m.checkDataSpace(ctx, i) }
+	// 4) shorter guest dirty writeback (less lost on a hard kill; not persistent, so every boot)
+	writeback := func() { m.setupGuestWriteback(ctx, i) }
+	// 5) free page reporting: binding the driver resets the order to pageblock_order, set it afterwards
+	balloon := func() { m.setupBalloon(ctx, i) }
+	cpuinfo := func() {
+		// 6) cpuinfo of the ARM translation layer: one entry per vCPU, or Unity picks the lowest quality
+		if !bridgeGuestSupported(inst.Config) {
+			return // native ARM64 guests have no x86-to-ARM translation layer
+		}
+		if remote, ok := m.pushGuestScript(ctx, i, guest.CPUInfoBind); ok {
+			res := m.shell(ctx, i, "su 0 sh "+remote, 0)
+			m.Log.Infof("实例 %d ARM 转译 cpuinfo: %s 核", i, orText(strings.TrimSpace(res.Out), "?"))
+		}
+	}
+	// 7, 7b) crash dialogs hidden, NetworkWatchlistService off (persistent; one shell)
+	persistent := func() { m.setupPersistentSettings(ctx, i) }
+	installSources := func() {
+		// 7c) installing APKs from any source (persistent; every boot covers newly installed apps): an emulator
+		//     is no phone. Toggles the user changed stay; every install still asks in the system installer
+		res := m.shell(ctx, i, allowInstallSourcesScript, 0)
+		if res.Code != 0 {
+			m.Log.Warnf("实例 %d 放开「安装未知应用」没做完（这些来源装 APK 仍会被拦）: %s",
+				i, orText(tail(strings.Join(strings.Fields(res.Out), " "), 300), fmt.Sprintf("退出码 %d", res.Code)))
+		} else if strings.TrimSpace(res.Out) != "" {
+			m.Log.Debugf("实例 %d 本次允许安装未知应用: %s", i, strings.Join(strings.Fields(res.Out), " "))
+		}
+	}
+	// 7d) host input method: install, enable, make it the default by the rules (every boot)
+	// (logPath is this boot's emulator log unless the instance was simply adopted)
+	ime := func() {
+		r.HostIME = m.setupHostIme(ctx, i, mode != setupAdopted, logPath, prog)
+		m.setupGuestInstaller(ctx, i)
+		prog.readyStep(readyStepTune)
+	}
+	// 8) network: Wi-Fi always on (games then skip "not on Wi-Fi" prompts); fastpath sends bulk traffic over
+	//    eth0 (the virtual Wi-Fi alone does about 6 MB/s). The Wi-Fi switch persists in /data: set every boot
+	network := func() { m.setupNetwork(ctx, i) }
+	// 8b) no vCPU halts while the data disk is busy with small requests (see the script's header); after 1 (spare)
+	idlepoll := func() { m.setupIdlepoll(ctx, i, idlepollCap(cores, spare)) }
+	logs := func() {
+		// 9) guest logs follow the latest per-instance policy, including after a guest-only reboot.
+		if _, err := m.applyDiagnosticGuest(ctx, i); err != nil {
+			m.Log.Warnf("实例 %d 设置日志缓冲区失败: %v", i, err)
+		}
+		r.LogcatFile = m.ensureLogcat(ctx, i)
+	}
+	firstBoot := func() {
+		if !m.initialized(i) {
+			prog.needReady()
+			prog.emit("first_boot", fmt.Sprintf("实例 %d 首次开机初始化", i), progressFirstBoot)
+			m.firstBootInit(ctx, i)
+			r.FirstBoot = true
+			prog.readyStep(readyStepTune)
+			return
+		}
+		// 9b) the stock launcher stays removed (pixellauncher.go): an older start lost its removal to a restart
+		if mode != setupAdopted {
+			m.ensurePixelLauncherRemoved(ctx, i)
+		}
+	}
+	keepalive := func() {
+		// Changing the switch while running takes effect after reboot. Adopting an
+		// already configured boot must keep the current watcher and its timers.
+		if mode != setupAdopted {
+			m.setupAppKeepalive(ctx, i)
+		}
+	}
+	// 10) A plain adopt keeps this boot's orientation, including a turn made after boot. After firstBoot in tail (it
+	//     reads r.FirstBoot); in the lanes the instance is initialized, so r.FirstBoot stays false.
+	orient := func() {
+		if mode != setupAdopted || r.FirstBoot {
+			m.setupOrientation(ctx, inst, orientation)
+		}
+	}
+	// 10b) hand the clusters the guest freed back to the host, at most once a day (best effort, see autotrim.go)
+	trim := func() { m.autoTrim(ctx, i, mode) }
+	// 12) download disks (dldisk.go). After the guest library fixes (0a): the framework restart there remounts the
+	//     shared storage, and a disk mounted on it before would be gone with it
+	dlDisk := func() { m.setupDownloadDisk(ctx, i, settings) }
+	// 12a) Arknights' resource files watched, and what they hold when the game cannot load them (reswatch.go,
+	//      ModAVD/ModAVD#89). Also after 0a: a scene compares /data/media with the FUSE view, which the framework
+	//      restart there mounts anew. Every mode, an adopted instance too: the script starts no second watcher. After 12
+	resWatch := func() { m.setupResWatch(ctx, i, settings) }
+	// 12b) listed games that have not chosen a display mode start in Vulkan (vkmode.go, ModAVD#222); after 12
+	vkMode := func() { m.setupVulkanMode(ctx, i) }
+	// 12c) the guest library fixes of 0a written into the instance's own overlay when it boots with a writable system
+	//      image (guestbake.go, ModAVD/ModAVD#520): its next boots skip the mount and the zygote restart. After 0a;
+	//      nothing else of this boot needs it, so a lane of its own
+	bake := func() { m.bakeGuestFixes(ctx, inst, settings, mode) }
+	// 13) the guest's clock source into the log, its kernel log's clock lines saved when an x86_64 guest is not on
+	//     tsc (clocksource.go, ModAVD#110). Last: the later the one read, the more of a fallback during boot it sees
+	clock := func() { m.recordClocksource(ctx, inst) }
+
+	tail := []func(){tune, shot, diskLog, dataSpace, writeback, balloon, cpuinfo, persistent, installSources, ime,
+		network, idlepoll, logs, firstBoot, keepalive, orient, trim, dlDisk, resWatch, vkMode, bake, clock}
+	total := len(steps) + len(tail)
 	for k, step := range steps {
 		if m.bootStopped(i, p) {
 			return r, errBootStopped
@@ -312,11 +315,155 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		if err := ctxErr(ctx); err != nil {
 			return r, err
 		}
-		prog.readyPercent(k, len(steps))
+		prog.readyPercent(k, total)
 		step()
 	}
-	prog.readyPercent(len(steps), len(steps))
+	if !afterBootParallel || !m.initialized(i) {
+		for k, step := range tail {
+			if m.bootStopped(i, p) {
+				return r, errBootStopped
+			}
+			if err := ctxErr(ctx); err != nil {
+				return r, err
+			}
+			prog.readyPercent(len(steps)+k, total)
+			step()
+		}
+		prog.readyPercent(total, total)
+		return r, ctxErr(ctx)
+	}
+
+	// Every lane holds the order its steps need: 8b sizes its loops by 1's spare; 3 names the memory 2 opened; the
+	// download disk's first round (12) judges free space on the file system 3b grew; 12a and 12b come after 12. Steps
+	// of different lanes have no order between them. The clock source (13) is read after all of them.
+	lanes := [][]func(){
+		{tune, idlepoll, writeback, balloon, trim},
+		{shot, diskLog, cpuinfo},
+		{persistent, installSources, ime, firstBoot, keepalive},
+		{network},
+		{logs},
+		{orient},
+		{dataSpace, dlDisk, resWatch, vkMode},
+		{bake},
+	}
+	var (
+		wg      sync.WaitGroup
+		done    atomic.Int32
+		stopped atomic.Bool
+		latch   sync.Once
+		stopErr error // why the lanes stopped, as first seen: a stop request taken back later still stopped them
+	)
+	done.Store(int32(len(steps)))
+	halt := func() bool {
+		if stopped.Load() {
+			return true
+		}
+		var why error
+		if err := ctxErr(ctx); err != nil {
+			why = err
+		} else if m.bootStopped(i, p) {
+			why = errBootStopped
+		}
+		if why == nil {
+			return false
+		}
+		latch.Do(func() { stopErr = why; stopped.Store(true) })
+		return true
+	}
+	for _, lane := range lanes {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for _, step := range lane {
+				if halt() {
+					return
+				}
+				step()
+				prog.readyPercent(int(done.Add(1)), total)
+			}
+		}()
+	}
+	// /sdcard (see waitSDCard), alongside: the framework restarts that take it away (0a, 0b) are behind. Once the
+	// lanes are done and it is still not there, the setup's record says that is what it waits for.
+	sdcard := make(chan struct{})
+	go func() {
+		defer close(sdcard)
+		r.SDCardReady = m.waitSDCardUntil(ctx, i, halt)
+	}()
+	r.SDCardChecked = true
+	wg.Wait()
+	select {
+	case <-sdcard:
+	default:
+		if !halt() {
+			prog.readySDCard()
+		}
+		<-sdcard
+	}
+	if stopped.Load() {
+		return r, stopErr
+	}
+	// The answer the sdcard lane got may be seconds old: Android can restart under the same QEMU while the lanes run
+	// (bootwatch.go). Ask once more now; only a no sends start back to its own timed wait.
+	if r.SDCardReady && m.shell(ctx, i, sdcardProbe, statusAdbTimeout).Code != 0 {
+		r.SDCardChecked, r.SDCardReady = false, false
+	}
+	if m.bootStopped(i, p) {
+		return r, errBootStopped
+	}
+	if err := ctxErr(ctx); err != nil {
+		return r, err
+	}
+	clock()
+	prog.readyPercent(total, total)
 	return r, ctxErr(ctx)
+}
+
+// afterBootFindQemu is how afterBoot finds the qemu it tunes and checks for a stop (m.findQemu, the real scan; a
+// variable for the tests).
+var afterBootFindQemu = (*Manager).findQemu
+
+// afterBootParallel: the tuning steps of afterBoot run in lanes (false: one after another, as before 12-11; a
+// variable for the tests).
+var afterBootParallel = true
+
+// setupPersistentSettings is steps 7 and 7b in one guest shell: nobody taps crash / ANR dialogs on an unattended
+// instance and they cover the game; NetworkWatchlistService hashes every APK in full once a day has passed since the
+// last boot (about 4 GB into the page cache, the whole guest RAM then stays resident on the host), read when
+// system_server starts, so effective from the next boot. Both persistent. The exit code is the watchlist's.
+func (m *Manager) setupPersistentSettings(ctx context.Context, i int) {
+	res := m.shell(ctx, i, persistentSettingsCommand, 0)
+	if res.Code != 0 {
+		m.Log.Warnf("实例 %d 关闭 NetworkWatchlistService 失败（下次开机仍会把安装包整个读一遍）: %s",
+			i, orText(tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code)))
+	}
+}
+
+const persistentSettingsCommand = "settings put global hide_error_dialogs 1; settings put global network_watchlist_enabled 0"
+
+// statusMarker separates what a guest script printed when started from its `status` output, the two run in one shell.
+const statusMarker = "--modavd-status--"
+
+// cutStatus splits the output of "<start>; echo statusMarker; <status>": before is the start's output, status the
+// status's ("" when the marker is missing: the shell failed before it).
+func cutStatus(out string) (before, status string) {
+	before, status, found := strings.Cut(out, statusMarker)
+	if !found {
+		return out, ""
+	}
+	return before, strings.TrimLeft(status, "\r\n")
+}
+
+// withStatus is "<start>; echo statusMarker; su 0 sh <remote> status".
+func withStatus(start, remote string) string {
+	return start + "; echo " + statusMarker + "; su 0 sh " + remote + " status"
+}
+
+// waitSDCardUntil is waitSDCard that also gives up once halt says the boot is being stopped.
+func (m *Manager) waitSDCardUntil(ctx context.Context, i int, halt func() bool) bool {
+	return pollUntil(ctx, sdcardMountWait, 500*time.Millisecond, func() bool {
+		return halt() || m.shell(ctx, i, sdcardProbe, statusAdbTimeout).Code == 0
+	}) && !halt()
 }
 
 // affinityLockWait is how long tuneHostScheduling waits for the lock around read-choose-pin.
@@ -640,19 +787,22 @@ func balloonState(out string, order int) (bound, current string, ok bool) {
 }
 
 func (m *Manager) setupNetwork(ctx context.Context, i int) {
-	m.shell(ctx, i, "su 0 svc wifi enable", 0)
 	remote, ok := m.pushGuestScript(ctx, i, guest.WifiFastpath)
 	if !ok {
+		m.shell(ctx, i, wifiEnableCommand, 0)
 		return
 	}
-	m.shell(ctx, i, "su 0 sh "+remote+" on; su 0 sh "+remote+" daemon", 0)
-	status := m.shell(ctx, i, "su 0 sh "+remote+" status", 0).Out
+	// Wi-Fi on, fastpath on, its watcher, its status: one guest shell
+	_, status := cutStatus(m.shell(ctx, i, withStatus(wifiEnableCommand+"; su 0 sh "+remote+" on; su 0 sh "+remote+" daemon",
+		remote), 0).Out)
 	if warn, msg := fastpathReport(i, status); warn {
 		m.Log.Warnf("%s", msg)
 	} else {
 		m.Log.Infof("%s", msg)
 	}
 }
+
+const wifiEnableCommand = "su 0 svc wifi enable"
 
 // fastpathReport judges `mas-wifi-fastpath.sh status`: the IPv4 rule is in place, or at least the watcher runs
 // (right after boot eth0 often has no routing table yet; the watcher adds the rule within 10 s once it has).
@@ -699,8 +849,7 @@ func (m *Manager) setupIdlepoll(ctx context.Context, i int, limit int) {
 	if !ok {
 		return
 	}
-	started := m.shell(ctx, i, fmt.Sprintf("su 0 sh %s daemon %d", remote, limit), 0).Out
-	status := m.shell(ctx, i, "su 0 sh "+remote+" status", 0).Out
+	started, status := cutStatus(m.shell(ctx, i, withStatus(fmt.Sprintf("su 0 sh %s daemon %d", remote, limit), remote), 0).Out)
 	if warn, msg := idlepollReport(i, started, status); warn {
 		m.Log.Warnf("%s", msg)
 	} else {

@@ -136,7 +136,7 @@ func (m *Manager) ensureGuestFixes(ctx context.Context, inst *avd.Instance, sett
 
 // earlyGuestFixes mounts the guest library fixes of a launched boot while that boot is still on its way: adb answers,
 // zygote runs, sys.boot_completed is not 1 yet. The zygote restart then cuts short a framework start nobody has seen,
-// and a window keeps showing the boot animation until the restarted framework is up, instead of the home screen going
+// and a window stays under the boot cover until the restarted framework is up, instead of the home screen going
 // away and coming back after the boot (11-15). Measured on a 1080p instance: adb answers about 11 s after the launch,
 // the boot completes about 5 s later.
 //
