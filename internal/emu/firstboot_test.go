@@ -168,12 +168,14 @@ func TestEnsureListLauncher(t *testing.T) {
 	list := home(lightLauncherHome)
 	install := step{"install -r " + r.LauncherAPK(), adb.Result{Out: "Success\n"}}
 	set := step{"cmd package set-home-activity --user 0 " + lightLauncherHome, adb.Result{}}
-	uninstall := step{"pm uninstall --user 0 " + legacyLauncherPackage, adb.Result{}}
+	uninstall := step{"pm uninstall --user 0 " + legacyLauncherPackage, adb.Result{Out: "Success\n"}}
+	listLegacy := "pm list packages --user 0 " + legacyLauncherPackage
 	show := step{"input keyevent KEYCODE_HOME", adb.Result{}}
 	version := func(line string) step {
 		return step{"pm list packages --show-versioncode --user 0 " + lightLauncherPackage, adb.Result{Out: line}}
 	}
 	v1 := version("package:" + lightLauncherPackage + " versionCode:1")
+	v2 := version("package:" + lightLauncherPackage + " versionCode:2")
 	for _, tc := range []struct {
 		name, recorded string
 		mode           bootSetup
@@ -192,12 +194,15 @@ func TestEnsureListLauncher(t *testing.T) {
 		{"legacy now Pixel", legacyLauncherPackage, setupLaunched, []step{pixel}, false},
 		{"Pixel now legacy", "pixel", setupLaunched, []step{legacy}, false},
 		{"third party", legacyLauncherPackage, setupLaunched, []step{home("other.home/.Home")}, false},
+		{"manual list selection", legacyLauncherPackage, setupLaunched, []step{list}, false},
 		{"resolver", "pixel", setupLaunched, []step{home("android/.ResolverActivity")}, false},
 		{"malformed", legacyLauncherPackage, setupLaunched, []step{home(legacyLauncherPackage + "/")}, false},
 		{"probe failed", legacyLauncherPackage, setupLaunched, []step{{resolveHome, adb.Result{Code: 1, Out: legacy.result.Out}}}, false},
 		{"install failed", "pixel", setupLaunched, []step{pixel, {install.command, adb.Result{Code: 1}}}, false},
 		{"set failed", legacyLauncherPackage, setupLaunched, []step{legacy, install, {set.command, adb.Result{Code: 1}}}, false},
 		{"switch not confirmed", legacyLauncherPackage, setupLaunched, []step{legacy, install, set, legacy}, false},
+		{"lost Pixel confirmation", "pixel", setupLaunched, []step{pixel, install, set, {resolveHome, adb.Result{Code: 1}}}, false},
+		{"uninstall failed", legacyLauncherPackage, setupLaunched, []step{legacy, install, set, list, {uninstall.command, adb.Result{Code: 1}}}, false},
 		{"legacy", legacyLauncherPackage, setupLaunched, []step{legacy, install, set, list, uninstall, show}, true},
 		{"Pixel", "pixel", setupLaunched, []step{pixel, install, set, list, show}, true},
 	} {
@@ -205,10 +210,14 @@ func TestEnsureListLauncher(t *testing.T) {
 			before := `{"instances":{"1":{"initialized":true,"launcher":"` + tc.recorded + `"}}}`
 			writeTestFile(t, r.MetadataPath(), before)
 			steps := tc.steps
+			attempted := false
 			next := func(command string) adb.Result {
 				t.Helper()
 				if len(steps) == 0 || steps[0].command != command {
 					t.Fatalf("unexpected command %q, remaining steps: %v", command, steps)
+				}
+				if command == set.command {
+					attempted = true
 				}
 				res := steps[0].result
 				steps = steps[1:]
@@ -222,11 +231,40 @@ func TestEnsureListLauncher(t *testing.T) {
 			if len(steps) != 0 {
 				t.Fatalf("missing steps: %v", steps)
 			}
-			if !tc.switched {
+			if !tc.switched && !attempted {
 				if got, err := os.ReadFile(r.MetadataPath()); err != nil || string(got) != before {
 					t.Fatalf("metadata changed: %s, %v", got, err)
 				}
 				return
+			}
+			if !tc.switched {
+				meta := r.InstanceMeta(1)
+				if got, _ := meta.Get("launcher").Str(); got != tc.recorded || !meta.Has("launcherMigrationFrom") {
+					t.Fatalf("pending migration lost or recorded as complete: %q", got)
+				}
+				// A pending switch still leaves a third-party HOME and a running instance alone.
+				m.ensureListLauncher(1, setupOwed, g)
+				steps = []step{home("other.home/.Home")}
+				m.ensureListLauncher(1, setupLaunched, g)
+				if len(steps) != 0 || !r.InstanceMeta(1).Has("launcherMigrationFrom") {
+					t.Fatal("expected only a HOME probe")
+				}
+				// Android switched, but we lost the confirmation or the final write. Never press HOME again.
+				steps = []step{list, v2}
+				if tc.recorded == legacyLauncherPackage {
+					if tc.name == "uninstall failed" {
+						steps = append(steps, step{listLegacy, adb.Result{Out: "package:" + legacyLauncherPackage + "\r\n"}}, uninstall)
+					} else {
+						steps = append(steps, step{listLegacy, adb.Result{Out: "package:" + legacyLauncherPackage + ".other"}})
+					}
+				}
+				m.ensureListLauncher(1, setupLaunched, g)
+				if len(steps) != 0 {
+					t.Fatalf("missing recovery steps: %v", steps)
+				}
+			}
+			if r.InstanceMeta(1).Has("launcherMigrationFrom") {
+				t.Fatal("completed migration still pending")
 			}
 			if got, _ := r.InstanceMeta(1).Get("launcher").Str(); got != lightLauncherPackage {
 				t.Fatalf("launcher = %q", got)

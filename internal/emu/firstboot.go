@@ -2,6 +2,7 @@ package emu
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -202,6 +203,59 @@ func (m *Manager) updateListLauncher(i int, g guestIO) bool {
 	return false
 }
 
+// migrateListHome can lose adb or the final metadata write after Android has changed HOME. Save the
+// intent first so a later cold boot can finish our switch without claiming a user's manual selection.
+func (m *Manager) migrateListHome(i int, g guestIO, previous, pending string) bool {
+	res := g.shell(resolveHome, 0)
+	if res.Code != 0 {
+		return false
+	}
+	_, oldHome := parseLauncherComponent(previous, res.Out)
+	if oldHome {
+		if !m.installListAPK(i, g) {
+			return false
+		}
+		if err := m.Root.UpdateInstanceMeta(i, map[string]*jsonord.Value{
+			"launcherMigrationFrom": jsonord.NewString(previous),
+		}); err != nil {
+			m.Log.Warnf("实例 %d 桌面迁移记录写入失败，保留原桌面: %v", i, err)
+			return false
+		}
+		if !m.setListHome(i, g) {
+			return false
+		}
+	} else {
+		home := lastNonEmptyLine(res.Out)
+		if pending != previous || (home != lightLauncherHome && home != lightLauncherPackage+"/"+lightLauncherPackage+".MainActivity") {
+			return false
+		}
+		if !m.updateListLauncher(i, g) {
+			return false
+		}
+	}
+	// A previous attempt may already have removed µLauncher. Pixel has its own check after this step.
+	if previous == legacyLauncherPackage {
+		if !oldHome {
+			listed := g.shell("pm list packages --user 0 "+legacyLauncherPackage, 0)
+			if listed.Code != 0 {
+				return false
+			}
+			if !slices.Contains(outputLines(listed.Out), "package:"+legacyLauncherPackage) {
+				return true
+			}
+		}
+		removed := g.shell("pm uninstall --user 0 "+legacyLauncherPackage, 0)
+		if removed.Code != 0 || lastNonEmptyLine(removed.Out) != "Success" {
+			m.Log.Warnf("实例 %d 卸载旧桌面失败，下次开机再试: %s", i, removed.Out)
+			return false
+		}
+	}
+	if oldHome {
+		m.showListHome(i, g)
+	}
+	return true
+}
+
 // ensureListLauncher only migrates an initialized instance on a fresh launch. The previous start may have
 // been interrupted while the emulator kept running, so even setupOwed can have a user app in front.
 func (m *Manager) ensureListLauncher(i int, mode bootSetup, g guestIO) {
@@ -223,20 +277,17 @@ func (m *Manager) ensureListLauncher(i int, mode bootSetup, g guestIO) {
 		if previous == "pixel" {
 			previous = pixelLauncherPackage
 		}
-		if !isDefaultHome(g, previous) || !m.installListAPK(i, g) || !m.setListHome(i, g) {
+		pending, _ := meta.Get("launcherMigrationFrom").Str()
+		if !m.migrateListHome(i, g, previous, pending) {
 			return
 		}
-		// Pixel is handled by ensurePixelLauncherRemoved, which checks whether it is still installed.
-		if previous == legacyLauncherPackage {
-			g.shell("pm uninstall --user 0 "+legacyLauncherPackage, 0)
-		}
-		m.showListHome(i, g)
 	default:
 		return
 	}
 	if err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
 		meta.Set("launcher", jsonord.NewString(lightLauncherPackage))
 		meta.Set("launcherVersionCode", jsonord.NewInt(root.LauncherVersionCode))
+		meta.Delete("launcherMigrationFrom")
 		return nil
 	}); err != nil {
 		m.Log.Warnf("实例 %d 已切换应用列表桌面，但初始化记录没更新: %v", i, err)

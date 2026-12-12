@@ -1240,6 +1240,8 @@
   "实例 %d 转译层直接链接的总开关这次开机才打开，重启一次 zygote 让它生效（之后的开机由覆盖层里的开机脚本在 zygote 之前打开）": "Instance %d: the master switch of the translation layer's direct chaining was only turned on in this boot; zygote is restarted once so it takes effect (later boots have it on before zygote, from the init script in the overlay)",
   "实例 %d 已切换应用列表桌面，但初始化记录没更新: %v": "Instance %d switched to the app list launcher, but its setup record was not updated: %v",
   "实例 %d 桌面已换成应用列表": "Instance %d now uses the app list launcher",
+  "实例 %d 桌面迁移记录写入失败，保留原桌面: %v": "Instance %d: could not record launcher migration, keeping the previous home: %v",
+  "实例 %d 卸载旧桌面失败，下次开机再试: %s": "Instance %d: could not remove the old launcher, will retry on the next boot: %s",
   "实际优先级读不到（%v）": "actual priority unreadable (%v)",
   "实际优先级 %s（0x%x）": "actual priority %s (0x%x)",
   "实际亲和性掩码读不到（%v）": "actual affinity mask unreadable (%v)",
