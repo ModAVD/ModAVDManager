@@ -297,12 +297,16 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	resWatch := func() { m.setupResWatch(ctx, i, settings) }
 	// 12b) listed games that have not chosen a display mode start in Vulkan (vkmode.go, ModAVD#222); after 12
 	vkMode := func() { m.setupVulkanMode(ctx, i) }
+	// 12c) the guest library fixes of 0a written into the instance's own overlay when it boots with a writable system
+	//      image (guestbake.go, ModAVD/ModAVD#520): its next boots skip the mount and the zygote restart. After 0a;
+	//      nothing else of this boot needs it, so a lane of its own
+	bake := func() { m.bakeGuestFixes(ctx, inst, settings, mode) }
 	// 13) the guest's clock source into the log, its kernel log's clock lines saved when an x86_64 guest is not on
 	//     tsc (clocksource.go, ModAVD#110). Last: the later the one read, the more of a fallback during boot it sees
 	clock := func() { m.recordClocksource(ctx, inst) }
 
 	tail := []func(){tune, shot, diskLog, dataSpace, writeback, balloon, cpuinfo, persistent, installSources, ime,
-		network, idlepoll, logs, firstBoot, keepalive, orient, trim, dlDisk, resWatch, vkMode, clock}
+		network, idlepoll, logs, firstBoot, keepalive, orient, trim, dlDisk, resWatch, vkMode, bake, clock}
 	total := len(steps) + len(tail)
 	for k, step := range steps {
 		if m.bootStopped(i, p) {
@@ -340,6 +344,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		{logs},
 		{orient},
 		{dataSpace, dlDisk, resWatch, vkMode},
+		{bake},
 	}
 	var (
 		wg      sync.WaitGroup

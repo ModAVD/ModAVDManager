@@ -13,12 +13,14 @@ import (
 )
 
 // lfGuest is a fake guest for libfix.sh under a POSIX sh (Git's on Windows): MODAVD_LIBFIX_ROOT is a temporary
-// directory standing for /, with a fake /proc/self/mountinfo. mount, umount, chcon, ls and setprop are stubs on PATH:
+// directory standing for /, with a fake /proc/self/mountinfo. mount, umount, chcon, ls, setprop, mv, rm and cat are stubs on
+// PATH:
 //   - mount --bind <src> <dst> keeps the file under it as <dst>.under, copies src over dst and adds dst's guest path to
 //     mountinfo; umount [-l] <dst> puts the file under it back and takes the line out (umount.log records the calls);
-//   - a file's label is in <file>.label (none: shell_data_file); chcon writes it, ls -Z prints it;
+//   - a file's label is in <file>.label (none: shell_data_file); chcon writes it, ls -Z prints it, mv takes it along;
 //   - setprop appends its arguments to setprop.log;
-//   - chcon and mount fail (doing nothing) on a path containing what <root>/chcon.fail or mount.fail holds.
+//   - chcon, mount, mv and rm fail (doing nothing) on a path containing what <root>/chcon.fail, mount.fail, mv.fail or
+//     rm.fail holds.
 type lfGuest struct {
 	t        *testing.T
 	sh, root string
@@ -71,6 +73,8 @@ func newLFGuest(t *testing.T) *lfGuest {
 	}
 	g.write("/proc/self/mountinfo", "22 1 253:0 / / ro,relatime - ext4 /dev/root ro\n")
 	g.write("/data/local/tmp/.keep", "")
+	g.write("/dev/.keep", "")
+	g.write("/mnt/.keep", "")
 	for _, l := range []lfLib{lfNDK, lfVK} {
 		g.write(l.target, l.orig)
 	}
@@ -88,18 +92,51 @@ if [ -n "$f" ]; then case "` + path + `" in *"$f"*) echo "` + what + `: failed" 
 `
 	}
 	stub("mount", `[ "$1" = --bind ] || { echo "mount: unexpected $*" >&2; exit 1; }
-`+fails("mount", "$3")+`[ -e "$3.under" ] || cp "$3" "$3.under"
+`+fails("mount", "$3")+`if [ -d "$2" ]; then
+  up=$(grep "^${2#$R} " "$R/sidemap" | cut -d' ' -f2)
+  [ -n "$up" ] || { echo "mount: no overlay at $2" >&2; exit 1; }
+  echo "$2" >> "$R/sidebind.log"
+  echo "$3 $R$up" >> "$R/side.open"
+  exit
+fi
+[ -e "$3.under" ] || cp "$3" "$3.under"
 cp "$2" "$3"
 echo "40 22 253:5 /local/tmp/x ${3#$R} rw,relatime - ext4 /dev/block/vdc rw" >> "$R/proc/self/mountinfo"`)
 	stub("umount", `[ "$1" = -l ] && shift
 echo "$1" >> "$R/umount.log"
+up=$(grep "^$1 " "$R/side.open" 2>/dev/null | cut -d' ' -f2)
+if [ -n "$up" ]; then cp -r "$1"/. "$up"/ && rm -rf "$1"/* "$R/side.open"; exit; fi
+# under an overlay the file now shown is the upper directory's, if it has one
+g=${1#$R}
+while read -r m u; do case "$g" in "$m"/*) [ -e "$R$u${g#"$m"}" ] && cp "$R$u${g#"$m"}" "$1.under" ;; esac; done < "$R/sidemap" 2>/dev/null
 cp "$1.under" "$1" && rm -f "$1.under"
 grep -vF " ${1#$R} " "$R/proc/self/mountinfo" > "$R/mountinfo.new"; cp "$R/mountinfo.new" "$R/proc/self/mountinfo"`)
+	stub("remount", `echo remount >> "$R/remount.log"
+[ -e "$R/remount.fail" ] && { echo "remount: Permission denied"; exit 1; }
+echo "Remount succeeded"`)
 	stub("chcon", fails("chcon", "$2")+`printf %s "$1" > "$2.label"`)
 	stub("ls", `[ "$1" = -Z ] || { echo "ls: unexpected $*" >&2; exit 1; }
 [ -e "$2" ] || exit 1
 echo "$(cat "$2.label" 2>/dev/null || echo u:object_r:shell_data_file:s0) $2"`)
 	stub("setprop", `echo "$*" >> "$R/setprop.log"`)
+	// mv and rm are the real ones (the stub directory is PATH's first entry), mv taking the label along; both fail on
+	// what <root>/mv.fail or rm.fail holds, and mv onto a file of that name with a bind mount on it (EBUSY: nothing is
+	// renamed onto a mount point)
+	stub("mv", `[ "$1" = -f ] && shift
+`+fails("mv", "$2")+`if grep -q "/${2##*/} rw,relatime - ext4 " "$R/proc/self/mountinfo"; then echo "mv: $2: Device or resource busy" >&2; exit 1; fi
+P=${PATH#*:}
+PATH=$P command mv -f "$1" "$2" || exit 1
+if [ -e "$1.label" ]; then PATH=$P command mv -f "$1.label" "$2.label"; else PATH=$P command rm -f "$2.label"; fi`)
+	// cat is the real one, but writes only the first 3 bytes of a file whose path contains what <root>/cat.short holds
+	// (a write that came out short and still said it worked)
+	stub("cat", `P=${PATH#*:}
+s=$(PATH=$P command cat "$R/cat.short" 2>/dev/null)
+if [ -n "$s" ] && [ $# = 1 ]; then case "$1" in *"$s"*) PATH=$P exec head -c 3 "$1" ;; esac; fi
+PATH=$P exec cat "$@"`)
+	stub("rm", `for a in "$@"; do case "$a" in -*) ;; *)
+`+fails("rm", "$a")+`;; esac; done
+P=${PATH#*:}
+PATH=$P exec rm "$@"`)
 	g.env = append(os.Environ(), "MODAVD_LIBFIX_ROOT="+g.root, "MODAVD_PS_STUBS="+filepath.ToSlash(bin))
 	return g
 }
@@ -341,7 +378,8 @@ func TestLibFixRevert(t *testing.T) {
 
 func TestLibFixUsage(t *testing.T) {
 	g := newLFGuest(t)
-	for _, args := range [][]string{{}, {"mount"}, {"mount", "a", "b"}, {"revert", "a"}, {"frobnicate"}} {
+	for _, args := range [][]string{{}, {"mount"}, {"mount", "a", "b"}, {"revert", "a"}, {"frobnicate"}, {"bake"},
+		{"bake", "image=x", "a", "b", "c"}, {"unbake"}, {"mount", "image=x"}} {
 		_, last, out := g.run(args...)
 		if !strings.HasPrefix(last, "usage: ") {
 			t.Errorf("%q: %s", args, out)

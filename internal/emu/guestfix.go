@@ -97,8 +97,10 @@ func (m *Manager) logGuestPatchSwitches(i int, settings instsettings.Settings) {
 //     SetupPending, so a start after the app is closed or the install is done (before until, the marker's deadline)
 //     mounts it, or the next boot does.
 //
-// Nothing is written to the image: the mounts end with the guest's shutdown (libfix.sh revert takes them away within
-// a boot). Failures are only logged. Returns whether zygote was restarted, and whether a fix is still owed.
+// The mounts write nothing to the image: they end with the guest's shutdown (libfix.sh revert takes them away within a
+// boot). An instance with a writable system image (the execution bridge's) also gets the fixes written into its own
+// overlay after the boot (guestbake.go), so that its next boots find them there and skip the mount and the restart.
+// Failures are only logged. Returns whether zygote was restarted, and whether a fix is still owed.
 func (m *Manager) ensureGuestFixes(ctx context.Context, inst *avd.Instance, settings instsettings.Settings, mode bootSetup,
 	until time.Time) (restarted, pending bool) {
 	i := inst.Index
@@ -124,6 +126,7 @@ func (m *Manager) ensureGuestFixes(ctx context.Context, inst *avd.Instance, sett
 	return m.mountGuestFixes(ctx, i, guestFixIO{
 		guestIO: g,
 		remote:  remote,
+		image:   bakeImageID(inst.Dir),
 		library: func(p guestpatch.Profile) string { return m.patchedGuestLibrary(ctx, i, p) },
 		waitBack: func(uiBefore string) bool {
 			return m.waitFrameworkBack(ctx, g, uiBefore, frameworkBackTimeout)
@@ -142,7 +145,10 @@ func (m *Manager) ensureGuestFixes(ctx context.Context, inst *avd.Instance, sett
 // mounts what is still missing, after the boot as before. restarted: zygote was restarted here.
 //
 // settings' ndk_direct_chain goes into the guest's properties right before the mount (directchain.go): zygote reads
-// the chainer's master switch when it starts, so it has to be set before this restart.
+// the chainer's master switch when it starts, so it has to be set before this restart. With the fixes baked into the
+// overlay (guestbake.go) there is no restart; the baked init script sets the switch before the first zygote, but in the
+// boot where the list starts naming a game (the script is not baked yet) this function turned it on itself, and then
+// restarts zygote once on its own (chainRestart); a boot that has completed by then goes without it until the next.
 func (m *Manager) earlyGuestFixes(ctx context.Context, inst *avd.Instance, settings instsettings.Settings, prog *progressor) (done, restarted bool) {
 	i := inst.Index
 	profiles, err := m.guestLibFixes(inst, settings)
@@ -162,12 +168,13 @@ func (m *Manager) earlyGuestFixes(ctx context.Context, inst *avd.Instance, setti
 	if !ok {
 		return true, false
 	}
-	m.setDirectChain(ctx, inst, settings)
+	chainBefore := m.setDirectChain(ctx, inst, settings)
 	prog.emit("vulkan_fix", fmt.Sprintf("实例 %d 开机过程中挂客体库补丁（Vulkan 驱动、ARM 转译层、图形库）", i), 0)
 	g := m.guestIO(ctx, i)
 	restarted, _ = m.mountGuestFixes(ctx, i, guestFixIO{
 		guestIO: g,
 		remote:  remote,
+		image:   bakeImageID(inst.Dir),
 		library: func(p guestpatch.Profile) string { return m.patchedGuestLibrary(ctx, i, p) },
 		waitBack: func(uiBefore string) bool {
 			// The boot may have completed right before the restart: sys.boot_completed then stays 1 while the
@@ -179,7 +186,20 @@ func (m *Manager) earlyGuestFixes(ctx context.Context, inst *avd.Instance, setti
 		},
 		early: true,
 	}, profiles, false, time.Time{})
+	if !restarted && chainRestart(chainBefore, settings.NDKDirectChain) && !m.bootCompleted(ctx, i, statusAdbTimeout, false) {
+		if r := m.su(ctx, i, "setprop ctl.restart zygote", 0); r.Code == 0 {
+			m.Log.Infof("实例 %d 转译层直接链接的总开关这次开机才打开，重启一次 zygote 让它生效（之后的开机由覆盖层里的开机脚本在 zygote 之前打开）", i)
+			restarted = true
+		}
+	}
 	return true, restarted
+}
+
+// chainRestart: setDirectChain (before is what it found) turned direct chaining's master switch on in a running zygote,
+// for a list that has a target: that zygote does not have the chainer, a restarted one will.
+func chainRestart(before directChainState, chain []string) bool {
+	target, _, _ := directChainTargets(chain)
+	return target != "" && !before.on && before.zygote != ""
 }
 
 // earlyBootProbe prints the zygote service state and sys.boot_completed (no root needed).
@@ -210,6 +230,7 @@ func earlyBootState(res adb.Result) (bootState, bool) {
 type guestFixIO struct {
 	guestIO
 	remote   string                            // libfix.sh in the guest (pushed already)
+	image    string                            // the base images' id for libfix.sh (bakeImageID); "" none
 	library  func(p guestpatch.Profile) string // the host's patched copy (patchedGuestLibrary); "" when it cannot be had
 	waitBack func(uiBefore string) bool        // after the zygote restart (waitFrameworkBack)
 	early    bool                              // during the boot (earlyGuestFixes): the messages say so
@@ -281,10 +302,11 @@ func (m *Manager) owedMountGate(i int, g guestIO) (release func(), b mountBlocke
 	return l.Unlock, mountBlocker{}, true
 }
 
-// libFixMountCommand runs `libfix.sh mount` as root for profiles.
-func libFixMountCommand(remote string, profiles []guestpatch.Profile) string {
+// libFixMountCommand runs `libfix.sh mount` as root for profiles, with the base images' id when there is one (it checks
+// the fixes baked into the overlay against it, guestbake.go).
+func libFixMountCommand(remote, image string, profiles []guestpatch.Profile) string {
 	var b strings.Builder
-	b.WriteString("su 0 sh " + remote + " mount")
+	b.WriteString("su 0 sh " + remote + " mount" + libFixImageArg(image))
 	for _, p := range profiles {
 		for _, a := range []string{p.GuestPath, p.CachePath, p.UploadPath, p.OrigSHA256, p.FixSHA256} {
 			b.WriteString(" " + a)
@@ -318,7 +340,7 @@ func (m *Manager) mountGuestFixes(ctx context.Context, i int, fx guestFixIO, pro
 		}
 		if allowed {
 			defer release()
-			return fx.shell(libFixMountCommand(fx.remote, ps), guestFixScriptTimeout).Out, true, false
+			return fx.shell(libFixMountCommand(fx.remote, fx.image, ps), guestFixScriptTimeout).Out, true, false
 		}
 		if !first {
 			// the first run said NEED_UPLOAD and mounted nothing: ps all want mounting. The uploads stay in the guest,
@@ -357,6 +379,7 @@ func (m *Manager) mountGuestFixes(ctx context.Context, i int, fx guestFixIO, pro
 			}
 		}
 	}
+	m.unbakeStale(i, fx, out, uploadFailed)
 	if needUpload {
 		if len(next) == 0 {
 			return false, false
