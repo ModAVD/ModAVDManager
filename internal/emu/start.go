@@ -596,8 +596,12 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		waitCtx, cancelWait := context.WithCancelCause(ctx)
 		var observed host.Process
 		observe := func(q host.Process) {
+			changed := q.PID != 0 && q.Created != 0 && (observed.PID == 0 || differentBootProcess(observed, q))
+			if changed && opt.bridgeRecovery {
+				opt.bridgeBoot.keepCloseEvent(q)
+			}
 			onQemu(q)
-			if q.PID != 0 && q.Created != 0 && (observed.PID == 0 || differentBootProcess(observed, q)) {
+			if changed {
 				observed = q
 				m.watchBootProcess(waitCtx, i, q, cancelWait, false)
 			}
@@ -765,9 +769,15 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		if newStop() {
 			return nil, errBootStopped
 		}
+		if opt.bridgeRecovery && (context.Cause(ctx) == errBootClosing || bootWindowClosing(qemu)) {
+			return nil, errBootClosing
+		}
 		return nil, exited()
 	}
 	if waitedQemu.PID == 0 || waitedQemu.Created == 0 {
+		if opt.bridgeRecovery {
+			opt.bridgeBoot.keepCloseEvent(qemu)
+		}
 		m.watchBootProcess(ctx, i, qemu, cancelSetup, true)
 	}
 	if !ab.SetupPending && !ab.LanguagePending {
@@ -810,8 +820,12 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 
 	// the first-boot setup changed mas-avd.json (initialized, launcher, renderer): build the result from disk again.
-	// After the boot screen is gone, and on the caller's context: a window closed from here on is an ordinary stop of a
-	// start that is complete.
+	// An ordinary start is complete at ready, so use its caller's context.
+	// A bridge update still has to verify the guest. Keep the close watcher
+	// active while instanceInfo reads the native bridge property.
+	if opt.bridgeRecovery {
+		startCtx = ctx
+	}
 	if fresh, err := m.instance(i); err == nil {
 		inst = fresh
 	}
@@ -823,7 +837,11 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	res.TotalSeconds = time.Since(t0).Seconds()
 	res.qemu = qemu
-	if newStop() {
+	if opt.bridgeRecovery {
+		if stopped := setupStopped(); stopped != nil {
+			return nil, stopped
+		}
+	} else if newStop() {
 		return nil, errBootStopped
 	}
 	prog.emit("done", fmt.Sprintf("实例 %d 已就绪（共 %.1f 秒）", i, res.TotalSeconds), progressTotal)

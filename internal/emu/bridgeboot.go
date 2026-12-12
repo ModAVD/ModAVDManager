@@ -49,9 +49,10 @@ type bridgeBoot struct {
 	overlay *overlayHandle
 	// prep: the first boot is known to be followed by the bridge's install and a restart (bridgePrepLaunch), so it gets
 	// only bridgePrepShare of the bar and the boots after it have room to go on
-	prep        bool
-	backupLock  *host.FileLock
-	confirmQemu *host.Process // a late verification may only adopt this boot, never launch
+	prep         bool
+	backupLock   *host.FileLock
+	confirmQemu  *host.Process // a late verification may only adopt this boot, never launch
+	releaseClose func()        // keep the window-close event through the handoff from Start to verification
 }
 
 // bridgePrepShare: the part of the task's bar (per mille) a first boot that only prepares the bridge's install spreads over.
@@ -178,9 +179,25 @@ func (m *Manager) clearBridgeBoot(i int) {
 	}
 }
 
+// A verification boot belongs to this task even after it publishes ready.
+// Keep its process-specific close signal alive until verification finishes.
+func (b *bridgeBoot) keepCloseEvent(q host.Process) {
+	if b == nil {
+		return
+	}
+	release := retainBootCloseEvent(q)
+	if b.releaseClose != nil {
+		b.releaseClose()
+	}
+	b.releaseClose = release
+}
+
 // finish ends the task (the start that owns it returns res, err): the boot screen gives the windows back now, and a
 // stop is no longer busy.
 func (b *bridgeBoot) finish(res *StartResult, err error) {
+	if b.releaseClose != nil {
+		b.releaseClose()
+	}
 	if b.backupLock != nil {
 		b.m.discardUnusedBridgeBackup(b.i)
 		b.backupLock.Unlock()

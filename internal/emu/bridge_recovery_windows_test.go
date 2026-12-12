@@ -765,3 +765,53 @@ func TestBridgeUpdateWindowCloseDuringProbe(t *testing.T) {
 		})
 	}
 }
+
+// A regular start is complete at ready. A bridge boot must still read the
+// instance's state and hand the same process back for verification.
+func TestBridgeUpdateCloseAfterReady(t *testing.T) {
+	for _, at := range []string{"ready", "handoff"} {
+		t.Run(at, func(t *testing.T) {
+			s := newStartRun(t)
+			s.owedMarker()
+			task := &bridgeBoot{m: s.m, i: s.i, state: bridgeBootState{Round: newRound()}}
+			defer task.finish(nil, nil)
+			closeWindow := func() {
+				t.Run("owner exits", func(t *testing.T) {
+					if err := testBootCloseEvent(t, s.q)(); err != nil {
+						t.Fatal(err)
+					}
+				})
+			}
+			if at == "ready" {
+				save := readyWrite
+				withVar(t, &readyWrite, func(path string, data []byte, tag string) error {
+					if err := save(path, data, tag); err != nil {
+						return err
+					}
+					var rec readyRecord
+					if err := json.Unmarshal(data, &rec); err != nil {
+						return err
+					}
+					if rec.Done {
+						closeWindow()
+					}
+					return nil
+				})
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			res, err := s.m.Start(ctx, s.i, StartOptions{NoBridge: true, bridgeRecovery: true, bridgeBoot: task})
+			if at == "handoff" {
+				if err != nil || res == nil {
+					t.Fatal(err)
+				}
+				closeWindow()
+				withVar(t, &bridgeGuestIDHook, func(*Manager, context.Context, int, bool) string { return "" })
+				_, err = s.m.probeUpdatedBridge(ctx, s.i, res.qemu)
+			}
+			if err != errBootClosing || ctx.Err() != nil {
+				t.Fatalf("window close lost at %s: %v", at, err)
+			}
+		})
+	}
+}
