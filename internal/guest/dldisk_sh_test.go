@@ -767,6 +767,7 @@ func TestDownloadDiskOffForgetsFailuresWithoutDisk(t *testing.T) {
 	g.launched()
 	g.write("/mke2fs.fail", "dl.img")
 	g.run("once")
+	g.wantNoDisk("image creation failed")
 	prefix := ddBase + "/." + ddPkg
 	if !g.exists(prefix+".fails") || !g.exists(prefix+".note") {
 		t.Fatal("missing failure count or note after a failure")
