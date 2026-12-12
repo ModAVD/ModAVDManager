@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -373,14 +374,30 @@ func (s *server) handleStop(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	s.respondJob(w)(s.startJob(kindStop, i, func(ctx context.Context, j *job, b backend) (any, error) {
-		s.stopStarts(ctx, j, i)
-		s.setProgress(j, jobProgress{Step: "stop", Message: fmt.Sprintf("实例 %d 正在关机", i), Total: progressTotal})
-		if !body.Force {
-			// Android is still reachable here. A short snapshot attempt must never hold up normal shutdown.
-			s.saveProxyPackages(ctx, b, i, packagesSaveWait)
+	if runtime.GOOS == "windows" {
+		if err := s.mgr.CheckBridgeRestart(i); err != nil {
+			writeError(w, err)
+			return
 		}
-		res, err := b.Stop(ctx, i, emu.StopOptions{Force: body.Force, CancelCreate: body.CancelCreate})
+	}
+	s.respondJob(w)(s.startJob(kindStop, i, func(ctx context.Context, j *job, b backend) (any, error) {
+		opt := emu.StopOptions{Force: body.Force, CancelCreate: body.CancelCreate}
+		prepare := func() {
+			s.stopStarts(ctx, j, i)
+			s.setProgress(j, jobProgress{Step: "stop", Message: fmt.Sprintf("实例 %d 正在关机", i), Total: progressTotal})
+			if !body.Force {
+				// Android is still reachable here. A short snapshot attempt must never hold up normal shutdown.
+				s.saveProxyPackages(ctx, b, i, packagesSaveWait)
+			}
+		}
+		if runtime.GOOS == "windows" {
+			// A cancellation before Stop takes the restart lock would release
+			// the very lock that should reject this request.
+			opt.BeforeShutdown = prepare
+		} else {
+			prepare()
+		}
+		res, err := b.Stop(ctx, i, opt)
 		if err != nil {
 			return nil, err
 		}

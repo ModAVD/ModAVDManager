@@ -114,6 +114,20 @@ var (
 // without an emulator.
 var stopOpsOf = (*Manager).stopOpsFor
 
+func bridgeRestartBusy(i int) error {
+	return errs.WithDetail(errs.Newf(errs.Busy, "ModAVD 实例 %d 正在为执行桥重新开机，稍后再关", i), errs.Reason, "starting")
+}
+
+// CheckBridgeRestart lets the manager reject a stop before creating a job,
+// even while the bridge itself holds the stop lock. Progress is best effort.
+// Stop must still acquire the restart lock before calling BeforeShutdown.
+func (m *Manager) CheckBridgeRestart(i int) error {
+	if state, ok := m.readBridgeBoot(i); ok && state.Restarting && m.lockHeld(i, bridgeBootLock) {
+		return bridgeRestartBusy(i)
+	}
+	return nil
+}
+
 // Stop shuts instance i down (see StopResult.Method). Stopping an offline instance is not an error, but stopping one
 // whose start has not launched qemu yet is errs.Busy (see waitStartingQemu). errs.Internal when Windows refuses to
 // end qemu (see qemuNotEnded). An external stop of a creating instance is errs.Busy unless CancelCreate is explicit;
@@ -159,9 +173,15 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 			return nil, err
 		}
 		if !ok {
-			return nil, errs.WithDetail(errs.Newf(errs.Busy, "ModAVD 实例 %d 正在为执行桥重新开机，稍后再关", i), errs.Reason, "starting")
+			return nil, bridgeRestartBusy(i)
 		}
 		defer bridgeLock.Unlock()
+	}
+	if opt.BeforeShutdown != nil {
+		if err := ctxErr(ctx); err != nil {
+			return nil, err
+		}
+		opt.BeforeShutdown()
 	}
 
 	started := time.Now()
