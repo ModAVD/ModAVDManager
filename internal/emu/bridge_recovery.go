@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"modavd/internal/avd"
 	"modavd/internal/errs"
@@ -179,15 +180,30 @@ func bridgeFileHash(ctx context.Context, path string) (string, error) {
 }
 
 func removeBackupFiles(dir string) {
-	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
-		return
+	// On Windows a just-closed file can still prevent directory removal.
+	// Retry only after a failed cleanup. Never recurse or remove unknown
+	// files. A persistent failure is retried on the next normal boot.
+	for _, delay := range [...]time.Duration{0, 10 * time.Millisecond, 30 * time.Millisecond, 80 * time.Millisecond} {
+		if delay > 0 {
+			time.Sleep(delay)
+		}
+		info, err := os.Lstat(dir)
+		if errors.Is(err, fs.ErrNotExist) || err == nil && !info.IsDir() {
+			return
+		}
+		if err != nil {
+			continue
+		}
+		os.Remove(filepath.Join(dir, "restore.tmp"))
+		os.Remove(filepath.Join(dir, "parked-marker"))
+		for _, name := range systemOverlayFiles {
+			os.Remove(filepath.Join(dir, name))
+		}
+		os.Remove(dir)
+		if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+			return
+		}
 	}
-	os.Remove(filepath.Join(dir, "restore.tmp"))
-	os.Remove(filepath.Join(dir, "parked-marker"))
-	for _, name := range systemOverlayFiles {
-		os.Remove(filepath.Join(dir, name))
-	}
-	os.Remove(dir)
 }
 
 // The start lock excludes launches. Keep the bridge lock from the offline copy through the

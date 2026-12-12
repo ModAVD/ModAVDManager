@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"modavd/internal/avd"
 	"modavd/internal/errs"
@@ -217,8 +218,11 @@ func TestRestoreBridgeAfterUpdateBootFailure(t *testing.T) {
 	}
 	// Even a cache hit must clean up the backup that was previously locked.
 	r, err := m.updateBridge(ctx, i, StartOptions{}, &StartResult{Launched: true})
-	if err != nil || installs != 1 || len(r.Warnings) != 0 || markerExists(filepath.Join(dir, bridgeBackupDir)) {
+	if err != nil || installs != 1 || len(r.Warnings) != 0 {
 		t.Fatalf("failed payload retried: %d %+v %v", installs, r, err)
+	}
+	if entries, err := os.ReadDir(filepath.Join(dir, bridgeBackupDir)); !os.IsNotExist(err) {
+		t.Fatalf("leftover backup after unlock: %v %v", entries, err)
 	}
 	if err = os.WriteFile(filepath.Join(m.bridgePayloadDir(), bridgePayload[0].name), []byte("new"), 0600); err != nil {
 		t.Fatal(err)
@@ -227,6 +231,32 @@ func TestRestoreBridgeAfterUpdateBootFailure(t *testing.T) {
 	defer b.finish(nil, nil)
 	if b.prepareBackup(ctx) == nil {
 		t.Fatal("new payload not eligible")
+	}
+}
+
+func TestBridgeUpdateBackupCleanup(t *testing.T) {
+	m, i := opsTestInstance(t)
+	bridgeUpdateFixture(t, m, i)
+	backup := filepath.Join(avd.Dir(m.Root, i), bridgeBackupDir)
+	file := filepath.Join(backup, "system.img.qcow2")
+	pin, err := host.OpenStableRead(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The vendor file comes after the locked system file in the cleanup pass.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer pin.Close()
+		deadline := time.Now().Add(time.Second)
+		for markerExists(filepath.Join(backup, "vendor.img.qcow2")) && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	removeBackupFiles(backup)
+	<-done
+	if entries, err := os.ReadDir(backup); !os.IsNotExist(err) {
+		t.Fatalf("cleanup after brief sharing violation: %v %v", entries, err)
 	}
 }
 
