@@ -12,7 +12,7 @@
 //	status <i>                                            StatusResult {index,name,status,running,booted,window,busy,pid,creation,creation_error,creation_log,creation_progress,setup_step,setup_progress,setup_unfinished,serial,adb_address,ports,data_space}
 //	create [--index N] [--title T] [--memory M] [--cpu N] [--data-gb auto|N] [--fps 15|30|60]   emu.InstanceInfo
 //	set <i> [--title T] [--memory M] [--cpu N] [--fps 15|30|60]  emu.UpdateResult (at least one option)
-//	proxy <i> [on|off] [--server URL|auto] [--add P] [--remove P] [--apps P]   emu.AppProxyResult
+//	proxy <i> [on|off] [--server URL|auto | --clear] [--add P] [--remove P] [--apps P]   emu.AppProxyResult
 //	proxy <i> test                                        emu.AppProxyTestResult
 //	delete <i> --yes                                      emu.DeleteResult (without --yes: usage error)
 //	clone <i> [--title T]                                 emu.CloneResult {source,instance,copied_bytes}
@@ -31,6 +31,7 @@
 //	check [--memory M]                                    emu.CheckResult (exit 0 even when not ready: see "ready")
 //	components [status]                                   ComponentsStatusResult {"root","components":[emu.ComponentStatus]}
 //	components fetch [--accept-license] [--mirror ID] [--mirror-url URL]... [--keep-downloads]   components.Result
+//	usage                                                 usage.Result (allocated bytes under this root)
 //	report-config [--no-clipboard]                        read-only configuration and installed-game report
 //	collect-info [--out-dir D] [--stage-dir D] ...        read-only diagnostics zip
 //	window <i> show|hide                                  emu.WindowResult

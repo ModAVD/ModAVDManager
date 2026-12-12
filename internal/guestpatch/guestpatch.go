@@ -1,6 +1,7 @@
 // Package guestpatch lists the guest library patches modavd bind-mounts after boot (internal/emu/guestfix.go,
-// internal/guest/scripts/libfix.sh): per library its path in the image, the hash it must have there, and the patched
-// copy made from it on the user's machine (the patched files are never distributed).
+// internal/guest/scripts/libfix.sh), and on an instance with a writable system image also writes into the instance's
+// own overlay (internal/emu/guestbake.go): per library its path in the image, the hash it must have there, and the
+// patched copy made from it on the user's machine (the patched files are never distributed).
 package guestpatch
 
 import (
@@ -94,6 +95,20 @@ func ForABI(abi string, o Options) []Profile {
 			ps = append(ps, HealthMonitor())
 		}
 		return ps
+	default:
+		return nil
+	}
+}
+
+// AllForABI is every patch ForABI may select for the ABI, whatever the switches (NDK and NDKTable both, one target):
+// what a boot may have written into the instance's overlay earlier (internal/emu guestbake.go).
+func AllForABI(abi string) []Profile {
+	if abi == "" {
+		abi = "x86_64"
+	}
+	switch abi {
+	case "x86_64":
+		return []Profile{Vulkan(), NDK(), NDKTable(), HealthMonitor()}
 	default:
 		return nil
 	}

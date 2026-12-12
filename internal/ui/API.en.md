@@ -49,6 +49,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` lists installations. Add `sourc
 | Method | Path | Request | Response |
 | --- | --- | --- | --- |
 | GET | `/api/info` | | `{"version","protocol","root":RootInfo,"live_screenshots":bool}` |
+| GET | `/api/usage` | | Storage usage, identical to `data` from `modavd usage --json` |
 | GET | `/api/locale` | | `{"language","preference","system","languages":[{code,name}],"messages"}`: the language the manager shows now (`zh-CN` / `en`), the one chosen in the settings (`auto` follows the system), what `auto` picks, the languages on offer, and the translations of the page's own strings (keyed by the Chinese text; `{}` in Chinese). Text the back end sends to the page (errors, progress, logs, check items) is already translated into `language`; the CLI's `--json`, MCP, logs and problem reports are not translated and stay Chinese |
 | PUT | `/api/locale` | `{preference: "auto"\|"zh-CN"\|"en"}` | as above; saved for this Windows user in `%LOCALAPPDATA%\ModAVD\language.json` (the CLI follows it too); the manager switches at once and the page reloads |
 | GET | `/api/theme` | | `{"preference","saved"}`: the interface theme (`system` follows the system, `light`, `dark`); `saved` is `false` while none has been saved (it reads as `system`), and the page then moves its browser's old choice over once |
@@ -115,6 +116,14 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` lists installations. Add `sourc
 - When the diagnostics setting succeeds but the host logcat is collected by an external program, `UpdateResult.warnings` says that it was not taken over; the external process is not ended, and the call does not wait for it to switch before returning. The front end shows this notice.
 - The computer check covers this computer and this root folder: one result shared by every instance, and host memory is not checked (a boot the emulator cannot get memory for fails with `insufficient_memory`). The result is cached; `refresh=1` re-runs the hardware acceleration and the graphics checks. When `ready` is `false`, no instance can boot; on macOS, a blocker that cannot be confirmed also counts as not passed. The page shows no banner on the main page: the "Components" entry in the top bar turns red and glows on and off instead, and opens the check results, the required components and "Fetch components" (and the optional components). `?open=components` in the address opens it directly, and so does the older `?open=check`.
 
+### Storage usage `/api/usage`
+
+Settings → General → Storage scans the current root folder only when you click Check usage or Refresh. Counts allocated file bytes, excluding holes in sparse files. Hard links count once under the first path encountered. SDKs and problem reports outside the root folder are excluded.
+
+- `total_bytes` sums `instances_bytes`, `components_bytes` (including programs and the SDK), `cache_bytes` (including downloads, updates and installation files under `sdk/.staging`), `logs_bytes` (including problem reports in the root folder) and `other_bytes`.
+- `instances` is sorted by `index`. Each instance's `total_bytes` includes its data disk (`data_bytes`), system and vendor overlays (`overlay_bytes`) and remaining files such as caches and snapshots (`other_bytes`).
+- `free_bytes` is the available space on the volume containing the root folder, or `null` if unknown. Totals exclude unreadable entries (`unreadable`) and skipped symbolic links and reparse points (`skipped_links`). Both counters count a skipped subtree once.
+
 ### Job
 
 ```json
@@ -131,7 +140,8 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` lists installations. Add `sourc
 - `progress` is `null` when there is no progress; `result` is a `StartResult` / `StopResult` / `InstallResult` / `DiskCompactResult` / `InstanceInfo` (creation) / `PlayStoreResult` / `PlayStoreImportResult` / `GLES32Result`, and `null` until the job completes; `error` is the error object when the job failed, otherwise `null`.
 
 `DiskCompactResult` keeps a non-negative `freed_bytes`. `before_on_disk_bytes` and `after_on_disk_bytes` are the actual host usage before and after the compaction, and the new `on_disk_delta_bytes` equals the latter minus the former, where a positive value means the usage grew. `skipped=true` means the checks passed but the expected gain was too small, so the original disk was not rewritten; in that case the usage before and after is equal, and the change and the freed amount are both zero. The result also contains `reclaim_threshold_bytes` and an omittable `estimated_reclaimable_bytes`; see [the compaction budget and result contract](../emu/COMPACT.md) for details.
-- Only one job can run on an instance at a time; a second one gets 409 `busy`. **Exception**: while a boot job is running, a stop can be sent (consistent with emu: a boot in progress can be stopped all the same).
+- Only one job can run on an instance at a time. A second one gets 409 `busy`. You can still shut down during ordinary startup.
+- On Windows, from the first restart for the execution bridge until the startup job ends, both shutdown and force stop return 409 `busy` with `error.details.reason` set to `starting`. If the restart begins after the initial check or the progress record is unavailable, the request may return 202 and the stop job then fails with the same `busy` error. In either case the startup job continues.
 - Canceling the startup job stops waiting and lets the emulator keep booting. A shutdown initiated by the same process or a different process can interrupt startup. The interrupted job reports `canceled` with `error.details.reason: "stopped"`.
 - `components`, `playstore-import` and `collect-info` are root folder jobs with `index` `-1`, and only one runs at a time; canceling is passed on to the context of the diagnostics back end. While `components` or `playstore-import` is running, boot, creation, and store install / uninstall return 409 `busy`, and the other way around (they change `sdk\`).
 
@@ -160,6 +170,8 @@ data: {}                    every 15 seconds
 ### Per-app proxy `ProxyView`, `ProxyMark`
 
 `ProxyView` is all the fields of `AppProxyResult` (the same as the `data` of `modavd proxy <i> --json`: `index`, `enabled`, `server`, `apps`, `dns`, `applied`, `notes`, `guest`, `guest_error`, `error`; `guest_error` is the reason when the instance is running but the guest cannot be queried), plus `mark`: a `ProxyMark` when the instance is running, has finished booting, is not booting or shutting down, and the setting is on with a non-empty list; otherwise `null`.
+
+Send `{"enabled":false,"server":""}` with `PUT` to clear the address and turn off the proxy while keeping the app list. This is equivalent to `modavd proxy <i> --clear` (or `--server=`). Sending only `{"enabled":false}` keeps the address. An empty address is invalid if the proxy stays on.
 
 - `applied`: `""` for GET; for PUT it is `now` (already in effect in the guest), `failed` (the guest did not accept it, `error` says why), `booting` (booting; takes effect right after the boot completes), `next_boot` (not running), `off` (turned off; neither its program nor its rules remain in the guest).
 - `ProxyMark` is `{"index","tone","text"}`:

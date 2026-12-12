@@ -798,6 +798,7 @@ func TestToolCalls(t *testing.T) {
 		{"set_app_proxy", map[string]any{"index": 2, "enabled": true, "server": "auto", "add_apps": []string{"a.b"}},
 			"set_app_proxy 2"},
 		{"set_app_proxy", map[string]any{"index": 2, "apps": []string{}, "remove_apps": []string{"c.d"}}, "set_app_proxy 2"},
+		{"set_app_proxy", map[string]any{"index": 2, "enabled": false, "server": ""}, "set_app_proxy 2"},
 	}
 	for n, c := range cases {
 		tool := tools[c.name]
@@ -864,6 +865,9 @@ func TestToolCalls(t *testing.T) {
 	if p := f.proxySets[1]; p.Enabled != nil || p.Server != nil || p.Apps == nil || len(*p.Apps) != 0 ||
 		!reflect.DeepEqual(p.Remove, []string{"c.d"}) {
 		t.Fatalf("set_app_proxy change %+v", p)
+	}
+	if p := f.proxySets[2]; p.Enabled == nil || *p.Enabled || p.Server == nil || *p.Server != "" || p.Apps != nil {
+		t.Fatalf("set_app_proxy clear address %+v", p)
 	}
 }
 
