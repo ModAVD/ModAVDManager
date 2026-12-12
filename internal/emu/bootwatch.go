@@ -427,7 +427,7 @@ func (w *bootWatch) logMemory(now time.Time) {
 		readSystem()
 		sample, extra = w.pressureSample(now, pm, sys)
 		tight := sample.System.Tight()
-		write = write || w.dense(now) || tight != m.pressure.tight
+		write = write || w.dense(now) || tight != m.pressure.tight || sample.TopCPU != nil
 		m.pressure.tight = tight
 	}
 	if !write {

@@ -178,10 +178,21 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		}
 		note, plan := m.tuneHostScheduling(p, cores, settings)
 		spare = plan.Spare
-		m.Log.Infof("实例 %d 宿主调度: %s", i, note)
+		if root.CurrentPlatform().Windows() {
+			if actual := hostSchedulingReadback(p); actual != "" {
+				note += "；" + actual
+			}
+		}
+		// also into the emulator log: the CLI's logger ends with the command, the emulator log stays for a later
+		// problem package
+		tuning := fmt.Sprintf("实例 %d 宿主调度: %s", i, note)
+		m.Log.Infof("%s", tuning)
+		appendInstanceLog(logPath, tuning)
 		if root.CurrentPlatform().Windows() {
 			// hybrid cores or not (ModAVD/ModAVD#290): whether the line above matters on this host
-			m.Log.Infof("实例 %d 宿主处理器核: %s", i, host.CoreClassesText(host.CoreClasses()))
+			coresText := fmt.Sprintf("实例 %d 宿主处理器核: %s", i, host.CoreClassesText(host.CoreClasses()))
+			m.Log.Infof("%s", coresText)
+			appendInstanceLog(logPath, coresText)
 		}
 	}
 	shot := func() {
@@ -419,6 +430,61 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	clock()
 	prog.readyPercent(total, total)
 	return r, ctxErr(ctx)
+}
+
+// hostSchedulingReadback reports the state Windows left on qemu after the tuning calls. It is diagnostic only and
+// deliberately tolerates a process disappearing or an older Windows lacking one of the read APIs.
+func hostSchedulingReadback(p host.Process) string {
+	var parts []string
+	if class, err := host.GetPriorityClass(p); err != nil {
+		parts = append(parts, fmt.Sprintf("实际优先级读不到（%v）", err))
+	} else {
+		parts = append(parts, fmt.Sprintf("实际优先级 %s（0x%x）", priorityClassText(class), class))
+	}
+	if mask, err := host.GetAffinity(p); err != nil {
+		parts = append(parts, fmt.Sprintf("实际亲和性掩码读不到（%v）", err))
+	} else {
+		parts = append(parts, fmt.Sprintf("实际亲和性掩码 0x%x", mask))
+	}
+	if controlled, throttled, err := host.ExecutionThrottling(p); err != nil {
+		parts = append(parts, fmt.Sprintf("实际进程节流状态读不到（%v）", err))
+	} else {
+		parts = append(parts, fmt.Sprintf("实际进程节流 controlled=%t、throttled=%t", controlled, throttled))
+	}
+	return strings.Join(parts, "，")
+}
+
+func priorityClassText(class uint32) string {
+	switch class {
+	case 0x40:
+		return "低"
+	case 0x4000:
+		return "低于正常"
+	case 0x20:
+		return "正常"
+	case 0x8000:
+		return "高于正常"
+	case 0x80:
+		return "高"
+	case 0x100:
+		return "实时"
+	default:
+		return "未知"
+	}
+}
+
+// appendInstanceLog puts post-boot diagnostics in the emulator log too. The CLI's logger ends with the command,
+// while the emulator log remains in the root and is included in a later problem package.
+func appendInstanceLog(path, msg string) {
+	if path == "" {
+		return
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = fmt.Fprintf(f, "%s [ModAVD] %s\r\n", time.Now().Format("2006-01-02 15:04:05.000"), msg)
 }
 
 // afterBootFindQemu is how afterBoot finds the qemu it tunes and checks for a stop (m.findQemu, the real scan; a

@@ -133,9 +133,13 @@ func BusyPorts(ports []int) ([]int, error)       { return win.BusyPorts(ports) }
 // OddListenerState is the state other than LISTEN the listener table has shown for port, if any.
 func OddListenerState(port int) (uint32, bool) { return win.OddListenerState(port) }
 
-func SetAboveNormalPriority(p Process) error             { return win.SetAboveNormalPriority(p) }
-func SetAffinity(p Process, mask uint64) error           { return win.SetAffinity(p, mask) }
-func GetAffinity(p Process) (uint64, error)              { return win.GetAffinity(p) }
+func SetAboveNormalPriority(p Process) error     { return win.SetAboveNormalPriority(p) }
+func GetPriorityClass(p Process) (uint32, error) { return win.GetPriorityClass(p) }
+func SetAffinity(p Process, mask uint64) error   { return win.SetAffinity(p, mask) }
+func GetAffinity(p Process) (uint64, error)      { return win.GetAffinity(p) }
+func ExecutionThrottling(p Process) (controlled, throttled bool, err error) {
+	return win.ExecutionThrottling(p)
+}
 func L3Groups() []L3Group                                { return win.L3Groups() }
 func SharedMemoryExists(name string) bool                { return win.SharedMemoryExists(name) }
 func SharedMemoryHolders(name string) ([]Process, error) { return win.SharedMemoryHolders(name) }

@@ -68,6 +68,7 @@ var (
 
 	procGetLogicalProcessorInformationEx = modkernel32.NewProc("GetLogicalProcessorInformationEx")
 	procSetPriorityClass                 = modkernel32.NewProc("SetPriorityClass")
+	procGetPriorityClassAPI              = modkernel32.NewProc("GetPriorityClass")
 	procSetProcessAffinityMask           = modkernel32.NewProc("SetProcessAffinityMask")
 	procGetProcessAffinityMask           = modkernel32.NewProc("GetProcessAffinityMask")
 	procSetProcessInformation            = modkernel32.NewProc("SetProcessInformation")
