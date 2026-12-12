@@ -136,7 +136,7 @@ func TestBusyAndStopWhileStart(t *testing.T) {
 	expect(t, h.do("POST", "/api/instances/3/stop", `{"force":true}`), http.StatusAccepted, &stop)
 	canceled := h.waitJob(start.ID, stateIs(stateCanceled))
 	if canceled.Error == nil || canceled.Error.Code != errs.Canceled || canceled.FinishedAt == "" ||
-		canceled.Error.Message != errStopRequested.Message || canceled.Error.Details[errs.Reason] != "stopped" || canceled.Error.Advice != "" {
+		canceled.Error.Message != "开机被关机打断" || canceled.Error.Details[errs.Reason] != "stopped" || canceled.Error.Advice != "" {
 		t.Fatalf("cancelled start %+v", canceled)
 	}
 	// while the stop runs, nothing else starts on that instance, a second stop included

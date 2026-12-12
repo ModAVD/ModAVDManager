@@ -114,6 +114,13 @@ var (
 // without an emulator.
 var stopOpsOf = (*Manager).stopOpsFor
 
+// CancelStartForStop interrupts the manager's start with the same cause as
+// a stop seen by the boot watcher. The boot must not add setup advice that
+// assumes the emulator will keep running.
+func CancelStartForStop(cancel context.CancelCauseFunc) {
+	cancel(errBootStopped)
+}
+
 func bridgeRestartBusy(i int) error {
 	return errs.WithDetail(errs.Newf(errs.Busy, "ModAVD 实例 %d 正在为执行桥重新开机，稍后再关", i), errs.Reason, "starting")
 }

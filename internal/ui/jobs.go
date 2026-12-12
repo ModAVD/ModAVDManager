@@ -441,8 +441,8 @@ func (s *server) finishJob(ctx context.Context, j *job, res any, err error) {
 		v.State = stateCanceled
 		// A manual cancellation only stops waiting. A stop request must
 		// not promise that the emulator will keep running (or has exited).
-		if context.Cause(ctx) == errStopRequested && errs.DetailsOf(err)[errs.Reason] == "" {
-			err = errs.WithDetail(errs.Wrap(errs.Canceled, err, errStopRequested.Message), errs.Reason, "stopped")
+		if cause := context.Cause(ctx); errs.DetailsOf(cause)[errs.Reason] == "stopped" && errs.DetailsOf(err)[errs.Reason] == "" {
+			err = errs.WithDetail(errs.Wrap(errs.Canceled, err, cause.Error()), errs.Reason, "stopped")
 		}
 	default:
 		v.State = stateFailed
@@ -584,8 +584,6 @@ func (s *server) cancelJob(id string) (jobView, error) {
 	return s.jobView(j), nil
 }
 
-var errStopRequested = errs.New(errs.Canceled, "收到关机请求，开机任务已取消")
-
 // stopStarts cancels the start and waits so that Stop sees the qemu it launched.
 func (s *server) stopStarts(ctx context.Context, j *job, i int) {
 	s.jobs.mu.Lock()
@@ -600,13 +598,13 @@ func (s *server) stopStarts(ctx context.Context, j *job, i int) {
 		return
 	}
 	s.setProgress(j, jobProgress{Step: "stop", Message: fmt.Sprintf("实例 %d 先停下开机任务", i), Total: progressTotal})
-	var cause error
-	if runtime.GOOS == "windows" {
-		cause = errStopRequested
-	}
 	for _, o := range starts {
 		s.log.Infof("[%s] 关机前取消开机任务 %s", j.view.ID, o.view.ID)
-		o.cancel(cause)
+		if runtime.GOOS == "windows" {
+			emu.CancelStartForStop(o.cancel)
+		} else {
+			o.cancel(nil)
+		}
 	}
 	deadline := time.After(s.stopWait)
 	for _, o := range starts {
