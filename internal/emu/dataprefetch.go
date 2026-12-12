@@ -19,7 +19,10 @@ import (
 // them one disk latency (the basis is the read set of an xperf trace of a cold boot). So that qemu finds them in the
 // cache, a goroutine reads the first dataPrefetchLimit bytes of the file front to back, in big blocks, while qemu starts
 // and discards what it read: only the cache is wanted. The start does not wait for it, and nothing it meets fails the
-// start: it is a line in the log.
+// start: it is a line in the log. The gain with a cold cache has not been measured (only that a warm one is not slowed).
+//
+// Ending it is asking it to stop: cancelling keeps the next block from being read, but a read already issued is a
+// synchronous one and is not interrupted, so a start that has returned does not mean the goroutine has exited.
 const (
 	// dataPrefetchLimit is how much of the file's start is read.
 	dataPrefetchLimit int64 = 2 << 30
