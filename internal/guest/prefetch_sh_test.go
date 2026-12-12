@@ -209,6 +209,113 @@ func TestPrefetchDaemonReplaysTheGamePlayedLast(t *testing.T) {
 	}
 }
 
+func TestPrefetchDaemonUsesOnlyLaunchTarget(t *testing.T) {
+	g := newPFGuest(t)
+	g.manifest(pfOther, 350, 2000)
+	g.manifest(pfPkg, 32, 1000)
+	g.run("daemon", pfPkg)
+	g.run("daemon", pfOther) // adopting the same boot must not trigger another replay
+	starts := g.read("/nohup.log")
+	if !strings.Contains(starts, "boot-replay "+pfPkg) || strings.Count(starts, "boot-replay") != 1 {
+		t.Fatalf("explicit launch: %q", starts)
+	}
+	for i, target := range []string{"com.example.missing", "com.example.small"} {
+		g.write("/proc/sys/kernel/random/boot_id", fmt.Sprintf("boot-%d\n", i+2))
+		if i == 1 {
+			g.manifest(target, 31, 3000)
+		}
+		os.Remove(g.path("/nohup.log"))
+		g.run("daemon", target)
+		// Still learn future launches, but never spend this boot reading another game's files.
+		if got := g.read("/nohup.log"); strings.Contains(got, "boot-replay") || !strings.Contains(got, LaunchPrefetch+" watch") {
+			t.Fatalf("%s: started %q", target, got)
+		}
+		if got := g.read(pfDir + "/.b.state"); got != "no-target "+target {
+			t.Fatalf("target without usable manifest: %q", got)
+		}
+	}
+}
+
+func TestPrefetchDaemonPlansBeforeStartingWorker(t *testing.T) {
+	g := newPFGuest(t)
+	g.manifest(pfPkg, 300, 1000)
+	g.write("/proc/meminfo", "MemTotal: 3000000 kB\nMemAvailable: 524288 kB\n")
+	g.run("daemon", pfPkg)
+	if got := g.read("/nohup.log"); strings.Contains(got, "boot-replay") || !strings.Contains(got, LaunchPrefetch+" watch") {
+		t.Fatalf("memory pressure: started %q", got)
+	}
+	if got := g.run("status"); !strings.Contains(got, "boot: pressure "+pfPkg) {
+		t.Fatalf("status: %q", got)
+	}
+	g.write("/proc/meminfo", "MemTotal: 3000000 kB\nMemAvailable: 655360 kB\n")
+	g.run("daemon")
+	if strings.Contains(g.read("/nohup.log"), "boot-replay") {
+		t.Fatal("adopting a skipped boot started a replay")
+	}
+	g.write("/proc/sys/kernel/random/boot_id", "boot-2\n")
+	g.run("daemon", pfPkg)
+	if got := g.read("/nohup.log"); !strings.Contains(got, "boot-replay "+pfPkg+" 128") {
+		t.Fatalf("missing replay budget: %q", got)
+	}
+	g.run("boot-replay", pfPkg, "128")
+	if !strings.Contains(g.binLog(), "--method read --max-mb 128") {
+		t.Fatalf("worker ignored budget: %q", g.binLog())
+	}
+}
+
+func TestPrefetchBootMemoryBudget(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		totalKB   int
+		available string
+		full      string
+		used      int
+		wantMB    int // -1: no limit, 0: skip
+	}{
+		{"at size boundary", 3670016, "102400", "2.00", 950, -1},
+		{"ample", 3000000, "1048576", "0.99", 899, 200},
+		{"limited", 3000000, "655360", "0.01", 100, 128},
+		{"minimum", 3000000, "557056", "0.00", 100, 32},
+		{"under minimum", 3000000, "557055", "0.00", 100, 0},
+		{"reserve exhausted", 3000000, "524288", "0.00", 100, 0},
+		{"below reserve", 3000000, "131072", "0.00", 100, 0},
+		{"stall", 3000000, "1048576", "1.00", 100, 0},
+		{"zram nearly full", 3000000, "1048576", "0.00", 900, 0},
+		{"bad counters", 3000000, "unknown", "bad", 10, 200},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			g := newPFGuest(t)
+			g.manifest(pfPkg, 300, 1000)
+			g.write("/proc/meminfo", fmt.Sprintf("MemTotal: %d kB\nMemAvailable: %s kB\nMemFree: 2048 kB\n", tt.totalKB, tt.available))
+			g.write("/proc/pressure/memory", "some avg10=9.00 avg60=2.10 avg300=0.20 total=19\nfull avg10="+tt.full+" avg60=0.00 avg300=0.00 total=0\n")
+			g.write("/proc/swaps", fmt.Sprintf("Filename Type Size Used Priority\n/dev/block/zram0 partition 1000 %d -2\n/dev/block/sda partition 10000 10000 -3\n", tt.used))
+			g.run("boot-replay", pfPkg)
+			state := g.read(pfDir + "/.b.state")
+			if tt.wantMB == 0 {
+				if g.binLog() != "" || state != "pressure "+pfPkg || !g.exists(pfDir+"/"+pfPkg+".pf") {
+					t.Fatalf("skip: state %q, tool %q", state, g.binLog())
+				}
+				// Explicit manual replay is not a boot replay.
+				if tt.name == "stall" {
+					g.run("replay", pfPkg, "--max-mb", "64")
+					if !strings.HasSuffix(g.binLog(), ".pf --max-mb 64") {
+						t.Fatalf("manual replay: %q", g.binLog())
+					}
+				}
+				return
+			}
+			command := "replay " + g.root + pfDir + "/" + pfPkg + ".pf"
+			want := command + " --method read"
+			if tt.wantMB > 0 {
+				want += fmt.Sprintf(" --max-mb %d\n%s --dry-run", tt.wantMB, command)
+			}
+			if got := g.binLog(); got != want || !strings.HasPrefix(state, "replayed "+pfPkg+":") {
+				t.Fatalf("state %q, tool %q, want %q", state, got, want)
+			}
+		})
+	}
+}
+
 func TestPrefetchBootReplay(t *testing.T) {
 	g := newPFGuest(t)
 	g.manifest(pfPkg, 300, 1000)
@@ -371,7 +478,7 @@ func TestPrefetchSeenFollowsTheForeground(t *testing.T) {
 
 func TestPrefetchCommands(t *testing.T) {
 	g := newPFGuest(t)
-	for _, args := range [][]string{{"record"}, {"replay", "nodot"}, {"clear", "../x.y"}, {"show", "/a.b"}} {
+	for _, args := range [][]string{{"daemon", "../a.b"}, {"daemon", "bad.app;exit"}, {"record"}, {"replay", "nodot"}, {"clear", "../x.y"}, {"show", "/a.b"}} {
 		if out := g.run(args...); !strings.Contains(out, "package name needed") {
 			t.Errorf("%q: %q", args, out)
 		}

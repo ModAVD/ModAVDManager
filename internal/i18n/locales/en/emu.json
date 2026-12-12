@@ -18,6 +18,8 @@
   "实例 %d 启动预读: 换不了客体程序: %s": "Instance %d launch prefetch: cannot replace the guest program: %s",
   "实例 %d 启动预读: 这个包里没有客体程序 %s，跳过": "Instance %d launch prefetch: this package has no guest program %s, skipped",
   "实例 %d 启动预读没起来: %s": "Instance %d launch prefetch did not start: %s",
+  "本次开机不回放（可用内存不足或内存压力高）: %v": "skipping prefetch for %v because available memory is low or memory pressure is high",
+  "本次开机不回放（指定应用没有够大的清单）: %v": "skipping prefetch for %v because it has no manifest large enough",
   "本次开机不回放（还没有够大的清单）": "nothing to replay in this boot (no manifest large enough yet)",
   "本次开机回放失败: %v": "the replay of this boot failed: %v",
   "本次开机在后台回放 %v": "replaying %v in the background in this boot",

@@ -168,3 +168,23 @@ func TestMoveNoReplace(t *testing.T) {
 		t.Errorf("source still there: %v", err)
 	}
 }
+
+// A watcher can leave its directory behind. Even a lock created and
+// removed in the same pass changes that directory's modification time.
+func checkIdlePass(t *testing.T, base string, run func(string) string) {
+	t.Helper()
+	stamp := time.Unix(1600000000, 0)
+	if err := os.Chtimes(base, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	if out := run("once"); strings.TrimSpace(out) != "" {
+		t.Fatalf("idle pass: %q", out)
+	}
+	info, err := os.Stat(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.ModTime().Equal(stamp) {
+		t.Errorf("idle pass modified %s", base)
+	}
+}

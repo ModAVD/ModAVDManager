@@ -309,6 +309,9 @@ type StartOptions struct {
 	// Launch: open this app once the instance is booted and set up, and report it in StartResult.App (the instance
 	// stays up when the app cannot be opened). nil: open nothing.
 	Launch *AppTarget
+	// prefetchPackage carries the validated package through the bridge's internal cold boots. They must not
+	// inherit Launch itself: only the outer Start opens the app, after the last boot has been checked.
+	prefetchPackage string
 }
 
 type Progress struct {

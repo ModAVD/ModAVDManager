@@ -93,7 +93,7 @@ const (
 // Not done any more (as in AUTO-MAS): `gsm meter on|off` (each call makes the image's MeterService install a 2 GB
 // test plan, i.e. it creates the limit), and /data nobarrier (replaced by disk write-through at launch).
 func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings instsettings.Settings, mode bootSetup, orientation string,
-	until time.Time, logPath string,
+	until time.Time, logPath, prefetchPackage string,
 	prog *progressor) (afterBootResult, error) {
 	var r afterBootResult
 	i := inst.Index
@@ -161,7 +161,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		// 0c) launch prefetch (prefetch.go, ModAVD/ModAVD#509): as early as it can, so that the replay is done before a
 		//     script starts the game; after 0a and 0b, whose framework restarts would drop what it read through the
 		//     FUSE view. Every mode: the script replays once per boot and starts no second watcher
-		func() { m.setupLaunchPrefetch(ctx, inst, settings) },
+		func() { m.setupLaunchPrefetch(ctx, inst, settings, prefetchPackage) },
 		func() { prog.emit("tune", fmt.Sprintf("实例 %d 开机后调优", i), progressTune) },
 	}
 

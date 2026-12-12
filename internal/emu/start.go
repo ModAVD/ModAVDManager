@@ -136,9 +136,12 @@ var startFindQemu = (*Manager).findQemu
 // boots nothing; an app that cannot be opened leaves the instance up and is reported in StartResult.App.
 func (m *Manager) Start(ctx context.Context, i int, opt StartOptions) (*StartResult, error) {
 	if opt.Launch != nil {
-		if err := opt.Launch.Validate(); err != nil {
+		target := *opt.Launch
+		if err := target.Validate(); err != nil {
 			return nil, err
 		}
+		opt.Launch = &target
+		opt.prefetchPackage = target.Package
 	}
 	res, err := startBootedStep(m, ctx, i, opt)
 	if err != nil || opt.Launch == nil || res == nil {
@@ -151,7 +154,7 @@ func (m *Manager) Start(ctx context.Context, i int, opt StartOptions) (*StartRes
 // startBootedStep is the boot part of Start; a test replaces it.
 var startBootedStep = (*Manager).startBooted
 
-// startBooted is Start without opt.Launch.
+// startBooted sets up the boot, including launch prefetch, without opening the app.
 func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (result *StartResult, retErr error) {
 	if err := requireLifecycle(); err != nil {
 		return nil, err
@@ -302,7 +305,7 @@ func (m *Manager) afterStartBridge(ctx context.Context, i int, opt StartOptions,
 			return nil, err
 		}
 		r, err := m.bridgeRestart(ctx, i, StartOptions{Window: true, Timeout: opt.Timeout, Progress: opt.Progress,
-			creating: opt.creating, bridgeBoot: opt.bridgeBoot})
+			creating: opt.creating, bridgeBoot: opt.bridgeBoot, prefetchPackage: opt.prefetchPackage})
 		if err != nil {
 			return nil, errs.Wrap(errs.As(err).Code, err, fmt.Sprintf("实例 %d 准备完以后带窗口开机失败: %v", i, err))
 		}
@@ -758,7 +761,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	if mode == setupOwed && previous.names(qemu) && marker.Orientation == "" {
 		orientation = ""
 	}
-	ab, err := m.afterBoot(ctx, inst, settings, mode, orientation, owedUntil, res.LogFile, prog)
+	ab, err := m.afterBoot(ctx, inst, settings, mode, orientation, owedUntil, res.LogFile, opt.prefetchPackage, prog)
 	if stopped := setupStopped(); stopped != nil {
 		return nil, stopped
 	}

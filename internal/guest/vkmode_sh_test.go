@@ -211,6 +211,25 @@ func (g *vkGuest) wantNoTemp(pkg, what string) {
 	}
 }
 
+func TestVulkanModeIdlePass(t *testing.T) {
+	g := newVKGuest(t)
+	const base = "/data/local/tmp/modavd-vkmode"
+	const note = base + "/." + vkBili + ".note"
+	g.write(note, "set to Vulkan")
+	g.run("once")
+	if g.exists(note) {
+		t.Fatal("left a note after uninstall")
+	}
+	checkIdlePass(t, g.path(base), g.run)
+	g.install(vkBili, vkBUID)
+	g.run("once")
+	g.wantVulkan(vkBili, vkBUID, "first pass after install")
+	checkIdlePass(t, g.path(base), g.run) // the game is installed, but already configured
+	g.write(vkFiles(vkBili)+"/customvulkancaps.bin", "")
+	g.run("once")
+	g.wantVulkan(vkBili, vkBUID, "first pass after losing the selection")
+}
+
 func TestVulkanModeNotInstalled(t *testing.T) {
 	g := newVKGuest(t)
 	if out := g.run("once"); strings.TrimSpace(out) != "" {

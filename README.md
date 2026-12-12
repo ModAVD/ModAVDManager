@@ -244,19 +244,21 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
   - 这是有意的取舍：给 qemu 自己的线程、Windows 和别的程序留出核。
 - 明日方舟的下载目录放在一块单独的「下载盘」上（客体脚本 `modavd-dldisk.sh`，只在 Windows 上）。游戏下资源时每写 7 KB 就 fsync 一次，在普通目录里每次都要等，约 8–11 MiB/s；在下载盘上 fsync 立即返回，整个目录每 3 秒落一次盘，实测 73–95 MiB/s。
   - 模拟器被强杀或电脑崩溃以后，下载目录回到最后一次落盘时的样子，最多少 3 秒的进度，游戏接着下。解压出来的资源、账号、设置不在这块盘上，和以前一样。
-  - 守护每 3 秒看一次：游戏装上以后、第一次启动之前就把盘挂好；游戏开着时不动它；普通目录里有下到一半的，等那一轮下完再挂；卸载游戏或清了它的应用数据，盘跟着删。
+  - 守护每 3 秒检查一次。没有安装对应游戏且没有待清理的文件时，只检查路径，跳过建锁和挂盘流程。游戏装上后，在第一次启动前挂盘。游戏开着时不动它，普通目录里有下到一半的，等那一轮下完再挂。卸载游戏或清了应用数据，盘跟着删。
   - 盘是客体里 `/data/local/tmp/modavd-dldisk/` 下每个游戏一个短名目录（明日方舟 `ak`、B 服 `akb`、终末地 `ef`）里的 `dl.img`，一个最大 16 GB 的稀疏文件，删掉的包占的空间会还给数据盘。下载比解压快，下好的包会先堆在盘里：下整包资源时，数据盘的占用高峰比以前多约 6 GB。数据盘剩余不到 2 GB 时不建盘。
   - 名单里是明日方舟官服 `com.hypergryph.arknights`、B 服 `com.hypergryph.arknights.bilibili`（B 服没有实测，目录相同），以及明日方舟：终末地 `com.hypergryph.endfield`（同一套下载器，目录和写法相同）。
   - 实例设置文件里写 `download_disk = false`（或设环境变量 `MODAVD_DL_DISK=0`）再开机：把盘里还没下完的搬回普通目录，删掉盘，不再起守护。
 - 明日方舟（官服、B 服）的资源索引和清单有人盯着（客体脚本 `modavd-reswatch.sh`，只在 Windows 上，只读），用来查偶尔整包重下的原因（ModAVD/ModAVD#89）。
   - 守护每 3 秒看一次 `Bundles` 里的 `*.idx`、`hot_update_list.json`、`persistent_res_list.json`，文件变了才往客体日志记一行大小、修改时间和 md5；游戏报资源加载失败时，当场记下这些文件在几处存储视图里的状态、内存和内核日志。问题包带着客体日志。
   - 不往游戏目录写任何东西；没装这两个游戏时不读日志。实例设置文件里写 `resource_watch = false`（或设环境变量 `MODAVD_RES_WATCH=0`）再开机就停掉、不再起。
-- 开机后在后台把最近玩的那个游戏上一次启动读过的文件先读进客体内存（启动预读，客体脚本 `modavd-prefetch.sh` 加包里的客体程序 `sdk\emulator\resources\modavd\modavd-prefetch`，只在 Windows 上，ModAVD/ModAVD#509）。冷开机后第一次开游戏，比同一次开机里再开一次慢约 3.7 秒（明日方舟实测），其中约 2.2 秒是读盘多出来的。和别的几项启动优化一起上机时，冷开机后第一次开明日方舟，到出现开始按钮之前读盘从 109–181 MB 降到 50–80 MB。
-  - 游戏在前台、进程起来 2 分钟以后，还没有它的清单就录一份：游戏的文件（安装包、`lib`、`oat`、应用数据、`Android/data`、`obb`）里哪些部分在内存里，最多 400 MB。之后每次开机在后台把最近玩的那个游戏的清单读一遍（低优先级；客体内存不到 3.5 GB 的最多读 200 MB）。
+- 开机后在后台把游戏上次启动用过的文件区间读进客体内存（启动预读，客体脚本 `modavd-prefetch.sh` 加包里的客体程序 `sdk\emulator\resources\modavd\modavd-prefetch`，只在 Windows 上，ModAVD/ModAVD#509）。冷开机后第一次开游戏，比同一次开机里再开一次慢约 3.7 秒（明日方舟实测），其中约 2.2 秒是读盘多出来的。和别的几项启动优化一起上机时，冷开机后第一次开明日方舟，到出现开始按钮之前读盘从 109–181 MB 降到 50–80 MB。
+  - 游戏在前台且进程已运行 2 分钟时，如果还没有清单，守护就记录安装包、`lib`、`oat`、应用数据、`Android/data` 和 `obb` 里已在内存中的文件区间，最多 400 MiB。
+  - 每次开机最多预读一款游戏，使用低优先级。用 `start --launch` 指定应用时只预读该应用。它没有清单或清单不足 32 MiB 时跳过。未指定应用时仍从清单够大的游戏里选最近玩的那个。
+  - 客体内存不到 3.5 GiB 时，预读前根据 `MemAvailable` 预留 512 MiB，剩余部分最多读 200 MiB。可读量不足 32 MiB、内存压力 `full avg10` 达到 1% 或 zram 交换区已用达到 90% 时，本次跳过预读，保留清单。读不到某项指标时略过该项判断。
   - 只读，不改游戏的任何文件；清单放在客体的 `/data/local/modavd-prefetch/`。游戏更新过、清单里一半以上的文件变了，就删掉清单，下次玩的时候重录。
   - 实例设置文件里写 `launch_prefetch = false`（或设环境变量 `MODAVD_LAUNCH_PREFETCH=0`）再开机就停掉、不再起，清单留着。包里没有这个客体程序（旧版的包）时跳过，日志里写一行。
 - 崩坏：星穹铁道（官服 `com.miHoYo.hkrpg`、B 服 `com.miHoYo.hkrpg.bilibili`，B 服没有实测）的显示模式预先设成 Vulkan（客体脚本 `modavd-vkmode.sh`，只在 Windows 上）。游戏第一次启动时自己选 OpenGL ES，在 ModAVD 上十几秒后闪退；在游戏设置里的显示设置（Display Settings）选 Vulkan 模式就正常。
-  - 守护每 3 秒看一次：游戏装上以后、第一次启动之前，在它的 `Android/data/<包名>/files` 里写好 `vulkancaps.bin`、`customvulkancaps.bin`。已经因为闪退停在 OpenGL ES 的，下次开机或游戏退出后也改成 Vulkan。
+  - 守护每 3 秒检查一次。没有安装对应游戏且没有待清理的文件时，只检查路径。游戏装上以后、第一次启动之前，在它的 `Android/data/<包名>/files` 里写好 `vulkancaps.bin`、`customvulkancaps.bin`。已经因为闪退停在 OpenGL ES 的，下次开机或游戏退出后也改成 Vulkan。
   - 在游戏设置里选过显示模式的（`customvulkancaps.bin` 已经在、不是空文件）不动；游戏开着时不动；没装的游戏不建任何目录。
 
 **实例设置文件 `modavd.toml`**（ModAVD/ModAVD#491）：每个实例目录里一份 `<根>\avd\mas_<i>.avd\modavd.toml`，放只能手改的高级开关，每个开关上面有中英注释，说明做什么、`auto` 现在是什么、什么时候该固定成别的值。

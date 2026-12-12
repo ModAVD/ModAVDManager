@@ -301,11 +301,11 @@ var options = []option{
 	},
 	{
 		key: KeyLaunchPrefetch, env: "MODAVD_LAUNCH_PREFETCH", auto: "true",
-		zh: "开机后在后台把最近玩的游戏上次启动读过的文件先读进内存，开机后第一次开游戏快一些；只读，不改游戏文件（只在 Windows 上）。" +
+		zh: "开机后预读指定应用的文件，没指定时选最近玩的游戏。小内存实例会按内存压力减少或跳过预读。只读，不改游戏文件（只在 Windows 上）。" +
 			"怀疑开机后卡、内存不够时可以改成 false。",
-		en: "After a boot, reads in the background the files the game played last read at its last start, so that its " +
-			"first start after the boot is faster. Read-only, the game's files are not changed (Windows only). Set " +
-			"false if the instance seems slow or short of memory right after a boot.",
+		en: "After boot, prefetch files for the requested app or, if none was specified, the last game played. " +
+			"Small guests reduce or skip prefetch under memory pressure. Game files stay unchanged (Windows only). " +
+			"Set false if the instance seems slow or short of memory right after boot.",
 		field: func(s *Settings) any { return &s.LaunchPrefetch },
 	},
 	{

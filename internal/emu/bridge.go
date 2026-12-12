@@ -640,7 +640,8 @@ func (m *Manager) bridgeRestart(ctx context.Context, i int, opt StartOptions) (*
 		return nil, err
 	}
 	r, err := bridgeStart(m, ctx, i, StartOptions{Window: opt.Window, Timeout: opt.Timeout, Progress: opt.Progress,
-		NoBridge: true, creating: opt.creating, bridgeBoot: opt.bridgeBoot, bridgeRecovery: opt.bridgeRecovery})
+		NoBridge: true, creating: opt.creating, bridgeBoot: opt.bridgeBoot, bridgeRecovery: opt.bridgeRecovery,
+		prefetchPackage: opt.prefetchPackage})
 	if err != nil {
 		return nil, err
 	}

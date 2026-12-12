@@ -100,7 +100,7 @@ func TestStartBridgePrepHeadless(t *testing.T) {
 			n++
 			return bridgeRun{Code: code, Last: "done"}, nil
 		}
-		opt := StartOptions{Window: c.window, bridgeLocked: c.locked}
+		opt := StartOptions{Window: c.window, bridgeLocked: c.locked, prefetchPackage: "com.example.game"}
 		res, err := func() (*StartResult, error) {
 			if c.locked {
 				lock, err := m.lockBridgeOperation(i)
@@ -120,6 +120,9 @@ func TestStartBridgePrepHeadless(t *testing.T) {
 		got := make([]bool, len(starts))
 		for k, o := range starts {
 			got[k] = o.Window
+			if o.prefetchPackage != opt.prefetchPackage || o.Launch != nil {
+				t.Errorf("%s: cold boot %d: prefetch %q, launch %v", c.name, k+1, o.prefetchPackage, o.Launch)
+			}
 			if !o.NoBridge || o.Headless || o.bridgePrep || o.launchHeadless {
 				t.Errorf("%s: cold boot %d: NoBridge %v Headless %v bridgePrep %v launchHeadless %v", c.name, k+1,
 					o.NoBridge, o.Headless, o.bridgePrep, o.launchHeadless)

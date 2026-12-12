@@ -126,9 +126,8 @@ const (
 	// QuietNotifs turns off the system's data warning and limit; apps' notifications stay (modavd only,
 	// ModAVD/ModAVD#359).
 	QuietNotifs = "modavd-quietnotifs.sh"
-	// LaunchPrefetch replays into the page cache, after a boot, the file ranges the game played last read at its last
-	// start, and records them while there is no record (read-only for the game's files, modavd only,
-	// ModAVD/ModAVD#509). It runs PrefetchTool.
+	// LaunchPrefetch uses PrefetchTool to warm the page cache for the requested app or the last game played,
+	// and to record missing manifests (read-only for the game's files, modavd only, ModAVD/ModAVD#509).
 	LaunchPrefetch = "modavd-prefetch.sh"
 )
 

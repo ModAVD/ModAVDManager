@@ -21,15 +21,14 @@ import (
 
 // The launch prefetch (guest.LaunchPrefetch, ModAVD/ModAVD#509). The first start of a game after a cold boot took
 // about 3.7 s longer than a second start in the same boot (Arknights, 12-11), about 2.2 s of it before the title
-// page, and read 200-300 MB more from the disk. A guest daemon replays, right after the boot, the file ranges the game
-// played last had in the page cache at its last start (recorded with mincore once it has run 2 minutes without a
-// record), reading them at nice 10 in the background. Read-only for the game's files: what it costs at worst is page
-// cache that nobody uses, which is the first to be reclaimed. The script's header has the details.
+// page, and read 200-300 MB more from the disk. After boot, the guest daemon prefetches the app requested by
+// start --launch, or the game played last if none was requested. It reads the ranges recorded with mincore into
+// the page cache at nice 10 in the background, subject to the guest's memory budget. The script's header has the details.
 //
 // The guest program (guest.PrefetchTool) is not in modavd: the package carries it next to the execution bridge, built
 // from ModAVD's prefetch/ with the NDK. A package without it (an older SDK) only gets an info line.
 //
-// On by default (only gains, nothing changed). Windows and x86_64 guests only, like the tool.
+// On by default. Windows and x86_64 guests only, like the tool.
 
 // MODAVD_LAUNCH_PREFETCH=0, or launch_prefetch = false in the instance's modavd.toml (instsettings), stops the daemon
 // and a replay or record in flight and starts none; the manifests stay in the guest.
@@ -46,9 +45,18 @@ func (m *Manager) prefetchToolPath() string {
 	return filepath.Join(m.bridgePayloadDir(), guest.PrefetchTool)
 }
 
+// prefetchDaemonCommand takes only a package, never the activity. Check again at the guest shell boundary.
+func prefetchDaemonCommand(remote, pkg string) string {
+	cmd := "su 0 sh " + remote + " daemon"
+	if validAppPackage(pkg) {
+		cmd += " " + pkg
+	}
+	return cmd
+}
+
 // setupLaunchPrefetch pushes the tool when the guest's copy differs from the package's, then starts the daemon (once
 // per boot it replays; an adopted instance keeps its watcher). settings: off by launch_prefetch.
-func (m *Manager) setupLaunchPrefetch(ctx context.Context, inst *avd.Instance, settings instsettings.Settings) {
+func (m *Manager) setupLaunchPrefetch(ctx context.Context, inst *avd.Instance, settings instsettings.Settings, pkg string) {
 	if !root.CurrentPlatform().Windows() || !bridgeGuestSupported(inst.Config) {
 		return
 	}
@@ -78,7 +86,7 @@ func (m *Manager) setupLaunchPrefetch(ctx context.Context, inst *avd.Instance, s
 	if !m.ensurePrefetchTool(ctx, i, local, b) {
 		return
 	}
-	started := m.shell(ctx, i, "su 0 sh "+remote+" daemon", launchPrefetchTimeout).Out
+	started := m.shell(ctx, i, prefetchDaemonCommand(remote, pkg), launchPrefetchTimeout).Out
 	status := m.shell(ctx, i, "su 0 sh "+remote+" status", 0).Out
 	if warn, msg := launchPrefetchReport(i, started, status); warn {
 		m.Log.Warnf("%s", msg)
@@ -151,6 +159,10 @@ func prefetchBootState(state string) string {
 		return "本次开机还没回放"
 	case strings.HasPrefix(state, "none"):
 		return "本次开机不回放（还没有够大的清单）"
+	case strings.HasPrefix(state, "no-target "):
+		return "本次开机不回放（指定应用没有够大的清单）: " + strings.TrimPrefix(state, "no-target ")
+	case strings.HasPrefix(state, "pressure "):
+		return "本次开机不回放（可用内存不足或内存压力高）: " + strings.TrimPrefix(state, "pressure ")
 	case strings.HasPrefix(state, "replaying "):
 		return "本次开机在后台回放 " + strings.TrimPrefix(state, "replaying ")
 	case strings.HasPrefix(state, "replayed "):

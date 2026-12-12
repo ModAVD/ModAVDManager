@@ -167,7 +167,24 @@ migrate() {
     return 0
 }
 
+# Keep checking at the same interval for new installs. With no games or
+# leftovers, shell tests alone avoid spawning helpers and writing .lock.
+# Uninstall can leave either disk name, or just a failed attempt.
+needs_setup() {
+    [ -d "$R/data/data/$1" ] || [ -d "$BASE/$2" ] || [ -d "$BASE/$1" ] ||
+        [ -e "$BASE/.$1.note" ] || [ -e "$BASE/.$1.fails" ]
+}
+
+needs_pass() {
+    for entry in $LIST; do
+        needs_setup "${entry%%:*}" "${entry##*:}" && return 0
+    done
+    [ -d "$BASE/.lock" ] # keep stale lock recovery
+}
+
 setup() {
+    # One installed game should not launch stat and rm for every absent one.
+    needs_setup "$1" "$3" || return 0
     pkg=$1; rel=$2; sn=$3
     migrate "$pkg" "$sn" || return 0
     d=$BASE/$sn; img=$d/dl.img; in=$d/inner
@@ -295,6 +312,7 @@ release() {
 }
 
 pass() {
+    needs_pass || return 0
     mkdir -p "$BASE" || return 1
     # one pass at a time (daemon and watch can meet); a lock older than a minute is a leftover
     if ! mkdir "$BASE/.lock" 2>/dev/null; then
