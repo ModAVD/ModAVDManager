@@ -613,7 +613,7 @@ func toolDefs() []*toolDef {
 					"the server and the list)."}},
 				{"server", false, map[string]any{"type": "string", "description": "socks5://IP:port or " +
 					"http://IP:port; 127.0.0.1 / localhost are stored as the guest's 10.0.2.2; \"auto\": the host's " +
-					"proxy setting."}},
+					"proxy setting. While off, omit server to keep the address or pass an empty string to clear it."}},
 				{"apps", false, map[string]any{"type": "array", "items": map[string]any{"type": "string"},
 					"maxItems": appproxy.MaxApps, "description": "The whole list of package names (replaces it)."}},
 				{"add_apps", false, map[string]any{"type": "array", "items": map[string]any{"type": "string"},

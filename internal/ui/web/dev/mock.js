@@ -37,7 +37,7 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 function rootInfo() {
   return {
     root: ROOT, sdk: ROOT + '\\sdk', local_sdk: false, adb_exe: ROOT + '\\sdk\\platform-tools\\adb.exe',
-    adb_server_port: 20050, script_adb_server_port: 20049, game_import_supported: true, homepage_supported: true,
+    adb_server_port: 20050, script_adb_server_port: 20049, game_import_supported: true, homepage_supported: true, arrange_windows_supported: true,
     version: db.ready ? '0.35.0' : '', build: db.ready ? 35 : 0, ...(db.ready ? { build_id: 'mas-35' } : {}),
   };
 }
@@ -647,7 +647,7 @@ function stopSeq(inst, j, force) {
     if (s.index === inst.index && s.state === 'running' && s.kind === 'start') {
       s.state = 'canceled';
       s.finished_at = iso();
-      s.error = { code: 'canceled', message: '开机被关机打断', advice: '' };
+      s.error = { code: 'canceled', message: '开机被关机打断', advice: '', details: { reason: 'stopped' } };
       emit('job', s);
     }
   }
@@ -993,6 +993,17 @@ async function handle(url, init) {
     }
     return json({ preference: db.theme || 'system', saved: !!db.theme });
   }
+  if (p === '/api/usage' && method === 'GET') {
+    const instances = list().instances.map(({ index, data_space }) => {
+      const data_bytes = Math.max(0, data_space.host_bytes);
+      return { index, total_bytes: data_bytes + 192 * 2 ** 20, data_bytes, overlay_bytes: 128 * 2 ** 20, other_bytes: 64 * 2 ** 20 };
+    });
+    const instances_bytes = instances.reduce((sum, i) => sum + i.total_bytes, 0);
+    const components_bytes = 5 * 2 ** 30, cache_bytes = 128 * 2 ** 20, logs_bytes = 12 * 2 ** 20;
+    return json({ instances, instances_bytes, components_bytes, cache_bytes, logs_bytes, other_bytes: 0,
+      total_bytes: instances_bytes + components_bytes + cache_bytes + logs_bytes, free_bytes: 400 * 2 ** 30,
+      unreadable: 0, skipped_links: 0 });
+  }
   if (p === '/api/info') return json({ version: '0.1.0', protocol: 1, root: rootInfo() });
   if (p === '/api/update') return json(updateView);
   if (p === '/api/update/check' && method === 'POST') {
@@ -1093,6 +1104,10 @@ async function handle(url, init) {
   }
   if (p === '/api/diag/recent-instances' && method === 'GET') return json({ instances: [...db.insts.values()].filter(x => x.initialized).map(x => x.index) });
   if (p === '/api/diag/report-config' && method === 'GET') return json({ text: `ModAVD mock 配置信息\nroot=${ROOT}` });
+  if (p === '/api/windows/arrange' && method === 'POST') {
+    const count = [...db.insts.values()].filter(x => x.running && x.window).length;
+    return json({ count: count > 1 ? count : 0 });
+  }
   if (p === '/api/check') {
     await sleep(url.searchParams.get('refresh') ? 2400 : 1300);
     return json(checkResult());
@@ -1288,7 +1303,9 @@ async function handle(url, init) {
     const s = { ...(inst._.proxy || { enabled: false, server: '', apps: [] }) };
     const notes = [];
     if (body.enabled != null) s.enabled = body.enabled;
-    if (body.server != null || (s.enabled && !s.server)) {
+    if (!s.enabled && body.server === '') {
+      s.server = '';
+    } else if (body.server != null || (s.enabled && !s.server)) {
       if (body.server == null || body.server === 'auto') {
         s.server = 'socks5://10.0.2.2:7890';
         notes.push('代理地址取自Windows 代理设置：127.0.0.1:7890');

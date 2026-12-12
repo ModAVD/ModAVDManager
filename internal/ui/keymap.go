@@ -52,7 +52,7 @@ func (s *server) handleKeymapDraftExport(w http.ResponseWriter, r *http.Request)
 	writeKeymap(w, exchange, err)
 }
 
-func parseKeymapVendor(r *http.Request, importing bool) (keymap.VendorPreview, error) {
+func (s *server) parseKeymapVendor(r *http.Request, importing bool) (keymap.VendorPreview, error) {
 	q := r.URL.Query()
 	opts, err := keymap.ParseVendorOptions(q.Get("vendor"), q.Get("width"), q.Get("height"), q.Get("rotation"), q.Get("keyboardLayout"))
 	if err != nil {
@@ -61,12 +61,31 @@ func parseKeymapVendor(r *http.Request, importing bool) (keymap.VendorPreview, e
 	selection := keymap.VendorSelection{
 		Install: q.Get("sourceInstall"), Index: q.Get("sourceIndex"), File: q.Get("sourceFile"), Hash: q.Get("sourceHash"),
 	}
+	if r.PathValue("i") != "" && (!importing || q.Has("candidateHash")) {
+		i, err := parseIndex(r.PathValue("i"))
+		if err != nil {
+			return keymap.VendorPreview{}, err
+		}
+		if importing && q.Get("candidateHash") == "" {
+			return keymap.VendorPreview{}, errs.New(errs.InvalidArgument, "缺少预览候选校验值")
+		}
+		return selection.PreviewForInstance(r.Body, opts, s.root, i, importing, q.Get("candidateHash"))
+	}
 	return selection.Preview(r.Body, opts, importing)
 }
 
 func (s *server) handleKeymapVendorPreview(w http.ResponseWriter, r *http.Request) {
-	preview, err := parseKeymapVendor(r, false)
+	preview, err := s.parseKeymapVendor(r, false)
 	writeKeymap(w, preview, err)
+}
+
+func (s *server) handleKeymapCapabilities(w http.ResponseWriter, r *http.Request) {
+	i, ok := pathIndex(w, r)
+	if !ok {
+		return
+	}
+	caps, err := keymap.CapabilitiesFor(s.root, i)
+	writeKeymap(w, caps, err)
 }
 
 func (s *server) handleKeymapVendorSources(w http.ResponseWriter, r *http.Request) {
@@ -92,7 +111,7 @@ func (s *server) handleKeymapWrite(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 	if r.Method == http.MethodPost {
-		exchange, err := keymapExchangeForImport(r)
+		exchange, err := s.keymapExchangeForImport(r)
 		if err != nil {
 			writeError(w, err)
 			return
@@ -110,12 +129,12 @@ func (s *server) handleKeymapWrite(w http.ResponseWriter, r *http.Request) {
 	writeKeymap(w, doc, err)
 }
 
-func keymapExchangeForImport(r *http.Request) (keymap.Exchange, error) {
+func (s *server) keymapExchangeForImport(r *http.Request) (keymap.Exchange, error) {
 	q := r.URL.Query()
 	if !q.Has("vendor") {
 		return keymap.DecodeExchange(r.Body)
 	}
-	preview, err := parseKeymapVendor(r, true)
+	preview, err := s.parseKeymapVendor(r, true)
 	if err != nil {
 		return keymap.Exchange{}, err
 	}

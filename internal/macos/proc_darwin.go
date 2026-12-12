@@ -94,9 +94,8 @@ func startedProcess(pid uint32) (Process, bool) {
 	return p, p.Created != 0
 }
 
-// ListProcesses takes a libproc snapshot. Processes that exit or cannot be read
-// during the snapshot are omitted; every returned process has a start identity.
-func ListProcesses() ([]Process, error) {
+// listPIDs is also used for port occupancy, which needs no process identity.
+func listPIDs() ([]C.int, error) {
 	n, err := C.proc_listallpids(nil, 0)
 	if n <= 0 {
 		return nil, fmt.Errorf("读不到进程列表: %v", err)
@@ -111,15 +110,25 @@ func ListProcesses() ([]Process, error) {
 			n = count
 			continue
 		}
-		out := make([]Process, 0, int(count))
-		for _, pid := range ids[:int(count)] {
-			if p, ok := FindProcess(uint32(pid)); ok {
-				out = append(out, p)
-			}
-		}
-		return out, nil
+		return ids[:int(count)], nil
 	}
 	return nil, errors.New("进程列表持续增长，无法读取完整快照")
+}
+
+// ListProcesses takes a libproc snapshot. Processes that exit or cannot be read
+// during the snapshot are omitted; every returned process has a start identity.
+func ListProcesses() ([]Process, error) {
+	ids, err := listPIDs()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Process, 0, len(ids))
+	for _, pid := range ids {
+		if p, ok := FindProcess(uint32(pid)); ok {
+			out = append(out, p)
+		}
+	}
+	return out, nil
 }
 
 // FindProcess returns a live process with its creation time, never a zombie.

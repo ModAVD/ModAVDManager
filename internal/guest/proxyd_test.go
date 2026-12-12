@@ -12,32 +12,30 @@ import (
 
 // TestProxyDaemon checks both published payload names and exercises the normal runtime reader.
 func TestProxyDaemon(t *testing.T) {
-	entries, err := fs.ReadDir(proxyd, "proxyd")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range entries {
-		if n := e.Name(); n != "README.md" && n != "modavd-proxyd" && n != "modavd-proxyd-arm64" {
-			t.Errorf("unexpected embedded guest proxy file: %s", n)
+	allowed := map[string]bool{"README.md": true}
+	for _, abi := range []string{"x86_64", "arm64-v8a"} {
+		target, err := ProxyDaemonBuildTarget(abi)
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	for _, tc := range []struct{ abi, file string }{
-		{"x86_64", "modavd-proxyd"},
-		{"arm64-v8a", "modavd-proxyd-arm64"},
-	} {
-		t.Run(tc.abi, func(t *testing.T) {
-			want, readErr := proxyd.ReadFile("proxyd/" + tc.file)
-			got, err := ProxyDaemonForABI(tc.abi)
+		file := target.Filename
+		if file == "" || allowed[file] {
+			t.Fatalf("%s: empty or duplicate payload name %q", abi, file)
+		}
+		allowed[file] = true
+		t.Run(abi, func(t *testing.T) {
+			want, readErr := proxyd.ReadFile("proxyd/" + file)
+			got, err := ProxyDaemonForABI(abi)
 			if errors.Is(readErr, fs.ErrNotExist) {
-				if err == nil || (tc.abi == "x86_64" && !errors.Is(err, ErrNoProxyDaemon)) {
-					t.Fatalf("missing %s returned %v", tc.abi, err)
+				if err == nil || (abi == "x86_64" && !errors.Is(err, ErrNoProxyDaemon)) {
+					t.Fatalf("missing %s returned %v", abi, err)
 				}
 				return
 			}
 			if readErr != nil || err != nil || !bytes.Equal(got, want) {
-				t.Fatalf("cannot read %s: %v, %v", tc.file, readErr, err)
+				t.Fatalf("cannot read %s: %v, %v", file, readErr, err)
 			}
-			p, err := LocalProxyDaemonForABI(testutil.TempDir(t), tc.abi)
+			p, err := LocalProxyDaemonForABI(testutil.TempDir(t), abi)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -45,5 +43,14 @@ func TestProxyDaemon(t *testing.T) {
 				t.Fatalf("host copy differs: %v", err)
 			}
 		})
+	}
+	entries, err := fs.ReadDir(proxyd, "proxyd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if !allowed[e.Name()] {
+			t.Errorf("unexpected embedded guest proxy file: %s", e.Name())
+		}
 	}
 }

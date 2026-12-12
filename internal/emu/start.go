@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"modavd/internal/adb"
@@ -57,11 +58,15 @@ type progressor struct {
 	bootExpect time.Duration
 	// bootTick: how often the boot wait moves the bar; zero: bootTickInterval
 	bootTick time.Duration
+	// mu: the after-boot setup runs its steps in parallel lanes (afterBoot), each of which may report
+	mu sync.Mutex
 }
 
 // readyPercent tells the setup's record that done of total after-boot steps are done.
 func (p *progressor) readyPercent(done, total int) {
 	if p != nil {
+		p.mu.Lock()
+		defer p.mu.Unlock()
 		p.ready.percent(done, total)
 	}
 }
@@ -70,6 +75,8 @@ func (p *progressor) emit(step, msg string, done int) {
 	if p == nil {
 		return
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	switch step {
 	case "vulkan_fix", "tune", "ime", "first_boot":
 		p.lastStep = step
@@ -204,6 +211,18 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 			lock.Unlock()
 		}
 	}
+	if ownTask != nil && m.bridgeRecoveryPending(i) {
+		opt.retrySnapshot, err = ownTask.resumeUpdate(ctx)
+		if err != nil {
+			if ctx.Err() != nil && m.bridgeRecoveryPending(i) && !m.installerXPending(i) && errs.DetailsOf(err)[errs.BridgeRecovery] == "" {
+				return nil, bridgeRecoveryError(i, err, "")
+			}
+			return nil, err
+		}
+		if snap := opt.retrySnapshot; snap != nil && snap.RetryBoot {
+			return m.confirmBridgeBoot(ctx, i, opt, snap)
+		}
+	}
 	opt.bridgeMarker = bridge
 	// A launch that is known to be followed by the bridge's install and cold boots only prepares the instance: it is
 	// headless, and the window comes with the last boot (afterStartBridge).
@@ -213,7 +232,19 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	}
 	res, err := mm.start(ctx, inst, opt, t0)
 	if err != nil {
+		if opt.retrySnapshot != nil {
+			return nil, bridgeRecoveryError(i, err, "")
+		}
 		return nil, err
+	}
+	if snap := opt.retrySnapshot; snap != nil {
+		if !res.Launched || bridgeGuestIDHook(m, ctx, i, false) != snap.Previous {
+			return nil, m.bridgePendingError(i)
+		}
+		if err := m.finishBridgeUpdate(i, snap.Previous); err != nil {
+			return nil, bridgeRecoveryError(i, err, "")
+		}
+		snap.Payload = m.bridgePayloadID()
 	}
 	res.Warnings = col.Messages()
 	res, err = m.afterStartBridge(ctx, i, opt, bridge, res)
@@ -329,6 +360,13 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	if err := ctxErr(ctx); err != nil {
 		return nil, err
 	}
+	// Check under the start lock too: an update or an interrupted restore may
+	// have published a pending record while we waited for another boot.
+	if !opt.bridgeRecovery && opt.retrySnapshot == nil && opt.watchQemu == nil && !opt.installerXStockRecovery {
+		if err := m.bridgePendingError(i); err != nil {
+			return nil, err
+		}
+	}
 	// the instance's modavd.toml, once for this start: the launch and the after-boot setup go by it
 	settings := m.bootSettings(inst)
 	newStop := func() bool {
@@ -416,6 +454,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			m.writeSetupMarker(i, *marker)
 		}
 	}
+	// the data prefetch of the launch (dataprefetch.go) ends with this start, whichever way it ends
+	endDataPrefetch := func() {}
+	defer func() { endDataPrefetch() }()
 	// A second round only when the qemu the first one adopted exited before Android was up (errAdoptedGone).
 	for round := 1; ; round++ {
 		res, launchedAt, marker, mode = &StartResult{}, time.Time{}, nil, setupAdopted
@@ -427,15 +468,20 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		if err != nil {
 			return nil, err
 		}
-		if w := opt.watchQemu; w != nil && (!running || p.PID != w.PID || p.Created != w.Created) {
-			// the watched qemu is gone (or replaced): a boot watch never launches an emulator
-			return nil, errs.Newf(errs.LaunchFailed, "实例 %d 的模拟器（pid %d）已不在运行", i, w.PID)
-		}
 		if running && opt.watchQemu == nil && m.guestShuttingDown(ctx, i) {
 			var err error
 			if p, running, err = m.waitShutdown(ctx, i, p, prog); err != nil {
 				return nil, err
 			}
+		}
+		// A boot watch and a late verification after a timeout can only adopt
+		// the observed qemu. An intervening shutdown must not launch another one.
+		only := opt.watchQemu
+		if only == nil && opt.bridgeBoot != nil {
+			only = opt.bridgeBoot.confirmQemu
+		}
+		if only != nil && (!running || p.PID != only.PID || p.Created != only.Created) {
+			return nil, errs.Newf(errs.LaunchFailed, "实例 %d 的模拟器（pid %d）已不在运行", i, only.PID)
 		}
 		// no switch between window and headless while it runs (StartOptions.Window); when that cannot be told, it is
 		// adopted as it runs
@@ -517,6 +563,11 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			if err != nil {
 				return nil, err
 			}
+			if opt.retrySnapshot != nil {
+				res.bridgeSnapshot = opt.retrySnapshot
+			} else if opt.bridgeMarker && opt.bridgeBoot != nil && regularFile(filepath.Join(inst.Dir, "system.img.qcow2")) {
+				res.bridgeSnapshot = opt.bridgeBoot.prepareBackup(ctx)
+			}
 			if err := ctxErr(ctx); err != nil {
 				return nil, err
 			}
@@ -529,7 +580,10 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				return nil, err
 			}
 			m.startDiagnosticArchive(i)
-			p, err := m.startEmulator(i, plan)
+			// the data disk's start into the host's file cache while qemu starts (dataprefetch.go): not waited for
+			endDataPrefetch()
+			endDataPrefetch = m.startDataPrefetch(ctx, inst, settings)
+			p, err := m.startEmulator(ctx, i, plan, newStop, host.StartOrphan)
 			if err != nil {
 				bootLock.Unlock()
 				return nil, err
@@ -550,13 +604,17 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			prog.emit("launch", fmt.Sprintf("实例 %d 的模拟器已拉起（pid %d），等安卓开机", i, p.PID), progressLaunch)
 		}
 
-		// A launched boot of an instance set up before mounts the guest library fixes under the boot animation; the
+		// A launched boot of an instance set up before mounts the guest library fixes while it boots; the
 		// first boot of a new one leaves them to afterBoot (system_server's very first start is not cut short).
 		waitCtx, cancelWait := context.WithCancelCause(ctx)
 		var observed host.Process
 		observe := func(q host.Process) {
+			changed := q.PID != 0 && q.Created != 0 && (observed.PID == 0 || differentBootProcess(observed, q))
+			if changed && opt.bridgeRecovery {
+				opt.bridgeBoot.keepCloseEvent(q)
+			}
 			onQemu(q)
-			if q.PID != 0 && q.Created != 0 && (observed.PID == 0 || differentBootProcess(observed, q)) {
+			if changed {
 				observed = q
 				m.watchBootProcess(waitCtx, i, q, cancelWait, false)
 			}
@@ -585,7 +643,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		if err == nil {
 			break
 		}
-		if relaunchAfterAdoptedGone(round, opt.watchQemu != nil, err, time.Since(adoptedAt), stopSeen) {
+		if relaunchAfterAdoptedGone(round, only != nil, err, time.Since(adoptedAt), stopSeen) {
 			// Most likely a guest that was powering off and no longer answered adb, so guestShuttingDown could not
 			// tell: boot the instance as asked. Its setup marker, if any, names a boot that is over now.
 			m.Log.Infof("ModAVD 实例 %d 接管的模拟器（pid %d）没等安卓开机完成就退出了（多半是正在关机），重新开机",
@@ -724,9 +782,15 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		if newStop() {
 			return nil, errBootStopped
 		}
+		if opt.bridgeRecovery && (context.Cause(ctx) == errBootClosing || bootWindowClosing(qemu)) {
+			return nil, errBootClosing
+		}
 		return nil, exited()
 	}
 	if waitedQemu.PID == 0 || waitedQemu.Created == 0 {
+		if opt.bridgeRecovery {
+			opt.bridgeBoot.keepCloseEvent(qemu)
+		}
 		m.watchBootProcess(ctx, i, qemu, cancelSetup, true)
 	}
 	if !ab.SetupPending && !ab.LanguagePending {
@@ -735,9 +799,13 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// Callers write to /sdcard right after start (10-31 measurements): it is not there yet at sys.boot_completed,
 	// takes another 1–3 s to accept a new file after it is mounted, and the zygote restart of the guest library fixes
 	// takes it
-	// away again for about 7 s. Usually ready long before the setup is done, so this costs nothing then.
-	prog.ready.sdcard()
-	sdcardReady := m.waitSDCard(ctx, i)
+	// away again for about 7 s. The setup's lanes wait for it alongside, after those restarts (afterBoot); a serial
+	// setup leaves it to here.
+	sdcardReady := ab.SDCardReady
+	if !ab.SDCardChecked {
+		prog.readySDCard()
+		sdcardReady = m.waitSDCard(ctx, i)
+	}
 	if stopped := setupStopped(); stopped != nil {
 		return nil, stopped
 	}
@@ -769,8 +837,12 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 
 	// the first-boot setup changed mas-avd.json (initialized, launcher, renderer): build the result from disk again.
-	// After the boot screen is gone, and on the caller's context: a window closed from here on is an ordinary stop of a
-	// start that is complete.
+	// An ordinary start is complete at ready, so use its caller's context.
+	// A bridge update still has to verify the guest. Keep the close watcher
+	// active while instanceInfo reads the native bridge property.
+	if opt.bridgeRecovery {
+		startCtx = ctx
+	}
 	if fresh, err := m.instance(i); err == nil {
 		inst = fresh
 	}
@@ -782,7 +854,11 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	res.TotalSeconds = time.Since(t0).Seconds()
 	res.qemu = qemu
-	if newStop() {
+	if opt.bridgeRecovery {
+		if stopped := setupStopped(); stopped != nil {
+			return nil, stopped
+		}
+	} else if newStop() {
 		return nil, errBootStopped
 	}
 	prog.emit("done", fmt.Sprintf("实例 %d 已就绪（共 %.1f 秒）", i, res.TotalSeconds), progressTotal)
@@ -837,6 +913,7 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 	nextTick, nextReport := started.Add(tick), started.Add(bootReportInterval)
 	// booted: when the emulator was first seen to report Android booted; lastRegister: the last RegisterBooted try
 	var booted, lastRegister time.Time
+	wokeOnReport := false // the wait was cut short by bootcompleted.ini (see the sleep below)
 	for {
 		if err := ctxErr(ctx); err != nil {
 			return host.Process{}, err
@@ -853,6 +930,7 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 			// before the getprop, which may take seconds: a cancel then must find qemu already recorded
 			onQemu(p)
 		}
+		answered := false
 		if found {
 			if m.bootStopped(i, p) {
 				return host.Process{}, errBootStopped
@@ -860,7 +938,8 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 			if bootWindowClosing(p) {
 				return host.Process{}, errBootClosing
 			}
-			done, answered := waitBootProbe(m, ctx, i, statusAdbTimeout, !launched)
+			var done bool
+			done, answered = waitBootProbe(m, ctx, i, statusAdbTimeout, !launched)
 			if context.Cause(ctx) == errBootStopped || m.bootStopped(i, p) {
 				return host.Process{}, errBootStopped
 			}
@@ -878,7 +957,8 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 		// Android is up but adb does not answer: register the instance with a private server that came up (or was
 		// restarted) after the emulator's own registration, and stop waiting once that has not helped for a while.
 		if found {
-			if booted.IsZero() && emulatorReportedBoot(m.Root, i, p) {
+			// (adb answering, only not booted yet, is the moment between the guest's report and the emulator's file)
+			if booted.IsZero() && !answered && emulatorReportedBoot(m.Root, i, p) {
 				booted = time.Now()
 				m.Log.Infof("实例 %d 的模拟器已报告安卓开机完成，等私有 adb 连上", i)
 			}
@@ -924,8 +1004,37 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 			}
 			nextTick = now.Add(tick)
 		}
-		if !sleepOrDone(ctx, bootPollInterval) {
+		// the emulator writes bootcompleted.ini when the guest reports the boot done: asked again at once then, not up to
+		// a poll later (half a second of every boot on average)
+		// (once per boot: should getprop still say no, the polls go on at their pace)
+		watch := found && booted.IsZero() && !wokeOnReport
+		if !sleepUntilReported(ctx, bootPollInterval, func() bool {
+			if watch && emulatorReportedBoot(m.Root, i, p) {
+				wokeOnReport = true
+			}
+			return wokeOnReport && watch
+		}) {
 			return host.Process{}, ctxErr(ctx)
+		}
+	}
+}
+
+// bootReportPoll: how often the boot wait looks at bootcompleted.ini between two polls (a stat, no adb).
+var bootReportPoll = 100 * time.Millisecond
+
+// sleepUntilReported sleeps d, or less once reported says yes (looked at every bootReportPoll); false when ctx ended.
+func sleepUntilReported(ctx context.Context, d time.Duration, reported func() bool) bool {
+	end := time.Now().Add(d)
+	for {
+		left := time.Until(end)
+		if left <= 0 {
+			return true
+		}
+		if !sleepOrDone(ctx, min(left, bootReportPoll)) {
+			return false
+		}
+		if reported() {
+			return true
 		}
 	}
 }

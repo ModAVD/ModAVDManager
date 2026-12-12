@@ -715,6 +715,43 @@ test('设置 opens with one check above update source and general settings', asy
   assert.match(d.options.body.textContent, /根目录/);
 });
 
+test('storage scans on demand, shows partial totals and cancels on close', async () => {
+  const r = { dialogs: [] };
+  const requests = [];
+  const get = (path, { signal }) => new Promise((resolve, reject) => {
+    requests.push({ path, signal, resolve });
+    signal.addEventListener('abort', () => reject(new Error('aborted')));
+  });
+  const m = await load('settings-page.js', {
+    'dom.js': dom, 'ui.js': dialogs(r), 'api.js': { api: { get } },
+    'update.js': { createUpdatePanel: () => ({ body: h('div'), source: h('div'), check: noop, dispose: noop }) },
+  }, { AbortController });
+  m.S.list = { instances: [{ index: 2, title: 'Test game' }] };
+  m.mod.openManagerSettings();
+  const d = r.dialogs[0];
+  const body = d.options.body;
+  assert.equal(requests.length, 0);
+  const button = all(body).find(el => el.tagName === 'BUTTON' && el.textContent === '查看用量');
+  const pending = button.dispatch('click');
+  assert.equal(button.disabled, true);
+  await button.dispatch('click');
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].path, '/api/usage');
+  requests[0].resolve({ total_bytes: 10240, free_bytes: null, instances_bytes: 9216,
+    instances: [{ index: 2, total_bytes: 9216, data_bytes: 8192, overlay_bytes: 1024, other_bytes: 0 }],
+    components_bytes: 1024, cache_bytes: 0, logs_bytes: 0, other_bytes: 0, unreadable: 3, skipped_links: 1 });
+  await pending;
+  assert.match(body.textContent, /根目录总占用10 KB磁盘剩余空间—全部实例9 KBTest game9 KB数据盘8 KB/);
+  assert.match(body.textContent, /有 3 项无法读取.*已跳过 1 个链接/);
+  assert.equal(button.disabled, false);
+  const refresh = button.dispatch('click');
+  assert.doesNotMatch(body.textContent, /Test game/);
+  d.close();
+  assert.ok(requests[1].signal.aborted);
+  await refresh;
+  assert.doesNotMatch(body.textContent, /aborted/);
+});
+
 // ---- cards.js: 开机 while the root cannot boot
 
 test('开机 on a card while the root cannot boot says to go to 组件 and opens it, starting nothing', async () => {
@@ -1249,7 +1286,7 @@ test('vendor keymap previews an LD reference and confirms partial import', async
       requests.push([route, body]);
       const params = new URLSearchParams(route.split('?')[1]);
       const permitted = params.get('keyboardLayout') === 'us-qwerty';
-      if (route.startsWith('/api/keymap/vendor-preview?')) {
+      if (route.startsWith('/api/instances/7/keymap/vendor-preview?')) {
         if (params.get('vendor') === 'mumu') {
           return { candidate: mumuCandidate, rows: [
             { row: 1, kind: 'Click', key: 'KeyA', supported: !!mumuCandidate, reason: 'unverified_behavior' },
@@ -1258,16 +1295,39 @@ test('vendor keymap previews an LD reference and confirms partial import', async
         return { source: 'ldplayer', family: 'ldplayer-keyboard-mappings-json', partial: true,
           viewport: { width: 1280, height: 720, rotation: 0 },
           candidate: permitted ? { profiles: [{}] } : undefined,
+          candidateHash: permitted ? 'candidate-hash' : undefined,
           rows: [
             { row: 1, kind: 'ClassKeyboardCurve', key: 'Digit1', supported: permitted, reason: 'keyboard_layout_required' },
             { row: 2, kind: 'ClassKeyboardDisc', keys: ['KeyW', 'KeyS', 'KeyA', 'KeyD'], supported: permitted, reason: 'keyboard_layout_required' },
             { row: 3, kind: 'ClassKeyboardDisc', keys: ['KeyQ', 'KeyE', 'KeyZ', 'KeyC'], supported: false, reason: 'invalid_geometry' },
             { row: 4, kind: 'ClassKeyboardMacros', key: 'Space', supported: false, reason: 'unsupported_action',
               features: ['key_reference', 'key_release', 'multi_touch', 'unknown_feature'],
-              references: [{ key: 'BracketLeft', row: 3 }, { key: 'Digit0' }] },
+              references: [{ key: 'BracketLeft', row: 3 }, { key: 'Digit0' }],
+              macroBasis: { width: 1024, height: 768, rotation: 0 },
+              macroTimeline: [
+                { line: 2, phase: 'down', offsetMs: 0, op: 'press-N', slot: 3 },
+                { line: 4, phase: 'up', offsetMs: 0, op: 'key-up', key: 'BracketLeft' },
+                { line: 5, phase: 'up', offsetMs: 0, op: 'wait', waitMs: 24 },
+                { line: 6, phase: 'up', offsetMs: 24, op: 'touch' },
+              ],
+              diagnostics: [{ line: 2, code: 'unverified_aspect_ratio' }, { line: 5, code: 'missing_target' },
+                { line: 9, code: 'future_diagnostic' }] },
             { row: 5, kind: 'ClassKeyboardPoint', key: 'KeyD', supported: permitted, features: ['fixed_point'] },
             { row: 6, kind: 'ClassKeyboardMacros', key: 'KeyR', supported: false, reason: 'incompatible_retrigger', features: ['tap_sequence'] },
             { row: 7, kind: 'UnknownVendorAction', key: 'MouseBack', supported: false },
+            { row: 8, kind: 'ClassKeyboardMacros', key: 'KeyF', supported: false, reason: 'incompatible_shared_touch',
+              references: [{ key: 'Digit1', row: 1 }], diagnostics: [{ line: 3, code: 'incompatible_shared_touch' }] },
+            { row: 9, kind: 'ClassKeyboardMacros', key: 'KeyG', supported: false, reason: 'incompatible_shared_touch' },
+            { row: 10, kind: 'ClassKeyboardMacros', key: 'KeyH', supported: false, reason: 'unverified_behavior',
+              macroBasis: { width: 640, height: 480, rotation: 0 }, sourcePoint: [0, 719],
+              diagnostics: [{ line: 2, code: 'unmapped_tap_retrigger' }] },
+            { row: 11, kind: 'ClassKeyboardMacros', key: 'KeyJ', supported: false, reason: 'unverified_behavior',
+              macroBasis: { width: 1280, height: 720, rotation: 0 }, sourcePoint: [300, 240],
+              diagnostics: [{ line: 4, code: 'unmapped_touch_time' }] },
+            { row: 12, kind: 'ClassKeyboardMacros', key: 'KeyP', supported: false, reason: 'runtime_capability_required' },
+            { row: 13, kind: 'ClassKeyboardCurve', key: 'Digit0', supported: false, reason: 'incompatible_key_cancel' },
+            ...[[12.5, 31], [8], [1, 2, 3], [1280, 720], '1,2'].map((sourcePoint, i) =>
+              ({ row: 14 + i, kind: 'ClassKeyboardMacros', supported: false, reason: 'unverified_behavior', sourcePoint })),
           ] };
       }
       return { revision: 12 };
@@ -1281,7 +1341,7 @@ test('vendor keymap previews an LD reference and confirms partial import', async
       .replace(/\{(\w+)\}/g, (token, name) => vars?.[name] ?? token), enumComma: () => '、' },
     'ui.js': dialogs(r),
   }, { Blob });
-  mod.openVendorKeymapImport('/api/instances/1/keymap', 11, doc => { imported = doc; });
+  mod.openVendorKeymapImport('/api/instances/7/keymap', 11, doc => { imported = doc; });
   const dialog = r.dialogs[0];
   const controls = all(dialog.options.body);
   const inputs = type => controls.filter(el => el.type === type);
@@ -1335,8 +1395,25 @@ test('vendor keymap previews an LD reference and confirms partial import', async
     assert.ok(cells().includes(label), label);
   }
   assert.ok(cells().includes('宏松键步骤、多指触控引用 [（第 3 项）、0'));
+  const details = () => all(dialog.options.body).filter(el => el.tagName === 'DIV').map(el => el.textContent);
+  assert.ok(details().includes('宏基准 1024 × 768'));
+  const timeline = all(dialog.options.body).find(el => el.tagName === 'DETAILS');
+  assert.ok(timeline.textContent.includes('按下阶段第 2 行 · 0 毫秒 · press-3'));
+  assert.ok(timeline.textContent.includes('松开阶段第 4 行 · 0 毫秒 · key-up ['));
+  assert.ok(details().includes('第 5 行 · 0 毫秒 · 等待 24 毫秒'));
+  assert.ok(details().includes('第 6 行 · 24 毫秒 · touch'));
+  assert.deepEqual(details().filter(s => s.startsWith('源画面落点')), ['源画面落点（0, 719）', '源画面落点（300, 240）']);
+  assert.ok(details().includes('宏第 2 行 · 尚未验证能同时保留短触点和密集重按的原生点按设置'));
+  assert.ok(details().includes('宏第 4 行 · touch 的第三个参数不能直接用作原生点按的触点持续时长'));
+  assert.ok(details().includes('宏第 2 行 · 纵横比不同时的坐标换算尚未验证'));
+  assert.ok(details().includes('宏第 5 行 · 未找到引用的按键'));
+  assert.ok(!cells().some(text => text.includes('future_diagnostic') || text.includes('宏第 9 行')));
   assert.ok(cells().includes('运行时重按行为不兼容'));
   assert.ok(cells().includes('操作类型不受支持'));
+  assert.ok(cells().includes('当前实例未确认支持客体 Escape'));
+  assert.ok(cells().includes('雷电在失焦后仍保持 Escape 按下'));
+  assert.ok(cells().includes('宏第 3 行 · 在雷电中，别名键与目标键共用一个触点，松开任一键就会抬起该触点'));
+  assert.ok(cells().includes('在雷电中，别名键与目标键共用一个触点，松开任一键就会抬起该触点'));
   assert.ok(controls.some(el => el.textContent.includes('需确认美式 QWERTY 键盘布局')));
   assert.ok(controls.some(el => el.textContent.includes('摇杆中心或半径无效')));
   assert.equal(requests.length, 1);
@@ -1361,7 +1438,11 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   assert.equal(apply.disabled, false);
   await apply.dispatch('click');
   const [route, bytes] = requests[3];
-  assert.equal(route, '/api/instances/1/keymap/import?vendor=ldplayer&rotation=0&keyboardLayout=us-qwerty&revision=11&allowPartial=1');
+  const request = new URL(route, 'http://localhost');
+  assert.equal(request.pathname, '/api/instances/7/keymap/import');
+  assert.deepEqual(Object.fromEntries(request.searchParams), {
+    vendor: 'ldplayer', rotation: '0', keyboardLayout: 'us-qwerty', revision: '11', allowPartial: '1', candidateHash: 'candidate-hash',
+  });
   assert.equal(bytes, requests[2][1]);
   assert.equal(await bytes.text(), 'fixture');
   assert.equal(imported.revision, 12);
@@ -1369,6 +1450,16 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   language = 'en';
   await preview.dispatch('click');
   assert.ok(cells().includes('Repeated presses during playback are incompatible'));
+  assert.ok(cells().includes('Guest Escape support has not been confirmed for this instance'));
+  assert.ok(cells().includes('LDPlayer keeps Escape pressed after focus loss'));
+  assert.ok(details().includes('Macro size 1024 × 768'));
+  assert.deepEqual(details().filter(s => s.startsWith('Source display point')), ['Source display point (0, 719)', 'Source display point (300, 240)']);
+  assert.ok(details().includes('Macro line 2 · No native tap setting has been verified to preserve both the short contact and closely spaced presses'));
+  assert.ok(details().includes("Macro line 4 · The third touch argument cannot be used directly as the native tap's contact duration"));
+  assert.ok(details().includes('Macro line 2 · Coordinate mapping between these aspect ratios is unverified'));
+  assert.ok(details().includes('Macro line 5 · Referenced key not found'));
+  assert.ok(cells().includes('Macro line 3 · In LDPlayer, the alias and target key share one touch. Releasing either key lifts that touch.'));
+  assert.ok(cells().includes('In LDPlayer, the alias and target key share one touch. Releasing either key lifts that touch.'));
 });
 
 test('local vendor keymap stays scoped to the selected install and reviewed source', async () => {
@@ -1391,11 +1482,12 @@ test('local vendor keymap stays scoped to the selected install and reviewed sour
         const params = new URLSearchParams(route.split('?')[1]);
         assert.equal(params.get('sourceIndex'), '2');
         assert.equal(params.get('sourceFile'), `file-${params.get('sourceInstall')}`);
-        if (route.startsWith('/api/keymap/vendor-preview?')) {
-          return { source: 'ldplayer', candidate: { profiles: [{}] }, rows: [], sourceHash: `hash-${params.get('sourceInstall')}` };
+        if (route.startsWith('/api/instances/1/keymap/vendor-preview?')) {
+          return { source: 'ldplayer', candidate: { profiles: [{}] }, rows: [], sourceHash: `hash-${params.get('sourceInstall')}`, candidateHash: `candidate-${params.get('sourceInstall')}` };
         }
         assert.equal(params.get('sourceInstall'), 'b');
         assert.equal(params.get('sourceHash'), 'hash-b');
+        assert.equal(params.get('candidateHash'), 'candidate-b');
         assert.equal(params.get('revision'), '11');
         return { revision: 12 };
       },

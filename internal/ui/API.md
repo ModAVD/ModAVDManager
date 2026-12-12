@@ -40,15 +40,30 @@ Windows 上的 `keymap_supported` 表示管理器可读写实例的本地方案�
 
 POST 到 `/api/keymap/vendor-preview?vendor=ldplayer&rotation=0&keyboardLayout=us-qwerty` 可预览厂商方案。请求体是源文件，预览返回格式、逐项决定、参考画面和可用候选方案。识别的普通按键用 `key` 和 `secondKey` 返回，方向键用 `keys` 返回。支持的雷电方向盘会生成 `ldPlayerJoystick` 动作，需要支持雷电方向盘的模拟器。雷电方案在宽高同时省略时从文件读取。将文件和相同参数发到实例的 `keymap/import`，附 `revision=N` 写入独立副本。存在省略项时须显式传 `allowPartial=1`。
 
+通用端点 `/api/keymap/vendor-preview` 使用基础动作集。管理器向导将相同请求发到 `POST /api/instances/{i}/keymap/vendor-preview`，以目标实例为准生成候选方案。
+
+`GET /api/instances/{i}/keymap/capabilities` 返回 `protocol`（1）、`source`（`live`、`offline` 或 `unknown`）、能力标识数组 `execute` 和 `edit`，以及两者共用的 `guestKeys`（当前为 `["ESCAPE"]` 或 `[]`）。客体 Escape 的导入要求协议为 1，两个能力数组均含 `guestKey.v1`，且 `guestKeys` 含 `ESCAPE`，均区分大小写。条件不足的短按引用行报告 `runtime_capability_required`，在雷电失焦后仍按住 Escape 的行报告 `incompatible_key_cancel`。这两种预览原因在 `vendorOrigin` 中记为 `unsupported_action`。
+
+有候选方案的实例预览会返回 `candidateHash`。向导将它与 `revision` 一起传给实例的 `keymap/import`。服务端重新计算候选方案，若摘要不同则返回 409，客户端须重新预览。省略 `candidateHash` 的厂商导入沿用通用预览的基础动作集。
+
 GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInstall` 时列出该安装的实例，再带 `sourceIndex` 时列出可选方案。雷电方案按源实例记录的应用筛选。MuMu 返回安装共享的方案。对于本机方案，预览和导入都传 `sourceInstall`、`sourceIndex` 和 `sourceFile`，无需文件请求体。导入还须附上预览返回的 `sourceHash`。源文件在预览后有变更时返回 409。
 
 预览行可带 `features` 数组，值为 `fixed_point`、`tap_sequence`、`key_reference`、`key_release`、`multi_touch` 或 `mouse_input`。导入资格由 `supported` 与 `reason` 表示。可选的 `references` 数组中，每项有被引用的 `key`。该键唯一对应到源方案的某行时，同时写入从 1 开始的 `row`。
 
-`incompatible_retrigger` 表示该行已确认与 ModAVD 的运行中重按行为不兼容。此原因用于预览，实例文档及交换文件的 `vendorOrigin` 使用 `unsupported_action`。
+雷电宏预览行可带 `diagnostics` 数组。每项包含宏正文中从 1 开始的 `line` 和机器可读的 `code`，例如 `missing_target` 或 `duplicate_onup`。同一宏可以报告多个问题。行内可附 `macroBasis`，记录宏声明的基准宽高。预览的 `viewport` 给出方案的参考画面。客户端遇到未知诊断代码时仍应展示该行已有的转换结果。
+
+雷电宏通过语法检查后，预览行可带 `macroTimeline`。每步包含原始行号 `line`、阶段 `phase`（`down` 或 `up`）、指令 `op` 和本阶段内此前各条 `wait` 的累计毫秒数 `offsetMs`。按指令附带规范化的 `key`、触点编号 `slot` 或本次等待时长 `waitMs`。相同偏移的步骤按源顺序排列。该字段仅描述源程序，导入以 `supported` 和候选方案为准。
+
+通过校验的 `size W H` 加单条 `touch X Y` 可返回 `sourcePoint: [x, y]`。两个整像素坐标用 `X/W` 和 `Y/H` 估算该操作在参考画面上的落点。缺少 `size` 或包含其他操作时省略该字段。带时间参数的 `touch X Y T` 还要求 `size` 与参考画面宽高一致。带落点的宏仅可预览，导入时省略。Android 动态更改显示尺寸后，实际客体坐标可能不同。
+
+宏返回落点时，预览会在 `touch` 指令所在行给出诊断。无时间参数的 `touch X Y` 报告 `unmapped_tap_retrigger`，表示尚未验证能同时保留短触点和密集重按的原生点按设置。带时间参数的 `touch X Y T` 报告 `unmapped_touch_time`，表示 `T` 不能直接用作原生点按的触点持续时长。
+
+`incompatible_retrigger` 表示该行已确认与 ModAVD 的运行中重按行为不兼容。`incompatible_shared_touch` 表示雷电固定点别名与目标键同时按住时共用一个触点，松开任一键就会抬起该触点。预览省略该别名，并用同一诊断代码标明引用所在的宏行。这两种原因只用于预览，实例文档及交换文件的 `vendorOrigin` 均使用 `unsupported_action`。
 
 | 方法 | 路径 | 请求 | 返回 |
 | --- | --- | --- | --- |
 | GET | `/api/info` | | `{"version","protocol","root":RootInfo,"live_screenshots":bool}` |
+| GET | `/api/usage` | | 存储用量，与 `modavd usage --json` 的 `data` 相同 |
 | GET | `/api/locale` | | `{"language","preference","system","languages":[{code,name}],"messages"}`：管理器现在用的语言（`zh-CN` / `en`）、设置里选的（`auto` 是跟随系统）、跟随系统时会选哪种、可选的语言，以及页面自己那部分字符串的译文（键是中文原文，中文时是 `{}`）。后端发给页面的文字（错误、进度、日志、检查项）已经按 `language` 翻好；命令行 `--json`、MCP、日志和问题包不翻，照旧是中文 |
 | PUT | `/api/locale` | `{preference: "auto"\|"zh-CN"\|"en"}` | 同上；记进这个 Windows 用户的 `%LOCALAPPDATA%\ModAVD\language.json`（命令行也按它选），管理器马上换语言，页面随后重新加载 |
 | GET | `/api/theme` | | `{"preference","saved"}`：界面主题（`system` 跟随系统 / `light` / `dark`），`saved` 是 `false` 时还没存过（按 `system`），页面会把自己浏览器里旧的选择搬过来一次 |
@@ -70,6 +85,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | POST | `/api/instances/{i}/resume` | `{}` | 202 `Job`（`kind` 是 `create`）：重做新建失败的那台的初始化 |
 | POST | `/api/instances/{i}/playstore-install` | `{}` | 202 `Job`（`kind` 是 `playstore-install`）：把根目录里的五个文件装进这台实例（同 `modavd playstore <i> install`：放进执行桥的可写覆盖层、藏起占位应用、冷启动一次；关着的做完再关上，开着的照原来的方式开回来，要几分钟）；结果是 `PlayStoreResult`。开始前先检查，不行立即回错误、不开任务：根目录还没有五个文件（或文件不全、损坏）是 422 `not_ready`，`details.reason` 为 `playstore_files_missing`（页面引导去「补全组件」勾选或导入）；实例没有执行桥是 422 `not_ready`，`details.reason` 为 `no_bridge`；arm64 客体是 422 `unsupported`（`unsupported_guest`）；新建中 409 `busy`；不存在 404。任务里客体脚本发现系统不可写也是 `not_ready` / `no_bridge`。任务中途失败时客体脚本撤回这次放进去的文件；撤不干净（或脚本没说完就断了）的，实例的 `play_store_partial` 变成 `true`，页面同时给「补全」和「移除」。实例原来关着的，失败后也关上 |
 | POST | `/api/instances/{i}/playstore-uninstall` | `{}` | 202 `Job`（`kind` 是 `playstore-uninstall`）：从实例里移除商店（去掉 Google Play 装的更新、删掉五个文件、冷启动后恢复占位应用；同 `playstore <i> uninstall`）；结果是 `PlayStoreResult`。不要五个文件，也不检查执行桥；只装了一部分的实例也用它移除 |
+| POST | `/api/instances/{i}/bridge-restore` | `{}` | 202 `Job`（`kind` 为 `bridge-restore`），仅当 `InstanceInfo.bridge_recovery` 为 `true` 且实例已关机时可用。校验并还原更新前的系统覆盖层，带窗口冷启动，核对执行桥文件。成功返回 `StartResult`，失败保留备份供重试。开机错误的 `details.bridge_recovery` 为 `"true"` 时有待确认的更新，已有的 `reason` 保持不变。`InstanceInfo.bridge_retry` 为 `true` 时普通开机可重试。脚本中断会先还原备份，再更新一次。安装成功后因端口冲突等宿主原因或取消中断的冷启动只重试开机并核对新版本。 |
 | POST | `/api/instances/{i}/gles32-on` | `{}` | 202 `Job`（`kind` 是 `gles32-on`）：实验功能，让实例把 `ro.opengles.version` 报成 196610（GLES 3.2），Google Play 就不会把清单里要求 GLES 3.2 的游戏判成不兼容（同 `modavd gles32 <i> on`）。只改报的版本，实际渲染仍是 3.1。在执行桥带来的可写系统镜像覆盖层里改 `/vendor/build.prop`，冷启动一次生效；关着的做完再关上，开着的照原来的方式开回来，要几分钟；冷启动后核对客体报的版本，对不上任务失败。结果是 `GLES32Result`。开始前先检查，不行立即回错误、不开任务：实例没有执行桥是 422 `not_ready`，`details.reason` 为 `gles32_no_bridge`；arm64 客体是 422 `unsupported`；新建中 409 `busy`；不存在 404。任务里客体脚本发现系统不可写也是 `not_ready` / `gles32_no_bridge`。开着时 `bridge <i> uninstall` 拒绝 |
 | POST | `/api/instances/{i}/gles32-off` | `{}` | 202 `Job`（`kind` 是 `gles32-off`）：去掉上面写进去的行，冷启动后实例改回报 3.1（同 `gles32 <i> off`）；结果是 `GLES32Result`。检查同 `gles32-on` |
 | GET | `/api/instances/{i}/playstore-gsfid` | | `{"index","decimal","hex"}`：开着的实例的 GSF ID（同 `modavd playstore <i> gsfid --json`；十进制是 GSF 记的，十六进制是同一个数，负数按补码），几秒钟。用来到 https://www.google.com/android/uncertified/ 登记。没开机（按最近的列表）或实例上有任务在跑是 409 `busy`；还没有 ID 是 422 `not_ready`，`details.reason` 为 `no_gsf_id`（开着网等一两分钟再试） |
@@ -89,6 +105,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | PUT | `/api/components/source` | `{"source":"auto"\|"googledownloads_cn"\|"tencent"\|"google"\|"custom", "mirror_urls":[...]}` | 保存当前用户的组件下载源；自定义地址只接受 HTTP(S) 目录 |
 | POST | `/api/components/fetch` | `{"accept_license":true, "license_sha256":"…", "source"?:..., "mirror_urls"?:[...]}`（`accept_license` 必须明确为 `true`；`license_sha256` 是看过的那份许可协议的，取自上面的接口，同一个下载源） | 202 `Job`（`kind` 是 `components`，根任务，`index` 为 `-1`）。不带 `source` / `mirror_urls` 时用保存的下载源。后台取到的许可协议和 `license_sha256` 对不上时，任务以 `components_rejected` 失败，什么也不下。`"play_store": true` 再补全可选的 Google Play 商店：根目录还没有五个文件时下 Google Play 版系统镜像（约 1.5 GB），取出五个文件后压缩包和解出的 `system.img` 都删掉，只留这五个；已经有了（下载的或导入的）就跳过 |
 | POST | `/api/components/import-playstore` | `multipart/form-data`，文件字段 `file`，每个文件一个（1–8 个）：Google 官方的 Google Play 版镜像压缩包 `x86_64-34_r14.zip`，或者那五个文件本身（文件名都不限） | 202 `Job`（`kind` 是 `playstore-import`，根任务，`index` 为 `-1`）：「使用我自己的文件」。不下载、不问许可协议。服务端把上传存到临时文件夹，任务结束删掉；任务按大小认出每个文件，压缩包核对 Google 仓库清单的大小和 SHA-1，五个文件各自核对写死的大小和 SHA-256；结果是 `PlayStoreImportResult`。上传本身不对时立即回 400：不是 multipart 是 `usage`，没有 `file` 字段是 `usage`，空文件、超过 8 个、单个比压缩包还大是 `invalid_argument`。文件被拒收时任务以 `components_rejected` 失败，什么也不改，`details.reason`：`unknown_file`（大小既不是压缩包也不是五个文件之一）、`mismatch`（大小对上了、哈希对不上）、`incomplete`（只给了一部分，根目录里又没有其余的）；另一个补全或导入在跑是 409 `busy`；空间不够 422 `precheck_failed` |
+| POST | `/api/windows/arrange` | | `{count}`，按实例编号平铺当前虚拟桌面上可见、未最小化的模拟器主窗口。每个显示器独立排列，`count` 是已提交移动的窗口数。仅 Windows 支持，其他平台返回 422 `unsupported` |
 | GET | `/api/diag/recent-instances` | | `{instances: [...]}`：列出本目录最近七天有开机日志或开机失败现场的实例编号 |
 | POST | `/api/diag/collect` | `{instances?, out_dir?, stage_dir?, keep_stage?}` | 省略 `instances` 收集全部实例，空数组只收宿主公共信息，整数数组指定实例编号。202 `Job`（`kind` 是 `collect-info`，根任务，`index` 为 `-1`） |
 | GET | `/api/diag/report-config` | | `{"text":"…"}` |
@@ -115,6 +132,14 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 - 诊断设置成功但宿主 logcat 由外部程序采集时，`UpdateResult.warnings` 说明未接管；不结束外部进程，也不等待它切换后才返回。前端显示该提示。
 - 电脑检查查的是这台电脑和这个根目录，所有实例共用一份结果，不查内存（模拟器分不到内存时开机报 `insufficient_memory`）。结果会缓存，`refresh=1` 重新执行硬件加速和图形检查。`ready` 为 `false` 时所有实例都开不了机；macOS 无法确认的阻断项也视为未通过。页面不在主页上弹横幅，而是让顶栏的「组件」入口变红、一明一暗地闪，点开就是检查结果、必需组件和「补全组件」（还有可选组件）；地址带 `?open=components` 时直接打开它，旧的 `?open=check` 也一样。
 
+### 存储用量 `/api/usage`
+
+在「设置 → 通用 → 存储」点「查看用量」或「重新统计」时才扫描当前根目录。按文件实际分配的字节数统计，跳过稀疏文件的空洞。硬链接只算首次遇到的路径。根目录外的 SDK 和问题包不在统计范围内。
+
+- `total_bytes` 是 `instances_bytes`、`components_bytes`（含程序和 SDK）、`cache_bytes`（含下载和更新目录、安装暂存目录 `sdk/.staging`）、`logs_bytes`（含根目录里的问题包）和 `other_bytes` 之和。
+- `instances` 按 `index` 排序。每台的 `total_bytes` 包括数据盘 `data_bytes`、系统和 vendor 覆盖层 `overlay_bytes`，以及缓存、快照等 `other_bytes`。
+- `free_bytes` 是根目录所在卷可用的字节数，未知时为 `null`。合计不含无法读取的项目（`unreadable`）及跳过的符号链接和重解析点（`skipped_links`）。两个计数都按条目计算，整棵子目录跳过时只计一次。
+
 ### Job
 
 ```json
@@ -124,7 +149,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
  "result":null,"error":null,"warnings":[]}
 ```
 
-- `kind`：`start` / `stop` / `install` / `create` / `components` / `collect-info` / `disk-compact` / `clone` / `playstore-install` / `playstore-uninstall` / `playstore-import` / `gles32-on` / `gles32-off` / `update`（0.3.0 起没有重启，也没有显示 / 隐藏窗口）。
+- `kind`：`start` / `stop` / `install` / `create` / `components` / `collect-info` / `disk-compact` / `clone` / `playstore-install` / `playstore-uninstall` / `playstore-import` / `bridge-restore` / `gles32-on` / `gles32-off` / `update`（0.3.0 起没有重启，也没有显示 / 隐藏窗口）。
 - `state`：`running` / `done` / `failed` / `canceled`。
 - `progress.step`：开机用 emu 的 `launch` / `boot` / `tune` / `ime` / `first_boot` / `vulkan_fix` / `done`；关机（含等被取消的开机停下）是 `stop`，安装是 `install`，这两种做完是 `done`；整理磁盘进行中是 `disk_compact`、做完是 `done`；复制实例是 `copy`（`done` / `total` 按复制的字节折成千分比）（进行中没有百分比，`total` 为 0，页面显示不定长进度条；做完 `done` = `total` = 1000）；装执行桥的每一轮是 `bridge`；商店的装、卸进行中是 `playstore-install` / `playstore-uninstall`（没有百分比）、做完是 `done`；导入时核对文件是 `verifying`、解压镜像是 `extracting`（`done` / `total` 是字节）；新建是 `create`、其中几次开机的上述各步（开机做完是 `setup`）、`create_stop`、`done`，几次开机合成一条不回退的进度。`total` 一律 1000。
 - 安装任务的 `result.apk` 是用户上传的文件名，不是服务端的临时路径（临时文件任务结束就删了）。
@@ -132,7 +157,8 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 - 页面怎么提示失败：卡片下面不放失败提示框。有任务失败（`state` 为 `failed`，什么种类都算；`canceled` 不算），或有实例是 `create_failed` 而管理器里没有它的新建任务（比如命令行建的），而这一条还没在「问题反馈」里看过时，顶栏的「问题反馈」入口和不能开机时的「组件」一样变红、一明一暗地闪，悬停和读屏说是哪几条。点开直接定位到最新的那条（在「最近任务和消息」里，带原因、建议，内存不够的带「调小内存」）；没有任务的 `create_failed` 实例按任务的样子列在最上面。卡片视图不显示状态标签（读屏照旧读得到状态名）；「开机失败」「新建失败」时画面区写着失败，悬停是原因和建议，点画面区（或按 Enter、空格）打开「问题反馈」定位到那条任务（开机失败的重新开机在「更多」里；列表视图的状态标签照旧）；没有任务的新建失败定位到最上面那台实例的那一行。抽屉里列出来就算看过，入口变回原样；看过的记在页面的 `localStorage`（`modavd.feedback.seen:<根目录>`，最近 100 条），刷新不会再闪。软件渲染、磁盘空间这类一直在的状态不算。失败时右下角的提示照旧。
 
 `DiskCompactResult` 保留非负的 `freed_bytes`。`before_on_disk_bytes` 和 `after_on_disk_bytes` 是整理前后宿主实际占用，新增的 `on_disk_delta_bytes` 等于后者减前者，正值表示占用增大。`skipped=true` 表示检查通过、预计收益不足，未重写原盘；此时前后占用相等、变化和释放量均为零。结果还包含 `reclaim_threshold_bytes` 和可省略的 `estimated_reclaimable_bytes`，详见 [整理预算与结果契约](../emu/COMPACT.md)。
-- 同一实例同时只能有一个任务在跑；第二个回 409 `busy`。**例外**：开机任务进行中可以发关机（和 emu 一致：开机中照样能关）。
+- 同一实例同时只能有一个任务在跑，第二个回 409 `busy`。普通开机过程中仍可关机。
+- Windows 上，从执行桥第一次需要关机重开到这次开机任务结束，普通关机和强制关机都返回 409 `busy`（`error.details.reason` 为 `starting`）。若请求通过预检后才开始重启，或重启进度不可读，接口可能先返回 202，随后关机任务以同样的 `busy` 失败。两种情况都不会取消开机任务。
 - 主动取消开机任务只停止等待，模拟器继续开机。关机打断开机时，开机任务返回 `canceled`，并带 `error.details.reason: "stopped"`。同一进程或不同进程发起关机都可能打断开机。
 - `components`、`playstore-import` 和 `collect-info` 是根目录任务，`index` 为 `-1`，同时只跑一个；取消会传给诊断后端上下文。`components`、`playstore-import` 在跑时，开机、新建、商店的装卸回 409 `busy`，反过来也一样（它们会改 `sdk\`）。
 
@@ -161,6 +187,8 @@ data: {}                    每 15 秒
 ### 按应用走代理 `ProxyView`、`ProxyMark`
 
 `ProxyView` 是 `AppProxyResult` 的全部字段（和 `modavd proxy <i> --json` 的 `data` 相同：`index`、`enabled`、`server`、`apps`、`dns`、`applied`、`notes`、`guest`、`guest_error`、`error`；`guest_error` 是实例开着但问不到客体时的原因），加上 `mark`：实例开着、开完了机、没在开机或关机、设置开着且名单不空时是一个 `ProxyMark`，否则是 `null`。
+
+用 `PUT` 传 `{"enabled":false,"server":""}` 清除代理地址并关闭代理，保留应用名单，等同于 `modavd proxy <i> --clear`（或 `--server=`）。只传 `{"enabled":false}` 会保留地址。代理仍开着时不能把地址设为空。
 
 - `applied`：GET 是 `""`；PUT 是 `now`（客体里已生效）、`failed`（客体没接受，`error` 说为什么）、`booting`（正在开机，开完马上生效）、`next_boot`（没开机）、`off`（关了，客体里不留它的程序和规则）。
 - `ProxyMark` 是 `{"index","tone","text"}`：

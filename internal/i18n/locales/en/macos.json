@@ -67,6 +67,7 @@
   "读不到 kern.argmax: %w": "Cannot read kern.argmax: %w",
   "读不到完整的系统 TCP 监听表: %v": "Cannot read the complete system TCP listener table: %v",
   "读不到新进程的创建时间": "Cannot read the creation time of the new process",
+  "读不到进程 %d 的 TCP 监听端口: %v": "Cannot read the TCP listening ports of process %d: %v",
   "读不到进程 %d 的命令行: %w": "Cannot read the command line of process %d: %w",
   "读不到进程 %d 的程序路径: %v": "Cannot read the program path of process %d: %v",
   "读不到进程列表: %v": "Cannot read the process list: %v",

@@ -121,7 +121,7 @@ async function menuFor(inst, jobs = []) {
     'api.js': { api: {} },
     'dom.js': dom,
     'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskCompactText', 'playStoreText', 'gles32Text', 'ksuText'].map(k => [k, noop])),
-    'ui.js': { toast: noop, toastError: noop, copyText: noop, openMenu: noop },
+    'ui.js': { toast: noop, toastError: noop, copyText: noop, openMenu: noop, openDialog: o => calls.push(o) },
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
     'viewer.js': { openViewer: noop, openLogs: noop },
@@ -144,6 +144,17 @@ test('an instance with the switch off offers 开启, which asks gles32.js to tur
   assert.ok(items.indexOf(gl) > items.findIndex(x => /Google Play 商店/.test(x.label || '')));
   gl.run();
   assert.deepEqual(calls, [[3, 'on']]);
+});
+
+test('an interrupted script allows a normal retry as well as explicit restore', async () => {
+  const failed = [{ id: 's', index: 3, kind: 'start', state: 'failed' }];
+  const pending = { bridge_recovery: true };
+  const cold = await menuFor(pending, failed);
+  assert.ok(!cold.items.some(x => x.label === '开机'));
+  const script = await menuFor({ ...pending, bridge_retry: true }, failed);
+  assert.ok(script.items.some(x => x.label === '开机'));
+  script.items.find(x => x.label === '恢复更新前的执行桥').run();
+  assert.equal(script.calls[0].actions.ok.textContent, '恢复并开机');
 });
 
 test('an instance with the switch on offers 关闭 instead', async () => {
@@ -169,6 +180,18 @@ test('the item waits while the instance is being created, set up or busy with a 
     const { gl } = await menuFor(inst, jobs);
     assert.ok(gl.disabled, JSON.stringify(inst));
   }
+});
+
+test('bridge restore requires a pending update and an idle, stopped instance', async () => {
+  const item = r => r.items.find(x => x.label === '恢复更新前的执行桥');
+  assert.equal(item(await menuFor({})), undefined);
+  const pending = { bridge_recovery: true, gles32: true, play_store: true };
+  const r = await menuFor(pending);
+  assert.ok(!item(r).disabled);
+  item(r).run();
+  assert.equal(r.calls[0].actions.ok.textContent, '恢复并开机');
+  assert.ok(item(await menuFor({ ...pending, running: true, status: 'online' })).disabled);
+  assert.ok(item(await menuFor(pending, [{ id: 'b1', index: 3, kind: 'bridge-restore', state: 'running' }])).disabled);
 });
 
 // ---- the question (gles32.js)
@@ -246,6 +269,21 @@ async function actions() {
   m.S.list = { instances: [{ index: 3, name: 'mas_3', title: '明日方舟', status: 'online', running: true }] };
   return Object.assign(r, { mod: m.mod, S: m.S });
 }
+
+test('bridge restore posts an empty body and tells the user when updates resume', async () => {
+  const a = await actions();
+  await a.mod.restoreBridge(3);
+  assert.deepEqual(plain(a.posts), [{ path: '/api/instances/3/bridge-restore', body: {} }]);
+  a.mod.notifyJob({ id: 'j2', kind: 'bridge-restore', index: 3, state: 'done', result: {} });
+  assert.match(a.toasts[0].text, /自动更新/);
+});
+
+test('a canceled update with recovery pending keeps the specific advice', async () => {
+  const a = await actions();
+  a.mod.notifyJob({ id: 'j3', kind: 'start', index: 3, state: 'canceled',
+    error: { message: 'stopped', advice: 'restore', details: { reason: 'stopped', bridge_recovery: 'true' } } });
+  assert.equal(a.toasts[0].advice, 'restore');
+});
 
 test('gles32 posts to gles32-on / gles32-off as an instance job', async () => {
   const a = await actions();

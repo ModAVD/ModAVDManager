@@ -588,7 +588,7 @@ function updateJob(r, j) {
   if (running) {
     const p = j.progress;
     // 补全 / 移除 Google Play 商店 report no percentage while they run (done 0 of 1000)
-    const n = j.kind === 'playstore-install' || j.kind === 'playstore-uninstall' || j.kind.startsWith('gles32-') ? null : pct(p);
+    const n = j.kind === 'playstore-install' || j.kind === 'playstore-uninstall' || j.kind === 'bridge-restore' || j.kind.startsWith('gles32-') ? null : pct(p);
     setText(r.msg, (p && stripInst(p.message)) || (j.kind === 'stop' ? t('正在关机…') : j.kind === 'install' ? t('正在安装…')
       : j.kind === 'disk-compact' ? t('正在整理磁盘…') : j.kind === 'clone' ? t('正在复制实例…')
       : j.kind === 'playstore-install' ? t('正在补全 Google Play 商店…') : j.kind === 'playstore-uninstall' ? t('正在移除 Google Play 商店…')

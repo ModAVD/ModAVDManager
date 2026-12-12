@@ -3,6 +3,7 @@
 package emu
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/avd"
 	"modavd/internal/errs"
 	"modavd/internal/keymap"
 	"modavd/internal/logx"
@@ -33,7 +35,7 @@ var (
 		"-qemu", "-global", "virtio-blk-device.write-cache=off", "-global", "virtio-blk-device.config-wce=off",
 		"-device", "virtio-balloon-pci,free-page-reporting=on", "-append", "tsc=nowatchdog"}
 	masArgsWindow = []string{"-avd", "mas_3", "-no-snapshot", "-gpu", "host", "-ports", "20030,20031", "-grpc", "20032",
-		"-grpc-use-token", "-audio", "none", "-memory", "4096",
+		"-grpc-use-token", "-audio", "none", "-memory", "4096", "-no-boot-anim",
 		"-feature", "-QuickbootFileBacked", "-feature", "-VirtioSndCard", "-feature", "VulkanBatchedDescriptorSetUpdate",
 		"-feature", "-WiFiPacketStream", "-feature", "-BluetoothEmulation", "-feature", "-Uwb",
 		"-qemu", "-global", "virtio-blk-device.write-cache=off", "-global", "virtio-blk-device.config-wce=off",
@@ -518,10 +520,12 @@ func TestKeymapWindowEnv(t *testing.T) {
 	writeTestFile(t, filepath.Join(r.Dir, "tools", "modavd.exe"), "old root-local CLI")
 	env := m.emulatorEnv(3, r.ShaderCacheDir(), window...)
 	for key, want := range map[string]string{
-		"MODAVD_KEYMAP_DOCUMENT": keymap.Path(r, 3),
-		"MODAVD_KEYMAP_CLI":      exe,
-		"MODAVD_KEYMAP_INSTANCE": "3",
-		"MODAVD_KEYMAP_ROOT":     r.Dir,
+		"MODAVD_KEYMAP_DOCUMENT":          keymap.Path(r, 3),
+		"MODAVD_KEYMAP_MANAGER_PROTOCOL":  "1",
+		"MODAVD_KEYMAP_CAPABILITY_REPORT": keymap.Path(r, 3) + ".capabilities.json",
+		"MODAVD_KEYMAP_CLI":               exe,
+		"MODAVD_KEYMAP_INSTANCE":          "3",
+		"MODAVD_KEYMAP_ROOT":              r.Dir,
 	} {
 		if got, ok := lastEnv(env, key); !ok || got != want {
 			t.Errorf("%s = %q (%v), want %q", key, got, ok, want)
@@ -532,5 +536,171 @@ func TestKeymapWindowEnv(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &owner); err != nil || owner["root"] != r.Dir ||
 		owner["instance"] != float64(3) || owner["document"] != keymap.Path(r, 3) {
 		t.Errorf("invalid managed keymap context %q: %v", raw, err)
+	}
+}
+
+const selectedGuestKeyDocument = `{"schemaVersion":1,"revision":1,"activeProfileId":"guest","enabled":true,"profiles":[{
+        "id":"guest","name":"Guest","viewport":{"width":640,"height":480},"bindings":[{
+            "id":"esc","trigger":{"type":"button","device":"keyboard","code":"KeyR"},
+            "action":{"type":"guestKey","key":"ESCAPE","mode":"hold"}}]}]}`
+
+func TestStartWindowChecksSelectedKeymapBeforeSpawning(t *testing.T) {
+	r, err := root.New(testutil.TempDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, keymap.Path(r, 3), selectedGuestKeyDocument)
+	plan := &launchPlan{logPath: filepath.Join(r.LogsDir(), "launch.log"), args: masArgsWindow}
+	m := New(r, nil)
+	if _, err := m.startEmulator(t.Context(), 3, plan, nil, win.StartOrphan); errs.CodeOf(err) != errs.Unsupported {
+		t.Fatalf("window launch: %v", err)
+	}
+	// This root has no emulator.exe. Reaching the ordinary launch error
+	// confirms that a headless boot did not try to load the keymap.
+	plan.args = masArgsHeadless
+	if _, err := m.startEmulator(t.Context(), 3, plan, nil, win.StartOrphan); errs.CodeOf(err) != errs.LaunchFailed {
+		t.Fatalf("headless launch: %v", err)
+	}
+}
+
+func TestWindowLaunchOmitsDisabledIncompatibleKeymap(t *testing.T) {
+	r, err := root.New(testutil.TempDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MODAVD_KEYMAP_DOCUMENT", keymap.Path(r, 3))
+	plan := &launchPlan{logPath: filepath.Join(r.LogsDir(), "launch.log"), args: masArgsWindow, env: []string{"TEST_SETTING=1"}}
+	m := New(r, nil)
+	disabled := strings.Replace(selectedGuestKeyDocument, `"enabled":true`, `"enabled":false`, 1)
+	for _, tc := range []struct {
+		doc    string
+		attach bool
+	}{
+		{disabled, false},
+		{strings.Replace(disabled, `"activeProfileId":"guest"`, `"activeProfileId":""`, 1), true},
+	} {
+		writeTestFile(t, keymap.Path(r, 3), tc.doc)
+		spawn := func(_ string, _ []string, opts win.StartOptions) (win.Process, error) {
+			if value, _ := lastEnv(opts.Env, "TEST_SETTING"); value != "1" {
+				t.Fatal("lost launch settings")
+			}
+			path, present := lastEnv(opts.Env, "MODAVD_KEYMAP_DOCUMENT")
+			if present != tc.attach || present && path != keymap.Path(r, 3) {
+				t.Fatalf("document=%q present=%t want attached=%t", path, present, tc.attach)
+			}
+			return win.Process{PID: 42}, nil
+		}
+		if p, err := m.startEmulator(t.Context(), 3, plan, nil, spawn); err != nil || p.PID != 42 {
+			t.Fatalf("launch: %+v %v", p, err)
+		}
+	}
+}
+
+func TestWindowLaunchCanceledWhileWaitingForConfigLock(t *testing.T) {
+	r, err := root.New(testutil.TempDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(r.AvdHome(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := r.LockInstanceConfig(3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Unlock()
+	m := New(r, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	spawned := false
+	spawn := func(string, []string, win.StartOptions) (win.Process, error) {
+		spawned = true
+		return win.Process{}, nil
+	}
+	logDir := filepath.Join(r.LogsDir(), "waiting")
+	plan := &launchPlan{logPath: filepath.Join(logDir, "launch.log"), args: masArgsWindow}
+	done := make(chan error, 1)
+	go func() {
+		_, err := m.startEmulator(ctx, 3, plan, nil, spawn)
+		done <- err
+	}()
+	// The log directory is created just before attempting the config lock.
+	eventually(t, "launcher waiting for config", 2*time.Second, func() bool {
+		_, err := os.Stat(logDir)
+		return err == nil
+	})
+	cancel()
+	lock.Unlock()
+	if err := <-done; errs.CodeOf(err) != errs.Canceled || spawned {
+		t.Fatalf("canceled launch: spawned=%t err=%v", spawned, err)
+	}
+	if _, err := m.startEmulator(t.Context(), 3, plan, func() bool { return true }, spawn); err != errBootStopped || spawned {
+		t.Fatalf("stop before spawn: spawned=%t err=%v", spawned, err)
+	}
+	late, cancelLate := context.WithCancel(t.Context())
+	defer cancelLate()
+	if _, err := m.startEmulator(late, 3, plan, func() bool { cancelLate(); return false }, spawn); errs.CodeOf(err) != errs.Canceled || spawned {
+		t.Fatalf("cancel before spawn: spawned=%t err=%v", spawned, err)
+	}
+	if _, err := m.startEmulator(t.Context(), 3, plan, nil, spawn); err != nil || !spawned {
+		t.Fatalf("next launch could not take the lock: spawned=%t err=%v", spawned, err)
+	}
+}
+
+func TestWindowLauncherSerializesKeymapSave(t *testing.T) {
+	r, err := root.New(testutil.TempDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, avd.IniPath(r, 3), "avd.ini.encoding=UTF-8")
+	writeTestFile(t, avd.ConfigPath(r, 3), "avd.ini.encoding=UTF-8")
+	oldSDK, oldExe := r.RuntimeSDK(), r.EmulatorExe()
+	copyTestExe(t, oldExe)
+	t.Setenv(fakeAdbEnv, "qemu")
+	t.Setenv(fakeAdbPortEnv, "")
+	draft, err := keymap.DecodeDraft(strings.NewReader(selectedGuestKeyDocument))
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft.Revision = 0
+	save := make(chan error, 1)
+	spawn := func(exe string, args []string, options win.StartOptions) (win.Process, error) {
+		lock, free, err := win.TryLock(r.ConfigLockPath(3))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if free {
+			lock.Unlock()
+			t.Fatal("keymap writer could enter between preflight and launch")
+		}
+		writeTestFile(t, r.MetadataPath(), `{"sdkRoot":"replacement-sdk"}`)
+		if sdk, _ := lastEnv(options.Env, "ANDROID_SDK_ROOT"); sdk != oldSDK || exe != oldExe {
+			t.Fatalf("launch target changed: %s, %s", exe, sdk)
+		}
+		started := make(chan struct{})
+		go func() {
+			close(started)
+			_, err := keymap.Save(context.Background(), r, 3, 0, draft)
+			save <- err
+		}()
+		<-started
+		return win.StartOrphan(exe, args, options)
+	}
+	m := New(r, nil)
+	p, err := m.startEmulator(t.Context(), 3, &launchPlan{logPath: filepath.Join(r.LogsDir(), "launch.log"), args: masArgsWindow}, nil, spawn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { p.Kill(); p.Wait(5 * time.Second) })
+	if err := <-save; errs.CodeOf(err) != errs.NotReady {
+		t.Fatalf("selection during launch: %v", err)
+	}
+	c, err := keymap.CapabilitiesFor(r, 3)
+	if err != nil || c.Source != "unknown" {
+		t.Fatalf("launcher before QEMU window: %+v, %v", c, err)
+	}
+	d, err := keymap.Load(r, 3)
+	if err != nil || d.Revision != 0 || d.ActiveProfileID != "" {
+		t.Fatalf("keymap changed: %+v, %v", d, err)
 	}
 }

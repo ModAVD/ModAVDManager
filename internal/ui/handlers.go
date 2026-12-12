@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -299,6 +300,17 @@ func (s *server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+func (s *server) handleArrangeWindows(w http.ResponseWriter, r *http.Request) {
+	count, err := s.mgr.ArrangeWindows(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Count int `json:"count"`
+	}{count})
+}
+
 // handleClone is POST /api/instances/{i}/clone {"title"}: copies the stopped instance into a new one (emu clone.go).
 // The job is the source's (its card shows the copy's progress); the new instance shows up when it is done. emu
 // refuses a running source and a volume without room; canceling the job removes the half-made copy.
@@ -361,6 +373,17 @@ func (s *server) startInstanceJob(i int, launch *string) (jobView, error) {
 	})
 }
 
+func (s *server) handleRestoreBridge(w http.ResponseWriter, r *http.Request) {
+	i, ok := pathIndex(w, r)
+	if !ok || !decode(w, r, &struct{}{}) {
+		return
+	}
+	s.respondJob(w)(s.startJob(kindBridgeRestore, i, func(ctx context.Context, j *job, b backend) (any, error) {
+		s.setProgress(j, jobProgress{Step: kindBridgeRestore, Message: "正在恢复执行桥…", Total: progressTotal})
+		return b.RestoreBridge(ctx, i)
+	}))
+}
+
 func (s *server) handleStop(w http.ResponseWriter, r *http.Request) {
 	i, ok := pathIndex(w, r)
 	if !ok {
@@ -373,14 +396,30 @@ func (s *server) handleStop(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	s.respondJob(w)(s.startJob(kindStop, i, func(ctx context.Context, j *job, b backend) (any, error) {
-		s.stopStarts(ctx, j, i)
-		s.setProgress(j, jobProgress{Step: "stop", Message: fmt.Sprintf("实例 %d 正在关机", i), Total: progressTotal})
-		if !body.Force {
-			// Android is still reachable here. A short snapshot attempt must never hold up normal shutdown.
-			s.saveProxyPackages(ctx, b, i, packagesSaveWait)
+	if runtime.GOOS == "windows" {
+		if err := s.mgr.CheckBridgeRestart(i); err != nil {
+			writeError(w, err)
+			return
 		}
-		res, err := b.Stop(ctx, i, emu.StopOptions{Force: body.Force, CancelCreate: body.CancelCreate})
+	}
+	s.respondJob(w)(s.startJob(kindStop, i, func(ctx context.Context, j *job, b backend) (any, error) {
+		opt := emu.StopOptions{Force: body.Force, CancelCreate: body.CancelCreate}
+		prepare := func() {
+			s.stopStarts(ctx, j, i)
+			s.setProgress(j, jobProgress{Step: "stop", Message: fmt.Sprintf("实例 %d 正在关机", i), Total: progressTotal})
+			if !body.Force {
+				// Android is still reachable here. A short snapshot attempt must never hold up normal shutdown.
+				s.saveProxyPackages(ctx, b, i, packagesSaveWait)
+			}
+		}
+		if runtime.GOOS == "windows" {
+			// A cancellation before Stop takes the restart lock would release
+			// the very lock that should reject this request.
+			opt.BeforeShutdown = prepare
+		} else {
+			prepare()
+		}
+		res, err := b.Stop(ctx, i, opt)
 		if err != nil {
 			return nil, err
 		}

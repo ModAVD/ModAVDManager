@@ -11,7 +11,7 @@ const VERB = { 'import-game': t('导入游戏'), start: t('开机'), stop: t('�
   components: t('补全组件'), 'collect-info': t('收集问题信息'), 'playstore-install': t('补全 Google Play 商店'), 'playstore-uninstall': t('移除 Google Play 商店'),
   'playstore-import': t('导入 Google Play 商店的文件'), 'ksu-install': t('启用 KernelSU'), 'ksu-uninstall': t('移除 KernelSU'),
   'ksu-import': t('导入 KernelSU 组件文件'), 'ksu-module-install': t('导入 KernelSU 模块'), 'ksu-module-remove': t('移除 KernelSU 模块'),
-  'gles32-on': t('开启报告 GLES 3.2'), 'gles32-off': t('关闭报告 GLES 3.2'),
+  'bridge-restore': t('恢复执行桥'), 'gles32-on': t('开启报告 GLES 3.2'), 'gles32-off': t('关闭报告 GLES 3.2'),
   update: t('整包更新') };
 // what the store needs once it is in an instance: registering its GSF ID (playstore.js openGSFID, the page is
 // playstore.js UNCERTIFIED; not imported from there, as playstore.js imports this module)
@@ -70,10 +70,12 @@ function notify(job) {
   const activity = { label: t('查看详情'), run: () => openActivity(job.id) };
   if (job.state === 'failed') toast({ tone: 'err', title: who ? t('{who}{what}没有成功', { who, what: VERB[job.kind] || '' }) : t('{what}没有成功', { what: VERB[job.kind] || '' }), text: e.message, advice: job.kind === 'playstore-import' ? importAdvice(e) : e.advice, action: activity });
   else if (job.state === 'canceled') {
+    if (e.details?.bridge_recovery === 'true') return toast({ tone: 'warn', title: e.message, advice: e.advice, action: activity });
     if (!isBoot(job)) return;
     if (e.details?.reason === 'stopped') toast({ tone: 'info', title: t('已取消'), text: e.message });
     else toast({ tone: 'info', title: t('已停止等待'), text: t('{who}的模拟器会继续开机。', { who }) });
   }
+  else if (job.kind === 'bridge-restore') toast({ title: t('{who}已恢复执行桥并开机', { who }), text: t('已跳过这次更新。执行桥有新版本时会继续自动更新。') });
   else if (isBoot(job)) {
     const w = Math.max((r.warnings || []).length, (job.warnings || []).length);
     toast({ tone: w ? 'warn' : 'ok', title: t('{who}已开机', { who }), action: w ? activity : null,
@@ -138,6 +140,7 @@ async function run(i, kind, body, onErr = toastError) {
 
 // the manager boots with the window only (the server makes it so); there is no restart and no headless boot here
 export const start = (i) => run(i, 'start', {});
+export const restoreBridge = (i) => run(i, 'bridge-restore', {});
 export const stop = (i, force = false) => run(i, 'stop', { force });
 export const cancelCreate = (i) => run(i, 'stop', { cancel_create: true });
 // 重试初始化: the setup of a new instance that failed (its job is a create job)
@@ -179,6 +182,10 @@ export const gles32 = (i, action, onErr) => run(i, 'gles32-' + action, {}, onErr
 
 export const cancelJob = safe(async (id) => onJob(await api.post(`/api/jobs/${encodeURIComponent(id)}/cancel`)));
 export const openHomepage = safe(() => api.post('/api/open', { what: 'homepage' }));
+export const arrangeWindows = safe(async () => {
+  const { count } = await api.post('/api/windows/arrange');
+  toast({ title: count ? t('已排列 {n} 个窗口', { n: count }) : t('同一显示器上至少需要两个可见的实例窗口') });
+});
 export const openFolder = safe((what, index) => api.post('/api/open', index == null ? { what } : { what, index }));
 export const input = safe((i, body) => api.post(`/api/instances/${i}/input`, body));
 

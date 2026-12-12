@@ -280,7 +280,7 @@ off)
         pkg=${e%%:*}; rest=${e#*:}; rel=${rest%%:*}; sn=${rest#*:}
         migrate "$pkg" "$sn" || { say "$pkg: disk in use, kept"; continue; }
         d=$BASE/$sn; lower=$MEDIA/$pkg/$rel
-        [ -d "$d" ] || { rm -f "$BASE/.$pkg.fails"; continue; }
+        [ -d "$d" ] || { rm -f "$BASE/.$pkg.note" "$BASE/.$pkg.fails"; continue; }
         uid=$(uid_of "$pkg")
         if [ -n "$uid" ] && running "$uid"; then
             say "$pkg: running, its disk stays until the next boot"

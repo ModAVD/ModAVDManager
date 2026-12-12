@@ -396,6 +396,9 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 	sr, err := createStart(m, cctx, i, StartOptions{creating: true, NoBridge: !bridge, Timeout: createBootTimeout, Progress: prog.boot})
 	if err == nil {
 		err = createCheck(m, cctx, i, bridge, sr)
+		if err == nil && bridge && sr.Launched && root.CurrentPlatform().Windows() {
+			m.trimAfterBridge(cctx, i)
+		}
 	}
 	// An installer rollback may still need the running guest. All other outcomes shut it down on a separate deadline.
 	installerUnsafe := installerXNeedsRecovery(err)
@@ -453,6 +456,23 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 	return m.Info(ctx, i)
 }
 
+// trimAfterBridge is optional. Keep the shutdown budget and finishCreation's
+// lock wait out of the time the discard probe and idle-maint request can use.
+func (m *Manager) trimAfterBridge(ctx context.Context, i int) {
+	deadline, ok := ctx.Deadline()
+	until := deadline.Add(-createStopTimeout - stopLockWait)
+	now := time.Now()
+	if !ok || !until.After(now) {
+		return
+	}
+	if limit := now.Add(autoTrimTimeout); limit.Before(until) {
+		until = limit
+	}
+	trimCtx, cancel := context.WithDeadline(ctx, until)
+	defer cancel()
+	m.tryAutoTrim(trimCtx, i, true)
+}
+
 // stopCreateLeftover ends the failed attempt's qemu before a resume boots again.
 // The create watcher must not cancel this shutdown or trigger a second cleanup
 // try. Use the caller's context, as before, rather than the watched setup context.
@@ -462,7 +482,7 @@ func (m *Manager) stopCreateLeftover(ctx context.Context, i int) error {
 		return err
 	}
 	defer lock.Unlock()
-	if err := m.installerXPendingError(i); err != nil {
+	if err := m.overlayPendingError(i); err != nil {
 		return err
 	}
 	running, err := createRunning(m, i)

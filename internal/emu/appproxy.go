@@ -198,7 +198,7 @@ func (m *Manager) SetAppProxy(ctx context.Context, i int, c appproxy.Change) (*A
 		}
 		return found.server, found.note, found.err
 	}
-	if c.Server != nil && !strings.EqualFold(strings.TrimSpace(*c.Server), appproxy.Auto) &&
+	if c.Server != nil && *c.Server != "" && !strings.EqualFold(strings.TrimSpace(*c.Server), appproxy.Auto) &&
 		!strings.Contains(*c.Server, "://") {
 		typed, err := withKind(ctx, *c.Server)
 		if err != nil {

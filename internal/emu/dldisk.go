@@ -44,8 +44,7 @@ func (m *Manager) setupDownloadDisk(ctx context.Context, i int, settings instset
 		m.Log.Infof("实例 %d 下载盘: 已按 %s 关闭%s", i, settings.Origin(instsettings.KeyDownloadDisk), downloadDiskNotes(res.Out))
 		return
 	}
-	started := m.shell(ctx, i, "su 0 sh "+remote+" daemon", downloadDiskTimeout).Out
-	status := m.shell(ctx, i, "su 0 sh "+remote+" status", 0).Out
+	started, status := cutStatus(m.shell(ctx, i, withStatus("su 0 sh "+remote+" daemon", remote), downloadDiskTimeout).Out)
 	if warn, msg := downloadDiskReport(i, started, status); warn {
 		m.Log.Warnf("%s", msg)
 	} else {

@@ -9,7 +9,7 @@ import (
 
 var keymapCommand = &command{
 	name:     "keymap",
-	args:     "version | validate [--exchange] | get <i> | save <i> --expect-revision N | import <i> --expect-revision N | replace <i> --expect-revision N --profile ID | undo-replace <i> --expect-revision N | export <i> [--profile ID] | sources [--vendor ID [--source-install ID [--source-index N]]] | preview-import --vendor ID [--width W --height H] --rotation R [--keyboard-layout us-qwerty]",
+	args:     "version | validate [--exchange] | capabilities <i> | get <i> | save <i> --expect-revision N | import <i> --expect-revision N | replace <i> --expect-revision N --profile ID | undo-replace <i> --expect-revision N | export <i> [--profile ID] | sources [--vendor ID [--source-install ID [--source-index N]]] | preview-import [<i>] --vendor ID [--width W --height H] --rotation R [--keyboard-layout us-qwerty]",
 	summary:  "管理实例的按键方案",
 	details:  "get 读取实例文件。save 从标准输入读入完整草稿，import 从标准输入读入原生交换文件并添加独立副本。replace 替换指定方案并保留一次撤销，undo-replace 恢复方案。export 导出方案。validate 校验标准输入，--exchange 校验原生交换文件。命令输出 UTF-8 JSON。sources 逐级列出本机厂商安装、实例和方案。preview-import 从标准输入预览，或使用 --source-install、--source-index 和 --source-file 选择本机方案。import 复用预览选项，本机方案还需要 --source-hash，部分转换须加 --allow-partial。",
 	posNames: []string{"操作", "实例编号"},
@@ -23,6 +23,7 @@ var keymapCommand = &command{
 		{"source-install", kindString, "ID", "厂商安装 ID"},
 		{"source-index", kindString, "N", "厂商实例编号"},
 		{"source-file", kindString, "ID", "本机厂商方案 ID"},
+		{"candidate-hash", kindString, "SHA256", "实例预览返回的候选校验值"},
 		{"source-hash", kindString, "SHA256", "预览返回的源方案校验值"},
 		{"width", kindString, "W", "源方案画面宽度"},
 		{"height", kindString, "H", "源方案画面高度"},
@@ -39,7 +40,7 @@ func runKeymap(c *cmdCtx) (any, error) {
 	inv := c.inv
 	action := inv.pos[0]
 	switch action {
-	case "version", "validate", "get", "save", "import", "replace", "undo-replace", "export", "preview-import", "sources":
+	case "version", "validate", "get", "save", "import", "replace", "undo-replace", "export", "preview-import", "capabilities", "sources":
 	default:
 		return nil, errs.New(errs.Usage, "不认识的按键方案操作").WithAdvice(inv.cmd.usageAdvice())
 	}
@@ -54,7 +55,8 @@ func runKeymap(c *cmdCtx) (any, error) {
 	}
 	selected := inv.isSet("source-install") || inv.isSet("source-index") || inv.isSet("source-file") || inv.isSet("source-hash")
 	reference := inv.isSet("width") || inv.isSet("height") || inv.isSet("rotation") || inv.isSet("keyboard-layout")
-	if (len(inv.pos) == 2) != needsInstance || inv.isSet("expect-revision") != writes ||
+	if (action != "preview-import" && (len(inv.pos) == 2) != needsInstance) ||
+		inv.isSet("candidate-hash") && (!vendor || action != "import" || inv.strOpt("candidate-hash") == "") || inv.isSet("expect-revision") != writes ||
 		inv.isSet("exchange") && action != "validate" || inv.isSet("profile") && action != "export" && action != "replace" ||
 		(inv.isSet("profile") || action == "replace") && profile == "" ||
 		vendor && action != "preview-import" && action != "import" && action != "sources" ||
@@ -85,7 +87,7 @@ func runKeymap(c *cmdCtx) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if action == "preview-import" {
+		if action == "preview-import" && len(inv.pos) == 1 {
 			return selection.Preview(c.stdin, opts, false)
 		}
 	}
@@ -112,6 +114,10 @@ func runKeymap(c *cmdCtx) (any, error) {
 		return nil, err
 	}
 	switch action {
+	case "capabilities":
+		return keymap.CapabilitiesFor(r, i)
+	case "preview-import":
+		return selection.PreviewForInstance(c.stdin, opts, r, i, false, "")
 	case "get":
 		return keymap.Load(r, i)
 	case "save":
@@ -123,7 +129,12 @@ func runKeymap(c *cmdCtx) (any, error) {
 	case "import", "replace":
 		var exchange keymap.Exchange
 		if vendor {
-			preview, err := selection.Preview(c.stdin, opts, true)
+			var preview keymap.VendorPreview
+			if hash := inv.strOpt("candidate-hash"); hash != "" {
+				preview, err = selection.PreviewForInstance(c.stdin, opts, r, i, true, hash)
+			} else {
+				preview, err = selection.Preview(c.stdin, opts, true)
+			}
 			if err != nil {
 				return nil, err
 			}

@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -155,6 +156,54 @@ func availableName(profiles []Profile, name string) string {
 	}
 }
 
+func requiresGuestKey(p Profile) bool {
+	return slices.ContainsFunc(p.Bindings, func(b Binding) bool { return b.Action.Type == "guestKey" })
+}
+
+func (p Profile) supportsGuestKeys(supported func(string) bool) bool {
+	for _, b := range p.Bindings {
+		if b.Action.Type == "guestKey" && !supported(b.Action.Key) {
+			return false
+		}
+	}
+	return true
+}
+
+func documentRequiresGuestKey(d Document) bool {
+	return slices.ContainsFunc(d.Profiles, requiresGuestKey) || d.ReplacementBackup != nil && requiresGuestKey(d.ReplacementBackup.Profile)
+}
+
+// On downgrade keep unsupported profiles available for export. They must match
+// the stored profiles, even when the draft disables mapping in the same write.
+func (c Capabilities) checkGuestKeyWrite(before Document, after *Document) error {
+	unsupported := func() error {
+		return errs.New(errs.NotReady, "当前窗口组件未确认支持执行和编辑客体 Escape，无法保存该方案")
+	}
+	for _, p := range after.Profiles {
+		if p.supportsGuestKeys(c.canSaveGuestKey) {
+			continue
+		}
+		i := findProfile(before.Profiles, p.ID)
+		if i < 0 || !reflect.DeepEqual(p, before.Profiles[i]) {
+			return unsupported()
+		}
+		if p.ID == after.ActiveProfileID {
+			if after.Enabled {
+				return unsupported()
+			}
+			// A disabled selection would still be parsed by an older window.
+			after.ActiveProfileID = ""
+		}
+	}
+	if b := after.ReplacementBackup; b != nil && !b.Profile.supportsGuestKeys(c.canSaveGuestKey) {
+		i := findProfile(before.Profiles, b.Profile.ID)
+		if i < 0 || !reflect.DeepEqual(before.Profiles[i], b.Profile) {
+			return unsupported()
+		}
+	}
+	return nil
+}
+
 func update(ctx context.Context, r *root.Root, index int, expected int64, change func(*Document) error) (Document, error) {
 	if err := ctx.Err(); err != nil {
 		return Document{}, err
@@ -177,12 +226,24 @@ func update(ctx context.Context, r *root.Root, index int, expected int64, change
 	if doc.Revision == MaxRevision {
 		return Document{}, invalid("revision", "版本号超出范围")
 	}
+	// Replace and undo can modify the profile slice in place.
+	prior := doc
+	prior.Profiles = slices.Clone(doc.Profiles)
 	if err := change(&doc); err != nil {
 		return Document{}, err
 	}
 	doc.Revision = expected + 1
 	if err := doc.validate(); err != nil {
 		return Document{}, err
+	}
+	if documentRequiresGuestKey(doc) {
+		caps, err := CapabilitiesFor(r, index)
+		if err != nil {
+			return Document{}, err
+		}
+		if err := caps.checkGuestKeyWrite(prior, &doc); err != nil {
+			return Document{}, err
+		}
 	}
 	if err := write(ctx, Path(r, index), doc); err != nil {
 		return Document{}, errs.Wrap(errs.Internal, err, "保存实例的按键映射失败")

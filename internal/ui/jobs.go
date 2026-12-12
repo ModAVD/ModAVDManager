@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -44,8 +45,9 @@ const (
 	kindKernelSUModuleRemove  = "ksu-module-remove"
 
 	// the reported GLES 3.2 (gles32.go): an instance's switch on and off
-	kindGLES32On  = "gles32-on"
-	kindGLES32Off = "gles32-off"
+	kindBridgeRestore = "bridge-restore"
+	kindGLES32On      = "gles32-on"
+	kindGLES32Off     = "gles32-off"
 
 	stateRunning  = "running"
 	stateDone     = "done"
@@ -99,6 +101,8 @@ func kindLabel(kind string) string {
 		return "导入 KernelSU 模块"
 	case kindKernelSUModuleRemove:
 		return "移除 KernelSU 模块"
+	case kindBridgeRestore:
+		return "恢复执行桥"
 	case kindGLES32On:
 		return "开启报告 GLES 3.2"
 	case kindGLES32Off:
@@ -119,7 +123,7 @@ func bootJob(kind string) bool {
 	switch kind {
 	case kindStart, kindCreate, "restart", kindPlayStoreInstall, kindPlayStoreUninstall,
 		kindKernelSUInstall, kindKernelSUUninstall, kindKernelSUModuleInstall, kindKernelSUModuleRemove,
-		kindGLES32On, kindGLES32Off:
+		kindBridgeRestore, kindGLES32On, kindGLES32Off:
 		return true
 	}
 	return false
@@ -152,7 +156,7 @@ type jobView struct {
 // job: view is guarded by jobTable.mu; cancel and done never change.
 type job struct {
 	view          jobView
-	cancel        context.CancelFunc
+	cancel        context.CancelCauseFunc
 	done          chan struct{} // closed when the job function returned
 	progressAt    time.Time
 	progressStage string
@@ -369,7 +373,7 @@ func (s *server) startJob(kind string, i int, fn jobFunc) (jobView, error) {
 		return jobView{}, err
 	}
 	s.jobs.seq++
-	ctx, cancel := context.WithCancel(s.jobCtx)
+	ctx, cancel := context.WithCancelCause(s.jobCtx)
 	j := &job{
 		view: jobView{
 			ID:        "j" + strconv.Itoa(s.jobs.seq),
@@ -409,7 +413,7 @@ func (s *server) startRootJob(kind string, fn jobFunc) (jobView, error) {
 
 func (s *server) runJob(ctx context.Context, j *job, b backend, fn jobFunc) {
 	defer close(j.done)
-	defer j.cancel()
+	defer j.cancel(nil)
 	var res any
 	var err error
 	func() {
@@ -427,7 +431,12 @@ func (s *server) runJob(ctx context.Context, j *job, b backend, fn jobFunc) {
 func (s *server) finishJob(ctx context.Context, j *job, res any, err error) {
 	if err != nil && ctx.Err() != nil && errs.CodeOf(err) != errs.Canceled {
 		// whatever broke after a cancel broke because of it (an adb killed half way ...)
-		err = errs.Wrap(errs.Canceled, err, "已取消")
+		canceled := errs.Wrap(errs.Canceled, err, "已取消")
+		// Canceling verification still leaves an explicit recovery step.
+		if errs.DetailsOf(err)[errs.BridgeRecovery] == "true" {
+			canceled.WithAdvice(errs.As(err).Advice)
+		}
+		err = canceled
 	}
 	s.jobs.mu.Lock()
 	v := &j.view
@@ -438,6 +447,11 @@ func (s *server) finishJob(ctx context.Context, j *job, res any, err error) {
 		v.Result = res
 	case errs.CodeOf(err) == errs.Canceled:
 		v.State = stateCanceled
+		// A manual cancellation only stops waiting. A stop request must
+		// not promise that the emulator will keep running (or has exited).
+		if cause := context.Cause(ctx); errs.DetailsOf(cause)[errs.Reason] == "stopped" && errs.DetailsOf(err)[errs.Reason] == "" {
+			err = errs.WithDetail(errs.Wrap(errs.Canceled, err, cause.Error()), errs.Reason, "stopped")
+		}
 	default:
 		v.State = stateFailed
 	}
@@ -569,7 +583,7 @@ func (s *server) cancelJob(id string) (jobView, error) {
 		return jobView{}, errs.New(errs.Busy, "已经交给命令行换上新版，换好后会自动重新打开管理器")
 	}
 	if running {
-		j.cancel()
+		j.cancel(nil)
 	}
 	s.jobs.mu.Unlock()
 	if running {
@@ -578,8 +592,7 @@ func (s *server) cancelJob(id string) (jobView, error) {
 	return s.jobView(j), nil
 }
 
-// stopStarts is the first step of a stop: a start job of the same instance is cancelled (which only stops waiting;
-// the emulator keeps booting) and waited for, so the stop sees the qemu that start launched instead of racing it.
+// stopStarts cancels the start and waits so that Stop sees the qemu it launched.
 func (s *server) stopStarts(ctx context.Context, j *job, i int) {
 	s.jobs.mu.Lock()
 	var starts []*job
@@ -595,7 +608,11 @@ func (s *server) stopStarts(ctx context.Context, j *job, i int) {
 	s.setProgress(j, jobProgress{Step: "stop", Message: fmt.Sprintf("实例 %d 先停下开机任务", i), Total: progressTotal})
 	for _, o := range starts {
 		s.log.Infof("[%s] 关机前取消开机任务 %s", j.view.ID, o.view.ID)
-		o.cancel()
+		if runtime.GOOS == "windows" {
+			emu.CancelStartForStop(o.cancel)
+		} else {
+			o.cancel(nil)
+		}
 	}
 	deadline := time.After(s.stopWait)
 	for _, o := range starts {

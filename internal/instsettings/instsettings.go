@@ -52,6 +52,7 @@ const (
 	KeyWHPXKernelIRQChip = "emulator.whpx_kernel_irqchip"
 	KeySyncIO            = "emulator.sync_io"
 	KeyQoSBoost          = "host.qos_boost"
+	KeyDataPrefetch      = "host.data_prefetch"
 	KeyDownloadDisk      = "guest.download_disk"
 	KeyResourceWatch     = "guest.resource_watch"
 	KeyBridgeGames       = "guest.bridge_games"
@@ -60,6 +61,7 @@ const (
 	KeyGfxWatchdogPatch  = "guest.gfx_watchdog_patch"
 	KeyNDKTablePatch     = "guest.ndk_table_patch"
 	KeyLaunchPrefetch    = "guest.launch_prefetch"
+	KeyBakeLibPatches    = "guest.bake_lib_patches"
 )
 
 // AutoValue is what a switch is written as (in quotes in the file, as is in its variable) to follow this version's
@@ -119,6 +121,7 @@ type Settings struct {
 	WHPXKernelIRQChip string // auto | on | off (auto is resolved by EmulatorEnv)
 	SyncIO            bool
 	QoSBoost          bool
+	DataPrefetch      bool
 	DownloadDisk      bool
 	ResourceWatch     bool
 	// BridgeGames are the packages the execution bridge is for (ModAVD/ModAVD#506): every other app runs as without
@@ -136,6 +139,8 @@ type Settings struct {
 	NDKTablePatch bool
 	// LaunchPrefetch replays the last-played game's start-up reads into the guest page cache after a boot
 	LaunchPrefetch bool
+	// BakeLibPatches writes the guest library patches into the overlay of an instance with a writable system image
+	BakeLibPatches bool
 
 	origins map[string]origin // by key; a key that is not there is auto
 }
@@ -210,6 +215,17 @@ var options = []option{
 		en: "Keeps Windows from slowing qemu down (EcoQoS: efficiency cores, lower clocks), so headless and background " +
 			"instances run at full speed (Windows only). Set false to let background instances save power.",
 		field: func(s *Settings) any { return &s.QoSBoost },
+	},
+	{
+		key: KeyDataPrefetch, env: "MODAVD_DATA_PREFETCH", auto: "true",
+		zh: "开机时在后台把实例数据盘文件（userdata-qemu.img.qcow2）的前 2 GB 顺序读一遍、放进 Windows 的文件缓存，" +
+			"目的是缓存是冷的时候开机少等磁盘（冷缓存下的收益还没实测）；只读，不改文件，可用内存不到 4 GB 时不读（只在 Windows 上）。" +
+			"觉得开机时磁盘太忙、内存不够时改成 false。",
+		en: "While the instance starts, reads the first 2 GB of the instance's data disk file (userdata-qemu.img.qcow2) " +
+			"front to back in the background to put it into the Windows file cache, so that a boot with a cold cache waits less " +
+			"for the disk (the gain with a cold cache has not been measured). Read-only, the file is not changed; skipped when less than 4 GB of memory is available (Windows only). " +
+			"Set false if the disk is too busy or memory too short during a boot.",
+		field: func(s *Settings) any { return &s.DataPrefetch },
 	},
 	{
 		key: KeyDownloadDisk, env: "MODAVD_DL_DISK", auto: "true",
@@ -291,6 +307,16 @@ var options = []option{
 			"first start after the boot is faster. Read-only, the game's files are not changed (Windows only). Set " +
 			"false if the instance seems slow or short of memory right after a boot.",
 		field: func(s *Settings) any { return &s.LaunchPrefetch },
+	},
+	{
+		key: KeyBakeLibPatches, env: "MODAVD_BAKE_LIB_PATCHES", auto: "true",
+		zh: "带执行桥的实例（默认带）把上面这些客体库补丁写进实例自己的系统覆盖层，之后每次开机不用再挂补丁、重启 zygote，" +
+			"开机快约 3 秒（只对 x86_64 实例）。怀疑和它有关时改成 false：下次开机删掉写进去的文件，再下一次起回到每次开机挂补丁。",
+		en: "On instances with the execution bridge (installed by default), writes the guest library patches above into the " +
+			"instance's own system overlay, so that later starts need neither the mount nor a zygote restart and finish " +
+			"about 3 s sooner (x86_64 instances only). Set false if it may cause a problem: the next start deletes the " +
+			"written files, and the starts after it mount the patches as before.",
+		field: func(s *Settings) any { return &s.BakeLibPatches },
 	},
 }
 

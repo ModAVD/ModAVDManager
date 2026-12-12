@@ -254,6 +254,8 @@ func (b fakeBackend) ToggleBossKey(ctx context.Context, key string) (*emu.BossKe
 	return &emu.BossKeyToggle{Key: key}, nil
 }
 
+func (b fakeBackend) ArrangeWindows(context.Context) (int, error) { return 2, nil }
+
 func (b fakeBackend) ShowHiddenWindows(ctx context.Context) ([]int, error) {
 	b.f.mu.Lock()
 	defer b.f.mu.Unlock()
@@ -321,7 +323,12 @@ func (b fakeBackend) Start(ctx context.Context, i int, opt emu.StartOptions) (*e
 	return &emu.StartResult{Instance: in, Launched: true, Warnings: []string{}}, nil
 }
 
+func (b fakeBackend) CheckBridgeRestart(int) error { return nil }
+
 func (b fakeBackend) Stop(ctx context.Context, i int, opt emu.StopOptions) (*emu.StopResult, error) {
+	if opt.BeforeShutdown != nil {
+		opt.BeforeShutdown()
+	}
 	b.f.mu.Lock()
 	b.f.stops = append(b.f.stops, opt)
 	gate, stopErr := b.f.stopGate, b.f.stopErr

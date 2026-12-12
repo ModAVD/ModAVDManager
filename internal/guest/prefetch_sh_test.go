@@ -101,7 +101,10 @@ exit 0`)
 		t.Fatal(err)
 	}
 	g.script = "/data/local/tmp/" + LaunchPrefetch
-	g.write(g.script, string(b))
+	// The daemon backgrounds its nohup calls with both output descriptors
+	// closed. Wait for our short-lived logging stubs in the test copy so
+	// assertions cannot race the last append to nohup.log.
+	g.write(g.script, "trap 'wait' 0\n"+string(b))
 	return g
 }
 

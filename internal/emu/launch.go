@@ -30,7 +30,11 @@ const adbServerStartTimeout = 20 * time.Second
 // buildLaunchArgs is the emulator.exe argument list: AUTO-MAS build_launch_args item for item, then no netsim (each
 // switch was verified on real instances; the long reasons for AUTO-MAS's switches are in its docstring):
 //   - cold boot (-no-snapshot), like MAS does with LDPlayer / MuMu every round;
-//   - the boot animation is turned off only when headless: a window has something to show meanwhile;
+//   - no boot animation (-no-boot-anim) without a window, and on Windows with one too: there the manager's boot
+//     cover hides the window until the boot is done (overlay.go), so nobody sees it, and without it the boot
+//     completes 1–2.5 s sooner (12-11, a windowed 4-core instance: 27.3–28.7 -> 26.2 s until start returns). The
+//     cover is Windows only (overlay_other.go), so a window elsewhere keeps the animation as its only sign of
+//     progress (skipBootAnim);
 //   - -audio none and -feature -VirtioSndCard: no host sound and no guest sound card (the image's virtio-snd ignores
 //     hw.audio*); qemu CPU on the 1999 main screen 147% -> 104%. Both are left out only for a boot that gets sound
 //     (o.sound): the instance's sound mode (avd.SoundModeMeta; ModAVD/ModAVD#226, #373) is "always", or "window"
@@ -72,7 +76,10 @@ func buildLaunchArgs(avdName string, console, memoryMB int, o launchOptions, qem
 		args = append(args, "-save-path", o.savePath)
 	}
 	if o.headless {
-		args = append(args, "-no-window", "-no-boot-anim")
+		args = append(args, "-no-window")
+	}
+	if skipBootAnim(o.headless, root.CurrentPlatform().Windows()) {
+		args = append(args, "-no-boot-anim")
 	}
 	if p := root.CurrentPlatform(); p.MirrorOS == "macos" && p.GuestABI == "arm64-v8a" {
 		// API35 uses guest ANGLE over Vulkan/MoltenVK for GLES3.1 on Apple
@@ -103,10 +110,13 @@ func buildLaunchArgs(avdName string, console, memoryMB int, o launchOptions, qem
 	return append(args, qemuExtra...)
 }
 
+// skipBootAnim: the boot animation is left out without a window, and with one where the boot cover hides it (Windows).
+func skipBootAnim(headless, bootCover bool) bool { return headless || bootCover }
+
 // launchOptions are the per-boot choices of buildLaunchArgs. The zero value is a windowed boot without sound or
 // screenshot folder.
 type launchOptions struct {
-	headless bool   // no window, no boot animation
+	headless bool   // no window
 	sound    bool   // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
 	savePath string // -save-path; "" leaves it out
 }
@@ -268,7 +278,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	}
 	m.Log.Infof("启动 ModAVD 实例 %d（%s，%dp %d Hz，%d MB / %s 核，%s%s，ANDROID_EMU_VK_HIDE_REBAR=%s%s）: emulator %s",
 		i, mode, inst.Resolution(), inst.FPS(), memoryMB, cpu, balloon, card, hideRebar, extra, strings.Join(args, " "))
-	env := append(append(regionalEnv, settingsEnv...), keymapLaunchEnv(m.Root, i, window)...)
+	env := append(regionalEnv, settingsEnv...)
 	return &launchPlan{args: args, env: env, logPath: logPath, memoryMB: memoryMB}, nil
 }
 
@@ -356,8 +366,8 @@ func runtimeAvdDir(dir string, q host.Process) string {
 // startEmulator starts emulator.exe with StartOrphan (AUTO-MAS launch_emulator): never as our child, so whoever ends
 // modavd's process tree (an MCP client disconnecting, a job object) cannot cut the guest's power. Output goes to
 // plan.logPath, the working directory is the emulator's own.
-func (m *Manager) startEmulator(i int, plan *launchPlan) (host.Process, error) {
-	exe := m.Root.EmulatorExe()
+func (m *Manager) startEmulator(ctx context.Context, i int, plan *launchPlan, newStop func() bool,
+	spawn func(string, []string, host.StartOptions) (host.Process, error)) (host.Process, error) {
 	cache := m.Root.ShaderCacheDir()
 	if err := os.MkdirAll(cache, 0o755); err != nil {
 		return host.Process{}, errs.Wrap(errs.Internal, err, fmt.Sprintf("建着色器缓存目录 %s 失败: %v", cache, err))
@@ -366,11 +376,43 @@ func (m *Manager) startEmulator(i int, plan *launchPlan) (host.Process, error) {
 		return host.Process{}, errs.Wrap(errs.Internal, err, fmt.Sprintf("建日志目录 %s 失败: %v",
 			filepath.Dir(plan.logPath), err))
 	}
-	p, err := host.StartOrphan(exe, plan.args, host.StartOptions{
+	env := plan.env
+	if root.CurrentPlatform().Windows() && !slices.Contains(plan.args, "-no-window") {
+		// Keymap writes take this same lock and probe the running process.
+		// Release it only after the launcher exists or its spawn has failed.
+		lock, err := m.Root.LockInstanceConfig(i)
+		if err != nil {
+			return host.Process{}, err
+		}
+		defer lock.Unlock()
+		if err := ctxErr(ctx); err != nil {
+			return host.Process{}, err
+		}
+		target, err := m.Root.LaunchRuntime()
+		if err != nil {
+			return host.Process{}, err
+		}
+		m = m.withRuntime(target)
+		attach, err := keymap.CheckLaunch(m.Root, i, m.Root.EmulatorExe())
+		if err != nil {
+			return host.Process{}, err
+		}
+		env = append(env, keymapLaunchEnv(m.Root, i, attach)...)
+	}
+	exe := m.Root.EmulatorExe()
+	options := host.StartOptions{
 		Dir:        filepath.Dir(exe),
-		Env:        m.emulatorEnv(i, cache, plan.env...),
+		Env:        m.emulatorEnv(i, cache, env...),
 		OutputPath: plan.logPath,
-	})
+	}
+	// Lock acquisition and reading the selected keymap can both take time.
+	if newStop != nil && newStop() {
+		return host.Process{}, errBootStopped
+	}
+	if err := ctxErr(ctx); err != nil {
+		return host.Process{}, err
+	}
+	p, err := spawn(exe, plan.args, options)
 	if err != nil {
 		return host.Process{}, errs.Wrap(errs.LaunchFailed, err,
 			fmt.Sprintf("ModAVD 实例 %d 启动失败（%s 没能运行）: %v", i, root.CurrentPlatform().Emulator, err))
@@ -407,8 +449,8 @@ func (m *Manager) emulatorEnv(i int, shaderCache string, extra ...string) []stri
 	return append(env, extra...)
 }
 
-func keymapLaunchEnv(r *root.Root, index int, window bool) []string {
-	if !window || !root.CurrentPlatform().Windows() {
+func keymapLaunchEnv(r *root.Root, index int, attach bool) []string {
+	if !attach || !root.CurrentPlatform().Windows() {
 		return nil
 	}
 	// Both Manager and CLI can handle the editor callback. Use the binary
@@ -424,6 +466,8 @@ func keymapLaunchEnv(r *root.Root, index int, window bool) []string {
 	}{r.Dir, index, document})
 	return []string{
 		"MODAVD_KEYMAP_DOCUMENT=" + document,
+		"MODAVD_KEYMAP_MANAGER_PROTOCOL=1",
+		"MODAVD_KEYMAP_CAPABILITY_REPORT=" + document + ".capabilities.json",
 		"MODAVD_KEYMAP_MANAGED_CONTEXT=" + string(owner),
 		"MODAVD_KEYMAP_CLI=" + exe,
 		"MODAVD_KEYMAP_INSTANCE=" + strconv.Itoa(index),

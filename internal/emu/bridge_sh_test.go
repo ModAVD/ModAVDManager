@@ -3,6 +3,7 @@ package emu
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,7 +17,7 @@ import (
 // TestBridgeGuestHashScriptSh runs the guest script in a POSIX sh with sha256sum (the macOS / Linux CI, macOS through
 // a shasum wrapper when it has no sha256sum; on Windows only when Git's sh and sha256sum are on PATH) on temporary
 // files: one current, one different, one missing and, where permissions can deny reading (not as root, not on
-// Windows), one unreadable. Its output goes through payloadStale.
+// Windows), one unreadable. Its output goes through guestHashes.
 func TestBridgeGuestHashScriptSh(t *testing.T) {
 	testutil.SkipGuestShellOnWindows(t)
 	sh, err := exec.LookPath("sh")
@@ -63,8 +64,8 @@ func TestBridgeGuestHashScriptSh(t *testing.T) {
 		if err != nil {
 			t.Fatalf("sh: %v\n%s", err, out)
 		}
-		stale, known := payloadStale(want, string(out))
-		return stale, known, string(out)
+		got := guestHashes(targets, string(out))
+		return got != nil && !maps.Equal(want, got), got != nil, string(out)
 	}
 
 	if stale, known, out := run(map[string]string{path("current"): sumOf("new payload")}); stale || !known {

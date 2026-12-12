@@ -105,7 +105,7 @@ func (m *Manager) gles32BridgeError(i int, cfg *avd.Ini) error {
 		return errs.WithDetail(errs.New(errs.Unsupported, "arm64 客体没有「报告 GLES 3.2」这一项"),
 			errs.Reason, PlayStoreReasonUnsupported)
 	}
-	if err := m.installerXPendingError(i); err != nil {
+	if err := m.overlayPendingError(i); err != nil {
 		return err
 	}
 	if !m.bridgeWanted(i, cfg) || !regularFile(bridgeMarker(m.Root, i)) {
@@ -224,7 +224,7 @@ func (m *Manager) GLES32(ctx context.Context, i int, action string) (*GLES32Resu
 	}
 	defer lock.Unlock()
 	if action != "status" {
-		if err := m.installerXPendingError(i); err != nil {
+		if err := m.overlayPendingError(i); err != nil {
 			return nil, err
 		}
 	}

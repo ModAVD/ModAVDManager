@@ -44,8 +44,7 @@ func (m *Manager) setupResWatch(ctx context.Context, i int, settings instsetting
 		m.Log.Infof("实例 %d 资源文件监视: 已按 %s 关闭", i, settings.Origin(instsettings.KeyResourceWatch))
 		return
 	}
-	started := m.shell(ctx, i, "su 0 sh "+remote+" daemon", resWatchTimeout).Out
-	status := m.shell(ctx, i, "su 0 sh "+remote+" status", 0).Out
+	started, status := cutStatus(m.shell(ctx, i, withStatus("su 0 sh "+remote+" daemon", remote), resWatchTimeout).Out)
 	if warn, msg := resWatchReport(i, started, status); warn {
 		m.Log.Warnf("%s", msg)
 	} else {

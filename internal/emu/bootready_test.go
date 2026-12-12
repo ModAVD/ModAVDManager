@@ -962,6 +962,21 @@ func TestStartCancelledMidSetupDoesNotStickAtStarting(t *testing.T) {
 }
 
 func TestStartInterruptedByStop(t *testing.T) {
+	t.Run("manager stop during boot probe", func(t *testing.T) {
+		s := newStartRun(t)
+		s.owedMarker()
+		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+		withVar(t, &waitBootProbe, func(*Manager, context.Context, int, time.Duration, bool) (bool, bool) {
+			CancelStartForStop(cancel)
+			return false, false
+		})
+		res, err := s.start(ctx, nil)
+		if res != nil || errs.CodeOf(err) != errs.Canceled || errs.DetailsOf(err)[errs.Reason] != "stopped" || errs.As(err).Advice != "" {
+			t.Fatalf("manager stop returned result=%v error=%+v", res != nil, errs.As(err))
+		}
+	})
+
 	t.Run("graceful during setup", func(t *testing.T) {
 		s := newStartRun(t)
 		s.owedMarker()

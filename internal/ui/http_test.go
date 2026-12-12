@@ -7,6 +7,8 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -16,6 +18,7 @@ import (
 	"modavd/internal/emu"
 	"modavd/internal/errs"
 	"modavd/internal/testutil"
+	"modavd/internal/usage"
 )
 
 func TestLoginCookieFlow(t *testing.T) {
@@ -54,6 +57,23 @@ func TestLoginCookieFlow(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusFound || resp.Header.Get("Set-Cookie") != "" {
 		t.Fatalf("wrong token: status %d, Set-Cookie %q", resp.StatusCode, resp.Header.Get("Set-Cookie"))
+	}
+}
+
+func TestStorageUsage(t *testing.T) {
+	h := newHarness(t, nil)
+	expectError(t, h.do("GET", "/api/usage", nil, noCookie), http.StatusUnauthorized, "unauthorized")
+	var first, second usage.Result
+	expect(t, h.do("GET", "/api/usage", nil), http.StatusOK, &first)
+	if err := os.MkdirAll(h.s.root.LogsDir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(h.s.root.LogsDir(), "sample"), make([]byte, 8192), 0600); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, h.do("GET", "/api/usage", nil), http.StatusOK, &second)
+	if second.LogsBytes <= first.LogsBytes || second.FreeBytes == nil || second.Instances == nil {
+		t.Fatalf("usage %+v -> %+v", first, second)
 	}
 }
 

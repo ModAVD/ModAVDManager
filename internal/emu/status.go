@@ -281,6 +281,11 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	info.DataSpace = dataSpaceInfo(i, meta, cfg.DataPartitionGB, hostFree)
 	info.DataSpace.HostBytes = hostDataBytes(in.Dir)
 	info.Bridge = m.bridgeState(ctx, i, in.Config, info.Booted, info.Initialized)
+	info.BridgeRecovery = info.Bridge != bridgeStateOff && info.Busy == "" && m.bridgeRecoveryPending(i) && !m.installerXPending(i)
+	if info.BridgeRecovery {
+		snap := readBridgeSnapshot(in.Dir)
+		info.BridgeRetry = snap != nil && (snap.Retry || snap.RetryBoot)
+	}
 	return info
 }
 

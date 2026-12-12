@@ -1,4 +1,5 @@
 {
+  "缺少预览候选校验值": "Missing the checksum of the reviewed candidate",
   "%d 个应用": "%d apps",
   "%s 不是 .apk 安装包（.xapk、拆分安装包暂不支持）": "%s is not an .apk package (.xapk and split packages are not supported yet)",
   "%s 不是普通文件夹，不删": "%s is not a regular folder, not deleting it",
@@ -166,6 +167,8 @@
   "建不了临时文件夹 %v: %v": "Cannot create temporary folder %v: %v",
   "建不了临时文件夹: %v": "Cannot create the temporary folder: %v",
   "建不了日志文件夹 %v: %v": "Cannot create log folder %v: %v",
+  "恢复执行桥": "Restore execution bridge",
+  "正在恢复执行桥…": "Restoring the execution bridge…",
   "开启报告 GLES 3.2": "turning on GLES 3.2 reporting",
   "开机": "starting",
   "开机后再看画面": "Start the instance first to see the screen",

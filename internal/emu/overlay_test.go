@@ -1605,6 +1605,16 @@ func TestOverlayRunCoversUntilTheInstanceIsOnline(t *testing.T) {
 
 func TestOverlayRunHoldsItsPlaceBetweenBridgeBoots(t *testing.T) {
 	f := newOverlayFixture(t)
+	var onDesktop atomic.Bool
+	onDesktop.Store(true)
+	// Stand-in windows are off-screen and the test does not change the real desktop or foreground.
+	f.run.desktopForeground = func(syscall.GUID) uintptr {
+		if onDesktop.Load() {
+			return f.emu.Main
+		}
+		return 0
+	}
+	f.run.stillForeground = func(hwnd uintptr) bool { return hwnd == f.emu.Main && onDesktop.Load() }
 	lock, free, err := host.TryLock(f.m.lockPath(f.i, bridgeTaskLock))
 	if err != nil || !free {
 		t.Fatalf("startup task lock: %v %v", free, err)
@@ -1638,10 +1648,15 @@ func TestOverlayRunHoldsItsPlaceBetweenBridgeBoots(t *testing.T) {
 	defer job.finish(nil, nil)
 	f.emu.Hide()
 	current.Store(nil)
-	f.waitFor("stand-alone cover at the original frame", 5*time.Second, func() bool {
+	detached := func() bool {
 		h := topAt((frame.Left+frame.Right)/2, (frame.Top+frame.Bottom)/2)
 		return h != 0 && h != f.emu.Main && win.GeometryOf(h).Frame == frame
-	})
+	}
+	f.waitFor("stand-alone cover at the original frame", 5*time.Second, detached)
+	onDesktop.Store(false)
+	f.waitFor("stand-alone cover hidden after leaving its desktop", 2*time.Second, func() bool { return !detached() })
+	onDesktop.Store(true)
+	f.waitFor("stand-alone cover back on its desktop", 2*time.Second, detached)
 	if f.ended.Load() {
 		t.Fatal("overlay exited during the restart")
 	}

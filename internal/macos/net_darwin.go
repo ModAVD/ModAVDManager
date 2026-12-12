@@ -25,20 +25,26 @@ struct modavd_tcp_listener {
     int port;
 };
 
-// Read the global table before looking up owners: libproc can deny access to a
-// process, but its sockets must still prevent us from reporting a port as free.
-static int modavd_tcp_table_once(struct modavd_tcp_listener **out, size_t *count) {
+// The PCB table can be filtered by the kernel even on a successful read.
+static int modavd_tcp_table(struct modavd_tcp_listener **out, size_t *count) {
+    *out = NULL;
+    *count = 0;
+    const size_t limit = 128 * 1024 * 1024;
     size_t size = 0;
     if (sysctlbyname("net.inet.tcp.pcblist64", NULL, &size, NULL, 0) != 0)
         return errno;
-    if (size < 2 * sizeof(struct xinpgen) || size > 128 * 1024 * 1024)
+    if (size < 2 * sizeof(struct xinpgen) || size > limit)
         return EPROTO;
+    // Leave room for new sockets between the size query and the actual read.
+    size_t extra = size / 4 + 64 * sizeof(struct xtcpcb64);
+    size += extra < limit - size ? extra : limit - size;
     void *buffer = malloc(size);
     if (!buffer) return ENOMEM;
     if (sysctlbyname("net.inet.tcp.pcblist64", buffer, &size, NULL, 0) != 0) {
         int error = errno;
         free(buffer);
-        return error;
+        // A short sysctl output buffer is retryable. Allocation failures are not.
+        return error == ENOMEM ? EAGAIN : error;
     }
     if (size < 2 * sizeof(struct xinpgen)) {
         free(buffer);
@@ -99,19 +105,8 @@ static int modavd_tcp_table_once(struct modavd_tcp_listener **out, size_t *count
     return 0;
 }
 
-static int modavd_tcp_table(struct modavd_tcp_listener **out, size_t *count) {
-    *out = NULL;
-    *count = 0;
-    int error = EAGAIN;
-    for (int attempt = 0; attempt < 4; attempt++) {
-        error = modavd_tcp_table_once(out, count);
-        if (error != EAGAIN && error != ENOMEM) return error;
-    }
-    return error;
-}
-
-// This is only an owner lookup. Missing or unreadable descriptors never remove
-// entries from the independently collected global occupancy table.
+// A descriptor can also reveal a listener omitted from the PCB snapshot.
+// Missing descriptors never remove an entry from that snapshot.
 static int modavd_tcp_process(int pid, struct modavd_tcp_listener **out, size_t *count) {
     *out = NULL;
     *count = 0;
@@ -154,6 +149,7 @@ static int modavd_tcp_process(int pid, struct modavd_tcp_listener **out, size_t 
                 info.psi.soi_proto.pri_tcp.tcpsi_state != TSI_S_LISTEN)
                 continue;
             struct in_sockinfo *in = &info.psi.soi_proto.pri_tcp.tcpsi_ini;
+            if (in->insi_lport == 0) continue;
             rows[used++] = (struct modavd_tcp_listener){
                 info.psi.soi_so, in->insi_gencnt, ntohs((uint16_t)in->insi_lport)
             };
@@ -169,9 +165,11 @@ static int modavd_tcp_process(int pid, struct modavd_tcp_listener **out, size_t 
 import "C"
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"modavd/internal/errs"
@@ -197,55 +195,109 @@ func darwinTCPTable() ([]darwinTCPListener, error) {
 	return result, nil
 }
 
-func darwinTCPOwners(rows []darwinTCPListener) (map[darwinTCPListener]map[uint32]bool, error) {
-	owners := make(map[darwinTCPListener]map[uint32]bool, len(rows))
-	for _, row := range rows {
+// Retry a changing snapshot only. The deadline limits scheduling retries,
+// not the duration of a kernel call. Never return an incomplete snapshot.
+func stableTCPTable(read func() ([]darwinTCPListener, error)) ([]darwinTCPListener, error) {
+	deadline := time.Now().Add(100 * time.Millisecond)
+	rows, err := read()
+	for _, delay := range [...]time.Duration{time.Millisecond, 4 * time.Millisecond, 16 * time.Millisecond} {
+		if !errors.Is(err, syscall.EAGAIN) || time.Until(deadline) <= delay {
+			break
+		}
+		time.Sleep(delay)
+		rows, err = read()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+// A process may disappear or deny access. Such descriptors cannot augment
+// the PCB view, but never discard a listener already seen in that view.
+func visitTCPDescriptors(pid uint32, visit func(darwinTCPListener)) error {
+	var found *C.struct_modavd_tcp_listener
+	var count C.size_t
+	if code := C.modavd_tcp_process(C.int(pid), &found, &count); code != 0 {
+		if code == C.ENOMEM {
+			return errs.Wrap(errs.Internal, syscall.ENOMEM, fmt.Sprintf("读不到进程 %d 的 TCP 监听端口: %v", pid, syscall.ENOMEM))
+		}
+		return nil
+	}
+	if found != nil {
+		defer C.free(unsafe.Pointer(found))
+	}
+	for _, row := range unsafe.Slice(found, int(count)) {
+		visit(darwinTCPListener{uint64(row.socket), uint64(row.generation), int(row.port)})
+	}
+	return nil
+}
+
+type tcpOwners map[darwinTCPListener]map[uint32]bool
+
+func (owners tcpOwners) observe(row darwinTCPListener, pid uint32) {
+	if owners[row] == nil {
 		owners[row] = map[uint32]bool{}
 	}
-	if len(rows) == 0 {
-		return owners, nil
+	if pid != 0 && row.socket != 0 && row.generation != 0 {
+		owners[row][pid] = true
+	}
+}
+
+func (owners tcpOwners) observeProcess(process Process, ports map[int]bool) error {
+	// Check identity once on the first match. If the process has gone or
+	// its PID was reused, ignore its descriptors and keep the PCB snapshot.
+	checked, valid := false, false
+	return visitTCPDescriptors(process.PID, func(row darwinTCPListener) {
+		if ports != nil && !ports[row.port] {
+			return
+		}
+		if !checked {
+			_, err := process.checkedInfo()
+			checked, valid = true, err == nil
+		}
+		if valid {
+			owners.observe(row, process.PID)
+		}
+	})
+}
+
+// The system PCB list can omit another process's listening socket, even
+// when libproc exposes its descriptor. Keep the union, matching by socket
+// and generation as well as port. An unknown owner still blocks adoption.
+func darwinTCPOwners(ports map[int]bool) (tcpOwners, error) {
+	rows, err := stableTCPTable(darwinTCPTable)
+	if err != nil {
+		return nil, err
+	}
+	owners := make(tcpOwners)
+	for _, row := range rows {
+		if ports == nil || ports[row.port] {
+			owners.observe(row, 0)
+		}
 	}
 	processes, err := ListProcesses()
 	if err != nil {
 		return nil, err
 	}
 	for _, process := range processes {
-		if _, err := process.checkedInfo(); err != nil {
-			continue
+		if err := owners.observeProcess(process, ports); err != nil {
+			return nil, err
 		}
-		var found *C.struct_modavd_tcp_listener
-		var count C.size_t
-		if code := C.modavd_tcp_process(C.int(process.PID), &found, &count); code != 0 {
-			continue
-		}
-		// A PID may have exited or been reused while its descriptors were read.
-		if _, err := process.checkedInfo(); err == nil {
-			for _, row := range unsafe.Slice(found, int(count)) {
-				key := darwinTCPListener{uint64(row.socket), uint64(row.generation), int(row.port)}
-				if key.socket != 0 && key.generation != 0 && owners[key] != nil {
-					owners[key][process.PID] = true
-				}
-			}
-		}
-		C.free(unsafe.Pointer(found))
 	}
 	return owners, nil
 }
 
-// Listeners reads every IPv4/IPv6 TCP LISTEN socket without connecting. PID is
+// Listeners reports visible IPv4/IPv6 TCP listeners without connecting. PID is
 // zero when its owner cannot be read; that row still represents an occupied port.
 // A shared socket may have more than one owner and therefore more than one row.
 func Listeners() ([]Listener, error) {
-	rows, err := darwinTCPTable()
-	if err != nil {
-		return nil, err
-	}
-	owners, err := darwinTCPOwners(rows)
+	owners, err := darwinTCPOwners(nil)
 	if err != nil {
 		return nil, err
 	}
 	var result []Listener
-	for _, row := range rows {
+	for row := range owners {
 		if len(owners[row]) == 0 {
 			result = append(result, Listener{Port: row.port})
 			continue
@@ -265,43 +317,40 @@ func Listeners() ([]Listener, error) {
 
 // ListenerPID requires one known PID across all sockets listening on port.
 // Incomplete ownership is an error: the ADB caller must not adopt an unknown
-// service merely because a TCP socket exists. ok=false with no error means free.
+// service merely because a TCP socket exists. ok=false means no visible listener.
 func ListenerPID(port int) (pid uint32, ok bool, err error) {
-	rows, err := darwinTCPTable()
+	owners, err := darwinTCPOwners(map[int]bool{port: true})
 	if err != nil {
 		return 0, false, err
 	}
-	wanted := rows[:0]
-	for _, row := range rows {
-		if row.port == port {
-			wanted = append(wanted, row)
+	return owners.listenerPID(port)
+}
+
+func (owners tcpOwners) listenerPID(port int) (pid uint32, ok bool, err error) {
+	for row := range owners {
+		if row.port != port {
+			continue
 		}
-	}
-	if len(wanted) == 0 {
-		return 0, false, nil
-	}
-	owners, err := darwinTCPOwners(wanted)
-	if err != nil {
-		return 0, true, err
-	}
-	for _, row := range wanted {
 		if len(owners[row]) != 1 {
 			return 0, true, errs.Newf(errs.Internal, "TCP 端口 %d 已被占用，但无法确认唯一的所属进程", port)
 		}
 		for owner := range owners[row] {
-			if owner == 0 || (pid != 0 && pid != owner) {
+			if pid != 0 && pid != owner {
 				return 0, true, errs.Newf(errs.Internal, "TCP 端口 %d 由多个进程监听，无法确认唯一的所属进程", port)
 			}
 			pid = owner
 		}
 	}
-	return pid, true, nil
+	return pid, pid != 0, nil
 }
 
-// BusyPorts returns the sorted, unique occupied TCP ports. Owner permissions do
-// not affect occupancy; an incomplete global table returns an error, never free.
+// BusyPorts returns sorted, distinct ports visible in the PCB snapshot or
+// readable process descriptors. A listener hidden from both can go undetected.
 func BusyPorts(ports []int) ([]int, error) {
-	rows, err := darwinTCPTable()
+	if len(ports) == 0 {
+		return []int{}, nil
+	}
+	rows, err := stableTCPTable(darwinTCPTable)
 	if err != nil {
 		return nil, err
 	}
@@ -309,15 +358,32 @@ func BusyPorts(ports []int) ([]int, error) {
 	for _, port := range ports {
 		wanted[port] = true
 	}
-	busy := map[int]bool{}
-	for _, row := range rows {
+	result := make([]int, 0, len(wanted))
+	observe := func(row darwinTCPListener) {
 		if wanted[row.port] {
-			busy[row.port] = true
+			delete(wanted, row.port)
+			result = append(result, row.port)
 		}
 	}
-	result := make([]int, 0, len(busy))
-	for port := range busy {
-		result = append(result, port)
+	for _, row := range rows {
+		observe(row)
+	}
+	if len(wanted) != 0 {
+		ids, err := listPIDs()
+		if err != nil {
+			return nil, err
+		}
+		for _, pid := range ids {
+			if pid <= 0 {
+				continue
+			}
+			if err := visitTCPDescriptors(uint32(pid), observe); err != nil {
+				return nil, err
+			}
+			if len(wanted) == 0 {
+				break
+			}
+		}
 	}
 	sort.Ints(result)
 	return result, nil

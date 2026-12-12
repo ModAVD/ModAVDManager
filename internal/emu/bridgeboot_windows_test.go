@@ -116,8 +116,14 @@ func TestStopDuringBridgeTaskBeforeRestart(t *testing.T) {
 		}
 		withVar(t, &stopOpsOf, func(*Manager, context.Context, int, win.Process) stopOps { return fake.ops() })
 
-		res, err := m.Stop(context.Background(), index, StopOptions{Force: force})
-		if err != nil || res.Method == "already_offline" || len(fake.calls) == 0 {
+		prepared := false
+		res, err := m.Stop(context.Background(), index, StopOptions{Force: force, BeforeShutdown: func() {
+			if prepared || !m.lockHeld(index, "stop") || !m.lockHeld(index, bridgeBootLock) {
+				t.Fatal("prepare must run once under both locks")
+			}
+			prepared = true
+		}})
+		if !prepared || err != nil || res.Method == "already_offline" || len(fake.calls) == 0 {
 			t.Fatalf("force=%v: stop during the task's first boot: result=%+v err=%v calls=%v", force, res, err, fake.calls)
 		}
 		if errs.CodeOf(duringStop) != errs.Canceled || task.state.Restarting {
@@ -166,7 +172,12 @@ func TestBridgeRestartsGiveUpAfterAStop(t *testing.T) {
 	withVar(t, &bridgeScript, func(*Manager, context.Context, int, string, bool) (bridgeRun, error) {
 		return bridgeRun{Code: 0, Last: "updated"}, nil
 	})
-	withVar(t, &bridgeOutdatedHook, func(*Manager, context.Context, int) bool { return true })
+	withVar(t, &bridgeGuestIDHook, func(*Manager, context.Context, int, bool) string {
+		if restarts != 0 {
+			return m.bridgePayloadID()
+		}
+		return oldBridgeID
+	})
 	withVar(t, &installerXOutdatedHook, func(*Manager, context.Context, int) bool { return false })
 	withVar(t, &installerXInstallHook, func(*Manager, context.Context, int) (bool, error) { return false, nil })
 	withVar(t, &bridgeGuest, func(*Manager, context.Context, int) string { return "libndk_translation.so" })
@@ -183,7 +194,7 @@ func TestBridgeRestartsGiveUpAfterAStop(t *testing.T) {
 	})
 	paths := map[string]func(context.Context, StartOptions) (*StartResult, error){
 		"update": func(ctx context.Context, opt StartOptions) (*StartResult, error) {
-			return m.updateBridgeLocked(ctx, i, opt, &StartResult{Launched: true})
+			return m.updateBridgeLocked(ctx, i, opt, bridgeUpdateFixture(t, m, i))
 		},
 		"install": func(ctx context.Context, opt StartOptions) (*StartResult, error) {
 			return m.installBridge(ctx, i, opt, &StartResult{Launched: true}, bridgeInstallRounds)
@@ -250,7 +261,8 @@ func TestStopBusyWhileBridgeTaskRestarts(t *testing.T) {
 	}
 
 	for _, force := range []bool{false, true} {
-		if _, err := m.Stop(context.Background(), index, StopOptions{Force: force}); errs.CodeOf(err) != errs.Busy {
+		opt := StopOptions{Force: force, BeforeShutdown: func() { t.Fatal("busy stop canceled the start") }}
+		if _, err := m.Stop(context.Background(), index, opt); errs.CodeOf(err) != errs.Busy {
 			t.Errorf("external stop with force=%v returned %v, want busy", force, err)
 		}
 	}

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"modavd/internal/i18n"
 	"modavd/internal/root"
 )
 
@@ -35,6 +36,19 @@ func hasEntryPrefix(names []string, prefix string) bool {
 		}
 	}
 	return false
+}
+
+func TestCollectEnglishKeepsChineseSummaryInZip(t *testing.T) {
+	defer i18n.Set(i18n.Current())
+	i18n.Set(i18n.English)
+	useGoldenZone(t, "full")
+	f := newFixture(t, "full", testTempDir(t), "")
+	guardDials(t, f.adbPort)
+	res, _, files := runCollect(t, f)
+	summary := summaryOf(t, files)
+	if summary != res.Summary || !strings.Contains(summary, PrivacyNote) || !strings.Contains(summary, "收集耗时：0.0 秒") {
+		t.Error("summary.txt should match the original Chinese report")
+	}
 }
 
 func TestCollectNeverTakesDiskImagesOrMasData(t *testing.T) {

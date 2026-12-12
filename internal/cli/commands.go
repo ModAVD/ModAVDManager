@@ -320,6 +320,11 @@ func init() {
 			run:   runCheck, human: humanOf(formatCheck),
 		},
 		{
+			name: "usage", summary: "查看根目录的存储用量和磁盘剩余空间",
+			details: "按实际占用统计实例、组件、缓存和日志。跳过符号链接和重解析点，读不到的项目不计入合计。--json 的大小单位为字节，free_bytes 为 null 表示剩余空间未知。",
+			run:     runUsage, human: humanOf(formatUsage),
+		},
+		{
 			name: "report-config", args: "[--no-clipboard]", summary: "复制电脑配置和实例里装的游戏",
 			details: "电脑、模拟器、硬件加速和开着的实例里装的游戏，显示出来并复制到剪贴板（--no-clipboard 不复制）。" +
 				"只读：只在实例开着、它的 adb server 已经在监听时按 adb 主机协议去问，不起 adb server、不调用 adb.exe、不碰 5037；" +
@@ -353,13 +358,13 @@ func init() {
 			run:   runWindow, human: humanOf(formatWindow),
 		},
 		{
-			name: "bridge", args: "<i> install|uninstall|verify|recover-installer|keep-stock-installer", summary: "装、卸、检查 arm64 执行桥，恢复应用安装器",
+			name: "bridge", args: "<i> install|uninstall|verify|restore|keep-current|recover-installer|keep-stock-installer", summary: "装、卸、检查 arm64 执行桥，恢复应用安装器",
 			details: "用 modavd 或管理器开机时会自动装上，一般不用手动跑。调用包里的 tools\\modavd-bridge.ps1：" +
 				"install 需要时关机再开机，装上；已经装了的只在载荷有变时更新。uninstall 卸掉桥、开机标记和装桥时加的 asg，" +
 				"并记下以后开机不再自动装（退回更早的版本之前要先卸）；再 install 就恢复。" +
 				"实例原来关着的，做完再关掉；开着的，中间冷启动后照原来的方式开回来（带窗口或无头）。" +
-				"verify：只读核对，实例要开着。recover-installer：原地恢复运行中的实例，或在待恢复实例关机后备份旧覆盖层，再从原版系统恢复。",
-			posNames: []string{"实例编号", "install、uninstall、verify、recover-installer 或 keep-stock-installer"}, minPos: 2, maxPos: 2,
+				"verify：只读核对，实例要开着。restore：关机后恢复更新前的执行桥。keep-current：备份失效时保留当前覆盖层。两者都会带窗口开机，核对成功后清除恢复记录和临时备份。recover-installer：原地恢复运行中的实例，或在待恢复实例关机后备份旧覆盖层，再从原版系统恢复。",
+			posNames: []string{"实例编号", "install、uninstall、verify、restore、keep-current、recover-installer 或 keep-stock-installer"}, minPos: 2, maxPos: 2,
 			final: true,
 			run:   runBridge, human: humanOf(formatBridge), exit: exitBridge,
 		},
@@ -1673,9 +1678,9 @@ func runBridge(c *cmdCtx) (any, error) {
 	}
 	action := strings.ToLower(c.inv.pos[1])
 	switch action {
-	case "install", "uninstall", "verify", "recover-installer", "keep-stock-installer":
+	case "install", "uninstall", "verify", "restore", "keep-current", "recover-installer", "keep-stock-installer":
 	default:
-		return nil, errs.Newf(errs.Usage, "第二个参数只能是 install、uninstall、verify、recover-installer 或 keep-stock-installer，收到「%s」", c.inv.pos[1]).
+		return nil, errs.Newf(errs.Usage, "第二个参数只能是 install、uninstall、verify、restore、keep-current、recover-installer 或 keep-stock-installer，收到「%s」", c.inv.pos[1]).
 			WithAdvice(findCommand("bridge").usageAdvice())
 	}
 	m, err := c.mgr()

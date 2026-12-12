@@ -57,6 +57,7 @@ func (r Rect) Height() int { return int(r.Bottom - r.Top) }
 type Geometry struct {
 	Exists    bool
 	Visible   bool // IsWindowVisible
+	Cloaked   bool // DWM hides windows on inactive virtual desktops
 	Minimized bool // IsIconic
 	Maximized bool // IsZoomed
 	Frame     Rect // GetWindowRect
@@ -237,6 +238,7 @@ func GeometryOf(hwnd uintptr) Geometry {
 	g := Geometry{Exists: true}
 	if v, _, _ := procIsWindowVisible.Call(hwnd); v != 0 {
 		g.Visible = true
+		g.Cloaked = windowCloaked(hwnd)
 	}
 	if v, _, _ := procIsIconic.Call(hwnd); v != 0 {
 		g.Minimized = true
@@ -1209,13 +1211,14 @@ func (o *Overlay) paintCover(dc uintptr, c *cover) {
 
 // MoveBootWindow puts the replacement window at rect's top left corner, and gives it rect's size when size is set,
 // without waiting on the emulator's message loop (the emulator then follows the move as if the user had made it).
-func MoveBootWindow(hwnd uintptr, rect Rect, size bool) {
+func MoveBootWindow(hwnd uintptr, rect Rect, size bool) bool {
 	flags := uintptr(swpNoActivate | swpNoZOrder | swpAsyncWindowPos)
 	if !size {
 		flags |= swpNoSize
 	}
-	procSetWindowPos.Call(hwnd, 0, uintptr(int(rect.Left)), uintptr(int(rect.Top)),
+	ok, _, _ := procSetWindowPos.Call(hwnd, 0, uintptr(int(rect.Left)), uintptr(int(rect.Top)),
 		uintptr(rect.Width()), uintptr(rect.Height()), flags)
+	return ok != 0
 }
 
 // WorkAreas are the work areas of the displays now (the screen less the taskbar), in physical pixels; nil when they
@@ -1239,16 +1242,8 @@ var (
 )
 
 func enumWorkAreas(mon, _, _, _ uintptr) uintptr {
-	// MONITORINFO: cbSize, rcMonitor, rcWork, dwFlags
-	var mi struct {
-		Size    uint32
-		Monitor Rect
-		Work    Rect
-		Flags   uint32
-	}
-	mi.Size = uint32(unsafe.Sizeof(mi))
-	if ok, _, _ := procGetMonitorInfoW.Call(mon, uintptr(unsafe.Pointer(&mi))); ok != 0 {
-		workAreaFound = append(workAreaFound, mi.Work)
+	if area, ok := monitorWorkArea(mon); ok {
+		workAreaFound = append(workAreaFound, area)
 	}
 	return 1
 }

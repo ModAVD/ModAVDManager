@@ -135,7 +135,8 @@ func TestBusyAndStopWhileStart(t *testing.T) {
 	var stop jobView
 	expect(t, h.do("POST", "/api/instances/3/stop", `{"force":true}`), http.StatusAccepted, &stop)
 	canceled := h.waitJob(start.ID, stateIs(stateCanceled))
-	if canceled.Error == nil || canceled.Error.Code != errs.Canceled || canceled.FinishedAt == "" {
+	if canceled.Error == nil || canceled.Error.Code != errs.Canceled || canceled.FinishedAt == "" ||
+		canceled.Error.Message != "开机被关机打断" || canceled.Error.Details[errs.Reason] != "stopped" || canceled.Error.Advice != "" {
 		t.Fatalf("cancelled start %+v", canceled)
 	}
 	// while the stop runs, nothing else starts on that instance, a second stop included
@@ -166,7 +167,7 @@ func TestCancelJob(t *testing.T) {
 		t.Fatalf("cancel answered %+v", c)
 	}
 	got := h.waitJob(j.ID, stateIs(stateCanceled))
-	if got.Error == nil || got.Error.Code != errs.Canceled || got.Result != nil {
+	if got.Error == nil || got.Error.Code != errs.Canceled || got.Error.Details[errs.Reason] == "stopped" || got.Result != nil {
 		t.Fatalf("cancelled job %+v", got)
 	}
 	// cancelling a finished job changes nothing
