@@ -104,7 +104,10 @@ type linkerBootFake struct {
 	orig   []byte
 	fix    string
 	noRoot bool
-	cmds   []string
+	// badCheck: after the mount, the hash check answers neither the original nor the copy, so the step cannot tell
+	// whether the mount is in effect.
+	badCheck bool
+	cmds     []string
 }
 
 // count is how many recorded commands contain sub.
@@ -142,7 +145,11 @@ func (f *linkerBootFake) exec(_ context.Context, args []string, stdout, _ io.Wri
 		case cmd == linkerLabelCommand:
 		case strings.Contains(cmd, " mount -o bind "):
 		case strings.Contains(cmd, " -m -- sha256sum "):
-			fmt.Fprintf(stdout, "%s  %s\n", f.fix, linkerImagePath)
+			got := f.fix
+			if f.badCheck {
+				got = strings.Repeat("1", 64)
+			}
+			fmt.Fprintf(stdout, "%s  %s\n", got, linkerImagePath)
 		}
 		return 0
 	}
@@ -191,11 +198,13 @@ func TestAfterBootNextLinkerAlias(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := func() {
+	run := func() afterBootResult {
 		t.Helper()
-		if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
+		r, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{})
+		if err != nil {
 			t.Fatal(err)
 		}
+		return r
 	}
 	run()
 	if n := f.count(" mount -o bind "); n != 1 {
@@ -213,6 +222,19 @@ func TestAfterBootNextLinkerAlias(t *testing.T) {
 	run()
 	if n := f.count(" mount -o bind "); n != 2 {
 		t.Errorf("failed step mounted anyway: %q", f.cmds)
+	}
+	// The mount was sent but the check could not confirm it: logged as uncertain, not a boot failure and not
+	// reported as mounted (the result must not fail the start as the classic path does).
+	f.noRoot = false
+	f.badCheck = true
+	if r := run(); r.LinkerAliasUnknown {
+		t.Error("an unconfirmed linker mount was reported as a failed start")
+	}
+	if n := f.count(" mount -o bind "); n != 3 {
+		t.Errorf("unconfirmed step did not send the mount: %q", f.cmds)
+	}
+	if meta := m.Root.InstanceMeta(i); meta == nil || !jsonTruthy(meta.Get("initialized")) {
+		t.Errorf("an unconfirmed linker mount failed the init record: %v", m.Root.InstanceMeta(i))
 	}
 }
 

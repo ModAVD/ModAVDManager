@@ -33,8 +33,12 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, logPath
 	}
 	// Every boot mounts the linker64 symbol-name alias again: the mount does not
 	// survive a reboot, so this is not part of the first-boot setup below.
-	// EnsureLinkerAlias logs a failure and the boot goes on without it.
-	m.EnsureLinkerAlias(ctx, inst)
+	// EnsureLinkerAlias logs a failure and the boot goes on without it. An
+	// unconfirmed mount is logged as such and is neither a boot failure nor
+	// proof that the alias is in effect.
+	if m.EnsureLinkerAlias(ctx, inst) == linkerAliasUnknown {
+		m.Log.Warnf("ModAVD 实例 %d linker64 符号名补丁挂没挂上不确定，开机继续；再运行一次 start 会重新核对", i)
+	}
 	if m.initialized(i) {
 		return r, nil
 	}
