@@ -204,8 +204,11 @@ export async function submit(ctl, b, text, box, work, onFail) {
 }
 
 // ---- create
-export function openCreate() {
+// opts.fetch(engine): opens the components dialog for one engine ({engine: 'next'}), wired by app.js to
+// diagnostics.js openComponentFetch (forms.js cannot import it: the two are on opposite sides of a cycle).
+export function openCreate(opts = {}) {
   if (!S.list) return;
+  const openFetch = typeof opts?.fetch === 'function' ? opts.fetch : null;
   const used = new Set(S.list.instances.map((x) => x.index));
   const free = INDEXES.filter((i) => !used.has(i));
   if (!free.length) {
@@ -229,8 +232,70 @@ export function openCreate() {
   const disk = diskField('c', 'auto', 64, 16);
   const performance = performanceFields('c');
   const display = displayFields('c');
+  // The new engine's components before a create: its own report (GET /api/components?engine=next), the API 37
+  // image from the download, the engine itself only from the package. Hidden until something is missing.
+  const engineNoteText = h('span');
+  const engineDownloadText = h('span');
+  const engineDownload = h('button', { class: 'btn btn-secondary btn-sm', type: 'button', hidden: true },
+    icon('download'), engineDownloadText);
+  const engineNote = h('div', { class: 'form-error', role: 'alert', hidden: true }, engineNoteText, engineDownload);
+  let engineChecking = false;
+  const hideEngineNote = () => { engineNote.hidden = true; };
+  engineDownload.addEventListener('click', () => {
+    if (!engineDownload.hidden && openFetch && engineField) openFetch({ engine: engineField.el.value });
+  });
+  // what the report says: the engine itself (package) first, then the Google components (download)
+  const engineVerdict = (report) => {
+    const comps = report?.components || [];
+    const emulator = comps.find((c) => c.id === 'emulator');
+    const missing = comps.filter((c) => !c.optional && !c.installed);
+    if (!emulator || !emulator.installed) return { kind: 'engine', missing };
+    if (missing.length) return { kind: 'fetch', missing };
+    return { kind: 'ok', missing: [] };
+  };
+  const showEngineNote = (v) => {
+    engineNote.hidden = false;
+    if (v.kind === 'engine') {
+      engineNoteText.textContent = t('新引擎不完整，或者不是这一版自带的：请重新安装或更新 ModAVD 整包，不能只下载组件。');
+      engineDownload.hidden = true;
+      return;
+    }
+    const names = v.missing.map((c) => c.name).join('、');
+    const image = v.missing.some((c) => c.id === 'system-image');
+    engineNoteText.textContent = t('新引擎的组件不全（{names}）。{what}，下载完成后直接点「新建」。', {
+      names, what: image ? t('要先下载 API 37 系统镜像（约 2 GB）') : t('要先下载缺的组件'),
+    });
+    engineDownloadText.textContent = image ? t('下载 API 37 镜像（约 2 GB）') : t('下载新引擎的组件');
+    engineDownload.hidden = !openFetch;
+  };
+  // the create only goes out when the selected engine's components are there; the check runs again on every
+  // submit, so after the download the same filled-in form can create.
+  const checkEngine = async (kind, then) => {
+    if (engineChecking) return;
+    engineChecking = true;
+    hideEngineNote();
+    box.hidden = true;
+    setBusy(ok, true, t('正在检查新引擎的组件…'));
+    let v;
+    try {
+      v = engineVerdict(await api.get('/api/components?engine=' + encodeURIComponent(kind)));
+    } catch (e) {
+      engineChecking = false;
+      setBusy(ok, false);
+      showError(box, e);
+      return;
+    }
+    engineChecking = false;
+    setBusy(ok, false);
+    if (v.kind !== 'ok') {
+      showEngineNote(v);
+      return;
+    }
+    then();
+  };
   if (engineField) {
     engineField.el.addEventListener('change', () => {
+      hideEngineNote();
       const opt = engines.find((e) => e.kind === engineField.el.value);
       performance.setMemory(opt?.memory_choices?.length ? opt.memory_choices : MEM, opt?.default_memory_mb || 6144);
       disk.setFixed(!!opt && !opt.disk?.grow);
@@ -247,7 +312,7 @@ export function openCreate() {
       engineField && inputRow(t('引擎'), engineField.el, hint(t('新引擎还是预览功能，可选的项目较少。'), 'c-engine-h')),
       performance.row,
       display.row,
-      disk.rows), box),
+      disk.rows), engineNote, box),
     actions: { ok },
     onSubmit() {
       const d = disk.value();
@@ -259,13 +324,13 @@ export function openCreate() {
         count.focus();
         return;
       }
-      submit(ctl, ok, t('正在新建…'), box, async () => {
+      const engineKind = engineField && engineField.el.value !== 'classic' ? engineField.el.value : '';
+      const create = () => submit(ctl, ok, t('正在新建…'), box, async () => {
         const { resolution, dpi, orientation } = display.values();
-        const engine = engineField && engineField.el.value !== 'classic' ? engineField.el.value : undefined;
         // a job: the setup boots the instance headless for a few minutes; its card shows the progress
         const res = await api.post('/api/instances', {
           ...performance.values(),
-          ...(engine ? { engine } : {}),
+          ...(engineKind ? { engine: engineKind } : {}),
           title: title.value.trim() || undefined,
           // no size: 自动扩盘
           resolution, dpi,
@@ -280,6 +345,12 @@ export function openCreate() {
         if (res.jobs) return { title: t('正在依次新建 {n} 台实例', { n: res.jobs.length }), text: t('按编号一台做完再建下一台，每台{time}；进度在「问题反馈」的最近任务里，关掉窗口也会在后台做完。', { time: CREATE_TIME }) };
         return { title: t('正在新建实例 {index}', { index: res.index }), text: t('后台无头开机做完初始化后关机，{time}；关掉窗口也会在后台做完。', { time: CREATE_TIME }) };
       });
+      if (!engineKind) {
+        hideEngineNote();
+        create();
+        return;
+      }
+      void checkEngine(engineKind, create);
     },
   });
 }

@@ -156,13 +156,36 @@ async function load(entry, stubs, extra = {}) {
 
 // ---- 新建: the engine choice (forms.js)
 
-async function createForm({ preview = false, engines, errors = [] } = {}) {
+const ENGINE_OK = { engine: 'next', components: [
+  { id: 'platform-tools', name: '平台工具（adb）', installed: true },
+  { id: 'emulator', name: 'Android 模拟器（emulator）', installed: true },
+  { id: 'system-image', name: '系统镜像 Android 37.0 Google APIs x86_64', installed: true },
+] };
+const ENGINE_NO_IMAGE = { engine: 'next', components: [
+  { id: 'platform-tools', name: '平台工具（adb）', installed: true },
+  { id: 'emulator', name: 'Android 模拟器（emulator）', installed: true },
+  { id: 'system-image', name: '系统镜像 Android 37.0 Google APIs x86_64', installed: false },
+] };
+const ENGINE_NO_ENGINE = { engine: 'next', components: [
+  { id: 'platform-tools', name: '平台工具（adb）', installed: true },
+  { id: 'emulator', name: 'Android 模拟器（emulator）', installed: false },
+  { id: 'system-image', name: '系统镜像 Android 37.0 Google APIs x86_64', installed: true },
+] };
+
+async function createForm({ preview = false, engines, errors = [], report = ENGINE_OK, get } = {}) {
   const posts = [];
+  const gets = [];
+  const fetches = [];
   const dialogs = [];
   const m = await load('forms.js', {
     'dom.js': dom,
     'api.js': { api: {
-      get: async () => ({}),
+      get: async (path) => {
+        gets.push(path);
+        if (get) return get(path);
+        if (path === '/api/components?engine=next') return plain(report);
+        return {};
+      },
       post: async (path, body) => {
         posts.push({ path, body: plain(body) });
         if (errors.length) throw errors.shift();
@@ -181,11 +204,11 @@ async function createForm({ preview = false, engines, errors = [] } = {}) {
     'actions.js': { onJob: noop, copy: noop, openFolder: noop, stop: noop },
   });
   m.S.list = { instances: [], preview_engines: preview, ...(engines ? { engines } : {}) };
-  m.mod.openCreate();
+  m.mod.openCreate({ fetch: (o) => { fetches.push(o); } });
   const dlg = dialogs[0];
   const control = (id) => all(dlg.form).find((x) => x.id === id);
   const choose = (value) => { const el = control('c-engine'); el.value = value; return el.dispatch('change'); };
-  return { ...m, posts, dialogs, dlg, control, choose, submit: () => dlg.options.onSubmit() };
+  return { ...m, posts, gets, fetches, dialogs, dlg, control, choose, submit: () => dlg.options.onSubmit() };
 }
 
 const NEXT = { kind: 'next', known: true, boot: false, resume: false, bridge: false, play_store: false, kernelsu: false,
@@ -249,9 +272,66 @@ test('a create the server refuses shows its message in the dialog, not a generic
   await c.choose('next');
   await c.submit();
   await turns();
-  const box = all(c.dlg.form).find((x) => x.className === 'form-error');
+  const box = all(c.dlg.form).find((x) => x.className === 'form-error' && /系统镜像还没准备好/.test(x.textContent));
+  assert.ok(box, 'the error box with the server message');
   assert.equal(box.hidden, false);
-  assert.match(box.textContent, /系统镜像还没准备好/);
+});
+
+test('new engine without the API 37 image: no create is sent, the form offers the download', async () => {
+  const c = await createForm({ preview: true, engines: [NEXT], report: ENGINE_NO_IMAGE });
+  await c.choose('next');
+  await c.submit();
+  await turns();
+  assert.equal(c.posts.length, 0, 'no create request');
+  assert.deepEqual(c.gets, ['/api/components?engine=next']);
+  const note = all(c.dlg.form).find((x) => x.className === 'form-error');
+  assert.equal(note.hidden, false);
+  assert.match(note.textContent, /API 37/);
+  const dl = all(note).find((x) => x.tagName === 'BUTTON' && /下载 API 37 镜像/.test(x.textContent));
+  assert.ok(dl, 'the download entry is there');
+  assert.equal(dl.hidden, false);
+  await dl.dispatch('click');
+  assert.deepEqual(plain(c.fetches), [{ engine: 'next' }]);
+});
+
+test('new engine itself missing or not ours: the form says to update the package and offers no download', async () => {
+  const c = await createForm({ preview: true, engines: [NEXT], report: ENGINE_NO_ENGINE });
+  await c.choose('next');
+  await c.submit();
+  await turns();
+  assert.equal(c.posts.length, 0, 'no create request');
+  const note = all(c.dlg.form).find((x) => x.className === 'form-error');
+  assert.equal(note.hidden, false);
+  assert.match(note.textContent, /重新安装或更新 ModAVD 整包/);
+  const dl = all(note).find((x) => x.tagName === 'BUTTON');
+  assert.ok(dl);
+  assert.equal(dl.hidden, true, 'no download entry for the engine itself');
+});
+
+test('after the image download the same form creates, fields kept, no reopening', async () => {
+  let report = ENGINE_NO_IMAGE;
+  const c = await createForm({ preview: true, engines: [NEXT], get: (path) => path === '/api/components?engine=next' ? report : {} });
+  await c.choose('next');
+  c.control('c-title').value = '明日方舟 · 主号';
+  await c.submit();
+  await turns();
+  assert.equal(c.posts.length, 0);
+  report = ENGINE_OK; // the download job finished
+  await c.submit();
+  await turns();
+  assert.equal(c.dialogs.length, 1, 'the same dialog, not a new one');
+  assert.equal(c.posts.length, 1);
+  assert.equal(c.posts[0].body.engine, 'next');
+  assert.equal(c.posts[0].body.title, '明日方舟 · 主号');
+});
+
+test('preview off: no engine report is read and the create request is unchanged', async () => {
+  const c = await createForm({ preview: false, engines: [NEXT] });
+  await c.submit();
+  await turns();
+  assert.deepEqual(c.gets, []);
+  assert.equal(c.posts.length, 1);
+  assert.equal('engine' in c.posts[0].body, false);
 });
 
 // ---- the card's engine marks (cards.js)
@@ -479,4 +559,100 @@ test('the settings of a classic instance are exactly as before', async () => {
   const s = await settings(inst);
   assert.deepEqual(optionValues(s.control('s-memory_mb')), ['3072', '4096', '5120', '6144', '8192']);
   assert.equal(all(s.dlg.form).find((x) => x.id === 's-disk-l').hidden, false);
+});
+
+// ---- 补全组件 for the new engine (diagnostics.js)
+
+async function engineFetchDialog() {
+  const posts = [];
+  const dialogs = [];
+  const m = await load('diagnostics.js', {
+    'dom.js': dom,
+    'api.js': { api: {
+      get: async (path) => path.startsWith('/api/components/license')
+        ? { license: 'TERMS', license_source: 'mock', license_sha256: 'ab'.repeat(32) }
+        : path === '/api/components' ? { root: 'X', components: [], play_store: { ready: false, files: [] } }
+          : path === '/api/components/source' ? { source: 'auto', mirror_urls: [] } : {},
+      post: async (path, body) => { posts.push({ path, body: plain(body) }); return { id: 'j1', kind: 'components', index: -1, state: 'running' }; },
+      put: async () => ({}),
+    } },
+    'ui.js': {
+      openDialog: (o) => {
+        const ctl = { options: o, onClose: [], closed: false, close() { if (!this.closed) { this.closed = true; for (const fn of this.onClose) fn(); } } };
+        dialogs.push(ctl);
+        return ctl;
+      },
+      toast: noop, toastError: noop, copyText: noop,
+    },
+    'panels.js': {},
+    'actions.js': { onJob: noop, notifyJob: noop, cancelJob: noop, importAdvice: (e) => e.advice || '' },
+  });
+  return { ...m, posts, dialogs };
+}
+
+test('the image download keeps the license prompt and posts engine next, without the store option', async () => {
+  const d = await engineFetchDialog();
+  d.mod.openComponentFetch({ engine: 'next' });
+  await turns();
+  assert.match(d.dialogs[0].options.title, /许可协议/);
+  await d.dialogs[0].options.actions.ok.dispatch('click');
+  await turns();
+  const post = d.posts.find((x) => x.path === '/api/components/fetch');
+  assert.equal(post.body.engine, 'next');
+  assert.equal('play_store' in post.body, false);
+});
+
+test('the classic 补全组件 still sends no engine', async () => {
+  const d = await engineFetchDialog();
+  d.mod.openComponentFetch();
+  await turns();
+  await d.dialogs[0].options.actions.ok.dispatch('click');
+  await turns();
+  const post = d.posts.find((x) => x.path === '/api/components/fetch');
+  assert.equal('engine' in post.body, false);
+});
+
+// ---- 任务详情: a new-type not_ready points at the engine's own components (panels.js)
+
+const moduleBody = (s) => s.replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
+
+async function jobDetail(inst, { preview = true } = {}) {
+  const opened = [];
+  const element = () => ({ hidden: false, style: {}, classList: { toggle() {} }, replaceChildren(...kids) { this.kids = kids; } });
+  const row = () => Object.fromEntries(['title', 'meta', 'pill', 'prog', 'acts', 'cancel', 'cancelHint', 'why', 'err', 'warn', 'res', 'det', 'sum', 'msg', 'pctEl', 'bar', 'fill'].map((k) => [k, element()]));
+  const h = (tag, props, ...kids) => { const el = element(); el.tag = tag; el.kids = kids; return el; };
+  const btn = (cls, kids, fn) => { const b = element(); b.kids = kids; b.run = fn; return b; };
+  const scope = {
+    t: (s, p) => p ? s.replace(/\{(\w+)\}/g, (_, k) => p[k] ?? '') : s,
+    cap: (x) => x || '', gap: () => ' ', quote: (x) => x || '', comma: () => ', ', enumComma: () => ', ',
+    clock: () => '', dur: () => '', pct: () => 0, stripInst: (x) => x || '', label: () => 'X', defaultName: () => 'emu-3',
+    parseTime: () => 0,
+    KIND: { create: '新建' }, KIND_ICON: {}, STATE: {}, STATE_TONE: {},
+    S: { logs: [] }, instance: () => inst, update: noop, previewEngines: () => preview,
+    setText: (el, text) => { el.text = text; }, attr: (el, k, v) => { el[k] = v; },
+    h, icon: element, btn, openComponentFetch: (o) => opened.push(o), openSettings: noop,
+  };
+  vm.runInNewContext(moduleBody(await readFile(new URL('panels.js', base), 'utf8')) + '\nglobalThis.render = updateJob;', scope);
+  const render = (error) => {
+    const r = row();
+    scope.render(r, { id: 'j1', index: inst.index, kind: 'create', state: 'failed', created_at: '', finished_at: '', error });
+    const links = [];
+    const walk = (x) => { if (!x || typeof x !== 'object') return; if (x.run) links.push(x); for (const k of x.kids || []) walk(k); };
+    walk(r.err);
+    return { r, links };
+  };
+  return { render, opened };
+}
+
+test('a failed new-engine create: a missing image offers the engine download, a missing engine does not', async () => {
+  const d = await jobDetail({ index: 3, name: 'mas_3', engine: 'next' });
+  const errBase = { code: 'not_ready', message: '这个目录里缺少：X', advice: '...' };
+  const image = d.render({ ...errBase, details: { missing_components: 'system-image' } });
+  assert.equal(image.links.length, 1);
+  await image.links[0].run();
+  assert.deepEqual(plain(d.opened), [{ engine: 'next' }]);
+  const engine = d.render({ ...errBase, details: { missing_components: 'emulator' } });
+  assert.equal(engine.links.length, 0, 'the engine itself: package update only, no download');
+  const classic = await jobDetail({ index: 3, name: 'mas_3' });
+  assert.equal(classic.render({ ...errBase, details: { missing_components: 'system-image' } }).links.length, 0, 'classic instances are unchanged');
 });

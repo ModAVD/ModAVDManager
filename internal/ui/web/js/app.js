@@ -7,6 +7,7 @@ import { api, connectEvents } from './api.js';
 import { initUI } from './ui.js';
 import { initGrid, renderGrid, viewState, setView } from './cards.js';
 import { openCreate, openSettings, openDelete, openDeleteMany } from './forms.js';
+import { openComponentFetch } from './diagnostics.js';
 import { openProxy } from './proxy.js';
 import { runCheck, openFeedback, openComponents, openActivity, renderComponentsChip, renderFeedbackChip } from './panels.js';
 import { openViewer, openLogs } from './viewer.js';
@@ -96,7 +97,8 @@ radioRow($('viewSeg'), (v, remember) => {
 $('compChip').onclick = () => openComponents();
 $('feedbackChip').onclick = () => openFeedback();
 $('updChip').onclick = () => openManagerSettings();
-$('createBtn').onclick = $('emptyCreate').onclick = openCreate;
+const openCreateInstance = () => openCreate({ fetch: openComponentFetch });
+$('createBtn').onclick = $('emptyCreate').onclick = openCreateInstance;
 $('deleteManyBtn').onclick = () => openDeleteMany();
 $('arrangeBtn').onclick = async () => {
   const button = $('arrangeBtn');
@@ -181,7 +183,7 @@ function render() {
     opened = true;
     const [k, a] = (params.get('open') || '').split(':');
     const i = Number(a);
-    const fn = { create: openCreate, components: () => openComponents(), check: () => openComponents(), activity: () => openActivity(), update: () => openManagerSettings('update'), feedback: () => openFeedback(), settings: () => openSettings(i), delete: () => openDelete(i),
+    const fn = { create: openCreateInstance, components: () => openComponents(), check: () => openComponents(), activity: () => openActivity(), update: () => openManagerSettings('update'), feedback: () => openFeedback(), settings: () => openSettings(i), delete: () => openDelete(i),
       proxy: () => openProxy(i), viewer: () => openViewer(i), logs: () => openLogs(i, params.get('kind')) }[k];
     if (fn) setTimeout(fn, 30);
   }

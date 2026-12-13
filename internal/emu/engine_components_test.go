@@ -92,6 +92,66 @@ func TestBootComponentChecksUseInstanceEngine(t *testing.T) {
 	}
 }
 
+// TestComponentChecksDoNotCrossEngines: a missing classic image never makes a
+// complete new engine look incomplete, and a missing API 37 image never
+// changes what a classic instance's create / start check sees.
+func TestComponentChecksDoNotCrossEngines(t *testing.T) {
+	r, err := root.New(testutil.TempDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, ok := engine.For(engine.Next)
+	if !ok {
+		t.Skip("the new engine is Windows-only")
+	}
+	writeNextEngine(t, r, spec)
+	writeTestFile(t, filepath.Join(r.RuntimeSDK(), "platform-tools", "adb.exe"), "MZ")
+	nextImg := filepath.Join(r.RuntimeSDK(), spec.ImageSysdir)
+	for _, f := range []string{"system.img", "vendor.img", "kernel-ranchu", "ramdisk.img"} {
+		writeTestFile(t, filepath.Join(nextImg, f), "x")
+	}
+	classicImg := filepath.Join(r.RuntimeSDK(), root.CurrentPlatform().SystemImageDir)
+	for _, f := range []string{"system.img", "vendor.img", "kernel-ranchu", "ramdisk.img"} {
+		writeTestFile(t, filepath.Join(classicImg, f), "x")
+	}
+
+	nextBefore := missingFor(r, engine.Next)
+	if len(nextBefore) != 0 {
+		t.Fatalf("new engine complete root misses %v", nextBefore)
+	}
+	classicBefore := missingFor(r, engine.Classic)
+	// only the classic image goes: the new engine's list does not change
+	if err := os.RemoveAll(classicImg); err != nil {
+		t.Fatal(err)
+	}
+	if nextAfter := missingFor(r, engine.Next); !slices.Equal(nextBefore, nextAfter) {
+		t.Errorf("classic image missing changed the new engine's list: %v -> %v", nextBefore, nextAfter)
+	}
+	if m := missingFor(r, engine.Classic); !slices.Contains(m, root.SystemImageName) {
+		t.Errorf("classic misses %v, want %q", m, root.SystemImageName)
+	}
+	for _, f := range []string{"system.img", "vendor.img", "kernel-ranchu", "ramdisk.img"} {
+		writeTestFile(t, filepath.Join(classicImg, f), "x")
+	}
+
+	classicBefore = missingFor(r, engine.Classic)
+	// only the API 37 image goes: the classic list (create / start precheck) does not change
+	if err := os.RemoveAll(nextImg); err != nil {
+		t.Fatal(err)
+	}
+	if classicAfter := missingFor(r, engine.Classic); !slices.Equal(classicBefore, classicAfter) {
+		t.Errorf("API 37 image missing changed the classic list: %v -> %v", classicBefore, classicAfter)
+	}
+	nextMissing := missingFor(r, engine.Next)
+	if !slices.Contains(nextMissing, root.NextSystemImageName) || slices.Contains(nextMissing, root.SystemImageName) {
+		t.Errorf("new engine misses %v, want only %q", nextMissing, root.NextSystemImageName)
+	}
+	e := r.MissingErrorFor(root.NextEngineName, nextMissing)
+	if strings.Contains(e.Advice, root.FetchComponentsAdvice) || !strings.Contains(e.Advice, "components fetch --engine next") {
+		t.Errorf("new engine advice goes to the classic fetch: %q", e.Advice)
+	}
+}
+
 // TestRootInfoShowsNextEngineVersion: status (list / info) carries the new
 // engine's version when it is installed, and the classic fields stay as they
 // are; without it the JSON has no new fields.
