@@ -24,6 +24,11 @@ const (
 	Classic Kind = "classic"
 	// Next is the new engine. Only written as "next" (ENGINE-DESIGN §7.1).
 	Next Kind = "next"
+	// Unknown is what Of returns for a value that is there but not a string.
+	// It is not an engine: For refuses it like any other unknown value, and
+	// entry points must refuse it rather than read it as Classic, which is
+	// what no key at all means.
+	Unknown Kind = "unknown"
 )
 
 // PreviewEnv turns the new engine's entry points on when it is set to anything
@@ -53,10 +58,11 @@ func Parse(s string) (Kind, bool) {
 }
 
 // Of reads an instance's engine kind from its mas-avd.json entry (nil is an
-// instance without metadata). A missing or empty key is Classic. ok=false is an
-// unknown engine: it must not boot, create, change settings or touch disks,
-// while list/info/delete still work and report it. The raw value is returned
-// even then, so callers can name it.
+// instance without metadata). A missing or empty key is Classic. A key that is
+// there but not a string is Unknown, not Classic. ok=false is an unknown
+// engine: it must not boot, create, change settings or touch disks, while
+// list/info/delete still work and report it. A string value is returned even
+// then, so callers can name it.
 func Of(meta *jsonord.Obj) (Kind, bool) {
 	v := meta.Get(root.InstanceEngineKey)
 	if v == nil {
@@ -64,7 +70,7 @@ func Of(meta *jsonord.Obj) (Kind, bool) {
 	}
 	s, ok := v.Str()
 	if !ok {
-		return "", false
+		return Unknown, false
 	}
 	switch s {
 	case "", string(Classic):

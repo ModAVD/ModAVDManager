@@ -65,7 +65,8 @@ type InstanceInfo struct {
 	Title    string          `json:"title"` // display name (avd.ini.displayname)
 	// Engine: "next" for a new-engine instance; omitted for the classic engine, so
 	// classic JSON output stays byte for byte the same. An unknown value is shown
-	// as it is in mas-avd.json.
+	// as it is in mas-avd.json; a value that is there but not a string is
+	// engine.Unknown ("unknown"), never omitted (that would read as classic).
 	Engine  string `json:"engine,omitempty"`
 	Status  Status `json:"status"`
 	Running bool   `json:"running"` // qemu process exists (MuMuManager is_process_started)
