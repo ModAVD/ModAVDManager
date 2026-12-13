@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/jsonord"
 	"modavd/internal/root"
 )
@@ -72,6 +73,10 @@ func (m *Manager) tryAutoTrim(ctx context.Context, i int, afterBridge bool) {
 		return
 	}
 	meta := m.Root.InstanceMeta(i)
+	kind, _ := engine.Of(meta)
+	if m.skipDiskStep(i, kind, diskOpsFor(kind).Trim, "开机后自动回收磁盘空间") {
+		return
+	}
 	last, _ := meta.Get(diskTrimAtKey).Int()
 	if !shouldAutoTrim(last, time.Now().Unix()) {
 		return

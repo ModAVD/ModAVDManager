@@ -57,6 +57,9 @@ func prefetchDaemonCommand(remote, pkg string) string {
 // setupLaunchPrefetch pushes the tool when the guest's copy differs from the package's, then starts the daemon (once
 // per boot it replays; an adopted instance keeps its watcher). settings: off by launch_prefetch.
 func (m *Manager) setupLaunchPrefetch(ctx context.Context, inst *avd.Instance, settings instsettings.Settings, pkg string) {
+	if m.skipDiskStep(inst.Index, inst.Engine, diskOpsFor(inst.Engine).Prefetch, "启动预读") {
+		return
+	}
 	if !root.CurrentPlatform().Windows() || !bridgeGuestSupported(inst.Config) {
 		return
 	}

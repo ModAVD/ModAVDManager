@@ -74,6 +74,9 @@ func prefetchFile(ctx context.Context, path string, limit int64) (int64, error) 
 // (not Windows), when the switch is off, when the file is not there or when the available memory is low.
 func (m *Manager) startDataPrefetch(ctx context.Context, inst *avd.Instance, settings instsettings.Settings) context.CancelFunc {
 	none := func() {}
+	if m.skipDiskStep(inst.Index, inst.Engine, diskOpsFor(inst.Engine).Prefetch, "数据盘预读") {
+		return none
+	}
 	if !dataPrefetchSupported {
 		return none
 	}
