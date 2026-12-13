@@ -853,5 +853,11 @@
   "请选择源方案。": "Choose a source profile.",
   "读取方式": "Read from",
   "选择安装": "Select installation",
-  "选择方案": "Select profile"
+  "选择方案": "Select profile",
+  "引擎": "Engine",
+  "经典": "Classic",
+  "新引擎（预览）": "New engine (preview)",
+  "新引擎还是预览功能，可选的项目较少。": "The new engine is still a preview: fewer options are available.",
+  "引擎不明": "Unknown engine",
+  "{min}–{max} GB；建好后不能改大小": "{min}–{max} GB; the size cannot be changed after creation"
 }

@@ -1,0 +1,370 @@
+// Run: node --experimental-vm-modules --test scripts/test_engine_ui.mjs
+// The new engine in the manager's page (ModAVD/ModAVD#576 B9): the create form's engine choice,
+// the card's engine marks and the menu items an engine cannot do. Runs the page's own modules,
+// stubbing only their browser / HTTP neighbours.
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import vm from 'node:vm';
+
+const base = new URL('../internal/ui/web/js/', import.meta.url);
+const noop = () => {};
+const turn = () => new Promise((resolve) => setImmediate(resolve));
+const turns = async (n = 8) => { for (let k = 0; k < n; k++) await turn(); };
+const plain = (x) => JSON.parse(JSON.stringify(x));
+
+// A small DOM: what h(), the dialogs and the form / card code touch.
+class Element {
+  constructor(tag) {
+    this.tagName = tag.toUpperCase();
+    this.childNodes = [];
+    this.parentNode = null;
+    this.attrs = new Map();
+    this.events = new Map();
+    this.dataset = {};
+    this.style = {};
+    this.checked = false;
+    this.disabled = false;
+    this.hidden = false;
+    this.value = '';
+    this.className = '';
+    this.classList = {
+      toggle: (name, on) => {
+        const names = new Set(this.className.split(' ').filter(Boolean));
+        if (on) names.add(name); else names.delete(name);
+        this.className = [...names].join(' ');
+      },
+      add: (name) => this.classList.toggle(name, true),
+      remove: (name) => this.classList.toggle(name, false),
+    };
+  }
+  append(...kids) {
+    for (const kid of kids.flat(Infinity)) {
+      if (kid == null || kid === false || kid === '') continue;
+      this.childNodes.push(kid);
+      if (kid instanceof Element) kid.parentNode = this;
+    }
+  }
+  replaceChildren(...kids) { for (const k of this.childNodes) if (k instanceof Element) k.parentNode = null; this.childNodes = []; this.append(...kids); }
+  insertBefore(node, ref) {
+    const i = this.childNodes.indexOf(ref);
+    this.childNodes.splice(i < 0 ? this.childNodes.length : i, 0, node);
+    node.parentNode = this;
+    return node;
+  }
+  get nextSibling() {
+    if (!this.parentNode) return null;
+    return this.parentNode.childNodes[this.parentNode.childNodes.indexOf(this) + 1] ?? null;
+  }
+  remove() {
+    if (!this.parentNode) return;
+    const i = this.parentNode.childNodes.indexOf(this);
+    if (i >= 0) this.parentNode.childNodes.splice(i, 1);
+    this.parentNode = null;
+  }
+  get textContent() { return this.childNodes.map((x) => x instanceof Element ? x.textContent : String(x)).join(''); }
+  set textContent(text) { this.childNodes = [String(text)]; }
+  setAttribute(key, value) {
+    this.attrs.set(key, String(value));
+    if (['id', 'name', 'type', 'class'].includes(key)) this[key === 'class' ? 'className' : key] = String(value);
+  }
+  getAttribute(key) { return this.attrs.get(key) ?? null; }
+  hasAttribute(key) { return this.attrs.has(key); }
+  removeAttribute(key) { this.attrs.delete(key); }
+  addEventListener(type, fn) { this.events.set(type, [...(this.events.get(type) || []), fn]); }
+  dispatch(type) { return Promise.all((this.events.get(type) || []).map((fn) => fn())); }
+  querySelector(selector) { return all(this).find((x) => selector.startsWith('#') ? x.id === selector.slice(1) : x.tagName.toLowerCase() === selector) || null; }
+  focus() {}
+  click() {}
+}
+const all = (root) => root.childNodes.flatMap((x) => x instanceof Element ? [x, ...all(x)] : []);
+
+function h(tag, props, ...kids) {
+  const el = new Element(tag);
+  for (const [key, value] of Object.entries(props || {})) {
+    if (key === 'checked') el.checked = !!value;
+    else if (value == null || value === false) continue;
+    else if (key === 'text') el.textContent = value;
+    else if (key === 'value') el.value = value;
+    else if (key === 'hidden') el.hidden = value;
+    else if (key.startsWith('on') && typeof value === 'function') el.addEventListener(key.slice(2), value);
+    else el.setAttribute(key, value === true ? '' : value);
+  }
+  el.append(...kids);
+  return el;
+}
+const dom = {
+  h, icon: (name) => h('svg', { class: 'ic', 'data-icon': name }), btn: (cls, kids, fn, more) => h('button', { class: cls, onclick: fn, ...more }, kids),
+  ibtn: (ic, text, fn) => h('button', { onclick: fn, 'aria-label': text }), keyed: noop, add: noop, hydrateIcons: noop,
+  attr: (el, key, value) => value == null || value === false ? el.removeAttribute(key) : el.setAttribute(key, value),
+  setText: (el, text) => { el.textContent = text == null ? '' : text; },
+  showError: (el, e) => { el.textContent = e.message + (e.advice ? ' / ' + e.advice : ''); el.hidden = false; },
+};
+
+// load(entry, stubs): the page module entry with every module named in stubs replaced (the others are the real ones).
+async function load(entry, stubs, extra = {}) {
+  const ctx = vm.createContext({ requestAnimationFrame: noop, setInterval: noop, setTimeout, clearTimeout,
+    addEventListener: noop, FormData, File, URLSearchParams, console, ...extra });
+  const cache = new Map();
+  async function get(name) {
+    if (cache.has(name)) return cache.get(name);
+    const values = stubs[name];
+    const extraExport = name === 'cards.js' ? '\nexport { makeCard, updateCard, menuItems };' : '';
+    const text = values ? '' : await readFile(new URL(name, base), 'utf8');
+    if (cache.has(name)) return cache.get(name);
+    const mod = values
+      ? new vm.SyntheticModule(Object.keys(values), function() {
+        for (const [k, v] of Object.entries(values)) this.setExport(k, v);
+      }, { context: ctx })
+      : new vm.SourceTextModule(text + extraExport, { context: ctx });
+    cache.set(name, mod);
+    await mod.link((specifier) => get(specifier.replace(/^\.\//, '')));
+    return mod;
+  }
+  const mod = await get(entry);
+  await mod.evaluate();
+  const ns = (name) => cache.get(name)?.namespace;
+  return { mod: mod.namespace, ns, S: ns('store.js')?.S };
+}
+
+// ---- 新建: the engine choice (forms.js)
+
+async function createForm({ preview = false, engines, errors = [] } = {}) {
+  const posts = [];
+  const dialogs = [];
+  const m = await load('forms.js', {
+    'dom.js': dom,
+    'api.js': { api: {
+      get: async () => ({}),
+      post: async (path, body) => {
+        posts.push({ path, body: plain(body) });
+        if (errors.length) throw errors.shift();
+        return { id: 'j1', kind: 'create', index: 0, state: 'running' };
+      },
+    } },
+    'ui.js': {
+      openDialog: (o) => {
+        const form = h('form', null, o.body, o.actions?.ok);
+        const ctl = { form, options: o, onClose: [], busy: false, closed: false, close() { this.closed = true; } };
+        dialogs.push(ctl);
+        return ctl;
+      },
+      toast: noop, toastError: noop, copyText: noop,
+    },
+    'actions.js': { onJob: noop, copy: noop, openFolder: noop, stop: noop },
+  });
+  m.S.list = { instances: [], preview_engines: preview, ...(engines ? { engines } : {}) };
+  m.mod.openCreate();
+  const dlg = dialogs[0];
+  const control = (id) => all(dlg.form).find((x) => x.id === id);
+  const choose = (value) => { const el = control('c-engine'); el.value = value; return el.dispatch('change'); };
+  return { ...m, posts, dialogs, dlg, control, choose, submit: () => dlg.options.onSubmit() };
+}
+
+const NEXT = { kind: 'next', known: true, bridge: false, play_store: false, kernelsu: false,
+  guest_lib_patches: false, disk: { info: false, compact: false, trim: false, download_disk: false, grow: false },
+  keymap: false, memory_choices: [3072, 4096, 6144], default_memory_mb: 6144 };
+const optionValues = (select) => select.childNodes.filter((x) => x.tagName === 'OPTION').map((x) => x.value);
+
+test('preview off: no engine choice and no engine in the create request', async () => {
+  const c = await createForm({ preview: false, engines: [NEXT] });
+  assert.equal(c.control('c-engine'), undefined);
+  assert.doesNotMatch(c.dlg.options.body.textContent, /引擎/);
+  await c.submit();
+  await turns();
+  assert.equal(c.posts.length, 1);
+  assert.equal('engine' in c.posts[0].body, false);
+});
+
+test('preview on: the engine choice defaults to classic and classic sends no engine', async () => {
+  const c = await createForm({ preview: true, engines: [NEXT] });
+  const sel = c.control('c-engine');
+  assert.ok(sel, 'the engine select is there');
+  assert.deepEqual(optionValues(sel), ['classic', 'next']);
+  assert.equal(sel.value, 'classic');
+  assert.match(c.dlg.options.body.textContent, /引擎/);
+  await c.submit();
+  await turns();
+  assert.equal('engine' in c.posts[0].body, false);
+});
+
+test('choosing the new engine swaps the memory steps, fixes the data disk and sends engine', async () => {
+  const c = await createForm({ preview: true, engines: [NEXT] });
+  const memory = c.control('c-memory_mb');
+  assert.deepEqual(optionValues(memory), ['3072', '4096', '5120', '6144', '8192']);
+  await c.choose('next');
+  assert.deepEqual(optionValues(c.control('c-memory_mb')), ['3072', '4096', '6144']);
+  assert.equal(c.control('c-memory_mb').value, '6144');
+  // no 自动扩盘 / 指定大小 for the new engine: its data disk is fixed
+  const seg = all(c.dlg.form).find((x) => x.className === 'seg');
+  assert.equal(seg.hidden, true);
+  await c.submit();
+  await turns();
+  assert.equal(c.posts[0].body.engine, 'next');
+  assert.equal(c.posts[0].body.memory_mb, 6144);
+  assert.equal(c.posts[0].body.data_partition_gb, 64);
+});
+
+test('switching back to classic restores its memory steps and the disk choice', async () => {
+  const c = await createForm({ preview: true, engines: [NEXT] });
+  await c.choose('next');
+  await c.choose('classic');
+  assert.deepEqual(optionValues(c.control('c-memory_mb')), ['3072', '4096', '5120', '6144', '8192']);
+  assert.equal(all(c.dlg.form).find((x) => x.className === 'seg').hidden, false);
+  await c.submit();
+  await turns();
+  assert.equal('engine' in c.posts[0].body, false);
+});
+
+test('a create the server refuses shows its message in the dialog, not a generic one', async () => {
+  const e = Object.assign(new Error('新引擎的系统镜像还没准备好：X 不在'), { code: 'not_ready' });
+  const c = await createForm({ preview: true, engines: [NEXT], errors: [e] });
+  await c.choose('next');
+  await c.submit();
+  await turns();
+  const box = all(c.dlg.form).find((x) => x.className === 'form-error');
+  assert.equal(box.hidden, false);
+  assert.match(box.textContent, /系统镜像还没准备好/);
+});
+
+// ---- the card's engine marks (cards.js)
+
+async function card(inst, { preview = true, caps } = {}) {
+  const m = await load('cards.js', {
+    'api.js': { api: {} },
+    'dom.js': dom,
+    'format.js': Object.fromEntries(['label', 'ownTitle', 'stripInst', 'pct', 'cfgText', 'quoted', 'defaultName', 'uptime', 'dur', 'diskCompactText', 'playStoreText', 'ksuText', 'gles32Text'].map((k) => [k, (x) => typeof x === 'string' ? x : ''])),
+    'ui.js': { toast: noop, toastError: noop, copyText: noop, openMenu: noop },
+    'forms.js': { openSettings: noop, openDelete: noop },
+    'proxy.js': { openProxy: noop, markOf: () => null },
+    'viewer.js': { openViewer: noop, openLogs: noop },
+    'panels.js': { openActivity: noop, runCheck: noop },
+    'playstore.js': { openPlayStore: noop, openGSFID: noop },
+    'kernelsu.js': { openKernelSU: noop, openKernelSUModules: noop },
+    'gles32.js': { openGLES32: noop, GLES32_NOTE: '' },
+  }, { document: { visibilityState: 'hidden', addEventListener: noop, getElementById: () => h('input') },
+    IntersectionObserver: class { observe() {} unobserve() {} } });
+  const full = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false, initialized: true, config: {}, ports: {}, screencap: {}, ...inst, ...(caps ? { engine_caps: caps } : {}) };
+  m.S.list = { instances: [full], preview_engines: preview };
+  m.mod.initGrid(h('div'));
+  const c = m.mod.makeCard(3);
+  m.mod.updateCard(c, full);
+  return { ...m, c, inst: full };
+}
+
+const tline = (c) => all(c.el).find((x) => x.className === 'card-tline');
+
+test('a classic card has no engine mark and its title line is unchanged', async () => {
+  const { c } = await card({});
+  assert.deepEqual(tline(c).childNodes, [c.title, c.pmark, c.smark, c.kmark, c.hmark, c.adbTag]);
+  assert.equal(c.nmark.hidden, true);
+  assert.equal(c.umark.hidden, true);
+});
+
+test('the new engine is an N mark in the title line, with hover text', async () => {
+  const { c } = await card({ engine: 'next' }, { caps: NEXT });
+  assert.deepEqual(tline(c).childNodes, [c.title, c.nmark, c.umark, c.pmark, c.smark, c.kmark, c.hmark, c.adbTag]);
+  assert.equal(c.nmark.hidden, false);
+  assert.equal(c.umark.hidden, true);
+  assert.equal(c.nmark.className, 'nmark');
+  assert.equal(c.nmark.getAttribute('role'), 'img');
+  assert.equal(c.nmark.getAttribute('title'), '新引擎（预览）');
+  assert.equal(c.nmark.getAttribute('aria-label'), '新引擎（预览）');
+  assert.equal(c.nmark.textContent, 'N');
+});
+
+test('an engine value this version does not know gets the 引擎不明 mark', async () => {
+  for (const engineValue of ['unknown', 'bogus']) {
+    const { c } = await card({ engine: engineValue }, { caps: UNKNOWN_CAPS });
+    assert.equal(c.nmark.hidden, true, engineValue);
+    assert.equal(c.umark.hidden, false, engineValue);
+    assert.equal(c.umark.getAttribute('title'), '引擎不明');
+    assert.equal(c.umark.getAttribute('aria-label'), '引擎不明');
+    assert.equal(c.umark.childNodes[0].getAttribute('data-icon'), 'unknown');
+  }
+});
+
+test('preview off: even an engine value adds no mark', async () => {
+  const { c } = await card({ engine: 'next' }, { preview: false, caps: NEXT });
+  assert.deepEqual(tline(c).childNodes, [c.title, c.pmark, c.smark, c.kmark, c.hmark, c.adbTag]);
+});
+
+// ---- the menu: only what the engine can do (cards.js)
+
+const NEXT_CAPS = { known: true, bridge: false, play_store: false, kernelsu: false, guest_lib_patches: false,
+  disk: { info: false, compact: false, trim: false, download_disk: false, grow: false }, keymap: false };
+const UNKNOWN_CAPS = { known: false, bridge: false, play_store: false, kernelsu: false, guest_lib_patches: false,
+  disk: { info: false, compact: false, trim: false, download_disk: false, grow: false }, keymap: false };
+
+async function menu(inst, { preview = true, caps } = {}) {
+  const m = await card(inst, { preview, caps });
+  m.S.components = { kernelsu: { install_supported: true, ready: true } };
+  m.S.list.keymap_supported = true;
+  const items = m.mod.menuItems({ i: 3, inst: m.inst }).filter(Boolean);
+  const labels = items.map((x) => x.label);
+  return { ...m, items, labels, named: (label) => items.find((x) => x.label === label) };
+}
+
+test('the new engine menu leaves out the bridge, store, KernelSU, GLES, disk and keymap items', async () => {
+  const m = await menu({ status: 'offline', running: false, bridge: 'off' }, { caps: NEXT_CAPS });
+  for (const gone of ['恢复更新前的执行桥', '补全 Google Play 商店…', '启用 KernelSU（实验）…', '开启报告 GLES 3.2（实验）…', '整理磁盘', '按键映射…']) {
+    assert.equal(m.labels.includes(gone), false, gone);
+  }
+  for (const kept of ['强制关机', '安装 APK…', '查看日志', '打开目录', '设置…', '按应用走代理…', '删除…', '复制实例']) {
+    assert.ok(m.labels.includes(kept), kept);
+  }
+});
+
+test('the classic menu keeps every item (no caps, preview on or off)', async () => {
+  for (const preview of [true, false]) {
+    const m = await menu({ status: 'offline', running: false, bridge: 'installed' }, { preview });
+    for (const kept of ['补全 Google Play 商店…', '启用 KernelSU（实验）…', '开启报告 GLES 3.2（实验）…', '整理磁盘', '按键映射…', '设置…']) {
+      assert.ok(m.labels.includes(kept), `${kept} (preview ${preview})`);
+    }
+  }
+});
+
+test('an engine this version does not know offers nothing that would change it', async () => {
+  const m = await menu({ status: 'offline', running: false, engine: 'bogus' }, { caps: UNKNOWN_CAPS });
+  for (const gone of ['设置…', '按应用走代理…', '复制实例', '补全 Google Play 商店…', '启用 KernelSU（实验）…', '整理磁盘']) {
+    assert.equal(m.labels.includes(gone), false, gone);
+  }
+  for (const kept of ['强制关机', '查看日志', '打开目录', '删除…']) assert.ok(m.labels.includes(kept), kept);
+});
+
+// ---- 设置 of a new-engine instance: its memory steps, no data disk (forms.js)
+
+async function settings(inst, { preview = true } = {}) {
+  const dialogs = [];
+  const m = await load('forms.js', {
+    'dom.js': dom,
+    'api.js': { api: { get: async () => ({ supported: false, taken: [] }), post: async () => ({}), patch: async () => ({}) } },
+    'ui.js': { openDialog: (o) => { const form = h('form', null, o.body, o.actions?.ok); const ctl = { form, options: o, onClose: [], busy: false, closed: false, close() { this.closed = true; } }; dialogs.push(ctl); return ctl; }, toast: noop, toastError: noop, copyText: noop },
+    'actions.js': { onJob: noop, copy: noop, openFolder: noop, stop: noop },
+  });
+  m.S.list = { instances: [inst], preview_engines: preview };
+  m.mod.openSettings(inst.index);
+  const dlg = dialogs[0];
+  return { ...m, dlg, control: (id) => all(dlg.form).find((x) => x.id === id) };
+}
+
+test('the settings of a new-engine instance offer its memory steps and no data disk field', async () => {
+  const inst = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false, engine: 'next', engine_caps: NEXT,
+    config: { memory_mb: 6144, cpu: 6, fps: 60, resolution: 1080, data_partition_gb: 64, data_disk_mode: 'manual' }, ports: {}, screencap: {} };
+  const s = await settings(inst);
+  assert.deepEqual(optionValues(s.control('s-memory_mb')), ['3072', '4096', '6144']);
+  // the data disk row (its label and its cell) is hidden; the input is inside it
+  const label = all(s.dlg.form).find((x) => x.id === 's-disk-l');
+  assert.equal(label.hidden, true);
+  let cell = s.control('s-disk').parentNode;
+  while (cell && cell.className !== 'f-ctl') cell = cell.parentNode;
+  assert.equal(cell.hidden, true, 'the data disk cell is hidden');
+});
+
+test('the settings of a classic instance are exactly as before', async () => {
+  const inst = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false,
+    config: { memory_mb: 6144, cpu: 6, fps: 60, resolution: 1080, data_partition_gb: 64 }, ports: {}, screencap: {} };
+  const s = await settings(inst);
+  assert.deepEqual(optionValues(s.control('s-memory_mb')), ['3072', '4096', '5120', '6144', '8192']);
+  assert.equal(all(s.dlg.form).find((x) => x.id === 's-disk-l').hidden, false);
+});

@@ -3,7 +3,7 @@
 
 import { t, colon, comma } from './i18n.js';
 import { h, icon, btn, ibtn, keyed, setText, attr } from './dom.js';
-import { S, lastJob, jobsSorted, rootBlocked, ksuOffered } from './store.js';
+import { S, lastJob, jobsSorted, rootBlocked, ksuOffered, previewEngines } from './store.js';
 import { label, ownTitle, stripInst, pct, cfgText } from './format.js';
 import * as A from './actions.js';
 import * as ui from './ui.js';
@@ -163,7 +163,7 @@ function makeCard(i) {
   //    --text-2 (--tf for the adb tag, which is a button too, and a proxy mark in tone-warn / tone-err; the icon only, never a background).
   //    The two buttons (cat head, A) darken the frame to --text-3 on hover. No words, no second letter; what it means goes in its title and aria-label.
   //  - Today: cat head = 按应用走代理, G = Google Play 商店, K = KernelSU,
-  //    monitor with a slash = 无头 (headless).
+  //    monitor with a slash = 无头 (headless), N = 新引擎（预览）, the question mark = 引擎不明.
   //  - Order: marks that are always there come first; marks that come and go with the run state come last, so one
   //    appearing never pushes the others.
   //  - In the card view the marks sit at the right end of the title line (the name takes the rest of the width), where
@@ -194,6 +194,13 @@ function makeCard(i) {
   // run state, so being last it never moves the G or KernelSU marks (ModAVD/ModAVD#377)
   const headlessTip = t('无头：命令行开的，没有窗口，可以在这里关机');
   c.hmark = h('span', { class: 'hmark', role: 'img', title: headlessTip, 'aria-label': headlessTip, hidden: true }, icon('monitorOff'));
+  // The engine, when it is not the classic one: one glyph like the other marks (N = the new engine, the question
+  // mark icon = an engine value this version does not know). They are put into the title line only when one is
+  // needed, so a classic card's DOM is exactly what it was.
+  const engineTip = t('新引擎（预览）');
+  const unknownEngineTip = t('引擎不明');
+  c.nmark = h('span', { class: 'nmark', role: 'img', title: engineTip, 'aria-label': engineTip, hidden: true, text: 'N' });
+  c.umark = h('span', { class: 'umark', role: 'img', title: unknownEngineTip, 'aria-label': unknownEngineTip, hidden: true }, icon('unknown'));
   // the line under the name is for the list view (diagnostics mode, the boot message); the card view hides it
   c.sub = h('div', { class: 'card-sub' });
   c.lmsg = h('div', { class: 'card-sub card-lmsg' });
@@ -244,6 +251,16 @@ function updateCard(c, inst) {
   const name = label(inst);
   c.el.dataset.status = v.key;
   setText(c.title, name);
+  // The engine mark, only with the preview switch on: N for the new engine, the question mark for a value this
+  // version does not know (engine.Unknown included). A classic instance has no engine key and no mark.
+  const engineMark = previewEngines() ? (inst.engine === 'next' ? 'next' : inst.engine ? 'unclear' : '') : '';
+  c.nmark.hidden = engineMark !== 'next';
+  c.umark.hidden = engineMark !== 'unclear';
+  if (engineMark && !c.engineMarkShown) {
+    c.engineMarkShown = true;
+    c.title.parentNode.insertBefore(c.umark, c.title.nextSibling);
+    c.title.parentNode.insertBefore(c.nmark, c.umark);
+  }
   // diagnostics mode: the list view writes it under the name; the card view has no such line and, while running, no
   // status label either, so it is a line on the name's hover text (and in the status name screen readers read)
   const diag = inst.diagnostics ? t('诊断模式') : '';
@@ -395,10 +412,18 @@ function startOrRestore(inst, explicit = false) {
   });
 }
 
+// The engine's capabilities of an instance (InstanceInfo.engine_caps), only with the preview switch on: with it off
+// the page is exactly what it was and every item stays as before. null = no limits known (the classic engine).
+function engineCapsOf(inst) {
+  return previewEngines() && inst.engine_caps ? inst.engine_caps : null;
+}
+const allows = (caps, f) => !caps || f(caps);
+
 function menuItems(c) {
   const inst = c.inst;
   const i = c.i;
   const v = viewState(inst);
+  const caps = engineCapsOf(inst);
   const busy = v.key === 'starting' || v.key === 'stopping' || v.key === 'creating';
   const running = inst.running || v.key === 'starting';
   const fresh = v.key === 'creating' || v.key === 'createfail'; // create's setup is not done
@@ -413,11 +438,11 @@ function menuItems(c) {
     // the card view has no power button (the list view does): the screen starts, and shutting down is here
     view !== 'list' && v.key === 'online' && { label: t('关机'), icon: 'power', run: () => A.stop(i) },
     // the screen of a failed boot opens 问题反馈, so the retry is here
-    !!inst.bridge_recovery && { label: t('恢复更新前的执行桥'), icon: 'refresh',
+    !!inst.bridge_recovery && allows(caps, (x) => x.bridge) && { label: t('恢复更新前的执行桥'), icon: 'refresh',
       disabled: running || busy || fresh || !!v.kind || !!inst.busy || rootBlocked(),
       hint: running ? t('请先正常关机') : '', run: () => startOrRestore(inst, true) },
-    (!inst.bridge_recovery || !!inst.bridge_retry) && view !== 'list' && v.key === 'error' && { label: t('开机'), icon: 'power', run: () => (rootBlocked() ? panels.openComponents() : A.start(i)) },
-    view !== 'list' && v.key === 'createfail' && { label: t('重试初始化'), icon: 'refresh', run: () => A.resumeCreate(i) },
+    (!inst.bridge_recovery || !!inst.bridge_retry) && allows(caps, (x) => x.known) && view !== 'list' && v.key === 'error' && { label: t('开机'), icon: 'power', run: () => (rootBlocked() ? panels.openComponents() : A.start(i)) },
+    view !== 'list' && v.key === 'createfail' && allows(caps, (x) => x.known) && { label: t('重试初始化'), icon: 'refresh', run: () => A.resumeCreate(i) },
     // create's setup: our own create job is cancelled, one of another process (CLI, AUTO-MAS) is ended by a normal
     // stop with explicit cancellation; either way it shuts down normally and reads create_failed (resumable)
     v.key === 'creating' ? { label: t('取消新建'), icon: 'x', run: () => (v.job && v.job.kind === 'create' ? A.cancelJob(v.job.id) : A.cancelCreate(i)) }
@@ -427,19 +452,19 @@ function menuItems(c) {
     { sep: true },
     !!(S.list && S.list.game_import_supported) && { label: t('从模拟器导入游戏…'), icon: 'download', disabled: inst.status !== 'online' || !!v.kind, run: async () => (await import('./game-import.js')).openGameImport(i) },
     { label: t('安装 APK…'), icon: 'download', disabled: inst.status !== 'online' || v.kind === 'install', run: () => pickApk(i) },
-    ...storeItems(inst, i, fresh || busy || !!v.kind),
-    ...ksuItems(inst, i, fresh || busy || !!v.kind),
-    glesItem(inst, i, fresh || busy || !!v.kind),
+    ...(allows(caps, (x) => x.play_store) ? storeItems(inst, i, fresh || busy || !!v.kind) : []),
+    ...(allows(caps, (x) => x.kernelsu) ? ksuItems(inst, i, fresh || busy || !!v.kind) : []),
+    allows(caps, (x) => x.guest_lib_patches) && glesItem(inst, i, fresh || busy || !!v.kind),
     // 整理 rewrites the data disk file, so the instance must be off.
-    { label: t('整理磁盘'), icon: 'disk', disabled: inst.status !== 'offline' || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.diskCompact(i) },
+    allows(caps, (x) => x.disk.compact) && { label: t('整理磁盘'), icon: 'disk', disabled: inst.status !== 'offline' || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.diskCompact(i) },
     // 复制 copies the whole instance (data disk included), so it must be off too
-    { label: t('复制实例'), icon: 'copy', disabled: inst.status !== 'offline' || fresh || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.clone(i) },
+    allows(caps, (x) => x.known) && { label: t('复制实例'), icon: 'copy', disabled: inst.status !== 'offline' || fresh || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.clone(i) },
     { label: t('查看日志'), icon: 'file', run: () => openLogs(i) },
     { label: t('打开目录'), icon: 'folder', run: () => A.openFolder('instance', i) },
     { sep: true },
-    { label: t('设置…'), icon: 'gear', disabled: fresh, run: () => openSettings(i) },
-    S.list?.keymap_supported && { label: t('按键映射…'), icon: 'window', disabled: fresh || !!v.kind, run: async () => (await import('./keymap.js')).openKeymap(i) },
-    { label: t('按应用走代理…'), icon: 'cat', disabled: fresh, run: () => openProxy(i) },
+    allows(caps, (x) => x.known) && { label: t('设置…'), icon: 'gear', disabled: fresh, run: () => openSettings(i) },
+    S.list?.keymap_supported && allows(caps, (x) => x.keymap) && { label: t('按键映射…'), icon: 'window', disabled: fresh || !!v.kind, run: async () => (await import('./keymap.js')).openKeymap(i) },
+    allows(caps, (x) => x.known) && { label: t('按应用走代理…'), icon: 'cat', disabled: fresh, run: () => openProxy(i) },
     { label: t('删除…'), icon: 'trash', danger: true, disabled: running || busy, hint: running || busy ? t('先关机') : '', run: () => openDelete(i) },
   ];
 }

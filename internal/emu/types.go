@@ -67,10 +67,14 @@ type InstanceInfo struct {
 	// classic JSON output stays byte for byte the same. An unknown value is shown
 	// as it is in mas-avd.json; a value that is there but not a string is
 	// engine.Unknown ("unknown"), never omitted (that would read as classic).
-	Engine  string `json:"engine,omitempty"`
-	Status  Status `json:"status"`
-	Running bool   `json:"running"` // qemu process exists (MuMuManager is_process_started)
-	Booted  bool   `json:"booted"`  // Android finished booting (MuMuManager is_android_started)
+	Engine string `json:"engine,omitempty"`
+	// EngineCaps: what that engine can do, so the page hides what cannot work
+	// instead of offering it and failing. Omitted for the classic engine, whose
+	// JSON does not change (the page then offers everything, as before).
+	EngineCaps *EngineCaps `json:"engine_caps,omitempty"`
+	Status     Status      `json:"status"`
+	Running    bool        `json:"running"` // qemu process exists (MuMuManager is_process_started)
+	Booted     bool        `json:"booted"`  // Android finished booting (MuMuManager is_android_started)
 	// Window: it runs with the emulator window (started with --window); false when headless or not running. The way it
 	// runs cannot change until it is shut down (StartOptions.Window).
 	Window bool `json:"window"`
@@ -159,6 +163,44 @@ type InstanceInfo struct {
 	DataSpace DataSpace `json:"data_space"`
 }
 
+// EngineCaps is what an instance's engine can do, as the page needs it
+// (InstanceInfo.EngineCaps, RootInfo.Engines). It comes from engine.Spec, the
+// back end's description of the engine, never from a table of engine names.
+type EngineCaps struct {
+	// Known: this version knows the engine and its value is an engine name.
+	// False for a value it does not know (engine.Unknown included): the page
+	// then offers nothing that would change the instance.
+	Known           bool `json:"known"`
+	Bridge          bool `json:"bridge"`
+	PlayStore       bool `json:"play_store"`
+	KernelSU        bool `json:"kernelsu"`
+	GuestLibPatches bool `json:"guest_lib_patches"`
+	// Disk says which data disk tools the engine supports.
+	Disk EngineDiskCaps `json:"disk"`
+	// Keymap: this version's key mapping works with the engine (it targets the
+	// emulator's own window).
+	Keymap bool `json:"keymap"`
+	// MemoryChoices and DefaultMemoryMB are the engine's memory steps.
+	MemoryChoices   []int `json:"memory_choices,omitempty"`
+	DefaultMemoryMB int   `json:"default_memory_mb,omitempty"`
+}
+
+// EngineDiskCaps mirrors engine.DiskOps in the JSON contract.
+type EngineDiskCaps struct {
+	Info         bool `json:"info"`
+	Compact      bool `json:"compact"`
+	Trim         bool `json:"trim"`
+	DownloadDisk bool `json:"download_disk"`
+	Grow         bool `json:"grow"`
+}
+
+// EngineOption is one engine a new instance can be made with (RootInfo.Engines):
+// the page's create form offers it and its options.
+type EngineOption struct {
+	Kind string `json:"kind"`
+	EngineCaps
+}
+
 // RootInfo describes the root a command worked on.
 type RootInfo struct {
 	KeymapSupported         bool `json:"keymap_supported,omitempty"`
@@ -168,15 +210,19 @@ type RootInfo struct {
 	ArrangeWindowsSupported bool `json:"arrange_windows_supported,omitempty"`
 	// PreviewEngines: the new engine's entry points are open (MODAVD_PREVIEW_ENGINES,
 	// ENGINE-DESIGN §7.8). Omitted when off, so the classic output does not change.
-	PreviewEngines      bool   `json:"preview_engines,omitempty"`
-	Root                string `json:"root"`
-	SDK                 string `json:"sdk"`       // the SDK actually used (sdkRoot or <root>\sdk)
-	LocalSDK            bool   `json:"local_sdk"` // mas-avd.json sets sdkRoot
-	AdbExe              string `json:"adb_exe"`
-	AdbServerPort       int    `json:"adb_server_port"`        // the private server modavd and the emulator use
-	ScriptAdbServerPort int    `json:"script_adb_server_port"` // the server scripts should use for these instances
-	PortBase            int    `json:"port_base"`              // console port of instance i = PortBase + 10*i (portBase)
-	Version             string `json:"version"`                // "0.35.0"; "" when the emulator's build is unknown
+	PreviewEngines bool `json:"preview_engines,omitempty"`
+	// Engines: the engines the create form may offer beyond the classic one,
+	// with their options. Only when the preview switch is on, so the classic
+	// JSON does not change.
+	Engines             []EngineOption `json:"engines,omitempty"`
+	Root                string         `json:"root"`
+	SDK                 string         `json:"sdk"`       // the SDK actually used (sdkRoot or <root>\sdk)
+	LocalSDK            bool           `json:"local_sdk"` // mas-avd.json sets sdkRoot
+	AdbExe              string         `json:"adb_exe"`
+	AdbServerPort       int            `json:"adb_server_port"`        // the private server modavd and the emulator use
+	ScriptAdbServerPort int            `json:"script_adb_server_port"` // the server scripts should use for these instances
+	PortBase            int            `json:"port_base"`              // console port of instance i = PortBase + 10*i (portBase)
+	Version             string         `json:"version"`                // "0.35.0"; "" when the emulator's build is unknown
 	// BuildID is the emulator's build ID (Pkg.BuildId): "mas-41" (legacy, up to 0.41) or the version it was built
 	// for, "0.42.0"; omitted when unknown.
 	BuildID string `json:"build_id,omitempty"`

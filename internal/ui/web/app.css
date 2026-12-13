@@ -636,7 +636,7 @@ html.kbd .brand-link:focus-visible { outline: 2px solid var(--accent, currentCol
    letter (14px, 600, 10px cap height, 4px above and below at 1x) or one icon in it, whose ink is 10px too (y 4–14). The colour is --text-2
    (--tf for the adb tag and for a proxy mark in tone-warn / tone-err). The two marks that are buttons (cat head, A) darken their frame to --text-3 on hover. No words and no second letter; what a mark means goes in its
    title and aria-label. Today: cat head = 按应用走代理, G = Google Play 商店,
-   K = KernelSU, monitor with a slash = 无头 (headless), A = copy the ADB address.
+   K = KernelSU, monitor with a slash = 无头 (headless), N = 新引擎（预览）, the question mark = 引擎不明, A = copy the ADB address.
    Always-there marks come first, marks that follow the run state come last, so one appearing never pushes the others.
    In the card view they are at the right end of the title line. The card view shows no status label in any state (the
    screen says it: the picture, 未开机, the progress, 开机失败 / 新建失败); the label is for screen readers only (.sr-only).
@@ -649,6 +649,12 @@ html.kbd .brand-link:focus-visible { outline: 2px solid var(--accent, currentCol
   width: 18px; height: 18px; padding: 0; border: 0; border-radius: 5px;
   background: none; color: var(--text-2); box-shadow: inset 0 0 0 1px var(--line-2);
 }
+/* the engine marks are the same 18px cell as the others */
+.nmark, .umark {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 18px; height: 18px; padding: 0; border: 0; border-radius: 5px;
+  background: none; color: var(--text-2); box-shadow: inset 0 0 0 1px var(--line-2);
+}
 .pmark { cursor: pointer; }
 .pmark.tone-warn, .pmark.tone-err { color: var(--tf); }
 .pmark:hover { box-shadow: inset 0 0 0 1px var(--text-3); } /* the two marks that are buttons: the frame darkens on hover */
@@ -657,14 +663,16 @@ html.kbd .pmark:focus-visible { outline: 2px solid var(--focus); outline-offset:
    so it is drawn at 12.83px; the cat head is 11.04px tall at 16px, so it is drawn at 14.5px (the same centre). */
 .pmark .ic { width: 14.5px; height: 14.5px; }
 .hmark .ic { width: 12.83px; height: 12.83px; }
+.umark .ic { width: 12.83px; height: 12.83px; }
 .smark, .kmark { font-size: 14px; font-weight: 600; line-height: 1; }
+.nmark { font-size: 14px; font-weight: 600; line-height: 1; }
 /* A letter is centred on its capitals, not on its line box: the font leaves more room above the capitals than below the
    baseline, so a flex-centred G sat low. font-size-adjust fixes the capital height at 10px whatever the font
    (a 14px size scaled to cap-height 10/14), text-box trims the line to cap height and baseline, and the 4px padding
    leaves 4px below. The two letters become blocks (the A of the ADB tag is the same, in its own rule below) because text-box does not reach the anonymous box inside a flex
    container. A browser without either property keeps the flex centring above. */
 @supports (text-box: trim-both cap alphabetic) and (font-size-adjust: cap-height 0.7) {
-  .smark, .kmark {
+  .smark, .kmark, .nmark {
     display: block; text-align: center;
     font-size: 14px; font-size-adjust: cap-height 0.7143;
     padding-top: 4px;

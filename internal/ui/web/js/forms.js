@@ -3,7 +3,7 @@
 import { t, tNode, gap, semi, cap, enumComma } from './i18n.js';
 import { h, icon, btn, ibtn, showError, attr, setText } from './dom.js';
 import { api } from './api.js';
-import { S, update, subscribe, instance, lastJob } from './store.js';
+import { S, update, subscribe, instance, lastJob, previewEngines } from './store.js';
 import { openDialog, toast } from './ui.js';
 import { quoted, label, ownTitle, defaultName, uptime, fmtBytes } from './format.js';
 import * as A from './actions.js';
@@ -41,9 +41,11 @@ function selectRow(id, text, help, fields) {
       typeof help === 'string' ? hint(help, id + '-h') : help));
 }
 
-function performanceFields(prefix, { memory_mb = 6144, cpu = 6, fps = 60 } = {}) {
+function performanceFields(prefix, { memory_mb = 6144, cpu = 6, fps = 60 } = {}, memoryChoices = MEM) {
+  const memLabel = (n) => n % 1024 ? n + ' MB' : n / 1024 + ' GB';
+  const memory = select('memory_mb', t('内存'), memoryChoices, memory_mb, memLabel);
   const controls = [
-    select('memory_mb', t('内存'), MEM, memory_mb, n => n % 1024 ? n + ' MB' : n / 1024 + ' GB'),
+    memory,
     select('cpu', 'CPU', CPU, cpu, n => n === 1 ? t('1 核') : t('{n} 核', { n })),
     select('fps', t('帧率'), FPS, fps, n => n + ' Hz'),
   ];
@@ -55,6 +57,14 @@ function performanceFields(prefix, { memory_mb = 6144, cpu = 6, fps = 60 } = {})
     values: () => Object.fromEntries(controls.map(({ el }) => [el.name, Number(el.value)])),
     changes: () => Object.fromEntries(controls.filter(({ el, current }) => Number(el.value) !== current)
       .map(({ el }) => [el.name, Number(el.value)])),
+    // setMemory swaps the memory steps (the create form's engine choice): the
+    // value stays when the engine has it, else the engine's default.
+    setMemory(choices, fallback = 6144) {
+      if (!choices.length) return;
+      const cur = Number(memory.el.value);
+      memory.el.replaceChildren(...choices.map(value => h('option', { value: String(value), text: memLabel(value) })));
+      memory.el.value = String(choices.includes(cur) ? cur : choices.includes(fallback) ? fallback : choices[0]);
+    },
   };
 
   function select(name, text, presets, current, label) {
@@ -113,7 +123,7 @@ function displayFields(prefix, { resolution = 1080, dpi_setting, orientation } =
 // (quiet: no error shown).
 const DISK_AUTO_GB = 256;
 const DISK_MAX_GB = 512;
-function diskField(prefix, mode, gb, minGB) {
+function diskField(prefix, mode, gb, minGB, fixed = false) {
   const id = prefix + '-disk';
   const labelId = id + '-l';
   const startAuto = mode !== 'manual';
@@ -126,6 +136,7 @@ function diskField(prefix, mode, gb, minGB) {
     h('input', { type: 'radio', name: prefix + '-diskmode', value: v, checked: (v === 'auto') === startAuto }));
   const seg = h('div', { class: 'seg', role: 'radiogroup', 'aria-labelledby': labelId },
     radios.map((r, k) => h('label', null, r, h('span', { text: k === 0 ? t('自动扩盘') : t('指定大小') }))));
+  let fixedMode = fixed;
   const isAuto = () => radios[0].checked;
   const clear = () => {
     if (err.hidden) return;
@@ -135,16 +146,18 @@ function diskField(prefix, mode, gb, minGB) {
     attr(num, 'aria-describedby', id + '-h');
   };
   const sync = () => {
-    size.hidden = isAuto();
-    hintEl.textContent = isAuto() ? t('一开始就是 {gb} GB，按实际写入占电脑硬盘，不用管大小', { gb: DISK_AUTO_GB })
-      : t('{min}–{max} GB，以后只能改大；快满时会提醒', { min: minGB, max: DISK_MAX_GB });
+    seg.hidden = fixedMode;
+    size.hidden = !fixedMode && isAuto();
+    hintEl.textContent = fixedMode ? t('{min}–{max} GB；建好后不能改大小', { min: minGB, max: DISK_MAX_GB })
+      : isAuto() ? t('一开始就是 {gb} GB，按实际写入占电脑硬盘，不用管大小', { gb: DISK_AUTO_GB })
+        : t('{min}–{max} GB，以后只能改大；快满时会提醒', { min: minGB, max: DISK_MAX_GB });
     clear();
   };
   seg.addEventListener('change', sync);
   num.addEventListener('input', clear);
   sync();
   const value = (quiet) => {
-    if (isAuto()) return { auto: true };
+    if (!fixedMode && isAuto()) return { auto: true };
     const n = Number(num.value);
     if (num.value.trim() && Number.isInteger(n) && n >= minGB && n <= DISK_MAX_GB) return { auto: false, gb: n };
     if (quiet) return null;
@@ -156,7 +169,9 @@ function diskField(prefix, mode, gb, minGB) {
     num.focus();
     return null;
   };
-  return { rows: [h('span', { class: 'f-label', id: labelId, text: t('数据盘') }), cell(seg, size, hintEl, err)], value };
+  return { rows: [h('span', { class: 'f-label', id: labelId, text: t('数据盘') }), cell(seg, size, hintEl, err)], value,
+    // setFixed: the engine has one fixed data disk (no 自动扩盘): the mode choice goes, the size stays.
+    setFixed(on) { fixedMode = on; sync(); } };
 }
 
 export const errorBox = () => h('div', { class: 'form-error', role: 'alert', hidden: true });
@@ -205,9 +220,22 @@ export function openCreate() {
   const count = h('input', { class: 'input', id: 'c-count', type: 'number', min: '1', max: String(free.length), step: '1', value: '1', inputmode: 'numeric', 'aria-describedby': 'c-count-h' });
   const countHint = hint(countHintText, 'c-count-h');
   count.addEventListener('input', () => { attr(count, 'aria-invalid', null); countHint.textContent = countHintText; });
+  // The new engine is a preview choice: the select is there only with the preview switch on, and only for the
+  // engines the back end offers (RootInfo.engines, built from engine.Spec).
+  const engines = previewEngines() && Array.isArray(S.list.engines) ? S.list.engines : [];
+  const engineField = engines.length
+    ? selectField('c-engine', 'engine', t('引擎'), [['classic', t('经典')], ...engines.map((e) => [e.kind, e.kind === 'next' ? t('新引擎（预览）') : e.kind])], 'classic')
+    : null;
   const disk = diskField('c', 'auto', 64, 16);
   const performance = performanceFields('c');
   const display = displayFields('c');
+  if (engineField) {
+    engineField.el.addEventListener('change', () => {
+      const opt = engines.find((e) => e.kind === engineField.el.value);
+      performance.setMemory(opt?.memory_choices?.length ? opt.memory_choices : MEM, opt?.default_memory_mb || 6144);
+      disk.setFixed(!!opt && !opt.disk?.grow);
+    });
+  }
   // language and time zone: none here, the server sets both once from Windows (ModAVD/ModAVD#372)
   const box = errorBox();
   const ok = h('button', { class: 'btn btn-primary', type: 'submit' }, icon('plus'), h('span', { text: t('新建') }));
@@ -216,6 +244,7 @@ export function openCreate() {
     body: h('div', { class: 'dlg-body' }, h('div', { class: 'fields' },
       inputRow(t('名称'), title, titleHint),
       free.length > 1 && inputRow(t('数量'), count, countHint),
+      engineField && inputRow(t('引擎'), engineField.el, hint(t('新引擎还是预览功能，可选的项目较少。'), 'c-engine-h')),
       performance.row,
       display.row,
       disk.rows), box),
@@ -232,9 +261,11 @@ export function openCreate() {
       }
       submit(ctl, ok, t('正在新建…'), box, async () => {
         const { resolution, dpi, orientation } = display.values();
+        const engine = engineField && engineField.el.value !== 'classic' ? engineField.el.value : undefined;
         // a job: the setup boots the instance headless for a few minutes; its card shows the progress
         const res = await api.post('/api/instances', {
           ...performance.values(),
+          ...(engine ? { engine } : {}),
           title: title.value.trim() || undefined,
           // no size: 自动扩盘
           resolution, dpi,
@@ -272,11 +303,17 @@ export function openSettings(i, field) {
   const boss = bossKeyField(inst0.boss_key || '', () => dirty());
   const runNote = h('div', { class: 'note-box tone-warn', role: 'status' }, icon('info'), h('span', { text: t('实例运行中，内存、CPU、帧率、分辨率、DPI、数据盘和声音在下次开机生效。诊断设置立即生效。') }));
   const kv = h('dl', { class: 'kv' });
+  // What the engine can do (InstanceInfo.engine_caps). null for the classic engine, and with the preview switch off:
+  // the drawer is then exactly what it was.
+  const caps = previewEngines() && inst0.engine_caps ? inst0.engine_caps : null;
+  // No data disk changes for an engine without them (the size, 自动扩盘): the field is not shown at all.
+  const diskEditable = !caps || caps.disk.grow;
   const diskAuto0 = cfg.data_disk_mode !== 'manual';
   const diskGB0 = cfg.data_partition_gb || 16;
   // the size can only grow
   const disk = diskField('s', cfg.data_disk_mode, diskGB0, Math.max(16, diskGB0));
-  const performance = performanceFields('s', cfg);
+  if (!diskEditable) for (const row of disk.rows) row.hidden = true;
+  const performance = performanceFields('s', cfg, caps?.memory_choices?.length ? caps.memory_choices : MEM);
   const display = displayFields('s', cfg);
   // language and time zone are Android's own after the first boot: no fields here (ModAVD/ModAVD#372)
   const box = errorBox();
@@ -316,9 +353,11 @@ export function openSettings(i, field) {
     if (boss.changed()) out.boss_key = boss.value();
     Object.assign(out, performance.changes(), display.changes());
     // 自动扩盘 or a size; an invalid size is no change yet (saving shows the error)
-    const d = disk.value(true);
-    if (d && d.auto && !diskAuto0) out.data_disk_auto = true;
-    else if (d && !d.auto && (diskAuto0 || d.gb !== diskGB0)) out.data_partition_gb = d.gb;
+    if (diskEditable) {
+      const d = disk.value(true);
+      if (d && d.auto && !diskAuto0) out.data_disk_auto = true;
+      else if (d && !d.auto && (diskAuto0 || d.gb !== diskGB0)) out.data_partition_gb = d.gb;
+    }
     return out;
   }
   function dirty() {
@@ -331,7 +370,7 @@ export function openSettings(i, field) {
 
   async function saveSettings() {
     if (ctl.busy || save.getAttribute('aria-disabled') === 'true') return;
-    if (disk.value() === null) return;
+    if (diskEditable && disk.value() === null) return;
     const pending = changes();
     if (pending.diagnostics === false) {
       ctl.busy = true;
