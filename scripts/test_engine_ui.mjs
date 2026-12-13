@@ -1,7 +1,8 @@
-// Run: node --experimental-vm-modules --test scripts/test_engine_ui.mjs
+// Run: node --test scripts/test_engine_ui.mjs
 // The new engine in the manager's page (ModAVD/ModAVD#576 B9): the create form's engine choice,
 // the card's engine marks and the menu items an engine cannot do. Runs the page's own modules,
-// stubbing only their browser / HTTP neighbours.
+// stubbing only their browser / HTTP neighbours, the way test_compact_format.mjs does: each module
+// as a plain script in a vm context (no --experimental-vm-modules).
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
@@ -102,6 +103,23 @@ const dom = {
 };
 
 // load(entry, stubs): the page module entry with every module named in stubs replaced (the others are the real ones).
+// A real module runs as a script in the shared context: its import lines become local bindings of what the
+// dependencies put there, and its exports are put back on the context (test_compact_format.mjs's moduleBody way).
+// The wrapper is async because i18n.js has a top-level await.
+const extraExports = { 'cards.js': ['makeCard', 'updateCard', 'menuItems'] };
+const importLine = /^import\s+(?:([^;]*?)\s+from\s+)?['"]\.\/([^'"]+)['"];?[ \t\r]*$/gm;
+const exportNames = (text) => [...text.matchAll(/^export\s+(?:async\s+)?(?:function|const|let|var|class)\s+([A-Za-z_$][\w$]*)/gm)].map((m) => m[1]);
+function importBinding(clause, file) {
+  if (!clause) return '';
+  const from = `__deps[${JSON.stringify(file)}]`;
+  if (clause.startsWith('* as ')) return `const ${clause.slice(5).trim()} = ${from};`;
+  if (clause.startsWith('{')) {
+    const names = clause.slice(1, -1).split(',').map((s) => s.trim()).filter(Boolean).map((s) => s.replace(/\s+as\s+/, ': '));
+    return `const { ${names.join(', ')} } = ${from};`;
+  }
+  return `const ${clause.trim()} = ${from}.default;`;
+}
+
 async function load(entry, stubs, extra = {}) {
   const ctx = vm.createContext({ requestAnimationFrame: noop, setInterval: noop, setTimeout, clearTimeout,
     addEventListener: noop, FormData, File, URLSearchParams, console, ...extra });
@@ -109,22 +127,31 @@ async function load(entry, stubs, extra = {}) {
   async function get(name) {
     if (cache.has(name)) return cache.get(name);
     const values = stubs[name];
-    const extraExport = name === 'cards.js' ? '\nexport { makeCard, updateCard, menuItems };' : '';
-    const text = values ? '' : await readFile(new URL(name, base), 'utf8');
+    if (values) {
+      const ns = { ...values };
+      Object.assign(ctx, ns);
+      cache.set(name, ns);
+      return ns;
+    }
+    const text = await readFile(new URL(name, base), 'utf8');
     if (cache.has(name)) return cache.get(name);
-    const mod = values
-      ? new vm.SyntheticModule(Object.keys(values), function() {
-        for (const [k, v] of Object.entries(values)) this.setExport(k, v);
-      }, { context: ctx })
-      : new vm.SourceTextModule(text + extraExport, { context: ctx });
-    cache.set(name, mod);
-    await mod.link((specifier) => get(specifier.replace(/^\.\//, '')));
-    return mod;
+    // the dependencies first, in the order this module names them (the page's paths loaded here have no cycles)
+    const deps = {};
+    for (const m of text.matchAll(importLine)) deps[m[2]] = await get(m[2]);
+    const names = [...exportNames(text), ...(extraExports[name] || [])];
+    const body = text
+      .replace(importLine, (_, clause, file) => importBinding(clause, file))
+      .replace(/^export\s+(?=(?:async\s+)?(?:function|const|let|var|class)\b)/gm, '');
+    ctx.__deps = deps;
+    await vm.runInContext(`(async function (__deps) {\n'use strict';\n${body}\n`
+      + `Object.assign(globalThis, { ${names.map((n) => `${n}: ${n}`).join(', ')} });\n})(__deps)`, ctx);
+    const ns = Object.fromEntries(names.map((n) => [n, ctx[n]]));
+    cache.set(name, ns);
+    return ns;
   }
   const mod = await get(entry);
-  await mod.evaluate();
-  const ns = (name) => cache.get(name)?.namespace;
-  return { mod: mod.namespace, ns, S: ns('store.js')?.S };
+  const ns = (name) => cache.get(name);
+  return { mod, ns, S: ns('store.js')?.S };
 }
 
 // ---- 新建: the engine choice (forms.js)
