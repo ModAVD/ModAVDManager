@@ -178,3 +178,59 @@ func TestInstanceKindOf(t *testing.T) {
 		t.Errorf("engineLabel(bogus) = %q", got)
 	}
 }
+
+// TestRunningProcessesPrivacy: another root's or an unrelated emulator's command line may carry proxy credentials,
+// so only the process name is written; this root's own command line has its credential values masked.
+func TestRunningProcessesPrivacy(t *testing.T) {
+	const password = "fake-password-9d3f"
+	h := portProcessHost{Host: &fakeHost{sc: &scenario{}}, processes: []Process{
+		{PID: 10, Name: "emulator.exe", CommandLine: `C:\sdk\emulator\emulator.exe -avd other_avd --password ` + password},
+		{PID: 11, Name: "qemu-system-x86_64.exe", CommandLine: `qemu -avd mas_1 -ports 20010,20011 -http-proxy http://user:` + password + `@127.0.0.1:8080`},
+	}}
+	c := &collector{h: h, plan: root.PortPlan{Base: root.DefaultPortBase}, instances: []string{"mas_1"}}
+	if err := c.runningAndAdb(); err != nil {
+		t.Fatal(err)
+	}
+	out := strings.Join(c.lines, "\n")
+	if strings.Contains(out, password) {
+		t.Errorf("a credential reached the summary:\n%s", out)
+	}
+	if !strings.Contains(out, "emulator.exe：不是本目录的实例，跳过") {
+		t.Errorf("the other root's process is not named:\n%s", out)
+	}
+	if len(c.running) != 1 || c.running[0].pid != 11 {
+		t.Errorf("running = %+v", c.running)
+	}
+}
+
+// TestRunningTargetsOnePerInstance: the launcher, qemu and the window program of one instance are one target
+// (qemu, with the console port), so the live state and the frame rate counters are taken once.
+func TestRunningTargetsOnePerInstance(t *testing.T) {
+	h := portProcessHost{Host: &fakeHost{sc: &scenario{}}, processes: []Process{
+		{PID: 1, Name: "emulator.exe", CommandLine: `emulator.exe @mas_3`},
+		{PID: 2, Name: "fishtank.exe", CommandLine: `fishtank.exe @mas_3 -fishtank 20030`},
+		{PID: 3, Name: "qemu-system-x86_64.exe", CommandLine: `qemu -avd mas_3 -ports 20030,20031`},
+	}}
+	c := &collector{h: h, plan: root.PortPlan{Base: root.DefaultPortBase}, instances: []string{"mas_3"}}
+	if err := c.runningAndAdb(); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.running) != 1 || c.running[0].pid != 3 || c.running[0].consolePort != 20030 {
+		t.Fatalf("running = %+v", c.running)
+	}
+}
+
+// TestMaskCommandLine: credential values are hidden, a boolean -grpc-use-token is not a credential flag, and
+// nothing else changes.
+func TestMaskCommandLine(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{`qemu -avd mas_1 -http-proxy http://user:pass@127.0.0.1:8080`, `qemu -avd mas_1 -http-proxy http://user:***@127.0.0.1:8080`},
+		{`qemu -avd mas_1 -grpc-use-token -no-window`, `qemu -avd mas_1 -grpc-use-token -no-window`},
+		{`qemu --token=abc --password def`, `qemu --token=*** --password ***`},
+		{`qemu -http-proxy user:pass@127.0.0.1:8080`, `qemu -http-proxy user:***@127.0.0.1:8080`},
+	} {
+		if got := maskCommandLine(c.in); got != c.want {
+			t.Errorf("maskCommandLine(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
