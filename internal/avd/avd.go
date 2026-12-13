@@ -81,6 +81,36 @@ const (
 	SystemImageSysdir = `system-images\android-34\google_apis\x86_64\`
 )
 
+// MemoryChoicesFor is an engine's memory steps (engine.Spec); the classic list
+// when the engine is unknown or this host has no description of it.
+func MemoryChoicesFor(k engine.Kind) []int {
+	if s, _ := engine.For(k); len(s.MemoryChoices) > 0 {
+		return s.MemoryChoices
+	}
+	return MemoryChoicesMB
+}
+
+// DefaultMemoryFor is an engine's default memory, DefaultMemoryMB when unknown.
+func DefaultMemoryFor(k engine.Kind) int {
+	if s, _ := engine.For(k); s.DefaultMemoryMB > 0 {
+		return s.DefaultMemoryMB
+	}
+	return DefaultMemoryMB
+}
+
+// AllMemoryChoices is every engine's memory step, sorted (the MCP schema's union:
+// the engine is checked again when the request runs).
+func AllMemoryChoices() []int {
+	out := slices.Clone(MemoryChoicesFor(engine.Classic))
+	for _, v := range MemoryChoicesFor(engine.Next) {
+		if !slices.Contains(out, v) {
+			out = append(out, v)
+		}
+	}
+	sort.Ints(out)
+	return out
+}
+
 // ConfigTemplate is config.ini of a new instance before the per-instance keys (AUTO-MAS _CONFIG_TEMPLATE, same
 // order). Taken from the tuned mas_p0: landscape, host GPU, no device frame, sound keys hw.audioInput / hw.audioOutput
 // set to no (the real switch is -feature -VirtioSndCard; a boot with sound, SoundKey, writes them yes),
@@ -124,6 +154,14 @@ var ConfigTemplate = [][2]string{
 	{"tag.id", "google_apis"},
 	{"target", "android-34"},
 	{"vm.heapSize", "192M"},
+}
+
+// nextConfigOverrides are the config.ini keys the new engine's template takes
+// from a working next instance (ENGINE-DESIGN §2.1) where the classic template
+// has another value or no key. New keys land at the end of the template block.
+var nextConfigOverrides = [][2]string{
+	{"hw.gltransport", "asg"},
+	{"vm.heapSize", "192"},
 }
 
 // nowISO stamps createdAt; a variable so tests can compare with Python byte for byte.
@@ -567,12 +605,13 @@ func MemoryFor(r *root.Root, i int) int {
 }
 
 // memoryForMeta is AUTO-MAS memory_for: isinstance(explicit, int) takes integer literals only (not 4096.0, not
-// "4096"; true is an int in Python but no choice).
+// "4096"; true is an int in Python but no choice). The choices are the instance engine's.
 func memoryForMeta(meta *jsonord.Obj) int {
-	if n, ok := meta.Get("memoryMb").Int(); ok && slices.Contains(MemoryChoicesMB, int(n)) {
+	kind, _ := engine.Of(meta)
+	if n, ok := meta.Get("memoryMb").Int(); ok && slices.Contains(MemoryChoicesFor(kind), int(n)) {
 		return int(n)
 	}
-	return DefaultMemoryMB
+	return DefaultMemoryFor(kind)
 }
 
 func joinInts(values []int, format string, div int) string {
@@ -584,8 +623,15 @@ func joinInts(values []int, format string, div int) string {
 }
 
 // ValidateOptions applies defaults to nil and checks the steps; errs.InvalidArgument with the AUTO-MAS wording.
+// It is the classic engine's; other engines use ValidateOptionsFor.
 func ValidateOptions(memoryMB, cpu, dataGB *int) (int, int, int, error) {
-	memory, cores, data := DefaultMemoryMB, DefaultCPU, DefaultDataPartitionGB
+	return ValidateOptionsFor(engine.Classic, memoryMB, cpu, dataGB)
+}
+
+// ValidateOptionsFor is ValidateOptions with the memory steps and default of
+// engine k (the classic ones for an engine this host does not describe).
+func ValidateOptionsFor(k engine.Kind, memoryMB, cpu, dataGB *int) (int, int, int, error) {
+	memory, cores, data := DefaultMemoryFor(k), DefaultCPU, DefaultDataPartitionGB
 	if memoryMB != nil {
 		memory = *memoryMB
 	}
@@ -595,8 +641,8 @@ func ValidateOptions(memoryMB, cpu, dataGB *int) (int, int, int, error) {
 	if dataGB != nil {
 		data = *dataGB
 	}
-	if !slices.Contains(MemoryChoicesMB, memory) {
-		return 0, 0, 0, errs.New(errs.InvalidArgument, "ModAVD 的内存只能选 "+joinInts(MemoryChoicesMB, "%d GB", 1024))
+	if choices := MemoryChoicesFor(k); !slices.Contains(choices, memory) {
+		return 0, 0, 0, errs.New(errs.InvalidArgument, "ModAVD 的内存只能选 "+joinInts(choices, "%d GB", 1024))
 	}
 	if !slices.Contains(CPUChoices, cores) {
 		return 0, 0, 0, errs.New(errs.InvalidArgument, "ModAVD 的 CPU 核数只能选 "+joinInts(CPUChoices, "%d", 1))
@@ -693,7 +739,40 @@ func validateTitle(title string) error {
 // StockInstallerKey records that a new instance should keep Android's stock installer.
 const StockInstallerKey = "stockInstaller"
 
+// EngineSpec checks an engine choice for creating an instance: a known engine,
+// allowed by the preview switch (ENGINE-DESIGN §7.8) and runnable on this host.
+// It returns the engine's description so callers write the same values.
+func EngineSpec(k engine.Kind) (engine.Spec, error) {
+	kind, ok := engine.Parse(string(k))
+	if !ok {
+		return engine.Spec{}, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", k)
+	}
+	spec, hostOK := engine.For(kind)
+	if spec.Features.PreviewOnly && !engine.PreviewEnabled() {
+		return spec, errs.New(errs.Unsupported, "新引擎还是预览功能，还没有打开").
+			WithAdvice("设置环境变量 " + engine.PreviewEnv + "=1 后再试")
+	}
+	if !hostOK {
+		return spec, errs.Newf(errs.Unsupported, "这台电脑上跑不了%s（新引擎第一版只支持 Windows）", spec.Name)
+	}
+	return spec, nil
+}
+
+// requireSystemImage refuses a create whose engine has no system image yet
+// (ENGINE-DESIGN §7.16: not_ready, the download is a later task).
+func requireSystemImage(r *root.Root, spec engine.Spec) error {
+	dir := filepath.Join(r.RuntimeSDK(), spec.ImageSysdir)
+	if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
+		return nil
+	}
+	return errs.Newf(errs.NotReady, "%s的系统镜像还没准备好：%s 不在", spec.Name, dir).
+		WithAdvice("先下载 Android 37.0（google_apis x86_64）系统镜像再新建；下载入口会在后续版本加入")
+}
+
 type CreateOptions struct {
+	// Engine is the instance's engine: "" (or Classic) is the classic engine,
+	// Next the new one. It is fixed for the instance's life.
+	Engine          engine.Kind
 	StockInstaller  bool
 	Regional        *regional.Settings // already resolved by emu; stored before the instance becomes visible
 	Title           string             // "" = the AVD name
@@ -713,7 +792,8 @@ type CreateOptions struct {
 }
 
 // Create writes mas_<i>.ini and mas_<i>.avd\config.ini exactly like AUTO-MAS create_instance_files (template +
-// avd.id, avd.name, avd.ini.displayname, disk.dataPartition.size=<n>G, hw.cpu.ncore, hw.ramSize=<n>M, hw.lcd.width,
+// avd.id, avd.name, avd.ini.displayname, disk.dataPartition.size=<n>G, hw.cpu.ncore, hw.ramSize=<n>M (the new engine: a plain
+// <n>), hw.lcd.width,
 // hw.lcd.height, hw.lcd.density, hw.lcd.vsync, image.sysdir.1 appended in that order; the .ini holds
 // avd.ini.encoding, path=<absolute dir>, path.rel=avd\mas_<i>.avd, target) and sets instances.<i> = memoryMb,
 // initialized=false, createdAt (local ISO seconds). Options must already be validated. errs.InvalidArgument for a
@@ -728,7 +808,11 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	if !root.ValidIndex(i) {
 		return nil, errs.Newf(errs.InvalidArgument, "实例编号 %d 不可用（只能是 0–9，5 除外）", i)
 	}
-	memory, cpu, dataGB, err := ValidateOptions(&opt.MemoryMB, &opt.CPU, &opt.DataPartitionGB)
+	spec, err := EngineSpec(opt.Engine)
+	if err != nil {
+		return nil, err
+	}
+	memory, cpu, dataGB, err := ValidateOptionsFor(spec.Kind, &opt.MemoryMB, &opt.CPU, &opt.DataPartitionGB)
 	if err != nil {
 		return nil, err
 	}
@@ -763,6 +847,11 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	if _, err := r.ReadMetadata(); err != nil {
 		return nil, err
 	}
+	if spec.Kind == engine.Next {
+		if err := requireSystemImage(r, spec); err != nil {
+			return nil, err
+		}
+	}
 
 	title := opt.Title
 	if title == "" {
@@ -772,24 +861,42 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	for _, kv := range ConfigTemplate {
 		cfg.Set(kv[0], kv[1])
 	}
-	p := root.CurrentPlatform()
-	cfg.Set("abi.type", p.GuestABI)
-	cfg.Set("hw.cpu.arch", p.GuestArch)
-	cfg.Set("target", p.TargetAPI)
+	if spec.Kind == engine.Next {
+		for _, kv := range nextConfigOverrides {
+			cfg.Set(kv[0], kv[1])
+		}
+	}
+	cfg.Set("abi.type", spec.GuestABI)
+	cfg.Set("hw.cpu.arch", spec.GuestArch)
+	cfg.Set("target", spec.TargetAPI)
 	// in the template's place (landscape there): the emulator turns its window when this and the size disagree
 	cfg.Set(display[4][0], display[4][1])
+	if len(spec.ConfigKeys) > 0 {
+		keys := make([]string, 0, len(spec.ConfigKeys))
+		for k := range spec.ConfigKeys {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			cfg.Set(k, spec.ConfigKeys[k])
+		}
+	}
+	ramSize := strconv.Itoa(memory)
+	if spec.Kind == engine.Classic {
+		ramSize += "M" // the new engine reads a plain number (ENGINE-DESIGN §2.1)
+	}
 	for _, kv := range [][2]string{
 		{"avd.id", name},
 		{"avd.name", name},
 		{"avd.ini.displayname", title},
 		{"disk.dataPartition.size", strconv.Itoa(dataGB) + "G"},
 		{"hw.cpu.ncore", strconv.Itoa(cpu)},
-		{"hw.ramSize", strconv.Itoa(memory) + "M"},
+		{"hw.ramSize", ramSize},
 		{"hw.lcd.width", display[0][1]},
 		{"hw.lcd.height", display[1][1]},
 		{"hw.lcd.density", display[2][1]},
 		{"hw.lcd.vsync", strconv.Itoa(fps)},
-		{"image.sysdir.1", p.SystemImageDir + string(filepath.Separator)},
+		{"image.sysdir.1", spec.ImageSysdir},
 	} {
 		cfg.Set(kv[0], kv[1])
 	}
@@ -797,7 +904,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	ini.Set("avd.ini.encoding", "UTF-8")
 	ini.Set("path", dir)
 	ini.Set("path.rel", filepath.Join(root.AvdDir, name+".avd"))
-	ini.Set("target", p.TargetAPI)
+	ini.Set("target", spec.TargetAPI)
 
 	if err := os.MkdirAll(r.AvdHome(), 0o755); err != nil {
 		return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("建不了目录 %s：%v", r.AvdHome(), err))
@@ -850,6 +957,9 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 		if opt.Creating {
 			meta.Set("creationState", jsonord.NewString("creating"))
 		}
+		if spec.Kind != engine.Classic {
+			meta.Set(root.InstanceEngineKey, jsonord.NewString(string(spec.Kind)))
+		}
 		return nil
 	})
 	if err != nil {
@@ -864,7 +974,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	if in, err := Get(r, i); err == nil {
 		return in, nil
 	}
-	return &Instance{Index: i, Name: name, Title: title, Dir: dir, Config: cfg}, nil
+	return &Instance{Index: i, Name: name, Title: title, Dir: dir, Config: cfg, Engine: spec.Kind}, nil
 }
 
 // ValidateTitle refuses a title Create and Update would refuse (line breaks).
@@ -894,9 +1004,24 @@ func RegisterCopy(r *root.Root, i int, src *Ini, title string, meta *jsonord.Obj
 	cfg.Set("avd.id", name)
 	cfg.Set("avd.name", name)
 	cfg.Set("avd.ini.displayname", title)
+	kind, known := engine.Of(meta)
+	if !known {
+		return nil, errs.New(errs.Unsupported, "实例的引擎这一版不认识，不能复制").
+			WithAdvice("升级 ModAVD，或者删掉 mas-avd.json 里不认识的 engine 值")
+	}
+	// Only within one engine type (ENGINE-DESIGN §7.13): a copy must not turn a
+	// classic instance into a next one or the other way round.
+	if got := configEngine(cfg); got != kind {
+		return nil, errs.Newf(errs.Unsupported, "只能在同类型之间复制：实例记录的是 %s，配置却是 %s",
+			engineName(kind), engineName(got))
+	}
+	spec, err := EngineSpec(kind)
+	if err != nil {
+		return nil, err
+	}
 	target := cfg.Value("target")
 	if target == "" {
-		target = root.CurrentPlatform().TargetAPI
+		target = spec.TargetAPI
 	}
 	ini := NewIni()
 	ini.Set("avd.ini.encoding", "UTF-8")
@@ -944,6 +1069,28 @@ func RegisterCopy(r *root.Root, i int, src *Ini, title string, meta *jsonord.Obj
 func pathExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// configEngine is the engine a config.ini belongs to, read from the image it
+// names: the new engine's target/image is the only non-classic one this
+// version knows. An old classic config (any android-34/35 image) stays classic.
+func configEngine(cfg *Ini) engine.Kind {
+	if strings.HasPrefix(cfg.Value("target"), "android-37") ||
+		strings.Contains(cfg.Value("image.sysdir.1"), "android-37.0") {
+		return engine.Next
+	}
+	return engine.Classic
+}
+
+// engineName names a kind in a message, including one this version does not know.
+func engineName(k engine.Kind) string {
+	if s, _ := engine.For(k); s.Kind != "" {
+		return s.Name
+	}
+	if k == "" {
+		return "未知引擎"
+	}
+	return fmt.Sprintf("引擎 %q", k)
 }
 
 // FreeIndex is the smallest valid index that has no instance and whose three ports in plan busy() reports free.
@@ -1005,6 +1152,14 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 	in, err := Get(r, i)
 	if err != nil {
 		return nil, err
+	}
+	if in.Engine != engine.Classic && in.Engine != engine.Next {
+		return nil, errs.Newf(errs.Unsupported, "实例 %d 的引擎 %q 这一版不认识，不能修改设置", i, in.Engine)
+	}
+	if in.Engine == engine.Next && (opt.DataPartitionGB != nil || opt.DataDiskAuto) {
+		// The data disk of a next instance belongs to the engine (ENGINE-DESIGN §7.4, §7.10).
+		return nil, errs.New(errs.Unsupported, "新引擎第一版不支持改数据盘大小或磁盘模式").
+			WithAdvice("要改大小就删掉实例重建")
 	}
 	if opt.Sound != nil && !opt.Sound.Valid() {
 		return nil, soundModeInvalid()
@@ -1069,7 +1224,7 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		}
 		dataArg = &auto
 	}
-	memory, cpu, data, err := ValidateOptions(opt.MemoryMB, opt.CPU, dataArg)
+	memory, cpu, data, err := ValidateOptionsFor(in.Engine, opt.MemoryMB, opt.CPU, dataArg)
 	if err != nil {
 		return nil, err
 	}
@@ -1084,7 +1239,11 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 
 	var changes [][2]string
 	if opt.MemoryMB != nil {
-		changes = append(changes, [2]string{"hw.ramSize", strconv.Itoa(memory) + "M"})
+		ram := strconv.Itoa(memory)
+		if in.Engine == engine.Classic {
+			ram += "M"
+		}
+		changes = append(changes, [2]string{"hw.ramSize", ram})
 	}
 	if opt.CPU != nil {
 		changes = append(changes, [2]string{"hw.cpu.ncore", strconv.Itoa(cpu)})

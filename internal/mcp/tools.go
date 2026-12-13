@@ -15,6 +15,7 @@ import (
 	"modavd/internal/appproxy"
 	"modavd/internal/avd"
 	"modavd/internal/emu"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/root"
 )
@@ -82,7 +83,7 @@ func indexProp(required bool) prop {
 }
 
 func memoryProp(desc string) prop {
-	return prop{"memory_mb", false, map[string]any{"type": "integer", "enum": avd.MemoryChoicesMB, "description": desc}}
+	return prop{"memory_mb", false, map[string]any{"type": "integer", "enum": avd.AllMemoryChoices(), "description": desc}}
 }
 
 func cpuProp(desc string) prop {
@@ -207,7 +208,10 @@ func toolDefs() []*toolDef {
 				{"title", false, map[string]any{"type": "string",
 					"description": "Display name; default: the instance name (" + root.AvdNamePrefix + "<index>)."}},
 				indexProp(false),
-				memoryProp("Guest memory in MB."),
+				{"engine", false, map[string]any{"type": "string", "enum": []string{"classic", "next"},
+					"description": "Engine: classic (default) or next (the new engine, a preview: it only works while " +
+						"the preview switch is on, and only on Windows)."}},
+				memoryProp("Guest memory in MB (the engine's steps)."),
 				cpuProp("CPU cores."),
 				{"data_partition_gb", false, map[string]any{"type": "integer", "minimum": avd.MinDataPartitionGB,
 					"maximum": avd.MaxDataPartitionGB, "description": fmt.Sprintf("A fixed size of the data partition (games) "+
@@ -229,6 +233,18 @@ func toolDefs() []*toolDef {
 					req.Title = *title
 				}
 				if req.Index, err = a.optInt("index"); err != nil {
+					return nil, err
+				}
+				if eng, err := a.optString("engine"); err != nil {
+					return nil, err
+				} else if eng != nil {
+					k, ok := engine.Parse(*eng)
+					if !ok {
+						return nil, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", *eng)
+					}
+					req.Engine = k
+				}
+				if _, err := avd.EngineSpec(req.Engine); err != nil {
 					return nil, err
 				}
 				if req.MemoryMB, err = a.optInt("memory_mb"); err != nil {

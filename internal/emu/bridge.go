@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
@@ -78,7 +79,13 @@ func (m *Manager) bridgeWanted(i int, cfg *avd.Ini) bool {
 	if !bridgeGuestSupported(cfg) {
 		return false
 	}
+	// The engine's capabilities: the new engine's first version has no bridge (and
+	// an unknown engine gets none: engine.For returns empty features).
 	meta := m.Root.InstanceMeta(i)
+	kind, _ := engine.Of(meta)
+	if spec, _ := engine.For(kind); !spec.Features.Bridge {
+		return false
+	}
 	if meta == nil {
 		return true
 	}

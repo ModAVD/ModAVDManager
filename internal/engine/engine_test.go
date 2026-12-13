@@ -2,7 +2,9 @@ package engine_test
 
 import (
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"modavd/internal/avd"
@@ -28,7 +30,8 @@ func TestOf(t *testing.T) {
 		{"no key", jsonord.NewObject().Obj(), engine.Classic, true},
 		{"explicit classic", metaWith(jsonord.NewString("classic")), engine.Classic, true},
 		{"empty string", metaWith(jsonord.NewString("")), engine.Classic, true},
-		{"unknown engine", metaWith(jsonord.NewString("next")), engine.Kind("next"), false},
+		{"next", metaWith(jsonord.NewString("next")), engine.Next, true},
+		{"unknown engine", metaWith(jsonord.NewString("bogus")), engine.Kind("bogus"), false},
 		{"non-string", metaWith(jsonord.NewInt(1)), "", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -95,13 +98,73 @@ func TestClassicSpecMatchesAvdOptions(t *testing.T) {
 	}
 }
 
-func TestForOnlyClassic(t *testing.T) {
+func TestForKinds(t *testing.T) {
 	if _, ok := engine.For(""); !ok {
 		t.Error(`For("") not ok: the zero Kind is classic`)
 	}
-	for _, k := range []engine.Kind{"next", "bogus"} {
-		if _, ok := engine.For(k); ok {
-			t.Errorf("For(%q) ok, want false: this version describes only the classic engine", k)
+	if _, ok := engine.For(engine.Classic); !ok {
+		t.Error("For(Classic) not ok")
+	}
+	if _, ok := engine.For("bogus"); ok {
+		t.Error(`For("bogus") ok, want false`)
+	}
+	// The new engine is Windows-only: described everywhere, runnable only there.
+	s, ok := engine.For(engine.Next)
+	if ok != root.CurrentPlatform().Windows() {
+		t.Errorf("For(Next) ok = %v on %s/%s", ok, runtime.GOOS, runtime.GOARCH)
+	}
+	if s.Kind != engine.Next || s.Dir != "engine-next" || s.QemuDir != "" || s.QemuHeadless != "" {
+		t.Errorf("next spec = %+v", s)
+	}
+	if s.TargetAPI != "android-37.0" || !strings.Contains(s.ImageSysdir, "android-37.0") {
+		t.Errorf("next image = %q / %q", s.TargetAPI, s.ImageSysdir)
+	}
+	if s.Window != engine.WindowManager || s.Screenshot != engine.ScreenshotSharedMemory {
+		t.Errorf("next window/screenshot = %q/%q", s.Window, s.Screenshot)
+	}
+	if d := s.Disk; d.Info || d.Compact || d.Trim || d.DownloadDisk || d.Grow {
+		t.Errorf("next disk ops = %+v, want all off", d)
+	}
+	if f := s.Features; f.Bridge || f.PlayStore || f.KernelSU || f.GuestLibPatches || !f.PreviewOnly {
+		t.Errorf("next features = %+v", f)
+	}
+	if !slices.Equal(s.MemoryChoices, []int{3072, 4096, 6144}) || s.DefaultMemoryMB != 6144 || s.LowRAMBelow != 4096 {
+		t.Errorf("next memory = %v default %d lowram %d", s.MemoryChoices, s.DefaultMemoryMB, s.LowRAMBelow)
+	}
+	if s.ConfigKeys["trampoline.force_version"] != "10" || s.DataDisk != nil || s.RunLockDir != "" {
+		t.Errorf("next files = %+v", s)
+	}
+}
+
+func TestParse(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		want engine.Kind
+		ok   bool
+	}{
+		{"", engine.Classic, true},
+		{"classic", engine.Classic, true},
+		{" NEXT ", engine.Next, true},
+		{"bogus", "", false},
+	} {
+		got, ok := engine.Parse(c.in)
+		if got != c.want || ok != c.ok {
+			t.Errorf("Parse(%q) = (%q, %v), want (%q, %v)", c.in, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+func TestPreviewEnabled(t *testing.T) {
+	for _, c := range []struct {
+		value string
+		want  bool
+	}{
+		{"", false}, {"0", false}, {"false", false}, {"OFF", false}, {"no", false},
+		{"1", true}, {"yes", true}, {"anything", true},
+	} {
+		t.Setenv(engine.PreviewEnv, c.value)
+		if got := engine.PreviewEnabled(); got != c.want {
+			t.Errorf("%s=%q: %v, want %v", engine.PreviewEnv, c.value, got, c.want)
 		}
 	}
 }

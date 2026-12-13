@@ -6,7 +6,9 @@
 package engine
 
 import (
+	"os"
 	"path/filepath"
+	"strings"
 
 	"modavd/internal/jsonord"
 	"modavd/internal/root"
@@ -20,7 +22,35 @@ const (
 	// Classic is the engine every instance without the key uses. It is also
 	// what an explicit "classic" value means, but it is never written.
 	Classic Kind = "classic"
+	// Next is the new engine. Only written as "next" (ENGINE-DESIGN §7.1).
+	Next Kind = "next"
 )
+
+// PreviewEnv turns the new engine's entry points on when it is set to anything
+// but empty, "0", "false", "off" or "no" (ENGINE-DESIGN §7.8). The server checks
+// it on every entry (CLI, HTTP, MCP), not only the UI.
+const PreviewEnv = "MODAVD_PREVIEW_ENGINES"
+
+// PreviewEnabled reports whether the preview switch is on.
+func PreviewEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(PreviewEnv))) {
+	case "", "0", "false", "off", "no":
+		return false
+	}
+	return true
+}
+
+// Parse reads an engine name from a user (a command-line flag, an HTTP body or
+// an MCP argument). "" is the classic engine, the default.
+func Parse(s string) (Kind, bool) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", string(Classic):
+		return Classic, true
+	case string(Next):
+		return Next, true
+	}
+	return "", false
+}
 
 // Of reads an instance's engine kind from its mas-avd.json entry (nil is an
 // instance without metadata). A missing or empty key is Classic. ok=false is an
@@ -39,6 +69,8 @@ func Of(meta *jsonord.Obj) (Kind, bool) {
 	switch s {
 	case "", string(Classic):
 		return Classic, true
+	case string(Next):
+		return Next, true
 	default:
 		return Kind(s), false
 	}
@@ -114,10 +146,14 @@ type Features struct {
 }
 
 // For returns the description of kind on this host. ok=false means this host
-// cannot run it; in this version only the classic engine is described.
+// cannot run it: the new engine is Windows-only in this version. The spec is
+// still returned then, so callers can name the engine in their message.
 func For(k Kind) (Spec, bool) {
-	if k == "" || k == Classic {
+	switch k {
+	case "", Classic:
 		return classic(), true
+	case Next:
+		return next(), root.CurrentPlatform().Windows()
 	}
 	return Spec{}, false
 }
@@ -147,5 +183,32 @@ func classic() Spec {
 		Screenshot:      ScreenshotSharedMemory,
 		Disk:            DiskOps{Info: true, Compact: true, Trim: true, DownloadDisk: true, Grow: true},
 		Features:        Features{Bridge: true, PlayStore: true, KernelSU: true, GuestLibPatches: true},
+	}
+}
+
+// next is the new engine (ENGINE-DESIGN §2.4). The entry points are behind the
+// preview switch; the manager's data disk tools, bridge, Play Store and
+// KernelSU are not supported in the first version.
+func next() Spec {
+	return Spec{
+		Kind:        Next,
+		Name:        "新引擎",
+		Dir:         "engine-next",
+		Launcher:    "emulator.exe",
+		Qemu:        "qemu-system-x86_64.exe",
+		TargetAPI:   "android-37.0",
+		ImageSysdir: filepath.Join("system-images", "android-37.0", "google_apis", "x86_64") + string(filepath.Separator),
+		ImageName:   "系统镜像 Android 37.0 Google APIs x86_64",
+		GuestABI:    "x86_64",
+		GuestArch:   "x86_64",
+		ConfigKeys:  map[string]string{"trampoline.force_version": "10"},
+		MemoryChoices: []int{
+			3072, 4096, 6144,
+		},
+		DefaultMemoryMB: 6144,
+		LowRAMBelow:     4096,
+		Window:          WindowManager,
+		Screenshot:      ScreenshotSharedMemory,
+		Features:        Features{PreviewOnly: true},
 	}
 }

@@ -21,6 +21,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/guest"
 	"modavd/internal/host"
@@ -415,6 +416,7 @@ func (m *Manager) RootInfo() RootInfo {
 		KeymapSupported:         root.CurrentPlatform().Windows(),
 		HomepageSupported:       root.CurrentPlatform().Windows(),
 		ArrangeWindowsSupported: root.CurrentPlatform().Windows(),
+		PreviewEngines:          engine.PreviewEnabled(),
 		Root:                    m.Root.Dir,
 		SDK:                     m.Root.RuntimeSDK(),
 		LocalSDK:                m.Root.LocalSDKRoot() != "",

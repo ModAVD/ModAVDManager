@@ -9,6 +9,7 @@ import (
 
 	"modavd/internal/avd"
 	"modavd/internal/emu"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 )
 
@@ -284,6 +285,26 @@ func TestBuildCreateRequest(t *testing.T) {
 	}
 	if _, err := buildCreateRequest(mustParse(t, "create", "--memory", "lots")); errs.CodeOf(err) != errs.InvalidArgument {
 		t.Errorf("--memory lots: %v", err)
+	}
+}
+
+// TestBuildCreateRequestEngine: --engine is parsed on create, refused when the
+// preview switch is off, and not allowed with --resume.
+func TestBuildCreateRequestEngine(t *testing.T) {
+	t.Setenv(engine.PreviewEnv, "")
+	if _, err := buildCreateRequest(mustParse(t, "create", "--engine", "next")); errs.CodeOf(err) != errs.Unsupported {
+		t.Errorf("preview off: %v", err)
+	}
+	if _, err := buildCreateRequest(mustParse(t, "create", "--engine", "bogus")); errs.CodeOf(err) != errs.InvalidArgument {
+		t.Errorf("unknown engine: %v", err)
+	}
+	t.Setenv(engine.PreviewEnv, "1")
+	req, err := buildCreateRequest(mustParse(t, "create", "--engine", "next"))
+	if err != nil || req.Engine != engine.Next {
+		t.Fatalf("--engine next: %+v %v", req, err)
+	}
+	if _, err := buildCreateRequest(mustParse(t, "create", "--resume", "3", "--engine", "next")); errs.CodeOf(err) != errs.Usage {
+		t.Errorf("--resume --engine: %v", err)
 	}
 }
 

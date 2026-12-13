@@ -17,6 +17,7 @@ import (
 	"modavd/internal/buildinfo"
 	"modavd/internal/components"
 	"modavd/internal/emu"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/logx"
 	"modavd/internal/root"
@@ -63,6 +64,7 @@ func (s *server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		TimeZone        *string `json:"time_zone"`
 		Title           *string `json:"title"`
 		Index           *int    `json:"index"`
+		Engine          *string `json:"engine"`
 		MemoryMB        *int    `json:"memory_mb"`
 		CPU             *int    `json:"cpu"`
 		DataPartitionGB *int    `json:"data_partition_gb"`
@@ -79,6 +81,19 @@ func (s *server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		Language: body.Language, TimeZone: body.TimeZone,
 		DataPartitionGB: body.DataPartitionGB, FPS: body.FPS, Resolution: body.Resolution,
 		DPI: body.DPI, Orientation: body.Orientation}
+	if body.Engine != nil {
+		k, ok := engine.Parse(*body.Engine)
+		if !ok {
+			writeError(w, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", *body.Engine))
+			return
+		}
+		req.Engine = k
+	}
+	// The preview switch is enforced here as on the other entry points, before a job starts.
+	if _, err := avd.EngineSpec(req.Engine); err != nil {
+		writeError(w, err)
+		return
+	}
 	if body.Title != nil {
 		req.Title = *body.Title
 	}

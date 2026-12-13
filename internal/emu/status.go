@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
 )
@@ -171,6 +172,9 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 		Ports:      Ports{Console: ports.Console(i), Adb: ports.Adb(i), Grpc: ports.Grpc(i)},
 		Screencap:  Screencap{Shm: shmName(ports, i)},
 		Path:       in.Dir,
+	}
+	if in.Engine != engine.Classic {
+		info.Engine = string(in.Engine) // omitted for classic: its JSON does not change
 	}
 	// create's setup (createinit.go) is read before the getprop, which may wait up to statusAdbTimeout: its shutdown
 	// is what makes the getprop wait, and a setup that ends meanwhile would leave the qemu of the snapshot with no

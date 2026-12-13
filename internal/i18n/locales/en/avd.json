@@ -30,5 +30,19 @@
   "请手动删除这个链接和它指向的数据": "Delete this link and the data it points to by hand",
   "读不了实例目录 %s：%v": "Cannot read instance folder %s: %v",
   "帧率 %d 已调整为 %d（只有 15 / 30 / 60 三档）": "Frame rate %d changed to %d (only the steps 15 / 30 / 60)",
-  "帧率只能是 15、30 或 60": "Frame rate must be 15, 30 or 60"
+  "帧率只能是 15、30 或 60": "Frame rate must be 15, 30 or 60",
+  "实例的引擎这一版不认识，不能复制": "This version does not know the instance's engine, so it cannot be copied",
+  "升级 ModAVD，或者删掉 mas-avd.json 里不认识的 engine 值": "Update ModAVD, or remove the unknown engine value from mas-avd.json",
+  "只能在同类型之间复制：实例记录的是 %s，配置却是 %s": "Only instances of the same engine can be copied: the instance records %s but its configuration is %s",
+  "未知引擎": "Unknown engine",
+  "引擎 %q": "Engine %q",
+  "实例 %d 的引擎 %q 这一版不认识，不能修改设置": "This version does not know the engine %q of instance %d, so its settings cannot be changed",
+  "新引擎第一版不支持改数据盘大小或磁盘模式": "The first version of the new engine does not support changing the data disk size or mode",
+  "要改大小就删掉实例重建": "To change the size, delete the instance and create it again",
+  "未知引擎 %q（只能是 classic 或 next）": "Unknown engine %q (must be classic or next)",
+  "新引擎还是预览功能，还没有打开": "The new engine is still a preview and is not enabled",
+  "设置环境变量 %v=1 后再试": "Set the %v=1 environment variable and try again",
+  "这台电脑上跑不了%s（新引擎第一版只支持 Windows）": "%s cannot run on this computer (the first version of the new engine supports Windows only)",
+  "%s的系统镜像还没准备好：%s 不在": "The system image for %s is not ready: %s is missing",
+  "先下载 Android 37.0（google_apis x86_64）系统镜像再新建；下载入口会在后续版本加入": "Download the Android 37.0 (google_apis x86_64) system image before creating; the download entry will come in a later version"
 }

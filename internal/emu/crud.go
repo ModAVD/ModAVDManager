@@ -15,6 +15,7 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/bosskey"
 	"modavd/internal/diagnostics"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
@@ -50,7 +51,11 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 	}
 	// no size given: 自动扩盘 (autogrow.go)
 	manualDisk := req.DataPartitionGB != nil
-	memory, cpu, dataGB, err := avd.ValidateOptions(req.MemoryMB, req.CPU, req.DataPartitionGB)
+	spec, err := avd.EngineSpec(req.Engine)
+	if err != nil {
+		return nil, err
+	}
+	memory, cpu, dataGB, err := avd.ValidateOptionsFor(spec.Kind, req.MemoryMB, req.CPU, req.DataPartitionGB)
 	if err != nil {
 		return nil, err
 	}
@@ -124,10 +129,11 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 		return nil, err
 	}
 	in, err := avd.Create(m.Root, i, avd.CreateOptions{
+		Engine:         spec.Kind,
 		StockInstaller: req.StockInstaller,
 		Title:          req.Title, MemoryMB: memory, CPU: cpu, DataPartitionGB: dataGB, DataDiskManual: manualDisk, FPS: fps, Resolution: resolution,
 		DPI: dpi, Orientation: orientation,
-		Creating: !req.filesOnly,
+		Creating: !req.filesOnly && spec.Kind == engine.Classic,
 		Regional: regionalSettings,
 	})
 	if err != nil {
@@ -147,6 +153,14 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 	// it as well when it is missing, so a failure here costs nothing
 	if _, err := instsettings.EnsureTemplate(in.Dir); err != nil {
 		m.Log.Warnf("实例 %d 没能写设置文件模板 %s，开机时再补: %v", i, instsettings.Path(in.Dir), err)
+	}
+	if spec.Kind != engine.Classic {
+		// B2 stops at the files: the setup boot (and with it the bridge and first-boot init)
+		// is the classic flow; a next instance is left stopped and uninitialized for the
+		// boot tasks (B4/B5). No creation state, so it lists as a normal stopped instance.
+		lock.Unlock()
+		info := m.instanceInfo(ctx, in, nil, nil)
+		return &info, nil
 	}
 	if req.NoBridge {
 		// recorded, so no start installs it (bridge.go)

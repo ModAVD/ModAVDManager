@@ -317,5 +317,6 @@
   "（%d 个还没装）": " (%d not installed yet)",
   "（UDP 不通）": " (UDP unreachable)",
   "请提供要修改的更新设置": "Provide an update setting to change",
-  "缺少有效的按键方案版本号": "A valid keymap revision is required"
+  "缺少有效的按键方案版本号": "A valid keymap revision is required",
+  "未知引擎 %q（只能是 classic 或 next）": "Unknown engine %q (must be classic or next)"
 }
