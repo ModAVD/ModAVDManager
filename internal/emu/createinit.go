@@ -436,8 +436,15 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 		}
 		// Start (including a bridge restart) can say it left qemu running. The
 		// cleanup above has since stopped it; persist the final state instead.
-		if errs.CodeOf(err) == errs.Canceled && stopErr == nil {
-			err = errs.Wrap(errs.Canceled, err, "新建初始化已取消，已关机")
+		if errs.CodeOf(err) == errs.Canceled {
+			if stopErr == nil {
+				err = errs.Wrap(errs.Canceled, err, "新建初始化已取消，已关机")
+			} else {
+				// Keep the cancellation code, but do not hide that the cleanup could not
+				// confirm the shutdown: the emulator may still be running in the background.
+				err = errs.Wrap(errs.Canceled, err,
+					fmt.Sprintf("新建初始化已取消，但关机未确认：%s", errs.As(stopErr).Message))
+			}
 		}
 		logFile := ""
 		if sr != nil {
@@ -450,7 +457,13 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 		m.recordCreationFailure(i, err, logFile)
 		advice := e.Advice
 		if !installerUnsafe {
-			advice = fmt.Sprintf("用 modavd create --resume %d 重新初始化，或者 modavd delete %d --yes 删掉", i, i)
+			if errs.CodeOf(err) == errs.Canceled && stopErr != nil {
+				// The background emulator may still be running: confirm the shutdown before
+				// pointing the user at resuming or deleting the instance.
+				advice = fmt.Sprintf("先用 modavd stop %d 确认关机", i)
+			} else {
+				advice = fmt.Sprintf("用 modavd create --resume %d 重新初始化，或者 modavd delete %d --yes 删掉", i, i)
+			}
 		}
 		if logFile != "" {
 			advice += "；日志见 " + logFile
