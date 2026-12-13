@@ -184,11 +184,13 @@ func TestInstanceKindOf(t *testing.T) {
 // so only the process name is written; this root's own command line has its credential values masked.
 func TestRunningProcessesPrivacy(t *testing.T) {
 	const password = "fake-password-9d3f"
+	r := testutil.TempDir(t)
 	h := portProcessHost{Host: &fakeHost{sc: &scenario{}}, processes: []Process{
 		{PID: 10, Name: "emulator.exe", CommandLine: `C:\sdk\emulator\emulator.exe -avd other_avd --password ` + password},
-		{PID: 11, Name: "qemu-system-x86_64.exe", CommandLine: `qemu -avd mas_1 -ports 20010,20011 -http-proxy http://user:` + password + `@127.0.0.1:8080`},
+		{PID: 11, Name: "qemu-system-x86_64.exe", ExePath: filepath.Join(r, "emulator", "qemu-system-x86_64.exe"),
+			CommandLine: `qemu -avd mas_1 -ports 20010,20011 -http-proxy http://user:` + password + `@127.0.0.1:8080`},
 	}}
-	c := &collector{h: h, plan: root.PortPlan{Base: root.DefaultPortBase}, instances: []string{"mas_1"}}
+	c := &collector{root: r, h: h, plan: root.PortPlan{Base: root.DefaultPortBase}, instances: []string{"mas_1"}}
 	if err := c.runningAndAdb(); err != nil {
 		t.Fatal(err)
 	}
@@ -207,16 +209,70 @@ func TestRunningProcessesPrivacy(t *testing.T) {
 // TestRunningTargetsOnePerInstance: the launcher, qemu and the window program of one instance are one target
 // (qemu, with the console port), so the live state and the frame rate counters are taken once.
 func TestRunningTargetsOnePerInstance(t *testing.T) {
+	r := testutil.TempDir(t)
+	exe := func(name string) string { return filepath.Join(r, "emulator", name) }
 	h := portProcessHost{Host: &fakeHost{sc: &scenario{}}, processes: []Process{
-		{PID: 1, Name: "emulator.exe", CommandLine: `emulator.exe @mas_3`},
-		{PID: 2, Name: "fishtank.exe", CommandLine: `fishtank.exe @mas_3 -fishtank 20030`},
-		{PID: 3, Name: "qemu-system-x86_64.exe", CommandLine: `qemu -avd mas_3 -ports 20030,20031`},
+		{PID: 1, Name: "emulator.exe", ExePath: exe("emulator.exe"), CommandLine: `emulator.exe @mas_3`},
+		{PID: 2, Name: "fishtank.exe", ExePath: exe("fishtank.exe"), CommandLine: `fishtank.exe @mas_3 -fishtank 20030`},
+		{PID: 3, Name: "qemu-system-x86_64.exe", ExePath: exe("qemu-system-x86_64.exe"), CommandLine: `qemu -avd mas_3 -ports 20030,20031`},
 	}}
-	c := &collector{h: h, plan: root.PortPlan{Base: root.DefaultPortBase}, instances: []string{"mas_3"}}
+	c := &collector{root: r, h: h, plan: root.PortPlan{Base: root.DefaultPortBase}, instances: []string{"mas_3"}}
 	if err := c.runningAndAdb(); err != nil {
 		t.Fatal(err)
 	}
 	if len(c.running) != 1 || c.running[0].pid != 3 || c.running[0].consolePort != 20030 {
+		t.Fatalf("running = %+v", c.running)
+	}
+}
+
+// TestRunningProcessesOwnership: only a runtime registration naming this root's instance directory (or the
+// executable inside this root) claims a process. A registration naming another root excludes it; the shared SDK
+// path and a matching console port alone leave it unconfirmed (name and PID only, never the command line). One
+// target per instance stays one.
+func TestRunningProcessesOwnership(t *testing.T) {
+	r, la, other := testutil.TempDir(t), testutil.TempDir(t), testutil.TempDir(t)
+	runDir := filepath.Join(la, "Temp", "avd", "running")
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ownDir := filepath.Join(r, root.AvdDir, "mas_1.avd")
+	for name, dir := range map[string]string{
+		"pid_100.ini": filepath.Join(other, root.AvdDir, "mas_1.avd"),
+		"pid_101.ini": ownDir,
+	} {
+		if err := os.WriteFile(filepath.Join(runDir, name), []byte("[Global]\navd.dir = "+dir+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const p100, p102, p103 = "secret-100", "secret-102", "secret-103"
+	shared := `C:\shared\sdk\emulator\qemu-system-x86_64.exe`
+	h := portProcessHost{Host: &fakeHost{sc: &scenario{}}, processes: []Process{
+		{PID: 100, Name: "qemu-system-x86_64.exe", ExePath: shared,
+			CommandLine: `qemu -avd mas_1 -ports 20010,20011 --password ` + p100},
+		{PID: 101, Name: "qemu-system-x86_64.exe", CommandLine: `qemu -avd mas_1 -ports 20010,20011`},
+		{PID: 102, Name: "qemu-system-x86_64.exe", ExePath: filepath.Join(r, "emulator", "qemu-system-x86_64.exe"),
+			CommandLine: `qemu -avd mas_1 --password ` + p102},
+		{PID: 103, Name: "qemu-system-x86_64.exe", ExePath: shared,
+			CommandLine: `qemu -avd mas_1 -ports 20010,20011 --password ` + p103},
+	}}
+	c := &collector{root: r, h: h, plan: root.PortPlan{Base: root.DefaultPortBase}, instances: []string{"mas_1"},
+		opt: CollectOptions{getenv: func(string) string { return la }}}
+	if err := c.runningAndAdb(); err != nil {
+		t.Fatal(err)
+	}
+	out := strings.Join(c.lines, "\n")
+	for _, secret := range []string{p100, p102, p103} {
+		if strings.Contains(out, secret) {
+			t.Errorf("%s reached the summary:\n%s", secret, out)
+		}
+	}
+	if !strings.Contains(out, "登记指向别的实例目录") {
+		t.Errorf("the other root's registration is not excluded:\n%s", out)
+	}
+	if !strings.Contains(out, "归属没确认") {
+		t.Errorf("no unconfirmed process:\n%s", out)
+	}
+	if len(c.running) != 1 || c.running[0].pid != 101 || c.running[0].consolePort != 20010 {
 		t.Fatalf("running = %+v", c.running)
 	}
 }

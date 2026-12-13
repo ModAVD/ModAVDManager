@@ -920,57 +920,81 @@ func otherRootsInstance(plan root.PortPlan, avd string, port int) bool {
 	return err == nil && port != plan.Console(i)
 }
 
-// ownsEmulator reports whether process p of the emulator really belongs to this root's instance avd, by evidence
-// that is specific to this root. A matching -avd name is not evidence: every root names its instances mas_<i>.
-func (c *collector) ownsEmulator(p Process, avd string, port int) bool {
+// emulatorOwnership is what the evidence says about an emulator process and this root.
+type emulatorOwnership int
+
+const (
+	// ownershipUnknown: no evidence specific to this root. The -avd name, the shared SDK directory and a console
+	// port that matches the plan are all shared or copied between roots, so at most the name and PID may be written.
+	ownershipUnknown emulatorOwnership = iota
+	// ownershipExcluded: the runtime registration names another instance directory.
+	ownershipExcluded
+	// ownershipConfirmed: the runtime registration names this root's instance directory, or the executable is
+	// inside this root itself.
+	ownershipConfirmed
+)
+
+// ownsEmulator decides what the evidence says about emulator process p whose command line names this root's
+// instance avd and console port. Only evidence specific to this root confirms it: the runtime registration
+// naming this root's instance directory, or the executable inside this root. A registration naming another
+// directory excludes it; without one the name, the shared SDK path and the port prove nothing.
+func (c *collector) ownsEmulator(p Process, avd string, port int) emulatorOwnership {
 	idx, ok := instanceIndexOf(avd)
 	if !ok || !containsFold(c.instances, avd) {
-		return false
-	}
-	// The executable in this root's own directories: the strongest evidence, and all a launcher or the window
-	// program can leave.
-	if p.ExePath != "" && (pathInside(p.ExePath, c.root) || pathInside(p.ExePath, c.sdk())) {
-		return true
+		return ownershipExcluded
 	}
 	kind := engine.Classic
 	if k, known := c.engines[idx]; known {
 		kind = k
 	}
+	// Where this engine's qemu registers: the new engine's own isolated LOCALAPPDATA, the classic shared
+	// discovery directory. The file names the AVD directory it runs, so it tells roots apart.
+	dir := ""
+	if la := c.getenv("LOCALAPPDATA"); la != "" {
+		dir = filepath.Join(la, "Temp", "avd", "running")
+	}
 	if kind == engine.Next {
-		// The new engine's registration file lives in this root's isolated LOCALAPPDATA.
 		spec, _ := engine.For(engine.Next)
-		return c.runtimeFileNames(filepath.Join(c.root, spec.LocalAppDataRel, "Temp", "avd", "running"), p, idx)
+		dir = filepath.Join(c.root, spec.LocalAppDataRel, "Temp", "avd", "running")
 	}
-	// Classic: its existing ownership determination. The runtime file in the shared discovery directory names
-	// the AVD directory it runs; without one, the console port has to be this root's plan's.
-	if c.runtimeFileNames(filepath.Join(c.getenv("LOCALAPPDATA"), "Temp", "avd", "running"), p, idx) {
-		return true
+	want := filepath.Join(c.root, root.AvdDir, root.AvdName(idx)+".avd")
+	if named, ok := c.runtimeFileInstance(dir, p); ok {
+		if strings.EqualFold(filepath.Clean(named), filepath.Clean(want)) {
+			return ownershipConfirmed
+		}
+		return ownershipExcluded
 	}
-	return port != 0 && port == c.plan.Console(idx)
+	// The executable inside this root itself (not the shared SDK) is this root's alone.
+	if p.ExePath != "" && pathInside(p.ExePath, c.root) {
+		return ownershipConfirmed
+	}
+	return ownershipUnknown
 }
 
-// runtimeFileNames: the emulator's runtime file pid_<pid>.ini in dir belongs to p and names this root's instance
-// idx. A file older than p is an earlier process's leftover and does not count.
-func (c *collector) runtimeFileNames(dir string, p Process, idx int) bool {
+// runtimeFileInstance: the instance directory the emulator's runtime file pid_<pid>.ini in dir names for p
+// (avd.dir), when the file is p's own. A file older than p is an earlier process's leftover and does not count.
+func (c *collector) runtimeFileInstance(dir string, p Process) (string, bool) {
 	if dir == "" {
-		return false
+		return "", false
 	}
 	path := filepath.Join(dir, fmt.Sprintf("pid_%d.ini", p.PID))
 	st, err := os.Stat(path)
 	if err != nil || !st.Mode().IsRegular() || (!p.Started.IsZero() && st.ModTime().Before(p.Started)) {
-		return false
+		return "", false
 	}
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return false
+		return "", false
 	}
-	want := filepath.Join(c.root, root.AvdDir, root.AvdName(idx)+".avd")
 	for _, line := range strings.Split(string(b), "\n") {
 		if k, v, ok := strings.Cut(line, "="); ok && strings.EqualFold(strings.TrimSpace(k), "avd.dir") {
-			return strings.EqualFold(filepath.Clean(strings.TrimSpace(v)), filepath.Clean(want))
+			if v = strings.TrimSpace(v); v != "" {
+				return v, true
+			}
+			return "", false
 		}
 	}
-	return false
+	return "", false
 }
 
 // pathInside: path is dir or below it.
@@ -1168,7 +1192,11 @@ func (c *collector) runningAndAdb() error {
 			c.L(fmt.Sprintf("  端口 %d 不是本目录 %s 的（端口段 %d），是别的根目录的同名实例，跳过", port, avd, c.plan.Base))
 			continue
 		}
-		if !c.ownsEmulator(q, avd, port) {
+		switch c.ownsEmulator(q, avd, port) {
+		case ownershipExcluded:
+			c.L(fmt.Sprintf("  %s（pid %d）：登记指向别的实例目录，跳过", q.Name, q.PID))
+			continue
+		case ownershipUnknown:
 			c.L(fmt.Sprintf("  %s（pid %d）：归属没确认，只列名字和 PID，不列命令行", q.Name, q.PID))
 			continue
 		}
