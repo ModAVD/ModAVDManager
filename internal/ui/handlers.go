@@ -413,6 +413,7 @@ func (s *server) handleStop(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if runtime.GOOS == "windows" {
+			s.setProgress(j, jobProgress{Step: "stop", Message: fmt.Sprintf("实例 %d 正在准备关机", i), Total: progressTotal})
 			// A cancellation before Stop takes the restart lock would release
 			// the very lock that should reject this request.
 			opt.BeforeShutdown = prepare

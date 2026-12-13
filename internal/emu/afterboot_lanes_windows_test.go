@@ -11,7 +11,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -239,43 +238,49 @@ func TestAfterBootLanesKeepAWithdrawnStop(t *testing.T) {
 	s := newStartRun(t)
 	setCap(t, time.Hour)
 	withVar(t, &afterBootFindQemu, func(*Manager, int) (host.Process, bool, error) { return s.q, true, nil })
-	locked, unlocked := make(chan struct{}), make(chan struct{})
-	var once sync.Once
-	var unlock func()
+	shotReady, unlocked := make(chan struct{}), make(chan struct{})
 	s.m.ADB.Exec = func(c context.Context, args []string, stdout, stderr io.Writer) int {
 		cmd := strings.Join(args, " ")
 		switch {
-		case strings.Contains(cmd, "modavd-dldisk.sh daemon"):
-			once.Do(func() {
-				if !s.m.recordStoppedQemu(s.i, s.q) {
-					t.Error("could not record the stop")
-				}
-				l, err := s.m.lock(context.Background(), s.i, "stop", time.Second, "正在关机")
-				if err != nil {
-					t.Error(err)
-				}
-				unlock = func() {
-					if l != nil {
-						l.Unlock()
-					}
-				}
-				close(locked)
-			})
 		case strings.Contains(cmd, "hide_error_dialogs"):
-			// the settings lane ends this step with the stop requested: its next halt sees it. The request is taken
-			// back right after, well before the start's own 250 ms watch is sure to look.
-			<-locked
-			defer time.AfterFunc(30*time.Millisecond, func() { unlock(); close(unlocked) })
+			// Both callbacks must be running before the stop can make any lane skip a step.
+			select {
+			case <-shotReady:
+			case <-time.After(15 * time.Second):
+				t.Error("screenshot lane did not start")
+				return 1
+			}
+			if !s.m.recordStoppedQemu(s.i, s.q) {
+				t.Error("could not record the stop")
+			}
+			l, err := s.m.lock(c, s.i, "stop", time.Second, "正在关机")
+			if err != nil {
+				t.Error(err)
+				close(unlocked)
+				return 1
+			}
+			// The settings lane sees the stop at its next halt. Withdraw it
+			// before the screenshot lane finishes this step.
+			defer time.AfterFunc(30*time.Millisecond, func() { l.Unlock(); close(unlocked) })
 		case strings.Contains(cmd, "SurfaceFlinger 1004"):
-			// the screenshot lane is mid-step through the whole stop and finishes it after the take-back: the stop
-			// its neighbour saw still holds it
-			<-unlocked
+			close(shotReady)
+			select {
+			case <-unlocked:
+			case <-time.After(15 * time.Second):
+				t.Error("stop was not withdrawn")
+				return 1
+			}
 		}
 		return fakeAdbInProcess(c, args, stdout, stderr)
 	}
 	// an error, not online: the end of a start that writes the setup done is not reached
 	if _, err := s.start(context.Background(), nil); err == nil {
 		t.Fatal("started as if never stopped")
+	}
+	select {
+	case <-unlocked:
+	default:
+		t.Fatal("start ended before the stop was withdrawn")
 	}
 	cmds := adbLogCommands(t)
 	for _, sub := range []string{"current_clocksource", "write_cache"} {

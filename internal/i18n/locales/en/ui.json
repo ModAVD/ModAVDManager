@@ -124,6 +124,7 @@
   "实例 %d 正在%s，一台实例都没关": "Instance %d is busy (%s); no instance was shut down",
   "实例 %d 正在%s，等它做完再试": "Instance %d is busy (%s). Try again when it finishes",
   "实例 %d 正在关机": "Instance %d is shutting down",
+  "实例 %d 正在准备关机": "Instance %d is preparing to shut down",
   "实例 %d 正在刷入 %d 个 KernelSU 模块（会冷启动一次）": "Instance %d is flashing %d KernelSU modules (will cold boot once)",
   "实例 %d 正在安装 %s": "Instance %d: installing %s",
   "实例 %d 正在新建，一台实例都没关": "Instance %d is being created; no instance was shut down",

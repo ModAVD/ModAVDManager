@@ -49,6 +49,17 @@ async function harness() {
   return { cards: cards.namespace, actions: cache.get('actions.js').namespace, state, requests, notices };
 }
 
+test('a late stop response cannot erase progress already received from the event stream', async () => {
+  const { actions, state } = await harness();
+  const job = { id: 'stop1', kind: 'stop', index: 3, state: 'running' };
+  const progress = { step: 'stop', done: 0, message: '实例 3 正在准备关机' };
+  actions.onJob({ ...job, progress });
+  actions.onJob({ ...job, progress: null });
+  assert.equal(state.jobs.get(job.id).progress, progress);
+  actions.onJob({ ...job, state: 'done' });
+  assert.equal(state.jobs.get(job.id).state, 'done');
+});
+
 test('a shutdown that canceled startup reports the shutdown cause', async () => {
   const h = await harness();
   const start = { kind: 'start', index: 3, state: 'canceled' };

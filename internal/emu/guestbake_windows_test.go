@@ -20,6 +20,39 @@ import (
 	"modavd/internal/win"
 )
 
+func TestUnbakeStaleReportsEachTarget(t *testing.T) {
+	old := gfLine(gfVK, "BAKED_OLD a") + gfLine(gfNDK, "BAKED_OLD b")
+	failed := map[string]bool{gfVK.GuestPath: true, gfNDK.GuestPath: true}
+	for _, tc := range []struct{ status, warning string }{
+		{"FAILED delete", "没能从覆盖层删掉"},
+		{"", "未收到"},
+		{"NOT_BAKED", ""},
+	} {
+		m, lines := recordingManager()
+		fx := guestFixIO{remote: fakeLibFixRemote}
+		fx.shell = func(string, time.Duration) adb.Result {
+			out := gfLine(gfVK, "UNBAKED")
+			if tc.status != "" {
+				out += gfLine(gfNDK, tc.status)
+			}
+			return adb.Result{Out: out + "DONE\r\n"}
+		}
+		m.unbakeStale(3, fx, gfAll, old, failed)
+		got := *lines
+		if len(got) == 0 || got[0].level != logx.Info || !strings.Contains(got[0].msg, gfVK.GuestPath+"）换不了新版，已删掉") {
+			t.Fatalf("%q: missing success for Vulkan: %v", tc.status, got)
+		}
+		if tc.warning == "" {
+			if len(got) != 1 {
+				t.Errorf("%q: unexpected log: %v", tc.status, got)
+			}
+		} else if len(got) != 2 || got[1].level != logx.Warn || !strings.Contains(got[1].msg, tc.warning) ||
+			!strings.Contains(got[1].msg, gfNDK.GuestPath) || !strings.Contains(got[1].msg, "下次开机再试") {
+			t.Errorf("%q: missing retry warning for NDK: %v", tc.status, got)
+		}
+	}
+}
+
 // TestBakeWith: the one guest command a boot runs (unbake, then bake with the image id; with direct chaining's init
 // script, its cache written first), and when there is none: no image record (unbake still runs when switched off), another modavd holding the bridge lock, libfix.sh not pushed.
 func TestBakeWith(t *testing.T) {
