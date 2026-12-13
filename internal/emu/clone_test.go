@@ -5,13 +5,17 @@ package emu
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/windows"
 
 	"modavd/internal/avd"
 	"modavd/internal/bosskey"
@@ -216,6 +220,95 @@ func TestCloneCopiesInstance(t *testing.T) {
 	res, err = m.Clone(context.Background(), 0, CloneRequest{})
 	if err != nil || res.Instance.Index != 2 || res.Instance.Title != "mas_2" {
 		t.Fatalf("second clone: %+v %v", res, err)
+	}
+}
+
+// sparseTestFile makes a sparse file: logical bytes long, with data only at the given offsets. It returns what the
+// file occupies on disk.
+func sparseTestFile(t *testing.T, path string, logical int64, chunks map[int64][]byte) uint64 {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var returned uint32
+	if err := windows.DeviceIoControl(windows.Handle(f.Fd()), windows.FSCTL_SET_SPARSE, nil, 0, nil, 0, &returned, nil); err != nil {
+		if err == windows.ERROR_INVALID_FUNCTION || err == windows.ERROR_NOT_SUPPORTED {
+			t.Skipf("this volume cannot make sparse files: %v", err)
+		}
+		t.Fatal(err)
+	}
+	for off, b := range chunks {
+		if _, err := f.WriteAt(b, off); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.Truncate(logical); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	return uint64(cloneOccupied(path, logical))
+}
+
+func fileHash(t *testing.T, path string) [sha256.Size]byte {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		t.Fatal(err)
+	}
+	var out [sha256.Size]byte
+	copy(out[:], h.Sum(nil))
+	return out
+}
+
+// The new engine's raw data disk is sparse: copying it byte by byte would write its whole logical
+// size. The plan counts what it occupies and the copy keeps the holes.
+func TestCloneSparseDataDiskStaysSparse(t *testing.T) {
+	m, _ := opsTestManager(t)
+	srcDir, dstDir := t.TempDir(), t.TempDir()
+	const logical = 64 << 20
+	payload := bytes.Repeat([]byte("sparse data "), 4096)
+	src := filepath.Join(srcDir, "userdata.img")
+	occupied := sparseTestFile(t, src, logical, map[int64][]byte{
+		0:              []byte("header"),
+		4 << 20:        payload,
+		logical - 4096: []byte("tail"),
+	})
+	if occupied >= logical/4 {
+		t.Fatalf("the source is not sparse: %d of %d", occupied, logical)
+	}
+	files, need, err := m.clonePlan(context.Background(), srcDir)
+	if err != nil || len(files) != 1 {
+		t.Fatalf("plan %v: %v", files, err)
+	}
+	if need != int64(occupied) || need >= logical/4 {
+		t.Errorf("plan counts %d bytes, the file occupies %d of %d", need, occupied, logical)
+	}
+	copied, err := m.cloneCopy(context.Background(), 6, srcDir, dstDir, files, need, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(dstDir, "userdata.img")
+	target := cloneOccupied(dst, logical)
+	if target >= logical/4 {
+		t.Errorf("the copy occupies %d of %d: not sparse", target, logical)
+	}
+	if copied != int64(occupied) {
+		t.Errorf("copied %d bytes, the source occupies %d", copied, occupied)
+	}
+	if a, b := fileHash(t, src), fileHash(t, dst); a != b {
+		t.Errorf("the copy's content differs: %x != %x", a, b)
+	}
+	if fi, err := os.Stat(dst); err != nil || fi.Size() != logical {
+		t.Errorf("the copy's length: %v %v", fi, err)
 	}
 }
 
