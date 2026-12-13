@@ -1256,5 +1256,14 @@
   "高于正常": "above normal",
   "高": "high",
   "实时": "realtime",
+  "（固定）": " (fixed)",
+  "这个版本还不能初始化新引擎的实例": "This version cannot initialize instances of the new engine yet",
+  "实例 %d 用的是未知引擎 %q，不能初始化": "Instance %d uses an unknown engine %q and cannot be initialized",
+  "这个版本还不能开新引擎的实例": "This version cannot start instances of the new engine yet",
+  "实例 %d 用的是未知引擎 %q，不能开机": "Instance %d uses an unknown engine %q and cannot be started",
+  "新引擎第一版不支持%s": "The first version of the new engine does not support %s",
+  "实例 %d 用的是未知引擎 %q，不能使用%s": "Instance %d uses an unknown engine %q and cannot use %s",
+  "执行桥": "the execution bridge",
+  "Google Play 商店": "Google Play Store",
   "宿主 CPU 前几名：%v": null
 }
