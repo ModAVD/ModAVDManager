@@ -91,6 +91,13 @@ func (m *Manager) SetWindowVisible(ctx context.Context, i int, visible bool) (*W
 	if in.Engine == engine.Next && visible && !windowed {
 		if wp, started := m.attachWindow(ctx, in, p); started {
 			pid, windowed, attached = wp.PID, true, true
+		} else if problem := windowProgramProblem(m.Root); problem != nil {
+			// Starting the window program is the only way to show a window here: say why it cannot run
+			// instead of reporting no windows as if the instance simply had none.
+			if err := ctxErr(ctx); err != nil {
+				return nil, err
+			}
+			return nil, problem
 		}
 	}
 	if attached {

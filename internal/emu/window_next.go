@@ -21,6 +21,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,6 +29,7 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/avd"
 	"modavd/internal/engine"
+	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/keymap"
 	"modavd/internal/root"
@@ -116,10 +118,70 @@ func (m *Manager) removeWindowRecordIf(i int, rec windowRecord) {
 	}
 }
 
-// windowProgramExe is <sdk>\emulator\fishtank.exe: next to the classic engine, not in the new
-// engine's directory (ENGINE-DESIGN §7.7).
+// windowProgramDir is <sdk>\emulator: the classic engine's directory, where the window program ships
+// (next to emulator.exe), not the new engine's (ENGINE-DESIGN §7.7).
+func windowProgramDir(r *root.Root) string {
+	return filepath.Join(r.RuntimeSDK(), "emulator")
+}
+
+// windowProgramExe is <sdk>\emulator\fishtank.exe.
 func windowProgramExe(r *root.Root) string {
-	return filepath.Join(r.RuntimeSDK(), "emulator", windowProgramName)
+	return filepath.Join(windowProgramDir(r), windowProgramName)
+}
+
+// windowProgramLib is one DLL fishtank.exe imports directly, with where the classic engine keeps
+// it (relative to the engine directory; "" is its root).
+type windowProgramLib struct {
+	Name string
+	Dir  string
+}
+
+// windowProgramLibs: the non-system DLLs fishtank.exe imports directly, where the shipped classic
+// engine keeps them (the self-contained window build keeps the Qt ones next to the exe; the classic
+// engine has them in lib64\qt\lib, which is why PATH gets that directory). Windows' own DLLs
+// (kernel32, api-ms-win-crt-*, d3d9, ...) are not listed: the system provides them.
+var windowProgramLibs = []windowProgramLib{
+	{"libabseil_dll.dll", ""},
+	{"libandroid-emu-agents.dll", ""},
+	{"libandroid-emu-base-logging.dll", ""},
+	{"libandroid-emu-curl.dll", ""},
+	{"libandroid-emu-metrics.dll", ""},
+	{"libandroid-emu-protos.dll", ""},
+	{"liblibprotobuf.dll", ""},
+	{"MSVCP140.dll", ""},
+	{"VCRUNTIME140.dll", ""},
+	{"VCRUNTIME140_1.dll", ""},
+	{"Qt6CoreAndroidEmu.dll", filepath.Join("lib64", "qt", "lib")},
+	{"Qt6GuiAndroidEmu.dll", filepath.Join("lib64", "qt", "lib")},
+	{"Qt6NetworkAndroidEmu.dll", filepath.Join("lib64", "qt", "lib")},
+	{"Qt6SvgAndroidEmu.dll", filepath.Join("lib64", "qt", "lib")},
+	{"Qt6SvgWidgetsAndroidEmu.dll", filepath.Join("lib64", "qt", "lib")},
+	{"Qt6WebChannelAndroidEmu.dll", filepath.Join("lib64", "qt", "lib")},
+	{"Qt6WebEngineCoreAndroidEmu.dll", filepath.Join("lib64", "qt", "lib")},
+	{"Qt6WebEngineWidgetsAndroidEmu.dll", filepath.Join("lib64", "qt", "lib")},
+	{"Qt6WebSocketsAndroidEmu.dll", filepath.Join("lib64", "qt", "lib")},
+	{"Qt6WidgetsAndroidEmu.dll", filepath.Join("lib64", "qt", "lib")},
+}
+
+// windowProgramProblem is what this installation still lacks for the window program: nil when it can
+// run. The executable has to be there, and every DLL it imports directly has to be where the classic
+// engine keeps it; Windows would otherwise show its own "DLL not found" box instead of the program.
+func windowProgramProblem(r *root.Root) error {
+	dir := windowProgramDir(r)
+	if st, err := os.Stat(filepath.Join(dir, windowProgramName)); err != nil || st.IsDir() {
+		return errs.Newf(errs.NotReady, "这个安装里没有窗口程序（%s 不存在）", filepath.Join(dir, windowProgramName))
+	}
+	var missing []string
+	for _, lib := range windowProgramLibs {
+		rel := filepath.Join(lib.Dir, lib.Name)
+		if st, err := os.Stat(filepath.Join(dir, rel)); err != nil || st.IsDir() {
+			missing = append(missing, rel)
+		}
+	}
+	if len(missing) > 0 {
+		return errs.Newf(errs.NotReady, "窗口程序缺库：%s", strings.Join(missing, "、"))
+	}
+	return nil
 }
 
 // windowProgramArgs is the window program's argument list.
@@ -202,13 +264,15 @@ func (m *Manager) windowProgramOf(i int, q *host.Process) (host.Process, bool) {
 }
 
 // windowProgramEnv is the window program's environment: the engine's (per-root LOCALAPPDATA and
-// ANDROID_TMP, the private adb server port among them) and the keymap context. A keymap that cannot
-// be handed over is a warning, not a reason not to open the window.
+// ANDROID_TMP, the private adb server port among them), what reusing the classic engine's Qt needs
+// (windowProgramRuntimeEnv), and the keymap context. A keymap that cannot be handed over is a
+// warning, not a reason not to open the window.
 func (m *Manager) windowProgramEnv(i int) ([]string, error) {
 	env, err := m.emulatorEnv(engine.Next, i, m.Root.ShaderCacheDir())
 	if err != nil {
 		return nil, err
 	}
+	env = windowProgramRuntimeEnv(m.Root, env)
 	if !root.CurrentPlatform().Windows() {
 		return env, nil
 	}
@@ -224,6 +288,41 @@ func (m *Manager) windowProgramEnv(i int) ([]string, error) {
 		attach = false
 	}
 	return append(env, keymapLaunchEnv(m.Root, i, attach)...), nil
+}
+
+// windowProgramRuntimeEnv is env with the classic engine's Qt runtime made findable by the window
+// program: the engine directory, lib64 and lib64\qt\lib in front of PATH (the Qt DLLs are in
+// lib64\qt\lib there), and the plugin / WebEngine lookups pointed at the classic engine's layout.
+// Comparing the self-contained window build that runs on the machine with the shipped classic
+// engine: plugins are in lib64\qt\plugins in both; QtWebEngineProcess.exe in lib64\qt\bin in both;
+// the WebEngine resources and qtwebengine_locales are the ones under lib64\qt in both (the build
+// also duplicates them next to the process, the classic engine does not).
+func windowProgramRuntimeEnv(r *root.Root, env []string) []string {
+	dir := windowProgramDir(r)
+	lib64 := filepath.Join(dir, "lib64")
+	qt := filepath.Join(lib64, "qt")
+	env = prependPath(env, dir, lib64, filepath.Join(qt, "lib"))
+	return append(env,
+		"QT_PLUGIN_PATH="+filepath.Join(qt, "plugins"),
+		"QT_QPA_PLATFORM_PLUGIN_PATH="+filepath.Join(qt, "plugins", "platforms"),
+		"QTWEBENGINEPROCESS_PATH="+filepath.Join(qt, "bin", "QtWebEngineProcess.exe"),
+		"QTWEBENGINE_RESOURCES_PATH="+filepath.Join(qt, "resources"),
+		"QTWEBENGINE_LOCALES_PATH="+filepath.Join(qt, "translations", "qtwebengine_locales"),
+	)
+}
+
+// prependPath puts dirs in front of PATH: the last PATH entry (the one Windows uses when there are
+// several), or a new one when env has none. Other names and entries are left alone.
+func prependPath(env []string, dirs ...string) []string {
+	prefix := strings.Join(dirs, string(os.PathListSeparator))
+	env = slices.Clone(env)
+	for i := len(env) - 1; i >= 0; i-- {
+		if k, v, ok := strings.Cut(env[i], "="); ok && strings.EqualFold(k, "PATH") {
+			env[i] = "PATH=" + prefix + string(os.PathListSeparator) + v
+			return env
+		}
+	}
+	return append(env, "PATH="+prefix)
 }
 
 // startWindowProgram starts instance i's window program after its engine process q (launched or
@@ -247,8 +346,8 @@ func (m *Manager) startWindowProgram(ctx context.Context, in *avd.Instance, q ho
 		return host.Process{}, false
 	}
 	exe := windowProgramExe(m.Root)
-	if st, err := os.Stat(exe); err != nil || st.IsDir() {
-		m.Log.Warnf("ModAVD 实例 %d 的窗口程序没起来（%s 不存在），实例照常无头运行", i, exe)
+	if err := windowProgramProblem(m.Root); err != nil {
+		m.Log.Warnf("ModAVD 实例 %d 的窗口程序没起来（%v），实例照常无头运行", i, err)
 		return host.Process{}, false
 	}
 	env, err := m.windowProgramEnv(i)
@@ -259,7 +358,9 @@ func (m *Manager) startWindowProgram(ctx context.Context, in *avd.Instance, q ho
 	logPath := filepath.Join(m.Root.LogsDir(), root.AvdName(i)+"-window.log")
 	rotateLog(logPath, bootWatchLogMax)
 	args := windowProgramArgs(in.Name, m.windowConsole(i, &q), m.Root.AdbServerPort())
-	p, err := windowProgramSpawn(exe, args, host.StartOptions{Dir: filepath.Dir(exe), Env: env, OutputPath: logPath})
+	// NoErrorDialogs: a DLL the check above cannot see (an indirect one) must not pop up Windows' own box.
+	p, err := windowProgramSpawn(exe, args, host.StartOptions{Dir: windowProgramDir(m.Root), Env: env,
+		OutputPath: logPath, NoErrorDialogs: true})
 	if err != nil {
 		m.Log.Warnf("ModAVD 实例 %d 的窗口程序没起来（%v），实例照常无头运行", i, err)
 		return host.Process{}, false

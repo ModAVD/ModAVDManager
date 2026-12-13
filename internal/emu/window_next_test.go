@@ -212,13 +212,9 @@ func TestWindowedBootStartsWindowProgram(t *testing.T) {
 	}
 	q := fakeProcessAt(900, time.Now().Add(-time.Minute))
 	p := windowProgramFor(i, time.Now())
+	writeWindowProgramExe(t, m)
+	writeWindowProgramLibs(t, m)
 	exe := windowProgramExe(m.Root)
-	if err := os.MkdirAll(filepath.Dir(exe), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(exe, []byte("fake"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	want := []string{"@mas_6", "-fishtank", strconv.Itoa(m.Root.Ports().Console(i)), "-adb-server-port", "20391", "-verbose"}
 	f := &windowFakes{
 		find:    func(uint32) (host.Process, bool) { return host.Process{}, false },
@@ -248,6 +244,12 @@ func TestWindowedBootStartsWindowProgram(t *testing.T) {
 	}
 	if !slices.Equal(gotArgs, want) {
 		t.Errorf("args = %q, want %q", gotArgs, want)
+	}
+	if gotOpts.Dir != windowProgramDir(m.Root) {
+		t.Errorf("working directory = %q, want the engine directory %q", gotOpts.Dir, windowProgramDir(m.Root))
+	}
+	if !gotOpts.NoErrorDialogs {
+		t.Error("the window program was started without NoErrorDialogs")
 	}
 	local, tmp := nextEngineEnvDirs(m.Root)
 	for key, want := range map[string]string{
@@ -282,12 +284,14 @@ func TestWindowProgramFailuresOnlyWarn(t *testing.T) {
 		{name: "missing executable", setup: func(*testing.T, *Manager, *windowFakes) {}, want: "不存在"},
 		{name: "spawn fails", setup: func(t *testing.T, m *Manager, f *windowFakes) {
 			writeWindowProgramExe(t, m)
+			writeWindowProgramLibs(t, m)
 			f.spawn = func(string, []string, host.StartOptions) (host.Process, error) {
 				return host.Process{}, os.ErrPermission
 			}
 		}, want: "没起来"},
 		{name: "exits at once", setup: func(t *testing.T, m *Manager, f *windowFakes) {
 			writeWindowProgramExe(t, m)
+			writeWindowProgramLibs(t, m)
 			f.spawn = func(string, []string, host.StartOptions) (host.Process, error) {
 				return windowProgramFor(6, time.Now()), nil
 			}
@@ -318,13 +322,30 @@ func TestWindowProgramFailuresOnlyWarn(t *testing.T) {
 
 func writeWindowProgramExe(t *testing.T, m *Manager) {
 	t.Helper()
-	exe := windowProgramExe(m.Root)
-	if err := os.MkdirAll(filepath.Dir(exe), 0o755); err != nil {
-		t.Fatal(err)
+	writeTestFile(t, windowProgramExe(m.Root), "fake")
+}
+
+// writeWindowProgramLibs creates every DLL the window program imports directly at the place the
+// classic engine keeps it.
+func writeWindowProgramLibs(t *testing.T, m *Manager) {
+	t.Helper()
+	for _, lib := range windowProgramLibs {
+		writeTestFile(t, filepath.Join(windowProgramDir(m.Root), lib.Dir, lib.Name), "fake")
 	}
-	if err := os.WriteFile(exe, []byte("fake"), 0o644); err != nil {
-		t.Fatal(err)
+}
+
+// dropWindowProgramLib removes one DLL, to see the check refuse the start.
+func dropWindowProgramLib(t *testing.T, m *Manager, name string) {
+	t.Helper()
+	for _, lib := range windowProgramLibs {
+		if lib.Name == name {
+			if err := os.Remove(filepath.Join(windowProgramDir(m.Root), lib.Dir, lib.Name)); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
 	}
+	t.Fatalf("%s is not in windowProgramLibs", name)
 }
 
 // TestAttachWindowToRunningNext: window show on a running headless new instance starts the window
@@ -358,6 +379,7 @@ func TestAttachWindowToRunningNext(t *testing.T) {
 	}
 	f.install(t)
 	writeWindowProgramExe(t, m)
+	writeWindowProgramLibs(t, m)
 
 	res, err := m.SetWindowVisible(context.Background(), i, true)
 	if err != nil || res.Windows != 2 || spawns != 1 {
@@ -495,5 +517,147 @@ func TestWindowTargetClassicIsQemuPID(t *testing.T) {
 	pid, windowed, known := m.windowTargetOf(1, p)
 	if pid != p.PID || windowed || !known {
 		t.Fatalf("windowTargetOf = %d %v %v", pid, windowed, known)
+	}
+}
+
+// TestWindowProgramCheck: the start check needs fishtank.exe and every DLL it imports directly, each
+// where the classic engine keeps it.
+func TestWindowProgramCheck(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, m *Manager)
+		want  string
+	}{
+		{name: "missing executable", setup: func(*testing.T, *Manager) {}, want: "这个安装里没有窗口程序"},
+		{name: "missing root library", setup: func(t *testing.T, m *Manager) {
+			writeWindowProgramExe(t, m)
+			writeWindowProgramLibs(t, m)
+			dropWindowProgramLib(t, m, "MSVCP140.dll")
+		}, want: "窗口程序缺库"},
+		{name: "missing Qt library", setup: func(t *testing.T, m *Manager) {
+			writeWindowProgramExe(t, m)
+			writeWindowProgramLibs(t, m)
+			dropWindowProgramLib(t, m, "Qt6WebEngineCoreAndroidEmu.dll")
+		}, want: filepath.Join("lib64", "qt", "lib", "Qt6WebEngineCoreAndroidEmu.dll")},
+		{name: "all there", setup: func(t *testing.T, m *Manager) {
+			writeWindowProgramExe(t, m)
+			writeWindowProgramLibs(t, m)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, _ := opsTestManager(t)
+			tc.setup(t, m)
+			err := windowProgramProblem(m.Root)
+			if tc.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("problem = %v, want %q", err, tc.want)
+			}
+			if errs.CodeOf(err) != errs.NotReady {
+				t.Errorf("code = %s, want not_ready", errs.CodeOf(err))
+			}
+		})
+	}
+}
+
+// TestWindowProgramNotStartedWhenIncomplete: without fishtank.exe or with one DLL missing nothing is
+// started, and the warning names what is missing.
+func TestWindowProgramNotStartedWhenIncomplete(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, m *Manager)
+		want  string
+	}{
+		{name: "missing executable", setup: func(*testing.T, *Manager) {}, want: "这个安装里没有窗口程序"},
+		{name: "missing library", setup: func(t *testing.T, m *Manager) {
+			writeWindowProgramExe(t, m)
+			writeWindowProgramLibs(t, m)
+			dropWindowProgramLib(t, m, "VCRUNTIME140.dll")
+		}, want: "窗口程序缺库"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, logs := opsTestManager(t)
+			i := nextInstance(t, m)
+			inst, err := m.instance(i)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.setup(t, m)
+			spawned := false
+			f := &windowFakes{spawn: func(string, []string, host.StartOptions) (host.Process, error) {
+				spawned = true
+				return windowProgramFor(i, time.Now()), nil
+			}}
+			f.install(t)
+			if _, ok := m.startWindowProgram(context.Background(), inst, fakeProcessAt(900, time.Now().Add(-time.Minute))); ok {
+				t.Fatal("reported a running window program")
+			}
+			if spawned {
+				t.Fatal("started the window program although it cannot run")
+			}
+			if msgs := strings.Join(logs.Messages(), "\n"); !strings.Contains(msgs, tc.want) {
+				t.Fatalf("warnings %q do not contain %q", msgs, tc.want)
+			}
+		})
+	}
+}
+
+// TestWindowProgramEnv: the child gets the classic engine's Qt directories in front of PATH and the
+// plugin / WebEngine lookups of its layout; the manager's own environment is not changed.
+func TestWindowProgramEnv(t *testing.T) {
+	m, _ := opsTestManager(t)
+	i := nextInstance(t, m)
+	origPath := `C:\Windows\system32;C:\Windows`
+	t.Setenv("PATH", origPath)
+	env, err := m.windowProgramEnv(i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := windowProgramDir(m.Root)
+	wantPath := strings.Join([]string{dir, filepath.Join(dir, "lib64"), filepath.Join(dir, "lib64", "qt", "lib")}, ";") +
+		";" + origPath
+	if got, ok := lastEnv(env, "PATH"); !ok || got != wantPath {
+		t.Errorf("PATH = %q %v, want %q", got, ok, wantPath)
+	}
+	for key, want := range map[string]string{
+		"QT_PLUGIN_PATH":              filepath.Join(dir, "lib64", "qt", "plugins"),
+		"QT_QPA_PLATFORM_PLUGIN_PATH": filepath.Join(dir, "lib64", "qt", "plugins", "platforms"),
+		"QTWEBENGINEPROCESS_PATH":     filepath.Join(dir, "lib64", "qt", "bin", "QtWebEngineProcess.exe"),
+		"QTWEBENGINE_RESOURCES_PATH":  filepath.Join(dir, "lib64", "qt", "resources"),
+		"QTWEBENGINE_LOCALES_PATH":    filepath.Join(dir, "lib64", "qt", "translations", "qtwebengine_locales"),
+	} {
+		if got, ok := lastEnv(env, key); !ok || got != want {
+			t.Errorf("%s = %q %v, want %q", key, got, ok, want)
+		}
+	}
+	// The manager's own process keeps its environment: only the child's env list was changed.
+	for _, key := range []string{"QT_PLUGIN_PATH", "QTWEBENGINE_RESOURCES_PATH", "QTWEBENGINEPROCESS_PATH"} {
+		if got := os.Getenv(key); got != "" {
+			t.Errorf("%s leaked into the manager's own environment: %q", key, got)
+		}
+	}
+	if got := os.Getenv("PATH"); got != origPath {
+		t.Errorf("the manager's PATH changed: %q", got)
+	}
+}
+
+// TestWindowShowWithoutWindowProgram: asking to show a new instance's window when the window program
+// cannot run is an error that names the reason, not a silent "no windows".
+func TestWindowShowWithoutWindowProgram(t *testing.T) {
+	m, _ := opsTestManager(t)
+	i := nextInstance(t, m)
+	q := fakeProcessAt(900, time.Now().Add(-time.Minute))
+	savedScan := qemuScan
+	qemuScan = func([]int) map[int]host.Process { return map[int]host.Process{i: q} }
+	defer func() { qemuScan = savedScan }()
+	f := &windowFakes{find: func(uint32) (host.Process, bool) { return host.Process{}, false }}
+	f.install(t)
+	_, err := m.SetWindowVisible(context.Background(), i, true)
+	if err == nil || !strings.Contains(err.Error(), "这个安装里没有窗口程序") {
+		t.Fatalf("show without a window program: %v", err)
 	}
 }
