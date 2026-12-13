@@ -208,6 +208,11 @@ func next() Spec {
 		GuestABI:    "x86_64",
 		GuestArch:   "x86_64",
 		ConfigKeys:  map[string]string{"trampoline.force_version": "10"},
+		// Per-root process directories (ENGINE-DESIGN §2.6): the new engine's
+		// exit wipes the shared discovery directory, and its launcher checks
+		// that ANDROID_TMP belongs to the current user.
+		LocalAppDataRel: filepath.Join("runtime", "next", "localappdata"),
+		AndroidTmpRel:   filepath.Join("runtime", "next", "tmp"),
 		MemoryChoices: []int{
 			3072, 4096, 6144,
 		},

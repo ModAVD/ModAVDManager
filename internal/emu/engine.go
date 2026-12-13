@@ -1,6 +1,8 @@
 package emu
 
 import (
+	"path/filepath"
+
 	"modavd/internal/adb"
 	"modavd/internal/avd"
 	"modavd/internal/engine"
@@ -102,8 +104,16 @@ func requireDiskTrimEngine(in *avd.Instance) error {
 // host or emu types stays here; engine.Spec is the pure data.
 type engineOps interface {
 	Spec() engine.Spec
-	LaunchArgs(avdName string, console, memoryMB int, o launchOptions, qemuExtra ...string) []string
+	LaunchArgs(avdName string, console, memoryMB int, o launchOptions, qemuExtra ...string) ([]string, error)
 	ClaimProcess(r *root.Root, p host.Process, i int) bool
+}
+
+// launcherExe is an engine's emulator executable:
+// <sdk>\emulator\<Spec.Dir>\<Spec.Launcher>. For the classic engine it is
+// exactly Root.EmulatorExe().
+func launcherExe(r *root.Root, k engine.Kind) string {
+	spec, _ := engine.For(k)
+	return filepath.Join(r.RuntimeSDK(), "emulator", spec.Dir, spec.Launcher)
 }
 
 // opsFor is the behavior of an engine kind. Unknown kinds get none: an
@@ -113,6 +123,8 @@ func opsFor(k engine.Kind) engineOps {
 	switch k {
 	case "", engine.Classic:
 		return classicOps{}
+	case engine.Next:
+		return nextOps{}
 	}
 	return nil
 }
@@ -126,8 +138,8 @@ func (classicOps) Spec() engine.Spec {
 	return s
 }
 
-func (classicOps) LaunchArgs(avdName string, console, memoryMB int, o launchOptions, qemuExtra ...string) []string {
-	return buildLaunchArgs(avdName, console, memoryMB, o, qemuExtra...)
+func (classicOps) LaunchArgs(avdName string, console, memoryMB int, o launchOptions, qemuExtra ...string) ([]string, error) {
+	return buildLaunchArgs(avdName, console, memoryMB, o, qemuExtra...), nil
 }
 
 func (classicOps) ClaimProcess(r *root.Root, p host.Process, i int) bool {

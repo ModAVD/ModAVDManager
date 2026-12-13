@@ -16,6 +16,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/keymap"
 	"modavd/internal/logx"
@@ -120,6 +121,16 @@ func lastEnv(env []string, key string) (string, bool) {
 	return "", false
 }
 
+// mustEmulatorEnv is emulatorEnv for a test that expects no error.
+func mustEmulatorEnv(t *testing.T, m *Manager, k engine.Kind, i int, shaderCache string, extra ...string) []string {
+	t.Helper()
+	env, err := m.emulatorEnv(k, i, shaderCache, extra...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return env
+}
+
 func TestEmulatorEnv(t *testing.T) {
 	dir := testutil.TempDir(t)
 	r, err := root.New(dir)
@@ -140,7 +151,10 @@ func TestEmulatorEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := m.emulatorEnv(3, cache)
+	env, err := m.emulatorEnv(engine.Classic, 3, cache)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for key, want := range map[string]string{
 		"__GL_SHADER_DISK_CACHE":              "1",
 		"__GL_SHADER_DISK_CACHE_PATH":         filepath.Join(dir, "shader-cache"),
@@ -163,7 +177,7 @@ func TestEmulatorEnv(t *testing.T) {
 		if err := theme.SavePreference(p); err != nil {
 			t.Fatal(err)
 		}
-		if got, ok := lastEnv(m.emulatorEnv(3, cache), "MODAVD_THEME"); !ok || got != p {
+		if got, ok := lastEnv(mustEmulatorEnv(t, m, engine.Classic, 3, cache), "MODAVD_THEME"); !ok || got != p {
 			t.Errorf("saved %s: MODAVD_THEME = %q (%v)", p, got, ok)
 		}
 	}
@@ -501,7 +515,7 @@ func TestKeymapWindowEnv(t *testing.T) {
 	if got := keymapLaunchEnv(r, 3, false); len(got) != 0 {
 		t.Fatalf("headless launch has keymap environment: %v", got)
 	}
-	if env := m.emulatorEnv(3, r.ShaderCacheDir()); slices.ContainsFunc(env, func(kv string) bool {
+	if env := mustEmulatorEnv(t, m, engine.Classic, 3, r.ShaderCacheDir()); slices.ContainsFunc(env, func(kv string) bool {
 		return strings.HasPrefix(strings.ToUpper(kv), "MODAVD_KEYMAP_")
 	}) {
 		t.Fatalf("emulator inherited a stale keymap")
@@ -518,7 +532,7 @@ func TestKeymapWindowEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeTestFile(t, filepath.Join(r.Dir, "tools", "modavd.exe"), "old root-local CLI")
-	env := m.emulatorEnv(3, r.ShaderCacheDir(), window...)
+	env := mustEmulatorEnv(t, m, engine.Classic, 3, r.ShaderCacheDir(), window...)
 	for key, want := range map[string]string{
 		"MODAVD_KEYMAP_DOCUMENT":          keymap.Path(r, 3),
 		"MODAVD_KEYMAP_MANAGER_PROTOCOL":  "1",

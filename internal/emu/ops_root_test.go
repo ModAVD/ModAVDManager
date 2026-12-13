@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/logx"
 	"modavd/internal/root"
@@ -283,7 +284,7 @@ func TestOpsCheckOnEmptyRoot(t *testing.T) {
 	}
 	t.Logf("check: %s", b)
 
-	err = m.precheckBeforeLaunch(ctx)
+	err = m.precheckBeforeLaunch(ctx, engine.Classic)
 	if errs.CodeOf(err) != errs.NotReady {
 		t.Fatalf("precheck on an empty root: %v (%s)", err, errs.CodeOf(err))
 	}
