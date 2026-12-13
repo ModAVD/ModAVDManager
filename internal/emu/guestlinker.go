@@ -86,14 +86,28 @@ type linkerAliasIO struct {
 	record string
 }
 
+// linkerAliasState is what the step knows when it ends: a mount command that was sent but could not be checked is
+// not the same as no mount.
+type linkerAliasState int
+
+const (
+	// linkerAliasNotMounted: no mount is in effect: nothing was done, or the check after it saw the original linker.
+	linkerAliasNotMounted linkerAliasState = iota
+	// linkerAliasMounted: checked, the image linker has the copy's hash.
+	linkerAliasMounted
+	// linkerAliasUnknown: the mount command was sent but the guest could not be checked afterwards; it may be mounted.
+	linkerAliasUnknown
+)
+
 // EnsureLinkerAlias mounts the linker64 symbol-name alias on an API 37 x86_64 instance (ModAVD/ModAVD#580), next to
 // the guest library fixes after boot. It does nothing on any other image. Every failure is only logged: the boot goes
-// on without the alias.
-func (m *Manager) EnsureLinkerAlias(ctx context.Context, inst *avd.Instance) {
+// on without the alias. The returned state is linkerAliasUnknown when the mount was sent but could not be checked:
+// the guest may have it, and a start must not report ready then.
+func (m *Manager) EnsureLinkerAlias(ctx context.Context, inst *avd.Instance) linkerAliasState {
 	if !linkerAliasApplies(inst) {
-		return
+		return linkerAliasNotMounted
 	}
-	m.mountLinkerAlias(ctx, inst.Index, linkerAliasIO{
+	return m.mountLinkerAlias(ctx, inst.Index, linkerAliasIO{
 		guestIO: m.guestIO(ctx, inst.Index),
 		cache:   filepath.Join(m.Root.GuestPatchDir(), linkerAliasCacheName),
 		record:  filepath.Join(inst.Dir, linkerAliasRecordName),
@@ -155,26 +169,27 @@ func parseLinkerState(out string) (orig, alias string) {
 
 // mountLinkerAlias runs the step: probe zygote64/root/nsenter, reuse the copy when the record still matches, otherwise
 // pull the image's linker, patch it, push the copy and label it, bind-mount it in zygote64's namespace and verify the
-// mounted hash. mounted: the path now has the copy.
-func (m *Manager) mountLinkerAlias(ctx context.Context, i int, fx linkerAliasIO) bool {
+// mounted hash. The state says what the check established: mounted, not mounted, or unknown (the mount was sent but
+// the guest could not be checked, so it may be in effect).
+func (m *Manager) mountLinkerAlias(ctx context.Context, i int, fx linkerAliasIO) linkerAliasState {
 	if err := ctx.Err(); err != nil {
-		return false
+		return linkerAliasNotMounted
 	}
 	probe := fx.shell(linkerProbeScript, 0)
 	p := parseLinkerProbe(probe.Out)
 	switch {
 	case !p.ok:
 		m.Log.Warnf("实例 %d linker64 符号名补丁没挂: 读不出客体现状: %s", i, orText(tail(probe.Out, 200), "无输出"))
-		return false
+		return linkerAliasNotMounted
 	case p.zygote == "":
 		m.Log.Warnf("实例 %d linker64 符号名补丁没挂: 客体里找不到 zygote64 进程", i)
-		return false
+		return linkerAliasNotMounted
 	case !p.root:
 		m.Log.Warnf("实例 %d linker64 符号名补丁没挂: 取不到 root（su 0 不可用）", i)
-		return false
+		return linkerAliasNotMounted
 	case p.nsenter == "":
 		m.Log.Warnf("实例 %d linker64 符号名补丁没挂: 客体里没有 nsenter", i)
-		return false
+		return linkerAliasNotMounted
 	}
 
 	state := fx.shell(linkerStateScript, 0)
@@ -182,7 +197,7 @@ func (m *Manager) mountLinkerAlias(ctx context.Context, i int, fx linkerAliasIO)
 	if !isSHA256Hex(orig) {
 		m.Log.Warnf("实例 %d linker64 符号名补丁没挂: 读不出 %s 的哈希: %s", i, linkerImagePath,
 			orText(tail(state.Out, 200), "无输出"))
-		return false
+		return linkerAliasNotMounted
 	}
 	fix := ""
 	if rec, ok := readLinkerAliasRecord(fx.record); ok && rec.OrigSHA256 == orig && rec.FixSHA256 == alias {
@@ -192,7 +207,7 @@ func (m *Manager) mountLinkerAlias(ctx context.Context, i int, fx linkerAliasIO)
 	if fix == "" {
 		var ok bool
 		if fix, ok = m.makeLinkerAlias(i, fx, orig); !ok {
-			return false
+			return linkerAliasNotMounted
 		}
 	}
 
@@ -209,11 +224,16 @@ func (m *Manager) mountLinkerAlias(ctx context.Context, i int, fx linkerAliasIO)
 		} else {
 			m.Log.Infof("实例 %d linker64 符号名补丁已挂上（sha256 %s，zygote64 PID %s）", i, fix, p.zygote)
 		}
-		return true
+		return linkerAliasMounted
 	}
-	m.Log.Warnf("实例 %d linker64 符号名补丁没挂: 挂载后核对哈希不符（%s，要 %s）: %s", i, orText(got, "无输出"), fix,
-		orText(tail(mount.Out, 200), "挂载命令没有输出"))
-	return false
+	if got == orig {
+		m.Log.Warnf("实例 %d linker64 符号名补丁没挂: 挂载后核对还是原文件（%s）: %s", i, orig,
+			orText(tail(mount.Out, 200), "挂载命令没有输出"))
+		return linkerAliasNotMounted
+	}
+	m.Log.Warnf("实例 %d linker64 符号名补丁挂没挂上不确定: 挂载命令已发出，核对没通过（%s，要 %s）：可能已经挂上，再运行一次 start 核对，或重启实例: %s",
+		i, orText(got, "无输出"), fix, orText(tail(mount.Out, 200), "挂载命令没有输出"))
+	return linkerAliasUnknown
 }
 
 // makeLinkerAlias pulls the image's linker, patches it (lnkfix.Patch), pushes the copy and labels it like the
