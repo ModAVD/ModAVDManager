@@ -390,8 +390,7 @@ func init() {
 				"install 会为该实例单独生成带 ksuinit 和 kernelsu.ko 的 ramdisk（不改全局系统镜像），冷启动装入 ksud、KernelSU Manager 和 meta-overlayfs，再冷启动一次使其生效。" +
 				"uninstall 移除实例的 KernelSU ramdisk 恢复原版启动（加 --purge --yes 清理受管理的 KernelSU 数据和管理器应用）。" +
 				"module install 支持一次导入多个 .zip 模块（如 ReZygisk 与 Vector/LSPosed），自动按依赖顺序刷入并冷启动一次生效；加 --no-reboot 可暂不重启。" +
-				"已知问题：启用以后实例每次关机会多等几秒，下次开机会多做一遍磁盘检查，原因还在查（ModAVD/ModAVD#309）；" +
-				"启用以后系统调用会变慢，这台实例的性能会比不启用时低一些（ModAVD/ModAVD#311）。",
+				"已知问题：启用以后系统调用会变慢，这台实例的性能会比不启用时低一些（ModAVD/ModAVD#311）。",
 			flags: []flagSpec{
 				{name: "yes", kind: kindBool, help: "确认清理 KernelSU 客体数据"},
 				{name: "purge", kind: kindBool, help: "uninstall 时同时清理受管理的 KernelSU 数据和 KernelSU Manager"},

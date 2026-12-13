@@ -555,5 +555,4 @@ Third-party modules run as root inside the guest. Use trusted sources. Once Kern
 
 Known issues:
 
-- Once enabled, the instance takes a few extra seconds to shut down each time (`/data` times out unmounting while Android shuts down), and its next start replays the file system journal and runs an extra disk check. No data loss was seen in testing; the cause is still being investigated, see [ModAVD/ModAVD#309](https://github.com/ModAVD/ModAVD/issues/309).
 - Once enabled, each system call is about 12–25 % slower; the effect on game frame rates has not been measured yet, see [ModAVD/ModAVD#311](https://github.com/ModAVD/ModAVD/issues/311). For performance measurements and benchmarks, use an instance without KernelSU.

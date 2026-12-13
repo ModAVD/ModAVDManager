@@ -558,5 +558,4 @@ go test ./...
 
 已知问题：
 
-- 启用以后，实例每次关机会多等几秒（安卓关机时 `/data` 卸载超时），下次开机会回放文件系统日志、多做一遍磁盘检查。验证时没有看到丢数据，原因还在查，见 [ModAVD/ModAVD#309](https://github.com/ModAVD/ModAVD/issues/309)。
 - 启用以后，每次系统调用慢约 12–25 %，对游戏帧率的影响还没量，见 [ModAVD/ModAVD#311](https://github.com/ModAVD/ModAVD/issues/311)。量性能、跑分时请用没启用 KernelSU 的实例。
