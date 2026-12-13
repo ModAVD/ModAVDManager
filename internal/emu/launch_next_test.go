@@ -161,6 +161,9 @@ func TestNextEmulatorEnv(t *testing.T) {
 	if _, ok := lastEnv(classic, "ANDROID_TMP"); ok {
 		t.Error("classic got an ANDROID_TMP")
 	}
+	if _, ok := lastEnv(classic, "ANDROID_EMU_ENABLE_CRASH_REPORTING"); ok {
+		t.Error("classic got the new engine's crash reporting switch")
+	}
 	if got, _ := lastEnv(classic, "TEMP"); got != userTemp {
 		t.Errorf("classic TEMP = %q, want %q", got, userTemp)
 	}
@@ -171,7 +174,8 @@ func TestNextEmulatorEnv(t *testing.T) {
 	}
 
 	next := mustEmulatorEnv(t, m, engine.Next, 3, cache)
-	for key, want := range map[string]string{"LOCALAPPDATA": local, "ANDROID_TMP": tmp, "TEMP": userTemp, "TMP": userTemp} {
+	for key, want := range map[string]string{"LOCALAPPDATA": local, "ANDROID_TMP": tmp, "TEMP": userTemp, "TMP": userTemp,
+		"ANDROID_EMU_ENABLE_CRASH_REPORTING": "0"} {
 		if got, ok := lastEnv(next, key); !ok || got != want {
 			t.Errorf("next %s = %q (%v), want %q", key, got, ok, want)
 		}

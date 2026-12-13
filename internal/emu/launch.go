@@ -309,8 +309,19 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	if added := append(slices.Clone(regionalEnv), settingsEnv...); len(added) > 0 {
 		extra = "，" + strings.Join(added, "，")
 	}
-	m.Log.Infof("启动 ModAVD 实例 %d（%s，%dp %d Hz，%d MB / %s 核，%s%s，ANDROID_EMU_VK_HIDE_REBAR=%s%s）: emulator %s",
-		i, mode, inst.Resolution(), inst.FPS(), memoryMB, cpu, balloon, card, hideRebar, extra, strings.Join(args, " "))
+	if k == engine.Next {
+		// The new engine has no balloon and gets none of the classic sound/display switches: say only what it is
+		// really passed (it always runs without a window; the manager opens its own).
+		audio := "带声卡"
+		if !sound {
+			audio = "不带声卡（-no-audio）"
+		}
+		m.Log.Infof("启动 ModAVD 实例 %d（新引擎，无头（-no-window），%d MB / %s 核，%s，ANDROID_EMU_VK_HIDE_REBAR=%s）: emulator %s",
+			i, memoryMB, cpu, audio, hideRebar, strings.Join(args, " "))
+	} else {
+		m.Log.Infof("启动 ModAVD 实例 %d（%s，%dp %d Hz，%d MB / %s 核，%s%s，ANDROID_EMU_VK_HIDE_REBAR=%s%s）: emulator %s",
+			i, mode, inst.Resolution(), inst.FPS(), memoryMB, cpu, balloon, card, hideRebar, extra, strings.Join(args, " "))
+	}
 	env := append(regionalEnv, settingsEnv...)
 	return &launchPlan{engine: k, args: args, env: env, logPath: logPath, memoryMB: memoryMB}, nil
 }
@@ -524,7 +535,9 @@ func (m *Manager) emulatorEnv(k engine.Kind, i int, shaderCache string, extra ..
 		}
 	}
 	env = append(env, extra...)
-	return append(env, "LOCALAPPDATA="+local, "ANDROID_TMP="+tmp), nil
+	// The new engine starts crashpad_handler.exe at every launch; crash reporting is off (as in the manual
+	// on-machine tests). The classic engine's environment is unchanged.
+	return append(env, "LOCALAPPDATA="+local, "ANDROID_TMP="+tmp, "ANDROID_EMU_ENABLE_CRASH_REPORTING=0"), nil
 }
 
 // nextEngineEnvDirs are the per-root process directories of the new engine
