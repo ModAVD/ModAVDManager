@@ -31,6 +31,10 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, logPath
 	if err := ctxErr(ctx); err != nil {
 		return r, err
 	}
+	// Every boot mounts the linker64 symbol-name alias again: the mount does not
+	// survive a reboot, so this is not part of the first-boot setup below.
+	// EnsureLinkerAlias logs a failure and the boot goes on without it.
+	m.EnsureLinkerAlias(ctx, inst)
 	if m.initialized(i) {
 		return r, nil
 	}
