@@ -290,6 +290,7 @@ func opsFor(k engine.Kind) engineOps
 | `internal/emu/check.go:298-310` | `platformEmulatorItem` | macOS 特例 + 经典 | 经典分支不变；新引擎按自己的 spec | B3 |
 | `internal/emu/check.go:312-348` | `emulatorItem` | 经典版本/构建号 | 按引擎（版本来自各自 `source.properties`） | B3 |
 | `internal/emu/check.go:412-420` | `accelerationItem` | `Root.EmulatorExe()` | 按实例引擎的启动器 | B3 |
+| `internal/emu/check.go:99-122` | `precheckBeforeLaunch` | 开机前的第二道组件检查读默认经典的 `Components()` | 按实例引擎取组件和 `MissingFor(inst.Engine)`，和 `prepareLaunch` 用同一个引擎；验收用「只有 API 37、没有 API 34 的根」 | B3/B4 |
 | `internal/emu/check.go:443-488` | `checkAcceleration` | 在经典目录跑 `-accel-check` | 按引擎目录跑，缓存键带引擎 | B3 |
 | `internal/emu/check_darwin.go:20-50` | macOS 镜像检查 | 经典 android-35 | **不动** | B3 |
 | `internal/emu/afterboot.go:181-221` | `tune` / `shot` / `diskLog` | 宿主判断 + 经典共享内存截图 | 宿主判断保留；截图都是共享内存（§7.6，新引擎等 A8）；磁盘步骤按能力 | B5/B10 |
@@ -484,6 +485,9 @@ func opsFor(k engine.Kind) engineOps
 - `avd.Instance.Engine`、`avd.Create` 的 `Engine` 选项、按引擎的 target/镜像/`ramSize`/`trampoline.force_version`；非经典才写元数据。
 - 内存选项按引擎；新引擎只在配置里写数据盘大小，盘由引擎第一次开机自己建，管理器建完核对（§7.4）。
 - 克隆只在同类型之间，`engine` 键必须跟着复制。
+- 新类型建完文件后，实例是「新建还没做完（等初始化）」，不是普通的已关机实例：复用经典新建被打断时的状态和 `create --resume`；`--resume` 对新类型报「这个版本还不能初始化新引擎的实例」，B5 接上开机后再按经典在新建流程里初始化（§7.17）。
+- 新类型没有数据盘容量时，元数据默认记固定容量，不记 `auto`（新引擎不支持自动扩盘）；经典逻辑不动。
+- 任何会让新类型实例开机的入口在 B4、B5 完成之前都拒绝，报「这个版本还不能开新引擎的实例」，且在动文件、覆盖层、状态之前拒绝。
 - CLI/MCP/UI 的 create 参数透传（UI 显示在 B9）。
 - 完成标准：经典实例新建出来的 `config.ini`、`mas_<i>.ini`、`mas-avd.json` 与改动前逐字节相同（金样）；新引擎实例带正确的键和镜像路径。
 
@@ -491,6 +495,7 @@ func opsFor(k engine.Kind) engineOps
 
 - `Platform` 收缩后的组件表：经典系统镜像行不变，新引擎镜像按需下载（`create` 不下载，返回 `not_ready`，见 §7.16）。
 - `EmulatorPresent` / `EmulatorSelfBuilt` / `Components` / `MissingFor` 按引擎。
+- 开机前的两道组件检查用同一个实例引擎：`prepareLaunch`（`internal/emu/launch.go`）和 `precheckBeforeLaunch`（`internal/emu/check.go:99`）都取 `MissingFor(inst.Engine)`，不能一道按实例、一道按默认经典；验收用「只有 API 37、没有 API 34 的根」锁住。
 - 自编版判据按引擎：经典仍是 headless qemu 里的标记；新引擎在自己的可执行文件里找标记（标记名待定）。
 - `update.checkEmulator` 同样按引擎检查。
 - 完成标准：只有经典实例的根，`check` / `components status` 与改动前一样；有新引擎实例时才要求 API 37 镜像。
@@ -499,6 +504,7 @@ func opsFor(k engine.Kind) engineOps
 
 - `buildLaunchArgs` 分派：经典分支原样；新引擎分支（`-no-netsim`、`-no-audio`、`-feature` 组、`-renderer-features`、一个 `-qemu` 透传值、`virtio-blk-pci` / `virtio-balloon-pci,free-page-reporting=on` 等，具体值后续任务定）。
 - `-memory` / `-lowram`、`hw.ramSize` 纯数字、永远 `-no-window`。
+- `prepareLaunch` 的组件检查按实例引擎的 `MissingFor`；第二道 `precheckBeforeLaunch` 的组件检查见 B3。磁盘步骤按能力。
 - `emulatorEnv` 的按根 `LOCALAPPDATA` / `ANDROID_TMP`。
 - 完成标准：经典参数金样不变；新引擎参数有单独金样；环境有单测。
 
@@ -507,6 +513,7 @@ func opsFor(k engine.Kind) engineOps
 - `engine.Spec` 的运行锁/发现目录；`adb.QemuBelongsTo` 按引擎。
 - `scanQemuOf`、`isQemuName`、`findQemu`、`instanceInfo`、`StopTargets`。
 - 关机：控制台回复 + 进程退出；窗口程序一起收。
+- 新类型的新建初始化：接上开机后，照经典在新建流程里跑初始化（§7.17）；`create --resume` 对新类型可用。
 - 完成标准：假进程表测试覆盖「本根」「别的根」「同名不同端口」「PID 复用」；不碰真实进程。
 
 ### B6 管理器起窗口程序
@@ -549,6 +556,8 @@ func opsFor(k engine.Kind) engineOps
 ### B12 导入源加老实例
 
 - `gamesource.Source` 加 `modavd`（根 + 编号）；`gameSource` 连本根端口；导入端口冲突例外；UI 下拉加行。
+- 开机前的资源检查单列，不塞进导入：现在的导入入口要求目标实例已经开着，所以「内存、磁盘不够时开机前拦下」属于开机路径的检查，错误里要给出缺多少、要多少的数字。
+- 导入结果提示要重新登录（数据换到新实例后账号要重新登录）。
 - 完成标准：假 adb 测试两个源；不启动真实模拟器。
 
 ## 5. 单测怎么做
@@ -589,7 +598,7 @@ func opsFor(k engine.Kind) engineOps
 
 - 运行时文件 `avd.dir` 是本根实例目录 → 认领。
 - 是别的根的同编号实例 → 不认领。
-- 运行时文件比进程旧（PID 复用）→ 不认领。
+- 运行时文件比进程旧（登记时间早于当前进程启动时间，PID 复用）→ 旧登记被拒绝，不认领。
 - 没有运行时文件：经典看锁 + 可执行文件路径；新引擎不认领（§7.5 只认运行时文件）。
 - 同名 qemu、不同 `-ports` → 不认领。
 - 窗口程序的 PID 记录被别的进程复用 → 按创建时间拒绝。
@@ -624,7 +633,7 @@ func opsFor(k engine.Kind) engineOps
 
 ## 7. 拿不准的地方
 
-16 条都已由维护者定下。下面只写结论和要紧的理由，后面任务按这里做，不再另定。
+17 条都已由维护者定下。下面只写结论和要紧的理由，后面任务按这里做，不再另定。
 
 ### 7.1 引擎字面量和显示名
 
@@ -644,7 +653,7 @@ func opsFor(k engine.Kind) engineOps
 
 ### 7.5 新引擎的进程认领
 
-**已定：只认运行时文件**（做法 A）：`pid_<pid>.ini` 的 `avd.dir` 指向本根实例目录才认领；照旧核 PID 还活着、登记不比进程新（防 PID 复用），默认「不是自己的」。
+**已定：只认运行时文件**（做法 A）：`pid_<pid>.ini` 的 `avd.dir` 指向本根实例目录才认领；照旧核 PID 还活着、登记早于当前进程启动时间就拒绝（同一个 PID 留下的旧登记，防 PID 复用），默认「不是自己的」。要有「旧登记被拒绝」的测试（§5.4）。
 
 理由：新引擎的发现目录是按根隔离的（每根专用的 `LOCALAPPDATA` / `ANDROID_TMP`），出现在这个目录里的登记一定属于这个根。不加管理器自己的启动记录（做法 B）：多一套要写、要清，管理器自己死掉还会留下脏记录。按可执行文件 + 命令行认（做法 C）会把别的根的同编号实例认成自己的，是最危险的错误。
 
@@ -693,6 +702,13 @@ func opsFor(k engine.Kind) engineOps
 ### 7.16 API 37 镜像由谁下载
 
 **已定：`create` 发现镜像缺失就返回 `not_ready`**，附上 `components fetch --engine next` 的建议，管理器界面在用户确认后发起下载（做法 A）。下载入口在 B3，界面提示在 B9。`create` 不自己边下边建（做法 B）：那要在 create 里处理超时、取消和许可协议。
+
+### 7.17 新类型什么时候初始化
+
+**已定：新类型也在新建过程中做初始化，和经典一样**，不留到用户第一次开机时再做。开机要等 B4、B5，所以现在的落法是：
+
+- B5 接上开机以后，新类型的新建流程照经典一样在新建过程里跑初始化。
+- 在这之前（B2）：新类型建完文件以后，实例处在「新建还没做完（等初始化）」的状态，不是普通的已关机实例。优先复用经典新建被打断时用的那套状态和 `create --resume`；现在 `--resume` 对新类型报清楚的错（这个版本还不能初始化新引擎的实例），B5 来接。
 
 ## 8. 风险
 
