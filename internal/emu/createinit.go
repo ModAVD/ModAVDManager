@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
@@ -390,6 +391,9 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 	if bridge {
 		what += "、arm64 执行桥"
 	}
+	if k, _ := instanceEngine(m.Root, i); k == engine.Next {
+		what = "首次初始化（关蓝牙）"
+	}
 	prog.stage("create", fmt.Sprintf("实例 %d：后台无头开机，做完%s后正常关机（一般几分钟）", i, what))
 	m.Log.Infof("实例 %d 新建后的初始化：后台无头开机，做完%s后正常关机", i, what)
 
@@ -512,6 +516,14 @@ func (m *Manager) recordCreationFailure(i int, err error, logFile string) {
 
 // checkCreated: what the setup's boot was for is all there, read from the running guest before it shuts down.
 func (m *Manager) checkCreated(ctx context.Context, i int, bridge bool, sr *StartResult) error {
+	if k, _ := instanceEngine(m.Root, i); k == engine.Next {
+		// The new engine's setup does no regional settings, host IME or bridge:
+		// the first-boot record is the whole check (ENGINE-DESIGN §3.3b).
+		if meta := m.Root.InstanceMeta(i); meta == nil || !metaTruthy(meta.Get("initialized")) {
+			return errs.New(errs.NotReady, "没做完：首次初始化")
+		}
+		return nil
+	}
 	var missing []string
 	if root.CurrentPlatform().Windows() {
 		if _, err := m.readRegional(i); err != nil {

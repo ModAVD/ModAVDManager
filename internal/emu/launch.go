@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"modavd/internal/adb"
 	"modavd/internal/avd"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -347,8 +346,9 @@ func (m *Manager) otherRootInstance(plan root.PortPlan, i int) (p host.Process, 
 		if err != nil {
 			continue
 		}
-		if otherRootQemu(q, cmdline, i, console, func(q host.Process) bool { return adb.QemuBelongsTo(m.Root, q, i) }) {
-			return q, qemuWhere(runtimeAvdDir(adb.EmulatorDiscoveryDir(), q), cmdline), true
+		if otherRootQemu(q, cmdline, i, console, func(q host.Process) bool { return claimProcess(m.Root, i, q) }) {
+			kind, _ := instanceEngine(m.Root, i)
+			return q, qemuWhere(runtimeAvdDir(discoveryDirFor(m.Root, kind), q), cmdline), true
 		}
 	}
 	return host.Process{}, "", false
