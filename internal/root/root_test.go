@@ -323,7 +323,7 @@ func TestPaths(t *testing.T) {
 		{r.GuestPatchDir(), d + `\guest-patches`},
 		{r.ComponentsDir(), d + `\components`},
 		{r.MetadataPath(), d + `\mas-avd.json`},
-		{r.LauncherAPK(), d + `\components\com.modavd.applist_2.apk`},
+		{r.LauncherAPK(), d + `\components\com.modavd.applist_3.apk`},
 		{r.ImeAPK(), d + `\components\modavd-ime.apk`},
 		{r.InstallerAPK(), d + `\components\installerx-revived.apk`},
 		{r.ManifestPath(), d + `\modavd-manifest.json`},
@@ -822,7 +822,7 @@ func TestComponentsAndEnsureMetadata(t *testing.T) {
 		{ID: "platform-tools", Name: PlatformToolsName, Version: "37.0.1", Installed: true},
 		{ID: "emulator", Name: EmulatorName, Version: "37.2.10", Build: "0.35.0", Installed: true},
 		{ID: "system-image", Name: SystemImageName, Version: "14", Installed: true},
-		{ID: "launcher", Name: LauncherName, Version: "1.1.0", Installed: true, Optional: true},
+		{ID: "launcher", Name: LauncherName, Version: LauncherVersion, Installed: true, Optional: true},
 		{ID: "ime", Name: ImeName, Installed: true, Optional: true},
 		{ID: "installer", Name: InstallerName, Installed: true, Optional: true},
 	}
@@ -838,7 +838,7 @@ func TestComponentsAndEnsureMetadata(t *testing.T) {
 	}
 	data := string(readFile(t, r.MetadataPath()))
 	prefix := "{\r\n  \"components\": {\r\n    \"platform-tools\": \"37.0.1\",\r\n    \"emulator\": \"37.2.10\",\r\n" +
-		"    \"system-image\": \"14\",\r\n    \"launcher\": \"1.1.0\"\r\n  },\r\n  \"addedAt\": \""
+		"    \"system-image\": \"14\",\r\n    \"launcher\": \"" + LauncherVersion + "\"\r\n  },\r\n  \"addedAt\": \""
 	if !strings.HasPrefix(data, prefix) || !strings.HasSuffix(data, "\"\r\n}") || len(data) != len(prefix)+19+4 {
 		t.Fatalf("EnsureMetadata wrote %q", data)
 	}
