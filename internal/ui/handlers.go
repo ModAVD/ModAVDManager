@@ -698,6 +698,10 @@ func (s *server) handleComponentsFetch(w http.ResponseWriter, r *http.Request) {
 				writeError(w, err)
 				return
 			}
+			if body.PlayStore {
+				writeError(w, errs.New(errs.Usage, "补全新引擎的组件时不能同时补全 Google Play 商店"))
+				return
+			}
 			engineNext = true
 		}
 	}

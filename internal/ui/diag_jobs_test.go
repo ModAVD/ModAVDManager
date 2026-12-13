@@ -142,6 +142,7 @@ func TestComponentsFetchEngineParam(t *testing.T) {
 	expectError(t, h.do("POST", "/api/components/fetch", fetchBody(`,"engine":"bogus"`)), http.StatusBadRequest, errs.InvalidArgument)
 	t.Setenv(engine.PreviewEnv, "1")
 	run(fetchBody(`,"engine":"next"`))
+	expectError(t, h.do("POST", "/api/components/fetch", fetchBody(`,"engine":"next","play_store":true`)), http.StatusBadRequest, errs.Usage)
 	run(fetchBody(`,"engine":"classic"`))
 	d.mu.Lock()
 	got := append([]bool(nil), d.engineAsked...)

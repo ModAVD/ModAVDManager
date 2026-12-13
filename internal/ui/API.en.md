@@ -226,7 +226,7 @@ Some games require GLES 3.2 in their manifest, and the Play store judges ModAVD 
 
 ### Engine (new engine preview)
 
-The new engine is a preview: the page shows its entry points only when `RootInfo.preview_engines` is `true` (the `MODAVD_PREVIEW_ENGINES` environment variable turns it on; the server checks it on the command line, HTTP and MCP alike). With the preview off these fields do not appear, and the page and the classic instances' JSON are what they were.
+The new engine is a preview: the page shows its entry points only when `RootInfo.preview_engines` is `true` (the `MODAVD_PREVIEW_ENGINES` environment variable turns it on; the server checks it on the command line, HTTP and MCP alike). With the preview off these fields do not appear, and the page and the classic instances' JSON are what they were; endpoints carrying an engine parameter answer 422 `unsupported` too.
 
 - `RootInfo.engines`: the engines the create form can pick (only `next` for now), each `{kind, known, boot, resume, bridge, play_store, kernelsu, guest_lib_patches, disk:{info,compact,trim,download_disk,grow}, keymap, memory_choices, default_memory_mb}`. `memory_choices` are its memory steps (the new engine: 3072 / 4096 / 6144, default 6144).
 - `InstanceInfo.engine`: `next` is the new engine; without the field it is the classic engine. An unknown string is returned as it is; a key that is there but wrong (not a string) is `unknown` (unknown engine: it cannot be started, created, have its settings changed or its disks touched; it can only be listed, inspected and deleted).

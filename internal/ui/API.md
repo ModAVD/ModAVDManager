@@ -227,7 +227,7 @@ Apple Silicon macOS 的组件下载/导入使用 API35 Google Play ARM64 r9，�
 
 ### 引擎（新引擎预览）
 
-新引擎是预览功能：`RootInfo.preview_engines` 为 `true` 时页面才显示它的入口（环境变量 `MODAVD_PREVIEW_ENGINES` 打开；服务端在命令行、HTTP、MCP 上都检查）。预览关着时下面三个字段都不出现，页面和经典实例的 JSON 与以前一样。
+新引擎是预览功能：`RootInfo.preview_engines` 为 `true` 时页面才显示它的入口（环境变量 `MODAVD_PREVIEW_ENGINES` 打开；服务端在命令行、HTTP、MCP 上都检查）。预览关着时下面这些字段都不出现，页面和经典实例的 JSON 与以前一样；带引擎参数的接口也回 422 `unsupported`。
 
 - `RootInfo.engines`：新建表单可以选的引擎（现在只有 `next`），每项是 `{kind, known, boot, resume, bridge, play_store, kernelsu, guest_lib_patches, disk:{info,compact,trim,download_disk,grow}, keymap, memory_choices, default_memory_mb}`。`memory_choices` 是它的内存档位（新引擎 3072 / 4096 / 6144，默认 6144）。
 - `InstanceInfo.engine`：`next` 是新引擎；没有这个字段是经典引擎。不认识的字符串照原样给出，键在但不对（不是字符串）时是 `unknown`（引擎不明：不能开机、新建、改设置或碰磁盘，只能列出、看信息和删除）。

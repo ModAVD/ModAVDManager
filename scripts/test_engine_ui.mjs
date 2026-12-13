@@ -653,6 +653,8 @@ test('a failed new-engine create: a missing image offers the engine download, a 
   assert.deepEqual(plain(d.opened), [{ engine: 'next' }]);
   const engine = d.render({ ...errBase, details: { missing_components: 'emulator' } });
   assert.equal(engine.links.length, 0, 'the engine itself: package update only, no download');
+  const both = d.render({ ...errBase, details: { missing_components: 'emulator,system-image' } });
+  assert.equal(both.links.length, 0, 'the engine first: no download while it is missing too');
   const classic = await jobDetail({ index: 3, name: 'mas_3' });
   assert.equal(classic.render({ ...errBase, details: { missing_components: 'system-image' } }).links.length, 0, 'classic instances are unchanged');
 });

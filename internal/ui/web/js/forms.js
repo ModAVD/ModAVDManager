@@ -278,7 +278,12 @@ export function openCreate(opts = {}) {
     setBusy(ok, true, t('正在检查新引擎的组件…'));
     let v;
     try {
-      v = engineVerdict(await api.get('/api/components?engine=' + encodeURIComponent(kind)));
+      const report = await api.get('/api/components?engine=' + encodeURIComponent(kind));
+      if (ctl.closed) {
+        engineChecking = false;
+        return;
+      }
+      v = engineVerdict(report);
     } catch (e) {
       engineChecking = false;
       setBusy(ok, false);

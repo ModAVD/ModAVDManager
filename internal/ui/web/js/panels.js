@@ -617,7 +617,8 @@ function updateJob(r, j) {
   // the engine itself only comes with the package (its advice says to reinstall or update it).
   const engineMissing = e && e.code === 'not_ready' && inst?.engine === 'next' && previewEngines()
     ? String(e.details?.missing_components || '').split(',') : [];
-  const canFetchEngine = engineMissing.includes('system-image');
+  // the engine itself wins: it only comes with the package, so no download is offered when it is missing too
+  const canFetchEngine = engineMissing.includes('system-image') && !engineMissing.includes('emulator');
   const esig = e ? [e.message, e.advice, mem, canFetchEngine].join('\n') : '';
   if (r.esig !== esig) {
     r.esig = esig;
