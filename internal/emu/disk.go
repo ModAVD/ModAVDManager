@@ -94,8 +94,8 @@ func (m *Manager) DiskTrim(ctx context.Context, i int) (*DiskTrimResult, error) 
 		return nil, err
 	}
 	// The new engine's disk format is the engine's own: no trim (ENGINE-DESIGN §7.10), before any file is opened.
-	if !diskOpsFor(in.Engine).Trim {
-		return nil, diskToolRefusal(in.Index, in.Engine, "回收磁盘空间")
+	if err := requireDiskTrimEngine(in); err != nil {
+		return nil, err
 	}
 	if _, running, err := m.qemuOf(i); err != nil {
 		return nil, err
@@ -293,8 +293,8 @@ func (m *Manager) DiskInfo(ctx context.Context, i int) (*DiskInfoResult, error) 
 	}
 	// Before the overlay is touched: the new engine's first version has no disk
 	// info (ENGINE-DESIGN §7.10).
-	if !diskOpsFor(in.Engine).Info {
-		return nil, diskToolRefusal(in.Index, in.Engine, "查看数据盘信息")
+	if err := requireDiskInfoEngine(in); err != nil {
+		return nil, err
 	}
 	overlay := filepath.Join(in.Dir, userdataOverlay)
 	if !regularFile(overlay) {
@@ -710,8 +710,8 @@ func (m *Manager) DiskCompact(ctx context.Context, i int) (*DiskCompactResult, e
 		return nil, err
 	}
 	// Before the overlay is looked at, let alone qemu-img run on it (ENGINE-DESIGN §7.10).
-	if !diskOpsFor(in.Engine).Compact {
-		return nil, diskToolRefusal(in.Index, in.Engine, "整理磁盘")
+	if err := requireDiskCompactEngine(in); err != nil {
+		return nil, err
 	}
 	overlay := filepath.Join(in.Dir, userdataOverlay)
 	st, err := os.Lstat(overlay)

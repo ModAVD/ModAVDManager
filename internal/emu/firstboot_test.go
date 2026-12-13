@@ -5,6 +5,7 @@ package emu
 import (
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -174,8 +175,11 @@ func TestEnsureListLauncher(t *testing.T) {
 	version := func(line string) step {
 		return step{"pm list packages --show-versioncode --user 0 " + lightLauncherPackage, adb.Result{Out: line}}
 	}
-	v1 := version("package:" + lightLauncherPackage + " versionCode:1")
-	v2 := version("package:" + lightLauncherPackage + " versionCode:2")
+	versionCode := func(delta int) step {
+		return version("package:" + lightLauncherPackage + " versionCode:" + strconv.Itoa(root.LauncherVersionCode+delta))
+	}
+	v1 := versionCode(-1)
+	v2 := versionCode(0)
 	for _, tc := range []struct {
 		name, recorded string
 		mode           bootSetup
@@ -187,8 +191,8 @@ func TestEnsureListLauncher(t *testing.T) {
 		{"older list", lightLauncherPackage, setupLaunched, []step{v1, list, install}, true},
 		{"older list inactive", lightLauncherPackage, setupLaunched, []step{v1, pixel}, false},
 		{"older list install failed", lightLauncherPackage, setupLaunched, []step{v1, list, {install.command, adb.Result{Code: 1}}}, false},
-		{"same version", lightLauncherPackage, setupLaunched, []step{version("package:" + lightLauncherPackage + " versionCode:2")}, true},
-		{"newer version", lightLauncherPackage, setupLaunched, []step{version("package:" + lightLauncherPackage + " versionCode:3")}, false},
+		{"same version", lightLauncherPackage, setupLaunched, []step{v2}, true},
+		{"newer version", lightLauncherPackage, setupLaunched, []step{versionCode(1)}, false},
 		{"similar package", lightLauncherPackage, setupLaunched, []step{version("package:" + lightLauncherPackage + ".other versionCode:1")}, false},
 		{"unknown record", root.FossifyLauncherPackage, setupLaunched, nil, false},
 		{"legacy now Pixel", legacyLauncherPackage, setupLaunched, []step{pixel}, false},

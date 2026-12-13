@@ -32,7 +32,9 @@ func TestOf(t *testing.T) {
 		{"empty string", metaWith(jsonord.NewString("")), engine.Classic, true},
 		{"next", metaWith(jsonord.NewString("next")), engine.Next, true},
 		{"unknown engine", metaWith(jsonord.NewString("bogus")), engine.Kind("bogus"), false},
-		{"non-string", metaWith(jsonord.NewInt(1)), "", false},
+		{"non-string", metaWith(jsonord.NewInt(1)), engine.Unknown, false},
+		{"null", metaWith(jsonord.NewNull()), engine.Unknown, false},
+		{"object", metaWith(jsonord.NewObject()), engine.Unknown, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, ok := engine.Of(c.meta)
@@ -107,6 +109,9 @@ func TestForKinds(t *testing.T) {
 	}
 	if _, ok := engine.For("bogus"); ok {
 		t.Error(`For("bogus") ok, want false`)
+	}
+	if _, ok := engine.For(engine.Unknown); ok {
+		t.Error("For(Unknown) ok, want false: it is not an engine")
 	}
 	// The new engine is Windows-only: described everywhere, runnable only there.
 	s, ok := engine.For(engine.Next)
