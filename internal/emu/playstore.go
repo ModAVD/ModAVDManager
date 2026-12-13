@@ -33,6 +33,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/guest"
 	"modavd/internal/host"
@@ -215,6 +216,10 @@ func (m *Manager) playStoreCheck(i int, action string) (*avd.Instance, error) {
 	}
 	in, err := m.instance(i)
 	if err != nil {
+		return nil, err
+	}
+	spec, _ := engine.For(in.Engine)
+	if err := requireEngineFeature(in, spec.Features.PlayStore, "Google Play 商店"); err != nil {
 		return nil, err
 	}
 	if err := m.notCreated(i, "不能装卸 Google Play 商店"); err != nil {

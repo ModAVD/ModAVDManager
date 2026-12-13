@@ -17,7 +17,7 @@ import (
 )
 
 // The new engine's bytes for a default create (1080p, 6144 MB, 6 cores,
-// automatic 256 GB data disk), recorded at the commit this test was added:
+// fixed 256 GB data disk), recorded at the commit this test was added:
 // CRLF, no BOM. They pin the per-engine template (ENGINE-DESIGN §2.1): the
 // classic template plus the next instance's own keys, hw.ramSize as a plain
 // number, the API 37 image and trampoline.force_version.
@@ -41,10 +41,11 @@ var nextConfigGolden = strings.Join([]string{
 const nextIniGolden = "avd.ini.encoding=UTF-8\r\npath=%s\r\npath.rel=avd\\mas_3.avd\r\ntarget=android-37.0\r\n"
 
 // nextMetaGolden is mas-avd.json after that create: the classic key order plus
-// the engine key last. createdAt comes from the replaced nowISO.
+// the engine key last. The data disk is fixed (manual): the new engine has no
+// automatic growth. createdAt comes from the replaced nowISO.
 const nextMetaGolden = "{\r\n  \"instances\": {\r\n    \"3\": {\r\n      \"memoryMb\": 6144,\r\n" +
 	"      \"initialized\": false,\r\n      \"createdAt\": \"2026-01-02T03:04:05\",\r\n" +
-	"      \"dataDiskMode\": \"auto\",\r\n      \"engine\": \"next\"\r\n    }\r\n  }\r\n}"
+	"      \"dataDiskMode\": \"manual\",\r\n      \"engine\": \"next\"\r\n    }\r\n  }\r\n}"
 
 // nextRoot is a temporary root with the API 37 image in place and the preview
 // switch on; nothing boots.

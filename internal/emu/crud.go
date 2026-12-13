@@ -133,7 +133,7 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 		StockInstaller: req.StockInstaller,
 		Title:          req.Title, MemoryMB: memory, CPU: cpu, DataPartitionGB: dataGB, DataDiskManual: manualDisk, FPS: fps, Resolution: resolution,
 		DPI: dpi, Orientation: orientation,
-		Creating: !req.filesOnly && spec.Kind == engine.Classic,
+		Creating: !req.filesOnly,
 		Regional: regionalSettings,
 	})
 	if err != nil {
@@ -141,8 +141,11 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 		return nil, err
 	}
 	disk := "自动扩盘"
-	if manualDisk {
+	if manualDisk || spec.Kind != engine.Classic {
 		disk = fmt.Sprintf("%d GB", dataGB)
+		if spec.Kind != engine.Classic {
+			disk += "（固定）"
+		}
 	}
 	if fpsAdjusted {
 		// ModAVD/ModAVD#286: not an error, so a tool that still writes another frame rate keeps creating instances
@@ -156,8 +159,12 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 	}
 	if spec.Kind != engine.Classic {
 		// B2 stops at the files: the setup boot (and with it the bridge and first-boot init)
-		// is the classic flow; a next instance is left stopped and uninitialized for the
-		// boot tasks (B4/B5). No creation state, so it lists as a normal stopped instance.
+		// is the classic flow; a next instance is left in the state of a classic create that
+		// was interrupted, "not created yet (waiting for init)", not as a normal stopped
+		// instance. create --resume refuses it until B5 connects the new engine's boot.
+		if !req.filesOnly {
+			m.recordCreationFailure(i, errs.New(errs.Unsupported, "这个版本还不能初始化新引擎的实例"), "")
+		}
 		lock.Unlock()
 		info := m.instanceInfo(ctx, in, nil, nil)
 		return &info, nil
@@ -275,6 +282,14 @@ func (m *Manager) resumeCreate(ctx context.Context, req CreateRequest) (*Instanc
 	in, err := m.instance(i)
 	if err != nil {
 		return nil, err
+	}
+	// B2 leaves a next instance waiting for its init (creationState failed); the
+	// setup boot is the classic flow until B5 connects the new engine's boot.
+	if in.Engine != engine.Classic {
+		if in.Engine == engine.Next {
+			return nil, errs.New(errs.Unsupported, "这个版本还不能初始化新引擎的实例")
+		}
+		return nil, errs.Newf(errs.Unsupported, "实例 %d 用的是未知引擎 %q，不能初始化", i, in.Engine)
 	}
 	if err := m.overlayPendingError(i); err != nil {
 		return nil, err
