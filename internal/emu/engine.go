@@ -41,6 +41,21 @@ func unknownEngine(in *avd.Instance) error {
 		WithAdvice("升级 ModAVD，或者把 engine 改成 classic 或 next")
 }
 
+// engineCanBoot reports whether this version can boot an instance of the
+// engine. B2 only creates the new engine's files; its boot comes with B4/B5,
+// so this is classic-only until then. It is the one judgment: requireBootableEngine
+// refuses by it and EngineCaps.Boot tells the page, which must not decide by
+// the engine's name.
+func engineCanBoot(spec engine.Spec) bool {
+	return spec.Kind == engine.Classic
+}
+
+// engineCanResume reports whether this version can run a failed setup again
+// (重试初始化). resumeCreate refuses by it, and EngineCaps.Resume tells the page.
+func engineCanResume(spec engine.Spec) bool {
+	return spec.Kind == engine.Classic
+}
+
 // requireBootableEngine refuses to boot an engine this version cannot boot
 // yet. B2 only creates the new engine's files; its boot comes with B4/B5.
 func requireBootableEngine(in *avd.Instance) error {
@@ -48,7 +63,7 @@ func requireBootableEngine(in *avd.Instance) error {
 	if err != nil {
 		return err
 	}
-	if spec.Kind != engine.Classic {
+	if !engineCanBoot(spec) {
 		return errs.New(errs.Unsupported, "这个版本还不能开新引擎的实例")
 	}
 	return nil
@@ -69,12 +84,14 @@ func requireEngineFeature(spec engine.Spec, have bool, feature string) error {
 // version does not know gets no capabilities at all: everything that would
 // change the instance is hidden rather than offered and refused later.
 func engineCaps(k engine.Kind) EngineCaps {
-	spec, _ := engine.For(k)
+	spec, hostOK := engine.For(k)
 	if spec.Kind == "" {
 		return EngineCaps{}
 	}
 	return EngineCaps{
 		Known:           true,
+		Boot:            hostOK && engineCanBoot(spec),
+		Resume:          hostOK && engineCanResume(spec),
 		Bridge:          spec.Features.Bridge,
 		PlayStore:       spec.Features.PlayStore,
 		KernelSU:        spec.Features.KernelSU,

@@ -144,8 +144,8 @@ function makeCard(i) {
     if (c.inst.status === 'online') return openViewer(i);
     const mode = c.primary.dataset.mode;
     if (mode === 'blocked') panels.openComponents();
-    else if (mode === 'start') startOrRestore(c.inst);
-    else if (mode === 'resume') A.resumeCreate(i);
+    else if (mode === 'start' && can(c.inst, 'boot')) startOrRestore(c.inst);
+    else if (mode === 'resume' && can(c.inst, 'resume')) A.resumeCreate(i);
   };
   const screenKey = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activateScreen(); } };
   c.phNum = h('span', { class: 'ph-num', text: String(i) });
@@ -219,9 +219,9 @@ function makeCard(i) {
     const m = c.primary.dataset.mode;
     // the root cannot boot: 组件 at what keeps it from booting, instead of starting a job that fails
     if (m === 'blocked') panels.openComponents();
-    else if (m === 'start') startOrRestore(c.inst);
+    else if (m === 'start' && can(c.inst, 'boot')) startOrRestore(c.inst);
     else if (m === 'stop') A.stop(i);
-    else if (m === 'resume') A.resumeCreate(i);
+    else if (m === 'resume' && can(c.inst, 'resume')) A.resumeCreate(i);
   });
   c.view = btn('btn btn-ghost act-view', [icon('screen'), t('画面')], view);
   c.more = btn('icon-btn act-more', icon('more'), menu, {
@@ -354,29 +354,36 @@ function updateCard(c, inst) {
   c.view.title = live ? t('实时画面，可以点按') : t('开机后才能看画面');
 
   const blocked = rootBlocked();
+  // Root blocked only keeps its 组件 way in when the engine could boot at all: opening 组件 does not help an
+  // engine this version cannot boot.
   const mode = store ? ['busy', store[0]] : v.key === 'starting' || v.key === 'creating' ? ['busy', pt] : v.key === 'createfail' ? ['resume', t('重试初始化')]
     : v.key === 'stopping' ? ['busy', t('关机中')] : inst.running ? ['stop', t('关机')]
-    : blocked ? ['blocked', t('开机')] : ['start', inst.bridge_recovery && !inst.bridge_retry ? t('恢复执行桥') : t('开机')];
+    : blocked && can(inst, 'boot') ? ['blocked', t('开机')] : ['start', inst.bridge_recovery && !inst.bridge_retry ? t('恢复执行桥') : t('开机')];
+  // The engine cannot do what the button would: it stays visible, disabled, with the reason on hover, and
+  // clicking it (or the screen) sends nothing.
+  const action = mode[0] === 'start' || mode[0] === 'blocked' ? 'boot' : mode[0] === 'resume' ? 'resume' : '';
+  const why = action ? engineWhy(inst, action) : '';
   // an instance that has never booted: the first start runs the initial setup (a line on the button's hover text)
-  const first = (mode[0] === 'start' || mode[0] === 'blocked') && !inst.initialized && !inst.creation;
-  const sig = mode.join() + (first ? '!' : '');
+  const first = !why && (mode[0] === 'start' || mode[0] === 'blocked') && !inst.initialized && !inst.creation;
+  const sig = mode.join() + (first ? '!' : '') + why;
   if (sig !== c.psig) {
     c.psig = sig;
     const b = c.primary;
     b.replaceChildren(mode[0] === 'busy' ? h('span', { class: 'spin' }) : icon(mode[0] === 'resume' ? 'refresh' : 'power'), h('span', { text: mode[1] }));
     b.className = 'btn btn-power act-power ' + (mode[0] === 'start' ? 'btn-tonal' : 'btn-secondary');
     b.dataset.mode = mode[0];
-    b.title = [mode[0] === 'blocked' && BLOCKED, first && FIRST_START].filter(Boolean).join('\n');
+    b.title = [why, mode[0] === 'blocked' && BLOCKED, first && FIRST_START].filter(Boolean).join('\n');
     attr(b, 'aria-busy', mode[0] === 'busy');
-    attr(b, 'aria-disabled', mode[0] === 'busy' || mode[0] === 'blocked');
+    attr(b, 'aria-disabled', mode[0] === 'busy' || mode[0] === 'blocked' || !!why);
   }
-  const screenInteractive = live || !!failure || mode[0] === 'start' || mode[0] === 'blocked' || mode[0] === 'resume';
+  const screenInteractive = live || !!failure || ((mode[0] === 'start' || mode[0] === 'blocked' || mode[0] === 'resume') && !why);
   attr(c.screen, 'tabindex', screenInteractive ? '0' : null);
   attr(c.screen, 'aria-disabled', screenInteractive ? null : 'true');
   // a failed boot or create: the screen opens 问题反馈 at the task (the status for screen readers goes with it)
-  attr(c.screen, 'aria-label', failure ? [pt, t('查看详情')].join(' · ') : live ? t('打开「{name}」的画面', { name }) : mode[0] === 'blocked' ? t('打开组件') : mode[0] === 'start' ? mode[1] : mode[0] === 'resume' ? t('重试初始化') : null);
+  attr(c.screen, 'aria-label', failure ? [pt, t('查看详情')].join(' · ') : live ? t('打开「{name}」的画面', { name }) : mode[0] === 'blocked' ? t('打开组件')
+    : mode[0] === 'start' || mode[0] === 'resume' ? [mode[1], why].filter(Boolean).join(' · ') : null);
   // the card view hides the power button: what its hover text says (why a start is not possible, the first start's setup) is the screen's
-  c.screen.title = failure ? failTip : mode[0] === 'start' || mode[0] === 'blocked' ? [mode[0] === 'blocked' && BLOCKED, first && FIRST_START].filter(Boolean).join('\n') || null : null;
+  c.screen.title = failure ? failTip : why || ((mode[0] === 'start' || mode[0] === 'blocked') ? [mode[0] === 'blocked' && BLOCKED, first && FIRST_START].filter(Boolean).join('\n') || null : null);
   if (live && v.key !== 'stopping' && !c.url) tick();
 }
 
@@ -417,13 +424,37 @@ function startOrRestore(inst, explicit = false) {
 function engineCapsOf(inst) {
   return previewEngines() && inst.engine_caps ? inst.engine_caps : null;
 }
-const allows = (caps, f) => !caps || f(caps);
+
+// What an engine may allow, by the capabilities the back end gave. can() is the one judgment for the primary
+// button, the card screen, the list row and the 更多 menu: an action the engine cannot do is never offered, and
+// clicking it sends nothing.
+const ENGINE_ALLOWS = {
+  boot: (x) => x.boot,
+  resume: (x) => x.resume,
+  bridge: (x) => x.bridge,
+  store: (x) => x.play_store,
+  kernelsu: (x) => x.kernelsu,
+  gles: (x) => x.guest_lib_patches,
+  compact: (x) => x.disk && x.disk.compact,
+  keymap: (x) => x.keymap,
+  change: (x) => x.known, // settings, proxy, clone: anything that changes the instance
+};
+function can(inst, action) {
+  const caps = engineCapsOf(inst);
+  return !caps || !!(ENGINE_ALLOWS[action] && ENGINE_ALLOWS[action](caps));
+}
+// Why an engine cannot do an action, for a button's or the screen's hover text ("" when it can).
+function engineWhy(inst, action) {
+  if (can(inst, action)) return '';
+  const caps = engineCapsOf(inst);
+  if (!caps || !caps.known) return t('引擎不明');
+  return action === 'resume' ? t('这个引擎这一版还不能恢复初始化') : t('这个引擎这一版还不能开机');
+}
 
 function menuItems(c) {
   const inst = c.inst;
   const i = c.i;
   const v = viewState(inst);
-  const caps = engineCapsOf(inst);
   const busy = v.key === 'starting' || v.key === 'stopping' || v.key === 'creating';
   const running = inst.running || v.key === 'starting';
   const fresh = v.key === 'creating' || v.key === 'createfail'; // create's setup is not done
@@ -438,11 +469,11 @@ function menuItems(c) {
     // the card view has no power button (the list view does): the screen starts, and shutting down is here
     view !== 'list' && v.key === 'online' && { label: t('关机'), icon: 'power', run: () => A.stop(i) },
     // the screen of a failed boot opens 问题反馈, so the retry is here
-    !!inst.bridge_recovery && allows(caps, (x) => x.bridge) && { label: t('恢复更新前的执行桥'), icon: 'refresh',
+    !!inst.bridge_recovery && can(inst, 'bridge') && { label: t('恢复更新前的执行桥'), icon: 'refresh',
       disabled: running || busy || fresh || !!v.kind || !!inst.busy || rootBlocked(),
       hint: running ? t('请先正常关机') : '', run: () => startOrRestore(inst, true) },
-    (!inst.bridge_recovery || !!inst.bridge_retry) && allows(caps, (x) => x.known) && view !== 'list' && v.key === 'error' && { label: t('开机'), icon: 'power', run: () => (rootBlocked() ? panels.openComponents() : A.start(i)) },
-    view !== 'list' && v.key === 'createfail' && allows(caps, (x) => x.known) && { label: t('重试初始化'), icon: 'refresh', run: () => A.resumeCreate(i) },
+    (!inst.bridge_recovery || !!inst.bridge_retry) && can(inst, 'boot') && view !== 'list' && v.key === 'error' && { label: t('开机'), icon: 'power', run: () => (rootBlocked() ? panels.openComponents() : A.start(i)) },
+    view !== 'list' && v.key === 'createfail' && can(inst, 'resume') && { label: t('重试初始化'), icon: 'refresh', run: () => A.resumeCreate(i) },
     // create's setup: our own create job is cancelled, one of another process (CLI, AUTO-MAS) is ended by a normal
     // stop with explicit cancellation; either way it shuts down normally and reads create_failed (resumable)
     v.key === 'creating' ? { label: t('取消新建'), icon: 'x', run: () => (v.job && v.job.kind === 'create' ? A.cancelJob(v.job.id) : A.cancelCreate(i)) }
@@ -452,19 +483,19 @@ function menuItems(c) {
     { sep: true },
     !!(S.list && S.list.game_import_supported) && { label: t('从模拟器导入游戏…'), icon: 'download', disabled: inst.status !== 'online' || !!v.kind, run: async () => (await import('./game-import.js')).openGameImport(i) },
     { label: t('安装 APK…'), icon: 'download', disabled: inst.status !== 'online' || v.kind === 'install', run: () => pickApk(i) },
-    ...(allows(caps, (x) => x.play_store) ? storeItems(inst, i, fresh || busy || !!v.kind) : []),
-    ...(allows(caps, (x) => x.kernelsu) ? ksuItems(inst, i, fresh || busy || !!v.kind) : []),
-    allows(caps, (x) => x.guest_lib_patches) && glesItem(inst, i, fresh || busy || !!v.kind),
+    ...(can(inst, 'store') ? storeItems(inst, i, fresh || busy || !!v.kind) : []),
+    ...(can(inst, 'kernelsu') ? ksuItems(inst, i, fresh || busy || !!v.kind) : []),
+    can(inst, 'gles') && glesItem(inst, i, fresh || busy || !!v.kind),
     // 整理 rewrites the data disk file, so the instance must be off.
-    allows(caps, (x) => x.disk.compact) && { label: t('整理磁盘'), icon: 'disk', disabled: inst.status !== 'offline' || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.diskCompact(i) },
+    can(inst, 'compact') && { label: t('整理磁盘'), icon: 'disk', disabled: inst.status !== 'offline' || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.diskCompact(i) },
     // 复制 copies the whole instance (data disk included), so it must be off too
-    allows(caps, (x) => x.known) && { label: t('复制实例'), icon: 'copy', disabled: inst.status !== 'offline' || fresh || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.clone(i) },
+    can(inst, 'change') && { label: t('复制实例'), icon: 'copy', disabled: inst.status !== 'offline' || fresh || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.clone(i) },
     { label: t('查看日志'), icon: 'file', run: () => openLogs(i) },
     { label: t('打开目录'), icon: 'folder', run: () => A.openFolder('instance', i) },
     { sep: true },
-    allows(caps, (x) => x.known) && { label: t('设置…'), icon: 'gear', disabled: fresh, run: () => openSettings(i) },
-    S.list?.keymap_supported && allows(caps, (x) => x.keymap) && { label: t('按键映射…'), icon: 'window', disabled: fresh || !!v.kind, run: async () => (await import('./keymap.js')).openKeymap(i) },
-    allows(caps, (x) => x.known) && { label: t('按应用走代理…'), icon: 'cat', disabled: fresh, run: () => openProxy(i) },
+    can(inst, 'change') && { label: t('设置…'), icon: 'gear', disabled: fresh, run: () => openSettings(i) },
+    S.list?.keymap_supported && can(inst, 'keymap') && { label: t('按键映射…'), icon: 'window', disabled: fresh || !!v.kind, run: async () => (await import('./keymap.js')).openKeymap(i) },
+    can(inst, 'change') && { label: t('按应用走代理…'), icon: 'cat', disabled: fresh, run: () => openProxy(i) },
     { label: t('删除…'), icon: 'trash', danger: true, disabled: running || busy, hint: running || busy ? t('先关机') : '', run: () => openDelete(i) },
   ];
 }

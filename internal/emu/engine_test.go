@@ -83,7 +83,7 @@ func TestClassicSpecDataDisk(t *testing.T) {
 // value this version does not know has nothing at all.
 func TestEngineCaps(t *testing.T) {
 	classic := engineCaps(engine.Classic)
-	if !classic.Known || !classic.Bridge || !classic.PlayStore || !classic.KernelSU || !classic.GuestLibPatches || !classic.Keymap {
+	if !classic.Known || !classic.Boot || !classic.Resume || !classic.Bridge || !classic.PlayStore || !classic.KernelSU || !classic.GuestLibPatches || !classic.Keymap {
 		t.Errorf("classic caps = %+v, want every feature", classic)
 	}
 	if !classic.Disk.Info || !classic.Disk.Compact || !classic.Disk.Trim || !classic.Disk.DownloadDisk || !classic.Disk.Grow {
@@ -107,9 +107,18 @@ func TestEngineCaps(t *testing.T) {
 
 	for _, k := range []engine.Kind{engine.Unknown, "bogus"} {
 		c := engineCaps(k)
-		if c.Known || c.Bridge || c.PlayStore || c.KernelSU || c.GuestLibPatches || c.Keymap ||
+		if c.Known || c.Boot || c.Resume || c.Bridge || c.PlayStore || c.KernelSU || c.GuestLibPatches || c.Keymap ||
 			c.Disk.Info || c.Disk.Compact || c.Disk.Trim || c.Disk.DownloadDisk || c.Disk.Grow || c.MemoryChoices != nil {
 			t.Errorf("engineCaps(%q) = %+v, want nothing", k, c)
+		}
+	}
+
+	// Boot is the back end's own judgment: exactly when the boot entry point
+	// accepts the instance does the page offer 开机 (never by engine name).
+	for _, k := range []engine.Kind{engine.Classic, engine.Next, engine.Unknown, "bogus"} {
+		bootable := requireBootableEngine(&avd.Instance{Index: 3, Engine: k}) == nil
+		if got := engineCaps(k).Boot; got != bootable {
+			t.Errorf("engineCaps(%q).Boot = %v, but requireBootableEngine accepts = %v", k, got, bootable)
 		}
 	}
 
@@ -126,7 +135,7 @@ func TestEngineCaps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"engine":"next"`, `"engine_caps":{`, `"known":true`, `"memory_choices":[3072,4096,6144]`} {
+	for _, want := range []string{`"engine":"next"`, `"engine_caps":{`, `"known":true`, `"boot":`, `"resume":`, `"memory_choices":[3072,4096,6144]`} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("next InstanceInfo JSON %s lacks %s", b, want)
 		}

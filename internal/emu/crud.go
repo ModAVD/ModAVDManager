@@ -290,7 +290,7 @@ func (m *Manager) resumeCreate(ctx context.Context, req CreateRequest) (*Instanc
 	if err != nil {
 		return nil, err
 	}
-	if spec.Kind != engine.Classic {
+	if !engineCanResume(spec) {
 		return nil, errs.New(errs.Unsupported, "这个版本还不能初始化新引擎的实例")
 	}
 	if err := m.overlayPendingError(i); err != nil {

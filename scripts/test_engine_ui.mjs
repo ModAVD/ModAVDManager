@@ -188,7 +188,7 @@ async function createForm({ preview = false, engines, errors = [] } = {}) {
   return { ...m, posts, dialogs, dlg, control, choose, submit: () => dlg.options.onSubmit() };
 }
 
-const NEXT = { kind: 'next', known: true, bridge: false, play_store: false, kernelsu: false,
+const NEXT = { kind: 'next', known: true, boot: false, resume: false, bridge: false, play_store: false, kernelsu: false,
   guest_lib_patches: false, disk: { info: false, compact: false, trim: false, download_disk: false, grow: false },
   keymap: false, memory_choices: [3072, 4096, 6144], default_memory_mb: 6144 };
 const optionValues = (select) => select.childNodes.filter((x) => x.tagName === 'OPTION').map((x) => x.value);
@@ -257,8 +257,14 @@ test('a create the server refuses shows its message in the dialog, not a generic
 // ---- the card's engine marks (cards.js)
 
 async function card(inst, { preview = true, caps } = {}) {
+  const posts = [];
   const m = await load('cards.js', {
-    'api.js': { api: {} },
+    'api.js': { api: {
+      post: async (path, body) => {
+        posts.push({ path, body: plain(body) });
+        return { id: 'j' + (posts.length + 1), kind: 'start', index: 3, state: 'running' };
+      },
+    } },
     'dom.js': dom,
     'format.js': Object.fromEntries(['label', 'ownTitle', 'stripInst', 'pct', 'cfgText', 'quoted', 'defaultName', 'uptime', 'dur', 'diskCompactText', 'playStoreText', 'ksuText', 'gles32Text'].map((k) => [k, (x) => typeof x === 'string' ? x : ''])),
     'ui.js': { toast: noop, toastError: noop, copyText: noop, openMenu: noop },
@@ -276,7 +282,7 @@ async function card(inst, { preview = true, caps } = {}) {
   m.mod.initGrid(h('div'));
   const c = m.mod.makeCard(3);
   m.mod.updateCard(c, full);
-  return { ...m, c, inst: full };
+  return { ...m, c, inst: full, posts };
 }
 
 const tline = (c) => all(c.el).find((x) => x.className === 'card-tline');
@@ -318,10 +324,10 @@ test('preview off: even an engine value adds no mark', async () => {
 
 // ---- the menu: only what the engine can do (cards.js)
 
-const NEXT_CAPS = { known: true, bridge: false, play_store: false, kernelsu: false, guest_lib_patches: false,
-  disk: { info: false, compact: false, trim: false, download_disk: false, grow: false }, keymap: false };
-const UNKNOWN_CAPS = { known: false, bridge: false, play_store: false, kernelsu: false, guest_lib_patches: false,
-  disk: { info: false, compact: false, trim: false, download_disk: false, grow: false }, keymap: false };
+const NEXT_CAPS = { known: true, boot: false, resume: false, bridge: false, play_store: false, kernelsu: false,
+  guest_lib_patches: false, disk: { info: false, compact: false, trim: false, download_disk: false, grow: false }, keymap: false };
+const UNKNOWN_CAPS = { known: false, boot: false, resume: false, bridge: false, play_store: false, kernelsu: false,
+  guest_lib_patches: false, disk: { info: false, compact: false, trim: false, download_disk: false, grow: false }, keymap: false };
 
 async function menu(inst, { preview = true, caps } = {}) {
   const m = await card(inst, { preview, caps });
@@ -357,6 +363,85 @@ test('an engine this version does not know offers nothing that would change it',
     assert.equal(m.labels.includes(gone), false, gone);
   }
   for (const kept of ['强制关机', '查看日志', '打开目录', '删除…']) assert.ok(m.labels.includes(kept), kept);
+});
+
+// ---- the primary button, the screen and the list row: the same judgment as the menu (cards.js)
+
+test('an offline instance of an unknown engine: the card screen and the list 开机 send nothing', async () => {
+  const m = await card({ engine: 'bogus' }, { caps: UNKNOWN_CAPS });
+  assert.equal(m.c.primary.dataset.mode, 'start');
+  assert.equal(m.c.primary.getAttribute('aria-disabled'), 'true');
+  assert.equal(m.c.primary.title, '引擎不明');
+  assert.equal(m.c.screen.getAttribute('tabindex'), null);
+  assert.equal(m.c.screen.getAttribute('aria-disabled'), 'true');
+  assert.equal(m.c.screen.getAttribute('aria-label'), '开机 · 引擎不明');
+  m.mod.setView('list'); // the list row's 开机 is the same button
+  m.c.primary.dispatch('click');
+  m.c.screen.dispatch('click');
+  await turns();
+  assert.deepEqual(m.posts, []);
+});
+
+test('a new-engine instance whose back end says it cannot boot yet: 开机 is unavailable', async () => {
+  const m = await card({ engine: 'next' }, { caps: NEXT_CAPS });
+  assert.equal(m.c.primary.getAttribute('aria-disabled'), 'true');
+  assert.equal(m.c.primary.title, '这个引擎这一版还不能开机');
+  m.c.screen.dispatch('click');
+  m.c.primary.dispatch('click');
+  await turns();
+  assert.deepEqual(m.posts, []);
+});
+
+test('开机 follows the back end capability, not the engine name', async () => {
+  const m = await card({ engine: 'next' }, { caps: { ...NEXT_CAPS, boot: true } });
+  assert.equal(m.c.primary.getAttribute('aria-disabled'), null);
+  m.c.screen.dispatch('click');
+  await turns();
+  assert.deepEqual(m.posts.map((p) => p.path), ['/api/instances/3/start']);
+});
+
+test('a failed setup of an unknown engine: 重试初始化 is unavailable and sends nothing', async () => {
+  const m = await card({ engine: 'bogus', status: 'create_failed', running: false, initialized: false }, { caps: UNKNOWN_CAPS });
+  assert.equal(m.c.primary.dataset.mode, 'resume');
+  assert.equal(m.c.primary.getAttribute('aria-disabled'), 'true');
+  assert.equal(m.c.primary.title, '引擎不明');
+  // the screen still opens the failure details (that stays), but it is no resume
+  assert.equal(m.c.screen.getAttribute('tabindex'), '0');
+  assert.equal(m.c.screen.getAttribute('aria-label'), '新建失败 · 查看详情');
+  const labels = m.mod.menuItems({ i: 3, inst: m.inst }).filter(Boolean).map((x) => x.label);
+  assert.equal(labels.includes('重试初始化'), false);
+  m.c.primary.dispatch('click');
+  m.c.screen.dispatch('click');
+  await turns();
+  assert.deepEqual(m.posts, []);
+});
+
+test('a failed boot of an unknown engine offers no 开机 in 更多 either', async () => {
+  const m = await card({ engine: 'bogus' }, { caps: UNKNOWN_CAPS });
+  m.S.jobs.set('j9', { id: 'j9', index: 3, kind: 'start', state: 'failed', created_at: '2026-12-02T10:00:00Z' });
+  m.mod.updateCard(m.c, m.inst);
+  const labels = m.mod.menuItems({ i: 3, inst: m.inst }).filter(Boolean).map((x) => x.label);
+  assert.equal(labels.includes('开机'), false);
+  assert.equal(m.c.primary.getAttribute('aria-disabled'), 'true');
+});
+
+test('a classic instance keeps 开机 from the screen and 重试初始化 from the menu', async () => {
+  const m = await card({});
+  assert.equal(m.c.primary.dataset.mode, 'start');
+  assert.equal(m.c.primary.getAttribute('aria-disabled'), null);
+  assert.equal(m.c.primary.title, '');
+  m.c.screen.dispatch('click');
+  await turns();
+  assert.deepEqual(m.posts.map((p) => p.path), ['/api/instances/3/start']);
+
+  const f = await card({ status: 'create_failed', running: false, initialized: false });
+  assert.equal(f.c.primary.dataset.mode, 'resume');
+  assert.equal(f.c.primary.getAttribute('aria-disabled'), null);
+  const labels = f.mod.menuItems({ i: 3, inst: f.inst }).filter(Boolean).map((x) => x.label);
+  assert.ok(labels.includes('重试初始化'));
+  f.c.primary.dispatch('click');
+  await turns();
+  assert.deepEqual(f.posts.map((p) => p.path), ['/api/instances/3/resume']);
 });
 
 // ---- 设置 of a new-engine instance: its memory steps, no data disk (forms.js)

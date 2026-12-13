@@ -170,7 +170,15 @@ type EngineCaps struct {
 	// Known: this version knows the engine and its value is an engine name.
 	// False for a value it does not know (engine.Unknown included): the page
 	// then offers nothing that would change the instance.
-	Known           bool `json:"known"`
+	Known bool `json:"known"`
+	// Boot: this version can boot an instance of the engine (start.go's
+	// requireBootableEngine). False while the new engine's boot is still being
+	// connected: the page then shows 开机 as unavailable instead of sending a
+	// request the back end would refuse.
+	Boot bool `json:"boot"`
+	// Resume: this version can run a failed setup again (重试初始化,
+	// crud.go's resumeCreate).
+	Resume          bool `json:"resume"`
 	Bridge          bool `json:"bridge"`
 	PlayStore       bool `json:"play_store"`
 	KernelSU        bool `json:"kernelsu"`
