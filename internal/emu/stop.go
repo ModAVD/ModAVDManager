@@ -373,6 +373,9 @@ type stopOps struct {
 	// graceful asks Android to shut down and waits up to window for qemu to exit by itself; "" when it did, else why
 	// not.
 	graceful func(window time.Duration) string
+	// exitOnly: graceful only ends the engine's process (the new engine's console kill), so qemu exiting does not
+	// prove that the guest flushed: the sync before it is what Synced reports.
+	exitOnly bool
 	// sync runs `sync` in the guest within timeout; ok and adb's output.
 	sync func(timeout time.Duration) (bool, string)
 	// consoleKill sends the console kill and waits for qemu to exit, both within timeout.
@@ -558,7 +561,12 @@ func runStop(ctx context.Context, log *logx.Logger, i int, force bool, started t
 	reason := ops.graceful(gracefulWindow(time.Since(started)))
 	if reason == "" {
 		log.Infof("ModAVD 实例 %d 正常关机完成（%.1f s）", i, time.Since(started).Seconds())
-		return "graceful", true, nil
+		synced := true
+		if ops.exitOnly {
+			// The process exiting is not the guest flushing: only the sync before it counts.
+			synced = presynced
+		}
+		return "graceful", synced, nil
 	}
 	if err := stopCanceled(ctx, i); err != nil {
 		return "graceful", false, err
@@ -763,6 +771,8 @@ func (m *Manager) nextStopOps(ctx context.Context, i int, p host.Process) stopOp
 		prepare: func() (string, string) { return m.ADB.PrepareForClose(ctx, console, adbServerStartOnClose) },
 		// No HOME and no download-disk step: sync, then end it.
 		home: func(time.Duration) (bool, string) { return false, "" },
+		// The console kill ends the process; Android's own shutdown, which flushes the guest, is not what runs.
+		exitOnly: true,
 		graceful: func(window time.Duration) string {
 			started := time.Now()
 			sendKill(window)
