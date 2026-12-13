@@ -590,3 +590,33 @@ func TestLibFixBakeRecordFails(t *testing.T) {
 		t.Errorf("unbake again: %v %q\n%s", st, g.record("/system"), out)
 	}
 }
+
+// TestLibFixUploadOverlay: a fresh instance on a writable image (its targets are in overlays, the guest has no cached
+// copy yet, only the host's upload): the upload branch must still find the upload files, whatever overlay() looks at
+// on the way (mount's loop variables must survive it; Mgr#360 let it overwrite the upload path with the overlay's
+// upperdir, so every library said NEED_UPLOAD and nothing was ever mounted). Both libraries are mounted in the
+// same run, from their uploads, which are taken into the caches.
+func TestLibFixUploadOverlay(t *testing.T) {
+	g := newLFGuest(t)
+	g.overlays()
+	g.write(lfNDK.upload, lfNDK.fix)
+	g.write(lfVK.upload, lfVK.fix)
+	st, last, out := g.mountImage(lfImage, lfVK, lfNDK)
+	if st[lfNDK.target] != "MOUNTED "+lfSum(lfNDK.fix) || st[lfVK.target] != "MOUNTED "+lfSum(lfVK.fix) || last != "RESTARTED" {
+		t.Fatalf("mount from the uploads: %v %s\n%s", st, last, out)
+	}
+	for _, l := range []lfLib{lfNDK, lfVK} {
+		if got, _ := g.read(l.target); got != l.fix || !g.mountedOver(l.target) {
+			t.Errorf("%s: %q mounted %v", l.target, got, g.mountedOver(l.target))
+		}
+		if got, _ := g.read(l.cache); got != l.fix {
+			t.Errorf("%s: cache %q", l.target, got)
+		}
+		if _, ok := g.read(l.upload); ok {
+			t.Errorf("%s: the upload was left after it was taken into the cache", l.target)
+		}
+	}
+	if n := g.restarts(); n != 1 {
+		t.Errorf("zygote restarted %d times, want once", n)
+	}
+}
