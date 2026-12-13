@@ -166,7 +166,9 @@ func (f *linkerBootFake) exec(_ context.Context, args []string, stdout, _ io.Wri
 }
 
 // TestAfterBootNextLinkerAlias: a next instance mounts the linker64 symbol-name alias on every boot, not only the
-// first one (a mount does not survive a reboot), and a failing step is only logged: the boot and the init record go on.
+// first one (a mount does not survive a reboot), and a failing step is only logged: the boot and the init record go
+// on. An unconfirmed mount is different: it is carried to the start's interception and is not recorded as a
+// finished initial setup.
 func TestAfterBootNextLinkerAlias(t *testing.T) {
 	r, _ := portPlanRoot(t)
 	m := New(r, nil)
@@ -223,18 +225,21 @@ func TestAfterBootNextLinkerAlias(t *testing.T) {
 	if n := f.count(" mount -o bind "); n != 2 {
 		t.Errorf("failed step mounted anyway: %q", f.cmds)
 	}
-	// The mount was sent but the check could not confirm it: logged as uncertain, not a boot failure and not
-	// reported as mounted (the result must not fail the start as the classic path does).
+	// The mount was sent but the check could not confirm it: the result says so, so the start's interception does
+	// not report the instance as ready, and a first-boot setup is not recorded as finished.
 	f.noRoot = false
 	f.badCheck = true
-	if r := run(); r.LinkerAliasUnknown {
-		t.Error("an unconfirmed linker mount was reported as a failed start")
+	if err := m.Root.UpdateInstanceMeta(i, map[string]*jsonord.Value{"initialized": jsonord.NewBool(false)}); err != nil {
+		t.Fatal(err)
+	}
+	if r := run(); !r.LinkerAliasUnknown {
+		t.Error("an unconfirmed linker mount was not passed to the start's interception")
 	}
 	if n := f.count(" mount -o bind "); n != 3 {
 		t.Errorf("unconfirmed step did not send the mount: %q", f.cmds)
 	}
-	if meta := m.Root.InstanceMeta(i); meta == nil || !jsonTruthy(meta.Get("initialized")) {
-		t.Errorf("an unconfirmed linker mount failed the init record: %v", m.Root.InstanceMeta(i))
+	if meta := m.Root.InstanceMeta(i); meta == nil || jsonTruthy(meta.Get("initialized")) {
+		t.Errorf("an unconfirmed linker mount wrote the init as finished: %v", m.Root.InstanceMeta(i))
 	}
 }
 
