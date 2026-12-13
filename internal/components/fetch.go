@@ -166,11 +166,13 @@ type ComponentResult struct {
 	SetAside   string `json:"set_aside"`  // where the old incomplete directory went (sdk\...incomplete-<time>), "" when none
 }
 
-// Result of `components fetch`. Every field is always present.
+// Result of `components fetch`. Every field is always present (Engine only
+// for --engine next).
 type Result struct {
 	Root          string            `json:"root"`
-	License       string            `json:"license"`        // the license text, "" when nothing had to be downloaded
-	LicenseSource string            `json:"license_source"` // the mirror it came from
+	Engine        string            `json:"engine,omitempty"` // "next" for --engine next; absent is the classic table
+	License       string            `json:"license"`          // the license text, "" when nothing had to be downloaded
+	LicenseSource string            `json:"license_source"`   // the mirror it came from
 	Components    []ComponentResult `json:"components"`
 	Downloads     []string          `json:"downloads"` // zips this run left in downloads\ (only with KeepDownloads)
 }
@@ -186,6 +188,10 @@ type fetcher struct {
 	input       *bufio.Reader                // shared by the separate component-license questions
 	asides      []string                     // old directories moved during this run, also included in errors
 	sdkLicenses map[string]sdkLicenseReceipt // explicit consent in this Darwin fetch run
+	// --engine next: the new engine itself (present and our build), checked
+	// once. engineProblem says what is wrong when it is not ready.
+	engineReady   bool
+	engineProblem string
 }
 
 // CheckTimeouts fills in the defaults and checks the script's ranges (1-600 s, 1-600 s, 1-1800 s).
@@ -451,6 +457,10 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 	}
 	f.clearStaging()
 
+	if f.o.EngineNext {
+		f.engineReady, f.engineProblem = nextEngineReady(r)
+	}
+
 	specs := componentCatalogue()
 	if f.o.EngineNext {
 		specs = nextComponentCatalogue()
@@ -459,6 +469,9 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 		specs = append(specs, playStoreCatalogue())
 	}
 	res = &Result{Root: r.Dir, Components: []ComponentResult{}, Downloads: []string{}}
+	if f.o.EngineNext {
+		res.Engine = root.NextEngineName
+	}
 	var todo []root.SDKComponent
 	for _, c := range specs {
 		cr := ComponentResult{ID: c.ID, Name: c.FetchName}
@@ -479,9 +492,14 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 		res.Components = append(res.Components, cr)
 	}
 	if len(todo) == 0 {
-		if f.darwin() {
+		switch {
+		case f.darwin():
 			f.say("组件都已齐全，不需要下载。创建或启动前仍需通过 HVF、镜像与模拟器版本检查。")
-		} else {
+		case f.o.EngineNext && !f.engineReady:
+			return nil, f.nextEngineNotReady()
+		case f.o.EngineNext:
+			f.say("组件都已齐全，不需要下载。完成，可以新建新类型实例了。")
+		default:
 			f.say("组件都已齐全，不需要下载。完成，可以新建实例了；用 AUTO-MAS 的，也可以在 AUTO-MAS 里添加这个文件夹了。")
 		}
 		return res, nil
@@ -495,6 +513,11 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 	}
 	if err := f.checkSpace(todo); err != nil {
 		return nil, err
+	}
+	if f.o.EngineNext && !f.engineReady {
+		// Said before the license and the 2 GB: the image can be fetched
+		// first, but it alone cannot create a new-type instance.
+		f.warn("注意：" + f.engineProblem + "：这次只补镜像，补完也还不能新建新类型实例。请重新安装或更新 ModAVD 整包。")
 	}
 	f.say(sourceLine(f.o, f.mirrors))
 
@@ -554,12 +577,39 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 			return nil, rejected("检查发现 %s 仍不完整", c.FetchName)
 		}
 	}
-	if f.darwin() {
+	switch {
+	case f.darwin():
 		f.say("组件补全完成。创建或启动前仍需通过 HVF、镜像与模拟器版本检查。")
-	} else {
+	case f.o.EngineNext && !f.engineReady:
+		return nil, f.nextEngineNotReady()
+	case f.o.EngineNext:
+		f.say("完成，可以新建新类型实例了。")
+	default:
 		f.say("完成，可以新建实例了；用 AUTO-MAS 的，也可以在 AUTO-MAS 里添加这个文件夹了。")
 	}
 	return res, nil
+}
+
+// nextEngineReady is the new engine's own part of --engine next: its key files
+// are there and its marker says they are our build (ReadEngineMarker). The
+// Google image can be fetched without it; a new-type instance cannot be
+// created then.
+func nextEngineReady(r *root.Root) (ready bool, problem string) {
+	if !r.EmulatorPresentFor(root.NextEngineName) {
+		return false, "这个安装里没有新引擎"
+	}
+	if ok, why := r.EmulatorSelfBuiltFor(root.NextEngineName); !ok {
+		return false, "这个安装里的新引擎不是自编版（" + why + "）"
+	}
+	return true, ""
+}
+
+// nextEngineNotReady ends a --engine next fetch whose Google components are
+// complete but whose engine cannot create a new-type instance: NotReady (exit
+// code 4), like the other "this folder is incomplete" errors.
+func (f *fetcher) nextEngineNotReady() error {
+	return errs.New(errs.NotReady, "镜像已经准备好，但"+f.engineProblem+"，还不能新建新类型实例").
+		WithAdvice(root.NextPackageAdvice)
 }
 
 // setAsideRel is sdk\<relative> for the result, "" for "".

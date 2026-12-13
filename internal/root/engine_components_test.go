@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"modavd/internal/errs"
 	"modavd/internal/testutil"
 )
 
@@ -213,6 +214,38 @@ func TestNextSystemImageCompleteCheapPins(t *testing.T) {
 	write("vendor.img", "another vendor")
 	if bad := c.UnpackedHashMismatch(dir, "source.properties"); bad != "vendor.img" {
 		t.Errorf("unpacked mismatch = %q, want vendor.img", bad)
+	}
+}
+
+// TestNextMissingErrorAdvice: a missing image sends the user to the download,
+// a missing engine to a fresh package, both when both are gone; classic is
+// unchanged.
+func TestNextMissingErrorAdvice(t *testing.T) {
+	r := newRoot(t)
+	check := func(name string, missing []string, want ...string) {
+		t.Helper()
+		e := r.MissingErrorFor(NextEngineName, missing)
+		if e == nil || e.Code != errs.NotReady {
+			t.Fatalf("%s: %+v", name, e)
+		}
+		for _, s := range want {
+			if !strings.Contains(e.Advice, s) {
+				t.Errorf("%s: advice %q lacks %q", name, e.Advice, s)
+			}
+		}
+	}
+	check("image", []string{NextSystemImageName}, "components fetch --engine next")
+	check("engine", []string{EmulatorName}, "发布包")
+	check("both", []string{EmulatorName, NextSystemImageName}, "发布包", "components fetch --engine next")
+	if e := r.MissingErrorFor(NextEngineName, []string{EmulatorName}); strings.Contains(e.Advice, "components fetch") {
+		t.Errorf("engine advice also sends the user to fetch: %q", e.Advice)
+	}
+	if e := r.MissingErrorFor(NextEngineName, []string{NextSystemImageName}); strings.Contains(e.Advice, "发布包") {
+		t.Errorf("image advice also asks for a package: %q", e.Advice)
+	}
+	want := r.MissingError([]string{EmulatorName})
+	if got := r.MissingErrorFor(ClassicEngineName, []string{EmulatorName}); got.Error() != want.Error() || got.Code != want.Code {
+		t.Errorf("classic MissingErrorFor = %v, want %v", got, want)
 	}
 }
 

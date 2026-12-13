@@ -165,7 +165,7 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 		return nil, err
 	}
 	if missing := missingFor(m.Root, k); len(missing) > 0 {
-		return nil, m.Root.MissingError(missing)
+		return nil, m.Root.MissingErrorFor(string(k), missing)
 	}
 	ports := m.Root.Ports()
 	// The same-numbered instance of another root without a port plan of its own (production D:\ModAVD next to a test

@@ -3,11 +3,15 @@
 package components
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"modavd/internal/errs"
 	"modavd/internal/root"
 )
 
@@ -19,6 +23,37 @@ func setupNext(t *testing.T, specs, next []root.SDKComponent) {
 	old := nextComponentCatalogue
 	nextComponentCatalogue = func() []root.SDKComponent { return append([]root.SDKComponent(nil), next...) }
 	t.Cleanup(func() { nextComponentCatalogue = old })
+}
+
+// putNextEngine lays out the new engine's two key files under r's SDK. marker:
+// "ok" writes a matching modavd-engine.json, "bad" one whose SHA-256 does not
+// match, "" none.
+func putNextEngine(t *testing.T, r *root.Root, marker string) string {
+	t.Helper()
+	dir := r.EngineEmulatorDir()
+	launcher := []byte("new engine launcher")
+	qemu := []byte("new engine qemu")
+	putFile(t, filepath.Join(dir, "emulator.exe"), string(launcher))
+	putFile(t, filepath.Join(dir, "qemu-system-x86_64.exe"), string(qemu))
+	sum := func(b []byte) string {
+		h := sha256.Sum256(b)
+		return hex.EncodeToString(h[:])
+	}
+	m := root.EngineMarker{Version: "0.50.1", BaseCommit: "0123456789abcdef"}
+	switch marker {
+	case "ok":
+		m.SHA256 = map[string]string{"emulator.exe": sum(launcher), "qemu-system-x86_64.exe": sum(qemu)}
+	case "bad":
+		m.SHA256 = map[string]string{"emulator.exe": strings.Repeat("0", 64)}
+	default:
+		return dir
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, filepath.Join(dir, root.EngineMarkerFile), string(b))
+	return dir
 }
 
 // TestFetchEngineNextIsOptIn: without --engine next the new image is not even
@@ -47,6 +82,7 @@ func TestFetchEngineNextIsOptIn(t *testing.T) {
 	}
 
 	m.files["x86_64-test.zip"] = img
+	putNextEngine(t, r, "ok")
 	o := opts(m)
 	o.EngineNext = true
 	out = fetch(t, nil, r, o)
@@ -105,6 +141,7 @@ func TestNextSystemImageIsRecognisedByHashNotRevision(t *testing.T) {
 	setupNext(t, nil, []root.SDKComponent{c})
 	m := newMirror(t, map[string][]byte{"x86_64-37.0_r08.zip": zip})
 	r := tempRoot(t)
+	putNextEngine(t, r, "ok")
 	o := opts(m)
 	o.EngineNext = true
 	out := fetch(t, nil, r, o)
@@ -138,6 +175,7 @@ func TestFetchNextSystemImageVerifiesUnpacked(t *testing.T) {
 	setupNext(t, nil, []root.SDKComponent{c})
 	m := newMirror(t, map[string][]byte{"x86_64-37.0_r08.zip": zip})
 	r := tempRoot(t)
+	putNextEngine(t, r, "ok")
 	o := opts(m)
 	o.EngineNext = true
 	out := fetch(t, nil, r, o)
@@ -149,5 +187,103 @@ func TestFetchNextSystemImageVerifiesUnpacked(t *testing.T) {
 	}
 	if exists(c.Dir(r.SDK())) {
 		t.Fatal("the image was moved into place anyway")
+	}
+}
+
+// TestFetchEngineNextWithoutEngine: a classic-only root may still fetch the
+// new engine's image (the user may install the package later), but it is told
+// before the download and the fetch ends NotReady (exit 4), not success.
+func TestFetchEngineNextWithoutEngine(t *testing.T) {
+	pt, img := ptZip(t, adbBody), imgZip(t)
+	setupNext(t, nil, []root.SDKComponent{ptSpec(pt), imgSpec(img)})
+	m := newMirror(t, map[string][]byte{"pt.zip": pt, "x86_64-test.zip": img})
+	r := tempRoot(t) // only the classic launcher
+	o := opts(m)
+	o.EngineNext = true
+
+	out := fetch(t, nil, r, o)
+	if out.err == nil {
+		t.Fatal("a fetch without the new engine reported success")
+	}
+	wantCode(t, out.err, errs.NotReady)
+	if got := errs.ExitCode(out.err); got != 4 {
+		t.Fatalf("exit code %d, want 4", got)
+	}
+	msg := out.err.Error()
+	if !strings.Contains(msg, "没有新引擎") || !strings.Contains(msg, "还不能新建新类型实例") ||
+		!strings.Contains(msg, root.NextPackageAdvice) {
+		t.Fatalf("error = %q", msg)
+	}
+	if !out.warned("没有新引擎") || !out.warned("只补镜像") {
+		t.Errorf("the missing engine was not said before the download: %v", out.warns)
+	}
+	if !exists(filepath.Join(r.SDK(), "system-images", "test", "x86_64", "system.img")) {
+		t.Error("the image was not fetched")
+	}
+}
+
+// TestFetchEngineNextReady: with the engine present and its marker matching,
+// --engine next ends successfully, also when everything is already complete.
+func TestFetchEngineNextReady(t *testing.T) {
+	pt, img := ptZip(t, adbBody), imgZip(t)
+	setupNext(t, nil, []root.SDKComponent{ptSpec(pt), imgSpec(img)})
+	m := newMirror(t, map[string][]byte{"pt.zip": pt, "x86_64-test.zip": img})
+	r := tempRoot(t)
+	putNextEngine(t, r, "ok")
+	o := opts(m)
+	o.EngineNext = true
+
+	out := fetch(t, nil, r, o)
+	if out.err != nil {
+		t.Fatal(out.err)
+	}
+	if !out.said("完成，可以新建新类型实例了。") || out.warned("新引擎") {
+		t.Fatalf("infos %v, warns %v", out.infos, out.warns)
+	}
+	if out.res == nil || out.res.Engine != root.NextEngineName {
+		t.Fatalf("result %+v", out.res)
+	}
+
+	// Already complete: no request, the same conclusion.
+	n := len(m.all())
+	out = fetch(t, nil, r, o)
+	if out.err != nil || len(m.all()) != n {
+		t.Fatalf("rerun: %v, %d requests", out.err, len(m.all())-n)
+	}
+	if !out.said("组件都已齐全，不需要下载。完成，可以新建新类型实例了。") {
+		t.Errorf("rerun infos %v", out.infos)
+	}
+}
+
+// TestFetchEngineNextMarkerMismatch: the engine files are there but the marker
+// does not match them - not our build, so NotReady with its own reason, unlike
+// a missing engine.
+func TestFetchEngineNextMarkerMismatch(t *testing.T) {
+	pt, img := ptZip(t, adbBody), imgZip(t)
+	setupNext(t, nil, []root.SDKComponent{ptSpec(pt), imgSpec(img)})
+	m := newMirror(t, map[string][]byte{"pt.zip": pt, "x86_64-test.zip": img})
+	r := tempRoot(t)
+	putNextEngine(t, r, "bad")
+	o := opts(m)
+	o.EngineNext = true
+
+	out := fetch(t, nil, r, o)
+	if out.err == nil {
+		t.Fatal("a mismatched marker reported success")
+	}
+	wantCode(t, out.err, errs.NotReady)
+	if got := errs.ExitCode(out.err); got != 4 {
+		t.Fatalf("exit code %d, want 4", got)
+	}
+	msg := out.err.Error()
+	if !strings.Contains(msg, "不是自编版") || !strings.Contains(msg, "不一致") ||
+		!strings.Contains(msg, "还不能新建新类型实例") {
+		t.Fatalf("error = %q", msg)
+	}
+	if strings.Contains(msg, "没有新引擎") {
+		t.Errorf("a bad marker was reported as a missing engine: %q", msg)
+	}
+	if !out.warned("不是自编版") {
+		t.Errorf("the bad marker was not said before the download: %v", out.warns)
 	}
 }
