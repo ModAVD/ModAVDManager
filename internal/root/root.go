@@ -226,7 +226,7 @@ const (
 	ManifestFile        = "modavd-manifest.json"
 	SystemImageDir      = `system-images\android-34\google_apis\x86_64`
 	MacOSSystemImageDir = "system-images/android-35/google_apis/arm64-v8a"
-	LauncherAPKName     = "com.modavd.applist_2.apk"
+	LauncherAPKName     = "com.modavd.applist_3.apk"
 	ImeAPKName          = "modavd-ime.apk"
 	InstallerAPKName    = "installerx-revived.apk"
 )
@@ -863,9 +863,9 @@ const (
 	SystemImageName      = "系统镜像 Android 14 Google APIs x86_64"
 	MacOSSystemImageName = "系统镜像 Android 15 Google APIs arm64-v8a"
 	LauncherName         = "应用列表桌面"
-	LauncherVersion      = "1.1.0"
-	LauncherVersionCode  = 2
-	LauncherAPKSize      = 20691
+	LauncherVersion      = "1.2.0"
+	LauncherVersionCode  = 3
+	LauncherAPKSize      = 20690
 	ImeName              = "宿主输入法 org.modavd.ime"
 	InstallerName        = "应用安装器 InstallerX-Revived"
 )

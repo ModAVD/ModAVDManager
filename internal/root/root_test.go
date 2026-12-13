@@ -323,7 +323,7 @@ func TestPaths(t *testing.T) {
 		{r.GuestPatchDir(), d + `\guest-patches`},
 		{r.ComponentsDir(), d + `\components`},
 		{r.MetadataPath(), d + `\mas-avd.json`},
-		{r.LauncherAPK(), d + `\components\com.modavd.applist_2.apk`},
+		{r.LauncherAPK(), d + `\components\com.modavd.applist_3.apk`},
 		{r.ImeAPK(), d + `\components\modavd-ime.apk`},
 		{r.InstallerAPK(), d + `\components\installerx-revived.apk`},
 		{r.ManifestPath(), d + `\modavd-manifest.json`},
