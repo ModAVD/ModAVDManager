@@ -96,16 +96,13 @@ type ConfigInstance struct {
 }
 
 // instanceKindOf is instances.<i>'s engine from the instances object as buildConfig read it: a missing key is
-// classic, and so is a non-string value; an unknown value is kept.
+// classic; a value that is there but not a string is engine.Unknown, never classic (B2); an unknown string is kept.
 func instanceKindOf(instances map[string]*jsonord.Value, idx string) engine.Kind {
 	v, ok := lookupFold(instances, idx)
 	if !ok {
 		return engine.Classic
 	}
 	k, _ := engine.Of(v.Obj())
-	if k == "" {
-		return engine.Classic
-	}
 	return k
 }
 

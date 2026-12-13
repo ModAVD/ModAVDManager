@@ -2112,13 +2112,10 @@ func instanceIndexOf(name string) (int, bool) {
 	return i, err == nil
 }
 
-// instanceEngineOf is index i's engine as avd.List reads it: a missing key is classic, and so is a non-string value
-// (never hide the instance for it).
+// instanceEngineOf is index i's engine as avd.List reads it: a missing key is classic; a value that is there but not
+// a string is engine.Unknown, never classic (B2, and the instance is never hidden for it).
 func instanceEngineOf(instancesMeta *jsonord.Obj, i int) engine.Kind {
 	k, _ := engine.Of(instancesMeta.Get(strconv.Itoa(i)).Obj())
-	if k == "" {
-		return engine.Classic
-	}
 	return k
 }
 

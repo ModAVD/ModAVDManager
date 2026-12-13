@@ -150,7 +150,8 @@ func TestEmulatorProcesses(t *testing.T) {
 	}
 }
 
-// TestInstanceKindOf: a missing key or a non-string value is classic; an unknown string is kept.
+// TestInstanceKindOf: a missing key is classic; a non-string value is engine.Unknown, never classic (B2); an unknown
+// string is kept.
 func TestInstanceKindOf(t *testing.T) {
 	with := func(v *jsonord.Value) *jsonord.Value {
 		o := jsonord.NewObject()
@@ -163,7 +164,7 @@ func TestInstanceKindOf(t *testing.T) {
 		"3": with(jsonord.NewInt(1)),
 		"4": with(jsonord.NewString("classic")),
 	}
-	for idx, want := range map[string]engine.Kind{"1": engine.Next, "2": "bogus", "3": engine.Classic, "4": engine.Classic, "9": engine.Classic} {
+	for idx, want := range map[string]engine.Kind{"1": engine.Next, "2": "bogus", "3": engine.Unknown, "4": engine.Classic, "9": engine.Classic} {
 		if got := instanceKindOf(instances, idx); got != want {
 			t.Errorf("instanceKindOf(%q) = %q, want %q", idx, got, want)
 		}
