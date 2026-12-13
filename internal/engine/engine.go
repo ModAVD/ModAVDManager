@@ -1,0 +1,151 @@
+// Package engine describes a ModAVD engine: the parts that differ between the
+// classic engine and another one. Host properties (adb name, package suffix,
+// mirror OS/arch) stay in root.Platform, and root does not depend on this
+// package. Behavior that needs avd, host or emu types lives in those packages and
+// dispatches on Kind (see emu.engineOps).
+package engine
+
+import (
+	"path/filepath"
+
+	"modavd/internal/jsonord"
+	"modavd/internal/root"
+)
+
+// Kind is instances.<i>.engine (root.InstanceEngineKey). The zero value ("") is
+// the classic engine: instances made before the key existed have none.
+type Kind string
+
+const (
+	// Classic is the engine every instance without the key uses. It is also
+	// what an explicit "classic" value means, but it is never written.
+	Classic Kind = "classic"
+)
+
+// Of reads an instance's engine kind from its mas-avd.json entry (nil is an
+// instance without metadata). A missing or empty key is Classic. ok=false is an
+// unknown engine: it must not boot, create, change settings or touch disks,
+// while list/info/delete still work and report it. The raw value is returned
+// even then, so callers can name it.
+func Of(meta *jsonord.Obj) (Kind, bool) {
+	v := meta.Get(root.InstanceEngineKey)
+	if v == nil {
+		return Classic, true
+	}
+	s, ok := v.Str()
+	if !ok {
+		return "", false
+	}
+	switch s {
+	case "", string(Classic):
+		return Classic, true
+	default:
+		return Kind(s), false
+	}
+}
+
+// Spec is what differs between engines. Host properties (adb name, package
+// suffix, mirror OS/arch) remain in root.Platform.
+type Spec struct {
+	Kind Kind
+	Name string // for people: "经典引擎" / "新引擎"
+
+	// Executables, all under <sdk>\emulator\<Dir>.
+	Dir          string // "" = <sdk>\emulator
+	Launcher     string // emulator.exe
+	Qemu         string // qemu-system-x86_64.exe
+	QemuDir      string // classic "windows-x86_64"; empty when qemu is next to the launcher
+	QemuHeadless string // classic only: qemu-system-x86_64-headless.exe
+
+	// Guest image.
+	TargetAPI   string
+	ImageSysdir string // image.sysdir.1, with the trailing separator
+	ImageName   string
+	GuestABI    string
+	GuestArch   string
+
+	// Instance files.
+	DataDisk   []string // classic: the backing image and its qcow2 overlay
+	RunLockDir string   // classic: hardware-qemu.ini.lock
+	ConfigKeys map[string]string
+
+	// Process environment (directories relative to <root>; empty = inherit the
+	// user's environment).
+	LocalAppDataRel string
+	AndroidTmpRel   string
+
+	// Options.
+	MemoryChoices   []int
+	DefaultMemoryMB int
+	LowRAMBelow     int // below this memory the boot gets -lowram; 0 = never
+
+	// Capabilities.
+	Window     WindowMode
+	Screenshot ScreenshotMode
+	Disk       DiskOps
+	Features   Features
+}
+
+// WindowMode is where the emulator's window comes from.
+type WindowMode string
+
+const (
+	WindowEmulator WindowMode = "emulator" // classic: qemu brings its own window
+	WindowManager  WindowMode = "manager"  // the manager starts its own window program
+)
+
+// ScreenshotMode is how a screenshot is taken. Every engine uses the same
+// shared memory (ModAVD/ModAVD#576 A8); the type stays so a future engine can
+// say otherwise.
+type ScreenshotMode string
+
+const (
+	ScreenshotSharedMemory ScreenshotMode = "shm" // SHM_videmulator<console>
+)
+
+// DiskOps says which disk tools an engine supports.
+type DiskOps struct{ Info, Compact, Trim, DownloadDisk, Grow bool }
+
+// Features are the optional integrations an engine supports.
+type Features struct {
+	Bridge, PlayStore, KernelSU bool
+	GuestLibPatches             bool
+	PreviewOnly                 bool // the entry is hidden behind the preview switch
+}
+
+// For returns the description of kind on this host. ok=false means this host
+// cannot run it; in this version only the classic engine is described.
+func For(k Kind) (Spec, bool) {
+	if k == "" || k == Classic {
+		return classic(), true
+	}
+	return Spec{}, false
+}
+
+func classic() Spec {
+	p := root.CurrentPlatform()
+	return Spec{
+		Kind:         Classic,
+		Name:         "经典引擎",
+		Dir:          "",
+		Launcher:     p.Emulator,
+		Qemu:         p.QEMU,
+		QemuDir:      p.QemuDir,
+		QemuHeadless: p.QEMUHeadless,
+		TargetAPI:    p.TargetAPI,
+		ImageSysdir:  p.SystemImageDir + string(filepath.Separator),
+		ImageName:    p.SystemImageName,
+		GuestABI:     p.GuestABI,
+		GuestArch:    p.GuestArch,
+		DataDisk:     []string{"userdata-qemu.img", "userdata-qemu.img.qcow2"},
+		RunLockDir:   "hardware-qemu.ini.lock",
+		MemoryChoices: []int{
+			3072, 4096, 5120, 6144, 8192,
+		},
+		DefaultMemoryMB: 6144,
+		Window:          WindowEmulator,
+		Screenshot:      ScreenshotSharedMemory,
+		Disk:            DiskOps{Info: true, Compact: true, Trim: true, DownloadDisk: true, Grow: true},
+		Features:        Features{Bridge: true, PlayStore: true, KernelSU: true, GuestLibPatches: true},
+	}
+}

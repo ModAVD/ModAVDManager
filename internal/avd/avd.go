@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/jsonord"
 	"modavd/internal/regional"
@@ -273,6 +274,10 @@ type Instance struct {
 	Title  string // avd.ini.displayname, or Name
 	Dir    string // <root>\avd\mas_<i>.avd
 	Config *Ini
+	// Engine is instances.<i>.engine, read from mas-avd.json: Classic when the
+	// key is absent (every instance before it) or unreadable. An unknown value
+	// is kept as it is; engine.For says whether this host can run it.
+	Engine engine.Kind
 }
 
 // intOrNone is AUTO-MAS _int_or_none: int(str(raw).strip()); ok=false where Python gets None.
@@ -457,6 +462,9 @@ func List(r *root.Root) ([]*Instance, error) {
 	if err != nil {
 		return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("读不了实例目录 %s：%v", home, err))
 	}
+	// One metadata snapshot for the whole list: an unreadable mas-avd.json reads
+	// as no metadata (every instance classic), and it never hides an instance.
+	instancesMeta := r.MetadataLoose().Obj().Get("instances").Obj()
 	found := map[int]*Instance{}
 	for _, e := range entries {
 		i, ok := indexOfIniName(e.Name())
@@ -476,7 +484,11 @@ func List(r *root.Root) ([]*Instance, error) {
 		if title == "" {
 			title = name
 		}
-		found[i] = &Instance{Index: i, Name: name, Title: title, Dir: Dir(r, i), Config: cfg}
+		eng, _ := engine.Of(instancesMeta.Get(strconv.Itoa(i)).Obj())
+		if eng == "" {
+			eng = engine.Classic // a non-string value: list it as classic, never hide it
+		}
+		found[i] = &Instance{Index: i, Name: name, Title: title, Dir: Dir(r, i), Config: cfg, Engine: eng}
 	}
 	out := make([]*Instance, 0, len(found))
 	for _, in := range found {

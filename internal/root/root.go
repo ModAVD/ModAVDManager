@@ -80,6 +80,10 @@ func AvdName(i int) string { return AvdNamePrefix + strconv.Itoa(i) }
 // that sets it is not one to add to AUTO-MAS.
 const MetadataPortBase = "portBase"
 
+// InstanceEngineKey is instances.<i>.engine in mas-avd.json: the instance's engine. Absent (or "classic") is
+// the classic engine; only another engine writes it. Read it with engine.Of, not by hand.
+const InstanceEngineKey = "engine"
+
 const (
 	// DefaultPortBase is the plan of every root without portBase: AUTO-MAS's PORT_BASE.
 	DefaultPortBase = PortBase
@@ -632,7 +636,7 @@ func (r *Root) ReadInstanceMeta(i int) (*jsonord.Obj, error) {
 // createdAt; first boot: initialized, initializedAt, launcher, renderer, softwareRenderer, initErrors). A map has no
 // order, so UpdateInstanceMeta appends new keys in this order, then any others sorted, which gives the same file.
 var instanceKeyOrder = []string{"memoryMb", "balloon", "initialized", "createdAt", "initializedAt", "launcher",
-	"renderer", "softwareRenderer", "initErrors"}
+	"renderer", "softwareRenderer", "initErrors", "engine"}
 
 // UpdateInstanceMeta merges changes into instances.<i> (creating it), keeping its other keys. Existing keys change
 // in place; new ones are appended in AUTO-MAS's order (instanceKeyOrder), unknown ones after them sorted. A nil
