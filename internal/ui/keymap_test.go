@@ -146,8 +146,12 @@ func TestVendorKeymapPreviewAndImport(t *testing.T) {
 		expectError(t, h.do("POST", draftPath+extra, data), 400, errs.InvalidArgument)
 	}
 	expectError(t, h.do("POST", draftPath, data), 409, errs.Busy)
-	expectError(t, h.do("POST", importPath+"&rewrite=1&allowPartial=1", data), 400, errs.InvalidArgument)
-	expectError(t, h.do("POST", importPath+"&draftHash=stale&allowPartial=1", data), 400, errs.InvalidArgument)
+	for _, extra := range []string{
+		"rewrite=1", "draftHash=stale", "rewrite=%zz", "draftHash=x;rewrite=4",
+		"candidateHash=%zz", "allowPartial=0", "candidateHash=x&candidateHash=y",
+	} {
+		expectError(t, h.do("POST", importPath+"&allowPartial=1&"+extra, data), 400, errs.InvalidArgument)
+	}
 	expectError(t, h.do("POST", importPath+"&allowPartial=1&candidateHash=changed", data), 409, errs.Busy)
 	expectError(t, h.do("POST", importPath, data), 400, errs.InvalidArgument)
 	if _, err := os.Stat(keymap.Path(h.s.root, 1)); !os.IsNotExist(err) {

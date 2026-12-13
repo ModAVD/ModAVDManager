@@ -157,7 +157,10 @@ func (s *server) handleKeymapWrite(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) keymapExchangeForImport(r *http.Request) (keymap.Exchange, error) {
-	q := r.URL.Query()
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(q["allowPartial"]) > 1 || len(q["candidateHash"]) > 1 {
+		return keymap.Exchange{}, errs.New(errs.InvalidArgument, "请重新确认导入选项")
+	}
 	if q.Has("rewrite") || q.Has("draftHash") {
 		return keymap.Exchange{}, errs.New(errs.InvalidArgument, "改写的操作只能另存为方案文件")
 	}
