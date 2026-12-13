@@ -15,7 +15,6 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/avd"
 	"modavd/internal/components"
-	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/jsonord"
 	"modavd/internal/kernelsu"
@@ -252,8 +251,11 @@ func (m *Manager) kernelSUCheck(i int, action string) (*avd.Instance, error) {
 	if err != nil {
 		return nil, err
 	}
-	spec, _ := engine.For(in.Engine)
-	if err := requireEngineFeature(in, spec.Features.KernelSU, "KernelSU"); err != nil {
+	spec, err := strictEngine(in)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireEngineFeature(spec, spec.Features.KernelSU, "KernelSU"); err != nil {
 		return nil, err
 	}
 	if err := m.notCreated(i, "不能操作 KernelSU"); err != nil {

@@ -274,14 +274,11 @@ func (m *Manager) resumeCreate(ctx context.Context, req CreateRequest) (*Instanc
 		return nil, err
 	}
 	// The setup of a next instance runs like a classic one (boot, initialize,
-	// shutdown, ENGINE-DESIGN §7.17); only an unknown engine is refused here.
-	if in.Engine != engine.Classic {
-		if in.Engine != engine.Next {
-			return nil, errs.Newf(errs.Unsupported, "实例 %d 用的是未知引擎 %q，不能初始化", i, in.Engine)
-		}
-		if err := requireBootableEngine(in); err != nil {
-			return nil, err
-		}
+	// shutdown, ENGINE-DESIGN §7.17). requireBootableEngine runs strictEngine
+	// first (an unknown or unclear engine is refused before anything runs),
+	// then keeps the new engine's preview gate.
+	if err := requireBootableEngine(in); err != nil {
+		return nil, err
 	}
 	if err := m.overlayPendingError(i); err != nil {
 		return nil, err

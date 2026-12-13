@@ -313,8 +313,9 @@ type Instance struct {
 	Dir    string // <root>\avd\mas_<i>.avd
 	Config *Ini
 	// Engine is instances.<i>.engine, read from mas-avd.json: Classic when the
-	// key is absent (every instance before it) or unreadable. An unknown value
-	// is kept as it is; engine.For says whether this host can run it.
+	// key is absent (every instance before it). A key that is there but not a
+	// string is Unknown, never Classic; an unknown value is kept as it is.
+	// engine.For says whether this host can run it.
 	Engine engine.Kind
 }
 
@@ -523,9 +524,6 @@ func List(r *root.Root) ([]*Instance, error) {
 			title = name
 		}
 		eng, _ := engine.Of(instancesMeta.Get(strconv.Itoa(i)).Obj())
-		if eng == "" {
-			eng = engine.Classic // a non-string value: list it as classic, never hide it
-		}
 		found[i] = &Instance{Index: i, Name: name, Title: title, Dir: Dir(r, i), Config: cfg, Engine: eng}
 	}
 	out := make([]*Instance, 0, len(found))
@@ -1090,8 +1088,8 @@ func engineName(k engine.Kind) string {
 	if s, _ := engine.For(k); s.Kind != "" {
 		return s.Name
 	}
-	if k == "" {
-		return "未知引擎"
+	if k == "" || k == engine.Unknown {
+		return "引擎不明"
 	}
 	return fmt.Sprintf("引擎 %q", k)
 }
