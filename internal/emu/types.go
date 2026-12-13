@@ -65,7 +65,8 @@ type InstanceInfo struct {
 	Title    string          `json:"title"` // display name (avd.ini.displayname)
 	// Engine: "next" for a new-engine instance; omitted for the classic engine, so
 	// classic JSON output stays byte for byte the same. An unknown value is shown
-	// as it is in mas-avd.json.
+	// as it is in mas-avd.json; a value that is there but not a string is
+	// engine.Unknown ("unknown"), never omitted (that would read as classic).
 	Engine  string `json:"engine,omitempty"`
 	Status  Status `json:"status"`
 	Running bool   `json:"running"` // qemu process exists (MuMuManager is_process_started)
@@ -398,8 +399,9 @@ type StopResult struct {
 	// only just been launched by a concurrent start, Android not booted, nothing to sync) / force (Force) — with
 	// "+terminate" appended when qemu had to be terminated in the end.
 	Method string `json:"method"`
-	// Synced: a sync ran before qemu was ended (always true for graceful; for sync_kill, the one before the shutdown
-	// command or the one before the kill).
+	// Synced: a sync ran before qemu was ended (always true for graceful; for the new engine's graceful path, whose
+	// console kill only ends the process, the sync before it has to have succeeded; for sync_kill, the one before the
+	// shutdown command or the one before the kill).
 	Synced bool `json:"synced"`
 	// InterruptedCreate: this external stop requested cancellation of an active creation, including between boots.
 	InterruptedCreate bool     `json:"interrupted_create"`

@@ -228,6 +228,9 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 		}
 	}
 	if !ok {
+		if err := mm.unregisteredLauncher(i); err != nil {
+			return nil, err
+		}
 		res.Method = "already_offline"
 		if in.Engine == engine.Next {
 			// The engine is gone; a window program it left behind is ended here (by its recorded PID only).
@@ -336,6 +339,23 @@ func waitStartingQemu(ctx context.Context, wait, poll time.Duration, find func()
 	}
 }
 
+// unregisteredLauncher: no qemu is registered for i, but the setup marker of this round names a launcher
+// (emulator.exe: PID and creation time) that is still alive. Its qemu may register yet, so the shutdown state is
+// unknown and already_offline would be a lie (this is the case the create cleanup runs into when it is canceled
+// between the launcher starting and qemu registering). Only that recorded identity is looked at, never a process
+// name; a launcher that is gone (or whose PID now names another process) leaves the instance offline.
+func (m *Manager) unregisteredLauncher(i int) error {
+	mk, ok := m.readSetupMarker(i)
+	if !ok || mk.EmulatorPID == 0 || mk.EmulatorCreated == 0 {
+		return nil
+	}
+	if !(host.Process{PID: mk.EmulatorPID, Created: mk.EmulatorCreated}).Alive() {
+		return nil
+	}
+	return errs.Newf(errs.Timeout, "实例 %d 的启动器（pid %d）还在运行，但 qemu 没登记，关机状态不确定", i, mk.EmulatorPID).
+		WithAdvice("等启动器退出后再试；它退出后实例会自己关机")
+}
+
 // justLaunched: qemu p, found while waiting for a start that began waiting at waitStarted, is that start's freshly
 // launched one. The start holds the boot lock from just before the launch until sys.boot_completed (booting), and a
 // qemu launched during the wait was created after it began (2 s of slack for the clocks of the snapshot).
@@ -386,6 +406,9 @@ type stopOps struct {
 	// graceful asks Android to shut down and waits up to window for qemu to exit by itself; "" when it did, else why
 	// not.
 	graceful func(window time.Duration) string
+	// exitOnly: graceful only ends the engine's process (the new engine's console kill), so qemu exiting does not
+	// prove that the guest flushed: the sync before it is what Synced reports.
+	exitOnly bool
 	// sync runs `sync` in the guest within timeout; ok and adb's output.
 	sync func(timeout time.Duration) (bool, string)
 	// consoleKill sends the console kill and waits for qemu to exit, both within timeout.
@@ -571,7 +594,12 @@ func runStop(ctx context.Context, log *logx.Logger, i int, force bool, started t
 	reason := ops.graceful(gracefulWindow(time.Since(started)))
 	if reason == "" {
 		log.Infof("ModAVD 实例 %d 正常关机完成（%.1f s）", i, time.Since(started).Seconds())
-		return "graceful", true, nil
+		synced := true
+		if ops.exitOnly {
+			// The process exiting is not the guest flushing: only the sync before it counts.
+			synced = presynced
+		}
+		return "graceful", synced, nil
 	}
 	if err := stopCanceled(ctx, i); err != nil {
 		return "graceful", false, err
@@ -776,6 +804,8 @@ func (m *Manager) nextStopOps(ctx context.Context, i int, p host.Process) stopOp
 		prepare: func() (string, string) { return m.ADB.PrepareForClose(ctx, console, adbServerStartOnClose) },
 		// No HOME and no download-disk step: sync, then end it.
 		home: func(time.Duration) (bool, string) { return false, "" },
+		// The console kill ends the process; Android's own shutdown, which flushes the guest, is not what runs.
+		exitOnly: true,
 		graceful: func(window time.Duration) string {
 			started := time.Now()
 			sendKill(window)

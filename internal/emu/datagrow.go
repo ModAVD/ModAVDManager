@@ -17,6 +17,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"modavd/internal/avd"
+	"modavd/internal/engine"
 )
 
 // dataSizeScript prints /data's block device, the device's size in bytes, the ext4 block count and size, and /data's
@@ -71,6 +74,14 @@ func gib(b int64) string { return fmt.Sprintf("%.1f GB", float64(b)/(1<<30)) }
 // partition was raised). Only warnings; nothing to do on almost every boot. Returns the last reading (ok false when
 // there is none) and whether the file system is still behind its device afterwards.
 func (m *Manager) growData(ctx context.Context, i int) (dataSize, bool, bool) {
+	in, err := avd.Get(m.Root, i)
+	if err != nil {
+		return dataSize{}, false, false
+	}
+	// The new engine builds and owns its data disk (ENGINE-DESIGN §7.4, §7.10): no online ext4 resize.
+	if m.skipDiskStep(in, func(d engine.DiskOps) bool { return d.Grow }, "数据盘扩容") {
+		return dataSize{}, false, false
+	}
 	res := m.su(ctx, i, dataSizeScript, 0)
 	before, ok := parseDataSize(res.Out)
 	if !ok {

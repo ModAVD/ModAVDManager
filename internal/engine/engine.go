@@ -24,6 +24,11 @@ const (
 	Classic Kind = "classic"
 	// Next is the new engine. Only written as "next" (ENGINE-DESIGN §7.1).
 	Next Kind = "next"
+	// Unknown is what Of returns for a value that is there but not a string.
+	// It is not an engine: For refuses it like any other unknown value, and
+	// entry points must refuse it rather than read it as Classic, which is
+	// what no key at all means.
+	Unknown Kind = "unknown"
 )
 
 // PreviewEnv turns the new engine's entry points on when it is set to anything
@@ -53,10 +58,11 @@ func Parse(s string) (Kind, bool) {
 }
 
 // Of reads an instance's engine kind from its mas-avd.json entry (nil is an
-// instance without metadata). A missing or empty key is Classic. ok=false is an
-// unknown engine: it must not boot, create, change settings or touch disks,
-// while list/info/delete still work and report it. The raw value is returned
-// even then, so callers can name it.
+// instance without metadata). A missing or empty key is Classic. A key that is
+// there but not a string is Unknown, not Classic. ok=false is an unknown
+// engine: it must not boot, create, change settings or touch disks, while
+// list/info/delete still work and report it. A string value is returned even
+// then, so callers can name it.
 func Of(meta *jsonord.Obj) (Kind, bool) {
 	v := meta.Get(root.InstanceEngineKey)
 	if v == nil {
@@ -64,7 +70,7 @@ func Of(meta *jsonord.Obj) (Kind, bool) {
 	}
 	s, ok := v.Str()
 	if !ok {
-		return "", false
+		return Unknown, false
 	}
 	switch s {
 	case "", string(Classic):
@@ -135,8 +141,11 @@ const (
 	ScreenshotSharedMemory ScreenshotMode = "shm" // SHM_videmulator<console>
 )
 
-// DiskOps says which disk tools an engine supports.
-type DiskOps struct{ Info, Compact, Trim, DownloadDisk, Grow bool }
+// DiskOps says which disk tools an engine supports. Prefetch is the data disk's
+// read-ahead at a start and the launch prefetch after boot (both read the data
+// disk file); the new engine's first version has none of them (ENGINE-DESIGN
+// §7.10).
+type DiskOps struct{ Info, Compact, Trim, DownloadDisk, Grow, Prefetch bool }
 
 // Features are the optional integrations an engine supports.
 type Features struct {
@@ -181,7 +190,7 @@ func classic() Spec {
 		DefaultMemoryMB: 6144,
 		Window:          WindowEmulator,
 		Screenshot:      ScreenshotSharedMemory,
-		Disk:            DiskOps{Info: true, Compact: true, Trim: true, DownloadDisk: true, Grow: true},
+		Disk:            DiskOps{Info: true, Compact: true, Trim: true, DownloadDisk: true, Grow: true, Prefetch: true},
 		Features:        Features{Bridge: true, PlayStore: true, KernelSU: true, GuestLibPatches: true},
 	}
 }
@@ -201,7 +210,10 @@ func next() Spec {
 		ImageName:   "系统镜像 Android 37.0 Google APIs x86_64",
 		GuestABI:    "x86_64",
 		GuestArch:   "x86_64",
-		ConfigKeys:  map[string]string{"trampoline.force_version": "10"},
+		// The engine builds the raw data disk itself (sparse) and keeps a qcow2 layer over it; encryptionkey.img.qcow2
+		// sits next to them but is not part of the data disk's host usage.
+		DataDisk:   []string{"userdata.img", "userdata.img.qcow2"},
+		ConfigKeys: map[string]string{"trampoline.force_version": "10"},
 		// Per-root process directories (ENGINE-DESIGN §2.6): the new engine's
 		// exit wipes the shared discovery directory, and its launcher checks
 		// that ANDROID_TMP belongs to the current user.

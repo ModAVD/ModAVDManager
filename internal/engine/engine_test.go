@@ -32,7 +32,9 @@ func TestOf(t *testing.T) {
 		{"empty string", metaWith(jsonord.NewString("")), engine.Classic, true},
 		{"next", metaWith(jsonord.NewString("next")), engine.Next, true},
 		{"unknown engine", metaWith(jsonord.NewString("bogus")), engine.Kind("bogus"), false},
-		{"non-string", metaWith(jsonord.NewInt(1)), "", false},
+		{"non-string", metaWith(jsonord.NewInt(1)), engine.Unknown, false},
+		{"null", metaWith(jsonord.NewNull()), engine.Unknown, false},
+		{"object", metaWith(jsonord.NewObject()), engine.Unknown, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, ok := engine.Of(c.meta)
@@ -75,7 +77,7 @@ func TestForClassicMatchesPlatform(t *testing.T) {
 	if s.Window != engine.WindowEmulator || s.Screenshot != engine.ScreenshotSharedMemory {
 		t.Errorf("classic window/screenshot = %q/%q", s.Window, s.Screenshot)
 	}
-	if d := s.Disk; !d.Info || !d.Compact || !d.Trim || !d.DownloadDisk || !d.Grow {
+	if d := s.Disk; !d.Info || !d.Compact || !d.Trim || !d.DownloadDisk || !d.Grow || !d.Prefetch {
 		t.Errorf("classic disk ops = %+v", d)
 	}
 	if f := s.Features; !f.Bridge || !f.PlayStore || !f.KernelSU || !f.GuestLibPatches || f.PreviewOnly {
@@ -108,6 +110,9 @@ func TestForKinds(t *testing.T) {
 	if _, ok := engine.For("bogus"); ok {
 		t.Error(`For("bogus") ok, want false`)
 	}
+	if _, ok := engine.For(engine.Unknown); ok {
+		t.Error("For(Unknown) ok, want false: it is not an engine")
+	}
 	// The new engine is Windows-only: described everywhere, runnable only there.
 	s, ok := engine.For(engine.Next)
 	if ok != root.CurrentPlatform().Windows() {
@@ -122,7 +127,7 @@ func TestForKinds(t *testing.T) {
 	if s.Window != engine.WindowManager || s.Screenshot != engine.ScreenshotSharedMemory {
 		t.Errorf("next window/screenshot = %q/%q", s.Window, s.Screenshot)
 	}
-	if d := s.Disk; d.Info || d.Compact || d.Trim || d.DownloadDisk || d.Grow {
+	if d := s.Disk; d.Info || d.Compact || d.Trim || d.DownloadDisk || d.Grow || d.Prefetch {
 		t.Errorf("next disk ops = %+v, want all off", d)
 	}
 	if f := s.Features; f.Bridge || f.PlayStore || f.KernelSU || f.GuestLibPatches || !f.PreviewOnly {
@@ -131,7 +136,10 @@ func TestForKinds(t *testing.T) {
 	if !slices.Equal(s.MemoryChoices, []int{3072, 4096, 6144}) || s.DefaultMemoryMB != 6144 || s.LowRAMBelow != 4096 {
 		t.Errorf("next memory = %v default %d lowram %d", s.MemoryChoices, s.DefaultMemoryMB, s.LowRAMBelow)
 	}
-	if s.ConfigKeys["trampoline.force_version"] != "10" || s.DataDisk != nil || s.RunLockDir != "" {
+	if want := []string{"userdata.img", "userdata.img.qcow2"}; !slices.Equal(s.DataDisk, want) {
+		t.Errorf("next data disk = %v, want %v", s.DataDisk, want)
+	}
+	if s.ConfigKeys["trampoline.force_version"] != "10" || s.RunLockDir != "" {
 		t.Errorf("next files = %+v", s)
 	}
 }
