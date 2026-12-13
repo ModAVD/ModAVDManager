@@ -312,6 +312,92 @@ func TestCloneSparseDataDiskStaysSparse(t *testing.T) {
 	}
 }
 
+// Without a platform that keeps holes, the plan counts the full length the ordinary copy writes, not what the
+// sparse source occupies: the space precheck then matches the copy.
+func TestClonePlanCountsFullLengthWithoutSparseCopy(t *testing.T) {
+	m, _ := opsTestManager(t)
+	dir := t.TempDir()
+	const logical = 64 << 20
+	occupied := sparseTestFile(t, filepath.Join(dir, "userdata.img"), logical, map[int64][]byte{0: []byte("header")})
+	if occupied >= logical/4 {
+		t.Fatalf("the source is not sparse: %d of %d", occupied, logical)
+	}
+	saved := cloneSparseCopy
+	cloneSparseCopy = false
+	defer func() { cloneSparseCopy = saved }()
+	files, need, err := m.clonePlan(context.Background(), dir)
+	if err != nil || len(files) != 1 {
+		t.Fatalf("plan %v: %v", files, err)
+	}
+	if need != logical {
+		t.Errorf("plan counts %d bytes, the ordinary copy writes %d", need, logical)
+	}
+}
+
+// A cancel in the middle of a long allocated range stops the sparse copy at the next block, not at the end of the
+// range, and removes the half-written target.
+func TestSparseCopyCanceledMidwayRemovesTarget(t *testing.T) {
+	dir := t.TempDir()
+	const logical = 64 << 20
+	payload := bytes.Repeat([]byte("sparse data "), 4096)
+	src := filepath.Join(dir, "userdata.img")
+	sparseTestFile(t, src, logical, map[int64][]byte{0: payload})
+	dst := filepath.Join(dir, "copy.img")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var written int64
+	handled, err := sparseCopyFile(ctx, src, dst, logical, make([]byte, 4096), func(n int64) {
+		if written += n; written >= 4096 {
+			cancel()
+		}
+	})
+	if !handled || errs.CodeOf(err) != errs.Canceled {
+		t.Fatalf("handled=%v err=%v, want a canceled sparse copy", handled, err)
+	}
+	if fileOrDirExists(dst) {
+		t.Fatal("the half-written target was left")
+	}
+}
+
+// When the volume cannot keep the holes the plan counted the source's occupancy, so the ordinary copy checks the
+// room again before writing the full length.
+func TestCloneFallbackRechecksRoom(t *testing.T) {
+	m, _ := opsTestManager(t)
+	srcDir, dstDir := t.TempDir(), t.TempDir()
+	const logical = 64 << 20
+	sparseTestFile(t, filepath.Join(srcDir, "userdata.img"), logical, map[int64][]byte{0: []byte("header")})
+	files, need, err := m.clonePlan(context.Background(), srcDir)
+	if err != nil || len(files) != 1 || need >= logical {
+		t.Fatalf("plan %v need %d: %v", files, need, err)
+	}
+	savedCopy, savedFree := cloneSparseCopyFile, cloneDiskFree
+	cloneSparseCopyFile = func(context.Context, string, string, int64, []byte, func(int64)) (bool, error) {
+		return false, nil // this volume cannot keep the holes
+	}
+	cloneDiskFree = func(string) (uint64, error) { return uint64(logical) - 1, nil }
+	t.Cleanup(func() { cloneSparseCopyFile, cloneDiskFree = savedCopy, savedFree })
+	if _, err := m.cloneCopy(context.Background(), 6, srcDir, dstDir, files, need, nil); errs.CodeOf(err) != errs.PrecheckFailed {
+		t.Fatalf("fallback with no room: %v", err)
+	}
+}
+
+// A cancel that lands after the last block (the final progress report) must not register the new instance: Clone
+// checks once more before registering and rolls the copy back.
+func TestCloneDoesNotRegisterAfterCancel(t *testing.T) {
+	m, _, _ := cloneTestSetup(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_, err := m.Clone(ctx, 0, CloneRequest{Progress: func(p Progress) {
+		if p.Done == 1000 {
+			cancel()
+		}
+	}})
+	if errs.CodeOf(err) != errs.Canceled {
+		t.Fatalf("canceled at the end: %v", err)
+	}
+	nothingOf1(t, m, "canceled at the end")
+}
+
 func TestCloneRefusesBusySource(t *testing.T) {
 	m, _, _ := cloneTestSetup(t)
 	ctx := context.Background()

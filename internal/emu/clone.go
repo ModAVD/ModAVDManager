@@ -65,10 +65,15 @@ const (
 	cloneConvertTimeout = 3 * time.Hour
 )
 
-// Hooks for the tests: qemu-img (a fake answers in tests; nothing real is started) and the free space.
+// Hooks for the tests: qemu-img (a fake answers in tests; nothing real is started), the free space and the sparse
+// copy.
 var (
-	cloneRunQemuImg = (*Manager).runQemuImg
-	cloneDiskFree   = func(path string) (uint64, error) { return hostDiskFree(path) }
+	cloneRunQemuImg     = (*Manager).runQemuImg
+	cloneDiskFree       = func(path string) (uint64, error) { return hostDiskFree(path) }
+	cloneSparseCopyFile = sparseCopyFile
+	// cloneSparseCopy: sparseCopyFile can keep a file's holes on this platform, so the plan may count what it
+	// occupies. Where it cannot (the ordinary copy writes the whole length) the plan counts the full length.
+	cloneSparseCopy = sparseCopyKeepsHoles()
 )
 
 // cloneSkipDirs and cloneSkipFiles are left out of the copy (names inside the instance directory, any case).
@@ -183,7 +188,13 @@ func (m *Manager) clonePlan(ctx context.Context, src string) (files []cloneFile,
 			}
 		}
 		files = append(files, f)
-		need += f.alloc
+		// What the copy will write: flattening always makes a fresh qcow2 (sized like the data), otherwise what
+		// the platform's copy writes: the allocated ranges where holes are kept, the whole length where not.
+		if f.flatten || cloneSparseCopy {
+			need += f.alloc
+		} else {
+			need += f.size
+		}
 		return nil
 	})
 	return files, need, err
@@ -370,6 +381,12 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 		}
 		return nil, err
 	}
+	// The last block can finish after a cancel that came too late for the copy to see: check once more before the
+	// new instance is registered, and roll back as any canceled copy.
+	if ctx.Err() != nil {
+		rollback()
+		return nil, errs.Wrap(errs.Canceled, ctx.Err(), "已取消复制，没复制完的实例已删掉")
+	}
 
 	meta := m.Root.InstanceMeta(src)
 	if meta == nil {
@@ -474,8 +491,20 @@ func (m *Manager) copyCloneFile(ctx context.Context, index int, f cloneFile, fro
 	}
 	// A sparse disk (the new engine's raw data disk) keeps its holes: only the allocated ranges are written, into a
 	// target marked sparse. Non-sparse files, and platforms without the support, go through the ordinary copy.
-	if handled, err := sparseCopyFile(ctx, from, to, f.size, buf, added); handled || err != nil {
+	if handled, err := cloneSparseCopyFile(ctx, from, to, f.size, buf, added); handled || err != nil {
 		return err
+	}
+	if cloneSparseCopy && f.alloc < f.size {
+		// The plan counted what the source occupies, but this volume cannot keep the holes: the ordinary copy
+		// writes the whole length. Check the room again before writing it, instead of filling the disk.
+		free, err := cloneDiskFree(filepath.Dir(to))
+		if err != nil {
+			return errs.Wrap(errs.Internal, err, "读不了剩余空间: "+err.Error())
+		}
+		if uint64(f.size) > free {
+			return errs.Newf(errs.PrecheckFailed, "复制 %s 要写 %s，但磁盘只剩 %s", f.rel, gib(f.size), gib(int64(free))).
+				WithAdvice("先腾出空间再复制")
+		}
 	}
 	return copyFileSync(ctx, from, to, buf, added)
 }
