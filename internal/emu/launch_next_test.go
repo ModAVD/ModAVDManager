@@ -1,0 +1,192 @@
+//go:build windows
+
+package emu
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"modavd/internal/adb"
+	"modavd/internal/engine"
+	"modavd/internal/logx"
+	"modavd/internal/root"
+	"modavd/internal/testutil"
+)
+
+// The new engine's argument lists, recorded at the commit this test was added.
+// They are the verified boot command: only its own switches, never a classic
+// one (no -qemu, no snapshot or screenshot shared-memory switch).
+var (
+	nextGoldenDefault = []string{"-avd", "mas_3", "-no-snapshot", "-gpu", "host", "-ports", "20030,20031",
+		"-grpc", "20032", "-grpc-use-token",
+		"-memory", "6144", "-no-boot-anim", "-no-metrics", "-no-netsim", "-no-window",
+		"-feature", "-QuickbootFileBacked", "-feature", "VulkanBatchedDescriptorSetUpdate",
+		"-feature", "-WiFiPacketStream", "-feature", "-BluetoothEmulation", "-feature", "-Uwb",
+		"-renderer-features", nextRendererFeatures}
+	nextGoldenLowRAMNoSound = []string{"-avd", "mas_0", "-no-snapshot", "-gpu", "host", "-ports", "20000,20001",
+		"-grpc", "20002", "-grpc-use-token",
+		"-no-audio", "-memory", "3072", "-lowram", "-no-boot-anim", "-no-metrics", "-no-netsim", "-no-window",
+		"-feature", "-QuickbootFileBacked", "-feature", "VulkanBatchedDescriptorSetUpdate",
+		"-feature", "-WiFiPacketStream", "-feature", "-BluetoothEmulation", "-feature", "-Uwb",
+		"-renderer-features", nextRendererFeatures}
+)
+
+// TestNextLaunchArgsGolden: the new engine's complete argument lists for
+// typical inputs. A requested window changes nothing (the engine is always
+// -no-window; the manager's window program is B6), and the first version has
+// no -qemu passthrough.
+func TestNextLaunchArgsGolden(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		avdName string
+		console int
+		memory  int
+		o       launchOptions
+		extra   []string
+		want    []string
+	}{
+		{"default (sound on, 6144)", "mas_3", 20030, 6144, launchOptions{gpuMode: "host", sound: true}, nil, nextGoldenDefault},
+		{"3072 without sound", "mas_0", 20000, 3072, launchOptions{gpuMode: "host"}, nil, nextGoldenLowRAMNoSound},
+		{"window requested", "mas_3", 20030, 6144, launchOptions{gpuMode: "host", sound: true}, nil, nextGoldenDefault},
+		{"qemu extra ignored in the first version", "mas_3", 20030, 6144,
+			launchOptions{gpuMode: "host", sound: true}, []string{"-global", "virtio-blk-pci.ioeventfd=off"}, nextGoldenDefault},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := nextLaunchArgs(c.avdName, c.console, c.memory, c.o, c.extra...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, c.want) {
+				t.Errorf("changed:\n got %q\nwant %q", got, c.want)
+			}
+		})
+	}
+}
+
+// TestNextLaunchArgsRules: the individual rules behind the golden lists.
+func TestNextLaunchArgsRules(t *testing.T) {
+	args := func(memory int, o launchOptions) []string {
+		t.Helper()
+		got, err := nextLaunchArgs("mas_3", 20030, memory, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	// -no-window always, also when the caller asks for a window.
+	if got := args(6144, launchOptions{gpuMode: "host", headless: false}); !slices.Contains(got, "-no-window") {
+		t.Errorf("window requested but no -no-window: %q", got)
+	}
+	// 4096 is not below the threshold; 3072 is.
+	if got := args(4096, launchOptions{gpuMode: "host"}); slices.Contains(got, "-lowram") {
+		t.Errorf("4096 got -lowram: %q", got)
+	}
+	if got := args(3072, launchOptions{gpuMode: "host"}); !slices.Contains(got, "-lowram") {
+		t.Errorf("3072 without -lowram: %q", got)
+	}
+	// sound on adds no sound argument at all; off adds -no-audio (never -audio none).
+	if got := args(6144, launchOptions{gpuMode: "host", sound: true}); slices.Contains(got, "-no-audio") ||
+		slices.Contains(got, "-audio") || slices.Contains(got, "none") {
+		t.Errorf("sound on has a sound argument: %q", got)
+	}
+	if got := args(6144, launchOptions{gpuMode: "host"}); !slices.Contains(got, "-no-audio") || slices.Contains(got, "-audio") {
+		t.Errorf("sound off: %q", got)
+	}
+	// the renderer features are one argument, with ';' inside.
+	got := args(6144, launchOptions{gpuMode: "host"})
+	k := slices.Index(got, "-renderer-features")
+	if k < 0 || k+1 >= len(got) || got[k+1] != nextRendererFeatures ||
+		strings.Count(got[k+1], ";") != 2 || !strings.Contains(got[k+1], "VulkanAstcEmulation:enabled") {
+		t.Errorf("renderer features: %q", got)
+	}
+	// every -feature is its own pair.
+	for j := 0; j+1 < len(got); j++ {
+		if got[j] == "-feature" && strings.HasPrefix(got[j+1], "-feature") {
+			t.Errorf("two features in one argument at %d: %q", j, got)
+		}
+	}
+}
+
+// TestNextGPU: hardware rendering is host; software rendering was not
+// verified on the new engine and is refused, not guessed.
+func TestNextGPU(t *testing.T) {
+	for _, mode := range []string{"host", "HOST", " host "} {
+		if got, err := nextGPU(mode); err != nil || got != "host" {
+			t.Errorf("nextGPU(%q) = %q, %v", mode, got, err)
+		}
+	}
+	for _, mode := range []string{"", "auto", "swiftshader_indirect", "angle_indirect", "guest", "off"} {
+		got, err := nextGPU(mode)
+		if err == nil || got != "" {
+			t.Errorf("nextGPU(%q) = %q, %v; want a clear refusal", mode, got, err)
+			continue
+		}
+		if !strings.Contains(err.Error(), "只支持硬件渲染") {
+			t.Errorf("nextGPU(%q): %v", mode, err)
+		}
+	}
+}
+
+// TestNextEmulatorEnv: the new engine gets the per-root LOCALAPPDATA and
+// ANDROID_TMP (created on demand), and the classic engine's environment is not
+// changed at all.
+func TestNextEmulatorEnv(t *testing.T) {
+	dir := testutil.TempDir(t)
+	r, err := root.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{Root: r, Log: logx.Nop(), ADB: adb.New(r, logx.Nop())}
+	userLocal := testutil.TempDir(t)
+	userTemp := testutil.TempDir(t)
+	t.Setenv("LOCALAPPDATA", userLocal)
+	t.Setenv("TEMP", userTemp)
+	t.Setenv("TMP", userTemp)
+	if err := os.Unsetenv("ANDROID_TMP"); err != nil {
+		t.Fatal(err)
+	}
+	cache := r.ShaderCacheDir()
+	spec, _ := engine.For(engine.Next)
+	local := filepath.Join(dir, spec.LocalAppDataRel)
+	tmp := filepath.Join(dir, spec.AndroidTmpRel)
+
+	classic := mustEmulatorEnv(t, m, engine.Classic, 3, cache)
+	if got, _ := lastEnv(classic, "LOCALAPPDATA"); got != userLocal {
+		t.Errorf("classic LOCALAPPDATA = %q, want the user's %q", got, userLocal)
+	}
+	if _, ok := lastEnv(classic, "ANDROID_TMP"); ok {
+		t.Error("classic got an ANDROID_TMP")
+	}
+	if got, _ := lastEnv(classic, "TEMP"); got != userTemp {
+		t.Errorf("classic TEMP = %q, want %q", got, userTemp)
+	}
+	for _, p := range []string{local, tmp} {
+		if fileOrDirExists(p) {
+			t.Errorf("a classic env made %s", p)
+		}
+	}
+
+	next := mustEmulatorEnv(t, m, engine.Next, 3, cache)
+	for key, want := range map[string]string{"LOCALAPPDATA": local, "ANDROID_TMP": tmp, "TEMP": userTemp, "TMP": userTemp} {
+		if got, ok := lastEnv(next, key); !ok || got != want {
+			t.Errorf("next %s = %q (%v), want %q", key, got, ok, want)
+		}
+	}
+	for _, p := range []string{local, tmp} {
+		fi, err := os.Stat(p)
+		if err != nil || !fi.IsDir() {
+			t.Errorf("next env directory %s: %v", p, err)
+		}
+	}
+	// the same root's instances share the pair.
+	again := mustEmulatorEnv(t, m, engine.Next, 4, cache)
+	for key, want := range map[string]string{"LOCALAPPDATA": local, "ANDROID_TMP": tmp} {
+		if got, _ := lastEnv(again, key); got != want {
+			t.Errorf("instance 4 %s = %q, want %q", key, got, want)
+		}
+	}
+}

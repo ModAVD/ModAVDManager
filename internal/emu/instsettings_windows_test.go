@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/instsettings"
 	"modavd/internal/logx"
@@ -42,7 +43,7 @@ func TestInstanceSettingsLaunchPlan(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return p, m.emulatorEnv(6, r.ShaderCacheDir(), p.env...)
+		return p, mustEmulatorEnv(t, m, engine.Classic, 6, r.ShaderCacheDir(), p.env...)
 	}
 	// the template: everything at its default
 	p, env := plan()

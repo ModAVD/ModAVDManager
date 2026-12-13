@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"modavd/internal/engine"
 	"modavd/internal/logx"
 	"modavd/internal/root"
 )
@@ -18,7 +19,7 @@ func TestEmulatorEnvVulkanOverlays(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := New(r, logx.Nop())
-	launch := func() []string { return m.emulatorEnv(0, r.ShaderCacheDir()) }
+	launch := func() []string { return mustEmulatorEnv(t, m, engine.Classic, 0, r.ShaderCacheDir()) }
 	disable := []string{
 		"DISABLE_VULKAN_OBS_CAPTURE", "HEYBOX_OVERLAY_VK_DISABLE", "DISABLE_VK_LAYER_TENCENT_wegame_cross_overlay_1",
 		"EOS_OVERLAY_DISABLE_VULKAN_WIN64", "DISABLE_VK_LAYER_VALVE_steam_overlay_1",

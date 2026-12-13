@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/root"
@@ -96,8 +97,10 @@ func ComponentStatuses(comps []root.ComponentStatus) []ComponentStatus {
 // errs.PrecheckFailed / errs.NotReady for the first failing one; vulkan only warns. Order and messages as AUTO-MAS
 // check_before_launch. Host memory is not checked: the page file makes up for physical memory, so only the emulator
 // knows whether it gets the instance's memory, and a boot that does not is reported as such (bootOutOfMemory).
-func (m *Manager) precheckBeforeLaunch(ctx context.Context) error {
-	comps := m.Root.Components()
+//
+// k is the engine of the instance about to boot: the component check reads the same engine as prepareLaunch.
+func (m *Manager) precheckBeforeLaunch(ctx context.Context, k engine.Kind) error {
+	comps := componentsFor(m.Root, k)
 	items := []CheckItem{
 		pathItem(m.Root.Dir),
 		componentsItem(comps, m.missingAdvice),
@@ -244,6 +247,43 @@ func requiredMissing(comps []root.ComponentStatus) []string {
 		}
 	}
 	return missing
+}
+
+// missingFor is Root.Missing for an engine: every required component that is
+// not installed. For the classic engine it is exactly Root.Missing().
+func missingFor(r *root.Root, k engine.Kind) []string {
+	var missing []string
+	for _, c := range componentsFor(r, k) {
+		if !c.Optional && !c.Installed {
+			missing = append(missing, c.Name)
+		}
+	}
+	return missing
+}
+
+// componentsFor is the component list the boot checks read for engine k, so
+// prepareLaunch and precheckBeforeLaunch always judge the same engine. The
+// classic engine keeps root.Components() exactly.
+//
+// The full per-engine table is B3's. Until then the new engine is checked by
+// the two things its boot cannot do without: the launcher in its own directory
+// and the API 37 image directory (the same directory-level rule create uses,
+// avd.requireSystemImage). The emulator item next to it still judges the
+// classic build; B3 takes it over too.
+func componentsFor(r *root.Root, k engine.Kind) []root.ComponentStatus {
+	switch k {
+	case "", engine.Classic:
+		return r.Components()
+	case engine.Next:
+		spec, _ := engine.For(engine.Next)
+		return []root.ComponentStatus{
+			{ID: "emulator", Name: root.EmulatorName,
+				Installed: regularFile(filepath.Join(r.RuntimeSDK(), "emulator", spec.Dir, spec.Launcher))},
+			{ID: "system-image", Name: spec.ImageName,
+				Installed: fileOrDirExists(filepath.Join(r.RuntimeSDK(), spec.ImageSysdir))},
+		}
+	}
+	return nil
 }
 
 // componentsItem: advice gives the advice for the missing names.
