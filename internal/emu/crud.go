@@ -285,11 +285,13 @@ func (m *Manager) resumeCreate(ctx context.Context, req CreateRequest) (*Instanc
 	}
 	// B2 leaves a next instance waiting for its init (creationState failed); the
 	// setup boot is the classic flow until B5 connects the new engine's boot.
-	if in.Engine != engine.Classic {
-		if in.Engine == engine.Next {
-			return nil, errs.New(errs.Unsupported, "这个版本还不能初始化新引擎的实例")
-		}
-		return nil, errs.Newf(errs.Unsupported, "实例 %d 用的是未知引擎 %q，不能初始化", i, in.Engine)
+	// strictEngine refuses an unknown or unclear engine before anything runs.
+	spec, err := strictEngine(in)
+	if err != nil {
+		return nil, err
+	}
+	if spec.Kind != engine.Classic {
+		return nil, errs.New(errs.Unsupported, "这个版本还不能初始化新引擎的实例")
 	}
 	if err := m.overlayPendingError(i); err != nil {
 		return nil, err

@@ -89,7 +89,11 @@ func (m *Manager) DiskTrim(ctx context.Context, i int) (*DiskTrimResult, error) 
 	if err := requireLifecycle(); err != nil {
 		return nil, err
 	}
-	if _, err := m.instance(i); err != nil {
+	in, err := m.instance(i)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireDiskTrimEngine(in); err != nil {
 		return nil, err
 	}
 	if _, running, err := m.qemuOf(i); err != nil {
@@ -284,6 +288,9 @@ func (m *Manager) DiskInfo(ctx context.Context, i int) (*DiskInfoResult, error) 
 	}
 	in, err := m.instance(i)
 	if err != nil {
+		return nil, err
+	}
+	if err := requireDiskInfoEngine(in); err != nil {
 		return nil, err
 	}
 	overlay := filepath.Join(in.Dir, userdataOverlay)
@@ -697,6 +704,9 @@ func (m *Manager) DiskCompact(ctx context.Context, i int) (*DiskCompactResult, e
 	}
 	in, err := m.instance(i)
 	if err != nil {
+		return nil, err
+	}
+	if err := requireDiskCompactEngine(in); err != nil {
 		return nil, err
 	}
 	overlay := filepath.Join(in.Dir, userdataOverlay)
