@@ -200,7 +200,8 @@ func TestCollectRunningInstancesRespectDefaultPlan(t *testing.T) {
 			if err := c.runningAndAdb(); err != nil {
 				t.Fatal(err)
 			}
-			if len(c.running) != 2 || c.running[0].pid != 2 || c.running[0].consolePort != own || c.running[1].pid != 3 {
+			// One target per instance: the qemu with the console port wins over the one without.
+			if len(c.running) != 1 || c.running[0].pid != 2 || c.running[0].consolePort != own {
 				t.Fatalf("running = %+v", c.running)
 			}
 			if !strings.Contains(strings.Join(c.lines, "\n"), "是别的根目录的同名实例，跳过") {
