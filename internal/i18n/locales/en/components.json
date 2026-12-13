@@ -267,5 +267,7 @@
   "使用本地 SDK 时不能下载 KernelSU 组件": "KernelSU components cannot be downloaded with a local SDK override",
   "下载 KernelSU 文件失败：%v": "Failed to download KernelSU file: %v",
   "下载的 KernelSU 文件大小或 SHA-256 不匹配：%s": "Downloaded KernelSU file has a mismatched size or SHA-256: %s",
-  "ModAVD：安装下载的 KernelSU 组件文件": "ModAVD: install downloaded KernelSU component files"
+  "ModAVD：安装下载的 KernelSU 组件文件": "ModAVD: install downloaded KernelSU component files",
+  "新引擎的 %v": "The new engine's %v",
+  "新引擎第一版只支持 Windows": "The first version of the new engine supports Windows only"
 }

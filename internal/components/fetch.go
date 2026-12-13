@@ -52,7 +52,9 @@ var defaultMirrors = []Mirror{
 var (
 	fetchGOOS          = runtime.GOOS
 	componentCatalogue = root.SDKComponents
-	diskFree           = host.DiskFree
+	// nextComponentCatalogue is the new engine's table (--engine next).
+	nextComponentCatalogue = func() []root.SDKComponent { return root.EngineSDKComponents(root.NextEngineName) }
+	diskFree               = host.DiskFree
 	// playStoreCatalogue is the optional Google Play Store (Options.PlayStore); playStoreExtract takes its files out of
 	// the Play image's system.img.
 	playStoreCatalogue = root.PlayStoreComponent
@@ -124,6 +126,10 @@ type Options struct {
 	// PlayStore also fetches the optional Google Play Store (root.PlayStoreComponent, ModAVD#125): Google's Play image,
 	// out of whose system.img only the store's files are kept.
 	PlayStore bool
+	// EngineNext fetches the new engine's components (root.NextComponents: the
+	// API 37 system image) instead of the classic table. It is only set by an
+	// explicit --engine next; without it nothing new is fetched (§7.16).
+	EngineNext bool
 	// Mirror keeps only that built-in mirror (googledownloads_cn / tencent / google, any case). MirrorURLs replace the
 	// built-in list, tried in order (each entry may hold several, comma-separated), and win over Mirror.
 	Mirror     string
@@ -339,6 +345,9 @@ func Fetch(ctx context.Context, r *root.Root, o Options) (*Result, error) {
 	if fetchGOOS != "windows" && !(fetchGOOS == "darwin" && nativeDarwinComponents) {
 		return nil, errs.New(errs.Unsupported, "这个系统还没有组件清单").WithAdvice("目前支持 Windows 和 Apple Silicon macOS")
 	}
+	if o.EngineNext && fetchGOOS != "windows" {
+		return nil, errs.New(errs.Unsupported, "新引擎第一版只支持 Windows")
+	}
 	if r == nil {
 		return nil, errs.New(errs.NotFound, "找不到 ModAVD 根目录")
 	}
@@ -358,8 +367,7 @@ func Fetch(ctx context.Context, r *root.Root, o Options) (*Result, error) {
 
 func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 	r := f.r
-	_, statErr := os.Stat(filepath.Join(f.sdk, "emulator", root.CurrentPlatform().Emulator))
-	isRoot := statErr == nil
+	isRoot := root.EmulatorLauncherPresent(f.sdk)
 	if isRoot && f.darwin() && r.LocalSDKRoot() == "" {
 		if err := f.platformPaths(); err != nil {
 			return nil, err
@@ -391,9 +399,15 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 	if f.darwin() {
 		androidVersion = "15"
 	}
+	if f.o.EngineNext {
+		androidVersion = "37.0"
+	}
 	what := "adb、Android " + androidVersion + " 系统镜像"
 	if f.o.PlayStore {
 		what += "、Google Play 商店"
+	}
+	if f.o.EngineNext {
+		what = "新引擎的 " + what
 	}
 	f.say("ModAVD：补全 Google 组件（" + what + "）")
 	f.say("文件夹：" + r.Dir)
@@ -438,6 +452,9 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 	f.clearStaging()
 
 	specs := componentCatalogue()
+	if f.o.EngineNext {
+		specs = nextComponentCatalogue()
+	}
 	if f.o.PlayStore {
 		specs = append(specs, playStoreCatalogue())
 	}

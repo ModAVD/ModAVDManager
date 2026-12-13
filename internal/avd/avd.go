@@ -764,7 +764,7 @@ func requireSystemImage(r *root.Root, spec engine.Spec) error {
 		return nil
 	}
 	return errs.Newf(errs.NotReady, "%s的系统镜像还没准备好：%s 不在", spec.Name, dir).
-		WithAdvice("先下载 Android 37.0（google_apis x86_64）系统镜像再新建；下载入口会在后续版本加入")
+		WithAdvice("先运行 modavd components fetch --engine next 下载 Android 37.0（google_apis x86_64）系统镜像，或打开管理器补全新引擎的组件")
 }
 
 type CreateOptions struct {

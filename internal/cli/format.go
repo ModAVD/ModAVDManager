@@ -176,6 +176,9 @@ func writeRootLines(w io.Writer, ri emu.RootInfo) {
 		version = "版本未知"
 	}
 	fmt.Fprintf(w, "根目录：%s（ModAVD %s）\n", ri.Root, version)
+	if ri.NextVersion != "" {
+		fmt.Fprintf(w, "新引擎：ModAVD %s\n", ri.NextVersion)
+	}
 	if ri.LocalSDK {
 		fmt.Fprintf(w, "SDK：%s（mas-avd.json 的 sdkRoot）\n", ri.SDK)
 	}

@@ -428,6 +428,12 @@ func (m *Manager) RootInfo() RootInfo {
 	}
 	b, _ := m.Root.EmulatorBuild()
 	info.SetBuild(b)
+	// The new engine's version, only when it is installed: a classic root's JSON stays as it was.
+	if fi, err := os.Stat(m.Root.EngineEmulatorDir()); err == nil && fi.IsDir() {
+		info.NextVersion = m.Root.VersionTextFor(root.NextEngineName)
+		nb, _ := m.Root.EmulatorBuildFor(root.NextEngineName)
+		info.NextBuildID = nb.String()
+	}
 	return info
 }
 

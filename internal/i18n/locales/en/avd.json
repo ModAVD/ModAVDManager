@@ -44,5 +44,5 @@
   "设置环境变量 %v=1 后再试": "Set the %v=1 environment variable and try again",
   "这台电脑上跑不了%s（新引擎第一版只支持 Windows）": "%s cannot run on this computer (the first version of the new engine supports Windows only)",
   "%s的系统镜像还没准备好：%s 不在": "The system image for %s is not ready: %s is missing",
-  "先下载 Android 37.0（google_apis x86_64）系统镜像再新建；下载入口会在后续版本加入": "Download the Android 37.0 (google_apis x86_64) system image before creating; the download entry will come in a later version"
+  "先运行 modavd components fetch --engine next 下载 Android 37.0（google_apis x86_64）系统镜像，或打开管理器补全新引擎的组件": "Run modavd components fetch --engine next to download the Android 37.0 (google_apis x86_64) system image first, or open the manager and fetch the new engine's components"
 }

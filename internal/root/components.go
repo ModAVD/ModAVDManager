@@ -70,23 +70,29 @@ func systemImageFiles() []string {
 	return []string{"system.img", "vendor.img", "kernel-ranchu", "ramdisk.img"}
 }
 
+// platformToolsComponent is Google's adb for Windows, the same entry in the
+// classic and the new engine's table.
+func platformToolsComponent() SDKComponent {
+	return SDKComponent{
+		ID: "platform-tools", Name: PlatformToolsName, FetchName: PlatformToolsName, Version: "37.0.1",
+		Target: "platform-tools", StatusFiles: []string{"adb.exe"},
+		URL: "platform-tools_r37.0.1-win.zip", Size: 8044989, SHA1: "e03e78b1d80b396f1c3358e31251cb31740e1110",
+		ArchiveRoot: "platform-tools", KeyFiles: []string{"adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll"},
+		// Pinned files from the SHA-1-verified Google 37.0.1 archive.
+		KeyHashes: map[string]string{
+			"adb.exe":          "b4a6b455702684652cccf7b46258b29e653538904359a58fd4931cf3ef286b3f",
+			"AdbWinApi.dll":    "c1d653030b4bde65d3e07e4d0b0979e17be56df1436cdd15528630f27808050d",
+			"AdbWinUsbApi.dll": "0710e894d9b40f71a670c13c694079d564c92c1279da382cfe4850983aaebe1b",
+		},
+		ExtractedBytes: 20 << 20,
+		Properties:     "Pkg.UserSrc=false\nPkg.Revision=37.0.1\n",
+	}
+}
+
 // WindowsComponents is the Windows table, platform-tools then system-image (a fresh copy each time).
 func WindowsComponents() []SDKComponent {
 	return []SDKComponent{
-		{
-			ID: "platform-tools", Name: PlatformToolsName, FetchName: PlatformToolsName, Version: "37.0.1",
-			Target: "platform-tools", StatusFiles: []string{"adb.exe"},
-			URL: "platform-tools_r37.0.1-win.zip", Size: 8044989, SHA1: "e03e78b1d80b396f1c3358e31251cb31740e1110",
-			ArchiveRoot: "platform-tools", KeyFiles: []string{"adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll"},
-			// Pinned files from the SHA-1-verified Google 37.0.1 archive.
-			KeyHashes: map[string]string{
-				"adb.exe":          "b4a6b455702684652cccf7b46258b29e653538904359a58fd4931cf3ef286b3f",
-				"AdbWinApi.dll":    "c1d653030b4bde65d3e07e4d0b0979e17be56df1436cdd15528630f27808050d",
-				"AdbWinUsbApi.dll": "0710e894d9b40f71a670c13c694079d564c92c1279da382cfe4850983aaebe1b",
-			},
-			ExtractedBytes: 20 << 20,
-			Properties:     "Pkg.UserSrc=false\nPkg.Revision=37.0.1\n",
-		},
+		platformToolsComponent(),
 		{
 			ID: "system-image", Name: SystemImageName, FetchName: "系统镜像（Android 14 Google APIs x86_64）", Version: "14",
 			Target: SystemImageDir, StatusFiles: systemImageFiles(),
