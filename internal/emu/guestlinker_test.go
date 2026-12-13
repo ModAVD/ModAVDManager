@@ -233,8 +233,8 @@ func TestMountLinkerAliasChanged(t *testing.T) {
 		verify:   fix + "  " + linkerImagePath + "\r\n",
 		origData: orig,
 	}
-	if !m.mountLinkerAlias(context.Background(), 3, f.io(cache, record)) {
-		t.Fatal("not mounted")
+	if got := m.mountLinkerAlias(context.Background(), 3, f.io(cache, record)); got != linkerAliasMounted {
+		t.Fatalf("state = %v, want mounted", got)
 	}
 	// literal command texts: what the guest gets, not the constants that build them
 	probe := `echo "zygote=$(pidof zygote64)"; echo "uid=$(su 0 id -u 2>&1)"; echo "nsenter=$(command -v nsenter)"`
@@ -278,8 +278,8 @@ func TestMountLinkerAliasReuse(t *testing.T) {
 		state:  "orig=" + origHash + "\r\nalias=" + fix + "\r\n",
 		verify: fix + "  " + linkerImagePath + "\r\n",
 	}
-	if !m.mountLinkerAlias(context.Background(), 3, f.io(cache, record)) {
-		t.Fatal("not mounted")
+	if got := m.mountLinkerAlias(context.Background(), 3, f.io(cache, record)); got != linkerAliasMounted {
+		t.Fatalf("state = %v, want mounted", got)
 	}
 	mount := "su 0 sh -c 'nsenter -t 4321 -m -- mount -o bind " + linkerAliasPath + " " + linkerImagePath + "'"
 	verify := "su 0 sh -c 'nsenter -t 4321 -m -- sha256sum " + linkerImagePath + "'"
@@ -306,8 +306,8 @@ func TestMountLinkerAliasUnchanged(t *testing.T) {
 	}
 	cache := filepath.Join(t.TempDir(), linkerAliasCacheName)
 	record := filepath.Join(t.TempDir(), linkerAliasRecordName)
-	if m.mountLinkerAlias(context.Background(), 3, f.io(cache, record)) {
-		t.Error("mounted an unchanged linker")
+	if got := m.mountLinkerAlias(context.Background(), 3, f.io(cache, record)); got != linkerAliasNotMounted {
+		t.Errorf("state = %v, mounted an unchanged linker", got)
 	}
 	local := filepath.Join(filepath.Dir(cache), fmt.Sprintf("%s-%d-%d.orig", linkerAliasCacheName, os.Getpid(), 3))
 	if want := []string{linkerProbeScript, linkerStateScript, "pull " + linkerImagePath + " " + local}; !reflect.DeepEqual(f.commands, want) {
@@ -346,8 +346,8 @@ func TestMountLinkerAliasBadInput(t *testing.T) {
 			}
 			cache := filepath.Join(t.TempDir(), linkerAliasCacheName)
 			record := filepath.Join(t.TempDir(), linkerAliasRecordName)
-			if m.mountLinkerAlias(context.Background(), 3, f.io(cache, record)) {
-				t.Error("mounted a bad linker")
+			if got := m.mountLinkerAlias(context.Background(), 3, f.io(cache, record)); got != linkerAliasNotMounted {
+				t.Errorf("state = %v, mounted a bad linker", got)
 			}
 			if len(f.commands) != 3 || !strings.HasPrefix(f.commands[2], "pull ") {
 				t.Errorf("commands %q", f.commands)
@@ -363,8 +363,8 @@ func TestMountLinkerAliasBadInput(t *testing.T) {
 func TestMountLinkerAliasNoRoot(t *testing.T) {
 	m, lines := linkerTestManager(t)
 	f := &fakeLinkerGuest{t: t, probe: "zygote=4321\r\nuid=1000\r\nnsenter=/system/bin/nsenter\r\n"}
-	if m.mountLinkerAlias(context.Background(), 3, f.io("c", "r")) {
-		t.Error("mounted without root")
+	if got := m.mountLinkerAlias(context.Background(), 3, f.io("c", "r")); got != linkerAliasNotMounted {
+		t.Errorf("state = %v, mounted without root", got)
 	}
 	if !reflect.DeepEqual(f.commands, []string{linkerProbeScript}) {
 		t.Errorf("commands %q", f.commands)
@@ -378,8 +378,8 @@ func TestMountLinkerAliasNoRoot(t *testing.T) {
 func TestMountLinkerAliasNoZygote(t *testing.T) {
 	m, lines := linkerTestManager(t)
 	f := &fakeLinkerGuest{t: t, probe: "zygote=\r\nuid=0\r\nnsenter=/system/bin/nsenter\r\n"}
-	if m.mountLinkerAlias(context.Background(), 3, f.io("c", "r")) {
-		t.Error("mounted without zygote64")
+	if got := m.mountLinkerAlias(context.Background(), 3, f.io("c", "r")); got != linkerAliasNotMounted {
+		t.Errorf("state = %v, mounted without zygote64", got)
 	}
 	if !reflect.DeepEqual(f.commands, []string{linkerProbeScript}) {
 		t.Errorf("commands %q", f.commands)
@@ -393,8 +393,8 @@ func TestMountLinkerAliasNoZygote(t *testing.T) {
 func TestMountLinkerAliasNoNsenter(t *testing.T) {
 	m, lines := linkerTestManager(t)
 	f := &fakeLinkerGuest{t: t, probe: "zygote=4321\r\nuid=0\r\nnsenter=\r\n"}
-	if m.mountLinkerAlias(context.Background(), 3, f.io("c", "r")) {
-		t.Error("mounted without nsenter")
+	if got := m.mountLinkerAlias(context.Background(), 3, f.io("c", "r")); got != linkerAliasNotMounted {
+		t.Errorf("state = %v, mounted without nsenter", got)
 	}
 	if !reflect.DeepEqual(f.commands, []string{linkerProbeScript}) {
 		t.Errorf("commands %q", f.commands)
@@ -404,8 +404,8 @@ func TestMountLinkerAliasNoNsenter(t *testing.T) {
 	}
 }
 
-// TestMountLinkerAliasVerifyMismatch: the mount command ran but the path does not have the copy's hash: a warning,
-// not a mounted result.
+// TestMountLinkerAliasVerifyMismatch: the mount command ran but the path has neither the copy's hash nor the
+// original's: the check cannot say whether the mount is in effect, so the state is unknown, not "not mounted".
 func TestMountLinkerAliasVerifyMismatch(t *testing.T) {
 	m, lines := linkerTestManager(t)
 	orig := buildLinkerELF(t, api37Names...).data
@@ -418,11 +418,59 @@ func TestMountLinkerAliasVerifyMismatch(t *testing.T) {
 	}
 	cache := filepath.Join(t.TempDir(), linkerAliasCacheName)
 	record := filepath.Join(t.TempDir(), linkerAliasRecordName)
-	if m.mountLinkerAlias(context.Background(), 3, f.io(cache, record)) {
-		t.Error("reported mounted although the hash does not match")
+	if got := m.mountLinkerAlias(context.Background(), 3, f.io(cache, record)); got != linkerAliasUnknown {
+		t.Errorf("state = %v, reported mounted or not mounted although the hash matches neither", got)
 	}
-	if !hasLine(*lines, logx.Warn, "核对哈希不符") {
-		t.Errorf("no mismatch warning: %v", *lines)
+	if !hasLine(*lines, logx.Warn, "可能已经挂上") {
+		t.Errorf("no unknown warning: %v", *lines)
+	}
+}
+
+// TestMountLinkerAliasVerifyTimeout: the mount command succeeded but the check after it timed out (no output): the
+// copy may be mounted, so the step reports unknown, never mounted.
+func TestMountLinkerAliasVerifyTimeout(t *testing.T) {
+	m, lines := linkerTestManager(t)
+	cache := filepath.Join(t.TempDir(), linkerAliasCacheName)
+	record := filepath.Join(t.TempDir(), linkerAliasRecordName)
+	origHash, fix := strings.Repeat("a1", 32), strings.Repeat("b2", 32)
+	if err := writeLinkerAliasRecord(record, linkerAliasRecord{OrigSHA256: origHash, FixSHA256: fix}); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeLinkerGuest{
+		t:      t,
+		probe:  "zygote=4321\r\nuid=0\r\nnsenter=/system/bin/nsenter\r\n",
+		state:  "orig=" + origHash + "\r\nalias=" + fix + "\r\n",
+		verify: "", // timed out
+	}
+	if got := m.mountLinkerAlias(context.Background(), 3, f.io(cache, record)); got != linkerAliasUnknown {
+		t.Fatalf("state = %v, want unknown after a sent mount and a timed-out check", got)
+	}
+	if !hasLine(*lines, logx.Warn, "挂没挂上不确定") || !hasLine(*lines, logx.Warn, "可能已经挂上") {
+		t.Errorf("no unknown warning: %v", *lines)
+	}
+}
+
+// TestMountLinkerAliasVerifyOriginal: the check after the mount shows the original linker: nothing is mounted, and
+// that is known, not unknown.
+func TestMountLinkerAliasVerifyOriginal(t *testing.T) {
+	m, lines := linkerTestManager(t)
+	cache := filepath.Join(t.TempDir(), linkerAliasCacheName)
+	record := filepath.Join(t.TempDir(), linkerAliasRecordName)
+	origHash, fix := strings.Repeat("a1", 32), strings.Repeat("b2", 32)
+	if err := writeLinkerAliasRecord(record, linkerAliasRecord{OrigSHA256: origHash, FixSHA256: fix}); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeLinkerGuest{
+		t:      t,
+		probe:  "zygote=4321\r\nuid=0\r\nnsenter=/system/bin/nsenter\r\n",
+		state:  "orig=" + origHash + "\r\nalias=" + fix + "\r\n",
+		verify: origHash + "  " + linkerImagePath + "\r\n",
+	}
+	if got := m.mountLinkerAlias(context.Background(), 3, f.io(cache, record)); got != linkerAliasNotMounted {
+		t.Errorf("state = %v, want not mounted", got)
+	}
+	if !hasLine(*lines, logx.Warn, "还是原文件") {
+		t.Errorf("no not-mounted warning: %v", *lines)
 	}
 }
 
@@ -444,8 +492,8 @@ func TestMountLinkerAliasBusyButMounted(t *testing.T) {
 	if err := writeLinkerAliasRecord(record, linkerAliasRecord{OrigSHA256: origHash, FixSHA256: fix}); err != nil {
 		t.Fatal(err)
 	}
-	if !m.mountLinkerAlias(context.Background(), 3, f.io(cache, record)) {
-		t.Error("not reported as mounted")
+	if got := m.mountLinkerAlias(context.Background(), 3, f.io(cache, record)); got != linkerAliasMounted {
+		t.Errorf("state = %v, not reported as mounted", got)
 	}
 	if !hasLine(*lines, logx.Info, "本次开机之前已挂上") {
 		t.Errorf("no already-mounted line: %v", *lines)
