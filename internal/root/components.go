@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"unicode"
 
@@ -31,6 +32,8 @@ import (
 //     place): fetch-components.ps1 Test-ComponentFiles, every KeyFiles entry is a non-empty file; for a component
 //     with KeyHashes (adb) also every pinned SHA-256 and exactly one Pkg.Revision line in source.properties, equal to
 //     Version. A system image (no pins) of another revision is complete; fetch only notes the difference.
+//   - UnpackedHashes (UnpackedHashMismatch): only once, right after a download is unpacked, never by Complete or
+//     Present. For files too large to hash on the paths that run all the time (the API 37 image's system.img).
 //
 // StatusFiles is part of KeyFiles, so what fetch leaves complete is present for check. The reverse does not hold: an
 // adb.exe without its DLLs, or another adb build, is present but not complete, and fetch sets that directory aside
@@ -56,6 +59,7 @@ type SDKComponent struct {
 	ArchiveRoot        string            // the zip's top directory, which becomes Target
 	KeyFiles           []string          // Complete: each must be a non-empty file
 	KeyHashes          map[string]string // Complete: file -> pinned SHA-256 (lower hex)
+	UnpackedHashes     map[string]string // only after unpacking: file -> pinned SHA-256 (lower hex), never by Complete
 	ExtractedBytes     int64             // unpacked size, for the free-space check
 	Properties         string            // source.properties written when the zip has none
 	Executables        []string          // Complete: these files must retain an execute bit
@@ -246,6 +250,29 @@ func (c SDKComponent) Complete(dir string) bool {
 		}
 	}
 	return c.MetadataMatches(dir)
+}
+
+// UnpackedHashMismatch checks UnpackedHashes in dir, skipping skip (a file fetch
+// has just written itself), and returns the first file that is missing or has
+// another SHA-256, "" when every pin matches. Names are checked in sorted order
+// so the message is the same every run. Only install calls this, right after
+// unpacking a download; Complete and Present never hash these files.
+func (c SDKComponent) UnpackedHashMismatch(dir, skip string) string {
+	names := make([]string, 0, len(c.UnpackedHashes))
+	for name := range c.UnpackedHashes {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if name == skip {
+			continue
+		}
+		got, err := fileSHA256(filepath.Join(dir, name))
+		if err != nil || !strings.EqualFold(got, c.UnpackedHashes[name]) {
+			return name
+		}
+	}
+	return ""
 }
 
 // MetadataMatches checks the pinned revision and guest identity without hashing

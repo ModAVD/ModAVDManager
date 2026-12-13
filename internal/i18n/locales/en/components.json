@@ -217,6 +217,7 @@
   "解压 %v 到 %v": "Extract %v to %v",
   "解压出的 %s 大小不对": "The extracted %s has the wrong size",
   "解压出的 %s 超过声明大小": "The extracted %s exceeds its declared size",
+  "解压后的 %s 和钉住的 SHA-256 不一致：%s": "Extracted %s does not match the pinned SHA-256: %s",
   "解压后的关键文件或版本校验失败：%s": "Key file or version check failed after extraction: %s",
   "解压期间 SDK 归档发生变化：%s": "The SDK archive changed during extraction: %s",
   "解析不了导入文件路径": "Cannot parse the import file path",

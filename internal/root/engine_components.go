@@ -53,11 +53,18 @@ func nextSystemImageTarget() string {
 }
 
 // NextSystemImageComponent is the API 37 system image: the facts in the task
-// (ModAVD/ModAVD#576), with the archive's size and both hashes. There are no
-// per-file pins yet: the archive hash is checked on download, and after
-// unpacking only the key files have to be there (Complete without KeyHashes).
-// Version is 7, what the r08 archive's source.properties says; it is not used
-// to recognise the image.
+// (ModAVD/ModAVD#576), with the archive's size and both hashes, the unpacked
+// size the maintainers counted, and per-file pins.
+//
+// Complete runs on every fetch, including its "already installed" check, so
+// KeyHashes holds only the two small files. system.img (5.5 GB), vendor.img and
+// source.properties are pinned in UnpackedHashes instead, which only install
+// checks right after a download is unpacked: status and pre-boot checks ask
+// Present (the key files exist) and must never hash the big files.
+//
+// Version is 7, what the r08 archive's source.properties says. With KeyHashes
+// pinned, Complete also requires exactly one Pkg.Revision line equal to it;
+// that file and Version have to stay in step.
 func NextSystemImageComponent() SDKComponent {
 	return SDKComponent{
 		ID: "system-image", Name: NextSystemImageName,
@@ -68,10 +75,22 @@ func NextSystemImageComponent() SDKComponent {
 		SHA1:        "a266cfbcf4d6c769b166c0af4d68eff0e4f4a5e3",
 		SHA256:      "75ed072b88f9bb7edde0e3d22427deddbdad8be168b058a79269b55de40f6f25",
 		ArchiveRoot: "x86_64", KeyFiles: systemImageFiles(),
-		// Estimated: the unpacked size is not one of the given facts. Erring
-		// large only makes the free-space check stricter.
-		ExtractedBytes: 6 << 30,
+		// The small files Complete may hash on every fetch.
+		KeyHashes: map[string]string{
+			"kernel-ranchu": "b044f78db74915d62f87d70824538e6061c923883c808af88b905af41cee12be",
+			"ramdisk.img":   "6cf2a1e65c1febbda9e627997f73e89481d085456fe2090daf4a1c826c742e0b",
+		},
+		// All 32 entries of the r08 archive unpack to this; counted by the maintainers, not estimated.
+		ExtractedBytes: 5690201335,
 		Properties:     "Pkg.Revision=7\n",
+		// Checked once after unpacking (components.install), never by Complete.
+		UnpackedHashes: map[string]string{
+			"system.img":        "1803fe79a90a9d5e070ff203581e1001770d71ee82ffaf1a26277480de7188c8",
+			"vendor.img":        "fa67565513ebb5c935a513edd3cd254e36e619473c563cffe3cfab017513db49",
+			"kernel-ranchu":     "b044f78db74915d62f87d70824538e6061c923883c808af88b905af41cee12be",
+			"ramdisk.img":       "6cf2a1e65c1febbda9e627997f73e89481d085456fe2090daf4a1c826c742e0b",
+			"source.properties": "1f50787fdc2c40508ba14e4bfb1e402c8a71bf435a59f9301e0f841807a07f8e",
+		},
 	}
 }
 

@@ -5,6 +5,7 @@ package components
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"modavd/internal/root"
@@ -94,6 +95,13 @@ func TestNextSystemImageIsRecognisedByHashNotRevision(t *testing.T) {
 		zentry{"x86_64/source.properties", "Pkg.Revision=7\n"},
 	)
 	c.Size, c.SHA1, c.SHA256 = int64(len(zip)), sum1(zip), sum256(string(zip))
+	// The real pins are the maintainers' files; use this archive's contents.
+	c.KeyHashes = map[string]string{"kernel-ranchu": sum256("kernel"), "ramdisk.img": sum256("ramdisk")}
+	c.UnpackedHashes = map[string]string{
+		"system.img": sum256("system image"), "vendor.img": sum256("vendor"),
+		"kernel-ranchu": sum256("kernel"), "ramdisk.img": sum256("ramdisk"),
+		"source.properties": sum256("Pkg.Revision=7\n"),
+	}
 	setupNext(t, nil, []root.SDKComponent{c})
 	m := newMirror(t, map[string][]byte{"x86_64-37.0_r08.zip": zip})
 	r := tempRoot(t)
@@ -109,5 +117,37 @@ func TestNextSystemImageIsRecognisedByHashNotRevision(t *testing.T) {
 	}
 	if out.warned("和本包测试过的") {
 		t.Errorf("the image's own revision was treated as the download's: %v", out.warns)
+	}
+}
+
+// TestFetchNextSystemImageVerifiesUnpacked: the files Complete must not hash
+// are checked once after unpacking - a substituted system.img is refused and
+// nothing is installed.
+func TestFetchNextSystemImageVerifiesUnpacked(t *testing.T) {
+	c := root.NextSystemImageComponent()
+	c.KeyHashes = map[string]string{"kernel-ranchu": sum256("kernel"), "ramdisk.img": sum256("ramdisk")}
+	c.UnpackedHashes = map[string]string{"system.img": sum256("the pinned image")}
+	zip := makeZip(t,
+		zentry{"x86_64/system.img", "another image"},
+		zentry{"x86_64/vendor.img", "vendor"},
+		zentry{"x86_64/kernel-ranchu", "kernel"},
+		zentry{"x86_64/ramdisk.img", "ramdisk"},
+		zentry{"x86_64/source.properties", "Pkg.Revision=7\n"},
+	)
+	c.Size, c.SHA1, c.SHA256 = int64(len(zip)), sum1(zip), sum256(string(zip))
+	setupNext(t, nil, []root.SDKComponent{c})
+	m := newMirror(t, map[string][]byte{"x86_64-37.0_r08.zip": zip})
+	r := tempRoot(t)
+	o := opts(m)
+	o.EngineNext = true
+	out := fetch(t, nil, r, o)
+	if out.err == nil {
+		t.Fatal("a substituted system.img was installed")
+	}
+	if !strings.Contains(out.err.Error(), "system.img") {
+		t.Errorf("error does not name the file: %v", out.err)
+	}
+	if exists(c.Dir(r.SDK())) {
+		t.Fatal("the image was moved into place anyway")
 	}
 }

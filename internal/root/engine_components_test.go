@@ -11,6 +11,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"modavd/internal/testutil"
 )
 
 // nextEngine lays out the new engine's two key files (and, with marker, a
@@ -127,6 +129,91 @@ func TestEngineComponentsThreeRoots(t *testing.T) {
 			t.Errorf("missing %v", missing)
 		}
 	})
+}
+
+// TestNextSystemImageFacts: the API 37 image's real facts - the counted
+// unpacked size, which hashes Complete checks and which only install checks.
+func TestNextSystemImageFacts(t *testing.T) {
+	c := NextSystemImageComponent()
+	if c.ExtractedBytes != 5690201335 {
+		t.Errorf("ExtractedBytes = %d", c.ExtractedBytes)
+	}
+	small := map[string]string{
+		"kernel-ranchu": "b044f78db74915d62f87d70824538e6061c923883c808af88b905af41cee12be",
+		"ramdisk.img":   "6cf2a1e65c1febbda9e627997f73e89481d085456fe2090daf4a1c826c742e0b",
+	}
+	if !reflect.DeepEqual(c.KeyHashes, small) {
+		t.Errorf("KeyHashes = %v", c.KeyHashes)
+	}
+	all := map[string]string{
+		"system.img":        "1803fe79a90a9d5e070ff203581e1001770d71ee82ffaf1a26277480de7188c8",
+		"vendor.img":        "fa67565513ebb5c935a513edd3cd254e36e619473c563cffe3cfab017513db49",
+		"kernel-ranchu":     "b044f78db74915d62f87d70824538e6061c923883c808af88b905af41cee12be",
+		"ramdisk.img":       "6cf2a1e65c1febbda9e627997f73e89481d085456fe2090daf4a1c826c742e0b",
+		"source.properties": "1f50787fdc2c40508ba14e4bfb1e402c8a71bf435a59f9301e0f841807a07f8e",
+	}
+	if !reflect.DeepEqual(c.UnpackedHashes, all) {
+		t.Errorf("UnpackedHashes = %v", c.UnpackedHashes)
+	}
+	for _, big := range []string{"system.img", "vendor.img"} {
+		if _, ok := c.KeyHashes[big]; ok {
+			t.Errorf("%s is hashed by Complete", big)
+		}
+		if c.UnpackedHashes[big] != all[big] {
+			t.Errorf("%s is not pinned after unpacking", big)
+		}
+	}
+	// Complete requires exactly one Pkg.Revision line equal to Version once
+	// hashes are pinned: the r08 image says 7, so the table says 7.
+	if c.Version != "7" || c.Properties != "Pkg.Revision=7\n" || c.StrictRevision {
+		t.Errorf("version %q, properties %q, strict %v", c.Version, c.Properties, c.StrictRevision)
+	}
+}
+
+// TestNextSystemImageCompleteCheapPins: Complete hashes only the small files
+// and checks the revision; UnpackedHashes is a separate, install-only check.
+func TestNextSystemImageCompleteCheapPins(t *testing.T) {
+	c := NextSystemImageComponent()
+	c.KeyHashes = map[string]string{"kernel-ranchu": hash("kernel"), "ramdisk.img": hash("ramdisk")}
+	c.UnpackedHashes = map[string]string{
+		"system.img":        hash("the pinned image"),
+		"vendor.img":        hash("vendor"),
+		"kernel-ranchu":     hash("kernel"),
+		"ramdisk.img":       hash("ramdisk"),
+		"source.properties": hash("Pkg.Revision=7\n"),
+	}
+	dir := testutil.TempDir(t)
+	write := func(name, body string) { writeFile(t, filepath.Join(dir, name), []byte(body)) }
+	write("kernel-ranchu", "kernel")
+	write("ramdisk.img", "ramdisk")
+	write("vendor.img", "vendor")
+	write("system.img", "another image")
+	write("source.properties", "Pkg.Revision=7\n")
+	if !c.Complete(dir) {
+		t.Fatal("a Pkg.Revision=7 image with matching small files is not complete")
+	}
+	if bad := c.UnpackedHashMismatch(dir, ""); bad != "system.img" {
+		t.Fatalf("unpacked mismatch = %q, want system.img", bad)
+	}
+	write("system.img", "the pinned image")
+	if bad := c.UnpackedHashMismatch(dir, ""); bad != "" {
+		t.Fatalf("unpacked mismatch = %q", bad)
+	}
+	for _, props := range []string{"Pkg.Revision=8\n", "Pkg.Revision=7\nPkg.Revision=7\n", "Pkg.Revision=7\nPkg.Revision=8\n"} {
+		write("source.properties", props)
+		if c.Complete(dir) {
+			t.Errorf("%q: complete", props)
+		}
+	}
+	// fetch wrote source.properties itself: its pin is skipped, nothing else is.
+	write("source.properties", "Pkg.Revision=7\n")
+	if bad := c.UnpackedHashMismatch(dir, "source.properties"); bad != "" {
+		t.Errorf("a written source.properties was checked: %q", bad)
+	}
+	write("vendor.img", "another vendor")
+	if bad := c.UnpackedHashMismatch(dir, "source.properties"); bad != "vendor.img" {
+		t.Errorf("unpacked mismatch = %q, want vendor.img", bad)
+	}
 }
 
 // TestNextSelfBuiltMarker: the four cases - matching, no marker, broken
