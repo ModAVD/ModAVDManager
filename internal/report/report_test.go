@@ -211,6 +211,33 @@ func TestCollectRunningInstancesRespectDefaultPlan(t *testing.T) {
 	}
 }
 
+// TestRunningProcessesUnconfirmedOwnershipHasNoCommandLine: a process with the same qemu and instance names but no
+// evidence that it is this root's (its executable is elsewhere and its command line names no console port) is listed
+// by name and PID only: its arguments may carry credentials that pattern masking does not cover.
+func TestRunningProcessesUnconfirmedOwnershipHasNoCommandLine(t *testing.T) {
+	const password = "fake-password-9d3f"
+	local := testutil.TempDir(t) // no runtime registration of this root's process
+	h := portProcessHost{Host: &fakeHost{sc: &scenario{}}, processes: []Process{
+		{PID: 7, Name: "qemu-system-x86_64.exe", ExePath: `C:\elsewhere\emulator\qemu-system-x86_64.exe`,
+			CommandLine: `qemu -avd mas_1 --http-proxy http://user:` + password + `@127.0.0.1:8080`},
+	}}
+	c := &collector{root: testutil.TempDir(t), h: h, plan: root.PortPlan{Base: root.DefaultPortBase},
+		instances: []string{"mas_1"}, opt: CollectOptions{getenv: func(string) string { return local }}}
+	if err := c.runningAndAdb(); err != nil {
+		t.Fatal(err)
+	}
+	out := strings.Join(c.lines, "\n")
+	if strings.Contains(out, password) {
+		t.Errorf("an unconfirmed process's command line reached the summary:\n%s", out)
+	}
+	if !strings.Contains(out, "pid 7") || !strings.Contains(out, "qemu-system-x86_64.exe（pid 7）") {
+		t.Errorf("the process is not named with its PID:\n%s", out)
+	}
+	if len(c.running) != 0 {
+		t.Errorf("running = %+v", c.running)
+	}
+}
+
 // The memory section adds up processes of one name, sorts by commit, stops at topMemoryCount and leaves out
 // processes whose memory could not be read; without any readable one there is no section.
 func TestCollectTopMemory(t *testing.T) {

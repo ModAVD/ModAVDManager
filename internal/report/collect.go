@@ -911,13 +911,87 @@ func emulatorTarget(cmd string) (avd string, port int) {
 }
 
 // otherRootsInstance excludes a same-named qemu on another root's console port, including from the default plan.
-// A missing -port/-ports remains inconclusive and is kept, as in the original script.
+// A missing -port/-ports is not evidence either way: ownsEmulator decides those.
 func otherRootsInstance(plan root.PortPlan, avd string, port int) bool {
 	if port == 0 {
 		return false
 	}
 	i, err := strconv.Atoi(strings.TrimPrefix(strings.ToLower(avd), root.AvdNamePrefix))
 	return err == nil && port != plan.Console(i)
+}
+
+// ownsEmulator reports whether process p of the emulator really belongs to this root's instance avd, by evidence
+// that is specific to this root. A matching -avd name is not evidence: every root names its instances mas_<i>.
+func (c *collector) ownsEmulator(p Process, avd string, port int) bool {
+	idx, ok := instanceIndexOf(avd)
+	if !ok || !containsFold(c.instances, avd) {
+		return false
+	}
+	// The executable in this root's own directories: the strongest evidence, and all a launcher or the window
+	// program can leave.
+	if p.ExePath != "" && (pathInside(p.ExePath, c.root) || pathInside(p.ExePath, c.sdk())) {
+		return true
+	}
+	kind := engine.Classic
+	if k, known := c.engines[idx]; known {
+		kind = k
+	}
+	if kind == engine.Next {
+		// The new engine's registration file lives in this root's isolated LOCALAPPDATA.
+		spec, _ := engine.For(engine.Next)
+		return c.runtimeFileNames(filepath.Join(c.root, spec.LocalAppDataRel, "Temp", "avd", "running"), p, idx)
+	}
+	// Classic: its existing ownership determination. The runtime file in the shared discovery directory names
+	// the AVD directory it runs; without one, the console port has to be this root's plan's.
+	if c.runtimeFileNames(filepath.Join(c.getenv("LOCALAPPDATA"), "Temp", "avd", "running"), p, idx) {
+		return true
+	}
+	return port != 0 && port == c.plan.Console(idx)
+}
+
+// runtimeFileNames: the emulator's runtime file pid_<pid>.ini in dir belongs to p and names this root's instance
+// idx. A file older than p is an earlier process's leftover and does not count.
+func (c *collector) runtimeFileNames(dir string, p Process, idx int) bool {
+	if dir == "" {
+		return false
+	}
+	path := filepath.Join(dir, fmt.Sprintf("pid_%d.ini", p.PID))
+	st, err := os.Stat(path)
+	if err != nil || !st.Mode().IsRegular() || (!p.Started.IsZero() && st.ModTime().Before(p.Started)) {
+		return false
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	want := filepath.Join(c.root, root.AvdDir, root.AvdName(idx)+".avd")
+	for _, line := range strings.Split(string(b), "\n") {
+		if k, v, ok := strings.Cut(line, "="); ok && strings.EqualFold(strings.TrimSpace(k), "avd.dir") {
+			return strings.EqualFold(filepath.Clean(strings.TrimSpace(v)), filepath.Clean(want))
+		}
+	}
+	return false
+}
+
+// pathInside: path is dir or below it.
+func pathInside(path, dir string) bool {
+	if path == "" || dir == "" {
+		return false
+	}
+	rel, err := filepath.Rel(dir, path)
+	if err != nil {
+		return false
+	}
+	rel = filepath.Clean(rel)
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+// getenv is the collector's environment, os.Getenv outside the tests.
+func (c *collector) getenv(key string) string {
+	if c.opt.getenv != nil {
+		return c.opt.getenv(key)
+	}
+	return os.Getenv(key)
 }
 
 // topMemoryCount: how many programs topMemory lists.
@@ -1063,7 +1137,7 @@ func (c *collector) runningAndAdb() error {
 	for _, q := range qs {
 		cmd := q.CommandLine
 		avd, port := emulatorTarget(cmd)
-		if c.opt.Instances != nil && (!c.opt.includesName(avd) || otherRootsInstance(c.plan, avd, port)) {
+		if c.opt.Instances != nil && !c.opt.includesName(avd) {
 			if cmd == "" && len(c.instances) > 0 {
 				c.cmdlineUnreadable = true
 			}
@@ -1086,12 +1160,16 @@ func (c *collector) runningAndAdb() error {
 		// Root membership before the command line: another root's or an unrelated Android emulator may carry
 		// proxy credentials in its arguments, and the package is shared. Name and pid at most, never the
 		// arguments.
-		if avd == "" || !containsFold(c.instances, avd) || otherRootsInstance(c.plan, avd, port) {
-			if avd != "" && containsFold(c.instances, avd) {
-				c.L(fmt.Sprintf("  端口 %d 不是本目录 %s 的（端口段 %d），是别的根目录的同名实例，跳过", port, avd, c.plan.Base))
-			} else {
-				c.L(fmt.Sprintf("  %s：不是本目录的实例，跳过", q.Name))
-			}
+		if avd == "" || !containsFold(c.instances, avd) {
+			c.L(fmt.Sprintf("  %s：不是本目录的实例，跳过", q.Name))
+			continue
+		}
+		if otherRootsInstance(c.plan, avd, port) {
+			c.L(fmt.Sprintf("  端口 %d 不是本目录 %s 的（端口段 %d），是别的根目录的同名实例，跳过", port, avd, c.plan.Base))
+			continue
+		}
+		if !c.ownsEmulator(q, avd, port) {
+			c.L(fmt.Sprintf("  %s（pid %d）：归属没确认，只列名字和 PID，不列命令行", q.Name, q.PID))
 			continue
 		}
 		c.L("  " + maskCommandLine(cmd))
