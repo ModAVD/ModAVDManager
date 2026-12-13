@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/guest"
 	"modavd/internal/instsettings"
 	"modavd/internal/root"
@@ -55,6 +57,13 @@ func downloadDiskReleaseCommand() string {
 // framework restart remounts the shared storage and takes everything mounted on it along. settings: off by
 // download_disk.
 func (m *Manager) setupDownloadDisk(ctx context.Context, i int, settings instsettings.Settings) {
+	in, err := avd.Get(m.Root, i)
+	if err != nil {
+		return
+	}
+	if m.skipDiskStep(in, func(d engine.DiskOps) bool { return d.DownloadDisk }, "下载盘") {
+		return
+	}
 	if !root.CurrentPlatform().Windows() {
 		return
 	}
