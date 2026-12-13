@@ -134,6 +134,9 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			restarted, pending := m.ensureGuestFixes(ctx, inst, settings, mode, until)
 			r.SetupPending = pending
 			r.ZygoteRestarted = restarted
+			// 0a+) an API 37 image's linker64 symbol-name alias (guestlinker.go, ModAVD/ModAVD#580): no zygote
+			//      restart of its own, so after 0a's; it does nothing on any other image.
+			m.EnsureLinkerAlias(ctx, inst)
 		},
 		// 0a') the execution bridge's games from modavd.toml's bridge_games (bridgegames.go, ModAVD/ModAVD#506), and
 		//      accurate-sigsegv off for the games in its ndk_fast_sigsegv (nosigsegv.go, ModAVD/ModAVD#488): the bridge
