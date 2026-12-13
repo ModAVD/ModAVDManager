@@ -77,7 +77,7 @@ func TestForClassicMatchesPlatform(t *testing.T) {
 	if s.Window != engine.WindowEmulator || s.Screenshot != engine.ScreenshotSharedMemory {
 		t.Errorf("classic window/screenshot = %q/%q", s.Window, s.Screenshot)
 	}
-	if d := s.Disk; !d.Info || !d.Compact || !d.Trim || !d.DownloadDisk || !d.Grow {
+	if d := s.Disk; !d.Info || !d.Compact || !d.Trim || !d.DownloadDisk || !d.Grow || !d.Prefetch {
 		t.Errorf("classic disk ops = %+v", d)
 	}
 	if f := s.Features; !f.Bridge || !f.PlayStore || !f.KernelSU || !f.GuestLibPatches || f.PreviewOnly {
@@ -127,7 +127,7 @@ func TestForKinds(t *testing.T) {
 	if s.Window != engine.WindowManager || s.Screenshot != engine.ScreenshotSharedMemory {
 		t.Errorf("next window/screenshot = %q/%q", s.Window, s.Screenshot)
 	}
-	if d := s.Disk; d.Info || d.Compact || d.Trim || d.DownloadDisk || d.Grow {
+	if d := s.Disk; d.Info || d.Compact || d.Trim || d.DownloadDisk || d.Grow || d.Prefetch {
 		t.Errorf("next disk ops = %+v, want all off", d)
 	}
 	if f := s.Features; f.Bridge || f.PlayStore || f.KernelSU || f.GuestLibPatches || !f.PreviewOnly {

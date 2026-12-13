@@ -125,6 +125,9 @@ func (m *Manager) applyAutoDisk(i int) {
 	if err != nil {
 		return
 	}
+	if m.skipDiskStep(in, func(d engine.DiskOps) bool { return d.Grow }, "数据盘自动扩盘") {
+		return
+	}
 	current, ok := in.DataPartitionGB()
 	to := autoDiskTarget(avd.DataDiskAutoMeta(m.Root.InstanceMeta(i)), current, ok)
 	if to == 0 {

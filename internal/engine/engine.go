@@ -141,8 +141,11 @@ const (
 	ScreenshotSharedMemory ScreenshotMode = "shm" // SHM_videmulator<console>
 )
 
-// DiskOps says which disk tools an engine supports.
-type DiskOps struct{ Info, Compact, Trim, DownloadDisk, Grow bool }
+// DiskOps says which disk tools an engine supports. Prefetch is the data disk's
+// read-ahead at a start and the launch prefetch after boot (both read the data
+// disk file); the new engine's first version has none of them (ENGINE-DESIGN
+// §7.10).
+type DiskOps struct{ Info, Compact, Trim, DownloadDisk, Grow, Prefetch bool }
 
 // Features are the optional integrations an engine supports.
 type Features struct {
@@ -187,7 +190,7 @@ func classic() Spec {
 		DefaultMemoryMB: 6144,
 		Window:          WindowEmulator,
 		Screenshot:      ScreenshotSharedMemory,
-		Disk:            DiskOps{Info: true, Compact: true, Trim: true, DownloadDisk: true, Grow: true},
+		Disk:            DiskOps{Info: true, Compact: true, Trim: true, DownloadDisk: true, Grow: true, Prefetch: true},
 		Features:        Features{Bridge: true, PlayStore: true, KernelSU: true, GuestLibPatches: true},
 	}
 }
