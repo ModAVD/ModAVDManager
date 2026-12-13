@@ -10,8 +10,8 @@
 2. `root.Platform` 收缩成**宿主属性**（adb 名、包后缀、镜像 OS/架构、Windows/macOS 判定）。可执行文件名、qemu 名、镜像目录、目标 API、客体 ABI 这些「其实是引擎的」字段挪到新的 `engine.Spec`。
 3. 经典引擎的启动参数、`config.ini`、`mas_<i>.ini`、`mas-avd.json` 写入保持逐字节不变。做法是**分派器调用原来的函数**，不重写经典分支；再用金样测试锁住。
 4. 新引擎第一版只做 Windows，入口由预览开关挡住；磁盘工具、执行桥、Play 商店、KernelSU 等第一版不支持。
-5. 两套引擎都在整包里，新引擎放在 `sdk\emulator\engine-next\`（**目录名待定**）。
-6. 截图**已定**：在新引擎里实现和经典同名、同格式的共享内存（ModAVD/ModAVD#576 的 A8），随包的截图库不改。所以新引擎的 `Screenshot` 也是 `shm`，管理器这边读共享内存的调用点不用按引擎分。§2、§3 里写「新引擎第一版 adb screencap」「新引擎不查共享内存」「新引擎走 adb」的几处以这条为准；A8 做完之前，新类型的截图就是暂时不可用，不另做 adb 的退路。
+5. 两套引擎都在整包里，新引擎放在 `sdk\emulator\engine-next\`（已定；组包时上机核一次能不能从那里起，不行就改兄弟目录）。
+6. 截图**已定**：在新引擎里实现和经典同名、同格式的共享内存（ModAVD/ModAVD#576 的 A8），随包的截图库不改。所以新引擎的 `Screenshot` 也是 `shm`，管理器这边读共享内存的调用点不用按引擎分。A8 做完之前，新类型的截图就是暂时不可用，不另做 adb 的退路。
 
 ## 1. 现状：宿主表里混进了引擎
 
@@ -40,7 +40,7 @@
 - 键：`instances.<i>.engine`，字符串。常量放 `root.InstanceEngineKey`（`engine` 包引用它，`root` 不反向依赖 `engine`）。
 - 取值：
   - 键不存在，或值为 `"classic"`：经典引擎。
-  - `"next"`：新引擎。**字面量待定**（见 §7.1）。
+  - `"next"`：新引擎（已定，见 §7.1；读的时候接受别名）。
   - 其它值：未知引擎。未知引擎**不允许开机、新建、改设置、碰磁盘**；`list` / `info` / `delete` 仍可用，并在结果里报出来。
 - 只在非经典实例上写这个键。经典实例的 `mas-avd.json` 一个字节都不加，`"classic"` 也不写。
 - `root.instanceKeyOrder`（`internal/root/root.go:634-635`）加上 `"engine"`，保证新键在文件里的位置固定。已有文件没有这个键，写入顺序不变。
@@ -54,7 +54,7 @@
 | `trampoline.force_version` | 不写 | `10` |
 | `hw.ramSize` | `<n>M` | 纯数字 `<n>` |
 
-`trampoline.force_version` 在新建时写；每次开机前在实例配置锁里核对一次，缺了就补写（防止手改坏配置文件后静默用错引擎）。
+`trampoline.force_version` 只在新建时写（§7.14 已定）；开机前不再核对、不补写。
 
 ### 2.2 `engine.Spec` 草稿
 
@@ -68,13 +68,13 @@ import (
     "modavd/internal/root"
 )
 
-// Kind 是 instances.<i>.engine（root.InstanceEngineKey）。零值是经典引擎：
+// Kind 是 instances.<i>.engine（root.InstanceEngineKey）。零值（""）按经典引擎处理：
 // 这个键出现之前建的实例都没有它。
 type Kind string
 
 const (
     Classic Kind = "classic" // 键不存在也是它
-    Next    Kind = "next"    // 新引擎；字面量待定
+    Next    Kind = "next"    // 新引擎（§7.1 已定；读时接受别名）
 )
 
 // Of 读一个实例的引擎类型。键不存在或 "classic" -> Classic；"next" -> Next；
@@ -88,10 +88,10 @@ type Spec struct {
     Name string // 给人看："经典引擎" / "新引擎"
 
     // 可执行文件，都在 <sdk>\emulator\<Dir> 下。
-    Dir          string // "" = <sdk>\emulator；新引擎 "engine-next"（待定）
+    Dir          string // "" = <sdk>\emulator；新引擎 "engine-next"（§7.2 已定）
     Launcher     string // emulator.exe
     Qemu         string // qemu-system-x86_64.exe
-    QemuDir      string // 经典 "windows-x86_64"；新引擎待定
+    QemuDir      string // 经典 "windows-x86_64"；新引擎为空（qemu 和启动器同目录）
     QemuHeadless string // 只有经典有：qemu-system-x86_64-headless.exe
 
     // 客体镜像。
@@ -102,9 +102,9 @@ type Spec struct {
     GuestArch   string
 
     // 实例文件。
-    DataDisk   []string          // 经典：userdata-qemu.img、userdata-qemu.img.qcow2
-    RunLockDir string            // 经典：hardware-qemu.ini.lock；新引擎待定
-    ConfigKeys map[string]string // 新引擎：trampoline.force_version=10
+    DataDisk   []string          // 经典：userdata-qemu.img、userdata-qemu.img.qcow2；新引擎由引擎自己建（§7.4）
+    RunLockDir string            // 经典：hardware-qemu.ini.lock；新引擎不用（只认运行时文件，§7.5）
+    ConfigKeys map[string]string // 新引擎：trampoline.force_version=10（只在新建时写，§7.14）
 
     // 进程环境（相对 <root> 的目录；空 = 继承用户环境）。
     LocalAppDataRel string // 新引擎：runtime\next\localappdata（待定）
@@ -132,8 +132,9 @@ const (
 type ScreenshotMode string
 
 const (
-    ScreenshotSharedMemory ScreenshotMode = "shm" // 经典：SHM_videmulator<console>
-    ScreenshotAdb          ScreenshotMode = "adb" // 新引擎第一版：adb screencap
+    // 两套引擎都是共享内存（§7.6 已定）：新引擎在引擎里实现和经典同名、同格式的
+    // SHM_videmulator<console>，管理器不分引擎。
+    ScreenshotSharedMemory ScreenshotMode = "shm"
 )
 
 type DiskOps struct{ Info, Compact, Trim, DownloadDisk, Grow bool }
@@ -176,14 +177,14 @@ func opsFor(k engine.Kind) engineOps
 | 项 | 经典引擎 | 新引擎 |
 | --- | --- | --- |
 | 元数据 | 无 `engine` 键 | `"engine": "next"` |
-| 启动器 | `<sdk>\emulator\emulator.exe` | `<sdk>\emulator\engine-next\emulator.exe`（待定） |
+| 启动器 | `<sdk>\emulator\emulator.exe` | `<sdk>\emulator\engine-next\emulator.exe` |
 | qemu | `qemu\windows-x86_64\qemu-system-x86_64.exe` | 同目录的 `qemu-system-x86_64.exe`，**没有 `-headless` 版** |
 | 进程树 | `emulator.exe` → `qemu-system-x86_64[-headless].exe` | `emulator.exe` → `qemu-system-x86_64.exe` + `crashpad_handler` |
 | 目标 API | `android-34`（macOS `android-35`） | `android-37.0` |
 | 镜像 | `system-images\android-34\google_apis\x86_64` | `system-images\android-37.0\google_apis\x86_64` |
-| 运行锁 | `hardware-qemu.ini.lock` | 待定（不是它） |
-| 窗口 | qemu 自己的窗口 | 引擎永远 `-no-window`；管理器起 `fishtank.exe @<avd 名> -fishtank <控制台端口> -verbose` |
-| 截图 | `SHM_videmulator<console>` 共享内存 | 待定；第一版 adb screencap |
+| 运行锁 | `hardware-qemu.ini.lock` | 不用；只认运行时文件（§7.5） |
+| 窗口 | qemu 自己的窗口 | 引擎永远 `-no-window`；管理器起 `fishtank.exe @<avd 名> -fishtank <控制台端口> -verbose`（`fishtank.exe` 在 `<sdk>\emulator\`，和经典引擎共用 Qt 库，§7.7） |
+| 截图 | `SHM_videmulator<console>` 共享内存 | 同一个共享内存（引擎里实现，§7.6） |
 | 发现目录 | 用户 `%LOCALAPPDATA%\Temp\avd\running` | 按根的专用 `LOCALAPPDATA`；`ANDROID_TMP` 指向当前用户拥有的专用目录 |
 | 内存 | 默认 6144；3072/4096/5120/6144/8192 | 默认 6144；3072/4096/6144；低于 4096 时 `-memory N -lowram` |
 | 磁盘工具 | 全部 | 第一版全关（info/compact/trim/下载盘/自动扩盘） |
@@ -207,12 +208,12 @@ func opsFor(k engine.Kind) engineOps
 
 迁移期间可以保留旧的访问器（`Root.EmulatorExe()` 等）作为经典兼容层，注释写明「classic only」，最后一个 PR 删掉。这样每个 PR 都能单独编译、单独回退。
 
-### 2.6 目录和文件名（都待定）
+### 2.6 目录和文件名
 
-- 引擎目录：`sdk\emulator\engine-next\`。放在现有 `sdk\emulator` 更新单元里面，`update` 的原子换目录和进程占用扫描都能直接覆盖它；放成 `sdk\emulator-next` 兄弟目录的话，要改更新清单、单元列表和进程扫描前缀。建议前者。
+- 引擎目录：`sdk\emulator\engine-next\`（§7.2 已定）。放在现有 `sdk\emulator` 更新单元里面，`update` 的原子换目录和进程占用扫描都能直接覆盖它。组包时上机核一次引擎能不能从这个位置起；不行就改成兄弟目录 `sdk\emulator-next\`，那要同时改更新清单、单元列表和进程扫描前缀。
 - 每根专用环境：`<root>\runtime\next\localappdata`、`<root>\runtime\next\tmp`（名字待定）。启动器、qemu、`crashpad_handler`、`fishtank.exe` 必须拿到同一套。
-- 窗口程序 PID 记录：`<root>\avd\.mas_<i>.window`（JSON：PID、创建时间、引擎类型）。只按 PID + 创建时间收。
-- 数据盘文件名：经典是 `userdata-qemu.img` / `userdata-qemu.img.qcow2`（`internal/emu/disk.go:33-36`）；新引擎待定。
+- 窗口程序 PID 记录：`<root>\avd\.mas_<i>.window`（JSON：PID、创建时间、引擎类型）。只按 PID + 创建时间收；它只用于窗口操作，不参与 qemu 认领（§7.5 只认运行时文件）。
+- 数据盘文件名：经典是 `userdata-qemu.img` / `userdata-qemu.img.qcow2`（`internal/emu/disk.go:33-36`）。新引擎的数据盘由引擎第一次开机自己建：稀疏的 `userdata.img` 加一层 qcow2，数据实际写在 qcow2 里（§7.4）；管理器不建，只在配置里写大小，建完核对声明大小和稀疏属性。
 
 ## 3. 调用点清单
 
@@ -255,7 +256,7 @@ func opsFor(k engine.Kind) engineOps
 | `internal/avd/avd.go:451-487` | `List` | 不读 mas-avd.json | 读一次元数据，填每个实例的 `Engine`（失败按经典/未知处理，不挡住列实例） | B2 |
 | `internal/avd/avd.go:553-564` | `MemoryFor` / `memoryForMeta` | 一套选项 | 按引擎的选项和默认值 | B2 |
 | `internal/avd/avd.go:575-597` | `ValidateOptions` | 一套选项 | 按引擎；数据盘策略也按引擎 | B2 |
-| `internal/avd/avd.go:715-856` | `Create` | `CurrentPlatform()` 的 target/镜像；元数据不写 engine | `CreateOptions.Engine`；按引擎写 target/镜像/`trampoline.force_version`/`hw.ramSize`；非经典才写 `engine` 键；新引擎建稀疏数据盘 | B2 |
+| `internal/avd/avd.go:715-856` | `Create` | `CurrentPlatform()` 的 target/镜像；元数据不写 engine | `CreateOptions.Engine`；按引擎写 target/镜像/`trampoline.force_version`（只新建时，§7.14）/`hw.ramSize`；非经典才写 `engine` 键；新引擎只写数据盘大小，盘由引擎第一次开机建（§7.4） | B2 |
 | `internal/avd/avd.go:866-930` | `RegisterCopy` | target 空时用 `CurrentPlatform().TargetAPI` | target 空时用实例引擎的 spec；保留复制来的 `engine` 键 | B2 |
 | `internal/avd/avd.go:984-1170` | `Update` | 内存一套选项；`data-gb` 不分引擎 | 内存按引擎；新引擎的 `data-gb`/磁盘模式明确拒绝 | B2/B10 |
 | `internal/avd/avd.go:1238-1278` | `Delete` | 删实例目录 | 同时按 `Spec.DataDisk` 清理（若新引擎有目录外的盘） | B2/B10 |
@@ -291,7 +292,7 @@ func opsFor(k engine.Kind) engineOps
 | `internal/emu/check.go:412-420` | `accelerationItem` | `Root.EmulatorExe()` | 按实例引擎的启动器 | B3 |
 | `internal/emu/check.go:443-488` | `checkAcceleration` | 在经典目录跑 `-accel-check` | 按引擎目录跑，缓存键带引擎 | B3 |
 | `internal/emu/check_darwin.go:20-50` | macOS 镜像检查 | 经典 android-35 | **不动** | B3 |
-| `internal/emu/afterboot.go:181-221` | `tune` / `shot` / `diskLog` | 宿主判断 + 经典共享内存截图 | 宿主判断保留；截图按引擎；新引擎不查共享内存 | B5/B10 |
+| `internal/emu/afterboot.go:181-221` | `tune` / `shot` / `diskLog` | 宿主判断 + 经典共享内存截图 | 宿主判断保留；截图都是共享内存（§7.6，新引擎等 A8）；磁盘步骤按能力 | B5/B10 |
 | `internal/emu/afterboot.go:558` | `tuneHostScheduling` | 宿主 Windows | 不动（宿主） | — |
 | `internal/emu/afterboot.go:826-840` | `setupBalloon` | macOS 特例 + 经典 virtio-balloon | 按引擎：新引擎的设备名/属性不同 | B4 |
 | `internal/emu/firstboot.go:28-50` | `debloatPackages` | API 34 的预装包名 | 按引擎/API 的包表；新引擎另有一份 | B2 |
@@ -302,10 +303,10 @@ func opsFor(k engine.Kind) engineOps
 
 | 位置 | 函数 | 现在 | 改成 | 任务 |
 | --- | --- | --- | --- | --- |
-| `internal/emu/manager.go:143-146` | `shmName` | 控制台端口拼 `SHM_videmulator` | 只有共享内存截图用；新引擎不填 | B5 |
+| `internal/emu/manager.go:143-146` | `shmName` | 控制台端口拼 `SHM_videmulator` | 两套引擎都填（§7.6） | B5 |
 | `internal/emu/manager.go:150-171` | `cmdlineMatches` | `-avd` + `-ports` | 两套引擎都先按它筛；新引擎参数名待确认 | B5 |
 | `internal/emu/manager.go:173-177` | `isQemuName` | 经典 qemu 名或 `qemu-system` 前缀 | 引擎 qemu 名列表；两套都包含 `qemu-system` | B5 |
-| `internal/emu/manager.go:184-224` | `scanQemuOf` | 经典 qemu + `QemuBelongsTo` | 每根一次读引擎，按引擎认领；新引擎还要认窗口程序 | B5 |
+| `internal/emu/manager.go:184-224` | `scanQemuOf` | 经典 qemu + `QemuBelongsTo` | 每根一次读引擎，按引擎认领；窗口程序按 PID 记录另认 | B5 |
 | `internal/emu/status.go:40-47` | `closingItself` | adb 不通 + 没有未完成的开机 | 按引擎的证据（新引擎看窗口程序/进程树） | B5 |
 | `internal/emu/status.go:71-101` | `StopTargets` | qemu 扫描 | 按引擎；新引擎含窗口程序 | B5 |
 | `internal/emu/status.go:162-290` | `instanceInfo` | 经典 PID/窗口/截图字段 | 加 `Engine`；窗口和截图按引擎；新引擎 PID 说明是哪个进程 | B5/B6 |
@@ -359,9 +360,9 @@ func opsFor(k engine.Kind) engineOps
 
 | 位置 | 函数 | 现在 | 改成 | 任务 |
 | --- | --- | --- | --- | --- |
-| `internal/adb/identity.go:45-66` | `QemuBelongsTo` / `qemuBelongsTo` | 运行时文件 → avd.dir；否则 exe 在 emulator 下 + `hardware-qemu.ini.lock` | 按引擎：经典分支不变；新引擎用它的发现目录/认领证据 | B5 |
+| `internal/adb/identity.go:45-66` | `QemuBelongsTo` / `qemuBelongsTo` | 运行时文件 → avd.dir；否则 exe 在 emulator 下 + `hardware-qemu.ini.lock` | 按引擎：经典分支不变；新引擎只认运行时文件（§7.5） | B5 |
 | `internal/adb/identity.go:73-83` | `runLockDir` / `runLockFile` | 写死经典锁 | 进 `Spec.RunLockDir` | B5 |
-| `internal/adb/identity.go:108-115` | `runLockHeldBy` | 经典锁 | 按引擎；新引擎锁文件待定 | B5 |
+| `internal/adb/identity.go:108-115` | `runLockHeldBy` | 经典锁 | 按引擎；新引擎不用锁（只认运行时文件，§7.5） | B5 |
 | `internal/adb/identity.go:155-164` | `EmulatorDiscoveryDir` | 读本进程 `LOCALAPPDATA` | 经典保持；新引擎由根和 spec 算出专用目录 | B5 |
 | `internal/adb/identity.go:210-232` | `runningAvdDir` | 在发现目录读 `pid_<pid>.ini` | 按引擎的发现目录 | B5 |
 | `internal/adb/adb.go:345` | adb 文件名 | `Platform.ADB` | 不动（宿主的） | — |
@@ -438,8 +439,8 @@ func opsFor(k engine.Kind) engineOps
 | `internal/ui/handlers.go:200-230` | `handleUpdate` | 可以改内存/数据盘 | 引擎不可改；新引擎数据盘操作拒绝 | B2/B10 |
 | `internal/ui/handlers.go:336-...` | `handleStart` | 带窗口就是引擎窗口 | 新引擎带窗口 = 起窗口程序 | B6 |
 | `internal/ui/handlers.go:453` | `handleOpen` | 宿主判断 | 不动（宿主的） | — |
-| `internal/ui/device.go:72-230` | 截图接口 | 共享内存优先 | 按引擎选截图方式 | B5 |
-| `internal/ui/shmshot_windows.go` | 共享内存截图 | 经典 | 只用于经典；新引擎走 adb | B5 |
+| `internal/ui/device.go:72-230` | 截图接口 | 共享内存优先 | 都是共享内存，不分引擎（§7.6） | B5 |
+| `internal/ui/shmshot_windows.go` | 共享内存截图 | 经典 | 两套引擎都用；新引擎等 A8 | B5 |
 
 ### 3.12 搜出来的其它地方
 
@@ -481,14 +482,14 @@ func opsFor(k engine.Kind) engineOps
 
 - `engine.Spec` 的新引擎数据；`root.InstanceEngineKey`；`instanceKeyOrder`。
 - `avd.Instance.Engine`、`avd.Create` 的 `Engine` 选项、按引擎的 target/镜像/`ramSize`/`trampoline.force_version`；非经典才写元数据。
-- 内存选项按引擎；稀疏数据盘（格式见 §7.4）。
+- 内存选项按引擎；新引擎只在配置里写数据盘大小，盘由引擎第一次开机自己建，管理器建完核对（§7.4）。
 - 克隆只在同类型之间，`engine` 键必须跟着复制。
 - CLI/MCP/UI 的 create 参数透传（UI 显示在 B9）。
 - 完成标准：经典实例新建出来的 `config.ini`、`mas_<i>.ini`、`mas-avd.json` 与改动前逐字节相同（金样）；新引擎实例带正确的键和镜像路径。
 
 ### B3 组件和自编版判定
 
-- `Platform` 收缩后的组件表：经典系统镜像行不变，新引擎镜像按需下载（第一次建新类型时）。
+- `Platform` 收缩后的组件表：经典系统镜像行不变，新引擎镜像按需下载（`create` 不下载，返回 `not_ready`，见 §7.16）。
 - `EmulatorPresent` / `EmulatorSelfBuilt` / `Components` / `MissingFor` 按引擎。
 - 自编版判据按引擎：经典仍是 headless qemu 里的标记；新引擎在自己的可执行文件里找标记（标记名待定）。
 - `update.checkEmulator` 同样按引擎检查。
@@ -510,7 +511,7 @@ func opsFor(k engine.Kind) engineOps
 
 ### B6 管理器起窗口程序
 
-- 起 `fishtank.exe @<avd 名> -fishtank <控制台端口> -verbose`，环境与引擎同一套，加 `ANDROID_ADB_SERVER_PORT`。
+- 起 `fishtank.exe @<avd 名> -fishtank <控制台端口> -verbose`（`sdk\emulator\fishtank.exe`，和经典引擎共用 Qt），环境与引擎同一套，加 `ANDROID_ADB_SERVER_PORT`。
 - 记录 PID/创建时间，只按它收；关窗口 = 安全关机。
 - 窗口显示/隐藏、开机遮罩、键盘映射、`--window` 语义都改为对准窗口程序。
 - 完成标准：窗口操作全部走目标 PID；没有窗口程序时 `--window` 的报错清楚。
@@ -589,7 +590,7 @@ func opsFor(k engine.Kind) engineOps
 - 运行时文件 `avd.dir` 是本根实例目录 → 认领。
 - 是别的根的同编号实例 → 不认领。
 - 运行时文件比进程旧（PID 复用）→ 不认领。
-- 没有运行时文件：经典看锁 + 可执行文件路径；新引擎看自己的证据链。
+- 没有运行时文件：经典看锁 + 可执行文件路径；新引擎不认领（§7.5 只认运行时文件）。
 - 同名 qemu、不同 `-ports` → 不认领。
 - 窗口程序的 PID 记录被别的进程复用 → 按创建时间拒绝。
 
@@ -607,7 +608,7 @@ func opsFor(k engine.Kind) engineOps
 | # | PR | 内容 | 主要文件 | 依赖 |
 | --- | --- | --- | --- | --- |
 | 1 | 引擎类型骨架 | `engine.Spec`/`Kind`/`Of`/`For` 只有经典；`avd.Instance.Engine` 只读；`emu.engineOps` + `classicOps`；金样测试；**不写任何新键、不暴露新引擎** | `internal/engine/engine.go`、`internal/engine/engine_test.go`、`internal/avd/avd.go`、`internal/root/root.go`（只加常量/键序）、`internal/emu/engine.go`、`internal/emu/classic_golden_test.go`、`internal/avd/classic_golden_test.go` | 无 |
-| 2 | B2 引擎标记和建实例 | 新引擎 spec、`CreateOptions.Engine`、按引擎模板、内存、稀疏盘、克隆同类型、参数透传 | `internal/engine/`、`internal/avd/avd.go`、`internal/emu/crud.go`、`internal/emu/clone.go`、`internal/emu/types.go`、`internal/cli/commands.go`、`internal/mcp/tools.go`、`internal/ui/handlers.go` | 1 |
+| 2 | B2 引擎标记和建实例 | 新引擎 spec、`CreateOptions.Engine`、按引擎模板、内存、数据盘交给引擎、克隆同类型、参数透传 | `internal/engine/`、`internal/avd/avd.go`、`internal/emu/crud.go`、`internal/emu/clone.go`、`internal/emu/types.go`、`internal/cli/commands.go`、`internal/mcp/tools.go`、`internal/ui/handlers.go` | 1 |
 | 3 | B3 组件和自编版判定 | 组件表、按需镜像、自编标记 | `internal/root/platform.go`、`internal/root/root.go`、`internal/root/components.go`、`internal/components/*.go`、`internal/emu/check.go`、`internal/update/pkg.go` | 2 |
 | 4 | B4 启动参数和环境 | 参数分派、环境、内存/lowram | `internal/emu/launch.go`、`internal/emu/launch_next.go`（新）、`internal/emu/syncio.go`、`internal/emu/launch_test.go` | 2 |
 | 5 | B5 进程认领、状态和关机 | 认领、状态、关机语义 | `internal/adb/identity.go`、`internal/adb/adb.go`、`internal/emu/manager.go`、`internal/emu/status.go`、`internal/emu/stop.go`、`internal/emu/start.go` | 4 |
@@ -623,124 +624,75 @@ func opsFor(k engine.Kind) engineOps
 
 ## 7. 拿不准的地方
 
-每条列做法、代价和建议。这些需要维护者定，不要在后面任务里悄悄定。
+16 条都已由维护者定下。下面只写结论和要紧的理由，后面任务按这里做，不再另定。
 
 ### 7.1 引擎字面量和显示名
 
-- 做法 A：`"next"`。短、稳定，但不是产品名。
-- 做法 B：`"qemu11"` / `"v2"` / 正式引擎名。
-- 代价：写进 `mas-avd.json` 后改名要做迁移（读旧值当别名，写新值）；显示名随时可改，不影响文件。
-- 建议：A，读的时候接受别名，等正式名字定了再决定要不要迁移。
+**已定：`"next"`**（做法 A）。短、稳定；读的时候接受别名（正式名字定了以后旧值继续认），写只写 `"next"`。显示名随时可改，不影响文件；真改名时再做迁移。
 
 ### 7.2 新引擎目录
 
-- 做法 A：`sdk\emulator\engine-next\`（在现有更新单元里）。
-- 做法 B：`sdk\emulator-next\`（兄弟目录，更新清单加单元）。
-- 代价：A 让原子换目录、进程扫描、包校验都直接覆盖，但经典包的目录里多了不属于经典引擎的文件；B 分得干净，但要改 `update` 的单元、镜像占用扫描、进程前缀、包清单，回退也更复杂。
-- 建议：A，第一版先用；以后要独立升级再搬到 B。
+**已定：`sdk\emulator\engine-next\`**（做法 A，现有引擎目录下的子目录）。这样 `update` 的原子换目录、进程扫描和包校验都直接覆盖它。引擎从这个位置能不能正常起，要在组包时上机核一次；不行就改成兄弟目录 `sdk\emulator-next\`（那要同时改更新单元、镜像占用扫描、进程前缀和包清单）。
 
 ### 7.3 描述类型放哪、怎么拆
 
-- 做法 A：`internal/engine` 放纯数据，行为留在各包分派（本文）。
-- 做法 B：一个 `engine.Engine` 接口包打天下。
-- 代价：B 会让 `engine` 依赖 `emu`/`avd`/`host`，和 `emu` 成环；A 要在两个地方维护同一套引擎，但依赖方向干净。
-- 建议：A，用表驱动测试保证两份描述一致（同一组 kind 必须都在）。
+**已定：`internal/engine` 放纯数据，行为留在各包分派**（做法 A）。接口包打天下（做法 B）会让 `engine` 依赖 `emu`/`avd`/`host` 成环；两份描述用表驱动测试保证一致（同一组 kind 必须都在）。
 
 ### 7.4 新引擎的数据盘格式和创建者
 
-- 做法 A：管理器新建稀疏 raw 文件（`os.Truncate`），引擎直接用。
-- 做法 B：`qemu-img create -f qcow2`，和经典一样有 backing/overlay。
-- 做法 C：不建，第一次开机让引擎自己建。
-- 代价：A 简单、真正稀疏，但没有快照/丢弃/压缩；B 能复用磁盘工具，但任务要求第一版磁盘工具不支持，且 qemu-img 是新盘的第一个接触者；C 最省事，但「数据盘建成稀疏盘」不受控，也不好在新建完成前校验大小。
-- 建议：A，文件名和大小在 B2 与引擎团队确认；磁盘工具全关。
+**已定：不由管理器建，让引擎第一次开机自己建**（做法 C）。引擎会建一个稀疏的 `userdata.img`，再叠一层 qcow2，数据实际写在 qcow2 里。管理器只在配置里写大小（`disk.dataPartition.size`），引擎建完后核对声明大小和 `userdata.img` 是不是稀疏的。第一版磁盘工具仍然全关（§7.10）。
 
 ### 7.5 新引擎的进程认领
 
-- 做法 A：只认运行时文件 `pid_<pid>.ini` 的 `avd.dir`。
-- 做法 B：运行时文件优先，否则认管理器写的启动记录（启动器 PID → qemu 子进程 PID + 创建时间 + 根 + 编号）。
-- 做法 C：按可执行文件路径 + 命令行的 `-avd`/`-ports` 认。
-- 代价：A 最安全但新引擎可能不写；C 会把别的根的同编号实例认成自己的，是最危险的错误；B 需要管理器在启动时写、退出时清，还要处理管理器自己死掉留下的记录（用 PID + 创建时间 + 父进程校验）。
-- 建议：B，永远默认「不是自己的」，宁可找不到也不误认。
+**已定：只认运行时文件**（做法 A）：`pid_<pid>.ini` 的 `avd.dir` 指向本根实例目录才认领；照旧核 PID 还活着、登记不比进程新（防 PID 复用），默认「不是自己的」。
+
+理由：新引擎的发现目录是按根隔离的（每根专用的 `LOCALAPPDATA` / `ANDROID_TMP`），出现在这个目录里的登记一定属于这个根。不加管理器自己的启动记录（做法 B）：多一套要写、要清，管理器自己死掉还会留下脏记录。按可执行文件 + 命令行认（做法 C）会把别的根的同编号实例认成自己的，是最危险的错误。
 
 ### 7.6 新引擎的截图
 
-- 做法 A：adb `screencap`。慢（大约 1 帧每秒），但一定能用。
-- 做法 B：窗口程序抓帧。
-- 做法 C：新引擎的共享内存（名字/格式待定）。
-- 代价：A 慢、占 adb；B 要窗口程序配合；C 最快但未知。
-- **已定：C**。共享内存在引擎里实现，名字和格式跟经典一样（`SHM_videmulator<console>`，ModAVD/ModAVD#576 的 A8），管理器和截图库都不用分引擎。不做 A 当退路。
+**已定：新引擎的共享内存**（做法 C）。共享内存在引擎里实现，名字和格式跟经典一样（`SHM_videmulator<console>`，ModAVD/ModAVD#576 的 A8），管理器和截图库都不用分引擎。A8 做完之前暂时不可用，不做 adb `screencap` 当退路（慢，约 1 帧每秒，还占 adb）。
 
 ### 7.7 窗口程序和它的窗口匹配
 
-- 做法 A：`fishtank.exe` 放在引擎目录，窗口按 PID + 主窗口（无 owner、非 tool/popup）找。
-- 做法 B：放在 `tools\`，窗口类/标题由我们固定。
-- 代价：A 让更新的进程扫描自然覆盖；B 更显眼但要在更新里另加程序。按 PID 找窗口比按标题稳，但窗口程序自己弹的对话框要排除。
-- 建议：A，`win` 的匹配器按引擎给：经典 Qt 规则不变，新引擎只认 PID 的主窗口。
+**已定：`fishtank.exe` 和经典引擎放在一起**（`sdk\emulator\`，共用经典引擎的 Qt 库），不放新引擎目录；窗口按 PID + 主窗口（无 owner、非 tool/popup）找，`win` 的匹配器按引擎给：经典 Qt 规则不变，新引擎只认 PID 的主窗口。
+
+理由：窗口程序复用经典引擎已有的 Qt 运行时，不用在新引擎里再带一份；放在 `sdk\emulator` 单元里，更新的进程扫描也自然覆盖它。按 PID 找窗口比按标题稳，窗口程序自己弹的对话框要排除。
 
 ### 7.8 预览开关
 
-- 做法 A：编译期默认关，环境变量 `MODAVD_PREVIEW_ENGINES` 打开。
-- 做法 B：只在开发构建里编进去（build tag）。
-- 做法 C：`mas-avd.json` 的根级开关。
-- 代价：A 简单、能测，但用户也能设；B 最干净，但要维护两种构建；C 会写进用户文件，且和根绑定。
-- 建议：A + 服务端强制（CLI/HTTP/MCP 都检查），UI 只负责不显示；开关值放进 `RootInfo` 给界面。
+**已定：编译期默认关，环境变量 `MODAVD_PREVIEW_ENGINES` 打开**（做法 A），并且服务端强制：CLI/HTTP/MCP 都检查，UI 只负责不显示；开关值放进 `RootInfo` 给界面。只在开发构建里编进去（做法 B）要维护两种构建；根级开关（做法 C）会写进用户文件，还和根绑定。
 
 ### 7.9 内存选项
 
-- 做法 A：新引擎 `{3072, 4096, 6144}`，默认 6144。
-- 做法 B：`{3072, 4096}`，6144 只作为默认值。
-- 代价：B 会让默认值不在选项里，`MemoryFor` 和校验要特殊处理；A 一致。
-- 建议：A。
+**已定：新引擎 `{3072, 4096, 6144}`，默认 6144**（做法 A）。默认值就在选项里，`MemoryFor` 和校验不用特殊处理（做法 B 会）。
 
 ### 7.10 磁盘工具的范围
 
-- 做法 A：只关 compact/trim/download disk/info。
-- 做法 B：连自动扩盘、`set --data-gb`、预取、自动 trim 一起关（本文按这个写）。
-- 代价：A 少改，但新盘的自动扩容路径会在不支持的文件系统上跑，风险高；B 功能少，但第一版最安全。
-- 建议：B，用户要改大小就重建实例；以后按新引擎的磁盘格式再开。
+**已定：全关**（做法 B）：compact/trim/download disk/info 之外，连自动扩盘、`set --data-gb`、预取、自动 trim 一起关。第一版不去碰新盘的格式；用户要改大小就重建实例，以后按新引擎的磁盘格式再开。
 
 ### 7.11 `Platform` 字段是立即删还是留别名
 
-- 做法 A：一个 PR 里删光，所有调用点改。
-- 做法 B：先收缩成宿主字段，旧的 `Root.EmulatorExe()` 等留作经典兼容层，最后一个 PR 删。
-- 代价：A diff 大、回退难；B 改动分散但每个 PR 可独立验证。
-- 建议：B。
+**已定：先收缩成宿主字段，旧的 `Root.EmulatorExe()` 等留作经典兼容层**（做法 B），最后一个 PR 删。这样每个 PR 都能单独编译、单独回退；一个 PR 删光（做法 A）diff 大、回退难。
 
 ### 7.12 组件是每引擎一行还是合并
 
-- 做法 A：`Components()` 默认经典，另加 `EngineComponents(kind)`；新引擎镜像按需。
-- 做法 B：一次列出两套镜像，`Missing` 按实例判断。
-- 代价：A 保持 AUTO-MAS 看到的根不变；B 会让只有经典实例的根也显示新镜像缺失。
-- 建议：A。
+**已定：`Components()` 默认经典，另加 `EngineComponents(kind)`**（做法 A），新引擎镜像按需。这样 AUTO-MAS 看到的根不变，只有经典实例的根不会显示新镜像缺失（做法 B 会）。
 
 ### 7.13 克隆跨类型
 
-- 做法 A：拒绝，只能同类型。
-- 做法 B：允许并转换。
-- 代价：B 要重建磁盘、改镜像路径，等于迁移，不是克隆。
-- 建议：A（任务单已经这么定）。
+**已定：拒绝，只能同类型**（做法 A）。允许并转换（做法 B）要重建磁盘、改镜像路径，等于迁移，不是克隆。
 
 ### 7.14 `trampoline.force_version` 什么时候写
 
-- 做法 A：只在新建时写。
-- 做法 B：新建时写，每次开机前核对补写。
-- 代价：B 多一次读配置，但能防止手改后静默用错引擎。
-- 建议：B。
+**已定：只在新建时写**（做法 A），开机前不核对、不补写。
 
 ### 7.15 旧管理器打开新实例
 
-旧版不看 `engine` 键，会把新实例当经典实例去开。没有完美的修法（旧二进制改不了）。
-
-- 做法 A：接受，文档提醒同一个根不要混用新旧管理器。
-- 做法 B：在 `config.ini` 写旧引擎明确不认的键（例如 `trampoline.force_version`），赌旧引擎会拒绝而不是忽略。
-- 建议：A，同时在 B2 就写 `engine` 键和 `target=android-37.0`，让旧管理器至少因为镜像不匹配而失败；不要依赖 B。
+**已定：接受，文档提醒同一个根不要混用新旧管理器**（做法 A），同时 B2 就写 `engine` 键和 `target=android-37.0`，让旧管理器至少因为镜像不匹配而失败。不靠「旧引擎会拒绝不认识的键」这种赌法（做法 B）：旧二进制改不了，没有完美的修法。
 
 ### 7.16 API 37 镜像由谁下载
 
-- 做法 A：`create` 发现镜像缺失就返回 `not_ready`，附上 `components fetch --engine next` 的建议；管理器界面在用户确认后发起下载。
-- 做法 B：`create` 自己边下边建。
-- 代价：A 多一步用户操作，但新建过程不会卡在一个几 GB 的下载上，也不会在没同意许可协议时偷偷下载；B 一步到位，但超时、取消、许可协议都要在 create 里处理。
-- 建议：A，第一版先这样；下载入口在 B3，界面提示在 B9。
+**已定：`create` 发现镜像缺失就返回 `not_ready`**，附上 `components fetch --engine next` 的建议，管理器界面在用户确认后发起下载（做法 A）。下载入口在 B3，界面提示在 B9。`create` 不自己边下边建（做法 B）：那要在 create 里处理超时、取消和许可协议。
 
 ## 8. 风险
 
