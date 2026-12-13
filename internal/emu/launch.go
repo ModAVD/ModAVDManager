@@ -16,6 +16,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
@@ -119,6 +120,7 @@ type launchOptions struct {
 	headless bool   // no window
 	sound    bool   // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
 	savePath string // -save-path; "" leaves it out
+	gpuMode  string // config.ini hw.gpu.mode; only the new engine reads it (nextGPU)
 }
 
 // tscNoWatchdogArgs keeps the guest on the TSC clocksource for the whole run (ModAVD/ModAVD#110). WHPX gives the
@@ -134,6 +136,7 @@ var tscNoWatchdogArgs = []string{"-append", "tsc=nowatchdog"}
 
 // launchPlan is what prepareLaunch settled before emulator.exe is started.
 type launchPlan struct {
+	engine   engine.Kind
 	args     []string
 	env      []string // added to emulatorEnv: KeepGuestTimeZoneEnv (regionalLaunch), modavd.toml's (EmulatorEnv), the keymap's
 	logPath  string
@@ -153,7 +156,7 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 	if err := m.prepareBridgeBackings(ctx, inst); err != nil {
 		return nil, err
 	}
-	if missing := m.Root.Missing(); len(missing) > 0 {
+	if missing := missingFor(m.Root, inst.Engine); len(missing) > 0 {
 		return nil, m.Root.MissingError(missing)
 	}
 	ports := m.Root.Ports()
@@ -163,7 +166,7 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 	if p, where, found := m.otherRootInstance(ports, i); found {
 		return nil, otherRootBusy(i, p, where)
 	}
-	if err := m.precheckBeforeLaunch(ctx); err != nil {
+	if err := m.precheckBeforeLaunch(ctx, inst.Engine); err != nil {
 		return nil, err
 	}
 	// 自动扩盘: an automatic data disk below the automatic size is raised now, the emulator grows the disk at this
@@ -233,17 +236,30 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	if _, err := avd.ApplySound(m.Root, i, sound); err != nil {
 		m.Log.Warnf("实例 %d 的声音设置没能写进 config.ini，这次照样按开机参数开机: %v", i, err)
 	}
-	args := buildLaunchArgs(inst.Name, port, memoryMB,
-		launchOptions{headless: headless, sound: sound, savePath: m.screenshotSavePath()}, m.syncIOQemuArgs(inst, settings)...)
-	regionalArgs, regionalEnv, err := m.regionalLaunch(i)
+	o := launchOptions{headless: headless, sound: sound, savePath: m.screenshotSavePath(),
+		gpuMode: inst.Config.Value("hw.gpu.mode")}
+	args, err := launchArgsFor(inst, port, memoryMB, o, m.qemuPassthroughArgs(inst, settings)...)
 	if err != nil {
 		return nil, err
 	}
-	args = slices.Insert(args, slices.Index(args, "-qemu"), regionalArgs...)
-	if len(kernelSURamdisk) > 0 && kernelSURamdisk[0] != "" {
-		args = slices.Insert(args, slices.Index(args, "-qemu"), "-ramdisk", kernelSURamdisk[0])
-	} else if ksuArgs := m.kernelSULaunchArgsFor(inst); len(ksuArgs) > 0 {
-		args = slices.Insert(args, slices.Index(args, "-qemu"), ksuArgs...)
+	// The classic engine's regional and KernelSU arguments go before -qemu. The
+	// new engine takes neither: its own passthrough is empty in the first
+	// version, and its arguments have no -qemu to insert before.
+	var regionalEnv []string
+	if inst.Engine != engine.Next {
+		regionalArgs, env, err := m.regionalLaunch(i)
+		if err != nil {
+			return nil, err
+		}
+		regionalEnv = env
+		if k := slices.Index(args, "-qemu"); k >= 0 {
+			args = slices.Insert(args, k, regionalArgs...)
+			if len(kernelSURamdisk) > 0 && kernelSURamdisk[0] != "" {
+				args = slices.Insert(args, slices.Index(args, "-qemu"), "-ramdisk", kernelSURamdisk[0])
+			} else if ksuArgs := m.kernelSULaunchArgsFor(inst); len(ksuArgs) > 0 {
+				args = slices.Insert(args, slices.Index(args, "-qemu"), ksuArgs...)
+			}
+		}
 	}
 	m.pruneLogs(i)
 	logPath, err := emulatorLogPath(m.Root.LogsDir(), inst.Name)
@@ -270,8 +286,11 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 		card = "不带声卡（声音只在带窗口时开启）"
 	}
 	// whpx_kernel_irqchip of modavd.toml (ModAVD/ModAVD#487, #491); ANDROID_EMU_WHPX_KERNEL_IRQCHIP set in modavd's own
-	// environment is inherited as it is and adds nothing here
-	settingsEnv := settings.EmulatorEnv(root.CurrentPlatform().Windows())
+	// environment is inherited as it is and adds nothing here. It is a classic qemu setting.
+	var settingsEnv []string
+	if inst.Engine != engine.Next {
+		settingsEnv = settings.EmulatorEnv(root.CurrentPlatform().Windows())
+	}
 	extra := ""
 	if added := append(slices.Clone(regionalEnv), settingsEnv...); len(added) > 0 {
 		extra = "，" + strings.Join(added, "，")
@@ -279,7 +298,27 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	m.Log.Infof("启动 ModAVD 实例 %d（%s，%dp %d Hz，%d MB / %s 核，%s%s，ANDROID_EMU_VK_HIDE_REBAR=%s%s）: emulator %s",
 		i, mode, inst.Resolution(), inst.FPS(), memoryMB, cpu, balloon, card, hideRebar, extra, strings.Join(args, " "))
 	env := append(regionalEnv, settingsEnv...)
-	return &launchPlan{args: args, env: env, logPath: logPath, memoryMB: memoryMB}, nil
+	return &launchPlan{engine: inst.Engine, args: args, env: env, logPath: logPath, memoryMB: memoryMB}, nil
+}
+
+// qemuPassthroughArgs is the per-engine place for arguments after -qemu. The
+// new engine's first version passes nothing through; the classic engine keeps
+// its synchronous-I/O globals and the ACPI idle table.
+func (m *Manager) qemuPassthroughArgs(inst *avd.Instance, settings instsettings.Settings) []string {
+	if inst.Engine == engine.Next {
+		return nil
+	}
+	return m.syncIOQemuArgs(inst, settings)
+}
+
+// launchArgsFor is the per-engine dispatcher: the classic branch calls
+// buildLaunchArgs unchanged, the new engine builds its list in launch_next.go.
+func launchArgsFor(inst *avd.Instance, console, memoryMB int, o launchOptions, qemuExtra ...string) ([]string, error) {
+	ops := opsFor(inst.Engine)
+	if ops == nil {
+		return nil, errs.Newf(errs.Unsupported, "实例 %d 用的是未知引擎 %q，不能开机", inst.Index, inst.Engine)
+	}
+	return ops.LaunchArgs(inst.Name, console, memoryMB, o, qemuExtra...)
 }
 
 // otherRootInstance is the process listening on one of instance i's ports in plan (console, adb, gRPC) when it is the
@@ -399,10 +438,14 @@ func (m *Manager) startEmulator(ctx context.Context, i int, plan *launchPlan, ne
 		}
 		env = append(env, keymapLaunchEnv(m.Root, i, attach)...)
 	}
-	exe := m.Root.EmulatorExe()
+	exe := launcherExe(m.Root, plan.engine)
+	env, err := m.emulatorEnv(plan.engine, i, cache, env...)
+	if err != nil {
+		return host.Process{}, err
+	}
 	options := host.StartOptions{
 		Dir:        filepath.Dir(exe),
-		Env:        m.emulatorEnv(i, cache, env...),
+		Env:        env,
 		OutputPath: plan.logPath,
 	}
 	// Lock acquisition and reading the selected keymap can both take time.
@@ -415,7 +458,7 @@ func (m *Manager) startEmulator(ctx context.Context, i int, plan *launchPlan, ne
 	p, err := spawn(exe, plan.args, options)
 	if err != nil {
 		return host.Process{}, errs.Wrap(errs.LaunchFailed, err,
-			fmt.Sprintf("ModAVD 实例 %d 启动失败（%s 没能运行）: %v", i, root.CurrentPlatform().Emulator, err))
+			fmt.Sprintf("ModAVD 实例 %d 启动失败（%s 没能运行）: %v", i, filepath.Base(exe), err))
 	}
 	return p, nil
 }
@@ -433,7 +476,10 @@ func (m *Manager) startEmulator(ctx context.Context, i int, plan *launchPlan, ne
 //
 // extra is the launch's own (launchPlan.env, regionalLaunch). KeepGuestTimeZoneEnv is never inherited: only
 // regionalLaunch decides it, so a boot that has to set the time zone does not get it from modavd's own environment.
-func (m *Manager) emulatorEnv(i int, shaderCache string, extra ...string) []string {
+//
+// The new engine also gets its per-root LOCALAPPDATA and ANDROID_TMP (see the branch below); the classic engine gets
+// neither, so its environment is exactly what it was.
+func (m *Manager) emulatorEnv(k engine.Kind, i int, shaderCache string, extra ...string) ([]string, error) {
 	env := slices.DeleteFunc(m.ADB.Env(), func(kv string) bool {
 		key, _, _ := strings.Cut(kv, "=")
 		return strings.EqualFold(key, KeepGuestTimeZoneEnv) || strings.HasPrefix(strings.ToUpper(key), "MODAVD_KEYMAP_")
@@ -446,7 +492,30 @@ func (m *Manager) emulatorEnv(i int, shaderCache string, extra ...string) []stri
 	// AUTO-MAS through the CLI); it is read when the emulator starts (ModAVD/ModAVD#386).
 	env = append(env, "MODAVD_CLI="+exe,
 		root.EnvRoot+"="+m.Root.Dir, "MODAVD_INSTANCE_INDEX="+strconv.Itoa(i), theme.Env())
-	return append(env, extra...)
+	if k != engine.Next {
+		// The classic engine's environment is unchanged.
+		return append(env, extra...), nil
+	}
+	// The new engine wipes the shared discovery directory of other instances when
+	// it exits, so each root gets its own LOCALAPPDATA; its launcher also checks
+	// that ANDROID_TMP belongs to the current user. TEMP and TMP stay as they are.
+	local, tmp := nextEngineEnvDirs(m.Root)
+	for _, dir := range []string{local, tmp} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("建新引擎的进程目录 %s 失败: %v", dir, err))
+		}
+	}
+	env = append(env, extra...)
+	return append(env, "LOCALAPPDATA="+local, "ANDROID_TMP="+tmp), nil
+}
+
+// nextEngineEnvDirs are the per-root process directories of the new engine
+// (ENGINE-DESIGN §2.6, names for the maintainer to confirm): LOCALAPPDATA is
+// private to the root, ANDROID_TMP is a directory the current user owns. All
+// new-engine instances of one root share them.
+func nextEngineEnvDirs(r *root.Root) (localAppData, androidTmp string) {
+	spec, _ := engine.For(engine.Next)
+	return filepath.Join(r.Dir, spec.LocalAppDataRel), filepath.Join(r.Dir, spec.AndroidTmpRel)
 }
 
 func keymapLaunchEnv(r *root.Root, index int, attach bool) []string {
