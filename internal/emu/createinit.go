@@ -59,6 +59,9 @@ var (
 	createStop    = (*Manager).stopAndWait
 	createCheck   = (*Manager).checkCreated
 	createRunning = func(m *Manager, i int) (bool, error) { _, ok, err := m.findQemu(i); return ok, err }
+	// createLaunchGoneWait bounds how long a shutdown waits for a launched emulator's qemu to register or the
+	// launcher to exit (stopAndWait).
+	createLaunchGoneWait = 30 * time.Second
 )
 
 // creation is the creation state of instance i: "" (ready, or made before 0.2.0), "creating" or "failed", with the
@@ -554,15 +557,58 @@ func (m *Manager) checkCreated(ctx context.Context, i int, bridge bool, sr *Star
 
 // stopAndWait shuts instance i down normally (sync first; Stop's own fallbacks) and waits for its qemu to exit.
 func (m *Manager) stopAndWait(ctx context.Context, i int) error {
-	if running, err := createRunning(m, i); err != nil {
+	running, err := createRunning(m, i)
+	if err != nil {
 		return err
-	} else if !running {
-		return nil
+	}
+	if !running {
+		if running, err = m.waitLaunchRegistration(ctx, i); err != nil {
+			return err
+		}
+		if !running {
+			return nil
+		}
 	}
 	if _, err := m.Stop(ctx, i, StopOptions{creating: true}); err != nil {
 		return err
 	}
 	return m.waitQemuGone(ctx, i)
+}
+
+// waitLaunchRegistration: no qemu is registered. When this round's setup marker names a launched emulator.exe, its
+// qemu may still register (the new engine is claimed only after it writes its registration), so wait for that or for
+// the launcher to exit, within createLaunchGoneWait. registered=true when qemu showed up meanwhile. Neither
+// confirmed: the shutdown state is unknown, and saying "already shut down" would be a lie. Never claims a qemu by
+// process name.
+func (m *Manager) waitLaunchRegistration(ctx context.Context, i int) (registered bool, err error) {
+	mk, ok := m.readSetupMarker(i)
+	if !ok || mk.EmulatorPID == 0 {
+		return false, nil
+	}
+	launcher := host.Process{PID: mk.EmulatorPID, Created: mk.EmulatorCreated}
+	deadline := time.Now().Add(createLaunchGoneWait)
+	for {
+		running, err := createRunning(m, i)
+		if err != nil {
+			return false, err
+		}
+		if running {
+			return true, nil
+		}
+		if !launcher.Alive() {
+			return false, nil
+		}
+		if time.Now().After(deadline) {
+			return false, errs.Newf(errs.Timeout,
+				"实例 %d 的启动器（pid %d）还在运行，但 qemu 一直没登记，关机状态不确定", i, mk.EmulatorPID).
+				WithAdvice(fmt.Sprintf("稍后用 modavd stop %d 确认", i))
+		}
+		select {
+		case <-ctx.Done():
+			return false, errs.Wrap(errs.Canceled, ctx.Err(), "已取消")
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 // createProgressFile is the content of createProgressPath.

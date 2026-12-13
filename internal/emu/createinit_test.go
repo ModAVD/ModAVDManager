@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"modavd/internal/errs"
+	"modavd/internal/host"
 	"modavd/internal/jsonord"
 	"modavd/internal/testutil"
 	"modavd/internal/win"
@@ -1170,5 +1171,52 @@ func TestCreateProgressOnDisk(t *testing.T) {
 	}
 	if got, _ := m.Info(context.Background(), 7); got == nil || got.Status != StatusCreateFailed || got.CreationProgress != 0 {
 		t.Fatalf("failed: %+v", got)
+	}
+}
+
+// TestStopAndWaitLateRegistration: a launched emulator whose qemu has not registered yet is not "already shut
+// down". stopAndWait waits for the registration or for the launcher to exit; when neither is confirmed it reports
+// an unknown shutdown state. This test process stands in for the launcher.
+func TestStopAndWaitLateRegistration(t *testing.T) {
+	savedWait, savedRunning := createLaunchGoneWait, createRunning
+	createLaunchGoneWait = 100 * time.Millisecond
+	t.Cleanup(func() { createLaunchGoneWait, createRunning = savedWait, savedRunning })
+
+	me, ok := host.FindProcess(uint32(os.Getpid()))
+	if !ok {
+		t.Skip("cannot find this process")
+	}
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	if err := os.MkdirAll(r.AvdHome(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.writeSetupMarker(6, setupMarker{EmulatorPID: me.PID, EmulatorCreated: me.Created}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The launcher is alive (this test process) and qemu never registers: unknown, not "shut down".
+	createRunning = func(*Manager, int) (bool, error) { return false, nil }
+	if err := m.stopAndWait(context.Background(), 6); err == nil || !strings.Contains(err.Error(), "关机状态不确定") {
+		t.Fatalf("err = %v, want an unknown shutdown state", err)
+	}
+
+	// qemu registers while waiting: the wait says so.
+	runs := 0
+	createRunning = func(*Manager, int) (bool, error) {
+		runs++
+		return runs > 1, nil
+	}
+	if registered, err := m.waitLaunchRegistration(context.Background(), 6); err != nil || !registered {
+		t.Fatalf("registered=%v err=%v", registered, err)
+	}
+
+	// The launcher is gone: nothing to wait for.
+	if err := m.writeSetupMarker(6, setupMarker{EmulatorPID: 0xFFFFFFF0, EmulatorCreated: 1}); err != nil {
+		t.Fatal(err)
+	}
+	createRunning = func(*Manager, int) (bool, error) { return false, nil }
+	if err := m.stopAndWait(context.Background(), 6); err != nil {
+		t.Fatalf("launcher gone: %v", err)
 	}
 }
