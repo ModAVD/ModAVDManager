@@ -164,10 +164,11 @@ func (u *Updater) notUpdatable() string {
 		return "这个根目录在 mas-avd.json 里设了 sdkRoot（开发用的本地 SDK），不更新"
 	}
 	// Either engine's launcher: the classic one, or the new engine's under engine-next (ENGINE-DESIGN §7.2). The
-	// engine package says where each is; the new engine is Windows-only.
-	next, _ := engine.For(engine.Next)
+	// engine package says where each is; the new engine is Windows-only, so a host that cannot run it must not
+	// accept its launcher as the root's emulator.
+	next, nextOK := engine.For(engine.Next)
 	classic := filepath.Join(u.l.emulator(), root.CurrentPlatform().Emulator)
-	if !isFile(classic) && !isFile(filepath.Join(u.l.emulator(), next.Dir, next.Launcher)) {
+	if !isFile(classic) && !(nextOK && isFile(filepath.Join(u.l.emulator(), next.Dir, next.Launcher))) {
 		return `这个根目录里没有 sdk\emulator，请先放好 ModAVD`
 	}
 	return ""
