@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"modavd/internal/adb"
 	"modavd/internal/avd"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -148,6 +147,14 @@ type launchPlan struct {
 func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, settings instsettings.Settings, window bool,
 	kernelSURamdisk ...string) (*launchPlan, error) {
 	i := inst.Index
+	// One strict engine read for the whole boot path: an unknown engine is
+	// refused before ports, files, overlays or state are touched, and every
+	// step below uses this result instead of judging inst.Engine again.
+	spec, err := strictEngine(inst)
+	if err != nil {
+		return nil, err
+	}
+	k := spec.Kind
 	// mas-avd.json's portBase and adb server ports (root.CheckPorts): nothing is started on ports that are not this
 	// root's to use. Every boot comes through here: start, create's setup, the bridge's cold boot.
 	if err := m.Root.CheckPorts(); err != nil {
@@ -156,7 +163,7 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 	if err := m.prepareBridgeBackings(ctx, inst); err != nil {
 		return nil, err
 	}
-	if missing := missingFor(m.Root, inst.Engine); len(missing) > 0 {
+	if missing := missingFor(m.Root, k); len(missing) > 0 {
 		return nil, m.Root.MissingError(missing)
 	}
 	ports := m.Root.Ports()
@@ -166,7 +173,7 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 	if p, where, found := m.otherRootInstance(ports, i); found {
 		return nil, otherRootBusy(i, p, where)
 	}
-	if err := m.precheckBeforeLaunch(ctx, inst.Engine); err != nil {
+	if err := m.precheckBeforeLaunch(ctx, k); err != nil {
 		return nil, err
 	}
 	// 自动扩盘: an automatic data disk below the automatic size is raised now, the emulator grows the disk at this
@@ -186,6 +193,13 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, settings instsettings.Settings, memoryMB int, window bool,
 	kernelSURamdisk ...string) (*launchPlan, error) {
 	i := inst.Index
+	// The strict engine read again: callers outside prepareLaunch (tests, the
+	// bridge's own plan) must not be able to launch an unknown engine either.
+	spec, err := strictEngine(inst)
+	if err != nil {
+		return nil, err
+	}
+	k := spec.Kind
 	port := m.Root.Ports().Console(i)
 	busy, err := host.BusyPorts([]int{port, port + 1, port + 2})
 	if err != nil {
@@ -238,7 +252,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	}
 	o := launchOptions{headless: headless, sound: sound, savePath: m.screenshotSavePath(),
 		gpuMode: inst.Config.Value("hw.gpu.mode")}
-	args, err := launchArgsFor(inst, port, memoryMB, o, m.qemuPassthroughArgs(inst, settings)...)
+	args, err := launchArgsFor(k, inst, port, memoryMB, o, m.qemuPassthroughArgs(k, inst, settings)...)
 	if err != nil {
 		return nil, err
 	}
@@ -246,14 +260,14 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	// new engine takes neither: its own passthrough is empty in the first
 	// version, and its arguments have no -qemu to insert before.
 	var regionalEnv []string
-	if inst.Engine != engine.Next {
+	if k != engine.Next {
 		regionalArgs, env, err := m.regionalLaunch(i)
 		if err != nil {
 			return nil, err
 		}
 		regionalEnv = env
-		if k := slices.Index(args, "-qemu"); k >= 0 {
-			args = slices.Insert(args, k, regionalArgs...)
+		if at := slices.Index(args, "-qemu"); at >= 0 {
+			args = slices.Insert(args, at, regionalArgs...)
 			if len(kernelSURamdisk) > 0 && kernelSURamdisk[0] != "" {
 				args = slices.Insert(args, slices.Index(args, "-qemu"), "-ramdisk", kernelSURamdisk[0])
 			} else if ksuArgs := m.kernelSULaunchArgsFor(inst); len(ksuArgs) > 0 {
@@ -288,7 +302,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	// whpx_kernel_irqchip of modavd.toml (ModAVD/ModAVD#487, #491); ANDROID_EMU_WHPX_KERNEL_IRQCHIP set in modavd's own
 	// environment is inherited as it is and adds nothing here. It is a classic qemu setting.
 	var settingsEnv []string
-	if inst.Engine != engine.Next {
+	if k != engine.Next {
 		settingsEnv = settings.EmulatorEnv(root.CurrentPlatform().Windows())
 	}
 	extra := ""
@@ -298,14 +312,15 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	m.Log.Infof("启动 ModAVD 实例 %d（%s，%dp %d Hz，%d MB / %s 核，%s%s，ANDROID_EMU_VK_HIDE_REBAR=%s%s）: emulator %s",
 		i, mode, inst.Resolution(), inst.FPS(), memoryMB, cpu, balloon, card, hideRebar, extra, strings.Join(args, " "))
 	env := append(regionalEnv, settingsEnv...)
-	return &launchPlan{engine: inst.Engine, args: args, env: env, logPath: logPath, memoryMB: memoryMB}, nil
+	return &launchPlan{engine: k, args: args, env: env, logPath: logPath, memoryMB: memoryMB}, nil
 }
 
 // qemuPassthroughArgs is the per-engine place for arguments after -qemu. The
 // new engine's first version passes nothing through; the classic engine keeps
-// its synchronous-I/O globals and the ACPI idle table.
-func (m *Manager) qemuPassthroughArgs(inst *avd.Instance, settings instsettings.Settings) []string {
-	if inst.Engine == engine.Next {
+// its synchronous-I/O globals and the ACPI idle table. k comes from
+// strictEngine, so an unknown engine never reaches the classic branch.
+func (m *Manager) qemuPassthroughArgs(k engine.Kind, inst *avd.Instance, settings instsettings.Settings) []string {
+	if k == engine.Next {
 		return nil
 	}
 	return m.syncIOQemuArgs(inst, settings)
@@ -313,10 +328,12 @@ func (m *Manager) qemuPassthroughArgs(inst *avd.Instance, settings instsettings.
 
 // launchArgsFor is the per-engine dispatcher: the classic branch calls
 // buildLaunchArgs unchanged, the new engine builds its list in launch_next.go.
-func launchArgsFor(inst *avd.Instance, console, memoryMB int, o launchOptions, qemuExtra ...string) ([]string, error) {
-	ops := opsFor(inst.Engine)
+// k comes from strictEngine; opsFor still keeps its nil check for the day a
+// known engine has no ops yet.
+func launchArgsFor(k engine.Kind, inst *avd.Instance, console, memoryMB int, o launchOptions, qemuExtra ...string) ([]string, error) {
+	ops := opsFor(k)
 	if ops == nil {
-		return nil, errs.Newf(errs.Unsupported, "实例 %d 用的是未知引擎 %q，不能开机", inst.Index, inst.Engine)
+		return nil, errs.Newf(errs.Unsupported, "实例 %d 用的是未知引擎 %q，不能开机", inst.Index, k)
 	}
 	return ops.LaunchArgs(inst.Name, console, memoryMB, o, qemuExtra...)
 }
@@ -347,8 +364,9 @@ func (m *Manager) otherRootInstance(plan root.PortPlan, i int) (p host.Process, 
 		if err != nil {
 			continue
 		}
-		if otherRootQemu(q, cmdline, i, console, func(q host.Process) bool { return adb.QemuBelongsTo(m.Root, q, i) }) {
-			return q, qemuWhere(runtimeAvdDir(adb.EmulatorDiscoveryDir(), q), cmdline), true
+		if otherRootQemu(q, cmdline, i, console, func(q host.Process) bool { return claimProcess(m.Root, i, q) }) {
+			kind, _ := instanceEngine(m.Root, i)
+			return q, qemuWhere(runtimeAvdDir(discoveryDirFor(m.Root, kind), q), cmdline), true
 		}
 	}
 	return host.Process{}, "", false

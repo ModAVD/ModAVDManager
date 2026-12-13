@@ -8,9 +8,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
+	"modavd/internal/adb"
 	"modavd/internal/avd"
 	"modavd/internal/engine"
 	"modavd/internal/host"
@@ -187,8 +189,26 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	if p != nil {
 		info.Running = true
 		m.RecoverOverlay(i) // layer 4 of overlay.go: windows left disabled by an overlay that is gone
-		info.Window, _ = qemuWindowed(*p)
+		info.Window, _ = m.qemuWindowedOf(i, *p)
 		info.PID = int(p.PID)
+		// The new engine's ports are the ones its runtime file names (it is the only
+		// ownership evidence there is; ENGINE-DESIGN §7.5). Without one the plan's stay.
+		if in.Engine == engine.Next {
+			if rt, ok := adb.NextRuntimeOf(m.Root, *p, i); ok {
+				if rt.Console > 0 {
+					info.Ports.Console = rt.Console
+					info.Serial = "emulator-" + strconv.Itoa(rt.Console)
+					info.Screencap.Shm = emulatorShmNamePrefix + strconv.Itoa(rt.Console)
+				}
+				if rt.Adb > 0 {
+					info.Ports.Adb = rt.Adb
+					info.AdbAddress = fmt.Sprintf("127.0.0.1:%d", rt.Adb)
+				}
+				if rt.Grpc > 0 {
+					info.Ports.Grpc = rt.Grpc
+				}
+			}
+		}
 		if t := p.StartedAt(); !t.IsZero() {
 			info.StartedAt = t.Format(time.RFC3339)
 			info.StartedAtMS = t.UnixMilli()

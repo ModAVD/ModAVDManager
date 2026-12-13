@@ -62,6 +62,7 @@ import (
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/logx"
@@ -659,6 +660,9 @@ func stopCanceled(ctx context.Context, i int) error {
 
 // stopOpsFor are the real side effects on qemu process p of instance i.
 func (m *Manager) stopOpsFor(ctx context.Context, i int, p host.Process) stopOps {
+	if kind, ok := engine.Of(m.Root.InstanceMeta(i)); ok && kind == engine.Next {
+		return m.nextStopOps(ctx, i, p)
+	}
 	ports := m.Root.Ports()
 	console, serial := ports.Console(i), ports.Serial(i)
 	closeRun := func(timeout time.Duration, args ...string) adb.Result {
@@ -711,6 +715,71 @@ func (m *Manager) stopOpsFor(ctx context.Context, i int, p host.Process) stopOps
 			if remaining := timeout - time.Since(started); remaining > 0 {
 				waitQemuExit(ctx, p, remaining)
 			}
+			return nil
+		},
+		alive: p.Alive,
+		forceKill: func(wait time.Duration) error {
+			return qemuKill{
+				alive:    p.Alive,
+				kill:     func() error { return host.KillTree(p) },
+				waitExit: func(d time.Duration) bool { return waitQemuExit(ctx, p, d) },
+				refused:  func() bool { return terminateRefused(p) },
+			}.run(ctx, m.Log, i, p.PID, wait)
+		},
+	}
+}
+
+// nextStopOps are the side effects of stopping a new-engine qemu p: sync, then ask the
+// console to end it and wait for the process to exit. The console's reply is not the
+// outcome: it has answered "KO: Deadline Exceeded" while the engine exited normally
+// (qemu in 0.3–0.7 s, the launcher about 1 s later, exit code 0). A process that does
+// not exit gets the classic fallback (console kill again, then terminate) with the
+// classic wording, since runStop/endQemu are unchanged.
+func (m *Manager) nextStopOps(ctx context.Context, i int, p host.Process) stopOps {
+	console, serial := m.Root.Ports().Console(i), m.Root.Ports().Serial(i)
+	// The running engine names its ports in its runtime file; the plan may have changed since.
+	if rt, ok := adb.NextRuntimeOf(m.Root, p, i); ok && rt.Console > 0 {
+		console, serial = rt.Console, fmt.Sprintf("emulator-%d", rt.Console)
+	}
+	closeRun := func(timeout time.Duration, args ...string) adb.Result {
+		return m.ADB.Run(ctx, adb.RunOptions{Serial: serial, Timeout: timeout, Reregister: false, TotalTimeout: true}, args...)
+	}
+	// sendKill asks the console to end the engine. A KO reply is only logged: the
+	// process exit below decides.
+	sendKill := func(timeout time.Duration) {
+		if timeout <= 0 {
+			return
+		}
+		if _, err := adb.Console(ctx, console, "kill", min(consoleKillTimeout, timeout)); err != nil {
+			m.Log.Debugf("实例 %d 控制台 kill 的回复（不代表关机结果）: %v", i, err)
+		}
+	}
+	waitLeft := func(started time.Time, total time.Duration) {
+		if left := total - time.Since(started); left > 0 {
+			waitQemuExit(ctx, p, left)
+		}
+	}
+	return stopOps{
+		prepare: func() (string, string) { return m.ADB.PrepareForClose(ctx, console, adbServerStartOnClose) },
+		// No HOME and no download-disk step: sync, then end it.
+		home: func(time.Duration) (bool, string) { return false, "" },
+		graceful: func(window time.Duration) string {
+			started := time.Now()
+			sendKill(window)
+			waitLeft(started, window)
+			if p.Alive() {
+				return fmt.Sprintf("%.0f 秒内没有自己退出", window.Seconds())
+			}
+			return ""
+		},
+		sync: func(timeout time.Duration) (bool, string) {
+			res := closeRun(timeout, "shell", "sync")
+			return res.Code == 0, res.Out
+		},
+		consoleKill: func(timeout time.Duration) error {
+			started := time.Now()
+			sendKill(timeout)
+			waitLeft(started, timeout)
 			return nil
 		},
 		alive: p.Alive,
