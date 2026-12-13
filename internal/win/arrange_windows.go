@@ -22,6 +22,16 @@ type arrangeWindow struct {
 // ArrangeEmulatorWindows tiles visible main windows in instance order, within
 // the work area of the monitor each is already on.
 func ArrangeEmulatorWindows(pids []uint32) (int, error) {
+	return arrangeWindows(pids, emulatorWindows, IsEmulatorToolbar)
+}
+
+// ArrangeWindowPrograms tiles the visible main windows of the manager's window programs
+// (WindowProgramWindows) the same way. The window program has no side toolbar.
+func ArrangeWindowPrograms(pids []uint32) (int, error) {
+	return arrangeWindows(pids, WindowProgramWindows, func(uintptr) bool { return false })
+}
+
+func arrangeWindows(pids []uint32, find func(uint32) ([]uintptr, error), toolbar func(uintptr) bool) (int, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if setThreadDPI.Find() == nil {
@@ -32,7 +42,7 @@ func ArrangeEmulatorWindows(pids []uint32) (int, error) {
 
 	groups := make(map[Rect][]arrangeWindow)
 	for _, pid := range pids {
-		handles, err := emulatorWindows(pid)
+		handles, err := find(pid)
 		if err != nil {
 			return 0, err
 		}
@@ -43,7 +53,7 @@ func ArrangeEmulatorWindows(pids []uint32) (int, error) {
 			if !g.Visible || g.Minimized || g.Cloaked || g.Frame.Width() <= 0 || g.Frame.Height() <= 0 {
 				continue
 			}
-			if IsEmulatorToolbar(handle) {
+			if toolbar(handle) {
 				window.toolbar = g.Frame.Width()
 				continue
 			}

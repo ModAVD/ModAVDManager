@@ -1,0 +1,397 @@
+package emu
+
+// The manager's window program for the new engine (ENGINE-DESIGN §7.7, B6). The new engine always
+// boots headless (-no-window); when a window is wanted, the manager starts fishtank.exe next to the
+// classic engine:
+//
+//	fishtank.exe @mas_<i> -fishtank <console port> -adb-server-port <root adb server port> -verbose
+//
+// It gets the same environment as the engine (the per-root LOCALAPPDATA / ANDROID_TMP included, so it
+// finds the engine's registration) plus the keymap context. Closing its window shuts the guest down
+// safely; there is no "close the window, keep the engine" use.
+//
+// Its PID is recorded in <root>\avd\.mas_<i>.window (PID, creation time, engine) and it is only ever
+// taken and ended by that PID (plus creation time), never by name. After a manager restart the
+// record is verified again against the process: our window program's path, @mas_<i> and
+// -fishtank <console> in its command line, and a start not before the engine's.
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"modavd/internal/adb"
+	"modavd/internal/avd"
+	"modavd/internal/engine"
+	"modavd/internal/host"
+	"modavd/internal/keymap"
+	"modavd/internal/root"
+)
+
+const windowProgramName = "fishtank.exe"
+
+// windowRecord is the content of windowRecordPath.
+type windowRecord struct {
+	PID     uint32 `json:"pid"`
+	Created uint64 `json:"created"`
+	Engine  string `json:"engine"`
+}
+
+// The process side of the window program, replaceable by tests (which use a fake process table
+// instead of starting anything).
+var (
+	windowProgramFind        = host.FindProcess
+	windowProgramImagePath   = func(p host.Process) (string, error) { return p.ImagePath() }
+	windowProgramCommandLine = func(p host.Process) ([]string, error) { return p.CommandLine() }
+	windowProgramWaited      = func(p host.Process, d time.Duration) bool { return p.Wait(d) }
+	windowProgramKill        = host.KillTree
+	windowProgramExited      = func(p host.Process, d time.Duration) bool { return p.Wait(d) }
+	windowProgramExitCode    = func(p host.Process) (uint32, bool) { return p.ExitCode() }
+	windowProgramAlive       = func(p host.Process) bool { return p.Alive() }
+)
+
+// windowProgramSpawn starts the window program (a variable for the tests).
+var windowProgramSpawn = func(exe string, args []string, opt host.StartOptions) (host.Process, error) {
+	return host.StartOrphan(exe, args, opt)
+}
+
+var (
+	// windowProgramStartWait: how long a start waits after spawning it to see whether it exits at once.
+	windowProgramStartWait = 1500 * time.Millisecond
+	// windowProgramExitWait: how long a stop waits for it to exit after the engine, before ending it by PID.
+	windowProgramExitWait = 10 * time.Second
+	// windowProgramKillWait: how long the kill is waited for.
+	windowProgramKillWait = 5 * time.Second
+	// windowLockWait: how long starting / settling a window program waits for another one's operation.
+	windowLockWait = 10 * time.Second
+	// windowProgramWindowGrace: after its start, a window program without a window yet is not
+	// taken for a closed one.
+	windowProgramWindowGrace = 15 * time.Second
+	// windowProgramShowWait: how long window show waits for a freshly started window program's
+	// window before counting the windows.
+	windowProgramShowWait = 3 * time.Second
+	// windowProgramStartSlack: how much older than the engine a window program may look
+	// (qemu is created a moment after the launcher the window program starts next to).
+	windowProgramStartSlack = 2 * time.Second
+)
+
+// windowRecordPath is <root>\avd\.mas_<i>.window.
+func (m *Manager) windowRecordPath(i int) string {
+	return filepath.Join(m.Root.AvdHome(), "."+root.AvdName(i)+".window")
+}
+
+func (m *Manager) readWindowRecord(i int) (windowRecord, bool) {
+	f, err := root.OpenShared(m.windowRecordPath(i))
+	if err != nil {
+		return windowRecord{}, false
+	}
+	defer f.Close()
+	const maxBytes = 1024
+	b, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	var rec windowRecord
+	if err != nil || len(b) > maxBytes || json.Unmarshal(b, &rec) != nil || rec.PID == 0 {
+		return windowRecord{}, false
+	}
+	return rec, true
+}
+
+func (m *Manager) writeWindowRecord(i int, rec windowRecord) error {
+	b, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	return writeFileReplace(m.windowRecordPath(i), b, "window")
+}
+
+// removeWindowRecordIf deletes the record when it is still rec's (a newer window program may have
+// replaced it meanwhile).
+func (m *Manager) removeWindowRecordIf(i int, rec windowRecord) {
+	if cur, ok := m.readWindowRecord(i); ok && cur.PID == rec.PID && cur.Created == rec.Created {
+		os.Remove(m.windowRecordPath(i))
+	}
+}
+
+// windowProgramExe is <sdk>\emulator\fishtank.exe: next to the classic engine, not in the new
+// engine's directory (ENGINE-DESIGN §7.7).
+func windowProgramExe(r *root.Root) string {
+	return filepath.Join(r.RuntimeSDK(), "emulator", windowProgramName)
+}
+
+// windowProgramArgs is the window program's argument list.
+func windowProgramArgs(avdName string, console, adbServerPort int) []string {
+	return []string{"@" + avdName, "-fishtank", strconv.Itoa(console),
+		"-adb-server-port", strconv.Itoa(adbServerPort), "-verbose"}
+}
+
+// windowConsole is the console port the window program of instance i is started for: the one the
+// running engine names in its runtime file when it can be read, else the root's plan.
+func (m *Manager) windowConsole(i int, q *host.Process) int {
+	if q != nil && q.PID != 0 {
+		if rt, ok := adb.NextRuntimeOf(m.Root, *q, i); ok && rt.Console > 0 {
+			return rt.Console
+		}
+	}
+	return m.Root.Ports().Console(i)
+}
+
+// sameWindowPath: a and b name the same executable. Compared case-insensitively (Windows); when
+// that fails, by file identity (the root may be reached through a junction).
+func sameWindowPath(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if strings.EqualFold(filepath.Clean(a), filepath.Clean(b)) {
+		return true
+	}
+	sa, errA := os.Stat(a)
+	sb, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(sa, sb)
+}
+
+// windowArgsMatch: args name instance i's window program: @mas_<i> and -fishtank <console>.
+func windowArgsMatch(args []string, i, console int) bool {
+	wantAvd, wantConsole := "@"+root.AvdName(i), strconv.Itoa(console)
+	hasAvd, hasConsole := false, false
+	for k, a := range args {
+		if a == wantAvd {
+			hasAvd = true
+		}
+		if a == "-fishtank" && k+1 < len(args) && args[k+1] == wantConsole {
+			hasConsole = true
+		}
+	}
+	return hasAvd && hasConsole
+}
+
+// windowProgramOf returns the window program recorded for instance i when the record still names
+// that process: same PID and creation time, our window program's path, @mas_<i> and
+// -fishtank <console> in its command line and (when the engine process q is known) a start not
+// before the engine's. Anything that cannot be verified counts as no window program, and nothing is
+// acted on then.
+func (m *Manager) windowProgramOf(i int, q *host.Process) (host.Process, bool) {
+	rec, ok := m.readWindowRecord(i)
+	if !ok || rec.Engine != string(engine.Next) || rec.Created == 0 {
+		return host.Process{}, false
+	}
+	p, ok := windowProgramFind(rec.PID)
+	if !ok || p.Created == 0 || p.Created != rec.Created {
+		return host.Process{}, false // gone, or the PID is another process now
+	}
+	exe, err := windowProgramImagePath(p)
+	if err != nil || !sameWindowPath(exe, windowProgramExe(m.Root)) {
+		return host.Process{}, false
+	}
+	args, err := windowProgramCommandLine(p)
+	if err != nil || !windowArgsMatch(args, i, m.windowConsole(i, q)) {
+		return host.Process{}, false
+	}
+	if q != nil && q.PID != 0 {
+		started, engineStarted := p.StartedAt(), q.StartedAt()
+		// qemu may be created a moment after the launcher the window program was started
+		// next to: only a clearly older process is a reused PID.
+		if !started.IsZero() && !engineStarted.IsZero() && started.Add(windowProgramStartSlack).Before(engineStarted) {
+			return host.Process{}, false
+		}
+	}
+	return p, true
+}
+
+// windowProgramEnv is the window program's environment: the engine's (per-root LOCALAPPDATA and
+// ANDROID_TMP, the private adb server port among them) and the keymap context. A keymap that cannot
+// be handed over is a warning, not a reason not to open the window.
+func (m *Manager) windowProgramEnv(i int) ([]string, error) {
+	env, err := m.emulatorEnv(engine.Next, i, m.Root.ShaderCacheDir())
+	if err != nil {
+		return nil, err
+	}
+	if !root.CurrentPlatform().Windows() {
+		return env, nil
+	}
+	lock, err := m.Root.LockInstanceConfig(i)
+	if err != nil {
+		m.Log.Warnf("ModAVD 实例 %d 的按键映射没交给窗口程序（%v），窗口照常打开", i, err)
+		return env, nil
+	}
+	defer lock.Unlock()
+	attach, err := keymap.CheckLaunch(m.Root, i, m.Root.EmulatorExe())
+	if err != nil {
+		m.Log.Warnf("ModAVD 实例 %d 的按键映射没交给窗口程序（%v），窗口照常打开", i, err)
+		attach = false
+	}
+	return append(env, keymapLaunchEnv(m.Root, i, attach)...), nil
+}
+
+// startWindowProgram starts instance i's window program after its engine process q (launched or
+// adopted). It returns the running window program; an existing one is never started twice. A
+// failure only warns: the instance stays up headless.
+func (m *Manager) startWindowProgram(ctx context.Context, in *avd.Instance, q host.Process) (host.Process, bool) {
+	i := in.Index
+	if p, ok := m.windowProgramOf(i, &q); ok {
+		return p, true
+	}
+	lock, err := m.lock(ctx, i, "window", windowLockWait, "正在打开窗口")
+	if err != nil {
+		m.Log.Warnf("ModAVD 实例 %d 的窗口程序没起来（%v），实例照常无头运行", i, err)
+		return host.Process{}, false
+	}
+	defer lock.Unlock()
+	if p, ok := m.windowProgramOf(i, &q); ok { // another caller started it while we waited
+		return p, true
+	}
+	if err := ctxErr(ctx); err != nil {
+		return host.Process{}, false
+	}
+	exe := windowProgramExe(m.Root)
+	if st, err := os.Stat(exe); err != nil || st.IsDir() {
+		m.Log.Warnf("ModAVD 实例 %d 的窗口程序没起来（%s 不存在），实例照常无头运行", i, exe)
+		return host.Process{}, false
+	}
+	env, err := m.windowProgramEnv(i)
+	if err != nil {
+		m.Log.Warnf("ModAVD 实例 %d 的窗口程序没起来（%v），实例照常无头运行", i, err)
+		return host.Process{}, false
+	}
+	logPath := filepath.Join(m.Root.LogsDir(), root.AvdName(i)+"-window.log")
+	rotateLog(logPath, bootWatchLogMax)
+	args := windowProgramArgs(in.Name, m.windowConsole(i, &q), m.Root.AdbServerPort())
+	p, err := windowProgramSpawn(exe, args, host.StartOptions{Dir: filepath.Dir(exe), Env: env, OutputPath: logPath})
+	if err != nil {
+		m.Log.Warnf("ModAVD 实例 %d 的窗口程序没起来（%v），实例照常无头运行", i, err)
+		return host.Process{}, false
+	}
+	if windowProgramStartWait > 0 && windowProgramExited(p, windowProgramStartWait) {
+		code := "未知"
+		if c, ok := windowProgramExitCode(p); ok {
+			code = strconv.FormatUint(uint64(c), 10)
+		}
+		m.Log.Warnf("ModAVD 实例 %d 的窗口程序起来后马上退出了（退出码 %s），实例照常无头运行：%s",
+			i, code, logTail(logPath, 4))
+		return host.Process{}, false
+	}
+	if err := m.writeWindowRecord(i, windowRecord{PID: p.PID, Created: p.Created, Engine: string(engine.Next)}); err != nil {
+		m.Log.Warnf("ModAVD 实例 %d 的窗口程序已启动（pid %d），但 PID 没记下来（%v），之后可能认不出它", i, p.PID, err)
+		return p, true
+	}
+	m.Log.Infof("ModAVD 实例 %d 的窗口程序已启动（pid %d）", i, p.PID)
+	return p, true
+}
+
+// settleWindowProgram ends the window program recorded for instance i after its engine q is gone:
+// it is given wait to exit by itself, and ended by the recorded PID when it does not. Only that
+// process is touched. Nothing happens when no valid record is there.
+func (m *Manager) settleWindowProgram(i int, q host.Process, wait time.Duration) {
+	rec, ok := m.readWindowRecord(i)
+	if !ok {
+		return
+	}
+	var engineProc *host.Process
+	if q.PID != 0 {
+		engineProc = &q
+	}
+	p, ok := m.windowProgramOf(i, engineProc)
+	if !ok {
+		// The process behind the record is gone (or is another one now): drop the record, touch nothing.
+		if other, found := windowProgramFind(rec.PID); !found || other.Created != rec.Created {
+			m.removeWindowRecordIf(i, rec)
+		}
+		return
+	}
+	if wait > 0 && windowProgramWaited(p, wait) {
+		m.removeWindowRecordIf(i, rec)
+		return
+	}
+	m.Log.Warnf("ModAVD 实例 %d 的窗口程序（pid %d）在引擎退出后 %.0f 秒内没有自己退出，按记下的 PID 结束它",
+		i, p.PID, wait.Seconds())
+	if err := windowProgramKill(p); err != nil {
+		m.Log.Warnf("ModAVD 实例 %d 的窗口程序（pid %d）没能结束：%v", i, p.PID, err)
+		return
+	}
+	windowProgramWaited(p, windowProgramKillWait)
+	m.removeWindowRecordIf(i, rec)
+}
+
+// windowProgramWindowClosing: instance i's window program was closed by the user (its window is
+// gone while the engine still runs). A window program that has exited counts too: it ends after its
+// engine, so one that is gone during a boot was closed. false when none was recorded, or when the
+// record's PID now names another process (nothing is claimed then).
+func (m *Manager) windowProgramWindowClosing(i int, q host.Process) bool {
+	rec, ok := m.readWindowRecord(i)
+	if !ok {
+		return false
+	}
+	p, ok := m.windowProgramOf(i, &q)
+	if !ok {
+		other, found := windowProgramFind(rec.PID)
+		return !found || other.Created != rec.Created
+	}
+	if !windowProgramAlive(p) {
+		return true
+	}
+	_, n, err := windowProgramWindowsShown(p.PID)
+	if err != nil || n != 0 {
+		return false
+	}
+	// Right after the launch the window may not be created yet: only a window that stayed
+	// away counts as a close.
+	if started := p.StartedAt(); !started.IsZero() && time.Since(started) < windowProgramWindowGrace {
+		return false
+	}
+	return true
+}
+
+// bootWindowClosingFor: bootWindowClosing of the engine's window for instance i. The classic engine's
+// qemu window keeps its own event; the new engine's window belongs to the window program.
+func (m *Manager) bootWindowClosingFor(i int, q host.Process) bool {
+	if k, ok := instanceEngine(m.Root, i); ok && k == engine.Next {
+		return m.windowProgramWindowClosing(i, q)
+	}
+	return bootWindowClosing(q)
+}
+
+// attachWindow starts the window program of running instance i when it has none (a no-op when it
+// already has one or the engine is not the new one). It returns the window program process when one
+// runs afterwards.
+func (m *Manager) attachWindow(ctx context.Context, in *avd.Instance, q host.Process) (host.Process, bool) {
+	if in.Engine != engine.Next {
+		return host.Process{}, false
+	}
+	return m.startWindowProgram(ctx, in, q)
+}
+
+// windowTargetOf is the process whose windows belong to instance i running qemu p: qemu itself for
+// the classic engine, the window program for the new one. windowed: it has a window now. known=false
+// when that cannot be told.
+func (m *Manager) windowTargetOf(i int, p host.Process) (pid uint32, windowed, known bool) {
+	if k, ok := instanceEngine(m.Root, i); ok && k == engine.Next {
+		wp, ok := m.windowProgramOf(i, &p)
+		return wp.PID, ok, true
+	}
+	w, known := qemuWindowed(p)
+	return p.PID, w, known
+}
+
+// windowsShownOf / setWindowsVisibleOf: the window API of instance i's target process.
+func (m *Manager) windowsShownOf(i int, pid uint32) (bool, int, error) {
+	if k, ok := instanceEngine(m.Root, i); ok && k == engine.Next {
+		return windowProgramWindowsShown(pid)
+	}
+	return emulatorWindowsShown(pid)
+}
+
+func (m *Manager) setWindowsVisibleOf(i int, pid uint32, visible bool) (int, error) {
+	if k, ok := instanceEngine(m.Root, i); ok && k == engine.Next {
+		return setWindowProgramWindowsVisible(pid, visible)
+	}
+	return setEmulatorWindowsVisible(pid, visible)
+}
+
+// The window APIs above, replaceable by tests.
+var (
+	windowProgramWindowsShown      = host.WindowProgramWindowsShown
+	setWindowProgramWindowsVisible = host.SetWindowProgramWindowsVisible
+)
