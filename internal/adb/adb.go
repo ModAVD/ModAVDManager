@@ -164,6 +164,13 @@ func (c *Client) Env() []string {
 		"ANDROID_ADB_SERVER_PORT": strconv.Itoa(c.Root.AdbServerPort()),
 		"ANDROID_ADB_LOG_PATH":    ServerLogPath(c.Root),
 	}
+	// Only the pinned local emulator may join this workspace. Disabling
+	// auto-connect alone leaves the mDNS discovery driver running.
+	if c.Root.WorkspaceID() != "" {
+		set["ADB_MDNS"] = "0"
+		set["ADB_USB"] = "0"
+		set["ADB_MDNS_AUTO_CONNECT"] = "0"
+	}
 	for k, v := range root.NoLocalScanEnv {
 		set[k] = v
 	}

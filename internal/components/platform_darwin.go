@@ -105,6 +105,22 @@ func (f *fetcher) platformIdle() error {
 			}
 			continue
 		}
+		// Native QEMU runs from the program store, including older pinned
+		// generations. Match the actual workspace SDK by directory identity.
+		name := filepath.Base(path)
+		if f.r.WorkspaceID() != "" && (name == platform.Emulator || name == platform.QEMU || name == platform.QEMUHeadless) {
+			env, e := p.Environment()
+			home := env["ANDROID_SDK_ROOT"]
+			if e != nil && p.Alive() {
+				return errs.Wrap(errs.Busy, e, "workspace_sdk_owner_unknown")
+			}
+			if home != "" {
+				owner, e := os.Stat(home)
+				if p.Alive() && (e != nil || os.SameFile(owner, sdk)) {
+					return errs.New(errs.Busy, "workspace_sdk_in_use")
+				}
+			}
+		}
 		inside, err := executableWithinSDK(path, sdk)
 		if err != nil {
 			if !p.Alive() {

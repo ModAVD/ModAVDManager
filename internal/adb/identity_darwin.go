@@ -170,7 +170,7 @@ func QemuBelongsTo(r *root.Root, p host.Process, i int) bool {
 		return false
 	}
 	platform := root.CurrentPlatform()
-	qemuDir := filepath.Join(r.RuntimeSDK(), "emulator", "qemu", platform.QemuDir)
+	qemuDir := filepath.Join(r.CoreDir(), "qemu", platform.QemuDir)
 	if !platform.Supported() || (!samePath(exe, filepath.Join(qemuDir, platform.QEMU)) &&
 		!samePath(exe, filepath.Join(qemuDir, platform.QEMUHeadless))) {
 		return false

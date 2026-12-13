@@ -332,7 +332,7 @@ func JSONNeedsLicense() *errs.Error {
 }
 
 // Fetch downloads and installs the components of r that are not complete (see the package comment). Error codes:
-// Unsupported (no catalogue on this host), InvalidArgument (options), PrecheckFailed (a non-ASCII path, not enough
+// Unsupported (no catalogue on this host), InvalidArgument (options), PrecheckFailed (a non-ASCII portable path, not enough
 // space), NotReady (not a ModAVD root, or sdkRoot set), Busy (another fetch runs), Usage (JSON without
 // AcceptLicense), LicenseDeclined, ComponentsUnavailable / ComponentsRejected (see errs), Canceled, Internal.
 func Fetch(ctx context.Context, r *root.Root, o Options) (*Result, error) {
@@ -356,9 +356,22 @@ func Fetch(ctx context.Context, r *root.Root, o Options) (*Result, error) {
 	return f.run(ctx)
 }
 
+func (f *fetcher) installed(ctx context.Context, c root.SDKComponent, dir string) bool {
+	if f.r.WorkspaceID() == "" {
+		return c.Complete(dir)
+	}
+	// A workspace must retain the receipt from fetch, even across core changes.
+	// This also checks Complete, including the expensive image hashes.
+	return verifySDKComponent(ctx, c, f.sdk, "") == nil
+}
+
 func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 	r := f.r
-	_, statErr := os.Stat(filepath.Join(f.sdk, "emulator", root.CurrentPlatform().Emulator))
+	exe := filepath.Join(f.sdk, "emulator", root.CurrentPlatform().Emulator)
+	if r.WorkspaceID() != "" {
+		exe = r.EmulatorExe()
+	}
+	_, statErr := os.Stat(exe)
 	isRoot := statErr == nil
 	if isRoot && f.darwin() && r.LocalSDKRoot() == "" {
 		if err := f.platformPaths(); err != nil {
@@ -406,7 +419,7 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 		f.o.Mirror, strings.Join(f.o.MirrorURLs, ","), f.o.KeepDownloads, seconds(f.o.ConnectTimeout),
 		seconds(f.o.StallTimeout), seconds(f.o.ManifestTimeout), free, f.o.PlayStore))
 
-	if !isASCII(r.Dir) {
+	if r.WorkspaceID() == "" && !isASCII(r.Dir) {
 		advice := `请把整个文件夹挪到只含英文、数字的路径下（例如 D:\ModAVD），再重新运行`
 		if f.darwin() {
 			advice = "请把整个文件夹挪到只含英文、数字的路径下（例如 /Users/you/ModAVD），再重新运行"
@@ -445,7 +458,7 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 	var todo []root.SDKComponent
 	for _, c := range specs {
 		cr := ComponentResult{ID: c.ID, Name: c.FetchName}
-		if dir := c.Dir(f.sdk); c.Complete(dir) {
+		if dir := c.Dir(f.sdk); f.installed(ctx, c, dir) {
 			rev := root.Revision(dir)
 			shown := rev
 			if shown == "" {
