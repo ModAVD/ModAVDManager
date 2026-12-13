@@ -613,7 +613,8 @@ type processUse struct {
 // emulatorNames are the image names that count as the emulator's when a process's path cannot be read (another
 // user's, a protected one). Not crashpad_handler (AUTO-MAS lists it): every Chromium-based service has one, often
 // running as SYSTEM, and the emulator's own runs only beside its emulator.exe / qemu, which are caught anyway.
-var emulatorNames = []string{"qemu-system", "emulator", "netsimd"}
+// fishtank.exe is the new engine's window program (ENGINE-DESIGN §7.7): while it is open the update waits for it.
+var emulatorNames = []string{"qemu-system", "emulator", "netsimd", "fishtank"}
 
 // processesUsing lists the processes whose image is under <root>\sdk\emulator (emulator, qemu, netsimd ...): running
 // exes do not stop a directory rename, so they are checked first. With programs, also the other processes running the
@@ -669,6 +670,8 @@ func (u *Updater) scanProcesses(programs bool, list func() ([]host.Process, erro
 			prefixes = append(prefixes, strings.ToLower(p)+`\`)
 		}
 	}
+	// Both engines and the window program live under sdk\emulator (engine-next is its subdirectory, fishtank.exe
+	// beside the classic engine), so the prefixes above cover them; the name list covers the unreadable paths.
 	progs := map[string]bool{}
 	for _, rel := range []string{"ModAVD.exe", "tools/modavd.exe"} {
 		progs[strings.ToLower(realOrSame(u.l.at(rel)))] = true
@@ -824,6 +827,9 @@ func (u *Updater) lockForSwap(verb string) (unlock func(), err error) {
 // gives the emulator's windows back before it does). Every running instance has a guardian and a capture, so counting
 // them as programs in use would refuse every update asked for while an instance runs. A name alone, unreadable argv, a
 // different root, or additional arguments never grants a wait.
+//
+// fishtank.exe (the new engine's window program) is never a helper: it stays open until the user closes it, so the
+// update waits for it instead of ending it (ENGINE-DESIGN §7.7).
 func (u *Updater) shutdownHelper(image string, args []string) bool {
 	same := func(a, b string) bool { return strings.EqualFold(realOrSame(a), realOrSame(b)) }
 	positive := func(s string, bits int) bool {

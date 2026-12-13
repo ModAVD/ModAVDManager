@@ -443,6 +443,20 @@ func (c *collector) rootAndVersions() error {
 		return err
 	}
 	c.L(fmt.Sprintf("emulator：Pkg.Revision=%s  Pkg.BuildId=%s", prop(emu, "Pkg.Revision"), prop(emu, "Pkg.BuildId")))
+	// The new engine's own version, when it is installed. A classic-only root prints nothing extra.
+	nextDir := filepath.Join(c.sdk(), "emulator", root.NextEngineDir)
+	if exists(nextDir) {
+		np, err := readProps(filepath.Join(nextDir, root.EngineProps))
+		if err != nil {
+			return err
+		}
+		c.L(fmt.Sprintf("新引擎 emulator：Pkg.Revision=%s  Pkg.BuildId=%s", prop(np, "Pkg.Revision"), prop(np, "Pkg.BuildId")))
+		if mk, state := root.ReadEngineMarker(nextDir); state == root.EngineMarkerOK {
+			c.L(fmt.Sprintf("新引擎标记：version=%s base_commit=%s", mk.Version, mk.BaseCommit))
+		} else {
+			c.L("新引擎标记：" + state.Problem())
+		}
+	}
 	pt, err := readProps(filepath.Join(c.sdk(), "platform-tools", "source.properties"))
 	if err != nil {
 		return err

@@ -307,5 +307,7 @@
   "（更新源选的是 GitHub）": "(the update source is set to GitHub)",
   "（没有填 Mirror 酱 CDK 时只能从 GitHub 下载）": "(without a MirrorChyan CDK, downloads can only come from GitHub)",
   "，可能是查询次数超过了 GitHub 的限制，稍后再试": "; the GitHub query limit may have been exceeded, try again later",
-  "，读不到路径": ", path unreadable"
+  "，读不到路径": ", path unreadable",
+  "包里的 sdk/emulator/%s/%s 不存在或不是普通文件": "The package's sdk/emulator/%s/%s is missing or not a regular file",
+  "包里的新引擎不是 ModAVD 的自编版（%s）": "The package's new engine is not a ModAVD build (%s)"
 }

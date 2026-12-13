@@ -42,6 +42,7 @@ func TestCreateNextStopsAtFiles(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(m.Root.RuntimeSDK(), spec.ImageSysdir), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	writeNextEngine(t, m.Root, spec)
 
 	info, err := m.Create(ctx, CreateRequest{Engine: engine.Next})
 	if err != nil {
@@ -97,6 +98,7 @@ func TestNextBootEntriesRefused(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(m.Root.RuntimeSDK(), spec.ImageSysdir), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	writeNextEngine(t, m.Root, spec)
 	created, err := m.Create(ctx, CreateRequest{Engine: engine.Next})
 	if err != nil {
 		t.Fatal(err)

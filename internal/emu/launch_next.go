@@ -1,0 +1,98 @@
+package emu
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"modavd/internal/engine"
+	"modavd/internal/errs"
+	"modavd/internal/host"
+	"modavd/internal/root"
+)
+
+// nextRendererFeatures is the new engine's -renderer-features value. It is one
+// argument: the features are separated by ';' inside it.
+const nextRendererFeatures = "VulkanAllocateUncachedHostVisibleAsCached:enabled;" +
+	"VulkanAstcEmulation:enabled;VulkanEtc2Emulation:enabled"
+
+// nextLaunchArgs is the new engine's emulator.exe argument list: the set
+// verified on a real boot that could boot and run games. Only these are passed;
+// the classic engine's own switches (snapshot, screenshot shared memory, its
+// -qemu passthrough) mean nothing to it.
+//
+// The engine never gets a window of its own: -no-window is always there, and
+// the manager starts its window program separately (ENGINE-DESIGN §7.7, B6).
+// o.headless and o.savePath are classic choices and are not used here.
+//
+// qemuExtra is the new engine's -qemu passthrough: the first version passes
+// nothing through (qemuPassthroughArgs returns none for it), so it is ignored.
+func nextLaunchArgs(avdName string, console, memoryMB int, o launchOptions, qemuExtra ...string) ([]string, error) {
+	gpu, err := nextGPU(o.gpuMode)
+	if err != nil {
+		return nil, err
+	}
+	args := []string{
+		"-avd", avdName,
+		"-no-snapshot",
+		"-gpu", gpu,
+		"-ports", fmt.Sprintf("%d,%d", console, console+1),
+		"-grpc", strconv.Itoa(console + 2),
+		"-grpc-use-token",
+	}
+	if !o.sound {
+		// -no-audio, not -audio none: the new launcher still turns the mixer on
+		// with -audio none.
+		args = append(args, "-no-audio")
+	}
+	args = append(args, "-memory", strconv.Itoa(memoryMB))
+	if spec, _ := engine.For(engine.Next); memoryMB < spec.LowRAMBelow {
+		args = append(args, "-lowram")
+	}
+	return append(args,
+		"-no-boot-anim",
+		"-no-metrics",
+		"-no-netsim",
+		"-no-window",
+		"-feature", "-QuickbootFileBacked",
+		"-feature", "VulkanBatchedDescriptorSetUpdate",
+		"-feature", "-WiFiPacketStream",
+		"-feature", "-BluetoothEmulation",
+		"-feature", "-Uwb",
+		"-renderer-features", nextRendererFeatures,
+	), nil
+}
+
+// nextGPU maps config.ini's hw.gpu.mode to the new engine's -gpu value: hardware
+// rendering is "host". Software rendering was not verified on the new engine,
+// so every other setting is refused instead of guessed.
+func nextGPU(mode string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "host":
+		return "host", nil
+	case "":
+		return "", errs.New(errs.Unsupported, "新引擎第一版只支持硬件渲染（hw.gpu.mode=host），这个实例没有设置 hw.gpu.mode").
+			WithAdvice("在实例设置里改用硬件渲染后再开机")
+	default:
+		return "", errs.Newf(errs.Unsupported, "新引擎第一版只支持硬件渲染（hw.gpu.mode=host），这个实例的渲染设置是 %q", mode).
+			WithAdvice("软件渲染在新引擎上还没有验证过；在实例设置里改用硬件渲染后再开机")
+	}
+}
+
+// nextOps is the new engine on the emu side: its launch arguments (B4). Process
+// claiming is B5 and is not implemented here.
+type nextOps struct{}
+
+func (nextOps) Spec() engine.Spec {
+	s, _ := engine.For(engine.Next)
+	return s
+}
+
+func (nextOps) LaunchArgs(avdName string, console, memoryMB int, o launchOptions, qemuExtra ...string) ([]string, error) {
+	return nextLaunchArgs(avdName, console, memoryMB, o, qemuExtra...)
+}
+
+func (nextOps) ClaimProcess(*root.Root, host.Process, int) bool {
+	// B5: the new engine is claimed only by its runtime file.
+	return false
+}

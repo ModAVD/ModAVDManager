@@ -215,6 +215,28 @@ func opsFor(k engine.Kind) engineOps
 - 窗口程序 PID 记录：`<root>\avd\.mas_<i>.window`（JSON：PID、创建时间、引擎类型）。只按 PID + 创建时间收；它只用于窗口操作，不参与 qemu 认领（§7.5 只认运行时文件）。
 - 数据盘文件名：经典是 `userdata-qemu.img` / `userdata-qemu.img.qcow2`（`internal/emu/disk.go:33-36`）。新引擎的数据盘由引擎第一次开机自己建：稀疏的 `userdata.img` 加一层 qcow2，数据实际写在 qcow2 里（§7.4）；管理器不建，只在配置里写大小，建完核对声明大小和稀疏属性。
 
+### 2.7 新引擎的自编标记和版本（B3 新定，待维护者确认）
+
+经典引擎的判据是在 headless qemu 里找 `free-page-reporting`（`root.SelfBuiltMark`）。新引擎没有 headless 版，这个判据不能沿用。新判据：
+
+- 构建脚本在新引擎目录 `sdk\emulator\engine-next\` 里生成 `modavd-engine.json`，字段最小如下：
+
+  ```json
+  {
+    "version": "0.50.1",
+    "base_commit": "0123456789abcdef0123456789abcdef01234567",
+    "sha256": {
+      "emulator.exe": "<小写十六进制 SHA-256>",
+      "qemu-system-x86_64.exe": "<小写十六进制 SHA-256>"
+    }
+  }
+  ```
+
+- 管理器读这个文件，逐个核对其中记录的 SHA-256 和目录里的实际文件。`sha256` 至少要有一项 `emulator.exe`；只认普通文件名，不接受路径。全部一致才算「自编版」。
+- 文件不在、解析不了（不是 JSON、没有 `version`、没有 `sha256`、没有 `emulator.exe` 一项、名字或哈希格式不对）、哈希对不上，都算「不是自编版」，三种情况分别报出来（`missing` / `invalid` / `mismatch`）。
+- 新引擎的版本信息仍读它自己目录里的 `source.properties`（`Pkg.Revision`、`Pkg.BuildId`）；给人看的 ModAVD 版本取自标记文件的 `version`，标记不可用时退回 `Pkg.BuildId`。
+- 更新包校验（`update.checkEmulator`）在包里带 `engine-next` 时同样核对它的启动器、qemu 和标记文件。
+
 ## 3. 调用点清单
 
 搜法：`CurrentPlatform\(\)`、`TargetAPI|SystemImageDir|SystemImageName|QEMUHeadless|\.QEMU\b|\.Emulator\b|QemuDir`、`EmulatorExe\(\)|QemuHeadlessExe\(\)`、`hardware-qemu|bootcompleted\.ini`、`SHM_videmulator|screencap`、`userdata-qemu`、`MemoryChoicesMB|DefaultMemoryMB`。下表是结果里要改的、要特别确认的，以及确认不动的。
@@ -496,7 +518,7 @@ func opsFor(k engine.Kind) engineOps
 - `Platform` 收缩后的组件表：经典系统镜像行不变，新引擎镜像按需下载（`create` 不下载，返回 `not_ready`，见 §7.16）。
 - `EmulatorPresent` / `EmulatorSelfBuilt` / `Components` / `MissingFor` 按引擎。
 - 开机前的两道组件检查用同一个实例引擎：`prepareLaunch`（`internal/emu/launch.go`）和 `precheckBeforeLaunch`（`internal/emu/check.go:99`）都取 `MissingFor(inst.Engine)`，不能一道按实例、一道按默认经典；验收用「只有 API 37、没有 API 34 的根」锁住。
-- 自编版判据按引擎：经典仍是 headless qemu 里的标记；新引擎在自己的可执行文件里找标记（标记名待定）。
+- 自编版判据按引擎：经典仍是 headless qemu 里的标记；新引擎读 `engine-next\modavd-engine.json` 并核对里面记录的文件 SHA-256（§2.7）。
 - `update.checkEmulator` 同样按引擎检查。
 - 完成标准：只有经典实例的根，`check` / `components status` 与改动前一样；有新引擎实例时才要求 API 37 镜像。
 
@@ -698,6 +720,8 @@ func opsFor(k engine.Kind) engineOps
 ### 7.15 旧管理器打开新实例
 
 **已定：接受，文档提醒同一个根不要混用新旧管理器**（做法 A），同时 B2 就写 `engine` 键和 `target=android-37.0`，让旧管理器至少因为镜像不匹配而失败。不靠「旧引擎会拒绝不认识的键」这种赌法（做法 B）：旧二进制改不了，没有完美的修法。
+
+旧版管理器不认识新类型，会把正在运行的新类型实例显示成「已关机」（上机看到的）；不为它做兼容，靠用户自己不在同一个根里混用新旧管理器，退回旧版本之前要先删掉新类型实例。我们要保证的是升级场景里不出现这种情况。
 
 ### 7.16 API 37 镜像由谁下载
 

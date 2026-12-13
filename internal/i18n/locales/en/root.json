@@ -51,5 +51,13 @@
   "这份文件没有被改动；请修好它（JSON 格式）后再试": "This file was not changed; fix it (JSON format) and try again",
   "；ModAVD.app 放在根目录，或 modavd 放在根目录或 tools 文件夹里时会自动找到": "; it is found automatically when ModAVD.app is in the root folder, or modavd is in the root folder or its tools folder",
   "；modavd.exe 放在根目录或根目录的 tools 文件夹里时会自动找到": "; it is found automatically when modavd.exe is in the root folder or its tools folder",
-  "应用列表桌面": "App list launcher"
+  "应用列表桌面": "App list launcher",
+  "在管理器里点「补全组件」并选择新引擎，或运行 tools\\modavd.exe components fetch --engine next；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后从官方渠道下载 Android 37.0 系统镜像（约 2 GB，中断了再运行会接着下），完成后再检查一次": "In the manager click \"Fetch components\" and choose the new engine, or run tools\\modavd.exe components fetch --engine next; it first shows the Android Software Development Kit License Agreement, downloads the Android 37.0 system image from the official source after you type y (about 2 GB; an interrupted run resumes), then check again",
+  "新引擎随 ModAVD 发布包一起提供，不单独下载：请从 https://github.com/ModAVD/ModAVD/releases 重新下载并完整解压发布包，或更新到带新引擎的版本": "The new engine comes with the ModAVD release package and is not downloaded separately: download and fully extract the package again from https://github.com/ModAVD/ModAVD/releases, or update to a version that includes the new engine",
+  "标记文件 %v 不在": "Marker file %v is missing",
+  "标记文件 %v 读不出来或内容不对": "Marker file %v cannot be read or has the wrong content",
+  "标记文件 %v 里记的 SHA-256 和实际文件不一致": "The SHA-256 recorded in marker file %v does not match the actual file",
+  "标记文件 %v 不明": "Marker file %v is unclear",
+  "系统镜像 Android 37.0 Google APIs x86_64": "System image Android 37.0 Google APIs x86_64",
+  "系统镜像（Android 37.0 Google APIs x86_64）": "System image (Android 37.0 Google APIs x86_64)"
 }

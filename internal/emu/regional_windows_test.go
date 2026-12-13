@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
@@ -178,7 +179,7 @@ func TestRegionalLaunchPlanEnv(t *testing.T) {
 		return p
 	}
 	keep := func(p *launchPlan) (string, bool) {
-		return lastEnv(m.emulatorEnv(6, r.ShaderCacheDir(), p.env...), KeepGuestTimeZoneEnv)
+		return lastEnv(mustEmulatorEnv(t, m, engine.Classic, 6, r.ShaderCacheDir(), p.env...), KeepGuestTimeZoneEnv)
 	}
 	first := plan()
 	if !strings.Contains(" "+strings.Join(first.args, " ")+" ", " -timezone Asia/Shanghai ") {

@@ -141,8 +141,11 @@ const (
 	ScreenshotSharedMemory ScreenshotMode = "shm" // SHM_videmulator<console>
 )
 
-// DiskOps says which disk tools an engine supports.
-type DiskOps struct{ Info, Compact, Trim, DownloadDisk, Grow bool }
+// DiskOps says which disk tools an engine supports. Prefetch is the data disk's
+// read-ahead at a start and the launch prefetch after boot (both read the data
+// disk file); the new engine's first version has none of them (ENGINE-DESIGN
+// §7.10).
+type DiskOps struct{ Info, Compact, Trim, DownloadDisk, Grow, Prefetch bool }
 
 // Features are the optional integrations an engine supports.
 type Features struct {
@@ -187,7 +190,7 @@ func classic() Spec {
 		DefaultMemoryMB: 6144,
 		Window:          WindowEmulator,
 		Screenshot:      ScreenshotSharedMemory,
-		Disk:            DiskOps{Info: true, Compact: true, Trim: true, DownloadDisk: true, Grow: true},
+		Disk:            DiskOps{Info: true, Compact: true, Trim: true, DownloadDisk: true, Grow: true, Prefetch: true},
 		Features:        Features{Bridge: true, PlayStore: true, KernelSU: true, GuestLibPatches: true},
 	}
 }
@@ -208,6 +211,11 @@ func next() Spec {
 		GuestABI:    "x86_64",
 		GuestArch:   "x86_64",
 		ConfigKeys:  map[string]string{"trampoline.force_version": "10"},
+		// Per-root process directories (ENGINE-DESIGN §2.6): the new engine's
+		// exit wipes the shared discovery directory, and its launcher checks
+		// that ANDROID_TMP belongs to the current user.
+		LocalAppDataRel: filepath.Join("runtime", "next", "localappdata"),
+		AndroidTmpRel:   filepath.Join("runtime", "next", "tmp"),
 		MemoryChoices: []int{
 			3072, 4096, 6144,
 		},
