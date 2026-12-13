@@ -164,6 +164,12 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	if err != nil {
 		return nil, err
 	}
+	// Every boot goes through here (manual start, create's setup and --resume, a
+	// clone's start, the bridge's boots, the boot watch): refuse an engine this
+	// version cannot boot before any file, overlay or state is touched.
+	if err := requireBootableEngine(inst); err != nil {
+		return nil, err
+	}
 	m.RecoverOverlay(i)
 	if opt.installerXStockRecovery {
 		if !m.installerXStockRecoveryReady(i) {

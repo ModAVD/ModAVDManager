@@ -9,12 +9,14 @@ import (
 	"strings"
 	"testing"
 
+	"modavd/internal/avd"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 )
 
-// TestCreateNextStopsAtFiles: a next create writes the files and returns a
-// stopped, uninitialized instance: B2 does no setup boot (B4/B5 do). The
+// TestCreateNextStopsAtFiles: a next create writes the files and returns an
+// instance that is not created yet (waiting for its init): B2 does no setup
+// boot (B4/B5 do), so it reuses a classic interrupted create's state. The
 // preview switch gates it before anything is written, and the API 37 image
 // has to be there.
 func TestCreateNextStopsAtFiles(t *testing.T) {
@@ -42,11 +44,15 @@ func TestCreateNextStopsAtFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Engine != "next" || info.Status != StatusOffline || info.Creation != "" || info.Initialized {
-		t.Fatalf("info = %+v, want a stopped, uninitialized next instance", info)
+	if info.Engine != "next" || info.Status != StatusCreateFailed || info.Creation != creationFailed ||
+		info.Initialized || !strings.Contains(info.CreationError, "这个版本还不能初始化新引擎的实例") {
+		t.Fatalf("info = %+v, want a next instance waiting for its init", info)
 	}
 	if info.Config.MemoryMB != 6144 {
 		t.Errorf("memory = %d", info.Config.MemoryMB)
+	}
+	if info.Config.DataDiskMode != avd.DataDiskManual {
+		t.Errorf("data disk mode = %q, want a fixed disk", info.Config.DataDiskMode)
 	}
 	entries, err := os.ReadDir(info.Path)
 	if err != nil {
@@ -58,10 +64,84 @@ func TestCreateNextStopsAtFiles(t *testing.T) {
 		}
 	}
 	meta := m.Root.InstanceMeta(info.Index)
-	if v, _ := meta.Get("creationState").Str(); v != "" {
-		t.Errorf("creationState = %q, want none", v)
+	if v, _ := meta.Get("creationState").Str(); v != creationFailed {
+		t.Errorf("creationState = %q, want %q", v, creationFailed)
+	}
+	if v, _ := meta.Get(avd.DataDiskModeKey).Str(); v != avd.DataDiskManual {
+		t.Errorf("dataDiskMode = %q, want %q", v, avd.DataDiskManual)
 	}
 	if v, _ := meta.Get("engine").Str(); v != "next" {
 		t.Errorf("engine key = %q", v)
+	}
+}
+
+// TestNextBootEntriesRefused: until B4/B5, every entry that would boot (or
+// prepare a boot of) a next instance refuses before touching a file, overlay,
+// setting or marker: start, create --resume, the bridge (install / uninstall /
+// verify / restore) and the Play Store / KernelSU entries.
+func TestNextBootEntriesRefused(t *testing.T) {
+	m, _ := opsTestManager(t)
+	ctx := context.Background()
+	t.Setenv(engine.PreviewEnv, "1")
+	spec, ok := engine.For(engine.Next)
+	if !ok {
+		t.Skip("the new engine is Windows-only")
+	}
+	if err := os.MkdirAll(filepath.Join(m.Root.RuntimeSDK(), spec.ImageSysdir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	created, err := m.Create(ctx, CreateRequest{Engine: engine.Next})
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := created.Index
+	metaBefore, err := os.ReadFile(m.Root.MetadataPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockKinds := []string{"start", "stop", "bridge"}
+	locksBefore := map[string]bool{}
+	for _, kind := range lockKinds {
+		locksBefore[kind] = fileOrDirExists(m.lockPath(i, kind))
+	}
+	check := func(name string, err error, want string) {
+		t.Helper()
+		if errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want Unsupported with %q", name, err, want)
+		}
+	}
+
+	_, err = m.Start(ctx, i, StartOptions{})
+	check("start", err, "这个版本还不能开新引擎的实例")
+	for _, kind := range lockKinds {
+		if got := fileOrDirExists(m.lockPath(i, kind)); got != locksBefore[kind] {
+			t.Errorf("start changed the %s lock (before %v, after %v)", kind, locksBefore[kind], got)
+		}
+	}
+
+	idx := i
+	_, err = m.Create(ctx, CreateRequest{Engine: engine.Next, Index: &idx, Resume: true})
+	check("create --resume", err, "这个版本还不能初始化新引擎的实例")
+
+	for _, action := range []string{"install", "uninstall", "verify", "restore"} {
+		_, err := m.Bridge(ctx, i, action)
+		check("bridge "+action, err, "新引擎第一版不支持执行桥")
+	}
+	if fileOrDirExists(bridgeMarker(m.Root, i)) {
+		t.Error("bridge wrote its boot marker")
+	}
+	if m.Root.InstanceMeta(i).Has(bridgeMetaKey) {
+		t.Error("bridge wrote its setting")
+	}
+
+	check("play store", m.PlayStoreCheck(i, "install"), "Google Play 商店")
+	check("kernelsu", m.KernelSUCheck(i, "install"), "KernelSU")
+
+	metaAfter, err := os.ReadFile(m.Root.MetadataPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(metaAfter) != string(metaBefore) {
+		t.Errorf("metadata changed:\n got %s\nwant %s", metaAfter, metaBefore)
 	}
 }
