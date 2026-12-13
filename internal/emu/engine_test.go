@@ -2,10 +2,41 @@ package emu
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
+	"modavd/internal/avd"
 	"modavd/internal/engine"
 )
+
+// TestStrictEngine: the one engine check of the entry points refuses anything
+// this version does not know - an unknown value and a key that was there but
+// not a string (Unknown) alike - while no key stays classic.
+func TestStrictEngine(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		kind engine.Kind
+		want string
+	}{
+		{"absent", "", ""},
+		{"classic", engine.Classic, ""},
+		{"unclear", engine.Unknown, "引擎不明"},
+		{"unknown", engine.Kind("bogus"), `未知引擎 "bogus"`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			spec, err := strictEngine(&avd.Instance{Index: 3, Engine: c.kind})
+			if c.want == "" {
+				if err != nil || spec.Kind != engine.Classic {
+					t.Fatalf("strictEngine(%q) = %+v, %v", c.kind, spec, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("strictEngine(%q) error = %v, want %q", c.kind, err, c.want)
+			}
+		})
+	}
+}
 
 // TestOpsForClassic: the dispatcher's classic row is the existing functions.
 func TestOpsForClassic(t *testing.T) {

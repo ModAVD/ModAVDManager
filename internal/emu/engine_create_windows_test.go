@@ -12,6 +12,8 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/jsonord"
+	"modavd/internal/root"
 )
 
 // TestCreateNextStopsAtFiles: a next create writes the files and returns an
@@ -143,5 +145,85 @@ func TestNextBootEntriesRefused(t *testing.T) {
 	}
 	if string(metaAfter) != string(metaBefore) {
 		t.Errorf("metadata changed:\n got %s\nwant %s", metaAfter, metaBefore)
+	}
+}
+
+// TestInvalidEngineEntriesRefused: instances.<i>.engine that is there but not a
+// string is "engine unclear", not classic. The instance is still listed (engine
+// reported as unknown), but create --resume and start refuse it before a boot,
+// a lock or a metadata write.
+func TestInvalidEngineEntriesRefused(t *testing.T) {
+	m, _ := opsTestManager(t)
+	ctx := context.Background()
+	created, err := m.Create(ctx, CreateRequest{filesOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := created.Index
+	// An instance waiting for its init (what a create that stopped half way
+	// leaves) whose engine field was corrupted to a number.
+	if err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
+		meta.Set(root.InstanceEngineKey, jsonord.NewInt(1))
+		meta.Set("creationState", jsonord.NewString(creationFailed))
+		meta.Set("creationError", jsonord.NewString("test: waiting for init"))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	metaBefore, err := os.ReadFile(m.Root.MetadataPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	locksBefore := map[string]bool{}
+	for _, kind := range []string{"create", "start", "stop", "bridge"} {
+		locksBefore[kind] = fileOrDirExists(m.lockPath(i, kind))
+	}
+	h := &createHooks{}
+	h.install(t)
+
+	idx := i
+	_, err = m.Create(ctx, CreateRequest{Index: &idx, Resume: true})
+	if errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "引擎不明") {
+		t.Fatalf("create --resume: %v, want Unsupported saying the engine is unclear", err)
+	}
+	if len(h.order) != 0 {
+		t.Errorf("create --resume ran a boot: %v", h.order)
+	}
+	_, err = m.Start(ctx, i, StartOptions{})
+	if errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "引擎不明") {
+		t.Fatalf("start: %v, want Unsupported saying the engine is unclear", err)
+	}
+	// The disk entries share the same check, before the overlay is looked at.
+	if _, err := m.DiskInfo(ctx, i); errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "引擎不明") {
+		t.Errorf("disk info: %v, want Unsupported saying the engine is unclear", err)
+	}
+	for kind, before := range locksBefore {
+		if got := fileOrDirExists(m.lockPath(i, kind)); got != before {
+			t.Errorf("the %s lock changed (before %v, after %v)", kind, before, got)
+		}
+	}
+	metaAfter, err := os.ReadFile(m.Root.MetadataPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(metaAfter) != string(metaBefore) {
+		t.Errorf("metadata changed:\n got %s\nwant %s", metaAfter, metaBefore)
+	}
+
+	list, err := m.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got *InstanceInfo
+	for k := range list.Instances {
+		if list.Instances[k].Index == i {
+			got = &list.Instances[k]
+		}
+	}
+	if got == nil {
+		t.Fatalf("instance %d is not listed", i)
+	}
+	if got.Engine != string(engine.Unknown) {
+		t.Errorf("listed engine = %q, want %q (never classic)", got.Engine, engine.Unknown)
 	}
 }
