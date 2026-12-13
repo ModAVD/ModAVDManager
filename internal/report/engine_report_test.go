@@ -1,0 +1,180 @@
+package report
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"modavd/internal/engine"
+	"modavd/internal/jsonord"
+	"modavd/internal/root"
+	"modavd/internal/testutil"
+)
+
+// instanceFixture makes a minimal root with mas_1.ini and mas_1.avd holding files. engineValue is what
+// instances.1.engine gets ("" = the key is not written).
+func instanceFixture(t *testing.T, engineValue string, files map[string]string) (dir, avdDir string, ini os.FileInfo) {
+	t.Helper()
+	dir = testutil.TempDir(t)
+	avdDir = filepath.Join(dir, root.AvdDir)
+	instDir := filepath.Join(avdDir, "mas_1.avd")
+	if err := os.MkdirAll(instDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range files {
+		if err := os.WriteFile(filepath.Join(instDir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	iniPath := filepath.Join(avdDir, "mas_1.ini")
+	if err := os.WriteFile(iniPath, []byte("path=mas_1.avd\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	meta := `{}`
+	if engineValue != "" {
+		meta = `{"instances":{"1":{"engine":` + engineValue + `}}}`
+	}
+	if err := os.WriteFile(filepath.Join(dir, root.MetadataFile), []byte(meta), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(iniPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir, avdDir, st
+}
+
+// TestInstanceFilesPerEngine: a classic instance keeps its exact file table and no engine line; a next instance
+// names its engine, needs only its own files (missing classic runtime files are not "broken") and says which checks
+// do not apply.
+func TestInstanceFilesPerEngine(t *testing.T) {
+	for _, c := range []struct {
+		name        string
+		engineValue string
+		kind        engine.Kind
+	}{
+		{"classic", "", engine.Classic},
+		{"next", `"next"`, engine.Next},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir, avdDir, ini := instanceFixture(t, c.engineValue, map[string]string{
+				"config.ini": "hw.ramSize=6144\nhw.cpu.ncore=6\nhw.lcd.width=1920\nhw.lcd.height=1080\nhw.lcd.density=280\nimage.sysdir.1=system-images\\x\\\n",
+			})
+			col := &collector{root: dir, stage: testutil.TempDir(t)}
+			if err := col.instanceFilesOf(avdDir, ini, "mas_1", c.kind); err != nil {
+				t.Fatal(err)
+			}
+			got := strings.Join(col.lines, "\n")
+			if c.kind == engine.Next {
+				if !strings.Contains(got, "mas_1：引擎 新引擎（next）") || !strings.Contains(got, "不适用") {
+					t.Errorf("next summary has no engine note:\n%s", got)
+				}
+			} else {
+				if strings.Contains(got, "引擎") || strings.Contains(got, "不适用") {
+					t.Errorf("classic summary changed:\n%s", got)
+				}
+				if _, err := os.Stat(filepath.Join(col.stage, root.AvdDir, "mas_1.avd", "config.ini")); err != nil {
+					t.Errorf("classic config.ini not collected: %v", err)
+				}
+			}
+			if strings.Contains(got, "残缺") {
+				t.Errorf("missing classic runtime files counted as broken:\n%s", got)
+			}
+		})
+	}
+}
+
+// TestInstanceFilesNextBrokenNamesItsOwnFiles: an empty next instance dir is reported against the next engine's
+// file table, not the classic one.
+func TestInstanceFilesNextBrokenNamesItsOwnFiles(t *testing.T) {
+	dir, avdDir, ini := instanceFixture(t, `"next"`, nil)
+	col := &collector{root: dir, stage: testutil.TempDir(t)}
+	if err := col.instanceFilesOf(avdDir, ini, "mas_1", engine.Next); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(col.lines, "\n")
+	if !strings.Contains(got, "config.ini 一个都没有") || strings.Contains(got, "hardware-qemu.ini") {
+		t.Errorf("broken next instance:\n%s", got)
+	}
+}
+
+// TestStaleScreenshotShmSkipsNextEngine: the classic screenshot region check does not run for a next instance.
+func TestStaleScreenshotShmSkipsNextEngine(t *testing.T) {
+	c := &collector{
+		h:         shmHost{shms: map[string][]Process{"SHM_videmulator20000": nil}},
+		instances: []string{"mas_0", "mas_1"},
+		engines:   map[int]engine.Kind{1: engine.Next},
+		plan:      root.PortPlan{Base: 20000},
+	}
+	c.staleScreenshotShm()
+	got := strings.Join(c.lines, "\n")
+	if !strings.Contains(got, "mas_0：SHM_videmulator20000") {
+		t.Errorf("classic instance not checked:\n%s", got)
+	}
+	if strings.Contains(got, "mas_1") {
+		t.Errorf("next instance checked:\n%s", got)
+	}
+}
+
+// TestEmulatorProcesses: the running-process section takes both engines' qemu and launcher and the window program,
+// and reads the instance and console port from each command line shape.
+func TestEmulatorProcesses(t *testing.T) {
+	for name, want := range map[string]bool{
+		"qemu-system-x86_64.exe":          true,
+		"qemu-system-x86_64-headless.exe": true,
+		"emulator.exe":                    true,
+		"fishtank.exe":                    true,
+		"FISHTANK.EXE":                    true,
+		"adb.exe":                         false,
+		"ModAVD.exe":                      false,
+	} {
+		if got := emulatorProcessName(name); got != want {
+			t.Errorf("emulatorProcessName(%q) = %v, want %v", name, got, want)
+		}
+	}
+	for _, c := range []struct {
+		cmd  string
+		avd  string
+		port int
+	}{
+		{`C:\x\sdk\emulator\qemu\windows-x86_64\qemu-system-x86_64.exe -avd mas_1 -ports 20010,20011`, "mas_1", 20010},
+		{`C:\x\sdk\emulator\emulator.exe -avd mas_2`, "mas_2", 0},
+		{`C:\x\sdk\emulator\fishtank.exe @mas_3 -fishtank 20030 -verbose`, "mas_3", 20030},
+		{`C:\x\nothing.exe`, "", 0},
+	} {
+		avd, port := emulatorTarget(c.cmd)
+		if avd != c.avd || port != c.port {
+			t.Errorf("emulatorTarget(%q) = %q, %d; want %q, %d", c.cmd, avd, port, c.avd, c.port)
+		}
+	}
+}
+
+// TestInstanceKindOf: a missing key or a non-string value is classic; an unknown string is kept.
+func TestInstanceKindOf(t *testing.T) {
+	with := func(v *jsonord.Value) *jsonord.Value {
+		o := jsonord.NewObject()
+		o.Obj().Set(root.InstanceEngineKey, v)
+		return o
+	}
+	instances := map[string]*jsonord.Value{
+		"1": with(jsonord.NewString("next")),
+		"2": with(jsonord.NewString("bogus")),
+		"3": with(jsonord.NewInt(1)),
+		"4": with(jsonord.NewString("classic")),
+	}
+	for idx, want := range map[string]engine.Kind{"1": engine.Next, "2": "bogus", "3": engine.Classic, "4": engine.Classic, "9": engine.Classic} {
+		if got := instanceKindOf(instances, idx); got != want {
+			t.Errorf("instanceKindOf(%q) = %q, want %q", idx, got, want)
+		}
+	}
+	if got := engineNoteOf(engine.Next); got != "（新引擎）" {
+		t.Errorf("engineNoteOf(next) = %q", got)
+	}
+	if got := engineNoteOf(engine.Classic); got != "" {
+		t.Errorf("engineNoteOf(classic) = %q", got)
+	}
+	if got := engineLabel("bogus"); !strings.Contains(got, "未知引擎") {
+		t.Errorf("engineLabel(bogus) = %q", got)
+	}
+}

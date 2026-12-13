@@ -27,6 +27,7 @@ import (
 	"modavd/internal/buildinfo"
 	"modavd/internal/components"
 	"modavd/internal/diagnostics"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
@@ -132,8 +133,9 @@ type collector struct {
 	problems []string
 	timings  []string
 
-	instances         []string // every <name>.ini in avd\
-	sdkDir            string   // as mas-avd.json / the root gives it (shown)
+	instances         []string            // every <name>.ini in avd\
+	engines           map[int]engine.Kind // instances.<i>.engine; a missing index is classic
+	sdkDir            string              // as mas-avd.json / the root gives it (shown)
 	sdkSource         string
 	adbPort           int
 	plan              root.PortPlan // mas-avd.json's portBase (ModAVD/ModAVD#75); the script's PORT_BASE otherwise
@@ -596,9 +598,24 @@ func (c *collector) accelCheck() error {
 	exe := filepath.Join(c.sdkDir, "emulator", "emulator.exe")
 	if !exists(filepath.Join(c.sdk(), "emulator", "emulator.exe")) {
 		c.L("跳过：没有 " + exe)
-		return nil
+	} else if err := c.accelCheckExe(filepath.Join(c.sdk(), "emulator", "emulator.exe")); err != nil {
+		return err
 	}
-	r, err := c.h.Run(c.ctx, filepath.Join(c.sdk(), "emulator", "emulator.exe"), []string{"-accel-check"}, accelTimeout)
+	// The new engine has its own launcher: check it too when it is installed. A root with only the classic engine
+	// reads exactly as before.
+	next := filepath.Join(c.sdk(), "emulator", "engine-next", "emulator.exe")
+	if exists(next) {
+		c.L("新引擎：")
+		if err := c.accelCheckExe(next); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// accelCheckExe runs one launcher's -accel-check and writes its exit code and output lines.
+func (c *collector) accelCheckExe(exe string) error {
+	r, err := c.h.Run(c.ctx, exe, []string{"-accel-check"}, accelTimeout)
 	if err != nil {
 		return err
 	}
@@ -634,8 +651,18 @@ func (c *collector) antivirus() error {
 
 // ---- 3. 实例 ----------------------------------------------------------------------------------------------------
 
-// avdFiles are the instance files collected; never the disk images, snapshots or data next to them.
+// avdFiles are the classic engine's instance files collected; never the disk images, snapshots or data next to them.
+// The new engine has its own table (avdFilesFor): its runtime files are not the classic ones.
 var avdFiles = []string{"config.ini", "hardware-qemu.ini", "emulator-user.ini"}
+
+// avdFilesFor is the instance files of an engine that decide whether its instance is broken. The new engine's set is
+// only what is known now: config.ini. B4/B5 add its runtime files.
+func avdFilesFor(k engine.Kind) []string {
+	if k == engine.Next {
+		return []string{"config.ini"}
+	}
+	return avdFiles
+}
 
 func (c *collector) instanceFiles() error {
 	c.section("实例")
@@ -670,8 +697,17 @@ func (c *collector) instanceFiles() error {
 	for _, ini := range inis {
 		c.instances = append(c.instances, strings.TrimSuffix(ini.Name(), filepath.Ext(ini.Name())))
 	}
+	// One metadata snapshot: an unreadable mas-avd.json reads as no metadata (every instance classic), as avd.List
+	// does. A missing engine key is classic.
+	instancesMeta := (&root.Root{Dir: c.root}).MetadataLoose().Obj().Get("instances").Obj()
+	c.engines = map[int]engine.Kind{}
 	for k, ini := range inis {
 		name := c.instances[k]
+		kind := engine.Classic
+		if i, ok := instanceIndexOf(name); ok {
+			kind = instanceEngineOf(instancesMeta, i)
+			c.engines[i] = kind
+		}
 		if c.diagnostics != nil {
 			if i, ok := diagnosticIndex(name); ok {
 				state := c.diagnostics[i]
@@ -687,7 +723,7 @@ func (c *collector) instanceFiles() error {
 			}
 		}
 		// one at a time: a broken instance is written down and the next one collected
-		if err := c.instanceFilesOf(avdDir, ini, name); err != nil {
+		if err := c.instanceFilesOf(avdDir, ini, name, kind); err != nil {
 			c.L(fmt.Sprintf("%s：收集这台实例时出错：%s", name, errText(err)))
 			c.problems = append(c.problems, "实例 "+name+"："+errText(err))
 		}
@@ -714,9 +750,12 @@ func (c *collector) instanceFiles() error {
 	return nil
 }
 
-func (c *collector) instanceFilesOf(avdDir string, ini fs.FileInfo, name string) error {
+func (c *collector) instanceFilesOf(avdDir string, ini fs.FileInfo, name string, kind engine.Kind) error {
 	if _, err := copyShared(filepath.Join(avdDir, ini.Name()), filepath.Join(c.stage, root.AvdDir, ini.Name()), 0); err != nil {
 		return err
+	}
+	if kind != engine.Classic {
+		c.L(fmt.Sprintf("%s：引擎 %s", name, engineLabel(kind)))
 	}
 	dir := filepath.Join(avdDir, name+".avd")
 	if !exists(dir) {
@@ -727,14 +766,15 @@ func (c *collector) instanceFilesOf(avdDir string, ini fs.FileInfo, name string)
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return err
 	}
+	files := avdFilesFor(kind)
 	var present []string
-	for _, fn := range avdFiles {
+	for _, fn := range files {
 		if isFile(filepath.Join(dir, fn)) {
 			present = append(present, fn)
 		}
 	}
 	if len(present) == 0 {
-		c.L(fmt.Sprintf("%[1]s：残缺——%[1]s.avd 里 config.ini、hardware-qemu.ini、emulator-user.ini 一个都没有（多半是删实例删到一半）", name))
+		c.L(fmt.Sprintf("%[1]s：残缺——%[1]s.avd 里 %[2]s 一个都没有（多半是删实例删到一半）", name, strings.Join(files, "、")))
 	} else {
 		cfg, err := readProps(filepath.Join(dir, "config.ini"))
 		if err != nil {
@@ -748,11 +788,17 @@ func (c *collector) instanceFilesOf(avdDir string, ini fs.FileInfo, name string)
 		}
 	}
 	if isFile(filepath.Join(dir, "modavd-ramdisk.img")) {
-		if isFile(filepath.Join(dir, "modavd-ramdisk.img.json")) {
+		switch {
+		case kind == engine.Next:
+			c.L("  KernelSU：新引擎不适用")
+		case isFile(filepath.Join(dir, "modavd-ramdisk.img.json")):
 			c.L("  KernelSU：有实例 ramdisk 和构建记录")
-		} else {
+		default:
 			c.L("  KernelSU：找到没有构建记录的实例 ramdisk")
 		}
+	}
+	if kind == engine.Next {
+		c.L("  只对经典引擎有意义的检查（截图共享内存残留、经典运行时文件）不适用")
 	}
 	if line := clocksourceLine(avdDir, name); line != "" {
 		c.L("  " + line)
@@ -836,9 +882,33 @@ func orDash(s string) string {
 }
 
 var (
-	avdArg   = regexp.MustCompile(`(?i)(?:^|\s)-avd\s+"?([^\s"]+)`)
-	portsArg = regexp.MustCompile(`(?i)(?:^|\s)-ports?\s+"?([0-9]+)`)
+	avdArg          = regexp.MustCompile(`(?i)(?:^|\s)-avd\s+"?([^\s"]+)`)
+	portsArg        = regexp.MustCompile(`(?i)(?:^|\s)-ports?\s+"?([0-9]+)`)
+	avdAtArg        = regexp.MustCompile(`(?i)(?:^|\s)@([^\s"]+)`)
+	fishtankPortArg = regexp.MustCompile(`(?i)(?:^|\s)-fishtank\s+"?([0-9]+)`)
 )
+
+// emulatorProcessName: a process of either engine's emulator: qemu, the launcher or the window program.
+func emulatorProcessName(name string) bool {
+	return hasPrefixFold(name, "qemu-system") || strings.EqualFold(name, "emulator.exe") ||
+		strings.EqualFold(name, "fishtank.exe")
+}
+
+// emulatorTarget is the instance and console port a process command line names: -avd/-ports for qemu and the
+// launcher, @<avd>/-fishtank for the window program. 0 when it names none.
+func emulatorTarget(cmd string) (avd string, port int) {
+	if m := avdArg.FindStringSubmatch(cmd); m != nil {
+		avd = m[1]
+	} else if m := avdAtArg.FindStringSubmatch(cmd); m != nil {
+		avd = m[1]
+	}
+	if m := portsArg.FindStringSubmatch(cmd); m != nil {
+		port, _ = strconv.Atoi(m[1])
+	} else if m := fishtankPortArg.FindStringSubmatch(cmd); m != nil {
+		port, _ = strconv.Atoi(m[1])
+	}
+	return avd, port
+}
 
 // otherRootsInstance excludes a same-named qemu on another root's console port, including from the default plan.
 // A missing -port/-ports remains inconclusive and is kept, as in the original script.
@@ -927,6 +997,10 @@ func (c *collector) staleScreenshotShm() {
 		if !ok || err != nil || idx < 0 || slices.ContainsFunc(c.running, func(t liveTarget) bool { return strings.EqualFold(t.name, name) }) {
 			continue
 		}
+		// Only the classic engine's screenshot region: the new engine's checks are its own (B8: not applicable).
+		if k, known := c.engines[idx]; known && k != engine.Classic {
+			continue
+		}
 		shm := fmt.Sprintf("SHM_videmulator%d", c.plan.Console(idx))
 		exists, holders, err := s.ScreenshotShm(shm)
 		if !exists {
@@ -955,7 +1029,9 @@ func (c *collector) staleScreenshotShm() {
 
 func (c *collector) runningAndAdb() error {
 	c.section("正在运行的 qemu-system 进程")
-	qs, err := c.h.Processes(func(name string) bool { return hasPrefixFold(name, "qemu-system") })
+	// The emulator's processes: qemu (both engines), the launcher (both engines, emulator.exe) and the new
+	// engine's window program (fishtank.exe, ENGINE-DESIGN §7.7).
+	qs, err := c.h.Processes(emulatorProcessName)
 	if err != nil {
 		return err
 	}
@@ -965,14 +1041,7 @@ func (c *collector) runningAndAdb() error {
 	var running []liveTarget
 	for _, q := range qs {
 		cmd := q.CommandLine
-		avd := ""
-		if m := avdArg.FindStringSubmatch(cmd); m != nil {
-			avd = m[1]
-		}
-		port := 0
-		if m := portsArg.FindStringSubmatch(cmd); m != nil {
-			port, _ = strconv.Atoi(m[1])
-		}
+		avd, port := emulatorTarget(cmd)
 		if c.opt.Instances != nil && (!c.opt.includesName(avd) || otherRootsInstance(c.plan, avd, port)) {
 			if cmd == "" && len(c.instances) > 0 {
 				c.cmdlineUnreadable = true
@@ -2031,6 +2100,42 @@ func diagnosticIndex(name string) (int, bool) {
 	}
 	i, err := strconv.Atoi(name[len(root.AvdNamePrefix):])
 	return i, err == nil && root.ValidIndex(i) && strings.EqualFold(name, root.AvdName(i))
+}
+
+// instanceIndexOf is the index an instance name stands for, also of a non-canonical spelling (mas_03,
+// MAS_3.INI), as avd.List counts them. Unlike diagnosticIndex it does not require the canonical name.
+func instanceIndexOf(name string) (int, bool) {
+	if !strings.HasPrefix(strings.ToLower(name), root.AvdNamePrefix) {
+		return 0, false
+	}
+	i, err := strconv.Atoi(name[len(root.AvdNamePrefix):])
+	return i, err == nil
+}
+
+// instanceEngineOf is index i's engine as avd.List reads it: a missing key is classic, and so is a non-string value
+// (never hide the instance for it).
+func instanceEngineOf(instancesMeta *jsonord.Obj, i int) engine.Kind {
+	k, _ := engine.Of(instancesMeta.Get(strconv.Itoa(i)).Obj())
+	if k == "" {
+		return engine.Classic
+	}
+	return k
+}
+
+// engineLabel names an engine for the summary: its display name and raw value, or that it is unknown.
+func engineLabel(k engine.Kind) string {
+	if spec, _ := engine.For(k); spec.Name != "" {
+		return fmt.Sprintf("%s（%s）", spec.Name, k)
+	}
+	return fmt.Sprintf("未知引擎（%q）", string(k))
+}
+
+// engineShort is the display name alone, for a line that already has parentheses.
+func engineShort(k engine.Kind) string {
+	if spec, _ := engine.For(k); spec.Name != "" {
+		return spec.Name
+	}
+	return fmt.Sprintf("未知引擎 %q", string(k))
 }
 
 // copyBounded copies at most the size planned for this file, even if a live source grows.
