@@ -215,7 +215,13 @@ func parseLDPlayer(body vendorObject, opts VendorOptions) (vendorProfile, error)
 		}
 		controls = append(controls, control)
 	}
-	return vendorProfile{viewport: sourceViewport, application: application, controls: controls}, nil
+	// Omitting hireslatency changes the duration of a tap. Only offer the
+	// measured short-tap settings on windows that can edit and run them.
+	latency, explicit := config.integer("hireslatency")
+	caps := opts.Capabilities
+	drafts := opts.OfferDrafts && oneShotStandard && explicit && latency == 0 && caps.Protocol == 1 &&
+		slices.Contains(caps.Execute, "keymap.v1") && slices.Contains(caps.Edit, "keymap.v1")
+	return vendorProfile{viewport: sourceViewport, application: application, controls: controls, offerDrafts: drafts}, nil
 }
 
 func ldPlayerWheelDefaults(config vendorObject) bool {

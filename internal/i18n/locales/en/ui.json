@@ -1,5 +1,8 @@
 {
   "缺少预览候选校验值": "Missing the checksum of the reviewed candidate",
+  "改写的操作只能另存为方案文件": "Modified controls can only be saved to a separate profile file",
+  "要改写的操作编号无效": "Invalid number for the control to change",
+  "请重新确认改写选项": "Review the selected changes again",
   "%d 个应用": "%d apps",
   "%s 不是 .apk 安装包（.xapk、拆分安装包暂不支持）": "%s is not an .apk package (.xapk and split packages are not supported yet)",
   "%s 不是普通文件夹，不删": "%s is not a regular folder, not deleting it",

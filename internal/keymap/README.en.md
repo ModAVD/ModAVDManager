@@ -86,9 +86,18 @@ A press phase containing only adjacent `key-down K` and `key-up K` instructions 
 
 The LDPlayer preview can label fixed points, tap sequences, key references, key release actions, multi-touch, and mouse input. When a key reference uniquely matches a trigger in the source profile, the preview shows the target row number. The preview omits the source macro text.
 
-Expand **Macro steps and cumulative waits** to see each step’s source line and the sum of preceding `wait` instructions. The press and release phases each start at zero. For example, `touch`, `wait 47`, `touch`, `wait 83`, `touch` gives offsets of 0, 47 and 130 ms for the three touches. LDPlayer settings, repeated presses and occupied contacts can affect actual event times. In an isolated LDPlayer 14.0.39.0 instance, the two touches separated by the same `wait 163` started 161–165 ms apart with `hireslatency` set to 0 and 226–242 ms apart with that field omitted.
+Expand **Macro steps and cumulative waits** to see source lines, coordinates, time arguments, reference targets and the sum of preceding `wait` instructions. The press and release phases each start at zero. For example, `touch`, `wait 47`, `touch`, `wait 83`, `touch` gives offsets of 0, 47 and 130 ms for the three touches. LDPlayer settings, repeated presses and occupied contacts can affect actual event times. In an isolated LDPlayer 14.0.39.0 instance, the two touches separated by the same `wait 163` started 161–165 ms apart with `hireslatency` set to 0 and 226–242 ms apart with that field omitted.
 
-The two-tap macros with waits of 12, 30, or 163 milliseconds in the tested LDPlayer profile remain preview-only. In rapid bursts of 3 to 6 presses, LDPlayer kept every trigger and produced 6 to 12 taps. ModAVD's `sequence` ignores another press of the same binding during playback. The preview reports the incompatible behavior.
+Compatible imports skip the two-tap macros with waits of 12, 30, or 163 milliseconds in the tested profile. In rapid bursts of 3 to 6 presses, LDPlayer kept every trigger and produced 6 to 12 taps. ModAVD's `sequence` ignores another press of the same binding during playback and stops on focus loss.
+
+In the manager, select each change you accept and save a separate profile. The file includes the compatible bindings and the selected changes. Changing the selection resets confirmation of any remaining omissions. Saving leaves the instance untouched. Import the file separately in a version that supports its actions. Older versions may reject tap sequences or guest keys.
+
+The manager offers these changes only when the source explicitly sets `hireslatency=0`, the target window can execute and edit `keymap.v1`, and the controls pass layout, conflict and option checks.
+
+- Two distinct fixed points separated by one of the waits above can become a tap sequence when `size` matches the reference display. Each tap lasts 2 ms, with 2 ms deducted from the intervening wait. Coordinates are normalized to the last pixel on each axis, as in the window editor.
+- A stationary curve bound directly to Escape also requires guest Escape support. Holding guest Esc may trigger repeats. Losing focus or pulsing guest Esc through another binding releases it.
+
+For the #402 sample, a compatible instance offers R, T, Y and 0 in addition to the four compatible bindings. Selecting all four changes produces a file with eight bindings and eleven omissions.
 
 In an isolated LDPlayer 14.0.39.0 instance, a second binding completed both taps while the first was waiting. With a 2 ms wait after a multi-touch release instruction, the next tap overlapped four active contacts. In a separate test, a tap after an 800 ms wait still occurred while the window was out of focus. ModAVD clears input on focus loss, so these macros remain preview-only.
 

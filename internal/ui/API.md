@@ -54,6 +54,12 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 
 雷电宏通过语法检查后，预览行可带 `macroTimeline`。每步包含原始行号 `line`、阶段 `phase`（`down` 或 `up`）、指令 `op` 和本阶段内此前各条 `wait` 的累计毫秒数 `offsetMs`。按指令附带规范化的 `key`、触点编号 `slot` 或本次等待时长 `waitMs`。相同偏移的步骤按源顺序排列。该字段仅描述源程序，导入以 `supported` 和候选方案为准。
 
+步骤还可带源坐标 `from`、`to`（均为 `[x, y]`）、点按时间参数 `touchTimeMs` 和引用的目标行号 `targetRow`。仅当引用唯一指向另一行时才有行号。坐标保留源参数，即使有越界诊断也不裁切。`touchTimeMs` 不能用作原生动作的按住时长。
+
+若实例支持改写，雷电预览会返回 `draftHash`，相应行提供可选的原生动作 `rewrite`。这些行仍为 `supported=false`，保留原有原因，不计入 `candidate`。逐项确认行为差异后，向 `POST /api/instances/{i}/keymap/vendor-draft` 重发预览参数和文件（本机来源只传相同的来源参数），附上 `draftHash`，每个所选行传一个 `rewrite=N`（从 1 开始）。至少选一行，不能重复。仍有省略项时须传 `allowPartial=1`。
+
+服务端重读来源，核对原始内容、目标实例、预览选项、窗口能力和改写结果。摘要不符时返回 409，须重新预览。成功时返回含兼容项和所选改写的原生交换文件，不写实例，无需 `revision` 或 `candidateHash`。实例的 `keymap/import` 拒绝 `draftHash` 和 `rewrite`。
+
 通过校验的 `size W H` 加单条 `touch X Y` 可返回 `sourcePoint: [x, y]`。两个整像素坐标用 `X/W` 和 `Y/H` 估算该操作在参考画面上的落点。缺少 `size` 或包含其他操作时省略该字段。带时间参数的 `touch X Y T` 还要求 `size` 与参考画面宽高一致。带落点的宏仅可预览，导入时省略。Android 动态更改显示尺寸后，实际客体坐标可能不同。
 
 宏返回落点时，预览会在 `touch` 指令所在行给出诊断。无时间参数的 `touch X Y` 报告 `unmapped_tap_retrigger`，表示尚未验证能同时保留短触点和密集重按的原生点按设置。带时间参数的 `touch X Y T` 报告 `unmapped_touch_time`，表示 `T` 不能直接用作原生点按的触点持续时长。
