@@ -11,36 +11,93 @@ import (
 	"modavd/internal/root"
 )
 
+// strictEngine is the one engine check of every entry point that acts on an
+// instance: boot, resume, the execution bridge, Play Store, KernelSU and the
+// disk tools. It returns the engine's description only when this version knows
+// the engine and this host can run it. An unknown engine, and a value that is
+// there but not an engine name at all (instances.<i>.engine not a string,
+// engine.Unknown), are refused here, before the caller touches any file,
+// overlay or state.
+func strictEngine(in *avd.Instance) (engine.Spec, error) {
+	spec, hostOK := engine.For(in.Engine)
+	if spec.Kind == "" {
+		return engine.Spec{}, unknownEngine(in)
+	}
+	if !hostOK {
+		return spec, errs.Newf(errs.Unsupported, "这台电脑上跑不了%s（新引擎第一版只支持 Windows）", spec.Name)
+	}
+	return spec, nil
+}
+
+// unknownEngine refuses an instance whose engine value this version does not
+// know. A key that is there but not a string is its own case: it must never
+// read as the classic engine, which is what no key at all means.
+func unknownEngine(in *avd.Instance) error {
+	if in.Engine == engine.Unknown {
+		return errs.Newf(errs.Unsupported,
+			"实例 %d 的引擎不明：%s 里 instances.%d.engine 不是可识别的引擎名（只认识 classic 和 next）",
+			in.Index, root.MetadataFile, in.Index).
+			WithAdvice("把 engine 改成 classic 或 next，或者删掉这个键")
+	}
+	return errs.Newf(errs.Unsupported, "实例 %d 用的是未知引擎 %q（这一版只认识 classic 和 next）", in.Index, in.Engine).
+		WithAdvice("升级 ModAVD，或者把 engine 改成 classic 或 next")
+}
+
 // requireBootableEngine refuses to boot an engine this version cannot boot
 // yet. B2 only creates the new engine's files; its boot comes with B4/B5.
 func requireBootableEngine(in *avd.Instance) error {
-	switch in.Engine {
-	case "", engine.Classic:
-		return nil
-	case engine.Next:
-		return errs.New(errs.Unsupported, "这个版本还不能开新引擎的实例")
-	default:
-		return errs.Newf(errs.Unsupported, "实例 %d 用的是未知引擎 %q，不能开机", in.Index, in.Engine)
+	spec, err := strictEngine(in)
+	if err != nil {
+		return err
 	}
+	if spec.Kind != engine.Classic {
+		return errs.New(errs.Unsupported, "这个版本还不能开新引擎的实例")
+	}
+	return nil
 }
 
 // requireEngineFeature refuses a feature the engine does not have, before any
-// file, overlay or state is touched.
-func requireEngineFeature(in *avd.Instance, have bool, feature string) error {
+// file, overlay or state is touched. The engine is already known: strictEngine
+// ran first.
+func requireEngineFeature(spec engine.Spec, have bool, feature string) error {
 	if have {
 		return nil
 	}
-	if in.Engine == engine.Next {
-		return errs.Newf(errs.Unsupported, "新引擎第一版不支持%s", feature)
-	}
-	return errs.Newf(errs.Unsupported, "实例 %d 用的是未知引擎 %q，不能使用%s", in.Index, in.Engine, feature)
+	return errs.Newf(errs.Unsupported, "%s第一版不支持%s", spec.Name, feature)
 }
 
 // requireBridgeEngine refuses the execution bridge on an engine without it,
 // before any setting, marker or boot is touched.
 func requireBridgeEngine(in *avd.Instance) error {
-	spec, _ := engine.For(in.Engine)
-	return requireEngineFeature(in, spec.Features.Bridge, "执行桥")
+	spec, err := strictEngine(in)
+	if err != nil {
+		return err
+	}
+	return requireEngineFeature(spec, spec.Features.Bridge, "执行桥")
+}
+
+// requireDiskEngine refuses a disk tool the engine does not have, before the
+// disk is read or written. op picks the tool from the engine's disk
+// capabilities.
+func requireDiskEngine(in *avd.Instance, op func(engine.DiskOps) bool, what string) error {
+	spec, err := strictEngine(in)
+	if err != nil {
+		return err
+	}
+	return requireEngineFeature(spec, op(spec.Disk), what)
+}
+
+// The disk tools' entry checks: one strict engine read, then the tool's capability.
+func requireDiskInfoEngine(in *avd.Instance) error {
+	return requireDiskEngine(in, func(d engine.DiskOps) bool { return d.Info }, "查看磁盘信息")
+}
+
+func requireDiskCompactEngine(in *avd.Instance) error {
+	return requireDiskEngine(in, func(d engine.DiskOps) bool { return d.Compact }, "整理磁盘")
+}
+
+func requireDiskTrimEngine(in *avd.Instance) error {
+	return requireDiskEngine(in, func(d engine.DiskOps) bool { return d.Trim }, "回收磁盘空间")
 }
 
 // engineOps is one engine's behavior on the emu side. Behavior that needs avd,

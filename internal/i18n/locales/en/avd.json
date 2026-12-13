@@ -34,7 +34,7 @@
   "实例的引擎这一版不认识，不能复制": "This version does not know the instance's engine, so it cannot be copied",
   "升级 ModAVD，或者删掉 mas-avd.json 里不认识的 engine 值": "Update ModAVD, or remove the unknown engine value from mas-avd.json",
   "只能在同类型之间复制：实例记录的是 %s，配置却是 %s": "Only instances of the same engine can be copied: the instance records %s but its configuration is %s",
-  "未知引擎": "Unknown engine",
+  "引擎不明": "Unrecognized engine",
   "引擎 %q": "Engine %q",
   "实例 %d 的引擎 %q 这一版不认识，不能修改设置": "This version does not know the engine %q of instance %d, so its settings cannot be changed",
   "新引擎第一版不支持改数据盘大小或磁盘模式": "The first version of the new engine does not support changing the data disk size or mode",
