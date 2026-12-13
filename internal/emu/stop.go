@@ -228,6 +228,9 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 		}
 	}
 	if !ok {
+		if err := mm.unregisteredLauncher(i); err != nil {
+			return nil, err
+		}
 		res.Method = "already_offline"
 		res.Warnings = c.Messages()
 		return res, nil
@@ -321,6 +324,23 @@ func waitStartingQemu(ctx context.Context, wait, poll time.Duration, find func()
 		case <-time.After(min(poll, left)):
 		}
 	}
+}
+
+// unregisteredLauncher: no qemu is registered for i, but the setup marker of this round names a launcher
+// (emulator.exe: PID and creation time) that is still alive. Its qemu may register yet, so the shutdown state is
+// unknown and already_offline would be a lie (this is the case the create cleanup runs into when it is canceled
+// between the launcher starting and qemu registering). Only that recorded identity is looked at, never a process
+// name; a launcher that is gone (or whose PID now names another process) leaves the instance offline.
+func (m *Manager) unregisteredLauncher(i int) error {
+	mk, ok := m.readSetupMarker(i)
+	if !ok || mk.EmulatorPID == 0 || mk.EmulatorCreated == 0 {
+		return nil
+	}
+	if !(host.Process{PID: mk.EmulatorPID, Created: mk.EmulatorCreated}).Alive() {
+		return nil
+	}
+	return errs.Newf(errs.Timeout, "实例 %d 的启动器（pid %d）还在运行，但 qemu 没登记，关机状态不确定", i, mk.EmulatorPID).
+		WithAdvice("等启动器退出后再试；它退出后实例会自己关机")
 }
 
 // justLaunched: qemu p, found while waiting for a start that began waiting at waitStarted, is that start's freshly

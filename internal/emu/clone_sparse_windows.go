@@ -52,6 +52,10 @@ func allocatedRanges(f *os.File, logical int64) ([]fileAllocatedRange, error) {
 	return ranges, nil
 }
 
+// sparseCopyKeepsHoles: this platform's sparseCopyFile writes only the allocated ranges, so a copy keeps the source's
+// holes and the clone plan may count what the source occupies.
+func sparseCopyKeepsHoles() bool { return true }
+
 // sparseCopyFile copies a sparse file by writing only its allocated ranges into a target marked sparse, so the copy
 // occupies what the source does instead of its logical length. handled=false (and no error) when the file is not
 // sparse or the volume cannot do it: the caller then does the ordinary copy. A plain file never takes this path, so
@@ -105,6 +109,10 @@ func sparseCopyFile(ctx context.Context, from, to string, logical int64, buf []b
 			return fail(errs.Wrap(errs.Internal, err, fmt.Sprintf("定位 %s 失败：%v", to, err)))
 		}
 		for left := r.length; left > 0; {
+			// Every block, not only every range: a long range must stop soon after a cancel.
+			if err := ctxErr(ctx); err != nil {
+				return fail(err)
+			}
 			n := int64(len(buf))
 			if n > left {
 				n = left
