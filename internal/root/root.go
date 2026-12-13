@@ -865,7 +865,7 @@ const (
 	LauncherName         = "应用列表桌面"
 	LauncherVersion      = "1.2.0"
 	LauncherVersionCode  = 3
-	LauncherAPKSize      = 20690
+	LauncherAPKSize      = 24786
 	ImeName              = "宿主输入法 org.modavd.ime"
 	InstallerName        = "应用安装器 InstallerX-Revived"
 )
