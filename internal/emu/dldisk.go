@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/guest"
 	"modavd/internal/instsettings"
 	"modavd/internal/root"
@@ -60,7 +61,7 @@ func (m *Manager) setupDownloadDisk(ctx context.Context, i int, settings instset
 	if err != nil {
 		return
 	}
-	if m.skipDiskStep(i, in.Engine, diskOpsFor(in.Engine).DownloadDisk, "下载盘") {
+	if m.skipDiskStep(in, func(d engine.DiskOps) bool { return d.DownloadDisk }, "下载盘") {
 		return
 	}
 	if !root.CurrentPlatform().Windows() {

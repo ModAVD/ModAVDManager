@@ -72,9 +72,12 @@ func (m *Manager) tryAutoTrim(ctx context.Context, i int, afterBridge bool) {
 	if ctx.Err() != nil || m.Root == nil {
 		return
 	}
+	in, err := avd.Get(m.Root, i)
+	if err != nil {
+		return
+	}
 	meta := m.Root.InstanceMeta(i)
-	kind, _ := engine.Of(meta)
-	if m.skipDiskStep(i, kind, diskOpsFor(kind).Trim, "开机后自动回收磁盘空间") {
+	if m.skipDiskStep(in, func(d engine.DiskOps) bool { return d.Trim }, "开机后自动回收磁盘空间") {
 		return
 	}
 	last, _ := meta.Get(diskTrimAtKey).Int()

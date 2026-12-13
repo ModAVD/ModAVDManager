@@ -8,16 +8,10 @@ package emu
 // refuses for a new instance.
 
 import (
+	"modavd/internal/avd"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 )
-
-// diskOpsFor is the disk capabilities of an engine. An unknown engine gets
-// none: it must not touch disks either (ENGINE-DESIGN §2.1).
-func diskOpsFor(k engine.Kind) engine.DiskOps {
-	spec, _ := engine.For(k)
-	return spec.Disk
-}
 
 // diskToolRefusal is the error of a disk operation engine k of instance i
 // does not support. Build it before any file is touched; what names the
@@ -30,13 +24,20 @@ func diskToolRefusal(i int, k engine.Kind, what string) error {
 		WithAdvice("以后会按新引擎的磁盘格式开放；现在要改数据盘大小就删掉实例重建")
 }
 
-// skipDiskStep is the background steps' check: when the engine has no such
-// tool it logs one line and reports true, so the step returns without touching
-// anything. A boot is never failed for it.
-func (m *Manager) skipDiskStep(i int, k engine.Kind, supported bool, what string) bool {
-	if supported {
+// skipDiskStep is the background steps' check: when the instance's engine has
+// no such tool it logs one line and reports true, so the step returns without
+// touching anything. An unknown or unclear engine has no tool either:
+// strictEngine refuses it and the step is skipped, never run as classic. A boot
+// is never failed for it.
+func (m *Manager) skipDiskStep(in *avd.Instance, op func(engine.DiskOps) bool, what string) bool {
+	spec, err := strictEngine(in)
+	if err != nil {
+		m.Log.Infof("%s：已跳过（%v）", what, err)
+		return true
+	}
+	if op(spec.Disk) {
 		return false
 	}
-	m.Log.Infof("%s：已跳过", diskToolRefusal(i, k, what).Error())
+	m.Log.Infof("%s：已跳过", diskToolRefusal(in.Index, spec.Kind, what).Error())
 	return true
 }

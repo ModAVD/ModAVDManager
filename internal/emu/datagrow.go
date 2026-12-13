@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 )
 
 // dataSizeScript prints /data's block device, the device's size in bytes, the ext4 block count and size, and /data's
@@ -78,7 +79,7 @@ func (m *Manager) growData(ctx context.Context, i int) (dataSize, bool, bool) {
 		return dataSize{}, false, false
 	}
 	// The new engine builds and owns its data disk (ENGINE-DESIGN §7.4, §7.10): no online ext4 resize.
-	if m.skipDiskStep(in.Index, in.Engine, diskOpsFor(in.Engine).Grow, "数据盘扩容") {
+	if m.skipDiskStep(in, func(d engine.DiskOps) bool { return d.Grow }, "数据盘扩容") {
 		return dataSize{}, false, false
 	}
 	res := m.su(ctx, i, dataSizeScript, 0)
