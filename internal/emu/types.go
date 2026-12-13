@@ -205,7 +205,8 @@ type CreateRequest struct {
 	Title    string
 	MemoryMB *int
 	CPU      *int
-	// DataPartitionGB is a data partition size the user chose (manual); nil: 自动扩盘 (avd.AutoDataPartitionGB).
+	// DataPartitionGB is a data partition size the user chose (manual); nil: the engine's default
+	// (自动扩盘 on the classic engine, the fixed avd.AutoDataPartitionGB on the new one).
 	DataPartitionGB *int
 	FPS             *int
 	Resolution      *int

@@ -784,7 +784,8 @@ type CreateOptions struct {
 	DPI             int    // 0 = the resolution's density; else one of DPIChoices (DPIKey)
 	Orientation     string // "" = landscape; OrientationChoices
 	// DataDiskManual: DataPartitionGB is a size the user chose (dataDiskMode manual); otherwise the data disk grows by
-	// itself (dataDiskMode auto; the caller passes AutoDataPartitionGB).
+	// itself (dataDiskMode auto; the caller passes AutoDataPartitionGB). The new engine is always recorded as manual:
+	// it has no automatic growth.
 	DataDiskManual bool
 	// Creating also sets instances.<i>.creationState = "creating" (emu's create setup), in the same write as the other
 	// keys: the instance is never listed without it.
@@ -947,7 +948,9 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 			opt.Regional.Set(meta)
 		}
 		mode := DataDiskAuto
-		if opt.DataDiskManual {
+		if opt.DataDiskManual || spec.Kind != engine.Classic {
+			// The new engine has no automatic growth (ENGINE-DESIGN §7.10): its
+			// data disk is recorded as a fixed size, classic keeps its mode.
 			mode = DataDiskManual
 		}
 		meta.Set(DataDiskModeKey, jsonord.NewString(mode))
