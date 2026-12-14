@@ -142,6 +142,7 @@ type collector struct {
 	running           []liveTarget
 	liveSerials       []liveSerial // the instances live() reached, for the frame rate sample (extra.go)
 	cmdlineUnreadable bool
+	owners            map[int]emulatorOwnership // per instance; also processes whose command line is unreadable
 	masFound          bool
 	diagnostics       map[int]diagnostics.State
 	diagnosticBytes   map[int]int64
@@ -1011,6 +1012,57 @@ func (c *collector) runtimeFileInstance(dir string, p Process) (string, bool) {
 	return "", false
 }
 
+// registeredInstance: the instance directory the runtime registration of p names, looking in both engines'
+// running directories (the engine is unknown when the command line is unreadable).
+func (c *collector) registeredInstance(p Process) (string, bool) {
+	var dirs []string
+	if la := c.getenv("LOCALAPPDATA"); la != "" {
+		dirs = append(dirs, filepath.Join(la, "Temp", "avd", "running"))
+	}
+	if spec, ok := engine.For(engine.Next); ok {
+		dirs = append(dirs, filepath.Join(c.root, spec.LocalAppDataRel, "Temp", "avd", "running"))
+	}
+	for _, dir := range dirs {
+		if named, ok := c.runtimeFileInstance(dir, p); ok {
+			return named, true
+		}
+	}
+	return "", false
+}
+
+// avdDirIndex: the instance index an AVD directory path stands for (mas_3.avd → 3).
+func avdDirIndex(dir string) (int, bool) {
+	base := filepath.Base(filepath.Clean(dir))
+	if !strings.EqualFold(filepath.Ext(base), ".avd") {
+		return 0, false
+	}
+	return instanceIndexOf(strings.TrimSuffix(base, filepath.Ext(base)))
+}
+
+// noteRegistered records what p's runtime registration says about its instance's ownership.
+func (c *collector) noteRegistered(p Process) {
+	if named, ok := c.registeredInstance(p); ok {
+		if idx, ok := avdDirIndex(named); ok && root.ValidIndex(idx) {
+			c.noteOwnership(idx, c.ownsEmulator(p, root.AvdName(idx), c.plan.Console(idx)))
+		}
+	}
+}
+
+// noteOwnership keeps the strongest evidence for instance idx. An exclusion is never dropped, a confirmation
+// only fills an unknown one: a fallback must not turn an excluded instance back into a collected one.
+func (c *collector) noteOwnership(idx int, own emulatorOwnership) {
+	if c.owners == nil {
+		c.owners = map[int]emulatorOwnership{}
+	}
+	have, ok := c.owners[idx]
+	switch {
+	case !ok, own == ownershipExcluded:
+		c.owners[idx] = own
+	case own == ownershipConfirmed && have == ownershipUnknown:
+		c.owners[idx] = own
+	}
+}
+
 // pathInside: path is dir or below it.
 func pathInside(path, dir string) bool {
 	if path == "" || dir == "" {
@@ -1175,9 +1227,13 @@ func (c *collector) runningAndAdb() error {
 	for _, q := range qs {
 		cmd := q.CommandLine
 		avd, port := emulatorTarget(cmd)
+		qemu := hasPrefixFold(q.Name, "qemu-system")
 		if c.opt.Instances != nil && !c.opt.includesName(avd) {
-			if cmd == "" && len(c.instances) > 0 {
-				c.cmdlineUnreadable = true
+			if cmd == "" {
+				if qemu && len(c.instances) > 0 {
+					c.cmdlineUnreadable = true
+				}
+				c.noteRegistered(q)
 			}
 			continue
 		}
@@ -1191,8 +1247,15 @@ func (c *collector) runningAndAdb() error {
 				formatSize(float64(q.CommitBytes)), formatSize(float64(q.WorkingSetBytes))))
 		}
 		if cmd == "" {
-			c.L("  qemu 命令行读不到（多半是模拟器以管理员身份运行），现场按 adb 设备列表推算")
-			c.cmdlineUnreadable = true
+			if qemu {
+				c.L("  qemu 命令行读不到（多半是模拟器以管理员身份运行），现场按 adb 设备列表推算")
+				c.cmdlineUnreadable = true
+			} else {
+				c.L(fmt.Sprintf("  %s（pid %d）：命令行读不到，跳过", q.Name, q.PID))
+			}
+			// The registration names the instance directory even without a command line, so the
+			// device-list fallback gets the same ownership judgment as the readable processes.
+			c.noteRegistered(q)
 			continue
 		}
 		// Root membership before the command line: another root's or an unrelated Android emulator may carry
@@ -1206,7 +1269,11 @@ func (c *collector) runningAndAdb() error {
 			c.L(fmt.Sprintf("  端口 %d 不是本目录 %s 的（端口段 %d），是别的根目录的同名实例，跳过", port, avd, c.plan.Base))
 			continue
 		}
-		switch c.ownsEmulator(q, avd, port) {
+		own := c.ownsEmulator(q, avd, port)
+		if idx, ok := instanceIndexOf(avd); ok {
+			c.noteOwnership(idx, own)
+		}
+		switch own {
 		case ownershipExcluded:
 			c.L(fmt.Sprintf("  %s（pid %d）：登记指向别的实例目录，跳过", q.Name, q.PID))
 			continue
@@ -2157,21 +2224,30 @@ func (c *collector) live() error {
 				found++
 				cport, _ := strconv.Atoi(m[1])
 				state := m[2]
-				known := false
-				for _, t := range targets {
-					if t.consolePort == cport {
-						known = true
-					}
-				}
-				if known {
-					continue
-				}
 				off := cport - c.plan.Base
 				if off < 0 || off%root.PortStep != 0 {
 					c.L(fmt.Sprintf("  emulator-%d：端口不符合 PORT_BASE=%d、PORT_STEP=%d，推算不出实例，跳过", cport, c.plan.Base, root.PortStep))
 					continue
 				}
-				name := root.AvdNamePrefix + strconv.Itoa(off/root.PortStep)
+				idx := off / root.PortStep
+				name := root.AvdNamePrefix + strconv.Itoa(idx)
+				known := false
+				zeroPort := -1
+				for i, t := range targets {
+					if cport != 0 && t.consolePort == cport {
+						known = true
+					}
+					if strings.EqualFold(t.name, name) {
+						if t.consolePort != 0 {
+							known = true
+						} else {
+							zeroPort = i
+						}
+					}
+				}
+				if known {
+					continue
+				}
 				if !c.opt.includesName(name) {
 					continue
 				}
@@ -2187,6 +2263,21 @@ func (c *collector) live() error {
 				}
 				if !containsFold(c.instances, name) {
 					c.L("    本 ModAVD 目录的 avd 下没有这个实例，跳过")
+					continue
+				}
+				// The device list only names a port: it is taken when the process scan
+				// confirmed the instance belongs to this root, and never when it excluded it.
+				switch c.owners[idx] {
+				case ownershipExcluded:
+					c.L("    登记指向别的实例目录，不采集")
+					continue
+				case ownershipUnknown:
+					c.L("    归属没确认，不采集现场（只留名字和端口）")
+					continue
+				}
+				if zeroPort >= 0 {
+					// The process named the instance but no console port; the device list supplies it.
+					targets[zeroPort].consolePort = cport
 					continue
 				}
 				targets = append(targets, liveTarget{name: name, consolePort: cport, inferred: true})
