@@ -6,8 +6,8 @@ package emu
 // command line all read the numbers from here.
 //
 // Before the start: bytes / speed + fixed times. The bytes are what the source counted (the APKs and the resources);
-// the speed is the one the last finished import of this root measured (importSpeed in mas-avd.json), else
-// ImportDefaultSpeed. The fixed times are the starts of the instances the import has to start itself, the install of
+// the speed is the one the last finished import of this root from that kind of source measured (importSpeed in
+// mas-avd.json), else ImportDefaultSpeed. The fixed times are the starts of the instances the import has to start itself, the install of
 // each APK and the shutdown of the instances it started.
 //
 // While it runs: the bytes still to move / the speed the transfer has now (a sliding average of the bytes moved per
@@ -20,8 +20,9 @@ package emu
 //   - target instance: 10–14 s from its start to the first byte: 15 s.
 //   - installing the APK (the pause in the byte count, the hash check included): 15, 17 and 32 s: 30 s each.
 //   - shutdown: the target 1.0–2.6 s, the source 5.0–7.2 s: 3 s and 7 s.
-//   - bytes: 236, 184 and 223 s without the install pause = 85, 96 and 96 MiB/s. The default is 80 MiB/s, below the
-//     slowest, so that the estimate is more often too long than too short.
+//   - bytes: 236, 184 and 223 s without the install pause = 85, 96 and 96 MiB/s. That is a development computer; users'
+//     are slower and a too-short estimate is worse than a too-long one, so the default is 40 MiB/s, less than half of
+//     the slowest run. The first import of a root measures its own speed, and the estimates after it use that.
 
 import (
 	"context"
@@ -34,8 +35,8 @@ import (
 )
 
 const (
-	// ImportDefaultSpeed is bytes per second (80 MiB/s) when the root has no measurement of its own.
-	ImportDefaultSpeed = 80 << 20
+	// ImportDefaultSpeed is bytes per second (40 MiB/s) when the root has no measurement of its own.
+	ImportDefaultSpeed = 40 << 20
 
 	importSourceBootSeconds = 20
 	importTargetBootSeconds = 15
@@ -257,6 +258,16 @@ func withImportJob(ctx context.Context, j *importJob) context.Context {
 func importJobFrom(ctx context.Context) *importJob {
 	j, _ := ctx.Value(importJobKey{}).(*importJob)
 	return j
+}
+
+// hasPlan reports whether the job knows its apps.
+func (j *importJob) hasPlan() bool {
+	if j == nil {
+		return false
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return len(j.planned) > 0
 }
 
 // setPlan gives a job made before the sizes were known its apps.

@@ -243,21 +243,36 @@ func (m *Manager) importEstimate(source gamesource.Source, target int, apps []Im
 	}
 	srcRunning, _ := m.instanceRunning(source.Index)
 	dstRunning, _ := m.instanceRunning(target)
+	return estimateLocalImport(bytes, len(apps), srcRunning, dstRunning, m.hasTemporary(source.Index), m.hasTemporary(target), m.lastImportSpeed(source.Kind))
+}
+
+// estimateLocalImport is the estimate from what the state of the two instances says: the ones that are not running are
+// started and shut down by the import, and so are the ones browsing started (srcBrowse, dstBrowse: the import takes
+// their boot over).
+func estimateLocalImport(bytes int64, apps int, srcRunning, dstRunning, srcBrowse, dstBrowse bool, lastSpeed float64) ImportEstimate {
 	return EstimateImportTime(ImportEstimateInput{
-		Bytes: bytes, Installs: len(apps),
+		Bytes: bytes, Installs: apps,
 		BootSource: !srcRunning, BootTarget: !dstRunning,
-		StopSource: !srcRunning || m.hasTemporary(source.Index),
-		StopTarget: !dstRunning || m.hasTemporary(target),
-		LastSpeed:  m.lastImportSpeed(source.Kind),
+		StopSource: !srcRunning || srcBrowse,
+		StopTarget: !dstRunning || dstBrowse,
+		LastSpeed:  lastSpeed,
 	})
 }
 
-// EstimateImportGames is POST /api/game-sources/estimate: the time of importing the chosen apps of a local source
-// into target. The sizes are the ones the listing gave (the dialog passes them back), so nothing is scanned and
-// nothing is started. A source or target an import could not use is refused as the listing refuses it.
-func (m *Manager) EstimateImportGames(ctx context.Context, target int, source gamesource.Source, apps []ImportApp) (ImportEstimate, error) {
+// EstimateImportGames is POST /api/game-sources/estimate: the time of importing the chosen apps from a source into
+// target, before the user confirms. A local ModAVD source: the sizes are the ones the listing gave (the dialog
+// passes them back), so nothing is scanned and nothing is started; a source or target an import could not use is
+// refused as the listing refuses it. MuMu and LDPlayer: the sizes are counted on the running source (estimateExternal).
+func (m *Manager) EstimateImportGames(ctx context.Context, target int, source gamesource.Source, games []ImportEstimateGame) (ImportEstimate, error) {
 	if source.Kind != "modavd" {
-		return ImportEstimate{}, errs.New(errs.Unsupported, "只有本机 ModAVD 实例能预计用时")
+		return m.estimateExternal(ctx, source, games)
+	}
+	apps := make([]ImportApp, len(games))
+	for k, g := range games {
+		if len(g.Data) > 0 {
+			return ImportEstimate{}, errs.New(errs.InvalidArgument, "本机来源整份搬，不能指定子目录")
+		}
+		apps[k] = g.ImportApp
 	}
 	srcIn, err := m.checkLocalSource(source)
 	if err != nil {

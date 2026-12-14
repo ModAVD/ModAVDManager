@@ -31,25 +31,25 @@ func TestEstimateImportTime(t *testing.T) {
 		from     string
 		speedMiB int64
 	}{
-		// 800 MiB at the default 80 MiB/s: 10 s, nothing else
-		{"default speed, nothing to start", ImportEstimateInput{Bytes: 800 * mib}, 10, "default", 80},
-		{"the last speed", ImportEstimateInput{Bytes: 800 * mib, LastSpeed: 40 * mib}, 20, "last", 40},
-		{"installs", ImportEstimateInput{Bytes: 800 * mib, Installs: 2}, 10 + 2*importInstallSeconds, "default", 80},
+		// 800 MiB at the default 40 MiB/s: 20 s, nothing else
+		{"default speed, nothing to start", ImportEstimateInput{Bytes: 800 * mib}, 20, "default", 40},
+		{"the last speed", ImportEstimateInput{Bytes: 800 * mib, LastSpeed: 80 * mib}, 10, "last", 80},
+		{"installs", ImportEstimateInput{Bytes: 800 * mib, Installs: 2}, 20 + 2*importInstallSeconds, "default", 40},
 		{"boots and stops", ImportEstimateInput{Bytes: 800 * mib, BootSource: true, BootTarget: true, StopSource: true, StopTarget: true},
-			10 + importSourceBootSeconds + importTargetBootSeconds + importSourceStopSeconds + importTargetStopSeconds, "default", 80},
+			20 + importSourceBootSeconds + importTargetBootSeconds + importSourceStopSeconds + importTargetStopSeconds, "default", 40},
 		{"only the target boots", ImportEstimateInput{Bytes: 800 * mib, BootTarget: true, StopTarget: true},
-			10 + importTargetBootSeconds + importTargetStopSeconds, "default", 80},
-		{"nothing to move", ImportEstimateInput{Installs: 1, BootTarget: true}, importInstallSeconds + importTargetBootSeconds, "default", 80},
-		{"negative bytes count as none", ImportEstimateInput{Bytes: -5 * mib}, 0, "default", 80},
-		// 100 bytes at 80 MiB/s is a fraction of a second: rounded up
-		{"rounded up", ImportEstimateInput{Bytes: 100}, 1, "default", 80},
+			20 + importTargetBootSeconds + importTargetStopSeconds, "default", 40},
+		{"nothing to move", ImportEstimateInput{Installs: 1, BootTarget: true}, importInstallSeconds + importTargetBootSeconds, "default", 40},
+		{"negative bytes count as none", ImportEstimateInput{Bytes: -5 * mib}, 0, "default", 40},
+		// 100 bytes at 40 MiB/s is a fraction of a second: rounded up
+		{"rounded up", ImportEstimateInput{Bytes: 100}, 1, "default", 40},
 		// a speed that is no measurement is not used
-		{"zero speed", ImportEstimateInput{Bytes: 800 * mib, LastSpeed: 0}, 10, "default", 80},
-		{"negative speed", ImportEstimateInput{Bytes: 800 * mib, LastSpeed: -3}, 10, "default", 80},
-		{"NaN speed", ImportEstimateInput{Bytes: 800 * mib, LastSpeed: math.NaN()}, 10, "default", 80},
-		{"infinite speed", ImportEstimateInput{Bytes: 800 * mib, LastSpeed: math.Inf(1)}, 10, "default", 80},
-		{"speed below a floor", ImportEstimateInput{Bytes: 800 * mib, LastSpeed: 1000}, 10, "default", 80},
-		{"speed above a ceiling", ImportEstimateInput{Bytes: 800 * mib, LastSpeed: 1 << 40}, 10, "default", 80},
+		{"zero speed", ImportEstimateInput{Bytes: 800 * mib, LastSpeed: 0}, 20, "default", 40},
+		{"negative speed", ImportEstimateInput{Bytes: 800 * mib, LastSpeed: -3}, 20, "default", 40},
+		{"NaN speed", ImportEstimateInput{Bytes: 800 * mib, LastSpeed: math.NaN()}, 20, "default", 40},
+		{"infinite speed", ImportEstimateInput{Bytes: 800 * mib, LastSpeed: math.Inf(1)}, 20, "default", 40},
+		{"speed below a floor", ImportEstimateInput{Bytes: 800 * mib, LastSpeed: 1000}, 20, "default", 40},
+		{"speed above a ceiling", ImportEstimateInput{Bytes: 800 * mib, LastSpeed: 1 << 40}, 20, "default", 40},
 		{"the lowest speed that counts", ImportEstimateInput{Bytes: 8 * mib, LastSpeed: importSpeedFloor}, 8, "last", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -67,8 +67,8 @@ func TestEstimateImportTime(t *testing.T) {
 }
 
 // The three imports measured on 2026-12-14 (classic into new engine, one app each) with what the estimate said at
-// the moment of the confirm (the source already running): never short of the real time, and not by much more than a
-// quarter.
+// the moment of the confirm (the source already running): never short of the real time, and within two and a half
+// times of it (the default speed is meant to be low: a user's computer is slower than the one these runs were made on).
 func TestEstimateImportTimeAgainstMeasuredRuns(t *testing.T) {
 	for _, run := range []struct {
 		name   string
@@ -80,7 +80,7 @@ func TestEstimateImportTimeAgainstMeasuredRuns(t *testing.T) {
 		{"Onmyoji", 21396 * mib, 10 + 255 + 8},
 	} {
 		got := EstimateImportTime(ImportEstimateInput{Bytes: run.bytes, Installs: 1, BootTarget: true, StopSource: true, StopTarget: true})
-		if got.Seconds < run.actual || float64(got.Seconds) > 1.3*float64(run.actual) {
+		if got.Seconds < run.actual || float64(got.Seconds) > 2.5*float64(run.actual) {
 			t.Errorf("%s: estimate %d s, measured %d s", run.name, got.Seconds, run.actual)
 		}
 	}

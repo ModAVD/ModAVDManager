@@ -95,13 +95,14 @@ func (s *server) handleGameEstimate(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		sourceInput
 		browseTarget
-		Games []emu.ImportApp `json:"games"`
+		Games []emu.ImportEstimateGame `json:"games"`
 	}
 	if !decode(w, r, &b) {
 		return
 	}
 	source, valid := b.selection()
-	if !valid || b.index() < 0 || len(b.Games) == 0 {
+	// Only a local ModAVD source needs the instance to import into (its start depends on it); a vendor emulator does not.
+	if !valid || len(b.Games) == 0 || source.Kind == "modavd" && b.index() < 0 {
 		writeError(w, errs.New(errs.InvalidArgument, "请选择源实例、目标实例和游戏"))
 		return
 	}

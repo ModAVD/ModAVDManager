@@ -5,8 +5,11 @@ package ui
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"modavd/internal/emu"
 	"modavd/internal/errs"
@@ -128,14 +131,34 @@ func (b fakeBackend) ImportGames(ctx context.Context, _ int, source gamesource.S
 
 // EstimateImportGames answers with the back end's own function over the sizes it was given, so that a test can tell
 // that the page's numbers are the ones of emu.
-func (b fakeBackend) EstimateImportGames(_ context.Context, target int, source gamesource.Source, apps []emu.ImportApp) (emu.ImportEstimate, error) {
+func (b fakeBackend) EstimateImportGames(ctx context.Context, target int, source gamesource.Source, apps []emu.ImportEstimateGame) (emu.ImportEstimate, error) {
 	var bytes int64
+	var data []string
 	for _, a := range apps {
 		bytes += a.APKBytes + a.ResourceBytes
+		data = append(data, a.Package+":"+strings.Join(a.Data, "+"))
 	}
 	b.f.mu.Lock()
-	b.f.estimates = append(b.f.estimates, fmt.Sprintf("%d %d %d %d", source.Index, target, bytes, len(apps)))
+	b.f.estimates = append(b.f.estimates, fmt.Sprintf("%s %d %d %d %d %s", source.Kind, source.Index, target, bytes, len(apps), strings.Join(data, ",")))
+	gate := b.f.estimateGate
 	b.f.mu.Unlock()
+	if gate != nil { // a source that takes its time counting
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			b.f.mu.Lock()
+			b.f.estimateCanceled++
+			b.f.mu.Unlock()
+			return emu.ImportEstimate{}, canceledErr(ctx)
+		}
+	}
+	if source.Kind != "modavd" {
+		if source.Index == 9 {
+			return emu.ImportEstimate{}, errs.New(errs.NotReady, "源模拟器没有在运行，没法估算")
+		}
+		// a vendor emulator counts its own sizes: 1 GiB for each app here
+		return emu.EstimateImportTime(emu.ImportEstimateInput{Bytes: int64(len(apps)) << 30, Installs: len(apps)}), nil
+	}
 	if target != 4 {
 		return emu.ImportEstimate{}, errs.New(errs.Unsupported, "只能导入到新类型实例")
 	}
@@ -162,7 +185,7 @@ func TestGameImportEstimate(t *testing.T) {
 	h.f.mu.Lock()
 	calls := slices.Clone(h.f.estimates)
 	h.f.mu.Unlock()
-	if !slices.Equal(calls, []string{"2 4 10737418340 2"}) {
+	if !slices.Equal(calls, []string{"modavd 2 4 10737418340 2 a.game:,b.game:"}) {
 		t.Fatalf("calls = %v", calls)
 	}
 	// the rows of the listing can be sent back whole (estimate_seconds is a field of them)
@@ -173,6 +196,83 @@ func TestGameImportEstimate(t *testing.T) {
 	expectError(t, h.do("POST", "/api/game-sources/estimate", `{"player":"modavd","source":2,"target":4,"games":[]}`), 400, errs.InvalidArgument)
 	expectError(t, h.do("POST", "/api/game-sources/estimate", `{"source":2,"target":4,"games":[{"package":"a.game"}]}`), 400, errs.InvalidArgument)
 	expectError(t, h.do("POST", "/api/game-sources/estimate", `{"player":"modavd","source":2,"target":3,"games":[{"package":"a.game"}]}`), 422, errs.Unsupported)
+}
+
+// MuMu and LDPlayer: the page does not know the sizes, so the request names the apps and the resource folders picked
+// for them and the back end counts; no target is needed (the source is not started for it), an emulator that is not
+// running is refused, and the same strict body applies.
+func TestGameImportEstimateOfAVendorEmulator(t *testing.T) {
+	h := newHarness(t, nil)
+	var got emu.ImportEstimate
+	expect(t, h.do("POST", "/api/game-sources/estimate", `{"player":"mumu","source":0,"installation":"fixture","games":[{"package":"a.game","data":["files/res","obb"]},{"package":"b.game"}]}`), 200, &got)
+	want := emu.EstimateImportTime(emu.ImportEstimateInput{Bytes: 2 << 30, Installs: 2})
+	if got != want {
+		t.Fatalf("estimate = %+v, want %+v", got, want)
+	}
+	h.f.mu.Lock()
+	calls := slices.Clone(h.f.estimates)
+	h.f.mu.Unlock()
+	if !slices.Equal(calls, []string{"mumu 0 -1 0 2 a.game:files/res+obb,b.game:"}) {
+		t.Fatalf("calls = %v", calls)
+	}
+	expect(t, h.do("POST", "/api/game-sources/estimate", `{"player":"ldplayer","source":1,"target":3,"games":[{"package":"a.game"}]}`), 200, nil)
+	expectError(t, h.do("POST", "/api/game-sources/estimate", `{"player":"mumu","source":9,"games":[{"package":"a.game"}]}`), 422, errs.NotReady)
+	expectError(t, h.do("POST", "/api/game-sources/estimate", `{"player":"mumu","source":0,"games":[]}`), 400, errs.InvalidArgument)
+	expectError(t, h.do("POST", "/api/game-sources/estimate", `{"player":"mumu","games":[{"package":"a.game"}]}`), 400, errs.InvalidArgument)
+	expectError(t, h.do("POST", "/api/game-sources/estimate", `{"player":"mumu","source":0,"games":[{"package":"a.game","paths":["x"]}]}`), 400, errs.Usage)
+}
+
+// A request the page gives up on (the user changed the ticks) ends the back end's counting: the request context is
+// canceled, so a source is not kept busy with answers nobody reads.
+func TestGameImportEstimateStopsWhenTheRequestIsGivenUp(t *testing.T) {
+	h := newHarness(t, nil)
+	gate := make(chan struct{})
+	h.f.mu.Lock()
+	h.f.estimateGate = gate
+	h.f.mu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	req, err := http.NewRequestWithContext(ctx, "POST", h.ts.URL+"/api/game-sources/estimate", strings.NewReader(`{"player":"mumu","source":0,"games":[{"package":"a.game"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Cookie", h.s.cookieName()+"="+testToken)
+	req.Header.Set("Origin", h.ts.URL)
+	done := make(chan error, 1)
+	go func() {
+		resp, err := h.client.Do(req)
+		if err == nil {
+			resp.Body.Close()
+		}
+		done <- err
+	}()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		h.f.mu.Lock()
+		n := len(h.f.estimates)
+		h.f.mu.Unlock()
+		if n > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the estimate never reached the back end")
+		}
+	}
+	cancel()
+	if err := <-done; err == nil {
+		t.Fatal("the request was not given up")
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		h.f.mu.Lock()
+		n := h.f.estimateCanceled
+		h.f.mu.Unlock()
+		if n == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the back end went on counting after the request was given up")
+		}
+	}
+	close(gate)
 }
 
 // The job of an import tells what the transfer says: the estimate on its own line before the bytes move, then the

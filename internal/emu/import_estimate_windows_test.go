@@ -1,3 +1,5 @@
+//go:build windows
+
 // Copyright 2026 jinghero. SPDX-License-Identifier: AGPL-3.0-or-later
 package emu
 
@@ -15,20 +17,19 @@ import (
 	"modavd/internal/host"
 )
 
-// EstimateImportGames is what the import dialog asks before the user confirms: from the sizes the listing gave, the
-// state of the two instances and the root's last speed, and without starting anything.
+// EstimateImportGames of a local source is what the import dialog asks before the user confirms: from the sizes the
+// listing gave, the state of the two instances and the root's last speed, and without starting anything. It goes
+// through the real instance entry (the instance files, the process scan), so it runs where the new engine does. The
+// arithmetic behind it is TestEstimateLocalImport, which runs everywhere.
 func TestEstimateImportGames(t *testing.T) {
 	t.Setenv(engine.PreviewEnv, "1")
-	if _, ok := engine.For(engine.Next); !ok {
-		t.Skip("the new engine is Windows-only")
-	}
 	m, starts := previewTestManager(t, 1, 2, 3)
 	markPreviewTestEngine(t, m, 2, engine.Next)
 	setTestVar(t, &tempBootAfter, func(time.Duration, func()) *time.Timer { return time.NewTimer(time.Hour) })
 	source := gamesource.Source{Kind: "modavd", Index: 1}
-	apps := []ImportApp{{Package: "a.game", APKBytes: 1 << 30, ResourceBytes: 9 << 30}}
+	apps := []ImportEstimateGame{{ImportApp: ImportApp{Package: "a.game", APKBytes: 1 << 30, ResourceBytes: 9 << 30}}}
 	ctx := context.Background()
-	const transfer = 128 // 10 GiB at the default 80 MiB/s
+	const transfer = 256 // 10 GiB at the default 40 MiB/s
 
 	running := func(indexes ...int) {
 		qemuScan = func([]int) map[int]host.Process {
@@ -71,31 +72,34 @@ func TestEstimateImportGames(t *testing.T) {
 		t.Fatalf("with the last speed: %+v", est)
 	}
 	// two apps: the sizes add, each installs
-	apps = append(apps, ImportApp{Package: "b.game", APKBytes: 1 << 30})
+	apps = append(apps, ImportEstimateGame{ImportApp: ImportApp{Package: "b.game", APKBytes: 1 << 30}})
 	if two := estimate(); two.Bytes != 11<<30 || two.Seconds <= est.Seconds+importInstallSeconds {
 		t.Fatalf("two apps: %+v after %+v", two, est)
 	}
 	apps = apps[:1]
 	// the same number the app's own listing carries (SourceApps puts it in estimate_seconds)
-	if own := m.importEstimate(source, 2, apps); own != estimate() {
+	if own := m.importEstimate(source, 2, []ImportApp{apps[0].ImportApp}); own != estimate() {
 		t.Fatalf("listing %+v, estimate %+v", own, estimate())
 	}
 	// a request that could not be imported is refused, and nothing is started or written
+	fakeExternalSources(t) // MuMu and LDPlayer, neither of them running
 	before := snapshotTree(t, m.Root.Dir)
 	for _, tc := range []struct {
 		name   string
 		source gamesource.Source
 		target int
-		apps   []ImportApp
+		apps   []ImportEstimateGame
 		code   string
 		substr string
 	}{
-		{"external source", gamesource.Source{Kind: "mumu", Index: 0}, 2, apps, errs.Unsupported, "只有本机 ModAVD"},
+		{"external source that is not running", gamesource.Source{Kind: "mumu", Index: 0}, 2, apps, errs.NotReady, "没有在运行"},
+		{"external source without an app", gamesource.Source{Kind: "mumu", Index: 0}, 2, nil, errs.InvalidArgument, "第三方应用"},
 		{"missing source", gamesource.Source{Kind: "modavd", Index: 4}, 2, apps, errs.NotFound, "不存在"},
 		{"classic target", source, 3, apps, errs.Unsupported, "只能导入到新类型实例"},
 		{"no target", source, noImportTarget, apps, errs.InvalidArgument, "目标实例"},
 		{"no app", source, 2, nil, errs.InvalidArgument, "第三方应用"},
-		{"negative size", source, 2, []ImportApp{{Package: "a.game", ResourceBytes: -1}}, errs.InvalidArgument, "负数"},
+		{"negative size", source, 2, []ImportEstimateGame{{ImportApp: ImportApp{Package: "a.game", ResourceBytes: -1}}}, errs.InvalidArgument, "负数"},
+		{"folders of a local source", source, 2, []ImportEstimateGame{{ImportApp: ImportApp{Package: "a.game"}, Data: []string{"files"}}}, errs.InvalidArgument, "整份搬"},
 	} {
 		_, err := m.EstimateImportGames(ctx, tc.target, tc.source, tc.apps)
 		if errs.CodeOf(err) != tc.code || !strings.Contains(err.Error(), tc.substr) {

@@ -17,3 +17,6 @@ export function etaText(sec) {
 
 // the line in the import dialog, before the user confirms
 export const estimateText = (sec) => t('预计用时：{time}', { time: etaText(sec) });
+
+// the same line while the back end is still counting what is ticked
+export const estimatingText = () => t('正在估算…');
