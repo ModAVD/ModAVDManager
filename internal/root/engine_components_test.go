@@ -16,20 +16,16 @@ import (
 	"modavd/internal/testutil"
 )
 
-// nextEngine lays out the new engine's two key files (and, with marker, a
-// marker whose hashes match them) under r's SDK.
+// nextEngine lays out the new engine as the real package has it (launcher at
+// the top, qemu under bin\) and, with marker, a marker whose hashes match.
 func nextEngine(t *testing.T, r *Root, marker bool) string {
 	t.Helper()
 	dir := r.EngineEmulatorDir()
-	launcher := []byte("new engine launcher")
-	qemu := []byte("new engine qemu")
-	writeFile(t, filepath.Join(dir, nextLauncher), launcher)
-	writeFile(t, filepath.Join(dir, nextQemu), qemu)
-	writeFile(t, filepath.Join(dir, EngineProps), []byte("Pkg.Revision=37.9.9\n"))
+	layout := testutil.WriteNextEngine(t, dir, NextEngineLauncher, NextEngineQemuRel)
 	if marker {
 		writeEngineMarker(t, dir, "0.50.1", map[string]string{
-			nextLauncher: sum256(launcher),
-			nextQemu:     sum256(qemu),
+			NextEngineLauncher: layout.LauncherHash,
+			NextEngineQemuRel:  layout.QemuHash,
 		})
 	}
 	return dir
@@ -111,7 +107,7 @@ func TestEngineComponentsThreeRoots(t *testing.T) {
 		r := newRoot(t)
 		fakeSDK(t, r.SDK(), "mas-35", true)
 		dir := nextEngine(t, r, true)
-		if err := os.Remove(filepath.Join(dir, nextQemu)); err != nil {
+		if err := os.Remove(filepath.Join(dir, NextEngineQemuRel)); err != nil {
 			t.Fatal(err)
 		}
 		img := api37(t, r)
@@ -266,14 +262,17 @@ func TestNextSelfBuiltMarker(t *testing.T) {
 		t.Fatalf("broken marker: %v %q", ok, why)
 	}
 
-	writeEngineMarker(t, dir, "0.50.1", map[string]string{nextLauncher: strings.Repeat("0", 64)})
+	writeEngineMarker(t, dir, "0.50.1", map[string]string{
+		NextEngineLauncher: strings.Repeat("0", 64),
+		NextEngineQemuRel:  sum256([]byte("new engine qemu")),
+	})
 	if ok, why := r.EmulatorSelfBuiltFor(NextEngineName); ok || !strings.Contains(why, "不一致") {
 		t.Fatalf("mismatched hash: %v %q", ok, why)
 	}
 
 	writeEngineMarker(t, dir, "0.50.1", map[string]string{
-		nextLauncher: sum256([]byte("new engine launcher")),
-		nextQemu:     sum256([]byte("new engine qemu")),
+		NextEngineLauncher: sum256([]byte("new engine launcher")),
+		NextEngineQemuRel:  sum256([]byte("new engine qemu")),
 	})
 	if ok, why := r.EmulatorSelfBuiltFor(NextEngineName); !ok || why != "" {
 		t.Fatalf("matching marker: %v %q", ok, why)
@@ -283,8 +282,100 @@ func TestNextSelfBuiltMarker(t *testing.T) {
 	}
 
 	// A marker that does not name the launcher is not a marker for this engine.
-	writeEngineMarker(t, dir, "0.50.1", map[string]string{nextQemu: sum256([]byte("new engine qemu"))})
+	writeEngineMarker(t, dir, "0.50.1", map[string]string{NextEngineQemuRel: sum256([]byte("new engine qemu"))})
 	if _, state := ReadEngineMarker(dir); state != EngineMarkerInvalid {
 		t.Fatalf("marker without the launcher: %s", state)
 	}
+	// Nor is one that leaves out qemu: both programs are required.
+	writeEngineMarker(t, dir, "0.50.1", map[string]string{NextEngineLauncher: sum256([]byte("new engine launcher"))})
+	if _, state := ReadEngineMarker(dir); state != EngineMarkerInvalid {
+		t.Fatalf("marker without qemu: %s", state)
+	}
+}
+
+// TestNextEngineRealLayout: the component check finds the launcher at the top
+// and qemu under bin\, as the real package lays them out.
+func TestNextEngineRealLayout(t *testing.T) {
+	r := newRoot(t)
+	nextEngine(t, r, true)
+	if !r.EmulatorPresentFor(NextEngineName) {
+		t.Fatal("the real layout is not present")
+	}
+	if ok, why := r.EmulatorSelfBuiltFor(NextEngineName); !ok {
+		t.Fatalf("the real layout is not self-built: %q", why)
+	}
+}
+
+// TestNextEngineWrongLayout: qemu beside the launcher (the old assumption),
+// with nothing under bin\, is not the new engine's layout.
+func TestNextEngineWrongLayout(t *testing.T) {
+	r := newRoot(t)
+	dir := r.EngineEmulatorDir()
+	writeFile(t, filepath.Join(dir, NextEngineLauncher), []byte("new engine launcher"))
+	writeFile(t, filepath.Join(dir, NextEngineQemu), []byte("new engine qemu"))
+	writeFile(t, filepath.Join(dir, EngineProps), []byte("Pkg.Revision=37.9.9\n"))
+	if r.EmulatorPresentFor(NextEngineName) {
+		t.Fatal("qemu beside the launcher counted as present")
+	}
+	if missing := r.MissingFor(NextEngineName); !containsString(missing, EmulatorName) {
+		t.Fatalf("missing %v, want %q", missing, EmulatorName)
+	}
+}
+
+// TestNextEngineMarkerPaths: marker keys are relative paths inside the engine
+// directory; both programs are required; a recorded file that is gone or does
+// not match is a mismatch.
+func TestNextEngineMarkerPaths(t *testing.T) {
+	base := func(t *testing.T) (string, map[string]string) {
+		t.Helper()
+		r := newRoot(t)
+		dir := nextEngine(t, r, false)
+		return dir, map[string]string{
+			NextEngineLauncher: sum256([]byte("new engine launcher")),
+			NextEngineQemuRel:  sum256([]byte("new engine qemu")),
+		}
+	}
+	t.Run("relative path", func(t *testing.T) {
+		dir, hashes := base(t)
+		writeFile(t, filepath.Join(dir, "lib", "extra.dll"), []byte("extra"))
+		hashes["lib/extra.dll"] = sum256([]byte("extra"))
+		writeEngineMarker(t, dir, "0.50.1", hashes)
+		if _, state := ReadEngineMarker(dir); state != EngineMarkerOK {
+			t.Fatalf("a relative path key: %s", state)
+		}
+	})
+	for _, key := range []string{"../x", "/x", `a\b`, "C:x", "a//b", "a/"} {
+		t.Run("bad key "+key, func(t *testing.T) {
+			dir, hashes := base(t)
+			hashes[key] = strings.Repeat("0", 64)
+			writeEngineMarker(t, dir, "0.50.1", hashes)
+			if _, state := ReadEngineMarker(dir); state != EngineMarkerInvalid {
+				t.Fatalf("key %q: %s", key, state)
+			}
+		})
+	}
+	t.Run("old format", func(t *testing.T) {
+		dir, hashes := base(t)
+		delete(hashes, NextEngineQemuRel)
+		writeEngineMarker(t, dir, "0.50.1", hashes)
+		if _, state := ReadEngineMarker(dir); state != EngineMarkerInvalid {
+			t.Fatalf("a launcher-only marker: %s", state)
+		}
+	})
+	t.Run("qemu mismatch", func(t *testing.T) {
+		dir, hashes := base(t)
+		hashes[NextEngineQemuRel] = strings.Repeat("0", 64)
+		writeEngineMarker(t, dir, "0.50.1", hashes)
+		if _, state := ReadEngineMarker(dir); state != EngineMarkerMismatch {
+			t.Fatalf("qemu hash mismatch: %s", state)
+		}
+	})
+	t.Run("recorded file missing", func(t *testing.T) {
+		dir, hashes := base(t)
+		hashes["bin/gone.dll"] = strings.Repeat("0", 64)
+		writeEngineMarker(t, dir, "0.50.1", hashes)
+		if _, state := ReadEngineMarker(dir); state != EngineMarkerMismatch {
+			t.Fatalf("a recorded file that is gone: %s", state)
+		}
+	})
 }

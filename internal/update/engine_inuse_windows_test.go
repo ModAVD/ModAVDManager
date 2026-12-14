@@ -38,7 +38,7 @@ func TestProcessesUsingEngines(t *testing.T) {
 		want                   bool
 	}{
 		{"classic qemu", at("sdk/emulator/qemu/windows-x86_64/qemu-system-x86_64.exe"), "qemu-system-x86_64.exe", true},
-		{"next qemu", at("sdk/emulator/engine-next/qemu-system-x86_64.exe"), "qemu-system-x86_64.exe", true},
+		{"next qemu", at("sdk/emulator/engine-next/bin/qemu-system-x86_64.exe"), "qemu-system-x86_64.exe", true},
 		{"next launcher", at("sdk/emulator/engine-next/emulator.exe"), "emulator.exe", true},
 		{"window program", at("sdk/emulator/fishtank.exe"), "fishtank.exe", true},
 		{"unreadable window program", "", "fishtank.exe", true},

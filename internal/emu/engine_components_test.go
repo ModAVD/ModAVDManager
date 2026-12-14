@@ -3,8 +3,6 @@
 package emu
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -17,23 +15,15 @@ import (
 	"modavd/internal/testutil"
 )
 
-func emuSum256(b []byte) string {
-	h := sha256.Sum256(b)
-	return hex.EncodeToString(h[:])
-}
-
-// writeNextEngine lays out the new engine's launcher, qemu, properties and a
-// matching marker.
+// writeNextEngine lays out the new engine as the real package has it (launcher
+// at the top, qemu under bin\), plus properties and a matching marker.
 func writeNextEngine(t *testing.T, r *root.Root, spec engine.Spec) string {
 	t.Helper()
 	dir := filepath.Join(r.RuntimeSDK(), "emulator", spec.Dir)
-	launcher := []byte("new engine launcher")
-	qemu := []byte("new engine qemu")
-	writeTestFile(t, filepath.Join(dir, spec.Launcher), string(launcher))
-	writeTestFile(t, filepath.Join(dir, spec.Qemu), string(qemu))
-	writeTestFile(t, filepath.Join(dir, root.EngineProps), "Pkg.Revision=37.9.9\n")
+	qemuRel := filepath.ToSlash(filepath.Join(spec.QemuDir, spec.Qemu))
+	layout := testutil.WriteNextEngine(t, dir, spec.Launcher, qemuRel)
 	marker, err := json.Marshal(root.EngineMarker{Version: "0.50.1", BaseCommit: "0123456789abcdef",
-		SHA256: map[string]string{spec.Launcher: emuSum256(launcher), spec.Qemu: emuSum256(qemu)}})
+		SHA256: map[string]string{spec.Launcher: layout.LauncherHash, qemuRel: layout.QemuHash}})
 	if err != nil {
 		t.Fatal(err)
 	}

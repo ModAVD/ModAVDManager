@@ -92,7 +92,7 @@ type Spec struct {
 	Dir          string // "" = <sdk>\emulator
 	Launcher     string // emulator.exe
 	Qemu         string // qemu-system-x86_64.exe
-	QemuDir      string // classic "windows-x86_64"; empty when qemu is next to the launcher
+	QemuDir      string // classic "windows-x86_64" (under qemu\); the new engine's "bin" (qemu is not beside the launcher)
 	QemuHeadless string // classic only: qemu-system-x86_64-headless.exe
 
 	// Guest image.
@@ -200,11 +200,14 @@ func classic() Spec {
 // KernelSU are not supported in the first version.
 func next() Spec {
 	return Spec{
-		Kind:        Next,
-		Name:        "新引擎",
-		Dir:         "engine-next",
-		Launcher:    "emulator.exe",
-		Qemu:        "qemu-system-x86_64.exe",
+		Kind:     Next,
+		Name:     "新引擎",
+		Dir:      root.NextEngineDir,
+		Launcher: root.NextEngineLauncher,
+		Qemu:     root.NextEngineQemu,
+		// The real package keeps qemu under bin\, not beside the launcher
+		// (ENGINE-DESIGN §2.4).
+		QemuDir:     root.NextEngineQemuDir,
 		TargetAPI:   "android-37.0",
 		ImageSysdir: filepath.Join("system-images", "android-37.0", "google_apis", "x86_64") + string(filepath.Separator),
 		ImageName:   "系统镜像 Android 37.0 Google APIs x86_64",

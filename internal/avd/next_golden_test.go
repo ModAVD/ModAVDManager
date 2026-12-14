@@ -3,8 +3,6 @@
 package avd
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -70,21 +68,16 @@ func nextRoot(t *testing.T) *root.Root {
 	return r
 }
 
-// writeNextEngine lays out the new engine's launcher and qemu with a matching
-// marker, so create sees a self-built engine.
+// writeNextEngine lays out the new engine as the real package has it (launcher
+// at the top, qemu under bin\) with a matching marker, so create sees a
+// self-built engine.
 func writeNextEngine(t *testing.T, r *root.Root, spec engine.Spec) {
 	t.Helper()
 	dir := r.EngineEmulatorDir()
-	launcher := []byte("new engine launcher")
-	qemu := []byte("new engine qemu")
-	sum := func(b []byte) string {
-		h := sha256.Sum256(b)
-		return hex.EncodeToString(h[:])
-	}
-	writeFile(t, filepath.Join(dir, spec.Launcher), launcher)
-	writeFile(t, filepath.Join(dir, spec.Qemu), qemu)
+	qemuRel := filepath.ToSlash(filepath.Join(spec.QemuDir, spec.Qemu))
+	layout := testutil.WriteNextEngine(t, dir, spec.Launcher, qemuRel)
 	marker, err := json.Marshal(root.EngineMarker{Version: "0.50.1", BaseCommit: "0123456789abcdef",
-		SHA256: map[string]string{spec.Launcher: sum(launcher), spec.Qemu: sum(qemu)}})
+		SHA256: map[string]string{spec.Launcher: layout.LauncherHash, qemuRel: layout.QemuHash}})
 	if err != nil {
 		t.Fatal(err)
 	}
