@@ -183,6 +183,10 @@ type RootInfo struct {
 	// Build is N of a legacy mas-N build, kept for older readers; 0 when unknown or when the build is a version
 	// (read BuildID instead).
 	Build int `json:"build"`
+	// NextVersion and NextBuildID are the new engine's version and build when its directory is installed. They are
+	// omitted otherwise, so the classic root's JSON does not change.
+	NextVersion string `json:"next_version,omitempty"`
+	NextBuildID string `json:"next_build_id,omitempty"`
 }
 
 // SetBuild fills BuildID and Build from the emulator's build (zero = unknown).

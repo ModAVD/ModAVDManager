@@ -13,6 +13,7 @@ import (
 	"modavd/internal/components"
 	"modavd/internal/emu"
 	"modavd/internal/i18n"
+	"modavd/internal/root"
 )
 
 // Human-readable summaries (stdout without --json). Wording follows AUTO-MAS where it has a message for the same
@@ -176,6 +177,9 @@ func writeRootLines(w io.Writer, ri emu.RootInfo) {
 		version = "版本未知"
 	}
 	fmt.Fprintf(w, "根目录：%s（ModAVD %s）\n", ri.Root, version)
+	if ri.NextVersion != "" {
+		fmt.Fprintf(w, "新引擎：ModAVD %s\n", ri.NextVersion)
+	}
 	if ri.LocalSDK {
 		fmt.Fprintf(w, "SDK：%s（mas-avd.json 的 sdkRoot）\n", ri.SDK)
 	}
@@ -778,6 +782,15 @@ func formatComponents(w io.Writer, data any) {
 		}
 		if len(r.Downloads) > 0 {
 			fmt.Fprintf(w, "下载的 %s 留在 downloads 里\n", strings.Join(r.Downloads, "、"))
+		}
+		if r.Engine == root.NextEngineName {
+			// The new engine's image is not the classic one: only a new-type
+			// instance is ready (the engine's own files were checked by fetch).
+			if !fetched {
+				fmt.Fprint(w, "组件都已齐全，不需要下载。")
+			}
+			fmt.Fprintln(w, "完成，可以新建新类型实例了。")
+			return
 		}
 		if !fetched {
 			fmt.Fprint(w, "组件都已齐全，不需要下载。")

@@ -16,13 +16,15 @@ import (
 	"modavd/internal/root"
 )
 
-// nextImage makes the API 37 system image directory avd.Create requires for a
-// next instance.
+// nextImage makes what avd.Create requires for a next instance: the API 37
+// system image directory, and the engine's launcher, qemu, properties and
+// marker (writeNextEngine, B3's check reads them).
 func nextImage(t *testing.T, m *Manager, spec engine.Spec) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Join(m.Root.RuntimeSDK(), spec.ImageSysdir), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	writeNextEngine(t, m.Root, spec)
 }
 
 // TestCreateNextRunsSetup: a next create goes through the same setup as a
