@@ -43,8 +43,9 @@ type GameImportResult struct {
 	ResourcesDone []string `json:"resources_done,omitempty"`
 	ResourcesLeft []string `json:"resources_left,omitempty"`
 	// Retry, when the app did not finish: what importing it again needs. "safe": the APKs in the target are
-	// absent or the same as the source (they are reused). "overwrite": the target has different APKs, so the
-	// import needs 覆盖 (it never uninstalls the app that is there).
+	// absent or the same as the source (they are reused), or the comparison did not finish (a retry compares
+	// again). "overwrite": the comparison confirmed the target has different APKs, so the import needs 覆盖
+	// (it never uninstalls the app that is there).
 	Retry string `json:"retry,omitempty"`
 	// Notice is a reminder for the user, set on the last result.
 	Notice string `json:"notice,omitempty"`

@@ -515,6 +515,137 @@ func TestImportInstanceGameCancelCleansUp(t *testing.T) {
 	}
 }
 
+// targetInstalled makes the target report the app as installed; reply is the guest's original answer.
+func targetInstalled(dst *scriptedGuest) {
+	reply := dst.reply
+	dst.reply = func(script string) (string, error) {
+		if strings.Contains(script, "pm list packages -u") {
+			return "package:example.game\n", nil
+		}
+		return reply(script)
+	}
+}
+
+// A cancel while the APK hashes are being compared did not establish that the target has a different APK:
+// the result must not suggest overwrite, and nothing in the target may be touched.
+func TestImportInstanceGameCancelDuringCompareDoesNotSuggestOverwrite(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	src, dst, apk := importInstanceGuests(t)
+	targetInstalled(dst)
+	reply := dst.reply
+	dst.reply = func(script string) (string, error) {
+		if strings.Contains(script, "sha256sum") {
+			cancel()
+			return "", context.Canceled
+		}
+		return reply(script)
+	}
+	plan := instancePlan(apk)
+	plan.Overwrite = false
+	res, err := importInstanceGame(ctx, src.device(), dst.device(), plan, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err=%v", err)
+	}
+	if res.Retry == "overwrite" || res.APKHash == "mismatch" {
+		t.Fatalf("an unfinished comparison reads as different: %+v", res)
+	}
+	if dst.ran("pm install") || dst.ran("tar -") || dst.ran("publish()") || dst.ran("mkdir") || dst.ran("rm ") {
+		t.Fatalf("the target was changed: %q", dst.scripts)
+	}
+}
+
+// The target already has the same APK: it is reused, not installed again.
+func TestImportInstanceGameReusesSameAPK(t *testing.T) {
+	recordStream(t, func(read, write string) int {
+		if strings.HasPrefix(write, "cat > ") {
+			return 100
+		}
+		if strings.Contains(read, "/obb/") {
+			return 50
+		}
+		return 150
+	})
+	src, dst, apk := importInstanceGuests(t)
+	targetInstalled(dst)
+	res, err := importInstanceGame(context.Background(), src.device(), dst.device(), instancePlan(apk), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.APKHash != "reused" || res.APKBytes != 0 {
+		t.Fatalf("result=%+v", res)
+	}
+	if dst.ran("pm install") {
+		t.Fatalf("the same APK was installed again: %q", dst.scripts)
+	}
+}
+
+// The target has a different APK: only then does the result ask for overwrite.
+func TestImportInstanceGameDifferentAPKSuggestsOverwrite(t *testing.T) {
+	src, dst, apk := importInstanceGuests(t)
+	targetInstalled(dst)
+	reply := dst.reply
+	dst.reply = func(script string) (string, error) {
+		if strings.Contains(script, "sha256sum") {
+			return strings.Repeat("b", 64) + "  " + apk + "\n", nil
+		}
+		return reply(script)
+	}
+	plan := instancePlan(apk)
+	plan.Overwrite = false
+	res, err := importInstanceGame(context.Background(), src.device(), dst.device(), plan, nil)
+	if errs.CodeOf(err) != errs.AlreadyExists {
+		t.Fatalf("err=%v", err)
+	}
+	if res.Retry != "overwrite" {
+		t.Fatalf("a confirmed difference does not suggest overwrite: %+v", res)
+	}
+	if dst.ran("pm install") {
+		t.Fatalf("the target was changed without overwrite: %q", dst.scripts)
+	}
+}
+
+// A hash that fails (not a cancel) is not a difference either: the failure is returned and overwrite is not
+// suggested.
+func TestImportInstanceGameHashFailureDoesNotSuggestOverwrite(t *testing.T) {
+	for _, side := range []string{"source", "target"} {
+		t.Run(side, func(t *testing.T) {
+			src, dst, apk := importInstanceGuests(t)
+			targetInstalled(dst)
+			hashErr := errors.New("sha256sum: I/O error")
+			if side == "source" {
+				reply := src.reply
+				src.reply = func(script string) (string, error) {
+					if strings.Contains(script, "sha256sum") {
+						return "", hashErr
+					}
+					return reply(script)
+				}
+			} else {
+				reply := dst.reply
+				dst.reply = func(script string) (string, error) {
+					if strings.Contains(script, "sha256sum") {
+						return "", hashErr
+					}
+					return reply(script)
+				}
+			}
+			plan := instancePlan(apk)
+			plan.Overwrite = false
+			res, err := importInstanceGame(context.Background(), src.device(), dst.device(), plan, nil)
+			if !errors.Is(err, hashErr) {
+				t.Fatalf("err=%v", err)
+			}
+			if res.Retry == "overwrite" {
+				t.Fatalf("a failed hash suggests overwrite: %+v", res)
+			}
+			if dst.ran("pm install") || dst.ran("tar -") || dst.ran("publish()") {
+				t.Fatalf("the target was changed: %q", dst.scripts)
+			}
+		})
+	}
+}
+
 func TestImportInstanceEachContinues(t *testing.T) {
 	saved := importInstanceGameFunc
 	t.Cleanup(func() { importInstanceGameFunc = saved })

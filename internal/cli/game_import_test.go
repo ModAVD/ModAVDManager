@@ -83,7 +83,7 @@ func TestImportGamesPartialResultOnCancel(t *testing.T) {
 	r := h.run(t, nil, "import-game", "ldplayer", "2", "mas_3", "example.game")
 	if r.code == 0 || !strings.Contains(r.stdout, "已写入资源：/sdcard/Android/data/example.game/files") ||
 		!strings.Contains(r.stdout, "未完成的资源：/sdcard/Android/obb/example.game/main.obb") ||
-		!strings.Contains(r.stdout, "可以直接重试") {
+		!strings.Contains(r.stdout, "可以直接重试") || strings.Contains(r.stdout, "覆盖") {
 		t.Fatalf("human output: %q (code %d)", r.stdout, r.code)
 	}
 	j := h.run(t, nil, "import-game", "ldplayer", "2", "mas_3", "example.game", "--json")

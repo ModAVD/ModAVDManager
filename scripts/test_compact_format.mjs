@@ -112,3 +112,15 @@ test('an unfinished import says what is in the target and how a retry goes', () 
   assert.match(blocked, /覆盖导入/);
   assert.doesNotMatch(blocked, /可以直接重试/);
 });
+
+test('a canceled or unfinished comparison never suggests overwrite', () => {
+  for (const r of [
+    { package: 'canceled.app', error: '已取消', incomplete: true, retry: 'safe' },
+    { package: 'unfinished.app', error: 'sha256sum: I/O error', retry: 'safe' },
+  ]) {
+    const text = fmt.gameImportText([r]);
+    assert.doesNotMatch(text, /不同/);
+    assert.doesNotMatch(text, /覆盖/);
+    assert.match(text, /可以直接重试/);
+  }
+});

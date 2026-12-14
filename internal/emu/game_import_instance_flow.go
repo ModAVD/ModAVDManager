@@ -264,6 +264,17 @@ func (m *Manager) importInstanceEach(ctx context.Context, src, dst importDevice,
 // importInstanceGameFunc is replaced in tests.
 var importInstanceGameFunc = importInstanceGame
 
+// instanceAPKCompare is how the target's installed APKs compare with the source's: equal (they can be reused),
+// different (both sides were hashed and differ) or not compared (a cancel, a timeout or a hash that failed).
+// Only "different" justifies asking the user to enable overwrite.
+type instanceAPKCompare int
+
+const (
+	instanceAPKNotCompared instanceAPKCompare = iota
+	instanceAPKSame
+	instanceAPKDifferent
+)
+
 // importInstanceGame moves one app: installs its APKs, checks their hashes
 // against the source, then unpacks its resources as the app's own UID.
 func importInstanceGame(ctx context.Context, src, dst importDevice, plan instanceGamePlan, progress func(Progress)) (result GameImportResult, retErr error) {
@@ -275,14 +286,15 @@ func importInstanceGame(ctx context.Context, src, dst importDevice, plan instanc
 	for _, r := range plan.Resources {
 		result.ResourcesLeft = append(result.ResourcesLeft, r.Path)
 	}
-	var exists, reuse bool
+	var exists bool
+	compare := instanceAPKNotCompared
 	// A failure or cancel can leave the APK installed and some resource directories published. Say what is
 	// there and whether another import can go on: the APK is reused only when it is the same one.
 	defer func() {
 		if retErr == nil && !result.Incomplete {
 			return
 		}
-		if exists && !reuse && !plan.Overwrite || result.APKHash == "mismatch" {
+		if compare == instanceAPKDifferent && !plan.Overwrite || result.APKHash == "mismatch" {
 			result.Retry = "overwrite"
 		} else {
 			result.Retry = "safe"
@@ -293,7 +305,6 @@ func importInstanceGame(ctx context.Context, src, dst importDevice, plan instanc
 		return result, err
 	}
 	exists = slices.Contains(installed, plan.Package)
-	reuse = false
 	var sourceHashes []string
 	if exists {
 		existing, err := apkPaths(ctx, dst, plan.Package)
@@ -307,11 +318,16 @@ func importInstanceGame(ctx context.Context, src, dst importDevice, plan instanc
 		if err != nil {
 			return result, err
 		}
-		reuse = slices.Equal(sourceHashes, targetHashes)
-		if !reuse && !plan.Overwrite {
-			return result, errs.Newf(errs.AlreadyExists, "目标已有不同的 %s 安装包，请启用覆盖导入或另选实例", plan.Package)
+		if slices.Equal(sourceHashes, targetHashes) {
+			compare = instanceAPKSame
+		} else {
+			compare = instanceAPKDifferent
+			if !plan.Overwrite {
+				return result, errs.Newf(errs.AlreadyExists, "目标已有不同的 %s 安装包，请启用覆盖导入或另选实例", plan.Package)
+			}
 		}
 	}
+	reuse := compare == instanceAPKSame
 	p := &importProgress{pkg: plan.Package, total: plan.ResourceBytes, report: progress}
 	if !reuse {
 		result.APKBytes = plan.APKBytes
