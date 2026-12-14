@@ -12,36 +12,67 @@ import (
 	"modavd/internal/vkfix"
 )
 
-// TestForABI: only the verified x86_64 image gets patches, the Vulkan driver and the translation layer always, the
-// graphics library's watchdog patch unless switched off; ARM64 (native ARM code, an unvalidated Vulkan HAL), an empty
-// and an unknown ABI get none, whatever the switches say.
-func TestForABI(t *testing.T) {
-	ps := ForABI("x86_64", Options{GfxWatchdog: true})
+// TestForImage: only the verified API 34 x86_64 image gets patches, the Vulkan driver and the translation layer
+// always, the graphics library's watchdog patch unless switched off; the API 37 image (same ABI, other libraries),
+// API 35, ARM64 (native ARM code, an unvalidated Vulkan HAL), an empty and an unknown ABI get none, whatever the
+// switches say.
+func TestForImage(t *testing.T) {
+	ps := ForImage(ImageAPI34, "x86_64", Options{GfxWatchdog: true})
 	if len(ps) != 3 || ps[0].GuestPath != vkfix.GuestPath || ps[1].GuestPath != ndkfix.GuestPath ||
 		ps[2].GuestPath != hmfix.GuestPath {
 		t.Fatalf("x86_64: %+v", ps)
 	}
-	ps = ForABI("x86_64", Options{})
+	ps = ForImage(ImageAPI34, "x86_64", Options{})
 	if len(ps) != 2 || ps[0].GuestPath != vkfix.GuestPath || ps[1].GuestPath != ndkfix.GuestPath {
 		t.Fatalf("x86_64, watchdog patch off: %+v", ps)
 	}
 	// the table patch takes the translation layer's place, same path, its own cache and hash
-	ps = ForABI("x86_64", Options{GfxWatchdog: true, NDKTable: true})
+	ps = ForImage(ImageAPI34, "x86_64", Options{GfxWatchdog: true, NDKTable: true})
 	if len(ps) != 3 || ps[1].GuestPath != ndkfix.GuestPath || ps[1].FixSHA256 != ndkfix.TableFixSHA256 ||
 		ps[1].CacheName != ndkfix.TableCacheName || ps[2].GuestPath != hmfix.GuestPath {
 		t.Fatalf("x86_64 with the table patch: %+v", ps)
 	}
 	// off: the translation layer's profile is exactly NDK()'s
-	ps = ForABI("x86_64", Options{GfxWatchdog: true})
+	ps = ForImage(ImageAPI34, "x86_64", Options{GfxWatchdog: true})
 	if ps[1].FixSHA256 != ndkfix.FixSHA256 || ps[1].CacheName != ndkfix.CacheName || ps[1].CachePath != NDK().CachePath {
 		t.Fatalf("x86_64 without the table patch: %+v", ps[1])
 	}
 	for _, abi := range []string{"arm64-v8a", "", "x86", "X86_64", "mips"} {
 		for _, o := range []Options{{}, {GfxWatchdog: true}, {GfxWatchdog: true, NDKTable: true}} {
-			if ps := ForABI(abi, o); ps != nil {
+			if ps := ForImage(ImageAPI34, abi, o); ps != nil {
 				t.Errorf("%q %+v: %+v", abi, o, ps)
 			}
 		}
+	}
+}
+
+// TestImageSelects: the two x86_64 images never get each other's patches. API 34 gets the guest library patches, API
+// 37 none (its own guest patch is the linker64 alias); an unknown image gets none either, so a missing target cannot
+// fall back to API 34's patches.
+func TestImageSelects(t *testing.T) {
+	o := Options{GfxWatchdog: true, NDKTable: true}
+	api34 := ForImage(ImageAPI34, "x86_64", o)
+	if len(api34) == 0 {
+		t.Fatal("API 34 x86_64 got no patches")
+	}
+	for _, p := range api34 {
+		if p.Image != ImageAPI34 {
+			t.Errorf("%s: image %q, not API 34", p.Name, p.Image)
+		}
+	}
+	for _, image := range []Image{ImageAPI37, ImageAPI35, ImageUnknown} {
+		if ps := ForImage(image, "x86_64", o); ps != nil {
+			t.Errorf("%q: %+v, want none", image, ps)
+		}
+		if ps := AllForImage(image, "x86_64"); ps != nil {
+			t.Errorf("%q: all %+v, want none", image, ps)
+		}
+	}
+	if all := AllForImage(ImageAPI34, "x86_64"); len(all) != 4 {
+		t.Errorf("API 34 all: %+v", all)
+	}
+	if all := AllForImage(ImageAPI34, "arm64-v8a"); all != nil {
+		t.Errorf("API 34 arm64: %+v", all)
 	}
 }
 
@@ -69,7 +100,7 @@ func TestProfiles(t *testing.T) {
 		tab.FixSHA256 == ndk.FixSHA256 || tab.Name == ndk.Name || tab.Patch == nil {
 		t.Errorf("ndk table: %+v", tab)
 	}
-	// within one list of patches (ForABI's) no path is used twice
+	// within one list of patches (ForImage's) no path is used twice
 	for _, list := range [][]Profile{{vk, ndk, hm}, {vk, tab, hm}} {
 		seen := map[string]bool{}
 		for _, p := range list {
@@ -99,7 +130,7 @@ func TestProfiles(t *testing.T) {
 	}
 }
 
-// TestTranslatorVariantsRealLibrary: from the image's library, the translation layer profile ForABI picks with the
+// TestTranslatorVariantsRealLibrary: from the image's library, the translation layer profile ForImage picks with the
 // table switch off makes exactly the HINT reference file (what modavd made before the switch existed), and with it on
 // exactly the table reference file. The libraries are read from $MODAVD_TEST_NDKLIBS (skipped when absent).
 func TestTranslatorVariantsRealLibrary(t *testing.T) {
@@ -119,7 +150,7 @@ func TestTranslatorVariantsRealLibrary(t *testing.T) {
 		table bool
 		ref   string
 	}{{false, ndkfix.CacheName}, {true, ndkfix.TableCacheName}} {
-		p := ForABI("x86_64", Options{NDKTable: c.table})[1]
+		p := ForImage(ImageAPI34, "x86_64", Options{NDKTable: c.table})[1]
 		want := read(p.CacheName)
 		if p.CacheName != c.ref {
 			t.Fatalf("table %v: cache name %s", c.table, p.CacheName)

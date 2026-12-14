@@ -781,6 +781,14 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	if err != nil {
 		return nil, m.startFailure(ctx, i, owed(err), unknownState)
 	}
+	if ab.LinkerAliasUnknown {
+		// The linker64 alias mount was sent but not confirmed: the guest may have it. Reporting the instance as
+		// ready would hide that, so this start ends as unknown; a retry checks again (a mount that is there reads
+		// as mounted).
+		return nil, m.startFailure(ctx, i, errs.Newf(errs.Internal,
+			"实例 %d 的 linker64 符号名补丁挂没挂上不确定（可能已经挂上）", i).
+			WithAdvice("再运行一次 start 核对；还是不行就重启实例"), unknownState)
+	}
 	res.FirstBoot = ab.FirstBoot
 	res.ZygoteRestarted = ab.ZygoteRestarted || earlyRestarted
 	res.LogcatFile = ab.LogcatFile

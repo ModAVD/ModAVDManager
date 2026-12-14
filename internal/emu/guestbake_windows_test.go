@@ -24,7 +24,7 @@ import (
 // script, its cache written first), and when there is none: no image record (unbake still runs when switched off), another modavd holding the bridge lock, libfix.sh not pushed.
 func TestBakeWith(t *testing.T) {
 	sys, ven := strings.Repeat("a1", 32), strings.Repeat("b2", 32)
-	all := guestpatch.ForABI("x86_64", guestpatch.Options{GfxWatchdog: true, NDKTable: true})
+	all := guestpatch.ForImage(guestpatch.ImageAPI34, "x86_64", guestpatch.Options{GfxWatchdog: true, NDKTable: true})
 	on, off := instsettings.Defaults(), instsettings.Defaults()
 	off.BakeLibPatches = false
 	noChain := instsettings.Defaults()
@@ -69,7 +69,7 @@ func TestBakeWith(t *testing.T) {
 			defer l.Unlock()
 		}
 		var got []string
-		m.bakeWith(3, dir, "x86_64", all, c.settings, func() (string, bool) { return "/r", !c.pushFail },
+		m.bakeWith(3, dir, guestpatch.ImageAPI34, "x86_64", all, c.settings, func() (string, bool) { return "/r", !c.pushFail },
 			func(command string, _ time.Duration) adb.Result {
 				got = append(got, command)
 				return adb.Result{Out: c.out}
