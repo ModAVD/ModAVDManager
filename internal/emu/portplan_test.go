@@ -205,6 +205,13 @@ func fakeAdbClient(args []string, out io.Writer) int {
 		fmt.Fprint(out, os.Getenv(fakeAdbRegionalPropertiesEnv))
 		code, _ := strconv.Atoi(os.Getenv(fakeAdbRegionalExitEnv))
 		return code
+	case strings.HasSuffix(all, "pm list packages --user 0"):
+		// A complete package list (Settings and enough packages): the next engine's debloat step waits for one and
+		// counts a short list as a failure. None of the fillers is on the debloat manifest.
+		fmt.Fprintln(out, "package:"+settingsPackage)
+		for n := 1; n <= nextDebloatListMinLines; n++ {
+			fmt.Fprintf(out, "package:com.modavd.filler%03d\n", n)
+		}
 	case strings.Contains(all, "get-state"):
 		fmt.Fprintln(out, "device")
 	case strings.Contains(all, "sys.boot_completed"):
