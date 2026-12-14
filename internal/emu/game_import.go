@@ -38,6 +38,14 @@ type GameImportResult struct {
 	// Incomplete: the app was only partly moved (a failure or a cancel).
 	Incomplete bool   `json:"incomplete,omitempty"`
 	Error      string `json:"error,omitempty"`
+	// ResourcesDone and ResourcesLeft: the resource directories already published in the target and the ones
+	// not finished (all of them while the APK step is running). A cancel or failure leaves both.
+	ResourcesDone []string `json:"resources_done,omitempty"`
+	ResourcesLeft []string `json:"resources_left,omitempty"`
+	// Retry, when the app did not finish: what importing it again needs. "safe": the APKs in the target are
+	// absent or the same as the source (they are reused). "overwrite": the target has different APKs, so the
+	// import needs 覆盖 (it never uninstalls the app that is there).
+	Retry string `json:"retry,omitempty"`
 	// Notice is a reminder for the user, set on the last result.
 	Notice string `json:"notice,omitempty"`
 }

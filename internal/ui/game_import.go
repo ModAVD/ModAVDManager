@@ -64,6 +64,19 @@ func (s *server) handleGameBrowse(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, rows)
 }
 
+// handleGameBrowseEnd says the page is done browsing a source (dialog closed, another source picked): a
+// source instance this process started just for that is shut down again.
+func (s *server) handleGameBrowseEnd(w http.ResponseWriter, r *http.Request) {
+	var b sourceInput
+	if !decode(w, r, &b) {
+		return
+	}
+	if source, valid := b.selection(); valid {
+		s.mgr.EndSourceBrowse(r.Context(), source)
+	}
+	writeJSON(w, http.StatusOK, struct{}{})
+}
+
 func (s *server) handleGameImport(w http.ResponseWriter, r *http.Request) {
 	i, ok := pathIndex(w, r)
 	if !ok {

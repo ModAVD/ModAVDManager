@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -255,6 +256,9 @@ func importInstanceGuests(t *testing.T) (src, dst *scriptedGuest, apk string) {
 		case strings.Contains(script, "pm path --user 0 example.game"):
 			return "package:" + apk + "\n", nil
 		case strings.Contains(script, "pm install-multiple"):
+			// The guest's package manager has no adb client subcommand: this must never be sent.
+			return "", fmt.Errorf("Unknown command: install-multiple")
+		case strings.Contains(script, "pm install"):
 			return "Success\n", nil
 		case strings.Contains(script, "df -Pk") && !strings.Contains(script, "publish()"):
 			return instanceFlowDF, nil
@@ -296,8 +300,11 @@ func TestImportInstanceGameCommands(t *testing.T) {
 	if res.APKHash != "match" || res.APKBytes != 100 || res.ResourceBytes != 200 || res.SkippedFiles != 2 || res.Incomplete {
 		t.Fatalf("result=%+v", res)
 	}
-	if !dst.ran("pm install-multiple -r --user 0") {
-		t.Fatalf("no install-multiple: %q", dst.scripts)
+	if dst.ran("pm install-multiple") {
+		t.Fatalf("the guest has no install-multiple: %q", dst.scripts)
+	}
+	if !dst.ranAll("pm install -R --user 0 --pkg example.game", "/data/local/tmp/.modavd-import.AbCd1234/base.apk") {
+		t.Fatalf("no guest install: %q", dst.scripts)
 	}
 	// The package directory is made as the app, with the shared-storage group, before anything is unpacked.
 	if !dst.ranAll("su 10123,10123,9997,1078 sh -c", "mkdir -p", "/sdcard/Android/data/example.game") {
@@ -322,6 +329,128 @@ func TestImportInstanceGameCommands(t *testing.T) {
 	}
 	if len(tarWrites) != 2 {
 		t.Fatalf("tar writes=%q", tarWrites)
+	}
+}
+
+func TestImportInstanceGameSplitAPKsUseOneGuestInstall(t *testing.T) {
+	pairs := recordStream(t, func(read, write string) int {
+		if strings.HasPrefix(write, "cat > ") {
+			return 100
+		}
+		return 0
+	})
+	base := "/data/app/~~x/example.game-1/base.apk"
+	split := "/data/app/~~x/example.game-1/split_config.arm64.apk"
+	sums := map[string]string{
+		"base.apk":               strings.Repeat("a", 64),
+		"split_config.arm64.apk": strings.Repeat("b", 64),
+	}
+	hashReply := func(script string) string {
+		var out strings.Builder
+		for name, sum := range sums {
+			if strings.Contains(script, name) {
+				fmt.Fprintf(&out, "%s  %s\n", sum, name)
+			}
+		}
+		return out.String()
+	}
+	common := func(script string) (string, bool) {
+		switch {
+		case strings.Contains(script, "ps -A -o NAME"):
+			return "NAME\ninit\nexit:0\n", true
+		case strings.Contains(script, "sha256sum"):
+			return hashReply(script), true
+		}
+		return "", false
+	}
+	src := &scriptedGuest{reply: func(script string) (string, error) {
+		if out, ok := common(script); ok {
+			return out, nil
+		}
+		return "", nil
+	}}
+	dst := &scriptedGuest{reply: func(script string) (string, error) {
+		if out, ok := common(script); ok {
+			return out, nil
+		}
+		switch {
+		case strings.Contains(script, "pm list packages -u"):
+			return "", nil
+		case strings.Contains(script, "pm list packages -U"):
+			return "package:example.game uid:10123\n", nil
+		case strings.Contains(script, "pm path --user 0 example.game"):
+			return "package:" + base + "\npackage:" + split + "\n", nil
+		case strings.Contains(script, "pm install-multiple"):
+			return "", fmt.Errorf("Unknown command: install-multiple")
+		case strings.Contains(script, "pm install"):
+			return "Success\n", nil
+		}
+		return "", nil
+	}}
+	plan := instanceGamePlan{Package: "example.game", APKs: []string{base, split}, APKBytes: 200}
+	res, err := importInstanceGame(context.Background(), src.device(), dst.device(), plan, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.APKHash != "match" || dst.ran("pm install-multiple") {
+		t.Fatalf("result=%+v scripts=%q", res, dst.scripts)
+	}
+	var installs []string
+	for _, pair := range *pairs {
+		read, _, _ := strings.Cut(pair, "\x00")
+		if strings.Contains(read, "cat ") && strings.Contains(read, "split_config") {
+			installs = append(installs, read)
+		}
+	}
+	if len(installs) != 1 {
+		t.Fatalf("split APK transferred %d times: %q", len(installs), installs)
+	}
+	if !dst.ranAll("pm install -R --user 0 --pkg example.game", "/base.apk", "/split_config.arm64.apk") {
+		t.Fatalf("not one install of both APKs: %q", dst.scripts)
+	}
+}
+
+func TestImportInstanceGameCancelOnSecondResourceKeepsFirst(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	saved := importStreamFunc
+	t.Cleanup(func() { importStreamFunc = saved })
+	importStreamFunc = func(_ context.Context, _, _ importDevice, read, write string, copyData func(io.Writer, io.Reader) error) error {
+		if strings.HasPrefix(write, "cat > ") {
+			return copyData(io.Discard, bytes.NewReader(make([]byte, 100)))
+		}
+		if strings.Contains(read, "/obb/") {
+			cancel()
+			return context.Canceled
+		}
+		name, _, _ := strings.Cut(read[strings.Index(read, "tar -cf - './")+len("tar -cf - './"):], "'")
+		var buf bytes.Buffer
+		w := tar.NewWriter(&buf)
+		if err := w.WriteHeader(&tar.Header{Name: name, Size: 150, Mode: 0660, Typeflag: tar.TypeReg}); err != nil {
+			return err
+		}
+		if _, err := w.Write(make([]byte, 150)); err != nil {
+			return err
+		}
+		if err := w.Close(); err != nil {
+			return err
+		}
+		return copyData(io.Discard, &buf)
+	}
+	src, dst, apk := importInstanceGuests(t)
+	res, err := importInstanceGame(ctx, src.device(), dst.device(), instancePlan(apk), nil)
+	if errs.CodeOf(err) != errs.Canceled {
+		t.Fatalf("err=%v", err)
+	}
+	if !res.Incomplete || res.APKHash != "match" || res.Retry != "safe" {
+		t.Fatalf("result=%+v", res)
+	}
+	if !slices.Equal(res.ResourcesDone, []string{"/sdcard/Android/data/example.game/files"}) ||
+		!slices.Equal(res.ResourcesLeft, []string{"/sdcard/Android/obb/example.game/main.obb"}) {
+		t.Fatalf("resources done=%q left=%q", res.ResourcesDone, res.ResourcesLeft)
+	}
+	if !dst.ranAll("publish()", "/sdcard/Android/data/example.game/files") || !dst.ran("unstage") {
+		t.Fatalf("target state does not match the result: %q", dst.scripts)
 	}
 }
 
@@ -372,8 +501,11 @@ func TestImportInstanceGameCancelCleansUp(t *testing.T) {
 	if errs.CodeOf(err) != errs.Canceled {
 		t.Fatalf("err=%v", err)
 	}
-	if !res.Incomplete {
+	if !res.Incomplete || res.APKHash != "match" || res.Retry != "safe" {
 		t.Fatalf("result=%+v", res)
+	}
+	if len(res.ResourcesDone) != 0 || !slices.Equal(res.ResourcesLeft, []string{"/sdcard/Android/data/example.game/files", "/sdcard/Android/obb/example.game/main.obb"}) {
+		t.Fatalf("resources done=%q left=%q", res.ResourcesDone, res.ResourcesLeft)
 	}
 	if !dst.ran("unstage") || !dst.ran("/sdcard/Android/data/example.game/.modavd-import.AbCd1234") {
 		t.Fatalf("resource staging was not cleaned up: %q", dst.scripts)

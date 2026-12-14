@@ -444,7 +444,6 @@ func (s *server) finishJob(ctx context.Context, j *job, res any, err error) {
 	switch {
 	case err == nil:
 		v.State = stateDone
-		v.Result = res
 	case errs.CodeOf(err) == errs.Canceled:
 		v.State = stateCanceled
 		// A manual cancellation only stops waiting. A stop request must
@@ -454,6 +453,11 @@ func (s *server) finishJob(ctx context.Context, j *job, res any, err error) {
 		}
 	default:
 		v.State = stateFailed
+	}
+	// A canceled or failed job can still have a partial result (the apps
+	// that were already imported): keep it, the page shows what is there.
+	if res != nil {
+		v.Result = res
 	}
 	v.Error = newErrorBody(err)
 	view := j.snapshot()

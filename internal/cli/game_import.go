@@ -107,8 +107,20 @@ func humanGameImport(w io.Writer, data any) {
 	case []emu.GameImportResult:
 		for _, g := range r {
 			fmt.Fprintf(w, "%s  APK %d B  资源 %d B\n", g.Package, g.APKBytes, g.ResourceBytes)
+			if len(g.ResourcesDone) > 0 {
+				fmt.Fprintf(w, "  已写入资源：%s\n", strings.Join(g.ResourcesDone, "、"))
+			}
+			if len(g.ResourcesLeft) > 0 {
+				fmt.Fprintf(w, "  未完成的资源：%s\n", strings.Join(g.ResourcesLeft, "、"))
+			}
 			if g.Error != "" {
 				fmt.Fprintf(w, "  %s\n", g.Error)
+			}
+			switch g.Retry {
+			case "safe":
+				fmt.Fprintln(w, "  可以直接重试：已装的安装包和源相同会留用")
+			case "overwrite":
+				fmt.Fprintln(w, "  重试请勾选「覆盖导入」：目标里已有不同的安装包，不会卸载它")
 			}
 			if g.Notice != "" {
 				fmt.Fprintln(w, g.Notice)

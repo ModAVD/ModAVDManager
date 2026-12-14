@@ -121,13 +121,14 @@ func (m *Manager) SourceApps(ctx context.Context, source gamesource.Source) ([]I
 }
 
 // ensureInstanceRunning starts instance i headless when it is off. false: it was already running.
+// A start made here is recorded (game_import_boot.go), so a browse end or an import can shut that boot down.
 func (m *Manager) ensureInstanceRunning(ctx context.Context, i int) (bool, error) {
 	if _, ok, err := m.qemuOf(i); err != nil {
 		return false, err
 	} else if ok {
 		return false, nil
 	}
-	if _, err := m.Start(ctx, i, StartOptions{Headless: true, NoBridge: true}); err != nil {
+	if err := m.startTemporary(ctx, i, StartOptions{Headless: true, NoBridge: true}); err != nil {
 		return false, err
 	}
 	return true, nil

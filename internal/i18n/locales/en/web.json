@@ -867,5 +867,9 @@
   "安装包已存在且相同": "the same APKs were already installed",
   "没有搬完": "not moved completely",
   "跳过 {n} 个读不了的文件": "Skipped {n} unreadable files",
-  "已导入 {n} 个应用": "Imported {n} apps"
+  "已导入 {n} 个应用": "Imported {n} apps",
+  "已写入资源：{list}": "Resources written: {list}",
+  "未完成的资源：{list}": "Resources not finished: {list}",
+  "可以直接重试：已装的安装包和源相同会留用": "Safe to retry: the installed APKs match the source and will be reused",
+  "重试请勾选「覆盖导入」：目标里已有不同的安装包，不会卸载它": "Enable \"Overwrite import\" to retry: the target has different APKs and will not be uninstalled"
 }

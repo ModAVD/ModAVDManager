@@ -74,6 +74,15 @@ export async function openGameImport(i) {
   const error = h('div', { class: 'form-error', hidden: true });
   const ok = h('button', { class: 'btn btn-primary', type: 'submit', disabled: true, text: t('导入') });
   let controller, games = [];
+  let browsing = null; // the source whose browse may have started its instance
+  let submitted = false;
+  // endBrowse tells the back end this source is no longer being browsed, so an instance it started for
+  // the list can be shut down again (game_import_boot.go). Best effort: the idle timeout is the fallback.
+  const endBrowse = () => {
+    const source = browsing;
+    browsing = null;
+    if (source) request('POST', '/api/game-sources/browse/end', source).catch(() => {});
+  };
   const ctl = openDialog({
     title: t('导入游戏到{who}', { who: quoted(instance(i), i) }), form: true,
     body: h('div', { class: 'dlg-body game-import-body' }, source, h('p', { class: 'f-hint', text: t('选择源实例会按需启动它。勾选游戏会复制安装包和 OBB；Android/data 里勾选的文件夹会原样复制（游戏资源一般在 files 里，有的游戏存档也在这里）。登录状态和存在应用内部的存档、设置搬不过去，导入后要重新登录。导入期间请退出两边的游戏。') }),
@@ -86,19 +95,22 @@ export async function openGameImport(i) {
       });
       if (!selected.length) return;
       const selectedSource = origin();
+      submitted = true;
       ctl.close(); importGames(i, selectedSource, selected);
     },
   });
-  ctl.onClose.push(() => controller?.abort());
+  ctl.onClose.push(() => { controller?.abort(); if (!submitted) endBrowse(); });
   if (!players.length) list.textContent = t('没有找到可导入的源实例');
   source.onchange = async () => {
     controller?.abort();
+    endBrowse();
     controller = new AbortController();
     const signal = controller.signal;
     games = []; ok.disabled = true; error.hidden = true; list.replaceChildren();
     if (!source.value) return;
     list.textContent = t('正在读取源实例的应用…');
     const selectedSource = origin();
+    browsing = selectedSource;
     try {
       const packages = await request('POST', '/api/game-sources/browse', selectedSource, { signal });
       if (signal.aborted) return;

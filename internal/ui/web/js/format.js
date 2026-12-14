@@ -75,7 +75,8 @@ export function fmtBytes(n) {
 }
 
 // gameImportText is one line per app imported from another instance: what moved,
-// what was skipped and how the APK hashes compared.
+// what was skipped and how the APK hashes compared. A canceled or failed app
+// also says which resource directories are in the target and how a retry goes.
 export function gameImportText(r) {
   if (!Array.isArray(r)) return '';
   const lines = r.map((g) => {
@@ -87,6 +88,10 @@ export function gameImportText(r) {
     if (g.skipped_files) parts.push(t('跳过 {n} 个读不了的文件', { n: g.skipped_files }));
     if (g.incomplete) parts.push(t('没有搬完'));
     if (g.error) parts.push(g.error);
+    if (g.resources_done?.length) parts.push(t('已写入资源：{list}', { list: g.resources_done.join('、') }));
+    if (g.resources_left?.length) parts.push(t('未完成的资源：{list}', { list: g.resources_left.join('、') }));
+    if (g.retry === 'safe') parts.push(t('可以直接重试：已装的安装包和源相同会留用'));
+    else if (g.retry === 'overwrite') parts.push(t('重试请勾选「覆盖导入」：目标里已有不同的安装包，不会卸载它'));
     const line = name + '：' + parts.join('，');
     return g.notice ? line + '\n' + g.notice : line;
   });

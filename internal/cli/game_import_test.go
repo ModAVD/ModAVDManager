@@ -6,9 +6,11 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"modavd/internal/emu"
+	"modavd/internal/errs"
 	"modavd/internal/gamesource"
 )
 
@@ -39,9 +41,35 @@ func TestImportGamesArguments(t *testing.T) {
 	}
 }
 
-func (*fakeManager) ImportGames(_ context.Context, target int, source gamesource.Source, games []emu.ImportGame, _ func(emu.Progress)) ([]emu.GameImportResult, error) {
+func (f *fakeManager) ImportGames(_ context.Context, target int, source gamesource.Source, games []emu.ImportGame, _ func(emu.Progress)) ([]emu.GameImportResult, error) {
+	if f.importGames != nil {
+		return f.importGames(target, source, games)
+	}
 	if target != 3 || source != (gamesource.Source{Kind: "ldplayer", Index: 2}) || len(games) != 1 || games[0].Package != "example.game" || !games[0].Overwrite || !slices.Equal(games[0].Data, []string{"files/one", "files/two"}) {
 		return nil, fmt.Errorf("unexpected request %v %d %v", source, target, games)
 	}
 	return []emu.GameImportResult{{Package: games[0].Package}}, nil
+}
+
+// A canceled import still prints what reached the target, and --json carries it as the envelope's data.
+func TestImportGamesPartialResultOnCancel(t *testing.T) {
+	h := newHarness()
+	h.fake.importGames = func(int, gamesource.Source, []emu.ImportGame) ([]emu.GameImportResult, error) {
+		return []emu.GameImportResult{{
+			Package: "example.game", Incomplete: true, APKHash: "match", Retry: "safe",
+			ResourcesDone: []string{"/sdcard/Android/data/example.game/files"},
+			ResourcesLeft: []string{"/sdcard/Android/obb/example.game/main.obb"},
+		}}, errs.New(errs.Canceled, "已取消")
+	}
+	r := h.run(t, nil, "import-game", "ldplayer", "2", "mas_3", "example.game")
+	if r.code == 0 || !strings.Contains(r.stdout, "已写入资源：/sdcard/Android/data/example.game/files") ||
+		!strings.Contains(r.stdout, "未完成的资源：/sdcard/Android/obb/example.game/main.obb") ||
+		!strings.Contains(r.stdout, "可以直接重试") {
+		t.Fatalf("human output: %q (code %d)", r.stdout, r.code)
+	}
+	j := h.run(t, nil, "import-game", "ldplayer", "2", "mas_3", "example.game", "--json")
+	m := envelope(t, j.stdout)
+	if j.code == 0 || m["ok"] != false || m["data"] == nil {
+		t.Fatalf("json output: %q", j.stdout)
+	}
 }

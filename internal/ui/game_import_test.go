@@ -4,6 +4,7 @@ package ui
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"modavd/internal/emu"
@@ -26,6 +27,14 @@ func TestGameSourceRequired(t *testing.T) {
 	expect(t, h.do("POST", "/api/game-sources/browse", `{"player":"modavd","source":2}`), 200, &apps)
 	if len(apps) != 1 || apps[0].Package != "example.game" || apps[0].APKBytes != 100 || apps[0].ResourceBytes != 200 {
 		t.Fatalf("apps = %+v", apps)
+	}
+	// Closing the dialog says the browse is over for that source.
+	expect(t, h.do("POST", "/api/game-sources/browse/end", `{"player":"modavd","source":2}`), 200, nil)
+	h.f.mu.Lock()
+	ended := slices.Clone(h.f.browseEnds)
+	h.f.mu.Unlock()
+	if len(ended) != 1 || ended[0] != (gamesource.Source{Kind: "modavd", Index: 2}) {
+		t.Fatalf("browse ends = %+v", ended)
 	}
 	var j jobView
 	expect(t, h.do("POST", "/api/instances/3/import-game", `{"player":"mumu","source":0,"games":[{"package":"example.game","data":["files/resources"]}]}`), 202, &j)
@@ -55,4 +64,10 @@ func (fakeBackend) SourceFiles(context.Context, gamesource.Source, string, strin
 
 func (fakeBackend) ImportGames(_ context.Context, _ int, _ gamesource.Source, games []emu.ImportGame, _ func(emu.Progress)) ([]emu.GameImportResult, error) {
 	return []emu.GameImportResult{{Package: games[0].Package}}, nil
+}
+
+func (b fakeBackend) EndSourceBrowse(_ context.Context, s gamesource.Source) {
+	b.f.mu.Lock()
+	b.f.browseEnds = append(b.f.browseEnds, s)
+	b.f.mu.Unlock()
 }

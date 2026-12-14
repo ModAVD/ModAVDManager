@@ -4,8 +4,6 @@ package emu
 import (
 	"context"
 	"fmt"
-	"io"
-	"path"
 	"slices"
 	"strings"
 	"time"
@@ -28,6 +26,12 @@ func (m *Manager) importFromInstance(ctx context.Context, target int, source gam
 	if source.Kind != "modavd" {
 		return nil, errs.New(errs.InvalidArgument, "请选择本机 ModAVD 实例作为源")
 	}
+	// A source instance browsing started is ours even when this import fails before taking it over.
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		m.releaseTemporary(cleanup, source.Index)
+	}()
 	srcIn, err := m.instance(source.Index)
 	if err != nil {
 		return nil, err
@@ -56,7 +60,7 @@ func (m *Manager) importFromInstance(ctx context.Context, target int, source gam
 	if err := m.precheckImportMemory(srcIn, dstIn, srcRunning, dstRunning); err != nil {
 		return nil, err
 	}
-	var started []int
+	var started []startedBoot
 	defer func() {
 		if len(started) == 0 {
 			return
@@ -64,23 +68,33 @@ func (m *Manager) importFromInstance(ctx context.Context, target int, source gam
 		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
 		for k := len(started) - 1; k >= 0; k-- {
-			if _, err := m.Stop(cleanup, started[k], StopOptions{}); err != nil {
-				m.Log.Warnf("导入结束后关闭实例 %d 失败：%v", started[k], err)
-			}
+			m.stopStarted(cleanup, started[k])
 		}
 	}()
 	if !srcRunning {
 		if progress != nil {
 			progress(Progress{Step: "start", Message: fmt.Sprintf("正在启动源实例 %d…", source.Index)})
 		}
-		res, err := m.Start(ctx, source.Index, StartOptions{Headless: true, NoBridge: true})
-		if res != nil && res.Launched {
-			started = append(started, source.Index)
+		err := m.startTemporary(ctx, source.Index, StartOptions{Headless: true, NoBridge: true})
+		var b startedBoot
+		var ok bool
+		if err == nil {
+			b, ok = m.ownTemporary(source.Index)
+		} else {
+			// Canceled: if qemu is already up the marker still names it; otherwise the record stays for the
+			// idle timer (the emulator may register later).
+			b, ok = m.claimTemporary(source.Index)
+		}
+		if ok {
+			started = append(started, b)
 		}
 		if err != nil {
 			return nil, err
 		}
 		srcRunning = true
+	} else if b, ok := m.claimTemporary(source.Index); ok {
+		// Browsing started it; this import takes it over and shuts it down at the end.
+		started = append(started, b)
 	}
 	src, err := m.connectInstance(ctx, source.Index)
 	if err != nil {
@@ -127,9 +141,16 @@ func (m *Manager) importFromInstance(ctx context.Context, target int, source gam
 		if progress != nil {
 			progress(Progress{Step: "start", Message: fmt.Sprintf("正在启动目标实例 %d…", target)})
 		}
-		res, err := m.Start(ctx, target, StartOptions{Headless: true})
-		if res != nil && res.Launched {
-			started = append(started, target)
+		err := m.startTemporary(ctx, target, StartOptions{Headless: true})
+		var b startedBoot
+		var ok bool
+		if err == nil {
+			b, ok = m.ownTemporary(target)
+		} else {
+			b, ok = m.claimTemporary(target)
+		}
+		if ok {
+			started = append(started, b)
 		}
 		if err != nil {
 			return nil, err
@@ -140,6 +161,9 @@ func (m *Manager) importFromInstance(ctx context.Context, target int, source gam
 			return nil, err
 		}
 		dst = &d
+	} else if b, ok := m.claimTemporary(target); ok {
+		// Browsing started the target; the import keeps it for the move and shuts it down at the end.
+		started = append(started, b)
 	}
 	if dst == nil {
 		return nil, errs.New(errs.NotReady, "目标实例没有连接上")
@@ -230,7 +254,11 @@ func (m *Manager) importInstanceEach(ctx context.Context, src, dst importDevice,
 	results := make([]GameImportResult, 0, len(plans))
 	for k, plan := range plans {
 		if err := ctxErr(ctx); err != nil {
-			results = append(results, GameImportResult{Package: plan.Package, Name: plan.Name, Incomplete: true, Error: err.Error()})
+			r := GameImportResult{Package: plan.Package, Name: plan.Name, Incomplete: true, Error: err.Error(), Retry: "safe"}
+			for _, res := range plan.Resources {
+				r.ResourcesLeft = append(r.ResourcesLeft, res.Path)
+			}
+			results = append(results, r)
 			break
 		}
 		if progress != nil {
@@ -262,12 +290,28 @@ func importInstanceGame(ctx context.Context, src, dst importDevice, plan instanc
 		ResourceBytes: plan.ResourceBytes,
 		SkippedFiles:  plan.SkippedFiles, SkippedBytes: plan.SkippedBytes, SkippedExample: plan.SkippedExample,
 	}
+	for _, r := range plan.Resources {
+		result.ResourcesLeft = append(result.ResourcesLeft, r.Path)
+	}
+	var exists, reuse bool
+	// A failure or cancel can leave the APK installed and some resource directories published. Say what is
+	// there and whether another import can go on: the APK is reused only when it is the same one.
+	defer func() {
+		if retErr == nil && !result.Incomplete {
+			return
+		}
+		if exists && !reuse && !plan.Overwrite || result.APKHash == "mismatch" {
+			result.Retry = "overwrite"
+		} else {
+			result.Retry = "safe"
+		}
+	}()
 	installed, err := packageList(ctx, dst, "-u")
 	if err != nil {
 		return result, err
 	}
-	exists := slices.Contains(installed, plan.Package)
-	reuse := false
+	exists = slices.Contains(installed, plan.Package)
+	reuse = false
 	var sourceHashes []string
 	if exists {
 		existing, err := apkPaths(ctx, dst, plan.Package)
@@ -296,7 +340,7 @@ func importInstanceGame(ctx context.Context, src, dst importDevice, plan instanc
 		if err := removeStaleImportDirs(ctx, dst, []string{"/data/local/tmp"}); err != nil {
 			return result, err
 		}
-		if err := copyAPKsMultiple(ctx, src, dst, plan.Package, plan.APKs, plan.APKBytes, p); err != nil {
+		if err := copyAPKs(ctx, src, dst, plan.Package, plan.APKs, exists, plan.APKBytes, p); err != nil {
 			result.Incomplete = true
 			if e := ctxErr(ctx); e != nil {
 				return result, e
@@ -351,6 +395,8 @@ func importInstanceGame(ctx context.Context, src, dst importDevice, plan instanc
 			}
 			return result, errs.Newf(errs.CodeOf(err), "导入 %s 失败：%v", r.Path, err)
 		}
+		result.ResourcesDone = append(result.ResourcesDone, r.Path)
+		result.ResourcesLeft = result.ResourcesLeft[1:]
 	}
 	if p.done != p.total {
 		result.Incomplete = true
@@ -358,38 +404,4 @@ func importInstanceGame(ctx context.Context, src, dst importDevice, plan instanc
 	}
 	p.update()
 	return result, nil
-}
-
-// copyAPKsMultiple stages the APK files on the target and installs them as one
-// package with pm install-multiple (the split-aware install).
-func copyAPKsMultiple(ctx context.Context, src, dst importDevice, pkg string, files []string, want int64, p *importProgress) error {
-	dir, cleanup, err := dst.stage(ctx, "/data/local/tmp")
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-	before := p.done
-	var targets []string
-	for _, f := range files {
-		target := importQuote(path.Join(dir, path.Base(f)))
-		err := importStreamFunc(ctx, src, dst, "cat "+importQuote(f), "cat > "+target, func(w io.Writer, r io.Reader) error { _, err := io.Copy(io.MultiWriter(w, p), r); return err })
-		if err != nil {
-			return err
-		}
-		targets = append(targets, target)
-	}
-	if p.done-before != want {
-		return errs.New(errs.Internal, "源文件大小在导入期间发生变化，请退出游戏后重试")
-	}
-	if err := checkGamesStopped(ctx, src, dst, []ImportGame{{Package: pkg}}); err != nil {
-		return err
-	}
-	out, err := dst.shell(ctx, importLive+"chmod 755 "+importQuote(dir)+" && pm install-multiple -r --user 0 "+strings.Join(targets, " "))
-	if err != nil {
-		return err
-	}
-	if !strings.HasPrefix(strings.TrimSpace(out), "Success") {
-		return fmt.Errorf("pm install-multiple: %s", tail(out, 400))
-	}
-	return nil
 }

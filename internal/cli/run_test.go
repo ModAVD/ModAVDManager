@@ -20,6 +20,7 @@ import (
 	"modavd/internal/components"
 	"modavd/internal/emu"
 	"modavd/internal/errs"
+	"modavd/internal/gamesource"
 	"modavd/internal/logx"
 	"modavd/internal/mcp"
 	"modavd/internal/root"
@@ -44,6 +45,8 @@ type fakeManager struct {
 	create  func(req emu.CreateRequest) (*emu.InstanceInfo, error)
 	update  func(i int, req emu.UpdateRequest) (*emu.UpdateResult, error)
 	del     func(i int) (*emu.DeleteResult, error)
+	// importGames overrides the import (a canceled one returns its partial results with the error).
+	importGames func(target int, source gamesource.Source, games []emu.ImportGame) ([]emu.GameImportResult, error)
 
 	freeIndexes func(n int) ([]int, error)
 	space       func() error

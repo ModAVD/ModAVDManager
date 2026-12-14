@@ -624,7 +624,8 @@ function updateJob(r, j) {
     r.wsig = warns.join();
     r.warn.replaceChildren(...warns.map((w) => h('li', null, icon('alert'), h('span', { text: w }))));
   }
-  const res = j.state === 'done' ? resultText(j) : '';
+  // A canceled or failed import still says what reached the target.
+  const res = j.state === 'done' || (j.kind === 'import-game' && j.result) ? resultText(j) : '';
   setText(r.res, res);
   r.res.hidden = !res;
 
