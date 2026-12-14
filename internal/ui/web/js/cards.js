@@ -7,6 +7,7 @@ import { S, lastJob, jobsSorted, rootBlocked, ksuOffered, previewEngines } from 
 import { label, ownTitle, stripInst, pct, cfgText } from './format.js';
 import * as A from './actions.js';
 import * as ui from './ui.js';
+import { bootGate, bootGateHint, openBootGate } from './bootgate.js';
 import { openSettings, openDelete } from './forms.js';
 import { openProxy, markOf } from './proxy.js';
 import { openViewer, openLogs } from './viewer.js';
@@ -21,7 +22,6 @@ let io;
 let skeleton = null;
 let view = 'card';
 const $apk = () => document.getElementById('apkInput');
-const BLOCKED = t('这个目录现在还不能开机，先在顶栏「组件」里处理');
 const FIRST_START = t('首次开机会做初始化，约 1⁠–⁠2 分钟');
 
 export function initGrid(el) {
@@ -143,7 +143,7 @@ function makeCard(i) {
     if (c.failure) return showFailure();
     if (c.inst.status === 'online') return openViewer(i);
     const mode = c.primary.dataset.mode;
-    if (mode === 'blocked') panels.openComponents();
+    if (mode === 'blocked') openBootGate(c.inst);
     else if (mode === 'start' && can(c.inst, 'boot')) startOrRestore(c.inst);
     else if (mode === 'resume' && can(c.inst, 'resume')) A.resumeCreate(i);
   };
@@ -218,7 +218,7 @@ function makeCard(i) {
   c.primary = btn('btn btn-power', null, () => {
     const m = c.primary.dataset.mode;
     // the root cannot boot: 组件 at what keeps it from booting, instead of starting a job that fails
-    if (m === 'blocked') panels.openComponents();
+    if (m === 'blocked') openBootGate(c.inst);
     else if (m === 'start' && can(c.inst, 'boot')) startOrRestore(c.inst);
     else if (m === 'stop') A.stop(i);
     else if (m === 'resume' && can(c.inst, 'resume')) A.resumeCreate(i);
@@ -353,7 +353,9 @@ function updateCard(c, inst) {
   attr(c.view, 'aria-disabled', !live);
   c.view.title = live ? t('实时画面，可以点按') : t('开机后才能看画面');
 
-  const blocked = rootBlocked();
+  // The boot gate of this instance's engine (bootgate.js): the check's own result is the classic engine's.
+  const gate = bootGate(inst);
+  const blocked = !!gate;
   // Root blocked only keeps its 组件 way in when the engine could boot at all: opening 组件 does not help an
   // engine this version cannot boot.
   const mode = store ? ['busy', store[0]] : v.key === 'starting' || v.key === 'creating' ? ['busy', pt] : v.key === 'createfail' ? ['resume', t('重试初始化')]
@@ -372,7 +374,7 @@ function updateCard(c, inst) {
     b.replaceChildren(mode[0] === 'busy' ? h('span', { class: 'spin' }) : icon(mode[0] === 'resume' ? 'refresh' : 'power'), h('span', { text: mode[1] }));
     b.className = 'btn btn-power act-power ' + (mode[0] === 'start' ? 'btn-tonal' : 'btn-secondary');
     b.dataset.mode = mode[0];
-    b.title = [why, mode[0] === 'blocked' && BLOCKED, first && FIRST_START].filter(Boolean).join('\n');
+    b.title = [why, mode[0] === 'blocked' && bootGateHint(gate), first && FIRST_START].filter(Boolean).join('\n');
     attr(b, 'aria-busy', mode[0] === 'busy');
     attr(b, 'aria-disabled', mode[0] === 'busy' || mode[0] === 'blocked' || !!why);
   }
@@ -383,7 +385,7 @@ function updateCard(c, inst) {
   attr(c.screen, 'aria-label', failure ? [pt, t('查看详情')].join(' · ') : live ? t('打开「{name}」的画面', { name }) : mode[0] === 'blocked' ? t('打开组件')
     : mode[0] === 'start' || mode[0] === 'resume' ? [mode[1], why].filter(Boolean).join(' · ') : null);
   // the card view hides the power button: what its hover text says (why a start is not possible, the first start's setup) is the screen's
-  c.screen.title = failure ? failTip : why || ((mode[0] === 'start' || mode[0] === 'blocked') ? [mode[0] === 'blocked' && BLOCKED, first && FIRST_START].filter(Boolean).join('\n') || null : null);
+  c.screen.title = failure ? failTip : why || ((mode[0] === 'start' || mode[0] === 'blocked') ? [mode[0] === 'blocked' && bootGateHint(gate), first && FIRST_START].filter(Boolean).join('\n') || null : null);
   if (live && v.key !== 'stopping' && !c.url) tick();
 }
 
@@ -472,7 +474,7 @@ function menuItems(c) {
     !!inst.bridge_recovery && can(inst, 'bridge') && { label: t('恢复更新前的执行桥'), icon: 'refresh',
       disabled: running || busy || fresh || !!v.kind || !!inst.busy || rootBlocked(),
       hint: running ? t('请先正常关机') : '', run: () => startOrRestore(inst, true) },
-    (!inst.bridge_recovery || !!inst.bridge_retry) && can(inst, 'boot') && view !== 'list' && v.key === 'error' && { label: t('开机'), icon: 'power', run: () => (rootBlocked() ? panels.openComponents() : A.start(i)) },
+    (!inst.bridge_recovery || !!inst.bridge_retry) && can(inst, 'boot') && view !== 'list' && v.key === 'error' && { label: t('开机'), icon: 'power', run: () => { if (!openBootGate(inst)) A.start(i); } },
     view !== 'list' && v.key === 'createfail' && can(inst, 'resume') && { label: t('重试初始化'), icon: 'refresh', run: () => A.resumeCreate(i) },
     // create's setup: our own create job is cancelled, one of another process (CLI, AUTO-MAS) is ended by a normal
     // stop with explicit cancellation; either way it shuts down normally and reads create_failed (resumable)

@@ -142,6 +142,45 @@ func TestComponentChecksDoNotCrossEngines(t *testing.T) {
 	}
 }
 
+// TestEngineChecksPerInstanceEngine: the page's boot gate (CheckResult.engine_checks)
+// is each engine's own: with only the API 37 image and the new engine installed, the
+// new engine is ready while the classic one is not (its API 34 image and emulator are
+// missing), so a new-engine card is not blocked by the classic check.
+func TestEngineChecksPerInstanceEngine(t *testing.T) {
+	r, err := root.New(testutil.TempDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, ok := engine.For(engine.Next)
+	if !ok {
+		t.Skip("the new engine is Windows-only")
+	}
+	writeNextEngine(t, r, spec)
+	writeTestFile(t, filepath.Join(r.RuntimeSDK(), "platform-tools", "adb.exe"), "MZ")
+	img := filepath.Join(r.RuntimeSDK(), spec.ImageSysdir)
+	for _, f := range []string{"system.img", "vendor.img", "kernel-ranchu", "ramdisk.img"} {
+		writeTestFile(t, filepath.Join(img, f), "x")
+	}
+	m := &Manager{Root: r}
+	common := []CheckItem{{ID: "path", OK: checkOK(true), Blocking: true}}
+	byKind := map[string]EngineCheck{}
+	for _, c := range m.engineChecks(common) {
+		byKind[c.Kind] = c
+	}
+	if !byKind[string(engine.Next)].Ready {
+		t.Errorf("new engine gate: %+v", byKind[string(engine.Next)])
+	}
+	classic := byKind[string(engine.Classic)]
+	if classic.Ready {
+		t.Errorf("classic gate passes without its image and emulator: %+v", classic)
+	}
+	for _, id := range []string{"emulator", "system-image"} {
+		if !slices.Contains(classic.Missing, id) {
+			t.Errorf("classic missing %v, want %q", classic.Missing, id)
+		}
+	}
+}
+
 // TestRootInfoShowsNextEngineVersion: status (list / info) carries the new
 // engine's version when it is installed, and the classic fields stay as they
 // are; without it the JSON has no new fields.

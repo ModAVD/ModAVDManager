@@ -5,9 +5,11 @@ package emu
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/root"
 )
@@ -127,6 +129,35 @@ func TestComponentsItem(t *testing.T) {
 	}
 	if got := requiredMissing(opsTestComponents(true, false, false)); len(got) != 1 || got[0] != "系统镜像 Android 14 Google APIs x86_64" {
 		t.Fatalf("requiredMissing = %v", got)
+	}
+}
+
+func TestEngineCheck(t *testing.T) {
+	advice := func(missing []string) string { return "补:" + strings.Join(missing, ",") }
+	commonOK := []CheckItem{{ID: "path", OK: checkOK(true), Blocking: true}}
+	commonBad := []CheckItem{{ID: "disk", OK: checkOK(false), Blocking: true, Reason: "盘满了"}}
+	emuOK := CheckItem{ID: "emulator", OK: checkOK(true), Blocking: true}
+	emuBad := CheckItem{ID: "emulator", OK: checkOK(false), Blocking: true, Reason: "版本过旧"}
+
+	e := engineCheck(engine.Classic, opsTestComponents(true, true, true), emuOK, commonOK, advice)
+	if !e.Ready || e.Kind != "classic" || len(e.Missing) != 0 {
+		t.Fatalf("complete = %+v", e)
+	}
+	e = engineCheck(engine.Next, opsTestComponents(true, true, false), emuOK, commonOK, advice)
+	if e.Ready || !reflect.DeepEqual(e.Missing, []string{"system-image"}) {
+		t.Fatalf("no image = %+v", e)
+	}
+	e = engineCheck(engine.Next, opsTestComponents(true, false, true), emuBad, commonOK, advice)
+	if e.Ready || !reflect.DeepEqual(e.Missing, []string{"emulator"}) {
+		t.Fatalf("no engine = %+v", e)
+	}
+	e = engineCheck(engine.Next, opsTestComponents(false, true, true), emuOK, commonOK, advice)
+	if e.Ready || !reflect.DeepEqual(e.Missing, []string{"platform-tools"}) {
+		t.Fatalf("no adb = %+v", e)
+	}
+	e = engineCheck(engine.Next, opsTestComponents(true, true, true), emuOK, commonBad, advice)
+	if e.Ready || len(e.Missing) != 0 {
+		t.Fatalf("common failure = %+v", e)
 	}
 }
 

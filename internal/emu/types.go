@@ -497,10 +497,27 @@ type CheckOptions struct {
 
 type CheckResult struct {
 	RootInfo
-	// Ready: no blocking item failed (ok == false and blocking).
+	// Ready: no blocking item failed (ok == false and blocking) for the classic
+	// engine. With the preview switch on, EngineChecks says it (and the others) per
+	// engine: a page that shows both must judge an instance by its own engine.
 	Ready      bool              `json:"ready"`
 	Items      []CheckItem       `json:"items"`
 	Components []ComponentStatus `json:"components"`
+	// EngineChecks: each engine's own boot gate (the items above are the classic
+	// engine's). Omitted with the preview switch off, so the classic JSON does not
+	// change.
+	EngineChecks []EngineCheck `json:"engine_checks,omitempty"`
+}
+
+// EngineCheck is one engine's boot gate: the common items (path, ports,
+// acceleration, disk …) plus that engine's components and emulator. Ready is
+// false when a blocking one failed; Missing names the required components that
+// are not installed (ids: system-image, emulator, platform-tools …), which tells
+// the page where a blocked boot should lead.
+type EngineCheck struct {
+	Kind    string   `json:"kind"`
+	Ready   bool     `json:"ready"`
+	Missing []string `json:"missing,omitempty"`
 }
 
 // ComponentStatus mirrors root.ComponentStatus for the JSON contract.

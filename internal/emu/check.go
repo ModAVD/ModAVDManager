@@ -77,7 +77,58 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 	if _, failed := firstBlockingFailure(items); failed {
 		res.Ready = false
 	}
+	// The page judges each instance by its engine: with the preview switch off there
+	// is only the classic one and the JSON stays as it was.
+	if res.PreviewEngines {
+		res.EngineChecks = m.engineChecks(items)
+	}
 	return res, nil
+}
+
+// engineChecks is each engine's boot gate for the page, next to the root's one
+// check: the common items (path, ports, acceleration, disk …) plus that engine's
+// components and emulator, judged as a boot of it would be. The classic entry
+// has the same verdict as CheckResult.Ready.
+func (m *Manager) engineChecks(items []CheckItem) []EngineCheck {
+	common := make([]CheckItem, 0, len(items))
+	for _, it := range items {
+		// these two are about the classic engine's own files; each engine gets its own below
+		if it.ID != "components" && it.ID != "emulator" {
+			common = append(common, it)
+		}
+	}
+	var out []EngineCheck
+	for _, k := range []engine.Kind{engine.Classic, engine.Next} {
+		comps := componentsFor(m.Root, k)
+		out = append(out, engineCheck(k, comps, platformEmulatorItem(m.emulatorFactsFor(k)), common,
+			func(missing []string) string { return m.missingAdviceFor(k, missing) }))
+	}
+	return out
+}
+
+// engineCheck is one engine's boot gate: the common items, its components and its emulator.
+func engineCheck(k engine.Kind, comps []root.ComponentStatus, emuItem CheckItem, common []CheckItem,
+	advice func([]string) string) EngineCheck {
+	e := EngineCheck{Kind: string(k), Ready: true, Missing: missingComponentIDs(comps)}
+	items := make([]CheckItem, 0, len(common)+2)
+	items = append(items, common...)
+	items = append(items, componentsItem(comps, advice), emuItem)
+	if _, failed := firstBlockingFailure(items); failed {
+		e.Ready = false
+	}
+	return e
+}
+
+// missingComponentIDs names the required components that are not installed, in the
+// engine's table order.
+func missingComponentIDs(comps []root.ComponentStatus) []string {
+	var ids []string
+	for _, c := range comps {
+		if !c.Optional && !c.Installed {
+			ids = append(ids, c.ID)
+		}
+	}
+	return ids
 }
 
 // ComponentStatuses is root's component list in the JSON shape of check's "components" (every field always present),

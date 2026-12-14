@@ -3,13 +3,13 @@
 import { t } from './i18n.js';
 import { h, icon, btn, setText, attr } from './dom.js';
 import { api } from './api.js';
-import { S, subscribe, instance, rootBlocked } from './store.js';
+import { S, subscribe, instance } from './store.js';
 import { openDialog } from './ui.js';
 import { label } from './format.js';
 import * as A from './actions.js';
 import { displayTap, paintFrame } from './display.js';
 import { createBootScreen } from './bootview.js';
-import { openComponents } from './panels.js';
+import { bootGate, bootGateHint, openBootGate } from './bootgate.js';
 
 const FRAME_RETRY_DELAY_MS = 6;
 
@@ -27,7 +27,7 @@ export function openViewer(i) {
   const phLead = h('span', { class: 'vph-lead' });
   const phSub = h('p', { class: 'vph-sub' });
   // the root cannot boot: 开机 opens 组件 at the reason, as on the card
-  const startBtn = btn('btn btn-tonal', [icon('power'), t('开机')], () => { if (startBtn.getAttribute('aria-disabled') !== 'true') A.start(i); else if (rootBlocked()) openComponents(); });
+  const startBtn = btn('btn btn-tonal', [icon('power'), t('开机')], () => { if (startBtn.getAttribute('aria-disabled') !== 'true') A.start(i); else openBootGate(inst); });
   const ph = h('div', { class: 'ph vph' }, h('span', { class: 'ph-tile' }, h('span', { class: 'ph-num', text: String(i) })),
     h('p', { class: 'vph-text' }, phLead, phMsg), phSub, startBtn);
   const boot = createBootScreen();
@@ -55,7 +55,8 @@ export function openViewer(i) {
   let fresh = false;
   // s: live | wait | off | boot | error
   const setState = (s, text = '', sub = '') => {
-    const blocked = s === 'off' && rootBlocked();
+    const gate = s === 'off' && bootGate(inst);
+    const blocked = !!gate;
     if (state === s + text + sub + blocked) return;
     state = s + text + sub + blocked;
     const live = s === 'live';
@@ -67,7 +68,7 @@ export function openViewer(i) {
     for (const b of keys) attr(b, 'aria-disabled', !live || null);
     phLead.replaceChildren(s === 'wait' || s === 'boot' ? h('span', { class: 'spin' }) : s === 'error' ? icon('alert') : '');
     setText(phMsg, text);
-    setText(phSub, blocked ? t('这个目录现在还不能开机，先在顶栏「组件」里处理') : sub);
+    setText(phSub, blocked ? bootGateHint(gate) : sub);
     phSub.hidden = !phSub.textContent;
     startBtn.hidden = s !== 'off' || text !== OFF;
     attr(startBtn, 'aria-disabled', blocked || null);

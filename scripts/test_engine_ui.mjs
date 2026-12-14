@@ -477,8 +477,11 @@ test('classic and preview off never lock the form or read a report', async () =>
 
 // ---- the card's engine marks (cards.js)
 
-async function card(inst, { preview = true, caps } = {}) {
+async function card(inst, { preview = true, caps, check } = {}) {
   const posts = [];
+  const opened = [];
+  const fetches = [];
+  const toasts = [];
   const m = await load('cards.js', {
     'api.js': { api: {
       post: async (path, body) => {
@@ -488,11 +491,12 @@ async function card(inst, { preview = true, caps } = {}) {
     } },
     'dom.js': dom,
     'format.js': Object.fromEntries(['label', 'ownTitle', 'stripInst', 'pct', 'cfgText', 'quoted', 'defaultName', 'uptime', 'dur', 'diskCompactText', 'playStoreText', 'ksuText', 'gles32Text'].map((k) => [k, (x) => typeof x === 'string' ? x : ''])),
-    'ui.js': { toast: noop, toastError: noop, copyText: noop, openMenu: noop },
+    'ui.js': { toast: (o) => toasts.push(o), toastError: noop, copyText: noop, openMenu: noop },
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: () => null },
     'viewer.js': { openViewer: noop, openLogs: noop },
-    'panels.js': { openActivity: noop, runCheck: noop },
+    'panels.js': { openActivity: noop, runCheck: noop, openComponents: () => opened.push('components') },
+    'diagnostics.js': { openComponentFetch: (o) => fetches.push(o) },
     'playstore.js': { openPlayStore: noop, openGSFID: noop },
     'kernelsu.js': { openKernelSU: noop, openKernelSUModules: noop },
     'gles32.js': { openGLES32: noop, GLES32_NOTE: '' },
@@ -500,10 +504,11 @@ async function card(inst, { preview = true, caps } = {}) {
     IntersectionObserver: class { observe() {} unobserve() {} } });
   const full = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false, initialized: true, config: {}, ports: {}, screencap: {}, ...inst, ...(caps ? { engine_caps: caps } : {}) };
   m.S.list = { instances: [full], preview_engines: preview };
+  if (check) m.S.check = check;
   m.mod.initGrid(h('div'));
   const c = m.mod.makeCard(3);
   m.mod.updateCard(c, full);
-  return { ...m, c, inst: full, posts };
+  return { ...m, c, inst: full, posts, opened, fetches, toasts };
 }
 
 const tline = (c) => all(c.el).find((x) => x.className === 'card-tline');
@@ -663,6 +668,119 @@ test('a classic instance keeps 开机 from the screen and 重试初始化 from t
   f.c.primary.dispatch('click');
   await turns();
   assert.deepEqual(f.posts.map((p) => p.path), ['/api/instances/3/resume']);
+});
+
+// ---- the boot gate: the instance's engine's components, not the classic check alone (bootgate.js)
+
+// CHECK is a CheckResult as the page reads it: the items are the classic engine's, engine_checks each engine's.
+function CHECK({ classicReady = true, nextReady = true, commonReady = true, classicMissing = [], nextMissing = [] } = {}) {
+  const ready = (own) => own && commonReady;
+  return {
+    ready: ready(classicReady),
+    items: [
+      { id: 'path', title: '目录路径', blocking: true, ok: true, reason: 'E:\\r' },
+      ...(commonReady ? [] : [{ id: 'disk', title: '磁盘', blocking: true, ok: false, reason: '盘满了' }]),
+      { id: 'components', title: '组件', blocking: true, ok: !classicMissing.some((x) => x !== 'emulator'), reason: '' },
+      { id: 'emulator', title: '模拟器版本', blocking: true, ok: !classicMissing.includes('emulator'), reason: '' },
+    ],
+    engine_checks: [
+      { kind: 'classic', ready: ready(classicReady), ...(classicMissing.length ? { missing: classicMissing } : {}) },
+      { kind: 'next', ready: ready(nextReady), ...(nextMissing.length ? { missing: nextMissing } : {}) },
+    ],
+  };
+}
+const BOOT_CAPS = { ...NEXT_CAPS, boot: true };
+
+test('API 37 complete, API 34 missing: the new engine starts, the classic instance is blocked', async () => {
+  const check = CHECK({ classicReady: false, classicMissing: ['system-image'] });
+  const n = await card({ engine: 'next' }, { caps: BOOT_CAPS, check });
+  assert.equal(n.c.primary.dataset.mode, 'start');
+  assert.equal(n.c.primary.getAttribute('aria-disabled'), null);
+  n.c.screen.dispatch('click');
+  await turns();
+  assert.deepEqual(n.posts.map((p) => p.path), ['/api/instances/3/start']);
+
+  const c = await card({}, { check });
+  assert.equal(c.c.primary.dataset.mode, 'blocked');
+  assert.match(c.c.primary.title, /组件/);
+  c.mod.setView('list'); // the list row's 开机 is the same button and the same gate
+  c.c.primary.dispatch('click');
+  await turns();
+  assert.deepEqual(c.posts, []);
+  assert.deepEqual(c.opened, ['components']);
+  assert.deepEqual(c.fetches, []);
+});
+
+test('API 34 complete, API 37 missing: the classic instance starts, the new one gets the download', async () => {
+  const check = CHECK({ nextReady: false, nextMissing: ['system-image'] });
+  const c = await card({}, { check });
+  assert.equal(c.c.primary.dataset.mode, 'start');
+  c.c.screen.dispatch('click');
+  await turns();
+  assert.deepEqual(c.posts.map((p) => p.path), ['/api/instances/3/start']);
+
+  const n = await card({ engine: 'next' }, { caps: BOOT_CAPS, check });
+  assert.equal(n.c.primary.dataset.mode, 'blocked');
+  n.c.primary.dispatch('click');
+  await turns();
+  assert.deepEqual(n.posts, []);
+  assert.deepEqual(plain(n.fetches), [{ engine: 'next' }]);
+});
+
+test('a common component missing blocks both engines', async () => {
+  const check = CHECK({ commonReady: false });
+  for (const [inst, caps] of [[{}, undefined], [{ engine: 'next' }, BOOT_CAPS]]) {
+    const m = await card(inst, { caps, check });
+    assert.equal(m.c.primary.dataset.mode, 'blocked', JSON.stringify(inst));
+    m.c.screen.dispatch('click');
+    await turns();
+    assert.deepEqual(m.posts, [], JSON.stringify(inst));
+  }
+});
+
+test('the new engine itself missing: the gate says to update the package, no download', async () => {
+  const check = CHECK({ nextReady: false, nextMissing: ['emulator', 'system-image'] });
+  const m = await card({ engine: 'next' }, { caps: BOOT_CAPS, check });
+  m.c.screen.dispatch('click');
+  await turns();
+  assert.deepEqual(m.posts, []);
+  assert.deepEqual(m.fetches, []);
+  assert.equal(m.toasts.length, 1);
+  assert.match(m.toasts[0].text, /重新安装或更新 ModAVD 整包/);
+});
+
+test('the retry after a failed boot uses the same gate', async () => {
+  const check = CHECK({ classicReady: false, classicMissing: ['system-image'] });
+  const m = await card({ engine: 'next' }, { caps: BOOT_CAPS, check });
+  m.S.jobs.set('j9', { id: 'j9', index: 3, kind: 'start', state: 'failed', created_at: '2026-12-02T10:00:00Z' });
+  m.mod.updateCard(m.c, m.inst);
+  const retry = m.mod.menuItems({ i: 3, inst: m.inst }).filter(Boolean).find((x) => x.label === '开机');
+  assert.ok(retry, 'the retry is offered');
+  retry.run();
+  await turns();
+  assert.deepEqual(m.posts.map((p) => p.path), ['/api/instances/3/start']);
+});
+
+test('preview off: a classic instance keeps the old gate, the old texts and the old request', async () => {
+  const m = await card({}, { preview: false, check: CHECK() });
+  assert.equal(m.c.primary.dataset.mode, 'start');
+  assert.equal(m.c.primary.title, '');
+  m.c.screen.dispatch('click');
+  await turns();
+  assert.deepEqual(m.posts.map((p) => p.path), ['/api/instances/3/start']);
+
+  // a new-engine instance is judged as a classic one (the page is what it was; no download)
+  const n = await card({ engine: 'next' }, { preview: false, check: CHECK({ classicReady: false, classicMissing: ['system-image'] }) });
+  assert.equal(n.c.primary.dataset.mode, 'blocked');
+  n.c.screen.dispatch('click');
+  await turns();
+  assert.deepEqual(n.fetches, []);
+  assert.deepEqual(n.opened, ['components']);
+});
+
+test('an older back end without engine_checks: the one check result gates as before', async () => {
+  const m = await card({ engine: 'next' }, { caps: BOOT_CAPS, check: { ready: false, items: [{ id: 'components', blocking: true, ok: false }] } });
+  assert.equal(m.c.primary.dataset.mode, 'blocked');
 });
 
 // ---- 设置 of a new-engine instance: its memory steps, no data disk (forms.js)
