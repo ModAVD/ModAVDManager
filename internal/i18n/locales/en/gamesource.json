@@ -1,4 +1,5 @@
 {
+  "源模拟器实例未运行": "The source emulator instance is not running",
   "%s 命令超时": "The %s command timed out",
   "MuMu info：输出里没有可读的实例信息：%s": "MuMu info: no readable instance information in the output: %s",
   "MuMu info：输出里没有实例信息：%s": "MuMu info: no instance in the output: %s",

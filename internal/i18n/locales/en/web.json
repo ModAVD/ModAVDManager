@@ -1,5 +1,7 @@
 {
+  "启动源实例并继续读取": "Start the source instance and continue loading",
   "当前实例未确认支持客体 Escape": "Guest Escape support has not been confirmed for this instance",
+  "清空资源选择": "Clear resource selection",
   "雷电在失焦后仍保持 Escape 按下": "LDPlayer keeps Escape pressed after focus loss",
   "1 核": "1 core",
   "1–{n} 台；几台时按编号一台建好再建下一台，名称后面加序号": "1–{n}; several are created one after another in number order, the name numbered",

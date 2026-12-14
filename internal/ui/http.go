@@ -40,6 +40,7 @@ func (s *server) routes() {
 	m.HandleFunc("POST /api/instances/{i}/stop", s.handleStop)
 	m.HandleFunc("GET /api/game-sources", s.handleGameList)
 	m.HandleFunc("POST /api/game-sources/browse", s.handleGameBrowse)
+	m.HandleFunc("GET /api/instances/{i}/import-game", s.handleGameSelection)
 	m.HandleFunc("POST /api/instances/{i}/import-game", s.handleGameImport)
 	m.HandleFunc("POST /api/instances/{i}/install", s.handleInstall)
 	m.HandleFunc("POST /api/instances/{i}/disk-compact", s.handleDiskCompact)

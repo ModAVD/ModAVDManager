@@ -20,9 +20,10 @@ import (
 )
 
 type Source struct {
-	Kind    string `json:"kind"`
-	Index   int    `json:"index"`
-	Install string `json:"installation,omitempty"`
+	RunningOnly bool   `json:"-"` // Read-only browsing must never invoke the vendor launch command.
+	Kind        string `json:"kind"`
+	Index       int    `json:"index"`
+	Install     string `json:"installation,omitempty"`
 }
 
 func (s Source) Valid() bool { return (s.Kind == "mumu" || s.Kind == "ldplayer") && s.Index >= 0 }
@@ -246,6 +247,9 @@ func (i installation) ready(ctx context.Context, s Source) (Player, error) {
 		p := players[pos]
 		if p.Error != 0 {
 			return Player{}, fmt.Errorf("%s info %d: %d", s.Kind, s.Index, p.Error)
+		}
+		if s.RunningOnly && !p.Running {
+			return Player{}, errs.WithDetail(errs.New(errs.Busy, "源模拟器实例未运行"), errs.Reason, "source_stopped")
 		}
 		if p.Ready {
 			if s.Kind == "ldplayer" {

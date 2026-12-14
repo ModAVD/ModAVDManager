@@ -223,3 +223,27 @@ func TestListStopsWhenCanceled(t *testing.T) {
 		t.Fatalf("err=%v", err)
 	}
 }
+
+func TestRunningOnlyDoesNotLaunchAfterListing(t *testing.T) {
+	calls := 0
+	i := installation{kind: "mumu", run: func(_ context.Context, args ...string) ([]byte, error) {
+		if args[0] != "info" {
+			t.Fatalf("unexpected vendor command: %v", args)
+		}
+		calls++
+		if calls == 1 {
+			return []byte(mumuDict), nil
+		}
+		return []byte(`{"0":{"index":"0","name":"MuMu","is_process_started":false,"is_android_started":false}}`), nil
+	}}
+	rows, err := i.list(t.Context())
+	if err != nil || len(rows) == 0 || !rows[0].Running {
+		t.Fatalf("list: %v %v", rows, err)
+	}
+	source := rows[0].Source
+	source.RunningOnly = true
+	_, err = i.ready(t.Context(), source)
+	if errs.DetailsOf(err)[errs.Reason] != "source_stopped" || calls != 2 {
+		t.Fatalf("ready: %v calls=%d", err, calls)
+	}
+}
