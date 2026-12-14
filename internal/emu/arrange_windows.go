@@ -16,31 +16,20 @@ func (m *Manager) ArrangeWindows(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	slices.SortFunc(targets, func(a, b BossKeyTarget) int { return a.Index - b.Index })
-	var classic, next []uint32
+	arrange := make([]win.ArrangeTarget, 0, len(targets))
 	for _, target := range targets {
 		if !target.Windowed || target.PID == 0 {
 			continue
 		}
+		program := false
 		if k, ok := instanceEngine(m.Root, target.Index); ok && k == engine.Next {
-			next = append(next, target.PID)
-		} else {
-			classic = append(classic, target.PID)
+			program = true
 		}
+		arrange = append(arrange, win.ArrangeTarget{PID: target.PID, Program: program})
 	}
-	count := 0
-	if len(classic) > 0 {
-		n, err := win.ArrangeEmulatorWindows(classic)
-		if err != nil {
-			return count, err
-		}
-		count += n
+	if len(arrange) == 0 {
+		return 0, nil
 	}
-	if len(next) > 0 {
-		n, err := win.ArrangeWindowPrograms(next)
-		if err != nil {
-			return count, err
-		}
-		count += n
-	}
-	return count, nil
+	// One list for both engines: the windows are grouped by screen and tiled together.
+	return win.ArrangeWindows(arrange)
 }
