@@ -6,6 +6,7 @@ import { openDialog, toastError } from './ui.js';
 import { instance } from './store.js';
 import { quoted, fmtBytes } from './format.js';
 import { importGames } from './actions.js';
+import { estimateText } from './import-eta.js';
 
 function hasSelectedAncestor(path, selected) {
   for (const parent of selected) {
@@ -79,11 +80,28 @@ export async function openGameImport(i) {
   const overwrite = h('input', { type: 'checkbox' });
   const hint = h('p', { class: 'f-hint', text: hintTree() });
   const list = h('div');
+  // the time of the ticked apps of a local ModAVD source (its listing has their sizes); empty for the others
+  const eta = h('p', { class: 'f-hint game-import-eta', hidden: true });
   const error = h('div', { class: 'form-error', hidden: true });
   const ok = h('button', { class: 'btn btn-primary', type: 'submit', disabled: true, text: t('导入') });
   let controller, games = [];
   let browsing = null; // the source whose browse may have started its instance
   let submitted = false;
+  let estimateSeq = 0;
+  // The estimate is asked for again at every tick; an answer that is not for the last tick is dropped. It is a
+  // hint: a request that fails only leaves the line out.
+  const showEstimate = async (selectedSource) => {
+    const seq = ++estimateSeq;
+    const picked = games.filter(g => g.input.checked && g.item);
+    if (!picked.length) { eta.hidden = true; return; }
+    try {
+      const r = await request('POST', '/api/game-sources/estimate', { ...selectedSource, target: i,
+        games: picked.map(g => ({ package: g.pkg, apk_bytes: g.item.apk_bytes, resource_bytes: g.item.resource_bytes })) });
+      if (seq !== estimateSeq) return;
+      eta.textContent = estimateText(r.seconds);
+      eta.hidden = false;
+    } catch { if (seq === estimateSeq) eta.hidden = true; }
+  };
   // endBrowse tells the back end this source is no longer being browsed, so an instance it started for
   // the list can be shut down again (game_import_boot.go). Best effort: the idle timeout is the fallback.
   const endBrowse = () => {
@@ -94,7 +112,7 @@ export async function openGameImport(i) {
   const ctl = openDialog({
     title: t('导入游戏到{who}', { who: quoted(instance(i), i) }), form: true,
     body: h('div', { class: 'dlg-body game-import-body' }, source, hint,
-      h('label', null, overwrite, ' ', t('覆盖导入（更新已安装的游戏并替换同名资源）')), list, error),
+      h('label', null, overwrite, ' ', t('覆盖导入（更新已安装的游戏并替换同名资源）')), list, eta, error),
     actions: { ok },
     onSubmit() {
       const selected = games.filter(g => g.input.checked).map(g => {
@@ -115,6 +133,7 @@ export async function openGameImport(i) {
     controller = new AbortController();
     const signal = controller.signal;
     games = []; ok.disabled = true; error.hidden = true; list.replaceChildren();
+    estimateSeq++; eta.hidden = true;
     const picked = source.value ? players[Number(source.value)] : null;
     hint.textContent = picked?.kind === 'modavd' ? hintLocal() : hintTree();
     if (!source.value) return;
@@ -138,7 +157,7 @@ export async function openGameImport(i) {
             text += t('，安装包 {apk}，资源 {res}', { apk: fmtBytes(item.apk_bytes), res: fmtBytes(item.resource_bytes) });
             if (item.skipped_files) text += t('，{n} 个文件读不了会跳过', { n: item.skipped_files });
           }
-          input.onchange = () => { ok.disabled = !games.some(g => g.input.checked); };
+          input.onchange = () => { ok.disabled = !games.some(g => g.input.checked); showEstimate(selectedSource); };
           list.append(h('label', { class: 'game-import-app' }, input, ' ', text, h('br')));
         } else {
           tree = fileTree(selectedSource, pkg, '', paths, signal);
@@ -146,7 +165,7 @@ export async function openGameImport(i) {
           input.onchange = () => { tree.hidden = !input.checked; ok.disabled = !games.some(g => g.input.checked); };
           list.append(h('div', null, h('label', null, input, ' ', pkg), tree));
         }
-        games.push({ pkg, input, paths });
+        games.push({ pkg, input, paths, item: selectedSource.player === 'modavd' && typeof item !== 'string' ? item : null });
       }
     } catch (e) { if (!signal.aborted) { list.replaceChildren(); showError(error, e); } }
   };

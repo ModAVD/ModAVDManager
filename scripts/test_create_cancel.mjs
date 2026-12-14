@@ -1170,3 +1170,18 @@ test('changing only DPI leaves the resolution untouched', async () => {
   await h.submit();
   assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { dpi: 400 } }]);
 });
+
+// A running game import on its card: the card shows the message of the job as the back end made it (the time left
+// is part of it, emu.Progress.Line), and a stage that moves no bytes shows its own name alone.
+test('a running import card shows the progress message of the job as it is', async () => {
+  const h = await settingsHarness();
+  const inst = { ...h.inst, status: 'online', running: true };
+  const job = message => ({ id: 'j20', index: 3, kind: 'import-game', state: 'running', created_at: '2026-12-14T10:00:00Z', progress: { step: 'copy', message, done: 500, total: 1000 } });
+  for (const message of ['正在导入 example.game（5 / 10 MiB），剩余约 3 分钟', '正在导入 example.game（5 / 10 MiB），剩余不到 1 分钟',
+    '正在导入 example.game（1 / 10 MiB）', '正在安装 example.game…', '预计用时：约 5 分钟']) {
+    h.state.jobs.set('j20', job(message));
+    const c = h.makeCard(inst);
+    assert.equal(c.progMsg.textContent, message);
+    assert.equal(c.lmsg.textContent, message);
+  }
+});

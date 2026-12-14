@@ -108,15 +108,125 @@ func (b fakeBackend) SourceFiles(_ context.Context, source gamesource.Source, _,
 	return []emu.ResourceEntry{{Name: "resources", Directory: true}}, nil
 }
 
-func (b fakeBackend) ImportGames(_ context.Context, _ int, source gamesource.Source, games []emu.ImportGame, _ func(emu.Progress)) ([]emu.GameImportResult, error) {
+func (b fakeBackend) ImportGames(ctx context.Context, _ int, source gamesource.Source, games []emu.ImportGame, progress func(emu.Progress)) ([]emu.GameImportResult, error) {
 	b.f.mu.Lock()
 	b.f.imports = append(b.f.imports, source)
+	reports, gate := slices.Clone(b.f.importProgress), b.f.importGate
 	b.f.mu.Unlock()
+	for _, p := range reports {
+		progress(p)
+	}
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return nil, canceledErr(ctx)
+		}
+	}
 	return []emu.GameImportResult{{Package: games[0].Package}}, nil
+}
+
+// EstimateImportGames answers with the back end's own function over the sizes it was given, so that a test can tell
+// that the page's numbers are the ones of emu.
+func (b fakeBackend) EstimateImportGames(_ context.Context, target int, source gamesource.Source, apps []emu.ImportApp) (emu.ImportEstimate, error) {
+	var bytes int64
+	for _, a := range apps {
+		bytes += a.APKBytes + a.ResourceBytes
+	}
+	b.f.mu.Lock()
+	b.f.estimates = append(b.f.estimates, fmt.Sprintf("%d %d %d %d", source.Index, target, bytes, len(apps)))
+	b.f.mu.Unlock()
+	if target != 4 {
+		return emu.ImportEstimate{}, errs.New(errs.Unsupported, "只能导入到新类型实例")
+	}
+	return emu.EstimateImportTime(emu.ImportEstimateInput{Bytes: bytes, Installs: len(apps), BootTarget: true, StopTarget: true}), nil
 }
 
 func (b fakeBackend) EndSourceBrowse(_ context.Context, s gamesource.Source) {
 	b.f.mu.Lock()
 	b.f.browseEnds = append(b.f.browseEnds, s)
 	b.f.mu.Unlock()
+}
+
+// POST /api/game-sources/estimate: the time of the apps the dialog ticked, from the sizes its listing gave. The same
+// number the back end works out; a request body the page should not send is refused as everywhere else.
+func TestGameImportEstimate(t *testing.T) {
+	h := newHarness(t, nil)
+	body := `{"player":"modavd","source":2,"target":4,"games":[{"package":"a.game","apk_bytes":1073741824,"resource_bytes":9663676416},{"package":"b.game","apk_bytes":100,"resource_bytes":0}]}`
+	var got emu.ImportEstimate
+	expect(t, h.do("POST", "/api/game-sources/estimate", body), 200, &got)
+	want := emu.EstimateImportTime(emu.ImportEstimateInput{Bytes: 10<<30 + 100, Installs: 2, BootTarget: true, StopTarget: true})
+	if got != want || got.Seconds <= 0 || got.SpeedFrom != "default" {
+		t.Fatalf("estimate = %+v, want %+v", got, want)
+	}
+	h.f.mu.Lock()
+	calls := slices.Clone(h.f.estimates)
+	h.f.mu.Unlock()
+	if !slices.Equal(calls, []string{"2 4 10737418340 2"}) {
+		t.Fatalf("calls = %v", calls)
+	}
+	// the rows of the listing can be sent back whole (estimate_seconds is a field of them)
+	expect(t, h.do("POST", "/api/game-sources/estimate", `{"player":"modavd","source":2,"target":4,"games":[{"package":"a.game","name":"A","apk_bytes":1,"resource_bytes":2,"estimate_seconds":9}]}`), 200, nil)
+	expectError(t, h.do("POST", "/api/game-sources/estimate", `{"player":"modavd","source":2,"target":4,"seconds":5,"games":[{"package":"a.game"}]}`), 400, errs.Usage)
+	expectError(t, h.do("POST", "/api/game-sources/estimate", `{"player":"modavd","source":2,"target":4,"games":[{"package":"a.game","apk_bytes":1,"speed":9}]}`), 400, errs.Usage)
+	expectError(t, h.do("POST", "/api/game-sources/estimate", `{"player":"modavd","source":2,"games":[{"package":"a.game"}]}`), 400, errs.InvalidArgument)
+	expectError(t, h.do("POST", "/api/game-sources/estimate", `{"player":"modavd","source":2,"target":4,"games":[]}`), 400, errs.InvalidArgument)
+	expectError(t, h.do("POST", "/api/game-sources/estimate", `{"source":2,"target":4,"games":[{"package":"a.game"}]}`), 400, errs.InvalidArgument)
+	expectError(t, h.do("POST", "/api/game-sources/estimate", `{"player":"modavd","source":2,"target":3,"games":[{"package":"a.game"}]}`), 422, errs.Unsupported)
+}
+
+// The job of an import tells what the transfer says: the estimate on its own line before the bytes move, then the
+// time left and the speed while they do, and nothing of the kind in a stage that moves no bytes.
+func TestGameImportJobProgressCarriesTheTime(t *testing.T) {
+	h := newHarness(t, nil)
+	gate := make(chan struct{})
+	h.f.mu.Lock()
+	h.f.importGate = gate
+	h.f.importProgress = []emu.Progress{
+		{Step: "estimate", Message: "预计用时：约 5 分钟", Estimate: 300},
+	}
+	h.f.mu.Unlock()
+	var j jobView
+	expect(t, h.do("POST", "/api/instances/3/import-game", `{"player":"modavd","source":2,"games":[{"package":"example.game"}]}`), 202, &j)
+	v := h.waitJob(j.ID, func(v jobView) bool { return v.Progress != nil && v.Progress.Step == "estimate" })
+	if v.Progress.Estimate != 300 || v.Progress.Remaining != 0 || v.Progress.Message != "预计用时：约 5 分钟" {
+		t.Fatalf("estimate line: %+v", v.Progress)
+	}
+	close(gate)
+	h.waitJob(j.ID, stateIs(stateDone))
+
+	for _, tc := range []struct {
+		name     string
+		progress emu.Progress
+		remain   float64
+		speed    float64
+		est      int
+		message  string
+	}{
+		{"copy with a time left", emu.Progress{Step: "copy", Message: "正在导入 example.game（5 / 10 MiB）", Done: 500, Total: 1000, Speed: 83886080, Remaining: 187}, 187, 83886080, 0,
+			"正在导入 example.game（5 / 10 MiB），剩余约 3 分钟"},
+		{"copy before a time is known", emu.Progress{Step: "copy", Message: "正在导入 example.game（1 / 10 MiB）", Done: 500, Total: 1000}, 0, 0, 0,
+			"正在导入 example.game（1 / 10 MiB）"},
+		{"install", emu.Progress{Step: "install", Message: "正在安装 example.game…", Done: 500, Total: 1000}, 0, 0, 0, "正在安装 example.game…"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gate := make(chan struct{})
+			h.f.mu.Lock()
+			h.f.importGate = gate
+			h.f.importProgress = []emu.Progress{tc.progress}
+			h.f.mu.Unlock()
+			var j jobView
+			expect(t, h.do("POST", "/api/instances/3/import-game", `{"player":"modavd","source":2,"games":[{"package":"example.game"}]}`), 202, &j)
+			v := h.waitJob(j.ID, func(v jobView) bool { return v.Progress != nil && v.Progress.Step == tc.progress.Step })
+			if v.Progress.Remaining != tc.remain || v.Progress.Speed != tc.speed || v.Progress.Estimate != tc.est || v.Progress.Done != 500 {
+				t.Fatalf("progress %+v", v.Progress)
+			}
+			// the card and the activity list show the message: the time left is in it, for the byte stage only
+			if v.Progress.Message != tc.message {
+				t.Fatalf("message %q, want %q", v.Progress.Message, tc.message)
+			}
+			close(gate)
+			h.waitJob(j.ID, stateIs(stateDone))
+		})
+	}
 }

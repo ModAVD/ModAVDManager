@@ -232,6 +232,140 @@ test('game import hint says a local instance moves the whole directories', async
   assert.deepEqual(r.errors, []);
 });
 
+// The confirm step of a local ModAVD import: one line with the time the ticked apps take, from the sizes of the
+// listing, asked of the back end at every tick (the back end's number is the one shown). Nothing for a vendor emulator
+// (its resources are picked in a tree, so its sizes are not known), and a request that fails only leaves the line out.
+async function estimateDialog({ estimate, players = [{ kind: 'modavd', index: 1, name: 'Local' }] } = {}) {
+  const r = { dialogs: [], toasts: [], errors: [] };
+  const estimates = [];
+  const apps = [
+    { package: 'a.game', name: 'A', apk_bytes: 1000, resource_bytes: 9000 },
+    { package: 'b.game', name: 'B', apk_bytes: 100, resource_bytes: 0 },
+  ];
+  const { mod } = await load('game-import.js', {
+    'dom.js': dom,
+    'ui.js': dialogs(r),
+    'i18n.js': { t: (text, vars) => vars ? text.replace(/\{(\w+)\}/g, (_, k) => vars[k]) : text },
+    'store.js': { instance: i => ({ index: i }) },
+    'format.js': { quoted: (_inst, i) => String(i), fmtBytes: n => String(n) },
+    'actions.js': { importGames: noop },
+    'api.js': {
+      api: { get: async () => players },
+      request: async (method, url, body) => {
+        if (url === '/api/game-sources/estimate') {
+          estimates.push(JSON.parse(JSON.stringify(body)));
+          return estimate(estimates.length - 1);
+        }
+        return body.package == null && body.player === 'modavd' ? apps : ['example.game'];
+      },
+    },
+  }, { AbortController });
+  await mod.openGameImport(4);
+  const { body } = r.dialogs[0].options;
+  const source = all(body).find(el => el.tagName === 'SELECT');
+  source.value = '0';
+  await source.onchange();
+  return {
+    r, estimates, source, body,
+    eta: all(body).find(el => el.className.includes('game-import-eta')),
+    tick(index, checked = true) {
+      const input = all(body).filter(el => el.tagName === 'INPUT')[index + 1]; // [0] is the overwrite box
+      input.checked = checked;
+      input.onchange();
+    },
+  };
+}
+
+test('game import confirm step shows the time of the ticked apps of a local source', async () => {
+  const d = await estimateDialog({ estimate: async () => ({ seconds: 300 }) });
+  assert.ok(d.eta, 'the line is in the dialog');
+  assert.equal(d.eta.hidden, true, 'nothing ticked: no line');
+  d.tick(0);
+  await turns();
+  assert.equal(d.eta.hidden, false);
+  assert.equal(d.eta.textContent, '预计用时：约 5 分钟');
+  assert.deepEqual(d.estimates, [{ player: 'modavd', source: 1, target: 4,
+    games: [{ package: 'a.game', apk_bytes: 1000, resource_bytes: 9000 }] }]);
+  d.tick(1);
+  await turns();
+  assert.deepEqual(d.estimates[1].games.map(g => g.package), ['a.game', 'b.game']);
+  d.tick(0, false);
+  d.tick(1, false);
+  await turns();
+  assert.equal(d.eta.hidden, true, 'nothing ticked again');
+  assert.equal(d.estimates.length, 3, 'unticking the last one asks nothing');
+  assert.deepEqual(d.r.errors, []);
+});
+
+test('game import estimate line: the words for a minute, minutes and hours', async () => {
+  for (const [seconds, text] of [[20, '预计用时：不到 1 分钟'], [89, '预计用时：约 1 分钟'], [307, '预计用时：约 5 分钟'], [4500, '预计用时：约 1 小时 15 分钟'], [7200, '预计用时：约 2 小时']]) {
+    const d = await estimateDialog({ estimate: async () => ({ seconds }) });
+    d.tick(0);
+    await turns();
+    assert.equal(d.eta.textContent, text);
+  }
+});
+
+test('game import estimate line keeps the answer of the last tick', async () => {
+  const waiting = [];
+  const d = await estimateDialog({ estimate: () => new Promise(resolve => waiting.push(resolve)) });
+  d.tick(0);
+  d.tick(1);
+  await turns();
+  waiting[1]({ seconds: 600 }); // the answer for both apps comes first
+  await turns();
+  waiting[0]({ seconds: 120 }); // the one for the first app alone, late
+  await turns();
+  assert.equal(d.eta.textContent, '预计用时：约 10 分钟');
+  // a source change drops what was in flight
+  d.tick(0, false);
+  d.tick(1, false);
+  const late = [];
+  const again = await estimateDialog({ estimate: () => new Promise(resolve => late.push(resolve)) });
+  again.tick(0);
+  again.source.value = '';
+  await again.source.onchange();
+  late[0]({ seconds: 300 });
+  await turns();
+  assert.equal(again.eta.hidden, true);
+});
+
+test('game import estimate line is left out when the request fails or the source is a vendor emulator', async () => {
+  const failing = await estimateDialog({ estimate: async () => { throw new Error('boom'); } });
+  failing.tick(0);
+  await turns();
+  assert.equal(failing.eta.hidden, true);
+  assert.deepEqual(failing.r.errors, [], 'a failed hint is not an error toast');
+  assert.deepEqual(failing.r.toasts, []);
+  // after an answer, a failing tick hides the old line instead of keeping a stale time
+  let n = 0;
+  const flaky = await estimateDialog({ estimate: async () => { if (n++) throw new Error('boom'); return { seconds: 300 }; } });
+  flaky.tick(0);
+  await turns();
+  assert.equal(flaky.eta.hidden, false);
+  flaky.tick(1);
+  await turns();
+  assert.equal(flaky.eta.hidden, true);
+  // MuMu: its resources are picked in a tree; no size, no estimate request, no line
+  const mumu = await estimateDialog({ estimate: async () => ({ seconds: 300 }), players: [{ kind: 'mumu', index: 2, installation: 'fixture', name: 'Source' }] });
+  const [, game] = all(mumu.body).filter(el => el.tagName === 'INPUT');
+  game.checked = true;
+  game.onchange();
+  await turns();
+  assert.deepEqual(mumu.estimates, []);
+  assert.equal(mumu.eta.hidden, true);
+});
+
+// The words of the line: the same numbers as emu.ImportDurationText (internal/emu/import_eta_test.go has this table).
+test('import estimate words: under a minute, minutes, hours', async () => {
+  const { mod } = await load('import-eta.js', { 'i18n.js': { t: (text, vars) => vars ? text.replace(/\{(\w+)\}/g, (_, k) => vars[k]) : text } });
+  for (const [sec, text] of [[NaN, '不到 1 分钟'], [-4, '不到 1 分钟'], [0, '不到 1 分钟'], [1, '不到 1 分钟'], [59.9, '不到 1 分钟'], [60, '约 1 分钟'], [89, '约 1 分钟'],
+    [90, '约 2 分钟'], [300, '约 5 分钟'], [307, '约 5 分钟'], [3569, '约 59 分钟'], [3570, '约 1 小时'], [3600, '约 1 小时'], [4800, '约 1 小时 20 分钟'],
+    [4829, '约 1 小时 20 分钟'], [7500, '约 2 小时 5 分钟'], [Infinity, '约 100 小时'], [1e12, '约 100 小时']]) {
+    assert.equal(mod.etaText(sec), text, String(sec));
+  }
+  assert.equal(mod.estimateText(300), '预计用时：约 5 分钟');
+});
 async function load(entry, stubs, context = {}) {
   const ctx = vm.createContext({ requestAnimationFrame: fn => setImmediate(fn), setTimeout, clearTimeout, setInterval: noop, URLSearchParams, console,
     matchMedia: () => ({ matches: true }), ...context });

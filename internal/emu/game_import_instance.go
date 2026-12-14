@@ -40,6 +40,9 @@ type ImportApp struct {
 	ResourceBytes  int64  `json:"resource_bytes"`
 	SkippedFiles   int    `json:"skipped_files,omitempty"`
 	SkippedExample string `json:"skipped_example,omitempty"`
+	// EstimateSeconds is how long importing this app alone is expected to take, as things stand when it is listed
+	// (EstimateImportGames has the same for a choice of apps).
+	EstimateSeconds int `json:"estimate_seconds,omitempty"`
 }
 
 func isClassicEngine(k engine.Kind) bool { return k == "" || k == engine.Classic }
@@ -204,7 +207,58 @@ func (m *Manager) SourceApps(ctx context.Context, source gamesource.Source, targ
 	if err != nil {
 		return nil, err
 	}
-	return listImportApps(ctx, d)
+	apps, err := listImportApps(ctx, d)
+	if err != nil {
+		return nil, err
+	}
+	for k := range apps {
+		apps[k].EstimateSeconds = m.importEstimate(source, target, apps[k:k+1]).Seconds
+	}
+	return apps, nil
+}
+
+// importEstimate is the time of importing apps from a local source into target as things are now: the instances
+// that are not running still have to start, and the ones this import starts or takes over from browsing are shut
+// down at the end. The bytes are the ones the source counted for the listing; nothing is scanned again.
+func (m *Manager) importEstimate(source gamesource.Source, target int, apps []ImportApp) ImportEstimate {
+	var bytes int64
+	for _, a := range apps {
+		bytes += max(0, a.APKBytes) + max(0, a.ResourceBytes)
+	}
+	srcRunning, _ := m.instanceRunning(source.Index)
+	dstRunning, _ := m.instanceRunning(target)
+	return EstimateImportTime(ImportEstimateInput{
+		Bytes: bytes, Installs: len(apps),
+		BootSource: !srcRunning, BootTarget: !dstRunning,
+		StopSource: !srcRunning || m.hasTemporary(source.Index),
+		StopTarget: !dstRunning || m.hasTemporary(target),
+		LastSpeed:  m.lastImportSpeed(source.Kind),
+	})
+}
+
+// EstimateImportGames is POST /api/game-sources/estimate: the time of importing the chosen apps of a local source
+// into target. The sizes are the ones the listing gave (the dialog passes them back), so nothing is scanned and
+// nothing is started. A source or target an import could not use is refused as the listing refuses it.
+func (m *Manager) EstimateImportGames(ctx context.Context, target int, source gamesource.Source, apps []ImportApp) (ImportEstimate, error) {
+	if source.Kind != "modavd" {
+		return ImportEstimate{}, errs.New(errs.Unsupported, "只有本机 ModAVD 实例能预计用时")
+	}
+	srcIn, err := m.checkLocalSource(source)
+	if err != nil {
+		return ImportEstimate{}, err
+	}
+	if err := m.checkImportTarget(srcIn, target); err != nil {
+		return ImportEstimate{}, err
+	}
+	if len(apps) == 0 {
+		return ImportEstimate{}, errs.New(errs.InvalidArgument, "请选择第三方应用")
+	}
+	for _, a := range apps {
+		if a.APKBytes < 0 || a.ResourceBytes < 0 {
+			return ImportEstimate{}, errs.New(errs.InvalidArgument, "应用的大小不能是负数")
+		}
+	}
+	return m.importEstimate(source, target, apps), nil
 }
 
 // ensureInstanceRunning starts instance i headless when it is off. false: it was already running.

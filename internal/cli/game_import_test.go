@@ -4,7 +4,9 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +14,7 @@ import (
 	"modavd/internal/emu"
 	"modavd/internal/errs"
 	"modavd/internal/gamesource"
+	"modavd/internal/i18n"
 )
 
 func (f *fakeManager) SourcePlayers(_ context.Context, target int) ([]gamesource.Player, error) {
@@ -25,7 +28,7 @@ func (*fakeManager) SourcePackages(context.Context, gamesource.Source) ([]string
 
 func (f *fakeManager) SourceApps(_ context.Context, source gamesource.Source, target int) ([]emu.ImportApp, error) {
 	f.record("source-apps " + itoa(source.Index) + " " + itoa(target))
-	return []emu.ImportApp{{Package: "example.game", Name: "Example", APKBytes: 100, ResourceBytes: 200}}, nil
+	return []emu.ImportApp{{Package: "example.game", Name: "Example", APKBytes: 100, ResourceBytes: 200, EstimateSeconds: f.appEstimate}}, nil
 }
 
 func (f *fakeManager) SourceFiles(_ context.Context, source gamesource.Source, _, _ string, target int) ([]emu.ResourceEntry, error) {
@@ -91,7 +94,10 @@ func TestImportGamesArguments(t *testing.T) {
 	}
 }
 
-func (f *fakeManager) ImportGames(_ context.Context, target int, source gamesource.Source, games []emu.ImportGame, _ func(emu.Progress)) ([]emu.GameImportResult, error) {
+func (f *fakeManager) ImportGames(_ context.Context, target int, source gamesource.Source, games []emu.ImportGame, progress func(emu.Progress)) ([]emu.GameImportResult, error) {
+	for _, p := range f.importProgress {
+		progress(p)
+	}
 	if f.importGames != nil {
 		return f.importGames(target, source, games)
 	}
@@ -121,5 +127,111 @@ func TestImportGamesPartialResultOnCancel(t *testing.T) {
 	m := envelope(t, j.stdout)
 	if j.code == 0 || m["ok"] != false || m["data"] == nil {
 		t.Fatalf("json output: %q", j.stdout)
+	}
+}
+
+func importProgressFixture() []emu.Progress {
+	return []emu.Progress{
+		{Step: "estimate", Message: "预计用时：约 5 分钟", Estimate: 300},
+		{Step: "copy", Message: "正在导入 example.game（100 / 2000 MiB）", Done: 50, Total: 1000, DoneBytes: 100 << 20, TotalBytes: 2000 << 20, Speed: 80 << 20, Remaining: 1500},
+		{Step: "copy", Message: "正在导入 example.game（1990 / 2000 MiB）", Done: 995, Total: 1000, DoneBytes: 1990 << 20, TotalBytes: 2000 << 20, Speed: 80 << 20, Remaining: 20},
+		{Step: "install", Message: "正在安装 example.game…", Done: 995, Total: 1000},
+	}
+}
+
+// The estimate is a line before the transfer, the lines of the transfer say how long is left, and the stages that move
+// no bytes (the install) do not.
+func TestImportGamesPrintsTheTimeLeft(t *testing.T) {
+	h := newHarness()
+	h.fake.importProgress = importProgressFixture()
+	h.fake.importGames = func(int, gamesource.Source, []emu.ImportGame) ([]emu.GameImportResult, error) {
+		return []emu.GameImportResult{{Package: "example.game"}}, nil
+	}
+	r := h.run(t, nil, "import-game", "ldplayer", "2", "mas_3", "example.game")
+	if r.code != 0 {
+		t.Fatal(r.stderr)
+	}
+	for _, want := range []string{
+		"预计用时：约 5 分钟\n",
+		"正在导入 example.game（100 / 2000 MiB），剩余约 25 分钟\n",
+		"正在导入 example.game（1990 / 2000 MiB），剩余不到 1 分钟\n",
+		"正在安装 example.game…\n",
+	} {
+		if !strings.Contains(r.stderr, want) {
+			t.Errorf("stderr lacks %q: %q", want, r.stderr)
+		}
+	}
+	if strings.Contains(r.stderr, "正在安装 example.game…，") || strings.Contains(r.stderr, "预计用时：约 5 分钟，") {
+		t.Errorf("a stage without bytes tells a time left: %q", r.stderr)
+	}
+	// the English text goes through the catalog: the time left and its glue are translated (the console writer matches
+	// a whole progress line only where punctuation splits it, as for every other progress line of this command)
+	t.Setenv("MODAVD_LANG", "en")
+	i18n.Set("en")
+	t.Cleanup(func() { i18n.Set(i18n.Chinese) })
+	en := newHarness()
+	en.fake.importProgress = importProgressFixture()
+	en.fake.importGames = h.fake.importGames
+	if r := en.run(t, nil, "import-game", "ldplayer", "2", "mas_3", "example.game"); !strings.Contains(r.stderr, "(100 / 2000 MiB), about 25 min left\n") ||
+		!strings.Contains(r.stderr, "(1990 / 2000 MiB), under 1 min left\n") || !strings.Contains(r.stderr, "about 5 min\n") {
+		t.Errorf("english stderr: %q", r.stderr)
+	}
+}
+
+// --json: the same events as log lines, each with a "progress" object of numbers.
+func TestImportGamesJSONProgressFields(t *testing.T) {
+	h := newHarness()
+	h.fake.importProgress = importProgressFixture()
+	h.fake.importGames = func(int, gamesource.Source, []emu.ImportGame) ([]emu.GameImportResult, error) {
+		return []emu.GameImportResult{{Package: "example.game"}}, nil
+	}
+	r := h.run(t, nil, "import-game", "ldplayer", "2", "mas_3", "example.game", "--json")
+	if r.code != 0 {
+		t.Fatal(r.stderr)
+	}
+	var progress []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(r.stderr), "\n") {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			t.Fatalf("log line %q: %v", line, err)
+		}
+		if p, ok := m["progress"].(map[string]any); ok {
+			progress = append(progress, p)
+		}
+	}
+	want := []map[string]any{
+		{"stage": "estimate", "estimate_seconds": 300.0},
+		{"stage": "copy", "done_bytes": float64(100 << 20), "total_bytes": float64(2000 << 20), "speed": float64(80 << 20), "remaining_seconds": 1500.0},
+		{"stage": "copy", "done_bytes": float64(1990 << 20), "total_bytes": float64(2000 << 20), "speed": float64(80 << 20), "remaining_seconds": 20.0},
+		{"stage": "install"},
+	}
+	if !reflect.DeepEqual(progress, want) {
+		t.Fatalf("progress objects\n got %v\nwant %v", progress, want)
+	}
+	if ok := envelope(t, r.stdout)["ok"]; ok != true {
+		t.Fatal(r.stdout)
+	}
+}
+
+// game-apps of a local source says how long importing each app alone takes: a line in the text, a number in --json.
+func TestGameAppsEstimate(t *testing.T) {
+	h := newHarness()
+	h.fake.appEstimate = 300
+	r := h.run(t, nil, "game-apps", "modavd", "3", "--target", "4")
+	if r.code != 0 || !strings.Contains(r.stdout, "预计用时：约 5 分钟") {
+		t.Fatalf("exit %d: %q %q", r.code, r.stdout, r.stderr)
+	}
+	j := h.run(t, nil, "game-apps", "modavd", "3", "--target", "4", "--json")
+	data, _ := envelope(t, j.stdout)["data"].([]any)
+	if len(data) != 1 || data[0].(map[string]any)["estimate_seconds"] != 300.0 {
+		t.Fatalf("json: %q", j.stdout)
+	}
+	// no estimate: no line and no key
+	none := newHarness()
+	if r := none.run(t, nil, "game-apps", "modavd", "3", "--target", "4"); strings.Contains(r.stdout, "预计") {
+		t.Fatalf("an estimate from nowhere: %q", r.stdout)
+	}
+	if j := none.run(t, nil, "game-apps", "modavd", "3", "--target", "4", "--json"); strings.Contains(j.stdout, "estimate_seconds") {
+		t.Fatalf("an estimate key from nowhere: %q", j.stdout)
 	}
 }

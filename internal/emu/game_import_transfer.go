@@ -23,6 +23,8 @@ type importProgress struct {
 	done, total int64
 	last        time.Time
 	report      func(Progress)
+	// job: the import this app belongs to (importJobFrom), nil when none follows its time
+	job *importJob
 	// links and special files the tar copy left out since the last reset, and the first of them
 	skipped        int
 	skippedExample string
@@ -37,10 +39,41 @@ func (p *importProgress) Write(b []byte) (int, error) {
 }
 
 func (p *importProgress) update() {
+	obs := p.job.observe(p.done)
 	if p.report != nil {
-		p.report(Progress{Step: "copy", Message: fmt.Sprintf("正在导入 %s（%d / %d MiB）", p.pkg, p.done>>20, p.total>>20), Done: int(1000 * p.done / max(1, p.total)), Total: 1000})
+		done := obs.Permille
+		if done < 0 {
+			done = int(1000 * p.done / max(1, p.total))
+		}
+		p.report(Progress{Step: "copy", Message: fmt.Sprintf("正在导入 %s（%d / %d MiB）", p.pkg, p.done>>20, p.total>>20), Done: done, Total: 1000,
+			DoneBytes: p.done, TotalBytes: p.total, Speed: obs.Speed, Remaining: obs.Remaining})
 	}
 	p.last = time.Now()
+}
+
+// attach joins the app to the import of ctx; installs: its APK is still to be installed.
+func (p *importProgress) attach(ctx context.Context, installs bool) {
+	if p.job = importJobFrom(ctx); p.job != nil {
+		p.job.beginApp(p.total, installs)
+	}
+}
+
+// pause starts the install of the APK: no bytes move, so no time is left to tell, and the stage has its own line.
+func (p *importProgress) pause() {
+	done := p.job.pause(p.done)
+	if p.report != nil {
+		if done < 0 {
+			done = int(1000 * p.done / max(1, p.total))
+		}
+		// The same scale as the copy step, so that the page does not take this line for an older one.
+		p.report(Progress{Step: "install", Message: fmt.Sprintf("正在安装 %s…", p.pkg), Done: done, Total: 1000})
+	}
+}
+
+// resume ends it: the APK is in and the bytes move again.
+func (p *importProgress) resume() {
+	p.job.resume(p.done)
+	p.update()
 }
 
 // Use shell v2 without a PTY so binary data and each guest command's exit status arrive separately.

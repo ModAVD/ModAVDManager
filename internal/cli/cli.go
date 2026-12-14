@@ -74,6 +74,11 @@
 // downloading has no such line: its first line, when the download stage begins, already carries the real percent
 // and bytes, then about one every 2 s, and the line of the finished download. Log lines may gain keys like this one.
 //
+// import-game's log lines carry "progress": {"stage"} too, with as far as known "estimate_seconds" (the estimate step,
+// the line before the transfer), "done_bytes" / "total_bytes" (the current app), "speed" (bytes per second) and
+// "remaining_seconds" (the whole import, only while bytes move). game-apps' data has "estimate_seconds" per app of a
+// local ModAVD source: the time to import that app alone.
+//
 // error.details is optional, with string values only. These additions do not change code/message or Protocol 2.
 // busy reasons: running, locked, starting (stop before qemu exists), stopping (start awaiting shutdown),
 // window_mismatch, port_in_use, port_other_root. locked also has lock: start, stop, boot, bridge, create, guest,

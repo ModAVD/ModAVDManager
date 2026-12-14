@@ -298,6 +298,7 @@
   "请求体要是一个 JSON 对象": "The request body must be a JSON object",
   "请求体里只能有一个 JSON 对象": "The request body must contain only one JSON object",
   "请求的 Host 不是本机管理器的地址": "The request Host is not the address of the local manager",
+  "请选择源实例、目标实例和游戏": "Select a source instance, a target instance and at least one game",
   "请选择源实例和游戏": "Select a source instance and at least one game",
   "请选择源模拟器和实例": "Select a source emulator and instance",
   "读不了日志 %v: %v": "Cannot read log %v: %v",

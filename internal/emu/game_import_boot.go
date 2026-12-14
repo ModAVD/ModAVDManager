@@ -177,6 +177,15 @@ func (m *Manager) claimTemporary(i int) (startedBoot, bool) {
 	return e.boot, true
 }
 
+// hasTemporary reports whether browsing started i and nothing has taken or ended that boot yet: the import that
+// follows would shut it down. It only looks; the record stays.
+func (m *Manager) hasTemporary(i int) bool {
+	r := m.bootRegistry()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.entries[i] != nil
+}
+
 // startTemporary starts i for a browsing or import request and returns the boot this call launched. ok is false
 // for a start that adopted a running instance or never launched one (it waited for another start's lock and was
 // canceled): that boot is not this call's to shut down.

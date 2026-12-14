@@ -122,6 +122,8 @@ func copyAPKs(ctx context.Context, src, dst importDevice, pkg string, files []st
 	if p.done-before != want {
 		return errs.New(errs.Internal, "源文件大小在导入期间发生变化，请退出游戏后重试")
 	}
+	// The install moves no bytes: the caller ends the pause (p.resume) when it is done with the APK.
+	p.pause()
 	if err := checkGamesStopped(ctx, src, dst, []ImportGame{{Package: pkg}}); err != nil {
 		return err
 	}
@@ -332,11 +334,19 @@ func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progre
 		return result, err
 	}
 	p := importProgress{pkg: g.Package, total: result.APKBytes + result.ResourceBytes, report: progress}
+	if job := importJobFrom(ctx); job != nil {
+		// A single game from an external emulator: its size is known only now, so the estimate is made here.
+		job.setPlan([]int64{p.total})
+		est := EstimateImportTime(ImportEstimateInput{Bytes: p.total, Installs: boolInt(!reuse), LastSpeed: dst.m.lastImportSpeed(job.kind)})
+		reportImportEstimate(progress, est)
+	}
+	p.attach(ctx, !reuse)
 	p.update()
 	if !reuse {
 		if err := copyAPKs(ctx, src, dst, g.Package, apks, exists, result.APKBytes, &p); err != nil {
 			return result, err
 		}
+		p.resume()
 		// Updating the package can start its receivers. Recheck before writing resources.
 		if len(resources) > 0 {
 			if err := checkGamesStopped(ctx, src, dst, []ImportGame{g}); err != nil {
@@ -435,7 +445,30 @@ func (m *Manager) ImportGames(ctx context.Context, target int, source gamesource
 	if err := checkGamesStopped(ctx, src, dst, games); err != nil {
 		return nil, err
 	}
-	return m.importEach(ctx, src, dst, games, progress)
+	// One game: its time can be told as a whole. A batch of games from an external emulator has no sizes before
+	// each game's own turn, so no time is told for it.
+	var job *importJob
+	if len(games) == 1 {
+		job = newImportJob(source.Kind, nil, 0)
+		ctx = withImportJob(ctx, job)
+	}
+	results, err := m.importEach(ctx, src, dst, games, progress)
+	m.recordIfFinished(job, results, err)
+	return results, err
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// reportImportEstimate is the line before the bytes start to move.
+func reportImportEstimate(progress func(Progress), est ImportEstimate) {
+	if progress != nil {
+		progress(Progress{Step: "estimate", Message: ImportEstimateText(float64(est.Seconds)), Estimate: est.Seconds})
+	}
 }
 
 // importGameFunc is replaced in tests.
