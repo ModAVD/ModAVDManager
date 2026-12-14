@@ -318,14 +318,23 @@ export function fillStoreBox(b) {
 // engine's table to fetch ('next': the API 37 image; the store box is classic-only then). Without opts.engine the check
 // decides (images.js fetchMode): while neither system image is installed the dialog asks which one to download (Android 14,
 // the default, or Android 17); with only Android 17 it fetches the new engine's table (adb and the image it has); else the
-// classic table, as always. Called as a click handler too (opts is the event then).
+// classic table, as always. opts.playStore (the store is classic-only) names the classic engine itself when the check
+// would otherwise pick the new engine or ask, and the dialog then says Android 14 comes along. Called as a click handler
+// too (opts is the event then).
 export function openComponentFetch(opts) {
   if (licenseCtl) return;
-  const named = opts && typeof opts === 'object' && opts.engine ? String(opts.engine) : '';
-  const mode = named ? '' : fetchMode(S.check);
+  const asked = opts && typeof opts === 'object' ? opts : {};
+  // the Google Play Store belongs to the classic table only (the new engine's image has none): that entry names the
+  // classic engine whenever the check would send the fetch elsewhere or ask, never a quiet switch to the other download
+  const classicOnly = asked.playStore === true && !asked.engine;
+  const image = fetchMode(S.check); // '' while Android 14 is installed (or there is no choice)
+  const named = asked.engine ? String(asked.engine) : classicOnly && image ? 'classic' : '';
+  const mode = named ? '' : image;
   // the engine asked for now: named, or what the check says; the choice below changes it ('' is the classic table)
   let engineKind = named || (mode === 'next' ? 'next' : '');
   const engineNext = () => engineKind === 'next';
+  // the classic table is fetched and Android 14 is not on the disk: it comes along, so say so
+  const classicImage = engineKind === 'classic' && image !== '';
   const running = activeJob('components') || activeJob('playstore-import');
   if (running) {
     toast({ tone: 'info', title: running.kind === 'components' ? t('组件正在补全') : t('正在导入 Google Play 商店的文件'), text: progressText(running) });
@@ -345,6 +354,7 @@ export function openComponentFetch(opts) {
   const fields = h('div', { class: 'fields' },
     imagePick,
     engineNext() && h('p', { class: 'f-hint', text: t('这次补全新引擎的组件：API 37 系统镜像（约 2 GB）。') }),
+    classicImage && h('p', { class: 'f-hint', text: t('这次补全经典引擎的组件，会一起下载 Android 14 系统镜像（{size}）。', { size: IMAGE_CLASSIC_SIZE }) }),
     h('label', { class: 'f-label', for: 'lic-src', text: t('下载源') }),
     h('div', { class: 'f-ctl' }, select,
       h('p', { class: 'f-hint', id: 'lic-src-note', text: t('同意并下载时会记住所选下载源，modavd components fetch 也用它。') })),

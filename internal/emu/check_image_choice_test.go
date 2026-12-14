@@ -141,3 +141,26 @@ func TestCheckResultJSONUnchangedWithoutChoice(t *testing.T) {
 		t.Fatalf("%s", b)
 	}
 }
+
+// TestRootAccelerationItem: the acceleration item of the root's own check is the classic probe's, except where Android 17
+// alone meets the image item: then it is the new engine's, with its reason (ModAVD/ModAVD#576).
+func TestRootAccelerationItem(t *testing.T) {
+	classic := CheckItem{ID: "acceleration", Title: "硬件虚拟化", OK: checkOK(true), Blocking: true, Reason: "classic probe"}
+	next := CheckItem{ID: "acceleration", Title: "硬件虚拟化", OK: checkOK(false), Blocking: true, Reason: "new engine probe", Advice: "fix it"}
+	for _, c := range []struct {
+		name   string
+		choice root.ImageChoice
+		want   CheckItem
+	}{
+		{"Android 17 only, new engine usable: the new engine's probe", root.ImageChoice{Available: true, Next: true}, next},
+		{"neither image: the classic probe, as before", root.ImageChoice{Available: true}, classic},
+		{"Android 14: the classic probe", root.ImageChoice{Available: true, Classic: true}, classic},
+		{"both images: the classic probe", root.ImageChoice{Available: true, Classic: true, Next: true}, classic},
+		{"new engine not usable: the classic probe whatever is on disk", root.ImageChoice{Next: true}, classic},
+		{"nothing", root.ImageChoice{}, classic},
+	} {
+		if got := rootAccelerationItem(c.choice, classic, next); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		}
+	}
+}

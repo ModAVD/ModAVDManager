@@ -900,6 +900,7 @@
   "先显示许可协议，选一种系统镜像，同意后下载": "Shows the license first; pick a system image, then it downloads once you agree",
   "系统镜像": "System image",
   "系统镜像 Android 17 Google APIs x86_64（新引擎预览）": "System image Android 17 Google APIs x86_64 (new engine preview)",
+  "这次补全经典引擎的组件，会一起下载 Android 14 系统镜像（{size}）。": "This fetch installs the classic engine's components, including the Android 14 system image ({size}).",
   "约 1.5 GB": "about 1.5 GB",
   "约 2 GB": "about 2 GB",
   "经典实例要先下载 Android 14 系统镜像：点这里下载": "A classic instance needs the Android 14 system image first: click to download"

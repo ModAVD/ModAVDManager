@@ -964,9 +964,14 @@ function IMG({ classic = false, next = false, engine = true, adb = true } = {}) 
   const usable = engine === true;
   const gate = (kind, image) => {
     const missing = [...(adb ? [] : ['platform-tools']), ...(image ? [] : ['system-image']), ...(kind === 'next' && engine === 'missing' ? ['emulator'] : [])];
-    return { kind, ready: !missing.length, ...(missing.length ? { missing } : {}) };
+    // 'marker': every file is there but the engine's marker does not match: no id is missing, its emulator item fails
+    return { kind, ready: !missing.length && !(kind === 'next' && engine === 'marker'), ...(missing.length ? { missing } : {}) };
   };
   const met = adb && (classic || (usable && next));
+  // the back end's own answer where Android 14 is not installed and the new engine is usable (internal/emu SystemImageInfo)
+  const systemImage = usable && !classic ? { system_image: { choice: true, satisfied_by: next ? ['next'] : [], images: [
+    { kind: 'classic', name: '系统镜像 Android 14 Google APIs x86_64', installed: false },
+    { kind: 'next', name: '系统镜像 Android 37.0 Google APIs x86_64', installed: next }] } } : {};
   return {
     ready: met,
     items: [{ id: 'components', title: '组件', blocking: true, ok: met, reason: '' }],
@@ -977,6 +982,7 @@ function IMG({ classic = false, next = false, engine = true, adb = true } = {}) 
       { id: 'launcher', name: '应用列表桌面', optional: true, installed: true },
     ],
     ...(engine ? { engine_checks: [gate('classic', classic), gate('next', next)] } : {}),
+    ...systemImage,
   };
 }
 
@@ -1162,4 +1168,74 @@ test('the classic instance of a root that has only Android 17: its 开机 leads 
   n.c.screen.dispatch('click');
   await turns();
   assert.deepEqual(n.posts.map((p) => p.path), ['/api/instances/3/start']);
+});
+
+// ---- the image item is the back end's answer (check.system_image), not files that are there (ModAVD/ModAVD#576 review)
+
+// An engine whose files are all there but whose marker does not match: the back end does not count Android 17 (no
+// system_image field, the classic components item), and engine_checks[next].missing has nothing in it. The page takes
+// the back end's word: Android 14 is the missing required image, nothing leads to the new engine.
+test('Android 17 on the disk of an engine that is not usable: the page does not count it', async () => {
+  const { mod } = await load('images.js', {});
+  const m = await load('store.js', {});
+  const bad = IMG({ next: true, engine: 'marker' });
+  assert.equal('system_image' in bad, false);
+  assert.deepEqual(bad.engine_checks.find((x) => x.kind === 'next').missing || [], [], 'the trap: its files are all there');
+  assert.deepEqual(plain(mod.requiredComponents(bad)), plain(bad.components.filter((x) => !x.optional)), 'the check\'s own rows: Android 14 missing');
+  assert.equal(mod.requiredComponents(bad).find((x) => x.id === 'system-image').installed, false);
+  assert.deepEqual(plain(mod.optionalImages(bad)), []);
+  assert.equal(mod.fetchMode(bad), '');
+  assert.equal(mod.defaultCreateEngine(bad), 'classic');
+  m.S.check = bad;
+  assert.equal(m.mod.rootBlocked(), true);
+  // a back end that says Android 17 does not count wins over whatever the files look like
+  const said = { ...IMG({ next: true }), system_image: { choice: true, satisfied_by: [], images: [{ kind: 'classic', installed: false }, { kind: 'next', installed: true }] } };
+  assert.equal(mod.requiredComponents(said).find((x) => x.id === 'system-image').installed, false);
+  assert.equal(mod.fetchMode(said), 'choice');
+  assert.equal(mod.defaultCreateEngine(said), 'classic');
+});
+
+test('the create form of a root whose new engine is not usable starts on classic, Android 17 on the disk or not', async () => {
+  const c = await createForm({ preview: true, engines: [NEXT], check: IMG({ next: true, engine: 'marker' }) });
+  assert.equal(c.control('c-engine').value, 'classic');
+});
+
+test('补全组件 of a root whose new engine is not usable fetches the classic table, as before', async () => {
+  const d = await fetchDialog(IMG({ next: true, engine: 'marker' }));
+  d.mod.openComponentFetch({ type: 'click' });
+  await turns();
+  assert.equal(radiosOf(d.dialogs[0]).length, 0);
+  await agree(d);
+  assert.equal('engine' in fetchPost(d).body, false);
+});
+
+// ---- the store's own entry is classic whatever image is on the disk
+
+test('the Play Store download with only Android 17: the classic table with the store, and the dialog says Android 14 comes too', async () => {
+  for (const check of [IMG({ next: true }), IMG()]) {
+    const d = await fetchDialog(check);
+    d.mod.openComponentFetch({ playStore: true });
+    await turns();
+    const dlg = d.dialogs[0];
+    assert.equal(radiosOf(dlg).length, 0, 'no way to leave the classic table from the store\'s entry');
+    assert.match(dlg.options.body.textContent, /Android 14 系统镜像（约 1\.5 GB）/);
+    assert.ok(all(dlg.options.body).some((x) => x.className === 'store-opt' && !x.hidden), 'the store box is there');
+    await agree(d);
+    const post = fetchPost(d);
+    assert.equal(post.body.engine, 'classic', JSON.stringify(check.system_image));
+    assert.equal(post.body.play_store, true);
+  }
+});
+
+test('the Play Store download with Android 14 installed is the request it always was', async () => {
+  for (const check of [IMG({ classic: true }), IMG({ classic: true, next: true }), IMG({ engine: false }), null]) {
+    const d = await fetchDialog(check);
+    d.mod.openComponentFetch({ playStore: true });
+    await turns();
+    assert.doesNotMatch(d.dialogs[0].options.body.textContent, /Android 14 系统镜像/);
+    await agree(d);
+    const post = fetchPost(d);
+    assert.equal('engine' in post.body, false);
+    assert.equal(post.body.play_store, true);
+  }
 });

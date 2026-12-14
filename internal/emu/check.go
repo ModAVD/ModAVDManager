@@ -74,13 +74,14 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 	}
 
 	// Where the new engine is usable either system image meets the image item; otherwise (and for every root that has
-	// Android 14) it is the classic check as it was.
+	// Android 14) it is the classic check as it was. Where Android 17 alone meets it, the acceleration item is the new
+	// engine's too (rootAccelerationItem): that is the only engine this root can boot.
 	choice := ImageChoiceOf(m.Root)
 	items := []CheckItem{
 		pathItem(m.Root.Dir),
 		componentsItemFor(comps, choice, m.missingAdvice),
 		platformEmulatorItem(m.emulatorFacts()),
-		accel,
+		rootAccelerationItem(choice, accel, nextAccel),
 		vulkan,
 		m.diskItemNow(),
 	}
@@ -399,6 +400,17 @@ func componentsItemFor(comps []root.ComponentStatus, c root.ImageChoice, advice 
 		}
 		return advice(missing)
 	})
+}
+
+// rootAccelerationItem is the acceleration item of the root's own check: the classic probe's, as it always was. Where
+// Android 17 alone meets the image item (the choice differs and Android 17 is the image there), the root can boot only
+// through the new engine, so its probe is the one that counts: its verdict and its reason, the same as the new engine's
+// boot gate reads. nextAccel is the zero item when no engine beyond classic is offered, which a choice never is.
+func rootAccelerationItem(c root.ImageChoice, classic, next CheckItem) CheckItem {
+	if c.Differs() && c.Next {
+		return next
+	}
+	return classic
 }
 
 // missingAdvice is the root's advice for missing components (package / manager component-fetch action).

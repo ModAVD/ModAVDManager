@@ -2,10 +2,13 @@
 // Android 14 (the classic engine's image) or Android 17 (the new engine's) meets it. Everything here reads a check result
 // (GET /api/check) and nothing else: the root's own facts, whichever entry put an image on the disk.
 //
-// check.components is the classic list (Android 14 is what its system-image row says); check.engine_checks has each
-// engine's own gate, and the new engine's entry lists system-image in `missing` while Android 17 is not installed and
-// emulator while the engine is not in the package. A root without the new engine has no choice and the page is
-// what it was.
+// check.components is the classic list (Android 14 is what its system-image row says). Where Android 14 is not installed
+// and the new engine is usable on this root (the back end's own test: its files, its marker, its build), the back end says
+// how the image item is met in check.system_image: `satisfied_by` is ["next"] (Android 17) or [] (neither). That field is
+// the only thing that makes Android 17 count: the page never works it out from files that are there
+// (engine_checks[next].missing lists files, and an engine whose marker does not match has all of them). Without the field
+// there is no choice and the page is what it was. Where Android 14 is installed the field is absent, and engine_checks
+// only says whether the Android 17 image is on the disk, for the optional list.
 
 import { t } from './i18n.js';
 
@@ -17,16 +20,23 @@ export const IMAGE_NEXT_NAME = t('系统镜像 Android 17 Google APIs x86_64（�
 export const IMAGE_CHOICE_NAME = t('系统镜像');
 export const IMAGE_CHOICE_NOTE = t('Android 14 约 1.5 GB，或 Android 17（新引擎预览）约 2 GB');
 
-// imageChoice(check): null when only Android 14 can meet the image item (no new engine in the package, or an older
-// back end); else which of the two are installed.
+// imageChoice(check): null when only Android 14 can meet the image item (no usable new engine, or an older back end);
+// else which of the two meet the item: classic = Android 14 is installed, next = the back end says Android 17 meets it.
 export function imageChoice(check) {
-  const gates = check && check.engine_checks;
-  if (!Array.isArray(gates)) return null;
-  const next = gates.find((x) => x.kind === 'next');
-  if (!next || (next.missing || []).includes('emulator')) return null;
-  const row = (check.components || []).find((x) => x.id === 'system-image');
+  const row = check && (check.components || []).find((x) => x.id === 'system-image');
   if (!row) return null;
-  return { classic: !!row.installed, next: !(next.missing || []).includes('system-image'), row };
+  const si = check.system_image;
+  if (si && si.choice && Array.isArray(si.satisfied_by)) {
+    // Android 14 is not installed and the new engine is usable: the back end's answer
+    return { classic: si.satisfied_by.includes('classic'), next: si.satisfied_by.includes('next'), row };
+  }
+  if (!row.installed) return null; // no usable new engine: Android 14 is the only image that counts
+  // Android 14 is installed: the page's rows are the check's own. engine_checks tells whether Android 17 is on the disk
+  // too, for the optional list only; the item is met either way.
+  const gates = check.engine_checks;
+  const next = Array.isArray(gates) && gates.find((x) => x.kind === 'next');
+  if (!next || (next.missing || []).includes('emulator')) return null;
+  return { classic: true, next: !(next.missing || []).includes('system-image'), row };
 }
 
 // requiredComponents(check): the rows of 必需组件. Android 14 installed, or no choice: the check's own rows. Else the

@@ -355,9 +355,14 @@ test('组件 opened while components are missing lands on the 组件 row; a clic
 const IMG = ({ classic = false, next = false, adb = true, engine = true } = {}) => {
   const gate = (kind, image) => {
     const missing = [...(adb ? [] : ['platform-tools']), ...(image ? [] : ['system-image'])];
-    return { kind, ready: !missing.length, ...(missing.length ? { missing } : {}) };
+    // 'marker': every file is there but the engine's marker does not match: no id is missing, its emulator item fails
+    return { kind, ready: !missing.length && !(kind === 'next' && engine === 'marker'), ...(missing.length ? { missing } : {}) };
   };
-  const met = adb && (classic || (engine && next));
+  const met = adb && (classic || (engine === true && next));
+  // the back end's own answer where Android 14 is not installed and the new engine is usable (internal/emu SystemImageInfo)
+  const systemImage = engine === true && !classic ? { system_image: { choice: true, satisfied_by: next ? ['next'] : [], images: [
+    { kind: 'classic', name: '系统镜像 Android 14 Google APIs x86_64', installed: false },
+    { kind: 'next', name: '系统镜像 Android 37.0 Google APIs x86_64', installed: next }] } } : {};
   return {
     ready: met,
     items: [{ id: 'accel', title: '硬件加速', ok: true, blocking: true, reason: 'ok' },
@@ -368,6 +373,7 @@ const IMG = ({ classic = false, next = false, adb = true, engine = true } = {}) 
       { id: 'system-image', name: '系统镜像 Android 14 Google APIs x86_64', version: classic ? '14' : '', installed: classic },
     ],
     ...(engine ? { engine_checks: [gate('classic', classic), gate('next', next)] } : {}),
+    ...systemImage,
   };
 };
 
@@ -441,7 +447,8 @@ test('Android 14 installed: the required row is as before, Android 17 is listed 
 });
 
 test('no usable new engine: the page is what it was, Android 17 on the disk or not', async () => {
-  for (const engine of [false]) {
+  // 'marker': the engine's files are all there but its marker does not match, so the back end does not count Android 17
+  for (const engine of [false, 'marker']) {
     const p = await panels();
     p.S.check = IMG({ next: true, engine });
     p.S.components = OPTIONAL;

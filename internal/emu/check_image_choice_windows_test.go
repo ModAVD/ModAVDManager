@@ -252,6 +252,84 @@ func TestCheckImageChoiceNewEngineNotUsable(t *testing.T) {
 	}
 }
 
+// setAccelResults replaces the cached acceleration answers of the two engines of m's root (imageChoiceManager cleans up).
+func setAccelResults(m *Manager, classic, next accelResult) {
+	key := strings.ToLower(m.Root.Dir)
+	accelCache.Lock()
+	accelCache.m[key] = accelCacheEntry{at: time.Now(), res: classic}
+	accelCache.m[key+"|"+root.NextEngineName] = accelCacheEntry{at: time.Now(), res: next}
+	accelCache.Unlock()
+}
+
+var (
+	accelPass = accelResult{OK: true, Detail: "WHPX(10.0.26200) is installed and usable."}
+	accelFail = accelResult{OK: false, Detail: "WHPX is not installed"}
+)
+
+// TestCheckAccelerationFollowsTheImageThatMeetsIt: where Android 17 alone meets the image item, the root's "can boot" is
+// the new engine's acceleration probe (its verdict and its reason), because that is the engine whose boot gate sends the
+// person back to the same page. Where Android 14 meets it, the classic probe decides as it always did.
+func TestCheckAccelerationFollowsTheImageThatMeetsIt(t *testing.T) {
+	for _, c := range []struct {
+		name                string
+		classicImg, nextImg bool
+		classic, next       accelResult
+		ready               bool
+		whose               string // which probe's result is the acceleration item: "classic" / "next"
+	}{
+		{"Android 17 only, classic probe passes, new engine's fails: not ready", false, true, accelPass, accelFail, false, "next"},
+		{"Android 17 only, classic probe fails, new engine's passes: ready", false, true, accelFail, accelPass, true, "next"},
+		{"Android 17 only, both pass: ready", false, true, accelPass, accelPass, true, "next"},
+		{"Android 14 only, classic probe passes, new engine's fails: ready as before", true, false, accelPass, accelFail, true, "classic"},
+		{"Android 14 only, classic probe fails, new engine's passes: not ready as before", true, false, accelFail, accelPass, false, "classic"},
+		{"both images, classic probe fails: the classic one decides", true, true, accelFail, accelPass, false, "classic"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := imageChoiceManager(t, c.classicImg, c.nextImg, true)
+			setAccelResults(m, c.classic, c.next)
+			got := runImageCheck(t, m)
+			acc := got.byID["acceleration"]
+			want := c.classic
+			if c.whose == "next" {
+				want = c.next
+			}
+			if wantItem := accelItem(want, accelSummary(want.Detail)); !reflect.DeepEqual(acc, wantItem) {
+				t.Errorf("acceleration = %+v, want %+v", acc, wantItem)
+			}
+			if got.res.Ready != c.ready {
+				t.Errorf("ready = %v, want %v: %s", got.res.Ready, c.ready, got.raw)
+			}
+			// the new engine's own gate does not move: it always judges its own probe
+			if e := got.byKind["next"]; e.Ready != (c.nextImg && c.next.OK) {
+				t.Errorf("next gate = %+v", e)
+			}
+		})
+	}
+}
+
+// TestCheckImageChoiceNeedsAUsableNewEngine: files that are all there are not a usable engine. With the marker not
+// matching its files the check does not treat Android 17 as meeting the image item: no system_image field, the classic
+// components item as before, not ready (the engine's boot gate fails on its emulator item, not on missing files).
+func TestCheckImageChoiceNeedsAUsableNewEngine(t *testing.T) {
+	m := imageChoiceManager(t, false, true, true)
+	spec, _ := engine.For(engine.Next)
+	launcher := filepath.Join(m.Root.RuntimeSDK(), "emulator", spec.Dir, spec.Launcher)
+	writeTestFile(t, launcher, "MZ changed after the marker was written")
+	got := runImageCheck(t, m)
+	if got.res.Ready {
+		t.Errorf("ready with an engine whose marker does not match: %s", got.raw)
+	}
+	if got.res.SystemImage != nil || strings.Contains(got.raw, "system_image") {
+		t.Errorf("Android 17 counted without a usable engine: %s", got.raw)
+	}
+	if want := componentsItem(m.Root.Components(), m.missingAdvice); !reflect.DeepEqual(got.byID["components"], want) {
+		t.Errorf("components item = %+v, want %+v", got.byID["components"], want)
+	}
+	if em := got.byKind["next"]; em.Ready || slices.Contains(em.Missing, "system-image") {
+		t.Errorf("next gate = %+v: its files are all there, its emulator item is what fails", em)
+	}
+}
+
 // TestCheckImageChoiceEveryEntryCounts: the check reads the disk, not the way the image came: Android 17 put there by
 // a file copy (what any download entry ends in) is the same as one the component page fetched.
 func TestCheckImageChoiceEveryEntryCounts(t *testing.T) {
