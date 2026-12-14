@@ -126,6 +126,21 @@ func TestEngineComponentsThreeRoots(t *testing.T) {
 			t.Errorf("missing %v", missing)
 		}
 	})
+
+	t.Run("next probe missing", func(t *testing.T) {
+		r := newRoot(t)
+		fakeSDK(t, r.SDK(), "mas-35", true)
+		dir := nextEngine(t, r, true)
+		if err := os.Remove(filepath.Join(dir, NextEngineCheck)); err != nil {
+			t.Fatal(err)
+		}
+		if next := r.EngineComponents(NextEngineName); next[1].Installed {
+			t.Errorf("emulator installed without its acceleration probe: %+v", next[1])
+		}
+		if missing := r.MissingFor(NextEngineName); !containsString(missing, EmulatorName) {
+			t.Errorf("missing %v, want %q", missing, EmulatorName)
+		}
+	})
 }
 
 // TestNextSystemImageFacts: the API 37 image's real facts - the counted
@@ -290,6 +305,49 @@ func TestNextSelfBuiltMarker(t *testing.T) {
 	writeEngineMarker(t, dir, "0.50.1", map[string]string{NextEngineLauncher: sum256([]byte("new engine launcher"))})
 	if _, state := ReadEngineMarker(dir); state != EngineMarkerInvalid {
 		t.Fatalf("marker without qemu: %s", state)
+	}
+}
+
+// TestNextMarkerProblemInCreateError: a marker that is missing, broken or
+// mismatched is named as such, not reported as a missing emulator; the files
+// being there makes the emulator component installed.
+func TestNextMarkerProblemInCreateError(t *testing.T) {
+	r := newRoot(t)
+	dir := nextEngine(t, r, false)
+	if next := r.EngineComponents(NextEngineName); !next[1].Installed {
+		t.Errorf("emulator not installed although its files are there: %+v", next[1])
+	}
+	if ok, why := r.EmulatorSelfBuiltFor(NextEngineName); ok ||
+		why != "新引擎目录里没有自编标记，这不是 ModAVD 自己编的新引擎，或者包不完整" {
+		t.Fatalf("no marker: %v %q", ok, why)
+	}
+	if e := r.MissingErrorFor(NextEngineName, []string{EmulatorName}); !strings.Contains(e.Message, "没有自编标记") ||
+		strings.Contains(e.Message, "缺少：") || !strings.Contains(e.Advice, "发布包") {
+		t.Errorf("no marker error = %v / %q", e, e.Advice)
+	}
+
+	writeFile(t, filepath.Join(dir, EngineMarkerFile), []byte("{not json"))
+	if ok, why := r.EmulatorSelfBuiltFor(NextEngineName); ok || !strings.Contains(why, "内容不对") {
+		t.Fatalf("broken marker: %v %q", ok, why)
+	}
+	if e := r.MissingErrorFor(NextEngineName, []string{EmulatorName}); !strings.Contains(e.Message, "内容不对") {
+		t.Errorf("broken marker error = %v", e)
+	}
+
+	writeEngineMarker(t, dir, "0.50.1", map[string]string{
+		NextEngineLauncher: strings.Repeat("0", 64),
+		NextEngineQemuRel:  sum256([]byte("new engine qemu")),
+	})
+	if ok, why := r.EmulatorSelfBuiltFor(NextEngineName); ok || !strings.Contains(why, "不一致") {
+		t.Fatalf("mismatched marker: %v %q", ok, why)
+	}
+	if e := r.MissingErrorFor(NextEngineName, []string{EmulatorName}); !strings.Contains(e.Message, "不一致") {
+		t.Errorf("mismatched marker error = %v", e)
+	}
+
+	// A missing image is still named next to the marker problem.
+	if e := r.MissingErrorFor(NextEngineName, []string{EmulatorName, NextSystemImageName}); !strings.Contains(e.Message, NextSystemImageName) {
+		t.Errorf("marker + image error = %v", e)
 	}
 }
 

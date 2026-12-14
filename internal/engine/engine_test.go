@@ -61,6 +61,7 @@ func TestForClassicMatchesPlatform(t *testing.T) {
 		{"qemu", s.Qemu, p.QEMU},
 		{"qemu dir", s.QemuDir, p.QemuDir},
 		{"qemu headless", s.QemuHeadless, p.QEMUHeadless},
+		{"accel check", s.AccelCheck.Exe, p.Emulator},
 		{"target API", s.TargetAPI, p.TargetAPI},
 		{"image sysdir", s.ImageSysdir, p.SystemImageDir + string(filepath.Separator)},
 		{"image name", s.ImageName, p.SystemImageName},
@@ -73,6 +74,9 @@ func TestForClassicMatchesPlatform(t *testing.T) {
 	}
 	if s.Kind != engine.Classic || s.Dir != "" || s.RunLockDir == "" || len(s.DataDisk) == 0 {
 		t.Errorf("classic spec incomplete: %+v", s)
+	}
+	if !slices.Equal(s.AccelCheck.Args, []string{"-accel-check"}) || s.AccelCheck.Code {
+		t.Errorf("classic accel check = %+v", s.AccelCheck)
 	}
 	if s.Window != engine.WindowEmulator || s.Screenshot != engine.ScreenshotSharedMemory {
 		t.Errorf("classic window/screenshot = %q/%q", s.Window, s.Screenshot)
@@ -126,6 +130,9 @@ func TestForKinds(t *testing.T) {
 	}
 	if s.TargetAPI != "android-37.0" || !strings.Contains(s.ImageSysdir, "android-37.0") {
 		t.Errorf("next image = %q / %q", s.TargetAPI, s.ImageSysdir)
+	}
+	if s.AccelCheck.Exe != "emulator-check.exe" || !slices.Equal(s.AccelCheck.Args, []string{"accel"}) || !s.AccelCheck.Code {
+		t.Errorf("next accel check = %+v", s.AccelCheck)
 	}
 	if s.Window != engine.WindowManager || s.Screenshot != engine.ScreenshotSharedMemory {
 		t.Errorf("next window/screenshot = %q/%q", s.Window, s.Screenshot)

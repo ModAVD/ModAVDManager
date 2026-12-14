@@ -34,6 +34,7 @@
   "%s 里有 %d 个内部快照，不能复制": "%s has %d internal snapshots and cannot be copied",
   "%s。确认原版安装器和 Google Play 商店等功能正常后，可以删除备份目录": "%s. You can delete the backup directory after verifying the stock installer, Google Play Store, and any other features you use.",
   "%s版本过旧（%s）": "%s version is too old (%s)",
+  "%s目录里没有 %s，包不完整": "The %s folder has no %s: the package is incomplete",
   "%s第一版不支持%s": "The first version of %s does not support %s",
   "%s，%s，%d 个应用": "%s, %s, %d apps",
   "%s，但%v": "%s, but %v",
