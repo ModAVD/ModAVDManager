@@ -89,7 +89,8 @@ func TestInstanceSettingsFileFollowsInstance(t *testing.T) {
 	}
 	edited := "[guest]\ndownload_disk = false\n"
 	writeTestFile(t, instsettings.Path(src.Dir), edited)
-	files, _, err := m.clonePlan(context.Background(), src.Dir)
+	spec, _ := engine.For(engine.Classic)
+	files, _, err := m.clonePlan(context.Background(), src.Dir, spec, "")
 	if err != nil {
 		t.Fatal(err)
 	}
