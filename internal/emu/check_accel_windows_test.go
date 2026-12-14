@@ -26,12 +26,17 @@ type accelFakeConfig struct {
 	Results map[string]accelFakeResult `json:"results"`
 }
 
-// init runs in a copy of this test binary placed as emulator.exe: it records
-// the call and answers -accel-check as configured. The real launcher is never
-// run.
+// init runs in a copy of this test binary placed as emulator.exe (the classic
+// engine's probe) or emulator-check.exe (the new engine's): it records the call
+// and answers as configured. The real launcher is never run.
 func init() {
 	path := os.Getenv(accelFakeEnv)
-	if path == "" || !strings.EqualFold(filepath.Base(os.Args[0]), "emulator.exe") {
+	if path == "" {
+		return
+	}
+	switch strings.ToLower(filepath.Base(os.Args[0])) {
+	case "emulator.exe", "emulator-check.exe":
+	default:
 		return
 	}
 	b, err := os.ReadFile(path)
@@ -56,15 +61,18 @@ func init() {
 }
 
 // TestCheckAccelerationProbesEachEngine: Check probes each engine with its own
-// launcher and caches the results apart (the same probe and cache as the boot
-// precheck); with the preview switch off only the classic launcher is asked.
+// program (the classic launcher's -accel-check, the new engine's
+// emulator-check.exe accel) and caches the results apart (the same probe and
+// cache as the boot precheck); with the preview switch off only the classic
+// launcher is asked.
 func TestCheckAccelerationProbesEachEngine(t *testing.T) {
 	m, _ := opsTestManager(t)
-	if _, ok := engine.For(engine.Next); !ok {
+	spec, ok := engine.For(engine.Next)
+	if !ok {
 		t.Skip("the new engine is Windows-only")
 	}
 	classicExe := m.Root.EmulatorExe()
-	nextExe := launcherExe(m.Root, engine.Next)
+	nextExe := m.accelCheckExe(spec)
 	copyTestExe(t, classicExe)
 	copyTestExe(t, nextExe)
 	classicKey := strings.ToLower(filepath.Clean(classicExe))
@@ -144,7 +152,7 @@ func TestCheckAccelerationProbesEachEngine(t *testing.T) {
 		t.Fatalf("the check's acceleration item is not the classic failure: %+v", accel)
 	}
 	if got := readCalls(); len(got) != 2 || got[0] == got[1] {
-		t.Fatalf("calls = %v, want both launchers once", got)
+		t.Fatalf("calls = %v, want both probes once", got)
 	}
 	classic, next, classicOK, nextOK := cached()
 	if !classicOK || classic.res.OK {
