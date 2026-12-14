@@ -314,8 +314,10 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	}
 	// The switches the new engine's first version cannot apply are refused
 	// here, before any of this request is written (it may carry others too).
+	// The engine comes from a strict read: the list shows unreadable metadata
+	// as classic, and this request writes.
 	if req.AppKeepalive != nil || req.Diagnostics != nil {
-		spec, err := strictEngine(in)
+		spec, err := strictEngineAt(m, i, "没有修改")
 		if err != nil {
 			return nil, err
 		}
@@ -373,7 +375,20 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 		}
 	}
 	if req.AppKeepalive != nil {
-		if err := m.Root.UpdateInstanceMeta(i, map[string]*jsonord.Value{appKeepaliveKey: jsonord.NewBool(*req.AppKeepalive)}); err != nil {
+		err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
+			// The write judges the engine in the metadata it holds, not the
+			// entry's earlier read.
+			spec, err := strictEngineMeta(i, meta)
+			if err != nil {
+				return err
+			}
+			if err := requireEngineFeature(spec, spec.Features.AppKeepalive, "应用保活"); err != nil {
+				return err
+			}
+			meta.Set(appKeepaliveKey, jsonord.NewBool(*req.AppKeepalive))
+			return nil
+		})
+		if err != nil {
 			return nil, err
 		}
 		applied["app_keepalive"] = *req.AppKeepalive

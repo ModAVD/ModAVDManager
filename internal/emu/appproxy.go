@@ -175,13 +175,14 @@ func (m *Manager) SetAppProxy(ctx context.Context, i int, c appproxy.Change) (*A
 	if err := requireLifecycle(); err != nil {
 		return nil, err
 	}
-	in, err := m.instance(i)
-	if err != nil {
+	if _, err := m.instance(i); err != nil {
 		return nil, err
 	}
 	// An engine that does not run the boot's proxy step may not write the
 	// setting: refuse before the probing below and before any metadata edit.
-	spec, err := strictEngine(in)
+	// The engine comes from a strict read: the list shows unreadable metadata
+	// as classic, and this request writes.
+	spec, err := strictEngineAt(m, i, "没有修改")
 	if err != nil {
 		return nil, err
 	}
@@ -243,6 +244,15 @@ func (m *Manager) SetAppProxy(ctx context.Context, i int, c appproxy.Change) (*A
 	var next appproxy.Setting
 	var notes []string
 	err = m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
+		// The write judges the engine in the metadata it holds, not the
+		// entry's earlier read.
+		spec, err := strictEngineMeta(i, meta)
+		if err != nil {
+			return err
+		}
+		if err := requireEngineFeature(spec, spec.Features.AppProxy, "按应用走代理"); err != nil {
+			return err
+		}
 		cur, err := settingOf(meta)
 		if err != nil {
 			return err

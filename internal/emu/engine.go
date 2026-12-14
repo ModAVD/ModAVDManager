@@ -1,13 +1,16 @@
 package emu
 
 import (
+	"fmt"
 	"path/filepath"
+	"strconv"
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
+	"modavd/internal/jsonord"
 	"modavd/internal/root"
 )
 
@@ -27,6 +30,40 @@ func strictEngine(in *avd.Instance) (engine.Spec, error) {
 		return spec, errs.Newf(errs.Unsupported, "这台电脑上跑不了%s（新引擎第一版只支持 Windows）", spec.Name)
 	}
 	return spec, nil
+}
+
+// readInstanceEngine reads instance i's engine strictly. avd.List shows an
+// unreadable mas-avd.json as classic so the page keeps working; an entry point
+// that writes must not: an engine that cannot be read, is not a string, or is
+// not one this version knows is refused here, never taken for classic. action
+// completes the unreadable message ("没有复制"). A variable for tests.
+var readInstanceEngine = func(m *Manager, i int, action string) (engine.Kind, error) {
+	v, err := m.Root.ReadMetadata()
+	if err != nil {
+		return "", errs.Wrap(errs.MetadataUnreadable, err, fmt.Sprintf("读不到实例 %d 的引擎类型，%s", i, action))
+	}
+	kind, known := engine.Of(v.Obj().Get("instances").Obj().Get(strconv.Itoa(i)).Obj())
+	if !known {
+		return "", unknownEngine(&avd.Instance{Index: i, Engine: kind})
+	}
+	return kind, nil
+}
+
+// strictEngineAt is readInstanceEngine plus strictEngine: the engine check of a
+// write entry, which must not decide from the list's tolerant read.
+func strictEngineAt(m *Manager, i int, action string) (engine.Spec, error) {
+	kind, err := readInstanceEngine(m, i, action)
+	if err != nil {
+		return engine.Spec{}, err
+	}
+	return strictEngine(&avd.Instance{Index: i, Engine: kind})
+}
+
+// strictEngineMeta is strictEngine for the engine in one instance's metadata
+// entry, read again under the metadata lock by the write itself.
+func strictEngineMeta(i int, meta *jsonord.Obj) (engine.Spec, error) {
+	kind, _ := engine.Of(meta)
+	return strictEngine(&avd.Instance{Index: i, Engine: kind})
 }
 
 // unknownEngine refuses an instance whose engine value this version does not
