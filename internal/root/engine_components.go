@@ -9,6 +9,7 @@ package root
 // (components fetch --engine next, §7.12 / §7.16).
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -417,7 +418,7 @@ func ReadEngineMarker(dir string) (EngineMarker, EngineSelfBuiltState) {
 	}
 	// Hashing the engine's programs is expensive and this is asked several
 	// times per check: remember the answer for these exact files.
-	key, cacheable := engineMarkerKey(dir, m)
+	key, cacheable := engineMarkerKey(dir, data, m)
 	if cacheable {
 		if v, ok := engineMarkerStates.Load(key); ok {
 			return m, v.(EngineSelfBuiltState)
@@ -438,14 +439,17 @@ func ReadEngineMarker(dir string) (EngineMarker, EngineSelfBuiltState) {
 	return m, EngineMarkerOK
 }
 
-// engineMarkerStates: (directory, marker and every file it names: path, mtime,
-// size) -> state. A replaced engine or marker has another mtime, so it is
-// checked again; a cached answer skips hashing hundreds of MB.
+// engineMarkerStates: (directory, marker content, and every file it names:
+// path, mtime, size) -> state. A replaced engine or marker is checked again; a
+// cached answer skips hashing hundreds of MB.
 var engineMarkerStates sync.Map
 
 // engineMarkerKey is the cache key of m in dir, ok=false when a file cannot be
-// stat'ed (then nothing is cached).
-func engineMarkerKey(dir string, m EngineMarker) (string, bool) {
+// stat'ed (then nothing is cached). The marker's own bytes are part of the key,
+// not only its mtime and size: Windows file times tick at about 15.6 ms, so a
+// marker rewritten right after another one can carry both the same mtime and
+// the same size, and a stale answer would hide the new content.
+func engineMarkerKey(dir string, marker []byte, m EngineMarker) (string, bool) {
 	names := make([]string, 0, len(m.SHA256)+1)
 	names = append(names, EngineMarkerFile)
 	for name := range m.SHA256 {
@@ -454,6 +458,8 @@ func engineMarkerKey(dir string, m EngineMarker) (string, bool) {
 	sort.Strings(names)
 	var b strings.Builder
 	b.WriteString(strings.ToLower(filepath.Clean(dir)))
+	markerSum := sha256.Sum256(marker)
+	fmt.Fprintf(&b, "|%s|%x", strings.ToLower(EngineMarkerFile), markerSum)
 	for _, name := range names {
 		fi, err := os.Stat(filepath.Join(dir, filepath.FromSlash(name)))
 		if err != nil {
