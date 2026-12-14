@@ -456,6 +456,15 @@ func (m *Manager) RootInfo() RootInfo {
 		PortBase:                m.Root.Ports().Base,
 		Version:                 m.Root.VersionText(),
 	}
+	// The engines the create form may offer, only with the preview switch on:
+	// with it off the page (and this JSON) is what it was.
+	if info.PreviewEngines {
+		for _, k := range []engine.Kind{engine.Next} {
+			if spec, ok := engine.For(k); ok && spec.Features.PreviewOnly {
+				info.Engines = append(info.Engines, EngineOption{Kind: string(k), EngineCaps: engineCaps(k)})
+			}
+		}
+	}
 	b, _ := m.Root.EmulatorBuild()
 	info.SetBuild(b)
 	// The new engine's version, only when it is installed: a classic root's JSON stays as it was.

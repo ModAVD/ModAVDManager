@@ -185,6 +185,8 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	}
 	if in.Engine != engine.Classic {
 		info.Engine = string(in.Engine) // omitted for classic: its JSON does not change
+		caps := engineCaps(in.Engine)
+		info.EngineCaps = &caps
 	}
 	// create's setup (createinit.go) is read before the getprop, which may wait up to statusAdbTimeout: its shutdown
 	// is what makes the getprop wait, and a setup that ends meanwhile would leave the qemu of the snapshot with no

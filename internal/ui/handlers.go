@@ -565,6 +565,24 @@ func (s *server) handleComponents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	// ?engine=next is the new engine's component list (its launcher, the API 37
+	// image); without it the response is exactly the classic one. The preview
+	// switch is checked as on every other entry point.
+	if name := r.URL.Query().Get("engine"); name != "" {
+		k, ok := engine.Parse(name)
+		if !ok {
+			writeError(w, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", name))
+			return
+		}
+		if k == engine.Next {
+			if _, err := avd.EngineSpec(k); err != nil {
+				writeError(w, err)
+				return
+			}
+			res.Engine = string(k)
+			res.Components = toDiagComponents(emu.ComponentStatuses(s.root.EngineComponents(string(k))))
+		}
+	}
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -662,9 +680,30 @@ func (s *server) handleComponentsFetch(w http.ResponseWriter, r *http.Request) {
 		MirrorURLs    []string `json:"mirror_urls"`
 		LicenseSHA256 string   `json:"license_sha256"`
 		PlayStore     bool     `json:"play_store"` // also the optional Google Play Store
+		Engine        string   `json:"engine"`     // "" / classic: the classic table; next: the new engine's
 	}
 	if !decode(w, r, &body) {
 		return
+	}
+	engineNext := false
+	if body.Engine != "" {
+		k, ok := engine.Parse(body.Engine)
+		if !ok {
+			writeError(w, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", body.Engine))
+			return
+		}
+		if k == engine.Next {
+			// the preview switch and the host, before a job starts (as create --engine)
+			if _, err := avd.EngineSpec(k); err != nil {
+				writeError(w, err)
+				return
+			}
+			if body.PlayStore {
+				writeError(w, errs.New(errs.Usage, "补全新引擎的组件时不能同时补全 Google Play 商店"))
+				return
+			}
+			engineNext = true
+		}
 	}
 	if body.AcceptLicense == nil || !*body.AcceptLicense {
 		writeError(w, errs.New(errs.Usage, "补全组件必须明确同意许可协议").WithAdvice("先阅读许可协议，再发送 accept_license: true"))
@@ -687,7 +726,7 @@ func (s *server) handleComponentsFetch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	v, err := s.startRootJob(kindComponents, func(ctx context.Context, j *job, _ backend) (any, error) {
-		return s.jobDiag(j).Fetch(ctx, true, body.PlayStore, source, body.LicenseSHA256, func(p DiagProgress) { s.setDiagProgress(j, p) })
+		return s.jobDiag(j).Fetch(ctx, true, body.PlayStore, engineNext, source, body.LicenseSHA256, func(p DiagProgress) { s.setDiagProgress(j, p) })
 	})
 	s.respondJob(w)(v, err)
 }

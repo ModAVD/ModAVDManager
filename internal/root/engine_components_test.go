@@ -258,6 +258,23 @@ func TestNextMissingErrorAdvice(t *testing.T) {
 	if got := r.MissingErrorFor(ClassicEngineName, []string{EmulatorName}); got.Error() != want.Error() || got.Code != want.Code {
 		t.Errorf("classic MissingErrorFor = %v, want %v", got, want)
 	}
+	// The page decides between the download and the package update by these IDs.
+	for _, c := range []struct {
+		name    string
+		missing []string
+		want    string
+	}{
+		{"image", []string{NextSystemImageName}, "system-image"},
+		{"engine", []string{EmulatorName}, "emulator"},
+		{"both", []string{EmulatorName, NextSystemImageName}, "emulator,system-image"},
+	} {
+		if got := errs.DetailsOf(r.MissingErrorFor(NextEngineName, c.missing))[errs.MissingComponents]; got != c.want {
+			t.Errorf("%s: %s = %q, want %q", c.name, errs.MissingComponents, got, c.want)
+		}
+	}
+	if d := errs.DetailsOf(r.MissingErrorFor(ClassicEngineName, []string{EmulatorName})); len(d) != 0 {
+		t.Errorf("classic error gained details: %v", d)
+	}
 }
 
 // TestNextSelfBuiltMarker: the four cases - matching, no marker, broken

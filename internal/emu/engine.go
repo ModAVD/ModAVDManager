@@ -43,6 +43,21 @@ func unknownEngine(in *avd.Instance) error {
 		WithAdvice("升级 ModAVD，或者把 engine 改成 classic 或 next")
 }
 
+// engineCanBoot reports whether this version can boot an instance of the
+// engine: the new engine boots behind the preview switch (B5). It is the one
+// judgment EngineCaps.Boot tells the page, which must not decide by the
+// engine's name; requireBootableEngine is the matching entry check.
+func engineCanBoot(spec engine.Spec) bool {
+	return !spec.Features.PreviewOnly || engine.PreviewEnabled()
+}
+
+// engineCanResume reports whether this version can run a failed setup again
+// (重试初始化): B5 runs a next instance's setup like a classic one, behind the
+// same preview gate. EngineCaps.Resume tells the page.
+func engineCanResume(spec engine.Spec) bool {
+	return engineCanBoot(spec)
+}
+
 // requireBootableEngine refuses to boot an engine this version cannot boot. The
 // new engine boots behind the preview switch, on Windows only (strictEngine
 // checks the host); an unknown engine never boots.
@@ -66,6 +81,38 @@ func requireEngineFeature(spec engine.Spec, have bool, feature string) error {
 		return nil
 	}
 	return errs.Newf(errs.Unsupported, "%s第一版不支持%s", spec.Name, feature)
+}
+
+// engineCaps is what the page may offer for an engine, built from engine.Spec
+// (the one description of an engine, see ENGINE-DESIGN §2.2). An engine this
+// version does not know gets no capabilities at all: everything that would
+// change the instance is hidden rather than offered and refused later.
+func engineCaps(k engine.Kind) EngineCaps {
+	spec, hostOK := engine.For(k)
+	if spec.Kind == "" {
+		return EngineCaps{}
+	}
+	return EngineCaps{
+		Known:           true,
+		Boot:            hostOK && engineCanBoot(spec),
+		Resume:          hostOK && engineCanResume(spec),
+		Bridge:          spec.Features.Bridge,
+		PlayStore:       spec.Features.PlayStore,
+		KernelSU:        spec.Features.KernelSU,
+		GuestLibPatches: spec.Features.GuestLibPatches,
+		Disk: EngineDiskCaps{
+			Info:         spec.Disk.Info,
+			Compact:      spec.Disk.Compact,
+			Trim:         spec.Disk.Trim,
+			DownloadDisk: spec.Disk.DownloadDisk,
+			Grow:         spec.Disk.Grow,
+		},
+		// The key mapping of this version targets the emulator's own window; an
+		// engine whose window the manager brings is not offered it yet.
+		Keymap:          spec.Window == engine.WindowEmulator,
+		MemoryChoices:   spec.MemoryChoices,
+		DefaultMemoryMB: spec.DefaultMemoryMB,
+	}
 }
 
 // requireBridgeEngine refuses the execution bridge on an engine without it,

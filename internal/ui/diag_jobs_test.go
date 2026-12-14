@@ -8,11 +8,13 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"modavd/internal/components"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/i18n"
 	"modavd/internal/logx"
@@ -23,6 +25,7 @@ import (
 type fakeDiag struct {
 	mu          sync.Mutex
 	fetchCalls  int
+	engineAsked []bool // the engineNext of every Fetch
 	fetchStart  chan struct{}
 	fetchReturn chan struct{}
 	canceled    chan struct{}
@@ -45,12 +48,13 @@ func (f *fakeDiag) Components(context.Context) (*DiagComponentsResult, error) {
 func (f *fakeDiag) License(context.Context, components.SourceSettings) (*DiagLicenseResult, error) {
 	return &DiagLicenseResult{Text: fakeTerms, Source: "mirror", SHA256: fakeTermsSHA}, nil
 }
-func (f *fakeDiag) Fetch(ctx context.Context, accept, _ bool, _ components.SourceSettings, _ string, progress func(DiagProgress)) (*DiagFetchResult, error) {
+func (f *fakeDiag) Fetch(ctx context.Context, accept, _, engineNext bool, _ components.SourceSettings, _ string, progress func(DiagProgress)) (*DiagFetchResult, error) {
 	if !accept {
 		return nil, errs.New(errs.Usage, "必须同意")
 	}
 	f.mu.Lock()
 	f.fetchCalls++
+	f.engineAsked = append(f.engineAsked, engineNext)
 	f.mu.Unlock()
 	if f.fetchStart != nil {
 		select {
@@ -118,6 +122,67 @@ func TestDiagnosticsEndpointsAndGuards(t *testing.T) {
 		t.Fatal("cancel did not reach diagnostic backend")
 	}
 	h.waitJob(j.ID, stateIs(stateCanceled))
+}
+
+// TestComponentsFetchEngineParam: the engine in the fetch body reaches the
+// backend; no engine (or classic) is exactly the old call; next is refused
+// while the preview switch is off.
+func TestComponentsFetchEngineParam(t *testing.T) {
+	d := &fakeDiag{fetchReturn: make(chan struct{})}
+	close(d.fetchReturn)
+	h := diagHarness(t, d, nil)
+	run := func(body string) {
+		var j jobView
+		expect(t, h.do("POST", "/api/components/fetch", body), http.StatusAccepted, &j)
+		h.waitJob(j.ID, stateIs(stateDone))
+	}
+	run(fetchBody(""))
+	t.Setenv(engine.PreviewEnv, "")
+	expectError(t, h.do("POST", "/api/components/fetch", fetchBody(`,"engine":"next"`)), http.StatusUnprocessableEntity, errs.Unsupported)
+	expectError(t, h.do("POST", "/api/components/fetch", fetchBody(`,"engine":"bogus"`)), http.StatusBadRequest, errs.InvalidArgument)
+	t.Setenv(engine.PreviewEnv, "1")
+	run(fetchBody(`,"engine":"next"`))
+	expectError(t, h.do("POST", "/api/components/fetch", fetchBody(`,"engine":"next","play_store":true`)), http.StatusBadRequest, errs.Usage)
+	run(fetchBody(`,"engine":"classic"`))
+	d.mu.Lock()
+	got := append([]bool(nil), d.engineAsked...)
+	d.mu.Unlock()
+	if !reflect.DeepEqual(got, []bool{false, true, false}) {
+		t.Fatalf("engineNext asked for: %v, want [false true false]", got)
+	}
+}
+
+// TestComponentsReportEngineParam: GET /api/components?engine=next is the new
+// engine's table (the same rows as root.EngineComponents), refused while the
+// preview switch is off; without the parameter the classic answer is unchanged.
+func TestComponentsReportEngineParam(t *testing.T) {
+	h := diagHarness(t, &fakeDiag{}, nil)
+	var classic DiagComponentsResult
+	expect(t, h.do("GET", "/api/components", nil), http.StatusOK, &classic)
+	if classic.Engine != "" || len(classic.Components) != 1 || classic.Components[0].ID != "adb" {
+		t.Fatalf("classic report %+v", classic)
+	}
+	t.Setenv(engine.PreviewEnv, "")
+	expectError(t, h.do("GET", "/api/components?engine=next", nil), http.StatusUnprocessableEntity, errs.Unsupported)
+	expectError(t, h.do("GET", "/api/components?engine=bogus", nil), http.StatusBadRequest, errs.InvalidArgument)
+	t.Setenv(engine.PreviewEnv, "1")
+	var next DiagComponentsResult
+	expect(t, h.do("GET", "/api/components?engine=next", nil), http.StatusOK, &next)
+	if next.Engine != "next" {
+		t.Fatalf("engine report says %q", next.Engine)
+	}
+	ids := make([]string, len(next.Components))
+	for k, c := range next.Components {
+		ids[k] = c.ID
+	}
+	for _, want := range []string{"platform-tools", "emulator", "system-image"} {
+		if !slices.Contains(ids, want) {
+			t.Errorf("engine report %v has no %s", ids, want)
+		}
+	}
+	if slices.Contains(ids, "adb") {
+		t.Errorf("engine report still has the classic fake row: %v", ids)
+	}
 }
 
 func TestDiagnosticsCollectSectionsAndPlaceholder(t *testing.T) {

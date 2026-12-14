@@ -313,10 +313,13 @@ export function fillStoreBox(b) {
 
 // 补全组件: pick the source, read the license that source serves, agree, the job starts. The dialog opens at once
 // with the saved source, so a source that cannot be reached shows its error here and another one can be picked.
-// opts.playStore ticks 「同时补全 Google Play 商店服务」 to start with (电脑检查's 下载…). Called as a click handler
+// opts.playStore ticks 「同时补全 Google Play 商店服务」 to start with (电脑检查's 下载…). opts.engine is the
+// engine's table to fetch ('next': the API 37 image; the store box is classic-only then). Called as a click handler
 // too (opts is the event then).
 export function openComponentFetch(opts) {
   if (licenseCtl) return;
+  const engineKind = opts && typeof opts === 'object' && opts.engine ? String(opts.engine) : '';
+  const engineNext = engineKind === 'next';
   const running = activeJob('components') || activeJob('playstore-import');
   if (running) {
     toast({ tone: 'info', title: running.kind === 'components' ? t('组件正在补全') : t('正在导入 Google Play 商店的文件'), text: progressText(running) });
@@ -329,6 +332,7 @@ export function openComponentFetch(opts) {
   const customCtl = h('div', { class: 'f-ctl', hidden: true }, custom,
     h('p', { class: 'f-hint', text: t('一个或几个 HTTP(S) 目录地址，用逗号分开，按顺序试。不管从哪里下载，文件都按管理器里写好的校验值核对。') }));
   const fields = h('div', { class: 'fields' },
+    engineNext && h('p', { class: 'f-hint', text: t('这次补全新引擎的组件：API 37 系统镜像（约 2 GB）。') }),
     h('label', { class: 'f-label', for: 'lic-src', text: t('下载源') }),
     h('div', { class: 'f-ctl' }, select,
       h('p', { class: 'f-hint', id: 'lic-src-note', text: t('同意并下载时会记住所选下载源，modavd components fetch 也用它。') })),
@@ -390,9 +394,10 @@ export function openComponentFetch(opts) {
     agree.disabled = select.disabled = custom.disabled = true;
     const body = { source: p.source, mirror_urls: p.urls };
     const fetchBody = { accept_license: true, ...body, license_sha256: shown.sha };
+    if (engineKind) fetchBody.engine = engineKind;
     try {
       await api.put('/api/components/source', body);
-      if (store.wanted()) fetchBody.play_store = true;
+      if (store?.wanted()) fetchBody.play_store = true;
       await startJob(api.post('/api/components/fetch', fetchBody));
       d.close();
     } catch (e) {
@@ -404,15 +409,16 @@ export function openComponentFetch(opts) {
   custom.addEventListener('change', load);
   custom.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); load(); } });
 
-  // the optional Google Play Store, under the license it is fetched under too
-  const store = storeBox('fetch', opts && opts.playStore === true);
+  // the optional Google Play Store, under the license it is fetched under too (classic only: the new engine's
+  // image has no store in it)
+  const store = engineNext ? null : storeBox('fetch', opts && opts.playStore === true);
   const d = openDialog({
     title: t('Android 软件开发套件许可协议'), sub: t('组件由 Google 提供。先选下载源，读完从它取到的许可协议再决定。'), cls: 'dlg-update', light: true,
-    body: h('div', { class: 'dlg-body diag-license-body' }, fields, status, note, text, store.el),
+    body: h('div', { class: 'dlg-body diag-license-body' }, fields, status, note, text, store?.el),
     actions: { left: btn('btn btn-ghost', t('不同意'), () => d.close()), cancel: false, ok: agree },
   });
   licenseCtl = d;
-  const un = subscribe(() => fillStoreBox(store));
+  const un = subscribe(() => { if (store) fillStoreBox(store); });
   d.onClose.push(() => {
     licenseCtl = null;
     seq++;

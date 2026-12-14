@@ -237,7 +237,25 @@ func (r *Root) MissingErrorFor(kind string, missing []string) *errs.Error {
 	if containsFunc(missing, func(name string) bool { return name != EmulatorName }) {
 		advice = append(advice, NextFetchComponentsAdvice)
 	}
-	return errs.New(errs.NotReady, reason).WithAdvice(strings.Join(advice, "；"))
+	e := errs.New(errs.NotReady, reason).WithAdvice(strings.Join(advice, "；"))
+	// Which part is missing, for callers that offer the fetch only for the
+	// image and the package update only for the engine (the manager's page).
+	if ids := r.missingComponentIDs(kind, missing); len(ids) > 0 {
+		return errs.WithDetail(e, errs.MissingComponents, strings.Join(ids, ","))
+	}
+	return e
+}
+
+// missingComponentIDs is the IDs (system-image, emulator …) of the components
+// named in missing, in the engine's table order.
+func (r *Root) missingComponentIDs(kind string, missing []string) []string {
+	var ids []string
+	for _, c := range r.EngineComponents(kind) {
+		if containsString(missing, c.Name) {
+			ids = append(ids, c.ID)
+		}
+	}
+	return ids
 }
 
 func containsString(list []string, s string) bool {

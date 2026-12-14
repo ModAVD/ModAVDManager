@@ -1,0 +1,934 @@
+// Run: node --test scripts/test_engine_ui.mjs
+// The new engine in the manager's page (ModAVD/ModAVD#576 B9): the create form's engine choice,
+// the card's engine marks and the menu items an engine cannot do. Runs the page's own modules,
+// stubbing only their browser / HTTP neighbours, the way test_compact_format.mjs does: each module
+// as a plain script in a vm context (no --experimental-vm-modules).
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import vm from 'node:vm';
+
+const base = new URL('../internal/ui/web/js/', import.meta.url);
+const noop = () => {};
+const turn = () => new Promise((resolve) => setImmediate(resolve));
+const turns = async (n = 8) => { for (let k = 0; k < n; k++) await turn(); };
+const plain = (x) => JSON.parse(JSON.stringify(x));
+// A response the test lets through when it wants: the check is in flight until resolve().
+const deferred = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
+
+// A small DOM: what h(), the dialogs and the form / card code touch.
+class Element {
+  constructor(tag) {
+    this.tagName = tag.toUpperCase();
+    this.childNodes = [];
+    this.parentNode = null;
+    this.attrs = new Map();
+    this.events = new Map();
+    this.dataset = {};
+    this.style = {};
+    this.checked = false;
+    this.disabled = false;
+    this.hidden = false;
+    this.value = '';
+    this.className = '';
+    this.classList = {
+      toggle: (name, on) => {
+        const names = new Set(this.className.split(' ').filter(Boolean));
+        if (on) names.add(name); else names.delete(name);
+        this.className = [...names].join(' ');
+      },
+      add: (name) => this.classList.toggle(name, true),
+      remove: (name) => this.classList.toggle(name, false),
+    };
+  }
+  append(...kids) {
+    for (const kid of kids.flat(Infinity)) {
+      if (kid == null || kid === false || kid === '') continue;
+      this.childNodes.push(kid);
+      if (kid instanceof Element) kid.parentNode = this;
+    }
+  }
+  replaceChildren(...kids) { for (const k of this.childNodes) if (k instanceof Element) k.parentNode = null; this.childNodes = []; this.append(...kids); }
+  insertBefore(node, ref) {
+    const i = this.childNodes.indexOf(ref);
+    this.childNodes.splice(i < 0 ? this.childNodes.length : i, 0, node);
+    node.parentNode = this;
+    return node;
+  }
+  get nextSibling() {
+    if (!this.parentNode) return null;
+    return this.parentNode.childNodes[this.parentNode.childNodes.indexOf(this) + 1] ?? null;
+  }
+  remove() {
+    if (!this.parentNode) return;
+    const i = this.parentNode.childNodes.indexOf(this);
+    if (i >= 0) this.parentNode.childNodes.splice(i, 1);
+    this.parentNode = null;
+  }
+  get textContent() { return this.childNodes.map((x) => x instanceof Element ? x.textContent : String(x)).join(''); }
+  set textContent(text) { this.childNodes = [String(text)]; }
+  setAttribute(key, value) {
+    this.attrs.set(key, String(value));
+    if (['id', 'name', 'type', 'class'].includes(key)) this[key === 'class' ? 'className' : key] = String(value);
+  }
+  getAttribute(key) { return this.attrs.get(key) ?? null; }
+  hasAttribute(key) { return this.attrs.has(key); }
+  removeAttribute(key) { this.attrs.delete(key); }
+  addEventListener(type, fn) { this.events.set(type, [...(this.events.get(type) || []), fn]); }
+  dispatch(type) { return Promise.all((this.events.get(type) || []).map((fn) => fn())); }
+  querySelector(selector) { return all(this).find((x) => selector.startsWith('#') ? x.id === selector.slice(1) : x.tagName.toLowerCase() === selector) || null; }
+  focus() {}
+  click() {}
+}
+const all = (root) => root.childNodes.flatMap((x) => x instanceof Element ? [x, ...all(x)] : []);
+
+function h(tag, props, ...kids) {
+  const el = new Element(tag);
+  for (const [key, value] of Object.entries(props || {})) {
+    if (key === 'checked') el.checked = !!value;
+    else if (value == null || value === false) continue;
+    else if (key === 'text') el.textContent = value;
+    else if (key === 'value') el.value = value;
+    else if (key === 'hidden') el.hidden = value;
+    else if (key.startsWith('on') && typeof value === 'function') el.addEventListener(key.slice(2), value);
+    else el.setAttribute(key, value === true ? '' : value);
+  }
+  el.append(...kids);
+  return el;
+}
+const dom = {
+  h, icon: (name) => h('svg', { class: 'ic', 'data-icon': name }), btn: (cls, kids, fn, more) => h('button', { class: cls, onclick: fn, ...more }, kids),
+  ibtn: (ic, text, fn) => h('button', { onclick: fn, 'aria-label': text }), keyed: noop, add: noop, hydrateIcons: noop,
+  attr: (el, key, value) => value == null || value === false ? el.removeAttribute(key) : el.setAttribute(key, value),
+  setText: (el, text) => { el.textContent = text == null ? '' : text; },
+  showError: (el, e) => { el.textContent = e.message + (e.advice ? ' / ' + e.advice : ''); el.hidden = false; },
+};
+
+// load(entry, stubs): the page module entry with every module named in stubs replaced (the others are the real ones).
+// A real module runs as a script in the shared context: its import lines become local bindings of what the
+// dependencies put there, and its exports are put back on the context (test_compact_format.mjs's moduleBody way).
+// The wrapper is async because i18n.js has a top-level await.
+const extraExports = { 'cards.js': ['makeCard', 'updateCard', 'menuItems'] };
+const importLine = /^import\s+(?:([^;]*?)\s+from\s+)?['"]\.\/([^'"]+)['"];?[ \t\r]*$/gm;
+const exportNames = (text) => [...text.matchAll(/^export\s+(?:async\s+)?(?:function|const|let|var|class)\s+([A-Za-z_$][\w$]*)/gm)].map((m) => m[1]);
+function importBinding(clause, file) {
+  if (!clause) return '';
+  const from = `__deps[${JSON.stringify(file)}]`;
+  if (clause.startsWith('* as ')) return `const ${clause.slice(5).trim()} = ${from};`;
+  if (clause.startsWith('{')) {
+    const names = clause.slice(1, -1).split(',').map((s) => s.trim()).filter(Boolean).map((s) => s.replace(/\s+as\s+/, ': '));
+    return `const { ${names.join(', ')} } = ${from};`;
+  }
+  return `const ${clause.trim()} = ${from}.default;`;
+}
+
+async function load(entry, stubs, extra = {}) {
+  const ctx = vm.createContext({ requestAnimationFrame: noop, setInterval: noop, setTimeout, clearTimeout,
+    addEventListener: noop, FormData, File, URLSearchParams, console, ...extra });
+  const cache = new Map();
+  async function get(name) {
+    if (cache.has(name)) return cache.get(name);
+    const values = stubs[name];
+    if (values) {
+      const ns = { ...values };
+      Object.assign(ctx, ns);
+      cache.set(name, ns);
+      return ns;
+    }
+    const text = await readFile(new URL(name, base), 'utf8');
+    if (cache.has(name)) return cache.get(name);
+    // the dependencies first, in the order this module names them (the page's paths loaded here have no cycles)
+    const deps = {};
+    for (const m of text.matchAll(importLine)) deps[m[2]] = await get(m[2]);
+    const names = [...exportNames(text), ...(extraExports[name] || [])];
+    const body = text
+      .replace(importLine, (_, clause, file) => importBinding(clause, file))
+      .replace(/^export\s+(?=(?:async\s+)?(?:function|const|let|var|class)\b)/gm, '');
+    ctx.__deps = deps;
+    await vm.runInContext(`(async function (__deps) {\n'use strict';\n${body}\n`
+      + `Object.assign(globalThis, { ${names.map((n) => `${n}: ${n}`).join(', ')} });\n})(__deps)`, ctx);
+    const ns = Object.fromEntries(names.map((n) => [n, ctx[n]]));
+    cache.set(name, ns);
+    return ns;
+  }
+  const mod = await get(entry);
+  const ns = (name) => cache.get(name);
+  return { mod, ns, S: ns('store.js')?.S };
+}
+
+// ---- 新建: the engine choice (forms.js)
+
+const ENGINE_OK = { engine: 'next', components: [
+  { id: 'platform-tools', name: '平台工具（adb）', installed: true },
+  { id: 'emulator', name: 'Android 模拟器（emulator）', installed: true },
+  { id: 'system-image', name: '系统镜像 Android 37.0 Google APIs x86_64', installed: true },
+] };
+const ENGINE_NO_IMAGE = { engine: 'next', components: [
+  { id: 'platform-tools', name: '平台工具（adb）', installed: true },
+  { id: 'emulator', name: 'Android 模拟器（emulator）', installed: true },
+  { id: 'system-image', name: '系统镜像 Android 37.0 Google APIs x86_64', installed: false },
+] };
+const ENGINE_NO_ENGINE = { engine: 'next', components: [
+  { id: 'platform-tools', name: '平台工具（adb）', installed: true },
+  { id: 'emulator', name: 'Android 模拟器（emulator）', installed: false },
+  { id: 'system-image', name: '系统镜像 Android 37.0 Google APIs x86_64', installed: true },
+] };
+
+async function createForm({ preview = false, engines, errors = [], report = ENGINE_OK, get } = {}) {
+  const posts = [];
+  const gets = [];
+  const fetches = [];
+  const dialogs = [];
+  const m = await load('forms.js', {
+    'dom.js': dom,
+    'api.js': { api: {
+      get: async (path) => {
+        gets.push(path);
+        if (get) return get(path);
+        if (path === '/api/components?engine=next') return plain(report);
+        return {};
+      },
+      post: async (path, body) => {
+        posts.push({ path, body: plain(body) });
+        if (errors.length) throw errors.shift();
+        return { id: 'j1', kind: 'create', index: 0, state: 'running' };
+      },
+    } },
+    'ui.js': {
+      openDialog: (o) => {
+        const form = h('form', null, o.body, o.actions?.ok);
+        // like ui.js: closing runs the onClose callbacks (once)
+        const ctl = { form, options: o, onClose: [], busy: false, closed: false, close() { if (this.closed) return; this.closed = true; for (const fn of this.onClose) fn(); } };
+        dialogs.push(ctl);
+        return ctl;
+      },
+      toast: noop, toastError: noop, copyText: noop,
+    },
+    'actions.js': { onJob: noop, copy: noop, openFolder: noop, stop: noop },
+  });
+  m.S.list = { instances: [], preview_engines: preview, ...(engines ? { engines } : {}) };
+  m.mod.openCreate({ fetch: (o) => { fetches.push(o); } });
+  const dlg = dialogs[0];
+  const control = (id) => all(dlg.form).find((x) => x.id === id);
+  const choose = (value) => { const el = control('c-engine'); el.value = value; return el.dispatch('change'); };
+  return { ...m, posts, gets, fetches, dialogs, dlg, control, choose, submit: () => dlg.options.onSubmit() };
+}
+
+const NEXT = { kind: 'next', known: true, boot: false, resume: false, bridge: false, play_store: false, kernelsu: false,
+  guest_lib_patches: false, disk: { info: false, compact: false, trim: false, download_disk: false, grow: false },
+  keymap: false, memory_choices: [3072, 4096, 6144], default_memory_mb: 6144 };
+const optionValues = (select) => select.childNodes.filter((x) => x.tagName === 'OPTION').map((x) => x.value);
+
+test('preview off: no engine choice and no engine in the create request', async () => {
+  const c = await createForm({ preview: false, engines: [NEXT] });
+  assert.equal(c.control('c-engine'), undefined);
+  assert.doesNotMatch(c.dlg.options.body.textContent, /引擎/);
+  await c.submit();
+  await turns();
+  assert.equal(c.posts.length, 1);
+  assert.equal('engine' in c.posts[0].body, false);
+});
+
+test('preview on: the engine choice defaults to classic and classic sends no engine', async () => {
+  const c = await createForm({ preview: true, engines: [NEXT] });
+  const sel = c.control('c-engine');
+  assert.ok(sel, 'the engine select is there');
+  assert.deepEqual(optionValues(sel), ['classic', 'next']);
+  assert.equal(sel.value, 'classic');
+  assert.match(c.dlg.options.body.textContent, /引擎/);
+  await c.submit();
+  await turns();
+  assert.equal('engine' in c.posts[0].body, false);
+});
+
+test('choosing the new engine swaps the memory steps, fixes the data disk and sends engine', async () => {
+  const c = await createForm({ preview: true, engines: [NEXT] });
+  const memory = c.control('c-memory_mb');
+  assert.deepEqual(optionValues(memory), ['3072', '4096', '5120', '6144', '8192']);
+  await c.choose('next');
+  assert.deepEqual(optionValues(c.control('c-memory_mb')), ['3072', '4096', '6144']);
+  assert.equal(c.control('c-memory_mb').value, '6144');
+  // no 自动扩盘 / 指定大小 for the new engine: its data disk is fixed
+  const seg = all(c.dlg.form).find((x) => x.className === 'seg');
+  assert.equal(seg.hidden, true);
+  await c.submit();
+  await turns();
+  assert.equal(c.posts[0].body.engine, 'next');
+  assert.equal(c.posts[0].body.memory_mb, 6144);
+  assert.equal(c.posts[0].body.data_partition_gb, 64);
+});
+
+test('switching back to classic restores its memory steps and the disk choice', async () => {
+  const c = await createForm({ preview: true, engines: [NEXT] });
+  await c.choose('next');
+  await c.choose('classic');
+  assert.deepEqual(optionValues(c.control('c-memory_mb')), ['3072', '4096', '5120', '6144', '8192']);
+  assert.equal(all(c.dlg.form).find((x) => x.className === 'seg').hidden, false);
+  await c.submit();
+  await turns();
+  assert.equal('engine' in c.posts[0].body, false);
+});
+
+test('a create the server refuses shows its message in the dialog, not a generic one', async () => {
+  const e = Object.assign(new Error('新引擎的系统镜像还没准备好：X 不在'), { code: 'not_ready' });
+  const c = await createForm({ preview: true, engines: [NEXT], errors: [e] });
+  await c.choose('next');
+  await c.submit();
+  await turns();
+  const box = all(c.dlg.form).find((x) => x.className === 'form-error' && /系统镜像还没准备好/.test(x.textContent));
+  assert.ok(box, 'the error box with the server message');
+  assert.equal(box.hidden, false);
+});
+
+test('new engine without the API 37 image: no create is sent, the form offers the download', async () => {
+  const c = await createForm({ preview: true, engines: [NEXT], report: ENGINE_NO_IMAGE });
+  await c.choose('next');
+  await c.submit();
+  await turns();
+  assert.equal(c.posts.length, 0, 'no create request');
+  assert.deepEqual(c.gets, ['/api/components?engine=next']);
+  const note = all(c.dlg.form).find((x) => x.className === 'form-error');
+  assert.equal(note.hidden, false);
+  assert.match(note.textContent, /API 37/);
+  const dl = all(note).find((x) => x.tagName === 'BUTTON' && /下载 API 37 镜像/.test(x.textContent));
+  assert.ok(dl, 'the download entry is there');
+  assert.equal(dl.hidden, false);
+  await dl.dispatch('click');
+  assert.deepEqual(plain(c.fetches), [{ engine: 'next' }]);
+});
+
+test('new engine itself missing or not ours: the form says to update the package and offers no download', async () => {
+  const c = await createForm({ preview: true, engines: [NEXT], report: ENGINE_NO_ENGINE });
+  await c.choose('next');
+  await c.submit();
+  await turns();
+  assert.equal(c.posts.length, 0, 'no create request');
+  const note = all(c.dlg.form).find((x) => x.className === 'form-error');
+  assert.equal(note.hidden, false);
+  assert.match(note.textContent, /重新安装或更新 ModAVD 整包/);
+  const dl = all(note).find((x) => x.tagName === 'BUTTON');
+  assert.ok(dl);
+  assert.equal(dl.hidden, true, 'no download entry for the engine itself');
+});
+
+test('after the image download the same form creates, fields kept, no reopening', async () => {
+  let report = ENGINE_NO_IMAGE;
+  const c = await createForm({ preview: true, engines: [NEXT], get: (path) => path === '/api/components?engine=next' ? report : {} });
+  await c.choose('next');
+  c.control('c-title').value = '明日方舟 · 主号';
+  await c.submit();
+  await turns();
+  assert.equal(c.posts.length, 0);
+  report = ENGINE_OK; // the download job finished
+  await c.submit();
+  await turns();
+  assert.equal(c.dialogs.length, 1, 'the same dialog, not a new one');
+  assert.equal(c.posts.length, 1);
+  assert.equal(c.posts[0].body.engine, 'next');
+  assert.equal(c.posts[0].body.title, '明日方舟 · 主号');
+});
+
+test('preview off: no engine report is read and the create request is unchanged', async () => {
+  const c = await createForm({ preview: false, engines: [NEXT] });
+  await c.submit();
+  await turns();
+  assert.deepEqual(c.gets, []);
+  assert.equal(c.posts.length, 1);
+  assert.equal('engine' in c.posts[0].body, false);
+});
+
+// ---- a slow component check: one snapshot per 新建, the form locked while the answer is on its way
+
+test('while the engine report is on its way the whole form is locked, the engine choice too', async () => {
+  const gate = deferred();
+  const c = await createForm({ preview: true, engines: [NEXT], get: () => gate.promise });
+  await c.choose('next');
+  await c.submit();
+  await turns();
+  for (const id of ['c-title', 'c-count', 'c-engine', 'c-memory_mb', 'c-cpu', 'c-fps', 'c-resolution', 'c-dpi', 'c-orientation', 'c-disk']) {
+    assert.equal(c.control(id)?.disabled, true, id);
+  }
+  assert.equal(c.control('c-engine').value, 'next', 'the choice stays what was asked about');
+  gate.resolve(ENGINE_OK);
+  await turns();
+  for (const id of ['c-title', 'c-engine', 'c-memory_mb', 'c-disk']) {
+    assert.equal(c.control(id).disabled, false, id);
+  }
+  assert.equal(c.posts.length, 1);
+});
+
+test('a late "image missing" report: the download asks for the engine chosen at 新建, not the form now', async () => {
+  const gate = deferred();
+  const c = await createForm({ preview: true, engines: [NEXT], get: () => gate.promise });
+  await c.choose('next');
+  await c.submit();
+  await turns();
+  assert.equal(c.control('c-engine').disabled, true, 'the engine cannot be switched while the check runs');
+  // even if the select changes behind the lock, the answer and its download stay with the snapshot
+  c.control('c-engine').value = 'classic';
+  gate.resolve(ENGINE_NO_IMAGE);
+  await turns();
+  assert.equal(c.posts.length, 0);
+  const note = all(c.dlg.form).find((x) => x.className === 'form-error');
+  assert.equal(note.hidden, false);
+  const dl = all(note).find((x) => x.tagName === 'BUTTON' && /下载 API 37 镜像/.test(x.textContent));
+  assert.ok(dl, 'the download entry is there');
+  await dl.dispatch('click');
+  assert.deepEqual(plain(c.fetches), [{ engine: 'next' }]);
+});
+
+test('a late "all there" report creates from the snapshot taken at 新建, not from the form as it is then', async () => {
+  const gate = deferred();
+  const c = await createForm({ preview: true, engines: [NEXT], get: () => gate.promise });
+  await c.choose('next');
+  c.control('c-title').value = '快照标题';
+  c.control('c-count').value = '2';
+  c.control('c-memory_mb').value = '3072';
+  c.control('c-cpu').value = '2';
+  c.control('c-fps').value = '30';
+  c.control('c-resolution').value = '720';
+  c.control('c-dpi').value = '240';
+  c.control('c-orientation').value = 'portrait';
+  c.control('c-disk').value = '77';
+  await c.submit();
+  await turns();
+  // the form is locked; change everything behind its back while the answer is on its way
+  c.control('c-title').value = '改过的标题';
+  c.control('c-count').value = '3';
+  c.control('c-memory_mb').value = '4096';
+  c.control('c-cpu').value = '4';
+  c.control('c-fps').value = '15';
+  c.control('c-resolution').value = '1080';
+  c.control('c-dpi').value = '480';
+  c.control('c-orientation').value = 'landscape';
+  c.control('c-disk').value = '88';
+  gate.resolve(ENGINE_OK);
+  await turns();
+  assert.equal(c.posts.length, 1);
+  assert.deepEqual(c.posts[0].body, {
+    memory_mb: 3072, cpu: 2, fps: 30, engine: 'next', title: '快照标题',
+    resolution: 720, dpi: 240, orientation: 'portrait', data_partition_gb: 77, count: 2,
+  });
+});
+
+test('closing the form while the report is on its way drops the answer', async () => {
+  const gate = deferred();
+  const c = await createForm({ preview: true, engines: [NEXT], get: () => gate.promise });
+  await c.choose('next');
+  await c.submit();
+  await turns();
+  c.dlg.close();
+  gate.resolve(ENGINE_OK);
+  await turns();
+  assert.equal(c.posts.length, 0);
+  assert.deepEqual(c.fetches, []);
+});
+
+test('after the image download the next 新建 creates from the same snapshot', async () => {
+  let report = ENGINE_NO_IMAGE;
+  const c = await createForm({ preview: true, engines: [NEXT], get: () => report });
+  await c.choose('next');
+  c.control('c-title').value = '第一次的标题';
+  c.control('c-memory_mb').value = '3072';
+  await c.submit();
+  await turns();
+  assert.equal(c.posts.length, 0);
+  assert.deepEqual(c.gets, ['/api/components?engine=next']);
+  report = ENGINE_OK; // the download finished
+  await c.submit();
+  await turns();
+  assert.equal(c.posts.length, 1);
+  assert.equal(c.posts[0].body.engine, 'next');
+  assert.equal(c.posts[0].body.title, '第一次的标题');
+  assert.equal(c.posts[0].body.memory_mb, 3072);
+});
+
+test('an edit after the answer drops the pending choice: the next 新建 reads the form again', async () => {
+  let report = ENGINE_NO_IMAGE;
+  const c = await createForm({ preview: true, engines: [NEXT], get: () => report });
+  await c.choose('next');
+  c.control('c-title').value = '旧';
+  await c.submit();
+  await turns();
+  report = ENGINE_OK;
+  c.control('c-title').value = '新';
+  await c.dlg.form.dispatch('input');
+  const note = all(c.dlg.form).find((x) => x.className === 'form-error');
+  assert.equal(note.hidden, true, 'the note of the old choice is gone');
+  await c.submit();
+  await turns();
+  assert.equal(c.posts.length, 1);
+  assert.equal(c.posts[0].body.title, '新');
+  assert.equal(c.posts[0].body.engine, 'next');
+});
+
+test('classic and preview off never lock the form or read a report', async () => {
+  for (const preview of [true, false]) {
+    let asked = 0;
+    const c = await createForm({ preview, engines: [NEXT], get: () => { asked++; return new Promise(() => {}); } });
+    await c.submit();
+    await turns();
+    assert.equal(asked, 0, `preview ${preview}: no report`);
+    assert.notEqual(c.control('c-title').disabled, true);
+    if (c.control('c-engine')) assert.notEqual(c.control('c-engine').disabled, true);
+    assert.equal(c.posts.length, 1, `preview ${preview}: the create is unchanged`);
+  }
+});
+
+// ---- the card's engine marks (cards.js)
+
+async function card(inst, { preview = true, caps, check } = {}) {
+  const posts = [];
+  const opened = [];
+  const fetches = [];
+  const toasts = [];
+  const m = await load('cards.js', {
+    'api.js': { api: {
+      post: async (path, body) => {
+        posts.push({ path, body: plain(body) });
+        return { id: 'j' + (posts.length + 1), kind: 'start', index: 3, state: 'running' };
+      },
+    } },
+    'dom.js': dom,
+    'format.js': Object.fromEntries(['label', 'ownTitle', 'stripInst', 'pct', 'cfgText', 'quoted', 'defaultName', 'uptime', 'dur', 'diskCompactText', 'playStoreText', 'ksuText', 'gles32Text'].map((k) => [k, (x) => typeof x === 'string' ? x : ''])),
+    'ui.js': { toast: (o) => toasts.push(o), toastError: noop, copyText: noop, openMenu: noop },
+    'forms.js': { openSettings: noop, openDelete: noop },
+    'proxy.js': { openProxy: noop, markOf: () => null },
+    'viewer.js': { openViewer: noop, openLogs: noop },
+    'panels.js': { openActivity: noop, runCheck: noop },
+    'playstore.js': { openPlayStore: noop, openGSFID: noop },
+    'kernelsu.js': { openKernelSU: noop, openKernelSUModules: noop },
+    'gles32.js': { openGLES32: noop, GLES32_NOTE: '' },
+  }, { document: { visibilityState: 'hidden', addEventListener: noop, getElementById: () => h('input') },
+    IntersectionObserver: class { observe() {} unobserve() {} } });
+  // where a blocked boot leads is wired by app.js in the page; here it is what the test collects
+  m.ns('bootgate.js').setBootGateOpeners({
+    openComponents: () => opened.push('components'),
+    openComponentFetch: (o) => fetches.push(o),
+    toast: (o) => toasts.push(o),
+  });
+  const full = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false, initialized: true, config: {}, ports: {}, screencap: {}, ...inst, ...(caps ? { engine_caps: caps } : {}) };
+  m.S.list = { instances: [full], preview_engines: preview };
+  if (check) m.S.check = check;
+  m.mod.initGrid(h('div'));
+  const c = m.mod.makeCard(3);
+  m.mod.updateCard(c, full);
+  return { ...m, c, inst: full, posts, opened, fetches, toasts };
+}
+
+const tline = (c) => all(c.el).find((x) => x.className === 'card-tline');
+
+test('a classic card has no engine mark and its title line is unchanged', async () => {
+  const { c } = await card({});
+  assert.deepEqual(tline(c).childNodes, [c.title, c.pmark, c.smark, c.kmark, c.hmark, c.adbTag]);
+  assert.equal(c.nmark.hidden, true);
+  assert.equal(c.umark.hidden, true);
+});
+
+test('the new engine is an N mark in the title line, with hover text', async () => {
+  const { c } = await card({ engine: 'next' }, { caps: NEXT });
+  assert.deepEqual(tline(c).childNodes, [c.title, c.nmark, c.umark, c.pmark, c.smark, c.kmark, c.hmark, c.adbTag]);
+  assert.equal(c.nmark.hidden, false);
+  assert.equal(c.umark.hidden, true);
+  assert.equal(c.nmark.className, 'nmark');
+  assert.equal(c.nmark.getAttribute('role'), 'img');
+  assert.equal(c.nmark.getAttribute('title'), '新引擎（预览）');
+  assert.equal(c.nmark.getAttribute('aria-label'), '新引擎（预览）');
+  assert.equal(c.nmark.textContent, 'N');
+});
+
+test('an engine value this version does not know gets the 引擎不明 mark', async () => {
+  for (const engineValue of ['unknown', 'bogus']) {
+    const { c } = await card({ engine: engineValue }, { caps: UNKNOWN_CAPS });
+    assert.equal(c.nmark.hidden, true, engineValue);
+    assert.equal(c.umark.hidden, false, engineValue);
+    assert.equal(c.umark.getAttribute('title'), '引擎不明');
+    assert.equal(c.umark.getAttribute('aria-label'), '引擎不明');
+    assert.equal(c.umark.childNodes[0].getAttribute('data-icon'), 'unknown');
+  }
+});
+
+test('preview off: even an engine value adds no mark', async () => {
+  const { c } = await card({ engine: 'next' }, { preview: false, caps: NEXT });
+  assert.deepEqual(tline(c).childNodes, [c.title, c.pmark, c.smark, c.kmark, c.hmark, c.adbTag]);
+});
+
+// ---- the menu: only what the engine can do (cards.js)
+
+const NEXT_CAPS = { known: true, boot: false, resume: false, bridge: false, play_store: false, kernelsu: false,
+  guest_lib_patches: false, disk: { info: false, compact: false, trim: false, download_disk: false, grow: false }, keymap: false };
+const UNKNOWN_CAPS = { known: false, boot: false, resume: false, bridge: false, play_store: false, kernelsu: false,
+  guest_lib_patches: false, disk: { info: false, compact: false, trim: false, download_disk: false, grow: false }, keymap: false };
+
+async function menu(inst, { preview = true, caps } = {}) {
+  const m = await card(inst, { preview, caps });
+  m.S.components = { kernelsu: { install_supported: true, ready: true } };
+  m.S.list.keymap_supported = true;
+  const items = m.mod.menuItems({ i: 3, inst: m.inst }).filter(Boolean);
+  const labels = items.map((x) => x.label);
+  return { ...m, items, labels, named: (label) => items.find((x) => x.label === label) };
+}
+
+test('the new engine menu leaves out the bridge, store, KernelSU, GLES, disk and keymap items', async () => {
+  const m = await menu({ status: 'offline', running: false, bridge: 'off' }, { caps: NEXT_CAPS });
+  for (const gone of ['恢复更新前的执行桥', '补全 Google Play 商店…', '启用 KernelSU（实验）…', '开启报告 GLES 3.2（实验）…', '整理磁盘', '按键映射…']) {
+    assert.equal(m.labels.includes(gone), false, gone);
+  }
+  for (const kept of ['强制关机', '安装 APK…', '查看日志', '打开目录', '设置…', '按应用走代理…', '删除…', '复制实例']) {
+    assert.ok(m.labels.includes(kept), kept);
+  }
+});
+
+test('the classic menu keeps every item (no caps, preview on or off)', async () => {
+  for (const preview of [true, false]) {
+    const m = await menu({ status: 'offline', running: false, bridge: 'installed' }, { preview });
+    for (const kept of ['补全 Google Play 商店…', '启用 KernelSU（实验）…', '开启报告 GLES 3.2（实验）…', '整理磁盘', '按键映射…', '设置…']) {
+      assert.ok(m.labels.includes(kept), `${kept} (preview ${preview})`);
+    }
+  }
+});
+
+test('an engine this version does not know offers nothing that would change it', async () => {
+  const m = await menu({ status: 'offline', running: false, engine: 'bogus' }, { caps: UNKNOWN_CAPS });
+  for (const gone of ['设置…', '按应用走代理…', '复制实例', '补全 Google Play 商店…', '启用 KernelSU（实验）…', '整理磁盘']) {
+    assert.equal(m.labels.includes(gone), false, gone);
+  }
+  for (const kept of ['强制关机', '查看日志', '打开目录', '删除…']) assert.ok(m.labels.includes(kept), kept);
+});
+
+// ---- the primary button, the screen and the list row: the same judgment as the menu (cards.js)
+
+test('an offline instance of an unknown engine: the card screen and the list 开机 send nothing', async () => {
+  const m = await card({ engine: 'bogus' }, { caps: UNKNOWN_CAPS });
+  assert.equal(m.c.primary.dataset.mode, 'start');
+  assert.equal(m.c.primary.getAttribute('aria-disabled'), 'true');
+  assert.equal(m.c.primary.title, '引擎不明');
+  assert.equal(m.c.screen.getAttribute('tabindex'), null);
+  assert.equal(m.c.screen.getAttribute('aria-disabled'), 'true');
+  assert.equal(m.c.screen.getAttribute('aria-label'), '开机 · 引擎不明');
+  m.mod.setView('list'); // the list row's 开机 is the same button
+  m.c.primary.dispatch('click');
+  m.c.screen.dispatch('click');
+  await turns();
+  assert.deepEqual(m.posts, []);
+});
+
+test('a new-engine instance whose back end says it cannot boot yet: 开机 is unavailable', async () => {
+  const m = await card({ engine: 'next' }, { caps: NEXT_CAPS });
+  assert.equal(m.c.primary.getAttribute('aria-disabled'), 'true');
+  assert.equal(m.c.primary.title, '这个引擎这一版还不能开机');
+  m.c.screen.dispatch('click');
+  m.c.primary.dispatch('click');
+  await turns();
+  assert.deepEqual(m.posts, []);
+});
+
+test('开机 follows the back end capability, not the engine name', async () => {
+  const m = await card({ engine: 'next' }, { caps: { ...NEXT_CAPS, boot: true } });
+  assert.equal(m.c.primary.getAttribute('aria-disabled'), null);
+  m.c.screen.dispatch('click');
+  await turns();
+  assert.deepEqual(m.posts.map((p) => p.path), ['/api/instances/3/start']);
+});
+
+test('a failed setup of an unknown engine: 重试初始化 is unavailable and sends nothing', async () => {
+  const m = await card({ engine: 'bogus', status: 'create_failed', running: false, initialized: false }, { caps: UNKNOWN_CAPS });
+  assert.equal(m.c.primary.dataset.mode, 'resume');
+  assert.equal(m.c.primary.getAttribute('aria-disabled'), 'true');
+  assert.equal(m.c.primary.title, '引擎不明');
+  // the screen still opens the failure details (that stays), but it is no resume
+  assert.equal(m.c.screen.getAttribute('tabindex'), '0');
+  assert.equal(m.c.screen.getAttribute('aria-label'), '新建失败 · 查看详情');
+  const labels = m.mod.menuItems({ i: 3, inst: m.inst }).filter(Boolean).map((x) => x.label);
+  assert.equal(labels.includes('重试初始化'), false);
+  m.c.primary.dispatch('click');
+  m.c.screen.dispatch('click');
+  await turns();
+  assert.deepEqual(m.posts, []);
+});
+
+test('a failed boot of an unknown engine offers no 开机 in 更多 either', async () => {
+  const m = await card({ engine: 'bogus' }, { caps: UNKNOWN_CAPS });
+  m.S.jobs.set('j9', { id: 'j9', index: 3, kind: 'start', state: 'failed', created_at: '2026-12-02T10:00:00Z' });
+  m.mod.updateCard(m.c, m.inst);
+  const labels = m.mod.menuItems({ i: 3, inst: m.inst }).filter(Boolean).map((x) => x.label);
+  assert.equal(labels.includes('开机'), false);
+  assert.equal(m.c.primary.getAttribute('aria-disabled'), 'true');
+});
+
+test('a classic instance keeps 开机 from the screen and 重试初始化 from the menu', async () => {
+  const m = await card({});
+  assert.equal(m.c.primary.dataset.mode, 'start');
+  assert.equal(m.c.primary.getAttribute('aria-disabled'), null);
+  assert.equal(m.c.primary.title, '');
+  m.c.screen.dispatch('click');
+  await turns();
+  assert.deepEqual(m.posts.map((p) => p.path), ['/api/instances/3/start']);
+
+  const f = await card({ status: 'create_failed', running: false, initialized: false });
+  assert.equal(f.c.primary.dataset.mode, 'resume');
+  assert.equal(f.c.primary.getAttribute('aria-disabled'), null);
+  const labels = f.mod.menuItems({ i: 3, inst: f.inst }).filter(Boolean).map((x) => x.label);
+  assert.ok(labels.includes('重试初始化'));
+  f.c.primary.dispatch('click');
+  await turns();
+  assert.deepEqual(f.posts.map((p) => p.path), ['/api/instances/3/resume']);
+});
+
+// ---- the boot gate: the instance's engine's components, not the classic check alone (bootgate.js)
+
+// CHECK is a CheckResult as the page reads it: the items are the classic engine's, engine_checks each engine's.
+function CHECK({ classicReady = true, nextReady = true, commonReady = true, classicMissing = [], nextMissing = [] } = {}) {
+  const ready = (own) => own && commonReady;
+  return {
+    ready: ready(classicReady),
+    items: [
+      { id: 'path', title: '目录路径', blocking: true, ok: true, reason: 'E:\\r' },
+      ...(commonReady ? [] : [{ id: 'disk', title: '磁盘', blocking: true, ok: false, reason: '盘满了' }]),
+      { id: 'components', title: '组件', blocking: true, ok: !classicMissing.some((x) => x !== 'emulator'), reason: '' },
+      { id: 'emulator', title: '模拟器版本', blocking: true, ok: !classicMissing.includes('emulator'), reason: '' },
+    ],
+    engine_checks: [
+      { kind: 'classic', ready: ready(classicReady), ...(classicMissing.length ? { missing: classicMissing } : {}) },
+      { kind: 'next', ready: ready(nextReady), ...(nextMissing.length ? { missing: nextMissing } : {}) },
+    ],
+  };
+}
+const BOOT_CAPS = { ...NEXT_CAPS, boot: true };
+
+test('API 37 complete, API 34 missing: the new engine starts, the classic instance is blocked', async () => {
+  const check = CHECK({ classicReady: false, classicMissing: ['system-image'] });
+  const n = await card({ engine: 'next' }, { caps: BOOT_CAPS, check });
+  assert.equal(n.c.primary.dataset.mode, 'start');
+  assert.equal(n.c.primary.getAttribute('aria-disabled'), null);
+  n.c.screen.dispatch('click');
+  await turns();
+  assert.deepEqual(n.posts.map((p) => p.path), ['/api/instances/3/start']);
+
+  const c = await card({}, { check });
+  assert.equal(c.c.primary.dataset.mode, 'blocked');
+  assert.match(c.c.primary.title, /组件/);
+  c.mod.setView('list'); // the list row's 开机 is the same button and the same gate
+  c.c.primary.dispatch('click');
+  await turns();
+  assert.deepEqual(c.posts, []);
+  assert.deepEqual(c.opened, ['components']);
+  assert.deepEqual(c.fetches, []);
+});
+
+test('API 34 complete, API 37 missing: the classic instance starts, the new one gets the download', async () => {
+  const check = CHECK({ nextReady: false, nextMissing: ['system-image'] });
+  const c = await card({}, { check });
+  assert.equal(c.c.primary.dataset.mode, 'start');
+  c.c.screen.dispatch('click');
+  await turns();
+  assert.deepEqual(c.posts.map((p) => p.path), ['/api/instances/3/start']);
+
+  const n = await card({ engine: 'next' }, { caps: BOOT_CAPS, check });
+  assert.equal(n.c.primary.dataset.mode, 'blocked');
+  n.c.primary.dispatch('click');
+  await turns();
+  assert.deepEqual(n.posts, []);
+  assert.deepEqual(plain(n.fetches), [{ engine: 'next' }]);
+});
+
+test('the boot gate is each engine\'s own: only the failing engine is blocked', async () => {
+  for (const [classicReady, nextReady] of [[false, true], [true, false], [true, true], [false, false]]) {
+    const check = CHECK({ classicReady, nextReady });
+    const c = await card({}, { check });
+    assert.equal(c.c.primary.dataset.mode, classicReady ? 'start' : 'blocked', `classic ${classicReady}/${nextReady}`);
+    const n = await card({ engine: 'next' }, { caps: BOOT_CAPS, check });
+    assert.equal(n.c.primary.dataset.mode, nextReady ? 'start' : 'blocked', `next ${classicReady}/${nextReady}`);
+  }
+});
+
+test('a common component missing blocks both engines', async () => {
+  const check = CHECK({ commonReady: false });
+  for (const [inst, caps] of [[{}, undefined], [{ engine: 'next' }, BOOT_CAPS]]) {
+    const m = await card(inst, { caps, check });
+    assert.equal(m.c.primary.dataset.mode, 'blocked', JSON.stringify(inst));
+    m.c.screen.dispatch('click');
+    await turns();
+    assert.deepEqual(m.posts, [], JSON.stringify(inst));
+  }
+});
+
+test('the new engine itself missing: the gate says to update the package, no download', async () => {
+  const check = CHECK({ nextReady: false, nextMissing: ['emulator', 'system-image'] });
+  const m = await card({ engine: 'next' }, { caps: BOOT_CAPS, check });
+  m.c.screen.dispatch('click');
+  await turns();
+  assert.deepEqual(m.posts, []);
+  assert.deepEqual(m.fetches, []);
+  assert.equal(m.toasts.length, 1);
+  assert.match(m.toasts[0].text, /重新安装或更新 ModAVD 整包/);
+});
+
+test('the retry after a failed boot uses the same gate', async () => {
+  const check = CHECK({ classicReady: false, classicMissing: ['system-image'] });
+  const m = await card({ engine: 'next' }, { caps: BOOT_CAPS, check });
+  m.S.jobs.set('j9', { id: 'j9', index: 3, kind: 'start', state: 'failed', created_at: '2026-12-02T10:00:00Z' });
+  m.mod.updateCard(m.c, m.inst);
+  const retry = m.mod.menuItems({ i: 3, inst: m.inst }).filter(Boolean).find((x) => x.label === '开机');
+  assert.ok(retry, 'the retry is offered');
+  retry.run();
+  await turns();
+  assert.deepEqual(m.posts.map((p) => p.path), ['/api/instances/3/start']);
+});
+
+test('preview off: a classic instance keeps the old gate, the old texts and the old request', async () => {
+  const m = await card({}, { preview: false, check: CHECK() });
+  assert.equal(m.c.primary.dataset.mode, 'start');
+  assert.equal(m.c.primary.title, '');
+  m.c.screen.dispatch('click');
+  await turns();
+  assert.deepEqual(m.posts.map((p) => p.path), ['/api/instances/3/start']);
+
+  // a new-engine instance is judged as a classic one (the page is what it was; no download)
+  const n = await card({ engine: 'next' }, { preview: false, check: CHECK({ classicReady: false, classicMissing: ['system-image'] }) });
+  assert.equal(n.c.primary.dataset.mode, 'blocked');
+  n.c.screen.dispatch('click');
+  await turns();
+  assert.deepEqual(n.fetches, []);
+  assert.deepEqual(n.opened, ['components']);
+});
+
+test('an older back end without engine_checks: the one check result gates as before', async () => {
+  const m = await card({ engine: 'next' }, { caps: BOOT_CAPS, check: { ready: false, items: [{ id: 'components', blocking: true, ok: false }] } });
+  assert.equal(m.c.primary.dataset.mode, 'blocked');
+});
+
+// ---- 设置 of a new-engine instance: its memory steps, no data disk (forms.js)
+
+async function settings(inst, { preview = true } = {}) {
+  const dialogs = [];
+  const m = await load('forms.js', {
+    'dom.js': dom,
+    'api.js': { api: { get: async () => ({ supported: false, taken: [] }), post: async () => ({}), patch: async () => ({}) } },
+    'ui.js': { openDialog: (o) => { const form = h('form', null, o.body, o.actions?.ok); const ctl = { form, options: o, onClose: [], busy: false, closed: false, close() { this.closed = true; } }; dialogs.push(ctl); return ctl; }, toast: noop, toastError: noop, copyText: noop },
+    'actions.js': { onJob: noop, copy: noop, openFolder: noop, stop: noop },
+  });
+  m.S.list = { instances: [inst], preview_engines: preview };
+  m.mod.openSettings(inst.index);
+  const dlg = dialogs[0];
+  return { ...m, dlg, control: (id) => all(dlg.form).find((x) => x.id === id) };
+}
+
+test('the settings of a new-engine instance offer its memory steps and no data disk field', async () => {
+  const inst = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false, engine: 'next', engine_caps: NEXT,
+    config: { memory_mb: 6144, cpu: 6, fps: 60, resolution: 1080, data_partition_gb: 64, data_disk_mode: 'manual' }, ports: {}, screencap: {} };
+  const s = await settings(inst);
+  assert.deepEqual(optionValues(s.control('s-memory_mb')), ['3072', '4096', '6144']);
+  // the data disk row (its label and its cell) is hidden; the input is inside it
+  const label = all(s.dlg.form).find((x) => x.id === 's-disk-l');
+  assert.equal(label.hidden, true);
+  let cell = s.control('s-disk').parentNode;
+  while (cell && cell.className !== 'f-ctl') cell = cell.parentNode;
+  assert.equal(cell.hidden, true, 'the data disk cell is hidden');
+});
+
+test('the settings of a classic instance are exactly as before', async () => {
+  const inst = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false,
+    config: { memory_mb: 6144, cpu: 6, fps: 60, resolution: 1080, data_partition_gb: 64 }, ports: {}, screencap: {} };
+  const s = await settings(inst);
+  assert.deepEqual(optionValues(s.control('s-memory_mb')), ['3072', '4096', '5120', '6144', '8192']);
+  assert.equal(all(s.dlg.form).find((x) => x.id === 's-disk-l').hidden, false);
+});
+
+// ---- 补全组件 for the new engine (diagnostics.js)
+
+async function engineFetchDialog() {
+  const posts = [];
+  const dialogs = [];
+  const m = await load('diagnostics.js', {
+    'dom.js': dom,
+    'api.js': { api: {
+      get: async (path) => path.startsWith('/api/components/license')
+        ? { license: 'TERMS', license_source: 'mock', license_sha256: 'ab'.repeat(32) }
+        : path === '/api/components' ? { root: 'X', components: [], play_store: { ready: false, files: [] } }
+          : path === '/api/components/source' ? { source: 'auto', mirror_urls: [] } : {},
+      post: async (path, body) => { posts.push({ path, body: plain(body) }); return { id: 'j1', kind: 'components', index: -1, state: 'running' }; },
+      put: async () => ({}),
+    } },
+    'ui.js': {
+      openDialog: (o) => {
+        const ctl = { options: o, onClose: [], closed: false, close() { if (!this.closed) { this.closed = true; for (const fn of this.onClose) fn(); } } };
+        dialogs.push(ctl);
+        return ctl;
+      },
+      toast: noop, toastError: noop, copyText: noop,
+    },
+    'panels.js': {},
+    'actions.js': { onJob: noop, notifyJob: noop, cancelJob: noop, importAdvice: (e) => e.advice || '' },
+  });
+  return { ...m, posts, dialogs };
+}
+
+test('the image download keeps the license prompt and posts engine next, without the store option', async () => {
+  const d = await engineFetchDialog();
+  d.mod.openComponentFetch({ engine: 'next' });
+  await turns();
+  assert.match(d.dialogs[0].options.title, /许可协议/);
+  await d.dialogs[0].options.actions.ok.dispatch('click');
+  await turns();
+  const post = d.posts.find((x) => x.path === '/api/components/fetch');
+  assert.equal(post.body.engine, 'next');
+  assert.equal('play_store' in post.body, false);
+});
+
+test('the classic 补全组件 still sends no engine', async () => {
+  const d = await engineFetchDialog();
+  d.mod.openComponentFetch();
+  await turns();
+  await d.dialogs[0].options.actions.ok.dispatch('click');
+  await turns();
+  const post = d.posts.find((x) => x.path === '/api/components/fetch');
+  assert.equal('engine' in post.body, false);
+});
+
+// ---- 任务详情: a new-type not_ready points at the engine's own components (panels.js)
+
+const moduleBody = (s) => s.replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
+
+async function jobDetail(inst, { preview = true } = {}) {
+  const opened = [];
+  const element = () => ({ hidden: false, style: {}, classList: { toggle() {} }, replaceChildren(...kids) { this.kids = kids; } });
+  const row = () => Object.fromEntries(['title', 'meta', 'pill', 'prog', 'acts', 'cancel', 'cancelHint', 'why', 'err', 'warn', 'res', 'det', 'sum', 'msg', 'pctEl', 'bar', 'fill'].map((k) => [k, element()]));
+  const h = (tag, props, ...kids) => { const el = element(); el.tag = tag; el.kids = kids; return el; };
+  const btn = (cls, kids, fn) => { const b = element(); b.kids = kids; b.run = fn; return b; };
+  const scope = {
+    t: (s, p) => p ? s.replace(/\{(\w+)\}/g, (_, k) => p[k] ?? '') : s,
+    cap: (x) => x || '', gap: () => ' ', quote: (x) => x || '', comma: () => ', ', enumComma: () => ', ',
+    clock: () => '', dur: () => '', pct: () => 0, stripInst: (x) => x || '', label: () => 'X', defaultName: () => 'emu-3',
+    parseTime: () => 0,
+    KIND: { create: '新建' }, KIND_ICON: {}, STATE: {}, STATE_TONE: {},
+    S: { logs: [] }, instance: () => inst, update: noop, previewEngines: () => preview,
+    setText: (el, text) => { el.text = text; }, attr: (el, k, v) => { el[k] = v; },
+    h, icon: element, btn, openComponentFetch: (o) => opened.push(o), openSettings: noop,
+  };
+  vm.runInNewContext(moduleBody(await readFile(new URL('panels.js', base), 'utf8')) + '\nglobalThis.render = updateJob;', scope);
+  const render = (error) => {
+    const r = row();
+    scope.render(r, { id: 'j1', index: inst.index, kind: 'create', state: 'failed', created_at: '', finished_at: '', error });
+    const links = [];
+    const walk = (x) => { if (!x || typeof x !== 'object') return; if (x.run) links.push(x); for (const k of x.kids || []) walk(k); };
+    walk(r.err);
+    return { r, links };
+  };
+  return { render, opened };
+}
+
+test('a failed new-engine create: a missing image offers the engine download, a missing engine does not', async () => {
+  const d = await jobDetail({ index: 3, name: 'mas_3', engine: 'next' });
+  const errBase = { code: 'not_ready', message: '这个目录里缺少：X', advice: '...' };
+  const image = d.render({ ...errBase, details: { missing_components: 'system-image' } });
+  assert.equal(image.links.length, 1);
+  await image.links[0].run();
+  assert.deepEqual(plain(d.opened), [{ engine: 'next' }]);
+  const engine = d.render({ ...errBase, details: { missing_components: 'emulator' } });
+  assert.equal(engine.links.length, 0, 'the engine itself: package update only, no download');
+  const both = d.render({ ...errBase, details: { missing_components: 'emulator,system-image' } });
+  assert.equal(both.links.length, 0, 'the engine first: no download while it is missing too');
+  const classic = await jobDetail({ index: 3, name: 'mas_3' });
+  assert.equal(classic.render({ ...errBase, details: { missing_components: 'system-image' } }).links.length, 0, 'classic instances are unchanged');
+});

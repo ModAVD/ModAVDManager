@@ -1,7 +1,9 @@
 package emu
 
 import (
+	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -108,5 +110,70 @@ func TestClassicSpecDataDisk(t *testing.T) {
 	}
 	if want := []string{userdataBacking, userdataOverlay}; !reflect.DeepEqual(s.DataDisk, want) {
 		t.Errorf("DataDisk = %v, want %v", s.DataDisk, want)
+	}
+}
+
+// TestEngineCaps: the page's capabilities are engine.Spec's, for every kind:
+// the classic engine keeps everything, the new one has no bridge, store,
+// KernelSU, guest library patches, disk tools or key mapping, and an engine
+// value this version does not know has nothing at all.
+func TestEngineCaps(t *testing.T) {
+	classic := engineCaps(engine.Classic)
+	if !classic.Known || !classic.Boot || !classic.Resume || !classic.Bridge || !classic.PlayStore || !classic.KernelSU || !classic.GuestLibPatches || !classic.Keymap {
+		t.Errorf("classic caps = %+v, want every feature", classic)
+	}
+	if !classic.Disk.Info || !classic.Disk.Compact || !classic.Disk.Trim || !classic.Disk.DownloadDisk || !classic.Disk.Grow {
+		t.Errorf("classic disk caps = %+v, want every tool", classic.Disk)
+	}
+	if !slices.Contains(classic.MemoryChoices, 8192) || classic.DefaultMemoryMB != 6144 {
+		t.Errorf("classic memory = %v, default %d", classic.MemoryChoices, classic.DefaultMemoryMB)
+	}
+
+	next := engineCaps(engine.Next)
+	if !next.Known {
+		t.Fatal("next caps are not known")
+	}
+	if next.Bridge || next.PlayStore || next.KernelSU || next.GuestLibPatches || next.Keymap ||
+		next.Disk.Info || next.Disk.Compact || next.Disk.Trim || next.Disk.DownloadDisk || next.Disk.Grow {
+		t.Errorf("next caps = %+v, want no optional feature", next)
+	}
+	if want := []int{3072, 4096, 6144}; !slices.Equal(next.MemoryChoices, want) || next.DefaultMemoryMB != 6144 {
+		t.Errorf("next memory = %v, default %d, want %v / 6144", next.MemoryChoices, next.DefaultMemoryMB, want)
+	}
+
+	for _, k := range []engine.Kind{engine.Unknown, "bogus"} {
+		c := engineCaps(k)
+		if c.Known || c.Boot || c.Resume || c.Bridge || c.PlayStore || c.KernelSU || c.GuestLibPatches || c.Keymap ||
+			c.Disk.Info || c.Disk.Compact || c.Disk.Trim || c.Disk.DownloadDisk || c.Disk.Grow || c.MemoryChoices != nil {
+			t.Errorf("engineCaps(%q) = %+v, want nothing", k, c)
+		}
+	}
+
+	// Boot is the back end's own judgment: exactly when the boot entry point
+	// accepts the instance does the page offer 开机 (never by engine name).
+	for _, k := range []engine.Kind{engine.Classic, engine.Next, engine.Unknown, "bogus"} {
+		bootable := requireBootableEngine(&avd.Instance{Index: 3, Engine: k}) == nil
+		if got := engineCaps(k).Boot; got != bootable {
+			t.Errorf("engineCaps(%q).Boot = %v, but requireBootableEngine accepts = %v", k, got, bootable)
+		}
+	}
+
+	// The JSON contract: a classic instance has neither field; a non-classic one
+	// has both.
+	b, err := json.Marshal(InstanceInfo{Index: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "engine") {
+		t.Errorf("classic InstanceInfo JSON has an engine field: %s", b)
+	}
+	b, err = json.Marshal(InstanceInfo{Index: 3, Engine: "next", EngineCaps: &next})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"engine":"next"`, `"engine_caps":{`, `"known":true`, `"boot":`, `"resume":`, `"memory_choices":[3072,4096,6144]`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("next InstanceInfo JSON %s lacks %s", b, want)
+		}
 	}
 }
