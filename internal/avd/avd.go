@@ -1029,6 +1029,11 @@ func RegisterCopy(r *root.Root, i int, src *Ini, title string, meta *jsonord.Obj
 	if err != nil {
 		return nil, err
 	}
+	// The same capability check Clone's entry makes, again here: even if the
+	// entry let a copy through, an engine that cannot copy is not registered.
+	if err := engine.RequireFeature(spec, spec.Features.Clone, "复制实例"); err != nil {
+		return nil, err
+	}
 	target := cfg.Value("target")
 	if target == "" {
 		target = spec.TargetAPI

@@ -870,6 +870,7 @@
   "引擎不明": "Unknown engine",
   "{min}–{max} GB；建好后不能改大小": "{min}–{max} GB; the size cannot be changed after creation",
   "这个引擎这一版还不能开机": "This version cannot start instances of this engine yet",
+  "这个引擎这一版还不能复制实例": "This version cannot copy instances of this engine yet",
   "这次补全新引擎的组件：API 37 系统镜像（约 2 GB）。": "This fetch installs the new engine's components: the API 37 system image (about 2 GB).",
   "要先下载 API 37 系统镜像（约 2 GB）": "download the API 37 system image first (about 2 GB)",
   "要先下载缺的组件": "download the missing components first",

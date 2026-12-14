@@ -70,6 +70,7 @@ type fake struct {
 	startGate    chan struct{} // Start waits here (after its first progress) when set
 	stopGate     chan struct{}
 	stopErr      error // Stop fails with it (after its gate)
+	cloneErr     error // Clone fails with it when set
 
 	// boss keys: BossKeyTargets answers bossTargets / bossErr; ToggleBossKey and ShowHiddenWindows are recorded
 	bossTargets []emu.BossKeyTarget
@@ -283,6 +284,12 @@ func (b fakeBackend) Delete(ctx context.Context, i int) (*emu.DeleteResult, erro
 
 // Clone copies a fake instance to the next free index (2 up); the copy has the request's title.
 func (b fakeBackend) Clone(ctx context.Context, i int, req emu.CloneRequest) (*emu.CloneResult, error) {
+	b.f.mu.Lock()
+	cloneErr := b.f.cloneErr
+	b.f.mu.Unlock()
+	if cloneErr != nil {
+		return nil, cloneErr
+	}
 	if _, ok := b.f.get(i); !ok {
 		return nil, errs.Newf(errs.NotFound, "ModAVD 实例 %d 不存在", i)
 	}

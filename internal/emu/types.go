@@ -175,6 +175,8 @@ type EngineCaps struct {
 	// False for a value it does not know (engine.Unknown included): the page
 	// then offers nothing that would change the instance.
 	Known bool `json:"known"`
+	// Clone: an instance of this engine can be copied (ENGINE-DESIGN §7.13).
+	Clone bool `json:"clone"`
 	// Boot: this version can boot an instance of the engine (start.go's
 	// requireBootableEngine). False while the new engine's boot is still being
 	// connected: the page then shows 开机 as unavailable instead of sending a

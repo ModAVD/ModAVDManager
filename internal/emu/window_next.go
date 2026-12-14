@@ -121,6 +121,11 @@ func (m *Manager) windowRecordPath(i int) string {
 	return filepath.Join(m.Root.AvdHome(), "."+root.AvdName(i)+".window")
 }
 
+// windowLogPath is <root>\logs\mas_<i>-window.log, the window program's output.
+func (m *Manager) windowLogPath(i int) string {
+	return filepath.Join(m.Root.LogsDir(), root.AvdName(i)+"-window.log")
+}
+
 func (m *Manager) readWindowRecord(i int) (windowRecord, bool) {
 	f, err := root.OpenShared(m.windowRecordPath(i))
 	if err != nil {
@@ -395,8 +400,11 @@ func (m *Manager) startWindowProgram(ctx context.Context, in *avd.Instance, q ho
 		m.Log.Warnf("ModAVD 实例 %d 的窗口程序没起来（%v），实例照常无头运行", i, err)
 		return host.Process{}, false
 	}
-	logPath := filepath.Join(m.Root.LogsDir(), root.AvdName(i)+"-window.log")
+	logPath := m.windowLogPath(i)
 	rotateLog(logPath, bootWatchLogMax)
+	// What the file holds before this launch: the start's own output starts at
+	// this offset, so an old log is never quoted for a failure that wrote none.
+	logOffset := logSize(logPath)
 	args := windowProgramArgs(in.Name, m.windowConsole(i, &q), m.Root.AdbServerPort())
 	// NoErrorDialogs: a DLL the check above cannot see (an indirect one) must not pop up Windows' own box.
 	p, err := windowProgramSpawn(exe, args, host.StartOptions{Dir: windowProgramDir(m.Root), Env: env,
@@ -410,8 +418,13 @@ func (m *Manager) startWindowProgram(ctx context.Context, in *avd.Instance, q ho
 		if c, ok := windowProgramExitCode(p); ok {
 			code = strconv.FormatUint(uint64(c), 10)
 		}
-		m.Log.Warnf("ModAVD 实例 %d 的窗口程序起来后马上退出了（退出码 %s），实例照常无头运行：%s",
-			i, code, logTail(logPath, 4))
+		if tail := logTailFrom(logPath, logOffset, 4); tail != "" {
+			m.Log.Warnf("ModAVD 实例 %d 的窗口程序起来后马上退出了（退出码 %s），实例照常无头运行：%s",
+				i, code, tail)
+		} else {
+			m.Log.Warnf("ModAVD 实例 %d 的窗口程序起来后马上退出了（退出码 %s），实例照常无头运行：窗口程序没有留下输出",
+				i, code)
+		}
 		return host.Process{}, false
 	}
 	boot := m.windowBootIdentity(i, q)

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"modavd/internal/errs"
 	"modavd/internal/jsonord"
 	"modavd/internal/root"
 )
@@ -164,8 +165,22 @@ type DiskOps struct{ Info, Compact, Trim, DownloadDisk, Grow, Prefetch bool }
 // Features are the optional integrations an engine supports.
 type Features struct {
 	Bridge, PlayStore, KernelSU bool
-	GuestLibPatches             bool
-	PreviewOnly                 bool // the entry is hidden behind the preview switch
+	// Clone: an instance of this engine can be copied into a new one. The
+	// new engine's first version cannot: a cloned instance does not boot
+	// (ENGINE-DESIGN §7.13).
+	Clone           bool
+	GuestLibPatches bool
+	PreviewOnly     bool // the entry is hidden behind the preview switch
+}
+
+// RequireFeature refuses a feature the engine does not have, before any file,
+// overlay or state is touched. The engine must already be known (Spec.Kind is
+// not empty): callers check that first, so the message can name it.
+func RequireFeature(spec Spec, have bool, feature string) error {
+	if have {
+		return nil
+	}
+	return errs.Newf(errs.Unsupported, "%s第一版不支持%s", spec.Name, feature)
 }
 
 // For returns the description of kind on this host. ok=false means this host
@@ -206,13 +221,13 @@ func classic() Spec {
 		Window:          WindowEmulator,
 		Screenshot:      ScreenshotSharedMemory,
 		Disk:            DiskOps{Info: true, Compact: true, Trim: true, DownloadDisk: true, Grow: true, Prefetch: true},
-		Features:        Features{Bridge: true, PlayStore: true, KernelSU: true, GuestLibPatches: true},
+		Features:        Features{Bridge: true, PlayStore: true, KernelSU: true, Clone: true, GuestLibPatches: true},
 	}
 }
 
 // next is the new engine (ENGINE-DESIGN §2.4). The entry points are behind the
-// preview switch; the manager's data disk tools, bridge, Play Store and
-// KernelSU are not supported in the first version.
+// preview switch; the manager's data disk tools, bridge, Play Store, KernelSU
+// and clone are not supported in the first version.
 func next() Spec {
 	return Spec{
 		Kind:     Next,

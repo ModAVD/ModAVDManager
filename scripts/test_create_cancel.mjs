@@ -123,6 +123,21 @@ test('import-from-emulator menu entry only where the manager can import', async 
   assert.equal(item().disabled, false);
 });
 
+// The engine's capabilities hide what it cannot do: the new engine's first version cannot copy an
+// instance (ENGINE-DESIGN §7.13), and an unknown engine gets nothing that changes the instance.
+test('copy instance only where the engine allows it', async () => {
+  const h = await harness();
+  const item = inst => h.cards.menuItems({ i: 3, inst: { index: 3, status: 'offline', ...inst } })
+    .find(x => x && x.label === '复制实例');
+  // With the preview switch off the page is what it was: no capability is read.
+  assert.ok(item({ engine: 'next', engine_caps: { known: true, clone: false } }), 'preview off: offered as before');
+  h.state.list = { instances: [], preview_engines: true };
+  assert.ok(item({}), 'classic: no engine caps, offered as before');
+  assert.equal(item({ engine: 'next', engine_caps: { known: true, clone: false } }), undefined);
+  assert.equal(item({ engine: 'other', engine_caps: { known: false, clone: false } }), undefined);
+  assert.ok(item({ engine_caps: { known: true, clone: true } }));
+});
+
 // Small browser boundary for the actual settings submit and card update paths. No emulator or network is used.
 class Element {
   constructor(tag) {
