@@ -5,6 +5,7 @@ import { h, icon, btn, ibtn, showError, attr, setText } from './dom.js';
 import { api } from './api.js';
 import { S, update, subscribe, instance, lastJob, previewEngines } from './store.js';
 import { can } from './enginecaps.js';
+import { defaultCreateEngine } from './images.js';
 import { openDialog, toast } from './ui.js';
 import { quoted, label, ownTitle, defaultName, uptime, fmtBytes } from './format.js';
 import * as A from './actions.js';
@@ -230,8 +231,10 @@ export function openCreate(opts = {}) {
   // The engine choice is there when the back end offers an engine beyond classic (RootInfo.engines, built from
   // engine.Spec); the preview mechanism can still hold one back.
   const engines = previewEngines() && Array.isArray(S.list.engines) ? S.list.engines : [];
+  // classic, unless Android 17 is the only system image on this root: then the new engine is what can boot here
+  const startEngine = engines.some((e) => e.kind === 'next') ? defaultCreateEngine(S.check) : 'classic';
   const engineField = engines.length
-    ? selectField('c-engine', 'engine', t('引擎'), [['classic', t('经典')], ...engines.map((e) => [e.kind, e.kind === 'next' ? t('新引擎（预览）') : e.kind])], 'classic')
+    ? selectField('c-engine', 'engine', t('引擎'), [['classic', t('经典')], ...engines.map((e) => [e.kind, e.kind === 'next' ? t('新引擎（预览）') : e.kind])], startEngine)
     : null;
   const disk = diskField('c', 'auto', 64, 16);
   const performance = performanceFields('c');
@@ -311,13 +314,18 @@ export function openCreate(opts = {}) {
     then();
   };
   if (engineField) {
-    engineField.el.addEventListener('change', () => {
-      pending = null;
-      hideEngineNote();
+    // the memory steps and the data disk of the selected engine; once at the start too, when it starts on the new one
+    const applyEngine = () => {
       const opt = engines.find((e) => e.kind === engineField.el.value);
       performance.setMemory(opt?.memory_choices?.length ? opt.memory_choices : MEM, opt?.default_memory_mb || 6144);
       disk.setFixed(!!opt && !opt.disk?.grow);
+    };
+    engineField.el.addEventListener('change', () => {
+      pending = null;
+      hideEngineNote();
+      applyEngine();
     });
+    if (startEngine !== 'classic') applyEngine();
   }
   // language and time zone: none here, the server sets both once from Windows (ModAVD/ModAVD#372)
   const box = errorBox();

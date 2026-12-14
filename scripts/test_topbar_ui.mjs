@@ -497,7 +497,7 @@ async function panels({ running = null, localStorage } = {}) {
     'api.js': { api: { get: async () => ({}), post: async () => ({}) } },
     'ui.js': dialogs(r),
     'diagnostics.js': {
-      openComponentFetch: () => r.fetches++, activeJob: kind => (running && running.kind === kind ? running : null), latestJob: () => null, progressText: () => '42%',
+      openComponentFetch: (o) => { r.fetches++; (r.fetchArgs ||= []).push(o); }, activeJob: kind => (running && running.kind === kind ? running : null), latestJob: () => null, progressText: () => '42%',
       createExportPanel: () => ({ body: h('div', { class: 'export-stub', text: 'EXPORT' }), dispose: noop }),
       loadDiagnostics: async () => {},
       storeBox: () => ({ el: h('section', { class: 'store-box', text: 'Google Play 商店服务' }) }), fillStoreBox: noop,
@@ -567,6 +567,119 @@ test('组件 opened while components are missing lands on the 组件 row; a clic
   assert.doesNotMatch(focused[0].textContent, /补全组件|平台工具/);
 });
 
+// ---- the system image is a choice, Android 14 or Android 17 (ModAVD/ModAVD#576; images.js)
+
+// A CheckResult as the page reads it: check.components is the classic list, engine_checks each engine's own gate.
+// engine: true = the new engine is usable; false = no engine beyond classic.
+const IMG = ({ classic = false, next = false, adb = true, engine = true } = {}) => {
+  const gate = (kind, image) => {
+    const missing = [...(adb ? [] : ['platform-tools']), ...(image ? [] : ['system-image'])];
+    // 'marker': every file is there but the engine's marker does not match: no id is missing, its emulator item fails
+    return { kind, ready: !missing.length && !(kind === 'next' && engine === 'marker'), ...(missing.length ? { missing } : {}) };
+  };
+  const met = adb && (classic || (engine === true && next));
+  // the back end's own answer where Android 14 is not installed and the new engine is usable (internal/emu SystemImageInfo)
+  const systemImage = engine === true && !classic ? { system_image: { choice: true, satisfied_by: next ? ['next'] : [], images: [
+    { kind: 'classic', name: '系统镜像 Android 14 Google APIs x86_64', installed: false },
+    { kind: 'next', name: '系统镜像 Android 37.0 Google APIs x86_64', installed: next }] } } : {};
+  return {
+    ready: met,
+    items: [{ id: 'accel', title: '硬件加速', ok: true, blocking: true, reason: 'ok' },
+      { id: 'components', title: '组件', ok: met, blocking: true, reason: met ? 'ok' : '这个目录里缺少：系统镜像', advice: met ? '' : '补全' }],
+    components: [
+      { id: 'platform-tools', name: '平台工具（adb）', version: '37.0.1', installed: adb },
+      { id: 'emulator', name: 'Android 模拟器（emulator）', installed: true },
+      { id: 'system-image', name: '系统镜像 Android 14 Google APIs x86_64', version: classic ? '14' : '', installed: classic },
+    ],
+    ...(engine ? { engine_checks: [gate('classic', classic), gate('next', next)] } : {}),
+    ...systemImage,
+  };
+};
+
+const requiredRows = p => all(parts(p).groups[1]).filter(x => /comp-row/.test(x.className));
+const rowCells = row => row.childNodes.map(x => x.textContent);
+const optionalRows = p => all(parts(p).optional).filter(x => /\bcomp-row\b|\bopt-row\b/.test(x.className));
+
+test('only Android 17 installed: no banner, no 暂时不能开机, the required image row is Android 17, Android 14 is optional', async () => {
+  const p = await panels();
+  const chip = h('button');
+  p.S.check = IMG({ next: true });
+  p.S.components = OPTIONAL;
+  p.P.renderComponentsChip(chip);
+  assert.ok(!chip.classList.contains('is-alarm'));
+  assert.equal(chip.getAttribute('aria-label'), '组件');
+  p.P.openComponents();
+  const { check, optional, groups } = parts(p);
+  const sum = all(check).find(x => /check-sum/.test(x.className));
+  assert.match(sum.className, /tone-ok/);
+  assert.equal(sum.textContent, '这台电脑可以开机');
+  assert.doesNotMatch(check.textContent, /暂时不能开机|缺少|未通过/);
+  assert.equal(groups[1].childNodes[0].childNodes[0].textContent, '必需组件3 / 3 已安装');
+  assert.deepEqual(requiredRows(p).map(rowCells), [
+    ['平台工具（adb）', '37.0.1', '已安装'],
+    ['Android 模拟器（emulator）', '', '已安装'],
+    ['系统镜像 Android 17 Google APIs x86_64（新引擎预览）', '', '已安装'],
+  ]);
+  assert.ok(!/comp-fetch/.test(all(groups[1]).filter(x => !x.hidden).map(x => x.className).join(' ')), 'no 补全组件');
+  // Android 14 is a row of 可选组件, not installed, with its download
+  const row = optionalRows(p).find(x => /Android 14/.test(x.textContent));
+  assert.ok(row, 'the Android 14 row');
+  assert.match(row.textContent, /系统镜像 Android 14 Google APIs x86_64未安装/);
+  await all(row).find(x => x.tagName === 'BUTTON' && /下载…/.test(x.textContent)).dispatch('click');
+  assert.deepEqual(JSON.parse(JSON.stringify(p.fetchArgs)), [{ engine: 'classic' }]);
+});
+
+test('neither image installed: one required row for the choice, 缺少, the sizes said, 补全组件 asks which one', async () => {
+  const p = await panels();
+  const chip = h('button');
+  p.S.check = IMG();
+  p.S.components = OPTIONAL;
+  p.P.renderComponentsChip(chip);
+  assert.ok(chip.classList.contains('is-alarm'));
+  assert.match(chip.getAttribute('aria-label'), /缺少的组件：系统镜像/);
+  p.P.openComponents();
+  const { check, groups } = parts(p);
+  assert.match(all(check).find(x => /check-sum/.test(x.className)).textContent, /暂时不能开机/);
+  assert.equal(groups[1].childNodes[0].childNodes[0].textContent, '必需组件2 / 3 已安装');
+  assert.deepEqual(requiredRows(p).map(rowCells)[2], ['系统镜像', 'Android 14 约 1.5 GB，或 Android 17（新引擎预览）约 2 GB', '缺少']);
+  const fetch = all(groups[1]).find(x => /comp-fetch/.test(x.className));
+  assert.equal(fetch.hidden, false);
+  assert.match(fetch.textContent, /选一种系统镜像/);
+  assert.equal(optionalRows(p).some(x => /系统镜像/.test(x.textContent)), false, 'nothing of the image under 可选组件');
+});
+
+test('Android 14 installed: the required row is as before, Android 17 is listed under 可选组件 (installed or not)', async () => {
+  for (const next of [false, true]) {
+    const p = await panels();
+    p.S.check = IMG({ classic: true, next });
+    p.S.components = OPTIONAL;
+    p.P.openComponents();
+    assert.deepEqual(requiredRows(p).map(rowCells)[2], ['系统镜像 Android 14 Google APIs x86_64', '14', '已安装']);
+    const row = optionalRows(p).find(x => /Android 17/.test(x.textContent));
+    assert.ok(row, 'the Android 17 row, next ' + next);
+    assert.match(row.textContent, next ? /已安装$/ : /未安装/);
+    if (!next) {
+      await all(row).find(x => x.tagName === 'BUTTON' && /下载…/.test(x.textContent)).dispatch('click');
+      assert.deepEqual(JSON.parse(JSON.stringify(p.fetchArgs)), [{ engine: 'next' }]);
+    }
+  }
+});
+
+test('no usable new engine: the page is what it was, Android 17 on the disk or not', async () => {
+  // 'marker': the engine's files are all there but its marker does not match, so the back end does not count Android 17
+  for (const engine of [false, 'marker']) {
+    const p = await panels();
+    p.S.check = IMG({ next: true, engine });
+    p.S.components = OPTIONAL;
+    p.P.openComponents();
+    const { check } = parts(p);
+    assert.match(all(check).find(x => /check-sum/.test(x.className)).textContent, /暂时不能开机/);
+    assert.deepEqual(requiredRows(p).map(rowCells)[2], ['系统镜像 Android 14 Google APIs x86_64', '', '缺少']);
+    assert.equal(optionalRows(p).some(x => /系统镜像/.test(x.textContent)), false);
+    const fetch = all(parts(p).groups[1]).find(x => /comp-fetch/.test(x.className));
+    assert.match(fetch.textContent, /先显示许可协议，同意后下载（约 1\.5 GB）/);
+  }
+});
 // ---- 组件 in one style (ModAVD/ModAVD#381): a state is a pill at a row's right end, a group is a bordered list, a fold
 // is fold.js's row with the chevron at its right end
 

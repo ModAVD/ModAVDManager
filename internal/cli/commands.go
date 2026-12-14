@@ -654,6 +654,9 @@ type ComponentsStatusResult struct {
 	// Next is the new engine's own state, only for --engine next. Absent
 	// otherwise, so a plain status (the classic list) is unchanged.
 	Next *NextEngineStatus `json:"next,omitempty"`
+	// SystemImage: both system images and which of them is installed, only where Android 17 may stand in for
+	// Android 14 and Android 14 is not installed (the same field as check's). Absent otherwise.
+	SystemImage *emu.SystemImageInfo `json:"system_image,omitempty"`
 }
 
 // NextEngineStatus is components status of the new engine itself: the files its
@@ -1532,6 +1535,11 @@ func runComponents(c *cmdCtx) (any, error) {
 		}
 		res := &ComponentsStatusResult{Root: r.Dir, Components: emu.ComponentStatuses(r.Components()),
 			PlayStore: components.PlayStoreState(r), KernelSU: components.KernelSUState(r)}
+		if kind != engine.Next {
+			// Where Android 17 may stand in for Android 14 and Android 14 is not installed: both images and which
+			// of them is there. A root that has Android 14 prints what it always did.
+			res.SystemImage = emu.SystemImageInfoFor(emu.ImageChoiceOf(r))
+		}
 		if kind == engine.Next {
 			next := &NextEngineStatus{Dir: r.EngineEmulatorDir()}
 			for _, f := range r.NextEngineFiles() {

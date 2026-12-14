@@ -15,6 +15,7 @@
   "1 核": "1 core",
   "1–{n} 台；几台时按编号一台建好再建下一台，名称后面加序号": "1–{n}; several are created one after another in number order, the name numbered",
   "60 是默认；30 给锁 30 帧的游戏，帧间隔最匀；15 只适合纯挂机，整个系统都是 15 帧": "60 is the default; 30 for games locked at 30 fps, the most even frame times; 15 only for idling, the whole system runs at 15 fps",
+  "Android {v} · 新引擎（预览）": "Android {v} · New engine (preview)",
   "Android 软件开发套件许可协议": "Android Software Development Kit License Agreement",
   "Google Play 商店": "Google Play Store",
   "Google Play 商店服务": "Google Play Store service",
@@ -899,5 +900,15 @@
   "这次补全新引擎的组件：API 37 系统镜像（约 2 GB）。": "This fetch installs the new engine's components: the API 37 system image (about 2 GB).",
   "要先下载 API 37 系统镜像（约 2 GB）": "download the API 37 system image first (about 2 GB)",
   "要先下载缺的组件": "download the missing components first",
-  "这个引擎这一版还不能恢复初始化": "This version cannot retry the setup of this engine yet"
+  "这个引擎这一版还不能恢复初始化": "This version cannot retry the setup of this engine yet",
+  "Android 14 约 1.5 GB，或 Android 17（新引擎预览）约 2 GB": "Android 14 about 1.5 GB, or Android 17 (new engine preview) about 2 GB",
+  "Android 17（新引擎预览，{size}）": "Android 17 (new engine preview, {size})",
+  "先显示许可协议，同意后下载（{size}）": "Shows the license first, downloads once you agree ({size})",
+  "先显示许可协议，选一种系统镜像，同意后下载": "Shows the license first; pick a system image, then it downloads once you agree",
+  "系统镜像": "System image",
+  "系统镜像 Android 17 Google APIs x86_64（新引擎预览）": "System image Android 17 Google APIs x86_64 (new engine preview)",
+  "这次补全经典引擎的组件，会一起下载 Android 14 系统镜像（{size}）。": "This fetch installs the classic engine's components, including the Android 14 system image ({size}).",
+  "约 1.5 GB": "about 1.5 GB",
+  "约 2 GB": "about 2 GB",
+  "经典实例要先下载 Android 14 系统镜像：点这里下载": "A classic instance needs the Android 14 system image first: click to download"
 }
