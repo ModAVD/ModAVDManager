@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 )
@@ -15,6 +16,16 @@ import (
 func qemuWindowed(p host.Process) (windowed, known bool) {
 	cmdline, err := p.CommandLine()
 	return windowedFrom(p.Name, cmdline, err)
+}
+
+// qemuWindowedOf is qemuWindowed for instance i. The new engine's qemu never has a
+// window of its own: the launcher always passes -no-window, and the manager's window
+// program is B6, not part of this version.
+func (m *Manager) qemuWindowedOf(i int, p host.Process) (windowed, known bool) {
+	if k, ok := instanceEngine(m.Root, i); ok && k == engine.Next {
+		return false, true
+	}
+	return qemuWindowed(p)
 }
 
 // windowedFrom tells a windowed qemu from a headless one by its executable and command line: for -no-window the

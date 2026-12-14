@@ -55,14 +55,6 @@ var (
 	hostAllocated = host.AllocatedFileBytes
 )
 
-// dataDiskFiles are the instance's data disk files on the host, from its engine's spec: the overlay the guest writes to
-// and its base for the classic engine; the new engine's own files are not named here yet (its first version has no disk
-// tools that would read them, ENGINE-DESIGN §7.10).
-func dataDiskFiles(in *avd.Instance) []string {
-	spec, _ := engine.For(in.Engine)
-	return spec.DataDisk
-}
-
 // dataSpaceRecord is instances.<i>.dataSpace.
 type dataSpaceRecord struct {
 	FreeBytes, TotalBytes int64 // statfs of /data: available to apps, total
@@ -180,12 +172,14 @@ func (m *Manager) recordDataSpace(i int, size dataSize, behind bool) {
 }
 
 // hostDataBytes is what the instance's data disk files take on the host (allocated, sparse holes excluded); -1 when
-// that cannot be read.
-func hostDataBytes(in *avd.Instance) int64 {
+// that cannot be read. The engine spec names its files: the classic pair, or the new engine's sparse raw disk and its
+// qcow2 layer.
+func hostDataBytes(dir string, kind engine.Kind) int64 {
+	spec, _ := engine.For(kind)
 	var total int64
 	found := false
-	for _, name := range dataDiskFiles(in) {
-		n, err := hostAllocated(filepath.Join(in.Dir, name))
+	for _, name := range spec.DataDisk {
+		n, err := hostAllocated(filepath.Join(dir, name))
 		if err != nil {
 			continue
 		}

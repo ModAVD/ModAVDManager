@@ -158,6 +158,12 @@ func runLockHeldBy(avdDir string, p host.Process) bool {
 	return err == nil && uint32(pid) == p.PID
 }
 
+// The new engine is Windows-only in this version (engine.For): there is nothing to
+// claim here, and the conservative answer is "not ours".
+func QemuBelongsToNext(*root.Root, host.Process, int) bool { return false }
+
+func NextRuntimeOf(*root.Root, host.Process, int) (RuntimeFile, bool) { return RuntimeFile{}, false }
+
 // QemuBelongsTo verifies both the native executable and root-specific AVD
 // evidence, then checks the process creation identity again. A current runtime
 // record naming another root overrides any startup lock or argument match.

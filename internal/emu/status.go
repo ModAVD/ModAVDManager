@@ -8,9 +8,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
+	"modavd/internal/adb"
 	"modavd/internal/avd"
 	"modavd/internal/engine"
 	"modavd/internal/host"
@@ -66,9 +68,10 @@ func (m *Manager) qemuOf(i int) (host.Process, bool, error) {
 }
 
 // StopTargets is a sorted snapshot of this root's running instances and instances
-// busy with creation or a bridge task's restart, including gaps without qemu. The process
-// scan, metadata and locks need no adb: List would start the private server and
-// ask each instance, up to 5 s out of a 30 s shutdown budget.
+// busy with creation, a bridge task's restart or a launcher that is still alive
+// without a registered qemu, including gaps without qemu. The process scan,
+// metadata, locks and the launcher identity need no adb: List would start the
+// private server and ask each instance, up to 5 s out of a 30 s shutdown budget.
 func (m *Manager) StopTargets(ctx context.Context) ([]int, error) {
 	if err := requireLifecycle(); err != nil {
 		return nil, err
@@ -92,7 +95,11 @@ func (m *Manager) StopTargets(ctx context.Context) ([]int, error) {
 	for _, i := range indexes {
 		if _, ok := procs[i]; !ok {
 			if state, _, _ := m.creation(i); state != creationCreating && !m.lockHeld(i, bridgeBootLock) {
-				continue
+				// Same judgement as Stop's unregisteredLauncher: a launcher that is still alive may register its
+				// qemu yet, so the instance is a target and Stop reports the real (uncertain) result.
+				if _, alive := m.unregisteredLauncherOf(i); !alive {
+					continue
+				}
 			}
 		}
 		targets = append(targets, i)
@@ -187,8 +194,26 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	if p != nil {
 		info.Running = true
 		m.RecoverOverlay(i) // layer 4 of overlay.go: windows left disabled by an overlay that is gone
-		info.Window, _ = qemuWindowed(*p)
+		info.Window, _ = m.qemuWindowedOf(i, *p)
 		info.PID = int(p.PID)
+		// The new engine's ports are the ones its runtime file names (it is the only
+		// ownership evidence there is; ENGINE-DESIGN §7.5). Without one the plan's stay.
+		if in.Engine == engine.Next {
+			if rt, ok := adb.NextRuntimeOf(m.Root, *p, i); ok {
+				if rt.Console > 0 {
+					info.Ports.Console = rt.Console
+					info.Serial = "emulator-" + strconv.Itoa(rt.Console)
+					info.Screencap.Shm = emulatorShmNamePrefix + strconv.Itoa(rt.Console)
+				}
+				if rt.Adb > 0 {
+					info.Ports.Adb = rt.Adb
+					info.AdbAddress = fmt.Sprintf("127.0.0.1:%d", rt.Adb)
+				}
+				if rt.Grpc > 0 {
+					info.Ports.Grpc = rt.Grpc
+				}
+			}
+		}
 		if t := p.StartedAt(); !t.IsZero() {
 			info.StartedAt = t.Format(time.RFC3339)
 			info.StartedAtMS = t.UnixMilli()
@@ -283,7 +308,7 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 		hostFree = int64(min(n, uint64(1)<<62))
 	}
 	info.DataSpace = dataSpaceInfo(i, meta, cfg.DataPartitionGB, hostFree)
-	info.DataSpace.HostBytes = hostDataBytes(in)
+	info.DataSpace.HostBytes = hostDataBytes(in.Dir, in.Engine)
 	info.Bridge = m.bridgeState(ctx, i, in.Config, info.Booted, info.Initialized)
 	info.BridgeRecovery = info.Bridge != bridgeStateOff && info.Busy == "" && m.bridgeRecoveryPending(i) && !m.installerXPending(i)
 	if info.BridgeRecovery {

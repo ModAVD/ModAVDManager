@@ -65,10 +65,15 @@ const (
 	cloneConvertTimeout = 3 * time.Hour
 )
 
-// Hooks for the tests: qemu-img (a fake answers in tests; nothing real is started) and the free space.
+// Hooks for the tests: qemu-img (a fake answers in tests; nothing real is started), the free space and the sparse
+// copy.
 var (
-	cloneRunQemuImg = (*Manager).runQemuImg
-	cloneDiskFree   = func(path string) (uint64, error) { return hostDiskFree(path) }
+	cloneRunQemuImg     = (*Manager).runQemuImg
+	cloneDiskFree       = func(path string) (uint64, error) { return hostDiskFree(path) }
+	cloneSparseCopyFile = sparseCopyFile
+	// cloneSparseCopy: sparseCopyFile can keep a file's holes on this platform, so the plan may count what it
+	// occupies. Where it cannot (the ordinary copy writes the whole length) the plan counts the full length.
+	cloneSparseCopy = sparseCopyKeepsHoles()
 )
 
 // cloneSkipDirs and cloneSkipFiles are left out of the copy (names inside the instance directory, any case).
@@ -81,17 +86,28 @@ var (
 var cloneMetaDrop = []string{"creationState", "creationError", "creationLog", "diagnostics", "diagnosticsSince",
 	bosskey.MetaKey}
 
-// cloneFile is one file of the copy: rel inside the instance directory, size in bytes (what the copy writes), and how
-// a qcow2 disk is carried over.
+// cloneFile is one file of the copy: rel inside the instance directory, size in bytes (the logical length), alloc
+// (what it really occupies on the host: a sparse disk counts only its allocated ranges), and how a qcow2 disk is
+// carried over.
 type cloneFile struct {
-	rel  string
-	size int64
+	rel   string
+	size  int64
+	alloc int64
 	// rebase: the backing is the absolute path of a file inside the source directory; the copy gets this relative
 	// name instead (qemu-img rebase -u). flatten: the backing is outside; the copy is a standalone image.
 	rebase    string
 	rebaseFmt string
 	flatten   bool
 	isDir     bool // a directory (created, not copied)
+}
+
+// cloneOccupied is what path really occupies on the host (sparse holes excluded), size when the platform cannot say
+// or when it occupies the whole length anyway (a plain file's cluster rounding must not count as more).
+func cloneOccupied(path string, size int64) int64 {
+	if n, err := host.AllocatedFileBytes(path); err == nil && n < uint64(size) {
+		return int64(n)
+	}
+	return size
 }
 
 func cloneSkipped(rel string, dir bool) bool {
@@ -165,13 +181,20 @@ func (m *Manager) clonePlan(ctx context.Context, src string) (files []cloneFile,
 			return errs.Newf(errs.Unsupported, "实例目录里有不是普通文件的 %s，不能复制", path)
 		}
 		f := cloneFile{rel: rel, size: fi.Size()}
+		f.alloc = cloneOccupied(path, f.size)
 		if strings.EqualFold(filepath.Ext(rel), ".qcow2") && !sharedSystemOverlay(rel) {
 			if err := m.cloneBacking(ctx, src, &f); err != nil {
 				return err
 			}
 		}
 		files = append(files, f)
-		need += f.size
+		// What the copy will write: flattening always makes a fresh qcow2 (sized like the data), otherwise what
+		// the platform's copy writes: the allocated ranges where holes are kept, the whole length where not.
+		if f.flatten || cloneSparseCopy {
+			need += f.alloc
+		} else {
+			need += f.size
+		}
 		return nil
 	})
 	return files, need, err
@@ -206,12 +229,16 @@ func (m *Manager) cloneBacking(ctx context.Context, src string, f *cloneFile) er
 	}
 	// outside the instance: the copy is flattened, which may need up to the backing's size more
 	f.flatten = true
-	if fi, err := os.Stat(b); err == nil {
-		f.size += fi.Size()
-	} else if !filepath.IsAbs(b) {
-		if fi, err := os.Stat(filepath.Join(filepath.Dir(path), b)); err == nil {
+	addBacking := func(p string) {
+		if fi, err := os.Stat(p); err == nil {
 			f.size += fi.Size()
+			f.alloc += cloneOccupied(p, fi.Size())
 		}
+	}
+	if filepath.IsAbs(b) {
+		addBacking(b)
+	} else {
+		addBacking(filepath.Join(filepath.Dir(path), b))
 	}
 	return nil
 }
@@ -354,6 +381,12 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 		}
 		return nil, err
 	}
+	// The last block can finish after a cancel that came too late for the copy to see: check once more before the
+	// new instance is registered, and roll back as any canceled copy.
+	if ctx.Err() != nil {
+		rollback()
+		return nil, errs.Wrap(errs.Canceled, ctx.Err(), "已取消复制，没复制完的实例已删掉")
+	}
 
 	meta := m.Root.InstanceMeta(src)
 	if meta == nil {
@@ -417,11 +450,11 @@ func (m *Manager) cloneCopy(ctx context.Context, src int, srcDir, dstDir string,
 			if err := syncFile(to); err != nil {
 				return done, errs.Wrap(errs.Internal, err, "刷新复制的磁盘失败: "+to)
 			}
-			done += f.size
+			done += f.alloc
 			report(false)
 			continue
 		}
-		if err := m.copyCloneFile(ctx, src, f.rel, from, to, buf, func(n int64) { done += n; report(false) }); err != nil {
+		if err := m.copyCloneFile(ctx, src, f, from, to, buf, func(n int64) { done += n; report(false) }); err != nil {
 			return done, err
 		}
 		if f.rebase != "" {
@@ -442,8 +475,8 @@ func (m *Manager) cloneCopy(ctx context.Context, src int, srcDir, dstDir string,
 	return done, nil
 }
 
-func (m *Manager) copyCloneFile(ctx context.Context, index int, rel, from, to string, buf []byte, added func(int64)) error {
-	if strings.EqualFold(rel, keymap.FileName) {
+func (m *Manager) copyCloneFile(ctx context.Context, index int, f cloneFile, from, to string, buf []byte, added func(int64)) error {
+	if strings.EqualFold(f.rel, keymap.FileName) {
 		// Match Delete's lock order. Keep the source stable only while this
 		// small file is copied, so a disk copy need not block keymap editing.
 		lock, err := m.Root.LockInstanceConfig(index)
@@ -455,6 +488,23 @@ func (m *Manager) copyCloneFile(ctx context.Context, index int, rel, from, to st
 		lock.Unlock()
 		added(copied)
 		return err
+	}
+	// A sparse disk (the new engine's raw data disk) keeps its holes: only the allocated ranges are written, into a
+	// target marked sparse. Non-sparse files, and platforms without the support, go through the ordinary copy.
+	if handled, err := cloneSparseCopyFile(ctx, from, to, f.size, buf, added); handled || err != nil {
+		return err
+	}
+	if cloneSparseCopy && f.alloc < f.size {
+		// The plan counted what the source occupies, but this volume cannot keep the holes: the ordinary copy
+		// writes the whole length. Check the room again before writing it, instead of filling the disk.
+		free, err := cloneDiskFree(filepath.Dir(to))
+		if err != nil {
+			return errs.Wrap(errs.Internal, err, "读不了剩余空间: "+err.Error())
+		}
+		if uint64(f.size) > free {
+			return errs.Newf(errs.PrecheckFailed, "复制 %s 要写 %s，但磁盘只剩 %s", f.rel, gib(f.size), gib(int64(free))).
+				WithAdvice("先腾出空间再复制")
+		}
 	}
 	return copyFileSync(ctx, from, to, buf, added)
 }

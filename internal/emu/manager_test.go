@@ -14,6 +14,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/errs"
+	"modavd/internal/host"
 	"modavd/internal/logx"
 	"modavd/internal/root"
 	"modavd/internal/win"
@@ -129,6 +130,45 @@ func TestStopTargetsIncludesOnlyActiveCreationsAndQemu(t *testing.T) {
 	targets, err := m.StopTargets(context.Background())
 	if err != nil || !slices.Equal(targets, []int{1, 2, 3}) || scans != 1 {
 		t.Fatalf("targets %v, scans %d, error %v", targets, scans, err)
+	}
+}
+
+// A launcher that is still alive without a registered qemu makes the instance a stop target: stop --all must report
+// the same uncertain shutdown as a single stop instead of skipping it. This test process stands in for the launcher.
+func TestStopTargetsIncludesUnregisteredLiveLauncher(t *testing.T) {
+	m := New(managerTestRoot(t, 3), nil)
+	me, ok := host.FindProcess(uint32(os.Getpid()))
+	if !ok {
+		t.Skip("cannot find this process")
+	}
+	saved := qemuScan
+	qemuScan = func([]int) map[int]host.Process { return nil }
+	t.Cleanup(func() { qemuScan = saved })
+
+	if err := m.writeSetupMarker(3, setupMarker{EmulatorPID: me.PID, EmulatorCreated: me.Created}); err != nil {
+		t.Fatal(err)
+	}
+	if targets, err := m.StopTargets(context.Background()); err != nil || !slices.Equal(targets, []int{3}) {
+		t.Fatalf("live launcher: targets %v, error %v", targets, err)
+	}
+	if _, err := m.Stop(context.Background(), 3, StopOptions{}); errs.CodeOf(err) != errs.Timeout {
+		t.Fatalf("single stop with a live launcher: %v", err)
+	}
+
+	// Without the creation time the marker is not an identity to act on.
+	if err := m.writeSetupMarker(3, setupMarker{EmulatorPID: me.PID}); err != nil {
+		t.Fatal(err)
+	}
+	if targets, err := m.StopTargets(context.Background()); err != nil || len(targets) != 0 {
+		t.Fatalf("launcher without creation time: targets %v, error %v", targets, err)
+	}
+
+	// Gone: not a target either.
+	if err := m.writeSetupMarker(3, setupMarker{EmulatorPID: 0xFFFFFFF0, EmulatorCreated: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if targets, err := m.StopTargets(context.Background()); err != nil || len(targets) != 0 {
+		t.Fatalf("launcher gone: targets %v, error %v", targets, err)
 	}
 }
 

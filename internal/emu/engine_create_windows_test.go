@@ -16,12 +16,21 @@ import (
 	"modavd/internal/root"
 )
 
-// TestCreateNextStopsAtFiles: a next create writes the files and returns an
-// instance that is not created yet (waiting for its init): B2 does no setup
-// boot (B4/B5 do), so it reuses a classic interrupted create's state. The
-// preview switch gates it before anything is written, and the API 37 image
-// has to be there.
-func TestCreateNextStopsAtFiles(t *testing.T) {
+// nextImage makes what avd.Create requires for a next instance: the API 37
+// system image directory, and the engine's launcher, qemu, properties and
+// marker (writeNextEngine, B3's check reads them).
+func nextImage(t *testing.T, m *Manager, spec engine.Spec) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(m.Root.RuntimeSDK(), spec.ImageSysdir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeNextEngine(t, m.Root, spec)
+}
+
+// TestCreateNextRunsSetup: a next create goes through the same setup as a
+// classic one (boot, init, shutdown) now that B5 boots it. The boot itself is
+// faked; afterBootNext is tested on its own (afterboot_next_test.go).
+func TestCreateNextRunsSetup(t *testing.T) {
 	m, _ := opsTestManager(t)
 	ctx := context.Background()
 
@@ -38,24 +47,38 @@ func TestCreateNextStopsAtFiles(t *testing.T) {
 	if _, err := m.Create(ctx, CreateRequest{Engine: engine.Next}); errs.CodeOf(err) != errs.NotReady {
 		t.Fatalf("image missing: %v", err)
 	}
-	if err := os.MkdirAll(filepath.Join(m.Root.RuntimeSDK(), spec.ImageSysdir), 0o755); err != nil {
-		t.Fatal(err)
+	nextImage(t, m, spec)
+
+	var h createHooks
+	h.start = func(m *Manager, _ context.Context, i int, _ StartOptions) (*StartResult, error) {
+		// The one next step after the boot: Bluetooth off, recorded as initialized.
+		if err := m.writeNextInitMeta(i, nil); err != nil {
+			return nil, err
+		}
+		return &StartResult{LogFile: `D:\r\logs\mas_1-next.log`}, nil
 	}
-	writeNextEngine(t, m.Root, spec)
+	h.install(t)
+	createCheck = (*Manager).checkCreated // the next setup's own check
 
 	info, err := m.Create(ctx, CreateRequest{Engine: engine.Next})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Engine != "next" || info.Status != StatusCreateFailed || info.Creation != creationFailed ||
-		info.Initialized || !strings.Contains(info.CreationError, "这个版本还不能初始化新引擎的实例") {
-		t.Fatalf("info = %+v, want a next instance waiting for its init", info)
+	if info.Engine != "next" || info.Status != StatusOffline || info.Creation != "" || !info.Initialized {
+		t.Fatalf("info = %+v, want a next instance set up and stopped", info)
 	}
-	if info.Config.MemoryMB != 6144 {
-		t.Errorf("memory = %d", info.Config.MemoryMB)
+	if h.stopped != 1 {
+		t.Errorf("the setup shut down %d times, want 1", h.stopped)
 	}
-	if info.Config.DataDiskMode != avd.DataDiskManual {
-		t.Errorf("data disk mode = %q, want a fixed disk", info.Config.DataDiskMode)
+	if len(h.opts) != 1 || !h.opts[0].creating {
+		t.Fatalf("setup boot options %+v", h.opts)
+	}
+	if meta := m.Root.InstanceMeta(info.Index); meta == nil || meta.Get("creationState") != nil ||
+		meta.Get("creationError") != nil {
+		t.Fatal("creation keys left in mas-avd.json")
+	}
+	if v, _ := m.Root.InstanceMeta(info.Index).Get("engine").Str(); v != "next" {
+		t.Errorf("engine key = %q", v)
 	}
 	entries, err := os.ReadDir(info.Path)
 	if err != nil {
@@ -66,23 +89,11 @@ func TestCreateNextStopsAtFiles(t *testing.T) {
 			t.Errorf("create made a data disk file %s; the engine makes it at its first boot", e.Name())
 		}
 	}
-	meta := m.Root.InstanceMeta(info.Index)
-	if v, _ := meta.Get("creationState").Str(); v != creationFailed {
-		t.Errorf("creationState = %q, want %q", v, creationFailed)
-	}
-	if v, _ := meta.Get(avd.DataDiskModeKey).Str(); v != avd.DataDiskManual {
-		t.Errorf("dataDiskMode = %q, want %q", v, avd.DataDiskManual)
-	}
-	if v, _ := meta.Get("engine").Str(); v != "next" {
-		t.Errorf("engine key = %q", v)
-	}
 }
 
-// TestNextBootEntriesRefused: until B4/B5, every entry that would boot (or
-// prepare a boot of) a next instance refuses before touching a file, overlay,
-// setting or marker: start, create --resume, the bridge (install / uninstall /
-// verify / restore) and the Play Store / KernelSU entries.
-func TestNextBootEntriesRefused(t *testing.T) {
+// TestCreateNextResume: a failed next setup leaves create_failed, and
+// create --resume runs it again (the B2 transitional refusal is gone).
+func TestCreateNextResume(t *testing.T) {
 	m, _ := opsTestManager(t)
 	ctx := context.Background()
 	t.Setenv(engine.PreviewEnv, "1")
@@ -90,43 +101,88 @@ func TestNextBootEntriesRefused(t *testing.T) {
 	if !ok {
 		t.Skip("the new engine is Windows-only")
 	}
-	if err := os.MkdirAll(filepath.Join(m.Root.RuntimeSDK(), spec.ImageSysdir), 0o755); err != nil {
-		t.Fatal(err)
+	nextImage(t, m, spec)
+
+	var h createHooks
+	h.start = func(*Manager, context.Context, int, StartOptions) (*StartResult, error) {
+		return &StartResult{LogFile: `D:\r\logs\mas_1-next.log`}, nil
 	}
-	writeNextEngine(t, m.Root, spec)
-	created, err := m.Create(ctx, CreateRequest{Engine: engine.Next})
+	h.check = errs.New(errs.NotReady, "没做完：首次初始化")
+	h.install(t)
+
+	i := 6
+	_, err := m.Create(ctx, CreateRequest{Engine: engine.Next, Index: &i})
+	if err == nil || !strings.Contains(err.Error(), "新建失败") {
+		t.Fatalf("the setup should have failed: %v", err)
+	}
+	early, infoErr := m.Info(ctx, i)
+	if infoErr != nil || early.Creation != creationFailed || early.Status != StatusCreateFailed {
+		t.Fatalf("after the failure: %+v, %v", early, infoErr)
+	}
+
+	h.check = nil
+	h.start = func(m *Manager, _ context.Context, i int, _ StartOptions) (*StartResult, error) {
+		if err := m.writeNextInitMeta(i, nil); err != nil {
+			return nil, err
+		}
+		return &StartResult{LogFile: `D:\r\logs\mas_1-next2.log`}, nil
+	}
+	done, err := m.Create(ctx, CreateRequest{Index: &i, Resume: true})
+	if err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	if done.Status != StatusOffline || done.Creation != "" || !done.Initialized {
+		t.Fatalf("after resume: %+v", done)
+	}
+}
+
+// TestRequireBootableEngine: the preview switch and the host gate the new
+// engine's boot; an unknown engine never boots.
+func TestRequireBootableEngine(t *testing.T) {
+	t.Setenv(engine.PreviewEnv, "1")
+	in := &avd.Instance{Index: 1, Engine: engine.Next}
+	if _, ok := engine.For(engine.Next); ok {
+		if err := requireBootableEngine(in); err != nil {
+			t.Errorf("next on a supported host: %v", err)
+		}
+	} else if err := requireBootableEngine(in); errs.CodeOf(err) != errs.Unsupported {
+		t.Errorf("next on an unsupported host: %v", err)
+	}
+	t.Setenv(engine.PreviewEnv, "")
+	if err := requireBootableEngine(in); errs.CodeOf(err) != errs.Unsupported ||
+		!strings.Contains(err.Error(), "预览") {
+		t.Errorf("preview off: %v", err)
+	}
+	if err := requireBootableEngine(&avd.Instance{Index: 1, Engine: engine.Kind("mystery")}); errs.CodeOf(err) != errs.Unsupported {
+		t.Errorf("unknown engine: %v", err)
+	}
+	if err := requireBootableEngine(&avd.Instance{Index: 1}); err != nil {
+		t.Errorf("classic: %v", err)
+	}
+}
+
+// TestNextUnsupportedEntriesRefused: the execution bridge, Play Store and
+// KernelSU stay refused for the new engine (the boot itself is B5's now).
+func TestNextUnsupportedEntriesRefused(t *testing.T) {
+	m, _ := opsTestManager(t)
+	ctx := context.Background()
+	t.Setenv(engine.PreviewEnv, "1")
+	spec, ok := engine.For(engine.Next)
+	if !ok {
+		t.Skip("the new engine is Windows-only")
+	}
+	nextImage(t, m, spec)
+	created, err := m.Create(ctx, CreateRequest{Engine: engine.Next, filesOnly: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	i := created.Index
-	metaBefore, err := os.ReadFile(m.Root.MetadataPath())
-	if err != nil {
-		t.Fatal(err)
-	}
-	lockKinds := []string{"start", "stop", "bridge"}
-	locksBefore := map[string]bool{}
-	for _, kind := range lockKinds {
-		locksBefore[kind] = fileOrDirExists(m.lockPath(i, kind))
-	}
 	check := func(name string, err error, want string) {
 		t.Helper()
 		if errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want Unsupported with %q", name, err, want)
 		}
 	}
-
-	_, err = m.Start(ctx, i, StartOptions{})
-	check("start", err, "这个版本还不能开新引擎的实例")
-	for _, kind := range lockKinds {
-		if got := fileOrDirExists(m.lockPath(i, kind)); got != locksBefore[kind] {
-			t.Errorf("start changed the %s lock (before %v, after %v)", kind, locksBefore[kind], got)
-		}
-	}
-
-	idx := i
-	_, err = m.Create(ctx, CreateRequest{Engine: engine.Next, Index: &idx, Resume: true})
-	check("create --resume", err, "这个版本还不能初始化新引擎的实例")
-
 	for _, action := range []string{"install", "uninstall", "verify", "restore"} {
 		_, err := m.Bridge(ctx, i, action)
 		check("bridge "+action, err, "新引擎第一版不支持执行桥")
@@ -137,17 +193,8 @@ func TestNextBootEntriesRefused(t *testing.T) {
 	if m.Root.InstanceMeta(i).Has(bridgeMetaKey) {
 		t.Error("bridge wrote its setting")
 	}
-
 	check("play store", m.PlayStoreCheck(i, "install"), "Google Play 商店")
 	check("kernelsu", m.KernelSUCheck(i, "install"), "KernelSU")
-
-	metaAfter, err := os.ReadFile(m.Root.MetadataPath())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(metaAfter) != string(metaBefore) {
-		t.Errorf("metadata changed:\n got %s\nwant %s", metaAfter, metaBefore)
-	}
 }
 
 // TestInvalidEngineEntriesRefused: instances.<i>.engine that is there but not a
