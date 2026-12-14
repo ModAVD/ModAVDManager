@@ -434,6 +434,10 @@ func TestRegionalReadUsesUnprivilegedProperties(t *testing.T) {
 	if strings.Count(string(b), "getprop persist.sys.locale") != 7 || !strings.Contains(string(b), "persist.sys.timezone") {
 		t.Fatalf("missing property queries: %s", b)
 	}
+	// The API 37 image has persist.sys.locale empty too: the same command must fall back to ro.product.locale.
+	if !strings.Contains(string(b), "getprop ro.product.locale") {
+		t.Fatalf("language query lost its ro.product.locale fallback: %s", b)
+	}
 	// Offline and busy instances do not query their regional properties.
 	if err := os.WriteFile(log, nil, 0o644); err != nil {
 		t.Fatal(err)

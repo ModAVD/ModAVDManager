@@ -74,6 +74,19 @@ func (m *Manager) SetDiagnostics(ctx context.Context, i int, enabled bool) (*Dia
 	if err := requireWindows(); err != nil {
 		return nil, err
 	}
+	in, err := m.instance(i)
+	if err != nil {
+		return nil, err
+	}
+	// No diagnostic log step runs on an engine without it (afterBootNext):
+	// refuse both on and off before anything is persisted or cleaned up.
+	spec, err := strictEngine(in)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireEngineFeature(spec, spec.Features.Diagnostics, "诊断模式"); err != nil {
+		return nil, err
+	}
 	cleanup, err := m.persistDiagnostics(ctx, i, enabled)
 	if err != nil {
 		return cleanup, err

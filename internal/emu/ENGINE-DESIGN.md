@@ -324,7 +324,7 @@ func opsFor(k engine.Kind) engineOps
 
 ### 3.3c 新引擎首个版本做哪些开机后步骤（B5 已定）
 
-初始化和每次开机后的步骤都按引擎逐个决定。新类型第一版只做上机验证过的最小一步；拿不准的一律不做，标「等上机验证」，上机确认后再打开。实现上 `afterBoot` 对新类型直接走 `afterBootNext`（`internal/emu/afterboot_next.go`），不进入下面的经典步骤表。
+初始化和每次开机后的步骤都按引擎逐个决定。新类型只做上机验证过的步骤；拿不准的一律不做，标「等上机验证」，上机确认后再打开。实现上 `afterBoot` 对新类型直接走 `afterBootNext`（`internal/emu/afterboot_next.go`），不进入下面的经典步骤表。
 
 | 步骤（函数） | 新类型 | 理由 |
 | --- | --- | --- |
@@ -336,13 +336,14 @@ func opsFor(k engine.Kind) engineOps
 | 客体库补丁（`earlyGuestFixes` / `ensureGuestFixes` / `bakeGuestFixes`） | 不做经典的库补丁；做 linker64 符号名副本（`EnsureLinkerAlias`，每次开机挂一次） | 经典补丁按 API 34 x86_64 镜像的原文件哈希选，新镜像对不上；新镜像的补丁是 B11 的 linker 这一步（ModAVD/ModAVD#580），挂载不跨重启，所以每次开机都重新挂。 |
 | 执行桥（`setupBridgeGames`、`setupNoSigsegv`、桥的安装/更新） | 不做 | 新引擎第一版不支持执行桥。 |
 | Play 商店、KernelSU | 不做 | 新引擎第一版不支持。 |
-| 桌面（`installLauncher`、`ensureListLauncher`、卸载 Pixel 桌面、`showListHome`） | 不做（等上机验证） | 新镜像的桌面和权限还不清楚。 |
+| 桌面（`installLauncher`、`ensureListLauncher`、卸载 Pixel 桌面、`showListHome`） | 做 | API 37 镜像的桌面就是 Pixel Launcher，包名和 API 34 相同（上机读到），装列表桌面、设默认、卸 Pixel 的命令照经典；预装应用表只停用镜像里确实有的包。 |
 | 宿主输入法（`setupHostIme`、`setupGuestInstaller`） | 不做（等上机验证） | 输入法通道在新引擎上没验证过。 |
-| 语言/时区（`applyRegional`、`applyZoneOnce`） | 不做（等上机验证） | 新镜像的属性还不清楚。 |
+| 语言/时区（`applyRegional`、`applyZoneOnce`） | 做 | 语言经 `updatePersistentConfiguration` 写入，时区在启动时经 `-timezone` 设一次；API 37 上 `persist.sys.locale` 为空、语言在 `ro.product.locale`（上机事实），读语言已有这个回退。 |
 | 通知音、静默通知（`setupNotificationSound`、`setupQuietNotifications`） | 不做（等上机验证） | 经典调优，没在新引擎上验证。 |
 | 按应用代理（`setupAppProxy`） | 不做（等上机验证） | 代理守护进程和客体 ABI 相关，B11 再按镜像看。 |
 | 直通链、Vulkan 模式、资源监视（`setDirectChain`、`reportDirectChain`、`setupVulkanMode`、`setupResWatch`） | 不做（等上机验证） | 经典调优，依赖客体里的东西。 |
-| 启动预读、应用保活、方向、时钟源、日志（`setupLaunchPrefetch`、`setupAppKeepalive`、`setupOrientation`、`recordClocksource`、`applyDiagnosticGuest`、`ensureLogcat`） | 不做（等上机验证） | 经典调优/日志，没在新引擎上验证。 |
+| 方向（`setupOrientation`） | 做 | `wm user-rotation` / `wm fixed-to-user-rotation` 在 API 37 上可用（上机读到 `free` / `default`），结果和经典一致；标题栏点旋转的回调不在这一轮。 |
+| 启动预读、应用保活、时钟源、日志（`setupLaunchPrefetch`、`setupAppKeepalive`、`recordClocksource`、`applyDiagnosticGuest`、`ensureLogcat`） | 不做（等上机验证） | 经典调优/日志，没在新引擎上验证。 |
 | 宿主调度调优、idlepoll（`tuneHostScheduling`、`setupIdlepoll`） | 不做（等上机验证） | 只动宿主上的 qemu，风险低，但没在新引擎上验证过。 |
 | 截图共享内存（`shot`） | 不做（等上机验证） | 新引擎的共享内存（A8，§7.6）还没做。 |
 | 磁盘：数据盘空间、自动 trim、下载盘、预读（`checkDataSpace`、`autoTrim`、`setupDownloadDisk`、`startDataPrefetch`） | 不做 | 磁盘工具第一版全关（§7.10，B10）。 |
@@ -395,7 +396,7 @@ func opsFor(k engine.Kind) engineOps
 | `internal/emu/dldisk.go:58` | `setupDownloadDisk` | 只看宿主 Windows | 再看引擎能力 | B10 |
 | `internal/emu/prefetch.go` / `dataprefetch.go` | 数据盘预读 | 经典盘 | 按能力 | B10 |
 | `internal/emu/clone.go:77-82` | `cloneSkipFiles` / `cloneMetaDrop` | 经典文件；可能丢键 | 保留 `engine` 键；按引擎跳过文件 | B2 |
-| `internal/emu/clone.go:180-219` | `cloneBacking` | qemu-img 处理 | 只在同类型之间克隆；新引擎第一版拒绝 | B2 |
+| `internal/emu/clone.go:180-219` | `cloneBacking` | qemu-img 处理 | 新引擎第一版不支持复制（克隆出来的实例开不了机，原因待查）；经典只在同类型之间克隆 | B2 |
 | `internal/emu/crud.go:28-170` | `Create` | 经典选项 | 引擎请求；新引擎先补镜像；非法选项早拒 | B2 |
 | `internal/emu/crud.go:286-398` | `Update` | 内存/数据盘 | 引擎不可改；新引擎数据盘操作拒绝 | B2/B10 |
 | `internal/emu/crud.go:399` | `Delete` | 删目录 | 按引擎清理 | B2 |
@@ -535,7 +536,7 @@ func opsFor(k engine.Kind) engineOps
 - `engine.Spec` 的新引擎数据；`root.InstanceEngineKey`；`instanceKeyOrder`。
 - `avd.Instance.Engine`、`avd.Create` 的 `Engine` 选项、按引擎的 target/镜像/`ramSize`/`trampoline.force_version`；非经典才写元数据。
 - 内存选项按引擎；新引擎只在配置里写数据盘大小，盘由引擎第一次开机自己建，管理器建完核对（§7.4）。
-- 克隆只在同类型之间，`engine` 键必须跟着复制。
+- 新引擎第一版不支持复制（克隆出来的实例开不了机，原因待查）；经典克隆只在同类型之间，`engine` 键必须跟着复制。
 - 新类型建完文件后，实例是「新建还没做完（等初始化）」，不是普通的已关机实例：复用经典新建被打断时的状态和 `create --resume`；`--resume` 对新类型报「这个版本还不能初始化新引擎的实例」，B5 接上开机后再按经典在新建流程里初始化（§7.17）。
 - 新类型没有数据盘容量时，元数据默认记固定容量，不记 `auto`（新引擎不支持自动扩盘）；经典逻辑不动。
 - 任何会让新类型实例开机的入口在 B4、B5 完成之前都拒绝，报「这个版本还不能开新引擎的实例」，且在动文件、覆盖层、状态之前拒绝。
@@ -668,7 +669,7 @@ func opsFor(k engine.Kind) engineOps
 | # | PR | 内容 | 主要文件 | 依赖 |
 | --- | --- | --- | --- | --- |
 | 1 | 引擎类型骨架 | `engine.Spec`/`Kind`/`Of`/`For` 只有经典；`avd.Instance.Engine` 只读；`emu.engineOps` + `classicOps`；金样测试；**不写任何新键、不暴露新引擎** | `internal/engine/engine.go`、`internal/engine/engine_test.go`、`internal/avd/avd.go`、`internal/root/root.go`（只加常量/键序）、`internal/emu/engine.go`、`internal/emu/classic_golden_test.go`、`internal/avd/classic_golden_test.go` | 无 |
-| 2 | B2 引擎标记和建实例 | 新引擎 spec、`CreateOptions.Engine`、按引擎模板、内存、数据盘交给引擎、克隆同类型、参数透传 | `internal/engine/`、`internal/avd/avd.go`、`internal/emu/crud.go`、`internal/emu/clone.go`、`internal/emu/types.go`、`internal/cli/commands.go`、`internal/mcp/tools.go`、`internal/ui/handlers.go` | 1 |
+| 2 | B2 引擎标记和建实例 | 新引擎 spec、`CreateOptions.Engine`、按引擎模板、内存、数据盘交给引擎、复制（新引擎第一版不支持）、参数透传 | `internal/engine/`、`internal/avd/avd.go`、`internal/emu/crud.go`、`internal/emu/clone.go`、`internal/emu/types.go`、`internal/cli/commands.go`、`internal/mcp/tools.go`、`internal/ui/handlers.go` | 1 |
 | 3 | B3 组件和自编版判定 | 组件表、按需镜像、自编标记 | `internal/root/platform.go`、`internal/root/root.go`、`internal/root/components.go`、`internal/components/*.go`、`internal/emu/check.go`、`internal/update/pkg.go` | 2 |
 | 4 | B4 启动参数和环境 | 参数分派、环境、内存/lowram | `internal/emu/launch.go`、`internal/emu/launch_next.go`（新）、`internal/emu/syncio.go`、`internal/emu/launch_test.go` | 2 |
 | 5 | B5 进程认领、状态和关机 | 认领、状态、关机语义 | `internal/adb/identity.go`、`internal/adb/adb.go`、`internal/emu/manager.go`、`internal/emu/status.go`、`internal/emu/stop.go`、`internal/emu/start.go` | 4 |
@@ -757,6 +758,8 @@ func opsFor(k engine.Kind) engineOps
 ### 7.13 克隆跨类型
 
 **已定：拒绝，只能同类型**（做法 A）。允许并转换（做法 B）要重建磁盘、改镜像路径，等于迁移，不是克隆。
+
+**新引擎第一版不支持复制**：克隆出来的实例开不了机（引擎一进客体就连续报 `WHPX: Unexpected VP exit code 4`，约 11 秒后退出；磁盘和源逐字节相同，原因待查），所以引擎能力里「能不能复制」对新引擎是关的，命令行、HTTP 和界面都不给这个操作，以后查清了再开。经典引擎照旧，只在同类型之间复制。
 
 ### 7.14 `trampoline.force_version` 什么时候写
 

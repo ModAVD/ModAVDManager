@@ -216,6 +216,20 @@ func TestCancelCreateJob(t *testing.T) {
 	}
 }
 
+func TestCanceledJobKeepsPartialResult(t *testing.T) {
+	h := newHarness(t, nil)
+	j, err := h.s.startJob(kindGameImport, 3, func(context.Context, *job, backend) (any, error) {
+		return []emu.GameImportResult{{Package: "example.game", Incomplete: true, ResourcesDone: []string{"one"}}}, errs.New(errs.Canceled, "已取消")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := h.waitJob(j.ID, stateIs(stateCanceled))
+	if got.Result == nil {
+		t.Fatalf("the partial result was dropped: %+v", got)
+	}
+}
+
 // TestStartWithWindowAndFailedJob: the manager boots with the window only (no headless option, no restart, no
 // showing or hiding windows); emu's error becomes the job's.
 func TestStartWithWindowAndFailedJob(t *testing.T) {

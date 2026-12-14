@@ -9,10 +9,11 @@ package emu
 // The disks are copied whole, so the two never share a file. Inside an instance the data disk is a qcow2 overlay over
 // a base image next to it, named relatively (userdata-qemu.img.qcow2 -> userdata-qemu.img): copying the directory
 // keeps that chain inside the copy. A backing named by an absolute path inside the source directory is renamed to the
-// relative name in the copy (qemu-img rebase -u: same bytes, only the header changes). The system and vendor
-// overlays sit on the root's read-only system image like every instance's (the bridge keeps that path right,
-// bridge_backing.go); any other disk whose backing is outside the source directory is flattened into a standalone
-// image (qemu-img convert), so the copy never depends on someone else's file.
+// relative name in the copy (qemu-img rebase -u: same bytes, only the header changes). The overlays that sit on the
+// root's read-only system image (the classic system and vendor ones, the new engine's key disk: engine.Spec's
+// SharedOverlays) are copied whole with their backing; the new engine's key disk is checked first, since a copy
+// without its backing does not boot. Any other disk whose backing is outside the source directory is flattened into a
+// standalone image (qemu-img convert), so the copy never depends on someone else's file.
 //
 // Not copied: snapshots (every boot is cold), the emulator's per-launch files (hardware-qemu.ini and
 // emu-launch-params.txt, written again at each launch with the instance's own paths), lock files and leftovers of an
@@ -35,6 +36,7 @@ import (
 
 	"modavd/internal/avd"
 	"modavd/internal/bosskey"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
@@ -146,13 +148,9 @@ func insideDir(dir, path string) bool {
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
-// sharedSystemOverlay: the system and vendor overlays, whose backing is the root's read-only system image.
-func sharedSystemOverlay(rel string) bool {
-	return strings.EqualFold(rel, "system.img.qcow2") || strings.EqualFold(rel, "vendor.img.qcow2")
-}
-
-// clonePlan lists what to copy from src and how; need is the bytes the copy writes.
-func (m *Manager) clonePlan(ctx context.Context, src string) (files []cloneFile, need int64, err error) {
+// clonePlan lists what to copy from src and how; need is the bytes the copy writes. spec is the source instance's
+// engine and imageDir the directory of the root's read-only system images (config.ini's image.sysdir.1).
+func (m *Manager) clonePlan(ctx context.Context, src string, spec engine.Spec, imageDir string) (files []cloneFile, need int64, err error) {
 	err = filepath.WalkDir(src, func(path string, d fs.DirEntry, werr error) error {
 		if werr != nil {
 			return errs.Wrap(errs.Internal, werr, "读不了实例目录: "+werr.Error())
@@ -182,8 +180,14 @@ func (m *Manager) clonePlan(ctx context.Context, src string) (files []cloneFile,
 		}
 		f := cloneFile{rel: rel, size: fi.Size()}
 		f.alloc = cloneOccupied(path, f.size)
-		if strings.EqualFold(filepath.Ext(rel), ".qcow2") && !sharedSystemOverlay(rel) {
-			if err := m.cloneBacking(ctx, src, &f); err != nil {
+		if strings.EqualFold(filepath.Ext(rel), ".qcow2") {
+			if shared, ok := spec.Shared(rel); ok {
+				if shared.CheckBacking {
+					if err := m.cloneSharedBacking(ctx, src, &f, imageDir); err != nil {
+						return err
+					}
+				}
+			} else if err := m.cloneBacking(ctx, src, &f); err != nil {
 				return err
 			}
 		}
@@ -243,6 +247,46 @@ func (m *Manager) cloneBacking(ctx context.Context, src string, f *cloneFile) er
 	return nil
 }
 
+// cloneSharedBacking checks a shared overlay before the copy keeps it whole: its backing must be the root's read-only
+// image at imageDir\<image>, and that image must exist. A flattened key disk does not boot, so anything else refuses
+// the copy instead of falling back to convert.
+func (m *Manager) cloneSharedBacking(ctx context.Context, src string, f *cloneFile, imageDir string) error {
+	path := filepath.Join(src, f.rel)
+	info, err := m.cloneQemuImgInfo(ctx, path)
+	if err != nil {
+		return err
+	}
+	want := filepath.Join(imageDir, strings.TrimSuffix(filepath.Base(f.rel), filepath.Ext(f.rel)))
+	b := info.BackingFilename
+	if b == "" {
+		return errs.Newf(errs.PrecheckFailed, "%s 没有后备镜像，复制出来的副本开不了机", path).
+			WithAdvice("先补全系统镜像组件，再开机一次让覆盖层接上后备镜像")
+	}
+	if !filepath.IsAbs(b) {
+		b = filepath.Join(filepath.Dir(path), b)
+	}
+	b = filepath.Clean(b)
+	same := strings.EqualFold(b, filepath.Clean(want))
+	if !same {
+		// The root may be reached through a junction or another spelling: the
+		// same file by identity is still the standard image.
+		if sb, errB := os.Stat(b); errB == nil {
+			if sw, errW := os.Stat(want); errW == nil {
+				same = os.SameFile(sb, sw)
+			}
+		}
+	}
+	if !same {
+		return errs.Newf(errs.PrecheckFailed, "%s 的后备镜像是 %s，不是这台实例镜像目录里的 %s，不能复制", path, b, want).
+			WithAdvice("这个覆盖层要保留指向系统镜像的后备，拍平后副本开不了机")
+	}
+	if fi, err := os.Stat(want); err != nil || !fi.Mode().IsRegular() {
+		return errs.Newf(errs.PrecheckFailed, "%s 的后备镜像 %s 不存在，不能复制", path, want).
+			WithAdvice("先补全系统镜像组件")
+	}
+	return nil
+}
+
 func (m *Manager) cloneQemuImgInfo(ctx context.Context, image string) (*qemuImgInfoResult, error) {
 	so, se, code, err := cloneRunQemuImg(m, ctx, cloneQemuImgTimeout, "info", "--output=json", image)
 	if err != nil {
@@ -286,6 +330,15 @@ func (m *Manager) lockInstanceForClone(i int) (func(), error) {
 	return unlock, nil
 }
 
+// cloneSourceEngine reads instance i's engine for Clone through the same
+// strict read the write entries use (readInstanceEngine): an unreadable
+// mas-avd.json, an engine that is not a string, or one this version does not
+// know refuses the copy instead of being taken for classic. A variable for
+// tests.
+var cloneSourceEngine = func(m *Manager, i int) (engine.Kind, error) {
+	return readInstanceEngine(m, i, "没有复制")
+}
+
 // Clone copies stopped instance src into a new instance (see the top of this file). errs.Busy while src runs or is
 // being started, stopped, bridged, created or compacted; errs.PrecheckFailed when the volume has no room for the copy;
 // errs.Canceled when ctx ends (the half-made copy is removed).
@@ -297,10 +350,23 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 	if err != nil {
 		return nil, err
 	}
-	if _, err := avd.EngineSpec(in.Engine); err != nil {
+	// The source's engine, read strictly: an unreadable or unknown value is
+	// refused here rather than shown as classic like the list does.
+	kind, err := cloneSourceEngine(m, src)
+	if err != nil {
+		return nil, err
+	}
+	spec, err := avd.EngineSpec(kind)
+	if err != nil {
 		// The engine choice (the preview mechanism, when one is still behind it,
 		// and the host) is checked before any disk is copied (RegisterCopy
 		// checks again before it registers the copy).
+		return nil, err
+	}
+	// The engine's clone capability, before any copy starts: the new engine's
+	// first version does not support it (a cloned instance does not boot,
+	// ENGINE-DESIGN §7.13), and an unknown engine has no capabilities at all.
+	if err := requireEngineFeature(spec, spec.Features.Clone, "复制实例"); err != nil {
 		return nil, err
 	}
 	if err := m.notCreated(src, "不能复制"); err != nil {
@@ -327,7 +393,8 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 			WithAdvice(fmt.Sprintf("先 modavd stop %d，关机后再复制", src)), map[string]string{errs.Reason: "running"})
 	}
 
-	files, need, err := m.clonePlan(ctx, in.Dir)
+	imageDir := filepath.Join(m.Root.RuntimeSDK(), filepath.Clean(in.Config.Value("image.sysdir.1")))
+	files, need, err := m.clonePlan(ctx, in.Dir, spec, imageDir)
 	if err != nil {
 		return nil, err
 	}

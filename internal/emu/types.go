@@ -175,6 +175,8 @@ type EngineCaps struct {
 	// False for a value it does not know (engine.Unknown included): the page
 	// then offers nothing that would change the instance.
 	Known bool `json:"known"`
+	// Clone: an instance of this engine can be copied (ENGINE-DESIGN §7.13).
+	Clone bool `json:"clone"`
 	// Boot: this version can boot an instance of the engine (start.go's
 	// requireBootableEngine). False while the new engine's boot is still being
 	// connected: the page then shows 开机 as unavailable instead of sending a
@@ -187,6 +189,16 @@ type EngineCaps struct {
 	PlayStore       bool `json:"play_store"`
 	KernelSU        bool `json:"kernelsu"`
 	GuestLibPatches bool `json:"guest_lib_patches"`
+	// AppProxy, AppKeepalive and Diagnostics: the after-boot steps of the
+	// per-app proxy, app keepalive and diagnostic logs. The new engine's
+	// first version runs none of them, so their settings are refused
+	// there (afterBootNext).
+	AppProxy     bool `json:"app_proxy"`
+	AppKeepalive bool `json:"app_keepalive"`
+	Diagnostics  bool `json:"diagnostics"`
+	// GLES32: the reported OpenGL ES 3.2 switch (it needs the execution
+	// bridge's writable system image).
+	GLES32 bool `json:"gles32"`
 	// Disk says which data disk tools the engine supports.
 	Disk EngineDiskCaps `json:"disk"`
 	// Keymap: this version's key mapping works with the engine (it targets the
@@ -436,6 +448,7 @@ type StartResult struct {
 	launchWindow   bool
 	bridgeSnapshot *bridgeSnapshot
 	qemu           host.Process // the boot this result belongs to, including across a bridge restart
+	launcher       host.Process // the emulator.exe this call started, named until qemu registers
 }
 
 type StopOptions struct {
@@ -448,6 +461,9 @@ type StopOptions struct {
 	BeforeShutdown func()
 	// creating: the setup's own shutdown or bridge restart, while it holds the create lock.
 	creating bool
+	// expect: stop only this qemu (PID and creation time). When the instance was restarted since, nothing is
+	// shut down and the result's Method is "kept".
+	expect *host.Process
 }
 
 type StopResult struct {
@@ -455,8 +471,9 @@ type StopResult struct {
 	Name  string `json:"name"`
 	// Method: already_offline / graceful (Android shut down, qemu exited by itself) / sync_kill (graceful failed:
 	// sync, console kill) / console_kill (private adb unusable: console kill without sync) / launching_kill (qemu had
-	// only just been launched by a concurrent start, Android not booted, nothing to sync) / force (Force) — with
-	// "+terminate" appended when qemu had to be terminated in the end.
+	// only just been launched by a concurrent start, Android not booted, nothing to sync) / force (Force) / kept (the
+	// caller only expected another boot, which is gone: the running one was left alone) — with "+terminate"
+	// appended when qemu had to be terminated in the end.
 	Method string `json:"method"`
 	// Synced: a sync ran before qemu was ended (always true for graceful; for the new engine's graceful path, whose
 	// console kill only ends the process, the sync before it has to have succeeded; for sync_kill, the one before the

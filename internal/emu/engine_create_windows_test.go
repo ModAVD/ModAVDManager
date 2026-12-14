@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"modavd/internal/appproxy"
 	"modavd/internal/avd"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -47,8 +48,8 @@ func TestCreateNextRunsSetup(t *testing.T) {
 
 	var h createHooks
 	h.start = func(m *Manager, _ context.Context, i int, _ StartOptions) (*StartResult, error) {
-		// The one next step after the boot: Bluetooth off, recorded as initialized.
-		if err := m.writeNextInitMeta(i, nil); err != nil {
+		// The one next step after the boot: recorded as initialized.
+		if err := m.writeInitMeta(i, true, "", "", false, nil); err != nil {
 			return nil, err
 		}
 		return &StartResult{LogFile: `D:\r\logs\mas_1-next.log`}, nil
@@ -77,7 +78,7 @@ func TestCreateNextRunsSetup(t *testing.T) {
 		t.Errorf("engine key = %q", v)
 	}
 	if c := info.EngineCaps; c == nil || !c.Known || c.Bridge || c.PlayStore || c.KernelSU || c.GuestLibPatches ||
-		c.Disk.Compact || c.Disk.Grow || c.Keymap {
+		c.AppProxy || c.AppKeepalive || c.Diagnostics || c.GLES32 || c.Disk.Compact || c.Disk.Grow || c.Keymap {
 		t.Errorf("engine caps = %+v, want the new engine's (no optional feature)", c)
 	}
 	entries, err := os.ReadDir(info.Path)
@@ -122,7 +123,7 @@ func TestCreateNextResume(t *testing.T) {
 
 	h.check = nil
 	h.start = func(m *Manager, _ context.Context, i int, _ StartOptions) (*StartResult, error) {
-		if err := m.writeNextInitMeta(i, nil); err != nil {
+		if err := m.writeInitMeta(i, true, "", "", false, nil); err != nil {
 			return nil, err
 		}
 		return &StartResult{LogFile: `D:\r\logs\mas_1-next2.log`}, nil
@@ -162,8 +163,9 @@ func TestRequireBootableEngine(t *testing.T) {
 	}
 }
 
-// TestNextUnsupportedEntriesRefused: the execution bridge, Play Store and
-// KernelSU stay refused for the new engine (the boot itself is B5's now).
+// TestNextUnsupportedEntriesRefused: the execution bridge, Play Store,
+// KernelSU, per-app proxy, app keepalive, diagnostics and GLES 3.2 stay
+// refused for the new engine (the boot itself is B5's now).
 func TestNextUnsupportedEntriesRefused(t *testing.T) {
 	m, _ := opsTestManager(t)
 	ctx := context.Background()
@@ -196,6 +198,54 @@ func TestNextUnsupportedEntriesRefused(t *testing.T) {
 	}
 	check("play store", m.PlayStoreCheck(i, "install"), "Google Play 商店")
 	check("kernelsu", m.KernelSUCheck(i, "install"), "KernelSU")
+
+	// The entries whose after-boot step the new engine does not run: their
+	// settings are refused before anything is written, the proxy can still
+	// be read, and GLES 3.2 names the engine, not the missing bridge.
+	metaBefore, err := os.ReadFile(m.Root.MetadataPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	entriesBefore, err := os.ReadDir(created.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	on := true
+	if _, err := m.AppProxy(ctx, i); err != nil {
+		t.Errorf("app proxy read: %v", err)
+	}
+	_, err = m.SetAppProxy(ctx, i, appproxy.Change{Enabled: &on})
+	check("app proxy", err, "新引擎第一版不支持按应用走代理")
+	_, err = m.Update(ctx, i, UpdateRequest{AppKeepalive: &on})
+	check("app keepalive", err, "新引擎第一版不支持应用保活")
+	_, err = m.Update(ctx, i, UpdateRequest{Diagnostics: &on})
+	check("diagnostics", err, "新引擎第一版不支持诊断模式")
+	glesErr := m.GLES32Check(i, "on")
+	check("gles32", glesErr, "新引擎第一版不支持报告 GLES 3.2")
+	if strings.Contains(glesErr.Error(), "执行桥") {
+		t.Errorf("gles32 names the bridge, not the engine: %v", glesErr)
+	}
+	metaAfter, err := os.ReadFile(m.Root.MetadataPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(metaAfter) != string(metaBefore) {
+		t.Errorf("metadata changed:\n got %s\nwant %s", metaAfter, metaBefore)
+	}
+	entriesAfter, err := os.ReadDir(created.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := func(entries []os.DirEntry) []string {
+		out := make([]string, len(entries))
+		for k, e := range entries {
+			out[k] = e.Name()
+		}
+		return out
+	}
+	if !slices.Equal(names(entriesAfter), names(entriesBefore)) {
+		t.Errorf("instance folder changed: %v -> %v", names(entriesBefore), names(entriesAfter))
+	}
 }
 
 // TestInvalidEngineEntriesRefused: instances.<i>.engine that is there but not a

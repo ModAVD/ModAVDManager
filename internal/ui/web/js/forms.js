@@ -4,6 +4,7 @@ import { t, tNode, gap, semi, cap, enumComma } from './i18n.js';
 import { h, icon, btn, ibtn, showError, attr, setText } from './dom.js';
 import { api } from './api.js';
 import { S, update, subscribe, instance, lastJob, previewEngines } from './store.js';
+import { can } from './enginecaps.js';
 import { openDialog, toast } from './ui.js';
 import { quoted, label, ownTitle, defaultName, uptime, fmtBytes } from './format.js';
 import * as A from './actions.js';
@@ -406,6 +407,13 @@ export function openSettings(i, field) {
   const diagnostics = h('input', { type: 'checkbox', id: 's-diagnostics', checked: initDiagnostics, 'aria-describedby': 's-diagnostics-h' });
   const initKeepalive = cfg.app_keepalive === true;
   const keepalive = h('input', { type: 'checkbox', id: 's-keepalive', checked: initKeepalive, 'aria-describedby': 's-keepalive-h' });
+  const keepaliveRow = inputRow(t('应用保活'), h('span', { class: 'checkbox p-switch' }, keepalive),
+    hint(t('下次开机生效。关闭时，第三方应用退到后台满 60 秒后结束，切回前台会取消计时。'), 's-keepalive-h'));
+  const diagnosticsRow = inputRow(t('诊断模式'), h('span', { class: 'checkbox p-switch' }, diagnostics),
+    hint(t('立即生效。历史日志上限 4 GiB、客体内存最多增加 48 MiB；日志可能包含账号信息，仅保存在本机。'), 's-diagnostics-h'));
+  // The after-boot steps of these switches do not run on every engine: hide the row there, as the menu hides its items.
+  if (!can(inst0, 'appKeepalive')) for (const row of keepaliveRow) row.hidden = true;
+  if (!can(inst0, 'diagnostics')) for (const row of diagnosticsRow) row.hidden = true;
   const initSound = SOUND.some(([v]) => v === cfg.sound) ? cfg.sound : 'off';
   const sound = h('select', { class: 'select', id: 's-sound', name: 'sound', 'aria-describedby': 's-sound-h' },
     SOUND.map(([value, text]) => h('option', { value, text })));
@@ -442,10 +450,8 @@ export function openSettings(i, field) {
         disk.rows,
         inputRow(t('声音'), sound,
           hint(t('一直开启：带窗口和无头开机都有声音；只在带窗口时开启：无头开机（AUTO-MAS、脚本）不带声卡，省 CPU；不开启：都没有声音。下次开机生效，有声卡时会多占一些 CPU。'), 's-sound-h')),
-        inputRow(t('应用保活'), h('span', { class: 'checkbox p-switch' }, keepalive),
-          hint(t('下次开机生效。关闭时，第三方应用退到后台满 60 秒后结束，切回前台会取消计时。'), 's-keepalive-h')),
-        inputRow(t('诊断模式'), h('span', { class: 'checkbox p-switch' }, diagnostics),
-          hint(t('立即生效。历史日志上限 4 GiB、客体内存最多增加 48 MiB；日志可能包含账号信息，仅保存在本机。'), 's-diagnostics-h')),
+        keepaliveRow,
+        diagnosticsRow,
         boss.row),
       box,
       h('h3', { class: 'sec-title', text: t('实例信息') }), kv),

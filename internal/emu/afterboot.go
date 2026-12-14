@@ -103,7 +103,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	i := inst.Index
 	if inst.Engine == engine.Next {
 		// The new engine's setup is its own, much smaller one (afterboot_next.go).
-		return m.afterBootNext(ctx, inst, logPath, prog)
+		return m.afterBootNext(ctx, inst, mode, orientation, logPath, prog)
 	}
 	ports := m.Root.Ports()
 	port := ports.Console(i)
@@ -966,13 +966,18 @@ func parseStatusLines(out string) map[string]string {
 // A failure is only a warning, as before: a slow or dropped adb shell right after boot must not fail the start.
 // Each attempt holds the config lock for at most bootRotationTimeout, so a title-bar callback waiting for it
 // (root's 10-second lock wait) still gets through.
-func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orientation string) {
+// The error is the first failure for a caller that records it (the new engine's first-boot setup); the classic
+// path ignores it, since a slow or dropped adb shell right after boot must not fail the start there either.
+func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orientation string) error {
 	i := inst.Index
+	var firstErr error
 	if res := m.shell(ctx, i, "wm set-letterbox-style --isEducationEnabled false", 0); res.Code != 0 {
-		m.Log.Warnf("实例 %d 方向没设好: %s", i, "关信箱引导: "+tail(res.Out, 200))
+		why := "关信箱引导: " + tail(res.Out, 200)
+		m.Log.Warnf("实例 %d 方向没设好: %s", i, why)
+		firstErr = fmt.Errorf("实例 %d 方向没设好: %s", i, why)
 	}
 	if orientation == "" {
-		return // Only the letterbox setting is lost on a guest-only reboot.
+		return firstErr // Only the letterbox setting is lost on a guest-only reboot.
 	}
 	var (
 		rot   int
@@ -981,7 +986,7 @@ func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orie
 	)
 	for attempt := 1; attempt <= bootRotationAttempts; attempt++ {
 		if ctx.Err() != nil {
-			return
+			return firstErr
 		}
 		rot, fixed, err = m.applyBootRotation(ctx, inst, orientation)
 		if err == nil {
@@ -990,7 +995,7 @@ func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orie
 	}
 	if err != nil {
 		m.Log.Warnf("%s", err.Error())
-		return
+		return err
 	}
 	rotation := m.shell(ctx, i, "dumpsys window displays | grep -m1 -oE mDisplayRotation=ROTATION_[0-9]+", 0)
 	text := "横屏"
@@ -998,6 +1003,7 @@ func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orie
 		text = "竖屏"
 	}
 	m.Log.Infof("实例 %d 方向: %s，user_rotation=%d，fixed-to-user-rotation=%s，当前 %s", i, text, rot, fixed, parseRotation(rotation.Out))
+	return firstErr
 }
 
 const (

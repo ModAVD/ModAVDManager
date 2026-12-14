@@ -256,16 +256,17 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	if err != nil {
 		return nil, err
 	}
-	// The classic engine's regional and KernelSU arguments go before -qemu. The
-	// new engine takes neither: its own passthrough is empty in the first
-	// version, and its arguments have no -qemu to insert before.
-	var regionalEnv []string
+	// Both engines get regionalLaunch: it writes this boot's language/time-zone
+	// receipts, which the after-boot setup consumes (applyRegional, applyZoneOnce),
+	// and returns the -timezone argument. The classic engine's regional and
+	// KernelSU arguments go before -qemu. The new engine has no -qemu (its own
+	// passthrough is empty in the first version): -timezone is one of its own
+	// options and is appended.
+	regionalArgs, regionalEnv, err := m.regionalLaunch(i)
+	if err != nil {
+		return nil, err
+	}
 	if k != engine.Next {
-		regionalArgs, env, err := m.regionalLaunch(i)
-		if err != nil {
-			return nil, err
-		}
-		regionalEnv = env
 		if at := slices.Index(args, "-qemu"); at >= 0 {
 			args = slices.Insert(args, at, regionalArgs...)
 			if len(kernelSURamdisk) > 0 && kernelSURamdisk[0] != "" {
@@ -274,6 +275,8 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 				args = slices.Insert(args, slices.Index(args, "-qemu"), ksuArgs...)
 			}
 		}
+	} else {
+		args = append(args, regionalArgs...)
 	}
 	m.pruneLogs(i)
 	logPath, err := emulatorLogPath(m.Root.LogsDir(), inst.Name)
@@ -661,6 +664,13 @@ func (m *Manager) saveUserOrientation(i int, qemu host.Process, orientation stri
 // logTail is the last n non-empty lines of the emulator log joined by " | " (AUTO-MAS _log_tail), for the error when
 // emulator.exe exits before qemu shows up. Only the last 64 KiB are read.
 func logTail(path string, n int) string {
+	return logTailFrom(path, 0, n)
+}
+
+// logTailFrom is logTail over what was appended at or after from (a launch's
+// output, leaving an older log out). A file that did not grow past from has
+// nothing to show: its old content is not this run's.
+func logTailFrom(path string, from int64, n int) string {
 	if path == "" {
 		return ""
 	}
@@ -669,11 +679,17 @@ func logTail(path string, n int) string {
 		return ""
 	}
 	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || st.Size() <= from {
+		return ""
+	}
 	const window = 64 << 10
-	if st, err := f.Stat(); err == nil && st.Size() > window {
-		if _, err := f.Seek(st.Size()-window, io.SeekStart); err != nil {
-			return ""
-		}
+	start := from
+	if st.Size()-start > window {
+		start = st.Size() - window
+	}
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		return ""
 	}
 	b, err := io.ReadAll(f)
 	if err != nil {
@@ -689,6 +705,14 @@ func logTail(path string, n int) string {
 		lines = lines[len(lines)-n:]
 	}
 	return strings.Join(lines, " | ")
+}
+
+// logSize is path's size now, 0 when it does not exist or cannot be read.
+func logSize(path string) int64 {
+	if st, err := os.Stat(path); err == nil {
+		return st.Size()
+	}
+	return 0
 }
 
 // emulatorMemoryMarkers are what the emulator writes before it quits for lack of host memory: util/oslib-win32.c and

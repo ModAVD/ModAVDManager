@@ -15,6 +15,7 @@
   "只能在同类型之间复制：实例记录的是 %s，配置却是 %s": "Only instances of the same engine can be copied: the instance records %s but its configuration is %s",
   "可能有文件正被占用（实例还开着？）；关掉占用它的程序后再试": "A file may be in use (is the instance still running?); close the program using it and try again",
   "可能正被别的程序独占；关掉占用它的程序后再试": "It may be locked by another program; close the program using it and try again",
+  "复制实例": "Copy instance",
   "实例 %d 的引擎 %q 这一版不认识，不能修改设置": "This version does not know the engine %q of instance %d, so its settings cannot be changed",
   "实例 %s 已存在": "Instance %s already exists",
   "实例 %s 的配置读不出": "Cannot read the configuration of instance %s",

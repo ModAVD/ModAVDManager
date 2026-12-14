@@ -232,8 +232,10 @@ func TestNextUpdateKeepsPlainRAMAndRefusesDisk(t *testing.T) {
 	}
 }
 
-// TestRegisterCopySameEngineOnly: a copy keeps its engine, and a metadata
-// engine that does not match the copied config is refused (ENGINE-DESIGN §7.13).
+// TestRegisterCopySameEngineOnly: a copy keeps its engine, a metadata engine
+// that does not match the copied config is refused (ENGINE-DESIGN §7.13), and
+// an engine that cannot copy is refused at registration even though the entry
+// would have let it through.
 func TestRegisterCopySameEngineOnly(t *testing.T) {
 	r := nextRoot(t)
 	if _, err := Create(r, 3, CreateOptions{Engine: engine.Next, MemoryMB: 6144, CPU: 6,
@@ -255,7 +257,27 @@ func TestRegisterCopySameEngineOnly(t *testing.T) {
 	}
 
 	meta.Set(root.InstanceEngineKey, jsonord.NewString("next"))
+	// Registration checks the capability itself: an engine that cannot copy is
+	// not registered even when the entry would have let it through.
+	saved := registerCopySpec
+	t.Cleanup(func() { registerCopySpec = saved })
+	registerCopySpec = func(k engine.Kind) (engine.Spec, error) {
+		spec, err := EngineSpec(k)
+		spec.Features.Clone = false
+		return spec, err
+	}
+	_, err = RegisterCopy(r, 4, src, "", meta)
+	if errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "新引擎第一版不支持复制实例") {
+		t.Fatalf("incapable engine copy: %v", err)
+	}
+	if pathExists(IniPath(r, 4)) || r.HasInstanceMeta(4) {
+		t.Fatal("a refused copy was registered")
+	}
+	registerCopySpec = saved
 	if _, err := RegisterCopy(r, 4, src, "", meta); err != nil {
 		t.Fatalf("same engine copy: %v", err)
+	}
+	if in, err := Get(r, 4); err != nil || in.Engine != engine.Next {
+		t.Fatalf("registered copy: %+v %v", in, err)
 	}
 }

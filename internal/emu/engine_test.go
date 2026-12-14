@@ -119,7 +119,9 @@ func TestClassicSpecDataDisk(t *testing.T) {
 // value this version does not know has nothing at all.
 func TestEngineCaps(t *testing.T) {
 	classic := engineCaps(engine.Classic)
-	if !classic.Known || !classic.Boot || !classic.Resume || !classic.Bridge || !classic.PlayStore || !classic.KernelSU || !classic.GuestLibPatches || !classic.Keymap {
+	if !classic.Known || !classic.Clone || !classic.Boot || !classic.Resume || !classic.Bridge || !classic.PlayStore ||
+		!classic.KernelSU || !classic.GuestLibPatches || !classic.AppProxy || !classic.AppKeepalive || !classic.Diagnostics ||
+		!classic.GLES32 || !classic.Keymap {
 		t.Errorf("classic caps = %+v, want every feature", classic)
 	}
 	if !classic.Disk.Info || !classic.Disk.Compact || !classic.Disk.Trim || !classic.Disk.DownloadDisk || !classic.Disk.Grow {
@@ -133,9 +135,13 @@ func TestEngineCaps(t *testing.T) {
 	if !next.Known {
 		t.Fatal("next caps are not known")
 	}
-	if next.Bridge || next.PlayStore || next.KernelSU || next.GuestLibPatches || next.Keymap ||
+	if !next.Clone {
+		t.Errorf("next caps = %+v, want clone (the key disk keeps its backing)", next)
+	}
+	if next.Bridge || next.PlayStore || next.KernelSU || next.GuestLibPatches || next.AppProxy ||
+		next.AppKeepalive || next.Diagnostics || next.GLES32 || next.Keymap ||
 		next.Disk.Info || next.Disk.Compact || next.Disk.Trim || next.Disk.DownloadDisk || next.Disk.Grow {
-		t.Errorf("next caps = %+v, want no optional feature", next)
+		t.Errorf("next caps = %+v, want no other optional feature", next)
 	}
 	if want := []int{3072, 4096, 6144}; !slices.Equal(next.MemoryChoices, want) || next.DefaultMemoryMB != 6144 {
 		t.Errorf("next memory = %v, default %d, want %v / 6144", next.MemoryChoices, next.DefaultMemoryMB, want)
@@ -143,7 +149,8 @@ func TestEngineCaps(t *testing.T) {
 
 	for _, k := range []engine.Kind{engine.Unknown, "bogus"} {
 		c := engineCaps(k)
-		if c.Known || c.Boot || c.Resume || c.Bridge || c.PlayStore || c.KernelSU || c.GuestLibPatches || c.Keymap ||
+		if c.Known || c.Clone || c.Boot || c.Resume || c.Bridge || c.PlayStore || c.KernelSU || c.GuestLibPatches ||
+			c.AppProxy || c.AppKeepalive || c.Diagnostics || c.GLES32 || c.Keymap ||
 			c.Disk.Info || c.Disk.Compact || c.Disk.Trim || c.Disk.DownloadDisk || c.Disk.Grow || c.MemoryChoices != nil {
 			t.Errorf("engineCaps(%q) = %+v, want nothing", k, c)
 		}
@@ -171,7 +178,7 @@ func TestEngineCaps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"engine":"next"`, `"engine_caps":{`, `"known":true`, `"boot":`, `"resume":`, `"memory_choices":[3072,4096,6144]`} {
+	for _, want := range []string{`"engine":"next"`, `"engine_caps":{`, `"known":true`, `"clone":`, `"boot":`, `"resume":`, `"app_proxy":`, `"app_keepalive":`, `"diagnostics":`, `"gles32":`, `"memory_choices":[3072,4096,6144]`} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("next InstanceInfo JSON %s lacks %s", b, want)
 		}

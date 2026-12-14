@@ -96,3 +96,31 @@ test('activity shows compact cancellation while running and the result when done
   assert.equal(r.pill.text, '完成');
   assert.match(r.meta.text, /用时/);
 });
+
+test('an unfinished import says what is in the target and how a retry goes', () => {
+  const text = fmt.gameImportText([{
+    package: 'example.game', name: 'Example', apk_bytes: 100, resource_bytes: 200,
+    apk_hash: 'match', incomplete: true, error: '已取消',
+    resources_done: ['/sdcard/Android/data/example.game/files'],
+    resources_left: ['/sdcard/Android/obb/example.game/main.obb'], retry: 'safe',
+  }]);
+  assert.match(text, /安装包哈希一致/);
+  assert.match(text, /已写入资源：\/sdcard\/Android\/data\/example\.game\/files/);
+  assert.match(text, /未完成的资源：\/sdcard\/Android\/obb\/example\.game\/main\.obb/);
+  assert.match(text, /可以直接重试/);
+  const blocked = fmt.gameImportText([{ package: 'other.app', apk_hash: 'mismatch', incomplete: true, retry: 'overwrite' }]);
+  assert.match(blocked, /覆盖导入/);
+  assert.doesNotMatch(blocked, /可以直接重试/);
+});
+
+test('a canceled or unfinished comparison never suggests overwrite', () => {
+  for (const r of [
+    { package: 'canceled.app', error: '已取消', incomplete: true, retry: 'safe' },
+    { package: 'unfinished.app', error: 'sha256sum: I/O error', retry: 'safe' },
+  ]) {
+    const text = fmt.gameImportText([r]);
+    assert.doesNotMatch(text, /不同/);
+    assert.doesNotMatch(text, /覆盖/);
+    assert.match(text, /可以直接重试/);
+  }
+});

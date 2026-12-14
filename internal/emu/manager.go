@@ -405,27 +405,46 @@ func (m *Manager) stoppedQemuPath(i int) string {
 	return filepath.Join(m.Root.AvdHome(), "."+root.AvdName(i)+".last-stop")
 }
 
+// instanceAuxPrefix is what every auxiliary file of instance i under avd\ is
+// named with: ".mas_<i>.". The trailing dot is the boundary that keeps mas_1
+// from matching mas_10 or mas_12.
+func (m *Manager) instanceAuxPrefix(i int) string {
+	return "." + root.AvdName(i) + "."
+}
+
+// removeInstanceFile removes path only when it is one of instance i's own
+// auxiliary files under avd\. A path of another instance is never removed,
+// even when a caller computes it wrong: instance numbers are prefixes of each
+// other (1 of 10 and 12).
+func (m *Manager) removeInstanceFile(i int, path string) {
+	if !strings.EqualFold(filepath.Dir(path), m.Root.AvdHome()) ||
+		!strings.HasPrefix(filepath.Base(path), m.instanceAuxPrefix(i)) {
+		return
+	}
+	os.Remove(path)
+}
+
 // removeLockFiles deletes the lock files, the setup marker, create's progress / cancellation files, the clock source
-// record and the boot record (after Delete); best effort.
+// record and the boot record (after Delete); best effort. Only instance i's own files go (removeInstanceFile).
 func (m *Manager) removeLockFiles(i int) {
 	for _, kind := range []string{"start", "boot", "stop", "watch", "logcat", "bridge", "create", "proxy", "disk", "overlay", "overlaymark", "crash-copy", "window"} {
-		os.Remove(m.lockPath(i, kind))
+		m.removeInstanceFile(i, m.lockPath(i, kind))
 	}
-	os.Remove(m.stoppedQemuPath(i))
-	os.Remove(m.setupMarkerPath(i))
-	os.Remove(m.windowRecordPath(i))
-	os.Remove(m.readyPath(i))
-	os.Remove(m.overlayMarkPath(i))
-	os.Remove(m.createProgressPath(i))
-	os.Remove(m.bootProgressPath(i))
-	os.Remove(m.bootHistoryPath(i))
-	os.Remove(m.lockPath(i, bridgeTaskLock))
-	os.Remove(m.lockPath(i, bridgeBootLock))
-	os.Remove(m.createCancelPath(i))
-	os.Remove(m.guestLockPath(i))
-	os.Remove(m.localeBootPath(i))
-	os.Remove(m.zoneBootPath(i))
-	os.Remove(m.clocksourcePath(i))
+	m.removeInstanceFile(i, m.stoppedQemuPath(i))
+	m.removeInstanceFile(i, m.setupMarkerPath(i))
+	m.removeInstanceFile(i, m.windowRecordPath(i))
+	m.removeInstanceFile(i, m.readyPath(i))
+	m.removeInstanceFile(i, m.overlayMarkPath(i))
+	m.removeInstanceFile(i, m.createProgressPath(i))
+	m.removeInstanceFile(i, m.bootProgressPath(i))
+	m.removeInstanceFile(i, m.bootHistoryPath(i))
+	m.removeInstanceFile(i, m.lockPath(i, bridgeTaskLock))
+	m.removeInstanceFile(i, m.lockPath(i, bridgeBootLock))
+	m.removeInstanceFile(i, m.createCancelPath(i))
+	m.removeInstanceFile(i, m.guestLockPath(i))
+	m.removeInstanceFile(i, m.localeBootPath(i))
+	m.removeInstanceFile(i, m.zoneBootPath(i))
+	m.removeInstanceFile(i, m.clocksourcePath(i))
 	m.removeBootRecord(i)
 }
 
