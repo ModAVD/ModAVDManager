@@ -171,6 +171,7 @@ func init() {
 		"按 Google 仓库清单核对大小和 SHA-1），或者那五个文件本身（名字不限，逐个核对大小和 SHA-256；给文件夹就取里面同名的几个）；" +
 		"认不出或对不上的一律拒收，什么也不改；只读你的文件，不动它们。" +
 		"status 列出这五个文件在不在、从哪来（download / import），不把它算进必需组件。" +
+		"status 带 --engine next（预览功能）时列出新引擎自己的启动器、qemu、emulator-check.exe、自编标记和 API 37 镜像。" +
 		"不带参数时默认查看组件；source 查看或修改记住的下载源（auto、googledownloads_cn、tencent、google）。" +
 		"--json 时必须给 --accept-license（仅 fetch）。只有 Windows 有组件清单，darwin、linux 返回 unsupported。" +
 		"退出码：没同意许可协议是 2（license_declined），路径有中文、空间不够、不是 ModAVD 的文件夹是 4，" +
@@ -195,6 +196,7 @@ func init() {
 		// The new engine is a preview: its option is not shown in help while the switch is off (ENGINE-DESIGN §7.8).
 		createArgs = strings.Replace(createArgs, "[--no-bridge]", "[--no-bridge] [--engine classic|next]", 1)
 		optMemory.help = "内存：经典引擎 3072 / 4096 / 5120 / 6144 / 8192 MB，新引擎 3072 / 4096 / 6144 MB，也可写 6G"
+		componentsArgs = strings.Replace(componentsArgs, "[status]", "[status [--engine classic|next]]", 1)
 		componentsArgs = strings.Replace(componentsArgs, "[--play-store]", "[--play-store] [--engine classic|next]", 1)
 	}
 	commands = []*command{
@@ -644,6 +646,32 @@ type ComponentsStatusResult struct {
 	PlayStore components.PlayStoreStatus `json:"play_store"`
 	// KernelSU is the optional KernelSU component's five files (not one of Components: never counted as missing).
 	KernelSU components.KernelSUStatus `json:"kernelsu"`
+	// Next is the new engine's own state, only for --engine next. Absent
+	// otherwise, so a plain status (the classic list) is unchanged.
+	Next *NextEngineStatus `json:"next,omitempty"`
+}
+
+// NextEngineStatus is components status of the new engine itself: the files its
+// directory is made of (launcher, qemu, acceleration probe) and its self-built
+// marker with the reason a state is not OK.
+type NextEngineStatus struct {
+	Dir    string             `json:"dir"`
+	Files  []NextEngineFile   `json:"files"`
+	Marker EngineMarkerStatus `json:"marker"`
+}
+
+// NextEngineFile is one of the new engine's programs, relative to its directory.
+type NextEngineFile struct {
+	Name    string `json:"name"`
+	Present bool   `json:"present"`
+}
+
+// EngineMarkerStatus is the new engine's self-built marker as components
+// status shows it.
+type EngineMarkerStatus struct {
+	State   string `json:"state"`
+	OK      bool   `json:"ok"`
+	Problem string `json:"problem"`
 }
 
 // ComponentsSourceResult is `components source`: the saved per-user choice.
@@ -1478,6 +1506,9 @@ func runComponents(c *cmdCtx) (any, error) {
 	if action == "status" {
 		var given []string
 		for _, f := range fetchFlags {
+			if f.name == optEngine.name {
+				continue // status takes --engine too
+			}
 			if c.inv.isSet(f.name) {
 				given = append(given, "--"+f.name)
 			}
@@ -1486,12 +1517,29 @@ func runComponents(c *cmdCtx) (any, error) {
 			return nil, errs.Newf(errs.Usage, "%s 只用于 components fetch", strings.Join(given, "、")).
 				WithAdvice(findCommand("components").usageAdvice())
 		}
+		kind, err := engineOption(c.inv)
+		if err != nil {
+			return nil, err
+		}
 		r, err := c.deps.resolveRoot(c.inv.root)
 		if err != nil {
 			return nil, err
 		}
-		return &ComponentsStatusResult{Root: r.Dir, Components: emu.ComponentStatuses(r.Components()),
-			PlayStore: components.PlayStoreState(r), KernelSU: components.KernelSUState(r)}, nil
+		res := &ComponentsStatusResult{Root: r.Dir, Components: emu.ComponentStatuses(r.Components()),
+			PlayStore: components.PlayStoreState(r), KernelSU: components.KernelSUState(r)}
+		if kind == engine.Next {
+			next := &NextEngineStatus{Dir: r.EngineEmulatorDir()}
+			for _, f := range r.NextEngineFiles() {
+				next.Files = append(next.Files, NextEngineFile{Name: f.Name, Present: f.Present})
+			}
+			_, state := root.ReadEngineMarker(r.EngineEmulatorDir())
+			next.Marker = EngineMarkerStatus{
+				State: string(state), OK: state == root.EngineMarkerOK, Problem: state.CheckProblem(),
+			}
+			res.Next = next
+			res.Components = emu.ComponentStatuses(r.EngineComponents(root.NextEngineName))
+		}
+		return res, nil
 	}
 	if c.inv.boolOpt("kernelsu") {
 		for _, option := range fetchFlags {
@@ -1552,6 +1600,30 @@ func componentsSourceResult(s components.SourceSettings) *ComponentsSourceResult
 	return &ComponentsSourceResult{Source: source, Mirror: s.Mirror, MirrorURLs: urls, Configured: s.Set}
 }
 
+// engineOption reads --engine for components status and fetch: the classic
+// default, or the new engine when the preview switch is on and this host can
+// run it.
+func engineOption(inv *invocation) (engine.Kind, error) {
+	if !inv.isSet("engine") {
+		return engine.Classic, nil
+	}
+	kind, ok := engine.Parse(inv.strOpt("engine"))
+	if !ok {
+		return "", errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", inv.strOpt("engine"))
+	}
+	if kind == engine.Next {
+		spec, hostOK := engine.For(kind)
+		if spec.Features.PreviewOnly && !engine.PreviewEnabled() {
+			return "", errs.New(errs.Unsupported, "新引擎还是预览功能，还没有打开").
+				WithAdvice("设置环境变量 " + engine.PreviewEnv + "=1 后再试")
+		}
+		if !hostOK {
+			return "", errs.New(errs.Unsupported, "这台电脑上跑不了新引擎（新引擎第一版只支持 Windows）")
+		}
+	}
+	return kind, nil
+}
+
 // fetchOptions checks every option of components fetch (before the root is looked up) and wires the output: the
 // script's messages and progress lines go to the log, progress at most every 2 s like update; the license text and
 // the question are written whatever the log level (raw on stderr, or one log line each with --json).
@@ -1570,23 +1642,11 @@ func fetchOptions(c *cmdCtx) (components.Options, error) {
 	// --engine next is the new engine's component set (the API 37 image). It
 	// is a preview entry like create --engine: refused while the switch is
 	// off, and on hosts that cannot run the engine.
-	if inv.isSet("engine") {
-		kind, ok := engine.Parse(inv.strOpt("engine"))
-		if !ok {
-			return o, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", inv.strOpt("engine"))
-		}
-		if kind == engine.Next {
-			spec, hostOK := engine.For(kind)
-			if spec.Features.PreviewOnly && !engine.PreviewEnabled() {
-				return o, errs.New(errs.Unsupported, "新引擎还是预览功能，还没有打开").
-					WithAdvice("设置环境变量 " + engine.PreviewEnv + "=1 后再试")
-			}
-			if !hostOK {
-				return o, errs.New(errs.Unsupported, "这台电脑上跑不了新引擎（新引擎第一版只支持 Windows）")
-			}
-			o.EngineNext = true
-		}
+	kind, err := engineOption(inv)
+	if err != nil {
+		return o, err
 	}
+	o.EngineNext = kind == engine.Next
 	// --mirror / --mirror-url win. Otherwise the saved per-user source; with none saved, someone at a console is
 	// asked once (and the answer saved), while --accept-license (automation), --json and a stdin that is not a
 	// console (pipe, file, NUL) are never asked: they use the default order and save nothing.

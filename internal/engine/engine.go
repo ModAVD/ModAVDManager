@@ -95,6 +95,10 @@ type Spec struct {
 	QemuDir      string // classic "windows-x86_64" (under qemu\); the new engine's "bin" (qemu is not beside the launcher)
 	QemuHeadless string // classic only: qemu-system-x86_64-headless.exe
 
+	// AccelCheck is the hardware virtualization probe: the classic launcher's
+	// -accel-check, or the new engine's own emulator-check.exe accel.
+	AccelCheck AccelCheck
+
 	// Guest image.
 	TargetAPI   string
 	ImageSysdir string // image.sysdir.1, with the trailing separator
@@ -122,6 +126,16 @@ type Spec struct {
 	Screenshot ScreenshotMode
 	Disk       DiskOps
 	Features   Features
+}
+
+// AccelCheck is an engine's hardware virtualization probe.
+type AccelCheck struct {
+	Exe  string   // program, relative to the engine directory
+	Args []string // arguments
+	// Code: the output is framed (`accel:`, a return code, the explanation,
+	// `accel`) and a non-zero return code is a failure even when the text says
+	// usable. The classic engine keeps its old reading (exit code + "usable").
+	Code bool
 }
 
 // WindowMode is where the emulator's window comes from.
@@ -177,6 +191,7 @@ func classic() Spec {
 		Qemu:         p.QEMU,
 		QemuDir:      p.QemuDir,
 		QemuHeadless: p.QEMUHeadless,
+		AccelCheck:   AccelCheck{Exe: p.Emulator, Args: []string{"-accel-check"}},
 		TargetAPI:    p.TargetAPI,
 		ImageSysdir:  p.SystemImageDir + string(filepath.Separator),
 		ImageName:    p.SystemImageName,
@@ -207,7 +222,10 @@ func next() Spec {
 		Qemu:     root.NextEngineQemu,
 		// The real package keeps qemu under bin\, not beside the launcher
 		// (ENGINE-DESIGN §2.4).
-		QemuDir:     root.NextEngineQemuDir,
+		QemuDir: root.NextEngineQemuDir,
+		// The launcher has no -accel-check: the package ships a separate
+		// emulator-check.exe, whose framed output names a return code.
+		AccelCheck:  AccelCheck{Exe: root.NextEngineCheck, Args: []string{"accel"}, Code: true},
 		TargetAPI:   "android-37.0",
 		ImageSysdir: filepath.Join("system-images", "android-37.0", "google_apis", "x86_64") + string(filepath.Separator),
 		ImageName:   "系统镜像 Android 37.0 Google APIs x86_64",

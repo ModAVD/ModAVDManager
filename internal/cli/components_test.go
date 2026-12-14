@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"modavd/internal/components"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
@@ -91,6 +92,83 @@ func TestComponentsStatus(t *testing.T) {
 	res = h.run(t, nil, "components", "status")
 	if res.code != 0 || !strings.Contains(res.stdout, "✓ 平台工具（adb） 37.0.1") || !strings.Contains(res.stdout, "✗ 系统镜像 Android 14 Google APIs x86_64 未安装") {
 		t.Fatalf("human: %q", res.stdout)
+	}
+}
+
+// TestComponentsStatusEngineNext: --engine next is a preview option on status
+// too; with it the new engine's files, marker and API 37 image are listed, and
+// a plain status is unchanged (no next field).
+func TestComponentsStatusEngineNext(t *testing.T) {
+	t.Setenv(engine.PreviewEnv, "")
+	h := newHarness()
+	calls := new(int)
+	h.resolve = func(string) (*root.Root, error) { *calls++; return nil, nil }
+	res := h.run(t, nil, "--json", "components", "status", "--engine", "next")
+	e := envelope(t, res.stdout)["error"].(map[string]any)
+	if res.code != 4 || e["code"] != "unsupported" || !strings.Contains(e["message"].(string), "预览") || *calls != 0 {
+		t.Fatalf("preview off: exit %d %v, root looked up %d times", res.code, e, *calls)
+	}
+
+	t.Setenv(engine.PreviewEnv, "1")
+	r := componentsRoot(t)
+	dir := r.EngineEmulatorDir()
+	layout := testutil.WriteNextEngine(t, dir, root.NextEngineLauncher, root.NextEngineQemuRel)
+	marker, err := json.Marshal(root.EngineMarker{Version: "0.50.1", BaseCommit: "0123456789abcdef",
+		SHA256: map[string]string{root.NextEngineLauncher: layout.LauncherHash, root.NextEngineQemuRel: layout.QemuHash}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, root.EngineMarkerFile), marker, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	h = newHarness()
+	h.useRoot(r)
+	res = h.run(t, nil, "--json", "components", "status", "--engine", "next")
+	if res.code != 0 {
+		t.Fatalf("exit %d: %s %s", res.code, res.stdout, res.stderr)
+	}
+	data := envelope(t, res.stdout)["data"].(map[string]any)
+	next, ok := data["next"].(map[string]any)
+	if !ok || next["dir"] != dir {
+		t.Fatalf("next = %v", data["next"])
+	}
+	if files := next["files"].([]any); len(files) != 3 {
+		t.Errorf("files = %v", files)
+	} else {
+		for k, want := range []string{root.NextEngineLauncher, root.NextEngineQemuRel, root.NextEngineCheck} {
+			f := files[k].(map[string]any)
+			if f["name"] != want || f["present"] != true {
+				t.Errorf("file %d = %v, want %s present", k, f, want)
+			}
+		}
+	}
+	if mk := next["marker"].(map[string]any); mk["ok"] != true || mk["state"] != "ok" || mk["problem"] != "" {
+		t.Errorf("marker = %v", mk)
+	}
+	ids := map[string]string{}
+	for _, c := range data["components"].([]any) {
+		cm := c.(map[string]any)
+		ids[cm["id"].(string)] = cm["name"].(string)
+	}
+	if ids["system-image"] != root.NextSystemImageName || ids["emulator"] != root.EmulatorName {
+		t.Errorf("components = %v", ids)
+	}
+
+	res = h.run(t, nil, "components", "status", "--engine", "next")
+	if res.code != 0 || !strings.Contains(res.stdout, "新引擎（") || !strings.Contains(res.stdout, "自编标记：✓ ok") ||
+		!strings.Contains(res.stdout, "系统镜像 Android 37.0") {
+		t.Fatalf("human: %q", res.stdout)
+	}
+
+	// Without --engine the result is the classic one, as before.
+	res = h.run(t, nil, "--json", "components", "status")
+	data = envelope(t, res.stdout)["data"].(map[string]any)
+	if _, ok := data["next"]; ok {
+		t.Errorf("plain status has a next field: %v", data)
+	}
+	if len(data["components"].([]any)) != 6 {
+		t.Errorf("plain status components = %v", data["components"])
 	}
 }
 

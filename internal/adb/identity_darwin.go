@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"modavd/internal/host"
 	"modavd/internal/root"
@@ -156,6 +157,16 @@ func runLockHeldBy(avdDir string, p host.Process) bool {
 	}
 	pid, err := strconv.ParseUint(strings.TrimRight(string(b), "\x00\r\n \t"), 10, 32)
 	return err == nil && uint32(pid) == p.PID
+}
+
+// RunLockHeldBy reports whether process pid, started at started, holds the emulator's run lock of AVD directory
+// avdDir: runLockHeldBy, the check QemuBelongsTo uses, for callers that have already matched the process to the
+// instance themselves (the problem report's evidence B). A host where the lock cannot be read reports false.
+func RunLockHeldBy(avdDir string, pid uint32, started time.Time) bool {
+	if pid == 0 || started.IsZero() {
+		return false
+	}
+	return runLockHeldBy(avdDir, host.Process{PID: pid, Created: uint64(started.UnixMicro())})
 }
 
 // The new engine is Windows-only in this version (engine.For): there is nothing to
