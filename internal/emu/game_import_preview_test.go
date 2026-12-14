@@ -222,31 +222,69 @@ func localPlayers(players []gamesource.Player) (locals []int) {
 	return locals
 }
 
+// importSourceList, the whole of the filtering by the target's engine, needs no
+// root and no platform: it runs everywhere.
+func TestImportSourceList(t *testing.T) {
+	external := []gamesource.Player{
+		{Source: gamesource.Source{Kind: "mumu", Index: 0}, Name: "MuMu"},
+		{Source: gamesource.Source{Kind: "ldplayer", Index: 1}, Name: "LDPlayer"},
+	}
+	instances := []InstanceInfo{
+		{Index: 1, Title: "one"},
+		{Index: 2, Title: "two", Engine: string(engine.Next)},
+		{Index: 3, Title: "three", Engine: string(engine.Classic)}, // only an instance without the engine key is taken as classic
+		{Index: 4, Title: "four"},
+	}
+	for _, tc := range []struct {
+		name   string
+		target engine.Kind
+		inst   []InstanceInfo
+		locals []int
+	}{
+		{"new-engine target lists the classic instances", engine.Next, instances, []int{1, 4}},
+		{"new-engine target, no instances", engine.Next, nil, nil},
+		{"classic target lists none", engine.Classic, instances, nil},
+		{"unset engine counts as classic", "", instances, nil},
+		{"unknown engine lists none", engine.Kind("bogus"), instances, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := slices.Clone(external)
+			got := importSourceList(tc.target, external, tc.inst)
+			if !slices.Equal(got[:len(external)], external) {
+				t.Fatalf("the external sources come first and whole: %+v", got)
+			}
+			if locals := localPlayers(got); !slices.Equal(locals, tc.locals) {
+				t.Fatalf("local sources = %v, want %v", locals, tc.locals)
+			}
+			if len(got) != len(external)+len(tc.locals) {
+				t.Fatalf("got %d sources: %+v", len(got), got)
+			}
+			if !slices.Equal(external, before) {
+				t.Fatalf("the external list was changed: %+v", external)
+			}
+		})
+	}
+	got := importSourceList(engine.Next, external, instances)
+	if p := got[2]; p.Kind != "modavd" || p.Index != 1 || p.Name != "one" {
+		t.Fatalf("local source = %+v", p)
+	}
+}
+
 // The source list follows the import's target: a classic target (or none) sees
-// the MuMu and LDPlayer sources only, a new-engine target also sees this root's
-// classic instances (not its new-engine ones).
-func TestSourcePlayersFollowTheTargetEngine(t *testing.T) {
+// the MuMu and LDPlayer sources only, read through the real entry (the
+// new-engine side, which enumerates this root's instances, is in
+// game_import_preview_windows_test.go: the instance listing is Windows-only).
+func TestSourcePlayersClassicOrNoTargetListExternalOnly(t *testing.T) {
 	external := fakeExternalSources(t)
-	m, _ := previewTestManager(t, 1, 2, 3, 4)
+	m, _ := previewTestManager(t, 1, 2, 3)
 	markPreviewTestEngine(t, m, 3, engine.Next)
-	markPreviewTestEngine(t, m, 4, engine.Next)
-	ctx := context.Background()
 	for _, target := range []int{noImportTarget, 1, 2} {
-		got, err := m.SourcePlayers(ctx, target)
+		got, err := m.SourcePlayers(context.Background(), target)
 		if err != nil {
 			t.Fatalf("target %d: %v", target, err)
 		}
 		if !slices.Equal(got, external) {
 			t.Fatalf("target %d (classic or none): sources = %+v, want the external ones only", target, got)
-		}
-	}
-	for _, target := range []int{3, 4} {
-		got, err := m.SourcePlayers(ctx, target)
-		if err != nil {
-			t.Fatalf("target %d: %v", target, err)
-		}
-		if !slices.Equal(got[:len(external)], external) || !slices.Equal(localPlayers(got), []int{1, 2}) {
-			t.Fatalf("target %d (new engine): sources = %+v, want the external ones and local 1, 2", target, got)
 		}
 	}
 }
