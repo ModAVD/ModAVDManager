@@ -256,16 +256,17 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	if err != nil {
 		return nil, err
 	}
-	// The classic engine's regional and KernelSU arguments go before -qemu. The
-	// new engine takes neither: its own passthrough is empty in the first
-	// version, and its arguments have no -qemu to insert before.
-	var regionalEnv []string
+	// Both engines get regionalLaunch: it writes this boot's language/time-zone
+	// receipts, which the after-boot setup consumes (applyRegional, applyZoneOnce),
+	// and returns the -timezone argument. The classic engine's regional and
+	// KernelSU arguments go before -qemu. The new engine has no -qemu (its own
+	// passthrough is empty in the first version): -timezone is one of its own
+	// options and is appended.
+	regionalArgs, regionalEnv, err := m.regionalLaunch(i)
+	if err != nil {
+		return nil, err
+	}
 	if k != engine.Next {
-		regionalArgs, env, err := m.regionalLaunch(i)
-		if err != nil {
-			return nil, err
-		}
-		regionalEnv = env
 		if at := slices.Index(args, "-qemu"); at >= 0 {
 			args = slices.Insert(args, at, regionalArgs...)
 			if len(kernelSURamdisk) > 0 && kernelSURamdisk[0] != "" {
@@ -274,6 +275,8 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 				args = slices.Insert(args, slices.Index(args, "-qemu"), ksuArgs...)
 			}
 		}
+	} else {
+		args = append(args, regionalArgs...)
 	}
 	m.pruneLogs(i)
 	logPath, err := emulatorLogPath(m.Root.LogsDir(), inst.Name)

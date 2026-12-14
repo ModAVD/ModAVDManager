@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"modavd/internal/engine"
 	"modavd/internal/jsonord"
 	"modavd/internal/root"
 )
@@ -21,6 +22,23 @@ const (
 	// the µLauncher package used by instances created before the list-only launcher was shipped
 	legacyLauncherPackage = root.LegacyLauncherPackage
 )
+
+// stockLauncherPackages is the stock launcher's package per engine image: the classic API 34 image and the new
+// engine's API 37 one. Both ship Pixel Launcher as com.google.android.apps.nexuslauncher (the API 37 name was read
+// on a new-engine instance, 12-14). The table is per engine so an image that renames it changes only its row and
+// never the classic constant.
+var stockLauncherPackages = map[engine.Kind]string{
+	engine.Classic: pixelLauncherPackage,
+	engine.Next:    "com.google.android.apps.nexuslauncher",
+}
+
+// stockLauncherPackage is the stock launcher of k's image.
+func stockLauncherPackage(k engine.Kind) string {
+	if p, ok := stockLauncherPackages[k]; ok {
+		return p
+	}
+	return pixelLauncherPackage
+}
 
 // debloatPackages are disabled after the first boot (`pm disable-user --user 0`, `pm enable` undoes it): about
 // 480 MB of guest RAM. Google services, WebView, Chrome, keyboards, the file picker, the installer, network and
@@ -70,17 +88,7 @@ func (m *Manager) firstBootInit(ctx context.Context, i int) {
 
 	launcher := m.installLauncher(ctx, i)
 
-	// Without a usable GPU driver the guest falls back to SwiftShader: the picture is right, but the title screen
-	// alone takes 6.6 cores. Record it and say so instead of putting up with it silently.
-	res := m.shell(ctx, i, "dumpsys SurfaceFlinger | grep GLES", 0)
-	renderer := ""
-	if res.Code == 0 {
-		renderer = glesRenderer(res.Out)
-	}
-	software := strings.Contains(strings.ToLower(renderer), "swiftshader")
-	if software {
-		m.Log.Warnf("ModAVD 实例 %d 正在用软件渲染（%s）：没有可用的显卡驱动，游戏会占满 CPU，请更新显卡驱动", i, renderer)
-	}
+	renderer, software := m.rendererState(ctx, i)
 	if ctx.Err() != nil {
 		// the commands above were cut short: do not record a half run, the next boot does it again
 		return
@@ -94,6 +102,21 @@ func (m *Manager) firstBootInit(ctx context.Context, i int) {
 	} else {
 		m.Log.Infof("ModAVD 实例 %d 初始化完成（桌面: %s）", i, launcher)
 	}
+}
+
+// rendererState reads the guest's GLES renderer and says whether it is software. Without a usable GPU driver the
+// guest falls back to SwiftShader: the picture is right, but the title screen alone takes 6.6 cores. Record it and
+// say so instead of putting up with it silently.
+func (m *Manager) rendererState(ctx context.Context, i int) (renderer string, software bool) {
+	res := m.shell(ctx, i, "dumpsys SurfaceFlinger | grep GLES", 0)
+	if res.Code == 0 {
+		renderer = glesRenderer(res.Out)
+	}
+	software = strings.Contains(strings.ToLower(renderer), "swiftshader")
+	if software {
+		m.Log.Warnf("ModAVD 实例 %d 正在用软件渲染（%s）：没有可用的显卡驱动，游戏会占满 CPU，请更新显卡驱动", i, renderer)
+	}
+	return renderer, software
 }
 
 // glesRenderer picks the "GLES: vendor, renderer, version" line (the first line of the output is the
@@ -161,8 +184,14 @@ func (m *Manager) showListHome(i int, g guestIO) {
 	}
 }
 
-// installLauncher sets up a new instance. Only the stock launcher needs removing on a fresh image.
+// installLauncher sets up a new instance of the classic image. Only the stock launcher needs removing on a fresh
+// image.
 func (m *Manager) installLauncher(ctx context.Context, i int) string {
+	return m.installLauncherPackage(ctx, i, pixelLauncherPackage)
+}
+
+// installLauncherPackage is installLauncher for an image whose stock launcher is stock (stockLauncherPackage).
+func (m *Manager) installLauncherPackage(ctx context.Context, i int, stock string) string {
 	g := m.guestIO(ctx, i)
 	if !regularFile(m.Root.LauncherAPK()) || !m.installListAPK(i, g) || !m.setListHome(i, g) {
 		return "pixel"
@@ -174,7 +203,7 @@ func (m *Manager) installLauncher(ctx context.Context, i int) string {
 	// only the wallpaper on the first boot. Uninstalling sends PACKAGE_REMOVED, which it ignores (10-08). The removal
 	// is waited for until it is on disk (pixelLauncherRemoveScript); one that fails is retried at the next boot
 	// (ensurePixelLauncherRemoved), the light launcher is home all the same.
-	ok, saved, out := m.removePixelLauncher(ctx, i)
+	ok, saved, out := m.removeLauncherPackage(ctx, i, stock)
 	if r := pixelLauncherRemoveReport(i, "卸载原生 Pixel 桌面", ok, saved, out); r.warn {
 		m.logReport(r)
 	}

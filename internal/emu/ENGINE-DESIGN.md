@@ -324,7 +324,7 @@ func opsFor(k engine.Kind) engineOps
 
 ### 3.3c 新引擎首个版本做哪些开机后步骤（B5 已定）
 
-初始化和每次开机后的步骤都按引擎逐个决定。新类型第一版只做上机验证过的最小一步；拿不准的一律不做，标「等上机验证」，上机确认后再打开。实现上 `afterBoot` 对新类型直接走 `afterBootNext`（`internal/emu/afterboot_next.go`），不进入下面的经典步骤表。
+初始化和每次开机后的步骤都按引擎逐个决定。新类型只做上机验证过的步骤；拿不准的一律不做，标「等上机验证」，上机确认后再打开。实现上 `afterBoot` 对新类型直接走 `afterBootNext`（`internal/emu/afterboot_next.go`），不进入下面的经典步骤表。
 
 | 步骤（函数） | 新类型 | 理由 |
 | --- | --- | --- |
@@ -336,13 +336,14 @@ func opsFor(k engine.Kind) engineOps
 | 客体库补丁（`earlyGuestFixes` / `ensureGuestFixes` / `bakeGuestFixes`） | 不做经典的库补丁；做 linker64 符号名副本（`EnsureLinkerAlias`，每次开机挂一次） | 经典补丁按 API 34 x86_64 镜像的原文件哈希选，新镜像对不上；新镜像的补丁是 B11 的 linker 这一步（ModAVD/ModAVD#580），挂载不跨重启，所以每次开机都重新挂。 |
 | 执行桥（`setupBridgeGames`、`setupNoSigsegv`、桥的安装/更新） | 不做 | 新引擎第一版不支持执行桥。 |
 | Play 商店、KernelSU | 不做 | 新引擎第一版不支持。 |
-| 桌面（`installLauncher`、`ensureListLauncher`、卸载 Pixel 桌面、`showListHome`） | 不做（等上机验证） | 新镜像的桌面和权限还不清楚。 |
+| 桌面（`installLauncher`、`ensureListLauncher`、卸载 Pixel 桌面、`showListHome`） | 做 | API 37 镜像的桌面就是 Pixel Launcher，包名和 API 34 相同（上机读到），装列表桌面、设默认、卸 Pixel 的命令照经典；预装应用表只停用镜像里确实有的包。 |
 | 宿主输入法（`setupHostIme`、`setupGuestInstaller`） | 不做（等上机验证） | 输入法通道在新引擎上没验证过。 |
-| 语言/时区（`applyRegional`、`applyZoneOnce`） | 不做（等上机验证） | 新镜像的属性还不清楚。 |
+| 语言/时区（`applyRegional`、`applyZoneOnce`） | 做 | 语言经 `updatePersistentConfiguration` 写入，时区在启动时经 `-timezone` 设一次；API 37 上 `persist.sys.locale` 为空、语言在 `ro.product.locale`（上机事实），读语言已有这个回退。 |
 | 通知音、静默通知（`setupNotificationSound`、`setupQuietNotifications`） | 不做（等上机验证） | 经典调优，没在新引擎上验证。 |
 | 按应用代理（`setupAppProxy`） | 不做（等上机验证） | 代理守护进程和客体 ABI 相关，B11 再按镜像看。 |
 | 直通链、Vulkan 模式、资源监视（`setDirectChain`、`reportDirectChain`、`setupVulkanMode`、`setupResWatch`） | 不做（等上机验证） | 经典调优，依赖客体里的东西。 |
-| 启动预读、应用保活、方向、时钟源、日志（`setupLaunchPrefetch`、`setupAppKeepalive`、`setupOrientation`、`recordClocksource`、`applyDiagnosticGuest`、`ensureLogcat`） | 不做（等上机验证） | 经典调优/日志，没在新引擎上验证。 |
+| 方向（`setupOrientation`） | 做 | `wm user-rotation` / `wm fixed-to-user-rotation` 在 API 37 上可用（上机读到 `free` / `default`），结果和经典一致；标题栏点旋转的回调不在这一轮。 |
+| 启动预读、应用保活、时钟源、日志（`setupLaunchPrefetch`、`setupAppKeepalive`、`recordClocksource`、`applyDiagnosticGuest`、`ensureLogcat`） | 不做（等上机验证） | 经典调优/日志，没在新引擎上验证。 |
 | 宿主调度调优、idlepoll（`tuneHostScheduling`、`setupIdlepoll`） | 不做（等上机验证） | 只动宿主上的 qemu，风险低，但没在新引擎上验证过。 |
 | 截图共享内存（`shot`） | 不做（等上机验证） | 新引擎的共享内存（A8，§7.6）还没做。 |
 | 磁盘：数据盘空间、自动 trim、下载盘、预读（`checkDataSpace`、`autoTrim`、`setupDownloadDisk`、`startDataPrefetch`） | 不做 | 磁盘工具第一版全关（§7.10，B10）。 |
