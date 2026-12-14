@@ -169,7 +169,8 @@ func (m *Manager) disableNextDebloat(ctx context.Context, i int) string {
 // preview instance has no launcher record (the first new-engine setup installed
 // none): it gets the list launcher here, the way classic ensureListLauncher
 // finishes a known old launcher's migration. A user's own HOME recorded as
-// something else is left alone. Only a launched boot, as in classic: an adopted
+// something else is left alone; so is a "pixel" record (a first boot without
+// the launcher APK) once the actual HOME is not the stock launcher. Only a launched boot, as in classic: an adopted
 // one may have a user app in front.
 func (m *Manager) ensureNextLauncher(ctx context.Context, inst *avd.Instance, mode bootSetup) {
 	if mode != setupLaunched {
@@ -192,10 +193,11 @@ func (m *Manager) ensureNextLauncher(ctx context.Context, inst *avd.Instance, mo
 	case "", "pixel", legacyLauncherPackage:
 		// The record is what we installed, not what is HOME now: an old preview
 		// instance has none at all, and the user may have chosen a launcher since.
-		// An empty record migrates only while the actual HOME is the stock
-		// launcher; a chosen or unreadable HOME is kept, as classic
-		// ensureListLauncher reads HOME before migrating.
-		if previous == "" && !isDefaultHome(g, stockLauncherPackage(inst.Engine)) {
+		// A first boot without the launcher APK records "pixel" and the user may
+		// have chosen one after that too. An empty or "pixel" record migrates only
+		// while the actual HOME is the stock launcher; a chosen or unreadable HOME
+		// is kept, as classic ensureListLauncher reads HOME before migrating.
+		if (previous == "" || previous == "pixel") && !isDefaultHome(g, stockLauncherPackage(inst.Engine)) {
 			return
 		}
 		if !regularFile(m.Root.LauncherAPK()) || !m.installListAPK(i, g) || !m.setListHome(i, g) {

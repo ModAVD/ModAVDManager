@@ -612,6 +612,54 @@ func TestAfterBootNextOldPreviewKeepsChosenHome(t *testing.T) {
 	}
 }
 
+// TestAfterBootNextPixelRecordChecksHome: a first boot without the launcher APK records launcher=pixel. When the
+// APK arrives with a later version, that record is no more proof than an empty one that the user still runs the
+// stock launcher: a HOME the user chose (or one that cannot be read) is kept and the record stays, while the
+// stock launcher is migrated as before.
+func TestAfterBootNextPixelRecordChecksHome(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		home    string
+		fail    []string
+		migrate bool
+	}{
+		{"user selected", "com.example.other/.Home", nil, false},
+		{"unreadable", "", []string{"resolve-activity"}, false},
+		{"stock launcher", pixelLauncherPackage + "/.Launcher", nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := portPlanRoot(t)
+			m := New(r, nil)
+			ctx := context.Background()
+			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+			i := inst.Index
+			writeNextLauncherAPK(t, m)
+			if err := m.writeInitMeta(i, true, "pixel", "", false, nil); err != nil {
+				t.Fatal(err)
+			}
+			f := &nextBootFake{packages: []string{pixelLauncherPackage}, home: tc.home, fail: tc.fail}
+			m.ADB.Exec = f.exec
+			fakeNextQemu(t)
+			if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, avd.OrientationLandscape,
+				time.Time{}, "", "", &progressor{}); err != nil {
+				t.Fatal(err)
+			}
+			want := "pixel"
+			if tc.migrate {
+				want = lightLauncherPackage
+			}
+			for _, sub := range []string{"install -r ", "set-home-activity", "pm uninstall --user 0 " + pixelLauncherPackage} {
+				if n := f.count(sub); (n != 0) != tc.migrate {
+					t.Errorf("%q ran %d times, migrate=%v: %q", sub, n, tc.migrate, f.cmds)
+				}
+			}
+			if got, _ := m.Root.InstanceMeta(i).Get("launcher").Str(); got != want {
+				t.Errorf("launcher = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 // TestAfterBootNextFailuresDoNotStopBoot: a failed orientation and language step are recorded in
 // initErrors and the boot still succeeds; the later step runs after the earlier failure.
 func TestAfterBootNextFailuresDoNotStopBoot(t *testing.T) {
