@@ -990,6 +990,10 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 // ValidateTitle refuses a title Create and Update would refuse (line breaks).
 func ValidateTitle(title string) error { return validateTitle(title) }
 
+// registerCopySpec describes the engine a copy is registered as. A variable so a
+// test can exercise the capability check with an engine that cannot copy.
+var registerCopySpec = EngineSpec
+
 // RegisterCopy makes instance i out of a directory the caller already copied to Dir(r, i) (emu's Clone,
 // ModAVD/ModAVD#239): config.ini becomes src's keys with avd.id / avd.name of i and avd.ini.displayname title ("" =
 // the AVD name), instances.<i> becomes meta (replacing whatever was there), and mas_<i>.ini is written last, which
@@ -1025,7 +1029,7 @@ func RegisterCopy(r *root.Root, i int, src *Ini, title string, meta *jsonord.Obj
 		return nil, errs.Newf(errs.Unsupported, "只能在同类型之间复制：实例记录的是 %s，配置却是 %s",
 			engineName(kind), engineName(got))
 	}
-	spec, err := EngineSpec(kind)
+	spec, err := registerCopySpec(kind)
 	if err != nil {
 		return nil, err
 	}

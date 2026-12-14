@@ -123,8 +123,8 @@ test('import-from-emulator menu entry only where the manager can import', async 
   assert.equal(item().disabled, false);
 });
 
-// The engine's capabilities hide what it cannot do: the new engine's first version cannot copy an
-// instance (ENGINE-DESIGN §7.13), and an unknown engine gets nothing that changes the instance.
+// The engine's capabilities hide what it cannot do (an engine without clone cannot copy an
+// instance, ENGINE-DESIGN §7.13), and an unknown engine gets nothing that changes the instance.
 test('copy instance only where the engine allows it', async () => {
   const h = await harness();
   const item = inst => h.cards.menuItems({ i: 3, inst: { index: 3, status: 'offline', ...inst } })

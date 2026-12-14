@@ -135,33 +135,142 @@ func nothingOf1(t *testing.T, m *Manager, label string) {
 	}
 }
 
-// TestCloneRefusesNextEngine: the new engine's first version cannot copy an
-// instance (a cloned one does not boot, ENGINE-DESIGN §7.13). It is refused
-// before anything is copied: no directory, file or lock of the copy's index.
-func TestCloneRefusesNextEngine(t *testing.T) {
-	m, fake, _ := cloneTestSetup(t)
-	i := nextInstance(t, m)
-	names := func() []string {
-		entries, err := os.ReadDir(m.Root.AvdHome())
-		if err != nil {
-			t.Fatal(err)
+// nextCloneSetup: cloneTestSetup's manager with a next instance (files only)
+// beside the classic one, and that instance's image directory.
+func nextCloneSetup(t *testing.T) (m *Manager, fake *fakeCloneQemuImg, i int, dir, imageDir string) {
+	t.Helper()
+	m, fake, _ = cloneTestSetup(t)
+	i = nextInstance(t, m)
+	in, err := m.instance(i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, ok := engine.For(engine.Next)
+	if !ok {
+		t.Skip("the new engine is Windows-only")
+	}
+	return m, fake, i, in.Dir, filepath.Join(m.Root.RuntimeSDK(), spec.ImageSysdir)
+}
+
+// TestCloneNextKeepsKeydisk: the new engine's key disk is copied whole, with
+// its backing to the image directory (never flattened or rebased); the data
+// disk's own relative chain stays as it is; the copy keeps the engine and gets
+// its own identity keys.
+func TestCloneNextKeepsKeydisk(t *testing.T) {
+	m, fake, i, dir, imageDir := nextCloneSetup(t)
+	keyImage := filepath.Join(imageDir, "encryptionkey.img")
+	writeTestFile(t, keyImage, "the root key image")
+	keyOverlay := filepath.Join(dir, "encryptionkey.img.qcow2")
+	writeTestFile(t, keyOverlay, strings.Repeat("key overlay ", 100))
+	writeTestFile(t, filepath.Join(dir, "userdata.img.qcow2"), strings.Repeat("data overlay ", 100))
+	const logical = 64 << 20
+	sparseTestFile(t, filepath.Join(dir, "userdata.img"), logical, map[int64][]byte{
+		0:              []byte("header"),
+		8 << 20:        bytes.Repeat([]byte("data "), 1024),
+		logical - 4096: []byte("tail"),
+	})
+	fake.backing["userdata.img.qcow2"] = "userdata.img"
+	fake.backing["encryptionkey.img.qcow2"] = keyImage
+	keyBefore := fileHash(t, keyOverlay)
+	overlayBefore := fileHash(t, filepath.Join(dir, "userdata.img.qcow2"))
+
+	res, err := m.Clone(context.Background(), i, CloneRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := res.Instance.Path
+	if res.Instance.Engine != string(engine.Next) {
+		t.Errorf("copy engine = %q, want next", res.Instance.Engine)
+	}
+	if got := fileHash(t, filepath.Join(dst, "encryptionkey.img.qcow2")); got != keyBefore {
+		t.Errorf("the key disk changed: %x != %x", got, keyBefore)
+	}
+	if got := fileHash(t, filepath.Join(dst, "userdata.img.qcow2")); got != overlayBefore {
+		t.Errorf("the data overlay changed (its backing must stay relative): %x != %x", got, overlayBefore)
+	}
+	if fi, err := os.Stat(filepath.Join(dst, "userdata.img")); err != nil || fi.Size() != logical {
+		t.Errorf("the sparse data disk copy: %v %v", fi, err)
+	} else if got := cloneOccupied(filepath.Join(dst, "userdata.img"), logical); got >= logical/4 {
+		t.Errorf("the data disk copy occupies %d of %d: not sparse", got, logical)
+	}
+	if calls := fake.ran("convert"); len(calls) != 0 {
+		t.Errorf("a disk was flattened: %v", calls)
+	}
+	if calls := fake.ran("rebase"); len(calls) != 0 {
+		t.Errorf("a backing was rewritten: %v", calls)
+	}
+	if k, ok := engine.Of(m.Root.InstanceMeta(res.Instance.Index)); !ok || k != engine.Next {
+		t.Errorf("copy metadata engine = %q, %v", k, ok)
+	}
+	cfg, err := avd.ReadIni(avd.ConfigPath(m.Root, res.Instance.Index))
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := root.AvdName(res.Instance.Index)
+	if cfg.Value("avd.id") != name || cfg.Value("avd.name") != name {
+		t.Errorf("copy identity: avd.id=%q avd.name=%q, want %s", cfg.Value("avd.id"), cfg.Value("avd.name"), name)
+	}
+	if ini, err := avd.ReadIni(avd.IniPath(m.Root, res.Instance.Index)); err != nil || ini.Value("path") != dst {
+		t.Errorf("copy .ini path: %v %v, want %s", ini, err, dst)
+	}
+}
+
+// TestCloneNextRefusesKeydiskBackingOutside: a key disk whose backing is not
+// the instance's image, or whose backing file is missing, refuses the copy
+// before anything is written (a flattened copy would not boot).
+func TestCloneNextRefusesKeydiskBackingOutside(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		backing func(imageDir string) string
+		write   bool
+		want    string
+	}{
+		{"elsewhere", func(imageDir string) string { return filepath.Join(filepath.Dir(imageDir), "encryptionkey.img") }, true, "不是这台实例镜像目录里的"},
+		{"missing", func(imageDir string) string { return filepath.Join(imageDir, "encryptionkey.img") }, false, "不存在"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m, fake, i, dir, imageDir := nextCloneSetup(t)
+			backing := c.backing(imageDir)
+			if c.write {
+				writeTestFile(t, backing, "key image")
+			}
+			writeTestFile(t, filepath.Join(dir, "encryptionkey.img.qcow2"), "key overlay")
+			fake.backing["encryptionkey.img.qcow2"] = backing
+			before, err := os.ReadFile(m.Root.MetadataPath())
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = m.Clone(context.Background(), i, CloneRequest{})
+			if errs.CodeOf(err) != errs.PrecheckFailed || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("clone with a bad key disk backing: %v", err)
+			}
+			if after, _ := os.ReadFile(m.Root.MetadataPath()); !bytes.Equal(before, after) {
+				t.Error("metadata changed")
+			}
+			if calls := fake.ran("convert"); len(calls) != 0 {
+				t.Errorf("qemu-img convert ran: %v", calls)
+			}
+			nothingOfOtherInstances(t, m, 0, i)
+		})
+	}
+}
+
+// TestCloneNextWithoutKeydisk: an instance that never booted has no key disk
+// overlay; the copy carries the rest over without one (the existing handling:
+// a disk the source does not have is simply not copied) and nothing is refused.
+func TestCloneNextWithoutKeydisk(t *testing.T) {
+	m, fake, i, _, _ := nextCloneSetup(t)
+	res, err := m.Clone(context.Background(), i, CloneRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fileOrDirExists(filepath.Join(res.Instance.Path, "encryptionkey.img.qcow2")) {
+		t.Error("a key disk appeared in the copy")
+	}
+	for _, c := range fake.ran("info") {
+		if strings.EqualFold(filepath.Base(c[len(c)-1]), "encryptionkey.img.qcow2") {
+			t.Errorf("the missing key disk was inspected: %v", c)
 		}
-		var out []string
-		for _, e := range entries {
-			out = append(out, e.Name())
-		}
-		return out
-	}
-	before := names()
-	_, err := m.Clone(context.Background(), i, CloneRequest{})
-	if errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "新引擎第一版不支持复制实例") {
-		t.Fatalf("clone of a next instance: %v", err)
-	}
-	if after := names(); strings.Join(after, "\n") != strings.Join(before, "\n") {
-		t.Errorf("the refused clone changed the avd directory: %q -> %q", before, after)
-	}
-	if len(fake.calls) != 0 {
-		t.Errorf("qemu-img ran for a refused clone: %v", fake.calls)
 	}
 }
 
@@ -258,18 +367,24 @@ func TestCloneRefusesClassicWhenEngineUnreadable(t *testing.T) {
 	}
 }
 
-// TestCloneRegistersNothingWhenEntryReadClassic: the entry is made to read the
+// TestCloneRegistersNothingForUnknownEngine: the entry is made to read the
 // source as classic (as the list would show a failed read); the registration
-// reads the real metadata, sees a next instance and refuses the copy with the
-// same capability check, and the copied files are rolled back.
-func TestCloneRegistersNothingWhenEntryReadClassic(t *testing.T) {
+// reads the real metadata, sees an engine this version does not know and
+// refuses the copy, and the copied files are rolled back.
+func TestCloneRegistersNothingForUnknownEngine(t *testing.T) {
 	m, _, _ := cloneTestSetup(t)
 	i := nextInstance(t, m)
+	if err := m.Root.EditInstanceMeta(i, func(o *jsonord.Obj) error {
+		o.Set(root.InstanceEngineKey, jsonord.NewString("bogus"))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	saved := cloneSourceEngine
 	cloneSourceEngine = func(*Manager, int) (engine.Kind, error) { return engine.Classic, nil }
 	t.Cleanup(func() { cloneSourceEngine = saved })
 	_, err := m.Clone(context.Background(), i, CloneRequest{})
-	if errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "新引擎第一版不支持复制实例") {
+	if errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "引擎这一版不认识") {
 		t.Fatalf("clone registered despite the engine: %v", err)
 	}
 	nothingOfOtherInstances(t, m, 0, i)
@@ -427,7 +542,7 @@ func TestCloneSparseDataDiskStaysSparse(t *testing.T) {
 	if occupied >= logical/4 {
 		t.Fatalf("the source is not sparse: %d of %d", occupied, logical)
 	}
-	files, need, err := m.clonePlan(context.Background(), srcDir)
+	files, need, err := m.clonePlan(context.Background(), srcDir, engine.Spec{}, "")
 	if err != nil || len(files) != 1 {
 		t.Fatalf("plan %v: %v", files, err)
 	}
@@ -467,7 +582,7 @@ func TestClonePlanCountsFullLengthWithoutSparseCopy(t *testing.T) {
 	saved := cloneSparseCopy
 	cloneSparseCopy = false
 	defer func() { cloneSparseCopy = saved }()
-	files, need, err := m.clonePlan(context.Background(), dir)
+	files, need, err := m.clonePlan(context.Background(), dir, engine.Spec{}, "")
 	if err != nil || len(files) != 1 {
 		t.Fatalf("plan %v: %v", files, err)
 	}
@@ -508,7 +623,7 @@ func TestCloneFallbackRechecksRoom(t *testing.T) {
 	srcDir, dstDir := t.TempDir(), t.TempDir()
 	const logical = 64 << 20
 	sparseTestFile(t, filepath.Join(srcDir, "userdata.img"), logical, map[int64][]byte{0: []byte("header")})
-	files, need, err := m.clonePlan(context.Background(), srcDir)
+	files, need, err := m.clonePlan(context.Background(), srcDir, engine.Spec{}, "")
 	if err != nil || len(files) != 1 || need >= logical {
 		t.Fatalf("plan %v need %d: %v", files, need, err)
 	}
@@ -587,7 +702,8 @@ func TestCloneRefusesBusySource(t *testing.T) {
 
 func TestCloneRefusesWithoutRoom(t *testing.T) {
 	m, _, src := cloneTestSetup(t)
-	_, n, err := m.clonePlan(context.Background(), src.Dir)
+	spec, _ := engine.For(engine.Classic)
+	_, n, err := m.clonePlan(context.Background(), src.Dir, spec, "")
 	if err != nil {
 		t.Fatal(err)
 	}
