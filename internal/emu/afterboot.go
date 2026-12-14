@@ -85,6 +85,9 @@ const (
 	// Start). Everything runs as after a launch, except that the guest may be in use meanwhile: the guest library
 	// fixes are mounted only while no app is in the foreground and no install holds the guest lock (owedMountGate).
 	setupOwed
+	// setupNextRebooted is setupOwed with a confirmed guest reboot on the next engine.
+	// A setup marker alone is not enough to disable apps on an adopted instance.
+	setupNextRebooted
 )
 
 // afterBoot is AUTO-MAS _after_boot: the per-boot tuning (gone after a reboot, also one of the guest alone: the boot

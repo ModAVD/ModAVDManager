@@ -38,6 +38,8 @@ const settingsPackage = "com.android.settings"
 // The debloat list wait and the retry pacing are variables, as the other boot waits in this package are
 // (bootwatch.go, bootready.go): the tests shorten them.
 var (
+	// nextDebloatTimeout covers the installed list, all disable attempts and their verification together.
+	nextDebloatTimeout = 120 * time.Second
 	// nextDebloatListMinLines: a complete package list of the API 37 image is about 263 lines; a read with fewer
 	// packages has not finished arriving even when pm exited 0.
 	nextDebloatListMinLines = 200
@@ -160,9 +162,8 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 // launcher check is how an instance initialized before the new engine had a
 // launcher catches up; the orientation policy and a pending language or time
 // zone are applied as on classic. The debloat catch-up (nextDebloatCatchUp)
-// runs the preinstalled-app disable step once on an instance whose manifest
-// record is missing or older. Failures are only logged: the instance is
-// initialized.
+// runs only on a fresh boot. Even an interrupted setup can have a user app
+// in front when a later start takes over.
 func (m *Manager) afterBootNextChecks(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation string) {
 	i := inst.Index
 	m.ensureNextLauncher(ctx, inst, mode)
@@ -177,7 +178,9 @@ func (m *Manager) afterBootNextChecks(ctx context.Context, inst *avd.Instance, m
 	if err := m.applyRegional(ctx, i, mode); err != nil {
 		m.Log.Warnf("实例 %d 语言设置未完成，下次继续: %v", i, err)
 	}
-	m.nextDebloatCatchUp(ctx, i)
+	if mode == setupLaunched || mode == setupNextRebooted {
+		m.nextDebloatCatchUp(ctx, i)
+	}
 }
 
 // disableNextDebloat disables the preinstalled apps of nextDebloatPackages that this image actually has (a package
@@ -189,6 +192,8 @@ func (m *Manager) afterBootNextChecks(ctx context.Context, inst *avd.Instance, m
 // (initErrors on the first boot, a warning on the catch-up) with the packages' names and the tail of their last
 // command output. "" means every package the image has is disabled.
 func (m *Manager) disableNextDebloat(ctx context.Context, i int) string {
+	ctx, cancel := context.WithTimeout(ctx, nextDebloatTimeout)
+	defer cancel()
 	installed, fail := m.waitNextDebloatList(ctx, i)
 	if fail != "" {
 		return fail
@@ -200,30 +205,35 @@ func (m *Manager) disableNextDebloat(ctx context.Context, i int) string {
 		}
 	}
 	m.Log.Infof("实例 %d 预装应用列表读到 %d 个包，清单命中 %d 个", i, len(installed), len(targets))
+	if ctx.Err() != nil {
+		return nextDebloatInterrupted(ctx, targets)
+	}
 	if len(targets) == 0 {
 		return ""
 	}
 	// Already-disabled packages are not touched again: the catch-up of an instance initialized by an older
 	// version meets them here.
 	disabled := m.nextDebloatDisabledSet(ctx, i)
-	var pending []string
-	already := 0
-	for _, pkg := range targets {
-		if disabled[pkg] {
-			already++
-			continue
-		}
-		pending = append(pending, pkg)
+	if ctx.Err() != nil {
+		return nextDebloatInterrupted(ctx, targets)
 	}
+	pending := nextDebloatMissing(targets, disabled)
+	already := len(targets) - len(pending)
 	lastOut := map[string]string{}
 	for round := 1; round <= nextDebloatMaxRounds && len(pending) > 0; round++ {
 		for _, pkg := range pending {
 			res := m.shell(ctx, i, "pm disable-user --user 0 "+pkg, 0)
+			if ctx.Err() != nil {
+				return nextDebloatInterrupted(ctx, pending)
+			}
 			lastOut[pkg] = res.Out
 		}
 		// The verification read is what decides, not the command's own answer: a command can exit 0 and print
 		// disabled-user without the package being off.
 		disabled = m.nextDebloatDisabledSet(ctx, i)
+		if ctx.Err() != nil {
+			return nextDebloatInterrupted(ctx, pending)
+		}
 		pending = nextDebloatMissing(pending, disabled)
 	}
 	m.Log.Infof("实例 %d 预装应用停用了 %d 个，%d 个已是停用", i, len(targets)-already-len(pending), already)
@@ -238,18 +248,29 @@ func (m *Manager) disableNextDebloat(ctx context.Context, i int) string {
 	return "禁用预装应用失败: " + strings.Join(parts, ", ")
 }
 
+// Only the last completed verification can tell which packages are off.
+func nextDebloatInterrupted(ctx context.Context, pending []string) string {
+	if ctx.Err() == context.Canceled {
+		return "已取消"
+	}
+	return "停用预装应用超时，尚未确认停用的包: " + strings.Join(pending, ", ")
+}
+
 // waitNextDebloatList reads `pm list packages --user 0` until the list is ready: a read counts when it exits 0,
 // lists at least nextDebloatListMinLines packages, has the Settings package and matches the previous read's set
 // (two reads nextDebloatListInterval apart, at most nextDebloatListTimeout in total). Right after boot pm can
 // answer with a short or empty list while exiting 0, so a list that never gets there is a failure, never "nothing
 // to disable".
 func (m *Manager) waitNextDebloatList(ctx context.Context, i int) (map[string]bool, string) {
-	deadline := time.Now().Add(nextDebloatListTimeout)
+	ctx, cancel := context.WithTimeout(ctx, nextDebloatListTimeout)
+	defer cancel()
 	var prev map[string]bool
 	var last string
-waitLoop:
-	for {
+	for ctx.Err() == nil {
 		res := m.shell(ctx, i, "pm list packages --user 0", 0)
+		if ctx.Err() != nil {
+			break
+		}
 		if res.Code == 0 {
 			set := nextDebloatPackageSet(res.Out)
 			if nextDebloatListReady(set, prev) {
@@ -258,20 +279,14 @@ waitLoop:
 			prev = set
 		}
 		last = res.Out
-		wait := min(time.Until(deadline), nextDebloatListInterval)
-		if wait <= 0 {
+		if !sleepOrDone(ctx, nextDebloatListInterval) {
 			break
 		}
-		timer := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			// The caller checks ctx and stops the boot; the failure keeps this step from being read as done.
-			timer.Stop()
-			break waitLoop
-		case <-timer.C:
-		}
 	}
-	return nil, "预装应用列表没就绪: " + orText(tail(last, 200), "无输出")
+	if ctx.Err() == context.Canceled {
+		return nil, "已取消"
+	}
+	return nil, "预装应用列表没就绪（读取超时）: " + orText(tail(last, 200), "无输出")
 }
 
 // nextDebloatPackageSet parses `pm list packages` output into the set of its "package:<name>" lines.

@@ -740,7 +740,8 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// boot is owed its setup like one whose start was interrupted, with a marker of its own.
 	_, bootID, _ := m.guestBoot(ctx, i, true)
 	previous, _ := m.readBootRecord(i)
-	if mode == setupAdopted && previous.guestRebooted(qemu, bootID) {
+	rebooted := previous.guestRebooted(qemu, bootID)
+	if mode == setupAdopted && rebooted {
 		m.Log.Infof("实例 %d 的客体在模拟器没退出时自己重启过（boot_id %s → %s），这次开机后的设置按没做处理", i,
 			shortBootID(previous.BootID), shortBootID(bootID))
 		mode = setupOwed
@@ -800,6 +801,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// click may have changed them since launch.
 	if mode == setupOwed && previous.names(qemu) && marker.Orientation == "" {
 		orientation = ""
+	}
+	if inst.Engine == engine.Next && mode == setupOwed && rebooted {
+		mode = setupNextRebooted
 	}
 	ab, err := m.afterBoot(ctx, inst, settings, mode, orientation, owedUntil, res.LogFile, opt.prefetchPackage, prog)
 	if stopped := setupStopped(); stopped != nil {
