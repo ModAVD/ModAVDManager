@@ -55,6 +55,11 @@ func nextLaunchArgs(avdName string, console, memoryMB int, o launchOptions, qemu
 		"-no-metrics",
 		"-no-netsim",
 		"-no-window",
+		// The screenshot shared memory: the new engine's console has no
+		// "screenrecord webrtc start", so the bundled capture library cannot ask
+		// for it on demand as it does on the classic engine. Always on; measured
+		// cost is within noise (ModAVD/ModAVD#576 A8).
+		"-share-vid",
 		"-feature", "-QuickbootFileBacked",
 		"-feature", "VulkanBatchedDescriptorSetUpdate",
 		"-feature", "-WiFiPacketStream",
