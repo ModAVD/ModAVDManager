@@ -25,6 +25,8 @@ type StartOptions struct {
 	Env        []string
 	Output     *os.File
 	OutputPath string
+	// NoErrorDialogs exists for callers that share code with Windows (win.StartOptions); it does nothing here.
+	NoErrorDialogs bool
 }
 
 // FileLock holds an exclusive flock until Unlock or process exit.

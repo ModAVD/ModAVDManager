@@ -475,7 +475,8 @@ func toolDefs() []*toolDef {
 
 		newTool("set_window_visible", "Show or hide window",
 			"Show or hide the emulator window of an instance that was started with window=true. A headless "+
-				"instance has no window (windows=0 in the result).",
+				"instance has no window (windows=0 in the result). For the new engine the window belongs to the "+
+				"manager's window program: showing a running headless instance starts it first (an existing one is reused).",
 			mutating(false, true), reflect.TypeFor[emu.WindowResult](), []prop{
 				indexProp(true),
 				{"visible", true, map[string]any{"type": "boolean", "description": "true shows, false hides."}},

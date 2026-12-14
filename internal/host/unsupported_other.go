@@ -79,6 +79,12 @@ func SetEmulatorWindowsVisible(uint32, bool) (int, error) { return 0, errUnsuppo
 // EmulatorWindowsShown tells whether the emulator window is shown on Windows.
 func EmulatorWindowsShown(uint32) (bool, int, error) { return false, 0, errUnsupported }
 
+// SetWindowProgramWindowsVisible finds the window program's windows and calls ShowWindow on Windows.
+func SetWindowProgramWindowsVisible(uint32, bool) (int, error) { return 0, errUnsupported }
+
+// WindowProgramWindowsShown tells whether the window program's window is shown on Windows.
+func WindowProgramWindowsShown(uint32) (bool, int, error) { return false, 0, errUnsupported }
+
 // GetConsoleWindow calls the Windows GetConsoleWindow API.
 func GetConsoleWindow() uintptr { return 0 }
 

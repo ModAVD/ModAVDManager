@@ -97,7 +97,10 @@ func (m *Manager) StopTargets(ctx context.Context) ([]int, error) {
 			if state, _, _ := m.creation(i); state != creationCreating && !m.lockHeld(i, bridgeBootLock) {
 				// Same judgement as Stop's unregisteredLauncher: a launcher that is still alive may register its
 				// qemu yet, so the instance is a target and Stop reports the real (uncertain) result.
-				if _, alive := m.unregisteredLauncherOf(i); !alive {
+				_, alive := m.unregisteredLauncherOf(i)
+				// A window program left running without its engine is stopped too.
+				_, windowed := m.windowProgramOf(i, nil)
+				if !alive && !windowed {
 					continue
 				}
 			}
@@ -194,7 +197,12 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	if p != nil {
 		info.Running = true
 		m.RecoverOverlay(i) // layer 4 of overlay.go: windows left disabled by an overlay that is gone
-		info.Window, _ = m.qemuWindowedOf(i, *p)
+		pid, windowed, _ := m.windowTargetOf(i, *p)
+		info.Window = windowed
+		if in.Engine == engine.Next && windowed {
+			// The new engine's window belongs to the window program, not to qemu.
+			info.WindowPID = int(pid)
+		}
 		info.PID = int(p.PID)
 		// The new engine's ports are the ones its runtime file names (it is the only
 		// ownership evidence there is; ENGINE-DESIGN §7.5). Without one the plan's stay.

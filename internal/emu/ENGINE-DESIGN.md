@@ -183,7 +183,7 @@ func opsFor(k engine.Kind) engineOps
 | 目标 API | `android-34`（macOS `android-35`） | `android-37.0` |
 | 镜像 | `system-images\android-34\google_apis\x86_64` | `system-images\android-37.0\google_apis\x86_64` |
 | 运行锁 | `hardware-qemu.ini.lock` | 不用；只认运行时文件（§7.5） |
-| 窗口 | qemu 自己的窗口 | 引擎永远 `-no-window`；管理器起 `fishtank.exe @<avd 名> -fishtank <控制台端口> -verbose`（`fishtank.exe` 在 `<sdk>\emulator\`，和经典引擎共用 Qt 库，§7.7） |
+| 窗口 | qemu 自己的窗口 | 引擎永远 `-no-window`；管理器起 `fishtank.exe @<avd 名> -fishtank <控制台端口> -adb-server-port <这个根的 adb server 端口> -verbose`（`fishtank.exe` 在 `<sdk>\emulator\`，和经典引擎共用 Qt 库，§7.7） |
 | 截图 | `SHM_videmulator<console>` 共享内存 | 同一个共享内存（引擎里实现，§7.6） |
 | 发现目录 | 用户 `%LOCALAPPDATA%\Temp\avd\running` | 按根的专用 `LOCALAPPDATA`；`ANDROID_TMP` 指向当前用户拥有的专用目录 |
 | 内存 | 默认 6144；3072/4096/5120/6144/8192 | 默认 6144；3072/4096/6144；低于 4096 时 `-memory N -lowram` |
@@ -569,7 +569,7 @@ func opsFor(k engine.Kind) engineOps
 
 ### B6 管理器起窗口程序
 
-- 起 `fishtank.exe @<avd 名> -fishtank <控制台端口> -verbose`（`sdk\emulator\fishtank.exe`，和经典引擎共用 Qt），环境与引擎同一套，加 `ANDROID_ADB_SERVER_PORT`。
+- 起 `fishtank.exe @<avd 名> -fishtank <控制台端口> -adb-server-port <这个根的 adb server 端口> -verbose`（`sdk\emulator\fishtank.exe`，和经典引擎共用 Qt），环境与引擎同一套（`ANDROID_ADB_SERVER_PORT` 已在其中）。
 - 记录 PID/创建时间，只按它收；关窗口 = 安全关机。
 - 窗口显示/隐藏、开机遮罩、键盘映射、`--window` 语义都改为对准窗口程序。
 - 完成标准：窗口操作全部走目标 PID；没有窗口程序时 `--window` 的报错清楚。
@@ -717,6 +717,22 @@ func opsFor(k engine.Kind) engineOps
 **已定：`fishtank.exe` 和经典引擎放在一起**（`sdk\emulator\`，共用经典引擎的 Qt 库），不放新引擎目录；窗口按 PID + 主窗口（无 owner、非 tool/popup）找，`win` 的匹配器按引擎给：经典 Qt 规则不变，新引擎只认 PID 的主窗口。
 
 理由：窗口程序复用经典引擎已有的 Qt 运行时，不用在新引擎里再带一份；放在 `sdk\emulator` 单元里，更新的进程扫描也自然覆盖它。按 PID 找窗口比按标题稳，窗口程序自己弹的对话框要排除。
+
+#### 现有窗口功能在新引擎上的取舍（B6）
+
+窗口程序按 `<root>\avd\.mas_<i>.window`（PID、创建时间、引擎）认，只按 PID + 创建时间收。管理器重启后重新核对：程序路径是 `<sdk>\emulator\fishtank.exe`、命令行里有 `@mas_<i>` 和 `-fishtank <控制台端口>`、启动时间不早于引擎；有一条对不上就当没有，不动它。
+
+| 功能（入口） | 新引擎上 |
+| --- | --- |
+| 带窗口开机（`start --window`、管理器开机） | 照做。引擎照旧无头起，随后起窗口程序，不等开机完成。窗口程序起不来（文件不在、马上退出）只警告，实例照常无头运行。 |
+| 给运行中的无头实例接窗口（`start --window`、`window <i> show`） | 照做。已经有窗口就不重复起。 |
+| 显示 / 隐藏窗口（`window <i> show\|hide`、老板键、托盘退出前恢复） | 照做，对象是窗口程序的主窗口（按 PID，无 owner、非 tool/popup）。 |
+| 排列窗口（`/api/windows/arrange`） | 照做，按窗口程序的 PID 排列它的主窗口。 |
+| 键位映射（开机时的 `MODAVD_KEYMAP_*` 环境） | 照做，环境交给窗口程序。 |
+| 开机遮罩（`__bootoverlay`） | 这一版不支持。新引擎不起遮罩，日志里说明，窗口直接显示。 |
+| 窗口状态采样（开机守护的窗口行、`EmulatorWindowState`） | 不适用。新引擎第一版没有开机守护（§3.3c）。 |
+| 关窗口 | 窗口程序做安全关机，管理器当正常关机：开机期间关窗口算「已取消」，不算启动失败；状态如实变化。 |
+| 管理器关机、强制关机、删除实例 | 照 B5 关引擎，然后等窗口程序自己退出；超时还在，只按记下的 PID 结束它。删除时 qemu 已关，同样按记录收掉。 |
 
 ### 7.8 预览开关
 
