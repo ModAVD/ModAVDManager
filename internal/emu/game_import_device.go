@@ -166,6 +166,9 @@ func (m *Manager) gameSource(ctx context.Context, source gamesource.Source) (_ i
 	// A ModAVD instance of this root uses the root's own port; selecting it
 	// starts it when it is off, like a vendor emulator.
 	if source.Kind == "modavd" {
+		if _, err := m.checkLocalSource(source); err != nil {
+			return importDevice{}, err
+		}
 		if _, err := m.ensureInstanceRunning(ctx, source.Index); err != nil {
 			return importDevice{}, err
 		}

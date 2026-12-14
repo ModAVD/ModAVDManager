@@ -19,11 +19,11 @@ import (
 // importFromInstance moves selected apps from a classic instance of this root
 // into a new-engine instance of this root (ModAVD/ModAVD#576 B12).
 func (m *Manager) importFromInstance(ctx context.Context, target int, source gamesource.Source, games []ImportGame, progress func(Progress)) (results []GameImportResult, retErr error) {
-	if !engine.PreviewEnabled() {
-		return nil, errs.New(errs.Unsupported, "新引擎还是预览功能，还没有打开").
-			WithAdvice("设置环境变量 " + engine.PreviewEnv + "=1 后再试")
+	srcIn, err := m.checkLocalSource(source)
+	if err != nil {
+		return nil, err
 	}
-	if source.Kind != "modavd" {
+	if srcIn == nil {
 		return nil, errs.New(errs.InvalidArgument, "请选择本机 ModAVD 实例作为源")
 	}
 	// A source instance browsing started is ours even when this import fails before taking it over.
@@ -32,10 +32,6 @@ func (m *Manager) importFromInstance(ctx context.Context, target int, source gam
 		defer cancel()
 		m.releaseTemporary(cleanup, source.Index)
 	}()
-	srcIn, err := m.instance(source.Index)
-	if err != nil {
-		return nil, err
-	}
 	dstIn, err := m.instance(target)
 	if err != nil {
 		return nil, err

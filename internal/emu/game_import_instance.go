@@ -97,11 +97,24 @@ func (m *Manager) SourcePlayers(ctx context.Context) ([]gamesource.Player, error
 	return players, nil
 }
 
-// SourceApps lists a classic instance's third-party apps with the bytes they take
-// (APK plus the public data and OBB directories), starting the instance if needed.
-func (m *Manager) SourceApps(ctx context.Context, source gamesource.Source) ([]ImportApp, error) {
+// previewOff is the one error of a new-engine entry point while the preview
+// switch is off.
+func previewOff() error {
+	return errs.New(errs.Unsupported, "新引擎还是预览功能，还没有打开").
+		WithAdvice("设置环境变量 " + engine.PreviewEnv + "=1 后再试")
+}
+
+// checkLocalSource is the one gate of a local (modavd) source, shared by listing
+// apps, browsing files and importing, and always before anything may start the
+// source: the preview switch must be on, the instance must exist in this root,
+// and it must be a classic one. An external emulator's source is not this
+// root's: it passes untouched, with a nil instance.
+func (m *Manager) checkLocalSource(source gamesource.Source) (*avd.Instance, error) {
 	if source.Kind != "modavd" {
-		return nil, errs.New(errs.Unsupported, "只有本机 ModAVD 实例能列出可搬的应用")
+		return nil, nil
+	}
+	if !engine.PreviewEnabled() {
+		return nil, previewOff()
 	}
 	in, err := m.instance(source.Index)
 	if err != nil {
@@ -110,10 +123,16 @@ func (m *Manager) SourceApps(ctx context.Context, source gamesource.Source) ([]I
 	if !isClassicEngine(in.Engine) {
 		return nil, errs.Newf(errs.Unsupported, "源实例 %d 是%s，只能从经典实例搬", source.Index, importEngineName(in.Engine))
 	}
-	if _, err := m.ensureInstanceRunning(ctx, source.Index); err != nil {
-		return nil, err
+	return in, nil
+}
+
+// SourceApps lists a classic instance's third-party apps with the bytes they take
+// (APK plus the public data and OBB directories), starting the instance if needed.
+func (m *Manager) SourceApps(ctx context.Context, source gamesource.Source) ([]ImportApp, error) {
+	if source.Kind != "modavd" {
+		return nil, errs.New(errs.Unsupported, "只有本机 ModAVD 实例能列出可搬的应用")
 	}
-	d, err := m.connectInstance(ctx, source.Index)
+	d, err := m.gameSource(ctx, source)
 	if err != nil {
 		return nil, err
 	}
