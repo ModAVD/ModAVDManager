@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"modavd/internal/errs"
 	"modavd/internal/jsonord"
 	"modavd/internal/root"
 )
@@ -170,6 +171,16 @@ type Features struct {
 	Clone           bool
 	GuestLibPatches bool
 	PreviewOnly     bool // the entry is hidden behind the preview switch
+}
+
+// RequireFeature refuses a feature the engine does not have, before any file,
+// overlay or state is touched. The engine must already be known (Spec.Kind is
+// not empty): callers check that first, so the message can name it.
+func RequireFeature(spec Spec, have bool, feature string) error {
+	if have {
+		return nil
+	}
+	return errs.Newf(errs.Unsupported, "%s第一版不支持%s", spec.Name, feature)
 }
 
 // For returns the description of kind on this host. ok=false means this host
