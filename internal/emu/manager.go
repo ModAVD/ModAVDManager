@@ -408,11 +408,12 @@ func (m *Manager) stoppedQemuPath(i int) string {
 // removeLockFiles deletes the lock files, the setup marker, create's progress / cancellation files, the clock source
 // record and the boot record (after Delete); best effort.
 func (m *Manager) removeLockFiles(i int) {
-	for _, kind := range []string{"start", "boot", "stop", "watch", "logcat", "bridge", "create", "proxy", "disk", "overlay", "overlaymark", "crash-copy"} {
+	for _, kind := range []string{"start", "boot", "stop", "watch", "logcat", "bridge", "create", "proxy", "disk", "overlay", "overlaymark", "crash-copy", "window"} {
 		os.Remove(m.lockPath(i, kind))
 	}
 	os.Remove(m.stoppedQemuPath(i))
 	os.Remove(m.setupMarkerPath(i))
+	os.Remove(m.windowRecordPath(i))
 	os.Remove(m.readyPath(i))
 	os.Remove(m.overlayMarkPath(i))
 	os.Remove(m.createProgressPath(i))

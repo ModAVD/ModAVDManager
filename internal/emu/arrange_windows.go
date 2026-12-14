@@ -6,6 +6,7 @@ import (
 	"context"
 	"slices"
 
+	"modavd/internal/engine"
 	"modavd/internal/win"
 )
 
@@ -15,11 +16,20 @@ func (m *Manager) ArrangeWindows(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	slices.SortFunc(targets, func(a, b BossKeyTarget) int { return a.Index - b.Index })
-	var pids []uint32
+	arrange := make([]win.ArrangeTarget, 0, len(targets))
 	for _, target := range targets {
-		if target.Windowed {
-			pids = append(pids, target.PID)
+		if !target.Windowed || target.PID == 0 {
+			continue
 		}
+		program := false
+		if k, ok := instanceEngine(m.Root, target.Index); ok && k == engine.Next {
+			program = true
+		}
+		arrange = append(arrange, win.ArrangeTarget{PID: target.PID, Program: program})
 	}
-	return win.ArrangeEmulatorWindows(pids)
+	if len(arrange) == 0 {
+		return 0, nil
+	}
+	// One list for both engines: the windows are grouped by screen and tiled together.
+	return win.ArrangeWindows(arrange)
 }

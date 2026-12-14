@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -18,14 +19,11 @@ func qemuWindowed(p host.Process) (windowed, known bool) {
 	return windowedFrom(p.Name, cmdline, err)
 }
 
-// qemuWindowedOf is qemuWindowed for instance i. The new engine's qemu never has a
-// window of its own: the launcher always passes -no-window, and the manager's window
-// program is B6, not part of this version.
+// qemuWindowedOf is qemuWindowed for instance i. The new engine's qemu never has a window of its
+// own (the launcher always passes -no-window): its window is the manager's window program.
 func (m *Manager) qemuWindowedOf(i int, p host.Process) (windowed, known bool) {
-	if k, ok := instanceEngine(m.Root, i); ok && k == engine.Next {
-		return false, true
-	}
-	return qemuWindowed(p)
+	_, windowed, known = m.windowTargetOf(i, p)
+	return windowed, known
 }
 
 // windowedFrom tells a windowed qemu from a headless one by its executable and command line: for -no-window the
@@ -61,16 +59,20 @@ var setEmulatorWindowsVisible = host.SetEmulatorWindowsVisible
 
 // SetWindowVisible shows / hides the window of an instance booted with one (AUTO-MAS setVisible): the main window
 // and the side toolbar get SW_SHOW / SW_HIDE. Hiding does not stop rendering or the screenshot channel (10-04: the
-// shared-memory frame counter kept going at ~51 fps while hidden). A headless instance has no window and cannot get
-// one after boot: that is Windows 0, not an error. Unsupported hosts return errs.Unsupported before any query.
+// shared-memory frame counter kept going at ~51 fps while hidden). A headless classic instance has no window and
+// cannot get one after boot: that is Windows 0, not an error. The new engine's window is the manager's window
+// program: showing a running headless instance starts it first (an existing one is reused). Unsupported hosts
+// return errs.Unsupported before any query.
 // On Windows, ordinary window failures are only logged, never returned: scripts call this
-// every round in silent mode and an error would fail the whole run. The windows are those of the instance's qemu
-// process, not looked up by title: the title is going to change (ModAVD/ModAVD#58).
+// every round in silent mode and an error would fail the whole run. The windows are those of the instance's window
+// target (qemu for the classic engine, the window program for the new one), not looked up by title: the title is
+// going to change (ModAVD/ModAVD#58).
 func (m *Manager) SetWindowVisible(ctx context.Context, i int, visible bool) (*WindowResult, error) {
 	if err := requireWindows(); err != nil {
 		return nil, err
 	}
-	if _, err := m.instance(i); err != nil {
+	in, err := m.instance(i)
+	if err != nil {
 		return nil, err
 	}
 	m.RecoverOverlay(i)
@@ -82,11 +84,43 @@ func (m *Manager) SetWindowVisible(ctx context.Context, i int, visible bool) (*W
 	if !ok {
 		return res, nil
 	}
+	pid, windowed, _ := m.windowTargetOf(i, p)
+	// The new engine's window is a separate program: a running headless instance can get
+	// one afterwards (the classic engine cannot switch without a restart).
+	attached := false
+	if in.Engine == engine.Next && visible && !windowed {
+		if wp, started := m.attachWindow(ctx, in, p); started {
+			pid, windowed, attached = wp.PID, true, true
+		} else if problem := windowProgramProblem(m.Root); problem != nil {
+			// Starting the window program is the only way to show a window here: say why it cannot run
+			// instead of reporting no windows as if the instance simply had none.
+			if err := ctxErr(ctx); err != nil {
+				return nil, err
+			}
+			return nil, problem
+		}
+	}
+	if attached {
+		// A fresh window program takes a few seconds to show its window: give it that
+		// before counting (and showing) the windows.
+		for deadline := time.Now().Add(windowProgramShowWait); ; {
+			if _, n, err := m.windowsShownOf(i, pid); err == nil && n > 0 {
+				break
+			}
+			if !time.Now().Before(deadline) {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	if pid == 0 || !windowed && in.Engine == engine.Next {
+		return res, nil
+	}
 	verb := "隐藏"
 	if visible {
 		verb = "显示"
 	}
-	n, err := setEmulatorWindowsVisible(p.PID, visible)
+	n, err := m.setWindowsVisibleOf(i, pid, visible)
 	if err != nil {
 		if errs.CodeOf(err) == errs.Unsupported {
 			return nil, err
@@ -98,6 +132,10 @@ func (m *Manager) SetWindowVisible(ctx context.Context, i int, visible bool) (*W
 	switch {
 	case n > 0:
 		m.Log.Infof("ModAVD 实例 %d 已%s窗口", i, verb)
+	case visible && in.Engine == engine.Next && attached:
+		m.Log.Infof("ModAVD 实例 %d 的窗口程序已启动，窗口还没出现；稍后再 show 一次", i)
+	case visible && in.Engine == engine.Next:
+		m.Log.Infof("ModAVD 实例 %d 的窗口程序没在运行，没有窗口可显示", i)
 	case visible:
 		m.Log.Infof("ModAVD 实例 %d 是无头开机的，没有窗口可显示；要窗口请关机后带窗口重新启动", i)
 	}

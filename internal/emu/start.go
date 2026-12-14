@@ -193,12 +193,6 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	}
 	col := &logx.Collector{}
 	mm := m.withLog(col.Sink())
-	// The new engine has no window of its own in this version (B6): a caller that
-	// asked for one gets a headless boot, said in the result's warnings.
-	if inst.Engine == engine.Next && opt.Window {
-		mm.Log.Warnf("新引擎第一版还不支持窗口，实例 %d 这次按无头开机", i)
-		opt.Window = false
-	}
 	// The execution bridge (bridge.go): an instance this start launches gets its boot marker first (bridgeMarker).
 	bridge := opt.watchQemu == nil && !opt.NoBridge && m.bridgeWanted(i, inst.Config)
 	var ownTask *bridgeBoot // the task this start owns (not one it runs a boot of)
@@ -420,6 +414,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		prog.bootTick = bootReportInterval
 	}
 	watching := false
+	coverNote := false // the new engine's missing boot screen was mentioned
 	// The boot watch of the qemu is the one process that lives as long as it, so the layer that gives the windows back
 	// when the overlay and this start are both gone: it is started with the overlay (and again, harmlessly, at the end).
 	watchQemu := func(q host.Process) {
@@ -432,6 +427,16 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// screen: an overlay could not tell its round from none, and a cover that nothing tracks must not take the keyboard.
 	roundPublished := true
 	coverWindow := func(windowed bool, q host.Process) {
+		// The boot screen covers the window process's windows: the new engine's
+		// window program is not covered in this version (ENGINE-DESIGN §7.7, B6).
+		if windowed && inst.Engine == engine.Next {
+			if !coverNote {
+				coverNote = true
+				m.Log.Warnf("新引擎第一版还没有开机遮罩，实例 %d 的窗口不会被遮住", i)
+			}
+			watchQemu(q)
+			return
+		}
 		if windowed && overlay == nil {
 			if !roundPublished {
 				m.Log.Warnf("实例 %d 这一轮的标记写不进去，这次不起开机遮罩（开机照常进行）", i)
@@ -503,7 +508,11 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		// adopted as it runs
 		if running && opt.watchQemu == nil {
 			if windowed, known := m.qemuWindowedOf(i, p); known {
-				if err := windowConflict(i, opt, windowed); err != nil {
+				if inst.Engine == engine.Next && opt.Window && !windowed {
+					// The new engine's window is a separate program: it can be added to a
+					// running headless instance, no restart needed.
+					m.attachWindow(ctx, inst, p)
+				} else if err := windowConflict(i, opt, windowed); err != nil {
 					return nil, err
 				}
 			}
@@ -571,6 +580,13 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				}
 			}
 			launchWindow := opt.Window && !opt.launchHeadless
+			if !launchWindow {
+				// No engine is running here, so a window record on disk is the last boot's. The
+				// window program can finish the shutdown itself, without the manager's cleanup,
+				// and a headless boot writes no new record: the boot poll would take the old one
+				// for this round's close and cancel the start.
+				m.removeWindowRecord(i)
+			}
 			if opt.launchHeadless {
 				m.Log.Infof("ModAVD 实例 %d 开机后要装 arm64 执行桥（要冷启动一到两次）：准备阶段无头开机，装好后再带窗口开机", i)
 			}
@@ -617,6 +633,11 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				Orientation: inst.Orientation(), ValidUntil: launchedAt.Add(window).Unix(), AliveMS: readyClockMS(), Round: roundID}
 			roundPublished = m.writeSetupMarker(i, *marker) == nil
 			coverWindow(launchWindow, host.Process{})
+			if launchWindow && inst.Engine == engine.Next {
+				// The engine is headless; the window is the manager's own program. Not waited
+				// for: the boot goes on whether it starts or not (a failure is only a warning).
+				m.startWindowProgram(ctx, inst, p)
+			}
 			prog.emit("launch", fmt.Sprintf("实例 %d 的模拟器已拉起（pid %d），等安卓开机", i, p.PID), progressLaunch)
 		}
 
@@ -644,7 +665,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			}
 		}
 		qemu, err = m.waitBoot(waitCtx, i, timeout, emulator, adopted, res.LogFile, prog, observe, &stopSeen, early)
-		closing := err == errBootClosing || context.Cause(waitCtx) == errBootClosing || bootWindowClosing(observed)
+		closing := err == errBootClosing || context.Cause(waitCtx) == errBootClosing || m.bootWindowClosingFor(i, observed)
 		// The stop can finish before we first see QEMU or before the OS is done tearing down the process.
 		stopped := err == errBootStopped || context.Cause(waitCtx) == errBootStopped || newStop()
 		cancelWait(nil)
@@ -695,7 +716,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		if context.Cause(ctx) == errBootStopped || newStop() {
 			return errBootStopped
 		}
-		if context.Cause(ctx) == errBootClosing || bootWindowClosing(qemu) {
+		if context.Cause(ctx) == errBootClosing || m.bootWindowClosingFor(i, qemu) {
 			m.removeSetupMarker(i)
 			return errBootClosing
 		}
@@ -806,7 +827,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		if newStop() {
 			return nil, errBootStopped
 		}
-		if opt.bridgeRecovery && (context.Cause(ctx) == errBootClosing || bootWindowClosing(qemu)) {
+		if opt.bridgeRecovery && (context.Cause(ctx) == errBootClosing || m.bootWindowClosingFor(i, qemu)) {
 			return nil, errBootClosing
 		}
 		return nil, exited()
@@ -971,7 +992,7 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 			if m.bootStopped(i, p) {
 				return host.Process{}, errBootStopped
 			}
-			if bootWindowClosing(p) {
+			if m.bootWindowClosingFor(i, p) {
 				return host.Process{}, errBootClosing
 			}
 			var done bool
@@ -1129,9 +1150,14 @@ func (m *Manager) watchBootProcess(ctx context.Context, i int, q host.Process, c
 				cancel(errBootStopped)
 				return
 			}
-			if bootWindowClosing(q) {
-				cancel(errBootClosing)
-				return
+			// The classic window's close event is cheap to poll here. The new engine's window
+			// program is checked by the boot wait (once a second) and after qemu exits, not
+			// four times a second.
+			if k, ok := instanceEngine(m.Root, i); !ok || k != engine.Next {
+				if bootWindowClosing(q) {
+					cancel(errBootClosing)
+					return
+				}
 			}
 			if !q.Alive() {
 				if setup {
