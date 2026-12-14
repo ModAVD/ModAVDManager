@@ -9,6 +9,7 @@ package root
 // (components fetch --engine next, §7.12 / §7.16).
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -32,13 +33,18 @@ const (
 )
 
 // The new engine's own directory under <sdk>\emulator (ENGINE-DESIGN §7.2) and
-// the marker its build script writes there.
+// the marker its build script writes there. The executables are laid out as the
+// real package has them: the launcher at the top, qemu under bin\.
 const (
-	NextEngineDir    = "engine-next"
-	EngineMarkerFile = "modavd-engine.json"
-	EngineProps      = "source.properties"
-	nextLauncher     = "emulator.exe"
-	nextQemu         = "qemu-system-x86_64.exe"
+	NextEngineDir      = "engine-next"
+	EngineMarkerFile   = "modavd-engine.json"
+	EngineProps        = "source.properties"
+	NextEngineLauncher = "emulator.exe"
+	NextEngineQemuDir  = "bin"
+	NextEngineQemu     = "qemu-system-x86_64.exe"
+	// NextEngineQemuRel is qemu relative to the engine directory, "/"-separated
+	// as marker keys are.
+	NextEngineQemuRel = NextEngineQemuDir + "/" + NextEngineQemu
 )
 
 // NextSystemImageName is the new engine's system image, as check and status
@@ -245,15 +251,20 @@ func EmulatorLauncherPresent(sdk string) bool {
 	if isFile(filepath.Join(sdk, "emulator", CurrentPlatform().Emulator)) {
 		return true
 	}
-	return CurrentPlatform().Windows() && isFile(filepath.Join(sdk, "emulator", NextEngineDir, nextLauncher))
+	return CurrentPlatform().Windows() && isFile(filepath.Join(sdk, "emulator", NextEngineDir, NextEngineLauncher))
 }
 
 // nextKeyFiles are the new engine's key files, relative to its directory: the
-// launcher and the main program (qemu), both there (ENGINE-DESIGN §2.4). It has
-// no headless qemu.
+// launcher at the top and the main program (qemu) under bin\ (ENGINE-DESIGN
+// §2.4). It has no headless qemu.
 func nextKeyFiles() []string {
-	return []string{nextLauncher, nextQemu}
+	return []string{NextEngineLauncher, NextEngineQemuRel}
 }
+
+// NextEngineKeyFiles is nextKeyFiles for callers outside root (the update
+// package's check of a package that carries the new engine): the same list, not
+// another copy of the file names.
+func NextEngineKeyFiles() []string { return nextKeyFiles() }
 
 // EmulatorPresentFor is EmulatorPresent for one engine. For the classic engine
 // it is exactly EmulatorPresent().
@@ -350,13 +361,29 @@ func (s EngineSelfBuiltState) Problem() string {
 type EngineMarker struct {
 	Version    string            `json:"version"`     // ModAVD version, "0.50.1"
 	BaseCommit string            `json:"base_commit"` // the commit it was built from
-	SHA256     map[string]string `json:"sha256"`      // file name in the engine directory -> lower hex
+	SHA256     map[string]string `json:"sha256"`      // path relative to the engine directory, "/"-separated -> lower hex
+}
+
+// validEngineMarkerKey reports whether name is a relative path inside the
+// engine directory: "/"-separated, every segment non-empty and not "." or "..",
+// not absolute, and no backslash, drive letter or colon.
+func validEngineMarkerKey(name string) bool {
+	if name == "" || strings.HasPrefix(name, "/") || strings.ContainsAny(name, `\:`) {
+		return false
+	}
+	for _, seg := range strings.Split(name, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 // ReadEngineMarker reads dir's marker and checks it against the files there:
-// it must parse, name at least the launcher, only plain file names, and every
-// recorded hash must match the file. A missing file, a broken one and a hash
-// that does not match are told apart.
+// it must parse, name the launcher and qemu (NextEngineQemuRel), every key must
+// be a relative path inside the engine directory, and every recorded hash must
+// match the file. A missing marker, a broken or old-format one and a recorded
+// file that is gone or does not match are told apart.
 func ReadEngineMarker(dir string) (EngineMarker, EngineSelfBuiltState) {
 	data, err := ReadFileShared(filepath.Join(dir, EngineMarkerFile))
 	if err != nil {
@@ -373,11 +400,13 @@ func ReadEngineMarker(dir string) (EngineMarker, EngineSelfBuiltState) {
 	if m.Version == "" || len(m.SHA256) == 0 {
 		return m, EngineMarkerInvalid
 	}
-	if _, ok := m.SHA256[nextLauncher]; !ok {
-		return m, EngineMarkerInvalid
+	for _, required := range []string{NextEngineLauncher, NextEngineQemuRel} {
+		if _, ok := m.SHA256[required]; !ok {
+			return m, EngineMarkerInvalid
+		}
 	}
 	for name, want := range m.SHA256 {
-		if name == "" || name != filepath.Base(name) || strings.ContainsAny(name, `/\`) {
+		if !validEngineMarkerKey(name) {
 			return m, EngineMarkerInvalid
 		}
 		if len(want) != 64 {
@@ -389,14 +418,14 @@ func ReadEngineMarker(dir string) (EngineMarker, EngineSelfBuiltState) {
 	}
 	// Hashing the engine's programs is expensive and this is asked several
 	// times per check: remember the answer for these exact files.
-	key, cacheable := engineMarkerKey(dir, m)
+	key, cacheable := engineMarkerKey(dir, data, m)
 	if cacheable {
 		if v, ok := engineMarkerStates.Load(key); ok {
 			return m, v.(EngineSelfBuiltState)
 		}
 	}
 	for name, want := range m.SHA256 {
-		got, err := fileSHA256(filepath.Join(dir, name))
+		got, err := fileSHA256(filepath.Join(dir, filepath.FromSlash(name)))
 		if err != nil || !strings.EqualFold(got, want) {
 			if cacheable {
 				engineMarkerStates.Store(key, EngineMarkerMismatch)
@@ -410,14 +439,17 @@ func ReadEngineMarker(dir string) (EngineMarker, EngineSelfBuiltState) {
 	return m, EngineMarkerOK
 }
 
-// engineMarkerStates: (directory, marker and every file it names: path, mtime,
-// size) -> state. A replaced engine or marker has another mtime, so it is
-// checked again; a cached answer skips hashing hundreds of MB.
+// engineMarkerStates: (directory, marker content, and every file it names:
+// path, mtime, size) -> state. A replaced engine or marker is checked again; a
+// cached answer skips hashing hundreds of MB.
 var engineMarkerStates sync.Map
 
 // engineMarkerKey is the cache key of m in dir, ok=false when a file cannot be
-// stat'ed (then nothing is cached).
-func engineMarkerKey(dir string, m EngineMarker) (string, bool) {
+// stat'ed (then nothing is cached). The marker's own bytes are part of the key,
+// not only its mtime and size: Windows file times tick at about 15.6 ms, so a
+// marker rewritten right after another one can carry both the same mtime and
+// the same size, and a stale answer would hide the new content.
+func engineMarkerKey(dir string, marker []byte, m EngineMarker) (string, bool) {
 	names := make([]string, 0, len(m.SHA256)+1)
 	names = append(names, EngineMarkerFile)
 	for name := range m.SHA256 {
@@ -426,8 +458,10 @@ func engineMarkerKey(dir string, m EngineMarker) (string, bool) {
 	sort.Strings(names)
 	var b strings.Builder
 	b.WriteString(strings.ToLower(filepath.Clean(dir)))
+	markerSum := sha256.Sum256(marker)
+	fmt.Fprintf(&b, "|%s|%x", strings.ToLower(EngineMarkerFile), markerSum)
 	for _, name := range names {
-		fi, err := os.Stat(filepath.Join(dir, name))
+		fi, err := os.Stat(filepath.Join(dir, filepath.FromSlash(name)))
 		if err != nil {
 			return "", false
 		}

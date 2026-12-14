@@ -19,17 +19,17 @@ import (
 
 // The new engine's argument lists, recorded at the commit this test was added.
 // They are the verified boot command: only its own switches, never a classic
-// one (no -qemu, no snapshot or screenshot shared-memory switch).
+// one (no -qemu, no snapshot switch). -share-vid is the new engine's own: its console cannot start the screenshot shared memory on demand.
 var (
 	nextGoldenDefault = []string{"-avd", "mas_3", "-no-snapshot", "-gpu", "host", "-ports", "20030,20031",
 		"-grpc", "20032", "-grpc-use-token",
-		"-memory", "6144", "-no-boot-anim", "-no-metrics", "-no-netsim", "-no-window",
+		"-memory", "6144", "-no-boot-anim", "-no-metrics", "-no-netsim", "-no-window", "-share-vid",
 		"-feature", "-QuickbootFileBacked", "-feature", "VulkanBatchedDescriptorSetUpdate",
 		"-feature", "-WiFiPacketStream", "-feature", "-BluetoothEmulation", "-feature", "-Uwb",
 		"-renderer-features", nextRendererFeatures}
 	nextGoldenLowRAMNoSound = []string{"-avd", "mas_0", "-no-snapshot", "-gpu", "host", "-ports", "20000,20001",
 		"-grpc", "20002", "-grpc-use-token",
-		"-no-audio", "-memory", "3072", "-lowram", "-no-boot-anim", "-no-metrics", "-no-netsim", "-no-window",
+		"-no-audio", "-memory", "3072", "-lowram", "-no-boot-anim", "-no-metrics", "-no-netsim", "-no-window", "-share-vid",
 		"-feature", "-QuickbootFileBacked", "-feature", "VulkanBatchedDescriptorSetUpdate",
 		"-feature", "-WiFiPacketStream", "-feature", "-BluetoothEmulation", "-feature", "-Uwb",
 		"-renderer-features", nextRendererFeatures}
@@ -80,6 +80,11 @@ func TestNextLaunchArgsRules(t *testing.T) {
 	// -no-window always, also when the caller asks for a window.
 	if got := args(6144, launchOptions{gpuMode: "host", headless: false}); !slices.Contains(got, "-no-window") {
 		t.Errorf("window requested but no -no-window: %q", got)
+	}
+	// -share-vid always: the new engine's console has no command to start the
+	// screenshot shared memory later.
+	if got := args(6144, launchOptions{gpuMode: "host"}); !slices.Contains(got, "-share-vid") {
+		t.Errorf("no -share-vid: %q", got)
 	}
 	// 4096 is not below the threshold; 3072 is.
 	if got := args(4096, launchOptions{gpuMode: "host"}); slices.Contains(got, "-lowram") {

@@ -680,6 +680,11 @@ func TestGuestLibFixes(t *testing.T) {
 	if ps, err := m.guestLibFixes(&avd.Instance{Index: 4, Config: mustIni("hw.cpu.arch=x86_64\n")}, def); err != nil || len(ps) != 3 {
 		t.Errorf("missing abi.type defaults to x86_64: %v %v", ps, err)
 	}
+	// API 37 is x86_64 too, but has no libfix.sh patch (its guest patch is the linker64 alias): no profiles, no error
+	next := &avd.Instance{Index: 5, Config: mustIni("target=android-37.0\nabi.type=x86_64\n")}
+	if ps, err := m.guestLibFixes(next, def); ps != nil || err != nil {
+		t.Errorf("API 37: %v %v", ps, err)
+	}
 }
 
 // TestLogGuestPatchSwitches: a patch switched off in modavd.toml is one info line naming where that came from; at the

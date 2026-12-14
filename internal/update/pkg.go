@@ -659,13 +659,14 @@ func checkEmulator(emu string, want root.EmuBuild, target Version) error {
 	// to scan).
 	nextDir := filepath.Join(emu, root.NextEngineDir)
 	if fi, err := os.Stat(nextDir); err == nil && fi.IsDir() {
-		for _, rel := range []string{"emulator.exe", "qemu-system-x86_64.exe", root.EngineMarkerFile} {
-			regular, err := regularPackageFile(filepath.Join(nextDir, rel))
+		files := append(root.NextEngineKeyFiles(), root.EngineMarkerFile)
+		for _, rel := range files {
+			regular, err := regularPackageFile(filepath.Join(nextDir, filepath.FromSlash(rel)))
 			if err != nil {
 				return err
 			}
 			if !regular {
-				return packageError("包里的 sdk/emulator/%s/%s 不存在或不是普通文件", root.NextEngineDir, rel)
+				return packageError("包里的 sdk/emulator/%s/%s 不存在或不是普通文件", root.NextEngineDir, filepath.ToSlash(rel))
 			}
 		}
 		if _, state := root.ReadEngineMarker(nextDir); state != root.EngineMarkerOK {
