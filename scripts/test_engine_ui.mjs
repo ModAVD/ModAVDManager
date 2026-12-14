@@ -555,7 +555,7 @@ test('preview off: even an engine value adds no mark', async () => {
 
 // ---- the menu: only what the engine can do (cards.js)
 
-const NEXT_CAPS = { known: true, clone: false, boot: false, resume: false, bridge: false, play_store: false, kernelsu: false,
+const NEXT_CAPS = { known: true, clone: true, boot: false, resume: false, bridge: false, play_store: false, kernelsu: false,
   guest_lib_patches: false, disk: { info: false, compact: false, trim: false, download_disk: false, grow: false }, keymap: false };
 const UNKNOWN_CAPS = { known: false, clone: false, boot: false, resume: false, bridge: false, play_store: false, kernelsu: false,
   guest_lib_patches: false, disk: { info: false, compact: false, trim: false, download_disk: false, grow: false }, keymap: false };
@@ -569,12 +569,12 @@ async function menu(inst, { preview = true, caps } = {}) {
   return { ...m, items, labels, named: (label) => items.find((x) => x.label === label) };
 }
 
-test('the new engine menu leaves out the bridge, store, KernelSU, GLES, disk, keymap and clone items', async () => {
+test('the new engine menu leaves out the bridge, store, KernelSU, GLES, disk and keymap items but keeps clone', async () => {
   const m = await menu({ status: 'offline', running: false, bridge: 'off' }, { caps: NEXT_CAPS });
-  for (const gone of ['恢复更新前的执行桥', '补全 Google Play 商店…', '启用 KernelSU（实验）…', '开启报告 GLES 3.2（实验）…', '整理磁盘', '按键映射…', '复制实例']) {
+  for (const gone of ['恢复更新前的执行桥', '补全 Google Play 商店…', '启用 KernelSU（实验）…', '开启报告 GLES 3.2（实验）…', '整理磁盘', '按键映射…']) {
     assert.equal(m.labels.includes(gone), false, gone);
   }
-  for (const kept of ['强制关机', '安装 APK…', '查看日志', '打开目录', '设置…', '按应用走代理…', '删除…']) {
+  for (const kept of ['强制关机', '安装 APK…', '查看日志', '打开目录', '设置…', '按应用走代理…', '复制实例', '删除…']) {
     assert.ok(m.labels.includes(kept), kept);
   }
 });

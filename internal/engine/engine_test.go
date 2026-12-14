@@ -84,8 +84,12 @@ func TestForClassicMatchesPlatform(t *testing.T) {
 	if d := s.Disk; !d.Info || !d.Compact || !d.Trim || !d.DownloadDisk || !d.Grow || !d.Prefetch {
 		t.Errorf("classic disk ops = %+v", d)
 	}
-	if f := s.Features; !f.Bridge || !f.PlayStore || !f.KernelSU || !f.GuestLibPatches || f.PreviewOnly {
+	if f := s.Features; !f.Bridge || !f.PlayStore || !f.KernelSU || !f.Clone || !f.GuestLibPatches || f.PreviewOnly {
 		t.Errorf("classic features = %+v", f)
+	}
+	if len(s.SharedOverlays) != 2 || s.SharedOverlays[0].Name != "system.img.qcow2" ||
+		s.SharedOverlays[1].Name != "vendor.img.qcow2" || s.SharedOverlays[0].CheckBacking || s.SharedOverlays[1].CheckBacking {
+		t.Errorf("classic shared overlays = %+v", s.SharedOverlays)
 	}
 }
 
@@ -140,8 +144,11 @@ func TestForKinds(t *testing.T) {
 	if d := s.Disk; d.Info || d.Compact || d.Trim || d.DownloadDisk || d.Grow || d.Prefetch {
 		t.Errorf("next disk ops = %+v, want all off", d)
 	}
-	if f := s.Features; f.Bridge || f.PlayStore || f.KernelSU || f.GuestLibPatches || !f.PreviewOnly {
+	if f := s.Features; f.Bridge || f.PlayStore || f.KernelSU || !f.Clone || f.GuestLibPatches || !f.PreviewOnly {
 		t.Errorf("next features = %+v", f)
+	}
+	if len(s.SharedOverlays) != 1 || s.SharedOverlays[0].Name != "encryptionkey.img.qcow2" || !s.SharedOverlays[0].CheckBacking {
+		t.Errorf("next shared overlays = %+v", s.SharedOverlays)
 	}
 	if !slices.Equal(s.MemoryChoices, []int{3072, 4096, 6144}) || s.DefaultMemoryMB != 6144 || s.LowRAMBelow != 4096 {
 		t.Errorf("next memory = %v default %d lowram %d", s.MemoryChoices, s.DefaultMemoryMB, s.LowRAMBelow)

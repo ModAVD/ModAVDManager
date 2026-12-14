@@ -111,6 +111,10 @@ type Spec struct {
 	DataDisk   []string // classic: the backing image and its qcow2 overlay
 	RunLockDir string   // classic: hardware-qemu.ini.lock
 	ConfigKeys map[string]string
+	// SharedOverlays are the instance's qcow2 overlays whose backing is the
+	// root's read-only system image under ImageSysdir. A copy keeps them whole,
+	// with their backing, instead of flattening them.
+	SharedOverlays []SharedOverlay
 
 	// Process environment (directories relative to <root>; empty = inherit the
 	// user's environment).
@@ -127,6 +131,28 @@ type Spec struct {
 	Screenshot ScreenshotMode
 	Disk       DiskOps
 	Features   Features
+}
+
+// SharedOverlay is a qcow2 overlay whose backing is the root's read-only
+// system image (a file under ImageSysdir).
+type SharedOverlay struct {
+	Name string
+	// CheckBacking: before a copy keeps the overlay, its backing must be
+	// exactly <ImageSysdir>\<image> and that image must exist; otherwise the
+	// copy is refused. The classic engine keeps its historical behavior and
+	// does not check; the new engine's key disk is checked because a copy
+	// without its backing does not boot.
+	CheckBacking bool
+}
+
+// Shared returns the engine's shared overlay named rel (any case).
+func (s Spec) Shared(rel string) (SharedOverlay, bool) {
+	for _, o := range s.SharedOverlays {
+		if strings.EqualFold(rel, o.Name) {
+			return o, true
+		}
+	}
+	return SharedOverlay{}, false
 }
 
 // AccelCheck is an engine's hardware virtualization probe.
@@ -165,8 +191,7 @@ type DiskOps struct{ Info, Compact, Trim, DownloadDisk, Grow, Prefetch bool }
 // Features are the optional integrations an engine supports.
 type Features struct {
 	Bridge, PlayStore, KernelSU bool
-	// Clone: an instance of this engine can be copied into a new one. The
-	// new engine's first version cannot: a cloned instance does not boot
+	// Clone: an instance of this engine can be copied into a new one
 	// (ENGINE-DESIGN §7.13).
 	Clone           bool
 	GuestLibPatches bool
@@ -214,6 +239,10 @@ func classic() Spec {
 		GuestArch:    p.GuestArch,
 		DataDisk:     []string{"userdata-qemu.img", "userdata-qemu.img.qcow2"},
 		RunLockDir:   "hardware-qemu.ini.lock",
+		SharedOverlays: []SharedOverlay{
+			{Name: "system.img.qcow2"},
+			{Name: "vendor.img.qcow2"},
+		},
 		MemoryChoices: []int{
 			3072, 4096, 5120, 6144, 8192,
 		},
@@ -226,8 +255,8 @@ func classic() Spec {
 }
 
 // next is the new engine (ENGINE-DESIGN §2.4). The entry points are behind the
-// preview switch; the manager's data disk tools, bridge, Play Store, KernelSU
-// and clone are not supported in the first version.
+// preview switch; the manager's data disk tools, bridge, Play Store and
+// KernelSU are not supported in the first version.
 func next() Spec {
 	return Spec{
 		Kind:     Next,
@@ -250,6 +279,10 @@ func next() Spec {
 		// sits next to them but is not part of the data disk's host usage.
 		DataDisk:   []string{"userdata.img", "userdata.img.qcow2"},
 		ConfigKeys: map[string]string{"trampoline.force_version": "10"},
+		// The key disk sits on the root's read-only encryptionkey.img like the
+		// classic system and vendor overlays: a copy keeps it whole. It is checked
+		// first: a flattened key disk does not boot.
+		SharedOverlays: []SharedOverlay{{Name: "encryptionkey.img.qcow2", CheckBacking: true}},
 		// Per-root process directories (ENGINE-DESIGN §2.6): the new engine's
 		// exit wipes the shared discovery directory, and its launcher checks
 		// that ANDROID_TMP belongs to the current user.
@@ -262,6 +295,6 @@ func next() Spec {
 		LowRAMBelow:     4096,
 		Window:          WindowManager,
 		Screenshot:      ScreenshotSharedMemory,
-		Features:        Features{PreviewOnly: true},
+		Features:        Features{Clone: true, PreviewOnly: true},
 	}
 }
