@@ -337,6 +337,14 @@ func onOff(on bool) string {
 	return "关"
 }
 
+// yesNo is a yes/no fact for people: "是" / "否".
+func yesNo(v bool) string {
+	if v {
+		return "是"
+	}
+	return "否"
+}
+
 // soundText is a sound mode for people (ModAVD/ModAVD#373), with the words of the settings.
 func soundText(m avd.SoundMode) string {
 	switch m {
@@ -962,6 +970,20 @@ func formatDiskInfo(w io.Writer, r *emu.DiskInfoResult) {
 	}
 	if r.OnDiskBytes != nil {
 		kv("覆盖层在宿主上占用", fmtBytesGB(*r.OnDiskBytes))
+	}
+	if r.Sparse != nil {
+		kv("覆盖层是稀疏文件", yesNo(*r.Sparse))
+	}
+	if b := r.Backing; b != nil {
+		if b.LogicalBytes > 0 {
+			kv("后备数据盘逻辑大小", fmtBytesGB(b.LogicalBytes))
+		}
+		if b.OnDiskBytes != nil {
+			kv("后备数据盘在宿主上占用", fmtBytesGB(*b.OnDiskBytes))
+		}
+		if b.Sparse != nil {
+			kv("后备数据盘是稀疏文件", yesNo(*b.Sparse))
+		}
 	}
 	if r.AllocatedBytes != nil {
 		kv("已分配（客体实际数据）", fmtBytesGB(*r.AllocatedBytes))

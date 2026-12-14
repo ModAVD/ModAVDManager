@@ -386,6 +386,24 @@ func GetCompressedFileSize(path string) (uint64, error) {
 	return uint64(high)<<32 | uint64(uint32(low)), nil
 }
 
+// fileAttributeSparseFile is FILE_ATTRIBUTE_SPARSE_FILE (winnt.h).
+const fileAttributeSparseFile = 0x00000200
+
+// IsSparseFile reports whether path carries the sparse attribute (what
+// `fsutil sparse queryflag` asks): its zero ranges may be holes, so the space it
+// occupies on the host can be less than its length.
+func IsSparseFile(path string) (bool, error) {
+	p, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return false, errs.Wrap(errs.Internal, err, fmt.Sprintf("路径 %s 不可用: %v", path, err))
+	}
+	attrs, err := syscall.GetFileAttributes(p)
+	if err != nil {
+		return false, errs.Wrap(errs.Internal, err, fmt.Sprintf("读不到 %s 的文件属性: %v", path, err))
+	}
+	return attrs&fileAttributeSparseFile != 0, nil
+}
+
 // MoveFileReplaceThrough renames src over dst (MoveFileExW, REPLACE_EXISTING |
 // WRITE_THROUGH): dst is replaced and both the rename and the pending writes are
 // flushed to disk before it returns, so a crash leaves either the old file or the

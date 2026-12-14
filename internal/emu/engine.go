@@ -135,8 +135,16 @@ func requireDiskEngine(in *avd.Instance, op func(engine.DiskOps) bool, what stri
 }
 
 // The disk tools' entry checks: one strict engine read, then the tool's capability.
-func requireDiskInfoEngine(in *avd.Instance) error {
-	return requireDiskEngine(in, func(d engine.DiskOps) bool { return d.Info }, "查看磁盘信息")
+// Disk info returns the spec because it names the engine's own data disk files.
+func requireDiskInfoEngine(in *avd.Instance) (engine.Spec, error) {
+	spec, err := strictEngine(in)
+	if err != nil {
+		return engine.Spec{}, err
+	}
+	if err := requireEngineFeature(spec, spec.Disk.Info, "查看磁盘信息"); err != nil {
+		return engine.Spec{}, err
+	}
+	return spec, nil
 }
 
 func requireDiskCompactEngine(in *avd.Instance) error {

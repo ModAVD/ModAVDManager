@@ -134,8 +134,8 @@ func TestEngineCaps(t *testing.T) {
 		t.Fatal("next caps are not known")
 	}
 	if next.Clone || next.Bridge || next.PlayStore || next.KernelSU || next.GuestLibPatches || next.Keymap ||
-		next.Disk.Info || next.Disk.Compact || next.Disk.Trim || next.Disk.DownloadDisk || next.Disk.Grow {
-		t.Errorf("next caps = %+v, want no optional feature", next)
+		!next.Disk.Info || next.Disk.Compact || next.Disk.Trim || next.Disk.DownloadDisk || next.Disk.Grow {
+		t.Errorf("next caps = %+v, want only disk info", next)
 	}
 	if want := []int{3072, 4096, 6144}; !slices.Equal(next.MemoryChoices, want) || next.DefaultMemoryMB != 6144 {
 		t.Errorf("next memory = %v, default %d, want %v / 6144", next.MemoryChoices, next.DefaultMemoryMB, want)

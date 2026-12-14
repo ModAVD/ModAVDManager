@@ -108,7 +108,7 @@ type Spec struct {
 	GuestArch   string
 
 	// Instance files.
-	DataDisk   []string // classic: the backing image and its qcow2 overlay
+	DataDisk   []string // the backing image first, then its qcow2 overlay
 	RunLockDir string   // classic: hardware-qemu.ini.lock
 	ConfigKeys map[string]string
 
@@ -127,6 +127,24 @@ type Spec struct {
 	Screenshot ScreenshotMode
 	Disk       DiskOps
 	Features   Features
+}
+
+// DataDiskBacking is the raw image under the data disk's qcow2 layer: the
+// first file in DataDisk. "" when the spec names none.
+func (s Spec) DataDiskBacking() string {
+	if len(s.DataDisk) > 0 {
+		return s.DataDisk[0]
+	}
+	return ""
+}
+
+// DataDiskOverlay is the data disk's qcow2 layer: the last file in DataDisk
+// (the backing image comes first). "" when the spec names none.
+func (s Spec) DataDiskOverlay() string {
+	if n := len(s.DataDisk); n > 0 {
+		return s.DataDisk[n-1]
+	}
+	return ""
 }
 
 // AccelCheck is an engine's hardware virtualization probe.
@@ -262,6 +280,9 @@ func next() Spec {
 		LowRAMBelow:     4096,
 		Window:          WindowManager,
 		Screenshot:      ScreenshotSharedMemory,
-		Features:        Features{PreviewOnly: true},
+		// Disk info reads the engine's own files and never writes them (E1);
+		// compact, trim, download disk and growing stay off.
+		Disk:     DiskOps{Info: true},
+		Features: Features{PreviewOnly: true},
 	}
 }

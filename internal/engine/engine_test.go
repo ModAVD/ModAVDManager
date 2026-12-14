@@ -137,8 +137,8 @@ func TestForKinds(t *testing.T) {
 	if s.Window != engine.WindowManager || s.Screenshot != engine.ScreenshotSharedMemory {
 		t.Errorf("next window/screenshot = %q/%q", s.Window, s.Screenshot)
 	}
-	if d := s.Disk; d.Info || d.Compact || d.Trim || d.DownloadDisk || d.Grow || d.Prefetch {
-		t.Errorf("next disk ops = %+v, want all off", d)
+	if d := s.Disk; !d.Info || d.Compact || d.Trim || d.DownloadDisk || d.Grow || d.Prefetch {
+		t.Errorf("next disk ops = %+v, want only info", d)
 	}
 	if f := s.Features; f.Bridge || f.PlayStore || f.KernelSU || f.GuestLibPatches || !f.PreviewOnly {
 		t.Errorf("next features = %+v", f)
@@ -148,6 +148,9 @@ func TestForKinds(t *testing.T) {
 	}
 	if want := []string{"userdata.img", "userdata.img.qcow2"}; !slices.Equal(s.DataDisk, want) {
 		t.Errorf("next data disk = %v, want %v", s.DataDisk, want)
+	}
+	if s.DataDiskBacking() != "userdata.img" || s.DataDiskOverlay() != "userdata.img.qcow2" {
+		t.Errorf("next data disk backing/overlay = %q/%q", s.DataDiskBacking(), s.DataDiskOverlay())
 	}
 	if s.ConfigKeys["trampoline.force_version"] != "10" || s.RunLockDir != "" {
 		t.Errorf("next files = %+v", s)
