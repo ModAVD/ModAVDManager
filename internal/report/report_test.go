@@ -192,13 +192,16 @@ func TestCollectRunningInstancesRespectDefaultPlan(t *testing.T) {
 			if base == 21000 {
 				other = 20060
 			}
+			la := testutil.TempDir(t)
+			writeRegistration(t, la, 2, filepath.Join(r, root.AvdDir, "mas_6.avd"), own)
 			h := portProcessHost{Host: &fakeHost{sc: &scenario{}}, processes: []Process{
-				{PID: 1, Name: "qemu-system-x86_64.exe", CommandLine: fmt.Sprintf("qemu -avd mas_6 -port %d", other)},
-				{PID: 2, Name: "qemu-system-x86_64.exe", ExePath: filepath.Join(r, "emulator", "qemu-system-x86_64.exe"),
+				{PID: 1, Name: "qemu-system-x86_64.exe", Started: pastStart(), CommandLine: fmt.Sprintf("qemu -avd mas_6 -port %d", other)},
+				{PID: 2, Name: "qemu-system-x86_64.exe", Started: pastStart(), ExePath: filepath.Join(r, "emulator", "qemu-system-x86_64.exe"),
 					CommandLine: fmt.Sprintf("qemu -avd mas_6 -ports %d,%d", own, own+1)},
-				{PID: 3, Name: "qemu-system-x86_64.exe", CommandLine: "qemu -avd mas_6"},
+				{PID: 3, Name: "qemu-system-x86_64.exe", Started: pastStart(), CommandLine: "qemu -avd mas_6"},
 			}}
-			c := &collector{root: r, h: h, plan: root.PortPlan{Base: base}, instances: []string{"mas_6"}}
+			c := &collector{root: r, h: h, plan: root.PortPlan{Base: base}, instances: []string{"mas_6"},
+				opt: CollectOptions{getenv: func(string) string { return la }}}
 			if err := c.runningAndAdb(); err != nil {
 				t.Fatal(err)
 			}
