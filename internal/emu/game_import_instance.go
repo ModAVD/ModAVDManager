@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -77,10 +78,10 @@ var listExternalSources = gamesource.List
 
 // SourcePlayers is /api/game-sources and `modavd game-sources`: the external
 // emulators, plus this root's classic instances when the import's target is a
-// new-engine instance of this root (the only direction an import goes) and the
-// new engine is offered (see newEngineOffered). A classic target, or none,
-// gets the external emulators only, so the page never offers a source the
-// import would refuse after starting it. The target's engine is read strictly.
+// new-engine instance of this root (see importSourceList) and the new engine is
+// offered (see newEngineOffered). A classic target, or none, gets the external
+// emulators only, so the page never offers a source the import would refuse
+// after starting it. The target's engine is read strictly.
 func (m *Manager) SourcePlayers(ctx context.Context, target int) ([]gamesource.Player, error) {
 	players, err := listExternalSources(ctx)
 	if err != nil {
@@ -96,14 +97,29 @@ func (m *Manager) SourcePlayers(ctx context.Context, target int) ([]gamesource.P
 	if err != nil {
 		return nil, err
 	}
-	if kind != engine.Next {
-		return players, nil
+	var instances []InstanceInfo
+	if kind == engine.Next { // only a new-engine target lists this root's instances
+		list, err := m.List(ctx)
+		if err != nil {
+			return nil, err
+		}
+		instances = list.Instances
 	}
-	list, err := m.List(ctx)
-	if err != nil {
-		return nil, err
+	return importSourceList(kind, players, instances), nil
+}
+
+// importSourceList is the source list of an import into a target of engine
+// targetKind, given the external emulators and this root's instances: the
+// external ones always, plus this root's classic instances (the only local
+// source an import accepts) when the target is a new-engine instance. It never
+// changes its arguments and does not look at the platform, the root or the
+// preview mechanism: those are checked by its caller.
+func importSourceList(targetKind engine.Kind, external []gamesource.Player, instances []InstanceInfo) []gamesource.Player {
+	players := slices.Clone(external)
+	if targetKind != engine.Next {
+		return players
 	}
-	for _, in := range list.Instances {
+	for _, in := range instances {
 		if in.Engine != "" { // classic only: an instance without the key
 			continue
 		}
@@ -115,7 +131,7 @@ func (m *Manager) SourcePlayers(ctx context.Context, target int) ([]gamesource.P
 			Port:    in.Ports.Adb,
 		})
 	}
-	return players, nil
+	return players
 }
 
 // checkImportTarget is the direction check of a local source for browsing, run
