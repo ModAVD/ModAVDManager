@@ -21,6 +21,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"modavd/internal/adb"
@@ -177,6 +178,8 @@ type collector struct {
 	plan              root.PortPlan // mas-avd.json's portBase (ModAVD/ModAVD#75); the script's PORT_BASE otherwise
 	running           []liveTarget
 	liveSerials       []liveSerial // the instances live() reached, for the frame rate sample (extra.go)
+	liveMu            sync.Mutex
+	liveStopped       map[string]bool // instances whose live reads stopped: the identity recheck failed
 	cmdlineUnreadable bool
 	owners            map[int]emulatorOwnership // per instance; also processes whose command line is unreadable
 	permits           map[int]livePermit        // live collection allowed: verified qemu identity and its endpoints
@@ -2462,12 +2465,12 @@ func (c *collector) live() error {
 		} else {
 			c.L(fmt.Sprintf("%s（pid %d，%s）：", t.name, t.pid, serial))
 		}
-		if why := c.permitOutlived(t); why != "" {
+		if why := c.permitOutlived(t.name); why != "" {
 			c.L("  采集前复核：" + why + "，不采集")
 			continue
 		}
 		c.liveSerials = append(c.liveSerials, liveSerial{name: t.name, serial: serial})
-		if err := c.screenshot(filepath.Join(liveDir, "screen-"+t.name+".png"), serial); err != nil {
+		if err := c.screenshot(t.name, filepath.Join(liveDir, "screen-"+t.name+".png"), serial); err != nil {
 			c.L("  截图出错：" + errText(err))
 		}
 		for _, lc := range liveCommands {
@@ -2492,12 +2495,49 @@ func (c *collector) live() error {
 	return nil
 }
 
-// permitOutlived explains why the permit behind target t no longer names the qemu it was issued to: that process
-// (PID and creation time) is gone or its PID now names another process, or the qemu no longer serves the permit's
-// console port. "" when the identity still holds. The adb serial is chosen again at every request, so without this
-// check an instance restarted between the process scan and the read would get the old session's permit.
-func (c *collector) permitOutlived(t liveTarget) string {
-	idx, ok := instanceIndexOf(t.name)
+// errLiveStopped: the instance's qemu identity no longer holds; every later live read of it is skipped.
+var errLiveStopped = errors.New("现场读取已停止")
+
+// liveGate is passed before every live read of one instance, whichever entry makes it (screenshot, a live
+// command, the delayed frame rate sample). It rechecks that the endpoint still belongs to the qemu the permit
+// was issued to. Once the check fails, every later read of that instance is stopped (no retry, no new permit);
+// what was collected stays and the summary says so once.
+func (c *collector) liveGate(name string) error {
+	key := strings.ToLower(name)
+	c.liveMu.Lock()
+	defer c.liveMu.Unlock()
+	if c.liveStopped[key] {
+		return errLiveStopped
+	}
+	why := c.permitOutlived(name)
+	if why == "" {
+		return nil
+	}
+	if c.liveStopped == nil {
+		c.liveStopped = map[string]bool{}
+	}
+	c.liveStopped[key] = true
+	c.L(fmt.Sprintf("%s：采集中途实例身份变了，后面的现场没有采（%s）", name, why))
+	return errLiveStopped
+}
+
+// liveAdb is the only way live collection reads a device: it passes the identity gate first, so no entry can
+// read without it. errLiveStopped means the gate stopped the read; adb errors are inside the result, as before.
+func (c *collector) liveAdb(name, serial string, timeout time.Duration, w io.Writer, kind string, args ...string) (adbResult, error) {
+	if err := c.liveGate(name); err != nil {
+		return adbResult{}, err
+	}
+	return adbLive(c.ctx, c.adbPort, serial, timeout, w, kind, args...), nil
+}
+
+// permitOutlived explains why the permit behind instance name no longer names the qemu it was issued to: that
+// process (PID and creation time) is gone or its PID now names another process, or the qemu no longer serves the
+// permit's console port, or the evidence that bound it to this instance is gone (the new engine's registration no
+// longer names this root's instance directory; a classic qemu without a registration no longer holds the run
+// lock). "" when the identity still holds. The adb serial is chosen again at every request, so without this
+// check an instance restarted between two reads would get the old session's permit.
+func (c *collector) permitOutlived(name string) string {
+	idx, ok := instanceIndexOf(name)
 	if !ok {
 		return "实例名不认识"
 	}
@@ -2522,9 +2562,41 @@ func (c *collector) permitOutlived(t liveTarget) string {
 		if port, ok := c.processConsolePort(q); !ok || port != permit.consolePort {
 			return fmt.Sprintf("PID %d 的端点已不是 %d", permit.pid, permit.consolePort)
 		}
+		if permit.byCommand {
+			instanceDir := filepath.Join(c.root, root.AvdDir, root.AvdName(idx)+".avd")
+			if !adb.RunLockHeldBy(instanceDir, q.PID, q.Started) {
+				return "本实例的运行锁已经不在这个 qemu 手里"
+			}
+		} else if c.instanceEngine(idx) == engine.Next && !c.registrationNames(q, idx) {
+			return "运行登记不再指向本实例目录"
+		}
 		return ""
 	}
 	return fmt.Sprintf("PID %d 的 qemu 已经不在了", permit.pid)
+}
+
+// instanceEngine is index i's engine: a missing key is classic, as avd.List reads it.
+func (c *collector) instanceEngine(i int) engine.Kind {
+	if k, known := c.engines[i]; known {
+		return k
+	}
+	return engine.Classic
+}
+
+// registrationNames: q's runtime registrations are there and every one names instance idx of this root, as when
+// the permit was issued (a registration naming another directory excludes it, like the first scan).
+func (c *collector) registrationNames(q Process, idx int) bool {
+	want := filepath.Join(c.root, root.AvdDir, root.AvdName(idx)+".avd")
+	regs := c.registrations(q)
+	if len(regs) == 0 {
+		return false
+	}
+	for _, reg := range regs {
+		if !strings.EqualFold(filepath.Clean(reg.avdDir), filepath.Clean(want)) {
+			return false
+		}
+	}
+	return true
 }
 
 // processConsolePort is the console port process q serves now: the readable command line's, else its runtime
@@ -2728,14 +2800,20 @@ func (c *collector) adbDevicesCommand() adbResult {
 	return adbResult{Stdout: []byte("List of devices attached\n" + list + "\n")}
 }
 
-func (c *collector) screenshot(png, serial string) error {
+func (c *collector) screenshot(name, png, serial string) error {
 	f, err := os.Create(png)
 	if err != nil {
 		return err
 	}
-	res := adbLive(c.ctx, c.adbPort, serial, nativeTimeout, f, "exec-out", "screencap", "-p")
-	if err := f.Close(); err != nil {
-		return err
+	res, gateErr := c.liveAdb(name, serial, nativeTimeout, f, "exec-out", "screencap", "-p")
+	closeErr := f.Close()
+	if gateErr != nil {
+		// the identity gate stopped the read and said so in the summary; nothing was collected
+		_ = os.Remove(png)
+		return nil
+	}
+	if closeErr != nil {
+		return closeErr
 	}
 	fi, err := os.Stat(png)
 	if err != nil {
@@ -2767,7 +2845,10 @@ func (c *collector) screenshot(png, serial string) error {
 func adbTextMode(s string) string { return strings.ReplaceAll(s, "\n", "\r\n") }
 
 func (c *collector) liveCommand(liveDir, name, serial, tag, kind string, args []string) error {
-	res := adbLive(c.ctx, c.adbPort, serial, nativeTimeout, nil, kind, args...)
+	res, err := c.liveAdb(name, serial, nativeTimeout, nil, kind, args...)
+	if err != nil {
+		return nil // the identity gate stopped the read and said so in the summary
+	}
 	if res.TimedOut {
 		c.L(fmt.Sprintf("  %s：超时（20 秒），已放弃", tag))
 		return nil
