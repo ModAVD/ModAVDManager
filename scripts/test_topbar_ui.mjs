@@ -766,8 +766,7 @@ test('开机 on a card while the root cannot boot says to go to 组件 and opens
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
     'viewer.js': { openViewer: noop, openLogs: noop },
-    'panels.js': { openActivity: noop, runCheck: noop, openComponents: (...a) => calls.push(a) },
-    'diagnostics.js': { openComponentFetch: noop },
+    'panels.js': { openActivity: noop, runCheck: noop },
     'playstore.js': { openPlayStore: noop, openGSFID: noop },
     'kernelsu.js': { openKernelSU: noop, openKernelSUModules: noop },
     'gles32.js': { openGLES32: noop, GLES32_NOTE: '' },
@@ -776,6 +775,8 @@ test('开机 on a card while the root cannot boot says to go to 组件 and opens
     addEventListener: noop,
     document: { getElementById: () => new Element('input'), addEventListener: noop },
   });
+  // where a blocked boot leads is wired by app.js in the page; here it is what the test collects
+  m.ns('bootgate.js').setBootGateOpeners({ openComponents: (...a) => calls.push(a), toast: noop });
   m.mod.initGrid(new Element('div'));
   m.S.check = { ready: false, items: [], components: [] };
   const card = m.mod.makeCard(3);

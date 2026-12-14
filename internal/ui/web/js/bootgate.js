@@ -3,12 +3,20 @@
 // instance on the classic API 34 image; CheckResult.engine_checks has each engine's own. It is a module of its
 // own because the card, the list row, the retry after a failed boot and the viewer all use it (cards.js imports
 // viewer.js, so the viewer cannot import cards.js).
+//
+// It reads the state and the texts only. What a blocked boot opens (a panel, a dialog, a toast) is wired in by
+// app.js through setBootGateOpeners, so importing this module never pulls panels.js or diagnostics.js into a
+// module graph (scripts/test_create_cancel.mjs loads cards.js with those modules as small stand-ins).
 
 import { t } from './i18n.js';
 import { S, previewEngines, rootBlocked } from './store.js';
-import { openComponents } from './panels.js';
-import { openComponentFetch } from './diagnostics.js';
-import { toast } from './ui.js';
+
+let openers = {};
+
+// setBootGateOpeners wires where openBootGate leads: { openComponents, openComponentFetch, toast }.
+export function setBootGateOpeners(o) {
+  openers = o || {};
+}
 
 // bootGate: null when a boot may be sent, else this instance's entry of the check (kind, ready, missing).
 // Without the per-engine part (an older back end, or the preview switch off) the one check result is the
@@ -38,8 +46,8 @@ export function openBootGate(inst) {
   const gate = bootGate(inst);
   if (!gate) return false;
   const missing = gate.missing || [];
-  if (gate.kind !== 'next' || !missing.length) openComponents();
-  else if (missing.includes('emulator')) toast({ tone: 'err', title: t('新引擎不完整'), text: t('新引擎不完整，或者不是这一版自带的：请重新安装或更新 ModAVD 整包，不能只下载组件。') });
-  else openComponentFetch({ engine: 'next' });
+  if (gate.kind !== 'next' || !missing.length) openers.openComponents?.();
+  else if (missing.includes('emulator')) openers.toast?.({ tone: 'err', title: t('新引擎不完整'), text: t('新引擎不完整，或者不是这一版自带的：请重新安装或更新 ModAVD 整包，不能只下载组件。') });
+  else openers.openComponentFetch?.({ engine: 'next' });
   return true;
 }

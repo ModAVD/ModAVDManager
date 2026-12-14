@@ -4,8 +4,9 @@ import { t, translateStatic } from './i18n.js'; // first: it loads the locale (a
 import { h, icon, btn, setText, attr, hydrateIcons } from './dom.js';
 import { S, update, subscribe } from './store.js';
 import { api, connectEvents } from './api.js';
-import { initUI } from './ui.js';
+import { initUI, toast } from './ui.js';
 import { initGrid, renderGrid, viewState, setView } from './cards.js';
+import { setBootGateOpeners } from './bootgate.js';
 import { openCreate, openSettings, openDelete, openDeleteMany } from './forms.js';
 import { openComponentFetch } from './diagnostics.js';
 import { openProxy } from './proxy.js';
@@ -86,6 +87,8 @@ addEventListener('keydown', (e) => { if (NAV_KEYS.has(e.key)) document.documentE
 addEventListener('pointerdown', () => document.documentElement.classList.remove('kbd'), true);
 
 initUI();
+// a blocked 开机's way out (bootgate.js): the 组件 page, the new engine's download, or a toast
+setBootGateOpeners({ openComponents, openComponentFetch, toast });
 initGrid($('grid'));
 // ---- 卡片 / 列表 (?view= for screenshots, not remembered)
 radioRow($('viewSeg'), (v, remember) => {

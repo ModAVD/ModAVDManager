@@ -495,13 +495,18 @@ async function card(inst, { preview = true, caps, check } = {}) {
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: () => null },
     'viewer.js': { openViewer: noop, openLogs: noop },
-    'panels.js': { openActivity: noop, runCheck: noop, openComponents: () => opened.push('components') },
-    'diagnostics.js': { openComponentFetch: (o) => fetches.push(o) },
+    'panels.js': { openActivity: noop, runCheck: noop },
     'playstore.js': { openPlayStore: noop, openGSFID: noop },
     'kernelsu.js': { openKernelSU: noop, openKernelSUModules: noop },
     'gles32.js': { openGLES32: noop, GLES32_NOTE: '' },
   }, { document: { visibilityState: 'hidden', addEventListener: noop, getElementById: () => h('input') },
     IntersectionObserver: class { observe() {} unobserve() {} } });
+  // where a blocked boot leads is wired by app.js in the page; here it is what the test collects
+  m.ns('bootgate.js').setBootGateOpeners({
+    openComponents: () => opened.push('components'),
+    openComponentFetch: (o) => fetches.push(o),
+    toast: (o) => toasts.push(o),
+  });
   const full = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false, initialized: true, config: {}, ports: {}, screencap: {}, ...inst, ...(caps ? { engine_caps: caps } : {}) };
   m.S.list = { instances: [full], preview_engines: preview };
   if (check) m.S.check = check;
