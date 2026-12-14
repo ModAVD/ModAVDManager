@@ -91,11 +91,12 @@ func windowProgramFor(i int, started time.Time) host.Process {
 	return p
 }
 
-// validWindowRecord writes the record of p and makes the fakes answer for a real window program of
-// instance i on console.
-func validWindowRecord(t *testing.T, m *Manager, i int, p host.Process, console int) {
+// validWindowRecord writes the record of p, belonging to the boot of engine process q, and makes
+// the fakes answer for a real window program of instance i on console.
+func validWindowRecord(t *testing.T, m *Manager, i int, p host.Process, console int, q host.Process) {
 	t.Helper()
-	if err := m.writeWindowRecord(i, windowRecord{PID: p.PID, Created: p.Created, Engine: string(engine.Next)}); err != nil {
+	if err := m.writeWindowRecord(i, windowRecord{PID: p.PID, Created: p.Created, Engine: string(engine.Next),
+		QemuPID: q.PID, QemuCreated: q.Created}); err != nil {
 		t.Fatal(err)
 	}
 	exe := windowProgramExe(m.Root)
@@ -165,7 +166,7 @@ func TestWindowProgramVerification(t *testing.T) {
 			i := nextInstance(t, m)
 			console := m.Root.Ports().Console(i)
 			p := windowProgramFor(i, base.Add(time.Second))
-			validWindowRecord(t, m, i, p, console)
+			validWindowRecord(t, m, i, p, console, engineProc)
 			rec, _ := m.readWindowRecord(i)
 			f := &windowFakes{
 				find:    func(uint32) (host.Process, bool) { return p, true },
@@ -194,8 +195,8 @@ func TestWindowProgramStartedBeforeEngineRejected(t *testing.T) {
 	i := nextInstance(t, m)
 	base := time.Now().Add(-time.Minute)
 	p := windowProgramFor(i, base)
-	validWindowRecord(t, m, i, p, m.Root.Ports().Console(i))
 	q := fakeProcessAt(900, base.Add(3*time.Second))
+	validWindowRecord(t, m, i, p, m.Root.Ports().Console(i), q)
 	if _, ok := m.windowProgramOf(i, &q); ok {
 		t.Fatal("a process older than the engine was taken for its window program")
 	}
@@ -262,6 +263,9 @@ func TestWindowedBootStartsWindowProgram(t *testing.T) {
 	rec, ok := m.readWindowRecord(i)
 	if !ok || rec.PID != p.PID || rec.Created != p.Created || rec.Engine != string(engine.Next) {
 		t.Errorf("record = %+v %v", rec, ok)
+	}
+	if rec.QemuPID != q.PID || rec.QemuCreated != q.Created {
+		t.Errorf("record does not name the boot of %d/%d: %+v", q.PID, q.Created, rec)
 	}
 
 	// The recorded process verifies: a second request starts nothing.
@@ -401,7 +405,7 @@ func TestBootWindowClosingNext(t *testing.T) {
 	i := nextInstance(t, m)
 	q := fakeProcessAt(900, time.Now().Add(-time.Minute))
 	p := windowProgramFor(i, time.Now().Add(-time.Minute))
-	validWindowRecord(t, m, i, p, m.Root.Ports().Console(i))
+	validWindowRecord(t, m, i, p, m.Root.Ports().Console(i), q)
 	f := &windowFakes{
 		find:  func(uint32) (host.Process, bool) { return p, true },
 		alive: func(host.Process) bool { return true },
@@ -427,6 +431,37 @@ func TestBootWindowClosingNext(t *testing.T) {
 	}
 }
 
+// TestWindowRecordOfAnotherBootIsNotClosing: a record left by another boot (same window
+// program PID, another engine creation time) is not this round's close; nothing is claimed and
+// the record is dropped.
+func TestWindowRecordOfAnotherBootIsNotClosing(t *testing.T) {
+	m, _ := opsTestManager(t)
+	i := nextInstance(t, m)
+	q := fakeProcessAt(900, time.Now().Add(-time.Minute))
+	p := windowProgramFor(i, time.Now().Add(-time.Minute))
+	validWindowRecord(t, m, i, p, m.Root.Ports().Console(i), q)
+	rec, ok := m.readWindowRecord(i)
+	if !ok {
+		t.Fatal("no record")
+	}
+	rec.QemuCreated++ // the same PID, a later boot
+	if err := m.writeWindowRecord(i, rec); err != nil {
+		t.Fatal(err)
+	}
+	f := &windowFakes{
+		find:  func(uint32) (host.Process, bool) { return p, true },
+		alive: func(host.Process) bool { return true },
+		shown: func(uint32) (bool, int, error) { return false, 0, nil },
+	}
+	f.install(t)
+	if m.bootWindowClosingFor(i, q) {
+		t.Error("a record of another boot was taken for this round's close")
+	}
+	if _, ok := m.readWindowRecord(i); ok {
+		t.Error("the record of another boot was left behind")
+	}
+}
+
 // TestStartNextWindowCloseIsCanceled: a window closed during the boot of a new-engine
 // instance is a normal shutdown: the start is canceled, not reported as a failed launch.
 func TestStartNextWindowCloseIsCanceled(t *testing.T) {
@@ -446,7 +481,7 @@ func TestStartNextWindowCloseIsCanceled(t *testing.T) {
 	guestBootRead = func(int, bool) (bool, string, bool) { return true, "", false }
 
 	p := windowProgramFor(i, time.Now())
-	validWindowRecord(t, m, i, p, m.Root.Ports().Console(i))
+	validWindowRecord(t, m, i, p, m.Root.Ports().Console(i), q)
 	f := &windowFakes{
 		find:  func(uint32) (host.Process, bool) { return p, true },
 		alive: func(host.Process) bool { return true },
@@ -460,6 +495,59 @@ func TestStartNextWindowCloseIsCanceled(t *testing.T) {
 	_, err := m.Start(context.Background(), i, StartOptions{Window: true, NoBridge: true, Timeout: time.Minute})
 	if errs.CodeOf(err) != errs.Canceled {
 		t.Fatalf("start after the window closed: %v, want canceled", err)
+	}
+}
+
+// TestStartNextHeadlessIgnoresOldWindowRecord: the last boot's window finished its shutdown
+// itself and left its record. The next headless boot must not take that record for this round's
+// close: it boots on, keeps its setup marker and drops the record.
+func TestStartNextHeadlessIgnoresOldWindowRecord(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	m.ADB.Exec = fakeAdbInProcess
+	i := nextInstance(t, m)
+	q := fakeQemu(t, filepath.Join(r.Dir, "fakeq"), i, 21060, false, "")
+
+	savedFind, savedWaitFind, savedScan, savedGuest := startFindQemu, waitBootFindQemu, qemuScan, guestBootRead
+	t.Cleanup(func() {
+		startFindQemu, waitBootFindQemu, qemuScan, guestBootRead = savedFind, savedWaitFind, savedScan, savedGuest
+	})
+	startFindQemu = func(*Manager, int) (host.Process, bool, error) { return q, true, nil }
+	waitBootFindQemu = func(*Manager, int) (host.Process, bool, error) { return q, true, nil }
+	qemuScan = func([]int) map[int]host.Process { return map[int]host.Process{i: q} }
+	markerAtProbe := false
+	guestBootRead = func(int, bool) (bool, string, bool) {
+		_, markerAtProbe = m.readSetupMarker(i)
+		return true, "", false
+	}
+
+	// The record of the last boot: its window program has exited.
+	old := windowProgramFor(i, time.Now().Add(-time.Hour))
+	if err := m.writeWindowRecord(i, windowRecord{PID: old.PID, Created: old.Created,
+		Engine: string(engine.Next), QemuPID: 4321, QemuCreated: old.Created}); err != nil {
+		t.Fatal(err)
+	}
+	f := &windowFakes{find: func(uint32) (host.Process, bool) { return host.Process{}, false }}
+	f.install(t)
+
+	// This round's setup marker, naming q: the boot poll must leave it alone.
+	if err := m.writeSetupMarker(i, setupMarker{QemuPID: q.PID, QemuCreated: q.Created,
+		ValidUntil: time.Now().Add(time.Hour).Unix(), AliveMS: readyClockMS(), Round: "round-old-window"}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := m.Start(context.Background(), i, StartOptions{Window: false, NoBridge: true, Timeout: time.Minute})
+	if errs.CodeOf(err) == errs.Busy {
+		t.Skipf("ports of instance %d are in use on this machine: %v", i, err)
+	}
+	if err != nil {
+		t.Fatalf("headless start after an old window record: %v", err)
+	}
+	if !markerAtProbe {
+		t.Error("the setup marker was gone before the boot was read")
+	}
+	if _, ok := m.readWindowRecord(i); ok {
+		t.Error("the old window record was left behind")
 	}
 }
 
@@ -481,7 +569,7 @@ func TestSettleWindowProgramKillsOnlyRecordedPID(t *testing.T) {
 			i := nextInstance(t, m)
 			q := fakeProcessAt(900, time.Now().Add(-time.Minute))
 			p := windowProgramFor(i, time.Now())
-			validWindowRecord(t, m, i, p, m.Root.Ports().Console(i))
+			validWindowRecord(t, m, i, p, m.Root.Ports().Console(i), q)
 			if !tc.createdSame {
 				p.Created++
 			}

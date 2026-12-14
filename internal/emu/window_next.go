@@ -42,6 +42,40 @@ type windowRecord struct {
 	PID     uint32 `json:"pid"`
 	Created uint64 `json:"created"`
 	Engine  string `json:"engine"`
+	// The engine boot it belongs to, named as the setup marker (start.go) names one: qemu's
+	// identity, or the launcher's before qemu is known. A record of another boot is not this
+	// round's: windowProgramWindowClosing drops it instead of taking it for a close.
+	QemuPID         uint32 `json:"qemu_pid,omitempty"`
+	QemuCreated     uint64 `json:"qemu_created,omitempty"`
+	EmulatorPID     uint32 `json:"emulator_pid,omitempty"`
+	EmulatorCreated uint64 `json:"emulator_created,omitempty"`
+}
+
+// namesBoot: q is the engine process of the boot this record belongs to, by the same identity
+// the setup marker uses (setupMarker.matches): qemu's PID and creation time, or the launcher's
+// with q as its child. A record without that identity (one written before it was kept) names
+// no boot.
+func (r windowRecord) namesBoot(q host.Process) bool {
+	if r.QemuPID == 0 && r.EmulatorPID == 0 {
+		return false
+	}
+	return setupMarker{QemuPID: r.QemuPID, QemuCreated: r.QemuCreated,
+		EmulatorPID: r.EmulatorPID, EmulatorCreated: r.EmulatorCreated}.matches(q)
+}
+
+// windowBootIdentity is what a window program of engine process q is recorded as belonging
+// to: the setup marker's identity when it names q (the launcher the window was started next
+// to, or qemu itself), else q's own (when a running instance is adopted or its window
+// attached, q is the qemu startFindQemu handed over).
+func (m *Manager) windowBootIdentity(i int, q host.Process) setupMarker {
+	if mk, ok := m.readSetupMarker(i); ok {
+		sameLauncher := mk.EmulatorPID != 0 && mk.EmulatorPID == q.PID && mk.EmulatorCreated == q.Created
+		if sameLauncher || mk.matches(q) {
+			return setupMarker{QemuPID: mk.QemuPID, QemuCreated: mk.QemuCreated,
+				EmulatorPID: mk.EmulatorPID, EmulatorCreated: mk.EmulatorCreated}
+		}
+	}
+	return setupMarker{QemuPID: q.PID, QemuCreated: q.Created}
 }
 
 // The process side of the window program, replaceable by tests (which use a fake process table
@@ -116,6 +150,12 @@ func (m *Manager) removeWindowRecordIf(i int, rec windowRecord) {
 	if cur, ok := m.readWindowRecord(i); ok && cur.PID == rec.PID && cur.Created == rec.Created {
 		os.Remove(m.windowRecordPath(i))
 	}
+}
+
+// removeWindowRecord deletes instance i's record (one of a boot that is over). Best effort, like
+// the other leftovers under avd.
+func (m *Manager) removeWindowRecord(i int) {
+	os.Remove(m.windowRecordPath(i))
 }
 
 // windowProgramDir is <sdk>\emulator: the classic engine's directory, where the window program ships
@@ -374,7 +414,11 @@ func (m *Manager) startWindowProgram(ctx context.Context, in *avd.Instance, q ho
 			i, code, logTail(logPath, 4))
 		return host.Process{}, false
 	}
-	if err := m.writeWindowRecord(i, windowRecord{PID: p.PID, Created: p.Created, Engine: string(engine.Next)}); err != nil {
+	boot := m.windowBootIdentity(i, q)
+	rec := windowRecord{PID: p.PID, Created: p.Created, Engine: string(engine.Next),
+		QemuPID: boot.QemuPID, QemuCreated: boot.QemuCreated,
+		EmulatorPID: boot.EmulatorPID, EmulatorCreated: boot.EmulatorCreated}
+	if err := m.writeWindowRecord(i, rec); err != nil {
 		m.Log.Warnf("ModAVD 实例 %d 的窗口程序已启动（pid %d），但 PID 没记下来（%v），之后可能认不出它", i, p.PID, err)
 		return p, true
 	}
@@ -423,6 +467,16 @@ func (m *Manager) settleWindowProgram(i int, q host.Process, wait time.Duration)
 func (m *Manager) windowProgramWindowClosing(i int, q host.Process) bool {
 	rec, ok := m.readWindowRecord(i)
 	if !ok {
+		return false
+	}
+	if q.PID == 0 || q.Created == 0 {
+		return false // no engine process to compare with: claim nothing, drop nothing
+	}
+	if !rec.namesBoot(q) {
+		// Another boot's record (the last boot's window finished its shutdown itself, without
+		// the manager's cleanup): it says nothing about this round. Dropping it keeps it from
+		// passing for this round's close.
+		m.removeWindowRecordIf(i, rec)
 		return false
 	}
 	p, ok := m.windowProgramOf(i, &q)

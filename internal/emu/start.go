@@ -580,6 +580,13 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				}
 			}
 			launchWindow := opt.Window && !opt.launchHeadless
+			if !launchWindow {
+				// No engine is running here, so a window record on disk is the last boot's. The
+				// window program can finish the shutdown itself, without the manager's cleanup,
+				// and a headless boot writes no new record: the boot poll would take the old one
+				// for this round's close and cancel the start.
+				m.removeWindowRecord(i)
+			}
 			if opt.launchHeadless {
 				m.Log.Infof("ModAVD 实例 %d 开机后要装 arm64 执行桥（要冷启动一到两次）：准备阶段无头开机，装好后再带窗口开机", i)
 			}
