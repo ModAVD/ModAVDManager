@@ -239,6 +239,9 @@ func TestLocalSourceImportWithDataIsRefusedWithoutBoot(t *testing.T) {
 // The same import without a subdirectory list goes on to the boot (which the fake launcher refuses here).
 func TestLocalSourceImportWithoutDataReachesTheBoot(t *testing.T) {
 	t.Setenv(engine.PreviewEnv, "1")
+	if _, ok := engine.For(engine.Next); !ok {
+		t.Skip("the new engine is Windows-only")
+	}
 	m, starts := previewTestManager(t, 1, 2)
 	markPreviewTestEngine(t, m, 2, engine.Next)
 	saved := hostSystemMemory
