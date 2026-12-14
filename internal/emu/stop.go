@@ -339,20 +339,31 @@ func waitStartingQemu(ctx context.Context, wait, poll time.Duration, find func()
 	}
 }
 
-// unregisteredLauncher: no qemu is registered for i, but the setup marker of this round names a launcher
-// (emulator.exe: PID and creation time) that is still alive. Its qemu may register yet, so the shutdown state is
-// unknown and already_offline would be a lie (this is the case the create cleanup runs into when it is canceled
-// between the launcher starting and qemu registering). Only that recorded identity is looked at, never a process
-// name; a launcher that is gone (or whose PID now names another process) leaves the instance offline.
-func (m *Manager) unregisteredLauncher(i int) error {
+// unregisteredLauncherOf: no qemu is registered for i, but the setup marker of this round names a launcher
+// (emulator.exe: PID and creation time) that is still alive. Only that recorded identity is looked at, never a
+// process name; a launcher that is gone (or whose PID now names another process) is none. Stop and StopTargets share
+// this one judgement of "it may still be running".
+func (m *Manager) unregisteredLauncherOf(i int) (host.Process, bool) {
 	mk, ok := m.readSetupMarker(i)
 	if !ok || mk.EmulatorPID == 0 || mk.EmulatorCreated == 0 {
+		return host.Process{}, false
+	}
+	p := host.Process{PID: mk.EmulatorPID, Created: mk.EmulatorCreated}
+	if !p.Alive() {
+		return host.Process{}, false
+	}
+	return p, true
+}
+
+// unregisteredLauncher: no qemu is registered for i, but the launcher recorded by this round's setup marker is still
+// alive. Its qemu may register yet, so the shutdown state is unknown and already_offline would be a lie (this is the
+// case the create cleanup runs into when it is canceled between the launcher starting and qemu registering).
+func (m *Manager) unregisteredLauncher(i int) error {
+	p, ok := m.unregisteredLauncherOf(i)
+	if !ok {
 		return nil
 	}
-	if !(host.Process{PID: mk.EmulatorPID, Created: mk.EmulatorCreated}).Alive() {
-		return nil
-	}
-	return errs.Newf(errs.Timeout, "实例 %d 的启动器（pid %d）还在运行，但 qemu 没登记，关机状态不确定", i, mk.EmulatorPID).
+	return errs.Newf(errs.Timeout, "实例 %d 的启动器（pid %d）还在运行，但 qemu 没登记，关机状态不确定", i, p.PID).
 		WithAdvice("等启动器退出后再试；它退出后实例会自己关机")
 }
 

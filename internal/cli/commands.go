@@ -154,7 +154,7 @@ var (
 
 // fetchFlags are the options only components fetch takes.
 var fetchFlags = []flagSpec{optAcceptLicense, optKeepDownloads, optFetchStore, optFetchKSU, optMirror, optMirrorURL, optConnectTO,
-	optStallTO, optManifestTO, optTestFreeSpace}
+	optStallTO, optManifestTO, optTestFreeSpace, optEngine}
 
 var commands []*command
 
@@ -190,10 +190,12 @@ func init() {
 			"退出码：未同意许可是 2（license_declined），未就绪或预检失败是 4，SDK 使用中或正在补全是 5，下载不可用或校验失败是 9。"
 	}
 	createArgs := "[--index N | --count N] [--title T] [--memory 6G] [--cpu N] [--data-gb auto|N] [--fps 15|30|60] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--no-bridge] [--timeout 1200] | --resume N"
+	componentsArgs := "[status] | source [auto|googledownloads_cn|tencent|google] | fetch [--kernelsu] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] [--play-store] | import-playstore <文件或文件夹>… | import-ksu <文件或文件夹>… [--lkm-sha256 SHA256]"
 	if engine.PreviewEnabled() {
 		// The new engine is a preview: its option is not shown in help while the switch is off (ENGINE-DESIGN §7.8).
 		createArgs = strings.Replace(createArgs, "[--no-bridge]", "[--no-bridge] [--engine classic|next]", 1)
 		optMemory.help = "内存：经典引擎 3072 / 4096 / 5120 / 6144 / 8192 MB，新引擎 3072 / 4096 / 6144 MB，也可写 6G"
+		componentsArgs = strings.Replace(componentsArgs, "[--play-store]", "[--play-store] [--engine classic|next]", 1)
 	}
 	commands = []*command{
 		{
@@ -350,7 +352,7 @@ func init() {
 			run: runCollectInfo, human: humanCollectInfo,
 		},
 		{
-			name: "components", args: "[status] | source [auto|googledownloads_cn|tencent|google] | fetch [--kernelsu] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] [--play-store] | import-playstore <文件或文件夹>… | import-ksu <文件或文件夹>… [--lkm-sha256 SHA256]",
+			name: "components", args: componentsArgs,
 			summary:  "查看或补全 Google 组件（adb 和系统镜像，可选的 Google Play 商店和 KernelSU）",
 			details:  componentDetails,
 			flags:    append(slices.Clone(fetchFlags), flagSpec{name: "lkm-sha256", kind: kindString, arg: "SHA256", help: "显式信任自编 KernelSU 模块的 SHA-256"}),
@@ -1564,6 +1566,26 @@ func fetchOptions(c *cmdCtx) (components.Options, error) {
 		KeepDownloads: inv.boolOpt("keep-downloads"), Mirror: inv.strOpt("mirror"), MirrorURLs: inv.strsOpt("mirror-url"),
 		PlayStore: inv.boolOpt("play-store"),
 		Log:       c.log,
+	}
+	// --engine next is the new engine's component set (the API 37 image). It
+	// is a preview entry like create --engine: refused while the switch is
+	// off, and on hosts that cannot run the engine.
+	if inv.isSet("engine") {
+		kind, ok := engine.Parse(inv.strOpt("engine"))
+		if !ok {
+			return o, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", inv.strOpt("engine"))
+		}
+		if kind == engine.Next {
+			spec, hostOK := engine.For(kind)
+			if spec.Features.PreviewOnly && !engine.PreviewEnabled() {
+				return o, errs.New(errs.Unsupported, "新引擎还是预览功能，还没有打开").
+					WithAdvice("设置环境变量 " + engine.PreviewEnv + "=1 后再试")
+			}
+			if !hostOK {
+				return o, errs.New(errs.Unsupported, "这台电脑上跑不了新引擎（新引擎第一版只支持 Windows）")
+			}
+			o.EngineNext = true
+		}
 	}
 	// --mirror / --mirror-url win. Otherwise the saved per-user source; with none saved, someone at a console is
 	// asked once (and the answer saved), while --accept-license (automation), --json and a stdin that is not a

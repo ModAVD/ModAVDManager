@@ -301,14 +301,26 @@ func (f *fetcher) checkStaged(c root.SDKComponent, staging string) error {
 		}
 	}
 	props := filepath.Join(extracted, "source.properties")
+	wroteProps := false
 	if _, err := os.Lstat(props); errors.Is(err, os.ErrNotExist) {
 		if err := os.WriteFile(props, []byte(c.Properties), 0o644); err != nil {
 			return errs.Wrap(errs.Internal, err, "写不了 "+props+"："+err.Error())
 		}
 		f.say("  压缩包里没有 source.properties，已补写")
+		wroteProps = true
 	}
 	if !c.Complete(extracted) {
 		return rejected("解压后的关键文件或版本校验失败：%s", c.FetchName)
+	}
+	// The files Complete must not hash (they can be gigabytes) are checked once,
+	// here, after unpacking. A source.properties fetch wrote itself cannot match
+	// the archive's pin.
+	skip := ""
+	if wroteProps {
+		skip = "source.properties"
+	}
+	if bad := c.UnpackedHashMismatch(extracted, skip); bad != "" {
+		return rejected("解压后的 %s 和钉住的 SHA-256 不一致：%s", c.FetchName, bad)
 	}
 	return nil
 }
