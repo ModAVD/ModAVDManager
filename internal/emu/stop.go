@@ -239,6 +239,12 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 		res.Warnings = c.Messages()
 		return res, nil
 	}
+	// Only the boot the caller launched: a user's restart of the same instance is not ours to end.
+	if opt.expect != nil && differentBootProcess(*opt.expect, p) {
+		res.Method = "kept"
+		res.Warnings = c.Messages()
+		return res, nil
+	}
 	// The qemu this stop handles: restart waits for this very process (PID and creation time) to be gone.
 	res.PID, res.Process = int(p.PID), p
 	// Publish after admission and before guest shutdown work. The boot can now stop its own work, even if

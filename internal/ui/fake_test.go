@@ -27,6 +27,7 @@ import (
 	"modavd/internal/bosskey"
 	"modavd/internal/emu"
 	"modavd/internal/errs"
+	"modavd/internal/gamesource"
 	"modavd/internal/logx"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
@@ -46,6 +47,10 @@ type fake struct {
 	deleted    []int
 	starts     []emu.StartOptions
 	stops      []emu.StopOptions
+	// imports: the sources of the import requests that reached the back end
+	imports []gamesource.Source
+	// browseEnds: the sources the page said it stopped browsing
+	browseEnds []gamesource.Source
 	shells     []string
 	shellCode  int
 	shellOut   string

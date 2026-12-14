@@ -163,6 +163,17 @@ func (d importDevice) disconnect() {
 
 // gameSource connects to the source emulator on the script adb server. A failure drops the connection it made.
 func (m *Manager) gameSource(ctx context.Context, source gamesource.Source) (_ importDevice, failure error) {
+	// A ModAVD instance of this root uses the root's own port; selecting it
+	// starts it when it is off, like a vendor emulator.
+	if source.Kind == "modavd" {
+		if _, err := m.checkLocalSource(source); err != nil {
+			return importDevice{}, err
+		}
+		if _, err := m.ensureInstanceRunning(ctx, source.Index); err != nil {
+			return importDevice{}, err
+		}
+		return m.connectInstance(ctx, source.Index)
+	}
 	// created: one of the connects of the retry loop below made the connection (the later ones find it).
 	var connected importDevice
 	created := false

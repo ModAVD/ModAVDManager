@@ -427,9 +427,13 @@ func copyResource(ctx context.Context, src, dst importDevice, full string, want 
 		return err
 	}
 	// Refuse links in an existing target's ancestors before creating the next level.
-	for prefix := parent; prefix != pkgRoot; prefix = path.Dir(prefix) {
-		if _, err := dst.shell(ctx, "[ ! -L "+importQuote(prefix)+" ]"); err != nil {
-			return err
+	// When the whole package directory is the target (an instance import), there
+	// is no level below it to check.
+	if full != pkgRoot {
+		for prefix := parent; prefix != pkgRoot; prefix = path.Dir(prefix) {
+			if _, err := dst.shell(ctx, "[ ! -L "+importQuote(prefix)+" ]"); err != nil {
+				return err
+			}
 		}
 	}
 	dir, cleanup, err := dst.stage(ctx, parent)

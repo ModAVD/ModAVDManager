@@ -26,6 +26,29 @@ type GameImportResult struct {
 	Package       string `json:"package"`
 	APKBytes      int64  `json:"apk_bytes"`
 	ResourceBytes int64  `json:"resource_bytes"`
+	// The fields below are set by an import from a ModAVD instance; the
+	// external-emulator import leaves them empty.
+	Name string `json:"name,omitempty"`
+	// APKHash: "match" (installed and the source and target hashes agree),
+	// "mismatch" (they do not) or "reused" (the same APKs were already there).
+	APKHash        string `json:"apk_hash,omitempty"`
+	SkippedFiles   int    `json:"skipped_files,omitempty"`
+	SkippedBytes   int64  `json:"skipped_bytes,omitempty"`
+	SkippedExample string `json:"skipped_example,omitempty"`
+	// Incomplete: the app was only partly moved (a failure or a cancel).
+	Incomplete bool   `json:"incomplete,omitempty"`
+	Error      string `json:"error,omitempty"`
+	// ResourcesDone and ResourcesLeft: the resource directories already published in the target and the ones
+	// not finished (all of them while the APK step is running). A cancel or failure leaves both.
+	ResourcesDone []string `json:"resources_done,omitempty"`
+	ResourcesLeft []string `json:"resources_left,omitempty"`
+	// Retry, when the app did not finish: what importing it again needs. "safe": the APKs in the target are
+	// absent or the same as the source (they are reused), or the comparison did not finish (a retry compares
+	// again). "overwrite": the comparison confirmed the target has different APKs, so the import needs 覆盖
+	// (it never uninstalls the app that is there).
+	Retry string `json:"retry,omitempty"`
+	// Notice is a reminder for the user, set on the last result.
+	Notice string `json:"notice,omitempty"`
 }
 
 func apkPaths(ctx context.Context, d importDevice, pkg string) ([]string, error) {
@@ -348,6 +371,9 @@ func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progre
 }
 
 func (m *Manager) ImportGames(ctx context.Context, target int, source gamesource.Source, games []ImportGame, progress func(Progress)) ([]GameImportResult, error) {
+	if err := CheckLocalImportData(source, games); err != nil {
+		return nil, err
+	}
 	runtime, err := m.Root.SnapshotRuntime()
 	if err != nil {
 		return nil, err
@@ -358,6 +384,9 @@ func (m *Manager) ImportGames(ctx context.Context, target int, source gamesource
 	}
 	if len(games) == 0 {
 		return nil, errs.New(errs.InvalidArgument, "请选择第三方应用")
+	}
+	if source.Kind == "modavd" {
+		return m.importFromInstance(ctx, target, source, games, progress)
 	}
 	lock, err := m.lockGuestForInstall(ctx, target)
 	if err != nil {

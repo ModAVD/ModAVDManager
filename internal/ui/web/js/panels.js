@@ -8,7 +8,7 @@ import { openDialog } from './ui.js';
 import { fold } from './fold.js';
 import { openSettings } from './forms.js';
 import { openComponentFetch, activeJob, latestJob, progressText, createExportPanel, loadDiagnostics, storeBox, fillStoreBox, ksuBox, fillKSUBox } from './diagnostics.js';
-import { KIND, KIND_ICON, STATE, STATE_TONE, clock, dur, label, quoted, defaultName, parseTime, pct, stripInst, stopMethod, diskCompactText, playStoreText, ksuText, gles32Text } from './format.js';
+import { KIND, KIND_ICON, STATE, STATE_TONE, clock, dur, label, quoted, defaultName, parseTime, pct, stripInst, stopMethod, diskCompactText, gameImportText, playStoreText, ksuText, gles32Text } from './format.js';
 import * as A from './actions.js';
 
 // what to do about a failure: a plain line under its reason (no box, no icon: the same as in 组件)
@@ -632,7 +632,8 @@ function updateJob(r, j) {
     r.wsig = warns.join();
     r.warn.replaceChildren(...warns.map((w) => h('li', null, icon('alert'), h('span', { text: w }))));
   }
-  const res = j.state === 'done' ? resultText(j) : '';
+  // A canceled or failed import still says what reached the target.
+  const res = j.state === 'done' || (j.kind === 'import-game' && j.result) ? resultText(j) : '';
   setText(r.res, res);
   r.res.hidden = !res;
 
@@ -659,6 +660,7 @@ function resultText(j) {
     return r.output ? t('已装好 {name}（{output}）', { name, output: r.output.trim() }) : t('已装好 {name}', { name });
   }
   if (j.kind === 'disk-compact') return diskCompactText(r);
+  if (j.kind === 'import-game') return gameImportText(r);
   if (j.kind === 'clone') return r.instance ? t('已复制成{copy}', { copy: quoted(r.instance, r.instance.index) }) : '';
   if (j.kind === 'components') return t('组件补全完成。');
   if (j.kind === 'collect-info') return r.zip_path ? t('问题包：{path}', { path: r.zip_path }) : t('问题包已生成。');

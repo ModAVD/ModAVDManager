@@ -4,7 +4,7 @@ import { api, request } from './api.js';
 import { h, showError } from './dom.js';
 import { openDialog, toastError } from './ui.js';
 import { instance } from './store.js';
-import { quoted } from './format.js';
+import { quoted, fmtBytes } from './format.js';
 import { importGames } from './actions.js';
 
 function hasSelectedAncestor(path, selected) {
@@ -56,13 +56,18 @@ function fileTree(source, pkg, rel, selected, signal, checks = new Map()) {
   return tree;
 }
 
+// The hint says what an import moves. A vendor emulator copies the folders picked
+// in the tree; a local instance moves each app's whole Android/data and Android/obb.
+const hintTree = () => t('选择源实例会按需启动它。勾选游戏会复制安装包和 OBB；Android/data 里勾选的文件夹会原样复制（游戏资源一般在 files 里，有的游戏存档也在这里）。登录状态和存在应用内部的存档、设置搬不过去，导入后要重新登录。导入期间请退出两边的游戏。');
+const hintLocal = () => t('从本机实例导入会搬整份 Android/data/<包名> 和 Android/obb/<包名>；勾选「覆盖导入」会替换目标里这两个目录下的同名文件。登录状态和存在应用内部的存档、设置不会搬，导入后要重新登录。导入期间请退出两边的游戏。');
+
 export async function openGameImport(i) {
   let players;
   try { players = await api.get('/api/game-sources'); } catch (e) { toastError(e); return; }
   const source = h('select', { class: 'select', 'aria-label': t('源模拟器实例') },
     h('option', { value: '', text: t('选择源模拟器实例') }),
     players.map((p, i) => {
-      const label = p.edition || (p.kind === 'mumu' ? 'MuMu' : t('雷电'));
+      const label = p.edition || (p.kind === 'mumu' ? 'MuMu' : p.kind === 'modavd' ? t('本机 ModAVD') : t('雷电'));
       return h('option', { value: String(i), disabled: !!p.error_code, text: p.index < 0 ? label + ' · ' + p.error : label + ' ' + p.index + ' · ' + p.name });
     }));
   const origin = () => {
@@ -70,13 +75,23 @@ export async function openGameImport(i) {
     return { player: kind, source: index, installation };
   };
   const overwrite = h('input', { type: 'checkbox' });
+  const hint = h('p', { class: 'f-hint', text: hintTree() });
   const list = h('div');
   const error = h('div', { class: 'form-error', hidden: true });
   const ok = h('button', { class: 'btn btn-primary', type: 'submit', disabled: true, text: t('导入') });
   let controller, games = [];
+  let browsing = null; // the source whose browse may have started its instance
+  let submitted = false;
+  // endBrowse tells the back end this source is no longer being browsed, so an instance it started for
+  // the list can be shut down again (game_import_boot.go). Best effort: the idle timeout is the fallback.
+  const endBrowse = () => {
+    const source = browsing;
+    browsing = null;
+    if (source) request('POST', '/api/game-sources/browse/end', source).catch(() => {});
+  };
   const ctl = openDialog({
     title: t('导入游戏到{who}', { who: quoted(instance(i), i) }), form: true,
-    body: h('div', { class: 'dlg-body game-import-body' }, source, h('p', { class: 'f-hint', text: t('选择源实例会按需启动它。勾选游戏会复制安装包和 OBB；Android/data 里勾选的文件夹会原样复制（游戏资源一般在 files 里，有的游戏存档也在这里）。登录状态和存在应用内部的存档、设置搬不过去，导入后要重新登录。导入期间请退出两边的游戏。') }),
+    body: h('div', { class: 'dlg-body game-import-body' }, source, hint,
       h('label', null, overwrite, ' ', t('覆盖导入（更新已安装的游戏并替换同名资源）')), list, error),
     actions: { ok },
     onSubmit() {
@@ -86,31 +101,49 @@ export async function openGameImport(i) {
       });
       if (!selected.length) return;
       const selectedSource = origin();
+      submitted = true;
       ctl.close(); importGames(i, selectedSource, selected);
     },
   });
-  ctl.onClose.push(() => controller?.abort());
-  if (!players.length) list.textContent = t('没有找到 MuMu 或雷电实例');
+  ctl.onClose.push(() => { controller?.abort(); if (!submitted) endBrowse(); });
+  if (!players.length) list.textContent = t('没有找到可导入的源实例');
   source.onchange = async () => {
     controller?.abort();
+    endBrowse();
     controller = new AbortController();
     const signal = controller.signal;
     games = []; ok.disabled = true; error.hidden = true; list.replaceChildren();
+    const picked = source.value ? players[Number(source.value)] : null;
+    hint.textContent = picked?.kind === 'modavd' ? hintLocal() : hintTree();
     if (!source.value) return;
     list.textContent = t('正在读取源实例的应用…');
     const selectedSource = origin();
+    browsing = selectedSource;
     try {
       const packages = await request('POST', '/api/game-sources/browse', selectedSource, { signal });
       if (signal.aborted) return;
       list.replaceChildren();
       if (!packages.length) list.textContent = t('没有第三方应用');
-      for (const pkg of packages) {
+      for (const item of packages) {
+        const pkg = typeof item === 'string' ? item : item.package;
         const input = h('input', { type: 'checkbox' }), paths = new Set();
-        const tree = fileTree(selectedSource, pkg, '', paths, signal);
-        tree.hidden = true;
-        input.onchange = () => { tree.hidden = !input.checked; ok.disabled = !games.some(g => g.input.checked); };
+        let tree = null;
+        if (selectedSource.player === 'modavd') {
+          // A ModAVD instance moves the whole Android/data and Android/obb directories of the app.
+          let text = typeof item === 'string' ? pkg : (item.name || pkg) + '（' + pkg + '）';
+          if (typeof item !== 'string') {
+            text += t('，安装包 {apk}，资源 {res}', { apk: fmtBytes(item.apk_bytes), res: fmtBytes(item.resource_bytes) });
+            if (item.skipped_files) text += t('，{n} 个文件读不了会跳过', { n: item.skipped_files });
+          }
+          input.onchange = () => { ok.disabled = !games.some(g => g.input.checked); };
+          list.append(h('label', { class: 'game-import-app' }, input, ' ', text, h('br')));
+        } else {
+          tree = fileTree(selectedSource, pkg, '', paths, signal);
+          tree.hidden = true;
+          input.onchange = () => { tree.hidden = !input.checked; ok.disabled = !games.some(g => g.input.checked); };
+          list.append(h('div', null, h('label', null, input, ' ', pkg), tree));
+        }
         games.push({ pkg, input, paths });
-        list.append(h('div', null, h('label', null, input, ' ', pkg), tree));
       }
     } catch (e) { if (!signal.aborted) { list.replaceChildren(); showError(error, e); } }
   };

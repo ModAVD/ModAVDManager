@@ -1,0 +1,260 @@
+// Copyright 2026 jinghero. SPDX-License-Identifier: AGPL-3.0-or-later
+package emu
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"modavd/internal/adb"
+	"modavd/internal/engine"
+	"modavd/internal/errs"
+	"modavd/internal/gamesource"
+	"modavd/internal/host"
+	"modavd/internal/jsonord"
+	"modavd/internal/logx"
+	"modavd/internal/root"
+)
+
+// writePreviewTestInstance lays out one existing instance (the ini pointing at
+// its .avd directory with a config.ini), classic unless a test marks it.
+func writePreviewTestInstance(t *testing.T, r *root.Root, i int) {
+	t.Helper()
+	if err := os.MkdirAll(r.AvdHome(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(r.AvdHome(), root.AvdName(i)+".avd")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.AvdHome(), root.AvdName(i)+".ini"), []byte("path="+dir+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.ini"), []byte("hw.ramSize=2048\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func markPreviewTestEngine(t *testing.T, m *Manager, i int, k engine.Kind) {
+	t.Helper()
+	if err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
+		meta.Set(root.InstanceEngineKey, jsonord.NewString(string(k)))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// previewTestManager is a manager of a temporary root with the given instances
+// and a recording fake launcher: a boot attempt is counted and fails at once,
+// so no emulator is ever run and a refused entry point can prove it did not
+// start anything.
+func previewTestManager(t *testing.T, indexes ...int) (*Manager, *[]int) {
+	t.Helper()
+	r, err := root.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range indexes {
+		writePreviewTestInstance(t, r, i)
+	}
+	m := &Manager{Root: r, Log: logx.Nop(), ADB: adb.New(r, logx.Nop())}
+	var starts []int
+	setTestVar(t, &qemuScan, func([]int) map[int]host.Process { return map[int]host.Process{} })
+	setTestVar(t, &startForImport, func(_ *Manager, _ context.Context, i int, _ StartOptions) (*StartResult, error) {
+		starts = append(starts, i)
+		return nil, errors.New("假启动器：不应该走到开机")
+	})
+	return m, &starts
+}
+
+// localSourceEntries are every way into a local source: `game-apps` and the
+// browse-apps route end in SourceApps, `game-files` and browse-files in
+// SourceFiles, `import-game` and the import route in ImportGames.
+func localSourceEntries(m *Manager, source gamesource.Source, target int) map[string]func() error {
+	ctx := context.Background()
+	return map[string]func() error{
+		"list apps": func() error {
+			_, err := m.SourceApps(ctx, source)
+			return err
+		},
+		"list files": func() error {
+			_, err := m.SourceFiles(ctx, source, "example.game", "")
+			return err
+		},
+		"import": func() error {
+			_, err := m.ImportGames(ctx, target, source, []ImportGame{{Package: "example.game"}}, nil)
+			return err
+		},
+	}
+}
+
+func TestLocalSourcePreviewOffIsRefusedWithoutBoot(t *testing.T) {
+	t.Setenv(engine.PreviewEnv, "")
+	m, starts := previewTestManager(t, 1, 2)
+	source := gamesource.Source{Kind: "modavd", Index: 1}
+	for name, entry := range localSourceEntries(m, source, 2) {
+		t.Run(name, func(t *testing.T) {
+			err := entry()
+			if errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "预览功能") {
+				t.Fatalf("err = %v", err)
+			}
+		})
+	}
+	if len(*starts) != 0 {
+		t.Fatalf("started %v with the preview switch off", *starts)
+	}
+}
+
+func TestLocalSourceNextEngineIsRefusedWithoutBoot(t *testing.T) {
+	t.Setenv(engine.PreviewEnv, "1")
+	m, starts := previewTestManager(t, 1, 2)
+	markPreviewTestEngine(t, m, 1, engine.Next)
+	source := gamesource.Source{Kind: "modavd", Index: 1}
+	for name, entry := range localSourceEntries(m, source, 2) {
+		t.Run(name, func(t *testing.T) {
+			err := entry()
+			if errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "只能从经典实例搬") {
+				t.Fatalf("err = %v", err)
+			}
+		})
+	}
+	if len(*starts) != 0 {
+		t.Fatalf("started %v for a new-engine source", *starts)
+	}
+}
+
+func TestLocalSourceMissingIsRefusedWithoutBoot(t *testing.T) {
+	t.Setenv(engine.PreviewEnv, "1")
+	m, starts := previewTestManager(t, 2)
+	source := gamesource.Source{Kind: "modavd", Index: 1}
+	for name, entry := range localSourceEntries(m, source, 2) {
+		t.Run(name, func(t *testing.T) {
+			err := entry()
+			if errs.CodeOf(err) != errs.NotFound || !strings.Contains(err.Error(), "不存在") {
+				t.Fatalf("err = %v", err)
+			}
+		})
+	}
+	if len(*starts) != 0 {
+		t.Fatalf("started %v for a missing source", *starts)
+	}
+}
+
+func TestImportTargetClassicIsRefusedWithoutBoot(t *testing.T) {
+	t.Setenv(engine.PreviewEnv, "1")
+	m, starts := previewTestManager(t, 1, 2)
+	_, err := m.ImportGames(context.Background(), 2, gamesource.Source{Kind: "modavd", Index: 1},
+		[]ImportGame{{Package: "example.game"}}, nil)
+	if errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "只能导入到新类型实例") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(*starts) != 0 {
+		t.Fatalf("started %v for a classic target", *starts)
+	}
+}
+
+// With the switch on the gate lets the source through to the usual boot step.
+func TestLocalSourcePreviewOnReachesTheBoot(t *testing.T) {
+	t.Setenv(engine.PreviewEnv, "1")
+	m, starts := previewTestManager(t, 1)
+	source := gamesource.Source{Kind: "modavd", Index: 1}
+	if _, err := m.SourceApps(context.Background(), source); err == nil || !strings.Contains(err.Error(), "假启动器") {
+		t.Fatalf("apps err = %v", err)
+	}
+	if _, err := m.SourceFiles(context.Background(), source, "example.game", ""); err == nil || !strings.Contains(err.Error(), "假启动器") {
+		t.Fatalf("files err = %v", err)
+	}
+	if !slices.Equal(*starts, []int{1, 1}) {
+		t.Fatalf("starts = %v", *starts)
+	}
+}
+
+// The gate is only for this root's instances: an external emulator passes it
+// untouched, without touching any instance.
+func TestCheckLocalSourceLeavesExternalAlone(t *testing.T) {
+	m, starts := previewTestManager(t)
+	in, err := m.checkLocalSource(gamesource.Source{Kind: "mumu", Index: 0})
+	if in != nil || err != nil {
+		t.Fatalf("in = %v, err = %v", in, err)
+	}
+	if len(*starts) != 0 {
+		t.Fatalf("started %v", *starts)
+	}
+}
+
+// snapshotTree records a root's entries (path, size, modification time) to prove an entry point wrote nothing.
+func snapshotTree(t *testing.T, dir string) []string {
+	t.Helper()
+	var out []string
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			// A directory's own time changes on Windows without anyone writing a file in it.
+			out = append(out, p+"|dir")
+			return nil
+		}
+		out = append(out, fmt.Sprintf("%s|%d|%d", p, info.Size(), info.ModTime().UnixNano()))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// A local instance source moves whole Android/data and Android/obb directories: a subdirectory list is refused
+// at the entry, before the source is started and before anything is written.
+func TestLocalSourceImportWithDataIsRefusedWithoutBoot(t *testing.T) {
+	t.Setenv(engine.PreviewEnv, "1")
+	m, starts := previewTestManager(t, 1, 2)
+	markPreviewTestEngine(t, m, 2, engine.Next)
+	before := snapshotTree(t, m.Root.Dir)
+	_, err := m.ImportGames(context.Background(), 2, gamesource.Source{Kind: "modavd", Index: 1},
+		[]ImportGame{{Package: "example.game", Data: []string{"files"}}}, nil)
+	if errs.CodeOf(err) != errs.InvalidArgument || !strings.Contains(err.Error(), "整份搬") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(*starts) != 0 {
+		t.Fatalf("started %v before refusing a subdirectory", *starts)
+	}
+	if after := snapshotTree(t, m.Root.Dir); !slices.Equal(before, after) {
+		t.Fatalf("the refused import changed the root:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
+// The same import without a subdirectory list goes on to the boot (which the fake launcher refuses here).
+func TestLocalSourceImportWithoutDataReachesTheBoot(t *testing.T) {
+	t.Setenv(engine.PreviewEnv, "1")
+	if _, ok := engine.For(engine.Next); !ok {
+		t.Skip("the new engine is Windows-only")
+	}
+	m, starts := previewTestManager(t, 1, 2)
+	markPreviewTestEngine(t, m, 2, engine.Next)
+	saved := hostSystemMemory
+	t.Cleanup(func() { hostSystemMemory = saved })
+	hostSystemMemory = func() (host.SystemMemory, error) {
+		return host.SystemMemory{TotalPhys: 64 << 30, AvailPhys: 64 << 30, CommitLimit: 64 << 30}, nil
+	}
+	_, err := m.ImportGames(context.Background(), 2, gamesource.Source{Kind: "modavd", Index: 1},
+		[]ImportGame{{Package: "example.game"}}, nil)
+	if err == nil || !strings.Contains(err.Error(), "假启动器") {
+		t.Fatalf("err = %v", err)
+	}
+	if !slices.Equal(*starts, []int{1}) {
+		t.Fatalf("starts = %v", *starts)
+	}
+}

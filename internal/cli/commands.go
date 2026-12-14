@@ -48,9 +48,12 @@ type command struct {
 	// errs.Canceled: a query whose adb calls were killed half way returns what it saw by then.
 	final      bool
 	dataOutput bool // stdout carries untranslated application data even without --json
-	run        func(c *cmdCtx) (any, error)
-	human      func(w io.Writer, data any)
-	exit       func(data any, json bool) int // exit code of a successful run; nil = 0
+	// partial: an error can still carry a partial result (a canceled import) worth showing and keeping in the
+	// JSON envelope's data.
+	partial bool
+	run     func(c *cmdCtx) (any, error)
+	human   func(w io.Writer, data any)
+	exit    func(data any, json bool) int // exit code of a successful run; nil = 0
 }
 
 func (c *command) usage() string {
@@ -259,10 +262,10 @@ func init() {
 			run: runRegional, human: humanOf(formatRegional),
 		},
 		proxyCommand(),
-		{name: "game-sources", summary: "列出本机 MuMu 和雷电实例", run: runGameImport, human: humanGameImport},
-		{name: "game-apps", args: "<mumu|ldplayer> <source>", summary: "启动所选源实例并列出第三方应用", minPos: 2, maxPos: 2, run: runGameImport, human: humanGameImport},
-		{name: "game-files", args: "<mumu|ldplayer> <source> <package> [path]", summary: "查看游戏公开数据目录中的文件", minPos: 3, maxPos: 4, run: runGameImport, human: humanGameImport},
-		{name: "import-game", args: "<mumu|ldplayer> <source> <target> <package> [--data PATH] [--overwrite]", summary: "从源模拟器导入 APK、OBB 和选定的资源", minPos: 4, maxPos: 4, flags: []flagSpec{{"data", kindStrings, "PATH", "Android/data/包名 下要复制的资源路径，可重复指定"}, {"overwrite", kindBool, "", "更新已安装的游戏并覆盖导入范围内的同名资源"}}, final: true, run: runGameImport, human: humanGameImport},
+		{name: "game-sources", summary: "列出本机 MuMu、雷电实例（预览开关打开时还有本机 ModAVD 实例）", run: runGameImport, human: humanGameImport},
+		{name: "game-apps", args: "<mumu|ldplayer|modavd> <source>", summary: "启动所选源实例并列出第三方应用", minPos: 2, maxPos: 2, run: runGameImport, human: humanGameImport},
+		{name: "game-files", args: "<mumu|ldplayer|modavd> <source> <package> [path]", summary: "查看游戏公开数据目录中的文件", minPos: 3, maxPos: 4, run: runGameImport, human: humanGameImport},
+		{name: "import-game", args: "<mumu|ldplayer|modavd> <source> <target> <package> [--data PATH] [--overwrite]", summary: "从源模拟器或本机经典实例导入 APK、OBB 和资源", minPos: 4, maxPos: 4, flags: []flagSpec{{"data", kindStrings, "PATH", "Android/data/包名 下要复制的资源路径，可重复指定（ModAVD 源会搬整个目录，不适用）"}, {"overwrite", kindBool, "", "更新已安装的游戏并覆盖导入范围内的同名资源"}}, final: true, partial: true, run: runGameImport, human: humanGameImport},
 		{
 			name: "delete", args: "<i> [<j> …] --yes", summary: "删除已关机的实例（连同游戏数据）",
 			details: "删掉 avd\\mas_<i>.avd（含数据盘）、mas_<i>.ini 和 mas-avd.json 里的记录。实例在运行或正在开关机时拒绝。" +

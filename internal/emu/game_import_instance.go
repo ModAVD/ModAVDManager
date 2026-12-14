@@ -1,0 +1,523 @@
+// Copyright 2026 jinghero. SPDX-License-Identifier: AGPL-3.0-or-later
+package emu
+
+// Importing games from a classic ModAVD instance into a new-engine instance
+// (ModAVD/ModAVD#576 B12). Only the APKs and the public game resources move;
+// the app's private data and the login state stay behind.
+
+import (
+	"context"
+	"fmt"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+
+	"modavd/internal/avd"
+	"modavd/internal/engine"
+	"modavd/internal/errs"
+	"modavd/internal/gamesource"
+	"modavd/internal/host"
+)
+
+const (
+	// importMemoryMarginMB is what each instance that still has to start gets
+	// above its configured memory: the emulator, adb and the manager need room
+	// too, and a computer at its last few hundred MB swaps the boot to death.
+	importMemoryMarginMB = 1024
+	// ImportInstanceNotice is the result's reminder: the move copies no login state.
+	ImportInstanceNotice = "登录状态没有搬，请在新实例里重新登录。"
+	// importSpaceSlack covers tar and pm metadata, small files and dex
+	// optimization on top of the counted bytes.
+	importSpaceSlack = int64(64) << 20
+)
+
+// ImportApp is one movable app of a source instance, as the import dialog lists it.
+type ImportApp struct {
+	Package        string `json:"package"`
+	Name           string `json:"name,omitempty"`
+	APKBytes       int64  `json:"apk_bytes"`
+	ResourceBytes  int64  `json:"resource_bytes"`
+	SkippedFiles   int    `json:"skipped_files,omitempty"`
+	SkippedExample string `json:"skipped_example,omitempty"`
+}
+
+func isClassicEngine(k engine.Kind) bool { return k == "" || k == engine.Classic }
+
+func importEngineName(k engine.Kind) string {
+	switch {
+	case isClassicEngine(k):
+		return "经典实例"
+	case k == engine.Next:
+		return "新类型实例"
+	}
+	return fmt.Sprintf("引擎 %q 的实例", string(k))
+}
+
+// importDirection is the one allowed direction: classic source, new-engine target.
+func importDirection(source, target *avd.Instance) error {
+	if source.Index == target.Index {
+		return errs.New(errs.InvalidArgument, "源实例和目标实例不能是同一台")
+	}
+	if !isClassicEngine(source.Engine) {
+		return errs.Newf(errs.Unsupported, "只能从经典实例导入：源实例 %d 是%s", source.Index, importEngineName(source.Engine))
+	}
+	if target.Engine != engine.Next {
+		return errs.Newf(errs.Unsupported, "只能导入到新类型实例：目标实例 %d 是%s", target.Index, importEngineName(target.Engine))
+	}
+	return nil
+}
+
+// SourcePlayers is /api/game-sources and `modavd game-sources`: the external
+// emulators, plus this root's classic instances while the preview switch is on.
+func (m *Manager) SourcePlayers(ctx context.Context) ([]gamesource.Player, error) {
+	players, err := gamesource.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !engine.PreviewEnabled() {
+		return players, nil
+	}
+	list, err := m.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, in := range list.Instances {
+		if in.Engine != "" { // classic only: an instance without the key
+			continue
+		}
+		players = append(players, gamesource.Player{
+			Source:  gamesource.Source{Kind: "modavd", Index: in.Index},
+			Name:    in.Title,
+			Running: in.Running,
+			Ready:   in.Booted,
+			Port:    in.Ports.Adb,
+		})
+	}
+	return players, nil
+}
+
+// previewOff is the one error of a new-engine entry point while the preview
+// switch is off.
+func previewOff() error {
+	return errs.New(errs.Unsupported, "新引擎还是预览功能，还没有打开").
+		WithAdvice("设置环境变量 " + engine.PreviewEnv + "=1 后再试")
+}
+
+// CheckLocalImportData refuses a per-game data list for a local instance source:
+// such an import moves each app's whole Android/data/<pkg> and
+// Android/obb/<pkg> directories, so a list of subdirectories cannot be honored.
+// The CLI (through ImportGames) and the manager's HTTP entry share it, and it
+// runs before anything is started or written.
+func CheckLocalImportData(source gamesource.Source, games []ImportGame) error {
+	if source.Kind != "modavd" {
+		return nil
+	}
+	for _, g := range games {
+		if len(g.Data) > 0 {
+			return errs.New(errs.InvalidArgument, "本机来源整份搬，不能指定子目录")
+		}
+	}
+	return nil
+}
+
+// checkLocalSource is the one gate of a local (modavd) source, shared by listing
+// apps, browsing files and importing, and always before anything may start the
+// source: the preview switch must be on, the instance must exist in this root,
+// and it must be a classic one. An external emulator's source is not this
+// root's: it passes untouched, with a nil instance.
+func (m *Manager) checkLocalSource(source gamesource.Source) (*avd.Instance, error) {
+	if source.Kind != "modavd" {
+		return nil, nil
+	}
+	if !engine.PreviewEnabled() {
+		return nil, previewOff()
+	}
+	in, err := m.instance(source.Index)
+	if err != nil {
+		return nil, err
+	}
+	if !isClassicEngine(in.Engine) {
+		return nil, errs.Newf(errs.Unsupported, "源实例 %d 是%s，只能从经典实例搬", source.Index, importEngineName(in.Engine))
+	}
+	return in, nil
+}
+
+// SourceApps lists a classic instance's third-party apps with the bytes they take
+// (APK plus the public data and OBB directories), starting the instance if needed.
+func (m *Manager) SourceApps(ctx context.Context, source gamesource.Source) ([]ImportApp, error) {
+	if source.Kind != "modavd" {
+		return nil, errs.New(errs.Unsupported, "只有本机 ModAVD 实例能列出可搬的应用")
+	}
+	d, err := m.gameSource(ctx, source)
+	if err != nil {
+		return nil, err
+	}
+	return listImportApps(ctx, d)
+}
+
+// ensureInstanceRunning starts instance i headless when it is off. false: it was already running.
+// A boot started here is recorded (game_import_boot.go), so a browse end or an import can shut that boot down.
+func (m *Manager) ensureInstanceRunning(ctx context.Context, i int) (bool, error) {
+	if _, ok, err := m.qemuOf(i); err != nil {
+		return false, err
+	} else if ok {
+		return false, nil
+	}
+	b, ok, err := m.startTemporary(ctx, i, StartOptions{Headless: true, NoBridge: true})
+	if ok {
+		// Even a canceled start may have left the launcher (or qemu) running: the record lets the browse end
+		// or the idle timer shut exactly that boot down.
+		m.rememberTemporary(b)
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// connectInstance connects to instance i's own adb port and waits for Android.
+func (m *Manager) connectInstance(ctx context.Context, i int) (importDevice, error) {
+	return m.connectBooted(ctx, m.Root.Ports().Adb(i))
+}
+
+// connectBooted waits until the device at port answers as a booted Android.
+// It gives up after a minute, keeping the connection only when it succeeded.
+func (m *Manager) connectBooted(ctx context.Context, port int) (importDevice, error) {
+	deadline, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	var opened importDevice
+	created := false
+	var last error
+	for {
+		d, err := m.connectImportDevice(deadline, port)
+		if d.serial != "" {
+			opened, created = d, created || d.fresh
+		}
+		if err == nil {
+			var state string
+			state, err = d.shell(deadline, "getprop sys.boot_completed; pm path --user 0 android")
+			if err == nil && strings.HasPrefix(strings.ReplaceAll(strings.TrimSpace(state), "\r", ""), "1\npackage:") {
+				d.fresh = created
+				return d, nil
+			}
+		}
+		if err != nil {
+			last = err
+		}
+		if deadline.Err() != nil {
+			opened.fresh = created
+			opened.disconnect()
+			if ctx.Err() != nil {
+				return importDevice{}, ctxErr(ctx)
+			}
+			msg := errs.Newf(errs.Timeout, "等待实例的 Android 服务超时（端口 %d）", port)
+			if last != nil {
+				msg.WithAdvice(last.Error())
+			}
+			return importDevice{}, msg
+		}
+		select {
+		case <-deadline.Done():
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+// listImportApps lists the third-party apps of d, sizes included.
+func listImportApps(ctx context.Context, d importDevice) ([]ImportApp, error) {
+	pkgs, err := packageList(ctx, d, "-3")
+	if err != nil {
+		return nil, err
+	}
+	names, err := appNames(ctx, d, pkgs)
+	if err != nil {
+		return nil, err
+	}
+	apps := make([]ImportApp, 0, len(pkgs))
+	for _, pkg := range pkgs {
+		plan, err := planInstanceGame(ctx, d, pkg)
+		if err != nil {
+			return nil, err
+		}
+		apps = append(apps, ImportApp{
+			Package: pkg, Name: names[pkg],
+			APKBytes: plan.APKBytes, ResourceBytes: plan.ResourceBytes,
+			SkippedFiles: plan.SkippedFiles, SkippedExample: plan.SkippedExample,
+		})
+	}
+	return apps, nil
+}
+
+// parseAppNames reads the records "name\x1f...nonLocalizedLabel=..." of appNames.
+func parseAppNames(out string, pkgs []string) map[string]string {
+	names := make(map[string]string, len(pkgs))
+	for _, pkg := range pkgs {
+		names[pkg] = pkg
+	}
+	for _, record := range strings.Split(out, "\x1e") {
+		pkg, body, ok := strings.Cut(record, "\x1f")
+		pkg = strings.TrimSpace(pkg)
+		if !ok {
+			continue
+		}
+		if _, known := names[pkg]; !known {
+			continue
+		}
+		for line := range strings.SplitSeq(body, "\n") {
+			label, ok := strings.CutPrefix(strings.TrimSpace(line), "nonLocalizedLabel=")
+			if !ok || label == "" || label == "null" {
+				continue
+			}
+			names[pkg] = label
+			break
+		}
+	}
+	return names
+}
+
+// appNames asks the package service for each app's non-localized label. A
+// localized label needs the app's resources, which the shell cannot resolve;
+// the package name is the fallback.
+func appNames(ctx context.Context, d importDevice, pkgs []string) (map[string]string, error) {
+	if len(pkgs) == 0 {
+		return map[string]string{}, nil
+	}
+	var quoted []string
+	for _, pkg := range pkgs {
+		if !validPackageName(pkg) {
+			return nil, fmt.Errorf("package name: %q", pkg)
+		}
+		quoted = append(quoted, importQuote(pkg))
+	}
+	// A package without a label is ordinary data: grep exits 1 then, and that must not end the listing. The
+	// loop's own status is 0; only a failed dumpsys is kept and returned as the command's failure.
+	out, err := d.shell(ctx, "st=0; for p in "+strings.Join(quoted, " ")+
+		"; do printf '\\036%s\\037' \"$p\"; o=$(dumpsys package \"$p\" 2>/dev/null) || { r=$?; [ \"$st\" -ne 0 ] || st=$r; }; "+
+		"printf '%s\\n' \"$o\" | grep 'nonLocalizedLabel=' || :; done; exit \"$st\"")
+	if err != nil {
+		return nil, err
+	}
+	return parseAppNames(out, pkgs), nil
+}
+
+// instanceResource is one top-level entry of an app's public data or OBB
+// directory, counted on the source.
+type instanceResource struct {
+	Path            string
+	Size            int64 // readable bytes
+	Unreadable      int
+	UnreadableBytes int64
+	Example         string
+}
+
+// instanceGamePlan is everything one app needs: its APKs and its resources,
+// counted once before the target boots and used again by the move.
+type instanceGamePlan struct {
+	Package        string
+	Name           string
+	APKs           []string
+	APKBytes       int64
+	Resources      []instanceResource
+	ResourceBytes  int64
+	SkippedFiles   int
+	SkippedBytes   int64
+	SkippedExample string
+	Overwrite      bool
+}
+
+func instanceResourceRoots(pkg string) []string {
+	return []string{"/sdcard/Android/data/" + pkg, "/sdcard/Android/obb/" + pkg}
+}
+
+// planInstanceGame counts an app's APKs and resources on the source.
+func planInstanceGame(ctx context.Context, src importDevice, pkg string) (instanceGamePlan, error) {
+	plan := instanceGamePlan{Package: pkg}
+	if !validPackageName(pkg) {
+		return plan, errs.New(errs.InvalidArgument, "请选择第三方应用")
+	}
+	apks, err := apkPaths(ctx, src, pkg)
+	if err != nil {
+		return plan, err
+	}
+	plan.APKs = apks
+	if plan.APKBytes, err = importSize(ctx, src, apks); err != nil {
+		return plan, err
+	}
+	for _, dir := range instanceResourceRoots(pkg) {
+		resources, err := planResources(ctx, src, dir)
+		if err != nil {
+			return plan, err
+		}
+		plan.Resources = append(plan.Resources, resources...)
+		for _, res := range resources {
+			plan.ResourceBytes += res.Size
+			plan.SkippedFiles += res.Unreadable
+			plan.SkippedBytes += res.UnreadableBytes
+			if plan.SkippedExample == "" {
+				plan.SkippedExample = res.Example
+			}
+		}
+	}
+	return plan, nil
+}
+
+// planResources counts the top-level entries of one resource root. The move
+// copies each entry, so the package directory itself can be the staging
+// parent: it belongs to the app, while the root's parent does not.
+// Size leaves out the files the shell cannot read: the tar stream skips them.
+func planResources(ctx context.Context, d importDevice, dir string) ([]instanceResource, error) {
+	base := strings.TrimPrefix(dir, "/sdcard/Android/")
+	entries, err := listResourceDir(ctx, d, base, "")
+	if err != nil {
+		return nil, err
+	}
+	var out []instanceResource
+	for _, e := range entries {
+		full := path.Join(dir, e.Name)
+		total, err := importSize(ctx, d, []string{full})
+		if err != nil {
+			return nil, err
+		}
+		n, unreadable, example, err := unreadableFiles(ctx, d, full)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, instanceResource{Path: full, Size: total - unreadable, Unreadable: n, UnreadableBytes: unreadable, Example: example})
+	}
+	return out, nil
+}
+
+// importMemoryPlan is the memory two instances need together and what the
+// computer has now. Only instances that still have to start are counted.
+type importMemoryPlan struct {
+	SourceMB, TargetMB           int
+	SourceRunning, TargetRunning bool
+	MarginMB                     int
+	NeedMB                       int
+	AvailPhysMB, AvailCommitMB   int
+	ShortMB                      int
+}
+
+func planImportMemory(sourceMB, targetMB int, sourceRunning, targetRunning bool, sys host.SystemMemory) importMemoryPlan {
+	p := importMemoryPlan{
+		SourceMB: sourceMB, TargetMB: targetMB,
+		SourceRunning: sourceRunning, TargetRunning: targetRunning,
+		AvailPhysMB: int(sys.AvailPhys >> 20),
+	}
+	limit, committed := int64(sys.CommitLimit>>20), int64(sys.Committed>>20)
+	if committed > limit {
+		committed = limit
+	}
+	p.AvailCommitMB = int(max(0, limit-committed))
+	if !sourceRunning {
+		p.NeedMB += sourceMB
+		p.MarginMB += importMemoryMarginMB
+	}
+	if !targetRunning {
+		p.NeedMB += targetMB
+		p.MarginMB += importMemoryMarginMB
+	}
+	p.NeedMB += p.MarginMB
+	if short := p.NeedMB - min(p.AvailPhysMB, p.AvailCommitMB); short > 0 {
+		p.ShortMB = short
+	}
+	return p
+}
+
+func (p importMemoryPlan) check() error {
+	if p.NeedMB <= p.AvailPhysMB && p.NeedMB <= p.AvailCommitMB {
+		return nil
+	}
+	state := func(running bool) string {
+		if running {
+			return "（已开着，不重复算）"
+		}
+		return ""
+	}
+	return errs.Newf(errs.PrecheckFailed,
+		"内存不够：需要 %d MB（源 %d MB%s + 目标 %d MB%s + 余量 %d MB），现在可用物理内存 %d MB、可用提交 %d MB，差 %d MB",
+		p.NeedMB, p.SourceMB, state(p.SourceRunning), p.TargetMB, state(p.TargetRunning),
+		p.MarginMB, p.AvailPhysMB, p.AvailCommitMB, p.ShortMB)
+}
+
+// importSpaceError is the disk check of one place: what is needed, what is there.
+func importSpaceError(what string, need, free int64) error {
+	if free < 0 {
+		return errs.Newf(errs.PrecheckFailed, "读不到%s的剩余空间", what)
+	}
+	if need <= free {
+		return nil
+	}
+	return errs.Newf(errs.PrecheckFailed, "%s空间不够：需要 %s，现在只有 %s，差 %s", what, gib(need), gib(free), gib(need-free))
+}
+
+// dfAvailableKB reads the available KB of a POSIX df -Pk output.
+func dfAvailableKB(out string) (int64, error) {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	fields := strings.Fields(lines[len(lines)-1])
+	if len(fields) < 4 {
+		return 0, fmt.Errorf("df: %q", out)
+	}
+	kb, err := strconv.ParseInt(fields[3], 10, 64)
+	if err != nil || kb < 0 {
+		return 0, fmt.Errorf("df: %q", out)
+	}
+	return kb, nil
+}
+
+// targetDataFree is the free space of the target's /data before the move: the
+// guest's own answer when it runs, the last boot's reading when it belongs to
+// the configured size, or else the partition size minus what the data disk
+// files already take on the host (a sparse disk grows with what the guest writes).
+func (m *Manager) targetDataFree(ctx context.Context, in *avd.Instance, dev *importDevice) (free int64, from string, err error) {
+	if dev != nil {
+		out, e := dev.shell(ctx, "df -Pk /data")
+		if e == nil {
+			if kb, e := dfAvailableKB(out); e == nil {
+				return kb * 1024, "客体现在", nil
+			}
+		}
+	}
+	configured := avd.AutoDataPartitionGB
+	if gb, ok := in.DataPartitionGB(); ok && gb > 0 {
+		configured = gb
+	}
+	if rec, ok := readDataSpace(m.Root.InstanceMeta(in.Index)); ok && rec.SizeGB == configured {
+		from := "上次开机时"
+		if rec.At > 0 {
+			from += " " + time.Unix(rec.At, 0).Format("2006-01-02 15:04")
+		}
+		return rec.FreeBytes, from, nil
+	}
+	hostBytes := hostDataBytes(in.Dir, in.Engine)
+	if hostBytes < 0 {
+		hostBytes = 0
+	}
+	free = int64(configured)<<30 - dataSizeSlack - hostBytes
+	return max(0, free), "按数据盘大小估算", nil
+}
+
+// precheckImportDisk checks the target's data disk and the host volume of its
+// data disk against need, before the target boots.
+func (m *Manager) precheckImportDisk(ctx context.Context, in *avd.Instance, dev *importDevice, need int64, report func(Progress)) error {
+	free, from, err := m.targetDataFree(ctx, in, dev)
+	if err != nil {
+		return err
+	}
+	if report != nil {
+		report(Progress{Step: "precheck", Message: fmt.Sprintf("预检：目标实例数据盘需要 %s，现在可用 %s（%s）", gib(need), gib(free), from)})
+	}
+	if err := importSpaceError("目标实例的数据盘", need, free); err != nil {
+		return err
+	}
+	hostFree, err := hostDiskFree(in.Dir)
+	if err != nil {
+		return errs.Wrap(errs.PrecheckFailed, err, "读不到宿主盘的剩余空间")
+	}
+	hostFreeBytes := int64(min(hostFree, uint64(1)<<62))
+	if report != nil {
+		report(Progress{Step: "precheck", Message: fmt.Sprintf("预检：宿主盘需要 %s，现在可用 %s", gib(need), gib(hostFreeBytes))})
+	}
+	return importSpaceError("宿主盘", need, hostFreeBytes)
+}

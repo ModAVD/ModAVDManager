@@ -57,7 +57,8 @@
 // root.Resolve(--root), looked up only by commands that need it, after their arguments were checked.
 //
 // Output. With --json, stdout carries exactly one line, {"ok":true,"data":<result>} or
-// {"ok":false,"error":{"code","message","advice","details"}} (advice/details omitted when empty), and stderr carries NDJSON logs
+// {"ok":false,"error":{"code","message","advice","details"},"data":<partial result>} (advice/details/data omitted when
+// empty), and stderr carries NDJSON logs
 // (logx.JSONSink). Without --json, stdout gets a Chinese summary, errors go to stderr as "错误：…" / "建议：…" lines
 // and logs go to stderr as text (logx.TextSink). Log level Info; --quiet Warn; --verbose Debug (and the cause of an
 // error). adb and mcp never print an envelope (their stdout belongs to adb / the protocol): their errors go to
@@ -147,8 +148,11 @@ import (
 
 // manager is the part of *emu.Manager the commands use; tests substitute a fake.
 type manager interface {
+	SourcePlayers(context.Context) ([]gamesource.Player, error)
 	SourcePackages(context.Context, gamesource.Source) ([]string, error)
+	SourceApps(context.Context, gamesource.Source) ([]emu.ImportApp, error)
 	SourceFiles(context.Context, gamesource.Source, string, string) ([]emu.ResourceEntry, error)
+	EndSourceBrowse(context.Context, gamesource.Source)
 	ImportGames(context.Context, int, gamesource.Source, []emu.ImportGame, func(emu.Progress)) ([]emu.GameImportResult, error)
 	List(ctx context.Context) (*emu.ListResult, error)
 	Info(ctx context.Context, i int) (*emu.InstanceInfo, error)
@@ -393,6 +397,13 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 				canceled.WithAdvice(errs.As(err).Advice)
 			}
 			err = canceled
+		}
+		// A partial result (what a canceled import already moved) is shown before the error.
+		if inv.cmd.partial {
+			if data != nil && inv.cmd.human != nil && !out.json {
+				inv.cmd.human(out.stdout, i18n.Localize(i18n.LangOf(out.stdout), data))
+			}
+			return out.fail(err, data)
 		}
 		return out.fail(err)
 	}
