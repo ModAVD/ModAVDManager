@@ -324,6 +324,59 @@ func TestWindowProgramFailuresOnlyWarn(t *testing.T) {
 	}
 }
 
+// TestWindowProgramEarlyExitQuotesOnlyThisLaunch: the warning after a window
+// program exits at once quotes only what this launch wrote. An old log is not
+// this failure's; with no new output it says so (and the exit code) instead.
+func TestWindowProgramEarlyExitQuotesOnlyThisLaunch(t *testing.T) {
+	for _, tc := range []struct {
+		name, old, added, want, notWant string
+	}{
+		{name: "no new output", old: "old failure\n", want: "窗口程序没有留下输出", notWant: "old failure"},
+		{name: "new output", old: "old failure\n", added: "new failure\n", want: "new failure", notWant: "old failure"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, logs := opsTestManager(t)
+			i := nextInstance(t, m)
+			inst, _ := m.instance(i)
+			writeWindowProgramExe(t, m)
+			writeWindowProgramLibs(t, m)
+			if tc.old != "" {
+				writeTestFile(t, m.windowLogPath(i), tc.old)
+			}
+			f := &windowFakes{
+				spawn: func(string, []string, host.StartOptions) (host.Process, error) {
+					if tc.added != "" {
+						fh, err := os.OpenFile(m.windowLogPath(i), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if _, err := fh.WriteString(tc.added); err != nil {
+							t.Fatal(err)
+						}
+						if err := fh.Close(); err != nil {
+							t.Fatal(err)
+						}
+					}
+					return windowProgramFor(i, time.Now()), nil
+				},
+				exited:   func(host.Process, time.Duration) bool { return true },
+				exitCode: func(host.Process) (uint32, bool) { return 7, true },
+			}
+			f.install(t)
+			if _, ok := m.startWindowProgram(context.Background(), inst, fakeProcessAt(900, time.Now().Add(-time.Minute))); ok {
+				t.Fatal("reported a running window program")
+			}
+			msgs := strings.Join(logs.Messages(), "\n")
+			if !strings.Contains(msgs, "退出码 7") || !strings.Contains(msgs, tc.want) {
+				t.Errorf("warnings %q do not contain the exit code and %q", msgs, tc.want)
+			}
+			if strings.Contains(msgs, tc.notWant) {
+				t.Errorf("warnings %q quote the old log %q", msgs, tc.notWant)
+			}
+		})
+	}
+}
+
 func writeWindowProgramExe(t *testing.T, m *Manager) {
 	t.Helper()
 	writeTestFile(t, windowProgramExe(m.Root), "fake")

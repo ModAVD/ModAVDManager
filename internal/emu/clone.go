@@ -30,11 +30,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"modavd/internal/avd"
 	"modavd/internal/bosskey"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
@@ -286,6 +288,24 @@ func (m *Manager) lockInstanceForClone(i int) (func(), error) {
 	return unlock, nil
 }
 
+// cloneSourceEngine reads instance i's engine for Clone. The list (avd.List)
+// shows an unreadable mas-avd.json as classic so the page keeps working; a copy
+// must not: an engine that cannot be read, is not a string, or is not one this
+// version knows refuses the copy instead of being taken for classic (a next
+// instance would otherwise be copied and registered as one that does not
+// boot). A variable for tests.
+var cloneSourceEngine = func(m *Manager, i int) (engine.Kind, error) {
+	v, err := m.Root.ReadMetadata()
+	if err != nil {
+		return "", errs.Wrap(errs.MetadataUnreadable, err, fmt.Sprintf("读不到实例 %d 的引擎类型，没有复制", i))
+	}
+	kind, known := engine.Of(v.Obj().Get("instances").Obj().Get(strconv.Itoa(i)).Obj())
+	if !known {
+		return "", unknownEngine(&avd.Instance{Index: i, Engine: kind})
+	}
+	return kind, nil
+}
+
 // Clone copies stopped instance src into a new instance (see the top of this file). errs.Busy while src runs or is
 // being started, stopped, bridged, created or compacted; errs.PrecheckFailed when the volume has no room for the copy;
 // errs.Canceled when ctx ends (the half-made copy is removed).
@@ -297,9 +317,22 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 	if err != nil {
 		return nil, err
 	}
-	if _, err := avd.EngineSpec(in.Engine); err != nil {
+	// The source's engine, read strictly: an unreadable or unknown value is
+	// refused here rather than shown as classic like the list does.
+	kind, err := cloneSourceEngine(m, src)
+	if err != nil {
+		return nil, err
+	}
+	spec, err := avd.EngineSpec(kind)
+	if err != nil {
 		// The preview switch and the host are checked before any disk is copied
 		// (RegisterCopy checks again before it registers the copy).
+		return nil, err
+	}
+	// The engine's clone capability, before any copy starts: the new engine's
+	// first version does not support it (a cloned instance does not boot,
+	// ENGINE-DESIGN §7.13), and an unknown engine has no capabilities at all.
+	if err := requireEngineFeature(spec, spec.Features.Clone, "复制实例"); err != nil {
 		return nil, err
 	}
 	if err := m.notCreated(src, "不能复制"); err != nil {

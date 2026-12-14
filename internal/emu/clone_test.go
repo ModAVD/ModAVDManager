@@ -19,9 +19,11 @@ import (
 
 	"modavd/internal/avd"
 	"modavd/internal/bosskey"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/jsonord"
 	"modavd/internal/keymap"
+	"modavd/internal/root"
 	"modavd/internal/win"
 )
 
@@ -131,6 +133,146 @@ func nothingOf1(t *testing.T, m *Manager, label string) {
 			t.Errorf("%s: lock file %s left", label, kind)
 		}
 	}
+}
+
+// TestCloneRefusesNextEngine: the new engine's first version cannot copy an
+// instance (a cloned one does not boot, ENGINE-DESIGN §7.13). It is refused
+// before anything is copied: no directory, file or lock of the copy's index.
+func TestCloneRefusesNextEngine(t *testing.T) {
+	m, fake, _ := cloneTestSetup(t)
+	i := nextInstance(t, m)
+	names := func() []string {
+		entries, err := os.ReadDir(m.Root.AvdHome())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, e := range entries {
+			out = append(out, e.Name())
+		}
+		return out
+	}
+	before := names()
+	_, err := m.Clone(context.Background(), i, CloneRequest{})
+	if errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "新引擎第一版不支持复制实例") {
+		t.Fatalf("clone of a next instance: %v", err)
+	}
+	if after := names(); strings.Join(after, "\n") != strings.Join(before, "\n") {
+		t.Errorf("the refused clone changed the avd directory: %q -> %q", before, after)
+	}
+	if len(fake.calls) != 0 {
+		t.Errorf("qemu-img ran for a refused clone: %v", fake.calls)
+	}
+}
+
+// avdHomeNames is what avd\ holds, to see that a refused clone changed nothing.
+func avdHomeNames(t *testing.T, m *Manager) string {
+	t.Helper()
+	entries, err := os.ReadDir(m.Root.AvdHome())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return strings.Join(names, "\n")
+}
+
+// breakMetadata makes mas-avd.json unreadable (invalid JSON), as a file held
+// by another program or a broken write would be.
+func breakMetadata(t *testing.T, m *Manager) {
+	t.Helper()
+	if err := os.WriteFile(m.Root.MetadataPath(), []byte(`{"broken": `), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// nothingOfOtherInstances: after a rolled-back clone, nothing of any index but
+// keep exists: no .ini, directory or metadata entry, and no create / stop lock.
+// The target index is not fixed (freeIndex skips indexes whose ports are busy).
+func nothingOfOtherInstances(t *testing.T, m *Manager, keep ...int) {
+	t.Helper()
+	kept := map[int]bool{}
+	for _, i := range keep {
+		kept[i] = true
+	}
+	for i := 0; i <= root.MaxIndex; i++ {
+		if kept[i] || !root.ValidIndex(i) {
+			continue
+		}
+		if left := instanceLeftovers(m.Root, i); len(left) != 0 {
+			t.Errorf("leftover of instance %d: %v", i, left)
+		}
+		for _, kind := range []string{"create", "stop"} {
+			if fileOrDirExists(m.lockPath(i, kind)) {
+				t.Errorf("lock file of instance %d left: %s", i, kind)
+			}
+		}
+	}
+}
+
+// TestCloneRefusesNextWhenEngineUnreadable: the list shows an unreadable
+// mas-avd.json as classic, but Clone reads the source's engine strictly: a next
+// instance whose metadata cannot be read is refused, no target directory or
+// file appears, qemu-img does not run and mas-avd.json is not rewritten.
+func TestCloneRefusesNextWhenEngineUnreadable(t *testing.T) {
+	m, fake, _ := cloneTestSetup(t)
+	i := nextInstance(t, m)
+	before := avdHomeNames(t, m)
+	breakMetadata(t, m)
+	_, err := m.Clone(context.Background(), i, CloneRequest{})
+	if errs.CodeOf(err) != errs.MetadataUnreadable ||
+		!strings.Contains(err.Error(), "读不到实例 "+fmt.Sprint(i)+" 的引擎类型，没有复制") {
+		t.Fatalf("clone with unreadable metadata: %v", err)
+	}
+	if after := avdHomeNames(t, m); after != before {
+		t.Errorf("the refused clone changed the avd directory: %q -> %q", before, after)
+	}
+	if got, _ := os.ReadFile(m.Root.MetadataPath()); string(got) != `{"broken": ` {
+		t.Errorf("metadata rewritten: %q", got)
+	}
+	if len(fake.calls) != 0 {
+		t.Errorf("qemu-img ran for a refused clone: %v", fake.calls)
+	}
+}
+
+// TestCloneRefusesClassicWhenEngineUnreadable: the strict read also refuses a
+// classic source when its metadata cannot be read: no copy without a readable
+// engine (a classic source with readable metadata still copies,
+// TestCloneCopiesInstance). Nothing is written and the metadata stays as it was.
+func TestCloneRefusesClassicWhenEngineUnreadable(t *testing.T) {
+	m, _, _ := cloneTestSetup(t)
+	before := avdHomeNames(t, m)
+	breakMetadata(t, m)
+	_, err := m.Clone(context.Background(), 0, CloneRequest{})
+	if errs.CodeOf(err) != errs.MetadataUnreadable ||
+		!strings.Contains(err.Error(), "读不到实例 0 的引擎类型，没有复制") {
+		t.Fatalf("clone with unreadable metadata: %v", err)
+	}
+	if after := avdHomeNames(t, m); after != before {
+		t.Errorf("the refused clone changed the avd directory: %q -> %q", before, after)
+	}
+	if got, _ := os.ReadFile(m.Root.MetadataPath()); string(got) != `{"broken": ` {
+		t.Errorf("metadata rewritten: %q", got)
+	}
+}
+
+// TestCloneRegistersNothingWhenEntryReadClassic: the entry is made to read the
+// source as classic (as the list would show a failed read); the registration
+// reads the real metadata, sees a next instance and refuses the copy with the
+// same capability check, and the copied files are rolled back.
+func TestCloneRegistersNothingWhenEntryReadClassic(t *testing.T) {
+	m, _, _ := cloneTestSetup(t)
+	i := nextInstance(t, m)
+	saved := cloneSourceEngine
+	cloneSourceEngine = func(*Manager, int) (engine.Kind, error) { return engine.Classic, nil }
+	t.Cleanup(func() { cloneSourceEngine = saved })
+	_, err := m.Clone(context.Background(), i, CloneRequest{})
+	if errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "新引擎第一版不支持复制实例") {
+		t.Fatalf("clone registered despite the engine: %v", err)
+	}
+	nothingOfOtherInstances(t, m, 0, i)
 }
 
 func TestCloneCopiesInstance(t *testing.T) {

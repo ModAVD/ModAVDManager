@@ -77,10 +77,7 @@ func requireBootableEngine(in *avd.Instance) error {
 // file, overlay or state is touched. The engine is already known: strictEngine
 // ran first.
 func requireEngineFeature(spec engine.Spec, have bool, feature string) error {
-	if have {
-		return nil
-	}
-	return errs.Newf(errs.Unsupported, "%s第一版不支持%s", spec.Name, feature)
+	return engine.RequireFeature(spec, have, feature)
 }
 
 // engineCaps is what the page may offer for an engine, built from engine.Spec
@@ -94,6 +91,7 @@ func engineCaps(k engine.Kind) EngineCaps {
 	}
 	return EngineCaps{
 		Known:           true,
+		Clone:           spec.Features.Clone,
 		Boot:            hostOK && engineCanBoot(spec),
 		Resume:          hostOK && engineCanResume(spec),
 		Bridge:          spec.Features.Bridge,

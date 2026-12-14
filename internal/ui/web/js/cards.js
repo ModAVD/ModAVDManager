@@ -439,7 +439,8 @@ const ENGINE_ALLOWS = {
   gles: (x) => x.guest_lib_patches,
   compact: (x) => x.disk && x.disk.compact,
   keymap: (x) => x.keymap,
-  change: (x) => x.known, // settings, proxy, clone: anything that changes the instance
+  clone: (x) => x.clone,
+  change: (x) => x.known, // settings, proxy: anything that changes the instance
 };
 function can(inst, action) {
   const caps = engineCapsOf(inst);
@@ -450,7 +451,9 @@ function engineWhy(inst, action) {
   if (can(inst, action)) return '';
   const caps = engineCapsOf(inst);
   if (!caps || !caps.known) return t('引擎不明');
-  return action === 'resume' ? t('这个引擎这一版还不能恢复初始化') : t('这个引擎这一版还不能开机');
+  if (action === 'resume') return t('这个引擎这一版还不能恢复初始化');
+  if (action === 'clone') return t('这个引擎这一版还不能复制实例');
+  return t('这个引擎这一版还不能开机');
 }
 
 function menuItems(c) {
@@ -491,7 +494,7 @@ function menuItems(c) {
     // 整理 rewrites the data disk file, so the instance must be off.
     can(inst, 'compact') && { label: t('整理磁盘'), icon: 'disk', disabled: inst.status !== 'offline' || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.diskCompact(i) },
     // 复制 copies the whole instance (data disk included), so it must be off too
-    can(inst, 'change') && { label: t('复制实例'), icon: 'copy', disabled: inst.status !== 'offline' || fresh || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.clone(i) },
+    can(inst, 'clone') && { label: t('复制实例'), icon: 'copy', disabled: inst.status !== 'offline' || fresh || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.clone(i) },
     { label: t('查看日志'), icon: 'file', run: () => openLogs(i) },
     { label: t('打开目录'), icon: 'folder', run: () => A.openFolder('instance', i) },
     { sep: true },
