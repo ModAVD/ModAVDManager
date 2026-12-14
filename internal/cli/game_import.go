@@ -14,21 +14,34 @@ import (
 
 func runGameImport(c *cmdCtx) (any, error) {
 	if c.inv.cmd.name == "game-sources" {
+		// The external emulators need no root; this root's own instances are
+		// added when one is available. An explicitly given root that does not
+		// work is still an error.
+		m, err := c.mgr()
+		if err == nil {
+			return m.SourcePlayers(c.ctx)
+		}
+		if c.inv.root != "" {
+			return nil, err
+		}
 		return gamesource.List(c.ctx)
+	}
+	m, err := c.mgr()
+	if err != nil {
+		return nil, err
 	}
 	args := c.inv.pos
 	index, id, qualified := strings.Cut(args[1], "@")
 	n, err := strconv.Atoi(index)
 	source := gamesource.Source{Kind: args[0], Index: n, Install: id}
 	if err != nil || !source.Valid() || (qualified && id == "") {
-		return nil, errs.New(errs.Usage, "请输入源模拟器类型（mumu 或 ldplayer）和编号")
-	}
-	m, err := c.mgr()
-	if err != nil {
-		return nil, err
+		return nil, errs.New(errs.Usage, "请输入源模拟器类型（mumu、ldplayer 或 modavd）和编号")
 	}
 	switch c.inv.cmd.name {
 	case "game-apps":
+		if source.Kind == "modavd" {
+			return m.SourceApps(c.ctx, source)
+		}
 		return m.SourcePackages(c.ctx, source)
 	case "game-files":
 		rel := ""
@@ -40,6 +53,9 @@ func runGameImport(c *cmdCtx) (any, error) {
 	target, err := parseIndex(args[2])
 	if err != nil {
 		return nil, err
+	}
+	if source.Kind == "modavd" && len(c.inv.strsOpt("data")) > 0 {
+		return nil, errs.New(errs.Usage, "从 ModAVD 实例导入会搬整个 Android/data 和 Android/obb，--data 不适用")
 	}
 	return m.ImportGames(c.ctx, target, source, []emu.ImportGame{{Package: args[3], Data: c.inv.strsOpt("data"), Overwrite: c.inv.boolOpt("overwrite")}}, func(p emu.Progress) { c.log.Infof("%s", p.Message) })
 }
@@ -76,9 +92,27 @@ func humanGameImport(w io.Writer, data any) {
 			}
 			fmt.Fprintln(w, s)
 		}
+	case []emu.ImportApp:
+		for _, a := range r {
+			name := a.Name
+			if name == "" {
+				name = a.Package
+			}
+			fmt.Fprintf(w, "%s\t%s\tAPK %d B\t资源 %d B", a.Package, name, a.APKBytes, a.ResourceBytes)
+			if a.SkippedFiles > 0 {
+				fmt.Fprintf(w, "\t跳过 %d 个读不了的文件（例如 %s）", a.SkippedFiles, a.SkippedExample)
+			}
+			fmt.Fprintln(w)
+		}
 	case []emu.GameImportResult:
 		for _, g := range r {
 			fmt.Fprintf(w, "%s  APK %d B  资源 %d B\n", g.Package, g.APKBytes, g.ResourceBytes)
+			if g.Error != "" {
+				fmt.Fprintf(w, "  %s\n", g.Error)
+			}
+			if g.Notice != "" {
+				fmt.Fprintln(w, g.Notice)
+			}
 		}
 	}
 }

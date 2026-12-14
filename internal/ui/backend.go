@@ -13,7 +13,9 @@ import (
 // backend is the part of emu.Manager the server uses; tests inject a fake. One backend is built per job (its
 // logger carries the job's messages), plus one for plain requests and one for the instance poller.
 type backend interface {
+	SourcePlayers(context.Context) ([]gamesource.Player, error)
 	SourcePackages(context.Context, gamesource.Source) ([]string, error)
+	SourceApps(context.Context, gamesource.Source) ([]emu.ImportApp, error)
 	SourceFiles(context.Context, gamesource.Source, string, string) ([]emu.ResourceEntry, error)
 	ImportGames(context.Context, int, gamesource.Source, []emu.ImportGame, func(emu.Progress)) ([]emu.GameImportResult, error)
 	List(ctx context.Context) (*emu.ListResult, error)

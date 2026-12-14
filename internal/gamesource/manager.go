@@ -25,7 +25,9 @@ type Source struct {
 	Install string `json:"installation,omitempty"`
 }
 
-func (s Source) Valid() bool { return (s.Kind == "mumu" || s.Kind == "ldplayer") && s.Index >= 0 }
+func (s Source) Valid() bool {
+	return (s.Kind == "mumu" || s.Kind == "ldplayer" || s.Kind == "modavd") && s.Index >= 0
+}
 
 type Player struct {
 	Source
@@ -84,6 +86,10 @@ func mumuInstallations(records []mumuRecord) []installation {
 func locate(s Source) (installation, error) {
 	if runtime.GOOS != "windows" {
 		return installation{}, errs.New(errs.Unsupported, "从模拟器导入游戏需要 Windows")
+	}
+	if s.Kind == "modavd" {
+		// ModAVD instances are connected by the manager itself, from its own root and port plan.
+		return installation{}, errs.New(errs.Unsupported, "ModAVD 实例由管理器自己连接")
 	}
 	if s.Kind != "mumu" && s.Kind != "ldplayer" {
 		return installation{}, errs.New(errs.InvalidArgument, "模拟器类型须为 mumu 或 ldplayer")

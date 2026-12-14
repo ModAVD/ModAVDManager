@@ -1,5 +1,10 @@
 {
+  "{n} 个应用没导入成功：{apps}": "{n} apps were not imported: {apps}",
+  "{who}的游戏只导入了一部分": "Only some of {who}'s games were imported",
   "当前实例未确认支持客体 Escape": "Guest Escape support has not been confirmed for this instance",
+  "本机 ModAVD": "Local ModAVD",
+  "没有找到可导入的源实例": "No importable source instance found",
+  "登录状态没有搬，请在新实例里重新登录。": "The login state was not moved; log in again in the new instance.",
   "雷电在失焦后仍保持 Escape 按下": "LDPlayer keeps Escape pressed after focus loss",
   "1 核": "1 core",
   "1–{n} 台；几台时按编号一台建好再建下一台，名称后面加序号": "1–{n}; several are created one after another in number order, the name numbered",
@@ -515,7 +520,6 @@
   "没有取到这个下载源的许可协议，可以换一个下载源。": "Could not get the license agreement from this source. Try another one.",
   "没有导入：{reason}": "Not imported: {reason}",
   "没有成功": "Failed",
-  "没有找到 MuMu 或雷电实例": "No MuMu or LDPlayer instances found",
   "没有移除干净，可以再移除一次": "It was not fully removed; you can remove it again",
   "没有第三方应用": "No third-party apps found",
   "没能先保存数据就关掉了": "It was stopped without saving the data first",
@@ -853,5 +857,15 @@
   "请选择源方案。": "Choose a source profile.",
   "读取方式": "Read from",
   "选择安装": "Select installation",
-  "选择方案": "Select profile"
+  "选择方案": "Select profile",
+  "，{n} 个文件读不了会跳过": ", {n} unreadable files will be skipped",
+  "，安装包 {apk}，资源 {res}": ", APK {apk}, resources {res}",
+  "安装包 {apk}": "APK {apk}",
+  "资源 {res}": "resources {res}",
+  "安装包哈希一致": "APK hashes match",
+  "安装包哈希不一致": "APK hashes do not match",
+  "安装包已存在且相同": "the same APKs were already installed",
+  "没有搬完": "not moved completely",
+  "跳过 {n} 个读不了的文件": "Skipped {n} unreadable files",
+  "已导入 {n} 个应用": "Imported {n} apps"
 }

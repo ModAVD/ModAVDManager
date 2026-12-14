@@ -12,8 +12,16 @@ import (
 	"modavd/internal/gamesource"
 )
 
+func (*fakeManager) SourcePlayers(context.Context) ([]gamesource.Player, error) {
+	return []gamesource.Player{{Source: gamesource.Source{Kind: "mumu", Index: 0}, Name: "MuMu"}}, nil
+}
+
 func (*fakeManager) SourcePackages(context.Context, gamesource.Source) ([]string, error) {
 	return []string{"example.game"}, nil
+}
+
+func (*fakeManager) SourceApps(context.Context, gamesource.Source) ([]emu.ImportApp, error) {
+	return []emu.ImportApp{{Package: "example.game", Name: "Example", APKBytes: 100, ResourceBytes: 200}}, nil
 }
 
 func (*fakeManager) SourceFiles(context.Context, gamesource.Source, string, string) ([]emu.ResourceEntry, error) {

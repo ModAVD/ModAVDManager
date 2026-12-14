@@ -111,7 +111,7 @@ test('game import reflects parent selection in loaded and newly opened resource 
     'ui.js': dialogs(r),
     'i18n.js': { t: text => text },
     'store.js': { instance: i => ({ index: i }) },
-    'format.js': { quoted: (_inst, i) => String(i) },
+    'format.js': { quoted: (_inst, i) => String(i), fmtBytes: n => String(n) },
     'actions.js': { importGames: (...args) => imports.push(JSON.parse(JSON.stringify(args))) },
     'api.js': {
       api: { get: async () => [{ kind: 'mumu', index: 2, installation: 'fixture', name: 'Source' }] },

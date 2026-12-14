@@ -21,16 +21,32 @@ func TestGameSourceRequired(t *testing.T) {
 	if len(pkgs) != 1 {
 		t.Fatal(pkgs)
 	}
+	// A ModAVD source lists apps with their sizes, not bare package names.
+	var apps []emu.ImportApp
+	expect(t, h.do("POST", "/api/game-sources/browse", `{"player":"modavd","source":2}`), 200, &apps)
+	if len(apps) != 1 || apps[0].Package != "example.game" || apps[0].APKBytes != 100 || apps[0].ResourceBytes != 200 {
+		t.Fatalf("apps = %+v", apps)
+	}
 	var j jobView
 	expect(t, h.do("POST", "/api/instances/3/import-game", `{"player":"mumu","source":0,"games":[{"package":"example.game","data":["files/resources"]}]}`), 202, &j)
 	if j.Index != 3 || j.Kind != kindGameImport {
 		t.Fatal(j)
 	}
 	h.waitJob(j.ID, stateIs(stateDone))
+	expect(t, h.do("POST", "/api/instances/3/import-game", `{"player":"modavd","source":2,"games":[{"package":"example.game"}]}`), 202, &j)
+	h.waitJob(j.ID, stateIs(stateDone))
+}
+
+func (fakeBackend) SourcePlayers(context.Context) ([]gamesource.Player, error) {
+	return []gamesource.Player{{Source: gamesource.Source{Kind: "mumu", Index: 0}, Name: "MuMu"}}, nil
 }
 
 func (fakeBackend) SourcePackages(context.Context, gamesource.Source) ([]string, error) {
 	return []string{"example.game"}, nil
+}
+
+func (fakeBackend) SourceApps(context.Context, gamesource.Source) ([]emu.ImportApp, error) {
+	return []emu.ImportApp{{Package: "example.game", Name: "Example", APKBytes: 100, ResourceBytes: 200}}, nil
 }
 
 func (fakeBackend) SourceFiles(context.Context, gamesource.Source, string, string) ([]emu.ResourceEntry, error) {

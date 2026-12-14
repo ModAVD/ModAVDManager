@@ -1,0 +1,395 @@
+// Copyright 2026 jinghero. SPDX-License-Identifier: AGPL-3.0-or-later
+package emu
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"path"
+	"slices"
+	"strings"
+	"time"
+
+	"modavd/internal/avd"
+	"modavd/internal/engine"
+	"modavd/internal/errs"
+	"modavd/internal/gamesource"
+	"modavd/internal/host"
+	"modavd/internal/root"
+)
+
+// importFromInstance moves selected apps from a classic instance of this root
+// into a new-engine instance of this root (ModAVD/ModAVD#576 B12).
+func (m *Manager) importFromInstance(ctx context.Context, target int, source gamesource.Source, games []ImportGame, progress func(Progress)) (results []GameImportResult, retErr error) {
+	if !engine.PreviewEnabled() {
+		return nil, errs.New(errs.Unsupported, "新引擎还是预览功能，还没有打开").
+			WithAdvice("设置环境变量 " + engine.PreviewEnv + "=1 后再试")
+	}
+	if source.Kind != "modavd" {
+		return nil, errs.New(errs.InvalidArgument, "请选择本机 ModAVD 实例作为源")
+	}
+	srcIn, err := m.instance(source.Index)
+	if err != nil {
+		return nil, err
+	}
+	dstIn, err := m.instance(target)
+	if err != nil {
+		return nil, err
+	}
+	if err := importDirection(srcIn, dstIn); err != nil {
+		return nil, err
+	}
+	if err := requireBootableEngine(dstIn); err != nil {
+		return nil, err
+	}
+	srcRunning, err := m.instanceRunning(source.Index)
+	if err != nil {
+		return nil, err
+	}
+	dstRunning, err := m.instanceRunning(target)
+	if err != nil {
+		return nil, err
+	}
+	if progress != nil {
+		progress(Progress{Step: "precheck", Message: "预检：内存和磁盘"})
+	}
+	if err := m.precheckImportMemory(srcIn, dstIn, srcRunning, dstRunning); err != nil {
+		return nil, err
+	}
+	var started []int
+	defer func() {
+		if len(started) == 0 {
+			return
+		}
+		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		for k := len(started) - 1; k >= 0; k-- {
+			if _, err := m.Stop(cleanup, started[k], StopOptions{}); err != nil {
+				m.Log.Warnf("导入结束后关闭实例 %d 失败：%v", started[k], err)
+			}
+		}
+	}()
+	if !srcRunning {
+		if progress != nil {
+			progress(Progress{Step: "start", Message: fmt.Sprintf("正在启动源实例 %d…", source.Index)})
+		}
+		res, err := m.Start(ctx, source.Index, StartOptions{Headless: true, NoBridge: true})
+		if res != nil && res.Launched {
+			started = append(started, source.Index)
+		}
+		if err != nil {
+			return nil, err
+		}
+		srcRunning = true
+	}
+	src, err := m.connectInstance(ctx, source.Index)
+	if err != nil {
+		return nil, err
+	}
+	defer src.disconnect()
+	if err := checkInstanceDevice(ctx, src, source.Index, srcIn.Engine); err != nil {
+		return nil, err
+	}
+	pkgs, err := packageList(ctx, src, "-3")
+	if err != nil {
+		return nil, err
+	}
+	plans := make([]instanceGamePlan, 0, len(games))
+	var need int64
+	for _, g := range games {
+		if !slices.Contains(pkgs, g.Package) {
+			return nil, errs.New(errs.InvalidArgument, "请选择第三方应用")
+		}
+		plan, err := planInstanceGame(ctx, src, g.Package)
+		if err != nil {
+			return nil, err
+		}
+		plan.Overwrite = g.Overwrite
+		plans = append(plans, plan)
+		need += 2*plan.APKBytes + plan.ResourceBytes + importSpaceSlack
+	}
+	var dst *importDevice
+	if dstRunning {
+		d, err := m.connectInstance(ctx, target)
+		if err != nil {
+			return nil, err
+		}
+		dst = &d
+	}
+	if err := m.precheckImportDisk(ctx, dstIn, dst, need, progress); err != nil {
+		return nil, err
+	}
+	// The source's boot has changed the free memory since the first check.
+	if err := m.precheckImportMemory(srcIn, dstIn, srcRunning, dstRunning); err != nil {
+		return nil, err
+	}
+	if !dstRunning {
+		if progress != nil {
+			progress(Progress{Step: "start", Message: fmt.Sprintf("正在启动目标实例 %d…", target)})
+		}
+		res, err := m.Start(ctx, target, StartOptions{Headless: true})
+		if res != nil && res.Launched {
+			started = append(started, target)
+		}
+		if err != nil {
+			return nil, err
+		}
+		dstRunning = true
+		d, err := m.connectInstance(ctx, target)
+		if err != nil {
+			return nil, err
+		}
+		dst = &d
+	}
+	if dst == nil {
+		return nil, errs.New(errs.NotReady, "目标实例没有连接上")
+	}
+	if err := checkInstanceDevice(ctx, *dst, target, dstIn.Engine); err != nil {
+		return nil, err
+	}
+	if err := checkNoLiveImport(ctx, *dst); err != nil {
+		return nil, err
+	}
+	lock, err := m.lockGuestForInstall(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Unlock()
+	results = m.importInstanceEach(ctx, src, *dst, plans, progress)
+	if err := ctxErr(ctx); err != nil {
+		for _, r := range results {
+			if r.Incomplete {
+				m.Log.Warnf("导入已取消：%s 没有搬完，目标实例里可能留下了它的一部分", r.Package)
+				return results, errs.Wrap(errs.Canceled, err, fmt.Sprintf("已取消，%s 没有搬完（目标实例里可能留下了它的一部分）", r.Package))
+			}
+		}
+		return results, err
+	}
+	failed := 0
+	for _, r := range results {
+		if r.Error != "" {
+			failed++
+		}
+	}
+	if failed > 0 && failed == len(results) {
+		return results, errs.Newf(errs.Internal, "%d 个应用都没有导入成功", failed)
+	}
+	return results, nil
+}
+
+func (m *Manager) instanceRunning(i int) (bool, error) {
+	_, ok, err := m.qemuOf(i)
+	return ok, err
+}
+
+func importMemoryMB(in *avd.Instance) int {
+	if mb, ok := in.MemoryMB(); ok && mb > 0 {
+		return mb
+	}
+	return avd.DefaultMemoryFor(in.Engine)
+}
+
+func (m *Manager) precheckImportMemory(srcIn, dstIn *avd.Instance, srcRunning, dstRunning bool) error {
+	sys, err := hostSystemMemory()
+	if err != nil {
+		return errs.Wrap(errs.PrecheckFailed, err, "读不到电脑的内存")
+	}
+	return planImportMemory(importMemoryMB(srcIn), importMemoryMB(dstIn), srcRunning, dstRunning, sys).check()
+}
+
+// hostSystemMemory is host.GetSystemMemory; tests replace it.
+var hostSystemMemory = host.GetSystemMemory
+
+// checkInstanceDevice confirms that the device behind d is instance i: its AVD
+// name for the classic engine, the boot state for both (the new engine has no
+// classic qemu property to ask).
+func checkInstanceDevice(ctx context.Context, d importDevice, i int, k engine.Kind) error {
+	if k == engine.Next {
+		out, err := d.shell(ctx, "getprop sys.boot_completed")
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(out) != "1" {
+			return errs.Newf(errs.NotReady, "目标实例 %d 未就绪", i)
+		}
+		return nil
+	}
+	out, err := d.shell(ctx, "getprop ro.boot.qemu.avd_name; getprop sys.boot_completed")
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(strings.Fields(out), []string{root.AvdName(i), "1"}) {
+		return errs.Newf(errs.NotReady, "实例 %d 未就绪或设备编号不符", i)
+	}
+	return nil
+}
+
+// importInstanceEach moves the plans one by one; a failed app is recorded and
+// the next one goes on. A cancel stops the loop.
+func (m *Manager) importInstanceEach(ctx context.Context, src, dst importDevice, plans []instanceGamePlan, progress func(Progress)) []GameImportResult {
+	results := make([]GameImportResult, 0, len(plans))
+	for k, plan := range plans {
+		if err := ctxErr(ctx); err != nil {
+			results = append(results, GameImportResult{Package: plan.Package, Name: plan.Name, Incomplete: true, Error: err.Error()})
+			break
+		}
+		if progress != nil {
+			progress(Progress{Step: "copy", Message: fmt.Sprintf("正在导入 %s（第 %d/%d 个应用）", plan.Package, k+1, len(plans))})
+		}
+		r, err := importInstanceGameFunc(ctx, src, dst, plan, progress)
+		if err != nil {
+			r.Error = err.Error()
+		}
+		results = append(results, r)
+		if ctxErr(ctx) != nil {
+			break
+		}
+	}
+	if len(results) > 0 {
+		results[len(results)-1].Notice = ImportInstanceNotice
+	}
+	return results
+}
+
+// importInstanceGameFunc is replaced in tests.
+var importInstanceGameFunc = importInstanceGame
+
+// importInstanceGame moves one app: installs its APKs, checks their hashes
+// against the source, then unpacks its resources as the app's own UID.
+func importInstanceGame(ctx context.Context, src, dst importDevice, plan instanceGamePlan, progress func(Progress)) (result GameImportResult, retErr error) {
+	result = GameImportResult{
+		Package: plan.Package, Name: plan.Name,
+		ResourceBytes: plan.ResourceBytes,
+		SkippedFiles:  plan.SkippedFiles, SkippedBytes: plan.SkippedBytes, SkippedExample: plan.SkippedExample,
+	}
+	installed, err := packageList(ctx, dst, "-u")
+	if err != nil {
+		return result, err
+	}
+	exists := slices.Contains(installed, plan.Package)
+	reuse := false
+	var sourceHashes []string
+	if exists {
+		existing, err := apkPaths(ctx, dst, plan.Package)
+		if err != nil {
+			return result, err
+		}
+		if sourceHashes, err = apkHashes(ctx, src, plan.APKs); err != nil {
+			return result, err
+		}
+		targetHashes, err := apkHashes(ctx, dst, existing)
+		if err != nil {
+			return result, err
+		}
+		reuse = slices.Equal(sourceHashes, targetHashes)
+		if !reuse && !plan.Overwrite {
+			return result, errs.Newf(errs.AlreadyExists, "目标已有不同的 %s 安装包，请启用覆盖导入或另选实例", plan.Package)
+		}
+	}
+	p := &importProgress{pkg: plan.Package, total: plan.ResourceBytes, report: progress}
+	if !reuse {
+		result.APKBytes = plan.APKBytes
+		p.total += plan.APKBytes
+	}
+	p.update()
+	if !reuse {
+		if err := removeStaleImportDirs(ctx, dst, []string{"/data/local/tmp"}); err != nil {
+			return result, err
+		}
+		if err := copyAPKsMultiple(ctx, src, dst, plan.Package, plan.APKs, plan.APKBytes, p); err != nil {
+			result.Incomplete = true
+			if e := ctxErr(ctx); e != nil {
+				return result, e
+			}
+			return result, err
+		}
+		installedAPKs, err := apkPaths(ctx, dst, plan.Package)
+		if err != nil {
+			result.Incomplete = true
+			return result, err
+		}
+		if sourceHashes == nil {
+			if sourceHashes, err = apkHashes(ctx, src, plan.APKs); err != nil {
+				return result, err
+			}
+		}
+		targetHashes, err := apkHashes(ctx, dst, installedAPKs)
+		if err != nil {
+			result.Incomplete = true
+			return result, err
+		}
+		if !slices.Equal(sourceHashes, targetHashes) {
+			result.APKHash, result.Incomplete = "mismatch", true
+			return result, errs.Newf(errs.Internal, "安装包哈希不一致：源 %s，目标 %s",
+				strings.Join(sourceHashes, ","), strings.Join(targetHashes, ","))
+		}
+		result.APKHash = "match"
+	} else {
+		result.APKHash = "reused"
+	}
+	identity, err := appIdentity(ctx, dst, plan.Package)
+	if err != nil {
+		return result, err
+	}
+	resDev := dst.as(identity)
+	var resourcePaths []string
+	for _, r := range plan.Resources {
+		resourcePaths = append(resourcePaths, r.Path)
+	}
+	if err := removeStaleImportDirs(ctx, resDev, resourceParents(resourcePaths)); err != nil {
+		return result, err
+	}
+	for _, r := range plan.Resources {
+		if err := checkGuestSpace(ctx, resDev, r.Path, r.Size); err != nil {
+			result.Incomplete = true
+			return result, err
+		}
+		if err := copyResource(ctx, src, resDev, r.Path, r.Size, r.Unreadable, r.Example, plan.Overwrite, p); err != nil {
+			result.Incomplete = true
+			if e := ctxErr(ctx); e != nil {
+				return result, e
+			}
+			return result, errs.Newf(errs.CodeOf(err), "导入 %s 失败：%v", r.Path, err)
+		}
+	}
+	if p.done != p.total {
+		result.Incomplete = true
+		return result, errs.New(errs.Internal, "源文件大小在导入期间发生变化，请退出游戏后重试")
+	}
+	p.update()
+	return result, nil
+}
+
+// copyAPKsMultiple stages the APK files on the target and installs them as one
+// package with pm install-multiple (the split-aware install).
+func copyAPKsMultiple(ctx context.Context, src, dst importDevice, pkg string, files []string, want int64, p *importProgress) error {
+	dir, cleanup, err := dst.stage(ctx, "/data/local/tmp")
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	before := p.done
+	var targets []string
+	for _, f := range files {
+		target := importQuote(path.Join(dir, path.Base(f)))
+		err := importStreamFunc(ctx, src, dst, "cat "+importQuote(f), "cat > "+target, func(w io.Writer, r io.Reader) error { _, err := io.Copy(io.MultiWriter(w, p), r); return err })
+		if err != nil {
+			return err
+		}
+		targets = append(targets, target)
+	}
+	if p.done-before != want {
+		return errs.New(errs.Internal, "源文件大小在导入期间发生变化，请退出游戏后重试")
+	}
+	if err := checkGamesStopped(ctx, src, dst, []ImportGame{{Package: pkg}}); err != nil {
+		return err
+	}
+	out, err := dst.shell(ctx, importLive+"chmod 755 "+importQuote(dir)+" && pm install-multiple -r --user 0 "+strings.Join(targets, " "))
+	if err != nil {
+		return err
+	}
+	if !strings.HasPrefix(strings.TrimSpace(out), "Success") {
+		return fmt.Errorf("pm install-multiple: %s", tail(out, 400))
+	}
+	return nil
+}

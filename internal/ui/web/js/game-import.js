@@ -4,7 +4,7 @@ import { api, request } from './api.js';
 import { h, showError } from './dom.js';
 import { openDialog, toastError } from './ui.js';
 import { instance } from './store.js';
-import { quoted } from './format.js';
+import { quoted, fmtBytes } from './format.js';
 import { importGames } from './actions.js';
 
 function hasSelectedAncestor(path, selected) {
@@ -62,7 +62,7 @@ export async function openGameImport(i) {
   const source = h('select', { class: 'select', 'aria-label': t('源模拟器实例') },
     h('option', { value: '', text: t('选择源模拟器实例') }),
     players.map((p, i) => {
-      const label = p.edition || (p.kind === 'mumu' ? 'MuMu' : t('雷电'));
+      const label = p.edition || (p.kind === 'mumu' ? 'MuMu' : p.kind === 'modavd' ? t('本机 ModAVD') : t('雷电'));
       return h('option', { value: String(i), disabled: !!p.error_code, text: p.index < 0 ? label + ' · ' + p.error : label + ' ' + p.index + ' · ' + p.name });
     }));
   const origin = () => {
@@ -90,7 +90,7 @@ export async function openGameImport(i) {
     },
   });
   ctl.onClose.push(() => controller?.abort());
-  if (!players.length) list.textContent = t('没有找到 MuMu 或雷电实例');
+  if (!players.length) list.textContent = t('没有找到可导入的源实例');
   source.onchange = async () => {
     controller?.abort();
     controller = new AbortController();
@@ -104,13 +104,26 @@ export async function openGameImport(i) {
       if (signal.aborted) return;
       list.replaceChildren();
       if (!packages.length) list.textContent = t('没有第三方应用');
-      for (const pkg of packages) {
+      for (const item of packages) {
+        const pkg = typeof item === 'string' ? item : item.package;
         const input = h('input', { type: 'checkbox' }), paths = new Set();
-        const tree = fileTree(selectedSource, pkg, '', paths, signal);
-        tree.hidden = true;
-        input.onchange = () => { tree.hidden = !input.checked; ok.disabled = !games.some(g => g.input.checked); };
+        let tree = null;
+        if (selectedSource.player === 'modavd') {
+          // A ModAVD instance moves the whole Android/data and Android/obb directories of the app.
+          let text = typeof item === 'string' ? pkg : (item.name || pkg) + '（' + pkg + '）';
+          if (typeof item !== 'string') {
+            text += t('，安装包 {apk}，资源 {res}', { apk: fmtBytes(item.apk_bytes), res: fmtBytes(item.resource_bytes) });
+            if (item.skipped_files) text += t('，{n} 个文件读不了会跳过', { n: item.skipped_files });
+          }
+          input.onchange = () => { ok.disabled = !games.some(g => g.input.checked); };
+          list.append(h('label', { class: 'game-import-app' }, input, ' ', text, h('br')));
+        } else {
+          tree = fileTree(selectedSource, pkg, '', paths, signal);
+          tree.hidden = true;
+          input.onchange = () => { tree.hidden = !input.checked; ok.disabled = !games.some(g => g.input.checked); };
+          list.append(h('div', null, h('label', null, input, ' ', pkg), tree));
+        }
         games.push({ pkg, input, paths });
-        list.append(h('div', null, h('label', null, input, ' ', pkg), tree));
       }
     } catch (e) { if (!signal.aborted) { list.replaceChildren(); showError(error, e); } }
   };

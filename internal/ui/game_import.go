@@ -11,7 +11,7 @@ import (
 )
 
 func (s *server) handleGameList(w http.ResponseWriter, r *http.Request) {
-	rows, err := gamesource.List(r.Context())
+	rows, err := s.mgr.SourcePlayers(r.Context())
 	if err != nil {
 		writeError(w, err)
 		return
@@ -50,7 +50,9 @@ func (s *server) handleGameBrowse(w http.ResponseWriter, r *http.Request) {
 	}
 	var rows any
 	var err error
-	if b.Package == "" {
+	if b.Package == "" && source.Kind == "modavd" {
+		rows, err = s.mgr.SourceApps(r.Context(), source)
+	} else if b.Package == "" {
 		rows, err = s.mgr.SourcePackages(r.Context(), source)
 	} else {
 		rows, err = s.mgr.SourceFiles(r.Context(), source, b.Package, b.Path)

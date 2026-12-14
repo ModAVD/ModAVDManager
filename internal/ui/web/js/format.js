@@ -74,6 +74,25 @@ export function fmtBytes(n) {
   return n + ' B';
 }
 
+// gameImportText is one line per app imported from another instance: what moved,
+// what was skipped and how the APK hashes compared.
+export function gameImportText(r) {
+  if (!Array.isArray(r)) return '';
+  const lines = r.map((g) => {
+    const name = g.name && g.name !== g.package ? `${g.name}（${g.package}）` : g.package;
+    const parts = [t('安装包 {apk}', { apk: fmtBytes(g.apk_bytes) }), t('资源 {res}', { res: fmtBytes(g.resource_bytes) })];
+    if (g.apk_hash === 'match') parts.push(t('安装包哈希一致'));
+    else if (g.apk_hash === 'mismatch') parts.push(t('安装包哈希不一致'));
+    else if (g.apk_hash === 'reused') parts.push(t('安装包已存在且相同'));
+    if (g.skipped_files) parts.push(t('跳过 {n} 个读不了的文件', { n: g.skipped_files }));
+    if (g.incomplete) parts.push(t('没有搬完'));
+    if (g.error) parts.push(g.error);
+    const line = name + '：' + parts.join('，');
+    return g.notice ? line + '\n' + g.notice : line;
+  });
+  return lines.join('\n');
+}
+
 export function diskCompactText(r) {
   if (r.skipped) return t('预计可回收空间不足 {threshold}，已跳过重写。磁盘文件占用 {size}。', { threshold: fmtBytes(r.reclaim_threshold_bytes), size: fmtBytes(r.before_on_disk_bytes) });
   const delta = r.on_disk_delta_bytes ?? (r.after_on_disk_bytes - r.before_on_disk_bytes);
