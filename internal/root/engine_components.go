@@ -1,0 +1,455 @@
+package root
+
+// Per-engine components and the new engine's self-built marker (ENGINE-DESIGN §4 B3).
+//
+// Components() stays the classic engine's list, byte for byte: AUTO-MAS and the
+// external tools that read a root see exactly what they saw before. The new
+// engine's list is EngineComponents, asked for by an instance that runs it, and
+// its Google image (API 37) is only fetched when it is asked for
+// (components fetch --engine next, §7.12 / §7.16).
+
+import (
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+
+	"modavd/internal/errs"
+)
+
+// Engine names as mas-avd.json writes them (engine.Kind's values). root cannot
+// import engine (engine imports root), so they are repeated here; the engine
+// package and its tests are the source of truth.
+const (
+	ClassicEngineName = "classic"
+	NextEngineName    = "next"
+)
+
+// The new engine's own directory under <sdk>\emulator (ENGINE-DESIGN §7.2) and
+// the marker its build script writes there.
+const (
+	NextEngineDir    = "engine-next"
+	EngineMarkerFile = "modavd-engine.json"
+	EngineProps      = "source.properties"
+	nextLauncher     = "emulator.exe"
+	nextQemu         = "qemu-system-x86_64.exe"
+)
+
+// NextSystemImageName is the new engine's system image, as check and status
+// show it. The API 37 image's own source.properties says Pkg.Revision=7 even
+// though the archive is r08: it is recognised by the download's coordinates and
+// hash, never by that revision.
+const NextSystemImageName = "系统镜像 Android 37.0 Google APIs x86_64"
+
+// nextSystemImageTarget is the image's directory under <sdk>.
+func nextSystemImageTarget() string {
+	return filepath.Join("system-images", "android-37.0", "google_apis", "x86_64")
+}
+
+// NextSystemImageComponent is the API 37 system image: the facts in the task
+// (ModAVD/ModAVD#576), with the archive's size and both hashes, the unpacked
+// size the maintainers counted, and per-file pins.
+//
+// Complete runs on every fetch, including its "already installed" check, so
+// KeyHashes holds only the two small files. system.img (5.5 GB), vendor.img and
+// source.properties are pinned in UnpackedHashes instead, which only install
+// checks right after a download is unpacked: status and pre-boot checks ask
+// Present (the key files exist) and must never hash the big files.
+//
+// Version is 7, what the r08 archive's source.properties says. With KeyHashes
+// pinned, Complete also requires exactly one Pkg.Revision line equal to it;
+// that file and Version have to stay in step.
+func NextSystemImageComponent() SDKComponent {
+	return SDKComponent{
+		ID: "system-image", Name: NextSystemImageName,
+		FetchName: "系统镜像（Android 37.0 Google APIs x86_64）", Version: "7",
+		Target: nextSystemImageTarget(), StatusFiles: systemImageFiles(),
+		URL: "sys-img/google_apis/x86_64-37.0_r08.zip", ZipName: "x86_64-37.0_r08.zip",
+		Size:        2143899425,
+		SHA1:        "a266cfbcf4d6c769b166c0af4d68eff0e4f4a5e3",
+		SHA256:      "75ed072b88f9bb7edde0e3d22427deddbdad8be168b058a79269b55de40f6f25",
+		ArchiveRoot: "x86_64", KeyFiles: systemImageFiles(),
+		// The small files Complete may hash on every fetch.
+		KeyHashes: map[string]string{
+			"kernel-ranchu": "b044f78db74915d62f87d70824538e6061c923883c808af88b905af41cee12be",
+			"ramdisk.img":   "6cf2a1e65c1febbda9e627997f73e89481d085456fe2090daf4a1c826c742e0b",
+		},
+		// All 32 entries of the r08 archive unpack to this; counted by the maintainers, not estimated.
+		ExtractedBytes: 5690201335,
+		Properties:     "Pkg.Revision=7\n",
+		// Checked once after unpacking (components.install), never by Complete.
+		UnpackedHashes: map[string]string{
+			"system.img":        "1803fe79a90a9d5e070ff203581e1001770d71ee82ffaf1a26277480de7188c8",
+			"vendor.img":        "fa67565513ebb5c935a513edd3cd254e36e619473c563cffe3cfab017513db49",
+			"kernel-ranchu":     "b044f78db74915d62f87d70824538e6061c923883c808af88b905af41cee12be",
+			"ramdisk.img":       "6cf2a1e65c1febbda9e627997f73e89481d085456fe2090daf4a1c826c742e0b",
+			"source.properties": "1f50787fdc2c40508ba14e4bfb1e402c8a71bf435a59f9301e0f841807a07f8e",
+		},
+	}
+}
+
+// NextComponents is the new engine's Google component table: the same
+// platform-tools as the classic engine, then the API 37 system image. The
+// engine itself is shipped in the ModAVD package and is not in this table.
+func NextComponents() []SDKComponent {
+	return []SDKComponent{platformToolsComponent(), NextSystemImageComponent()}
+}
+
+// EngineSDKComponents is the Google component table of one engine: the
+// classic table for every engine but next.
+func EngineSDKComponents(kind string) []SDKComponent {
+	if kind == NextEngineName {
+		return NextComponents()
+	}
+	return SDKComponents()
+}
+
+// EngineComponents is Components for one engine. "" and "classic" are exactly
+// Components(); "next" is the new engine's list; an unknown engine has none
+// (its instances are refused before this is asked).
+func (r *Root) EngineComponents(kind string) []ComponentStatus {
+	switch kind {
+	case "", ClassicEngineName:
+		return r.Components()
+	case NextEngineName:
+		return r.nextComponents()
+	}
+	return nil
+}
+
+// nextComponents is Components for the new engine: the same rows, with the
+// new engine's launcher and the API 37 image.
+func (r *Root) nextComponents() []ComponentStatus {
+	sdk := r.RuntimeSDK()
+	local := r.LocalSDKRoot() != ""
+	google := map[string]SDKComponent{}
+	for _, c := range NextComponents() {
+		google[c.ID] = c
+	}
+	sdkItem := func(id string) ComponentStatus {
+		c := google[id]
+		dir := c.Dir(sdk)
+		installed := c.Present(dir)
+		version := ""
+		if installed {
+			version = readProperties(filepath.Join(dir, "source.properties"))["Pkg.Revision"]
+		}
+		return ComponentStatus{ID: id, Name: c.Name, Version: version, Installed: installed, LocalSDK: local}
+	}
+	emulator := ComponentStatus{ID: "emulator", Name: EmulatorName, LocalSDK: local}
+	if r.EmulatorPresentFor(NextEngineName) {
+		emulator.Version = r.EmulatorVersionFor(NextEngineName)
+	}
+	if ok, _ := r.EmulatorSelfBuiltFor(NextEngineName); ok {
+		emulator.Build = r.VersionTextFor(NextEngineName)
+		b, _ := r.EmulatorBuildFor(NextEngineName)
+		emulator.Installed = b.AtLeast(MinEmulatorBuild)
+	}
+	launcher := ComponentStatus{ID: "launcher", Name: LauncherName, Version: LauncherVersion, Optional: true}
+	if fi, err := os.Stat(r.LauncherAPK()); err == nil && fi.Size() == LauncherAPKSize {
+		launcher.Installed = true
+	}
+	return []ComponentStatus{
+		sdkItem("platform-tools"),
+		emulator,
+		sdkItem("system-image"),
+		launcher,
+		{ID: "ime", Name: ImeName, Installed: isFile(r.ImeAPK()), Optional: true},
+		{ID: "installer", Name: InstallerName, Installed: isFile(r.InstallerAPK()), Optional: true},
+	}
+}
+
+// MissingFor is Missing for one engine. For the classic engine it is exactly
+// Missing().
+func (r *Root) MissingFor(kind string) []string {
+	if kind == "" || kind == ClassicEngineName {
+		return r.Missing()
+	}
+	var missing []string
+	for _, c := range r.EngineComponents(kind) {
+		if !c.Optional && !c.Installed {
+			missing = append(missing, c.Name)
+		}
+	}
+	return missing
+}
+
+// Advice for a new-engine root whose components are missing. The image comes
+// from components fetch --engine next (§7.16); the engine itself only from the
+// package.
+const (
+	NextFetchComponentsAdvice = "在管理器里点「补全组件」并选择新引擎，或运行 tools\\modavd.exe components fetch --engine next；" +
+		"它会先显示《Android 软件开发套件许可协议》，输入 y 同意后从官方渠道下载 Android 37.0 系统镜像（约 2 GB，中断了再运行会接着下），完成后再检查一次"
+	NextPackageAdvice = "新引擎随 ModAVD 发布包一起提供，不单独下载：请从 https://github.com/ModAVD/ModAVD/releases 重新下载并完整解压发布包，" +
+		"或更新到带新引擎的版本"
+)
+
+// MissingErrorFor is MissingError for one engine. For the classic engine it is
+// exactly MissingError().
+func (r *Root) MissingErrorFor(kind string, missing []string) *errs.Error {
+	if kind != NextEngineName {
+		return r.MissingError(missing)
+	}
+	if len(missing) == 0 {
+		missing = r.MissingFor(kind)
+	}
+	if len(missing) == 0 {
+		return errs.New(errs.NotReady, "这个目录里的组件不全").WithAdvice(NextFetchComponentsAdvice)
+	}
+	var advice []string
+	if containsString(missing, EmulatorName) {
+		advice = append(advice, NextPackageAdvice)
+	}
+	if containsFunc(missing, func(name string) bool { return name != EmulatorName }) {
+		advice = append(advice, NextFetchComponentsAdvice)
+	}
+	return errs.New(errs.NotReady, "这个目录里缺少："+strings.Join(missing, "、")).
+		WithAdvice(strings.Join(advice, "；"))
+}
+
+func containsString(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+func containsFunc(list []string, f func(string) bool) bool {
+	for _, v := range list {
+		if f(v) {
+			return true
+		}
+	}
+	return false
+}
+
+// ---- the new engine's files and versions --------------------------------------------------------------
+
+// EngineEmulatorDir is <sdk>\emulator\<NextEngineDir>.
+func (r *Root) EngineEmulatorDir() string {
+	return filepath.Join(r.RuntimeSDK(), "emulator", NextEngineDir)
+}
+
+// EmulatorLauncherPresent reports whether sdk has either engine's launcher:
+// the classic one, or (on Windows) the new engine's under engine-next. Callers
+// that only need "this is a ModAVD root" use it instead of naming one engine.
+func EmulatorLauncherPresent(sdk string) bool {
+	if isFile(filepath.Join(sdk, "emulator", CurrentPlatform().Emulator)) {
+		return true
+	}
+	return CurrentPlatform().Windows() && isFile(filepath.Join(sdk, "emulator", NextEngineDir, nextLauncher))
+}
+
+// nextKeyFiles are the new engine's key files, relative to its directory: the
+// launcher and the main program (qemu), both there (ENGINE-DESIGN §2.4). It has
+// no headless qemu.
+func nextKeyFiles() []string {
+	return []string{nextLauncher, nextQemu}
+}
+
+// EmulatorPresentFor is EmulatorPresent for one engine. For the classic engine
+// it is exactly EmulatorPresent().
+func (r *Root) EmulatorPresentFor(kind string) bool {
+	if kind == "" || kind == ClassicEngineName {
+		return r.EmulatorPresent()
+	}
+	if kind != NextEngineName {
+		return false
+	}
+	return allFiles(r.EngineEmulatorDir(), nextKeyFiles())
+}
+
+// EmulatorVersionFor is EmulatorVersion for one engine: the engine's own
+// source.properties Pkg.Revision.
+func (r *Root) EmulatorVersionFor(kind string) string {
+	if kind == "" || kind == ClassicEngineName {
+		return r.EmulatorVersion()
+	}
+	if kind != NextEngineName {
+		return ""
+	}
+	return readProperties(filepath.Join(r.EngineEmulatorDir(), EngineProps))["Pkg.Revision"]
+}
+
+// EmulatorBuildFor is EmulatorBuild for one engine. The new engine's marker
+// names the ModAVD version it was built as; without a marker its
+// source.properties Pkg.BuildId is used, as for the classic engine.
+func (r *Root) EmulatorBuildFor(kind string) (EmuBuild, bool) {
+	if kind == "" || kind == ClassicEngineName {
+		return r.EmulatorBuild()
+	}
+	if kind != NextEngineName {
+		return EmuBuild{}, false
+	}
+	if m, state := ReadEngineMarker(r.EngineEmulatorDir()); state == EngineMarkerOK {
+		if b, ok := ParseEmuBuild(m.Version); ok {
+			return b, true
+		}
+	}
+	return ParseEmuBuild(readProperties(filepath.Join(r.EngineEmulatorDir(), EngineProps))["Pkg.BuildId"])
+}
+
+// VersionTextFor is VersionText for one engine: the ModAVD version for people.
+func (r *Root) VersionTextFor(kind string) string {
+	if kind == "" || kind == ClassicEngineName {
+		return r.VersionText()
+	}
+	if kind != NextEngineName {
+		return ""
+	}
+	if m, state := ReadEngineMarker(r.EngineEmulatorDir()); state == EngineMarkerOK {
+		if b, ok := ParseEmuBuild(m.Version); ok {
+			return b.VersionText()
+		}
+	}
+	if b, ok := r.EmulatorBuildFor(NextEngineName); ok {
+		return b.VersionText()
+	}
+	return ""
+}
+
+// EngineSelfBuiltState says why the new engine does or does not count as our
+// own build. The classic engine keeps its own mark scan (EmulatorSelfBuilt).
+type EngineSelfBuiltState string
+
+const (
+	EngineMarkerOK       EngineSelfBuiltState = "ok"       // marker there, readable, every hash matches
+	EngineMarkerMissing  EngineSelfBuiltState = "missing"  // no modavd-engine.json
+	EngineMarkerInvalid  EngineSelfBuiltState = "invalid"  // unreadable, not JSON, or not the expected shape
+	EngineMarkerMismatch EngineSelfBuiltState = "mismatch" // a recorded SHA-256 does not match the file
+)
+
+// Problem is what a person is told about a state that is not OK, "" for OK.
+func (s EngineSelfBuiltState) Problem() string {
+	switch s {
+	case EngineMarkerOK:
+		return ""
+	case EngineMarkerMissing:
+		return "标记文件 " + EngineMarkerFile + " 不在"
+	case EngineMarkerInvalid:
+		return "标记文件 " + EngineMarkerFile + " 读不出来或内容不对"
+	case EngineMarkerMismatch:
+		return "标记文件 " + EngineMarkerFile + " 里记的 SHA-256 和实际文件不一致"
+	}
+	return "标记文件 " + EngineMarkerFile + " 不明"
+}
+
+// EngineMarker is modavd-engine.json: the build script records which ModAVD
+// version it built, the base commit and the SHA-256 of the programs it put in
+// the new engine's directory. That is the new engine's self-built test: the
+// classic one scans the headless qemu for a string, and the new engine has no
+// headless qemu.
+type EngineMarker struct {
+	Version    string            `json:"version"`     // ModAVD version, "0.50.1"
+	BaseCommit string            `json:"base_commit"` // the commit it was built from
+	SHA256     map[string]string `json:"sha256"`      // file name in the engine directory -> lower hex
+}
+
+// ReadEngineMarker reads dir's marker and checks it against the files there:
+// it must parse, name at least the launcher, only plain file names, and every
+// recorded hash must match the file. A missing file, a broken one and a hash
+// that does not match are told apart.
+func ReadEngineMarker(dir string) (EngineMarker, EngineSelfBuiltState) {
+	data, err := ReadFileShared(filepath.Join(dir, EngineMarkerFile))
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return EngineMarker{}, EngineMarkerMissing
+		}
+		return EngineMarker{}, EngineMarkerInvalid
+	}
+	var m EngineMarker
+	if err := json.Unmarshal(data, &m); err != nil {
+		return EngineMarker{}, EngineMarkerInvalid
+	}
+	m.Version = strings.TrimSpace(m.Version)
+	if m.Version == "" || len(m.SHA256) == 0 {
+		return m, EngineMarkerInvalid
+	}
+	if _, ok := m.SHA256[nextLauncher]; !ok {
+		return m, EngineMarkerInvalid
+	}
+	for name, want := range m.SHA256 {
+		if name == "" || name != filepath.Base(name) || strings.ContainsAny(name, `/\`) {
+			return m, EngineMarkerInvalid
+		}
+		if len(want) != 64 {
+			return m, EngineMarkerInvalid
+		}
+		if _, err := hex.DecodeString(want); err != nil {
+			return m, EngineMarkerInvalid
+		}
+	}
+	// Hashing the engine's programs is expensive and this is asked several
+	// times per check: remember the answer for these exact files.
+	key, cacheable := engineMarkerKey(dir, m)
+	if cacheable {
+		if v, ok := engineMarkerStates.Load(key); ok {
+			return m, v.(EngineSelfBuiltState)
+		}
+	}
+	for name, want := range m.SHA256 {
+		got, err := fileSHA256(filepath.Join(dir, name))
+		if err != nil || !strings.EqualFold(got, want) {
+			if cacheable {
+				engineMarkerStates.Store(key, EngineMarkerMismatch)
+			}
+			return m, EngineMarkerMismatch
+		}
+	}
+	if cacheable {
+		engineMarkerStates.Store(key, EngineMarkerOK)
+	}
+	return m, EngineMarkerOK
+}
+
+// engineMarkerStates: (directory, marker and every file it names: path, mtime,
+// size) -> state. A replaced engine or marker has another mtime, so it is
+// checked again; a cached answer skips hashing hundreds of MB.
+var engineMarkerStates sync.Map
+
+// engineMarkerKey is the cache key of m in dir, ok=false when a file cannot be
+// stat'ed (then nothing is cached).
+func engineMarkerKey(dir string, m EngineMarker) (string, bool) {
+	names := make([]string, 0, len(m.SHA256)+1)
+	names = append(names, EngineMarkerFile)
+	for name := range m.SHA256 {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	b.WriteString(strings.ToLower(filepath.Clean(dir)))
+	for _, name := range names {
+		fi, err := os.Stat(filepath.Join(dir, name))
+		if err != nil {
+			return "", false
+		}
+		fmt.Fprintf(&b, "|%s|%d|%d", strings.ToLower(name), fi.ModTime().UnixNano(), fi.Size())
+	}
+	return b.String(), true
+}
+
+// EmulatorSelfBuiltFor is EmulatorSelfBuilt for one engine (the ModAVD build of
+// the emulator itself, not Google's). The second result says why not, for the
+// new engine; the classic engine keeps its existing message ("") and its mark
+// scan.
+func (r *Root) EmulatorSelfBuiltFor(kind string) (bool, string) {
+	if kind == "" || kind == ClassicEngineName {
+		return r.EmulatorSelfBuilt(), ""
+	}
+	if kind != NextEngineName {
+		return false, ""
+	}
+	if !r.EmulatorPresentFor(NextEngineName) {
+		return false, ""
+	}
+	_, state := ReadEngineMarker(r.EngineEmulatorDir())
+	return state == EngineMarkerOK, state.Problem()
+}

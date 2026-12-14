@@ -654,6 +654,24 @@ func checkEmulator(emu string, want root.EmuBuild, target Version) error {
 	if !ours {
 		return packageError("包里的模拟器不是 ModAVD 的自编版")
 	}
+	// The new engine, when the package has it: its own launcher and qemu, and
+	// the build script's marker with matching hashes (it has no headless qemu
+	// to scan).
+	nextDir := filepath.Join(emu, root.NextEngineDir)
+	if fi, err := os.Stat(nextDir); err == nil && fi.IsDir() {
+		for _, rel := range []string{"emulator.exe", "qemu-system-x86_64.exe", root.EngineMarkerFile} {
+			regular, err := regularPackageFile(filepath.Join(nextDir, rel))
+			if err != nil {
+				return err
+			}
+			if !regular {
+				return packageError("包里的 sdk/emulator/%s/%s 不存在或不是普通文件", root.NextEngineDir, rel)
+			}
+		}
+		if _, state := root.ReadEngineMarker(nextDir); state != root.EngineMarkerOK {
+			return packageError("包里的新引擎不是 ModAVD 的自编版（%s）", state.Problem())
+		}
+	}
 	return nil
 }
 

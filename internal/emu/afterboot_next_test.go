@@ -35,6 +35,7 @@ func TestAfterBootNextInit(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(r.RuntimeSDK(), spec.ImageSysdir), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	writeNextEngine(t, r, spec)
 	i := 6
 	if _, err := m.Create(ctx, CreateRequest{Engine: engine.Next, Index: &i, filesOnly: true}); err != nil {
 		t.Fatal(err)
