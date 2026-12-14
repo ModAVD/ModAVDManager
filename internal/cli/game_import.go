@@ -2,10 +2,12 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"strconv"
 	"strings"
+	"time"
 
 	"modavd/internal/emu"
 	"modavd/internal/errs"
@@ -36,6 +38,16 @@ func runGameImport(c *cmdCtx) (any, error) {
 	source := gamesource.Source{Kind: args[0], Index: n, Install: id}
 	if err != nil || !source.Valid() || (qualified && id == "") {
 		return nil, errs.New(errs.Usage, "请输入源模拟器类型（mumu、ldplayer 或 modavd）和编号")
+	}
+	// Listing apps or files can start the source instance for browsing. The page ends that boot when its
+	// dialog closes, but this process exits right after the command, taking the idle timer with it: end it
+	// here, by this round's ownership (an instance that was already running has none and is left alone).
+	if source.Kind == "modavd" && (c.inv.cmd.name == "game-apps" || c.inv.cmd.name == "game-files") {
+		defer func() {
+			cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			m.EndSourceBrowse(cleanup, source)
+		}()
 	}
 	switch c.inv.cmd.name {
 	case "game-apps":

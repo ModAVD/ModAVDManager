@@ -81,6 +81,10 @@ func sampleInstance(i int) emu.InstanceInfo {
 
 func itoa(n int) string { return strconv.Itoa(n) }
 
+func (f *fakeManager) EndSourceBrowse(_ context.Context, source gamesource.Source) {
+	f.record("end-source-browse " + itoa(source.Index))
+}
+
 func (f *fakeManager) List(ctx context.Context) (*emu.ListResult, error) {
 	f.record("list")
 	f.log.Infof("扫描实例")

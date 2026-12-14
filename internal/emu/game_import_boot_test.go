@@ -17,8 +17,10 @@ import (
 func bootTestHooks(t *testing.T) *[]int {
 	t.Helper()
 	savedQemu, savedStart, savedStop, savedAfter := qemuScan, startForImport, stopForImport, tempBootAfter
+	savedAlive, savedKill := bootLauncherAlive, bootKillTree
 	t.Cleanup(func() {
 		qemuScan, startForImport, stopForImport, tempBootAfter = savedQemu, savedStart, savedStop, savedAfter
+		bootLauncherAlive, bootKillTree = savedAlive, savedKill
 	})
 	var stops []int
 	stopForImport = func(_ *Manager, _ context.Context, i int, _ StopOptions) (*StopResult, error) {
@@ -27,6 +29,14 @@ func bootTestHooks(t *testing.T) *[]int {
 	}
 	tempBootAfter = func(time.Duration, func()) *time.Timer { return time.NewTimer(time.Hour) }
 	return &stops
+}
+
+// setTestVar sets *v for the test and restores it after (withVar lives in a Windows-only test file).
+func setTestVar[T any](t *testing.T, v *T, val T) {
+	t.Helper()
+	old := *v
+	*v = val
+	t.Cleanup(func() { *v = old })
 }
 
 func bootRuns(q host.Process) {
@@ -129,10 +139,18 @@ func TestTemporaryBootTimeoutReleasesIt(t *testing.T) {
 	}
 }
 
-// A start canceled after the emulator came up returns no result; the setup marker still names that boot, and only
-// it is shut down.
-func TestCanceledStartUsesMarkerIdentity(t *testing.T) {
+// A start canceled while it waited for the lock of a start the user runs launched nothing, so it owns nothing:
+// the setup marker on disk names the user's qemu, and that boot is not shut down.
+func TestCanceledStartWaitingForTheLockOwnsNothing(t *testing.T) {
 	stops := bootTestHooks(t)
+	user := host.Process{PID: 10, Created: 100}
+	running := false
+	qemuScan = func(indexes []int) map[int]host.Process {
+		if !running {
+			return map[int]host.Process{}
+		}
+		return map[int]host.Process{3: user}
+	}
 	r, err := root.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -140,31 +158,72 @@ func TestCanceledStartUsesMarkerIdentity(t *testing.T) {
 	if err := os.MkdirAll(r.AvdHome(), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	q := host.Process{PID: 20, Created: 200}
-	b, err := json.Marshal(setupMarker{QemuPID: q.PID, QemuCreated: q.Created})
+	m := &Manager{Root: r, Log: logx.Nop()}
+	b, err := json.Marshal(setupMarker{QemuPID: user.PID, QemuCreated: user.Created})
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &Manager{Root: r, Log: logx.Nop()}
 	if err := os.WriteFile(m.setupMarkerPath(3), b, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	running := false
-	qemuScan = func(indexes []int) map[int]host.Process {
-		if !running {
-			return map[int]host.Process{}
-		}
-		return map[int]host.Process{3: q}
-	}
 	startForImport = func(*Manager, context.Context, int, StartOptions) (*StartResult, error) {
-		running = true
+		running = true // the user's start took the lock while this one waited
 		return nil, context.Canceled
 	}
 	if _, err := m.ensureInstanceRunning(context.Background(), 3); err == nil {
 		t.Fatal("the canceled start reported success")
 	}
 	m.releaseTemporary(context.Background(), 3)
-	if len(*stops) != 1 {
+	if len(*stops) != 0 {
+		t.Fatalf("stopped the user's own boot: %v", *stops)
+	}
+}
+
+// A start canceled after the launcher ran but before qemu registered is still this round's: the launcher is
+// kept, and the qemu that registers as its child is stopped.
+func TestCanceledStartAfterLauncherStopsTheRegisteredQemu(t *testing.T) {
+	stops := bootTestHooks(t)
+	launcher := host.Process{PID: 30, Created: 300}
+	q := host.Process{PID: 31, Created: 301, PPID: 30}
+	bootLauncherAlive = func(host.Process) bool { return true }
+	scans := 0
+	qemuScan = func([]int) map[int]host.Process {
+		scans++
+		if scans < 3 {
+			return map[int]host.Process{}
+		}
+		return map[int]host.Process{3: q}
+	}
+	startForImport = func(*Manager, context.Context, int, StartOptions) (*StartResult, error) {
+		return &StartResult{Launched: true, launcher: launcher}, context.Canceled
+	}
+	setTestVar(t, &startingQemuPoll, time.Millisecond)
+	m := newBootTestManager(t)
+	if _, err := m.ensureInstanceRunning(context.Background(), 3); err == nil {
+		t.Fatal("the canceled start reported success")
+	}
+	m.releaseTemporary(context.Background(), 3)
+	if len(*stops) != 1 || (*stops)[0] != 3 {
 		t.Fatalf("stops=%v", *stops)
+	}
+}
+
+// A launcher whose qemu never registers is ended by the launcher's own identity after the wait.
+func TestLauncherWithoutQemuIsEndedAfterTheWait(t *testing.T) {
+	stops := bootTestHooks(t)
+	launcher := host.Process{PID: 30, Created: 300}
+	bootLauncherAlive = func(host.Process) bool { return true }
+	var killed []host.Process
+	bootKillTree = func(p host.Process) error {
+		killed = append(killed, p)
+		return nil
+	}
+	qemuScan = func([]int) map[int]host.Process { return map[int]host.Process{} }
+	setTestVar(t, &startingQemuWait, time.Millisecond)
+	setTestVar(t, &startingQemuPoll, time.Millisecond)
+	m := newBootTestManager(t)
+	m.stopStarted(context.Background(), startedBoot{index: 3, launcher: launcher})
+	if len(*stops) != 0 || len(killed) != 1 || killed[0] != launcher {
+		t.Fatalf("stops=%v killed=%v", *stops, killed)
 	}
 }

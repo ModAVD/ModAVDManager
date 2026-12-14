@@ -381,6 +381,7 @@ type StartResult struct {
 	launchWindow   bool
 	bridgeSnapshot *bridgeSnapshot
 	qemu           host.Process // the boot this result belongs to, including across a bridge restart
+	launcher       host.Process // the emulator.exe this call started, named until qemu registers
 }
 
 type StopOptions struct {

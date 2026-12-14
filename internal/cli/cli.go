@@ -152,6 +152,7 @@ type manager interface {
 	SourcePackages(context.Context, gamesource.Source) ([]string, error)
 	SourceApps(context.Context, gamesource.Source) ([]emu.ImportApp, error)
 	SourceFiles(context.Context, gamesource.Source, string, string) ([]emu.ResourceEntry, error)
+	EndSourceBrowse(context.Context, gamesource.Source)
 	ImportGames(context.Context, int, gamesource.Source, []emu.ImportGame, func(emu.Progress)) ([]emu.GameImportResult, error)
 	List(ctx context.Context) (*emu.ListResult, error)
 	Info(ctx context.Context, i int) (*emu.InstanceInfo, error)

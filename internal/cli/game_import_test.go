@@ -30,6 +30,25 @@ func (*fakeManager) SourceFiles(context.Context, gamesource.Source, string, stri
 	return []emu.ResourceEntry{{Name: "resources", Directory: true}}, nil
 }
 
+// Listing apps of a ModAVD source may have started that instance for browsing: the CLI ends that boot before it
+// returns, since the idle timer lives in this process. An external source has nothing of ours to end.
+func TestGameAppsEndsTheBrowsingBoot(t *testing.T) {
+	h := newHarness()
+	if r := h.run(t, nil, "game-apps", "modavd", "3"); r.code != 0 {
+		t.Fatal(r.stderr)
+	}
+	if !slices.Contains(h.fake.callList(), "end-source-browse 3") {
+		t.Fatalf("calls=%v", h.fake.callList())
+	}
+	h = newHarness()
+	if r := h.run(t, nil, "game-apps", "mumu", "0"); r.code != 0 {
+		t.Fatal(r.stderr)
+	}
+	if slices.Contains(h.fake.callList(), "end-source-browse 0") {
+		t.Fatalf("ended an external source's boot: %v", h.fake.callList())
+	}
+}
+
 func TestImportGamesArguments(t *testing.T) {
 	h := newHarness()
 	r := h.run(t, nil, "import-game", "ldplayer", "2", "mas_3", "example.game", "--data", "files/one", "--data", "files/two", "--overwrite", "--json")

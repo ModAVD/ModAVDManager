@@ -75,17 +75,10 @@ func (m *Manager) importFromInstance(ctx context.Context, target int, source gam
 		if progress != nil {
 			progress(Progress{Step: "start", Message: fmt.Sprintf("正在启动源实例 %d…", source.Index)})
 		}
-		err := m.startTemporary(ctx, source.Index, StartOptions{Headless: true, NoBridge: true})
-		var b startedBoot
-		var ok bool
-		if err == nil {
-			b, ok = m.ownTemporary(source.Index)
-		} else {
-			// Canceled: if qemu is already up the marker still names it; otherwise the record stays for the
-			// idle timer (the emulator may register later).
-			b, ok = m.claimTemporary(source.Index)
-		}
+		b, ok, err := m.startTemporary(ctx, source.Index, StartOptions{Headless: true, NoBridge: true})
 		if ok {
+			// The boot this call launched, even when the start was canceled after it: the cleanup below
+			// waits for its qemu and shuts it down.
 			started = append(started, b)
 		}
 		if err != nil {
@@ -141,14 +134,7 @@ func (m *Manager) importFromInstance(ctx context.Context, target int, source gam
 		if progress != nil {
 			progress(Progress{Step: "start", Message: fmt.Sprintf("正在启动目标实例 %d…", target)})
 		}
-		err := m.startTemporary(ctx, target, StartOptions{Headless: true})
-		var b startedBoot
-		var ok bool
-		if err == nil {
-			b, ok = m.ownTemporary(target)
-		} else {
-			b, ok = m.claimTemporary(target)
-		}
+		b, ok, err := m.startTemporary(ctx, target, StartOptions{Headless: true})
 		if ok {
 			started = append(started, b)
 		}

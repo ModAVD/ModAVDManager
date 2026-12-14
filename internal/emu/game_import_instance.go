@@ -121,14 +121,20 @@ func (m *Manager) SourceApps(ctx context.Context, source gamesource.Source) ([]I
 }
 
 // ensureInstanceRunning starts instance i headless when it is off. false: it was already running.
-// A start made here is recorded (game_import_boot.go), so a browse end or an import can shut that boot down.
+// A boot started here is recorded (game_import_boot.go), so a browse end or an import can shut that boot down.
 func (m *Manager) ensureInstanceRunning(ctx context.Context, i int) (bool, error) {
 	if _, ok, err := m.qemuOf(i); err != nil {
 		return false, err
 	} else if ok {
 		return false, nil
 	}
-	if err := m.startTemporary(ctx, i, StartOptions{Headless: true, NoBridge: true}); err != nil {
+	b, ok, err := m.startTemporary(ctx, i, StartOptions{Headless: true, NoBridge: true})
+	if ok {
+		// Even a canceled start may have left the launcher (or qemu) running: the record lets the browse end
+		// or the idle timer shut exactly that boot down.
+		m.rememberTemporary(b)
+	}
+	if err != nil {
 		return false, err
 	}
 	return true, nil
@@ -248,7 +254,11 @@ func appNames(ctx context.Context, d importDevice, pkgs []string) (map[string]st
 		}
 		quoted = append(quoted, importQuote(pkg))
 	}
-	out, err := d.shell(ctx, "for p in "+strings.Join(quoted, " ")+"; do printf '\\036%s\\037' \"$p\"; dumpsys package \"$p\" 2>/dev/null | grep 'nonLocalizedLabel='; done")
+	// A package without a label is ordinary data: grep exits 1 then, and that must not end the listing. The
+	// loop's own status is 0; only a failed dumpsys is kept and returned as the command's failure.
+	out, err := d.shell(ctx, "st=0; for p in "+strings.Join(quoted, " ")+
+		"; do printf '\\036%s\\037' \"$p\"; o=$(dumpsys package \"$p\" 2>/dev/null) || { r=$?; [ \"$st\" -ne 0 ] || st=$r; }; "+
+		"printf '%s\\n' \"$o\" | grep 'nonLocalizedLabel=' || :; done; exit \"$st\"")
 	if err != nil {
 		return nil, err
 	}
