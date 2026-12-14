@@ -232,6 +232,225 @@ test('game import hint says a local instance moves the whole directories', async
   assert.deepEqual(r.errors, []);
 });
 
+// The confirm step of an import: one line with the time of the ticked apps and resource folders, asked of the back end at
+// every change. A local ModAVD source's listing has the sizes, so they go back with the request; for MuMu and LDPlayer
+// the back end counts them on the source, so the request names the apps and the folders. While it counts the line says
+// so; an answer for an older tick is dropped; a request that fails only leaves the line out. The page's own words.
+const tstub = { t: (text, vars) => vars ? text.replace(/\{(\w+)\}/g, (_, k) => vars[k]) : text };
+
+async function estimateDialog({ estimate, players = [{ kind: 'modavd', index: 1, name: 'Local' }] } = {}) {
+  const r = { dialogs: [], toasts: [], errors: [], imports: [] };
+  const estimates = [];
+  const apps = [
+    { package: 'a.game', name: 'A', apk_bytes: 1000, resource_bytes: 9000 },
+    { package: 'b.game', name: 'B', apk_bytes: 100, resource_bytes: 0 },
+  ];
+  const resources = new Map([
+    ['', [{ name: 'files', directory: true }, { name: 'obb', directory: true }]],
+    ['files', [{ name: 'Unity', directory: true }, { name: 'save.dat', directory: false }]],
+  ]);
+  const { mod } = await load('game-import.js', {
+    'dom.js': dom,
+    'ui.js': dialogs(r),
+    'i18n.js': tstub,
+    'store.js': { instance: i => ({ index: i }) },
+    'format.js': { quoted: (_inst, i) => String(i), fmtBytes: n => String(n) },
+    'actions.js': { importGames: (...args) => r.imports.push(JSON.parse(JSON.stringify(args))) },
+    'api.js': {
+      api: { get: async () => players },
+      request: async (method, url, body, opts) => {
+        if (url === '/api/game-sources/estimate') {
+          estimates.push({ body: JSON.parse(JSON.stringify(body)), signal: opts?.signal });
+          return estimate(estimates.length - 1);
+        }
+        if (body.player === 'modavd') return apps;
+        return body.package == null ? ['a.game', 'b.game'] : resources.get(body.path);
+      },
+    },
+  }, { AbortController });
+  await mod.openGameImport(4);
+  const { body } = r.dialogs[0].options;
+  const source = all(body).find(el => el.tagName === 'SELECT');
+  source.value = '0';
+  await source.onchange();
+  return {
+    r, estimates, source, body,
+    bodies: () => estimates.map(e => e.body),
+    eta: all(body).find(el => el.className.includes('game-import-eta')),
+    tick(index, checked = true) {
+      const input = all(body).filter(el => el.tagName === 'INPUT' && !el.getAttribute('aria-label'))[index + 1]; // [0] is the overwrite box; the folders' boxes have a label
+      input.checked = checked;
+      input.onchange();
+    },
+    check: path => all(body).find(el => el.getAttribute('aria-label') === path),
+    detail: name => all(body).find(el => el.tagName === 'DETAILS' && el.firstChild.textContent === name),
+    async expand(tree) { tree.open = true; await tree.ontoggle(); },
+    submit: () => r.dialogs[0].options.onSubmit(),
+  };
+}
+const mumuPlayers = [{ kind: 'mumu', index: 2, installation: 'fixture', name: 'Source' }];
+
+test('game import confirm step shows the time of the ticked apps of a local source', async () => {
+  const d = await estimateDialog({ estimate: async () => ({ seconds: 300 }) });
+  assert.ok(d.eta, 'the line is in the dialog');
+  assert.equal(d.eta.hidden, true, 'nothing ticked: no line');
+  d.tick(0);
+  assert.equal(d.eta.hidden, false);
+  assert.equal(d.eta.textContent, '正在估算…', 'while the answer is on its way');
+  await turns();
+  assert.equal(d.eta.textContent, '预计用时：约 5 分钟');
+  assert.deepEqual(d.bodies(), [{ player: 'modavd', source: 1, target: 4,
+    games: [{ package: 'a.game', apk_bytes: 1000, resource_bytes: 9000 }] }]);
+  d.tick(1);
+  await turns();
+  assert.deepEqual(d.bodies()[1].games.map(g => g.package), ['a.game', 'b.game']);
+  d.tick(0, false);
+  d.tick(1, false);
+  await turns();
+  assert.equal(d.eta.hidden, true, 'nothing ticked again');
+  assert.equal(d.estimates.length, 3, 'unticking the last one asks nothing');
+  assert.deepEqual(d.r.errors, []);
+});
+
+test('game import estimate line: the words for a minute, minutes and hours', async () => {
+  for (const [seconds, text] of [[20, '预计用时：不到 1 分钟'], [89, '预计用时：约 1 分钟'], [307, '预计用时：约 5 分钟'], [4500, '预计用时：约 1 小时 15 分钟'], [7200, '预计用时：约 2 小时']]) {
+    const d = await estimateDialog({ estimate: async () => ({ seconds }) });
+    d.tick(0);
+    await turns();
+    assert.equal(d.eta.textContent, text);
+  }
+});
+
+test('game import estimate line keeps the answer of the last tick and gives up the ones before', async () => {
+  const waiting = [];
+  const d = await estimateDialog({ estimate: () => new Promise(resolve => waiting.push(resolve)) });
+  d.tick(0);
+  d.tick(1);
+  await turns();
+  assert.equal(d.estimates[0].signal.aborted, true, 'the first request is given up when the ticks change');
+  assert.equal(d.estimates[1].signal.aborted, false);
+  waiting[1]({ seconds: 600 }); // the answer for both apps comes first
+  await turns();
+  waiting[0]({ seconds: 120 }); // the one for the first app alone, late
+  await turns();
+  assert.equal(d.eta.textContent, '预计用时：约 10 分钟');
+  // a source change drops what was in flight
+  const late = [];
+  const again = await estimateDialog({ estimate: () => new Promise(resolve => late.push(resolve)) });
+  again.tick(0);
+  again.source.value = '';
+  await again.source.onchange();
+  assert.equal(again.estimates[0].signal.aborted, true);
+  late[0]({ seconds: 300 });
+  await turns();
+  assert.equal(again.eta.hidden, true);
+});
+
+// Closing the dialog gives the count up too: the page does not keep a request the back end would answer to nobody.
+test('game import gives up the estimate request when the dialog closes', async () => {
+  const waiting = [];
+  const d = await estimateDialog({ estimate: () => new Promise(resolve => waiting.push(resolve)) });
+  d.tick(0);
+  await turns();
+  assert.equal(d.estimates[0].signal.aborted, false, 'the count is on its way');
+  d.r.dialogs[0].close();
+  assert.equal(d.estimates[0].signal.aborted, true, 'closing the dialog gives up the count');
+  waiting[0]({ seconds: 300 });
+  await turns();
+  assert.equal(d.eta.textContent, '正在估算…', 'a late answer changes nothing');
+});
+
+test('game import estimate line is left out when the request fails, and never holds the import back', async () => {
+  const failing = await estimateDialog({ estimate: async () => { throw new Error('boom'); } });
+  failing.tick(0);
+  assert.equal(failing.eta.textContent, '正在估算…');
+  await turns();
+  assert.equal(failing.eta.hidden, true);
+  assert.deepEqual(failing.r.errors, [], 'a failed hint is not an error toast');
+  assert.deepEqual(failing.r.toasts, []);
+  failing.submit();
+  assert.equal(failing.r.imports.length, 1, 'the import goes ahead');
+  // after an answer, a failing tick hides the old line instead of keeping a stale time
+  let n = 0;
+  const flaky = await estimateDialog({ estimate: async () => { if (n++) throw new Error('boom'); return { seconds: 300 }; } });
+  flaky.tick(0);
+  await turns();
+  assert.equal(flaky.eta.hidden, false);
+  flaky.tick(1);
+  await turns();
+  assert.equal(flaky.eta.hidden, true);
+  // an estimate that never comes (a source that counts for minutes) leaves the line saying so and the import free
+  const slow = await estimateDialog({ estimate: () => new Promise(() => {}) });
+  slow.tick(0);
+  await turns();
+  assert.equal(slow.eta.textContent, '正在估算…');
+  slow.submit();
+  assert.equal(slow.r.imports.length, 1);
+  assert.equal(slow.estimates[0].signal.aborted, true, 'the import gives up the count the page waits for');
+});
+
+test('game import estimate of a MuMu or LDPlayer app: the app and its folders go to the back end', async () => {
+  const d = await estimateDialog({ estimate: async () => ({ seconds: 700 }), players: mumuPlayers });
+  assert.equal(d.eta.hidden, true);
+  d.tick(0);
+  assert.equal(d.eta.textContent, '正在估算…');
+  await turns();
+  assert.equal(d.eta.textContent, '预计用时：约 12 分钟');
+  // an app with no folder picked still has its APK and OBB to move
+  assert.deepEqual(d.bodies(), [{ player: 'mumu', source: 2, installation: 'fixture', target: 4, games: [{ package: 'a.game', data: [] }] }]);
+  // ticking a folder in its tree asks again, with the folder; a parent covers what is below it
+  await d.expand(all(d.body).find(el => el.tagName === 'DETAILS'));
+  d.check('files').checked = true;
+  d.check('files').onchange();
+  await turns();
+  assert.deepEqual(d.bodies().at(-1).games, [{ package: 'a.game', data: ['files'] }]);
+  await d.expand(d.detail('files'));
+  d.check('files/Unity').checked = true; // under a ticked parent: it is not sent on its own
+  d.check('files/Unity').onchange();
+  await turns();
+  assert.deepEqual(d.bodies().at(-1).games, [{ package: 'a.game', data: ['files'] }]);
+  d.check('files').checked = false;
+  d.check('files').onchange();
+  await turns();
+  assert.deepEqual(d.bodies().at(-1).games, [{ package: 'a.game', data: ['files/Unity'] }]);
+  // a second app joins; only ticked apps are asked about
+  d.tick(1);
+  await turns();
+  assert.deepEqual(d.bodies().at(-1).games, [{ package: 'a.game', data: ['files/Unity'] }, { package: 'b.game', data: [] }]);
+  // what the estimate asks is what the import sends
+  d.submit();
+  assert.deepEqual(d.r.imports[0][2], [{ package: 'a.game', overwrite: false, data: ['files/Unity'] }, { package: 'b.game', overwrite: false, data: [] }]);
+  assert.equal(d.estimates.at(-1).signal.aborted, true, 'the count of the page is given up when the import starts');
+  assert.deepEqual(d.r.errors, []);
+});
+
+test('game import estimate line goes away with the ticks of a MuMu app, and a failing count leaves it out', async () => {
+  let fail = false;
+  const d = await estimateDialog({ estimate: async () => { if (fail) throw new Error('boom'); return { seconds: 90 }; }, players: mumuPlayers });
+  d.tick(0);
+  await turns();
+  assert.equal(d.eta.textContent, '预计用时：约 2 分钟');
+  fail = true;
+  await d.expand(all(d.body).find(el => el.tagName === 'DETAILS'));
+  d.check('obb').checked = true;
+  d.check('obb').onchange();
+  await turns();
+  assert.equal(d.eta.hidden, true);
+  d.tick(0, false);
+  await turns();
+  assert.equal(d.eta.hidden, true);
+  assert.deepEqual(d.r.errors, []);
+});
+// The words of the line: the same numbers as emu.ImportDurationText (internal/emu/import_eta_test.go has this table).
+test('import estimate words: under a minute, minutes, hours', async () => {
+  const { mod } = await load('import-eta.js', { 'i18n.js': tstub });
+  for (const [sec, text] of [[NaN, '不到 1 分钟'], [-4, '不到 1 分钟'], [0, '不到 1 分钟'], [1, '不到 1 分钟'], [59.9, '不到 1 分钟'], [60, '约 1 分钟'], [89, '约 1 分钟'],
+    [90, '约 2 分钟'], [300, '约 5 分钟'], [307, '约 5 分钟'], [3569, '约 59 分钟'], [3570, '约 1 小时'], [3600, '约 1 小时'], [4800, '约 1 小时 20 分钟'],
+    [4829, '约 1 小时 20 分钟'], [7500, '约 2 小时 5 分钟'], [Infinity, '约 100 小时'], [1e12, '约 100 小时']]) {
+    assert.equal(mod.etaText(sec), text, String(sec));
+  }
+  assert.equal(mod.estimateText(300), '预计用时：约 5 分钟');
+});
 async function load(entry, stubs, context = {}) {
   const ctx = vm.createContext({ requestAnimationFrame: fn => setImmediate(fn), setTimeout, clearTimeout, setInterval: noop, URLSearchParams, console,
     matchMedia: () => ({ matches: true }), ...context });

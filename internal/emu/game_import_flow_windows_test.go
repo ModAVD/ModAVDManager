@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"modavd/internal/errs"
+	"modavd/internal/gamesource"
 	"modavd/internal/logx"
 )
 
@@ -218,6 +219,53 @@ func TestImportGameStopsIfGameStartsDuringInstall(t *testing.T) {
 				t.Fatalf("installed=%v resource writes=%d scripts=%q", installed, resourceWrites, dst.scripts)
 			}
 		})
+	}
+}
+
+// After the estimate the game wrote more (a file grew or appeared): the import counts again when it starts, so the
+// copy is checked against the new size and succeeds — the estimate's older count is not what the copy is held to.
+func TestImportGameAfterTheSourceGrewSinceTheEstimate(t *testing.T) {
+	resetSizeCache(t)
+	fakeStream(t, func(read, write string) int {
+		if strings.HasPrefix(write, "cat > ") {
+			return 100 // the APK
+		}
+		return 800 // the resource, which grew from 200 after the estimate
+	})
+	src, dst := flowGuests(t, false)
+	grown := false
+	srcReply := src.reply
+	src.reply = func(script string) (string, error) {
+		if grown && strings.Contains(script, "-printf '%s") && strings.Contains(script, "/sdcard/") {
+			return "800", nil
+		}
+		return srcReply(script)
+	}
+	m := src.m
+	mumu := gamesource.Source{Kind: "mumu", Index: 0}
+	g := ImportGame{Package: "example.game", Data: []string{"files/assets"}}
+	ctx := context.Background()
+	// the estimate counts the game as it is then and keeps the count
+	est, err := m.estimateExternalOn(ctx, src.device(), mumu, []ImportEstimateGame{
+		{ImportApp: ImportApp{Package: "example.game"}, Data: []string{"files/assets"}}})
+	if err != nil || est.Bytes != 300 {
+		t.Fatalf("estimate = %+v, %v", est, err)
+	}
+	// the game writes more; the import counts again and moves the new size
+	grown = true
+	sizes, err := m.measureGames(ctx, src.device(), mumu, []ImportGame{g})
+	if err != nil || sizes["example.game"].ResourceBytes != 800 {
+		t.Fatalf("the import did not count the new size: %+v, %v", sizes["example.game"], err)
+	}
+	res, err := importGame(withImportSizes(ctx, sizes), src.device(), dst.device(), g, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ResourceBytes != 800 || res.APKBytes != 100 {
+		t.Fatalf("result = %+v", res)
+	}
+	if !dst.ran("publish()") {
+		t.Fatal("the resource was not published")
 	}
 }
 

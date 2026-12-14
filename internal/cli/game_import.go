@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"modavd/internal/emu"
 	"modavd/internal/errs"
 	"modavd/internal/gamesource"
+	"modavd/internal/logx"
 )
 
 func runGameImport(c *cmdCtx) (any, error) {
@@ -79,7 +81,27 @@ func runGameImport(c *cmdCtx) (any, error) {
 		return nil, err
 	}
 	// A local instance source refuses --data in ImportGames (CheckLocalImportData): it moves whole directories.
-	return m.ImportGames(c.ctx, target, source, []emu.ImportGame{{Package: args[3], Data: c.inv.strsOpt("data"), Overwrite: c.inv.boolOpt("overwrite")}}, func(p emu.Progress) { c.log.Infof("%s", p.Message) })
+	return m.ImportGames(c.ctx, target, source, []emu.ImportGame{{Package: args[3], Data: c.inv.strsOpt("data"), Overwrite: c.inv.boolOpt("overwrite")}}, func(p emu.Progress) { c.log.LogFields(logx.Info, p.Line(), importProgressFields(p)) })
+}
+
+// importProgressFields is the same event for `--json`: one more key on the log line, "progress": {"stage",
+// and as far as they are known "done_bytes", "total_bytes" (the current app), "speed" (bytes per second),
+// "remaining_seconds" (the whole import) and "estimate_seconds" (the estimate step before it starts)}.
+func importProgressFields(p emu.Progress) logx.Fields {
+	f := map[string]any{"stage": p.Step}
+	if p.TotalBytes > 0 {
+		f["done_bytes"], f["total_bytes"] = p.DoneBytes, p.TotalBytes
+	}
+	if p.Speed > 0 {
+		f["speed"] = int64(p.Speed)
+	}
+	if p.Remaining > 0 {
+		f["remaining_seconds"] = int(math.Ceil(p.Remaining))
+	}
+	if p.Estimate > 0 {
+		f["estimate_seconds"] = p.Estimate
+	}
+	return logx.Fields{"progress": f}
 }
 
 // importTargetOpt reads --target: the instance an import would go into, -1 when it is not given.
@@ -130,6 +152,9 @@ func humanGameImport(w io.Writer, data any) {
 				name = a.Package
 			}
 			fmt.Fprintf(w, "%s\t%s\tAPK %d B\t资源 %d B", a.Package, name, a.APKBytes, a.ResourceBytes)
+			if a.EstimateSeconds > 0 {
+				fmt.Fprintf(w, "\t%s", emu.ImportEstimateText(float64(a.EstimateSeconds)))
+			}
 			if a.SkippedFiles > 0 {
 				fmt.Fprintf(w, "\t跳过 %d 个读不了的文件（例如 %s）", a.SkippedFiles, a.SkippedExample)
 			}

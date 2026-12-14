@@ -9,6 +9,7 @@
   "找不到 %s 实例 %d": "Could not find %s instance %d",
   "找不到模拟器 %s 的控制程序": "Could not find the control program for %s",
   "模拟器类型须为 mumu 或 ldplayer": "The emulator type must be mumu or ldplayer",
+  "源模拟器没有在运行": "The source emulator is not running",
   "等待 %s 实例 %d 的本机 ADB 连接超时": "Timed out waiting for a local ADB connection to %s instance %d",
   "请选择源模拟器和实例": "Select a source emulator and instance",
   "厂商方案查找超出文件大小或数量限制": "Vendor profile search exceeded the file size or count limit",

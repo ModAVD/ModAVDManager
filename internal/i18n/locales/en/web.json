@@ -1,4 +1,10 @@
 {
+  "正在估算…": "Estimating...",
+  "不到 1 分钟": "under 1 min",
+  "约 {m} 分钟": "about {m} min",
+  "约 {h} 小时 {m} 分钟": "about {h} h {m} min",
+  "约 {h} 小时": "about {h} h",
+  "预计用时：{time}": "Estimated time: {time}",
   "{n} 个应用没导入成功：{apps}": "{n} apps were not imported: {apps}",
   "{who}的游戏只导入了一部分": "Only some of {who}'s games were imported",
   "当前实例未确认支持客体 Escape": "Guest Escape support has not been confirmed for this instance",

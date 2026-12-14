@@ -47,6 +47,9 @@ type fakeManager struct {
 	del     func(i int) (*emu.DeleteResult, error)
 	// importGames overrides the import (a canceled one returns its partial results with the error).
 	importGames func(target int, source gamesource.Source, games []emu.ImportGame) ([]emu.GameImportResult, error)
+	// importProgress is what the import reports before it returns; appEstimate the estimate_seconds of a listed app.
+	importProgress []emu.Progress
+	appEstimate    int
 
 	freeIndexes func(n int) ([]int, error)
 	space       func() error

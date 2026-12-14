@@ -122,6 +122,8 @@ func copyAPKs(ctx context.Context, src, dst importDevice, pkg string, files []st
 	if p.done-before != want {
 		return errs.New(errs.Internal, "源文件大小在导入期间发生变化，请退出游戏后重试")
 	}
+	// The install moves no bytes: the caller ends the pause (p.resume) when it is done with the APK.
+	p.pause()
 	if err := checkGamesStopped(ctx, src, dst, []ImportGame{{Package: pkg}}); err != nil {
 		return err
 	}
@@ -287,32 +289,24 @@ func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progre
 			return result, errs.Newf(errs.AlreadyExists, "目标已有不同的 %s 安装包，请启用覆盖导入或另选实例", g.Package)
 		}
 	}
+	// The sizes were counted before the import started (ImportGames counts every game first, import_measure.go);
+	// else they are counted here, as they always were.
+	counted, ok := importSizesFor(ctx, g.Package, resources)
+	if !ok {
+		if !reuse {
+			if counted.APKBytes, err = importSize(ctx, src, apks); err != nil {
+				return result, err
+			}
+		}
+		if counted.Sizes, counted.Skipped, counted.ResourceBytes, err = measureResources(ctx, src, resources); err != nil {
+			return result, err
+		}
+	}
 	if !reuse {
-		result.APKBytes, err = importSize(ctx, src, apks)
-		if err != nil {
-			return result, err
-		}
+		result.APKBytes = counted.APKBytes
 	}
-	sizes := make(map[string]int64, len(resources))
-	type unreadable struct {
-		n       int
-		example string
-	}
-	skipped := make(map[string]unreadable, len(resources))
-	for _, f := range resources {
-		n, err := importSize(ctx, src, []string{f})
-		if err != nil {
-			return result, err
-		}
-		// Files the shell user cannot read (a game's crash dumps, say) are left out of the copy, so out of the size too.
-		cnt, skip, example, err := unreadableFiles(ctx, src, f)
-		if err != nil {
-			return result, err
-		}
-		sizes[f] = n - skip
-		skipped[f] = unreadable{cnt, example}
-		result.ResourceBytes += sizes[f]
-	}
+	sizes, skipped := counted.Sizes, counted.Skipped
+	result.ResourceBytes = counted.ResourceBytes
 	// Staging directories left by an interrupted import still hold their data. Remove them before the space check.
 	// The package's own directories belong to its app UID, so they wait for the UID unless the app is installed.
 	if err := removeStaleImportDirs(ctx, dst, []string{"/data/local/tmp"}); err != nil {
@@ -332,11 +326,19 @@ func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progre
 		return result, err
 	}
 	p := importProgress{pkg: g.Package, total: result.APKBytes + result.ResourceBytes, report: progress}
+	if job := importJobFrom(ctx); job != nil && !job.hasPlan() {
+		// A job nobody planned (ImportGames plans it from the counts it made first): this game is all there is.
+		job.setPlan([]int64{p.total})
+		est := EstimateImportTime(ImportEstimateInput{Bytes: p.total, Installs: boolInt(!reuse), LastSpeed: dst.m.lastImportSpeed(job.kind)})
+		reportImportEstimate(progress, est)
+	}
+	p.attach(ctx, !reuse)
 	p.update()
 	if !reuse {
 		if err := copyAPKs(ctx, src, dst, g.Package, apks, exists, result.APKBytes, &p); err != nil {
 			return result, err
 		}
+		p.resume()
 		// Updating the package can start its receivers. Recheck before writing resources.
 		if len(resources) > 0 {
 			if err := checkGamesStopped(ctx, src, dst, []ImportGame{g}); err != nil {
@@ -435,7 +437,43 @@ func (m *Manager) ImportGames(ctx context.Context, target int, source gamesource
 	if err := checkGamesStopped(ctx, src, dst, games); err != nil {
 		return nil, err
 	}
-	return m.importEach(ctx, src, dst, games, progress)
+	// The time of the whole import (all the games) is told before it starts, so the sizes of all of them are counted
+	// first; the games then use these counts instead of counting again. The count is made here, when the import
+	// starts — never one the estimate kept, as the source may have written files since. The copy itself, its checks
+	// and its clean-up are as they were.
+	if progress != nil {
+		progress(Progress{Step: "precheck", Message: "正在量要搬的大小…"})
+	}
+	counted, err := m.measureGames(ctx, src, source, games)
+	if err != nil {
+		return nil, err
+	}
+	planned := make([]int64, len(games))
+	var total int64
+	for k, g := range games {
+		planned[k] = counted[g.Package].APKBytes + counted[g.Package].ResourceBytes
+		total += planned[k]
+	}
+	reportImportEstimate(progress, EstimateImportTime(ImportEstimateInput{Bytes: total, Installs: len(games), LastSpeed: m.lastImportSpeed(source.Kind)}))
+	job := newImportJob(source.Kind, planned, 0)
+	ctx = withImportJob(withImportSizes(ctx, counted), job)
+	results, err := m.importEach(ctx, src, dst, games, progress)
+	m.recordIfFinished(job, results, err)
+	return results, err
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// reportImportEstimate is the line before the bytes start to move.
+func reportImportEstimate(progress func(Progress), est ImportEstimate) {
+	if progress != nil {
+		progress(Progress{Step: "estimate", Message: ImportEstimateText(float64(est.Seconds)), Estimate: est.Seconds})
+	}
 }
 
 // importGameFunc is replaced in tests.

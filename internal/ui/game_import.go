@@ -89,6 +89,31 @@ func (s *server) handleGameBrowse(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, rows)
 }
 
+// handleGameEstimate is the time of importing the chosen apps of a local ModAVD instance into the instance of the
+// dialog, worked out from the sizes the listing gave: nothing is scanned and nothing started.
+func (s *server) handleGameEstimate(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		sourceInput
+		browseTarget
+		Games []emu.ImportEstimateGame `json:"games"`
+	}
+	if !decode(w, r, &b) {
+		return
+	}
+	source, valid := b.selection()
+	// Only a local ModAVD source needs the instance to import into (its start depends on it); a vendor emulator does not.
+	if !valid || len(b.Games) == 0 || source.Kind == "modavd" && b.index() < 0 {
+		writeError(w, errs.New(errs.InvalidArgument, "请选择源实例、目标实例和游戏"))
+		return
+	}
+	est, err := s.mgr.EstimateImportGames(r.Context(), b.index(), source, b.Games)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, est)
+}
+
 // handleGameBrowseEnd says the page is done browsing a source (dialog closed, another source picked): a
 // source instance this process started just for that is shut down again.
 func (s *server) handleGameBrowseEnd(w http.ResponseWriter, r *http.Request) {

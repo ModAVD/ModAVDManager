@@ -111,6 +111,26 @@ func (m *Manager) importFromInstance(ctx context.Context, target int, source gam
 		plans = append(plans, plan)
 		need += 2*plan.APKBytes + plan.ResourceBytes + importSpaceSlack
 	}
+	// The time of the whole import, from here: told once before it goes on, then followed by the job in ctx.
+	planned := make([]int64, len(plans))
+	var moveBytes int64
+	for k, plan := range plans {
+		planned[k] = plan.APKBytes + plan.ResourceBytes
+		moveBytes += planned[k]
+	}
+	stopSource := slices.ContainsFunc(started, func(b startedBoot) bool { return b.index == source.Index })
+	stopTarget := !dstRunning || m.hasTemporary(target)
+	stop := 0.0
+	if stopSource {
+		stop += importSourceStopSeconds
+	}
+	if stopTarget {
+		stop += importTargetStopSeconds
+	}
+	reportImportEstimate(progress, EstimateImportTime(ImportEstimateInput{Bytes: moveBytes, Installs: len(plans),
+		BootTarget: !dstRunning, StopSource: stopSource, StopTarget: stopTarget, LastSpeed: m.lastImportSpeed(source.Kind)}))
+	job := newImportJob(source.Kind, planned, stop)
+	ctx = withImportJob(ctx, job)
 	var dst *importDevice
 	if dstRunning {
 		d, err := m.connectInstance(ctx, target)
@@ -180,6 +200,7 @@ func (m *Manager) importFromInstance(ctx context.Context, target int, source gam
 	if failed > 0 && failed == len(results) {
 		return results, errs.Newf(errs.Internal, "%d 个应用都没有导入成功", failed)
 	}
+	m.recordIfFinished(job, results, nil)
 	return results, nil
 }
 
@@ -333,6 +354,7 @@ func importInstanceGame(ctx context.Context, src, dst importDevice, plan instanc
 		result.APKBytes = plan.APKBytes
 		p.total += plan.APKBytes
 	}
+	p.attach(ctx, !reuse)
 	p.update()
 	if !reuse {
 		if err := removeStaleImportDirs(ctx, dst, []string{"/data/local/tmp"}); err != nil {
@@ -366,6 +388,7 @@ func importInstanceGame(ctx context.Context, src, dst importDevice, plan instanc
 				strings.Join(sourceHashes, ","), strings.Join(targetHashes, ","))
 		}
 		result.APKHash = "match"
+		p.resume() // the install and its hash check moved no bytes: the copy goes on
 	} else {
 		result.APKHash = "reused"
 	}

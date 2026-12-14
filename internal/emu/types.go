@@ -404,10 +404,17 @@ type StartOptions struct {
 }
 
 type Progress struct {
-	Step    string // launch / boot / tune / first_boot / ime / vulkan_fix / done
+	Step    string // launch / boot / tune / first_boot / ime / vulkan_fix / done; a game import: precheck / start / estimate / copy / install
 	Message string // Chinese, for people
 	Done    int
 	Total   int
+	// A game import's copy step (importProgress): the bytes of the current app moved and in all, the bytes per second
+	// now and the seconds left for the whole import. Speed and Remaining are 0 while they are not known: no
+	// remaining time is made up for a stage that moves no bytes or the first seconds of a transfer.
+	DoneBytes, TotalBytes int64
+	Speed, Remaining      float64
+	// Estimate is the seconds the import is expected to take, on the estimate step before it starts.
+	Estimate int
 }
 
 // Percent is Done as a whole percentage of Total (0 without a Total).

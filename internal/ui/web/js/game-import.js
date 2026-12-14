@@ -6,6 +6,7 @@ import { openDialog, toastError } from './ui.js';
 import { instance } from './store.js';
 import { quoted, fmtBytes } from './format.js';
 import { importGames } from './actions.js';
+import { estimateText, estimatingText } from './import-eta.js';
 
 function hasSelectedAncestor(path, selected) {
   for (const parent of selected) {
@@ -15,7 +16,7 @@ function hasSelectedAncestor(path, selected) {
 }
 
 // Load one level at a time. Expanding a folder never selects it for import.
-function fileTree(source, pkg, rel, selected, signal, checks = new Map()) {
+function fileTree(source, pkg, rel, selected, signal, checks = new Map(), changed = () => {}) {
   const summary = h('summary', { text: rel ? rel.split('/').pop() : t('选择 Android/data 资源…') });
   const tree = h('details', { class: 'game-resource-tree' }, summary);
   const syncCheck = (path, input) => {
@@ -33,7 +34,7 @@ function fileTree(source, pkg, rel, selected, signal, checks = new Map()) {
       for (const item of rows) {
         const path = rel ? rel + '/' + item.name : item.name;
         const input = h('input', { type: 'checkbox', 'aria-label': path });
-        const branch = item.directory ? fileTree(source, pkg, path, selected, signal, checks) : null;
+        const branch = item.directory ? fileTree(source, pkg, path, selected, signal, checks, changed) : null;
         checks.set(path, input);
         syncCheck(path, input);
         input.onchange = () => {
@@ -43,6 +44,7 @@ function fileTree(source, pkg, rel, selected, signal, checks = new Map()) {
               if (child.startsWith(path + '/')) syncCheck(child, check);
             }
           }
+          changed();
         };
         tree.append(branch ? h('div', { class: 'game-resource-folder' }, input, branch)
           : h('div', null, h('label', null, input, ' ', item.name)));
@@ -79,11 +81,37 @@ export async function openGameImport(i) {
   const overwrite = h('input', { type: 'checkbox' });
   const hint = h('p', { class: 'f-hint', text: hintTree() });
   const list = h('div');
+  // the time of the ticked apps of a local ModAVD source (its listing has their sizes); empty for the others
+  const eta = h('p', { class: 'f-hint game-import-eta', hidden: true });
   const error = h('div', { class: 'form-error', hidden: true });
   const ok = h('button', { class: 'btn btn-primary', type: 'submit', disabled: true, text: t('导入') });
   let controller, games = [];
   let browsing = null; // the source whose browse may have started its instance
   let submitted = false;
+  // The time of what is ticked, asked of the back end at every change. A local ModAVD source's listing has the sizes,
+  // so they go back with the request; for MuMu and LDPlayer the back end counts the ticked apps and resource folders
+  // on the source. While it counts the line says so; an answer that is not for the last change is dropped, and a
+  // request that fails or takes too long only leaves the line out: it never holds the import back. Closing the
+  // dialog gives the request up too, so the back end stops counting.
+  let estimateSeq = 0, estimateCtl = null;
+  const dataOf = (g) => { const paths = [...g.paths].sort(); return paths.filter(p => !hasSelectedAncestor(p, paths)); };
+  const showEstimate = async (selectedSource) => {
+    const seq = ++estimateSeq;
+    estimateCtl?.abort();
+    const picked = games.filter(g => g.input.checked);
+    if (!picked.length) { eta.hidden = true; return; }
+    estimateCtl = new AbortController();
+    eta.textContent = estimatingText();
+    eta.hidden = false;
+    try {
+      const rows = picked.map(g => g.item
+        ? { package: g.pkg, apk_bytes: g.item.apk_bytes, resource_bytes: g.item.resource_bytes }
+        : { package: g.pkg, data: dataOf(g) });
+      const r = await request('POST', '/api/game-sources/estimate', { ...selectedSource, target: i, games: rows }, { signal: estimateCtl.signal });
+      if (seq !== estimateSeq) return;
+      eta.textContent = estimateText(r.seconds);
+    } catch { if (seq === estimateSeq) eta.hidden = true; }
+  };
   // endBrowse tells the back end this source is no longer being browsed, so an instance it started for
   // the list can be shut down again (game_import_boot.go). Best effort: the idle timeout is the fallback.
   const endBrowse = () => {
@@ -94,20 +122,18 @@ export async function openGameImport(i) {
   const ctl = openDialog({
     title: t('导入游戏到{who}', { who: quoted(instance(i), i) }), form: true,
     body: h('div', { class: 'dlg-body game-import-body' }, source, hint,
-      h('label', null, overwrite, ' ', t('覆盖导入（更新已安装的游戏并替换同名资源）')), list, error),
+      h('label', null, overwrite, ' ', t('覆盖导入（更新已安装的游戏并替换同名资源）')), list, eta, error),
     actions: { ok },
     onSubmit() {
-      const selected = games.filter(g => g.input.checked).map(g => {
-        const paths = [...g.paths].sort();
-        return { package: g.pkg, overwrite: overwrite.checked, data: paths.filter(p => !hasSelectedAncestor(p, paths)) };
-      });
+      const selected = games.filter(g => g.input.checked).map(g => ({ package: g.pkg, overwrite: overwrite.checked, data: dataOf(g) }));
       if (!selected.length) return;
       const selectedSource = origin();
       submitted = true;
+      estimateSeq++; estimateCtl?.abort();
       ctl.close(); importGames(i, selectedSource, selected);
     },
   });
-  ctl.onClose.push(() => { controller?.abort(); if (!submitted) endBrowse(); });
+  ctl.onClose.push(() => { controller?.abort(); estimateSeq++; estimateCtl?.abort(); if (!submitted) endBrowse(); });
   if (!players.length) list.textContent = t('没有找到可导入的源实例');
   source.onchange = async () => {
     controller?.abort();
@@ -115,6 +141,7 @@ export async function openGameImport(i) {
     controller = new AbortController();
     const signal = controller.signal;
     games = []; ok.disabled = true; error.hidden = true; list.replaceChildren();
+    estimateSeq++; estimateCtl?.abort(); eta.hidden = true;
     const picked = source.value ? players[Number(source.value)] : null;
     hint.textContent = picked?.kind === 'modavd' ? hintLocal() : hintTree();
     if (!source.value) return;
@@ -138,15 +165,15 @@ export async function openGameImport(i) {
             text += t('，安装包 {apk}，资源 {res}', { apk: fmtBytes(item.apk_bytes), res: fmtBytes(item.resource_bytes) });
             if (item.skipped_files) text += t('，{n} 个文件读不了会跳过', { n: item.skipped_files });
           }
-          input.onchange = () => { ok.disabled = !games.some(g => g.input.checked); };
+          input.onchange = () => { ok.disabled = !games.some(g => g.input.checked); showEstimate(selectedSource); };
           list.append(h('label', { class: 'game-import-app' }, input, ' ', text, h('br')));
         } else {
-          tree = fileTree(selectedSource, pkg, '', paths, signal);
+          tree = fileTree(selectedSource, pkg, '', paths, signal, new Map(), () => showEstimate(selectedSource));
           tree.hidden = true;
-          input.onchange = () => { tree.hidden = !input.checked; ok.disabled = !games.some(g => g.input.checked); };
+          input.onchange = () => { tree.hidden = !input.checked; ok.disabled = !games.some(g => g.input.checked); showEstimate(selectedSource); };
           list.append(h('div', null, h('label', null, input, ' ', pkg), tree));
         }
-        games.push({ pkg, input, paths });
+        games.push({ pkg, input, paths, item: selectedSource.player === 'modavd' && typeof item !== 'string' ? item : null });
       }
     } catch (e) { if (!signal.aborted) { list.replaceChildren(); showError(error, e); } }
   };

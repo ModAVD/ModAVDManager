@@ -49,6 +49,14 @@ type fake struct {
 	stops      []emu.StopOptions
 	// imports: the sources of the import requests that reached the back end
 	imports []gamesource.Source
+	// importProgress: what ImportGames reports before it returns; importGate, when set, holds it there until it is closed
+	importProgress []emu.Progress
+	importGate     chan struct{}
+	// estimates: the requests of the import dialog's time estimate ("source target bytes apps")
+	estimates []string
+	// estimateGate, when set, holds an estimate until it is closed or the request is given up
+	estimateGate     chan struct{}
+	estimateCanceled int // estimates whose request was given up while they waited
 	// browseEnds: the sources the page said it stopped browsing
 	browseEnds []gamesource.Source
 	// sourceCalls: "players T", "apps S T" and "files S T" of the import dialog's source requests (T the target, -1 = none)
