@@ -163,7 +163,7 @@ async function load(entry, stubs, context = {}) {
   async function get(name) {
     if (cache.has(name)) return cache.get(name);
     const values = stubs[name];
-    const extra = name === 'cards.js' ? '\nexport { makeCard, updateCard, menuItems };' : '';
+    const extra = name === 'cards.js' ? '\nexport { makeCard, updateCard, menuItems, shoot };' : '';
     let text = '';
     if (!values) {
       if (!sources.has(name)) sources.set(name, readFile(new URL(name, base), 'utf8'));
@@ -754,15 +754,13 @@ test('storage scans on demand, shows partial totals and cancels on close', async
 
 // ---- cards.js: 开机 while the root cannot boot
 
-test('开机 on a card while the root cannot boot says to go to 组件 and opens it, starting nothing', async () => {
-  const calls = [];
-  const starts = [];
-  const m = await load('cards.js', {
+async function cardPage(calls, starts, context = {}) {
+  return load('cards.js', {
     'api.js': { api: {} },
     'dom.js': dom,
     'format.js': { label: inst => inst.title || 'emu-' + inst.index, ownTitle: noop, stripInst: noop, pct: noop, cfgText: () => '' },
     'actions.js': { start: i => starts.push(i), stop: noop, resumeCreate: noop },
-    'ui.js': { openMenu: noop },
+    'ui.js': { openMenu: noop, openDialog: dialog => calls.push(dialog) },
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
     'viewer.js': { openViewer: noop, openLogs: noop },
@@ -771,10 +769,17 @@ test('开机 on a card while the root cannot boot says to go to 组件 and opens
     'kernelsu.js': { openKernelSU: noop, openKernelSUModules: noop },
     'gles32.js': { openGLES32: noop, GLES32_NOTE: '' },
   }, {
+    ...context,
     IntersectionObserver: class { observe() {} unobserve() {} },
     addEventListener: noop,
     document: { getElementById: () => new Element('input'), addEventListener: noop },
   });
+}
+
+test('开机 on a card while the root cannot boot says to go to 组件 and opens it, starting nothing', async () => {
+  const calls = [];
+  const starts = [];
+  const m = await cardPage(calls, starts);
   m.mod.initGrid(new Element('div'));
   m.S.check = { ready: false, items: [], components: [] };
   const card = m.mod.makeCard(3);
@@ -795,6 +800,95 @@ test('开机 on a card while the root cannot boot says to go to 组件 and opens
   await power.dispatch('click');
   assert.deepEqual(starts, [3]);
   assert.equal(calls.length, 1);
+});
+
+test('the regular page still asks before restoring the bridge from the screen or power button', async () => {
+  const calls = [], starts = [];
+  const m = await cardPage(calls, starts);
+  m.mod.initGrid(new Element('div'));
+  m.S.check = { ready: true, items: [], components: [] };
+  const card = m.mod.makeCard(3);
+  m.mod.updateCard(card, { index: 3, status: 'offline', initialized: true, bridge_recovery: true });
+  await card.screen.dispatch('click');
+  await card.primary.dispatch('click');
+  assert.deepEqual(calls.map(d => d.title), ['恢复更新前的执行桥？', '恢复更新前的执行桥？']);
+  assert.deepEqual(starts, []);
+});
+
+test('desktop cards send actions to the adapter', async () => {
+  const starts = [], actions = [];
+  const m = await cardPage([], starts);
+  m.mod.initGrid(new Element('div'), {
+    start: i => actions.push(['start', i]),
+    stop: i => actions.push(['stop', i]),
+    openViewer: i => actions.push(['view', i]),
+    menu: row => { actions.push(['menu', row.session]); return []; },
+    copy: address => actions.push(['copy', address]),
+  });
+  m.S.check = { ready: true, items: [], components: [] };
+  const card = m.mod.makeCard(3);
+  const row = { index: 3, name: 'mas_3', initialized: true };
+  m.mod.updateCard(card, { ...row, status: 'offline' });
+  await card.screen.dispatch('click');
+  await card.primary.dispatch('click');
+  m.mod.updateCard(card, { ...row, running: true, status: 'online', session: 7, adb_address: 'test-address' });
+  await card.screen.dispatch('click');
+  await card.view.dispatch('click');
+  await card.more.dispatch('click');
+  await card.copy.dispatch('click');
+  await card.primary.dispatch('click');
+  assert.deepEqual(actions, [['start', 3], ['start', 3], ['view', 3], ['view', 3], ['menu', 7], ['copy', 'test-address'], ['stop', 3]]);
+  assert.deepEqual(starts, []);
+});
+
+test('late desktop frames cannot display, hold or delay the next session', async () => {
+  const revoked = [];
+  let frame, decode = noop;
+  const m = await cardPage([], [], {
+    URL: { createObjectURL: b => b, revokeObjectURL: url => revoked.push(url) },
+    Image: class { async decode() { decode(); } },
+  });
+  m.mod.initGrid(new Element('div'), { frame: row => frame(row), frameInterval: 5000 });
+  const card = m.mod.makeCard(3);
+  card.el.isConnected = true;
+  let session = 0;
+  const restart = () => {
+    const row = { index: 3, initialized: true, running: true, status: 'online', session: ++session };
+    m.S.list = { instances: [row] };
+    m.mod.updateCard(card, row);
+  };
+  const ready = () => {
+    assert.equal(card.url, null);
+    assert.equal(card.inflight, false);
+    assert.equal(card.hold, null);
+    assert.equal(card.fail, 0);
+    assert.equal(card.last, 0);
+    assert.equal(card.next, 0);
+  };
+  restart();
+  const image = row => ({ ok: true, blob: async () => row.session });
+  for (const reply of [image, () => ({ status: 409 }), () => ({ status: 503 }), async () => { throw Error('expired'); }]) {
+    frame = reply;
+    const pending = m.mod.shoot(card);
+    restart();
+    await pending;
+    ready();
+  }
+  // A session can change after a blob URL is allocated but before decode finishes.
+  frame = image;
+  const stale = session;
+  decode = restart;
+  await m.mod.shoot(card);
+  ready();
+  assert.deepEqual(revoked, [stale]);
+  decode = noop;
+  const current = session;
+  await m.mod.shoot(card);
+  assert.equal(card.url, current);
+  assert.equal(card.next - card.last, 5000);
+  restart();
+  ready();
+  assert.deepEqual(revoked, [stale, current]);
 });
 
 // ---- the page itself: index.html, app.js, app.css, dom.js

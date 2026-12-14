@@ -24,7 +24,11 @@ const $apk = () => document.getElementById('apkInput');
 const BLOCKED = t('这个目录现在还不能开机，先在顶栏「组件」里处理');
 const FIRST_START = t('首次开机会做初始化，约 1⁠–⁠2 分钟');
 
-export function initGrid(el) {
+// A desktop host can supply actions, a menu and session-bound screenshots
+// while the regular page keeps using its HTTP handlers.
+let desktop;
+export function initGrid(el, adapter = null) {
+  desktop = adapter;
   grid = el;
   io = new IntersectionObserver((es) => {
     for (const e of es) if (e.target.card) e.target.card.visible = e.isIntersecting;
@@ -125,8 +129,11 @@ export function renderGrid() {
 
 function makeCard(i) {
   const c = { i, url: null, next: 0, last: 0, fail: 0, visible: false };
-  const view = () => { if (c.inst.status === 'online') openViewer(i); };
-  const menu = () => ui.openMenu(c.more, menuItems(c));
+  const actions = desktop || A;
+  const start = () => desktop ? desktop.start(i) : startOrRestore(c.inst);
+  const viewer = desktop?.openViewer || openViewer;
+  const view = () => { if (c.inst.status === 'online') viewer(i); };
+  const menu = () => ui.openMenu(c.more, desktop ? desktop.menu(c.inst) : menuItems(c));
   c.img = h('img', { class: 'shot', alt: '', draggable: 'false' });
   c.phText = h('span', { class: 'ph-text' });
   c.progMsg = h('span', { class: 'prog-msg' });
@@ -136,16 +143,16 @@ function makeCard(i) {
   // decoration only: the screen itself is the button (a nested button would open the viewer twice)
   c.peek = h('span', { class: 'peek', 'aria-hidden': 'true' }, icon('screen'));
   // 开机失败 and 新建失败: to the task in 问题反馈, landed on the way a click on the glowing 问题反馈 lands on a failure
-  const showFailure = () => { if (c.failure) panels.openActivity(c.failure.job, c.failure.inst); };
+  const showFailure = () => { if (c.failure) (desktop?.activity || panels.openActivity)(c.failure.job, c.failure.inst); };
   const activateScreen = () => {
     if (!c.inst) return;
     // 开机失败 and 新建失败: the screen is the way to 问题反馈 at that task (开机 and 重试初始化 are in 更多)
     if (c.failure) return showFailure();
-    if (c.inst.status === 'online') return openViewer(i);
+    if (c.inst.status === 'online') return viewer(i);
     const mode = c.primary.dataset.mode;
     if (mode === 'blocked') panels.openComponents();
-    else if (mode === 'start') startOrRestore(c.inst);
-    else if (mode === 'resume') A.resumeCreate(i);
+    else if (mode === 'start') start();
+    else if (mode === 'resume') actions.resumeCreate(i);
   };
   const screenKey = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activateScreen(); } };
   c.phNum = h('span', { class: 'ph-num', text: String(i) });
@@ -203,7 +210,7 @@ function makeCard(i) {
   // the list view's label is the same way in (the card view's is for screen readers only, with no click)
   c.pill = h('span', { class: 'pill', onclick: () => { if (getView() === 'list') showFailure(); },
     onkeydown: (e) => { if (getView() === 'list' && c.failure && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); showFailure(); } } }, c.pillText);
-  const copyAdb = () => A.copy(c.inst.adb_address);
+  const copyAdb = () => actions.copy(c.inst.adb_address);
   c.adbTag = btn('adb-tag tone-idle', 'A', copyAdb);
   c.adb = h('span', { class: 'adb-addr' });
   c.copy = ibtn('copy', t('复制 adb 地址'), copyAdb);
@@ -212,9 +219,9 @@ function makeCard(i) {
     const m = c.primary.dataset.mode;
     // the root cannot boot: 组件 at what keeps it from booting, instead of starting a job that fails
     if (m === 'blocked') panels.openComponents();
-    else if (m === 'start') startOrRestore(c.inst);
-    else if (m === 'stop') A.stop(i);
-    else if (m === 'resume') A.resumeCreate(i);
+    else if (m === 'start') start();
+    else if (m === 'stop') actions.stop(i);
+    else if (m === 'resume') actions.resumeCreate(i);
   });
   c.view = btn('btn btn-ghost act-view', [icon('screen'), t('画面')], view);
   c.more = btn('icon-btn act-more', icon('more'), menu, {
@@ -306,7 +313,12 @@ function updateCard(c, inst) {
 
   // Android may leave the last frame visible for a while after the shutdown request. Once the card is in 关机中,
   // show the stable power placeholder instead of presenting that frame as current.
-  if (!live || v.key === 'stopping') {
+  const restarted = desktop && c.session !== inst.session;
+  if (restarted) {
+    c.session = inst.session;
+    c.last = 0;
+  }
+  if (restarted || !live || v.key === 'stopping') {
     dropShot(c);
     c.fail = 0;
     c.next = 0;
@@ -507,12 +519,15 @@ function tick() {
 }
 
 async function shoot(c) {
+  const session = c.session;
   c.inflight = true;
   c.hold = null;
   let url = null;
   let ok = false;
   try {
-    const res = await fetch(`/api/instances/${c.i}/screenshot`, { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(8000) });
+    const res = desktop ? await desktop.frame(c.inst)
+      : await fetch(`/api/instances/${c.i}/screenshot`, { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(8000) });
+    if (c.session !== session) return;
     if (res.status === 409) {
       c.hold = S.list;
       dropShot(c);
@@ -526,7 +541,7 @@ async function shoot(c) {
     im.src = url;
     await im.decode();
     ok = true;
-    if (!shotAllowed(c) || !c.el.isConnected) return;
+    if (!shotAllowed(c) || !c.el.isConnected || c.session !== session) return;
     const old = c.url;
     c.img.classList.toggle('portrait', im.naturalHeight > im.naturalWidth);
     c.img.src = c.url = url;
@@ -538,14 +553,17 @@ async function shoot(c) {
   } finally {
     if (url) URL.revokeObjectURL(url);
     c.inflight = false;
-    if (ok) {
-      c.fail = 0;
-      c.last = Date.now();
-      c.next = c.last + (S.info?.live_screenshots === false ? 5000 : SHOT_EVERY);
-    } else {
-      dropShot(c);
-      c.fail++;
-      c.next = Date.now() + Math.min(30000, 2000 * 2 ** c.fail);
+    // A late reply or rejection belongs to the old session's refresh schedule.
+    if (c.session === session) {
+      if (ok) {
+        c.fail = 0;
+        c.last = Date.now();
+        c.next = c.last + (desktop?.frameInterval || (S.info?.live_screenshots === false ? 5000 : SHOT_EVERY));
+      } else {
+        dropShot(c);
+        c.fail++;
+        c.next = Date.now() + Math.min(30000, 2000 * 2 ** c.fail);
+      }
     }
   }
 }

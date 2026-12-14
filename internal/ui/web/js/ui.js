@@ -184,7 +184,7 @@ export function openMenu(anchor, items) {
       continue;
     }
     const b = btn('menu-item' + (it.danger ? ' danger' : ''), [it.icon && icon(it.icon), h('span', { text: it.label }), it.hint && h('span', { class: 'menu-hint', text: it.hint })],
-      () => { if (!it.disabled) { closeMenu(true); it.run(); } }, { role: 'menuitem', tabindex: '-1', 'aria-disabled': it.disabled && 'true', title: it.title });
+      () => { if (!it.disabled) { closeMenu(true); it.run(); } }, { role: 'menuitem', 'data-action': it.action, tabindex: '-1', 'aria-disabled': it.disabled && 'true', title: it.title });
     el.append(b);
     btns.push(b);
   }
@@ -238,4 +238,33 @@ export async function copyText(t) {
     ta.remove();
     return ok;
   }
+}
+
+// A row of icon radios (roving tabindex, arrow keys move and pick). apply(v) returns the value it settled on.
+export function radioRow(el, apply) {
+  const btns = [...el.children];
+  const set = (v, remember) => {
+    v = apply(v, remember);
+    for (const b of btns) {
+      b.setAttribute('aria-checked', b.dataset.v === v);
+      b.tabIndex = b.dataset.v === v ? 0 : -1;
+    }
+  };
+  for (const b of btns) b.addEventListener('click', () => set(b.dataset.v, true));
+  el.addEventListener('keydown', (e) => {
+    const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!d) return;
+    e.preventDefault();
+    const next = btns[(btns.findIndex((b) => b.tabIndex === 0) + d + btns.length) % btns.length];
+    set(next.dataset.v, true);
+    next.focus();
+  });
+  return set;
+}
+
+export function summaryParts(list, viewState) {
+  const c = { online: 0, starting: 0, stopping: 0, offline: 0, creating: 0, createfail: 0 };
+  for (const inst of list.instances) c[viewState(inst).key.replace('error', 'offline')]++;
+  const parts = [['ok', c.online, t('运行中')], ['warn', c.starting, t('开机中')], ['warn', c.creating, t('新建中')], ['warn', c.stopping, t('关机中')], ['err', c.createfail, t('新建失败')], ['idle', c.offline, t('已关机')]].filter((p) => p[1]);
+  return parts;
 }
