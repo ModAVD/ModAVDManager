@@ -1217,26 +1217,17 @@ func (c *collector) runningAndAdb() error {
 		c.L("没有")
 	}
 	var running []liveTarget
-	var runningQEMU []bool
-	// One instance is collected once: the launcher, qemu and the window program of mas_3 all name the same
+	// One instance is collected once: a launcher, qemu and the window program of mas_3 all name the same
 	// instance (and often the same console port), and two samples of one serial clear each other's frame rate
-	// counters. Keep qemu, which owns the console, and a target with a console port over one without.
-	addRunning := func(t liveTarget, qemu bool) {
+	// counters. Only qemu reaches this, and one target per instance or console port is kept.
+	addRunning := func(t liveTarget) {
 		for i := range running {
 			samePort := t.consolePort != 0 && running[i].consolePort == t.consolePort
-			if !strings.EqualFold(running[i].name, t.name) && !samePort {
-				continue
+			if strings.EqualFold(running[i].name, t.name) || samePort {
+				return
 			}
-			better := qemu && !runningQEMU[i] ||
-				qemu == runningQEMU[i] && t.consolePort != 0 && running[i].consolePort == 0
-			if better {
-				running[i] = t
-				runningQEMU[i] = qemu
-			}
-			return
 		}
 		running = append(running, t)
-		runningQEMU = append(runningQEMU, qemu)
 	}
 	for _, q := range qs {
 		cmd := q.CommandLine
@@ -1332,7 +1323,7 @@ func (c *collector) runningAndAdb() error {
 			// The device-list fallback adds an unreadable qemu's target once it confirms the endpoint.
 			continue
 		}
-		addRunning(liveTarget{name: p.name, pid: p.pid, consolePort: p.consolePort}, true)
+		addRunning(liveTarget{name: p.name, pid: p.pid, consolePort: p.consolePort})
 	}
 	c.running = running
 	c.staleScreenshotShm()
