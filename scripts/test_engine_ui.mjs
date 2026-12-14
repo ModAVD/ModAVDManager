@@ -530,23 +530,53 @@ async function card(inst, { preview = true, caps, check } = {}) {
 
 const tline = (c) => all(c.el).find((x) => x.className === 'card-tline');
 
-test('a classic card has no engine mark and its title line is unchanged', async () => {
+test('a classic card shows the Android version 14 in the same place, with hover text', async () => {
   const { c } = await card({});
+  assert.deepEqual(tline(c).childNodes, [c.title, c.nmark, c.umark, c.pmark, c.smark, c.kmark, c.hmark, c.adbTag]);
+  assert.equal(c.nmark.hidden, false);
+  assert.equal(c.umark.hidden, true);
+  assert.equal(c.nmark.textContent, '14');
+  assert.equal(c.nmark.getAttribute('title'), 'Android 14');
+  assert.equal(c.nmark.getAttribute('aria-label'), 'Android 14');
+});
+
+test('preview off: a classic card has no version mark and its title line is unchanged', async () => {
+  const { c } = await card({}, { preview: false });
   assert.deepEqual(tline(c).childNodes, [c.title, c.pmark, c.smark, c.kmark, c.hmark, c.adbTag]);
   assert.equal(c.nmark.hidden, true);
   assert.equal(c.umark.hidden, true);
 });
 
-test('the new engine is an N mark in the title line, with hover text', async () => {
+test('the new engine shows 17 in the title line, with hover text', async () => {
   const { c } = await card({ engine: 'next' }, { caps: NEXT });
   assert.deepEqual(tline(c).childNodes, [c.title, c.nmark, c.umark, c.pmark, c.smark, c.kmark, c.hmark, c.adbTag]);
   assert.equal(c.nmark.hidden, false);
   assert.equal(c.umark.hidden, true);
   assert.equal(c.nmark.className, 'nmark');
   assert.equal(c.nmark.getAttribute('role'), 'img');
-  assert.equal(c.nmark.getAttribute('title'), '新引擎（预览）');
-  assert.equal(c.nmark.getAttribute('aria-label'), '新引擎（预览）');
-  assert.equal(c.nmark.textContent, 'N');
+  assert.equal(c.nmark.getAttribute('title'), 'Android 17 · 新引擎（预览）');
+  assert.equal(c.nmark.getAttribute('aria-label'), 'Android 17 · 新引擎（预览）');
+  assert.equal(c.nmark.textContent, '17');
+});
+
+test('the version comes from the image API level when the instance has one, else from the engine', async () => {
+  const { c, mod } = await card({ engine: 'next', api_level: 35 }, { caps: NEXT });
+  assert.equal(c.nmark.textContent, '15');
+  assert.equal(c.nmark.getAttribute('title'), 'Android 15 · 新引擎（预览）');
+  for (const [inst, want] of [
+    [{ api_level: 34 }, 14], [{ api_level: 35 }, 15], [{ api_level: 36 }, 16], [{ api_level: 37 }, 17],
+    [{ api_level: '37' }, 17], [{}, 14], [{ engine: 'next' }, 17],
+    [{ api_level: 99 }, 14], [{ engine: 'next', api_level: 99 }, 17], [{ engine: 'next', api_level: null }, 17],
+  ]) assert.equal(mod.androidVersion(inst), want, JSON.stringify(inst));
+});
+
+test('one digit mode shows 4 and 7; the default is two digits', async () => {
+  const { mod } = await card({});
+  assert.equal(mod.ANDROID_BADGE_DIGITS, 2);
+  assert.equal(mod.androidBadgeText({}, 1), '4');
+  assert.equal(mod.androidBadgeText({ engine: 'next' }, 1), '7');
+  assert.equal(mod.androidBadgeText({}, 2), '14');
+  assert.equal(mod.androidBadgeText({ engine: 'next' }), '17');
 });
 
 test('an engine value this version does not know gets the 引擎不明 mark', async () => {
