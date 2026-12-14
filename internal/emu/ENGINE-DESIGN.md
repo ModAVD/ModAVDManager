@@ -525,7 +525,7 @@ func opsFor(k engine.Kind) engineOps
 ### B4 启动参数和环境
 
 - `buildLaunchArgs` 分派：经典分支原样；新引擎分支（`-no-netsim`、`-no-audio`、`-feature` 组、`-renderer-features`、一个 `-qemu` 透传值、`virtio-blk-pci` / `virtio-balloon-pci,free-page-reporting=on` 等，具体值后续任务定）。
-- `-memory` / `-lowram`、`hw.ramSize` 纯数字、永远 `-no-window`。
+- `-memory` / `-lowram`、`hw.ramSize` 纯数字、永远 `-no-window`、永远 `-share-vid`（截图共享内存：新引擎的控制台没有 `screenrecord webrtc start`，随包的截图库没法像在经典引擎上那样按需让它开，所以开机就带；上机量过，开着的 CPU 开销在波动范围内）。
 - `prepareLaunch` 的组件检查按实例引擎的 `MissingFor`；第二道 `precheckBeforeLaunch` 的组件检查见 B3。磁盘步骤按能力。
 - `emulatorEnv` 的按根 `LOCALAPPDATA` / `ANDROID_TMP`。
 - 完成标准：经典参数金样不变；新引擎参数有单独金样；环境有单测。
