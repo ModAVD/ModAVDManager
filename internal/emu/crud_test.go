@@ -63,6 +63,51 @@ func TestUpdateAppKeepalive(t *testing.T) {
 	}
 }
 
+// TestDeleteKeepsOtherInstancesFiles: deleting one instance removes only its own auxiliary files. Instance numbers
+// are prefixes of each other (1 of 10 and 12), so the match has to end at the dot after the number.
+func TestDeleteKeepsOtherInstancesFiles(t *testing.T) {
+	saved := qemuScan
+	qemuScan = func([]int) map[int]win.Process { return map[int]win.Process{} }
+	t.Cleanup(func() { qemuScan = saved })
+	m := New(managerTestRoot(t, 1, 10, 12), nil)
+	aux := func(i int) []string {
+		return []string{
+			m.lockPath(i, "start"),
+			m.lockPath(i, "stop"),
+			m.lockPath(i, "watch"),
+			m.Root.ConfigLockPath(i),
+			m.bootRecordPath(i),
+		}
+	}
+	files := map[int][]string{}
+	for _, i := range []int{1, 10, 12} {
+		files[i] = aux(i)
+		for _, p := range files[i] {
+			writeTestFile(t, p, "")
+		}
+	}
+	if _, err := m.Delete(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range []int{10, 12} {
+		for _, p := range files[i] {
+			if !fileOrDirExists(p) {
+				t.Errorf("deleting 1 removed %d's file %s", i, filepath.Base(p))
+			}
+		}
+	}
+	for _, p := range files[1] {
+		if fileOrDirExists(p) {
+			t.Errorf("1's file left: %s", filepath.Base(p))
+		}
+	}
+	// The removal helper itself refuses another instance's path, even one computed wrong.
+	m.removeInstanceFile(1, files[10][0])
+	if !fileOrDirExists(files[10][0]) {
+		t.Error("removeInstanceFile(1, 10's start lock) removed it")
+	}
+}
+
 // Leftovers of a delete or create that stopped half-way are deleted like AUTO-MAS's delete_instance does (it lets
 // NOT_FOUND through to delete_instance_files), and an explicit create on such an index says how to clear it.
 func TestDeleteHalfInstances(t *testing.T) {

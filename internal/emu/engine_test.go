@@ -39,6 +39,26 @@ func TestStrictEngine(t *testing.T) {
 	}
 }
 
+// TestEngineCaps: what the page offers comes from the engine's capabilities.
+// Classic can be copied; the new engine's first version cannot; an engine this
+// version does not know offers nothing.
+func TestEngineCaps(t *testing.T) {
+	for _, c := range []struct {
+		kind     engine.Kind
+		known    bool
+		canClone bool
+	}{
+		{engine.Classic, true, true},
+		{engine.Next, true, false},
+		{engine.Unknown, false, false},
+		{engine.Kind("bogus"), false, false},
+	} {
+		if got := engineCaps(c.kind); got.Known != c.known || got.Clone != c.canClone {
+			t.Errorf("engineCaps(%q) = %+v, want known=%v clone=%v", c.kind, got, c.known, c.canClone)
+		}
+	}
+}
+
 // TestOpsForClassic: the dispatcher's classic row is the existing functions.
 func TestOpsForClassic(t *testing.T) {
 	ops := opsFor(engine.Classic)

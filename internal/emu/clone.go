@@ -297,9 +297,16 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 	if err != nil {
 		return nil, err
 	}
-	if _, err := avd.EngineSpec(in.Engine); err != nil {
+	spec, err := avd.EngineSpec(in.Engine)
+	if err != nil {
 		// The preview switch and the host are checked before any disk is copied
 		// (RegisterCopy checks again before it registers the copy).
+		return nil, err
+	}
+	// The engine's clone capability, before any copy starts: the new engine's
+	// first version does not support it (a cloned instance does not boot,
+	// ENGINE-DESIGN §7.13), and an unknown engine has no capabilities at all.
+	if err := requireEngineFeature(spec, spec.Features.Clone, "复制实例"); err != nil {
 		return nil, err
 	}
 	if err := m.notCreated(src, "不能复制"); err != nil {

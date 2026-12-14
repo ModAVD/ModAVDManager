@@ -661,6 +661,13 @@ func (m *Manager) saveUserOrientation(i int, qemu host.Process, orientation stri
 // logTail is the last n non-empty lines of the emulator log joined by " | " (AUTO-MAS _log_tail), for the error when
 // emulator.exe exits before qemu shows up. Only the last 64 KiB are read.
 func logTail(path string, n int) string {
+	return logTailFrom(path, 0, n)
+}
+
+// logTailFrom is logTail over what was appended at or after from (a launch's
+// output, leaving an older log out). A file that did not grow past from has
+// nothing to show: its old content is not this run's.
+func logTailFrom(path string, from int64, n int) string {
 	if path == "" {
 		return ""
 	}
@@ -669,11 +676,17 @@ func logTail(path string, n int) string {
 		return ""
 	}
 	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || st.Size() <= from {
+		return ""
+	}
 	const window = 64 << 10
-	if st, err := f.Stat(); err == nil && st.Size() > window {
-		if _, err := f.Seek(st.Size()-window, io.SeekStart); err != nil {
-			return ""
-		}
+	start := from
+	if st.Size()-start > window {
+		start = st.Size() - window
+	}
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		return ""
 	}
 	b, err := io.ReadAll(f)
 	if err != nil {
@@ -689,6 +702,14 @@ func logTail(path string, n int) string {
 		lines = lines[len(lines)-n:]
 	}
 	return strings.Join(lines, " | ")
+}
+
+// logSize is path's size now, 0 when it does not exist or cannot be read.
+func logSize(path string) int64 {
+	if st, err := os.Stat(path); err == nil {
+		return st.Size()
+	}
+	return 0
 }
 
 // emulatorMemoryMarkers are what the emulator writes before it quits for lack of host memory: util/oslib-win32.c and

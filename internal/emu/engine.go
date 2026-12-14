@@ -68,6 +68,18 @@ func requireEngineFeature(spec engine.Spec, have bool, feature string) error {
 	return errs.Newf(errs.Unsupported, "%s第一版不支持%s", spec.Name, feature)
 }
 
+// engineCaps is what the page may offer for an engine, built from engine.Spec
+// (the one description of an engine, see ENGINE-DESIGN §2.2). An engine this
+// version does not know gets no capabilities at all: everything that would
+// change the instance is hidden rather than offered and refused later.
+func engineCaps(k engine.Kind) EngineCaps {
+	spec, _ := engine.For(k)
+	if spec.Kind == "" {
+		return EngineCaps{}
+	}
+	return EngineCaps{Known: true, Clone: spec.Features.Clone}
+}
+
 // requireBridgeEngine refuses the execution bridge on an engine without it,
 // before any setting, marker or boot is touched.
 func requireBridgeEngine(in *avd.Instance) error {

@@ -133,6 +133,36 @@ func nothingOf1(t *testing.T, m *Manager, label string) {
 	}
 }
 
+// TestCloneRefusesNextEngine: the new engine's first version cannot copy an
+// instance (a cloned one does not boot, ENGINE-DESIGN §7.13). It is refused
+// before anything is copied: no directory, file or lock of the copy's index.
+func TestCloneRefusesNextEngine(t *testing.T) {
+	m, fake, _ := cloneTestSetup(t)
+	i := nextInstance(t, m)
+	names := func() []string {
+		entries, err := os.ReadDir(m.Root.AvdHome())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, e := range entries {
+			out = append(out, e.Name())
+		}
+		return out
+	}
+	before := names()
+	_, err := m.Clone(context.Background(), i, CloneRequest{})
+	if errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "新引擎第一版不支持复制实例") {
+		t.Fatalf("clone of a next instance: %v", err)
+	}
+	if after := names(); strings.Join(after, "\n") != strings.Join(before, "\n") {
+		t.Errorf("the refused clone changed the avd directory: %q -> %q", before, after)
+	}
+	if len(fake.calls) != 0 {
+		t.Errorf("qemu-img ran for a refused clone: %v", fake.calls)
+	}
+}
+
 func TestCloneCopiesInstance(t *testing.T) {
 	m, fake, src := cloneTestSetup(t)
 	var steps []Progress

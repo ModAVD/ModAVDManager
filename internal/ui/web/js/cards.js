@@ -395,10 +395,17 @@ function startOrRestore(inst, explicit = false) {
   });
 }
 
+// The engine's capabilities of an instance (InstanceInfo.engine_caps). null = no limits known (the classic engine).
+function engineCapsOf(inst) {
+  return inst.engine_caps || null;
+}
+const allows = (caps, f) => !caps || f(caps);
+
 function menuItems(c) {
   const inst = c.inst;
   const i = c.i;
   const v = viewState(inst);
+  const caps = engineCapsOf(inst);
   const busy = v.key === 'starting' || v.key === 'stopping' || v.key === 'creating';
   const running = inst.running || v.key === 'starting';
   const fresh = v.key === 'creating' || v.key === 'createfail'; // create's setup is not done
@@ -432,8 +439,9 @@ function menuItems(c) {
     glesItem(inst, i, fresh || busy || !!v.kind),
     // 整理 rewrites the data disk file, so the instance must be off.
     { label: t('整理磁盘'), icon: 'disk', disabled: inst.status !== 'offline' || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.diskCompact(i) },
-    // 复制 copies the whole instance (data disk included), so it must be off too
-    { label: t('复制实例'), icon: 'copy', disabled: inst.status !== 'offline' || fresh || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.clone(i) },
+    // 复制 copies the whole instance (data disk included), so it must be off too; only an engine
+    // that can be copied offers it (the new engine's first version does not, ENGINE-DESIGN §7.13)
+    allows(caps, (x) => x.known && x.clone) && { label: t('复制实例'), icon: 'copy', disabled: inst.status !== 'offline' || fresh || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.clone(i) },
     { label: t('查看日志'), icon: 'file', run: () => openLogs(i) },
     { label: t('打开目录'), icon: 'folder', run: () => A.openFolder('instance', i) },
     { sep: true },

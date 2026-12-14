@@ -395,7 +395,7 @@ func opsFor(k engine.Kind) engineOps
 | `internal/emu/dldisk.go:58` | `setupDownloadDisk` | 只看宿主 Windows | 再看引擎能力 | B10 |
 | `internal/emu/prefetch.go` / `dataprefetch.go` | 数据盘预读 | 经典盘 | 按能力 | B10 |
 | `internal/emu/clone.go:77-82` | `cloneSkipFiles` / `cloneMetaDrop` | 经典文件；可能丢键 | 保留 `engine` 键；按引擎跳过文件 | B2 |
-| `internal/emu/clone.go:180-219` | `cloneBacking` | qemu-img 处理 | 只在同类型之间克隆；新引擎第一版拒绝 | B2 |
+| `internal/emu/clone.go:180-219` | `cloneBacking` | qemu-img 处理 | 新引擎第一版不支持复制（克隆出来的实例开不了机，原因待查）；经典只在同类型之间克隆 | B2 |
 | `internal/emu/crud.go:28-170` | `Create` | 经典选项 | 引擎请求；新引擎先补镜像；非法选项早拒 | B2 |
 | `internal/emu/crud.go:286-398` | `Update` | 内存/数据盘 | 引擎不可改；新引擎数据盘操作拒绝 | B2/B10 |
 | `internal/emu/crud.go:399` | `Delete` | 删目录 | 按引擎清理 | B2 |
@@ -535,7 +535,7 @@ func opsFor(k engine.Kind) engineOps
 - `engine.Spec` 的新引擎数据；`root.InstanceEngineKey`；`instanceKeyOrder`。
 - `avd.Instance.Engine`、`avd.Create` 的 `Engine` 选项、按引擎的 target/镜像/`ramSize`/`trampoline.force_version`；非经典才写元数据。
 - 内存选项按引擎；新引擎只在配置里写数据盘大小，盘由引擎第一次开机自己建，管理器建完核对（§7.4）。
-- 克隆只在同类型之间，`engine` 键必须跟着复制。
+- 新引擎第一版不支持复制（克隆出来的实例开不了机，原因待查）；经典克隆只在同类型之间，`engine` 键必须跟着复制。
 - 新类型建完文件后，实例是「新建还没做完（等初始化）」，不是普通的已关机实例：复用经典新建被打断时的状态和 `create --resume`；`--resume` 对新类型报「这个版本还不能初始化新引擎的实例」，B5 接上开机后再按经典在新建流程里初始化（§7.17）。
 - 新类型没有数据盘容量时，元数据默认记固定容量，不记 `auto`（新引擎不支持自动扩盘）；经典逻辑不动。
 - 任何会让新类型实例开机的入口在 B4、B5 完成之前都拒绝，报「这个版本还不能开新引擎的实例」，且在动文件、覆盖层、状态之前拒绝。
@@ -668,7 +668,7 @@ func opsFor(k engine.Kind) engineOps
 | # | PR | 内容 | 主要文件 | 依赖 |
 | --- | --- | --- | --- | --- |
 | 1 | 引擎类型骨架 | `engine.Spec`/`Kind`/`Of`/`For` 只有经典；`avd.Instance.Engine` 只读；`emu.engineOps` + `classicOps`；金样测试；**不写任何新键、不暴露新引擎** | `internal/engine/engine.go`、`internal/engine/engine_test.go`、`internal/avd/avd.go`、`internal/root/root.go`（只加常量/键序）、`internal/emu/engine.go`、`internal/emu/classic_golden_test.go`、`internal/avd/classic_golden_test.go` | 无 |
-| 2 | B2 引擎标记和建实例 | 新引擎 spec、`CreateOptions.Engine`、按引擎模板、内存、数据盘交给引擎、克隆同类型、参数透传 | `internal/engine/`、`internal/avd/avd.go`、`internal/emu/crud.go`、`internal/emu/clone.go`、`internal/emu/types.go`、`internal/cli/commands.go`、`internal/mcp/tools.go`、`internal/ui/handlers.go` | 1 |
+| 2 | B2 引擎标记和建实例 | 新引擎 spec、`CreateOptions.Engine`、按引擎模板、内存、数据盘交给引擎、复制（新引擎第一版不支持）、参数透传 | `internal/engine/`、`internal/avd/avd.go`、`internal/emu/crud.go`、`internal/emu/clone.go`、`internal/emu/types.go`、`internal/cli/commands.go`、`internal/mcp/tools.go`、`internal/ui/handlers.go` | 1 |
 | 3 | B3 组件和自编版判定 | 组件表、按需镜像、自编标记 | `internal/root/platform.go`、`internal/root/root.go`、`internal/root/components.go`、`internal/components/*.go`、`internal/emu/check.go`、`internal/update/pkg.go` | 2 |
 | 4 | B4 启动参数和环境 | 参数分派、环境、内存/lowram | `internal/emu/launch.go`、`internal/emu/launch_next.go`（新）、`internal/emu/syncio.go`、`internal/emu/launch_test.go` | 2 |
 | 5 | B5 进程认领、状态和关机 | 认领、状态、关机语义 | `internal/adb/identity.go`、`internal/adb/adb.go`、`internal/emu/manager.go`、`internal/emu/status.go`、`internal/emu/stop.go`、`internal/emu/start.go` | 4 |
@@ -757,6 +757,8 @@ func opsFor(k engine.Kind) engineOps
 ### 7.13 克隆跨类型
 
 **已定：拒绝，只能同类型**（做法 A）。允许并转换（做法 B）要重建磁盘、改镜像路径，等于迁移，不是克隆。
+
+**新引擎第一版不支持复制**：克隆出来的实例开不了机（引擎一进客体就连续报 `WHPX: Unexpected VP exit code 4`，约 11 秒后退出；磁盘和源逐字节相同，原因待查），所以引擎能力里「能不能复制」对新引擎是关的，命令行、HTTP 和界面都不给这个操作，以后查清了再开。经典引擎照旧，只在同类型之间复制。
 
 ### 7.14 `trampoline.force_version` 什么时候写
 

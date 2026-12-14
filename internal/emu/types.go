@@ -67,10 +67,14 @@ type InstanceInfo struct {
 	// classic JSON output stays byte for byte the same. An unknown value is shown
 	// as it is in mas-avd.json; a value that is there but not a string is
 	// engine.Unknown ("unknown"), never omitted (that would read as classic).
-	Engine  string `json:"engine,omitempty"`
-	Status  Status `json:"status"`
-	Running bool   `json:"running"` // qemu process exists (MuMuManager is_process_started)
-	Booted  bool   `json:"booted"`  // Android finished booting (MuMuManager is_android_started)
+	Engine string `json:"engine,omitempty"`
+	// EngineCaps: what that engine can do, so the page hides what cannot work
+	// instead of offering it and failing. Omitted for the classic engine, whose
+	// JSON does not change (the page then offers everything, as before).
+	EngineCaps *EngineCaps `json:"engine_caps,omitempty"`
+	Status     Status      `json:"status"`
+	Running    bool        `json:"running"` // qemu process exists (MuMuManager is_process_started)
+	Booted     bool        `json:"booted"`  // Android finished booting (MuMuManager is_android_started)
 	// Window: it runs with a window (started with --window or attached later); false when headless or not running.
 	// For the new engine the window belongs to the manager's window program (WindowPID), not to qemu. The way it
 	// runs cannot change until it is shut down (StartOptions.Window).
@@ -161,6 +165,18 @@ type InstanceInfo struct {
 	// DataSpace is the data disk's host side and /data's free space after the last boot (autogrow.go; the guest is not
 	// asked).
 	DataSpace DataSpace `json:"data_space"`
+}
+
+// EngineCaps is what an instance's engine can do, as the page needs it
+// (InstanceInfo.EngineCaps). It comes from engine.Spec, the back end's
+// description of the engine, never from a table of engine names.
+type EngineCaps struct {
+	// Known: this version knows the engine and its value is an engine name.
+	// False for a value it does not know (engine.Unknown included): the page
+	// then offers nothing that would change the instance.
+	Known bool `json:"known"`
+	// Clone: an instance of this engine can be copied (ENGINE-DESIGN §7.13).
+	Clone bool `json:"clone"`
 }
 
 // RootInfo describes the root a command worked on.
