@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"modavd/internal/adb"
 	"modavd/internal/appproxy"
 	"modavd/internal/buildinfo"
 	"modavd/internal/components"
@@ -126,17 +127,22 @@ type liveTarget struct {
 //   - A (registration): the runtime registration names this root's instance directory, was written after that
 //     process started (PID and creation time match) and gives port.serial / port.adb. The new engine's instances
 //     take only this one.
-//   - B (classic engine, executable inside this root): the qemu executable is inside this root itself (not the
-//     shared SDK), the command line is readable, names this root's instance and gives the console port this root
-//     assigns it, and no registration of the process exists. The adb port is the console port + 1, as the classic
-//     launcher passes -ports <console>,<adb>.
+//   - B (classic engine, run lock held): the qemu holds this root's instance run lock (adb.RunLockHeldBy, the
+//     check QemuBelongsTo uses), the command line is readable, names this root's instance and gives the console
+//     port this root assigns it, and no registration of the process exists. Where its executable is does not
+//     decide ownership. The adb port is the console port + 1, as the classic launcher passes -ports
+//     <console>,<adb>.
+//
+// pid and started are the qemu's identity when the permit was issued: live rechecks it before reading anything,
+// so a permit does not outlive its process or move to another qemu that took over the endpoint.
 type livePermit struct {
 	name        string
 	pid         uint32
+	started     time.Time
 	consolePort int  // port.serial (A) or the command line's -ports (B): the console port the emulator-<port> serial uses
 	adbPort     int  // port.adb (A), or the classic console+1 (B): the guest adb port
 	inferred    bool // the qemu command line was unreadable: the adb device list must confirm the endpoint
-	byCommand   bool // evidence B: executable inside this root and the command line, with no registration
+	byCommand   bool // evidence B: run lock held and the command line, with no registration
 }
 
 // rank orders permits for one instance: evidence A over evidence B over the device-list fallback.
@@ -1311,7 +1317,7 @@ func (c *collector) runningAndAdb() error {
 				c.cmdlineUnreadable = true
 				// Only a verified registration makes a permit; the device list must still confirm its endpoint.
 				if reg, idx, ok := c.noteRegistered(q); ok && c.owners[idx] == ownershipConfirmed && reg.console > 0 {
-					c.notePermit(idx, livePermit{name: root.AvdName(idx), pid: q.PID,
+					c.notePermit(idx, livePermit{name: root.AvdName(idx), pid: q.PID, started: q.Started,
 						consolePort: reg.console, adbPort: reg.adb, inferred: true})
 				}
 			} else {
@@ -1369,22 +1375,20 @@ func (c *collector) runningAndAdb() error {
 				continue
 			}
 			c.L("  " + maskCommandLine(cmd))
-			c.notePermit(idx, livePermit{name: avd, pid: q.PID, consolePort: own.console, adbPort: own.adb})
+			c.notePermit(idx, livePermit{name: avd, pid: q.PID, started: q.Started, consolePort: own.console, adbPort: own.adb})
 			continue
 		}
-		// Evidence B: classic engine, qemu's executable inside this root (not the shared SDK), readable command
-		// line naming this instance, no registration, and the command line's console port is the one this root
-		// assigns the instance. The adb port is console + 1, as the classic launcher passes -ports.
+		// Evidence B: classic engine, the qemu holds this root's instance run lock (the same check the manager's
+		// QemuBelongsTo uses: <instance dir>\hardware-qemu.ini.lock naming this PID, written after it started),
+		// readable command line naming this instance, no registration, and the command line's console port is the
+		// one this root assigns the instance. Where the executable is does not decide ownership: a shared SDK
+		// installation that holds the lock is collected too.
 		kind := engine.Classic
 		if k, known := c.engines[idx]; known {
 			kind = k
 		}
 		if kind != engine.Classic {
 			c.L(fmt.Sprintf("  %s（pid %d）：非经典引擎只认运行登记，没有登记不采", q.Name, q.PID))
-			continue
-		}
-		if q.ExePath == "" || !pathInside(longPath(q.ExePath), c.root) {
-			c.L(fmt.Sprintf("  %s（pid %d）：可执行文件不在本目录里，也没有登记，归属没确认，只列名字和 PID，不列命令行", q.Name, q.PID))
 			continue
 		}
 		if port == 0 {
@@ -1395,9 +1399,17 @@ func (c *collector) runningAndAdb() error {
 			c.L(fmt.Sprintf("  %s（pid %d）：命令行端口 %d 不是本目录 %s 的 %d，不采", q.Name, q.PID, port, avd, c.plan.Console(idx)))
 			continue
 		}
+		instanceDir := filepath.Join(c.root, root.AvdDir, root.AvdName(idx)+".avd")
+		if !adb.RunLockHeldBy(instanceDir, q.PID, q.Started) {
+			c.L(fmt.Sprintf("  %s（pid %d）：没拿着本实例的运行锁（或锁确认不了），归属没确认，只列名字和 PID，不列命令行", q.Name, q.PID))
+			continue
+		}
 		c.L("  " + maskCommandLine(cmd))
-		c.L("    按可执行文件位置和命令行确认，没有运行登记")
-		c.notePermit(idx, livePermit{name: avd, pid: q.PID, consolePort: port, adbPort: port + 1, byCommand: true})
+		c.L("    按实例运行锁和命令行确认，没有运行登记")
+		if q.ExePath != "" && pathInside(longPath(q.ExePath), c.root) {
+			c.L("    可执行文件也在本目录里（辅助信息，不决定归属）")
+		}
+		c.notePermit(idx, livePermit{name: avd, pid: q.PID, started: q.Started, consolePort: port, adbPort: port + 1, byCommand: true})
 	}
 	// Exclusions apply to every queue, the direct one included: a permit survives only while no registration
 	// excludes the instance. Evidence B has no registration, so its permit is expected to stay unconfirmed.
@@ -2450,6 +2462,10 @@ func (c *collector) live() error {
 		} else {
 			c.L(fmt.Sprintf("%s（pid %d，%s）：", t.name, t.pid, serial))
 		}
+		if why := c.permitOutlived(t); why != "" {
+			c.L("  采集前复核：" + why + "，不采集")
+			continue
+		}
 		c.liveSerials = append(c.liveSerials, liveSerial{name: t.name, serial: serial})
 		if err := c.screenshot(filepath.Join(liveDir, "screen-"+t.name+".png"), serial); err != nil {
 			c.L("  截图出错：" + errText(err))
@@ -2474,6 +2490,55 @@ func (c *collector) live() error {
 		}
 	}
 	return nil
+}
+
+// permitOutlived explains why the permit behind target t no longer names the qemu it was issued to: that process
+// (PID and creation time) is gone or its PID now names another process, or the qemu no longer serves the permit's
+// console port. "" when the identity still holds. The adb serial is chosen again at every request, so without this
+// check an instance restarted between the process scan and the read would get the old session's permit.
+func (c *collector) permitOutlived(t liveTarget) string {
+	idx, ok := instanceIndexOf(t.name)
+	if !ok {
+		return "实例名不认识"
+	}
+	permit, ok := c.permits[idx]
+	if !ok {
+		return "许可已撤销"
+	}
+	if permit.pid == 0 || permit.started.IsZero() {
+		return "qemu 身份不明（PID 或创建时间读不到）"
+	}
+	procs, err := c.h.Processes(emulatorProcessName)
+	if err != nil {
+		return "进程表读不到：" + errText(err)
+	}
+	for _, q := range procs {
+		if q.PID != permit.pid {
+			continue
+		}
+		if !q.Started.Equal(permit.started) {
+			return fmt.Sprintf("PID %d 现在不是同一个进程（创建时间变了）", permit.pid)
+		}
+		if port, ok := c.processConsolePort(q); !ok || port != permit.consolePort {
+			return fmt.Sprintf("PID %d 的端点已不是 %d", permit.pid, permit.consolePort)
+		}
+		return ""
+	}
+	return fmt.Sprintf("PID %d 的 qemu 已经不在了", permit.pid)
+}
+
+// processConsolePort is the console port process q serves now: the readable command line's, else its runtime
+// registration's.
+func (c *collector) processConsolePort(q Process) (int, bool) {
+	if q.CommandLine != "" {
+		if _, port := emulatorTarget(q.CommandLine); port != 0 {
+			return port, true
+		}
+	}
+	if reg, ok := c.registered(q); ok && reg.console > 0 {
+		return reg.console, true
+	}
+	return 0, false
 }
 
 // diagnosticIndex accepts only canonical instance names, so another instance cannot borrow its budget.

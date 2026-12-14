@@ -137,6 +137,18 @@ func runLockHeldBy(avdDir string, p host.Process) bool {
 	return err == nil && holder == p.PID && !written.Before(started)
 }
 
+// RunLockHeldBy reports whether process pid, started at started, holds the emulator's run lock of AVD directory
+// avdDir. It is runLockHeldBy, the check QemuBelongsTo uses for ownership, for callers that have already matched
+// the process to the instance by name and command line (the problem report's evidence B). A host where the lock
+// cannot be read reports false: an unconfirmed lock never permits anything.
+func RunLockHeldBy(avdDir string, pid uint32, started time.Time) bool {
+	if pid == 0 || started.IsZero() {
+		return false
+	}
+	ft := syscall.NsecToFiletime(started.UnixNano())
+	return runLockHeldBy(avdDir, host.Process{PID: pid, Created: uint64(ft.HighDateTime)<<32 | uint64(ft.LowDateTime)})
+}
+
 // readRunLock reads the run lock file at path through one handle (openRunLock): its LastWriteTime, then the PID in it
 // (0 when it does not hold a number). The time is read first: a time at or after p's start means p had taken the
 // lock, and overwritten any leftover, before the PID was read.

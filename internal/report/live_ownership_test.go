@@ -70,6 +70,54 @@ func liveOwnershipCollectorAt(t *testing.T, adb *fakeAdb, procs []Process, insta
 	}
 }
 
+// mutableProcessHost serves a process table the test can replace between the scan and the read.
+type mutableProcessHost struct {
+	Host
+	adb   Process
+	procs *[]Process
+}
+
+func (h mutableProcessHost) Processes(match func(string) bool) ([]Process, error) {
+	var out []Process
+	for _, p := range append([]Process{h.adb}, *h.procs...) {
+		if match(p.Name) {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+// liveOwnershipMutableCollector is liveOwnershipCollector with a process table the test can change after
+// runningAndAdb, for the case where a session changes before the live read.
+func liveOwnershipMutableCollector(t *testing.T, adb *fakeAdb, procs *[]Process, instances []string, env map[string]string) *collector {
+	t.Helper()
+	const adbPID = 42
+	h := mutableProcessHost{
+		Host:  liveOwnershipHost{portProcessHost: portProcessHost{Host: &fakeHost{sc: &scenario{}}}, listeners: []Listener{{Addr: "127.0.0.1", Port: adb.port(), PID: adbPID}}},
+		adb:   Process{PID: adbPID, Name: "adb.exe"},
+		procs: procs,
+	}
+	return &collector{
+		ctx: context.Background(), root: testutil.TempDir(t), h: h, stage: testutil.TempDir(t),
+		adbPort: adb.port(), plan: root.PortPlan{Base: root.DefaultPortBase},
+		instances: instances, engines: map[int]engine.Kind{}, diagnostics: map[int]diagnostics.State{},
+		opt: CollectOptions{getenv: func(k string) string { return env[k] }},
+	}
+}
+
+// writeRunLock writes the classic emulator's run lock of instance idx in rootDir, naming pid: the file the
+// manager's QemuBelongsTo reads (hardware-qemu.ini.lock\pid on Windows). Only called on Windows.
+func writeRunLock(t *testing.T, rootDir string, idx int, pid uint32) {
+	t.Helper()
+	dir := filepath.Join(rootDir, root.AvdDir, root.AvdName(idx)+".avd", "hardware-qemu.ini.lock")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "pid"), []byte(strconv.Itoa(int(pid))), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // writeRegistration writes the classic engine's runtime registration pid_<pid>.ini for the instance dir and its
 // console port. The file is written now, after the process (Started in the past) started.
 func writeRegistration(t *testing.T, localAppData string, pid uint32, instanceDir string, console int) {
@@ -381,6 +429,11 @@ func TestLiveRegisteredEndpointMismatchTakesNothing(t *testing.T) {
 // The new engine registers under this root's own LOCALAPPDATA; that registration is verified and permits live
 // collection just like the classic one.
 func TestLiveNextEngineRegistrationPermits(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		// The new engine is Windows-only in this version (engine.For): on other hosts its registration
+		// directory is not even enumerated, so there is nothing to collect from.
+		t.Skip("the new engine is Windows-only in this version")
+	}
 	adb := startFakeAdb(t, liveAdbData("emulator-20010\tdevice\n", "emulator-20010"))
 	guardDials(t, adb.port())
 	c := liveOwnershipCollector(t, adb, []Process{
@@ -430,18 +483,20 @@ func TestLiveLaterExclusionDropsEarlierPermit(t *testing.T) {
 	}
 }
 
-// Evidence B: a classic qemu whose executable is inside this root itself, with a readable command line and no
-// registration, is collected once, and the summary names that evidence.
-func TestLiveClassicExeInsideRootNoRegistrationTaken(t *testing.T) {
+// Evidence B: a classic qemu that holds this root's instance run lock, with a readable command line and no
+// registration, is collected once, and the summary names that evidence. Its executable need not be readable.
+func TestLiveClassicRunLockHeldNoRegistrationTaken(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("the classic run lock is verified on Windows here")
+	}
 	adb := startFakeAdb(t, liveAdbData("emulator-20010\tdevice\n", "emulator-20010"))
 	guardDials(t, adb.port())
 	rootDir := testutil.TempDir(t)
-	sep := string(filepath.Separator)
-	exe := rootDir + sep + "sdk" + sep + ".." + sep + "sdk" + sep + "emulator" + sep + "qemu-system-x86_64.exe"
 	c := liveOwnershipCollectorAt(t, adb, []Process{
-		{PID: 7601, Name: "qemu-system-x86_64.exe", Started: pastStart(), ExePath: exe,
+		{PID: 7601, Name: "qemu-system-x86_64.exe", Started: pastStart(),
 			CommandLine: `qemu -avd mas_1 -ports 20010,20011`},
 	}, []string{"mas_1"}, map[string]string{"LOCALAPPDATA": testutil.TempDir(t)}, rootDir)
+	writeRunLock(t, rootDir, 1, 7601)
 	if err := c.runningAndAdb(); err != nil {
 		t.Fatal(err)
 	}
@@ -459,8 +514,113 @@ func TestLiveClassicExeInsideRootNoRegistrationTaken(t *testing.T) {
 		t.Errorf("getprop requests = %d, want 1 (%q)", n, reqs)
 	}
 	out := strings.Join(c.lines, "\n")
-	if !strings.Contains(out, "按可执行文件位置和命令行确认，没有运行登记") {
+	if !strings.Contains(out, "按实例运行锁和命令行确认，没有运行登记") {
 		t.Errorf("summary does not name evidence B:\n%s", out)
+	}
+}
+
+// Evidence B is not the executable's location: a qemu in the shared SDK that holds this root's instance run lock
+// is collected too.
+func TestLiveClassicSharedSDKRunLockHeldNoRegistrationTaken(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("the classic run lock is verified on Windows here")
+	}
+	adb := startFakeAdb(t, liveAdbData("emulator-20010\tdevice\n", "emulator-20010"))
+	guardDials(t, adb.port())
+	rootDir := testutil.TempDir(t)
+	shared := filepath.Join(testutil.TempDir(t), "sdk", "emulator")
+	c := liveOwnershipCollectorAt(t, adb, []Process{
+		{PID: 7608, Name: "qemu-system-x86_64.exe", Started: pastStart(),
+			ExePath:     filepath.Join(shared, "qemu-system-x86_64.exe"),
+			CommandLine: `qemu -avd mas_1 -ports 20010,20011`},
+	}, []string{"mas_1"}, map[string]string{"LOCALAPPDATA": testutil.TempDir(t)}, rootDir)
+	writeRunLock(t, rootDir, 1, 7608)
+	if err := c.runningAndAdb(); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.running) != 1 || c.running[0].name != "mas_1" || c.running[0].consolePort != 20010 {
+		t.Fatalf("running = %+v", c.running)
+	}
+	if err := c.live(); err != nil {
+		t.Fatal(err)
+	}
+	_, reqs := adb.seen()
+	if n := countRequests(reqs, "emulator-20010 exec:screencap -p"); n != 1 {
+		t.Errorf("screencap requests = %d, want 1 (%q)", n, reqs)
+	}
+}
+
+// The reverse: a classic qemu whose executable is inside this root, with a readable command line and no
+// registration, but which does not hold the instance's run lock, is not collected: no live attachment at all.
+func TestLiveClassicExeInsideRootWithoutRunLockTakesNothing(t *testing.T) {
+	adb := startFakeAdb(t, liveAdbData("emulator-20010\tdevice\n", "emulator-20010"))
+	guardDials(t, adb.port())
+	rootDir := testutil.TempDir(t)
+	c := liveOwnershipCollectorAt(t, adb, []Process{
+		{PID: 7609, Name: "qemu-system-x86_64.exe", Started: pastStart(),
+			ExePath:     filepath.Join(rootDir, "sdk", "emulator", "qemu-system-x86_64.exe"),
+			CommandLine: `qemu -avd mas_1 -ports 20010,20011`},
+	}, []string{"mas_1"}, map[string]string{"LOCALAPPDATA": testutil.TempDir(t)}, rootDir)
+	if err := c.runningAndAdb(); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.running) != 0 {
+		t.Fatalf("running = %+v", c.running)
+	}
+	if err := c.live(); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := adb.seen(); n != 0 {
+		t.Errorf("%d connections to the adb server", n)
+	}
+	if len(c.liveSerials) != 0 {
+		t.Errorf("liveSerials = %+v", c.liveSerials)
+	}
+	if entries, err := os.ReadDir(filepath.Join(c.stage, "live")); err == nil && len(entries) != 0 {
+		t.Errorf("live attachments without ownership: %v", entries)
+	}
+	out := strings.Join(c.lines, "\n")
+	if !strings.Contains(out, "没拿着本实例的运行锁") {
+		t.Errorf("summary does not explain the missing lock:\n%s", out)
+	}
+}
+
+// A permit does not outlive its qemu: when the endpoint belongs to another qemu identity by the time the
+// screenshot and the logs are taken, nothing is read from it.
+func TestLiveReassignedEndpointAfterPermitTakesNothing(t *testing.T) {
+	adb := startFakeAdb(t, liveAdbData("emulator-20010\tdevice\n", "emulator-20010"))
+	guardDials(t, adb.port())
+	la := testutil.TempDir(t)
+	procs := []Process{
+		{PID: 7701, Name: "qemu-system-x86_64.exe", Started: pastStart(), CommandLine: `qemu -avd mas_1 -ports 20010,20011`},
+	}
+	c := liveOwnershipMutableCollector(t, adb, &procs, []string{"mas_1"}, map[string]string{"LOCALAPPDATA": la})
+	writeRegistration(t, la, 7701, filepath.Join(c.root, root.AvdDir, "mas_1.avd"), 20010)
+	if err := c.runningAndAdb(); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.running) != 1 || c.running[0].pid != 7701 {
+		t.Fatalf("running = %+v", c.running)
+	}
+	// The instance was restarted: the same endpoint now belongs to another qemu process.
+	procs = []Process{
+		{PID: 7702, Name: "qemu-system-x86_64.exe", Started: time.Now(), CommandLine: `qemu -avd mas_1 -ports 20010,20011`},
+	}
+	if err := c.live(); err != nil {
+		t.Fatal(err)
+	}
+	_, reqs := adb.seen()
+	for _, r := range reqs {
+		if strings.Contains(r, "emulator-20010") {
+			t.Errorf("a reassigned endpoint was read: %q", r)
+		}
+	}
+	if len(c.liveSerials) != 0 {
+		t.Errorf("liveSerials = %+v", c.liveSerials)
+	}
+	out := strings.Join(c.lines, "\n")
+	if !strings.Contains(out, "采集前复核") || !strings.Contains(out, "不采集") {
+		t.Errorf("summary does not say the identity changed:\n%s", out)
 	}
 }
 
@@ -521,8 +681,8 @@ func TestLiveClassicExeInsideRootEndpointMismatchTakesNothing(t *testing.T) {
 	}
 }
 
-// A shared SDK executable is not this root's: without a registration the qemu is not collected (the previous
-// round's assertion, kept).
+// A shared SDK executable is not this root's on its own: without a registration and without the instance's run
+// lock the qemu is not collected.
 func TestLiveClassicSharedSDKNoRegistrationTakesNothing(t *testing.T) {
 	adb := startFakeAdb(t, liveAdbData("emulator-20010\tdevice\n", "emulator-20010"))
 	guardDials(t, adb.port())
@@ -545,8 +705,8 @@ func TestLiveClassicSharedSDKNoRegistrationTakesNothing(t *testing.T) {
 		t.Errorf("%d connections to the adb server", n)
 	}
 	out := strings.Join(c.lines, "\n")
-	if !strings.Contains(out, "可执行文件不在本目录里") {
-		t.Errorf("summary does not explain the shared SDK:\n%s", out)
+	if !strings.Contains(out, "没拿着本实例的运行锁") {
+		t.Errorf("summary does not explain the missing lock:\n%s", out)
 	}
 }
 

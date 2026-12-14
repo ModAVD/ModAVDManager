@@ -5,6 +5,7 @@ package adb
 import (
 	"os"
 	"path/filepath"
+	"time"
 
 	"modavd/internal/host"
 	"modavd/internal/root"
@@ -21,6 +22,10 @@ func QemuBelongsTo(*root.Root, host.Process, int) bool { return false }
 func QemuBelongsToNext(*root.Root, host.Process, int) bool { return false }
 
 func NextRuntimeOf(*root.Root, host.Process, int) (RuntimeFile, bool) { return RuntimeFile{}, false }
+
+// RunLockHeldBy is unavailable with this host's process and file-lock layer: an unconfirmed lock never permits
+// anything.
+func RunLockHeldBy(string, uint32, time.Time) bool { return false }
 
 func EmulatorDiscoveryDir() string {
 	if d := os.Getenv("ANDROID_EMULATOR_HOME"); d != "" {
