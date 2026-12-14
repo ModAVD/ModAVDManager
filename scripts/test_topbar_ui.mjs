@@ -155,6 +155,39 @@ test('game import reflects parent selection in loaded and newly opened resource 
   assert.deepEqual(r.errors, []);
 });
 
+test('game import hint says a local instance moves the whole directories', async () => {
+  const r = { dialogs: [], toasts: [], errors: [] };
+  const { mod } = await load('game-import.js', {
+    'dom.js': dom,
+    'ui.js': dialogs(r),
+    'i18n.js': { t: text => text },
+    'store.js': { instance: i => ({ index: i }) },
+    'format.js': { quoted: (_inst, i) => String(i), fmtBytes: n => String(n) },
+    'actions.js': { importGames: noop },
+    'api.js': {
+      api: { get: async () => [{ kind: 'mumu', index: 2, installation: 'fixture', name: 'Source' },
+        { kind: 'modavd', index: 0, name: 'Local' }] },
+      request: async () => ['example.game'],
+    },
+  }, { AbortController });
+  await mod.openGameImport(3);
+  const { body } = r.dialogs[0].options;
+  const source = all(body).find(el => el.tagName === 'SELECT');
+  const hint = () => all(body).find(el => el.tagName === 'P').textContent;
+  source.value = '0';
+  await source.onchange();
+  assert.match(hint(), /Android\/data 里勾选的文件夹会原样复制/);
+  source.value = '1';
+  await source.onchange();
+  assert.match(hint(), /整份 Android\/data\/<包名> 和 Android\/obb\/<包名>/);
+  assert.match(hint(), /覆盖导入/);
+  assert.doesNotMatch(hint(), /勾选的文件夹会原样复制/);
+  source.value = '0';
+  await source.onchange();
+  assert.match(hint(), /Android\/data 里勾选的文件夹会原样复制/);
+  assert.deepEqual(r.errors, []);
+});
+
 async function load(entry, stubs, context = {}) {
   const ctx = vm.createContext({ requestAnimationFrame: fn => setImmediate(fn), setTimeout, clearTimeout, setInterval: noop, URLSearchParams, console,
     matchMedia: () => ({ matches: true }), ...context });

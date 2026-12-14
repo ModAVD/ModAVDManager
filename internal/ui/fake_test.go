@@ -47,6 +47,8 @@ type fake struct {
 	deleted    []int
 	starts     []emu.StartOptions
 	stops      []emu.StopOptions
+	// imports: the sources of the import requests that reached the back end
+	imports []gamesource.Source
 	// browseEnds: the sources the page said it stopped browsing
 	browseEnds []gamesource.Source
 	shells     []string

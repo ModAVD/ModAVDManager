@@ -44,6 +44,18 @@ func TestGameSourceRequired(t *testing.T) {
 	h.waitJob(j.ID, stateIs(stateDone))
 	expect(t, h.do("POST", "/api/instances/3/import-game", `{"player":"modavd","source":2,"games":[{"package":"example.game"}]}`), 202, &j)
 	h.waitJob(j.ID, stateIs(stateDone))
+	// A local instance source moves whole directories: a subdirectory list is refused before any job, so the
+	// back end (and with it any boot or write) is never reached.
+	h.f.mu.Lock()
+	imports := len(h.f.imports)
+	h.f.mu.Unlock()
+	expectError(t, h.do("POST", "/api/instances/3/import-game", `{"player":"modavd","source":2,"games":[{"package":"example.game","data":["files/resources"]}]}`), 400, errs.InvalidArgument)
+	h.f.mu.Lock()
+	after := len(h.f.imports)
+	h.f.mu.Unlock()
+	if after != imports {
+		t.Fatalf("the refused import reached the back end (%d -> %d)", imports, after)
+	}
 }
 
 func (fakeBackend) SourcePlayers(context.Context) ([]gamesource.Player, error) {
@@ -62,7 +74,10 @@ func (fakeBackend) SourceFiles(context.Context, gamesource.Source, string, strin
 	return []emu.ResourceEntry{{Name: "resources", Directory: true}}, nil
 }
 
-func (fakeBackend) ImportGames(_ context.Context, _ int, _ gamesource.Source, games []emu.ImportGame, _ func(emu.Progress)) ([]emu.GameImportResult, error) {
+func (b fakeBackend) ImportGames(_ context.Context, _ int, source gamesource.Source, games []emu.ImportGame, _ func(emu.Progress)) ([]emu.GameImportResult, error) {
+	b.f.mu.Lock()
+	b.f.imports = append(b.f.imports, source)
+	b.f.mu.Unlock()
 	return []emu.GameImportResult{{Package: games[0].Package}}, nil
 }
 

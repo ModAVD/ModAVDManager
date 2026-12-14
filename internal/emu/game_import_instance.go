@@ -104,6 +104,23 @@ func previewOff() error {
 		WithAdvice("设置环境变量 " + engine.PreviewEnv + "=1 后再试")
 }
 
+// CheckLocalImportData refuses a per-game data list for a local instance source:
+// such an import moves each app's whole Android/data/<pkg> and
+// Android/obb/<pkg> directories, so a list of subdirectories cannot be honored.
+// The CLI (through ImportGames) and the manager's HTTP entry share it, and it
+// runs before anything is started or written.
+func CheckLocalImportData(source gamesource.Source, games []ImportGame) error {
+	if source.Kind != "modavd" {
+		return nil
+	}
+	for _, g := range games {
+		if len(g.Data) > 0 {
+			return errs.New(errs.InvalidArgument, "本机来源整份搬，不能指定子目录")
+		}
+	}
+	return nil
+}
+
 // checkLocalSource is the one gate of a local (modavd) source, shared by listing
 // apps, browsing files and importing, and always before anything may start the
 // source: the preview switch must be on, the instance must exist in this root,

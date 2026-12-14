@@ -94,6 +94,12 @@ func (s *server) handleGameImport(w http.ResponseWriter, r *http.Request) {
 		writeError(w, errs.New(errs.InvalidArgument, "请选择源实例和游戏"))
 		return
 	}
+	// A local instance source moves whole resource directories; refuse a subdirectory list before the job (and so
+	// before any source boot or write) rather than letting it look honored.
+	if err := emu.CheckLocalImportData(source, b.Games); err != nil {
+		writeError(w, err)
+		return
+	}
 	s.respondJob(w)(s.startJob(kindGameImport, i, func(ctx context.Context, j *job, m backend) (any, error) {
 		return m.ImportGames(ctx, i, source, b.Games, s.progressFn(j))
 	}))

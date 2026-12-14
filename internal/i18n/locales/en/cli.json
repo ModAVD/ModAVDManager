@@ -166,7 +166,6 @@
   "也准备可选的 Google Play 商店：下载 API35 ARM64 r9 镜像（约 1.8 GB），校验后只保留五个文件；实例内装卸尚未开放": "Also prepares the optional Google Play Store: downloads the API35 ARM64 r9 image (about 1.8 GB) and keeps only five files after verification; installing and removing in an instance is not yet available",
   "也补全可选的 Google Play 商店：下 Google Play 版系统镜像（约 1.5 GB），只取出商店等 5 个文件（约 230 MB）": "Also fills in the optional Google Play Store: downloads the Google Play system image (about 1.5 GB) and takes only the 5 files for the Store and related parts (about 230 MB)",
   "仅测试用：假装磁盘只剩这么多 MB，用来演示「空间不够」的提示": "For testing only: pretend the disk has only this many MB left, to demonstrate the \"not enough space\" message",
-  "从 ModAVD 实例导入会搬整个 Android/data 和 Android/obb，--data 不适用": "An import from a ModAVD instance moves all of Android/data and Android/obb; --data does not apply",
   "从名单里去掉，可写多次或用逗号隔开": "Remove from the list; can be given several times or separated by commas",
   "从正式发布下载并校验 KernelSU 组件": "Download KernelSU components from official releases and verify them",
   "从源模拟器或本机经典实例导入 APK、OBB 和资源": "Import APKs, OBB and resources from a source emulator or a local classic instance",

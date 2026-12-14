@@ -1036,6 +1036,7 @@
   "未能保存执行桥恢复结果": "Could not save the execution bridge restore result",
   "未能保存执行桥更新结果": "Could not save the execution bridge update result",
   "未通过": " failed",
+  "本机来源整份搬，不能指定子目录": "A local source moves whole folders; subfolders cannot be chosen",
   "本机缓存的%s补丁版哈希不对（%s），重新生成: %s": "The hash of the locally cached patched %s is wrong (%s); regenerating: %s",
   "本次开机不回放（可用内存不足或内存压力高）: %v": "skipping prefetch for %v because available memory is low or memory pressure is high",
   "本次开机不回放（指定应用没有够大的清单）: %v": "skipping prefetch for %v because it has no manifest large enough",

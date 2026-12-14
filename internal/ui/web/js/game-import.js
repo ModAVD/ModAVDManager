@@ -56,6 +56,11 @@ function fileTree(source, pkg, rel, selected, signal, checks = new Map()) {
   return tree;
 }
 
+// The hint says what an import moves. A vendor emulator copies the folders picked
+// in the tree; a local instance moves each app's whole Android/data and Android/obb.
+const hintTree = () => t('选择源实例会按需启动它。勾选游戏会复制安装包和 OBB；Android/data 里勾选的文件夹会原样复制（游戏资源一般在 files 里，有的游戏存档也在这里）。登录状态和存在应用内部的存档、设置搬不过去，导入后要重新登录。导入期间请退出两边的游戏。');
+const hintLocal = () => t('从本机实例导入会搬整份 Android/data/<包名> 和 Android/obb/<包名>；勾选「覆盖导入」会替换目标里这两个目录下的同名文件。登录状态和存在应用内部的存档、设置不会搬，导入后要重新登录。导入期间请退出两边的游戏。');
+
 export async function openGameImport(i) {
   let players;
   try { players = await api.get('/api/game-sources'); } catch (e) { toastError(e); return; }
@@ -70,6 +75,7 @@ export async function openGameImport(i) {
     return { player: kind, source: index, installation };
   };
   const overwrite = h('input', { type: 'checkbox' });
+  const hint = h('p', { class: 'f-hint', text: hintTree() });
   const list = h('div');
   const error = h('div', { class: 'form-error', hidden: true });
   const ok = h('button', { class: 'btn btn-primary', type: 'submit', disabled: true, text: t('导入') });
@@ -85,7 +91,7 @@ export async function openGameImport(i) {
   };
   const ctl = openDialog({
     title: t('导入游戏到{who}', { who: quoted(instance(i), i) }), form: true,
-    body: h('div', { class: 'dlg-body game-import-body' }, source, h('p', { class: 'f-hint', text: t('选择源实例会按需启动它。勾选游戏会复制安装包和 OBB；Android/data 里勾选的文件夹会原样复制（游戏资源一般在 files 里，有的游戏存档也在这里）。登录状态和存在应用内部的存档、设置搬不过去，导入后要重新登录。导入期间请退出两边的游戏。') }),
+    body: h('div', { class: 'dlg-body game-import-body' }, source, hint,
       h('label', null, overwrite, ' ', t('覆盖导入（更新已安装的游戏并替换同名资源）')), list, error),
     actions: { ok },
     onSubmit() {
@@ -107,6 +113,8 @@ export async function openGameImport(i) {
     controller = new AbortController();
     const signal = controller.signal;
     games = []; ok.disabled = true; error.hidden = true; list.replaceChildren();
+    const picked = source.value ? players[Number(source.value)] : null;
+    hint.textContent = picked?.kind === 'modavd' ? hintLocal() : hintTree();
     if (!source.value) return;
     list.textContent = t('正在读取源实例的应用…');
     const selectedSource = origin();

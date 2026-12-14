@@ -66,9 +66,7 @@ func runGameImport(c *cmdCtx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if source.Kind == "modavd" && len(c.inv.strsOpt("data")) > 0 {
-		return nil, errs.New(errs.Usage, "从 ModAVD 实例导入会搬整个 Android/data 和 Android/obb，--data 不适用")
-	}
+	// A local instance source refuses --data in ImportGames (CheckLocalImportData): it moves whole directories.
 	return m.ImportGames(c.ctx, target, source, []emu.ImportGame{{Package: args[3], Data: c.inv.strsOpt("data"), Overwrite: c.inv.boolOpt("overwrite")}}, func(p emu.Progress) { c.log.Infof("%s", p.Message) })
 }
 

@@ -370,6 +370,9 @@ func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progre
 }
 
 func (m *Manager) ImportGames(ctx context.Context, target int, source gamesource.Source, games []ImportGame, progress func(Progress)) ([]GameImportResult, error) {
+	if err := CheckLocalImportData(source, games); err != nil {
+		return nil, err
+	}
 	runtime, err := m.Root.SnapshotRuntime()
 	if err != nil {
 		return nil, err

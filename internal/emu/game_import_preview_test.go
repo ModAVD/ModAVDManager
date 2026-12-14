@@ -4,6 +4,8 @@ package emu
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -184,5 +186,72 @@ func TestCheckLocalSourceLeavesExternalAlone(t *testing.T) {
 	}
 	if len(*starts) != 0 {
 		t.Fatalf("started %v", *starts)
+	}
+}
+
+// snapshotTree records a root's entries (path, size, modification time) to prove an entry point wrote nothing.
+func snapshotTree(t *testing.T, dir string) []string {
+	t.Helper()
+	var out []string
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			// A directory's own time changes on Windows without anyone writing a file in it.
+			out = append(out, p+"|dir")
+			return nil
+		}
+		out = append(out, fmt.Sprintf("%s|%d|%d", p, info.Size(), info.ModTime().UnixNano()))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// A local instance source moves whole Android/data and Android/obb directories: a subdirectory list is refused
+// at the entry, before the source is started and before anything is written.
+func TestLocalSourceImportWithDataIsRefusedWithoutBoot(t *testing.T) {
+	t.Setenv(engine.PreviewEnv, "1")
+	m, starts := previewTestManager(t, 1, 2)
+	markPreviewTestEngine(t, m, 2, engine.Next)
+	before := snapshotTree(t, m.Root.Dir)
+	_, err := m.ImportGames(context.Background(), 2, gamesource.Source{Kind: "modavd", Index: 1},
+		[]ImportGame{{Package: "example.game", Data: []string{"files"}}}, nil)
+	if errs.CodeOf(err) != errs.InvalidArgument || !strings.Contains(err.Error(), "整份搬") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(*starts) != 0 {
+		t.Fatalf("started %v before refusing a subdirectory", *starts)
+	}
+	if after := snapshotTree(t, m.Root.Dir); !slices.Equal(before, after) {
+		t.Fatalf("the refused import changed the root:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
+// The same import without a subdirectory list goes on to the boot (which the fake launcher refuses here).
+func TestLocalSourceImportWithoutDataReachesTheBoot(t *testing.T) {
+	t.Setenv(engine.PreviewEnv, "1")
+	m, starts := previewTestManager(t, 1, 2)
+	markPreviewTestEngine(t, m, 2, engine.Next)
+	saved := hostSystemMemory
+	t.Cleanup(func() { hostSystemMemory = saved })
+	hostSystemMemory = func() (host.SystemMemory, error) {
+		return host.SystemMemory{TotalPhys: 64 << 30, AvailPhys: 64 << 30, CommitLimit: 64 << 30}, nil
+	}
+	_, err := m.ImportGames(context.Background(), 2, gamesource.Source{Kind: "modavd", Index: 1},
+		[]ImportGame{{Package: "example.game"}}, nil)
+	if err == nil || !strings.Contains(err.Error(), "假启动器") {
+		t.Fatalf("err = %v", err)
+	}
+	if !slices.Equal(*starts, []int{1}) {
+		t.Fatalf("starts = %v", *starts)
 	}
 }
