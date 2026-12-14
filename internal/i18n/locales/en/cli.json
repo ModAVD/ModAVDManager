@@ -611,5 +611,6 @@
   "，模块来源未知": ", module source unknown",
   "，用时 %.1f 秒": ", took %.1f s",
   "，自 %v": ", since %v",
-  "；上次连上是 %v": "; last connected %v"
+  "；上次连上是 %v": "; last connected %v",
+  "系统镜像（二选一，装一种就行）：": "System image (pick one, one is enough):"
 }

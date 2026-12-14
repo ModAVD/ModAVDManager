@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -72,9 +73,12 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 		return nil, err
 	}
 
+	// Where the new engine is usable either system image meets the image item; otherwise (and for every root that has
+	// Android 14) it is the classic check as it was.
+	choice := ImageChoiceOf(m.Root)
 	items := []CheckItem{
 		pathItem(m.Root.Dir),
-		componentsItem(comps, m.missingAdvice),
+		componentsItemFor(comps, choice, m.missingAdvice),
 		platformEmulatorItem(m.emulatorFacts()),
 		accel,
 		vulkan,
@@ -84,7 +88,8 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 	if it, ok := portsItem(m.Root.Ports(), m.Root.CheckPorts()); ok {
 		items = append(items[:1], append([]CheckItem{it}, items[1:]...)...)
 	}
-	res := &CheckResult{RootInfo: m.RootInfo(), Ready: true, Items: items, Components: ComponentStatuses(comps)}
+	res := &CheckResult{RootInfo: m.RootInfo(), Ready: true, Items: items, Components: ComponentStatuses(comps),
+		SystemImage: SystemImageInfoFor(choice)}
 	if _, failed := firstBlockingFailure(items); failed {
 		res.Ready = false
 	}
@@ -104,7 +109,9 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 // emulator and acceleration, judged as a boot of it would be. accel is each
 // engine's own acceleration item, from the same per-engine probe and cache as
 // precheckBeforeLaunch, so one launcher's failure never blocks the other engine.
-// The classic entry has the same verdict as CheckResult.Ready.
+// The classic entry has the same verdict as CheckResult.Ready, except on a root whose image item is met by Android 17
+// alone: Ready is true there, and the classic entry still lists the missing Android 14 image, because a classic
+// instance cannot boot without it.
 func (m *Manager) engineChecks(items []CheckItem, accel map[engine.Kind]CheckItem) []EngineCheck {
 	common := make([]CheckItem, 0, len(items))
 	for _, it := range items {
@@ -357,6 +364,41 @@ func componentsItem(comps []root.ComponentStatus, advice func(missing []string) 
 		Reason: "这个目录里缺少：" + strings.Join(missing, "、"),
 		Advice: advice(missing),
 	}
+}
+
+// ImageChoiceOf is the state of the two system images of r: the new engine counts when this host runs it (the same
+// condition as the create form offering it) and its programs are in the package.
+func ImageChoiceOf(r *root.Root) root.ImageChoice {
+	spec, ok := engine.For(engine.Next)
+	return r.ImageChoice(ok && engine.Offered(spec) && r.NextEngineAvailable())
+}
+
+// componentsItemFor is componentsItem for the root's required components. Without a choice (no new engine, or Android
+// 14 installed) it is componentsItem unchanged. With one, the image is judged by what is on disk: Android 17 alone
+// satisfies it and is named in the list; with neither, the missing item is "系统镜像（Android 14 或 Android 17）" and
+// the advice offers both downloads.
+func componentsItemFor(comps []root.ComponentStatus, c root.ImageChoice, advice func([]string) string) CheckItem {
+	if !c.Differs() {
+		return componentsItem(comps, advice)
+	}
+	view := make([]root.ComponentStatus, len(comps))
+	copy(view, comps)
+	for k := range view {
+		if view[k].ID != "system-image" {
+			continue
+		}
+		if c.Next {
+			view[k].Name, view[k].Installed = root.NextSystemImageName, true
+		} else {
+			view[k].Name = root.SystemImageChoiceName
+		}
+	}
+	return componentsItem(view, func(missing []string) string {
+		if slices.Contains(missing, root.SystemImageChoiceName) {
+			return root.FetchComponentsChoiceAdvice
+		}
+		return advice(missing)
+	})
 }
 
 // missingAdvice is the root's advice for missing components (package / manager component-fetch action).

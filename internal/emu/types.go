@@ -530,6 +530,41 @@ type CheckResult struct {
 	// engine's). Omitted when no engine beyond classic is offered, so the
 	// classic-only output does not change.
 	EngineChecks []EngineCheck `json:"engine_checks,omitempty"`
+	// SystemImage says how the required system image is met when either image may be used (the new engine is
+	// usable) and Android 14 is not installed. Omitted otherwise, so a root that has Android 14 prints what it
+	// always printed: there the image item is met by Android 14.
+	SystemImage *SystemImageInfo `json:"system_image,omitempty"`
+}
+
+// SystemImageInfo is the system image item of the required check on a root where Android 14 or Android 17 may be
+// used. Choice is true then; SatisfiedBy names the installed images that meet it ("classic" = Android 14, "next" =
+// Android 17), empty while neither is installed. Images lists both.
+type SystemImageInfo struct {
+	Choice      bool               `json:"choice"`
+	SatisfiedBy []string           `json:"satisfied_by"`
+	Images      []SystemImageState `json:"images"`
+}
+
+// SystemImageState is one of the two system images: Kind is "classic" (Android 14) or "next" (Android 17).
+type SystemImageState struct {
+	Kind      string `json:"kind"`
+	Name      string `json:"name"`
+	Installed bool   `json:"installed"`
+}
+
+// SystemImageInfoFor is the system_image field for c, nil when c is the classic-only check (see root.ImageChoice.Differs).
+func SystemImageInfoFor(c root.ImageChoice) *SystemImageInfo {
+	if !c.Differs() {
+		return nil
+	}
+	return &SystemImageInfo{
+		Choice:      true,
+		SatisfiedBy: c.SatisfiedBy(),
+		Images: []SystemImageState{
+			{Kind: root.ClassicEngineName, Name: root.SystemImageName, Installed: c.Classic},
+			{Kind: root.NextEngineName, Name: root.NextSystemImageName, Installed: c.Next},
+		},
+	}
 }
 
 // EngineCheck is one engine's boot gate: the common items (path, ports,

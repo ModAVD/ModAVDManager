@@ -712,6 +712,23 @@ func formatCheck(w io.Writer, r *emu.CheckResult) {
 			fmt.Fprintln(w, "  "+componentLine(c))
 		}
 	}
+	formatSystemImage(w, r.SystemImage)
+}
+
+// formatSystemImage prints the two system images where either may be used and Android 14 is not installed.
+func formatSystemImage(w io.Writer, info *emu.SystemImageInfo) {
+	if info == nil {
+		return
+	}
+	fmt.Fprintln(w, "系统镜像（二选一，装一种就行）：")
+	for _, img := range info.Images {
+		installed := img.Installed
+		line := "  " + checkMark(&installed) + " " + img.Name
+		if !img.Installed {
+			line += " 未安装"
+		}
+		fmt.Fprintln(w, line)
+	}
 }
 
 // componentLine is one component of check and components status: "✓ 平台工具（adb） 37.0.1".
@@ -756,6 +773,7 @@ func formatComponents(w io.Writer, data any) {
 		for _, c := range r.Components {
 			fmt.Fprintln(w, componentLine(c))
 		}
+		formatSystemImage(w, r.SystemImage)
 		if r.Next != nil {
 			fmt.Fprintf(w, "新引擎（%s）：\n", r.Next.Dir)
 			for _, f := range r.Next.Files {

@@ -6,6 +6,7 @@ import { api } from './api.js';
 import { S, update, subscribe, instance, jobsSorted, ksuOffered, previewEngines } from './store.js';
 import { openDialog } from './ui.js';
 import { fold } from './fold.js';
+import { requiredComponents, optionalImages, fetchMode, IMAGE_CLASSIC_SIZE, IMAGE_NEXT_SIZE } from './images.js';
 import { openSettings } from './forms.js';
 import { openComponentFetch, activeJob, latestJob, progressText, createExportPanel, loadDiagnostics, storeBox, fillStoreBox, ksuBox, fillKSUBox } from './diagnostics.js';
 import { KIND, KIND_ICON, STATE, STATE_TONE, clock, dur, label, quoted, defaultName, parseTime, pct, stripInst, stopMethod, diskCompactText, gameImportText, playStoreText, ksuText, gles32Text } from './format.js';
@@ -60,8 +61,9 @@ function itemView(it) {
 // what needs doing first: blocking failures, then hints, then not checked, then passed (server order within each)
 const RANK = (it) => (it.ok === false ? (it.blocking ? 0 : 1) : it.ok == null ? 2 : 3);
 
-// the required components the 组件 item is about: the emulator has its own item (internal/emu/check.go)
-const missingRequired = (c) => (c?.components || []).filter((x) => !x.optional && !x.installed && x.id !== 'emulator');
+// the required components the 组件 item is about: the emulator has its own item (internal/emu/check.go). The system image is
+// whichever of Android 14 and Android 17 is there (images.js).
+const missingRequired = (c) => requiredComponents(c).filter((x) => !x.installed && x.id !== 'emulator');
 
 // A check item: its name and the pill on one line, below it what was found and what to do, all of it for an item that
 // did not pass (the words to follow), at most three lines for a passed one. The 组件 item only says how many are
@@ -103,6 +105,12 @@ function fetchRow() {
 }
 
 function fillFetchRow(b) {
+  // the size of what is downloaded: Android 14 as before; Android 17 when it is the image that is there; a choice
+  // while neither is (the dialog asks)
+  const mode = fetchMode(S.check);
+  setText(b.note, mode === 'next' ? t('先显示许可协议，同意后下载（{size}）', { size: IMAGE_NEXT_SIZE })
+    : mode === 'choice' ? t('先显示许可协议，选一种系统镜像，同意后下载')
+      : t('先显示许可协议，同意后下载（约 1.5 GB）'));
   const run = activeJob('components');
   const last = run ? null : latestJob('components');
   const failed = last && last.state === 'failed' ? last : null;
@@ -188,7 +196,7 @@ function checkPanel() {
     checks.hidden = !items.length;
     setText(passText, good.length === items.length ? t('{n} 项都已通过', { n: good.length }) : t('其余 {n} 项已通过', { n: good.length }));
 
-    const cs = (c.components || []).filter((x) => !x.optional);
+    const cs = requiredComponents(c);
     compsBox.hidden = !cs.length;
     const fetching = !!activeJob('components');
     const sig = JSON.stringify([cs, fetching]);
@@ -202,7 +210,7 @@ function checkPanel() {
         const [tone, word] = x.installed ? ['ok', t('已安装')] : fetching && x.id !== 'emulator' ? ['warn', t('正在补全')] : ['err', t('缺少')];
         return h('div', { class: 'row comp-row' },
           h('span', { text: x.name }),
-          h('span', { class: 'v', text: [x.version, x.build].filter(Boolean).join(' · ') }),
+          h('span', { class: 'v', text: x.note || [x.version, x.build].filter(Boolean).join(' · ') }),
           h('span', { class: 'pill tone-' + tone, text: cap(word) }));
       }));
     }
@@ -227,6 +235,19 @@ function checkPanel() {
   return { body: h('div', null, sum, box, checks, compsBox, h('div', { class: 'check-foot' }, when, again)), dispose: un, focus };
 }
 
+// One system image in 可选组件: a row with its pill; while it is not installed it unfolds to its size and 下载…, which
+// opens 补全组件 for that image's engine ('classic' Android 14, 'next' Android 17).
+function imageRow(img) {
+  if (img.installed) {
+    return h('div', { class: 'row comp-row' }, h('span', { text: img.name }), h('span', { class: 'v' }),
+      h('span', { class: 'pill tone-ok', text: cap(t('已安装')) }));
+  }
+  const get = btn('btn btn-secondary btn-sm', [icon('download'), t('下载…')], () => openComponentFetch({ engine: img.kind }));
+  return fold('opt-row', [h('span', { class: 'row-title', text: img.name }), h('span', { class: 'pill tone-idle', text: cap(t('未安装')) })],
+    h('div', { class: 'fold-body' }, h('p', { class: 'store-note', text: img.kind === 'next' ? IMAGE_NEXT_SIZE : IMAGE_CLASSIC_SIZE }),
+      h('div', { class: 'diag-actions' }, get))).el;
+}
+
 // The optional components of the root, one list: the Google Play Store's files and KernelSU's (when this root offers
 // it), each a row that unfolds to what it is and its buttons, then any other optional component the server lists.
 // box(target) is the row of 'playStore' or 'ksu' while it is shown.
@@ -235,10 +256,19 @@ function optionalPanel() {
   const ksu = ksuBox();
   const error = h('div', { class: 'form-error', role: 'alert', hidden: true });
   const list = h('div', { class: 'opt-list', 'data-empty': t('正在读取组件状态…') });
-  const group = h('div', { class: 'group' }, store.el, ksu.el, list);
+  // the system image that is not the one 必需组件 shows (images.js): Android 14 or Android 17, with its download
+  const images = h('div', { class: 'opt-images' });
+  const group = h('div', { class: 'group' }, store.el, ksu.el, images, list);
   let components;
   let shownError;
+  let shownImages = '';
   const render = () => {
+    const imageRows = optionalImages(S.check);
+    const imageSig = JSON.stringify(imageRows);
+    if (imageSig !== shownImages) {
+      shownImages = imageSig;
+      images.replaceChildren(...imageRows.map(imageRow));
+    }
     store.el.hidden = !S.components?.play_store;
     if (!store.el.hidden) fillStoreBox(store);
     ksu.el.hidden = !ksuOffered();
@@ -258,7 +288,7 @@ function optionalPanel() {
           text: cap(component.installed ? t('已安装') : t('未安装')) }))));
     }
     list.hidden = !list.childElementCount && !!(components || shownError);
-    group.hidden = store.el.hidden && ksu.el.hidden && list.hidden;
+    group.hidden = store.el.hidden && ksu.el.hidden && list.hidden && !imageRows.length;
   };
   const un = subscribe(render);
   render();
@@ -276,7 +306,7 @@ function blocker() {
   const c = S.check;
   if (!c || c.ready !== false) return null;
   const first = (c.items || []).find((x) => x.blocking && x.ok === false);
-  return first ? first.id : (c.components || []).some((x) => !x.installed && !x.optional) ? 'components' : null;
+  return first ? first.id : requiredComponents(c).some((x) => !x.installed) ? 'components' : null;
 }
 
 // ---- 组件: 电脑检查 (what blocks a boot, the required components and 补全组件) above, 可选组件 below
@@ -333,7 +363,7 @@ export function renderComponentsChip(chip) {
   const blocked = !!c && c.ready === false;
   let why = [];
   if (blocked) {
-    const missing = (c.components || []).filter((x) => !x.installed && !x.optional).map((x) => x.name);
+    const missing = requiredComponents(c).filter((x) => !x.installed).map((x) => x.name);
     const failed = (c.items || []).filter((x) => x.blocking && x.ok === false && !(x.id === 'components' && missing.length));
     why = [missing.length && t('缺少的组件：') + gap() + missing.join(enumComma()), ...failed.map((x) => x.title + t('未通过'))].filter(Boolean);
   }
