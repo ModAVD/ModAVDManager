@@ -68,9 +68,10 @@ func (m *Manager) qemuOf(i int) (host.Process, bool, error) {
 }
 
 // StopTargets is a sorted snapshot of this root's running instances and instances
-// busy with creation or a bridge task's restart, including gaps without qemu. The process
-// scan, metadata and locks need no adb: List would start the private server and
-// ask each instance, up to 5 s out of a 30 s shutdown budget.
+// busy with creation, a bridge task's restart or a launcher that is still alive
+// without a registered qemu, including gaps without qemu. The process scan,
+// metadata, locks and the launcher identity need no adb: List would start the
+// private server and ask each instance, up to 5 s out of a 30 s shutdown budget.
 func (m *Manager) StopTargets(ctx context.Context) ([]int, error) {
 	if err := requireLifecycle(); err != nil {
 		return nil, err
@@ -94,7 +95,11 @@ func (m *Manager) StopTargets(ctx context.Context) ([]int, error) {
 	for _, i := range indexes {
 		if _, ok := procs[i]; !ok {
 			if state, _, _ := m.creation(i); state != creationCreating && !m.lockHeld(i, bridgeBootLock) {
-				continue
+				// Same judgement as Stop's unregisteredLauncher: a launcher that is still alive may register its
+				// qemu yet, so the instance is a target and Stop reports the real (uncertain) result.
+				if _, alive := m.unregisteredLauncherOf(i); !alive {
+					continue
+				}
 			}
 		}
 		targets = append(targets, i)

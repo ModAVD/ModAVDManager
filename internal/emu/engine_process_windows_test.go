@@ -64,6 +64,7 @@ func nextInstance(t *testing.T, m *Manager) int {
 	if err := os.MkdirAll(filepath.Join(m.Root.RuntimeSDK(), spec.ImageSysdir), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	writeNextEngine(t, m.Root, spec)
 	i := 6
 	if _, err := m.Create(context.Background(), CreateRequest{Engine: engine.Next, Index: &i, filesOnly: true}); err != nil {
 		t.Fatal(err)

@@ -3,6 +3,9 @@
 package avd
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -47,8 +50,8 @@ const nextMetaGolden = "{\r\n  \"instances\": {\r\n    \"3\": {\r\n      \"memor
 	"      \"initialized\": false,\r\n      \"createdAt\": \"2026-01-02T03:04:05\",\r\n" +
 	"      \"dataDiskMode\": \"manual\",\r\n      \"engine\": \"next\"\r\n    }\r\n  }\r\n}"
 
-// nextRoot is a temporary root with the API 37 image in place and the preview
-// switch on; nothing boots.
+// nextRoot is a temporary root with the API 37 image and the new engine in
+// place and the preview switch on; nothing boots.
 func nextRoot(t *testing.T) *root.Root {
 	t.Helper()
 	r, err := root.New(testutil.TempDir(t))
@@ -63,7 +66,29 @@ func nextRoot(t *testing.T) *root.Root {
 	if err := os.MkdirAll(filepath.Join(r.RuntimeSDK(), spec.ImageSysdir), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	writeNextEngine(t, r, spec)
 	return r
+}
+
+// writeNextEngine lays out the new engine's launcher and qemu with a matching
+// marker, so create sees a self-built engine.
+func writeNextEngine(t *testing.T, r *root.Root, spec engine.Spec) {
+	t.Helper()
+	dir := r.EngineEmulatorDir()
+	launcher := []byte("new engine launcher")
+	qemu := []byte("new engine qemu")
+	sum := func(b []byte) string {
+		h := sha256.Sum256(b)
+		return hex.EncodeToString(h[:])
+	}
+	writeFile(t, filepath.Join(dir, spec.Launcher), launcher)
+	writeFile(t, filepath.Join(dir, spec.Qemu), qemu)
+	marker, err := json.Marshal(root.EngineMarker{Version: "0.50.1", BaseCommit: "0123456789abcdef",
+		SHA256: map[string]string{spec.Launcher: sum(launcher), spec.Qemu: sum(qemu)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, root.EngineMarkerFile), marker)
 }
 
 // TestNextCreateGolden: a create of the new engine writes exactly these bytes
@@ -122,7 +147,21 @@ func TestNextCreateRefusals(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err := Create(r, 3, opt)
-		if errs.CodeOf(err) != errs.NotReady || !strings.Contains(err.Error(), "系统镜像") {
+		if errs.CodeOf(err) != errs.NotReady || !strings.Contains(err.Error(), "系统镜像") ||
+			!strings.Contains(errs.As(err).Advice, "components fetch --engine next") {
+			t.Fatalf("err = %v", err)
+		}
+		assertNoInstance(t, r, 3)
+	})
+
+	t.Run("engine missing", func(t *testing.T) {
+		r := nextRoot(t)
+		if err := os.RemoveAll(r.EngineEmulatorDir()); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Create(r, 3, opt)
+		if errs.CodeOf(err) != errs.NotReady || !strings.Contains(err.Error(), root.EmulatorName) ||
+			!strings.Contains(errs.As(err).Advice, "发布包") || strings.Contains(errs.As(err).Advice, "components fetch") {
 			t.Fatalf("err = %v", err)
 		}
 		assertNoInstance(t, r, 3)

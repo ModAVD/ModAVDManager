@@ -335,7 +335,7 @@ func installKernelSUComponents(ctx context.Context, r *root.Root, files []Import
 	}
 	f := &fetcher{r: r, o: o, sdk: r.SDK()}
 	emulator := filepath.Join("sdk", "emulator", root.CurrentPlatform().Emulator)
-	if _, err := os.Stat(filepath.Join(f.sdk, "emulator", root.CurrentPlatform().Emulator)); err != nil {
+	if !root.EmulatorLauncherPresent(f.sdk) {
 		return nil, errs.Newf(errs.NotReady, "这里没有 %s，不像是 ModAVD 的文件夹：%s", emulator, r.Dir)
 	}
 	if r.LocalSDKRoot() != "" {

@@ -433,5 +433,8 @@
   "无法读取宿主存储信息": "Could not read host storage information",
   "  没有匹配实例盘或归属未知的事件。": null,
   "实例目录尚未创建，以下按 ModAVD 根目录查询。": null,
-  "  宿主 CPU 前几名（采样最高）：%v": null
+  "  宿主 CPU 前几名（采样最高）：%v": null,
+  "新引擎 emulator：Pkg.Revision=%s  Pkg.BuildId=%s": null,
+  "新引擎标记：version=%s base_commit=%s": null,
+  "新引擎标记：%v": null
 }
