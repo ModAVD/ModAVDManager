@@ -164,7 +164,7 @@ func TestEngineChecksPerInstanceEngine(t *testing.T) {
 	m := &Manager{Root: r}
 	common := []CheckItem{{ID: "path", OK: checkOK(true), Blocking: true}}
 	byKind := map[string]EngineCheck{}
-	for _, c := range m.engineChecks(common) {
+	for _, c := range m.engineChecks(common, nil) {
 		byKind[c.Kind] = c
 	}
 	if !byKind[string(engine.Next)].Ready {
@@ -177,6 +177,69 @@ func TestEngineChecksPerInstanceEngine(t *testing.T) {
 	for _, id := range []string{"emulator", "system-image"} {
 		if !slices.Contains(classic.Missing, id) {
 			t.Errorf("classic missing %v, want %q", classic.Missing, id)
+		}
+	}
+}
+
+// writeBootableEngines lays out a root where both engines' boot checks pass:
+// each engine's launcher, image and adb.
+func writeBootableEngines(t *testing.T, r *root.Root, spec engine.Spec) {
+	t.Helper()
+	writeNextEngine(t, r, spec)
+	p := root.CurrentPlatform()
+	writeTestFile(t, filepath.Join(r.RuntimeSDK(), "platform-tools", p.ADB), "MZ")
+	for _, dir := range []string{
+		filepath.Join(r.RuntimeSDK(), p.SystemImageDir),
+		filepath.Join(r.RuntimeSDK(), spec.ImageSysdir),
+	} {
+		for _, f := range []string{"system.img", "vendor.img", "kernel-ranchu", "ramdisk.img"} {
+			writeTestFile(t, filepath.Join(dir, f), "x")
+		}
+	}
+	emuDir := filepath.Join(r.RuntimeSDK(), "emulator")
+	writeTestFile(t, filepath.Join(emuDir, p.Emulator), "MZ")
+	writeTestFile(t, filepath.Join(emuDir, "qemu", p.QemuDir, p.QEMU), "MZ")
+	// the classic engine counts as our build when its headless qemu carries the mark
+	writeTestFile(t, filepath.Join(emuDir, "qemu", p.QemuDir, p.QEMUHeadless), root.SelfBuiltMark)
+	writeTestFile(t, filepath.Join(emuDir, root.EngineProps), "Pkg.Revision=1.2.3\nPkg.BuildId=mas-99\n")
+}
+
+// TestEngineChecksAccelerationPerEngine: the acceleration item is each engine's
+// own probe result. Only the engine whose launcher failed is blocked, and two
+// successful probes block neither.
+func TestEngineChecksAccelerationPerEngine(t *testing.T) {
+	r, err := root.New(testutil.TempDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, ok := engine.For(engine.Next)
+	if !ok {
+		t.Skip("the new engine is Windows-only")
+	}
+	writeBootableEngines(t, r, spec)
+	m := &Manager{Root: r}
+	common := []CheckItem{{ID: "path", OK: checkOK(true), Blocking: true}}
+	okAccel := CheckItem{ID: "acceleration", Title: "硬件虚拟化", OK: checkOK(true), Blocking: true}
+	classicBad := CheckItem{ID: "acceleration", Title: "硬件虚拟化", OK: checkOK(false), Blocking: true, Reason: "经典启动器超时"}
+	nextBad := CheckItem{ID: "acceleration", Title: "硬件虚拟化", OK: checkOK(false), Blocking: true, Reason: "新引擎启动器超时"}
+	cases := []struct {
+		name                  string
+		classic, next         CheckItem
+		wantClassic, wantNext bool
+	}{
+		{"classic fails, next passes", classicBad, okAccel, false, true},
+		{"classic passes, next fails", okAccel, nextBad, true, false},
+		{"both pass", okAccel, okAccel, true, true},
+	}
+	for _, c := range cases {
+		byKind := map[string]EngineCheck{}
+		for _, e := range m.engineChecks(common, map[engine.Kind]CheckItem{engine.Classic: c.classic, engine.Next: c.next}) {
+			byKind[e.Kind] = e
+		}
+		for kind, want := range map[string]bool{string(engine.Classic): c.wantClassic, string(engine.Next): c.wantNext} {
+			if got := byKind[kind].Ready; got != want {
+				t.Errorf("%s: %s ready = %v, want %v (%+v)", c.name, kind, got, want, byKind[kind])
+			}
 		}
 	}
 }

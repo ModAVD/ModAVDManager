@@ -50,11 +50,19 @@ const (
 // Check runs all host checks (path, components, emulator, acceleration, vulkan, disk).
 func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, error) {
 	comps := m.Root.Components()
+	preview := engine.PreviewEnabled()
 
-	// The two slow ones (a child process each) run side by side, like AUTO-MAS run_prechecks.
-	var accel, vulkan CheckItem
+	// The slow ones (a child process each) run side by side, like AUTO-MAS run_prechecks.
+	// The acceleration probe is per engine (its own launcher, its own cache entry, as
+	// in precheckBeforeLaunch): the classic result is the check's own item, and with
+	// the preview switch on the new engine is probed too, so neither engine's result
+	// decides for the other. With the switch off nothing extra runs.
+	var accel, nextAccel, vulkan CheckItem
 	var wg sync.WaitGroup
 	wg.Go(func() { accel = m.accelerationItem(ctx, !opt.Refresh, engine.Classic) })
+	if preview {
+		wg.Go(func() { nextAccel = m.accelerationItem(ctx, !opt.Refresh, engine.Next) })
+	}
 	wg.Go(func() { vulkan = m.graphicsItem(ctx, !opt.Refresh) })
 	wg.Wait()
 	if err := ctxErr(ctx); err != nil {
@@ -80,27 +88,37 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 	// The page judges each instance by its engine: with the preview switch off there
 	// is only the classic one and the JSON stays as it was.
 	if res.PreviewEngines {
-		res.EngineChecks = m.engineChecks(items)
+		res.EngineChecks = m.engineChecks(items, map[engine.Kind]CheckItem{
+			engine.Classic: accel,
+			engine.Next:    nextAccel,
+		})
 	}
 	return res, nil
 }
 
 // engineChecks is each engine's boot gate for the page, next to the root's one
-// check: the common items (path, ports, acceleration, disk …) plus that engine's
-// components and emulator, judged as a boot of it would be. The classic entry
-// has the same verdict as CheckResult.Ready.
-func (m *Manager) engineChecks(items []CheckItem) []EngineCheck {
+// check: the common items (path, ports, disk …) plus that engine's components,
+// emulator and acceleration, judged as a boot of it would be. accel is each
+// engine's own acceleration item, from the same per-engine probe and cache as
+// precheckBeforeLaunch, so one launcher's failure never blocks the other engine.
+// The classic entry has the same verdict as CheckResult.Ready.
+func (m *Manager) engineChecks(items []CheckItem, accel map[engine.Kind]CheckItem) []EngineCheck {
 	common := make([]CheckItem, 0, len(items))
 	for _, it := range items {
-		// these two are about the classic engine's own files; each engine gets its own below
-		if it.ID != "components" && it.ID != "emulator" {
+		// these are about one engine's own files or launcher; each engine gets its own below
+		if it.ID != "components" && it.ID != "emulator" && it.ID != "acceleration" {
 			common = append(common, it)
 		}
 	}
 	var out []EngineCheck
 	for _, k := range []engine.Kind{engine.Classic, engine.Next} {
 		comps := componentsFor(m.Root, k)
-		out = append(out, engineCheck(k, comps, platformEmulatorItem(m.emulatorFactsFor(k)), common,
+		own := make([]CheckItem, 0, len(common)+1)
+		own = append(own, common...)
+		if it, ok := accel[k]; ok {
+			own = append(own, it)
+		}
+		out = append(out, engineCheck(k, comps, platformEmulatorItem(m.emulatorFactsFor(k)), own,
 			func(missing []string) string { return m.missingAdviceFor(k, missing) }))
 	}
 	return out

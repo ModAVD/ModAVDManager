@@ -732,6 +732,16 @@ test('API 34 complete, API 37 missing: the classic instance starts, the new one 
   assert.deepEqual(plain(n.fetches), [{ engine: 'next' }]);
 });
 
+test('the boot gate is each engine\'s own: only the failing engine is blocked', async () => {
+  for (const [classicReady, nextReady] of [[false, true], [true, false], [true, true], [false, false]]) {
+    const check = CHECK({ classicReady, nextReady });
+    const c = await card({}, { check });
+    assert.equal(c.c.primary.dataset.mode, classicReady ? 'start' : 'blocked', `classic ${classicReady}/${nextReady}`);
+    const n = await card({ engine: 'next' }, { caps: BOOT_CAPS, check });
+    assert.equal(n.c.primary.dataset.mode, nextReady ? 'start' : 'blocked', `next ${classicReady}/${nextReady}`);
+  }
+});
+
 test('a common component missing blocks both engines', async () => {
   const check = CHECK({ commonReady: false });
   for (const [inst, caps] of [[{}, undefined], [{ engine: 'next' }, BOOT_CAPS]]) {
