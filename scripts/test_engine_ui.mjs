@@ -215,7 +215,8 @@ async function createForm({ preview = false, engines, errors = [], report = ENGI
 }
 
 const NEXT = { kind: 'next', known: true, boot: false, resume: false, bridge: false, play_store: false, kernelsu: false,
-  guest_lib_patches: false, disk: { info: false, compact: false, trim: false, download_disk: false, grow: false },
+  guest_lib_patches: false, app_proxy: false, app_keepalive: false, diagnostics: false, gles32: false,
+  disk: { info: false, compact: false, trim: false, download_disk: false, grow: false },
   keymap: false, memory_choices: [3072, 4096, 6144], default_memory_mb: 6144 };
 const optionValues = (select) => select.childNodes.filter((x) => x.tagName === 'OPTION').map((x) => x.value);
 
@@ -556,9 +557,11 @@ test('preview off: even an engine value adds no mark', async () => {
 // ---- the menu: only what the engine can do (cards.js)
 
 const NEXT_CAPS = { known: true, clone: false, boot: false, resume: false, bridge: false, play_store: false, kernelsu: false,
-  guest_lib_patches: false, disk: { info: false, compact: false, trim: false, download_disk: false, grow: false }, keymap: false };
+  guest_lib_patches: false, app_proxy: false, app_keepalive: false, diagnostics: false, gles32: false,
+  disk: { info: false, compact: false, trim: false, download_disk: false, grow: false }, keymap: false };
 const UNKNOWN_CAPS = { known: false, clone: false, boot: false, resume: false, bridge: false, play_store: false, kernelsu: false,
-  guest_lib_patches: false, disk: { info: false, compact: false, trim: false, download_disk: false, grow: false }, keymap: false };
+  guest_lib_patches: false, app_proxy: false, app_keepalive: false, diagnostics: false, gles32: false,
+  disk: { info: false, compact: false, trim: false, download_disk: false, grow: false }, keymap: false };
 
 async function menu(inst, { preview = true, caps } = {}) {
   const m = await card(inst, { preview, caps });
@@ -569,12 +572,12 @@ async function menu(inst, { preview = true, caps } = {}) {
   return { ...m, items, labels, named: (label) => items.find((x) => x.label === label) };
 }
 
-test('the new engine menu leaves out the bridge, store, KernelSU, GLES, disk, keymap and clone items', async () => {
+test('the new engine menu leaves out the bridge, store, KernelSU, GLES, app proxy, disk, keymap and clone items', async () => {
   const m = await menu({ status: 'offline', running: false, bridge: 'off' }, { caps: NEXT_CAPS });
-  for (const gone of ['恢复更新前的执行桥', '补全 Google Play 商店…', '启用 KernelSU（实验）…', '开启报告 GLES 3.2（实验）…', '整理磁盘', '按键映射…', '复制实例']) {
+  for (const gone of ['恢复更新前的执行桥', '补全 Google Play 商店…', '启用 KernelSU（实验）…', '开启报告 GLES 3.2（实验）…', '按应用走代理…', '整理磁盘', '按键映射…', '复制实例']) {
     assert.equal(m.labels.includes(gone), false, gone);
   }
-  for (const kept of ['强制关机', '安装 APK…', '查看日志', '打开目录', '设置…', '按应用走代理…', '删除…']) {
+  for (const kept of ['强制关机', '安装 APK…', '查看日志', '打开目录', '设置…', '删除…']) {
     assert.ok(m.labels.includes(kept), kept);
   }
 });
@@ -814,7 +817,7 @@ async function settings(inst, { preview = true } = {}) {
   return { ...m, dlg, control: (id) => all(dlg.form).find((x) => x.id === id) };
 }
 
-test('the settings of a new-engine instance offer its memory steps and no data disk field', async () => {
+test('the settings of a new-engine instance offer its memory steps, no data disk field and no keepalive or diagnostics', async () => {
   const inst = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false, engine: 'next', engine_caps: NEXT,
     config: { memory_mb: 6144, cpu: 6, fps: 60, resolution: 1080, data_partition_gb: 64, data_disk_mode: 'manual' }, ports: {}, screencap: {} };
   const s = await settings(inst);
@@ -825,6 +828,10 @@ test('the settings of a new-engine instance offer its memory steps and no data d
   let cell = s.control('s-disk').parentNode;
   while (cell && cell.className !== 'f-ctl') cell = cell.parentNode;
   assert.equal(cell.hidden, true, 'the data disk cell is hidden');
+  // the after-boot steps do not run on the new engine: neither switch is offered
+  const cellOf = (id) => { let el = s.control(id); while (el && el.className !== 'f-ctl') el = el.parentNode; return el; };
+  assert.equal(cellOf('s-keepalive').hidden, true, 'app keepalive is hidden');
+  assert.equal(cellOf('s-diagnostics').hidden, true, 'diagnostics is hidden');
 });
 
 test('the settings of a classic instance are exactly as before', async () => {
@@ -833,6 +840,9 @@ test('the settings of a classic instance are exactly as before', async () => {
   const s = await settings(inst);
   assert.deepEqual(optionValues(s.control('s-memory_mb')), ['3072', '4096', '5120', '6144', '8192']);
   assert.equal(all(s.dlg.form).find((x) => x.id === 's-disk-l').hidden, false);
+  const cellOf = (id) => { let el = s.control(id); while (el && el.className !== 'f-ctl') el = el.parentNode; return el; };
+  assert.equal(cellOf('s-keepalive').hidden, false);
+  assert.equal(cellOf('s-diagnostics').hidden, false);
 });
 
 // ---- 补全组件 for the new engine (diagnostics.js)

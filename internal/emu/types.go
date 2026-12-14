@@ -189,6 +189,16 @@ type EngineCaps struct {
 	PlayStore       bool `json:"play_store"`
 	KernelSU        bool `json:"kernelsu"`
 	GuestLibPatches bool `json:"guest_lib_patches"`
+	// AppProxy, AppKeepalive and Diagnostics: the after-boot steps of the
+	// per-app proxy, app keepalive and diagnostic logs. The new engine's
+	// first version runs none of them, so their settings are refused
+	// there (afterBootNext).
+	AppProxy     bool `json:"app_proxy"`
+	AppKeepalive bool `json:"app_keepalive"`
+	Diagnostics  bool `json:"diagnostics"`
+	// GLES32: the reported OpenGL ES 3.2 switch (it needs the execution
+	// bridge's writable system image).
+	GLES32 bool `json:"gles32"`
 	// Disk says which data disk tools the engine supports.
 	Disk EngineDiskCaps `json:"disk"`
 	// Keymap: this version's key mapping works with the engine (it targets the

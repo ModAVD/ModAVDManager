@@ -14,7 +14,7 @@ import (
 // in the problem report).
 func (m *Manager) bootSettings(inst *avd.Instance) instsettings.Settings {
 	i := inst.Index
-	if created, err := instsettings.EnsureTemplate(inst.Dir); err != nil {
+	if created, err := instsettings.EnsureTemplate(inst.Dir, inst.Engine); err != nil {
 		m.Log.Warnf("实例 %d 没能写设置文件模板 %s，这次按 auto 和环境变量开机: %v", i, instsettings.Path(inst.Dir), err)
 	} else if created {
 		m.Log.Infof("实例 %d 补上了设置文件模板 %s（里面的开关都是 auto）", i, instsettings.Path(inst.Dir))

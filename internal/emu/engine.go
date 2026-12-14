@@ -98,6 +98,10 @@ func engineCaps(k engine.Kind) EngineCaps {
 		PlayStore:       spec.Features.PlayStore,
 		KernelSU:        spec.Features.KernelSU,
 		GuestLibPatches: spec.Features.GuestLibPatches,
+		AppProxy:        spec.Features.AppProxy,
+		AppKeepalive:    spec.Features.AppKeepalive,
+		Diagnostics:     spec.Features.Diagnostics,
+		GLES32:          spec.Features.GLES32,
 		Disk: EngineDiskCaps{
 			Info:         spec.Disk.Info,
 			Compact:      spec.Disk.Compact,

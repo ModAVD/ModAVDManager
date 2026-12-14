@@ -84,7 +84,8 @@ func TestForClassicMatchesPlatform(t *testing.T) {
 	if d := s.Disk; !d.Info || !d.Compact || !d.Trim || !d.DownloadDisk || !d.Grow || !d.Prefetch {
 		t.Errorf("classic disk ops = %+v", d)
 	}
-	if f := s.Features; !f.Bridge || !f.PlayStore || !f.KernelSU || !f.GuestLibPatches || f.PreviewOnly {
+	if f := s.Features; !f.Bridge || !f.PlayStore || !f.KernelSU || !f.GuestLibPatches || !f.AppProxy || !f.AppKeepalive ||
+		!f.Diagnostics || !f.GLES32 || f.PreviewOnly {
 		t.Errorf("classic features = %+v", f)
 	}
 }
@@ -140,7 +141,8 @@ func TestForKinds(t *testing.T) {
 	if d := s.Disk; d.Info || d.Compact || d.Trim || d.DownloadDisk || d.Grow || d.Prefetch {
 		t.Errorf("next disk ops = %+v, want all off", d)
 	}
-	if f := s.Features; f.Bridge || f.PlayStore || f.KernelSU || f.GuestLibPatches || !f.PreviewOnly {
+	if f := s.Features; f.Bridge || f.PlayStore || f.KernelSU || f.GuestLibPatches || f.AppProxy || f.AppKeepalive ||
+		f.Diagnostics || f.GLES32 || !f.PreviewOnly {
 		t.Errorf("next features = %+v", f)
 	}
 	if !slices.Equal(s.MemoryChoices, []int{3072, 4096, 6144}) || s.DefaultMemoryMB != 6144 || s.LowRAMBelow != 4096 {

@@ -4,6 +4,7 @@
 import { t, colon, comma } from './i18n.js';
 import { h, icon, btn, ibtn, keyed, setText, attr } from './dom.js';
 import { S, lastJob, jobsSorted, rootBlocked, ksuOffered, previewEngines } from './store.js';
+import { can, engineCapsOf } from './enginecaps.js';
 import { label, ownTitle, stripInst, pct, cfgText } from './format.js';
 import * as A from './actions.js';
 import * as ui from './ui.js';
@@ -308,7 +309,7 @@ function updateCard(c, inst) {
   attr(c.copy, 'aria-label', copyLabel);
   attr(c.more, 'aria-label', t('更多操作：{name}', { name }));
   attr(c.view, 'aria-label', t('打开「{name}」的画面', { name }));
-  const pm = markOf(inst);
+  const pm = can(inst, 'appProxy') ? markOf(inst) : null;
   c.pmark.hidden = !pm;
   if (pm) {
     // only a problem takes a state colour; ok and info look like the other marks
@@ -421,31 +422,6 @@ function startOrRestore(inst, explicit = false) {
   });
 }
 
-// The engine's capabilities of an instance (InstanceInfo.engine_caps), only with the preview switch on: with it off
-// the page is exactly what it was and every item stays as before. null = no limits known (the classic engine).
-function engineCapsOf(inst) {
-  return previewEngines() && inst.engine_caps ? inst.engine_caps : null;
-}
-
-// What an engine may allow, by the capabilities the back end gave. can() is the one judgment for the primary
-// button, the card screen, the list row and the 更多 menu: an action the engine cannot do is never offered, and
-// clicking it sends nothing.
-const ENGINE_ALLOWS = {
-  boot: (x) => x.boot,
-  resume: (x) => x.resume,
-  bridge: (x) => x.bridge,
-  store: (x) => x.play_store,
-  kernelsu: (x) => x.kernelsu,
-  gles: (x) => x.guest_lib_patches,
-  compact: (x) => x.disk && x.disk.compact,
-  keymap: (x) => x.keymap,
-  clone: (x) => x.clone,
-  change: (x) => x.known, // settings, proxy: anything that changes the instance
-};
-function can(inst, action) {
-  const caps = engineCapsOf(inst);
-  return !caps || !!(ENGINE_ALLOWS[action] && ENGINE_ALLOWS[action](caps));
-}
 // Why an engine cannot do an action, for a button's or the screen's hover text ("" when it can).
 function engineWhy(inst, action) {
   if (can(inst, action)) return '';
@@ -500,7 +476,7 @@ function menuItems(c) {
     { sep: true },
     can(inst, 'change') && { label: t('设置…'), icon: 'gear', disabled: fresh, run: () => openSettings(i) },
     S.list?.keymap_supported && can(inst, 'keymap') && { label: t('按键映射…'), icon: 'window', disabled: fresh || !!v.kind, run: async () => (await import('./keymap.js')).openKeymap(i) },
-    can(inst, 'change') && { label: t('按应用走代理…'), icon: 'cat', disabled: fresh, run: () => openProxy(i) },
+    can(inst, 'appProxy') && { label: t('按应用走代理…'), icon: 'cat', disabled: fresh, run: () => openProxy(i) },
     { label: t('删除…'), icon: 'trash', danger: true, disabled: running || busy, hint: running || busy ? t('先关机') : '', run: () => openDelete(i) },
   ];
 }

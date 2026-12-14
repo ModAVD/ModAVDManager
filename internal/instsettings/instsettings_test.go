@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"modavd/internal/engine"
 )
 
 func noEnv(string) string { return "" }
@@ -54,7 +56,7 @@ func TestDefaults(t *testing.T) {
 }
 
 func TestTemplateIsAllAuto(t *testing.T) {
-	tpl := string(Template())
+	tpl := string(Template(engine.Classic))
 	vals, warns := parse([]byte(tpl))
 	if len(vals) != 0 || len(warns) != 0 {
 		t.Fatalf("template sets %v, warnings %q", vals, warns)
@@ -443,7 +445,7 @@ func TestSummary(t *testing.T) {
 	}
 	// no warnings
 	dir = t.TempDir()
-	write(t, dir, string(Template()))
+	write(t, dir, string(Template(engine.Classic)))
 	got = strings.Join(Summary(dir, noEnv), "\n")
 	if !strings.HasSuffix(got, "\n\n警告：无") || strings.Contains(got, "= 固定为") {
 		t.Errorf("Summary of the template:\n%s", got)
@@ -640,18 +642,18 @@ func TestUnreadableFile(t *testing.T) {
 
 func TestEnsureTemplate(t *testing.T) {
 	dir := t.TempDir()
-	created, err := EnsureTemplate(dir)
+	created, err := EnsureTemplate(dir, engine.Classic)
 	if err != nil || !created {
 		t.Fatalf("EnsureTemplate = %v, %v", created, err)
 	}
 	b, err := os.ReadFile(Path(dir))
-	if err != nil || string(b) != string(Template()) {
+	if err != nil || string(b) != string(Template(engine.Classic)) {
 		t.Fatalf("written %q, %v", b, err)
 	}
 	// an existing file is never replaced, whatever it holds (an empty one included)
 	for _, text := range []string{"[guest]\ndownload_disk = false\n", "", "not toml at all ["} {
 		write(t, dir, text)
-		created, err := EnsureTemplate(dir)
+		created, err := EnsureTemplate(dir, engine.Classic)
 		if err != nil || created {
 			t.Fatalf("EnsureTemplate over %q = %v, %v", text, created, err)
 		}
@@ -660,7 +662,7 @@ func TestEnsureTemplate(t *testing.T) {
 		}
 	}
 	// a folder that is not there: an error, no panic
-	if _, err := EnsureTemplate(filepath.Join(dir, "missing")); err == nil {
+	if _, err := EnsureTemplate(filepath.Join(dir, "missing"), engine.Classic); err == nil {
 		t.Fatal("no error for a missing folder")
 	}
 }
@@ -753,8 +755,8 @@ func TestPackageListInFile(t *testing.T) {
 		len(s.Fixed()) != 0 || s.Source(KeyNDKFastSigsegv) != Auto {
 		t.Fatalf("no file: %q %q %q", s.NDKFastSigsegv, warns, s.Fixed())
 	}
-	if !strings.Contains(string(Template()), "\n# ndk_fast_sigsegv = \"auto\"\n") {
-		t.Errorf("template:\n%s", Template())
+	if !strings.Contains(string(Template(engine.Classic)), "\n# ndk_fast_sigsegv = \"auto\"\n") {
+		t.Errorf("template:\n%s", Template(engine.Classic))
 	}
 	dir := t.TempDir()
 	write(t, dir, "[guest]\nndk_fast_sigsegv = [\"com.hypergryph.arknights\", \"com.example.Game_2\", \"com.hypergryph.arknights\"]\n")
@@ -893,8 +895,8 @@ func TestDirectChainList(t *testing.T) {
 	if len(warns) != 0 || !reflect.DeepEqual(s.NDKDirectChain, defaultDirectChain) || s.Source(KeyNDKDirectChain) != Auto {
 		t.Fatalf("no file: %q %q", s.NDKDirectChain, warns)
 	}
-	if !strings.Contains(string(Template()), "\n# ndk_direct_chain = \"auto\"\n") {
-		t.Errorf("template:\n%s", Template())
+	if !strings.Contains(string(Template(engine.Classic)), "\n# ndk_direct_chain = \"auto\"\n") {
+		t.Errorf("template:\n%s", Template(engine.Classic))
 	}
 	dir := t.TempDir()
 	write(t, dir, "[guest]\nndk_direct_chain = [\"com.hypergryph.arknights\"]\nndk_fast_sigsegv = []\n")
@@ -946,7 +948,7 @@ func TestBridgeGamesList(t *testing.T) {
 		len(s.Fixed()) != 0 || s.Describe(KeyBridgeGames) != autoText {
 		t.Fatalf("no file: %q %q %q", s.BridgeGames, warns, s.Describe(KeyBridgeGames))
 	}
-	tpl := string(Template())
+	tpl := string(Template(engine.Classic))
 	for _, want := range []string{
 		"\n# auto 现在是：阴阳师（7 个渠道包）、如鸢国服。想固定就写包名列表",
 		"\n# auto is now: Onmyoji (7 channel packages), Ruyuan China server. To pin it",
@@ -1050,10 +1052,27 @@ func TestDataPrefetchSwitch(t *testing.T) {
 	if s, warns := Load(dir, noEnv); !s.DataPrefetch || len(warns) != 1 || !strings.Contains(warns[0], "[host]") {
 		t.Errorf("wrong table: %v %q", s.DataPrefetch, warns)
 	}
-	tmpl := string(Template())
+	tmpl := string(Template(engine.Classic))
 	if i, j := strings.Index(tmpl, "[host]"), strings.Index(tmpl, "# data_prefetch = \"auto\""); i < 0 || j < i ||
 		!strings.Contains(tmpl, "auto 现在是：开") || strings.Index(tmpl, "[guest]") < j {
 		t.Errorf("template: data_prefetch not under [host]")
+	}
+}
+
+// TestTemplatePerEngine: a new-engine instance's template says the data disk
+// prefetch does not run for it and never names the classic data disk file; the
+// classic template keeps its own text.
+func TestTemplatePerEngine(t *testing.T) {
+	classic := string(Template(engine.Classic))
+	if !strings.Contains(classic, "userdata-qemu.img.qcow2") {
+		t.Errorf("classic template does not name the classic data disk")
+	}
+	next := string(Template(engine.Next))
+	if strings.Contains(next, "userdata-qemu.img.qcow2") {
+		t.Errorf("new-engine template names the classic data disk")
+	}
+	if !strings.Contains(next, "新引擎第一版不做数据盘预读") {
+		t.Errorf("new-engine template does not say the prefetch does not run")
 	}
 }
 

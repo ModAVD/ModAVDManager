@@ -170,7 +170,16 @@ type Features struct {
 	// (ENGINE-DESIGN §7.13).
 	Clone           bool
 	GuestLibPatches bool
-	PreviewOnly     bool // the entry is hidden behind the preview switch
+	// AppProxy, AppKeepalive and Diagnostics: the per-app proxy, app
+	// keepalive and diagnostic logs the after-boot setup applies. The new
+	// engine's first version runs none of those steps (afterBootNext).
+	AppProxy     bool
+	AppKeepalive bool
+	Diagnostics  bool
+	// GLES32: the reported OpenGL ES version can be switched (it needs the
+	// execution bridge's writable system image).
+	GLES32      bool
+	PreviewOnly bool // the entry is hidden behind the preview switch
 }
 
 // RequireFeature refuses a feature the engine does not have, before any file,
@@ -221,7 +230,8 @@ func classic() Spec {
 		Window:          WindowEmulator,
 		Screenshot:      ScreenshotSharedMemory,
 		Disk:            DiskOps{Info: true, Compact: true, Trim: true, DownloadDisk: true, Grow: true, Prefetch: true},
-		Features:        Features{Bridge: true, PlayStore: true, KernelSU: true, Clone: true, GuestLibPatches: true},
+		Features: Features{Bridge: true, PlayStore: true, KernelSU: true, Clone: true, GuestLibPatches: true,
+			AppProxy: true, AppKeepalive: true, Diagnostics: true, GLES32: true},
 	}
 }
 

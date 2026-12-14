@@ -175,7 +175,17 @@ func (m *Manager) SetAppProxy(ctx context.Context, i int, c appproxy.Change) (*A
 	if err := requireLifecycle(); err != nil {
 		return nil, err
 	}
-	if _, err := m.instance(i); err != nil {
+	in, err := m.instance(i)
+	if err != nil {
+		return nil, err
+	}
+	// An engine that does not run the boot's proxy step may not write the
+	// setting: refuse before the probing below and before any metadata edit.
+	spec, err := strictEngine(in)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireEngineFeature(spec, spec.Features.AppProxy, "按应用走代理"); err != nil {
 		return nil, err
 	}
 	if err := m.notCreated(i, "不能修改"); err != nil {

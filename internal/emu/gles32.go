@@ -141,6 +141,15 @@ func (m *Manager) gles32Check(i int, action string) (*avd.Instance, error) {
 		return nil, err
 	}
 	if action != "status" {
+		// The engine first: a new-engine instance would otherwise hear about
+		// the missing bridge, while the page hides this entry altogether.
+		spec, err := strictEngine(in)
+		if err != nil {
+			return nil, err
+		}
+		if err := requireEngineFeature(spec, spec.Features.GLES32, "报告 GLES 3.2"); err != nil {
+			return nil, err
+		}
 		if err := m.gles32BridgeError(i, in.Config); err != nil {
 			return nil, err
 		}
