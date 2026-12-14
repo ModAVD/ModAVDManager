@@ -295,6 +295,7 @@ type nextBootFake struct {
 	packages   []string // installed packages, for `pm list packages`
 	fail       []string // a command containing one of these exits 1
 	regionalID string   // the language request the regional helper acknowledges
+	home       string   // the current HOME component; empty means the list launcher
 }
 
 func (f *nextBootFake) count(sub string) int {
@@ -351,9 +352,15 @@ func (f *nextBootFake) exec(_ context.Context, args []string, stdout, _ io.Write
 		for _, pkg := range listed {
 			fmt.Fprintln(stdout, "package:"+pkg)
 		}
+	case strings.Contains(cmd, "set-home-activity"):
+		f.home = lightLauncherHome
 	case strings.Contains(cmd, "resolve-activity"):
 		fmt.Fprintln(stdout, "priority=0")
-		fmt.Fprintln(stdout, lightLauncherHome)
+		home := f.home
+		if home == "" {
+			home = lightLauncherHome
+		}
+		fmt.Fprintln(stdout, home)
 	case strings.Contains(cmd, "pm uninstall --user 0"):
 		fmt.Fprintln(stdout, "SAVED")
 	case strings.Contains(cmd, "dumpsys SurfaceFlinger"):
@@ -531,7 +538,8 @@ func TestAfterBootNextSecondBootChecks(t *testing.T) {
 }
 
 // TestAfterBootNextOldPreviewGetsLauncher: an instance initialized by the first new-engine version has no
-// launcher record. The next launched boot installs the list launcher and keeps it initialized.
+// launcher record and still runs the stock launcher. The next launched boot installs the list launcher and
+// keeps it initialized.
 func TestAfterBootNextOldPreviewGetsLauncher(t *testing.T) {
 	r, _ := portPlanRoot(t)
 	m := New(r, nil)
@@ -542,7 +550,7 @@ func TestAfterBootNextOldPreviewGetsLauncher(t *testing.T) {
 	if err := m.Root.UpdateInstanceMeta(i, map[string]*jsonord.Value{"initialized": jsonord.NewBool(true)}); err != nil {
 		t.Fatal(err)
 	}
-	f := &nextBootFake{packages: []string{pixelLauncherPackage}}
+	f := &nextBootFake{packages: []string{pixelLauncherPackage}, home: pixelLauncherPackage + "/.Launcher"}
 	m.ADB.Exec = f.exec
 	fakeNextQemu(t)
 	if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, avd.OrientationLandscape,
@@ -560,6 +568,47 @@ func TestAfterBootNextOldPreviewGetsLauncher(t *testing.T) {
 		if f.count(sub) == 0 {
 			t.Errorf("missing %q in %q", sub, f.cmds)
 		}
+	}
+}
+
+// TestAfterBootNextOldPreviewKeepsChosenHome: an old preview instance has no launcher record, but an empty
+// record does not mean the user still runs the stock launcher. A HOME the user chose, or one that cannot be
+// read, is kept: only the stock launcher is migrated (as classic ensureListLauncher reads HOME first).
+func TestAfterBootNextOldPreviewKeepsChosenHome(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		home string
+		fail []string
+	}{
+		{"user selected", "com.example.other/.Home", nil},
+		{"unreadable", "", []string{"resolve-activity"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := portPlanRoot(t)
+			m := New(r, nil)
+			ctx := context.Background()
+			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+			i := inst.Index
+			writeNextLauncherAPK(t, m)
+			if err := m.Root.UpdateInstanceMeta(i, map[string]*jsonord.Value{"initialized": jsonord.NewBool(true)}); err != nil {
+				t.Fatal(err)
+			}
+			f := &nextBootFake{packages: []string{pixelLauncherPackage}, home: tc.home, fail: tc.fail}
+			m.ADB.Exec = f.exec
+			fakeNextQemu(t)
+			if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, avd.OrientationLandscape,
+				time.Time{}, "", "", &progressor{}); err != nil {
+				t.Fatal(err)
+			}
+			for _, sub := range []string{"install -r ", "set-home-activity", "pm uninstall --user 0 "} {
+				if f.count(sub) != 0 {
+					t.Errorf("the kept HOME was changed (%q): %q", sub, f.cmds)
+				}
+			}
+			if got, _ := m.Root.InstanceMeta(i).Get("launcher").Str(); got != "" {
+				t.Errorf("launcher = %q after keeping the user's HOME", got)
+			}
+		})
 	}
 }
 

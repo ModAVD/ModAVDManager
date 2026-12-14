@@ -190,6 +190,14 @@ func (m *Manager) ensureNextLauncher(ctx context.Context, inst *avd.Instance, mo
 			}
 		}
 	case "", "pixel", legacyLauncherPackage:
+		// The record is what we installed, not what is HOME now: an old preview
+		// instance has none at all, and the user may have chosen a launcher since.
+		// An empty record migrates only while the actual HOME is the stock
+		// launcher; a chosen or unreadable HOME is kept, as classic
+		// ensureListLauncher reads HOME before migrating.
+		if previous == "" && !isDefaultHome(g, stockLauncherPackage(inst.Engine)) {
+			return
+		}
 		if !regularFile(m.Root.LauncherAPK()) || !m.installListAPK(i, g) || !m.setListHome(i, g) {
 			return
 		}
