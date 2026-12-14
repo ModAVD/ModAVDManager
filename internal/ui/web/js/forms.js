@@ -57,6 +57,7 @@ function performanceFields(prefix, { memory_mb = 6144, cpu = 6, fps = 60 } = {},
     values: () => Object.fromEntries(controls.map(({ el }) => [el.name, Number(el.value)])),
     changes: () => Object.fromEntries(controls.filter(({ el, current }) => Number(el.value) !== current)
       .map(({ el }) => [el.name, Number(el.value)])),
+    lockables: controls.map(({ el }) => el),
     // setMemory swaps the memory steps (the create form's engine choice): the
     // value stays when the engine has it, else the engine's default.
     setMemory(choices, fallback = 6144) {
@@ -90,6 +91,7 @@ function displayFields(prefix, { resolution = 1080, dpi_setting, orientation } =
   return {
     row: selectRow(prefix + '-display', t('显示'), helpEl, [resolutionSelect, dpiSelect, orientationSelect]),
     values,
+    lockables: [resolutionSelect.el, dpiSelect.el, orientationSelect.el],
     headless(on) {
       if (prefix !== 's') return;
       const text = on ? plainHelp : rotateHelp;
@@ -170,6 +172,7 @@ function diskField(prefix, mode, gb, minGB, fixed = false) {
     return null;
   };
   return { rows: [h('span', { class: 'f-label', id: labelId, text: t('数据盘') }), cell(seg, size, hintEl, err)], value,
+    lockables: [num, ...radios],
     // setFixed: the engine has one fixed data disk (no 自动扩盘): the mode choice goes, the size stays.
     setFixed(on) { fixedMode = on; sync(); } };
 }
@@ -232,6 +235,10 @@ export function openCreate(opts = {}) {
   const disk = diskField('c', 'auto', 64, 16);
   const performance = performanceFields('c');
   const display = displayFields('c');
+  // Everything the user can edit. A component check locks it all (the engine choice too): its answer must land on
+  // the form it was asked about, not on one that changed while it was on its way.
+  const lockables = [title, count, engineField?.el, ...performance.lockables, ...display.lockables, ...disk.lockables].filter(Boolean);
+  const lockForm = (on) => { for (const el of lockables) el.disabled = on; };
   // The new engine's components before a create: its own report (GET /api/components?engine=next), the API 37
   // image from the download, the engine itself only from the package. Hidden until something is missing.
   const engineNoteText = h('span');
@@ -240,9 +247,12 @@ export function openCreate(opts = {}) {
     icon('download'), engineDownloadText);
   const engineNote = h('div', { class: 'form-error', role: 'alert', hidden: true }, engineNoteText, engineDownload);
   let engineChecking = false;
+  // The choice taken when 新建 was pressed. The check, the download it offers and the create after the download
+  // read only this snapshot, never the form again.
+  let pending = null;
   const hideEngineNote = () => { engineNote.hidden = true; };
   engineDownload.addEventListener('click', () => {
-    if (!engineDownload.hidden && openFetch && engineField) openFetch({ engine: engineField.el.value });
+    if (!engineDownload.hidden && openFetch && pending?.engine) openFetch({ engine: pending.engine });
   });
   // what the report says: the engine itself (package) first, then the Google components (download)
   const engineVerdict = (report) => {
@@ -269,29 +279,30 @@ export function openCreate(opts = {}) {
     engineDownload.hidden = !openFetch;
   };
   // the create only goes out when the selected engine's components are there; the check runs again on every
-  // submit, so after the download the same filled-in form can create.
-  const checkEngine = async (kind, then) => {
+  // submit, so after the download the same filled-in form can create. snap is the choice taken at 新建.
+  const checkEngine = async (snap, then) => {
     if (engineChecking) return;
     engineChecking = true;
     hideEngineNote();
     box.hidden = true;
     setBusy(ok, true, t('正在检查新引擎的组件…'));
+    lockForm(true);
     let v;
     try {
-      const report = await api.get('/api/components?engine=' + encodeURIComponent(kind));
-      if (ctl.closed) {
-        engineChecking = false;
-        return;
-      }
+      const report = await api.get('/api/components?engine=' + encodeURIComponent(snap.engine));
+      if (ctl.closed) return; // closed / cancelled meanwhile: the answer is dropped
       v = engineVerdict(report);
     } catch (e) {
+      if (ctl.closed) return;
       engineChecking = false;
       setBusy(ok, false);
+      lockForm(false);
       showError(box, e);
       return;
     }
     engineChecking = false;
     setBusy(ok, false);
+    lockForm(false);
     if (v.kind !== 'ok') {
       showEngineNote(v);
       return;
@@ -300,6 +311,7 @@ export function openCreate(opts = {}) {
   };
   if (engineField) {
     engineField.el.addEventListener('change', () => {
+      pending = null;
       hideEngineNote();
       const opt = engines.find((e) => e.kind === engineField.el.value);
       performance.setMemory(opt?.memory_choices?.length ? opt.memory_choices : MEM, opt?.default_memory_mb || 6144);
@@ -320,44 +332,66 @@ export function openCreate(opts = {}) {
       disk.rows), engineNote, box),
     actions: { ok },
     onSubmit() {
-      const d = disk.value();
-      if (d === null) return;
-      const n = free.length > 1 ? Number(count.value) : 1;
-      if (!Number.isInteger(n) || n < 1 || n > free.length) {
-        attr(count, 'aria-invalid', true);
-        countHint.textContent = t('要填 1–{n} 之间的整数', { n: free.length });
-        count.focus();
-        return;
-      }
-      const engineKind = engineField && engineField.el.value !== 'classic' ? engineField.el.value : '';
-      const create = () => submit(ctl, ok, t('正在新建…'), box, async () => {
-        const { resolution, dpi, orientation } = display.values();
-        // a job: the setup boots the instance headless for a few minutes; its card shows the progress
-        const res = await api.post('/api/instances', {
-          ...performance.values(),
-          ...(engineKind ? { engine: engineKind } : {}),
-          title: title.value.trim() || undefined,
-          // no size: 自动扩盘
-          resolution, dpi,
-          orientation: orientation === 'portrait' ? 'portrait' : undefined, data_partition_gb: d.auto ? undefined : d.gb,
-          count: n > 1 ? n : undefined,
-        });
-        // several: a job each, run one after another by the server (the later ones wait in 问题反馈's 最近任务)
-        for (const job of res.jobs || [res]) {
-          A.onJob(job);
-          S.watch.add(job.id);
+      if (engineChecking) return;
+      // Only a fresh press reads the form. The press after a download (pending) continues from the snapshot of
+      // the press that started the download: same engine, same fields, though the form was never re-read.
+      let snap = pending;
+      if (!snap) {
+        const d = disk.value();
+        if (d === null) return;
+        const n = free.length > 1 ? Number(count.value) : 1;
+        if (!Number.isInteger(n) || n < 1 || n > free.length) {
+          attr(count, 'aria-invalid', true);
+          countHint.textContent = t('要填 1–{n} 之间的整数', { n: free.length });
+          count.focus();
+          return;
         }
-        if (res.jobs) return { title: t('正在依次新建 {n} 台实例', { n: res.jobs.length }), text: t('按编号一台做完再建下一台，每台{time}；进度在「问题反馈」的最近任务里，关掉窗口也会在后台做完。', { time: CREATE_TIME }) };
-        return { title: t('正在新建实例 {index}', { index: res.index }), text: t('后台无头开机做完初始化后关机，{time}；关掉窗口也会在后台做完。', { time: CREATE_TIME }) };
-      });
-      if (!engineKind) {
+        snap = {
+          engine: engineField && engineField.el.value !== 'classic' ? engineField.el.value : '',
+          title: title.value.trim() || undefined,
+          count: n,
+          disk: d,
+          performance: performance.values(),
+          display: display.values(),
+        };
+      }
+      const create = () => {
+        pending = null;
+        return submit(ctl, ok, t('正在新建…'), box, async () => {
+          const { resolution, dpi, orientation } = snap.display;
+          // a job: the setup boots the instance headless for a few minutes; its card shows the progress
+          const res = await api.post('/api/instances', {
+            ...snap.performance,
+            ...(snap.engine ? { engine: snap.engine } : {}),
+            title: snap.title,
+            // no size: 自动扩盘
+            resolution, dpi,
+            orientation: orientation === 'portrait' ? 'portrait' : undefined, data_partition_gb: snap.disk.auto ? undefined : snap.disk.gb,
+            count: snap.count > 1 ? snap.count : undefined,
+          });
+          // several: a job each, run one after another by the server (the later ones wait in 问题反馈's 最近任务)
+          for (const job of res.jobs || [res]) {
+            A.onJob(job);
+            S.watch.add(job.id);
+          }
+          if (res.jobs) return { title: t('正在依次新建 {n} 台实例', { n: res.jobs.length }), text: t('按编号一台做完再建下一台，每台{time}；进度在「问题反馈」的最近任务里，关掉窗口也会在后台做完。', { time: CREATE_TIME }) };
+          return { title: t('正在新建实例 {index}', { index: res.index }), text: t('后台无头开机做完初始化后关机，{time}；关掉窗口也会在后台做完。', { time: CREATE_TIME }) };
+        });
+      };
+      if (!snap.engine) {
         hideEngineNote();
         create();
         return;
       }
-      void checkEngine(engineKind, create);
+      pending = snap;
+      void checkEngine(snap, create);
     },
   });
+  // An edit after the answer drops the pending choice: the note (and its download) goes, and the next 新建 takes a
+  // fresh snapshot of the form as it is then. Closing the dialog drops it too (the in-flight check sees closed).
+  ctl.form.addEventListener('input', () => { pending = null; hideEngineNote(); });
+  ctl.form.addEventListener('change', () => { pending = null; hideEngineNote(); });
+  ctl.onClose.push(() => { pending = null; });
 }
 
 // ---- settings

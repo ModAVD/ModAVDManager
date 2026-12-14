@@ -13,6 +13,8 @@ const noop = () => {};
 const turn = () => new Promise((resolve) => setImmediate(resolve));
 const turns = async (n = 8) => { for (let k = 0; k < n; k++) await turn(); };
 const plain = (x) => JSON.parse(JSON.stringify(x));
+// A response the test lets through when it wants: the check is in flight until resolve().
+const deferred = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
 
 // A small DOM: what h(), the dialogs and the form / card code touch.
 class Element {
@@ -195,7 +197,8 @@ async function createForm({ preview = false, engines, errors = [], report = ENGI
     'ui.js': {
       openDialog: (o) => {
         const form = h('form', null, o.body, o.actions?.ok);
-        const ctl = { form, options: o, onClose: [], busy: false, closed: false, close() { this.closed = true; } };
+        // like ui.js: closing runs the onClose callbacks (once)
+        const ctl = { form, options: o, onClose: [], busy: false, closed: false, close() { if (this.closed) return; this.closed = true; for (const fn of this.onClose) fn(); } };
         dialogs.push(ctl);
         return ctl;
       },
@@ -332,6 +335,144 @@ test('preview off: no engine report is read and the create request is unchanged'
   assert.deepEqual(c.gets, []);
   assert.equal(c.posts.length, 1);
   assert.equal('engine' in c.posts[0].body, false);
+});
+
+// ---- a slow component check: one snapshot per 新建, the form locked while the answer is on its way
+
+test('while the engine report is on its way the whole form is locked, the engine choice too', async () => {
+  const gate = deferred();
+  const c = await createForm({ preview: true, engines: [NEXT], get: () => gate.promise });
+  await c.choose('next');
+  await c.submit();
+  await turns();
+  for (const id of ['c-title', 'c-count', 'c-engine', 'c-memory_mb', 'c-cpu', 'c-fps', 'c-resolution', 'c-dpi', 'c-orientation', 'c-disk']) {
+    assert.equal(c.control(id)?.disabled, true, id);
+  }
+  assert.equal(c.control('c-engine').value, 'next', 'the choice stays what was asked about');
+  gate.resolve(ENGINE_OK);
+  await turns();
+  for (const id of ['c-title', 'c-engine', 'c-memory_mb', 'c-disk']) {
+    assert.equal(c.control(id).disabled, false, id);
+  }
+  assert.equal(c.posts.length, 1);
+});
+
+test('a late "image missing" report: the download asks for the engine chosen at 新建, not the form now', async () => {
+  const gate = deferred();
+  const c = await createForm({ preview: true, engines: [NEXT], get: () => gate.promise });
+  await c.choose('next');
+  await c.submit();
+  await turns();
+  assert.equal(c.control('c-engine').disabled, true, 'the engine cannot be switched while the check runs');
+  // even if the select changes behind the lock, the answer and its download stay with the snapshot
+  c.control('c-engine').value = 'classic';
+  gate.resolve(ENGINE_NO_IMAGE);
+  await turns();
+  assert.equal(c.posts.length, 0);
+  const note = all(c.dlg.form).find((x) => x.className === 'form-error');
+  assert.equal(note.hidden, false);
+  const dl = all(note).find((x) => x.tagName === 'BUTTON' && /下载 API 37 镜像/.test(x.textContent));
+  assert.ok(dl, 'the download entry is there');
+  await dl.dispatch('click');
+  assert.deepEqual(plain(c.fetches), [{ engine: 'next' }]);
+});
+
+test('a late "all there" report creates from the snapshot taken at 新建, not from the form as it is then', async () => {
+  const gate = deferred();
+  const c = await createForm({ preview: true, engines: [NEXT], get: () => gate.promise });
+  await c.choose('next');
+  c.control('c-title').value = '快照标题';
+  c.control('c-count').value = '2';
+  c.control('c-memory_mb').value = '3072';
+  c.control('c-cpu').value = '2';
+  c.control('c-fps').value = '30';
+  c.control('c-resolution').value = '720';
+  c.control('c-dpi').value = '240';
+  c.control('c-orientation').value = 'portrait';
+  c.control('c-disk').value = '77';
+  await c.submit();
+  await turns();
+  // the form is locked; change everything behind its back while the answer is on its way
+  c.control('c-title').value = '改过的标题';
+  c.control('c-count').value = '3';
+  c.control('c-memory_mb').value = '4096';
+  c.control('c-cpu').value = '4';
+  c.control('c-fps').value = '15';
+  c.control('c-resolution').value = '1080';
+  c.control('c-dpi').value = '480';
+  c.control('c-orientation').value = 'landscape';
+  c.control('c-disk').value = '88';
+  gate.resolve(ENGINE_OK);
+  await turns();
+  assert.equal(c.posts.length, 1);
+  assert.deepEqual(c.posts[0].body, {
+    memory_mb: 3072, cpu: 2, fps: 30, engine: 'next', title: '快照标题',
+    resolution: 720, dpi: 240, orientation: 'portrait', data_partition_gb: 77, count: 2,
+  });
+});
+
+test('closing the form while the report is on its way drops the answer', async () => {
+  const gate = deferred();
+  const c = await createForm({ preview: true, engines: [NEXT], get: () => gate.promise });
+  await c.choose('next');
+  await c.submit();
+  await turns();
+  c.dlg.close();
+  gate.resolve(ENGINE_OK);
+  await turns();
+  assert.equal(c.posts.length, 0);
+  assert.deepEqual(c.fetches, []);
+});
+
+test('after the image download the next 新建 creates from the same snapshot', async () => {
+  let report = ENGINE_NO_IMAGE;
+  const c = await createForm({ preview: true, engines: [NEXT], get: () => report });
+  await c.choose('next');
+  c.control('c-title').value = '第一次的标题';
+  c.control('c-memory_mb').value = '3072';
+  await c.submit();
+  await turns();
+  assert.equal(c.posts.length, 0);
+  assert.deepEqual(c.gets, ['/api/components?engine=next']);
+  report = ENGINE_OK; // the download finished
+  await c.submit();
+  await turns();
+  assert.equal(c.posts.length, 1);
+  assert.equal(c.posts[0].body.engine, 'next');
+  assert.equal(c.posts[0].body.title, '第一次的标题');
+  assert.equal(c.posts[0].body.memory_mb, 3072);
+});
+
+test('an edit after the answer drops the pending choice: the next 新建 reads the form again', async () => {
+  let report = ENGINE_NO_IMAGE;
+  const c = await createForm({ preview: true, engines: [NEXT], get: () => report });
+  await c.choose('next');
+  c.control('c-title').value = '旧';
+  await c.submit();
+  await turns();
+  report = ENGINE_OK;
+  c.control('c-title').value = '新';
+  await c.dlg.form.dispatch('input');
+  const note = all(c.dlg.form).find((x) => x.className === 'form-error');
+  assert.equal(note.hidden, true, 'the note of the old choice is gone');
+  await c.submit();
+  await turns();
+  assert.equal(c.posts.length, 1);
+  assert.equal(c.posts[0].body.title, '新');
+  assert.equal(c.posts[0].body.engine, 'next');
+});
+
+test('classic and preview off never lock the form or read a report', async () => {
+  for (const preview of [true, false]) {
+    let asked = 0;
+    const c = await createForm({ preview, engines: [NEXT], get: () => { asked++; return new Promise(() => {}); } });
+    await c.submit();
+    await turns();
+    assert.equal(asked, 0, `preview ${preview}: no report`);
+    assert.notEqual(c.control('c-title').disabled, true);
+    if (c.control('c-engine')) assert.notEqual(c.control('c-engine').disabled, true);
+    assert.equal(c.posts.length, 1, `preview ${preview}: the create is unchanged`);
+  }
 });
 
 // ---- the card's engine marks (cards.js)
