@@ -756,8 +756,25 @@ func formatComponents(w io.Writer, data any) {
 		for _, c := range r.Components {
 			fmt.Fprintln(w, componentLine(c))
 		}
-		fmt.Fprintln(w, playStoreStateLine(r.PlayStore))
-		fmt.Fprintln(w, kernelSUStateLine(r.KernelSU))
+		if r.Next != nil {
+			fmt.Fprintf(w, "新引擎（%s）：\n", r.Next.Dir)
+			for _, f := range r.Next.Files {
+				ok := f.Present
+				fmt.Fprintf(w, "  %s %s\n", checkMark(&ok), f.Name)
+			}
+			ok := r.Next.Marker.OK
+			line := "  自编标记：" + checkMark(&ok) + " " + r.Next.Marker.State
+			if r.Next.Marker.Problem != "" {
+				line += "（" + r.Next.Marker.Problem + "）"
+			}
+			fmt.Fprintln(w, line)
+		}
+		// Play Store and KernelSU are the classic engine's optional parts;
+		// the new engine does not support them.
+		if r.Next == nil {
+			fmt.Fprintln(w, playStoreStateLine(r.PlayStore))
+			fmt.Fprintln(w, kernelSUStateLine(r.KernelSU))
+		}
 	case *components.PlayStoreImportResult:
 		formatImportPlayStore(w, r)
 	case *components.KernelSUImportResult:

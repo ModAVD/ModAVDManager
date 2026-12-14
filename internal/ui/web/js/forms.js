@@ -3,7 +3,7 @@
 import { t, tNode, gap, semi, cap, enumComma } from './i18n.js';
 import { h, icon, btn, ibtn, showError, attr, setText } from './dom.js';
 import { api } from './api.js';
-import { S, update, subscribe, instance, lastJob } from './store.js';
+import { S, update, subscribe, instance, lastJob, previewEngines } from './store.js';
 import { openDialog, toast } from './ui.js';
 import { quoted, label, ownTitle, defaultName, uptime, fmtBytes } from './format.js';
 import * as A from './actions.js';
@@ -41,9 +41,11 @@ function selectRow(id, text, help, fields) {
       typeof help === 'string' ? hint(help, id + '-h') : help));
 }
 
-function performanceFields(prefix, { memory_mb = 6144, cpu = 6, fps = 60 } = {}) {
+function performanceFields(prefix, { memory_mb = 6144, cpu = 6, fps = 60 } = {}, memoryChoices = MEM) {
+  const memLabel = (n) => n % 1024 ? n + ' MB' : n / 1024 + ' GB';
+  const memory = select('memory_mb', t('内存'), memoryChoices, memory_mb, memLabel);
   const controls = [
-    select('memory_mb', t('内存'), MEM, memory_mb, n => n % 1024 ? n + ' MB' : n / 1024 + ' GB'),
+    memory,
     select('cpu', 'CPU', CPU, cpu, n => n === 1 ? t('1 核') : t('{n} 核', { n })),
     select('fps', t('帧率'), FPS, fps, n => n + ' Hz'),
   ];
@@ -55,6 +57,15 @@ function performanceFields(prefix, { memory_mb = 6144, cpu = 6, fps = 60 } = {})
     values: () => Object.fromEntries(controls.map(({ el }) => [el.name, Number(el.value)])),
     changes: () => Object.fromEntries(controls.filter(({ el, current }) => Number(el.value) !== current)
       .map(({ el }) => [el.name, Number(el.value)])),
+    lockables: controls.map(({ el }) => el),
+    // setMemory swaps the memory steps (the create form's engine choice): the
+    // value stays when the engine has it, else the engine's default.
+    setMemory(choices, fallback = 6144) {
+      if (!choices.length) return;
+      const cur = Number(memory.el.value);
+      memory.el.replaceChildren(...choices.map(value => h('option', { value: String(value), text: memLabel(value) })));
+      memory.el.value = String(choices.includes(cur) ? cur : choices.includes(fallback) ? fallback : choices[0]);
+    },
   };
 
   function select(name, text, presets, current, label) {
@@ -80,6 +91,7 @@ function displayFields(prefix, { resolution = 1080, dpi_setting, orientation } =
   return {
     row: selectRow(prefix + '-display', t('显示'), helpEl, [resolutionSelect, dpiSelect, orientationSelect]),
     values,
+    lockables: [resolutionSelect.el, dpiSelect.el, orientationSelect.el],
     headless(on) {
       if (prefix !== 's') return;
       const text = on ? plainHelp : rotateHelp;
@@ -113,7 +125,7 @@ function displayFields(prefix, { resolution = 1080, dpi_setting, orientation } =
 // (quiet: no error shown).
 const DISK_AUTO_GB = 256;
 const DISK_MAX_GB = 512;
-function diskField(prefix, mode, gb, minGB) {
+function diskField(prefix, mode, gb, minGB, fixed = false) {
   const id = prefix + '-disk';
   const labelId = id + '-l';
   const startAuto = mode !== 'manual';
@@ -126,6 +138,7 @@ function diskField(prefix, mode, gb, minGB) {
     h('input', { type: 'radio', name: prefix + '-diskmode', value: v, checked: (v === 'auto') === startAuto }));
   const seg = h('div', { class: 'seg', role: 'radiogroup', 'aria-labelledby': labelId },
     radios.map((r, k) => h('label', null, r, h('span', { text: k === 0 ? t('自动扩盘') : t('指定大小') }))));
+  let fixedMode = fixed;
   const isAuto = () => radios[0].checked;
   const clear = () => {
     if (err.hidden) return;
@@ -135,16 +148,18 @@ function diskField(prefix, mode, gb, minGB) {
     attr(num, 'aria-describedby', id + '-h');
   };
   const sync = () => {
-    size.hidden = isAuto();
-    hintEl.textContent = isAuto() ? t('一开始就是 {gb} GB，按实际写入占电脑硬盘，不用管大小', { gb: DISK_AUTO_GB })
-      : t('{min}–{max} GB，以后只能改大；快满时会提醒', { min: minGB, max: DISK_MAX_GB });
+    seg.hidden = fixedMode;
+    size.hidden = !fixedMode && isAuto();
+    hintEl.textContent = fixedMode ? t('{min}–{max} GB；建好后不能改大小', { min: minGB, max: DISK_MAX_GB })
+      : isAuto() ? t('一开始就是 {gb} GB，按实际写入占电脑硬盘，不用管大小', { gb: DISK_AUTO_GB })
+        : t('{min}–{max} GB，以后只能改大；快满时会提醒', { min: minGB, max: DISK_MAX_GB });
     clear();
   };
   seg.addEventListener('change', sync);
   num.addEventListener('input', clear);
   sync();
   const value = (quiet) => {
-    if (isAuto()) return { auto: true };
+    if (!fixedMode && isAuto()) return { auto: true };
     const n = Number(num.value);
     if (num.value.trim() && Number.isInteger(n) && n >= minGB && n <= DISK_MAX_GB) return { auto: false, gb: n };
     if (quiet) return null;
@@ -156,7 +171,10 @@ function diskField(prefix, mode, gb, minGB) {
     num.focus();
     return null;
   };
-  return { rows: [h('span', { class: 'f-label', id: labelId, text: t('数据盘') }), cell(seg, size, hintEl, err)], value };
+  return { rows: [h('span', { class: 'f-label', id: labelId, text: t('数据盘') }), cell(seg, size, hintEl, err)], value,
+    lockables: [num, ...radios],
+    // setFixed: the engine has one fixed data disk (no 自动扩盘): the mode choice goes, the size stays.
+    setFixed(on) { fixedMode = on; sync(); } };
 }
 
 export const errorBox = () => h('div', { class: 'form-error', role: 'alert', hidden: true });
@@ -189,8 +207,11 @@ export async function submit(ctl, b, text, box, work, onFail) {
 }
 
 // ---- create
-export function openCreate() {
+// opts.fetch(engine): opens the components dialog for one engine ({engine: 'next'}), wired by app.js to
+// diagnostics.js openComponentFetch (forms.js cannot import it: the two are on opposite sides of a cycle).
+export function openCreate(opts = {}) {
   if (!S.list) return;
+  const openFetch = typeof opts?.fetch === 'function' ? opts.fetch : null;
   const used = new Set(S.list.instances.map((x) => x.index));
   const free = INDEXES.filter((i) => !used.has(i));
   if (!free.length) {
@@ -205,9 +226,98 @@ export function openCreate() {
   const count = h('input', { class: 'input', id: 'c-count', type: 'number', min: '1', max: String(free.length), step: '1', value: '1', inputmode: 'numeric', 'aria-describedby': 'c-count-h' });
   const countHint = hint(countHintText, 'c-count-h');
   count.addEventListener('input', () => { attr(count, 'aria-invalid', null); countHint.textContent = countHintText; });
+  // The new engine is a preview choice: the select is there only with the preview switch on, and only for the
+  // engines the back end offers (RootInfo.engines, built from engine.Spec).
+  const engines = previewEngines() && Array.isArray(S.list.engines) ? S.list.engines : [];
+  const engineField = engines.length
+    ? selectField('c-engine', 'engine', t('引擎'), [['classic', t('经典')], ...engines.map((e) => [e.kind, e.kind === 'next' ? t('新引擎（预览）') : e.kind])], 'classic')
+    : null;
   const disk = diskField('c', 'auto', 64, 16);
   const performance = performanceFields('c');
   const display = displayFields('c');
+  // Everything the user can edit. A component check locks it all (the engine choice too): its answer must land on
+  // the form it was asked about, not on one that changed while it was on its way.
+  const lockables = [title, count, engineField?.el, ...performance.lockables, ...display.lockables, ...disk.lockables].filter(Boolean);
+  const lockForm = (on) => { for (const el of lockables) el.disabled = on; };
+  // The new engine's components before a create: its own report (GET /api/components?engine=next), the API 37
+  // image from the download, the engine itself only from the package. Hidden until something is missing.
+  const engineNoteText = h('span');
+  const engineDownloadText = h('span');
+  const engineDownload = h('button', { class: 'btn btn-secondary btn-sm', type: 'button', hidden: true },
+    icon('download'), engineDownloadText);
+  const engineNote = h('div', { class: 'form-error', role: 'alert', hidden: true }, engineNoteText, engineDownload);
+  let engineChecking = false;
+  // The choice taken when 新建 was pressed. The check, the download it offers and the create after the download
+  // read only this snapshot, never the form again.
+  let pending = null;
+  const hideEngineNote = () => { engineNote.hidden = true; };
+  engineDownload.addEventListener('click', () => {
+    if (!engineDownload.hidden && openFetch && pending?.engine) openFetch({ engine: pending.engine });
+  });
+  // what the report says: the engine itself (package) first, then the Google components (download)
+  const engineVerdict = (report) => {
+    const comps = report?.components || [];
+    const emulator = comps.find((c) => c.id === 'emulator');
+    const missing = comps.filter((c) => !c.optional && !c.installed);
+    if (!emulator || !emulator.installed) return { kind: 'engine', missing };
+    if (missing.length) return { kind: 'fetch', missing };
+    return { kind: 'ok', missing: [] };
+  };
+  const showEngineNote = (v) => {
+    engineNote.hidden = false;
+    if (v.kind === 'engine') {
+      engineNoteText.textContent = t('新引擎不完整，或者不是这一版自带的：请重新安装或更新 ModAVD 整包，不能只下载组件。');
+      engineDownload.hidden = true;
+      return;
+    }
+    const names = v.missing.map((c) => c.name).join('、');
+    const image = v.missing.some((c) => c.id === 'system-image');
+    engineNoteText.textContent = t('新引擎的组件不全（{names}）。{what}，下载完成后直接点「新建」。', {
+      names, what: image ? t('要先下载 API 37 系统镜像（约 2 GB）') : t('要先下载缺的组件'),
+    });
+    engineDownloadText.textContent = image ? t('下载 API 37 镜像（约 2 GB）') : t('下载新引擎的组件');
+    engineDownload.hidden = !openFetch;
+  };
+  // the create only goes out when the selected engine's components are there; the check runs again on every
+  // submit, so after the download the same filled-in form can create. snap is the choice taken at 新建.
+  const checkEngine = async (snap, then) => {
+    if (engineChecking) return;
+    engineChecking = true;
+    hideEngineNote();
+    box.hidden = true;
+    setBusy(ok, true, t('正在检查新引擎的组件…'));
+    lockForm(true);
+    let v;
+    try {
+      const report = await api.get('/api/components?engine=' + encodeURIComponent(snap.engine));
+      if (ctl.closed) return; // closed / cancelled meanwhile: the answer is dropped
+      v = engineVerdict(report);
+    } catch (e) {
+      if (ctl.closed) return;
+      engineChecking = false;
+      setBusy(ok, false);
+      lockForm(false);
+      showError(box, e);
+      return;
+    }
+    engineChecking = false;
+    setBusy(ok, false);
+    lockForm(false);
+    if (v.kind !== 'ok') {
+      showEngineNote(v);
+      return;
+    }
+    then();
+  };
+  if (engineField) {
+    engineField.el.addEventListener('change', () => {
+      pending = null;
+      hideEngineNote();
+      const opt = engines.find((e) => e.kind === engineField.el.value);
+      performance.setMemory(opt?.memory_choices?.length ? opt.memory_choices : MEM, opt?.default_memory_mb || 6144);
+      disk.setFixed(!!opt && !opt.disk?.grow);
+    });
+  }
   // language and time zone: none here, the server sets both once from Windows (ModAVD/ModAVD#372)
   const box = errorBox();
   const ok = h('button', { class: 'btn btn-primary', type: 'submit' }, icon('plus'), h('span', { text: t('新建') }));
@@ -216,41 +326,72 @@ export function openCreate() {
     body: h('div', { class: 'dlg-body' }, h('div', { class: 'fields' },
       inputRow(t('名称'), title, titleHint),
       free.length > 1 && inputRow(t('数量'), count, countHint),
+      engineField && inputRow(t('引擎'), engineField.el, hint(t('新引擎还是预览功能，可选的项目较少。'), 'c-engine-h')),
       performance.row,
       display.row,
-      disk.rows), box),
+      disk.rows), engineNote, box),
     actions: { ok },
     onSubmit() {
-      const d = disk.value();
-      if (d === null) return;
-      const n = free.length > 1 ? Number(count.value) : 1;
-      if (!Number.isInteger(n) || n < 1 || n > free.length) {
-        attr(count, 'aria-invalid', true);
-        countHint.textContent = t('要填 1–{n} 之间的整数', { n: free.length });
-        count.focus();
+      if (engineChecking) return;
+      // Only a fresh press reads the form. The press after a download (pending) continues from the snapshot of
+      // the press that started the download: same engine, same fields, though the form was never re-read.
+      let snap = pending;
+      if (!snap) {
+        const d = disk.value();
+        if (d === null) return;
+        const n = free.length > 1 ? Number(count.value) : 1;
+        if (!Number.isInteger(n) || n < 1 || n > free.length) {
+          attr(count, 'aria-invalid', true);
+          countHint.textContent = t('要填 1–{n} 之间的整数', { n: free.length });
+          count.focus();
+          return;
+        }
+        snap = {
+          engine: engineField && engineField.el.value !== 'classic' ? engineField.el.value : '',
+          title: title.value.trim() || undefined,
+          count: n,
+          disk: d,
+          performance: performance.values(),
+          display: display.values(),
+        };
+      }
+      const create = () => {
+        pending = null;
+        return submit(ctl, ok, t('正在新建…'), box, async () => {
+          const { resolution, dpi, orientation } = snap.display;
+          // a job: the setup boots the instance headless for a few minutes; its card shows the progress
+          const res = await api.post('/api/instances', {
+            ...snap.performance,
+            ...(snap.engine ? { engine: snap.engine } : {}),
+            title: snap.title,
+            // no size: 自动扩盘
+            resolution, dpi,
+            orientation: orientation === 'portrait' ? 'portrait' : undefined, data_partition_gb: snap.disk.auto ? undefined : snap.disk.gb,
+            count: snap.count > 1 ? snap.count : undefined,
+          });
+          // several: a job each, run one after another by the server (the later ones wait in 问题反馈's 最近任务)
+          for (const job of res.jobs || [res]) {
+            A.onJob(job);
+            S.watch.add(job.id);
+          }
+          if (res.jobs) return { title: t('正在依次新建 {n} 台实例', { n: res.jobs.length }), text: t('按编号一台做完再建下一台，每台{time}；进度在「问题反馈」的最近任务里，关掉窗口也会在后台做完。', { time: CREATE_TIME }) };
+          return { title: t('正在新建实例 {index}', { index: res.index }), text: t('后台无头开机做完初始化后关机，{time}；关掉窗口也会在后台做完。', { time: CREATE_TIME }) };
+        });
+      };
+      if (!snap.engine) {
+        hideEngineNote();
+        create();
         return;
       }
-      submit(ctl, ok, t('正在新建…'), box, async () => {
-        const { resolution, dpi, orientation } = display.values();
-        // a job: the setup boots the instance headless for a few minutes; its card shows the progress
-        const res = await api.post('/api/instances', {
-          ...performance.values(),
-          title: title.value.trim() || undefined,
-          // no size: 自动扩盘
-          resolution, dpi,
-          orientation: orientation === 'portrait' ? 'portrait' : undefined, data_partition_gb: d.auto ? undefined : d.gb,
-          count: n > 1 ? n : undefined,
-        });
-        // several: a job each, run one after another by the server (the later ones wait in 问题反馈's 最近任务)
-        for (const job of res.jobs || [res]) {
-          A.onJob(job);
-          S.watch.add(job.id);
-        }
-        if (res.jobs) return { title: t('正在依次新建 {n} 台实例', { n: res.jobs.length }), text: t('按编号一台做完再建下一台，每台{time}；进度在「问题反馈」的最近任务里，关掉窗口也会在后台做完。', { time: CREATE_TIME }) };
-        return { title: t('正在新建实例 {index}', { index: res.index }), text: t('后台无头开机做完初始化后关机，{time}；关掉窗口也会在后台做完。', { time: CREATE_TIME }) };
-      });
+      pending = snap;
+      void checkEngine(snap, create);
     },
   });
+  // An edit after the answer drops the pending choice: the note (and its download) goes, and the next 新建 takes a
+  // fresh snapshot of the form as it is then. Closing the dialog drops it too (the in-flight check sees closed).
+  ctl.form.addEventListener('input', () => { pending = null; hideEngineNote(); });
+  ctl.form.addEventListener('change', () => { pending = null; hideEngineNote(); });
+  ctl.onClose.push(() => { pending = null; });
 }
 
 // ---- settings
@@ -272,11 +413,17 @@ export function openSettings(i, field) {
   const boss = bossKeyField(inst0.boss_key || '', () => dirty());
   const runNote = h('div', { class: 'note-box tone-warn', role: 'status' }, icon('info'), h('span', { text: t('实例运行中，内存、CPU、帧率、分辨率、DPI、数据盘和声音在下次开机生效。诊断设置立即生效。') }));
   const kv = h('dl', { class: 'kv' });
+  // What the engine can do (InstanceInfo.engine_caps). null for the classic engine, and with the preview switch off:
+  // the drawer is then exactly what it was.
+  const caps = previewEngines() && inst0.engine_caps ? inst0.engine_caps : null;
+  // No data disk changes for an engine without them (the size, 自动扩盘): the field is not shown at all.
+  const diskEditable = !caps || caps.disk.grow;
   const diskAuto0 = cfg.data_disk_mode !== 'manual';
   const diskGB0 = cfg.data_partition_gb || 16;
   // the size can only grow
   const disk = diskField('s', cfg.data_disk_mode, diskGB0, Math.max(16, diskGB0));
-  const performance = performanceFields('s', cfg);
+  if (!diskEditable) for (const row of disk.rows) row.hidden = true;
+  const performance = performanceFields('s', cfg, caps?.memory_choices?.length ? caps.memory_choices : MEM);
   const display = displayFields('s', cfg);
   // language and time zone are Android's own after the first boot: no fields here (ModAVD/ModAVD#372)
   const box = errorBox();
@@ -316,9 +463,11 @@ export function openSettings(i, field) {
     if (boss.changed()) out.boss_key = boss.value();
     Object.assign(out, performance.changes(), display.changes());
     // 自动扩盘 or a size; an invalid size is no change yet (saving shows the error)
-    const d = disk.value(true);
-    if (d && d.auto && !diskAuto0) out.data_disk_auto = true;
-    else if (d && !d.auto && (diskAuto0 || d.gb !== diskGB0)) out.data_partition_gb = d.gb;
+    if (diskEditable) {
+      const d = disk.value(true);
+      if (d && d.auto && !diskAuto0) out.data_disk_auto = true;
+      else if (d && !d.auto && (diskAuto0 || d.gb !== diskGB0)) out.data_partition_gb = d.gb;
+    }
     return out;
   }
   function dirty() {
@@ -331,7 +480,7 @@ export function openSettings(i, field) {
 
   async function saveSettings() {
     if (ctl.busy || save.getAttribute('aria-disabled') === 'true') return;
-    if (disk.value() === null) return;
+    if (diskEditable && disk.value() === null) return;
     const pending = changes();
     if (pending.diagnostics === false) {
       ctl.busy = true;

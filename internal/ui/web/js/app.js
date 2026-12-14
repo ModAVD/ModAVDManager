@@ -4,9 +4,11 @@ import { t, translateStatic } from './i18n.js'; // first: it loads the locale (a
 import { h, icon, btn, setText, attr, hydrateIcons } from './dom.js';
 import { S, update, subscribe } from './store.js';
 import { api, connectEvents } from './api.js';
-import { initUI } from './ui.js';
+import { initUI, toast } from './ui.js';
 import { initGrid, renderGrid, viewState, setView } from './cards.js';
+import { setBootGateOpeners } from './bootgate.js';
 import { openCreate, openSettings, openDelete, openDeleteMany } from './forms.js';
+import { openComponentFetch } from './diagnostics.js';
 import { openProxy } from './proxy.js';
 import { runCheck, openFeedback, openComponents, openActivity, renderComponentsChip, renderFeedbackChip } from './panels.js';
 import { openViewer, openLogs } from './viewer.js';
@@ -85,6 +87,8 @@ addEventListener('keydown', (e) => { if (NAV_KEYS.has(e.key)) document.documentE
 addEventListener('pointerdown', () => document.documentElement.classList.remove('kbd'), true);
 
 initUI();
+// a blocked 开机's way out (bootgate.js): the 组件 page, the new engine's download, or a toast
+setBootGateOpeners({ openComponents, openComponentFetch, toast });
 initGrid($('grid'));
 // ---- 卡片 / 列表 (?view= for screenshots, not remembered)
 radioRow($('viewSeg'), (v, remember) => {
@@ -96,7 +100,8 @@ radioRow($('viewSeg'), (v, remember) => {
 $('compChip').onclick = () => openComponents();
 $('feedbackChip').onclick = () => openFeedback();
 $('updChip').onclick = () => openManagerSettings();
-$('createBtn').onclick = $('emptyCreate').onclick = openCreate;
+const openCreateInstance = () => openCreate({ fetch: openComponentFetch });
+$('createBtn').onclick = $('emptyCreate').onclick = openCreateInstance;
 $('deleteManyBtn').onclick = () => openDeleteMany();
 $('arrangeBtn').onclick = async () => {
   const button = $('arrangeBtn');
@@ -181,7 +186,7 @@ function render() {
     opened = true;
     const [k, a] = (params.get('open') || '').split(':');
     const i = Number(a);
-    const fn = { create: openCreate, components: () => openComponents(), check: () => openComponents(), activity: () => openActivity(), update: () => openManagerSettings('update'), feedback: () => openFeedback(), settings: () => openSettings(i), delete: () => openDelete(i),
+    const fn = { create: openCreateInstance, components: () => openComponents(), check: () => openComponents(), activity: () => openActivity(), update: () => openManagerSettings('update'), feedback: () => openFeedback(), settings: () => openSettings(i), delete: () => openDelete(i),
       proxy: () => openProxy(i), viewer: () => openViewer(i), logs: () => openLogs(i, params.get('kind')) }[k];
     if (fn) setTimeout(fn, 30);
   }

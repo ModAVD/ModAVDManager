@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -79,6 +80,10 @@ func TestCreateNextRunsSetup(t *testing.T) {
 	}
 	if v, _ := m.Root.InstanceMeta(info.Index).Get("engine").Str(); v != "next" {
 		t.Errorf("engine key = %q", v)
+	}
+	if c := info.EngineCaps; c == nil || !c.Known || c.Bridge || c.PlayStore || c.KernelSU || c.GuestLibPatches ||
+		c.Disk.Compact || c.Disk.Grow || c.Keymap {
+		t.Errorf("engine caps = %+v, want the new engine's (no optional feature)", c)
 	}
 	entries, err := os.ReadDir(info.Path)
 	if err != nil {
@@ -274,5 +279,36 @@ func TestInvalidEngineEntriesRefused(t *testing.T) {
 	}
 	if got.Engine != string(engine.Unknown) {
 		t.Errorf("listed engine = %q, want %q (never classic)", got.Engine, engine.Unknown)
+	}
+	if c := got.EngineCaps; c == nil || c.Known || c.Bridge || c.PlayStore || c.KernelSU || c.Disk.Compact {
+		t.Errorf("listed engine caps = %+v, want an unclear engine with nothing", c)
+	}
+}
+
+// TestRootInfoEngines: the create form's engine list is there only with the
+// preview switch on, and only where this host can run the engine.
+func TestRootInfoEngines(t *testing.T) {
+	m := New(managerTestRoot(t, 1), nil)
+	t.Setenv(engine.PreviewEnv, "")
+	if got := m.RootInfo().Engines; got != nil {
+		t.Errorf("preview off: Engines = %+v, want none", got)
+	}
+	t.Setenv(engine.PreviewEnv, "1")
+	info := m.RootInfo()
+	if !info.PreviewEngines {
+		t.Fatal("preview on: PreviewEngines is false")
+	}
+	_, hostOK := engine.For(engine.Next)
+	if !hostOK {
+		if info.Engines != nil {
+			t.Errorf("host cannot run the new engine: Engines = %+v, want none", info.Engines)
+		}
+		return
+	}
+	if len(info.Engines) != 1 || info.Engines[0].Kind != string(engine.Next) {
+		t.Fatalf("Engines = %+v, want the new engine", info.Engines)
+	}
+	if c := info.Engines[0].EngineCaps; !c.Known || c.Bridge || !slices.Equal(c.MemoryChoices, []int{3072, 4096, 6144}) {
+		t.Errorf("new engine option = %+v", c)
 	}
 }

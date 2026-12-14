@@ -75,3 +75,9 @@ export function ksuOffered() {
   const k = S.components && S.components.kernelsu;
   return !!(k && k.install_supported && (k.ready || k.download_available));
 }
+
+// The new engine's entry points in the page are behind the preview switch (RootInfo.preview_engines): with it off
+// nothing new is shown and nothing new is sent, and the page is what it was.
+export function previewEngines() {
+  return !!(S.list && S.list.preview_engines);
+}

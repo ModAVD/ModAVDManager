@@ -17,7 +17,7 @@
 
 ## 错误
 
-HTTP 4xx / 5xx，体为 `{"error":{"code":"…","message":"…","advice":"…","details":{…}}}`。`code` 是 `internal/errs` 的错误码。`details` 只在有额外的机读信息时出现，例如开机失败时的客体现场目录 `boot_diag_dir`，或应用安装器离线恢复已备份覆盖层时的 `overlay_backup_dir`。任务（jobs）的 `error` 使用相同结构。命令行 `bridge <i> recover-installer --json` 成功且有备份时，`BridgeResult` 也包含可选的 `overlay_backup_dir`。状态码：
+HTTP 4xx / 5xx，体为 `{"error":{"code":"…","message":"…","advice":"…","details":{…}}}`。`code` 是 `internal/errs` 的错误码。`details` 只在有额外的机读信息时出现，例如开机失败时的客体现场目录 `boot_diag_dir`，应用安装器离线恢复已备份覆盖层时的 `overlay_backup_dir`，或新引擎的新建 / 开机缺组件时的 `missing_components`（逗号分开的组件 ID，如 `system-image`、`emulator`：前者可以下载，后者只能换整包）。任务（jobs）的 `error` 使用相同结构。命令行 `bridge <i> recover-installer --json` 成功且有备份时，`BridgeResult` 也包含可选的 `overlay_backup_dir`。状态码：
 
 | code | HTTP |
 | --- | --- |
@@ -70,7 +70,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | PUT | `/api/theme` | `{preference: "system"\|"light"\|"dark"}` | 同上；记进这个 Windows 用户的 `%LOCALAPPDATA%\ModAVD\theme.json`。之后开的实例（管理器、命令行、AUTO-MAS 通过命令行开的都算）启动模拟器时带上 `MODAVD_THEME=<它>`，模拟器标题栏和开机遮罩画的标题栏按它配色；已经开着的实例下次开机才换 |
 | GET | `/api/instances` | | `ListResult` |
 | GET | `/api/instances/{i}` | | `InstanceInfo` |
-| POST | `/api/instances` | `{title?, index?, count?, memory_mb?, cpu?, data_partition_gb?, fps?, resolution?, dpi?, orientation?: string, language?: string, time_zone?: string}` | 202 `Job`（`kind` 是 `create`：不给 `data_partition_gb` 是自动扩盘（256 GB），给了是指定大小；后台开机做完初始化再关机，要几分钟；没给 `index` 时服务端先选好编号，`Job.index` 就是新实例的；结果是 `InstanceInfo`）。新建的实例不带 Google Play 商店（没有 `play_store` 字段，给了回 400），要的话建好后用下面的 `playstore-install`。`count` 是一次建几台（1–9，不给是 1，不能和 `index` 一起给）：大于 1 时服务端先取好这么多个空闲编号（不够就 409 `busy`，一台不建），每台当场开一个 `create` 任务，回 202 `{jobs: [Job…]}`；任务按编号一台做完再做下一台（排着的 `progress.step` 是 `queued`，可以单独取消），每台开建前查实例所在盘的剩余空间，不够那一台失败（`precheck_failed`）；`title` 后面加序号（`T 1`、`T 2`…）；一台失败或取消不影响别的。`fps` 只有 15 / 30 / 60 三档，给了别的值不报错，落到往下最近的一档（1–14 取 15，高于 60 取 60），日志里记一行 |
+| POST | `/api/instances` | `{title?, index?, count?, engine?, memory_mb?, cpu?, data_partition_gb?, fps?, resolution?, dpi?, orientation?: string, language?: string, time_zone?: string}` | 202 `Job`（`kind` 是 `create`：不给 `data_partition_gb` 是自动扩盘（256 GB），给了是指定大小；后台开机做完初始化再关机，要几分钟；没给 `index` 时服务端先选好编号，`Job.index` 就是新实例的；结果是 `InstanceInfo`）。`engine` 是 `classic`（默认）或 `next`（新引擎，要预览开关，见下「引擎」；实例的引擎建好后不能改）。新建的实例不带 Google Play 商店（没有 `play_store` 字段，给了回 400），要的话建好后用下面的 `playstore-install`。`count` 是一次建几台（1–9，不给是 1，不能和 `index` 一起给）：大于 1 时服务端先取好这么多个空闲编号（不够就 409 `busy`，一台不建），每台当场开一个 `create` 任务，回 202 `{jobs: [Job…]}`；任务按编号一台做完再做下一台（排着的 `progress.step` 是 `queued`，可以单独取消），每台开建前查实例所在盘的剩余空间，不够那一台失败（`precheck_failed`）；`title` 后面加序号（`T 1`、`T 2`…）；一台失败或取消不影响别的。`fps` 只有 15 / 30 / 60 三档，给了别的值不报错，落到往下最近的一档（1–14 取 15，高于 60 取 60），日志里记一行 |
 | PATCH | `/api/instances/{i}` | `{title?, memory_mb?, cpu?, fps?, resolution?, dpi?, orientation?: string, data_partition_gb?, data_disk_auto?: bool, diagnostics?: bool, sound?: string, app_keepalive?: bool, boss_key?: string, language?: string, time_zone?: string}` | `UpdateResult`；诊断和老板键立即生效，普通配置（包括 `sound` 和 `app_keepalive`）下次开机生效。`sound` 是 `always`（一直开启）、`window`（只在带窗口时开启，无头开机不带声卡）或 `off`（不开启，默认）；老调用方的 `true` / `false` 照旧认，分别等于 `always` / `off`。结果的 `config.sound` 和 `applied.sound` 是这三个字符串之一。`data_partition_gb` 把数据盘改成指定大小（只能改大），`data_disk_auto: true` 改成自动扩盘，两个不能同时给。给了 `boss_key` 时多一个 `boss_key_taken`（bool）：新键当场试注册过，被别的程序占着是 `true`（见下「老板键和托盘」）。`fps` 不在 15 / 30 / 60 三档里时同新建一样落到一档，`warnings` 里说明 |
 | GET | `/api/instances/{i}/diagnostics/preview` | | `{"index","files","bytes"}`：关闭诊断时预计清理的份数、字节，不改配置、不删文件 |
 | DELETE | `/api/instances/{i}?confirm=1` | 不带 `confirm=1` 回 400 `usage` | `DeleteResult` |
@@ -99,11 +99,11 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | GET | `/api/proxy/suggest` | | `{"server","notes"}`：这台电脑的代理设置（同 `modavd proxy --server auto`），换成实例里看到的地址，设置没说是 SOCKS5 时探测协议；`notes` 说取自哪里。没设代理回 502 `proxy_unavailable` |
 | POST | `/api/proxy/probe` | `{server}` | `{"server","host_addr","kind","udp","udp_error","notes"}`：在这台电脑上探测这个地址：是 SOCKS5 还是 HTTP 代理，SOCKS5 再经它发一个 DNS 查询试 UDP。`server` 换成实例里看到的地址（`127.0.0.1`、`localhost` 记成 `10.0.2.2`），协议换成探测到的，`notes` 说改了什么。连不上回 502 `proxy_unavailable` |
 | POST | `/api/open` | `{what: "root"\|"logs"\|"instance"\|"collect-info"\|"homepage", index?, job?}` | `{}`，在资源管理器里打开；`homepage` 用系统默认浏览器打开写死在后端的项目主页（只在 Windows 上，其他平台返回 `unsupported`）；`collect-info` 打开那个做完了的收集问题信息任务（`job` 是任务 id）生成的问题包所在的文件夹，不接受页面给的路径 |
-| GET | `/api/components` | | `{"root","components":[…],"play_store":PlayStoreStatus}`：组件状态；`components` 最后一项是可选的 Google Play 商店的概要（`id` 为 `play-store`，`optional: true`，五个文件都在就是 `installed`），`play_store` 是它的细节，见下 |
+| GET | `/api/components` | 可选查询参数 `engine` | `{"root","components":[…],"play_store":PlayStoreStatus}`：组件状态；`components` 最后一项是可选的 Google Play 商店的概要（`id` 为 `play-store`，`optional: true`，五个文件都在就是 `installed`），`play_store` 是它的细节，见下。`engine=next` 时 `components` 换为新引擎的组件表（多一个 `engine: "next"`，见下「引擎」）；不带参数时和以前完全一样 |
 | GET | `/api/components/license` | `?source=auto\|googledownloads_cn\|tencent\|google\|custom&mirror_urls=…`（可重复；不带时用保存的下载源） | `{"license":"全文","license_source":"镜像来源","license_sha256":"全文的 SHA-256"}`：从这个下载源取的许可协议，和补全时取的是同一份；不下载组件 |
 | GET | `/api/components/source` | | 当前组件下载源：`source` 为 `auto`、内置镜像 ID 或 `custom`，以及 `mirror_urls`、`configured` |
 | PUT | `/api/components/source` | `{"source":"auto"\|"googledownloads_cn"\|"tencent"\|"google"\|"custom", "mirror_urls":[...]}` | 保存当前用户的组件下载源；自定义地址只接受 HTTP(S) 目录 |
-| POST | `/api/components/fetch` | `{"accept_license":true, "license_sha256":"…", "source"?:..., "mirror_urls"?:[...]}`（`accept_license` 必须明确为 `true`；`license_sha256` 是看过的那份许可协议的，取自上面的接口，同一个下载源） | 202 `Job`（`kind` 是 `components`，根任务，`index` 为 `-1`）。不带 `source` / `mirror_urls` 时用保存的下载源。后台取到的许可协议和 `license_sha256` 对不上时，任务以 `components_rejected` 失败，什么也不下。`"play_store": true` 再补全可选的 Google Play 商店：根目录还没有五个文件时下 Google Play 版系统镜像（约 1.5 GB），取出五个文件后压缩包和解出的 `system.img` 都删掉，只留这五个；已经有了（下载的或导入的）就跳过 |
+| POST | `/api/components/fetch` | `{"accept_license":true, "license_sha256":"…", "source"?:..., "mirror_urls"?:[...], "engine"?: "classic"\|"next"}`（`accept_license` 必须明确为 `true`；`license_sha256` 是看过的那份许可协议的，取自上面的接口，同一个下载源） | 202 `Job`（`kind` 是 `components`，根任务，`index` 为 `-1`）。不带 `source` / `mirror_urls` 时用保存的下载源。后台取到的许可协议和 `license_sha256` 对不上时，任务以 `components_rejected` 失败，什么也不下。`"play_store": true` 再补全可选的 Google Play 商店：根目录还没有五个文件时下 Google Play 版系统镜像（约 1.5 GB），取出五个文件后压缩包和解出的 `system.img` 都删掉，只留这五个；已经有了（下载的或导入的）就跳过。`engine` 为 `next` 时补全新引擎的组件（API 37 系统镜像，约 2 GB）：要预览开关开着（关着回 422 `unsupported`），`play_store` 不适用；进度、取消和别的补全一样。不带或为 `classic` 时行为和以前一样 |
 | POST | `/api/components/import-playstore` | `multipart/form-data`，文件字段 `file`，每个文件一个（1–8 个）：Google 官方的 Google Play 版镜像压缩包 `x86_64-34_r14.zip`，或者那五个文件本身（文件名都不限） | 202 `Job`（`kind` 是 `playstore-import`，根任务，`index` 为 `-1`）：「使用我自己的文件」。不下载、不问许可协议。服务端把上传存到临时文件夹，任务结束删掉；任务按大小认出每个文件，压缩包核对 Google 仓库清单的大小和 SHA-1，五个文件各自核对写死的大小和 SHA-256；结果是 `PlayStoreImportResult`。上传本身不对时立即回 400：不是 multipart 是 `usage`，没有 `file` 字段是 `usage`，空文件、超过 8 个、单个比压缩包还大是 `invalid_argument`。文件被拒收时任务以 `components_rejected` 失败，什么也不改，`details.reason`：`unknown_file`（大小既不是压缩包也不是五个文件之一）、`mismatch`（大小对上了、哈希对不上）、`incomplete`（只给了一部分，根目录里又没有其余的）；另一个补全或导入在跑是 409 `busy`；空间不够 422 `precheck_failed` |
 | POST | `/api/windows/arrange` | | `{count}`，按实例编号平铺当前虚拟桌面上可见、未最小化的模拟器主窗口。每个显示器独立排列，`count` 是已提交移动的窗口数。仅 Windows 支持，其他平台返回 422 `unsupported` |
 | GET | `/api/diag/recent-instances` | | `{instances: [...]}`：列出本目录最近七天有开机日志或开机失败现场的实例编号 |
@@ -130,7 +130,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 - `InstanceInfo.busy` 为 `stopping` 时，`closing_itself: true` 表示没有 modavd 在关它（没人拿着关机锁），只是客体查不到、又没有开机在做：关了窗口、安卓里关机，或者模拟器卡住了（卡死不再让它崩掉以后，卡多久就一直这样，ModAVD/ModAVD#352）。页面这时「强制关机」照样能点；有 modavd 在关（这个管理器、命令行或别的进程）时没有这个字段，「强制关机」是灰的。
 - `InstanceInfo` 带 `diagnostics: bool`，开启时带 `diagnostics_since`。PATCH 修改诊断时，`UpdateResult` 带 `diagnostics_cleanup: {files, bytes}`，只报实际删除量。关闭预览包含重新加入普通全根目录 1 GiB 池后需淘汰的其它普通实例旧日志；活跃文件不在预览和删除范围内。预览和提交之间现场可能变化，页面以提交结果为准。关闭部分失败时开关已保存为关，再次提交 `diagnostics: false` 会继续清理和客体恢复。
 - 诊断设置成功但宿主 logcat 由外部程序采集时，`UpdateResult.warnings` 说明未接管；不结束外部进程，也不等待它切换后才返回。前端显示该提示。
-- 电脑检查查的是这台电脑和这个根目录，所有实例共用一份结果，不查内存（模拟器分不到内存时开机报 `insufficient_memory`）。结果会缓存，`refresh=1` 重新执行硬件加速和图形检查。`ready` 为 `false` 时所有实例都开不了机；macOS 无法确认的阻断项也视为未通过。页面不在主页上弹横幅，而是让顶栏的「组件」入口变红、一明一暗地闪，点开就是检查结果、必需组件和「补全组件」（还有可选组件）；地址带 `?open=components` 时直接打开它，旧的 `?open=check` 也一样。
+- 电脑检查查的是这台电脑和这个根目录，所有实例共用一份结果，不查内存（模拟器分不到内存时开机报 `insufficient_memory`）。结果会缓存，`refresh=1` 重新执行硬件加速和图形检查。`ready` 是经典引擎的结论（`false` 时经典实例开不了机）；预览开关开着时结果里还有 `engine_checks`，每种引擎一条 `{kind, ready, missing}`，`missing` 是缺的必需组件 id（`system-image`、`emulator`、`platform-tools` …），页面按实例自己的引擎看它那条。macOS 无法确认的阻断项也视为未通过。页面不在主页上弹横幅，而是让顶栏的「组件」入口变红、一明一暗地闪，点开就是检查结果、必需组件和「补全组件」（还有可选组件）；地址带 `?open=components` 时直接打开它，旧的 `?open=check` 也一样。
 
 ### 存储用量 `/api/usage`
 
@@ -224,6 +224,17 @@ Apple Silicon macOS 的组件下载/导入使用 API35 Google Play ARM64 r9，�
 - `GLES32Result`（`gles32-on` / `gles32-off` 任务的结果，同 `modavd gles32 <i> … --json`）：`{"index","action","state","enabled","prop","restarted","stopped","notes","warnings"}`；`state` 是做完后客体里的情况：`on`（行在，客体报 196610）、`off`（行不在，客体不报 196610），还有没冷启动完的 `pending-on` / `pending-off`；`prop` 是客体的 `ro.opengles.version`；`notes` 在实例装着 Play 商店时有一条：商店会记着旧的设备信息，要到 设置 → 应用 → Google Play 商店 → 存储 清除数据（账号不会退出）。
 - `InstanceInfo.gles32`（bool）：开关的记录（`mas-avd.json` 的 `gles32`；不问客体）。界面据此在「更多操作」里显示「开启 / 关闭报告 GLES 3.2（实验）」；`bridge` 为 `off` 的实例开不了（会回 `gles32_no_bridge`），已经开着的仍可关。
 - 页面选文件和装 APK 一样：`<input type="file">`（可多选），每个文件追加一个 `file` 字段，用 `FormData` 发 `multipart/form-data`。
+
+### 引擎（新引擎预览）
+
+新引擎是预览功能：`RootInfo.preview_engines` 为 `true` 时页面才显示它的入口（环境变量 `MODAVD_PREVIEW_ENGINES` 打开；服务端在命令行、HTTP、MCP 上都检查）。预览关着时下面这些字段都不出现，页面和经典实例的 JSON 与以前一样；带引擎参数的接口也回 422 `unsupported`。
+
+- `RootInfo.engines`：新建表单可以选的引擎（现在只有 `next`），每项是 `{kind, known, boot, resume, bridge, play_store, kernelsu, guest_lib_patches, disk:{info,compact,trim,download_disk,grow}, keymap, memory_choices, default_memory_mb}`。`memory_choices` 是它的内存档位（新引擎 3072 / 4096 / 6144，默认 6144）。
+- `InstanceInfo.engine`：`next` 是新引擎；没有这个字段是经典引擎。不认识的字符串照原样给出，键在但不对（不是字符串）时是 `unknown`（引擎不明：不能开机、新建、改设置或碰磁盘，只能列出、看信息和删除）。
+- `InstanceInfo.engine_caps`：这台实例的引擎能做什么，字段同 `RootInfo.engines` 的一项（不含 `kind`）。页面据此不显示引擎做不到的菜单项（执行桥、商店、KernelSU、磁盘工具、按键映射等），而不是显示了再报错：卡片和列表的主按钮、画面点击、「更多」菜单用同一份能力判断。`boot` 是这一版后端能不能开机，`resume` 是能不能恢复初始化（重试初始化），两者都是后端的实际判断（新引擎的开机还在接）；`known` 为 `false` 时都不能，只有查看、打开目录和删除照旧。
+- `GET /api/components?engine=next`：新引擎那一套组件（它的启动器、API 37 系统镜像、平台工具），每项同经典的 `components`（`id`、`name`、`installed` 等），并带 `engine: "next"`。新建表单在提交新引擎的新建前用它：`emulator` 没装、不是自编版或太旧时只提示重新安装或更新整包，不给下载；只缺 Google 的组件时给「下载 API 37 镜像」。预览开关关着回 422 `unsupported`。
+- `POST /api/components/fetch` 的 `engine: "next"`：补全新引擎的组件，见上表；进度、取消沿用补全任务。
+- 新引擎的新建、开机返回 `not_ready` 时，`error.details.missing_components` 说明缺的是哪一部分（见「错误」）：有 `system-image` 可以去补全，页面给下载入口；有 `emulator` 只能重新安装或更新整包。页面不会把人导到经典的组件页。
 
 ### 数据盘 `InstanceConfig.data_disk_mode`、`InstanceInfo.data_space`
 

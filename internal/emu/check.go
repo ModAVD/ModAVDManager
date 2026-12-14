@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -50,11 +51,19 @@ const (
 // Check runs all host checks (path, components, emulator, acceleration, vulkan, disk).
 func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, error) {
 	comps := m.Root.Components()
+	preview := engine.PreviewEnabled()
 
-	// The two slow ones (a child process each) run side by side, like AUTO-MAS run_prechecks.
-	var accel, vulkan CheckItem
+	// The slow ones (a child process each) run side by side, like AUTO-MAS run_prechecks.
+	// The acceleration probe is per engine (its own launcher, its own cache entry, as
+	// in precheckBeforeLaunch): the classic result is the check's own item, and with
+	// the preview switch on the new engine is probed too, so neither engine's result
+	// decides for the other. With the switch off nothing extra runs.
+	var accel, nextAccel, vulkan CheckItem
 	var wg sync.WaitGroup
 	wg.Go(func() { accel = m.accelerationItem(ctx, !opt.Refresh, engine.Classic) })
+	if preview {
+		wg.Go(func() { nextAccel = m.accelerationItem(ctx, !opt.Refresh, engine.Next) })
+	}
 	wg.Go(func() { vulkan = m.graphicsItem(ctx, !opt.Refresh) })
 	wg.Wait()
 	if err := ctxErr(ctx); err != nil {
@@ -77,7 +86,68 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 	if _, failed := firstBlockingFailure(items); failed {
 		res.Ready = false
 	}
+	// The page judges each instance by its engine: with the preview switch off there
+	// is only the classic one and the JSON stays as it was.
+	if res.PreviewEngines {
+		res.EngineChecks = m.engineChecks(items, map[engine.Kind]CheckItem{
+			engine.Classic: accel,
+			engine.Next:    nextAccel,
+		})
+	}
 	return res, nil
+}
+
+// engineChecks is each engine's boot gate for the page, next to the root's one
+// check: the common items (path, ports, disk …) plus that engine's components,
+// emulator and acceleration, judged as a boot of it would be. accel is each
+// engine's own acceleration item, from the same per-engine probe and cache as
+// precheckBeforeLaunch, so one launcher's failure never blocks the other engine.
+// The classic entry has the same verdict as CheckResult.Ready.
+func (m *Manager) engineChecks(items []CheckItem, accel map[engine.Kind]CheckItem) []EngineCheck {
+	common := make([]CheckItem, 0, len(items))
+	for _, it := range items {
+		// these are about one engine's own files or launcher; each engine gets its own below
+		if it.ID != "components" && it.ID != "emulator" && it.ID != "acceleration" {
+			common = append(common, it)
+		}
+	}
+	var out []EngineCheck
+	for _, k := range []engine.Kind{engine.Classic, engine.Next} {
+		comps := componentsFor(m.Root, k)
+		own := make([]CheckItem, 0, len(common)+1)
+		own = append(own, common...)
+		if it, ok := accel[k]; ok {
+			own = append(own, it)
+		}
+		out = append(out, engineCheck(k, comps, platformEmulatorItem(m.emulatorFactsFor(k)), own,
+			func(missing []string) string { return m.missingAdviceFor(k, missing) }))
+	}
+	return out
+}
+
+// engineCheck is one engine's boot gate: the common items, its components and its emulator.
+func engineCheck(k engine.Kind, comps []root.ComponentStatus, emuItem CheckItem, common []CheckItem,
+	advice func([]string) string) EngineCheck {
+	e := EngineCheck{Kind: string(k), Ready: true, Missing: missingComponentIDs(comps)}
+	items := make([]CheckItem, 0, len(common)+2)
+	items = append(items, common...)
+	items = append(items, componentsItem(comps, advice), emuItem)
+	if _, failed := firstBlockingFailure(items); failed {
+		e.Ready = false
+	}
+	return e
+}
+
+// missingComponentIDs names the required components that are not installed, in the
+// engine's table order.
+func missingComponentIDs(comps []root.ComponentStatus) []string {
+	var ids []string
+	for _, c := range comps {
+		if !c.Optional && !c.Installed {
+			ids = append(ids, c.ID)
+		}
+	}
+	return ids
 }
 
 // ComponentStatuses is root's component list in the JSON shape of check's "components" (every field always present),
@@ -492,11 +562,19 @@ type accelCacheEntry struct {
 }
 
 func (m *Manager) accelerationItem(ctx context.Context, useCache bool, k engine.Kind) CheckItem {
-	exe := m.Root.EmulatorExe()
-	if k == engine.Next {
-		exe = launcherExe(m.Root, k)
-	}
+	spec, _ := engine.For(k)
+	exe := m.accelCheckExe(spec)
 	if !fileOrDirExists(exe) {
+		if spec.AccelCheck.Exe != spec.Launcher {
+			// A probe that is its own program (the new engine's
+			// emulator-check.exe) missing is an incomplete package, not a
+			// hardware virtualization problem.
+			return CheckItem{
+				ID: "acceleration", Title: "硬件虚拟化", OK: checkOK(false), Blocking: true,
+				Reason: fmt.Sprintf("%s目录里没有 %s，包不完整", spec.Name, spec.AccelCheck.Exe),
+				Advice: root.NextPackageAdvice,
+			}
+		}
 		return CheckItem{ID: "acceleration", Title: "硬件虚拟化", OK: nil, Blocking: true, Reason: "模拟器组件还没装好，装好后再检查"}
 	}
 	res := m.checkAcceleration(ctx, useCache, k)
@@ -505,10 +583,16 @@ func (m *Manager) accelerationItem(ctx context.Context, useCache bool, k engine.
 	return accelItem(res, summary)
 }
 
+// accelCheckExe is spec's probe program: <sdk>\emulator\<Dir>\<Exe>.
+func (m *Manager) accelCheckExe(spec engine.Spec) string {
+	return filepath.Join(m.Root.RuntimeSDK(), "emulator", spec.Dir, spec.AccelCheck.Exe)
+}
+
 func accelItem(res accelResult, summary string) CheckItem {
 	if res.OK {
 		return CheckItem{ID: "acceleration", Title: "硬件虚拟化", OK: checkOK(true), Blocking: true, Reason: accelOKText(summary)}
 	}
+	summary = accelFailureSummary(res.Detail, summary)
 	if summary == "" {
 		summary = "无输出"
 	}
@@ -524,8 +608,13 @@ func accelItem(res accelResult, summary string) CheckItem {
 	}
 }
 
-// checkAcceleration is `emulator.exe -accel-check` (AUTO-MAS check_acceleration), cached per root for 120 s: it runs
-// before every boot, but several boots within seconds need not start it again.
+// accelCommandContext builds the probe's command; tests replace it with a
+// stand-in process so no emulator is started.
+var accelCommandContext = exec.CommandContext
+
+// checkAcceleration is the engine's acceleration probe (the classic launcher's -accel-check, AUTO-MAS
+// check_acceleration; the new engine's emulator-check.exe accel), cached per root and engine for 120 s: it runs before
+// every boot, but several boots within seconds need not start it again.
 func (m *Manager) checkAcceleration(ctx context.Context, useCache bool, k engine.Kind) accelResult {
 	key := strings.ToLower(m.Root.Dir)
 	if runtime.GOOS == "darwin" {
@@ -546,11 +635,9 @@ func (m *Manager) checkAcceleration(ctx context.Context, useCache bool, k engine
 	}
 	cctx, cancel := context.WithTimeout(ctx, accelCheckTimeout)
 	defer cancel()
-	exe := m.Root.EmulatorExe()
-	if k == engine.Next {
-		exe = launcherExe(m.Root, k)
-	}
-	cmd := exec.CommandContext(cctx, exe, "-accel-check")
+	spec, _ := engine.For(k)
+	exe := m.accelCheckExe(spec)
+	cmd := accelCommandContext(cctx, exe, spec.AccelCheck.Args...)
 	cmd.Env = m.ADB.Env()
 	// Like the boot itself (launch.go): our working directory may be anywhere, the emulator's own is always there.
 	cmd.Dir = filepath.Dir(exe)
@@ -559,18 +646,19 @@ func (m *Manager) checkAcceleration(ctx context.Context, useCache bool, k engine
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
+	text := adb.DecodeOutput(out.Bytes())
 	var res accelResult
 	var exitErr *exec.ExitError
 	switch {
 	case err == nil:
-		res = parseAccelCheck(0, adb.DecodeOutput(out.Bytes()))
+		res = parseAccelProbe(0, text, spec.AccelCheck.Code)
 	case ctx.Err() != nil:
 		// The caller gave up: not a result, not cached.
 		return accelResult{OK: false, Detail: "已取消"}
 	case cctx.Err() != nil:
 		res = accelResult{OK: false, Detail: fmt.Sprintf("-accel-check 超时（%.0f 秒）", accelCheckTimeout.Seconds())}
 	case errors.As(err, &exitErr):
-		res = parseAccelCheck(exitErr.ExitCode(), adb.DecodeOutput(out.Bytes()))
+		res = parseAccelProbe(exitErr.ExitCode(), text, spec.AccelCheck.Code)
 	default:
 		res = accelResult{OK: false, Detail: err.Error()}
 	}
@@ -591,6 +679,89 @@ func parseAccelCheck(code int, output string) accelResult {
 		ready = root.CurrentPlatform().GuestABI == "arm64-v8a" && hvfNameVersion.MatchString(text)
 	}
 	return accelResult{OK: code == 0 && ready, Detail: text}
+}
+
+// parseAccelProbe is parseAccelCheck plus, with checkCode, the framed return
+// code: a non-zero number between `accel:` and `accel` is a failure even when
+// the explanation says usable. The classic engine keeps parseAccelCheck's
+// reading (checkCode false), unchanged.
+func parseAccelProbe(code int, output string, checkCode bool) accelResult {
+	res := parseAccelCheck(code, output)
+	if checkCode {
+		if n, ok := accelFrameCode(output); ok && n != 0 {
+			res.OK = false
+		}
+	}
+	return res
+}
+
+// accelFrameCode is the return code inside a framed probe output (`accel:`, the
+// code, the explanation, `accel`).
+func accelFrameCode(output string) (int, bool) {
+	lines := strings.Split(strings.ReplaceAll(output, "\r\n", "\n"), "\n")
+	for i, line := range lines {
+		if strings.TrimSpace(line) != "accel:" {
+			continue
+		}
+		for _, next := range lines[i+1:] {
+			if t := strings.TrimSpace(next); t != "" {
+				n, err := strconv.Atoi(t)
+				return n, err == nil
+			}
+		}
+		return 0, false
+	}
+	return 0, false
+}
+
+// hasAccelFrame reports whether detail is a framed probe output: a line
+// `accel:` and, after it, a line `accel`.
+func hasAccelFrame(detail string) bool {
+	opened := false
+	for _, line := range strings.Split(strings.ReplaceAll(detail, "\r\n", "\n"), "\n") {
+		switch strings.TrimSpace(line) {
+		case "accel:":
+			opened = true
+		case "accel":
+			if opened {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// accelSummaryLimit is how much of an unframed probe output is kept: the
+// launcher's welcome banner is long and buries the reason.
+const accelSummaryLimit = 240
+
+// accelFailureSummary shortens a failed probe's summary when its output has no
+// frame: only the lines starting with ERROR (with none, the last non-empty
+// line), cut to accelSummaryLimit runes. A framed output keeps summary as it
+// was, so the classic engine's normal output reads exactly as before.
+func accelFailureSummary(detail, summary string) string {
+	if hasAccelFrame(detail) {
+		return summary
+	}
+	var keep []string
+	for _, line := range strings.Split(strings.ReplaceAll(detail, "\r\n", "\n"), "\n") {
+		if t := strings.TrimSpace(line); strings.HasPrefix(t, "ERROR") {
+			keep = append(keep, t)
+		}
+	}
+	if len(keep) == 0 {
+		lines := strings.Split(strings.ReplaceAll(detail, "\r\n", "\n"), "\n")
+		for i := len(lines) - 1; i >= 0; i-- {
+			if t := strings.TrimSpace(lines[i]); t != "" {
+				keep = []string{t}
+				break
+			}
+		}
+	}
+	if len(keep) == 0 {
+		return summary
+	}
+	return cutRunes(strings.Join(keep, " "), accelSummaryLimit)
 }
 
 // accelSummary drops the frame lines of the -accel-check output ("accel:", the return code, "accel") and keeps the

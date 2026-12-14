@@ -157,7 +157,7 @@ type storeDiag struct {
 	asked []bool
 }
 
-func (d *storeDiag) Fetch(ctx context.Context, accept, playStore bool, s components.SourceSettings, sha string, progress func(DiagProgress)) (*DiagFetchResult, error) {
+func (d *storeDiag) Fetch(ctx context.Context, accept, playStore, _ bool, s components.SourceSettings, sha string, progress func(DiagProgress)) (*DiagFetchResult, error) {
 	d.mu.Lock()
 	d.asked = append(d.asked, playStore)
 	d.mu.Unlock()
@@ -367,7 +367,7 @@ func TestRealDiagBackendPlayStore(t *testing.T) {
 	}
 	b := newRealDiagBackend(r, logx.Nop())
 	for _, store := range []bool{false, true} {
-		if _, err := b.Fetch(context.Background(), true, store, components.SourceSettings{}, fakeHash, nil); err != nil {
+		if _, err := b.Fetch(context.Background(), true, store, false, components.SourceSettings{}, fakeHash, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

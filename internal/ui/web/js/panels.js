@@ -3,7 +3,7 @@
 import { t, comma, stop, gap, quote, cap, enumComma } from './i18n.js';
 import { h, icon, btn, keyed, showError, setText, attr } from './dom.js';
 import { api } from './api.js';
-import { S, update, subscribe, instance, jobsSorted, ksuOffered } from './store.js';
+import { S, update, subscribe, instance, jobsSorted, ksuOffered, previewEngines } from './store.js';
 import { openDialog } from './ui.js';
 import { fold } from './fold.js';
 import { openSettings } from './forms.js';
@@ -612,11 +612,19 @@ function updateJob(r, j) {
   r.err.hidden = !e;
   // 内存不够 is the one failure a setting fixes: 调小内存 opens the instance's settings at 内存
   const mem = !!e && e.code === 'insufficient_memory' && !!inst;
-  const esig = e ? [e.message, e.advice, mem].join('\n') : '';
+  // A new-type instance whose create / start said not_ready: the way out is the engine's own components, never
+  // the classic 组件 page. The back end's missing_components says which part: the API 37 image can be downloaded,
+  // the engine itself only comes with the package (its advice says to reinstall or update it).
+  const engineMissing = e && e.code === 'not_ready' && inst?.engine === 'next' && previewEngines()
+    ? String(e.details?.missing_components || '').split(',') : [];
+  // the engine itself wins: it only comes with the package, so no download is offered when it is missing too
+  const canFetchEngine = engineMissing.includes('system-image') && !engineMissing.includes('emulator');
+  const esig = e ? [e.message, e.advice, mem, canFetchEngine].join('\n') : '';
   if (r.esig !== esig) {
     r.esig = esig;
     r.err.replaceChildren(e ? h('strong', { text: e.message || t('没有成功') }) : '', e && e.advice ? advice(e.advice) : '',
-      mem ? h('div', { class: 'job-links' }, btn('link-btn', t('调小内存'), () => openSettings(j.index, 'memory'))) : '');
+      mem ? h('div', { class: 'job-links' }, btn('link-btn', t('调小内存'), () => openSettings(j.index, 'memory'))) : '',
+      canFetchEngine ? h('div', { class: 'job-links' }, btn('link-btn', t('下载 API 37 镜像…'), () => openComponentFetch({ engine: 'next' }))) : '');
   }
   const warns = [...new Set([...(j.warnings || []), ...((j.result && j.result.warnings) || [])])];
   r.warn.hidden = !warns.length;

@@ -58,6 +58,7 @@ const (
 	InstanceStatus            = "instance_status"    // a lifecycle status, not_found, or unknown
 	QemuRunning               = "qemu_running"       // true, false, or unknown
 	InstanceExists            = "instance_exists"    // files or metadata currently occupy the index; not ownership by this call
+	MissingComponents         = "missing_components" // comma-separated component IDs a not_ready error found missing (system-image, emulator)
 )
 
 // HypervisorAccessDenied is the Reason of a start (launch_failed, or timeout) whose emulator log says Windows refused

@@ -762,11 +762,11 @@ test('开机 on a card while the root cannot boot says to go to 组件 and opens
     'dom.js': dom,
     'format.js': { label: inst => inst.title || 'emu-' + inst.index, ownTitle: noop, stripInst: noop, pct: noop, cfgText: () => '' },
     'actions.js': { start: i => starts.push(i), stop: noop, resumeCreate: noop },
-    'ui.js': { openMenu: noop },
+    'ui.js': { openMenu: noop, toast: noop },
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
     'viewer.js': { openViewer: noop, openLogs: noop },
-    'panels.js': { openActivity: noop, runCheck: noop, openComponents: (...a) => calls.push(a) },
+    'panels.js': { openActivity: noop, runCheck: noop },
     'playstore.js': { openPlayStore: noop, openGSFID: noop },
     'kernelsu.js': { openKernelSU: noop, openKernelSUModules: noop },
     'gles32.js': { openGLES32: noop, GLES32_NOTE: '' },
@@ -775,6 +775,8 @@ test('开机 on a card while the root cannot boot says to go to 组件 and opens
     addEventListener: noop,
     document: { getElementById: () => new Element('input'), addEventListener: noop },
   });
+  // where a blocked boot leads is wired by app.js in the page; here it is what the test collects
+  m.ns('bootgate.js').setBootGateOpeners({ openComponents: (...a) => calls.push(a), toast: noop });
   m.mod.initGrid(new Element('div'));
   m.S.check = { ready: false, items: [], components: [] };
   const card = m.mod.makeCard(3);
@@ -854,8 +856,10 @@ test('the icons: a puzzle piece for 组件, a speech bubble with an exclamation 
 
 test('the viewer says where to go while the root cannot boot', async () => {
   const js = await text('js/viewer.js');
-  assert.match(js, /这个目录现在还不能开机，先在顶栏「组件」里处理/);
-  assert.doesNotMatch(js, /主页上方/);
+  assert.match(js, /bootGateHint/);
+  const gate = await text('js/bootgate.js');
+  assert.match(gate, /这个目录现在还不能开机，先在顶栏「组件」里处理/);
+  assert.doesNotMatch(gate, /主页上方/);
   await turns(1);
 });
 
@@ -889,6 +893,7 @@ test('the live viewer retries an unchanged frame once at 30 fps and keeps the ne
       return el;
     } },
     'store.js': { S: { info: {}, pending: {} }, subscribe: () => noop, instance: () => visible, rootBlocked: () => false },
+    'bootgate.js': { bootGate: () => null, bootGateHint: () => '', openBootGate: noop },
     'ui.js': { openDialog: options => {
       dialog = options;
       return { subEl: { id: 'viewer-sub' }, onClose: callbacks };

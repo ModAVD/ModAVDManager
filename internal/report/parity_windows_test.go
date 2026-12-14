@@ -173,8 +173,9 @@ func modavdPrivacyHead() string {
 }
 
 // reworded: what the scripts said that modavd says differently on purpose, applied in order to the scripts' lines:
-// what they said as if every user had AUTO-MAS (many use ModAVD without it), and the old Chinese name for ModAVD
-// (it is ModAVD in every language).
+// what they said as if every user had AUTO-MAS (many use ModAVD without it), the old Chinese name for ModAVD
+// (it is ModAVD in every language), and another root's emulator arguments, which are no longer printed because
+// they may carry proxy credentials.
 var reworded = []struct{ script, modavd string }{
 	{"提示：没找到 AUTO-MAS 安装目录，反馈时请附上 AUTO-MAS 的 debug 文件夹里的日志。", "提示：" + MasMissingNote},
 	{"没找到 AUTO-MAS 安装目录，反馈时请附上 AUTO-MAS 的 debug 文件夹里的日志", "没找到 AUTO-MAS 安装目录（不用 AUTO-MAS 的不用管）"},
@@ -184,6 +185,7 @@ var reworded = []struct{ script, modavd string }{
 	{"再把最后三行补上就行。", "再把最后两行补上就行。"},
 	{"魔改AVD问题信息-", "ModAVD-问题信息-"},
 	{"魔改 AVD", "ModAVD"},
+	{"  qemu -avd other_avd -port 20090", "  QEMU-SYSTEM-aarch64.exe：不是本目录的实例，跳过"},
 }
 
 // modavdLine is what modavd writes on purpose instead of a line of collect-info.ps1's summary.txt:
