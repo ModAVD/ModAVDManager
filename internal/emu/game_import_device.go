@@ -161,8 +161,22 @@ func (d importDevice) disconnect() {
 	}
 }
 
-// gameSource connects to the source emulator on the script adb server. A failure drops the connection it made.
-func (m *Manager) gameSource(ctx context.Context, source gamesource.Source, target int) (_ importDevice, failure error) {
+// gameSource connects to the source emulator on the script adb server, starting it when it is off: browsing lists
+// its apps from it and the import moves from it. A failure drops the connection it made.
+func (m *Manager) gameSource(ctx context.Context, source gamesource.Source, target int) (importDevice, error) {
+	return m.gameSourceStarting(ctx, source, target, true)
+}
+
+// gameSourceConnected is gameSource for a source that must not be started: it connects only while the source is
+// running and refuses one that is off with not_ready (the estimate; browsing and the import keep gameSource).
+func (m *Manager) gameSourceConnected(ctx context.Context, source gamesource.Source, target int) (importDevice, error) {
+	return m.gameSourceStarting(ctx, source, target, false)
+}
+
+// gameSourceStarting connects to the source emulator on the script adb server. start: the source may be started
+// when it is off (browsing and the import do); without it, one that is off is refused, never started. A failure
+// drops the connection it made.
+func (m *Manager) gameSourceStarting(ctx context.Context, source gamesource.Source, target int, start bool) (_ importDevice, failure error) {
 	// A ModAVD instance of this root uses the root's own port; selecting it
 	// starts it when it is off, like a vendor emulator. target is the instance the
 	// import would go into (noImportTarget: none); only a local source looks at it.
@@ -175,8 +189,14 @@ func (m *Manager) gameSource(ctx context.Context, source gamesource.Source, targ
 		if err := m.checkImportTarget(srcIn, target); err != nil {
 			return importDevice{}, err
 		}
-		if _, err := m.ensureInstanceRunning(ctx, source.Index); err != nil {
+		if start {
+			if _, err := m.ensureInstanceRunning(ctx, source.Index); err != nil {
+				return importDevice{}, err
+			}
+		} else if _, running, err := m.qemuOf(source.Index); err != nil {
 			return importDevice{}, err
+		} else if !running {
+			return importDevice{}, errs.New(errs.NotReady, "源模拟器没有在运行，没法估算")
 		}
 		return m.connectInstance(ctx, source.Index)
 	}
@@ -189,7 +209,13 @@ func (m *Manager) gameSource(ctx context.Context, source gamesource.Source, targ
 			connected.disconnect()
 		}
 	}()
-	p, err := gamesource.Ready(ctx, source)
+	var p gamesource.Player
+	var err error
+	if start {
+		p, err = gamesource.Ready(ctx, source)
+	} else {
+		p, err = gamesource.Connect(ctx, source)
+	}
 	if err != nil {
 		return importDevice{}, err
 	}

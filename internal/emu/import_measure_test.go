@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/gamesource"
 )
@@ -83,10 +84,10 @@ func (c *countingSource) set(f func()) {
 
 func sizeTestManager(t *testing.T) *Manager { return rootManager(t) }
 
-// The estimate counts what the games move on the source once; the import that follows takes that count and counts
-// nothing again. Another selection, source or root, an old count, a count that cannot be used for the resources the
-// source lists now, and a count that failed are all counted again.
-func TestGameSizesAreCountedOnceForTheEstimateAndTheImport(t *testing.T) {
+// The estimate counts what the games move on the source once and keeps the count for itself: asking again about the
+// same selection within the minutes does not count twice. The import counts for itself: it never takes the
+// estimate's count, and leaves it for the estimate. Another selection, source or root is another count.
+func TestEstimateCountsAreKeptForTheEstimateOnly(t *testing.T) {
 	resetSizeCache(t)
 	ctx := context.Background()
 	m := sizeTestManager(t)
@@ -114,21 +115,25 @@ func TestGameSizesAreCountedOnceForTheEstimateAndTheImport(t *testing.T) {
 	if _, err := m.gameSizesFor(ctx, dev, mumu, g, true); err != nil || src.sizeCommands() != 5 {
 		t.Fatalf("the first selection was forgotten: %d size commands", src.sizeCommands())
 	}
-	// the import takes the count and uses it up
-	if gs, err := m.gameSizesFor(ctx, dev, mumu, g, false); err != nil || gs.ResourceBytes != 5000 || src.sizeCommands() != 5 {
-		t.Fatalf("import took %+v %v, size commands %d", gs, err, src.sizeCommands())
+	// the import counts for itself: it does not take the estimate's count, and does not spend it either
+	if gs, err := m.gameSizesFor(ctx, dev, mumu, g, false); err != nil || gs.ResourceBytes != 5000 || src.sizeCommands() != 7 {
+		t.Fatalf("the import did not count again: %+v %v, size commands %d", gs, err, src.sizeCommands())
 	}
-	if _, err := m.gameSizesFor(ctx, dev, mumu, g, false); err != nil || src.sizeCommands() != 7 {
-		t.Fatalf("a count served two imports: %d size commands", src.sizeCommands())
+	if _, err := m.gameSizesFor(ctx, dev, mumu, g, false); err != nil || src.sizeCommands() != 9 {
+		t.Fatalf("a second import reused a count: %d size commands", src.sizeCommands())
+	}
+	// the estimate's own count survived the imports: asking the estimate again does not count
+	if _, err := m.gameSizesFor(ctx, dev, mumu, g, true); err != nil || src.sizeCommands() != 9 {
+		t.Fatalf("the estimate counted again after imports: %d size commands", src.sizeCommands())
 	}
 	// another source, another app, another root: not the same count
-	if _, err := m.gameSizesFor(ctx, dev, gamesource.Source{Kind: "mumu", Index: 1}, more, true); err != nil || src.sizeCommands() != 10 {
+	if _, err := m.gameSizesFor(ctx, dev, gamesource.Source{Kind: "mumu", Index: 1}, more, true); err != nil || src.sizeCommands() != 12 {
 		t.Fatalf("other source: %d size commands", src.sizeCommands())
 	}
-	if _, err := m.gameSizesFor(ctx, dev, gamesource.Source{Kind: "ldplayer", Index: 0}, more, true); err != nil || src.sizeCommands() != 13 {
+	if _, err := m.gameSizesFor(ctx, dev, gamesource.Source{Kind: "ldplayer", Index: 0}, more, true); err != nil || src.sizeCommands() != 15 {
 		t.Fatalf("other kind of source: %d size commands", src.sizeCommands())
 	}
-	if _, err := sizeTestManager(t).gameSizesFor(ctx, dev, mumu, more, true); err != nil || src.sizeCommands() != 16 {
+	if _, err := sizeTestManager(t).gameSizesFor(ctx, dev, mumu, more, true); err != nil || src.sizeCommands() != 18 {
 		t.Fatalf("other root: %d size commands", src.sizeCommands())
 	}
 	// the order the folders were ticked in does not make another selection
@@ -160,7 +165,8 @@ func TestStaleOrUnusableCountsAreCountedAgain(t *testing.T) {
 	if _, err := m.gameSizesFor(ctx, dev, mumu, g, true); err != nil || src.sizeCommands() != 4 {
 		t.Fatalf("an old count was used: %d size commands", src.sizeCommands())
 	}
-	// an OBB file that appeared since: the list of resources is not the counted one
+	// an OBB file that appeared since: the import counts what the source has now (a kept count is not used, and a
+	// kept estimate whose list differs is not used either)
 	src.set(func() { src.obb = "fmain.obb\x00" })
 	gs, err := m.gameSizesFor(ctx, dev, mumu, g, false)
 	if err != nil || len(gs.Resources) != 2 || gs.ResourceBytes != 10000 {
@@ -183,9 +189,9 @@ func TestStaleOrUnusableCountsAreCountedAgain(t *testing.T) {
 	}
 }
 
-// The counts of one import: made first, for every game, from the estimate's where there is one; the games are counted
-// once between the estimate and the import.
-func TestMeasureGamesUsesWhatTheEstimateCounted(t *testing.T) {
+// The counts of one import: made when the import starts, for every game, even when the estimate counted the same
+// selection minutes ago (the game may have written files since). The estimate's own count is kept for the estimate.
+func TestMeasureGamesCountsAgainWhenTheImportStarts(t *testing.T) {
 	resetSizeCache(t)
 	ctx := context.Background()
 	m := sizeTestManager(t)
@@ -193,27 +199,32 @@ func TestMeasureGamesUsesWhatTheEstimateCounted(t *testing.T) {
 	dev := src.device()
 	mumu := gamesource.Source{Kind: "mumu", Index: 0}
 	games := []ImportGame{{Package: "a.game", Data: []string{"files/res"}}, {Package: "b.game"}}
-	if _, err := m.estimateExternalOn(ctx, dev, mumu, []ImportEstimateGame{
-		{ImportApp: ImportApp{Package: "a.game"}, Data: []string{"files/res"}}, {ImportApp: ImportApp{Package: "b.game"}}}); err != nil {
+	estimate := []ImportEstimateGame{{ImportApp: ImportApp{Package: "a.game"}, Data: []string{"files/res"}}, {ImportApp: ImportApp{Package: "b.game"}}}
+	if _, err := m.estimateExternalOn(ctx, dev, mumu, estimate); err != nil {
 		t.Fatal(err)
 	}
 	counted := src.sizeCommands()
 	if counted != 3 { // a.game: its APK and one folder; b.game: its APK (no folder picked)
 		t.Fatalf("estimate counted with %d size commands", counted)
 	}
+	// the import that follows counts again: the estimate's count is not used
 	sizes, err := m.measureGames(ctx, dev, mumu, games)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if src.sizeCommands() != counted {
-		t.Fatalf("the import counted again: %d size commands after the estimate's %d", src.sizeCommands(), counted)
+	if src.sizeCommands() != counted+3 {
+		t.Fatalf("the import did not count again: %d size commands after the estimate's %d", src.sizeCommands(), counted)
 	}
 	if sizes["a.game"].ResourceBytes != 5000 || sizes["b.game"].ResourceBytes != 0 || sizes["a.game"].APKBytes != 1000 {
 		t.Fatalf("sizes = %+v", sizes)
 	}
-	// a second import of the same selection counts for itself
-	if _, err := m.measureGames(ctx, dev, mumu, games); err != nil || src.sizeCommands() != counted+3 {
+	// a second import counts for itself again
+	if _, err := m.measureGames(ctx, dev, mumu, games); err != nil || src.sizeCommands() != counted+6 {
 		t.Fatalf("second import: %v, size commands %d", err, src.sizeCommands())
+	}
+	// the estimate's count survived both imports: the estimate asked again does not count
+	if _, err := m.estimateExternalOn(ctx, dev, mumu, estimate); err != nil || src.sizeCommands() != counted+6 {
+		t.Fatalf("the estimate counted again after imports: %v, size commands %d", err, src.sizeCommands())
 	}
 	// the games reach importGame through the context, only when the folders are the ones counted
 	gctx := withImportSizes(ctx, sizes)
@@ -305,6 +316,76 @@ func TestSourceReadyPlayer(t *testing.T) {
 	}
 	if sourceReadyPlayer(nil, gamesource.Source{Kind: "mumu"}) {
 		t.Error("no players: ready")
+	}
+}
+
+// The estimate asks an emulator only while it runs: a source that is off is refused before anything is connected
+// to, and one that closes while the sizes are counted ends the estimate refused too. Nothing is started and
+// nothing is connected to a second time (the connect is the one seam that could reach a launcher).
+func TestEstimateExternalNeverStartsTheSource(t *testing.T) {
+	resetSizeCache(t)
+	m, starts := previewTestManager(t)
+	mumu := gamesource.Source{Kind: "mumu", Index: 0}
+	games := []ImportEstimateGame{{ImportApp: ImportApp{Package: "a.game"}, Data: []string{"files/res"}}}
+	offline := []gamesource.Player{{Source: mumu, Name: "MuMu"}}
+	connected := 0
+	setTestVar(t, &connectEstimateSource, func(_ *Manager, _ context.Context, _ gamesource.Source) (importDevice, error) {
+		connected++
+		return importDevice{}, errors.New("不应该连到一个没在运行的来源")
+	})
+
+	// off in the listing: refused at once, nothing connected to
+	setTestVar(t, &listExternalSources, func(context.Context) ([]gamesource.Player, error) { return offline, nil })
+	if _, err := m.estimateExternal(context.Background(), mumu, games); errs.CodeOf(err) != errs.NotReady || !strings.Contains(err.Error(), "没法估算") {
+		t.Fatalf("off source: err = %v, want not_ready saying no estimate", err)
+	}
+	if connected != 0 || len(*starts) != 0 {
+		t.Fatalf("connected %d times and started %v for a source that is off", connected, *starts)
+	}
+
+	// running in the listing, closes while the sizes are counted: the count fails, the listing is read again and
+	// says the source is gone; the estimate is refused, not retried with a start
+	ready := []gamesource.Player{{Source: mumu, Name: "MuMu", Running: true, Ready: true, Port: 16384}}
+	asked := 0
+	setTestVar(t, &listExternalSources, func(context.Context) ([]gamesource.Player, error) {
+		asked++
+		if asked == 1 {
+			return ready, nil
+		}
+		return offline, nil
+	})
+	src := newCountingSource()
+	src.set(func() { src.failSize = true })
+	setTestVar(t, &connectEstimateSource, func(_ *Manager, _ context.Context, _ gamesource.Source) (importDevice, error) {
+		connected++
+		return src.device(), nil
+	})
+	if _, err := m.estimateExternal(context.Background(), mumu, games); errs.CodeOf(err) != errs.NotReady || !strings.Contains(err.Error(), "没法估算") {
+		t.Fatalf("source that closed while counting: err = %v, want not_ready saying no estimate", err)
+	}
+	if asked != 2 || connected != 1 || len(*starts) != 0 {
+		t.Fatalf("listings %d, connects %d, starts %v", asked, connected, *starts)
+	}
+
+	// a count that fails while the source is still running keeps its own error, not a refusal
+	src.set(func() { src.failSize = true })
+	setTestVar(t, &listExternalSources, func(context.Context) ([]gamesource.Player, error) { return ready, nil })
+	if _, err := m.estimateExternal(context.Background(), mumu, games); err == nil || errs.CodeOf(err) == errs.NotReady || !strings.Contains(err.Error(), "offline") {
+		t.Fatalf("count failure with the source still running: err = %v, want the counting error", err)
+	}
+}
+
+// gameSourceConnected (the estimate's connect) refuses a local source that is off instead of starting it; the
+// browsing and import connect (gameSource) still starts it (the fake launcher records the starts here).
+func TestGameSourceConnectedRefusesAClosedLocalSource(t *testing.T) {
+	t.Setenv(engine.PreviewEnv, "1")
+	m, starts := previewTestManager(t, 1, 2)
+	markPreviewTestEngine(t, m, 2, engine.Next)
+	if _, err := m.gameSourceConnected(context.Background(), gamesource.Source{Kind: "modavd", Index: 1}, 2); errs.CodeOf(err) != errs.NotReady || !strings.Contains(err.Error(), "没法估算") {
+		t.Fatalf("closed local source: err = %v, want not_ready saying no estimate", err)
+	}
+	if len(*starts) != 0 {
+		t.Fatalf("started %v for a source that is off", *starts)
 	}
 }
 

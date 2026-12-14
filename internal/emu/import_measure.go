@@ -4,13 +4,11 @@ package emu
 // What an import of a game from a source emulator moves, counted on the source (ModAVD/ModAVD#576): the size of its
 // APKs and of each selected resource. importGame always counted it just before the copy; the estimate the import
 // dialog shows before the user confirms needs the same numbers earlier. So the count is one piece of code
-// (measureResources, measureGameSizes), and what the estimate counted is kept for a few minutes (sizeCache) and
-// used by the import that follows, so the source is not walked twice.
-//
-// The kept numbers are only sizes. The import still lists the APKs and the resources itself, and uses the kept sizes
-// only when the list of resources is the same; the copy checks every item against its size before it publishes it, so
-// a size that went stale (a game that wrote files in between) ends the import with the usual error and changes
-// nothing.
+// (measureResources, measureGameSizes). What the estimate counted is kept for a few minutes (sizeCache), and only
+// the estimate itself uses it: asking again about the same selection within those minutes does not count twice.
+// The import does not use it: it counts again when it starts (the game may have written files after the estimate,
+// and a stale byte count would end the copy with the usual error), and the copy checks every item against its size
+// before it publishes it, so a size that changed mid-import ends the import and changes nothing.
 
 import (
 	"context"
@@ -76,7 +74,7 @@ func measureGameSizes(ctx context.Context, src importDevice, g ImportGame, resou
 	return gs, err
 }
 
-// ---- what the estimate counted, for the import that follows ----
+// ---- what the estimate counted, for the estimate that follows ----
 
 const (
 	sizeCacheTTL = 10 * time.Minute
@@ -138,15 +136,11 @@ func storeSizes(key string, gs gameSizes) {
 	sizeCache.entries[key] = cachedSizes{gs, now}
 }
 
-func dropSizes(key string) {
-	sizeCache.mu.Lock()
-	defer sizeCache.mu.Unlock()
-	delete(sizeCache.entries, key)
-}
-
-// gameSizesFor is the count of g on src. The estimate (keep true) stores it for the import; the import (keep false)
-// takes a stored one and removes it, so one count serves one import. The resource list is read from the source each
-// time (a listing of the OBB folder): a count whose list differs is not used.
+// gameSizesFor is the count of g on src. keep (only the estimate asks with it) uses a recent count of the same
+// selection and stores what it counts, so the estimate asked twice in a row does not count twice; without it (the
+// import, which counts for itself when it starts) the count is always made again: the source may have written more
+// since the last count. The resource list is read from the source each time (a listing of the OBB folder); a kept
+// count whose list differs is not used.
 func (m *Manager) gameSizesFor(ctx context.Context, src importDevice, source gamesource.Source, g ImportGame, keep bool) (gameSizes, error) {
 	if !validPackageName(g.Package) {
 		return gameSizes{}, errs.New(errs.InvalidArgument, "请选择第三方应用")
@@ -155,20 +149,18 @@ func (m *Manager) gameSizesFor(ctx context.Context, src importDevice, source gam
 	if err != nil {
 		return gameSizes{}, err
 	}
+	if !keep {
+		return measureGameSizes(ctx, src, g, resources)
+	}
 	key := sizeKey(m, source, g)
 	if gs, ok := lookupSizes(key, resources); ok {
-		if !keep {
-			dropSizes(key)
-		}
 		return gs, nil
 	}
 	gs, err := measureGameSizes(ctx, src, g, resources)
 	if err != nil {
 		return gameSizes{}, err
 	}
-	if keep {
-		storeSizes(key, gs)
-	}
+	storeSizes(key, gs)
 	return gs, nil
 }
 
@@ -192,7 +184,8 @@ func importSizesFor(ctx context.Context, pkg string, resources []string) (gameSi
 }
 
 // measureGames counts the games of an import before it starts, so that the whole import has one estimate (and one
-// time left). A count the estimate made is used (and used up).
+// time left). The count is always made here, when the import starts: a count the estimate kept is the estimate's
+// own, and the source may have written files since.
 func (m *Manager) measureGames(ctx context.Context, src importDevice, source gamesource.Source, games []ImportGame) (map[string]gameSizes, error) {
 	out := make(map[string]gameSizes, len(games))
 	for _, g := range games {
@@ -237,9 +230,16 @@ func (m *Manager) estimateExternalOn(ctx context.Context, src importDevice, sour
 	return EstimateImportTime(ImportEstimateInput{Bytes: bytes, Installs: len(games), LastSpeed: m.lastImportSpeed(source.Kind)}), nil
 }
 
+// connectEstimateSource connects an estimate to its source: gameSourceConnected, which connects only while the
+// source is running and refuses one that is off instead of starting it. A variable for tests.
+var connectEstimateSource = func(m *Manager, ctx context.Context, source gamesource.Source) (importDevice, error) {
+	return m.gameSourceConnected(ctx, source, noImportTarget)
+}
+
 // estimateExternal is EstimateImportGames for MuMu and LDPlayer. It does what browsing the source does and no more:
 // it connects to the emulator that is running (the dialog listed its apps from it) and reads sizes with the same
-// commands the import uses; a source that is not running is refused, not started. It ends within two minutes.
+// commands the import uses; a source that is not running is refused, not started, and one that goes offline while
+// the sizes are counted ends the estimate refused the same way. It ends within two minutes.
 func (m *Manager) estimateExternal(ctx context.Context, source gamesource.Source, games []ImportEstimateGame) (ImportEstimate, error) {
 	if len(games) == 0 {
 		return ImportEstimate{}, errs.New(errs.InvalidArgument, "请选择第三方应用")
@@ -258,10 +258,19 @@ func (m *Manager) estimateExternal(ctx context.Context, source gamesource.Source
 	if !sourceReadyPlayer(players, source) {
 		return ImportEstimate{}, errs.New(errs.NotReady, "源模拟器没有在运行，没法估算")
 	}
-	src, err := m.gameSource(ctx, source, noImportTarget)
+	src, err := connectEstimateSource(m, ctx, source)
 	if err != nil {
 		return ImportEstimate{}, err
 	}
 	defer src.disconnect()
-	return m.estimateExternalOn(ctx, src, source, games)
+	est, err := m.estimateExternalOn(ctx, src, source, games)
+	if err != nil {
+		// The source can close while the sizes are counted. Then it cannot be estimated now; the check again only
+		// reads the list, and starting it to count again is not the estimate's to do.
+		if players, lerr := listExternalSources(ctx); lerr == nil && !sourceReadyPlayer(players, source) {
+			return ImportEstimate{}, errs.New(errs.NotReady, "源模拟器没有在运行，没法估算")
+		}
+		return ImportEstimate{}, err
+	}
+	return est, nil
 }

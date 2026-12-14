@@ -90,9 +90,9 @@ export async function openGameImport(i) {
   let submitted = false;
   // The time of what is ticked, asked of the back end at every change. A local ModAVD source's listing has the sizes,
   // so they go back with the request; for MuMu and LDPlayer the back end counts the ticked apps and resource folders
-  // on the source (the import that follows uses that count). While it counts the line says so; an answer that is not
-  // for the last change is dropped, and a request that fails or takes too long only leaves the line out: it never
-  // holds the import back.
+  // on the source. While it counts the line says so; an answer that is not for the last change is dropped, and a
+  // request that fails or takes too long only leaves the line out: it never holds the import back. Closing the
+  // dialog gives the request up too, so the back end stops counting.
   let estimateSeq = 0, estimateCtl = null;
   const dataOf = (g) => { const paths = [...g.paths].sort(); return paths.filter(p => !hasSelectedAncestor(p, paths)); };
   const showEstimate = async (selectedSource) => {
@@ -133,7 +133,7 @@ export async function openGameImport(i) {
       ctl.close(); importGames(i, selectedSource, selected);
     },
   });
-  ctl.onClose.push(() => { controller?.abort(); if (!submitted) endBrowse(); });
+  ctl.onClose.push(() => { controller?.abort(); estimateSeq++; estimateCtl?.abort(); if (!submitted) endBrowse(); });
   if (!players.length) list.textContent = t('没有找到可导入的源实例');
   source.onchange = async () => {
     controller?.abort();

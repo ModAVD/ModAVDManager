@@ -289,8 +289,8 @@ func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progre
 			return result, errs.Newf(errs.AlreadyExists, "目标已有不同的 %s 安装包，请启用覆盖导入或另选实例", g.Package)
 		}
 	}
-	// The sizes were counted before the import started when it has several games or the estimate counted them
-	// (import_measure.go); else they are counted here, as they always were.
+	// The sizes were counted before the import started (ImportGames counts every game first, import_measure.go);
+	// else they are counted here, as they always were.
 	counted, ok := importSizesFor(ctx, g.Package, resources)
 	if !ok {
 		if !reuse {
@@ -438,8 +438,9 @@ func (m *Manager) ImportGames(ctx context.Context, target int, source gamesource
 		return nil, err
 	}
 	// The time of the whole import (all the games) is told before it starts, so the sizes of all of them are counted
-	// first; the games then use these counts (and the estimate's, if the dialog asked for one) instead of counting
-	// again. The copy itself, its checks and its clean-up are as they were.
+	// first; the games then use these counts instead of counting again. The count is made here, when the import
+	// starts — never one the estimate kept, as the source may have written files since. The copy itself, its checks
+	// and its clean-up are as they were.
 	if progress != nil {
 		progress(Progress{Step: "precheck", Message: "正在量要搬的大小…"})
 	}

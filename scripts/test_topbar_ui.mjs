@@ -346,6 +346,20 @@ test('game import estimate line keeps the answer of the last tick and gives up t
   assert.equal(again.eta.hidden, true);
 });
 
+// Closing the dialog gives the count up too: the page does not keep a request the back end would answer to nobody.
+test('game import gives up the estimate request when the dialog closes', async () => {
+  const waiting = [];
+  const d = await estimateDialog({ estimate: () => new Promise(resolve => waiting.push(resolve)) });
+  d.tick(0);
+  await turns();
+  assert.equal(d.estimates[0].signal.aborted, false, 'the count is on its way');
+  d.r.dialogs[0].close();
+  assert.equal(d.estimates[0].signal.aborted, true, 'closing the dialog gives up the count');
+  waiting[0]({ seconds: 300 });
+  await turns();
+  assert.equal(d.eta.textContent, '正在估算…', 'a late answer changes nothing');
+});
+
 test('game import estimate line is left out when the request fails, and never holds the import back', async () => {
   const failing = await estimateDialog({ estimate: async () => { throw new Error('boom'); } });
   failing.tick(0);
