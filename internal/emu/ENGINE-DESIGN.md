@@ -91,7 +91,7 @@ type Spec struct {
     Dir          string // "" = <sdk>\emulator；新引擎 "engine-next"（§7.2 已定）
     Launcher     string // emulator.exe
     Qemu         string // qemu-system-x86_64.exe
-    QemuDir      string // 经典 "windows-x86_64"；新引擎为空（qemu 和启动器同目录）
+    QemuDir      string // 经典 "windows-x86_64"；新引擎 "bin"（qemu 主程序在 bin\ 下，不和启动器并排）
     QemuHeadless string // 只有经典有：qemu-system-x86_64-headless.exe
 
     // 客体镜像。
@@ -178,7 +178,7 @@ func opsFor(k engine.Kind) engineOps
 | --- | --- | --- |
 | 元数据 | 无 `engine` 键 | `"engine": "next"` |
 | 启动器 | `<sdk>\emulator\emulator.exe` | `<sdk>\emulator\engine-next\emulator.exe` |
-| qemu | `qemu\windows-x86_64\qemu-system-x86_64.exe` | 同目录的 `qemu-system-x86_64.exe`，**没有 `-headless` 版** |
+| qemu | `qemu\windows-x86_64\qemu-system-x86_64.exe` | `bin\qemu-system-x86_64.exe`（在引擎目录的 `bin\` 下，**不和启动器并排**），**没有 `-headless` 版** |
 | 进程树 | `emulator.exe` → `qemu-system-x86_64[-headless].exe` | `emulator.exe` → `qemu-system-x86_64.exe` + `crashpad_handler` |
 | 目标 API | `android-34`（macOS `android-35`） | `android-37.0` |
 | 镜像 | `system-images\android-34\google_apis\x86_64` | `system-images\android-37.0\google_apis\x86_64` |
@@ -227,13 +227,13 @@ func opsFor(k engine.Kind) engineOps
     "base_commit": "0123456789abcdef0123456789abcdef01234567",
     "sha256": {
       "emulator.exe": "<小写十六进制 SHA-256>",
-      "qemu-system-x86_64.exe": "<小写十六进制 SHA-256>"
+      "bin/qemu-system-x86_64.exe": "<小写十六进制 SHA-256>"
     }
   }
   ```
 
-- 管理器读这个文件，逐个核对其中记录的 SHA-256 和目录里的实际文件。`sha256` 至少要有一项 `emulator.exe`；只认普通文件名，不接受路径。全部一致才算「自编版」。
-- 文件不在、解析不了（不是 JSON、没有 `version`、没有 `sha256`、没有 `emulator.exe` 一项、名字或哈希格式不对）、哈希对不上，都算「不是自编版」，三种情况分别报出来（`missing` / `invalid` / `mismatch`）。
+- 管理器读这个文件，逐个核对其中记录的 SHA-256 和目录里的实际文件。`sha256` 的键是相对标记文件所在目录的路径，用 `/` 分隔：每一段非空，不是 `.` 或 `..`，不以 `/` 开头，不带反斜杠、盘符或冒号；不合规的键算 `invalid`。启动器 `emulator.exe` 和 qemu 主程序 `bin/qemu-system-x86_64.exe`（qemu 的相对路径就是 §2.4 规格里的 `QemuDir` + `Qemu`）两项都必须有，缺一项算 `invalid`。只记了启动器的旧写法也 `invalid`（还没发过版，不兼容）。
+- 文件不在、解析不了（不是 JSON、没有 `version`、没有 `sha256`、缺必有的项、名字或哈希格式不对），都算「不是自编版」，分别是 `missing` / `invalid`。记了的文件不在、或者哈希对不上，算 `mismatch`。只有标记文件本身不在才是 `missing`。
 - 新引擎的版本信息仍读它自己目录里的 `source.properties`（`Pkg.Revision`、`Pkg.BuildId`）；给人看的 ModAVD 版本取自标记文件的 `version`，标记不可用时退回 `Pkg.BuildId`。
 - 更新包校验（`update.checkEmulator`）在包里带 `engine-next` 时同样核对它的启动器、qemu 和标记文件。
 
@@ -554,7 +554,7 @@ func opsFor(k engine.Kind) engineOps
 ### B4 启动参数和环境
 
 - `buildLaunchArgs` 分派：经典分支原样；新引擎分支（`-no-netsim`、`-no-audio`、`-feature` 组、`-renderer-features`、一个 `-qemu` 透传值、`virtio-blk-pci` / `virtio-balloon-pci,free-page-reporting=on` 等，具体值后续任务定）。
-- `-memory` / `-lowram`、`hw.ramSize` 纯数字、永远 `-no-window`。
+- `-memory` / `-lowram`、`hw.ramSize` 纯数字、永远 `-no-window`、永远 `-share-vid`（截图共享内存：新引擎的控制台没有 `screenrecord webrtc start`，随包的截图库没法像在经典引擎上那样按需让它开，所以开机就带；上机量过，开着的 CPU 开销在波动范围内）。
 - `prepareLaunch` 的组件检查按实例引擎的 `MissingFor`；第二道 `precheckBeforeLaunch` 的组件检查见 B3。磁盘步骤按能力。
 - `emulatorEnv` 的按根 `LOCALAPPDATA` / `ANDROID_TMP`。
 - 完成标准：经典参数金样不变；新引擎参数有单独金样；环境有单测。
