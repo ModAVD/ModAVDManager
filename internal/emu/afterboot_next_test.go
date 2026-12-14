@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -46,16 +47,9 @@ func TestAfterBootNextInit(t *testing.T) {
 		Language: textPtr("preserve"), TimeZone: textPtr("preserve")}); err != nil {
 		t.Fatal(err)
 	}
-	failBluetooth := false
-	var commands []string
-	m.ADB.Exec = func(_ context.Context, args []string, _, _ io.Writer) int {
-		cmd := strings.Join(args, " ")
-		commands = append(commands, cmd)
-		if failBluetooth && strings.Contains(cmd, "svc bluetooth disable") {
-			return 1
-		}
-		return 0
-	}
+	fastDebloatWait(t)
+	f := &nextBootFake{}
+	m.ADB.Exec = f.exec
 	q := win.Process{PID: 4242, Created: 1234}
 	saved := afterBootFindQemu
 	afterBootFindQemu = func(*Manager, int) (win.Process, bool, error) { return q, true, nil }
@@ -70,35 +64,26 @@ func TestAfterBootNextInit(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	count := func(sub string) int {
-		n := 0
-		for _, c := range commands {
-			if strings.Contains(c, sub) {
-				n++
-			}
-		}
-		return n
-	}
 	run()
 	if meta := m.Root.InstanceMeta(i); meta == nil || !jsonTruthy(meta.Get("initialized")) {
 		t.Fatalf("not initialized after the first boot: %v", m.Root.InstanceMeta(i))
 	}
-	if count("svc bluetooth disable") != 1 {
-		t.Fatalf("guest commands = %q, want the Bluetooth disable", commands)
+	if f.count("svc bluetooth disable") != 1 {
+		t.Fatalf("guest commands = %q, want the Bluetooth disable", f.cmds)
 	}
 
 	// A later boot does no setup again (the linker step runs on every boot,
 	// covered by TestAfterBootNextLinkerAlias).
 	run()
-	if count("svc bluetooth disable") != 1 {
-		t.Errorf("the second boot ran the setup again: %q", commands)
+	if f.count("svc bluetooth disable") != 1 {
+		t.Errorf("the second boot ran the setup again: %q", f.cmds)
 	}
 
 	// A failed Bluetooth disable leaves it uninitialized, for the next boot.
 	if err := m.Root.UpdateInstanceMeta(i, map[string]*jsonord.Value{"initialized": jsonord.NewBool(false)}); err != nil {
 		t.Fatal(err)
 	}
-	failBluetooth = true
+	f.fail = append(f.fail, "svc bluetooth disable")
 	run()
 	if meta := m.Root.InstanceMeta(i); jsonTruthy(meta.Get("initialized")) {
 		t.Error("initialized although the Bluetooth disable failed")
@@ -114,6 +99,8 @@ type linkerBootFake struct {
 	// badCheck: after the mount, the hash check answers neither the original nor the copy, so the step cannot tell
 	// whether the mount is in effect.
 	badCheck bool
+	// disabled tracks the packages `pm disable-user` turned off, for the debloat step's verification read.
+	disabled []string
 	cmds     []string
 }
 
@@ -157,6 +144,22 @@ func (f *linkerBootFake) exec(_ context.Context, args []string, stdout, _ io.Wri
 				got = strings.Repeat("1", 64)
 			}
 			fmt.Fprintf(stdout, "%s  %s\n", got, linkerImagePath)
+		case cmd == "pm list packages --user 0":
+			// A ready package list: the debloat step waits for two identical complete reads.
+			fmt.Fprintln(stdout, "package:"+settingsPackage)
+			for k := 0; k < nextDebloatListMinLines; k++ {
+				fmt.Fprintf(stdout, "package:com.modavd.filler%03d\n", k)
+			}
+		case cmd == "pm list packages -d --user 0":
+			for _, pkg := range f.disabled {
+				fmt.Fprintln(stdout, "package:"+pkg)
+			}
+		case strings.HasPrefix(cmd, "pm disable-user --user 0 "):
+			pkg := strings.TrimPrefix(cmd, "pm disable-user --user 0 ")
+			if !slices.Contains(f.disabled, pkg) {
+				f.disabled = append(f.disabled, pkg)
+			}
+			fmt.Fprintf(stdout, "Package: %s new state: disabled-user\n", pkg)
 		}
 		return 0
 	}
@@ -200,6 +203,7 @@ func TestAfterBootNextLinkerAlias(t *testing.T) {
 	}
 	f := &linkerBootFake{orig: orig, fix: guestpatch.SHA256Hex(want)}
 	m.ADB.Exec = f.exec
+	fastDebloatWait(t)
 	q := win.Process{PID: 4242, Created: 1234}
 	saved := afterBootFindQemu
 	afterBootFindQemu = func(*Manager, int) (win.Process, bool, error) { return q, true, nil }
@@ -291,17 +295,56 @@ func TestClassicBootNoLinkerAlias(t *testing.T) {
 
 // nextBootFake answers the guest commands of a new engine after-boot run and records them.
 type nextBootFake struct {
-	cmds       []string
-	packages   []string // installed packages, for `pm list packages`
-	fail       []string // a command containing one of these exits 1
-	regionalID string   // the language request the regional helper acknowledges
-	home       string   // the current HOME component; empty means the list launcher
+	cmds     []string
+	packages []string // installed packages, for `pm list packages`
+	// disabled are the packages the guest reports as disabled, for `pm list packages -d`.
+	disabled []string
+	fail     []string // a command containing one of these exits 1
+	// listShort: the first this many full-list reads answer a short list (a boot that just finished: pm exits 0
+	// while the list has not arrived). servedShort counts the short answers that were given.
+	listShort   int
+	servedShort int
+	// listFail makes the full-list reads exit 1.
+	listFail bool
+	// listCalls counts the full-list reads answered so far.
+	listCalls int
+	// attempts counts the `pm disable-user` commands per package.
+	attempts map[string]int
+	// disableAttempt, when set, is asked about each `pm disable-user --user 0 <pkg>`: ok=false makes the
+	// command fail (exit 1) with the returned output; effect=false makes a successful command leave the
+	// package enabled (the guest said disabled-user but did not do it). n is the package's attempt number
+	// (1 for the first). Without it every command succeeds and takes effect.
+	disableAttempt func(pkg string, n int) (ok, effect bool, out string)
+	regionalID     string // the language request the regional helper acknowledges
+	home           string // the current HOME component; empty means the list launcher
+}
+
+// fullPackageList is what a complete `pm list packages --user 0` answers: Settings plus the fake's packages and
+// filler names, over the readiness threshold.
+func (f *nextBootFake) fullPackageList() []string {
+	list := []string{settingsPackage}
+	list = append(list, f.packages...)
+	for len(list) <= nextDebloatListMinLines {
+		list = append(list, fmt.Sprintf("com.modavd.filler%03d", len(list)))
+	}
+	return list
 }
 
 func (f *nextBootFake) count(sub string) int {
 	n := 0
 	for _, c := range f.cmds {
 		if strings.Contains(c, sub) {
+			n++
+		}
+	}
+	return n
+}
+
+// countExact is how many recorded commands are exactly cmd.
+func (f *nextBootFake) countExact(cmd string) int {
+	n := 0
+	for _, c := range f.cmds {
+		if c == cmd {
 			n++
 		}
 	}
@@ -318,10 +361,14 @@ func (f *nextBootFake) index(sub string) int {
 }
 
 func (f *nextBootFake) exec(_ context.Context, args []string, stdout, _ io.Writer) int {
-	// The hook gets the whole adb command line: drop the private server and serial.
+	// The hook gets the whole adb command line: drop the private server and serial, and the leading "shell"
+	// of guest commands, so the recorded command is what the guest runs.
 	rest := args
 	for len(rest) >= 2 && (rest[0] == "-P" || rest[0] == "-s") {
 		rest = rest[2:]
+	}
+	if len(rest) > 0 && rest[0] == "shell" {
+		rest = rest[1:]
 	}
 	cmd := strings.Join(rest, " ")
 	f.cmds = append(f.cmds, cmd)
@@ -333,6 +380,43 @@ func (f *nextBootFake) exec(_ context.Context, args []string, stdout, _ io.Write
 	switch {
 	case strings.HasPrefix(cmd, "install -r "):
 		fmt.Fprintln(stdout, "Success")
+	case cmd == "pm list packages --user 0":
+		f.listCalls++
+		if f.listFail {
+			fmt.Fprintln(stdout, "error: device not ready")
+			return 1
+		}
+		if f.listCalls <= f.listShort {
+			fmt.Fprintln(stdout, "package:com.android.contacts")
+			fmt.Fprintln(stdout, "package:com.android.shell")
+			f.servedShort++
+			break
+		}
+		for _, pkg := range f.fullPackageList() {
+			fmt.Fprintln(stdout, "package:"+pkg)
+		}
+	case cmd == "pm list packages -d --user 0":
+		for _, pkg := range f.disabled {
+			fmt.Fprintln(stdout, "package:"+pkg)
+		}
+	case strings.HasPrefix(cmd, "pm disable-user --user 0 "):
+		pkg := strings.TrimPrefix(cmd, "pm disable-user --user 0 ")
+		if f.attempts == nil {
+			f.attempts = map[string]int{}
+		}
+		f.attempts[pkg]++
+		ok, effect, out := true, true, ""
+		if f.disableAttempt != nil {
+			ok, effect, out = f.disableAttempt(pkg, f.attempts[pkg])
+		}
+		if !ok {
+			fmt.Fprintln(stdout, out)
+			return 1
+		}
+		if effect && !slices.Contains(f.disabled, pkg) {
+			f.disabled = append(f.disabled, pkg)
+		}
+		fmt.Fprintf(stdout, "Package: %s new state: disabled-user\n", pkg)
 	case strings.Contains(cmd, "pm list packages"):
 		if strings.Contains(cmd, "--show-versioncode") {
 			fmt.Fprintf(stdout, "package:%s versionCode:%d\n", lightLauncherPackage, root.LauncherVersionCode)
@@ -371,6 +455,15 @@ func (f *nextBootFake) exec(_ context.Context, args []string, stdout, _ io.Write
 		fmt.Fprintf(stdout, "applied=%s\nlanguage=zh-CN\ntime_zone=Asia/Shanghai\n", f.regionalID)
 	}
 	return 0
+}
+
+// fastDebloatWait shortens the debloat package-list wait of a test (restored at cleanup), as this package's
+// other boot waits are shortened in its tests (bootwatch_test.go, bootready_test.go).
+func fastDebloatWait(t *testing.T) {
+	t.Helper()
+	savedInterval, savedTimeout := nextDebloatListInterval, nextDebloatListTimeout
+	nextDebloatListInterval, nextDebloatListTimeout = 5*time.Millisecond, 300*time.Millisecond
+	t.Cleanup(func() { nextDebloatListInterval, nextDebloatListTimeout = savedInterval, savedTimeout })
 }
 
 // nextBootInstance creates a new engine instance (files only) on its API 37 image.
@@ -449,6 +542,7 @@ func TestAfterBootNextFirstBootSteps(t *testing.T) {
 	i := inst.Index
 	writeNextLauncherAPK(t, m)
 	writeRegionalReceipts(t, m, i)
+	fastDebloatWait(t)
 	s, err := m.readRegional(i)
 	if err != nil || s == nil || s.LocaleRequest == nil {
 		t.Fatalf("language request: %+v, %v", s, err)
@@ -519,6 +613,7 @@ func TestAfterBootNextSecondBootChecks(t *testing.T) {
 	if err := m.writeInitMeta(i, true, lightLauncherPackage, "", false, nil); err != nil {
 		t.Fatal(err)
 	}
+	fastDebloatWait(t)
 	f := &nextBootFake{packages: []string{pixelLauncherPackage}}
 	m.ADB.Exec = f.exec
 	fakeNextQemu(t)
@@ -550,6 +645,7 @@ func TestAfterBootNextOldPreviewGetsLauncher(t *testing.T) {
 	if err := m.Root.UpdateInstanceMeta(i, map[string]*jsonord.Value{"initialized": jsonord.NewBool(true)}); err != nil {
 		t.Fatal(err)
 	}
+	fastDebloatWait(t)
 	f := &nextBootFake{packages: []string{pixelLauncherPackage}, home: pixelLauncherPackage + "/.Launcher"}
 	m.ADB.Exec = f.exec
 	fakeNextQemu(t)
@@ -593,6 +689,7 @@ func TestAfterBootNextOldPreviewKeepsChosenHome(t *testing.T) {
 			if err := m.Root.UpdateInstanceMeta(i, map[string]*jsonord.Value{"initialized": jsonord.NewBool(true)}); err != nil {
 				t.Fatal(err)
 			}
+			fastDebloatWait(t)
 			f := &nextBootFake{packages: []string{pixelLauncherPackage}, home: tc.home, fail: tc.fail}
 			m.ADB.Exec = f.exec
 			fakeNextQemu(t)
@@ -637,6 +734,7 @@ func TestAfterBootNextPixelRecordChecksHome(t *testing.T) {
 			if err := m.writeInitMeta(i, true, "pixel", "", false, nil); err != nil {
 				t.Fatal(err)
 			}
+			fastDebloatWait(t)
 			f := &nextBootFake{packages: []string{pixelLauncherPackage}, home: tc.home, fail: tc.fail}
 			m.ADB.Exec = f.exec
 			fakeNextQemu(t)
@@ -670,6 +768,7 @@ func TestAfterBootNextFailuresDoNotStopBoot(t *testing.T) {
 	i := inst.Index
 	writeNextLauncherAPK(t, m)
 	writeRegionalReceipts(t, m, i)
+	fastDebloatWait(t)
 	s, _ := m.readRegional(i)
 	f := &nextBootFake{
 		packages:   []string{pixelLauncherPackage},
@@ -696,6 +795,350 @@ func TestAfterBootNextFailuresDoNotStopBoot(t *testing.T) {
 	}
 	if f.index("wm user-rotation lock") > f.index("org.modavd.regional.Regional") {
 		t.Errorf("the language step did not run after the failed orientation: %q", f.cmds)
+	}
+}
+
+// TestAfterBootNextDebloatWaitsForFullList: right after boot `pm list packages --user 0` can exit 0 while
+// answering with a short list; the step waits until two reads in a row give the complete list, then disables
+// every manifest package the image has — Gemini and Personal Safety among them, the two only the new engine's
+// manifest carries — and records the manifest version.
+func TestAfterBootNextDebloatWaitsForFullList(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	ctx := context.Background()
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	i := inst.Index
+	writeNextLauncherAPK(t, m)
+	fastDebloatWait(t)
+	f := &nextBootFake{
+		packages:  []string{"com.google.android.youtube", "com.google.android.apps.bard", "com.google.android.apps.safetyhub"},
+		listShort: 2,
+	}
+	m.ADB.Exec = f.exec
+	fakeNextQemu(t)
+	if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, avd.OrientationLandscape,
+		time.Time{}, "", "", &progressor{}); err != nil {
+		t.Fatal(err)
+	}
+	meta := m.Root.InstanceMeta(i)
+	if meta == nil || !jsonTruthy(meta.Get("initialized")) {
+		t.Fatalf("not initialized: %v", meta)
+	}
+	if items := meta.Get("initErrors").Items(); len(items) != 0 {
+		t.Errorf("initErrors = %v", items)
+	}
+	for _, pkg := range []string{"com.google.android.youtube", "com.google.android.apps.bard", "com.google.android.apps.safetyhub"} {
+		if n := f.count("pm disable-user --user 0 " + pkg); n != 1 {
+			t.Errorf("%s was disabled %d times, want 1: %q", pkg, n, f.cmds)
+		}
+	}
+	if v, _ := meta.Get(nextDebloatVersionKey).Int(); v != nextDebloatVersion {
+		t.Errorf("%s = %d, want %d", nextDebloatVersionKey, v, nextDebloatVersion)
+	}
+	// Nothing was disabled while the list was short: the short answers really happened, and the first
+	// disable-user comes only after the list reads.
+	if f.servedShort != 2 {
+		t.Errorf("the fake served %d short lists, want 2: %q", f.servedShort, f.cmds)
+	}
+	reads, first := 0, -1
+	for k, c := range f.cmds {
+		if strings.HasPrefix(c, "pm disable-user") {
+			first = k
+			break
+		}
+		if c == "pm list packages --user 0" {
+			reads++
+		}
+	}
+	if first < 0 {
+		t.Fatalf("nothing was disabled: %q", f.cmds)
+	}
+	if reads < 2 {
+		t.Errorf("only %d package-list reads before the first disable, want the list waited for", reads)
+	}
+}
+
+// TestAfterBootNextDebloatListNeverReady: a package list that never becomes complete, or whose reads always
+// fail, is a failure and never "nothing to disable": the first boot records it in initErrors, leaves the
+// instance uninitialized and records no manifest version, and no app is disabled.
+func TestAfterBootNextDebloatListNeverReady(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		listShort int
+		listFail  bool
+	}{
+		{"list never complete", 1 << 30, false},
+		{"reads always fail", 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := portPlanRoot(t)
+			m := New(r, nil)
+			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+			i := inst.Index
+			writeNextLauncherAPK(t, m)
+			fastDebloatWait(t)
+			f := &nextBootFake{listShort: tc.listShort, listFail: tc.listFail}
+			m.ADB.Exec = f.exec
+			fakeNextQemu(t)
+			if _, err := m.afterBoot(context.Background(), inst, instsettings.Defaults(), setupLaunched, avd.OrientationLandscape,
+				time.Time{}, "", "", &progressor{}); err != nil {
+				t.Fatal(err)
+			}
+			meta := m.Root.InstanceMeta(i)
+			if jsonTruthy(meta.Get("initialized")) {
+				t.Error("initialized although the package list never became ready")
+			}
+			errorsText := ""
+			for _, v := range meta.Get("initErrors").Items() {
+				s, _ := v.Str()
+				errorsText += s + "\n"
+			}
+			if !strings.Contains(errorsText, "预装应用列表没就绪") {
+				t.Errorf("initErrors = %q", errorsText)
+			}
+			if n := f.count("pm disable-user"); n != 0 {
+				t.Errorf("apps were disabled although the list was never ready: %q", f.cmds)
+			}
+			if v, _ := meta.Get(nextDebloatVersionKey).Int(); v == nextDebloatVersion {
+				t.Error("the manifest version was recorded although the debloat step failed")
+			}
+		})
+	}
+}
+
+// TestAfterBootNextDebloatRetriesFailedPackages: one package's `pm disable-user` fails while another's
+// succeeds. The failed one is retried on its own; it succeeds on the retry and nothing is recorded as a
+// failure, or it keeps failing and is named in the failure (with the tail of its command output) while the
+// other package is disabled anyway.
+func TestAfterBootNextDebloatRetriesFailedPackages(t *testing.T) {
+	const bad = "com.google.android.youtube"
+	const good = "com.google.android.apps.bard"
+	for _, tc := range []struct {
+		name    string
+		failAll bool
+	}{
+		{"succeeds on retry", false},
+		{"keeps failing", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := portPlanRoot(t)
+			m := New(r, nil)
+			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+			i := inst.Index
+			writeNextLauncherAPK(t, m)
+			fastDebloatWait(t)
+			f := &nextBootFake{packages: []string{bad, good}}
+			f.disableAttempt = func(pkg string, n int) (bool, bool, string) {
+				if pkg == bad && (tc.failAll || n == 1) {
+					return false, false, "Unknown package: " + pkg
+				}
+				return true, true, ""
+			}
+			m.ADB.Exec = f.exec
+			fakeNextQemu(t)
+			if _, err := m.afterBoot(context.Background(), inst, instsettings.Defaults(), setupLaunched, avd.OrientationLandscape,
+				time.Time{}, "", "", &progressor{}); err != nil {
+				t.Fatal(err)
+			}
+			meta := m.Root.InstanceMeta(i)
+			if n := f.attempts[good]; n != 1 {
+				t.Errorf("%s was attempted %d times, want 1 (not redone once disabled): %q", good, n, f.cmds)
+			}
+			if !slices.Contains(f.disabled, good) {
+				t.Errorf("%s was not disabled: %v", good, f.disabled)
+			}
+			if tc.failAll {
+				if n := f.attempts[bad]; n != nextDebloatMaxRounds {
+					t.Errorf("%s was attempted %d times, want the %d rounds: %q", bad, n, nextDebloatMaxRounds, f.cmds)
+				}
+				if jsonTruthy(meta.Get("initialized")) {
+					t.Error("initialized although a package stayed enabled")
+				}
+				errorsText := ""
+				for _, v := range meta.Get("initErrors").Items() {
+					s, _ := v.Str()
+					errorsText += s + "\n"
+				}
+				if !strings.Contains(errorsText, bad) || !strings.Contains(errorsText, "Unknown package") {
+					t.Errorf("initErrors = %q, want the package and its command output", errorsText)
+				}
+				if v, _ := meta.Get(nextDebloatVersionKey).Int(); v == nextDebloatVersion {
+					t.Error("the manifest version was recorded although the debloat step failed")
+				}
+				return
+			}
+			if n := f.attempts[bad]; n != 2 {
+				t.Errorf("%s was attempted %d times, want the retry: %q", bad, n, f.cmds)
+			}
+			if !slices.Contains(f.disabled, bad) {
+				t.Errorf("%s was not disabled after the retry: %v", bad, f.disabled)
+			}
+			if !jsonTruthy(meta.Get("initialized")) {
+				t.Error("not initialized although the retry disabled the package")
+			}
+			if items := meta.Get("initErrors").Items(); len(items) != 0 {
+				t.Errorf("initErrors = %v", items)
+			}
+			if v, _ := meta.Get(nextDebloatVersionKey).Int(); v != nextDebloatVersion {
+				t.Errorf("%s = %d, want %d", nextDebloatVersionKey, v, nextDebloatVersion)
+			}
+		})
+	}
+}
+
+// TestAfterBootNextDebloatVerifyRetries: a disable command can exit 0 and print disabled-user without the
+// package being off. The verification read of the disabled list catches it and the package is retried.
+func TestAfterBootNextDebloatVerifyRetries(t *testing.T) {
+	const pkg = "com.google.android.youtube"
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	i := inst.Index
+	writeNextLauncherAPK(t, m)
+	fastDebloatWait(t)
+	f := &nextBootFake{packages: []string{pkg}}
+	f.disableAttempt = func(p string, n int) (bool, bool, string) {
+		if p == pkg && n == 1 {
+			// exits 0 and prints disabled-user, but the package stays enabled
+			return true, false, ""
+		}
+		return true, true, ""
+	}
+	m.ADB.Exec = f.exec
+	fakeNextQemu(t)
+	if _, err := m.afterBoot(context.Background(), inst, instsettings.Defaults(), setupLaunched, avd.OrientationLandscape,
+		time.Time{}, "", "", &progressor{}); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.attempts[pkg]; n != 2 {
+		t.Errorf("%s was attempted %d times, want the verification's retry: %q", pkg, n, f.cmds)
+	}
+	if !slices.Contains(f.disabled, pkg) {
+		t.Errorf("%s was not disabled: %v", pkg, f.disabled)
+	}
+	if n := f.count("pm list packages -d --user 0"); n < 2 {
+		t.Errorf("the disabled list was read %d times, want the verification read: %q", n, f.cmds)
+	}
+	meta := m.Root.InstanceMeta(i)
+	if !jsonTruthy(meta.Get("initialized")) {
+		t.Error("not initialized although the retry disabled the package")
+	}
+	if items := meta.Get("initErrors").Items(); len(items) != 0 {
+		t.Errorf("initErrors = %v", items)
+	}
+}
+
+// TestAfterBootNextDebloatCatchUp: an initialized instance whose record has no manifest version (initialized by
+// an older version) runs the disable step on its next boot and records the version; packages already disabled
+// are not touched again. One whose record is already current does nothing. A failed catch-up leaves the record
+// alone for the next boot and does not unset initialized. The catch-up runs the disable step and nothing else:
+// no first-boot step runs with it.
+func TestAfterBootNextDebloatCatchUp(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		recorded   int64 // the manifest version in the record; -1 means the key is absent
+		failAll    bool
+		wantRun    bool
+		wantRecord bool
+	}{
+		{"missing record", -1, false, true, true},
+		{"older record", 0, false, true, true},
+		{"already current", nextDebloatVersion, false, false, false},
+		{"catch-up fails", -1, true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := portPlanRoot(t)
+			m := New(r, nil)
+			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+			i := inst.Index
+			initial := map[string]*jsonord.Value{"initialized": jsonord.NewBool(true)}
+			if tc.recorded >= 0 {
+				initial[nextDebloatVersionKey] = jsonord.NewInt(tc.recorded)
+			}
+			if err := m.Root.UpdateInstanceMeta(i, initial); err != nil {
+				t.Fatal(err)
+			}
+			fastDebloatWait(t)
+			f := &nextBootFake{packages: []string{"com.google.android.youtube", "com.google.android.apps.bard"}}
+			// The YouTube package is already disabled on the guest: it must not be touched again.
+			f.disabled = []string{"com.google.android.youtube"}
+			if tc.failAll {
+				f.disableAttempt = func(p string, _ int) (bool, bool, string) {
+					return false, false, "Unknown package: " + p
+				}
+			}
+			m.ADB.Exec = f.exec
+			fakeNextQemu(t)
+			if _, err := m.afterBoot(context.Background(), inst, instsettings.Defaults(), setupLaunched, avd.OrientationLandscape,
+				time.Time{}, "", "", &progressor{}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantRun {
+				want := 1
+				if tc.failAll {
+					want = nextDebloatMaxRounds // retried on its own until the rounds run out
+				}
+				if n := f.count("pm disable-user --user 0 com.google.android.apps.bard"); n != want {
+					t.Errorf("bard was disabled %d times, want %d: %q", n, want, f.cmds)
+				}
+				if n := f.count("pm disable-user --user 0 com.google.android.youtube"); n != 0 {
+					t.Errorf("an already-disabled package was processed again: %q", f.cmds)
+				}
+			} else if n := f.count("pm disable-user"); n != 0 {
+				t.Errorf("the current record still ran the disable step: %q", f.cmds)
+			}
+			if n := f.count("svc bluetooth disable"); n != 0 {
+				t.Errorf("the catch-up ran a first-boot step: %q", f.cmds)
+			}
+			if n := f.count("install -r "); n != 0 {
+				t.Errorf("the catch-up ran a first-boot step: %q", f.cmds)
+			}
+			meta := m.Root.InstanceMeta(i)
+			if !jsonTruthy(meta.Get("initialized")) {
+				t.Error("the catch-up unset initialized")
+			}
+			v, ok := meta.Get(nextDebloatVersionKey).Int()
+			switch {
+			case tc.wantRecord:
+				if !ok || v != nextDebloatVersion {
+					t.Errorf("%s = %d (%v), want %d", nextDebloatVersionKey, v, ok, nextDebloatVersion)
+				}
+			case tc.recorded >= 0:
+				if !ok || v != tc.recorded {
+					t.Errorf("%s = %d (%v), want it kept at %d", nextDebloatVersionKey, v, ok, tc.recorded)
+				}
+			default:
+				if ok {
+					t.Errorf("%s was recorded although the catch-up did not finish: %d", nextDebloatVersionKey, v)
+				}
+			}
+		})
+	}
+}
+
+// TestClassicFirstBootNoNextDebloatPackages: the classic first boot disables exactly debloatPackages: the two
+// packages only the new engine's manifest carries (Gemini, Personal Safety) are not among its commands.
+func TestClassicFirstBootNoNextDebloatPackages(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	i := 6
+	if _, err := m.Create(context.Background(), CreateRequest{Index: &i, filesOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	var commands []string
+	m.ADB.Exec = func(_ context.Context, args []string, _, _ io.Writer) int {
+		commands = append(commands, strings.Join(args, " "))
+		return 0
+	}
+	m.firstBootInit(context.Background(), i)
+	joined := strings.Join(commands, "\n")
+	for _, pkg := range []string{"com.google.android.apps.bard", "com.google.android.apps.safetyhub"} {
+		if strings.Contains(joined, pkg) {
+			t.Errorf("the classic first boot disabled %s: %q", pkg, commands)
+		}
+	}
+	if !strings.Contains(joined, "pm disable-user --user 0 com.google.android.youtube") {
+		t.Errorf("the classic first boot did not disable its own list: %q", commands)
 	}
 }
 

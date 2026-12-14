@@ -7,6 +7,7 @@ package emu
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,12 +16,48 @@ import (
 	"modavd/internal/root"
 )
 
+// nextDebloatPackages is the new engine's manifest: the classic list (firstboot.go) plus the two Google apps the
+// API 37 image carries that the API 34 one did not (Gemini, Personal Safety; read on a real instance, 12-14). The
+// classic first boot keeps using debloatPackages alone; bumping nextDebloatVersion re-runs the step on instances
+// whose record is older.
+var nextDebloatPackages = slices.Concat(debloatPackages,
+	[]string{"com.google.android.apps.bard", "com.google.android.apps.safetyhub"})
+
+// nextDebloatVersionKey is the mas-avd.json instances.<i> key recording which version of the manifest an instance
+// has been processed with; nextDebloatVersion is the current one.
+const nextDebloatVersionKey = "nextDebloatVersion"
+
+// nextDebloatVersion is the version of nextDebloatPackages instances are processed with: the first boot records it
+// when the setup had no failure, and afterBootNextChecks runs the disable step again on an initialized instance
+// whose record is missing or older. Bump it when the manifest changes.
+const nextDebloatVersion = 1
+
+// settingsPackage anchors the list-readiness check: a complete `pm list packages` always has it.
+const settingsPackage = "com.android.settings"
+
+// The debloat list wait and the retry pacing are variables, as the other boot waits in this package are
+// (bootwatch.go, bootready.go): the tests shorten them.
+var (
+	// nextDebloatListMinLines: a complete package list of the API 37 image is about 263 lines; a read with fewer
+	// packages has not finished arriving even when pm exited 0.
+	nextDebloatListMinLines = 200
+	// nextDebloatListInterval is the gap between two package-list reads.
+	nextDebloatListInterval = 2 * time.Second
+	// nextDebloatListTimeout is the whole wait for a complete package list; a boot that gets none records the
+	// failure and tries again next boot.
+	nextDebloatListTimeout = 60 * time.Second
+	// nextDebloatMaxRounds is how many passes the disable step gets: the first disables everything the image has,
+	// the others retry what the verification read found still enabled.
+	nextDebloatMaxRounds = 3
+)
+
 // afterBootNext is afterBoot for the new engine: on the first boot it disables
 // Bluetooth (its stack otherwise keeps a core busy), disables the preinstalled
 // apps the image has, installs the list launcher, records the renderer, locks
 // the orientation and applies a pending language/time zone, then records the
 // instance as initialized. Later boots check the launcher, reapply the
-// orientation policy and finish a pending language/time zone. It never runs the
+// orientation policy, finish a pending language/time zone and catch up the
+// preinstalled-app manifest (nextDebloatCatchUp). It never runs the
 // classic steps: no guest library patches, execution bridge, Play Store,
 // KernelSU, disk work, host input method or tuning.
 func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation, logPath string, prog *progressor) (afterBootResult, error) {
@@ -104,6 +141,11 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	if err := m.writeInitMeta(i, len(failures) == 0, launcher, renderer, software, failures); err != nil {
 		m.Log.Warnf("ModAVD 实例 %d 初始化结果没写进 mas-avd.json，下次开机重做: %v", i, err)
 	}
+	if len(failures) == 0 {
+		// The debloat manifest version is recorded only with a setup that had no failure: a failed step keeps
+		// initialized=false and the next boot redoes the first boot, the debloat included.
+		m.recordNextDebloatVersion(i)
+	}
 	r.FirstBoot = true
 	prog.readyStep(readyStepTune)
 	if len(failures) > 0 {
@@ -117,7 +159,9 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 // afterBootNextChecks runs on every boot of an initialized next instance. The
 // launcher check is how an instance initialized before the new engine had a
 // launcher catches up; the orientation policy and a pending language or time
-// zone are applied as on classic. Failures are only logged: the instance is
+// zone are applied as on classic. The debloat catch-up (nextDebloatCatchUp)
+// runs the preinstalled-app disable step once on an instance whose manifest
+// record is missing or older. Failures are only logged: the instance is
 // initialized.
 func (m *Manager) afterBootNextChecks(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation string) {
 	i := inst.Index
@@ -133,36 +177,180 @@ func (m *Manager) afterBootNextChecks(ctx context.Context, inst *avd.Instance, m
 	if err := m.applyRegional(ctx, i, mode); err != nil {
 		m.Log.Warnf("实例 %d 语言设置未完成，下次继续: %v", i, err)
 	}
+	m.nextDebloatCatchUp(ctx, i)
 }
 
-// disableNextDebloat disables the preinstalled apps of debloatPackages that this
-// image actually has (the list is the classic API 34 image's). The installed
-// set is read once; a package that is not there is skipped, not an error. A
-// failure is returned for initErrors.
+// disableNextDebloat disables the preinstalled apps of nextDebloatPackages that this image actually has (a package
+// the list has but the image does not is skipped, not an error). One `pm disable-user` command per package: a
+// chained command's exit code is only the last one's, so a failure earlier in the chain went unreported. The
+// installed list is waited for until complete (waitNextDebloatList); a short read is never taken as "nothing to
+// disable". After the passes, a verification read of the disabled list decides what is still enabled: what is
+// missing is retried on its own for up to nextDebloatMaxRounds rounds, and what is left is returned as a failure
+// (initErrors on the first boot, a warning on the catch-up) with the packages' names and the tail of their last
+// command output. "" means every package the image has is disabled.
 func (m *Manager) disableNextDebloat(ctx context.Context, i int) string {
-	res := m.shell(ctx, i, "pm list packages --user 0", 0)
-	if res.Code != 0 {
-		return "读预装应用列表: " + tail(res.Out, 200)
+	installed, fail := m.waitNextDebloatList(ctx, i)
+	if fail != "" {
+		return fail
 	}
-	installed := map[string]bool{}
-	for _, line := range outputLines(res.Out) {
-		if pkg, ok := strings.CutPrefix(strings.TrimSpace(line), "package:"); ok {
-			installed[pkg] = true
-		}
-	}
-	var disable []string
-	for _, pkg := range debloatPackages {
+	var targets []string
+	for _, pkg := range nextDebloatPackages {
 		if installed[pkg] {
-			disable = append(disable, "pm disable-user --user 0 "+pkg)
+			targets = append(targets, pkg)
 		}
 	}
-	if len(disable) == 0 {
+	m.Log.Infof("实例 %d 预装应用列表读到 %d 个包，清单命中 %d 个", i, len(installed), len(targets))
+	if len(targets) == 0 {
 		return ""
 	}
-	if res := m.shell(ctx, i, strings.Join(disable, " ; "), 120*time.Second); res.Code != 0 {
-		return "禁用预装应用: " + tail(res.Out, 200)
+	// Already-disabled packages are not touched again: the catch-up of an instance initialized by an older
+	// version meets them here.
+	disabled := m.nextDebloatDisabledSet(ctx, i)
+	var pending []string
+	already := 0
+	for _, pkg := range targets {
+		if disabled[pkg] {
+			already++
+			continue
+		}
+		pending = append(pending, pkg)
 	}
-	return ""
+	lastOut := map[string]string{}
+	for round := 1; round <= nextDebloatMaxRounds && len(pending) > 0; round++ {
+		for _, pkg := range pending {
+			res := m.shell(ctx, i, "pm disable-user --user 0 "+pkg, 0)
+			lastOut[pkg] = res.Out
+		}
+		// The verification read is what decides, not the command's own answer: a command can exit 0 and print
+		// disabled-user without the package being off.
+		disabled = m.nextDebloatDisabledSet(ctx, i)
+		pending = nextDebloatMissing(pending, disabled)
+	}
+	m.Log.Infof("实例 %d 预装应用停用了 %d 个，%d 个已是停用", i, len(targets)-already-len(pending), already)
+	if len(pending) == 0 {
+		return ""
+	}
+	var parts []string
+	for _, pkg := range pending {
+		parts = append(parts, pkg+"（"+orText(tail(lastOut[pkg], 200), "无输出")+"）")
+	}
+	m.Log.Warnf("实例 %d 预装应用没停用: %s", i, strings.Join(pending, ", "))
+	return "禁用预装应用失败: " + strings.Join(parts, ", ")
+}
+
+// waitNextDebloatList reads `pm list packages --user 0` until the list is ready: a read counts when it exits 0,
+// lists at least nextDebloatListMinLines packages, has the Settings package and matches the previous read's set
+// (two reads nextDebloatListInterval apart, at most nextDebloatListTimeout in total). Right after boot pm can
+// answer with a short or empty list while exiting 0, so a list that never gets there is a failure, never "nothing
+// to disable".
+func (m *Manager) waitNextDebloatList(ctx context.Context, i int) (map[string]bool, string) {
+	deadline := time.Now().Add(nextDebloatListTimeout)
+	var prev map[string]bool
+	var last string
+waitLoop:
+	for {
+		res := m.shell(ctx, i, "pm list packages --user 0", 0)
+		if res.Code == 0 {
+			set := nextDebloatPackageSet(res.Out)
+			if nextDebloatListReady(set, prev) {
+				return set, ""
+			}
+			prev = set
+		}
+		last = res.Out
+		wait := min(time.Until(deadline), nextDebloatListInterval)
+		if wait <= 0 {
+			break
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			// The caller checks ctx and stops the boot; the failure keeps this step from being read as done.
+			timer.Stop()
+			break waitLoop
+		case <-timer.C:
+		}
+	}
+	return nil, "预装应用列表没就绪: " + orText(tail(last, 200), "无输出")
+}
+
+// nextDebloatPackageSet parses `pm list packages` output into the set of its "package:<name>" lines.
+func nextDebloatPackageSet(out string) map[string]bool {
+	set := map[string]bool{}
+	for _, line := range outputLines(out) {
+		if pkg, ok := strings.CutPrefix(strings.TrimSpace(line), "package:"); ok {
+			set[pkg] = true
+		}
+	}
+	return set
+}
+
+// nextDebloatListReady is the readiness rule of waitNextDebloatList: enough packages for the list to be the whole
+// image's, the Settings package in it, and the previous read's set the same (the list has stopped changing). prev
+// is nil before the first read.
+func nextDebloatListReady(set, prev map[string]bool) bool {
+	if len(set) < nextDebloatListMinLines || !set[settingsPackage] {
+		return false
+	}
+	if prev == nil || len(set) != len(prev) {
+		return false
+	}
+	for pkg := range set {
+		if !prev[pkg] {
+			return false
+		}
+	}
+	return true
+}
+
+// nextDebloatMissing lists the packages of targets that disabled does not have, in targets' order.
+func nextDebloatMissing(targets []string, disabled map[string]bool) []string {
+	var missing []string
+	for _, pkg := range targets {
+		if !disabled[pkg] {
+			missing = append(missing, pkg)
+		}
+	}
+	return missing
+}
+
+// nextDebloatDisabledSet reads the disabled list (`pm list packages -d --user 0`). A read that fails gives the
+// empty set: the disable commands are idempotent, and the verification read after them decides what is still off.
+func (m *Manager) nextDebloatDisabledSet(ctx context.Context, i int) map[string]bool {
+	res := m.shell(ctx, i, "pm list packages -d --user 0", 0)
+	if res.Code != 0 {
+		return map[string]bool{}
+	}
+	return nextDebloatPackageSet(res.Out)
+}
+
+// recordNextDebloatVersion writes which manifest version this instance has been processed with.
+func (m *Manager) recordNextDebloatVersion(i int) {
+	if err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
+		meta.Set(nextDebloatVersionKey, jsonord.NewInt(nextDebloatVersion))
+		return nil
+	}); err != nil {
+		m.Log.Warnf("实例 %d 预装应用停用做完了，但处理记录没更新: %v", i, err)
+	}
+}
+
+// nextDebloatCatchUp runs the disable step on the later boots of an initialized instance whose record is missing
+// or older than nextDebloatVersion (an instance initialized before the manifest grew, or before the record
+// existed). It runs the disable step and nothing else: the launcher, orientation and language/time-zone checks
+// are the caller's own. A failed run is only logged and the record is left alone, so the next boot tries again.
+func (m *Manager) nextDebloatCatchUp(ctx context.Context, i int) {
+	meta := m.Root.InstanceMeta(i)
+	if meta == nil {
+		return
+	}
+	if v, ok := meta.Get(nextDebloatVersionKey).Int(); ok && v >= nextDebloatVersion {
+		return
+	}
+	if f := m.disableNextDebloat(ctx, i); f != "" {
+		m.Log.Warnf("实例 %d 预装应用停用补做没做完，下次开机再试: %s", i, f)
+		return
+	}
+	m.recordNextDebloatVersion(i)
 }
 
 // ensureNextLauncher runs on later boots of an initialized instance. An old
