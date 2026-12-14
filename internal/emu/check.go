@@ -54,7 +54,7 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 	// The two slow ones (a child process each) run side by side, like AUTO-MAS run_prechecks.
 	var accel, vulkan CheckItem
 	var wg sync.WaitGroup
-	wg.Go(func() { accel = m.accelerationItem(ctx, !opt.Refresh) })
+	wg.Go(func() { accel = m.accelerationItem(ctx, !opt.Refresh, engine.Classic) })
 	wg.Go(func() { vulkan = m.graphicsItem(ctx, !opt.Refresh) })
 	wg.Wait()
 	if err := ctxErr(ctx); err != nil {
@@ -103,9 +103,9 @@ func (m *Manager) precheckBeforeLaunch(ctx context.Context, k engine.Kind) error
 	comps := componentsFor(m.Root, k)
 	items := []CheckItem{
 		pathItem(m.Root.Dir),
-		componentsItem(comps, m.missingAdvice),
-		platformEmulatorItem(m.emulatorFacts()),
-		m.accelerationItem(ctx, true),
+		componentsItem(comps, func(missing []string) string { return m.missingAdviceFor(k, missing) }),
+		platformEmulatorItem(m.emulatorFactsFor(k)),
+		m.accelerationItem(ctx, true, k),
 		m.diskItemNow(),
 	}
 	items = append(items, m.platformCheckItems()...)
@@ -117,7 +117,7 @@ func (m *Manager) precheckBeforeLaunch(ctx context.Context, k engine.Kind) error
 	if bad, failed := firstBlockingFailure(items); failed {
 		return precheckError(bad, func() error {
 			// MissingError returns *errs.Error: keep a nil pointer from becoming a non-nil error.
-			if e := m.Root.MissingError(requiredMissing(comps)); e != nil {
+			if e := m.Root.MissingErrorFor(string(k), requiredMissing(comps)); e != nil {
 				return e
 			}
 			return nil
@@ -263,27 +263,10 @@ func missingFor(r *root.Root, k engine.Kind) []string {
 
 // componentsFor is the component list the boot checks read for engine k, so
 // prepareLaunch and precheckBeforeLaunch always judge the same engine. The
-// classic engine keeps root.Components() exactly.
-//
-// The full per-engine table is B3's. Until then the new engine is checked by
-// the two things its boot cannot do without: the launcher in its own directory
-// and the API 37 image directory (the same directory-level rule create uses,
-// avd.requireSystemImage). The emulator item next to it still judges the
-// classic build; B3 takes it over too.
+// classic engine keeps root.Components() exactly; the new engine's list (its
+// launcher, the API 37 image) is root.EngineComponents.
 func componentsFor(r *root.Root, k engine.Kind) []root.ComponentStatus {
-	switch k {
-	case "", engine.Classic:
-		return r.Components()
-	case engine.Next:
-		spec, _ := engine.For(engine.Next)
-		return []root.ComponentStatus{
-			{ID: "emulator", Name: root.EmulatorName,
-				Installed: regularFile(filepath.Join(r.RuntimeSDK(), "emulator", spec.Dir, spec.Launcher))},
-			{ID: "system-image", Name: spec.ImageName,
-				Installed: fileOrDirExists(filepath.Join(r.RuntimeSDK(), spec.ImageSysdir))},
-		}
-	}
-	return nil
+	return r.EngineComponents(string(k))
 }
 
 // componentsItem: advice gives the advice for the missing names.
@@ -312,13 +295,45 @@ func (m *Manager) missingAdvice(missing []string) string {
 	return root.FetchComponentsAdvice
 }
 
+// missingAdviceFor is missingAdvice for one engine: the new engine's image is
+// fetched with components fetch --engine next, its own files only come with the
+// package.
+func (m *Manager) missingAdviceFor(k engine.Kind, missing []string) string {
+	if k == engine.Next {
+		if e := m.Root.MissingErrorFor(string(k), missing); e != nil && e.Advice != "" {
+			return e.Advice
+		}
+		return root.NextFetchComponentsAdvice
+	}
+	return m.missingAdvice(missing)
+}
+
 // emulatorFacts is what emulatorItem judges.
 type emulatorFacts struct {
-	Present   bool          // the key files are there (any build)
-	SelfBuilt bool          // our own qemu (root.SelfBuiltMark)
-	Version   string        // Pkg.Revision, "" when unknown
-	Shown     string        // the ModAVD version for people ("0.35.0"), "" when unknown
-	Build     root.EmuBuild // Pkg.BuildId (mas-N or X.Y.Z); zero when unknown
+	Present    bool          // the key files are there (any build)
+	SelfBuilt  bool          // our own build (classic: root.SelfBuiltMark; next: the engine marker)
+	Version    string        // Pkg.Revision, "" when unknown
+	Shown      string        // the ModAVD version for people ("0.35.0"), "" when unknown
+	Build      root.EmuBuild // Pkg.BuildId (mas-N or X.Y.Z); zero when unknown
+	Next       bool          // the new engine's facts
+	NotSelfBlt string        // why not our build, for the new engine ("" for classic)
+}
+
+// emulatorFactsFor is emulatorFacts for one engine: the classic engine reads
+// sdk\emulator exactly as before, the new engine its own directory and marker.
+func (m *Manager) emulatorFactsFor(k engine.Kind) emulatorFacts {
+	if k == engine.Next {
+		f := emulatorFacts{
+			Next:    true,
+			Present: m.Root.EmulatorPresentFor(root.NextEngineName),
+			Version: m.Root.EmulatorVersionFor(root.NextEngineName),
+			Shown:   m.Root.VersionTextFor(root.NextEngineName),
+		}
+		f.SelfBuilt, f.NotSelfBlt = m.Root.EmulatorSelfBuiltFor(root.NextEngineName)
+		f.Build, _ = m.Root.EmulatorBuildFor(root.NextEngineName)
+		return f
+	}
+	return m.emulatorFacts()
 }
 
 func (m *Manager) emulatorFacts() emulatorFacts {
@@ -354,6 +369,12 @@ func platformEmulatorItem(f emulatorFacts) CheckItem {
 func emulatorItem(f emulatorFacts) CheckItem {
 	const title = "模拟器版本"
 	if !f.Present {
+		if f.Next {
+			return CheckItem{
+				ID: "emulator", Title: title, OK: checkOK(false), Blocking: true,
+				Reason: `这个目录里还没有新引擎（sdk\emulator\engine-next）`, Advice: root.NextPackageAdvice,
+			}
+		}
 		return CheckItem{
 			ID: "emulator", Title: title, OK: checkOK(false), Blocking: true,
 			Reason: "这个目录里还没有 ModAVD 内测包", Advice: platformPackageAdvice(),
@@ -364,6 +385,17 @@ func emulatorItem(f emulatorFacts) CheckItem {
 		version = "版本未知"
 	}
 	if !f.SelfBuilt {
+		if f.Next {
+			reason := fmt.Sprintf("这里的模拟器（%s）不是 ModAVD 内测包里的版本", version)
+			if f.NotSelfBlt != "" {
+				reason += "（" + f.NotSelfBlt + "）"
+			}
+			reason += "，只支持内测包"
+			return CheckItem{
+				ID: "emulator", Title: title, OK: checkOK(false), Blocking: true,
+				Reason: reason, Advice: root.NextPackageAdvice,
+			}
+		}
 		return CheckItem{
 			ID: "emulator", Title: title, OK: checkOK(false), Blocking: true,
 			Reason: fmt.Sprintf("这里的模拟器（%s）不是 ModAVD 内测包里的版本，只支持内测包", version),
@@ -371,6 +403,12 @@ func emulatorItem(f emulatorFacts) CheckItem {
 		}
 	}
 	if f.Build.AtLeast(root.MinEmulatorBuild) {
+		if f.Next {
+			return CheckItem{
+				ID: "emulator", Title: title, OK: checkOK(true), Blocking: true,
+				Reason: fmt.Sprintf("新引擎 %s（%s）", f.Shown, version),
+			}
+		}
 		return CheckItem{
 			ID: "emulator", Title: title, OK: checkOK(true), Blocking: true,
 			Reason: fmt.Sprintf("内测包 %s（%s）", f.Shown, version),
@@ -380,9 +418,13 @@ func emulatorItem(f emulatorFacts) CheckItem {
 	if shown == "" {
 		shown = "未标版本号"
 	}
+	name := "内测包"
+	if f.Next {
+		name = "新引擎"
+	}
 	return CheckItem{
 		ID: "emulator", Title: title, OK: checkOK(false), Blocking: true,
-		Reason: fmt.Sprintf("内测包版本过旧（%s）", shown),
+		Reason: fmt.Sprintf("%s版本过旧（%s）", name, shown),
 		Advice: fmt.Sprintf("请把 ModAVD 更新到 %s 或更新的版本，实例和游戏数据不受影响", root.MinEmulatorBuild.VersionText()),
 	}
 }
@@ -449,11 +491,15 @@ type accelCacheEntry struct {
 	res accelResult
 }
 
-func (m *Manager) accelerationItem(ctx context.Context, useCache bool) CheckItem {
-	if !fileOrDirExists(m.Root.EmulatorExe()) {
+func (m *Manager) accelerationItem(ctx context.Context, useCache bool, k engine.Kind) CheckItem {
+	exe := m.Root.EmulatorExe()
+	if k == engine.Next {
+		exe = launcherExe(m.Root, k)
+	}
+	if !fileOrDirExists(exe) {
 		return CheckItem{ID: "acceleration", Title: "硬件虚拟化", OK: nil, Blocking: true, Reason: "模拟器组件还没装好，装好后再检查"}
 	}
-	res := m.checkAcceleration(ctx, useCache)
+	res := m.checkAcceleration(ctx, useCache, k)
 	summary := accelSummary(res.Detail)
 	m.Log.Debugf("-accel-check 输出: %s", summary)
 	return accelItem(res, summary)
@@ -480,11 +526,15 @@ func accelItem(res accelResult, summary string) CheckItem {
 
 // checkAcceleration is `emulator.exe -accel-check` (AUTO-MAS check_acceleration), cached per root for 120 s: it runs
 // before every boot, but several boots within seconds need not start it again.
-func (m *Manager) checkAcceleration(ctx context.Context, useCache bool) accelResult {
+func (m *Manager) checkAcceleration(ctx context.Context, useCache bool, k engine.Kind) accelResult {
 	key := strings.ToLower(m.Root.Dir)
 	if runtime.GOOS == "darwin" {
 		// APFS can be case sensitive; different roots must not share a result.
 		key = m.Root.Dir
+	}
+	if k == engine.Next {
+		// The same root can have both engines: their launchers give different results.
+		key += "|" + root.NextEngineName
 	}
 	if useCache {
 		accelCache.Lock()
@@ -497,6 +547,9 @@ func (m *Manager) checkAcceleration(ctx context.Context, useCache bool) accelRes
 	cctx, cancel := context.WithTimeout(ctx, accelCheckTimeout)
 	defer cancel()
 	exe := m.Root.EmulatorExe()
+	if k == engine.Next {
+		exe = launcherExe(m.Root, k)
+	}
 	cmd := exec.CommandContext(cctx, exe, "-accel-check")
 	cmd.Env = m.ADB.Env()
 	// Like the boot itself (launch.go): our working directory may be anywhere, the emulator's own is always there.

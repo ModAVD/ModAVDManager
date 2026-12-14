@@ -264,7 +264,6 @@
   "其他": "Other",
   "内测包 %s 低于 %s": "Beta package %s is lower than %s",
   "内测包 %s（%s）": "Beta package %s (%s)",
-  "内测包版本过旧（%s）": "The beta package version is too old (%s)",
   "写 %s 失败：%v": "Failed to write %s: %v",
   "写不了 %s：%v": "Cannot write %s: %v",
   "写不了临时文件: %v": "Cannot write temporary file: %v",
@@ -1287,5 +1286,12 @@
   "；最后成功采样 %s：提交 %d MB，OS 提交峰值 %d MB，工作集 %d MB；采样最大提交 %d MB，工作集 %d MB": "; last successful sample %s: committed %d MB, OS commit peak %d MB, working set %d MB; sampled max committed %d MB, working set %d MB",
   "；最近读取失败：%v": "; latest read failure: %v",
   "；没有成功样本": "; no successful samples",
-  "；电脑：物理内存可用 %d / %d MB，提交 %d / %d MB": "; computer: available physical memory %d / %d MB, committed %d / %d MB"
+  "；电脑：物理内存可用 %d / %d MB，提交 %d / %d MB": "; computer: available physical memory %d / %d MB, committed %d / %d MB",
+  "这个目录里还没有新引擎（sdk\\emulator\\engine-next）": "The new engine is not here yet (sdk\\emulator\\engine-next)",
+  "这里的模拟器（%s）不是 ModAVD 内测包里的版本": "The emulator here (%s) is not the build from the ModAVD test package",
+  "，只支持内测包": ", only the test package is supported",
+  "新引擎 %s（%s）": "New engine %s (%s)",
+  "内测包": "Test package",
+  "新引擎": "New engine",
+  "%s版本过旧（%s）": "%s version is too old (%s)"
 }

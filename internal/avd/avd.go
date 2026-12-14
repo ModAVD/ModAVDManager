@@ -756,15 +756,24 @@ func EngineSpec(k engine.Kind) (engine.Spec, error) {
 	return spec, nil
 }
 
-// requireSystemImage refuses a create whose engine has no system image yet
-// (ENGINE-DESIGN §7.16: not_ready, the download is a later task).
-func requireSystemImage(r *root.Root, spec engine.Spec) error {
-	dir := filepath.Join(r.RuntimeSDK(), spec.ImageSysdir)
-	if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
+// requireNextParts refuses a create whose new engine or system image is not
+// ready (ENGINE-DESIGN §7.16): the image is fetched with components fetch
+// --engine next, the engine itself only comes with the ModAVD package. Each
+// missing part gets its own advice.
+func requireNextParts(r *root.Root, spec engine.Spec) error {
+	var missing []string
+	if fi, err := os.Stat(filepath.Join(r.RuntimeSDK(), spec.ImageSysdir)); err != nil || !fi.IsDir() {
+		missing = append(missing, root.NextSystemImageName)
+	}
+	if !r.EmulatorPresentFor(root.NextEngineName) {
+		missing = append(missing, root.EmulatorName)
+	} else if ok, _ := r.EmulatorSelfBuiltFor(root.NextEngineName); !ok {
+		missing = append(missing, root.EmulatorName)
+	}
+	if len(missing) == 0 {
 		return nil
 	}
-	return errs.Newf(errs.NotReady, "%s的系统镜像还没准备好：%s 不在", spec.Name, dir).
-		WithAdvice("先下载 Android 37.0（google_apis x86_64）系统镜像再新建；下载入口会在后续版本加入")
+	return r.MissingErrorFor(root.NextEngineName, missing)
 }
 
 type CreateOptions struct {
@@ -847,7 +856,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 		return nil, err
 	}
 	if spec.Kind == engine.Next {
-		if err := requireSystemImage(r, spec); err != nil {
+		if err := requireNextParts(r, spec); err != nil {
 			return nil, err
 		}
 	}
