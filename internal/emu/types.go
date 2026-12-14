@@ -437,6 +437,7 @@ type StartResult struct {
 	launchWindow   bool
 	bridgeSnapshot *bridgeSnapshot
 	qemu           host.Process // the boot this result belongs to, including across a bridge restart
+	launcher       host.Process // the emulator.exe this call started, named until qemu registers
 }
 
 type StopOptions struct {
@@ -449,6 +450,9 @@ type StopOptions struct {
 	BeforeShutdown func()
 	// creating: the setup's own shutdown or bridge restart, while it holds the create lock.
 	creating bool
+	// expect: stop only this qemu (PID and creation time). When the instance was restarted since, nothing is
+	// shut down and the result's Method is "kept".
+	expect *host.Process
 }
 
 type StopResult struct {
@@ -456,8 +460,9 @@ type StopResult struct {
 	Name  string `json:"name"`
 	// Method: already_offline / graceful (Android shut down, qemu exited by itself) / sync_kill (graceful failed:
 	// sync, console kill) / console_kill (private adb unusable: console kill without sync) / launching_kill (qemu had
-	// only just been launched by a concurrent start, Android not booted, nothing to sync) / force (Force) — with
-	// "+terminate" appended when qemu had to be terminated in the end.
+	// only just been launched by a concurrent start, Android not booted, nothing to sync) / force (Force) / kept (the
+	// caller only expected another boot, which is gone: the running one was left alone) — with "+terminate"
+	// appended when qemu had to be terminated in the end.
 	Method string `json:"method"`
 	// Synced: a sync ran before qemu was ended (always true for graceful; for the new engine's graceful path, whose
 	// console kill only ends the process, the sync before it has to have succeeded; for sync_kill, the one before the

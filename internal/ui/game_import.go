@@ -11,7 +11,7 @@ import (
 )
 
 func (s *server) handleGameList(w http.ResponseWriter, r *http.Request) {
-	rows, err := gamesource.List(r.Context())
+	rows, err := s.mgr.SourcePlayers(r.Context())
 	if err != nil {
 		writeError(w, err)
 		return
@@ -50,7 +50,9 @@ func (s *server) handleGameBrowse(w http.ResponseWriter, r *http.Request) {
 	}
 	var rows any
 	var err error
-	if b.Package == "" {
+	if b.Package == "" && source.Kind == "modavd" {
+		rows, err = s.mgr.SourceApps(r.Context(), source)
+	} else if b.Package == "" {
 		rows, err = s.mgr.SourcePackages(r.Context(), source)
 	} else {
 		rows, err = s.mgr.SourceFiles(r.Context(), source, b.Package, b.Path)
@@ -60,6 +62,19 @@ func (s *server) handleGameBrowse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, rows)
+}
+
+// handleGameBrowseEnd says the page is done browsing a source (dialog closed, another source picked): a
+// source instance this process started just for that is shut down again.
+func (s *server) handleGameBrowseEnd(w http.ResponseWriter, r *http.Request) {
+	var b sourceInput
+	if !decode(w, r, &b) {
+		return
+	}
+	if source, valid := b.selection(); valid {
+		s.mgr.EndSourceBrowse(r.Context(), source)
+	}
+	writeJSON(w, http.StatusOK, struct{}{})
 }
 
 func (s *server) handleGameImport(w http.ResponseWriter, r *http.Request) {
@@ -77,6 +92,12 @@ func (s *server) handleGameImport(w http.ResponseWriter, r *http.Request) {
 	source, valid := b.selection()
 	if !valid || len(b.Games) == 0 {
 		writeError(w, errs.New(errs.InvalidArgument, "请选择源实例和游戏"))
+		return
+	}
+	// A local instance source moves whole resource directories; refuse a subdirectory list before the job (and so
+	// before any source boot or write) rather than letting it look honored.
+	if err := emu.CheckLocalImportData(source, b.Games); err != nil {
+		writeError(w, err)
 		return
 	}
 	s.respondJob(w)(s.startJob(kindGameImport, i, func(ctx context.Context, j *job, m backend) (any, error) {

@@ -243,9 +243,9 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	res, err := mm.start(ctx, inst, opt, t0)
 	if err != nil {
 		if opt.retrySnapshot != nil {
-			return nil, bridgeRecoveryError(i, err, "")
+			return launchedResult(res), bridgeRecoveryError(i, err, "")
 		}
-		return nil, err
+		return launchedResult(res), err
 	}
 	if snap := opt.retrySnapshot; snap != nil {
 		if !res.Launched || bridgeGuestIDHook(m, ctx, i, false) != snap.Previous {
@@ -623,6 +623,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			launchedAt = time.Now()
 			emulator = &p
 			res.Launched = true
+			res.launcher = p
 			res.launchWindow = launchWindow
 			mode = setupLaunched
 			res.LogFile = plan.logPath
@@ -647,6 +648,10 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		var observed host.Process
 		observe := func(q host.Process) {
 			changed := q.PID != 0 && q.Created != 0 && (observed.PID == 0 || differentBootProcess(observed, q))
+			if q.PID != 0 && q.Created != 0 {
+				// What this round has seen, so that an error still names the boot it launched.
+				res.qemu = q
+			}
 			if changed && opt.bridgeRecovery {
 				opt.bridgeBoot.keepCloseEvent(q)
 			}
@@ -671,11 +676,11 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		cancelWait(nil)
 		bootLock.Unlock()
 		if stopped {
-			return nil, errBootStopped
+			return launchedResult(res), errBootStopped
 		}
 		if closing {
 			m.removeSetupMarker(i)
-			return nil, errBootClosing
+			return launchedResult(res), errBootClosing
 		}
 		if err == nil {
 			break
@@ -687,8 +692,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				i, adopted.PID)
 			continue
 		}
-		return nil, m.startFailure(ctx, i, owed(err), string(StatusStarting))
+		return launchedResult(res), m.startFailure(ctx, i, owed(err), string(StatusStarting))
 	}
+	res.qemu = qemu
 	if res.Launched {
 		res.BootSeconds = time.Since(launchedAt).Seconds()
 		if !opt.creating {
@@ -726,7 +732,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		return nil
 	}
 	if stopped := setupStopped(); stopped != nil {
-		return nil, stopped
+		return launchedResult(res), stopped
 	}
 
 	// The guest boot this start sets up (bootRecord, written once the setup is done). An adopted qemu whose record
@@ -797,16 +803,16 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	ab, err := m.afterBoot(ctx, inst, settings, mode, orientation, owedUntil, res.LogFile, opt.prefetchPackage, prog)
 	if stopped := setupStopped(); stopped != nil {
-		return nil, stopped
+		return launchedResult(res), stopped
 	}
 	if err != nil {
-		return nil, m.startFailure(ctx, i, owed(err), unknownState)
+		return launchedResult(res), m.startFailure(ctx, i, owed(err), unknownState)
 	}
 	if ab.LinkerAliasUnknown {
 		// The linker64 alias mount was sent but not confirmed: the guest may have it. Reporting the instance as
 		// ready would hide that, so this start ends as unknown; a retry checks again (a mount that is there reads
 		// as mounted).
-		return nil, m.startFailure(ctx, i, errs.Newf(errs.Internal,
+		return launchedResult(res), m.startFailure(ctx, i, errs.Newf(errs.Internal,
 			"实例 %d 的 linker64 符号名补丁挂没挂上不确定（可能已经挂上）", i).
 			WithAdvice("再运行一次 start 核对；还是不行就重启实例"), unknownState)
 	}
@@ -820,17 +826,17 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// device that is not there; modavd has no watchdog that would correct it later (AUTO-MAS has).
 	now, found, err := m.findQemu(i)
 	if err != nil {
-		return nil, owed(err)
+		return launchedResult(res), owed(err)
 	}
 	qemu, gone := qemuAfterSetup(qemu, now, found)
 	if gone {
 		if newStop() {
-			return nil, errBootStopped
+			return launchedResult(res), errBootStopped
 		}
 		if opt.bridgeRecovery && (context.Cause(ctx) == errBootClosing || m.bootWindowClosingFor(i, qemu)) {
-			return nil, errBootClosing
+			return launchedResult(res), errBootClosing
 		}
-		return nil, exited()
+		return launchedResult(res), exited()
 	}
 	if waitedQemu.PID == 0 || waitedQemu.Created == 0 {
 		if opt.bridgeRecovery {
@@ -856,12 +862,12 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		sdcardReady = m.waitSDCard(ctx, i)
 	}
 	if stopped := setupStopped(); stopped != nil {
-		return nil, stopped
+		return launchedResult(res), stopped
 	}
 	if !sdcardReady {
 		if err := ctxErr(ctx); err != nil {
 			// cancelled in the middle of it: the setup is not done (no record of that, no boot record) and nobody does it now
-			return nil, m.startFailure(ctx, i, owed(err), unknownState)
+			return launchedResult(res), m.startFailure(ctx, i, owed(err), unknownState)
 		}
 		m.Log.Warnf("实例 %d 开机后 /sdcard 在 %.0f 秒内一直写不进文件；先返回，稍后再写", i, sdcardMountWait.Seconds())
 	}
@@ -907,13 +913,22 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	res.qemu = qemu
 	if opt.bridgeRecovery {
 		if stopped := setupStopped(); stopped != nil {
-			return nil, stopped
+			return launchedResult(res), stopped
 		}
 	} else if newStop() {
-		return nil, errBootStopped
+		return launchedResult(res), errBootStopped
 	}
 	prog.emit("done", fmt.Sprintf("实例 %d 已就绪（共 %.1f 秒）", i, res.TotalSeconds), progressTotal)
 	return res, nil
+}
+
+// launchedResult is res when this call launched the emulator, nil otherwise. Only a call that launched a boot may
+// hand its identity to a caller that shuts it down later; an adopt names a boot someone else started.
+func launchedResult(res *StartResult) *StartResult {
+	if res != nil && res.Launched {
+		return res
+	}
+	return nil
 }
 
 // waitSDCard waits up to sdcardMountWait until a new file can be created in /sdcard (and removed again). Being
