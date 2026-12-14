@@ -226,8 +226,8 @@ export function openCreate(opts = {}) {
   const count = h('input', { class: 'input', id: 'c-count', type: 'number', min: '1', max: String(free.length), step: '1', value: '1', inputmode: 'numeric', 'aria-describedby': 'c-count-h' });
   const countHint = hint(countHintText, 'c-count-h');
   count.addEventListener('input', () => { attr(count, 'aria-invalid', null); countHint.textContent = countHintText; });
-  // The new engine is a preview choice: the select is there only with the preview switch on, and only for the
-  // engines the back end offers (RootInfo.engines, built from engine.Spec).
+  // The engine choice is there when the back end offers an engine beyond classic (RootInfo.engines, built from
+  // engine.Spec); the preview mechanism can still hold one back.
   const engines = previewEngines() && Array.isArray(S.list.engines) ? S.list.engines : [];
   const engineField = engines.length
     ? selectField('c-engine', 'engine', t('引擎'), [['classic', t('经典')], ...engines.map((e) => [e.kind, e.kind === 'next' ? t('新引擎（预览）') : e.kind])], 'classic')
@@ -413,8 +413,8 @@ export function openSettings(i, field) {
   const boss = bossKeyField(inst0.boss_key || '', () => dirty());
   const runNote = h('div', { class: 'note-box tone-warn', role: 'status' }, icon('info'), h('span', { text: t('实例运行中，内存、CPU、帧率、分辨率、DPI、数据盘和声音在下次开机生效。诊断设置立即生效。') }));
   const kv = h('dl', { class: 'kv' });
-  // What the engine can do (InstanceInfo.engine_caps). null for the classic engine, and with the preview switch off:
-  // the drawer is then exactly what it was.
+  // What the engine can do (InstanceInfo.engine_caps). null for the classic engine, and when no engine beyond
+  // classic is offered: the drawer is then exactly what it was.
   const caps = previewEngines() && inst0.engine_caps ? inst0.engine_caps : null;
   // No data disk changes for an engine without them (the size, 自动扩盘): the field is not shown at all.
   const diskEditable = !caps || caps.disk.grow;

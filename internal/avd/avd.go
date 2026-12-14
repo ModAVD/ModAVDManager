@@ -738,16 +738,17 @@ func validateTitle(title string) error {
 const StockInstallerKey = "stockInstaller"
 
 // EngineSpec checks an engine choice for creating an instance: a known engine,
-// allowed by the preview switch (ENGINE-DESIGN §7.8) and runnable on this host.
-// It returns the engine's description so callers write the same values.
+// allowed by the preview mechanism (ENGINE-DESIGN §7.8; no engine is behind it
+// in this version) and runnable on this host. It returns the engine's
+// description so callers write the same values.
 func EngineSpec(k engine.Kind) (engine.Spec, error) {
 	kind, ok := engine.Parse(string(k))
 	if !ok {
 		return engine.Spec{}, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", k)
 	}
 	spec, hostOK := engine.For(kind)
-	if spec.Features.PreviewOnly && !engine.PreviewEnabled() {
-		return spec, errs.New(errs.Unsupported, "新引擎还是预览功能，还没有打开").
+	if !engine.Offered(spec) {
+		return spec, errs.New(errs.Unsupported, "这个引擎还是预览功能，还没有打开").
 			WithAdvice("设置环境变量 " + engine.PreviewEnv + "=1 后再试")
 	}
 	if !hostOK {

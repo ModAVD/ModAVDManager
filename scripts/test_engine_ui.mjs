@@ -219,13 +219,24 @@ const NEXT = { kind: 'next', known: true, boot: false, resume: false, bridge: fa
   keymap: false, memory_choices: [3072, 4096, 6144], default_memory_mb: 6144 };
 const optionValues = (select) => select.childNodes.filter((x) => x.tagName === 'OPTION').map((x) => x.value);
 
-test('preview off: no engine choice and no engine in the create request', async () => {
-  const c = await createForm({ preview: false, engines: [NEXT] });
+test('no engine offered: no engine choice and no engine in the create request', async () => {
+  const c = await createForm({});
   assert.equal(c.control('c-engine'), undefined);
   assert.doesNotMatch(c.dlg.options.body.textContent, /引擎/);
   await c.submit();
   await turns();
   assert.equal(c.posts.length, 1);
+  assert.equal('engine' in c.posts[0].body, false);
+});
+
+test('an engine offered without the preview flag: the choice is there and defaults to classic', async () => {
+  const c = await createForm({ preview: false, engines: [NEXT] });
+  const sel = c.control('c-engine');
+  assert.ok(sel, 'the engine select is there');
+  assert.deepEqual(optionValues(sel), ['classic', 'next']);
+  assert.equal(sel.value, 'classic');
+  await c.submit();
+  await turns();
   assert.equal('engine' in c.posts[0].body, false);
 });
 
@@ -328,7 +339,7 @@ test('after the image download the same form creates, fields kept, no reopening'
   assert.equal(c.posts[0].body.title, '明日方舟 · 主号');
 });
 
-test('preview off: no engine report is read and the create request is unchanged', async () => {
+test('no engine chosen: no engine report is read and the create request is unchanged', async () => {
   const c = await createForm({ preview: false, engines: [NEXT] });
   await c.submit();
   await turns();

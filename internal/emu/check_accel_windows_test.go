@@ -63,8 +63,7 @@ func init() {
 // TestCheckAccelerationProbesEachEngine: Check probes each engine with its own
 // program (the classic launcher's -accel-check, the new engine's
 // emulator-check.exe accel) and caches the results apart (the same probe and
-// cache as the boot precheck); with the preview switch off only the classic
-// launcher is asked.
+// cache as the boot precheck); the preview variable no longer changes that.
 func TestCheckAccelerationProbesEachEngine(t *testing.T) {
 	m, _ := opsTestManager(t)
 	spec, ok := engine.For(engine.Next)
@@ -173,13 +172,13 @@ func TestCheckAccelerationProbesEachEngine(t *testing.T) {
 		t.Fatalf("classic = %+v, next = %+v; want success and failure", classic.res, next.res)
 	}
 
-	// Preview off: no new-engine probe at all, the page and requests stay as before.
+	// Preview variable off: the new engine is still probed; the variable changes nothing.
 	resetCalls()
 	t.Setenv(engine.PreviewEnv, "0")
 	if _, err := m.Check(ctx, CheckOptions{Refresh: true}); err != nil {
 		t.Fatal(err)
 	}
-	if got := readCalls(); len(got) != 1 || got[0] != classicKey {
-		t.Fatalf("preview off calls = %v, want only %s", got, classicKey)
+	if got := readCalls(); len(got) != 2 || got[0] == got[1] {
+		t.Fatalf("preview variable off calls = %v, want both probes once", got)
 	}
 }

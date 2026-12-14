@@ -298,8 +298,9 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 		return nil, err
 	}
 	if _, err := avd.EngineSpec(in.Engine); err != nil {
-		// The preview switch and the host are checked before any disk is copied
-		// (RegisterCopy checks again before it registers the copy).
+		// The engine choice (the preview mechanism, when one is still behind it,
+		// and the host) is checked before any disk is copied (RegisterCopy
+		// checks again before it registers the copy).
 		return nil, err
 	}
 	if err := m.notCreated(src, "不能复制"); err != nil {

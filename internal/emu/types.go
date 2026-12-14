@@ -220,12 +220,12 @@ type RootInfo struct {
 	GameImportSupported     bool `json:"game_import_supported,omitempty"`
 	HomepageSupported       bool `json:"homepage_supported,omitempty"`
 	ArrangeWindowsSupported bool `json:"arrange_windows_supported,omitempty"`
-	// PreviewEngines: the new engine's entry points are open (MODAVD_PREVIEW_ENGINES,
-	// ENGINE-DESIGN §7.8). Omitted when off, so the classic output does not change.
+	// PreviewEngines: the page has an engine beyond the classic one to show
+	// (RootInfo.Engines; the preview mechanism can still hold one back). Omitted
+	// when none, so the classic-only host's output does not change.
 	PreviewEngines bool `json:"preview_engines,omitempty"`
 	// Engines: the engines the create form may offer beyond the classic one,
-	// with their options. Only when the preview switch is on, so the classic
-	// JSON does not change.
+	// with their options. Empty on a host that cannot run any of them.
 	Engines             []EngineOption `json:"engines,omitempty"`
 	Root                string         `json:"root"`
 	SDK                 string         `json:"sdk"`       // the SDK actually used (sdkRoot or <root>\sdk)
@@ -259,8 +259,9 @@ type ListResult struct {
 }
 
 type CreateRequest struct {
-	// Engine: "" / classic is the classic engine, next the new one (preview only, see
-	// engine.PreviewEnv). Fixed for the instance's life.
+	// Engine: "" / classic is the classic engine, next the new one (fixed for the
+	// instance's life; see engine.PreviewEnv for engines still behind the preview
+	// mechanism).
 	Engine   engine.Kind
 	Language *string // Windows: host (default), preserve, or a BCP 47 tag. Applied once.
 	TimeZone *string // Windows: host (default), preserve, or an IANA name. Set once, at the first boot (regionalLaunch).
@@ -503,14 +504,14 @@ type CheckOptions struct {
 type CheckResult struct {
 	RootInfo
 	// Ready: no blocking item failed (ok == false and blocking) for the classic
-	// engine. With the preview switch on, EngineChecks says it (and the others) per
-	// engine: a page that shows both must judge an instance by its own engine.
+	// engine. EngineChecks says it (and the others) per engine: a page that shows
+	// both must judge an instance by its own engine.
 	Ready      bool              `json:"ready"`
 	Items      []CheckItem       `json:"items"`
 	Components []ComponentStatus `json:"components"`
 	// EngineChecks: each engine's own boot gate (the items above are the classic
-	// engine's). Omitted with the preview switch off, so the classic JSON does not
-	// change.
+	// engine's). Omitted when no engine beyond classic is offered, so the
+	// classic-only output does not change.
 	EngineChecks []EngineCheck `json:"engine_checks,omitempty"`
 }
 

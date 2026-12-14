@@ -51,17 +51,19 @@ const (
 // Check runs all host checks (path, components, emulator, acceleration, vulkan, disk).
 func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, error) {
 	comps := m.Root.Components()
-	preview := engine.PreviewEnabled()
+	// The engines beyond classic this host can run; the new engine is one of
+	// them on Windows, with or without the preview variable.
+	showEngines := len(m.engineOptions()) > 0
 
 	// The slow ones (a child process each) run side by side, like AUTO-MAS run_prechecks.
 	// The acceleration probe is per engine (its own launcher, its own cache entry, as
-	// in precheckBeforeLaunch): the classic result is the check's own item, and with
-	// the preview switch on the new engine is probed too, so neither engine's result
-	// decides for the other. With the switch off nothing extra runs.
+	// in precheckBeforeLaunch): the classic result is the check's own item, and when
+	// another engine is offered it is probed too, so neither engine's result decides
+	// for the other.
 	var accel, nextAccel, vulkan CheckItem
 	var wg sync.WaitGroup
 	wg.Go(func() { accel = m.accelerationItem(ctx, !opt.Refresh, engine.Classic) })
-	if preview {
+	if showEngines {
 		wg.Go(func() { nextAccel = m.accelerationItem(ctx, !opt.Refresh, engine.Next) })
 	}
 	wg.Go(func() { vulkan = m.graphicsItem(ctx, !opt.Refresh) })
@@ -86,8 +88,8 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 	if _, failed := firstBlockingFailure(items); failed {
 		res.Ready = false
 	}
-	// The page judges each instance by its engine: with the preview switch off there
-	// is only the classic one and the JSON stays as it was.
+	// The page judges each instance by its engine: the engine entries are there
+	// whenever the create form can offer one.
 	if res.PreviewEngines {
 		res.EngineChecks = m.engineChecks(items, map[engine.Kind]CheckItem{
 			engine.Classic: accel,

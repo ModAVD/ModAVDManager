@@ -973,7 +973,7 @@
   "新引擎第一版只支持硬件渲染（hw.gpu.mode=host），这个实例没有设置 hw.gpu.mode": "The first version of the new engine only supports hardware rendering (hw.gpu.mode=host); this instance does not set hw.gpu.mode",
   "新引擎第一版只支持硬件渲染（hw.gpu.mode=host），这个实例的渲染设置是 %q": "The first version of the new engine only supports hardware rendering (hw.gpu.mode=host); this instance's rendering setting is %q",
   "新引擎第一版还没有开机遮罩，实例 %d 的窗口不会被遮住": "The first version of the new engine has no boot cover yet; instance %d's window is not covered",
-  "新引擎还是预览功能，还没有打开": "The new engine is still a preview and is not enabled",
+  "这个引擎还是预览功能，还没有打开": "This engine is still a preview and is not enabled",
   "无": "none",
   "无头": "headless",
   "无头（没有窗口）": null,

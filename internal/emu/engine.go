@@ -44,30 +44,30 @@ func unknownEngine(in *avd.Instance) error {
 }
 
 // engineCanBoot reports whether this version can boot an instance of the
-// engine: the new engine boots behind the preview switch (B5). It is the one
+// engine: an engine still behind the preview switch needs it on. It is the one
 // judgment EngineCaps.Boot tells the page, which must not decide by the
 // engine's name; requireBootableEngine is the matching entry check.
 func engineCanBoot(spec engine.Spec) bool {
-	return !spec.Features.PreviewOnly || engine.PreviewEnabled()
+	return engine.Offered(spec)
 }
 
 // engineCanResume reports whether this version can run a failed setup again
-// (重试初始化): B5 runs a next instance's setup like a classic one, behind the
-// same preview gate. EngineCaps.Resume tells the page.
+// (重试初始化): a next instance's setup runs like a classic one, with the same
+// engine check. EngineCaps.Resume tells the page.
 func engineCanResume(spec engine.Spec) bool {
 	return engineCanBoot(spec)
 }
 
-// requireBootableEngine refuses to boot an engine this version cannot boot. The
-// new engine boots behind the preview switch, on Windows only (strictEngine
-// checks the host); an unknown engine never boots.
+// requireBootableEngine refuses to boot an engine this version cannot boot. A
+// preview-only engine needs the preview switch on; the host is checked by
+// strictEngine first; an unknown engine never boots.
 func requireBootableEngine(in *avd.Instance) error {
 	spec, err := strictEngine(in)
 	if err != nil {
 		return err
 	}
-	if spec.Features.PreviewOnly && !engine.PreviewEnabled() {
-		return errs.New(errs.Unsupported, "新引擎还是预览功能，还没有打开").
+	if !engine.Offered(spec) {
+		return errs.New(errs.Unsupported, "这个引擎还是预览功能，还没有打开").
 			WithAdvice("设置环境变量 " + engine.PreviewEnv + "=1 后再试")
 	}
 	return nil

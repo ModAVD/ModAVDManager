@@ -251,7 +251,7 @@ function updateCard(c, inst) {
   const name = label(inst);
   c.el.dataset.status = v.key;
   setText(c.title, name);
-  // The engine mark, only with the preview switch on: N for the new engine, the question mark for a value this
+  // The engine mark, only when an engine beyond classic is offered: N for the new engine, the question mark for a value this
   // version does not know (engine.Unknown included). A classic instance has no engine key and no mark.
   const engineMark = previewEngines() ? (inst.engine === 'next' ? 'next' : inst.engine ? 'unclear' : '') : '';
   c.nmark.hidden = engineMark !== 'next';
@@ -421,8 +421,9 @@ function startOrRestore(inst, explicit = false) {
   });
 }
 
-// The engine's capabilities of an instance (InstanceInfo.engine_caps), only with the preview switch on: with it off
-// the page is exactly what it was and every item stays as before. null = no limits known (the classic engine).
+// The engine's capabilities of an instance (InstanceInfo.engine_caps), only when an engine beyond classic is
+// offered: otherwise the page is exactly what it was and every item stays as before. null = no limits known (the
+// classic engine).
 function engineCapsOf(inst) {
   return previewEngines() && inst.engine_caps ? inst.engine_caps : null;
 }

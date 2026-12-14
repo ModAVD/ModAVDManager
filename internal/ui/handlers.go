@@ -89,7 +89,8 @@ func (s *server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Engine = k
 	}
-	// The preview switch is enforced here as on the other entry points, before a job starts.
+	// The engine choice (the preview mechanism, when one is behind it, and the
+	// host) is enforced here as on the other entry points, before a job starts.
 	if _, err := avd.EngineSpec(req.Engine); err != nil {
 		writeError(w, err)
 		return
@@ -693,7 +694,7 @@ func (s *server) handleComponentsFetch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if k == engine.Next {
-			// the preview switch and the host, before a job starts (as create --engine)
+			// the engine choice (preview mechanism and host), before a job starts (as create --engine)
 			if _, err := avd.EngineSpec(k); err != nil {
 				writeError(w, err)
 				return

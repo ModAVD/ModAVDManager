@@ -276,7 +276,7 @@ func (m *Manager) resumeCreate(ctx context.Context, req CreateRequest) (*Instanc
 	// The setup of a next instance runs like a classic one (boot, initialize,
 	// shutdown, ENGINE-DESIGN §7.17). requireBootableEngine runs strictEngine
 	// first (an unknown or unclear engine is refused before anything runs),
-	// then keeps the new engine's preview gate.
+	// then the preview mechanism's check (no engine is behind it now).
 	if err := requireBootableEngine(in); err != nil {
 		return nil, err
 	}

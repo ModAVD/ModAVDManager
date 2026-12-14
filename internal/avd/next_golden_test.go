@@ -49,14 +49,14 @@ const nextMetaGolden = "{\r\n  \"instances\": {\r\n    \"3\": {\r\n      \"memor
 	"      \"dataDiskMode\": \"manual\",\r\n      \"engine\": \"next\"\r\n    }\r\n  }\r\n}"
 
 // nextRoot is a temporary root with the API 37 image and the new engine in
-// place and the preview switch on; nothing boots.
+// place and no preview variable set; nothing boots.
 func nextRoot(t *testing.T) *root.Root {
 	t.Helper()
 	r, err := root.New(testutil.TempDir(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(engine.PreviewEnv, "1")
+	t.Setenv(engine.PreviewEnv, "")
 	spec, ok := engine.For(engine.Next)
 	if !ok {
 		t.Skip("the new engine is Windows-only")
@@ -118,19 +118,34 @@ func TestNextCreateGolden(t *testing.T) {
 	}
 }
 
-// TestNextCreateRefusals: the preview switch, the image and the memory steps
-// are checked before anything is written.
+// TestNextRootDefaultsToClassic: the new engine being available changes no
+// default: a create without an engine is the classic one, with no engine key.
+func TestNextRootDefaultsToClassic(t *testing.T) {
+	r := nextRoot(t)
+	in, err := Create(r, 4, CreateOptions{MemoryMB: DefaultMemoryMB, CPU: DefaultCPU,
+		DataPartitionGB: AutoDataPartitionGB, FPS: DefaultFPS})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in.Engine != engine.Classic {
+		t.Errorf("default engine = %q, want classic", in.Engine)
+	}
+	if v := r.InstanceMeta(4).Get(root.InstanceEngineKey); v != nil {
+		t.Errorf("a classic create wrote the engine key: %v", v)
+	}
+}
+
+// TestNextCreateRefusals: the image and the memory steps are checked before
+// anything is written; the preview variable no longer gates the new engine.
 func TestNextCreateRefusals(t *testing.T) {
 	opt := CreateOptions{Engine: engine.Next, MemoryMB: 6144, CPU: 6, DataPartitionGB: AutoDataPartitionGB, FPS: 60}
 
-	t.Run("preview off", func(t *testing.T) {
+	t.Run("preview switch does not gate it", func(t *testing.T) {
 		r := nextRoot(t)
-		t.Setenv(engine.PreviewEnv, "")
-		_, err := Create(r, 3, opt)
-		if errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "预览") {
-			t.Fatalf("err = %v", err)
+		t.Setenv(engine.PreviewEnv, "0")
+		if _, err := Create(r, 3, opt); err != nil {
+			t.Fatalf("preview off: %v", err)
 		}
-		assertNoInstance(t, r, 3)
 	})
 
 	t.Run("image missing", func(t *testing.T) {

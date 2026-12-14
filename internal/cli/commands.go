@@ -89,7 +89,7 @@ var (
 	optIndex         = flagSpec{"index", kindString, "N", "实例编号（不给就取最小的空闲编号，端口也要空着）"}
 	optTitle         = flagSpec{"title", kindString, "T", "显示名称"}
 	optMemory        = flagSpec{"memory", kindString, "M", "内存：3072 / 4096 / 5120 / 6144 / 8192 MB，也可写 6G"}
-	optEngine        = flagSpec{"engine", kindString, "classic|next", "引擎：classic 经典（默认），next 新引擎（预览功能，要先用 " + engine.PreviewEnv + " 打开）"}
+	optEngine        = flagSpec{"engine", kindString, "classic|next", "引擎：classic 经典（默认），next 新引擎（预览，只支持 Windows）"}
 	optCPU           = flagSpec{"cpu", kindInt, "N", "核数：2 / 4 / 6"}
 	optDataGB        = flagSpec{"data-gb", kindString, "auto|N", "数据盘：auto 自动扩盘（默认），或指定大小 16–512 GB"}
 	optResolution    = flagSpec{"resolution", kindInt, "", "分辨率：1080 / 720，DPI 随档位切换；新建默认 1080"}
@@ -192,8 +192,9 @@ func init() {
 	}
 	createArgs := "[--index N | --count N] [--title T] [--memory 6G] [--cpu N] [--data-gb auto|N] [--fps 15|30|60] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--no-bridge] [--timeout 1200] | --resume N"
 	componentsArgs := "[status] | source [auto|googledownloads_cn|tencent|google] | fetch [--kernelsu] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] [--play-store] | import-playstore <文件或文件夹>… | import-ksu <文件或文件夹>… [--lkm-sha256 SHA256]"
-	if engine.PreviewEnabled() {
-		// The new engine is a preview: its option is not shown in help while the switch is off (ENGINE-DESIGN §7.8).
+	if _, ok := engine.For(engine.Next); ok {
+		// The new engine runs on this host: its option is part of the help (the
+		// preview mechanism only hides engines still marked PreviewOnly).
 		createArgs = strings.Replace(createArgs, "[--no-bridge]", "[--no-bridge] [--engine classic|next]", 1)
 		optMemory.help = "内存：经典引擎 3072 / 4096 / 5120 / 6144 / 8192 MB，新引擎 3072 / 4096 / 6144 MB，也可写 6G"
 		componentsArgs = strings.Replace(componentsArgs, "[status]", "[status [--engine classic|next]]", 1)
@@ -1601,8 +1602,7 @@ func componentsSourceResult(s components.SourceSettings) *ComponentsSourceResult
 }
 
 // engineOption reads --engine for components status and fetch: the classic
-// default, or the new engine when the preview switch is on and this host can
-// run it.
+// default, or an engine this host can run (the same check as create).
 func engineOption(inv *invocation) (engine.Kind, error) {
 	if !inv.isSet("engine") {
 		return engine.Classic, nil
@@ -1611,14 +1611,9 @@ func engineOption(inv *invocation) (engine.Kind, error) {
 	if !ok {
 		return "", errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", inv.strOpt("engine"))
 	}
-	if kind == engine.Next {
-		spec, hostOK := engine.For(kind)
-		if spec.Features.PreviewOnly && !engine.PreviewEnabled() {
-			return "", errs.New(errs.Unsupported, "新引擎还是预览功能，还没有打开").
-				WithAdvice("设置环境变量 " + engine.PreviewEnv + "=1 后再试")
-		}
-		if !hostOK {
-			return "", errs.New(errs.Unsupported, "这台电脑上跑不了新引擎（新引擎第一版只支持 Windows）")
+	if kind != engine.Classic {
+		if _, err := avd.EngineSpec(kind); err != nil {
+			return "", err
 		}
 	}
 	return kind, nil
@@ -2248,8 +2243,10 @@ const globalUsage = "modavd [--root <目录>] [--json] [--quiet] [--verbose] <�
 func entryOf(c *command) HelpEntry {
 	e := HelpEntry{Name: c.name, Usage: c.usage(), Summary: c.summary, Details: c.details, Options: []HelpOption{}}
 	for _, f := range c.flags {
-		if f.name == optEngine.name && !engine.PreviewEnabled() {
-			continue // a preview option stays out of help while the switch is off
+		if f.name == optEngine.name {
+			if _, ok := engine.For(engine.Next); !ok {
+				continue // the new engine cannot run here: its option stays out of help
+			}
 		}
 		flag := "--" + f.name
 		if f.arg != "" {

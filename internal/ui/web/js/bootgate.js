@@ -19,7 +19,7 @@ export function setBootGateOpeners(o) {
 }
 
 // bootGate: null when a boot may be sent, else this instance's entry of the check (kind, ready, missing).
-// Without the per-engine part (an older back end, or the preview switch off) the one check result is the
+// Without the per-engine part (an older back end, or no engine beyond classic) the one check result is the
 // gate, exactly as before.
 export function bootGate(inst) {
   const k = previewEngines() && inst.engine === 'next' ? 'next' : 'classic';
