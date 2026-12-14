@@ -16,6 +16,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/guest"
 	"modavd/internal/host"
@@ -97,6 +98,10 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	prog *progressor) (afterBootResult, error) {
 	var r afterBootResult
 	i := inst.Index
+	if inst.Engine == engine.Next {
+		// The new engine's setup is its own, much smaller one (afterboot_next.go).
+		return m.afterBootNext(ctx, inst, logPath, prog)
+	}
 	ports := m.Root.Ports()
 	port := ports.Console(i)
 	cores, ok := inst.CPU()

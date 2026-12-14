@@ -44,29 +44,31 @@ func unknownEngine(in *avd.Instance) error {
 }
 
 // engineCanBoot reports whether this version can boot an instance of the
-// engine. B2 only creates the new engine's files; its boot comes with B4/B5,
-// so this is classic-only until then. It is the one judgment: requireBootableEngine
-// refuses by it and EngineCaps.Boot tells the page, which must not decide by
-// the engine's name.
+// engine: the new engine boots behind the preview switch (B5). It is the one
+// judgment EngineCaps.Boot tells the page, which must not decide by the
+// engine's name; requireBootableEngine is the matching entry check.
 func engineCanBoot(spec engine.Spec) bool {
-	return spec.Kind == engine.Classic
+	return !spec.Features.PreviewOnly || engine.PreviewEnabled()
 }
 
 // engineCanResume reports whether this version can run a failed setup again
-// (重试初始化). resumeCreate refuses by it, and EngineCaps.Resume tells the page.
+// (重试初始化): B5 runs a next instance's setup like a classic one, behind the
+// same preview gate. EngineCaps.Resume tells the page.
 func engineCanResume(spec engine.Spec) bool {
-	return spec.Kind == engine.Classic
+	return engineCanBoot(spec)
 }
 
-// requireBootableEngine refuses to boot an engine this version cannot boot
-// yet. B2 only creates the new engine's files; its boot comes with B4/B5.
+// requireBootableEngine refuses to boot an engine this version cannot boot. The
+// new engine boots behind the preview switch, on Windows only (strictEngine
+// checks the host); an unknown engine never boots.
 func requireBootableEngine(in *avd.Instance) error {
 	spec, err := strictEngine(in)
 	if err != nil {
 		return err
 	}
-	if !engineCanBoot(spec) {
-		return errs.New(errs.Unsupported, "这个版本还不能开新引擎的实例")
+	if spec.Features.PreviewOnly && !engine.PreviewEnabled() {
+		return errs.New(errs.Unsupported, "新引擎还是预览功能，还没有打开").
+			WithAdvice("设置环境变量 " + engine.PreviewEnv + "=1 后再试")
 	}
 	return nil
 }
@@ -174,6 +176,35 @@ func opsFor(k engine.Kind) engineOps {
 		return nextOps{}
 	}
 	return nil
+}
+
+// instanceEngine reads instance i's engine from root r's metadata. ok=false is an
+// unknown engine (it must not boot or be claimed); missing metadata is the classic
+// default, which is what instances from before the key are.
+func instanceEngine(r *root.Root, i int) (engine.Kind, bool) {
+	return engine.Of(r.InstanceMeta(i))
+}
+
+// claimProcess is the per-engine ownership check for a qemu process already matched
+// to instance i by name (and, for the classic engine, its command line). An unknown
+// engine is never claimed.
+func claimProcess(r *root.Root, i int, p host.Process) bool {
+	k, ok := instanceEngine(r, i)
+	if !ok {
+		return false
+	}
+	ops := opsFor(k)
+	return ops != nil && ops.ClaimProcess(r, p, i)
+}
+
+// discoveryDirFor is where an engine's processes of root r write their runtime files:
+// the user's shared directory for the classic engine (unchanged), the root's own for
+// the new one.
+func discoveryDirFor(r *root.Root, k engine.Kind) string {
+	if k == engine.Next {
+		return adb.NextDiscoveryDir(r)
+	}
+	return adb.EmulatorDiscoveryDir()
 }
 
 // classicOps keeps the classic path on the existing functions: nothing moved,

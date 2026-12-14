@@ -322,6 +322,35 @@ func opsFor(k engine.Kind) engineOps
 | `internal/emu/firstboot.go:55-97` | `firstBootInit` | 桌面、渲染器、蓝牙等 | 按引擎：新引擎不支持的步骤跳过并记录 | B2 |
 | `internal/emu/firstboot.go:112-129` | `writeInitMeta` | 写 launcher/renderer | 不变（字段是通用的） | — |
 
+### 3.3c 新引擎首个版本做哪些开机后步骤（B5 已定）
+
+初始化和每次开机后的步骤都按引擎逐个决定。新类型第一版只做上机验证过的最小一步；拿不准的一律不做，标「等上机验证」，上机确认后再打开。实现上 `afterBoot` 对新类型直接走 `afterBootNext`（`internal/emu/afterboot_next.go`），不进入下面的经典步骤表。
+
+| 步骤（函数） | 新类型 | 理由 |
+| --- | --- | --- |
+| 等安卓开机完成（`waitBoot`，`sys.boot_completed`） | 做 | 和经典同一个开机信号（任务单的上机事实）。 |
+| 关蓝牙（`svc bluetooth disable`） | 做 | 不关的话蓝牙进程会一直占满一个核（上机事实）。 |
+| 首次初始化记录（`initialized` / `initializedAt` / `initErrors`） | 做 | 新建流程据此判定初始化完成；做完就关机。 |
+| 关机：`sync` → 控制台 `kill` → 等进程退出 | 做 | 先 sync 再退出。控制台回 `KO: Deadline Exceeded` 但进程正常退出也算成功；只有进程退出才算。等不到时沿用经典的超时和强制结束。 |
+| 开机守护（`startBootWatch`） | 不做（等上机验证） | 客体自己重启后补做调优的路还没在新引擎上验证。 |
+| 客体库补丁（`earlyGuestFixes` / `ensureGuestFixes` / `bakeGuestFixes`） | 不做 | 经典补丁按 API 34 x86_64 镜像的原文件哈希选，新镜像对不上；新补丁是 B11（ModAVD/ModAVD#580）。 |
+| 执行桥（`setupBridgeGames`、`setupNoSigsegv`、桥的安装/更新） | 不做 | 新引擎第一版不支持执行桥。 |
+| Play 商店、KernelSU | 不做 | 新引擎第一版不支持。 |
+| 桌面（`installLauncher`、`ensureListLauncher`、卸载 Pixel 桌面、`showListHome`） | 不做（等上机验证） | 新镜像的桌面和权限还不清楚。 |
+| 宿主输入法（`setupHostIme`、`setupGuestInstaller`） | 不做（等上机验证） | 输入法通道在新引擎上没验证过。 |
+| 语言/时区（`applyRegional`、`applyZoneOnce`） | 不做（等上机验证） | 新镜像的属性还不清楚。 |
+| 通知音、静默通知（`setupNotificationSound`、`setupQuietNotifications`） | 不做（等上机验证） | 经典调优，没在新引擎上验证。 |
+| 按应用代理（`setupAppProxy`） | 不做（等上机验证） | 代理守护进程和客体 ABI 相关，B11 再按镜像看。 |
+| 直通链、Vulkan 模式、资源监视（`setDirectChain`、`reportDirectChain`、`setupVulkanMode`、`setupResWatch`） | 不做（等上机验证） | 经典调优，依赖客体里的东西。 |
+| 启动预读、应用保活、方向、时钟源、日志（`setupLaunchPrefetch`、`setupAppKeepalive`、`setupOrientation`、`recordClocksource`、`applyDiagnosticGuest`、`ensureLogcat`） | 不做（等上机验证） | 经典调优/日志，没在新引擎上验证。 |
+| 宿主调度调优、idlepoll（`tuneHostScheduling`、`setupIdlepoll`） | 不做（等上机验证） | 只动宿主上的 qemu，风险低，但没在新引擎上验证过。 |
+| 截图共享内存（`shot`） | 不做（等上机验证） | 新引擎的共享内存（A8，§7.6）还没做。 |
+| 磁盘：数据盘空间、自动 trim、下载盘、预读（`checkDataSpace`、`autoTrim`、`setupDownloadDisk`、`startDataPrefetch`） | 不做 | 磁盘工具第一版全关（§7.10，B10）。 |
+| 客体回写、气球、cpuinfo、持久设置、未知应用安装、网络（`setupGuestWriteback`、`setupBalloon`、`cpuinfo`、`setupPersistentSettings`、`allowInstallSourcesScript`、`setupNetwork`） | 不做（等上机验证） | 经典调优，没在新引擎上验证。 |
+| `/sdcard` 等待（`waitSDCard`） | 不做 | 初始化只需要 sync 和关机，不往 /sdcard 写东西。 |
+| 关机前 HOME（`sendHome`）、下载中记录与内核日志（`recordBeforeShutdown`）、下载盘释放 | 不做 | 关机只要 sync 后退出；这些是经典关机流程的附带步骤。 |
+| 带窗口开机 | 不做 | 窗口程序是 B6；这次一律按无头开，调用方要窗口时在返回里说明。 |
+
 ### 3.4 `internal/emu/`：进程、状态、关机
 
 | 位置 | 函数 | 现在 | 改成 | 任务 |
@@ -721,7 +750,7 @@ func opsFor(k engine.Kind) engineOps
 
 **已定：接受，文档提醒同一个根不要混用新旧管理器**（做法 A），同时 B2 就写 `engine` 键和 `target=android-37.0`，让旧管理器至少因为镜像不匹配而失败。不靠「旧引擎会拒绝不认识的键」这种赌法（做法 B）：旧二进制改不了，没有完美的修法。
 
-旧版管理器不认识新类型，会把正在运行的新类型实例显示成「已关机」（上机看到的）；不为它做兼容，靠用户自己不在同一个根里混用新旧管理器，退回旧版本之前要先删掉新类型实例。我们要保证的是升级场景里不出现这种情况。
+旧版管理器不认识新类型，会把正在运行的新类型实例显示成「已关机」（12-13 上机看到的：它按经典的方式找进程，认不到新引擎的进程）；不为它做兼容，靠用户自己不在同一个根里混用新旧管理器，退回旧版本之前要先删掉新类型实例。我们要保证的是升级场景里不出现这种情况，用户看到时以新管理器的状态为准。
 
 ### 7.16 API 37 镜像由谁下载
 
@@ -733,6 +762,13 @@ func opsFor(k engine.Kind) engineOps
 
 - B5 接上开机以后，新类型的新建流程照经典一样在新建过程里跑初始化。
 - 在这之前（B2）：新类型建完文件以后，实例处在「新建还没做完（等初始化）」的状态，不是普通的已关机实例。优先复用经典新建被打断时用的那套状态和 `create --resume`；现在 `--resume` 对新类型报清楚的错（这个版本还不能初始化新引擎的实例），B5 来接。
+
+### 7.18 上机时看到的其他已知限制
+
+12-13 第一次上机，主流程都通；下面这些不影响使用，先记下来：
+
+- 不带 `--headless` 开机时没有「窗口还不支持」的提示：新引擎自己永远不带窗口，窗口程序由另一个分支（B6）在做，这一版不管。
+- 开机前检查里「模拟器版本」显示的仍是经典引擎的版本：检查还只有经典那一份，留给 B3 按引擎分开。
 
 ## 8. 风险
 

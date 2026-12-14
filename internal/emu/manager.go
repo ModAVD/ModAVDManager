@@ -182,6 +182,10 @@ func isQemuName(name string) bool {
 // roots. The same-numbered instance of another root is not found: it is not ours to stop, re-register or adopt (a
 // start then fails on its busy ports).
 // Ordinary snapshot/command-line failures remain best effort; unsupported must reach the caller.
+//
+// The engine of each instance decides how it is claimed: the classic engine by its command line and then
+// adb.QemuBelongsTo, the new engine by its runtime file alone (adb.QemuBelongsToNext, ENGINE-DESIGN §7.5). The
+// command line is only read for instances whose engine needs it.
 func scanQemuOf(roots []*root.Root, indexes []int) (map[int]host.Process, error) {
 	found := map[int]host.Process{}
 	if len(indexes) == 0 || len(roots) == 0 {
@@ -198,22 +202,47 @@ func scanQemuOf(roots []*root.Root, indexes []int) (map[int]host.Process, error)
 		return nil, errs.New(errs.Unsupported, "当前平台尚不支持模拟器进程归属核验")
 	}
 	plans := make([]root.PortPlan, len(roots))
+	engines := make([]map[int]engine.Kind, len(roots))
+	known := make([]map[int]bool, len(roots))
 	for k, r := range roots {
 		plans[k] = r.Ports()
+		engines[k], known[k] = map[int]engine.Kind{}, map[int]bool{}
+		for _, i := range indexes {
+			engines[k][i], known[k][i] = engine.Of(r.InstanceMeta(i))
+		}
 	}
 	for _, p := range procs {
 		if !isQemuName(p.Name) {
 			continue
 		}
-		cmdline, err := p.CommandLine()
-		if err != nil {
-			if errs.CodeOf(err) == errs.Unsupported {
-				return nil, err
+		var cmdline []string
+		var cmdlineErr error
+		cmdlineRead := false
+		cmdlineOK := func() bool {
+			if !cmdlineRead {
+				cmdline, cmdlineErr = p.CommandLine()
+				cmdlineRead = true
 			}
-			continue
+			return cmdlineErr == nil
 		}
 		for _, i := range indexes {
 			for k, r := range roots {
+				if !known[k][i] {
+					continue // unknown engine: never claimed
+				}
+				if engines[k][i] == engine.Next {
+					if adb.QemuBelongsToNext(r, p, i) {
+						found[i] = p
+						break
+					}
+					continue
+				}
+				if !cmdlineOK() {
+					if errs.CodeOf(cmdlineErr) == errs.Unsupported {
+						return nil, cmdlineErr
+					}
+					continue
+				}
 				if cmdlineMatches(cmdline, root.AvdName(i), plans[k].Console(i)) && adb.QemuBelongsTo(r, p, i) {
 					found[i] = p
 					break

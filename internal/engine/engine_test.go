@@ -136,7 +136,10 @@ func TestForKinds(t *testing.T) {
 	if !slices.Equal(s.MemoryChoices, []int{3072, 4096, 6144}) || s.DefaultMemoryMB != 6144 || s.LowRAMBelow != 4096 {
 		t.Errorf("next memory = %v default %d lowram %d", s.MemoryChoices, s.DefaultMemoryMB, s.LowRAMBelow)
 	}
-	if s.ConfigKeys["trampoline.force_version"] != "10" || s.DataDisk != nil || s.RunLockDir != "" {
+	if want := []string{"userdata.img", "userdata.img.qcow2"}; !slices.Equal(s.DataDisk, want) {
+		t.Errorf("next data disk = %v, want %v", s.DataDisk, want)
+	}
+	if s.ConfigKeys["trampoline.force_version"] != "10" || s.RunLockDir != "" {
 		t.Errorf("next files = %+v", s)
 	}
 }
