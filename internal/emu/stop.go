@@ -232,6 +232,10 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 			return nil, err
 		}
 		res.Method = "already_offline"
+		if in.Engine == engine.Next {
+			// The engine is gone; a window program it left behind is ended here (by its recorded PID only).
+			mm.settleWindowProgram(i, host.Process{}, windowProgramExitWait)
+		}
 		res.Warnings = c.Messages()
 		return res, nil
 	}
@@ -256,6 +260,15 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 		method, synced, err = runStop(ctx, mm.Log, i, opt.Force, started, ops)
 	}
 	res.Method, res.Synced = method, synced
+	if err == nil && in.Engine == engine.Next {
+		// The engine is gone. The window program follows it within seconds; one that does not is ended by its
+		// recorded PID (never looked up by name). What is left of the stop budget bounds the wait.
+		wait := windowProgramExitWait
+		if left := stopBudget - time.Since(started); left < wait {
+			wait = max(left, time.Second)
+		}
+		mm.settleWindowProgram(i, p, wait)
+	}
 	res.Seconds = time.Since(started).Seconds()
 	res.Warnings = c.Messages()
 	if err != nil {

@@ -71,9 +71,13 @@ type InstanceInfo struct {
 	Status  Status `json:"status"`
 	Running bool   `json:"running"` // qemu process exists (MuMuManager is_process_started)
 	Booted  bool   `json:"booted"`  // Android finished booting (MuMuManager is_android_started)
-	// Window: it runs with the emulator window (started with --window); false when headless or not running. The way it
+	// Window: it runs with a window (started with --window or attached later); false when headless or not running.
+	// For the new engine the window belongs to the manager's window program (WindowPID), not to qemu. The way it
 	// runs cannot change until it is shut down (StartOptions.Window).
 	Window bool `json:"window"`
+	// WindowPID: the PID of the new engine's window program while it has a window; 0 otherwise (always 0 for the
+	// classic engine, whose window is qemu's own). Omitted when 0.
+	WindowPID int `json:"window_pid,omitempty"`
 	// Busy: "starting" / "stopping" / "bridging" while some modavd process holds that lock of the instance (AUTO-MAS's
 	// updater must not swap sdk\emulator then); "" otherwise. "bridging" covers the whole bridge install, including the
 	// stops and cold boots in it; callers that do not know a value treat it as busy. "stopping" also when no lock is
@@ -286,7 +290,8 @@ type DeleteResult struct {
 type StartOptions struct {
 	// Window: boot with the emulator window (default headless, like AUTO-MAS silent mode). Headless: the caller wants
 	// it headless. An instance already running the other way is not adopted: errs.Busy, shut it down first (switching
-	// would take a restart). With neither, a running instance is adopted as it runs and a launch is headless.
+	// would take a restart); the new engine's window is a separate program, so --window attaches it to a running
+	// headless instance instead. With neither, a running instance is adopted as it runs and a launch is headless.
 	// Window is how the instance comes back at the end: the boots that only prepare it (the execution bridge's install
 	// and its cold boots, bridge.go) are headless, and the last one, a cold boot after a normal shutdown, has the
 	// window.

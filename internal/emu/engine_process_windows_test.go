@@ -125,8 +125,8 @@ func TestStatusNextPortsFromRuntime(t *testing.T) {
 }
 
 // TestStartNextAdoptsHeadless: a start of a running next instance adopts it,
-// runs the next after-boot setup and reports that a window is not supported
-// yet (it boots headless whatever the caller asked).
+// runs the next after-boot setup and reports that the window program could not
+// be started (this root has no fishtank.exe): the instance stays up headless.
 func TestStartNextAdoptsHeadless(t *testing.T) {
 	r, _ := portPlanRoot(t)
 	m := New(r, nil)
@@ -156,10 +156,10 @@ func TestStartNextAdoptsHeadless(t *testing.T) {
 	}
 	warned := false
 	for _, w := range res.Warnings {
-		warned = warned || strings.Contains(w, "窗口")
+		warned = warned || strings.Contains(w, "窗口程序")
 	}
 	if !warned {
-		t.Errorf("no warning that the window is not supported: %q", res.Warnings)
+		t.Errorf("no warning that the window program did not start: %q", res.Warnings)
 	}
 	if meta := m.Root.InstanceMeta(i); !jsonTruthy(meta.Get("initialized")) {
 		t.Error("the next after-boot setup did not initialize the instance")

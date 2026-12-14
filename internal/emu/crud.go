@@ -470,6 +470,8 @@ func (m *Manager) Delete(ctx context.Context, i int) (*DeleteResult, error) {
 		unlock()
 		return nil, errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 未关闭，无法删除", i), map[string]string{errs.Reason: "running"})
 	}
+	// qemu is off; a window program it left behind is ended here, by its recorded PID only.
+	m.settleWindowProgram(i, host.Process{}, 2*time.Second)
 	if len(leftovers) > 0 {
 		m.Log.Warnf("ModAVD 实例 %d 不完整（只剩：%s），可能是上次删除或新建到一半，把这些残留删掉", i,
 			strings.Join(leftovers, "、"))

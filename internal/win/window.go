@@ -84,6 +84,13 @@ func qtMainWindow(class string, owned bool) bool {
 	return !owned && ok && strings.HasPrefix(class, "Qt") && !strings.HasPrefix(kind, "Tool") && !strings.HasPrefix(kind, "Popup")
 }
 
+// windowProgramWindow: the main window of the manager's window program (fishtank.exe): a top-level window without
+// an owner that is neither a tool nor a popup window. Its dialogs have an owner, and its Qt helpers are tool/popup
+// windows. The title is not looked at (it says nothing stable).
+func windowProgramWindow(class string, owned bool) bool {
+	return qtMainWindow(class, owned)
+}
+
 func emulatorToolbar(class, title string) bool {
 	return title == emulatorToolbarTitle && strings.Contains(class, "QWindowTool")
 }
@@ -98,6 +105,13 @@ func displayTitle(t string) bool {
 func emulatorWindows(pid uint32) ([]uintptr, error) {
 	return matchingProcessWindows(pid, func(hwnd uintptr, class string, owned bool) bool {
 		return emulatorWindow(class, windowText(procGetWindowTextW, hwnd), owned)
+	})
+}
+
+// WindowProgramWindows are the main windows of the manager's window program process pid (windowProgramWindow).
+func WindowProgramWindows(pid uint32) ([]uintptr, error) {
+	return matchingProcessWindows(pid, func(_ uintptr, class string, owned bool) bool {
+		return windowProgramWindow(class, owned)
 	})
 }
 
@@ -127,10 +141,19 @@ func matchingProcessWindows(pid uint32, match func(hwnd uintptr, class string, o
 // right now (IsWindowVisible), whoever showed or hid it. n is how many such windows it has; 0 for a headless
 // instance.
 func EmulatorWindowsShown(pid uint32) (shown bool, n int, err error) {
+	return windowsShown(pid, emulatorWindows)
+}
+
+// WindowProgramWindowsShown is EmulatorWindowsShown for the manager's window program (WindowProgramWindows).
+func WindowProgramWindowsShown(pid uint32) (shown bool, n int, err error) {
+	return windowsShown(pid, WindowProgramWindows)
+}
+
+func windowsShown(pid uint32, find func(uint32) ([]uintptr, error)) (shown bool, n int, err error) {
 	if pid == 0 {
 		return false, 0, nil
 	}
-	found, err := emulatorWindows(pid)
+	found, err := find(pid)
 	if err != nil {
 		return false, 0, err
 	}
@@ -156,6 +179,16 @@ type WindowState struct {
 // shown (IsWindowVisible), minimized (IsIconic), and whether some window of pid is the foreground window. Windows 0
 // for a headless instance. Nothing is sent to the windows, so a busy emulator cannot hold this up.
 func EmulatorWindowState(pid uint32) (WindowState, error) {
+	return windowStateOf(pid, emulatorWindows, IsEmulatorToolbar)
+}
+
+// WindowProgramWindowState is EmulatorWindowState for the manager's window program (WindowProgramWindows; it has no
+// side toolbar).
+func WindowProgramWindowState(pid uint32) (WindowState, error) {
+	return windowStateOf(pid, WindowProgramWindows, func(uintptr) bool { return false })
+}
+
+func windowStateOf(pid uint32, find func(uint32) ([]uintptr, error), toolbar func(uintptr) bool) (WindowState, error) {
 	if pid == 0 {
 		return WindowState{}, nil
 	}
@@ -164,14 +197,14 @@ func EmulatorWindowState(pid uint32) (WindowState, error) {
 			return WindowState{}, errs.Wrap(errs.Unsupported, err, fmt.Sprintf("这台电脑上用不了窗口操作: %v", err))
 		}
 	}
-	found, err := emulatorWindows(pid)
+	found, err := find(pid)
 	if err != nil {
 		return WindowState{}, err
 	}
 	s := WindowState{Windows: len(found)}
 	main := uintptr(0)
 	for _, hwnd := range found {
-		if !IsEmulatorToolbar(hwnd) {
+		if !toolbar(hwnd) {
 			main = hwnd
 			break
 		}
@@ -198,10 +231,19 @@ func EmulatorWindowState(pid uint32) (WindowState, error) {
 // ShowWindowAsync only posts the change, so a busy emulator UI thread cannot block us (AUTO-MAS emulator_native).
 // SW_HIDE leaves the window's position and size alone, and a hidden window has no taskbar button.
 func SetEmulatorWindowsVisible(pid uint32, visible bool) (int, error) {
+	return setWindowsVisible(pid, visible, emulatorWindows)
+}
+
+// SetWindowProgramWindowsVisible is SetEmulatorWindowsVisible for the manager's window program (WindowProgramWindows).
+func SetWindowProgramWindowsVisible(pid uint32, visible bool) (int, error) {
+	return setWindowsVisible(pid, visible, WindowProgramWindows)
+}
+
+func setWindowsVisible(pid uint32, visible bool, find func(uint32) ([]uintptr, error)) (int, error) {
 	if pid == 0 {
 		return 0, nil
 	}
-	found, err := emulatorWindows(pid)
+	found, err := find(pid)
 	if err != nil {
 		return 0, err
 	}

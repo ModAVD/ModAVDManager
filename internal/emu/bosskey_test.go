@@ -28,9 +28,9 @@ func installFakeWindows(t *testing.T, running map[int]bool, shown map[int]bool) 
 	for i, s := range shown {
 		f.shown[uint32(1000+i)] = s
 	}
-	scan, windowed, isShown, set := qemuScan, qemuWindowedOf, emulatorWindowsShown, setEmulatorWindowsVisible
+	scan, target, isShown, set := qemuScan, windowTargetOf, emulatorWindowsShown, setEmulatorWindowsVisible
 	t.Cleanup(func() {
-		qemuScan, qemuWindowedOf, emulatorWindowsShown, setEmulatorWindowsVisible = scan, windowed, isShown, set
+		qemuScan, windowTargetOf, emulatorWindowsShown, setEmulatorWindowsVisible = scan, target, isShown, set
 	})
 	qemuScan = func(indexes []int) map[int]win.Process {
 		out := map[int]win.Process{}
@@ -41,7 +41,9 @@ func installFakeWindows(t *testing.T, running map[int]bool, shown map[int]bool) 
 		}
 		return out
 	}
-	qemuWindowedOf = func(p host.Process) (bool, bool) { return f.running[int(p.PID)-1000], true }
+	windowTargetOf = func(_ *Manager, i int, p host.Process) (uint32, bool, bool) {
+		return p.PID, f.running[i], true
+	}
 	emulatorWindowsShown = func(pid uint32) (bool, int, error) {
 		f.mu.Lock()
 		defer f.mu.Unlock()

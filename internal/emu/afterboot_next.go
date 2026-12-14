@@ -59,6 +59,11 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, logPath
 	if err := ctxErr(ctx); err != nil {
 		return r, err
 	}
+	// The user may have closed the window meanwhile: that is a normal shutdown, not a
+	// failed initial setup to record.
+	if m.bootWindowClosingFor(i, p) {
+		return r, errBootClosing
+	}
 	if err := m.writeNextInitMeta(i, failures); err != nil {
 		m.Log.Warnf("ModAVD 实例 %d 初始化结果没写进 mas-avd.json，下次开机重做: %v", i, err)
 	}
