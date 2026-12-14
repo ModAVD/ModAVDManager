@@ -121,15 +121,34 @@ type liveTarget struct {
 	inferred    bool // from the adb device list, the qemu command line being unreadable
 }
 
-// livePermit is the only source of live collection permission: a qemu process whose runtime registration names
-// this root's instance directory, was written after that process started (PID and creation time match), and gives
-// the device endpoints it serves. Auxiliary processes never make one, wherever their executable is.
+// livePermit is the only source of live collection permission: a qemu process, never an auxiliary one, with the
+// device endpoints it serves. It comes from one of two evidences:
+//   - A (registration): the runtime registration names this root's instance directory, was written after that
+//     process started (PID and creation time match) and gives port.serial / port.adb. The new engine's instances
+//     take only this one.
+//   - B (classic engine, executable inside this root): the qemu executable is inside this root itself (not the
+//     shared SDK), the command line is readable, names this root's instance and gives the console port this root
+//     assigns it, and no registration of the process exists. The adb port is the console port + 1, as the classic
+//     launcher passes -ports <console>,<adb>.
 type livePermit struct {
 	name        string
 	pid         uint32
-	consolePort int  // port.serial: the console port the emulator-<port> serial uses
-	adbPort     int  // port.adb: the guest adb port, recorded with the permit
+	consolePort int  // port.serial (A) or the command line's -ports (B): the console port the emulator-<port> serial uses
+	adbPort     int  // port.adb (A), or the classic console+1 (B): the guest adb port
 	inferred    bool // the qemu command line was unreadable: the adb device list must confirm the endpoint
+	byCommand   bool // evidence B: executable inside this root and the command line, with no registration
+}
+
+// rank orders permits for one instance: evidence A over evidence B over the device-list fallback.
+func (p livePermit) rank() int {
+	switch {
+	case p.inferred:
+		return 0
+	case p.byCommand:
+		return 1
+	default:
+		return 2
+	}
 }
 
 type collector struct {
@@ -938,7 +957,7 @@ func emulatorTarget(cmd string) (avd string, port int) {
 }
 
 // otherRootsInstance excludes a same-named qemu on another root's console port, including from the default plan.
-// A missing -port/-ports is not evidence either way: the runtime registration decides those.
+// A missing -port/-ports is not evidence either way: the registration (A) or the port check of evidence B decides.
 func otherRootsInstance(plan root.PortPlan, avd string, port int) bool {
 	if port == 0 {
 		return false
@@ -961,8 +980,9 @@ const (
 )
 
 // ownsEmulator decides what the runtime registration reg says about this root: it names this root's instance
-// directory or another one. The -avd name, the shared SDK path, a matching port and the executable's location
-// prove nothing: only the registration binds a process to an instance directory.
+// directory or another one. The -avd name, the shared SDK path and a matching port prove nothing on their own:
+// only the registration binds a process to an instance directory. The executable inside this root is the other
+// evidence (B), and it is judged in runningAndAdb together with the command line, never here.
 func (c *collector) ownsEmulator(reg runtimeRegistration) emulatorOwnership {
 	idx, ok := avdDirIndex(reg.avdDir)
 	if !ok || !root.ValidIndex(idx) {
@@ -1022,9 +1042,9 @@ func (c *collector) runtimeFileRegistration(dir string, p Process) (runtimeRegis
 	return reg, true
 }
 
-// registered: the runtime registration of p, looking in both engines' running directories (the engine is unknown
-// when the command line is unreadable).
-func (c *collector) registered(p Process) (runtimeRegistration, bool) {
+// registrationDirs are the running directories of both engines' registrations: the classic engine's shared
+// discovery directory and the new engine's own LOCALAPPDATA under this root.
+func (c *collector) registrationDirs() []string {
 	var dirs []string
 	if la := c.getenv("LOCALAPPDATA"); la != "" {
 		dirs = append(dirs, filepath.Join(la, "Temp", "avd", "running"))
@@ -1032,12 +1052,29 @@ func (c *collector) registered(p Process) (runtimeRegistration, bool) {
 	if spec, ok := engine.For(engine.Next); ok {
 		dirs = append(dirs, filepath.Join(c.root, spec.LocalAppDataRel, "Temp", "avd", "running"))
 	}
-	for _, dir := range dirs {
+	return dirs
+}
+
+// registrations: every registration of p in both engines' running directories. The engine is unknown when the
+// command line is unreadable, so both are always looked at. A file older than the process is a leftover of an
+// earlier process with the same PID and is not p's (runtimeFileRegistration drops it).
+func (c *collector) registrations(p Process) []runtimeRegistration {
+	var regs []runtimeRegistration
+	for _, dir := range c.registrationDirs() {
 		if reg, ok := c.runtimeFileRegistration(dir, p); ok {
-			return reg, true
+			regs = append(regs, reg)
 		}
 	}
-	return runtimeRegistration{}, false
+	return regs
+}
+
+// registered: the first runtime registration of p, if any.
+func (c *collector) registered(p Process) (runtimeRegistration, bool) {
+	regs := c.registrations(p)
+	if len(regs) == 0 {
+		return runtimeRegistration{}, false
+	}
+	return regs[0], true
 }
 
 // avdDirIndex: the instance index an AVD directory path stands for (mas_3.avd → 3).
@@ -1063,13 +1100,13 @@ func (c *collector) noteRegistered(p Process) (runtimeRegistration, int, bool) {
 	return reg, idx, true
 }
 
-// notePermit records a verified qemu's endpoints. A target from a readable command line wins over one that would
-// need the device list to confirm the endpoint.
+// notePermit records a verified qemu's endpoints. The strongest evidence wins: the registration (A) over the
+// executable and command line (B) over the device-list fallback.
 func (c *collector) notePermit(idx int, p livePermit) {
 	if c.permits == nil {
 		c.permits = map[int]livePermit{}
 	}
-	if have, ok := c.permits[idx]; ok && (!have.inferred || p.inferred) {
+	if have, ok := c.permits[idx]; ok && have.rank() >= p.rank() {
 		return
 	}
 	c.permits[idx] = p
@@ -1088,6 +1125,21 @@ func (c *collector) noteOwnership(idx int, own emulatorOwnership) {
 	case own == ownershipConfirmed && have == ownershipUnknown:
 		c.owners[idx] = own
 	}
+}
+
+// pathInside: path is dir or below it. Both are cleaned first (separators, ".", ".." and repeated separators), and
+// on Windows filepath.Rel compares each element without regard to case, so E:\Root\..\ROOT\sdk counts as inside
+// E:\root. A relative path is not evidence.
+func pathInside(path, dir string) bool {
+	if path == "" || dir == "" || !filepath.IsAbs(path) || !filepath.IsAbs(dir) {
+		return false
+	}
+	rel, err := filepath.Rel(filepath.Clean(dir), filepath.Clean(path))
+	if err != nil {
+		return false
+	}
+	rel = filepath.Clean(rel)
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
 // getenv is the collector's environment, os.Getenv outside the tests.
@@ -1284,31 +1336,73 @@ func (c *collector) runningAndAdb() error {
 			c.L(fmt.Sprintf("  %s（pid %d）：辅助进程，只记名字和 PID，不采集", q.Name, q.PID))
 			continue
 		}
-		reg, regIdx, registered := c.noteRegistered(q)
 		idx, _ := instanceIndexOf(avd)
-		if !registered || regIdx != idx {
-			c.L(fmt.Sprintf("  %s（pid %d）：归属没确认，只列名字和 PID，不列命令行", q.Name, q.PID))
+		regs := c.registrations(q)
+		if len(regs) > 0 {
+			// Evidence A: a registration of this process decides. One naming another instance directory excludes
+			// the process (a registration that points here is A; one that points elsewhere wins over B).
+			want := filepath.Join(c.root, root.AvdDir, root.AvdName(idx)+".avd")
+			var own *runtimeRegistration
+			other := false
+			for i := range regs {
+				reg := regs[i]
+				regIdx, ok := avdDirIndex(reg.avdDir)
+				if !ok || !root.ValidIndex(regIdx) {
+					other = true
+					continue
+				}
+				c.noteOwnership(regIdx, c.ownsEmulator(reg))
+				if regIdx != idx || !strings.EqualFold(filepath.Clean(reg.avdDir), filepath.Clean(want)) {
+					other = true
+					continue
+				}
+				if own == nil || (own.console <= 0 && reg.console > 0) {
+					own = &regs[i]
+				}
+			}
+			if other || own == nil {
+				c.L(fmt.Sprintf("  %s（pid %d）：登记指向别的实例目录，跳过", q.Name, q.PID))
+				continue
+			}
+			if own.console <= 0 {
+				c.L(fmt.Sprintf("  %s（pid %d）：登记里没有控制台端口，端点不明，不采", q.Name, q.PID))
+				continue
+			}
+			c.L("  " + maskCommandLine(cmd))
+			c.notePermit(idx, livePermit{name: avd, pid: q.PID, consolePort: own.console, adbPort: own.adb})
 			continue
 		}
-		switch c.owners[idx] {
-		case ownershipExcluded:
-			c.L(fmt.Sprintf("  %s（pid %d）：登记指向别的实例目录，跳过", q.Name, q.PID))
-			continue
-		case ownershipUnknown:
-			c.L(fmt.Sprintf("  %s（pid %d）：归属没确认，只列名字和 PID，不列命令行", q.Name, q.PID))
+		// Evidence B: classic engine, qemu's executable inside this root (not the shared SDK), readable command
+		// line naming this instance, no registration, and the command line's console port is the one this root
+		// assigns the instance. The adb port is console + 1, as the classic launcher passes -ports.
+		kind := engine.Classic
+		if k, known := c.engines[idx]; known {
+			kind = k
+		}
+		if kind != engine.Classic {
+			c.L(fmt.Sprintf("  %s（pid %d）：非经典引擎只认运行登记，没有登记不采", q.Name, q.PID))
 			continue
 		}
-		if reg.console <= 0 {
-			c.L(fmt.Sprintf("  %s（pid %d）：登记里没有控制台端口，端点不明，不采", q.Name, q.PID))
+		if q.ExePath == "" || !pathInside(longPath(q.ExePath), c.root) {
+			c.L(fmt.Sprintf("  %s（pid %d）：可执行文件不在本目录里，也没有登记，归属没确认，只列名字和 PID，不列命令行", q.Name, q.PID))
+			continue
+		}
+		if port == 0 {
+			c.L(fmt.Sprintf("  %s（pid %d）：命令行里没有 -port / -ports，端点不明，不采", q.Name, q.PID))
+			continue
+		}
+		if port != c.plan.Console(idx) {
+			c.L(fmt.Sprintf("  %s（pid %d）：命令行端口 %d 不是本目录 %s 的 %d，不采", q.Name, q.PID, port, avd, c.plan.Console(idx)))
 			continue
 		}
 		c.L("  " + maskCommandLine(cmd))
-		c.notePermit(idx, livePermit{name: avd, pid: q.PID, consolePort: reg.console, adbPort: reg.adb})
+		c.L("    按可执行文件位置和命令行确认，没有运行登记")
+		c.notePermit(idx, livePermit{name: avd, pid: q.PID, consolePort: port, adbPort: port + 1, byCommand: true})
 	}
-	// Exclusions apply to every queue, the direct one included: a permit survives only for an instance that is
-	// still confirmed after the whole process scan.
+	// Exclusions apply to every queue, the direct one included: a permit survives only while no registration
+	// excludes the instance. Evidence B has no registration, so its permit is expected to stay unconfirmed.
 	for idx := range c.permits {
-		if c.owners[idx] != ownershipConfirmed {
+		if c.owners[idx] == ownershipExcluded {
 			delete(c.permits, idx)
 		}
 	}

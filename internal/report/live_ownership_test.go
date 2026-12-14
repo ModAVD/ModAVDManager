@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -48,6 +49,13 @@ func (h liveOwnershipHost) Listeners() ([]Listener, error) { return h.listeners,
 // runningAndAdb and live. env is its environment (LOCALAPPDATA for the runtime registrations).
 func liveOwnershipCollector(t *testing.T, adb *fakeAdb, procs []Process, instances []string, env map[string]string) *collector {
 	t.Helper()
+	return liveOwnershipCollectorAt(t, adb, procs, instances, env, testutil.TempDir(t))
+}
+
+// liveOwnershipCollectorAt is liveOwnershipCollector on a given root, for tests that build executable paths
+// relative to it.
+func liveOwnershipCollectorAt(t *testing.T, adb *fakeAdb, procs []Process, instances []string, env map[string]string, rootDir string) *collector {
+	t.Helper()
 	const adbPID = 42
 	procs = append([]Process{{PID: adbPID, Name: "adb.exe"}}, procs...)
 	h := liveOwnershipHost{
@@ -55,7 +63,7 @@ func liveOwnershipCollector(t *testing.T, adb *fakeAdb, procs []Process, instanc
 		listeners:       []Listener{{Addr: "127.0.0.1", Port: adb.port(), PID: adbPID}},
 	}
 	return &collector{
-		ctx: context.Background(), root: testutil.TempDir(t), h: h, stage: testutil.TempDir(t),
+		ctx: context.Background(), root: rootDir, h: h, stage: testutil.TempDir(t),
 		adbPort: adb.port(), plan: root.PortPlan{Base: root.DefaultPortBase},
 		instances: instances, engines: map[int]engine.Kind{}, diagnostics: map[int]diagnostics.State{},
 		opt: CollectOptions{getenv: func(k string) string { return env[k] }},
@@ -419,5 +427,203 @@ func TestLiveLaterExclusionDropsEarlierPermit(t *testing.T) {
 		if strings.Contains(r, "emulator-20010") {
 			t.Errorf("excluded device was used: %q", r)
 		}
+	}
+}
+
+// Evidence B: a classic qemu whose executable is inside this root itself, with a readable command line and no
+// registration, is collected once, and the summary names that evidence.
+func TestLiveClassicExeInsideRootNoRegistrationTaken(t *testing.T) {
+	adb := startFakeAdb(t, liveAdbData("emulator-20010\tdevice\n", "emulator-20010"))
+	guardDials(t, adb.port())
+	rootDir := testutil.TempDir(t)
+	sep := string(filepath.Separator)
+	exe := rootDir + sep + "sdk" + sep + ".." + sep + "sdk" + sep + "emulator" + sep + "qemu-system-x86_64.exe"
+	c := liveOwnershipCollectorAt(t, adb, []Process{
+		{PID: 7601, Name: "qemu-system-x86_64.exe", Started: pastStart(), ExePath: exe,
+			CommandLine: `qemu -avd mas_1 -ports 20010,20011`},
+	}, []string{"mas_1"}, map[string]string{"LOCALAPPDATA": testutil.TempDir(t)}, rootDir)
+	if err := c.runningAndAdb(); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.running) != 1 || c.running[0].name != "mas_1" || c.running[0].consolePort != 20010 {
+		t.Fatalf("running = %+v", c.running)
+	}
+	if err := c.live(); err != nil {
+		t.Fatal(err)
+	}
+	_, reqs := adb.seen()
+	if n := countRequests(reqs, "emulator-20010 exec:screencap -p"); n != 1 {
+		t.Errorf("screencap requests = %d, want 1 (%q)", n, reqs)
+	}
+	if n := countRequests(reqs, "emulator-20010 shell,v2,raw:getprop"); n != 1 {
+		t.Errorf("getprop requests = %d, want 1 (%q)", n, reqs)
+	}
+	out := strings.Join(c.lines, "\n")
+	if !strings.Contains(out, "按可执行文件位置和命令行确认，没有运行登记") {
+		t.Errorf("summary does not name evidence B:\n%s", out)
+	}
+}
+
+// Evidence B needs no registration at all: one that names another instance directory excludes the process.
+func TestLiveClassicExeInsideRootRegistrationElsewhereTakesNothing(t *testing.T) {
+	adb := startFakeAdb(t, liveAdbData("emulator-20010\tdevice\n", "emulator-20010"))
+	guardDials(t, adb.port())
+	rootDir, la, other := testutil.TempDir(t), testutil.TempDir(t), testutil.TempDir(t)
+	writeRegistration(t, la, 7602, filepath.Join(other, root.AvdDir, "mas_1.avd"), 20010)
+	c := liveOwnershipCollectorAt(t, adb, []Process{
+		{PID: 7602, Name: "qemu-system-x86_64.exe", Started: pastStart(),
+			ExePath:     filepath.Join(rootDir, "sdk", "emulator", "qemu-system-x86_64.exe"),
+			CommandLine: `qemu -avd mas_1 -ports 20010,20011`},
+	}, []string{"mas_1"}, map[string]string{"LOCALAPPDATA": la}, rootDir)
+	if err := c.runningAndAdb(); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.running) != 0 {
+		t.Fatalf("running = %+v", c.running)
+	}
+	if err := c.live(); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := adb.seen(); n != 0 {
+		t.Errorf("%d connections to the adb server", n)
+	}
+	out := strings.Join(c.lines, "\n")
+	if !strings.Contains(out, "登记指向别的实例目录") {
+		t.Errorf("summary does not say the registration excludes it:\n%s", out)
+	}
+}
+
+// Evidence B also needs the command line's console port to be the one this root assigns the instance.
+func TestLiveClassicExeInsideRootEndpointMismatchTakesNothing(t *testing.T) {
+	adb := startFakeAdb(t, liveAdbData("emulator-20010\tdevice\n", "emulator-20010"))
+	guardDials(t, adb.port())
+	rootDir := testutil.TempDir(t)
+	c := liveOwnershipCollectorAt(t, adb, []Process{
+		{PID: 7603, Name: "qemu-system-x86_64.exe", Started: pastStart(),
+			ExePath:     filepath.Join(rootDir, "sdk", "emulator", "qemu-system-x86_64.exe"),
+			CommandLine: `qemu -avd mas_1 -ports 20015,20016`},
+	}, []string{"mas_1"}, map[string]string{"LOCALAPPDATA": testutil.TempDir(t)}, rootDir)
+	if err := c.runningAndAdb(); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.running) != 0 {
+		t.Fatalf("running = %+v", c.running)
+	}
+	if err := c.live(); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := adb.seen(); n != 0 {
+		t.Errorf("%d connections to the adb server", n)
+	}
+	out := strings.Join(c.lines, "\n")
+	if !strings.Contains(out, "是别的根目录的同名实例，跳过") {
+		t.Errorf("summary does not explain the port mismatch:\n%s", out)
+	}
+}
+
+// A shared SDK executable is not this root's: without a registration the qemu is not collected (the previous
+// round's assertion, kept).
+func TestLiveClassicSharedSDKNoRegistrationTakesNothing(t *testing.T) {
+	adb := startFakeAdb(t, liveAdbData("emulator-20010\tdevice\n", "emulator-20010"))
+	guardDials(t, adb.port())
+	shared := filepath.Join(testutil.TempDir(t), "sdk", "emulator")
+	c := liveOwnershipCollector(t, adb, []Process{
+		{PID: 7604, Name: "qemu-system-x86_64.exe", Started: pastStart(),
+			ExePath:     filepath.Join(shared, "qemu-system-x86_64.exe"),
+			CommandLine: `qemu -avd mas_1 -ports 20010,20011`},
+	}, []string{"mas_1"}, map[string]string{"LOCALAPPDATA": testutil.TempDir(t)})
+	if err := c.runningAndAdb(); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.running) != 0 {
+		t.Fatalf("running = %+v", c.running)
+	}
+	if err := c.live(); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := adb.seen(); n != 0 {
+		t.Errorf("%d connections to the adb server", n)
+	}
+	out := strings.Join(c.lines, "\n")
+	if !strings.Contains(out, "可执行文件不在本目录里") {
+		t.Errorf("summary does not explain the shared SDK:\n%s", out)
+	}
+}
+
+// Evidence B is the classic engine's only: a new-engine instance without a registration is not collected.
+func TestLiveNextEngineNoRegistrationTakesNothing(t *testing.T) {
+	adb := startFakeAdb(t, liveAdbData("emulator-20010\tdevice\n", "emulator-20010"))
+	guardDials(t, adb.port())
+	rootDir := testutil.TempDir(t)
+	c := liveOwnershipCollectorAt(t, adb, []Process{
+		{PID: 7605, Name: "qemu-system-x86_64.exe", Started: pastStart(),
+			ExePath:     filepath.Join(rootDir, "sdk", "emulator", "qemu-system-x86_64.exe"),
+			CommandLine: `qemu -avd mas_1 -ports 20010,20011`},
+	}, []string{"mas_1"}, map[string]string{"LOCALAPPDATA": testutil.TempDir(t)}, rootDir)
+	c.engines[1] = engine.Next
+	if err := c.runningAndAdb(); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.running) != 0 {
+		t.Fatalf("running = %+v", c.running)
+	}
+	if err := c.live(); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := adb.seen(); n != 0 {
+		t.Errorf("%d connections to the adb server", n)
+	}
+	out := strings.Join(c.lines, "\n")
+	if !strings.Contains(out, "非经典引擎只认运行登记") {
+		t.Errorf("summary does not explain the new engine rule:\n%s", out)
+	}
+}
+
+// Auxiliary processes never make a permit, even when their executable is inside this root.
+func TestLiveAuxiliaryExeInsideRootNoPermit(t *testing.T) {
+	adb := startFakeAdb(t, liveAdbData("emulator-20010\tdevice\n"))
+	guardDials(t, adb.port())
+	rootDir := testutil.TempDir(t)
+	exe := func(name string) string { return filepath.Join(rootDir, "sdk", "emulator", name) }
+	c := liveOwnershipCollectorAt(t, adb, []Process{
+		{PID: 7606, Name: "emulator.exe", ExePath: exe("emulator.exe"),
+			CommandLine: `emulator.exe -avd mas_1 -ports 20010,20011`},
+		{PID: 7607, Name: "fishtank.exe", ExePath: exe("fishtank.exe"),
+			CommandLine: `fishtank.exe @mas_1 -fishtank 20010`},
+	}, []string{"mas_1"}, map[string]string{"LOCALAPPDATA": testutil.TempDir(t)}, rootDir)
+	if err := c.runningAndAdb(); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.running) != 0 {
+		t.Fatalf("running = %+v", c.running)
+	}
+	if err := c.live(); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := adb.seen(); n != 0 {
+		t.Errorf("%d connections to the adb server", n)
+	}
+	out := strings.Join(c.lines, "\n")
+	for _, want := range []string{"emulator.exe（pid 7606）", "fishtank.exe（pid 7607）", "辅助进程"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("summary lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+// pathInside normalizes separators and "..", and ignores case on Windows; a relative path is never inside.
+func TestPathInside(t *testing.T) {
+	dir := testutil.TempDir(t)
+	if !pathInside(dir, dir) || !pathInside(filepath.Join(dir, "sdk", "qemu.exe"), dir) {
+		t.Errorf("a path inside was not recognized")
+	}
+	if pathInside(filepath.Join(dir, "..", filepath.Base(dir)+"-other"), dir) {
+		t.Errorf("a sibling path counted as inside")
+	}
+	if pathInside("sdk/qemu.exe", dir) {
+		t.Errorf("a relative path counted as inside")
+	}
+	if runtime.GOOS == "windows" && !pathInside(strings.ToUpper(filepath.Join(dir, "sdk", "qemu.exe")), dir) {
+		t.Errorf("case was not ignored on Windows")
 	}
 }
