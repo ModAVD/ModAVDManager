@@ -19,11 +19,25 @@ func SHA256Hex(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// Image is the guest image a patch was verified against: its Android release, not only its ABI. The API 34 and API 37
+// images are both x86_64 and have different libraries, so a patch of one must never be tried on the other; per library
+// the original file's SHA-256 (Profile.OrigSHA256) still decides whether it is mounted.
+type Image string
+
+const (
+	ImageUnknown Image = ""           // no target and no known engine: nothing applies
+	ImageAPI34   Image = "android-34" // the classic engine's x86_64 image (Windows, Linux)
+	ImageAPI35   Image = "android-35" // the classic engine's arm64 image (macOS): no guest library patches
+	ImageAPI37   Image = "android-37" // the next engine's x86_64 image
+)
+
 // Profile keeps one verified guest library's byte contract together. An ABI alone does not make a different
 // Android release compatible with a binary patch: the image's file has to have OrigSHA256.
 type Profile struct {
 	Name string // the patch, in messages: "客体 Vulkan 驱动补丁"
 	Lib  string // the library, in messages: "客体驱动库"
+
+	Image Image // the guest image it was verified against (ImageAPI34)
 
 	GuestPath  string // the image's library, where the patched copy is mounted
 	CachePath  string // the guest's cached patched copy (relabelled like GuestPath, so adb cannot write it)
@@ -42,14 +56,14 @@ const guestCacheDir = "/data/local/tmp/"
 // AUTO-MAS's vulkanfix.sh's; the cache name and hash are not (AUTO-MAS's library lacks the template fix), so a library
 // AUTO-MAS mounted reads as ALREADY with another hash and is left alone until the next boot.
 func Vulkan() Profile {
-	return Profile{Name: "客体 Vulkan 驱动补丁", Lib: "客体驱动库",
+	return Profile{Name: "客体 Vulkan 驱动补丁", Lib: "客体驱动库", Image: ImageAPI34,
 		GuestPath: vkfix.GuestPath, CachePath: guestCacheDir + vkfix.CacheName, UploadPath: vkfix.UploadPath,
 		CacheName: vkfix.CacheName, OrigSHA256: vkfix.OrigSHA256, FixSHA256: vkfix.FixSHA256, Patch: vkfix.Patch}
 }
 
 // NDK is the ARM translation layer fix (WFE / WFI / SEV / SEVL as NOP, internal/ndkfix; ModAVD/ModAVD#131).
 func NDK() Profile {
-	return Profile{Name: "ARM 转译层补丁", Lib: "ARM 转译层库",
+	return Profile{Name: "ARM 转译层补丁", Lib: "ARM 转译层库", Image: ImageAPI34,
 		GuestPath: ndkfix.GuestPath, CachePath: guestCacheDir + ndkfix.CacheName, UploadPath: ndkfix.UploadPath,
 		CacheName: ndkfix.CacheName, OrigSHA256: ndkfix.OrigSHA256, FixSHA256: ndkfix.FixSHA256, Patch: ndkfix.Patch}
 }
@@ -59,7 +73,7 @@ func NDK() Profile {
 // can only be mounted once), with its own cache name and hash: the switch picks the one or the other file, neither
 // overwrites the other, and NDK's stays byte for byte what it was.
 func NDKTable() Profile {
-	return Profile{Name: "ARM 转译层补丁（含二级翻译表）", Lib: "ARM 转译层库",
+	return Profile{Name: "ARM 转译层补丁（含二级翻译表）", Lib: "ARM 转译层库", Image: ImageAPI34,
 		GuestPath: ndkfix.GuestPath, CachePath: guestCacheDir + ndkfix.TableCacheName, UploadPath: ndkfix.UploadPath,
 		CacheName: ndkfix.TableCacheName, OrigSHA256: ndkfix.OrigSHA256, FixSHA256: ndkfix.TableFixSHA256,
 		Patch: ndkfix.PatchTable}
@@ -67,7 +81,7 @@ func NDKTable() Profile {
 
 // HealthMonitor turns off the guest graphics library's watchdog thread (gfxstream HealthMonitor, internal/hmfix).
 func HealthMonitor() Profile {
-	return Profile{Name: "客体图形库看门狗补丁", Lib: "客体图形库",
+	return Profile{Name: "客体图形库看门狗补丁", Lib: "客体图形库", Image: ImageAPI34,
 		GuestPath: hmfix.GuestPath, CachePath: guestCacheDir + hmfix.CacheName, UploadPath: hmfix.UploadPath,
 		CacheName: hmfix.CacheName, OrigSHA256: hmfix.OrigSHA256, FixSHA256: hmfix.FixSHA256, Patch: hmfix.Patch}
 }
@@ -79,37 +93,35 @@ type Options struct {
 	NDKTable    bool // NDKTable in place of NDK: guest.ndk_table_patch, on by default
 }
 
-// ForABI selects the patches for the instance's guest ABI, independently of the manager's host architecture. Only
-// the API34 x86_64 image's libraries are verified. An ARM64 guest runs ARM code natively (no translation layer), and
-// the Mac API35 image has no /vendor/lib64/libvulkan_enc.so; its different Vulkan HAL must not inherit either the
-// retired API34 ARM64 edits or the x86 patch. nil: nothing applies. o leaves out the patches switched off.
-func ForABI(abi string, o Options) []Profile {
-	switch abi {
-	case "x86_64":
-		ndk := NDK()
-		if o.NDKTable {
-			ndk = NDKTable()
-		}
-		ps := []Profile{Vulkan(), ndk}
-		if o.GfxWatchdog {
-			ps = append(ps, HealthMonitor())
-		}
-		return ps
-	default:
+// ForImage selects the patches for the instance's guest image and ABI, independently of the manager's host
+// architecture. Only the API 34 x86_64 image's libraries are verified: the API 37 x86_64 image has different ones (its
+// own guest patch is the linker64 alias, mounted by internal/emu), an ARM64 guest runs ARM code natively (no
+// translation layer), and the macOS API 35 image has no /vendor/lib64/libvulkan_enc.so. Its different Vulkan HAL
+// must not inherit either the retired API34 ARM64 edits or the x86 patch. nil: nothing applies. o leaves out the
+// patches switched off.
+func ForImage(image Image, abi string, o Options) []Profile {
+	if image != ImageAPI34 || abi != "x86_64" {
 		return nil
 	}
+	ndk := NDK()
+	if o.NDKTable {
+		ndk = NDKTable()
+	}
+	ps := []Profile{Vulkan(), ndk}
+	if o.GfxWatchdog {
+		ps = append(ps, HealthMonitor())
+	}
+	return ps
 }
 
-// AllForABI is every patch ForABI may select for the ABI, whatever the switches (NDK and NDKTable both, one target):
-// what a boot may have written into the instance's overlay earlier (internal/emu guestbake.go).
-func AllForABI(abi string) []Profile {
+// AllForImage is every patch ForImage may select for the image and ABI, whatever the switches (NDK and NDKTable both,
+// one target): what a boot may have written into the instance's overlay earlier (internal/emu guestbake.go).
+func AllForImage(image Image, abi string) []Profile {
 	if abi == "" {
 		abi = "x86_64"
 	}
-	switch abi {
-	case "x86_64":
-		return []Profile{Vulkan(), NDK(), NDKTable(), HealthMonitor()}
-	default:
+	if image != ImageAPI34 || abi != "x86_64" {
 		return nil
 	}
+	return []Profile{Vulkan(), NDK(), NDKTable(), HealthMonitor()}
 }

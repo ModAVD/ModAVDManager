@@ -118,8 +118,11 @@ func TestForKinds(t *testing.T) {
 	if ok != root.CurrentPlatform().Windows() {
 		t.Errorf("For(Next) ok = %v on %s/%s", ok, runtime.GOOS, runtime.GOARCH)
 	}
-	if s.Kind != engine.Next || s.Dir != "engine-next" || s.QemuDir != "" || s.QemuHeadless != "" {
+	if s.Kind != engine.Next || s.Dir != "engine-next" || s.QemuDir != "bin" || s.QemuHeadless != "" {
 		t.Errorf("next spec = %+v", s)
+	}
+	if got, want := filepath.Join(s.Dir, s.QemuDir, s.Qemu), filepath.Join("engine-next", "bin", "qemu-system-x86_64.exe"); got != want {
+		t.Errorf("next qemu = %q, want %q", got, want)
 	}
 	if s.TargetAPI != "android-37.0" || !strings.Contains(s.ImageSysdir, "android-37.0") {
 		t.Errorf("next image = %q / %q", s.TargetAPI, s.ImageSysdir)

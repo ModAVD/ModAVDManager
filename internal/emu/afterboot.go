@@ -64,6 +64,9 @@ type afterBootResult struct {
 	// SetupPending: a guest library fix this boot still needs was left out (an app was in the foreground or an install
 	// was running, see ensureGuestFixes); the setup marker has to stay so that a later start mounts it.
 	SetupPending bool
+	// LinkerAliasUnknown: the linker64 symbol-name alias mount was sent, but the guest could not be checked after
+	// it (guestlinker.go): the guest may have it, so this start must not report ready.
+	LinkerAliasUnknown bool
 	// SDCardChecked: the lanes waited for /sdcard alongside (waitSDCardUntil); SDCardReady is what came of it
 	SDCardChecked, SDCardReady bool
 }
@@ -139,6 +142,11 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			restarted, pending := m.ensureGuestFixes(ctx, inst, settings, mode, until)
 			r.SetupPending = pending
 			r.ZygoteRestarted = restarted
+			// 0a+) an API 37 image's linker64 symbol-name alias (guestlinker.go, ModAVD/ModAVD#580): no zygote
+			//      restart of its own, so after 0a's; it does nothing on any other image.
+			if m.EnsureLinkerAlias(ctx, inst) == linkerAliasUnknown {
+				r.LinkerAliasUnknown = true
+			}
 		},
 		// 0a') the execution bridge's games from modavd.toml's bridge_games (bridgegames.go, ModAVD/ModAVD#506), and
 		//      accurate-sigsegv off for the games in its ndk_fast_sigsegv (nosigsegv.go, ModAVD/ModAVD#488): the bridge

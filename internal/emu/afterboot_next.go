@@ -31,6 +31,17 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, logPath
 	if err := ctxErr(ctx); err != nil {
 		return r, err
 	}
+	// Every boot mounts the linker64 symbol-name alias again: the mount does not
+	// survive a reboot, so this is not part of the first-boot setup below.
+	// EnsureLinkerAlias logs a failure and the boot goes on without it. An
+	// unconfirmed mount is not proof that the alias is in effect: the result
+	// carries it to the start's own interception, which does not report the
+	// instance as ready (start.go).
+	linkerUnknown := m.EnsureLinkerAlias(ctx, inst) == linkerAliasUnknown
+	r.LinkerAliasUnknown = linkerUnknown
+	if linkerUnknown {
+		m.Log.Warnf("ModAVD 实例 %d linker64 符号名补丁挂没挂上不确定，这次开机按未确认处理；再运行一次 start 会重新核对", i)
+	}
 	if m.initialized(i) {
 		return r, nil
 	}
@@ -38,6 +49,10 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, logPath
 	prog.emit("first_boot", fmt.Sprintf("实例 %d：新引擎首次开机，关蓝牙", i), progressFirstBoot)
 	m.Log.Infof("ModAVD 实例 %d 首次开机，正在初始化（新引擎）", i)
 	var failures []string
+	if linkerUnknown {
+		// Not written as a finished setup: the next start checks the mount again.
+		failures = append(failures, "linker64 符号名补丁挂没挂上不确定（再运行一次 start 核对）")
+	}
 	if res := m.shell(ctx, i, "svc bluetooth disable", 0); res.Code != 0 {
 		failures = append(failures, "关闭蓝牙: "+res.Out)
 	}

@@ -3,8 +3,6 @@
 package components
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -13,6 +11,7 @@ import (
 
 	"modavd/internal/errs"
 	"modavd/internal/root"
+	"modavd/internal/testutil"
 )
 
 // setupNext is setup for a run that may use the new engine's catalogue: the
@@ -25,26 +24,25 @@ func setupNext(t *testing.T, specs, next []root.SDKComponent) {
 	t.Cleanup(func() { nextComponentCatalogue = old })
 }
 
-// putNextEngine lays out the new engine's two key files under r's SDK. marker:
-// "ok" writes a matching modavd-engine.json, "bad" one whose SHA-256 does not
-// match, "" none.
+// putNextEngine lays out the new engine as the real package has it (launcher
+// at the top, qemu under bin\). marker: "ok" writes a matching
+// modavd-engine.json, "bad" one whose launcher SHA-256 does not match, "" none.
 func putNextEngine(t *testing.T, r *root.Root, marker string) string {
 	t.Helper()
 	dir := r.EngineEmulatorDir()
-	launcher := []byte("new engine launcher")
-	qemu := []byte("new engine qemu")
-	putFile(t, filepath.Join(dir, "emulator.exe"), string(launcher))
-	putFile(t, filepath.Join(dir, "qemu-system-x86_64.exe"), string(qemu))
-	sum := func(b []byte) string {
-		h := sha256.Sum256(b)
-		return hex.EncodeToString(h[:])
-	}
+	layout := testutil.WriteNextEngine(t, dir, root.NextEngineLauncher, root.NextEngineQemuRel)
 	m := root.EngineMarker{Version: "0.50.1", BaseCommit: "0123456789abcdef"}
 	switch marker {
 	case "ok":
-		m.SHA256 = map[string]string{"emulator.exe": sum(launcher), "qemu-system-x86_64.exe": sum(qemu)}
+		m.SHA256 = map[string]string{
+			root.NextEngineLauncher: layout.LauncherHash,
+			root.NextEngineQemuRel:  layout.QemuHash,
+		}
 	case "bad":
-		m.SHA256 = map[string]string{"emulator.exe": strings.Repeat("0", 64)}
+		m.SHA256 = map[string]string{
+			root.NextEngineLauncher: strings.Repeat("0", 64),
+			root.NextEngineQemuRel:  layout.QemuHash,
+		}
 	default:
 		return dir
 	}
