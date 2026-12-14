@@ -40,6 +40,7 @@ const (
 	EngineMarkerFile   = "modavd-engine.json"
 	EngineProps        = "source.properties"
 	NextEngineLauncher = "emulator.exe"
+	NextEngineCheck    = "emulator-check.exe"
 	NextEngineQemuDir  = "bin"
 	NextEngineQemu     = "qemu-system-x86_64.exe"
 	// NextEngineQemuRel is qemu relative to the engine directory, "/"-separated
@@ -149,7 +150,10 @@ func (r *Root) nextComponents() []ComponentStatus {
 		return ComponentStatus{ID: id, Name: c.Name, Version: version, Installed: installed, LocalSDK: local}
 	}
 	emulator := ComponentStatus{ID: "emulator", Name: EmulatorName, LocalSDK: local}
+	// The file set decides installed: a marker that is missing or bad is the
+	// emulator item's own failure (it says why), not a missing emulator.
 	if r.EmulatorPresentFor(NextEngineName) {
+		emulator.Installed = true
 		emulator.Version = r.EmulatorVersionFor(NextEngineName)
 	}
 	if ok, _ := r.EmulatorSelfBuiltFor(NextEngineName); ok {
@@ -209,14 +213,31 @@ func (r *Root) MissingErrorFor(kind string, missing []string) *errs.Error {
 		return errs.New(errs.NotReady, "这个目录里的组件不全").WithAdvice(NextFetchComponentsAdvice)
 	}
 	var advice []string
+	reason := "这个目录里缺少：" + strings.Join(missing, "、")
 	if containsString(missing, EmulatorName) {
 		advice = append(advice, NextPackageAdvice)
+		// A marker that is missing or bad is why the engine is not usable:
+		// say that, not "the emulator is missing" (it is there). With the
+		// engine's files gone, the missing emulator is the real problem.
+		if r.EmulatorPresentFor(NextEngineName) {
+			if _, state := ReadEngineMarker(r.EngineEmulatorDir()); state != EngineMarkerOK {
+				reason = state.CheckProblem()
+				var others []string
+				for _, name := range missing {
+					if name != EmulatorName {
+						others = append(others, name)
+					}
+				}
+				if len(others) > 0 {
+					reason += "；另外缺少：" + strings.Join(others, "、")
+				}
+			}
+		}
 	}
 	if containsFunc(missing, func(name string) bool { return name != EmulatorName }) {
 		advice = append(advice, NextFetchComponentsAdvice)
 	}
-	return errs.New(errs.NotReady, "这个目录里缺少："+strings.Join(missing, "、")).
-		WithAdvice(strings.Join(advice, "；"))
+	return errs.New(errs.NotReady, reason).WithAdvice(strings.Join(advice, "；"))
 }
 
 func containsString(list []string, s string) bool {
@@ -255,16 +276,34 @@ func EmulatorLauncherPresent(sdk string) bool {
 }
 
 // nextKeyFiles are the new engine's key files, relative to its directory: the
-// launcher at the top and the main program (qemu) under bin\ (ENGINE-DESIGN
-// §2.4). It has no headless qemu.
+// launcher and the acceleration probe at the top, and the main program (qemu)
+// under bin\ (ENGINE-DESIGN §2.4). It has no headless qemu.
 func nextKeyFiles() []string {
-	return []string{NextEngineLauncher, NextEngineQemuRel}
+	return []string{NextEngineLauncher, NextEngineCheck, NextEngineQemuRel}
 }
 
 // NextEngineKeyFiles is nextKeyFiles for callers outside root (the update
 // package's check of a package that carries the new engine): the same list, not
 // another copy of the file names.
 func NextEngineKeyFiles() []string { return nextKeyFiles() }
+
+// NextEngineFile is one of the new engine's programs and whether it is there.
+type NextEngineFile struct {
+	Name    string // relative to the engine directory, "/"-separated
+	Present bool
+}
+
+// NextEngineFiles lists the new engine's own programs - launcher, qemu,
+// acceleration probe - in the order status shows them.
+func (r *Root) NextEngineFiles() []NextEngineFile {
+	dir := r.EngineEmulatorDir()
+	names := []string{NextEngineLauncher, NextEngineQemuRel, NextEngineCheck}
+	out := make([]NextEngineFile, len(names))
+	for i, name := range names {
+		out[i] = NextEngineFile{Name: name, Present: isFile(filepath.Join(dir, filepath.FromSlash(name)))}
+	}
+	return out
+}
 
 // EmulatorPresentFor is EmulatorPresent for one engine. For the classic engine
 // it is exactly EmulatorPresent().
@@ -351,6 +390,20 @@ func (s EngineSelfBuiltState) Problem() string {
 		return "标记文件 " + EngineMarkerFile + " 里记的 SHA-256 和实际文件不一致"
 	}
 	return "标记文件 " + EngineMarkerFile + " 不明"
+}
+
+// CheckProblem is Problem for the boot and create checks: it also says what
+// the state means, so a marker problem is not reported as a missing emulator.
+func (s EngineSelfBuiltState) CheckProblem() string {
+	switch s {
+	case EngineMarkerMissing:
+		return "新引擎目录里没有自编标记，这不是 ModAVD 自己编的新引擎，或者包不完整"
+	case EngineMarkerInvalid:
+		return "新引擎的自编标记读不出来或内容不对，这不是 ModAVD 自己编的新引擎，或者包不完整"
+	case EngineMarkerMismatch:
+		return "新引擎的自编标记和目录里的文件不一致，这不是 ModAVD 自己编的新引擎，或者包被改过"
+	}
+	return s.Problem()
 }
 
 // EngineMarker is modavd-engine.json: the build script records which ModAVD
@@ -485,5 +538,5 @@ func (r *Root) EmulatorSelfBuiltFor(kind string) (bool, string) {
 		return false, ""
 	}
 	_, state := ReadEngineMarker(r.EngineEmulatorDir())
-	return state == EngineMarkerOK, state.Problem()
+	return state == EngineMarkerOK, state.CheckProblem()
 }
