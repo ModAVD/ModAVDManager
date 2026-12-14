@@ -188,14 +188,14 @@ func TestHostDataBytesUsesEngineDiskFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := hostDataBytes(in); got != 3<<30 {
+	if got := hostDataBytes(in.Dir, in.Engine); got != 3<<30 {
 		t.Fatalf("classic host bytes = %d, want 3 GB", got)
 	}
 	markInstanceEngine(t, m, i, engine.Next)
 	if in, err = avd.Get(m.Root, i); err != nil {
 		t.Fatal(err)
 	}
-	if got := hostDataBytes(in); got != -1 {
+	if got := hostDataBytes(in.Dir, in.Engine); got != -1 {
 		t.Fatalf("next host bytes = %d, want -1: classic disk names must not be read", got)
 	}
 }

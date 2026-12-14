@@ -398,8 +398,9 @@ type StopResult struct {
 	// only just been launched by a concurrent start, Android not booted, nothing to sync) / force (Force) — with
 	// "+terminate" appended when qemu had to be terminated in the end.
 	Method string `json:"method"`
-	// Synced: a sync ran before qemu was ended (always true for graceful; for sync_kill, the one before the shutdown
-	// command or the one before the kill).
+	// Synced: a sync ran before qemu was ended (always true for graceful; for the new engine's graceful path, whose
+	// console kill only ends the process, the sync before it has to have succeeded; for sync_kill, the one before the
+	// shutdown command or the one before the kill).
 	Synced bool `json:"synced"`
 	// InterruptedCreate: this external stop requested cancellation of an active creation, including between boots.
 	InterruptedCreate bool     `json:"interrupted_create"`

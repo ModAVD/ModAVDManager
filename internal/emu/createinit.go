@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
@@ -58,6 +59,9 @@ var (
 	createStop    = (*Manager).stopAndWait
 	createCheck   = (*Manager).checkCreated
 	createRunning = func(m *Manager, i int) (bool, error) { _, ok, err := m.findQemu(i); return ok, err }
+	// createLaunchGoneWait bounds how long a shutdown waits for a launched emulator's qemu to register or the
+	// launcher to exit (stopAndWait).
+	createLaunchGoneWait = 30 * time.Second
 )
 
 // creation is the creation state of instance i: "" (ready, or made before 0.2.0), "creating" or "failed", with the
@@ -390,6 +394,9 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 	if bridge {
 		what += "、arm64 执行桥"
 	}
+	if k, _ := instanceEngine(m.Root, i); k == engine.Next {
+		what = "首次初始化（关蓝牙）"
+	}
 	prog.stage("create", fmt.Sprintf("实例 %d：后台无头开机，做完%s后正常关机（一般几分钟）", i, what))
 	m.Log.Infof("实例 %d 新建后的初始化：后台无头开机，做完%s后正常关机", i, what)
 
@@ -429,8 +436,15 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 		}
 		// Start (including a bridge restart) can say it left qemu running. The
 		// cleanup above has since stopped it; persist the final state instead.
-		if errs.CodeOf(err) == errs.Canceled && stopErr == nil {
-			err = errs.Wrap(errs.Canceled, err, "新建初始化已取消，已关机")
+		if errs.CodeOf(err) == errs.Canceled {
+			if stopErr == nil {
+				err = errs.Wrap(errs.Canceled, err, "新建初始化已取消，已关机")
+			} else {
+				// Keep the cancellation code, but do not hide that the cleanup could not
+				// confirm the shutdown: the emulator may still be running in the background.
+				err = errs.Wrap(errs.Canceled, err,
+					fmt.Sprintf("新建初始化已取消，但关机未确认：%s", errs.As(stopErr).Message))
+			}
 		}
 		logFile := ""
 		if sr != nil {
@@ -443,7 +457,13 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 		m.recordCreationFailure(i, err, logFile)
 		advice := e.Advice
 		if !installerUnsafe {
-			advice = fmt.Sprintf("用 modavd create --resume %d 重新初始化，或者 modavd delete %d --yes 删掉", i, i)
+			if errs.CodeOf(err) == errs.Canceled && stopErr != nil {
+				// The background emulator may still be running: confirm the shutdown before
+				// pointing the user at resuming or deleting the instance.
+				advice = fmt.Sprintf("先用 modavd stop %d 确认关机", i)
+			} else {
+				advice = fmt.Sprintf("用 modavd create --resume %d 重新初始化，或者 modavd delete %d --yes 删掉", i, i)
+			}
 		}
 		if logFile != "" {
 			advice += "；日志见 " + logFile
@@ -512,6 +532,14 @@ func (m *Manager) recordCreationFailure(i int, err error, logFile string) {
 
 // checkCreated: what the setup's boot was for is all there, read from the running guest before it shuts down.
 func (m *Manager) checkCreated(ctx context.Context, i int, bridge bool, sr *StartResult) error {
+	if k, _ := instanceEngine(m.Root, i); k == engine.Next {
+		// The new engine's setup does no regional settings, host IME or bridge:
+		// the first-boot record is the whole check (ENGINE-DESIGN §3.3b).
+		if meta := m.Root.InstanceMeta(i); meta == nil || !metaTruthy(meta.Get("initialized")) {
+			return errs.New(errs.NotReady, "没做完：首次初始化")
+		}
+		return nil
+	}
 	var missing []string
 	if root.CurrentPlatform().Windows() {
 		if _, err := m.readRegional(i); err != nil {
@@ -542,15 +570,58 @@ func (m *Manager) checkCreated(ctx context.Context, i int, bridge bool, sr *Star
 
 // stopAndWait shuts instance i down normally (sync first; Stop's own fallbacks) and waits for its qemu to exit.
 func (m *Manager) stopAndWait(ctx context.Context, i int) error {
-	if running, err := createRunning(m, i); err != nil {
+	running, err := createRunning(m, i)
+	if err != nil {
 		return err
-	} else if !running {
-		return nil
+	}
+	if !running {
+		if running, err = m.waitLaunchRegistration(ctx, i); err != nil {
+			return err
+		}
+		if !running {
+			return nil
+		}
 	}
 	if _, err := m.Stop(ctx, i, StopOptions{creating: true}); err != nil {
 		return err
 	}
 	return m.waitQemuGone(ctx, i)
+}
+
+// waitLaunchRegistration: no qemu is registered. When this round's setup marker names a launched emulator.exe, its
+// qemu may still register (the new engine is claimed only after it writes its registration), so wait for that or for
+// the launcher to exit, within createLaunchGoneWait. registered=true when qemu showed up meanwhile. Neither
+// confirmed: the shutdown state is unknown, and saying "already shut down" would be a lie. Never claims a qemu by
+// process name.
+func (m *Manager) waitLaunchRegistration(ctx context.Context, i int) (registered bool, err error) {
+	mk, ok := m.readSetupMarker(i)
+	if !ok || mk.EmulatorPID == 0 {
+		return false, nil
+	}
+	launcher := host.Process{PID: mk.EmulatorPID, Created: mk.EmulatorCreated}
+	deadline := time.Now().Add(createLaunchGoneWait)
+	for {
+		running, err := createRunning(m, i)
+		if err != nil {
+			return false, err
+		}
+		if running {
+			return true, nil
+		}
+		if !launcher.Alive() {
+			return false, nil
+		}
+		if time.Now().After(deadline) {
+			return false, errs.Newf(errs.Timeout,
+				"实例 %d 的启动器（pid %d）还在运行，但 qemu 一直没登记，关机状态不确定", i, mk.EmulatorPID).
+				WithAdvice(fmt.Sprintf("稍后用 modavd stop %d 确认", i))
+		}
+		select {
+		case <-ctx.Done():
+			return false, errs.Wrap(errs.Canceled, ctx.Err(), "已取消")
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 // createProgressFile is the content of createProgressPath.

@@ -210,7 +210,10 @@ func next() Spec {
 		ImageName:   "系统镜像 Android 37.0 Google APIs x86_64",
 		GuestABI:    "x86_64",
 		GuestArch:   "x86_64",
-		ConfigKeys:  map[string]string{"trampoline.force_version": "10"},
+		// The engine builds the raw data disk itself (sparse) and keeps a qcow2 layer over it; encryptionkey.img.qcow2
+		// sits next to them but is not part of the data disk's host usage.
+		DataDisk:   []string{"userdata.img", "userdata.img.qcow2"},
+		ConfigKeys: map[string]string{"trampoline.force_version": "10"},
 		// Per-root process directories (ENGINE-DESIGN §2.6): the new engine's
 		// exit wipes the shared discovery directory, and its launcher checks
 		// that ANDROID_TMP belongs to the current user.

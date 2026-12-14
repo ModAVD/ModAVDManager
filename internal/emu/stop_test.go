@@ -19,6 +19,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/errs"
+	"modavd/internal/host"
 	"modavd/internal/logx"
 	"modavd/internal/win"
 )
@@ -30,6 +31,7 @@ type stopFake struct {
 	homeApp      bool   // home sent an app home
 	homeFailure  string // home's command failed
 	gracefulWhy  string // graceful's answer
+	exitOnly     bool   // graceful only ends the process (the new engine)
 	syncOK       bool
 	syncOKs      []bool // the answers of successive syncs, when they differ (the last one repeats); else syncOK
 	killErr      error
@@ -71,6 +73,7 @@ func (f *stopFake) ops() stopOps {
 			}
 			return f.gracefulWhy
 		},
+		exitOnly: f.exitOnly,
 		sync: func(d time.Duration) (bool, string) {
 			call("sync")
 			f.syncTimeout = d
@@ -146,6 +149,25 @@ func TestRunStopGraceful(t *testing.T) {
 	}
 	if f.homeTimeout != homeTimeout {
 		t.Fatalf("home timeout %v", f.homeTimeout)
+	}
+}
+
+// TestRunStopExitOnlyDoesNotConfirmSync: the new engine's graceful path only ends the process (console kill), so a
+// failed sync before it must not come back as synced=true just because qemu exited. The classic engine's Android
+// shutdown flushes the guest itself, so there the graceful result still counts as synced.
+func TestRunStopExitOnlyDoesNotConfirmSync(t *testing.T) {
+	f := &stopFake{syncOK: false, exitOnly: true}
+	method, synced, err, _ := runStopFake(t, context.Background(), false, f)
+	if err != nil || method != "graceful" || synced {
+		t.Fatalf("exit-only: got %s synced=%v %v", method, synced, err)
+	}
+	if got := strings.Join(f.calls, ","); got != "prepare,home,sync,graceful" {
+		t.Fatalf("calls = %s", got)
+	}
+
+	f = &stopFake{syncOK: false}
+	if method, synced, err, _ := runStopFake(t, context.Background(), false, f); err != nil || method != "graceful" || !synced {
+		t.Fatalf("classic: got %s synced=%v %v", method, synced, err)
 	}
 }
 
@@ -1600,5 +1622,44 @@ func TestStopWhileStartHasNotLaunched(t *testing.T) {
 	st, err := m.Stop(ctx, i, StopOptions{})
 	if err != nil || st.Method != "already_offline" || st.PID != 0 || st.Process != (win.Process{}) {
 		t.Fatalf("after the start let go: %+v %v", st, err)
+	}
+}
+
+// No qemu is registered, but the launch marker of this round names a launcher (PID and creation time) that is
+// still alive: its qemu may register yet, so the stop reports an unknown shutdown state, not already_offline.
+// Once that process is gone the stop says offline as before. This test process stands in for the launcher.
+func TestStopUnregisteredLauncherIsUncertain(t *testing.T) {
+	m, _ := opsTestManager(t)
+	ctx := context.Background()
+	created, err := m.Create(ctx, CreateRequest{filesOnly: true})
+	opsSkipIfNotImplemented(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := created.Index
+	me, ok := host.FindProcess(uint32(os.Getpid()))
+	if !ok {
+		t.Skip("cannot find this process")
+	}
+	if err := m.writeSetupMarker(i, setupMarker{EmulatorPID: me.PID, EmulatorCreated: me.Created}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = m.Stop(ctx, i, StopOptions{})
+	if errs.CodeOf(err) != errs.Timeout || !strings.Contains(err.Error(), "关机状态不确定") {
+		t.Fatalf("stop with a live launcher: %v", err)
+	}
+	// A marker without the creation time is not an identity to act on: offline.
+	if err := m.writeSetupMarker(i, setupMarker{EmulatorPID: me.PID}); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := m.Stop(ctx, i, StopOptions{}); err != nil || st.Method != "already_offline" {
+		t.Fatalf("stop without the launcher's creation time: %+v %v", st, err)
+	}
+	// The launcher is gone: offline.
+	if err := m.writeSetupMarker(i, setupMarker{EmulatorPID: 0xFFFFFFF0, EmulatorCreated: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := m.Stop(ctx, i, StopOptions{}); err != nil || st.Method != "already_offline" {
+		t.Fatalf("stop with the launcher gone: %+v %v", st, err)
 	}
 }

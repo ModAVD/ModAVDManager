@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"modavd/internal/adb"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -92,7 +93,8 @@ func (nextOps) LaunchArgs(avdName string, console, memoryMB int, o launchOptions
 	return nextLaunchArgs(avdName, console, memoryMB, o, qemuExtra...)
 }
 
-func (nextOps) ClaimProcess(*root.Root, host.Process, int) bool {
-	// B5: the new engine is claimed only by its runtime file.
-	return false
+func (nextOps) ClaimProcess(r *root.Root, p host.Process, i int) bool {
+	// Only the runtime file in the root's own discovery directory: no run lock,
+	// no executable, no command line (ENGINE-DESIGN §7.5).
+	return adb.QemuBelongsToNext(r, p, i)
 }

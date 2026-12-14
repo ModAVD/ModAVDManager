@@ -157,27 +157,17 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 	if _, err := instsettings.EnsureTemplate(in.Dir); err != nil {
 		m.Log.Warnf("实例 %d 没能写设置文件模板 %s，开机时再补: %v", i, instsettings.Path(in.Dir), err)
 	}
-	if spec.Kind != engine.Classic {
-		// B2 stops at the files: the setup boot (and with it the bridge and first-boot init)
-		// is the classic flow; a next instance is left in the state of a classic create that
-		// was interrupted, "not created yet (waiting for init)", not as a normal stopped
-		// instance. create --resume refuses it until B5 connects the new engine's boot.
-		if !req.filesOnly {
-			m.recordCreationFailure(i, errs.New(errs.Unsupported, "这个版本还不能初始化新引擎的实例"), "")
-		}
-		lock.Unlock()
-		info := m.instanceInfo(ctx, in, nil, nil)
-		return &info, nil
-	}
-	if req.NoBridge {
-		// recorded, so no start installs it (bridge.go)
-		if err := m.setBridgeWanted(i, false); err != nil {
-			m.Log.Warnf("实例 %d 没记下「不装执行桥」，开机时还是会装: %v", i, err)
-		}
-	} else if m.bridgeWanted(i, in.Config) {
-		if err := writeBridgeMarker(m.Root, i); err != nil {
-			// first boot writable; the setup below (or, for filesOnly, any start) installs the bridge (bridge.go)
-			m.Log.Warnf("实例 %d 没放上执行桥的开机标记: %v", i, err)
+	if spec.Kind == engine.Classic {
+		if req.NoBridge {
+			// recorded, so no start installs it (bridge.go)
+			if err := m.setBridgeWanted(i, false); err != nil {
+				m.Log.Warnf("实例 %d 没记下「不装执行桥」，开机时还是会装: %v", i, err)
+			}
+		} else if m.bridgeWanted(i, in.Config) {
+			if err := writeBridgeMarker(m.Root, i); err != nil {
+				// first boot writable; the setup below (or, for filesOnly, any start) installs the bridge (bridge.go)
+				m.Log.Warnf("实例 %d 没放上执行桥的开机标记: %v", i, err)
+			}
 		}
 	}
 	if req.filesOnly {
@@ -283,15 +273,12 @@ func (m *Manager) resumeCreate(ctx context.Context, req CreateRequest) (*Instanc
 	if err != nil {
 		return nil, err
 	}
-	// B2 leaves a next instance waiting for its init (creationState failed); the
-	// setup boot is the classic flow until B5 connects the new engine's boot.
-	// strictEngine refuses an unknown or unclear engine before anything runs.
-	spec, err := strictEngine(in)
-	if err != nil {
+	// The setup of a next instance runs like a classic one (boot, initialize,
+	// shutdown, ENGINE-DESIGN §7.17). requireBootableEngine runs strictEngine
+	// first (an unknown or unclear engine is refused before anything runs),
+	// then keeps the new engine's preview gate.
+	if err := requireBootableEngine(in); err != nil {
 		return nil, err
-	}
-	if spec.Kind != engine.Classic {
-		return nil, errs.New(errs.Unsupported, "这个版本还不能初始化新引擎的实例")
 	}
 	if err := m.overlayPendingError(i); err != nil {
 		return nil, err

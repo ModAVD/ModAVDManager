@@ -70,6 +70,29 @@ func instanceDir(r *root.Root, i int) string {
 	return filepath.Join(r.AvdHome(), root.AvdName(i)+".avd")
 }
 
+// NextRuntimeOf is p's runtime file when it is instance i of root r of the new engine:
+// the file in r's own per-root discovery directory names r's instance directory and is
+// not older than p. Nothing else counts (no run lock, no executable, no command line;
+// ENGINE-DESIGN §7.5), so a same-numbered instance of another root is never taken for
+// this one. The ports come from the file (the manager reads them for status).
+func NextRuntimeOf(r *root.Root, p host.Process, i int) (RuntimeFile, bool) {
+	if r == nil || !root.ValidIndex(i) {
+		return RuntimeFile{}, false
+	}
+	rt, ok := ReadRuntimeFile(NextDiscoveryDir(r), p)
+	if !ok || rt.AvdDir == "" || !samePath(rt.AvdDir, instanceDir(r, i)) {
+		return RuntimeFile{}, false
+	}
+	return rt, true
+}
+
+// QemuBelongsToNext reports whether qemu p belongs to instance i of root r for the new
+// engine: only its runtime file (NextRuntimeOf).
+func QemuBelongsToNext(r *root.Root, p host.Process, i int) bool {
+	_, ok := NextRuntimeOf(r, p, i)
+	return ok
+}
+
 // The emulator's run lock of an AVD (AOSP android-qemu2-glue/main.cpp:1993: filelock_create_timeout(
 // <avd>\hardware-qemu.ini, 2000), taken early in qemu's main, long before the runtime file, and released only at exit).
 // On Windows (android/emu/files/src/android/utils/filelock.cpp filelock_lock) it is the directory
