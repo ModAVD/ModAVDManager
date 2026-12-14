@@ -460,10 +460,22 @@ func (m *Manager) settleWindowProgram(i int, q host.Process, wait time.Duration)
 	m.removeWindowRecordIf(i, rec)
 }
 
-// windowProgramWindowClosing: instance i's window program was closed by the user (its window is
-// gone while the engine still runs). A window program that has exited counts too: it ends after its
-// engine, so one that is gone during a boot was closed. false when none was recorded, or when the
-// record's PID now names another process (nothing is claimed then).
+// windowProgramExit: the recorded window program's exit code for the messages ("未知" when
+// unreadable), and whether it is the normal exit (code 0) that ends the safe shutdown a window
+// close starts. A crash, a missing library or an unreadable code is not a close.
+func windowProgramExit(p host.Process) (text string, normal bool) {
+	code, ok := windowProgramExitCode(p)
+	if !ok {
+		return "未知", false
+	}
+	return strconv.FormatUint(uint64(code), 10), code == 0
+}
+
+// windowProgramWindowClosing: instance i's window program was closed by the user: its window is
+// gone while it still runs, or it exited normally (code 0) after the safe shutdown a close starts.
+// A window program that crashed or could not start is not a close: the engine's boot goes on
+// headless, its warning names the window program, and the setup marker is kept. false when none
+// was recorded, or when the record cannot be verified (nothing is claimed then).
 func (m *Manager) windowProgramWindowClosing(i int, q host.Process) bool {
 	rec, ok := m.readWindowRecord(i)
 	if !ok {
@@ -480,23 +492,48 @@ func (m *Manager) windowProgramWindowClosing(i int, q host.Process) bool {
 		return false
 	}
 	p, ok := m.windowProgramOf(i, &q)
-	if !ok {
-		other, found := windowProgramFind(rec.PID)
-		return !found || other.Created != rec.Created
-	}
-	if !windowProgramAlive(p) {
+	if ok {
+		if !windowProgramAlive(p) {
+			_, normal := windowProgramExit(p)
+			return normal
+		}
+		_, n, err := windowProgramWindowsShown(p.PID)
+		if err != nil || n != 0 {
+			return false
+		}
+		// Right after the launch the window may not be created yet: only a window that stayed
+		// away counts as a close.
+		if started := p.StartedAt(); !started.IsZero() && time.Since(started) < windowProgramWindowGrace {
+			return false
+		}
 		return true
 	}
-	_, n, err := windowProgramWindowsShown(p.PID)
-	if err != nil || n != 0 {
+	// The process behind the record is gone, or cannot be verified as ours. Only a confirmed
+	// close counts; a failed window program leaves the boot running headless.
+	other, found := windowProgramFind(rec.PID)
+	switch {
+	case found && other.Created == rec.Created:
+		// It is there, just not verifiable as ours (path, arguments): claim nothing, touch nothing.
+		return false
+	case rec.Created == 0:
+		// An old record without an identity: nothing can be confirmed, and nothing is touched.
+		return false
+	case found:
+		// The PID names another process now: the window program is gone and its exit code
+		// cannot be read from this one.
+		m.Log.Warnf("ModAVD 实例 %d 的窗口程序没起来或已经退出（pid %d 已被别的进程复用），实例照常无头运行", i, rec.PID)
+		m.removeWindowRecordIf(i, rec)
+		return false
+	default:
+		gone := host.Process{PID: rec.PID, Created: rec.Created}
+		text, normal := windowProgramExit(gone)
+		if normal {
+			return true
+		}
+		m.Log.Warnf("ModAVD 实例 %d 的窗口程序没起来或已经退出（退出码 %s），实例照常无头运行", i, text)
+		m.removeWindowRecordIf(i, rec)
 		return false
 	}
-	// Right after the launch the window may not be created yet: only a window that stayed
-	// away counts as a close.
-	if started := p.StartedAt(); !started.IsZero() && time.Since(started) < windowProgramWindowGrace {
-		return false
-	}
-	return true
 }
 
 // bootWindowClosingFor: bootWindowClosing of the engine's window for instance i. The classic engine's

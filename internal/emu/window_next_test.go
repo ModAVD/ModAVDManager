@@ -498,6 +498,125 @@ func TestStartNextWindowCloseIsCanceled(t *testing.T) {
 	}
 }
 
+// TestWindowProgramLateExitIsNotAClose: a window program that exits after the start probe with
+// a failure code is not a user close: nothing is claimed, the warning names it, and its record is
+// dropped. A normal exit (code 0) is the safe shutdown a close starts.
+func TestWindowProgramLateExitIsNotAClose(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		code    uint32
+		read    bool
+		closing bool
+	}{
+		{name: "crashed", code: 3, read: true},
+		{name: "normal exit", code: 0, read: true, closing: true},
+		{name: "exit code unreadable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, logs := opsTestManager(t)
+			i := nextInstance(t, m)
+			q := fakeProcessAt(900, time.Now().Add(-time.Minute))
+			p := windowProgramFor(i, time.Now().Add(-time.Minute))
+			validWindowRecord(t, m, i, p, m.Root.Ports().Console(i), q)
+			f := &windowFakes{
+				find:     func(uint32) (host.Process, bool) { return host.Process{}, false },
+				exitCode: func(host.Process) (uint32, bool) { return tc.code, tc.read },
+			}
+			f.install(t)
+			if got := m.bootWindowClosingFor(i, q); got != tc.closing {
+				t.Fatalf("bootWindowClosingFor = %v, want %v", got, tc.closing)
+			}
+			_, left := m.readWindowRecord(i)
+			if left != tc.closing {
+				// A close keeps the record for the shutdown to settle; a failure drops it.
+				t.Errorf("record left = %v after closing = %v", left, tc.closing)
+			}
+			warned := strings.Contains(strings.Join(logs.Messages(), "\n"), "窗口程序")
+			if warned != !tc.closing {
+				t.Errorf("warned = %v (closing = %v): %q", warned, tc.closing, logs.Messages())
+			}
+		})
+	}
+}
+
+// TestStartNextWindowProgramLateExitKeepsBoot: the window program exits (with a failure) after
+// the start probe while qemu runs on. The boot is not canceled: the start succeeds with a
+// warning, the setup marker was still there when the exit was seen, and the instance is headless.
+func TestStartNextWindowProgramLateExitKeepsBoot(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	m.ADB.Exec = fakeAdbInProcess
+	i := nextInstance(t, m)
+	q := fakeQemu(t, filepath.Join(r.Dir, "fakeq"), i, 21060, false, "")
+
+	savedFind, savedWaitFind, savedScan, savedGuest := startFindQemu, waitBootFindQemu, qemuScan, guestBootRead
+	t.Cleanup(func() {
+		startFindQemu, waitBootFindQemu, qemuScan, guestBootRead = savedFind, savedWaitFind, savedScan, savedGuest
+	})
+	startFindQemu = func(*Manager, int) (host.Process, bool, error) { return q, true, nil }
+	waitBootFindQemu = func(*Manager, int) (host.Process, bool, error) { return q, true, nil }
+	qemuScan = func([]int) map[int]host.Process { return map[int]host.Process{i: q} }
+
+	gone := false
+	probes := 0
+	markerAtProbe := false
+	guestBootRead = func(int, bool) (bool, string, bool) {
+		probes++
+		if probes == 1 {
+			// The window program exits during the boot, after the launch probe.
+			_, markerAtProbe = m.readSetupMarker(i)
+			gone = true
+			return false, "", false
+		}
+		return true, "", false
+	}
+
+	p := windowProgramFor(i, time.Now())
+	validWindowRecord(t, m, i, p, m.Root.Ports().Console(i), q)
+	f := &windowFakes{
+		find: func(pid uint32) (host.Process, bool) {
+			if gone {
+				return host.Process{}, false
+			}
+			return p, pid == p.PID
+		},
+		alive:    func(host.Process) bool { return true },
+		shown:    func(uint32) (bool, int, error) { return false, 0, nil },
+		exitCode: func(host.Process) (uint32, bool) { return 3, true },
+	}
+	f.install(t)
+
+	// This round's setup marker, naming q: the late window exit must not clear it.
+	if err := m.writeSetupMarker(i, setupMarker{QemuPID: q.PID, QemuCreated: q.Created,
+		ValidUntil: time.Now().Add(time.Hour).Unix(), AliveMS: readyClockMS(), Round: "round-late-window"}); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := m.Start(context.Background(), i, StartOptions{Window: true, NoBridge: true, Timeout: time.Minute})
+	if errs.CodeOf(err) == errs.Busy {
+		t.Skipf("ports of instance %d are in use on this machine: %v", i, err)
+	}
+	if err != nil {
+		t.Fatalf("start after the window program exited: %v", err)
+	}
+	if !markerAtProbe {
+		t.Error("the setup marker was gone when the window program's exit was seen")
+	}
+	warned := false
+	for _, w := range res.Warnings {
+		warned = warned || strings.Contains(w, "窗口程序")
+	}
+	if !warned {
+		t.Errorf("no warning that the window program did not run: %q", res.Warnings)
+	}
+	if res.Instance.Window {
+		t.Error("the instance is marked windowed although the window program exited")
+	}
+	if _, ok := m.readWindowRecord(i); ok {
+		t.Error("the record of the dead window program was left behind")
+	}
+}
+
 // TestStartNextHeadlessIgnoresOldWindowRecord: the last boot's window finished its shutdown
 // itself and left its record. The next headless boot must not take that record for this round's
 // close: it boots on, keeps its setup marker and drops the record.
