@@ -19,9 +19,13 @@ func runGameImport(c *cmdCtx) (any, error) {
 		// The external emulators need no root; this root's own instances are
 		// added when one is available. An explicitly given root that does not
 		// work is still an error.
+		target, err := importTargetOpt(c.inv)
+		if err != nil {
+			return nil, err
+		}
 		m, err := c.mgr()
 		if err == nil {
-			return m.SourcePlayers(c.ctx)
+			return m.SourcePlayers(c.ctx, target)
 		}
 		if c.inv.root != "" {
 			return nil, err
@@ -31,6 +35,14 @@ func runGameImport(c *cmdCtx) (any, error) {
 	m, err := c.mgr()
 	if err != nil {
 		return nil, err
+	}
+	// Only a local ModAVD source looks at --target (the import must be able to go into it); the vendor
+	// emulators ignore it.
+	browseTarget := -1
+	if c.inv.cmd.name == "game-apps" || c.inv.cmd.name == "game-files" {
+		if browseTarget, err = importTargetOpt(c.inv); err != nil {
+			return nil, err
+		}
 	}
 	args := c.inv.pos
 	index, id, qualified := strings.Cut(args[1], "@")
@@ -52,7 +64,7 @@ func runGameImport(c *cmdCtx) (any, error) {
 	switch c.inv.cmd.name {
 	case "game-apps":
 		if source.Kind == "modavd" {
-			return m.SourceApps(c.ctx, source)
+			return m.SourceApps(c.ctx, source, browseTarget)
 		}
 		return m.SourcePackages(c.ctx, source)
 	case "game-files":
@@ -60,7 +72,7 @@ func runGameImport(c *cmdCtx) (any, error) {
 		if len(args) == 4 {
 			rel = args[3]
 		}
-		return m.SourceFiles(c.ctx, source, args[2], rel)
+		return m.SourceFiles(c.ctx, source, args[2], rel, browseTarget)
 	}
 	target, err := parseIndex(args[2])
 	if err != nil {
@@ -68,6 +80,15 @@ func runGameImport(c *cmdCtx) (any, error) {
 	}
 	// A local instance source refuses --data in ImportGames (CheckLocalImportData): it moves whole directories.
 	return m.ImportGames(c.ctx, target, source, []emu.ImportGame{{Package: args[3], Data: c.inv.strsOpt("data"), Overwrite: c.inv.boolOpt("overwrite")}}, func(p emu.Progress) { c.log.Infof("%s", p.Message) })
+}
+
+// importTargetOpt reads --target: the instance an import would go into, -1 when it is not given.
+func importTargetOpt(inv *invocation) (int, error) {
+	s := inv.strOpt("target")
+	if s == "" {
+		return -1, nil
+	}
+	return parseIndex(s)
 }
 
 func humanGameImport(w io.Writer, data any) {

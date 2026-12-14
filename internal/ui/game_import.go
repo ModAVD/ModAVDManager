@@ -10,8 +10,19 @@ import (
 	"modavd/internal/gamesource"
 )
 
+// handleGameList lists the sources an import into instance ?target= can use: this root's classic instances only
+// for a new-engine target (none without a target), so the dialog never offers a source the import would refuse.
 func (s *server) handleGameList(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.mgr.SourcePlayers(r.Context())
+	target := -1
+	if q := r.URL.Query().Get("target"); q != "" {
+		i, err := parseIndex(q)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		target = i
+	}
+	rows, err := s.mgr.SourcePlayers(r.Context(), target)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -26,6 +37,19 @@ type sourceInput struct {
 	Install string `json:"installation,omitempty"`
 }
 
+// browseTarget is the instance a browse is for: a local ModAVD source is only started for a target the import can
+// go into. Optional on the wire (0 is a real instance); -1 = none.
+type browseTarget struct {
+	Target *int `json:"target"`
+}
+
+func (b browseTarget) index() int {
+	if b.Target == nil {
+		return -1
+	}
+	return *b.Target
+}
+
 func (in sourceInput) selection() (gamesource.Source, bool) {
 	if in.Index == nil {
 		return gamesource.Source{}, false
@@ -37,6 +61,7 @@ func (in sourceInput) selection() (gamesource.Source, bool) {
 func (s *server) handleGameBrowse(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		sourceInput
+		browseTarget
 		Package string `json:"package"`
 		Path    string `json:"path"`
 	}
@@ -51,11 +76,11 @@ func (s *server) handleGameBrowse(w http.ResponseWriter, r *http.Request) {
 	var rows any
 	var err error
 	if b.Package == "" && source.Kind == "modavd" {
-		rows, err = s.mgr.SourceApps(r.Context(), source)
+		rows, err = s.mgr.SourceApps(r.Context(), source, b.index())
 	} else if b.Package == "" {
 		rows, err = s.mgr.SourcePackages(r.Context(), source)
 	} else {
-		rows, err = s.mgr.SourceFiles(r.Context(), source, b.Package, b.Path)
+		rows, err = s.mgr.SourceFiles(r.Context(), source, b.Package, b.Path, b.index())
 	}
 	if err != nil {
 		writeError(w, err)

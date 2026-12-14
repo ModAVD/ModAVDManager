@@ -63,7 +63,9 @@ const hintLocal = () => t('从本机实例导入会搬整份 Android/data/<包�
 
 export async function openGameImport(i) {
   let players;
-  try { players = await api.get('/api/game-sources'); } catch (e) { toastError(e); return; }
+  // The sources an import into this instance can use: the back end lists this root's classic instances only when
+  // the target is a new-engine instance, so a classic target never offers a source the import would refuse.
+  try { players = await api.get('/api/game-sources?target=' + encodeURIComponent(i)); } catch (e) { toastError(e); return; }
   const source = h('select', { class: 'select', 'aria-label': t('源模拟器实例') },
     h('option', { value: '', text: t('选择源模拟器实例') }),
     players.map((p, i) => {
@@ -120,7 +122,8 @@ export async function openGameImport(i) {
     const selectedSource = origin();
     browsing = selectedSource;
     try {
-      const packages = await request('POST', '/api/game-sources/browse', selectedSource, { signal });
+      // target: a local ModAVD source is only started for a target the import can go into.
+      const packages = await request('POST', '/api/game-sources/browse', { ...selectedSource, target: i }, { signal });
       if (signal.aborted) return;
       list.replaceChildren();
       if (!packages.length) list.textContent = t('没有第三方应用');

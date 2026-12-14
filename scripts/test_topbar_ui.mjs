@@ -155,6 +155,50 @@ test('game import reflects parent selection in loaded and newly opened resource 
   assert.deepEqual(r.errors, []);
 });
 
+// The dialog asks for the sources of its own instance (?target=) and sends that instance with every browse, so the
+// back end can leave out a local source for a classic target (and refuse to start one): stubbed here the way the back
+// end answers, a classic target 3 sees no local ModAVD source and a new-engine target 4 does.
+test('game import lists the sources for its own target and browses with it', async () => {
+  const run = async target => {
+    const r = { dialogs: [], toasts: [], errors: [] };
+    const urls = [];
+    const browses = [];
+    const { mod } = await load('game-import.js', {
+      'dom.js': dom,
+      'ui.js': dialogs(r),
+      'i18n.js': { t: text => text },
+      'store.js': { instance: i => ({ index: i }) },
+      'format.js': { quoted: (_inst, i) => String(i), fmtBytes: n => String(n) },
+      'actions.js': { importGames: noop },
+      'api.js': {
+        api: {
+          get: async url => {
+            urls.push(url);
+            const local = url.endsWith('?target=4') ? [{ kind: 'modavd', index: 1, name: 'Local' }] : [];
+            return [{ kind: 'mumu', index: 2, installation: 'fixture', name: 'Source' }, ...local];
+          },
+        },
+        request: async (_method, _url, body) => { browses.push(JSON.parse(JSON.stringify(body))); return ['example.game']; },
+      },
+    }, { AbortController });
+    await mod.openGameImport(target);
+    const { body } = r.dialogs[0].options;
+    const source = all(body).find(el => el.tagName === 'SELECT');
+    const labels = all(source).filter(el => el.tagName === 'OPTION').map(el => el.textContent);
+    return { urls, browses, labels, source, errors: r.errors };
+  };
+  const classic = await run(3);
+  assert.deepEqual(classic.urls, ['/api/game-sources?target=3']);
+  assert.equal(classic.labels.some(text => text.includes('本机 ModAVD')), false, classic.labels.join('|'));
+  assert.equal(classic.labels.length, 2);
+  const next = await run(4);
+  assert.deepEqual(next.urls, ['/api/game-sources?target=4']);
+  assert.equal(next.labels.some(text => text.includes('本机 ModAVD')), true, next.labels.join('|'));
+  next.source.value = '1';
+  await next.source.onchange();
+  assert.deepEqual(next.browses, [{ player: 'modavd', source: 1, target: 4 }]);
+  assert.deepEqual(next.errors, []);
+});
 test('game import hint says a local instance moves the whole directories', async () => {
   const r = { dialogs: [], toasts: [], errors: [] };
   const { mod } = await load('game-import.js', {

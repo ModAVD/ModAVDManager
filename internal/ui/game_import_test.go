@@ -4,6 +4,7 @@ package ui
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -11,6 +12,30 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/gamesource"
 )
+
+// The source list and a local source's browse carry the import's target (the instance the dialog is for), so the back
+// end can leave out and refuse a source the import could not use; a bad target is refused before the back end.
+func TestGameSourcesCarryTheImportTarget(t *testing.T) {
+	h := newHarness(t, nil)
+	calls := func() []string {
+		h.f.mu.Lock()
+		defer h.f.mu.Unlock()
+		return slices.Clone(h.f.sourceCalls)
+	}
+	var players []gamesource.Player
+	expect(t, h.do("GET", "/api/game-sources?target=4", ``), 200, &players)
+	expect(t, h.do("GET", "/api/game-sources", ``), 200, &players)
+	expectError(t, h.do("GET", "/api/game-sources?target=5", ``), 400, errs.InvalidArgument)
+	expectError(t, h.do("GET", "/api/game-sources?target=abc", ``), 400, errs.InvalidArgument)
+	var apps []emu.ImportApp
+	expect(t, h.do("POST", "/api/game-sources/browse", `{"player":"modavd","source":2,"target":0}`), 200, &apps)
+	expect(t, h.do("POST", "/api/game-sources/browse", `{"player":"modavd","source":2}`), 200, &apps)
+	var entries []emu.ResourceEntry
+	expect(t, h.do("POST", "/api/game-sources/browse", `{"player":"modavd","source":2,"target":4,"package":"example.game"}`), 200, &entries)
+	if got, want := calls(), []string{"players 4", "players -1", "apps 2 0", "apps 2 -1", "files 2 4"}; !slices.Equal(got, want) {
+		t.Fatalf("source calls = %v, want %v", got, want)
+	}
+}
 
 func TestGameSourceRequired(t *testing.T) {
 	h := newHarness(t, nil)
@@ -58,7 +83,10 @@ func TestGameSourceRequired(t *testing.T) {
 	}
 }
 
-func (fakeBackend) SourcePlayers(context.Context) ([]gamesource.Player, error) {
+func (b fakeBackend) SourcePlayers(_ context.Context, target int) ([]gamesource.Player, error) {
+	b.f.mu.Lock()
+	b.f.sourceCalls = append(b.f.sourceCalls, fmt.Sprintf("players %d", target))
+	b.f.mu.Unlock()
 	return []gamesource.Player{{Source: gamesource.Source{Kind: "mumu", Index: 0}, Name: "MuMu"}}, nil
 }
 
@@ -66,11 +94,17 @@ func (fakeBackend) SourcePackages(context.Context, gamesource.Source) ([]string,
 	return []string{"example.game"}, nil
 }
 
-func (fakeBackend) SourceApps(context.Context, gamesource.Source) ([]emu.ImportApp, error) {
+func (b fakeBackend) SourceApps(_ context.Context, source gamesource.Source, target int) ([]emu.ImportApp, error) {
+	b.f.mu.Lock()
+	b.f.sourceCalls = append(b.f.sourceCalls, fmt.Sprintf("apps %d %d", source.Index, target))
+	b.f.mu.Unlock()
 	return []emu.ImportApp{{Package: "example.game", Name: "Example", APKBytes: 100, ResourceBytes: 200}}, nil
 }
 
-func (fakeBackend) SourceFiles(context.Context, gamesource.Source, string, string) ([]emu.ResourceEntry, error) {
+func (b fakeBackend) SourceFiles(_ context.Context, source gamesource.Source, _, _ string, target int) ([]emu.ResourceEntry, error) {
+	b.f.mu.Lock()
+	b.f.sourceCalls = append(b.f.sourceCalls, fmt.Sprintf("files %d %d", source.Index, target))
+	b.f.mu.Unlock()
 	return []emu.ResourceEntry{{Name: "resources", Directory: true}}, nil
 }
 

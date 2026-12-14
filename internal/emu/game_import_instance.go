@@ -68,15 +68,35 @@ func importDirection(source, target *avd.Instance) error {
 	return nil
 }
 
+// noImportTarget is "no target instance named": a local ModAVD source is never
+// listed or browsed without one.
+const noImportTarget = -1
+
+// listExternalSources lists the MuMu and LDPlayer sources. A variable for tests.
+var listExternalSources = gamesource.List
+
 // SourcePlayers is /api/game-sources and `modavd game-sources`: the external
-// emulators, plus this root's classic instances when the new engine (the
-// import's target) is offered (see newEngineOffered).
-func (m *Manager) SourcePlayers(ctx context.Context) ([]gamesource.Player, error) {
-	players, err := gamesource.List(ctx)
+// emulators, plus this root's classic instances when the import's target is a
+// new-engine instance of this root (the only direction an import goes) and the
+// new engine is offered (see newEngineOffered). A classic target, or none,
+// gets the external emulators only, so the page never offers a source the
+// import would refuse after starting it. The target's engine is read strictly.
+func (m *Manager) SourcePlayers(ctx context.Context, target int) ([]gamesource.Player, error) {
+	players, err := listExternalSources(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if !newEngineOffered() {
+	if target < 0 || !newEngineOffered() {
+		return players, nil
+	}
+	if _, err := m.instance(target); err != nil {
+		return nil, err
+	}
+	kind, err := readInstanceEngine(m, target, "没有列出本机来源")
+	if err != nil {
+		return nil, err
+	}
+	if kind != engine.Next {
 		return players, nil
 	}
 	list, err := m.List(ctx)
@@ -96,6 +116,24 @@ func (m *Manager) SourcePlayers(ctx context.Context) ([]gamesource.Player, error
 		})
 	}
 	return players, nil
+}
+
+// checkImportTarget is the direction check of a local source for browsing, run
+// before the source instance is started: the same importDirection the import
+// itself ends with, against the target's engine read strictly (an unreadable or
+// unknown engine is refused, never taken for classic or new).
+func (m *Manager) checkImportTarget(srcIn *avd.Instance, target int) error {
+	if target < 0 {
+		return errs.New(errs.InvalidArgument, "请选择要导入到的目标实例")
+	}
+	if _, err := m.instance(target); err != nil {
+		return err
+	}
+	kind, err := readInstanceEngine(m, target, "没有启动源实例")
+	if err != nil {
+		return err
+	}
+	return importDirection(srcIn, &avd.Instance{Index: target, Engine: kind})
 }
 
 // newEngineOffered reports whether the new engine, the only target of an
@@ -156,11 +194,13 @@ func (m *Manager) checkLocalSource(source gamesource.Source) (*avd.Instance, err
 
 // SourceApps lists a classic instance's third-party apps with the bytes they take
 // (APK plus the public data and OBB directories), starting the instance if needed.
-func (m *Manager) SourceApps(ctx context.Context, source gamesource.Source) ([]ImportApp, error) {
+// target is the instance the import would go into: a target the import could not
+// go into is refused before the source is started.
+func (m *Manager) SourceApps(ctx context.Context, source gamesource.Source, target int) ([]ImportApp, error) {
 	if source.Kind != "modavd" {
 		return nil, errs.New(errs.Unsupported, "只有本机 ModAVD 实例能列出可搬的应用")
 	}
-	d, err := m.gameSource(ctx, source)
+	d, err := m.gameSource(ctx, source, target)
 	if err != nil {
 		return nil, err
 	}

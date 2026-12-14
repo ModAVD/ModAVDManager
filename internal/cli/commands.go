@@ -90,6 +90,7 @@ func dataGBOpt(inv *invocation) (gb *int, auto bool, err error) {
 
 var (
 	optIndex         = flagSpec{"index", kindString, "N", "实例编号（不给就取最小的空闲编号，端口也要空着）"}
+	optImportTarget  = flagSpec{"target", kindString, "N", "要导入到的新引擎实例；本机 ModAVD 源必须给，目标不是新引擎实例就不会启动源"}
 	optTitle         = flagSpec{"title", kindString, "T", "显示名称"}
 	optMemory        = flagSpec{"memory", kindString, "M", "内存：3072 / 4096 / 5120 / 6144 / 8192 MB，也可写 6G"}
 	optEngine        = flagSpec{"engine", kindString, "classic|next", "引擎：classic 经典（默认），next 新引擎（预览，只支持 Windows）"}
@@ -263,9 +264,9 @@ func init() {
 			run: runRegional, human: humanOf(formatRegional),
 		},
 		proxyCommand(),
-		{name: "game-sources", summary: "列出本机 MuMu、雷电实例，以及本机的经典 ModAVD 实例（可以导入到新引擎实例）", run: runGameImport, human: humanGameImport},
-		{name: "game-apps", args: "<mumu|ldplayer|modavd> <source>", summary: "启动所选源实例并列出第三方应用", minPos: 2, maxPos: 2, run: runGameImport, human: humanGameImport},
-		{name: "game-files", args: "<mumu|ldplayer|modavd> <source> <package> [path]", summary: "查看游戏公开数据目录中的文件", minPos: 3, maxPos: 4, run: runGameImport, human: humanGameImport},
+		{name: "game-sources", summary: "列出本机 MuMu、雷电实例；用 --target 指定新引擎实例时，还列出本机的经典 ModAVD 实例", flags: []flagSpec{optImportTarget}, run: runGameImport, human: humanGameImport},
+		{name: "game-apps", args: "<mumu|ldplayer|modavd> <source>", summary: "启动所选源实例并列出第三方应用", minPos: 2, maxPos: 2, flags: []flagSpec{optImportTarget}, run: runGameImport, human: humanGameImport},
+		{name: "game-files", args: "<mumu|ldplayer|modavd> <source> <package> [path]", summary: "查看游戏公开数据目录中的文件", minPos: 3, maxPos: 4, flags: []flagSpec{optImportTarget}, run: runGameImport, human: humanGameImport},
 		{name: "import-game", args: "<mumu|ldplayer|modavd> <source> <target> <package> [--data PATH] [--overwrite]", summary: "从源模拟器或本机经典实例导入 APK、OBB 和资源", minPos: 4, maxPos: 4, flags: []flagSpec{{"data", kindStrings, "PATH", "Android/data/包名 下要复制的资源路径，可重复指定（ModAVD 源会搬整个目录，不适用）"}, {"overwrite", kindBool, "", "更新已安装的游戏并覆盖导入范围内的同名资源"}}, final: true, partial: true, run: runGameImport, human: humanGameImport},
 		{
 			name: "delete", args: "<i> [<j> …] --yes", summary: "删除已关机的实例（连同游戏数据）",

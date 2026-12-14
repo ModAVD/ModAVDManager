@@ -162,11 +162,17 @@ func (d importDevice) disconnect() {
 }
 
 // gameSource connects to the source emulator on the script adb server. A failure drops the connection it made.
-func (m *Manager) gameSource(ctx context.Context, source gamesource.Source) (_ importDevice, failure error) {
+func (m *Manager) gameSource(ctx context.Context, source gamesource.Source, target int) (_ importDevice, failure error) {
 	// A ModAVD instance of this root uses the root's own port; selecting it
-	// starts it when it is off, like a vendor emulator.
+	// starts it when it is off, like a vendor emulator. target is the instance the
+	// import would go into (noImportTarget: none); only a local source looks at it.
 	if source.Kind == "modavd" {
-		if _, err := m.checkLocalSource(source); err != nil {
+		srcIn, err := m.checkLocalSource(source)
+		if err != nil {
+			return importDevice{}, err
+		}
+		// Refused before the source starts: the import would end in importDirection anyway.
+		if err := m.checkImportTarget(srcIn, target); err != nil {
 			return importDevice{}, err
 		}
 		if _, err := m.ensureInstanceRunning(ctx, source.Index); err != nil {
@@ -295,7 +301,7 @@ func checkGamesStopped(ctx context.Context, src, dst importDevice, games []Impor
 	return nil
 }
 func (m *Manager) SourcePackages(ctx context.Context, source gamesource.Source) ([]string, error) {
-	d, err := m.gameSource(ctx, source)
+	d, err := m.gameSource(ctx, source, noImportTarget)
 	if err != nil {
 		return nil, err
 	}
@@ -343,11 +349,11 @@ func listResourceDir(ctx context.Context, d importDevice, base, rel string) ([]R
 	return entries, nil
 }
 
-func (m *Manager) SourceFiles(ctx context.Context, source gamesource.Source, pkg, rel string) ([]ResourceEntry, error) {
+func (m *Manager) SourceFiles(ctx context.Context, source gamesource.Source, pkg, rel string, target int) ([]ResourceEntry, error) {
 	if !validPackageName(pkg) {
 		return nil, errs.New(errs.InvalidArgument, "请选择第三方应用")
 	}
-	d, err := m.gameSource(ctx, source)
+	d, err := m.gameSource(ctx, source, target)
 	if err != nil {
 		return nil, err
 	}

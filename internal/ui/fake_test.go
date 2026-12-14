@@ -51,14 +51,16 @@ type fake struct {
 	imports []gamesource.Source
 	// browseEnds: the sources the page said it stopped browsing
 	browseEnds []gamesource.Source
-	shells     []string
-	shellCode  int
-	shellOut   string
-	shellErr   error
-	installs   []fakeInstall
-	disk       []string      // "info 3", "trim 3", "compact 3" in call order
-	diskErr    error         // returned by every disk call when set
-	diskGate   chan struct{} // DiskCompact waits here when set
+	// sourceCalls: "players T", "apps S T" and "files S T" of the import dialog's source requests (T the target, -1 = none)
+	sourceCalls []string
+	shells      []string
+	shellCode   int
+	shellOut    string
+	shellErr    error
+	installs    []fakeInstall
+	disk        []string      // "info 3", "trim 3", "compact 3" in call order
+	diskErr     error         // returned by every disk call when set
+	diskGate    chan struct{} // DiskCompact waits here when set
 
 	// the per-app proxy: AppProxy answers proxy[i] (a fresh unset one when missing); SetAppProxy records the change,
 	// applies it to proxy[i] and answers with proxyApplied ("next_boot" when "")

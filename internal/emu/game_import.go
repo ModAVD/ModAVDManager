@@ -417,7 +417,7 @@ func (m *Manager) ImportGames(ctx context.Context, target int, source gamesource
 	if err := checkNoLiveImport(ctx, dst); err != nil {
 		return nil, err
 	}
-	src, err := m.gameSource(ctx, source)
+	src, err := m.gameSource(ctx, source, noImportTarget)
 	if err != nil {
 		return nil, err
 	}

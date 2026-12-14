@@ -14,7 +14,8 @@ import (
 	"modavd/internal/gamesource"
 )
 
-func (*fakeManager) SourcePlayers(context.Context) ([]gamesource.Player, error) {
+func (f *fakeManager) SourcePlayers(_ context.Context, target int) ([]gamesource.Player, error) {
+	f.record("source-players " + itoa(target))
 	return []gamesource.Player{{Source: gamesource.Source{Kind: "mumu", Index: 0}, Name: "MuMu"}}, nil
 }
 
@@ -22,11 +23,13 @@ func (*fakeManager) SourcePackages(context.Context, gamesource.Source) ([]string
 	return []string{"example.game"}, nil
 }
 
-func (*fakeManager) SourceApps(context.Context, gamesource.Source) ([]emu.ImportApp, error) {
+func (f *fakeManager) SourceApps(_ context.Context, source gamesource.Source, target int) ([]emu.ImportApp, error) {
+	f.record("source-apps " + itoa(source.Index) + " " + itoa(target))
 	return []emu.ImportApp{{Package: "example.game", Name: "Example", APKBytes: 100, ResourceBytes: 200}}, nil
 }
 
-func (*fakeManager) SourceFiles(context.Context, gamesource.Source, string, string) ([]emu.ResourceEntry, error) {
+func (f *fakeManager) SourceFiles(_ context.Context, source gamesource.Source, _, _ string, target int) ([]emu.ResourceEntry, error) {
+	f.record("source-files " + itoa(source.Index) + " " + itoa(target))
 	return []emu.ResourceEntry{{Name: "resources", Directory: true}}, nil
 }
 
@@ -46,6 +49,34 @@ func TestGameAppsEndsTheBrowsingBoot(t *testing.T) {
 	}
 	if slices.Contains(h.fake.callList(), "end-source-browse 0") {
 		t.Fatalf("ended an external source's boot: %v", h.fake.callList())
+	}
+}
+
+// --target is the instance an import would go into: the source list and a local source's browse pass it on (-1
+// when it is not given), so the back end can leave out and refuse a source the import could not use.
+func TestGameSourcesAndBrowseCarryTheTarget(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"game-sources"}, "source-players -1"},
+		{[]string{"game-sources", "--target", "4"}, "source-players 4"},
+		{[]string{"game-sources", "--target", "mas_4"}, "source-players 4"},
+		{[]string{"game-apps", "modavd", "3"}, "source-apps 3 -1"},
+		{[]string{"game-apps", "modavd", "3", "--target", "0"}, "source-apps 3 0"},
+		{[]string{"game-files", "modavd", "3", "example.game", "--target", "4"}, "source-files 3 4"},
+	} {
+		h := newHarness()
+		if r := h.run(t, nil, tc.args...); r.code != 0 {
+			t.Fatalf("%v: exit %d %s", tc.args, r.code, r.stderr)
+		}
+		if !slices.Contains(h.fake.callList(), tc.want) {
+			t.Errorf("%v: calls = %v, want %q", tc.args, h.fake.callList(), tc.want)
+		}
+	}
+	h := newHarness()
+	if r := h.run(t, nil, "game-apps", "modavd", "3", "--target", "abc"); r.code != 2 || len(h.fake.callList()) != 0 {
+		t.Errorf("bad --target: exit %d calls %v", r.code, h.fake.callList())
 	}
 }
 
