@@ -1,8 +1,6 @@
 package keymap
 
 import (
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -11,11 +9,12 @@ import (
 	"modavd/internal/host"
 	"modavd/internal/root"
 	"modavd/internal/win"
+	"modavd/internal/windowrec"
 )
 
 // nextWindowProgram is the manager's window program of the new engine. It
 // ships next to the classic engine (<sdk>\emulator), see emu.windowProgramDir.
-const nextWindowProgram = "fishtank.exe"
+const nextWindowProgram = windowrec.ProgramName
 
 // systemKeymapSnapshot reads the live process table and binds the real
 // identity queries to it. The engine kind is not part of it: the entry reads
@@ -37,8 +36,7 @@ func systemKeymapSnapshot(r *root.Root, index int) keymapSnapshot {
 // finder is a fallback for the other.
 func findKeymapTarget(r *root.Root, index int, kind engine.Kind, s keymapSnapshot) (host.Process, string) {
 	if kind == engine.Next {
-		return findNextKeymapProcess(s.processes, root.AvdName(index), s.command, s.image,
-			filepath.Join(r.RuntimeSDK(), "emulator", nextWindowProgram), s.nextQemu)
+		return findNextKeymapProcess(r, index, s.processes, s.command, s.image, s.nextQemu)
 	}
 	return findKeymapProcess(s.processes, root.AvdName(index), s.command, s.classicQemu)
 }
@@ -99,17 +97,25 @@ func findKeymapProcess(processes []host.Process, avdName string, command func(ho
 	return host.Process{}, "offline"
 }
 
-// findNextKeymapProcess finds the keymap target of new-engine instance avdName:
-// its window program, nextWindowProgram started with @<avdName> from windowExe.
-// The engine's qemu is always headless and its launcher is not the window, so
-// neither is ever the target. qemuOwnership tells whether a qemu is this
-// instance's (its runtime file) or confirmed to be another instance's. The
-// window program does not write a capability report yet (E20), so a found one
-// is "unknown"; so is a running engine or one whose processes cannot be read,
-// and only an instance with nothing running is "offline".
-func findNextKeymapProcess(processes []host.Process, avdName string, command func(host.Process) ([]string, error),
-	image func(host.Process) (string, error), windowExe string, qemuOwnership func(host.Process) (ours, other bool)) (host.Process, string) {
+// findNextKeymapProcess finds the keymap target of new-engine instance index of
+// root r: its window program, the fishtank.exe recorded in r's own
+// <avd>\.mas_<index>.window (windowrec), started with @mas_<index> from r's
+// <sdk>\emulator. The record is what tells the same-numbered instance of
+// another root apart: the window path and @mas_<i> are the same when two roots
+// share one SDK. The engine's qemu is always headless and its launcher is not
+// the window, so neither is ever the target. qemuOwnership tells whether a qemu
+// is this instance's (its runtime file) or confirmed to be another instance's.
+// The window program does not write a capability report yet (E20), so a found
+// one is "unknown"; so is a running engine or one whose processes cannot be
+// read, and only an instance with nothing running is "offline".
+func findNextKeymapProcess(r *root.Root, index int, processes []host.Process,
+	command func(host.Process) ([]string, error), image func(host.Process) (string, error),
+	qemuOwnership func(host.Process) (ours, other bool)) (host.Process, string) {
+	avdName := root.AvdName(index)
+	rec, recOK := windowrec.Read(r, index)
 	var window host.Process
+	var launchers []host.Process
+	foreignChildren := map[uint32]uint64{}
 	uncertain, running := false, false
 	for _, p := range processes {
 		name := strings.ToLower(p.Name)
@@ -125,6 +131,9 @@ func findNextKeymapProcess(processes []host.Process, avdName string, command fun
 				continue
 			}
 			if other {
+				// Its runtime file confirms it is not this instance. Keep its
+				// launcher from passing for this root's.
+				foreignChildren[p.PPID] = max(foreignChildren[p.PPID], p.Created)
 				continue
 			}
 			args, err := command(p)
@@ -145,35 +154,37 @@ func findNextKeymapProcess(processes []host.Process, avdName string, command fun
 			if i := slices.Index(args, "-avd"); i >= 0 && i+1 < len(args) && args[i+1] != avdName {
 				continue
 			}
-			running = true
+			launchers = append(launchers, p)
 		case name == nextWindowProgram:
-			args, err := command(p)
-			if p.Created == 0 || err != nil {
+			switch windowrec.Check(r, index, rec, recOK, p,
+				windowrec.Queries{Image: image, Command: command}, nil) {
+			case windowrec.Match:
+				if window.PID != 0 {
+					return host.Process{}, "unknown"
+				}
+				window = p
+			case windowrec.Uncertain:
 				uncertain = true
-				continue
 			}
-			if !slices.Contains(args, "@"+avdName) {
-				continue
+		}
+	}
+	// A launcher is attributed like the qemu it waits for: the parent of a
+	// confirmed foreign qemu is not this root's launcher, whatever SDK the two
+	// roots share. Without such a child its executable decides.
+	for _, p := range launchers {
+		if child := foreignChildren[p.PID]; child != 0 {
+			if child < p.Created {
+				uncertain = true // the PID was reused after that qemu
 			}
-			exe, err := image(p)
-			if err != nil || exe == "" {
-				uncertain = true
-				continue
-			}
-			same, known := sameWindowExe(exe, windowExe)
-			if !known {
-				// Cannot tell whether it is this installation through a junction.
-				uncertain = true
-				continue
-			}
-			if !same {
-				// The window is confirmed to belong to another installation.
-				continue
-			}
-			if window.PID != 0 {
-				return host.Process{}, "unknown"
-			}
-			window = p
+			continue
+		}
+		exe, err := image(p)
+		if err != nil || exe == "" {
+			uncertain = true
+			continue
+		}
+		if windowrec.SamePath(exe, r.EmulatorExe()) {
+			running = true
 		}
 	}
 	if window.PID != 0 {
@@ -183,25 +194,6 @@ func findNextKeymapProcess(processes []host.Process, avdName string, command fun
 		return host.Process{}, "unknown"
 	}
 	return host.Process{}, "offline"
-}
-
-// sameWindowExe: a and b name the same executable. Compared case-insensitively
-// (Windows); when that fails, by file identity (the root may be reached through
-// a junction). known is false when an identity cannot be read, so the caller
-// stays uncertain instead of taking it for another installation.
-func sameWindowExe(a, b string) (same, known bool) {
-	if a == "" || b == "" {
-		return false, false
-	}
-	if strings.EqualFold(filepath.Clean(a), filepath.Clean(b)) {
-		return true, true
-	}
-	sa, errA := os.Stat(a)
-	sb, errB := os.Stat(b)
-	if errA != nil || errB != nil {
-		return false, false
-	}
-	return os.SameFile(sa, sb), true
 }
 
 func liveWindowSupportsProtocol(p host.Process) bool {

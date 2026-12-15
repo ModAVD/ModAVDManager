@@ -13,6 +13,8 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
+	"modavd/internal/root"
+	"modavd/internal/windowrec"
 )
 
 func TestKeymapProcessOwnership(t *testing.T) {
@@ -222,15 +224,35 @@ func TestCapabilityReportThroughInstanceJunction(t *testing.T) {
 	}
 }
 
+// writeWindowRecord writes instance i's window record of root r, as the
+// manager writes it when it starts the window program.
+func writeWindowRecord(t *testing.T, r *root.Root, i int, rec windowrec.Record) {
+	t.Helper()
+	if err := os.MkdirAll(r.AvdHome(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(windowrec.Path(r, i), b, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestNextKeymapProcess(t *testing.T) {
+	r := keymapRoot(t)
 	p := func(pid uint32, name string) host.Process {
 		return host.Process{PID: pid, Name: name, Created: uint64(pid)}
 	}
 	const avd = "mas_1"
-	thisDir, otherDir := t.TempDir(), t.TempDir()
-	windowExe := filepath.Join(thisDir, nextWindowProgram)
+	windowExe := windowrec.Exe(r)
+	otherDir := t.TempDir()
 	otherExe := filepath.Join(otherDir, nextWindowProgram)
 	for _, path := range []string{windowExe, otherExe} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(path, nil, 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -249,6 +271,9 @@ func TestNextKeymapProcess(t *testing.T) {
 	noCreation := host.Process{PID: 40, Name: nextWindowProgram}
 	imageUnreadable := p(41, nextWindowProgram)
 	commandUnreadable := p(42, nextWindowProgram)
+	record := func(p host.Process) *windowrec.Record {
+		return &windowrec.Record{PID: p.PID, Created: p.Created, Engine: string(engine.Next)}
+	}
 	command := func(p host.Process) ([]string, error) {
 		switch p.PID {
 		case 11:
@@ -275,6 +300,8 @@ func TestNextKeymapProcess(t *testing.T) {
 			return filepath.Join(otherDir, "missing", nextWindowProgram), nil
 		case 41:
 			return "", errors.New("unavailable")
+		case launcher.PID:
+			return r.EmulatorExe(), nil
 		}
 		return windowExe, nil
 	}
@@ -282,7 +309,7 @@ func TestNextKeymapProcess(t *testing.T) {
 		switch p.PID {
 		case qemu.PID:
 			return true, false
-		case otherQemu.PID:
+		case otherQemu.PID, 70:
 			return false, true
 		}
 		return false, false
@@ -290,29 +317,99 @@ func TestNextKeymapProcess(t *testing.T) {
 	for _, tt := range []struct {
 		name      string
 		processes []host.Process
+		record    *windowrec.Record
 		source    string
 		pid       uint32
 	}{
-		{"nothing running", nil, "offline", 0},
-		{"headless qemu only", []host.Process{qemu}, "unknown", 0},
-		{"own window", []host.Process{qemu, window}, "unknown", window.PID},
-		{"other instance's window", []host.Process{otherWindow}, "offline", 0},
-		{"other instance's qemu despite unreadable command line", []host.Process{otherQemu}, "offline", 0},
-		{"qemu named by command line", []host.Process{namedOtherQemu}, "offline", 0},
-		{"qemu whose owner is unknown", []host.Process{unconfirmedQemu}, "unknown", 0},
-		{"window of another installation", []host.Process{foreignInstallWindow}, "offline", 0},
-		{"launcher only", []host.Process{launcher}, "unknown", 0},
-		{"no creation time", []host.Process{noCreation}, "unknown", 0},
-		{"unreadable window image path", []host.Process{imageUnreadable}, "unknown", 0},
-		{"unreadable window command line", []host.Process{commandUnreadable}, "unknown", 0},
-		{"window path in another case", []host.Process{caseWindow}, "unknown", caseWindow.PID},
-		{"window path that cannot be identified", []host.Process{unidentifiableWindow}, "unknown", 0},
-		{"two windows of one instance", []host.Process{window, secondWindow}, "unknown", 0},
+		{"nothing running", nil, nil, "offline", 0},
+		{"headless qemu only", []host.Process{qemu}, nil, "unknown", 0},
+		{"own window", []host.Process{qemu, window}, record(window), "unknown", window.PID},
+		{"other instance's window", []host.Process{otherWindow}, nil, "offline", 0},
+		{"other instance's qemu despite unreadable command line", []host.Process{otherQemu}, nil, "offline", 0},
+		{"qemu named by command line", []host.Process{namedOtherQemu}, nil, "offline", 0},
+		{"qemu whose owner is unknown", []host.Process{unconfirmedQemu}, nil, "unknown", 0},
+		{"window of another installation", []host.Process{foreignInstallWindow}, nil, "offline", 0},
+		{"launcher only", []host.Process{launcher}, nil, "unknown", 0},
+		{"launcher of a confirmed foreign qemu", []host.Process{{PID: 30, PPID: 1, Name: "emulator.exe", Created: 10}, {PID: 70, PPID: 30, Name: "qemu-system-x86_64.exe", Created: 20}}, nil, "offline", 0},
+		{"launcher PID reused after a foreign qemu", []host.Process{{PID: 30, PPID: 1, Name: "emulator.exe", Created: 80}, {PID: 70, PPID: 30, Name: "qemu-system-x86_64.exe", Created: 20}}, nil, "unknown", 0},
+		{"window record names another process", []host.Process{window}, record(secondWindow), "offline", 0},
+		{"no creation time", []host.Process{noCreation}, record(noCreation), "unknown", 0},
+		{"no creation time in the record", []host.Process{window}, &windowrec.Record{PID: window.PID, Engine: string(engine.Next)}, "unknown", 0},
+		{"unreadable window image path", []host.Process{imageUnreadable}, record(imageUnreadable), "unknown", 0},
+		{"unreadable window command line", []host.Process{commandUnreadable}, record(commandUnreadable), "unknown", 0},
+		{"window path in another case", []host.Process{caseWindow}, record(caseWindow), "unknown", caseWindow.PID},
+		{"window path that cannot be identified", []host.Process{unidentifiableWindow}, record(unidentifiableWindow), "unknown", 0},
+		{"two windows of one instance", []host.Process{window, secondWindow}, record(window), "unknown", window.PID},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			process, source := findNextKeymapProcess(tt.processes, avd, command, image, windowExe, ownership)
+			os.Remove(windowrec.Path(r, 1))
+			if tt.record != nil {
+				writeWindowRecord(t, r, 1, *tt.record)
+			}
+			process, source := findNextKeymapProcess(r, 1, tt.processes, command, image, ownership)
 			if process.PID != tt.pid || source != tt.source {
 				t.Fatalf("got pid %d %q, want pid %d %q", process.PID, source, tt.pid, tt.source)
+			}
+		})
+	}
+}
+
+// TestNextKeymapProcessAnotherRoot: root A is stopped while root B runs its
+// same-numbered instance (launcher, qemu and window program). With one SDK
+// shared by both roots the window's path and @mas_<i> are the same for A and B;
+// A's own window record is what keeps B's processes from being taken for A's.
+func TestNextKeymapProcessAnotherRoot(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		shared bool
+	}{
+		{"one SDK for both roots", true},
+		{"one SDK per root", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			a, b := keymapRoot(t), keymapRoot(t)
+			if tt.shared {
+				meta, err := json.Marshal(map[string]string{"sdkRoot": a.SDK()})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(b.MetadataPath(), meta, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, r := range []*root.Root{a, b} {
+				for _, path := range []string{windowrec.Exe(r), r.EmulatorExe()} {
+					if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(path, nil, 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			launcher := host.Process{PID: 30, Name: "emulator.exe", Created: 100}
+			qemu := host.Process{PID: 20, Name: "qemu-system-x86_64.exe", Created: 200, PPID: launcher.PID}
+			window := host.Process{PID: 10, Name: nextWindowProgram, Created: 300, PPID: launcher.PID}
+			// B's own record: A must not read it.
+			writeWindowRecord(t, b, 1, windowrec.Record{PID: window.PID, Created: window.Created,
+				Engine: string(engine.Next), QemuPID: qemu.PID, QemuCreated: qemu.Created})
+			command := func(p host.Process) ([]string, error) {
+				if p.Name == nextWindowProgram {
+					return []string{p.Name, "@mas_1", "-fishtank", "5554"}, nil
+				}
+				return []string{p.Name, "-avd", "mas_1"}, nil
+			}
+			image := func(p host.Process) (string, error) {
+				if p.Name == nextWindowProgram {
+					return windowrec.Exe(b), nil
+				}
+				return b.EmulatorExe(), nil
+			}
+			// B's qemu is confirmed by its runtime file to be another instance's.
+			ownership := func(p host.Process) (bool, bool) { return false, p.PID == qemu.PID }
+			process, source := findNextKeymapProcess(a, 1, []host.Process{launcher, qemu, window}, command, image, ownership)
+			if process.PID != 0 || source != "offline" {
+				t.Fatalf("got pid %d %q, want pid 0 offline", process.PID, source)
 			}
 		})
 	}
@@ -353,6 +450,7 @@ func TestKeymapCapabilitiesThroughEngine(t *testing.T) {
 		}
 	}
 
+	writeWindowRecord(t, r, 1, windowrec.Record{PID: window.PID, Created: window.Created, Engine: string(engine.Next)})
 	setEngine("next")
 	process, c := capabilitiesForSnapshot(r, 1, snapshot)
 	if process.PID != window.PID || c.Source != "unknown" || c.Reason != nextWindowKeymapUnsupported ||
