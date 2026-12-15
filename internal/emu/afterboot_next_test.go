@@ -319,6 +319,7 @@ type nextBootFake struct {
 	regionalID     string // the language request the regional helper acknowledges
 	home           string // the current HOME component; empty means the list launcher
 	ime            hostImeProbe
+	onImeProbe     func() // called when the host IME probe runs
 }
 
 // fullPackageList is what a complete `pm list packages --user 0` answers: Settings plus the fake's packages and
@@ -381,6 +382,9 @@ func (f *nextBootFake) exec(_ context.Context, args []string, stdout, _ io.Write
 	}
 	switch {
 	case cmd == hostImeProbeScript:
+		if f.onImeProbe != nil {
+			f.onImeProbe()
+		}
 		if f.ime.Installed > 0 {
 			fmt.Fprintf(stdout, "package:%s versionCode:%d\n", hostImePackage, f.ime.Installed)
 		}
@@ -591,6 +595,10 @@ func TestAfterBootNextHostIme(t *testing.T) {
 				f.fail = []string{install}
 			}
 			m.ADB.Exec = f.exec
+			// The IME is optional: it runs only after the first-boot record is written,
+			// so a slow install cannot use up a create's time budget before it.
+			probed, initializedAtProbe := false, false
+			f.onImeProbe = func() { probed, initializedAtProbe = true, m.initialized(inst.Index) }
 			prog := &progressor{}
 			ready := false
 			if tc.mode == setupAdopted {
@@ -599,6 +607,9 @@ func TestAfterBootNextHostIme(t *testing.T) {
 			got, err := m.afterBoot(t.Context(), inst, instsettings.Defaults(), tc.mode, "", time.Time{}, "", "", prog)
 			if err != nil || got.FirstBoot == tc.initialized || !m.initialized(inst.Index) {
 				t.Fatalf("boot = %+v, %v, meta = %v", got, err, r.InstanceMeta(inst.Index))
+			}
+			if probed && !initializedAtProbe {
+				t.Errorf("host IME probed before the first-boot record was written: %q", f.cmds)
 			}
 			if tc.initialized && (f.count("svc bluetooth disable") != 0 || f.listCalls != 0) {
 				t.Errorf("repeated first boot: %q", f.cmds)

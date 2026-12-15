@@ -86,16 +86,9 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	if linkerUnknown {
 		m.Log.Warnf("ModAVD 实例 %d linker64 符号名补丁挂没挂上不确定，这次开机按未确认处理；再运行一次 start 会重新核对", i)
 	}
-	// As on classic, even a take-over checks the IME. Its result describes the
-	// default keyboard only and never decides whether initialization succeeded.
-	r.HostIME = m.setupNextHostIme(ctx, i, prog)
-	prog.readyStep(readyStepTune)
-	if err := ctxErr(ctx); err != nil {
-		return r, err
-	}
 	if m.initialized(i) {
 		m.afterBootNextChecks(ctx, inst, mode, orientation)
-		return r, nil
+		return m.afterBootNextHostIme(ctx, i, prog, r)
 	}
 	prog.needReady()
 	prog.emit("first_boot", fmt.Sprintf("实例 %d：新引擎首次开机，关蓝牙", i), progressFirstBoot)
@@ -156,13 +149,26 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 		m.recordNextDebloatVersion(i)
 	}
 	r.FirstBoot = true
-	prog.readyStep(readyStepTune)
 	if len(failures) > 0 {
 		m.Log.Warnf("ModAVD 实例 %d 初始化有失败项，下次开机重试: %s", i, pyList(failures))
 	} else {
 		m.Log.Infof("ModAVD 实例 %d 初始化完成（新引擎，日志 %s）", i, logPath)
 	}
-	return r, nil
+	return m.afterBootNextHostIme(ctx, i, prog, r)
+}
+
+// afterBootNextHostIme checks the host IME on every boot, a take-over included, as
+// on classic. It is optional, so it runs after the required setup and checks: a
+// slow install can never use up a create's time budget before the first-boot
+// record is written. Its result describes the default keyboard only and never
+// decides whether initialization succeeded; a cancellation is still passed on.
+func (m *Manager) afterBootNextHostIme(ctx context.Context, i int, prog *progressor, r afterBootResult) (afterBootResult, error) {
+	if err := ctxErr(ctx); err != nil {
+		return r, err
+	}
+	r.HostIME = m.setupNextHostIme(ctx, i, prog)
+	prog.readyStep(readyStepTune)
+	return r, ctxErr(ctx)
 }
 
 // afterBootNextChecks runs on every boot of an initialized next instance. The
