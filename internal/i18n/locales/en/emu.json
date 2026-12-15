@@ -495,6 +495,7 @@
   "实例 %d 宿主输入法: %s %s，默认 %s%s（%.1f 秒）": "Instance %d host IME: %s %s, default %s%s (%.1f s)",
   "实例 %d 宿主输入法没装: 读不出 %s 的包名和版本号": "Instance %d: host IME not installed: cannot read the package name and version of %s",
   "实例 %d 宿主输入法跳过: %s": "Instance %d: host IME skipped: %s",
+  "实例 %d 宿主输入法跳过：APK 版本号 %d 过低，新引擎的套接字通道需要 %d 或更高版本": "Instance %d skipped the host IME because APK version code %d is too old. The new engine's socket requires %d or later.",
   "实例 %d 宿主输入法这次跳过，读不出客体现状: %s": "Instance %d: host IME skipped this time: cannot read the guest's current state: %s",
   "实例 %d 密集读写加速: 守护已起（pid %s，数据盘 %s，忙等上限 %s）": "Instance %d intensive I/O acceleration: daemon started (pid %s, data disk %s, busy-wait limit %s)",
   "实例 %d 密集读写加速: 客体等读写时自己忙等（acpi_idle），不起忙等守护": "Instance %d intensive I/O acceleration: the guest busy-waits for I/O itself (acpi_idle); not starting the busy-wait daemon",

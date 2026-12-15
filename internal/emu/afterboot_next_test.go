@@ -20,6 +20,7 @@ import (
 	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/lnkfix"
+	"modavd/internal/logx"
 	"modavd/internal/root"
 	"modavd/internal/win"
 )
@@ -317,6 +318,7 @@ type nextBootFake struct {
 	disableAttempt func(pkg string, n int) (ok, effect bool, out string)
 	regionalID     string // the language request the regional helper acknowledges
 	home           string // the current HOME component; empty means the list launcher
+	ime            hostImeProbe
 }
 
 // fullPackageList is what a complete `pm list packages --user 0` answers: Settings plus the fake's packages and
@@ -378,6 +380,18 @@ func (f *nextBootFake) exec(_ context.Context, args []string, stdout, _ io.Write
 		}
 	}
 	switch {
+	case cmd == hostImeProbeScript:
+		if f.ime.Installed > 0 {
+			fmt.Fprintf(stdout, "package:%s versionCode:%d\n", hostImePackage, f.ime.Installed)
+		}
+		fmt.Fprintf(stdout, "pm_ok\ndef=%s\nmark=%s\nsha=%s\n", f.ime.Default, flag01(f.ime.Marked), f.ime.SHA)
+	case cmd == hostImeWaitScript:
+		fmt.Fprintln(stdout, "ok")
+	case strings.HasSuffix(cmd, hostImeReadDefault):
+		if strings.Contains(cmd, "ime set "+hostImeID) {
+			f.ime.Default = hostImeID
+		}
+		fmt.Fprintln(stdout, "def="+f.ime.Default)
 	case strings.HasPrefix(cmd, "install -r "):
 		fmt.Fprintln(stdout, "Success")
 	case cmd == "pm list packages --user 0":
@@ -528,6 +542,99 @@ func fakeNextQemu(t *testing.T) {
 		return win.Process{PID: 4242, Created: 1234}, true, nil
 	}
 	t.Cleanup(func() { afterBootFindQemu = saved })
+}
+
+func TestAfterBootNextHostIme(t *testing.T) {
+	fakeNextQemu(t)
+	fastDebloatWait(t)
+	for _, tc := range []struct {
+		name        string
+		mode        bootSetup
+		initialized bool
+		apk         uint32
+		guest       hostImeProbe
+		fail        bool
+		wantDefault string
+	}{
+		{"first boot", setupLaunched, false, 4901, hostImeProbe{Default: gboard}, false, hostImeID},
+		{"catch up", setupLaunched, true, 4902, hostImeProbe{}, false, hostImeID},
+		{"old APK", setupLaunched, false, 4900, hostImeProbe{Default: gboard}, false, gboard},
+		{"missing APK", setupLaunched, false, 0, hostImeProbe{}, false, ""},
+		{"user keyboard", setupLaunched, false, 4901, hostImeProbe{Default: sogouIME}, false, sogouIME},
+		{"install fails", setupLaunched, false, 4901, hostImeProbe{Default: gboard}, true, gboard},
+		{"upgrade fails", setupLaunched, true, 4901, hostImeProbe{Installed: 4900, Default: aospIME}, true, aospIME},
+		{"take over", setupAdopted, true, 4901, hostImeProbe{Default: gboard}, false, hostImeID},
+		{"take over unchanged", setupAdopted, true, 4901, hostImeProbe{Installed: 4901, Default: hostImeID, Marked: true}, false, hostImeID},
+		{"upgrade after user choice", setupNextRebooted, true, 4901, hostImeProbe{Installed: 4900, Default: gboard, Marked: true}, false, gboard},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := portPlanRoot(t)
+			var logs []logLine
+			m := New(r, logx.New(func(level logx.Level, msg string) {
+				if strings.Contains(msg, "宿主输入法") {
+					logs = append(logs, logLine{level, msg})
+				}
+			}))
+			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+			if tc.initialized {
+				if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, nil); err != nil {
+					t.Fatal(err)
+				}
+				m.recordNextDebloatVersion(inst.Index)
+			}
+			if tc.apk != 0 {
+				writeMinimalAPK(t, r.ImeAPK(), hostImePackage, tc.apk)
+			}
+			f := &nextBootFake{ime: tc.guest}
+			install := "install -r " + r.ImeAPK()
+			if tc.fail {
+				f.fail = []string{install}
+			}
+			m.ADB.Exec = f.exec
+			prog := &progressor{}
+			ready := false
+			if tc.mode == setupAdopted {
+				prog.lazyReady = func() *readyTracker { ready = true; return nil }
+			}
+			got, err := m.afterBoot(t.Context(), inst, instsettings.Defaults(), tc.mode, "", time.Time{}, "", "", prog)
+			if err != nil || got.FirstBoot == tc.initialized || !m.initialized(inst.Index) {
+				t.Fatalf("boot = %+v, %v, meta = %v", got, err, r.InstanceMeta(inst.Index))
+			}
+			if tc.initialized && (f.count("svc bluetooth disable") != 0 || f.listCalls != 0) {
+				t.Errorf("repeated first boot: %q", f.cmds)
+			}
+			if f.ime.Default != tc.wantDefault || got.HostIME != (tc.wantDefault == hostImeID) {
+				t.Errorf("default = %q, HostIME = %v, want %q", f.ime.Default, got.HostIME, tc.wantDefault)
+			}
+			if tc.apk < 4901 {
+				if f.countExact(install) != 0 || f.count(hostImePackage) != 0 {
+					t.Errorf("touched guest IME: %q", f.cmds)
+				}
+				if tc.apk == 0 && len(logs) != 0 {
+					t.Errorf("missing APK should be silent: %v", logs)
+				}
+				if tc.apk != 0 && (len(logs) != 1 || !strings.Contains(logs[0].msg, "4900") || !strings.Contains(logs[0].msg, "4901")) {
+					t.Errorf("skip log = %v", logs)
+				}
+				return
+			}
+			wantInstall := tc.guest.Installed < int64(tc.apk)
+			if f.countExact(hostImeProbeScript) != 1 || f.countExact(install) != boolInt(wantInstall) {
+				t.Fatalf("expected one probe, install=%v: %q", wantInstall, f.cmds)
+			}
+			if tc.mode == setupAdopted && ready != wantInstall {
+				t.Errorf("take-over started ready tracking = %v, want %v", ready, wantInstall)
+			}
+			if tc.fail && (len(logs) != 1 || logs[0].level != logx.Warn || !strings.Contains(logs[0].msg, "安装失败")) {
+				t.Errorf("install warning = %v", logs)
+			}
+			if f.count("ime enable "+hostImeID) != boolInt(!tc.fail && tc.guest.Installed == 0) ||
+				f.count("ime set "+hostImeID) != boolInt(tc.wantDefault != tc.guest.Default) ||
+				f.count("touch "+hostImeMarker) != boolInt(!tc.fail && !tc.guest.Marked) {
+				t.Errorf("unexpected IME selection: %q", f.cmds)
+			}
+		})
+	}
 }
 
 // TestAfterBootNextFirstBootSteps: the first boot of a next instance disables only the preinstalled

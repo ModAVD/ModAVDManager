@@ -533,8 +533,8 @@ func (m *Manager) recordCreationFailure(i int, err error, logFile string) {
 // checkCreated: what the setup's boot was for is all there, read from the running guest before it shuts down.
 func (m *Manager) checkCreated(ctx context.Context, i int, bridge bool, sr *StartResult) error {
 	if k, _ := instanceEngine(m.Root, i); k == engine.Next {
-		// The new engine's setup does no regional settings, host IME or bridge:
-		// the first-boot record is the whole check (ENGINE-DESIGN §3.3b).
+		// Only the first-boot record is required. The host IME is optional
+		// and the user may have chosen a different default.
 		if meta := m.Root.InstanceMeta(i); meta == nil || !metaTruthy(meta.Get("initialized")) {
 			return errs.New(errs.NotReady, "没做完：首次初始化")
 		}

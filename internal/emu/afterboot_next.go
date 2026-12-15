@@ -53,7 +53,7 @@ var (
 	nextDebloatMaxRounds = 3
 )
 
-// afterBootNext is afterBoot for the new engine: on the first boot it disables
+// afterBootNext checks the host IME on every boot. On the first boot it disables
 // Bluetooth (its stack otherwise keeps a core busy), disables the preinstalled
 // apps the image has, installs the list launcher, records the renderer, locks
 // the orientation and applies a pending language/time zone, then records the
@@ -61,7 +61,7 @@ var (
 // orientation policy, finish a pending language/time zone and catch up the
 // preinstalled-app manifest (nextDebloatCatchUp). It never runs the
 // classic steps: no guest library patches, execution bridge, Play Store,
-// KernelSU, disk work, host input method or tuning.
+// KernelSU, disk work or tuning.
 func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation, logPath string, prog *progressor) (afterBootResult, error) {
 	var r afterBootResult
 	i := inst.Index
@@ -85,6 +85,13 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	r.LinkerAliasUnknown = linkerUnknown
 	if linkerUnknown {
 		m.Log.Warnf("ModAVD 实例 %d linker64 符号名补丁挂没挂上不确定，这次开机按未确认处理；再运行一次 start 会重新核对", i)
+	}
+	// As on classic, even a take-over checks the IME. Its result describes the
+	// default keyboard only and never decides whether initialization succeeded.
+	r.HostIME = m.setupNextHostIme(ctx, i, prog)
+	prog.readyStep(readyStepTune)
+	if err := ctxErr(ctx); err != nil {
+		return r, err
 	}
 	if m.initialized(i) {
 		m.afterBootNextChecks(ctx, inst, mode, orientation)
