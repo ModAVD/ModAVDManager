@@ -1,6 +1,7 @@
 {
   "从{who}移除 Google Play 商店及其更新，恢复占位应用。保留系统自带的 Play 服务、GSF 和合作伙伴设置。": "Remove Google Play Store and its updates from {who} and restore the placeholder. Keep the built-in Play services, GSF and Partner Setup.",
   "可能要冷启动多次，期间这台实例不能用。{how}": "This may take several cold boots. The instance will be unavailable during that time. {how}",
+  "可能要冷启动多次，期间这台实例不能用。系统要改成可写，数据盘会多占几 GB，移除商店后这部分空间不一定退回。{how}": "This may take several cold boots. The instance will be unavailable during that time. The system is made writable, which takes a few more GB on the data disk; removing the store may not give that space back. {how}",
   "新引擎需要 Phonesky.apk 和 play_store_fsi_cert.der。请下载或导入商店组件后重试。": "The new engine needs Phonesky.apk and play_store_fsi_cert.der. Download or import the Store component and try again.",
   "给{who}补全 Google Play 商店，藏起占位应用。保留系统自带的 Play 服务、GSF 和合作伙伴设置。": "Add Google Play Store to {who} and hide the placeholder. Keep the built-in Play services, GSF and Partner Setup.",
   "正在估算…": "Estimating...",

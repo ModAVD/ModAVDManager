@@ -55,7 +55,9 @@ export async function openPlayStore(i, action) {
     body: h('div', { class: 'dlg-body' },
       h('p', { id: desc, class: 'store-q' }, tNode(question, { who: h('strong', { text: who }) })),
       h('div', { class: 'note-box tone-info' }, icon('info'), h('span', { text: next
-        ? t('可能要冷启动多次，期间这台实例不能用。{how}', { how })
+        ? install
+          ? t('可能要冷启动多次，期间这台实例不能用。系统要改成可写，数据盘会多占几 GB，移除商店后这部分空间不一定退回。{how}', { how })
+          : t('可能要冷启动多次，期间这台实例不能用。{how}', { how })
         : t('要冷启动一次，几分钟，期间这台实例不能用。{how}', { how }) }))),
     actions: { ok },
     onSubmit() {
