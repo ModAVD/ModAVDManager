@@ -274,8 +274,8 @@ func classic() Spec {
 }
 
 // next is the new engine (ENGINE-DESIGN §2.4). Its entry points are open on
-// hosts that can run it (Windows); the manager's data disk tools, bridge, Play
-// Store and KernelSU are not supported in the first version.
+// hosts that can run it (Windows); the manager's data disk tools, bridge
+// and KernelSU are not supported in the first version.
 func next() Spec {
 	return Spec{
 		Kind:     Next,
@@ -314,6 +314,6 @@ func next() Spec {
 		LowRAMBelow:     4096,
 		Window:          WindowManager,
 		Screenshot:      ScreenshotSharedMemory,
-		Features:        Features{Clone: true},
+		Features:        Features{Clone: true, PlayStore: true},
 	}
 }

@@ -1,5 +1,5 @@
 // 补全 / 移除 Google Play 商店 on one instance (API.md "Google Play 商店"): asked first, since the job boots the
-// instance cold once; then its card shows the progress and a toast the outcome. 补全 needs the root's five files:
+// instance cold; then its card shows the progress and a toast the outcome. 补全 needs the engine's files:
 // without them it goes to the Google Play Store block under 组件 (下载 or 使用我自己的文件) instead. 复制 GSF ID reads the
 // running instance's GSF ID for registering it with Google.
 
@@ -23,7 +23,8 @@ const reading = new Set(); // instances whose GSF ID is being read
 export async function openPlayStore(i, action) {
   if (!instance(i) || asking.has(i)) return;
   const install = action === 'install';
-  if (install) {
+  const next = instance(i).engine === 'next';
+  if (install && !next) {
     // the root's files as 组件 says now (another window may have imported them; the server checks their hashes itself)
     asking.add(i);
     await loadDiagnostics().catch(() => {});
@@ -44,17 +45,22 @@ export async function openPlayStore(i, action) {
   const ok = h('button', { class: install ? 'btn btn-primary' : 'btn btn-danger', type: 'submit' }, icon(install ? 'plus' : 'x'),
     h('span', { text: install ? t('补全') : t('移除') }));
   asking.add(i);
+  const question = next
+    ? install ? t('给{who}补全 Google Play 商店，藏起占位应用。保留系统自带的 Play 服务、GSF 和合作伙伴设置。')
+      : t('从{who}移除 Google Play 商店及其更新，恢复占位应用。保留系统自带的 Play 服务、GSF 和合作伙伴设置。')
+    : install ? t('把这个目录里的 Google Play 商店（商店、Play 服务、GSF 和合作伙伴设置）装进{who}，藏起系统原来的占位应用。')
+      : t('从{who}里移除 Google Play 商店：卸掉 Google Play 装的商店和 Play 服务更新，删掉商店的文件，换回系统原来的占位应用。');
   const ctl = openDialog({
     title: install ? t('补全 Google Play 商店？') : t('移除 Google Play 商店？'), cls: 'dlg-store', form: true, desc,
     body: h('div', { class: 'dlg-body' },
-      h('p', { id: desc, class: 'store-q' }, install
-        ? tNode(t('把这个目录里的 Google Play 商店（商店、Play 服务、GSF 和合作伙伴设置）装进{who}，藏起系统原来的占位应用。'), { who: h('strong', { text: who }) })
-        : tNode(t('从{who}里移除 Google Play 商店：卸掉 Google Play 装的商店和 Play 服务更新，删掉商店的文件，换回系统原来的占位应用。'), { who: h('strong', { text: who }) })),
-      h('div', { class: 'note-box tone-info' }, icon('info'), h('span', { text: t('要冷启动一次，几分钟，期间这台实例不能用。{how}', { how }) }))),
+      h('p', { id: desc, class: 'store-q' }, tNode(question, { who: h('strong', { text: who }) })),
+      h('div', { class: 'note-box tone-info' }, icon('info'), h('span', { text: next
+        ? t('可能要冷启动多次，期间这台实例不能用。{how}', { how })
+        : t('要冷启动一次，几分钟，期间这台实例不能用。{how}', { how }) }))),
     actions: { ok },
     onSubmit() {
       ctl.close();
-      A.playStore(i, action, install ? installRefused : toastError);
+      A.playStore(i, action, install ? (e) => installRefused(e, next) : toastError);
     },
   });
   ctl.onClose.push(() => asking.delete(i));
@@ -62,18 +68,20 @@ export async function openPlayStore(i, action) {
 
 // The server's answer before the job (API.md: 422 not_ready with details.reason): the files are missing or damaged,
 // so go and get them; anything else (no execution bridge, arm64, busy) is a toast with its own advice.
-function installRefused(e) {
+function installRefused(e, next) {
   if (e && e.details && e.details.reason === 'playstore_files_missing') {
     loadDiagnostics().catch(() => {});
-    needFiles();
+    needFiles(next);
     return;
   }
   toastError(e);
 }
 
-function needFiles() {
+function needFiles(next) {
   openComponents('playStore');
-  toast({ tone: 'info', title: t('先补全 Google Play 商店服务'), text: t('这个目录还没有商店的五个文件：在下面下载，或者用自己的文件导入，再给实例补全。'), timeout: 8000 });
+  toast({ tone: 'info', title: t('先补全 Google Play 商店服务'), text: next
+    ? t('新引擎需要 Phonesky.apk 和 play_store_fsi_cert.der。请下载或导入商店组件后重试。')
+    : t('这个目录还没有商店的五个文件：在下面下载，或者用自己的文件导入，再给实例补全。'), timeout: 8000 });
 }
 
 // 复制 GSF ID (API.md GET playstore-gsfid): the running instance's GSF ID, the decimal one copied at once and both

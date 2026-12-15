@@ -506,14 +506,14 @@ function menuItems(c) {
   ];
 }
 
-// The Google Play Store's items (InstanceInfo.play_store, play_store_partial). 补全 and 移除 boot the instance cold once
-// (playstore.js asks first); the store lives in the execution bridge's writable system overlay, so an instance without
-// the bridge cannot get it. With the store: 移除 and 复制 GSF ID (the running guest's, to register it); after an
+// Only classic gets the writable system from its bridge. With the store:
+// 移除 and 复制 GSF ID (the running guest's, to register it); after an
 // install that failed half way (partial): 补全 to finish it and 移除 to take it out. held: setup not done, a boot or
 // stop, or a job on the instance.
 function storeItems(inst, i, held) {
-  const add = { label: t('补全 Google Play 商店…'), icon: 'plus', disabled: held || inst.bridge === 'off',
-    hint: inst.bridge === 'off' ? t('要执行桥') : '', run: () => openPlayStore(i, 'install') };
+  const needsBridge = can(inst, 'bridge') && inst.bridge === 'off';
+  const add = { label: t('补全 Google Play 商店…'), icon: 'plus', disabled: held || needsBridge,
+    hint: needsBridge ? t('要执行桥') : '', run: () => openPlayStore(i, 'install') };
   const remove = { label: t('移除 Google Play 商店…'), icon: 'x', disabled: held, run: () => openPlayStore(i, 'uninstall') };
   if (inst.play_store) {
     const online = inst.status === 'online';

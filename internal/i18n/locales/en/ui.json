@@ -1,4 +1,5 @@
 {
+  "正在补全 Google Play 商店（可能会冷启动多次）": "Adding Google Play Store (may require several cold boots)",
   "%d 个应用": "%d apps",
   "%s 不是 .apk 安装包（.xapk、拆分安装包暂不支持）": "%s is not an .apk package (.xapk and split packages are not supported yet)",
   "%s 不是普通文件夹，不删": "%s is not a regular folder, not deleting it",

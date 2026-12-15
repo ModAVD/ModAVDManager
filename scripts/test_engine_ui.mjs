@@ -215,7 +215,7 @@ async function createForm({ preview = false, engines, errors = [], report = ENGI
   return { ...m, posts, gets, fetches, dialogs, dlg, control, choose, submit: () => dlg.options.onSubmit() };
 }
 
-const NEXT = { kind: 'next', known: true, boot: false, resume: false, bridge: false, play_store: false, kernelsu: false,
+const NEXT = { kind: 'next', known: true, boot: false, resume: false, bridge: false, play_store: true, kernelsu: false,
   guest_lib_patches: false, app_proxy: false, app_keepalive: false, diagnostics: false, gles32: false,
   disk: { info: false, compact: false, trim: false, download_disk: false, grow: false },
   keymap: false, memory_choices: [3072, 4096, 6144], default_memory_mb: 6144 };
@@ -598,7 +598,7 @@ test('preview off: even an engine value adds no mark', async () => {
 
 // ---- the menu: only what the engine can do (cards.js)
 
-const NEXT_CAPS = { known: true, clone: true, boot: false, resume: false, bridge: false, play_store: false, kernelsu: false,
+const NEXT_CAPS = { known: true, clone: true, boot: false, resume: false, bridge: false, play_store: true, kernelsu: false,
   guest_lib_patches: false, app_proxy: false, app_keepalive: false, diagnostics: false, gles32: false,
   disk: { info: false, compact: false, trim: false, download_disk: false, grow: false }, keymap: false };
 const UNKNOWN_CAPS = { known: false, clone: false, boot: false, resume: false, bridge: false, play_store: false, kernelsu: false,
@@ -614,9 +614,14 @@ async function menu(inst, { preview = true, caps } = {}) {
   return { ...m, items, labels, named: (label) => items.find((x) => x.label === label) };
 }
 
-test('the new engine menu leaves out the bridge, store, KernelSU, GLES, app proxy, disk and keymap items but keeps clone', async () => {
+test('the new engine menu offers the store without the bridge and leaves out KernelSU, GLES, app proxy, disk and keymap items but keeps clone', async () => {
   const m = await menu({ status: 'offline', running: false, bridge: 'off' }, { caps: NEXT_CAPS });
-  for (const gone of ['恢复更新前的执行桥', '补全 Google Play 商店…', '启用 KernelSU（实验）…', '开启报告 GLES 3.2（实验）…', '按应用走代理…', '整理磁盘', '按键映射…']) {
+  assert.equal(m.named('补全 Google Play 商店…').disabled, false);
+  assert.equal(m.named('补全 Google Play 商店…').hint, '');
+  const installed = await menu({ status: 'online', running: true, play_store: true }, { caps: NEXT_CAPS });
+  assert.equal(installed.named('移除 Google Play 商店…').disabled, false);
+  assert.equal(installed.named('复制 GSF ID').disabled, false);
+  for (const gone of ['恢复更新前的执行桥', '启用 KernelSU（实验）…', '开启报告 GLES 3.2（实验）…', '按应用走代理…', '整理磁盘', '按键映射…']) {
     assert.equal(m.labels.includes(gone), false, gone);
   }
   for (const kept of ['强制关机', '安装 APK…', '查看日志', '打开目录', '设置…', '复制实例', '删除…']) {
@@ -624,8 +629,32 @@ test('the new engine menu leaves out the bridge, store, KernelSU, GLES, app prox
   }
 });
 
+test('the next Store dialog lets the server check the two files even if the full component is incomplete', async () => {
+  const calls = [];
+  let dialog;
+  const m = await load('playstore.js', {
+    'api.js': { api: {} },
+    'dom.js': dom,
+    'format.js': { quoted: () => 'mas_3' },
+    'store.js': { S: { components: { play_store: { ready: false } } }, instance: () => ({ engine: 'next' }) },
+    'ui.js': { openDialog: (options) => { dialog = options; return { onClose: [], close: noop }; }, toast: noop, toastError: noop },
+    'diagnostics.js': { loadDiagnostics: async () => {} },
+    'panels.js': { openComponents: (target) => calls.push(target) },
+    'actions.js': { playStore: (i, action, refused) => {
+      calls.push([i, action]);
+      refused({ details: { reason: 'playstore_files_missing' } });
+    } },
+  });
+  await m.mod.openPlayStore(3, 'install');
+  assert.deepEqual(calls, []);
+  dialog.onSubmit();
+  assert.deepEqual(calls, [[3, 'install'], 'playStore']);
+});
+
 test('the classic menu keeps every item (no caps, preview on or off)', async () => {
   for (const preview of [true, false]) {
+    const off = await menu({ status: 'offline', running: false, bridge: 'off' }, { preview });
+    assert.equal(off.named('补全 Google Play 商店…').disabled, true);
     const m = await menu({ status: 'offline', running: false, bridge: 'installed' }, { preview });
     for (const kept of ['补全 Google Play 商店…', '启用 KernelSU（实验）…', '开启报告 GLES 3.2（实验）…', '整理磁盘', '按键映射…', '设置…']) {
       assert.ok(m.labels.includes(kept), `${kept} (preview ${preview})`);

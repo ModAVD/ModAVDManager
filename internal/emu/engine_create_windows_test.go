@@ -77,9 +77,9 @@ func TestCreateNextRunsSetup(t *testing.T) {
 	if v, _ := m.Root.InstanceMeta(info.Index).Get("engine").Str(); v != "next" {
 		t.Errorf("engine key = %q", v)
 	}
-	if c := info.EngineCaps; c == nil || !c.Known || c.Bridge || c.PlayStore || c.KernelSU || c.GuestLibPatches ||
+	if c := info.EngineCaps; c == nil || !c.Known || c.Bridge || !c.PlayStore || c.KernelSU || c.GuestLibPatches ||
 		c.AppProxy || c.AppKeepalive || c.Diagnostics || c.GLES32 || c.Disk.Compact || c.Disk.Grow || c.Keymap {
-		t.Errorf("engine caps = %+v, want the new engine's (no optional feature)", c)
+		t.Errorf("engine caps = %+v, want the new engine's", c)
 	}
 	entries, err := os.ReadDir(info.Path)
 	if err != nil {
@@ -163,7 +163,7 @@ func TestRequireBootableEngine(t *testing.T) {
 	}
 }
 
-// TestNextUnsupportedEntriesRefused: the execution bridge, Play Store,
+// TestNextUnsupportedEntriesRefused: the execution bridge,
 // KernelSU, per-app proxy, app keepalive, diagnostics and GLES 3.2 stay
 // refused for the new engine (the boot itself is B5's now).
 func TestNextUnsupportedEntriesRefused(t *testing.T) {
@@ -196,7 +196,6 @@ func TestNextUnsupportedEntriesRefused(t *testing.T) {
 	if m.Root.InstanceMeta(i).Has(bridgeMetaKey) {
 		t.Error("bridge wrote its setting")
 	}
-	check("play store", m.PlayStoreCheck(i, "install"), "Google Play 商店")
 	check("kernelsu", m.KernelSUCheck(i, "install"), "KernelSU")
 
 	// The entries whose after-boot step the new engine does not run: their

@@ -110,7 +110,8 @@ const (
 	// GLES32 switches the OpenGL ES version the guest reports to 3.2 (modavd only, experimental, ModAVD/ModAVD#131).
 	GLES32 = "gles32.sh"
 	// PlayStore installs, checks and removes the Google Play Store (modavd only, not in AUTO-MAS).
-	PlayStore = "playstore.sh"
+	PlayStore     = "playstore.sh"
+	PlayStoreNext = "playstore_next.sh"
 	// InstallerX installs InstallerX-Revived into /system/priv-app and removes the stock PackageInstaller (ModAVD/ModAVD#294).
 	InstallerX = "installerx.sh"
 	// DownloadDisk keeps the download folder of games that fsync after every few KB on a disk of its own, where

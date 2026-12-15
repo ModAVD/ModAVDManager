@@ -1,4 +1,10 @@
 {
+  "写不了新引擎的可写系统标记 %v": "Cannot write the new engine's writable system marker %v",
+  "删除不了新引擎的可写系统标记 %v": "Cannot remove the new engine's writable system marker %v",
+  "在管理器里补全 Google Play 商店服务，或运行 modavd components fetch --play-store": "Fetch the Google Play Store component in the manager or run modavd components fetch --play-store",
+  "实例 %d 冷启动后仍无法挂载可写的 /product 覆盖层：%s": "Instance %d still cannot mount a writable /product overlay after a cold boot: %s",
+  "实例 %d 撤不回可写系统标记：%s": "Could not roll back the writable system marker for instance %d: %s",
+  "新引擎需要的 Phonesky.apk 或 play_store_fsi_cert.der 缺失或已损坏（%s）": "Phonesky.apk or play_store_fsi_cert.der for the new engine is missing or damaged (%s)",
   "\n=== %s 全文（%d 字节）===\n": null,
   "\n……（超过 %d MB，后面 %d 字节没写）\n": null,
   "# 原文 %d 字节，超过上限 %d 字节，截掉了最旧的 %d 字节\n": null,
