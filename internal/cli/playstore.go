@@ -54,7 +54,7 @@ func runImportPlayStore(c *cmdCtx) (any, error) {
 }
 
 // playStoreStateLine is the Google Play Store's line in components status, in componentLine's style.
-func playStoreStateLine(s components.PlayStoreStatus) string {
+func playStoreStateLine(s components.PlayStoreStatus, next bool) string {
 	if s.Ready {
 		line := "✓ Google Play 商店"
 		if s.Version != "" {
@@ -75,6 +75,9 @@ func playStoreStateLine(s components.PlayStoreStatus) string {
 		state = " 不全，source.properties 不对"
 	case len(missing) < len(s.Files):
 		state = " 不全，缺 " + strings.Join(missing, "、")
+	}
+	if next {
+		return "✗ Google Play 商店" + state + "（可选；用 components fetch --engine next --play-store 补全）"
 	}
 	return "✗ Google Play 商店" + state + "（可选；用 components fetch --play-store 或 components import-playstore <文件> 补全）"
 }
@@ -106,5 +109,5 @@ func playStoreFetchHelp() string {
 	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
 		return "也准备可选的 Google Play 商店：下载 API35 ARM64 r9 镜像（约 1.8 GB），校验后只保留五个文件；实例内装卸尚未开放"
 	}
-	return "也补全可选的 Google Play 商店：下 Google Play 版系统镜像（约 1.5 GB），只取出商店等 5 个文件（约 230 MB）"
+	return "也补全可选的 Google Play 商店：经典引擎下载约 1.5 GB，保留五个文件；--engine next 下载约 2.2 GB，保留四个文件"
 }

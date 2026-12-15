@@ -185,28 +185,61 @@ func (h portProcessHost) Processes(match func(string) bool) ([]Process, error) {
 }
 
 func TestCollectRunningInstancesRespectDefaultPlan(t *testing.T) {
+	r := testutil.TempDir(t)
 	for _, base := range []int{root.DefaultPortBase, 21000} {
 		t.Run(fmt.Sprint(base), func(t *testing.T) {
 			own, other := base+60, 21060
 			if base == 21000 {
 				other = 20060
 			}
+			la := testutil.TempDir(t)
+			writeRegistration(t, la, 2, filepath.Join(r, root.AvdDir, "mas_6.avd"), own)
 			h := portProcessHost{Host: &fakeHost{sc: &scenario{}}, processes: []Process{
-				{PID: 1, Name: "qemu-system-x86_64.exe", CommandLine: fmt.Sprintf("qemu -avd mas_6 -port %d", other)},
-				{PID: 2, Name: "qemu-system-x86_64.exe", CommandLine: fmt.Sprintf("qemu -avd mas_6 -ports %d,%d", own, own+1)},
-				{PID: 3, Name: "qemu-system-x86_64.exe", CommandLine: "qemu -avd mas_6"},
+				{PID: 1, Name: "qemu-system-x86_64.exe", Started: pastStart(), CommandLine: fmt.Sprintf("qemu -avd mas_6 -port %d", other)},
+				{PID: 2, Name: "qemu-system-x86_64.exe", Started: pastStart(), ExePath: filepath.Join(r, "emulator", "qemu-system-x86_64.exe"),
+					CommandLine: fmt.Sprintf("qemu -avd mas_6 -ports %d,%d", own, own+1)},
+				{PID: 3, Name: "qemu-system-x86_64.exe", Started: pastStart(), CommandLine: "qemu -avd mas_6"},
 			}}
-			c := &collector{h: h, plan: root.PortPlan{Base: base}, instances: []string{"mas_6"}}
+			c := &collector{root: r, h: h, plan: root.PortPlan{Base: base}, instances: []string{"mas_6"},
+				opt: CollectOptions{getenv: func(string) string { return la }}}
 			if err := c.runningAndAdb(); err != nil {
 				t.Fatal(err)
 			}
-			if len(c.running) != 2 || c.running[0].pid != 2 || c.running[0].consolePort != own || c.running[1].pid != 3 {
+			// One target per instance: the qemu with the console port wins over the one without.
+			if len(c.running) != 1 || c.running[0].pid != 2 || c.running[0].consolePort != own {
 				t.Fatalf("running = %+v", c.running)
 			}
 			if !strings.Contains(strings.Join(c.lines, "\n"), "是别的根目录的同名实例，跳过") {
 				t.Fatal("missing skip explanation")
 			}
 		})
+	}
+}
+
+// TestRunningProcessesUnconfirmedOwnershipHasNoCommandLine: a process with the same qemu and instance names but no
+// evidence that it is this root's (its executable is elsewhere and its command line names no console port) is listed
+// by name and PID only: its arguments may carry credentials that pattern masking does not cover.
+func TestRunningProcessesUnconfirmedOwnershipHasNoCommandLine(t *testing.T) {
+	const password = "fake-password-9d3f"
+	local := testutil.TempDir(t) // no runtime registration of this root's process
+	h := portProcessHost{Host: &fakeHost{sc: &scenario{}}, processes: []Process{
+		{PID: 7, Name: "qemu-system-x86_64.exe", ExePath: `C:\elsewhere\emulator\qemu-system-x86_64.exe`,
+			CommandLine: `qemu -avd mas_1 --http-proxy http://user:` + password + `@127.0.0.1:8080`},
+	}}
+	c := &collector{root: testutil.TempDir(t), h: h, plan: root.PortPlan{Base: root.DefaultPortBase},
+		instances: []string{"mas_1"}, opt: CollectOptions{getenv: func(string) string { return local }}}
+	if err := c.runningAndAdb(); err != nil {
+		t.Fatal(err)
+	}
+	out := strings.Join(c.lines, "\n")
+	if strings.Contains(out, password) {
+		t.Errorf("an unconfirmed process's command line reached the summary:\n%s", out)
+	}
+	if !strings.Contains(out, "pid 7") || !strings.Contains(out, "qemu-system-x86_64.exe（pid 7）") {
+		t.Errorf("the process is not named with its PID:\n%s", out)
+	}
+	if len(c.running) != 0 {
+		t.Errorf("running = %+v", c.running)
 	}
 }
 

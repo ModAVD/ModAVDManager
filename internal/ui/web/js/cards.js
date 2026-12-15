@@ -3,10 +3,12 @@
 
 import { t, colon, comma } from './i18n.js';
 import { h, icon, btn, ibtn, keyed, setText, attr } from './dom.js';
-import { S, lastJob, jobsSorted, rootBlocked, ksuOffered } from './store.js';
+import { S, lastJob, jobsSorted, rootBlocked, ksuOffered, previewEngines } from './store.js';
+import { can, engineCapsOf } from './enginecaps.js';
 import { label, ownTitle, stripInst, pct, cfgText } from './format.js';
 import * as A from './actions.js';
 import * as ui from './ui.js';
+import { bootGate, bootGateHint, openBootGate } from './bootgate.js';
 import { openSettings, openDelete } from './forms.js';
 import { openProxy, markOf } from './proxy.js';
 import { openViewer, openLogs } from './viewer.js';
@@ -21,8 +23,26 @@ let io;
 let skeleton = null;
 let view = 'card';
 const $apk = () => document.getElementById('apkInput');
-const BLOCKED = t('这个目录现在还不能开机，先在顶栏「组件」里处理');
 const FIRST_START = t('首次开机会做初始化，约 1⁠–⁠2 分钟');
+
+// The version mark (class nmark): how many digits it shows. 2 = 14 / 17; 1 = 4 / 7 (the last digit), for if two do
+// not fit. A constant, not a setting; the hover text always has the full version.
+export const ANDROID_BADGE_DIGITS = 2;
+const API_TO_ANDROID = { 34: 14, 35: 15, 36: 16, 37: 17 };
+
+// The Android major version of an instance: from its image's API level when the instance info carries one
+// (inst.api_level; today's InstanceInfo has no such field, so this is the fallback), else by engine: 17 for the
+// new engine, 14 for the classic one.
+export function androidVersion(inst) {
+  const v = API_TO_ANDROID[Number(inst && inst.api_level)];
+  return v || (inst && inst.engine === 'next' ? 17 : 14);
+}
+
+// What the mark shows: the version, cut to its last digit when ANDROID_BADGE_DIGITS is 1.
+export function androidBadgeText(inst, digits = ANDROID_BADGE_DIGITS) {
+  const s = String(androidVersion(inst));
+  return digits === 1 ? s.slice(-1) : s;
+}
 
 export function initGrid(el) {
   grid = el;
@@ -143,9 +163,9 @@ function makeCard(i) {
     if (c.failure) return showFailure();
     if (c.inst.status === 'online') return openViewer(i);
     const mode = c.primary.dataset.mode;
-    if (mode === 'blocked') panels.openComponents();
-    else if (mode === 'start') startOrRestore(c.inst);
-    else if (mode === 'resume') A.resumeCreate(i);
+    if (mode === 'blocked') openBootGate(c.inst);
+    else if (mode === 'start' && can(c.inst, 'boot')) startOrRestore(c.inst);
+    else if (mode === 'resume' && can(c.inst, 'resume')) A.resumeCreate(i);
   };
   const screenKey = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activateScreen(); } };
   c.phNum = h('span', { class: 'ph-num', text: String(i) });
@@ -163,7 +183,7 @@ function makeCard(i) {
   //    --text-2 (--tf for the adb tag, which is a button too, and a proxy mark in tone-warn / tone-err; the icon only, never a background).
   //    The two buttons (cat head, A) darken the frame to --text-3 on hover. No words, no second letter; what it means goes in its title and aria-label.
   //  - Today: cat head = 按应用走代理, G = Google Play 商店, K = KernelSU,
-  //    monitor with a slash = 无头 (headless).
+  //    monitor with a slash = 无头 (headless), 14 / 17 = the Android version (17 is 新引擎（预览）), the question mark = 引擎不明.
   //  - Order: marks that are always there come first; marks that come and go with the run state come last, so one
   //    appearing never pushes the others.
   //  - In the card view the marks sit at the right end of the title line (the name takes the rest of the width), where
@@ -194,6 +214,12 @@ function makeCard(i) {
   // run state, so being last it never moves the G or KernelSU marks (ModAVD/ModAVD#377)
   const headlessTip = t('无头：命令行开的，没有窗口，可以在这里关机');
   c.hmark = h('span', { class: 'hmark', role: 'img', title: headlessTip, 'aria-label': headlessTip, hidden: true }, icon('monitorOff'));
+  // The engine, when more than the classic one is offered: the Android version (17 = the new engine, 14 = classic; text
+  // and title are set in updateCard), and the question mark icon = an engine value this version does not know. They
+  // are put into the title line only when one is needed, so a card's DOM without the preview is exactly what it was.
+  const unknownEngineTip = t('引擎不明');
+  c.nmark = h('span', { class: 'nmark', role: 'img', hidden: true });
+  c.umark = h('span', { class: 'umark', role: 'img', title: unknownEngineTip, 'aria-label': unknownEngineTip, hidden: true }, icon('unknown'));
   // the line under the name is for the list view (diagnostics mode, the boot message); the card view hides it
   c.sub = h('div', { class: 'card-sub' });
   c.lmsg = h('div', { class: 'card-sub card-lmsg' });
@@ -211,10 +237,10 @@ function makeCard(i) {
   c.primary = btn('btn btn-power', null, () => {
     const m = c.primary.dataset.mode;
     // the root cannot boot: 组件 at what keeps it from booting, instead of starting a job that fails
-    if (m === 'blocked') panels.openComponents();
-    else if (m === 'start') startOrRestore(c.inst);
+    if (m === 'blocked') openBootGate(c.inst);
+    else if (m === 'start' && can(c.inst, 'boot')) startOrRestore(c.inst);
     else if (m === 'stop') A.stop(i);
-    else if (m === 'resume') A.resumeCreate(i);
+    else if (m === 'resume' && can(c.inst, 'resume')) A.resumeCreate(i);
   });
   c.view = btn('btn btn-ghost act-view', [icon('screen'), t('画面')], view);
   c.more = btn('icon-btn act-more', icon('more'), menu, {
@@ -244,6 +270,23 @@ function updateCard(c, inst) {
   const name = label(inst);
   c.el.dataset.status = v.key;
   setText(c.title, name);
+  // The version mark, only when an engine beyond classic is offered (without it every card is the classic one and the
+  // mark would tell nothing): the Android version for the new engine and for a classic instance (no engine key), the
+  // question mark for a value this version does not know (engine.Unknown included).
+  const engineMark = previewEngines() ? (inst.engine === 'next' ? 'next' : inst.engine ? 'unclear' : 'classic') : '';
+  c.nmark.hidden = engineMark !== 'next' && engineMark !== 'classic';
+  c.umark.hidden = engineMark !== 'unclear';
+  if (!c.nmark.hidden) {
+    const tip = engineMark === 'next' ? t('Android {v} · 新引擎（预览）', { v: androidVersion(inst) }) : `Android ${androidVersion(inst)}`;
+    setText(c.nmark, androidBadgeText(inst));
+    attr(c.nmark, 'title', tip);
+    attr(c.nmark, 'aria-label', tip);
+  }
+  if (engineMark && !c.engineMarkShown) {
+    c.engineMarkShown = true;
+    c.title.parentNode.insertBefore(c.umark, c.title.nextSibling);
+    c.title.parentNode.insertBefore(c.nmark, c.umark);
+  }
   // diagnostics mode: the list view writes it under the name; the card view has no such line and, while running, no
   // status label either, so it is a line on the name's hover text (and in the status name screen readers read)
   const diag = inst.diagnostics ? t('诊断模式') : '';
@@ -291,7 +334,7 @@ function updateCard(c, inst) {
   attr(c.copy, 'aria-label', copyLabel);
   attr(c.more, 'aria-label', t('更多操作：{name}', { name }));
   attr(c.view, 'aria-label', t('打开「{name}」的画面', { name }));
-  const pm = markOf(inst);
+  const pm = can(inst, 'appProxy') ? markOf(inst) : null;
   c.pmark.hidden = !pm;
   if (pm) {
     // only a problem takes a state colour; ok and info look like the other marks
@@ -336,30 +379,39 @@ function updateCard(c, inst) {
   attr(c.view, 'aria-disabled', !live);
   c.view.title = live ? t('实时画面，可以点按') : t('开机后才能看画面');
 
-  const blocked = rootBlocked();
+  // The boot gate of this instance's engine (bootgate.js): the check's own result is the classic engine's.
+  const gate = bootGate(inst);
+  const blocked = !!gate;
+  // Root blocked only keeps its 组件 way in when the engine could boot at all: opening 组件 does not help an
+  // engine this version cannot boot.
   const mode = store ? ['busy', store[0]] : v.key === 'starting' || v.key === 'creating' ? ['busy', pt] : v.key === 'createfail' ? ['resume', t('重试初始化')]
     : v.key === 'stopping' ? ['busy', t('关机中')] : inst.running ? ['stop', t('关机')]
-    : blocked ? ['blocked', t('开机')] : ['start', inst.bridge_recovery && !inst.bridge_retry ? t('恢复执行桥') : t('开机')];
+    : blocked && can(inst, 'boot') ? ['blocked', t('开机')] : ['start', inst.bridge_recovery && !inst.bridge_retry ? t('恢复执行桥') : t('开机')];
+  // The engine cannot do what the button would: it stays visible, disabled, with the reason on hover, and
+  // clicking it (or the screen) sends nothing.
+  const action = mode[0] === 'start' || mode[0] === 'blocked' ? 'boot' : mode[0] === 'resume' ? 'resume' : '';
+  const why = action ? engineWhy(inst, action) : '';
   // an instance that has never booted: the first start runs the initial setup (a line on the button's hover text)
-  const first = (mode[0] === 'start' || mode[0] === 'blocked') && !inst.initialized && !inst.creation;
-  const sig = mode.join() + (first ? '!' : '');
+  const first = !why && (mode[0] === 'start' || mode[0] === 'blocked') && !inst.initialized && !inst.creation;
+  const sig = mode.join() + (first ? '!' : '') + why;
   if (sig !== c.psig) {
     c.psig = sig;
     const b = c.primary;
     b.replaceChildren(mode[0] === 'busy' ? h('span', { class: 'spin' }) : icon(mode[0] === 'resume' ? 'refresh' : 'power'), h('span', { text: mode[1] }));
     b.className = 'btn btn-power act-power ' + (mode[0] === 'start' ? 'btn-tonal' : 'btn-secondary');
     b.dataset.mode = mode[0];
-    b.title = [mode[0] === 'blocked' && BLOCKED, first && FIRST_START].filter(Boolean).join('\n');
+    b.title = [why, mode[0] === 'blocked' && bootGateHint(gate), first && FIRST_START].filter(Boolean).join('\n');
     attr(b, 'aria-busy', mode[0] === 'busy');
-    attr(b, 'aria-disabled', mode[0] === 'busy' || mode[0] === 'blocked');
+    attr(b, 'aria-disabled', mode[0] === 'busy' || mode[0] === 'blocked' || !!why);
   }
-  const screenInteractive = live || !!failure || mode[0] === 'start' || mode[0] === 'blocked' || mode[0] === 'resume';
+  const screenInteractive = live || !!failure || ((mode[0] === 'start' || mode[0] === 'blocked' || mode[0] === 'resume') && !why);
   attr(c.screen, 'tabindex', screenInteractive ? '0' : null);
   attr(c.screen, 'aria-disabled', screenInteractive ? null : 'true');
   // a failed boot or create: the screen opens 问题反馈 at the task (the status for screen readers goes with it)
-  attr(c.screen, 'aria-label', failure ? [pt, t('查看详情')].join(' · ') : live ? t('打开「{name}」的画面', { name }) : mode[0] === 'blocked' ? t('打开组件') : mode[0] === 'start' ? mode[1] : mode[0] === 'resume' ? t('重试初始化') : null);
+  attr(c.screen, 'aria-label', failure ? [pt, t('查看详情')].join(' · ') : live ? t('打开「{name}」的画面', { name }) : mode[0] === 'blocked' ? t('打开组件')
+    : mode[0] === 'start' || mode[0] === 'resume' ? [mode[1], why].filter(Boolean).join(' · ') : null);
   // the card view hides the power button: what its hover text says (why a start is not possible, the first start's setup) is the screen's
-  c.screen.title = failure ? failTip : mode[0] === 'start' || mode[0] === 'blocked' ? [mode[0] === 'blocked' && BLOCKED, first && FIRST_START].filter(Boolean).join('\n') || null : null;
+  attr(c.screen, 'title', failure ? failTip : why || ((mode[0] === 'start' || mode[0] === 'blocked') ? [mode[0] === 'blocked' && bootGateHint(gate), first && FIRST_START].filter(Boolean).join('\n') || null : null));
   if (live && v.key !== 'stopping' && !c.url) tick();
 }
 
@@ -395,6 +447,16 @@ function startOrRestore(inst, explicit = false) {
   });
 }
 
+// Why an engine cannot do an action, for a button's or the screen's hover text ("" when it can).
+function engineWhy(inst, action) {
+  if (can(inst, action)) return '';
+  const caps = engineCapsOf(inst);
+  if (!caps || !caps.known) return t('引擎不明');
+  if (action === 'resume') return t('这个引擎这一版还不能恢复初始化');
+  if (action === 'clone') return t('这个引擎这一版还不能复制实例');
+  return t('这个引擎这一版还不能开机');
+}
+
 function menuItems(c) {
   const inst = c.inst;
   const i = c.i;
@@ -413,11 +475,11 @@ function menuItems(c) {
     // the card view has no power button (the list view does): the screen starts, and shutting down is here
     view !== 'list' && v.key === 'online' && { label: t('关机'), icon: 'power', run: () => A.stop(i) },
     // the screen of a failed boot opens 问题反馈, so the retry is here
-    !!inst.bridge_recovery && { label: t('恢复更新前的执行桥'), icon: 'refresh',
+    !!inst.bridge_recovery && can(inst, 'bridge') && { label: t('恢复更新前的执行桥'), icon: 'refresh',
       disabled: running || busy || fresh || !!v.kind || !!inst.busy || rootBlocked(),
       hint: running ? t('请先正常关机') : '', run: () => startOrRestore(inst, true) },
-    (!inst.bridge_recovery || !!inst.bridge_retry) && view !== 'list' && v.key === 'error' && { label: t('开机'), icon: 'power', run: () => (rootBlocked() ? panels.openComponents() : A.start(i)) },
-    view !== 'list' && v.key === 'createfail' && { label: t('重试初始化'), icon: 'refresh', run: () => A.resumeCreate(i) },
+    (!inst.bridge_recovery || !!inst.bridge_retry) && can(inst, 'boot') && view !== 'list' && v.key === 'error' && { label: t('开机'), icon: 'power', run: () => { if (!openBootGate(inst)) A.start(i); } },
+    view !== 'list' && v.key === 'createfail' && can(inst, 'resume') && { label: t('重试初始化'), icon: 'refresh', run: () => A.resumeCreate(i) },
     // create's setup: our own create job is cancelled, one of another process (CLI, AUTO-MAS) is ended by a normal
     // stop with explicit cancellation; either way it shuts down normally and reads create_failed (resumable)
     v.key === 'creating' ? { label: t('取消新建'), icon: 'x', run: () => (v.job && v.job.kind === 'create' ? A.cancelJob(v.job.id) : A.cancelCreate(i)) }
@@ -427,31 +489,31 @@ function menuItems(c) {
     { sep: true },
     !!(S.list && S.list.game_import_supported) && { label: t('从模拟器导入游戏…'), icon: 'download', disabled: inst.status !== 'online' || !!v.kind, run: async () => (await import('./game-import.js')).openGameImport(i) },
     { label: t('安装 APK…'), icon: 'download', disabled: inst.status !== 'online' || v.kind === 'install', run: () => pickApk(i) },
-    ...storeItems(inst, i, fresh || busy || !!v.kind),
-    ...ksuItems(inst, i, fresh || busy || !!v.kind),
-    glesItem(inst, i, fresh || busy || !!v.kind),
+    ...(can(inst, 'store') ? storeItems(inst, i, fresh || busy || !!v.kind) : []),
+    ...(can(inst, 'kernelsu') ? ksuItems(inst, i, fresh || busy || !!v.kind) : []),
+    can(inst, 'gles') && glesItem(inst, i, fresh || busy || !!v.kind),
     // 整理 rewrites the data disk file, so the instance must be off.
-    { label: t('整理磁盘'), icon: 'disk', disabled: inst.status !== 'offline' || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.diskCompact(i) },
+    can(inst, 'compact') && { label: t('整理磁盘'), icon: 'disk', disabled: inst.status !== 'offline' || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.diskCompact(i) },
     // 复制 copies the whole instance (data disk included), so it must be off too
-    { label: t('复制实例'), icon: 'copy', disabled: inst.status !== 'offline' || fresh || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.clone(i) },
+    can(inst, 'clone') && { label: t('复制实例'), icon: 'copy', disabled: inst.status !== 'offline' || fresh || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.clone(i) },
     { label: t('查看日志'), icon: 'file', run: () => openLogs(i) },
     { label: t('打开目录'), icon: 'folder', run: () => A.openFolder('instance', i) },
     { sep: true },
-    { label: t('设置…'), icon: 'gear', disabled: fresh, run: () => openSettings(i) },
-    S.list?.keymap_supported && { label: t('按键映射…'), icon: 'window', disabled: fresh || !!v.kind, run: async () => (await import('./keymap.js')).openKeymap(i) },
-    { label: t('按应用走代理…'), icon: 'cat', disabled: fresh, run: () => openProxy(i) },
+    can(inst, 'change') && { label: t('设置…'), icon: 'gear', disabled: fresh, run: () => openSettings(i) },
+    S.list?.keymap_supported && can(inst, 'keymap') && { label: t('按键映射…'), icon: 'window', disabled: fresh || !!v.kind, run: async () => (await import('./keymap.js')).openKeymap(i) },
+    can(inst, 'appProxy') && { label: t('按应用走代理…'), icon: 'cat', disabled: fresh, run: () => openProxy(i) },
     { label: t('删除…'), icon: 'trash', danger: true, disabled: running || busy, hint: running || busy ? t('先关机') : '', run: () => openDelete(i) },
   ];
 }
 
-// The Google Play Store's items (InstanceInfo.play_store, play_store_partial). 补全 and 移除 boot the instance cold once
-// (playstore.js asks first); the store lives in the execution bridge's writable system overlay, so an instance without
-// the bridge cannot get it. With the store: 移除 and 复制 GSF ID (the running guest's, to register it); after an
+// Only classic gets the writable system from its bridge. With the store:
+// 移除 and 复制 GSF ID (the running guest's, to register it); after an
 // install that failed half way (partial): 补全 to finish it and 移除 to take it out. held: setup not done, a boot or
 // stop, or a job on the instance.
 function storeItems(inst, i, held) {
-  const add = { label: t('补全 Google Play 商店…'), icon: 'plus', disabled: held || inst.bridge === 'off',
-    hint: inst.bridge === 'off' ? t('要执行桥') : '', run: () => openPlayStore(i, 'install') };
+  const needsBridge = can(inst, 'bridge') && inst.bridge === 'off';
+  const add = { label: t('补全 Google Play 商店…'), icon: 'plus', disabled: held || needsBridge,
+    hint: needsBridge ? t('要执行桥') : '', run: () => openPlayStore(i, 'install') };
   const remove = { label: t('移除 Google Play 商店…'), icon: 'x', disabled: held, run: () => openPlayStore(i, 'uninstall') };
   if (inst.play_store) {
     const online = inst.status === 'online';

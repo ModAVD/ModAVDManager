@@ -13,6 +13,7 @@ import (
 	"modavd/internal/components"
 	"modavd/internal/emu"
 	"modavd/internal/i18n"
+	"modavd/internal/root"
 )
 
 // Human-readable summaries (stdout without --json). Wording follows AUTO-MAS where it has a message for the same
@@ -176,6 +177,9 @@ func writeRootLines(w io.Writer, ri emu.RootInfo) {
 		version = "版本未知"
 	}
 	fmt.Fprintf(w, "根目录：%s（ModAVD %s）\n", ri.Root, version)
+	if ri.NextVersion != "" {
+		fmt.Fprintf(w, "新引擎：ModAVD %s\n", ri.NextVersion)
+	}
 	if ri.LocalSDK {
 		fmt.Fprintf(w, "SDK：%s（mas-avd.json 的 sdkRoot）\n", ri.SDK)
 	}
@@ -708,6 +712,23 @@ func formatCheck(w io.Writer, r *emu.CheckResult) {
 			fmt.Fprintln(w, "  "+componentLine(c))
 		}
 	}
+	formatSystemImage(w, r.SystemImage)
+}
+
+// formatSystemImage prints the two system images where either may be used and Android 14 is not installed.
+func formatSystemImage(w io.Writer, info *emu.SystemImageInfo) {
+	if info == nil {
+		return
+	}
+	fmt.Fprintln(w, "系统镜像（二选一，装一种就行）：")
+	for _, img := range info.Images {
+		installed := img.Installed
+		line := "  " + checkMark(&installed) + " " + img.Name
+		if !img.Installed {
+			line += " 未安装"
+		}
+		fmt.Fprintln(w, line)
+	}
 }
 
 // componentLine is one component of check and components status: "✓ 平台工具（adb） 37.0.1".
@@ -752,8 +773,24 @@ func formatComponents(w io.Writer, data any) {
 		for _, c := range r.Components {
 			fmt.Fprintln(w, componentLine(c))
 		}
-		fmt.Fprintln(w, playStoreStateLine(r.PlayStore))
-		fmt.Fprintln(w, kernelSUStateLine(r.KernelSU))
+		formatSystemImage(w, r.SystemImage)
+		if r.Next != nil {
+			fmt.Fprintf(w, "新引擎（%s）：\n", r.Next.Dir)
+			for _, f := range r.Next.Files {
+				ok := f.Present
+				fmt.Fprintf(w, "  %s %s\n", checkMark(&ok), f.Name)
+			}
+			ok := r.Next.Marker.OK
+			line := "  自编标记：" + checkMark(&ok) + " " + r.Next.Marker.State
+			if r.Next.Marker.Problem != "" {
+				line += "（" + r.Next.Marker.Problem + "）"
+			}
+			fmt.Fprintln(w, line)
+		}
+		fmt.Fprintln(w, playStoreStateLine(r.PlayStore, r.Next != nil))
+		if r.Next == nil {
+			fmt.Fprintln(w, kernelSUStateLine(r.KernelSU))
+		}
 	case *components.PlayStoreImportResult:
 		formatImportPlayStore(w, r)
 	case *components.KernelSUImportResult:
@@ -778,6 +815,15 @@ func formatComponents(w io.Writer, data any) {
 		}
 		if len(r.Downloads) > 0 {
 			fmt.Fprintf(w, "下载的 %s 留在 downloads 里\n", strings.Join(r.Downloads, "、"))
+		}
+		if r.Engine == root.NextEngineName {
+			// The new engine's image is not the classic one: only a new-type
+			// instance is ready (the engine's own files were checked by fetch).
+			if !fetched {
+				fmt.Fprint(w, "组件都已齐全，不需要下载。")
+			}
+			fmt.Fprintln(w, "完成，可以新建新类型实例了。")
+			return
 		}
 		if !fetched {
 			fmt.Fprint(w, "组件都已齐全，不需要下载。")

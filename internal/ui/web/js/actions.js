@@ -84,7 +84,15 @@ function notify(job) {
   else if (job.kind === 'collect-info') toast({ title: t('问题信息已收集'), text: r.zip_path ? t('问题包：{zip_path}', { zip_path: r.zip_path }) : '', timeout: 9000 });
   else if (job.kind === 'create') toast({ title: t('{who}新建好了', { who }), text: t('初始化已做完，已关机；第一次开机和平常一样快。') });
   else if (job.kind === 'stop') toast({ title: t('{who}已关机', { who }) });
-  else if (job.kind === 'import-game') toast({ title: t('游戏已导入到{who}', { who }) });
+  else if (job.kind === 'import-game') {
+    const games = Array.isArray(r) ? r : [];
+    const failed = games.filter(g => g.error);
+    const moved = games.filter(g => !g.error);
+    const skipped = games.reduce((n, g) => n + (g.skipped_files || 0), 0);
+    const summary = [t('已导入 {n} 个应用', { n: moved.length }), skipped ? t('跳过 {n} 个读不了的文件', { n: skipped }) : ''].filter(Boolean).join('，');
+    if (failed.length) toast({ tone: 'warn', title: t('{who}的游戏只导入了一部分', { who }), text: summary + '。' + t('{n} 个应用没导入成功：{apps}', { n: failed.length, apps: failed.map(g => g.package).join('、') }) + ' ' + t('登录状态没有搬，请在新实例里重新登录。'), action: activity });
+    else toast({ title: t('游戏已导入到{who}', { who }), text: summary + '。' + t('登录状态没有搬，请在新实例里重新登录。') });
+  }
   else if (job.kind === 'install') toast({ title: t('安装完成'), text: t('{who}装好了 {name}', { who, name: r.package || 'APK' }) });
   // the sizes are the answer, so they stay long enough to read
   else if (job.kind === 'disk-compact') toast({ title: r.skipped ? t('{who}已跳过磁盘重写', { who }) : t('{who}磁盘整理好了', { who }), text: diskCompactText(r), timeout: 6000 });

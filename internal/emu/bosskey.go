@@ -53,8 +53,8 @@ type BossKeyTarget struct {
 	PID      uint32 // its qemu while running
 }
 
-// qemuWindowedOf is qemuWindowed; a test replaces it.
-var qemuWindowedOf = qemuWindowed
+// windowTargetOf is (*Manager).windowTargetOf; a test replaces it.
+var windowTargetOf = (*Manager).windowTargetOf
 
 // emulatorWindowsShown is host.EmulatorWindowsShown; a test replaces it.
 var emulatorWindowsShown = host.EmulatorWindowsShown
@@ -84,8 +84,7 @@ func (m *Manager) BossKeyTargets(ctx context.Context) ([]BossKeyTarget, error) {
 	for _, in := range insts {
 		t := BossKeyTarget{Index: in.Index, BossKey: m.bossKeyOf(in.Index)}
 		if p, ok := procs[in.Index]; ok {
-			t.PID = p.PID
-			t.Windowed, _ = qemuWindowedOf(p)
+			t.PID, t.Windowed, _ = windowTargetOf(m, in.Index, p)
 		}
 		out = append(out, t)
 	}
@@ -122,8 +121,8 @@ func (m *Manager) ToggleBossKey(ctx context.Context, key string) (*BossKeyToggle
 		return res, nil
 	}
 	anyShown := false
-	for _, pid := range pids {
-		shown, _, err := emulatorWindowsShown(pid)
+	for k, pid := range pids {
+		shown, _, err := m.windowsShownOf(res.Instances[k], pid)
 		if err != nil {
 			if errs.CodeOf(err) == errs.Unsupported {
 				return nil, err
@@ -153,7 +152,7 @@ func (m *Manager) ShowHiddenWindows(ctx context.Context) ([]int, error) {
 		if !t.Windowed {
 			continue
 		}
-		if shown, n, err := emulatorWindowsShown(t.PID); err == nil && n > 0 && !shown {
+		if shown, n, err := m.windowsShownOf(t.Index, t.PID); err == nil && n > 0 && !shown {
 			hidden = append(hidden, t.Index)
 		} else if err != nil && errs.CodeOf(err) == errs.Unsupported {
 			return nil, err

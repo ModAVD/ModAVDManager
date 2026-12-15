@@ -31,6 +31,8 @@ const (
 	hostImeChannelLine = "modavd_ime: host input method pipe service registered"
 	hostImeWaitTimeout = 20 * time.Second
 	uninstallTimeout   = 60 * time.Second
+	// The first host IME APK that listens on the new engine's modavd_ime socket.
+	nextHostImeMinVersion = 4901
 )
 
 // hostImeMinBuild: the emulator has the modavd_ime channel from mas-35 (0.35.0) on.
@@ -250,22 +252,40 @@ func (m *Manager) setupHostIme(ctx context.Context, i int, launched bool, logPat
 		m.Log.Debugf("实例 %d 宿主输入法跳过: %s", i, why)
 		return false
 	}
+	return m.setupHostImeAPK(ctx, i, apkPath, 0, prog)
+}
+
+// The new engine's socket belongs to the APK. Neither the classic emulator build
+// nor a connected window is needed, including on a headless boot or a take-over.
+func (m *Manager) setupNextHostIme(ctx context.Context, i int, prog *progressor) bool {
+	apkPath := m.Root.ImeAPK()
+	if !regularFile(apkPath) {
+		return false
+	}
+	return m.setupHostImeAPK(ctx, i, apkPath, nextHostImeMinVersion, prog)
+}
+
+func (m *Manager) setupHostImeAPK(ctx context.Context, i int, apkPath string, minVersion int64, prog *progressor) bool {
 	man, err := apk.ReadManifest(apkPath)
 	if err != nil || man == nil || man.Package != hostImePackage || man.VersionCode == 0 {
 		m.Log.Warnf("实例 %d 宿主输入法没装: 读不出 %s 的包名和版本号", i, apkPath)
 		return false
 	}
+	if minVersion > 0 && man.VersionCode < minVersion {
+		m.Log.Infof("实例 %d 宿主输入法跳过：APK 版本号 %d 过低，新引擎的套接字通道需要 %d 或更高版本", i, man.VersionCode, minVersion)
+		return false
+	}
 	prog.emit("ime", fmt.Sprintf("实例 %d 宿主输入法", i), progressIme)
 	// hashed once per boot (about 20 KB); "" (unreadable) makes the same versionCode count as up to date
-	return m.runHostIme(i, apkPath, man.VersionCode, fileSHA256(apkPath), m.guestIO(ctx, i), prog.needReady)
+	return m.runHostIme(i, apkPath, man.VersionCode, minVersion, fileSHA256(apkPath), m.guestIO(ctx, i), prog.needReady)
 }
 
-// runHostIme is the guest part of setupHostIme; apkSHA is the APK's SHA-256 ("" = unknown). Skipped with a warning
+// runHostIme is the guest part of setupHostImeAPK; apkSHA is the APK's SHA-256 ("" = unknown). Skipped with a warning
 // when pm / settings cannot be read (never taken as "not installed" / "unset"). A signer change (dev build vs
-// release) is an uninstall + install: the IME keeps no data; when the uninstall fails the old one stays and the step
-// goes on with it. Failures are warnings; the result is one log line. onInstall is called just before the package is
+// release) is an uninstall + install: the IME keeps no data. If uninstall fails the old one is used only when it
+// meets minVersion (zero on classic). Failures are warnings. onInstall is called just before the package is
 // installed or replaced (the one step of a take-over that is real work: status then waits for it, see bootready.go).
-func (m *Manager) runHostIme(i int, apkPath string, apkVersion int64, apkSHA string, g guestIO, onInstall ...func()) bool {
+func (m *Manager) runHostIme(i int, apkPath string, apkVersion, minVersion int64, apkSHA string, g guestIO, onInstall ...func()) bool {
 	started := time.Now()
 	out := g.shell(hostImeProbeScript, 0).Out
 	probe, ok := parseHostImeProbe(out)
@@ -278,9 +298,10 @@ func (m *Manager) runHostIme(i int, apkPath string, apkVersion int64, apkSHA str
 	wasOurs := prior == hostImeID
 	current, currentOK := prior, true
 	failed := false
-	present := installed > 0 // the package is in the guest after this step
-	reinstalled := false     // uninstalled and installed again (signer change)
-	fresh := false           // installed in this step (new, upgrade or reinstall)
+	// A failed upgrade may leave a pre-socket APK installed. Never select it on the new engine.
+	present := installed > 0 && installed >= minVersion
+	reinstalled := false // uninstalled and installed again (signer change)
+	fresh := false       // installed in this step (new, upgrade or reinstall)
 	state := fmt.Sprintf("%d 已是最新", installed)
 
 	switch action := hostImeInstallAction(installed, apkVersion, probe.SHA, apkSHA); action {

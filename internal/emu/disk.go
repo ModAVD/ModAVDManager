@@ -89,7 +89,12 @@ func (m *Manager) DiskTrim(ctx context.Context, i int) (*DiskTrimResult, error) 
 	if err := requireLifecycle(); err != nil {
 		return nil, err
 	}
-	if _, err := m.instance(i); err != nil {
+	in, err := m.instance(i)
+	if err != nil {
+		return nil, err
+	}
+	// The new engine's disk format is the engine's own: no trim (ENGINE-DESIGN §7.10), before any file is opened.
+	if err := requireDiskTrimEngine(in); err != nil {
 		return nil, err
 	}
 	if _, running, err := m.qemuOf(i); err != nil {
@@ -284,6 +289,11 @@ func (m *Manager) DiskInfo(ctx context.Context, i int) (*DiskInfoResult, error) 
 	}
 	in, err := m.instance(i)
 	if err != nil {
+		return nil, err
+	}
+	// Before the overlay is touched: the new engine's first version has no disk
+	// info (ENGINE-DESIGN §7.10).
+	if err := requireDiskInfoEngine(in); err != nil {
 		return nil, err
 	}
 	overlay := filepath.Join(in.Dir, userdataOverlay)
@@ -697,6 +707,10 @@ func (m *Manager) DiskCompact(ctx context.Context, i int) (*DiskCompactResult, e
 	}
 	in, err := m.instance(i)
 	if err != nil {
+		return nil, err
+	}
+	// Before the overlay is looked at, let alone qemu-img run on it (ENGINE-DESIGN §7.10).
+	if err := requireDiskCompactEngine(in); err != nil {
 		return nil, err
 	}
 	overlay := filepath.Join(in.Dir, userdataOverlay)

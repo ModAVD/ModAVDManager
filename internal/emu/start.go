@@ -15,6 +15,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/logx"
@@ -164,6 +165,12 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	if err != nil {
 		return nil, err
 	}
+	// Every boot goes through here (manual start, create's setup and --resume, a
+	// clone's start, the bridge's boots, the boot watch): refuse an engine this
+	// version cannot boot before any file, overlay or state is touched.
+	if err := requireBootableEngine(inst); err != nil {
+		return nil, err
+	}
 	m.RecoverOverlay(i)
 	if opt.installerXStockRecovery {
 		if !m.installerXStockRecoveryReady(i) {
@@ -236,9 +243,9 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	res, err := mm.start(ctx, inst, opt, t0)
 	if err != nil {
 		if opt.retrySnapshot != nil {
-			return nil, bridgeRecoveryError(i, err, "")
+			return launchedResult(res), bridgeRecoveryError(i, err, "")
 		}
-		return nil, err
+		return launchedResult(res), err
 	}
 	if snap := opt.retrySnapshot; snap != nil {
 		if !res.Launched || bridgeGuestIDHook(m, ctx, i, false) != snap.Previous {
@@ -407,6 +414,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		prog.bootTick = bootReportInterval
 	}
 	watching := false
+	coverNote := false // the new engine's missing boot screen was mentioned
 	// The boot watch of the qemu is the one process that lives as long as it, so the layer that gives the windows back
 	// when the overlay and this start are both gone: it is started with the overlay (and again, harmlessly, at the end).
 	watchQemu := func(q host.Process) {
@@ -419,6 +427,16 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// screen: an overlay could not tell its round from none, and a cover that nothing tracks must not take the keyboard.
 	roundPublished := true
 	coverWindow := func(windowed bool, q host.Process) {
+		// The boot screen covers the window process's windows: the new engine's
+		// window program is not covered in this version (ENGINE-DESIGN §7.7, B6).
+		if windowed && inst.Engine == engine.Next {
+			if !coverNote {
+				coverNote = true
+				m.Log.Warnf("新引擎第一版还没有开机遮罩，实例 %d 的窗口不会被遮住", i)
+			}
+			watchQemu(q)
+			return
+		}
 		if windowed && overlay == nil {
 			if !roundPublished {
 				m.Log.Warnf("实例 %d 这一轮的标记写不进去，这次不起开机遮罩（开机照常进行）", i)
@@ -489,8 +507,12 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		// no switch between window and headless while it runs (StartOptions.Window); when that cannot be told, it is
 		// adopted as it runs
 		if running && opt.watchQemu == nil {
-			if windowed, known := qemuWindowed(p); known {
-				if err := windowConflict(i, opt, windowed); err != nil {
+			if windowed, known := m.qemuWindowedOf(i, p); known {
+				if inst.Engine == engine.Next && opt.Window && !windowed {
+					// The new engine's window is a separate program: it can be added to a
+					// running headless instance, no restart needed.
+					m.attachWindow(ctx, inst, p)
+				} else if err := windowConflict(i, opt, windowed); err != nil {
 					return nil, err
 				}
 			}
@@ -518,7 +540,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				roundPublished = m.writeSetupMarker(i, mk) == nil
 				marker = &mk
 				mode = setupOwed
-				windowed, known := qemuWindowed(p)
+				windowed, known := m.qemuWindowedOf(i, p)
 				coverWindow(known && windowed, p)
 				if regularFile(mk.LogFile) {
 					res.LogFile = mk.LogFile // exactly this boot's emulator log (the IME channel is read from it)
@@ -558,6 +580,13 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				}
 			}
 			launchWindow := opt.Window && !opt.launchHeadless
+			if !launchWindow {
+				// No engine is running here, so a window record on disk is the last boot's. The
+				// window program can finish the shutdown itself, without the manager's cleanup,
+				// and a headless boot writes no new record: the boot poll would take the old one
+				// for this round's close and cancel the start.
+				m.removeWindowRecord(i)
+			}
 			if opt.launchHeadless {
 				m.Log.Infof("ModAVD 实例 %d 开机后要装 arm64 执行桥（要冷启动一到两次）：准备阶段无头开机，装好后再带窗口开机", i)
 			}
@@ -594,6 +623,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			launchedAt = time.Now()
 			emulator = &p
 			res.Launched = true
+			res.launcher = p
 			res.launchWindow = launchWindow
 			mode = setupLaunched
 			res.LogFile = plan.logPath
@@ -604,6 +634,11 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				Orientation: inst.Orientation(), ValidUntil: launchedAt.Add(window).Unix(), AliveMS: readyClockMS(), Round: roundID}
 			roundPublished = m.writeSetupMarker(i, *marker) == nil
 			coverWindow(launchWindow, host.Process{})
+			if launchWindow && inst.Engine == engine.Next {
+				// The engine is headless; the window is the manager's own program. Not waited
+				// for: the boot goes on whether it starts or not (a failure is only a warning).
+				m.startWindowProgram(ctx, inst, p)
+			}
 			prog.emit("launch", fmt.Sprintf("实例 %d 的模拟器已拉起（pid %d），等安卓开机", i, p.PID), progressLaunch)
 		}
 
@@ -613,6 +648,10 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		var observed host.Process
 		observe := func(q host.Process) {
 			changed := q.PID != 0 && q.Created != 0 && (observed.PID == 0 || differentBootProcess(observed, q))
+			if q.PID != 0 && q.Created != 0 {
+				// What this round has seen, so that an error still names the boot it launched.
+				res.qemu = q
+			}
 			if changed && opt.bridgeRecovery {
 				opt.bridgeBoot.keepCloseEvent(q)
 			}
@@ -623,7 +662,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			}
 		}
 		var early func() bool
-		if mode == setupLaunched && m.initialized(i) {
+		if mode == setupLaunched && m.initialized(i) && inst.Engine != engine.Next {
 			early = func() bool {
 				done, restarted := m.earlyGuestFixes(waitCtx, inst, settings, prog)
 				earlyRestarted = earlyRestarted || restarted
@@ -631,17 +670,17 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			}
 		}
 		qemu, err = m.waitBoot(waitCtx, i, timeout, emulator, adopted, res.LogFile, prog, observe, &stopSeen, early)
-		closing := err == errBootClosing || context.Cause(waitCtx) == errBootClosing || bootWindowClosing(observed)
+		closing := err == errBootClosing || context.Cause(waitCtx) == errBootClosing || m.bootWindowClosingFor(i, observed)
 		// The stop can finish before we first see QEMU or before the OS is done tearing down the process.
 		stopped := err == errBootStopped || context.Cause(waitCtx) == errBootStopped || newStop()
 		cancelWait(nil)
 		bootLock.Unlock()
 		if stopped {
-			return nil, errBootStopped
+			return launchedResult(res), errBootStopped
 		}
 		if closing {
 			m.removeSetupMarker(i)
-			return nil, errBootClosing
+			return launchedResult(res), errBootClosing
 		}
 		if err == nil {
 			break
@@ -653,8 +692,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				i, adopted.PID)
 			continue
 		}
-		return nil, m.startFailure(ctx, i, owed(err), string(StatusStarting))
+		return launchedResult(res), m.startFailure(ctx, i, owed(err), string(StatusStarting))
 	}
+	res.qemu = qemu
 	if res.Launched {
 		res.BootSeconds = time.Since(launchedAt).Seconds()
 		if !opt.creating {
@@ -682,7 +722,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		if context.Cause(ctx) == errBootStopped || newStop() {
 			return errBootStopped
 		}
-		if context.Cause(ctx) == errBootClosing || bootWindowClosing(qemu) {
+		if context.Cause(ctx) == errBootClosing || m.bootWindowClosingFor(i, qemu) {
 			m.removeSetupMarker(i)
 			return errBootClosing
 		}
@@ -692,7 +732,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		return nil
 	}
 	if stopped := setupStopped(); stopped != nil {
-		return nil, stopped
+		return launchedResult(res), stopped
 	}
 
 	// The guest boot this start sets up (bootRecord, written once the setup is done). An adopted qemu whose record
@@ -700,11 +740,12 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// boot is owed its setup like one whose start was interrupted, with a marker of its own.
 	_, bootID, _ := m.guestBoot(ctx, i, true)
 	previous, _ := m.readBootRecord(i)
-	if mode == setupAdopted && previous.guestRebooted(qemu, bootID) {
+	rebooted := previous.guestRebooted(qemu, bootID)
+	if mode == setupAdopted && rebooted {
 		m.Log.Infof("实例 %d 的客体在模拟器没退出时自己重启过（boot_id %s → %s），这次开机后的设置按没做处理", i,
 			shortBootID(previous.BootID), shortBootID(bootID))
 		mode = setupOwed
-		windowed, known := qemuWindowed(qemu)
+		windowed, known := m.qemuWindowedOf(i, qemu)
 		marker = &setupMarker{QemuPID: qemu.PID, QemuCreated: qemu.Created, LogFile: res.LogFile,
 			ValidUntil: time.Now().Add(SetupMarkerGrace).Unix(), AliveMS: readyClockMS(), Round: roundID}
 		roundPublished = m.writeSetupMarker(i, *marker) == nil
@@ -730,7 +771,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		if prog.ready != nil && mode == setupAdopted {
 			// a take-over that has the first-boot setup to do: the boot screen, after the record (a launched or owed boot has it
 			// since before)
-			windowed, known := qemuWindowed(qemu)
+			windowed, known := m.qemuWindowedOf(i, qemu)
 			coverWindow(known && windowed, qemu)
 		}
 	} else {
@@ -739,7 +780,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		prog.lazyReady = func() *readyTracker {
 			t := begin()
 			if t != nil {
-				windowed, known := qemuWindowed(qemu)
+				windowed, known := m.qemuWindowedOf(i, qemu)
 				coverWindow(known && windowed, qemu)
 			}
 			return t
@@ -761,12 +802,23 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	if mode == setupOwed && previous.names(qemu) && marker.Orientation == "" {
 		orientation = ""
 	}
+	if inst.Engine == engine.Next && mode == setupOwed && rebooted {
+		mode = setupNextRebooted
+	}
 	ab, err := m.afterBoot(ctx, inst, settings, mode, orientation, owedUntil, res.LogFile, opt.prefetchPackage, prog)
 	if stopped := setupStopped(); stopped != nil {
-		return nil, stopped
+		return launchedResult(res), stopped
 	}
 	if err != nil {
-		return nil, m.startFailure(ctx, i, owed(err), unknownState)
+		return launchedResult(res), m.startFailure(ctx, i, owed(err), unknownState)
+	}
+	if ab.LinkerAliasUnknown {
+		// The linker64 alias mount was sent but not confirmed: the guest may have it. Reporting the instance as
+		// ready would hide that, so this start ends as unknown; a retry checks again (a mount that is there reads
+		// as mounted).
+		return launchedResult(res), m.startFailure(ctx, i, errs.Newf(errs.Internal,
+			"实例 %d 的 linker64 符号名补丁挂没挂上不确定（可能已经挂上）", i).
+			WithAdvice("再运行一次 start 核对；还是不行就重启实例"), unknownState)
 	}
 	res.FirstBoot = ab.FirstBoot
 	res.ZygoteRestarted = ab.ZygoteRestarted || earlyRestarted
@@ -778,17 +830,17 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// device that is not there; modavd has no watchdog that would correct it later (AUTO-MAS has).
 	now, found, err := m.findQemu(i)
 	if err != nil {
-		return nil, owed(err)
+		return launchedResult(res), owed(err)
 	}
 	qemu, gone := qemuAfterSetup(qemu, now, found)
 	if gone {
 		if newStop() {
-			return nil, errBootStopped
+			return launchedResult(res), errBootStopped
 		}
-		if opt.bridgeRecovery && (context.Cause(ctx) == errBootClosing || bootWindowClosing(qemu)) {
-			return nil, errBootClosing
+		if opt.bridgeRecovery && (context.Cause(ctx) == errBootClosing || m.bootWindowClosingFor(i, qemu)) {
+			return launchedResult(res), errBootClosing
 		}
-		return nil, exited()
+		return launchedResult(res), exited()
 	}
 	if waitedQemu.PID == 0 || waitedQemu.Created == 0 {
 		if opt.bridgeRecovery {
@@ -805,17 +857,21 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// away again for about 7 s. The setup's lanes wait for it alongside, after those restarts (afterBoot); a serial
 	// setup leaves it to here.
 	sdcardReady := ab.SDCardReady
-	if !ab.SDCardChecked {
+	if inst.Engine == engine.Next {
+		// Not part of the new engine's first setup (ENGINE-DESIGN §3.3b): its
+		// after-boot path does not touch /sdcard, so do not wait for it here.
+		sdcardReady = true
+	} else if !ab.SDCardChecked {
 		prog.readySDCard()
 		sdcardReady = m.waitSDCard(ctx, i)
 	}
 	if stopped := setupStopped(); stopped != nil {
-		return nil, stopped
+		return launchedResult(res), stopped
 	}
 	if !sdcardReady {
 		if err := ctxErr(ctx); err != nil {
 			// cancelled in the middle of it: the setup is not done (no record of that, no boot record) and nobody does it now
-			return nil, m.startFailure(ctx, i, owed(err), unknownState)
+			return launchedResult(res), m.startFailure(ctx, i, owed(err), unknownState)
 		}
 		m.Log.Warnf("实例 %d 开机后 /sdcard 在 %.0f 秒内一直写不进文件；先返回，稍后再写", i, sdcardMountWait.Seconds())
 	}
@@ -830,7 +886,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	if bootID != "" {
 		m.writeBootRecord(i, bootRecord{QemuPID: qemu.PID, QemuCreated: qemu.Created, BootID: bootID})
 	}
-	if opt.watchQemu == nil {
+	// The boot watch re-runs a start after a guest-only reboot; the new engine's
+	// first version does not use it (ENGINE-DESIGN §3.3b, to be verified on a device).
+	if opt.watchQemu == nil && inst.Engine != engine.Next {
 		m.startBootWatch(i, qemu)
 	}
 	// the setup is recorded as done: the boot screen gives the windows back within a look; not left to chance when this
@@ -859,13 +917,22 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	res.qemu = qemu
 	if opt.bridgeRecovery {
 		if stopped := setupStopped(); stopped != nil {
-			return nil, stopped
+			return launchedResult(res), stopped
 		}
 	} else if newStop() {
-		return nil, errBootStopped
+		return launchedResult(res), errBootStopped
 	}
 	prog.emit("done", fmt.Sprintf("实例 %d 已就绪（共 %.1f 秒）", i, res.TotalSeconds), progressTotal)
 	return res, nil
+}
+
+// launchedResult is res when this call launched the emulator, nil otherwise. Only a call that launched a boot may
+// hand its identity to a caller that shuts it down later; an adopt names a boot someone else started.
+func launchedResult(res *StartResult) *StartResult {
+	if res != nil && res.Launched {
+		return res
+	}
+	return nil
 }
 
 // waitSDCard waits up to sdcardMountWait until a new file can be created in /sdcard (and removed again). Being
@@ -907,6 +974,12 @@ func pollUntil(ctx context.Context, limit, every time.Duration, ok func() bool) 
 func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, emulator, adopted *host.Process,
 	logPath string, prog *progressor, onQemu func(host.Process), stopSeen *bool, early func() bool) (host.Process, error) {
 	launched := emulator != nil
+	// The new engine does not write the classic bootcompleted.ini: its boot is read
+	// from sys.boot_completed alone (the getprop below), never from that file.
+	nextEngine := false
+	if k, ok := instanceEngine(m.Root, i); ok && k == engine.Next {
+		nextEngine = true
+	}
 	started := time.Now()
 	deadline := started.Add(timeout)
 	tick := bootTickInterval
@@ -938,7 +1011,7 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 			if m.bootStopped(i, p) {
 				return host.Process{}, errBootStopped
 			}
-			if bootWindowClosing(p) {
+			if m.bootWindowClosingFor(i, p) {
 				return host.Process{}, errBootClosing
 			}
 			var done bool
@@ -961,7 +1034,7 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 		// restarted) after the emulator's own registration, and stop waiting once that has not helped for a while.
 		if found {
 			// (adb answering, only not booted yet, is the moment between the guest's report and the emulator's file)
-			if booted.IsZero() && !answered && emulatorReportedBoot(m.Root, i, p) {
+			if booted.IsZero() && !answered && !nextEngine && emulatorReportedBoot(m.Root, i, p) {
 				booted = time.Now()
 				m.Log.Infof("实例 %d 的模拟器已报告安卓开机完成，等私有 adb 连上", i)
 			}
@@ -1010,7 +1083,7 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 		// the emulator writes bootcompleted.ini when the guest reports the boot done: asked again at once then, not up to
 		// a poll later (half a second of every boot on average)
 		// (once per boot: should getprop still say no, the polls go on at their pace)
-		watch := found && booted.IsZero() && !wokeOnReport
+		watch := !nextEngine && found && booted.IsZero() && !wokeOnReport
 		if !sleepUntilReported(ctx, bootPollInterval, func() bool {
 			if watch && emulatorReportedBoot(m.Root, i, p) {
 				wokeOnReport = true
@@ -1096,9 +1169,14 @@ func (m *Manager) watchBootProcess(ctx context.Context, i int, q host.Process, c
 				cancel(errBootStopped)
 				return
 			}
-			if bootWindowClosing(q) {
-				cancel(errBootClosing)
-				return
+			// The classic window's close event is cheap to poll here. The new engine's window
+			// program is checked by the boot wait (once a second) and after qemu exits, not
+			// four times a second.
+			if k, ok := instanceEngine(m.Root, i); !ok || k != engine.Next {
+				if bootWindowClosing(q) {
+					cancel(errBootClosing)
+					return
+				}
 			}
 			if !q.Alive() {
 				if setup {

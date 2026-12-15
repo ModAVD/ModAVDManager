@@ -10,13 +10,16 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"modavd/internal/appproxy"
 	"modavd/internal/appproxy/testproxy"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/jsonord"
 )
@@ -370,6 +373,51 @@ func TestSettingValueKeepsOtherKeys(t *testing.T) {
 	s, err := settingOf(func() *jsonord.Obj { o := jsonord.NewObject(); o.Obj().Set(appproxy.MetaKey, v); return o.Obj() }())
 	if err != nil || !s.Enabled || s.Server != "http://10.0.2.2:2" || s.DNS != "" || !slices.Equal(s.Apps, []string{"a.b"}) {
 		t.Fatalf("round trip %+v %v", s, err)
+	}
+}
+
+// TestSetAppProxyRefusesUnreadableEngine: the list shows an unreadable
+// mas-avd.json as classic, but writing the proxy setting reads the engine
+// strictly: it is refused before anything is written.
+func TestSetAppProxyRefusesUnreadableEngine(t *testing.T) {
+	m, _ := opsTestManager(t)
+	i := 3
+	if _, err := m.Create(t.Context(), CreateRequest{filesOnly: true, Index: &i}); err != nil {
+		t.Fatal(err)
+	}
+	breakMetadata(t, m)
+	on, server := true, "socks5://127.0.0.1:9"
+	_, err := m.SetAppProxy(t.Context(), i, appproxy.Change{Enabled: &on, Server: &server})
+	if errs.CodeOf(err) != errs.MetadataUnreadable ||
+		!strings.Contains(err.Error(), "读不到实例 "+strconv.Itoa(i)+" 的引擎类型") {
+		t.Fatalf("set proxy with unreadable metadata: %v", err)
+	}
+	if got, _ := os.ReadFile(m.Root.MetadataPath()); string(got) != `{"broken": ` {
+		t.Errorf("metadata rewritten: %q", got)
+	}
+}
+
+// TestSetAppProxyRechecksEngineAtWrite: the entry is made to read the instance
+// as classic (as the list would after a failed read); the write re-reads the
+// engine under the metadata lock, sees a next instance and refuses before
+// changing the setting.
+func TestSetAppProxyRechecksEngineAtWrite(t *testing.T) {
+	m, _ := opsTestManager(t)
+	i := nextInstance(t, m)
+	before, err := os.ReadFile(m.Root.MetadataPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := readInstanceEngine
+	readInstanceEngine = func(*Manager, int, string) (engine.Kind, error) { return engine.Classic, nil }
+	t.Cleanup(func() { readInstanceEngine = saved })
+	on, server := true, "socks5://127.0.0.1:9"
+	_, err = m.SetAppProxy(t.Context(), i, appproxy.Change{Enabled: &on, Server: &server})
+	if errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "新引擎第一版不支持按应用走代理") {
+		t.Fatalf("proxy written despite the engine: %v", err)
+	}
+	if after, _ := os.ReadFile(m.Root.MetadataPath()); string(after) != string(before) {
+		t.Errorf("metadata changed:\n got %s\nwant %s", after, before)
 	}
 }
 

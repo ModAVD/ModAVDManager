@@ -5,7 +5,9 @@ package emu
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,11 +15,15 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/windows"
+
 	"modavd/internal/avd"
 	"modavd/internal/bosskey"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/jsonord"
 	"modavd/internal/keymap"
+	"modavd/internal/root"
 	"modavd/internal/win"
 )
 
@@ -74,6 +80,9 @@ func (f *fakeCloneQemuImg) ran(verb string) [][]string {
 func cloneTestSetup(t *testing.T) (*Manager, *fakeCloneQemuImg, *avd.Instance) {
 	t.Helper()
 	m, _ := opsTestManager(t)
+	// Clone tests expect indexes 1 and 2. Keep their ports off the default instance range.
+	writeTestFile(t, filepath.Join(m.Root.Dir, root.MetadataFile),
+		`{"portBase": 21000, "adbServerPort": 21099, "scriptAdbServerPort": 21098}`)
 	zero := 0
 	if _, err := m.Create(context.Background(), CreateRequest{filesOnly: true, Index: &zero, Title: "源实例"}); err != nil {
 		opsSkipIfNotImplemented(t, err)
@@ -127,6 +136,261 @@ func nothingOf1(t *testing.T, m *Manager, label string) {
 			t.Errorf("%s: lock file %s left", label, kind)
 		}
 	}
+}
+
+// nextCloneSetup: cloneTestSetup's manager with a next instance (files only)
+// beside the classic one, and that instance's image directory.
+func nextCloneSetup(t *testing.T) (m *Manager, fake *fakeCloneQemuImg, i int, dir, imageDir string) {
+	t.Helper()
+	m, fake, _ = cloneTestSetup(t)
+	i = nextInstance(t, m)
+	in, err := m.instance(i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, ok := engine.For(engine.Next)
+	if !ok {
+		t.Skip("the new engine is Windows-only")
+	}
+	return m, fake, i, in.Dir, filepath.Join(m.Root.RuntimeSDK(), spec.ImageSysdir)
+}
+
+// TestCloneNextKeepsKeydisk: the new engine's key disk is copied whole, with
+// its backing to the image directory (never flattened or rebased); the data
+// disk's own relative chain stays as it is; the copy keeps the engine and gets
+// its own identity keys.
+func TestCloneNextKeepsKeydisk(t *testing.T) {
+	m, fake, i, dir, imageDir := nextCloneSetup(t)
+	keyImage := filepath.Join(imageDir, "encryptionkey.img")
+	writeTestFile(t, keyImage, "the root key image")
+	keyOverlay := filepath.Join(dir, "encryptionkey.img.qcow2")
+	writeTestFile(t, keyOverlay, strings.Repeat("key overlay ", 100))
+	writeTestFile(t, filepath.Join(dir, "userdata.img.qcow2"), strings.Repeat("data overlay ", 100))
+	const logical = 64 << 20
+	sparseTestFile(t, filepath.Join(dir, "userdata.img"), logical, map[int64][]byte{
+		0:              []byte("header"),
+		8 << 20:        bytes.Repeat([]byte("data "), 1024),
+		logical - 4096: []byte("tail"),
+	})
+	fake.backing["userdata.img.qcow2"] = "userdata.img"
+	fake.backing["encryptionkey.img.qcow2"] = keyImage
+	keyBefore := fileHash(t, keyOverlay)
+	overlayBefore := fileHash(t, filepath.Join(dir, "userdata.img.qcow2"))
+
+	res, err := m.Clone(context.Background(), i, CloneRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := res.Instance.Path
+	if res.Instance.Engine != string(engine.Next) {
+		t.Errorf("copy engine = %q, want next", res.Instance.Engine)
+	}
+	if got := fileHash(t, filepath.Join(dst, "encryptionkey.img.qcow2")); got != keyBefore {
+		t.Errorf("the key disk changed: %x != %x", got, keyBefore)
+	}
+	if got := fileHash(t, filepath.Join(dst, "userdata.img.qcow2")); got != overlayBefore {
+		t.Errorf("the data overlay changed (its backing must stay relative): %x != %x", got, overlayBefore)
+	}
+	if fi, err := os.Stat(filepath.Join(dst, "userdata.img")); err != nil || fi.Size() != logical {
+		t.Errorf("the sparse data disk copy: %v %v", fi, err)
+	} else if got := cloneOccupied(filepath.Join(dst, "userdata.img"), logical); got >= logical/4 {
+		t.Errorf("the data disk copy occupies %d of %d: not sparse", got, logical)
+	}
+	if calls := fake.ran("convert"); len(calls) != 0 {
+		t.Errorf("a disk was flattened: %v", calls)
+	}
+	if calls := fake.ran("rebase"); len(calls) != 0 {
+		t.Errorf("a backing was rewritten: %v", calls)
+	}
+	if k, ok := engine.Of(m.Root.InstanceMeta(res.Instance.Index)); !ok || k != engine.Next {
+		t.Errorf("copy metadata engine = %q, %v", k, ok)
+	}
+	cfg, err := avd.ReadIni(avd.ConfigPath(m.Root, res.Instance.Index))
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := root.AvdName(res.Instance.Index)
+	if cfg.Value("avd.id") != name || cfg.Value("avd.name") != name {
+		t.Errorf("copy identity: avd.id=%q avd.name=%q, want %s", cfg.Value("avd.id"), cfg.Value("avd.name"), name)
+	}
+	if ini, err := avd.ReadIni(avd.IniPath(m.Root, res.Instance.Index)); err != nil || ini.Value("path") != dst {
+		t.Errorf("copy .ini path: %v %v, want %s", ini, err, dst)
+	}
+}
+
+// TestCloneNextRefusesKeydiskBackingOutside: a key disk whose backing is not
+// the instance's image, or whose backing file is missing, refuses the copy
+// before anything is written (a flattened copy would not boot).
+func TestCloneNextRefusesKeydiskBackingOutside(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		backing func(imageDir string) string
+		write   bool
+		want    string
+	}{
+		{"elsewhere", func(imageDir string) string { return filepath.Join(filepath.Dir(imageDir), "encryptionkey.img") }, true, "不是这台实例镜像目录里的"},
+		{"missing", func(imageDir string) string { return filepath.Join(imageDir, "encryptionkey.img") }, false, "不存在"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m, fake, i, dir, imageDir := nextCloneSetup(t)
+			backing := c.backing(imageDir)
+			if c.write {
+				writeTestFile(t, backing, "key image")
+			}
+			writeTestFile(t, filepath.Join(dir, "encryptionkey.img.qcow2"), "key overlay")
+			fake.backing["encryptionkey.img.qcow2"] = backing
+			before, err := os.ReadFile(m.Root.MetadataPath())
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = m.Clone(context.Background(), i, CloneRequest{})
+			if errs.CodeOf(err) != errs.PrecheckFailed || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("clone with a bad key disk backing: %v", err)
+			}
+			if after, _ := os.ReadFile(m.Root.MetadataPath()); !bytes.Equal(before, after) {
+				t.Error("metadata changed")
+			}
+			if calls := fake.ran("convert"); len(calls) != 0 {
+				t.Errorf("qemu-img convert ran: %v", calls)
+			}
+			nothingOfOtherInstances(t, m, 0, i)
+		})
+	}
+}
+
+// TestCloneNextWithoutKeydisk: an instance that never booted has no key disk
+// overlay; the copy carries the rest over without one (the existing handling:
+// a disk the source does not have is simply not copied) and nothing is refused.
+func TestCloneNextWithoutKeydisk(t *testing.T) {
+	m, fake, i, _, _ := nextCloneSetup(t)
+	res, err := m.Clone(context.Background(), i, CloneRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fileOrDirExists(filepath.Join(res.Instance.Path, "encryptionkey.img.qcow2")) {
+		t.Error("a key disk appeared in the copy")
+	}
+	for _, c := range fake.ran("info") {
+		if strings.EqualFold(filepath.Base(c[len(c)-1]), "encryptionkey.img.qcow2") {
+			t.Errorf("the missing key disk was inspected: %v", c)
+		}
+	}
+}
+
+// avdHomeNames is what avd\ holds, to see that a refused clone changed nothing.
+func avdHomeNames(t *testing.T, m *Manager) string {
+	t.Helper()
+	entries, err := os.ReadDir(m.Root.AvdHome())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return strings.Join(names, "\n")
+}
+
+// breakMetadata makes mas-avd.json unreadable (invalid JSON), as a file held
+// by another program or a broken write would be.
+func breakMetadata(t *testing.T, m *Manager) {
+	t.Helper()
+	if err := os.WriteFile(m.Root.MetadataPath(), []byte(`{"broken": `), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// nothingOfOtherInstances: after a rolled-back clone, nothing of any index but
+// keep exists: no .ini, directory or metadata entry, and no create / stop lock.
+// The target index is not fixed (freeIndex skips indexes whose ports are busy).
+func nothingOfOtherInstances(t *testing.T, m *Manager, keep ...int) {
+	t.Helper()
+	kept := map[int]bool{}
+	for _, i := range keep {
+		kept[i] = true
+	}
+	for i := 0; i <= root.MaxIndex; i++ {
+		if kept[i] || !root.ValidIndex(i) {
+			continue
+		}
+		if left := instanceLeftovers(m.Root, i); len(left) != 0 {
+			t.Errorf("leftover of instance %d: %v", i, left)
+		}
+		for _, kind := range []string{"create", "stop"} {
+			if fileOrDirExists(m.lockPath(i, kind)) {
+				t.Errorf("lock file of instance %d left: %s", i, kind)
+			}
+		}
+	}
+}
+
+// TestCloneRefusesNextWhenEngineUnreadable: the list shows an unreadable
+// mas-avd.json as classic, but Clone reads the source's engine strictly: a next
+// instance whose metadata cannot be read is refused, no target directory or
+// file appears, qemu-img does not run and mas-avd.json is not rewritten.
+func TestCloneRefusesNextWhenEngineUnreadable(t *testing.T) {
+	m, fake, _ := cloneTestSetup(t)
+	i := nextInstance(t, m)
+	before := avdHomeNames(t, m)
+	breakMetadata(t, m)
+	_, err := m.Clone(context.Background(), i, CloneRequest{})
+	if errs.CodeOf(err) != errs.MetadataUnreadable ||
+		!strings.Contains(err.Error(), "读不到实例 "+fmt.Sprint(i)+" 的引擎类型，没有复制") {
+		t.Fatalf("clone with unreadable metadata: %v", err)
+	}
+	if after := avdHomeNames(t, m); after != before {
+		t.Errorf("the refused clone changed the avd directory: %q -> %q", before, after)
+	}
+	if got, _ := os.ReadFile(m.Root.MetadataPath()); string(got) != `{"broken": ` {
+		t.Errorf("metadata rewritten: %q", got)
+	}
+	if len(fake.calls) != 0 {
+		t.Errorf("qemu-img ran for a refused clone: %v", fake.calls)
+	}
+}
+
+// TestCloneRefusesClassicWhenEngineUnreadable: the strict read also refuses a
+// classic source when its metadata cannot be read: no copy without a readable
+// engine (a classic source with readable metadata still copies,
+// TestCloneCopiesInstance). Nothing is written and the metadata stays as it was.
+func TestCloneRefusesClassicWhenEngineUnreadable(t *testing.T) {
+	m, _, _ := cloneTestSetup(t)
+	before := avdHomeNames(t, m)
+	breakMetadata(t, m)
+	_, err := m.Clone(context.Background(), 0, CloneRequest{})
+	if errs.CodeOf(err) != errs.MetadataUnreadable ||
+		!strings.Contains(err.Error(), "读不到实例 0 的引擎类型，没有复制") {
+		t.Fatalf("clone with unreadable metadata: %v", err)
+	}
+	if after := avdHomeNames(t, m); after != before {
+		t.Errorf("the refused clone changed the avd directory: %q -> %q", before, after)
+	}
+	if got, _ := os.ReadFile(m.Root.MetadataPath()); string(got) != `{"broken": ` {
+		t.Errorf("metadata rewritten: %q", got)
+	}
+}
+
+// TestCloneRegistersNothingForUnknownEngine: the entry is made to read the
+// source as classic (as the list would show a failed read); the registration
+// reads the real metadata, sees an engine this version does not know and
+// refuses the copy, and the copied files are rolled back.
+func TestCloneRegistersNothingForUnknownEngine(t *testing.T) {
+	m, _, _ := cloneTestSetup(t)
+	i := nextInstance(t, m)
+	if err := m.Root.EditInstanceMeta(i, func(o *jsonord.Obj) error {
+		o.Set(root.InstanceEngineKey, jsonord.NewString("bogus"))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	saved := cloneSourceEngine
+	cloneSourceEngine = func(*Manager, int) (engine.Kind, error) { return engine.Classic, nil }
+	t.Cleanup(func() { cloneSourceEngine = saved })
+	_, err := m.Clone(context.Background(), i, CloneRequest{})
+	if errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "引擎这一版不认识") {
+		t.Fatalf("clone registered despite the engine: %v", err)
+	}
+	nothingOfOtherInstances(t, m, 0, i)
 }
 
 func TestCloneCopiesInstance(t *testing.T) {
@@ -219,6 +483,181 @@ func TestCloneCopiesInstance(t *testing.T) {
 	}
 }
 
+// sparseTestFile makes a sparse file: logical bytes long, with data only at the given offsets. It returns what the
+// file occupies on disk.
+func sparseTestFile(t *testing.T, path string, logical int64, chunks map[int64][]byte) uint64 {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var returned uint32
+	if err := windows.DeviceIoControl(windows.Handle(f.Fd()), windows.FSCTL_SET_SPARSE, nil, 0, nil, 0, &returned, nil); err != nil {
+		if err == windows.ERROR_INVALID_FUNCTION || err == windows.ERROR_NOT_SUPPORTED {
+			t.Skipf("this volume cannot make sparse files: %v", err)
+		}
+		t.Fatal(err)
+	}
+	for off, b := range chunks {
+		if _, err := f.WriteAt(b, off); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.Truncate(logical); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	return uint64(cloneOccupied(path, logical))
+}
+
+func fileHash(t *testing.T, path string) [sha256.Size]byte {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		t.Fatal(err)
+	}
+	var out [sha256.Size]byte
+	copy(out[:], h.Sum(nil))
+	return out
+}
+
+// The new engine's raw data disk is sparse: copying it byte by byte would write its whole logical
+// size. The plan counts what it occupies and the copy keeps the holes.
+func TestCloneSparseDataDiskStaysSparse(t *testing.T) {
+	m, _ := opsTestManager(t)
+	srcDir, dstDir := t.TempDir(), t.TempDir()
+	const logical = 64 << 20
+	payload := bytes.Repeat([]byte("sparse data "), 4096)
+	src := filepath.Join(srcDir, "userdata.img")
+	occupied := sparseTestFile(t, src, logical, map[int64][]byte{
+		0:              []byte("header"),
+		4 << 20:        payload,
+		logical - 4096: []byte("tail"),
+	})
+	if occupied >= logical/4 {
+		t.Fatalf("the source is not sparse: %d of %d", occupied, logical)
+	}
+	files, need, err := m.clonePlan(context.Background(), srcDir, engine.Spec{}, "")
+	if err != nil || len(files) != 1 {
+		t.Fatalf("plan %v: %v", files, err)
+	}
+	if need != int64(occupied) || need >= logical/4 {
+		t.Errorf("plan counts %d bytes, the file occupies %d of %d", need, occupied, logical)
+	}
+	copied, err := m.cloneCopy(context.Background(), 6, srcDir, dstDir, files, need, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(dstDir, "userdata.img")
+	target := cloneOccupied(dst, logical)
+	if target >= logical/4 {
+		t.Errorf("the copy occupies %d of %d: not sparse", target, logical)
+	}
+	if copied != int64(occupied) {
+		t.Errorf("copied %d bytes, the source occupies %d", copied, occupied)
+	}
+	if a, b := fileHash(t, src), fileHash(t, dst); a != b {
+		t.Errorf("the copy's content differs: %x != %x", a, b)
+	}
+	if fi, err := os.Stat(dst); err != nil || fi.Size() != logical {
+		t.Errorf("the copy's length: %v %v", fi, err)
+	}
+}
+
+// Without a platform that keeps holes, the plan counts the full length the ordinary copy writes, not what the
+// sparse source occupies: the space precheck then matches the copy.
+func TestClonePlanCountsFullLengthWithoutSparseCopy(t *testing.T) {
+	m, _ := opsTestManager(t)
+	dir := t.TempDir()
+	const logical = 64 << 20
+	occupied := sparseTestFile(t, filepath.Join(dir, "userdata.img"), logical, map[int64][]byte{0: []byte("header")})
+	if occupied >= logical/4 {
+		t.Fatalf("the source is not sparse: %d of %d", occupied, logical)
+	}
+	saved := cloneSparseCopy
+	cloneSparseCopy = false
+	defer func() { cloneSparseCopy = saved }()
+	files, need, err := m.clonePlan(context.Background(), dir, engine.Spec{}, "")
+	if err != nil || len(files) != 1 {
+		t.Fatalf("plan %v: %v", files, err)
+	}
+	if need != logical {
+		t.Errorf("plan counts %d bytes, the ordinary copy writes %d", need, logical)
+	}
+}
+
+// A cancel in the middle of a long allocated range stops the sparse copy at the next block, not at the end of the
+// range, and removes the half-written target.
+func TestSparseCopyCanceledMidwayRemovesTarget(t *testing.T) {
+	dir := t.TempDir()
+	const logical = 64 << 20
+	payload := bytes.Repeat([]byte("sparse data "), 4096)
+	src := filepath.Join(dir, "userdata.img")
+	sparseTestFile(t, src, logical, map[int64][]byte{0: payload})
+	dst := filepath.Join(dir, "copy.img")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var written int64
+	handled, err := sparseCopyFile(ctx, src, dst, logical, make([]byte, 4096), func(n int64) {
+		if written += n; written >= 4096 {
+			cancel()
+		}
+	})
+	if !handled || errs.CodeOf(err) != errs.Canceled {
+		t.Fatalf("handled=%v err=%v, want a canceled sparse copy", handled, err)
+	}
+	if fileOrDirExists(dst) {
+		t.Fatal("the half-written target was left")
+	}
+}
+
+// When the volume cannot keep the holes the plan counted the source's occupancy, so the ordinary copy checks the
+// room again before writing the full length.
+func TestCloneFallbackRechecksRoom(t *testing.T) {
+	m, _ := opsTestManager(t)
+	srcDir, dstDir := t.TempDir(), t.TempDir()
+	const logical = 64 << 20
+	sparseTestFile(t, filepath.Join(srcDir, "userdata.img"), logical, map[int64][]byte{0: []byte("header")})
+	files, need, err := m.clonePlan(context.Background(), srcDir, engine.Spec{}, "")
+	if err != nil || len(files) != 1 || need >= logical {
+		t.Fatalf("plan %v need %d: %v", files, need, err)
+	}
+	savedCopy, savedFree := cloneSparseCopyFile, cloneDiskFree
+	cloneSparseCopyFile = func(context.Context, string, string, int64, []byte, func(int64)) (bool, error) {
+		return false, nil // this volume cannot keep the holes
+	}
+	cloneDiskFree = func(string) (uint64, error) { return uint64(logical) - 1, nil }
+	t.Cleanup(func() { cloneSparseCopyFile, cloneDiskFree = savedCopy, savedFree })
+	if _, err := m.cloneCopy(context.Background(), 6, srcDir, dstDir, files, need, nil); errs.CodeOf(err) != errs.PrecheckFailed {
+		t.Fatalf("fallback with no room: %v", err)
+	}
+}
+
+// A cancel that lands after the last block (the final progress report) must not register the new instance: Clone
+// checks once more before registering and rolls the copy back.
+func TestCloneDoesNotRegisterAfterCancel(t *testing.T) {
+	m, _, _ := cloneTestSetup(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_, err := m.Clone(ctx, 0, CloneRequest{Progress: func(p Progress) {
+		if p.Done == 1000 {
+			cancel()
+		}
+	}})
+	if errs.CodeOf(err) != errs.Canceled {
+		t.Fatalf("canceled at the end: %v", err)
+	}
+	nothingOf1(t, m, "canceled at the end")
+}
+
 func TestCloneRefusesBusySource(t *testing.T) {
 	m, _, _ := cloneTestSetup(t)
 	ctx := context.Background()
@@ -266,7 +705,8 @@ func TestCloneRefusesBusySource(t *testing.T) {
 
 func TestCloneRefusesWithoutRoom(t *testing.T) {
 	m, _, src := cloneTestSetup(t)
-	_, n, err := m.clonePlan(context.Background(), src.Dir)
+	spec, _ := engine.For(engine.Classic)
+	_, n, err := m.clonePlan(context.Background(), src.Dir, spec, "")
 	if err != nil {
 		t.Fatal(err)
 	}

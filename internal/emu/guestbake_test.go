@@ -56,20 +56,20 @@ func TestBakeImageID(t *testing.T) {
 // TestBakePlan: switched on, this boot's fixes are baked and only the targets no fix of this boot has are unbaked
 // (gfx_watchdog_patch off: the graphics library); switched off, every target any fix may have is unbaked, once each.
 func TestBakePlan(t *testing.T) {
-	on := guestpatch.ForABI("x86_64", guestpatch.Options{GfxWatchdog: true, NDKTable: true})
-	bake, unbake := bakePlan("x86_64", on, true)
+	on := guestpatch.ForImage(guestpatch.ImageAPI34, "x86_64", guestpatch.Options{GfxWatchdog: true, NDKTable: true})
+	bake, unbake := bakePlan(guestpatch.ImageAPI34, "x86_64", on, true)
 	if !reflect.DeepEqual(bake, on) || len(unbake) != 0 {
 		t.Errorf("all on: bake %d, unbake %v", len(bake), unbake)
 	}
-	noWD := guestpatch.ForABI("x86_64", guestpatch.Options{NDKTable: true})
-	if _, unbake := bakePlan("", noWD, true); !reflect.DeepEqual(unbake, []string{hmfix.GuestPath}) {
+	noWD := guestpatch.ForImage(guestpatch.ImageAPI34, "x86_64", guestpatch.Options{NDKTable: true})
+	if _, unbake := bakePlan(guestpatch.ImageAPI34, "", noWD, true); !reflect.DeepEqual(unbake, []string{hmfix.GuestPath}) {
 		t.Errorf("watchdog patch off: unbake %v", unbake)
 	}
-	bake, unbake = bakePlan("x86_64", on, false)
+	bake, unbake = bakePlan(guestpatch.ImageAPI34, "x86_64", on, false)
 	if bake != nil || !reflect.DeepEqual(unbake, []string{vkfix.GuestPath, ndkfix.GuestPath, hmfix.GuestPath}) {
 		t.Errorf("switched off: bake %d, unbake %v", len(bake), unbake)
 	}
-	if bake, unbake := bakePlan("arm64-v8a", nil, true); bake != nil || unbake != nil {
+	if bake, unbake := bakePlan(guestpatch.ImageAPI34, "arm64-v8a", nil, true); bake != nil || unbake != nil {
 		t.Errorf("arm64: %v %v", bake, unbake)
 	}
 }
@@ -142,7 +142,7 @@ func TestBakeApplies(t *testing.T) {
 // unbaked otherwise (baking off, an empty list, no name that fits); nothing for an ARM64 guest.
 func TestChainSwitchPlan(t *testing.T) {
 	ark := []string{"com.hypergryph.arknights"}
-	bake, unbake := chainSwitchPlan("x86_64", bkAll, []string{"/u"}, true, ark)
+	bake, unbake := chainSwitchPlan(guestpatch.ImageAPI34, "x86_64", bkAll, []string{"/u"}, true, ark)
 	if len(bake) != len(bkAll)+1 || bake[len(bake)-1].GuestPath != chainSwitchProfile.GuestPath || !reflect.DeepEqual(unbake, []string{"/u"}) {
 		t.Errorf("on: %v %v", bake, unbake)
 	}
@@ -150,12 +150,12 @@ func TestChainSwitchPlan(t *testing.T) {
 		on    bool
 		chain []string
 	}{"off": {false, ark}, "empty": {true, nil}, "too long": {true, []string{strings.Repeat("a", directChainTargetMax+1)}}} {
-		bake, unbake := chainSwitchPlan("", bkAll, nil, c.on, c.chain)
+		bake, unbake := chainSwitchPlan(guestpatch.ImageAPI34, "", bkAll, nil, c.on, c.chain)
 		if len(bake) != len(bkAll) || !reflect.DeepEqual(unbake, []string{chainSwitchProfile.GuestPath}) {
 			t.Errorf("%s: %v %v", name, bake, unbake)
 		}
 	}
-	if bake, unbake := chainSwitchPlan("arm64-v8a", nil, nil, true, ark); bake != nil || unbake != nil {
+	if bake, unbake := chainSwitchPlan(guestpatch.ImageAPI34, "arm64-v8a", nil, nil, true, ark); bake != nil || unbake != nil {
 		t.Errorf("arm64: %v %v", bake, unbake)
 	}
 }

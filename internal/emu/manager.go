@@ -21,6 +21,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/guest"
 	"modavd/internal/host"
@@ -181,6 +182,10 @@ func isQemuName(name string) bool {
 // roots. The same-numbered instance of another root is not found: it is not ours to stop, re-register or adopt (a
 // start then fails on its busy ports).
 // Ordinary snapshot/command-line failures remain best effort; unsupported must reach the caller.
+//
+// The engine of each instance decides how it is claimed: the classic engine by its command line and then
+// adb.QemuBelongsTo, the new engine by its runtime file alone (adb.QemuBelongsToNext, ENGINE-DESIGN §7.5). The
+// command line is only read for instances whose engine needs it.
 func scanQemuOf(roots []*root.Root, indexes []int) (map[int]host.Process, error) {
 	found := map[int]host.Process{}
 	if len(indexes) == 0 || len(roots) == 0 {
@@ -197,22 +202,47 @@ func scanQemuOf(roots []*root.Root, indexes []int) (map[int]host.Process, error)
 		return nil, errs.New(errs.Unsupported, "当前平台尚不支持模拟器进程归属核验")
 	}
 	plans := make([]root.PortPlan, len(roots))
+	engines := make([]map[int]engine.Kind, len(roots))
+	known := make([]map[int]bool, len(roots))
 	for k, r := range roots {
 		plans[k] = r.Ports()
+		engines[k], known[k] = map[int]engine.Kind{}, map[int]bool{}
+		for _, i := range indexes {
+			engines[k][i], known[k][i] = engine.Of(r.InstanceMeta(i))
+		}
 	}
 	for _, p := range procs {
 		if !isQemuName(p.Name) {
 			continue
 		}
-		cmdline, err := p.CommandLine()
-		if err != nil {
-			if errs.CodeOf(err) == errs.Unsupported {
-				return nil, err
+		var cmdline []string
+		var cmdlineErr error
+		cmdlineRead := false
+		cmdlineOK := func() bool {
+			if !cmdlineRead {
+				cmdline, cmdlineErr = p.CommandLine()
+				cmdlineRead = true
 			}
-			continue
+			return cmdlineErr == nil
 		}
 		for _, i := range indexes {
 			for k, r := range roots {
+				if !known[k][i] {
+					continue // unknown engine: never claimed
+				}
+				if engines[k][i] == engine.Next {
+					if adb.QemuBelongsToNext(r, p, i) {
+						found[i] = p
+						break
+					}
+					continue
+				}
+				if !cmdlineOK() {
+					if errs.CodeOf(cmdlineErr) == errs.Unsupported {
+						return nil, cmdlineErr
+					}
+					continue
+				}
 				if cmdlineMatches(cmdline, root.AvdName(i), plans[k].Console(i)) && adb.QemuBelongsTo(r, p, i) {
 					found[i] = p
 					break
@@ -375,26 +405,46 @@ func (m *Manager) stoppedQemuPath(i int) string {
 	return filepath.Join(m.Root.AvdHome(), "."+root.AvdName(i)+".last-stop")
 }
 
-// removeLockFiles deletes the lock files, the setup marker, create's progress / cancellation files, the clock source
-// record and the boot record (after Delete); best effort.
-func (m *Manager) removeLockFiles(i int) {
-	for _, kind := range []string{"start", "boot", "stop", "watch", "logcat", "bridge", "create", "proxy", "disk", "overlay", "overlaymark", "crash-copy"} {
-		os.Remove(m.lockPath(i, kind))
+// instanceAuxPrefix is what every auxiliary file of instance i under avd\ is
+// named with: ".mas_<i>.". The trailing dot is the boundary that keeps mas_1
+// from matching mas_10 or mas_12.
+func (m *Manager) instanceAuxPrefix(i int) string {
+	return "." + root.AvdName(i) + "."
+}
+
+// removeInstanceFile removes path only when it is one of instance i's own
+// auxiliary files under avd\. A path of another instance is never removed,
+// even when a caller computes it wrong: instance numbers are prefixes of each
+// other (1 of 10 and 12).
+func (m *Manager) removeInstanceFile(i int, path string) {
+	if !strings.EqualFold(filepath.Dir(path), m.Root.AvdHome()) ||
+		!strings.HasPrefix(filepath.Base(path), m.instanceAuxPrefix(i)) {
+		return
 	}
-	os.Remove(m.stoppedQemuPath(i))
-	os.Remove(m.setupMarkerPath(i))
-	os.Remove(m.readyPath(i))
-	os.Remove(m.overlayMarkPath(i))
-	os.Remove(m.createProgressPath(i))
-	os.Remove(m.bootProgressPath(i))
-	os.Remove(m.bootHistoryPath(i))
-	os.Remove(m.lockPath(i, bridgeTaskLock))
-	os.Remove(m.lockPath(i, bridgeBootLock))
-	os.Remove(m.createCancelPath(i))
-	os.Remove(m.guestLockPath(i))
-	os.Remove(m.localeBootPath(i))
-	os.Remove(m.zoneBootPath(i))
-	os.Remove(m.clocksourcePath(i))
+	os.Remove(path)
+}
+
+// removeLockFiles deletes the lock files, the setup marker, create's progress / cancellation files, the clock source
+// record and the boot record (after Delete); best effort. Only instance i's own files go (removeInstanceFile).
+func (m *Manager) removeLockFiles(i int) {
+	for _, kind := range []string{"start", "boot", "stop", "watch", "logcat", "bridge", "create", "proxy", "disk", "overlay", "overlaymark", "crash-copy", "window"} {
+		m.removeInstanceFile(i, m.lockPath(i, kind))
+	}
+	m.removeInstanceFile(i, m.stoppedQemuPath(i))
+	m.removeInstanceFile(i, m.setupMarkerPath(i))
+	m.removeInstanceFile(i, m.windowRecordPath(i))
+	m.removeInstanceFile(i, m.readyPath(i))
+	m.removeInstanceFile(i, m.overlayMarkPath(i))
+	m.removeInstanceFile(i, m.createProgressPath(i))
+	m.removeInstanceFile(i, m.bootProgressPath(i))
+	m.removeInstanceFile(i, m.bootHistoryPath(i))
+	m.removeInstanceFile(i, m.lockPath(i, bridgeTaskLock))
+	m.removeInstanceFile(i, m.lockPath(i, bridgeBootLock))
+	m.removeInstanceFile(i, m.createCancelPath(i))
+	m.removeInstanceFile(i, m.guestLockPath(i))
+	m.removeInstanceFile(i, m.localeBootPath(i))
+	m.removeInstanceFile(i, m.zoneBootPath(i))
+	m.removeInstanceFile(i, m.clocksourcePath(i))
 	m.removeBootRecord(i)
 }
 
@@ -405,6 +455,20 @@ func (m *Manager) instance(i int) (*avd.Instance, error) {
 		return nil, errs.Newf(errs.InvalidArgument, "实例编号 %d 不可用（只能是 0–9，5 除外）", i)
 	}
 	return avd.Get(m.Root, i)
+}
+
+// engineOptions are the engines beyond the classic one that the create form may
+// offer on this host, with their options: every engine For can run here that is
+// not still behind the preview switch. Empty on a host that cannot run any of
+// them, so the classic JSON stays as it was.
+func (m *Manager) engineOptions() []EngineOption {
+	var out []EngineOption
+	for _, k := range []engine.Kind{engine.Next} {
+		if spec, ok := engine.For(k); ok && engine.Offered(spec) {
+			out = append(out, EngineOption{Kind: string(k), EngineCaps: engineCaps(k)})
+		}
+	}
+	return out
 }
 
 // RootInfo describes the root without asking any instance.
@@ -424,8 +488,18 @@ func (m *Manager) RootInfo() RootInfo {
 		PortBase:                m.Root.Ports().Base,
 		Version:                 m.Root.VersionText(),
 	}
+	// The engines the create form may offer: the new engine is open, so this is
+	// every engine this host can run (none on macOS / Linux).
+	info.Engines = m.engineOptions()
+	info.PreviewEngines = len(info.Engines) > 0
 	b, _ := m.Root.EmulatorBuild()
 	info.SetBuild(b)
+	// The new engine's version, only when it is installed: a classic root's JSON stays as it was.
+	if fi, err := os.Stat(m.Root.EngineEmulatorDir()); err == nil && fi.IsDir() {
+		info.NextVersion = m.Root.VersionTextFor(root.NextEngineName)
+		nb, _ := m.Root.EmulatorBuildFor(root.NextEngineName)
+		info.NextBuildID = nb.String()
+	}
 	return info
 }
 

@@ -7,10 +7,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/jsonord"
 	"modavd/internal/root"
@@ -60,6 +62,92 @@ func TestUpdateAppKeepalive(t *testing.T) {
 	}
 	if !m.mustInfo(t, i).Config.AppKeepalive {
 		t.Fatal("malformed keepalive switch must preserve apps")
+	}
+}
+
+// TestUpdateRefusesUnreadableEngine: the list shows an unreadable mas-avd.json
+// as classic, but a settings write reads the engine strictly: the whole request
+// is refused before anything is written.
+func TestUpdateRefusesUnreadableEngine(t *testing.T) {
+	m, _ := opsTestManager(t)
+	i := createFiles(t, m, nil)
+	breakMetadata(t, m)
+	on := true
+	_, err := m.Update(context.Background(), i, UpdateRequest{AppKeepalive: &on})
+	if errs.CodeOf(err) != errs.MetadataUnreadable ||
+		!strings.Contains(err.Error(), "读不到实例 "+strconv.Itoa(i)+" 的引擎类型，没有修改") {
+		t.Fatalf("update with unreadable metadata: %v", err)
+	}
+	if got, _ := os.ReadFile(m.Root.MetadataPath()); string(got) != `{"broken": ` {
+		t.Errorf("metadata rewritten: %q", got)
+	}
+}
+
+// TestUpdateRechecksEngineAtWrite: the entry is made to read the instance as
+// classic; the keepalive write re-reads the engine under the metadata lock,
+// sees a next instance and refuses before changing the setting.
+func TestUpdateRechecksEngineAtWrite(t *testing.T) {
+	m, _ := opsTestManager(t)
+	i := nextInstance(t, m)
+	before, err := os.ReadFile(m.Root.MetadataPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := readInstanceEngine
+	readInstanceEngine = func(*Manager, int, string) (engine.Kind, error) { return engine.Classic, nil }
+	t.Cleanup(func() { readInstanceEngine = saved })
+	on := true
+	_, err = m.Update(context.Background(), i, UpdateRequest{AppKeepalive: &on})
+	if errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "新引擎第一版不支持应用保活") {
+		t.Fatalf("keepalive written despite the engine: %v", err)
+	}
+	if after, _ := os.ReadFile(m.Root.MetadataPath()); string(after) != string(before) {
+		t.Errorf("metadata changed:\n got %s\nwant %s", after, before)
+	}
+}
+
+// TestDeleteKeepsOtherInstancesFiles: deleting one instance removes only its own auxiliary files. Instance numbers
+// are prefixes of each other (1 of 10 and 12), so the match has to end at the dot after the number.
+func TestDeleteKeepsOtherInstancesFiles(t *testing.T) {
+	saved := qemuScan
+	qemuScan = func([]int) map[int]win.Process { return map[int]win.Process{} }
+	t.Cleanup(func() { qemuScan = saved })
+	m := New(managerTestRoot(t, 1, 10, 12), nil)
+	aux := func(i int) []string {
+		return []string{
+			m.lockPath(i, "start"),
+			m.lockPath(i, "stop"),
+			m.lockPath(i, "watch"),
+			m.Root.ConfigLockPath(i),
+			m.bootRecordPath(i),
+		}
+	}
+	files := map[int][]string{}
+	for _, i := range []int{1, 10, 12} {
+		files[i] = aux(i)
+		for _, p := range files[i] {
+			writeTestFile(t, p, "")
+		}
+	}
+	if _, err := m.Delete(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range []int{10, 12} {
+		for _, p := range files[i] {
+			if !fileOrDirExists(p) {
+				t.Errorf("deleting 1 removed %d's file %s", i, filepath.Base(p))
+			}
+		}
+	}
+	for _, p := range files[1] {
+		if fileOrDirExists(p) {
+			t.Errorf("1's file left: %s", filepath.Base(p))
+		}
+	}
+	// The removal helper itself refuses another instance's path, even one computed wrong.
+	m.removeInstanceFile(1, files[10][0])
+	if !fileOrDirExists(files[10][0]) {
+		t.Error("removeInstanceFile(1, 10's start lock) removed it")
 	}
 }
 

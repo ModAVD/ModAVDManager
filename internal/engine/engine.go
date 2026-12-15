@@ -1,0 +1,317 @@
+// Package engine describes a ModAVD engine: the parts that differ between the
+// classic engine and another one. Host properties (adb name, package suffix,
+// mirror OS/arch) stay in root.Platform, and root does not depend on this
+// package. Behavior that needs avd, host or emu types lives in those packages and
+// dispatches on Kind (see emu.engineOps).
+package engine
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+
+	"modavd/internal/errs"
+	"modavd/internal/jsonord"
+	"modavd/internal/root"
+)
+
+// Kind is instances.<i>.engine (root.InstanceEngineKey). The zero value ("") is
+// the classic engine: instances made before the key existed have none.
+type Kind string
+
+const (
+	// Classic is the engine every instance without the key uses. It is also
+	// what an explicit "classic" value means, but it is never written.
+	Classic Kind = "classic"
+	// Next is the new engine. Only written as "next" (ENGINE-DESIGN §7.1).
+	Next Kind = "next"
+	// Unknown is what Of returns for a value that is there but not a string.
+	// It is not an engine: For refuses it like any other unknown value, and
+	// entry points must refuse it rather than read it as Classic, which is
+	// what no key at all means.
+	Unknown Kind = "unknown"
+)
+
+// PreviewEnv turns the entry points of engines marked PreviewOnly on when it is
+// set to anything but empty, "0", "false", "off" or "no" (ENGINE-DESIGN §7.8).
+// The server checks it on every entry (CLI, HTTP, MCP), not only the UI. No
+// engine is behind it in this version (the new engine is open); it stays for
+// the ones that will be.
+const PreviewEnv = "MODAVD_PREVIEW_ENGINES"
+
+// PreviewEnabled reports whether the preview switch is on.
+func PreviewEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(PreviewEnv))) {
+	case "", "0", "false", "off", "no":
+		return false
+	}
+	return true
+}
+
+// Offered reports whether an engine's entry points are open: every engine
+// except one still marked PreviewOnly, whose entry points need the preview
+// switch. The host check (For's ok) is separate.
+func Offered(spec Spec) bool {
+	return !spec.Features.PreviewOnly || PreviewEnabled()
+}
+
+// Parse reads an engine name from a user (a command-line flag, an HTTP body or
+// an MCP argument). "" is the classic engine, the default.
+func Parse(s string) (Kind, bool) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", string(Classic):
+		return Classic, true
+	case string(Next):
+		return Next, true
+	}
+	return "", false
+}
+
+// Of reads an instance's engine kind from its mas-avd.json entry (nil is an
+// instance without metadata). A missing or empty key is Classic. A key that is
+// there but not a string is Unknown, not Classic. ok=false is an unknown
+// engine: it must not boot, create, change settings or touch disks, while
+// list/info/delete still work and report it. A string value is returned even
+// then, so callers can name it.
+func Of(meta *jsonord.Obj) (Kind, bool) {
+	v := meta.Get(root.InstanceEngineKey)
+	if v == nil {
+		return Classic, true
+	}
+	s, ok := v.Str()
+	if !ok {
+		return Unknown, false
+	}
+	switch s {
+	case "", string(Classic):
+		return Classic, true
+	case string(Next):
+		return Next, true
+	default:
+		return Kind(s), false
+	}
+}
+
+// Spec is what differs between engines. Host properties (adb name, package
+// suffix, mirror OS/arch) remain in root.Platform.
+type Spec struct {
+	Kind Kind
+	Name string // for people: "经典引擎" / "新引擎"
+
+	// Executables, all under <sdk>\emulator\<Dir>.
+	Dir          string // "" = <sdk>\emulator
+	Launcher     string // emulator.exe
+	Qemu         string // qemu-system-x86_64.exe
+	QemuDir      string // classic "windows-x86_64" (under qemu\); the new engine's "bin" (qemu is not beside the launcher)
+	QemuHeadless string // classic only: qemu-system-x86_64-headless.exe
+
+	// AccelCheck is the hardware virtualization probe: the classic launcher's
+	// -accel-check, or the new engine's own emulator-check.exe accel.
+	AccelCheck AccelCheck
+
+	// Guest image.
+	TargetAPI   string
+	ImageSysdir string // image.sysdir.1, with the trailing separator
+	ImageName   string
+	GuestABI    string
+	GuestArch   string
+
+	// Instance files.
+	DataDisk   []string // backing image first, writable qcow2 overlay last
+	RunLockDir string   // classic: hardware-qemu.ini.lock
+	ConfigKeys map[string]string
+	// SharedOverlays are the instance's qcow2 overlays whose backing is the
+	// root's read-only system image under ImageSysdir. A copy keeps them whole,
+	// with their backing, instead of flattening them.
+	SharedOverlays []SharedOverlay
+
+	// Process environment (directories relative to <root>; empty = inherit the
+	// user's environment).
+	LocalAppDataRel string
+	AndroidTmpRel   string
+
+	// Options.
+	MemoryChoices   []int
+	DefaultMemoryMB int
+	LowRAMBelow     int // below this memory the boot gets -lowram; 0 = never
+
+	// Capabilities.
+	Window     WindowMode
+	Screenshot ScreenshotMode
+	Disk       DiskOps
+	Features   Features
+}
+
+// SharedOverlay is a qcow2 overlay whose backing is the root's read-only
+// system image (a file under ImageSysdir).
+type SharedOverlay struct {
+	Name string
+	// CheckBacking: before a copy keeps the overlay, its backing must be
+	// exactly <ImageSysdir>\<image> and that image must exist; otherwise the
+	// copy is refused. The classic engine keeps its historical behavior and
+	// does not check; the new engine's key disk is checked because a copy
+	// without its backing does not boot.
+	CheckBacking bool
+}
+
+// Shared returns the engine's shared overlay named rel (any case).
+func (s Spec) Shared(rel string) (SharedOverlay, bool) {
+	for _, o := range s.SharedOverlays {
+		if strings.EqualFold(rel, o.Name) {
+			return o, true
+		}
+	}
+	return SharedOverlay{}, false
+}
+
+// AccelCheck is an engine's hardware virtualization probe.
+type AccelCheck struct {
+	Exe  string   // program, relative to the engine directory
+	Args []string // arguments
+	// Code: the output is framed (`accel:`, a return code, the explanation,
+	// `accel`) and a non-zero return code is a failure even when the text says
+	// usable. The classic engine keeps its old reading (exit code + "usable").
+	Code bool
+}
+
+// WindowMode is where the emulator's window comes from.
+type WindowMode string
+
+const (
+	WindowEmulator WindowMode = "emulator" // classic: qemu brings its own window
+	WindowManager  WindowMode = "manager"  // the manager starts its own window program
+)
+
+// ScreenshotMode is how a screenshot is taken. Every engine uses the same
+// shared memory (ModAVD/ModAVD#576 A8); the type stays so a future engine can
+// say otherwise.
+type ScreenshotMode string
+
+const (
+	ScreenshotSharedMemory ScreenshotMode = "shm" // SHM_videmulator<console>
+)
+
+// DiskOps lists supported disk tools. Prefetch covers host disk read-ahead and guest app replay.
+type DiskOps struct{ Info, Compact, Trim, DownloadDisk, Grow, Prefetch bool }
+
+// Features are the optional integrations an engine supports.
+type Features struct {
+	Bridge, PlayStore, KernelSU bool
+	// Clone: an instance of this engine can be copied into a new one
+	// (ENGINE-DESIGN §7.13).
+	Clone           bool
+	GuestLibPatches bool
+	// AppProxy, AppKeepalive and Diagnostics: the per-app proxy, app
+	// keepalive and diagnostic logs the after-boot setup applies. The new
+	// engine's first version runs none of those steps (afterBootNext).
+	AppProxy     bool
+	AppKeepalive bool
+	Diagnostics  bool
+	// GLES32: the reported OpenGL ES version can be switched (it needs the
+	// execution bridge's writable system image).
+	GLES32      bool
+	PreviewOnly bool // the entry is hidden behind the preview switch (none in this version)
+}
+
+// RequireFeature refuses a feature the engine does not have, before any file,
+// overlay or state is touched. The engine must already be known (Spec.Kind is
+// not empty): callers check that first, so the message can name it.
+func RequireFeature(spec Spec, have bool, feature string) error {
+	if have {
+		return nil
+	}
+	return errs.Newf(errs.Unsupported, "%s第一版不支持%s", spec.Name, feature)
+}
+
+// For returns the description of kind on this host. ok=false means this host
+// cannot run it: the new engine is Windows-only in this version. The spec is
+// still returned then, so callers can name the engine in their message.
+func For(k Kind) (Spec, bool) {
+	switch k {
+	case "", Classic:
+		return classic(), true
+	case Next:
+		return next(), root.CurrentPlatform().Windows()
+	}
+	return Spec{}, false
+}
+
+func classic() Spec {
+	p := root.CurrentPlatform()
+	return Spec{
+		Kind:         Classic,
+		Name:         "经典引擎",
+		Dir:          "",
+		Launcher:     p.Emulator,
+		Qemu:         p.QEMU,
+		QemuDir:      p.QemuDir,
+		QemuHeadless: p.QEMUHeadless,
+		AccelCheck:   AccelCheck{Exe: p.Emulator, Args: []string{"-accel-check"}},
+		TargetAPI:    p.TargetAPI,
+		ImageSysdir:  p.SystemImageDir + string(filepath.Separator),
+		ImageName:    p.SystemImageName,
+		GuestABI:     p.GuestABI,
+		GuestArch:    p.GuestArch,
+		DataDisk:     []string{"userdata-qemu.img", "userdata-qemu.img.qcow2"},
+		RunLockDir:   "hardware-qemu.ini.lock",
+		SharedOverlays: []SharedOverlay{
+			{Name: "system.img.qcow2"},
+			{Name: "vendor.img.qcow2"},
+		},
+		MemoryChoices: []int{
+			3072, 4096, 5120, 6144, 8192,
+		},
+		DefaultMemoryMB: 6144,
+		Window:          WindowEmulator,
+		Screenshot:      ScreenshotSharedMemory,
+		Disk:            DiskOps{Info: true, Compact: true, Trim: true, DownloadDisk: true, Grow: true, Prefetch: true},
+		Features: Features{Bridge: true, PlayStore: true, KernelSU: true, Clone: true, GuestLibPatches: true,
+			AppProxy: true, AppKeepalive: true, Diagnostics: true, GLES32: true},
+	}
+}
+
+// next is the new engine (ENGINE-DESIGN §2.4). Its entry points are open on
+// hosts that can run it (Windows); disk tools except prefetch, bridge and
+// KernelSU are not supported in the first version.
+func next() Spec {
+	return Spec{
+		Kind:     Next,
+		Name:     "新引擎",
+		Dir:      root.NextEngineDir,
+		Launcher: root.NextEngineLauncher,
+		Qemu:     root.NextEngineQemu,
+		// The real package keeps qemu under bin\, not beside the launcher
+		// (ENGINE-DESIGN §2.4).
+		QemuDir: root.NextEngineQemuDir,
+		// The launcher has no -accel-check: the package ships a separate
+		// emulator-check.exe, whose framed output names a return code.
+		AccelCheck:  AccelCheck{Exe: root.NextEngineCheck, Args: []string{"accel"}, Code: true},
+		TargetAPI:   "android-37.0",
+		ImageSysdir: filepath.Join("system-images", "android-37.0", "google_apis", "x86_64") + string(filepath.Separator),
+		ImageName:   "系统镜像 Android 37.0 Google APIs x86_64",
+		GuestABI:    "x86_64",
+		GuestArch:   "x86_64",
+		// The engine builds the raw data disk itself (sparse) and keeps a qcow2 layer over it; encryptionkey.img.qcow2
+		// sits next to them but is not part of the data disk's host usage.
+		DataDisk:   []string{"userdata.img", "userdata.img.qcow2"},
+		ConfigKeys: map[string]string{"trampoline.force_version": "10"},
+		// The key disk sits on the root's read-only encryptionkey.img like the
+		// classic system and vendor overlays: a copy keeps it whole. It is checked
+		// first: a flattened key disk does not boot.
+		SharedOverlays: []SharedOverlay{{Name: "encryptionkey.img.qcow2", CheckBacking: true}},
+		// Per-root process directories (ENGINE-DESIGN §2.6): the new engine's
+		// exit wipes the shared discovery directory, and its launcher checks
+		// that ANDROID_TMP belongs to the current user.
+		LocalAppDataRel: filepath.Join("runtime", "next", "localappdata"),
+		AndroidTmpRel:   filepath.Join("runtime", "next", "tmp"),
+		MemoryChoices: []int{
+			3072, 4096, 6144,
+		},
+		DefaultMemoryMB: 6144,
+		LowRAMBelow:     4096,
+		Window:          WindowManager,
+		Screenshot:      ScreenshotSharedMemory,
+		Disk:            DiskOps{Prefetch: true},
+		Features:        Features{Clone: true, PlayStore: true},
+	}
+}

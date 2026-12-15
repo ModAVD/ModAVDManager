@@ -17,6 +17,7 @@ import (
 	"modavd/internal/buildinfo"
 	"modavd/internal/components"
 	"modavd/internal/emu"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/logx"
 	"modavd/internal/root"
@@ -63,6 +64,7 @@ func (s *server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		TimeZone        *string `json:"time_zone"`
 		Title           *string `json:"title"`
 		Index           *int    `json:"index"`
+		Engine          *string `json:"engine"`
 		MemoryMB        *int    `json:"memory_mb"`
 		CPU             *int    `json:"cpu"`
 		DataPartitionGB *int    `json:"data_partition_gb"`
@@ -79,6 +81,20 @@ func (s *server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		Language: body.Language, TimeZone: body.TimeZone,
 		DataPartitionGB: body.DataPartitionGB, FPS: body.FPS, Resolution: body.Resolution,
 		DPI: body.DPI, Orientation: body.Orientation}
+	if body.Engine != nil {
+		k, ok := engine.Parse(*body.Engine)
+		if !ok {
+			writeError(w, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", *body.Engine))
+			return
+		}
+		req.Engine = k
+	}
+	// The engine choice (the preview mechanism, when one is behind it, and the
+	// host) is enforced here as on the other entry points, before a job starts.
+	if _, err := avd.EngineSpec(req.Engine); err != nil {
+		writeError(w, err)
+		return
+	}
 	if body.Title != nil {
 		req.Title = *body.Title
 	}
@@ -551,6 +567,28 @@ func (s *server) handleComponents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	// ?engine=next is the new engine's component list (its launcher, the API 37
+	// image); without it the response is exactly the classic one. The preview
+	// switch is checked as on every other entry point.
+	if name := r.URL.Query().Get("engine"); name != "" {
+		k, ok := engine.Parse(name)
+		if !ok {
+			writeError(w, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", name))
+			return
+		}
+		if k == engine.Next {
+			if _, err := avd.EngineSpec(k); err != nil {
+				writeError(w, err)
+				return
+			}
+			res.Engine = string(k)
+			res.Components = toDiagComponents(emu.ComponentStatuses(s.root.EngineComponents(string(k))))
+			res.PlayStore = components.NextPlayStoreState(s.root)
+			store := playStoreComponent(res.PlayStore)
+			store.ID = root.NextPlayStoreID
+			res.Components = append(res.Components, store)
+		}
+	}
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -648,9 +686,26 @@ func (s *server) handleComponentsFetch(w http.ResponseWriter, r *http.Request) {
 		MirrorURLs    []string `json:"mirror_urls"`
 		LicenseSHA256 string   `json:"license_sha256"`
 		PlayStore     bool     `json:"play_store"` // also the optional Google Play Store
+		Engine        string   `json:"engine"`     // "" / classic: the classic table; next: the new engine's
 	}
 	if !decode(w, r, &body) {
 		return
+	}
+	engineNext := false
+	if body.Engine != "" {
+		k, ok := engine.Parse(body.Engine)
+		if !ok {
+			writeError(w, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", body.Engine))
+			return
+		}
+		if k == engine.Next {
+			// the engine choice (preview mechanism and host), before a job starts (as create --engine)
+			if _, err := avd.EngineSpec(k); err != nil {
+				writeError(w, err)
+				return
+			}
+			engineNext = true
+		}
 	}
 	if body.AcceptLicense == nil || !*body.AcceptLicense {
 		writeError(w, errs.New(errs.Usage, "补全组件必须明确同意许可协议").WithAdvice("先阅读许可协议，再发送 accept_license: true"))
@@ -673,7 +728,7 @@ func (s *server) handleComponentsFetch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	v, err := s.startRootJob(kindComponents, func(ctx context.Context, j *job, _ backend) (any, error) {
-		return s.jobDiag(j).Fetch(ctx, true, body.PlayStore, source, body.LicenseSHA256, func(p DiagProgress) { s.setDiagProgress(j, p) })
+		return s.jobDiag(j).Fetch(ctx, true, body.PlayStore, engineNext, source, body.LicenseSHA256, func(p DiagProgress) { s.setDiagProgress(j, p) })
 	})
 	s.respondJob(w)(v, err)
 }

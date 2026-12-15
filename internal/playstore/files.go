@@ -1,5 +1,5 @@
 // Package playstore prepares pinned Google Play files and supports Windows instance installation (ModAVD/ModAVD#125).
-// Host-specific component tables live in profile.go; macOS currently only prepares API35 ARM64 files. Windows instances run
+// Host-specific component tables live in profile.go; macOS currently only prepares API35 ARM64 files. Classic Windows instances run
 // Google's "Google APIs" image, which has Google Play services but no store; the store comes from Google's "Google
 // Play" image of the same release (system-images;android-34;google_apis_playstore;x86_64 r14), downloaded on the
 // user's computer like the other Google components and never shipped by ModAVD.
@@ -71,9 +71,26 @@ func ExtractedBytes() int64 {
 }
 
 // Manifest is the file list the guest script reads: "<name> <guest path> <sha256>" per line, LF.
-func Manifest() string {
+func Manifest() string { return ManifestFor(Files) }
+
+// NextFiles uses Android 17 Play files, keeping the instance's Partner Setup.
+func NextFiles() []File {
+	return []File{
+		{"Phonesky.apk", "product", "priv-app/Phonesky/Phonesky.apk", 103523344,
+			"b554391a6642098cb52dd7b631048ea2642144c6156e7e422bed1e159bb4b03a"},
+		{"com.google.android.gmssystem.prodvic.apex", "product", "apex/com.google.android.gmssystem.prodvic.apex", 152748032,
+			"3bad5bf5284ba95e2c73ffbf4462a0984a700e539a595d44f2b7d6ee720487c7"},
+		{"GoogleServicesFramework.apk", "system_ext", "priv-app/GoogleServicesFramework/GoogleServicesFramework.apk", 1124332,
+			"361bf7032e730282aec7b406697d6a01f51da11144f4455998ad070c687e1e9d"},
+		{"play_store_fsi_cert.der", "product", "etc/security/fsverity/play_store_fsi_cert.der", 1422,
+			"37aabd485044e3af6d84755268faf8392e226ca0d188be6a80335525ce0ec6ff"},
+	}
+}
+
+// ManifestFor describes exactly the files pushed for this engine.
+func ManifestFor(files []File) string {
 	s := ""
-	for _, f := range Files {
+	for _, f := range files {
 		s += f.Name + " " + path.Clean(f.Guest()) + " " + f.SHA256 + "\n"
 	}
 	return s

@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
@@ -78,7 +79,13 @@ func (m *Manager) bridgeWanted(i int, cfg *avd.Ini) bool {
 	if !bridgeGuestSupported(cfg) {
 		return false
 	}
+	// The engine's capabilities: the new engine's first version has no bridge (and
+	// an unknown engine gets none: engine.For returns empty features).
 	meta := m.Root.InstanceMeta(i)
+	kind, _ := engine.Of(meta)
+	if spec, _ := engine.For(kind); !spec.Features.Bridge {
+		return false
+	}
 	if meta == nil {
 		return true
 	}
@@ -696,16 +703,22 @@ func (m *Manager) Bridge(ctx context.Context, i int, action string) (*BridgeResu
 	if err := requireWindows(); err != nil {
 		return nil, err
 	}
+	in, err := m.instance(i)
+	if err != nil {
+		return nil, err
+	}
+	// An engine without the bridge may not write a setting or marker, let alone
+	// boot: refuse before restore / keep-current (which boot) and before
+	// install / uninstall / verify.
+	if err := requireBridgeEngine(in); err != nil {
+		return nil, err
+	}
 	if action == "restore" || action == "keep-current" {
 		r, err := m.recoverBridge(ctx, i, action == "keep-current")
 		if err != nil {
 			return nil, err
 		}
 		return &BridgeResult{Index: i, Action: action, Installed: true, Message: fmt.Sprintf("实例 %d 已开机并核对执行桥", i), Warnings: r.Warnings}, nil
-	}
-	in, err := m.instance(i)
-	if err != nil {
-		return nil, err
 	}
 	installerRecovery := action == "recover-installer" || action == keepStockInstallerAction
 	if !installerRecovery {

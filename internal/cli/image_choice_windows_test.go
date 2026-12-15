@@ -1,0 +1,190 @@
+//go:build windows
+
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"modavd/internal/components"
+	"modavd/internal/emu"
+	"modavd/internal/root"
+	"modavd/internal/testutil"
+)
+
+// components status and fetch on roots with each system image (ModAVD/ModAVD#576). The new engine is on the root, so
+// either image may meet the image item.
+
+// imageRoot is componentsRoot with the new engine (and a marker that matches) and the images the flags say.
+func imageRoot(t *testing.T, classicImg, nextImg, nextEngine bool) *root.Root {
+	t.Helper()
+	r := componentsRoot(t)
+	if nextEngine {
+		dir := r.EngineEmulatorDir()
+		layout := testutil.WriteNextEngine(t, dir, root.NextEngineLauncher, root.NextEngineQemuRel)
+		marker, err := json.Marshal(root.EngineMarker{Version: "0.50.1", BaseCommit: "0123456789abcdef",
+			SHA256: map[string]string{root.NextEngineLauncher: layout.LauncherHash, root.NextEngineQemuRel: layout.QemuHash}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, root.EngineMarkerFile), marker, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put := func(c root.SDKComponent) {
+		t.Helper()
+		for _, f := range c.StatusFiles {
+			p := filepath.Join(c.Dir(r.RuntimeSDK()), f)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if classicImg {
+		for _, c := range root.SDKComponents() {
+			if c.ID == "system-image" {
+				put(c)
+			}
+		}
+	}
+	if nextImg {
+		put(root.NextSystemImageComponent())
+	}
+	return r
+}
+
+func statusData(t *testing.T, r *root.Root) (map[string]any, string) {
+	t.Helper()
+	h := newHarness()
+	h.useRoot(r)
+	res := h.run(t, nil, "--json", "components", "status")
+	if res.code != 0 {
+		t.Fatalf("exit %d: %s %s", res.code, res.stdout, res.stderr)
+	}
+	human := h.run(t, nil, "components", "status")
+	if human.code != 0 {
+		t.Fatalf("human exit %d: %s %s", human.code, human.stdout, human.stderr)
+	}
+	return envelope(t, res.stdout)["data"].(map[string]any), human.stdout
+}
+
+// TestComponentsStatusImageChoice: where Android 14 is not installed and the new engine is usable, status lists both
+// images and which is there; the component list itself is the classic one.
+func TestComponentsStatusImageChoice(t *testing.T) {
+	t.Run("neither", func(t *testing.T) {
+		r := imageRoot(t, false, false, true)
+		data, human := statusData(t, r)
+		si, ok := data["system_image"].(map[string]any)
+		if !ok || si["choice"] != true || len(si["satisfied_by"].([]any)) != 0 {
+			t.Fatalf("system_image = %v", data["system_image"])
+		}
+		imgs := si["images"].([]any)
+		if len(imgs) != 2 || imgs[0].(map[string]any)["kind"] != "classic" || imgs[0].(map[string]any)["installed"] != false ||
+			imgs[1].(map[string]any)["kind"] != "next" || imgs[1].(map[string]any)["installed"] != false {
+			t.Fatalf("images = %v", imgs)
+		}
+		if len(data["components"].([]any)) != 6 {
+			t.Errorf("components = %v", data["components"])
+		}
+		for _, want := range []string{"系统镜像（二选一，装一种就行）：", "  ✗ " + root.SystemImageName + " 未安装", "  ✗ " + root.NextSystemImageName + " 未安装"} {
+			if !strings.Contains(human, want) {
+				t.Errorf("human output has no %q: %q", want, human)
+			}
+		}
+	})
+	t.Run("Android 17 only", func(t *testing.T) {
+		data, human := statusData(t, imageRoot(t, false, true, true))
+		si := data["system_image"].(map[string]any)
+		by := si["satisfied_by"].([]any)
+		if len(by) != 1 || by[0] != "next" {
+			t.Fatalf("satisfied_by = %v", by)
+		}
+		if !strings.Contains(human, "  ✓ "+root.NextSystemImageName+"\n") || !strings.Contains(human, "  ✗ "+root.SystemImageName+" 未安装") {
+			t.Errorf("human: %q", human)
+		}
+	})
+}
+
+// TestComponentsStatusUnchangedForAndroid14: a root that has Android 14 (with or without Android 17) prints exactly the
+// classic status: no new field, the same six components, the same lines. So does a root without the new engine,
+// whatever image it has.
+func TestComponentsStatusUnchangedForAndroid14(t *testing.T) {
+	for _, c := range []struct {
+		name                          string
+		classicImg, nextImg, engineOn bool
+	}{
+		{"Android 14 only", true, false, true},
+		{"both images", true, true, true},
+		{"no new engine, nothing", false, false, false},
+		{"no new engine, Android 14", true, false, false},
+		{"no new engine, Android 17 on disk", false, true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := imageRoot(t, c.classicImg, c.nextImg, c.engineOn)
+			data, human := statusData(t, r)
+			want := []string{"components", "play_store", "kernelsu", "root"}
+			var keys []string
+			for k := range data {
+				keys = append(keys, k)
+			}
+			if len(keys) != len(want) {
+				t.Errorf("keys = %v, want %v", keys, want)
+			}
+			if _, ok := data["system_image"]; ok {
+				t.Errorf("system_image on a root that did not have it: %v", data)
+			}
+			if !reflect.DeepEqual(data["components"], componentsAsJSON(t, emu.ComponentStatuses(r.Components()))) {
+				t.Errorf("components differ from the classic list: %v", data["components"])
+			}
+			if strings.Contains(human, "二选一") {
+				t.Errorf("human output: %q", human)
+			}
+		})
+	}
+}
+
+func componentsAsJSON(t *testing.T, comps []emu.ComponentStatus) []any {
+	t.Helper()
+	b, err := json.Marshal(comps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []any
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// TestComponentsFetchDefaultIsClassicWhateverIsInstalled: components fetch without --engine fetches the classic set on
+// every root, Android 17 only included; --engine next stays the opt-in for Android 17.
+func TestComponentsFetchDefaultIsClassicWhateverIsInstalled(t *testing.T) {
+	for _, c := range []struct {
+		name                string
+		classicImg, nextImg bool
+	}{{"neither", false, false}, {"Android 17 only", false, true}, {"Android 14 only", true, false}, {"both", true, true}} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness()
+			h.useRoot(imageRoot(t, c.classicImg, c.nextImg, true))
+			var got components.Options
+			h.fetch = func(_ context.Context, _ *root.Root, o components.Options) (*components.Result, error) {
+				got = o
+				return &components.Result{}, nil
+			}
+			if res := h.run(t, nil, "--quiet", "components", "fetch", "--accept-license"); res.code != 0 || got.EngineNext {
+				t.Fatalf("default fetch: exit %d, %+v, %q", res.code, got, res.stderr)
+			}
+			if res := h.run(t, nil, "--quiet", "components", "fetch", "--engine", "next", "--accept-license"); res.code != 0 || !got.EngineNext {
+				t.Fatalf("--engine next: exit %d, %+v, %q", res.code, got, res.stderr)
+			}
+		})
+	}
+}

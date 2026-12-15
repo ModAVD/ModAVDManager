@@ -27,6 +27,7 @@ import (
 	"modavd/internal/bosskey"
 	"modavd/internal/emu"
 	"modavd/internal/errs"
+	"modavd/internal/gamesource"
 	"modavd/internal/logx"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
@@ -46,14 +47,28 @@ type fake struct {
 	deleted    []int
 	starts     []emu.StartOptions
 	stops      []emu.StopOptions
-	shells     []string
-	shellCode  int
-	shellOut   string
-	shellErr   error
-	installs   []fakeInstall
-	disk       []string      // "info 3", "trim 3", "compact 3" in call order
-	diskErr    error         // returned by every disk call when set
-	diskGate   chan struct{} // DiskCompact waits here when set
+	// imports: the sources of the import requests that reached the back end
+	imports []gamesource.Source
+	// importProgress: what ImportGames reports before it returns; importGate, when set, holds it there until it is closed
+	importProgress []emu.Progress
+	importGate     chan struct{}
+	// estimates: the requests of the import dialog's time estimate ("source target bytes apps")
+	estimates []string
+	// estimateGate, when set, holds an estimate until it is closed or the request is given up
+	estimateGate     chan struct{}
+	estimateCanceled int // estimates whose request was given up while they waited
+	// browseEnds: the sources the page said it stopped browsing
+	browseEnds []gamesource.Source
+	// sourceCalls: "players T", "apps S T" and "files S T" of the import dialog's source requests (T the target, -1 = none)
+	sourceCalls []string
+	shells      []string
+	shellCode   int
+	shellOut    string
+	shellErr    error
+	installs    []fakeInstall
+	disk        []string      // "info 3", "trim 3", "compact 3" in call order
+	diskErr     error         // returned by every disk call when set
+	diskGate    chan struct{} // DiskCompact waits here when set
 
 	// the per-app proxy: AppProxy answers proxy[i] (a fresh unset one when missing); SetAppProxy records the change,
 	// applies it to proxy[i] and answers with proxyApplied ("next_boot" when "")
@@ -70,6 +85,7 @@ type fake struct {
 	startGate    chan struct{} // Start waits here (after its first progress) when set
 	stopGate     chan struct{}
 	stopErr      error // Stop fails with it (after its gate)
+	cloneErr     error // Clone fails with it when set
 
 	// boss keys: BossKeyTargets answers bossTargets / bossErr; ToggleBossKey and ShowHiddenWindows are recorded
 	bossTargets []emu.BossKeyTarget
@@ -283,6 +299,12 @@ func (b fakeBackend) Delete(ctx context.Context, i int) (*emu.DeleteResult, erro
 
 // Clone copies a fake instance to the next free index (2 up); the copy has the request's title.
 func (b fakeBackend) Clone(ctx context.Context, i int, req emu.CloneRequest) (*emu.CloneResult, error) {
+	b.f.mu.Lock()
+	cloneErr := b.f.cloneErr
+	b.f.mu.Unlock()
+	if cloneErr != nil {
+		return nil, cloneErr
+	}
 	if _, ok := b.f.get(i); !ok {
 		return nil, errs.Newf(errs.NotFound, "ModAVD 实例 %d 不存在", i)
 	}

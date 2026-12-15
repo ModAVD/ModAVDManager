@@ -13,6 +13,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/guest"
 	"modavd/internal/guestpatch"
 	"modavd/internal/host"
@@ -25,10 +26,45 @@ const (
 	frameworkBackTimeout  = 120 * time.Second
 )
 
-// guestLibFixes uses the instance's configured ABI, never the host OS. The instance was read successfully by the
-// start path, so use that snapshot instead of opening config.ini a second time; a missing abi.type is the legacy
-// x86_64 default used by the manager's bridge support checks. settings (the instance's modavd.toml) leaves out the
-// patches switched off there.
+// guestImageOf names the guest image an instance runs (guestpatch.Image): its Android release from config.ini's
+// target (or image.sysdir.1), and when config has neither, its engine's image. API 34 and API 37 are both x86_64 but
+// have different libraries, so guest patches are selected by image, not by ABI alone.
+func guestImageOf(inst *avd.Instance) guestpatch.Image {
+	if inst == nil {
+		return guestpatch.ImageUnknown
+	}
+	var target, sysdir string
+	if inst.Config != nil {
+		target = inst.Config.Value("target")
+		sysdir = inst.Config.Value("image.sysdir.1")
+	}
+	// target first, then the image directory it names (a path, so matched anywhere in it)
+	for _, s := range []string{target, sysdir} {
+		switch {
+		case strings.Contains(s, "android-37"):
+			return guestpatch.ImageAPI37
+		case strings.Contains(s, "android-35"):
+			return guestpatch.ImageAPI35
+		case strings.Contains(s, "android-34"):
+			return guestpatch.ImageAPI34
+		}
+	}
+	switch inst.Engine {
+	case engine.Next:
+		return guestpatch.ImageAPI37
+	case "", engine.Classic:
+		return guestpatch.ImageAPI34
+	}
+	return guestpatch.ImageUnknown
+}
+
+// guestLibFixes uses the instance's configured image and ABI, never the host OS. The instance was read successfully
+// by the start path, so use that snapshot instead of opening config.ini a second time; a missing abi.type is the
+// legacy x86_64 default used by the manager's bridge support checks. settings (the instance's modavd.toml) leaves out
+// the patches switched off there.
+//
+// The API 37 image has no libfix.sh patch: its guest patch is the linker64 symbol-name alias (guestlinker.go), so
+// this returns no profiles and no error for it.
 func (m *Manager) guestLibFixes(inst *avd.Instance, settings instsettings.Settings) ([]guestpatch.Profile, error) {
 	if inst == nil || inst.Config == nil {
 		return nil, fmt.Errorf("读取实例客体架构: 实例配置为空")
@@ -37,13 +73,17 @@ func (m *Manager) guestLibFixes(inst *avd.Instance, settings instsettings.Settin
 	if abi == "" {
 		abi = "x86_64"
 	}
-	profiles := guestpatch.ForABI(abi, guestPatchOptions(settings))
+	image := guestImageOf(inst)
+	profiles := guestpatch.ForImage(image, abi, guestPatchOptions(settings))
 	if len(profiles) == 0 {
+		if image == guestpatch.ImageAPI37 {
+			return nil, nil
+		}
 		if abi == "arm64-v8a" {
 			return nil, fmt.Errorf("ARM64 客体直接跑 ARM 代码，没有 ARM 转译层；API35 的 Vulkan 补丁也尚未验收，保留镜像原库，" +
 				"不套用 API34 补丁，也不挂载或重启 zygote")
 		}
-		return nil, fmt.Errorf("客体架构 %q 没有适用的客体库补丁", abi)
+		return nil, fmt.Errorf("客体镜像 %q（架构 %q）没有适用的客体库补丁", image, abi)
 	}
 	return profiles, nil
 }
@@ -109,6 +149,9 @@ func (m *Manager) ensureGuestFixes(ctx context.Context, inst *avd.Instance, sett
 		m.Log.Warnf("实例 %d 客体库补丁未执行: %v", i, err)
 		return false, false
 	}
+	if len(profiles) == 0 {
+		return false, false // this image has no libfix.sh patch (API 37: guestlinker.go)
+	}
 	m.logGuestPatchSwitches(i, settings)
 	if mode == setupAdopted {
 		res := m.shell(ctx, i, guestFixCheckScript(profiles), 0)
@@ -154,6 +197,9 @@ func (m *Manager) earlyGuestFixes(ctx context.Context, inst *avd.Instance, setti
 	profiles, err := m.guestLibFixes(inst, settings)
 	if err != nil {
 		return true, false // afterBoot's step says why
+	}
+	if len(profiles) == 0 {
+		return true, false // this image has no libfix.sh patch (API 37: guestlinker.go)
 	}
 	state, ok := earlyBootState(m.shell(ctx, i, earlyBootProbe, statusAdbTimeout))
 	switch {

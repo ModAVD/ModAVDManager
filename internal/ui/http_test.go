@@ -233,6 +233,22 @@ func TestCreateUpdateDelete(t *testing.T) {
 	expectError(t, h.do("DELETE", "/api/instances/2?confirm=1", nil), 404, errs.NotFound)
 }
 
+// TestCloneUnsupported: a clone the engine refuses (the new engine's first
+// version) is a job that fails with the reason; nothing is copied.
+func TestCloneUnsupported(t *testing.T) {
+	h := newHarness(t, nil)
+	h.f.mu.Lock()
+	h.f.cloneErr = errs.New(errs.Unsupported, "新引擎第一版不支持复制实例")
+	h.f.mu.Unlock()
+	var v jobView
+	expect(t, h.do("POST", "/api/instances/3/clone", "{}"), http.StatusAccepted, &v)
+	done := h.waitJob(v.ID, stateIs(stateFailed))
+	if done.Error == nil || done.Error.Code != errs.Unsupported ||
+		!strings.Contains(done.Error.Message, "新引擎第一版不支持复制实例") {
+		t.Fatalf("failed clone job %+v", done)
+	}
+}
+
 var testWeb = fstest.MapFS{
 	"index.html":      {Data: []byte("<!doctype html><title>t</title>")},
 	"app.js":          {Data: []byte("export {}")},

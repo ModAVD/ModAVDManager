@@ -137,6 +137,8 @@ type jobProgress struct {
 	Total     int     `json:"total"`
 	Speed     float64 `json:"speed,omitempty"`
 	Remaining float64 `json:"remaining,omitempty"`
+	// Estimate: the seconds a game import is expected to take, on its estimate step (before the bytes move).
+	Estimate int `json:"estimate,omitempty"`
 }
 
 // jobView is the Job of API.md.
@@ -444,7 +446,6 @@ func (s *server) finishJob(ctx context.Context, j *job, res any, err error) {
 	switch {
 	case err == nil:
 		v.State = stateDone
-		v.Result = res
 	case errs.CodeOf(err) == errs.Canceled:
 		v.State = stateCanceled
 		// A manual cancellation only stops waiting. A stop request must
@@ -454,6 +455,11 @@ func (s *server) finishJob(ctx context.Context, j *job, res any, err error) {
 		}
 	default:
 		v.State = stateFailed
+	}
+	// A canceled or failed job can still have a partial result (the apps
+	// that were already imported): keep it, the page shows what is there.
+	if res != nil {
+		v.Result = res
 	}
 	v.Error = newErrorBody(err)
 	view := j.snapshot()
@@ -517,7 +523,7 @@ func (s *server) setDiagProgress(j *job, p DiagProgress) {
 // progressFn forwards emu's start progress into the job.
 func (s *server) progressFn(j *job) func(emu.Progress) {
 	return func(p emu.Progress) {
-		s.setProgress(j, jobProgress{Step: p.Step, Message: p.Message, Done: p.Done, Total: p.Total})
+		s.setProgress(j, jobProgress{Step: p.Step, Message: p.Line(), Done: p.Done, Total: p.Total, Speed: p.Speed, Remaining: p.Remaining, Estimate: p.Estimate})
 	}
 }
 

@@ -10,7 +10,6 @@ import (
 )
 
 var (
-	darwinSecrets    = regexp.MustCompile(`(?i)token|password|passwd|secret|credential|authorization|cookie|api.?key|adbkey|private.?key|cdk|account|username|email|login|access.?key|(?:^|\W)(?:key|user|uid|serial|device.?id)\s*[:=]|账号|账户|密码|口令|兑换码|密钥|用户名|手机号`)
 	darwinURL        = regexp.MustCompile(`(?i)https?://[^\s<>"']+`)
 	darwinEmail      = regexp.MustCompile(`[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}`)
 	darwinQuotedPath = regexp.MustCompile(`"(?:/|[A-Za-z]:[\\/])[^"\r\n]*"|'(?:/|[A-Za-z]:[\\/])[^'\r\n]*'`)
@@ -32,7 +31,7 @@ func darwinSanitizer(rootDir string) func(string) string {
 	return func(text string) string {
 		var result []string
 		for _, line := range strings.Split(strings.ToValidUTF8(text, "�"), "\n") {
-			if darwinSecrets.MatchString(line) {
+			if reportSecrets.MatchString(line) {
 				result = append(result, "[含账号或凭据字段的整行已移除]")
 				continue
 			}

@@ -102,9 +102,9 @@ func libFixBakeCommand(remote, image string, profiles []guestpatch.Profile, unba
 }
 
 // bakePlan is what one boot does about the overlay: the profiles to bake and the targets to unbake. profiles are this
-// boot's fixes (guestLibFixes); every target any fix of the ABI may have is unbaked when baking is switched off, the
-// ones no fix of this boot has otherwise.
-func bakePlan(abi string, profiles []guestpatch.Profile, on bool) (bake []guestpatch.Profile, unbake []string) {
+// boot's fixes (guestLibFixes); every target any fix of the image and ABI may have is unbaked when baking is switched
+// off, the ones no fix of this boot has otherwise.
+func bakePlan(image guestpatch.Image, abi string, profiles []guestpatch.Profile, on bool) (bake []guestpatch.Profile, unbake []string) {
 	used := map[string]bool{}
 	if on {
 		bake = profiles
@@ -113,7 +113,7 @@ func bakePlan(abi string, profiles []guestpatch.Profile, on bool) (bake []guestp
 		}
 	}
 	seen := map[string]bool{}
-	for _, p := range guestpatch.AllForABI(abi) {
+	for _, p := range guestpatch.AllForImage(image, abi) {
 		if !used[p.GuestPath] && !seen[p.GuestPath] {
 			seen[p.GuestPath] = true
 			unbake = append(unbake, p.GuestPath)
@@ -129,6 +129,7 @@ const chainSwitchRC = "# ModAVD: the master switch of direct chaining, set befor
 
 var chainSwitchProfile = guestpatch.Profile{
 	Name:       "转译层直接链接总开关（开机脚本）",
+	Image:      guestpatch.ImageAPI34,
 	GuestPath:  "/system/etc/init/modavd-chain.rc",
 	CachePath:  "/data/local/tmp/modavd-chain.rc",
 	OrigSHA256: "-",
@@ -136,9 +137,9 @@ var chainSwitchProfile = guestpatch.Profile{
 }
 
 // chainSwitchPlan adds direct chaining's switch to bakePlan's result: baked with the fixes while ndk_direct_chain has a
-// target that fits, unbaked otherwise. Nothing for a guest without the translation layer (ARM64).
-func chainSwitchPlan(abi string, bake []guestpatch.Profile, unbake []string, on bool, chain []string) ([]guestpatch.Profile, []string) {
-	if len(guestpatch.AllForABI(abi)) == 0 {
+// target that fits, unbaked otherwise. Nothing for a guest without the translation layer (ARM64, API 37).
+func chainSwitchPlan(image guestpatch.Image, abi string, bake []guestpatch.Profile, unbake []string, on bool, chain []string) ([]guestpatch.Profile, []string) {
+	if len(guestpatch.AllForImage(image, abi)) == 0 {
 		return bake, unbake
 	}
 	if target, _, _ := directChainTargets(chain); on && target != "" {
@@ -166,21 +167,21 @@ func (m *Manager) bakeGuestFixes(ctx context.Context, inst *avd.Instance, settin
 		return // the fix step said why
 	}
 	i := inst.Index
-	m.bakeWith(i, inst.Dir, inst.Config.Value("abi.type"), profiles, settings,
+	m.bakeWith(i, inst.Dir, guestImageOf(inst), inst.Config.Value("abi.type"), profiles, settings,
 		func() (string, bool) { return m.pushGuestScript(ctx, i, guest.LibFix) }, m.guestIO(ctx, i).shell)
 }
 
 // bakeApplies: the boot is no plain adopt, and the instance boots with a writable system image.
 func bakeApplies(mode bootSetup, dir string) bool { return mode != setupAdopted && bakeWritable(dir) }
 
-// bakeWith is bakeGuestFixes for the instance i in dir (ABI abi, this boot's fixes profiles) with its guest I/O: push
-// puts libfix.sh into the guest, shell runs a command there.
-func (m *Manager) bakeWith(i int, dir, abi string, profiles []guestpatch.Profile, settings instsettings.Settings,
-	push func() (string, bool), shell func(string, time.Duration) adb.Result) {
-	image := bakeImageID(dir)
-	bake, unbake := bakePlan(abi, profiles, settings.BakeLibPatches)
-	bake, unbake = chainSwitchPlan(abi, bake, unbake, settings.BakeLibPatches, settings.NDKDirectChain)
-	if image == "" {
+// bakeWith is bakeGuestFixes for the instance i in dir (guest image image, ABI abi, this boot's fixes profiles) with
+// its guest I/O: push puts libfix.sh into the guest, shell runs a command there.
+func (m *Manager) bakeWith(i int, dir string, image guestpatch.Image, abi string, profiles []guestpatch.Profile,
+	settings instsettings.Settings, push func() (string, bool), shell func(string, time.Duration) adb.Result) {
+	imageID := bakeImageID(dir)
+	bake, unbake := bakePlan(image, abi, profiles, settings.BakeLibPatches)
+	bake, unbake = chainSwitchPlan(image, abi, bake, unbake, settings.BakeLibPatches, settings.NDKDirectChain)
+	if imageID == "" {
 		if bake != nil {
 			m.Log.Infof("实例 %d 客体库补丁不写进覆盖层: 没有系统镜像的核对记录（%s），每次开机照旧挂", i, bridgeBackingFile)
 		}
@@ -203,7 +204,7 @@ func (m *Manager) bakeWith(i int, dir, abi string, profiles []guestpatch.Profile
 	if !ok {
 		return
 	}
-	cmd := libFixBakeCommand(remote, image, bake, unbake)
+	cmd := libFixBakeCommand(remote, imageID, bake, unbake)
 	for _, p := range bake {
 		if p.GuestPath == chainSwitchProfile.GuestPath {
 			cmd = chainSwitchWrite() + "; " + cmd

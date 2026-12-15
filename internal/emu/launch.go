@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"modavd/internal/adb"
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
@@ -116,9 +116,11 @@ func skipBootAnim(headless, bootCover bool) bool { return headless || bootCover 
 // launchOptions are the per-boot choices of buildLaunchArgs. The zero value is a windowed boot without sound or
 // screenshot folder.
 type launchOptions struct {
-	headless bool   // no window
-	sound    bool   // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
-	savePath string // -save-path; "" leaves it out
+	writableSystem bool   // next only, selected by its own boot marker
+	headless       bool   // no window
+	sound          bool   // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
+	savePath       string // -save-path; "" leaves it out
+	gpuMode        string // config.ini hw.gpu.mode; only the new engine reads it (nextGPU)
 }
 
 // tscNoWatchdogArgs keeps the guest on the TSC clocksource for the whole run (ModAVD/ModAVD#110). WHPX gives the
@@ -134,6 +136,7 @@ var tscNoWatchdogArgs = []string{"-append", "tsc=nowatchdog"}
 
 // launchPlan is what prepareLaunch settled before emulator.exe is started.
 type launchPlan struct {
+	engine   engine.Kind
 	args     []string
 	env      []string // added to emulatorEnv: KeepGuestTimeZoneEnv (regionalLaunch), modavd.toml's (EmulatorEnv), the keymap's
 	logPath  string
@@ -145,6 +148,14 @@ type launchPlan struct {
 func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, settings instsettings.Settings, window bool,
 	kernelSURamdisk ...string) (*launchPlan, error) {
 	i := inst.Index
+	// One strict engine read for the whole boot path: an unknown engine is
+	// refused before ports, files, overlays or state are touched, and every
+	// step below uses this result instead of judging inst.Engine again.
+	spec, err := strictEngine(inst)
+	if err != nil {
+		return nil, err
+	}
+	k := spec.Kind
 	// mas-avd.json's portBase and adb server ports (root.CheckPorts): nothing is started on ports that are not this
 	// root's to use. Every boot comes through here: start, create's setup, the bridge's cold boot.
 	if err := m.Root.CheckPorts(); err != nil {
@@ -153,8 +164,8 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 	if err := m.prepareBridgeBackings(ctx, inst); err != nil {
 		return nil, err
 	}
-	if missing := m.Root.Missing(); len(missing) > 0 {
-		return nil, m.Root.MissingError(missing)
+	if missing := missingFor(m.Root, k); len(missing) > 0 {
+		return nil, m.Root.MissingErrorFor(string(k), missing)
 	}
 	ports := m.Root.Ports()
 	// The same-numbered instance of another root without a port plan of its own (production D:\ModAVD next to a test
@@ -163,7 +174,7 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 	if p, where, found := m.otherRootInstance(ports, i); found {
 		return nil, otherRootBusy(i, p, where)
 	}
-	if err := m.precheckBeforeLaunch(ctx); err != nil {
+	if err := m.precheckBeforeLaunch(ctx, k); err != nil {
 		return nil, err
 	}
 	// 自动扩盘: an automatic data disk below the automatic size is raised now, the emulator grows the disk at this
@@ -183,6 +194,13 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, settings instsettings.Settings, memoryMB int, window bool,
 	kernelSURamdisk ...string) (*launchPlan, error) {
 	i := inst.Index
+	// The strict engine read again: callers outside prepareLaunch (tests, the
+	// bridge's own plan) must not be able to launch an unknown engine either.
+	spec, err := strictEngine(inst)
+	if err != nil {
+		return nil, err
+	}
+	k := spec.Kind
 	port := m.Root.Ports().Console(i)
 	busy, err := host.BusyPorts([]int{port, port + 1, port + 2})
 	if err != nil {
@@ -233,17 +251,33 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	if _, err := avd.ApplySound(m.Root, i, sound); err != nil {
 		m.Log.Warnf("实例 %d 的声音设置没能写进 config.ini，这次照样按开机参数开机: %v", i, err)
 	}
-	args := buildLaunchArgs(inst.Name, port, memoryMB,
-		launchOptions{headless: headless, sound: sound, savePath: m.screenshotSavePath()}, m.syncIOQemuArgs(inst, settings)...)
+	o := launchOptions{headless: headless, sound: sound, savePath: m.screenshotSavePath(),
+		gpuMode: inst.Config.Value("hw.gpu.mode")}
+	args, err := launchArgsFor(k, inst, port, memoryMB, o, m.qemuPassthroughArgs(k, inst, settings)...)
+	if err != nil {
+		return nil, err
+	}
+	// Both engines get regionalLaunch: it writes this boot's language/time-zone
+	// receipts, which the after-boot setup consumes (applyRegional, applyZoneOnce),
+	// and returns the -timezone argument. The classic engine's regional and
+	// KernelSU arguments go before -qemu. The new engine has no -qemu (its own
+	// passthrough is empty in the first version): -timezone is one of its own
+	// options and is appended.
 	regionalArgs, regionalEnv, err := m.regionalLaunch(i)
 	if err != nil {
 		return nil, err
 	}
-	args = slices.Insert(args, slices.Index(args, "-qemu"), regionalArgs...)
-	if len(kernelSURamdisk) > 0 && kernelSURamdisk[0] != "" {
-		args = slices.Insert(args, slices.Index(args, "-qemu"), "-ramdisk", kernelSURamdisk[0])
-	} else if ksuArgs := m.kernelSULaunchArgsFor(inst); len(ksuArgs) > 0 {
-		args = slices.Insert(args, slices.Index(args, "-qemu"), ksuArgs...)
+	if k != engine.Next {
+		if at := slices.Index(args, "-qemu"); at >= 0 {
+			args = slices.Insert(args, at, regionalArgs...)
+			if len(kernelSURamdisk) > 0 && kernelSURamdisk[0] != "" {
+				args = slices.Insert(args, slices.Index(args, "-qemu"), "-ramdisk", kernelSURamdisk[0])
+			} else if ksuArgs := m.kernelSULaunchArgsFor(inst); len(ksuArgs) > 0 {
+				args = slices.Insert(args, slices.Index(args, "-qemu"), ksuArgs...)
+			}
+		}
+	} else {
+		args = append(args, regionalArgs...)
 	}
 	m.pruneLogs(i)
 	logPath, err := emulatorLogPath(m.Root.LogsDir(), inst.Name)
@@ -270,16 +304,56 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 		card = "不带声卡（声音只在带窗口时开启）"
 	}
 	// whpx_kernel_irqchip of modavd.toml (ModAVD/ModAVD#487, #491); ANDROID_EMU_WHPX_KERNEL_IRQCHIP set in modavd's own
-	// environment is inherited as it is and adds nothing here
-	settingsEnv := settings.EmulatorEnv(root.CurrentPlatform().Windows())
+	// environment is inherited as it is and adds nothing here. It is a classic qemu setting.
+	var settingsEnv []string
+	if k != engine.Next {
+		settingsEnv = settings.EmulatorEnv(root.CurrentPlatform().Windows())
+	}
 	extra := ""
 	if added := append(slices.Clone(regionalEnv), settingsEnv...); len(added) > 0 {
 		extra = "，" + strings.Join(added, "，")
 	}
-	m.Log.Infof("启动 ModAVD 实例 %d（%s，%dp %d Hz，%d MB / %s 核，%s%s，ANDROID_EMU_VK_HIDE_REBAR=%s%s）: emulator %s",
-		i, mode, inst.Resolution(), inst.FPS(), memoryMB, cpu, balloon, card, hideRebar, extra, strings.Join(args, " "))
+	if k == engine.Next {
+		// The new engine has no balloon and gets none of the classic sound/display switches: say only what it is
+		// really passed (it always runs without a window; the manager opens its own).
+		audio := "带声卡"
+		if !sound {
+			audio = "不带声卡（-no-audio）"
+		}
+		m.Log.Infof("启动 ModAVD 实例 %d（新引擎，无头（-no-window），%d MB / %s 核，%s，ANDROID_EMU_VK_HIDE_REBAR=%s）: emulator %s",
+			i, memoryMB, cpu, audio, hideRebar, strings.Join(args, " "))
+	} else {
+		m.Log.Infof("启动 ModAVD 实例 %d（%s，%dp %d Hz，%d MB / %s 核，%s%s，ANDROID_EMU_VK_HIDE_REBAR=%s%s）: emulator %s",
+			i, mode, inst.Resolution(), inst.FPS(), memoryMB, cpu, balloon, card, hideRebar, extra, strings.Join(args, " "))
+	}
 	env := append(regionalEnv, settingsEnv...)
-	return &launchPlan{args: args, env: env, logPath: logPath, memoryMB: memoryMB}, nil
+	return &launchPlan{engine: k, args: args, env: env, logPath: logPath, memoryMB: memoryMB}, nil
+}
+
+// qemuPassthroughArgs is the per-engine place for arguments after -qemu. The
+// new engine's first version passes nothing through; the classic engine keeps
+// its synchronous-I/O globals and the ACPI idle table. k comes from
+// strictEngine, so an unknown engine never reaches the classic branch.
+func (m *Manager) qemuPassthroughArgs(k engine.Kind, inst *avd.Instance, settings instsettings.Settings) []string {
+	if k == engine.Next {
+		return nil
+	}
+	return m.syncIOQemuArgs(inst, settings)
+}
+
+// launchArgsFor is the per-engine dispatcher: the classic branch calls
+// buildLaunchArgs unchanged, the new engine builds its list in launch_next.go.
+// k comes from strictEngine; opsFor still keeps its nil check for the day a
+// known engine has no ops yet.
+func launchArgsFor(k engine.Kind, inst *avd.Instance, console, memoryMB int, o launchOptions, qemuExtra ...string) ([]string, error) {
+	ops := opsFor(k)
+	if ops == nil {
+		return nil, errs.Newf(errs.Unsupported, "实例 %d 用的是未知引擎 %q，不能开机", inst.Index, k)
+	}
+	if k == engine.Next {
+		o.writableSystem = regularFile(nextWritableMarker(inst.Dir))
+	}
+	return ops.LaunchArgs(inst.Name, console, memoryMB, o, qemuExtra...)
 }
 
 // otherRootInstance is the process listening on one of instance i's ports in plan (console, adb, gRPC) when it is the
@@ -308,8 +382,9 @@ func (m *Manager) otherRootInstance(plan root.PortPlan, i int) (p host.Process, 
 		if err != nil {
 			continue
 		}
-		if otherRootQemu(q, cmdline, i, console, func(q host.Process) bool { return adb.QemuBelongsTo(m.Root, q, i) }) {
-			return q, qemuWhere(runtimeAvdDir(adb.EmulatorDiscoveryDir(), q), cmdline), true
+		if otherRootQemu(q, cmdline, i, console, func(q host.Process) bool { return claimProcess(m.Root, i, q) }) {
+			kind, _ := instanceEngine(m.Root, i)
+			return q, qemuWhere(runtimeAvdDir(discoveryDirFor(m.Root, kind), q), cmdline), true
 		}
 	}
 	return host.Process{}, "", false
@@ -399,10 +474,14 @@ func (m *Manager) startEmulator(ctx context.Context, i int, plan *launchPlan, ne
 		}
 		env = append(env, keymapLaunchEnv(m.Root, i, attach)...)
 	}
-	exe := m.Root.EmulatorExe()
+	exe := launcherExe(m.Root, plan.engine)
+	env, err := m.emulatorEnv(plan.engine, i, cache, env...)
+	if err != nil {
+		return host.Process{}, err
+	}
 	options := host.StartOptions{
 		Dir:        filepath.Dir(exe),
-		Env:        m.emulatorEnv(i, cache, env...),
+		Env:        env,
 		OutputPath: plan.logPath,
 	}
 	// Lock acquisition and reading the selected keymap can both take time.
@@ -415,7 +494,7 @@ func (m *Manager) startEmulator(ctx context.Context, i int, plan *launchPlan, ne
 	p, err := spawn(exe, plan.args, options)
 	if err != nil {
 		return host.Process{}, errs.Wrap(errs.LaunchFailed, err,
-			fmt.Sprintf("ModAVD 实例 %d 启动失败（%s 没能运行）: %v", i, root.CurrentPlatform().Emulator, err))
+			fmt.Sprintf("ModAVD 实例 %d 启动失败（%s 没能运行）: %v", i, filepath.Base(exe), err))
 	}
 	return p, nil
 }
@@ -433,7 +512,10 @@ func (m *Manager) startEmulator(ctx context.Context, i int, plan *launchPlan, ne
 //
 // extra is the launch's own (launchPlan.env, regionalLaunch). KeepGuestTimeZoneEnv is never inherited: only
 // regionalLaunch decides it, so a boot that has to set the time zone does not get it from modavd's own environment.
-func (m *Manager) emulatorEnv(i int, shaderCache string, extra ...string) []string {
+//
+// The new engine also gets its per-root LOCALAPPDATA and ANDROID_TMP (see the branch below); the classic engine gets
+// neither, so its environment is exactly what it was.
+func (m *Manager) emulatorEnv(k engine.Kind, i int, shaderCache string, extra ...string) ([]string, error) {
 	env := slices.DeleteFunc(m.ADB.Env(), func(kv string) bool {
 		key, _, _ := strings.Cut(kv, "=")
 		return strings.EqualFold(key, KeepGuestTimeZoneEnv) || strings.HasPrefix(strings.ToUpper(key), "MODAVD_KEYMAP_")
@@ -446,7 +528,42 @@ func (m *Manager) emulatorEnv(i int, shaderCache string, extra ...string) []stri
 	// AUTO-MAS through the CLI); it is read when the emulator starts (ModAVD/ModAVD#386).
 	env = append(env, "MODAVD_CLI="+exe,
 		root.EnvRoot+"="+m.Root.Dir, "MODAVD_INSTANCE_INDEX="+strconv.Itoa(i), theme.Env())
-	return append(env, extra...)
+	if k != engine.Next {
+		// The classic engine's environment is unchanged.
+		return append(env, extra...), nil
+	}
+	// The new engine wipes the shared discovery directory of other instances when
+	// it exits, so each root gets its own LOCALAPPDATA; its launcher also checks
+	// that ANDROID_TMP belongs to the current user. TEMP and TMP stay as they are.
+	local, tmp := nextEngineEnvDirs(m.Root)
+	for _, dir := range []string{local, tmp} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("建新引擎的进程目录 %s 失败: %v", dir, err))
+		}
+	}
+	env = append(env, extra...)
+	// The new engine starts crashpad_handler.exe at every launch; crash reporting is off (as in the manual
+	// on-machine tests). The classic engine's environment is unchanged.
+	// LOGNAME and HOSTNAME: the engine appends " <user>@<host>" to the adb public key it writes into the guest's
+	// bootconfig, taking the first set of LOGNAME/USER/USERNAME and HOSTNAME/COMPUTERNAME. A user or computer name
+	// that is not ASCII is a non-printable byte to the kernel's bootconfig parser: the whole bootconfig is dropped,
+	// first-stage init finds no fstab and the kernel panics a second into boot (WHPX "Unexpected VP exit code 4",
+	// seen on a user's machine 12-15). The two Windows does not set themselves come first in the engine's lookup;
+	// the comment is only a label, adb authorizes by the key.
+	return append(env, "LOCALAPPDATA="+local, "ANDROID_TMP="+tmp, "ANDROID_EMU_ENABLE_CRASH_REPORTING=0",
+		"LOGNAME="+nextKeyLabel, "HOSTNAME="+nextKeyLabel), nil
+}
+
+// nextKeyLabel is the ASCII user and host name the new engine puts after the adb public key (see emulatorEnv).
+const nextKeyLabel = "modavd"
+
+// nextEngineEnvDirs are the per-root process directories of the new engine
+// (ENGINE-DESIGN §2.6, names for the maintainer to confirm): LOCALAPPDATA is
+// private to the root, ANDROID_TMP is a directory the current user owns. All
+// new-engine instances of one root share them.
+func nextEngineEnvDirs(r *root.Root) (localAppData, androidTmp string) {
+	spec, _ := engine.For(engine.Next)
+	return filepath.Join(r.Dir, spec.LocalAppDataRel), filepath.Join(r.Dir, spec.AndroidTmpRel)
 }
 
 func keymapLaunchEnv(r *root.Root, index int, attach bool) []string {
@@ -560,7 +677,19 @@ func (m *Manager) saveUserOrientation(i int, qemu host.Process, orientation stri
 
 // logTail is the last n non-empty lines of the emulator log joined by " | " (AUTO-MAS _log_tail), for the error when
 // emulator.exe exits before qemu shows up. Only the last 64 KiB are read.
+// kernelConsoleLine is a guest kernel console line ("[    1.234567] ..."), which the new engine's log has
+// (-show-kernel, launch_next.go). logTail leaves them out: the failure message keeps the engine's own lines, the
+// kernel's stay in the log and the problem report.
+var kernelConsoleLine = regexp.MustCompile(`^\s*\[\s*\d+\.\d+\]`)
+
 func logTail(path string, n int) string {
+	return logTailFrom(path, 0, n)
+}
+
+// logTailFrom is logTail over what was appended at or after from (a launch's
+// output, leaving an older log out). A file that did not grow past from has
+// nothing to show: its old content is not this run's.
+func logTailFrom(path string, from int64, n int) string {
 	if path == "" {
 		return ""
 	}
@@ -569,11 +698,17 @@ func logTail(path string, n int) string {
 		return ""
 	}
 	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || st.Size() <= from {
+		return ""
+	}
 	const window = 64 << 10
-	if st, err := f.Stat(); err == nil && st.Size() > window {
-		if _, err := f.Seek(st.Size()-window, io.SeekStart); err != nil {
-			return ""
-		}
+	start := from
+	if st.Size()-start > window {
+		start = st.Size() - window
+	}
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		return ""
 	}
 	b, err := io.ReadAll(f)
 	if err != nil {
@@ -581,7 +716,7 @@ func logTail(path string, n int) string {
 	}
 	var lines []string
 	for _, line := range outputLines(strings.ToValidUTF8(string(b), "\uFFFD")) {
-		if strings.TrimSpace(line) != "" {
+		if strings.TrimSpace(line) != "" && !kernelConsoleLine.MatchString(line) {
 			lines = append(lines, line)
 		}
 	}
@@ -589,6 +724,14 @@ func logTail(path string, n int) string {
 		lines = lines[len(lines)-n:]
 	}
 	return strings.Join(lines, " | ")
+}
+
+// logSize is path's size now, 0 when it does not exist or cannot be read.
+func logSize(path string) int64 {
+	if st, err := os.Stat(path); err == nil {
+		return st.Size()
+	}
+	return 0
 }
 
 // emulatorMemoryMarkers are what the emulator writes before it quits for lack of host memory: util/oslib-win32.c and

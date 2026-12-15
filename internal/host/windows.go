@@ -155,10 +155,20 @@ func SetEmulatorWindowsVisible(pid uint32, visible bool) (int, error) {
 	return win.SetEmulatorWindowsVisible(pid, visible)
 }
 func EmulatorWindowsShown(pid uint32) (bool, int, error) { return win.EmulatorWindowsShown(pid) }
-func GetConsoleWindow() uintptr                          { return win.GetConsoleWindow() }
-func MessageBox(message string) error                    { return win.MessageBox(message) }
-func OpenStableRead(path string) (*os.File, error)       { return win.OpenStableRead(path) }
-func FileChangeStamp(f *os.File) string                  { return win.FileChangeStamp(f) }
+
+// SetWindowProgramWindowsVisible shows or hides the main windows of the manager's window program process pid.
+func SetWindowProgramWindowsVisible(pid uint32, visible bool) (int, error) {
+	return win.SetWindowProgramWindowsVisible(pid, visible)
+}
+
+// WindowProgramWindowsShown tells whether a main window of the manager's window program process pid is shown.
+func WindowProgramWindowsShown(pid uint32) (bool, int, error) {
+	return win.WindowProgramWindowsShown(pid)
+}
+func GetConsoleWindow() uintptr                    { return win.GetConsoleWindow() }
+func MessageBox(message string) error              { return win.MessageBox(message) }
+func OpenStableRead(path string) (*os.File, error) { return win.OpenStableRead(path) }
+func FileChangeStamp(f *os.File) string            { return win.FileChangeStamp(f) }
 
 func TerminateRefused(p Process) bool { return win.TerminateRefused(p) }
 
