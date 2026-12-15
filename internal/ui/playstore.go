@@ -51,8 +51,12 @@ func (s *server) handlePlayStore(action string) http.HandlerFunc {
 			writeError(w, err)
 			return
 		}
+		progress := doing
+		if in, ok := s.hub.cachedInstance(i, statusMaxAge); ok && in.Engine == "next" && action == "install" {
+			progress = "正在补全 Google Play 商店（可能会冷启动多次）"
+		}
 		s.respondJob(w)(s.startJob(kind, i, func(ctx context.Context, j *job, b backend) (any, error) {
-			s.setProgress(j, jobProgress{Step: kind, Message: fmt.Sprintf("实例 %d %s", i, doing), Total: progressTotal})
+			s.setProgress(j, jobProgress{Step: kind, Message: fmt.Sprintf("实例 %d %s", i, progress), Total: progressTotal})
 			res, err := b.PlayStore(ctx, i, action)
 			if err != nil {
 				return nil, err

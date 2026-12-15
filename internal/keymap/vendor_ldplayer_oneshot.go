@@ -6,32 +6,27 @@ import (
 )
 
 func ldPlayerOneShotConfig(config vendorObject) bool {
-	if ldPlayerStandard(config) {
-		mouseCenter := !config.has("mouseCenter") || ldPlayerPair(config, "mouseCenter", 5000, 5000)
-		cancelPoint := !config.has("cancelPoint") || ldPlayerPair(config, "cancelPoint", 0, 0)
-		advertiseDuration, durationOK := config.integer("advertiseDuration")
-		advertiseText, textOK := config.text("advertiseText")
-		return mouseCenter && cancelPoint &&
-			(!config.has("advertiseDuration") || durationOK && advertiseDuration == 5000) &&
-			(!config.has("advertiseText") || textOK && advertiseText == "")
-	}
-	// These settings occur together in the KMP used for the fixed-point and
-	// single-run macro tests. Other converters retain their own defaults.
-	scroll, scrollOK := config.integer("mouseScrollType")
-	latency, latencyOK := config.integer("hireslatency")
-	cursor, cursorOK := config.text("cursor")
-	if !scrollOK || scroll != 2 || !latencyOK || latency != 0 || !cursorOK || cursor != "lolCursor" ||
-		string(config["advertising"]) != "true" || len(config) != 12 {
+	// LDPlayer 14.0.39.0 kept fixed holds and immediate Escape pulses
+	// across these variants. An omitted hireslatency changed tap timing,
+	// so this check must not authorize timed macros.
+	scroll, ok := config.integer("mouseScrollType")
+	if !ok || (scroll != 0 && scroll != 2) || !ldPlayerCommonConfig(config) {
 		return false
 	}
-	ordinary := make(vendorObject, len(config)-1)
-	for field, value := range config {
-		ordinary[field] = value
+	if latency, ok := config.integer("hireslatency"); config.has("hireslatency") && (!ok || latency != 0) {
+		return false
 	}
-	delete(ordinary, "hireslatency")
-	ordinary["mouseScrollType"] = []byte("0")
-	ordinary["advertising"] = []byte("false")
-	return ldPlayerStandard(ordinary) && ldPlayerWheelDefaults(ordinary)
+	if raw, found := config["advertising"]; found && string(raw) != "true" && string(raw) != "false" {
+		return false
+	}
+	if duration, ok := config.integer("advertiseDuration"); config.has("advertiseDuration") && (!ok || duration < 0) {
+		return false
+	}
+	if _, ok := config.text("advertiseText"); config.has("advertiseText") && !ok {
+		return false
+	}
+	return (!config.has("mouseCenter") || ldPlayerPair(config, "mouseCenter", 5000, 5000)) &&
+		(!config.has("cancelPoint") || ldPlayerPair(config, "cancelPoint", 0, 0))
 }
 
 func ldPlayerControlFields(data vendorObject, extraData string, allowed ...string) bool {
@@ -153,34 +148,37 @@ func (c *ldMacroControl) reason(macro ldMacro, view Viewport) VendorReason {
 
 // Resolve against the original rows so neither row order nor another lowered macro
 // can turn a missing or unsupported target into a native action.
-func (c *ldMacroControl) preview(row *VendorRow, view Viewport, keys vendorKeyIndex, controls []vendorControl, capabilities Capabilities) *Action {
+func (c *ldMacroControl) preview(row *VendorRow, view Viewport, keys vendorKeyIndex, controls []vendorControl, capabilities Capabilities, offerDrafts bool) *Action {
 	m := analyzeLDMacro(c.program, view)
 	for _, feature := range row.Features {
 		m.feature(feature)
 	}
 	row.Features = m.features
 	row.MacroTimeline = m.timeline
+	row.MacroBasis = m.basis
+	for i := range row.MacroTimeline {
+		step := &row.MacroTimeline[i]
+		if step.Key != "" && step.Key != "MouseLeft" && keys.counts[step.Key] == 1 && keys.ownerRows[step.Key] != row.Row {
+			step.TargetRow = keys.ownerRows[step.Key]
+		}
+	}
 	row.Reason = c.reason(m, view)
 	row.Diagnostics = m.diagnostics
+	if offerDrafts && row.Reason == VendorIncompatibleRetrigger && c.triggerIssue == "" &&
+		len(m.diagnostics) == 0 && keys.counts[row.Key] == 1 {
+		row.Rewrite = m.twoTap.draft(view)
+	}
 	if c.requirement.Code != "" {
 		row.Diagnostics = append(row.Diagnostics, c.requirement)
 	}
 	if m.singleTap != nil && row.Reason == VendorUnverifiedBehavior {
 		row.SourcePoint = m.sourcePoint
-		row.MacroBasis = m.basis
 		code := "unmapped_tap_retrigger"
 		if m.singleTap.durationMS != nil {
 			code = "unmapped_touch_time"
 		}
 		row.Diagnostics = append(row.Diagnostics, VendorDiagnostic{Line: m.singleTap.line, Code: code})
 	}
-	for _, d := range m.diagnostics {
-		if d.Code == "unverified_size" || d.Code == "unverified_aspect_ratio" {
-			row.MacroBasis = m.basis
-			break
-		}
-	}
-
 	referenceEligible := row.Reason == ""
 	if referenceEligible {
 		row.Reason = VendorUnsupportedAction

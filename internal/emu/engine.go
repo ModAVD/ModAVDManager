@@ -1,13 +1,16 @@
 package emu
 
 import (
+	"fmt"
 	"path/filepath"
+	"strconv"
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
+	"modavd/internal/jsonord"
 	"modavd/internal/root"
 )
 
@@ -29,6 +32,40 @@ func strictEngine(in *avd.Instance) (engine.Spec, error) {
 	return spec, nil
 }
 
+// readInstanceEngine reads instance i's engine strictly. avd.List shows an
+// unreadable mas-avd.json as classic so the page keeps working; an entry point
+// that writes must not: an engine that cannot be read, is not a string, or is
+// not one this version knows is refused here, never taken for classic. action
+// completes the unreadable message ("没有复制"). A variable for tests.
+var readInstanceEngine = func(m *Manager, i int, action string) (engine.Kind, error) {
+	v, err := m.Root.ReadMetadata()
+	if err != nil {
+		return "", errs.Wrap(errs.MetadataUnreadable, err, fmt.Sprintf("读不到实例 %d 的引擎类型，%s", i, action))
+	}
+	kind, known := engine.Of(v.Obj().Get("instances").Obj().Get(strconv.Itoa(i)).Obj())
+	if !known {
+		return "", unknownEngine(&avd.Instance{Index: i, Engine: kind})
+	}
+	return kind, nil
+}
+
+// strictEngineAt is readInstanceEngine plus strictEngine: the engine check of a
+// write entry, which must not decide from the list's tolerant read.
+func strictEngineAt(m *Manager, i int, action string) (engine.Spec, error) {
+	kind, err := readInstanceEngine(m, i, action)
+	if err != nil {
+		return engine.Spec{}, err
+	}
+	return strictEngine(&avd.Instance{Index: i, Engine: kind})
+}
+
+// strictEngineMeta is strictEngine for the engine in one instance's metadata
+// entry, read again under the metadata lock by the write itself.
+func strictEngineMeta(i int, meta *jsonord.Obj) (engine.Spec, error) {
+	kind, _ := engine.Of(meta)
+	return strictEngine(&avd.Instance{Index: i, Engine: kind})
+}
+
 // unknownEngine refuses an instance whose engine value this version does not
 // know. A key that is there but not a string is its own case: it must never
 // read as the classic engine, which is what no key at all means.
@@ -44,30 +81,30 @@ func unknownEngine(in *avd.Instance) error {
 }
 
 // engineCanBoot reports whether this version can boot an instance of the
-// engine: the new engine boots behind the preview switch (B5). It is the one
+// engine: an engine still behind the preview switch needs it on. It is the one
 // judgment EngineCaps.Boot tells the page, which must not decide by the
 // engine's name; requireBootableEngine is the matching entry check.
 func engineCanBoot(spec engine.Spec) bool {
-	return !spec.Features.PreviewOnly || engine.PreviewEnabled()
+	return engine.Offered(spec)
 }
 
 // engineCanResume reports whether this version can run a failed setup again
-// (重试初始化): B5 runs a next instance's setup like a classic one, behind the
-// same preview gate. EngineCaps.Resume tells the page.
+// (重试初始化): a next instance's setup runs like a classic one, with the same
+// engine check. EngineCaps.Resume tells the page.
 func engineCanResume(spec engine.Spec) bool {
 	return engineCanBoot(spec)
 }
 
-// requireBootableEngine refuses to boot an engine this version cannot boot. The
-// new engine boots behind the preview switch, on Windows only (strictEngine
-// checks the host); an unknown engine never boots.
+// requireBootableEngine refuses to boot an engine this version cannot boot. A
+// preview-only engine needs the preview switch on; the host is checked by
+// strictEngine first; an unknown engine never boots.
 func requireBootableEngine(in *avd.Instance) error {
 	spec, err := strictEngine(in)
 	if err != nil {
 		return err
 	}
-	if spec.Features.PreviewOnly && !engine.PreviewEnabled() {
-		return errs.New(errs.Unsupported, "新引擎还是预览功能，还没有打开").
+	if !engine.Offered(spec) {
+		return errs.New(errs.Unsupported, "这个引擎还是预览功能，还没有打开").
 			WithAdvice("设置环境变量 " + engine.PreviewEnv + "=1 后再试")
 	}
 	return nil
@@ -98,6 +135,10 @@ func engineCaps(k engine.Kind) EngineCaps {
 		PlayStore:       spec.Features.PlayStore,
 		KernelSU:        spec.Features.KernelSU,
 		GuestLibPatches: spec.Features.GuestLibPatches,
+		AppProxy:        spec.Features.AppProxy,
+		AppKeepalive:    spec.Features.AppKeepalive,
+		Diagnostics:     spec.Features.Diagnostics,
+		GLES32:          spec.Features.GLES32,
 		Disk: EngineDiskCaps{
 			Info:         spec.Disk.Info,
 			Compact:      spec.Disk.Compact,
@@ -107,7 +148,7 @@ func engineCaps(k engine.Kind) EngineCaps {
 		},
 		// The key mapping of this version targets the emulator's own window; an
 		// engine whose window the manager brings is not offered it yet.
-		Keymap:          spec.Window == engine.WindowEmulator,
+		Keymap:          spec.Window == engine.WindowEmulator && !root.CurrentPlatform().Linux(),
 		MemoryChoices:   spec.MemoryChoices,
 		DefaultMemoryMB: spec.DefaultMemoryMB,
 	}

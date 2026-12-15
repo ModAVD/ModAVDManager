@@ -111,6 +111,46 @@ func TestCapabilitySourceAfterSDKChange(t *testing.T) {
 	assert("offline", host.Process{}, false)
 }
 
+func TestDraftRechecksSourceAndWindow(t *testing.T) {
+	r := keymapRoot(t)
+	qemu := filepath.Join(r.RuntimeSDK(), "emulator", "qemu", "windows-x86_64", "qemu-system-x86_64.exe")
+	if err := os.MkdirAll(filepath.Dir(qemu), 0700); err != nil {
+		t.Fatal(err)
+	}
+	image := capabilityImage(t, ".mdkey", `{"protocol":1,"execute":["keymap.v1"],"edit":["keymap.v1"]}`+"\x00")
+	if err := os.WriteFile(qemu, image, 0600); err != nil {
+		t.Fatal(err)
+	}
+	preview := func(data []byte) VendorPreview {
+		t.Helper()
+		p, err := (VendorSelection{}).PreviewForInstance(bytes.NewReader(data), draftOptions(), r, 1, false, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	src := readVendorTestFixture(t, "ldplayer-point-and-macros.kmp")
+	p := preview(src)
+	if _, err := preview(src).DraftExchange(p.DraftHash, []int{4}, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, data := range [][]byte{bytes.Replace(src, []byte("300 140"), []byte("301 141"), 1), append(bytes.Clone(src), '\n')} {
+		changed := preview(data)
+		if changed.CandidateHash != p.CandidateHash {
+			t.Fatal("an omitted row changed the compatible candidate")
+		}
+		if _, err := changed.DraftExchange(p.DraftHash, []int{4}, true); errs.CodeOf(err) != errs.Busy {
+			t.Fatalf("accepted stale input: %v", err)
+		}
+	}
+	if err := os.Remove(qemu); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := preview(src).DraftExchange(p.DraftHash, []int{4}, true); errs.CodeOf(err) != errs.Busy {
+		t.Fatalf("accepted stale capabilities: %v", err)
+	}
+}
+
 func TestWindowLaunchGateAfterSDKChange(t *testing.T) {
 	r := keymapRoot(t)
 	path := Path(r, 1)
@@ -172,7 +212,7 @@ func TestWindowLaunchGateAfterSDKChange(t *testing.T) {
 	if attach, err := CheckLaunch(r, 1, r.EmulatorExe()); errs.CodeOf(err) != errs.Unsupported || attach {
 		t.Fatalf("unlisted guest key: attach=%t err=%v", attach, err)
 	}
-	if err := os.WriteFile(qemu, capabilityImage(t, ".mdkey", manifestV1+"\x00"), 0600); err != nil {
+	if err := os.WriteFile(qemu, capabilityImage(t, ".mdkey", extendedManifestV1+"\x00"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if attach, err := CheckLaunch(r, 1, r.EmulatorExe()); err != nil || !attach {

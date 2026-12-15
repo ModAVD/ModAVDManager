@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"modavd/internal/macos"
 	"modavd/internal/root"
 )
 
@@ -427,56 +428,95 @@ func verifyNativeTreeAt(m *nativeManifest, at func(string) string) error {
 	return nil
 }
 
-func arm64MachO(p string) (bool, error) {
+// arm64Slices returns nil for data files. Keep the offsets and subtypes so
+// QEMU permissions can be checked without a second parse or a developer tool.
+func arm64Slices(p string) ([]macho.FatArchHeader, error) {
 	f, err := os.Open(p)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	var magic [4]byte
 	n, err := f.Read(magic[:])
 	f.Close()
+	if err != nil && err != io.EOF {
+		return nil, err
+	}
 	if n < 4 {
-		return false, nil
+		return nil, nil
 	}
 	m := binary.BigEndian.Uint32(magic[:])
 	switch m {
 	case macho.Magic32, 0xcefaedfe:
-		return true, packageError("不支持 32 位 Mach-O: %s", p)
+		return nil, packageError("不支持 32 位 Mach-O: %s", p)
 	case 0xcafebabf, 0xbfbafeca, 0xbebafeca:
-		return true, packageError("不支持此 fat Mach-O 格式: %s", p)
+		return nil, packageError("不支持此 fat Mach-O 格式: %s", p)
 	case macho.MagicFat:
 		fat, err := macho.OpenFat(p)
 		if err == nil {
 			defer fat.Close()
+			var slices []macho.FatArchHeader
 			for _, a := range fat.Arches {
 				if a.Cpu == macho.CpuArm64 {
-					return true, nil
+					slices = append(slices, a.FatArchHeader)
 				}
 			}
-			return true, packageError("Mach-O 缺少 ARM64: %s", p)
+			if len(slices) > 0 {
+				return slices, nil
+			}
+			return nil, packageError("Mach-O 缺少 ARM64: %s", p)
 		}
 		if filepath.Ext(p) == ".class" {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			out, err := nativeCommandOutput(ctx, "/usr/bin/file", "-b", p)
 			if err == nil && strings.HasPrefix(string(out), "compiled Java class data,") {
-				return false, nil
+				return nil, nil
 			}
 		}
-		return true, packageError("fat Mach-O 损坏: %s", p)
+		return nil, packageError("fat Mach-O 损坏: %s", p)
 	case macho.Magic64, 0xcffaedfe:
 	default:
-		return false, nil
+		return nil, nil
 	}
 	thin, err := macho.Open(p)
 	if err != nil {
-		return true, packageError("Mach-O 损坏: %s", p)
+		return nil, packageError("Mach-O 损坏: %s", p)
 	}
 	defer thin.Close()
 	if thin.Cpu != macho.CpuArm64 {
-		return true, packageError("Mach-O 不是 ARM64: %s", p)
+		return nil, packageError("Mach-O 不是 ARM64: %s", p)
 	}
-	return true, nil
+	return []macho.FatArchHeader{{Cpu: thin.Cpu, SubCpu: thin.SubCpu}}, nil
+}
+
+// Both QEMU binaries need a generic arm64 slice. A separate arm64e
+// signature, when present, must carry the same entitlement.
+func checkQEMU(path string, slices []macho.FatArchHeader) error {
+	name := filepath.Base(path)
+	hasARM64 := false
+	for _, slice := range slices {
+		var arch string
+		// mach/machine.h reserves the high byte for capability flags.
+		switch slice.SubCpu & 0x00ffffff {
+		case 0: // CPU_SUBTYPE_ARM64_ALL
+			arch, hasARM64 = "arm64", true
+		case 2: // CPU_SUBTYPE_ARM64E
+			arch = "arm64e"
+		default:
+			continue
+		}
+		enabled, err := macos.HypervisorEntitledAt(path, slice.Offset)
+		if err != nil {
+			return packageError("读不到模拟器 %s 的 %s 签名权限: %v", name, arch, err)
+		}
+		if !enabled {
+			return packageError("模拟器 %s 的 %s 签名缺少虚拟化权限", name, arch)
+		}
+	}
+	if !hasARM64 {
+		return packageError("模拟器 %s 缺少必需的 arm64 切片", name)
+	}
+	return nil
 }
 
 func verifyDarwinPackage(base string, m *nativeManifest, target Version) error {
@@ -502,7 +542,10 @@ func verifyDarwinPackageAtContext(ctx context.Context, m *nativeManifest, target
 	if err := checkEmulator(at("sdk/emulator"), m.Build, target); err != nil {
 		return err
 	}
-	required := append(managerPaths(), "sdk/emulator/"+root.CurrentPlatform().Emulator, "sdk/emulator/qemu/"+root.CurrentPlatform().QemuDir+"/"+root.CurrentPlatform().QEMU, "sdk/emulator/qemu/"+root.CurrentPlatform().QemuDir+"/"+root.CurrentPlatform().QEMUHeadless)
+	platform := root.CurrentPlatform()
+	dir := "sdk/emulator/qemu/" + platform.QemuDir + "/"
+	windowed, headless := dir+platform.QEMU, dir+platform.QEMUHeadless
+	required := append(managerPaths(), "sdk/emulator/"+platform.Emulator, windowed, headless)
 	machos := map[string]bool{}
 	for p, s := range m.Files {
 		if ctx.Err() != nil {
@@ -512,14 +555,19 @@ func verifyDarwinPackageAtContext(ctx context.Context, m *nativeManifest, target
 			continue
 		}
 		full := at(p)
-		native, err := arm64MachO(full)
+		slices, err := arm64Slices(full)
 		if err != nil {
 			return err
 		}
-		if native {
+		if len(slices) > 0 {
 			machos[p] = true
 			if out, err := nativeCommandOutput(ctx, "/usr/bin/codesign", "--verify", "--strict", full); err != nil {
 				return packageError("原生文件签名核对失败 %s: %s", p, strings.TrimSpace(string(out)))
+			}
+			if p == windowed || p == headless {
+				if err := checkQEMU(full, slices); err != nil {
+					return err
+				}
 			}
 		}
 	}

@@ -125,8 +125,9 @@ func TestDiagnosticsEndpointsAndGuards(t *testing.T) {
 }
 
 // TestComponentsFetchEngineParam: the engine in the fetch body reaches the
-// backend; no engine (or classic) is exactly the old call; next is refused
-// while the preview switch is off.
+// backend without any preview variable (the new engine is open where the host
+// can run it); no engine (or classic) is exactly the old call; a host that
+// cannot run next refuses it.
 func TestComponentsFetchEngineParam(t *testing.T) {
 	d := &fakeDiag{fetchReturn: make(chan struct{})}
 	close(d.fetchReturn)
@@ -138,23 +139,31 @@ func TestComponentsFetchEngineParam(t *testing.T) {
 	}
 	run(fetchBody(""))
 	t.Setenv(engine.PreviewEnv, "")
-	expectError(t, h.do("POST", "/api/components/fetch", fetchBody(`,"engine":"next"`)), http.StatusUnprocessableEntity, errs.Unsupported)
 	expectError(t, h.do("POST", "/api/components/fetch", fetchBody(`,"engine":"bogus"`)), http.StatusBadRequest, errs.InvalidArgument)
-	t.Setenv(engine.PreviewEnv, "1")
-	run(fetchBody(`,"engine":"next"`))
-	expectError(t, h.do("POST", "/api/components/fetch", fetchBody(`,"engine":"next","play_store":true`)), http.StatusBadRequest, errs.Usage)
+	_, hostOK := engine.For(engine.Next)
+	if hostOK {
+		run(fetchBody(`,"engine":"next"`))
+		run(fetchBody(`,"engine":"next","play_store":true`))
+	} else {
+		expectError(t, h.do("POST", "/api/components/fetch", fetchBody(`,"engine":"next"`)), http.StatusUnprocessableEntity, errs.Unsupported)
+	}
 	run(fetchBody(`,"engine":"classic"`))
 	d.mu.Lock()
 	got := append([]bool(nil), d.engineAsked...)
 	d.mu.Unlock()
-	if !reflect.DeepEqual(got, []bool{false, true, false}) {
-		t.Fatalf("engineNext asked for: %v, want [false true false]", got)
+	want := []bool{false, false}
+	if hostOK {
+		want = []bool{false, true, true, false}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("engineNext asked for: %v, want %v", got, want)
 	}
 }
 
 // TestComponentsReportEngineParam: GET /api/components?engine=next is the new
-// engine's table (the same rows as root.EngineComponents), refused while the
-// preview switch is off; without the parameter the classic answer is unchanged.
+// engine's table (the same rows as root.EngineComponents) without any preview
+// variable where the host can run it, and refused where it cannot; without the
+// parameter the classic answer is unchanged.
 func TestComponentsReportEngineParam(t *testing.T) {
 	h := diagHarness(t, &fakeDiag{}, nil)
 	var classic DiagComponentsResult
@@ -163,9 +172,11 @@ func TestComponentsReportEngineParam(t *testing.T) {
 		t.Fatalf("classic report %+v", classic)
 	}
 	t.Setenv(engine.PreviewEnv, "")
-	expectError(t, h.do("GET", "/api/components?engine=next", nil), http.StatusUnprocessableEntity, errs.Unsupported)
 	expectError(t, h.do("GET", "/api/components?engine=bogus", nil), http.StatusBadRequest, errs.InvalidArgument)
-	t.Setenv(engine.PreviewEnv, "1")
+	if _, hostOK := engine.For(engine.Next); !hostOK {
+		expectError(t, h.do("GET", "/api/components?engine=next", nil), http.StatusUnprocessableEntity, errs.Unsupported)
+		return
+	}
 	var next DiagComponentsResult
 	expect(t, h.do("GET", "/api/components?engine=next", nil), http.StatusOK, &next)
 	if next.Engine != "next" {
@@ -175,7 +186,7 @@ func TestComponentsReportEngineParam(t *testing.T) {
 	for k, c := range next.Components {
 		ids[k] = c.ID
 	}
-	for _, want := range []string{"platform-tools", "emulator", "system-image"} {
+	for _, want := range []string{"platform-tools", "emulator", "system-image", "play-store-next"} {
 		if !slices.Contains(ids, want) {
 			t.Errorf("engine report %v has no %s", ids, want)
 		}

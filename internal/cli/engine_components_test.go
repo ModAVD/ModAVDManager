@@ -12,28 +12,12 @@ import (
 	"modavd/internal/root"
 )
 
-// TestComponentsFetchEngineNextPreview: --engine next is refused while the
-// preview switch is off (before the root is looked up), and reaches the fetch
-// when it is on. --engine classic is the default either way.
-func TestComponentsFetchEngineNextPreview(t *testing.T) {
+// TestComponentsFetchEngineNext: --engine next reaches the fetch without any
+// preview variable (the new engine is open on Windows), and --engine classic is
+// the default either way.
+func TestComponentsFetchEngineNext(t *testing.T) {
 	t.Setenv(engine.PreviewEnv, "")
 	h := newHarness()
-	calls := new(int)
-	h.resolve = func(string) (*root.Root, error) {
-		*calls++
-		return nil, nil
-	}
-	res := h.run(t, nil, "--json", "components", "fetch", "--engine", "next", "--accept-license")
-	e := envelope(t, res.stdout)["error"].(map[string]any)
-	if res.code != 4 || e["code"] != "unsupported" || !strings.Contains(e["message"].(string), "预览") || *calls != 0 {
-		t.Fatalf("preview off: exit %d %v, root looked up %d times", res.code, e, *calls)
-	}
-	if opts := entryOf(findCommand("components")).Options; helpHas(opts, "--engine") {
-		t.Error("--engine is in components help while the preview switch is off")
-	}
-
-	t.Setenv(engine.PreviewEnv, "1")
-	h = newHarness()
 	h.useRoot(componentsRoot(t))
 	var got components.Options
 	h.fetch = func(_ context.Context, _ *root.Root, o components.Options) (*components.Result, error) {
@@ -44,9 +28,9 @@ func TestComponentsFetchEngineNextPreview(t *testing.T) {
 		}
 		return res, nil
 	}
-	res = h.run(t, nil, "--quiet", "components", "fetch", "--engine", "next", "--accept-license")
+	res := h.run(t, nil, "--quiet", "components", "fetch", "--engine", "next", "--accept-license")
 	if res.code != 0 {
-		t.Fatalf("preview on: exit %d %q", res.code, res.stderr)
+		t.Fatalf("no preview variable: exit %d %q", res.code, res.stderr)
 	}
 	if !got.EngineNext {
 		t.Fatalf("--engine next did not reach the fetch: %+v", got)
@@ -62,7 +46,11 @@ func TestComponentsFetchEngineNextPreview(t *testing.T) {
 		t.Fatalf("classic summary %q", res.stdout)
 	}
 	if opts := entryOf(findCommand("components")).Options; !helpHas(opts, "--engine") {
-		t.Error("--engine is not in components help while the preview switch is on")
+		t.Error("--engine is not in components help without the preview variable")
+	}
+	t.Setenv(engine.PreviewEnv, "1")
+	if res = h.run(t, nil, "--quiet", "components", "fetch", "--engine", "next", "--accept-license"); res.code != 0 || !got.EngineNext {
+		t.Fatalf("with the preview variable: exit %d, options %+v, %q", res.code, got, res.stderr)
 	}
 }
 

@@ -436,3 +436,27 @@ func TestExtractRealImage(t *testing.T) {
 		}
 	}
 }
+
+func TestExtractRealNextImage(t *testing.T) {
+	img := os.Getenv("MODAVD_TEST_PLAY_NEXT_IMAGE")
+	if img == "" {
+		img = filepath.Join("..", "..", "..", "next-features", "gps37", "system.img")
+	}
+	if _, err := os.Stat(img); os.IsNotExist(err) {
+		t.Skip("API 37 Play image unavailable")
+	}
+	files := NextFiles()
+	if len(files) != 4 {
+		t.Fatal(files)
+	}
+	dir := testutil.TempDir(t)
+	// Extract checks every file against the pinned size and SHA-256 before renaming.
+	if err := Extract(img, files, dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if st, err := os.Stat(filepath.Join(dir, f.Name)); err != nil || st.Size() != f.Size {
+			t.Errorf("%s: %v", f.Name, err)
+		}
+	}
+}

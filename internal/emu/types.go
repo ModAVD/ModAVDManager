@@ -69,8 +69,8 @@ type InstanceInfo struct {
 	// engine.Unknown ("unknown"), never omitted (that would read as classic).
 	Engine string `json:"engine,omitempty"`
 	// EngineCaps: what that engine can do, so the page hides what cannot work
-	// instead of offering it and failing. Omitted for the classic engine, whose
-	// JSON does not change (the page then offers everything, as before).
+	// instead of offering it and failing. Omitted for classic on established
+	// platforms; the stock Linux emulator has a more limited set of features.
 	EngineCaps *EngineCaps `json:"engine_caps,omitempty"`
 	Status     Status      `json:"status"`
 	Running    bool        `json:"running"` // qemu process exists (MuMuManager is_process_started)
@@ -189,6 +189,16 @@ type EngineCaps struct {
 	PlayStore       bool `json:"play_store"`
 	KernelSU        bool `json:"kernelsu"`
 	GuestLibPatches bool `json:"guest_lib_patches"`
+	// AppProxy, AppKeepalive and Diagnostics: the after-boot steps of the
+	// per-app proxy, app keepalive and diagnostic logs. The new engine's
+	// first version runs none of them, so their settings are refused
+	// there (afterBootNext).
+	AppProxy     bool `json:"app_proxy"`
+	AppKeepalive bool `json:"app_keepalive"`
+	Diagnostics  bool `json:"diagnostics"`
+	// GLES32: the reported OpenGL ES 3.2 switch (it needs the execution
+	// bridge's writable system image).
+	GLES32 bool `json:"gles32"`
 	// Disk says which data disk tools the engine supports.
 	Disk EngineDiskCaps `json:"disk"`
 	// Keymap: this version's key mapping works with the engine (it targets the
@@ -222,12 +232,12 @@ type RootInfo struct {
 	GameImportSupported     bool `json:"game_import_supported,omitempty"`
 	HomepageSupported       bool `json:"homepage_supported,omitempty"`
 	ArrangeWindowsSupported bool `json:"arrange_windows_supported,omitempty"`
-	// PreviewEngines: the new engine's entry points are open (MODAVD_PREVIEW_ENGINES,
-	// ENGINE-DESIGN §7.8). Omitted when off, so the classic output does not change.
+	// PreviewEngines: the page has an engine beyond the classic one to show
+	// (RootInfo.Engines; the preview mechanism can still hold one back). Omitted
+	// when none, so the classic-only host's output does not change.
 	PreviewEngines bool `json:"preview_engines,omitempty"`
 	// Engines: the engines the create form may offer beyond the classic one,
-	// with their options. Only when the preview switch is on, so the classic
-	// JSON does not change.
+	// with their options. Empty on a host that cannot run any of them.
 	Engines             []EngineOption `json:"engines,omitempty"`
 	Root                string         `json:"root"`
 	SDK                 string         `json:"sdk"`       // the SDK actually used (sdkRoot or <root>\sdk)
@@ -261,8 +271,9 @@ type ListResult struct {
 }
 
 type CreateRequest struct {
-	// Engine: "" / classic is the classic engine, next the new one (preview only, see
-	// engine.PreviewEnv). Fixed for the instance's life.
+	// Engine: "" / classic is the classic engine, next the new one (fixed for the
+	// instance's life; see engine.PreviewEnv for engines still behind the preview
+	// mechanism).
 	Engine   engine.Kind
 	Language *string // Windows: host (default), preserve, or a BCP 47 tag. Applied once.
 	TimeZone *string // Windows: host (default), preserve, or an IANA name. Set once, at the first boot (regionalLaunch).
@@ -393,10 +404,17 @@ type StartOptions struct {
 }
 
 type Progress struct {
-	Step    string // launch / boot / tune / first_boot / ime / vulkan_fix / done
+	Step    string // launch / boot / tune / first_boot / ime / vulkan_fix / done; a game import: precheck / start / estimate / copy / install
 	Message string // Chinese, for people
 	Done    int
 	Total   int
+	// A game import's copy step (importProgress): the bytes of the current app moved and in all, the bytes per second
+	// now and the seconds left for the whole import. Speed and Remaining are 0 while they are not known: no
+	// remaining time is made up for a stage that moves no bytes or the first seconds of a transfer.
+	DoneBytes, TotalBytes int64
+	Speed, Remaining      float64
+	// Estimate is the seconds the import is expected to take, on the estimate step before it starts.
+	Estimate int
 }
 
 // Percent is Done as a whole percentage of Total (0 without a Total).
@@ -437,6 +455,7 @@ type StartResult struct {
 	launchWindow   bool
 	bridgeSnapshot *bridgeSnapshot
 	qemu           host.Process // the boot this result belongs to, including across a bridge restart
+	launcher       host.Process // the emulator.exe this call started, named until qemu registers
 }
 
 type StopOptions struct {
@@ -449,6 +468,9 @@ type StopOptions struct {
 	BeforeShutdown func()
 	// creating: the setup's own shutdown or bridge restart, while it holds the create lock.
 	creating bool
+	// expect: stop only this qemu (PID and creation time). When the instance was restarted since, nothing is
+	// shut down and the result's Method is "kept".
+	expect *host.Process
 }
 
 type StopResult struct {
@@ -456,8 +478,9 @@ type StopResult struct {
 	Name  string `json:"name"`
 	// Method: already_offline / graceful (Android shut down, qemu exited by itself) / sync_kill (graceful failed:
 	// sync, console kill) / console_kill (private adb unusable: console kill without sync) / launching_kill (qemu had
-	// only just been launched by a concurrent start, Android not booted, nothing to sync) / force (Force) — with
-	// "+terminate" appended when qemu had to be terminated in the end.
+	// only just been launched by a concurrent start, Android not booted, nothing to sync) / force (Force) / kept (the
+	// caller only expected another boot, which is gone: the running one was left alone) — with "+terminate"
+	// appended when qemu had to be terminated in the end.
 	Method string `json:"method"`
 	// Synced: a sync ran before qemu was ended (always true for graceful; for the new engine's graceful path, whose
 	// console kill only ends the process, the sync before it has to have succeeded; for sync_kill, the one before the
@@ -505,15 +528,50 @@ type CheckOptions struct {
 type CheckResult struct {
 	RootInfo
 	// Ready: no blocking item failed (ok == false and blocking) for the classic
-	// engine. With the preview switch on, EngineChecks says it (and the others) per
-	// engine: a page that shows both must judge an instance by its own engine.
+	// engine. EngineChecks says it (and the others) per engine: a page that shows
+	// both must judge an instance by its own engine.
 	Ready      bool              `json:"ready"`
 	Items      []CheckItem       `json:"items"`
 	Components []ComponentStatus `json:"components"`
 	// EngineChecks: each engine's own boot gate (the items above are the classic
-	// engine's). Omitted with the preview switch off, so the classic JSON does not
-	// change.
+	// engine's). Omitted when no engine beyond classic is offered, so the
+	// classic-only output does not change.
 	EngineChecks []EngineCheck `json:"engine_checks,omitempty"`
+	// SystemImage says how the required system image is met when either image may be used (the new engine is
+	// usable) and Android 14 is not installed. Omitted otherwise, so a root that has Android 14 prints what it
+	// always printed: there the image item is met by Android 14.
+	SystemImage *SystemImageInfo `json:"system_image,omitempty"`
+}
+
+// SystemImageInfo is the system image item of the required check on a root where Android 14 or Android 17 may be
+// used. Choice is true then; SatisfiedBy names the installed images that meet it ("classic" = Android 14, "next" =
+// Android 17), empty while neither is installed. Images lists both.
+type SystemImageInfo struct {
+	Choice      bool               `json:"choice"`
+	SatisfiedBy []string           `json:"satisfied_by"`
+	Images      []SystemImageState `json:"images"`
+}
+
+// SystemImageState is one of the two system images: Kind is "classic" (Android 14) or "next" (Android 17).
+type SystemImageState struct {
+	Kind      string `json:"kind"`
+	Name      string `json:"name"`
+	Installed bool   `json:"installed"`
+}
+
+// SystemImageInfoFor is the system_image field for c, nil when c is the classic-only check (see root.ImageChoice.Differs).
+func SystemImageInfoFor(c root.ImageChoice) *SystemImageInfo {
+	if !c.Differs() {
+		return nil
+	}
+	return &SystemImageInfo{
+		Choice:      true,
+		SatisfiedBy: c.SatisfiedBy(),
+		Images: []SystemImageState{
+			{Kind: root.ClassicEngineName, Name: root.SystemImageName, Installed: c.Classic},
+			{Kind: root.NextEngineName, Name: root.NextSystemImageName, Installed: c.Next},
+		},
+	}
 }
 
 // EngineCheck is one engine's boot gate: the common items (path, ports,

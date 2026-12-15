@@ -99,9 +99,8 @@ func buildLaunchArgs(avdName string, console, memoryMB int, o launchOptions, qem
 		"-global", "virtio-blk-device.write-cache=off",
 		"-global", "virtio-blk-device.config-wce=off",
 	)
-	// Google's ARM64 QEMU does not implement ModAVD's custom balloon property.
-	// Keep the Windows argv byte-for-byte; native macOS has no reporting balloon.
-	if root.CurrentPlatform().MirrorOS != "macos" {
+	// Google's stock QEMU does not implement ModAVD's custom balloon property.
+	if root.CurrentPlatform().Windows() {
 		args = append(args, "-device", "virtio-balloon-pci,free-page-reporting=on")
 	}
 	if root.CurrentPlatform().MirrorOS == "win" {
@@ -116,10 +115,11 @@ func skipBootAnim(headless, bootCover bool) bool { return headless || bootCover 
 // launchOptions are the per-boot choices of buildLaunchArgs. The zero value is a windowed boot without sound or
 // screenshot folder.
 type launchOptions struct {
-	headless bool   // no window
-	sound    bool   // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
-	savePath string // -save-path; "" leaves it out
-	gpuMode  string // config.ini hw.gpu.mode; only the new engine reads it (nextGPU)
+	writableSystem bool   // next only, selected by its own boot marker
+	headless       bool   // no window
+	sound          bool   // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
+	savePath       string // -save-path; "" leaves it out
+	gpuMode        string // config.ini hw.gpu.mode; only the new engine reads it (nextGPU)
 }
 
 // tscNoWatchdogArgs keeps the guest on the TSC clocksource for the whole run (ModAVD/ModAVD#110). WHPX gives the
@@ -256,16 +256,17 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	if err != nil {
 		return nil, err
 	}
-	// The classic engine's regional and KernelSU arguments go before -qemu. The
-	// new engine takes neither: its own passthrough is empty in the first
-	// version, and its arguments have no -qemu to insert before.
-	var regionalEnv []string
+	// Both engines get regionalLaunch: it writes this boot's language/time-zone
+	// receipts, which the after-boot setup consumes (applyRegional, applyZoneOnce),
+	// and returns the -timezone argument. The classic engine's regional and
+	// KernelSU arguments go before -qemu. The new engine has no -qemu (its own
+	// passthrough is empty in the first version): -timezone is one of its own
+	// options and is appended.
+	regionalArgs, regionalEnv, err := m.regionalLaunch(i)
+	if err != nil {
+		return nil, err
+	}
 	if k != engine.Next {
-		regionalArgs, env, err := m.regionalLaunch(i)
-		if err != nil {
-			return nil, err
-		}
-		regionalEnv = env
 		if at := slices.Index(args, "-qemu"); at >= 0 {
 			args = slices.Insert(args, at, regionalArgs...)
 			if len(kernelSURamdisk) > 0 && kernelSURamdisk[0] != "" {
@@ -274,6 +275,8 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 				args = slices.Insert(args, slices.Index(args, "-qemu"), ksuArgs...)
 			}
 		}
+	} else {
+		args = append(args, regionalArgs...)
 	}
 	m.pruneLogs(i)
 	logPath, err := emulatorLogPath(m.Root.LogsDir(), inst.Name)
@@ -290,7 +293,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 		cpu = strconv.Itoa(n)
 	}
 	balloon := "气球开，"
-	if root.CurrentPlatform().MirrorOS == "macos" {
+	if !root.CurrentPlatform().Windows() {
 		balloon = ""
 	}
 	card := "不带声卡"
@@ -345,6 +348,9 @@ func launchArgsFor(k engine.Kind, inst *avd.Instance, console, memoryMB int, o l
 	ops := opsFor(k)
 	if ops == nil {
 		return nil, errs.Newf(errs.Unsupported, "实例 %d 用的是未知引擎 %q，不能开机", inst.Index, k)
+	}
+	if k == engine.Next {
+		o.writableSystem = regularFile(nextWritableMarker(inst.Dir))
 	}
 	return ops.LaunchArgs(inst.Name, console, memoryMB, o, qemuExtra...)
 }
@@ -537,8 +543,18 @@ func (m *Manager) emulatorEnv(k engine.Kind, i int, shaderCache string, extra ..
 	env = append(env, extra...)
 	// The new engine starts crashpad_handler.exe at every launch; crash reporting is off (as in the manual
 	// on-machine tests). The classic engine's environment is unchanged.
-	return append(env, "LOCALAPPDATA="+local, "ANDROID_TMP="+tmp, "ANDROID_EMU_ENABLE_CRASH_REPORTING=0"), nil
+	// LOGNAME and HOSTNAME: the engine appends " <user>@<host>" to the adb public key it writes into the guest's
+	// bootconfig, taking the first set of LOGNAME/USER/USERNAME and HOSTNAME/COMPUTERNAME. A user or computer name
+	// that is not ASCII is a non-printable byte to the kernel's bootconfig parser: the whole bootconfig is dropped,
+	// first-stage init finds no fstab and the kernel panics a second into boot (WHPX "Unexpected VP exit code 4",
+	// seen on a user's machine 12-15). The two Windows does not set themselves come first in the engine's lookup;
+	// the comment is only a label, adb authorizes by the key.
+	return append(env, "LOCALAPPDATA="+local, "ANDROID_TMP="+tmp, "ANDROID_EMU_ENABLE_CRASH_REPORTING=0",
+		"LOGNAME="+nextKeyLabel, "HOSTNAME="+nextKeyLabel), nil
 }
+
+// nextKeyLabel is the ASCII user and host name the new engine puts after the adb public key (see emulatorEnv).
+const nextKeyLabel = "modavd"
 
 // nextEngineEnvDirs are the per-root process directories of the new engine
 // (ENGINE-DESIGN §2.6, names for the maintainer to confirm): LOCALAPPDATA is
@@ -616,6 +632,15 @@ func (m *Manager) saveUserOrientation(i int, qemu host.Process, orientation stri
 	defer lock.Unlock()
 	marker, pending := m.readSetupMarker(i)
 	_, recorded := m.readBootRecord(i)
+	// Which caller the callback may have is the engine's decision: an unreadable or
+	// unknown engine is refused before anything is written.
+	kind, err := readInstanceEngine(m, i, "没有保存方向")
+	if err != nil {
+		return err
+	}
+	if kind == engine.Next {
+		return m.saveNextUserOrientationLocked(ctx, i, qemu, orientation, angle, marker, pending)
+	}
 	if angle == "" && !pending && !recorded && !isQemuName(qemu.Name) {
 		// Older callers only asked to persist the setting.
 		return avd.SaveUserOrientationLocked(m.Root, i, orientation)
@@ -627,6 +652,49 @@ func (m *Manager) saveUserOrientation(i int, qemu host.Process, orientation stri
 	if !running || qemu.Created == 0 || qemu.PID != current.PID || qemu.Created != current.Created {
 		return errs.New(errs.NotReady, "发出旋转请求的模拟器已退出")
 	}
+	return m.finishUserOrientationLocked(ctx, i, current, orientation, angle, marker, pending)
+}
+
+// saveNextUserOrientationLocked is the new engine's rotation callback: the caller must be
+// this instance's window program, verified by its record, and that record must belong to
+// the running engine's boot. An unavailable parent never reaches the older-caller save.
+func (m *Manager) saveNextUserOrientationLocked(ctx context.Context, i int, parent host.Process, orientation, angle string,
+	marker setupMarker, pending bool) error {
+	if parent.PID == 0 || !isWindowProgramName(parent.Name) {
+		return errs.New(errs.NotReady, "发出旋转请求的进程不是这个实例的窗口程序")
+	}
+	current, running, err := startFindQemu(m, i)
+	if err != nil {
+		return err
+	}
+	if !running {
+		return errs.New(errs.NotReady, "发出旋转请求的模拟器已退出")
+	}
+	p, rec, err := m.windowProgramCheck(i, &current)
+	if err != nil {
+		return err
+	}
+	if p.PID != parent.PID || p.Created != parent.Created {
+		return errs.Newf(errs.NotReady, "窗口程序的记录（PID %d）不是发出旋转请求的进程（PID %d）", p.PID, parent.PID)
+	}
+	if !rec.namesBoot(current) {
+		return errs.New(errs.NotReady, "窗口程序的记录不属于这次开机")
+	}
+	// A record that names only the launcher: the launcher's PID must still be that
+	// process, not a later one that reused it.
+	if rec.QemuPID == 0 && rec.EmulatorPID != 0 {
+		launcher, ok := windowProgramFind(rec.EmulatorPID)
+		if !ok || rec.EmulatorCreated == 0 || launcher.Created != rec.EmulatorCreated {
+			return errs.Newf(errs.NotReady, "窗口程序的记录里启动器（PID %d）不是现在的进程（创建时间对不上）", rec.EmulatorPID)
+		}
+	}
+	return m.finishUserOrientationLocked(ctx, i, current, orientation, angle, marker, pending)
+}
+
+// finishUserOrientationLocked saves the direction of the verified engine process q and
+// carries a click into the setup marker and the guest.
+func (m *Manager) finishUserOrientationLocked(ctx context.Context, i int, q host.Process, orientation, angle string,
+	marker setupMarker, pending bool) error {
 	inst, err := avd.Get(m.Root, i)
 	if err != nil {
 		return err
@@ -642,7 +710,7 @@ func (m *Manager) saveUserOrientation(i int, qemu host.Process, orientation stri
 	if err := avd.SaveUserOrientationLocked(m.Root, i, orientation); err != nil {
 		return err
 	}
-	pending = pending && marker.matches(qemu)
+	pending = pending && marker.matches(q)
 	if angle == "" && !pending {
 		return nil
 	}
@@ -660,6 +728,11 @@ func (m *Manager) saveUserOrientation(i int, qemu host.Process, orientation stri
 
 // logTail is the last n non-empty lines of the emulator log joined by " | " (AUTO-MAS _log_tail), for the error when
 // emulator.exe exits before qemu shows up. Only the last 64 KiB are read.
+// kernelConsoleLine is a guest kernel console line ("[    1.234567] ..."), which the new engine's log has
+// (-show-kernel, launch_next.go). logTail leaves them out: the failure message keeps the engine's own lines, the
+// kernel's stay in the log and the problem report.
+var kernelConsoleLine = regexp.MustCompile(`^\s*\[\s*\d+\.\d+\]`)
+
 func logTail(path string, n int) string {
 	return logTailFrom(path, 0, n)
 }
@@ -694,7 +767,7 @@ func logTailFrom(path string, from int64, n int) string {
 	}
 	var lines []string
 	for _, line := range outputLines(strings.ToValidUTF8(string(b), "\uFFFD")) {
-		if strings.TrimSpace(line) != "" {
+		if strings.TrimSpace(line) != "" && !kernelConsoleLine.MatchString(line) {
 			lines = append(lines, line)
 		}
 	}

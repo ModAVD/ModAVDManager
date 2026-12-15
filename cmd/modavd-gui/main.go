@@ -1,7 +1,8 @@
 // ModAVD is the desktop manager of one root. It runs ui's local server and opens
 // an Edge app window on Windows or the default browser on macOS (optionally Chrome
-// app mode). On Windows it also puts an icon in the tray and registers the instances'
-// boss keys; closing the page leaves it there until 退出 in the icon's menu. Elsewhere
+// app mode). On Linux x64 it opens the same page via a private login file. On Windows
+// it also puts an icon in the tray and registers the instances' boss keys; closing
+// the page leaves it there until 退出 in the icon's menu. Elsewhere
 // closing the page ends it after running jobs finish. A second launch on the same
 // root reopens the page.
 //
@@ -90,6 +91,9 @@ func main() {
 }
 
 var usage = func() string {
+	if browserFile {
+		return "用法：modavd-gui [--root 根目录] [--port 端口] [--no-window] [--dev] [--start 实例编号 [--launch 包名[/Activity]]]"
+	}
 	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
 		return "用法：ModAVD [--root 根目录] [--port 端口] [--no-window] [--chrome-window] [--dev] [--start 实例编号 [--launch 包名[/Activity]]]"
 	}
@@ -198,11 +202,12 @@ func run(args []string) (code int) {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	var readyErr error
 	opt := ui.Options{
 		Root:         r,
 		Log:          log,
 		Addr:         fmt.Sprintf("127.0.0.1:%d", a.port),
-		OpenWindow:   !a.noWindow,
+		OpenWindow:   !a.noWindow && !browserFile,
 		ChromeWindow: a.chromeWindow,
 		Dev:          a.dev,
 		HandoffID:    a.handoffID,
@@ -211,6 +216,12 @@ func run(args []string) (code int) {
 		Ready: func(baseURL, token string) {
 			if err := inst.writeState(baseURL, token); err != nil {
 				log.Warnf("写不了管理器状态文件（再次打开时找不到这个管理器）: %v", err)
+				if browserFile {
+					readyErr = err
+					stop()
+				}
+			} else if browserFile {
+				showBrowserFile(loginPath(inst.path), a.noWindow)
 			}
 		},
 	}
@@ -219,7 +230,11 @@ func run(args []string) (code int) {
 	}
 	opt.Start = a.start
 	opt.Reopen = reopenArgs(r, a.port, a.noWindow, a.dev, log)
-	if err := ui.Run(ctx, opt); err != nil {
+	err = ui.Run(ctx, opt)
+	if readyErr != nil {
+		err = readyErr
+	}
+	if err != nil {
 		log.Errorf("%v", err)
 		// let go of the root first: the message box stays up until it is clicked away, and a new launch meanwhile
 		// must not take this dead manager for a running one
@@ -378,6 +393,10 @@ func reopen(r *root.Root, noWindow, chromeWindow bool, log *logx.Logger, id upda
 			return 1
 		}
 		log.Infof("已请管理器开实例 %d", start.Index)
+	}
+	if browserFile {
+		showBrowserFile(loginPath(statePath(r)), noWindow)
+		return 0
 	}
 	if noWindow {
 		return 0

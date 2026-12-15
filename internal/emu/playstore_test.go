@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/root"
@@ -46,7 +47,7 @@ func (h *playStoreHooks) install(t *testing.T) {
 		return *h.ready
 	}
 	used := map[string]int{}
-	playStoreScript = func(_ *Manager, _ context.Context, _ int, action string) (playStoreRun, error) {
+	playStoreScript = func(_ *Manager, _ context.Context, _ int, _ engine.Kind, action string) (playStoreRun, error) {
 		h.calls = append(h.calls, "script "+action)
 		rs := h.results[action]
 		if len(rs) == 0 {

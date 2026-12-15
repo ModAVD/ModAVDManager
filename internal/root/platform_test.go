@@ -19,7 +19,7 @@ func TestCurrentPlatformMatchesHost(t *testing.T) {
 			t.Fatalf("darwin platform: %+v", p)
 		}
 	case runtime.GOOS == "linux" && runtime.GOARCH == "amd64":
-		want := Platform{Emulator: "emulator", ADB: "adb", QEMU: "qemu-system-x86_64", QEMUHeadless: "qemu-system-x86_64", PackageSuffix: "linux-x64", MirrorOS: "linux", MirrorArch: "x64", GuestABI: "x86_64", GuestArch: "x86_64", TargetAPI: "android-34", SystemImageDir: "system-images/android-34/google_apis/x86_64", SystemImageName: SystemImageName}
+		want := Platform{Emulator: "emulator", ADB: "adb", QEMU: "qemu-system-x86_64", QEMUHeadless: "qemu-system-x86_64-headless", QemuDir: "linux-x86_64", PackageSuffix: "linux-x64", MirrorOS: "linux", MirrorArch: "x64", GuestABI: "x86_64", GuestArch: "x86_64", TargetAPI: "android-34", SystemImageDir: "system-images/android-34/google_apis/x86_64", SystemImageName: SystemImageName}
 		if p != want {
 			t.Fatalf("linux platform: %+v", p)
 		}

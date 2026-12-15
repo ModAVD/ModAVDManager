@@ -135,6 +135,13 @@ jobs:
       - name: engine UI tests
         if: env.FULL == 'true'
         run: node --test scripts/test_engine_ui.mjs
+      - name: page module UI tests
+        if: env.FULL == 'true'
+        # these load the real page modules with vm.SourceTextModule
+        run: >-
+          node --experimental-vm-modules --test scripts/test_bootscreen.mjs scripts/test_gles32_ui.mjs
+          scripts/test_kernelsu_ui.mjs scripts/test_playstore_ui.mjs scripts/test_regional_ui.mjs
+          scripts/test_topbar_ui.mjs scripts/test_update_handoff.mjs
       - name: gofmt
         if: env.FULL == 'true'
         shell: pwsh

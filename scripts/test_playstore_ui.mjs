@@ -230,7 +230,7 @@ async function playstore({ components, loaded, gsfid } = {}) {
       toast: t => r.toasts.push(t), toastError: e => r.errors.push(e),
       copyText: async t => { r.copied.push(t); return true; },
     },
-    'diagnostics.js': { loadDiagnostics: async () => { r.loads++; if (loaded) S.components = loaded; } },
+    'diagnostics.js': { openComponentFetch: () => {}, loadDiagnostics: async () => { r.loads++; if (loaded) S.components = loaded; } },
     'panels.js': { openComponents: target => r.targets.push(target) },
     'actions.js': { playStore: (i, action, onErr) => r.posts.push({ i, action, onErr }) },
   });

@@ -425,7 +425,7 @@ func (m *Manager) mountGuestFixes(ctx context.Context, i int, fx guestFixIO, pro
 			}
 		}
 	}
-	m.unbakeStale(i, fx, out, uploadFailed)
+	m.unbakeStale(i, fx, profiles, out, uploadFailed)
 	if needUpload {
 		if len(next) == 0 {
 			return false, false

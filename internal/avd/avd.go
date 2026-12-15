@@ -738,16 +738,17 @@ func validateTitle(title string) error {
 const StockInstallerKey = "stockInstaller"
 
 // EngineSpec checks an engine choice for creating an instance: a known engine,
-// allowed by the preview switch (ENGINE-DESIGN §7.8) and runnable on this host.
-// It returns the engine's description so callers write the same values.
+// allowed by the preview mechanism (ENGINE-DESIGN §7.8; no engine is behind it
+// in this version) and runnable on this host. It returns the engine's
+// description so callers write the same values.
 func EngineSpec(k engine.Kind) (engine.Spec, error) {
 	kind, ok := engine.Parse(string(k))
 	if !ok {
 		return engine.Spec{}, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", k)
 	}
 	spec, hostOK := engine.For(kind)
-	if spec.Features.PreviewOnly && !engine.PreviewEnabled() {
-		return spec, errs.New(errs.Unsupported, "新引擎还是预览功能，还没有打开").
+	if !engine.Offered(spec) {
+		return spec, errs.New(errs.Unsupported, "这个引擎还是预览功能，还没有打开").
 			WithAdvice("设置环境变量 " + engine.PreviewEnv + "=1 后再试")
 	}
 	if !hostOK {
@@ -990,6 +991,10 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 // ValidateTitle refuses a title Create and Update would refuse (line breaks).
 func ValidateTitle(title string) error { return validateTitle(title) }
 
+// registerCopySpec describes the engine a copy is registered as. A variable so a
+// test can exercise the capability check with an engine that cannot copy.
+var registerCopySpec = EngineSpec
+
 // RegisterCopy makes instance i out of a directory the caller already copied to Dir(r, i) (emu's Clone,
 // ModAVD/ModAVD#239): config.ini becomes src's keys with avd.id / avd.name of i and avd.ini.displayname title ("" =
 // the AVD name), instances.<i> becomes meta (replacing whatever was there), and mas_<i>.ini is written last, which
@@ -1025,7 +1030,7 @@ func RegisterCopy(r *root.Root, i int, src *Ini, title string, meta *jsonord.Obj
 		return nil, errs.Newf(errs.Unsupported, "只能在同类型之间复制：实例记录的是 %s，配置却是 %s",
 			engineName(kind), engineName(got))
 	}
-	spec, err := EngineSpec(kind)
+	spec, err := registerCopySpec(kind)
 	if err != nil {
 		return nil, err
 	}
@@ -1438,7 +1443,8 @@ func Delete(r *root.Root, i int) error {
 	}
 	err = deleteInstanceFiles(r, i)
 	l.Unlock()
-	if err == nil {
+	// On Linux unlinking a lock under a waiting writer creates two independent flocks.
+	if err == nil && !root.CurrentPlatform().Linux() {
 		// Best effort, and only once nobody holds it: a lock file another writer still has open cannot be deleted
 		// (that writer then finds no instance).
 		os.Remove(r.ConfigLockPath(i))

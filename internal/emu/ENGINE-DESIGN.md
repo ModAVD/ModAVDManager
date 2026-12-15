@@ -9,7 +9,7 @@
 1. 引擎类型是**实例属性**，记在 `mas-avd.json` 的 `instances.<i>.engine`；没有这个键就是经典引擎。
 2. `root.Platform` 收缩成**宿主属性**（adb 名、包后缀、镜像 OS/架构、Windows/macOS 判定）。可执行文件名、qemu 名、镜像目录、目标 API、客体 ABI 这些「其实是引擎的」字段挪到新的 `engine.Spec`。
 3. 经典引擎的启动参数、`config.ini`、`mas_<i>.ini`、`mas-avd.json` 写入保持逐字节不变。做法是**分派器调用原来的函数**，不重写经典分支；再用金样测试锁住。
-4. 新引擎第一版只做 Windows，入口由预览开关挡住；磁盘工具、执行桥、Play 商店、KernelSU 等第一版不支持。
+4. 新引擎第一版只做 Windows，入口在支持它的宿主上直接开放（预览机制留给以后的引擎）；磁盘工具、执行桥、Play 商店、KernelSU 等第一版不支持。
 5. 两套引擎都在整包里，新引擎放在 `sdk\emulator\engine-next\`（已定；组包时上机核一次能不能从那里起，不行就改兄弟目录）。
 6. 截图**已定**：在新引擎里实现和经典同名、同格式的共享内存（ModAVD/ModAVD#576 的 A8），随包的截图库不改。所以新引擎的 `Screenshot` 也是 `shm`，管理器这边读共享内存的调用点不用按引擎分。A8 做完之前，新类型的截图就是暂时不可用，不另做 adb 的退路。
 
@@ -142,7 +142,7 @@ type DiskOps struct{ Info, Compact, Trim, DownloadDisk, Grow bool }
 type Features struct {
     Bridge, PlayStore, KernelSU bool
     GuestLibPatches             bool
-    PreviewOnly                 bool // 入口由预览开关挡着
+    PreviewOnly                 bool // 入口由预览开关挡着（这一版没有引擎用它）
 }
 
 // For 返回这台电脑上 kind 的描述。ok=false 表示宿主跑不了它
@@ -324,7 +324,7 @@ func opsFor(k engine.Kind) engineOps
 
 ### 3.3c 新引擎首个版本做哪些开机后步骤（B5 已定）
 
-初始化和每次开机后的步骤都按引擎逐个决定。新类型第一版只做上机验证过的最小一步；拿不准的一律不做，标「等上机验证」，上机确认后再打开。实现上 `afterBoot` 对新类型直接走 `afterBootNext`（`internal/emu/afterboot_next.go`），不进入下面的经典步骤表。
+初始化和每次开机后的步骤都按引擎逐个决定。新类型只做上机验证过的步骤；拿不准的一律不做，标「等上机验证」，上机确认后再打开。实现上 `afterBoot` 对新类型直接走 `afterBootNext`（`internal/emu/afterboot_next.go`），不进入下面的经典步骤表。
 
 | 步骤（函数） | 新类型 | 理由 |
 | --- | --- | --- |
@@ -336,13 +336,14 @@ func opsFor(k engine.Kind) engineOps
 | 客体库补丁（`earlyGuestFixes` / `ensureGuestFixes` / `bakeGuestFixes`） | 不做经典的库补丁；做 linker64 符号名副本（`EnsureLinkerAlias`，每次开机挂一次） | 经典补丁按 API 34 x86_64 镜像的原文件哈希选，新镜像对不上；新镜像的补丁是 B11 的 linker 这一步（ModAVD/ModAVD#580），挂载不跨重启，所以每次开机都重新挂。 |
 | 执行桥（`setupBridgeGames`、`setupNoSigsegv`、桥的安装/更新） | 不做 | 新引擎第一版不支持执行桥。 |
 | Play 商店、KernelSU | 不做 | 新引擎第一版不支持。 |
-| 桌面（`installLauncher`、`ensureListLauncher`、卸载 Pixel 桌面、`showListHome`） | 不做（等上机验证） | 新镜像的桌面和权限还不清楚。 |
+| 桌面（`installLauncher`、`ensureListLauncher`、卸载 Pixel 桌面、`showListHome`） | 做 | API 37 镜像的桌面就是 Pixel Launcher，包名和 API 34 相同（上机读到），装列表桌面、设默认、卸 Pixel 的命令照经典；预装应用表只停用镜像里确实有的包。 |
 | 宿主输入法（`setupHostIme`、`setupGuestInstaller`） | 不做（等上机验证） | 输入法通道在新引擎上没验证过。 |
-| 语言/时区（`applyRegional`、`applyZoneOnce`） | 不做（等上机验证） | 新镜像的属性还不清楚。 |
+| 语言/时区（`applyRegional`、`applyZoneOnce`） | 做 | 语言经 `updatePersistentConfiguration` 写入，时区在启动时经 `-timezone` 设一次；API 37 上 `persist.sys.locale` 为空、语言在 `ro.product.locale`（上机事实），读语言已有这个回退。 |
 | 通知音、静默通知（`setupNotificationSound`、`setupQuietNotifications`） | 不做（等上机验证） | 经典调优，没在新引擎上验证。 |
 | 按应用代理（`setupAppProxy`） | 不做（等上机验证） | 代理守护进程和客体 ABI 相关，B11 再按镜像看。 |
 | 直通链、Vulkan 模式、资源监视（`setDirectChain`、`reportDirectChain`、`setupVulkanMode`、`setupResWatch`） | 不做（等上机验证） | 经典调优，依赖客体里的东西。 |
-| 启动预读、应用保活、方向、时钟源、日志（`setupLaunchPrefetch`、`setupAppKeepalive`、`setupOrientation`、`recordClocksource`、`applyDiagnosticGuest`、`ensureLogcat`） | 不做（等上机验证） | 经典调优/日志，没在新引擎上验证。 |
+| 方向（`setupOrientation`） | 做 | `wm user-rotation` / `wm fixed-to-user-rotation` 在 API 37 上可用（上机读到 `free` / `default`），结果和经典一致；标题栏点旋转的回调不在这一轮。 |
+| 启动预读、应用保活、时钟源、日志（`setupLaunchPrefetch`、`setupAppKeepalive`、`recordClocksource`、`applyDiagnosticGuest`、`ensureLogcat`） | 不做（等上机验证） | 经典调优/日志，没在新引擎上验证。 |
 | 宿主调度调优、idlepoll（`tuneHostScheduling`、`setupIdlepoll`） | 不做（等上机验证） | 只动宿主上的 qemu，风险低，但没在新引擎上验证过。 |
 | 截图共享内存（`shot`） | 不做（等上机验证） | 新引擎的共享内存（A8，§7.6）还没做。 |
 | 磁盘：数据盘空间、自动 trim、下载盘、预读（`checkDataSpace`、`autoTrim`、`setupDownloadDisk`、`startDataPrefetch`） | 不做 | 磁盘工具第一版全关（§7.10，B10）。 |
@@ -468,7 +469,7 @@ func opsFor(k engine.Kind) engineOps
 | 位置 | 函数 | 现在 | 改成 | 任务 |
 | --- | --- | --- | --- | --- |
 | `internal/ui/web/js/forms.js:44-65` | `performanceFields` | 一套内存选项 | 按所选引擎的选项 | B9 |
-| `internal/ui/web/js/forms.js:192-254` | `openCreate` | 没有引擎选项；提交 `memory_mb` 等 | 加引擎选择（预览开关开着才显示），提交 `engine` | B9 |
+| `internal/ui/web/js/forms.js:192-254` | `openCreate` | 没有引擎选项；提交 `memory_mb` 等 | 加引擎选择（后端给出额外引擎时显示），提交 `engine` | B9 |
 | `internal/ui/web/js/cards.js:240-264` | `updateCard` | 标题行只有代理/商店/KSU/无头标记 | 加引擎标记（不加行），带 title/aria-label | B9 |
 | `internal/ui/web/js/cards.js:398-445` | `menuItems` | 固定菜单 | 新引擎不显示不支持的项（整理磁盘、商店、KSU、执行桥等） | B9 |
 | `internal/ui/web/js/game-import.js:61-70` | 源实例下拉 | 只有 MuMu/雷电 | 加 ModAVD 老实例行 | B12 |
@@ -481,7 +482,7 @@ func opsFor(k engine.Kind) engineOps
 | --- | --- | --- | --- | --- |
 | `internal/cli/commands.go:90` | `optMemory` | 帮助里一套内存 | 帮助里写两套或写「按引擎」 | B2 |
 | `internal/cli/commands.go:104-105` | `optHeadless` | 无头/带窗口 | 新引擎的「带窗口」= 起窗口程序，说明写清楚 | B6 |
-| `internal/cli/commands.go:214-226` | `create` 规格 | 没有引擎 | 加 `--engine`（预览开关关着时不进帮助） | B2/B9 |
+| `internal/cli/commands.go:214-226` | `create` 规格 | 没有引擎 | 加 `--engine`（宿主跑不了新引擎时不进帮助） | B2/B9 |
 | `internal/cli/commands.go:276-278` | `start` 规格 | 无头/带窗口 | 不改语义；补新引擎说明 | B6 |
 | `internal/cli/commands.go:650-707` | `buildCreateRequest` | 不解析引擎 | 解析 `--engine`；`--resume` 的禁选项表加上它 | B2 |
 | `internal/cli/commands.go:794-800` | `buildStartOptions` | 原样 | 不改 | — |
@@ -588,9 +589,9 @@ func opsFor(k engine.Kind) engineOps
 
 ### B9 界面
 
-- 新建对话框的引擎选择（预览开关）、内存选项跟着引擎变；卡片上的引擎标记（不加行）；不支持的菜单项不显示。
+- 新建对话框的引擎选择（有额外引擎时）、内存选项跟着引擎变；卡片上的引擎标记（不加行）；不支持的菜单项不显示。
 - 中文串补英文。
-- 完成标准：Node 测试（`scripts/test_*.mjs`）通过；预览开关关着时界面与现在一样。
+- 完成标准：Node 测试（`scripts/test_*.mjs`）通过；没有额外引擎时界面与现在一样。
 
 ### B10 磁盘工具按类型
 
@@ -736,7 +737,7 @@ func opsFor(k engine.Kind) engineOps
 
 ### 7.8 预览开关
 
-**已定：编译期默认关，环境变量 `MODAVD_PREVIEW_ENGINES` 打开**（做法 A），并且服务端强制：CLI/HTTP/MCP 都检查，UI 只负责不显示；开关值放进 `RootInfo` 给界面。只在开发构建里编进去（做法 B）要维护两种构建；根级开关（做法 C）会写进用户文件，还和根绑定。
+**已定（12-14 更新）：新引擎第一版直接放开，不另加开关**：宿主支持它（第一版只有 Windows）就可用，名字里的「预览」保留。`PreviewOnly` / `MODAVD_PREVIEW_ENGINES` 这套机制留着给以后的引擎：标了 `PreviewOnly` 的引擎仍要开关打开才出现在入口和帮助里，`RootInfo.preview_engines` 表示页面有没有额外引擎可显示。原来的做法 A（编译期默认关，环境变量打开）以后再用。
 
 ### 7.9 内存选项
 
@@ -803,6 +804,6 @@ func opsFor(k engine.Kind) engineOps
 7. **两个 x86_64 镜像选错客体补丁。** 对策：补丁带镜像身份，最终仍用原文件 SHA-256 校验；选错时安全地不挂。
 8. **`hw.ramSize` 纯数字和 `M` 后缀混用。** 读取函数两种都认，写入按引擎；测试锁住。
 9. **窗口/截图目标还是 qemu PID。** 新引擎 qemu 没有窗口，所有窗口操作必须对准窗口程序。
-10. **预览开关只挡了界面。** CLI/MCP/HTTP 也要拒绝，否则等于没挡。
+10. **以后再用预览开关时只挡了界面。** CLI/MCP/HTTP 也要拒绝，否则等于没挡。
 11. **测试碰到真实根或真实模拟器。** 只用 `t.TempDir()` 和注入点；真实进程测试默认 skip。
 12. **同名进程。** 两套引擎的启动器都叫 `emulator.exe`，qemu 都叫 `qemu-system-x86_64.exe`：任何按名字判断的地方都要改成按路径/证据判断。

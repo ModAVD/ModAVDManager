@@ -28,6 +28,17 @@ func WindowsProfile() Profile {
 		ArchiveRoot: "x86_64", ZipName: "google_apis_playstore-x86_64-34_r14.zip", Files: Files}
 }
 
+// NextProfile pins the Windows API 37 Play image. The r08 archive
+// (CE2A.260420.051.A2) reports Pkg.Revision=7 in source.properties.
+func NextProfile() Profile {
+	return Profile{API: "37.0", ABI: "x86_64", Revision: "7",
+		ImageURL:  "sys-img/google_apis_playstore/x86_64-37.0_r08.zip",
+		ImageSize: 2233472201, ImageSHA1: "7ba53fe131fad2cfc3de2b88e32fde5c529fc9c7",
+		ImageMember: "x86_64/system.img", ImageMemberSize: 2704277504,
+		ArchiveRoot: "x86_64", ZipName: "google_apis_playstore-x86_64-37.0_r08.zip",
+		Files: NextFiles()}
+}
+
 // CurrentProfile is the host's component table. Unsupported hosts retain the
 // existing Windows status shape; the component entry points reject downloads.
 func CurrentProfile() Profile {

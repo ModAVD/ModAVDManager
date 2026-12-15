@@ -47,6 +47,7 @@ type VendorOptions struct {
 	Viewport       Viewport
 	KeyboardLayout VendorKeyboardLayout
 	Capabilities   Capabilities
+	OfferDrafts    bool
 }
 
 func ParseVendorOptions(source, width, height, rotation, layout string) (VendorOptions, error) {
@@ -95,18 +96,24 @@ type VendorRow struct {
 	MacroBasis    *Viewport          `json:"macroBasis,omitempty"`
 	SourcePoint   *[2]int            `json:"sourcePoint,omitempty"`
 	MacroTimeline []VendorMacroStep  `json:"macroTimeline,omitempty"`
+	Rewrite       *Action            `json:"rewrite,omitempty"`
 }
 
 // OffsetMS counts explicit waits before this instruction within its phase.
 // It makes no claim about dispatch latency, contact duration or re-entry.
+// From, To and TouchTimeMS are source arguments, not native action parameters.
 type VendorMacroStep struct {
-	Line     int    `json:"line"`
-	Phase    string `json:"phase"`
-	OffsetMS int    `json:"offsetMs"`
-	Op       string `json:"op"`
-	Key      string `json:"key,omitempty"`
-	Slot     int    `json:"slot,omitempty"`
-	WaitMS   int    `json:"waitMs,omitempty"`
+	Line        int     `json:"line"`
+	Phase       string  `json:"phase"`
+	OffsetMS    int     `json:"offsetMs"`
+	Op          string  `json:"op"`
+	Key         string  `json:"key,omitempty"`
+	Slot        int     `json:"slot,omitempty"`
+	WaitMS      int     `json:"waitMs,omitempty"`
+	From        *[2]int `json:"from,omitempty"`
+	To          *[2]int `json:"to,omitempty"`
+	TouchTimeMS int     `json:"touchTimeMs,omitempty"`
+	TargetRow   int     `json:"targetRow,omitempty"`
 }
 
 type VendorDiagnostic struct {
@@ -125,16 +132,20 @@ type VendorPreview struct {
 	SourceVersion string       `json:"sourceVersion"`
 	SourceHash    string       `json:"sourceHash,omitempty"`
 	CandidateHash string       `json:"candidateHash,omitempty"`
+	DraftHash     string       `json:"draftHash,omitempty"`
 	Viewport      *Viewport    `json:"viewport,omitempty"`
 	Rows          []VendorRow  `json:"rows"`
 	Candidate     *Exchange    `json:"candidate,omitempty"`
 	Partial       bool         `json:"partial"`
+	// A file containing only draft choices has no candidate profile.
+	draftApplication *Application
 }
 
 type vendorProfile struct {
 	viewport    Viewport
 	application *Application
 	controls    []vendorControl
+	offerDrafts bool
 }
 
 type vendorControl struct {
@@ -227,6 +238,9 @@ func indexVendorKeys(controls []vendorControl) vendorKeyIndex {
 
 func buildVendorPreview(source VendorSource, family VendorFamily, input vendorProfile, capabilities Capabilities) (VendorPreview, error) {
 	result := VendorPreview{Source: source, Family: family, SourceVersion: "unknown", Rows: make([]VendorRow, 0, len(input.controls))}
+	if input.offerDrafts {
+		result.draftApplication = input.application
+	}
 	if validViewport(input.viewport) {
 		result.Viewport = &input.viewport
 	}
@@ -237,11 +251,13 @@ func buildVendorPreview(source VendorSource, family VendorFamily, input vendorPr
 		row := VendorRow{Row: i + 1, Kind: control.kind, Key: control.key, SecondKey: control.secondKey,
 			Keys: control.directionKeys, Reason: control.reason, Features: control.features}
 		if control.macro != nil {
-			control.action = control.macro.preview(&row, input.viewport, keys, input.controls, capabilities)
+			control.action = control.macro.preview(&row, input.viewport, keys, input.controls, capabilities, input.offerDrafts)
 		}
 		if control.action != nil || control.escapeTarget {
 			if keys.counts[control.key] > 1 || slices.ContainsFunc(control.directionKeys, func(key string) bool { return keys.counts[key] > 1 }) {
 				row.Reason = VendorTriggerConflict
+			} else if control.escapeTarget && input.offerDrafts && capabilities.canSaveGuestKey(guestKeyEscape) {
+				row.Rewrite = &Action{Type: "guestKey", Key: guestKeyEscape, Mode: "hold"}
 			} else if control.action != nil {
 				row.Supported = true
 				trigger := Trigger{Type: "button", Device: "keyboard", Code: control.key}
@@ -253,14 +269,7 @@ func buildVendorPreview(source VendorSource, family VendorFamily, input vendorPr
 			}
 		}
 		if !row.Supported {
-			storedReason := row.Reason
-			switch storedReason {
-			case VendorInvalidGeometry:
-				storedReason = VendorUnsupportedOptions
-			case VendorIncompatibleRetrigger, VendorIncompatibleSharedTouch, VendorIncompatibleKeyCancel, VendorRuntimeCapabilityRequired:
-				storedReason = VendorUnsupportedAction
-			}
-			origin.Omitted = append(origin.Omitted, VendorOmission{Row: row.Row, Reason: storedReason})
+			origin.Omitted = append(origin.Omitted, row.omission())
 		}
 		result.Rows = append(result.Rows, row)
 	}
@@ -276,6 +285,17 @@ func buildVendorPreview(source VendorSource, family VendorFamily, input vendorPr
 		result.Candidate = &Exchange{Format: ExchangeFormat, SchemaVersion: SchemaVersion, Profiles: profiles}
 	}
 	return result, nil
+}
+
+func (row VendorRow) omission() VendorOmission {
+	reason := row.Reason
+	switch reason {
+	case VendorInvalidGeometry:
+		reason = VendorUnsupportedOptions
+	case VendorIncompatibleRetrigger, VendorIncompatibleSharedTouch, VendorIncompatibleKeyCancel, VendorRuntimeCapabilityRequired:
+		reason = VendorUnsupportedAction
+	}
+	return VendorOmission{Row: row.Row, Reason: reason}
 }
 
 func vendorName(source VendorSource) string {

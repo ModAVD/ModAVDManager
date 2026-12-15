@@ -9,7 +9,8 @@ import (
 
 func TestLocalizeJSON(t *testing.T) {
 	in := []byte(`{"summary":"3 秒","message":"3 秒","advice":"3 秒","title":"3 秒","warnings":["3 秒"],"big":12345678901234567890,` +
-		`"items":[{"title":"3 秒","reason":"3 秒","id":"3 秒"}],"details":{"reason":"3 秒"},"job":{"error":{"code":"3 秒","message":"3 秒"}}}` + "\n")
+		`"zip_path":"other.zip","privacy_note":"3 秒","items":[{"title":"3 秒","reason":"3 秒","id":"3 秒"}],` +
+		`"details":{"reason":"3 秒"},"job":{"error":{"code":"3 秒","message":"3 秒"}}}` + "\n")
 	if got := localizeJSON(in); string(got) != string(in) {
 		t.Fatalf("Chinese changed the bytes: %s", got)
 	}

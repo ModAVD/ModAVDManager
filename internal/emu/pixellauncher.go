@@ -16,10 +16,15 @@ import (
 // launcher, which draws its taskbar over every home app once the display counts as a tablet (1080p, 280 dpi).
 // Prints SAVED once the file's modification time changed, UNSAVED after 20 s without; exits 1 when pm fails. The time
 // is taken after pm returns: a write that starts later has the removal in it, one that ran during pm may not have.
-const pixelLauncherRemoveScript = `f=/data/system/users/0/package-restrictions.xml; ` +
-	`pm uninstall --user 0 ` + pixelLauncherPackage + ` || exit 1; b=$(stat -c %y $f 2>/dev/null); n=0; ` +
-	`while [ $n -lt 40 ]; do sleep 0.5; [ "$(stat -c %y $f 2>/dev/null)" != "$b" ] && { echo SAVED; exit 0; }; ` +
-	`n=$((n+1)); done; echo UNSAVED`
+func pixelLauncherRemoveScriptFor(pkg string) string {
+	return `f=/data/system/users/0/package-restrictions.xml; ` +
+		`pm uninstall --user 0 ` + pkg + ` || exit 1; b=$(stat -c %y $f 2>/dev/null); n=0; ` +
+		`while [ $n -lt 40 ]; do sleep 0.5; [ "$(stat -c %y $f 2>/dev/null)" != "$b" ] && { echo SAVED; exit 0; }; ` +
+		`n=$((n+1)); done; echo UNSAVED`
+}
+
+// pixelLauncherRemoveScript is the classic image's removal script (early_test reads it).
+var pixelLauncherRemoveScript = pixelLauncherRemoveScriptFor(pixelLauncherPackage)
 
 // pixelLauncherRemoveTimeout covers the script's 20 s wait and pm itself.
 const pixelLauncherRemoveTimeout = 45 * time.Second
@@ -27,18 +32,27 @@ const pixelLauncherRemoveTimeout = 45 * time.Second
 // pixelLauncherListed: `pm list packages --user 0 <pkg>` lists the stock launcher itself (the filter also matches
 // longer names).
 func pixelLauncherListed(out string) bool {
+	return pixelLauncherListedFor(out, pixelLauncherPackage)
+}
+
+func pixelLauncherListedFor(out, pkg string) bool {
 	for _, line := range outputLines(out) {
-		if strings.TrimSpace(line) == "package:"+pixelLauncherPackage {
+		if strings.TrimSpace(line) == "package:"+pkg {
 			return true
 		}
 	}
 	return false
 }
 
-// removePixelLauncher runs pixelLauncherRemoveScript. ok: pm removed it; saved: the removal is on disk. out is the
-// script's output for the messages.
+// removePixelLauncher runs the classic image's removal script. ok: pm removed it; saved: the removal is on disk.
+// out is the script's output for the messages.
 func (m *Manager) removePixelLauncher(ctx context.Context, i int) (ok, saved bool, out string) {
-	res := m.su(ctx, i, pixelLauncherRemoveScript, pixelLauncherRemoveTimeout)
+	return m.removeLauncherPackage(ctx, i, pixelLauncherPackage)
+}
+
+// removeLauncherPackage is removePixelLauncher for an image whose stock launcher is pkg.
+func (m *Manager) removeLauncherPackage(ctx context.Context, i int, pkg string) (ok, saved bool, out string) {
+	res := m.su(ctx, i, pixelLauncherRemoveScriptFor(pkg), pixelLauncherRemoveTimeout)
 	ok, saved = pixelLauncherRemoveResult(res)
 	return ok, saved, res.Out
 }
@@ -65,6 +79,11 @@ func pixelLauncherRemoveReport(i int, what string, ok, saved bool, out string) r
 // has it for user 0 (see pixelLauncherRemoveScript for how that happened). Instances whose first-boot setup kept the
 // stock launcher (meta launcher "pixel") are left alone. Every boot after the first; failures are only logged.
 func (m *Manager) ensurePixelLauncherRemoved(ctx context.Context, i int) {
+	m.ensureStockLauncherRemoved(ctx, i, pixelLauncherPackage)
+}
+
+// ensureStockLauncherRemoved is ensurePixelLauncherRemoved for an image whose stock launcher is pkg.
+func (m *Manager) ensureStockLauncherRemoved(ctx context.Context, i int, pkg string) {
 	meta := m.Root.InstanceMeta(i)
 	if meta == nil {
 		return
@@ -72,15 +91,15 @@ func (m *Manager) ensurePixelLauncherRemoved(ctx context.Context, i int) {
 	if launcher, _ := meta.Get("launcher").Str(); launcher != lightLauncherPackage {
 		return
 	}
-	res := m.shell(ctx, i, "pm list packages --user 0 "+pixelLauncherPackage, 0)
+	res := m.shell(ctx, i, "pm list packages --user 0 "+pkg, 0)
 	if res.Code != 0 {
 		m.Log.Debugf("实例 %d 读不出原生桌面在不在: %s", i, tail(res.Out, 200))
 		return
 	}
 	// The user may have deliberately restored Pixel and selected it or another HOME.
-	if !pixelLauncherListed(res.Out) || !isDefaultHome(m.guestIO(ctx, i), lightLauncherPackage) {
+	if !pixelLauncherListedFor(res.Out, pkg) || !isDefaultHome(m.guestIO(ctx, i), lightLauncherPackage) {
 		return
 	}
-	ok, saved, out := m.removePixelLauncher(ctx, i)
+	ok, saved, out := m.removeLauncherPackage(ctx, i, pkg)
 	m.logReport(pixelLauncherRemoveReport(i, "原生 Pixel 桌面又出现了（之前的卸载没写进磁盘），重新卸载", ok, saved, out))
 }

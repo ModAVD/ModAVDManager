@@ -21,7 +21,7 @@ func requireWindows() error {
 // must fail before creating instance metadata or partial initialization state.
 func requireLifecycle() error {
 	p := root.CurrentPlatform()
-	if p.Windows() || (p.MirrorOS == "macos" && adb.OwnershipSupported) {
+	if p.Supported() && adb.OwnershipSupported {
 		return nil
 	}
 	return errs.New(errs.Unsupported, "当前平台暂不支持实例管理")

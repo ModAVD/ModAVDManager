@@ -288,20 +288,25 @@ func TestBuildCreateRequest(t *testing.T) {
 	}
 }
 
-// TestBuildCreateRequestEngine: --engine is parsed on create, refused when the
-// preview switch is off, and not allowed with --resume.
+// TestBuildCreateRequestEngine: --engine is parsed on create (the preview
+// variable does not gate it), a host that cannot run it refuses it, and it is
+// not allowed with --resume.
 func TestBuildCreateRequestEngine(t *testing.T) {
 	t.Setenv(engine.PreviewEnv, "")
-	if _, err := buildCreateRequest(mustParse(t, "create", "--engine", "next")); errs.CodeOf(err) != errs.Unsupported {
-		t.Errorf("preview off: %v", err)
-	}
 	if _, err := buildCreateRequest(mustParse(t, "create", "--engine", "bogus")); errs.CodeOf(err) != errs.InvalidArgument {
 		t.Errorf("unknown engine: %v", err)
 	}
+	if _, hostOK := engine.For(engine.Next); hostOK {
+		req, err := buildCreateRequest(mustParse(t, "create", "--engine", "next"))
+		if err != nil || req.Engine != engine.Next {
+			t.Fatalf("--engine next without the preview variable: %+v %v", req, err)
+		}
+	} else if _, err := buildCreateRequest(mustParse(t, "create", "--engine", "next")); errs.CodeOf(err) != errs.Unsupported {
+		t.Errorf("--engine next on this host: %v", err)
+	}
 	t.Setenv(engine.PreviewEnv, "1")
-	req, err := buildCreateRequest(mustParse(t, "create", "--engine", "next"))
-	if err != nil || req.Engine != engine.Next {
-		t.Fatalf("--engine next: %+v %v", req, err)
+	if req, err := buildCreateRequest(mustParse(t, "create", "--engine", "next")); err != nil || req.Engine != engine.Next {
+		t.Errorf("--engine next with the preview variable: %+v %v", req, err)
 	}
 	if _, err := buildCreateRequest(mustParse(t, "create", "--resume", "3", "--engine", "next")); errs.CodeOf(err) != errs.Usage {
 		t.Errorf("--resume --engine: %v", err)

@@ -25,7 +25,9 @@ type Source struct {
 	Install string `json:"installation,omitempty"`
 }
 
-func (s Source) Valid() bool { return (s.Kind == "mumu" || s.Kind == "ldplayer") && s.Index >= 0 }
+func (s Source) Valid() bool {
+	return (s.Kind == "mumu" || s.Kind == "ldplayer" || s.Kind == "modavd") && s.Index >= 0
+}
 
 type Player struct {
 	Source
@@ -84,6 +86,10 @@ func mumuInstallations(records []mumuRecord) []installation {
 func locate(s Source) (installation, error) {
 	if runtime.GOOS != "windows" {
 		return installation{}, errs.New(errs.Unsupported, "从模拟器导入游戏需要 Windows")
+	}
+	if s.Kind == "modavd" {
+		// ModAVD instances are connected by the manager itself, from its own root and port plan.
+		return installation{}, errs.New(errs.Unsupported, "ModAVD 实例由管理器自己连接")
 	}
 	if s.Kind != "mumu" && s.Kind != "ldplayer" {
 		return installation{}, errs.New(errs.InvalidArgument, "模拟器类型须为 mumu 或 ldplayer")
@@ -219,6 +225,8 @@ func (i installation) launch(ctx context.Context, index int) error {
 	return nil
 }
 
+// Ready returns the player of s once it is running and ready for adb, starting the instance when it is off.
+// Browsing and the import use it; the estimate uses Connect, which never starts one.
 func Ready(ctx context.Context, s Source) (Player, error) {
 	if !s.Valid() {
 		return Player{}, errs.New(errs.InvalidArgument, "请选择源模拟器和实例")
@@ -227,10 +235,26 @@ func Ready(ctx context.Context, s Source) (Player, error) {
 	if err != nil {
 		return Player{}, err
 	}
-	return i.ready(ctx, s)
+	return i.ready(ctx, s, true)
 }
 
-func (i installation) ready(ctx context.Context, s Source) (Player, error) {
+// Connect is Ready for a source that must not be started: a source that is not running is refused with NotReady
+// instead of being launched, and one that is running is waited for as there. The estimate uses it, so an emulator
+// the user closed stays closed.
+func Connect(ctx context.Context, s Source) (Player, error) {
+	if !s.Valid() {
+		return Player{}, errs.New(errs.InvalidArgument, "请选择源模拟器和实例")
+	}
+	i, err := locate(s)
+	if err != nil {
+		return Player{}, err
+	}
+	return i.ready(ctx, s, false)
+}
+
+// ready waits for the player of s to be running and ready for adb. launch: an instance that is off is started once
+// (Ready); without it, one that is off is refused (Connect). A running instance is waited for either way.
+func (i installation) ready(ctx context.Context, s Source, launch bool) (Player, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	launched := false
@@ -257,6 +281,9 @@ func (i installation) ready(ctx context.Context, s Source) (Player, error) {
 			}
 		}
 		if !p.Running && !launched {
+			if !launch {
+				return Player{}, errs.New(errs.NotReady, "源模拟器没有在运行")
+			}
 			if err := i.launch(ctx, s.Index); err != nil {
 				return Player{}, err
 			}

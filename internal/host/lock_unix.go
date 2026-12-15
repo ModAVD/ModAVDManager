@@ -1,6 +1,6 @@
-//go:build darwin && cgo
+//go:build (darwin && cgo) || (linux && amd64)
 
-package macos
+package host
 
 import (
 	"errors"
@@ -15,6 +15,27 @@ import (
 
 const lockPollInterval = 100 * time.Millisecond
 
+// FileLock holds an exclusive flock until Unlock or process exit.
+type FileLock struct{ f *os.File }
+
+// A probe and a contender must use the same regular file. Never wait on a
+// FIFO in place of it, even for a read-only status query.
+func openLockFile(path string, flags int) (*os.File, error) {
+	f, err := os.OpenFile(path, flags|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	st, err := f.Stat()
+	if err == nil && st.Mode().IsRegular() {
+		return f, nil
+	}
+	f.Close()
+	if err == nil {
+		err = fmt.Errorf("锁文件不是普通文件")
+	}
+	return nil, err
+}
+
 // TryLock takes the lock now or returns ok=false when someone else holds it.
 func TryLock(path string) (*FileLock, bool, error) { return Lock(path, 0) }
 
@@ -24,7 +45,7 @@ func Lock(path string, timeout time.Duration) (*FileLock, bool, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, false, errs.Wrap(errs.Internal, err, fmt.Sprintf("建不了锁文件目录 %s: %v", filepath.Dir(path), err))
 	}
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
+	f, err := openLockFile(path, os.O_RDWR|os.O_CREATE)
 	if err != nil {
 		return nil, false, errs.Wrap(errs.Internal, err, fmt.Sprintf("打不开锁文件 %s: %v", path, err))
 	}
@@ -61,22 +82,15 @@ func (l *FileLock) Unlock() {
 // ExclusiveLockHeld is a read-only shared-lock probe. Missing files are free;
 // never create a file or directory just to inspect lifecycle state.
 func ExclusiveLockHeld(path string) (bool, error) {
-	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0)
+	f, err := openLockFile(path, os.O_RDONLY)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	f := os.NewFile(uintptr(fd), path)
 	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return false, err
-	}
-	if !st.Mode().IsRegular() {
-		return false, fmt.Errorf("锁文件不是普通文件")
-	}
+	fd := int(f.Fd())
 	err = syscall.Flock(fd, syscall.LOCK_SH|syscall.LOCK_NB)
 	if err == nil {
 		return false, syscall.Flock(fd, syscall.LOCK_UN)

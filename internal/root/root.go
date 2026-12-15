@@ -784,7 +784,9 @@ func (r *Root) ScriptAdbServerPort() int {
 func (r *Root) ShareDefaultAdbServer() bool {
 	v := r.runtimeMetadata().Get("shareDefaultAdbServer")
 	if v.Kind() != jsonord.Bool {
-		return true
+		// The experimental Linux host uses the root's private servers unless
+		// the user explicitly opted into discovery by external tools.
+		return !CurrentPlatform().Linux()
 	}
 	b, _ := v.BoolVal()
 	return b
@@ -983,6 +985,10 @@ func (r *Root) Missing() []string {
 	return missing
 }
 
+// LinuxSDKAdvice points to the local SDK instead of the Windows package or a
+// component download not available on this host.
+const LinuxSDKAdvice = "请在 sdk 目录或 sdkRoot 指向的目录准备官方 Linux x64 Emulator 37.3.10、platform-tools 和 Android 34 Google APIs x86_64 系统镜像"
+
 // MissingError is the NotReady error for Missing() with the advice AUTO-MAS gives (package / 补全组件.bat):
 // "这个目录里缺少：A、B。<advice>" (AUTO-MAS missing_components_message). An empty list is taken from Missing().
 func (r *Root) MissingError(missing []string) *errs.Error {
@@ -991,6 +997,9 @@ func (r *Root) MissingError(missing []string) *errs.Error {
 	}
 	if len(missing) == 0 {
 		return errs.New(errs.NotReady, "这个目录里的组件不全").WithAdvice(FetchComponentsAdvice)
+	}
+	if CurrentPlatform().Linux() {
+		return errs.New(errs.NotReady, "这个目录里缺少："+strings.Join(missing, "、")).WithAdvice(LinuxSDKAdvice)
 	}
 	var advice []string
 	if slices.Contains(missing, EmulatorName) {
@@ -1007,10 +1016,16 @@ func (r *Root) EmulatorPresent() bool {
 	return allFiles(filepath.Join(r.RuntimeSDK(), "emulator"), keyFiles["emulator"])
 }
 
-// OfficialEmulatorVersionSupported is the verified macOS SDK fallback until a
-// native ModAVD package is distributed. Windows keeps requiring the ModAVD build.
+// OfficialEmulatorVersionSupported pins the SDK emulator per host. Linux
+// support is experimental. Windows still requires the ModAVD build.
 func OfficialEmulatorVersionSupported(version string) bool {
-	return CurrentPlatform().MirrorOS == "macos" && (version == "37.2.13" || version == "37.2.13.0")
+	switch CurrentPlatform().MirrorOS {
+	case "macos":
+		return version == "37.2.13" || version == "37.2.13.0"
+	case "linux":
+		return version == "37.3.10" || version == "37.3.10.0"
+	}
+	return false
 }
 
 // EmulatorSelfBuilt: present and qemu-system-x86_64-headless.exe contains SelfBuiltMark.

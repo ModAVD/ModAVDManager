@@ -3,7 +3,7 @@ import { h, btn, showError } from './dom.js';
 import { enumComma, t } from './i18n.js';
 import { openDialog } from './ui.js';
 
-export function openVendorKeymapImport(path, revision, onImport) {
+export function openVendorKeymapImport(path, revision, onImport, download) {
   const vendor = h('select', { class: 'input' },
     h('option', { value: 'ldplayer', text: t('雷电') }),
     h('option', { value: 'mumu', text: t('MuMu（仅预览）') }));
@@ -34,7 +34,9 @@ export function openVendorKeymapImport(path, revision, onImport) {
   const error = h('div', { role: 'alert', class: 'form-error', hidden: true });
   const status = h('p', { role: 'status', class: 'dlg-sub' });
   const consent = h('input', { type: 'checkbox' });
-  const partial = h('label', { hidden: true }, consent, ' ', t('仅导入可转换的操作'));
+  const consentText = h('span');
+  const partial = h('label', { hidden: true }, consent, ' ', consentText);
+  const selected = new Set();
   const rows = h('tbody');
   const report = h('div', { class: 'vendor-keymap-report', hidden: true },
     h('table', null,
@@ -71,21 +73,27 @@ export function openVendorKeymapImport(path, revision, onImport) {
     const result = await api.post(path + '/vendor-preview?' + params, source);
     reviewed = { source, params, result };
     if (result.viewport) sourceDisplay.textContent = t('源画面 {width} × {height}，旋转 {rotation}°', result.viewport);
-    rows.replaceChildren(...result.rows.map(row => previewRow(row, result.viewport)));
-    partial.hidden = !result.candidate || !result.partial;
+    rows.replaceChildren(...result.rows.map(row => previewRow(row, result.viewport,
+      result.draftHash && row.rewrite && rewriteOption(row, chooseRewrite))));
     report.hidden = false;
-    if (result.candidate) {
-      status.textContent = t('导入会创建副本，当前启用的方案保持不变。');
-    } else {
-      status.textContent = vendor.value === 'mumu' ? t('此 MuMu 方案仅可预览。') : t('没有可导入的操作。');
-    }
+    updateSelection();
   }));
   const apply = btn('btn btn-primary', t('导入方案'), () => run(async () => {
-    if (!reviewed?.result.candidate || (reviewed.result.partial && !consent.checked)) return;
+    if (!reviewed || (!partial.hidden && !consent.checked)) return;
     const params = new URLSearchParams(reviewed.params);
+    if (consent.checked) params.set('allowPartial', '1');
+    if (selected.size) {
+      status.textContent = '';
+      params.set('draftHash', reviewed.result.draftHash);
+      for (const n of selected) params.append('rewrite', n);
+      const res = await api.post(path + '/vendor-draft?' + params, reviewed.source, { raw: true });
+      await download(res, 'ldplayer-modified.modavd-keymap.json');
+      status.textContent = t('已请求下载。保存后可通过「导入方案」另行导入。');
+      return;
+    }
+    if (!reviewed.result.candidate) return;
     params.set('revision', revision);
     if (reviewed.result.candidateHash) params.set('candidateHash', reviewed.result.candidateHash);
-    if (consent.checked) params.set('allowPartial', '1');
     if (reviewed.result.sourceHash) params.set('sourceHash', reviewed.result.sourceHash);
     const doc = await api.post(path + '/import?' + params, reviewed.source);
     onImport(doc);
@@ -96,7 +104,7 @@ export function openVendorKeymapImport(path, revision, onImport) {
     fileField, installedFields,
     h('div', { class: 'keymap-view' }, widthField, heightField, h('label', null, t('参考旋转角度'), rotation)),
     keyboardLayout, sourceDisplay, report, partial);
-  const ctl = openDialog({ title: t('导入厂商方案'), beforeClose: () => !ctl.busy,
+  const ctl = openDialog({ title: t('导入厂商方案'), cls: 'dlg-vendor-keymap', beforeClose: () => !ctl.busy,
     body: h('div', { class: 'dlg-body' }, fields, status, error),
     actions: { left: preview, ok: apply } });
   let closeAfterImport = false;
@@ -177,6 +185,7 @@ export function openVendorKeymapImport(path, revision, onImport) {
 
   function invalidate() {
     reviewed = undefined;
+    selected.clear();
     consent.checked = false;
     sourceDisplay.textContent = '';
     status.textContent = '';
@@ -185,17 +194,44 @@ export function openVendorKeymapImport(path, revision, onImport) {
     updateApply();
   }
 
+  function chooseRewrite(n, checked) {
+    if (checked) selected.add(n);
+    else selected.delete(n);
+    error.hidden = true;
+    updateSelection();
+  }
+
+  function updateSelection() {
+    const { result } = reviewed;
+    consent.checked = false;
+    if (selected.size) {
+      partial.hidden = !result.rows.some(row => !row.supported && !selected.has(row.row));
+      consentText.textContent = t('省略其余无法转换的操作');
+      status.textContent = t('另存可转换的操作和 {count} 项改写，不修改实例。', { count: selected.size });
+    } else {
+      partial.hidden = !result.candidate || !result.partial;
+      consentText.textContent = t('仅导入可转换的操作');
+      if (result.draftHash) status.textContent = t('勾选改写项后只能另存为文件，不会写入实例。');
+      else if (result.candidate) status.textContent = t('导入会创建副本，当前启用的方案保持不变。');
+      else if (vendor.value === 'ldplayer' && !qwerty.checked &&
+               result.rows.some(row => row.reason === 'incompatible_retrigger' && row.key !== 'Space')) {
+        status.textContent = t('如果源和目标都使用美式 QWERTY 键位，请确认布局并重新预览，查看能否改写。');
+      } else status.textContent = vendor.value === 'mumu' ? t('此 MuMu 方案仅可预览。') : t('没有可导入的操作。');
+    }
+    updateApply();
+  }
+
   function updateApply() {
     const result = reviewed?.result;
+    apply.textContent = selected.size ? t('另存改写方案') : t('导入方案');
     apply.hidden = vendor.value === 'mumu' && !result?.candidate;
-    apply.disabled = ctl.busy || !result?.candidate || (!!result.partial && !consent.checked);
+    apply.disabled = ctl.busy || (!result?.candidate && !selected.size) || (!partial.hidden && !consent.checked);
   }
 
   async function run(action) {
     if (ctl.busy) return;
     ctl.busy = fields.disabled = preview.disabled = apply.disabled = true;
     error.hidden = true;
-    status.textContent = '';
     try {
       await action();
     } catch (e) {
@@ -208,7 +244,24 @@ export function openVendorKeymapImport(path, revision, onImport) {
   }
 }
 
-function previewRow(row, viewport) {
+function rewriteOption(row, choose) {
+  const action = row.rewrite;
+  let text;
+  if (action.type === 'sequence' && action.steps?.length === 3) {
+    const [first, wait, last] = action.steps;
+    if (first?.type !== 'tap' || wait?.type !== 'wait' || last?.type !== 'tap') return null;
+    text = t('改写为连续点按（点按 {first} 毫秒，等待 {wait} 毫秒，再点按 {last} 毫秒）。执行中重按会被忽略，失焦会停止。', {
+      first: first.durationMs, wait: wait.durationMs, last: last.durationMs,
+    });
+  } else if (action.type === 'guestKey' && action.key === 'ESCAPE' && action.mode === 'hold') {
+    text = t('改写为按住客体 Esc。长按可能重复，失焦或短按客体 Esc 时会松开。');
+  } else return null;
+  const check = h('input', { type: 'checkbox' });
+  check.addEventListener('change', () => choose(row.row, check.checked));
+  return h('div', null, h('label', null, check, ' ', text));
+}
+
+function previewRow(row, viewport, rewrite) {
   const kind = controlName(row.kind);
   const point = row.sourcePoint;
   const hasPoint = Array.isArray(point) && point.length === 2 && point.every(Number.isInteger)
@@ -229,11 +282,15 @@ function previewRow(row, viewport) {
     h('td', null, rowDecision(row),
       row.macroBasis && h('div', { text: t('宏基准 {width} × {height}', row.macroBasis) }),
       hasPoint && h('div', { text: t('源画面落点（{x}, {y}）', { x: point[0], y: point[1] }) }),
-      row.macroTimeline?.length > 1 && macroTimeline(row.macroTimeline),
+      row.macroTimeline?.length > 0 && macroTimeline(row.macroTimeline),
       ...(row.diagnostics || []).map(({ line, code }) => {
         const issue = macroDiagnostic(code);
         return issue && h('div', { text: t('宏第 {line} 行 · {issue}', { line, issue }) });
-      })));
+      }), rewrite));
+}
+
+function coordinate(value) {
+  return Array.isArray(value) && value.length === 2 && value.every(n => Number.isSafeInteger(n) && n >= 0);
 }
 
 function macroTimeline(steps) {
@@ -245,9 +302,18 @@ function macroTimeline(steps) {
       details.append(h('strong', { text: phase === 'up' ? t('松开阶段') : t('按下阶段') }));
     }
     let action = step.op;
-    if (step.key) action += ' ' + keyName(step.key);
+    if (step.key) {
+      const key = keyName(step.key);
+      action += ' ' + (Number.isInteger(step.targetRow) && step.targetRow > 0
+        ? t('{key}（第 {row} 项）', { key, row: step.targetRow }) : key);
+    }
     if (step.op === 'press-N') action = 'press-' + step.slot;
     if (step.op === 'wait') action = t('等待 {ms} 毫秒', { ms: step.waitMs });
+    if (coordinate(step.from)) {
+      action += ' (' + step.from.join(', ') + ')';
+      if (coordinate(step.to)) action += ' → (' + step.to.join(', ') + ')';
+    }
+    if (step.touchTimeMs) action = t('{action}，时间参数 {ms} 毫秒', { action, ms: step.touchTimeMs });
     details.append(h('div', { text: t('第 {line} 行 · {ms} 毫秒 · {action}', {
       line: step.line, ms: step.offsetMs, action,
     }) }));
@@ -278,7 +344,7 @@ function controlName(kind) {
 function featureName(feature) {
   switch (feature) {
     case 'fixed_point': return t('固定点');
-    case 'tap_sequence': return t('顺序点击');
+    case 'tap_sequence': return t('连续点按');
     case 'key_reference': return t('按键引用');
     case 'key_release': return t('松键步骤');
     case 'multi_touch': return t('多指触控');

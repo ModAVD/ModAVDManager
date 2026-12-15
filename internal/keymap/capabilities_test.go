@@ -39,6 +39,7 @@ func capabilityImage(t *testing.T, name, manifest string) []byte {
 }
 
 const manifestV1 = `{"protocol":1,"guestKeys":["ESCAPE"],"execute":["guestKey.v1"],"edit":[]}`
+const extendedManifestV1 = `{"editKeys":[],"next":{"options":[1,null]},"protocol":1,"guestKeys":["ESCAPE"],"execute":["guestKey.v1"],"edit":[]}`
 
 func TestPECapabilityManifest(t *testing.T) {
 	for _, tt := range []struct {
@@ -46,6 +47,10 @@ func TestPECapabilityManifest(t *testing.T) {
 		ok                  bool
 	}{
 		{"execute independently of edit", ".mdkey", manifestV1 + "\x00", true},
+		{"additional fields", ".mdkey", extendedManifestV1 + "\x00", true},
+		{"nested claims", ".mdkey", `{"protocol":1,"execute":[],"edit":[],"next":` + manifestV1 + "}\x00", false},
+		{"extra JSON", ".mdkey", manifestV1 + "{}\x00", false},
+		{"null key", ".mdkey", `{"protocol":1,"guestKeys":[null,"ESCAPE"],"execute":["guestKey.v1"],"edit":[]}` + "\x00", false},
 		{"unrelated string", ".rdata", manifestV1 + "\x00", false},
 		{"no terminator", ".mdkey", manifestV1, false},
 		{"past terminator", ".mdkey", manifestV1 + "\x00extra\x00", false},
@@ -79,6 +84,8 @@ func TestCapabilityReportIdentity(t *testing.T) {
 		ok          bool
 	}{
 		{"current", "", "", true}, {"PID reuse", "creationTime", "134000000000000000", false},
+		{"new window field", "next", map[string]any{"pid": 123, "editKeys": []string{}}, true},
+		{"ambiguous PID", "PID", 42, false},
 		{"another PID", "pid", 43, false}, {"other instance", "instance", 1, false},
 		{"missing instance zero", "instance", nil, false}, {"other document", "document", doc + ".old", false},
 		{"protocol", "protocol", 2, false}, {"relative path", "document", filepath.Base(doc), false},
