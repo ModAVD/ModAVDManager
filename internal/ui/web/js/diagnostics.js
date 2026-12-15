@@ -318,14 +318,13 @@ export function fillStoreBox(b) {
 // engine's table to fetch ('next': the API 37 image; the store box is classic-only then). Without opts.engine the check
 // decides (images.js fetchMode): while neither system image is installed the dialog asks which one to download (Android 14,
 // the default, or Android 17); with only Android 17 it fetches the new engine's table (adb and the image it has); else the
-// classic table, as always. opts.playStore (the store is classic-only) names the classic engine itself when the check
+// classic table, as always. opts.playStore without an engine names the classic engine itself when the check
 // would otherwise pick the new engine or ask, and the dialog then says Android 14 comes along. Called as a click handler
 // too (opts is the event then).
 export function openComponentFetch(opts) {
   if (licenseCtl) return;
   const asked = opts && typeof opts === 'object' ? opts : {};
-  // the Google Play Store belongs to the classic table only (the new engine's image has none): that entry names the
-  // classic engine whenever the check would send the fetch elsewhere or ask, never a quiet switch to the other download
+  // The classic store row names its own component even when only Android 17 is installed.
   const classicOnly = asked.playStore === true && !asked.engine;
   const image = fetchMode(S.check); // '' while Android 14 is installed (or there is no choice)
   const named = asked.engine ? String(asked.engine) : classicOnly && image ? 'classic' : '';
@@ -420,7 +419,7 @@ export function openComponentFetch(opts) {
     if (engineKind) fetchBody.engine = engineKind;
     try {
       await api.put('/api/components/source', body);
-      if (store?.wanted() && !engineNext()) fetchBody.play_store = true;
+      if (engineNext() ? nextStore.checked : store.wanted()) fetchBody.play_store = true;
       await startJob(api.post('/api/components/fetch', fetchBody));
       d.close();
     } catch (e) {
@@ -433,17 +432,21 @@ export function openComponentFetch(opts) {
   custom.addEventListener('change', load);
   custom.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); load(); } });
 
-  // the optional Google Play Store, under the license it is fetched under too (classic only: the new engine's
-  // image has no store in it)
-  const store = engineNext() ? null : storeBox('fetch', opts && opts.playStore === true);
+  // Keep the choices independent. Only the classic component accepts imports.
+  const store = engineNext() ? null : storeBox('fetch', asked.playStore === true);
+  const nextStore = h('input', { type: 'checkbox', id: 'lic-store-next', checked: engineNext() && asked.playStore === true });
+  const nextOption = (engineNext() || radios.length > 0) && h('div', { class: 'store-opt', hidden: !engineNext() },
+    h('label', { class: 'checkbox' }, nextStore, h('span', { text: t('同时补全 Android 17 Google Play 商店服务（约 2.2 GB，可选）') })),
+    h('p', { class: 'f-hint', text: t('从 Google Play 镜像中只保留商店、Play 服务、GSF 和证书。已补全的会跳过。') }));
   radios.forEach((r, k) => r.addEventListener('change', () => {
     if (!r.checked) return;
     engineKind = kinds[k][0];
-    if (store) store.el.hidden = engineNext();
+    store.el.hidden = engineNext();
+    nextOption.hidden = !engineNext();
   }));
   const d = openDialog({
     title: t('Android 软件开发套件许可协议'), sub: t('组件由 Google 提供。先选下载源，读完从它取到的许可协议再决定。'), cls: 'dlg-update', light: true,
-    body: h('div', { class: 'dlg-body diag-license-body' }, fields, status, note, text, store?.el),
+    body: h('div', { class: 'dlg-body diag-license-body' }, fields, status, note, text, store?.el, nextOption),
     actions: { left: btn('btn btn-ghost', t('不同意'), () => d.close()), cancel: false, ok: agree },
   });
   licenseCtl = d;

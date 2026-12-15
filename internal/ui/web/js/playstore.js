@@ -9,7 +9,7 @@ import { api } from './api.js';
 import { S, instance } from './store.js';
 import { openDialog, toast, toastError, copyText } from './ui.js';
 import { quoted } from './format.js';
-import { loadDiagnostics } from './diagnostics.js';
+import { loadDiagnostics, openComponentFetch } from './diagnostics.js';
 import { openComponents } from './panels.js';
 import * as A from './actions.js';
 
@@ -46,8 +46,8 @@ export async function openPlayStore(i, action) {
     h('span', { text: install ? t('补全') : t('移除') }));
   asking.add(i);
   const question = next
-    ? install ? t('给{who}补全 Google Play 商店，藏起占位应用。保留系统自带的 Play 服务、GSF 和合作伙伴设置。')
-      : t('从{who}移除 Google Play 商店及其更新，恢复占位应用。保留系统自带的 Play 服务、GSF 和合作伙伴设置。')
+    ? install ? t('给{who}装入 Android 17 Google Play 镜像的商店、Play 服务和 GSF，藏起占位应用，保留系统自带的合作伙伴设置。')
+      : t('从{who}移除 Google Play 商店及其更新，恢复系统自带的占位应用、Play 服务和 GSF。')
     : install ? t('把这个目录里的 Google Play 商店（商店、Play 服务、GSF 和合作伙伴设置）装进{who}，藏起系统原来的占位应用。')
       : t('从{who}里移除 Google Play 商店：卸掉 Google Play 装的商店和 Play 服务更新，删掉商店的文件，换回系统原来的占位应用。');
   const ctl = openDialog({
@@ -80,9 +80,10 @@ function installRefused(e, next) {
 }
 
 function needFiles(next) {
-  openComponents('playStore');
+  if (next) openComponentFetch({ engine: 'next', playStore: true });
+  else openComponents('playStore');
   toast({ tone: 'info', title: t('先补全 Google Play 商店服务'), text: next
-    ? t('新引擎需要 Phonesky.apk 和 play_store_fsi_cert.der。请下载或导入商店组件后重试。')
+    ? t('请先下载新引擎的 Android 17 Google Play 商店组件，再给实例补全。')
     : t('这个目录还没有商店的五个文件：在下面下载，或者用自己的文件导入，再给实例补全。'), timeout: 8000 });
 }
 

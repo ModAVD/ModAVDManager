@@ -143,7 +143,7 @@ func TestComponentsFetchEngineParam(t *testing.T) {
 	_, hostOK := engine.For(engine.Next)
 	if hostOK {
 		run(fetchBody(`,"engine":"next"`))
-		expectError(t, h.do("POST", "/api/components/fetch", fetchBody(`,"engine":"next","play_store":true`)), http.StatusBadRequest, errs.Usage)
+		run(fetchBody(`,"engine":"next","play_store":true`))
 	} else {
 		expectError(t, h.do("POST", "/api/components/fetch", fetchBody(`,"engine":"next"`)), http.StatusUnprocessableEntity, errs.Unsupported)
 	}
@@ -153,7 +153,7 @@ func TestComponentsFetchEngineParam(t *testing.T) {
 	d.mu.Unlock()
 	want := []bool{false, false}
 	if hostOK {
-		want = []bool{false, true, false}
+		want = []bool{false, true, true, false}
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("engineNext asked for: %v, want %v", got, want)
@@ -186,7 +186,7 @@ func TestComponentsReportEngineParam(t *testing.T) {
 	for k, c := range next.Components {
 		ids[k] = c.ID
 	}
-	for _, want := range []string{"platform-tools", "emulator", "system-image"} {
+	for _, want := range []string{"platform-tools", "emulator", "system-image", "play-store-next"} {
 		if !slices.Contains(ids, want) {
 			t.Errorf("engine report %v has no %s", ids, want)
 		}

@@ -582,6 +582,10 @@ func (s *server) handleComponents(w http.ResponseWriter, r *http.Request) {
 			}
 			res.Engine = string(k)
 			res.Components = toDiagComponents(emu.ComponentStatuses(s.root.EngineComponents(string(k))))
+			res.PlayStore = components.NextPlayStoreState(s.root)
+			store := playStoreComponent(res.PlayStore)
+			store.ID = root.NextPlayStoreID
+			res.Components = append(res.Components, store)
 		}
 	}
 	writeJSON(w, http.StatusOK, res)
@@ -697,10 +701,6 @@ func (s *server) handleComponentsFetch(w http.ResponseWriter, r *http.Request) {
 			// the engine choice (preview mechanism and host), before a job starts (as create --engine)
 			if _, err := avd.EngineSpec(k); err != nil {
 				writeError(w, err)
-				return
-			}
-			if body.PlayStore {
-				writeError(w, errs.New(errs.Usage, "补全新引擎的组件时不能同时补全 Google Play 商店"))
 				return
 			}
 			engineNext = true

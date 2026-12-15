@@ -9,72 +9,109 @@ D=$2
 PKG=com.android.vending
 STUB=/product/app/LicenseChecker
 APK=/product/priv-app/Phonesky/Phonesky.apk
+APEX=/product/apex/com.google.android.gmssystem.prodvic.apex
+GSF=/system_ext/priv-app/GoogleServicesFramework/GoogleServicesFramework.apk
 CERT=/product/etc/security/fsverity/play_store_fsi_cert.der
 XML=/product/etc/permissions/privapp-permissions-modavd-phonesky.xml
-U=$R/mnt/scratch/overlay/product/upper
+OVERLAY=$R/mnt/scratch/overlay
 result() { echo "RESULT $1"; exit "${2:-0}"; }
 sum() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
-upper() { echo "$U/${1#/product/}"; }
+upper() {
+  path=${1#/}
+  echo "$OVERLAY/${path%%/*}/upper/${path#*/}"
+}
 
 # Never use an arbitrary path from the push directory for a root operation.
 {
-  read -r apk a ah && read -r cert c ch &&
+  read -r apk a ah && read -r apex b bh && read -r gsf g gh && read -r cert c ch &&
+  ! read -r extra && [ -z "$extra" ] &&
   [ "$apk" = Phonesky.apk ] && [ "$a" = "$APK" ] && [ -n "$ah" ] &&
+  [ "$apex" = com.google.android.gmssystem.prodvic.apex ] && [ "$b" = "$APEX" ] && [ -n "$bh" ] &&
+  [ "$gsf" = GoogleServicesFramework.apk ] && [ "$g" = "$GSF" ] && [ -n "$gh" ] &&
   [ "$cert" = play_store_fsi_cert.der ] && [ "$c" = "$CERT" ] && [ -n "$ch" ]
 } < "$D/files.txt" || result bad-file 4
 
 # Privileged grants must be on the APK's partition. Track this file just
-# like the two pinned files for verification, rollback and removal.
+# like the four pinned files. Both API 37 images grant GSF the same
+# permissions in system_ext. Play services carries its own in the APEX.
 cat > "$D/permissions.xml" <<'EOF' || result failed 1
 <?xml version="1.0" encoding="utf-8"?>
 <permissions>
     <privapp-permissions package="com.android.vending">
-        <permission name="android.permission.ALLOCATE_AGGRESSIVE" />
-        <permission name="android.permission.BACKUP" />
-        <permission name="android.permission.BATTERY_STATS" />
-        <permission name="android.permission.CHANGE_COMPONENT_ENABLED_STATE" />
-        <permission name="android.permission.CHANGE_DEVICE_IDLE_TEMP_WHITELIST" />
-        <permission name="android.permission.CLEAR_APP_CACHE" />
-        <permission name="android.permission.DELETE_PACKAGES" />
-        <permission name="android.permission.DUMP" />
-        <permission name="android.permission.GET_APP_OPS_STATS" />
-        <permission name="android.permission.INSTALL_PACKAGES" />
-        <permission name="android.permission.INTERACT_ACROSS_USERS" />
-        <permission name="android.permission.MANAGE_USERS" />
-        <permission name="android.permission.PACKAGE_USAGE_STATS" />
-        <permission name="android.permission.READ_PRIVILEGED_PHONE_STATE" />
-        <permission name="android.permission.REAL_GET_TASKS" />
-        <permission name="android.permission.SET_PREFERRED_APPLICATIONS" />
-        <permission name="android.permission.UPDATE_DEVICE_STATS" />
-        <permission name="android.permission.WRITE_SECURE_SETTINGS" />
+        <permission name="android.permission.ALLOCATE_AGGRESSIVE"/>
+        <permission name="android.permission.BACKUP"/>
+        <permission name="android.permission.BATTERY_STATS"/>
+        <permission name="android.permission.CHANGE_COMPONENT_ENABLED_STATE"/>
+        <permission name="android.permission.CHANGE_DEVICE_IDLE_TEMP_WHITELIST"/>
+        <permission name="android.permission.CHANGE_OVERLAY_PACKAGES"/>
+        <permission name="android.permission.CLEAR_APP_CACHE"/>
+        <permission name="android.permission.CONNECTIVITY_INTERNAL"/>
+        <permission name="android.permission.DELETE_PACKAGES"/>
+        <permission name="android.permission.DUMP"/>
+        <permission name="android.permission.FORCE_STOP_PACKAGES"/>
+        <permission name="android.permission.GET_ACCOUNTS_PRIVILEGED"/>
+        <permission name="android.permission.GET_APP_OPS_STATS"/>
+        <permission name="android.permission.HIDE_STATUS_BAR_NOTIFICATION"/>
+        <permission name="android.permission.INSTALL_PACKAGES"/>
+        <permission name="android.permission.INTERACT_ACROSS_USERS"/>
+        <permission name="android.permission.LOADER_USAGE_STATS"/>
+        <permission name="android.permission.MANAGE_CLOUDSEARCH"/>
+        <permission name="android.permission.MANAGE_ROLLBACKS"/>
+        <permission name="android.permission.MANAGE_USERS"/>
+        <permission name="android.permission.PACKAGE_USAGE_STATS"/>
+        <permission name="android.permission.PACKAGE_VERIFICATION_AGENT"/>
+        <permission name="android.permission.QUERY_ADVANCED_PROTECTION_MODE"/>
+        <permission name="android.permission.READ_SYSTEM_GRAMMATICAL_GENDER"/>
+        <permission name="android.permission.READ_PRIVILEGED_PHONE_STATE"/>
+        <permission name="android.permission.READ_RUNTIME_PROFILES"/>
+        <permission name="android.permission.REAL_GET_TASKS"/>
+        <permission name="android.permission.REBOOT"/>
+        <permission name="android.permission.SEND_DEVICE_CUSTOMIZATION_READY"/>
+        <permission name="android.permission.SEND_SAFETY_CENTER_UPDATE"/>
+        <permission name="android.permission.SEND_SMS_NO_CONFIRMATION"/>
+        <permission name="android.permission.SET_PREFERRED_APPLICATIONS"/>
+        <permission name="android.permission.START_ACTIVITIES_FROM_BACKGROUND"/>
+        <permission name="android.permission.STATUS_BAR"/>
+        <permission name="android.permission.SUBSTITUTE_NOTIFICATION_APP_NAME"/>
+        <permission name="android.permission.UPDATE_DEVICE_STATS"/>
+        <permission name="android.permission.WRITE_SECURE_SETTINGS"/>
+        <permission name="com.android.permission.USE_INSTALLER_V2"/>
+        <permission name="android.permission.OVERRIDE_COMPAT_CHANGE_CONFIG_ON_RELEASE_BUILD"/>
+        <permission name="com.google.android.settings.setup.dock.RUN_DOCK_SETUP"/>
     </privapp-permissions>
 </permissions>
 EOF
 xh=$(sum "$D/permissions.xml")
 [ -n "$xh" ] || result failed 1
 LIST=$D/targets
-printf '%s %s %s\n' "$apk" "$APK" "$ah" "$cert" "$CERT" "$ch" permissions.xml "$XML" "$xh" > "$LIST" || result failed 1
+printf '%s %s %s\n' "$apk" "$APK" "$ah" "$apex" "$APEX" "$bh" \
+  "$gsf" "$GSF" "$gh" "$cert" "$CERT" "$ch" permissions.xml "$XML" "$xh" > "$LIST" || result failed 1
 
 writable() {
   # remount may only disable verity this time. Never use remount -R.
   remount 2>&1 || result not-writable 3
-  # A directly writable ext4 would destroy the stub. Require the actual
-  # product overlay and the same upper directory we can undo at uninstall.
-  if ! grep -Eq ' /product overlay [^ ]*upperdir=/mnt/scratch/overlay/product/upper(,| )' "$R/proc/mounts" ||
-     [ ! -d "$U" ] || ! touch "$R/product/.modavd-w"; then
-    echo "no writable product overlay"
-    result not-writable 3
-  fi
-  rm -f "$R/product/.modavd-w"
+  # Both partitions must have undoable overlays before either is changed.
+  for part in product system_ext; do
+    if ! grep -Eq " /$part overlay [^ ]*upperdir=/mnt/scratch/overlay/$part/upper(,| )" "$R/proc/mounts" ||
+       [ ! -d "$OVERLAY/$part/upper" ] || ! touch "$R/$part/.modavd-w"; then
+      echo "no writable $part overlay"
+      result not-writable 3
+    fi
+    rm -f "$R/$part/.modavd-w"
+  done
 }
 
 state() {
-  ok=0; left=0
+  complete=1; left=0; overlaid=0
   while read -r name target want; do
     got=$(sum "$R$target")
-    if [ "$got" = "$want" ]; then echo "play $target"; ok=$((ok+1))
-    elif [ -n "$got" ]; then echo "image $target"
-    else echo "absent $target"; fi
+    if [ "$got" = "$want" ]; then
+      echo "play $target"
+    else
+      complete=0
+      if [ -n "$got" ]; then echo "image $target"; else echo "absent $target"; fi
+    fi
+    if [ -e "$(upper "$target")" ]; then overlaid=1; fi
     if [ -e "$R$target.new" ]; then echo "staged $target.new"; left=1; fi
   done < "$LIST"
   p=$(pm path "$PKG" 2>/dev/null | head -1)
@@ -82,13 +119,13 @@ state() {
   STATE=partial
   if [ -e "$R$STUB" ]; then
     echo "stub present"
-    if [ "$left" = 0 ] && [ ! -e "$R$APK" ] && [ ! -e "$R$XML" ] && [ ! -e "$(upper "$CERT")" ]; then
+    if [ "$left" = 0 ] && [ ! -e "$R$APK" ] && [ ! -e "$R$XML" ] && [ "$overlaid" = 0 ]; then
       case "$p" in "package:$STUB/"*) STATE=absent ;; esac
     fi
   else
     echo "stub hidden"
     # PackageManager still knows the stub until the install's cold boot.
-    if [ "$left" = 0 ] && [ "$ok" = 3 ]; then
+    if [ "$left" = 0 ] && [ "$complete" = 1 ]; then
       case "$1:$p" in install:*|status:package:"$APK"|status:package:/data/app/*) STATE=installed ;; esac
     fi
   fi
@@ -104,9 +141,9 @@ mkdirs() {
 
 undo() {
   left=0; boot=0
-  for target in "$APK" "$CERT" "$XML"; do
+  while read -r name target want; do
     rm -f "$R$target.new" || left=1
-  done
+  done < "$LIST"
   for target in $moved; do
     case " $replaced " in
       *" $target "*) rm -f "$(upper "$target")" || left=1; boot=1 ;;
@@ -179,11 +216,11 @@ uninstall)
   case "$(pm path "$PKG" 2>/dev/null | head -1)" in
     package:/data/app/*) echo "store update still installed"; result failed 1 ;;
   esac
-  for target in "$APK" "$CERT" "$XML"; do
+  while read -r name target want; do
     f=$(upper "$target")
     rm -f "$f" "$f.new" || result failed 1
-  done
-  rmdir "$U/priv-app/Phonesky" 2>/dev/null
+  done < "$LIST"
+  rmdir "$OVERLAY/product/upper/priv-app/Phonesky" 2>/dev/null
   rm -rf "$(upper "$STUB")" || result failed 1
   sync
   result reboot

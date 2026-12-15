@@ -73,16 +73,18 @@ func ExtractedBytes() int64 {
 // Manifest is the file list the guest script reads: "<name> <guest path> <sha256>" per line, LF.
 func Manifest() string { return ManifestFor(Files) }
 
-// NextFiles keeps API 37's own services, GSF and Partner Setup.
+// NextFiles uses Android 17 Play files, keeping the instance's Partner Setup.
 func NextFiles() []File {
-	var files []File
-	for _, f := range Files {
-		switch f.Name {
-		case "Phonesky.apk", "play_store_fsi_cert.der":
-			files = append(files, f)
-		}
+	return []File{
+		{"Phonesky.apk", "product", "priv-app/Phonesky/Phonesky.apk", 103523344,
+			"b554391a6642098cb52dd7b631048ea2642144c6156e7e422bed1e159bb4b03a"},
+		{"com.google.android.gmssystem.prodvic.apex", "product", "apex/com.google.android.gmssystem.prodvic.apex", 152748032,
+			"3bad5bf5284ba95e2c73ffbf4462a0984a700e539a595d44f2b7d6ee720487c7"},
+		{"GoogleServicesFramework.apk", "system_ext", "priv-app/GoogleServicesFramework/GoogleServicesFramework.apk", 1124332,
+			"361bf7032e730282aec7b406697d6a01f51da11144f4455998ad070c687e1e9d"},
+		{"play_store_fsi_cert.der", "product", "etc/security/fsverity/play_store_fsi_cert.der", 1422,
+			"37aabd485044e3af6d84755268faf8392e226ca0d188be6a80335525ce0ec6ff"},
 	}
-	return files
 }
 
 // ManifestFor describes exactly the files pushed for this engine.

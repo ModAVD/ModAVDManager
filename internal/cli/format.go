@@ -787,10 +787,8 @@ func formatComponents(w io.Writer, data any) {
 			}
 			fmt.Fprintln(w, line)
 		}
-		// Play Store and KernelSU are the classic engine's optional parts;
-		// the new engine does not support them.
+		fmt.Fprintln(w, playStoreStateLine(r.PlayStore, r.Next != nil))
 		if r.Next == nil {
-			fmt.Fprintln(w, playStoreStateLine(r.PlayStore))
 			fmt.Fprintln(w, kernelSUStateLine(r.KernelSU))
 		}
 	case *components.PlayStoreImportResult:

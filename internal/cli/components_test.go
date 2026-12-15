@@ -132,6 +132,10 @@ func TestComponentsStatusEngineNext(t *testing.T) {
 		t.Fatalf("exit %d: %s %s", res.code, res.stdout, res.stderr)
 	}
 	data := envelope(t, res.stdout)["data"].(map[string]any)
+	store := data["play_store"].(map[string]any)
+	if store["archive"] != "x86_64-37.0_r08.zip" || len(store["files"].([]any)) != 4 {
+		t.Fatal(store)
+	}
 	next, ok := data["next"].(map[string]any)
 	if !ok || next["dir"] != dir {
 		t.Fatalf("next = %v", data["next"])

@@ -113,6 +113,30 @@ func WindowsComponents() []SDKComponent {
 // PlayStoreDir is where the optional Google Play Store component goes, under <sdk>.
 const PlayStoreDir = "playstore"
 
+const NextPlayStoreDir = "playstore-next"
+const NextPlayStoreID = "play-store-next"
+
+// NextPlayStoreComponent is optional and separate from the classic store.
+func NextPlayStoreComponent() SDKComponent {
+	p := playstore.NextProfile()
+	c := SDKComponent{ID: NextPlayStoreID, Name: PlayStoreName, Target: NextPlayStoreDir,
+		FetchName: "Google Play 商店（取自 Android 17 Google Play x86_64 镜像）",
+		Version:   p.Revision, KeyHashes: map[string]string{}}
+	for _, f := range p.Files {
+		c.StatusFiles = append(c.StatusFiles, f.Name)
+		c.KeyHashes[f.Name] = f.SHA256
+	}
+	c.KeyFiles = c.StatusFiles
+	if runtime.GOOS == "windows" {
+		c.URL, c.Size, c.SHA1, c.ArchiveRoot = p.ImageURL, p.ImageSize, p.ImageSHA1, p.ArchiveRoot
+		c.ZipName = p.ZipName
+		c.ExtractedBytes = p.ImageMemberSize + p.ExtractedBytes()
+		c.Properties = "Pkg.Desc=Google Play Store, Google Play services and GSF from " +
+			"system-images;android-" + p.API + ";google_apis_playstore;" + p.ABI + ".\nPkg.Revision=" + p.Revision + "\n"
+	}
+	return c
+}
+
 // PlayStoreName is the Google Play Store component's name.
 const PlayStoreName = "Google Play 商店"
 

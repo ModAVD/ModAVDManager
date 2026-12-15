@@ -1,10 +1,8 @@
 {
   "写不了新引擎的可写系统标记 %v": "Cannot write the new engine's writable system marker %v",
   "删除不了新引擎的可写系统标记 %v": "Cannot remove the new engine's writable system marker %v",
-  "在管理器里补全 Google Play 商店服务，或运行 modavd components fetch --play-store": "Fetch the Google Play Store component in the manager or run modavd components fetch --play-store",
-  "实例 %d 冷启动后仍无法挂载可写的 /product 覆盖层：%s": "Instance %d still cannot mount a writable /product overlay after a cold boot: %s",
+  "实例 %d 冷启动后仍无法挂载所需的可写覆盖层（/product 和 /system_ext）：%s": "Instance %d still cannot mount the required writable overlays (/product and /system_ext) after a cold boot: %s",
   "实例 %d 撤不回可写系统标记：%s": "Could not roll back the writable system marker for instance %d: %s",
-  "新引擎需要的 Phonesky.apk 或 play_store_fsi_cert.der 缺失或已损坏（%s）": "Phonesky.apk or play_store_fsi_cert.der for the new engine is missing or damaged (%s)",
   "\n=== %s 全文（%d 字节）===\n": null,
   "\n……（超过 %d MB，后面 %d 字节没写）\n": null,
   "# 原文 %d 字节，超过上限 %d 字节，截掉了最旧的 %d 字节\n": null,
@@ -1441,5 +1439,7 @@
   "；最后成功采样 %s：提交 %d MB，OS 提交峰值 %d MB，工作集 %d MB；采样最大提交 %d MB，工作集 %d MB": "; last successful sample %s: committed %d MB, OS commit peak %d MB, working set %d MB; sampled max committed %d MB, working set %d MB",
   "；最近读取失败：%v": "; latest read failure: %v",
   "；没有成功样本": "; no successful samples",
-  "；电脑：物理内存可用 %d / %d MB，提交 %d / %d MB": "; computer: available physical memory %d / %d MB, committed %d / %d MB"
+  "；电脑：物理内存可用 %d / %d MB，提交 %d / %d MB": "; computer: available physical memory %d / %d MB, committed %d / %d MB",
+  "在管理器里补全新引擎的 Google Play 商店服务，或运行 modavd components fetch --engine next --play-store": "Fetch Google Play Store services for the new engine in the manager or run modavd components fetch --engine next --play-store",
+  "新引擎的 Google Play 商店组件缺失或已损坏（%s）": "The new engine's Google Play Store component is missing or damaged (%s)"
 }

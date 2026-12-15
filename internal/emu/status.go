@@ -17,6 +17,7 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
+	"modavd/internal/playstore"
 )
 
 // qemuScan, when a test sets it, replaces the process scan behind List, Info, StopTargets and qemuOf (not findQemu), so
@@ -306,6 +307,10 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 		info.SoftwareRenderer = metaTruthy(meta.Get("softwareRenderer"))
 		info.AppProxy = appProxySummary(meta)
 		store := playStoreRecord(meta)
+		// Offer repair for pre-API-37 store installs even while the instance is off.
+		if in.Engine == engine.Next && store == playStoreInstalled && metaText(meta.Get(nextStoreRevisionKey)) != playstore.NextProfile().Revision {
+			store = playStorePartial
+		}
 		info.PlayStore, info.PlayStorePartial = store == playStoreInstalled, store == playStorePartial
 		ramdisk := kernelSURamdiskPath(m.Root, i)
 		info.KernelSU = kernelSURecord(meta) && regularFile(ramdisk) && regularFile(ramdisk+".json")

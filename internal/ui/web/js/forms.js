@@ -678,7 +678,7 @@ function infoRows(inst) {
     [t('截图共享内存'), shm.shm || '—', shm.shm ? (shm.shm_ready ? t('已就绪') : t('未就绪')) : ''],
     [t('首次初始化'), inst.initialized ? t('已完成') : t('还没做（首次开机时做，{time}）', { time: MIN12 })],
     // the record in mas-avd.json (InstanceInfo.play_store, play_store_partial); the card's 「更多操作」 menu adds or removes it
-    inst.play_store_partial ? [t('Google Play 商店'), t('只装了一部分'), t('上次补全中途失败，没能全部撤回：在「更多操作」里移除，或者再补全一次')]
+    inst.play_store_partial ? [t('Google Play 商店'), t('只装了一部分'), t('商店文件不全或版本过旧，请在「更多操作」里重新补全或移除')]
       : [t('Google Play 商店'), inst.play_store ? t('已补全') : t('没有'), inst.play_store ? '' : t('要用的话在实例的「更多操作」菜单里补全')],
     [t('报告 GLES 3.2'), cap(inst.gles32 ? t('开（实验）') : t('关')), inst.gles32 ? t('只改报的版本，实际渲染仍是 3.1；在「更多操作」里关闭') : t('实验功能，要用的话在实例的「更多操作」菜单里开启')],
     [t('路径'), inst.path, 'mono', ibtn('folder', t('打开实例目录'), () => A.openFolder('instance', inst.index))],

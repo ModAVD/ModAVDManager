@@ -80,6 +80,9 @@ func (f *fakeCloneQemuImg) ran(verb string) [][]string {
 func cloneTestSetup(t *testing.T) (*Manager, *fakeCloneQemuImg, *avd.Instance) {
 	t.Helper()
 	m, _ := opsTestManager(t)
+	// Clone tests expect indexes 1 and 2. Keep their ports off the default instance range.
+	writeTestFile(t, filepath.Join(m.Root.Dir, root.MetadataFile),
+		`{"portBase": 21000, "adbServerPort": 21099, "scriptAdbServerPort": 21098}`)
 	zero := 0
 	if _, err := m.Create(context.Background(), CreateRequest{filesOnly: true, Index: &zero, Title: "源实例"}); err != nil {
 		opsSkipIfNotImplemented(t, err)

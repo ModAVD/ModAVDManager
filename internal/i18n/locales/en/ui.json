@@ -283,7 +283,6 @@
   "至少给出 enabled、server、apps 中的一项": "Give at least one of enabled, server, apps",
   "至少给出 title、memory_mb、cpu、fps、resolution、dpi、orientation、data_partition_gb、data_disk_auto、language、time_zone、diagnostics、sound、app_keepalive、boss_key 中的一项": "Give at least one of title, memory_mb, cpu, fps, resolution, dpi, orientation, data_partition_gb, data_disk_auto, language, time_zone, diagnostics, sound, app_keepalive, boss_key",
   "补全 Google Play 商店": "setting up Google Play Store",
-  "补全新引擎的组件时不能同时补全 Google Play 商店": "Cannot fetch the Google Play Store together with the new engine's components",
   "补全组件": "fetching components",
   "补全组件必须明确同意许可协议": "Fetching components requires explicitly accepting the license agreement",
   "补全组件要带上看过的许可协议的 license_sha256": "Fetching components requires the license_sha256 of the license agreement you read",

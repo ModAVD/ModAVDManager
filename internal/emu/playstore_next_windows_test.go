@@ -15,27 +15,49 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/guest"
 	"modavd/internal/playstore"
+	"modavd/internal/root"
 )
 
-// Replace just the two pins with hashes of tiny test files. The component
-// deliberately has no source.properties or APKs for the three services.
+// Keep the real component checks with tiny temporary files and matching pins.
 func nextStoreFixture(t *testing.T, m *Manager) {
 	t.Helper()
-	saved := playstore.Files
-	t.Cleanup(func() { playstore.Files = saved })
-	playstore.Files = slices.Clone(saved)
-	if err := os.MkdirAll(m.playStoreDir(), 0o755); err != nil {
+	c := root.NextPlayStoreComponent()
+	dir := c.Dir(m.Root.RuntimeSDK())
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for k, f := range playstore.Files {
-		if f.Name != "Phonesky.apk" && f.Name != "play_store_fsi_cert.der" {
-			continue
-		}
+	if err := os.WriteFile(filepath.Join(dir, "source.properties"), []byte(c.Properties), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range playstore.NextFiles() {
 		data := []byte("fake " + f.Name)
-		playstore.Files[k].SHA256 = sha256Hex(data)
-		if err := os.WriteFile(filepath.Join(m.playStoreDir(), f.Name), data, 0o644); err != nil {
+		c.KeyHashes[f.Name] = sha256Hex(data)
+		if err := os.WriteFile(filepath.Join(dir, f.Name), data, 0o644); err != nil {
 			t.Fatal(err)
 		}
+	}
+	saved := nextPlayStoreComponent
+	t.Cleanup(func() { nextPlayStoreComponent = saved })
+	nextPlayStoreComponent = func() root.SDKComponent { return c }
+}
+
+func TestNextPlayStoreLegacy(t *testing.T) {
+	m, _ := opsTestManager(t)
+	i := nextInstance(t, m)
+	if err := m.setPlayStoreWanted(i, true); err != nil {
+		t.Fatal(err)
+	}
+	if installed, partial := playStoreRecorded(t, m, i); installed || !partial {
+		t.Fatal("missing upgrade option")
+	}
+	nextStoreFixture(t, m)
+	ps := playStoreHooks{results: map[string][]string{"install": {playStoreInstalled}, "status": {playStoreInstalled}}}
+	ps.install(t)
+	if _, err := m.PlayStore(context.Background(), i, "install"); err != nil {
+		t.Fatal(err)
+	}
+	if installed, partial := playStoreRecorded(t, m, i); !installed || partial {
+		t.Fatal("upgrade not recorded")
 	}
 }
 
@@ -83,7 +105,7 @@ func TestNextPlayStoreLifecycle(t *testing.T) {
 		t.Fatal(ps.calls)
 	}
 	checkArgs(true)
-	if err := os.WriteFile(filepath.Join(m.playStoreDir(), "Phonesky.apk"), []byte("corrupt"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(m.playStoreDir(engine.Next), "com.google.android.gmssystem.prodvic.apex"), []byte("corrupt"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.PlayStoreCheck(i, "install"); errs.DetailsOf(err)[errs.Reason] != PlayStoreReasonFiles {
@@ -176,6 +198,9 @@ func TestNextPlayStorePush(t *testing.T) {
 		if j := slices.Index(args, "push"); j >= 0 {
 			name := filepath.Base(args[j+1])
 			pushes = append(pushes, name)
+			if len(pushes) > 2 && filepath.Dir(args[j+1]) != filepath.Join(r.RuntimeSDK(), root.NextPlayStoreDir) {
+				t.Error(args[j+1])
+			}
 			if name == "files.txt" {
 				b, err := os.ReadFile(args[j+1])
 				if err != nil || string(b) != playstore.ManifestFor(playstore.NextFiles()) {
@@ -191,7 +216,7 @@ func TestNextPlayStorePush(t *testing.T) {
 		return fakeAdbInProcess(ctx, args, out, stderr)
 	}
 	run, err := m.runPlayStoreScript(context.Background(), i, engine.Next, "install")
-	if err != nil || run.Result != playStoreInstalled || !slices.Equal(pushes, []string{guest.PlayStoreNext, "files.txt", "Phonesky.apk", "play_store_fsi_cert.der"}) {
+	if err != nil || run.Result != playStoreInstalled || !slices.Equal(pushes, []string{guest.PlayStoreNext, "files.txt", "Phonesky.apk", "com.google.android.gmssystem.prodvic.apex", "GoogleServicesFramework.apk", "play_store_fsi_cert.der"}) {
 		t.Fatalf("%+v %v pushes=%v", run, err, pushes)
 	}
 }

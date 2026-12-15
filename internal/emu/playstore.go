@@ -9,7 +9,7 @@ package emu
 // the execution bridge (its boot marker makes the emulator boot writable, bridge.go), so the store needs the bridge.
 // The files take effect at the next boot: an install boots the instance cold once.
 //
-// Next has a separate boot marker and a product-only script. It keeps API 37's services in place and may
+// Next has a separate boot marker and installs the API 37 Play store, services APEX, GSF and certificate. It may
 // need another cold boot for remount to disable verity (see bridge.go). Both engines use the same GSF query.
 //
 // On classic uninstalling takes two runs of the script with a cold boot between: the first disables the store (so it cannot
@@ -50,11 +50,13 @@ const (
 	// after playstore uninstall, "partial" after an install that failed and could not take back all it put in (or
 	// stopped without saying). Absent on every instance that never had it.
 	playStoreMetaKey = "playStore"
+	// Older next installations recorded only playStore=true for the API 34 APK and certificate.
+	nextStoreRevisionKey = "playStoreNextRevision"
 	// playStoreGuestDir is where the files and the script are pushed to; removed after each run.
 	playStoreGuestDir = "/data/local/tmp/modavd-playstore"
-	// playStoreScriptTimeout bounds one run of the guest script (the install copies about 230 MB).
+	// playStoreScriptTimeout bounds one run of the guest script (the install copies up to 260 MB).
 	playStoreScriptTimeout = 5 * time.Minute
-	// playStorePushTimeout bounds the push of one file (Play services is 144 MB).
+	// playStorePushTimeout bounds the push of one file (Play services is up to 153 MB).
 	playStorePushTimeout = 5 * time.Minute
 )
 
@@ -81,7 +83,7 @@ const PlayStoreUncertifiedURL = "https://www.google.com/android/uncertified/"
 // Values of errs.Reason on the store's refusals, for callers that offer the way out (the manager: 补全组件 for the
 // files, the bridge for the rest).
 const (
-	PlayStoreReasonFiles       = "playstore_files_missing" // errs.NotReady: the root has not got the five files (or they are damaged)
+	PlayStoreReasonFiles       = "playstore_files_missing" // errs.NotReady: the root lacks the engine's files (or they are damaged)
 	PlayStoreReasonNoBridge    = "no_bridge"               // errs.NotReady: the instance does not boot with a writable system
 	PlayStoreReasonUnsupported = "unsupported_guest"       // errs.Unsupported: an arm64 guest
 	PlayStoreReasonNoGSFID     = "no_gsf_id"               // errs.NotReady: GSF has no ID yet (gsfid; it registers once online)
@@ -130,42 +132,34 @@ var (
 	}
 	playStoreScript = (*Manager).runPlayStoreScript
 	// playStoreFilesReady: the component in dir is complete (every file's pinned SHA-256).
-	playStoreFilesReady = func(dir string) bool { return root.PlayStoreComponent().Complete(dir) }
+	playStoreFilesReady    = func(dir string) bool { return root.PlayStoreComponent().Complete(dir) }
+	nextPlayStoreComponent = root.NextPlayStoreComponent
 )
 
-func nextStoreFilesReady(dir string) bool {
-	files := playstore.NextFiles()
-	if len(files) != 2 {
-		return false
+func (m *Manager) playStoreDir(kind engine.Kind) string {
+	dir := root.PlayStoreDir
+	if kind == engine.Next {
+		dir = root.NextPlayStoreDir
 	}
-	for _, f := range files {
-		if sum, err := bridgeFileHash(context.Background(), filepath.Join(dir, f.Name)); err != nil || sum != f.SHA256 {
-			return false
-		}
-	}
-	return true
-}
-
-// playStoreDir is the store's component directory in the SDK the instances run on.
-func (m *Manager) playStoreDir() string {
-	return filepath.Join(m.Root.RuntimeSDK(), root.PlayStoreDir)
+	return filepath.Join(m.Root.RuntimeSDK(), dir)
 }
 
 // playStoreReady: the component is there and every file matches its pinned SHA-256; otherwise errs.NotReady
 // (PlayStoreReasonFiles) with the ways to get them.
 func (m *Manager) playStoreReady(kind engine.Kind) error {
+	dir := m.playStoreDir(kind)
 	if kind == engine.Next {
-		if nextStoreFilesReady(m.playStoreDir()) {
+		if nextPlayStoreComponent().Complete(dir) {
 			return nil
 		}
-		e := errs.Newf(errs.NotReady, "新引擎需要的 Phonesky.apk 或 play_store_fsi_cert.der 缺失或已损坏（%s）", m.playStoreDir()).
-			WithAdvice("在管理器里补全 Google Play 商店服务，或运行 modavd components fetch --play-store")
+		e := errs.Newf(errs.NotReady, "新引擎的 Google Play 商店组件缺失或已损坏（%s）", dir).
+			WithAdvice("在管理器里补全新引擎的 Google Play 商店服务，或运行 modavd components fetch --engine next --play-store")
 		return errs.WithDetail(e, errs.Reason, PlayStoreReasonFiles)
 	}
-	if playStoreFilesReady(m.playStoreDir()) {
+	if playStoreFilesReady(dir) {
 		return nil
 	}
-	e := errs.Newf(errs.NotReady, "这个根目录还没有 Google Play 商店的五个文件，或者文件不全、已损坏（%s）", m.playStoreDir()).
+	e := errs.Newf(errs.NotReady, "这个根目录还没有 Google Play 商店的五个文件，或者文件不全、已损坏（%s）", dir).
 		WithAdvice("先在管理器的「补全组件」里勾选「补全 Google Play 商店服务」（或者用自己的文件导入）；" +
 			"命令行是 modavd components fetch --play-store（下载约 1.5 GB，只留五个文件）或 modavd components import-playstore <文件>")
 	return errs.WithDetail(e, errs.Reason, PlayStoreReasonFiles)
@@ -303,7 +297,7 @@ func (m *Manager) runPlayStoreScript(ctx context.Context, i int, kind engine.Kin
 	pushes := []string{script, list}
 	if action == "install" {
 		for _, f := range files {
-			pushes = append(pushes, filepath.Join(m.playStoreDir(), f.Name))
+			pushes = append(pushes, filepath.Join(m.playStoreDir(kind), f.Name))
 		}
 	}
 	for _, local := range pushes {
@@ -353,7 +347,7 @@ func fileLines(lines []string) []string {
 }
 
 func nextRemountError(i int, run playStoreRun) error {
-	return errs.Newf(errs.NotReady, "实例 %d 冷启动后仍无法挂载可写的 /product 覆盖层：%s", i, strings.Join(run.Lines, " "))
+	return errs.Newf(errs.NotReady, "实例 %d 冷启动后仍无法挂载所需的可写覆盖层（/product 和 /system_ext）：%s", i, strings.Join(run.Lines, " "))
 }
 
 func playStoreFailed(i int, action string, run playStoreRun) error {
@@ -635,7 +629,15 @@ func (m *Manager) PlayStore(ctx context.Context, i int, action string) (*PlaySto
 				return fail(errs.Wrap(errs.Internal, err, "删除不了新引擎的可写系统标记 "+marker))
 			}
 		}
-		if err := m.setPlayStoreWanted(i, install); err != nil {
+		if err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
+			meta.Set(playStoreMetaKey, jsonord.NewBool(install))
+			if install {
+				meta.Set(nextStoreRevisionKey, jsonord.NewString(playstore.NextProfile().Revision))
+			} else {
+				meta.Delete(nextStoreRevisionKey)
+			}
+			return nil
+		}); err != nil {
 			return fail(err)
 		}
 	}

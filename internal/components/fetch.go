@@ -57,8 +57,9 @@ var (
 	diskFree               = host.DiskFree
 	// playStoreCatalogue is the optional Google Play Store (Options.PlayStore); playStoreExtract takes its files out of
 	// the Play image's system.img.
-	playStoreCatalogue = root.PlayStoreComponent
-	playStoreExtract   = playstore.Extract
+	playStoreCatalogue     = root.PlayStoreComponent
+	nextPlayStoreCatalogue = root.NextPlayStoreComponent
+	playStoreExtract       = playstore.Extract
 )
 
 // License returns the Android SDK license text and the mirror it came from, read from the mirrors of source the
@@ -465,8 +466,15 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 	if f.o.EngineNext {
 		specs = nextComponentCatalogue()
 	}
+	var storeID string
 	if f.o.PlayStore {
-		specs = append(specs, playStoreCatalogue())
+		catalogue := playStoreCatalogue
+		if f.o.EngineNext {
+			catalogue = nextPlayStoreCatalogue
+		}
+		store := catalogue()
+		storeID = store.ID
+		specs = append(specs, store)
 	}
 	res = &Result{Root: r.Dir, Components: []ComponentResult{}, Downloads: []string{}}
 	if f.o.EngineNext {
@@ -541,7 +549,7 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 		}
 		f.say("  解压安装…")
 		install := f.install
-		if c.ID == playStoreCatalogue().ID {
+		if c.ID == storeID {
 			install = f.installPlayStore
 		}
 		aside, err := install(ctx, c, zipFile)

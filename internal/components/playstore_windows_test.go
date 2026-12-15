@@ -460,3 +460,77 @@ func TestPlayStoreImportFiles(t *testing.T) {
 		t.Errorf("gone: %v", err)
 	}
 }
+
+func TestFetchNextPlayStore(t *testing.T) {
+	setupNext(t, nil, nil)
+	r := tempRoot(t)
+	putNextEngine(t, r, "ok")
+	c := root.NextPlayStoreComponent()
+	st := NextPlayStoreState(r)
+	if st.Ready || len(st.Files) != 4 || c.Version != "7" || c.ID != "play-store-next" ||
+		st.Dir != filepath.Join(r.SDK(), "playstore-next") || st.Archive != "x86_64-37.0_r08.zip" ||
+		c.Size != 2233472201 || c.SHA1 != "7ba53fe131fad2cfc3de2b88e32fde5c529fc9c7" ||
+		c.ExtractedBytes != 2704277504+playstore.NextProfile().ExtractedBytes() {
+		t.Fatalf("component %+v, status %+v", c, st)
+	}
+	for _, f := range playstore.NextFiles() {
+		if c.KeyHashes[f.Name] != f.SHA256 {
+			t.Fatal(f.Name)
+		}
+	}
+	// A valid archive hash alone cannot bypass the pinned system.img size.
+	data := storeZip(t)
+	c.Size, c.SHA1 = int64(len(data)), sum1(data)
+	saved := nextPlayStoreCatalogue
+	t.Cleanup(func() { nextPlayStoreCatalogue = saved })
+	nextPlayStoreCatalogue = func() root.SDKComponent { return c }
+	m := newMirror(t, map[string][]byte{st.Archive: data})
+	o := opts(m)
+	o.EngineNext = true
+	if out := fetch(t, nil, r, o); out.err != nil || len(m.zipReqs()) != 0 {
+		t.Fatal(out.err, m.zipReqs())
+	}
+	o.PlayStore = true
+	out := fetch(t, nil, r, o)
+	if errs.CodeOf(out.err) != errs.ComponentsRejected || !strings.Contains(out.err.Error(), "system.img") ||
+		exists(storeDir(r)) || exists(st.Dir) || exists(filepath.Join(r.SDK(), ".staging")) {
+		t.Fatal(out.err)
+	}
+	if reqs := m.zipReqs(); len(reqs) != 1 || !strings.HasSuffix(reqs[0].path, c.URL) {
+		t.Fatal(reqs)
+	}
+}
+
+// Exercise the normal cache, verification and extraction path with only a local mirror for the license.
+func TestFetchRealNextPlayStore(t *testing.T) {
+	zip := os.Getenv("MODAVD_TEST_PLAY_NEXT_ZIP")
+	if zip == "" {
+		t.Skip("MODAVD_TEST_PLAY_NEXT_ZIP not set")
+	}
+	setupNext(t, nil, nil)
+	r := tempRoot(t)
+	putNextEngine(t, r, "ok")
+	c := root.NextPlayStoreComponent()
+	if err := os.MkdirAll(downloadsDir(r), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cache := filepath.Join(downloadsDir(r), c.ZipName)
+	if err := copyFile(zip, cache); err != nil {
+		t.Fatal(err)
+	}
+	m := newMirror(t, nil)
+	o := opts(m)
+	o.EngineNext, o.PlayStore = true, true
+	out := fetch(t, nil, r, o)
+	if out.err != nil {
+		t.Fatal(out.err)
+	}
+	st := NextPlayStoreState(r)
+	if !st.Ready || st.Source != PlayStoreFromDownload || len(entries(st.Dir)) != 5 ||
+		exists(cache) || exists(filepath.Join(r.SDK(), ".staging")) || exists(storeDir(r)) || len(m.zipReqs()) > 0 {
+		t.Fatalf("status %+v, requests %v", st, m.zipReqs())
+	}
+	if out = fetch(t, nil, r, o); out.err != nil || !out.res.Components[0].Skipped {
+		t.Fatal(out.err, out.res)
+	}
+}

@@ -276,5 +276,6 @@
   "选不了旧目录迁移位置：%v": "Cannot choose a location to migrate the old folder to: %v",
   "镜像已经准备好，但%v，还不能新建新类型实例": "The image is ready, but %v, so new-type instances cannot be created yet",
   "需要登录的镜像请改用不带账号的地址": "For a mirror that requires login, use an address without credentials instead",
-  "默认，还没有设置过": "Default (never set)"
+  "默认，还没有设置过": "Default (never set)",
+  "  从系统镜像里取出商店、Play 服务、GSF 和商店证书…": "  Extracting the Store, Play services, GSF and the Store certificate from the system image…"
 }

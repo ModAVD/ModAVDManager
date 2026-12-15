@@ -1,9 +1,6 @@
 {
-  "从{who}移除 Google Play 商店及其更新，恢复占位应用。保留系统自带的 Play 服务、GSF 和合作伙伴设置。": "Remove Google Play Store and its updates from {who} and restore the placeholder. Keep the built-in Play services, GSF and Partner Setup.",
   "可能要冷启动多次，期间这台实例不能用。{how}": "This may take several cold boots. The instance will be unavailable during that time. {how}",
   "可能要冷启动多次，期间这台实例不能用。系统要改成可写，数据盘会多占几 GB，移除商店后这部分空间不一定退回。{how}": "This may take several cold boots. The instance will be unavailable during that time. The system is made writable, which takes a few more GB on the data disk; removing the store may not give that space back. {how}",
-  "新引擎需要 Phonesky.apk 和 play_store_fsi_cert.der。请下载或导入商店组件后重试。": "The new engine needs Phonesky.apk and play_store_fsi_cert.der. Download or import the Store component and try again.",
-  "给{who}补全 Google Play 商店，藏起占位应用。保留系统自带的 Play 服务、GSF 和合作伙伴设置。": "Add Google Play Store to {who} and hide the placeholder. Keep the built-in Play services, GSF and Partner Setup.",
   "正在估算…": "Estimating...",
   "不到 1 分钟": "under 1 min",
   "约 {m} 分钟": "about {m} min",
@@ -102,7 +99,6 @@
   "一开始就是 {gb} GB，按实际写入占电脑硬盘，不用管大小": "It is {gb} GB from the start and only takes as much space on the computer as is written; no need to care about the size",
   "一次最多选 {max} 个文件": "Select at most {max} files at a time",
   "一般要几分钟": "usually a few minutes",
-  "上次补全中途失败，没能全部撤回：在「更多操作」里移除，或者再补全一次": "The last add failed halfway and could not be fully undone: remove it under “More actions”, or add it again",
   "下次开机生效。60 是默认；30 给锁 30 帧的游戏，帧间隔最匀；15 只适合纯挂机，整个系统都是 15 帧": "Takes effect at the next start. 60 is the default; 30 for games locked at 30 fps, the most even frame times; 15 only for idling, the whole system runs at 15 fps",
   "下次开机生效。要立即转屏，请点模拟器标题栏的旋转按钮。换分辨率时 DPI 会改成对应的默认值，自动化工具的分辨率也要跟着改。": "Changes take effect at the next start. To rotate now, use the emulator title bar. Changing the resolution resets DPI to its default. Update the resolution in your automation tool too.",
   "下次开机生效。关闭时，第三方应用退到后台满 60 秒后结束，切回前台会取消计时。": "Takes effect at the next boot. When off, third-party apps stop after 60 seconds in the background. Returning to an app cancels its timer.",
@@ -915,5 +911,11 @@
   "这次补全经典引擎的组件，会一起下载 Android 14 系统镜像（{size}）。": "This fetch installs the classic engine's components, including the Android 14 system image ({size}).",
   "约 1.5 GB": "about 1.5 GB",
   "约 2 GB": "about 2 GB",
-  "经典实例要先下载 Android 14 系统镜像：点这里下载": "A classic instance needs the Android 14 system image first: click to download"
+  "经典实例要先下载 Android 14 系统镜像：点这里下载": "A classic instance needs the Android 14 system image first: click to download",
+  "从 Google Play 镜像中只保留商店、Play 服务、GSF 和证书。已补全的会跳过。": "Only the Store, Play services, GSF and the certificate are kept from the Google Play image. Complete components are skipped.",
+  "请先下载新引擎的 Android 17 Google Play 商店组件，再给实例补全。": "Download the Android 17 Google Play Store component for the new engine first, then retry installation.",
+  "商店文件不全或版本过旧，请在「更多操作」里重新补全或移除": "Store files are incomplete or outdated. Use More actions to reinstall or remove the Store.",
+  "从{who}移除 Google Play 商店及其更新，恢复系统自带的占位应用、Play 服务和 GSF。": "Remove Google Play Store and its updates from {who} and restore the built-in placeholder, Play services and GSF.",
+  "给{who}装入 Android 17 Google Play 镜像的商店、Play 服务和 GSF，藏起占位应用，保留系统自带的合作伙伴设置。": "Install the Store, Play services and GSF from the Android 17 Google Play image on {who}. Hide the placeholder and keep the built-in Partner Setup.",
+  "同时补全 Android 17 Google Play 商店服务（约 2.2 GB，可选）": "Also fetch Android 17 Google Play Store services (about 2.2 GB, optional)"
 }

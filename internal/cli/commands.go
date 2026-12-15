@@ -168,10 +168,10 @@ func init() {
 		"先从镜像取《Android 软件开发套件许可协议》全文并显示，输入 y 同意才继续，否则什么也不下；" +
 		"再依次试 googledownloads.cn、腾讯云镜像、dl.google.com，下载缺少的 adb 和系统镜像（约 1.5 GB，中断了再运行会接着下），" +
 		"校验后装进 sdk\\。已经齐全的跳过；不完整的旧目录改名为 <目录>.incomplete-<时间> 留着，不删。" +
-		"--play-store 再补全可选的 Google Play 商店（playstore <i> install 要用；已经有了就跳过）：下 Google Play 版系统镜像，" +
+		"--play-store 再补全可选的 Google Play 商店（playstore <i> install 要用；已经有了就跳过）：新引擎用 --engine next --play-store，从 Android 17 Google Play 镜像取商店、Play 服务、GSF 和证书，放进 sdk\\playstore-next。经典引擎下载 Android 14 Google Play 版系统镜像，" +
 		"从里面的 system.img 只取出商店、Play 服务、GSF、合作伙伴设置和商店的证书这五个文件，核对 SHA-256 后放进 sdk\\playstore，" +
 		"解出的镜像和下载的压缩包随即删掉，只留这五个文件。" +
-		"import-playstore 用自己的文件补全它，不下载、不问许可协议：给 Google 官方的 Google Play 版镜像压缩包（x86_64-34_r14.zip，名字不限，" +
+		"import-playstore 用自己的文件补全经典商店，不下载、不问许可协议：给 Google 官方的 Google Play 版镜像压缩包（x86_64-34_r14.zip，名字不限，" +
 		"按 Google 仓库清单核对大小和 SHA-1），或者那五个文件本身（名字不限，逐个核对大小和 SHA-256；给文件夹就取里面同名的几个）；" +
 		"认不出或对不上的一律拒收，什么也不改；只读你的文件，不动它们。" +
 		"status 列出这五个文件在不在、从哪来（download / import），不把它算进必需组件。" +
@@ -387,9 +387,9 @@ func init() {
 		},
 		{
 			name: "playstore", args: "<i> install|uninstall|status|gsfid", summary: "装、卸、查看 Google Play 商店，取 GSF ID",
-			details: "商店组件取自 Google 官方的 Android 14 Google Play 版系统镜像，要先在根目录补全：" +
+			details: "新引擎先运行 components fetch --engine next --play-store，从 Android 17 Google Play 镜像取商店、Play 服务、GSF 和证书。经典引擎从 Android 14 Google Play 镜像取文件，先运行 " +
 				"components fetch --play-store（下载）或 components import-playstore（用自己的文件）；没有就报 not_ready（details.reason 为 playstore_files_missing）。" +
-				"新引擎只需要 Phonesky.apk 和 play_store_fsi_cert.der，自动开启可写系统，可能冷启动多次，保留镜像自带的 Play 服务、GSF 和合作伙伴设置。经典引擎需要执行桥和五个文件。经典实例上，install 放入商店和 Google 签名的 Play 服务、GSF、合作伙伴设置，" +
+				"新引擎自动开启可写系统，可能冷启动多次，保留镜像自带的合作伙伴设置。经典引擎需要执行桥和五个文件。经典实例上，install 放入商店和 Google 签名的 Play 服务、GSF、合作伙伴设置，" +
 				"藏起镜像自带的同名占位应用，再冷启动一次生效；uninstall 去掉 Google Play 装的更新、删掉这些文件，冷启动后恢复占位应用。" +
 				"实例原来关着的，做完再关掉（没做成也关掉）；开着的，冷启动后照原来的方式开回来（带窗口或无头）。" +
 				"install 中途失败时撤回这次放进去的文件；撤不干净的记为只装了一部分（list 的 play_store_partial），用 uninstall 移除或再 install 补全。" +
@@ -1534,13 +1534,14 @@ func runComponents(c *cmdCtx) (any, error) {
 			return nil, err
 		}
 		res := &ComponentsStatusResult{Root: r.Dir, Components: emu.ComponentStatuses(r.Components()),
-			PlayStore: components.PlayStoreState(r), KernelSU: components.KernelSUState(r)}
+			KernelSU: components.KernelSUState(r)}
 		if kind != engine.Next {
 			// Where Android 17 may stand in for Android 14 and Android 14 is not installed: both images and which
 			// of them is there. A root that has Android 14 prints what it always did.
 			res.SystemImage = emu.SystemImageInfoFor(emu.ImageChoiceOf(r))
-		}
-		if kind == engine.Next {
+			res.PlayStore = components.PlayStoreState(r)
+		} else {
+			res.PlayStore = components.NextPlayStoreState(r)
 			next := &NextEngineStatus{Dir: r.EngineEmulatorDir()}
 			for _, f := range r.NextEngineFiles() {
 				next.Files = append(next.Files, NextEngineFile{Name: f.Name, Present: f.Present})

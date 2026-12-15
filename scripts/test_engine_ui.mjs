@@ -629,7 +629,7 @@ test('the new engine menu offers the store without the bridge and leaves out Ker
   }
 });
 
-test('the next Store dialog lets the server check the two files even if the full component is incomplete', async () => {
+test('the next Store dialog directs missing files to the Android 17 store download', async () => {
   const calls = [];
   let dialog;
   const m = await load('playstore.js', {
@@ -638,7 +638,7 @@ test('the next Store dialog lets the server check the two files even if the full
     'format.js': { quoted: () => 'mas_3' },
     'store.js': { S: { components: { play_store: { ready: false } } }, instance: () => ({ engine: 'next' }) },
     'ui.js': { openDialog: (options) => { dialog = options; return { onClose: [], close: noop }; }, toast: noop, toastError: noop },
-    'diagnostics.js': { loadDiagnostics: async () => {} },
+    'diagnostics.js': { loadDiagnostics: async () => {}, openComponentFetch: (opts) => calls.push(plain(opts)) },
     'panels.js': { openComponents: (target) => calls.push(target) },
     'actions.js': { playStore: (i, action, refused) => {
       calls.push([i, action]);
@@ -648,7 +648,7 @@ test('the next Store dialog lets the server check the two files even if the full
   await m.mod.openPlayStore(3, 'install');
   assert.deepEqual(calls, []);
   dialog.onSubmit();
-  assert.deepEqual(calls, [[3, 'install'], 'playStore']);
+  assert.deepEqual(calls, [[3, 'install'], { engine: 'next', playStore: true }]);
 });
 
 test('the classic menu keeps every item (no caps, preview on or off)', async () => {
@@ -945,7 +945,7 @@ async function engineFetchDialog() {
   return { ...m, posts, dialogs };
 }
 
-test('the image download keeps the license prompt and posts engine next, without the store option', async () => {
+test('the image download keeps the license prompt and leaves the next store unchecked', async () => {
   const d = await engineFetchDialog();
   d.mod.openComponentFetch({ engine: 'next' });
   await turns();
@@ -955,6 +955,14 @@ test('the image download keeps the license prompt and posts engine next, without
   const post = d.posts.find((x) => x.path === '/api/components/fetch');
   assert.equal(post.body.engine, 'next');
   assert.equal('play_store' in post.body, false);
+});
+
+test('the next store download requests only the Android 17 table and its store', async () => {
+  const d = await engineFetchDialog();
+  d.mod.openComponentFetch({ engine: 'next', playStore: true });
+  await agree(d);
+  assert.equal(fetchPost(d).body.engine, 'next');
+  assert.equal(fetchPost(d).body.play_store, true);
 });
 
 test('the classic 补全组件 still sends no engine', async () => {
