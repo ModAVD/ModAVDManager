@@ -65,7 +65,7 @@ export async function openKeymap(i) {
       draft = structuredClone(saved);
       conflict = false;
       render(t('已导入方案副本。'));
-    });
+    }, download);
   });
   const exportBtn = btn('btn btn-secondary', t('导出所选方案'), () => run(async () => {
     const res = await api.get(path + '/export?profile=' + encodeURIComponent(editingId), { raw: true });

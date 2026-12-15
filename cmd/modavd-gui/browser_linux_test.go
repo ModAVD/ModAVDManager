@@ -1,0 +1,105 @@
+//go:build linux && amd64
+
+package main
+
+import (
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"modavd/internal/root"
+	"modavd/internal/ui"
+)
+
+func TestLinuxDisplayPolicy(t *testing.T) {
+	t.Setenv("DISPLAY", "")
+	t.Setenv("WAYLAND_DISPLAY", "")
+	if !ui.HeadlessHost() {
+		t.Fatal("no display should select a headless boot")
+	}
+	for _, key := range []string{"DISPLAY", "WAYLAND_DISPLAY"} {
+		t.Setenv(key, "display")
+		if ui.HeadlessHost() {
+			t.Fatalf("%s display ignored", key)
+		}
+		t.Setenv(key, "")
+	}
+}
+
+func TestLinuxBrowserLogin(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "user cache"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
+	t.Setenv("HOME", dir)
+	newRoot := func(name string) *root.Root {
+		t.Helper()
+		r, err := root.New(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	for _, name := range []string{"avd", "AVD"} {
+		if err := os.Mkdir(filepath.Join(dir, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := newRoot("avd")
+	if err := os.Symlink(r.Dir, filepath.Join(dir, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	if instanceKey(r) == instanceKey(newRoot("AVD")) {
+		t.Fatal("case-sensitive roots collided")
+	}
+	in, err := lockInstance(r)
+	if err != nil || in == nil {
+		t.Fatalf("lock: %v", err)
+	}
+	defer in.release()
+	if other, err := lockInstance(newRoot("alias")); err != nil || other != nil {
+		t.Fatalf("second manager via alias: %v", err)
+	}
+	const base, token = "http://127.0.0.1:12345/", "login-value"
+	if err := in.writeState(base, token); err != nil {
+		t.Fatal(err)
+	}
+	page := loginPath(in.path)
+	for path, want := range map[string]os.FileMode{ui.AppDataDir(): 0o700, in.path: 0o600, page: 0o600} {
+		if st, err := os.Lstat(path); err != nil || st.Mode().Perm() != want {
+			t.Errorf("%s: want mode %o, error %v", path, want, err)
+		}
+	}
+	if data, err := os.ReadFile(page); err != nil || !strings.Contains(string(data), base+"?t="+token) {
+		t.Fatal("missing login redirect")
+	}
+	_, notices := showBoxes(t)
+	showBrowserFile(page, true)
+	file := (&url.URL{Scheme: "file", Path: page}).String()
+	if len(*notices) != 1 || !strings.Contains((*notices)[0], file) || strings.Contains((*notices)[0], token) {
+		t.Fatal("expected the file URI only, not the login token")
+	}
+	in.release()
+	for _, path := range []string{in.path, page} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("state left at %s", path)
+		}
+	}
+}
+
+func TestLinuxBrowserRequiresPrivateLocalState(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	if err := prepareBrowserDir(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(ui.AppDataDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepareBrowserDir(); err == nil {
+		t.Fatal("accepted a shared login directory")
+	}
+	if err := writeBrowserFile(filepath.Join(t.TempDir(), "login.html"), "http://example.invalid:1234/", "token", 1234); err == nil {
+		t.Fatal("accepted a non-loopback login")
+	}
+}

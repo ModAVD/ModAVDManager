@@ -894,6 +894,21 @@ func TestWindowProgramEnv(t *testing.T) {
 			t.Errorf("%s = %q %v, want %q", key, got, ok, want)
 		}
 	}
+	// The title-bar rotation callback of the window program needs the same context the
+	// classic engine gets: which executable handles it, the root and the instance.
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{
+		"MODAVD_CLI":            exe,
+		"MODAVD_ROOT":           m.Root.Dir,
+		"MODAVD_INSTANCE_INDEX": strconv.Itoa(i),
+	} {
+		if got, ok := lastEnv(env, key); !ok || got != want {
+			t.Errorf("%s = %q %v, want %q", key, got, ok, want)
+		}
+	}
 	// The manager's own process keeps its environment: only the child's env list was changed.
 	for _, key := range []string{"QT_PLUGIN_PATH", "QTWEBENGINE_RESOURCES_PATH", "QTWEBENGINEPROCESS_PATH"} {
 		if got := os.Getenv(key); got != "" {

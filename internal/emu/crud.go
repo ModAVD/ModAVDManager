@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -154,7 +155,7 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 	m.Log.Infof("已新建 ModAVD 实例 %d（内存 %d MB / %d 核 / 数据盘 %s / 帧率 %d）", i, memory, cpu, disk, fps)
 	// the instance's settings file with every switch at its default (instsettings, ModAVD/ModAVD#491); a start writes
 	// it as well when it is missing, so a failure here costs nothing
-	if _, err := instsettings.EnsureTemplate(in.Dir); err != nil {
+	if _, err := instsettings.EnsureTemplate(in.Dir, in.Engine); err != nil {
 		m.Log.Warnf("实例 %d 没能写设置文件模板 %s，开机时再补: %v", i, instsettings.Path(in.Dir), err)
 	}
 	if spec.Kind == engine.Classic {
@@ -276,7 +277,7 @@ func (m *Manager) resumeCreate(ctx context.Context, req CreateRequest) (*Instanc
 	// The setup of a next instance runs like a classic one (boot, initialize,
 	// shutdown, ENGINE-DESIGN §7.17). requireBootableEngine runs strictEngine
 	// first (an unknown or unclear engine is refused before anything runs),
-	// then keeps the new engine's preview gate.
+	// then the preview mechanism's check (no engine is behind it now).
 	if err := requireBootableEngine(in); err != nil {
 		return nil, err
 	}
@@ -305,11 +306,32 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	if err := requireLifecycle(); err != nil {
 		return nil, err
 	}
-	if _, err := m.instance(i); err != nil {
+	in, err := m.instance(i)
+	if err != nil {
 		return nil, err
 	}
 	if err := m.notCreated(i, "不能修改"); err != nil {
 		return nil, err
+	}
+	// The switches the new engine's first version cannot apply are refused
+	// here, before any of this request is written (it may carry others too).
+	// The engine comes from a strict read: the list shows unreadable metadata
+	// as classic, and this request writes.
+	if req.AppKeepalive != nil || req.Diagnostics != nil {
+		spec, err := strictEngineAt(m, i, "没有修改")
+		if err != nil {
+			return nil, err
+		}
+		if req.AppKeepalive != nil {
+			if err := requireEngineFeature(spec, spec.Features.AppKeepalive, "应用保活"); err != nil {
+				return nil, err
+			}
+		}
+		if req.Diagnostics != nil {
+			if err := requireEngineFeature(spec, spec.Features.Diagnostics, "诊断模式"); err != nil {
+				return nil, err
+			}
+		}
 	}
 	language, zone, localeRequest, err := m.regionalChoices(req.Language, req.TimeZone)
 	if err != nil {
@@ -354,7 +376,20 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 		}
 	}
 	if req.AppKeepalive != nil {
-		if err := m.Root.UpdateInstanceMeta(i, map[string]*jsonord.Value{appKeepaliveKey: jsonord.NewBool(*req.AppKeepalive)}); err != nil {
+		err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
+			// The write judges the engine in the metadata it holds, not the
+			// entry's earlier read.
+			spec, err := strictEngineMeta(i, meta)
+			if err != nil {
+				return err
+			}
+			if err := requireEngineFeature(spec, spec.Features.AppKeepalive, "应用保活"); err != nil {
+				return err
+			}
+			meta.Set(appKeepaliveKey, jsonord.NewBool(*req.AppKeepalive))
+			return nil
+		})
+		if err != nil {
 			return nil, err
 		}
 		applied["app_keepalive"] = *req.AppKeepalive
@@ -384,7 +419,7 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 		applied["boss_key"] = bossKey
 	}
 	m.Log.Infof("已写入 ModAVD 实例 %d 的设置: %s", i, formatApplied(applied))
-	in, err := m.instance(i)
+	in, err = m.instance(i)
 	if err != nil {
 		return nil, err
 	}
@@ -469,6 +504,15 @@ func (m *Manager) Delete(ctx context.Context, i int) (*DeleteResult, error) {
 	} else if running {
 		unlock()
 		return nil, errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 未关闭，无法删除", i), map[string]string{errs.Reason: "running"})
+	}
+	// Linux can unlink a live disk. Even a successful process snapshot may
+	// omit the owner. Require positive absence of this instance's run lock;
+	// an unreadable, stale or inconsistent lock is not proof of shutdown.
+	if root.CurrentPlatform().Linux() {
+		if _, err := os.Lstat(filepath.Join(in.Dir, "hardware-qemu.ini.lock")); !os.IsNotExist(err) {
+			unlock()
+			return nil, errs.WithDetails(errs.Newf(errs.Busy, "无法确认实例 %d 的模拟器运行锁已释放，暂不能删除", i), map[string]string{errs.Reason: "run_lock"})
+		}
 	}
 	// qemu is off; a window program it left behind is ended here, by its recorded PID only.
 	m.settleWindowProgram(i, host.Process{}, 2*time.Second)

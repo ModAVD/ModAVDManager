@@ -3,6 +3,7 @@ package ui
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"modavd/internal/errs"
@@ -62,6 +63,7 @@ func (s *server) parseKeymapVendor(r *http.Request, importing bool) (keymap.Vend
 		Install: q.Get("sourceInstall"), Index: q.Get("sourceIndex"), File: q.Get("sourceFile"), Hash: q.Get("sourceHash"),
 	}
 	if r.PathValue("i") != "" && (!importing || q.Has("candidateHash")) {
+		opts.OfferDrafts = !importing
 		i, err := parseIndex(r.PathValue("i"))
 		if err != nil {
 			return keymap.VendorPreview{}, err
@@ -77,6 +79,31 @@ func (s *server) parseKeymapVendor(r *http.Request, importing bool) (keymap.Vend
 func (s *server) handleKeymapVendorPreview(w http.ResponseWriter, r *http.Request) {
 	preview, err := s.parseKeymapVendor(r, false)
 	writeKeymap(w, preview, err)
+}
+
+func (s *server) handleKeymapVendorDraft(w http.ResponseWriter, r *http.Request) {
+	// URL.Query silently drops malformed values. Never save a partial selection.
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(q["draftHash"]) != 1 || len(q["allowPartial"]) > 1 {
+		writeError(w, errs.New(errs.InvalidArgument, "请重新确认改写选项"))
+		return
+	}
+	var selected []int
+	for _, value := range q["rewrite"] {
+		n, err := strconv.Atoi(value)
+		if err != nil {
+			writeError(w, errs.New(errs.InvalidArgument, "要改写的操作编号无效"))
+			return
+		}
+		selected = append(selected, n)
+	}
+	preview, err := s.parseKeymapVendor(r, false)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	x, err := preview.DraftExchange(q.Get("draftHash"), selected, q.Get("allowPartial") == "1")
+	writeKeymap(w, x, err)
 }
 
 func (s *server) handleKeymapCapabilities(w http.ResponseWriter, r *http.Request) {
@@ -130,7 +157,13 @@ func (s *server) handleKeymapWrite(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) keymapExchangeForImport(r *http.Request) (keymap.Exchange, error) {
-	q := r.URL.Query()
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(q["allowPartial"]) > 1 || len(q["candidateHash"]) > 1 {
+		return keymap.Exchange{}, errs.New(errs.InvalidArgument, "请重新确认导入选项")
+	}
+	if q.Has("rewrite") || q.Has("draftHash") {
+		return keymap.Exchange{}, errs.New(errs.InvalidArgument, "改写的操作只能另存为方案文件")
+	}
 	if !q.Has("vendor") {
 		return keymap.DecodeExchange(r.Body)
 	}

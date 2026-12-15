@@ -636,7 +636,7 @@ html.kbd .brand-link:focus-visible { outline: 2px solid var(--accent, currentCol
    letter (14px, 600, 10px cap height, 4px above and below at 1x) or one icon in it, whose ink is 10px too (y 4–14). The colour is --text-2
    (--tf for the adb tag and for a proxy mark in tone-warn / tone-err). The two marks that are buttons (cat head, A) darken their frame to --text-3 on hover. No words and no second letter; what a mark means goes in its
    title and aria-label. Today: cat head = 按应用走代理, G = Google Play 商店,
-   K = KernelSU, monitor with a slash = 无头 (headless), N = 新引擎（预览）, the question mark = 引擎不明, A = copy the ADB address.
+   K = KernelSU, monitor with a slash = 无头 (headless), 14 / 17 = the Android version (17 = 新引擎（预览）), the question mark = 引擎不明, A = copy the ADB address.
    Always-there marks come first, marks that follow the run state come last, so one appearing never pushes the others.
    In the card view they are at the right end of the title line. The card view shows no status label in any state (the
    screen says it: the picture, 未开机, the progress, 开机失败 / 新建失败); the label is for screen readers only (.sr-only).
@@ -666,6 +666,10 @@ html.kbd .pmark:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .umark .ic { width: 12.83px; height: 12.83px; }
 .smark, .kmark { font-size: 14px; font-weight: 600; line-height: 1; }
 .nmark { font-size: 14px; font-weight: 600; line-height: 1; }
+/* The Android version (14 / 17, one digit when ANDROID_BADGE_DIGITS is 1 in cards.js): two 14px digits are about 15.4–16.8px
+   ink (0.55–0.6em each), so the box may grow from the 18px cell to what they need plus 2px each side; it never gets narrower
+   than 18px (one digit looks as it did), never wraps, and keeps the 18px height, so the line and the card do not change height. */
+.nmark { width: auto; min-width: 18px; padding-inline: 2px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* A letter is centred on its capitals, not on its line box: the font leaves more room above the capitals than below the
    baseline, so a flex-centred G sat low. font-size-adjust fixes the capital height at 10px whatever the font
    (a 14px size scaled to cap-height 10/14), text-box trims the line to cap height and baseline, and the 4px padding
@@ -882,10 +886,11 @@ fieldset.keymap-profiles { border: 0; padding: 0; margin: 0 0 16px; min-width: 0
 .keymap-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .keymap-view { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .keymap-view label, .keymap-profiles > label:has(input[type="text"], select) { display: grid; gap: 4px; }
-.vendor-keymap-report { max-height: 240px; overflow: auto; }
+.dlg-vendor-keymap { --w: 800px; }
+.vendor-keymap-report { max-height: 300px; overflow: auto; scroll-padding-top: 36px; }
 .vendor-keymap-report table { width: 100%; border-collapse: collapse; }
 .vendor-keymap-report :is(th, td) { text-align: left; vertical-align: top; padding: 6px; border-bottom: 1px solid var(--line); }
-.vendor-keymap-report thead th { position: sticky; top: 0; background: var(--surface); }
+.vendor-keymap-report thead th { position: sticky; top: 0; background: var(--surface); white-space: nowrap; }
 .foot-note { margin-right: auto; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
 
 .drawer {

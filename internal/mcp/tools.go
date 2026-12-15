@@ -209,8 +209,7 @@ func toolDefs() []*toolDef {
 					"description": "Display name; default: the instance name (" + root.AvdNamePrefix + "<index>)."}},
 				indexProp(false),
 				{"engine", false, map[string]any{"type": "string", "enum": []string{"classic", "next"},
-					"description": "Engine: classic (default) or next (the new engine, a preview: it only works while " +
-						"the preview switch is on, and only on Windows)."}},
+					"description": "Engine: classic (default) or next (the new engine, a preview, Windows only)."}},
 				memoryProp("Guest memory in MB (the engine's steps)."),
 				cpuProp("CPU cores."),
 				{"data_partition_gb", false, map[string]any{"type": "integer", "minimum": avd.MinDataPartitionGB,

@@ -76,8 +76,10 @@ export function ksuOffered() {
   return !!(k && k.install_supported && (k.ready || k.download_available));
 }
 
-// The new engine's entry points in the page are behind the preview switch (RootInfo.preview_engines): with it off
-// nothing new is shown and nothing new is sent, and the page is what it was.
+// The engine entry points in the page need an engine beyond classic to offer
+// (RootInfo.engines, built from engine.Spec) or the preview switch (for engines
+// still behind it). Without either nothing new is shown and nothing new is sent,
+// and the page is what it was.
 export function previewEngines() {
-  return !!(S.list && S.list.preview_engines);
+  return !!(S.list && (S.list.preview_engines || (Array.isArray(S.list.engines) && S.list.engines.length)));
 }

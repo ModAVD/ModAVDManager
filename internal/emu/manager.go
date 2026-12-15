@@ -421,6 +421,11 @@ func (m *Manager) removeInstanceFile(i int, path string) {
 		!strings.HasPrefix(filepath.Base(path), m.instanceAuxPrefix(i)) {
 		return
 	}
+	// Linux permits unlinking an open lock, splitting a waiting writer and a new
+	// caller onto two inodes. Keep these fixed per-index lock files for reuse.
+	if root.CurrentPlatform().Linux() && strings.HasSuffix(path, ".lock") {
+		return
+	}
 	os.Remove(path)
 }
 
@@ -457,6 +462,20 @@ func (m *Manager) instance(i int) (*avd.Instance, error) {
 	return avd.Get(m.Root, i)
 }
 
+// engineOptions are the engines beyond the classic one that the create form may
+// offer on this host, with their options: every engine For can run here that is
+// not still behind the preview switch. Empty on a host that cannot run any of
+// them, so the classic JSON stays as it was.
+func (m *Manager) engineOptions() []EngineOption {
+	var out []EngineOption
+	for _, k := range []engine.Kind{engine.Next} {
+		if spec, ok := engine.For(k); ok && engine.Offered(spec) {
+			out = append(out, EngineOption{Kind: string(k), EngineCaps: engineCaps(k)})
+		}
+	}
+	return out
+}
+
 // RootInfo describes the root without asking any instance.
 func (m *Manager) RootInfo() RootInfo {
 	info := RootInfo{
@@ -465,7 +484,6 @@ func (m *Manager) RootInfo() RootInfo {
 		KeymapSupported:         root.CurrentPlatform().Windows(),
 		HomepageSupported:       root.CurrentPlatform().Windows(),
 		ArrangeWindowsSupported: root.CurrentPlatform().Windows(),
-		PreviewEngines:          engine.PreviewEnabled(),
 		Root:                    m.Root.Dir,
 		SDK:                     m.Root.RuntimeSDK(),
 		LocalSDK:                m.Root.LocalSDKRoot() != "",
@@ -475,15 +493,10 @@ func (m *Manager) RootInfo() RootInfo {
 		PortBase:                m.Root.Ports().Base,
 		Version:                 m.Root.VersionText(),
 	}
-	// The engines the create form may offer, only with the preview switch on:
-	// with it off the page (and this JSON) is what it was.
-	if info.PreviewEngines {
-		for _, k := range []engine.Kind{engine.Next} {
-			if spec, ok := engine.For(k); ok && spec.Features.PreviewOnly {
-				info.Engines = append(info.Engines, EngineOption{Kind: string(k), EngineCaps: engineCaps(k)})
-			}
-		}
-	}
+	// The engines the create form may offer: the new engine is open, so this is
+	// every engine this host can run (none on macOS / Linux).
+	info.Engines = m.engineOptions()
+	info.PreviewEngines = len(info.Engines) > 0
 	b, _ := m.Root.EmulatorBuild()
 	info.SetBuild(b)
 	// The new engine's version, only when it is installed: a classic root's JSON stays as it was.

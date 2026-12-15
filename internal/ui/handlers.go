@@ -89,7 +89,8 @@ func (s *server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Engine = k
 	}
-	// The preview switch is enforced here as on the other entry points, before a job starts.
+	// The engine choice (the preview mechanism, when one is behind it, and the
+	// host) is enforced here as on the other entry points, before a job starts.
 	if _, err := avd.EngineSpec(req.Engine); err != nil {
 		writeError(w, err)
 		return
@@ -367,6 +368,12 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 	s.respondJob(w)(s.startInstanceJob(i, body.Launch))
 }
 
+// HeadlessHost reports whether the Linux manager has no display for either
+// the browser or the emulator. --no-window only suppresses opening the browser.
+func HeadlessHost() bool {
+	return root.CurrentPlatform().Linux() && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == ""
+}
+
 // startInstanceJob is the start job of instance i, with the app to open afterwards when launch is given (nil: none;
 // an empty name is a bad name like any other, not "none").
 func (s *server) startInstanceJob(i int, launch *string) (jobView, error) {
@@ -379,7 +386,8 @@ func (s *server) startInstanceJob(i int, launch *string) (jobView, error) {
 		target = &t
 	}
 	return s.startJob(kindStart, i, func(ctx context.Context, j *job, b backend) (any, error) {
-		res, err := b.Start(ctx, i, emu.StartOptions{Window: true, Progress: s.progressFn(j), Launch: target})
+		headless := HeadlessHost()
+		res, err := b.Start(ctx, i, emu.StartOptions{Window: !headless, Headless: headless, Progress: s.progressFn(j), Launch: target})
 		if err == nil {
 			// The boot's after-boot work has completed. Refresh the package snapshot without extending the start job.
 			s.saveProxyPackagesAsync(b, i, packagesWait)
@@ -428,6 +436,7 @@ func (s *server) handleStop(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if runtime.GOOS == "windows" {
+			s.setProgress(j, jobProgress{Step: "stop", Message: fmt.Sprintf("实例 %d 正在准备关机", i), Total: progressTotal})
 			// A cancellation before Stop takes the restart lock would release
 			// the very lock that should reject this request.
 			opt.BeforeShutdown = prepare
@@ -581,6 +590,10 @@ func (s *server) handleComponents(w http.ResponseWriter, r *http.Request) {
 			}
 			res.Engine = string(k)
 			res.Components = toDiagComponents(emu.ComponentStatuses(s.root.EngineComponents(string(k))))
+			res.PlayStore = components.NextPlayStoreState(s.root)
+			store := playStoreComponent(res.PlayStore)
+			store.ID = root.NextPlayStoreID
+			res.Components = append(res.Components, store)
 		}
 	}
 	writeJSON(w, http.StatusOK, res)
@@ -693,13 +706,9 @@ func (s *server) handleComponentsFetch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if k == engine.Next {
-			// the preview switch and the host, before a job starts (as create --engine)
+			// the engine choice (preview mechanism and host), before a job starts (as create --engine)
 			if _, err := avd.EngineSpec(k); err != nil {
 				writeError(w, err)
-				return
-			}
-			if body.PlayStore {
-				writeError(w, errs.New(errs.Usage, "补全新引擎的组件时不能同时补全 Google Play 商店"))
 				return
 			}
 			engineNext = true

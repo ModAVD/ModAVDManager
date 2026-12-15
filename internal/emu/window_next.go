@@ -37,6 +37,11 @@ import (
 
 const windowProgramName = "fishtank.exe"
 
+// isWindowProgramName: name is the manager's window program (Windows names are case-insensitive).
+func isWindowProgramName(name string) bool {
+	return strings.EqualFold(filepath.Base(name), windowProgramName)
+}
+
 // windowRecord is the content of windowRecordPath.
 type windowRecord struct {
 	PID     uint32 `json:"pid"`
@@ -281,31 +286,54 @@ func windowArgsMatch(args []string, i, console int) bool {
 // before the engine's. Anything that cannot be verified counts as no window program, and nothing is
 // acted on then.
 func (m *Manager) windowProgramOf(i int, q *host.Process) (host.Process, bool) {
+	p, _, err := m.windowProgramCheck(i, q)
+	return p, err == nil
+}
+
+// windowProgramCheck is windowProgramOf with the record and the reason it does not name the
+// window program, for callers that report the mismatch (the rotation callback).
+func (m *Manager) windowProgramCheck(i int, q *host.Process) (host.Process, windowRecord, error) {
 	rec, ok := m.readWindowRecord(i)
-	if !ok || rec.Engine != string(engine.Next) || rec.Created == 0 {
-		return host.Process{}, false
+	if !ok {
+		return host.Process{}, windowRecord{}, errs.New(errs.NotReady, "窗口程序的启动记录不存在")
+	}
+	if rec.Engine != string(engine.Next) {
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序的记录属于引擎 %q，不是新引擎", rec.Engine)
+	}
+	if rec.Created == 0 {
+		return host.Process{}, rec, errs.New(errs.NotReady, "窗口程序的记录没有创建时间")
 	}
 	p, ok := windowProgramFind(rec.PID)
-	if !ok || p.Created == 0 || p.Created != rec.Created {
-		return host.Process{}, false // gone, or the PID is another process now
+	if !ok {
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序（PID %d）已经退出", rec.PID)
+	}
+	if p.Created == 0 || p.Created != rec.Created {
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序（PID %d）的记录不是现在的进程（创建时间对不上）", rec.PID)
 	}
 	exe, err := windowProgramImagePath(p)
-	if err != nil || !sameWindowPath(exe, windowProgramExe(m.Root)) {
-		return host.Process{}, false
+	if err != nil {
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "读不到窗口程序（PID %d）的映像路径: %v", p.PID, err)
 	}
+	if !sameWindowPath(exe, windowProgramExe(m.Root)) {
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序的映像 %s 不是这个安装的 %s", exe, windowProgramExe(m.Root))
+	}
+	console := m.windowConsole(i, q)
 	args, err := windowProgramCommandLine(p)
-	if err != nil || !windowArgsMatch(args, i, m.windowConsole(i, q)) {
-		return host.Process{}, false
+	if err != nil {
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "读不到窗口程序（PID %d）的命令行: %v", p.PID, err)
+	}
+	if !windowArgsMatch(args, i, console) {
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序的命令行不是实例 %d 的（@%s -fishtank %d）", i, root.AvdName(i), console)
 	}
 	if q != nil && q.PID != 0 {
 		started, engineStarted := p.StartedAt(), q.StartedAt()
 		// qemu may be created a moment after the launcher the window program was started
 		// next to: only a clearly older process is a reused PID.
 		if !started.IsZero() && !engineStarted.IsZero() && started.Add(windowProgramStartSlack).Before(engineStarted) {
-			return host.Process{}, false
+			return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序（PID %d）比引擎启动得还早", p.PID)
 		}
 	}
-	return p, true
+	return p, rec, nil
 }
 
 // windowProgramEnv is the window program's environment: the engine's (per-root LOCALAPPDATA and

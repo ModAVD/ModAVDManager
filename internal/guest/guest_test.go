@@ -15,7 +15,7 @@ import (
 )
 
 func TestScriptsHaveNoCR(t *testing.T) {
-	for _, name := range []string{CPUInfoBind, IdlePoll, WifiFastpath, LibFix, PlayStore, DownloadDisk, VulkanMode, AppKeepalive, ResWatch, QuietNotifs,
+	for _, name := range []string{CPUInfoBind, IdlePoll, WifiFastpath, LibFix, PlayStore, PlayStoreNext, DownloadDisk, VulkanMode, AppKeepalive, ResWatch, QuietNotifs,
 		LaunchPrefetch} {
 		b, err := Script(name)
 		if err != nil {

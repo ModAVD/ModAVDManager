@@ -289,7 +289,7 @@ func (m *Manager) regionalCommand(ctx context.Context, i int, request *regional.
 	values := map[string]string{}
 	for _, line := range outputLines(result.Out) {
 		if key, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
-			values[key] = value
+			values[key] = propertyValue(value)
 		}
 	}
 	if values["language"] == "" || values["time_zone"] == "" {
@@ -353,7 +353,9 @@ func (m *Manager) Regional(ctx context.Context, i int) (*RegionalResult, error) 
 		result.HostErrors = append(result.HostErrors, err.Error())
 	}
 	if in.Booted && in.Busy == "" {
-		// Unchanged Android 14 guests may only have ro.product.locale. Reading properties needs no helper or root.
+		// Unchanged Android 14 guests may only have ro.product.locale; on the new engine's API 37 image
+		// persist.sys.locale is empty too (the language comes from ro.product.locale, and system_locales is null,
+		// which is not read here). The getprop default covers both. Reading properties needs no helper or root.
 		// Each value is labeled: adb output loses blank lines at its ends, so an empty property has no position.
 		res := m.shell(ctx, i, `echo "language=$(getprop persist.sys.locale "$(getprop ro.product.locale)")"; `+
 			`echo "time_zone=$(getprop persist.sys.timezone)"`, statusAdbTimeout)
@@ -366,13 +368,23 @@ func (m *Manager) Regional(ctx context.Context, i int) (*RegionalResult, error) 
 	return result, nil
 }
 
+// propertyValue is a guest value as Android prints it: getprop prints "" for an unset property,
+// `settings get` prints "null". Both mean not set.
+func propertyValue(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "null" || v == "undefined" {
+		return ""
+	}
+	return v
+}
+
 // parseGuestRegional reads the labeled property output. A missing language fails the read; an empty time zone (the
 // property was never set) does not, it stays "" next to the language that was read.
 func parseGuestRegional(out string) (*RegionalGuest, string) {
 	values := map[string]string{}
 	for _, line := range outputLines(out) {
 		if key, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
-			values[key] = strings.TrimSpace(value)
+			values[key] = propertyValue(value)
 		}
 	}
 	language, ok := values["language"]

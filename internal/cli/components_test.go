@@ -95,21 +95,24 @@ func TestComponentsStatus(t *testing.T) {
 	}
 }
 
-// TestComponentsStatusEngineNext: --engine next is a preview option on status
-// too; with it the new engine's files, marker and API 37 image are listed, and
-// a plain status is unchanged (no next field).
+// TestComponentsStatusEngineNext: --engine next lists the new engine's files,
+// marker and API 37 image without any preview variable, and a plain status is
+// unchanged (no next field). On a host that cannot run it, it is refused before
+// the root is looked up.
 func TestComponentsStatusEngineNext(t *testing.T) {
 	t.Setenv(engine.PreviewEnv, "")
-	h := newHarness()
-	calls := new(int)
-	h.resolve = func(string) (*root.Root, error) { *calls++; return nil, nil }
-	res := h.run(t, nil, "--json", "components", "status", "--engine", "next")
-	e := envelope(t, res.stdout)["error"].(map[string]any)
-	if res.code != 4 || e["code"] != "unsupported" || !strings.Contains(e["message"].(string), "预览") || *calls != 0 {
-		t.Fatalf("preview off: exit %d %v, root looked up %d times", res.code, e, *calls)
+	if _, hostOK := engine.For(engine.Next); !hostOK {
+		h := newHarness()
+		calls := new(int)
+		h.resolve = func(string) (*root.Root, error) { *calls++; return nil, nil }
+		res := h.run(t, nil, "--json", "components", "status", "--engine", "next")
+		e := envelope(t, res.stdout)["error"].(map[string]any)
+		if res.code != 4 || e["code"] != "unsupported" || *calls != 0 {
+			t.Fatalf("unsupported host: exit %d %v, root looked up %d times", res.code, e, *calls)
+		}
+		return
 	}
 
-	t.Setenv(engine.PreviewEnv, "1")
 	r := componentsRoot(t)
 	dir := r.EngineEmulatorDir()
 	layout := testutil.WriteNextEngine(t, dir, root.NextEngineLauncher, root.NextEngineQemuRel)
@@ -122,13 +125,17 @@ func TestComponentsStatusEngineNext(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h = newHarness()
+	h := newHarness()
 	h.useRoot(r)
-	res = h.run(t, nil, "--json", "components", "status", "--engine", "next")
+	res := h.run(t, nil, "--json", "components", "status", "--engine", "next")
 	if res.code != 0 {
 		t.Fatalf("exit %d: %s %s", res.code, res.stdout, res.stderr)
 	}
 	data := envelope(t, res.stdout)["data"].(map[string]any)
+	store := data["play_store"].(map[string]any)
+	if store["archive"] != "x86_64-37.0_r08.zip" || len(store["files"].([]any)) != 4 {
+		t.Fatal(store)
+	}
 	next, ok := data["next"].(map[string]any)
 	if !ok || next["dir"] != dir {
 		t.Fatalf("next = %v", data["next"])
@@ -159,6 +166,12 @@ func TestComponentsStatusEngineNext(t *testing.T) {
 	if res.code != 0 || !strings.Contains(res.stdout, "新引擎（") || !strings.Contains(res.stdout, "自编标记：✓ ok") ||
 		!strings.Contains(res.stdout, "系统镜像 Android 37.0") {
 		t.Fatalf("human: %q", res.stdout)
+	}
+
+	// The preview variable changes nothing.
+	t.Setenv(engine.PreviewEnv, "1")
+	if res = h.run(t, nil, "components", "status", "--engine", "next"); res.code != 0 {
+		t.Fatalf("with the preview variable: exit %d: %s %s", res.code, res.stdout, res.stderr)
 	}
 
 	// Without --engine the result is the classic one, as before.

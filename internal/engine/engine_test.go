@@ -81,11 +81,22 @@ func TestForClassicMatchesPlatform(t *testing.T) {
 	if s.Window != engine.WindowEmulator || s.Screenshot != engine.ScreenshotSharedMemory {
 		t.Errorf("classic window/screenshot = %q/%q", s.Window, s.Screenshot)
 	}
-	if d := s.Disk; !d.Info || !d.Compact || !d.Trim || !d.DownloadDisk || !d.Grow || !d.Prefetch {
-		t.Errorf("classic disk ops = %+v", d)
+	if p.Linux() {
+		if s.Disk != (engine.DiskOps{}) || s.Features != (engine.Features{}) {
+			t.Errorf("stock Linux emulator advertised unsupported features: %+v", s)
+		}
+	} else {
+		if d := s.Disk; !d.Info || !d.Compact || !d.Trim || !d.DownloadDisk || !d.Grow || !d.Prefetch {
+			t.Errorf("classic disk ops = %+v", d)
+		}
+		if f := s.Features; !f.Bridge || !f.PlayStore || !f.KernelSU || !f.Clone || !f.GuestLibPatches || !f.AppProxy ||
+			!f.AppKeepalive || !f.Diagnostics || !f.GLES32 || f.PreviewOnly {
+			t.Errorf("classic features = %+v", f)
+		}
 	}
-	if f := s.Features; !f.Bridge || !f.PlayStore || !f.KernelSU || !f.GuestLibPatches || f.PreviewOnly {
-		t.Errorf("classic features = %+v", f)
+	if len(s.SharedOverlays) != 2 || s.SharedOverlays[0].Name != "system.img.qcow2" ||
+		s.SharedOverlays[1].Name != "vendor.img.qcow2" || s.SharedOverlays[0].CheckBacking || s.SharedOverlays[1].CheckBacking {
+		t.Errorf("classic shared overlays = %+v", s.SharedOverlays)
 	}
 }
 
@@ -137,11 +148,15 @@ func TestForKinds(t *testing.T) {
 	if s.Window != engine.WindowManager || s.Screenshot != engine.ScreenshotSharedMemory {
 		t.Errorf("next window/screenshot = %q/%q", s.Window, s.Screenshot)
 	}
-	if d := s.Disk; !d.Info || !d.Compact || !d.Trim || d.DownloadDisk || d.Grow || d.Prefetch {
-		t.Errorf("next disk ops = %+v, want info, compact and trim", d)
+	if d := s.Disk; d != (engine.DiskOps{Info: true, Compact: true, Trim: true, Prefetch: true}) {
+		t.Errorf("next disk ops = %+v, want info, compact, trim and prefetch", d)
 	}
-	if f := s.Features; f.Bridge || f.PlayStore || f.KernelSU || f.GuestLibPatches || !f.PreviewOnly {
+	if f := s.Features; f.Bridge || !f.PlayStore || f.KernelSU || !f.Clone || f.GuestLibPatches || f.AppProxy ||
+		f.AppKeepalive || f.Diagnostics || f.GLES32 || f.PreviewOnly {
 		t.Errorf("next features = %+v", f)
+	}
+	if len(s.SharedOverlays) != 1 || s.SharedOverlays[0].Name != "encryptionkey.img.qcow2" || !s.SharedOverlays[0].CheckBacking {
+		t.Errorf("next shared overlays = %+v", s.SharedOverlays)
 	}
 	if !slices.Equal(s.MemoryChoices, []int{3072, 4096, 6144}) || s.DefaultMemoryMB != 6144 || s.LowRAMBelow != 4096 {
 		t.Errorf("next memory = %v default %d lowram %d", s.MemoryChoices, s.DefaultMemoryMB, s.LowRAMBelow)
@@ -175,6 +190,19 @@ func TestParse(t *testing.T) {
 	}
 }
 
+// TestNextOfferedWithoutPreview: the new engine is open with the preview
+// variable unset; only an engine still marked PreviewOnly needs the switch.
+func TestNextOfferedWithoutPreview(t *testing.T) {
+	t.Setenv(engine.PreviewEnv, "")
+	s, _ := engine.For(engine.Next)
+	if s.Features.PreviewOnly {
+		t.Fatal("the new engine is still marked PreviewOnly")
+	}
+	if !engine.Offered(s) {
+		t.Fatal("the new engine is not offered with the preview variable unset")
+	}
+}
+
 func TestPreviewEnabled(t *testing.T) {
 	for _, c := range []struct {
 		value string
@@ -186,6 +214,22 @@ func TestPreviewEnabled(t *testing.T) {
 		t.Setenv(engine.PreviewEnv, c.value)
 		if got := engine.PreviewEnabled(); got != c.want {
 			t.Errorf("%s=%q: %v, want %v", engine.PreviewEnv, c.value, got, c.want)
+		}
+	}
+}
+
+// TestOffered: only an engine still marked PreviewOnly is held back by the
+// switch; the new engine is offered with the variable unset, set or off.
+func TestOffered(t *testing.T) {
+	open := engine.Spec{Kind: engine.Next}
+	preview := engine.Spec{Kind: "future", Features: engine.Features{PreviewOnly: true}}
+	for _, env := range []string{"", "0", "1"} {
+		t.Setenv(engine.PreviewEnv, env)
+		if !engine.Offered(open) {
+			t.Errorf("%s=%q: an open engine is not offered", engine.PreviewEnv, env)
+		}
+		if got, want := engine.Offered(preview), env == "1"; got != want {
+			t.Errorf("%s=%q: preview engine offered = %v, want %v", engine.PreviewEnv, env, got, want)
 		}
 	}
 }

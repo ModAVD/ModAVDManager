@@ -47,6 +47,9 @@ func (p Platform) Supported() bool { return p.Emulator != "" }
 // on them (a macOS row would otherwise be taken for Windows).
 func (p Platform) Windows() bool { return p.MirrorOS == "win" }
 
+// Linux reports whether the supported Linux x64 row is selected.
+func (p Platform) Linux() bool { return p.MirrorOS == "linux" }
+
 // CLI is the root-local console executable used by background workers.
 func (p Platform) CLI() string {
 	if !p.Supported() {
@@ -69,7 +72,7 @@ func CurrentPlatform() Platform {
 		}
 	case runtime.GOOS == "linux" && runtime.GOARCH == "amd64":
 		return Platform{
-			Emulator: "emulator", ADB: "adb", QEMU: "qemu-system-x86_64", QEMUHeadless: "qemu-system-x86_64",
+			Emulator: "emulator", ADB: "adb", QEMU: "qemu-system-x86_64", QEMUHeadless: "qemu-system-x86_64-headless", QemuDir: "linux-x86_64",
 			PackageSuffix: "linux-x64", MirrorOS: "linux", MirrorArch: "x64",
 			GuestABI: "x86_64", GuestArch: "x86_64", TargetAPI: "android-34",
 			SystemImageDir: strings.ReplaceAll(SystemImageDir, `\`, "/"), SystemImageName: SystemImageName,

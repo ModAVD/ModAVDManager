@@ -53,6 +53,11 @@ const (
 	collectZipStart = "ModAVD-问题信息-"
 )
 
+// IsReportZip reports whether a file name matches the problem report naming convention.
+func IsReportZip(name string) bool {
+	return hasPrefixFold(name, collectZipStart) && strings.EqualFold(filepath.Ext(name), ".zip")
+}
+
 // CollectOptions for Collect; the first three are the script's -OutDir, -StageDir and -KeepStage.
 type CollectOptions struct {
 	OutDir     string // where the zip goes; "" = the desktop

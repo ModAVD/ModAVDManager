@@ -32,9 +32,11 @@ const (
 	Unknown Kind = "unknown"
 )
 
-// PreviewEnv turns the new engine's entry points on when it is set to anything
-// but empty, "0", "false", "off" or "no" (ENGINE-DESIGN §7.8). The server checks
-// it on every entry (CLI, HTTP, MCP), not only the UI.
+// PreviewEnv turns the entry points of engines marked PreviewOnly on when it is
+// set to anything but empty, "0", "false", "off" or "no" (ENGINE-DESIGN §7.8).
+// The server checks it on every entry (CLI, HTTP, MCP), not only the UI. No
+// engine is behind it in this version (the new engine is open); it stays for
+// the ones that will be.
 const PreviewEnv = "MODAVD_PREVIEW_ENGINES"
 
 // PreviewEnabled reports whether the preview switch is on.
@@ -44,6 +46,13 @@ func PreviewEnabled() bool {
 		return false
 	}
 	return true
+}
+
+// Offered reports whether an engine's entry points are open: every engine
+// except one still marked PreviewOnly, whose entry points need the preview
+// switch. The host check (For's ok) is separate.
+func Offered(spec Spec) bool {
+	return !spec.Features.PreviewOnly || PreviewEnabled()
 }
 
 // Parse reads an engine name from a user (a command-line flag, an HTTP body or
@@ -108,9 +117,13 @@ type Spec struct {
 	GuestArch   string
 
 	// Instance files.
-	DataDisk   []string // the backing image first, then its qcow2 overlay
+	DataDisk   []string // backing image first, writable qcow2 overlay last
 	RunLockDir string   // classic: hardware-qemu.ini.lock
 	ConfigKeys map[string]string
+	// SharedOverlays are the instance's qcow2 overlays whose backing is the
+	// root's read-only system image under ImageSysdir. A copy keeps them whole,
+	// with their backing, instead of flattening them.
+	SharedOverlays []SharedOverlay
 
 	// Process environment (directories relative to <root>; empty = inherit the
 	// user's environment).
@@ -147,6 +160,28 @@ func (s Spec) DataDiskOverlay() string {
 	return ""
 }
 
+// SharedOverlay is a qcow2 overlay whose backing is the root's read-only
+// system image (a file under ImageSysdir).
+type SharedOverlay struct {
+	Name string
+	// CheckBacking: before a copy keeps the overlay, its backing must be
+	// exactly <ImageSysdir>\<image> and that image must exist; otherwise the
+	// copy is refused. The classic engine keeps its historical behavior and
+	// does not check; the new engine's key disk is checked because a copy
+	// without its backing does not boot.
+	CheckBacking bool
+}
+
+// Shared returns the engine's shared overlay named rel (any case).
+func (s Spec) Shared(rel string) (SharedOverlay, bool) {
+	for _, o := range s.SharedOverlays {
+		if strings.EqualFold(rel, o.Name) {
+			return o, true
+		}
+	}
+	return SharedOverlay{}, false
+}
+
 // AccelCheck is an engine's hardware virtualization probe.
 type AccelCheck struct {
 	Exe  string   // program, relative to the engine directory
@@ -174,20 +209,26 @@ const (
 	ScreenshotSharedMemory ScreenshotMode = "shm" // SHM_videmulator<console>
 )
 
-// DiskOps says which disk tools an engine supports. Prefetch is the data disk's
-// read-ahead at a start and the launch prefetch after boot (both read the data
-// disk file).
+// DiskOps lists supported disk tools. Prefetch covers host disk read-ahead and guest app replay.
 type DiskOps struct{ Info, Compact, Trim, DownloadDisk, Grow, Prefetch bool }
 
 // Features are the optional integrations an engine supports.
 type Features struct {
 	Bridge, PlayStore, KernelSU bool
-	// Clone: an instance of this engine can be copied into a new one. The
-	// new engine's first version cannot: a cloned instance does not boot
+	// Clone: an instance of this engine can be copied into a new one
 	// (ENGINE-DESIGN §7.13).
 	Clone           bool
 	GuestLibPatches bool
-	PreviewOnly     bool // the entry is hidden behind the preview switch
+	// AppProxy, AppKeepalive and Diagnostics: the per-app proxy, app
+	// keepalive and diagnostic logs the after-boot setup applies. The new
+	// engine's first version runs none of those steps (afterBootNext).
+	AppProxy     bool
+	AppKeepalive bool
+	Diagnostics  bool
+	// GLES32: the reported OpenGL ES version can be switched (it needs the
+	// execution bridge's writable system image).
+	GLES32      bool
+	PreviewOnly bool // the entry is hidden behind the preview switch (none in this version)
 }
 
 // RequireFeature refuses a feature the engine does not have, before any file,
@@ -215,7 +256,7 @@ func For(k Kind) (Spec, bool) {
 
 func classic() Spec {
 	p := root.CurrentPlatform()
-	return Spec{
+	s := Spec{
 		Kind:         Classic,
 		Name:         "经典引擎",
 		Dir:          "",
@@ -231,6 +272,10 @@ func classic() Spec {
 		GuestArch:    p.GuestArch,
 		DataDisk:     []string{"userdata-qemu.img", "userdata-qemu.img.qcow2"},
 		RunLockDir:   "hardware-qemu.ini.lock",
+		SharedOverlays: []SharedOverlay{
+			{Name: "system.img.qcow2"},
+			{Name: "vendor.img.qcow2"},
+		},
 		MemoryChoices: []int{
 			3072, 4096, 5120, 6144, 8192,
 		},
@@ -238,13 +283,21 @@ func classic() Spec {
 		Window:          WindowEmulator,
 		Screenshot:      ScreenshotSharedMemory,
 		Disk:            DiskOps{Info: true, Compact: true, Trim: true, DownloadDisk: true, Grow: true, Prefetch: true},
-		Features:        Features{Bridge: true, PlayStore: true, KernelSU: true, Clone: true, GuestLibPatches: true},
+		Features: Features{Bridge: true, PlayStore: true, KernelSU: true, Clone: true, GuestLibPatches: true,
+			AppProxy: true, AppKeepalive: true, Diagnostics: true, GLES32: true},
 	}
+	if p.Linux() {
+		// The stock Linux emulator only has the core lifecycle. Do not offer
+		// unverified guest patches, the Windows bridge, or offline disk tools.
+		s.Features = Features{}
+		s.Disk = DiskOps{}
+	}
+	return s
 }
 
-// next is the new engine (ENGINE-DESIGN §2.4). The entry points are behind the
-// preview switch; the manager's data disk tools, bridge, Play Store, KernelSU
-// and clone are not supported in the first version.
+// next is the new engine (ENGINE-DESIGN §2.4). Its entry points are open on
+// hosts that can run it (Windows); disk tools except prefetch, bridge and
+// KernelSU are not supported in the first version.
 func next() Spec {
 	return Spec{
 		Kind:     Next,
@@ -267,6 +320,10 @@ func next() Spec {
 		// sits next to them but is not part of the data disk's host usage.
 		DataDisk:   []string{"userdata.img", "userdata.img.qcow2"},
 		ConfigKeys: map[string]string{"trampoline.force_version": "10"},
+		// The key disk sits on the root's read-only encryptionkey.img like the
+		// classic system and vendor overlays: a copy keeps it whole. It is checked
+		// first: a flattened key disk does not boot.
+		SharedOverlays: []SharedOverlay{{Name: "encryptionkey.img.qcow2", CheckBacking: true}},
 		// Per-root process directories (ENGINE-DESIGN §2.6): the new engine's
 		// exit wipes the shared discovery directory, and its launcher checks
 		// that ANDROID_TMP belongs to the current user.
@@ -279,8 +336,8 @@ func next() Spec {
 		LowRAMBelow:     4096,
 		Window:          WindowManager,
 		Screenshot:      ScreenshotSharedMemory,
-		// The new engine owns the disk size and layout. No grow, download disk or prefetch.
-		Disk:     DiskOps{Info: true, Compact: true, Trim: true},
-		Features: Features{PreviewOnly: true},
+		// The engine owns disk sizing. Growth and the download disk stay off.
+		Disk:     DiskOps{Info: true, Compact: true, Trim: true, Prefetch: true},
+		Features: Features{Clone: true, PlayStore: true},
 	}
 }

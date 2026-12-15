@@ -35,7 +35,7 @@
   "数据盘只能二选一：自动扩盘，或者指定大小": "Choose one for the data disk: automatic size, or a fixed size",
   "文件不存在": "File does not exist",
   "新引擎第一版不支持改数据盘大小或磁盘模式": "The first version of the new engine does not support changing the data disk size or mode",
-  "新引擎还是预览功能，还没有打开": "The new engine is still a preview and is not enabled",
+  "这个引擎还是预览功能，还没有打开": "This engine is still a preview and is not enabled",
   "方向只能选 landscape（横屏）或 portrait（竖屏）": "Orientation must be landscape or portrait",
   "替换 %s 失败：%v": "Failed to replace %s: %v",
   "未知引擎 %q（只能是 classic 或 next）": "Unknown engine %q (must be classic or next)",

@@ -4,6 +4,8 @@ import { t, tNode, gap, semi, cap, enumComma } from './i18n.js';
 import { h, icon, btn, ibtn, showError, attr, setText } from './dom.js';
 import { api } from './api.js';
 import { S, update, subscribe, instance, lastJob, previewEngines } from './store.js';
+import { can, engineCapsOf } from './enginecaps.js';
+import { defaultCreateEngine } from './images.js';
 import { openDialog, toast } from './ui.js';
 import { quoted, label, ownTitle, defaultName, uptime, fmtBytes } from './format.js';
 import * as A from './actions.js';
@@ -226,11 +228,13 @@ export function openCreate(opts = {}) {
   const count = h('input', { class: 'input', id: 'c-count', type: 'number', min: '1', max: String(free.length), step: '1', value: '1', inputmode: 'numeric', 'aria-describedby': 'c-count-h' });
   const countHint = hint(countHintText, 'c-count-h');
   count.addEventListener('input', () => { attr(count, 'aria-invalid', null); countHint.textContent = countHintText; });
-  // The new engine is a preview choice: the select is there only with the preview switch on, and only for the
-  // engines the back end offers (RootInfo.engines, built from engine.Spec).
+  // The engine choice is there when the back end offers an engine beyond classic (RootInfo.engines, built from
+  // engine.Spec); the preview mechanism can still hold one back.
   const engines = previewEngines() && Array.isArray(S.list.engines) ? S.list.engines : [];
+  // classic, unless Android 17 is the only system image on this root: then the new engine is what can boot here
+  const startEngine = engines.some((e) => e.kind === 'next') ? defaultCreateEngine(S.check) : 'classic';
   const engineField = engines.length
-    ? selectField('c-engine', 'engine', t('引擎'), [['classic', t('经典')], ...engines.map((e) => [e.kind, e.kind === 'next' ? t('新引擎（预览）') : e.kind])], 'classic')
+    ? selectField('c-engine', 'engine', t('引擎'), [['classic', t('经典')], ...engines.map((e) => [e.kind, e.kind === 'next' ? t('新引擎（预览）') : e.kind])], startEngine)
     : null;
   const disk = diskField('c', 'auto', 64, 16);
   const performance = performanceFields('c');
@@ -310,13 +314,18 @@ export function openCreate(opts = {}) {
     then();
   };
   if (engineField) {
-    engineField.el.addEventListener('change', () => {
-      pending = null;
-      hideEngineNote();
+    // the memory steps and the data disk of the selected engine; once at the start too, when it starts on the new one
+    const applyEngine = () => {
       const opt = engines.find((e) => e.kind === engineField.el.value);
       performance.setMemory(opt?.memory_choices?.length ? opt.memory_choices : MEM, opt?.default_memory_mb || 6144);
       disk.setFixed(!!opt && !opt.disk?.grow);
+    };
+    engineField.el.addEventListener('change', () => {
+      pending = null;
+      hideEngineNote();
+      applyEngine();
     });
+    if (startEngine !== 'classic') applyEngine();
   }
   // language and time zone: none here, the server sets both once from Windows (ModAVD/ModAVD#372)
   const box = errorBox();
@@ -406,6 +415,13 @@ export function openSettings(i, field) {
   const diagnostics = h('input', { type: 'checkbox', id: 's-diagnostics', checked: initDiagnostics, 'aria-describedby': 's-diagnostics-h' });
   const initKeepalive = cfg.app_keepalive === true;
   const keepalive = h('input', { type: 'checkbox', id: 's-keepalive', checked: initKeepalive, 'aria-describedby': 's-keepalive-h' });
+  const keepaliveRow = inputRow(t('应用保活'), h('span', { class: 'checkbox p-switch' }, keepalive),
+    hint(t('下次开机生效。关闭时，第三方应用退到后台满 60 秒后结束，切回前台会取消计时。'), 's-keepalive-h'));
+  const diagnosticsRow = inputRow(t('诊断模式'), h('span', { class: 'checkbox p-switch' }, diagnostics),
+    hint(t('立即生效。历史日志上限 4 GiB、客体内存最多增加 48 MiB；日志可能包含账号信息，仅保存在本机。'), 's-diagnostics-h'));
+  // The after-boot steps of these switches do not run on every engine: hide the row there, as the menu hides its items.
+  if (!can(inst0, 'appKeepalive')) for (const row of keepaliveRow) row.hidden = true;
+  if (!can(inst0, 'diagnostics')) for (const row of diagnosticsRow) row.hidden = true;
   const initSound = SOUND.some(([v]) => v === cfg.sound) ? cfg.sound : 'off';
   const sound = h('select', { class: 'select', id: 's-sound', name: 'sound', 'aria-describedby': 's-sound-h' },
     SOUND.map(([value, text]) => h('option', { value, text })));
@@ -413,11 +429,11 @@ export function openSettings(i, field) {
   const boss = bossKeyField(inst0.boss_key || '', () => dirty());
   const runNote = h('div', { class: 'note-box tone-warn', role: 'status' }, icon('info'), h('span', { text: t('实例运行中，内存、CPU、帧率、分辨率、DPI、数据盘和声音在下次开机生效。诊断设置立即生效。') }));
   const kv = h('dl', { class: 'kv' });
-  // What the engine can do (InstanceInfo.engine_caps). null for the classic engine, and with the preview switch off:
-  // the drawer is then exactly what it was.
-  const caps = previewEngines() && inst0.engine_caps ? inst0.engine_caps : null;
+  // What the engine can do (InstanceInfo.engine_caps), the same per-instance limits as the menu (engineCapsOf).
+  // null for a classic instance on Windows: the drawer is then exactly what it was.
+  const caps = engineCapsOf(inst0);
   // No data disk changes for an engine without them (the size, 自动扩盘): the field is not shown at all.
-  const diskEditable = !caps || caps.disk.grow;
+  const diskEditable = !caps || caps.disk?.grow;
   const diskAuto0 = cfg.data_disk_mode !== 'manual';
   const diskGB0 = cfg.data_partition_gb || 16;
   // the size can only grow
@@ -442,10 +458,8 @@ export function openSettings(i, field) {
         disk.rows,
         inputRow(t('声音'), sound,
           hint(t('一直开启：带窗口和无头开机都有声音；只在带窗口时开启：无头开机（AUTO-MAS、脚本）不带声卡，省 CPU；不开启：都没有声音。下次开机生效，有声卡时会多占一些 CPU。'), 's-sound-h')),
-        inputRow(t('应用保活'), h('span', { class: 'checkbox p-switch' }, keepalive),
-          hint(t('下次开机生效。关闭时，第三方应用退到后台满 60 秒后结束，切回前台会取消计时。'), 's-keepalive-h')),
-        inputRow(t('诊断模式'), h('span', { class: 'checkbox p-switch' }, diagnostics),
-          hint(t('立即生效。历史日志上限 4 GiB、客体内存最多增加 48 MiB；日志可能包含账号信息，仅保存在本机。'), 's-diagnostics-h')),
+        keepaliveRow,
+        diagnosticsRow,
         boss.row),
       box,
       h('h3', { class: 'sec-title', text: t('实例信息') }), kv),
@@ -664,7 +678,7 @@ function infoRows(inst) {
     [t('截图共享内存'), shm.shm || '—', shm.shm ? (shm.shm_ready ? t('已就绪') : t('未就绪')) : ''],
     [t('首次初始化'), inst.initialized ? t('已完成') : t('还没做（首次开机时做，{time}）', { time: MIN12 })],
     // the record in mas-avd.json (InstanceInfo.play_store, play_store_partial); the card's 「更多操作」 menu adds or removes it
-    inst.play_store_partial ? [t('Google Play 商店'), t('只装了一部分'), t('上次补全中途失败，没能全部撤回：在「更多操作」里移除，或者再补全一次')]
+    inst.play_store_partial ? [t('Google Play 商店'), t('只装了一部分'), t('商店文件不全或版本过旧，请在「更多操作」里重新补全或移除')]
       : [t('Google Play 商店'), inst.play_store ? t('已补全') : t('没有'), inst.play_store ? '' : t('要用的话在实例的「更多操作」菜单里补全')],
     [t('报告 GLES 3.2'), cap(inst.gles32 ? t('开（实验）') : t('关')), inst.gles32 ? t('只改报的版本，实际渲染仍是 3.1；在「更多操作」里关闭') : t('实验功能，要用的话在实例的「更多操作」菜单里开启')],
     [t('路径'), inst.path, 'mono', ibtn('folder', t('打开实例目录'), () => A.openFolder('instance', inst.index))],

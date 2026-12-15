@@ -17,6 +17,8 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
+	"modavd/internal/playstore"
+	"modavd/internal/root"
 )
 
 // qemuScan, when a test sets it, replaces the process scan behind List, Info, StopTargets and qemuOf (not findQemu), so
@@ -184,7 +186,11 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 		Path:       in.Dir,
 	}
 	if in.Engine != engine.Classic {
-		info.Engine = string(in.Engine) // omitted for classic: its JSON does not change
+		info.Engine = string(in.Engine)
+	}
+	// Existing hosts omit classic capabilities. Linux uses an unpatched
+	// SDK emulator and must not inherit the page's full-feature defaults.
+	if in.Engine != engine.Classic || root.CurrentPlatform().Linux() {
 		caps := engineCaps(in.Engine)
 		info.EngineCaps = &caps
 	}
@@ -306,6 +312,10 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 		info.SoftwareRenderer = metaTruthy(meta.Get("softwareRenderer"))
 		info.AppProxy = appProxySummary(meta)
 		store := playStoreRecord(meta)
+		// Offer repair for pre-API-37 store installs even while the instance is off.
+		if in.Engine == engine.Next && store == playStoreInstalled && metaText(meta.Get(nextStoreRevisionKey)) != playstore.NextProfile().Revision {
+			store = playStorePartial
+		}
 		info.PlayStore, info.PlayStorePartial = store == playStoreInstalled, store == playStorePartial
 		ramdisk := kernelSURamdiskPath(m.Root, i)
 		info.KernelSU = kernelSURecord(meta) && regularFile(ramdisk) && regularFile(ramdisk+".json")

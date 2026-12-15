@@ -252,19 +252,31 @@ func bakeReports(i int, out string, bake []guestpatch.Profile, unbake []string) 
 // unbakeStale takes away, right after the first libfix.sh run, the baked files mount found outdated (BAKED_OLD) whose
 // new fix could not be had (uploadFailed): this host had no copy, and the guest library it would be made from is the
 // old fix. The next boot then has the image's own file again.
-func (m *Manager) unbakeStale(i int, fx guestFixIO, first string, uploadFailed map[string]bool) {
+func (m *Manager) unbakeStale(i int, fx guestFixIO, profiles []guestpatch.Profile, first string, uploadFailed map[string]bool) {
+	old := libFixBakedOld(first)
 	var targets []string
-	for t := range libFixBakedOld(first) {
-		if uploadFailed[t] {
-			targets = append(targets, t)
+	for _, p := range profiles {
+		if old[p.GuestPath] && uploadFailed[p.GuestPath] {
+			targets = append(targets, p.GuestPath)
 		}
 	}
 	if len(targets) == 0 {
 		return
 	}
 	res := fx.shell(libFixBakeCommand(fx.remote, "", nil, targets), guestFixScriptTimeout)
-	m.Log.Infof("实例 %d 覆盖层里的旧版客体库补丁（%s）换不了新版，已删掉，下次开机按原版重新挂: %s", i, strings.Join(targets, "、"),
-		orText(joinNonEmptyLines(res.Out, "；"), "无输出"))
+	status := libFixStatus(res.Out, profiles)
+	for _, target := range targets {
+		switch status[target] {
+		case "UNBAKED":
+			m.Log.Infof("实例 %d 覆盖层里的旧版客体库补丁（%s）换不了新版，已删掉，下次开机按原版重新挂", i, target)
+		case "NOT_BAKED":
+			// No record to remove.
+		case "FAILED delete":
+			m.Log.Warnf("实例 %d 没能从覆盖层删掉旧版客体库补丁（%s），下次开机再试", i, target)
+		default:
+			m.Log.Warnf("实例 %d 未收到旧版客体库补丁（%s）的有效撤回结果，下次开机再试（%s）", i, target, orText(status[target], "无输出"))
+		}
+	}
 }
 
 // libFixBakedOld are the targets of libfix.sh mount's BAKED_OLD lines.

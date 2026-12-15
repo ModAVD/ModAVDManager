@@ -22,7 +22,7 @@ Import creates independent copies and adds a suffix to colliding names. It leave
 
 When launching a windowed instance, the manager and CLI pass its root, instance index, and absolute document path in `MODAVD_KEYMAP_MANAGED_CONTEXT`. The editor saves to the instance when all three match the current launch settings. When a standalone snapshot is selected, the settings differ, or an older manager omits the ownership context, the new emulator can still read the profile and **Save a copy** of edits. Restart the instance with the matching manager to save directly to it.
 
-On Windows, capabilities come from the running window’s report (`live`) or the `.mdkey` section of the QEMU executable for the next launch (`offline`). The source is `unknown` if the manager cannot determine it. In protocol 1, `execute` and `edit` share one `guestKeys` list, currently `["ESCAPE"]` or `[]`. To execute or edit a guest key, the corresponding array must contain `guestKey.v1` and `guestKeys` must contain the target key. Both matches are case-sensitive. Basic actions remain available if the protocol or key list is missing.
+On Windows, capabilities come from the running window’s report (`live`) or the `.mdkey` section of the QEMU executable for the next launch (`offline`). The source is `unknown` if the manager cannot determine it. The manager ignores additional top-level fields in both capability records. Instance documents and exchange files still reject unknown fields. In protocol 1, `execute` and `edit` share one `guestKeys` list, currently `["ESCAPE"]` or `[]`. To execute or edit a guest key, the corresponding array must contain `guestKey.v1` and `guestKeys` must contain the target key. Both matches are case-sensitive. Basic actions remain available if the protocol or key list is missing.
 
 ## Version 1 fields
 
@@ -47,7 +47,7 @@ Keyboard codes are `KeyA` to `KeyZ`, `Digit0` to `Digit9`, `Enter`, `Space`, `Ta
 | `tap` | `point` and `durationMs` |
 | `hold` | `point` |
 | `swipe` | Distinct `from` and `to` points, and `durationMs` |
-| `sequence` | Ordered `steps` array. Use with a `button` trigger |
+| `sequence` | Tap sequence. Runs `steps` in order with a `button` trigger |
 | `joystick` | `center` and `radius`. Use with a `directional` trigger |
 | `ldPlayerJoystick` | `center` and `radius`. Use with a `directional` trigger. Preserves the touch movement and key release behavior of the default LDPlayer directional wheel. |
 | `systemKey` | `key` is `BACK` or `HOME` |
@@ -55,7 +55,7 @@ Keyboard codes are `KeyA` to `KeyZ`, `Digit0` to `Digit9`, `Enter`, `Space`, `Ta
 
 Points are two-element arrays `[x, y]` with values from 0 to 1 across the content area. The joystick radius is a fraction of the shorter content edge, greater than 0 and at most 0.5. The full circle must fit in the reference viewport. Durations are whole milliseconds from 1 through 10000. An isolated modifier tap supports one-shot actions. An immediate modifier hold requires `hold` and conflicts with any combination using that modifier. Windows-reserved combinations are invalid.
 
-A sequence has 1 to 64 steps, at least one `tap`, and a total duration of up to 60000 milliseconds. A `tap` step has `type`, `point`, and `durationMs`. A `wait` step has `type` and `durationMs`. Pressing the trigger button starts the sequence once. The sequence continues after release. Auto-repeat and another press of the same button during the sequence have no effect. Losing focus, pausing, using the emergency stop, reloading, opening the editor, or changing the viewport cancels the sequence. To enable a profile containing sequences, use a Windows build of ModAVD with `sequence` support. Older managers reject instance documents and exchange files that contain `sequence`.
+You can create a tap sequence in the Windows emulator’s keymap editor or import a profile that contains one. A tap sequence has 1 to 64 steps, at least one `tap`, and a total duration of up to 60000 milliseconds. A `tap` step has `type`, `point`, and `durationMs`. A `wait` step has `type` and `durationMs`. Pressing the trigger button starts the sequence once. The sequence continues after release. Auto-repeat and another press of the same button during the sequence have no effect. Losing focus, pausing, using the emergency stop, reloading, opening the editor, or changing the viewport cancels the sequence. If a tap cannot start because all touch points are in use, the window shows “No free touch point” and skips the rest of that run. Earlier taps have already been released. To enable a profile containing tap sequences, use a Windows build of ModAVD with `sequence` support. Older managers reject instance documents and exchange files that contain `sequence`.
 
 The file limit is 8 MiB, with up to 128 profiles and 256 bindings per profile. IDs use 1 to 64 ASCII letters, digits, underscores, or hyphens. Profile names have up to 128 Unicode characters. Viewport width and height are positive integers up to 16384.
 
@@ -70,7 +70,9 @@ On Windows, you can also set **Read from** to **Local emulator**, then select an
 | LDPlayer JSON KMP | Custom schema 0 profiles with an exact package and a fixed landscape display at rotation 0. Explicit dimensions must match the file. Under the standard keyboard settings, ordinary A–Z, top-row digits, and Space with three stationary curve points convert to touch holds. A stationary two-point curve must have a first timing field of 0 and a second of 2 through 11 ms. |
 | MuMu JSON with `info`, `keymaps`, and `param` | Preview identifies rows. Control behavior awaits source verification. |
 
-LDPlayer `ClassKeyboardPoint` converts to a fixed-point `hold` when the type is 0, all four press and release duration fields are zero, and the control has no second key. The reference viewport is fixed in landscape orientation. Conversion uses the position in `point`. Fixed-point controls also support the verified global settings and trailing package wildcards such as `org.example.*`. Wildcard imports omit `application.packageName`. In a 2560×1440 LDPlayer probe, D, Space, and the top-row 1 key held a contact at the source coordinates until key release.
+LDPlayer `ClassKeyboardPoint` converts to a fixed-point `hold` when the type is 0, all four press and release duration fields are zero, and the control has no second key. The reference viewport is fixed in landscape orientation. Conversion uses the position in `point`. Fixed-point controls also support trailing package wildcards such as `org.example.*`. Wildcard imports omit `application.packageName`. In a 2560×1440 LDPlayer probe, D, Space, and the top-row 1 key held a contact at the source coordinates until key release.
+
+Fixed-point holds and the guest Escape pulse references described below accept `mouseScrollType` of 0 or 2, an empty `cursor` or `lolCursor`, and `hireslatency` of 0 or omitted. Message text, duration and visibility can each be set or omitted. Ordinary curves and directional controls still require standard settings.
 
 For letters and digits, select the US-QWERTY check box if the source and target layouts use those key positions. The CLI option is `--keyboard-layout us-qwerty`. Space can be converted without this confirmation.
 
@@ -84,9 +86,18 @@ A press phase containing only adjacent `key-down K` and `key-up K` instructions 
 
 The LDPlayer preview can label fixed points, tap sequences, key references, key release actions, multi-touch, and mouse input. When a key reference uniquely matches a trigger in the source profile, the preview shows the target row number. The preview omits the source macro text.
 
-Expand **Macro steps and cumulative waits** to see each step’s source line and the sum of preceding `wait` instructions. The press and release phases each start at zero. For example, `touch`, `wait 47`, `touch`, `wait 83`, `touch` gives offsets of 0, 47 and 130 ms for the three touches. Repeated presses and occupied contacts can affect actual event times.
+Expand **Macro steps and cumulative waits** to see source lines, coordinates, time arguments, reference targets and the sum of preceding `wait` instructions. The press and release phases each start at zero. For example, `touch`, `wait 47`, `touch`, `wait 83`, `touch` gives offsets of 0, 47 and 130 ms for the three touches. LDPlayer settings, repeated presses and occupied contacts can affect actual event times. In an isolated LDPlayer 14.0.39.0 instance, the two touches separated by the same `wait 163` started 161–165 ms apart with `hireslatency` set to 0 and 226–242 ms apart with that field omitted.
 
-The two-tap macros with waits of 12, 30, or 163 milliseconds in the tested LDPlayer profile remain preview-only. In rapid bursts of 3 to 6 presses, LDPlayer kept every trigger and produced 6 to 12 taps. ModAVD's `sequence` ignores another press of the same binding during playback. The preview reports the incompatible behavior.
+Compatible imports skip the two-tap macros with waits of 12, 30, or 163 milliseconds in the tested profile. In rapid bursts of 3 to 6 presses, LDPlayer kept every trigger and produced 6 to 12 taps. ModAVD's `sequence` ignores another press of the same binding during playback and stops on focus loss.
+
+In the manager, select each change you accept and save a separate profile. The file includes the compatible bindings and the selected changes. Changing the selection resets confirmation of any remaining omissions. Saving leaves the instance untouched. Import the file separately in a version that supports its actions. Older versions may reject tap sequences or guest keys.
+
+The manager offers these changes only when the source explicitly sets `hireslatency=0`, the target window can execute and edit `keymap.v1`, and the controls pass layout, conflict and option checks.
+
+- Two distinct fixed points separated by one of the waits above can become a tap sequence when `size` matches the reference display. Each tap lasts 2 ms, with 2 ms deducted from the intervening wait. Coordinates are normalized to the last pixel on each axis, as in the window editor.
+- A stationary curve bound directly to Escape also requires guest Escape support. Holding guest Esc may trigger repeats. Losing focus or pulsing guest Esc through another binding releases it.
+
+For the #402 sample, a compatible instance offers R, T, Y and 0 in addition to the four compatible bindings. Selecting all four changes produces a file with eight bindings and eleven omissions.
 
 In an isolated LDPlayer 14.0.39.0 instance, a second binding completed both taps while the first was waiting. With a 2 ms wait after a multi-touch release instruction, the next tap overlapped four active contacts. In a separate test, a tap after an 800 ms wait still occurred while the window was out of focus. ModAVD clears input on focus loss, so these macros remain preview-only.
 

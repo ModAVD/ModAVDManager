@@ -109,7 +109,7 @@ func liveCapabilities(document string, index int, p host.Process) Capabilities {
 		return unavailable
 	}
 	data, err := io.ReadAll(io.LimitReader(f, capabilityLimit+1))
-	if err != nil || len(data) > capabilityLimit || decode(bytes.NewReader(data), &report) != nil {
+	if err != nil || len(data) > capabilityLimit || decodeJSON(data, &report, true) != nil {
 		return unavailable
 	}
 	if p.PID == 0 || report.PID != p.PID || p.Created == 0 || report.CreationTime != strconv.FormatUint(p.Created, 10) ||
@@ -189,7 +189,7 @@ func readPECapabilities(r io.ReaderAt) capabilityRecord {
 		if _, err := r.ReadAt(data, int64(section.PointerToRawData)); err != nil || data[len(data)-1] != 0 {
 			return capabilityRecord{}
 		}
-		if decode(bytes.NewReader(bytes.TrimRight(data, "\x00")), &record) != nil {
+		if decodeJSON(bytes.TrimRight(data, "\x00"), &record, true) != nil {
 			return capabilityRecord{}
 		}
 	}

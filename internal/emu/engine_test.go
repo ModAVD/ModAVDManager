@@ -114,16 +114,25 @@ func TestClassicSpecDataDisk(t *testing.T) {
 }
 
 // TestEngineCaps: the page's capabilities are engine.Spec's, for every kind:
-// the classic engine keeps everything, the new one has no bridge, store,
-// KernelSU, guest library patches, disk growth or key mapping, and an engine
-// value this version does not know has nothing at all.
+// unknown engines have none. Next supports cloning, Play Store, disk info,
+// offline compaction and trim, but no disk growth or download disk.
 func TestEngineCaps(t *testing.T) {
 	classic := engineCaps(engine.Classic)
-	if !classic.Known || !classic.Clone || !classic.Boot || !classic.Resume || !classic.Bridge || !classic.PlayStore || !classic.KernelSU || !classic.GuestLibPatches || !classic.Keymap {
-		t.Errorf("classic caps = %+v, want every feature", classic)
-	}
-	if !classic.Disk.Info || !classic.Disk.Compact || !classic.Disk.Trim || !classic.Disk.DownloadDisk || !classic.Disk.Grow {
-		t.Errorf("classic disk caps = %+v, want every tool", classic.Disk)
+	if root.CurrentPlatform().Linux() {
+		if !classic.Known || !classic.Boot || !classic.Resume || classic.Clone || classic.Bridge || classic.PlayStore ||
+			classic.KernelSU || classic.GuestLibPatches || classic.AppProxy || classic.AppKeepalive ||
+			classic.Diagnostics || classic.GLES32 || classic.Keymap || classic.Disk != (EngineDiskCaps{}) {
+			t.Errorf("stock Linux capabilities = %+v", classic)
+		}
+	} else {
+		if !classic.Known || !classic.Clone || !classic.Boot || !classic.Resume || !classic.Bridge || !classic.PlayStore ||
+			!classic.KernelSU || !classic.GuestLibPatches || !classic.AppProxy || !classic.AppKeepalive || !classic.Diagnostics ||
+			!classic.GLES32 || !classic.Keymap {
+			t.Errorf("classic caps = %+v, want every feature", classic)
+		}
+		if !classic.Disk.Info || !classic.Disk.Compact || !classic.Disk.Trim || !classic.Disk.DownloadDisk || !classic.Disk.Grow {
+			t.Errorf("classic disk caps = %+v, want every tool", classic.Disk)
+		}
 	}
 	if !slices.Contains(classic.MemoryChoices, 8192) || classic.DefaultMemoryMB != 6144 {
 		t.Errorf("classic memory = %v, default %d", classic.MemoryChoices, classic.DefaultMemoryMB)
@@ -133,9 +142,13 @@ func TestEngineCaps(t *testing.T) {
 	if !next.Known {
 		t.Fatal("next caps are not known")
 	}
-	if next.Clone || next.Bridge || next.PlayStore || next.KernelSU || next.GuestLibPatches || next.Keymap ||
+	if !next.Clone {
+		t.Errorf("next caps = %+v, want clone (the key disk keeps its backing)", next)
+	}
+	if next.Bridge || !next.PlayStore || next.KernelSU || next.GuestLibPatches || next.AppProxy ||
+		next.AppKeepalive || next.Diagnostics || next.GLES32 || next.Keymap ||
 		!next.Disk.Info || !next.Disk.Compact || !next.Disk.Trim || next.Disk.DownloadDisk || next.Disk.Grow {
-		t.Errorf("next caps = %+v, want disk info, compact and trim", next)
+		t.Errorf("next caps = %+v, want clone, Play Store, disk info, compact and trim", next)
 	}
 	if want := []int{3072, 4096, 6144}; !slices.Equal(next.MemoryChoices, want) || next.DefaultMemoryMB != 6144 {
 		t.Errorf("next memory = %v, default %d, want %v / 6144", next.MemoryChoices, next.DefaultMemoryMB, want)
@@ -143,7 +156,8 @@ func TestEngineCaps(t *testing.T) {
 
 	for _, k := range []engine.Kind{engine.Unknown, "bogus"} {
 		c := engineCaps(k)
-		if c.Known || c.Clone || c.Boot || c.Resume || c.Bridge || c.PlayStore || c.KernelSU || c.GuestLibPatches || c.Keymap ||
+		if c.Known || c.Clone || c.Boot || c.Resume || c.Bridge || c.PlayStore || c.KernelSU || c.GuestLibPatches ||
+			c.AppProxy || c.AppKeepalive || c.Diagnostics || c.GLES32 || c.Keymap ||
 			c.Disk.Info || c.Disk.Compact || c.Disk.Trim || c.Disk.DownloadDisk || c.Disk.Grow || c.MemoryChoices != nil {
 			t.Errorf("engineCaps(%q) = %+v, want nothing", k, c)
 		}
@@ -171,7 +185,7 @@ func TestEngineCaps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"engine":"next"`, `"engine_caps":{`, `"known":true`, `"clone":`, `"boot":`, `"resume":`, `"memory_choices":[3072,4096,6144]`} {
+	for _, want := range []string{`"engine":"next"`, `"engine_caps":{`, `"known":true`, `"clone":`, `"boot":`, `"resume":`, `"app_proxy":`, `"app_keepalive":`, `"diagnostics":`, `"gles32":`, `"memory_choices":[3072,4096,6144]`} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("next InstanceInfo JSON %s lacks %s", b, want)
 		}

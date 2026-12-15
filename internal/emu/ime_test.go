@@ -469,7 +469,7 @@ func TestRunHostIme(t *testing.T) {
 				apkSHA = ""
 			}
 			var installing int
-			ours := m.runHostIme(0, fakeApkPath, 3, apkSHA, g.io(), func() { installing++ })
+			ours := m.runHostIme(0, fakeApkPath, 3, 0, apkSHA, g.io(), func() { installing++ })
 			// the take-over's record (bootready.go) starts exactly when the package is about to be installed or replaced
 			if (installing > 0) != (len(c.adb) > 0) || installing > 1 {
 				t.Errorf("onInstall called %d times with adb calls %q", installing, c.adb)
@@ -509,7 +509,7 @@ func TestRunHostImeSteadyState(t *testing.T) {
 	for _, hashFails := range []bool{false, true} {
 		g := fakeImeGuest{imeState: imeState{3, releaseSigner, true, hostImeID, true}, imeFaults: imeFaults{hashFails: hashFails}}
 		m, _ := recordingManager()
-		if !m.runHostIme(0, fakeApkPath, 3, fakeApkSHA, g.io()) {
+		if !m.runHostIme(0, fakeApkPath, 3, 0, fakeApkSHA, g.io()) {
 			t.Errorf("hash fails %v: returned false", hashFails)
 		}
 		if g.shells != 1 || len(g.adbCalls) != 0 || len(g.unknown) != 0 {
@@ -522,7 +522,7 @@ func TestRunHostImeSteadyState(t *testing.T) {
 func TestRunHostImeProbeFails(t *testing.T) {
 	g := fakeImeGuest{imeState: imeState{def: gboard}, imeFaults: imeFaults{probeFails: true}}
 	m, lines := recordingManager()
-	if m.runHostIme(0, fakeApkPath, 3, fakeApkSHA, g.io()) {
+	if m.runHostIme(0, fakeApkPath, 3, 0, fakeApkSHA, g.io()) {
 		t.Error("returned true")
 	}
 	if len(g.adbCalls) != 0 || g.installed != 0 || g.marker {
@@ -579,6 +579,19 @@ func TestSetupHostImeSkips(t *testing.T) {
 	if m.setupHostIme(t.Context(), 0, false, "", nil) || len(lines) != 1 || lines[0].level != logx.Warn ||
 		lines[0].msg != "实例 0 宿主输入法没装: 读不出 "+r.ImeAPK()+" 的包名和版本号" {
 		t.Errorf("bad APK: %v", lines)
+	}
+}
+
+func TestClassicHostImeAcceptsPreSocketAPK(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	writeMinimalAPK(t, r.ImeAPK(), hostImePackage, 4900)
+	logPath := filepath.Join(r.Dir, "classic.log")
+	writeTestFile(t, logPath, hostImeChannelLine)
+	f := &nextBootFake{ime: hostImeProbe{Default: gboard}}
+	m.ADB.Exec = f.exec
+	if !m.setupHostIme(t.Context(), 6, true, logPath, nil) || f.countExact("install -r "+r.ImeAPK()) != 1 {
+		t.Fatalf("classic IME setup: %q", f.cmds)
 	}
 }
 

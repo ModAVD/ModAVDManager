@@ -161,8 +161,45 @@ func (d importDevice) disconnect() {
 	}
 }
 
-// gameSource connects to the source emulator on the script adb server. A failure drops the connection it made.
-func (m *Manager) gameSource(ctx context.Context, source gamesource.Source) (_ importDevice, failure error) {
+// gameSource connects to the source emulator on the script adb server, starting it when it is off: browsing lists
+// its apps from it and the import moves from it. A failure drops the connection it made.
+func (m *Manager) gameSource(ctx context.Context, source gamesource.Source, target int) (importDevice, error) {
+	return m.gameSourceStarting(ctx, source, target, true)
+}
+
+// gameSourceConnected is gameSource for a source that must not be started: it connects only while the source is
+// running and refuses one that is off with not_ready (the estimate; browsing and the import keep gameSource).
+func (m *Manager) gameSourceConnected(ctx context.Context, source gamesource.Source, target int) (importDevice, error) {
+	return m.gameSourceStarting(ctx, source, target, false)
+}
+
+// gameSourceStarting connects to the source emulator on the script adb server. start: the source may be started
+// when it is off (browsing and the import do); without it, one that is off is refused, never started. A failure
+// drops the connection it made.
+func (m *Manager) gameSourceStarting(ctx context.Context, source gamesource.Source, target int, start bool) (_ importDevice, failure error) {
+	// A ModAVD instance of this root uses the root's own port; selecting it
+	// starts it when it is off, like a vendor emulator. target is the instance the
+	// import would go into (noImportTarget: none); only a local source looks at it.
+	if source.Kind == "modavd" {
+		srcIn, err := m.checkLocalSource(source)
+		if err != nil {
+			return importDevice{}, err
+		}
+		// Refused before the source starts: the import would end in importDirection anyway.
+		if err := m.checkImportTarget(srcIn, target); err != nil {
+			return importDevice{}, err
+		}
+		if start {
+			if _, err := m.ensureInstanceRunning(ctx, source.Index); err != nil {
+				return importDevice{}, err
+			}
+		} else if _, running, err := m.qemuOf(source.Index); err != nil {
+			return importDevice{}, err
+		} else if !running {
+			return importDevice{}, errs.New(errs.NotReady, "源模拟器没有在运行，没法估算")
+		}
+		return m.connectInstance(ctx, source.Index)
+	}
 	// created: one of the connects of the retry loop below made the connection (the later ones find it).
 	var connected importDevice
 	created := false
@@ -172,7 +209,13 @@ func (m *Manager) gameSource(ctx context.Context, source gamesource.Source) (_ i
 			connected.disconnect()
 		}
 	}()
-	p, err := gamesource.Ready(ctx, source)
+	var p gamesource.Player
+	var err error
+	if start {
+		p, err = gamesource.Ready(ctx, source)
+	} else {
+		p, err = gamesource.Connect(ctx, source)
+	}
 	if err != nil {
 		return importDevice{}, err
 	}
@@ -284,7 +327,7 @@ func checkGamesStopped(ctx context.Context, src, dst importDevice, games []Impor
 	return nil
 }
 func (m *Manager) SourcePackages(ctx context.Context, source gamesource.Source) ([]string, error) {
-	d, err := m.gameSource(ctx, source)
+	d, err := m.gameSource(ctx, source, noImportTarget)
 	if err != nil {
 		return nil, err
 	}
@@ -332,11 +375,11 @@ func listResourceDir(ctx context.Context, d importDevice, base, rel string) ([]R
 	return entries, nil
 }
 
-func (m *Manager) SourceFiles(ctx context.Context, source gamesource.Source, pkg, rel string) ([]ResourceEntry, error) {
+func (m *Manager) SourceFiles(ctx context.Context, source gamesource.Source, pkg, rel string, target int) ([]ResourceEntry, error) {
 	if !validPackageName(pkg) {
 		return nil, errs.New(errs.InvalidArgument, "请选择第三方应用")
 	}
-	d, err := m.gameSource(ctx, source)
+	d, err := m.gameSource(ctx, source, target)
 	if err != nil {
 		return nil, err
 	}
