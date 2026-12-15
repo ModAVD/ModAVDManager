@@ -37,6 +37,11 @@ import (
 
 const windowProgramName = "fishtank.exe"
 
+// isWindowProgramName: name is the manager's window program (Windows names are case-insensitive).
+func isWindowProgramName(name string) bool {
+	return strings.EqualFold(filepath.Base(name), windowProgramName)
+}
+
 // windowRecord is the content of windowRecordPath.
 type windowRecord struct {
 	PID     uint32 `json:"pid"`

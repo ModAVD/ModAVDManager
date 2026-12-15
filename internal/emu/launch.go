@@ -633,7 +633,10 @@ func (m *Manager) saveUserOrientation(i int, qemu host.Process, orientation stri
 	defer lock.Unlock()
 	marker, pending := m.readSetupMarker(i)
 	_, recorded := m.readBootRecord(i)
-	if angle == "" && !pending && !recorded && !isQemuName(qemu.Name) {
+	// The new engine's window program sends the callback, not qemu (ModAVD#576): it is
+	// checked against its window record and the boot that record names instead.
+	window := isWindowProgramName(qemu.Name)
+	if !window && angle == "" && !pending && !recorded && !isQemuName(qemu.Name) {
 		// Older callers only asked to persist the setting.
 		return avd.SaveUserOrientationLocked(m.Root, i, orientation)
 	}
@@ -641,7 +644,22 @@ func (m *Manager) saveUserOrientation(i int, qemu host.Process, orientation stri
 	if err != nil {
 		return err
 	}
-	if !running || qemu.Created == 0 || qemu.PID != current.PID || qemu.Created != current.Created {
+	if window {
+		rec, ok := m.readWindowRecord(i)
+		switch {
+		case !ok:
+			return errs.Newf(errs.NotReady, "窗口程序（PID %d）的启动记录不存在", qemu.PID)
+		case !running:
+			return errs.New(errs.NotReady, "发出旋转请求的模拟器已退出")
+		case rec.PID != qemu.PID:
+			return errs.Newf(errs.NotReady, "窗口程序的记录（PID %d）不是发出旋转请求的进程（PID %d）", rec.PID, qemu.PID)
+		case qemu.Created == 0 || rec.Created != qemu.Created:
+			return errs.New(errs.NotReady, "窗口程序的记录不是发出旋转请求的进程（创建时间对不上）")
+		case !rec.namesBoot(current):
+			return errs.New(errs.NotReady, "窗口程序的记录不属于这次开机")
+		}
+		qemu = current
+	} else if !running || qemu.Created == 0 || qemu.PID != current.PID || qemu.Created != current.Created {
 		return errs.New(errs.NotReady, "发出旋转请求的模拟器已退出")
 	}
 	inst, err := avd.Get(m.Root, i)
