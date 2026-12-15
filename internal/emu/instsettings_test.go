@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/instsettings"
 	"modavd/internal/logx"
 )
@@ -24,7 +25,7 @@ func TestBootSettings(t *testing.T) {
 	inst := &avd.Instance{Index: 4, Name: "mas_4", Dir: dir}
 
 	s := m.bootSettings(inst)
-	if b, err := os.ReadFile(instsettings.Path(dir)); err != nil || string(b) != string(instsettings.Template()) {
+	if b, err := os.ReadFile(instsettings.Path(dir)); err != nil || string(b) != string(instsettings.Template(engine.Classic)) {
 		t.Fatalf("template: %q, %v", b, err)
 	}
 	if !s.DownloadDisk || !s.SyncIO || s.WHPXKernelIRQChip != instsettings.IRQChipAuto ||

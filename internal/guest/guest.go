@@ -110,7 +110,8 @@ const (
 	// GLES32 switches the OpenGL ES version the guest reports to 3.2 (modavd only, experimental, ModAVD/ModAVD#131).
 	GLES32 = "gles32.sh"
 	// PlayStore installs, checks and removes the Google Play Store (modavd only, not in AUTO-MAS).
-	PlayStore = "playstore.sh"
+	PlayStore     = "playstore.sh"
+	PlayStoreNext = "playstore_next.sh"
 	// InstallerX installs InstallerX-Revived into /system/priv-app and removes the stock PackageInstaller (ModAVD/ModAVD#294).
 	InstallerX = "installerx.sh"
 	// DownloadDisk keeps the download folder of games that fsync after every few KB on a disk of its own, where
@@ -126,9 +127,8 @@ const (
 	// QuietNotifs turns off the system's data warning and limit; apps' notifications stay (modavd only,
 	// ModAVD/ModAVD#359).
 	QuietNotifs = "modavd-quietnotifs.sh"
-	// LaunchPrefetch replays into the page cache, after a boot, the file ranges the game played last read at its last
-	// start, and records them while there is no record (read-only for the game's files, modavd only,
-	// ModAVD/ModAVD#509). It runs PrefetchTool.
+	// LaunchPrefetch uses PrefetchTool to warm the page cache for the requested app or the last game played,
+	// and to record missing manifests (read-only for the game's files, modavd only, ModAVD/ModAVD#509).
 	LaunchPrefetch = "modavd-prefetch.sh"
 )
 

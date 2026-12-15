@@ -48,17 +48,28 @@ func (c *collector) frameRate() error {
 	}
 	c.progress(fmt.Sprintf("正在采样实际帧率（%d 秒）", int(frameRateSample.Seconds())))
 	results := make([]adbResult, len(c.liveSerials))
+	skipped := make([]bool, len(c.liveSerials))
 	var wg sync.WaitGroup
 	for i, t := range c.liveSerials {
 		wg.Add(1)
-		go func(i int, serial string) {
+		go func(i int, t liveSerial) {
 			defer wg.Done()
-			results[i] = adbLive(c.ctx, c.adbPort, serial, frameRateSample+nativeTimeout, nil, "shell",
+			// The identity is rechecked when the sample really starts, not when it was queued:
+			// liveAdb passes the gate first, and a stopped instance is not read.
+			res, err := c.liveAdb(t.name, t.serial, frameRateSample+nativeTimeout, nil, "shell",
 				frameRateCommand(frameRateSample)...)
-		}(i, t.serial)
+			if err != nil {
+				skipped[i] = true
+				return
+			}
+			results[i] = res
+		}(i, t)
 	}
 	wg.Wait()
 	for i, t := range c.liveSerials {
+		if skipped[i] {
+			continue
+		}
 		res := results[i]
 		if res.TimedOut {
 			c.L(t.name + "：超时，已放弃")

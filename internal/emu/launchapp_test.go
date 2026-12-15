@@ -500,7 +500,10 @@ func TestStartLaunchesAfterTheBoot(t *testing.T) {
 	var order []string
 	for _, launched := range []bool{true, false} { // booted by this call / running already
 		order = nil
-		startBootedStep = func(*Manager, context.Context, int, StartOptions) (*StartResult, error) {
+		startBootedStep = func(_ *Manager, _ context.Context, _ int, opt StartOptions) (*StartResult, error) {
+			if opt.prefetchPackage != "com.example.app" {
+				t.Errorf("launch prefetch got %q", opt.prefetchPackage)
+			}
 			order = append(order, "boot")
 			return &StartResult{Launched: launched, Warnings: []string{}}, nil
 		}

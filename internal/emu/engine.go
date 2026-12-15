@@ -1,0 +1,264 @@
+package emu
+
+import (
+	"fmt"
+	"path/filepath"
+	"strconv"
+
+	"modavd/internal/adb"
+	"modavd/internal/avd"
+	"modavd/internal/engine"
+	"modavd/internal/errs"
+	"modavd/internal/host"
+	"modavd/internal/jsonord"
+	"modavd/internal/root"
+)
+
+// strictEngine is the one engine check of every entry point that acts on an
+// instance: boot, resume, the execution bridge, Play Store, KernelSU and the
+// disk tools. It returns the engine's description only when this version knows
+// the engine and this host can run it. An unknown engine, and a value that is
+// there but not an engine name at all (instances.<i>.engine not a string,
+// engine.Unknown), are refused here, before the caller touches any file,
+// overlay or state.
+func strictEngine(in *avd.Instance) (engine.Spec, error) {
+	spec, hostOK := engine.For(in.Engine)
+	if spec.Kind == "" {
+		return engine.Spec{}, unknownEngine(in)
+	}
+	if !hostOK {
+		return spec, errs.Newf(errs.Unsupported, "这台电脑上跑不了%s（新引擎第一版只支持 Windows）", spec.Name)
+	}
+	return spec, nil
+}
+
+// readInstanceEngine reads instance i's engine strictly. avd.List shows an
+// unreadable mas-avd.json as classic so the page keeps working; an entry point
+// that writes must not: an engine that cannot be read, is not a string, or is
+// not one this version knows is refused here, never taken for classic. action
+// completes the unreadable message ("没有复制"). A variable for tests.
+var readInstanceEngine = func(m *Manager, i int, action string) (engine.Kind, error) {
+	v, err := m.Root.ReadMetadata()
+	if err != nil {
+		return "", errs.Wrap(errs.MetadataUnreadable, err, fmt.Sprintf("读不到实例 %d 的引擎类型，%s", i, action))
+	}
+	kind, known := engine.Of(v.Obj().Get("instances").Obj().Get(strconv.Itoa(i)).Obj())
+	if !known {
+		return "", unknownEngine(&avd.Instance{Index: i, Engine: kind})
+	}
+	return kind, nil
+}
+
+// strictEngineAt is readInstanceEngine plus strictEngine: the engine check of a
+// write entry, which must not decide from the list's tolerant read.
+func strictEngineAt(m *Manager, i int, action string) (engine.Spec, error) {
+	kind, err := readInstanceEngine(m, i, action)
+	if err != nil {
+		return engine.Spec{}, err
+	}
+	return strictEngine(&avd.Instance{Index: i, Engine: kind})
+}
+
+// strictEngineMeta is strictEngine for the engine in one instance's metadata
+// entry, read again under the metadata lock by the write itself.
+func strictEngineMeta(i int, meta *jsonord.Obj) (engine.Spec, error) {
+	kind, _ := engine.Of(meta)
+	return strictEngine(&avd.Instance{Index: i, Engine: kind})
+}
+
+// unknownEngine refuses an instance whose engine value this version does not
+// know. A key that is there but not a string is its own case: it must never
+// read as the classic engine, which is what no key at all means.
+func unknownEngine(in *avd.Instance) error {
+	if in.Engine == engine.Unknown {
+		return errs.Newf(errs.Unsupported,
+			"实例 %d 的引擎不明：%s 里 instances.%d.engine 不是可识别的引擎名（只认识 classic 和 next）",
+			in.Index, root.MetadataFile, in.Index).
+			WithAdvice("把 engine 改成 classic 或 next，或者删掉这个键")
+	}
+	return errs.Newf(errs.Unsupported, "实例 %d 用的是未知引擎 %q（这一版只认识 classic 和 next）", in.Index, in.Engine).
+		WithAdvice("升级 ModAVD，或者把 engine 改成 classic 或 next")
+}
+
+// engineCanBoot reports whether this version can boot an instance of the
+// engine: an engine still behind the preview switch needs it on. It is the one
+// judgment EngineCaps.Boot tells the page, which must not decide by the
+// engine's name; requireBootableEngine is the matching entry check.
+func engineCanBoot(spec engine.Spec) bool {
+	return engine.Offered(spec)
+}
+
+// engineCanResume reports whether this version can run a failed setup again
+// (重试初始化): a next instance's setup runs like a classic one, with the same
+// engine check. EngineCaps.Resume tells the page.
+func engineCanResume(spec engine.Spec) bool {
+	return engineCanBoot(spec)
+}
+
+// requireBootableEngine refuses to boot an engine this version cannot boot. A
+// preview-only engine needs the preview switch on; the host is checked by
+// strictEngine first; an unknown engine never boots.
+func requireBootableEngine(in *avd.Instance) error {
+	spec, err := strictEngine(in)
+	if err != nil {
+		return err
+	}
+	if !engine.Offered(spec) {
+		return errs.New(errs.Unsupported, "这个引擎还是预览功能，还没有打开").
+			WithAdvice("设置环境变量 " + engine.PreviewEnv + "=1 后再试")
+	}
+	return nil
+}
+
+// requireEngineFeature refuses a feature the engine does not have, before any
+// file, overlay or state is touched. The engine is already known: strictEngine
+// ran first.
+func requireEngineFeature(spec engine.Spec, have bool, feature string) error {
+	return engine.RequireFeature(spec, have, feature)
+}
+
+// engineCaps is what the page may offer for an engine, built from engine.Spec
+// (the one description of an engine, see ENGINE-DESIGN §2.2). An engine this
+// version does not know gets no capabilities at all: everything that would
+// change the instance is hidden rather than offered and refused later.
+func engineCaps(k engine.Kind) EngineCaps {
+	spec, hostOK := engine.For(k)
+	if spec.Kind == "" {
+		return EngineCaps{}
+	}
+	return EngineCaps{
+		Known:           true,
+		Clone:           spec.Features.Clone,
+		Boot:            hostOK && engineCanBoot(spec),
+		Resume:          hostOK && engineCanResume(spec),
+		Bridge:          spec.Features.Bridge,
+		PlayStore:       spec.Features.PlayStore,
+		KernelSU:        spec.Features.KernelSU,
+		GuestLibPatches: spec.Features.GuestLibPatches,
+		AppProxy:        spec.Features.AppProxy,
+		AppKeepalive:    spec.Features.AppKeepalive,
+		Diagnostics:     spec.Features.Diagnostics,
+		GLES32:          spec.Features.GLES32,
+		Disk: EngineDiskCaps{
+			Info:         spec.Disk.Info,
+			Compact:      spec.Disk.Compact,
+			Trim:         spec.Disk.Trim,
+			DownloadDisk: spec.Disk.DownloadDisk,
+			Grow:         spec.Disk.Grow,
+		},
+		// The key mapping of this version targets the emulator's own window; an
+		// engine whose window the manager brings is not offered it yet.
+		Keymap:          spec.Window == engine.WindowEmulator,
+		MemoryChoices:   spec.MemoryChoices,
+		DefaultMemoryMB: spec.DefaultMemoryMB,
+	}
+}
+
+// requireBridgeEngine refuses the execution bridge on an engine without it,
+// before any setting, marker or boot is touched.
+func requireBridgeEngine(in *avd.Instance) error {
+	spec, err := strictEngine(in)
+	if err != nil {
+		return err
+	}
+	return requireEngineFeature(spec, spec.Features.Bridge, "执行桥")
+}
+
+// requireDiskEngine refuses a disk tool the engine does not have, before the
+// disk is read or written. op picks the tool from the engine's disk
+// capabilities.
+func requireDiskEngine(in *avd.Instance, op func(engine.DiskOps) bool, what string) error {
+	spec, err := strictEngine(in)
+	if err != nil {
+		return err
+	}
+	return requireEngineFeature(spec, op(spec.Disk), what)
+}
+
+// The disk tools' entry checks: one strict engine read, then the tool's capability.
+func requireDiskInfoEngine(in *avd.Instance) error {
+	return requireDiskEngine(in, func(d engine.DiskOps) bool { return d.Info }, "查看磁盘信息")
+}
+
+func requireDiskCompactEngine(in *avd.Instance) error {
+	return requireDiskEngine(in, func(d engine.DiskOps) bool { return d.Compact }, "整理磁盘")
+}
+
+func requireDiskTrimEngine(in *avd.Instance) error {
+	return requireDiskEngine(in, func(d engine.DiskOps) bool { return d.Trim }, "回收磁盘空间")
+}
+
+// engineOps is one engine's behavior on the emu side. Behavior that needs avd,
+// host or emu types stays here; engine.Spec is the pure data.
+type engineOps interface {
+	Spec() engine.Spec
+	LaunchArgs(avdName string, console, memoryMB int, o launchOptions, qemuExtra ...string) ([]string, error)
+	ClaimProcess(r *root.Root, p host.Process, i int) bool
+}
+
+// launcherExe is an engine's emulator executable:
+// <sdk>\emulator\<Spec.Dir>\<Spec.Launcher>. For the classic engine it is
+// exactly Root.EmulatorExe().
+func launcherExe(r *root.Root, k engine.Kind) string {
+	spec, _ := engine.For(k)
+	return filepath.Join(r.RuntimeSDK(), "emulator", spec.Dir, spec.Launcher)
+}
+
+// opsFor is the behavior of an engine kind. Unknown kinds get none: an
+// instance with an engine this version does not know is refused before it is
+// launched (engine.For), never run as classic.
+func opsFor(k engine.Kind) engineOps {
+	switch k {
+	case "", engine.Classic:
+		return classicOps{}
+	case engine.Next:
+		return nextOps{}
+	}
+	return nil
+}
+
+// instanceEngine reads instance i's engine from root r's metadata. ok=false is an
+// unknown engine (it must not boot or be claimed); missing metadata is the classic
+// default, which is what instances from before the key are.
+func instanceEngine(r *root.Root, i int) (engine.Kind, bool) {
+	return engine.Of(r.InstanceMeta(i))
+}
+
+// claimProcess is the per-engine ownership check for a qemu process already matched
+// to instance i by name (and, for the classic engine, its command line). An unknown
+// engine is never claimed.
+func claimProcess(r *root.Root, i int, p host.Process) bool {
+	k, ok := instanceEngine(r, i)
+	if !ok {
+		return false
+	}
+	ops := opsFor(k)
+	return ops != nil && ops.ClaimProcess(r, p, i)
+}
+
+// discoveryDirFor is where an engine's processes of root r write their runtime files:
+// the user's shared directory for the classic engine (unchanged), the root's own for
+// the new one.
+func discoveryDirFor(r *root.Root, k engine.Kind) string {
+	if k == engine.Next {
+		return adb.NextDiscoveryDir(r)
+	}
+	return adb.EmulatorDiscoveryDir()
+}
+
+// classicOps keeps the classic path on the existing functions: nothing moved,
+// the dispatcher only calls them.
+type classicOps struct{}
+
+func (classicOps) Spec() engine.Spec {
+	s, _ := engine.For(engine.Classic)
+	return s
+}
+
+func (classicOps) LaunchArgs(avdName string, console, memoryMB int, o launchOptions, qemuExtra ...string) ([]string, error) {
+	return buildLaunchArgs(avdName, console, memoryMB, o, qemuExtra...), nil
+}
+
+func (classicOps) ClaimProcess(r *root.Root, p host.Process, i int) bool {
+	return adb.QemuBelongsTo(r, p, i)
+}

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/instsettings"
 	"modavd/internal/logx"
@@ -42,7 +43,7 @@ func TestInstanceSettingsLaunchPlan(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return p, m.emulatorEnv(6, r.ShaderCacheDir(), p.env...)
+		return p, mustEmulatorEnv(t, m, engine.Classic, 6, r.ShaderCacheDir(), p.env...)
 	}
 	// the template: everything at its default
 	p, env := plan()
@@ -83,12 +84,13 @@ func TestInstanceSettingsLaunchPlan(t *testing.T) {
 func TestInstanceSettingsFileFollowsInstance(t *testing.T) {
 	m, _, src := cloneTestSetup(t)
 	b, err := os.ReadFile(instsettings.Path(src.Dir))
-	if err != nil || string(b) != string(instsettings.Template()) {
+	if err != nil || string(b) != string(instsettings.Template(engine.Classic)) {
 		t.Fatalf("create's template: %q, %v", b, err)
 	}
 	edited := "[guest]\ndownload_disk = false\n"
 	writeTestFile(t, instsettings.Path(src.Dir), edited)
-	files, _, err := m.clonePlan(context.Background(), src.Dir)
+	spec, _ := engine.For(engine.Classic)
+	files, _, err := m.clonePlan(context.Background(), src.Dir, spec, "")
 	if err != nil {
 		t.Fatal(err)
 	}

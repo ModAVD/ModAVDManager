@@ -19,7 +19,10 @@ type DiagComponent struct {
 }
 
 type DiagComponentsResult struct {
-	Root       string          `json:"root"`
+	Root string `json:"root"`
+	// Engine: the engine this component list is for; absent means the classic
+	// engine (GET /api/components?engine=next).
+	Engine     string          `json:"engine,omitempty"`
 	Components []DiagComponent `json:"components"`
 	// PlayStore is the optional Google Play Store's five files in detail (Components ends with its summary item,
 	// id play-store).
@@ -116,8 +119,9 @@ type DiagCollectResult struct {
 type diagBackend interface {
 	Components(context.Context) (*DiagComponentsResult, error)
 	License(context.Context, components.SourceSettings) (*DiagLicenseResult, error)
-	// Fetch: accept, then playStore (also the optional Google Play Store, components.Options.PlayStore)
-	Fetch(context.Context, bool, bool, components.SourceSettings, string, func(DiagProgress)) (*DiagFetchResult, error)
+	// Fetch: accept, then playStore (also the optional Google Play Store, components.Options.PlayStore), then
+	// engineNext (the new engine's component table, components.Options.EngineNext)
+	Fetch(context.Context, bool, bool, bool, components.SourceSettings, string, func(DiagProgress)) (*DiagFetchResult, error)
 	Collect(context.Context, DiagCollectOptions, func(DiagProgress)) (*DiagCollectResult, error)
 	ReportConfig(context.Context) (string, error)
 	// ImportPlayStore is components.ImportPlayStore on the root (the files the page uploaded).

@@ -18,7 +18,7 @@ async function harness() {
       return { id: 'j2', kind: 'stop', state: 'running', index: 3 };
     } } },
     'dom.js': Object.fromEntries(['h', 'icon', 'btn', 'ibtn', 'keyed', 'setText', 'attr'].map(k => [k, noop])),
-    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskCompactText', 'playStoreText', 'ksuText', 'gles32Text'].map(k => [k, noop])),
+    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'fmtBytes', 'diskCompactText', 'gameImportText', 'playStoreText', 'ksuText', 'gles32Text'].map(k => [k, noop])),
     'ui.js': { toast: notice => notices.push(notice), toastError: e => { throw e; }, copyText: noop, openMenu: noop },
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
@@ -121,6 +121,21 @@ test('import-from-emulator menu entry only where the manager can import', async 
   assert.equal(item(), undefined);
   h.state.list = { instances: [], game_import_supported: true };
   assert.equal(item().disabled, false);
+});
+
+// The engine's capabilities hide what it cannot do (an engine without clone cannot copy an
+// instance, ENGINE-DESIGN §7.13), and an unknown engine gets nothing that changes the instance.
+test('copy instance only where the engine allows it', async () => {
+  const h = await harness();
+  const item = inst => h.cards.menuItems({ i: 3, inst: { index: 3, status: 'offline', ...inst } })
+    .find(x => x && x.label === '复制实例');
+  // With the preview switch off the page is what it was: no capability is read.
+  assert.ok(item({ engine: 'next', engine_caps: { known: true, clone: false } }), 'preview off: offered as before');
+  h.state.list = { instances: [], preview_engines: true };
+  assert.ok(item({}), 'classic: no engine caps, offered as before');
+  assert.equal(item({ engine: 'next', engine_caps: { known: true, clone: false } }), undefined);
+  assert.equal(item({ engine: 'other', engine_caps: { known: false, clone: false } }), undefined);
+  assert.ok(item({ engine_caps: { known: true, clone: true } }));
 });
 
 // Small browser boundary for the actual settings submit and card update paths. No emulator or network is used.
@@ -790,7 +805,7 @@ test('a failed boot or create: the reason is the screen hover text, and the scre
   const c = h.makeCard({ ...h.inst, status: 'offline', running: false });
   assert.equal(c.el.dataset.status, 'error');
   assert.equal(c.phText.textContent, '开机失败', 'the screen says it');
-  assert.equal(c.screen.title, '开机失败：电脑内存不足，模拟器分不到实例的内存\n请关闭部分程序、调小实例内存');
+  assert.equal(c.screen.getAttribute('title'), '开机失败：电脑内存不足，模拟器分不到实例的内存\n请关闭部分程序、调小实例内存');
   assert.equal(c.screen.getAttribute('aria-label'), '开机失败 · 查看详情');
   assert.equal(c.screen.getAttribute('role'), 'button');
   assert.equal(c.screen.getAttribute('tabindex'), '0');
@@ -808,7 +823,7 @@ test('a failed boot or create: the reason is the screen hover text, and the scre
   // with the diagnostics line: it is on the name's hover text, not the screen's
   h.patchCard(c, { ...h.inst, status: 'offline', running: false, diagnostics: true });
   assert.equal(c.title.title, '诊断模式');
-  assert.equal(c.screen.title, '开机失败：电脑内存不足，模拟器分不到实例的内存\n请关闭部分程序、调小实例内存');
+  assert.equal(c.screen.getAttribute('title'), '开机失败：电脑内存不足，模拟器分不到实例的内存\n请关闭部分程序、调小实例内存');
   // nothing on the card closes it: it stays through updates, until a newer job (the next boot) starts
   h.patchCard(c, { ...h.inst, status: 'offline', running: false });
   assert.equal(c.phText.textContent, '开机失败');
@@ -816,7 +831,7 @@ test('a failed boot or create: the reason is the screen hover text, and the scre
   h.state.jobs.set('j10', { id: 'j10', index: 3, kind: 'start', state: 'running', created_at: '2026-12-02T10:05:00Z' });
   h.patchCard(c, { ...h.inst, status: 'starting', running: true, busy: 'starting' });
   assert.equal(c.pillText.textContent, '开机中');
-  assert.equal(c.screen.title, null);
+  assert.equal(c.screen.getAttribute('title'), null);
   assert.equal(c.screen.getAttribute('aria-label'), null);
   h.activity.length = 0;
   c.screen.dispatch('click');
@@ -836,7 +851,7 @@ test('a failed boot or create: the reason is the screen hover text, and the scre
   const cf = h.makeCard(created);
   assert.equal(cf.pillText.textContent, '新建失败');
   assert.equal(cf.phText.textContent, '新建失败');
-  assert.equal(cf.screen.title, '新建失败：后台开机做初始化时模拟器退出了\n点「重试初始化」再做一次，或在「更多」里删除这台实例；日志 logs\\mas_3.log');
+  assert.equal(cf.screen.getAttribute('title'), '新建失败：后台开机做初始化时模拟器退出了\n点「重试初始化」再做一次，或在「更多」里删除这台实例；日志 logs\\mas_3.log');
   assert.equal(cf.screen.getAttribute('aria-label'), '新建失败 · 查看详情');
   cf.screen.dispatch('click');
   assert.deepEqual(h.activity, [[null, 3]]);
@@ -853,7 +868,7 @@ test('a failed boot or create: the reason is the screen hover text, and the scre
   cf.screen.dispatch('click');
   assert.deepEqual(h.activity, [['j13', null]]);
   h.patchCard(cf, { ...created, creation_error: '', creation_log: '' });
-  assert.equal(cf.screen.title, '新建失败：初始化没做完\n点「重试初始化」再做一次，或在「更多」里删除这台实例');
+  assert.equal(cf.screen.getAttribute('title'), '新建失败：初始化没做完\n点「重试初始化」再做一次，或在「更多」里删除这台实例');
   // no 调小内存 link (it is on the task in 问题反馈), no dismiss button, no 详情 link: the visible text buttons are the retry and 画面 controls (not the A mark)
   const buttons = descendants(cf.el).filter(x => x.tagName === 'BUTTON' && x !== cf.adbTag).map(x => x.textContent.trim()).filter(Boolean);
   assert.deepEqual(buttons, ['重试初始化', '画面']);
@@ -958,13 +973,13 @@ test('card screen: one button, decoration inside, and every hidden power action 
   h.activity.length = 0;
   // a stopped one starts, with the first start's line as the screen's hover text
   const s = h.makeCard({ ...h.inst, status: 'offline', running: false, initialized: false });
-  assert.equal(s.screen.title, '首次开机会做初始化，约 1⁠–⁠2 分钟');
+  assert.equal(s.screen.getAttribute('title'), '首次开机会做初始化，约 1⁠–⁠2 分钟');
   s.screen.dispatch('click');
   assert.deepEqual(started, [3]);
   h.patchCard(s, { ...h.inst, status: 'offline', running: false, initialized: true });
-  assert.equal(s.screen.title, null);
+  assert.equal(s.screen.getAttribute('title'), null);
   h.patchCard(s, { ...h.inst, status: 'online', running: true, initialized: false });
-  assert.equal(s.screen.title, null);
+  assert.equal(s.screen.getAttribute('title'), null);
   // the menu: 关机 for a running instance, 重试初始化 for a failed create and 开机 for a failed boot in the card view, none in the list view
   const labels = inst => h.cards.menuItems({ i: 3, inst }).filter(Boolean).map(x => x.label);
   const on = { index: 3, status: 'online', running: true }, bad = { index: 3, status: 'create_failed', running: false };
@@ -1154,4 +1169,19 @@ test('changing only DPI leaves the resolution untouched', async () => {
   h.select('s-dpi', 400);
   await h.submit();
   assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { dpi: 400 } }]);
+});
+
+// A running game import on its card: the card shows the message of the job as the back end made it (the time left
+// is part of it, emu.Progress.Line), and a stage that moves no bytes shows its own name alone.
+test('a running import card shows the progress message of the job as it is', async () => {
+  const h = await settingsHarness();
+  const inst = { ...h.inst, status: 'online', running: true };
+  const job = message => ({ id: 'j20', index: 3, kind: 'import-game', state: 'running', created_at: '2026-12-14T10:00:00Z', progress: { step: 'copy', message, done: 500, total: 1000 } });
+  for (const message of ['正在导入 example.game（5 / 10 MiB），剩余约 3 分钟', '正在导入 example.game（5 / 10 MiB），剩余不到 1 分钟',
+    '正在导入 example.game（1 / 10 MiB）', '正在安装 example.game…', '预计用时：约 5 分钟']) {
+    h.state.jobs.set('j20', job(message));
+    const c = h.makeCard(inst);
+    assert.equal(c.progMsg.textContent, message);
+    assert.equal(c.lmsg.textContent, message);
+  }
 });

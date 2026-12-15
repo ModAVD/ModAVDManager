@@ -9,10 +9,11 @@ package emu
 // The disks are copied whole, so the two never share a file. Inside an instance the data disk is a qcow2 overlay over
 // a base image next to it, named relatively (userdata-qemu.img.qcow2 -> userdata-qemu.img): copying the directory
 // keeps that chain inside the copy. A backing named by an absolute path inside the source directory is renamed to the
-// relative name in the copy (qemu-img rebase -u: same bytes, only the header changes). The system and vendor
-// overlays sit on the root's read-only system image like every instance's (the bridge keeps that path right,
-// bridge_backing.go); any other disk whose backing is outside the source directory is flattened into a standalone
-// image (qemu-img convert), so the copy never depends on someone else's file.
+// relative name in the copy (qemu-img rebase -u: same bytes, only the header changes). The overlays that sit on the
+// root's read-only system image (the classic system and vendor ones, the new engine's key disk: engine.Spec's
+// SharedOverlays) are copied whole with their backing; the new engine's key disk is checked first, since a copy
+// without its backing does not boot. Any other disk whose backing is outside the source directory is flattened into a
+// standalone image (qemu-img convert), so the copy never depends on someone else's file.
 //
 // Not copied: snapshots (every boot is cold), the emulator's per-launch files (hardware-qemu.ini and
 // emu-launch-params.txt, written again at each launch with the instance's own paths), lock files and leftovers of an
@@ -35,6 +36,7 @@ import (
 
 	"modavd/internal/avd"
 	"modavd/internal/bosskey"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
@@ -65,10 +67,15 @@ const (
 	cloneConvertTimeout = 3 * time.Hour
 )
 
-// Hooks for the tests: qemu-img (a fake answers in tests; nothing real is started) and the free space.
+// Hooks for the tests: qemu-img (a fake answers in tests; nothing real is started), the free space and the sparse
+// copy.
 var (
-	cloneRunQemuImg = (*Manager).runQemuImg
-	cloneDiskFree   = func(path string) (uint64, error) { return hostDiskFree(path) }
+	cloneRunQemuImg     = (*Manager).runQemuImg
+	cloneDiskFree       = func(path string) (uint64, error) { return hostDiskFree(path) }
+	cloneSparseCopyFile = sparseCopyFile
+	// cloneSparseCopy: sparseCopyFile can keep a file's holes on this platform, so the plan may count what it
+	// occupies. Where it cannot (the ordinary copy writes the whole length) the plan counts the full length.
+	cloneSparseCopy = sparseCopyKeepsHoles()
 )
 
 // cloneSkipDirs and cloneSkipFiles are left out of the copy (names inside the instance directory, any case).
@@ -81,17 +88,28 @@ var (
 var cloneMetaDrop = []string{"creationState", "creationError", "creationLog", "diagnostics", "diagnosticsSince",
 	bosskey.MetaKey}
 
-// cloneFile is one file of the copy: rel inside the instance directory, size in bytes (what the copy writes), and how
-// a qcow2 disk is carried over.
+// cloneFile is one file of the copy: rel inside the instance directory, size in bytes (the logical length), alloc
+// (what it really occupies on the host: a sparse disk counts only its allocated ranges), and how a qcow2 disk is
+// carried over.
 type cloneFile struct {
-	rel  string
-	size int64
+	rel   string
+	size  int64
+	alloc int64
 	// rebase: the backing is the absolute path of a file inside the source directory; the copy gets this relative
 	// name instead (qemu-img rebase -u). flatten: the backing is outside; the copy is a standalone image.
 	rebase    string
 	rebaseFmt string
 	flatten   bool
 	isDir     bool // a directory (created, not copied)
+}
+
+// cloneOccupied is what path really occupies on the host (sparse holes excluded), size when the platform cannot say
+// or when it occupies the whole length anyway (a plain file's cluster rounding must not count as more).
+func cloneOccupied(path string, size int64) int64 {
+	if n, err := host.AllocatedFileBytes(path); err == nil && n < uint64(size) {
+		return int64(n)
+	}
+	return size
 }
 
 func cloneSkipped(rel string, dir bool) bool {
@@ -130,13 +148,9 @@ func insideDir(dir, path string) bool {
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
-// sharedSystemOverlay: the system and vendor overlays, whose backing is the root's read-only system image.
-func sharedSystemOverlay(rel string) bool {
-	return strings.EqualFold(rel, "system.img.qcow2") || strings.EqualFold(rel, "vendor.img.qcow2")
-}
-
-// clonePlan lists what to copy from src and how; need is the bytes the copy writes.
-func (m *Manager) clonePlan(ctx context.Context, src string) (files []cloneFile, need int64, err error) {
+// clonePlan lists what to copy from src and how; need is the bytes the copy writes. spec is the source instance's
+// engine and imageDir the directory of the root's read-only system images (config.ini's image.sysdir.1).
+func (m *Manager) clonePlan(ctx context.Context, src string, spec engine.Spec, imageDir string) (files []cloneFile, need int64, err error) {
 	err = filepath.WalkDir(src, func(path string, d fs.DirEntry, werr error) error {
 		if werr != nil {
 			return errs.Wrap(errs.Internal, werr, "读不了实例目录: "+werr.Error())
@@ -165,13 +179,26 @@ func (m *Manager) clonePlan(ctx context.Context, src string) (files []cloneFile,
 			return errs.Newf(errs.Unsupported, "实例目录里有不是普通文件的 %s，不能复制", path)
 		}
 		f := cloneFile{rel: rel, size: fi.Size()}
-		if strings.EqualFold(filepath.Ext(rel), ".qcow2") && !sharedSystemOverlay(rel) {
-			if err := m.cloneBacking(ctx, src, &f); err != nil {
+		f.alloc = cloneOccupied(path, f.size)
+		if strings.EqualFold(filepath.Ext(rel), ".qcow2") {
+			if shared, ok := spec.Shared(rel); ok {
+				if shared.CheckBacking {
+					if err := m.cloneSharedBacking(ctx, src, &f, imageDir); err != nil {
+						return err
+					}
+				}
+			} else if err := m.cloneBacking(ctx, src, &f); err != nil {
 				return err
 			}
 		}
 		files = append(files, f)
-		need += f.size
+		// What the copy will write: flattening always makes a fresh qcow2 (sized like the data), otherwise what
+		// the platform's copy writes: the allocated ranges where holes are kept, the whole length where not.
+		if f.flatten || cloneSparseCopy {
+			need += f.alloc
+		} else {
+			need += f.size
+		}
 		return nil
 	})
 	return files, need, err
@@ -206,12 +233,56 @@ func (m *Manager) cloneBacking(ctx context.Context, src string, f *cloneFile) er
 	}
 	// outside the instance: the copy is flattened, which may need up to the backing's size more
 	f.flatten = true
-	if fi, err := os.Stat(b); err == nil {
-		f.size += fi.Size()
-	} else if !filepath.IsAbs(b) {
-		if fi, err := os.Stat(filepath.Join(filepath.Dir(path), b)); err == nil {
+	addBacking := func(p string) {
+		if fi, err := os.Stat(p); err == nil {
 			f.size += fi.Size()
+			f.alloc += cloneOccupied(p, fi.Size())
 		}
+	}
+	if filepath.IsAbs(b) {
+		addBacking(b)
+	} else {
+		addBacking(filepath.Join(filepath.Dir(path), b))
+	}
+	return nil
+}
+
+// cloneSharedBacking checks a shared overlay before the copy keeps it whole: its backing must be the root's read-only
+// image at imageDir\<image>, and that image must exist. A flattened key disk does not boot, so anything else refuses
+// the copy instead of falling back to convert.
+func (m *Manager) cloneSharedBacking(ctx context.Context, src string, f *cloneFile, imageDir string) error {
+	path := filepath.Join(src, f.rel)
+	info, err := m.cloneQemuImgInfo(ctx, path)
+	if err != nil {
+		return err
+	}
+	want := filepath.Join(imageDir, strings.TrimSuffix(filepath.Base(f.rel), filepath.Ext(f.rel)))
+	b := info.BackingFilename
+	if b == "" {
+		return errs.Newf(errs.PrecheckFailed, "%s 没有后备镜像，复制出来的副本开不了机", path).
+			WithAdvice("先补全系统镜像组件，再开机一次让覆盖层接上后备镜像")
+	}
+	if !filepath.IsAbs(b) {
+		b = filepath.Join(filepath.Dir(path), b)
+	}
+	b = filepath.Clean(b)
+	same := strings.EqualFold(b, filepath.Clean(want))
+	if !same {
+		// The root may be reached through a junction or another spelling: the
+		// same file by identity is still the standard image.
+		if sb, errB := os.Stat(b); errB == nil {
+			if sw, errW := os.Stat(want); errW == nil {
+				same = os.SameFile(sb, sw)
+			}
+		}
+	}
+	if !same {
+		return errs.Newf(errs.PrecheckFailed, "%s 的后备镜像是 %s，不是这台实例镜像目录里的 %s，不能复制", path, b, want).
+			WithAdvice("这个覆盖层要保留指向系统镜像的后备，拍平后副本开不了机")
+	}
+	if fi, err := os.Stat(want); err != nil || !fi.Mode().IsRegular() {
+		return errs.Newf(errs.PrecheckFailed, "%s 的后备镜像 %s 不存在，不能复制", path, want).
+			WithAdvice("先补全系统镜像组件")
 	}
 	return nil
 }
@@ -259,6 +330,15 @@ func (m *Manager) lockInstanceForClone(i int) (func(), error) {
 	return unlock, nil
 }
 
+// cloneSourceEngine reads instance i's engine for Clone through the same
+// strict read the write entries use (readInstanceEngine): an unreadable
+// mas-avd.json, an engine that is not a string, or one this version does not
+// know refuses the copy instead of being taken for classic. A variable for
+// tests.
+var cloneSourceEngine = func(m *Manager, i int) (engine.Kind, error) {
+	return readInstanceEngine(m, i, "没有复制")
+}
+
 // Clone copies stopped instance src into a new instance (see the top of this file). errs.Busy while src runs or is
 // being started, stopped, bridged, created or compacted; errs.PrecheckFailed when the volume has no room for the copy;
 // errs.Canceled when ctx ends (the half-made copy is removed).
@@ -268,6 +348,25 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 	}
 	in, err := m.instance(src)
 	if err != nil {
+		return nil, err
+	}
+	// The source's engine, read strictly: an unreadable or unknown value is
+	// refused here rather than shown as classic like the list does.
+	kind, err := cloneSourceEngine(m, src)
+	if err != nil {
+		return nil, err
+	}
+	spec, err := avd.EngineSpec(kind)
+	if err != nil {
+		// The engine choice (the preview mechanism, when one is still behind it,
+		// and the host) is checked before any disk is copied (RegisterCopy
+		// checks again before it registers the copy).
+		return nil, err
+	}
+	// The engine's clone capability, before any copy starts: the new engine's
+	// first version does not support it (a cloned instance does not boot,
+	// ENGINE-DESIGN §7.13), and an unknown engine has no capabilities at all.
+	if err := requireEngineFeature(spec, spec.Features.Clone, "复制实例"); err != nil {
 		return nil, err
 	}
 	if err := m.notCreated(src, "不能复制"); err != nil {
@@ -294,7 +393,8 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 			WithAdvice(fmt.Sprintf("先 modavd stop %d，关机后再复制", src)), map[string]string{errs.Reason: "running"})
 	}
 
-	files, need, err := m.clonePlan(ctx, in.Dir)
+	imageDir := filepath.Join(m.Root.RuntimeSDK(), filepath.Clean(in.Config.Value("image.sysdir.1")))
+	files, need, err := m.clonePlan(ctx, in.Dir, spec, imageDir)
 	if err != nil {
 		return nil, err
 	}
@@ -348,6 +448,12 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 			return nil, errs.Wrap(errs.Canceled, ctx.Err(), "已取消复制，没复制完的实例已删掉")
 		}
 		return nil, err
+	}
+	// The last block can finish after a cancel that came too late for the copy to see: check once more before the
+	// new instance is registered, and roll back as any canceled copy.
+	if ctx.Err() != nil {
+		rollback()
+		return nil, errs.Wrap(errs.Canceled, ctx.Err(), "已取消复制，没复制完的实例已删掉")
 	}
 
 	meta := m.Root.InstanceMeta(src)
@@ -412,11 +518,11 @@ func (m *Manager) cloneCopy(ctx context.Context, src int, srcDir, dstDir string,
 			if err := syncFile(to); err != nil {
 				return done, errs.Wrap(errs.Internal, err, "刷新复制的磁盘失败: "+to)
 			}
-			done += f.size
+			done += f.alloc
 			report(false)
 			continue
 		}
-		if err := m.copyCloneFile(ctx, src, f.rel, from, to, buf, func(n int64) { done += n; report(false) }); err != nil {
+		if err := m.copyCloneFile(ctx, src, f, from, to, buf, func(n int64) { done += n; report(false) }); err != nil {
 			return done, err
 		}
 		if f.rebase != "" {
@@ -437,8 +543,8 @@ func (m *Manager) cloneCopy(ctx context.Context, src int, srcDir, dstDir string,
 	return done, nil
 }
 
-func (m *Manager) copyCloneFile(ctx context.Context, index int, rel, from, to string, buf []byte, added func(int64)) error {
-	if strings.EqualFold(rel, keymap.FileName) {
+func (m *Manager) copyCloneFile(ctx context.Context, index int, f cloneFile, from, to string, buf []byte, added func(int64)) error {
+	if strings.EqualFold(f.rel, keymap.FileName) {
 		// Match Delete's lock order. Keep the source stable only while this
 		// small file is copied, so a disk copy need not block keymap editing.
 		lock, err := m.Root.LockInstanceConfig(index)
@@ -450,6 +556,23 @@ func (m *Manager) copyCloneFile(ctx context.Context, index int, rel, from, to st
 		lock.Unlock()
 		added(copied)
 		return err
+	}
+	// A sparse disk (the new engine's raw data disk) keeps its holes: only the allocated ranges are written, into a
+	// target marked sparse. Non-sparse files, and platforms without the support, go through the ordinary copy.
+	if handled, err := cloneSparseCopyFile(ctx, from, to, f.size, buf, added); handled || err != nil {
+		return err
+	}
+	if cloneSparseCopy && f.alloc < f.size {
+		// The plan counted what the source occupies, but this volume cannot keep the holes: the ordinary copy
+		// writes the whole length. Check the room again before writing it, instead of filling the disk.
+		free, err := cloneDiskFree(filepath.Dir(to))
+		if err != nil {
+			return errs.Wrap(errs.Internal, err, "读不了剩余空间: "+err.Error())
+		}
+		if uint64(f.size) > free {
+			return errs.Newf(errs.PrecheckFailed, "复制 %s 要写 %s，但磁盘只剩 %s", f.rel, gib(f.size), gib(int64(free))).
+				WithAdvice("先腾出空间再复制")
+		}
 	}
 	return copyFileSync(ctx, from, to, buf, added)
 }

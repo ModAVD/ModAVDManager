@@ -36,6 +36,8 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 	"github.com/pelletier/go-toml/v2/unstable"
+
+	"modavd/internal/engine"
 )
 
 // FileName is the file in the instance's folder.
@@ -178,6 +180,8 @@ type option struct {
 	// autoZh / autoEn say in words what auto is now, for the template and the summary; empty for a boolean (开 / 关)
 	autoZh, autoEn string
 	zh, en         string // the comment above it in the template: what it does, when to pin it
+	// nextZh / nextEn replace zh / en in a new-engine instance's template (empty: the same).
+	nextZh, nextEn string
 	// passThrough: the variable belongs to the emulator, which inherits it as is; when it is set the switch counts as
 	// auto here and its value is the emulator's business. Otherwise a boolean's variable takes 1 / 0 (also on / off,
 	// true / false, yes / no; any case, spaces around), a list's package names, auto is as if unset, and any other
@@ -225,7 +229,9 @@ var options = []option{
 			"front to back in the background to put it into the Windows file cache, so that a boot with a cold cache waits less " +
 			"for the disk (the gain with a cold cache has not been measured). Read-only, the file is not changed; skipped when less than 4 GB of memory is available (Windows only). " +
 			"Set false if the disk is too busy or memory too short during a boot.",
-		field: func(s *Settings) any { return &s.DataPrefetch },
+		nextZh: "新引擎开机时在后台顺序读取 userdata.img.qcow2 的前 2 GB，放进 Windows 文件缓存。可用内存不到 4 GB 时跳过。改成 false 可关闭。",
+		nextEn: "At startup, the new engine reads the first 2 GB of userdata.img.qcow2 sequentially into the Windows file cache in the background. Skipped when less than 4 GB of memory is available. Set false to disable.",
+		field:  func(s *Settings) any { return &s.DataPrefetch },
 	},
 	{
 		key: KeyDownloadDisk, env: "MODAVD_DL_DISK", auto: "true",
@@ -301,11 +307,11 @@ var options = []option{
 	},
 	{
 		key: KeyLaunchPrefetch, env: "MODAVD_LAUNCH_PREFETCH", auto: "true",
-		zh: "开机后在后台把最近玩的游戏上次启动读过的文件先读进内存，开机后第一次开游戏快一些；只读，不改游戏文件（只在 Windows 上）。" +
+		zh: "开机后预读指定应用的文件，没指定时选最近玩的游戏。小内存实例会按内存压力减少或跳过预读。只读，不改游戏文件（只在 Windows 上）。" +
 			"怀疑开机后卡、内存不够时可以改成 false。",
-		en: "After a boot, reads in the background the files the game played last read at its last start, so that its " +
-			"first start after the boot is faster. Read-only, the game's files are not changed (Windows only). Set " +
-			"false if the instance seems slow or short of memory right after a boot.",
+		en: "After boot, prefetch files for the requested app or, if none was specified, the last game played. " +
+			"Small guests reduce or skip prefetch under memory pressure. Game files stay unchanged (Windows only). " +
+			"Set false if the instance seems slow or short of memory right after boot.",
 		field: func(s *Settings) any { return &s.LaunchPrefetch },
 	},
 	{
@@ -838,8 +844,9 @@ func suggestion(path []string) string {
 // ---- template ----------------------------------------------------------------------------------------------------
 
 // Template is the file a new instance gets, and an instance without one at its next start: every switch commented
-// out as "auto", with what auto is now and how to pin it.
-func Template() []byte {
+// out as "auto", with what auto is now and how to pin it. Its engine decides the wording where an engine's steps
+// differ (the data disk prefetch).
+func Template(k engine.Kind) []byte {
 	var b strings.Builder
 	b.WriteString("# ModAVD 实例设置。改完下次开机生效；删掉这个文件等于全部 auto（下次开机会再写一份这样的模板）。\n")
 	b.WriteString("# ModAVD instance settings. Changes take effect at the next start; deleting this file means all auto " +
@@ -856,8 +863,17 @@ func Template() []byte {
 			if o.section() != sec {
 				continue
 			}
-			zh, en := o.pinHint()
-			fmt.Fprintf(&b, "\n# %s\n# %s\n# %s\n# %s\n", o.zh, o.en, zh, en)
+			zh, en := o.zh, o.en
+			if k == engine.Next {
+				if o.nextZh != "" {
+					zh = o.nextZh
+				}
+				if o.nextEn != "" {
+					en = o.nextEn
+				}
+			}
+			zhPin, enPin := o.pinHint()
+			fmt.Fprintf(&b, "\n# %s\n# %s\n# %s\n# %s\n", zh, en, zhPin, enPin)
 			line := "# " + o.name() + " = " + strconv.Quote(AutoValue)
 			if o.values != nil {
 				line += "   # " + strings.Join(o.values, " | ")
@@ -889,9 +905,9 @@ func (o option) pinHint() (zh, en string) {
 		fmt.Sprintf("auto is now: %s. To pin it, write true or false.", o.autoTextEn())
 }
 
-// EnsureTemplate writes Template into dir when it has no modavd.toml; one that is there, whatever it holds, is never
-// replaced. created says whether this call wrote it.
-func EnsureTemplate(dir string) (created bool, err error) {
+// EnsureTemplate writes Template for engine k into dir when it has no modavd.toml; one that is there, whatever it
+// holds, is never replaced. created says whether this call wrote it.
+func EnsureTemplate(dir string, k engine.Kind) (created bool, err error) {
 	path := Path(dir)
 	if _, err := os.Lstat(path); err == nil || !errors.Is(err, fs.ErrNotExist) {
 		return false, err
@@ -904,7 +920,7 @@ func EnsureTemplate(dir string) (created bool, err error) {
 		}
 		return false, err
 	}
-	_, err = f.Write(Template())
+	_, err = f.Write(Template(k))
 	if err == nil {
 		err = f.Sync()
 	}

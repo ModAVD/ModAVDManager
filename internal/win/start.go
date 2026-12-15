@@ -146,11 +146,23 @@ func startProcess(exe string, args []string, opt StartOptions) (Process, syscall
 		Sys:   &syscall.SysProcAttr{CreationFlags: detachedFlags},
 	}
 	argv := append([]string{exe}, args...)
-	pid, h, err := syscall.StartProcess(exe, argv, attr)
-	if errors.Is(err, syscall.ERROR_ACCESS_DENIED) {
-		// The job we run in forbids breakaway (AUTO-MAS popen_emulator: WinError 5, retry without the flag).
-		attr.Sys.CreationFlags &^= createBreakawayFromJob
+	var pid int
+	var h uintptr
+	start := func() error {
+		var err error
 		pid, h, err = syscall.StartProcess(exe, argv, attr)
+		if errors.Is(err, syscall.ERROR_ACCESS_DENIED) {
+			// The job we run in forbids breakaway (AUTO-MAS popen_emulator: WinError 5, retry without the flag).
+			attr.Sys.CreationFlags &^= createBreakawayFromJob
+			pid, h, err = syscall.StartProcess(exe, argv, attr)
+		}
+		return err
+	}
+	if opt.NoErrorDialogs {
+		// The child inherits the error mode it is created with: set it around this creation only.
+		err = WithoutErrorDialogs(start)
+	} else {
+		err = start()
 	}
 	if err != nil {
 		return fail(err)
@@ -271,7 +283,9 @@ func StartOrphan(exe string, args []string, opt StartOptions) (Process, error) {
 		return fail(err)
 	}
 	defer r.Close()
-	helper, hh, err := startProcess(OrphanHelper, []string{SpawnHelperArg, string(arg)}, StartOptions{Env: opt.Env, Output: w})
+	// NoErrorDialogs goes to the helper: it runs with the mode and its own child inherits it.
+	helper, hh, err := startProcess(OrphanHelper, []string{SpawnHelperArg, string(arg)},
+		StartOptions{Env: opt.Env, Output: w, NoErrorDialogs: opt.NoErrorDialogs})
 	w.Close() // the helper holds the only write end now: its exit ends our read
 	if err != nil {
 		return Process{}, err

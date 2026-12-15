@@ -42,9 +42,10 @@ type Platform struct {
 // windows/arm64), and must not inherit the Windows implementation.
 func (p Platform) Supported() bool { return p.Emulator != "" }
 
-// Windows reports whether the host is the Windows/amd64 row used by the
-// Windows-only implementation.
-func (p Platform) Windows() bool { return p.QemuDir == "windows-x86_64" && p.MirrorOS == "win" }
+// Windows reports whether the host is Windows. It looks only at the host
+// properties: the engine fields move out of Platform, so this must not depend
+// on them (a macOS row would otherwise be taken for Windows).
+func (p Platform) Windows() bool { return p.MirrorOS == "win" }
 
 // CLI is the root-local console executable used by background workers.
 func (p Platform) CLI() string {

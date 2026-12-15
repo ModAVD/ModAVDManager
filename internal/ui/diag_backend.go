@@ -52,7 +52,7 @@ func (b *realDiagBackend) License(ctx context.Context, source components.SourceS
 	return &DiagLicenseResult{Text: text, Source: from, SHA256: components.LicenseSHA256(text)}, nil
 }
 
-func (b *realDiagBackend) Fetch(ctx context.Context, accept, playStore bool, source components.SourceSettings, licenseSHA256 string, progress func(DiagProgress)) (*DiagFetchResult, error) {
+func (b *realDiagBackend) Fetch(ctx context.Context, accept, playStore, engineNext bool, source components.SourceSettings, licenseSHA256 string, progress func(DiagProgress)) (*DiagFetchResult, error) {
 	if !accept {
 		return nil, errs.New(errs.LicenseDeclined, "没有同意许可协议，已退出，什么也没有下载")
 	}
@@ -63,6 +63,7 @@ func (b *realDiagBackend) Fetch(ctx context.Context, accept, playStore bool, sou
 		MirrorURLs:    append([]string(nil), source.MirrorURLs...),
 		LicenseSHA256: licenseSHA256,
 		PlayStore:     playStore,
+		EngineNext:    engineNext,
 		SourceOrigin:  components.SourceFromManager,
 		Log:           b.log,
 		// the license text and the note under it: the user has just read them in the dialog, so they go to the

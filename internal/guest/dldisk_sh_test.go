@@ -296,6 +296,23 @@ func (g *ddGuest) wantNoDisk(what string) {
 	}
 }
 
+func TestDownloadDiskIdlePass(t *testing.T) {
+	g := newDDGuest(t)
+	// Each leftover alone must trigger cleanup after an uninstall.
+	for _, p := range []string{ddDisk + "/dl.img", ddBase + "/" + ddPkg + "/dl.img",
+		ddBase + "/." + ddPkg + ".note", ddBase + "/." + ddPkg + ".fails"} {
+		g.write(p, "leftover")
+		g.run("once")
+		if g.exists(p) {
+			t.Fatalf("left %s after uninstall", p)
+		}
+	}
+	checkIdlePass(t, g.path(ddBase), g.run)
+	g.install()
+	g.run("once")
+	g.wantOnDisk("first pass after install")
+}
+
 func TestDownloadDiskNotInstalled(t *testing.T) {
 	g := newDDGuest(t)
 	if out := g.run("once"); strings.TrimSpace(out) != "" {

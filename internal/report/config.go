@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/jsonord"
 	"modavd/internal/root"
@@ -90,6 +91,27 @@ type ConfigInstance struct {
 	MemoryMB float64  `json:"memory_mb"` // mas-avd.json memoryMb, 0 when not set
 	Running  bool     `json:"running"`
 	Games    []string `json:"games"` // as listed: "名字 版本", or 没装, or 读不到（原因）
+	// Engine is instances.<i>.engine for a non-classic engine; omitted for classic, whose JSON does not change.
+	Engine string `json:"engine,omitempty"`
+}
+
+// instanceKindOf is instances.<i>'s engine from the instances object as buildConfig read it: a missing key is
+// classic; a value that is there but not a string is engine.Unknown, never classic (B2); an unknown string is kept.
+func instanceKindOf(instances map[string]*jsonord.Value, idx string) engine.Kind {
+	v, ok := lookupFold(instances, idx)
+	if !ok {
+		return engine.Classic
+	}
+	k, _ := engine.Of(v.Obj())
+	return k
+}
+
+// engineNoteOf is the marker after an instance in a text line: "" for classic, "（新引擎）" otherwise.
+func engineNoteOf(k engine.Kind) string {
+	if k == engine.Classic {
+		return ""
+	}
+	return "（" + engineShort(k) + "）"
 }
 
 // BuildConfig is report-config.ps1: prints nothing itself (the CLI prints Text and Message), copies Text to the
@@ -323,6 +345,15 @@ func buildConfig(ctx context.Context, rootDir string, h Host) *ConfigResult {
 		}
 		return ""
 	}
+	// The engine of instances.<i>: absent or classic reads as classic; an unknown value is kept and named.
+	kindOf := func(idx string) engine.Kind { return instanceKindOf(instCfg, idx) }
+	engineNote := func(idx string) string { return engineNoteOf(kindOf(idx)) }
+	engineJSON := func(idx string) string {
+		if k := kindOf(idx); k != engine.Classic {
+			return string(k)
+		}
+		return ""
+	}
 
 	// ---- games of the running instances (only those)
 	// The index from a serial is counted in this root's plan (mas-avd.json portBase), so that the production
@@ -384,10 +415,10 @@ func buildConfig(ctx context.Context, rootDir string, h Host) *ConfigResult {
 		if len(names) > 0 {
 			var parts []string
 			for _, n := range names {
-				parts = append(parts, "实例 "+n+mem(n))
+				parts = append(parts, "实例 "+n+mem(n)+engineNote(n))
 				if i, err := strconv.Atoi(n); err == nil {
 					m, _ := memMB(n)
-					res.Instances = append(res.Instances, ConfigInstance{Index: i, MemoryMB: m, Games: []string{}})
+					res.Instances = append(res.Instances, ConfigInstance{Index: i, MemoryMB: m, Games: []string{}, Engine: engineJSON(n)})
 				}
 			}
 			L(fmt.Sprintf("实例：%d 个（%s）", len(names), strings.Join(parts, "；")))
@@ -397,10 +428,10 @@ func buildConfig(ctx context.Context, rootDir string, h Host) *ConfigResult {
 		sortCulture(seenKeys)
 		for _, idx := range seenKeys {
 			games := gamesOf(ctx, seen[idx])
-			L(fmt.Sprintf("实例 %s%s：%s", idx, mem(idx), strings.Join(games, "、")))
+			L(fmt.Sprintf("实例 %s%s%s：%s", idx, mem(idx), engineNote(idx), strings.Join(games, "、")))
 			i, _ := strconv.Atoi(idx)
 			m, _ := memMB(idx)
-			res.Instances = append(res.Instances, ConfigInstance{Index: i, MemoryMB: m, Running: true, Games: games})
+			res.Instances = append(res.Instances, ConfigInstance{Index: i, MemoryMB: m, Running: true, Games: games, Engine: engineJSON(idx)})
 		}
 	}
 

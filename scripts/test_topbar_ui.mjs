@@ -111,7 +111,7 @@ test('game import reflects parent selection in loaded and newly opened resource 
     'ui.js': dialogs(r),
     'i18n.js': { t: text => text },
     'store.js': { instance: i => ({ index: i }) },
-    'format.js': { quoted: (_inst, i) => String(i) },
+    'format.js': { quoted: (_inst, i) => String(i), fmtBytes: n => String(n) },
     'actions.js': { importGames: (...args) => imports.push(JSON.parse(JSON.stringify(args))) },
     'api.js': {
       api: { get: async () => [{ kind: 'mumu', index: 2, installation: 'fixture', name: 'Source' }] },
@@ -155,6 +155,302 @@ test('game import reflects parent selection in loaded and newly opened resource 
   assert.deepEqual(r.errors, []);
 });
 
+// The dialog asks for the sources of its own instance (?target=) and sends that instance with every browse, so the
+// back end can leave out a local source for a classic target (and refuse to start one): stubbed here the way the back
+// end answers, a classic target 3 sees no local ModAVD source and a new-engine target 4 does.
+test('game import lists the sources for its own target and browses with it', async () => {
+  const run = async target => {
+    const r = { dialogs: [], toasts: [], errors: [] };
+    const urls = [];
+    const browses = [];
+    const { mod } = await load('game-import.js', {
+      'dom.js': dom,
+      'ui.js': dialogs(r),
+      'i18n.js': { t: text => text },
+      'store.js': { instance: i => ({ index: i }) },
+      'format.js': { quoted: (_inst, i) => String(i), fmtBytes: n => String(n) },
+      'actions.js': { importGames: noop },
+      'api.js': {
+        api: {
+          get: async url => {
+            urls.push(url);
+            const local = url.endsWith('?target=4') ? [{ kind: 'modavd', index: 1, name: 'Local' }] : [];
+            return [{ kind: 'mumu', index: 2, installation: 'fixture', name: 'Source' }, ...local];
+          },
+        },
+        request: async (_method, _url, body) => { browses.push(JSON.parse(JSON.stringify(body))); return ['example.game']; },
+      },
+    }, { AbortController });
+    await mod.openGameImport(target);
+    const { body } = r.dialogs[0].options;
+    const source = all(body).find(el => el.tagName === 'SELECT');
+    const labels = all(source).filter(el => el.tagName === 'OPTION').map(el => el.textContent);
+    return { urls, browses, labels, source, errors: r.errors };
+  };
+  const classic = await run(3);
+  assert.deepEqual(classic.urls, ['/api/game-sources?target=3']);
+  assert.equal(classic.labels.some(text => text.includes('本机 ModAVD')), false, classic.labels.join('|'));
+  assert.equal(classic.labels.length, 2);
+  const next = await run(4);
+  assert.deepEqual(next.urls, ['/api/game-sources?target=4']);
+  assert.equal(next.labels.some(text => text.includes('本机 ModAVD')), true, next.labels.join('|'));
+  next.source.value = '1';
+  await next.source.onchange();
+  assert.deepEqual(next.browses, [{ player: 'modavd', source: 1, target: 4 }]);
+  assert.deepEqual(next.errors, []);
+});
+test('game import hint says a local instance moves the whole directories', async () => {
+  const r = { dialogs: [], toasts: [], errors: [] };
+  const { mod } = await load('game-import.js', {
+    'dom.js': dom,
+    'ui.js': dialogs(r),
+    'i18n.js': { t: text => text },
+    'store.js': { instance: i => ({ index: i }) },
+    'format.js': { quoted: (_inst, i) => String(i), fmtBytes: n => String(n) },
+    'actions.js': { importGames: noop },
+    'api.js': {
+      api: { get: async () => [{ kind: 'mumu', index: 2, installation: 'fixture', name: 'Source' },
+        { kind: 'modavd', index: 0, name: 'Local' }] },
+      request: async () => ['example.game'],
+    },
+  }, { AbortController });
+  await mod.openGameImport(3);
+  const { body } = r.dialogs[0].options;
+  const source = all(body).find(el => el.tagName === 'SELECT');
+  const hint = () => all(body).find(el => el.tagName === 'P').textContent;
+  source.value = '0';
+  await source.onchange();
+  assert.match(hint(), /Android\/data 里勾选的文件夹会原样复制/);
+  source.value = '1';
+  await source.onchange();
+  assert.match(hint(), /整份 Android\/data\/<包名> 和 Android\/obb\/<包名>/);
+  assert.match(hint(), /覆盖导入/);
+  assert.doesNotMatch(hint(), /勾选的文件夹会原样复制/);
+  source.value = '0';
+  await source.onchange();
+  assert.match(hint(), /Android\/data 里勾选的文件夹会原样复制/);
+  assert.deepEqual(r.errors, []);
+});
+
+// The confirm step of an import: one line with the time of the ticked apps and resource folders, asked of the back end at
+// every change. A local ModAVD source's listing has the sizes, so they go back with the request; for MuMu and LDPlayer
+// the back end counts them on the source, so the request names the apps and the folders. While it counts the line says
+// so; an answer for an older tick is dropped; a request that fails only leaves the line out. The page's own words.
+const tstub = { t: (text, vars) => vars ? text.replace(/\{(\w+)\}/g, (_, k) => vars[k]) : text };
+
+async function estimateDialog({ estimate, players = [{ kind: 'modavd', index: 1, name: 'Local' }] } = {}) {
+  const r = { dialogs: [], toasts: [], errors: [], imports: [] };
+  const estimates = [];
+  const apps = [
+    { package: 'a.game', name: 'A', apk_bytes: 1000, resource_bytes: 9000 },
+    { package: 'b.game', name: 'B', apk_bytes: 100, resource_bytes: 0 },
+  ];
+  const resources = new Map([
+    ['', [{ name: 'files', directory: true }, { name: 'obb', directory: true }]],
+    ['files', [{ name: 'Unity', directory: true }, { name: 'save.dat', directory: false }]],
+  ]);
+  const { mod } = await load('game-import.js', {
+    'dom.js': dom,
+    'ui.js': dialogs(r),
+    'i18n.js': tstub,
+    'store.js': { instance: i => ({ index: i }) },
+    'format.js': { quoted: (_inst, i) => String(i), fmtBytes: n => String(n) },
+    'actions.js': { importGames: (...args) => r.imports.push(JSON.parse(JSON.stringify(args))) },
+    'api.js': {
+      api: { get: async () => players },
+      request: async (method, url, body, opts) => {
+        if (url === '/api/game-sources/estimate') {
+          estimates.push({ body: JSON.parse(JSON.stringify(body)), signal: opts?.signal });
+          return estimate(estimates.length - 1);
+        }
+        if (body.player === 'modavd') return apps;
+        return body.package == null ? ['a.game', 'b.game'] : resources.get(body.path);
+      },
+    },
+  }, { AbortController });
+  await mod.openGameImport(4);
+  const { body } = r.dialogs[0].options;
+  const source = all(body).find(el => el.tagName === 'SELECT');
+  source.value = '0';
+  await source.onchange();
+  return {
+    r, estimates, source, body,
+    bodies: () => estimates.map(e => e.body),
+    eta: all(body).find(el => el.className.includes('game-import-eta')),
+    tick(index, checked = true) {
+      const input = all(body).filter(el => el.tagName === 'INPUT' && !el.getAttribute('aria-label'))[index + 1]; // [0] is the overwrite box; the folders' boxes have a label
+      input.checked = checked;
+      input.onchange();
+    },
+    check: path => all(body).find(el => el.getAttribute('aria-label') === path),
+    detail: name => all(body).find(el => el.tagName === 'DETAILS' && el.firstChild.textContent === name),
+    async expand(tree) { tree.open = true; await tree.ontoggle(); },
+    submit: () => r.dialogs[0].options.onSubmit(),
+  };
+}
+const mumuPlayers = [{ kind: 'mumu', index: 2, installation: 'fixture', name: 'Source' }];
+
+test('game import confirm step shows the time of the ticked apps of a local source', async () => {
+  const d = await estimateDialog({ estimate: async () => ({ seconds: 300 }) });
+  assert.ok(d.eta, 'the line is in the dialog');
+  assert.equal(d.eta.hidden, true, 'nothing ticked: no line');
+  d.tick(0);
+  assert.equal(d.eta.hidden, false);
+  assert.equal(d.eta.textContent, '正在估算…', 'while the answer is on its way');
+  await turns();
+  assert.equal(d.eta.textContent, '预计用时：约 5 分钟');
+  assert.deepEqual(d.bodies(), [{ player: 'modavd', source: 1, target: 4,
+    games: [{ package: 'a.game', apk_bytes: 1000, resource_bytes: 9000 }] }]);
+  d.tick(1);
+  await turns();
+  assert.deepEqual(d.bodies()[1].games.map(g => g.package), ['a.game', 'b.game']);
+  d.tick(0, false);
+  d.tick(1, false);
+  await turns();
+  assert.equal(d.eta.hidden, true, 'nothing ticked again');
+  assert.equal(d.estimates.length, 3, 'unticking the last one asks nothing');
+  assert.deepEqual(d.r.errors, []);
+});
+
+test('game import estimate line: the words for a minute, minutes and hours', async () => {
+  for (const [seconds, text] of [[20, '预计用时：不到 1 分钟'], [89, '预计用时：约 1 分钟'], [307, '预计用时：约 5 分钟'], [4500, '预计用时：约 1 小时 15 分钟'], [7200, '预计用时：约 2 小时']]) {
+    const d = await estimateDialog({ estimate: async () => ({ seconds }) });
+    d.tick(0);
+    await turns();
+    assert.equal(d.eta.textContent, text);
+  }
+});
+
+test('game import estimate line keeps the answer of the last tick and gives up the ones before', async () => {
+  const waiting = [];
+  const d = await estimateDialog({ estimate: () => new Promise(resolve => waiting.push(resolve)) });
+  d.tick(0);
+  d.tick(1);
+  await turns();
+  assert.equal(d.estimates[0].signal.aborted, true, 'the first request is given up when the ticks change');
+  assert.equal(d.estimates[1].signal.aborted, false);
+  waiting[1]({ seconds: 600 }); // the answer for both apps comes first
+  await turns();
+  waiting[0]({ seconds: 120 }); // the one for the first app alone, late
+  await turns();
+  assert.equal(d.eta.textContent, '预计用时：约 10 分钟');
+  // a source change drops what was in flight
+  const late = [];
+  const again = await estimateDialog({ estimate: () => new Promise(resolve => late.push(resolve)) });
+  again.tick(0);
+  again.source.value = '';
+  await again.source.onchange();
+  assert.equal(again.estimates[0].signal.aborted, true);
+  late[0]({ seconds: 300 });
+  await turns();
+  assert.equal(again.eta.hidden, true);
+});
+
+// Closing the dialog gives the count up too: the page does not keep a request the back end would answer to nobody.
+test('game import gives up the estimate request when the dialog closes', async () => {
+  const waiting = [];
+  const d = await estimateDialog({ estimate: () => new Promise(resolve => waiting.push(resolve)) });
+  d.tick(0);
+  await turns();
+  assert.equal(d.estimates[0].signal.aborted, false, 'the count is on its way');
+  d.r.dialogs[0].close();
+  assert.equal(d.estimates[0].signal.aborted, true, 'closing the dialog gives up the count');
+  waiting[0]({ seconds: 300 });
+  await turns();
+  assert.equal(d.eta.textContent, '正在估算…', 'a late answer changes nothing');
+});
+
+test('game import estimate line is left out when the request fails, and never holds the import back', async () => {
+  const failing = await estimateDialog({ estimate: async () => { throw new Error('boom'); } });
+  failing.tick(0);
+  assert.equal(failing.eta.textContent, '正在估算…');
+  await turns();
+  assert.equal(failing.eta.hidden, true);
+  assert.deepEqual(failing.r.errors, [], 'a failed hint is not an error toast');
+  assert.deepEqual(failing.r.toasts, []);
+  failing.submit();
+  assert.equal(failing.r.imports.length, 1, 'the import goes ahead');
+  // after an answer, a failing tick hides the old line instead of keeping a stale time
+  let n = 0;
+  const flaky = await estimateDialog({ estimate: async () => { if (n++) throw new Error('boom'); return { seconds: 300 }; } });
+  flaky.tick(0);
+  await turns();
+  assert.equal(flaky.eta.hidden, false);
+  flaky.tick(1);
+  await turns();
+  assert.equal(flaky.eta.hidden, true);
+  // an estimate that never comes (a source that counts for minutes) leaves the line saying so and the import free
+  const slow = await estimateDialog({ estimate: () => new Promise(() => {}) });
+  slow.tick(0);
+  await turns();
+  assert.equal(slow.eta.textContent, '正在估算…');
+  slow.submit();
+  assert.equal(slow.r.imports.length, 1);
+  assert.equal(slow.estimates[0].signal.aborted, true, 'the import gives up the count the page waits for');
+});
+
+test('game import estimate of a MuMu or LDPlayer app: the app and its folders go to the back end', async () => {
+  const d = await estimateDialog({ estimate: async () => ({ seconds: 700 }), players: mumuPlayers });
+  assert.equal(d.eta.hidden, true);
+  d.tick(0);
+  assert.equal(d.eta.textContent, '正在估算…');
+  await turns();
+  assert.equal(d.eta.textContent, '预计用时：约 12 分钟');
+  // an app with no folder picked still has its APK and OBB to move
+  assert.deepEqual(d.bodies(), [{ player: 'mumu', source: 2, installation: 'fixture', target: 4, games: [{ package: 'a.game', data: [] }] }]);
+  // ticking a folder in its tree asks again, with the folder; a parent covers what is below it
+  await d.expand(all(d.body).find(el => el.tagName === 'DETAILS'));
+  d.check('files').checked = true;
+  d.check('files').onchange();
+  await turns();
+  assert.deepEqual(d.bodies().at(-1).games, [{ package: 'a.game', data: ['files'] }]);
+  await d.expand(d.detail('files'));
+  d.check('files/Unity').checked = true; // under a ticked parent: it is not sent on its own
+  d.check('files/Unity').onchange();
+  await turns();
+  assert.deepEqual(d.bodies().at(-1).games, [{ package: 'a.game', data: ['files'] }]);
+  d.check('files').checked = false;
+  d.check('files').onchange();
+  await turns();
+  assert.deepEqual(d.bodies().at(-1).games, [{ package: 'a.game', data: ['files/Unity'] }]);
+  // a second app joins; only ticked apps are asked about
+  d.tick(1);
+  await turns();
+  assert.deepEqual(d.bodies().at(-1).games, [{ package: 'a.game', data: ['files/Unity'] }, { package: 'b.game', data: [] }]);
+  // what the estimate asks is what the import sends
+  d.submit();
+  assert.deepEqual(d.r.imports[0][2], [{ package: 'a.game', overwrite: false, data: ['files/Unity'] }, { package: 'b.game', overwrite: false, data: [] }]);
+  assert.equal(d.estimates.at(-1).signal.aborted, true, 'the count of the page is given up when the import starts');
+  assert.deepEqual(d.r.errors, []);
+});
+
+test('game import estimate line goes away with the ticks of a MuMu app, and a failing count leaves it out', async () => {
+  let fail = false;
+  const d = await estimateDialog({ estimate: async () => { if (fail) throw new Error('boom'); return { seconds: 90 }; }, players: mumuPlayers });
+  d.tick(0);
+  await turns();
+  assert.equal(d.eta.textContent, '预计用时：约 2 分钟');
+  fail = true;
+  await d.expand(all(d.body).find(el => el.tagName === 'DETAILS'));
+  d.check('obb').checked = true;
+  d.check('obb').onchange();
+  await turns();
+  assert.equal(d.eta.hidden, true);
+  d.tick(0, false);
+  await turns();
+  assert.equal(d.eta.hidden, true);
+  assert.deepEqual(d.r.errors, []);
+});
+// The words of the line: the same numbers as emu.ImportDurationText (internal/emu/import_eta_test.go has this table).
+test('import estimate words: under a minute, minutes, hours', async () => {
+  const { mod } = await load('import-eta.js', { 'i18n.js': tstub });
+  for (const [sec, text] of [[NaN, '不到 1 分钟'], [-4, '不到 1 分钟'], [0, '不到 1 分钟'], [1, '不到 1 分钟'], [59.9, '不到 1 分钟'], [60, '约 1 分钟'], [89, '约 1 分钟'],
+    [90, '约 2 分钟'], [300, '约 5 分钟'], [307, '约 5 分钟'], [3569, '约 59 分钟'], [3570, '约 1 小时'], [3600, '约 1 小时'], [4800, '约 1 小时 20 分钟'],
+    [4829, '约 1 小时 20 分钟'], [7500, '约 2 小时 5 分钟'], [Infinity, '约 100 小时'], [1e12, '约 100 小时']]) {
+    assert.equal(mod.etaText(sec), text, String(sec));
+  }
+  assert.equal(mod.estimateText(300), '预计用时：约 5 分钟');
+});
 async function load(entry, stubs, context = {}) {
   const ctx = vm.createContext({ requestAnimationFrame: fn => setImmediate(fn), setTimeout, clearTimeout, setInterval: noop, URLSearchParams, console,
     matchMedia: () => ({ matches: true }), ...context });
@@ -201,7 +497,7 @@ async function panels({ running = null, localStorage } = {}) {
     'api.js': { api: { get: async () => ({}), post: async () => ({}) } },
     'ui.js': dialogs(r),
     'diagnostics.js': {
-      openComponentFetch: () => r.fetches++, activeJob: kind => (running && running.kind === kind ? running : null), latestJob: () => null, progressText: () => '42%',
+      openComponentFetch: (o) => { r.fetches++; (r.fetchArgs ||= []).push(o); }, activeJob: kind => (running && running.kind === kind ? running : null), latestJob: () => null, progressText: () => '42%',
       createExportPanel: () => ({ body: h('div', { class: 'export-stub', text: 'EXPORT' }), dispose: noop }),
       loadDiagnostics: async () => {},
       storeBox: () => ({ el: h('section', { class: 'store-box', text: 'Google Play 商店服务' }) }), fillStoreBox: noop,
@@ -271,6 +567,119 @@ test('组件 opened while components are missing lands on the 组件 row; a clic
   assert.doesNotMatch(focused[0].textContent, /补全组件|平台工具/);
 });
 
+// ---- the system image is a choice, Android 14 or Android 17 (ModAVD/ModAVD#576; images.js)
+
+// A CheckResult as the page reads it: check.components is the classic list, engine_checks each engine's own gate.
+// engine: true = the new engine is usable; false = no engine beyond classic.
+const IMG = ({ classic = false, next = false, adb = true, engine = true } = {}) => {
+  const gate = (kind, image) => {
+    const missing = [...(adb ? [] : ['platform-tools']), ...(image ? [] : ['system-image'])];
+    // 'marker': every file is there but the engine's marker does not match: no id is missing, its emulator item fails
+    return { kind, ready: !missing.length && !(kind === 'next' && engine === 'marker'), ...(missing.length ? { missing } : {}) };
+  };
+  const met = adb && (classic || (engine === true && next));
+  // the back end's own answer where Android 14 is not installed and the new engine is usable (internal/emu SystemImageInfo)
+  const systemImage = engine === true && !classic ? { system_image: { choice: true, satisfied_by: next ? ['next'] : [], images: [
+    { kind: 'classic', name: '系统镜像 Android 14 Google APIs x86_64', installed: false },
+    { kind: 'next', name: '系统镜像 Android 37.0 Google APIs x86_64', installed: next }] } } : {};
+  return {
+    ready: met,
+    items: [{ id: 'accel', title: '硬件加速', ok: true, blocking: true, reason: 'ok' },
+      { id: 'components', title: '组件', ok: met, blocking: true, reason: met ? 'ok' : '这个目录里缺少：系统镜像', advice: met ? '' : '补全' }],
+    components: [
+      { id: 'platform-tools', name: '平台工具（adb）', version: '37.0.1', installed: adb },
+      { id: 'emulator', name: 'Android 模拟器（emulator）', installed: true },
+      { id: 'system-image', name: '系统镜像 Android 14 Google APIs x86_64', version: classic ? '14' : '', installed: classic },
+    ],
+    ...(engine ? { engine_checks: [gate('classic', classic), gate('next', next)] } : {}),
+    ...systemImage,
+  };
+};
+
+const requiredRows = p => all(parts(p).groups[1]).filter(x => /comp-row/.test(x.className));
+const rowCells = row => row.childNodes.map(x => x.textContent);
+const optionalRows = p => all(parts(p).optional).filter(x => /\bcomp-row\b|\bopt-row\b/.test(x.className));
+
+test('only Android 17 installed: no banner, no 暂时不能开机, the required image row is Android 17, Android 14 is optional', async () => {
+  const p = await panels();
+  const chip = h('button');
+  p.S.check = IMG({ next: true });
+  p.S.components = OPTIONAL;
+  p.P.renderComponentsChip(chip);
+  assert.ok(!chip.classList.contains('is-alarm'));
+  assert.equal(chip.getAttribute('aria-label'), '组件');
+  p.P.openComponents();
+  const { check, optional, groups } = parts(p);
+  const sum = all(check).find(x => /check-sum/.test(x.className));
+  assert.match(sum.className, /tone-ok/);
+  assert.equal(sum.textContent, '这台电脑可以开机');
+  assert.doesNotMatch(check.textContent, /暂时不能开机|缺少|未通过/);
+  assert.equal(groups[1].childNodes[0].childNodes[0].textContent, '必需组件3 / 3 已安装');
+  assert.deepEqual(requiredRows(p).map(rowCells), [
+    ['平台工具（adb）', '37.0.1', '已安装'],
+    ['Android 模拟器（emulator）', '', '已安装'],
+    ['系统镜像 Android 17 Google APIs x86_64（新引擎预览）', '', '已安装'],
+  ]);
+  assert.ok(!/comp-fetch/.test(all(groups[1]).filter(x => !x.hidden).map(x => x.className).join(' ')), 'no 补全组件');
+  // Android 14 is a row of 可选组件, not installed, with its download
+  const row = optionalRows(p).find(x => /Android 14/.test(x.textContent));
+  assert.ok(row, 'the Android 14 row');
+  assert.match(row.textContent, /系统镜像 Android 14 Google APIs x86_64未安装/);
+  await all(row).find(x => x.tagName === 'BUTTON' && /下载…/.test(x.textContent)).dispatch('click');
+  assert.deepEqual(JSON.parse(JSON.stringify(p.fetchArgs)), [{ engine: 'classic' }]);
+});
+
+test('neither image installed: one required row for the choice, 缺少, the sizes said, 补全组件 asks which one', async () => {
+  const p = await panels();
+  const chip = h('button');
+  p.S.check = IMG();
+  p.S.components = OPTIONAL;
+  p.P.renderComponentsChip(chip);
+  assert.ok(chip.classList.contains('is-alarm'));
+  assert.match(chip.getAttribute('aria-label'), /缺少的组件：系统镜像/);
+  p.P.openComponents();
+  const { check, groups } = parts(p);
+  assert.match(all(check).find(x => /check-sum/.test(x.className)).textContent, /暂时不能开机/);
+  assert.equal(groups[1].childNodes[0].childNodes[0].textContent, '必需组件2 / 3 已安装');
+  assert.deepEqual(requiredRows(p).map(rowCells)[2], ['系统镜像', 'Android 14 约 1.5 GB，或 Android 17（新引擎预览）约 2 GB', '缺少']);
+  const fetch = all(groups[1]).find(x => /comp-fetch/.test(x.className));
+  assert.equal(fetch.hidden, false);
+  assert.match(fetch.textContent, /选一种系统镜像/);
+  assert.equal(optionalRows(p).some(x => /系统镜像/.test(x.textContent)), false, 'nothing of the image under 可选组件');
+});
+
+test('Android 14 installed: the required row is as before, Android 17 is listed under 可选组件 (installed or not)', async () => {
+  for (const next of [false, true]) {
+    const p = await panels();
+    p.S.check = IMG({ classic: true, next });
+    p.S.components = OPTIONAL;
+    p.P.openComponents();
+    assert.deepEqual(requiredRows(p).map(rowCells)[2], ['系统镜像 Android 14 Google APIs x86_64', '14', '已安装']);
+    const row = optionalRows(p).find(x => /Android 17/.test(x.textContent));
+    assert.ok(row, 'the Android 17 row, next ' + next);
+    assert.match(row.textContent, next ? /已安装$/ : /未安装/);
+    if (!next) {
+      await all(row).find(x => x.tagName === 'BUTTON' && /下载…/.test(x.textContent)).dispatch('click');
+      assert.deepEqual(JSON.parse(JSON.stringify(p.fetchArgs)), [{ engine: 'next' }]);
+    }
+  }
+});
+
+test('no usable new engine: the page is what it was, Android 17 on the disk or not', async () => {
+  // 'marker': the engine's files are all there but its marker does not match, so the back end does not count Android 17
+  for (const engine of [false, 'marker']) {
+    const p = await panels();
+    p.S.check = IMG({ next: true, engine });
+    p.S.components = OPTIONAL;
+    p.P.openComponents();
+    const { check } = parts(p);
+    assert.match(all(check).find(x => /check-sum/.test(x.className)).textContent, /暂时不能开机/);
+    assert.deepEqual(requiredRows(p).map(rowCells)[2], ['系统镜像 Android 14 Google APIs x86_64', '', '缺少']);
+    assert.equal(optionalRows(p).some(x => /系统镜像/.test(x.textContent)), false);
+    const fetch = all(parts(p).groups[1]).find(x => /comp-fetch/.test(x.className));
+    assert.match(fetch.textContent, /先显示许可协议，同意后下载（约 1\.5 GB）/);
+  }
+});
 // ---- 组件 in one style (ModAVD/ModAVD#381): a state is a pill at a row's right end, a group is a bordered list, a fold
 // is fold.js's row with the chevron at its right end
 
@@ -762,11 +1171,11 @@ test('开机 on a card while the root cannot boot says to go to 组件 and opens
     'dom.js': dom,
     'format.js': { label: inst => inst.title || 'emu-' + inst.index, ownTitle: noop, stripInst: noop, pct: noop, cfgText: () => '' },
     'actions.js': { start: i => starts.push(i), stop: noop, resumeCreate: noop },
-    'ui.js': { openMenu: noop },
+    'ui.js': { openMenu: noop, toast: noop },
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
     'viewer.js': { openViewer: noop, openLogs: noop },
-    'panels.js': { openActivity: noop, runCheck: noop, openComponents: (...a) => calls.push(a) },
+    'panels.js': { openActivity: noop, runCheck: noop },
     'playstore.js': { openPlayStore: noop, openGSFID: noop },
     'kernelsu.js': { openKernelSU: noop, openKernelSUModules: noop },
     'gles32.js': { openGLES32: noop, GLES32_NOTE: '' },
@@ -775,6 +1184,8 @@ test('开机 on a card while the root cannot boot says to go to 组件 and opens
     addEventListener: noop,
     document: { getElementById: () => new Element('input'), addEventListener: noop },
   });
+  // where a blocked boot leads is wired by app.js in the page; here it is what the test collects
+  m.ns('bootgate.js').setBootGateOpeners({ openComponents: (...a) => calls.push(a), toast: noop });
   m.mod.initGrid(new Element('div'));
   m.S.check = { ready: false, items: [], components: [] };
   const card = m.mod.makeCard(3);
@@ -854,8 +1265,10 @@ test('the icons: a puzzle piece for 组件, a speech bubble with an exclamation 
 
 test('the viewer says where to go while the root cannot boot', async () => {
   const js = await text('js/viewer.js');
-  assert.match(js, /这个目录现在还不能开机，先在顶栏「组件」里处理/);
-  assert.doesNotMatch(js, /主页上方/);
+  assert.match(js, /bootGateHint/);
+  const gate = await text('js/bootgate.js');
+  assert.match(gate, /这个目录现在还不能开机，先在顶栏「组件」里处理/);
+  assert.doesNotMatch(gate, /主页上方/);
   await turns(1);
 });
 
@@ -889,6 +1302,7 @@ test('the live viewer retries an unchanged frame once at 30 fps and keeps the ne
       return el;
     } },
     'store.js': { S: { info: {}, pending: {} }, subscribe: () => noop, instance: () => visible, rootBlocked: () => false },
+    'bootgate.js': { bootGate: () => null, bootGateHint: () => '', openBootGate: noop },
     'ui.js': { openDialog: options => {
       dialog = options;
       return { subEl: { id: 'viewer-sub' }, onClose: callbacks };

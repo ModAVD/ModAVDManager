@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
 )
@@ -53,9 +54,6 @@ var (
 	hostDiskFree  = host.DiskFree
 	hostAllocated = host.AllocatedFileBytes
 )
-
-// dataDiskFiles are the instance's data disk files on the host: the overlay the guest writes to and its base.
-var dataDiskFiles = []string{userdataOverlay, "userdata-qemu.img"}
 
 // dataSpaceRecord is instances.<i>.dataSpace.
 type dataSpaceRecord struct {
@@ -127,6 +125,9 @@ func (m *Manager) applyAutoDisk(i int) {
 	if err != nil {
 		return
 	}
+	if m.skipDiskStep(in, func(d engine.DiskOps) bool { return d.Grow }, "数据盘自动扩盘") {
+		return
+	}
 	current, ok := in.DataPartitionGB()
 	to := autoDiskTarget(avd.DataDiskAutoMeta(m.Root.InstanceMeta(i)), current, ok)
 	if to == 0 {
@@ -171,11 +172,13 @@ func (m *Manager) recordDataSpace(i int, size dataSize, behind bool) {
 }
 
 // hostDataBytes is what the instance's data disk files take on the host (allocated, sparse holes excluded); -1 when
-// that cannot be read.
-func hostDataBytes(dir string) int64 {
+// that cannot be read. The engine spec names its files: the classic pair, or the new engine's sparse raw disk and its
+// qcow2 layer.
+func hostDataBytes(dir string, kind engine.Kind) int64 {
+	spec, _ := engine.For(kind)
 	var total int64
 	found := false
-	for _, name := range dataDiskFiles {
+	for _, name := range spec.DataDisk {
 		n, err := hostAllocated(filepath.Join(dir, name))
 		if err != nil {
 			continue

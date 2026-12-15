@@ -25,6 +25,8 @@ type StartOptions struct {
 	Env        []string
 	Output     *os.File
 	OutputPath string
+	// NoErrorDialogs: Windows only, see win.StartOptions.
+	NoErrorDialogs bool
 }
 
 // SetOrphanHelper is a no-op while process launching is unsupported.

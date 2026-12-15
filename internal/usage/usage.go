@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/root"
 )
@@ -40,13 +41,28 @@ type Instance struct {
 }
 
 func Scan(ctx context.Context, r *root.Root) (*Result, error) {
-	return scan(ctx, r.Dir, allocation, available)
+	// The data disk files are the instance's engine's (engine.Spec.DataDisk):
+	// the classic engine and the new one name them differently.
+	return scan(ctx, r.Dir, allocation, available, func(i int) []string { return dataDiskNames(r, i) })
+}
+
+// dataDiskNames is instance i's data disk file names, by its engine. An engine
+// this version does not know has none: its files are never counted as a data
+// disk (they stay other bytes of the instance).
+func dataDiskNames(r *root.Root, i int) []string {
+	k, ok := engine.Of(r.InstanceMeta(i))
+	if !ok {
+		return nil
+	}
+	spec, _ := engine.For(k)
+	return spec.DataDisk
 }
 
 // Keep file names and OS errors out of partial results. A failed allocation
 // query must never turn a sparse file's logical length into occupied space.
+// dataDisk is instance i's data disk file names (nil: none count as one).
 func scan(ctx context.Context, dir string, size func(*os.File, string, fs.FileInfo) (uint64, fileID, error),
-	free func(string) (uint64, error)) (*Result, error) {
+	free func(string) (uint64, error), dataDisk func(int) []string) (*Result, error) {
 	const rootError = "无法读取存储用量，请检查根目录和访问权限"
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() || isLink(info) {
@@ -68,6 +84,18 @@ func scan(ctx context.Context, dir string, size func(*os.File, string, fs.FileIn
 	}
 	seen := map[fileID]bool{}
 	byIndex := map[int]*Instance{}
+	diskNames := map[int]map[string]bool{}
+	isDataDisk := func(i int, name string) bool {
+		set := diskNames[i]
+		if set == nil {
+			set = map[string]bool{}
+			for _, n := range dataDisk(i) {
+				set[strings.ToLower(n)] = true
+			}
+			diskNames[i] = set
+		}
+		return set[name]
+	}
 	err = fs.WalkDir(base.FS(), ".", func(path string, d fs.DirEntry, walkErr error) error {
 		if ctx.Err() != nil {
 			return errs.New(errs.Canceled, "已取消")
@@ -114,7 +142,7 @@ func scan(ctx context.Context, dir string, size func(*os.File, string, fs.FileIn
 			seen[id] = true
 		}
 		result.TotalBytes += n
-		result.add(byIndex, strings.ToLower(path), n)
+		result.add(byIndex, strings.ToLower(path), n, isDataDisk)
 		return nil
 	})
 	if err != nil {
@@ -126,7 +154,7 @@ func scan(ctx context.Context, dir string, size func(*os.File, string, fs.FileIn
 
 var instancePath = regexp.MustCompile(`^mas_([0-9]+)(?:\.avd/(.+)|\.ini)$`)
 
-func (r *Result) add(byIndex map[int]*Instance, path string, n uint64) {
+func (r *Result) add(byIndex map[int]*Instance, path string, n uint64, isDataDisk func(int, string) bool) {
 	top, rest, _ := strings.Cut(path, "/")
 	switch top {
 	case root.AvdDir:
@@ -148,10 +176,10 @@ func (r *Result) add(byIndex map[int]*Instance, path string, n uint64) {
 		}
 		r.InstancesBytes += n
 		inst.TotalBytes += n
-		switch match[2] {
-		case "userdata-qemu.img", "userdata-qemu.img.qcow2":
+		switch {
+		case isDataDisk(i, match[2]):
 			inst.DataBytes += n
-		case "system.img.qcow2", "vendor.img.qcow2":
+		case match[2] == "system.img.qcow2" || match[2] == "vendor.img.qcow2":
 			inst.OverlayBytes += n
 		default:
 			inst.OtherBytes += n

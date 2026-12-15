@@ -75,3 +75,11 @@ export function ksuOffered() {
   const k = S.components && S.components.kernelsu;
   return !!(k && k.install_supported && (k.ready || k.download_available));
 }
+
+// The engine entry points in the page need an engine beyond classic to offer
+// (RootInfo.engines, built from engine.Spec) or the preview switch (for engines
+// still behind it). Without either nothing new is shown and nothing new is sent,
+// and the page is what it was.
+export function previewEngines() {
+  return !!(S.list && (S.list.preview_engines || (Array.isArray(S.list.engines) && S.list.engines.length)));
+}

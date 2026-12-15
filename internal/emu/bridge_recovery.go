@@ -354,7 +354,8 @@ func (m *Manager) confirmBridgeBoot(ctx context.Context, i int, opt StartOptions
 		}
 	}
 	res, err := bridgeStart(m, ctx, i, StartOptions{Window: opt.Window, Headless: opt.Headless, Timeout: opt.Timeout,
-		Progress: opt.Progress, bridgeBoot: opt.bridgeBoot, NoBridge: true, bridgeLocked: true, bridgeRecovery: true})
+		Progress: opt.Progress, bridgeBoot: opt.bridgeBoot, NoBridge: true, bridgeLocked: true, bridgeRecovery: true,
+		prefetchPackage: opt.prefetchPackage})
 	if err != nil {
 		if retry {
 			return nil, snap.bootFailure(ctx, dir, i, err, "")

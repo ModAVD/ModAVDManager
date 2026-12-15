@@ -8,6 +8,19 @@ import (
 	"testing"
 )
 
+func TestPrefetchDaemonCommand(t *testing.T) {
+	const remote = "/data/local/tmp/modavd-prefetch.sh"
+	const daemon = "su 0 sh " + remote + " daemon"
+	if got := prefetchDaemonCommand(remote, "com.Example_2.game"); got != daemon+" com.Example_2.game" {
+		t.Errorf("targeted replay: %q", got)
+	}
+	for _, pkg := range []string{"", "nodot", "com.bad/.Main", "com.x;reboot", "com.a\ncom.b", "com.x $(id)"} {
+		if got := prefetchDaemonCommand(remote, pkg); got != daemon {
+			t.Errorf("unexpected argument for %q: %q", pkg, got)
+		}
+	}
+}
+
 func TestLaunchPrefetchReport(t *testing.T) {
 	// replaying in the background, two manifests
 	status := "watchers: 5481 \r\nboot: replaying com.hypergryph.arknights\r\n" +
@@ -24,7 +37,9 @@ func TestLaunchPrefetchReport(t *testing.T) {
 	}
 	// every boot state the script writes, and one this build does not know
 	for state, want := range map[string]string{
-		"not started": "本次开机还没回放",
+		"not started":     "本次开机还没回放",
+		"no-target com.y": "本次开机不回放（指定应用没有够大的清单）: com.y",
+		"pressure com.x":  "本次开机不回放（可用内存不足或内存压力高）: com.x",
 		"replayed com.x: 12 of 30 files, 40 ranges, 12.0 MB requested in 0.50 s (24 MB/s), skipped: gone 0 size 0 mtime 1": "本次开机已回放 com.x" +
 			"（12 of 30 files, 40 ranges, 12.0 MB requested in 0.50 s (24 MB/s), skipped: gone 0 size 0 mtime 1）",
 		"partial com.x: 9 of 30 files, 20 ranges, 8.0 MB read in 120.00 s (0 MB/s), skipped: gone 0 size 0 mtime 0, io errors 0, short reads 0, partial files 1, planned 40.0 MB, STOPPED (deadline or signal), PARTIAL": "本次开机只回放了 com.x 的一部分" +
