@@ -249,7 +249,7 @@ func TestNextKeymapProcess(t *testing.T) {
 	windowExe := windowrec.Exe(r)
 	otherDir := t.TempDir()
 	otherExe := filepath.Join(otherDir, nextWindowProgram)
-	for _, path := range []string{windowExe, otherExe} {
+	for _, path := range []string{windowExe, otherExe, nextLauncherExe(r), r.EmulatorExe()} {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -268,6 +268,7 @@ func TestNextKeymapProcess(t *testing.T) {
 	unconfirmedQemu := p(22, "qemu-system-x86_64.exe")
 	namedOtherQemu := p(23, "qemu-system-x86_64.exe")
 	launcher := p(30, "emulator.exe")
+	classicLauncher := p(31, "emulator.exe")
 	noCreation := host.Process{PID: 40, Name: nextWindowProgram}
 	imageUnreadable := p(41, nextWindowProgram)
 	commandUnreadable := p(42, nextWindowProgram)
@@ -301,6 +302,8 @@ func TestNextKeymapProcess(t *testing.T) {
 		case 41:
 			return "", errors.New("unavailable")
 		case launcher.PID:
+			return nextLauncherExe(r), nil
+		case classicLauncher.PID:
 			return r.EmulatorExe(), nil
 		}
 		return windowExe, nil
@@ -330,6 +333,7 @@ func TestNextKeymapProcess(t *testing.T) {
 		{"qemu whose owner is unknown", []host.Process{unconfirmedQemu}, nil, "unknown", 0},
 		{"window of another installation", []host.Process{foreignInstallWindow}, nil, "offline", 0},
 		{"launcher only", []host.Process{launcher}, nil, "unknown", 0},
+		{"another root's classic launcher", []host.Process{classicLauncher}, nil, "offline", 0},
 		{"launcher of a confirmed foreign qemu", []host.Process{{PID: 30, PPID: 1, Name: "emulator.exe", Created: 10}, {PID: 70, PPID: 30, Name: "qemu-system-x86_64.exe", Created: 20}}, nil, "offline", 0},
 		{"launcher PID reused after a foreign qemu", []host.Process{{PID: 30, PPID: 1, Name: "emulator.exe", Created: 80}, {PID: 70, PPID: 30, Name: "qemu-system-x86_64.exe", Created: 20}}, nil, "unknown", 0},
 		{"window record names another process", []host.Process{window}, record(secondWindow), "offline", 0},
@@ -378,7 +382,7 @@ func TestNextKeymapProcessAnotherRoot(t *testing.T) {
 				}
 			}
 			for _, r := range []*root.Root{a, b} {
-				for _, path := range []string{windowrec.Exe(r), r.EmulatorExe()} {
+				for _, path := range []string{windowrec.Exe(r), nextLauncherExe(r), r.EmulatorExe()} {
 					if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 						t.Fatal(err)
 					}
@@ -403,7 +407,7 @@ func TestNextKeymapProcessAnotherRoot(t *testing.T) {
 				if p.Name == nextWindowProgram {
 					return windowrec.Exe(b), nil
 				}
-				return b.EmulatorExe(), nil
+				return nextLauncherExe(b), nil
 			}
 			// B's qemu is confirmed by its runtime file to be another instance's.
 			ownership := func(p host.Process) (bool, bool) { return false, p.PID == qemu.PID }

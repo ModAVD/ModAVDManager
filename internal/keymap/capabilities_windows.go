@@ -1,6 +1,7 @@
 package keymap
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -108,6 +109,13 @@ func findKeymapProcess(processes []host.Process, avdName string, command func(ho
 // The window program does not write a capability report yet (E20), so a found
 // one is "unknown"; so is a running engine or one whose processes cannot be
 // read, and only an instance with nothing running is "offline".
+// nextLauncherExe is the new engine's launcher: <sdk>\emulator\engine-next\emulator.exe
+// (engine.Spec.Dir, .Launcher), not the classic <sdk>\emulator\emulator.exe.
+func nextLauncherExe(r *root.Root) string {
+	spec, _ := engine.For(engine.Next)
+	return filepath.Join(r.RuntimeSDK(), "emulator", spec.Dir, spec.Launcher)
+}
+
 func findNextKeymapProcess(r *root.Root, index int, processes []host.Process,
 	command func(host.Process) ([]string, error), image func(host.Process) (string, error),
 	qemuOwnership func(host.Process) (ours, other bool)) (host.Process, string) {
@@ -170,7 +178,9 @@ func findNextKeymapProcess(r *root.Root, index int, processes []host.Process,
 	}
 	// A launcher is attributed like the qemu it waits for: the parent of a
 	// confirmed foreign qemu is not this root's launcher, whatever SDK the two
-	// roots share. Without such a child its executable decides.
+	// roots share. Without such a child its executable decides: only this
+	// root's new-engine launcher counts, not the classic one (another root's
+	// classic emulator with the same AVD name is not this instance).
 	for _, p := range launchers {
 		if child := foreignChildren[p.PID]; child != 0 {
 			if child < p.Created {
@@ -183,7 +193,7 @@ func findNextKeymapProcess(r *root.Root, index int, processes []host.Process,
 			uncertain = true
 			continue
 		}
-		if windowrec.SamePath(exe, r.EmulatorExe()) {
+		if windowrec.SamePath(exe, nextLauncherExe(r)) {
 			running = true
 		}
 	}
