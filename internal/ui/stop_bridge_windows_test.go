@@ -66,7 +66,6 @@ func TestStopBridgeRestart(t *testing.T) {
 			t.Fatalf("details: %+v", e)
 		}
 	}
-	own.Unlock()
 	if got := h.s.listJobs(); len(got) != 1 || got[0].State != stateRunning {
 		t.Fatalf("unexpected jobs %+v", got)
 	}
@@ -77,6 +76,11 @@ func TestStopBridgeRestart(t *testing.T) {
 	}
 	var stop jobView
 	expect(t, h.do("POST", "/api/instances/3/stop", `{"force":true}`), http.StatusAccepted, &stop)
+	waiting := h.waitJob(stop.ID, func(v jobView) bool { return v.Progress != nil || v.State != stateRunning })
+	if waiting.State != stateRunning || waiting.Progress.Step != "stop" || waiting.Progress.Message != "实例 3 正在准备关机" {
+		t.Fatalf("stop waiting for the lock: %+v", waiting)
+	}
+	own.Unlock()
 	failed := h.waitJob(stop.ID, func(v jobView) bool { return v.State != stateRunning })
 	if failed.State != stateFailed || failed.Error == nil || failed.Error.Code != errs.Busy || failed.Error.Details[errs.Reason] != "starting" {
 		t.Fatalf("stop %+v", failed)

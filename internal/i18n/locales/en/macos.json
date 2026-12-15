@@ -25,8 +25,6 @@
   "原数据盘不是独立普通文件: %s": "The original data disk is not a standalone regular file: %s",
   "启动 %s 失败: %v": "Failed to start %s: %v",
   "复制到剪贴板失败: %w": "Failed to copy to the clipboard: %w",
-  "建不了锁文件目录 %s: %v": "Cannot create lock file folder %s: %v",
-  "打不开锁文件 %s: %v": "Cannot open lock file %s: %v",
   "打不开默认浏览器: %w": "Cannot open the default browser: %w",
   "找不到 %s 所在的磁盘: %w": "Cannot find the disk of %s: %w",
   "拒绝结束 PID 0 或 1": "Refusing to end PID 0 or 1",
@@ -89,7 +87,5 @@
   "进程缺少创建时间，无法验证身份": "The process has no creation time, so its identity cannot be verified",
   "钥匙串已锁定或未授权；请先解锁并授权当前应用": "The keychain is locked or not authorized; unlock it and authorize this app first",
   "钥匙串当前不可用": "The keychain is currently unavailable",
-  "锁文件 %s 加锁失败: %v": "Failed to lock lock file %s: %v",
-  "锁文件不是普通文件": "The lock file is not a regular file",
   "问题包不存在或不是常规文件": "The problem report does not exist or is not a regular file"
 }

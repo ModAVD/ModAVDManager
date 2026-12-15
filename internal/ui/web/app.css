@@ -886,10 +886,11 @@ fieldset.keymap-profiles { border: 0; padding: 0; margin: 0 0 16px; min-width: 0
 .keymap-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .keymap-view { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .keymap-view label, .keymap-profiles > label:has(input[type="text"], select) { display: grid; gap: 4px; }
-.vendor-keymap-report { max-height: 240px; overflow: auto; }
+.dlg-vendor-keymap { --w: 800px; }
+.vendor-keymap-report { max-height: 300px; overflow: auto; scroll-padding-top: 36px; }
 .vendor-keymap-report table { width: 100%; border-collapse: collapse; }
 .vendor-keymap-report :is(th, td) { text-align: left; vertical-align: top; padding: 6px; border-bottom: 1px solid var(--line); }
-.vendor-keymap-report thead th { position: sticky; top: 0; background: var(--surface); }
+.vendor-keymap-report thead th { position: sticky; top: 0; background: var(--surface); white-space: nowrap; }
 .foot-note { margin-right: auto; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
 
 .drawer {

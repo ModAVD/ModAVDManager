@@ -115,38 +115,96 @@ const (
 	Uncertain
 )
 
-// Check identifies p as the window program of instance i recorded in rec (ok:
-// Read found a record): a record of the new engine with p's PID and creation
-// time, p's image is this root's window program, and its command line names
-// @mas_<i> and passes argsMatch (when not nil; emu checks the console port
-// there). It does not check what only a caller knows, like a start time.
+// Step is the check that decided a Result.
+type Step int
+
+const (
+	// StepMatch: every check passed.
+	StepMatch Step = iota
+	// StepNoRecord: there is no usable record.
+	StepNoRecord
+	// StepEngine: the record belongs to another engine.
+	StepEngine
+	// StepRecordCreated: the record has no creation time.
+	StepRecordCreated
+	// StepProcess: p is not the process the record names.
+	StepProcess
+	// StepProcessCreated: p's creation time cannot be read or is not the
+	// record's.
+	StepProcessCreated
+	// StepImageRead: p's image path could not be read.
+	StepImageRead
+	// StepImageSame: p's image is another executable.
+	StepImageSame
+	// StepImageUnknown: p's image may or may not be this installation's (a
+	// path that differs but whose file identity cannot be read).
+	StepImageUnknown
+	// StepCommandRead: p's command line could not be read.
+	StepCommandRead
+	// StepArgs: p's command line is not the instance's window program.
+	StepArgs
+)
+
+// Result is Check's answer with the step that decided it, for callers that
+// report the mismatch. Err is the read error of StepImageRead or
+// StepCommandRead; Path is the image path read at StepImageSame or
+// StepImageUnknown.
+type Result struct {
+	Verdict Verdict
+	Step    Step
+	Err     error
+	Path    string
+}
+
+// Check is CheckResult's verdict.
 func Check(r *root.Root, i int, rec Record, ok bool, p host.Process, q Queries, argsMatch func([]string) bool) Verdict {
-	if !ok || rec.Engine != string(engine.Next) || p.PID == 0 || p.PID != rec.PID {
-		return NoMatch
+	return CheckResult(r, i, rec, ok, p, q, argsMatch).Verdict
+}
+
+// CheckResult identifies p as the window program of instance i recorded in rec
+// (ok: Read found a record): a record of the new engine with p's PID and
+// creation time, p's image is this root's window program, and its command line
+// names @mas_<i> and passes argsMatch (when not nil; emu checks the console port
+// there). It does not check what only a caller knows, like a start time.
+func CheckResult(r *root.Root, i int, rec Record, ok bool, p host.Process, q Queries, argsMatch func([]string) bool) Result {
+	if !ok {
+		return Result{Verdict: NoMatch, Step: StepNoRecord}
 	}
-	if rec.Created == 0 || p.Created == 0 {
-		return Uncertain // an identity that was never written, or cannot be read
+	if rec.Engine != string(engine.Next) {
+		return Result{Verdict: NoMatch, Step: StepEngine}
+	}
+	if p.PID == 0 || p.PID != rec.PID {
+		return Result{Verdict: NoMatch, Step: StepProcess}
+	}
+	if rec.Created == 0 {
+		return Result{Verdict: Uncertain, Step: StepRecordCreated} // an identity that was never written
+	}
+	if p.Created == 0 {
+		return Result{Verdict: Uncertain, Step: StepProcessCreated} // an identity that cannot be read
 	}
 	if p.Created != rec.Created {
-		return NoMatch // the PID names another process now
+		return Result{Verdict: NoMatch, Step: StepProcessCreated} // the PID names another process now
 	}
 	exe, err := q.Image(p)
-	if err != nil || exe == "" {
-		return Uncertain
+	if err != nil {
+		return Result{Verdict: Uncertain, Step: StepImageRead, Err: err}
+	}
+	if exe == "" {
+		return Result{Verdict: Uncertain, Step: StepImageUnknown}
 	}
 	same, known := SamePathKnown(exe, Exe(r))
 	if !known {
-		return Uncertain // maybe this installation through a junction
+		return Result{Verdict: Uncertain, Step: StepImageUnknown, Path: exe} // maybe this installation through a junction
 	}
 	if !same {
-		return NoMatch // another installation's window
+		return Result{Verdict: NoMatch, Step: StepImageSame, Path: exe} // another installation's window
 	}
 	args, err := q.Command(p)
 	if err != nil {
-		return Uncertain
+		return Result{Verdict: Uncertain, Step: StepCommandRead, Err: err}
 	}
 	if !NamesInstance(args, i) || (argsMatch != nil && !argsMatch(args)) {
-		return NoMatch
+		return Result{Verdict: NoMatch, Step: StepArgs}
 	}
-	return Match
+	return Result{Verdict: Match, Step: StepMatch}
 }

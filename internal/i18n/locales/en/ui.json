@@ -1,4 +1,8 @@
 {
+  "改写的操作只能另存为方案文件": "Modified controls can only be saved to a separate profile file",
+  "要改写的操作编号无效": "Invalid number for the control to change",
+  "请重新确认改写选项": "Review the selected changes again",
+  "请重新确认导入选项": "Review the import options again",
   "正在补全 Google Play 商店（可能会冷启动多次）": "Adding Google Play Store (may require several cold boots)",
   "%d 个应用": "%d apps",
   "%s 不是 .apk 安装包（.xapk、拆分安装包暂不支持）": "%s is not an .apk package (.xapk and split packages are not supported yet)",
@@ -128,6 +132,7 @@
   "实例 %d 正在%s，一台实例都没关": "Instance %d is busy (%s); no instance was shut down",
   "实例 %d 正在%s，等它做完再试": "Instance %d is busy (%s). Try again when it finishes",
   "实例 %d 正在关机": "Instance %d is shutting down",
+  "实例 %d 正在准备关机": "Instance %d is preparing to shut down",
   "实例 %d 正在刷入 %d 个 KernelSU 模块（会冷启动一次）": "Instance %d is flashing %d KernelSU modules (will cold boot once)",
   "实例 %d 正在安装 %s": "Instance %d: installing %s",
   "实例 %d 正在新建，一台实例都没关": "Instance %d is being created; no instance was shut down",

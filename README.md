@@ -4,7 +4,7 @@
 
 <!-- README.md 和 README.en.md 逐节对应：改了其中一份，请在同一个 PR 里把另一份也改了。 -->
 
-[ModAVD](https://github.com/ModAVD/ModAVD) 的管理程序：图形管理器 `ModAVD.exe`，以及命令行和 MCP 服务 `modavd.exe`。Go 写，除标准库外只用 TOML 解析库 go-toml（读实例设置文件）。目前只支持 Windows x64，平台相关的部分已经拆成平台层，其他平台的安排见 [ModAVD#27](https://github.com/ModAVD/ModAVD/issues/27)。
+[ModAVD](https://github.com/ModAVD/ModAVD) 的管理程序：图形管理器 `ModAVD.exe`，以及命令行和 MCP 服务 `modavd.exe`。主力平台为 Windows x64，另有 Apple Silicon macOS 和实验性的 Linux x64 支持，平台计划见 [ModAVD#27](https://github.com/ModAVD/ModAVD/issues/27)。
 
 > **版本提示（`main` 与 Release）**：本文按仓库 `main` 的实现编写，可能比最新发布的版本多出还没发版的改动。已发布的版本见 [Releases](https://github.com/ModAVD/ModAVDManager/releases)；使用已发布包时，请以对应 Release 的说明和包内版本为准。
 
@@ -471,6 +471,14 @@ ModAVD 的发布包里没有 adb（平台工具 37.0.1）和 Android 14 Google A
 - 只有 Windows 有组件清单；macOS、Linux 返回 `unsupported`（退出码 4）。
 - 退出码：没同意许可协议是 2（`license_declined`）；路径有中文、空间不够是 4（`precheck_failed`），不是 ModAVD 根目录或设了 `sdkRoot` 也是 4（`not_ready`）；正在补全是 5（`busy`）；许可协议或组件从哪个镜像都没下成是 9（`components_unavailable`），下载的 zip 在每个镜像上 SHA-1 都不对、或者解压后没通过核对也是 9（`components_rejected`）；读不出剩余空间是 1。
 - `components status`（默认）和 `check` 的组件一项是同一份结果，判断规则和 AUTO-MAS 一致（关键文件在就算装了）；`fetch` 判断「齐全」更严（照脚本：关键文件不为空，adb 还要核对钉住的哈希和版本号），所以 `status` 显示已装、`fetch` 仍会重装的情况是有的，旧目录会被改名留着。系统镜像可以二选一（Android 14，或新引擎可用时的 Android 17）：`check` 的结论认任意一个；新引擎可用且没装 Android 14 时，`check` 和 `components status` 另带 `system_image`，列出两种镜像各装没装、哪一种满足了这一项。不带 `--engine` 的 `components fetch` 照旧下 Android 14，Android 17 用 `--engine next`。
+
+## Linux x64（实验性）
+
+在 Linux x64 上从源码构建：`go build -o modavd .` 和 `go build -o modavd-gui ./cmd/modavd-gui`。给测试单独准备一个已存在、可写的根目录，在其 `sdk/` 下准备官方 Linux Emulator 37.3.10、platform-tools 和 Android 34 Google APIs x86_64 镜像，或在 `mas-avd.json` 里用 `sdkRoot` 指向该 SDK。需可读的 `/proc`、当前用户可用的 KVM 和足够的磁盘空间。强制终止进程还需要 `pidfd_open` 和 `pidfd_send_signal`（Linux 5.3 起，且系统策略允许）；不具备时拒绝强制终止，不会改用裸 PID。
+
+先运行 `./modavd --root <根目录> check`，再用 `create`、`list`、`set`、`start 0 --headless`、`status 0`、`stop 0` 管理经典引擎实例。默认使用根目录的私有 ADB，不主动注册到 5037。运行 `./modavd-gui --root <根目录>` 打开原有本机浏览器管理器；无桌面或加 `--no-window` 时只打印本地登录文件地址。没有 X11 或 Wayland 显示会话时，页面的开机操作也会以无头模式启动实例。状态目录 `${XDG_CACHE_HOME:-$HOME/.cache}/ModAVD` 应归当前用户所有、权限为 0700。请勿分享登录文件，退出后会自动清理。
+
+这不是 Linux 整包或真机验收。管理器页面不是模拟器画面；模拟器窗口、KVM 真机启动和图形性能仍待上机验证。暂不支持新引擎、执行桥、客体库补丁、克隆和离线磁盘工具。
 
 ## 构建
 

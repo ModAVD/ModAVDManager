@@ -148,7 +148,7 @@ func engineCaps(k engine.Kind) EngineCaps {
 		},
 		// The key mapping of this version targets the emulator's own window; an
 		// engine whose window the manager brings is not offered it yet.
-		Keymap:          spec.Window == engine.WindowEmulator,
+		Keymap:          spec.Window == engine.WindowEmulator && !root.CurrentPlatform().Linux(),
 		MemoryChoices:   spec.MemoryChoices,
 		DefaultMemoryMB: spec.DefaultMemoryMB,
 	}

@@ -4,7 +4,7 @@
 
 <!-- README.md and README.en.md match section by section: if you change one, change the other in the same PR. -->
 
-The management program for [ModAVD](https://github.com/ModAVD/ModAVD): the graphical manager `ModAVD.exe`, and the CLI and MCP server `modavd.exe`. Written in Go; besides the standard library it uses only the TOML parser go-toml (for the instance settings file). It currently supports Windows x64 only; the platform-specific parts are already split into a platform layer. For the plans for other platforms, see [ModAVD#27](https://github.com/ModAVD/ModAVD/issues/27).
+The management program for [ModAVD](https://github.com/ModAVD/ModAVD): the graphical manager `ModAVD.exe`, and the CLI and MCP server `modavd.exe`. Windows x64 is the primary platform. There is also support for Apple Silicon macOS and experimental support for Linux x64. See [ModAVD#27](https://github.com/ModAVD/ModAVD/issues/27).
 
 > **Version note (`main` and Releases)**: This document describes the implementation on the repository's `main`, which may have changes that are not released yet. Published versions are on the [Releases](https://github.com/ModAVD/ModAVDManager/releases) page; if you use a published package, go by the notes of the matching Release and the version inside the package.
 
@@ -468,6 +468,14 @@ The ModAVD release package does not include adb (platform-tools 37.0.1) or the A
 - Only Windows has a component manifest; macOS and Linux return `unsupported` (exit code 4).
 - Exit codes: not accepting the license agreement is 2 (`license_declined`); a path with Chinese characters or not enough space is 4 (`precheck_failed`), and a folder that is not a ModAVD root folder or has `sdkRoot` set is also 4 (`not_ready`); a fetch already in progress is 5 (`busy`); failing to download the license or the components from any mirror is 9 (`components_unavailable`), and a downloaded zip whose SHA-1 is wrong on every mirror, or that fails verification after unpacking, is also 9 (`components_rejected`); being unable to read the free space is 1.
 - `components status` (the default) and the components entry of `check` give the same result, and the rule for judging is the same as in AUTO-MAS (the key files being present counts as installed). `fetch` is stricter about what counts as "complete" (following the script: the key files must be non-empty, and for adb the pinned hash and version number are also verified), so it can happen that `status` shows a component as installed while `fetch` still reinstalls it, in which case the old directory is renamed and kept. The system image is a choice (Android 14, or Android 17 where the new engine is usable): the `check` verdict accepts either one; when the new engine is usable and Android 14 is not installed, `check` and `components status` also carry `system_image`, listing whether each image is installed and which one meets the item. `components fetch` without `--engine` still downloads Android 14; Android 17 is `--engine next`.
+
+## Linux x64 (experimental)
+
+Build from source on Linux x64 with `go build -o modavd .` and `go build -o modavd-gui ./cmd/modavd-gui`. Use a separate, writable root directory that already exists. Under its `sdk/`, install the official Linux Emulator 37.3.10, platform-tools and the Android 34 Google APIs x86_64 system image, or point `sdkRoot` in `mas-avd.json` at that SDK. You need readable `/proc`, KVM access and enough free disk space. Forced termination also requires `pidfd_open` and `pidfd_send_signal` (Linux 5.3 or later, permitted by system policy). Without them the manager refuses to force termination rather than signalling a numeric PID.
+
+Run `./modavd --root <directory> check` first, then use `create`, `list`, `set`, `start 0 --headless`, `status 0` and `stop 0` to manage classic instances. The root uses private ADB by default and does not register with port 5037. Run `./modavd-gui --root <directory>` for the existing local browser UI. With no desktop or with `--no-window` it prints the local login file URI without opening it. With neither an X11 nor a Wayland display, starting an instance from the page also selects headless mode. The current user must own `${XDG_CACHE_HOME:-$HOME/.cache}/ModAVD` with mode 0700. Do not share the login file; it is removed on exit.
+
+This is not a Linux distribution or hardware validation. The manager page does not display the emulator screen. A real KVM boot, emulator window and graphics performance still need testing. The new engine, execution bridge, guest library patches, cloning and offline disk tools are not supported yet.
 
 ## Building
 

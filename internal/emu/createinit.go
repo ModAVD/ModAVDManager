@@ -391,6 +391,9 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 			}
 		}}
 	what := "开机设置、宿主输入法、首次初始化"
+	if root.CurrentPlatform().Linux() {
+		what = "首次初始化"
+	}
 	if bridge {
 		what += "、arm64 执行桥"
 	}

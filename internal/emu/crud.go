@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -503,6 +504,15 @@ func (m *Manager) Delete(ctx context.Context, i int) (*DeleteResult, error) {
 	} else if running {
 		unlock()
 		return nil, errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 未关闭，无法删除", i), map[string]string{errs.Reason: "running"})
+	}
+	// Linux can unlink a live disk. Even a successful process snapshot may
+	// omit the owner. Require positive absence of this instance's run lock;
+	// an unreadable, stale or inconsistent lock is not proof of shutdown.
+	if root.CurrentPlatform().Linux() {
+		if _, err := os.Lstat(filepath.Join(in.Dir, "hardware-qemu.ini.lock")); !os.IsNotExist(err) {
+			unlock()
+			return nil, errs.WithDetails(errs.Newf(errs.Busy, "无法确认实例 %d 的模拟器运行锁已释放，暂不能删除", i), map[string]string{errs.Reason: "run_lock"})
+		}
 	}
 	// qemu is off; a window program it left behind is ended here, by its recorded PID only.
 	m.settleWindowProgram(i, host.Process{}, 2*time.Second)

@@ -1,6 +1,5 @@
 // What an engine may allow, by the capabilities the back end gave (InstanceInfo.engine_caps). Shared by the card and
 // its menu (cards.js), the settings drawer and the create form (forms.js), so all of them make one judgment.
-import { previewEngines } from './store.js';
 
 const ENGINE_ALLOWS = {
   boot: (x) => x.boot,
@@ -18,10 +17,12 @@ const ENGINE_ALLOWS = {
   change: (x) => x.known, // settings, proxy: anything that changes the instance
 };
 
-// The engine's capabilities of an instance, only when an engine beyond classic is offered: otherwise the page is
-// exactly what it was and every item stays as before. null = no limits known (the classic engine).
+// The engine's capabilities of an instance, whenever the back end gives them (InstanceInfo.engine_caps): a new
+// engine's instance, and a classic instance on a host with its own limits (Linux), even when no engine beyond classic
+// is offered. null = no limits known (a classic instance on Windows): the page is then exactly what it was and every
+// item stays as before.
 export function engineCapsOf(inst) {
-  return previewEngines() && inst && inst.engine_caps ? inst.engine_caps : null;
+  return inst?.engine_caps || null;
 }
 
 // can is the one judgment for an action the engine may not support: an action it cannot do is never offered, and

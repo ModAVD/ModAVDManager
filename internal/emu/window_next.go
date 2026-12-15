@@ -37,6 +37,11 @@ import (
 
 const windowProgramName = windowrec.ProgramName
 
+// isWindowProgramName: name is the manager's window program (Windows names are case-insensitive).
+func isWindowProgramName(name string) bool {
+	return strings.EqualFold(filepath.Base(name), windowProgramName)
+}
+
 // windowRecord is the content of windowRecordPath, shared with keymap
 // (windowrec.Record).
 type windowRecord = windowrec.Record
@@ -245,30 +250,56 @@ func windowArgsMatch(args []string, i, console int) bool {
 // before the engine's. Anything that cannot be verified counts as no window program, and nothing is
 // acted on then.
 func (m *Manager) windowProgramOf(i int, q *host.Process) (host.Process, bool) {
+	p, _, err := m.windowProgramCheck(i, q)
+	return p, err == nil
+}
+
+// windowProgramCheck is windowProgramOf with the record and the reason it does not name the
+// window program, for callers that report the mismatch (the rotation callback).
+func (m *Manager) windowProgramCheck(i int, q *host.Process) (host.Process, windowRecord, error) {
 	rec, ok := m.readWindowRecord(i)
 	if !ok {
-		return host.Process{}, false
+		return host.Process{}, windowRecord{}, errs.New(errs.NotReady, "窗口程序的启动记录不存在")
 	}
-	p, ok := windowProgramFind(rec.PID)
-	if !ok {
-		return host.Process{}, false // gone
+	p, found := windowProgramFind(rec.PID)
+	if !found {
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序（PID %d）已经退出", rec.PID)
 	}
 	console := m.windowConsole(i, q)
-	queries := windowrec.Queries{Image: windowProgramImagePath, Command: windowProgramCommandLine}
-	if windowrec.Check(m.Root, i, rec, true, p, queries, func(args []string) bool {
-		return windowArgsMatch(args, i, console)
-	}) != windowrec.Match {
-		return host.Process{}, false
+	res := windowrec.CheckResult(m.Root, i, rec, true, p,
+		windowrec.Queries{Image: windowProgramImagePath, Command: windowProgramCommandLine},
+		func(args []string) bool { return windowArgsMatch(args, i, console) })
+	switch res.Step {
+	case windowrec.StepMatch:
+		// Every record and process check passed; the start time follows below.
+	case windowrec.StepEngine:
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序的记录属于引擎 %q，不是新引擎", rec.Engine)
+	case windowrec.StepRecordCreated:
+		return host.Process{}, rec, errs.New(errs.NotReady, "窗口程序的记录没有创建时间")
+	case windowrec.StepProcess:
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序（PID %d）的记录不是现在的进程", rec.PID)
+	case windowrec.StepProcessCreated:
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序（PID %d）的记录不是现在的进程（创建时间对不上）", rec.PID)
+	case windowrec.StepImageRead:
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "读不到窗口程序（PID %d）的映像路径: %v", p.PID, res.Err)
+	case windowrec.StepImageSame:
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序的映像 %s 不是这个安装的 %s", res.Path, windowProgramExe(m.Root))
+	case windowrec.StepImageUnknown:
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序的映像 %s 无法确认是不是这个安装的 %s", res.Path, windowProgramExe(m.Root))
+	case windowrec.StepCommandRead:
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "读不到窗口程序（PID %d）的命令行: %v", p.PID, res.Err)
+	case windowrec.StepArgs:
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序的命令行不是实例 %d 的（@%s -fishtank %d）", i, root.AvdName(i), console)
 	}
 	if q != nil && q.PID != 0 {
 		started, engineStarted := p.StartedAt(), q.StartedAt()
 		// qemu may be created a moment after the launcher the window program was started
 		// next to: only a clearly older process is a reused PID.
 		if !started.IsZero() && !engineStarted.IsZero() && started.Add(windowProgramStartSlack).Before(engineStarted) {
-			return host.Process{}, false
+			return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序（PID %d）比引擎启动得还早", p.PID)
 		}
 	}
-	return p, true
+	return p, rec, nil
 }
 
 // windowProgramEnv is the window program's environment: the engine's (per-root LOCALAPPDATA and

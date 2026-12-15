@@ -141,6 +141,17 @@ func TestVendorKeymapPreviewAndImport(t *testing.T) {
 		t.Fatalf("missing or unexpected candidate hash: %+v", targeted)
 	}
 	importPath := route + "/import?revision=0&" + query
+	draftPath := route + "/vendor-draft?" + query + "&rewrite=1&draftHash=stale"
+	for _, extra := range []string{"&draftHash=other", "&allowPartial=1&allowPartial=0", "&rewrite=%zz", "&rewrite=5;rewrite=6"} {
+		expectError(t, h.do("POST", draftPath+extra, data), 400, errs.InvalidArgument)
+	}
+	expectError(t, h.do("POST", draftPath, data), 409, errs.Busy)
+	for _, extra := range []string{
+		"rewrite=1", "draftHash=stale", "rewrite=%zz", "draftHash=x;rewrite=4",
+		"candidateHash=%zz", "allowPartial=0", "candidateHash=x&candidateHash=y",
+	} {
+		expectError(t, h.do("POST", importPath+"&allowPartial=1&"+extra, data), 400, errs.InvalidArgument)
+	}
 	expectError(t, h.do("POST", importPath+"&allowPartial=1&candidateHash=changed", data), 409, errs.Busy)
 	expectError(t, h.do("POST", importPath, data), 400, errs.InvalidArgument)
 	if _, err := os.Stat(keymap.Path(h.s.root, 1)); !os.IsNotExist(err) {

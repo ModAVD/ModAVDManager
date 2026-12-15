@@ -238,7 +238,7 @@ func For(k Kind) (Spec, bool) {
 
 func classic() Spec {
 	p := root.CurrentPlatform()
-	return Spec{
+	s := Spec{
 		Kind:         Classic,
 		Name:         "经典引擎",
 		Dir:          "",
@@ -268,6 +268,13 @@ func classic() Spec {
 		Features: Features{Bridge: true, PlayStore: true, KernelSU: true, Clone: true, GuestLibPatches: true,
 			AppProxy: true, AppKeepalive: true, Diagnostics: true, GLES32: true},
 	}
+	if p.Linux() {
+		// The stock Linux emulator only has the core lifecycle. Do not offer
+		// unverified guest patches, the Windows bridge, or offline disk tools.
+		s.Features = Features{}
+		s.Disk = DiskOps{}
+	}
+	return s
 }
 
 // next is the new engine (ENGINE-DESIGN §2.4). Its entry points are open on

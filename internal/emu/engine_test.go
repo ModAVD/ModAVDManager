@@ -119,13 +119,21 @@ func TestClassicSpecDataDisk(t *testing.T) {
 // value this version does not know has nothing at all.
 func TestEngineCaps(t *testing.T) {
 	classic := engineCaps(engine.Classic)
-	if !classic.Known || !classic.Clone || !classic.Boot || !classic.Resume || !classic.Bridge || !classic.PlayStore ||
-		!classic.KernelSU || !classic.GuestLibPatches || !classic.AppProxy || !classic.AppKeepalive || !classic.Diagnostics ||
-		!classic.GLES32 || !classic.Keymap {
-		t.Errorf("classic caps = %+v, want every feature", classic)
-	}
-	if !classic.Disk.Info || !classic.Disk.Compact || !classic.Disk.Trim || !classic.Disk.DownloadDisk || !classic.Disk.Grow {
-		t.Errorf("classic disk caps = %+v, want every tool", classic.Disk)
+	if root.CurrentPlatform().Linux() {
+		if !classic.Known || !classic.Boot || !classic.Resume || classic.Clone || classic.Bridge || classic.PlayStore ||
+			classic.KernelSU || classic.GuestLibPatches || classic.AppProxy || classic.AppKeepalive ||
+			classic.Diagnostics || classic.GLES32 || classic.Keymap || classic.Disk != (EngineDiskCaps{}) {
+			t.Errorf("stock Linux capabilities = %+v", classic)
+		}
+	} else {
+		if !classic.Known || !classic.Clone || !classic.Boot || !classic.Resume || !classic.Bridge || !classic.PlayStore ||
+			!classic.KernelSU || !classic.GuestLibPatches || !classic.AppProxy || !classic.AppKeepalive || !classic.Diagnostics ||
+			!classic.GLES32 || !classic.Keymap {
+			t.Errorf("classic caps = %+v, want every feature", classic)
+		}
+		if !classic.Disk.Info || !classic.Disk.Compact || !classic.Disk.Trim || !classic.Disk.DownloadDisk || !classic.Disk.Grow {
+			t.Errorf("classic disk caps = %+v, want every tool", classic.Disk)
+		}
 	}
 	if !slices.Contains(classic.MemoryChoices, 8192) || classic.DefaultMemoryMB != 6144 {
 		t.Errorf("classic memory = %v, default %d", classic.MemoryChoices, classic.DefaultMemoryMB)

@@ -18,6 +18,7 @@ import (
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
 	"modavd/internal/playstore"
+	"modavd/internal/root"
 )
 
 // qemuScan, when a test sets it, replaces the process scan behind List, Info, StopTargets and qemuOf (not findQemu), so
@@ -185,7 +186,11 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 		Path:       in.Dir,
 	}
 	if in.Engine != engine.Classic {
-		info.Engine = string(in.Engine) // omitted for classic: its JSON does not change
+		info.Engine = string(in.Engine)
+	}
+	// Existing hosts omit classic capabilities. Linux uses an unpatched
+	// SDK emulator and must not inherit the page's full-feature defaults.
+	if in.Engine != engine.Classic || root.CurrentPlatform().Linux() {
 		caps := engineCaps(in.Engine)
 		info.EngineCaps = &caps
 	}

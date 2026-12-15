@@ -27,16 +27,16 @@ func TestLDPlayerPreviewCumulativeWaits(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []VendorMacroStep{
-		{Line: 3, Phase: "down", Op: "key-down", Key: "Digit1"},
+		{Line: 3, Phase: "down", Op: "key-down", Key: "Digit1", TargetRow: 6},
 		{Line: 4, Phase: "down", Op: "wait", WaitMS: 12},
 		{Line: 6, Phase: "down", Op: "wait", OffsetMS: 12, WaitMS: 7},
-		{Line: 7, Phase: "down", Op: "key-up", OffsetMS: 19, Key: "Digit1"},
-		{Line: 9, Phase: "up", Op: "press-N", Slot: 3},
+		{Line: 7, Phase: "down", Op: "key-up", OffsetMS: 19, Key: "Digit1", TargetRow: 6},
+		{Line: 9, Phase: "up", Op: "press-N", Slot: 3, From: &[2]int{10, 20}},
 		{Line: 10, Phase: "up", Op: "wait", WaitMS: 24},
 		{Line: 11, Phase: "up", Op: "release", OffsetMS: 24},
 		{Line: 12, Phase: "up", Op: "wait", OffsetMS: 24, WaitMS: 2},
 	}
-	if got := preview.Rows[0].MacroTimeline; !slices.Equal(got, want) {
+	if got := preview.Rows[0].MacroTimeline; !reflect.DeepEqual(got, want) {
 		t.Fatalf("unexpected phase timing: %+v", got)
 	}
 	if got := preview.Rows[1].MacroTimeline; len(got) != 5 || got[2].OffsetMS != 47 || got[4].OffsetMS != 130 {
@@ -50,6 +50,52 @@ func TestLDPlayerPreviewCumulativeWaits(t *testing.T) {
 	for _, row := range preview.Rows[:len(programs)] {
 		if row.Supported {
 			t.Fatalf("timing preview enabled a binding: %+v", row)
+		}
+	}
+}
+
+func TestLDPlayerTimelineUsesDeclaredCoordinates(t *testing.T) {
+	programs := []string{
+		"size 640 480\nmouse-move 0 0\ntouch 10 20 30 40 50\nwait 25\ntouch 640 480",
+		"size 1280 720\ntouch 80 90 40",
+		"key f\nkey h\nkey z\nkey lbutton",
+		"type=lbutton",
+		"size 640 480\ntouch 30 40\nwait 0",
+	}
+	for _, first := range []bool{false, true} {
+		preview, err := PreviewVendor(bytes.NewReader(macroFixture(t, programs, first)), VendorOptions{Source: VendorLDPlayer, KeyboardLayout: VendorUSQWERTY})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, target := preview.Rows, 1
+		if first {
+			rows, target = rows[1:], 2
+		}
+		want := []VendorMacroStep{
+			{Line: 2, Phase: "down", Op: "mouse-move", From: &[2]int{0, 0}},
+			{Line: 3, Phase: "down", Op: "touch", From: &[2]int{10, 20}, To: &[2]int{30, 40}, TouchTimeMS: 50},
+			{Line: 4, Phase: "down", Op: "wait", WaitMS: 25},
+			{Line: 5, Phase: "down", Op: "touch", From: &[2]int{640, 480}, OffsetMS: 25},
+		}
+		r := rows[0]
+		if !reflect.DeepEqual(r.MacroTimeline, want) || r.MacroBasis == nil || r.MacroBasis.Width != 640 || r.SourcePoint != nil ||
+			!slices.Contains(r.Diagnostics, VendorDiagnostic{Line: 5, Code: "invalid_geometry"}) {
+			t.Fatalf("source parameters must not be clipped or projected: %+v", r)
+		}
+		if s := rows[1].MacroTimeline; len(s) != 1 || s[0].TouchTimeMS != 40 || s[0].To != nil || s[0].WaitMS != 0 {
+			t.Fatalf("unexpected touch argument: %+v", s)
+		}
+		if s := rows[2].MacroTimeline; len(s) != 4 || s[0].TargetRow != target || s[1].TargetRow != 0 || s[2].TargetRow != 0 || s[3].TargetRow != 0 {
+			t.Fatalf("only unique external references should have a target: %+v", s)
+		}
+		if s := rows[3].MacroTimeline; len(s) != 1 || s[0].Op != "type=lbutton" {
+			t.Fatalf("missing single instruction: %+v", s)
+		}
+		if r := rows[4]; len(r.MacroTimeline) != 0 || r.MacroBasis == nil || r.MacroBasis.Height != 480 {
+			t.Fatalf("invalid instructions lost the declared size: %+v", r)
+		}
+		if got := preview.Candidate.Profiles[0].Bindings; len(got) != 1 || got[0].Trigger.Code != "Digit1" {
+			t.Fatalf("preview changed conversion: %+v", got)
 		}
 	}
 }

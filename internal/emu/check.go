@@ -227,12 +227,13 @@ func itemMessage(it CheckItem) string {
 	return it.Reason
 }
 
-// firstBlockingFailure is the first blocking failure. On macOS an unknown
+// firstBlockingFailure is the first blocking failure. On macOS and Linux an unknown
 // blocking result also prevents readiness; a failed host query is no approval
 // to boot. The existing Windows treatment of unknown results is preserved.
 func firstBlockingFailure(items []CheckItem) (CheckItem, bool) {
+	blockUnknown := runtime.GOOS == "darwin" || root.CurrentPlatform().Linux()
 	for _, it := range items {
-		if it.Blocking && ((it.OK != nil && !*it.OK) || (runtime.GOOS == "darwin" && it.OK == nil)) {
+		if it.Blocking && ((it.OK != nil && !*it.OK) || (blockUnknown && it.OK == nil)) {
 			return it, true
 		}
 	}
@@ -473,10 +474,18 @@ func (m *Manager) emulatorFacts() emulatorFacts {
 	return f
 }
 
-// platformEmulatorItem keeps the Windows package contract unchanged. The macOS
-// lifecycle also supports the official ARM64 SDK emulator verified with API35;
-// other revisions require explicit validation before they can launch instances.
+// platformEmulatorItem keeps the Windows package contract unchanged. Other
+// supported hosts each pin one official SDK emulator for the classic engine.
 func platformEmulatorItem(f emulatorFacts) CheckItem {
+	if root.CurrentPlatform().Linux() && f.Present && !f.SelfBuilt && !f.Next {
+		item := CheckItem{ID: "emulator", Title: "模拟器版本", Blocking: true, OK: checkOK(root.OfficialEmulatorVersionSupported(f.Version)),
+			Reason: fmt.Sprintf("官方 Linux x64 Emulator %s（实验性支持）", f.Version)}
+		if !*item.OK {
+			item.Reason = "当前官方 Emulator 版本尚未验证：" + f.Version
+			item.Advice = root.LinuxSDKAdvice
+		}
+		return item
+	}
 	if root.CurrentPlatform().MirrorOS == "macos" && f.Present && !f.SelfBuilt {
 		ok := root.OfficialEmulatorVersionSupported(f.Version)
 		item := CheckItem{ID: "emulator", Title: "模拟器版本", OK: checkOK(ok), Blocking: true,
@@ -653,6 +662,9 @@ func accelItem(res accelResult, summary string) CheckItem {
 		summary = "无输出"
 	}
 	backend, advice := "Windows 虚拟机监控程序平台", accelAdvice
+	if root.CurrentPlatform().Linux() {
+		backend, advice = "KVM", "请确认已启用 KVM 且当前用户可以读写 /dev/kvm，再运行 emulator -accel-check"
+	}
 	if runtime.GOOS == "darwin" {
 		backend = "Hypervisor.framework"
 		advice = "请在 Apple Silicon Mac 本机运行 macos-arm64 版 ModAVD，确认模拟器带 com.apple.security.hypervisor 签名权限；用 emulator -accel-check 检查 HVF"
@@ -673,8 +685,8 @@ var accelCommandContext = exec.CommandContext
 // every boot, but several boots within seconds need not start it again.
 func (m *Manager) checkAcceleration(ctx context.Context, useCache bool, k engine.Kind) accelResult {
 	key := strings.ToLower(m.Root.Dir)
-	if runtime.GOOS == "darwin" {
-		// APFS can be case sensitive; different roots must not share a result.
+	if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
+		// Paths can be case sensitive; different roots must not share a result.
 		key = m.Root.Dir
 	}
 	if k == engine.Next {
@@ -728,9 +740,16 @@ func (m *Manager) checkAcceleration(ctx context.Context, useCache bool, k engine
 // line only alongside a successful process exit; keep the Windows parser intact.
 var hvfNameVersion = regexp.MustCompile(`(?m)^Hypervisor\.Framework OS X Version ([0-9]+\.[0-9]+(?:\.[0-9]+)?)[\t ]*\r?$`)
 
+var kvmUsable = regexp.MustCompile(`(?mi)^KVM(?:[[:blank:]]*\([^\r\n]*\))?[[:blank:]]+is installed and usable\.?[[:blank:]]*\r?$`)
+
 func parseAccelCheck(code int, output string) accelResult {
 	text := strings.TrimSpace(output)
 	ready := strings.Contains(strings.ToLower(text), "usable")
+	if root.CurrentPlatform().Linux() {
+		// The launcher may exit zero while the framed check reports failure.
+		n, framed := accelFrameCode(text)
+		ready = kvmUsable.MatchString(text) && (!framed || n == 0)
+	}
 	if runtime.GOOS == "darwin" {
 		ready = root.CurrentPlatform().GuestABI == "arm64-v8a" && hvfNameVersion.MatchString(text)
 	}
@@ -866,6 +885,9 @@ func accelOKText(summary string) string {
 }
 
 func platformPackageAdvice() string {
+	if root.CurrentPlatform().Linux() {
+		return root.LinuxSDKAdvice
+	}
 	if runtime.GOOS == "darwin" {
 		return "请把 ModAVD 的 macos-arm64 内测包解压到这个目录（解压后应有 sdk/emulator）"
 	}

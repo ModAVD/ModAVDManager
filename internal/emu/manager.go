@@ -421,6 +421,11 @@ func (m *Manager) removeInstanceFile(i int, path string) {
 		!strings.HasPrefix(filepath.Base(path), m.instanceAuxPrefix(i)) {
 		return
 	}
+	// Linux permits unlinking an open lock, splitting a waiting writer and a new
+	// caller onto two inodes. Keep these fixed per-index lock files for reuse.
+	if root.CurrentPlatform().Linux() && strings.HasSuffix(path, ".lock") {
+		return
+	}
 	os.Remove(path)
 }
 

@@ -888,6 +888,27 @@ async function settings(inst, { preview = true } = {}) {
   return { ...m, dlg, control: (id) => all(dlg.form).find((x) => x.id === id) };
 }
 
+test('classic host limits apply without enabling the engine preview', async () => {
+  // the stock Linux emulator's classic caps (engine.go): no features at all, so no store either (NEXT_CAPS has one)
+  const caps = { ...NEXT_CAPS, boot: true, resume: true, clone: false, play_store: false };
+  const inst = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false, engine_caps: caps,
+    config: { memory_mb: 4096, cpu: 4, fps: 60, resolution: 1080, data_partition_gb: 64 }, ports: {}, screencap: {} };
+  const m = await menu(inst, { preview: false });
+  for (const gone of ['复制实例', '整理磁盘', '按应用走代理…', '按键映射…', '补全 Google Play 商店…']) {
+    assert.equal(m.labels.includes(gone), false, gone);
+  }
+  assert.ok(m.labels.includes('设置…'));
+  assert.equal(m.c.primary.dataset.mode, 'start');
+  assert.notEqual(m.c.primary.getAttribute('aria-disabled'), 'true');
+  const s = await settings(inst, { preview: false });
+  assert.equal(s.control('s-disk-l').hidden, true);
+  for (const id of ['s-keepalive', 's-diagnostics']) {
+    let cell = s.control(id);
+    while (cell && cell.className !== 'f-ctl') cell = cell.parentNode;
+    assert.equal(cell.hidden, true, id);
+  }
+});
+
 test('the settings of a new-engine instance offer its memory steps, no data disk field and no keepalive or diagnostics', async () => {
   const inst = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false, engine: 'next', engine_caps: NEXT,
     config: { memory_mb: 6144, cpu: 6, fps: 60, resolution: 1080, data_partition_gb: 64, data_disk_mode: 'manual' }, ports: {}, screencap: {} };

@@ -344,8 +344,9 @@ func (f *fakeGuest) shell(command string, _ time.Duration) adb.Result {
 		return adb.Result{Out: f.check}
 	case strings.HasPrefix(command, "su 0 sh "+fakeLibFixRemote+" unbake "):
 		f.commands = append(f.commands, "unbake")
-		f.unbaked = append(f.unbaked, strings.Fields(strings.TrimPrefix(command, "su 0 sh "+fakeLibFixRemote+" unbake "))...)
-		return adb.Result{Out: "DONE"}
+		targets := strings.Fields(strings.TrimPrefix(command, "su 0 sh "+fakeLibFixRemote+" unbake "))
+		f.unbaked = append(f.unbaked, targets...)
+		return adb.Result{Out: strings.Join(targets, " UNBAKED\r\n") + " UNBAKED\r\nDONE"}
 	case strings.HasPrefix(command, "su 0 sh "+fakeLibFixRemote+" mount "):
 		f.commands = append(f.commands, "fix")
 		args := strings.Fields(strings.TrimPrefix(command, "su 0 sh "+fakeLibFixRemote+" mount "))

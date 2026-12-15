@@ -69,8 +69,8 @@ type InstanceInfo struct {
 	// engine.Unknown ("unknown"), never omitted (that would read as classic).
 	Engine string `json:"engine,omitempty"`
 	// EngineCaps: what that engine can do, so the page hides what cannot work
-	// instead of offering it and failing. Omitted for the classic engine, whose
-	// JSON does not change (the page then offers everything, as before).
+	// instead of offering it and failing. Omitted for classic on established
+	// platforms; the stock Linux emulator has a more limited set of features.
 	EngineCaps *EngineCaps `json:"engine_caps,omitempty"`
 	Status     Status      `json:"status"`
 	Running    bool        `json:"running"` // qemu process exists (MuMuManager is_process_started)

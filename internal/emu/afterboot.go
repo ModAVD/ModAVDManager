@@ -340,6 +340,12 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 
 	tail := []func(){tune, shot, diskLog, dataSpace, writeback, balloon, cpuinfo, persistent, installSources, ime,
 		network, idlepoll, logs, firstBoot, keepalive, orient, trim, dlDisk, resWatch, vkMode, bake, clock}
+	// Only the ordinary first boot and orientation policy are available on
+	// the stock Linux emulator. Keep the same cancellation and progress path.
+	linux := root.CurrentPlatform().Linux()
+	if linux {
+		steps, tail = nil, []func(){firstBoot, orient}
+	}
 	total := len(steps) + len(tail)
 	for k, step := range steps {
 		if m.bootStopped(i, p) {
@@ -351,7 +357,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		prog.readyPercent(k, total)
 		step()
 	}
-	if !afterBootParallel || !m.initialized(i) {
+	if linux || !afterBootParallel || !m.initialized(i) {
 		for k, step := range tail {
 			if m.bootStopped(i, p) {
 				return r, errBootStopped

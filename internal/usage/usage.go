@@ -16,6 +16,7 @@ import (
 
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/report"
 	"modavd/internal/root"
 )
 
@@ -65,7 +66,10 @@ func scan(ctx context.Context, dir string, size func(*os.File, string, fs.FileIn
 	free func(string) (uint64, error), dataDisk func(int) []string) (*Result, error) {
 	const rootError = "无法读取存储用量，请检查根目录和访问权限"
 	info, err := os.Lstat(dir)
-	if err != nil || !info.IsDir() || isLink(info) {
+	if err == nil && isLink(info) {
+		return nil, errs.New(errs.Internal, "根目录是符号链接或目录联接，请从实际目录查看存储用量")
+	}
+	if err != nil || !info.IsDir() {
 		return nil, errs.New(errs.Internal, rootError)
 	}
 	base, err := os.OpenRoot(dir)
@@ -202,7 +206,7 @@ func (r *Result) add(byIndex map[int]*Instance, path string, n uint64, isDataDis
 		r.LogsBytes += n
 		return
 	}
-	if strings.HasPrefix(top, "modavd-问题信息-") && strings.HasSuffix(top, ".zip") {
+	if path == top && report.IsReportZip(top) {
 		r.LogsBytes += n
 		return
 	}

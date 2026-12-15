@@ -114,24 +114,54 @@ func TestNextLaunchArgsRules(t *testing.T) {
 			t.Errorf("two features in one argument at %d: %q", j, got)
 		}
 	}
-}
-
-// TestNextGPU: hardware rendering is host; software rendering was not
-// verified on the new engine and is refused, not guessed.
-func TestNextGPU(t *testing.T) {
-	for _, mode := range []string{"host", "HOST", " host "} {
-		if got, err := nextGPU(mode); err != nil || got != "host" {
-			t.Errorf("nextGPU(%q) = %q, %v", mode, got, err)
+	// software rendering reaches the launcher as exactly one -gpu software.
+	got = args(6144, launchOptions{gpuMode: "software"})
+	var gpuAt []int
+	for j, a := range got {
+		if a == "-gpu" {
+			gpuAt = append(gpuAt, j)
 		}
 	}
-	for _, mode := range []string{"", "auto", "swiftshader_indirect", "angle_indirect", "guest", "off"} {
-		got, err := nextGPU(mode)
-		if err == nil || got != "" {
-			t.Errorf("nextGPU(%q) = %q, %v; want a clear refusal", mode, got, err)
+	if len(gpuAt) != 1 || gpuAt[0]+1 >= len(got) || got[gpuAt[0]+1] != "software" {
+		t.Errorf("software rendering: %q", got)
+	}
+}
+
+// TestNextGPU: hardware rendering is host, software rendering is software;
+// auto and everything else is refused, not guessed.
+func TestNextGPU(t *testing.T) {
+	for _, c := range []struct {
+		mode string
+		want string // "" is a refusal
+	}{
+		{"host", "host"},
+		{"HOST", "host"},
+		{" host ", "host"},
+		{"software", "software"},
+		{"Software", "software"},
+		{"", ""},
+		{"swiftshader", ""},
+		{"swiftshader_indirect", ""},
+		{" SWIFTSHADER_INDIRECT ", ""},
+		{"auto", ""},
+		{"angle_indirect", ""},
+		{"guest", ""},
+		{"off", ""},
+		{"vulkan", ""},
+	} {
+		got, err := nextGPU(c.mode)
+		if c.want != "" {
+			if err != nil || got != c.want {
+				t.Errorf("nextGPU(%q) = %q, %v; want %q", c.mode, got, err, c.want)
+			}
 			continue
 		}
-		if !strings.Contains(err.Error(), "只支持硬件渲染") {
-			t.Errorf("nextGPU(%q): %v", mode, err)
+		if err == nil || got != "" {
+			t.Errorf("nextGPU(%q) = %q, %v; want a clear refusal", c.mode, got, err)
+			continue
+		}
+		if !strings.Contains(err.Error(), "只支持硬件渲染") || !strings.Contains(err.Error(), "软件渲染") {
+			t.Errorf("nextGPU(%q): %v", c.mode, err)
 		}
 	}
 }

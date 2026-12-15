@@ -1,4 +1,4 @@
-//go:build darwin && cgo
+//go:build (darwin && cgo) || (linux && amd64)
 
 package adb
 
@@ -18,17 +18,7 @@ import (
 
 const OwnershipSupported = true
 
-// EmulatorDiscoveryDir follows the pinned core's ConfigDirs.cpp: HOME's cache
-// directory, or the emulator user directory when HOME is empty. TMPDIR and
-// ANDROID_USER_HOME do not select the discovery directory on Darwin.
 func EmulatorDiscoveryDir() string { return emulatorDiscoveryDir(os.Getenv) }
-
-func emulatorDiscoveryDir(getenv func(string) string) string {
-	if home := getenv("HOME"); home != "" {
-		return filepath.Join(home, "Library", "Caches", "TemporaryItems", "avd", "running")
-	}
-	return filepath.Join(emulatorUserDir(getenv), "avd", "running")
-}
 
 func emulatorUserDir(getenv func(string) string) string {
 	if home := getenv("ANDROID_EMULATOR_HOME"); home != "" {
@@ -194,6 +184,9 @@ func QemuBelongsTo(r *root.Root, p host.Process, i int) bool {
 	}
 	env, ok := processEnvironment(p)
 	if !ok {
+		return false
+	}
+	if platform.Linux() && (!samePath(env["ANDROID_SDK_ROOT"], r.RuntimeSDK()) || env["ANDROID_AVD_HOME"] == "") {
 		return false
 	}
 	if home := env["ANDROID_AVD_HOME"]; home != "" && !samePath(home, r.AvdHome()) {

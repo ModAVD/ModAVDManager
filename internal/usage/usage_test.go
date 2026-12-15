@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"modavd/internal/errs"
@@ -36,7 +37,7 @@ func TestBreakdown(t *testing.T) {
 		"sdk/emulator/emulator.exe", "sdk/system-images/system.img", "components/ime.apk", "guest-patches/x", "tools/modavd.exe", "ModAVD.exe",
 		"ModAVD.app/Contents/MacOS/ModAVD", "modavd", "sdk/.staging/platform-tools/adb.exe",
 		"logs/session", "ModAVD-问题信息-2026.zip", "downloads/file.part", ".update/download/item", "shader-cache/a",
-		"avd/mas_2.avd/missing",
+		"MoDaVd-问题信息-new.ZIP", "ModAVD-问题信息-dir.zip/file", "avd/mas_2.avd/missing",
 	} {
 		fixture(t, dir, rel)
 	}
@@ -50,8 +51,8 @@ func TestBreakdown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.TotalBytes != 24 || got.InstancesBytes != 7 || got.OtherBytes != 3 || got.ComponentsBytes != 8 ||
-		got.CacheBytes != 4 || got.LogsBytes != 2 || got.FreeBytes != nil || got.Unreadable != 1 || got.SkippedLinks != 0 {
+	if got.TotalBytes != 26 || got.InstancesBytes != 7 || got.OtherBytes != 4 || got.ComponentsBytes != 8 ||
+		got.CacheBytes != 4 || got.LogsBytes != 3 || got.FreeBytes != nil || got.Unreadable != 1 || got.SkippedLinks != 0 {
 		t.Fatalf("usage %+v", got)
 	}
 	want := Instance{Index: 2, TotalBytes: 6, DataBytes: 2, OverlayBytes: 2, OtherBytes: 2}
@@ -115,8 +116,8 @@ func TestLinksAndCancel(t *testing.T) {
 	fixture(t, outside, "not-in-root")
 	if err := os.Symlink(outside, filepath.Join(dir, "outside")); err == nil {
 		links++
-		if _, err := Scan(t.Context(), &root.Root{Dir: filepath.Join(dir, "outside")}); err == nil {
-			t.Fatal("linked root was followed")
+		if _, err := Scan(t.Context(), &root.Root{Dir: filepath.Join(dir, "outside")}); err == nil || !strings.Contains(err.Error(), "符号链接") {
+			t.Fatalf("linked root: %v", err)
 		}
 	} else {
 		t.Log(err)

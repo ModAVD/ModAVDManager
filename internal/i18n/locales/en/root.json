@@ -64,6 +64,7 @@
   "新引擎的自编标记读不出来或内容不对，这不是 ModAVD 自己编的新引擎，或者包不完整": "The new engine's self-built marker cannot be read or its content is wrong: this is not a new engine built by ModAVD, or the package is incomplete",
   "新引擎的自编标记和目录里的文件不一致，这不是 ModAVD 自己编的新引擎，或者包被改过": "The new engine's self-built marker does not match the files in the folder: this is not a new engine built by ModAVD, or the package was modified",
   "；另外缺少：%v": "; also missing: %v",
+  "请在 sdk 目录或 sdkRoot 指向的目录准备官方 Linux x64 Emulator 37.3.10、platform-tools 和 Android 34 Google APIs x86_64 系统镜像": "Install the official Linux x64 Emulator 37.3.10, platform-tools and the Android 34 Google APIs x86_64 system image in sdk or sdkRoot",
   "系统镜像（Android 14 或 Android 17）": "System image (Android 14 or Android 17)",
   "在管理器里点「补全组件」并选一种系统镜像，或运行 tools\\modavd.exe components fetch（Android 14，约 1.5 GB）或 tools\\modavd.exe components fetch --engine next（Android 17，约 2 GB）；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后从官方渠道下载 adb 和所选的系统镜像（中断了再运行会接着下），完成后再检查一次": "In the manager click Fetch components and pick a system image, or run tools\\modavd.exe components fetch (Android 14, about 1.5 GB) or tools\\modavd.exe components fetch --engine next (Android 17, about 2 GB). It first shows the Android Software Development Kit License Agreement; enter y to accept, then it downloads adb and the chosen system image from the official source (run it again after an interruption to resume), and checks once more when done",
   "Google Play 商店（取自 Android 17 Google Play x86_64 镜像）": "Google Play Store (from the Android 17 Google Play x86_64 image)"

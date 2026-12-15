@@ -43,7 +43,7 @@ export function onJob(job) {
   const prev = S.jobs.get(job.id);
   const sameProgressScale = job.kind !== 'update' || prev?.progress?.step === job.progress?.step;
   if (prev && job.state === 'running' && (prev.state !== 'running' ||
-      (sameProgressScale && prev.progress && job.progress && job.progress.done < prev.progress.done))) return;
+      (prev.progress && (!job.progress || (sameProgressScale && job.progress.done < prev.progress.done))))) return;
   S.jobs.set(job.id, job);
   // components were just installed: 组件 and its chip in the top bar read the root again (the server dropped its cached check)
   if (job.kind === 'components' && job.state === 'done' && prev && prev.state === 'running') runCheck(true);

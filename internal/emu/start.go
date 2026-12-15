@@ -662,7 +662,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			}
 		}
 		var early func() bool
-		if mode == setupLaunched && m.initialized(i) && inst.Engine != engine.Next {
+		if spec, _ := engine.For(inst.Engine); mode == setupLaunched && m.initialized(i) && spec.Features.GuestLibPatches {
 			early = func() bool {
 				done, restarted := m.earlyGuestFixes(waitCtx, inst, settings, prog)
 				earlyRestarted = earlyRestarted || restarted

@@ -368,6 +368,12 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 	s.respondJob(w)(s.startInstanceJob(i, body.Launch))
 }
 
+// HeadlessHost reports whether the Linux manager has no display for either
+// the browser or the emulator. --no-window only suppresses opening the browser.
+func HeadlessHost() bool {
+	return root.CurrentPlatform().Linux() && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == ""
+}
+
 // startInstanceJob is the start job of instance i, with the app to open afterwards when launch is given (nil: none;
 // an empty name is a bad name like any other, not "none").
 func (s *server) startInstanceJob(i int, launch *string) (jobView, error) {
@@ -380,7 +386,8 @@ func (s *server) startInstanceJob(i int, launch *string) (jobView, error) {
 		target = &t
 	}
 	return s.startJob(kindStart, i, func(ctx context.Context, j *job, b backend) (any, error) {
-		res, err := b.Start(ctx, i, emu.StartOptions{Window: true, Progress: s.progressFn(j), Launch: target})
+		headless := HeadlessHost()
+		res, err := b.Start(ctx, i, emu.StartOptions{Window: !headless, Headless: headless, Progress: s.progressFn(j), Launch: target})
 		if err == nil {
 			// The boot's after-boot work has completed. Refresh the package snapshot without extending the start job.
 			s.saveProxyPackagesAsync(b, i, packagesWait)
@@ -429,6 +436,7 @@ func (s *server) handleStop(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if runtime.GOOS == "windows" {
+			s.setProgress(j, jobProgress{Step: "stop", Message: fmt.Sprintf("实例 %d 正在准备关机", i), Total: progressTotal})
 			// A cancellation before Stop takes the restart lock would release
 			// the very lock that should reject this request.
 			opt.BeforeShutdown = prepare

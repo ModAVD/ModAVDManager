@@ -1443,7 +1443,8 @@ func Delete(r *root.Root, i int) error {
 	}
 	err = deleteInstanceFiles(r, i)
 	l.Unlock()
-	if err == nil {
+	// On Linux unlinking a lock under a waiting writer creates two independent flocks.
+	if err == nil && !root.CurrentPlatform().Linux() {
 		// Best effort, and only once nobody holds it: a lock file another writer still has open cannot be deleted
 		// (that writer then finds no instance).
 		os.Remove(r.ConfigLockPath(i))

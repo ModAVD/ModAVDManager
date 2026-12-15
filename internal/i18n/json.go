@@ -41,7 +41,7 @@ func LocalizeJSON(lang string, data []byte) []byte {
 	if dec.Decode(&v) != nil {
 		return data
 	}
-	v = localizeValue(lang, v, false, false)
+	v = localizeValue(lang, v, false, plainValue)
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
@@ -94,7 +94,15 @@ func Localize(lang string, v any) any {
 	return cp.Elem().Interface()
 }
 
-func localizeValue(lang string, v any, text, listElem bool) any {
+type jsonScope uint8
+
+const (
+	plainValue jsonScope = iota
+	listElement
+	collectResult
+)
+
+func localizeValue(lang string, v any, text bool, scope jsonScope) any {
 	switch x := v.(type) {
 	case string:
 		if text {
@@ -103,25 +111,26 @@ func localizeValue(lang string, v any, text, listElem bool) any {
 		return x
 	case []any:
 		for i, e := range x {
-			x[i] = localizeValue(lang, e, text, false)
+			x[i] = localizeValue(lang, e, text, plainValue)
 		}
 		return x
 	case map[string]any:
-		// A problem report's summary is the contents of summary.txt. Only the
-		// separate privacy note and other UI messages follow the language.
-		_, hasZip := x["zip_path"]
-		_, hasPrivacyNote := x["privacy_note"]
 		for k, e := range x {
-			if machineKeys[k] || k == "summary" && hasZip && hasPrivacyNote {
+			// The collect-info job returns summary.txt verbatim.
+			if machineKeys[k] || k == "summary" && scope == collectResult {
 				continue
 			}
 			if arr, ok := e.([]any); ok && textLists[k] {
 				for i, el := range arr {
-					arr[i] = localizeValue(lang, el, false, true)
+					arr[i] = localizeValue(lang, el, false, listElement)
 				}
 				continue
 			}
-			x[k] = localizeValue(lang, e, isTextKey(k) || listElem && listTextKeys[k], false)
+			child := plainValue
+			if k == "result" && x["kind"] == "collect-info" {
+				child = collectResult
+			}
+			x[k] = localizeValue(lang, e, isTextKey(k) || scope == listElement && listTextKeys[k], child)
 		}
 		return x
 	}
