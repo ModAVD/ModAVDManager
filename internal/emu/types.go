@@ -202,7 +202,9 @@ type EngineCaps struct {
 	// Disk says which data disk tools the engine supports.
 	Disk EngineDiskCaps `json:"disk"`
 	// Keymap: this version's key mapping works with the engine (it targets the
-	// emulator's own window).
+	// emulator's own window). False for the new engine, whose window is the
+	// manager's window program: it stays false until that program supports key
+	// mapping (E20), then open it by what the window program reports.
 	Keymap bool `json:"keymap"`
 	// MemoryChoices and DefaultMemoryMB are the engine's memory steps.
 	MemoryChoices   []int `json:"memory_choices,omitempty"`

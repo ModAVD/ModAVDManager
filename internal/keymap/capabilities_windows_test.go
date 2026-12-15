@@ -219,3 +219,60 @@ func TestCapabilityReportThroughInstanceJunction(t *testing.T) {
 		t.Fatalf("test requires a missing document, got %v", err)
 	}
 }
+
+func TestNextKeymapProcess(t *testing.T) {
+	p := func(pid uint32, name string) host.Process {
+		return host.Process{PID: pid, Name: name, Created: uint64(pid)}
+	}
+	const avd = "mas_1"
+	windowExe := filepath.Join(`C:\root\sdk\emulator`, nextWindowProgram)
+	window := p(10, nextWindowProgram)
+	otherWindow := p(11, nextWindowProgram)
+	foreignInstallWindow := p(12, nextWindowProgram)
+	secondWindow := p(13, nextWindowProgram)
+	qemu := p(20, "qemu-system-x86_64.exe")
+	otherQemu := p(21, "qemu-system-x86_64.exe")
+	launcher := p(30, "emulator.exe")
+	noCreation := p(40, nextWindowProgram)
+	command := func(p host.Process) ([]string, error) {
+		switch p.PID {
+		case 11:
+			return []string{p.Name, "@mas_2", "-fishtank", "5556"}, nil
+		case 21:
+			return []string{p.Name, "-avd", "mas_2"}, nil
+		case 40:
+			return nil, errors.New("unavailable")
+		}
+		return []string{p.Name, "@" + avd, "-fishtank", "5554"}, nil
+	}
+	image := func(p host.Process) (string, error) {
+		if p.PID == 12 {
+			return filepath.Join(`C:\other\sdk\emulator`, nextWindowProgram), nil
+		}
+		return windowExe, nil
+	}
+	ownsQemu := func(p host.Process) bool { return p.PID == qemu.PID }
+	for _, tt := range []struct {
+		name      string
+		processes []host.Process
+		source    string
+		pid       uint32
+	}{
+		{"nothing running", nil, "offline", 0},
+		{"headless qemu only", []host.Process{qemu}, "unknown", 0},
+		{"own window", []host.Process{qemu, window}, "unknown", window.PID},
+		{"other instance's window", []host.Process{otherWindow}, "offline", 0},
+		{"other instance's qemu", []host.Process{otherQemu}, "offline", 0},
+		{"window of another installation", []host.Process{foreignInstallWindow}, "unknown", 0},
+		{"launcher only", []host.Process{launcher}, "unknown", 0},
+		{"unreadable window command line", []host.Process{noCreation}, "unknown", 0},
+		{"two windows of one instance", []host.Process{window, secondWindow}, "unknown", 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			process, source := findNextKeymapProcess(tt.processes, avd, command, image, windowExe, ownsQemu)
+			if process.PID != tt.pid || source != tt.source {
+				t.Fatalf("got pid %d %q, want pid %d %q", process.PID, source, tt.pid, tt.source)
+			}
+		})
+	}
+}

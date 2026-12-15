@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/root"
@@ -21,10 +22,18 @@ const (
 	capabilityLimit = 16 << 10
 	guestKeyV1      = "guestKey.v1"
 	guestKeyEscape  = "ESCAPE"
+	// nextWindowKeymapUnsupported: why a new-engine instance has no keymap
+	// capabilities. Its window is the manager's window program, which does not
+	// support key mapping yet (E20).
+	nextWindowKeymapUnsupported = "新引擎的窗口程序还不支持按键映射"
 )
 
 type Capabilities struct {
-	Source    string   `json:"source"`
+	Source string `json:"source"`
+	// Reason: why Source cannot offer anything, for a target that cannot report
+	// its capabilities yet (the new engine's window program). Omitted when there
+	// is nothing to explain, so the classic output does not change.
+	Reason    string   `json:"reason,omitempty"`
 	Protocol  int      `json:"protocol"`
 	Execute   []string `json:"execute"`
 	Edit      []string `json:"edit"`
@@ -72,6 +81,18 @@ func CapabilitiesFor(r *root.Root, index int) (Capabilities, error) {
 }
 
 func capabilitiesForProcess(r *root.Root, index int, p host.Process, source string) Capabilities {
+	// The new engine's window is the manager's window program, and that program
+	// does not write a capability report yet (E20). Nothing is known about its
+	// key mapping, so no qemu or launcher capabilities are read for it either:
+	// qemu is always headless there.
+	if kind, ok := engine.Of(r.InstanceMeta(index)); ok && kind == engine.Next {
+		if source == "live" {
+			source = "unknown"
+		}
+		c := capabilityRecord{}.result(source)
+		c.Reason = nextWindowKeymapUnsupported
+		return c
+	}
 	switch source {
 	case "offline":
 		target, err := r.PreviewLaunchRuntime()

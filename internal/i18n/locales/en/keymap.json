@@ -34,6 +34,7 @@
   "摇杆中心或半径无效": "Invalid joystick center or radius",
   "摇杆必须完整放在画面内": "The entire joystick must fit inside the display",
   "摇杆需要四个不同的普通键": "A joystick needs four distinct ordinary keys",
+  "新引擎的窗口程序还不支持按键映射": "The new engine's window program does not support key mapping yet",
   "方向键和摇杆必须成对设置": "A directional trigger and a joystick action must be used together",
   "方案名称重复": "Duplicate profile name",
   "时长必须是 1 到 10000 毫秒": "Duration must be between 1 and 10000 milliseconds",
