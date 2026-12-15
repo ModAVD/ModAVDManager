@@ -128,8 +128,8 @@ func TestUpdateDataDiskRefusedForNextEngine(t *testing.T) {
 	}
 }
 
-// TestBackgroundDiskStepsSkippedForNextEngine: every automatic disk step logs
-// one skip line and writes nothing for a new instance.
+// TestBackgroundDiskStepsSkippedForNextEngine: automatic disk changes log
+// one skip line and write nothing for a new instance.
 func TestBackgroundDiskStepsSkippedForNextEngine(t *testing.T) {
 	m, _ := opsTestManager(t)
 	rec := &logRecorder{}
@@ -164,17 +164,6 @@ func TestBackgroundDiskStepsSkippedForNextEngine(t *testing.T) {
 	m.setupDownloadDisk(ctx, i, instsettings.Defaults())
 	if !strings.Contains(said(), "新引擎第一版不支持下载盘") {
 		t.Fatalf("download disk: log %q", said())
-	}
-
-	in, err := avd.Get(m.Root, i)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m.setupLaunchPrefetch(ctx, in, instsettings.Defaults(), "")
-	cancel := m.startDataPrefetch(ctx, in, instsettings.Defaults())
-	cancel()
-	if s := said(); !strings.Contains(s, "新引擎第一版不支持启动预读") || !strings.Contains(s, "新引擎第一版不支持数据盘预读") {
-		t.Fatalf("prefetch: log %q", s)
 	}
 }
 

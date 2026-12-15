@@ -1060,7 +1060,7 @@ func TestDataPrefetchSwitch(t *testing.T) {
 }
 
 // TestTemplatePerEngine: a new-engine instance's template says the data disk
-// prefetch does not run for it and never names the classic data disk file; the
+// prefetch reads its own overlay and never names the classic data disk file; the
 // classic template keeps its own text.
 func TestTemplatePerEngine(t *testing.T) {
 	classic := string(Template(engine.Classic))
@@ -1071,8 +1071,8 @@ func TestTemplatePerEngine(t *testing.T) {
 	if strings.Contains(next, "userdata-qemu.img.qcow2") {
 		t.Errorf("new-engine template names the classic data disk")
 	}
-	if !strings.Contains(next, "新引擎第一版不做数据盘预读") {
-		t.Errorf("new-engine template does not say the prefetch does not run")
+	if !strings.Contains(next, "userdata.img.qcow2") {
+		t.Errorf("new-engine template does not name its own overlay")
 	}
 }
 
