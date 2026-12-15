@@ -114,9 +114,15 @@ func TestNextLaunchArgsRules(t *testing.T) {
 			t.Errorf("two features in one argument at %d: %q", j, got)
 		}
 	}
-	// software rendering reaches the launcher as -gpu software.
-	got = args(6144, launchOptions{gpuMode: "swiftshader_indirect"})
-	if at := slices.Index(got, "-gpu"); at < 0 || at+1 >= len(got) || got[at+1] != "software" {
+	// software rendering reaches the launcher as exactly one -gpu software.
+	got = args(6144, launchOptions{gpuMode: "software"})
+	var gpuAt []int
+	for j, a := range got {
+		if a == "-gpu" {
+			gpuAt = append(gpuAt, j)
+		}
+	}
+	if len(gpuAt) != 1 || gpuAt[0]+1 >= len(got) || got[gpuAt[0]+1] != "software" {
 		t.Errorf("software rendering: %q", got)
 	}
 }
@@ -133,10 +139,10 @@ func TestNextGPU(t *testing.T) {
 		{" host ", "host"},
 		{"software", "software"},
 		{"Software", "software"},
-		{"swiftshader", "software"},
-		{"swiftshader_indirect", "software"},
-		{" SWIFTSHADER_INDIRECT ", "software"},
 		{"", ""},
+		{"swiftshader", ""},
+		{"swiftshader_indirect", ""},
+		{" SWIFTSHADER_INDIRECT ", ""},
 		{"auto", ""},
 		{"angle_indirect", ""},
 		{"guest", ""},
