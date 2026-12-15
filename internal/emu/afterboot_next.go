@@ -81,6 +81,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	// unconfirmed mount is not proof that the alias is in effect: the result
 	// carries it to the start's own interception, which does not report the
 	// instance as ready (start.go).
+	m.quietNextKernelConsole(ctx, i)
 	linkerUnknown := m.EnsureLinkerAlias(ctx, inst) == linkerAliasUnknown
 	r.LinkerAliasUnknown = linkerUnknown
 	if linkerUnknown {
@@ -155,6 +156,21 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 		m.Log.Infof("ModAVD 实例 %d 初始化完成（新引擎，日志 %s）", i, logPath)
 	}
 	return m.afterBootNextHostIme(ctx, i, prog, r)
+}
+
+// nextKernelConsoleQuiet lowers the guest console log level to 3 once Android is up: the engine runs with
+// -show-kernel (launch_next.go), so everything the console prints lands in the emulator log. Up to here that is
+// the boot, which is what a guest dying before adb leaves; after it the API 37 image keeps printing (servicemanager
+// asks for a UWB service about once a second, about 0.8 KB/s, measured 12-15). Level 3 keeps only critical and
+// worse (a panic, an oops) and stopped the growth on a real instance.
+const nextKernelConsoleQuiet = `su 0 sh -c 'echo 3 > /proc/sys/kernel/printk'`
+
+// quietNextKernelConsole runs nextKernelConsoleQuiet on every boot (the setting does not survive a reboot). A
+// failure only costs log size, so it is logged and the boot goes on.
+func (m *Manager) quietNextKernelConsole(ctx context.Context, i int) {
+	if res := m.shell(ctx, i, nextKernelConsoleQuiet, 0); res.Code != 0 {
+		m.Log.Warnf("实例 %d 没能调低客体内核控制台的日志级别，模拟器日志会一直变大: %s", i, orText(tail(res.Out, 200), "无输出"))
+	}
 }
 
 // afterBootNextHostIme checks the host IME on every boot, a take-over included, as

@@ -64,6 +64,10 @@ func nextLaunchArgs(avdName string, console, memoryMB int, o launchOptions, qemu
 		"-no-metrics",
 		"-no-netsim",
 		"-no-window",
+		// The guest kernel console goes to the engine's stdout, which is the instance's emulator log. A guest that
+		// dies before adb (WHPX "Unexpected VP exit code 4" a few seconds into boot on a user's machine) leaves
+		// nothing else: the kernel logs the problem report and stop_record save are read through adb.
+		"-show-kernel",
 		// The screenshot shared memory: the new engine's console has no
 		// "screenrecord webrtc start", so the bundled capture library cannot ask
 		// for it on demand as it does on the classic engine. Always on; measured

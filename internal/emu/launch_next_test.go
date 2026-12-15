@@ -23,13 +23,13 @@ import (
 var (
 	nextGoldenDefault = []string{"-avd", "mas_3", "-no-snapshot", "-gpu", "host", "-ports", "20030,20031",
 		"-grpc", "20032", "-grpc-use-token",
-		"-memory", "6144", "-no-boot-anim", "-no-metrics", "-no-netsim", "-no-window", "-share-vid",
+		"-memory", "6144", "-no-boot-anim", "-no-metrics", "-no-netsim", "-no-window", "-show-kernel", "-share-vid",
 		"-feature", "-QuickbootFileBacked", "-feature", "VulkanBatchedDescriptorSetUpdate",
 		"-feature", "-WiFiPacketStream", "-feature", "-BluetoothEmulation", "-feature", "-Uwb",
 		"-renderer-features", nextRendererFeatures}
 	nextGoldenLowRAMNoSound = []string{"-avd", "mas_0", "-no-snapshot", "-gpu", "host", "-ports", "20000,20001",
 		"-grpc", "20002", "-grpc-use-token",
-		"-no-audio", "-memory", "3072", "-lowram", "-no-boot-anim", "-no-metrics", "-no-netsim", "-no-window", "-share-vid",
+		"-no-audio", "-memory", "3072", "-lowram", "-no-boot-anim", "-no-metrics", "-no-netsim", "-no-window", "-show-kernel", "-share-vid",
 		"-feature", "-QuickbootFileBacked", "-feature", "VulkanBatchedDescriptorSetUpdate",
 		"-feature", "-WiFiPacketStream", "-feature", "-BluetoothEmulation", "-feature", "-Uwb",
 		"-renderer-features", nextRendererFeatures}

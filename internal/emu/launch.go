@@ -544,8 +544,18 @@ func (m *Manager) emulatorEnv(k engine.Kind, i int, shaderCache string, extra ..
 	env = append(env, extra...)
 	// The new engine starts crashpad_handler.exe at every launch; crash reporting is off (as in the manual
 	// on-machine tests). The classic engine's environment is unchanged.
-	return append(env, "LOCALAPPDATA="+local, "ANDROID_TMP="+tmp, "ANDROID_EMU_ENABLE_CRASH_REPORTING=0"), nil
+	// LOGNAME and HOSTNAME: the engine appends " <user>@<host>" to the adb public key it writes into the guest's
+	// bootconfig, taking the first set of LOGNAME/USER/USERNAME and HOSTNAME/COMPUTERNAME. A user or computer name
+	// that is not ASCII is a non-printable byte to the kernel's bootconfig parser: the whole bootconfig is dropped,
+	// first-stage init finds no fstab and the kernel panics a second into boot (WHPX "Unexpected VP exit code 4",
+	// seen on a user's machine 12-15). The two Windows does not set themselves come first in the engine's lookup;
+	// the comment is only a label, adb authorizes by the key.
+	return append(env, "LOCALAPPDATA="+local, "ANDROID_TMP="+tmp, "ANDROID_EMU_ENABLE_CRASH_REPORTING=0",
+		"LOGNAME="+nextKeyLabel, "HOSTNAME="+nextKeyLabel), nil
 }
+
+// nextKeyLabel is the ASCII user and host name the new engine puts after the adb public key (see emulatorEnv).
+const nextKeyLabel = "modavd"
 
 // nextEngineEnvDirs are the per-root process directories of the new engine
 // (ENGINE-DESIGN §2.6, names for the maintainer to confirm): LOCALAPPDATA is
@@ -667,6 +677,11 @@ func (m *Manager) saveUserOrientation(i int, qemu host.Process, orientation stri
 
 // logTail is the last n non-empty lines of the emulator log joined by " | " (AUTO-MAS _log_tail), for the error when
 // emulator.exe exits before qemu shows up. Only the last 64 KiB are read.
+// kernelConsoleLine is a guest kernel console line ("[    1.234567] ..."), which the new engine's log has
+// (-show-kernel, launch_next.go). logTail leaves them out: the failure message keeps the engine's own lines, the
+// kernel's stay in the log and the problem report.
+var kernelConsoleLine = regexp.MustCompile(`^\s*\[\s*\d+\.\d+\]`)
+
 func logTail(path string, n int) string {
 	return logTailFrom(path, 0, n)
 }
@@ -701,7 +716,7 @@ func logTailFrom(path string, from int64, n int) string {
 	}
 	var lines []string
 	for _, line := range outputLines(strings.ToValidUTF8(string(b), "\uFFFD")) {
-		if strings.TrimSpace(line) != "" {
+		if strings.TrimSpace(line) != "" && !kernelConsoleLine.MatchString(line) {
 			lines = append(lines, line)
 		}
 	}

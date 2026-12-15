@@ -183,6 +183,35 @@ func TestEmulatorEnv(t *testing.T) {
 	}
 }
 
+// TestEmulatorEnvNextKeyLabel: the new engine labels the adb key it puts into the bootconfig with LOGNAME@HOSTNAME
+// (falling back to USERNAME@COMPUTERNAME). A non-ASCII name there makes the guest kernel drop the whole bootconfig
+// and panic, so the new engine always gets ASCII ones, whatever the user's names are; the classic engine's
+// environment is not touched.
+func TestEmulatorEnvNextKeyLabel(t *testing.T) {
+	dir := testutil.TempDir(t)
+	r, err := root.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("USERNAME", "联想")
+	t.Setenv("COMPUTERNAME", "拯救者")
+	t.Setenv("LOGNAME", "")
+	t.Setenv("HOSTNAME", "")
+	m := &Manager{Root: r, Log: logx.Nop(), ADB: adb.New(r, logx.Nop())}
+	env := mustEmulatorEnv(t, m, engine.Next, 2, r.ShaderCacheDir())
+	for _, key := range []string{"LOGNAME", "HOSTNAME"} {
+		if got, ok := lastEnv(env, key); !ok || got != nextKeyLabel {
+			t.Errorf("next %s = %q (%v), want %q", key, got, ok, nextKeyLabel)
+		}
+	}
+	classic := mustEmulatorEnv(t, m, engine.Classic, 2, r.ShaderCacheDir())
+	for _, key := range []string{"LOGNAME", "HOSTNAME"} {
+		if got, _ := lastEnv(classic, key); got == nextKeyLabel {
+			t.Errorf("classic %s = %q: the classic environment must stay as it was", key, got)
+		}
+	}
+}
+
 func TestLogTail(t *testing.T) {
 	dir := testutil.TempDir(t)
 	path := filepath.Join(dir, "mas_0-20261028-150405.log")
@@ -215,6 +244,17 @@ func TestLogTail(t *testing.T) {
 	}
 	if got := logTail(big, 2); got != "tail-a | tail-b" {
 		t.Errorf("big logTail = %q", got)
+	}
+
+	// guest kernel console lines (the new engine runs with -show-kernel) stay out of the failure message
+	kern := filepath.Join(dir, "kernel.log")
+	data = "WARNING | Ignoring request for interrupt vector 0\r\n\r\n[    1.296517] Kernel panic - not syncing\r\n\r\n" +
+		"[    1.310670] Kernel Offset: 0x35600000\r\n\r\nERROR   | WHPX: Unexpected VP exit code 4\r\n"
+	if err := os.WriteFile(kern, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := logTail(kern, 8); got != "WARNING | Ignoring request for interrupt vector 0 | ERROR   | WHPX: Unexpected VP exit code 4" {
+		t.Errorf("kernel logTail = %q", got)
 	}
 }
 
