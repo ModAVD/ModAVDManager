@@ -3,6 +3,7 @@ package emu
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -82,19 +83,29 @@ func nextLaunchArgs(avdName string, console, memoryMB int, o launchOptions, qemu
 	), nil
 }
 
+// nextSoftwareModes are the hw.gpu.mode values that mean software rendering:
+// the new engine's own "software", and the classic emulator's SwiftShader
+// names an instance's config.ini may hold. angle_indirect is not one of them
+// (it uses the host GPU when there is one), and neither are guest or off.
+var nextSoftwareModes = []string{"software", "swiftshader", "swiftshader_indirect"}
+
 // nextGPU maps config.ini's hw.gpu.mode to the new engine's -gpu value: hardware
-// rendering is "host". Software rendering was not verified on the new engine,
-// so every other setting is refused instead of guessed.
+// rendering is "host", software rendering is "software". auto is refused: it
+// may pick a renderer that has not been verified, so every other setting is
+// refused instead of guessed.
 func nextGPU(mode string) (string, error) {
-	switch strings.ToLower(strings.TrimSpace(mode)) {
-	case "host":
+	m := strings.ToLower(strings.TrimSpace(mode))
+	switch {
+	case m == "host":
 		return "host", nil
-	case "":
-		return "", errs.New(errs.Unsupported, "新引擎第一版只支持硬件渲染（hw.gpu.mode=host），这个实例没有设置 hw.gpu.mode").
-			WithAdvice("在实例设置里改用硬件渲染后再开机")
+	case slices.Contains(nextSoftwareModes, m):
+		return "software", nil
+	case m == "":
+		return "", errs.New(errs.Unsupported, "新引擎只支持硬件渲染（host）和软件渲染（software），这个实例没有设置 hw.gpu.mode").
+			WithAdvice("在实例设置里设置硬件渲染（host）或软件渲染（software）后再开机")
 	default:
-		return "", errs.Newf(errs.Unsupported, "新引擎第一版只支持硬件渲染（hw.gpu.mode=host），这个实例的渲染设置是 %q", mode).
-			WithAdvice("软件渲染在新引擎上还没有验证过；在实例设置里改用硬件渲染后再开机")
+		return "", errs.Newf(errs.Unsupported, "新引擎只支持硬件渲染（host）和软件渲染（software），这个实例的渲染设置是 %q", mode).
+			WithAdvice("在实例设置里改用硬件渲染或软件渲染后再开机")
 	}
 }
 

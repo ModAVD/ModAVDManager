@@ -114,24 +114,48 @@ func TestNextLaunchArgsRules(t *testing.T) {
 			t.Errorf("two features in one argument at %d: %q", j, got)
 		}
 	}
+	// software rendering reaches the launcher as -gpu software.
+	got = args(6144, launchOptions{gpuMode: "swiftshader_indirect"})
+	if at := slices.Index(got, "-gpu"); at < 0 || at+1 >= len(got) || got[at+1] != "software" {
+		t.Errorf("software rendering: %q", got)
+	}
 }
 
-// TestNextGPU: hardware rendering is host; software rendering was not
-// verified on the new engine and is refused, not guessed.
+// TestNextGPU: hardware rendering is host, software rendering is software;
+// auto and everything else is refused, not guessed.
 func TestNextGPU(t *testing.T) {
-	for _, mode := range []string{"host", "HOST", " host "} {
-		if got, err := nextGPU(mode); err != nil || got != "host" {
-			t.Errorf("nextGPU(%q) = %q, %v", mode, got, err)
-		}
-	}
-	for _, mode := range []string{"", "auto", "swiftshader_indirect", "angle_indirect", "guest", "off"} {
-		got, err := nextGPU(mode)
-		if err == nil || got != "" {
-			t.Errorf("nextGPU(%q) = %q, %v; want a clear refusal", mode, got, err)
+	for _, c := range []struct {
+		mode string
+		want string // "" is a refusal
+	}{
+		{"host", "host"},
+		{"HOST", "host"},
+		{" host ", "host"},
+		{"software", "software"},
+		{"Software", "software"},
+		{"swiftshader", "software"},
+		{"swiftshader_indirect", "software"},
+		{" SWIFTSHADER_INDIRECT ", "software"},
+		{"", ""},
+		{"auto", ""},
+		{"angle_indirect", ""},
+		{"guest", ""},
+		{"off", ""},
+		{"vulkan", ""},
+	} {
+		got, err := nextGPU(c.mode)
+		if c.want != "" {
+			if err != nil || got != c.want {
+				t.Errorf("nextGPU(%q) = %q, %v; want %q", c.mode, got, err, c.want)
+			}
 			continue
 		}
-		if !strings.Contains(err.Error(), "只支持硬件渲染") {
-			t.Errorf("nextGPU(%q): %v", mode, err)
+		if err == nil || got != "" {
+			t.Errorf("nextGPU(%q) = %q, %v; want a clear refusal", c.mode, got, err)
+			continue
+		}
+		if !strings.Contains(err.Error(), "只支持硬件渲染") || !strings.Contains(err.Error(), "软件渲染") {
+			t.Errorf("nextGPU(%q): %v", c.mode, err)
 		}
 	}
 }
