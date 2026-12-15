@@ -926,5 +926,14 @@
   "商店文件不全或版本过旧，请在「更多操作」里重新补全或移除": "Store files are incomplete or outdated. Use More actions to reinstall or remove the Store.",
   "从{who}移除 Google Play 商店及其更新，恢复系统自带的占位应用、Play 服务和 GSF。": "Remove Google Play Store and its updates from {who} and restore the built-in placeholder, Play services and GSF.",
   "给{who}装入 Android 17 Google Play 镜像的商店、Play 服务和 GSF，藏起占位应用，保留系统自带的合作伙伴设置。": "Install the Store, Play services and GSF from the Android 17 Google Play image on {who}. Hide the placeholder and keep the built-in Partner Setup.",
-  "同时补全 Android 17 Google Play 商店服务（约 2.2 GB，可选）": "Also fetch Android 17 Google Play Store services (about 2.2 GB, optional)"
+  "同时补全 Android 17 Google Play 商店服务（约 2.2 GB，可选）": "Also fetch Android 17 Google Play Store services (about 2.2 GB, optional)",
+  "后备盘": "Backing disk",
+  "否": "No",
+  "宿主占用": "Host usage",
+  "是": "Yes",
+  "稀疏文件": "Sparse file",
+  "详情": "Details",
+  "读不到数据盘的信息，请稍后重试": "Could not read the data disk information; try again later",
+  "读取中…": "Reading…",
+  "逻辑大小": "Logical size"
 }

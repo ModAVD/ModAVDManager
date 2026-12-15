@@ -557,6 +557,41 @@ export function openSettings(i, field) {
     });
   }
 
+  // The data disk details (GET /api/instances/{i}/disk) are read once, when 详情 is opened; the list poll never asks
+  // for them. Each row is shown only when the back end could read it (never a placeholder).
+  let diskInfo = null;
+  let diskLoading = false;
+  async function openDiskDetails() {
+    if (diskLoading || diskInfo) return;
+    diskLoading = true;
+    render();
+    try {
+      const info = await api.get(`/api/instances/${i}/disk`);
+      if (ctl.closed) return;
+      if (!info || info.index !== i) throw new Error(t('读不到数据盘的信息，请稍后重试'));
+      diskInfo = info;
+    } catch (e) {
+      if (!ctl.closed) showError(box, e);
+    } finally {
+      diskLoading = false;
+      if (!ctl.closed) render();
+    }
+  }
+  function diskDetailRows() {
+    if (!diskInfo) return [];
+    const rows = [];
+    const add = (info, prefix) => {
+      if (info.logical_bytes > 0) rows.push([prefix + t('逻辑大小'), fmtBytes(info.logical_bytes)]);
+      if (info.on_disk_bytes != null) rows.push([prefix + t('宿主占用'), fmtBytes(info.on_disk_bytes)]);
+      if (info.sparse != null) rows.push([prefix + t('稀疏文件'), info.sparse ? t('是') : t('否')]);
+    };
+    add(diskInfo, '');
+    if (diskInfo.backing) add(diskInfo.backing, t('后备盘') + ' · ');
+    return rows;
+  }
+  const diskAction = (inst) => (!can(inst, 'diskInfo') || diskInfo ? null
+    : btn('link-btn', diskLoading ? t('读取中…') : t('详情'), openDiskDetails, diskLoading ? { 'aria-disabled': 'true' } : null));
+
   let sig = '';
   const render = () => {
     const inst = instance(i);
@@ -566,8 +601,8 @@ export function openSettings(i, field) {
     runNote.hidden = !inst.running;
     attr(del, 'aria-disabled', inst.running || null);
     del.title = inst.running ? t('先关机才能删除') : '';
-    const rows = infoRows(inst);
-    const s = JSON.stringify(rows.map((r) => r.slice(0, 3)));
+    const rows = infoRows(inst, diskAction(inst), diskDetailRows());
+    const s = JSON.stringify(rows.map((r) => r.slice(0, 3))) + (diskLoading ? '…' : '');
     if (s === sig) return;
     sig = s;
     kv.replaceChildren(...rows.flatMap(([k, v, extra, act]) => [h('dt', { text: cap(k) }),
@@ -660,7 +695,7 @@ function bossKeyField(initial, onChange) {
   return { row: [label, ctl], value: () => value, changed: () => value !== initial };
 }
 
-function infoRows(inst) {
+function infoRows(inst, diskAction, diskRows = []) {
   const p = inst.ports || {};
   const cfg = inst.config || {};
   const shm = inst.screencap || {};
@@ -672,7 +707,8 @@ function infoRows(inst) {
     [t('序列号'), inst.serial, port ? t('私有 adb server {port} 上', { port }) : ''],
     [t('端口'), t('控制台 {console} · adb {adb} · gRPC {grpc}', { console: p.console, adb: p.adb, grpc: p.grpc })],
     [t('数据盘'), cfg.data_disk_mode === 'manual' ? t('{gb} GB（指定大小）', { gb: cfg.data_partition_gb }) : t('自动扩盘（{gb} GB）', { gb: cfg.data_partition_gb }),
-      inst.data_space && inst.data_space.host_bytes >= 0 ? t('电脑上实际占 {size}', { size: fmtBytes(inst.data_space.host_bytes) }) : ''],
+      inst.data_space && inst.data_space.host_bytes >= 0 ? t('电脑上实际占 {size}', { size: fmtBytes(inst.data_space.host_bytes) }) : '', diskAction],
+    ...diskRows,
     [t('显示'), cfg.width ? `${cfg.width}×${cfg.height} · ${cfg.dpi} dpi` : '—'],
     [t('渲染器'), inst.renderer || cap(inst.initialized ? t('未知') : t('首次开机后才知道')), inst.software_renderer ? t('软件渲染（没有可用的显卡驱动）') : ''],
     [t('截图共享内存'), shm.shm || '—', shm.shm ? (shm.shm_ready ? t('已就绪') : t('未就绪')) : ''],

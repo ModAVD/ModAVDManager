@@ -45,6 +45,9 @@ type backend interface {
 	Check(ctx context.Context, opt emu.CheckOptions) (*emu.CheckResult, error)
 	Shell(ctx context.Context, i int, command string, timeout time.Duration) (*emu.ShellResult, error)
 	InstallAPK(ctx context.Context, i int, apkPath string) (*emu.InstallResult, error)
+	// DiskInfo reports the data disk's sizes of one instance (the overlay and the new engine's backing), read on
+	// demand by the instance page; the list poll never calls it.
+	DiskInfo(ctx context.Context, i int) (*emu.DiskInfoResult, error)
 	// DiskCompact rewrites the data disk of a stopped instance.
 	DiskCompact(ctx context.Context, i int) (*emu.DiskCompactResult, error)
 	// PlayStore is `modavd playstore <i> <action>`; PlayStoreCheck what it refuses before touching the instance (no
