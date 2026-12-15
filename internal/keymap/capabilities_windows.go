@@ -17,18 +17,30 @@ import (
 // ships next to the classic engine (<sdk>\emulator), see emu.windowProgramDir.
 const nextWindowProgram = "fishtank.exe"
 
-func keymapProcess(r *root.Root, index int) (host.Process, string) {
+// systemKeymapSnapshot reads the live process table and binds the real
+// identity queries to it. The engine kind is not part of it: the entry reads
+// that once from the instance metadata.
+func systemKeymapSnapshot(r *root.Root, index int) keymapSnapshot {
 	processes, err := host.ListProcesses()
-	if err != nil {
-		return host.Process{}, "unknown"
+	return keymapSnapshot{
+		processes:   processes,
+		listErr:     err != nil,
+		command:     host.Process.CommandLine,
+		image:       host.Process.ImagePath,
+		nextQemu:    func(p host.Process) (bool, bool) { return adb.QemuNextOwnership(r, p, index) },
+		classicQemu: func(p host.Process) (bool, bool) { return adb.QemuInstanceOwnership(r, p, index) },
 	}
-	if kind, ok := engine.Of(r.InstanceMeta(index)); ok && kind == engine.Next {
-		return findNextKeymapProcess(processes, root.AvdName(index), host.Process.CommandLine,
-			func(p host.Process) (string, error) { return p.ImagePath() },
-			filepath.Join(r.RuntimeSDK(), "emulator", nextWindowProgram),
-			func(p host.Process) bool { return adb.QemuBelongsToNext(r, p, index) })
+}
+
+// findKeymapTarget selects the keymap target of instance index with the engine
+// kind the entry read once. The engine decides which finder runs; neither
+// finder is a fallback for the other.
+func findKeymapTarget(r *root.Root, index int, kind engine.Kind, s keymapSnapshot) (host.Process, string) {
+	if kind == engine.Next {
+		return findNextKeymapProcess(s.processes, root.AvdName(index), s.command, s.image,
+			filepath.Join(r.RuntimeSDK(), "emulator", nextWindowProgram), s.nextQemu)
 	}
-	return findKeymapProcess(processes, root.AvdName(index), host.Process.CommandLine, func(p host.Process) (bool, bool) { return adb.QemuInstanceOwnership(r, p, index) })
+	return findKeymapProcess(s.processes, root.AvdName(index), s.command, s.classicQemu)
 }
 
 func findKeymapProcess(processes []host.Process, avdName string, command func(host.Process) ([]string, error), ownership func(host.Process) (bool, bool)) (host.Process, string) {
@@ -90,13 +102,13 @@ func findKeymapProcess(processes []host.Process, avdName string, command func(ho
 // findNextKeymapProcess finds the keymap target of new-engine instance avdName:
 // its window program, nextWindowProgram started with @<avdName> from windowExe.
 // The engine's qemu is always headless and its launcher is not the window, so
-// neither is ever the target. ownsQemu tells whether a qemu is this instance's
-// (its runtime file). The window program does not write a capability report yet
-// (E20), so a found one is "unknown"; so is a running engine or one whose
-// processes cannot be read, and only an instance with nothing running is
-// "offline".
+// neither is ever the target. qemuOwnership tells whether a qemu is this
+// instance's (its runtime file) or confirmed to be another instance's. The
+// window program does not write a capability report yet (E20), so a found one
+// is "unknown"; so is a running engine or one whose processes cannot be read,
+// and only an instance with nothing running is "offline".
 func findNextKeymapProcess(processes []host.Process, avdName string, command func(host.Process) ([]string, error),
-	image func(host.Process) (string, error), windowExe string, ownsQemu func(host.Process) bool) (host.Process, string) {
+	image func(host.Process) (string, error), windowExe string, qemuOwnership func(host.Process) (ours, other bool)) (host.Process, string) {
 	var window host.Process
 	uncertain, running := false, false
 	for _, p := range processes {
@@ -107,8 +119,12 @@ func findNextKeymapProcess(processes []host.Process, avdName string, command fun
 				uncertain = true
 				continue
 			}
-			if ownsQemu(p) {
+			ours, other := qemuOwnership(p)
+			if ours {
 				running = true
+				continue
+			}
+			if other {
 				continue
 			}
 			args, err := command(p)
@@ -140,8 +156,18 @@ func findNextKeymapProcess(processes []host.Process, avdName string, command fun
 				continue
 			}
 			exe, err := image(p)
-			if err != nil || !sameWindowExe(exe, windowExe) {
+			if err != nil || exe == "" {
 				uncertain = true
+				continue
+			}
+			same, known := sameWindowExe(exe, windowExe)
+			if !known {
+				// Cannot tell whether it is this installation through a junction.
+				uncertain = true
+				continue
+			}
+			if !same {
+				// The window is confirmed to belong to another installation.
 				continue
 			}
 			if window.PID != 0 {
@@ -161,17 +187,21 @@ func findNextKeymapProcess(processes []host.Process, avdName string, command fun
 
 // sameWindowExe: a and b name the same executable. Compared case-insensitively
 // (Windows); when that fails, by file identity (the root may be reached through
-// a junction).
-func sameWindowExe(a, b string) bool {
+// a junction). known is false when an identity cannot be read, so the caller
+// stays uncertain instead of taking it for another installation.
+func sameWindowExe(a, b string) (same, known bool) {
 	if a == "" || b == "" {
-		return false
+		return false, false
 	}
 	if strings.EqualFold(filepath.Clean(a), filepath.Clean(b)) {
-		return true
+		return true, true
 	}
 	sa, errA := os.Stat(a)
 	sb, errB := os.Stat(b)
-	return errA == nil && errB == nil && os.SameFile(sa, sb)
+	if errA != nil || errB != nil {
+		return false, false
+	}
+	return os.SameFile(sa, sb), true
 }
 
 func liveWindowSupportsProtocol(p host.Process) bool {

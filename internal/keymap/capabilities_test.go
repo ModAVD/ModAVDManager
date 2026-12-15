@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"modavd/internal/engine"
 	"modavd/internal/host"
 )
 
@@ -112,13 +113,6 @@ func TestCapabilityReportIdentity(t *testing.T) {
 
 func TestNextEngineCapabilitiesReason(t *testing.T) {
 	r := keymapRoot(t)
-	setEngine := func(kind string) {
-		t.Helper()
-		if err := os.WriteFile(r.MetadataPath(), []byte(`{"instances":{"1":{"engine":"`+kind+`"}}}`), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	setEngine("next")
 	for _, tt := range []struct {
 		name, source, want string
 	}{
@@ -127,15 +121,14 @@ func TestNextEngineCapabilitiesReason(t *testing.T) {
 		{"offline", "offline", "offline"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			c := capabilitiesForProcess(r, 1, host.Process{PID: 10, Name: "fishtank.exe", Created: 10}, tt.source)
+			c := capabilitiesForProcess(r, 1, engine.Next, host.Process{PID: 10, Name: "fishtank.exe", Created: 10}, tt.source)
 			if c.Source != tt.want || c.Reason != nextWindowKeymapUnsupported ||
 				len(c.Execute) != 0 || len(c.Edit) != 0 || len(c.GuestKeys) != 0 {
 				t.Fatalf("capabilities = %+v", c)
 			}
 		})
 	}
-	setEngine("classic")
-	if c := capabilitiesForProcess(r, 1, host.Process{}, "offline"); c.Reason != "" {
+	if c := capabilitiesForProcess(r, 1, engine.Classic, host.Process{}, "offline"); c.Reason != "" {
 		t.Fatalf("classic capabilities gained a reason: %+v", c)
 	}
 }
