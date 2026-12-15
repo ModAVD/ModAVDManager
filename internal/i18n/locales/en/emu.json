@@ -653,6 +653,7 @@
   "实例 %d 没能打开应用 %s：%s": "Instance %d could not open app %s: %s",
   "实例 %d 没能登记到默认的 adb server（端口 %d），别的工具里可能看不到它: %v": "Instance %d: could not be registered with the default adb server (port %d); it may not show up in other tools: %v",
   "实例 %d 没能记下时区已设置，下次开机再设一次: %v": "Instance %d: could not record that the time zone was set; it is set again at the next start: %v",
+  "实例 %d 没能调低客体内核控制台的日志级别，模拟器日志会一直变大: %s": "Instance %d: could not lower the guest kernel console log level; the emulator log will keep growing: %s",
   "实例 %d 没装上应用安装器 InstallerX-Revived，下次开机再试: %v": "Instance %d: failed to install InstallerX-Revived, will retry on the next start: %v",
   "实例 %d 没装上执行桥，下次开机再试；日志见 logs 里的 modavd-bridge-%d-*.log": "Instance %d: the execution bridge was not installed, will retry at the next start; see modavd-bridge-%d-*.log in logs",
   "实例 %d 没记下「不装执行桥」，开机时还是会装: %v": "Instance %d: could not record \"do not install the execution bridge\"; it will still be installed at start: %v",
