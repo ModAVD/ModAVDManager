@@ -98,6 +98,13 @@ func findKeymapProcess(processes []host.Process, avdName string, command func(ho
 	return host.Process{}, "offline"
 }
 
+// nextLauncherExe is the new engine's launcher: <sdk>\emulator\engine-next\emulator.exe
+// (engine.Spec.Dir, .Launcher), not the classic <sdk>\emulator\emulator.exe.
+func nextLauncherExe(r *root.Root) string {
+	spec, _ := engine.For(engine.Next)
+	return filepath.Join(r.RuntimeSDK(), "emulator", spec.Dir, spec.Launcher)
+}
+
 // findNextKeymapProcess finds the keymap target of new-engine instance index of
 // root r: its window program, the fishtank.exe recorded in r's own
 // <avd>\.mas_<index>.window (windowrec), started with @mas_<index> from r's
@@ -109,13 +116,6 @@ func findKeymapProcess(processes []host.Process, avdName string, command func(ho
 // The window program does not write a capability report yet (E20), so a found
 // one is "unknown"; so is a running engine or one whose processes cannot be
 // read, and only an instance with nothing running is "offline".
-// nextLauncherExe is the new engine's launcher: <sdk>\emulator\engine-next\emulator.exe
-// (engine.Spec.Dir, .Launcher), not the classic <sdk>\emulator\emulator.exe.
-func nextLauncherExe(r *root.Root) string {
-	spec, _ := engine.For(engine.Next)
-	return filepath.Join(r.RuntimeSDK(), "emulator", spec.Dir, spec.Launcher)
-}
-
 func findNextKeymapProcess(r *root.Root, index int, processes []host.Process,
 	command func(host.Process) ([]string, error), image func(host.Process) (string, error),
 	qemuOwnership func(host.Process) (ours, other bool)) (host.Process, string) {
