@@ -16,7 +16,7 @@ import (
 )
 
 // The data prefetch (host.data_prefetch, ModAVD/ModAVD#525). With the host's file cache cold, what a boot reads from the
-// instance's data disk (userdata-qemu.img.qcow2) are small random reads, mostly in the first 2 GB of the file, each of
+// instance's data disk (classic: userdata-qemu.img.qcow2) are small random reads, mostly in the first 2 GB of the file, each of
 // them one disk latency (the basis is the read set of an xperf trace of a cold boot). So that qemu finds them in the
 // cache, a goroutine reads the first dataPrefetchLimit bytes of the file front to back, in big blocks, while qemu starts
 // and discards what it read: only the cache is wanted. The start does not wait for it, and nothing it meets fails the
@@ -34,9 +34,6 @@ const (
 	// it the prefetch is skipped.
 	dataPrefetchMinAvail uint64 = 4 << 30
 )
-
-// dataPrefetchFile is the file of inst the prefetch reads; the instance's own folder, as the disk code names it.
-func dataPrefetchFile(inst *avd.Instance) string { return filepath.Join(inst.Dir, userdataOverlay) }
 
 // prefetchFile reads the first min(size, limit) bytes of path front to back and throws them away. It returns how many it
 // read; an error (a missing file is fs.ErrNotExist) or ctx's cancellation ends it early, with the count so far. The file
@@ -86,7 +83,9 @@ func (m *Manager) startDataPrefetch(ctx context.Context, inst *avd.Instance, set
 		m.Log.Infof("实例 %d 数据盘预读: 已按 %s 关闭", i, settings.Origin(instsettings.KeyDataPrefetch))
 		return none
 	}
-	path := dataPrefetchFile(inst)
+	// Both engines keep boot writes in the top qcow2 layer. Never fall back to the sparse backing file.
+	spec, _ := engine.For(inst.Engine)
+	path := filepath.Join(inst.Dir, spec.DataDisk[len(spec.DataDisk)-1])
 	if _, err := os.Stat(path); err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			m.Log.Infof("实例 %d 数据盘预读: 跳过，读不到数据盘文件的信息: %v", i, err)

@@ -106,7 +106,11 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	i := inst.Index
 	if inst.Engine == engine.Next {
 		// The new engine's setup is its own, much smaller one (afterboot_next.go).
-		return m.afterBootNext(ctx, inst, mode, orientation, logPath, prog)
+		r, err := m.afterBootNext(ctx, inst, mode, orientation, logPath, prog)
+		if err == nil && ctx.Err() == nil {
+			m.setupLaunchPrefetch(ctx, inst, settings, prefetchPackage)
+		}
+		return r, err
 	}
 	ports := m.Root.Ports()
 	port := ports.Console(i)

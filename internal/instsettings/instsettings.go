@@ -229,8 +229,8 @@ var options = []option{
 			"front to back in the background to put it into the Windows file cache, so that a boot with a cold cache waits less " +
 			"for the disk (the gain with a cold cache has not been measured). Read-only, the file is not changed; skipped when less than 4 GB of memory is available (Windows only). " +
 			"Set false if the disk is too busy or memory too short during a boot.",
-		nextZh: "新引擎第一版不做数据盘预读，这一项对它不起作用（只在 Windows 上）。",
-		nextEn: "The new engine's first version does not prefetch the data disk; this switch does nothing for it (Windows only).",
+		nextZh: "新引擎开机时在后台顺序读取 userdata.img.qcow2 的前 2 GB，放进 Windows 文件缓存。可用内存不到 4 GB 时跳过。改成 false 可关闭。",
+		nextEn: "At startup, the new engine reads the first 2 GB of userdata.img.qcow2 sequentially into the Windows file cache in the background. Skipped when less than 4 GB of memory is available. Set false to disable.",
 		field:  func(s *Settings) any { return &s.DataPrefetch },
 	},
 	{

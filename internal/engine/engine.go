@@ -117,7 +117,7 @@ type Spec struct {
 	GuestArch   string
 
 	// Instance files.
-	DataDisk   []string // classic: the backing image and its qcow2 overlay
+	DataDisk   []string // backing image first, writable qcow2 overlay last
 	RunLockDir string   // classic: hardware-qemu.ini.lock
 	ConfigKeys map[string]string
 	// SharedOverlays are the instance's qcow2 overlays whose backing is the
@@ -191,10 +191,7 @@ const (
 	ScreenshotSharedMemory ScreenshotMode = "shm" // SHM_videmulator<console>
 )
 
-// DiskOps says which disk tools an engine supports. Prefetch is the data disk's
-// read-ahead at a start and the launch prefetch after boot (both read the data
-// disk file); the new engine's first version has none of them (ENGINE-DESIGN
-// §7.10).
+// DiskOps lists supported disk tools. Prefetch covers host disk read-ahead and guest app replay.
 type DiskOps struct{ Info, Compact, Trim, DownloadDisk, Grow, Prefetch bool }
 
 // Features are the optional integrations an engine supports.
@@ -274,7 +271,7 @@ func classic() Spec {
 }
 
 // next is the new engine (ENGINE-DESIGN §2.4). Its entry points are open on
-// hosts that can run it (Windows); the manager's data disk tools, bridge, Play
+// hosts that can run it (Windows); disk tools except prefetch, bridge, Play
 // Store and KernelSU are not supported in the first version.
 func next() Spec {
 	return Spec{
@@ -314,6 +311,7 @@ func next() Spec {
 		LowRAMBelow:     4096,
 		Window:          WindowManager,
 		Screenshot:      ScreenshotSharedMemory,
+		Disk:            DiskOps{Prefetch: true},
 		Features:        Features{Clone: true},
 	}
 }
