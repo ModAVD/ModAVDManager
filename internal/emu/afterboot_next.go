@@ -81,7 +81,6 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	// unconfirmed mount is not proof that the alias is in effect: the result
 	// carries it to the start's own interception, which does not report the
 	// instance as ready (start.go).
-	m.quietNextKernelConsole(ctx, i)
 	linkerUnknown := m.EnsureLinkerAlias(ctx, inst) == linkerAliasUnknown
 	r.LinkerAliasUnknown = linkerUnknown
 	if linkerUnknown {
@@ -163,12 +162,16 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 // the boot, which is what a guest dying before adb leaves; after it the API 37 image keeps printing (servicemanager
 // asks for a UWB service about once a second, about 0.8 KB/s, measured 12-15). Level 3 keeps only critical and
 // worse (a panic, an oops) and stopped the growth on a real instance.
+// nextKernelConsoleTimeout bounds quietNextKernelConsole (the command returns at once on a booted guest).
+var nextKernelConsoleTimeout = 5 * time.Second
+
 const nextKernelConsoleQuiet = `su 0 sh -c 'echo 3 > /proc/sys/kernel/printk'`
 
-// quietNextKernelConsole runs nextKernelConsoleQuiet on every boot (the setting does not survive a reboot). A
-// failure only costs log size, so it is logged and the boot goes on.
+// quietNextKernelConsole runs nextKernelConsoleQuiet on every boot (the setting does not survive a reboot), after the
+// required setup and with its own short limit: it only saves log size, so it never spends a create's time budget. A
+// failure or timeout is logged and the boot goes on.
 func (m *Manager) quietNextKernelConsole(ctx context.Context, i int) {
-	if res := m.shell(ctx, i, nextKernelConsoleQuiet, 0); res.Code != 0 {
+	if res := m.shell(ctx, i, nextKernelConsoleQuiet, nextKernelConsoleTimeout); res.Code != 0 {
 		m.Log.Warnf("实例 %d 没能调低客体内核控制台的日志级别，模拟器日志会一直变大: %s", i, orText(tail(res.Out, 200), "无输出"))
 	}
 }
@@ -182,6 +185,7 @@ func (m *Manager) afterBootNextHostIme(ctx context.Context, i int, prog *progres
 	if err := ctxErr(ctx); err != nil {
 		return r, err
 	}
+	m.quietNextKernelConsole(ctx, i)
 	r.HostIME = m.setupNextHostIme(ctx, i, prog)
 	prog.readyStep(readyStepTune)
 	return r, ctxErr(ctx)
