@@ -10,7 +10,7 @@ This page records the asynchronous contract of a trim request and how to run the
 
 | Entry point or signal | Meaning |
 | --- | --- |
-| `modavd disk <i> trim` succeeding, and `DiskTrimResult` | The manager confirmed that the instance has booted and that `vdc` announces discard support, and then `sm idle-maint run` over adb/su returned successfully. It does not wait for, or confirm, a successful FITRIM in the guest. The CLI keeps the wording "已触发磁盘回收" (disk reclaim triggered) |
+| `modavd disk <i> trim` succeeding, and `DiskTrimResult` | The manager confirmed that the instance has booted and that the data disk (`vdc` on classic, the device mounted at `/data` on next) announces discard support, and then `sm idle-maint run` over adb/su returned successfully. It does not wait for, or confirm, a successful FITRIM in the guest. The CLI keeps the wording "已触发磁盘回收" (disk reclaim triggered) |
 | The 2 minutes of `diskTrimTimeout`, the 30 seconds of `autoTrimTimeout` | Timeouts for the request round trip; they do not limit how long the background maintenance runs |
 | The seconds in the log of the automatic trim after boot | The host time around the `runIdleMaint` call, that is the adb/su request round trip, not how long the guest took to reclaim. `diskTrimAt` is still the time of the last automatic attempt |
 | MCP `trim_disk` succeeding | The same `DiskTrim` return, with no extra check of completion in the guest. `discard_max_bytes` is a declared capability, not the number of bytes reclaimed in this round |

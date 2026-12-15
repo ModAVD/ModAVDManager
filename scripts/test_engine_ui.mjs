@@ -215,7 +215,7 @@ async function createForm({ preview = false, engines, errors = [], report = ENGI
 }
 
 const NEXT = { kind: 'next', known: true, boot: false, resume: false, bridge: false, play_store: false, kernelsu: false,
-  guest_lib_patches: false, disk: { info: false, compact: false, trim: false, download_disk: false, grow: false },
+  guest_lib_patches: false, disk: { info: true, compact: true, trim: true, download_disk: false, grow: false },
   keymap: false, memory_choices: [3072, 4096, 6144], default_memory_mb: 6144 };
 const optionValues = (select) => select.childNodes.filter((x) => x.tagName === 'OPTION').map((x) => x.value);
 
@@ -556,7 +556,7 @@ test('preview off: even an engine value adds no mark', async () => {
 // ---- the menu: only what the engine can do (cards.js)
 
 const NEXT_CAPS = { known: true, clone: false, boot: false, resume: false, bridge: false, play_store: false, kernelsu: false,
-  guest_lib_patches: false, disk: { info: false, compact: false, trim: false, download_disk: false, grow: false }, keymap: false };
+  guest_lib_patches: false, disk: { info: true, compact: true, trim: true, download_disk: false, grow: false }, keymap: false };
 const UNKNOWN_CAPS = { known: false, clone: false, boot: false, resume: false, bridge: false, play_store: false, kernelsu: false,
   guest_lib_patches: false, disk: { info: false, compact: false, trim: false, download_disk: false, grow: false }, keymap: false };
 
@@ -569,9 +569,13 @@ async function menu(inst, { preview = true, caps } = {}) {
   return { ...m, items, labels, named: (label) => items.find((x) => x.label === label) };
 }
 
-test('the new engine menu leaves out the bridge, store, KernelSU, GLES, disk, keymap and clone items', async () => {
+test('the new engine menu offers offline compaction but no bridge, store, KernelSU, GLES, keymap or clone', async () => {
   const m = await menu({ status: 'offline', running: false, bridge: 'off' }, { caps: NEXT_CAPS });
-  for (const gone of ['恢复更新前的执行桥', '补全 Google Play 商店…', '启用 KernelSU（实验）…', '开启报告 GLES 3.2（实验）…', '整理磁盘', '按键映射…', '复制实例']) {
+  assert.equal(m.named('整理磁盘').disabled, false);
+  assert.match(m.named('整理磁盘').title, /回收/);
+  const online = await menu({ status: 'running', running: true }, { caps: NEXT_CAPS });
+  assert.equal(online.named('整理磁盘').disabled, true);
+  for (const gone of ['恢复更新前的执行桥', '补全 Google Play 商店…', '启用 KernelSU（实验）…', '开启报告 GLES 3.2（实验）…', '按键映射…', '复制实例']) {
     assert.equal(m.labels.includes(gone), false, gone);
   }
   for (const kept of ['强制关机', '安装 APK…', '查看日志', '打开目录', '设置…', '按应用走代理…', '删除…']) {

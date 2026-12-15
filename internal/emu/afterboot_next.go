@@ -1,8 +1,6 @@
 package emu
 
-// The new engine's after-boot setup (B5). Its first version does only what was
-// verified on a real boot; every classic step is decided in the table of
-// ENGINE-DESIGN §3.3b. The uncertain ones are left out on purpose.
+// The new engine's own after-boot setup (B5, ENGINE-DESIGN §3.3b).
 
 import (
 	"context"
@@ -15,9 +13,8 @@ import (
 
 // afterBootNext is afterBoot for the new engine: on the first boot it disables
 // Bluetooth (its stack otherwise keeps a core busy) and records the instance as
-// initialized. Later boots have nothing to do. It never runs the classic steps:
-// no guest library patches, execution bridge, Play Store, KernelSU, disk work,
-// launcher, input method or tuning.
+// initialized. The caller runs the shared automatic trim after this setup,
+// including on subsequent boots.
 func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, logPath string, prog *progressor) (afterBootResult, error) {
 	var r afterBootResult
 	i := inst.Index

@@ -20,12 +20,12 @@ import (
 	"modavd/internal/win"
 )
 
-// TestAfterBootNextInit: the new engine's after-boot setup only disables
-// Bluetooth on the first boot and records the instance initialized; a later
-// boot does nothing. A failed step leaves it uninitialized for the next boot.
+// Bluetooth setup is once per instance. Automatic trim is due on both
+// the first and later launches, but never when merely adopting a boot.
 func TestAfterBootNextInit(t *testing.T) {
 	r, _ := portPlanRoot(t)
 	m := New(r, nil)
+	noQemuProcesses(t)
 	ctx := context.Background()
 	t.Setenv(engine.PreviewEnv, "1")
 	spec, ok := engine.For(engine.Next)
@@ -42,9 +42,12 @@ func TestAfterBootNextInit(t *testing.T) {
 	}
 	failBluetooth := false
 	var commands []string
-	m.ADB.Exec = func(_ context.Context, args []string, _, _ io.Writer) int {
+	m.ADB.Exec = func(_ context.Context, args []string, stdout, _ io.Writer) int {
 		cmd := strings.Join(args, " ")
 		commands = append(commands, cmd)
+		if args[len(args)-1] == "su 0 sh -c '"+nextDiscardProbe+"'" {
+			fmt.Fprintln(stdout, 4096)
+		}
 		if failBluetooth && strings.Contains(cmd, "svc bluetooth disable") {
 			return 1
 		}
@@ -58,9 +61,10 @@ func TestAfterBootNextInit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	mode := setupLaunched
 	run := func() {
 		t.Helper()
-		if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
+		if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), mode, "", time.Time{}, "", "", &progressor{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -81,11 +85,28 @@ func TestAfterBootNextInit(t *testing.T) {
 		t.Fatalf("guest commands = %q, want the Bluetooth disable", commands)
 	}
 
-	// A later boot does no setup again (the linker step runs on every boot,
+	// A later boot does not repeat Bluetooth setup (the linker step runs on every boot,
 	// covered by TestAfterBootNextLinkerAlias).
 	run()
 	if count("svc bluetooth disable") != 1 {
 		t.Errorf("the second boot ran the setup again: %q", commands)
+	}
+
+	if count("sm idle-maint run") != 1 || !r.InstanceMeta(i).Has(diskTrimAtKey) {
+		t.Fatalf("want one trim across two launches: %q", commands)
+	}
+	if err := m.writeDiskTrimAt(ctx, i, time.Now().Add(-autoTrimInterval).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	mode = setupAdopted
+	run()
+	if count("sm idle-maint run") != 1 {
+		t.Fatal("trimmed an adopted boot")
+	}
+	mode = setupLaunched
+	run()
+	if count("sm idle-maint run") != 2 {
+		t.Fatal("missed trim after the interval")
 	}
 
 	// A failed Bluetooth disable leaves it uninitialized, for the next boot.

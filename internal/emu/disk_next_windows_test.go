@@ -20,8 +20,9 @@ import (
 const nextDiskFakeEnv = "MODAVD_TEST_NEXT_DISK"
 
 type nextDiskFakeRequest struct {
-	Allocated int64
-	Log       string
+	Allocated   int64
+	Log         string
+	CompactCase string
 }
 
 // The copy of this test binary at <sdk>\emulator\qemu-img.exe answers check
@@ -49,6 +50,9 @@ func nextDiskFakeChild(path string) int {
 		}
 		fmt.Fprintln(f, strings.Join(os.Args[1:], " "))
 		f.Close()
+	}
+	if req.CompactCase != "" {
+		return nextCompactChild(req.CompactCase, os.Args[1:])
 	}
 	switch os.Args[1] {
 	case "check":

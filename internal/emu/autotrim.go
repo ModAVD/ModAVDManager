@@ -98,12 +98,16 @@ func (m *Manager) tryAutoTrim(ctx context.Context, i int, afterBridge bool) {
 			return
 		}
 	}
-	maxBytes, ok := m.probeDiscardMax(ctx, i, autoTrimProbeTimeout)
+	maxBytes, ok := m.probeDiscardMax(ctx, i, in.Engine, autoTrimProbeTimeout)
 	if ctx.Err() != nil {
 		return
 	}
 	if !ok || maxBytes <= 0 {
-		m.Log.Debugf("实例 %d 数据盘没有 discard（旧版模拟器），不自动回收磁盘空间", i)
+		if in.Engine == engine.Next {
+			m.Log.Debugf("实例 %d 的 /data 未报告可用的 discard，跳过自动回收", i)
+		} else {
+			m.Log.Debugf("实例 %d 数据盘没有 discard（旧版模拟器），不自动回收磁盘空间", i)
+		}
 		return
 	}
 	started := time.Now()

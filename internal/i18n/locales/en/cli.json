@@ -486,7 +486,7 @@
   "确认清理 KernelSU 客体数据": "Confirm cleaning KernelSU guest data",
   "确认源和目标使用美式 QWERTY 键盘布局": "Confirm that the source and target use the US-QWERTY keyboard layout",
   "磁盘剩余空间 %s\n": "Free disk space %s\n",
-  "磁盘回收：触发回收或整理把客体已删文件占的空间还给宿主；看数据盘大小": "Disk reclaim: trigger a reclaim or compaction to give the space of files deleted in the guest back to the host; view the data disk size",
+  "经典和新引擎均可查看数据盘占用、开机后触发回收、关机后整理": "Both engines can report disk usage, trigger reclaim after boot and compact after shutdown",
   "私有 adb server（端口 %d）：%s\n": "Private adb server (port %d): %s\n",
   "私有 adb 用不了，已从控制台结束（没能先 sync）": "Private adb is unusable; ended from the console (could not sync first)",
   "秒": "seconds",

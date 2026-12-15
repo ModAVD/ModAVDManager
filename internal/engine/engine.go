@@ -176,8 +176,7 @@ const (
 
 // DiskOps says which disk tools an engine supports. Prefetch is the data disk's
 // read-ahead at a start and the launch prefetch after boot (both read the data
-// disk file); the new engine's first version has none of them (ENGINE-DESIGN
-// §7.10).
+// disk file).
 type DiskOps struct{ Info, Compact, Trim, DownloadDisk, Grow, Prefetch bool }
 
 // Features are the optional integrations an engine supports.
@@ -280,9 +279,8 @@ func next() Spec {
 		LowRAMBelow:     4096,
 		Window:          WindowManager,
 		Screenshot:      ScreenshotSharedMemory,
-		// Disk info reads the engine's own files and never writes them (E1);
-		// compact, trim, download disk and growing stay off.
-		Disk:     DiskOps{Info: true},
+		// The new engine owns the disk size and layout. No grow, download disk or prefetch.
+		Disk:     DiskOps{Info: true, Compact: true, Trim: true},
 		Features: Features{PreviewOnly: true},
 	}
 }

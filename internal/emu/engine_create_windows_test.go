@@ -82,8 +82,8 @@ func TestCreateNextRunsSetup(t *testing.T) {
 		t.Errorf("engine key = %q", v)
 	}
 	if c := info.EngineCaps; c == nil || !c.Known || c.Bridge || c.PlayStore || c.KernelSU || c.GuestLibPatches ||
-		c.Disk.Compact || c.Disk.Grow || c.Keymap {
-		t.Errorf("engine caps = %+v, want the new engine's (no optional feature)", c)
+		!c.Disk.Compact || !c.Disk.Trim || c.Disk.DownloadDisk || c.Disk.Grow || c.Keymap {
+		t.Errorf("engine caps = %+v, want the new engine's", c)
 	}
 	entries, err := os.ReadDir(info.Path)
 	if err != nil {

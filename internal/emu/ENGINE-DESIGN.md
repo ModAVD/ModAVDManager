@@ -746,7 +746,9 @@ func opsFor(k engine.Kind) engineOps
 
 **已定：全关**（做法 B）：compact/trim/download disk/info 之外，连自动扩盘、`set --data-gb`、预取、自动 trim 一起关。第一版不去碰新盘的格式；用户要改大小就重建实例，以后按新引擎的磁盘格式再开。
 
-**第一版之后（E1）**：只开了 `info`。它按 `Spec.DataDisk` 读引擎自己的 `userdata.img.qcow2`，报告逻辑大小、宿主占用、稀疏属性，并单独报告稀疏的 `userdata.img`；只读不写，`qemu-img check` 也在关机且拿到启动锁时才跑。compact/trim/下载盘/扩盘/预取仍然关着。
+**第一版之后（E1）**：只开了 `info`。它按 `Spec.DataDisk` 读引擎自己的 `userdata.img.qcow2`，报告逻辑大小、宿主占用、稀疏属性，并单独报告稀疏的 `userdata.img`；只读不写，`qemu-img check` 也在关机且拿到启动锁时才跑。当时还没开放整理、回收、下载盘、扩盘和预取。
+
+**E8、E9** 开放关机整理、开机后手动和自动回收。整理沿用经典引擎的检查和替换流程，新引擎还要求原盘和临时盘都用相对名 `userdata.img`、格式 raw。替换前用 `qemu-img info --backing-chain` 核对临时盘。回收按 `/data` 的挂载设备检查 discard，沿用 [trim 的异步契约](TRIM.md)。下载盘、扩盘和预取仍然关闭。
 
 ### 7.11 `Platform` 字段是立即删还是留别名
 

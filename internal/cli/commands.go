@@ -428,7 +428,7 @@ func init() {
 			run:   runGLES32, human: humanOf(formatGLES32), exit: exitGLES32,
 		},
 		{
-			name: "disk", args: "<i> trim|info|compact", summary: "磁盘回收：触发回收或整理把客体已删文件占的空间还给宿主；看数据盘大小",
+			name: "disk", args: "<i> trim|info|compact", summary: "经典和新引擎均可查看数据盘占用、开机后触发回收、关机后整理",
 			details: "trim：在客体的数据盘（/data）上触发一次回收（FITRIM，经 vold 空闲维护），" +
 				"让模拟器释放已删除文件在数据盘镜像里占着的空间。实例要开着并已开机完成；" +
 				"命令成功只表示已触发，不等待客体回收完成，也不确认回收成功。" +
