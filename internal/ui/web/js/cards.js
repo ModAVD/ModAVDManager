@@ -411,7 +411,7 @@ function updateCard(c, inst) {
   attr(c.screen, 'aria-label', failure ? [pt, t('查看详情')].join(' · ') : live ? t('打开「{name}」的画面', { name }) : mode[0] === 'blocked' ? t('打开组件')
     : mode[0] === 'start' || mode[0] === 'resume' ? [mode[1], why].filter(Boolean).join(' · ') : null);
   // the card view hides the power button: what its hover text says (why a start is not possible, the first start's setup) is the screen's
-  c.screen.title = failure ? failTip : why || ((mode[0] === 'start' || mode[0] === 'blocked') ? [mode[0] === 'blocked' && bootGateHint(gate), first && FIRST_START].filter(Boolean).join('\n') || null : null);
+  attr(c.screen, 'title', failure ? failTip : why || ((mode[0] === 'start' || mode[0] === 'blocked') ? [mode[0] === 'blocked' && bootGateHint(gate), first && FIRST_START].filter(Boolean).join('\n') || null : null));
   if (live && v.key !== 'stopping' && !c.url) tick();
 }
 
