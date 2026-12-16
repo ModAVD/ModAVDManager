@@ -11,7 +11,6 @@
   "%s 读不了，这次全按 auto: %v": "Cannot read %s, using auto for everything this start: %v",
   "%s 用了内联表或根级点号键，这种写法不自动补说明；如需自动补说明，请改用 [guest] 这样的分段写法": "%s uses an inline table or a top-level dotted key. Comments are not added automatically in this format. Use sections such as [guest] to enable automatic comments.",
   "%s 里加上新开关的说明会改变读出来的设置，这次没加": "%s: adding the missing switches would change the settings read from it, so nothing was added",
-  "ARM 转译层的二级翻译表改成按 4 字节对齐的地址索引，表缩到四分之一，每个跑 ARM 代码的游戏进程少占约 90–230 MB 内存（只对 x86_64 实例）。游戏崩溃、卡住、算错，或者怀疑和它有关时改成 false。": null,
   "auto 是跟随这一版 ModAVD 的推荐，括号里是它现在是什么；固定为 … 是用户写死的值。": "auto follows what this version of ModAVD recommends, shown in brackets; pinned to … is a value the person set.",
   "auto 现在是：%s。想固定就写 %s。": null,
   "auto 现在是：%s。想固定就写 true 或 false。": null,
@@ -46,5 +45,6 @@
   "这些游戏（写包名）打开 ARM 转译层的直接链接：优化过的代码块之间直接跳转，少一次查表，进游戏以后每帧少用一些 CPU。只加验证过的游戏；写进去的游戏卡死、闪退就把它删掉。改了要下次开机才生效。实例要带执行桥（默认带）。": null,
   "阴阳师（7 个渠道包）、如鸢国服": "Onmyoji (7 channel packages), Ruyuan China server",
   "（是不是要写在 [%v] 下面？）": " (did you mean to put it under [%v]?)",
-  "新引擎 Google Play 镜像开机加载 KernelSU，允许 adb shell 使用 root，默认不给应用。改成 off 可用原版系统，跳过需要 root 的开机步骤。": "Load KernelSU on the next engine's Google Play image. The adb shell gets root access. Apps get none by default. Set off to boot the stock system and skip steps that require root."
+  "新引擎 Google Play 镜像开机加载 KernelSU，允许 adb shell 使用 root，默认不给应用。改成 off 可用原版系统，跳过需要 root 的开机步骤。": "Load KernelSU on the next engine's Google Play image. The adb shell gets root access. Apps get none by default. Set off to boot the stock system and skip steps that require root.",
+  "把 x86_64 实例的 ARM 二级翻译表缩到四分之一。经典引擎每个游戏进程实测少占约 90–230 MB；新引擎需要 KernelSU，更新模块后下次冷启动生效。游戏崩溃、卡住或算错时可改成 false。": null
 }
