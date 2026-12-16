@@ -18,6 +18,15 @@ func nextQemuCommand(rootDir string) string {
 		`-drive file=` + filepath.Join(rootDir, root.AvdDir, "mas_7.avd", "userdata.img")
 }
 
+// needNextEngine skips a test where there is no new engine (it exists on Windows x64 only for now): its
+// registration directory is not looked at on such a platform, so nothing here can be found.
+func needNextEngine(t *testing.T) {
+	t.Helper()
+	if _, ok := engine.For(engine.Next); !ok {
+		t.Skip("no new engine on this platform")
+	}
+}
+
 // nextRegistrationDir is where the new engine of a root writes pid_<pid>.ini.
 func nextRegistrationDir(c *collector) string {
 	return filepath.Join(c.root, "runtime", "next", "localappdata", "Temp", "avd", "running")
@@ -27,6 +36,7 @@ func nextRegistrationDir(c *collector) string {
 // no -avd), so it must be found, listed and collected - also when only that instance is
 // selected (-i), where an unnamed process used to be dropped without a line.
 func TestNextEngineQemuFoundByRegistration(t *testing.T) {
+	needNextEngine(t)
 	adb := startFakeAdb(t, liveAdbData("emulator-20070\tdevice\n", "emulator-20070"))
 	guardDials(t, adb.port())
 	c := liveOwnershipCollector(t, adb, []Process{
@@ -57,6 +67,7 @@ func TestNextEngineQemuFoundByRegistration(t *testing.T) {
 // With the command line unreadable, a matching registration is enough for the new
 // engine: it is collected directly, without the classic device-list fallback.
 func TestNextEngineUnreadableQemuClaimedByRegistration(t *testing.T) {
+	needNextEngine(t)
 	adb := startFakeAdb(t, liveAdbData("emulator-20070\tdevice\n", "emulator-20070"))
 	guardDials(t, adb.port())
 	c := liveOwnershipCollector(t, adb, []Process{
@@ -114,6 +125,7 @@ func TestNextEngineQemuWithoutRegistrationNotCollected(t *testing.T) {
 // A registration naming another root's instance directory excludes the process: the
 // new engine may only be claimed by a registration that points at this root.
 func TestNextEngineQemuRegistrationOfAnotherInstanceExcluded(t *testing.T) {
+	needNextEngine(t)
 	adb := startFakeAdb(t, liveAdbData("emulator-20070\tdevice\n", "emulator-20070"))
 	guardDials(t, adb.port())
 	other := testutil.TempDir(t)
@@ -137,6 +149,7 @@ func TestNextEngineQemuRegistrationOfAnotherInstanceExcluded(t *testing.T) {
 // An instance without a usable su skips the commands that want root (with one line, not
 // an error) and collects everything that does not need it.
 func TestNextEngineNoRootSkipsRootCommands(t *testing.T) {
+	needNextEngine(t)
 	data := liveAdbData("emulator-20070\tdevice\n", "emulator-20070")
 	s := data.Serials["emulator-20070"]
 	s.Shell["su 0 dmesg || dmesg"] = scenarioShell{Err: "dmesg: klogctl: Operation not permitted\n", Exit: intp(1)}

@@ -191,6 +191,7 @@ func TestDropboxCollectsWithoutRoot(t *testing.T) {
 
 // The new engine's instances are collected the same way (its registration directory instead of the classic one).
 func TestDropboxCollectsForNextEngine(t *testing.T) {
+	needNextEngine(t)
 	stamp := "2026-01-10 08:00:00"
 	shell := map[string]scenarioShell{
 		"dumpsys dropbox":           {Out: stamp + " data_app_crash (text, 10 bytes)\n"},
