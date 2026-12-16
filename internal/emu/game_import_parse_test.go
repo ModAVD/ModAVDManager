@@ -272,6 +272,14 @@ func TestImportSizeParsesTheTotal(t *testing.T) {
 	}
 }
 
+func TestUnsetSuIdentityArgs(t *testing.T) {
+	for _, id := range []suIdentity{{}, {ksu: true}, {groups: []int{9997}}, {groups: []int{9997}, ksu: true}} {
+		if got := id.args(); got != "" {
+			t.Errorf("unset identity %+v gave su arguments %q", id, got)
+		}
+	}
+}
+
 func TestAppIdentity(t *testing.T) {
 	for _, tc := range []struct {
 		name, out, want string

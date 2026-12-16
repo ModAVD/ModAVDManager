@@ -253,8 +253,11 @@ func (id suIdentity) withGroup(g int) suIdentity {
 	return id
 }
 
-// args is what follows "su " on the command line.
+// args is what follows "su " on the command line, or empty when no app identity was set.
 func (id suIdentity) args() string {
+	if !id.set() {
+		return ""
+	}
 	if id.ksu {
 		s := fmt.Sprintf("-g %d", id.uid)
 		for _, g := range id.groups {
