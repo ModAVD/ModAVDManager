@@ -1,2 +1,2 @@
-新引擎实例关机改由 Android 自己关，下次开机不用再回放数据盘日志。
-Android now handles shutdown on the new engine, so the next boot skips data disk journal replay.
+新引擎实例改由 Android 正常关机，减少下次开机需要回放数据盘日志的情况。
+Android now handles shutdown on the new engine, reducing the need to replay the data disk journal on the next boot.
