@@ -883,6 +883,12 @@ func removeCompactTmp(tmp string) error {
 // errs.Busy when the instance is running or a lock is held; errs.Unsupported for a
 // linked overlay, non-journaled volume, snapshots, a missing backing or too little free space.
 func (m *Manager) DiskCompact(ctx context.Context, i int) (*DiskCompactResult, error) {
+	return m.diskCompact(ctx, i, nil)
+}
+
+// diskCompact reports the conversion and verification milestones to a reclaim.
+// Keep standalone callers and the lifetime of the bound qemu-img process unchanged.
+func (m *Manager) diskCompact(ctx context.Context, i int, progress func(Progress)) (*DiskCompactResult, error) {
 	if err := requireLifecycle(); err != nil {
 		return nil, err
 	}
@@ -1015,8 +1021,10 @@ func (m *Manager) DiskCompact(ctx context.Context, i int) (*DiskCompactResult, e
 	// is read through the host cache: a qcow2 source with cache=none (-T none) fails on 2.12's file-win32 because the
 	// header read is not sector-aligned, and the cache only touches referenced clusters, not the holes (#2 P1-1).
 	budget := compactTimeout(hdr.VirtualSize, workAllocated, before, 3, 30*time.Minute)
+	stopProgress := watchCompact(tmp, workAllocated, progress)
 	so, se, code, err := m.runQemuImg(ctx, budget, "convert",
 		"-O", "qcow2", "-B", backingName, "-o", "backing_fmt="+info.BackingFilenameFmt, overlay, tmp)
+	stopProgress()
 	if err != nil {
 		_ = os.Remove(tmp)
 		return nil, err
@@ -1026,9 +1034,15 @@ func (m *Manager) DiskCompact(ctx context.Context, i int) (*DiskCompactResult, e
 		return nil, errs.Newf(errs.Internal, "qemu-img convert 失败（退出码 %d）: %s", code, qemuImgFail(so, se))
 	}
 
+	if progress != nil {
+		progress(Progress{Done: compactConverted, Total: progressTotal})
+	}
 	if err := m.verifyCompacted(ctx, overlay, tmp, spec); err != nil {
 		_ = os.Remove(tmp)
 		return nil, err
+	}
+	if progress != nil {
+		progress(Progress{Done: 980, Total: progressTotal})
 	}
 	// Flush the copy before measuring its host allocation.
 	if err := syncFile(tmp); err != nil {

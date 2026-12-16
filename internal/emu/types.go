@@ -397,6 +397,9 @@ type StartOptions struct {
 	nextRestarted   bool // one cold restart at most for first Play setup
 	// creating: create's own first boot (crud.go), which may boot an instance whose metadata says creating.
 	creating bool
+	// noAutoTrim: the caller trims itself after this boot (disk reclaim, reclaim.go), so the boot's
+	// automatic trim is left out (autotrim.go).
+	noAutoTrim bool
 	// bridgeMarker: Start wants the execution bridge on this instance, so a launch places its boot marker first.
 	bridgeMarker bool
 	// bridgePrep: the caller (Bridge) knows this launch installs the execution bridge, so it is headless even with
@@ -419,6 +422,8 @@ type Progress struct {
 	Message string // Chinese, for people
 	Done    int
 	Total   int
+	// StepPercent is the local percentage within a reclaim stage (CLI); Done/Total is the whole job.
+	StepPercent int `json:"-"`
 	// A game import's copy step (importProgress): the bytes of the current app moved and in all, the bytes per second
 	// now and the seconds left for the whole import. Speed and Remaining are 0 while they are not known: no
 	// remaining time is made up for a stage that moves no bytes or the first seconds of a transfer.

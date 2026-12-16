@@ -16,6 +16,7 @@ import * as panels from './panels.js';
 import { openPlayStore, openGSFID } from './playstore.js';
 import { openKernelSU, openKernelSUModules } from './kernelsu.js';
 import { openGLES32, GLES32_NOTE } from './gles32.js';
+import { openDiskReclaim } from './disk-reclaim.js';
 
 const cards = new Map();
 let grid;
@@ -105,7 +106,7 @@ export function viewState(inst) {
 
 const PILL = { online: [t('运行中'), 'ok'], starting: [t('开机中'), 'warn'], stopping: [t('关机中'), 'warn'], offline: [t('已关机'), 'idle'], error: [t('开机失败'), 'err'],
   creating: [t('新建中'), 'warn'], createfail: [t('新建失败'), 'err'] };
-const FAIL = { 'import-game': t('导入游戏失败'), start: t('开机失败'), stop: t('关机失败'), install: t('安装失败'), create: t('新建失败'), 'disk-compact': t('整理磁盘失败'), clone: t('复制实例失败'),
+const FAIL = { 'import-game': t('导入游戏失败'), start: t('开机失败'), stop: t('关机失败'), install: t('安装失败'), create: t('新建失败'), 'disk-compact': t('整理磁盘失败'), 'disk-reclaim': t('回收并整理磁盘失败'), clone: t('复制实例失败'),
   'playstore-install': t('补全 Google Play 商店失败'), 'playstore-uninstall': t('移除 Google Play 商店失败'),
   'ksu-install': t('启用 KernelSU 失败'), 'ksu-uninstall': t('移除 KernelSU 失败'),
   'ksu-module-install': t('导入 KernelSU 模块失败'), 'ksu-module-remove': t('移除 KernelSU 模块失败'),
@@ -359,7 +360,7 @@ function updateCard(c, inst) {
     c.hold = null;
   }
   const store = STORE_JOB[v.kind];
-  const busy = v.key === 'starting' || v.key === 'stopping' || v.key === 'creating' || v.kind === 'import-game' || v.kind === 'install' || v.kind === 'disk-compact' || v.kind === 'clone' || !!store;
+  const busy = v.key === 'starting' || v.key === 'stopping' || v.key === 'creating' || v.kind === 'import-game' || v.kind === 'install' || v.kind === 'disk-compact' || v.kind === 'disk-reclaim' || v.kind === 'clone' || !!store;
   c.el.classList.toggle('is-busy', busy);
   c.screen.classList.toggle('has-shot', live && v.key !== 'stopping' && !!c.url);
   c.screen.classList.toggle('busy', busy);
@@ -367,12 +368,15 @@ function updateCard(c, inst) {
   if (busy) {
     const p = v.job && v.job.progress;
     const msg = (p && stripInst(p.message)) || (store ? store[1] : v.key === 'stopping' ? t('正在关机…') : v.key === 'creating' ? t('正在新建：后台开机做初始化…') : v.kind === 'import-game' ? t('正在导入游戏…') : v.kind === 'install' ? t('正在安装 APK…')
-      : v.kind === 'disk-compact' ? t('正在整理磁盘…') : v.kind === 'clone' ? t('正在复制实例…') : t('正在开机…'));
-    setText(c.progMsg, msg);
-    setText(c.lmsg, msg);
+      : v.kind === 'disk-compact' ? t('正在整理磁盘…') : v.kind === 'disk-reclaim' ? t('正在回收并整理磁盘…') : v.kind === 'clone' ? t('正在复制实例…') : t('正在开机…'));
+    // A nested boot must never replace the whole reclaim bar. Before the first step it is at zero.
+    const reclaim = v.kind === 'disk-reclaim' ? (pct(p) ?? 0) : null;
+    const line = reclaim == null ? msg : Math.floor(reclaim + 1e-9) + '% · ' + msg;
+    setText(c.progMsg, line);
+    setText(c.lmsg, line);
     // the store's jobs report no percentage while they run (done 0 of 1000): an indeterminate bar, not a stuck 0%.
     // A start this page did not run (the CLI, AUTO-MAS): the bar that start published (boot_progress), as the boot screen shows it.
-    const own = store ? null : cp ?? pct(p);
+    const own = store ? null : reclaim ?? cp ?? pct(p);
     const n = own ?? (v.key === 'starting' && inst.boot_progress > 0 ? Math.min(inst.boot_progress, 999) / 10 : null);
     for (const [bar, fill] of [[c.progBar, c.progFill], [c.lbar, c.lfill]]) {
       bar.classList.toggle('indet', n == null);
@@ -496,10 +500,13 @@ function menuItems(c) {
     ...(can(inst, 'store') ? storeItems(inst, i, fresh || busy || !!v.kind) : []),
     ...(can(inst, 'kernelsu') ? ksuItems(inst, i, fresh || busy || !!v.kind) : []),
     can(inst, 'gles') && glesItem(inst, i, fresh || busy || !!v.kind),
-    // 整理 rewrites the data disk file, so the instance must be off.
-    can(inst, 'compact') && { label: t('整理磁盘'), icon: 'disk', disabled: inst.status !== 'offline' || !!v.kind,
-      hint: inst.status !== 'offline' ? t('关机后可用') : '',
-      title: engineCapsOf(inst)?.disk?.trim ? t('开机后会定期触发空间回收，关机后可整理数据盘') : '', run: () => A.diskCompact(i) },
+    // 整理 now does the whole reclaim: it may boot a stopped instance (and shut it down again) or shut a running
+    // one down and start it again, so both states are offered (disk-reclaim.js asks before shutting one down).
+    can(inst, 'compact') && { label: t('整理磁盘'), icon: 'disk',
+      disabled: !(inst.status === 'offline' || inst.status === 'online') || !!v.kind,
+      hint: inst.status === 'offline' || inst.status === 'online' ? '' : t('等它开完或关完'),
+      title: t('先回收已删除文件占的空间再整理；实例开着时先关机，做完按原来的方式开回来'),
+      run: () => openDiskReclaim(i) },
     // 复制 copies the whole instance (data disk included), so it must be off too
     can(inst, 'clone') && { label: t('复制实例'), icon: 'copy', disabled: inst.status !== 'offline' || fresh || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.clone(i) },
     { label: t('查看日志'), icon: 'file', run: () => openLogs(i) },

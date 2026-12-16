@@ -9,7 +9,7 @@ import { fold } from './fold.js';
 import { requiredComponents, optionalImages, fetchMode, IMAGE_CLASSIC_SIZE, IMAGE_NEXT_SIZE } from './images.js';
 import { openSettings } from './forms.js';
 import { openComponentFetch, activeJob, latestJob, progressText, createExportPanel, loadDiagnostics, storeBox, fillStoreBox, ksuBox, fillKSUBox } from './diagnostics.js';
-import { KIND, KIND_ICON, STATE, STATE_TONE, clock, dur, label, quoted, defaultName, parseTime, pct, stripInst, stopMethod, diskCompactText, gameImportText, playStoreText, ksuText, gles32Text } from './format.js';
+import { KIND, KIND_ICON, STATE, STATE_TONE, clock, dur, label, quoted, defaultName, parseTime, pct, stripInst, stopMethod, diskCompactText, diskReclaimText, gameImportText, playStoreText, ksuText, gles32Text } from './format.js';
 import * as A from './actions.js';
 
 // what to do about a failure: a plain line under its reason (no box, no icon: the same as in 组件)
@@ -618,20 +618,23 @@ function updateJob(r, j) {
   if (running) {
     const p = j.progress;
     // 补全 / 移除 Google Play 商店 report no percentage while they run (done 0 of 1000)
-    const n = j.kind === 'playstore-install' || j.kind === 'playstore-uninstall' || j.kind === 'bridge-restore' || j.kind.startsWith('gles32-') ? null : pct(p);
+    const n = j.kind === 'playstore-install' || j.kind === 'playstore-uninstall' || j.kind === 'bridge-restore' || j.kind.startsWith('gles32-') ? null
+      : j.kind === 'disk-reclaim' ? (pct(p) ?? 0) : pct(p);
     setText(r.msg, (p && stripInst(p.message)) || (j.kind === 'stop' ? t('正在关机…') : j.kind === 'install' ? t('正在安装…')
-      : j.kind === 'disk-compact' ? t('正在整理磁盘…') : j.kind === 'clone' ? t('正在复制实例…')
+      : j.kind === 'disk-compact' ? t('正在整理磁盘…') : j.kind === 'disk-reclaim' ? t('正在回收并整理磁盘…') : j.kind === 'clone' ? t('正在复制实例…')
       : j.kind === 'playstore-install' ? t('正在补全 Google Play 商店…') : j.kind === 'playstore-uninstall' ? t('正在移除 Google Play 商店…')
       : j.kind === 'gles32-on' ? t('正在开启报告 GLES 3.2…') : j.kind === 'gles32-off' ? t('正在关闭报告 GLES 3.2…')
       : j.kind === 'playstore-import' ? t('正在核对文件…') : t('进行中…')));
-    setText(r.pctEl, n == null ? '' : Math.round(n) + '%');
+    // Never advertise completion while the last stage is still running.
+    const whole = j.kind === 'disk-reclaim' ? Math.floor(n + 1e-9) : Math.round(n);
+    setText(r.pctEl, n == null ? '' : whole + '%');
     r.bar.classList.toggle('indet', n == null);
     r.fill.style.width = n == null ? '' : n.toFixed(1) + '%';
   }
   const cancelBackend = j.kind === 'import-game' || j.kind === 'components' || j.kind === 'collect-info' || j.kind === 'playstore-import';
-  r.acts.hidden = !(running && (j.kind === 'start' || j.kind === 'disk-compact' || j.kind === 'clone' || cancelBackend));
-  setText(r.cancel, j.kind === 'disk-compact' ? t('取消整理') : j.kind === 'clone' ? t('取消复制') : cancelBackend ? t('取消') : t('取消等待'));
-  r.cancelHint.hidden = j.kind === 'disk-compact' || j.kind === 'clone' || cancelBackend;
+  r.acts.hidden = !(running && (j.kind === 'start' || j.kind === 'disk-compact' || j.kind === 'disk-reclaim' || j.kind === 'clone' || cancelBackend));
+  setText(r.cancel, j.kind === 'disk-compact' || j.kind === 'disk-reclaim' ? t('取消整理') : j.kind === 'clone' ? t('取消复制') : cancelBackend ? t('取消') : t('取消等待'));
+  r.cancelHint.hidden = j.kind === 'disk-compact' || j.kind === 'disk-reclaim' || j.kind === 'clone' || cancelBackend;
 
   // 已取消: say why (stopped waiting, or a 关机 cut the boot short)
   const why = j.state === 'canceled' && j.error ? j.error.message || '' : '';
@@ -690,6 +693,7 @@ function resultText(j) {
     return r.output ? t('已装好 {name}（{output}）', { name, output: r.output.trim() }) : t('已装好 {name}', { name });
   }
   if (j.kind === 'disk-compact') return diskCompactText(r);
+  if (j.kind === 'disk-reclaim') return diskReclaimText(r);
   if (j.kind === 'import-game') return gameImportText(r);
   if (j.kind === 'clone') return r.instance ? t('已复制成{copy}', { copy: quoted(r.instance, r.instance.index) }) : '';
   if (j.kind === 'components') return t('组件补全完成。');

@@ -1013,6 +1013,39 @@ func formatDiskHuman(w io.Writer, data any) {
 		if r != nil {
 			formatDiskCompact(w, r)
 		}
+	case *emu.DiskReclaimResult:
+		if r != nil {
+			formatDiskReclaim(w, r)
+		}
+	}
+}
+
+// formatDiskReclaim: the compact outcome first, then how the trim wait and the
+// power state went.
+func formatDiskReclaim(w io.Writer, r *emu.DiskReclaimResult) {
+	if r.Compact != nil {
+		formatDiskCompact(w, r.Compact)
+	} else {
+		fmt.Fprintf(w, "实例 %d 还没整理磁盘\n", r.Index)
+	}
+	switch {
+	case r.ReclaimSkipped:
+		fmt.Fprintln(w, "没回收，只整理了磁盘："+r.ReclaimMessage)
+	case r.TrimConfirmed:
+		fmt.Fprintln(w, "回收已确认完成")
+	case r.TrimTimedOut:
+		fmt.Fprintln(w, "回收没确认完成（等到上限），照常整理了磁盘")
+	case r.TrimMessage != "":
+		fmt.Fprintln(w, "回收没确认完成："+r.TrimMessage)
+	}
+	switch {
+	case r.Restarted:
+		fmt.Fprintln(w, "实例已按原来的方式开回来")
+	case r.Stopped:
+		fmt.Fprintln(w, "实例原来关着，做完已经关掉")
+	}
+	for _, n := range r.Warnings {
+		fmt.Fprintln(w, "注意："+n)
 	}
 }
 

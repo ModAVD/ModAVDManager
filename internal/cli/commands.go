@@ -107,6 +107,7 @@ var (
 	optSound         = flagSpec{"sound", kindString, "always|window|off", "声音：always（或 on）一直开启，window 只在带窗口时开启（无头开机不带声卡），off 不开启（默认）；下次开机生效，有声卡时会多占一些 CPU"}
 	optBossKey       = flagSpec{"boss-key", kindString, "组合", "老板键，比如 Ctrl+Alt+Shift+1（Ctrl、Alt、Shift 至少带一个，不收 Win）；none 是不要（只有 Windows）"}
 	optYes           = flagSpec{"yes", kindBool, "", "确认删除（连同游戏数据）"}
+	optDiskYes       = flagSpec{"yes", kindBool, "", "实例开着时确认关机：回收并整理会先关机，做完按原来的方式开回来"}
 	optLegacyYes     = flagSpec{"yes", kindBool, "", "确认删除 0.51 预览版留下的 Android 17 调试版镜像和商店组件"}
 	optWindow        = flagSpec{"window", kindBool, "", "带窗口开机（默认无头）；新引擎的窗口由窗口程序提供，运行中的无头新引擎实例会直接接上窗口；经典引擎的实例已经无头运行时报错，不接管"}
 	optHeadless      = flagSpec{"headless", kindBool, "", "无头开机（不带 --window 时本来就是无头）；实例已经带窗口运行时报错，不接管（关窗口就是安全关机，要无头请先 stop）"}
@@ -438,7 +439,7 @@ func init() {
 			run:   runGLES32, human: humanOf(formatGLES32), exit: exitGLES32,
 		},
 		{
-			name: "disk", args: "<i> trim|info|compact", summary: "经典和新引擎均可查看数据盘占用、开机后触发回收、关机后整理",
+			name: "disk", args: "<i> trim|info|compact|reclaim [--yes]", summary: "经典和新引擎均可查看数据盘占用、开机后触发回收、关机后整理，或一次回收并整理",
 			details: "trim：在客体的数据盘（/data）上触发一次回收（FITRIM，经 vold 空闲维护），" +
 				"让模拟器释放已删除文件在数据盘镜像里占着的空间。实例要开着并已开机完成；" +
 				"命令成功只表示已触发，不等待客体回收完成，也不确认回收成功。" +
@@ -446,8 +447,14 @@ func init() {
 				"info：报数据盘的逻辑大小、在宿主上实际占的空间，以及（实例关机时）已分配的大小和估计能回收多少；" +
 				"实例开着时已分配和可回收的数要关机后才有，只读，不改任何东西。" +
 				"compact：关机状态下把数据盘覆盖层重写一遍、丢掉已释放的簇、把文件缩小；" +
-				"转换后先校验（check + compare）再原子替换，原盘在替换成功前不动；实例有快照时拒绝。",
-			posNames: []string{"实例编号", "trim、info 或 compact"}, minPos: 2, maxPos: 2,
+				"转换后先校验（check + compare）再原子替换，原盘在替换成功前不动；实例有快照时拒绝。" +
+				"reclaim：删了游戏以后一次做完整套，不用自己开机回收再关机整理：" +
+				"实例关着就先后台无头开机（做完正常的开机后设置），回收并等客体回收做完，正常关机，再整理，保持关机；" +
+				"实例开着时要加 --yes 才关机，做完（整理没做成也是）按原来的方式（带窗口或无头）开回来。" +
+				"引擎不支持回收时直接报不支持，不开机；等回收最多 5 分钟，到点照常整理，结果里标回收没确认完成。" +
+				"开机没有 root 时（新引擎 Play 实例关了 KernelSU）做不了回收：关着的只整理，开着的不回收、关机整理后再开回来，结果里写明没回收。",
+			flags:    []flagSpec{optDiskYes},
+			posNames: []string{"实例编号", "trim、info、compact 或 reclaim"}, minPos: 2, maxPos: 2,
 			final: true,
 			run:   runDisk, human: formatDiskHuman,
 		},
@@ -1902,17 +1909,22 @@ func exitPlayStore(data any, json bool) int {
 	return 0
 }
 
-// runDisk dispatches `disk <i> <action>` (trim, info, compact); add a case per new action.
+// runDisk dispatches `disk <i> <action>` (trim, info, compact, reclaim); add a case per new action.
 func runDisk(c *cmdCtx) (any, error) {
 	i, err := parseIndex(c.inv.pos[0])
 	if err != nil {
 		return nil, err
 	}
 	action := strings.ToLower(c.inv.pos[1])
+	yes := c.inv.boolOpt("yes")
 	switch action {
-	case "trim", "info", "compact":
+	case "trim", "info", "compact", "reclaim":
 	default:
-		return nil, errs.Newf(errs.Usage, "第二个参数只能是 trim、info 或 compact，收到「%s」", c.inv.pos[1]).
+		return nil, errs.Newf(errs.Usage, "第二个参数只能是 trim、info、compact 或 reclaim，收到「%s」", c.inv.pos[1]).
+			WithAdvice(findCommand("disk").usageAdvice())
+	}
+	if yes && action != "reclaim" {
+		return nil, errs.New(errs.Usage, "--yes 只用于 disk <i> reclaim（实例开着时确认关机）").
 			WithAdvice(findCommand("disk").usageAdvice())
 	}
 	m, err := c.mgr()
@@ -1926,6 +1938,20 @@ func runDisk(c *cmdCtx) (any, error) {
 		return m.DiskInfo(c.ctx, i)
 	case "compact":
 		return m.DiskCompact(c.ctx, i)
+	case "reclaim":
+		lastStep, lastPct := "", -5
+		return m.DiskReclaim(c.ctx, i, emu.DiskReclaimOptions{Yes: yes, Progress: func(p emu.Progress) {
+			// One line per step; for a long rewrite report local progress every 5%.
+			if p.Step == "reclaim_compact" {
+				if p.StepPercent/5 != lastPct/5 {
+					c.log.Infof("整理进度 %d%%：%s", p.StepPercent, p.Message)
+					lastPct = p.StepPercent
+				}
+			} else if p.Step != lastStep && p.Step != "done" {
+				c.log.Infof("%s", p.Message)
+			}
+			lastStep = p.Step
+		}})
 	}
 	return nil, errs.Newf(errs.Internal, "disk 动作 %s 没有实现", action)
 }
