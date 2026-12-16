@@ -994,7 +994,7 @@ test('a classic instance shows only the disk details it has', async () => {
 
 // ---- 补全组件 for the new engine (diagnostics.js)
 
-async function engineFetchDialog() {
+async function engineFetchDialog(legacy = null) {
   const posts = [];
   const dialogs = [];
   const m = await load('diagnostics.js', {
@@ -1003,8 +1003,13 @@ async function engineFetchDialog() {
       get: async (path) => path.startsWith('/api/components/license')
         ? { license: 'TERMS', license_source: 'mock', license_sha256: 'ab'.repeat(32) }
         : path === '/api/components' ? { root: 'X', components: [], play_store: { ready: false, files: [] } }
-          : path === '/api/components/source' ? { source: 'auto', mirror_urls: [] } : {},
-      post: async (path, body) => { posts.push({ path, body: plain(body) }); return { id: 'j1', kind: 'components', index: -1, state: 'running' }; },
+          : path === '/api/components/source' ? { source: 'auto', mirror_urls: [] }
+            : path === '/api/components/legacy' ? legacy || { blocked: false, instances: [], items: [], bytes: 0 } : {},
+      post: async (path, body) => {
+        posts.push({ path, body: plain(body) });
+        if (path === '/api/components/prune-legacy') return { root: 'X', removed: legacy ? legacy.items : [], removed_bytes: legacy ? legacy.bytes : 0 };
+        return { id: 'j1', kind: 'components', index: -1, state: 'running' };
+      },
       put: async () => ({}),
     } },
     'ui.js': {
@@ -1049,6 +1054,50 @@ test('the classic 补全组件 still sends no engine', async () => {
   await turns();
   const post = d.posts.find((x) => x.path === '/api/components/fetch');
   assert.equal('engine' in post.body, false);
+});
+
+test('the 0.51 leftovers are listed with their size and deleted only after the confirmation', async () => {
+  const legacy = { blocked: false, instances: [], bytes: 2 * 2 ** 30 + 300 * 2 ** 20, items: [
+    { id: 'system-image', name: 'Android 17 调试版系统镜像', path: 'sdk\\system-images\\android-37.0\\google_apis\\x86_64', bytes: 2 * 2 ** 30 },
+    { id: 'play-store', name: '商店组件 play-store-next', path: 'sdk\\playstore-next', bytes: 300 * 2 ** 20 },
+  ] };
+  const d = await engineFetchDialog(legacy);
+  d.mod.openComponentFetch({ engine: 'next' });
+  await turns();
+  const body = d.dialogs[0].options.body;
+  const block = all(body).find((x) => x.className.includes('legacy-opt'));
+  assert.ok(block, 'the cleanup block is in the dialog');
+  assert.equal(block.hidden, false);
+  assert.match(body.textContent, /可以清理的旧组件/);
+  assert.match(body.textContent, /Android 17 调试版系统镜像：2\.0 GB/);
+  assert.match(body.textContent, /商店组件（play-store-next）：300 MB/);
+  assert.match(body.textContent, /共可腾出 2\.3 GB/);
+  const clean = all(block).find((x) => x.tagName === 'BUTTON' && x.textContent.includes('清理'));
+  assert.ok(clean, 'the cleanup button');
+  await clean.dispatch('click');
+  await turns();
+  assert.equal(d.dialogs.length, 2, 'a confirmation dialog opens');
+  assert.equal(d.posts.filter((x) => x.path === '/api/components/prune-legacy').length, 0, 'nothing is deleted before the confirmation');
+  await d.dialogs[1].options.actions.ok.dispatch('click');
+  await turns();
+  const post = d.posts.find((x) => x.path === '/api/components/prune-legacy');
+  assert.deepEqual(post.body, { ids: ['system-image', 'play-store'] });
+  assert.equal(block.hidden, true, 'the block goes once the leftovers are gone');
+});
+
+test('cleanup uses the IDs shown when confirmation opened, even if another item appears', async () => {
+  const legacy = { blocked: false, instances: [], bytes: 10, items: [{ id: 'play-store', bytes: 10 }] };
+  const d = await engineFetchDialog(legacy);
+  d.mod.openComponentFetch({ engine: 'next' });
+  await turns();
+  const block = all(d.dialogs[0].options.body).find(x => x.className.includes('legacy-opt'));
+  await all(block).find(x => x.tagName === 'BUTTON' && x.textContent.includes('清理')).dispatch('click');
+  await turns();
+  legacy.items.push({ id: 'system-image', bytes: 99 });
+  await d.dialogs[1].options.actions.ok.dispatch('click');
+  await turns();
+  const post = d.posts.find(x => x.path === '/api/components/prune-legacy');
+  assert.deepEqual(post.body, { ids: ['play-store'] });
 });
 
 // ---- 任务详情: a new-type not_ready points at the engine's own components (panels.js)

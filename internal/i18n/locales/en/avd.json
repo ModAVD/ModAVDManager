@@ -42,6 +42,9 @@
   "要改大小就删掉实例重建": "To change the size, delete the instance and create it again",
   "设置环境变量 %v=1 后再试": "Set the %v=1 environment variable and try again",
   "请手动删除这个链接和它指向的数据": "Delete this link and the data it points to by hand",
+  "无法确认实例引用的系统镜像，请检查 mas-avd.json": "Cannot determine which system images the instances use. Check mas-avd.json.",
+  "无法确认实例目录，请检查 %s": "Cannot verify the instance folder. Check %s.",
+  "无法确认实例 %d 使用的系统镜像，请检查 config.ini": "Cannot determine which system image instance %d uses. Check config.ini.",
   "读不了实例目录 %s：%v": "Cannot read instance folder %s: %v",
   "这台电脑上跑不了%s（新引擎第一版只支持 Windows）": "%s cannot run on this computer (the first version of the new engine supports Windows only)"
 }

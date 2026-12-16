@@ -596,6 +596,32 @@ func (s *server) handleComponents(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+// handleLegacyComponents is what the 0.51 preview left in sdk\ and could be cleaned now.
+func (s *server) handleLegacyComponents(w http.ResponseWriter, r *http.Request) {
+	res, err := components.Legacy(s.root)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// handlePruneLegacyComponents only removes items in the confirmed preview.
+func (s *server) handlePruneLegacyComponents(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		IDs []string `json:"ids"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	res, err := components.PruneLegacyItems(s.root, body.IDs)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 func (s *server) handleComponentLicense(w http.ResponseWriter, r *http.Request) {
 	source := components.LoadSourceSettings()
 	if q := r.URL.Query(); q.Get("source") != "" || q.Get("mirror") != "" || len(q["mirror_urls"]) > 0 {

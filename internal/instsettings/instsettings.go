@@ -17,6 +17,10 @@
 // and a hand-edited file may hold anything. It names the line, our own switch or table name where it is a known one,
 // the kind of error and the fix.
 //
+// An existing file is completed at each start before it is read (Complete, ModAVD/ModAVD#572): the switches of the
+// template it does not mention yet are added as comments at the end of the table they belong to (a table the file has
+// not got is added at its end), so an old file shows the new switches too; nothing the person wrote is changed.
+//
 // A switch is one entry of options: the template, the parser, what auto stands for and the summary of what is pinned
 // all come from there, so the next one is an entry plus a field. A switch is a boolean, a string out of a fixed set,
 // or a list of package names (bridge_games, ModAVD/ModAVD#506; ndk_fast_sigsegv, ModAVD/ModAVD#488; ndk_direct_chain,
@@ -27,9 +31,11 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -793,6 +799,14 @@ func valueOf(o option, v *unstable.Node) (value string, auto, ok bool) {
 		return o.auto, true, true
 	}
 	if o.list {
+		// false is off, as [] is, and true follows the recommendation, as "auto" does (ModAVD/ModAVD#572): a
+		// boolean reads the same as for a boolean switch, so neither has to be written as a quoted "auto" or []
+		if v.Kind == unstable.Bool {
+			if string(v.Data) == "false" {
+				return "", false, true
+			}
+			return o.auto, true, true
+		}
 		if v.Kind != unstable.Array {
 			return "", false, false
 		}
@@ -826,7 +840,7 @@ func valueOf(o option, v *unstable.Node) (value string, auto, ok bool) {
 
 func allowed(o option) string {
 	if o.list {
-		return `"auto"，或者英文双引号括起来的包名列表，比如 ["com.hypergryph.arknights"]`
+		return `"auto" 或 true（跟随推荐），false（关掉，等于 []），或者英文双引号括起来的包名列表，比如 ["com.hypergryph.arknights"]`
 	}
 	if o.values == nil {
 		return `true / false / "auto"`
@@ -868,37 +882,45 @@ func Template(k engine.Kind) []byte {
 	for _, sec := range sections {
 		fmt.Fprintf(&b, "\n[%s]\n", sec)
 		for _, o := range options {
-			if o.section() != sec || (o.key == KeyNextKernelSU && k != engine.Next) {
-				continue
+			if o.section() == sec && inTemplate(o, k) {
+				writeOption(&b, o, k)
 			}
-			zh, en := o.zh, o.en
-			if k == engine.Next {
-				if o.nextZh != "" {
-					zh = o.nextZh
-				}
-				if o.nextEn != "" {
-					en = o.nextEn
-				}
-			}
-			zhPin, enPin := o.pinHint()
-			fmt.Fprintf(&b, "\n# %s\n# %s\n# %s\n# %s\n", zh, en, zhPin, enPin)
-			line := "# " + o.name() + " = " + strconv.Quote(AutoValue)
-			if o.values != nil {
-				line += "   # " + strings.Join(o.values, " | ")
-			}
-			b.WriteString(line + "\n")
 		}
 	}
 	return []byte(b.String())
+}
+
+// inTemplate: o is a switch of Template(k)'s file (next_kernelsu only where the new engine is).
+func inTemplate(o option, k engine.Kind) bool { return o.key != KeyNextKernelSU || k == engine.Next }
+
+// writeOption writes one switch as the template does: its comment in both languages, what auto is now and how to pin
+// it, then the switch commented out at "auto".
+func writeOption(b *strings.Builder, o option, k engine.Kind) {
+	zh, en := o.zh, o.en
+	if k == engine.Next {
+		if o.nextZh != "" {
+			zh = o.nextZh
+		}
+		if o.nextEn != "" {
+			en = o.nextEn
+		}
+	}
+	zhPin, enPin := o.pinHint()
+	fmt.Fprintf(b, "\n# %s\n# %s\n# %s\n# %s\n", zh, en, zhPin, enPin)
+	line := "# " + o.name() + " = " + strconv.Quote(AutoValue)
+	if o.values != nil {
+		line += "   # " + strings.Join(o.values, " | ")
+	}
+	b.WriteString(line + "\n")
 }
 
 // pinHint is the template's line under a switch's comment: what auto is now and how to pin it, in both languages.
 func (o option) pinHint() (zh, en string) {
 	switch {
 	case o.list:
-		return fmt.Sprintf("auto 现在是：%s。想固定就写包名列表，比如 [\"com.hypergryph.arknights\"]，写了就整个替换推荐名单；写 [] 表示一个都不要。", o.autoText()),
+		return fmt.Sprintf("auto 现在是：%s。想固定就写包名列表，比如 [\"com.hypergryph.arknights\"]，写了就整个替换推荐名单；写 [] 或 false 表示一个都不要，写 true 表示跟随推荐。", o.autoText()),
 			fmt.Sprintf("auto is now: %s. To pin it, write a list of package names, such as [\"com.hypergryph.arknights\"], "+
-				"which replaces the recommended list as a whole; [] means none.", o.autoTextEn())
+				"which replaces the recommended list as a whole; [] or false means none, true follows the recommendation.", o.autoTextEn())
 	case o.values != nil:
 		var fixed []string
 		for _, v := range o.values {
@@ -941,4 +963,271 @@ func EnsureTemplate(dir string, k engine.Kind) (created bool, err error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// Complete adds the switches of Template(k) that an existing modavd.toml does not mention yet (ModAVD/ModAVD#572): the
+// comment and the commented-out line exactly as the template has them, at the end of the table they belong to (before
+// the next [table] header, or at the end of the file for the last one), and a [table] header at the end of the file when
+// the file has no such table. Nothing the person wrote is changed. A switch counts as mentioned by its name, commented
+// out included, so it is added at most once. What the file decodes to is checked before and after: when adding would
+// change the document, nothing is written and it is an error. added lists the switches written (section.name).
+// No file: nothing to do. A file that is not valid TOML is left alone (Load says why). A file saved while the additions
+// are made is kept as saved, with no error: the next start completes it. A file shared with another path (a symbolic
+// link or a hard link) is read as it is and left alone too: replacing it would leave the other path on the old content.
+func Complete(dir string, k engine.Kind) (added []string, err error) {
+	path := Path(dir)
+	data, info, err := currentFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if sharedFile(path, info) {
+		return nil, nil
+	}
+	before, _ := parse(data)
+	if before == nil {
+		return nil, nil
+	}
+	switches := mentioned(data)
+	type insertion struct {
+		at   int
+		text string
+	}
+	var inserts []insertion
+	var tail strings.Builder
+	for _, sec := range sections {
+		var missing []option
+		for _, o := range options {
+			if o.section() == sec && inTemplate(o, k) && !switches[o.name()] {
+				missing = append(missing, o)
+			}
+		}
+		if len(missing) == 0 {
+			continue
+		}
+		var block strings.Builder
+		for _, o := range missing {
+			writeOption(&block, o, k)
+			added = append(added, o.key)
+		}
+		end, ok := sectionEnd(data, sec)
+		if !ok {
+			fmt.Fprintf(&tail, "\n[%s]\n", sec)
+			tail.WriteString(block.String())
+			continue
+		}
+		text := block.String()
+		switch {
+		case end > 0 && data[end-1] != '\n':
+			text = "\n" + text // the file's last line has no newline yet: close it first, then the template's empty line
+		case blankLineBefore(data, end):
+			text = strings.TrimPrefix(text, "\n") // the template's empty line before a switch is already there
+		}
+		inserts = append(inserts, insertion{end, text})
+	}
+	if len(added) == 0 {
+		return nil, nil
+	}
+	slices.SortFunc(inserts, func(a, b insertion) int { return a.at - b.at })
+	var out bytes.Buffer
+	last := 0
+	for _, in := range inserts {
+		out.Write(data[last:in.at])
+		out.WriteString(in.text)
+		last = in.at
+	}
+	out.Write(data[last:])
+	out.WriteString(tail.String())
+	if !sameDocument(data, out.Bytes()) {
+		return nil, fmt.Errorf("%s 里加上新开关的说明会改变读出来的设置，这次没加", FileName)
+	}
+	if err := replaceFile(path, out.Bytes(), data, info); err != nil {
+		if errors.Is(err, errFileChanged) {
+			return nil, nil // the person saved it meanwhile: their file is kept, the next start completes it
+		}
+		return nil, err
+	}
+	return added, nil
+}
+
+// sectionEnd is where table sec ends in data: the offset of the next [table] header, or the end of the file. ok is
+// false when data has no [sec] header. The table headers come from the TOML parser, so a [ inside a string (a
+// multi-line one included) is not taken for one.
+func sectionEnd(data []byte, sec string) (end int, ok bool) {
+	bom := 0
+	if bytes.HasPrefix(data, utf8BOM) {
+		bom = len(utf8BOM)
+		data = data[bom:]
+	}
+	var p unstable.Parser
+	p.Reset(data)
+	found := false
+	for p.NextExpression() {
+		e := p.Expression()
+		if e.Kind != unstable.Table && e.Kind != unstable.ArrayTable {
+			continue
+		}
+		parts, at := headerStart(&p, e, data)
+		if found {
+			return at + bom, true
+		}
+		if e.Kind == unstable.Table && len(parts) == 1 && parts[0] == sec {
+			found = true
+		}
+	}
+	if found {
+		return len(data) + bom, true
+	}
+	return 0, false
+}
+
+// headerStart is a table header's key parts and the offset of the line it starts on (the parser has no range for the
+// header itself, the first key part's is inside it).
+func headerStart(p *unstable.Parser, e *unstable.Node, data []byte) (parts []string, at int) {
+	it := e.Key()
+	first := true
+	for it.Next() {
+		n := it.Node()
+		if first {
+			first = false
+			at = int(p.Shape(n.Raw).Start.Offset)
+			if i := bytes.LastIndexByte(data[:at], '\n'); i >= 0 {
+				at = i + 1
+			}
+		}
+		parts = append(parts, string(n.Data))
+	}
+	return parts, at
+}
+
+// blankLineBefore reports whether the line that ends just before pos is empty (spaces only).
+func blankLineBefore(data []byte, pos int) bool {
+	i := bytes.LastIndexByte(data[:pos], '\n')
+	if i < 0 {
+		return true
+	}
+	j := bytes.LastIndexByte(data[:i], '\n')
+	return len(bytes.TrimSpace(data[j+1:i])) == 0
+}
+
+// mentioned lists the switches a file mentions, commented out or not: by the last part of the key (data_prefetch,
+// guest.data_prefetch) on a line with =.
+func mentioned(data []byte) (switches map[string]bool) {
+	switches = map[string]bool{}
+	for _, line := range strings.Split(string(bytes.TrimPrefix(data, utf8BOM)), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			continue
+		}
+		key, _, ok := strings.Cut(strings.TrimSpace(strings.TrimLeft(line, "#")), "=")
+		if !ok {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		if i := strings.LastIndexByte(key, '.'); i >= 0 {
+			key = key[i+1:]
+		}
+		key = strings.Trim(key, "\"'")
+		for _, o := range options {
+			if o.name() == key {
+				switches[key] = true
+			}
+		}
+	}
+	return switches
+}
+
+// sameDocument: both read as TOML, and the whole decoded document is the same. An empty table added on purpose (a
+// [table] header with only comments under it, for a table the file had not got) is not a change, so every table left
+// empty is dropped before the comparison.
+func sameDocument(before, after []byte) bool {
+	var b, a map[string]any
+	if toml.Unmarshal(bytes.TrimPrefix(before, utf8BOM), &b) != nil ||
+		toml.Unmarshal(bytes.TrimPrefix(after, utf8BOM), &a) != nil {
+		return false
+	}
+	dropEmptyTables(b)
+	dropEmptyTables(a)
+	if len(b) == 0 {
+		b = nil
+	}
+	if len(a) == 0 {
+		a = nil
+	}
+	return reflect.DeepEqual(b, a)
+}
+
+// dropEmptyTables removes from m every table that is empty (recursively), so an added [table] header alone counts as
+// no change.
+func dropEmptyTables(m map[string]any) {
+	for key, v := range m {
+		sub, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		dropEmptyTables(sub)
+		if len(sub) == 0 {
+			delete(m, key)
+		}
+	}
+}
+
+// currentFile reads path as it is now: its bytes and what identifies it (for os.SameFile).
+func currentFile(path string) (data []byte, info fs.FileInfo, err error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close()
+	if info, err = f.Stat(); err != nil {
+		return nil, nil, err
+	}
+	data, err = io.ReadAll(f)
+	return data, info, err
+}
+
+// errFileChanged: the file was saved (or deleted) while the additions were made: nothing is written over it.
+var errFileChanged = errors.New("modavd.toml changed meanwhile")
+
+// replaceFile writes data over path through a temporary file in the same folder and a rename, as the manager does
+// elsewhere: a crash leaves either the old file or the new one, never half of it. It replaces only the file it was
+// made from: when path is now another file, or holds other content than old, the save is kept and errFileChanged is
+// returned.
+func replaceFile(path string, data, old []byte, info fs.FileInfo) error {
+	f, err := os.CreateTemp(filepath.Dir(path), FileName+".modavd-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(tmp, info.Mode().Perm())
+	}
+	if err == nil {
+		// right before the rename: what is there now must be what was read, or the old content would go back over it
+		var now []byte
+		var nowInfo fs.FileInfo
+		now, nowInfo, err = currentFile(path)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			err = errFileChanged // deleted meanwhile: not written back
+		case err == nil && (!os.SameFile(info, nowInfo) || !bytes.Equal(now, old) || sharedFile(path, nowInfo)):
+			err = errFileChanged
+		}
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		os.Remove(tmp)
+	}
+	return err
 }

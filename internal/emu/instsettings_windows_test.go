@@ -79,6 +79,36 @@ func TestInstanceSettingsLaunchPlan(t *testing.T) {
 	}
 }
 
+// A settings file that cannot be replaced (read-only on Windows) is one warning: the start goes on with the file as
+// it is and the switches it set (ModAVD/ModAVD#572).
+func TestBootSettingsWriteFailure(t *testing.T) {
+	for _, env := range []string{"MODAVD_DL_DISK", "MODAVD_RES_WATCH"} {
+		t.Setenv(env, "")
+	}
+	dir := t.TempDir()
+	c := &allLines{}
+	m := &Manager{Log: logx.New(c.sink)}
+	inst := &avd.Instance{Index: 5, Name: "mas_5", Dir: dir}
+	text := "[guest]\nresource_watch = false\n"
+	writeSettingsFile(t, dir, text)
+	path := instsettings.Path(dir)
+	if err := os.Chmod(path, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(path, 0o644) })
+	s := m.bootSettings(inst)
+	if !s.DownloadDisk || s.ResourceWatch {
+		t.Fatalf("the file's switches not read: %+v", s)
+	}
+	logged := strings.Join(c.lines, "\n")
+	if !strings.Contains(logged, "没能给设置文件") || !strings.Contains(logged, "这次照旧开机") {
+		t.Errorf("log:\n%s", logged)
+	}
+	if b, _ := os.ReadFile(path); string(b) != text {
+		t.Fatalf("file changed: %q", b)
+	}
+}
+
 // The instance's modavd.toml (ModAVD/ModAVD#491) goes with the instance: create writes the template, a clone gets
 // the source's file as it is, a delete takes it along. All on a test root (opsTestManager), never the real one.
 func TestInstanceSettingsFileFollowsInstance(t *testing.T) {

@@ -290,7 +290,7 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
 
 `MODAVD_*` 这几个开关的环境变量写 1 打开、0 关闭（on / off、true / false、yes / no 也认），写 `auto` 等于没设；`MODAVD_BRIDGE_GAMES`、`MODAVD_NDK_FAST_SIGSEGV`、`MODAVD_NDK_DIRECT_CHAIN` 写英文逗号隔开的包名（比如 `MODAVD_NDK_FAST_SIGSEGV=com.hypergryph.arknights,com.example.game`，每个包名前后的空格不算），写 `0` 表示一个都不要。别的值不认，照文件和 `auto` 来。
 
-- `bridge_games` 写 `"auto"`（推荐名单），或者写成包名列表，比如 `bridge_games = ["com.netease.onmyoji", "com.hypergryph.arknights"]`，写 `[]` 表示一个都不要。
+- `bridge_games` 写 `"auto"`（推荐名单），或者写成包名列表，比如 `bridge_games = ["com.netease.onmyoji", "com.hypergryph.arknights"]`，写 `[]` 或 `false` 表示一个都不要，写 `true` 跟随推荐。
   - 执行桥只对名单里的游戏生效，别的应用和没装执行桥一样。阴阳师各渠道包、如鸢国服要靠它才开得了；如鸢加进来也是为了它给转译层加的 fork 保护（游戏的 ARM 代码自己发 clone 时，子进程不会卡在转译层的锁上）。
   - `auto` 现在的名单是阴阳师的 7 个渠道包（`com.netease.onmyoji`、`com.netease.onmyoji.wyzymnqsd_cps`、`com.netease.onmyoji.bili`、`com.netease.onmyoji.huawei`、`com.netease.onmyoji.nearme.gamecenter`、`com.netease.onmyoji.vivo`、`com.tencent.tmgp.yys.zqb`）和如鸢国服 `com.lingxigames.yuan.cn`，和执行桥里编进去的默认名单一样，没有明日方舟；以后版本改推荐，没固定的实例跟着变。
   - 写了名单就整个替换推荐名单，要留着的游戏也写上：去掉阴阳师、如鸢，它们就开不了。想给推荐名单外的游戏（比如明日方舟）用执行桥，就把推荐的那些连同它一起写进去。

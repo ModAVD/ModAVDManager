@@ -805,6 +805,31 @@ func formatComponents(w io.Writer, data any) {
 		formatImportPlayStore(w, r)
 	case *components.KernelSUImportResult:
 		formatImportKernelSU(w, r)
+	case *components.LegacyStatus:
+		if r.Blocked {
+			fmt.Fprintf(w, "还有 %d 台实例在用 0.51 预览版的 Android 17 镜像（实例 %s），不能清理旧组件\n",
+				len(r.Instances), joinInts(r.Instances, "、"))
+			fmt.Fprintln(w, "请先备份未同步的实例数据，再按 0.52.0 迁移说明确认删除旧实例并重新创建。清理旧组件不会删除实例数据盘。")
+			return
+		}
+		if len(r.Items) == 0 {
+			fmt.Fprintln(w, "没有可以清理的旧组件。")
+			return
+		}
+		fmt.Fprintf(w, "可以清理的旧组件（共 %s）：\n", r.SizeText())
+		for _, it := range r.Items {
+			fmt.Fprintf(w, "  %s：%s（%s）\n", it.Name, it.SizeText(), it.Path)
+		}
+		fmt.Fprintln(w, "确认删除请加 --yes。")
+	case *components.LegacyPruneResult:
+		if len(r.Removed) == 0 {
+			fmt.Fprintln(w, "没有可以清理的旧组件。")
+			return
+		}
+		for _, it := range r.Removed {
+			fmt.Fprintf(w, "已删除 %s（%s）\n", it.Name, it.SizeText())
+		}
+		fmt.Fprintf(w, "腾出 %s。\n", r.SizeText())
 	case *components.Result:
 		fetched := false
 		for _, c := range r.Components {

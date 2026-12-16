@@ -932,5 +932,15 @@
   "详情": "Details",
   "读不到数据盘的信息，请稍后重试": "Could not read the data disk information; try again later",
   "读取中…": "Reading…",
-  "逻辑大小": "Logical size"
+  "逻辑大小": "Logical size",
+  "Android 17 调试版系统镜像": "Android 17 debug system image",
+  "共可腾出 {size}。": "{size} can be freed in total.",
+  "删除": "Delete",
+  "删除这些旧组件？": "Delete these old components?",
+  "可以清理的旧组件": "Old components that can be cleaned up",
+  "商店组件（play-store-next）": "Store component (play-store-next)",
+  "将删除 {names}，共 {size}。删除后不能恢复。": "This deletes {names}, {size} in total. It cannot be undone.",
+  "旧组件已清理": "Old components cleaned up",
+  "清理…": "Clean up...",
+  "腾出 {size}。": "Freed {size}."
 }
