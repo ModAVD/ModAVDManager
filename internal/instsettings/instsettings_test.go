@@ -715,8 +715,8 @@ func TestCompleteAddsMissingSwitches(t *testing.T) {
 		t.Fatalf("added = %q, want %q", added, want)
 	}
 	after := readFile(t, dir)
-	if !strings.HasPrefix(after, old) {
-		t.Fatalf("the old content changed:\n%s", after)
+	if !keepsLines(after, old) {
+		t.Fatalf("the old lines changed:\n%s", after)
 	}
 	for _, want := range []string{
 		"\n# auto 现在是：开。想固定就写 true 或 false。\n# auto is now: on. To pin it, write true or false.\n# data_prefetch = \"auto\"\n",
@@ -726,8 +726,9 @@ func TestCompleteAddsMissingSwitches(t *testing.T) {
 			t.Errorf("after lacks %q:\n%s", want, after)
 		}
 	}
-	// the [host] switch came after [guest] but is still only a comment: nothing changes for the parser
+	// the added comments move the lines of what follows: every switch's value stays the same
 	got, warns := Load(dir, noEnv)
+	got.origins, before.origins = nil, nil
 	if len(warns) != 0 || !reflect.DeepEqual(got, before) {
 		t.Fatalf("parse changed: %+v %q, before %+v", got, warns, before)
 	}
@@ -741,6 +742,47 @@ func TestCompleteAddsMissingSwitches(t *testing.T) {
 	}
 	if n := strings.Count(after, "# data_prefetch = \"auto\""); n != 1 {
 		t.Errorf("data_prefetch written %d times", n)
+	}
+}
+
+// A switch missing from a table that is not the last one is added at the end of that table, before the next header:
+// uncommented, it belongs to its own table (ModAVD/ModAVD#572).
+func TestCompleteInsertsAtTheEndOfItsSection(t *testing.T) {
+	dir := t.TempDir()
+	// an old file with [host] first and [guest] after it, missing one [host] switch
+	var b strings.Builder
+	for _, sec := range sections {
+		fmt.Fprintf(&b, "[%s]\n", sec)
+		for _, o := range options {
+			if o.section() != sec || !inTemplate(o, engine.Classic) || (sec == "host" && o.key == KeyDataPrefetch) {
+				continue
+			}
+			fmt.Fprintf(&b, "# %s = \"auto\"\n", o.name())
+		}
+		b.WriteString("\n")
+	}
+	old := b.String()
+	write(t, dir, old)
+	added, err := Complete(dir, engine.Classic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{KeyDataPrefetch}; !reflect.DeepEqual(added, want) {
+		t.Fatalf("added = %q, want %q", added, want)
+	}
+	after := readFile(t, dir)
+	if !keepsLines(after, old) {
+		t.Fatalf("the old lines changed:\n%s", after)
+	}
+	line, guest := strings.Index(after, "# data_prefetch = \"auto\""), strings.Index(after, "[guest]")
+	if line < 0 || guest < 0 || line > guest {
+		t.Fatalf("data_prefetch not at the end of [host]:\n%s", after)
+	}
+	// uncommented it belongs to [host]: false is read for it, with no warning about the table
+	write(t, dir, strings.Replace(after, "# data_prefetch = \"auto\"", "data_prefetch = false", 1))
+	got, warns := Load(dir, noEnv)
+	if len(warns) != 0 || got.DataPrefetch {
+		t.Fatalf("uncommented: %+v, %q", got, warns)
 	}
 }
 
@@ -792,6 +834,23 @@ func TestCompleteRefusesAChange(t *testing.T) {
 	if got := readFile(t, dir); got != text {
 		t.Fatalf("broken file changed:\n%s", got)
 	}
+}
+
+// keepsLines: every non-empty line of old is in got, in the same order (got may have new lines in between).
+func keepsLines(got, old string) bool {
+	var want []string
+	for _, line := range strings.Split(old, "\n") {
+		if line != "" {
+			want = append(want, line)
+		}
+	}
+	i := 0
+	for _, line := range strings.Split(got, "\n") {
+		if i < len(want) && line == want[i] {
+			i++
+		}
+	}
+	return i == len(want)
 }
 
 func readFile(t *testing.T, dir string) string {

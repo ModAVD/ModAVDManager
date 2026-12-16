@@ -18,8 +18,8 @@
 // the kind of error and the fix.
 //
 // An existing file is completed at each start before it is read (Complete, ModAVD/ModAVD#572): the switches of the
-// template it does not mention yet are added at its end as comments, so an old file shows the new switches too;
-// nothing the person wrote is changed.
+// template it does not mention yet are added as comments at the end of the table they belong to (a table the file has
+// not got is added at its end), so an old file shows the new switches too; nothing the person wrote is changed.
 //
 // A switch is one entry of options: the template, the parser, what auto stands for and the summary of what is pinned
 // all come from there, so the next one is an entry plus a field. A switch is a boolean, a string out of a fixed set,
@@ -964,12 +964,13 @@ func EnsureTemplate(dir string, k engine.Kind) (created bool, err error) {
 	return true, nil
 }
 
-// Complete adds the switches of Template(k) that an existing modavd.toml does not mention yet (ModAVD/ModAVD#572): at
-// the end of the file the comment and the commented-out line exactly as the template has them, and a [table] header
-// when the file has no such table. Nothing the person wrote is changed. A switch counts as mentioned by its name,
-// commented out included, so it is added at most once. What the file parses to is checked before and after: when
-// adding would change any switch's value, nothing is written and it is an error. added lists the switches written
-// (section.name). No file: nothing to do. A file that is not valid TOML is left alone (Load says why).
+// Complete adds the switches of Template(k) that an existing modavd.toml does not mention yet (ModAVD/ModAVD#572): the
+// comment and the commented-out line exactly as the template has them, at the end of the table they belong to (before
+// the next [table] header, or at the end of the file for the last one), and a [table] header at the end of the file when
+// the file has no such table. Nothing the person wrote is changed. A switch counts as mentioned by its name, commented
+// out included, so it is added at most once. What the file parses to is checked before and after: when adding would
+// change any switch's value, nothing is written and it is an error. added lists the switches written (section.name).
+// No file: nothing to do. A file that is not valid TOML is left alone (Load says why).
 func Complete(dir string, k engine.Kind) (added []string, err error) {
 	path := Path(dir)
 	data, err := os.ReadFile(path)
@@ -983,8 +984,13 @@ func Complete(dir string, k engine.Kind) (added []string, err error) {
 	if before == nil {
 		return nil, nil
 	}
-	switches, tables := mentioned(data)
-	var block strings.Builder
+	switches := mentioned(data)
+	type insertion struct {
+		at   int
+		text string
+	}
+	var inserts []insertion
+	var tail strings.Builder
 	for _, sec := range sections {
 		var missing []option
 		for _, o := range options {
@@ -995,40 +1001,103 @@ func Complete(dir string, k engine.Kind) (added []string, err error) {
 		if len(missing) == 0 {
 			continue
 		}
-		if !tables[sec] {
-			fmt.Fprintf(&block, "\n[%s]\n", sec)
-		}
+		var block strings.Builder
 		for _, o := range missing {
 			writeOption(&block, o, k)
 			added = append(added, o.key)
 		}
+		end, ok := sectionEnd(data, sec)
+		if !ok {
+			fmt.Fprintf(&tail, "\n[%s]\n", sec)
+			tail.WriteString(block.String())
+			continue
+		}
+		text := block.String()
+		switch {
+		case blankLineBefore(data, end):
+			text = strings.TrimPrefix(text, "\n") // the template's empty line before a switch is already there
+		case end > 0 && data[end-1] != '\n':
+			text = "\n" + text // the file's last line has no newline yet: close it, then the template's empty line
+		}
+		inserts = append(inserts, insertion{end, text})
 	}
 	if len(added) == 0 {
 		return nil, nil
 	}
-	out := append(slices.Clone(data), block.String()...)
-	after, _ := parse(out)
+	slices.SortFunc(inserts, func(a, b insertion) int { return a.at - b.at })
+	var out bytes.Buffer
+	last := 0
+	for _, in := range inserts {
+		out.Write(data[last:in.at])
+		out.WriteString(in.text)
+		last = in.at
+	}
+	out.Write(data[last:])
+	out.WriteString(tail.String())
+	after, _ := parse(out.Bytes())
 	sb, _ := resolve(before, nil)
 	sa, _ := resolve(after, nil)
+	sb.origins, sa.origins = nil, nil // lines may move: what each switch is in effect must not
 	if after == nil || !reflect.DeepEqual(sb, sa) {
-		return nil, fmt.Errorf("%s 末尾加上新开关的说明会改变读出来的设置，这次没加", FileName)
+		return nil, fmt.Errorf("%s 里加上新开关的说明会改变读出来的设置，这次没加", FileName)
 	}
-	if err := replaceFile(path, out); err != nil {
+	if err := replaceFile(path, out.Bytes()); err != nil {
 		return nil, err
 	}
 	return added, nil
 }
 
-// mentioned lists what a file mentions, commented out or not: a switch by the last part of its key (data_prefetch,
-// guest.data_prefetch) on a line with =, and a table by its header ([guest]).
-func mentioned(data []byte) (switches, tables map[string]bool) {
-	switches, tables = map[string]bool{}, map[string]bool{}
+// sectionEnd is where table sec ends in data: the offset of the next [table] header, or the end of the file. ok is
+// false when data has no [sec] header. A header is a line that starts with [, read as plain text: the parse check in
+// Complete is what keeps a wrong guess from being written.
+func sectionEnd(data []byte, sec string) (end int, ok bool) {
+	found := false
+	first := 0
+	if bytes.HasPrefix(data, utf8BOM) {
+		first = len(utf8BOM)
+	}
+	for off := first; off <= len(data); {
+		next := len(data)
+		if i := bytes.IndexByte(data[off:], '\n'); i >= 0 {
+			next = off + i + 1
+		}
+		line := strings.TrimSpace(string(data[off:next]))
+		if strings.HasPrefix(line, "[") {
+			if found {
+				return off, true
+			}
+			if name, _, has := strings.Cut(strings.TrimPrefix(line, "["), "]"); has && strings.TrimSpace(name) == sec {
+				found = true
+			}
+		}
+		if next == len(data) {
+			break
+		}
+		off = next
+	}
+	if found {
+		return len(data), true
+	}
+	return 0, false
+}
+
+// blankLineBefore reports whether the line that ends just before pos is empty (spaces only).
+func blankLineBefore(data []byte, pos int) bool {
+	i := bytes.LastIndexByte(data[:pos], '\n')
+	if i < 0 {
+		return true
+	}
+	j := bytes.LastIndexByte(data[:i], '\n')
+	return len(bytes.TrimSpace(data[j+1:i])) == 0
+}
+
+// mentioned lists the switches a file mentions, commented out or not: by the last part of the key (data_prefetch,
+// guest.data_prefetch) on a line with =.
+func mentioned(data []byte) (switches map[string]bool) {
+	switches = map[string]bool{}
 	for _, line := range strings.Split(string(bytes.TrimPrefix(data, utf8BOM)), "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "[") {
-			if name, _, ok := strings.Cut(strings.TrimPrefix(line, "["), "]"); ok && slices.Contains(sections, strings.TrimSpace(name)) {
-				tables[strings.TrimSpace(name)] = true
-			}
 			continue
 		}
 		key, _, ok := strings.Cut(strings.TrimSpace(strings.TrimLeft(line, "#")), "=")
@@ -1046,7 +1115,7 @@ func mentioned(data []byte) (switches, tables map[string]bool) {
 			}
 		}
 	}
-	return switches, tables
+	return switches
 }
 
 // replaceFile writes data over path through a temporary file in the same folder and a rename, as the manager does
