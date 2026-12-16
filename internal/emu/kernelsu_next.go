@@ -46,7 +46,7 @@ func (m *Manager) nextRamdisk() (string, error) {
 
 const (
 	nextModuleID       = "modavd"
-	nextModuleVersion  = 3
+	nextModuleVersion  = 4
 	nextModuleDir      = "/data/adb/modules/" + nextModuleID
 	nextInstallTimeout = 2 * time.Minute
 )
@@ -112,6 +112,15 @@ bind_cpuinfo() {
 bind_cpuinfo || echo "<3>modavd: cpuinfo setup failed" > /dev/kmsg
 `
 
+// Keep the kernel console verbose until Android is up. A failure before adb
+// may have no other trace; unlike a manager call, this hook also runs on a
+// guest-only reboot. Never wait for the framework in post-fs-data.
+const nextPrintkWrite = "echo 3 > /proc/sys/kernel/printk"
+
+const nextBootCompleted = `#!/system/bin/sh
+` + nextPrintkWrite + ` || echo "<3>modavd: could not quiet the kernel console" > /dev/kmsg
+`
+
 func nextModuleZip(rec linkerAliasRecord, alias []byte) ([]byte, error) {
 	if !isSHA256Hex(rec.OrigSHA256) || guestpatch.SHA256Hex(alias) != rec.FixSHA256 {
 		return nil, fmt.Errorf("linker64 别名校验失败")
@@ -124,7 +133,8 @@ func nextModuleZip(rec linkerAliasRecord, alias []byte) ([]byte, error) {
 		name string
 		data []byte
 	}{
-		{"module.prop", []byte(prop)}, {"post-fs-data.sh", []byte(script)}, {linkerAliasCacheName, alias},
+		{"module.prop", []byte(prop)}, {"post-fs-data.sh", []byte(script)},
+		{"boot-completed.sh", []byte(nextBootCompleted)}, {linkerAliasCacheName, alias},
 	} {
 		out, err := w.Create(f.name)
 		if err != nil {
@@ -152,10 +162,15 @@ func playAliasMounted(fx linkerAliasIO, fix string) bool {
 
 // The shell cannot stat /data/adb itself. Missing su is normal only before
 // bootstrap. An adb failure must never be treated as a request to reinstall.
-const nextProbe = `su 0 sh -c 'test -x /data/adb/ksud || { echo missing; exit; }; echo installed; cd ` + nextModuleDir + ` 2>/dev/null || exit 0; cat module.prop; sha256sum linker64.alias 2>/dev/null || true'`
+// Read the actual console level in this same round trip: a matching module
+// version alone says nothing about whether its boot-completed hook ran.
+const nextConsoleProbe = `if read -r level rest 2>/dev/null < /proc/sys/kernel/printk; then echo "printk=$level"; fi; `
+
+const nextProbe = `su 0 sh -c 'test -x /data/adb/ksud || { echo missing; exit; }; echo installed; ` + nextConsoleProbe +
+	`cd ` + nextModuleDir + ` 2>/dev/null || exit 0; cat module.prop; sha256sum linker64.alias 2>/dev/null || true'`
 
 type nextModuleState struct {
-	installed                        bool
+	installed, consoleQuiet          bool
 	version, original, alias, actual string
 }
 
@@ -171,6 +186,8 @@ func readNextModule(g guestIO) (nextModuleState, error) {
 		switch k {
 		case "installed":
 			s.installed = true
+		case "printk":
+			s.consoleQuiet = v == "3"
 		case "versionCode":
 			s.version = v
 		case "original":
@@ -248,43 +265,50 @@ func (m *Manager) playAlias(i int, fx linkerAliasIO, s nextModuleState) (linkerA
 	return rec, data, writeLinkerAliasRecord(fx.record, rec)
 }
 
-func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mode bootSetup, prog *progressor) (bool, error) {
+type nextModuleBoot struct {
+	restart, consoleQuiet bool
+}
+
+func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mode bootSetup, prog *progressor) (nextModuleBoot, error) {
+	var boot nextModuleBoot
 	fx := m.linkerIO(ctx, inst)
 	state, err := readNextModule(fx.guestIO)
 	if err != nil {
-		return false, err
+		return boot, err
 	}
+	boot.consoleQuiet = state.consoleQuiet
 	rec, alias, err := m.playAlias(inst.Index, fx, state)
 	if err != nil {
-		return false, err
+		return boot, err
 	}
 	if state.matches(rec) {
-		return false, nil
+		return boot, nil
 	}
 	prog.needReady()
 	prog.emit("ksu-install", fmt.Sprintf("实例 %d：安装 KernelSU 和 ModAVD 模块", inst.Index), progressTune)
 	module, err := nextModuleZip(rec, alias)
 	if err != nil {
-		return false, err
+		return boot, err
 	}
 	var daemon []byte
 	if !state.installed {
 		profile, dir, err := m.nextKernelSU()
 		if err != nil {
-			return false, err
+			return boot, err
 		}
 		daemon, err = profile.ReadVerified(dir, "ksud")
 		// A resumed start may have no launch-time check in this process.
 		if err != nil {
-			return false, errs.New(errs.NotReady, "KernelSU 文件校验失败：ksud").WithAdvice(nextPackageAdvice)
+			return boot, errs.New(errs.NotReady, "KernelSU 文件校验失败：ksud").WithAdvice(nextPackageAdvice)
 		}
 	}
 	if err = installNextModule(fx.guestIO, daemon, module); err != nil {
-		return false, err
+		return boot, err
 	}
 	// Never shut down a running instance we only adopted. Module updates take
 	// effect next boot. EnsureLinkerAlias covers this boot in either case.
-	return mode == setupLaunched && (!state.installed || state.version == ""), nil
+	boot.restart = mode == setupLaunched && (!state.installed || state.version == "")
+	return boot, nil
 }
 
 func installNextModule(g guestIO, daemon, module []byte) error {

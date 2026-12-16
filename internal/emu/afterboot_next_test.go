@@ -89,6 +89,48 @@ func TestAfterBootNextInit(t *testing.T) {
 	}
 }
 
+// An active hook needs no printk command over ADB. A staged update, late hook
+// or failed read uses the old best-effort command, not another installation.
+func TestAfterBootNextConsole(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	noQemuProcesses(t)
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	fakeNextQemu(t)
+	fastDebloatWait(t)
+	for _, tc := range []struct {
+		name, level string
+		mode        bootSetup
+		wantWrites  int
+	}{
+		{"first setup", "3", setupLaunched, 0},
+		{"normal", "3", setupLaunched, 0},
+		{"adopt", "3", setupAdopted, 0},
+		{"guest reboot", "3", setupNextRebooted, 0},
+		{"not quiet", "7", setupLaunched, 1},
+		{"unreadable", "", setupAdopted, 1},
+		{"write failed", "4", setupNextRebooted, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &nextBootFake{}
+			if tc.name == "write failed" {
+				f.fail = []string{nextKernelConsoleQuiet}
+			}
+			m.ADB.Exec = func(ctx context.Context, args []string, out, stderr io.Writer) int {
+				if strings.HasSuffix(strings.Join(args, " "), nextProbe) && tc.level != "" {
+					fmt.Fprintln(out, "printk="+tc.level)
+				}
+				return f.exec(ctx, args, out, stderr)
+			}
+			got, err := m.afterBoot(t.Context(), inst, instsettings.Defaults(), tc.mode, "", time.Time{}, "", "", &progressor{})
+			if err != nil || got.nextRestart || f.countExact(nextProbe) != 1 || f.count("MODAVD_MODULE_INSTALLED") != 0 ||
+				f.countExact(nextKernelConsoleQuiet) != tc.wantWrites {
+				t.Fatalf("boot = %+v, error = %v, commands = %q", got, err, f.cmds)
+			}
+		})
+	}
+}
+
 // The first setup of a new instance leaves the automatic trim out: its disk has
 // nothing to reclaim, and create's final check shares that boot's deadline. A
 // later boot trims as before, and a boot of a create that was set up already

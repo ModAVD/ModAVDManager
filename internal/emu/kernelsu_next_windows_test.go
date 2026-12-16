@@ -34,7 +34,7 @@ func TestNextModuleArchiveAndVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
-	if err != nil || len(z.File) != 3 {
+	if err != nil || len(z.File) != 4 {
 		t.Fatal("unexpected zip", err)
 	}
 	read := func(name string) string {
@@ -62,6 +62,11 @@ func TestNextModuleArchiveAndVersion(t *testing.T) {
 		if !strings.Contains(script, s) {
 			t.Fatal(s)
 		}
+	}
+	if nextModuleVersion < 4 || read("boot-completed.sh") != nextBootCompleted ||
+		!strings.Contains(nextBootCompleted, "echo 3 > /proc/sys/kernel/printk") ||
+		strings.Contains(script, "/proc/sys/kernel/printk") || strings.Contains(script, "boot_completed") {
+		t.Fatal("lower printk on boot completion, never before zygote")
 	}
 	prop := read("module.prop")
 	state, err := readNextModule(guestIO{shell: func(string, time.Duration) adb.Result {
@@ -234,7 +239,7 @@ func TestNextPlayBootAndAlias(t *testing.T) {
 	run := func(restart bool, count int) {
 		t.Helper()
 		got, err := m.ensureNextKernelSU(t.Context(), in, setupLaunched, &progressor{})
-		if err != nil || got != restart || installs != count {
+		if err != nil || got.restart != restart || installs != count {
 			t.Fatal(got, err, installs, f.cmds)
 		}
 	}
