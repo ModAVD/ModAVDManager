@@ -46,7 +46,7 @@ func (m *Manager) nextRamdisk() (string, error) {
 
 const (
 	nextModuleID       = "modavd"
-	nextModuleVersion  = 1
+	nextModuleVersion  = 3
 	nextModuleDir      = "/data/adb/modules/" + nextModuleID
 	nextInstallTimeout = 2 * time.Minute
 )
@@ -75,6 +75,41 @@ bind_linker() {
   fi
 }
 bind_linker
+` + nextCPUInfo
+
+// The API 37 Play image (r08) ships two identical records, numbered 0 and 1,
+// at the path libndk_translation.so uses. Classic's template and path differ.
+// Pin that exact layout: never reshape a new image or stack another module's
+// mount. Use the guest's own count on each boot, even after a CPU change.
+const nextCPUInfoSHA = "ddac571e5a0d97f757e7027921d52b562590a931698c293f7c09238070931458"
+
+const nextCPUInfo = `
+bind_cpuinfo() {
+  src=/system/etc/berberis/cpuinfo.arm64.txt
+  [ -f "$src" ] && [ ! -L "$src" ] || return 0
+  n=$(grep -c '^processor[[:space:]]*:' /proc/cpuinfo) || return 0
+  [ "$n" -ne 2 ] || return 0
+  [ -r /proc/self/mountinfo ] || return 0
+  grep -Fq " $src " /proc/self/mountinfo && return 0
+  if [ "$(sha256sum "$src" | cut -d' ' -f1)" != "` + nextCPUInfoSHA + `" ]; then
+    echo "<3>modavd: cpuinfo image changed, skipping" > /dev/kmsg
+    return 0
+  fi
+  tmp=$(mktemp "$MODDIR/.cpuinfo.XXXXXX") || return 1
+  if awk -v n="$n" '
+    NR == 1 { next }
+    NF == 0 { for (i = 0; i < n; i++) printf "%sprocessor\t: %d\n%s", i ? "\n" : "", i, fields; exit }
+    { fields = fields $0 "\n" }
+  ' "$src" > "$tmp" && [ "$(grep -c '^processor' "$tmp")" = "$n" ] &&
+      chmod 0644 "$tmp" && chcon u:object_r:system_file:s0 "$tmp" && mount -o bind "$tmp" "$src"; then
+    echo "<6>modavd: cpuinfo bind ok ($n)" > /dev/kmsg
+  else
+    echo "<3>modavd: cpuinfo bind failed" > /dev/kmsg
+  fi
+  # The bind holds its own reference to the file.
+  rm -f "$tmp"
+}
+bind_cpuinfo || echo "<3>modavd: cpuinfo setup failed" > /dev/kmsg
 `
 
 func nextModuleZip(rec linkerAliasRecord, alias []byte) ([]byte, error) {

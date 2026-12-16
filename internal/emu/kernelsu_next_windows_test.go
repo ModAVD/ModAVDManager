@@ -53,6 +53,11 @@ func TestNextModuleArchiveAndVersion(t *testing.T) {
 		t.Fatal("bad copy")
 	}
 	script := read("post-fs-data.sh")
+	_, afterLinker, found := strings.Cut(script, "\nbind_linker\n")
+	if nextModuleVersion < 3 || !found || !strings.Contains(afterLinker, nextCPUInfo) ||
+		!strings.Contains(script, "/system/etc/berberis/cpuinfo.arm64.txt") || !strings.Contains(script, nextCPUInfoSHA) {
+		t.Fatal("missing pre-zygote ARM64 cpuinfo setup after the linker bind")
+	}
 	for _, s := range []string{rec.OrigSHA256, rec.FixSHA256, "/dev/kmsg", "system_linker_exec", "mount -o bind", "sha256sum", "[ ! -f"} {
 		if !strings.Contains(script, s) {
 			t.Fatal(s)
