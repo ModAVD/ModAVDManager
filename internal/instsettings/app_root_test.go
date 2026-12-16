@@ -16,6 +16,8 @@ func TestNextAppRoot(t *testing.T) {
 		string(Template(engine.Next)), "", "[guest]", "\ufeff[guest] # keep\r\nnext_app_root = 'auto' # keep\r\n",
 		"[host]\nqos_boost = false\n", "guest.next_app_root = false\n", "guest.resource_watch = true\n",
 		"guest = {resource_watch=true}", "guest = {next_app_root=false,resource_watch=true}",
+		// a value the switch does not take is replaced like any other
+		"[guest]\nnext_app_root = \"yes\"\n", "[guest]\nnext_app_root = 1\n",
 	} {
 		data := []byte(original)
 		for _, v := range []string{"true", "false", "auto"} {

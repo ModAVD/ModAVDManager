@@ -156,6 +156,7 @@ type Settings struct {
 	BakeLibPatches bool
 
 	origins    map[string]origin // by key; a key that is not there is auto
+	invalid    map[string]int    // by key: line of a value that was written but not understood
 	unreadable bool              // the file exists but could not be read or parsed as a whole: every value is the default
 }
 
@@ -163,6 +164,11 @@ type Settings struct {
 // is this version's recommendation then, not what the person wrote. A caller about to act on an "off" (revoke
 // something, restart an instance) must not take that fallback for a choice.
 func (s Settings) Unreadable() bool { return s.unreadable }
+
+// Invalid reports that key was written in the file with a value the switch does not take: the value in effect is
+// this version's recommendation, not the person's choice (the file as a whole was readable). A caller about to act
+// on an "off" (revoke something, restart an instance) must not take that fallback for a choice either.
+func (s Settings) Invalid(key string) bool { _, ok := s.invalid[key]; return ok }
 
 // Source is where a switch's value came from.
 type Source int
@@ -548,13 +554,22 @@ func resolve(file map[string]fileValue, getenv func(string) string) (Settings, [
 				warnings = append(warnings, fmt.Sprintf("环境变量 %s 的值不认识，这次没用它：写 1 打开、0 关闭、auto 跟随推荐", o.env))
 			}
 		}
-		if fv, ok := file[o.key]; ok && !fv.auto {
-			o.set(&s, fv.value)
-			text := quoted(o, fv.value)
-			if fv.listFalse {
-				text = "false" // the same empty list as [], but keep the spelling in logs
+		if fv, ok := file[o.key]; ok {
+			if fv.invalid {
+				if s.invalid == nil {
+					s.invalid = map[string]int{}
+				}
+				s.invalid[o.key] = fv.line
+				continue
 			}
-			s.origins[o.key] = origin{source: File, text: text, line: fv.line}
+			if !fv.auto {
+				o.set(&s, fv.value)
+				text := quoted(o, fv.value)
+				if fv.listFalse {
+					text = "false" // the same empty list as [], but keep the spelling in logs
+				}
+				s.origins[o.key] = origin{source: File, text: text, line: fv.line}
+			}
 		}
 	}
 	return s, warnings
@@ -719,12 +734,14 @@ func quoted(o option, v string) string {
 // ---- parsing -----------------------------------------------------------------------------------------------------
 
 // fileValue is one switch as the file sets it: its value (valid for the switch) and line; auto: written "auto" (value
-// is then the switch's auto, and the switch is not pinned).
+// is then the switch's auto, and the switch is not pinned); invalid: written with a value the switch does not take
+// (value is not set, and the switch counts as auto but is remembered as not a choice).
 type fileValue struct {
 	value     string
 	line      int
 	auto      bool
 	listFalse bool // a list explicitly turned off with false, not []
+	invalid   bool
 }
 
 var utf8BOM = []byte{0xef, 0xbb, 0xbf}
@@ -812,6 +829,7 @@ func keyValue(p *unstable.Parser, table []string, e *unstable.Node, vals map[str
 	value, auto, ok := valueOf(o, v)
 	if !ok {
 		warn("%s 第 %d 行 %s 的值不认识（只能是 %s），按 auto（%s）", FileName, line, o.key, allowed(o), o.autoText())
+		vals[o.key] = fileValue{line: line, invalid: true}
 		return
 	}
 	vals[o.key] = fileValue{value: value, line: line, auto: auto, listFalse: o.list && v.Kind == unstable.Bool && !auto}

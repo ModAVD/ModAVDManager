@@ -45,6 +45,12 @@ func TestAppRootStatusProbesOnlyWhenRelevant(t *testing.T) {
 	if a := m.appRootStatus(ctx, in, p, true); queries != 2 || a.ManagerInstalled == nil || !a.CleanupPending {
 		t.Fatalf("pending did not ask the guest: %+v, %d queries", a, queries)
 	}
+	// A value that was not understood leaves the switch at auto, but no cleanup is offered on that fallback: the
+	// boot keeps the state (afterBootNext).
+	writeTestFile(t, instsettings.Path(in.Dir), "[guest]\nnext_app_root = \"yes\"\n")
+	if a := m.appRootStatus(ctx, in, p, true); queries != 3 || a.CleanupPending {
+		t.Fatalf("invalid value offered a cleanup: %+v, %d queries", a, queries)
+	}
 }
 
 // An unreadable state file does not prove that grants are gone: report it and

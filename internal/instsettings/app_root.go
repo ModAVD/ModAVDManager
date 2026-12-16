@@ -88,7 +88,7 @@ func WithNextAppRoot(data []byte, value string) ([]byte, error) {
 	offset := len(data) - len(base)
 	out := slices.Replace(bytes.Clone(data), offset+start, offset+end, []byte(insert)...)
 	vals, _ := parse(out)
-	if _, ok := vals[KeyNextAppRoot]; !ok {
+	if fv, ok := vals[KeyNextAppRoot]; !ok || fv.invalid {
 		return nil, invalid
 	}
 	return out, nil

@@ -61,7 +61,9 @@ func (m *Manager) appRootStatus(ctx context.Context, in *avd.Instance, p *host.P
 	}
 	state, err := readAppRoot(in)
 	a.Unreadable = err != nil
-	a.CleanupPending = !a.Unreadable && state != "" && (!a.Enabled || state != appRootActive)
+	// A next_app_root value that was not understood leaves the switch at auto (off), but nothing is revoked on
+	// that fallback (afterBootNext): do not offer a cleanup that will not happen.
+	a.CleanupPending = !a.Unreadable && !s.Invalid(instsettings.KeyNextAppRoot) && state != "" && (!a.Enabled || state != appRootActive)
 	// Info is polled every few seconds: ask the guest only when the answer
 	// can matter, not for every running Play instance with the switch off.
 	if booted && (s.NextAppRoot || state != "") {

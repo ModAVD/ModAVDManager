@@ -483,7 +483,11 @@ func TestBadEntriesAreSkipped(t *testing.T) {
 		"x = 1",
 	}, "\n")
 	vals, warns := parse([]byte(text))
-	if !reflect.DeepEqual(vals, map[string]fileValue{KeyDownloadDisk: {value: "false", line: 6}}) {
+	if !reflect.DeepEqual(vals, map[string]fileValue{
+		KeyWHPXKernelIRQChip: {line: 2, invalid: true},
+		KeySyncIO:            {line: 3, invalid: true},
+		KeyDownloadDisk:      {value: "false", line: 6},
+	}) {
 		t.Errorf("values %v", vals)
 	}
 	want := []string{
@@ -503,6 +507,39 @@ func TestBadEntriesAreSkipped(t *testing.T) {
 	s, _ := Load(dir, noEnv)
 	if s.DownloadDisk || !s.SyncIO || !s.QoSBoost || !s.ResourceWatch || !s.LaunchPrefetch || s.WHPXKernelIRQChip != IRQChipAuto {
 		t.Errorf("got %+v", s)
+	}
+}
+
+// A switch written with a value it does not take stays at auto (the file is still readable), but is remembered as
+// invalid: a caller about to act on the fallback (revoke app root grants, restart) must be able to tell it from a
+// choice. Not written and written false are no fallback.
+func TestInvalidValueIsRemembered(t *testing.T) {
+	for _, tc := range []struct {
+		text    string
+		invalid bool
+		value   bool
+		warns   int
+	}{
+		{"", false, false, 0},
+		{"[guest]\nnext_app_root = false\n", false, false, 0},
+		{"[guest]\nnext_app_root = true\n", false, true, 0},
+		{"[guest]\nnext_app_root = \"auto\"\n", false, false, 0},
+		{"[guest]\nnext_app_root = \"yes\"\n", true, false, 1},
+		{"[guest]\nnext_app_root = 1\n", true, false, 1},
+	} {
+		dir := t.TempDir()
+		write(t, dir, tc.text)
+		s, warns := Load(dir, noEnv)
+		if s.Invalid(KeyNextAppRoot) != tc.invalid || s.NextAppRoot != tc.value || len(warns) != tc.warns {
+			t.Errorf("%q: Invalid=%t NextAppRoot=%t warnings=%q", tc.text, s.Invalid(KeyNextAppRoot), s.NextAppRoot, warns)
+		}
+	}
+	// An understood variable wins over the file: then nothing in effect is a fallback.
+	dir := t.TempDir()
+	write(t, dir, "[guest]\nresource_watch = \"maybe\"\n")
+	s, _ := Load(dir, envOf2(map[string]string{"MODAVD_RES_WATCH": "off"}))
+	if s.Invalid(KeyResourceWatch) || s.ResourceWatch {
+		t.Errorf("env over an invalid file value: %+v", s)
 	}
 }
 
