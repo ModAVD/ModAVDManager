@@ -272,7 +272,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	}
 	// Both engines get regionalLaunch: it writes this boot's language/time-zone
 	// receipts, which the after-boot setup consumes (applyRegional, applyZoneOnce),
-	// and returns the -timezone argument. Both launchers stop parsing at -qemu.
+	// and returns the -timezone argument. Keep launcher options before -qemu.
 	regionalArgs, regionalEnv, err := m.regionalLaunch(i)
 	if err != nil {
 		return nil, err
