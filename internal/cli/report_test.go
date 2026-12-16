@@ -58,6 +58,8 @@ func TestHumanCollectInfoMatchesScript(t *testing.T) {
 		// and for what it says differently on purpose (report's reworded)
 		want = strings.Replace(want, "魔改AVD问题信息-", "ModAVD-问题信息-", 1)
 		want = strings.Replace(want, "实例配置、AUTO-MAS 日志（mas 文件夹）；", "实例配置；找到 AUTO-MAS 时还有它的日志（mas 文件夹）；", 1)
+		want = strings.Replace(want, "；模拟器近 7 天崩溃过的话还有崩溃转储（crash 文件夹）。", "、安卓的崩溃记录，加了 --bugreport 时还有完整的系统报告；模拟器近 7 天崩溃过的话还有崩溃转储。安卓的崩溃记录、系统报告和崩溃转储都在 crash 文件夹。", 1)
+		want = strings.Replace(want, "不要公开：crash 文件夹（崩溃转储，含模拟器进程的线程栈和少量内存片段）。", "不要公开：crash 文件夹（模拟器崩溃转储，含模拟器进程的线程栈和少量内存片段；还有安卓的崩溃记录和加了 --bugreport 时的系统报告）。", 1)
 		want = strings.Replace(want, "没找到 AUTO-MAS 安装目录，反馈时请附上 AUTO-MAS 的 debug 文件夹里的日志\n", report.MasMissingNote+"\n", 1)
 		res := &report.CollectResult{
 			ZipPath: `{{BASE}}\out\ModAVD-问题信息-20260115-120000.zip`, ZipSize: "{{SIZE}}",
@@ -67,6 +69,26 @@ func TestHumanCollectInfoMatchesScript(t *testing.T) {
 		humanCollectInfo(&b, res)
 		if got := strings.ReplaceAll(b.String(), "\r\n", "\n"); got != want {
 			t.Errorf("%s:\n got  %q\n want %q", c.name, got, want)
+		}
+	}
+}
+
+// collect-info --bugreport reaches CollectOptions; without it the bug report is not taken.
+func TestCollectInfoBugReportFlag(t *testing.T) {
+	for _, tc := range []struct {
+		flags []string
+		want  bool
+	}{
+		{nil, false},
+		{[]string{"--bugreport"}, true},
+		{[]string{"--bugreport=false"}, false},
+	} {
+		inv, err := parseArgs(append([]string{"collect-info"}, tc.flags...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := inv.boolOpt("bugreport"); got != tc.want {
+			t.Errorf("%v: bugreport = %v, want %v", tc.flags, got, tc.want)
 		}
 	}
 }
