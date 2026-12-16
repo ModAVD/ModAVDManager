@@ -809,7 +809,7 @@ func formatComponents(w io.Writer, data any) {
 		if r.Blocked {
 			fmt.Fprintf(w, "还有 %d 台实例在用 0.51 预览版的 Android 17 镜像（实例 %s），不能清理旧组件\n",
 				len(r.Instances), joinInts(r.Instances, "、"))
-			fmt.Fprintln(w, "先删掉这些实例，再清理。")
+			fmt.Fprintln(w, "请先备份未同步的实例数据，再按 0.52.0 迁移说明确认删除旧实例并重新创建。清理旧组件不会删除实例数据盘。")
 			return
 		}
 		if len(r.Items) == 0 {

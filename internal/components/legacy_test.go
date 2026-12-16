@@ -3,8 +3,11 @@ package components
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
+	"strings"
 	"testing"
 
 	"modavd/internal/errs"
@@ -193,5 +196,145 @@ func TestLegacyPathOutsideSDKIsRefused(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(outside, "keep.txt")); err != nil {
 		t.Fatalf("a file outside sdk was deleted: %v", err)
+	}
+}
+
+func TestLegacyPruneOnlyConfirmedItems(t *testing.T) {
+	r := legacyRoot(t)
+	image, store := legacyDirs(t, r)
+	legacyFile(t, filepath.Join(store, "keep.apk"), 17)
+	st, err := Legacy(r)
+	if err != nil || len(st.Items) != 1 || st.Items[0].ID != "play-store" {
+		t.Fatalf("preview: %+v %v", st, err)
+	}
+	legacyFile(t, filepath.Join(image, "late.img"), 99)
+	for _, ids := range [][]string{nil, {}, {"play-store", "unknown"}, {"play-store", "play-store"}} {
+		if _, err := PruneLegacyItems(r, ids); errs.CodeOf(err) != errs.InvalidArgument {
+			t.Fatalf("accepted invalid IDs %v: %v", ids, err)
+		}
+	}
+	res, err := PruneLegacyItems(r, []string{st.Items[0].ID})
+	if err != nil || len(res.Removed) != 1 || res.RemovedBytes != 17 {
+		t.Fatalf("confirmed removal: %+v %v", res, err)
+	}
+	res, err = PruneLegacyItems(r, []string{"play-store"})
+	if err != nil || len(res.Removed) != 0 || res.RemovedBytes != 0 {
+		t.Fatalf("an absent component must not widen the scope: %+v %v", res, err)
+	}
+	if _, err := os.Stat(filepath.Join(image, "late.img")); err != nil {
+		t.Fatalf("removed an item absent from the preview: %v", err)
+	}
+}
+
+func TestLegacyPruneRejectsAChangedDirectory(t *testing.T) {
+	r := legacyRoot(t)
+	_, store := legacyDirs(t, r)
+	legacyFile(t, filepath.Join(store, "old"), 1)
+	st, err := Legacy(r)
+	if err != nil || len(st.Items) != 1 {
+		t.Fatalf("preview: %+v %v", st, err)
+	}
+	if err := os.Rename(store, filepath.Join(r.SDK(), "old-store")); err != nil {
+		t.Fatal(err)
+	}
+	keep := filepath.Join(store, "replacement")
+	legacyFile(t, keep, 1)
+	if removed, err := removeLegacyItem(r, "playstore-next", st.Items[0]); removed || errs.CodeOf(err) != errs.NotReady {
+		t.Fatalf("changed directory accepted: %t %v", removed, err)
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLegacyRefusesRedirectedDirectories(t *testing.T) {
+	for _, tc := range []struct{ path, remaining string }{
+		{"", "sdk/playstore-next"},
+		{"sdk", "playstore-next"},
+		{"sdk/system-images/android-37.0", "google_apis/x86_64"},
+		{"sdk/playstore-next", ""},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			base := testutil.TempDir(t)
+			r := &root.Root{Dir: filepath.Join(base, "install")}
+			link := filepath.Join(r.Dir, filepath.FromSlash(tc.path))
+			shared := filepath.Join(base, "shared")
+			keep := filepath.Join(shared, filepath.FromSlash(tc.remaining), "untouched")
+			legacyFile(t, keep, 7)
+			if err := os.MkdirAll(filepath.Dir(link), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if runtime.GOOS == "windows" {
+				// Directory junctions do not require developer mode or elevation.
+				cmd := exec.Command("cmd.exe", "/d", "/c", "mklink", "/J", filepath.Join("install", filepath.FromSlash(tc.path)), "shared")
+				cmd.Dir = base
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Skipf("junction unavailable: %v %s", err, out)
+				}
+			} else if err := os.Symlink(shared, link); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			target, err := os.Stat(link)
+			dest, destErr := os.Stat(shared)
+			if err != nil || destErr != nil || !os.SameFile(target, dest) {
+				t.Fatalf("invalid redirect fixture: %v %v", err, destErr)
+			}
+			if st, err := Legacy(r); err == nil || st != nil {
+				t.Fatalf("listed a redirected target: %+v %v", st, err)
+			}
+			if res, err := PruneLegacy(r); err == nil || res != nil {
+				t.Fatalf("accepted a redirected target: %+v %v", res, err)
+			}
+			if data, err := os.ReadFile(keep); err != nil || len(data) != 7 {
+				t.Fatalf("the shared fixture changed: %v", err)
+			}
+		})
+	}
+}
+
+func TestLegacyPruneRequiresReadableInstanceState(t *testing.T) {
+	for _, entry := range []string{"metadata", "config", "image", "avd-home"} {
+		t.Run(entry, func(t *testing.T) {
+			r := legacyRoot(t)
+			_, store := legacyDirs(t, r)
+			keep := filepath.Join(store, "keep")
+			legacyFile(t, keep, 1)
+			switch entry {
+			case "metadata":
+				putInstance(t, r, 1, "system-images/android-37.0/google_apis/x86_64")
+				legacyFile(t, r.MetadataPath(), 1)
+			case "config":
+				legacyFile(t, filepath.Join(r.AvdHome(), "mas_1.ini"), 1)
+				if err := os.MkdirAll(filepath.Join(r.AvdHome(), "mas_1.avd", "config.ini"), 0755); err != nil {
+					t.Fatal(err)
+				}
+			case "image":
+				putInstance(t, r, 1, "")
+			case "avd-home":
+				legacyFile(t, r.AvdHome(), 1)
+			}
+			if _, err := Legacy(r); err == nil {
+				t.Fatal("listed components with uncertain references")
+			}
+			if _, err := PruneLegacy(r); err == nil {
+				t.Fatal("removed components with uncertain references")
+			}
+			if _, err := os.Stat(keep); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestLegacyAdviceDoesNotBypassConfirmation(t *testing.T) {
+	r := legacyRoot(t)
+	putInstance(t, r, 1, "system-images/android-37.0/google_apis/x86_64")
+	_, err := PruneLegacy(r)
+	if errs.CodeOf(err) != errs.NotReady {
+		t.Fatalf("legacy instance did not block cleanup: %v", err)
+	}
+	if a := errs.As(err).Advice; !strings.Contains(a, "备份") || !strings.Contains(a, "确认删除") ||
+		strings.Contains(a, "--yes") || !strings.Contains(a, "不会删除实例数据盘") {
+		t.Fatalf("unsafe advice: %s", a)
 	}
 }

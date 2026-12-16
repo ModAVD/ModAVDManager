@@ -38,10 +38,11 @@ var legacyTargets = []legacyTarget{
 // LegacyItem is one leftover that can be deleted, with the actual size of the
 // files in it (links are neither followed nor counted).
 type LegacyItem struct {
-	ID    string `json:"id"`   // system-image / play-store
-	Name  string `json:"name"` // what it is
-	Path  string `json:"path"` // relative to the root folder, e.g. sdk\...
-	Bytes int64  `json:"bytes"`
+	ID    string      `json:"id"`   // system-image / play-store
+	Name  string      `json:"name"` // what it is
+	Path  string      `json:"path"` // relative to the root folder, e.g. sdk\...
+	Bytes int64       `json:"bytes"`
+	info  fs.FileInfo // directory identity for the recheck, never sent to the client
 }
 
 // LegacyStatus is what can be cleaned. Blocked: instances of this root still
@@ -70,137 +71,206 @@ func (st LegacyStatus) SizeText() string { return formatSize(float64(st.Bytes)) 
 // SizeText is the deleted size for people.
 func (res LegacyPruneResult) SizeText() string { return formatSize(float64(res.RemovedBytes)) }
 
-// Legacy lists the 0.51 preview leftovers of r, or says that instances still
-// use them. It only reads.
+// Legacy lists the 0.51 preview leftovers of r, or says which instances
+// still rely on them. It never broadens an incomplete instance listing.
 func Legacy(r *root.Root) (*LegacyStatus, error) {
 	if r == nil {
 		return nil, errs.New(errs.NotFound, "找不到 ModAVD 根目录")
 	}
-	res := &LegacyStatus{Root: r.Dir, Instances: []int{}, Items: []LegacyItem{}}
-	list, err := avd.List(r)
+	if info, err := os.Lstat(r.Dir); err != nil || !plainLegacyDir(info) {
+		return nil, errs.Newf(errs.NotReady, "旧组件路径存在链接、目录联接或已变化，不能清理：%s", r.Dir)
+	}
+	users, err := avd.LegacyImageUsers(r)
 	if err != nil {
 		return nil, err
 	}
-	for _, in := range list {
-		if in.LegacyNext() {
-			res.Instances = append(res.Instances, in.Index)
-		}
-	}
-	if len(res.Instances) > 0 {
-		res.Blocked = true
+	res := &LegacyStatus{Root: r.Dir, Blocked: len(users) != 0, Instances: users, Items: []LegacyItem{}}
+	if res.Blocked {
 		return res, nil
 	}
 	for _, t := range legacyTargets {
-		p, err := legacyPath(r.SDK(), t.Dir)
+		err := withLegacyTarget(r, t.Dir, func(parent *os.Root, name string, before fs.FileInfo) error {
+			path := filepath.Join(root.SDKDir, t.Dir)
+			dir, err := parent.OpenRoot(name)
+			if err != nil {
+				return errs.Wrap(errs.Internal, err, "看不了旧组件目录："+path)
+			}
+			defer dir.Close()
+			info, err := dir.Stat(".")
+			if err != nil || !plainLegacyDir(info) || !os.SameFile(before, info) {
+				return errs.Newf(errs.NotReady, "旧组件路径存在链接、目录联接或已变化，不能清理：%s", path)
+			}
+			n, err := legacyDirSize(dir)
+			if err != nil {
+				return errs.Wrap(errs.Internal, err, "算不了旧组件目录的大小："+path)
+			}
+			res.Items = append(res.Items, LegacyItem{ID: t.ID, Name: t.Name, Path: path, Bytes: n, info: info})
+			res.Bytes += n
+			return nil
+		})
 		if err != nil {
 			return nil, err
 		}
-		st, err := os.Lstat(p)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, errs.Wrap(errs.Internal, err, "看不了旧组件目录："+p)
-		}
-		if !plainLegacyDir(st) {
-			// A link or junction is never followed, counted or deleted.
-			continue
-		}
-		n, err := legacyDirSize(p)
-		if err != nil {
-			return nil, errs.Wrap(errs.Internal, err, "算不了旧组件目录的大小："+p)
-		}
-		rel, err := filepath.Rel(r.Dir, p)
-		if err != nil {
-			rel = p
-		}
-		res.Items = append(res.Items, LegacyItem{ID: t.ID, Name: t.Name, Path: rel, Bytes: n})
-		res.Bytes += n
 	}
 	return res, nil
 }
 
-// PruneLegacy deletes exactly the two fixed leftovers under r's sdk, after
-// checking again that no instance still uses the debug image. It never follows
-// a link or junction, and deletes directly (as instances and the update's
-// trash are deleted; there is no recycle bin elsewhere in this program).
+// PruneLegacy is the CLI's explicit --yes for both fixed components. The
+// manager must use PruneLegacyItems with the IDs from its confirmation.
 func PruneLegacy(r *root.Root) (*LegacyPruneResult, error) {
+	ids := make([]string, 0, len(legacyTargets))
+	for _, t := range legacyTargets {
+		ids = append(ids, t.ID)
+	}
+	return PruneLegacyItems(r, ids)
+}
+
+// PruneLegacyItems deletes only the intersection of the confirmed nonempty
+// set and the current scan. Neither IDs nor paths come from the UI unchecked.
+func PruneLegacyItems(r *root.Root, ids []string) (*LegacyPruneResult, error) {
+	confirmed := make(map[string]string)
+	for _, id := range ids {
+		for _, t := range legacyTargets {
+			if id == t.ID {
+				confirmed[id] = t.Dir
+			}
+		}
+	}
+	if len(ids) == 0 || len(confirmed) != len(ids) {
+		return nil, errs.New(errs.InvalidArgument, "请选择要清理的旧组件，编号不能重复或超出列表")
+	}
 	st, err := Legacy(r)
 	if err != nil {
 		return nil, err
 	}
 	if st.Blocked {
-		return nil, errs.Newf(errs.NotReady, "还有 %d 台实例在用 0.51 预览版的 Android 17 镜像，不能清理旧组件", len(st.Instances)).
-			WithAdvice("先用 modavd delete <编号> --yes 删掉这些实例，再清理旧组件")
+		return nil, legacyInUse(len(st.Instances))
 	}
 	res := &LegacyPruneResult{Root: r.Dir, Removed: []LegacyItem{}}
-	for _, t := range legacyTargets {
-		p, err := legacyPath(r.SDK(), t.Dir)
+	for _, item := range st.Items {
+		rel, ok := confirmed[item.ID]
+		if !ok {
+			continue
+		}
+		// Sizing a large image can take time. Re-read references before each
+		// removal, then re-open every directory and compare the target itself.
+		users, err := avd.LegacyImageUsers(r)
 		if err != nil {
 			return nil, err
 		}
-		fi, err := os.Lstat(p)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
+		if len(users) != 0 {
+			return nil, legacyInUse(len(users))
 		}
+		removed, err := removeLegacyItem(r, rel, item)
 		if err != nil {
-			return nil, errs.Wrap(errs.Internal, err, "看不了旧组件目录："+p)
+			return nil, err
 		}
-		if !plainLegacyDir(fi) {
-			continue
+		if removed {
+			res.Removed = append(res.Removed, item)
+			res.RemovedBytes += item.Bytes
 		}
-		n, err := legacyDirSize(p)
-		if err != nil {
-			return nil, errs.Wrap(errs.Internal, err, "算不了旧组件目录的大小："+p)
-		}
-		if err := os.RemoveAll(p); err != nil {
-			return nil, errs.Wrap(errs.Internal, err, "删不掉旧组件目录："+p)
-		}
-		rel, err := filepath.Rel(r.Dir, p)
-		if err != nil {
-			rel = p
-		}
-		res.Removed = append(res.Removed, LegacyItem{ID: t.ID, Name: t.Name, Path: rel, Bytes: n})
-		res.RemovedBytes += n
 	}
 	return res, nil
 }
 
-// legacyPath is rel under sdk, refused when the cleaned path is not inside sdk
-// (a fixed relative path is used, but the check keeps a bug from deleting
-// outside the root).
-func legacyPath(sdk, rel string) (string, error) {
-	p := filepath.Join(sdk, rel)
-	inside, err := filepath.Rel(sdk, p)
-	if err != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(filepath.Separator)) || filepath.IsAbs(inside) {
-		return "", errs.Newf(errs.Internal, "旧组件目录不在 sdk 下：%s", p)
+func removeLegacyItem(r *root.Root, rel string, item LegacyItem) (bool, error) {
+	removed := false
+	err := withLegacyTarget(r, rel, func(parent *os.Root, name string, current fs.FileInfo) error {
+		if item.info == nil || !os.SameFile(current, item.info) {
+			return errs.Newf(errs.NotReady, "旧组件路径存在链接、目录联接或已变化，不能清理：%s", item.Path)
+		}
+		if err := parent.RemoveAll(name); err != nil {
+			return errs.Wrap(errs.Internal, err, "删不掉旧组件目录："+item.Path)
+		}
+		removed = true
+		return nil
+	})
+	return removed, err
+}
+
+func legacyInUse(n int) error {
+	return errs.Newf(errs.NotReady, "还有 %d 台实例在用 0.51 预览版的 Android 17 镜像，不能清理旧组件", n).
+		WithAdvice("请先备份未同步的实例数据，再按 0.52.0 迁移说明确认删除旧实例并重新创建。清理旧组件不会删除实例数据盘。")
+}
+
+// withLegacyTarget walks from the confirmed root one directory handle at a
+// time. An absent component is a no-op. A redirect or an uncertain identity
+// anywhere (including sdk itself) aborts the operation. The callback can only
+// remove a single fixed name relative to the parent it just checked.
+func withLegacyTarget(r *root.Root, rel string, visit func(*os.Root, string, fs.FileInfo) error) error {
+	if !filepath.IsLocal(rel) || rel == "." || rel != filepath.Clean(rel) {
+		return errs.Newf(errs.Internal, "旧组件目录不在 sdk 下：%s", rel)
 	}
-	return p, nil
+	unsafe := func() error {
+		return errs.Newf(errs.NotReady, "旧组件路径存在链接、目录联接或已变化，不能清理：%s", rel)
+	}
+	failed := func(err error) error {
+		return errs.Wrap(errs.Internal, err, "看不了旧组件目录："+rel)
+	}
+	before, err := os.Lstat(r.Dir)
+	if err != nil {
+		return failed(err)
+	}
+	if !plainLegacyDir(before) {
+		return unsafe()
+	}
+	parent, err := os.OpenRoot(r.Dir)
+	if err != nil {
+		return failed(err)
+	}
+	defer parent.Close()
+	parts := strings.Split(filepath.Join(root.SDKDir, rel), string(filepath.Separator))
+	for i, part := range parts {
+		if now, err := parent.Stat("."); err != nil || !plainLegacyDir(now) || !os.SameFile(before, now) {
+			return unsafe()
+		}
+		before, err = parent.Lstat(part)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return failed(err)
+		}
+		if !plainLegacyDir(before) {
+			return unsafe()
+		}
+		if i == len(parts)-1 {
+			return visit(parent, part, before)
+		}
+		parent, err = parent.OpenRoot(part)
+		if err != nil {
+			return failed(err)
+		}
+		defer parent.Close()
+	}
+	return unsafe()
 }
 
-// plainLegacyDir is a real directory, not a link or junction (the rule of
-// removePlainDir in the manager).
 func plainLegacyDir(st fs.FileInfo) bool {
-	return st.IsDir() && st.Mode()&(fs.ModeSymlink|fs.ModeIrregular) == 0
+	return st.IsDir() && st.Mode()&(fs.ModeSymlink|fs.ModeIrregular) == 0 && !legacyReparse(st)
 }
 
-// legacyDirSize sums the regular files under dir. WalkDir does not follow
-// links; they are skipped here as well, so a junction cannot pull another
-// tree's size in.
-func legacyDirSize(dir string) (int64, error) {
+// Walk only the opened directory's tree. Count regular files, never links.
+func legacyDirSize(dir *os.Root) (int64, error) {
 	var n int64
-	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(dir.FS(), ".", func(_ string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if d.Type()&fs.ModeSymlink != 0 || !d.Type().IsRegular() {
+		if d.Type()&fs.ModeSymlink != 0 {
 			return nil
 		}
 		info, err := d.Info()
 		if err != nil {
 			return err
 		}
-		n += info.Size()
+		if legacyReparse(info) {
+			if info.IsDir() {
+				return fs.SkipDir
+			}
+		} else if info.Mode().IsRegular() {
+			n += info.Size()
+		}
 		return nil
 	})
 	return n, err

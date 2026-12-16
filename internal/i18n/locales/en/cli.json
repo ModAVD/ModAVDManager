@@ -625,7 +625,7 @@
   "可以清理的旧组件（共 %s）：\n": "Old components that can be cleaned up (%s in total):\n",
   "已删除 %s（%s）\n": "Deleted %s (%s)\n",
   "还有 %d 台实例在用 0.51 预览版的 Android 17 镜像（实例 %s），不能清理旧组件\n": "%d instances still use the Android 17 image of the 0.51 preview (instances %s); the old components cannot be cleaned up\n",
-  "先删掉这些实例，再清理。": "Delete those instances first, then clean up.",
+  "请先备份未同步的实例数据，再按 0.52.0 迁移说明确认删除旧实例并重新创建。清理旧组件不会删除实例数据盘。": "Back up unsynced instance data first, then follow the 0.52.0 migration instructions to confirm deletion and recreate the old instances. Component cleanup does not delete instance data disks.",
   "没有可以清理的旧组件。": "No old components to clean up.",
   "确认删除请加 --yes。": "Add --yes to delete them.",
   "腾出 %s。\n": "Freed %s.\n",

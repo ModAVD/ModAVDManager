@@ -606,9 +606,15 @@ func (s *server) handleLegacyComponents(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, res)
 }
 
-// handlePruneLegacyComponents deletes exactly those two leftovers; the page asks first.
+// handlePruneLegacyComponents only removes items in the confirmed preview.
 func (s *server) handlePruneLegacyComponents(w http.ResponseWriter, r *http.Request) {
-	res, err := components.PruneLegacy(s.root)
+	var body struct {
+		IDs []string `json:"ids"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	res, err := components.PruneLegacyItems(s.root, body.IDs)
 	if err != nil {
 		writeError(w, err)
 		return

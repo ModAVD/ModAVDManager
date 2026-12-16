@@ -265,13 +265,15 @@ function legacyBox() {
 
 function confirmLegacy(b) {
   if (b.busy || !b.items.length) return;
+  // Capture exactly what the user sees, not a later refresh of the list.
+  const ids = b.items.map(it => it.id);
   const names = b.items.map(legacyName).join(enumComma());
   const ok = btn('btn btn-danger', t('删除'), async () => {
     b.busy = true;
     b.render();
     ok.disabled = true;
     try {
-      const res = await api.post('/api/components/prune-legacy', {});
+      const res = await api.post('/api/components/prune-legacy', { ids });
       const size = fmtBytes((res && res.removed_bytes) || 0);
       b.items = [];
       b.bytes = 0;

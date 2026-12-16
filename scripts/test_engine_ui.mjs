@@ -1080,8 +1080,24 @@ test('the 0.51 leftovers are listed with their size and deleted only after the c
   assert.equal(d.posts.filter((x) => x.path === '/api/components/prune-legacy').length, 0, 'nothing is deleted before the confirmation');
   await d.dialogs[1].options.actions.ok.dispatch('click');
   await turns();
-  assert.ok(d.posts.find((x) => x.path === '/api/components/prune-legacy'), 'the confirmed cleanup is sent');
+  const post = d.posts.find((x) => x.path === '/api/components/prune-legacy');
+  assert.deepEqual(post.body, { ids: ['system-image', 'play-store'] });
   assert.equal(block.hidden, true, 'the block goes once the leftovers are gone');
+});
+
+test('cleanup uses the IDs shown when confirmation opened, even if another item appears', async () => {
+  const legacy = { blocked: false, instances: [], bytes: 10, items: [{ id: 'play-store', bytes: 10 }] };
+  const d = await engineFetchDialog(legacy);
+  d.mod.openComponentFetch({ engine: 'next' });
+  await turns();
+  const block = all(d.dialogs[0].options.body).find(x => x.className.includes('legacy-opt'));
+  await all(block).find(x => x.tagName === 'BUTTON' && x.textContent.includes('清理')).dispatch('click');
+  await turns();
+  legacy.items.push({ id: 'system-image', bytes: 99 });
+  await d.dialogs[1].options.actions.ok.dispatch('click');
+  await turns();
+  const post = d.posts.find(x => x.path === '/api/components/prune-legacy');
+  assert.deepEqual(post.body, { ids: ['play-store'] });
 });
 
 // ---- 任务详情: a new-type not_ready points at the engine's own components (panels.js)
