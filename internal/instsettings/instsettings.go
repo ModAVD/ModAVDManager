@@ -972,7 +972,8 @@ func EnsureTemplate(dir string, k engine.Kind) (created bool, err error) {
 // out included, so it is added at most once. What the file decodes to is checked before and after: when adding would
 // change the document, nothing is written and it is an error. added lists the switches written (section.name).
 // No file: nothing to do. A file that is not valid TOML is left alone (Load says why). A file saved while the additions
-// are made is kept as saved, with no error: the next start completes it.
+// are made is kept as saved, with no error: the next start completes it. A file shared with another path (a symbolic
+// link or a hard link) is read as it is and left alone too: replacing it would leave the other path on the old content.
 func Complete(dir string, k engine.Kind) (added []string, err error) {
 	path := Path(dir)
 	data, info, err := currentFile(path)
@@ -981,6 +982,9 @@ func Complete(dir string, k engine.Kind) (added []string, err error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	if sharedFile(path, info) {
+		return nil, nil
 	}
 	before, _ := parse(data)
 	if before == nil {
@@ -1215,7 +1219,7 @@ func replaceFile(path string, data, old []byte, info fs.FileInfo) error {
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			err = errFileChanged // deleted meanwhile: not written back
-		case err == nil && (!os.SameFile(info, nowInfo) || !bytes.Equal(now, old)):
+		case err == nil && (!os.SameFile(info, nowInfo) || !bytes.Equal(now, old) || sharedFile(path, nowInfo)):
 			err = errFileChanged
 		}
 	}

@@ -3,6 +3,7 @@ package instsettings
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -913,6 +914,78 @@ func TestCompleteWithBOM(t *testing.T) {
 	}
 	if i, j := strings.Index(after, "# resource_watch = \"auto\""), strings.Index(after, "[host]"); i < 0 || j < 0 || i > j {
 		t.Fatalf("the [guest] additions are not before [host]:\n%q", after)
+	}
+}
+
+// A modavd.toml shared with other instances through a symbolic link is read as it is but never completed: the atomic
+// replace would turn the link into a copy of its own, and later edits of the shared file would not reach this
+// instance (ModAVD/ModAVD#572).
+func TestCompleteLeavesASymlinkAlone(t *testing.T) {
+	dir := t.TempDir()
+	shared := filepath.Join(t.TempDir(), "shared.toml")
+	text := "[guest]\n"
+	if err := os.WriteFile(shared, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(shared, Path(dir)); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	added, err := Complete(dir, engine.Classic)
+	if err != nil || len(added) != 0 {
+		t.Fatalf("Complete = %q, %v", added, err)
+	}
+	if b, err := os.ReadFile(shared); err != nil || string(b) != text {
+		t.Fatalf("the shared file changed: %q, %v", b, err)
+	}
+	if st, err := os.Lstat(Path(dir)); err != nil || st.Mode()&fs.ModeSymlink == 0 {
+		t.Fatalf("the link was replaced: %v, %v", st, err)
+	}
+	// reading is unchanged: the link is followed as before
+	if got, warns := Load(dir, noEnv); len(warns) != 0 || !got.DownloadDisk {
+		t.Fatalf("Load = %+v, %q", got, warns)
+	}
+}
+
+// A hard link is another name of the same file: completing it would leave the other name on the old content.
+func TestCompleteLeavesAHardLinkAlone(t *testing.T) {
+	dir := t.TempDir()
+	text := "[guest]\n"
+	write(t, dir, text)
+	other := Path(dir) + ".other"
+	if err := os.Link(Path(dir), other); err != nil {
+		t.Skipf("no hard links here: %v", err)
+	}
+	added, err := Complete(dir, engine.Classic)
+	if err != nil || len(added) != 0 {
+		t.Fatalf("Complete = %q, %v", added, err)
+	}
+	for _, p := range []string{Path(dir), other} {
+		if b, err := os.ReadFile(p); err != nil || string(b) != text {
+			t.Fatalf("%s changed: %q, %v", p, b, err)
+		}
+	}
+}
+
+// A hard link made between reading the file and writing the additions: the other name would keep the old content,
+// so the save is skipped like one made meanwhile.
+func TestReplaceFileKeepsAHardLink(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "[guest]\n")
+	old, info, err := currentFile(Path(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := Path(dir) + ".other"
+	if err := os.Link(Path(dir), other); err != nil {
+		t.Skipf("no hard links here: %v", err)
+	}
+	if err := replaceFile(Path(dir), append(slices.Clone(old), "# new\n"...), old, info); !errors.Is(err, errFileChanged) {
+		t.Fatalf("replaceFile = %v, want errFileChanged", err)
+	}
+	for _, p := range []string{Path(dir), other} {
+		if b, _ := os.ReadFile(p); string(b) != "[guest]\n" {
+			t.Fatalf("%s changed: %q", p, b)
+		}
 	}
 }
 
