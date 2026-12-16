@@ -252,7 +252,8 @@ func TestStopMethodText(t *testing.T) {
 
 func TestFormatStart(t *testing.T) {
 	r := &emu.StartResult{Instance: sampleInstance(3), Launched: true, BootSeconds: 31.24, TotalSeconds: 58.0,
-		FirstBoot: true, ZygoteRestarted: true, LogFile: `D:\r\logs\mas_3-1.log`, Warnings: []string{"idlepoll 没装上"}}
+		FirstBoot: true, ZygoteRestarted: true, GuestFixes: []string{"Vulkan 驱动", "ARM 转译层", "图形库"},
+		LogFile: `D:\r\logs\mas_3-1.log`, Warnings: []string{"idlepoll 没装上"}}
 	r.Instance.Title = "星铁"
 	var buf bytes.Buffer
 	formatStart(&buf, r)
@@ -264,6 +265,34 @@ func TestFormatStart(t *testing.T) {
 		"警告：idlepoll 没装上\n"
 	if buf.String() != want {
 		t.Errorf("start:\n%s\nwant:\n%s", buf.String(), want)
+	}
+	// only part mounted: the line names what was mounted (ModAVD/ModAVD#567)
+	buf.Reset()
+	formatStart(&buf, &emu.StartResult{Instance: sampleInstance(3), ZygoteRestarted: true,
+		GuestFixes: []string{"Vulkan 驱动"}})
+	if !strings.Contains(buf.String(), "\n挂上了客体库补丁（Vulkan 驱动），zygote 已重启（应用都重新开始）\n") {
+		t.Errorf("partial fixes: %q", buf.String())
+	}
+	// the line reads in English too: the list is translated part by part
+	var en bytes.Buffer
+	formatStart(i18n.Writer(&en, i18n.English), &emu.StartResult{Instance: sampleInstance(3), ZygoteRestarted: true,
+		GuestFixes: []string{"Vulkan 驱动", "ARM 转译层", "图形库"}})
+	if !strings.Contains(en.String(), "Guest library patches attached (Vulkan driver, ARM translation layer, "+
+		"graphics library), zygote restarted (apps start over)") {
+		t.Errorf("english: %q", en.String())
+	}
+	// none mounted: no line about patches at all, whatever the warnings say (ModAVD/ModAVD#567)
+	buf.Reset()
+	formatStart(&buf, &emu.StartResult{Instance: sampleInstance(3), ZygoteRestarted: true,
+		Warnings: []string{"实例 3 ARM 转译层补丁没挂: NEED_UPLOAD"}})
+	if strings.Contains(buf.String(), "客体库补丁") || strings.Contains(buf.String(), "zygote") {
+		t.Errorf("no fix mounted: %q", buf.String())
+	}
+	// mounted without the restart (never expected from libfix.sh): the line claims a restart, so it stays away
+	buf.Reset()
+	formatStart(&buf, &emu.StartResult{Instance: sampleInstance(3), GuestFixes: []string{"ARM 转译层"}})
+	if strings.Contains(buf.String(), "客体库补丁") {
+		t.Errorf("without the restart: %q", buf.String())
 	}
 	buf.Reset()
 	formatStart(&buf, &emu.StartResult{Instance: sampleInstance(2), TotalSeconds: 3})
