@@ -127,8 +127,8 @@ func downloadDiskState(state string) string {
 		return "下载目录已在下载盘上"
 	case state == "nothing done yet":
 		return "游戏开着，等它退出后再挂"
-	case strings.HasPrefix(state, "a download is under way"):
-		return "有一轮下载是在普通目录里开始的，等它下完再挂"
+	case state == "cannot adopt the plain download":
+		return "没能把已有的下载进度带到下载盘上，保留普通目录和下载盘"
 	case strings.HasPrefix(state, "less than 2 GB free"):
 		return "数据盘剩余不到 2 GB，没挂"
 	case strings.HasPrefix(state, "the disk failed 3 times"):

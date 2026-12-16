@@ -45,8 +45,8 @@
 #   - folder missing (never started, or app data cleared): what an old image
 #     holds belongs to an earlier life of the app, so it goes; the folder is
 #     made the way the system makes it for the app (owner, ext_data_rw, 2770);
-#   - folder holds a download that began without the disk: leave the game
-#     alone, remove a stale disk; the disk comes once that download is done;
+#   - partial download in the plain folder: seed the disk with the whole
+#     tree once. Keep the original as a fallback, not as a second writer;
 #   - otherwise: make the image if missing, mount both layers.
 # Failing to make or mount the disk of a game three times (this boot) ends the tries for that game until the next boot:
 # otherwise a failure that stays would make a 16 GB image and run mke2fs every TICK for ever. The game then downloads
@@ -104,8 +104,128 @@ loop_of() {
 label_of() { ls -Zd "$1" 2>/dev/null | cut -d' ' -f1; }
 # a message of a failed command on one line
 flat() { printf '%s' "$1" | tr '\n\r' '  '; }
-# files other than the index the game keeps at the top of the folder
-busy() { [ -n "$(find "$1" -type f ! -path "$1/index.json" 2>/dev/null | head -1)" ]; }
+
+# The overlay's lowerdir is EMPTY and inside the image. /data/media is
+# hidden by the mount, not a layer that overlayfs can copy up from. Seed
+# the whole upper (including index.json) before exposing it to the game.
+# Keep a cheap fingerprint of the original in the disk's private directory:
+# after release or a lost mount, never replay the old partial over the new
+# one, nor overwrite a separate download made without the disk. Compare
+# inode, size and both high-resolution timestamps, not the order of readdir
+# or just the size (the game can overwrite its index in place).
+snapshot() {
+    # Reject non-regular entries and ambiguous line boundaries. A failed
+    # walk/stat is not evidence that the plain folder stayed the same.
+    find "$1" \( ! -type d ! -type f -o -name '*
+*' \) -print > "$d/.invalid" &&
+        [ ! -s "$d/.invalid" ] &&
+        find "$1" -type f -print > "$d/.names" &&
+        TZ=UTC0 LC_ALL=C find "$1" -type f -exec stat -c '%i %s %y %z %n' {} + > "$d/.raw" &&
+        [ "$(wc -l < "$d/.raw")" = "$(wc -l < "$d/.names")" ] &&
+        LC_ALL=C sort "$d/.raw" > "$2"
+}
+
+plain_unchanged() {
+    snapshot "$lower" "$d/.now" && cmp -s "$d/.now" "$d/adopted"
+}
+
+# The index alone is normal even without a download.
+download_list() {
+    find "$1" ! -type d ! -path "$1/index.json" -print > "$d/.files"
+}
+
+can_return() {
+    if [ -f "$d/adopted" ]; then
+        plain_unchanged
+    else
+        download_list "$lower" && [ ! -s "$d/.files" ]
+    fi
+}
+
+prepare_upper() {
+    if [ ! -f "$d/adopted" ]; then
+        # No baseline means an interrupted import has never been exposed.
+        rm -rf "$in/.incoming" || return 1
+        mkdir -p "$in/upper" && download_list "$lower" || return 1
+        [ -s "$d/.files" ] || return 0
+        # A pre-existing download with no baseline could be newer. An
+        # index-only upper from an earlier boot, however, is fine.
+        download_list "$in/upper" && [ ! -s "$d/.files" ] || return 1
+        need=$(du -sk "$lower") || return 1
+        free=$(df -k "$R/data" 2>/dev/null | awk 'NR == 2 { print $4 }')
+        need=${need%%[!0-9]*}
+        [ -n "$need" ] && [ "${free:-0}" -ge "$(( MIN_FREE_KB + need ))" ] || return 1
+        if ! { snapshot "$lower" "$d/.before" && [ -s "$d/.before" ] &&
+            cp -a "$lower" "$in/.incoming" &&
+            chcon -R "$c" "$in/.incoming" &&
+            sync && ! running "$uid" &&
+            snapshot "$lower" "$d/.now" && cmp -s "$d/.now" "$d/.before" &&
+            mv "$d/.before" "$d/adopted"; }; then
+            rm -rf "$in/.incoming"
+            return 1
+        fi
+    else
+        plain_unchanged || return 1
+    fi
+    # A stop between renames leaves a complete, unpublished copy.
+    if [ -d "$in/.incoming" ]; then
+        if [ -d "$in/upper" ]; then
+            [ ! -e "$in/.prior" ] && mv "$in/upper" "$in/.prior" || return 1
+        fi
+        mv "$in/.incoming" "$in/upper" && sync || return 1
+    fi
+    [ -d "$in/upper" ]
+}
+
+unmount_for_return() {
+    v=$(cat "$d/view" 2>/dev/null)
+    if running "$uid" || { [ -n "$v" ] && mounted "$v" && ! umount "$v"; }; then
+        RETURN_ERR="disk in use, kept"
+        return 1
+    fi
+}
+
+# Return an adopted tree as a whole: a file removed/renamed on the disk
+# must not reappear from the plain snapshot. Stage beside the destination
+# so the final moves are renames, not copies across filesystems.
+return_download() {
+    RETURN_ERR="could not copy the downloads back, disk kept"
+    if [ ! -f "$d/adopted" ]; then
+        unmount_for_return && cp -a "$d/inner/upper/." "$lower/"
+        return
+    fi
+    # Leave the disk visible throughout the long copy. If the game starts
+    # (even if it exits again) do not publish a stale copy or detach under it.
+    stage=$(mktemp -d "${lower%/*}/.modavd.XXXXXXXX") || return 1
+    if ! { snapshot "$d/inner/upper" "$d/.active" &&
+        cp -a "$d/inner/upper" "$stage/new" &&
+        chcon -R "$(label_of "$lower")" "$stage/new" &&
+        echo "$stage" > "$d/returning" && sync && plain_unchanged &&
+        snapshot "$d/inner/upper" "$d/.now" && cmp -s "$d/.now" "$d/.active" &&
+        unmount_for_return && mv "$lower" "$stage/old"; }; then
+        rm -rf "$stage"
+        return 1
+    fi
+    if [ -e "$lower" ] || ! mv "$stage/new" "$lower"; then
+        [ ! -e "$lower" ] && mv "$stage/old" "$lower" && rm -f "$d/returning"
+        return 1
+    fi
+    sync && rm -f "$d/returning" && rm -rf "$stage"
+}
+
+# Interrupted between the two renames: restore the original before either
+# setup or off can mistake the missing folder for cleared application data.
+recover_plain() {
+    [ -f "$d/returning" ] || return 0
+    if [ ! -d "$lower" ]; then
+        stage=$(cat "$d/returning") || return 1
+        [ "${stage%/*}" = "${lower%/*}" ] || return 1
+        case "${stage##*/}" in .modavd.????????) ;; *) return 1 ;; esac
+        [ ! -L "$stage" ] && [ ! -L "$stage/old" ] && [ -d "$stage/old" ] &&
+            mv "$stage/old" "$lower" || return 1
+    fi
+    rm -f "$d/returning"
+}
 
 # mkpath <package> <folder> <uid>
 mkpath() {
@@ -202,24 +322,30 @@ setup() {
         # still good unless the app's data was cleared under it or the image went read-only on an error
         if [ -d "$lower" ] && ! read_only "$in"; then note "$pkg" "on its disk"; return 0; fi
         running "$uid" && return 0
+        if [ -f "$d/adopted" ] && [ -d "$lower" ]; then
+            note "$pkg" "the disk is read-only, image kept"
+            return 0
+        fi
         drop "$sn" || return 0
     fi
     running "$uid" && return 0
     [ -d "$VIEW" ] || return 0
+    recover_plain || { note "$pkg" "cannot adopt the plain download"; return 0; }
     if [ ! -d "$lower" ]; then
         drop "$sn" || return 0
         mkpath "$pkg" "$rel" "$uid" || { note "$pkg" "cannot make ${lower#$R}"; return 0; }
-    elif busy "$lower"; then
-        drop "$sn" || return 0
-        note "$pkg" "a download is under way in the plain folder, the disk comes when it is done"
-        return 0
     fi
     kept=kept
     if [ -f "$img" ] && tune2fs -l "$img" 2>/dev/null | grep -q "^Filesystem state:.*error"; then
+        if [ -f "$d/adopted" ]; then
+            note "$pkg" "the image has file system errors, image kept"
+            return 0
+        fi
         say "$pkg: the image has file system errors, starting a new one"
         drop "$sn" || return 0
     fi
     if [ ! -f "$img" ]; then
+        [ ! -f "$d/adopted" ] || { note "$pkg" "missing image, plain folder kept"; return 0; }
         free=$(df -k "$R/data" 2>/dev/null | awk 'NR == 2 { print $4 }')
         if [ "${free:-0}" -lt $MIN_FREE_KB ]; then note "$pkg" "less than 2 GB free on /data, no disk"; return 0; fi
         mkdir -p "$in" && truncate -s $SIZE "$img" && chmod 600 "$img" &&
@@ -228,21 +354,34 @@ setup() {
         kept=new
     fi
     if ! open_image "$sn"; then
+        if [ -f "$d/adopted" ]; then
+            note "$pkg" "cannot mount the image, image kept"
+            count_fail "$pkg" "cannot mount the image"
+            return 0
+        fi
         # the game downloads again what was in flight
         say "$pkg: the image does not mount (${OPEN_ERR:-no message}), starting a new one"
         drop "$sn"
         count_fail "$pkg" "the image does not mount (${OPEN_ERR:-no message})"
         return 0
     fi
-    mkdir -p "$in/lower" "$in/upper" "$in/work" || return 0
+    mkdir -p "$in/lower" "$in/work" || return 0
     o=$(stat -c %u:%g "$lower"); m=$(stat -c %a "$lower"); c=$(label_of "$lower")
+    if ! prepare_upper; then
+        note "$pkg" "cannot adopt the plain download"
+        umount "$in"
+        count_fail "$pkg" "cannot adopt the plain download"
+        return 0
+    fi
     for x in "$in/lower" "$in/upper"; do
         chown "$o" "$x" && chmod "$m" "$x" && chcon "$c" "$x" || { note "$pkg" "cannot label the disk"; umount "$in"; count_fail "$pkg" "cannot label the disk"; return 0; }
     done
     # a volatile overlay refuses to mount again while this marker of its last mount is there; what is under it is
     # the journalled ext4, consistent after any stop
     rm -rf "$in/work/work/incompat"
-    echo "$view" > "$d/view"
+    # A large import can outlast the initial check.
+    if [ -d "$HOLD" ] || running "$uid"; then umount "$in"; return 0; fi
+    echo "$view" > "$d/view" || { umount "$in"; return 0; }
     if err=$(mount -t overlay overlay -o "lowerdir=$in/lower,upperdir=$in/upper,workdir=$in/work,volatile" "$view" 2>&1); then
         rm -f "$BASE/.$pkg.fails"
         note "$pkg" "on its disk"
@@ -312,20 +451,34 @@ release() {
     return "$failed"
 }
 
+# A large seed or handback can take longer than the stale-lock timeout.
+# Respect a live owner even then, including when off stops the watcher.
+lock_disk() {
+    if ! mkdir "$BASE/.lock" 2>/dev/null; then
+        owner=$(cat "$BASE/.lock/owner" 2>/dev/null)
+        case "$owner" in
+            ''|*[!0-9]*) [ -n "$(find "$BASE/.lock" -maxdepth 0 -mmin +1 2>/dev/null)" ] || return 1 ;;
+            *) kill -0 "$owner" 2>/dev/null && return 1 ;;
+        esac
+        unlock_disk && mkdir "$BASE/.lock" 2>/dev/null || return 1
+    fi
+    echo "$$" > "$BASE/.lock/owner"
+}
+
+unlock_disk() {
+    rm -f "$BASE/.lock/owner" && rmdir "$BASE/.lock"
+}
+
 pass() {
     needs_pass || return 0
     mkdir -p "$BASE" || return 1
-    # one pass at a time (daemon and watch can meet); a lock older than a minute is a leftover
-    if ! mkdir "$BASE/.lock" 2>/dev/null; then
-        [ -n "$(find "$BASE/.lock" -maxdepth 0 -mmin +1 2>/dev/null)" ] && rmdir "$BASE/.lock" 2>/dev/null
-        return 0
-    fi
+    lock_disk || return 0
     for e in $LIST; do
         [ -d "$HOLD" ] && break
         rest=${e#*:}
         setup "${e%%:*}" "${rest%%:*}" "${rest#*:}"
     done
-    rmdir "$BASE/.lock"
+    unlock_disk
 }
 
 watchers() { pgrep -f "$TAG.sh watch"; }
@@ -380,8 +533,9 @@ once)
     pass
     ;;
 off)
+    mkdir -p "$BASE" && lock_disk || { say "disk setup still busy"; exit 1; }
+    trap 'unlock_disk' EXIT
     for p in $(watchers); do [ "$p" != "$$" ] && kill "$p"; done
-    rmdir "$BASE/.lock" 2>/dev/null
     failed=0
     for e in $LIST; do
         pkg=${e%%:*}; rest=${e#*:}; rel=${rest%%:*}; sn=${rest#*:}
@@ -393,6 +547,7 @@ off)
             say "$pkg: running, its disk stays until the next boot"
             continue
         fi
+        recover_plain || { say "$pkg: cannot restore its plain folder, disk kept"; failed=1; continue; }
         # hand the downloads in flight back to the plain folder
         if [ -n "$uid" ] && [ -d "$lower" ] && [ -f "$d/dl.img" ]; then
             # A disk that cannot be read is not an empty one: keep it and say why.
@@ -413,18 +568,14 @@ off)
             has=
             [ -s "$list" ] && has=1
             rm -f "$list"
-            if [ -n "$has" ]; then
-                v=$(cat "$d/view" 2>/dev/null)
-                if [ -n "$v" ] && mounted "$v"; then
-                    umount "$v" || { say "$pkg: disk in use, kept"; failed=1; continue; }
-                elif busy "$lower"; then
-                    # The game downloaded into the plain folder while no disk was mounted (no root):
-                    # that progress is newer than the disk's, so neither is overwritten.
+            if [ -n "$has" ] || [ -f "$d/adopted" ]; then
+                if [ -d "$d/inner/.incoming" ] || ! can_return; then
+                    # A different download may have started while no disk was mounted.
                     say "$pkg: a download is under way in the plain folder, keeping it and the disk"
                     failed=1
                     continue
                 fi
-                cp -a "$d/inner/upper/." "$lower/" || { say "$pkg: could not copy the downloads back, disk kept"; failed=1; continue; }
+                return_download || { say "$pkg: $RETURN_ERR"; failed=1; continue; }
             fi
         fi
         if drop "$sn"; then
