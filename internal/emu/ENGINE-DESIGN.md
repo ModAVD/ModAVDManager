@@ -324,7 +324,7 @@ func opsFor(k engine.Kind) engineOps
 
 ### 3.3c 新引擎首个版本做哪些开机后步骤（B5 已定）
 
-新引擎的 `afterBoot` 先调用 `afterBootNext`（`internal/emu/afterboot_next.go`），完成初始化或后续检查、宿主输入法设置。成功返回且启动未取消时，先调用 `setupLaunchPrefetch`，再调用 `autoTrim`。自动回收失败只写日志，保留原开机结果。
+新引擎的 `afterBoot` 先调用 `afterBootNext`（`internal/emu/afterboot_next.go`），完成初始化或后续检查、宿主输入法设置。成功返回且启动未取消时，先调用 `setupLaunchPrefetch`，再按需调用 `autoTrim`。自动回收失败只写日志，保留原开机结果。
 
 | 步骤（函数） | 新类型 | 理由 |
 | --- | --- | --- |
@@ -347,7 +347,7 @@ func opsFor(k engine.Kind) engineOps
 | 宿主调度调优、idlepoll（`tuneHostScheduling`、`setupIdlepoll`） | 不做（等上机验证） | 只动宿主上的 qemu，风险低，但没在新引擎上验证过。 |
 | 截图共享内存（`shot`） | 不做（等上机验证） | 新引擎的共享内存（A8，§7.6）还没做。 |
 | 数据盘预读与启动预读（`startDataPrefetch`、`setupLaunchPrefetch`） | 做 | E11 支持宿主预读覆盖层和开机后在客体回放。 |
-| 自动回收（`autoTrim`） | 按期触发 | 仅接管已运行实例时跳过。Android 17 的回收效果待上机核对。 |
+| 自动回收（`autoTrim`） | 按期触发 | 接管已运行实例、实例首次设置（刚建的盘没有可回收空间）和新建过程中的各次开机都跳过；新建过程的回收在最终验收后按自己的预算做（`trimAfterBridge`）。Android 17 的回收效果待上机核对。 |
 | 数据盘扩容与下载盘（`checkDataSpace`、`setupDownloadDisk`） | 不做 | 新引擎仍不支持。 |
 | 客体回写、气球、cpuinfo、持久设置、未知应用安装、网络（`setupGuestWriteback`、`setupBalloon`、`cpuinfo`、`setupPersistentSettings`、`allowInstallSourcesScript`、`setupNetwork`） | 不做（等上机验证） | 经典调优，没在新引擎上验证。 |
 | `/sdcard` 等待（`waitSDCard`） | 不做 | 初始化只需要 sync 和关机，不往 /sdcard 写东西。 |

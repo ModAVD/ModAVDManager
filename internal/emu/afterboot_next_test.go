@@ -25,8 +25,9 @@ import (
 	"modavd/internal/win"
 )
 
-// Bluetooth setup is once per instance. Automatic trim is due on both
-// the first and later launches, but never when merely adopting a boot.
+// Bluetooth setup is once per instance. The first setup of an instance leaves
+// the automatic trim out (a fresh disk has nothing to reclaim, and create's
+// deadline covers that boot); later launches trim, but never a mere adopt.
 func TestAfterBootNextInit(t *testing.T) {
 	r, _ := portPlanRoot(t)
 	m := New(r, nil)
@@ -85,6 +86,77 @@ func TestAfterBootNextInit(t *testing.T) {
 	run()
 	if meta := m.Root.InstanceMeta(i); jsonTruthy(meta.Get("initialized")) {
 		t.Error("initialized although the Bluetooth disable failed")
+	}
+}
+
+// The first setup of a new instance leaves the automatic trim out: its disk has
+// nothing to reclaim, and create's final check shares that boot's deadline. A
+// later boot trims as before, and a boot of a create that was set up already
+// trims nothing either (the setup trims after its check with its own budget).
+func TestAfterBootNextAutoTrimSkipsFirstSetupAndCreate(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	noQemuProcesses(t)
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	i := inst.Index
+	fakeNextQemu(t)
+	fastDebloatWait(t)
+	f := &nextBootFake{discard: 4096}
+	slow := make(chan struct{})
+	m.ADB.Exec = func(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+		if strings.Contains(strings.Join(args, " "), "sm idle-maint run") {
+			// A trim that always outlasts the boot's deadline, until slow is closed.
+			select {
+			case <-slow:
+			case <-ctx.Done():
+			}
+		}
+		return f.exec(ctx, args, stdout, stderr)
+	}
+	run := func(ctx context.Context) {
+		t.Helper()
+		if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The first setup does not even try: a trim here would run into the deadline.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	began := time.Now()
+	run(ctx)
+	if n := f.count("sm idle-maint run"); n != 0 {
+		t.Fatalf("the first setup trimmed %d times", n)
+	}
+	if took := time.Since(began); took > 3*time.Second {
+		t.Fatalf("the first setup took %v: it waited for the trim", took)
+	}
+
+	// The next boot of the initialized instance trims.
+	close(slow)
+	run(t.Context())
+	if n := f.count("sm idle-maint run"); n != 1 {
+		t.Fatalf("the second boot trimmed %d times, want 1", n)
+	}
+
+	// A create's boot trims nothing, even after the first setup: the whole
+	// create runs under one deadline.
+	if err := m.writeDiskTrimAt(t.Context(), i, time.Now().Add(-autoTrimInterval).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.setCreation(i, creationCreating, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	run(t.Context())
+	if n := f.count("sm idle-maint run"); n != 1 {
+		t.Fatalf("a create's boot trimmed (total %d)", n)
+	}
+	if err := m.setCreation(i, "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	run(t.Context())
+	if n := f.count("sm idle-maint run"); n != 2 {
+		t.Fatalf("a normal boot after create did not trim (total %d)", n)
 	}
 }
 

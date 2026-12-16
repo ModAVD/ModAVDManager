@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
+	"modavd/internal/logx"
 	"modavd/internal/testutil"
 	"modavd/internal/win"
 )
@@ -66,6 +68,7 @@ func (h *createHooks) install(t *testing.T) {
 type trimGuest struct {
 	discard             int64
 	probes, trims, code int
+	trimOut             string // printed by the trim request
 	onTrim              func(context.Context)
 }
 
@@ -79,6 +82,9 @@ func (g *trimGuest) exec(ctx context.Context, args []string, stdout, stderr io.W
 		g.trims++
 		if g.onTrim != nil {
 			g.onTrim(ctx)
+		}
+		if g.trimOut != "" {
+			fmt.Fprint(stdout, g.trimOut)
 		}
 		return g.code
 	default:
@@ -305,6 +311,44 @@ func TestAutoTrimRetryAfterCreate(t *testing.T) {
 	}
 	if _, err := m.Create(ctx, CreateRequest{Index: &i, Resume: true}); err != nil || g.trims != 2 {
 		t.Fatalf("resume: trims=%d err=%v", g.trims, err)
+	}
+}
+
+// The end of an automatic trim is a line of its own, apart from the manual
+// trim's CLI text: the elapsed round trip on success, the reason on failure.
+func TestAutoTrimLogsOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		code int
+		out  string
+		want *regexp.Regexp
+	}{
+		{"success", 0, "", regexp.MustCompile(`^实例 6 开机后自动回收磁盘空间完成：命令往返 \d+\.\d 秒`)},
+		{"failure", 1, "boom", regexp.MustCompile(`^实例 6 开机后自动回收磁盘空间失败：24 小时后再试；boom$`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := portPlanRoot(t)
+			var msgs []string
+			m := New(r, logx.New(func(_ logx.Level, msg string) { msgs = append(msgs, msg) }))
+			h := createHooks{}
+			h.install(t)
+			i := 6
+			if _, err := m.Create(t.Context(), CreateRequest{Index: &i}); err != nil {
+				t.Fatal(err)
+			}
+			g := &trimGuest{discard: 1 << 31, code: tc.code, trimOut: tc.out}
+			m.ADB.Exec = g.exec
+			m.autoTrim(t.Context(), i, setupLaunched)
+			var got string
+			for _, msg := range msgs {
+				if strings.Contains(msg, "自动回收磁盘空间") {
+					got = msg
+				}
+			}
+			if !tc.want.MatchString(got) {
+				t.Fatalf("trim log %q, want %s (all: %q)", got, tc.want, msgs)
+			}
+		})
 	}
 }
 

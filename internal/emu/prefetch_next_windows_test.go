@@ -66,11 +66,18 @@ func TestNextLaunchPrefetchAfterBoot(t *testing.T) {
 		}
 	}
 	waitLog(t, logs, "启动预读: 守护已起（pid 42）；本次开机在后台回放 com.example.game")
+	if f.count("sm idle-maint run") != 0 {
+		t.Fatalf("the first setup trimmed: %q", f.cmds)
+	}
 
+	// The first setup leaves the trim out; the next boot of the initialized
+	// instance makes it, still after the prefetch status.
+	f.cmds = nil
+	run(setupLaunched)
 	if f.index(nextDiscardProbe) <= f.index(script+"status") || f.index("sm idle-maint run") <= f.index(nextDiscardProbe) {
 		t.Fatalf("want prefetch status before discard probe and trim: %q", f.cmds)
 	}
-	waitLog(t, logs, "开机后触发磁盘回收失败")
+	waitLog(t, logs, "开机后自动回收磁盘空间失败")
 	if meta := r.InstanceMeta(inst.Index); !jsonTruthy(meta.Get("initialized")) || !meta.Has(diskTrimAtKey) {
 		t.Fatal("failed trim lost initialization or its retry timestamp")
 	}
