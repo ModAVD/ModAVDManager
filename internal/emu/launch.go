@@ -677,7 +677,7 @@ func (m *Manager) saveNextUserOrientationLocked(ctx context.Context, i int, pare
 	if p.PID != parent.PID || p.Created != parent.Created {
 		return errs.Newf(errs.NotReady, "窗口程序的记录（PID %d）不是发出旋转请求的进程（PID %d）", p.PID, parent.PID)
 	}
-	if !rec.namesBoot(current) {
+	if !windowRecordNamesBoot(rec, current) {
 		return errs.New(errs.NotReady, "窗口程序的记录不属于这次开机")
 	}
 	// A record that names only the launcher: the launcher's PID must still be that

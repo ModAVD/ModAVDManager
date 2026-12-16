@@ -45,6 +45,25 @@ func QemuInstanceOwnership(r *root.Root, p host.Process, i int) (ours, other boo
 	return false, true
 }
 
+// QemuNextOwnership tells a qemu of instance i of root r apart from one the new
+// engine's runtime file confirms as another instance. The runtime file lives in
+// r's own per-root discovery directory, so one naming a different absolute AVD
+// directory is another instance of this root; without a usable file nothing is
+// confirmed (a same-numbered instance of another root writes elsewhere).
+func QemuNextOwnership(r *root.Root, p host.Process, i int) (ours, other bool) {
+	if r == nil || !root.ValidIndex(i) || p.PID == 0 || p.Created == 0 {
+		return false, false
+	}
+	rt, ok := ReadRuntimeFile(NextDiscoveryDir(r), p)
+	if !ok || rt.AvdDir == "" {
+		return false, false
+	}
+	if samePath(rt.AvdDir, instanceDir(r, i)) {
+		return true, false
+	}
+	return false, filepath.IsAbs(rt.AvdDir)
+}
+
 // Obtain file IDs through open handles. os.SameFile on os.Stat results
 // can return false when a later attempt to open one of the paths fails.
 func openDirectoryInfo(path string) (os.FileInfo, error) {

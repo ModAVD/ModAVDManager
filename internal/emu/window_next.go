@@ -18,7 +18,6 @@ package emu
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -33,34 +32,25 @@ import (
 	"modavd/internal/host"
 	"modavd/internal/keymap"
 	"modavd/internal/root"
+	"modavd/internal/windowrec"
 )
 
-const windowProgramName = "fishtank.exe"
+const windowProgramName = windowrec.ProgramName
 
 // isWindowProgramName: name is the manager's window program (Windows names are case-insensitive).
 func isWindowProgramName(name string) bool {
 	return strings.EqualFold(filepath.Base(name), windowProgramName)
 }
 
-// windowRecord is the content of windowRecordPath.
-type windowRecord struct {
-	PID     uint32 `json:"pid"`
-	Created uint64 `json:"created"`
-	Engine  string `json:"engine"`
-	// The engine boot it belongs to, named as the setup marker (start.go) names one: qemu's
-	// identity, or the launcher's before qemu is known. A record of another boot is not this
-	// round's: windowProgramWindowClosing drops it instead of taking it for a close.
-	QemuPID         uint32 `json:"qemu_pid,omitempty"`
-	QemuCreated     uint64 `json:"qemu_created,omitempty"`
-	EmulatorPID     uint32 `json:"emulator_pid,omitempty"`
-	EmulatorCreated uint64 `json:"emulator_created,omitempty"`
-}
+// windowRecord is the content of windowRecordPath, shared with keymap
+// (windowrec.Record).
+type windowRecord = windowrec.Record
 
-// namesBoot: q is the engine process of the boot this record belongs to, by the same identity
-// the setup marker uses (setupMarker.matches): qemu's PID and creation time, or the launcher's
-// with q as its child. A record without that identity (one written before it was kept) names
-// no boot.
-func (r windowRecord) namesBoot(q host.Process) bool {
+// windowRecordNamesBoot: q is the engine process of the boot this record belongs to, by the
+// same identity the setup marker uses (setupMarker.matches): qemu's PID and creation time, or
+// the launcher's with q as its child. A record without that identity (one written before it
+// was kept) names no boot.
+func windowRecordNamesBoot(r windowRecord, q host.Process) bool {
 	if r.QemuPID == 0 && r.EmulatorPID == 0 {
 		return false
 	}
@@ -123,7 +113,7 @@ var (
 
 // windowRecordPath is <root>\avd\.mas_<i>.window.
 func (m *Manager) windowRecordPath(i int) string {
-	return filepath.Join(m.Root.AvdHome(), "."+root.AvdName(i)+".window")
+	return windowrec.Path(m.Root, i)
 }
 
 // windowLogPath is <root>\logs\mas_<i>-window.log, the window program's output.
@@ -132,18 +122,7 @@ func (m *Manager) windowLogPath(i int) string {
 }
 
 func (m *Manager) readWindowRecord(i int) (windowRecord, bool) {
-	f, err := root.OpenShared(m.windowRecordPath(i))
-	if err != nil {
-		return windowRecord{}, false
-	}
-	defer f.Close()
-	const maxBytes = 1024
-	b, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
-	var rec windowRecord
-	if err != nil || len(b) > maxBytes || json.Unmarshal(b, &rec) != nil || rec.PID == 0 {
-		return windowRecord{}, false
-	}
-	return rec, true
+	return windowrec.Read(m.Root, i)
 }
 
 func (m *Manager) writeWindowRecord(i int, rec windowRecord) error {
@@ -176,7 +155,7 @@ func windowProgramDir(r *root.Root) string {
 
 // windowProgramExe is <sdk>\emulator\fishtank.exe.
 func windowProgramExe(r *root.Root) string {
-	return filepath.Join(windowProgramDir(r), windowProgramName)
+	return windowrec.Exe(r)
 }
 
 // windowProgramLib is one DLL fishtank.exe imports directly, with where the classic engine keeps
@@ -251,33 +230,18 @@ func (m *Manager) windowConsole(i int, q *host.Process) int {
 	return m.Root.Ports().Console(i)
 }
 
-// sameWindowPath: a and b name the same executable. Compared case-insensitively (Windows); when
-// that fails, by file identity (the root may be reached through a junction).
-func sameWindowPath(a, b string) bool {
-	if a == "" || b == "" {
-		return false
-	}
-	if strings.EqualFold(filepath.Clean(a), filepath.Clean(b)) {
-		return true
-	}
-	sa, errA := os.Stat(a)
-	sb, errB := os.Stat(b)
-	return errA == nil && errB == nil && os.SameFile(sa, sb)
-}
-
 // windowArgsMatch: args name instance i's window program: @mas_<i> and -fishtank <console>.
 func windowArgsMatch(args []string, i, console int) bool {
-	wantAvd, wantConsole := "@"+root.AvdName(i), strconv.Itoa(console)
-	hasAvd, hasConsole := false, false
+	if !windowrec.NamesInstance(args, i) {
+		return false
+	}
+	wantConsole := strconv.Itoa(console)
 	for k, a := range args {
-		if a == wantAvd {
-			hasAvd = true
-		}
 		if a == "-fishtank" && k+1 < len(args) && args[k+1] == wantConsole {
-			hasConsole = true
+			return true
 		}
 	}
-	return hasAvd && hasConsole
+	return false
 }
 
 // windowProgramOf returns the window program recorded for instance i when the record still names
@@ -297,32 +261,34 @@ func (m *Manager) windowProgramCheck(i int, q *host.Process) (host.Process, wind
 	if !ok {
 		return host.Process{}, windowRecord{}, errs.New(errs.NotReady, "窗口程序的启动记录不存在")
 	}
-	if rec.Engine != string(engine.Next) {
-		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序的记录属于引擎 %q，不是新引擎", rec.Engine)
-	}
-	if rec.Created == 0 {
-		return host.Process{}, rec, errs.New(errs.NotReady, "窗口程序的记录没有创建时间")
-	}
-	p, ok := windowProgramFind(rec.PID)
-	if !ok {
+	p, found := windowProgramFind(rec.PID)
+	if !found {
 		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序（PID %d）已经退出", rec.PID)
 	}
-	if p.Created == 0 || p.Created != rec.Created {
-		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序（PID %d）的记录不是现在的进程（创建时间对不上）", rec.PID)
-	}
-	exe, err := windowProgramImagePath(p)
-	if err != nil {
-		return host.Process{}, rec, errs.Newf(errs.NotReady, "读不到窗口程序（PID %d）的映像路径: %v", p.PID, err)
-	}
-	if !sameWindowPath(exe, windowProgramExe(m.Root)) {
-		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序的映像 %s 不是这个安装的 %s", exe, windowProgramExe(m.Root))
-	}
 	console := m.windowConsole(i, q)
-	args, err := windowProgramCommandLine(p)
-	if err != nil {
-		return host.Process{}, rec, errs.Newf(errs.NotReady, "读不到窗口程序（PID %d）的命令行: %v", p.PID, err)
-	}
-	if !windowArgsMatch(args, i, console) {
+	res := windowrec.CheckResult(m.Root, i, rec, true, p,
+		windowrec.Queries{Image: windowProgramImagePath, Command: windowProgramCommandLine},
+		func(args []string) bool { return windowArgsMatch(args, i, console) })
+	switch res.Step {
+	case windowrec.StepMatch:
+		// Every record and process check passed; the start time follows below.
+	case windowrec.StepEngine:
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序的记录属于引擎 %q，不是新引擎", rec.Engine)
+	case windowrec.StepRecordCreated:
+		return host.Process{}, rec, errs.New(errs.NotReady, "窗口程序的记录没有创建时间")
+	case windowrec.StepProcess:
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序（PID %d）的记录不是现在的进程", rec.PID)
+	case windowrec.StepProcessCreated:
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序（PID %d）的记录不是现在的进程（创建时间对不上）", rec.PID)
+	case windowrec.StepImageRead:
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "读不到窗口程序（PID %d）的映像路径: %v", p.PID, res.Err)
+	case windowrec.StepImageSame:
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序的映像 %s 不是这个安装的 %s", res.Path, windowProgramExe(m.Root))
+	case windowrec.StepImageUnknown:
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序的映像 %s 无法确认是不是这个安装的 %s", res.Path, windowProgramExe(m.Root))
+	case windowrec.StepCommandRead:
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "读不到窗口程序（PID %d）的命令行: %v", p.PID, res.Err)
+	case windowrec.StepArgs:
 		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序的命令行不是实例 %d 的（@%s -fishtank %d）", i, root.AvdName(i), console)
 	}
 	if q != nil && q.PID != 0 {
@@ -525,7 +491,7 @@ func (m *Manager) windowProgramWindowClosing(i int, q host.Process) bool {
 	if q.PID == 0 || q.Created == 0 {
 		return false // no engine process to compare with: claim nothing, drop nothing
 	}
-	if !rec.namesBoot(q) {
+	if !windowRecordNamesBoot(rec, q) {
 		// Another boot's record (the last boot's window finished its shutdown itself, without
 		// the manager's cleanup): it says nothing about this round. Dropping it keeps it from
 		// passing for this round's close.
