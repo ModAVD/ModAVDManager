@@ -14,7 +14,6 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
-	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
 	"modavd/internal/root"
@@ -97,8 +96,9 @@ func TestUpdateDataDiskRefusedForNextEngine(t *testing.T) {
 	}
 }
 
-// Growth and the download disk remain disabled even with trim and prefetch enabled.
-func TestBackgroundDiskStepsSkippedForNextEngine(t *testing.T) {
+// Growth remains disabled even with trim and prefetch enabled; the download disk is one of the new engine's
+// steps now and starts its watcher instead of being skipped.
+func TestBackgroundDiskStepsForNextEngine(t *testing.T) {
 	m, _ := opsTestManager(t)
 	rec := &logRecorder{}
 	m.Log = logx.New(rec.sink)
@@ -124,9 +124,14 @@ func TestBackgroundDiskStepsSkippedForNextEngine(t *testing.T) {
 		t.Fatalf("data space: meta %v, log %q", m.Root.InstanceMeta(i).Has(dataSpaceKey), said())
 	}
 
-	m.setupDownloadDisk(ctx, i, instsettings.Defaults())
-	if !strings.Contains(said(), "新引擎第一版不支持下载盘") {
-		t.Fatalf("download disk: log %q", said())
+	// The download disk is one of the new engine's steps now: its gate lets it through (its guest commands
+	// are covered by afterboot_next_test.go).
+	in, err := avd.Get(m.Root, i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.skipDiskStep(in, func(d engine.DiskOps) bool { return d.DownloadDisk }, "下载盘") {
+		t.Fatalf("download disk still skipped: log %q", said())
 	}
 }
 

@@ -114,6 +114,8 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			if !m.autoTrimSkipped(i, r.FirstBoot) {
 				m.autoTrim(ctx, i, mode)
 			}
+			// Not under autoTrimSkipped: a fresh instance's first setup still gets its download disk.
+			m.setupDownloadDisk(ctx, i, settings)
 		}
 		return r, err
 	}

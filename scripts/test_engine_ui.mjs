@@ -217,7 +217,7 @@ async function createForm({ preview = false, engines, errors = [], report = ENGI
 
 const NEXT = { kind: 'next', known: true, boot: false, resume: false, bridge: false, play_store: true, kernelsu: false,
   guest_lib_patches: false, app_proxy: false, app_keepalive: false, diagnostics: false, gles32: false,
-  disk: { info: true, compact: true, trim: true, download_disk: false, grow: false },
+  disk: { info: true, compact: true, trim: true, download_disk: true, grow: false },
   keymap: false, memory_choices: [3072, 4096, 6144], default_memory_mb: 6144 };
 const optionValues = (select) => select.childNodes.filter((x) => x.tagName === 'OPTION').map((x) => x.value);
 
@@ -612,7 +612,7 @@ test('preview off: even an engine value adds no mark', async () => {
 
 const NEXT_CAPS = { known: true, clone: true, boot: false, resume: false, bridge: false, play_store: true, kernelsu: false,
   guest_lib_patches: false, app_proxy: false, app_keepalive: false, diagnostics: false, gles32: false,
-  disk: { info: true, compact: true, trim: true, download_disk: false, grow: false }, keymap: false };
+  disk: { info: true, compact: true, trim: true, download_disk: true, grow: false }, keymap: false };
 const UNKNOWN_CAPS = { known: false, clone: false, boot: false, resume: false, bridge: false, play_store: false, kernelsu: false,
   guest_lib_patches: false, app_proxy: false, app_keepalive: false, diagnostics: false, gles32: false,
   disk: { info: false, compact: false, trim: false, download_disk: false, grow: false }, keymap: false };

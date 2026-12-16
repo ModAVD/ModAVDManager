@@ -21,7 +21,9 @@ import (
 // and settings are on /data as before. The script's header has the layers and the measurements.
 //
 // On by default: nobody finds a switch for this, and a download ten times slower is what people notice.
-// Windows only so far: that is where it was measured (API 34 guest, GKI 6.1).
+// Windows only so far: that is where it was measured (API 34 guest, GKI 6.1; the new engine's API 37 image
+// with GKI 6.12 was measured on 12-16 too: 7 KB a piece with an fsync after each, 1500 pieces, 17.3 s in a
+// plain folder against 6.3 s on the download disk, the same as without fsync).
 
 // MODAVD_DL_DISK=0, or download_disk = false in the instance's modavd.toml (instsettings), removes the disks at the
 // next boot (the downloads in flight go back into the plain folders) and starts no watcher.
