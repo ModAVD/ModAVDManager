@@ -118,7 +118,9 @@ func (m *Manager) syncAppRoot(ctx context.Context, in *avd.Instance, p host.Proc
 			if on {
 				m.Log.Warnf("实例 %d 的应用 root 授权已清除，重启后再打开", in.Index)
 			}
-			return false, nil
+			// A failed or canceled restart leaves the same process alive.
+			// Retry the restart for an off request, not the cleanup itself.
+			return now != "" && rec == now && mayRestart && !on, nil
 		}
 		if err = os.Remove(appRootPath(in)); err != nil {
 			return false, err

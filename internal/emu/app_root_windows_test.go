@@ -222,6 +222,10 @@ func TestAppRootCleanupRetry(t *testing.T) {
 	if a := m.appRootStatus(ctx, in, nil, false); !a.CleanupPending {
 		t.Fatal("reported success before restart")
 	}
+	// Retrying off after a canceled restart must not clear the grants again.
+	if reboot, err := m.syncAppRoot(ctx, in, p, false, true); err != nil || !reboot || calls != 2 {
+		t.Fatal(reboot, err, calls)
+	}
 	p.Created++
 	if reboot, err := m.syncAppRoot(ctx, in, p, false, true); err != nil || reboot || calls != 2 {
 		t.Fatal(reboot, err, calls)
@@ -292,14 +296,32 @@ func TestAppRootRestartNeedsCompleteIdentity(t *testing.T) {
 		t.Error("adb reached with a record to keep")
 		return 1
 	}
-	for _, p := range []host.Process{{PID: 123}, {Created: 456}, {}, {PID: 123, Created: 456}} {
-		reboot, err := m.syncAppRoot(ctx, in, p, false, true)
-		if err != nil || reboot {
-			t.Fatalf("%+v: reboot = %v, %v", p, reboot, err)
+	same := host.Process{PID: 123, Created: 456}
+	for _, tc := range []struct {
+		p                           host.Process
+		on, mayRestart, wantRestart bool
+	}{
+		{host.Process{PID: 123}, false, true, false},
+		{host.Process{Created: 456}, false, true, false},
+		{host.Process{}, false, true, false},
+		{same, false, true, true},   // retry off after a failed or canceled restart
+		{same, false, false, false}, // take-over
+		{same, true, true, false},   // turning on cannot complete the revocation
+	} {
+		reboot, err := m.syncAppRoot(ctx, in, tc.p, tc.on, tc.mayRestart)
+		if err != nil || reboot != tc.wantRestart {
+			t.Fatalf("%+v: reboot = %v, %v", tc, reboot, err)
 		}
 		if state, _ := readAppRoot(in); state != rec {
-			t.Fatalf("%+v: record rewritten to %q", p, state)
+			t.Fatalf("%+v: record rewritten to %q", tc, state)
 		}
+	}
+	// Two missing identities must not count as a match.
+	if err := markAppRoot(in, appRootCleared); err != nil {
+		t.Fatal(err)
+	}
+	if reboot, err := m.syncAppRoot(ctx, in, host.Process{}, false, true); err != nil || reboot {
+		t.Fatal(reboot, err)
 	}
 	// A recorded identity without both parts cannot confirm a restart either.
 	if err := markAppRoot(in, appRootCleared+"0:0"); err != nil {
