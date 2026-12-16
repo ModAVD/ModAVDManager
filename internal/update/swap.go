@@ -844,7 +844,7 @@ func (u *Updater) shutdownHelper(image string, args []string) bool {
 		return false
 	}
 	switch {
-	case len(args) == 6 && args[1] == "__bootwatch":
+	case (len(args) == 6 || len(args) == 7 && args[6] == "--overlay-only") && args[1] == "__bootwatch":
 	// the boot screen's seventh argument is the round token of the start that started it (letters and digits)
 	case len(args) == 7 && args[1] == "__bootoverlay" && roundToken(args[6]):
 	// the capture is only ever started from tools\modavd.exe; its seventh argument is the runtime token

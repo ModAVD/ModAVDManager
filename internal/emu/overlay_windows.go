@@ -17,6 +17,7 @@ import (
 
 	"modavd/internal/avd"
 	"modavd/internal/bootscreen"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/i18n"
@@ -28,6 +29,13 @@ import (
 
 func init() { overlayOS = winWindows{} }
 
+// windowProgramWindows are the main windows of the manager's window program (fishtank.exe); a variable for the tests.
+var windowProgramWindows = win.WindowProgramWindows
+
+// overlayWindowWait: how long a start over the new engine's window program waits for its main window before it goes on
+// without the cover (the boot does not depend on it). A variable for the tests.
+var overlayWindowWait = 30 * time.Second
+
 // winWindows is overlayWindows on the real windows.
 type winWindows struct{}
 
@@ -38,7 +46,8 @@ func (winWindows) Enabled(h uintptr) bool                        { return win.Is
 func (winWindows) Identity(h uintptr) (pid uint32, class string) { return win.WindowIdentity(h) }
 
 // RunBootOverlay is `<exe> __bootoverlay <root> <i> <start pid> <start created> <round>` (see overlay.go), started by
-// startBootOverlay: it covers the windows of instance i's qemu until the instance is online, and returns the exit code.
+// startBootOverlay: it covers the windows of instance i's qemu (the window program's for the new engine) until the
+// instance is online, and returns the exit code.
 // Its messages go to w (stderr: <root>\logs\modavd-bootoverlay.log).
 func RunBootOverlay(args []string, w io.Writer) int {
 	log := logx.New(logx.JSONSink(w, logx.Info))
@@ -88,6 +97,17 @@ type overlayRun struct {
 	probe  func(ctx context.Context) (booted, answered bool)
 	bootID func(ctx context.Context) string // the guest's boot_id ("" when it cannot be read)
 	fixed  atomic.Pointer[overlayOut]       // tests: publish this instead of the machine's decision (pictures of a state)
+
+	// the process whose windows the cover goes over: the engine's own qemu for the classic engine; the new engine's
+	// window program, found through its record (coverProgram; nil: the engine's own)
+	coverProgram func(q host.Process) (host.Process, bool)
+	coverWindows func(pid uint32) ([]uintptr, error)
+	coverToolbar func(h uintptr) bool
+	// coverProc is the window program the poller last found (nil: none); read by the window thread, written by the
+	// poller only, so the process and file reads behind it are never on the window thread.
+	coverProc   atomic.Pointer[host.Process]
+	coverSeen   bool // a main window of it was there once
+	coverGaveUp bool // the missing window was given up on (one line, then the overlay ends)
 
 	desktopForeground func(syscall.GUID) uintptr
 	stillForeground   func(uintptr) bool
@@ -188,6 +208,18 @@ func newOverlayRun(m *Manager, i int, log *logx.Logger, watch host.Process, roun
 	r.workAreas = win.WorkAreas
 	r.desktopForeground = win.DesktopForeground
 	r.stillForeground = win.StillForeground
+	r.coverWindows, r.coverToolbar = r.ops.Windows, r.ops.IsToolbar
+	if kind, ok := instanceEngine(m.Root, i); ok && kind == engine.Next {
+		// The new engine's qemu is headless: its window is the manager's window program, which may start after
+		// this overlay. It is looked up by its record (verified like every other use of it) and its windows are
+		// the window program's main windows (no side toolbar).
+		r.coverProgram = func(q host.Process) (host.Process, bool) {
+			p, ok := m.windowProgramOf(i, &q)
+			return p, ok
+		}
+		r.coverWindows = func(pid uint32) ([]uintptr, error) { return windowProgramWindows(pid) }
+		r.coverToolbar = func(uintptr) bool { return false }
+	}
 	if in, err := m.instance(i); err == nil {
 		r.windowTitle = orText(in.Title, in.Name)
 	}
@@ -344,7 +376,7 @@ func (r *overlayRun) poll(ctx context.Context, om *overlayMachine, quit func()) 
 		default:
 		}
 	}()
-	var lastScan time.Time
+	var lastScan, lastCover time.Time
 	var q host.Process
 	var found bool
 	t := time.NewTicker(100 * time.Millisecond)
@@ -361,6 +393,17 @@ func (r *overlayRun) poll(ctx context.Context, om *overlayMachine, quit func()) 
 				} else {
 					r.qemu.Store(nil)
 				}
+			}
+		}
+		// the window program (the new engine's cover target), once a second: a process and file read, kept off the
+		// window thread
+		if r.coverProgram != nil && now.Sub(lastCover) >= time.Second {
+			lastCover = now
+			if p, ok := r.coverProgram(q); ok {
+				pp := p
+				r.coverProc.Store(&pp)
+			} else {
+				r.coverProc.Store(nil)
 			}
 		}
 		startHeld := r.m.lockHeld(r.i, "start")
@@ -470,25 +513,37 @@ func (r *overlayRun) maintain(o *win.Overlay, now time.Time) {
 		return
 	}
 	q := *qp
-	pid := q.PID
+	r.keeper.Engine(q)
+	target := q
+	if r.coverProgram != nil {
+		p := r.coverProc.Load()
+		if p == nil {
+			o.Sync(nil)
+			r.giveUpCover(o, now)
+			return
+		}
+		target = *p
+	}
+	pid := target.PID
 	if pid != r.watched {
 		o.Watch(pid) // its window events wake us at once: a move, a minimize, the boss key, the z-order
 		r.watched = pid
 	}
-	wins, err := r.ops.Windows(pid)
+	wins, err := r.coverWindows(pid)
 	if err != nil {
 		return
 	}
 	var specs []win.CoverSpec
-	id := qemuID{q.PID, q.Created}
+	id := qemuID{target.PID, target.Created}
 	var mainCloaked, mainShown bool
 	for _, h := range wins {
 		g := win.GeometryOf(h)
 		if !g.Exists {
 			continue
 		}
-		spec := win.CoverSpec{Owner: h, Show: g.Visible && !g.Minimized && !g.Cloaked, Main: !r.ops.IsToolbar(h)}
+		spec := win.CoverSpec{Owner: h, Show: g.Visible && !g.Minimized && !g.Cloaked, Main: !r.coverToolbar(h)}
 		if spec.Main {
+			r.coverSeen = true
 			mainCloaked = mainCloaked || g.Cloaked
 			if spec.Show {
 				mainShown = true
@@ -519,6 +574,9 @@ func (r *overlayRun) maintain(o *win.Overlay, now time.Time) {
 		specs = append(specs, win.CoverSpec{Rect: r.lastFrame, Main: true, Show: true})
 	}
 	o.Sync(specs)
+	if !r.coverSeen {
+		r.giveUpCover(o, now)
+	}
 	if r.released || o.Quitting() || r.quitReq.Load() {
 		return
 	}
@@ -530,7 +588,28 @@ func (r *overlayRun) maintain(o *win.Overlay, now time.Time) {
 			covered = append(covered, s.Owner)
 		}
 	}
-	r.keeper.Track(q, slices.DeleteFunc(covered, o.GuestInputBlocked))
+	r.keeper.Track(target, slices.DeleteFunc(covered, o.GuestInputBlocked))
+}
+
+// coverWait: the covered process or its main window is not there (yet). After overlayWindowWait the cover is given up
+// on: the boot goes on without it, as when the overlay cannot be started at all.
+func (r *overlayRun) coverWait(now time.Time) bool {
+	if r.coverProgram == nil || r.coverSeen || r.coverGaveUp || now.Sub(r.start) < overlayWindowWait {
+		return false
+	}
+	r.coverGaveUp = true
+	return true
+}
+
+// giveUpCover ends the overlay when coverWait says to, with one line: the boot does not depend on it.
+func (r *overlayRun) giveUpCover(o *win.Overlay, now time.Time) {
+	if !r.coverWait(now) {
+		return
+	}
+	r.log.Warnf("实例 %d 的窗口程序在 %v 内没有出现窗口，这次没有开机遮罩（开机照常进行）", r.i, overlayWindowWait)
+	r.quitReq.Store(true)
+	r.keeper.Stop()
+	o.Quit()
 }
 
 // followMain keeps lastFrame on the main window of qemu id, seen visible with geometry g. Restarting, a replacement

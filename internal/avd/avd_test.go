@@ -662,6 +662,56 @@ func TestPaths(t *testing.T) {
 	}
 }
 
+func TestLegacyImageUsersReadsTheActualConfig(t *testing.T) {
+	r := newRoot(t)
+	// No metadata and no .ini registration for the orphan: neither may hide
+	// an old image from the cleanup check. Classic and Play are unaffected.
+	for i, path := range map[int]string{
+		0: SystemImageSysdir,
+		3: "system-images/android-37.0/google_apis_playstore/x86_64",
+		7: `system-images\android-37.0\GOOGLE_APIS\x86_64\`,
+		1: "system-images/android-37.0/google_apis/x86_64",
+	} {
+		writeFile(t, ConfigPath(r, i), []byte("image.sysdir.1="+path+"\n"))
+	}
+	writeFile(t, filepath.Join(r.AvdHome(), "mas_1.ini"), []byte("target=android-37.0\n"))
+	users, err := LegacyImageUsers(r)
+	if err != nil || !reflect.DeepEqual(users, []int{1, 7}) {
+		t.Fatalf("legacy users = %v, %v", users, err)
+	}
+	// The regular UI still uses its tolerant, registration-based listing.
+	if list, err := List(r); err != nil || len(list) != 1 || list[0].LegacyNext() {
+		t.Fatalf("cleanup changed the display listing: %v, %v", list, err)
+	}
+}
+
+func TestLegacyImageUsersRejectsAmbiguousInstanceFolders(t *testing.T) {
+	r := newRoot(t)
+	writeFile(t, ConfigPath(r, 1), []byte("image.sysdir.1=system-images/android-37.0/google_apis_playstore/x86_64\n"))
+	writeFile(t, filepath.Join(r.AvdHome(), "mas_01.avd", "config.ini"), []byte("image.sysdir.1=system-images/android-37.0/google_apis/x86_64\n"))
+	if _, err := LegacyImageUsers(r); errs.CodeOf(err) != errs.NotReady {
+		t.Fatalf("an ambiguous instance folder was ignored: %v", err)
+	}
+}
+
+func TestLegacyImageUsersRequiresReadableReferences(t *testing.T) {
+	for _, bad := range []string{`{`, `{"instances":42}`, `{"instances":{"0":true}}`,
+		`{"instances":{"0":{"engine":"unknown"}}}`, `{"instances":{"0":{"engine":"next"}}}`} {
+		r := newRoot(t)
+		writeFile(t, r.MetadataPath(), []byte(bad))
+		if _, err := LegacyImageUsers(r); err == nil {
+			t.Errorf("accepted ambiguous reference %s", bad)
+		}
+	}
+	for _, data := range []string{"", "malformed\n", "image.sysdir.1=unknown\n"} {
+		r := newRoot(t)
+		writeFile(t, ConfigPath(r, 0), []byte(data))
+		if _, err := LegacyImageUsers(r); err == nil {
+			t.Errorf("accepted ambiguous config %q", data)
+		}
+	}
+}
+
 func TestListAndGet(t *testing.T) {
 	r := newRoot(t)
 	if list, err := List(r); err != nil || list == nil || len(list) != 0 {

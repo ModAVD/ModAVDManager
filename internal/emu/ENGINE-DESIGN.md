@@ -332,7 +332,7 @@ func opsFor(k engine.Kind) engineOps
 | 关蓝牙（`svc bluetooth disable`） | 做 | 不关的话蓝牙进程会一直占满一个核（上机事实）。 |
 | 首次初始化记录（`initialized` / `initializedAt` / `initErrors`） | 做 | 新建流程据此判定初始化完成；做完就关机。 |
 | 关机：`sync` → 控制台 `kill` → 等进程退出 | 做 | 先 sync 再退出。控制台回 `KO: Deadline Exceeded` 但进程正常退出也算成功；只有进程退出才算。等不到时沿用经典的超时和强制结束。 |
-| 开机守护（`startBootWatch`） | 不做（等上机验证） | 客体自己重启后补做调优的路还没在新引擎上验证。 |
+| 开机守护（`startBootWatch`） | 只做遮罩恢复 | 带窗口开机起遮罩时用 `__bootwatch <root> <i> <pid> <created> --overlay-only`，只按本次 QEMU 身份恢复残留窗口。不跑客体重启后的补设置、ADB 维护或宿主监视。 |
 | 客体库补丁（`earlyGuestFixes` / `ensureGuestFixes` / `bakeGuestFixes`） | 不做经典的库补丁；做 linker64 符号名副本（`EnsureLinkerAlias`，每次开机挂一次） | 经典补丁按 API 34 x86_64 镜像的原文件哈希选，新镜像对不上；新镜像的补丁是 B11 的 linker 这一步（ModAVD/ModAVD#580），挂载不跨重启，所以每次开机都重新挂。 |
 | 执行桥（`setupBridgeGames`、`setupNoSigsegv`、桥的安装/更新） | 不做 | 新引擎第一版不支持执行桥。 |
 | Play 商店、KernelSU | 镜像自带商店，默认启用 KernelSU | `ensureNextKernelSU` 检查并安装模块。需要冷重启时先返回，重启后继续设置。 |
@@ -732,7 +732,7 @@ func opsFor(k engine.Kind) engineOps
 | 显示 / 隐藏窗口（`window <i> show\|hide`、老板键、托盘退出前恢复） | 照做，对象是窗口程序的主窗口（按 PID，无 owner、非 tool/popup）。 |
 | 排列窗口（`/api/windows/arrange`） | 照做，按窗口程序的 PID 排列它的主窗口。 |
 | 键位映射（开机时的 `MODAVD_KEYMAP_*` 环境） | 照做，环境交给窗口程序。 |
-| 开机遮罩（`__bootoverlay`） | 这一版不支持。新引擎不起遮罩，日志里说明，窗口直接显示。 |
+| 开机遮罩（`__bootoverlay`） | 照做，对象是窗口程序：按它的 PID 找主窗口（不盖工具栏），主窗口晚出现就等（有限时）。标记头部仍记 qemu（开机守护按它恢复），窗口条目记窗口程序。窗口一直不出现就照经典起不了遮罩时处理：开机照常，记一条日志。 |
 | 窗口状态采样（开机守护的窗口行、`EmulatorWindowState`） | 不适用。新引擎第一版没有开机守护（§3.3c）。 |
 | 关窗口 | 窗口程序做安全关机，管理器当正常关机：开机期间关窗口算「已取消」，不算启动失败；状态如实变化。 |
 | 管理器关机、强制关机、删除实例 | 照 B5 关引擎，然后等窗口程序自己退出；超时还在，只按记下的 PID 结束它。删除时 qemu 已关，同样按记录收掉。 |
