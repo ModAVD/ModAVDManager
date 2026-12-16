@@ -546,6 +546,7 @@
   "清空老板键（这台不要老板键）": "Clear boss key (no boss key for this instance)",
   "清除": "Clear",
   "渲染器": "Renderer",
+  "上次检测的结果，下次开机会重新检测": "Last detection result; it will be checked again at the next start",
   "游戏、登录状态和设置都带过去了；两台的设备标识一样，别同时登同一个账号。": "Games, logins and settings came along. Both have the same device IDs, so do not log in to the same account on both at once.",
   "游戏已导入到{who}": "Games imported to {who}",
   "源模拟器实例": "Source emulator instance",

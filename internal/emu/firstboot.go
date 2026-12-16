@@ -157,6 +157,8 @@ func glesRenderer(out string) string {
 // keep their place, new ones are appended in its keyword order. gpuMode is the render setting (config.ini
 // hw.gpu.mode) the renderer detection was made with, recorded next to it so a later boot can tell whether it has to
 // read the renderer again (ModAVD/ModAVD#612); "" records no such key (the classic engine has no render setting).
+// A renderer read that gave nothing (renderer "") records nothing about the renderer: an empty reading is not a
+// detection, and overwriting a good record with it would make the next boot skip its retry.
 func (m *Manager) writeInitMeta(i int, ok bool, launcher, renderer string, software bool, gpuMode string, failures []string) error {
 	return m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
 		errsList := make([]*jsonord.Value, len(failures))
@@ -166,10 +168,12 @@ func (m *Manager) writeInitMeta(i int, ok bool, launcher, renderer string, softw
 		meta.Set("initialized", jsonord.NewBool(ok))
 		meta.Set("initializedAt", jsonord.NewString(root.NowISO()))
 		meta.Set("launcher", jsonord.NewString(launcher))
-		meta.Set("renderer", jsonord.NewString(renderer))
-		meta.Set("softwareRenderer", jsonord.NewBool(software))
-		if gpuMode != "" {
-			meta.Set("gpuMode", jsonord.NewString(gpuMode))
+		if renderer != "" {
+			meta.Set("renderer", jsonord.NewString(renderer))
+			meta.Set("softwareRenderer", jsonord.NewBool(software))
+			if gpuMode != "" {
+				meta.Set("gpuMode", jsonord.NewString(gpuMode))
+			}
 		}
 		meta.Set("initErrors", jsonord.NewArray(errsList...))
 		if launcher == lightLauncherPackage {

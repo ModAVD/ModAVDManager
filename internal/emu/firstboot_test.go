@@ -145,6 +145,27 @@ func TestWriteInitMeta(t *testing.T) {
 	if mode, _ := r.InstanceMeta(4).Get("gpuMode").Str(); mode != "software" {
 		t.Errorf("gpuMode = %q", mode)
 	}
+
+	// ModAVD/ModAVD#612: a renderer read that gave nothing records nothing. It does not overwrite a good record
+	// (the next boot could then never tell it has to read again) ...
+	if err := m.writeInitMeta(4, true, "pixel", "", false, "host", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := r.InstanceMeta(4).Get("renderer").Str(); got != renderer {
+		t.Errorf("an empty read overwrote the renderer: %q", got)
+	}
+	if mode, _ := r.InstanceMeta(4).Get("gpuMode").Str(); mode != "software" {
+		t.Errorf("an empty read overwrote gpuMode: %q", mode)
+	}
+	// ... and it adds no empty keys to an instance that had none.
+	if err := m.writeInitMeta(5, true, "pixel", "", false, "host", nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"renderer", "softwareRenderer", "gpuMode"} {
+		if r.InstanceMeta(5).Get(key) != nil {
+			t.Errorf("an empty read recorded %s", key)
+		}
+	}
 }
 
 func TestJSONTruthy(t *testing.T) {

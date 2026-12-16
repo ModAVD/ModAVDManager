@@ -316,7 +316,15 @@ func formatInfo(w io.Writer, in *emu.InstanceInfo) {
 	}
 	if in.Renderer != "" || in.SoftwareRenderer {
 		r := in.Renderer
-		if in.SoftwareRenderer && !softwareSetting(in.GpuMode) {
+		switch {
+		case in.RendererStale:
+			// The record belongs to another render setting: it is the last result, and saying the driver is
+			// broken would blame it for a setting this detection never ran with (ModAVD/ModAVD#612).
+			if r == "" {
+				r = "未知"
+			}
+			r += "（上次检测的结果，下次开机会重新检测）"
+		case in.SoftwareRenderer && !softwareSetting(in.GpuMode):
 			r = strings.TrimSpace(r + " 显卡驱动有问题，退回了软件渲染")
 		}
 		kv("渲染器", r)

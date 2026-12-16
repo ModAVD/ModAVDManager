@@ -293,9 +293,10 @@ function updateCard(c, inst) {
   // Two warnings are lines on the name's hover text, one line each, like 诊断模式: software rendering, and a data
   // disk that is nearly full or a host volume that is low (InstanceInfo.data_space, with its advice). The card has no
   // box for them; 实例设置 shows the renderer, 电脑检查 the graphics card and the disk. A setting that chose software
-  // itself (gpu_mode) is not a driver problem, so it does not say the driver is unusable (ModAVD/ModAVD#612).
+  // itself (gpu_mode) is not a driver problem, so it does not say the driver is unusable; a record made with another
+  // setting (renderer_stale) says nothing about the driver either (ModAVD/ModAVD#612).
   const ds = inst.data_space;
-  const warnings = [inst.software_renderer && (softwareSetting(inst.gpu_mode) ? t('软件渲染：游戏会卡') : t('软件渲染：显卡驱动不可用，游戏会卡')),
+  const warnings = [inst.software_renderer && !inst.renderer_stale && (softwareSetting(inst.gpu_mode) ? t('软件渲染：游戏会卡') : t('软件渲染：显卡驱动不可用，游戏会卡')),
     ds && ds.message && (ds.advice ? ds.message + comma() + ds.advice : ds.message)];
   c.title.title = [ownTitle(inst) && name, diag, ...warnings].filter(Boolean).join('\n');
   const headless = inst.running && inst.window === false && v.key !== 'creating';

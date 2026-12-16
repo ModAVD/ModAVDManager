@@ -220,16 +220,17 @@ func TestFormatInfoRenderer(t *testing.T) {
 	for _, tc := range []struct {
 		name                                     string
 		mode, renderer                           string
-		software                                 bool
+		software, stale                          bool
 		wantMode, wantRenderer, lackFallbackNote string
 	}{
-		{"hardware chosen, software came up", "host", lavapipe, true, "渲染方式：硬件（host）\n", "渲染器：" + lavapipe + " 显卡驱动有问题，退回了软件渲染\n", ""},
-		{"software chosen", "software", lavapipe, true, "渲染方式：软件（software）\n", "渲染器：" + lavapipe + "\n", "显卡驱动有问题"},
-		{"hardware works", "host", nvidia, false, "渲染方式：硬件（host）\n", "渲染器：" + nvidia + "\n", "退回"},
+		{"hardware chosen, software came up", "host", lavapipe, true, false, "渲染方式：硬件（host）\n", "渲染器：" + lavapipe + " 显卡驱动有问题，退回了软件渲染\n", ""},
+		{"software chosen", "software", lavapipe, true, false, "渲染方式：软件（software）\n", "渲染器：" + lavapipe + "\n", "显卡驱动有问题"},
+		{"hardware works", "host", nvidia, false, false, "渲染方式：硬件（host）\n", "渲染器：" + nvidia + "\n", "退回"},
+		{"setting changed since the detection", "software", lavapipe, true, true, "渲染方式：软件（software）\n", "渲染器：" + lavapipe + "（上次检测的结果，下次开机会重新检测）\n", "显卡驱动有问题"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := sampleInstance(3)
-			in.GpuMode, in.Renderer, in.SoftwareRenderer = tc.mode, tc.renderer, tc.software
+			in.GpuMode, in.Renderer, in.SoftwareRenderer, in.RendererStale = tc.mode, tc.renderer, tc.software, tc.stale
 			var buf bytes.Buffer
 			formatInfo(&buf, &in)
 			out := buf.String()

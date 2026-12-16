@@ -967,6 +967,16 @@ test('设置 shows the render setting and the renderer apart, and says 退回 on
   assert.ok(!choseText.includes('退回'), choseText);
 });
 
+test('设置 says a record made with another render setting is the last result, not a driver problem', async () => {
+  // The user changed the setting after the detection (or the re-detection after a boot gave nothing): the
+  // renderer shown belongs to another setting, so it is not reported as the driver having fallen back.
+  const stale = await settings({ ...RENDERER_INST, gpu_mode: 'host', software_renderer: true, renderer_stale: true });
+  const text = stale.dlg.form.textContent;
+  assert.ok(text.includes('上次检测的结果，下次开机会重新检测'), text);
+  assert.ok(!text.includes('退回'), text);
+  assert.ok(!text.includes('显卡驱动有问题'), text);
+});
+
 // ---- 数据盘详情: read on demand, never with the list poll (forms.js)
 
 const DETAIL_INST = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false, engine: 'next',

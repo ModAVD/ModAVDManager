@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/jsonord"
 	"modavd/internal/testutil"
@@ -160,6 +161,34 @@ func TestInstanceInfoStartedAtMS(t *testing.T) {
 	off := m.instanceInfo(ctx, in, nil, nil)
 	if off.StartedAtMS != 0 || off.StartedAt != "" || off.Bridge != "pending" {
 		t.Fatalf("off: %+v", off)
+	}
+}
+
+// TestRendererRecordStale (ModAVD/ModAVD#612): the renderer record is stale when it was made with another render
+// setting than config.ini has now, but only where the engine reads that setting; a record without a renderer is
+// never stale.
+func TestRendererRecordStale(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		kind           engine.Kind
+		renderer       string
+		software       bool
+		recorded, mode string
+		want           bool
+	}{
+		{"same setting", engine.Next, "GLES: x", false, "host", "host", false},
+		{"case and space", engine.Next, "GLES: x", false, " Host ", "host", false},
+		{"setting changed", engine.Next, "GLES: x", true, "host", "software", true},
+		{"no setting recorded", engine.Next, "GLES: x", true, "", "host", true},
+		{"nothing recorded", engine.Next, "", false, "", "host", false},
+		{"classic ignores the setting", engine.Classic, "GLES: x", true, "", "host", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := rendererRecordStale(tc.kind, tc.renderer, tc.software, tc.recorded, tc.mode); got != tc.want {
+				t.Errorf("rendererRecordStale(%q, %q, %v, %q, %q) = %v, want %v",
+					tc.kind, tc.renderer, tc.software, tc.recorded, tc.mode, got, tc.want)
+			}
+		})
 	}
 }
 

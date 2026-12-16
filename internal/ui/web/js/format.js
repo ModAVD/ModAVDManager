@@ -237,10 +237,12 @@ export function softwareSetting(mode) {
   return String(mode ?? '').trim().toLowerCase() === 'software';
 }
 
-// rendererNote is the note after the renderer string: the driver problem behind a software renderer the setting did
-// not ask for. '' when the setting chose software itself (then there is no driver problem to report), or when
-// nothing about the renderer was found.
+// rendererNote is the note after the renderer string. A record made with another render setting is only the last
+// result (the setting changed since, or the re-detection gave nothing): say that instead of blaming the driver. With
+// the record matching the setting, the note is the driver problem behind a software renderer the setting did not
+// ask for; '' when the setting chose software itself, or when nothing about the renderer was found.
 export function rendererNote(inst) {
+  if (inst.renderer_stale) return t('上次检测的结果，下次开机会重新检测');
   if (!inst.software_renderer || softwareSetting(inst.gpu_mode)) return '';
   return t('显卡驱动有问题，退回了软件渲染');
 }
