@@ -1,4 +1,5 @@
-// Package guestpatch lists the guest library patches modavd bind-mounts after boot (internal/emu/guestfix.go,
+// Package guestpatch lists guest library patches. PlayLibraries is for the next engine's pre-zygote module;
+// the classic engine bind-mounts its own set after boot (internal/emu/guestfix.go,
 // internal/guest/scripts/libfix.sh), and on an instance with a writable system image also writes into the instance's
 // own overlay (internal/emu/guestbake.go): per library its path in the image, the hash it must have there, and the
 // patched copy made from it on the user's machine (the patched files are never distributed).
@@ -95,8 +96,8 @@ type Options struct {
 }
 
 // ForImage selects the patches for the instance's guest image and ABI, independently of the manager's host
-// architecture. Only the API 34 x86_64 image's libraries are verified: the API 37 x86_64 image has different ones (its
-// own guest patch is the linker64 alias, mounted by internal/emu), an ARM64 guest runs ARM code natively (no
+// architecture. These classic profiles cover only API 34 x86_64. API 37 x86_64 uses a separate module (PlayLibraries);
+// an ARM64 guest runs ARM code natively (no
 // translation layer), and the macOS API 35 image has no /vendor/lib64/libvulkan_enc.so. Its different Vulkan HAL
 // must not inherit either the retired API34 ARM64 edits or the x86 patch. nil: nothing applies. o leaves out the
 // patches switched off.

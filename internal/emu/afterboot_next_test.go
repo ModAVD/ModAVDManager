@@ -89,6 +89,123 @@ func TestAfterBootNextInit(t *testing.T) {
 	}
 }
 
+// An active hook needs no printk command over ADB. A staged update, late hook
+// or failed read uses the old best-effort command, not another installation.
+func TestAfterBootNextConsole(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	noQemuProcesses(t)
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	fakeNextQemu(t)
+	fastDebloatWait(t)
+	for _, tc := range []struct {
+		name, level string
+		mode        bootSetup
+		wantWrites  int
+	}{
+		{"first setup", "3", setupLaunched, 0},
+		{"normal", "3", setupLaunched, 0},
+		{"adopt", "3", setupAdopted, 0},
+		{"guest reboot", "3", setupNextRebooted, 0},
+		{"not quiet", "7", setupLaunched, 1},
+		{"unreadable", "", setupAdopted, 1},
+		{"write failed", "4", setupNextRebooted, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &nextBootFake{}
+			if tc.name == "write failed" {
+				f.fail = []string{nextKernelConsoleQuiet}
+			}
+			m.ADB.Exec = func(ctx context.Context, args []string, out, stderr io.Writer) int {
+				if strings.HasSuffix(strings.Join(args, " "), nextProbe) && tc.level != "" {
+					fmt.Fprintln(out, "printk="+tc.level)
+				}
+				return f.exec(ctx, args, out, stderr)
+			}
+			got, err := m.afterBoot(t.Context(), inst, instsettings.Defaults(), tc.mode, "", time.Time{}, "", "", &progressor{})
+			if err != nil || got.nextRestart || f.countExact(nextProbe) != 1 || f.count("MODAVD_MODULE_INSTALLED") != 0 ||
+				f.countExact(nextKernelConsoleQuiet) != tc.wantWrites {
+				t.Fatalf("boot = %+v, error = %v, commands = %q", got, err, f.cmds)
+			}
+		})
+	}
+}
+
+// A failed optional upgrade of the released module must not bypass the
+// normal zygote check or the one-shot printk fallback for this boot.
+func TestAfterBootNextModuleUpgrade(t *testing.T) {
+	fakeNextQemu(t)
+	noQemuProcesses(t)
+	fastDebloatWait(t)
+	orig := guestpatch.SHA256Hex([]byte("stock"))
+	fix := guestpatch.SHA256Hex([]byte(fakeAliasData))
+	for _, tc := range []struct {
+		name, version, actual, fail string
+		deferUpgrade                bool
+	}{
+		{"mkdir", "1", fix, "mkdir -m 700 ", true},
+		{"push", "1", fix, "/modavd.zip", true},
+		{"cancel", "1", fix, "/modavd.zip", false},
+		{"no module", "", "", "/modavd.zip", false},
+		{"invalid version", "bad", fix, "/modavd.zip", false},
+		{"future version", "99", fix, "/modavd.zip", false},
+		{"missing alias", "1", "", "/modavd.zip", false},
+		{"damaged alias", "1", orig, "/modavd.zip", false},
+		{"install started", "1", fix, "ksud module install", false},
+		{"missing reply", "1", fix, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := portPlanRoot(t)
+			warnings := 0
+			m := New(r, logx.New(func(level logx.Level, msg string) {
+				if level == logx.Warn && strings.Contains(msg, "模块更新暂存失败") {
+					warnings++
+				}
+			}))
+			in := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			f := &nextBootFake{}
+			if tc.fail != "" {
+				f.fail = []string{tc.fail}
+			}
+			m.ADB.Exec = func(ctx context.Context, args []string, out, stderr io.Writer) int {
+				cmd := strings.Join(args, " ")
+				switch {
+				case strings.HasSuffix(cmd, nextProbe):
+					fmt.Fprintln(out, "installed\nprintk=7")
+					if tc.version != "" {
+						fmt.Fprintf(out, "versionCode=%s\noriginal=%s\nalias=%s\n%s  linker64.alias\n", tc.version, orig, fix, tc.actual)
+					}
+					return 0
+				case tc.version == "" && strings.HasSuffix(cmd, linkerStateScript):
+					fmt.Fprintln(out, "orig="+orig)
+					return 0
+				case tc.name == "cancel" && strings.Contains(cmd, " push "):
+					cancel()
+				}
+				return f.exec(ctx, args, out, stderr)
+			}
+			got, err := m.afterBoot(ctx, in, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{})
+			if tc.fail != "" && f.count(tc.fail) != 1 {
+				t.Fatalf("did not exercise %q: %v, %q", tc.fail, err, f.cmds)
+			}
+			if tc.deferUpgrade {
+				if err != nil || got.nextRestart || !m.initialized(in.Index) || warnings != 1 ||
+					f.count("ksud module install") != 0 || f.count("sha256sum /proc/$1/root") != 1 ||
+					f.countExact(nextKernelConsoleQuiet) != 1 {
+					t.Fatalf("upgrade fallback: %+v, %v, warnings=%d, %q", got, err, warnings, f.cmds)
+				}
+				return
+			}
+			if err == nil || warnings != 0 || f.countExact(nextKernelConsoleQuiet) != 0 ||
+				(tc.name == "cancel") != (errs.CodeOf(err) == errs.Canceled) {
+				t.Fatalf("expected strict failure, got %v, warnings=%d, %q", err, warnings, f.cmds)
+			}
+		})
+	}
+}
+
 // The first setup of a new instance leaves the automatic trim out: its disk has
 // nothing to reclaim, and create's final check shares that boot's deadline. A
 // later boot trims as before, and a boot of a create that was set up already
