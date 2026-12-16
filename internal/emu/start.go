@@ -621,6 +621,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			if err != nil {
 				return nil, err
 			}
+			if err := plan.addNextBridgeBootArgs(inst, opt.bridgeMarker, &settings); err != nil {
+				return nil, err
+			}
 			if opt.retrySnapshot != nil {
 				res.bridgeSnapshot = opt.retrySnapshot
 			} else if opt.bridgeMarker && opt.bridgeBoot != nil && regularFile(filepath.Join(inst.Dir, "system.img.qcow2")) {
