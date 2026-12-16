@@ -9,7 +9,8 @@
 #   release pause the watcher and unmount the disks for shutdown, keeping their images
 #   off     stop the watcher; copy what the disks hold back into the plain
 #           folders, unmount and delete them (the disk of a running game stays
-#           until the next boot)
+#           until the next boot; so does one that cannot be read, or whose
+#           copy would overwrite a newer download in the plain folder)
 #   status  print current state
 #
 # Why: Arknights writes its resource packages 7 KB at a time and calls fsync
@@ -381,9 +382,10 @@ once)
 off)
     for p in $(watchers); do [ "$p" != "$$" ] && kill "$p"; done
     rmdir "$BASE/.lock" 2>/dev/null
+    failed=0
     for e in $LIST; do
         pkg=${e%%:*}; rest=${e#*:}; rel=${rest%%:*}; sn=${rest#*:}
-        migrate "$pkg" "$sn" || { say "$pkg: disk in use, kept"; continue; }
+        migrate "$pkg" "$sn" || { say "$pkg: disk in use, kept"; failed=1; continue; }
         d=$BASE/$sn; lower=$MEDIA/$pkg/$rel
         [ -d "$d" ] || { rm -f "$BASE/.$pkg.note" "$BASE/.$pkg.fails"; continue; }
         uid=$(uid_of "$pkg")
@@ -392,14 +394,48 @@ off)
             continue
         fi
         # hand the downloads in flight back to the plain folder
-        if [ -n "$uid" ] && [ -d "$lower" ] && [ -f "$d/dl.img" ] && open_image "$sn" &&
-            [ -n "$(find "$d/inner/upper" -mindepth 1 2>/dev/null | head -1)" ]; then
-            v=$(cat "$d/view" 2>/dev/null)
-            if [ -n "$v" ] && mounted "$v"; then umount "$v" || { say "$pkg: disk in use, kept"; continue; }; fi
-            cp -a "$d/inner/upper/." "$lower/" || { say "$pkg: could not copy the downloads back, disk kept"; continue; }
+        if [ -n "$uid" ] && [ -d "$lower" ] && [ -f "$d/dl.img" ]; then
+            # A disk that cannot be read is not an empty one: keep it and say why.
+            if ! open_image "$sn"; then
+                say "$pkg: cannot read its disk (${OPEN_ERR:-no message}), disk kept"
+                failed=1
+                continue
+            fi
+            # Only a listing that ran to its end says whether there is anything: an I/O error must not read as
+            # an empty disk and delete the image with what it holds.
+            list=$d/.list
+            if ! find "$d/inner/upper" -mindepth 1 -print > "$list" 2>/dev/null; then
+                rm -f "$list"
+                say "$pkg: cannot list its disk, disk kept"
+                failed=1
+                continue
+            fi
+            has=
+            [ -s "$list" ] && has=1
+            rm -f "$list"
+            if [ -n "$has" ]; then
+                v=$(cat "$d/view" 2>/dev/null)
+                if [ -n "$v" ] && mounted "$v"; then
+                    umount "$v" || { say "$pkg: disk in use, kept"; failed=1; continue; }
+                elif busy "$lower"; then
+                    # The game downloaded into the plain folder while no disk was mounted (no root):
+                    # that progress is newer than the disk's, so neither is overwritten.
+                    say "$pkg: a download is under way in the plain folder, keeping it and the disk"
+                    failed=1
+                    continue
+                fi
+                cp -a "$d/inner/upper/." "$lower/" || { say "$pkg: could not copy the downloads back, disk kept"; failed=1; continue; }
+            fi
         fi
-        drop "$sn" && rm -f "$BASE/.$pkg.note" "$BASE/.$pkg.fails" && say "$pkg: disk removed"
+        if drop "$sn"; then
+            rm -f "$BASE/.$pkg.note" "$BASE/.$pkg.fails"
+            say "$pkg: disk removed"
+        else
+            say "$pkg: could not remove its disk, kept"
+            failed=1
+        fi
     done
+    [ "$failed" = 0 ] || exit 1
     ;;
 status)
     echo "watchers: $(watchers | tr '\n' ' ')"

@@ -35,18 +35,20 @@ import (
 // script any more (ModAVD/ModAVD#45), and what collects and what could upload is the manager or the CLI, so it says
 // those. The script listed the AUTO-MAS logs as if every user had AUTO-MAS; they are there only when it is found.
 const PrivacyNote = "隐私提示：问题包只保存在本机，管理器和命令行都不会上传它。\r\n" +
-	"- 里面有：summary.txt（电脑和模拟器的情况）、模拟器日志、实例配置；找到 AUTO-MAS 时还有它的日志（mas 文件夹）；有实例在运行时还有现场截图和安卓状态（live 文件夹）、安卓的崩溃记录，加了 --bugreport 时还有完整的系统报告；模拟器近 7 天崩溃过的话还有崩溃转储。安卓的崩溃记录、系统报告和崩溃转储都在 crash 文件夹。不收磁盘镜像，不收 AUTO-MAS 的配置和账号数据，也不会有意收集账号密码。\r\n" +
+	"- 里面有：summary.txt（电脑和模拟器的情况）、模拟器日志、实例配置；找到 AUTO-MAS 时还有它的日志（mas 文件夹）；有实例在运行时还有现场截图和安卓状态（live 文件夹）、安卓的崩溃记录，加了 --bugreport 时还有完整的系统报告；模拟器近 7 天崩溃过的话还有崩溃转储。安卓的崩溃记录和系统报告只放在 crash 文件夹。不收磁盘镜像，不收 AUTO-MAS 的配置和账号数据，也不会有意收集账号密码。\r\n" +
 	"- 这些文件里都有本机路径，路径里可能有 Windows 用户名；截图和 AUTO-MAS 日志里可能有游戏账号名。\r\n" +
-	"- 可以公开：在 GitHub Issue（https://github.com/ModAVD/ModAVD/issues）里贴 summary.txt 和日志，或者上传删掉 crash 文件夹后的问题包。上传前看一眼，不想公开的内容先删掉。\r\n" +
+	"- 可以公开：在 GitHub Issue（https://github.com/ModAVD/ModAVD/issues）里贴检查过的 summary.txt 和文本日志。公开问题包前，请删掉 crash 文件夹和 logs/mas_*-crashdumps/ 下的诊断转储，再检查并删掉其他不想公开的内容。\r\n" +
 	"- 不要公开：crash 文件夹（模拟器崩溃转储，含模拟器进程的线程栈和少量内存片段；还有安卓的崩溃记录和加了 --bugreport 时的系统报告）。带 crash 文件夹的完整问题包请发邮件到 qiyinxi@foxmail.com，邮件里写上 Issue 编号。"
 
 // scopedPrivacyNote is PrivacyNote when only some instances are collected (--instance, or the boxes ticked in the
 // manager): what the selection covers, what is shared by every instance and so still there, and the same rules for
-// what may be published.
+// what may be published. The Android crash records and system report are read from the selected instances only
+// (live), while the emulator crash dumps can be of any instance, so the two are said apart.
 const scopedPrivacyNote = "隐私提示：问题包只保存在本机，管理器和命令行都不会上传它。\r\n" +
 	"- 实例相关的只带了所选实例的配置、日志和运行现场（live 文件夹），里面可能有截图、游戏账号名或本机路径。\r\n" +
-	"- 电脑和组件信息、Windows 事件、ADB 服务日志、AUTO-MAS 日志（mas 文件夹）和崩溃转储、安卓崩溃记录（crash 文件夹）由多台实例共用，可能提到未选实例。\r\n" +
-	"- 可以公开：在 GitHub Issue（https://github.com/ModAVD/ModAVD/issues）里贴 summary.txt 和日志，或者上传删掉 crash 文件夹后的问题包。上传前看一眼，不想公开的内容先删掉。\r\n" +
+	"- 电脑和组件信息、Windows 事件、ADB 服务日志和 AUTO-MAS 日志（mas 文件夹）由多台实例共用，可能提到未选实例。\r\n" +
+	"- crash 文件夹里，所选实例的安卓崩溃记录和系统报告只来自所选实例；模拟器崩溃转储可能来自别的实例。这个文件夹整体仍然不要公开。\r\n" +
+	"- 可以公开：在 GitHub Issue（https://github.com/ModAVD/ModAVD/issues）里贴检查过的 summary.txt 和文本日志。公开问题包前，请删掉 crash 文件夹和 logs/mas_*-crashdumps/ 下的诊断转储，再检查并删掉其他不想公开的内容。\r\n" +
 	"- 不要公开：crash 文件夹（模拟器崩溃转储，含模拟器进程的线程栈和少量内存片段；还有安卓的崩溃记录和加了 --bugreport 时的系统报告）。带 crash 文件夹的完整问题包请发邮件到 qiyinxi@foxmail.com，邮件里写上 Issue 编号。"
 
 // MasMissingNote: shown after collecting when no AUTO-MAS installation was found. Many users do not use AUTO-MAS, so

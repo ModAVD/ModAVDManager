@@ -107,6 +107,7 @@ var (
 	optSound         = flagSpec{"sound", kindString, "always|window|off", "声音：always（或 on）一直开启，window 只在带窗口时开启（无头开机不带声卡），off 不开启（默认）；下次开机生效，有声卡时会多占一些 CPU"}
 	optBossKey       = flagSpec{"boss-key", kindString, "组合", "老板键，比如 Ctrl+Alt+Shift+1（Ctrl、Alt、Shift 至少带一个，不收 Win）；none 是不要（只有 Windows）"}
 	optYes           = flagSpec{"yes", kindBool, "", "确认删除（连同游戏数据）"}
+	optLegacyYes     = flagSpec{"yes", kindBool, "", "确认删除 0.51 预览版留下的 Android 17 调试版镜像和商店组件"}
 	optWindow        = flagSpec{"window", kindBool, "", "带窗口开机（默认无头）；新引擎的窗口由窗口程序提供，运行中的无头新引擎实例会直接接上窗口；经典引擎的实例已经无头运行时报错，不接管"}
 	optHeadless      = flagSpec{"headless", kindBool, "", "无头开机（不带 --window 时本来就是无头）；实例已经带窗口运行时报错，不接管（关窗口就是安全关机，要无头请先 stop）"}
 	optTimeout       = flagSpec{"timeout", kindInt, "秒", "最多等 Android 开机多少秒（默认 300；到点只是不再等，模拟器不会被结束）"}
@@ -197,7 +198,7 @@ func init() {
 			"退出码：未同意许可是 2（license_declined），未就绪或预检失败是 4，SDK 使用中或正在补全是 5，下载不可用或校验失败是 9。"
 	}
 	createArgs := "[--index N | --count N] [--title T] [--memory 6G] [--cpu N] [--data-gb auto|N] [--fps 15|30|60] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--no-bridge] [--timeout 1200] | --resume N"
-	componentsArgs := "[status] | source [auto|googledownloads_cn|tencent|google] | fetch [--kernelsu] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] [--play-store] | import-playstore <文件或文件夹>… | import-ksu <文件或文件夹>… [--lkm-sha256 SHA256]"
+	componentsArgs := "[status] | source [auto|googledownloads_cn|tencent|google] | fetch [--kernelsu] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] [--play-store] | import-playstore <文件或文件夹>… | import-ksu <文件或文件夹>… [--lkm-sha256 SHA256] | prune-legacy [--yes]"
 	if _, ok := engine.For(engine.Next); ok {
 		// The new engine runs on this host: its option is part of the help (the
 		// preview mechanism only hides engines still marked PreviewOnly).
@@ -366,8 +367,8 @@ func init() {
 			name: "components", args: componentsArgs,
 			summary:  "查看或补全 Google 组件（adb 和系统镜像，可选的 Google Play 商店和 KernelSU）",
 			details:  componentDetails,
-			flags:    append(slices.Clone(fetchFlags), flagSpec{name: "lkm-sha256", kind: kindString, arg: "SHA256", help: "显式信任自编 KernelSU 模块的 SHA-256"}),
-			posNames: []string{"status、source、fetch、import-playstore 或 import-ksu", "下载源或要导入的文件"}, maxPos: -1,
+			flags:    append(slices.Clone(fetchFlags), optLegacyYes, flagSpec{name: "lkm-sha256", kind: kindString, arg: "SHA256", help: "显式信任自编 KernelSU 模块的 SHA-256"}),
+			posNames: []string{"status、source、fetch、prune-legacy、import-playstore 或 import-ksu", "下载源或要导入的文件"}, maxPos: -1,
 			final: true,
 			run:   runComponents, human: formatComponents,
 		},
@@ -1473,8 +1474,11 @@ func runComponents(c *cmdCtx) (any, error) {
 	if len(c.inv.pos) > 0 {
 		action = strings.ToLower(c.inv.pos[0])
 	}
-	if action != "fetch" && action != "status" && action != "source" && action != "import-playstore" && action != "import-ksu" {
-		return nil, errs.Newf(errs.Usage, "只能是 status、source、fetch、import-playstore 或 import-ksu，收到「%s」", c.inv.pos[0]).WithAdvice(findCommand("components").usageAdvice())
+	if action != "fetch" && action != "status" && action != "source" && action != "prune-legacy" && action != "import-playstore" && action != "import-ksu" {
+		return nil, errs.Newf(errs.Usage, "只能是 status、source、fetch、prune-legacy、import-playstore 或 import-ksu，收到「%s」", c.inv.pos[0]).WithAdvice(findCommand("components").usageAdvice())
+	}
+	if action != "prune-legacy" && c.inv.isSet("yes") {
+		return nil, errs.New(errs.Usage, "--yes 只用于 components prune-legacy").WithAdvice(findCommand("components").usageAdvice())
 	}
 	if action != "import-ksu" && c.inv.isSet("lkm-sha256") {
 		return nil, errs.New(errs.Usage, "--lkm-sha256 只用于 components import-ksu")
@@ -1515,6 +1519,23 @@ func runComponents(c *cmdCtx) (any, error) {
 	}
 	if len(c.inv.pos) > 1 {
 		return nil, errs.Newf(errs.Usage, "components %s 只接受一个参数", action).WithAdvice(findCommand("components").usageAdvice())
+	}
+	if action == "prune-legacy" {
+		for _, f := range fetchFlags {
+			if c.inv.isSet(f.name) {
+				return nil, errs.Newf(errs.Usage, "%s 只用于 components fetch", "--"+f.name).
+					WithAdvice(findCommand("components").usageAdvice())
+			}
+		}
+		r, err := c.deps.resolveRoot(c.inv.root)
+		if err != nil {
+			return nil, err
+		}
+		if !c.inv.boolOpt("yes") {
+			// Without --yes: only what could be cleaned.
+			return components.Legacy(r)
+		}
+		return components.PruneLegacy(r)
 	}
 	if action == "status" {
 		var given []string

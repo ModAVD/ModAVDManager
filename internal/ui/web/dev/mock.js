@@ -60,7 +60,7 @@ function mk(i, title, o = {}) {
     // o.disk: a size the user set (manual); without it 自动扩盘 (256 GB)
     config: { memory_mb: o.mem || 6144, cpu: o.cpu || 6, fps: o.fps || 60, data_partition_gb: o.disk || 256, data_disk_mode: o.disk ? 'manual' : 'auto', resolution: o.resolution || 720, width: o.resolution === 1080 ? 1920 : 1280, height: o.resolution === 1080 ? 1080 : 720, dpi: o.dpi || (o.resolution === 1080 ? 280 : 240), dpi_setting: o.dpi || 0, orientation: o.orientation || 'landscape', app_keepalive: !!o.app_keepalive, sound: o.sound || 'off' },
     initialized, launcher: initialized ? 'µLauncher' : '',
-    renderer: initialized ? (o.sw ? SWIFT : GPU) : '', software_renderer: !!o.sw,
+    renderer: initialized ? (o.sw ? SWIFT : GPU) : '', software_renderer: !!o.sw, gpu_mode: o.gpu || 'host', renderer_stale: !!o.stale,
     path: `${ROOT}\\avd\\mas_${i}.avd`,
     app_proxy: null,
     // the execution bridge (off | pending | installed | unknown) and the Google Play Store's record
@@ -1004,7 +1004,7 @@ async function handle(url, init) {
       total_bytes: instances_bytes + components_bytes + cache_bytes + logs_bytes, free_bytes: 400 * 2 ** 30,
       unreadable: 0, skipped_links: 0 });
   }
-  if (p === '/api/info') return json({ version: '0.1.0', protocol: 1, root: rootInfo() });
+  if (p === '/api/info') return json({ version: '0.1.0', protocol: 1, root: rootInfo(), bug_report_supported: true });
   if (p === '/api/update') return json(updateView);
   if (p === '/api/update/check' && method === 'POST') {
     await sleep(400);

@@ -64,6 +64,37 @@ func (h *harness) useRoot(r *root.Root) *int {
 	return calls
 }
 
+func TestComponentsLegacyBackupBeforeRemoval(t *testing.T) {
+	var out strings.Builder
+	formatComponents(&out, &components.LegacyStatus{Blocked: true, Instances: []int{1}})
+	if line := out.String(); !strings.Contains(line, "备份") || !strings.Contains(line, "确认删除") ||
+		strings.Contains(line, "--yes") || !strings.Contains(line, "不会删除实例数据盘") {
+		t.Fatalf("unsafe cleanup advice: %s", line)
+	}
+}
+
+func TestComponentsLegacyCLIRequiresYes(t *testing.T) {
+	r := componentsRoot(t)
+	dir := filepath.Join(r.SDK(), "playstore-next")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness()
+	h.useRoot(r)
+	if res := h.run(t, nil, "components", "prune-legacy"); res.code != 0 {
+		t.Fatalf("preview: %s", res.stderr)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatalf("preview removed a directory: %v", err)
+	}
+	if res := h.run(t, nil, "components", "prune-legacy", "--yes"); res.code != 0 {
+		t.Fatalf("confirmed cleanup: %s", res.stderr)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("confirmed directory still there: %v", err)
+	}
+}
+
 // TestComponentsStatus: status is the default and returns check's component list, every field present (build too).
 func TestComponentsStatus(t *testing.T) {
 	r := componentsRoot(t)

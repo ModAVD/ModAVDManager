@@ -38,6 +38,7 @@ import (
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/hostmem"
@@ -47,6 +48,10 @@ import (
 
 // BootWatchArg is the hidden subcommand both executables route to RunBootWatch.
 const BootWatchArg = "__bootwatch"
+
+// The new engine needs a last line of defense for disabled windows, not the
+// classic watch's guest setup, adb maintenance or host and memory sampling.
+const overlayOnlyArg = "--overlay-only"
 
 // bootWatchInterval: how often the watch reads the guest's boot_id (one adb shell). A game started within this long
 // after a guest reboot may still meet the kernel defaults. A variable for tests.
@@ -189,19 +194,26 @@ var bootWatchArgv = func(rootDir string, i int, q host.Process) ([]string, error
 // startBootWatch starts the boot watch of qemu q (RunBootWatch), detached and out of our process tree, unless one runs
 // for this instance already (its lock is held: the watch of this same qemu, since a watch ends with its qemu). A
 // failure is a warning.
-func (m *Manager) startBootWatch(i int, q host.Process) {
+func (m *Manager) startBootWatch(i int, q host.Process, kind engine.Kind) {
 	if m.lockHeld(i, "watch") {
 		return
 	}
 	argv, err := bootWatchArgv(m.Root.Dir, i, q)
 	if err == nil {
+		if kind == engine.Next {
+			argv = append(argv, overlayOnlyArg)
+		}
 		logPath := filepath.Join(m.Root.LogsDir(), bootWatchLogName)
 		rotateLog(logPath, bootWatchLogMax)
 		var p host.Process
-		if p, err = host.StartOrphan(argv[0], argv[1:], host.StartOptions{OutputPath: logPath}); err == nil {
+		if p, err = spawnBootProcess(argv[0], argv[1:], host.StartOptions{OutputPath: logPath}); err == nil {
 			m.Log.Debugf("实例 %d 开机守护已起（pid %d，日志 %s）", i, p.PID, logPath)
 			return
 		}
+	}
+	if kind == engine.Next {
+		m.Log.Warnf("实例 %d 遮罩恢复守护没起来，开机遮罩不会禁用窗口: %v", i, err)
+		return
 	}
 	m.Log.Warnf("实例 %d 开机守护没起来（客体自己重启后不会自动补做开机调优，要再 start 一次）: %v", i, err)
 }
@@ -214,13 +226,14 @@ func rotateLog(path string, max int64) {
 	}
 }
 
-// RunBootWatch is `<exe> __bootwatch <root> <i> <qemu pid> <qemu created>` (see the comment at the top of this file),
+// RunBootWatch is `<exe> __bootwatch <root> <i> <qemu pid> <qemu created> [--overlay-only]`,
 // started by startBootWatch. It holds <root>\avd\.mas_<i>.watch.lock for its whole life (a second watch of the
 // instance exits at once) and returns when that qemu process exits. Messages go to w (stderr: the watch log). Returns
 // the exit code.
 func RunBootWatch(args []string, w io.Writer) int {
 	log := logx.NewFields(logx.JSONFieldSink(w, logx.Info))
-	if len(args) != 4 {
+	overlayOnly := len(args) == 5 && args[4] == overlayOnlyArg
+	if len(args) != 4 && !overlayOnly {
 		log.Errorf("开机守护的参数不对: %q", args)
 		return 2
 	}
@@ -235,10 +248,6 @@ func RunBootWatch(args []string, w io.Writer) int {
 	if err != nil {
 		log.Errorf("开机守护找不到根目录 %s: %v", args[0], err)
 		return errs.ExitCode(err)
-	}
-	// the emulator's re-registration and logcat capture start detached processes through this executable too
-	if exe, err := os.Executable(); err == nil {
-		host.SetOrphanHelper(exe)
 	}
 	m := New(r, log)
 	q := host.Process{PID: uint32(pid), Created: created}
@@ -261,8 +270,7 @@ func RunBootWatch(args []string, w io.Writer) int {
 		m.writeWatchInfo(i, watchInfo{QemuPID: q.PID, QemuCreated: q.Created, WatchPID: me.PID, WatchCreated: me.Created})
 		defer m.removeWatchInfo(i, me)
 	}
-	log.Infof("实例 %d 开机守护已起（qemu pid %d）：客体自己重启后补做开机后调优", i, q.PID)
-	watch := &bootWatch{m: m, i: i, q: q, probe: &hostProbe{}}
+	watch := &bootWatch{m: m, i: i, q: q}
 	// Canceled as soon as qemu exits: a set-up the watch started after a guest reboot holds the start lock and would
 	// otherwise wait out its adb timeouts against a gone guest (10-29: about 110 s after a stop), refusing delete and
 	// start of the instance meanwhile.
@@ -276,6 +284,18 @@ func RunBootWatch(args []string, w io.Writer) int {
 		}
 		cancel()
 	}()
+	if overlayOnly {
+		// Keep the very same lock, PID + creation time and mark ownership
+		// checks as classic, but never run a guest or host maintenance loop.
+		watch.watchOverlayMarks(ctx, overlayWatchRecoverEvery)
+		return 0
+	}
+	// the emulator's re-registration and logcat capture start detached processes through this executable too
+	if exe, err := os.Executable(); err == nil {
+		host.SetOrphanHelper(exe)
+	}
+	log.Infof("实例 %d 开机守护已起（qemu pid %d）：客体自己重启后补做开机后调优", i, q.PID)
+	watch.probe = &hostProbe{}
 	hostDone := make(chan struct{})
 	go func() {
 		defer close(hostDone)

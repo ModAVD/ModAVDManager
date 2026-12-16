@@ -12,11 +12,31 @@ import (
 	"time"
 
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/jsonord"
 	"modavd/internal/testutil"
 	"modavd/internal/win"
 )
+
+func TestStatusRenderSettingOnlyForNext(t *testing.T) {
+	m := New(managerTestRoot(t, 1), nil)
+	in, err := m.instance(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"host", "software"} {
+		in.Config.Set("hw.gpu.mode", mode)
+		in.Engine = engine.Classic
+		if got := m.instanceInfo(context.Background(), in, nil, nil); got.GpuMode != "" || got.RendererStale {
+			t.Errorf("classic with %q: gpu_mode=%q, stale=%t", mode, got.GpuMode, got.RendererStale)
+		}
+		in.Engine = engine.Next
+		if got := m.instanceInfo(context.Background(), in, nil, nil).GpuMode; got != mode {
+			t.Errorf("next with %q: gpu_mode=%q", mode, got)
+		}
+	}
+}
 
 func TestStatusOfAndBusyOf(t *testing.T) {
 	if statusOf(false, false) != StatusOffline || statusOf(false, true) != StatusOffline {
@@ -160,6 +180,34 @@ func TestInstanceInfoStartedAtMS(t *testing.T) {
 	off := m.instanceInfo(ctx, in, nil, nil)
 	if off.StartedAtMS != 0 || off.StartedAt != "" || off.Bridge != "pending" {
 		t.Fatalf("off: %+v", off)
+	}
+}
+
+// TestRendererRecordStale (ModAVD/ModAVD#612): the renderer record is stale when it was made with another render
+// setting than config.ini has now, but only where the engine reads that setting; a record without a renderer is
+// never stale.
+func TestRendererRecordStale(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		kind           engine.Kind
+		renderer       string
+		software       bool
+		recorded, mode string
+		want           bool
+	}{
+		{"same setting", engine.Next, "GLES: x", false, "host", "host", false},
+		{"case and space", engine.Next, "GLES: x", false, " Host ", "host", false},
+		{"setting changed", engine.Next, "GLES: x", true, "host", "software", true},
+		{"no setting recorded", engine.Next, "GLES: x", true, "", "host", true},
+		{"nothing recorded", engine.Next, "", false, "", "host", false},
+		{"classic ignores the setting", engine.Classic, "GLES: x", true, "", "host", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := rendererRecordStale(tc.kind, tc.renderer, tc.software, tc.recorded, tc.mode); got != tc.want {
+				t.Errorf("rendererRecordStale(%q, %q, %v, %q, %q) = %v, want %v",
+					tc.kind, tc.renderer, tc.software, tc.recorded, tc.mode, got, tc.want)
+			}
+		})
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/components"
 	"modavd/internal/emu"
+	"modavd/internal/engine"
 	"modavd/internal/i18n"
 	"modavd/internal/root"
 )
@@ -309,10 +310,24 @@ func formatInfo(w io.Writer, in *emu.InstanceInfo) {
 	if in.Launcher != "" {
 		kv("桌面", in.Launcher)
 	}
+	// The render setting and the renderer said apart (ModAVD/ModAVD#612): what the user chose, what the guest runs,
+	// and — when hardware was chosen but a software implementation came up — that the driver sent it back.
+	next := in.Engine == string(engine.Next)
+	if mode := gpuModeText(in.GpuMode); next && mode != "" {
+		kv("渲染方式", mode)
+	}
 	if in.Renderer != "" || in.SoftwareRenderer {
 		r := in.Renderer
-		if in.SoftwareRenderer {
-			r = strings.TrimSpace(r + " 软件渲染（没有可用的显卡驱动）")
+		switch {
+		case next && in.RendererStale:
+			// The record belongs to another render setting: it is the last result, and saying the driver is
+			// broken would blame it for a setting this detection never ran with (ModAVD/ModAVD#612).
+			if r == "" {
+				r = "未知"
+			}
+			r += "（上次检测的结果，下次开机会重新检测）"
+		case in.SoftwareRenderer && !(next && softwareSetting(in.GpuMode)):
+			r = strings.TrimSpace(r + " 显卡驱动有问题，退回了软件渲染")
 		}
 		kv("渲染器", r)
 	}
@@ -343,6 +358,26 @@ func yesNo(v bool) string {
 		return "是"
 	}
 	return "否"
+}
+
+// gpuModeText is config.ini's hw.gpu.mode for people: "硬件（host）" / "软件（software）". "" (config.ini has no such
+// key) stays "" — nothing to say; any other value is shown as it is.
+func gpuModeText(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "host":
+		return "硬件（host）"
+	case "software":
+		return "软件（software）"
+	case "":
+		return ""
+	default:
+		return strings.TrimSpace(mode)
+	}
+}
+
+// softwareSetting: the render setting is software (config.ini hw.gpu.mode; the same judgement as emu's).
+func softwareSetting(mode string) bool {
+	return strings.EqualFold(strings.TrimSpace(mode), "software")
 }
 
 // soundText is a sound mode for people (ModAVD/ModAVD#373), with the words of the settings.
@@ -805,6 +840,31 @@ func formatComponents(w io.Writer, data any) {
 		formatImportPlayStore(w, r)
 	case *components.KernelSUImportResult:
 		formatImportKernelSU(w, r)
+	case *components.LegacyStatus:
+		if r.Blocked {
+			fmt.Fprintf(w, "还有 %d 台实例在用 0.51 预览版的 Android 17 镜像（实例 %s），不能清理旧组件\n",
+				len(r.Instances), joinInts(r.Instances, "、"))
+			fmt.Fprintln(w, "请先备份未同步的实例数据，再按 0.52.0 迁移说明确认删除旧实例并重新创建。清理旧组件不会删除实例数据盘。")
+			return
+		}
+		if len(r.Items) == 0 {
+			fmt.Fprintln(w, "没有可以清理的旧组件。")
+			return
+		}
+		fmt.Fprintf(w, "可以清理的旧组件（共 %s）：\n", r.SizeText())
+		for _, it := range r.Items {
+			fmt.Fprintf(w, "  %s：%s（%s）\n", it.Name, it.SizeText(), it.Path)
+		}
+		fmt.Fprintln(w, "确认删除请加 --yes。")
+	case *components.LegacyPruneResult:
+		if len(r.Removed) == 0 {
+			fmt.Fprintln(w, "没有可以清理的旧组件。")
+			return
+		}
+		for _, it := range r.Removed {
+			fmt.Fprintf(w, "已删除 %s（%s）\n", it.Name, it.SizeText())
+		}
+		fmt.Fprintf(w, "腾出 %s。\n", r.SizeText())
 	case *components.Result:
 		fetched := false
 		for _, c := range r.Components {

@@ -633,10 +633,12 @@ func (r *Root) ReadInstanceMeta(i int) (*jsonord.Obj, error) {
 }
 
 // instanceKeyOrder is the order AUTO-MAS's keyword arguments add these keys in (create: memoryMb, initialized,
-// createdAt; first boot: initialized, initializedAt, launcher, renderer, softwareRenderer, initErrors). A map has no
-// order, so UpdateInstanceMeta appends new keys in this order, then any others sorted, which gives the same file.
+// createdAt; first boot: initialized, initializedAt, launcher, renderer, softwareRenderer, initErrors), plus the
+// manager's own gpuMode (the render setting a renderer detection was made with, ModAVD/ModAVD#612) right after
+// softwareRenderer. A map has no order, so UpdateInstanceMeta appends new keys in this order, then any others
+// sorted, which gives the same file.
 var instanceKeyOrder = []string{"memoryMb", "balloon", "initialized", "createdAt", "initializedAt", "launcher",
-	"renderer", "softwareRenderer", "initErrors", "engine"}
+	"renderer", "softwareRenderer", "gpuMode", "initErrors", "engine"}
 
 // UpdateInstanceMeta merges changes into instances.<i> (creating it), keeping its other keys. Existing keys change
 // in place; new ones are appended in AUTO-MAS's order (instanceKeyOrder), unknown ones after them sorted. A nil

@@ -67,7 +67,7 @@ func (m *Manager) autoTrim(ctx context.Context, i int, mode bootSetup) {
 // setup runs under one deadline, and a bridge setup trims after its final check with a budget of its own
 // (trimAfterBridge). firstBoot is afterBootResult.FirstBoot.
 func (m *Manager) autoTrimSkipped(i int, firstBoot bool) bool {
-	return firstBoot || m.Root != nil && m.creationRecorded(i) == creationCreating
+	return firstBoot || m.createBoot(i)
 }
 
 // afterBridge is true only after create has checked the final boot.
