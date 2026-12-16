@@ -348,6 +348,10 @@ func formatInfo(w io.Writer, in *emu.InstanceInfo) {
 }
 
 func formatAppRoot(w io.Writer, a *emu.AppRootStatus) {
+	if a.Unreadable {
+		fmt.Fprintln(w, "配置文件读不出，应用 root 保持原样")
+		return
+	}
 	installed := "未知"
 	if a.ManagerInstalled != nil {
 		if *a.ManagerInstalled {

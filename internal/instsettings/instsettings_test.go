@@ -295,7 +295,11 @@ func TestBrokenFileIsAuto(t *testing.T) {
 			dir := t.TempDir()
 			write(t, dir, text)
 			s, warns := Load(dir, noEnv)
+			if !s.Unreadable() {
+				t.Errorf("Unreadable = false, want true")
+			}
 			s.origins = nil
+			s.unreadable = false
 			if !reflect.DeepEqual(s, Defaults()) {
 				t.Errorf("got %+v, want auto", s)
 			}

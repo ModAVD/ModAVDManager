@@ -22,6 +22,7 @@ type AppRootStatus struct {
 	Blocked          bool   `json:"blocked"`
 	ManagerInstalled *bool  `json:"manager_installed"`
 	CleanupPending   bool   `json:"cleanup_pending"`
+	Unreadable       bool   `json:"unreadable"`
 }
 
 // Keep the obligation to revoke beside the data disk, independent of TOML
@@ -59,8 +60,11 @@ func (m *Manager) appRootStatus(ctx context.Context, in *avd.Instance, p *host.P
 		a.Setting = map[bool]string{true: "on", false: "off"}[s.NextAppRoot]
 	}
 	state, err := readAppRoot(in)
-	a.CleanupPending = err != nil || state != "" && (!a.Enabled || state != appRootActive)
-	if booted {
+	a.Unreadable = err != nil
+	a.CleanupPending = !a.Unreadable && state != "" && (!a.Enabled || state != appRootActive)
+	// Info is polled every few seconds: ask the guest only when the answer
+	// can matter, not for every running Play instance with the switch off.
+	if booted && (s.NextAppRoot || state != "") {
 		if present, err := managerPresent(m.guestIO(ctx, in.Index)); err == nil {
 			a.ManagerInstalled = &present
 		}

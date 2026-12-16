@@ -517,6 +517,9 @@ function menuItems(c) {
 
 function appRootItem(inst, i, held) {
   const state = inst.next_app_root;
+  if (state.unreadable) {
+    return { label: t('应用 root'), icon: 'gear', hint: t('配置文件读不出，应用 root 保持原样'), disabled: true };
+  }
   const enable = !state.enabled && !state.cleanup_pending;
   const blocked = state.blocked && enable;
   const hint = blocked ? t('需要启用 KernelSU') : state.cleanup_pending ? t('待清除授权并重启') :

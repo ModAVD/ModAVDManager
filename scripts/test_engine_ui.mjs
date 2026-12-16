@@ -661,6 +661,11 @@ test('only next offers app root and asks about both risks before enabling it', a
   assert.match(off.hint, /已安装/);
   off.run();
   assert.match(on.dialogs[0].body.textContent, /清除.*重启/);
+  // An unreadable state file keeps the real grants: no switch-off that can only fail.
+  const bad = await show({ enabled: true, unreadable: true });
+  assert.equal(bad.named('关闭「允许给应用 root」…'), undefined);
+  assert.equal(bad.named('应用 root').disabled, true);
+  assert.match(bad.named('应用 root').hint, /读不出/);
 });
 
 test('the classic menu keeps every item (no caps, preview on or off)', async () => {
