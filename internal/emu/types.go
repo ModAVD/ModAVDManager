@@ -157,7 +157,7 @@ type InstanceInfo struct {
 	// Whether the setting asked for it or a driver problem caused it is GpuMode's to say (ModAVD/ModAVD#612).
 	SoftwareRenderer bool `json:"software_renderer"`
 	// GpuMode is config.ini's hw.gpu.mode as this query read it: the render setting the instance starts with
-	// ("host" hardware rendering, "software" software rendering); "" when config.ini has no such key.
+	// ("host" hardware rendering, "software" software rendering); "" for classic or when the key is absent.
 	GpuMode string `json:"gpu_mode"`
 	// RendererStale: Renderer is the last detection, made with another render setting than GpuMode has now (the user
 	// changed it, or the re-detection after a boot gave no renderer). It may not describe this boot, so it is never

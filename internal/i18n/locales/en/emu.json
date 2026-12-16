@@ -1475,6 +1475,7 @@
   "KernelSU 文件校验失败：ksud": "KernelSU file verification failed for ksud",
   "linker64 别名校验失败": "linker64 alias verification failed",
   "准备新引擎 KernelSU 启动镜像失败：%v": "Could not prepare the next engine's KernelSU boot image: %v",
+  "实例 %d：ModAVD 模块更新暂存失败，继续使用已核验的旧模块，下次启动重试：%v": "Instance %d: could not stage the ModAVD module update. Keeping the verified previous module and retrying on the next start: %v",
   "创建 KernelSU 临时目录失败：%s": "Could not create the KernelSU temporary folder: %s",
   "安装 KernelSU 模块失败：%s": "Could not install the KernelSU module: %s",
   "实例 %d 是用 0.51 预览版新引擎创建的，当前版本不再支持这个 Android 17 Google APIs 镜像": "Instance %d was created with the 0.51 preview of the next engine. This version no longer supports its Android 17 Google APIs image",

@@ -34,7 +34,7 @@ func TestNextModuleArchiveAndVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
-	if err != nil || len(z.File) != 3 {
+	if err != nil || len(z.File) != 4 {
 		t.Fatal("unexpected zip", err)
 	}
 	read := func(name string) string {
@@ -53,10 +53,20 @@ func TestNextModuleArchiveAndVersion(t *testing.T) {
 		t.Fatal("bad copy")
 	}
 	script := read("post-fs-data.sh")
+	_, afterLinker, found := strings.Cut(script, "\nbind_linker\n")
+	if nextModuleVersion < 3 || !found || !strings.Contains(afterLinker, nextCPUInfo) ||
+		!strings.Contains(script, "/system/etc/berberis/cpuinfo.arm64.txt") || !strings.Contains(script, nextCPUInfoSHA) {
+		t.Fatal("missing pre-zygote ARM64 cpuinfo setup after the linker bind")
+	}
 	for _, s := range []string{rec.OrigSHA256, rec.FixSHA256, "/dev/kmsg", "system_linker_exec", "mount -o bind", "sha256sum", "[ ! -f"} {
 		if !strings.Contains(script, s) {
 			t.Fatal(s)
 		}
+	}
+	if nextModuleVersion < 4 || read("boot-completed.sh") != nextBootCompleted ||
+		!strings.Contains(nextBootCompleted, "echo 3 > /proc/sys/kernel/printk") ||
+		strings.Contains(script, "/proc/sys/kernel/printk") || strings.Contains(script, "boot_completed") {
+		t.Fatal("lower printk on boot completion, never before zygote")
 	}
 	prop := read("module.prop")
 	state, err := readNextModule(guestIO{shell: func(string, time.Duration) adb.Result {
@@ -124,7 +134,10 @@ func TestNextBootstrapSteps(t *testing.T) {
 				}
 				return result("zip")
 			}}
-			err := installNextModule(g, []byte(daemon), []byte("module"))
+			started, err := installNextModule(g, []byte(daemon), []byte("module"))
+			if started != slices.Contains(calls, "install") {
+				t.Fatal("wrong install boundary", started, calls)
+			}
 			want := []string{"mkdir", "ksud", "zip", "install", "cleanup"}
 			switch fail {
 			case "mkdir":
@@ -229,7 +242,7 @@ func TestNextPlayBootAndAlias(t *testing.T) {
 	run := func(restart bool, count int) {
 		t.Helper()
 		got, err := m.ensureNextKernelSU(t.Context(), in, setupLaunched, &progressor{})
-		if err != nil || got != restart || installs != count {
+		if err != nil || got.restart != restart || installs != count {
 			t.Fatal(got, err, installs, f.cmds)
 		}
 	}

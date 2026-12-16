@@ -58,6 +58,8 @@ const (
 	InstanceStatus            = "instance_status"    // a lifecycle status, not_found, or unknown
 	QemuRunning               = "qemu_running"       // true, false, or unknown
 	InstanceExists            = "instance_exists"    // files or metadata currently occupy the index; not ownership by this call
+	RemovedComponents         = "removed_components" // comma-separated IDs removed before a legacy cleanup failed
+	FailedComponent           = "failed_component"   // ID at which legacy cleanup stopped
 	MissingComponents         = "missing_components" // comma-separated component IDs a not_ready error found missing (system-image, emulator)
 )
 

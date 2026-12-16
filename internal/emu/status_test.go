@@ -19,6 +19,25 @@ import (
 	"modavd/internal/win"
 )
 
+func TestStatusRenderSettingOnlyForNext(t *testing.T) {
+	m := New(managerTestRoot(t, 1), nil)
+	in, err := m.instance(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"host", "software"} {
+		in.Config.Set("hw.gpu.mode", mode)
+		in.Engine = engine.Classic
+		if got := m.instanceInfo(context.Background(), in, nil, nil); got.GpuMode != "" || got.RendererStale {
+			t.Errorf("classic with %q: gpu_mode=%q, stale=%t", mode, got.GpuMode, got.RendererStale)
+		}
+		in.Engine = engine.Next
+		if got := m.instanceInfo(context.Background(), in, nil, nil).GpuMode; got != mode {
+			t.Errorf("next with %q: gpu_mode=%q", mode, got)
+		}
+	}
+}
+
 func TestStatusOfAndBusyOf(t *testing.T) {
 	if statusOf(false, false) != StatusOffline || statusOf(false, true) != StatusOffline {
 		t.Fatal("no qemu = offline")
