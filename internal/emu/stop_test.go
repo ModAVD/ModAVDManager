@@ -31,7 +31,6 @@ type stopFake struct {
 	homeApp      bool   // home sent an app home
 	homeFailure  string // home's command failed
 	gracefulWhy  string // graceful's answer
-	exitOnly     bool   // graceful only ends the process (the new engine)
 	syncOK       bool
 	syncOKs      []bool // the answers of successive syncs, when they differ (the last one repeats); else syncOK
 	killErr      error
@@ -73,7 +72,6 @@ func (f *stopFake) ops() stopOps {
 			}
 			return f.gracefulWhy
 		},
-		exitOnly: f.exitOnly,
 		sync: func(d time.Duration) (bool, string) {
 			call("sync")
 			f.syncTimeout = d
@@ -149,25 +147,6 @@ func TestRunStopGraceful(t *testing.T) {
 	}
 	if f.homeTimeout != homeTimeout {
 		t.Fatalf("home timeout %v", f.homeTimeout)
-	}
-}
-
-// TestRunStopExitOnlyDoesNotConfirmSync: the new engine's graceful path only ends the process (console kill), so a
-// failed sync before it must not come back as synced=true just because qemu exited. The classic engine's Android
-// shutdown flushes the guest itself, so there the graceful result still counts as synced.
-func TestRunStopExitOnlyDoesNotConfirmSync(t *testing.T) {
-	f := &stopFake{syncOK: false, exitOnly: true}
-	method, synced, err, _ := runStopFake(t, context.Background(), false, f)
-	if err != nil || method != "graceful" || synced {
-		t.Fatalf("exit-only: got %s synced=%v %v", method, synced, err)
-	}
-	if got := strings.Join(f.calls, ","); got != "prepare,home,sync,graceful" {
-		t.Fatalf("calls = %s", got)
-	}
-
-	f = &stopFake{syncOK: false}
-	if method, synced, err, _ := runStopFake(t, context.Background(), false, f); err != nil || method != "graceful" || !synced {
-		t.Fatalf("classic: got %s synced=%v %v", method, synced, err)
 	}
 }
 
@@ -778,6 +757,7 @@ func TestGracefulShutdownResendNeedsRoom(t *testing.T) {
 	}{
 		{"woken with less than the minimum left", time.Second, 950 * time.Millisecond, 1, "1 秒内没有自己退出"},
 		{"woken past the deadline", time.Second, 1200 * time.Millisecond, 1, "1 秒内没有自己退出"},
+		{"window already spent", 0, 0, 0, "0 秒内没有自己退出"},
 		{"enough left: the second command goes out", 5 * time.Second, gap, 3, "关机命令自己返回了"},
 	}
 	for _, c := range cases {
