@@ -183,12 +183,19 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 					return 0
 				case tc.name == "cancel" && strings.Contains(cmd, " push "):
 					cancel()
+				case tc.name == "missing reply" && strings.Contains(cmd, "ksud module install"):
+					// The install command exits 0 but its completion marker never arrives.
+					// nextBootFake answers the marker for a normal install, so drop its output.
+					return f.exec(ctx, args, io.Discard, stderr)
 				}
 				return f.exec(ctx, args, out, stderr)
 			}
 			got, err := m.afterBoot(ctx, in, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{})
 			if tc.fail != "" && f.count(tc.fail) != 1 {
 				t.Fatalf("did not exercise %q: %v, %q", tc.fail, err, f.cmds)
+			}
+			if tc.name == "missing reply" && f.count("ksud module install") != 1 {
+				t.Fatalf("did not send the install: %v, %q", err, f.cmds)
 			}
 			if tc.deferUpgrade {
 				if err != nil || got.nextRestart || !m.initialized(in.Index) || warnings != 1 ||
