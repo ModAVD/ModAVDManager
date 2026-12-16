@@ -76,8 +76,46 @@ bridge_clear_view() {
     END { exit (!NR || bad) }' "$2"
 }
 
+# The r08 /data superblock supports casefold, which overlayfs rejects
+# even for a directory without that flag. Use a fresh, bounded tmpfs.
+# Refuse stacked/submounts and recheck the same mount ID after sealing.
+bridge_stage_id() {
+  awk -v p="$stage" -v mode="$1" '
+    $5 == p {
+      n++
+      opts="," $6 ","
+      if ($4 == "/" && $(NF-3) == "-" && $(NF-2) == "tmpfs" && $(NF-1) == "modavd-bridge" &&
+          (mode == "" || (index(opts, "," mode ",") && index("," $NF ",", "," mode ",") &&
+            opts ~ /,nosuid,/ && opts ~ /,nodev,/ && opts !~ /,noexec,/))) id=$1
+    }
+    index($5,p "/") == 1 { bad=1 }
+    END { if (n != 1 || !id || bad) exit 1; print id }' /proc/self/mountinfo
+}
+
+bridge_drop_stage() {
+  [ "$(bridge_stage_id "")" = "$stage_id" ] && umount "$stage" && rmdir "$stage" ||
+    echo "<4>modavd: bridge stage cleanup not confirmed" > /dev/kmsg
+}
+
+bridge_stage_ok() {
+  [ "$(bridge_stage_id "$1")" = "$stage_id" ] && [ ! -L "$stage" ] &&
+    [ "$(stat -c '%u:%g:%a' "$stage")" = 0:0:700 ]
+}
+
+bridge_stage_pair() {
+  bridge_stage_ok rw || return 1
+  for f in "$shim" "$gate"; do
+    [ ! -e "$stage/$f" ] && [ ! -L "$stage/$f" ] && cat "$dir/$f" > "$stage/$f" || return 1
+  done
+  chown 0:0 "$stage/$shim" "$stage/$gate" && chmod 0644 "$stage/$shim" "$stage/$gate" &&
+    chcon u:object_r:system_lib_file:s0 "$stage/$shim" "$stage/$gate" &&
+    mount -t tmpfs -o remount,ro,nodev,nosuid modavd-bridge "$stage" &&
+    bridge_stage_ok ro && bridge_pair_dir "$stage" &&
+    bridge_lib "$stage/$shim" "$shim_sha" && bridge_lib "$stage/$gate" "$gate_sha"
+}
+
 bridge_own_view() {
-  awk -v p="$lib" -v src="lowerdir=$lib:$dir" '
+  awk -v p="$lib" -v src="lowerdir=$lib:$stage" '
     $5 == p {
       n++
       opts="," $6 ","
@@ -129,13 +167,28 @@ start_next_bridge() (
   for f in "$dir/$shim" "$dir/$gate"; do
     [ "$(stat -c %h "$f")" = 1 ] || exit 1
   done
-  chown 0:0 "$dir/$shim" "$dir/$gate" && chmod 0644 "$dir/$shim" "$dir/$gate" &&
-    chcon u:object_r:system_lib_file:s0 "$dir/$shim" "$dir/$gate" || exit 1
+  stage=$(mktemp -d /dev/.modavd-bridge.XXXXXX) || exit 1
+  if ! mount -t tmpfs -o nodev,nosuid,mode=0700,size=1m modavd-bridge "$stage"; then
+    echo "<4>modavd: bridge tmpfs unavailable" > /dev/kmsg
+    rmdir "$stage"
+    exit 1
+  fi
+  stage_id=$(bridge_stage_id "") || {
+    echo "<4>modavd: bridge tmpfs not identified" > /dev/kmsg
+    exit 1
+  }
+  trap 'bridge_drop_stage' 0
+  bridge_stage_pair || {
+    echo "<4>modavd: bridge tmpfs pair not verified" > /dev/kmsg
+    exit 1
+  }
 
-  # Stock is the highest-priority layer. No upper/work dir, remount,
-  # metamodule, policy changes or persistent properties.
-  mount -t overlay -o "ro,nodev,nosuid,lowerdir=$lib:$dir" overlay "$lib" || exit 1
-  if bridge_visible "" /proc/self/mountinfo && bridge_visible /proc/1/root /proc/1/mountinfo &&
+  # Stock stays first. No upper/work dir, system remount, policy changes
+  # or persistent properties. Keep the sealed lower until rollback/reboot.
+  mount -t overlay -o "ro,nodev,nosuid,lowerdir=$lib:$stage" overlay "$lib" || exit 1
+  trap - 0
+  if bridge_stage_ok ro && bridge_visible "" /proc/self/mountinfo &&
+      bridge_visible /proc/1/root /proc/1/mountinfo &&
       bridge_factory_entry && bridge_register_stock && bridge_factory_entry && mkdir "$trial"; then
     if "$rp" -n "$entry" "$shim" && [ "$(getprop "$entry")" = "$shim" ]; then
       echo "<6>modavd: Next bridge entry selected" > /dev/kmsg
@@ -153,7 +206,11 @@ start_next_bridge() (
     rmdir "$trial" || :
   fi
   if [ "$(getprop "$entry")" = "$stock" ] && bridge_own_view /proc/self/mountinfo; then
-    umount "$lib" || echo "<3>modavd: bridge view rollback failed" > /dev/kmsg
+    if umount "$lib"; then
+      bridge_drop_stage
+    else
+      echo "<3>modavd: bridge view rollback failed" > /dev/kmsg
+    fi
   fi
   exit 1
 )
