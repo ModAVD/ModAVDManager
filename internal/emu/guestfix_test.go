@@ -435,6 +435,8 @@ func TestMountGuestFixes(t *testing.T) {
 	)
 	until := time.Now().Add(20 * time.Minute)
 	retry := "在 " + clockText(until, time.Now()) + " 前再 start 一次，过了这个时间就等下次开机自动挂"
+	bothShort := []string{"Vulkan 驱动", "ARM 转译层"}
+	vkShort := []string{"Vulkan 驱动"}
 	cases := []struct {
 		name               string
 		owed               bool
@@ -451,31 +453,36 @@ func TestMountGuestFixes(t *testing.T) {
 		pushes             []string
 		locked             []bool
 		restarted, pending bool
+		mounted            []string // the short names mountGuestFixes returns
 		level              logx.Level
 		has                []string
 	}{
 		{name: "launched, cached in the guest", fixes: []string{mountedBoth},
 			commands: []string{"pidof", "fix", "wait"}, runs: [][]string{bothRuns}, locked: []bool{true}, restarted: true,
-			level: logx.Info, has: []string{"客体库补丁已挂上（" + both + "），zygote 重启后系统界面已回来"}},
+			mounted: bothShort,
+			level:   logx.Info, has: []string{"客体库补丁已挂上（" + both + "），zygote 重启后系统界面已回来"}},
 		{name: "launched early, cached in the guest", early: true, fixes: []string{mountedBoth},
 			commands: []string{"pidof", "fix", "wait"}, runs: [][]string{bothRuns}, locked: []bool{true}, restarted: true,
-			level: logx.Info, has: []string{"客体库补丁已在开机过程中挂上（" + both + "），zygote 已重启，接着等安卓开机完成"}},
+			mounted: bothShort,
+			level:   logx.Info, has: []string{"客体库补丁已在开机过程中挂上（" + both + "），zygote 已重启，接着等安卓开机完成"}},
 		{name: "launched early, nothing to mount", early: true, fixes: []string{gfLine(gfVK, "IMAGE_PATCHED") +
 			gfLine(gfNDK, "ABSENT") + "UNCHANGED\r\n"}, commands: []string{"pidof", "fix"}, runs: [][]string{bothRuns},
 			locked: []bool{true}, level: logx.Info, has: []string{"已是补丁版，不用挂"}},
 		{name: "launched, both uploaded", fixes: []string{uploadBoth, mountedBoth},
 			commands: []string{"pidof", "fix", "push", "push", "fix", "wait"}, runs: [][]string{bothRuns, bothRuns},
 			pushes: []string{gfVK.UploadPath, gfNDK.UploadPath}, locked: []bool{true, true}, restarted: true,
-			level: logx.Info, has: []string{"第 3 步（挂载）"}},
+			mounted: bothShort,
+			level:   logx.Info, has: []string{"第 3 步（挂载）"}},
 		{name: "launched, translator uploaded", fixes: []string{uploadNDK, mountedBoth},
 			commands: []string{"pidof", "fix", "push", "fix", "wait"}, runs: [][]string{bothRuns, bothRuns},
-			pushes: []string{gfNDK.UploadPath}, locked: []bool{true, true}, restarted: true,
+			pushes: []string{gfNDK.UploadPath}, locked: []bool{true, true}, restarted: true, mounted: bothShort,
 			level: logx.Info, has: []string{"ARM 转译层补丁已挂上（sha256 " + gfNDK.FixSHA256 + "）"}},
 		// the translator's push fails: the second run mounts the Vulkan driver alone
 		{name: "launched, translator push failed", pushFail: []string{gfNDK.UploadPath},
 			fixes: []string{uploadNDK, mountedVK + "RESTARTED\r\n"}, commands: []string{"pidof", "fix", "push", "fix", "wait"},
 			runs: [][]string{bothRuns, {vk}}, pushes: []string{gfNDK.UploadPath}, locked: []bool{true, true}, restarted: true,
-			level: logx.Warn, has: []string{"ARM 转译层补丁没挂: 推送补丁库失败: adb: error: failed to copy"}},
+			mounted: vkShort,
+			level:   logx.Warn, has: []string{"ARM 转译层补丁没挂: 推送补丁库失败: adb: error: failed to copy"}},
 		{name: "launched, every push failed", pushFail: []string{gfVK.UploadPath, gfNDK.UploadPath}, fixes: []string{uploadBoth},
 			commands: []string{"pidof", "fix", "push", "push"}, runs: [][]string{bothRuns},
 			pushes: []string{gfVK.UploadPath, gfNDK.UploadPath}, locked: []bool{true},
@@ -484,23 +491,27 @@ func TestMountGuestFixes(t *testing.T) {
 		{name: "launched, translator of another image",
 			fixes:    []string{mountedVK + gfLine(gfNDK, "SKIPPED image "+strings.Repeat("ab", 32)) + "RESTARTED\r\n"},
 			commands: []string{"pidof", "fix", "wait"}, runs: [][]string{bothRuns}, locked: []bool{true}, restarted: true,
-			level: logx.Warn, has: []string{"ARM 转译层补丁没挂: SKIPPED image abab"}},
+			mounted: vkShort,
+			level:   logx.Warn, has: []string{"ARM 转译层补丁没挂: SKIPPED image abab"}},
 		{name: "launched, no translator in the image", fixes: []string{mountedVK + gfLine(gfNDK, "ABSENT") + "RESTARTED\r\n"},
 			commands: []string{"pidof", "fix", "wait"}, runs: [][]string{bothRuns}, locked: []bool{true}, restarted: true,
-			level: logx.Info, has: []string{"镜像里没有ARM 转译层库（/system/lib64/libndk_translation.so），不用挂"}},
+			mounted: vkShort,
+			level:   logx.Info, has: []string{"镜像里没有ARM 转译层库（/system/lib64/libndk_translation.so），不用挂"}},
 		{name: "launched, something else mounted", fixes: []string{gfLine(gfVK, "ALREADY "+gfVK.FixSHA256) +
 			gfLine(gfNDK, "ALREADY 1234") + "UNCHANGED\r\n"}, commands: []string{"pidof", "fix"}, runs: [][]string{bothRuns},
 			locked: []bool{true}, level: logx.Warn, has: []string{"ARM 转译层库上已经挂着别的文件（sha256 1234）"}},
 		{name: "launched, script printed nothing for the translator", fixes: []string{mountedVK + "RESTARTED\r\n"},
 			commands: []string{"pidof", "fix", "wait"}, runs: [][]string{bothRuns}, locked: []bool{true}, restarted: true,
-			level: logx.Warn, has: []string{"ARM 转译层补丁没挂: 客体脚本没有报这个库的结果"}},
+			mounted: vkShort,
+			level:   logx.Warn, has: []string{"ARM 转译层补丁没挂: 客体脚本没有报这个库的结果"}},
 		// a launched boot asks no foreground question, but an install of another process defers the mount the same way
 		{name: "launched, install running", installing: true, check: origBoth,
 			commands: []string{"pidof", "check"}, pending: true,
 			level: logx.Warn, has: []string{"的" + both + "还没挂：现在有安装正在进行，挂上要重启 zygote；等安装完" + retry}},
 		{name: "owed, home in front, cached", owed: true, probes: []string{homeFront}, fixes: []string{mountedBoth},
 			commands: []string{"pidof", "probe", "fix", "wait"}, runs: [][]string{bothRuns}, locked: []bool{true}, restarted: true,
-			level: logx.Info, has: []string{"没有应用在用，也没有安装在进行，接着挂"}},
+			mounted: bothShort,
+			level:   logx.Info, has: []string{"没有应用在用，也没有安装在进行，接着挂"}},
 		{name: "owed, game in front", owed: true, probes: []string{gameFront}, check: origBoth,
 			commands: []string{"pidof", "probe", "check"}, pending: true,
 			level: logx.Warn, has: []string{both + "还没挂：现在有应用在前台，挂上要重启 zygote；关掉应用后" + retry, "（前台: com.miHoYo.hkrpg）"}},
@@ -521,8 +532,8 @@ func TestMountGuestFixes(t *testing.T) {
 			level: logx.Warn, has: []string{both + "还没挂：现在有应用在前台，挂上要重启 zygote；关掉应用后" + retry, "（前台: com.miHoYo.hkrpg）"}},
 		{name: "owed, upload, still home", owed: true, probes: []string{homeFront, homeFront},
 			fixes: []string{uploadNDK, mountedBoth}, commands: []string{"pidof", "probe", "fix", "push", "probe", "fix", "wait"},
-			runs: [][]string{bothRuns, bothRuns}, locked: []bool{true, true}, restarted: true, level: logx.Info,
-			has: []string{"第 3 步（挂载）"}},
+			runs: [][]string{bothRuns, bothRuns}, locked: []bool{true, true}, restarted: true, mounted: bothShort,
+			level: logx.Info, has: []string{"第 3 步（挂载）"}},
 		{name: "owed, upload, install started meanwhile", owed: true, installDuringPush: true, probes: []string{homeFront},
 			fixes: []string{uploadNDK}, commands: []string{"pidof", "probe", "fix", "push"}, runs: [][]string{bothRuns},
 			locked: []bool{true}, pending: true,
@@ -536,12 +547,12 @@ func TestMountGuestFixes(t *testing.T) {
 		{name: "launched, baked old fix without a new copy", noCopy: []string{ndk},
 			fixes:    []string{gfLine(gfNDK, "BAKED_OLD 1234") + uploadNDK, mountedVK + "RESTARTED\r\n"},
 			commands: []string{"pidof", "fix", "unbake", "fix", "wait"}, runs: [][]string{bothRuns, {vk}}, unbaked: []string{ndk},
-			locked: []bool{true, true}, restarted: true,
+			locked: []bool{true, true}, restarted: true, mounted: vkShort,
 			level: logx.Info, has: []string{"覆盖层里的旧版客体库补丁（" + ndk + "）换不了新版，已删掉"}},
 		// with a copy, the old fix is mounted over like the original and nothing is unbaked
 		{name: "launched, baked old fix, new copy here", fixes: []string{gfLine(gfNDK, "BAKED_OLD 1234") + uploadNDK, mountedBoth},
 			commands: []string{"pidof", "fix", "push", "fix", "wait"}, runs: [][]string{bothRuns, bothRuns},
-			pushes: []string{gfNDK.UploadPath}, locked: []bool{true, true}, restarted: true,
+			pushes: []string{gfNDK.UploadPath}, locked: []bool{true, true}, restarted: true, mounted: bothShort,
 			level: logx.Info, has: []string{"ARM 转译层补丁已挂上（sha256 " + gfNDK.FixSHA256 + "）"}},
 	}
 	for _, c := range cases {
@@ -577,11 +588,14 @@ func TestMountGuestFixes(t *testing.T) {
 
 		fx := f.io()
 		fx.early = c.early
-		restarted, pending := m.mountGuestFixes(context.Background(), 3, fx, gfAll, c.owed, until)
+		restarted, pending, mounted := m.mountGuestFixes(context.Background(), 3, fx, gfAll, c.owed, until)
 		install.Unlock()
 
 		if restarted != c.restarted || pending != c.pending {
 			t.Errorf("%s: restarted %v pending %v", c.name, restarted, pending)
+		}
+		if !reflect.DeepEqual(mounted, c.mounted) {
+			t.Errorf("%s: mounted %q, want %q", c.name, mounted, c.mounted)
 		}
 		if !reflect.DeepEqual(f.commands, c.commands) {
 			t.Errorf("%s: commands %q, want %q", c.name, f.commands, c.commands)
