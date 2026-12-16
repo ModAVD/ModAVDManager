@@ -443,6 +443,10 @@ type StartResult struct {
 	// ZygoteRestarted: guest library fixes (Vulkan driver, ARM translation layer) were mounted, which restarts zygote
 	// (all apps start over).
 	ZygoteRestarted bool `json:"zygote_restarted"`
+	// GuestFixes: the guest library fixes this boot actually mounted, by their short names ("Vulkan 驱动",
+	// "ARM 转译层", "图形库"); none mounted (a restart of its own, the direct chaining switch, restarts zygote
+	// without any). The warnings say why a fix is missing.
+	GuestFixes []string `json:"guest_fixes"`
 	// SetupPending: this boot's one-time setup (mounting the guest library fixes) is still owed: an app was in the
 	// foreground or a guest job ran, and mounting restarts zygote. A later start of the same boot (before the marker expires) finishes
 	// it; otherwise the next boot does.
