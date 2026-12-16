@@ -395,6 +395,47 @@ func TestDropboxSameSecondCappedByEntries(t *testing.T) {
 	}
 }
 
+// A returned record whose category is not one this request asked for is not counted or named publicly: the
+// counts keep only the fixed categories, and the name goes to the private error file.
+func TestDropboxUnknownTagStaysPrivate(t *testing.T) {
+	const secret = "SECRET-DROPBOX-TAG-MARKER"
+	stamp := "2026-01-10 08:00:00"
+	print := "========================================\n" + stamp + " data_app_crash (text, 10 bytes)\ncrash body\n" +
+		"========================================\n" + stamp + " " + secret + " (text, 11 bytes)\nsecret body\n"
+	shell := map[string]scenarioShell{
+		"dumpsys dropbox":           {Out: stamp + " data_app_crash (text, 10 bytes)\n"},
+		"date '+%Y-%m-%d %H:%M:%S'": {Out: "2026-01-10 09:00:00\n"},
+		"dumpsys dropbox --print " + stamp + " data_app_crash": {Out: print},
+	}
+	c := runningCollector(t, dropboxAdb(t, shell))
+	if err := c.live(); err != nil {
+		t.Fatal(err)
+	}
+	live, err := os.ReadFile(filepath.Join(c.stage, "live", "mas_1-dropbox.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(live), secret) {
+		t.Errorf("live counts name an unrequested category:\n%s", live)
+	}
+	if !strings.Contains(string(live), "# 按类别：data_app_crash 1") {
+		t.Errorf("live counts miss the requested category:\n%s", live)
+	}
+	summary := strings.Join(c.lines, "\n")
+	if strings.Contains(summary, secret) {
+		t.Errorf("summary names an unrequested category:\n%s", summary)
+	}
+	errs, err := os.ReadFile(filepath.Join(c.stage, "crash", "android", "mas_1-dropbox-errors.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{secret, "有 1 条类别不符的记录"} {
+		if !strings.Contains(string(errs), want) {
+			t.Errorf("private error file misses %q:\n%s", want, errs)
+		}
+	}
+}
+
 // A record found in the listing whose first body read times out is "found but not read back", not "no records".
 func TestDropboxFirstBodyUnreadable(t *testing.T) {
 	setDropboxLimits(t, dropboxMaxBytes, dropboxMaxEntries, 100*time.Millisecond)

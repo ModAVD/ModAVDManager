@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -195,8 +194,23 @@ func (c *collector) dropbox(name, serial, liveDir, androidDir string) {
 		}
 		text := w.buf.String()
 		read := parseDropboxListing(text)
-		if why == "" && len(read) == 0 {
-			// the listing has a record, the print gave none back: a failed read, not "no records"
+		// only the categories this request asked for are counted in anything public; a returned name
+		// outside the list stays in the private error file
+		var kept []dropboxEntry
+		var foreign []string
+		for _, pe := range read {
+			if dropboxTagAllowed(pe.tag) {
+				kept = append(kept, pe)
+			} else {
+				foreign = append(foreign, pe.tag)
+			}
+		}
+		if len(foreign) > 0 {
+			fmt.Fprintf(&errLog, "%s %s：有 %d 条类别不符的记录（%s）\n", e.stamp, e.tag, len(foreign), strings.Join(foreign, "、"))
+		}
+		if why == "" && len(kept) == 0 {
+			// the listing has a record, the print gave none of a wanted category back: a failed
+			// read, not "no records"
 			why, problem = "正文没有取回", "正文没有取回"
 		}
 		if why != "" {
@@ -204,27 +218,26 @@ func (c *collector) dropbox(name, serial, liveDir, androidDir string) {
 			fmt.Fprintf(&body, "# %s %s：找到了，但没取回（%s）\n", e.stamp, e.tag, why)
 			continue
 		}
-		total := len(read)
-		found += total - 1
+		found += len(kept) - 1
 		allowed := dropboxMaxEntries - retrieved
 		if allowed < 0 {
 			allowed = 0
 		}
-		if allowed < total {
+		if allowed < len(kept) {
 			// one print can return several records: keep only what the entry budget still allows
-			text = dropboxFirstRecords(text, allowed)
-			missedByLimit += total - allowed
-			read = read[:allowed]
+			text = dropboxFirstRecords(text, allowed, dropboxTagAllowed)
+			missedByLimit += len(kept) - allowed
+			kept = kept[:allowed]
 			bodyFull = true
 		}
 		body.WriteString(text)
 		if !strings.HasSuffix(text, "\n") {
 			body.WriteString("\n")
 		}
-		for _, pe := range read {
+		for _, pe := range kept {
 			counts[pe.tag]++
 		}
-		retrieved += len(read)
+		retrieved += len(kept)
 		if w.dropped > 0 {
 			fmt.Fprintf(&body, "# 上面这条后面还有 %d 字节没存（超过单台 %s 的上限）\n", w.dropped, formatSize(float64(dropboxMaxBytes)))
 			bodyFull = true
@@ -294,10 +307,20 @@ func (c *collector) dropbox(name, serial, liveDir, androidDir string) {
 	}
 }
 
-// dropboxFirstRecords keeps the first n records of one --print output: each record starts at its entry line,
-// usually preceded by a "====" separator, and the rest is cut. The caller counts records with
-// parseDropboxListing, so the cut is at the (n+1)-th line that parser counts.
-func dropboxFirstRecords(text string, n int) string {
+// dropboxTagAllowed reports whether tag is one of the categories this request collects.
+func dropboxTagAllowed(tag string) bool {
+	for _, t := range dropboxTags {
+		if t == tag {
+			return true
+		}
+	}
+	return false
+}
+
+// dropboxFirstRecords keeps the first n records of one --print output whose tag keep accepts: each record
+// starts at its entry line, usually preceded by a "====" separator, and the rest is cut. The caller counts
+// records with parseDropboxListing, so the cut is at the (n+1)-th line that parser counts and keep accepts.
+func dropboxFirstRecords(text string, n int, keep func(tag string) bool) string {
 	if n <= 0 {
 		return ""
 	}
@@ -307,7 +330,7 @@ func dropboxFirstRecords(text string, n int) string {
 		if i := strings.IndexByte(text[offset:], '\n'); i >= 0 {
 			end = offset + i + 1
 		}
-		if dropboxEntryLine.MatchString(netTrimEnd(text[offset:end])) {
+		if m := dropboxEntryLine.FindStringSubmatch(netTrimEnd(text[offset:end])); m != nil && keep(m[2]) {
 			seen++
 			if seen > n {
 				cut := offset
@@ -359,24 +382,11 @@ func (c *collector) dropboxCutoff(ctx context.Context, name, serial string) (cut
 	return now.Add(-dropboxMaxAge).Format(dropboxStampLayout), base, true
 }
 
-// dropboxCountsText is "data_app_crash 3、data_app_anr 1" in dropboxTags order.
+// dropboxCountsText is "data_app_crash 3、data_app_anr 1" in dropboxTags order: only the categories this
+// request collects are ever shown, never a name taken from a returned record.
 func dropboxCountsText(counts map[string]int) string {
 	var parts []string
-	seen := map[string]bool{}
 	for _, tag := range dropboxTags {
-		seen[tag] = true
-		if n := counts[tag]; n > 0 {
-			parts = append(parts, fmt.Sprintf("%s %d", tag, n))
-		}
-	}
-	var rest []string
-	for tag := range counts {
-		if !seen[tag] {
-			rest = append(rest, tag)
-		}
-	}
-	sort.Strings(rest)
-	for _, tag := range rest {
 		if n := counts[tag]; n > 0 {
 			parts = append(parts, fmt.Sprintf("%s %d", tag, n))
 		}

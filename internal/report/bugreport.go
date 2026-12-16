@@ -60,7 +60,8 @@ func (c *collector) bugReport(name, serial, androidDir string) {
 	}
 	if path == "" {
 		c.L(fmt.Sprintf("  bugreport：设备没有生成完整的报告（退出码 %d）", res.ExitCode))
-		fmt.Fprintf(&errLog, "bugreportz -p：退出码 %d\n%s\n", res.ExitCode, netTrim(res.Stderr))
+		// the official reason is sometimes only on stdout (a "FAIL:..." line): keep both, privately
+		fmt.Fprintf(&errLog, "bugreportz -p：退出码 %d\nstdout：\n%s\nstderr：\n%s\n", res.ExitCode, netTrim(decodeText(res.Stdout)), netTrim(res.Stderr))
 		return
 	}
 	if err := os.MkdirAll(androidDir, 0o755); err != nil {

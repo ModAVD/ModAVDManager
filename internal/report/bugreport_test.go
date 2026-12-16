@@ -118,6 +118,17 @@ func TestBugReportDeviceWithoutZip(t *testing.T) {
 	if out := strings.Join(c.lines, "\n"); !strings.Contains(out, "  bugreport：设备没有生成完整的报告（退出码 1") {
 		t.Errorf("summary:\n%s", out)
 	}
+	// the device's reason is on stdout: it is kept privately, never in the summary
+	errs, err := os.ReadFile(filepath.Join(c.stage, "crash", "android", "mas_1-bugreport-errors.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(errs), "FAIL:not enough space") {
+		t.Errorf("private error file misses the stdout reason:\n%s", errs)
+	}
+	if out := strings.Join(c.lines, "\n"); strings.Contains(out, "FAIL:not enough space") {
+		t.Errorf("summary has the raw reason:\n%s", out)
+	}
 }
 
 // Only BEGIN means the device is still writing: nothing is copied, so no half report is taken.
