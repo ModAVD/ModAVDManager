@@ -325,5 +325,13 @@
   "问题包已经不在了: %s": "The problem report no longer exists: %s",
   "页面文件没有打包进程序": "The page files are not bundled into the program",
   "（%d 个还没装）": " (%d not installed yet)",
-  "（UDP 不通）": " (UDP unreachable)"
+  "（UDP 不通）": " (UDP unreachable)",
+  "回收并整理磁盘": "Reclaim and compact disk",
+  "实例 %d 正在回收并整理磁盘": "instance %d is reclaiming and compacting the disk",
+  "（回收没确认完成）": " (reclaim not confirmed)",
+  "实例 %d 没回收，只整理了磁盘": "instance %d: no reclaim, only the disk compaction",
+  "，占用增加 %s": ", usage grew by %s",
+  "，可回收空间不足 %s，已跳过重写": ", less than %s reclaimable, rewrite skipped",
+  "，释放 %s": ", freed %s",
+  "实例 %d 回收并整理完成": "instance %d reclaimed and compacted"
 }

@@ -231,7 +231,7 @@ func (m *Manager) checkNextGrow(ctx context.Context, in *avd.Instance, spec engi
 	if !compactFileSystems[strings.ToUpper(fs)] {
 		return errs.Newf(errs.Unsupported, "数据盘所在卷是 %s，扩容要求 NTFS 或 ReFS", fs)
 	}
-	_, err = m.rewriteDataDisk(ctx, in, spec, st, want, checkOnly)
+	_, err = m.rewriteDataDisk(ctx, in, spec, st, want, checkOnly, nil)
 	return err
 }
 

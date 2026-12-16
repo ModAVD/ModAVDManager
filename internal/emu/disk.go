@@ -923,6 +923,12 @@ func removeCompactTmp(tmp string) error {
 // errs.Busy when the instance is running or a lock is held; errs.Unsupported for a
 // linked overlay, non-journaled volume, snapshots, a missing backing or too little free space.
 func (m *Manager) DiskCompact(ctx context.Context, i int) (*DiskCompactResult, error) {
+	return m.diskCompact(ctx, i, nil)
+}
+
+// diskCompact reports the conversion and verification milestones to a reclaim.
+// Keep standalone callers and the lifetime of the bound qemu-img process unchanged.
+func (m *Manager) diskCompact(ctx context.Context, i int, progress func(Progress)) (*DiskCompactResult, error) {
 	if err := requireLifecycle(); err != nil {
 		return nil, err
 	}
@@ -965,13 +971,13 @@ func (m *Manager) DiskCompact(ctx context.Context, i int) (*DiskCompactResult, e
 		return nil, errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 未关闭，无法整理磁盘", i).
 			WithAdvice(fmt.Sprintf("先 modavd stop %d，关机后再整理", i)), map[string]string{errs.Reason: "running"})
 	}
-	return m.rewriteDataDisk(ctx, in, spec, st, 0, false)
+	return m.rewriteDataDisk(ctx, in, spec, st, 0, false, progress)
 }
 
 // rewriteDataDisk runs with the instance stopped and the start lock held (compact or cold launch).
 // A nonzero growTo is a Next growth request in bytes, never an in-place resize. Reuse compact's
 // space budget, snapshot/backing checks, scratch name, verification and durable replacement.
-func (m *Manager) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec engine.Spec, st os.FileInfo, growTo int64, checkOnly bool) (*DiskCompactResult, error) {
+func (m *Manager) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec engine.Spec, st os.FileInfo, growTo int64, checkOnly bool, progress func(Progress)) (*DiskCompactResult, error) {
 	i := in.Index
 	overlay := filepath.Join(in.Dir, spec.DataDiskOverlay())
 	growing := growTo > 0
@@ -1103,8 +1109,10 @@ func (m *Manager) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec en
 	// is read through the host cache: a qcow2 source with cache=none (-T none) fails on 2.12's file-win32 because the
 	// header read is not sector-aligned, and the cache only touches referenced clusters, not the holes (#2 P1-1).
 	budget := compactTimeout(hdr.VirtualSize, workAllocated, before, 3, 30*time.Minute)
+	stopProgress := watchCompact(tmp, workAllocated, progress)
 	so, se, code, err := m.runQemuImg(ctx, budget, "convert",
 		"-O", "qcow2", "-B", backingName, "-o", "backing_fmt="+info.BackingFilenameFmt, overlay, tmp)
+	stopProgress()
 	if err != nil {
 		_ = os.Remove(tmp)
 		return nil, err
@@ -1114,6 +1122,9 @@ func (m *Manager) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec en
 		return nil, errs.Newf(errs.Internal, "qemu-img convert 失败（退出码 %d）: %s", code, qemuImgFail(so, se))
 	}
 
+	if progress != nil {
+		progress(Progress{Done: compactConverted, Total: progressTotal})
+	}
 	if next {
 		if err := m.prepareNextCopy(ctx, tmp, hdr.VirtualSize, growTo); err != nil {
 			_ = os.Remove(tmp)
@@ -1123,6 +1134,9 @@ func (m *Manager) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec en
 	if err := m.verifyCompacted(ctx, overlay, tmp, spec, growing); err != nil {
 		_ = os.Remove(tmp)
 		return nil, err
+	}
+	if progress != nil {
+		progress(Progress{Done: 980, Total: progressTotal})
 	}
 	// Flush the copy before measuring its host allocation.
 	if err := syncFile(tmp); err != nil {

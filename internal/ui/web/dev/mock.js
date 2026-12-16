@@ -1281,6 +1281,23 @@ async function handle(url, init) {
     }, 5000);
     return json(j, 202);
   }
+  if (act === 'disk-reclaim') {
+    if (busyJob) return errResp('busy', `实例 ${i} 正在${busyJob.kind === 'stop' ? '关机' : '做别的事'}（任务 ${busyJob.id}），等它做完再试`);
+    const wasRunning = !!inst.running;
+    if (wasRunning && !body.yes) return errResp('busy', `实例 ${i} 正开着，要关机整理请先确认`, `确认后会关机，做完按原来的方式开回来`);
+    const GB = 2 ** 30;
+    const d = (inst._.disk ||= { logical: 64 * GB, onDisk: 12 * GB, alloc: 9.6 * GB });
+    const j = newJob(act, i);
+    step(j, 'reclaim_trim', `实例 ${i} 正在回收磁盘空间`, 0);
+    setTimeout(() => {
+      const before = d.onDisk;
+      d.onDisk = Math.min(before, d.alloc + 0.1 * GB);
+      finishJob(j, { index: i, was_running: wasRunning, restarted: wasRunning, stopped: !wasRunning, trim_confirmed: true,
+        discard_max_bytes: 4 * GB,
+        compact: { index: i, overlay: `${inst.path}\\userdata-qemu.img.qcow2`, before_on_disk_bytes: Math.round(before), after_on_disk_bytes: Math.round(d.onDisk), freed_bytes: Math.round(before - d.onDisk), on_disk_delta_bytes: Math.round(d.onDisk - before), skipped: false, reclaim_threshold_bytes: 16 * GB / 1024 } });
+    }, 5000);
+    return json(j, 202);
+  }
   if (act === 'input') {
     if (inst.status !== 'online') return errResp('busy', `ModAVD 实例 ${i} 没有开机`);
     if (body.type === 'tap') {

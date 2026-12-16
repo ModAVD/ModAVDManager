@@ -66,9 +66,10 @@ type fake struct {
 	shellOut    string
 	shellErr    error
 	installs    []fakeInstall
-	disk        []string      // "info 3", "trim 3", "compact 3" in call order
-	diskErr     error         // returned by every disk call when set
-	diskGate    chan struct{} // DiskCompact waits here when set
+	disk        []string               // "info 3", "trim 3", "compact 3" in call order
+	diskErr     error                  // returned by every disk call when set
+	diskGate    chan struct{}          // DiskCompact waits here when set
+	reclaim     *emu.DiskReclaimResult // DiskReclaim's answer when set
 
 	// the per-app proxy: AppProxy answers proxy[i] (a fresh unset one when missing); SetAppProxy records the change,
 	// applies it to proxy[i] and answers with proxyApplied ("next_boot" when "")
@@ -508,6 +509,33 @@ func (b fakeBackend) DiskCompact(ctx context.Context, i int) (*emu.DiskCompactRe
 	}
 	return &emu.DiskCompactResult{Index: i, Overlay: `C:\fake\userdata-qemu.img.qcow2`,
 		BeforeOnDiskBytes: 12 << 30, AfterOnDiskBytes: 10 << 30, FreedBytes: 2 << 30}, nil
+}
+
+func (b fakeBackend) DiskReclaim(ctx context.Context, i int, opt emu.DiskReclaimOptions) (*emu.DiskReclaimResult, error) {
+	if err := b.diskCall("reclaim", i); err != nil {
+		return nil, err
+	}
+	if opt.Progress != nil {
+		opt.Progress(emu.Progress{Step: "reclaim_trim", Message: "正在回收磁盘空间"})
+	}
+	if gate := b.f.diskGate; gate != nil {
+		if opt.Progress != nil {
+			opt.Progress(emu.Progress{Step: "reclaim_compact", Message: "实例 3 第 5/5 步：正在整理磁盘", Done: 715, Total: 1000})
+		}
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return nil, canceledErr(ctx)
+		}
+	}
+
+	if b.f.reclaim != nil {
+		return b.f.reclaim, nil
+	}
+	return &emu.DiskReclaimResult{Index: i, WasRunning: opt.Yes, Restarted: opt.Yes, Stopped: !opt.Yes,
+		TrimConfirmed: true, DiscardMaxBytes: 1 << 31,
+		Compact:  &emu.DiskCompactResult{Index: i, Overlay: `C:\fake\userdata-qemu.img.qcow2`, BeforeOnDiskBytes: 12 << 30, AfterOnDiskBytes: 10 << 30, FreedBytes: 2 << 30},
+		Warnings: []string{}}, nil
 }
 
 func (fakeBackend) AdbRun(context.Context, adb.RunOptions, ...string) adb.Result {

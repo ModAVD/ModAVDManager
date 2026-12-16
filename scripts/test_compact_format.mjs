@@ -124,3 +124,18 @@ test('a canceled or unfinished comparison never suggests overwrite', () => {
     assert.match(text, /可以直接重试/);
   }
 });
+
+test('disk-reclaim activity renders numbered progress without rounding up to completion', async () => {
+  const element = () => ({ style: {}, classList: { toggle(k, on) { this[k] = on; } }, replaceChildren() {} });
+  const r = Object.fromEntries(['title', 'meta', 'pill', 'prog', 'acts', 'cancel', 'cancelHint', 'why', 'err', 'warn', 'res', 'det', 'sum', 'msg', 'pctEl', 'bar', 'fill'].map((k) => [k, element()]));
+  const scope = { ...i18n, ...fmt, S: { logs: [] }, instance: () => null, setText: (el, text) => { el.text = text; }, attr() {}, h: element, icon: element };
+  vm.runInNewContext(moduleBody(await read('panels.js')) + '\nglobalThis.render = updateJob;', scope);
+  const j = { id: 'r1', index: 3, created_at: '2026-11-05T00:00:00Z', kind: 'disk-reclaim', state: 'running' };
+  for (const [done, text, width] of [[0, '0%', '0.0%'], [475, '47%', '47.5%'], [999, '99%', '99.9%'], [1000, '100%', '100.0%']]) {
+    scope.render(r, { ...j, progress: { message: '实例 3 第 5/5 步：正在整理磁盘', done, total: 1000 } });
+    assert.equal(r.msg.text, '第 5/5 步：正在整理磁盘');
+    assert.equal(r.pctEl.text, text);
+    assert.equal(r.bar.classList.indet, false);
+    assert.equal(r.fill.style.width, width);
+  }
+});
