@@ -5,11 +5,14 @@ package emu
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/avd"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -22,6 +25,12 @@ type reclaimHooks struct {
 	windowed bool
 	calls    []string
 	starts   []StartOptions
+	// startAdopts: Start finds the instance already running (another task's boot).
+	startAdopts bool
+	// rooted answers the running boot's root probe.
+	rooted bool
+	// expects are what each stop was told to expect (nil for none).
+	expects []*host.Process
 	// what the steps return
 	startErr, trimErr, stopErr, compactErr error
 	wait                                   trimWaitResult
@@ -31,11 +40,11 @@ type reclaimHooks struct {
 
 func (h *reclaimHooks) install(t *testing.T) {
 	t.Helper()
-	find, start, stop, trim, wait, compact, windowed, uptime := reclaimFindQemu, reclaimStart, reclaimStop,
-		reclaimTrim, reclaimWaitTrim, reclaimCompact, reclaimWindowed, reclaimUptime
+	find, start, stop, trim, wait, compact, windowed, uptime, hasRoot := reclaimFindQemu, reclaimStart, reclaimStop,
+		reclaimTrim, reclaimWaitTrim, reclaimCompact, reclaimWindowed, reclaimUptime, reclaimHasRoot
 	t.Cleanup(func() {
 		reclaimFindQemu, reclaimStart, reclaimStop, reclaimTrim, reclaimWaitTrim, reclaimCompact,
-			reclaimWindowed, reclaimUptime = find, start, stop, trim, wait, compact, windowed, uptime
+			reclaimWindowed, reclaimUptime, reclaimHasRoot = find, start, stop, trim, wait, compact, windowed, uptime, hasRoot
 	})
 	reclaimFindQemu = func(*Manager, int) (host.Process, bool, error) {
 		h.calls = append(h.calls, "find")
@@ -51,14 +60,25 @@ func (h *reclaimHooks) install(t *testing.T) {
 	reclaimStart = func(_ *Manager, _ context.Context, _ int, opt StartOptions) (*StartResult, error) {
 		h.calls = append(h.calls, "start")
 		h.starts = append(h.starts, opt)
-		return &StartResult{}, h.startErr
+		if h.startErr != nil {
+			return nil, h.startErr
+		}
+		if h.startAdopts {
+			return &StartResult{}, nil
+		}
+		return &StartResult{Launched: true, qemu: host.Process{PID: 900, Created: 7}}, nil
 	}
-	reclaimStop = func(_ *Manager, ctx context.Context, _ int) ([]string, error) {
+	reclaimStop = func(_ *Manager, ctx context.Context, _ int, expect *host.Process) ([]string, error) {
 		h.calls = append(h.calls, "stop")
+		h.expects = append(h.expects, expect)
 		if ctx.Err() != nil {
 			h.calls = append(h.calls, "stop-canceled")
 		}
 		return nil, h.stopErr
+	}
+	reclaimHasRoot = func(*Manager, context.Context, int) bool {
+		h.calls = append(h.calls, "root")
+		return h.rooted
 	}
 	reclaimTrim = func(_ *Manager, _ context.Context, i int) (*DiskTrimResult, error) {
 		h.calls = append(h.calls, "trim")
@@ -136,6 +156,158 @@ func TestDiskReclaimRunningNeedsYes(t *testing.T) {
 		if len(h.starts) != 1 || h.starts[0].Window != windowed || h.starts[0].Headless != !windowed {
 			t.Fatalf("windowed %v start options %+v", windowed, h.starts)
 		}
+	}
+}
+
+// Another task boots the instance between the look and this start: Start adopts
+// that boot, and this call neither trims it nor shuts it down.
+func TestDiskReclaimDoesNotStopBootStartedElsewhere(t *testing.T) {
+	h := &reclaimHooks{startAdopts: true, marked: true}
+	h.install(t)
+	m := New(managerTestRoot(t, 3), nil)
+	res, err := m.DiskReclaim(t.Context(), 3, DiskReclaimOptions{})
+	if errs.CodeOf(err) != errs.Busy || res != nil {
+		t.Fatalf("res %+v, err %v", res, err)
+	}
+	if !strings.Contains(err.Error(), "别的任务") {
+		t.Fatalf("err %v does not say whose boot it is", err)
+	}
+	if got := h.trace(); got != "find start" {
+		t.Fatalf("steps: %s", got)
+	}
+}
+
+// Every stop is told which qemu this call answers for: the one found running, or
+// the one its own start launched.
+func TestDiskReclaimStopsOnlyItsOwnBoot(t *testing.T) {
+	h := &reclaimHooks{running: true, marked: true}
+	h.install(t)
+	m := New(managerTestRoot(t, 3), nil)
+	if _, err := m.DiskReclaim(t.Context(), 3, DiskReclaimOptions{Yes: true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.expects) != 1 || h.expects[0] == nil || h.expects[0].PID != 4242 {
+		t.Fatalf("running: expects %+v", h.expects)
+	}
+
+	h = &reclaimHooks{marked: true}
+	h.install(t)
+	if _, err := m.DiskReclaim(t.Context(), 3, DiskReclaimOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.expects) != 1 || h.expects[0] == nil || h.expects[0].PID != 900 {
+		t.Fatalf("launched: expects %+v", h.expects)
+	}
+}
+
+// A stop that kept another boot is busy, not a shutdown this reclaim did.
+func TestReclaimStopKeptIsBusy(t *testing.T) {
+	saved := qemuScan
+	t.Cleanup(func() { qemuScan = saved })
+	m := New(managerTestRoot(t, 3), nil)
+	qemuScan = func([]int) map[int]host.Process { return map[int]host.Process{3: {PID: 30, Created: 300}} }
+	other := host.Process{PID: 31, Created: 301}
+	if _, err := reclaimStop(m, t.Context(), 3, &other); errs.CodeOf(err) != errs.Busy {
+		t.Fatalf("err = %v", err)
+	} else if d := errs.DetailsOf(err); d[errs.Reason] != "running" {
+		t.Fatalf("details %v", d)
+	}
+}
+
+// nextPlayInstance turns managerTestRoot's instance 3 into a Next Play one.
+func nextPlayInstance(t *testing.T, m *Manager) *avd.Instance {
+	t.Helper()
+	markInstanceEngine(t, m, 3, engine.Next)
+	in, err := m.instance(3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// avd.Instance.NextPlay reads the image from the sysdir.
+	f, err := os.OpenFile(filepath.Join(in.Dir, "config.ini"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("image.sysdir.1=android-37.0\\google_apis_playstore\\x86_64\n"); err == nil {
+		err = f.Close()
+	} else {
+		f.Close()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err = m.instance(3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !in.NextPlay() {
+		t.Fatalf("not a Play instance: %q", in.Config.Value("image.sysdir.1"))
+	}
+	return in
+}
+
+// A Next Play instance with KernelSU off boots without root: no boot for a reclaim
+// that cannot run, only the offline compact, and the result says so.
+func TestDiskReclaimNextPlayKernelSUOffStaysOff(t *testing.T) {
+	m := New(managerTestRoot(t, 3), nil)
+	in := nextPlayInstance(t, m)
+	writeSettingsFile(t, in.Dir, "[guest]\nnext_kernelsu = \"off\"\n")
+	h := &reclaimHooks{}
+	h.install(t)
+	res, err := m.DiskReclaim(t.Context(), 3, DiskReclaimOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.ReclaimSkipped || res.ReclaimMessage == "" || res.Compact == nil || !res.Stopped || res.WasRunning ||
+		res.TrimConfirmed || res.Restarted {
+		t.Fatalf("result %+v", res)
+	}
+	if got := h.trace(); got != "find compact" {
+		t.Fatalf("steps: %s", got)
+	}
+}
+
+// A running Next Play instance is judged by the root this boot really has, not by
+// modavd.toml: without root there is no trim, but it is still compacted and
+// started again.
+func TestDiskReclaimNextPlayRunningWithoutRoot(t *testing.T) {
+	m := New(managerTestRoot(t, 3), nil)
+	in := nextPlayInstance(t, m)
+	writeSettingsFile(t, in.Dir, "[guest]\nnext_kernelsu = \"off\"\n")
+	h := &reclaimHooks{running: true, rooted: false}
+	h.install(t)
+	res, err := m.DiskReclaim(t.Context(), 3, DiskReclaimOptions{Yes: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.ReclaimSkipped || res.ReclaimMessage == "" || res.Compact == nil || !res.Restarted || res.Stopped ||
+		res.TrimConfirmed {
+		t.Fatalf("result %+v", res)
+	}
+	if got := h.trace(); got != "find windowed root stop compact start" {
+		t.Fatalf("steps: %s", got)
+	}
+	if len(h.starts) != 1 || h.starts[0].noAutoTrim {
+		t.Fatalf("restart options %+v: a boot without root may run its own trim", h.starts)
+	}
+}
+
+// The next boot's setting says nothing about a running one: with the file off but
+// root really there, the trim runs.
+func TestDiskReclaimRunningJudgedByActualRoot(t *testing.T) {
+	m := New(managerTestRoot(t, 3), nil)
+	in := nextPlayInstance(t, m)
+	writeSettingsFile(t, in.Dir, "[guest]\nnext_kernelsu = \"off\"\n")
+	h := &reclaimHooks{running: true, rooted: true, marked: true, uptime: 3, wait: trimWaitResult{Confirmed: true}}
+	h.install(t)
+	res, err := m.DiskReclaim(t.Context(), 3, DiskReclaimOptions{Yes: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ReclaimSkipped || !res.TrimConfirmed {
+		t.Fatalf("result %+v", res)
+	}
+	if got := h.trace(); got != "find windowed root uptime trim wait 3.0 stop compact start" {
+		t.Fatalf("steps: %s", got)
 	}
 }
 

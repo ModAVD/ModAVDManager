@@ -24,6 +24,7 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/host"
 )
 
 const (
@@ -47,10 +48,17 @@ var (
 var (
 	reclaimFindQemu = (*Manager).findQemu
 	reclaimStart    = (*Manager).Start
-	reclaimStop     = func(m *Manager, ctx context.Context, i int) ([]string, error) {
-		sr, err := m.Stop(ctx, i, StopOptions{})
+	// reclaimStop only ever ends expect (the qemu this reclaim answers for): a boot that
+	// took its place is left alone, and a kept one is busy, not a shutdown.
+	reclaimStop = func(m *Manager, ctx context.Context, i int, expect *host.Process) ([]string, error) {
+		sr, err := m.Stop(ctx, i, StopOptions{expect: expect})
 		if err != nil {
 			return nil, err
+		}
+		if sr.Method == "kept" {
+			return sr.Warnings, errs.WithDetails(errs.Newf(errs.Busy,
+				"ModAVD 实例 %d 在整理期间换了新的模拟器进程，没有关掉它", i),
+				map[string]string{errs.Reason: "running"})
 		}
 		return sr.Warnings, m.waitQemuGone(ctx, i)
 	}
@@ -59,7 +67,14 @@ var (
 	reclaimCompact  = (*Manager).DiskCompact
 	reclaimWindowed = (*Manager).qemuWindowedOf
 	reclaimUptime   = (*Manager).guestUptime
-	reclaimGuest    = func(m *Manager, ctx context.Context, i int, command string) adb.Result {
+	// reclaimHasRoot judges a running boot's actual root with su. A Next Play image may run
+	// without KernelSU, and modavd.toml may have changed since this boot: the next boot's
+	// setting says nothing about it.
+	reclaimHasRoot = func(m *Manager, ctx context.Context, i int) bool {
+		res := m.su(ctx, i, "id -u", reclaimCommandTimeout)
+		return res.Code == 0 && strings.TrimSpace(res.Out) == "0"
+	}
+	reclaimGuest = func(m *Manager, ctx context.Context, i int, command string) adb.Result {
 		return m.shell(ctx, i, command, reclaimCommandTimeout)
 	}
 )
@@ -89,6 +104,11 @@ type DiskReclaimResult struct {
 	// TrimMessage: why the trim was not confirmed (a vold failure line, no
 	// marker, an unreadable log ...). Empty when it was confirmed.
 	TrimMessage string `json:"trim_message,omitempty"`
+	// ReclaimSkipped: no trim was tried because this boot has no root (KernelSU off);
+	// only the compact ran.
+	ReclaimSkipped bool `json:"reclaim_skipped,omitempty"`
+	// ReclaimMessage: why there was no trim.
+	ReclaimMessage string `json:"reclaim_message,omitempty"`
 	// DiscardMaxBytes is the data disk's advertised discard limit.
 	DiscardMaxBytes int64 `json:"discard_max_bytes"`
 	// Compact is the rewrite's result; nil when it was not reached.
@@ -107,9 +127,13 @@ func (o DiskReclaimOptions) progress(step, format string, args ...any) {
 // that is off is booted headless, trimmed, shut down and kept off; a running one
 // (only with opt.Yes) is trimmed in place, shut down, compacted and started again
 // the way it ran (window or headless). An engine without trim or compact is
-// refused before anything boots. A failed step ends the run there; an instance
-// that was off is shut down again first (best effort), and one that was running
-// is not brought back after a failure.
+// refused before anything boots. A boot without root (a Next Play instance with
+// KernelSU off) is not reclaimed: an instance that is off is only compacted, and
+// a running one is not trimmed before it is shut down and started again. A start
+// that finds the instance already running (another task booted it meanwhile) is
+// errs.Busy: that boot is not this call's to end. A failed step ends the run
+// there; an instance that was off is shut down again first (best effort), and
+// one that was running is not brought back after a failure.
 func (m *Manager) DiskReclaim(ctx context.Context, i int, opt DiskReclaimOptions) (*DiskReclaimResult, error) {
 	if err := requireLifecycle(); err != nil {
 		return nil, err
@@ -134,16 +158,6 @@ func (m *Manager) DiskReclaim(ctx context.Context, i int, opt DiskReclaimOptions
 	if err != nil {
 		return nil, err
 	}
-	windowed := false
-	if running {
-		if !opt.Yes {
-			return nil, errs.WithDetails(errs.Newf(errs.Busy,
-				"ModAVD 实例 %d 正开着，回收并整理要先关机，做完再按原来的方式开回来", i).
-				WithAdvice("实例开着时确认要关机：命令行加 --yes，管理器里在确认框点「关机并整理」"),
-				map[string]string{errs.Reason: "running"})
-		}
-		windowed, _ = reclaimWindowed(m, i, p)
-	}
 
 	res := &DiskReclaimResult{Index: i, WasRunning: running, Warnings: []string{}}
 	warn := func(format string, args ...any) {
@@ -151,20 +165,64 @@ func (m *Manager) DiskReclaim(ctx context.Context, i int, opt DiskReclaimOptions
 		m.Log.Warnf("%s", msg)
 		res.Warnings = append(res.Warnings, msg)
 	}
-	// ours: the last start was this call's (a start that was busy found another
-	// one under way, which is not this call's to stop).
-	ours := false
-	boot := func(start StartOptions) error {
-		sr, err := reclaimStart(m, ctx, i, start)
-		ours = errs.CodeOf(err) != errs.Busy
-		if err != nil {
-			return err
+	windowed := false
+	// owned: the qemu this call answers for, the one found running or the one its own
+	// start launched. A stop only ever ends that process (StopOptions.expect).
+	var owned host.Process
+	// noRoot: this boot has no root, so the trim (su) cannot run; only the compact is done.
+	noRoot := false
+	if running {
+		if !opt.Yes {
+			return nil, errs.WithDetails(errs.Newf(errs.Busy,
+				"ModAVD 实例 %d 正开着，回收并整理要先关机，做完再按原来的方式开回来", i).
+				WithAdvice("实例开着时确认要关机：命令行加 --yes，管理器里在确认框点「关机并整理」"),
+				map[string]string{errs.Reason: "running"})
 		}
-		res.Warnings = append(res.Warnings, sr.Warnings...)
-		return nil
+		owned = p
+		windowed, _ = reclaimWindowed(m, i, p)
+		// A running instance is judged by the root this boot really has: modavd.toml may
+		// have changed since, and a Next Play image can run without KernelSU.
+		if in.NextPlay() && !reclaimHasRoot(m, ctx, i) {
+			noRoot = true
+			res.ReclaimSkipped = true
+			res.ReclaimMessage = "这次开机的实例没有 root"
+		}
+	} else {
+		// An instance that is off is judged before any boot by its effective settings: with
+		// KernelSU off the Next Play image boots without root, and the trim's su would fail
+		// only after a whole boot.
+		settings := m.bootSettings(in)
+		if in.NextPlay() && settings.NextKernelSU == "off" {
+			noRoot = true
+			res.ReclaimSkipped = true
+			res.ReclaimMessage = "这台实例关了 KernelSU，开机也没有 root"
+		}
+	}
+	if !running && noRoot {
+		// No boot for a reclaim that cannot run: what is left is the offline compact, which
+		// needs no root. The menu's 整理磁盘 stays available for these instances.
+		opt.progress("reclaim_compact", "实例 %d 没有 root，这次不回收，只整理磁盘", i)
+		compact, err := reclaimCompact(m, ctx, i)
+		if err != nil {
+			return res, err
+		}
+		res.Compact = compact
+		res.Stopped = true
+		opt.progress("done", "实例 %d 没回收，只整理磁盘完成", i)
+		return res, nil
+	}
+
+	// ours: the last start was this call's (a start that was busy found another one under
+	// way, and one that adopted a boot another task launched did not start it either).
+	ours := false
+	expect := func() *host.Process {
+		if owned.PID == 0 {
+			return nil
+		}
+		return &owned
 	}
 	shutdown := func(c context.Context) error {
-		w, err := reclaimStop(m, c, i)
+		w, err := reclaimStop(m, c, i, expect())
 		res.Warnings = append(res.Warnings, w...)
 		if err != nil {
 			return err
@@ -176,10 +234,10 @@ func (m *Manager) DiskReclaim(ctx context.Context, i int, opt DiskReclaimOptions
 	// effort, even after a cancel); what stands in the way is a warning and the
 	// error stays the one that failed.
 	fail := func(err error) (*DiskReclaimResult, error) {
-		if running || !ours || res.Stopped || installerXNeedsRecovery(err) {
+		if running || !ours || res.Stopped || errs.CodeOf(err) == errs.Busy || installerXNeedsRecovery(err) {
 			return res, err
 		}
-		w, serr := reclaimStop(m, context.WithoutCancel(ctx), i)
+		w, serr := reclaimStop(m, context.WithoutCancel(ctx), i, expect())
 		res.Warnings = append(res.Warnings, w...)
 		if serr != nil {
 			warn("实例 %d 原来是关着的，没做成后也没能关机：%s", i, errs.As(serr).Error())
@@ -192,38 +250,58 @@ func (m *Manager) DiskReclaim(ctx context.Context, i int, opt DiskReclaimOptions
 
 	if !running {
 		opt.progress("reclaim_boot", "实例 %d 正在后台开机，准备回收磁盘空间", i)
-		if err := boot(StartOptions{Headless: true, noAutoTrim: true, Progress: opt.Progress}); err != nil {
+		sr, err := reclaimStart(m, ctx, i, StartOptions{Headless: true, noAutoTrim: true, Progress: opt.Progress})
+		if err != nil {
+			ours = errs.CodeOf(err) != errs.Busy
+			if sr != nil {
+				// A start that failed after launching still names the qemu it made,
+				// so the cleanup below cannot end a later boot.
+				owned = sr.qemu
+			}
 			return fail(err)
 		}
+		if !sr.Launched {
+			// Between the look above and this start another task booted the instance:
+			// Start adopted its boot, which is not this call's to trim or to stop.
+			return nil, errs.WithDetails(errs.Newf(errs.Busy,
+				"ModAVD 实例 %d 刚被别的任务开机，这次不回收也不关机", i).
+				WithAdvice("等那次开机做完；要整理磁盘请在实例关机后再来"),
+				map[string]string{errs.Reason: "running"})
+		}
+		ours = true
+		owned = sr.qemu
+		res.Warnings = append(res.Warnings, sr.Warnings...)
 	}
 
-	opt.progress("reclaim_trim", "实例 %d 正在回收磁盘空间", i)
-	// The marker before the request: logcat's monotonic time is the guest's
-	// uptime, so only vold lines of this round count.
-	marker, marked := reclaimUptime(m, ctx, i)
-	trimRes, err := reclaimTrim(m, ctx, i)
-	if err != nil {
-		return fail(err)
-	}
-	if trimRes != nil {
-		res.DiscardMaxBytes = trimRes.DiscardMaxBytes
-	}
-	if marked {
-		opt.progress("reclaim_wait", "实例 %d 正在等回收完成", i)
-		wait := reclaimWaitTrim(m, ctx, i, marker)
-		res.TrimConfirmed, res.TrimTimedOut, res.TrimMessage = wait.Confirmed, wait.TimedOut, wait.Message
-		switch {
-		case wait.Message != "":
-			warn("实例 %d 的回收没确认完成：%s", i, wait.Message)
-		case wait.TimedOut:
-			warn("实例 %d 的回收没确认完成：等了 %.0f 分钟，照常整理磁盘", i, reclaimWaitLimit.Minutes())
-		}
-		if err := ctxErr(ctx); err != nil {
+	if !noRoot {
+		opt.progress("reclaim_trim", "实例 %d 正在回收磁盘空间", i)
+		// The marker before the request: logcat's monotonic time is the guest's
+		// uptime, so only vold lines of this round count.
+		marker, marked := reclaimUptime(m, ctx, i)
+		trimRes, err := reclaimTrim(m, ctx, i)
+		if err != nil {
 			return fail(err)
 		}
-	} else {
-		res.TrimMessage = "读不到客体的运行时间"
-		warn("实例 %d 读不到客体的运行时间，没等回收完成就整理", i)
+		if trimRes != nil {
+			res.DiscardMaxBytes = trimRes.DiscardMaxBytes
+		}
+		if marked {
+			opt.progress("reclaim_wait", "实例 %d 正在等回收完成", i)
+			wait := reclaimWaitTrim(m, ctx, i, marker)
+			res.TrimConfirmed, res.TrimTimedOut, res.TrimMessage = wait.Confirmed, wait.TimedOut, wait.Message
+			switch {
+			case wait.Message != "":
+				warn("实例 %d 的回收没确认完成：%s", i, wait.Message)
+			case wait.TimedOut:
+				warn("实例 %d 的回收没确认完成：等了 %.0f 分钟，照常整理磁盘", i, reclaimWaitLimit.Minutes())
+			}
+			if err := ctxErr(ctx); err != nil {
+				return fail(err)
+			}
+		} else {
+			res.TrimMessage = "读不到客体的运行时间"
+			warn("实例 %d 读不到客体的运行时间，没等回收完成就整理", i)
+		}
 	}
 
 	opt.progress("reclaim_stop", "实例 %d 正在正常关机", i)
@@ -243,10 +321,12 @@ func (m *Manager) DiskReclaim(ctx context.Context, i int, opt DiskReclaimOptions
 
 	if running {
 		opt.progress("reclaim_restart", "实例 %d 正在按原来的方式开回来", i)
-		if err := boot(StartOptions{Window: windowed, Headless: !windowed, noAutoTrim: true, Progress: opt.Progress}); err != nil {
+		sr, err := reclaimStart(m, ctx, i, StartOptions{Window: windowed, Headless: !windowed, noAutoTrim: !noRoot, Progress: opt.Progress})
+		if err != nil {
 			warn("实例 %d 没能按原来的方式开回来：%s", i, errs.As(err).Error())
 			return res, err
 		}
+		res.Warnings = append(res.Warnings, sr.Warnings...)
 		res.Restarted = true
 	}
 	opt.progress("done", "实例 %d 回收并整理完成", i)

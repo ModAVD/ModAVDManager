@@ -45,6 +45,8 @@ type fakeManager struct {
 	create  func(req emu.CreateRequest) (*emu.InstanceInfo, error)
 	update  func(i int, req emu.UpdateRequest) (*emu.UpdateResult, error)
 	del     func(i int) (*emu.DeleteResult, error)
+	// reclaim overrides DiskReclaim's answer when set.
+	reclaim *emu.DiskReclaimResult
 	// importGames overrides the import (a canceled one returns its partial results with the error).
 	importGames func(target int, source gamesource.Source, games []emu.ImportGame) ([]emu.GameImportResult, error)
 	// importProgress is what the import reports before it returns; appEstimate the estimate_seconds of a listed app.
@@ -246,6 +248,9 @@ func (f *fakeManager) DiskCompact(ctx context.Context, i int) (*emu.DiskCompactR
 
 func (f *fakeManager) DiskReclaim(ctx context.Context, i int, opt emu.DiskReclaimOptions) (*emu.DiskReclaimResult, error) {
 	f.record("disk-reclaim " + itoa(i) + " yes=" + strconv.FormatBool(opt.Yes))
+	if f.reclaim != nil {
+		return f.reclaim, nil
+	}
 	const gb = int64(1) << 30
 	return &emu.DiskReclaimResult{Index: i, WasRunning: opt.Yes, Restarted: opt.Yes, Stopped: !opt.Yes, TrimConfirmed: true,
 		DiscardMaxBytes: 2147483648,
@@ -1211,6 +1216,22 @@ func TestDiskReclaim(t *testing.T) {
 	r = h.run(t, nil, "disk", "3", "compact", "--yes")
 	if r.code != 2 || len(h.fake.callList()) != 0 {
 		t.Errorf("compact --yes: code %d calls %q stderr %q", r.code, h.fake.callList(), r.stderr)
+	}
+}
+
+// A boot without root is not reclaimed: the text says only the compact ran.
+func TestDiskReclaimNoRootText(t *testing.T) {
+	const gb = int64(1) << 30
+	h := newHarness()
+	h.fake.reclaim = &emu.DiskReclaimResult{Index: 3, Stopped: true,
+		ReclaimSkipped: true, ReclaimMessage: "这台实例关了 KernelSU，开机也没有 root",
+		Compact: &emu.DiskCompactResult{Index: 3, Overlay: "x", BeforeOnDiskBytes: 3 * gb, AfterOnDiskBytes: 2 * gb, FreedBytes: gb}}
+	r := h.run(t, nil, "disk", "3", "reclaim")
+	want := "实例 3 整理磁盘完成：覆盖层占用 3.0 GB → 2.0 GB，省下 1.0 GB\n" +
+		"没回收，只整理了磁盘：这台实例关了 KernelSU，开机也没有 root\n" +
+		"实例原来关着，做完已经关掉\n"
+	if r.code != 0 || r.stdout != want {
+		t.Errorf("text: code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
 	}
 }
 

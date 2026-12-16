@@ -66,9 +66,10 @@ type fake struct {
 	shellOut    string
 	shellErr    error
 	installs    []fakeInstall
-	disk        []string      // "info 3", "trim 3", "compact 3" in call order
-	diskErr     error         // returned by every disk call when set
-	diskGate    chan struct{} // DiskCompact waits here when set
+	disk        []string               // "info 3", "trim 3", "compact 3" in call order
+	diskErr     error                  // returned by every disk call when set
+	diskGate    chan struct{}          // DiskCompact waits here when set
+	reclaim     *emu.DiskReclaimResult // DiskReclaim's answer when set
 
 	// the per-app proxy: AppProxy answers proxy[i] (a fresh unset one when missing); SetAppProxy records the change,
 	// applies it to proxy[i] and answers with proxyApplied ("next_boot" when "")
@@ -516,6 +517,9 @@ func (b fakeBackend) DiskReclaim(ctx context.Context, i int, opt emu.DiskReclaim
 	}
 	if opt.Progress != nil {
 		opt.Progress(emu.Progress{Step: "reclaim_trim", Message: "正在回收磁盘空间"})
+	}
+	if b.f.reclaim != nil {
+		return b.f.reclaim, nil
 	}
 	return &emu.DiskReclaimResult{Index: i, WasRunning: opt.Yes, Restarted: opt.Yes, Stopped: !opt.Yes,
 		TrimConfirmed: true, DiscardMaxBytes: 1 << 31,

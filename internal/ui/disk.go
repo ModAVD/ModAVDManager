@@ -69,16 +69,17 @@ func (s *server) handleDiskReclaim(w http.ResponseWriter, r *http.Request) {
 			return res, err
 		}
 		message := fmt.Sprintf("实例 %d 回收并整理完成", i)
+		if res.ReclaimSkipped {
+			message = fmt.Sprintf("实例 %d 没回收，只整理了磁盘", i)
+		}
 		if c := res.Compact; c != nil {
 			switch {
-			case c.Skipped && res.TrimConfirmed:
-				message = fmt.Sprintf("实例 %d 回收完成，没有多少可回收空间（不足 %s），已跳过重写", i, humanBytes(c.ReclaimThresholdBytes))
 			case c.Skipped:
-				message = fmt.Sprintf("实例 %d 回收没确认完成，可回收空间不足 %s，已跳过重写", i, humanBytes(c.ReclaimThresholdBytes))
+				message += fmt.Sprintf("，可回收空间不足 %s，已跳过重写", humanBytes(c.ReclaimThresholdBytes))
 			case c.AfterOnDiskBytes > c.BeforeOnDiskBytes:
-				message = fmt.Sprintf("实例 %d 回收并整理完成，占用增加 %s", i, humanBytes(c.AfterOnDiskBytes-c.BeforeOnDiskBytes))
+				message += fmt.Sprintf("，占用增加 %s", humanBytes(c.AfterOnDiskBytes-c.BeforeOnDiskBytes))
 			default:
-				message = fmt.Sprintf("实例 %d 回收并整理完成，释放 %s", i, humanBytes(c.FreedBytes))
+				message += fmt.Sprintf("，释放 %s", humanBytes(c.FreedBytes))
 			}
 		}
 		if res.TrimTimedOut || res.TrimMessage != "" {

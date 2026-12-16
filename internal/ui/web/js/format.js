@@ -112,7 +112,9 @@ export function diskReclaimText(r) {
   if (!r) return '';
   const parts = [];
   if (r.compact) parts.push(diskCompactText(r.compact));
-  if (r.trim_confirmed) parts.push(t('回收已确认完成。'));
+  if (r.reclaim_skipped) {
+    parts.push(r.reclaim_message ? t('没回收，只整理：{why}', { why: r.reclaim_message }) : t('没回收，只整理。'));
+  } else if (r.trim_confirmed) parts.push(t('回收已确认完成。'));
   else if (r.trim_timed_out) parts.push(t('回收没确认完成（等到上限），照常整理了磁盘。'));
   else if (r.trim_message) parts.push(t('回收没确认完成：{why}', { why: r.trim_message }));
   if (r.restarted) parts.push(t('实例已按原来的方式开回来。'));

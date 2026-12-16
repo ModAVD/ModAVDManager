@@ -76,4 +76,11 @@ test('reclaim text says what happened to the trim and the power state', () => {
   assert.match(late, /做完已经关掉/);
   const why = fmt.diskReclaimText({ trim_message: 'Trim failed on /data', stopped: true, compact: {} });
   assert.match(why, /回收没确认完成：Trim failed on \/data/);
+  // no root this boot: no trim was tried, only the compact
+  const noRoot = fmt.diskReclaimText({
+    reclaim_skipped: true, reclaim_message: '这次开机的实例没有 root', stopped: true,
+    compact: { before_on_disk_bytes: 3 * 2 ** 30, after_on_disk_bytes: 2 * 2 ** 30, freed_bytes: 2 ** 30 },
+  });
+  assert.match(noRoot, /没回收，只整理：这次开机的实例没有 root/);
+  assert.doesNotMatch(noRoot, /回收没确认完成/);
 });

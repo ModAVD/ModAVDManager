@@ -955,5 +955,7 @@
   "将删除 {names}，共 {size}。删除后不能恢复。": "This deletes {names}, {size} in total. It cannot be undone.",
   "旧组件已清理": "Old components cleaned up",
   "清理…": "Clean up...",
-  "腾出 {size}。": "Freed {size}."
+  "腾出 {size}。": "Freed {size}.",
+  "没回收，只整理。": "No reclaim, only compaction.",
+  "没回收，只整理：{why}": "No reclaim, only compaction: {why}"
 }

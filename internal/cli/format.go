@@ -994,6 +994,8 @@ func formatDiskReclaim(w io.Writer, r *emu.DiskReclaimResult) {
 		fmt.Fprintf(w, "实例 %d 还没整理磁盘\n", r.Index)
 	}
 	switch {
+	case r.ReclaimSkipped:
+		fmt.Fprintln(w, "没回收，只整理了磁盘："+r.ReclaimMessage)
 	case r.TrimConfirmed:
 		fmt.Fprintln(w, "回收已确认完成")
 	case r.TrimTimedOut:

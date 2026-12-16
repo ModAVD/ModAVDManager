@@ -1505,5 +1505,12 @@
   "实例 %d 的回收没确认完成：等了 %.0f 分钟，照常整理磁盘": "the reclaim of instance %d was not confirmed: waited %.0f minutes; compacting anyway",
   "实例 %d 读不到客体的运行时间，没等回收完成就整理": "could not read the guest uptime for instance %d; compacting without waiting for the reclaim",
   "实例开着时确认要关机：命令行加 --yes，管理器里在确认框点「关机并整理」": "confirm shutting a running instance down: add --yes on the command line, or click \"Shut down and compact\" in the manager",
-  "读不到客体的运行时间": "the guest uptime could not be read"
+  "读不到客体的运行时间": "the guest uptime could not be read",
+  "ModAVD 实例 %d 刚被别的任务开机，这次不回收也不关机": "instance %d was just started by another task; this run does not reclaim or shut it down",
+  "ModAVD 实例 %d 在整理期间换了新的模拟器进程，没有关掉它": "instance %d got a new emulator process during the cleanup; it was not shut down",
+  "实例 %d 没回收，只整理磁盘完成": "instance %d: no reclaim, disk compaction done",
+  "实例 %d 没有 root，这次不回收，只整理磁盘": "instance %d has no root; skipping the reclaim and only compacting the disk",
+  "等那次开机做完；要整理磁盘请在实例关机后再来": "wait for that start to finish; to compact the disk, come back when the instance is shut down",
+  "这台实例关了 KernelSU，开机也没有 root": "KernelSU is off for this instance, so it would boot without root",
+  "这次开机的实例没有 root": "the instance has no root this boot"
 }
