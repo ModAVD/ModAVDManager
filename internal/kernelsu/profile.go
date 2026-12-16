@@ -23,11 +23,11 @@ const (
 	OfficialLKMDownloadURL = "https://github.com/ModAVD/ModAVDKernelSU/releases/download/v0.49.0/a14-api34-6.1_kernelsu-v3.3.1_kernelsu.ko"
 )
 
-// File describes one file stored in <sdk>\kernelsu.
+// File describes one file in a KernelSU profile.
 // When SHA256 is non-empty, both Size and SHA256 are pinned (exact match required).
 // An LKM without a published SHA-256 requires an explicitly trusted digest at import.
 type File struct {
-	Name        string   // canonical name inside <sdk>\kernelsu
+	Name        string   // canonical name inside the profile directory
 	Aliases     []string // upstream release filenames accepted during directory/file import
 	Size        int64    // pinned byte size when SHA256 != ""
 	SHA256      string   // pinned lowercase SHA-256 hex, or "" for kernel-matched LKM
@@ -91,10 +91,9 @@ var WindowsX64API34Profile = Profile{
 	},
 }
 
-// NextDir is the release layout under sdk/kernelsu. Keep classic files at the
-// top level, including the classic versions of ksuinit and ksud.
-func (p Profile) NextDir(base string) string {
-	return filepath.Join(base, "next", p.Version, p.KMI)
+// NextDir locates the bundled profile under the next engine's emulator directory.
+func (p Profile) NextDir(engineDir string) string {
+	return filepath.Join(engineDir, "kernelsu", p.Version, p.KMI)
 }
 
 // ReadVerified returns exactly the bytes checked against the bundled manifest.

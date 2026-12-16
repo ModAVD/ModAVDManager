@@ -106,10 +106,10 @@ func NextSystemImageComponent() SDKComponent {
 
 // NextKernelSUStatus describes the bundled files even before the Google image
 // is installed. The launch separately selects the profile by the image's KMI.
-func NextKernelSUStatus(sdk string) ComponentStatus {
+func (r *Root) NextKernelSUStatus() ComponentStatus {
 	c := ComponentStatus{ID: "kernelsu-next", Name: "KernelSU", Optional: true}
 	p := kernelsu.WindowsX64API37Profile
-	dir := p.NextDir(filepath.Join(sdk, KernelSUDir))
+	dir := p.NextDir(r.EngineEmulatorDir())
 	for _, f := range p.Files {
 		if _, err := p.ReadVerified(dir, f.Name); err != nil {
 			return c
@@ -187,7 +187,7 @@ func (r *Root) nextComponents() []ComponentStatus {
 		sdkItem("platform-tools"),
 		emulator,
 		sdkItem("system-image"),
-		NextKernelSUStatus(sdk),
+		r.NextKernelSUStatus(),
 		launcher,
 		{ID: "ime", Name: ImeName, Installed: isFile(r.ImeAPK()), Optional: true},
 		{ID: "installer", Name: InstallerName, Installed: isFile(r.InstallerAPK()), Optional: true},
