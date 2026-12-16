@@ -223,7 +223,13 @@ export function cfgText(cfg, space, full = false) {
 // The renderer rows of 实例设置 (ModAVD/ModAVD#612), said as three things apart: the render setting the user chose
 // (inst.gpu_mode, config.ini hw.gpu.mode), the renderer the guest reports (inst.renderer), and — when hardware was
 // chosen but a software implementation came up — that the graphics driver sent it back to software rendering.
-export function gpuModeText(mode) {
+function gpuMode(inst) {
+  // Classic writes host to config.ini but ignores this setting, including edits to software.
+  return inst.engine === 'next' ? inst.gpu_mode : '';
+}
+
+export function gpuModeText(inst) {
+  const mode = gpuMode(inst);
   switch (String(mode ?? '').trim().toLowerCase()) {
     case 'host': return t('硬件（host）');
     case 'software': return t('软件（software）');
@@ -233,8 +239,8 @@ export function gpuModeText(mode) {
 }
 
 // softwareSetting: the render setting is software (config.ini hw.gpu.mode).
-export function softwareSetting(mode) {
-  return String(mode ?? '').trim().toLowerCase() === 'software';
+export function softwareSetting(inst) {
+  return String(gpuMode(inst) ?? '').trim().toLowerCase() === 'software';
 }
 
 // rendererNote is the note after the renderer string. A record made with another render setting is only the last
@@ -242,7 +248,7 @@ export function softwareSetting(mode) {
 // the record matching the setting, the note is the driver problem behind a software renderer the setting did not
 // ask for; '' when the setting chose software itself, or when nothing about the renderer was found.
 export function rendererNote(inst) {
-  if (inst.renderer_stale) return t('上次检测的结果，下次开机会重新检测');
-  if (!inst.software_renderer || softwareSetting(inst.gpu_mode)) return '';
+  if (inst.engine === 'next' && inst.renderer_stale) return t('上次检测的结果，下次开机会重新检测');
+  if (!inst.software_renderer || softwareSetting(inst)) return '';
   return t('显卡驱动有问题，退回了软件渲染');
 }

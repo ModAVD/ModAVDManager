@@ -29,6 +29,7 @@ package instsettings
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -529,7 +530,11 @@ func resolve(file map[string]fileValue, getenv func(string) string) (Settings, [
 		}
 		if fv, ok := file[o.key]; ok && !fv.auto {
 			o.set(&s, fv.value)
-			s.origins[o.key] = origin{source: File, text: fv.value, line: fv.line}
+			text := quoted(o, fv.value)
+			if fv.listFalse {
+				text = "false" // the same empty list as [], but keep the spelling in logs
+			}
+			s.origins[o.key] = origin{source: File, text: text, line: fv.line}
 		}
 	}
 	return s, warnings
@@ -579,7 +584,7 @@ func (s Settings) Origin(key string) string {
 		return o.text
 	case File:
 		opt, _ := optionOf(key)
-		return fmt.Sprintf("%s 第 %d 行 %s = %s", FileName, o.line, opt.name(), quoted(opt, o.text))
+		return fmt.Sprintf("%s 第 %d 行 %s = %s", FileName, o.line, opt.name(), o.text)
 	}
 	return "auto（这一版的推荐）"
 }
@@ -626,7 +631,7 @@ func (s Settings) value(o option) (string, bool) {
 	case org.source == Env:
 		return fmt.Sprintf("固定为 %s（环境变量 %s）", quoted(o, o.current(s)), o.env), true
 	case org.source == File:
-		return fmt.Sprintf("固定为 %s（%s 第 %d 行）", quoted(o, o.current(s)), FileName, org.line), true
+		return fmt.Sprintf("固定为 %s（%s 第 %d 行）", org.text, FileName, org.line), true
 	}
 	return fmt.Sprintf("auto（%s）", o.autoText()), false
 }
@@ -696,9 +701,10 @@ func quoted(o option, v string) string {
 // fileValue is one switch as the file sets it: its value (valid for the switch) and line; auto: written "auto" (value
 // is then the switch's auto, and the switch is not pinned).
 type fileValue struct {
-	value string
-	line  int
-	auto  bool
+	value     string
+	line      int
+	auto      bool
+	listFalse bool // a list explicitly turned off with false, not []
 }
 
 var utf8BOM = []byte{0xef, 0xbb, 0xbf}
@@ -788,7 +794,7 @@ func keyValue(p *unstable.Parser, table []string, e *unstable.Node, vals map[str
 		warn("%s 第 %d 行 %s 的值不认识（只能是 %s），按 auto（%s）", FileName, line, o.key, allowed(o), o.autoText())
 		return
 	}
-	vals[o.key] = fileValue{value: value, line: line, auto: auto}
+	vals[o.key] = fileValue{value: value, line: line, auto: auto, listFalse: o.list && v.Kind == unstable.Bool && !auto}
 }
 
 // valueOf is v as a value of o: the string "auto" (any case) for any switch; a TOML boolean for a boolean switch, one
@@ -971,6 +977,8 @@ func EnsureTemplate(dir string, k engine.Kind) (created bool, err error) {
 // the file has no such table. Nothing the person wrote is changed. A switch counts as mentioned by its name, commented
 // out included, so it is added at most once. What the file decodes to is checked before and after: when adding would
 // change the document, nothing is written and it is an error. added lists the switches written (section.name).
+// A section defined by an inline table or a dotted key cannot take another header. Leave these files alone and
+// report that layout only once per revision. The caller holds the instance start lock across completion.
 // No file: nothing to do. A file that is not valid TOML is left alone (Load says why). A file saved while the additions
 // are made is kept as saved, with no error: the next start completes it. A file shared with another path (a symbolic
 // link or a hard link) is read as it is and left alone too: replacing it would leave the other path on the old content.
@@ -986,9 +994,16 @@ func Complete(dir string, k engine.Kind) (added []string, err error) {
 	if sharedFile(path, info) {
 		return nil, nil
 	}
+	removeCompletionTemps(dir)
 	before, _ := parse(data)
 	if before == nil {
 		return nil, nil
+	}
+	if nonSectionLayout(data) {
+		if alreadyReportedLayout(path, data) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("%s 用了内联表或根级点号键，这种写法不自动补说明；如需自动补说明，请改用 [guest] 这样的分段写法", FileName)
 	}
 	switches := mentioned(data)
 	type insertion struct {
@@ -1030,16 +1045,22 @@ func Complete(dir string, k engine.Kind) (added []string, err error) {
 	if len(added) == 0 {
 		return nil, nil
 	}
+	// Only the new blocks follow the first line ending. Never normalize
+	// existing bytes, even in a mixed file or a multiline TOML string.
+	newline := "\n"
+	if i := bytes.IndexByte(data, '\n'); i > 0 && data[i-1] == '\r' {
+		newline = "\r\n"
+	}
 	slices.SortFunc(inserts, func(a, b insertion) int { return a.at - b.at })
 	var out bytes.Buffer
 	last := 0
 	for _, in := range inserts {
 		out.Write(data[last:in.at])
-		out.WriteString(in.text)
+		out.WriteString(strings.ReplaceAll(in.text, "\n", newline))
 		last = in.at
 	}
 	out.Write(data[last:])
-	out.WriteString(tail.String())
+	out.WriteString(strings.ReplaceAll(tail.String(), "\n", newline))
 	if !sameDocument(data, out.Bytes()) {
 		return nil, fmt.Errorf("%s 里加上新开关的说明会改变读出来的设置，这次没加", FileName)
 	}
@@ -1050,6 +1071,56 @@ func Complete(dir string, k engine.Kind) (added []string, err error) {
 		return nil, err
 	}
 	return added, nil
+}
+
+// nonSectionLayout recognizes e.g. guest = { ... } and guest.x = ...
+// at the root, not "guest.x" (one key), comments or keys in another table.
+func nonSectionLayout(data []byte) bool {
+	var p unstable.Parser
+	p.Reset(bytes.TrimPrefix(data, utf8BOM))
+	for p.NextExpression() {
+		e := p.Expression()
+		switch e.Kind {
+		case unstable.Table, unstable.ArrayTable:
+			return false // the rest of the keys belong to a table
+		case unstable.KeyValue:
+			parts, _ := keyOf(&p, e.Key())
+			if len(parts) != 0 && slices.Contains(sections, parts[0]) && (len(parts) > 1 || e.Value().Kind == unstable.InlineTable) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// A CLI start can be a new process each time. Keep a single digest next
+// to the file, never its contents. This is best effort: an unwritable or
+// unrelated marker must not prevent a start or overwrite someone's file.
+func alreadyReportedLayout(path string, data []byte) bool {
+	const prefix = "modavd-comments-v1:"
+	marker := path + ".modavd-comments.sha256"
+	stamp := []byte(fmt.Sprintf("%s%x\n", prefix, sha256.Sum256(data)))
+	st, err := os.Lstat(marker)
+	if errors.Is(err, fs.ErrNotExist) {
+		f, err := os.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			_, _ = f.Write(stamp)
+			_ = f.Close()
+		}
+		return false
+	}
+	if err != nil || !st.Mode().IsRegular() || st.Size() != int64(len(stamp)) || sharedFile(marker, st) {
+		return false
+	}
+	old, info, err := currentFile(marker)
+	if err != nil || !os.SameFile(st, info) || !bytes.HasPrefix(old, []byte(prefix)) {
+		return false
+	}
+	if bytes.Equal(old, stamp) {
+		return true
+	}
+	_ = replaceFile(marker, stamp, old, info)
+	return false
 }
 
 // sectionEnd is where table sec ends in data: the offset of the next [table] header, or the end of the file. ok is
@@ -1191,12 +1262,36 @@ func currentFile(path string) (data []byte, info fs.FileInfo, err error) {
 // errFileChanged: the file was saved (or deleted) while the additions were made: nothing is written over it.
 var errFileChanged = errors.New("modavd.toml changed meanwhile")
 
+const completionTempPrefix = FileName + ".modavd-"
+
+// The start lock rules out another completion in this directory. Only
+// CreateTemp's decimal uint32 names can be leftovers of our replaceFile.
+// Do not recurse, follow links, or remove a similarly named user backup.
+func removeCompletionTemps(dir string) {
+	entries, _ := os.ReadDir(dir)
+	for _, entry := range entries {
+		s, ok := strings.CutPrefix(entry.Name(), completionTempPrefix)
+		if !ok {
+			continue
+		}
+		s, ok = strings.CutSuffix(s, ".tmp")
+		n, err := strconv.ParseUint(s, 10, 32)
+		if !ok || err != nil || strconv.FormatUint(n, 10) != s {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		if info, err := entry.Info(); err == nil && info.Mode().IsRegular() && !sharedFile(path, info) {
+			_ = os.Remove(path)
+		}
+	}
+}
+
 // replaceFile writes data over path through a temporary file in the same folder and a rename, as the manager does
 // elsewhere: a crash leaves either the old file or the new one, never half of it. It replaces only the file it was
 // made from: when path is now another file, or holds other content than old, the save is kept and errFileChanged is
 // returned.
 func replaceFile(path string, data, old []byte, info fs.FileInfo) error {
-	f, err := os.CreateTemp(filepath.Dir(path), FileName+".modavd-*.tmp")
+	f, err := os.CreateTemp(filepath.Dir(path), completionTempPrefix+"*.tmp")
 	if err != nil {
 		return err
 	}

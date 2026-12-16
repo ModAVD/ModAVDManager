@@ -296,7 +296,8 @@ function updateCard(c, inst) {
   // itself (gpu_mode) is not a driver problem, so it does not say the driver is unusable; a record made with another
   // setting (renderer_stale) says nothing about the driver either (ModAVD/ModAVD#612).
   const ds = inst.data_space;
-  const warnings = [inst.software_renderer && !inst.renderer_stale && (softwareSetting(inst.gpu_mode) ? t('软件渲染：游戏会卡') : t('软件渲染：显卡驱动不可用，游戏会卡')),
+  const stale = inst.engine === 'next' && inst.renderer_stale;
+  const warnings = [inst.software_renderer && !stale && (softwareSetting(inst) ? t('软件渲染：游戏会卡') : t('软件渲染：显卡驱动不可用，游戏会卡')),
     ds && ds.message && (ds.advice ? ds.message + comma() + ds.advice : ds.message)];
   c.title.title = [ownTitle(inst) && name, diag, ...warnings].filter(Boolean).join('\n');
   const headless = inst.running && inst.window === false && v.key !== 'creating';

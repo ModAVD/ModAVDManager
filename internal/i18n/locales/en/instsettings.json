@@ -9,6 +9,7 @@
   "%s 第 %d 行有一个不认识的开关，不用它%s": "%s line %d: an unknown switch, ignored%s",
   "%s 第 %d 行有一个不认识的段，它下面的开关都不用（认识的段：%s）": "%s line %d: an unknown section, the switches under it are ignored (known sections: %s)",
   "%s 读不了，这次全按 auto: %v": "Cannot read %s, using auto for everything this start: %v",
+  "%s 用了内联表或根级点号键，这种写法不自动补说明；如需自动补说明，请改用 [guest] 这样的分段写法": "%s uses an inline table or a top-level dotted key. Comments are not added automatically in this format. Use sections such as [guest] to enable automatic comments.",
   "%s 里加上新开关的说明会改变读出来的设置，这次没加": "%s: adding the missing switches would change the settings read from it, so nothing was added",
   "ARM 转译层的二级翻译表改成按 4 字节对齐的地址索引，表缩到四分之一，每个跑 ARM 代码的游戏进程少占约 90–230 MB 内存（只对 x86_64 实例）。游戏崩溃、卡住、算错，或者怀疑和它有关时改成 false。": null,
   "auto 是跟随这一版 ModAVD 的推荐，括号里是它现在是什么；固定为 … 是用户写死的值。": "auto follows what this version of ModAVD recommends, shown in brackets; pinned to … is a value the person set.",

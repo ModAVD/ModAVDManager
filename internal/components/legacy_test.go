@@ -226,6 +226,42 @@ func TestLegacyPruneOnlyConfirmedItems(t *testing.T) {
 	}
 }
 
+func TestLegacyPruneReportsPartialRemoval(t *testing.T) {
+	r := legacyRoot(t)
+	image, store := legacyDirs(t, r)
+	legacyFile(t, filepath.Join(image, "system.img"), 17)
+	legacyFile(t, filepath.Join(store, "old"), 23)
+	st, err := Legacy(r)
+	if err != nil || len(st.Items) != 2 {
+		t.Fatalf("preview: %+v %v", st, err)
+	}
+	// Swap the second directory after the scan. The first removal should
+	// still be reported, but the replacement must not be deleted.
+	if err := os.Rename(store, filepath.Join(r.SDK(), "old-store")); err != nil {
+		t.Fatal(err)
+	}
+	keep := filepath.Join(store, "replacement")
+	legacyFile(t, keep, 7)
+	dirs := make(map[string]string)
+	for _, target := range legacyTargets {
+		dirs[target.ID] = target.Dir
+	}
+	res, err := pruneLegacyScan(r, st.Items, dirs)
+	if errs.CodeOf(err) != errs.NotReady || res == nil || len(res.Removed) != 1 || res.Removed[0].ID != "system-image" ||
+		res.RemovedBytes != 17 || res.Failed == nil || res.Failed.ID != "play-store" {
+		t.Fatalf("partial removal: %+v %v", res, err)
+	}
+	if d := errs.DetailsOf(err); d[errs.RemovedComponents] != "system-image" || d[errs.FailedComponent] != "play-store" {
+		t.Fatalf("details: %+v", d)
+	}
+	if _, err := os.Stat(image); !os.IsNotExist(err) {
+		t.Fatalf("first directory not removed: %v", err)
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLegacyPruneRejectsAChangedDirectory(t *testing.T) {
 	r := legacyRoot(t)
 	_, store := legacyDirs(t, r)

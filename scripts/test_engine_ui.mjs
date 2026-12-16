@@ -953,6 +953,15 @@ const RENDERER_INST = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offlin
   ports: {}, screencap: {},
   renderer: 'GLES: Google (Google Inc.), Android Emulator OpenGL ES Translator (lavapipe (Mesa 24.2)), OpenGL ES 3.2' };
 
+test('classic settings ignore hw.gpu.mode and still report a driver fallback', async () => {
+  for (const gpu_mode of ['host', 'software']) {
+    const s = await settings({ ...RENDERER_INST, engine: '', engine_caps: undefined, gpu_mode, software_renderer: true });
+    const text = s.dlg.form.textContent;
+    assert.ok(!text.includes('渲染方式'), text);
+    assert.ok(text.includes('显卡驱动有问题，退回了软件渲染'), text);
+  }
+});
+
 test('设置 shows the render setting and the renderer apart, and says 退回 only when hardware was chosen', async () => {
   const fell = await settings({ ...RENDERER_INST, gpu_mode: 'host', software_renderer: true });
   const fellText = fell.dlg.form.textContent;
@@ -1025,8 +1034,13 @@ test('a classic instance shows only the disk details it has', async () => {
 
 // ---- 补全组件 for the new engine (diagnostics.js)
 
-async function engineFetchDialog(legacy = null) {
-  const posts = [];
+async function engineFetchDialog(legacy = null, prune = null) {
+  const posts = [], notices = [];
+  let reads = 0;
+  const preview = () => {
+    reads++;
+    return plain(legacy || { blocked: false, instances: [], items: [], bytes: 0 });
+  };
   const dialogs = [];
   const m = await load('diagnostics.js', {
     'dom.js': dom,
@@ -1035,10 +1049,17 @@ async function engineFetchDialog(legacy = null) {
         ? { license: 'TERMS', license_source: 'mock', license_sha256: 'ab'.repeat(32) }
         : path === '/api/components' ? { root: 'X', components: [], play_store: { ready: false, files: [] } }
           : path === '/api/components/source' ? { source: 'auto', mirror_urls: [] }
-            : path === '/api/components/legacy' ? legacy || { blocked: false, instances: [], items: [], bytes: 0 } : {},
+            : path === '/api/components/legacy' ? preview() : {},
       post: async (path, body) => {
         posts.push({ path, body: plain(body) });
-        if (path === '/api/components/prune-legacy') return { root: 'X', removed: legacy ? legacy.items : [], removed_bytes: legacy ? legacy.bytes : 0 };
+        if (path === '/api/components/prune-legacy') {
+          if (prune) return prune(body);
+          const removed = legacy.items.filter(it => body.ids.includes(it.id));
+          const removed_bytes = removed.reduce((n, it) => n + it.bytes, 0);
+          legacy.items = legacy.items.filter(it => !body.ids.includes(it.id));
+          legacy.bytes -= removed_bytes;
+          return { root: 'X', removed, removed_bytes };
+        }
         return { id: 'j1', kind: 'components', index: -1, state: 'running' };
       },
       put: async () => ({}),
@@ -1049,12 +1070,12 @@ async function engineFetchDialog(legacy = null) {
         dialogs.push(ctl);
         return ctl;
       },
-      toast: noop, toastError: noop, copyText: noop,
+      toast: n => notices.push(n), toastError: e => notices.push(e), copyText: noop,
     },
     'panels.js': {},
     'actions.js': { onJob: noop, notifyJob: noop, cancelJob: noop, importAdvice: (e) => e.advice || '' },
   });
-  return { ...m, posts, dialogs };
+  return { ...m, posts, dialogs, notices, reads: () => reads };
 }
 
 test('the image download keeps the license prompt and leaves the next store unchecked', async () => {
@@ -1114,6 +1135,8 @@ test('the 0.51 leftovers are listed with their size and deleted only after the c
   const post = d.posts.find((x) => x.path === '/api/components/prune-legacy');
   assert.deepEqual(post.body, { ids: ['system-image', 'play-store'] });
   assert.equal(block.hidden, true, 'the block goes once the leftovers are gone');
+  assert.equal(d.reads(), 2);
+  assert.match(d.notices.at(-1).title, /已删除Android 17 调试版系统镜像、商店组件（play-store-next）/);
 });
 
 test('cleanup uses the IDs shown when confirmation opened, even if another item appears', async () => {
@@ -1129,6 +1152,53 @@ test('cleanup uses the IDs shown when confirmation opened, even if another item 
   await turns();
   const post = d.posts.find(x => x.path === '/api/components/prune-legacy');
   assert.deepEqual(post.body, { ids: ['play-store'] });
+  assert.equal(block.hidden, false);
+  assert.match(block.textContent, /Android 17 调试版系统镜像/);
+  assert.doesNotMatch(block.textContent, /商店组件/);
+});
+
+test('cleanup does not claim an item that disappeared before deletion', async () => {
+  const legacy = { items: [{ id: 'play-store', bytes: 10 }], bytes: 10 };
+  const d = await engineFetchDialog(legacy);
+  d.mod.openComponentFetch({ engine: 'next' });
+  await turns();
+  const block = all(d.dialogs[0].options.body).find(x => x.className.includes('legacy-opt'));
+  await all(block).find(x => x.tagName === 'BUTTON' && x.textContent.includes('清理')).dispatch('click');
+  legacy.items = [];
+  legacy.bytes = 0;
+  await d.dialogs[1].options.actions.ok.dispatch('click');
+  await turns();
+  assert.equal(d.reads(), 2);
+  assert.equal(d.notices.at(-1).title, '没有删除旧组件');
+  assert.equal(block.hidden, true);
+});
+
+test('partial cleanup reports both items and retries only the refreshed list', async () => {
+  const legacy = { blocked: false, instances: [], bytes: 30, items: [
+    { id: 'system-image', bytes: 20 }, { id: 'play-store', bytes: 10 },
+  ] };
+  const d = await engineFetchDialog(legacy, () => {
+    legacy.items = [{ id: 'play-store', bytes: 10 }];
+    legacy.bytes = 10;
+    throw { message: '路径已变化', advice: '请检查目录', details: { removed_components: 'system-image', failed_component: 'play-store' } };
+  });
+  d.mod.openComponentFetch({ engine: 'next' });
+  await turns();
+  const block = all(d.dialogs[0].options.body).find(x => x.className.includes('legacy-opt'));
+  const clean = all(block).find(x => x.tagName === 'BUTTON' && x.textContent.includes('清理'));
+  await clean.dispatch('click');
+  await d.dialogs[1].options.actions.ok.dispatch('click');
+  await turns();
+  assert.equal(d.dialogs[1].closed, true);
+  assert.equal(d.reads(), 2);
+  assert.equal(block.hidden, false);
+  assert.equal(clean.disabled, false);
+  assert.match(block.textContent, /已删除Android 17 调试版系统镜像。未能删除商店组件（play-store-next）：路径已变化/);
+  assert.equal(d.notices.at(-1).advice, '请检查目录');
+  assert.deepEqual(all(block).filter(x => x.tagName === 'LI').map(x => x.textContent.split('：')[0]), ['商店组件（play-store-next）']);
+  await clean.dispatch('click');
+  await d.dialogs[2].options.actions.ok.dispatch('click');
+  assert.deepEqual(d.posts.at(-1).body, { ids: ['play-store'] });
 });
 
 // ---- 任务详情: a new-type not_ready points at the engine's own components (panels.js)

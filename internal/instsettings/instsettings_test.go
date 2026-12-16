@@ -836,8 +836,108 @@ func TestCompleteUnderstandsAQuotedHeader(t *testing.T) {
 	}
 }
 
+func TestLayoutNoticeOncePerRevision(t *testing.T) {
+	dir := t.TempDir()
+	for _, text := range []string{
+		"guest = { download_disk = false }\n",
+		"\ufeff\"guest\".download_disk = false\r\n",
+		"# a private note\nguest.download_disk = false\n",
+	} {
+		write(t, dir, text)
+		added, err := Complete(dir, engine.Classic)
+		if len(added) != 0 || err == nil || !strings.Contains(err.Error(), "这种写法不自动补说明") || strings.Contains(err.Error(), "private") {
+			t.Fatalf("first notice: %q, %v", added, err)
+		}
+		write(t, dir, text) // identical content, even after another save
+		if added, err := Complete(dir, engine.Classic); len(added) != 0 || err != nil {
+			t.Fatalf("repeated notice: %q, %v", added, err)
+		}
+		if got := readFile(t, dir); got != text {
+			t.Fatalf("changed file: %q", got)
+		}
+		if s, warnings := Load(dir, noEnv); s.DownloadDisk || len(warnings) != 0 {
+			t.Fatalf("settings changed: %+v, %q", s, warnings)
+		}
+	}
+	// A quoted key with a dot is not a dotted key. An inline table
+	// belonging to someone else does not prevent normal completion.
+	write(t, dir, "\"guest.download_disk\" = true\nextra = { x = 1 }\n[guest]\ndownload_disk = false\n")
+	if added, err := Complete(dir, engine.Classic); err != nil || len(added) == 0 {
+		t.Fatalf("ordinary sections: %q, %v", added, err)
+	}
+}
+
+func TestCompletionKeepsCRLF(t *testing.T) {
+	dir := t.TempDir()
+	text := "\ufeff[emulator]\r\nsync_io = false\r\n\r\n[guest]\r\ndownload_disk = false"
+	write(t, dir, text)
+	if added, err := Complete(dir, engine.Classic); err != nil || len(added) == 0 {
+		t.Fatalf("completion: %q, %v", added, err)
+	}
+	got := readFile(t, dir)
+	if strings.ContainsAny(strings.ReplaceAll(got, "\r\n", ""), "\r\n") || !strings.HasPrefix(got, "\ufeff[emulator]\r\nsync_io = false\r\n") ||
+		!strings.Contains(got, "\r\n[host]\r\n") || !strings.Contains(got, "[guest]\r\ndownload_disk = false\r\n") {
+		t.Fatalf("line endings: %q", got)
+	}
+	if added, err := Complete(dir, engine.Classic); err != nil || len(added) != 0 || readFile(t, dir) != got {
+		t.Fatalf("second completion: %q, %v", added, err)
+	}
+}
+
+func TestCompletionCleansOnlyOwnTemps(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "[guest]\n")
+	tmp, err := os.CreateTemp(dir, FileName+".modavd-*.tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tmp.Close(); err != nil {
+		t.Fatal(err)
+	}
+	keep := []string{"other.tmp", "modavd.toml.tmp", "modavd.toml.modavd-backup.tmp",
+		"modavd.toml.modavd-123.tmp.bak", "modavd.toml.modavd-0001.tmp", "modavd.toml.modavd-4294967296.tmp"}
+	for _, name := range keep {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("keep"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "modavd.toml.modavd-22.tmp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keep = append(keep, "modavd.toml.modavd-22.tmp")
+	if err := os.Link(filepath.Join(dir, keep[0]), filepath.Join(dir, "modavd.toml.modavd-23.tmp")); err == nil {
+		keep = append(keep, "modavd.toml.modavd-23.tmp")
+	}
+	if _, err := Complete(dir, engine.Classic); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(tmp.Name()); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("old temp still present: %v", err)
+	}
+	for _, name := range keep {
+		if _, err := os.Lstat(filepath.Join(dir, name)); err != nil {
+			t.Fatalf("removed %s: %v", name, err)
+		}
+	}
+}
+
+func TestListLogsDistinguishFalseFromEmpty(t *testing.T) {
+	dir := t.TempDir()
+	for _, spelling := range []string{"false", "[]"} {
+		write(t, dir, "[guest]\nndk_direct_chain = "+spelling+"\n")
+		s, warnings := Load(dir, noEnv)
+		want := "固定为 " + spelling + "（modavd.toml 第 2 行）"
+		line := KeyNDKDirectChain + " = " + want
+		if len(warnings) != 0 || s.NDKDirectChain != nil ||
+			s.Origin(KeyNDKDirectChain) != "modavd.toml 第 2 行 ndk_direct_chain = "+spelling ||
+			s.Describe(KeyNDKDirectChain) != want || !slices.Contains(s.Fixed(), line) || !slices.Contains(Summary(dir, noEnv), line) {
+			t.Fatalf("%s: %+v, %q, %q", spelling, s, s.Fixed(), warnings)
+		}
+	}
+}
+
 // A file where appending the missing sections would define a table twice (guest.download_disk at the top level
-// already makes guest) is left alone: adding would change the document, so nothing is written and it is an error.
+// already makes guest) is left alone, with an explanation on the first attempt.
 func TestCompleteRefusesAChange(t *testing.T) {
 	dir := t.TempDir()
 	text := "guest.download_disk = false\n"
@@ -1224,7 +1324,7 @@ func TestPackageListInFile(t *testing.T) {
 	write(t, dir, "[guest]\nndk_fast_sigsegv = false\n")
 	s, warns = Load(dir, noEnv)
 	if len(warns) != 0 || s.NDKFastSigsegv != nil || s.Source(KeyNDKFastSigsegv) != File ||
-		s.Describe(KeyNDKFastSigsegv) != "固定为 []（modavd.toml 第 2 行）" {
+		s.Describe(KeyNDKFastSigsegv) != "固定为 false（modavd.toml 第 2 行）" {
 		t.Errorf("false: %q %v %q %q", s.NDKFastSigsegv, s.Source(KeyNDKFastSigsegv), warns, s.Describe(KeyNDKFastSigsegv))
 	}
 	write(t, dir, "[guest]\nndk_fast_sigsegv = true\n")
@@ -1423,7 +1523,7 @@ func TestBridgeGamesList(t *testing.T) {
 	}
 	write(t, dir, "[guest]\nbridge_games = false\n")
 	if s, warns := Load(dir, noEnv); len(warns) != 0 || s.BridgeGames != nil || s.Source(KeyBridgeGames) != File ||
-		s.Describe(KeyBridgeGames) != "固定为 []（modavd.toml 第 2 行）" {
+		s.Describe(KeyBridgeGames) != "固定为 false（modavd.toml 第 2 行）" {
 		t.Errorf("false: %q %v %q", s.BridgeGames, s.Source(KeyBridgeGames), warns)
 	}
 	// a value not understood is auto with a warning
