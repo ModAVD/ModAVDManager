@@ -24,8 +24,14 @@ type playEdit struct {
 	before, after string // complete, same-length instruction(s) or data, in hex
 }
 
-func PlayLibraries() []PlayLibrary {
-	return []PlayLibrary{playVulkan()}
+// PlayLibraries selects the copies installed in the Play module. The
+// classic HealthMonitor switch has no counterpart in this build.
+func PlayLibraries(o Options) []PlayLibrary {
+	libs := []PlayLibrary{playVulkan()}
+	if o.NDKTable {
+		libs = append(libs, playNDKTable())
+	}
+	return libs
 }
 
 // Patch never writes to the original. A different build, partial patch or

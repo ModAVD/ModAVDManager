@@ -46,7 +46,7 @@ func (m *Manager) nextRamdisk() (string, error) {
 
 const (
 	nextModuleID       = "modavd"
-	nextModuleVersion  = 5
+	nextModuleVersion  = 6
 	nextModuleDir      = "/data/adb/modules/" + nextModuleID
 	nextInstallTimeout = 2 * time.Minute
 )
@@ -179,7 +179,7 @@ func playAliasMounted(fx linkerAliasIO, fix string) bool {
 const nextConsoleProbe = `if read -r level rest 2>/dev/null < /proc/sys/kernel/printk; then echo "printk=$level"; fi; `
 
 const nextProbe = `su 0 sh -c 'test -x /data/adb/ksud || { echo missing; exit; }; echo installed; ` + nextConsoleProbe +
-	`cd ` + nextModuleDir + ` 2>/dev/null || exit 0; cat module.prop; sha256sum linker64.alias vulkan.ranchu.so 2>/dev/null || true'`
+	`cd ` + nextModuleDir + ` 2>/dev/null || exit 0; cat module.prop; sha256sum linker64.alias vulkan.ranchu.so libndk_translation.so 2>/dev/null || true'`
 
 type nextModuleState struct {
 	installed, consoleQuiet          bool
@@ -289,7 +289,7 @@ type nextModuleBoot struct {
 	restart, consoleQuiet bool
 }
 
-func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mode bootSetup, prog *progressor) (nextModuleBoot, error) {
+func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mode bootSetup, prog *progressor, opts guestpatch.Options) (nextModuleBoot, error) {
 	var boot nextModuleBoot
 	fx := m.linkerIO(ctx, inst)
 	state, err := readNextModule(fx.guestIO)
@@ -301,7 +301,7 @@ func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mo
 	if err != nil {
 		return boot, err
 	}
-	plan := nextLibraryPlan()
+	plan := nextLibraryPlan(opts)
 	if state.matches(rec) && state.hasLibraries(plan) {
 		return boot, nil
 	}

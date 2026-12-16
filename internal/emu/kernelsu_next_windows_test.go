@@ -238,7 +238,7 @@ func TestNextPlayBootAndAlias(t *testing.T) {
 	}
 	run := func(restart bool, count int) {
 		t.Helper()
-		got, err := m.ensureNextKernelSU(t.Context(), in, setupLaunched, &progressor{})
+		got, err := m.ensureNextKernelSU(t.Context(), in, setupLaunched, &progressor{}, guestPatchOptions(instsettings.Defaults()))
 		if err != nil || got.restart != restart || installs != count {
 			t.Fatal(got, err, installs, f.cmds)
 		}

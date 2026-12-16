@@ -333,7 +333,7 @@ func opsFor(k engine.Kind) engineOps
 | 首次初始化记录（`initialized` / `initializedAt` / `initErrors`） | 做 | 新建流程据此判定初始化完成；做完就关机。 |
 | 关机：`sync` → 控制台 `kill` → 等进程退出 | 做 | 先 sync 再退出。控制台回 `KO: Deadline Exceeded` 但进程正常退出也算成功；只有进程退出才算。等不到时沿用经典的超时和强制结束。 |
 | 开机守护（`startBootWatch`） | 不做（等上机验证） | 客体自己重启后补做调优的路还没在新引擎上验证。 |
-| 客体库补丁 | 不做经典的开机后补丁和写盘；Play 模块在 zygote 前挂载 Vulkan HAL 的副本，linker64 仍由 `EnsureLinkerAlias` 兜底。 | `PlayLibraries` 只用于 API 37 Play x86_64。管理器从共享只读镜像按哈希制作副本；每次冷启动脚本核对原库和副本，不覆盖已有挂载。模块升级下次开机生效，不为换库杀应用。 |
+| 客体库补丁 | 不做经典的开机后补丁和写盘；Play 模块在 zygote 前挂载 Vulkan HAL 和 ARM 转译层（`guest.ndk_table_patch` 可关）的副本，linker64 仍由 `EnsureLinkerAlias` 兜底。 | `PlayLibraries` 只用于 API 37 Play x86_64。管理器从共享只读镜像按哈希制作副本；每次冷启动脚本核对原库和副本，不覆盖已有挂载。模块升级下次开机生效，不为换库杀应用。 |
 | 执行桥（`setupBridgeGames`、`setupNoSigsegv`、桥的安装/更新） | 不做 | 新引擎第一版不支持执行桥。 |
 | Play 商店、KernelSU | 镜像自带商店，默认启用 KernelSU | `ensureNextKernelSU` 检查并安装模块。需要冷重启时先返回，重启后继续设置。 |
 | 桌面（`installLauncher`、`ensureListLauncher`、卸载 Pixel 桌面、`showListHome`） | 做 | API 37 镜像的桌面就是 Pixel Launcher，包名和 API 34 相同（上机读到），装列表桌面、设默认、卸 Pixel 的命令照经典；预装应用表只停用镜像里确实有的包。 |

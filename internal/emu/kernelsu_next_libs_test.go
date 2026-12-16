@@ -13,6 +13,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/guestpatch"
+	"modavd/internal/instsettings"
 	"modavd/internal/testutil"
 )
 
@@ -67,9 +68,28 @@ func checkNextLibraryArchive(t *testing.T, libs []nextLibrary) {
 	}
 }
 
+func TestNextLibrarySwitch(t *testing.T) {
+	settings := instsettings.Defaults()
+	on := nextLibraryPlan(guestPatchOptions(settings))
+	settings.NDKTablePatch = false
+	off := nextLibraryPlan(guestPatchOptions(settings))
+	if len(on) != 2 || len(off) != 1 || off[0].GuestPath != "/vendor/lib64/hw/vulkan.ranchu.so" ||
+		on[1].GuestPath != "/system/lib64/libndk_translation.so" {
+		t.Fatal("the switch must only affect the translator")
+	}
+	s := nextModuleState{libraries: map[string]string{off[0].Source.Name: off[0].FixSHA256}}
+	if !s.hasLibraries(off) || s.hasLibraries(on) {
+		t.Fatal("enabling the patch must refresh the module")
+	}
+	s.libraries[on[1].Source.Name] = on[1].FixSHA256
+	if s.hasLibraries(off) || !s.hasLibraries(on) {
+		t.Fatal("disabling the patch must remove its bind on the next boot")
+	}
+}
+
 func TestNextLibraryArchive(t *testing.T) {
-	libs := nextLibraryPlan()
-	if nextModuleVersion < 5 || len(libs) == 0 {
+	libs := nextLibraryPlan(guestpatch.Options{NDKTable: true})
+	if nextModuleVersion < 6 || len(libs) != 2 {
 		t.Fatal("module must upgrade")
 	}
 	for i := range libs {
@@ -79,6 +99,8 @@ func TestNextLibraryArchive(t *testing.T) {
 		lib.FixSHA256 = guestpatch.SHA256Hex(lib.data)
 	}
 	checkNextLibraryArchive(t, libs)
+	checkNextLibraryArchive(t, libs[:1])
+	checkNextLibraryArchive(t, libs[1:])
 	libs[0].data[0] ^= 1
 	alias := []byte("alias")
 	digest := guestpatch.SHA256Hex(alias)
@@ -94,7 +116,7 @@ func TestNextLibraryPlayImage(t *testing.T) {
 	if img == "" {
 		t.Skip("set MODAVD_TEST_PLAY37_IMAGE to the local Play r08 system.img")
 	}
-	libs := nextLibraryPlan()
+	libs := nextLibraryPlan(guestpatch.Options{NDKTable: true})
 	for i := range libs {
 		lib := &libs[i]
 		data, err := buildNextLibrary(img, lib.PlayLibrary)

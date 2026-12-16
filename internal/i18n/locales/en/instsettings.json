@@ -9,7 +9,7 @@
   "%s 第 %d 行有一个不认识的开关，不用它%s": "%s line %d: an unknown switch, ignored%s",
   "%s 第 %d 行有一个不认识的段，它下面的开关都不用（认识的段：%s）": "%s line %d: an unknown section, the switches under it are ignored (known sections: %s)",
   "%s 读不了，这次全按 auto: %v": "Cannot read %s, using auto for everything this start: %v",
-  "ARM 转译层的二级翻译表改成按 4 字节对齐的地址索引，表缩到四分之一，每个跑 ARM 代码的游戏进程少占约 90–230 MB 内存（只对 x86_64 实例）。游戏崩溃、卡住、算错，或者怀疑和它有关时改成 false。": null,
+  "把 x86_64 实例的 ARM 二级翻译表缩到四分之一。经典引擎每个游戏进程实测少占约 90–230 MB；新引擎需要 KernelSU，更新模块后下次冷启动生效。游戏崩溃、卡住或算错时可改成 false。": null,
   "auto 是跟随这一版 ModAVD 的推荐，括号里是它现在是什么；固定为 … 是用户写死的值。": "auto follows what this version of ModAVD recommends, shown in brackets; pinned to … is a value the person set.",
   "auto 现在是：%s。想固定就写 %s。": null,
   "auto 现在是：%s。想固定就写 true 或 false。": null,

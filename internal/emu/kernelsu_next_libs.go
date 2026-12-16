@@ -17,9 +17,9 @@ type nextLibrary struct {
 	data []byte
 }
 
-func nextLibraryPlan() []nextLibrary {
+func nextLibraryPlan(opts guestpatch.Options) []nextLibrary {
 	var plan []nextLibrary
-	for _, p := range guestpatch.PlayLibraries() {
+	for _, p := range guestpatch.PlayLibraries(opts) {
 		plan = append(plan, nextLibrary{PlayLibrary: p})
 	}
 	return plan
