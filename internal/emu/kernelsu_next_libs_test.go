@@ -18,7 +18,7 @@ import (
 	"modavd/internal/testutil"
 )
 
-func checkNextLibraryArchive(t *testing.T, libs []nextLibrary) {
+func checkNextLibraryArchive(t *testing.T, libs []nextLibrary) string {
 	t.Helper()
 	alias := []byte("alias")
 	rec := linkerAliasRecord{OrigSHA256: guestpatch.SHA256Hex([]byte("original")), FixSHA256: guestpatch.SHA256Hex(alias)}
@@ -77,6 +77,7 @@ func checkNextLibraryArchive(t *testing.T, libs []nextLibrary) {
 	if s.hasLibraries(libs) {
 		t.Fatal("missing copy accepted")
 	}
+	return script
 }
 
 func TestNextLibrarySwitch(t *testing.T) {
@@ -124,7 +125,7 @@ func TestNextLibraryPendingSwitch(t *testing.T) {
 		if err != nil || !state.consoleQuiet || !state.hasLibraries(off) {
 			t.Fatalf("%s: lost live module state: %+v, %v", step, state, err)
 		}
-		if write := !state.nextBootMatches(rec, desired); write != wantWrite {
+		if write := !state.nextBootMatches(rec, desired, func() bool { return true }); write != wantWrite {
 			t.Fatalf("%s: got write=%t, want %t", step, write, wantWrite)
 		}
 		if wantWrite {
@@ -155,6 +156,13 @@ func TestNextLibraryPendingProbe(t *testing.T) {
 	}
 	dir := testutil.TempDir(t)
 	probe := strings.NewReplacer(nextModuleDir, "live", nextUpdateDir, "pending").Replace(nextModuleProbe)
+	// macOS has shasum even when GNU coreutils is not on PATH.
+	if _, err := exec.LookPath("sha256sum"); err != nil {
+		if _, err := exec.LookPath("shasum"); err != nil {
+			t.Skip("no SHA-256 tool")
+		}
+		probe = "sha256sum() { shasum -a 256 \"$@\"; }\n" + probe
+	}
 	mk := func(name, alias, lib string) {
 		t.Helper()
 		path := filepath.Join(dir, name)
@@ -207,7 +215,8 @@ func TestNextLibraryArchive(t *testing.T) {
 		lib.Source.Size = int64(len(lib.data))
 		lib.FixSHA256 = guestpatch.SHA256Hex(lib.data)
 	}
-	checkNextLibraryArchive(t, libs)
+	script := checkNextLibraryArchive(t, libs)
+	t.Run("independent sections", func(t *testing.T) { checkNextBootFailures(t, script) })
 	checkNextLibraryArchive(t, libs[:1])
 	checkNextLibraryArchive(t, libs[1:])
 	libs[0].data[0] ^= 1
@@ -215,6 +224,55 @@ func TestNextLibraryArchive(t *testing.T) {
 	digest := guestpatch.SHA256Hex(alias)
 	if _, err := nextModuleZip(linkerAliasRecord{OrigSHA256: digest, FixSHA256: digest}, alias, libs); err == nil {
 		t.Fatal("packed a corrupt library")
+	}
+}
+
+// Drive the packaged hook through failures, with only relative fixture
+// paths and a fake driver loader. No mount or device access is needed.
+func checkNextBootFailures(t *testing.T, script string) {
+	t.Helper()
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	dir := testutil.TempDir(t)
+	for path, body := range map[string]string{
+		"system/etc/berberis/cpuinfo.arm64.txt": "unknown template\n",
+		"proc/cpuinfo":                          "processor : 0\n",
+		"proc/self/mountinfo":                   "unused\n",
+		"sys/bus/virtio/devices/virtio0/device": "0x0005\n",
+	} {
+		dst := filepath.Join(dir, path)
+		if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dst, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script = strings.NewReplacer(
+		"/apex/", "./apex/", "/system/", "./system/", "/proc/", "./proc/",
+		"/vendor/", "./vendor/", "/sys/", "./sys/", " > /dev/kmsg", " >> kmsg",
+	).Replace(script)
+	const fake = `insmod() { return 1; }
+sha256sum() { echo unknown; }
+mount() { exit 88; }
+chown() { exit 89; }
+`
+	cmd := exec.Command(sh, "-c", fake+script, "./post-fs-data.sh")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("post-fs-data: %v: %s", err, out)
+	}
+	log, err := os.ReadFile(filepath.Join(dir, "kmsg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range []string{"linker64 alias missing", "cpuinfo image changed",
+		"vulkan.ranchu.so skipped", "libndk_translation.so skipped", "virtio_balloon insmod failed"} {
+		if !bytes.Contains(log, []byte(message)) {
+			t.Fatalf("missing %q: %s", message, log)
+		}
 	}
 }
 

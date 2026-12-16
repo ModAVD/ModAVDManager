@@ -308,7 +308,7 @@ func (s nextModuleFiles) matches(r linkerAliasRecord) bool {
 
 // A queued replacement, even a broken one, takes precedence at the next
 // boot. Never use the live settings to decide that a pending change is OK.
-func (s nextModuleState) nextBootMatches(r linkerAliasRecord, libs []nextLibrary) bool {
+func (s nextModuleState) nextBootMatches(r linkerAliasRecord, libs []nextLibrary, supportsBalloon func() bool) bool {
 	if !s.installed || !s.verifiedLinker(r) {
 		return false
 	}
@@ -316,7 +316,17 @@ func (s nextModuleState) nextBootMatches(r linkerAliasRecord, libs []nextLibrary
 	if s.pending != nil {
 		target = s.pending
 	}
-	return target.matches(r) && target.hasLibraries(libs)
+	if !target.hasLibraries(libs) {
+		return false
+	}
+	// v6 already has all non-balloon hooks. Keep a verified release v1
+	// as well when no library can be prepared. Never suppress a changed
+	// library selection, a queued update or an alias repair. Check the
+	// engine binary only on these two upgrade paths.
+	if s.pending == nil && (s.version == "6" || (s.version == "1" && len(libs) == 0)) {
+		return !supportsBalloon()
+	}
+	return target.matches(r)
 }
 
 // Only an older, intact module can keep serving this boot if staging fails.
@@ -403,13 +413,13 @@ func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mo
 		return boot, err
 	}
 	plan := nextLibraryPlan(opts)
-	if state.nextBootMatches(rec, plan) {
+	if state.nextBootMatches(rec, plan, m.Root.NextBalloonSupported) {
 		return boot, nil
 	}
 	libs := m.prepareNextLibraries(inst.Index, plan)
 	// Unsupported originals may leave a subset ready. Retry preparation
 	// next time, but never reinstall an identical subset on every boot.
-	if state.nextBootMatches(rec, libs) {
+	if state.nextBootMatches(rec, libs, m.Root.NextBalloonSupported) {
 		return boot, nil
 	}
 	prog.needReady()

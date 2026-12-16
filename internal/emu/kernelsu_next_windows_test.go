@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -349,6 +350,70 @@ func TestNextLibraryPendingAdopt(t *testing.T) {
 			t.Fatalf("adopt: %+v, %v, installs=%d", got, err, installs)
 		}
 	}
+}
+
+func markNextBalloonSupported(t *testing.T, m *Manager) {
+	t.Helper()
+	dir := m.Root.EngineEmulatorDir()
+	marker, status := root.ReadEngineMarker(dir)
+	if status != root.EngineMarkerOK {
+		t.Fatal(status)
+	}
+	const qemu = "MZ modavd:win32-balloon-report-v1"
+	writeTestFile(t, filepath.Join(dir, root.NextEngineQemuRel), qemu)
+	marker.SHA256[root.NextEngineQemuRel] = guestpatch.SHA256Hex([]byte(qemu))
+	data, err := json.Marshal(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(dir, root.EngineMarkerFile), string(data))
+	if !m.Root.NextBalloonSupported() {
+		t.Fatal("balloon fixture not recognized")
+	}
+}
+
+// The same instance may switch engine packages. Check the binary, not a
+// version threshold, and keep alias repair independent of balloon support.
+func TestNextModuleBalloonUpgrade(t *testing.T) {
+	noQemuProcesses(t)
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	in := nextBootInstance(t, m, CreateRequest{})
+	if m.Root.NextBalloonSupported() {
+		t.Fatal("expected an old engine")
+	}
+	f := &nextBootFake{}
+	orig, fix := guestpatch.SHA256Hex([]byte("stock")), guestpatch.SHA256Hex([]byte(fakeAliasData))
+	version, actual := "1", fix
+	installs := 0
+	m.ADB.Exec = func(ctx context.Context, args []string, out, stderr io.Writer) int {
+		cmd := strings.Join(args, " ")
+		switch {
+		case strings.HasSuffix(cmd, nextProbe):
+			fmt.Fprintf(out, "installed\noriginal=%s\nalias=%s\nversionCode=%s\n%s  linker64.alias\n", orig, fix, version, actual)
+		case strings.Contains(cmd, "ksud module install"):
+			installs++
+			fmt.Fprintln(out, "MODAVD_MODULE_INSTALLED")
+		default:
+			return f.exec(ctx, args, out, stderr)
+		}
+		return 0
+	}
+	check := func(v, digest string, want int) {
+		t.Helper()
+		version, actual = v, digest
+		got, err := m.ensureNextKernelSU(t.Context(), in, setupLaunched, &progressor{}, guestpatch.Options{})
+		if err != nil || got.restart || installs != want || f.count("/modavd.zip") != want {
+			t.Fatalf("v%s: %+v, %v, installs=%d, %v", v, got, err, installs, f.cmds)
+		}
+	}
+	check("1", fix, 0)
+	check("6", fix, 0)
+	check("1", orig, 1)
+	markNextBalloonSupported(t, m)
+	check("1", fix, 2)
+	check("6", fix, 3)
+	check("7", fix, 3)
 }
 
 func TestNextPlayOff(t *testing.T) {

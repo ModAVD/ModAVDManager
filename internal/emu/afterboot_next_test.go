@@ -163,6 +163,7 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 				}
 			}))
 			in := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+			markNextBalloonSupported(t, m)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			f := &nextBootFake{}
