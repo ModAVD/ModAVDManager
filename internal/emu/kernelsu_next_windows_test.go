@@ -299,7 +299,7 @@ func TestNextLibraryPendingAdopt(t *testing.T) {
 			if oldLive {
 				fmt.Fprintf(out, "installed\noriginal=%s\nalias=%s\nversionCode=1\n%s  linker64.alias\n", orig, fix, fix)
 			} else {
-				fakeModuleProbe(out, orig, fix)
+				fakeModuleProbe(out, orig, fix, fmt.Sprint(nextModuleVersion))
 			}
 			fmt.Fprintln(out, nextPendingMarker)
 			fmt.Fprintf(out, "original=%s\nalias=%s\nversionCode=%d\n%s  linker64.alias\n", orig, fix, nextModuleVersion, fix)

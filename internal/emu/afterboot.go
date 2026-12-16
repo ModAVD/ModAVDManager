@@ -112,7 +112,13 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		// The new engine's setup is its own, much smaller one (afterboot_next.go).
 		rooted := !inst.NextPlay() || settings.NextKernelSU != "off"
 		r, err := m.afterBootNext(ctx, inst, mode, orientation, logPath, prog, rooted, guestPatchOptions(settings))
-		if err == nil && ctx.Err() == nil && rooted && !r.nextRestart {
+		if err != nil {
+			return r, err
+		}
+		if err := ctxErr(ctx); err != nil {
+			return r, err
+		}
+		if rooted && !r.nextRestart {
 			m.setupLaunchPrefetch(ctx, inst, settings, prefetchPackage)
 			if !m.autoTrimSkipped(i, r.FirstBoot) {
 				m.autoTrim(ctx, i, mode)
