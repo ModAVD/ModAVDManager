@@ -308,6 +308,9 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	cfg.Sound = avd.SoundModeMeta(meta)
 	cfg.AppKeepalive = keepBackgroundApps(meta)
 	info.Config = cfg
+	// The render setting config.ini has now (ModAVD/ModAVD#612): what the user chose, shown apart from the renderer
+	// the last detection found (Renderer, SoftwareRenderer, below).
+	info.GpuMode = in.Config.Value("hw.gpu.mode")
 
 	if meta != nil {
 		info.Diagnostics, _ = meta.Get("diagnostics").BoolVal()

@@ -219,3 +219,28 @@ export function cfgText(cfg, space, full = false) {
   }
   return fields.join(' · ');
 }
+
+// The renderer rows of 实例设置 (ModAVD/ModAVD#612), said as three things apart: the render setting the user chose
+// (inst.gpu_mode, config.ini hw.gpu.mode), the renderer the guest reports (inst.renderer), and — when hardware was
+// chosen but a software implementation came up — that the graphics driver sent it back to software rendering.
+export function gpuModeText(mode) {
+  switch (String(mode ?? '').trim().toLowerCase()) {
+    case 'host': return t('硬件（host）');
+    case 'software': return t('软件（software）');
+    case '': return '';
+    default: return String(mode).trim();
+  }
+}
+
+// softwareSetting: the render setting is software (config.ini hw.gpu.mode).
+export function softwareSetting(mode) {
+  return String(mode ?? '').trim().toLowerCase() === 'software';
+}
+
+// rendererNote is the note after the renderer string: the driver problem behind a software renderer the setting did
+// not ask for. '' when the setting chose software itself (then there is no driver problem to report), or when
+// nothing about the renderer was found.
+export function rendererNote(inst) {
+  if (!inst.software_renderer || softwareSetting(inst.gpu_mode)) return '';
+  return t('显卡驱动有问题，退回了软件渲染');
+}

@@ -60,7 +60,7 @@ function mk(i, title, o = {}) {
     // o.disk: a size the user set (manual); without it 自动扩盘 (256 GB)
     config: { memory_mb: o.mem || 6144, cpu: o.cpu || 6, fps: o.fps || 60, data_partition_gb: o.disk || 256, data_disk_mode: o.disk ? 'manual' : 'auto', resolution: o.resolution || 720, width: o.resolution === 1080 ? 1920 : 1280, height: o.resolution === 1080 ? 1080 : 720, dpi: o.dpi || (o.resolution === 1080 ? 280 : 240), dpi_setting: o.dpi || 0, orientation: o.orientation || 'landscape', app_keepalive: !!o.app_keepalive, sound: o.sound || 'off' },
     initialized, launcher: initialized ? 'µLauncher' : '',
-    renderer: initialized ? (o.sw ? SWIFT : GPU) : '', software_renderer: !!o.sw,
+    renderer: initialized ? (o.sw ? SWIFT : GPU) : '', software_renderer: !!o.sw, gpu_mode: o.gpu || 'host',
     path: `${ROOT}\\avd\\mas_${i}.avd`,
     app_proxy: null,
     // the execution bridge (off | pending | installed | unknown) and the Google Play Store's record

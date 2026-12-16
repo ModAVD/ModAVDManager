@@ -390,8 +390,10 @@ type nextBootFake struct {
 	disableAttempt func(pkg string, n int) (ok, effect bool, out string)
 	regionalID     string // the language request the regional helper acknowledges
 	home           string // the current HOME component; empty means the list launcher
-	ime            hostImeProbe
-	onImeProbe     func() // called when the host IME probe runs
+	// gles is the renderer string `dumpsys SurfaceFlinger` answers; empty answers the NVIDIA one.
+	gles       string
+	ime        hostImeProbe
+	onImeProbe func() // called when the host IME probe runs
 }
 
 // fullPackageList is what a complete `pm list packages --user 0` answers: Settings plus the fake's packages and
@@ -546,7 +548,11 @@ func (f *nextBootFake) exec(_ context.Context, args []string, stdout, _ io.Write
 	case strings.Contains(cmd, "pm uninstall --user 0"):
 		fmt.Fprintln(stdout, "SAVED")
 	case strings.Contains(cmd, "dumpsys SurfaceFlinger"):
-		fmt.Fprintln(stdout, "GLES: Google (NVIDIA Corporation), Android Emulator OpenGL ES Translator (NVIDIA GeForce RTX 4080/PCIe/SSE2), OpenGL ES 3.0")
+		gles := f.gles
+		if gles == "" {
+			gles = "GLES: Google (NVIDIA Corporation), Android Emulator OpenGL ES Translator (NVIDIA GeForce RTX 4080/PCIe/SSE2), OpenGL ES 3.0"
+		}
+		fmt.Fprintln(stdout, gles)
 	case strings.Contains(cmd, "dumpsys window displays"):
 		fmt.Fprintln(stdout, "mDisplayRotation=ROTATION_0")
 	case strings.Contains(cmd, "org.modavd.regional.Regional"):
@@ -679,7 +685,7 @@ func TestAfterBootNextHostIme(t *testing.T) {
 			}))
 			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
 			if tc.initialized {
-				if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, nil); err != nil {
+				if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, "host", nil); err != nil {
 					t.Fatal(err)
 				}
 				m.recordNextDebloatVersion(inst.Index)
@@ -826,7 +832,7 @@ func TestAfterBootNextSecondBootChecks(t *testing.T) {
 	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
 	i := inst.Index
 	writeNextLauncherAPK(t, m)
-	if err := m.writeInitMeta(i, true, lightLauncherPackage, "", false, nil); err != nil {
+	if err := m.writeInitMeta(i, true, lightLauncherPackage, "", false, "host", nil); err != nil {
 		t.Fatal(err)
 	}
 	fastDebloatWait(t)
@@ -845,6 +851,65 @@ func TestAfterBootNextSecondBootChecks(t *testing.T) {
 	}
 	if f.count("wm user-rotation lock") != 1 {
 		t.Errorf("the orientation policy did not run: %q", f.cmds)
+	}
+}
+
+// TestRecheckRenderer (ModAVD/ModAVD#612): the renderer is read again only when the boot's render setting differs
+// from the one the record was made with, and the re-read updates the record. The lavapipe of the new engine's
+// software rendering counts as a software implementation.
+func TestRecheckRenderer(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	ctx := context.Background()
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	i := inst.Index
+	const nvidia = "GLES: Google (NVIDIA Corporation), Android Emulator OpenGL ES Translator (NVIDIA GeForce RTX 4080/PCIe/SSE2), OpenGL ES 3.0"
+	const lavapipe = "GLES: Google (Google Inc.), Android Emulator OpenGL ES Translator (lavapipe (Mesa 24.2)), OpenGL ES 3.2"
+	if err := m.writeInitMeta(i, true, "pixel", nvidia, false, "host", nil); err != nil {
+		t.Fatal(err)
+	}
+	f := &nextBootFake{gles: lavapipe}
+	m.ADB.Exec = f.exec
+
+	// The record was made with the setting the instance starts with: nothing is read, the record stays.
+	m.recheckRenderer(ctx, inst)
+	if n := f.count("dumpsys SurfaceFlinger"); n != 0 {
+		t.Fatalf("the renderer was read with the setting unchanged: %d reads", n)
+	}
+	if got, _ := r.InstanceMeta(i).Get("renderer").Str(); got != nvidia {
+		t.Errorf("renderer = %q, want %q", got, nvidia)
+	}
+
+	// The user changes config.ini's hw.gpu.mode to software and boots again: the renderer is read once more, and
+	// the record follows the setting and the lavapipe it now runs.
+	cfgPath := filepath.Join(inst.Dir, "config.ini")
+	data, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "hw.gpu.mode=host") {
+		t.Fatalf("config.ini has no hw.gpu.mode=host:\n%s", data)
+	}
+	if err := os.WriteFile(cfgPath, []byte(strings.Replace(string(data), "hw.gpu.mode=host", "hw.gpu.mode=software", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := m.instance(i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.recheckRenderer(ctx, changed)
+	if f.count("dumpsys SurfaceFlinger") != 1 {
+		t.Fatalf("the renderer was not read again after the setting changed: %q", f.cmds)
+	}
+	meta := r.InstanceMeta(i)
+	if got, _ := meta.Get("renderer").Str(); got != lavapipe {
+		t.Errorf("renderer = %q, want %q", got, lavapipe)
+	}
+	if sw, _ := meta.Get("softwareRenderer").BoolVal(); !sw {
+		t.Error("the lavapipe was not recorded as a software renderer")
+	}
+	if mode, _ := meta.Get("gpuMode").Str(); mode != "software" {
+		t.Errorf("gpuMode = %q, want software", mode)
 	}
 }
 
@@ -947,7 +1012,7 @@ func TestAfterBootNextPixelRecordChecksHome(t *testing.T) {
 			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
 			i := inst.Index
 			writeNextLauncherAPK(t, m)
-			if err := m.writeInitMeta(i, true, "pixel", "", false, nil); err != nil {
+			if err := m.writeInitMeta(i, true, "pixel", "", false, "host", nil); err != nil {
 				t.Fatal(err)
 			}
 			fastDebloatWait(t)
