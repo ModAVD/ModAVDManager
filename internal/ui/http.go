@@ -81,6 +81,8 @@ func (s *server) routes() {
 	m.HandleFunc("POST /api/window", s.handleWindow)
 	m.HandleFunc("POST /api/windows/arrange", s.handleArrangeWindows)
 	m.HandleFunc("GET /api/components", s.handleComponents)
+	m.HandleFunc("GET /api/components/legacy", s.handleLegacyComponents)
+	m.HandleFunc("POST /api/components/prune-legacy", s.handlePruneLegacyComponents)
 	m.HandleFunc("GET /api/components/license", s.handleComponentLicense)
 	m.HandleFunc("GET /api/components/source", s.handleComponentSource)
 	m.HandleFunc("PUT /api/components/source", s.handleComponentSource)
