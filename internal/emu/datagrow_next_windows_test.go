@@ -6,6 +6,8 @@ package emu
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -20,6 +22,27 @@ import (
 	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 )
+
+func e12Fixture(t *testing.T, path, backing string) {
+	t.Helper()
+	back := make([]byte, 4096)
+	binary.LittleEndian.PutUint16(back[0x438:], 0xef53)
+	if err := os.WriteFile(backing, back, 0600); err != nil {
+		t.Fatal(err)
+	}
+	writeQcow2TestImage(t, path, 16<<30, 16)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Base(backing)
+	binary.BigEndian.PutUint64(b[8:], 256)
+	binary.BigEndian.PutUint32(b[16:], uint32(len(name)))
+	copy(b[256:], name)
+	if err := os.WriteFile(path, b, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestE12Modes(t *testing.T) {
 	m, _ := opsTestManager(t)
@@ -59,7 +82,7 @@ func TestE12Modes(t *testing.T) {
 // files only. In particular only the disposable copy may be resized.
 func TestE12HostGrowth(t *testing.T) {
 	spec, _ := engine.For(engine.Next)
-	for _, fault := range []string{"grow", "resize", "unchanged", "different", "corrupt", "wrongPath", "internal", "space", "missing"} {
+	for _, fault := range []string{"grow", "resize", "unchanged", "different", "corrupt", "wrongPath", "internal", "space", "exfat", "memory", "missing", "damaged", "exit2"} {
 		t.Run(fault, func(t *testing.T) {
 			m, i, log := nextDiskManager(t)
 			ctx := t.Context()
@@ -83,7 +106,16 @@ func TestE12HostGrowth(t *testing.T) {
 				}
 			}
 			configure(fault)
-			withVar(t, &volumeFileSystem, func(string) (string, error) { return "NTFS", nil })
+			withVar(t, &volumeFileSystem, func(string) (string, error) {
+				if fault == "exfat" {
+					return "exFAT", nil
+				}
+				mid := nextGrowthStatus(in, m.Root.InstanceMeta(i), true, 16<<30)
+				if mid == nil || mid.State != "growing" {
+					t.Fatalf("no in-progress state: %+v", mid)
+				}
+				return "NTFS", nil
+			})
 			withVar(t, &hostDiskFree, func(string) (uint64, error) {
 				if fault == "space" {
 					return 1, nil
@@ -107,13 +139,26 @@ func TestE12HostGrowth(t *testing.T) {
 			if _, err := os.Stat(log); !os.IsNotExist(err) {
 				t.Fatal("ran a tool at first creation")
 			}
-			if fault != "missing" {
-				if err := os.WriteFile(backing, []byte("original raw"), 0600); err != nil {
+			e12Fixture(t, path, backing)
+			if fault == "missing" {
+				if err := os.Remove(backing); err != nil {
 					t.Fatal(err)
 				}
 			}
-			writeQcow2TestImage(t, path, 16<<30, 16)
-			original := read(path)
+			if fault == "memory" {
+				snapshot := filepath.Join(in.Dir, "snapshots")
+				if err := os.Mkdir(snapshot, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(snapshot, "previous"), []byte("keep"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			original := sha256.Sum256(read(path))
+			var rawHash [32]byte
+			if fault != "missing" {
+				rawHash = sha256.Sum256(read(backing))
+			}
 			err = m.prepareNextDataDisk(ctx, i, spec)
 			if fault == "grow" {
 				if err != nil {
@@ -132,6 +177,7 @@ func TestE12HostGrowth(t *testing.T) {
 					t.Fatalf("not idempotent: %v", err)
 				}
 				configure("success")
+				withVar(t, &volumeFileSystem, func(string) (string, error) { return "NTFS", nil })
 				if _, err := m.DiskCompact(ctx, i); err != nil {
 					t.Fatal(err)
 				}
@@ -139,21 +185,121 @@ func TestE12HostGrowth(t *testing.T) {
 				if err != nil || h.VirtualSize != 32<<30 || !cloneSkipped("userdata.cmp", false) || cloneSkipped(spec.DataDiskOverlay(), false) {
 					t.Fatalf("compact/clone after growth: %+v %v", h, err)
 				}
-			} else if err == nil || !bytes.Equal(original, read(path)) {
-				t.Fatalf("failure replaced original: %v", err)
+			} else {
+				if sha256.Sum256(read(path)) != original {
+					t.Fatalf("failure changed original: %v", err)
+				}
+				if fault == "missing" || fault == "damaged" || fault == "exit2" {
+					if err == nil {
+						t.Fatal("broken backing should not be handed to the launcher")
+					}
+				} else {
+					if err != nil {
+						t.Fatalf("fallback should not block launch: %v", err)
+					}
+					after, err := m.Info(ctx, i)
+					if err != nil {
+						t.Fatal(err)
+					}
+					state := after.DataGrowth
+					if state == nil || state.State != "pending" || state.TargetGB != 32 || state.ActualBytes != 16<<30 ||
+						state.Advice == "" || strings.Contains(state.Advice, "整理") {
+						t.Fatalf("pending grow status: %+v", state)
+					}
+					if fault == "internal" && !strings.Contains(state.Advice, "内部快照") ||
+						fault == "space" && !strings.Contains(state.Advice, "宿主空间") {
+						t.Fatalf("wrong pending reason: %s", state.Advice)
+					}
+				}
 			}
 			if _, err := os.Lstat(scratch); !os.IsNotExist(err) {
 				t.Fatalf("scratch remained: %v", err)
 			}
-			if fault != "missing" && string(read(backing)) != "original raw" {
+			if fault != "missing" && sha256.Sum256(read(backing)) != rawHash {
 				t.Fatal("raw disk touched")
 			}
 		})
 	}
 }
 
+func TestE12SetPreflight(t *testing.T) {
+	for _, fault := range []string{"space", "internal", "exfat", "grow"} {
+		t.Run(fault, func(t *testing.T) {
+			m, i, log := nextDiskManager(t)
+			spec, _ := engine.For(engine.Next)
+			in, err := avd.Get(m.Root, i)
+			if err != nil {
+				t.Fatal(err)
+			}
+			in.Config.Set("image.sysdir.1", spec.ImageSysdir)
+			in.Config.Set("disk.dataPartition.size", "16G")
+			cfgPath := avd.ConfigPath(m.Root, i)
+			if err := avd.WriteIni(cfgPath, in.Config); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(in.Dir, spec.DataDiskOverlay())
+			backing := filepath.Join(in.Dir, spec.DataDiskBacking())
+			e12Fixture(t, path, backing)
+			req, err := json.Marshal(nextDiskFakeRequest{Log: log, CompactCase: fault})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(os.Getenv(nextDiskFakeEnv), req, 0600); err != nil {
+				t.Fatal(err)
+			}
+			withVar(t, &volumeFileSystem, func(string) (string, error) {
+				if fault == "exfat" {
+					return "exFAT", nil
+				}
+				return "NTFS", nil
+			})
+			withVar(t, &hostDiskFree, func(string) (uint64, error) {
+				if fault == "space" {
+					return 1, nil
+				}
+				return 500 << 30, nil
+			})
+			read := func(p string) []byte {
+				t.Helper()
+				b, e := os.ReadFile(p)
+				if e != nil {
+					t.Fatal(e)
+				}
+				return b
+			}
+			cfg, meta, layer, raw := read(cfgPath), read(m.Root.MetadataPath()), sha256.Sum256(read(path)), sha256.Sum256(read(backing))
+			gb := 32
+			for _, update := range []UpdateRequest{{DataPartitionGB: &gb}, {DataDiskAuto: true}} {
+				_, err := m.Update(t.Context(), i, update)
+				if fault == "grow" {
+					if err != nil {
+						t.Fatal(err)
+					}
+					continue
+				}
+				if err == nil || strings.Contains(err.Error(), "整理") || !bytes.Equal(cfg, read(cfgPath)) || !bytes.Equal(meta, read(m.Root.MetadataPath())) {
+					t.Fatalf("bad rejection or settings written: %v", err)
+				}
+			}
+			if sha256.Sum256(read(path)) != layer || sha256.Sum256(read(backing)) != raw {
+				t.Fatal("set touched a disk")
+			}
+			if _, err := os.Stat(filepath.Join(in.Dir, "userdata.cmp")); !os.IsNotExist(err) {
+				t.Fatal("set left a staged file")
+			}
+			if fault == "grow" {
+				// Cancel a pending target without shrinking the actual disk.
+				gb = 16
+				if _, err := m.Update(t.Context(), i, UpdateRequest{DataPartitionGB: &gb}); err != nil || configuredGB(t, m, i) != gb {
+					t.Fatalf("cannot clear pending target: %v", err)
+				}
+			}
+		})
+	}
+}
+
 func TestE12MountedData(t *testing.T) {
-	for _, mode := range []string{"grow", "already", "refused", "partial", "changed", "invalid"} {
+	for _, mode := range []string{"grow", "already", "refused", "partial", "changed", "invalid", "pending"} {
 		t.Run(mode, func(t *testing.T) {
 			// Client.Shell checks that the private server exists even when
 			// Exec is replaced. Use the test binary's loopback stub.
@@ -162,6 +308,9 @@ func TestE12MountedData(t *testing.T) {
 			m := New(r, nil)
 			n := 32
 			in := nextBootInstance(t, m, CreateRequest{DataPartitionGB: &n})
+			if mode == "pending" {
+				writeQcow2TestImage(t, filepath.Join(in.Dir, "userdata.img.qcow2"), 16<<30, 16)
+			}
 			reads, resizes := 0, 0
 			m.ADB.Exec = func(_ context.Context, args []string, out, _ io.Writer) int {
 				cmd := args[len(args)-1]
@@ -190,7 +339,12 @@ func TestE12MountedData(t *testing.T) {
 				if mode == "invalid" {
 					blocks = 64 << 18
 				}
-				fmt.Fprintf(out, "dev: %s\ndevice: 34359738368\nBlock count: %d\nBlock size: 4096\nstatfs: 4096 %d 800000\n", dev, blocks, blocks)
+				device := int64(32 << 30)
+				if mode == "pending" {
+					device = 16 << 30
+					blocks = 15 << 18
+				}
+				fmt.Fprintf(out, "dev: %s\ndevice: %d\nBlock count: %d\nBlock size: 4096\nstatfs: 4096 %d 800000\n", dev, device, blocks, blocks)
 				if mode == "refused" {
 					return 1
 				}
@@ -199,8 +353,16 @@ func TestE12MountedData(t *testing.T) {
 			m.checkDataSpace(t.Context(), in.Index)
 			rec, ok := readDataSpace(m.Root.InstanceMeta(in.Index))
 			wantResize := mode == "grow" || mode == "partial" || mode == "changed"
-			wantRecord := mode == "grow" || mode == "partial" || mode == "already"
-			if reads != 1+resizes || resizes > 1 || (resizes == 1) != wantResize || ok != wantRecord || ok && (rec.SizeGB != 32 || rec.FSBehind != (mode == "partial") || mode != "partial" && rec.TotalBytes != 32<<30) {
+			wantRecord := mode == "grow" || mode == "partial" || mode == "already" || mode == "pending"
+			wantSize, wantTotal := 32, int64(32<<30)
+			if mode == "partial" {
+				wantTotal = 16 << 30
+			}
+			if mode == "pending" {
+				wantSize, wantTotal = 16, 15<<30
+			}
+			if reads != 1+resizes || resizes > 1 || (resizes == 1) != wantResize || ok != wantRecord ||
+				ok && (rec.SizeGB != wantSize || rec.FSBehind != (mode == "partial") || rec.TotalBytes != wantTotal) {
 				t.Fatalf("reads=%d resize=%d record=%+v ok=%v", reads, resizes, rec, ok)
 			}
 			// A live import may not spend the configured 32 GB when df did not confirm it.

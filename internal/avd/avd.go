@@ -431,6 +431,15 @@ func DataDiskAutoMeta(meta *jsonord.Obj) bool {
 	return s != DataDiskManual
 }
 
+// AutoDataTarget is the configured target for auto, which never lowers a
+// valid larger requested size.
+func AutoDataTarget(current int, ok bool) int {
+	if ok && current > AutoDataPartitionGB && current <= MaxDataPartitionGB {
+		return current
+	}
+	return AutoDataPartitionGB
+}
+
 // DPIMeta is the density set for the instance with metadata meta (DPIKey), 0 when none is: the resolution's own.
 func DPIMeta(meta *jsonord.Obj) int {
 	if n, ok := meta.Get(DPIKey).Int(); ok && slices.Contains(DPIChoices, int(n)) {
@@ -1075,7 +1084,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 			opt.Regional.Set(meta)
 		}
 		mode := DataDiskAuto
-		if opt.DataDiskManual {
+		if opt.DataDiskManual || spec.Kind == engine.Next && nextImageTag(cfg) != "google_apis_playstore" {
 			mode = DataDiskManual
 		}
 		meta.Set(DataDiskModeKey, jsonord.NewString(mode))
@@ -1266,6 +1275,10 @@ type UpdateOptions struct {
 	// DataDiskAuto makes the data disk automatic (dataDiskMode auto) and raises it to AutoDataPartitionGB unless it is
 	// larger already. Not together with DataPartitionGB.
 	DataDiskAuto bool
+	// DataDiskExistingGB is the ceil of a verified Next qcow2 capacity. The
+	// manager supplies it only with the instance stopped and start lock held.
+	// It permits reducing a failed *requested* target, never the existing disk.
+	DataDiskExistingGB int
 	// Sound sets the instance's sound mode from its next boot (ModAVD/ModAVD#373): instances.<i>.sound (SoundKey) and
 	// config.ini's hw.audioInput / hw.audioOutput as a windowed boot has them (SoundConfig; each boot writes its own,
 	// ApplySound).
@@ -1359,9 +1372,9 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		dataArg = opt.DataPartitionGB
 	}
 	if opt.DataDiskAuto {
-		auto := AutoDataPartitionGB
-		if currentOK && currentData > auto && currentData <= MaxDataPartitionGB {
-			auto = currentData // larger already: kept
+		auto := AutoDataTarget(currentData, currentOK)
+		if in.Engine == engine.Next {
+			auto = max(auto, opt.DataDiskExistingGB)
 		}
 		dataArg = &auto
 	}
@@ -1370,9 +1383,13 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		return nil, err
 	}
 	// The image can only grow: the emulator never shrinks it, and a file system cannot be shrunk online.
-	if opt.DataPartitionGB != nil && currentOK && data < currentData {
+	floor, floorOK := currentData, currentOK
+	if in.Engine == engine.Next && opt.DataDiskExistingGB > 0 {
+		floor, floorOK = opt.DataDiskExistingGB, true
+	}
+	if opt.DataPartitionGB != nil && floorOK && data < floor {
 		return nil, errs.Newf(errs.InvalidArgument, "数据盘上限只能改大：实例 %d 现在是 %d GB，不能改成 %d GB", i,
-			currentData, data)
+			floor, data)
 	}
 	if _, err := r.ReadMetadata(); err != nil {
 		return nil, err

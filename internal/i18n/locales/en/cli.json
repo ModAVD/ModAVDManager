@@ -381,6 +381,7 @@
   "数据盘 %v GB（下次开机扩大）": "Data disk %v GB (grows at the next start)",
   "数据盘 自动扩盘（%v GB，下次开机生效）": "Data disk automatic size (%v GB, takes effect at the next start)",
   "数据盘两种：--data-gb auto 自动扩盘（默认），一开始就是 256 GB，磁盘镜像按实际写入增长，宿主盘只为写进去的数据付空间（比 64 GB 多占约 1 GB 的文件系统结构）；--data-gb N 指定 16–512 GB，不自动扩，快满时提醒。": "Two kinds of data disk: --data-gb auto is automatic size (default), starting at 256 GB, the disk image grows with what is actually written, and the host disk pays only for the data written (about 1 GB more of file system structures than 64 GB); --data-gb N is a fixed size of 16-512 GB, does not grow automatically, and warns when nearly full.",
+  "数据盘扩容": "Data disk expansion",
   "数据盘提示": "Data disk notice",
   "数据盘逻辑大小": "Data disk logical size",
   "数据盘：%s\n": "Data disk: %s\n",

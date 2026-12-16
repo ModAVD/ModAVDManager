@@ -107,6 +107,13 @@ func (m *Manager) growData(ctx context.Context, i int) (dataSize, bool, bool) {
 		m.Log.Warnf("实例 %d 读不到数据盘大小，没检查要不要扩: %s", i, orText(tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code)))
 		return dataSize{}, false, false
 	}
+	if next {
+		// If the host deferred the requested growth, leave the original
+		// guest filesystem alone too. The statfs reading is still useful.
+		if hdr, ok := nextDiskHeader(in); ok && nextGrowthStatus(in, nil, false, hdr.VirtualSize) != nil {
+			return before, true, false
+		}
+	}
 	if before.Device-before.FSSize < dataGrowMin {
 		return before, true, false
 	}

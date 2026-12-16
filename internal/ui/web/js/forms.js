@@ -442,8 +442,10 @@ export function openSettings(i, field) {
   const diskEditable = !caps || caps.disk?.grow;
   const diskAuto0 = cfg.data_disk_mode !== 'manual';
   const diskGB0 = cfg.data_partition_gb || 16;
-  // the size can only grow
-  const disk = diskField('s', cfg.data_disk_mode, diskGB0, Math.max(16, diskGB0));
+  // A deferred target may be lowered to the actual size, never below it.
+  const actualBytes = inst0.data_growth?.actual_bytes;
+  const diskFloor = actualBytes > 0 ? Math.ceil(actualBytes / (2 ** 30)) : diskGB0;
+  const disk = diskField('s', cfg.data_disk_mode, diskGB0, Math.max(16, diskFloor));
   if (!diskEditable) for (const row of disk.rows) row.hidden = true;
   const performance = performanceFields('s', cfg, caps?.memory_choices?.length ? caps.memory_choices : MEM);
   const display = displayFields('s', cfg);
@@ -715,6 +717,7 @@ function infoRows(inst, diskAction, diskRows = []) {
     [t('端口'), t('控制台 {console} · adb {adb} · gRPC {grpc}', { console: p.console, adb: p.adb, grpc: p.grpc })],
     [t('数据盘'), cfg.data_disk_mode === 'manual' ? t('{gb} GB（指定大小）', { gb: cfg.data_partition_gb }) : t('自动扩盘（{gb} GB）', { gb: cfg.data_partition_gb }),
       inst.data_space && inst.data_space.host_bytes >= 0 ? t('电脑上实际占 {size}', { size: fmtBytes(inst.data_space.host_bytes) }) : '', diskAction],
+    ...(inst.data_growth ? [[t('数据盘扩容'), inst.data_growth.message, inst.data_growth.advice || '']] : []),
     ...diskRows,
     [t('显示'), cfg.width ? `${cfg.width}×${cfg.height} · ${cfg.dpi} dpi` : '—'],
     ...(gpuMode ? [[t('渲染方式'), gpuMode]] : []),

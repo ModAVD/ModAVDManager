@@ -403,6 +403,16 @@ func TestBuildCreateRequestDataDisk(t *testing.T) {
 	}
 }
 
+func TestE12StatusPendingGrowth(t *testing.T) {
+	var b strings.Builder
+	d := &emu.DataGrowth{State: "pending", ActualBytes: 16 << 30, TargetGB: 32, Message: "数据盘待扩容：当前 16.0 GB，目标 32 GB", Advice: "空间不足"}
+	s := statusOf(&emu.InstanceInfo{Index: 6, Status: emu.StatusOnline, DataGrowth: d})
+	formatStatus(&b, s)
+	if s.DataGrowth != d || !strings.Contains(b.String(), d.Message) || !strings.Contains(b.String(), d.Advice) {
+		t.Fatalf("lost pending data disk growth: %+v, %q", s.DataGrowth, b.String())
+	}
+}
+
 func TestFormatDataSpace(t *testing.T) {
 	var b strings.Builder
 	formatStatus(&b, &StatusResult{Index: 3, Status: emu.StatusOffline, DataSpace: emu.DataSpace{State: "low",

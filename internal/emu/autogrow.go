@@ -161,7 +161,11 @@ func (m *Manager) recordDataSpace(i int, size dataSize, behind bool) {
 	}
 	rec := dataSpaceRecord{FreeBytes: size.FreeBytes, TotalBytes: size.TotalBytes, FSBehind: behind, At: time.Now().Unix()}
 	if in, err := avd.Get(m.Root, i); err == nil {
-		if gb, ok := in.DataPartitionGB(); ok && size.Device >= int64(gb)<<30-dataSizeSlack {
+		gb, ok := in.DataPartitionGB()
+		if hdr, hostOK := nextDiskHeader(in); hostOK {
+			gb, ok = int(hdr.VirtualSize>>30), true
+		}
+		if ok && size.Device >= int64(gb)<<30-dataSizeSlack {
 			rec.SizeGB = gb
 		}
 	}

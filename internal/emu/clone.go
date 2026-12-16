@@ -85,7 +85,7 @@ var (
 )
 
 // cloneMetaDrop are the keys of instances.<i> that belong to the source alone.
-var cloneMetaDrop = []string{"creationState", "creationError", "creationLog", "diagnostics", "diagnosticsSince",
+var cloneMetaDrop = []string{"creationState", "creationError", "creationLog", "diagnostics", "diagnosticsSince", nextGrowthKey,
 	bosskey.MetaKey}
 
 // cloneFile is one file of the copy: rel inside the instance directory, size in bytes (the logical length), alloc

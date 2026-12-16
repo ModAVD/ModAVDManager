@@ -565,7 +565,7 @@ func humanOf[T any](f func(io.Writer, *T)) func(io.Writer, any) {
 
 // ---- results defined by the CLI ----------------------------------------------------------------------------------
 
-// StatusResult is the `status` subset of emu.InstanceInfo (same JSON names, every field always present like there).
+// StatusResult is the `status` subset of emu.InstanceInfo (same JSON names and optional growth state).
 type StatusResult struct {
 	Index         int        `json:"index"`
 	Name          string     `json:"name"`
@@ -590,7 +590,8 @@ type StatusResult struct {
 	AdbAddress string    `json:"adb_address"`
 	Ports      emu.Ports `json:"ports"`
 	// DataSpace: emu.InstanceInfo.DataSpace (the data disk on the host, /data's free space after the last boot)
-	DataSpace emu.DataSpace `json:"data_space"`
+	DataSpace  emu.DataSpace   `json:"data_space"`
+	DataGrowth *emu.DataGrowth `json:"data_growth,omitempty"`
 }
 
 // ErrorInfo is an error in JSON: the envelope's "error" and each stop --all failure.
@@ -924,7 +925,8 @@ func statusOf(in *emu.InstanceInfo) *StatusResult {
 	return &StatusResult{Index: in.Index, Name: in.Name, Status: in.Status, Running: in.Running, Booted: in.Booted, Window: in.Window,
 		Busy: in.Busy, PID: in.PID, Creation: in.Creation, CreationError: in.CreationError, CreationLog: in.CreationLog,
 		CreationProgress: in.CreationProgress, SetupStep: in.SetupStep, SetupProgress: in.SetupProgress,
-		SetupUnfinished: in.SetupUnfinished, Serial: in.Serial, AdbAddress: in.AdbAddress, Ports: in.Ports, DataSpace: in.DataSpace}
+		SetupUnfinished: in.SetupUnfinished, Serial: in.Serial, AdbAddress: in.AdbAddress, Ports: in.Ports, DataSpace: in.DataSpace,
+		DataGrowth: in.DataGrowth}
 }
 
 // ---- run functions -----------------------------------------------------------------------------------------------

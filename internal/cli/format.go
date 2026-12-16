@@ -296,6 +296,9 @@ func formatInfo(w io.Writer, in *emu.InstanceInfo) {
 	if in.DataSpace.Message != "" {
 		kv("数据盘提示", dataSpaceNote(in.DataSpace))
 	}
+	if in.DataGrowth != nil {
+		kv("数据盘扩容", dataGrowthNote(in.DataGrowth))
+	}
 	if cfg.Width > 0 && cfg.Height > 0 {
 		kv("显示", fmt.Sprintf("%dx%d，%d dpi", cfg.Width, cfg.Height, cfg.DPI))
 	}
@@ -404,6 +407,16 @@ func formatStatus(w io.Writer, s *StatusResult) {
 	if s.DataSpace.Message != "" {
 		fmt.Fprintf(w, "数据盘：%s\n", dataSpaceNote(s.DataSpace))
 	}
+	if s.DataGrowth != nil {
+		fmt.Fprintf(w, "数据盘：%s\n", dataGrowthNote(s.DataGrowth))
+	}
+}
+
+func dataGrowthNote(d *emu.DataGrowth) string {
+	if d.Advice == "" {
+		return d.Message
+	}
+	return d.Message + "；" + d.Advice
 }
 
 // dataDiskText is the data disk's mode and size: "自动扩盘（256 GB）" / "64 GB（指定大小）".

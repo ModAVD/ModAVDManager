@@ -296,17 +296,20 @@ function updateCard(c, inst) {
   // itself (gpu_mode) is not a driver problem, so it does not say the driver is unusable; a record made with another
   // setting (renderer_stale) says nothing about the driver either (ModAVD/ModAVD#612).
   const ds = inst.data_space;
+  const dg = inst.data_growth;
+  const growthLabel = dg?.message || '';
+  const growNote = dg ? (dg.advice ? dg.message + comma() + dg.advice : dg.message) : '';
   const stale = inst.engine === 'next' && inst.renderer_stale;
   const warnings = [inst.software_renderer && !stale && (softwareSetting(inst) ? t('软件渲染：游戏会卡') : t('软件渲染：显卡驱动不可用，游戏会卡')),
-    ds && ds.message && (ds.advice ? ds.message + comma() + ds.advice : ds.message)];
+    ds && ds.message && (ds.advice ? ds.message + comma() + ds.advice : ds.message), growNote];
   c.title.title = [ownTitle(inst) && name, diag, ...warnings].filter(Boolean).join('\n');
   const headless = inst.running && inst.window === false && v.key !== 'creating';
   c.hmark.hidden = !headless;
-  c.sub.hidden = !diag;
-  setText(c.sub, diag);
+  c.sub.hidden = !diag && !growthLabel;
+  setText(c.sub, [diag, growthLabel].filter(Boolean).join(comma()));
   setText(c.cfg, cfgText(inst.config, inst.data_space));
   const cfgFull = cfgText(inst.config, inst.data_space, true);
-  attr(c.cfg, 'title', cfgFull);
+  attr(c.cfg, 'title', [cfgFull, growNote].filter(Boolean).join('\n'));
   setText(c.cfgFull, cfgFull);
 
   let [pt, tone] = PILL[v.key];
@@ -366,7 +369,7 @@ function updateCard(c, inst) {
   setText(c.phText, v.key === 'error' ? t('开机失败') : v.key === 'createfail' ? t('新建失败') : live ? t('正在取画面…') : t('未开机'));
   if (busy) {
     const p = v.job && v.job.progress;
-    const msg = (p && stripInst(p.message)) || (store ? store[1] : v.key === 'stopping' ? t('正在关机…') : v.key === 'creating' ? t('正在新建：后台开机做初始化…') : v.kind === 'import-game' ? t('正在导入游戏…') : v.kind === 'install' ? t('正在安装 APK…')
+    const msg = (dg?.state === 'growing' && v.key === 'starting' && dg.message) || (p && stripInst(p.message)) || (store ? store[1] : v.key === 'stopping' ? t('正在关机…') : v.key === 'creating' ? t('正在新建：后台开机做初始化…') : v.kind === 'import-game' ? t('正在导入游戏…') : v.kind === 'install' ? t('正在安装 APK…')
       : v.kind === 'disk-compact' ? t('正在整理磁盘…') : v.kind === 'clone' ? t('正在复制实例…') : t('正在开机…'));
     setText(c.progMsg, msg);
     setText(c.lmsg, msg);

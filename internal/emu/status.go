@@ -193,6 +193,7 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 		caps := engineCaps(in.Engine)
 		if in.Engine == engine.Next {
 			caps.PlayStore = false
+			caps.Disk.Grow = caps.Disk.Grow && in.NextPlay()
 		}
 		if in.LegacyNext() {
 			caps.Boot, caps.Resume = false, false
@@ -302,7 +303,7 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	cfg.Orientation = in.Orientation()
 	info.Regional = regionalConfig(meta)
 	cfg.DataDiskMode = avd.DataDiskManual
-	if avd.DataDiskAutoMeta(meta) {
+	if avd.DataDiskAutoMeta(meta) && (in.Engine != engine.Next || in.NextPlay()) {
 		cfg.DataDiskMode = avd.DataDiskAuto
 	}
 	cfg.Sound = avd.SoundModeMeta(meta)
@@ -340,7 +341,12 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	if n, err := hostDiskFree(in.Dir); err == nil {
 		hostFree = int64(min(n, uint64(1)<<62))
 	}
-	info.DataSpace = dataSpaceInfo(i, meta, cfg.DataPartitionGB, hostFree)
+	currentDiskGB := cfg.DataPartitionGB
+	if hdr, ok := nextDiskHeader(in); ok {
+		currentDiskGB = int(hdr.VirtualSize >> 30)
+		info.DataGrowth = nextGrowthStatus(in, meta, startHeld, hdr.VirtualSize)
+	}
+	info.DataSpace = dataSpaceInfo(i, meta, currentDiskGB, hostFree)
 	info.DataSpace.HostBytes = hostDataBytes(in.Dir, in.Engine)
 	info.Bridge = m.bridgeState(ctx, i, in.Config, info.Booted, info.Initialized)
 	info.BridgeRecovery = info.Bridge != bridgeStateOff && info.Busy == "" && m.bridgeRecoveryPending(i) && !m.installerXPending(i)
