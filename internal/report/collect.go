@@ -65,7 +65,7 @@ type CollectOptions struct {
 	KeepStage  bool   // keep the stage directory
 	NoExplorer bool   // do not open Explorer on the zip (tests, automation)
 	Instances  []int  // nil collects every instance; an empty list collects only shared information
-	// BugReport also takes a full system bug report of every running instance (adb bugreport: slow, tens of MB,
+	// BugReport adds a full report for each selected running instance (Windows only; slow, tens of MB,
 	// no root needed). Off by default.
 	BugReport bool
 	// Progress gets the lines the script prints while it works ("正在收集：…").
@@ -99,11 +99,25 @@ type CollectResult struct {
 	PrivacyNote string   `json:"privacy_note"`
 }
 
+// CheckBugReport is shared by the manager's preflight and Collect. The native
+// macOS collector supports ordinary reports but does not run adb bugreport.
+func CheckBugReport(p root.Platform) error {
+	if !p.Windows() {
+		return errs.New(errs.Unsupported, "附带完整系统报告目前只支持 Windows")
+	}
+	return nil
+}
+
 // Collect is collect-info.ps1: collects into a stage directory, writes summary.txt, zips the stage into OutDir and
 // opens Explorer on the zip. Read-only apart from the stage directory (its own, removed afterwards) and the zip.
 func Collect(ctx context.Context, r *root.Root, opt CollectOptions) (*CollectResult, error) {
 	if !reportsAvailable {
 		return nil, errs.New(errs.Unsupported, "收集问题信息目前只支持 Windows 和 Apple Silicon macOS")
+	}
+	if opt.BugReport {
+		if err := CheckBugReport(root.CurrentPlatform()); err != nil {
+			return nil, err
+		}
 	}
 	for _, i := range opt.Instances {
 		if !root.ValidIndex(i) {
@@ -2931,7 +2945,13 @@ func (c *collector) liveCommand(liveDir, name, serial, tag, kind string, args []
 			return nil // the identity gate stopped the read and said so
 		}
 		if known && !hasRoot {
-			c.L(fmt.Sprintf("  这台实例没有 root，跳过 %s", tag))
+			if tag == "dmesg" {
+				// the engine's own log on the host keeps the guest kernel output (e2fsck at boot, init's
+				// unmounts), so the skipped dmesg is not the only kernel view in the package.
+				c.L("  这台实例没有 root，跳过 dmesg；内核输出在模拟器日志里")
+			} else {
+				c.L(fmt.Sprintf("  这台实例没有 root，跳过 %s", tag))
+			}
 			return nil
 		}
 	}

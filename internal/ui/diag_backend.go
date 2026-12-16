@@ -17,14 +17,15 @@ type realDiagBackend struct {
 }
 
 var (
-	diagComponents = func(r *root.Root) []emu.ComponentStatus { return emu.ComponentStatuses(r.Components()) }
-	diagLicense    = components.License
-	diagFetch      = components.Fetch
-	diagImport     = components.ImportPlayStore
-	diagImportKSU  = components.ImportKernelSU
-	diagFetchKSU   = components.FetchKernelSU
-	diagCollect    = report.Collect
-	diagConfig     = report.BuildConfig
+	diagComponents     = func(r *root.Root) []emu.ComponentStatus { return emu.ComponentStatuses(r.Components()) }
+	diagLicense        = components.License
+	diagFetch          = components.Fetch
+	diagImport         = components.ImportPlayStore
+	diagImportKSU      = components.ImportKernelSU
+	diagFetchKSU       = components.FetchKernelSU
+	diagCollect        = report.Collect
+	diagCheckBugReport = func() error { return report.CheckBugReport(root.CurrentPlatform()) }
+	diagConfig         = report.BuildConfig
 )
 
 func newRealDiagBackend(r *root.Root, log *logx.Logger) diagBackend {
@@ -109,6 +110,7 @@ func (b *realDiagBackend) ImportKernelSU(ctx context.Context, files []components
 func (b *realDiagBackend) Collect(ctx context.Context, opt DiagCollectOptions, progress func(DiagProgress)) (*DiagCollectResult, error) {
 	res, err := diagCollect(ctx, b.r, report.CollectOptions{
 		Instances: opt.Instances, OutDir: opt.OutDir, StageDir: opt.StageDir, KeepStage: opt.KeepStage, NoExplorer: true,
+		BugReport: opt.BugReport,
 		Progress: func(msg string) {
 			if progress != nil {
 				progress(DiagProgress{Stage: "collect", Message: msg})

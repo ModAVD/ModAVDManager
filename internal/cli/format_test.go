@@ -190,7 +190,7 @@ func TestFormatInfo(t *testing.T) {
 	in.Title = "星铁"
 	in.Status, in.PID, in.StartedAt, in.Busy = emu.StatusOnline, 1234, "2026-10-28T15:04:05+01:00", "stopping"
 	in.Screencap = emu.Screencap{Shm: "SHM_videmulator20030", ShmReady: true}
-	in.Renderer, in.SoftwareRenderer = "SwiftShader", true
+	in.Renderer, in.SoftwareRenderer, in.GpuMode = "SwiftShader", true, "host"
 	var buf bytes.Buffer
 	formatInfo(&buf, &in)
 	out := buf.String()
@@ -200,7 +200,7 @@ func TestFormatInfo(t *testing.T) {
 		"adb 地址：127.0.0.1:20031\n", "序列号：emulator-20030（私有 adb server 上）\n",
 		"端口：控制台 20030，adb 20031，gRPC 20032\n", "截图共享内存：SHM_videmulator20030（已就绪）\n",
 		"内存：6 GB\n", "核数：6\n", "帧率：60\n", "数据盘：64 GB（指定大小），宿主占用 0.0 GB\n", "显示：1280x720，240 dpi\n",
-		"首次初始化：还没做", "渲染器：SwiftShader 软件渲染", `路径：D:\r\avd\mas_3.avd`,
+		"首次初始化：还没做", "渲染方式：硬件（host）\n", "渲染器：SwiftShader 显卡驱动有问题，退回了软件渲染\n", `路径：D:\r\avd\mas_3.avd`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("info lacks %q:\n%s", want, out)
@@ -208,6 +208,41 @@ func TestFormatInfo(t *testing.T) {
 	}
 	if strings.Contains(out, "桌面") {
 		t.Error("empty launcher printed")
+	}
+}
+
+// TestFormatInfoRenderer (ModAVD/ModAVD#612): the render setting (config.ini hw.gpu.mode) and the renderer the
+// last detection found are said apart; a software renderer the setting did not ask for says the driver sent it
+// back, and one the setting chose itself does not.
+func TestFormatInfoRenderer(t *testing.T) {
+	const lavapipe = "GLES: Google (Google Inc.), Android Emulator OpenGL ES Translator (lavapipe (Mesa 24.2)), OpenGL ES 3.2"
+	const nvidia = "GLES: Google (NVIDIA Corporation), Android Emulator OpenGL ES Translator (NVIDIA GeForce RTX 4080/PCIe/SSE2), OpenGL ES 3.0"
+	for _, tc := range []struct {
+		name                                     string
+		mode, renderer                           string
+		software, stale                          bool
+		wantMode, wantRenderer, lackFallbackNote string
+	}{
+		{"hardware chosen, software came up", "host", lavapipe, true, false, "渲染方式：硬件（host）\n", "渲染器：" + lavapipe + " 显卡驱动有问题，退回了软件渲染\n", ""},
+		{"software chosen", "software", lavapipe, true, false, "渲染方式：软件（software）\n", "渲染器：" + lavapipe + "\n", "显卡驱动有问题"},
+		{"hardware works", "host", nvidia, false, false, "渲染方式：硬件（host）\n", "渲染器：" + nvidia + "\n", "退回"},
+		{"setting changed since the detection", "software", lavapipe, true, true, "渲染方式：软件（software）\n", "渲染器：" + lavapipe + "（上次检测的结果，下次开机会重新检测）\n", "显卡驱动有问题"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := sampleInstance(3)
+			in.GpuMode, in.Renderer, in.SoftwareRenderer, in.RendererStale = tc.mode, tc.renderer, tc.software, tc.stale
+			var buf bytes.Buffer
+			formatInfo(&buf, &in)
+			out := buf.String()
+			for _, want := range []string{tc.wantMode, tc.wantRenderer} {
+				if !strings.Contains(out, want) {
+					t.Errorf("info lacks %q:\n%s", want, out)
+				}
+			}
+			if tc.lackFallbackNote != "" && strings.Contains(out, tc.lackFallbackNote) {
+				t.Errorf("info has %q:\n%s", tc.lackFallbackNote, out)
+			}
+		})
 	}
 }
 

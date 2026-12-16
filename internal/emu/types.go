@@ -153,8 +153,17 @@ type InstanceInfo struct {
 	Initialized bool           `json:"initialized"` // first-boot setup done (mas-avd.json instances.<i>.initialized)
 	Launcher    string         `json:"launcher"`
 	Renderer    string         `json:"renderer"`
-	// SoftwareRenderer: the first boot found SwiftShader (no usable GPU driver).
-	SoftwareRenderer bool   `json:"software_renderer"`
+	// SoftwareRenderer: the renderer detection found a software implementation (SwiftShader, lavapipe / llvmpipe).
+	// Whether the setting asked for it or a driver problem caused it is GpuMode's to say (ModAVD/ModAVD#612).
+	SoftwareRenderer bool `json:"software_renderer"`
+	// GpuMode is config.ini's hw.gpu.mode as this query read it: the render setting the instance starts with
+	// ("host" hardware rendering, "software" software rendering); "" when config.ini has no such key.
+	GpuMode string `json:"gpu_mode"`
+	// RendererStale: Renderer is the last detection, made with another render setting than GpuMode has now (the user
+	// changed it, or the re-detection after a boot gave no renderer). It may not describe this boot, so it is never
+	// reported as the driver having sent the guest back to software; the next launched boot reads it again
+	// (ModAVD/ModAVD#612). Omitted when false.
+	RendererStale    bool   `json:"renderer_stale,omitempty"`
 	Diagnostics      bool   `json:"diagnostics"`
 	DiagnosticsSince string `json:"diagnostics_since,omitempty"`
 	// BossKey is the instance's boss key as the manager uses it ("Ctrl+Alt+Shift+1"; instances.<i>.bossKey, or the

@@ -336,8 +336,8 @@ func next() Spec {
 		LowRAMBelow:     4096,
 		Window:          WindowManager,
 		Screenshot:      ScreenshotSharedMemory,
-		// The engine owns disk sizing. Growth and the download disk stay off.
-		Disk:     DiskOps{Info: true, Compact: true, Trim: true, Prefetch: true},
+		// The engine owns disk sizing. Growth stays off.
+		Disk:     DiskOps{Info: true, Compact: true, Trim: true, DownloadDisk: true, Prefetch: true},
 		Features: Features{Clone: true, PlayStore: true},
 	}
 }

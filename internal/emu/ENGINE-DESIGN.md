@@ -9,7 +9,7 @@
 1. 引擎类型是**实例属性**，记在 `mas-avd.json` 的 `instances.<i>.engine`；没有这个键就是经典引擎。
 2. `root.Platform` 收缩成**宿主属性**（adb 名、包后缀、镜像 OS/架构、Windows/macOS 判定）。可执行文件名、qemu 名、镜像目录、目标 API、客体 ABI 这些「其实是引擎的」字段挪到新的 `engine.Spec`。
 3. 经典引擎的启动参数、`config.ini`、`mas_<i>.ini`、`mas-avd.json` 写入保持逐字节不变。做法是**分派器调用原来的函数**，不重写经典分支；再用金样测试锁住。
-4. 新引擎在 Windows 上直接开放，使用 Google Play 正式版镜像和随包的 KernelSU，支持复制、数据盘信息、整理、回收和预读。扩盘、下载盘和执行桥仍不可用。0.51 预览版的 Google APIs 实例不能开机。
+4. 新引擎在 Windows 上直接开放，使用 Google Play 正式版镜像和随包的 KernelSU，支持复制、数据盘信息、整理、回收、下载盘和预读。扩盘和执行桥仍不可用。0.51 预览版的 Google APIs 实例不能开机。
 5. 两套引擎都在整包里，新引擎放在 `sdk\emulator\engine-next\`（已定；组包时上机核一次能不能从那里起，不行就改兄弟目录）。
 6. 截图**已定**：在新引擎里实现和经典同名、同格式的共享内存（ModAVD/ModAVD#576 的 A8），随包的截图库不改。所以新引擎的 `Screenshot` 也是 `shm`，管理器这边读共享内存的调用点不用按引擎分。A8 做完之前，新类型的截图就是暂时不可用，不另做 adb 的退路。
 
@@ -348,7 +348,8 @@ func opsFor(k engine.Kind) engineOps
 | 截图共享内存（`shot`） | 不做（等上机验证） | 新引擎的共享内存（A8，§7.6）还没做。 |
 | 数据盘预读与启动预读（`startDataPrefetch`、`setupLaunchPrefetch`） | 做 | E11 支持宿主预读覆盖层和开机后在客体回放。 |
 | 自动回收（`autoTrim`） | 按期触发 | 接管已运行实例、首次设置、新建过程中的各次开机、关闭 KernelSU 或等待模块重启时都跳过。Android 17 的回收效果待上机核对。 |
-| 数据盘扩容与下载盘（`checkDataSpace`、`setupDownloadDisk`） | 不做 | 新引擎仍不支持。 |
+| 数据盘扩容（`checkDataSpace`） | 不做 | 新引擎仍不支持。 |
+| 下载盘（`setupDownloadDisk`） | 做 | E10：客体脚本在 API 37 镜像上不用改，loop 盘、overlayfs、`su 0` 都能用（12-16 上机）。 |
 | 客体回写、气球、cpuinfo、持久设置、未知应用安装、网络（`setupGuestWriteback`、`setupBalloon`、`cpuinfo`、`setupPersistentSettings`、`allowInstallSourcesScript`、`setupNetwork`） | 不做（等上机验证） | 经典调优，没在新引擎上验证。 |
 | `/sdcard` 等待（`waitSDCard`） | 不做 | 初始化只需要 sync 和关机，不往 /sdcard 写东西。 |
 | 关机前 HOME（`sendHome`）、下载中记录与内核日志（`recordBeforeShutdown`）、下载盘释放 | 不做 | 关机只要 sync 后退出；这些是经典关机流程的附带步骤。 |
@@ -598,7 +599,7 @@ func opsFor(k engine.Kind) engineOps
 ### B10 磁盘工具按类型
 
 - 各入口在打开盘文件或发起客体命令前检查能力。新引擎开放信息、整理、回收和预读。
-- 新引擎拒绝 `set --data-gb` 和磁盘模式更新，跳过自动扩盘和下载盘。
+- 新引擎拒绝 `set --data-gb` 和磁盘模式更新，跳过自动扩盘；下载盘在 E10 开放。
 - 用假 qemu-img 验证盘名和核对顺序，保留不支持的操作不会改盘的测试。
 
 ### B11 客体补丁按镜像选
@@ -747,13 +748,15 @@ func opsFor(k engine.Kind) engineOps
 
 ### 7.10 磁盘工具的范围
 
-新引擎支持 `Info`、`Compact`、`Trim` 和 `Prefetch`。下载盘、扩盘和磁盘模式更新仍关闭。
+新引擎支持 `Info`、`Compact`、`Trim`、`DownloadDisk` 和 `Prefetch`。扩盘和磁盘模式更新仍关闭。
 
 **E1** 按 `Spec.DataDisk` 读取 `userdata.img.qcow2` 的逻辑大小、宿主占用和稀疏属性，单独报告稀疏的 `userdata.img`。命令行的 `DiskInfo` 只在关机且取得启动锁时运行只读的 `qemu-img check`。页面的 `DiskDetails` 只读文件头和宿主属性，不取启动锁，也不运行 `qemu-img`。
 
 **E8、E9** 开放关机整理、开机后手动和自动回收。整理沿用经典引擎的检查和替换流程，新引擎还要求原盘和临时盘都用相对名 `userdata.img`、格式 raw。替换前用 `qemu-img info --backing-chain` 核对临时盘。回收通过 KernelSU 的 `su 0` 按 `/data` 的挂载设备检查 discard，再请求 `sm idle-maint run`，沿用 [trim 的异步契约](TRIM.md)。
 
 **E11** 支持数据盘和启动预读。开机后的启动预读先于自动回收，后者沿用经典的 24 小时间隔。
+
+**E10** 支持下载盘。客体脚本在 API 37 镜像上不用改：loop 盘、overlayfs 和 `su 0` 都能用（12-16 上机，四个视图都挂上）。开机后的下载盘步骤在自动回收之后，不受首次设置跳过回收的影响；没有 root（Play 镜像关了 KernelSU）或这次开机要 KernelSU 重启时不做。
 
 ### 7.11 `Platform` 字段是立即删还是留别名
 

@@ -58,7 +58,8 @@ func TestHumanCollectInfoMatchesScript(t *testing.T) {
 		// and for what it says differently on purpose (report's reworded)
 		want = strings.Replace(want, "魔改AVD问题信息-", "ModAVD-问题信息-", 1)
 		want = strings.Replace(want, "实例配置、AUTO-MAS 日志（mas 文件夹）；", "实例配置；找到 AUTO-MAS 时还有它的日志（mas 文件夹）；", 1)
-		want = strings.Replace(want, "；模拟器近 7 天崩溃过的话还有崩溃转储（crash 文件夹）。", "、安卓的崩溃记录，加了 --bugreport 时还有完整的系统报告；模拟器近 7 天崩溃过的话还有崩溃转储。安卓的崩溃记录、系统报告和崩溃转储都在 crash 文件夹。", 1)
+		want = strings.Replace(want, "；模拟器近 7 天崩溃过的话还有崩溃转储（crash 文件夹）。", "、安卓的崩溃记录，加了 --bugreport 时还有完整的系统报告；模拟器近 7 天崩溃过的话还有崩溃转储。安卓的崩溃记录和系统报告只放在 crash 文件夹。", 1)
+		want = strings.Replace(want, "贴 summary.txt 和日志，或者上传删掉 crash 文件夹后的问题包。上传前看一眼，不想公开的内容先删掉。", "贴检查过的 summary.txt 和文本日志。公开问题包前，请删掉 crash 文件夹和 logs/mas_*-crashdumps/ 下的诊断转储，再检查并删掉其他不想公开的内容。", 1)
 		want = strings.Replace(want, "不要公开：crash 文件夹（崩溃转储，含模拟器进程的线程栈和少量内存片段）。", "不要公开：crash 文件夹（模拟器崩溃转储，含模拟器进程的线程栈和少量内存片段；还有安卓的崩溃记录和加了 --bugreport 时的系统报告）。", 1)
 		want = strings.Replace(want, "没找到 AUTO-MAS 安装目录，反馈时请附上 AUTO-MAS 的 debug 文件夹里的日志\n", report.MasMissingNote+"\n", 1)
 		res := &report.CollectResult{

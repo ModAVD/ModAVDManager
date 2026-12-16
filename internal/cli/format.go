@@ -309,10 +309,23 @@ func formatInfo(w io.Writer, in *emu.InstanceInfo) {
 	if in.Launcher != "" {
 		kv("桌面", in.Launcher)
 	}
+	// The render setting and the renderer said apart (ModAVD/ModAVD#612): what the user chose, what the guest runs,
+	// and — when hardware was chosen but a software implementation came up — that the driver sent it back.
+	if mode := gpuModeText(in.GpuMode); mode != "" {
+		kv("渲染方式", mode)
+	}
 	if in.Renderer != "" || in.SoftwareRenderer {
 		r := in.Renderer
-		if in.SoftwareRenderer {
-			r = strings.TrimSpace(r + " 软件渲染（没有可用的显卡驱动）")
+		switch {
+		case in.RendererStale:
+			// The record belongs to another render setting: it is the last result, and saying the driver is
+			// broken would blame it for a setting this detection never ran with (ModAVD/ModAVD#612).
+			if r == "" {
+				r = "未知"
+			}
+			r += "（上次检测的结果，下次开机会重新检测）"
+		case in.SoftwareRenderer && !softwareSetting(in.GpuMode):
+			r = strings.TrimSpace(r + " 显卡驱动有问题，退回了软件渲染")
 		}
 		kv("渲染器", r)
 	}
@@ -343,6 +356,26 @@ func yesNo(v bool) string {
 		return "是"
 	}
 	return "否"
+}
+
+// gpuModeText is config.ini's hw.gpu.mode for people: "硬件（host）" / "软件（software）". "" (config.ini has no such
+// key) stays "" — nothing to say; any other value is shown as it is.
+func gpuModeText(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "host":
+		return "硬件（host）"
+	case "software":
+		return "软件（software）"
+	case "":
+		return ""
+	default:
+		return strings.TrimSpace(mode)
+	}
+}
+
+// softwareSetting: the render setting is software (config.ini hw.gpu.mode; the same judgement as emu's).
+func softwareSetting(mode string) bool {
+	return strings.EqualFold(strings.TrimSpace(mode), "software")
 }
 
 // soundText is a sound mode for people (ModAVD/ModAVD#373), with the words of the settings.

@@ -112,13 +112,27 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		// The new engine's setup is its own, much smaller one (afterboot_next.go).
 		rooted := !inst.NextPlay() || settings.NextKernelSU != "off"
 		r, err := m.afterBootNext(ctx, inst, mode, orientation, logPath, prog, rooted)
-		if err == nil && ctx.Err() == nil && rooted && !r.nextRestart {
+		if err != nil {
+			return r, err
+		}
+		if err := ctxErr(ctx); err != nil {
+			return r, err
+		}
+		if rooted && !r.nextRestart {
 			m.setupLaunchPrefetch(ctx, inst, settings, prefetchPackage)
 			if !m.autoTrimSkipped(i, r.FirstBoot) {
 				m.autoTrim(ctx, i, mode)
 			}
+			// Not under autoTrimSkipped: a normal first boot still gets its download disk. A create's boot does
+			// not: it is shut down right after the setup, and the script's wait for the shared storage would come
+			// out of create's deadline (setupNew).
+			if !m.createBoot(i) {
+				if err := m.setupDownloadDisk(ctx, i, settings); err != nil {
+					return r, err
+				}
+			}
 		}
-		return r, err
+		return r, nil
 	}
 	ports := m.Root.Ports()
 	port := ports.Console(i)
@@ -331,8 +345,13 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	// 10b) hand the clusters the guest freed back to the host, at most once a day (best effort, see autotrim.go)
 	trim := func() { m.autoTrim(ctx, i, mode) }
 	// 12) download disks (dldisk.go). After the guest library fixes (0a): the framework restart there remounts the
-	//     shared storage, and a disk mounted on it before would be gone with it
-	dlDisk := func() { m.setupDownloadDisk(ctx, i, settings) }
+	//     shared storage, and a disk mounted on it before would be gone with it. Not in a create's boot, which is
+	//     shut down right after the setup (see the next-engine branch above)
+	dlDisk := func() {
+		if !m.createBoot(i) {
+			_ = m.setupDownloadDisk(ctx, i, settings)
+		}
+	}
 	// 12a) Arknights' resource files watched, and what they hold when the game cannot load them (reswatch.go,
 	//      ModAVD/ModAVD#89). Also after 0a: a scene compares /data/media with the FUSE view, which the framework
 	//      restart there mounts anew. Every mode, an adopted instance too: the script starts no second watcher. After 12

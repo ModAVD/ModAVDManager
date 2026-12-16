@@ -32,6 +32,23 @@ func TestGlesRenderer(t *testing.T) {
 	}
 }
 
+// TestIsSoftwareRenderer (ModAVD/ModAVD#612): the new engine's software rendering is lavapipe (llvmpipe), the
+// classic one's SwiftShader; a hardware driver's own string is not software.
+func TestIsSoftwareRenderer(t *testing.T) {
+	for in, want := range map[string]bool{
+		"GLES: Google (Google Inc.), Android Emulator OpenGL ES Translator (Google SwiftShader), OpenGL ES 3.0":                       true,
+		"GLES: Google (Google Inc.), Android Emulator OpenGL ES Translator (lavapipe (Mesa 24.2)), OpenGL ES 3.2":                     true,
+		"GLES: Google (Google Inc.), Android Emulator OpenGL ES Translator (llvmpipe (Mesa 24.2)), OpenGL ES 3.2":                     true,
+		"GLES: Google (NVIDIA Corporation), Android Emulator OpenGL ES Translator (NVIDIA GeForce RTX 4080/PCIe/SSE2), OpenGL ES 3.0": false,
+		"GLES: Google (Intel), Android Emulator OpenGL ES Translator (Intel(R) UHD Graphics), OpenGL ES 3.2":                          false,
+		"": false,
+	} {
+		if got := isSoftwareRenderer(in); got != want {
+			t.Errorf("isSoftwareRenderer(%q) = %v, want %v", in, got, want)
+		}
+	}
+}
+
 func TestPyList(t *testing.T) {
 	if got := pyList([]string{"基础设置: x", "禁用预装应用: y"}); got != "['基础设置: x', '禁用预装应用: y']" {
 		t.Errorf("pyList = %q", got)
@@ -73,7 +90,8 @@ func TestWriteInitMeta(t *testing.T) {
 		t.Fatal("initialized before the first boot")
 	}
 	renderer := "GLES: Google (NVIDIA Corporation), Android Emulator OpenGL ES Translator (NVIDIA GeForce RTX 4080/PCIe/SSE2), OpenGL ES 3.0"
-	if err := m.writeInitMeta(2, true, lightLauncherPackage, renderer, false, nil); err != nil {
+	// The classic first boot records no render setting ("" keeps the record as it was).
+	if err := m.writeInitMeta(2, true, lightLauncherPackage, renderer, false, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if !m.initialized(2) {
@@ -99,7 +117,7 @@ func TestWriteInitMeta(t *testing.T) {
 	}
 
 	// failures: initialized stays false, the errors are kept for the next boot's retry
-	if err := m.writeInitMeta(2, false, "pixel", "", false, []string{"禁用预装应用: x"}); err != nil {
+	if err := m.writeInitMeta(2, false, "pixel", "", false, "", []string{"禁用预装应用: x"}); err != nil {
 		t.Fatal(err)
 	}
 	if m.initialized(2) {
@@ -110,8 +128,43 @@ func TestWriteInitMeta(t *testing.T) {
 	}
 
 	// an instance that has no entry yet gets one
-	if err := m.writeInitMeta(3, true, "pixel", "", false, nil); err != nil || !m.initialized(3) {
+	if err := m.writeInitMeta(3, true, "pixel", "", false, "", nil); err != nil || !m.initialized(3) {
 		t.Errorf("new entry: %v", err)
+	}
+
+	// ModAVD/ModAVD#612: the new engine's first boot records the render setting the detection was made with, right
+	// after softwareRenderer.
+	if err := m.writeInitMeta(4, true, "pixel", renderer, true, "software", nil); err != nil {
+		t.Fatal(err)
+	}
+	wantKeys4 := []string{"initialized", "initializedAt", "launcher", "renderer", "softwareRenderer", "gpuMode",
+		"initErrors"}
+	if got := r.InstanceMeta(4).Keys(); !reflect.DeepEqual(got, wantKeys4) {
+		t.Errorf("keys %q, want %q", got, wantKeys4)
+	}
+	if mode, _ := r.InstanceMeta(4).Get("gpuMode").Str(); mode != "software" {
+		t.Errorf("gpuMode = %q", mode)
+	}
+
+	// ModAVD/ModAVD#612: a renderer read that gave nothing records nothing. It does not overwrite a good record
+	// (the next boot could then never tell it has to read again) ...
+	if err := m.writeInitMeta(4, true, "pixel", "", false, "host", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := r.InstanceMeta(4).Get("renderer").Str(); got != renderer {
+		t.Errorf("an empty read overwrote the renderer: %q", got)
+	}
+	if mode, _ := r.InstanceMeta(4).Get("gpuMode").Str(); mode != "software" {
+		t.Errorf("an empty read overwrote gpuMode: %q", mode)
+	}
+	// ... and it adds no empty keys to an instance that had none.
+	if err := m.writeInitMeta(5, true, "pixel", "", false, "host", nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"renderer", "softwareRenderer", "gpuMode"} {
+		if r.InstanceMeta(5).Get(key) != nil {
+			t.Errorf("an empty read recorded %s", key)
+		}
 	}
 }
 
