@@ -439,7 +439,6 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		prog.bootTick = bootReportInterval
 	}
 	watching := false
-	coverNote := false // the new engine's missing boot screen was mentioned
 	// The boot watch of the qemu is the one process that lives as long as it, so the layer that gives the windows back
 	// when the overlay and this start are both gone: it is started with the overlay (and again, harmlessly, at the end).
 	watchQemu := func(q host.Process) {
@@ -452,16 +451,6 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// screen: an overlay could not tell its round from none, and a cover that nothing tracks must not take the keyboard.
 	roundPublished := true
 	coverWindow := func(windowed bool, q host.Process) {
-		// The boot screen covers the window process's windows: the new engine's
-		// window program is not covered in this version (ENGINE-DESIGN §7.7, B6).
-		if windowed && inst.Engine == engine.Next {
-			if !coverNote {
-				coverNote = true
-				m.Log.Warnf("新引擎第一版还没有开机遮罩，实例 %d 的窗口不会被遮住", i)
-			}
-			watchQemu(q)
-			return
-		}
 		if windowed && overlay == nil {
 			if !roundPublished {
 				m.Log.Warnf("实例 %d 这一轮的标记写不进去，这次不起开机遮罩（开机照常进行）", i)
