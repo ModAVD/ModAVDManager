@@ -578,8 +578,10 @@ func formatStart(w io.Writer, r *emu.StartResult) {
 	if r.FirstBoot {
 		fmt.Fprintln(w, "已完成首次初始化")
 	}
-	if r.ZygoteRestarted {
-		fmt.Fprintln(w, "挂上了客体库补丁（Vulkan 驱动、ARM 转译层、图形库），zygote 已重启（应用都重新开始）")
+	// only what this boot actually mounted: a restart of its own (the direct chaining switch) or fixes that all
+	// failed to mount restart zygote or not without any, and the warnings below then say why
+	if r.ZygoteRestarted && len(r.GuestFixes) > 0 {
+		fmt.Fprintf(w, "挂上了客体库补丁（%s），zygote 已重启（应用都重新开始）\n", strings.Join(r.GuestFixes, "、"))
 	}
 	if r.SetupPending {
 		fmt.Fprintf(w, "这次开机的一次性设置（首次初始化、客体库补丁）还没做完，再运行一次 modavd start %d 补完\n",

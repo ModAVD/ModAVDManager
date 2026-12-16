@@ -26,7 +26,7 @@ type importDevice struct {
 	m        *Manager
 	serial   string
 	bootID   string
-	identity string
+	identity suIdentity
 	exec     func(ctx context.Context, args ...string) (string, error) // replaces adb in tests
 	// fresh: this import made the connection to serial. One that was already on the script adb server belongs to
 	// whoever made it and is not ours to drop.
@@ -73,8 +73,8 @@ func (d importDevice) shell(ctx context.Context, s string) (string, error) {
 
 // Public resources are written by their destination app UID.
 func (d importDevice) script(s string) string {
-	if d.identity != "" {
-		s = "exec su " + d.identity + " sh -c " + importQuote(s)
+	if d.identity.set() {
+		s = "exec su " + d.identity.args() + " sh -c " + importQuote(s)
 	}
 	// A server restart can reuse a transport ID. Bind each operation to both
 	// the requested TCP endpoint and the same Android boot, including cleanup.
