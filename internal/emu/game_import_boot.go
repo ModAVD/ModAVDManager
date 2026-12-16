@@ -233,13 +233,21 @@ func (m *Manager) stopLauncherStarted(ctx context.Context, b startedBoot) {
 // that kill's. Whether stop ended the qemu is the stop's own to report.
 func (m *Manager) waitLauncherQemu(ctx context.Context, b startedBoot, stop func(context.Context, host.Process)) error {
 	deadline := time.Now().Add(startingQemuWait)
-	for {
+	stopRegistered := func() bool {
 		q, running, err := m.qemuOf(b.index)
-		if err == nil && running && b.names(q) {
-			stop(ctx, q)
+		if err != nil || !running || !b.names(q) {
+			return false
+		}
+		stop(ctx, q)
+		return true
+	}
+	for {
+		if stopRegistered() {
 			return nil
 		}
 		if !bootLauncherAlive(b.launcher) {
+			// The launcher may have started qemu and exited between the scan and the liveness check.
+			stopRegistered()
 			return nil
 		}
 		if time.Now().After(deadline) {
