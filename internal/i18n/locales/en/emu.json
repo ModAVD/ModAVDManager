@@ -1491,5 +1491,8 @@
   "读不出系统 linker64 的哈希": "Could not read the system linker64 hash",
   "读取已挂载的 linker64 别名失败：%s": "Could not read the mounted linker64 alias: %s",
   "这个实例的系统镜像自带 Google Play 商店，不支持安装或移除": "The Google Play Store is built into this image and cannot be installed or removed",
-  "重启后仍未找到 KernelSU 或 ModAVD 模块，请检查启动日志": "KernelSU or the ModAVD module is still missing after restart. Check the boot log"
+  "重启后仍未找到 KernelSU 或 ModAVD 模块，请检查启动日志": "KernelSU or the ModAVD module is still missing after restart. Check the boot log",
+  "ModAVD 实例 %d 正在用软件渲染（%s）：渲染设置就是 software，游戏会占满 CPU": "ModAVD instance %d is using software rendering (%s): the render setting is software; games will use all of the CPU",
+  "实例 %d 渲染设置变了，重新检测的渲染器没写进 mas-avd.json: %v": "Instance %d: the render setting changed, but the renderer detected again was not written to mas-avd.json: %v",
+  "实例 %d 渲染设置已改为 %s，渲染器重新检测为：%s": "Instance %d: the render setting changed to %s; the renderer was detected again: %s"
 }

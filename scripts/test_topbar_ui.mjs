@@ -1169,7 +1169,7 @@ test('开机 on a card while the root cannot boot says to go to 组件 and opens
   const m = await load('cards.js', {
     'api.js': { api: {} },
     'dom.js': dom,
-    'format.js': { label: inst => inst.title || 'emu-' + inst.index, ownTitle: noop, stripInst: noop, pct: noop, cfgText: () => '' },
+    'format.js': { label: inst => inst.title || 'emu-' + inst.index, ownTitle: noop, stripInst: noop, pct: noop, cfgText: () => '', softwareSetting: noop },
     'actions.js': { start: i => starts.push(i), stop: noop, resumeCreate: noop },
     'ui.js': { openMenu: noop, toast: noop },
     'forms.js': { openSettings: noop, openDelete: noop },

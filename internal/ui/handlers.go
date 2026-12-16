@@ -28,11 +28,12 @@ func detached(r *http.Request) context.Context { return context.WithoutCancel(r.
 
 func (s *server) handleInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, struct {
-		Version         string       `json:"version"`
-		Protocol        int          `json:"protocol"`
-		Root            emu.RootInfo `json:"root"`
-		LiveScreenshots bool         `json:"live_screenshots"`
-	}{buildinfo.Version, buildinfo.Protocol, s.mgr.RootInfo(), sharedMemoryScreenshots})
+		Version            string       `json:"version"`
+		Protocol           int          `json:"protocol"`
+		Root               emu.RootInfo `json:"root"`
+		LiveScreenshots    bool         `json:"live_screenshots"`
+		BugReportSupported bool         `json:"bug_report_supported"`
+	}{buildinfo.Version, buildinfo.Protocol, s.mgr.RootInfo(), sharedMemoryScreenshots, diagCheckBugReport() == nil})
 }
 
 func (s *server) handleList(w http.ResponseWriter, r *http.Request) {
@@ -785,6 +786,12 @@ func (s *server) handleDiagCollect(w http.ResponseWriter, r *http.Request) {
 	for _, index := range body.Instances {
 		if !root.ValidIndex(index) {
 			writeError(w, errs.Newf(errs.InvalidArgument, "实例编号 %d 不可用（只能是 0–9，5 除外）", index))
+			return
+		}
+	}
+	if body.BugReport {
+		if err := diagCheckBugReport(); err != nil {
+			writeError(w, err)
 			return
 		}
 	}

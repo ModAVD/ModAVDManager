@@ -551,6 +551,13 @@ export function createExportPanel() {
   attr(pickHead, 'aria-expanded', 'false');
   pickFold.addEventListener('toggle', () => attr(pickHead, 'aria-expanded', pickFold.open ? 'true' : 'false'));
   const pick = h('div', { class: 'group export-pick', hidden: true }, pickFold);
+  // Use the manager's capability, not the browser's OS. A missing or pending /api/info keeps this hidden.
+  // On supported hosts, gray it out with a reason until a running instance is selected.
+  const bugBox = h('input', { type: 'checkbox', id: 'export-bugreport', 'aria-describedby': 'export-bugreport-h' });
+  const bugNote = h('p', { class: 'f-hint', id: 'export-bugreport-h', hidden: true });
+  const bugReport = h('div', { class: 'export-bugreport', hidden: true },
+    h('label', { class: 'checkbox' }, bugBox, h('span', { text: t('附带完整系统报告（较大，含更多隐私，只放进 crash 文件夹）') })),
+    bugNote);
   let recent = null;
   let posting = false;
   const collectBtn = btn('btn btn-secondary', [icon('file'), t('导出日志')], async () => {
@@ -558,8 +565,10 @@ export function createExportPanel() {
     posting = true;
     render();
     const instances = [...rows].filter(([, row]) => row.check.checked).map(([id]) => id);
+    const body = { instances };
+    if (S.info?.bug_report_supported === true && bugBox.checked) body.bug_report = true;
     try {
-      await startJob(api.post('/api/diag/collect', { instances }));
+      await startJob(api.post('/api/diag/collect', body));
     } catch (e) { toastError(e); }
     finally { posting = false; render(); }
   });
@@ -580,7 +589,7 @@ export function createExportPanel() {
   const privacy = h('p', { class: 'f-hint diag-privacy', text: PRIVACY_BEFORE });
 
   const scope = h('p', { class: 'f-hint', hidden: true });
-  const body = h('div', null, buttons, scope, pick, collectRunning, collectResult, privacy);
+  const body = h('div', null, buttons, scope, pick, bugReport, collectRunning, collectResult, privacy);
   const render = () => {
     const failed = !S.list && S.loadError;
     setText(scope, failed ? t('实例列表读取失败，只导出电脑和组件信息。') : '');
@@ -600,6 +609,12 @@ export function createExportPanel() {
     pick.hidden = !insts.length;
     setText(pickText, instanceSummary(ticked.map(label), insts.length));
     const cj = activeJob('collect-info');
+    bugReport.hidden = S.info?.bug_report_supported !== true;
+    const canBug = !bugReport.hidden && ticked.some(inst => inst.running);
+    bugBox.disabled = posting || !!cj || !canBug;
+    if (!canBug) bugBox.checked = false;
+    bugNote.hidden = bugReport.hidden || canBug;
+    if (!bugNote.hidden) setText(bugNote, t('没有在运行的实例，不能附带完整系统报告。'));
     collectBtn.disabled = posting || !!cj || (!S.list && !S.loadError) || !recent;
     collectRunning.hidden = !cj;
     if (cj) {
@@ -629,7 +644,7 @@ function collectRows(j) {
   const r = j.result;
   if (j.state !== 'done' || !r) return [];
   const rows = [h('p', { class: 'diag-path', text: r.zip_size ? t('问题包：{path}（{size}）', { path: r.zip_path || t('已生成'), size: r.zip_size }) : t('问题包：{path}', { path: r.zip_path || t('已生成') }) })];
-  if (r.zip_bytes > GITHUB_ATTACH) rows.push(h('p', { class: 'f-hint tone-warn export-too-big', text: t('超过 GitHub Issue 附件上限 25 MB：可以少选几台实例再导出，或者删掉包里的 mas、crash 文件夹再上传。') }));
+  if (r.zip_bytes > GITHUB_ATTACH) rows.push(h('p', { class: 'f-hint tone-warn export-too-big', text: t('超过 GitHub Issue 附件上限 25 MB：可以少选几台实例再导出，或者删掉包里的 mas、crash 文件夹和 logs 下的 mas_*-crashdumps 文件夹再上传。') }));
   rows.push(h('div', { class: 'diag-actions' }, btn('btn btn-ghost', [icon('folder'), t('在资源管理器里显示')],
     () => api.post('/api/open', { what: 'collect-info', job: j.id }).catch(toastError))));
   if (r.sections?.length) rows.push(h('ul', { class: 'diag-sections' }, ...r.sections.map((x) => h('li', { class: x.error ? 'tone-err' : 'tone-ok', text: x.name + colon() + (x.error || t('完成')) }))));

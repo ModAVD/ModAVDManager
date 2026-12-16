@@ -7,7 +7,7 @@ import { S, update, subscribe, instance, lastJob, previewEngines } from './store
 import { can, engineCapsOf } from './enginecaps.js';
 import { defaultCreateEngine } from './images.js';
 import { openDialog, toast } from './ui.js';
-import { quoted, label, ownTitle, defaultName, uptime, fmtBytes } from './format.js';
+import { quoted, label, ownTitle, defaultName, uptime, fmtBytes, gpuModeText, rendererNote } from './format.js';
 import * as A from './actions.js';
 
 const MEM = [3072, 4096, 5120, 6144, 8192];
@@ -706,6 +706,7 @@ function infoRows(inst, diskAction, diskRows = []) {
   const cfg = inst.config || {};
   const shm = inst.screencap || {};
   const port = S.list && S.list.adb_server_port;
+  const gpuMode = gpuModeText(inst.gpu_mode);
   return [
     [t('编号'), String(inst.index)],
     [t('状态'), inst.status === 'online' ? t('运行中 · PID {pid} · {uptime}', { pid: inst.pid, uptime: uptime(inst.started_at) }) : inst.status === 'starting' ? t('开机中 · PID {pid}', { pid: inst.pid }) : t('已关机')],
@@ -716,7 +717,8 @@ function infoRows(inst, diskAction, diskRows = []) {
       inst.data_space && inst.data_space.host_bytes >= 0 ? t('电脑上实际占 {size}', { size: fmtBytes(inst.data_space.host_bytes) }) : '', diskAction],
     ...diskRows,
     [t('显示'), cfg.width ? `${cfg.width}×${cfg.height} · ${cfg.dpi} dpi` : '—'],
-    [t('渲染器'), inst.renderer || cap(inst.initialized ? t('未知') : t('首次开机后才知道')), inst.software_renderer ? t('软件渲染（没有可用的显卡驱动）') : ''],
+    ...(gpuMode ? [[t('渲染方式'), gpuMode]] : []),
+    [t('渲染器'), inst.renderer || cap(inst.initialized ? t('未知') : t('首次开机后才知道')), rendererNote(inst)],
     [t('截图共享内存'), shm.shm || '—', shm.shm ? (shm.shm_ready ? t('已就绪') : t('未就绪')) : ''],
     [t('首次初始化'), inst.initialized ? t('已完成') : t('还没做（首次开机时做，{time}）', { time: MIN12 })],
     // the record in mas-avd.json (InstanceInfo.play_store, play_store_partial); the card's 「更多操作」 menu adds or removes it

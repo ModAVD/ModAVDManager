@@ -28,7 +28,6 @@
   "%s本来就在运行，已重新做开机后的设置（%.1f 秒）\n": "%sWas already running; redid the post-boot setup (%.1f s)\n",
   "%s没有改动\n": "%sNo changes\n",
   "%s，上次开机剩余 %.1f GB": "%s, %.1f GB left at the last start",
-  "%v 软件渲染（没有可用的显卡驱动）": "%v software rendering (no usable graphics driver)",
   "%v（可选%v）": "%v (optional%v)",
   "%v（指定大小）": "%v (fixed size)",
   "%v（私有 adb server 上）": "%v (on the private adb server)",
@@ -629,5 +628,10 @@
   "没有可以清理的旧组件。": "No old components to clean up.",
   "确认删除请加 --yes。": "Add --yes to delete them.",
   "腾出 %s。\n": "Freed %s.\n",
-  "--yes 只用于 components prune-legacy": "--yes is only for components prune-legacy"
+  "--yes 只用于 components prune-legacy": "--yes is only for components prune-legacy",
+  "（上次检测的结果，下次开机会重新检测）": " (last detection result; checked again at the next start)",
+  "%v 显卡驱动有问题，退回了软件渲染": "%v the graphics driver has a problem; fell back to software rendering",
+  "渲染方式": "Render mode",
+  "硬件（host）": "Hardware (host)",
+  "软件（software）": "Software (software)"
 }

@@ -946,6 +946,37 @@ test('the settings of a classic instance are exactly as before', async () => {
   assert.equal(cellOf('s-diagnostics').hidden, false);
 });
 
+// ---- the renderer rows of 设置 (forms.js, format.js; ModAVD/ModAVD#612)
+
+const RENDERER_INST = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false, engine: 'next', engine_caps: NEXT,
+  config: { memory_mb: 6144, cpu: 6, fps: 60, resolution: 1080, data_partition_gb: 64, data_disk_mode: 'manual' },
+  ports: {}, screencap: {},
+  renderer: 'GLES: Google (Google Inc.), Android Emulator OpenGL ES Translator (lavapipe (Mesa 24.2)), OpenGL ES 3.2' };
+
+test('设置 shows the render setting and the renderer apart, and says 退回 only when hardware was chosen', async () => {
+  const fell = await settings({ ...RENDERER_INST, gpu_mode: 'host', software_renderer: true });
+  const fellText = fell.dlg.form.textContent;
+  assert.ok(fellText.includes('渲染方式'), fellText);
+  assert.ok(fellText.includes('硬件（host）'), fellText);
+  assert.ok(fellText.includes('显卡驱动有问题，退回了软件渲染'), fellText);
+  const chose = await settings({ ...RENDERER_INST, gpu_mode: 'software', software_renderer: true });
+  const choseText = chose.dlg.form.textContent;
+  assert.ok(choseText.includes('渲染方式'), choseText);
+  assert.ok(choseText.includes('软件（software）'), choseText);
+  assert.ok(choseText.includes('lavapipe'), choseText);
+  assert.ok(!choseText.includes('退回'), choseText);
+});
+
+test('设置 says a record made with another render setting is the last result, not a driver problem', async () => {
+  // The user changed the setting after the detection (or the re-detection after a boot gave nothing): the
+  // renderer shown belongs to another setting, so it is not reported as the driver having fallen back.
+  const stale = await settings({ ...RENDERER_INST, gpu_mode: 'host', software_renderer: true, renderer_stale: true });
+  const text = stale.dlg.form.textContent;
+  assert.ok(text.includes('上次检测的结果，下次开机会重新检测'), text);
+  assert.ok(!text.includes('退回'), text);
+  assert.ok(!text.includes('显卡驱动有问题'), text);
+});
+
 // ---- 数据盘详情: read on demand, never with the list poll (forms.js)
 
 const DETAIL_INST = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false, engine: 'next',

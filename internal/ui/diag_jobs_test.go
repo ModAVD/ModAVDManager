@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -306,17 +307,52 @@ func TestCollectEnglishKeepsReportSummary(t *testing.T) {
 	if res["summary"] != summary {
 		t.Errorf("report summary translated: %q", res["summary"])
 	}
-	if note := i18n.T(report.PrivacyNote); note == report.PrivacyNote || res["privacy_note"] != note {
+	if note := i18n.T(report.PrivacyNote); note == report.PrivacyNote || res["privacy_note"] != note || !strings.Contains(note, "logs/mas_*-crashdumps/") {
 		t.Errorf("privacy note not localized: %q", res["privacy_note"])
+	}
+}
+
+func TestCollectBugReportRequiresHostSupport(t *testing.T) {
+	h := diagHarness(t, &fakeDiag{}, nil)
+	var info struct {
+		Supported *bool `json:"bug_report_supported"`
+	}
+	expect(t, h.do("GET", "/api/info", nil), http.StatusOK, &info)
+	if info.Supported == nil || !*info.Supported {
+		t.Fatal("Windows did not advertise full system reports")
+	}
+	original := diagCheckBugReport
+	t.Cleanup(func() { diagCheckBugReport = original })
+	diagCheckBugReport = func() error {
+		return report.CheckBugReport(root.Platform{MirrorOS: "macos", MirrorArch: "arm64"})
+	}
+	info.Supported = nil
+	expect(t, h.do("GET", "/api/info", nil), http.StatusOK, &info)
+	if info.Supported == nil || *info.Supported {
+		t.Fatal("macOS must advertise full system reports as unsupported")
+	}
+	const path = "/api/diag/collect"
+	expectError(t, h.do("POST", path, `{"instances":[1],"bug_report":true}`), http.StatusUnprocessableEntity, errs.Unsupported)
+	if jobs := h.s.listJobs(); len(jobs) != 0 {
+		t.Fatalf("unsupported collection created jobs: %+v", jobs)
+	}
+	for _, body := range []string{`{}`, `{"instances":[1],"bug_report":false}`} {
+		var j jobView
+		expect(t, h.do("POST", path, body), http.StatusAccepted, &j)
+		h.waitJob(j.ID, stateIs(stateDone))
 	}
 }
 
 func TestCollectInstanceSelection(t *testing.T) {
 	old := diagCollect
 	t.Cleanup(func() { diagCollect = old })
-	got := make(chan []int, 1)
+	type collectOpt struct {
+		instances []int
+		bug       bool
+	}
+	got := make(chan collectOpt, 1)
 	diagCollect = func(_ context.Context, _ *root.Root, opt report.CollectOptions) (*report.CollectResult, error) {
-		got <- opt.Instances
+		got <- collectOpt{instances: opt.Instances, bug: opt.BugReport}
 		return &report.CollectResult{}, nil
 	}
 	h := newHarness(t, func(o *Options) {
@@ -325,17 +361,22 @@ func TestCollectInstanceSelection(t *testing.T) {
 	for _, tc := range []struct {
 		body string
 		want []int
+		bug  bool
 	}{
-		{`{}`, nil}, {`{"instances":[]}`, []int{}}, {`{"instances":[0,2]}`, []int{0, 2}},
+		{`{}`, nil, false},
+		{`{"instances":[]}`, []int{}, false},
+		{`{"instances":[0,2]}`, []int{0, 2}, false},
+		{`{"bug_report":true}`, nil, true},
+		{`{"instances":[1],"bug_report":true}`, []int{1}, true},
 	} {
 		var j jobView
 		expect(t, h.do("POST", "/api/diag/collect", tc.body), http.StatusAccepted, &j)
 		h.waitJob(j.ID, stateIs(stateDone))
-		if indices := <-got; !reflect.DeepEqual(indices, tc.want) {
-			t.Errorf("%s passed %#v, want %#v", tc.body, indices, tc.want)
+		if o := <-got; !reflect.DeepEqual(o.instances, tc.want) || o.bug != tc.bug {
+			t.Errorf("%s passed instances %#v bug %v, want %#v %v", tc.body, o.instances, o.bug, tc.want, tc.bug)
 		}
 	}
-	for _, body := range []string{`{"instances":[5]}`, `{"instances":null}`, `{"instances":[null]}`, `{"instances":"0"}`} {
+	for _, body := range []string{`{"instances":[5]}`, `{"instances":null}`, `{"instances":[null]}`, `{"instances":"0"}`, `{"bug_report":"yes"}`} {
 		expectError(t, h.do("POST", "/api/diag/collect", body), http.StatusBadRequest, errs.InvalidArgument)
 	}
 }
