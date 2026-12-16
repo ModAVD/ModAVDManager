@@ -81,11 +81,6 @@ func BuiltInPlayStore(r *root.Root) PlayStoreStatus {
 	return PlayStoreStatus{Dir: dir, Ready: c.Present(dir), Version: root.Revision(dir), Files: []PlayStoreFile{}, Archive: filepath.Base(c.URL), DownloadBytes: c.Size}
 }
 
-// NextPlayStoreState reports only the API 37 store, independently of the classic SDK files.
-func NextPlayStoreState(r *root.Root) PlayStoreStatus {
-	return playStoreState(r, nextPlayStoreCatalogue(), playstore.NextProfile())
-}
-
 func playStoreState(r *root.Root, c root.SDKComponent, profile playstore.Profile) PlayStoreStatus {
 	dir := c.Dir(r.RuntimeSDK())
 	st := PlayStoreStatus{Dir: dir, Files: []PlayStoreFile{}, Archive: filepath.Base(profile.ImageURL),

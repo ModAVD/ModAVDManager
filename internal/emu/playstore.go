@@ -9,8 +9,7 @@ package emu
 // the execution bridge (its boot marker makes the emulator boot writable, bridge.go), so the store needs the bridge.
 // The files take effect at the next boot: an install boots the instance cold once.
 //
-// Next has a separate boot marker and installs the API 37 Play store, services APEX, GSF and certificate. It may
-// need another cold boot for remount to disable verity (see bridge.go). Both engines use the same GSF query.
+// Next's Play image has the store built in, so a next instance only reads its GSF ID, with the same GSF query.
 //
 // On classic uninstalling takes two runs of the script with a cold boot between: the first disables the store (so it cannot
 // update itself again), removes the updates Google Play installed for the store, Play services, GSF and Partner Setup
@@ -50,8 +49,6 @@ const (
 	// after playstore uninstall, "partial" after an install that failed and could not take back all it put in (or
 	// stopped without saying). Absent on every instance that never had it.
 	playStoreMetaKey = "playStore"
-	// Older next installations recorded only playStore=true for the API 34 APK and certificate.
-	nextStoreRevisionKey = "playStoreNextRevision"
 	// playStoreGuestDir is where the files and the script are pushed to; removed after each run.
 	playStoreGuestDir = "/data/local/tmp/modavd-playstore"
 	// playStoreScriptTimeout bounds one run of the guest script (the install copies up to 260 MB).
@@ -132,30 +129,17 @@ var (
 	}
 	playStoreScript = (*Manager).runPlayStoreScript
 	// playStoreFilesReady: the component in dir is complete (every file's pinned SHA-256).
-	playStoreFilesReady    = func(dir string) bool { return root.PlayStoreComponent().Complete(dir) }
-	nextPlayStoreComponent = root.NextPlayStoreComponent
+	playStoreFilesReady = func(dir string) bool { return root.PlayStoreComponent().Complete(dir) }
 )
 
-func (m *Manager) playStoreDir(kind engine.Kind) string {
-	dir := root.PlayStoreDir
-	if kind == engine.Next {
-		dir = root.NextPlayStoreDir
-	}
-	return filepath.Join(m.Root.RuntimeSDK(), dir)
+func (m *Manager) playStoreDir() string {
+	return filepath.Join(m.Root.RuntimeSDK(), root.PlayStoreDir)
 }
 
 // playStoreReady: the component is there and every file matches its pinned SHA-256; otherwise errs.NotReady
 // (PlayStoreReasonFiles) with the ways to get them.
-func (m *Manager) playStoreReady(kind engine.Kind) error {
-	dir := m.playStoreDir(kind)
-	if kind == engine.Next {
-		if nextPlayStoreComponent().Complete(dir) {
-			return nil
-		}
-		e := errs.Newf(errs.NotReady, "新引擎的 Google Play 商店组件缺失或已损坏（%s）", dir).
-			WithAdvice("在管理器里补全新引擎的 Google Play 商店服务，或运行 modavd components fetch --engine next --play-store")
-		return errs.WithDetail(e, errs.Reason, PlayStoreReasonFiles)
-	}
+func (m *Manager) playStoreReady() error {
+	dir := m.playStoreDir()
 	if playStoreFilesReady(dir) {
 		return nil
 	}
@@ -256,14 +240,10 @@ func (m *Manager) playStoreCheck(i int, action string) (*avd.Instance, error) {
 		return nil, err
 	}
 	if action == "install" {
-		if spec.Kind == engine.Next {
-			if err := m.overlayPendingError(i); err != nil {
-				return nil, err
-			}
-		} else if err := m.playStoreBridgeError(i, in.Config); err != nil {
+		if err := m.playStoreBridgeError(i, in.Config); err != nil {
 			return nil, err
 		}
-		if err := m.playStoreReady(spec.Kind); err != nil {
+		if err := m.playStoreReady(); err != nil {
 			return nil, err
 		}
 	}
@@ -272,7 +252,7 @@ func (m *Manager) playStoreCheck(i int, action string) (*avd.Instance, error) {
 
 // runPlayStoreScript runs the guest script's action on instance i (running) as root: the script and the file list
 // are pushed first, and for install the component's files too; the push directory is removed afterwards.
-func (m *Manager) runPlayStoreScript(ctx context.Context, i int, kind engine.Kind, action string) (playStoreRun, error) {
+func (m *Manager) runPlayStoreScript(ctx context.Context, i int, action string) (playStoreRun, error) {
 	serial := m.Root.Ports().Serial(i)
 	sh := func(cmd string, timeout time.Duration) adb.Result { return m.shell(ctx, i, cmd, timeout) }
 	if res := sh("su 0 rm -rf "+playStoreGuestDir+" && mkdir -p "+playStoreGuestDir, 0); res.Code != 0 {
@@ -286,12 +266,6 @@ func (m *Manager) runPlayStoreScript(ctx context.Context, i int, kind engine.Kin
 	}
 	defer os.RemoveAll(tmp)
 	files, name := playstore.Files, guest.PlayStore
-	if kind == engine.Next {
-		files = playstore.NextFiles()
-		if action != "gsfid" {
-			name = guest.PlayStoreNext
-		}
-	}
 	list := filepath.Join(tmp, "files.txt")
 	if err := os.WriteFile(list, []byte(playstore.ManifestFor(files)), 0o644); err != nil {
 		return playStoreRun{}, errs.Wrap(errs.Internal, err, "写不了文件清单")
@@ -303,7 +277,7 @@ func (m *Manager) runPlayStoreScript(ctx context.Context, i int, kind engine.Kin
 	pushes := []string{script, list}
 	if action == "install" {
 		for _, f := range files {
-			pushes = append(pushes, filepath.Join(m.playStoreDir(kind), f.Name))
+			pushes = append(pushes, filepath.Join(m.playStoreDir(), f.Name))
 		}
 	}
 	for _, local := range pushes {
@@ -350,10 +324,6 @@ func fileLines(lines []string) []string {
 		}
 	}
 	return out
-}
-
-func nextRemountError(i int, run playStoreRun) error {
-	return errs.Newf(errs.NotReady, "实例 %d 冷启动后仍无法挂载所需的可写覆盖层（/product 和 /system_ext）：%s", i, strings.Join(run.Lines, " "))
 }
 
 func playStoreFailed(i int, action string, run playStoreRun) error {
@@ -469,20 +439,15 @@ func (m *Manager) playStoreChecked(ctx context.Context, in *avd.Instance, action
 	if err != nil {
 		return nil, err
 	}
-	next := in.Engine == engine.Next
 	windowed := false
 	if wasRunning {
-		if next {
-			windowed, _ = m.qemuWindowedOf(i, p)
-		} else {
-			windowed, _ = qemuWindowed(p)
-		}
+		windowed, _ = qemuWindowed(p)
 	}
 	if action == "status" {
 		if !wasRunning {
 			return nil, playStoreNotRunning(i)
 		}
-		return res, m.playStoreStatus(ctx, i, in.Engine, res)
+		return res, m.playStoreStatus(ctx, i, res)
 	}
 
 	warn := func(format string, args ...any) {
@@ -526,53 +491,13 @@ func (m *Manager) playStoreChecked(ctx context.Context, in *avd.Instance, action
 		m.Log.Infof("实例 %d 原来是关着的，没做成后已经关机", i)
 		return res, err
 	}
-	// Keep the marker through both uninstall passes so we verify the cleaned
-	// overlay itself. A clean failure only rolls back a marker we just made.
-	marker := nextWritableMarker(in.Dir)
-	rollbackMarker := false
-	if next && !regularFile(marker) {
-		wanted := m.playStoreWanted(i)
-		if action == "uninstall" && !wanted {
-			// No overlay was requested. Do not start a writable boot or
-			// change the enabled state of the stock placeholder.
-			res.State = playStoreAbsent
-			return res, nil
-		}
-		if err := os.WriteFile(marker, []byte("Google Play Store\r\n"), 0o644); err != nil {
-			return fail(errs.Wrap(errs.Internal, err, "写不了新引擎的可写系统标记 "+marker))
-		}
-		rollbackMarker = !wanted
-		defer func() {
-			if rollbackMarker {
-				if err := os.Remove(marker); err != nil && !os.IsNotExist(err) {
-					warn("实例 %d 撤不回可写系统标记：%s", i, err.Error())
-				}
-			}
-		}()
-		if wasRunning {
-			if err := restart(); err != nil {
-				return fail(err)
-			}
-		}
-	}
 	if !wasRunning {
 		if err := boot(); err != nil {
 			return fail(err)
 		}
 	}
 
-	// The first remount can just turn verity off. Never reboot in the guest
-	// under WHPX. Retry once after a full shutdown, before changing packages.
-	run, err := playStoreScript(m, ctx, i, in.Engine, action)
-	if next && err == nil && run.Result == playStoreNotWritable {
-		if err := restart(); err != nil {
-			return fail(err)
-		}
-		run, err = playStoreScript(m, ctx, i, in.Engine, action)
-	}
-	if err == nil && next && run.Result == playStoreNotWritable {
-		return fail(nextRemountError(i, run))
-	}
+	run, err := playStoreScript(m, ctx, i, action)
 	switch action {
 	case "install":
 		if err == nil && run.Result != playStoreInstalled {
@@ -581,7 +506,6 @@ func (m *Manager) playStoreChecked(ctx context.Context, in *avd.Instance, action
 		if err != nil {
 			if run.Result == playStorePartial || run.Ran && run.Result == "" {
 				// some of it may be in the overlay: recorded, so 移除 is offered and bridge uninstall refuses
-				rollbackMarker = false
 				res.State = playStorePartial
 				if werr := m.setPlayStoreRecord(i, jsonord.NewString(playStorePartial)); werr != nil {
 					warn("实例 %d 记不下 Google Play 商店只装了一部分：%s", i, errs.As(werr).Error())
@@ -592,14 +516,7 @@ func (m *Manager) playStoreChecked(ctx context.Context, in *avd.Instance, action
 			}
 			return fail(err)
 		}
-		rollbackMarker = false
-		// API 37 must still scan the APK at boot. Keep removal available
-		// until the post-boot script confirms the package and files.
-		if next {
-			err = m.setPlayStoreRecord(i, jsonord.NewString(playStorePartial))
-		} else {
-			err = m.setPlayStoreWanted(i, true)
-		}
+		err = m.setPlayStoreWanted(i, true)
 		if err != nil {
 			return fail(err)
 		}
@@ -614,46 +531,19 @@ func (m *Manager) playStoreChecked(ctx context.Context, in *avd.Instance, action
 			if err := restart(); err != nil {
 				return fail(err)
 			}
-			if run, err = playStoreScript(m, ctx, i, in.Engine, "uninstall"); err != nil {
+			if run, err = playStoreScript(m, ctx, i, "uninstall"); err != nil {
 				return fail(err)
 			}
-		}
-		if next && run.Result == playStoreNotWritable {
-			return fail(nextRemountError(i, run))
 		}
 		if run.Result != playStoreGone {
 			return fail(playStoreFailed(i, "uninstall", run))
 		}
-		if !next {
-			if err := m.setPlayStoreWanted(i, false); err != nil {
-				return fail(err)
-			}
-		}
-	}
-	if err := m.playStoreStatus(ctx, i, in.Engine, res); err != nil {
-		return fail(err)
-	}
-	if next {
-		install := action == "install"
-		if install && !res.Installed || !install && res.State != playStoreAbsent {
-			return fail(playStoreFailed(i, action, playStoreRun{Result: res.State, Lines: res.Files}))
-		}
-		if !install && regularFile(marker) {
-			if err := os.Remove(marker); err != nil {
-				return fail(errs.Wrap(errs.Internal, err, "删除不了新引擎的可写系统标记 "+marker))
-			}
-		}
-		if err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
-			meta.Set(playStoreMetaKey, jsonord.NewBool(install))
-			if install {
-				meta.Set(nextStoreRevisionKey, jsonord.NewString(playstore.NextProfile().Revision))
-			} else {
-				meta.Delete(nextStoreRevisionKey)
-			}
-			return nil
-		}); err != nil {
+		if err := m.setPlayStoreWanted(i, false); err != nil {
 			return fail(err)
 		}
+	}
+	if err := m.playStoreStatus(ctx, i, res); err != nil {
+		return fail(err)
 	}
 	if !wasRunning {
 		w, err := playStoreStop(m, ctx, i)
@@ -671,8 +561,7 @@ func (m *Manager) playStoreChecked(ctx context.Context, in *avd.Instance, action
 // PlayStoreReasonNoGSFID (wait online a minute or two). Read only, but under the bridge lock like the store's other
 // actions.
 func (m *Manager) PlayStoreGSFID(ctx context.Context, i int) (*PlayStoreGSFIDResult, error) {
-	in, err := m.playStoreCheck(i, "gsfid")
-	if err != nil {
+	if _, err := m.playStoreCheck(i, "gsfid"); err != nil {
 		return nil, err
 	}
 	lock, err := m.lockBridgeOperation(i)
@@ -687,7 +576,7 @@ func (m *Manager) PlayStoreGSFID(ctx context.Context, i int) (*PlayStoreGSFIDRes
 	if !running {
 		return nil, playStoreNotRunning(i)
 	}
-	run, err := playStoreScript(m, ctx, i, in.Engine, "gsfid")
+	run, err := playStoreScript(m, ctx, i, "gsfid")
 	if err != nil {
 		return nil, err
 	}
@@ -695,8 +584,8 @@ func (m *Manager) PlayStoreGSFID(ctx context.Context, i int) (*PlayStoreGSFIDRes
 }
 
 // playStoreStatus fills res from the guest script's status.
-func (m *Manager) playStoreStatus(ctx context.Context, i int, kind engine.Kind, res *PlayStoreResult) error {
-	run, err := playStoreScript(m, ctx, i, kind, "status")
+func (m *Manager) playStoreStatus(ctx context.Context, i int, res *PlayStoreResult) error {
+	run, err := playStoreScript(m, ctx, i, "status")
 	if err != nil {
 		return err
 	}

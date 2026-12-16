@@ -168,7 +168,7 @@ func init() {
 		"先从镜像取《Android 软件开发套件许可协议》全文并显示，输入 y 同意才继续，否则什么也不下；" +
 		"再依次试 googledownloads.cn、腾讯云镜像、dl.google.com，下载缺少的 adb 和系统镜像（约 1.5 GB，中断了再运行会接着下），" +
 		"校验后装进 sdk\\。已经齐全的跳过；不完整的旧目录改名为 <目录>.incomplete-<时间> 留着，不删。" +
-		"--play-store 再补全可选的 Google Play 商店（playstore <i> install 要用；已经有了就跳过）：新引擎用 --engine next 下载自带商店的 Google Play 镜像（约 2.2 GB）。KernelSU 随整包提供。经典引擎下载 Android 14 Google Play 版系统镜像，" +
+		"--play-store 再补全可选的 Google Play 商店（playstore <i> install 要用；已经有了就跳过）：KernelSU 随整包提供。经典引擎下载 Android 14 Google Play 版系统镜像，" +
 		"从里面的 system.img 只取出商店、Play 服务、GSF、合作伙伴设置和商店的证书这五个文件，核对 SHA-256 后放进 sdk\\playstore，" +
 		"解出的镜像和下载的压缩包随即删掉，只留这五个文件。" +
 		"import-playstore 用自己的文件补全经典商店，不下载、不问许可协议：给 Google 官方的 Google Play 版镜像压缩包（x86_64-34_r14.zip，名字不限，" +

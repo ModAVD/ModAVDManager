@@ -236,7 +236,6 @@ func TestNextPlayLaunchArgs(t *testing.T) {
 	o := launchOptions{gpuMode: "host", sound: true}
 	inst.Config.Set("tag.id", "google_apis")
 	inst.Config.Set("image.sysdir.1", "system-images/android-37.0/google_apis_playstore/x86_64/")
-	writeTestFile(t, nextWritableMarker(inst.Dir), "legacy")
 	for _, path := range []string{"", `C:\test folder\rd.img`} {
 		o.nextRamdisk = path
 		got, err := launchArgsFor(engine.Next, inst, 20030, 6144, o)

@@ -634,43 +634,6 @@ test('the Play image menu does not offer a store transplant or the classic Kerne
   }
 });
 
-test('the legacy new engine menu offers the store without the bridge and leaves out KernelSU, GLES, app proxy, disk and keymap items but keeps clone', async () => {
-  const m = await menu({ status: 'offline', running: false, bridge: 'off' }, { caps: NEXT_CAPS });
-  assert.equal(m.named('补全 Google Play 商店…').disabled, false);
-  assert.equal(m.named('补全 Google Play 商店…').hint, '');
-  const installed = await menu({ status: 'online', running: true, play_store: true }, { caps: NEXT_CAPS });
-  assert.equal(installed.named('移除 Google Play 商店…').disabled, false);
-  assert.equal(installed.named('复制 GSF ID').disabled, false);
-  for (const gone of ['恢复更新前的执行桥', '启用 KernelSU（实验）…', '开启报告 GLES 3.2（实验）…', '按应用走代理…', '整理磁盘', '按键映射…']) {
-    assert.equal(m.labels.includes(gone), false, gone);
-  }
-  for (const kept of ['强制关机', '安装 APK…', '查看日志', '打开目录', '设置…', '复制实例', '删除…']) {
-    assert.ok(m.labels.includes(kept), kept);
-  }
-});
-
-test('the next Store dialog directs missing files to the Android 17 store download', async () => {
-  const calls = [];
-  let dialog;
-  const m = await load('playstore.js', {
-    'api.js': { api: {} },
-    'dom.js': dom,
-    'format.js': { quoted: () => 'mas_3' },
-    'store.js': { S: { components: { play_store: { ready: false } } }, instance: () => ({ engine: 'next' }) },
-    'ui.js': { openDialog: (options) => { dialog = options; return { onClose: [], close: noop }; }, toast: noop, toastError: noop },
-    'diagnostics.js': { loadDiagnostics: async () => {}, openComponentFetch: (opts) => calls.push(plain(opts)) },
-    'panels.js': { openComponents: (target) => calls.push(target) },
-    'actions.js': { playStore: (i, action, refused) => {
-      calls.push([i, action]);
-      refused({ details: { reason: 'playstore_files_missing' } });
-    } },
-  });
-  await m.mod.openPlayStore(3, 'install');
-  assert.deepEqual(calls, []);
-  dialog.onSubmit();
-  assert.deepEqual(calls, [[3, 'install'], { engine: 'next', playStore: true }]);
-});
-
 test('the classic menu keeps every item (no caps, preview on or off)', async () => {
   for (const preview of [true, false]) {
     const off = await menu({ status: 'offline', running: false, bridge: 'off' }, { preview });

@@ -1,8 +1,4 @@
 {
-  "写不了新引擎的可写系统标记 %v": "Cannot write the new engine's writable system marker %v",
-  "删除不了新引擎的可写系统标记 %v": "Cannot remove the new engine's writable system marker %v",
-  "实例 %d 冷启动后仍无法挂载所需的可写覆盖层（/product 和 /system_ext）：%s": "Instance %d still cannot mount the required writable overlays (/product and /system_ext) after a cold boot: %s",
-  "实例 %d 撤不回可写系统标记：%s": "Could not roll back the writable system marker for instance %d: %s",
   "\n=== %s 全文（%d 字节）===\n": null,
   "\n……（超过 %d MB，后面 %d 字节没写）\n": null,
   "# 原文 %d 字节，超过上限 %d 字节，截掉了最旧的 %d 字节\n": null,
@@ -1460,8 +1456,6 @@
   "实例 %d 覆盖层里的旧版客体库补丁（%s）换不了新版，已删掉，下次开机按原版重新挂": "Instance %d could not update the old guest library patch (%s) and removed it from the overlay. The next boot will mount the patch using the original library.",
   "实例 %d 没能从覆盖层删掉旧版客体库补丁（%s），下次开机再试": "Instance %d could not remove the old guest library patch (%s) from the overlay. It will retry on the next boot.",
   "实例 %d 未收到旧版客体库补丁（%s）的有效撤回结果，下次开机再试（%s）": "Instance %d could not confirm removal of the old guest library patch (%s). It will retry on the next boot (%s).",
-  "在管理器里补全新引擎的 Google Play 商店服务，或运行 modavd components fetch --engine next --play-store": "Fetch Google Play Store services for the new engine in the manager or run modavd components fetch --engine next --play-store",
-  "新引擎的 Google Play 商店组件缺失或已损坏（%s）": "The new engine's Google Play Store component is missing or damaged (%s)",
   "Google Play 系统首次初始化": "Initial setup of the Google Play image",
   "KernelSU 文件校验失败：ksud": "KernelSU file verification failed for ksud",
   "linker64 别名校验失败": "linker64 alias verification failed",

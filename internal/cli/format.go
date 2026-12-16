@@ -788,7 +788,7 @@ func formatComponents(w io.Writer, data any) {
 			fmt.Fprintln(w, line)
 		}
 		if r.Next == nil {
-			fmt.Fprintln(w, playStoreStateLine(r.PlayStore, false))
+			fmt.Fprintln(w, playStoreStateLine(r.PlayStore))
 			fmt.Fprintln(w, kernelSUStateLine(r.KernelSU))
 		}
 	case *components.PlayStoreImportResult:

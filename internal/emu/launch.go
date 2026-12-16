@@ -115,13 +115,12 @@ func skipBootAnim(headless, bootCover bool) bool { return headless || bootCover 
 // launchOptions are the per-boot choices of buildLaunchArgs. The zero value is a windowed boot without sound or
 // screenshot folder.
 type launchOptions struct {
-	nextPlay       bool
-	nextRamdisk    string
-	writableSystem bool   // next only, selected by its own boot marker
-	headless       bool   // no window
-	sound          bool   // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
-	savePath       string // -save-path; "" leaves it out
-	gpuMode        string // config.ini hw.gpu.mode; only the new engine reads it (nextGPU)
+	nextPlay    bool
+	nextRamdisk string
+	headless    bool   // no window
+	sound       bool   // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
+	savePath    string // -save-path; "" leaves it out
+	gpuMode     string // config.ini hw.gpu.mode; only the new engine reads it (nextGPU)
 }
 
 // tscNoWatchdogArgs keeps the guest on the TSC clocksource for the whole run (ModAVD/ModAVD#110). WHPX gives the
@@ -361,7 +360,6 @@ func launchArgsFor(k engine.Kind, inst *avd.Instance, console, memoryMB int, o l
 	}
 	if k == engine.Next {
 		o.nextPlay = inst.NextPlay()
-		o.writableSystem = inst.LegacyNext() && regularFile(nextWritableMarker(inst.Dir))
 	}
 	return ops.LaunchArgs(inst.Name, console, memoryMB, o, qemuExtra...)
 }

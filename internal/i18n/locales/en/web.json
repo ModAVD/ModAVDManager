@@ -1,6 +1,4 @@
 {
-  "可能要冷启动多次，期间这台实例不能用。{how}": "This may take several cold boots. The instance will be unavailable during that time. {how}",
-  "可能要冷启动多次，期间这台实例不能用。系统要改成可写，数据盘会多占几 GB，移除商店后这部分空间不一定退回。{how}": "This may take several cold boots. The instance will be unavailable during that time. The system is made writable, which takes a few more GB on the data disk; removing the store may not give that space back. {how}",
   "正在估算…": "Estimating...",
   "不到 1 分钟": "under 1 min",
   "约 {m} 分钟": "about {m} min",
@@ -913,10 +911,7 @@
   "这次补全经典引擎的组件，会一起下载 Android 14 系统镜像（{size}）。": "This fetch installs the classic engine's components, including the Android 14 system image ({size}).",
   "约 1.5 GB": "about 1.5 GB",
   "经典实例要先下载 Android 14 系统镜像：点这里下载": "A classic instance needs the Android 14 system image first: click to download",
-  "请先下载新引擎的 Android 17 Google Play 商店组件，再给实例补全。": "Download the Android 17 Google Play Store component for the new engine first, then retry installation.",
   "商店文件不全或版本过旧，请在「更多操作」里重新补全或移除": "Store files are incomplete or outdated. Use More actions to reinstall or remove the Store.",
-  "从{who}移除 Google Play 商店及其更新，恢复系统自带的占位应用、Play 服务和 GSF。": "Remove Google Play Store and its updates from {who} and restore the built-in placeholder, Play services and GSF.",
-  "给{who}装入 Android 17 Google Play 镜像的商店、Play 服务和 GSF，藏起占位应用，保留系统自带的合作伙伴设置。": "Install the Store, Play services and GSF from the Android 17 Google Play image on {who}. Hide the placeholder and keep the built-in Partner Setup.",
   "Android 14 约 1.5 GB，或 Android 17 Google Play（新引擎预览）约 2.2 GB": "Android 14, about 1.5 GB, or Android 17 Google Play (next engine preview), about 2.2 GB",
   "Android 17 Google Play（新引擎预览，{size}）": "Android 17 Google Play (next engine preview, {size})",
   "下载 API 37 镜像（约 2.2 GB）": "Download API 37 image (about 2.2 GB)",
