@@ -148,8 +148,14 @@ type Settings struct {
 	// BakeLibPatches writes the guest library patches into the overlay of an instance with a writable system image
 	BakeLibPatches bool
 
-	origins map[string]origin // by key; a key that is not there is auto
+	origins    map[string]origin // by key; a key that is not there is auto
+	unreadable bool              // the file exists but could not be read: every value is the default
 }
+
+// Unreadable reports that the settings file exists but could not be read: every value is this version's
+// recommendation then, not what the person wrote. A caller about to act on an "off" (revoke something, restart an
+// instance) must not take that fallback for a choice.
+func (s Settings) Unreadable() bool { return s.unreadable }
 
 // Source is where a switch's value came from.
 type Source int
@@ -498,14 +504,17 @@ func Defaults() Settings {
 func Load(dir string, getenv func(string) string) (Settings, []string) {
 	var file map[string]fileValue
 	var warnings []string
+	unreadable := false
 	data, err := os.ReadFile(Path(dir))
 	switch {
 	case err == nil:
 		file, warnings = parse(data)
 	case !errors.Is(err, fs.ErrNotExist):
 		warnings = append(warnings, fmt.Sprintf("%s 读不了，这次全按 auto: %v", FileName, err))
+		unreadable = true
 	}
 	s, envWarnings := resolve(file, getenv)
+	s.unreadable = unreadable
 	return s, append(warnings, envWarnings...)
 }
 

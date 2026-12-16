@@ -12,6 +12,7 @@ import (
 
 	"modavd/internal/avd"
 	"modavd/internal/errs"
+	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/root"
 )
@@ -63,10 +64,11 @@ var (
 // orientation policy, finish a pending language/time zone and catch up the
 // preinstalled-app manifest (nextDebloatCatchUp). The caller handles
 // launch prefetch and automatic trim after this setup succeeds.
-func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation, logPath string, prog *progressor, rooted, appRoot bool) (afterBootResult, error) {
+func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation, logPath string, prog *progressor, rooted bool, settings instsettings.Settings) (afterBootResult, error) {
 	var r afterBootResult
 	i := inst.Index
-	p, _, err := afterBootFindQemu(m, i)
+	appRoot := settings.NextAppRoot
+	p, running, err := afterBootFindQemu(m, i)
 	if err != nil {
 		return r, err
 	}
@@ -94,10 +96,23 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 			}
 			return r, errs.Wrap(errs.LaunchFailed, err, "新引擎 KernelSU 初始化失败："+err.Error())
 		}
-		// Share a pending cold boot with initial module setup when revoking.
+		// Only a boot this start launched may be restarted for a KernelSU
+		// or app root change: a take-over runs an instance somebody may be
+		// using, so pending work stays recorded and is reported instead.
 		// Installation can wait until the module is active.
-		if !restart || !appRoot {
-			revoke, err := m.syncAppRoot(ctx, inst, p, appRoot)
+		mayRestart := mode == setupLaunched
+		switch {
+		case !running:
+			// Without the process there is no identity to record a
+			// revocation under: leave the state alone.
+			if state, _ := readAppRoot(inst); state != "" || appRoot {
+				m.Log.Warnf("实例 %d 读不到模拟器进程，应用 root 设置这次不动", i)
+			}
+		case settings.Unreadable():
+			m.Log.Warnf("实例 %d 的 %s 读不了，应用 root 设置这次不动", i, instsettings.FileName)
+		case restart && appRoot:
+		default:
+			revoke, err := m.syncAppRoot(ctx, inst, p, appRoot, mayRestart)
 			if err != nil {
 				m.Log.Warnf("实例 %d 应用 root 设置尚未生效：%v", i, err)
 				// Even an enabled switch may have a pending revocation.

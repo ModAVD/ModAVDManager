@@ -74,13 +74,46 @@ type appRootInstallError struct{ error }
 
 func (e *appRootInstallError) Unwrap() error { return e.error }
 
-func (m *Manager) syncAppRoot(ctx context.Context, in *avd.Instance, p host.Process, on bool) (bool, error) {
+// appRootIdentity is the "pid:created" identity of a running emulator, "" when
+// either part is unknown: a partial identity can neither confirm nor rule out
+// that the guest was restarted.
+func appRootIdentity(p host.Process) string {
+	if p.PID == 0 || p.Created == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d:%d", p.PID, p.Created)
+}
+
+// appRootIdentityComplete: a recorded identity names a process for sure.
+func appRootIdentityComplete(id string) bool {
+	pid, created, ok := strings.Cut(id, ":")
+	return ok && pid != "" && pid != "0" && created != "" && created != "0"
+}
+
+// syncAppRoot brings the app root state in line with the switch: on installs
+// the manager; off (or a pending revocation) uninstalls it and clears the
+// grants, which needs a restart to take effect. mayRestart says whether this
+// caller may restart the instance for that: only a boot this start launched,
+// or an explicit app root command, never an ordinary take-over of an instance
+// somebody may be using. Without it a pending revocation stays recorded.
+//
+// A revocation is recorded as cleared:<pid>:<created> and only dropped once a
+// boot of a provably different process confirms it: the restart that applies
+// it happened. A missing half of either identity keeps the record.
+func (m *Manager) syncAppRoot(ctx context.Context, in *avd.Instance, p host.Process, on, mayRestart bool) (bool, error) {
 	state, err := readAppRoot(in)
 	if err != nil {
 		return false, err
 	}
-	cleared := fmt.Sprintf("%s%d:%d", appRootCleared, p.PID, p.Created)
-	if strings.HasPrefix(state, appRootCleared) && state != cleared && p.PID != 0 {
+	now := appRootIdentity(p)
+	if rec, ok := strings.CutPrefix(state, appRootCleared); ok {
+		if now == "" || !appRootIdentityComplete(rec) || rec == now {
+			// Not a different process for sure: keep the record as it is.
+			if on {
+				m.Log.Warnf("实例 %d 的应用 root 授权已清除，重启后再打开", in.Index)
+			}
+			return false, nil
+		}
 		if err = os.Remove(appRootPath(in)); err != nil {
 			return false, err
 		}
@@ -89,10 +122,18 @@ func (m *Manager) syncAppRoot(ctx context.Context, in *avd.Instance, p host.Proc
 	}
 	g := m.guestIO(ctx, in.Index)
 	if state != "" && (!on || state != appRootActive) {
+		if now == "" {
+			m.Log.Warnf("实例 %d 的应用 root 状态要重启才能确认，但读不到模拟器进程身份，这次不动", in.Index)
+			return false, nil
+		}
+		if !mayRestart {
+			m.Log.Warnf("实例 %d 的应用 root 授权待撤销，重启后生效；这次接管运行中的实例，不自行重启", in.Index)
+			return false, nil
+		}
 		if err = m.removeAppRoot(in.Index, g); err != nil {
 			return false, err
 		}
-		if err = markAppRoot(in, cleared); err != nil {
+		if err = markAppRoot(in, appRootCleared+now); err != nil {
 			return false, err
 		}
 		return true, nil
@@ -196,7 +237,7 @@ func (m *Manager) AppRoot(ctx context.Context, i int, action string) (*AppRootSt
 		m.Log.Warnf("待清除授权并重启，需带 KernelSU 开机")
 		return m.appRootStatus(ctx, in, &p, true), nil
 	}
-	restart, err := m.syncAppRoot(ctx, in, p, on)
+	restart, err := m.syncAppRoot(ctx, in, p, on, true)
 	if err != nil {
 		m.Log.Warnf("实例 %d 应用 root 设置尚未生效：%v", i, err)
 		return nil, err

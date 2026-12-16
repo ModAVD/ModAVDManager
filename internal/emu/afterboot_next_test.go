@@ -89,6 +89,38 @@ func TestAfterBootNextInit(t *testing.T) {
 	}
 }
 
+// Without the running process there is no identity to record an app root
+// revocation under: the pending record is kept and the boot goes on.
+func TestAfterBootNextNoProcessKeepsAppRoot(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	noQemuProcesses(t)
+	fastDebloatWait(t)
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, nil); err != nil {
+		t.Fatal(err)
+	}
+	m.recordNextDebloatVersion(inst.Index)
+	if err := markAppRoot(inst, appRootPending); err != nil {
+		t.Fatal(err)
+	}
+	saved := afterBootFindQemu
+	afterBootFindQemu = func(*Manager, int) (win.Process, bool, error) { return win.Process{}, false, nil }
+	t.Cleanup(func() { afterBootFindQemu = saved })
+	f := &nextBootFake{}
+	m.ADB.Exec = f.exec
+	result, err := m.afterBoot(t.Context(), inst, instsettings.Defaults(), setupAdopted, "", time.Time{}, "", "", &progressor{})
+	if err != nil || result.nextRestart {
+		t.Fatalf("%+v, %v", result, err)
+	}
+	if state, _ := readAppRoot(inst); state != appRootPending {
+		t.Fatalf("state = %q, want the pending record kept", state)
+	}
+	if f.count(managerPackage) != 0 || f.count(".allowlist") != 0 {
+		t.Fatalf("app root touched without a process: %q", f.cmds)
+	}
+}
+
 // The first setup of a new instance leaves the automatic trim out: its disk has
 // nothing to reclaim, and create's final check shares that boot's deadline. A
 // later boot trims as before, and a boot of a create that was set up already

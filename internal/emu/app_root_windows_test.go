@@ -92,7 +92,7 @@ func TestAppRootLifecycle(t *testing.T) {
 			finish := func() {
 				steps = append(steps, "restart")
 				p.Created++
-				if again, err := m.syncAppRoot(ctx, in, p, false); err != nil || again {
+				if again, err := m.syncAppRoot(ctx, in, p, false, true); err != nil || again {
 					t.Fatal(again, err)
 				}
 			}
@@ -119,7 +119,7 @@ func TestAppRootLifecycle(t *testing.T) {
 				t.Fatal(a)
 			}
 			writeTestFile(t, apk, "oops")
-			if restart, err := m.syncAppRoot(ctx, in, p, true); err != nil || restart {
+			if restart, err := m.syncAppRoot(ctx, in, p, true, true); err != nil || restart {
 				t.Fatal(restart, err)
 			}
 			if !slices.Equal(steps, []string{"push", "install"}) {
@@ -210,24 +210,158 @@ func TestAppRootCleanupRetry(t *testing.T) {
 	}
 	ctx := t.Context()
 	s := m.bootSettings(in)
-	if reboot, err := m.syncAppRoot(ctx, in, p, s.NextAppRoot); err == nil || reboot {
+	if reboot, err := m.syncAppRoot(ctx, in, p, s.NextAppRoot, true); err == nil || reboot {
 		t.Fatal(reboot, err)
 	}
 	if a := m.appRootStatus(ctx, in, nil, false); !a.CleanupPending {
 		t.Fatal(a)
 	}
-	if reboot, err := m.syncAppRoot(ctx, in, p, false); err != nil || !reboot || calls != 2 {
+	if reboot, err := m.syncAppRoot(ctx, in, p, false, true); err != nil || !reboot || calls != 2 {
 		t.Fatal(reboot, err, calls)
 	}
 	if a := m.appRootStatus(ctx, in, nil, false); !a.CleanupPending {
 		t.Fatal("reported success before restart")
 	}
 	p.Created++
-	if reboot, err := m.syncAppRoot(ctx, in, p, false); err != nil || reboot || calls != 2 {
+	if reboot, err := m.syncAppRoot(ctx, in, p, false, true); err != nil || reboot || calls != 2 {
 		t.Fatal(reboot, err, calls)
 	}
 	if a := m.appRootStatus(ctx, in, nil, false); a.CleanupPending {
 		t.Fatal(a)
+	}
+}
+
+// A take-over of a running instance must not consume a pending revocation or
+// restart it: somebody may be using it, a foreground app included. The record
+// stays pending, nothing is uninstalled, and the user is told that a restart
+// applies it (Start restarts only when afterBoot asks for it, start.go).
+func TestAppRootTakeoverKeepsPending(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	var warnings []string
+	m := New(r, logx.New(func(level logx.Level, msg string) {
+		if level == logx.Warn && strings.Contains(msg, "应用 root") {
+			warnings = append(warnings, msg)
+		}
+	}))
+	noQemuProcesses(t)
+	fakeNextQemu(t)
+	fastDebloatWait(t)
+	in := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	i := in.Index
+	if err := m.writeInitMeta(i, true, "pixel", "", false, nil); err != nil {
+		t.Fatal(err)
+	}
+	m.recordNextDebloatVersion(i)
+	if err := markAppRoot(in, appRootPending); err != nil {
+		t.Fatal(err)
+	}
+	f := &nextBootFake{}
+	m.ADB.Exec = func(ctx context.Context, args []string, out, stderr io.Writer) int {
+		switch cmd := args[len(args)-1]; {
+		case cmd == managerList, cmd == managerUninstall, cmd == clearAppGrants:
+			t.Errorf("a take-over ran the revocation: %q", cmd)
+		}
+		return f.exec(ctx, args, out, stderr)
+	}
+	result, err := m.afterBoot(t.Context(), in, instsettings.Defaults(), setupAdopted, "", time.Time{}, "", "", &progressor{})
+	if err != nil || result.nextRestart {
+		t.Fatalf("take-over asked for a restart: %+v, %v", result, err)
+	}
+	if state, _ := readAppRoot(in); state != appRootPending {
+		t.Fatalf("pending revocation was consumed: %q", state)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "重启") {
+		t.Fatalf("warnings = %q", warnings)
+	}
+}
+
+// The cleared record may only be dropped when both identities are complete and
+// differ: a partial one differs as a string but proves no restart, and it must
+// never overwrite the recorded one.
+func TestAppRootRestartNeedsCompleteIdentity(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	noQemuProcesses(t)
+	in := nextBootInstance(t, m, CreateRequest{})
+	ctx := t.Context()
+	const rec = appRootCleared + "123:456"
+	if err := markAppRoot(in, rec); err != nil {
+		t.Fatal(err)
+	}
+	m.ADB.Exec = func(context.Context, []string, io.Writer, io.Writer) int {
+		t.Error("adb reached with a record to keep")
+		return 1
+	}
+	for _, p := range []host.Process{{PID: 123}, {Created: 456}, {}, {PID: 123, Created: 456}} {
+		reboot, err := m.syncAppRoot(ctx, in, p, false, true)
+		if err != nil || reboot {
+			t.Fatalf("%+v: reboot = %v, %v", p, reboot, err)
+		}
+		if state, _ := readAppRoot(in); state != rec {
+			t.Fatalf("%+v: record rewritten to %q", p, state)
+		}
+	}
+	// A recorded identity without both parts cannot confirm a restart either.
+	if err := markAppRoot(in, appRootCleared+"0:0"); err != nil {
+		t.Fatal(err)
+	}
+	if reboot, err := m.syncAppRoot(ctx, in, host.Process{PID: 123, Created: 457}, false, true); err != nil || reboot {
+		t.Fatal(reboot, err)
+	}
+	if state, _ := readAppRoot(in); state != appRootCleared+"0:0" {
+		t.Fatalf("incomplete record dropped: %q", state)
+	}
+	// A complete identity of a later process confirms the restart: the record goes.
+	if err := markAppRoot(in, rec); err != nil {
+		t.Fatal(err)
+	}
+	if reboot, err := m.syncAppRoot(ctx, in, host.Process{PID: 123, Created: 457}, false, true); err != nil || reboot {
+		t.Fatal(reboot, err)
+	}
+	if state, _ := readAppRoot(in); state != "" {
+		t.Fatalf("record kept after a confirmed restart: %q", state)
+	}
+}
+
+// A settings file that could not be read falls back to the defaults; that is
+// not the person turning app root off. A cold boot leaves an active grant
+// alone then (a readable "off" still revokes it: TestAppRootLifecycle).
+func TestAppRootUnreadableSettingsDoNotRevoke(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	noQemuProcesses(t)
+	fakeNextQemu(t)
+	fastDebloatWait(t)
+	in := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	i := in.Index
+	if err := m.writeInitMeta(i, true, "pixel", "", false, nil); err != nil {
+		t.Fatal(err)
+	}
+	m.recordNextDebloatVersion(i)
+	if err := markAppRoot(in, appRootActive); err != nil {
+		t.Fatal(err)
+	}
+	broken := t.TempDir()
+	if err := os.Mkdir(instsettings.Path(broken), 0o755); err != nil { // a folder by that name
+		t.Fatal(err)
+	}
+	settings, _ := instsettings.Load(broken, nil)
+	if !settings.Unreadable() {
+		t.Fatal("the unreadable settings were not marked")
+	}
+	f := &nextBootFake{}
+	m.ADB.Exec = func(ctx context.Context, args []string, out, stderr io.Writer) int {
+		if cmd := args[len(args)-1]; cmd == managerList || cmd == managerUninstall || cmd == clearAppGrants {
+			t.Errorf("the fallback to defaults revoked app root: %q", cmd)
+		}
+		return f.exec(ctx, args, out, stderr)
+	}
+	result, err := m.afterBoot(t.Context(), in, settings, setupLaunched, "", time.Time{}, "", "", &progressor{})
+	if err != nil || result.nextRestart {
+		t.Fatalf("unreadable settings asked for a restart: %+v, %v", result, err)
+	}
+	if state, _ := readAppRoot(in); state != appRootActive {
+		t.Fatalf("state = %q, want the grant kept", state)
 	}
 }
 

@@ -639,9 +639,22 @@ func TestUnreadableFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, warns := Load(dir, noEnv)
-	s.origins = nil
+	if !s.Unreadable() {
+		t.Fatal("a file that could not be read is not reported as unreadable")
+	}
+	s.origins, s.unreadable = nil, false
 	if !reflect.DeepEqual(s, Defaults()) || len(warns) != 1 || !strings.Contains(warns[0], "读不了，这次全按 auto") {
 		t.Fatalf("got %+v %q", s, warns)
+	}
+	// A missing file and a file with a syntax error are readable: they are no
+	// reason to distrust a switch's "auto".
+	if s, _ := Load(t.TempDir(), noEnv); s.Unreadable() {
+		t.Error("a missing file is reported as unreadable")
+	}
+	broken := t.TempDir()
+	write(t, broken, "[guest\n")
+	if s, warns := Load(broken, noEnv); s.Unreadable() || len(warns) == 0 {
+		t.Errorf("a file with a syntax error: unreadable = %v, %q", s.Unreadable(), warns)
 	}
 }
 
