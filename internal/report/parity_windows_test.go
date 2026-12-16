@@ -181,6 +181,8 @@ var reworded = []struct{ script, modavd string }{
 	{"没找到 AUTO-MAS 安装目录，反馈时请附上 AUTO-MAS 的 debug 文件夹里的日志", "没找到 AUTO-MAS 安装目录（不用 AUTO-MAS 的不用管）"},
 	{"（多半是 AUTO-MAS 以管理员运行）", "（多半是模拟器以管理员身份运行）"},
 	{"实例配置、AUTO-MAS 日志（mas 文件夹）；", "实例配置；找到 AUTO-MAS 时还有它的日志（mas 文件夹）；"},
+	{"；模拟器近 7 天崩溃过的话还有崩溃转储（crash 文件夹）。", "、安卓的崩溃记录，加了 --bugreport 时还有完整的系统报告；模拟器近 7 天崩溃过的话还有崩溃转储。安卓的崩溃记录、系统报告和崩溃转储都在 crash 文件夹。"},
+	{"不要公开：crash 文件夹（崩溃转储，含模拟器进程的线程栈和少量内存片段）。", "不要公开：crash 文件夹（模拟器崩溃转储，含模拟器进程的线程栈和少量内存片段；还有安卓的崩溃记录和加了 --bugreport 时的系统报告）。"},
 	{"在 AUTO-MAS 里开着实例时再双击运行一次", "开着实例时再生成一次"},
 	{"再把最后三行补上就行。", "再把最后两行补上就行。"},
 	{"魔改AVD问题信息-", "ModAVD-问题信息-"},
@@ -371,6 +373,9 @@ func TestCollectMatchesScript(t *testing.T) {
 
 			// copies: byte for byte, AUTO-MAS logs only their tail, the screenshot as the device sent it
 			for entry, b := range files {
+				if goOnlyEntry(entry) {
+					continue
+				}
 				var src string
 				switch {
 				case strings.HasPrefix(entry, "logs/"), strings.HasPrefix(entry, "avd/") && !strings.HasSuffix(entry, "_files.txt"):
@@ -456,7 +461,9 @@ var kernelLogLine = regexp.MustCompile(`^\S+：关机前的内核日志`)
 
 // goOnlyLine: a summary line modavd writes in a section the script has, with nothing in the script's output for it.
 func goOnlyLine(line string) bool {
-	return strings.HasPrefix(line, "  "+goOnlyLiveTag+"：") || kernelLogLine.MatchString(line)
+	return strings.HasPrefix(line, "  "+goOnlyLiveTag+"：") || strings.HasPrefix(line, "  这台实例没有 root，跳过 ") ||
+		kernelLogLine.MatchString(line) ||
+		strings.HasPrefix(line, "  dropbox：") || strings.HasPrefix(line, "  bugreport：")
 }
 
 // withoutGoOnly drops goOnlySections from summary lines: each with the empty line before its header and its lines.
@@ -482,7 +489,9 @@ func goOnlyEntry(name string) bool {
 		}
 	}
 	return strings.HasPrefix(name, "adb/") || strings.HasPrefix(name, "fps/") ||
-		strings.HasPrefix(name, "live/") && strings.HasSuffix(name, "-"+goOnlyLiveTag+".txt")
+		strings.HasPrefix(name, "crash/android/") ||
+		strings.HasPrefix(name, "live/") && (strings.HasSuffix(name, "-"+goOnlyLiveTag+".txt") ||
+			strings.HasSuffix(name, "-dropbox.txt"))
 }
 
 func TestReportConfigMatchesScript(t *testing.T) {
