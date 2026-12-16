@@ -379,33 +379,3 @@ func TestFetchKernelSURequiresMatchingDownloads(t *testing.T) {
 		t.Fatalf("lost explicit download source from older Manager: %+v", st)
 	}
 }
-
-func TestClassicStagingKeepsOnlyBundledNextFiles(t *testing.T) {
-	base, out := t.TempDir(), t.TempDir()
-	p := kernelsu.WindowsX64API37Profile
-	p.Files = append([]kernelsu.File(nil), p.Files...)
-	if err := os.MkdirAll(p.NextDir(base), 0755); err != nil {
-		t.Fatal(err)
-	}
-	for i, f := range p.Files {
-		p.Files[i].SHA256 = ksuTestHash(f.Name)
-		p.Files[i].Size = int64(len(f.Name))
-		if err := os.WriteFile(filepath.Join(p.NextDir(base), f.Name), []byte(f.Name), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(p.NextDir(base), "unrelated"), nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := keepBundledKernelSU(base, out, p); err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range p.Files {
-		if _, err := p.ReadVerified(p.NextDir(out), f.Name); err != nil {
-			t.Fatal(f.Name)
-		}
-	}
-	if _, err := os.Stat(filepath.Join(p.NextDir(out), "unrelated")); !os.IsNotExist(err) {
-		t.Fatal(err)
-	}
-}

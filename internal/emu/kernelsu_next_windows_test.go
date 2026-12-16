@@ -171,17 +171,23 @@ func TestNextPlayBootAndAlias(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dir != filepath.Join(m.kernelSUDir(), "next", "3.3.2", "android16-6.12") {
+	if dir != filepath.Join(r.RuntimeSDK(), "emulator", root.NextEngineDir, "kernelsu", "3.3.2", "android16-6.12") {
 		t.Fatal(dir)
+	}
+	for _, file := range files {
+		writeTestFile(t, filepath.Join(m.kernelSUDir(), "next", "3.3.2", "android16-6.12", file.Name), "fake")
+	}
+	if r.NextKernelSUStatus().Installed {
+		t.Fatal("accepted the old bundle directory")
 	}
 	for _, file := range files {
 		writeTestFile(t, filepath.Join(dir, file.Name), "fake")
 	}
-	if !root.NextKernelSUStatus(r.RuntimeSDK()).Installed {
+	if !r.NextKernelSUStatus().Installed {
 		t.Fatal("bundled KernelSU missing")
 	}
 	writeTestFile(t, filepath.Join(dir, "ksud"), "oops")
-	if root.NextKernelSUStatus(r.RuntimeSDK()).Installed {
+	if r.NextKernelSUStatus().Installed {
 		t.Fatal("same-size corruption accepted")
 	}
 	writeTestFile(t, filepath.Join(dir, "ksud"), "fake")
@@ -339,10 +345,10 @@ func TestNextMissingBundle(t *testing.T) {
 	writeTestFile(t, filepath.Join(dir, "ramdisk.img"), "fake")
 	for _, bad := range []bool{false, true} {
 		if bad {
-			writeTestFile(t, filepath.Join(kernelsu.WindowsX64API37Profile.NextDir(m.kernelSUDir()), "ksuinit"), "bad")
+			writeTestFile(t, filepath.Join(kernelsu.WindowsX64API37Profile.NextDir(m.Root.EngineEmulatorDir()), "ksuinit"), "bad")
 		}
 		_, err := m.launchPlanFor(t.Context(), in, instsettings.Defaults(), 6144, false)
-		if errs.CodeOf(err) != errs.NotReady || !strings.Contains(errs.As(err).Advice, "解压") || strings.Contains(errs.As(err).Advice, "fetch") {
+		if errs.CodeOf(err) != errs.NotReady || !strings.Contains(errs.As(err).Advice, `sdk\emulator\engine-next\kernelsu`) || strings.Contains(errs.As(err).Advice, "fetch") {
 			t.Fatal(err)
 		}
 	}

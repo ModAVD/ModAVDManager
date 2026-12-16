@@ -1480,7 +1480,7 @@
   "无法为当前镜像生成 linker64 别名": "Could not create a linker64 alias for this image",
   "无法确认 KernelSU 安装状态：%s": "Could not check the KernelSU installation: %s",
   "请先备份需要保留的数据，再删除这个实例并新建一个实例。公告见 https://github.com/ModAVD/ModAVD/issues/614": "Back up the data you need, then delete the instance and create a new one. See https://github.com/ModAVD/ModAVD/issues/614",
-  "请重新完整解压 ModAVD 发布包，恢复 sdk\\kernelsu\\next 里的文件": "Extract the complete ModAVD release package again to restore the files in sdk\\kernelsu\\next",
+  "请重新完整解压 ModAVD 发布包，恢复 sdk\\emulator\\engine-next\\kernelsu 里的文件": "Extract the complete ModAVD release package again to restore the files in sdk\\emulator\\engine-next\\kernelsu",
   "读不出系统 linker64 的哈希": "Could not read the system linker64 hash",
   "读取已挂载的 linker64 别名失败：%s": "Could not read the mounted linker64 alias: %s",
   "这个实例的系统镜像自带 Google Play 商店，不支持安装或移除": "The Google Play Store is built into this image and cannot be installed or removed",

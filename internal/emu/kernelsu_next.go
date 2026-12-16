@@ -17,7 +17,7 @@ import (
 	"modavd/internal/root"
 )
 
-const nextPackageAdvice = "请重新完整解压 ModAVD 发布包，恢复 sdk\\kernelsu\\next 里的文件"
+const nextPackageAdvice = "请重新完整解压 ModAVD 发布包，恢复 sdk\\emulator\\engine-next\\kernelsu 里的文件"
 
 func (m *Manager) nextKernelSU() (kernelsu.Profile, string, error) {
 	release, _, err := kernelsu.ReadKernelRelease(filepath.Join(m.Root.RuntimeSDK(), root.NextSystemImageTarget(), "kernel-ranchu"))
@@ -28,7 +28,7 @@ func (m *Manager) nextKernelSU() (kernelsu.Profile, string, error) {
 	if err != nil {
 		return kernelsu.Profile{}, "", err
 	}
-	return p, p.NextDir(m.kernelSUDir()), nil
+	return p, p.NextDir(m.Root.EngineEmulatorDir()), nil
 }
 
 func (m *Manager) nextRamdisk() (string, error) {

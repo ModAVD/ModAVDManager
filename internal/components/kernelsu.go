@@ -506,11 +506,6 @@ func installKernelSUComponents(ctx context.Context, r *root.Root, files []Import
 		return nil, canceled(ctx)
 	}
 
-	// The classic installer swaps the entire directory. Preserve the
-	// release's pinned Play files, including before API 37 is downloaded.
-	if err := keepBundledKernelSU(target, out, kernelsu.WindowsX64API37Profile); err != nil {
-		return nil, err
-	}
 	aside, err := f.placeKernelSU(out, target, wantKernel)
 	res.SetAside = setAsideRel(f.sdk, aside)
 	if err != nil {
@@ -519,23 +514,6 @@ func installKernelSUComponents(ctx context.Context, r *root.Root, files []Import
 	f.say(`已装好：sdk\` + root.KernelSUDir)
 	res.Status = KernelSUState(r)
 	return res, nil
-}
-
-func keepBundledKernelSU(current, staging string, p kernelsu.Profile) error {
-	src, dst := p.NextDir(current), p.NextDir(staging)
-	for _, file := range p.Files {
-		data, err := p.ReadVerified(src, file.Name)
-		if err != nil {
-			continue
-		}
-		if err := os.MkdirAll(dst, 0755); err != nil {
-			return err
-		}
-		if err = os.WriteFile(filepath.Join(dst, file.Name), data, 0644); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (f *fetcher) placeKernelSU(extracted, target, wantKernel string) (setAside string, err error) {
