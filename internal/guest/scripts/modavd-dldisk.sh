@@ -401,7 +401,19 @@ off)
                 failed=1
                 continue
             fi
-            if [ -n "$(find "$d/inner/upper" -mindepth 1 2>/dev/null | head -1)" ]; then
+            # Only a listing that ran to its end says whether there is anything: an I/O error must not read as
+            # an empty disk and delete the image with what it holds.
+            list=$d/.list
+            if ! find "$d/inner/upper" -mindepth 1 -print > "$list" 2>/dev/null; then
+                rm -f "$list"
+                say "$pkg: cannot list its disk, disk kept"
+                failed=1
+                continue
+            fi
+            has=
+            [ -s "$list" ] && has=1
+            rm -f "$list"
+            if [ -n "$has" ]; then
                 v=$(cat "$d/view" 2>/dev/null)
                 if [ -n "$v" ] && mounted "$v"; then
                     umount "$v" || { say "$pkg: disk in use, kept"; failed=1; continue; }
