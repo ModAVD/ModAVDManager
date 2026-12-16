@@ -6,9 +6,12 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -18,9 +21,7 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
-	"modavd/internal/jsonord"
 	"modavd/internal/root"
-	"modavd/internal/win"
 )
 
 // nextRuntimeIni is a real new-engine runtime file (the gRPC token is fake):
@@ -167,45 +168,142 @@ func TestStartNextAdoptsHeadless(t *testing.T) {
 	}
 }
 
-// TestStopNextConsoleKO: the console's reply does not decide the stop. A KO
-// ("KO: Deadline Exceeded" was seen while the engine exited normally) with the
-// process gone is a success; a KO with the process still there is a failure.
-func TestStopNextConsoleKO(t *testing.T) {
-	for _, exits := range []bool{true, false} {
-		t.Run(fmt.Sprintf("exits=%v", exits), func(t *testing.T) {
-			m, _ := opsTestManager(t)
-			i := 6
-			if err := m.Root.UpdateInstanceMeta(i, map[string]*jsonord.Value{
-				root.InstanceEngineKey: jsonord.NewString(string(engine.Next)),
-			}); err != nil {
+// Exercise Stop with the new engine's runtime ports, a fake adb and a console
+// that replies KO even when its kill succeeds. Only the process exit counts.
+func TestStopNext(t *testing.T) {
+	normal := []string{"get-state", guestHomeCommand, "sync", guestShutdownCommand, guestShutdownProbe}
+	for _, tc := range []struct {
+		name, method   string
+		commands       []string
+		synced, resend bool
+	}{
+		{"Android shuts down", "graceful", normal, true, false},
+		{"resend before shutdown", "graceful", append(slices.Clone(normal), guestShutdownCommand, guestShutdownProbe), true, true},
+		{"Android hangs", "sync_kill", append(slices.Clone(normal), "sync"), true, false},
+		{"both syncs and console fail", "sync_kill+terminate", append(slices.Clone(normal), "sync"), false, false},
+		{"still launching", "launching_kill", nil, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := portPlanRoot(t)
+			m := New(r, nil)
+			i := nextInstance(t, m)
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
 				t.Fatal(err)
 			}
-			exe := filepath.Join(t.TempDir(), "qemu-system-x86_64.exe")
-			copyTestExe(t, exe)
-			p := startFake(t, exe, "qemu", 0)
-
-			console := m.Root.Ports().Console(i)
-			if _, up, _ := win.ListenerPID(console); up {
-				t.Skipf("port %d is in use on this machine", console)
-			}
-			ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", console))
-			if err != nil {
-				t.Skipf("cannot listen on the console port: %v", err)
-			}
 			defer ln.Close()
+			console := ln.Addr().(*net.TCPAddr).Port
+			p := fakeQemu(t, filepath.Join(r.Dir, "fakeq"), i, console, false, "")
+			writeNextRuntime(t, adb.NextDiscoveryDir(r), p.PID, fmt.Sprintf(nextRuntimeIni,
+				console+1, console, filepath.Join(r.AvdHome(), root.AvdName(i)+".avd"), console+2), time.Now())
 			proc, err := os.FindProcess(int(p.PID))
 			if err != nil {
 				t.Fatal(err)
 			}
-			go serveConsoleOnce(ln, exits, proc)
+			defer proc.Release()
+			terminate := tc.method == "sync_kill+terminate"
+			killed := make(chan bool, 1)
+			go func() { killed <- serveConsoleOnce(ln, !terminate, proc) }()
 
-			ops := m.stopOpsFor(context.Background(), i, p)
-			reason := ops.graceful(2 * time.Second)
-			if exits && reason != "" {
-				t.Errorf("the process exited but the stop failed: %q", reason)
+			launching := tc.method == "launching_kill"
+			if launching {
+				for _, kind := range []string{"start", "boot"} {
+					l, ok, err := m.tryOperationLock(i, kind)
+					if err != nil || !ok {
+						t.Fatalf("lock %s: %v %v", kind, ok, err)
+					}
+					defer l.Unlock()
+				}
 			}
-			if !exits && (reason == "" || !strings.Contains(reason, "没有自己退出")) {
-				t.Errorf("the process is still there but the stop succeeded: %q (alive %v)", reason, p.Alive())
+			savedScan, savedOps, savedWait := qemuScan, stopOpsOf, homeWait
+			t.Cleanup(func() { qemuScan, stopOpsOf, homeWait = savedScan, savedOps, savedWait })
+			homeWait = 20 * time.Millisecond
+			setResend(t, 1, 10*time.Millisecond)
+			qemuScan = func([]int) map[int]host.Process {
+				if launching {
+					launching = false // qemu appears during the wait for the start
+					return nil
+				}
+				return map[int]host.Process{i: p}
+			}
+			// Shorten the waits for a hung guest and a console that cannot end it.
+			if strings.HasPrefix(tc.method, "sync_kill") {
+				stopOpsOf = func(mm *Manager, ctx context.Context, i int, q host.Process) stopOps {
+					ops := savedOps(mm, ctx, i, q)
+					graceful, kill := ops.graceful, ops.consoleKill
+					ops.graceful = func(d time.Duration) string {
+						started := time.Now()
+						why := graceful(min(d, time.Second))
+						if time.Since(started) < time.Second {
+							t.Error("fell back before the shutdown window expired")
+						}
+						return why
+					}
+					if terminate {
+						ops.consoleKill = func(d time.Duration) error { return kill(min(d, time.Second)) }
+					}
+					return ops
+				}
+			}
+
+			var commands []string
+			var homeAt time.Time
+			probes := 0
+			target := []string{"-P", strconv.Itoa(r.AdbServerPort()), "-s", fmt.Sprintf("emulator-%d", console)}
+			t.Setenv(fakeAdbHomeEnv, "app")
+			m.ADB.Exec = func(ctx context.Context, args []string, out, stderr io.Writer) int {
+				if len(args) < 5 || !slices.Equal(args[:4], target) ||
+					(args[4] != "get-state" && args[4] != "shell") {
+					t.Fatalf("unexpected adb call: %q", args)
+				}
+				cmd := args[len(args)-1]
+				commands = append(commands, cmd)
+				switch cmd {
+				case guestHomeCommand:
+					homeAt = time.Now()
+				case "sync":
+					if time.Since(homeAt) < homeWait {
+						t.Error("did not wait for the foreground app")
+					}
+					if terminate {
+						return 1
+					}
+				case guestShutdownProbe:
+					probes++
+					if tc.resend && probes == 1 {
+						fmt.Fprint(out, probeOut("", "").Out)
+						return 0
+					}
+					fmt.Fprint(out, probeOut("0userrequested", "").Out)
+					if tc.method == "graceful" {
+						// qemu is still alive after the probe. Stop must wait for it.
+						time.AfterFunc(100*time.Millisecond, func() { proc.Kill() })
+					}
+					return 0
+				}
+				return fakeAdbInProcess(ctx, args, out, stderr)
+			}
+
+			w := windowProgramFor(i, time.Now())
+			validWindowRecord(t, m, i, w, console, p)
+			settled := false
+			(&windowFakes{waited: func(got host.Process, d time.Duration) bool {
+				settled = got == w && !p.Alive() && d == windowProgramExitWait
+				return true
+			}}).install(t)
+			res, err := m.Stop(context.Background(), i, StopOptions{expect: &p})
+			if err != nil || res.Method != tc.method || res.Synced != tc.synced || res.Process != p {
+				t.Fatalf("Stop = %+v, %v", res, err)
+			}
+			if !slices.Equal(commands, tc.commands) {
+				t.Errorf("adb commands = %q, want %q", commands, tc.commands)
+			}
+			ln.Close()
+			if got := <-killed; got != (tc.method != "graceful") {
+				t.Errorf("console kill = %v for %s", got, tc.method)
+			}
+			if _, ok := m.readWindowRecord(i); ok || !settled {
+				t.Error("window program was not settled after qemu exited")
 			}
 		})
 	}
@@ -213,10 +311,10 @@ func TestStopNextConsoleKO(t *testing.T) {
 
 // serveConsoleOnce plays the emulator console for one connection: OK banner,
 // then a KO for "kill" (killing the process when end), OK for anything else.
-func serveConsoleOnce(ln net.Listener, end bool, proc *os.Process) {
+func serveConsoleOnce(ln net.Listener, end bool, proc *os.Process) bool {
 	conn, err := ln.Accept()
 	if err != nil {
-		return
+		return false
 	}
 	defer conn.Close()
 	fmt.Fprint(conn, "Android Console: type 'help' for a list of commands\r\nOK\r\n")
@@ -224,7 +322,7 @@ func serveConsoleOnce(ln net.Listener, end bool, proc *os.Process) {
 	for {
 		line, err := br.ReadString('\n')
 		if err != nil {
-			return
+			return false
 		}
 		cmd := strings.TrimSpace(line)
 		switch {
@@ -233,9 +331,9 @@ func serveConsoleOnce(ln net.Listener, end bool, proc *os.Process) {
 			if end {
 				proc.Kill()
 			}
-			return
+			return true
 		case cmd == "quit":
-			return
+			return false
 		default: // auth <token>, help, ...
 			fmt.Fprint(conn, "OK\r\n")
 		}

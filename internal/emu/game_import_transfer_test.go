@@ -204,7 +204,7 @@ func TestCopyResourceChecksGamesAfterTransfer(t *testing.T) {
 					}
 					return "", nil
 				}
-				err := copyResource(context.Background(), src.device(), dst.device().as("10123,10123,9997"), "/sdcard/Android/data/example.game/files/assets", int64(len(updated)), 0, "", overwrite, &importProgress{})
+				err := copyResource(context.Background(), src.device(), dst.device().as(suIdentity{uid: 10123, groups: []int{9997}}), "/sdcard/Android/data/example.game/files/assets", int64(len(updated)), 0, "", overwrite, &importProgress{})
 				if err == nil || tc.code != "" && errs.CodeOf(err) != tc.code || tc.err != nil && !errors.Is(err, tc.err) {
 					t.Fatalf("err=%v, want code=%q error=%v", err, tc.code, tc.err)
 				}

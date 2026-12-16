@@ -170,7 +170,7 @@ func (d importDevice) prepareImportDir(ctx context.Context, cmd string) (string,
 	for {
 		out, err := d.shell(ctx, cmd)
 		var exit *exec.ExitError
-		if err == nil || d.identity == "" || !errors.As(err, &exit) || !strings.Contains(err.Error(), "Permission denied") || time.Now().After(deadline) {
+		if err == nil || !d.identity.set() || !errors.As(err, &exit) || !strings.Contains(err.Error(), "Permission denied") || time.Now().After(deadline) {
 			return out, err
 		}
 		select {
@@ -242,7 +242,7 @@ func checkNoLiveImport(ctx context.Context, dst importDevice) error {
 }
 
 // as returns the device running its commands as the given su identity.
-func (d importDevice) as(identity string) importDevice {
+func (d importDevice) as(identity suIdentity) importDevice {
 	d.identity = identity
 	return d
 }
@@ -451,9 +451,9 @@ func copyResource(ctx context.Context, src, dst importDevice, full string, want 
 	// shared-storage group for that parent only. Extraction runs as the app UID.
 	mkdir := dst
 	if parts[0] == "obb" {
-		mkdir.identity += ",1079"
+		mkdir.identity = mkdir.identity.withGroup(1079)
 	} else {
-		mkdir.identity += ",1078"
+		mkdir.identity = mkdir.identity.withGroup(1078)
 	}
 	base := importQuote(pkgRoot)
 	if _, err := mkdir.prepareImportDir(ctx, "[ ! -L "+base+" ] && mkdir -p "+base); err != nil {
@@ -497,7 +497,9 @@ func copyResource(ctx context.Context, src, dst importDevice, full string, want 
 		return errs.New(errs.Internal, "源文件大小在导入期间发生变化，请退出游戏后重试")
 	}
 	// A game may have started during the transfer. Check as shell, before publishing as the app UID.
-	check := func() error { return checkGamesStopped(ctx, src, dst.as(""), []ImportGame{{Package: parts[1]}}) }
+	check := func() error {
+		return checkGamesStopped(ctx, src, dst.as(suIdentity{}), []ImportGame{{Package: parts[1]}})
+	}
 	if err := check(); err != nil {
 		return err
 	}
