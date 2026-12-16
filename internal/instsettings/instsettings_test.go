@@ -1,9 +1,11 @@
 package instsettings
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -100,7 +102,7 @@ func TestTemplateIsAllAuto(t *testing.T) {
 		"\n# auto 现在是：交给虚拟化层，Windows 10、11 都交。想固定就写 \"on\" 或 \"off\"。\n" +
 			"# auto is now: hand it to the hypervisor, on Windows 10 and 11 alike. To pin it, write \"on\" or \"off\".\n" +
 			"# whpx_kernel_irqchip = \"auto\"   # auto | on | off\n",
-		"\n# auto 现在是：明日方舟官服、B 服。想固定就写包名列表，比如 [\"com.hypergryph.arknights\"]，写了就整个替换推荐名单；写 [] 表示一个都不要。\n",
+		"\n# auto 现在是：明日方舟官服、B 服。想固定就写包名列表，比如 [\"com.hypergryph.arknights\"]，写了就整个替换推荐名单；写 [] 或 false 表示一个都不要，写 true 表示跟随推荐。\n",
 	} {
 		if !strings.Contains(tpl, want) {
 			t.Errorf("template lacks %q:\n%s", want, tpl)
@@ -671,6 +673,136 @@ func TestEnsureTemplate(t *testing.T) {
 	}
 }
 
+// An older file keeps every byte the person wrote, and the switches this version's template has that it does not
+// mention are added at the end as the template writes them, commented out (ModAVD/ModAVD#572). A second call adds
+// nothing, and what the file parses to is the same before and after.
+func TestCompleteAddsMissingSwitches(t *testing.T) {
+	dir := t.TempDir()
+	// an older template: every switch but data_prefetch and bake_lib_patches, with the person's own pins and comment
+	var b strings.Builder
+	b.WriteString("# 我自己的注释\n")
+	for _, sec := range sections {
+		fmt.Fprintf(&b, "\n[%s]\n", sec)
+		for _, o := range options {
+			if o.section() != sec || !inTemplate(o, engine.Classic) || o.key == KeyDataPrefetch || o.key == KeyBakeLibPatches {
+				continue
+			}
+			switch o.key {
+			case KeyWHPXKernelIRQChip:
+				b.WriteString("whpx_kernel_irqchip = \"off\"\n")
+			case KeyQoSBoost:
+				b.WriteString("qos_boost = false\n")
+			case KeyBridgeGames:
+				b.WriteString("# 游戏名单\nbridge_games = [\"com.a.b\"]\n")
+			case KeyResourceWatch:
+				b.WriteString("resource_watch = false\n")
+			default:
+				fmt.Fprintf(&b, "# %s = \"auto\"\n", o.name())
+			}
+		}
+	}
+	old := b.String()
+	write(t, dir, old)
+	before, warns := Load(dir, noEnv)
+	if len(warns) != 0 {
+		t.Fatalf("warnings of the old file: %q", warns)
+	}
+	added, err := Complete(dir, engine.Classic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{KeyDataPrefetch, KeyBakeLibPatches}; !reflect.DeepEqual(added, want) {
+		t.Fatalf("added = %q, want %q", added, want)
+	}
+	after := readFile(t, dir)
+	if !strings.HasPrefix(after, old) {
+		t.Fatalf("the old content changed:\n%s", after)
+	}
+	for _, want := range []string{
+		"\n# auto 现在是：开。想固定就写 true 或 false。\n# auto is now: on. To pin it, write true or false.\n# data_prefetch = \"auto\"\n",
+		"\n# bake_lib_patches = \"auto\"\n",
+	} {
+		if !strings.Contains(after, want) {
+			t.Errorf("after lacks %q:\n%s", want, after)
+		}
+	}
+	// the [host] switch came after [guest] but is still only a comment: nothing changes for the parser
+	got, warns := Load(dir, noEnv)
+	if len(warns) != 0 || !reflect.DeepEqual(got, before) {
+		t.Fatalf("parse changed: %+v %q, before %+v", got, warns, before)
+	}
+	// once is enough: a switch mentioned, commented out included, is never added again
+	added, err = Complete(dir, engine.Classic)
+	if err != nil || len(added) != 0 {
+		t.Fatalf("second Complete = %q, %v", added, err)
+	}
+	if again := readFile(t, dir); again != after {
+		t.Fatalf("second Complete changed the file:\n%s", again)
+	}
+	if n := strings.Count(after, "# data_prefetch = \"auto\""); n != 1 {
+		t.Errorf("data_prefetch written %d times", n)
+	}
+}
+
+// A table the file has not got at all comes with its header, once: the switches are appended under it.
+func TestCompleteAddsMissingSection(t *testing.T) {
+	dir := t.TempDir()
+	var b strings.Builder
+	b.WriteString("[guest]\n")
+	for _, o := range options {
+		if o.section() == "guest" && inTemplate(o, engine.Classic) {
+			fmt.Fprintf(&b, "# %s = \"auto\"\n", o.name())
+		}
+	}
+	write(t, dir, b.String())
+	added, err := Complete(dir, engine.Classic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(added, KeyDataPrefetch) || slices.Contains(added, KeyDownloadDisk) {
+		t.Fatalf("added = %q", added)
+	}
+	after := readFile(t, dir)
+	if strings.Count(after, "[guest]") != 1 || strings.Count(after, "[host]") != 1 || strings.Count(after, "[emulator]") != 1 {
+		t.Errorf("section headers:\n%s", after)
+	}
+	if !strings.Contains(after, "\n[host]\n\n# 不让 Windows") || !strings.Contains(after, "\n# data_prefetch = \"auto\"\n") {
+		t.Errorf("the [host] block is not together:\n%s", after)
+	}
+}
+
+// A file written in a way the plain text scan does not know (a quoted table header) is left alone when adding the
+// missing switches would give the document a second [table] and so change what it parses to.
+func TestCompleteRefusesAChange(t *testing.T) {
+	dir := t.TempDir()
+	text := "[\"guest\"]\ndownload_disk = false\n"
+	write(t, dir, text)
+	if _, err := Complete(dir, engine.Classic); err == nil {
+		t.Fatal("want an error")
+	}
+	if got := readFile(t, dir); got != text {
+		t.Fatalf("file changed:\n%s", got)
+	}
+	// not TOML at all: nothing is added (Load already warns about it)
+	text = "[guest\ndownload_disk = false\n"
+	write(t, dir, text)
+	if added, err := Complete(dir, engine.Classic); err != nil || len(added) != 0 {
+		t.Fatalf("broken file: %q, %v", added, err)
+	}
+	if got := readFile(t, dir); got != text {
+		t.Fatalf("broken file changed:\n%s", got)
+	}
+}
+
+func readFile(t *testing.T, dir string) string {
+	t.Helper()
+	b, err := os.ReadFile(Path(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
 // An older file keeps working: what it pinned stays pinned, the template of an earlier version (every switch commented
 // out at the value it had then) is all auto.
 func TestOlderFiles(t *testing.T) {
@@ -802,7 +934,6 @@ func TestPackageListInFile(t *testing.T) {
 	const secret = "SecretMarker"
 	for name, text := range map[string]string{
 		"a string":        "[guest]\nndk_fast_sigsegv = \"com.a." + secret + "\"\n",
-		"a boolean":       "[guest]\nndk_fast_sigsegv = true\n",
 		"a number in it":  "[guest]\nndk_fast_sigsegv = [\"com.a.b\", 1]\n",
 		"one part":        "[guest]\nndk_fast_sigsegv = [\"com.a.b\", \"" + secret + "\"]\n",
 		"a space":         "[guest]\nndk_fast_sigsegv = [\"com.a.b \"]\n",
@@ -817,7 +948,7 @@ func TestPackageListInFile(t *testing.T) {
 	} {
 		write(t, dir, text)
 		s, warns := Load(dir, noEnv)
-		want := `modavd.toml 第 2 行 guest.ndk_fast_sigsegv 的值不认识（只能是 "auto"，或者英文双引号括起来的包名列表，比如 ["com.hypergryph.arknights"]），` +
+		want := `modavd.toml 第 2 行 guest.ndk_fast_sigsegv 的值不认识（只能是 "auto" 或 true（跟随推荐），false（关掉，等于 []），或者英文双引号括起来的包名列表，比如 ["com.hypergryph.arknights"]），` +
 			`按 auto（明日方舟官服、B 服）`
 		if !reflect.DeepEqual(s.NDKFastSigsegv, defaultNoSigsegv) || !reflect.DeepEqual(warns, []string{want}) {
 			t.Errorf("%s: got %q %q", name, s.NDKFastSigsegv, warns)
@@ -827,6 +958,19 @@ func TestPackageListInFile(t *testing.T) {
 				t.Errorf("%s: summary quotes the file: %q", name, l)
 			}
 		}
+	}
+	// a boolean is read as for a boolean switch (ModAVD/ModAVD#572): false is off, the same as [], and true is the
+	// recommendation, the same as "auto": neither is a warning
+	write(t, dir, "[guest]\nndk_fast_sigsegv = false\n")
+	s, warns = Load(dir, noEnv)
+	if len(warns) != 0 || s.NDKFastSigsegv != nil || s.Source(KeyNDKFastSigsegv) != File ||
+		s.Describe(KeyNDKFastSigsegv) != "固定为 []（modavd.toml 第 2 行）" {
+		t.Errorf("false: %q %v %q %q", s.NDKFastSigsegv, s.Source(KeyNDKFastSigsegv), warns, s.Describe(KeyNDKFastSigsegv))
+	}
+	write(t, dir, "[guest]\nndk_fast_sigsegv = true\n")
+	s, warns = Load(dir, noEnv)
+	if len(warns) != 0 || !reflect.DeepEqual(s.NDKFastSigsegv, defaultNoSigsegv) || s.Source(KeyNDKFastSigsegv) != Auto {
+		t.Errorf("true: %q %v %q", s.NDKFastSigsegv, s.Source(KeyNDKFastSigsegv), warns)
 	}
 }
 
@@ -1011,11 +1155,23 @@ func TestBridgeGamesList(t *testing.T) {
 		s.Source(KeyBridgeGames) != Auto {
 		t.Errorf("auto: %q %v %q", s.BridgeGames, s.Source(KeyBridgeGames), warns)
 	}
+	// a boolean reads as for a boolean switch (ModAVD/ModAVD#572): true is auto, not pinned; false is [] pinned
 	write(t, dir, "[guest]\nbridge_games = true\n")
+	if s, warns := Load(dir, noEnv); len(warns) != 0 || !reflect.DeepEqual(s.BridgeGames, defaultBridgeGames) ||
+		s.Source(KeyBridgeGames) != Auto {
+		t.Errorf("true: %q %v %q", s.BridgeGames, s.Source(KeyBridgeGames), warns)
+	}
+	write(t, dir, "[guest]\nbridge_games = false\n")
+	if s, warns := Load(dir, noEnv); len(warns) != 0 || s.BridgeGames != nil || s.Source(KeyBridgeGames) != File ||
+		s.Describe(KeyBridgeGames) != "固定为 []（modavd.toml 第 2 行）" {
+		t.Errorf("false: %q %v %q", s.BridgeGames, s.Source(KeyBridgeGames), warns)
+	}
+	// a value not understood is auto with a warning
+	write(t, dir, "[guest]\nbridge_games = 3\n")
 	if s, warns := Load(dir, noEnv); !reflect.DeepEqual(s.BridgeGames, defaultBridgeGames) || !reflect.DeepEqual(warns, []string{
-		`modavd.toml 第 2 行 guest.bridge_games 的值不认识（只能是 "auto"，或者英文双引号括起来的包名列表，比如 ["com.hypergryph.arknights"]），` +
+		`modavd.toml 第 2 行 guest.bridge_games 的值不认识（只能是 "auto" 或 true（跟随推荐），false（关掉，等于 []），或者英文双引号括起来的包名列表，比如 ["com.hypergryph.arknights"]），` +
 			"按 auto（阴阳师（7 个渠道包）、如鸢国服）"}) {
-		t.Errorf("true: %q %q", s.BridgeGames, warns)
+		t.Errorf("3: %q %q", s.BridgeGames, warns)
 	}
 	if got := s.Describe("guest.no_such_switch"); got != "" {
 		t.Errorf("Describe of an unknown key = %q", got)

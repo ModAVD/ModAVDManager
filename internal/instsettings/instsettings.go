@@ -17,6 +17,10 @@
 // and a hand-edited file may hold anything. It names the line, our own switch or table name where it is a known one,
 // the kind of error and the fix.
 //
+// An existing file is completed at each start before it is read (Complete, ModAVD/ModAVD#572): the switches of the
+// template it does not mention yet are added at its end as comments, so an old file shows the new switches too;
+// nothing the person wrote is changed.
+//
 // A switch is one entry of options: the template, the parser, what auto stands for and the summary of what is pinned
 // all come from there, so the next one is an entry plus a field. A switch is a boolean, a string out of a fixed set,
 // or a list of package names (bridge_games, ModAVD/ModAVD#506; ndk_fast_sigsegv, ModAVD/ModAVD#488; ndk_direct_chain,
@@ -30,6 +34,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -793,6 +798,14 @@ func valueOf(o option, v *unstable.Node) (value string, auto, ok bool) {
 		return o.auto, true, true
 	}
 	if o.list {
+		// false is off, as [] is, and true follows the recommendation, as "auto" does (ModAVD/ModAVD#572): a
+		// boolean reads the same as for a boolean switch, so neither has to be written as a quoted "auto" or []
+		if v.Kind == unstable.Bool {
+			if string(v.Data) == "false" {
+				return "", false, true
+			}
+			return o.auto, true, true
+		}
 		if v.Kind != unstable.Array {
 			return "", false, false
 		}
@@ -826,7 +839,7 @@ func valueOf(o option, v *unstable.Node) (value string, auto, ok bool) {
 
 func allowed(o option) string {
 	if o.list {
-		return `"auto"，或者英文双引号括起来的包名列表，比如 ["com.hypergryph.arknights"]`
+		return `"auto" 或 true（跟随推荐），false（关掉，等于 []），或者英文双引号括起来的包名列表，比如 ["com.hypergryph.arknights"]`
 	}
 	if o.values == nil {
 		return `true / false / "auto"`
@@ -868,37 +881,45 @@ func Template(k engine.Kind) []byte {
 	for _, sec := range sections {
 		fmt.Fprintf(&b, "\n[%s]\n", sec)
 		for _, o := range options {
-			if o.section() != sec || (o.key == KeyNextKernelSU && k != engine.Next) {
-				continue
+			if o.section() == sec && inTemplate(o, k) {
+				writeOption(&b, o, k)
 			}
-			zh, en := o.zh, o.en
-			if k == engine.Next {
-				if o.nextZh != "" {
-					zh = o.nextZh
-				}
-				if o.nextEn != "" {
-					en = o.nextEn
-				}
-			}
-			zhPin, enPin := o.pinHint()
-			fmt.Fprintf(&b, "\n# %s\n# %s\n# %s\n# %s\n", zh, en, zhPin, enPin)
-			line := "# " + o.name() + " = " + strconv.Quote(AutoValue)
-			if o.values != nil {
-				line += "   # " + strings.Join(o.values, " | ")
-			}
-			b.WriteString(line + "\n")
 		}
 	}
 	return []byte(b.String())
+}
+
+// inTemplate: o is a switch of Template(k)'s file (next_kernelsu only where the new engine is).
+func inTemplate(o option, k engine.Kind) bool { return o.key != KeyNextKernelSU || k == engine.Next }
+
+// writeOption writes one switch as the template does: its comment in both languages, what auto is now and how to pin
+// it, then the switch commented out at "auto".
+func writeOption(b *strings.Builder, o option, k engine.Kind) {
+	zh, en := o.zh, o.en
+	if k == engine.Next {
+		if o.nextZh != "" {
+			zh = o.nextZh
+		}
+		if o.nextEn != "" {
+			en = o.nextEn
+		}
+	}
+	zhPin, enPin := o.pinHint()
+	fmt.Fprintf(b, "\n# %s\n# %s\n# %s\n# %s\n", zh, en, zhPin, enPin)
+	line := "# " + o.name() + " = " + strconv.Quote(AutoValue)
+	if o.values != nil {
+		line += "   # " + strings.Join(o.values, " | ")
+	}
+	b.WriteString(line + "\n")
 }
 
 // pinHint is the template's line under a switch's comment: what auto is now and how to pin it, in both languages.
 func (o option) pinHint() (zh, en string) {
 	switch {
 	case o.list:
-		return fmt.Sprintf("auto 现在是：%s。想固定就写包名列表，比如 [\"com.hypergryph.arknights\"]，写了就整个替换推荐名单；写 [] 表示一个都不要。", o.autoText()),
+		return fmt.Sprintf("auto 现在是：%s。想固定就写包名列表，比如 [\"com.hypergryph.arknights\"]，写了就整个替换推荐名单；写 [] 或 false 表示一个都不要，写 true 表示跟随推荐。", o.autoText()),
 			fmt.Sprintf("auto is now: %s. To pin it, write a list of package names, such as [\"com.hypergryph.arknights\"], "+
-				"which replaces the recommended list as a whole; [] means none.", o.autoTextEn())
+				"which replaces the recommended list as a whole; [] or false means none, true follows the recommendation.", o.autoTextEn())
 	case o.values != nil:
 		var fixed []string
 		for _, v := range o.values {
@@ -941,4 +962,120 @@ func EnsureTemplate(dir string, k engine.Kind) (created bool, err error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// Complete adds the switches of Template(k) that an existing modavd.toml does not mention yet (ModAVD/ModAVD#572): at
+// the end of the file the comment and the commented-out line exactly as the template has them, and a [table] header
+// when the file has no such table. Nothing the person wrote is changed. A switch counts as mentioned by its name,
+// commented out included, so it is added at most once. What the file parses to is checked before and after: when
+// adding would change any switch's value, nothing is written and it is an error. added lists the switches written
+// (section.name). No file: nothing to do. A file that is not valid TOML is left alone (Load says why).
+func Complete(dir string, k engine.Kind) (added []string, err error) {
+	path := Path(dir)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	before, _ := parse(data)
+	if before == nil {
+		return nil, nil
+	}
+	switches, tables := mentioned(data)
+	var block strings.Builder
+	for _, sec := range sections {
+		var missing []option
+		for _, o := range options {
+			if o.section() == sec && inTemplate(o, k) && !switches[o.name()] {
+				missing = append(missing, o)
+			}
+		}
+		if len(missing) == 0 {
+			continue
+		}
+		if !tables[sec] {
+			fmt.Fprintf(&block, "\n[%s]\n", sec)
+		}
+		for _, o := range missing {
+			writeOption(&block, o, k)
+			added = append(added, o.key)
+		}
+	}
+	if len(added) == 0 {
+		return nil, nil
+	}
+	out := append(slices.Clone(data), block.String()...)
+	after, _ := parse(out)
+	sb, _ := resolve(before, nil)
+	sa, _ := resolve(after, nil)
+	if after == nil || !reflect.DeepEqual(sb, sa) {
+		return nil, fmt.Errorf("%s 末尾加上新开关的说明会改变读出来的设置，这次没加", FileName)
+	}
+	if err := replaceFile(path, out); err != nil {
+		return nil, err
+	}
+	return added, nil
+}
+
+// mentioned lists what a file mentions, commented out or not: a switch by the last part of its key (data_prefetch,
+// guest.data_prefetch) on a line with =, and a table by its header ([guest]).
+func mentioned(data []byte) (switches, tables map[string]bool) {
+	switches, tables = map[string]bool{}, map[string]bool{}
+	for _, line := range strings.Split(string(bytes.TrimPrefix(data, utf8BOM)), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			if name, _, ok := strings.Cut(strings.TrimPrefix(line, "["), "]"); ok && slices.Contains(sections, strings.TrimSpace(name)) {
+				tables[strings.TrimSpace(name)] = true
+			}
+			continue
+		}
+		key, _, ok := strings.Cut(strings.TrimSpace(strings.TrimLeft(line, "#")), "=")
+		if !ok {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		if i := strings.LastIndexByte(key, '.'); i >= 0 {
+			key = key[i+1:]
+		}
+		key = strings.Trim(key, "\"'")
+		for _, o := range options {
+			if o.name() == key {
+				switches[key] = true
+			}
+		}
+	}
+	return switches, tables
+}
+
+// replaceFile writes data over path through a temporary file in the same folder and a rename, as the manager does
+// elsewhere: a crash leaves either the old file or the new one, never half of it.
+func replaceFile(path string, data []byte) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), FileName+".modavd-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(tmp, info.Mode().Perm())
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		os.Remove(tmp)
+	}
+	return err
 }
