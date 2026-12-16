@@ -361,7 +361,7 @@ func (m *Manager) logcatAfterReregister(serial string) {
 		return
 	}
 	in, err := avd.Get(m.Root, i)
-	if err != nil || (in.NextPlay() && !m.diagnosticPolicy(i).Enabled) {
+	if err != nil || (in.NextPlay() && (!nextServicesAvailable(in) || !m.diagnosticPolicy(i).Enabled)) {
 		return
 	}
 	if _, err := m.applyDiagnosticGuest(context.Background(), i); err != nil {

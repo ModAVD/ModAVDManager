@@ -48,7 +48,7 @@ func (m *Manager) nextRamdisk() (string, error) {
 
 const (
 	nextModuleID       = "modavd"
-	nextModuleVersion  = 7
+	nextModuleVersion  = 8
 	nextModuleDir      = "/data/adb/modules/" + nextModuleID
 	nextUpdateDir      = "/data/adb/modules_update/" + nextModuleID
 	nextInstallTimeout = 2 * time.Minute
@@ -353,7 +353,11 @@ func (m *Manager) playAlias(i int, fx linkerAliasIO, s nextModuleState) (linkerA
 
 type nextModuleBoot struct {
 	restart, consoleQuiet bool
+	services              nextServiceExpect
 }
+
+// The released build carries the ELF; tests substitute inert bytes.
+var nextDaemonBytes = guest.ProxyDaemonForABI
 
 func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mode bootSetup, prog *progressor, opts guestpatch.Options) (nextModuleBoot, error) {
 	var boot nextModuleBoot
@@ -371,7 +375,7 @@ func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mo
 	if err != nil {
 		return boot, err
 	}
-	services, err := profile.payload(proxyABI(inst), guest.ProxyDaemonForABI)
+	services, err := profile.payload(proxyABI(inst), nextDaemonBytes)
 	if err != nil {
 		return boot, err
 	}
@@ -383,7 +387,7 @@ func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mo
 		if mode == setupLaunched {
 			boot.restart = !state.installed || state.version == "" || changed
 			if !boot.restart {
-				return boot, services.verify(fx.guestIO)
+				boot.services = services.expect
 			}
 		}
 		return boot, nil

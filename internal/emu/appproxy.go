@@ -159,14 +159,21 @@ func (m *Manager) AppProxy(ctx context.Context, i int) (*AppProxyResult, error) 
 		return nil, err
 	} else if up {
 		res.Guest, res.GuestError = m.guestStatus(ctx, i, &res.Notes)
-		if inst.Engine == engine.Next && res.Guest != nil && res.Guest.Running {
-			cfg := s.GuestConfig()
-			if !s.Active() || res.Guest.ConfigSHA256 != appproxy.ConfigSum(cfg.Marshal()) {
-				res.Applied = "next_boot"
-			}
+		if inst.Engine == engine.Next && res.GuestError == "" && nextProxyPending(s, res.Guest) {
+			res.Applied = "next_boot"
 		}
 	}
 	return res, nil
+}
+
+// nextProxyPending only compares a known observation, including a confirmed
+// absent daemon. A failed guest query is unknown, not a settings mismatch.
+func nextProxyPending(s appproxy.Setting, g *appproxy.Status) bool {
+	running := g != nil && g.Running
+	if s.Active() != running {
+		return true
+	}
+	return running && g.ConfigSHA256 != appproxy.ConfigSum(s.GuestConfig().Marshal())
 }
 
 // guestUp: instance i runs and Android has booted.

@@ -54,7 +54,7 @@ func TestE25ProfileSelection(t *testing.T) {
 	s := appproxy.Setting{Enabled: true, Server: "http://10.0.2.2:8899"}
 	meta.Set(appproxy.MetaKey, settingValue(nil, s))
 	p, err := nextServicesOf(meta)
-	if err != nil || len(p.proxy) != 0 || !p.diagnostics || p.clean {
+	if err != nil || len(p.proxy) != 0 || p.id() != "" || p.clean {
 		t.Fatal(p, err)
 	}
 	s.Apps = []string{"org.example.test"}
@@ -76,7 +76,7 @@ func TestE25ProfileSelection(t *testing.T) {
 }
 
 func TestE25Archive(t *testing.T) {
-	profile := nextServices{clean: true, diagnostics: true, proxy: []byte(`{"server":"http://10.0.2.2:8899","apps":["org.example.test"]}`)}
+	profile := nextServices{clean: true, proxy: []byte(`{"server":"http://10.0.2.2:8899","apps":["org.example.test"]}`)}
 	_, err := profile.payload("invalid", func(string) ([]byte, error) { return nil, errors.New("missing") })
 	if errs.CodeOf(err) != errs.NotReady {
 		t.Fatal(err)
@@ -122,12 +122,12 @@ func TestE25Archive(t *testing.T) {
 	}
 	hook := files["boot-completed.sh"]
 	for _, want := range []string{nextServiceArg + profile.id(), "/proc/cmdline", nextPrintkWrite, "su 2000", "id -u", "-s watch modavd-app-keepalive", "cleanup.lock",
-		nextProxyFile + " start", payload.sums[nextProxyConfig], payload.sums[nextProxyFile], payload.sums[guest.AppKeepalive], nextBufferScript(true), "services.ready"} {
+		nextProxyFile + " start", payload.sums[nextProxyConfig], payload.sums[nextProxyFile], payload.sums[guest.AppKeepalive], "record_service proxy ready", "record_service cleanup ready"} {
 		if !strings.Contains(hook, want) || strings.Contains(files["post-fs-data.sh"], want) {
 			t.Errorf("wrong phase or missing: %s", want)
 		}
 	}
-	for _, bad := range []string{"org.example.test", "10.0.2.2", "persist.logd", "/data/local/tmp", "@WORKER@", "@CONFIG@", "@PROFILE@", "@DAEMON@"} {
+	for _, bad := range []string{"org.example.test", "10.0.2.2", "persist.logd", "logcat -b", "/data/local/tmp", "@WORKER@", "@CONFIG@", "@PROFILE@", "@DAEMON@"} {
 		if strings.Contains(hook, bad) {
 			t.Errorf("unexpected hook text %q", bad)
 		}
@@ -204,23 +204,99 @@ func TestE25ABIAndLaunch(t *testing.T) {
 	}
 }
 
-func TestE25BootReceipt(t *testing.T) {
-	payload, err := (nextServices{diagnostics: true}).payload("", nil)
+func TestE25R2BootReceipts(t *testing.T) {
+	if err := (nextServiceExpect{}).verify(guestIO{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, output string
+		expect       nextServiceExpect
+		code, warn   int
+		abort        bool
+	}{
+		{"cleanup missing", "cleanup=missing\n", nextServiceExpect{cleanup: true}, 0, 1, false},
+		{"proxy missing", "proxy=missing\n", nextServiceExpect{proxy: true}, 0, 0, true},
+		{"proxy OK cleanup failed", "proxy=ready\ncleanup=failed\n", nextServiceExpect{proxy: true, cleanup: true}, 0, 1, false},
+		{"proxy failed cleanup OK", "proxy=failed\ncleanup=ready\n", nextServiceExpect{proxy: true, cleanup: true}, 0, 0, true},
+		{"unreadable cannot validate proxy", "proxy=ready\ncleanup=ready\n", nextServiceExpect{proxy: true, cleanup: true}, 1, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			warnings := 0
+			err := tc.expect.verify(guestIO{shell: func(cmd string, timeout time.Duration) adb.Result {
+				if !strings.Contains(cmd, "boot_id") || !strings.Contains(cmd, "service-$1.ready") ||
+					!strings.Contains(cmd, "$boot:ready") || !strings.Contains(cmd, "20") ||
+					strings.Contains(cmd, "@POLLS@") || strings.Contains(cmd, " start") || timeout != 7*time.Second {
+					t.Fatalf("unexpected verification %q in %v", cmd, timeout)
+				}
+				return adb.Result{Code: tc.code, Out: tc.output}
+			}}, func() { warnings++ })
+			if (err != nil) != tc.abort || warnings != tc.warn {
+				t.Fatalf("err=%v warnings=%d", err, warnings)
+			}
+		})
+	}
+}
+
+func TestE25R2DiagnosticsDoesNotChangePayload(t *testing.T) {
+	meta := jsonord.NewObject().Obj()
+	meta.Set(appKeepaliveKey, jsonord.NewBool(false))
+	before, err := nextServicesOf(meta)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := noServices(t).verify(guestIO{}); err != nil {
+	meta.Set("diagnostics", jsonord.NewBool(true))
+	after, err := nextServicesOf(meta)
+	if err != nil {
 		t.Fatal(err)
 	}
-	for _, code := range []int{0, 1} {
-		err := payload.verify(guestIO{shell: func(cmd string, timeout time.Duration) adb.Result {
-			if !strings.Contains(cmd, "boot_id") || !strings.Contains(cmd, "services.ready") || strings.Contains(cmd, " start") || timeout <= 0 {
-				t.Fatalf("unexpected verification %q", cmd)
-			}
-			return adb.Result{Code: code}
-		}})
-		if (err != nil) != (code != 0) {
-			t.Fatalf("code=%d error=%v", code, err)
-		}
+	a, err := before.payload("", nil)
+	if err != nil {
+		t.Fatal(err)
 	}
+	b, err := after.payload("", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.id != b.id || !maps.Equal(a.sums, b.sums) || a.expect != b.expect {
+		t.Fatal("diagnostics changed boot service selection or contents")
+	}
+}
+
+func TestE25R2PendingProxyStatus(t *testing.T) {
+	s := appproxy.Setting{Enabled: true, Server: "http://10.0.2.2:8899", Apps: []string{"org.example.test"}}
+	guest := &appproxy.Status{Running: true, ConfigSHA256: appproxy.ConfigSum(s.GuestConfig().Marshal())}
+	if !nextProxyPending(s, nil) || nextProxyPending(s, guest) || !nextProxyPending(s, &appproxy.Status{}) {
+		t.Fatal("missing or matching daemon reported incorrectly")
+	}
+	s.Apps = []string{"org.example.other"}
+	if !nextProxyPending(s, guest) {
+		t.Fatal("changed selection lacks a pending mark")
+	}
+	s.Enabled = false
+	if !nextProxyPending(s, guest) || nextProxyPending(s, nil) {
+		t.Fatal("off with old daemon should remain pending until it stops")
+	}
+}
+
+func TestE25R2StaleAdoptedProfileNeverStarts(t *testing.T) {
+	// Inspect the generated hook without executing it or any Android command.
+	p := nextServices{clean: true}
+	blob, err := p.payload("", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range blob.files {
+		if f.name != "boot-completed.sh" {
+			continue
+		}
+		s := string(f.data)
+		guard := strings.Index(s, `case " $(cat /proc/cmdline) " in`)
+		stop := strings.Index(s, "*) exit 0 ;;")
+		worker := strings.Index(s, "start_cleanup()")
+		if guard < 0 || stop <= guard || worker <= stop || !strings.Contains(s, nextServiceArg+p.id()) {
+			t.Fatal("stale profile guard must precede all worker starts")
+		}
+		return
+	}
+	t.Fatal("missing boot hook")
 }

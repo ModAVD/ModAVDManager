@@ -422,7 +422,9 @@ export function openSettings(i, field) {
   const initKeepalive = cfg.app_keepalive === true;
   const keepalive = h('input', { type: 'checkbox', id: 's-keepalive', checked: initKeepalive, 'aria-describedby': 's-keepalive-h' });
   const keepaliveRow = inputRow(t('应用保活'), h('span', { class: 'checkbox p-switch' }, keepalive),
-    hint(t('下次开机生效。关闭时，第三方应用退到后台满 60 秒后结束，切回前台会取消计时。'), 's-keepalive-h'));
+    hint(inst0.engine_caps?.proxy_next_boot
+      ? t('新引擎要冷启动后生效。关闭时，第三方应用退到后台满 60 秒后结束，切回前台会取消计时。')
+      : t('下次开机生效。关闭时，第三方应用退到后台满 60 秒后结束，切回前台会取消计时。'), 's-keepalive-h'));
   const diagnosticsRow = inputRow(t('诊断模式'), h('span', { class: 'checkbox p-switch' }, diagnostics),
     hint(t('立即生效。历史日志上限 4 GiB、客体内存最多增加 48 MiB；日志可能包含账号信息，仅保存在本机。'), 's-diagnostics-h'));
   // The after-boot steps of these switches do not run on every engine: hide the row there, as the menu hides its items.

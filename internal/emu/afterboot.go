@@ -57,6 +57,7 @@ const allowInstallSourcesScript = `set -o pipefail; ` +
 
 type afterBootResult struct {
 	nextRestart     bool
+	nextServices    nextServiceExpect
 	FirstBoot       bool
 	HostIME         bool
 	ZygoteRestarted bool
@@ -130,6 +131,27 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 				if err := m.setupDownloadDisk(ctx, i, settings); err != nil {
 					return r, err
 				}
+			}
+		}
+		if rooted && inst.NextPlay() && !r.nextRestart {
+			// Diagnostic policy is live and host-owned. Its failure must not
+			// affect boot; there is no module payload or receipt for logd.
+			if m.diagnosticPolicy(i).Enabled {
+				if _, err := m.applyDiagnosticGuest(ctx, i); err != nil {
+					m.Log.Warnf("实例 %d 诊断模式未能调整客体缓冲区: %v", i, err)
+				}
+				r.LogcatFile = m.ensureLogcat(ctx, i)
+			}
+			// The receipt comes last: an optional worker must not skip the
+			// normal setup, and untuned boots must not appear proxy-enabled.
+			err := r.nextServices.verify(m.linkerIO(ctx, inst).guestIO, func() {
+				m.Log.Warnf("实例 %d 的新引擎后台应用清理未就绪，本次继续开机", i)
+			})
+			if cerr := ctxErr(ctx); cerr != nil {
+				return r, cerr
+			}
+			if err != nil {
+				return r, err
 			}
 		}
 		return r, nil

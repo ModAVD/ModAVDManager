@@ -195,6 +195,8 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 			caps.PlayStore = false
 			if !in.NextPlay() {
 				caps.AppProxy, caps.ProxyNextBoot, caps.Diagnostics, caps.AppKeepalive = false, false, false, false
+			} else {
+				caps.Diagnostics = m.nextDiagnosticsAvailable(in, p)
 			}
 		}
 		if in.LegacyNext() {
@@ -324,6 +326,9 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	if meta != nil {
 		info.Diagnostics, _ = meta.Get("diagnostics").BoolVal()
 		info.DiagnosticsSince = metaText(meta.Get("diagnosticsSince"))
+		if in.Engine == engine.Next && !info.EngineCaps.Diagnostics {
+			info.Diagnostics, info.DiagnosticsSince = false, ""
+		}
 		info.Initialized = metaTruthy(meta.Get("initialized"))
 		info.Launcher = metaText(meta.Get("launcher"))
 		info.Renderer = metaText(meta.Get("renderer"))
