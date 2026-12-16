@@ -230,6 +230,72 @@ export function fillKSUBox(b) {
   }
 }
 
+// ---- 0.51 preview leftovers: the Android 17 debug image and play-store-next ----
+// The server lists them only when no instance still boots on the debug image
+// (API.md "旧组件清理"). They are deleted only after the confirmation below.
+const LEGACY_NAMES = { 'system-image': t('Android 17 调试版系统镜像'), 'play-store': t('商店组件（play-store-next）') };
+const legacyName = (it) => LEGACY_NAMES[it.id] || it.name || it.id;
+
+function legacyBox() {
+  const b = { items: [], bytes: 0, blocked: false, busy: false };
+  b.list = h('ul', { class: 'legacy-list' });
+  b.sum = h('p', { class: 'f-hint' });
+  b.btn = btn('btn btn-danger-ghost btn-sm', [icon('trash'), t('清理…')], () => confirmLegacy(b));
+  b.err = h('div', { class: 'form-error', role: 'alert', hidden: true });
+  b.el = h('div', { class: 'store-opt legacy-opt', hidden: true },
+    h('div', { class: 'f-label', text: t('可以清理的旧组件') }),
+    b.list, b.sum, h('div', { class: 'diag-actions' }, b.btn), b.err);
+  b.render = () => {
+    b.el.hidden = b.blocked || !b.items.length;
+    b.list.replaceChildren(...b.items.map((it) =>
+      h('li', { text: legacyName(it) + colon() + fmtBytes(it.bytes) })));
+    setText(b.sum, t('共可腾出 {size}。', { size: fmtBytes(b.bytes) }));
+    b.btn.disabled = b.busy;
+  };
+  b.render();
+  // A failure here only leaves the block out: the dialog itself still works.
+  api.get('/api/components/legacy').then((st) => {
+    b.items = (st && st.items) || [];
+    b.bytes = (st && st.bytes) || 0;
+    b.blocked = !!(st && st.blocked);
+    b.render();
+  }).catch(() => {});
+  return b;
+}
+
+function confirmLegacy(b) {
+  if (b.busy || !b.items.length) return;
+  // Capture exactly what the user sees, not a later refresh of the list.
+  const ids = b.items.map(it => it.id);
+  const names = b.items.map(legacyName).join(enumComma());
+  const ok = btn('btn btn-danger', t('删除'), async () => {
+    b.busy = true;
+    b.render();
+    ok.disabled = true;
+    try {
+      const res = await api.post('/api/components/prune-legacy', { ids });
+      const size = fmtBytes((res && res.removed_bytes) || 0);
+      b.items = [];
+      b.bytes = 0;
+      b.render();
+      d.close();
+      toast({ tone: 'ok', title: t('旧组件已清理'), text: t('腾出 {size}。', { size }) });
+    } catch (e) {
+      b.busy = false;
+      b.render();
+      ok.disabled = false;
+      showError(b.err, e);
+      toastError(e);
+    }
+  });
+  const d = openDialog({
+    title: t('删除这些旧组件？'), alert: true, cls: 'dlg-update',
+    body: h('div', { class: 'dlg-body' },
+      h('p', { text: t('将删除 {names}，共 {size}。删除后不能恢复。', { names, size: fmtBytes(b.bytes) }) })),
+    actions: { ok },
+  });
+}
+
 // storeBox: the store's part of 补全组件 (mode 'fetch': a box to tick, checked to start with when asked) and of
 // 组件's 可选组件 (mode 'check': its own row with 下载…). Both offer 「使用我自己的文件…」 and show an import that runs or
 // failed. fillStoreBox updates it from S; b.wanted() says whether the fetch should take the store along.
@@ -434,6 +500,7 @@ export function openComponentFetch(opts) {
 
   // Keep the choices independent. Only the classic component accepts imports.
   const store = engineNext() ? null : storeBox('fetch', asked.playStore === true);
+  const legacy = legacyBox();
   radios.forEach((r, k) => r.addEventListener('change', () => {
     if (!r.checked) return;
     engineKind = kinds[k][0];
@@ -441,7 +508,7 @@ export function openComponentFetch(opts) {
   }));
   const d = openDialog({
     title: t('Android 软件开发套件许可协议'), sub: t('组件由 Google 提供。先选下载源，读完从它取到的许可协议再决定。'), cls: 'dlg-update', light: true,
-    body: h('div', { class: 'dlg-body diag-license-body' }, fields, status, note, text, store?.el),
+    body: h('div', { class: 'dlg-body diag-license-body' }, fields, status, note, text, store?.el, legacy.el),
     actions: { left: btn('btn btn-ghost', t('不同意'), () => d.close()), cancel: false, ok: agree },
   });
   licenseCtl = d;

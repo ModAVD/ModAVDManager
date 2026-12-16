@@ -413,7 +413,8 @@ type windowKeeper struct {
 	stepMu  sync.Mutex // held while the worker does one step
 
 	mu          sync.Mutex
-	qemu        host.Process
+	engine      host.Process           // the engine process of the boot: the mark names it, the boot watch belongs to it
+	owner       host.Process           // whose windows a cover is over (the qemu, or the new engine's window program)
 	covered     []uintptr              // windows a cover is over now
 	decided     bool                   // the round is tracked and the first look at the instance has been made: nothing is disabled before
 	released    bool                   // given back (or to be): nothing is disabled any more
@@ -460,12 +461,26 @@ func (k *windowKeeper) warnOnce(key, format string, args ...any) {
 	}
 }
 
-// Track says which windows a cover is over now, of which qemu (one value: the identity is never half of one).
-func (k *windowKeeper) Track(q host.Process, hs []uintptr) {
+// Track says which windows a cover is over now, of which process (one value: the identity is never half of one). For the
+// classic engine that process is the qemu itself; for the new engine it is the window program (Engine says which engine
+// process the boot is of).
+func (k *windowKeeper) Track(owner host.Process, hs []uintptr) {
 	k.mu.Lock()
-	k.qemu, k.covered = q, slices.Clone(hs)
+	k.owner, k.covered = owner, slices.Clone(hs)
 	k.mu.Unlock()
 	k.signal()
+}
+
+// Engine says which engine process this boot is of: the mark names it and the boot watch that gives the windows back
+// belongs to it. For the classic engine it is the covered process itself and need not be told.
+func (k *windowKeeper) Engine(q host.Process) {
+	k.mu.Lock()
+	changed := k.engine.PID != q.PID || k.engine.Created != q.Created
+	k.engine = q
+	k.mu.Unlock()
+	if changed {
+		k.signal()
+	}
 }
 
 // Decide says the round is tracked (its marker or record is there) and the instance has been looked at once: from now on
@@ -615,7 +630,7 @@ func (k *windowKeeper) writeMark(ws []overlayWin) error {
 	}
 	list := slices.Clone(ws)
 	k.mu.Lock()
-	q := k.qemu
+	q := k.engine
 	for _, w := range k.carried {
 		if !slices.ContainsFunc(list, func(o overlayWin) bool { return o.H == w.H }) {
 			list = append(list, w)
@@ -708,19 +723,26 @@ func (k *windowKeeper) restoreCarried() {
 }
 
 // ready: the keeper is sure enough of everything to disable windows now; false: not yet, or never in this run (the cover
-// goes on keeping the mouse out).
-func (k *windowKeeper) ready(qemu host.Process) bool {
+// goes on keeping the mouse out). engine is the boot's qemu (its boot watch gives the windows back), owner the process
+// whose windows are covered.
+func (k *windowKeeper) ready(engine, owner host.Process) bool {
 	if k.self.PID == 0 || k.self.Created == 0 {
 		k.warnOnce("self", "实例 %d 读不到遮罩进程自己的创建时间，不禁用模拟器窗口（遮罩照样挡住鼠标，键盘没挡）", k.i)
 		return false
 	}
-	if qemu.PID == 0 || qemu.Created == 0 {
-		if qemu.PID != 0 { // found, but its start time cannot be read (PID 0: not found yet, nothing to say)
+	if engine.PID == 0 || engine.Created == 0 {
+		if engine.PID != 0 { // found, but its start time cannot be read (PID 0: not found yet, nothing to say)
 			k.warnOnce("qemu", "实例 %d 读不到模拟器进程的创建时间，不禁用模拟器窗口（遮罩照样挡住鼠标，键盘没挡）", k.i)
 		}
 		return false
 	}
-	id := qemuID{qemu.PID, qemu.Created}
+	if owner.PID == 0 || owner.Created == 0 {
+		if owner.PID != 0 { // the new engine's window program, whose identity is not whole
+			k.warnOnce("owner", "实例 %d 读不到窗口程序进程的创建时间，不禁用窗口（遮罩照样挡住鼠标，键盘没挡）", k.i)
+		}
+		return false
+	}
+	id := qemuID{engine.PID, engine.Created}
 	k.mu.Lock()
 	if k.guardSeen != id { // another qemu (the instance was started again): its boot watch is waited for from now
 		k.guardSeen, k.guardFor, k.firstWant, k.gaveUp = id, qemuID{}, time.Time{}, false
@@ -738,7 +760,7 @@ func (k *windowKeeper) ready(qemu host.Process) bool {
 	if ok || k.guardian == nil {
 		return true
 	}
-	if k.guardian(qemu) {
+	if k.guardian(engine) {
 		k.mu.Lock()
 		if k.guardSeen == id {
 			k.guardFor = id
@@ -750,7 +772,7 @@ func (k *windowKeeper) ready(qemu host.Process) bool {
 		k.mu.Lock()
 		k.gaveUp = true
 		k.mu.Unlock()
-		k.warnOnce(fmt.Sprintf("guardian-%d-%d", qemu.PID, qemu.Created), "实例 %d 的开机守护 %v 内没就位，不禁用模拟器窗口（遮罩照样挡住鼠标，键盘没挡）", k.i, overlayGuardianWait)
+		k.warnOnce(fmt.Sprintf("guardian-%d-%d", engine.PID, engine.Created), "实例 %d 的开机守护 %v 内没就位，不禁用模拟器窗口（遮罩照样挡住鼠标，键盘没挡）", k.i, overlayGuardianWait)
 	}
 	return false
 }
@@ -760,7 +782,7 @@ func (k *windowKeeper) step() {
 	k.stepMu.Lock()
 	defer k.stepMu.Unlock()
 	k.mu.Lock()
-	released, decided, qemu, pending := k.released, k.decided, k.qemu, k.markPending
+	released, decided, engine, owner, pending := k.released, k.decided, k.engine, k.owner, k.markPending
 	covered := slices.Clone(k.covered)
 	nCarried := len(k.carried)
 	k.mu.Unlock()
@@ -772,7 +794,7 @@ func (k *windowKeeper) step() {
 		}
 		return
 	}
-	if k.stopped.Load() || !decided || !k.ready(qemu) {
+	if k.stopped.Load() || !decided || !k.ready(engine, owner) {
 		return
 	}
 	// what an earlier overlay could not give back is given back first
@@ -818,14 +840,14 @@ func (k *windowKeeper) step() {
 	k.mu.Unlock()
 	fresh = slices.DeleteFunc(fresh, func(w overlayWin) bool {
 		pid, class := k.ops.Identity(uintptr(w.H))
-		if pid != qemu.PID || class == "" || !k.ops.Enabled(uintptr(w.H)) { // not the qemu's, or disabled before us: left as it is
+		if pid != owner.PID || class == "" || !k.ops.Enabled(uintptr(w.H)) { // not the owner's, or disabled before us: left as it is
 			return true
 		}
 		return false
 	})
 	for n := range fresh {
 		_, class := k.ops.Identity(uintptr(fresh[n].H))
-		fresh[n].QemuPID, fresh[n].QemuCreated, fresh[n].Class = qemu.PID, qemu.Created, class
+		fresh[n].QemuPID, fresh[n].QemuCreated, fresh[n].Class = owner.PID, owner.Created, class
 	}
 	if len(fresh) == 0 {
 		if dropped {

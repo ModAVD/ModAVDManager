@@ -94,6 +94,38 @@ func diagHarness(t *testing.T, d *fakeDiag, mod func(*Options)) *harness {
 	})
 }
 
+func TestPruneLegacyNeedsConfirmedIDs(t *testing.T) {
+	h := newHarness(t, nil)
+	const path = "/api/components/prune-legacy"
+	store := filepath.Join(h.s.root.SDK(), "playstore-next")
+	image := filepath.Join(h.s.root.SDK(), "system-images", "android-37.0", "google_apis", "x86_64")
+	if err := os.MkdirAll(store, 0755); err != nil {
+		t.Fatal(err)
+	}
+	var preview components.LegacyStatus
+	expect(t, h.do("GET", "/api/components/legacy", nil), http.StatusOK, &preview)
+	if len(preview.Items) != 1 || preview.Items[0].ID != "play-store" {
+		t.Fatalf("unexpected preview: %+v", preview)
+	}
+	if err := os.MkdirAll(image, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{`{}`, `{"ids":null}`, `{"ids":[]}`, `{"ids":["play-store","other"]}`, `{"ids":["play-store","play-store"]}`} {
+		expectError(t, h.do("POST", path, body), http.StatusBadRequest, errs.InvalidArgument)
+	}
+	var result components.LegacyPruneResult
+	expect(t, h.do("POST", path, `{"ids":["play-store"]}`), http.StatusOK, &result)
+	if len(result.Removed) != 1 || result.Removed[0].ID != "play-store" {
+		t.Fatalf("unexpected removal: %+v", result)
+	}
+	if _, err := os.Stat(image); err != nil {
+		t.Fatalf("newly arrived image was not confirmed: %v", err)
+	}
+	if _, err := os.Stat(store); !os.IsNotExist(err) {
+		t.Fatalf("confirmed store still present: %v", err)
+	}
+}
+
 func TestDiagnosticsEndpointsAndGuards(t *testing.T) {
 	d := &fakeDiag{fetchStart: make(chan struct{}), fetchReturn: make(chan struct{}), canceled: make(chan struct{})}
 	h := diagHarness(t, d, nil)

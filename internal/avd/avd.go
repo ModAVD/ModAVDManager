@@ -173,7 +173,17 @@ func (in *Instance) nextImageTag() string {
 	if in == nil || in.Engine != engine.Next || in.Config == nil {
 		return ""
 	}
-	dir := filepath.ToSlash(filepath.Clean(strings.ReplaceAll(in.Config.Value("image.sysdir.1"), "\\", "/")))
+	return nextImageTag(in.Config)
+}
+
+// The image path is also authoritative when checking whether old files can be
+// removed: absent metadata must not turn a reference into a classic instance.
+func imageDirectory(path string) string {
+	return filepath.ToSlash(filepath.Clean(strings.ReplaceAll(path, "\\", "/")))
+}
+
+func nextImageTag(cfg *Ini) string {
+	dir := imageDirectory(cfg.Value("image.sysdir.1"))
 	parts := strings.Split(strings.ToLower(dir), "/")
 	n := len(parts)
 	if n < 3 || parts[n-3] != "android-37.0" || parts[n-1] != "x86_64" {
@@ -553,6 +563,95 @@ func List(r *root.Root) ([]*Instance, error) {
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].Index < out[b].Index })
 	return out, nil
+}
+
+// LegacyImageUsers is the strict counterpart of List for component cleanup.
+// Include orphaned .avd directories as well as .ini registrations. Missing,
+// incomplete or unreadable instance state is not proof that an image is unused.
+func LegacyImageUsers(r *root.Root) ([]int, error) {
+	if fi, err := os.Lstat(r.MetadataPath()); !errors.Is(err, fs.ErrNotExist) && (err != nil || !fi.Mode().IsRegular()) {
+		return nil, errs.New(errs.MetadataUnreadable, "无法确认实例引用的系统镜像，请检查 mas-avd.json")
+	}
+	meta, err := r.ReadMetadata()
+	if err != nil {
+		return nil, err
+	}
+	instances := meta.Obj().Get("instances")
+	if instances != nil && instances.Kind() != jsonord.Object {
+		return nil, errs.New(errs.MetadataUnreadable, "无法确认实例引用的系统镜像，请检查 mas-avd.json")
+	}
+	home := r.AvdHome()
+	var entries []os.DirEntry
+	if fi, statErr := os.Lstat(home); !errors.Is(statErr, fs.ErrNotExist) {
+		if statErr != nil || !fi.IsDir() || fi.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+			return nil, errs.Newf(errs.NotReady, "无法确认实例目录，请检查 %s", home)
+		}
+		entries, err = os.ReadDir(home)
+		if err != nil {
+			return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("读不了实例目录 %s：%v", home, err))
+		}
+	}
+	indices := map[int]bool{}
+	for _, key := range instances.Obj().Keys() {
+		entry := instances.Obj().Get(key)
+		kind, known := engine.Of(entry.Obj())
+		if entry.Kind() != jsonord.Object || !known {
+			return nil, errs.New(errs.MetadataUnreadable, "无法确认实例引用的系统镜像，请检查 mas-avd.json")
+		}
+		if kind == engine.Next {
+			i, err := strconv.Atoi(key)
+			if err != nil || i < 0 || key != strconv.Itoa(i) {
+				return nil, errs.New(errs.MetadataUnreadable, "无法确认实例引用的系统镜像，请检查 mas-avd.json")
+			}
+			indices[i] = true
+		}
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		ext := filepath.Ext(name)
+		isDirName := strings.EqualFold(ext, ".avd")
+		if isDirName {
+			name = strings.TrimSuffix(name, ext) + ".ini"
+		}
+		if i, ok := indexOfIniName(name); ok {
+			// A second name like mas_01.avd must not be silently folded
+			// into mas_1.avd: those could hold two different configs.
+			if isDirName && !strings.EqualFold(entry.Name(), root.AvdName(i)+".avd") {
+				return nil, errs.Newf(errs.NotReady, "无法确认实例目录，请检查 %s", home)
+			}
+			indices[i] = true
+		}
+	}
+	users := []int{}
+	for i := range indices {
+		entry := instances.Obj().Get(strconv.Itoa(i))
+		kind, _ := engine.Of(entry.Obj())
+		if dir, err := os.Lstat(Dir(r, i)); err != nil || !dir.IsDir() || dir.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+			return nil, errs.Newf(errs.NotReady, "无法确认实例目录，请检查 %s", Dir(r, i))
+		}
+		if file, err := os.Lstat(ConfigPath(r, i)); err != nil || !file.Mode().IsRegular() {
+			return nil, errs.Newf(errs.NotReady, "无法确认实例 %d 使用的系统镜像，请检查 config.ini", i)
+		}
+		cfg, err := ReadIni(ConfigPath(r, i))
+		if err != nil {
+			return nil, err
+		}
+		tag := nextImageTag(cfg)
+		switch {
+		case tag == "google_apis":
+			users = append(users, i)
+		case tag == "google_apis_playstore":
+			// The current image does not depend on either legacy component.
+		default:
+			dir := imageDirectory(cfg.Value("image.sysdir.1"))
+			if kind == engine.Next || (!strings.EqualFold(dir, imageDirectory(root.SystemImageDir)) &&
+				!strings.EqualFold(dir, root.MacOSSystemImageDir)) {
+				return nil, errs.Newf(errs.NotReady, "无法确认实例 %d 使用的系统镜像，请检查 config.ini", i)
+			}
+		}
+	}
+	sort.Ints(users)
+	return users, nil
 }
 
 // Get is one instance; errs.NotFound when it does not exist. It is List's entry for i, so it finds exactly what

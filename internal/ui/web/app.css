@@ -1110,6 +1110,8 @@ html.kbd .group .row:focus-visible, html.kbd .fold-head:focus-visible { outline:
 .ksu-files { margin: 0; padding-left: 20px; font-size: 13px; }
 .ksu-files:empty { display: none; }
 .store-opt { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.legacy-list { margin: 0; padding-left: 20px; font-size: 13px; }
+.legacy-list:empty { display: none; }
 .store-choose .f-hint, .store-own { margin-left: 28px; }
 .store-choose .checkbox input:disabled { opacity: .5; cursor: default; }
 /* 批量删除 (ModAVD#240): the instances to tick */
