@@ -48,7 +48,7 @@ func writeEngineMarker(t *testing.T, dir, version string, hashes map[string]stri
 // api37 lays out the new engine's system image key files.
 func api37(t *testing.T, r *Root) string {
 	t.Helper()
-	dir := filepath.Join(r.RuntimeSDK(), nextSystemImageTarget())
+	dir := filepath.Join(r.RuntimeSDK(), NextSystemImageTarget())
 	for _, f := range systemImageFiles() {
 		writeFile(t, filepath.Join(dir, f), []byte("x"))
 	}
@@ -147,22 +147,22 @@ func TestEngineComponentsThreeRoots(t *testing.T) {
 // unpacked size, which hashes Complete checks and which only install checks.
 func TestNextSystemImageFacts(t *testing.T) {
 	c := NextSystemImageComponent()
-	if c.ExtractedBytes != 5690201335 {
+	if c.ExtractedBytes != 2841942515 {
 		t.Errorf("ExtractedBytes = %d", c.ExtractedBytes)
 	}
 	small := map[string]string{
 		"kernel-ranchu": "b044f78db74915d62f87d70824538e6061c923883c808af88b905af41cee12be",
-		"ramdisk.img":   "6cf2a1e65c1febbda9e627997f73e89481d085456fe2090daf4a1c826c742e0b",
+		"ramdisk.img":   "0f2e694d5a46e4dd8cd92a62bbfb7f1c4de454348fac21104a6c7e140ed989a7",
 	}
 	if !reflect.DeepEqual(c.KeyHashes, small) {
 		t.Errorf("KeyHashes = %v", c.KeyHashes)
 	}
 	all := map[string]string{
-		"system.img":        "1803fe79a90a9d5e070ff203581e1001770d71ee82ffaf1a26277480de7188c8",
-		"vendor.img":        "fa67565513ebb5c935a513edd3cd254e36e619473c563cffe3cfab017513db49",
+		"system.img":        "11efb3b1510ec16445a41366d539541ac830c14ba3e7f7d44926370e3c02ec62",
+		"vendor.img":        "c48efbd2497b0915563f651da0dbe71df8932eea4810f84a207d2678c0c173a8",
 		"kernel-ranchu":     "b044f78db74915d62f87d70824538e6061c923883c808af88b905af41cee12be",
-		"ramdisk.img":       "6cf2a1e65c1febbda9e627997f73e89481d085456fe2090daf4a1c826c742e0b",
-		"source.properties": "1f50787fdc2c40508ba14e4bfb1e402c8a71bf435a59f9301e0f841807a07f8e",
+		"ramdisk.img":       "0f2e694d5a46e4dd8cd92a62bbfb7f1c4de454348fac21104a6c7e140ed989a7",
+		"source.properties": "f22134fe8689fec1ffa4559e13913a98fe664fcf2a091267be9f20a7b9a78068",
 	}
 	if !reflect.DeepEqual(c.UnpackedHashes, all) {
 		t.Errorf("UnpackedHashes = %v", c.UnpackedHashes)

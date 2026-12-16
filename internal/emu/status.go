@@ -192,6 +192,13 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	// SDK emulator and must not inherit the page's full-feature defaults.
 	if in.Engine != engine.Classic || root.CurrentPlatform().Linux() {
 		caps := engineCaps(in.Engine)
+		if in.Engine == engine.Next {
+			caps.PlayStore = false
+		}
+		if in.LegacyNext() {
+			caps.Boot, caps.Resume = false, false
+			info.LegacyNextImage = true
+		}
 		info.EngineCaps = &caps
 	}
 	// create's setup (createinit.go) is read before the getprop, which may wait up to statusAdbTimeout: its shutdown
@@ -321,6 +328,9 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 		info.KernelSU = kernelSURecord(meta) && regularFile(ramdisk) && regularFile(ramdisk+".json")
 		info.KernelSUPartial = !info.KernelSU && (kernelSURecord(meta) || kernelSUHasGuestData(meta) || regularFile(ramdisk))
 		info.GLES32 = gles32Record(meta)
+	}
+	if in.NextPlay() {
+		info.PlayStore, info.PlayStorePartial = true, false
 	}
 	info.BossKey = m.bossKeyOf(i)
 	hostFree := int64(-1)

@@ -187,11 +187,11 @@ func (m *Manager) showListHome(i int, g guestIO) {
 // installLauncher sets up a new instance of the classic image. Only the stock launcher needs removing on a fresh
 // image.
 func (m *Manager) installLauncher(ctx context.Context, i int) string {
-	return m.installLauncherPackage(ctx, i, pixelLauncherPackage)
+	return m.installLauncherPackage(ctx, i, pixelLauncherPackage, true)
 }
 
 // installLauncherPackage is installLauncher for an image whose stock launcher is stock (stockLauncherPackage).
-func (m *Manager) installLauncherPackage(ctx context.Context, i int, stock string) string {
+func (m *Manager) installLauncherPackage(ctx context.Context, i int, stock string, rooted bool) string {
 	g := m.guestIO(ctx, i)
 	if !regularFile(m.Root.LauncherAPK()) || !m.installListAPK(i, g) || !m.setListHome(i, g) {
 		return "pixel"
@@ -203,9 +203,11 @@ func (m *Manager) installLauncherPackage(ctx context.Context, i int, stock strin
 	// only the wallpaper on the first boot. Uninstalling sends PACKAGE_REMOVED, which it ignores (10-08). The removal
 	// is waited for until it is on disk (pixelLauncherRemoveScript); one that fails is retried at the next boot
 	// (ensurePixelLauncherRemoved), the light launcher is home all the same.
-	ok, saved, out := m.removeLauncherPackage(ctx, i, stock)
-	if r := pixelLauncherRemoveReport(i, "卸载原生 Pixel 桌面", ok, saved, out); r.warn {
-		m.logReport(r)
+	if rooted {
+		ok, saved, out := m.removeLauncherPackage(ctx, i, stock)
+		if r := pixelLauncherRemoveReport(i, "卸载原生 Pixel 桌面", ok, saved, out); r.warn {
+			m.logReport(r)
+		}
 	}
 	m.showListHome(i, g)
 	return lightLauncherPackage

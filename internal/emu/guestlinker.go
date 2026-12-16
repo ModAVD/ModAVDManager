@@ -20,12 +20,12 @@ import (
 // instead: an arm64 game's translated call lands in x86_64 code and hangs. internal/lnkfix makes a copy of the image's
 // linker with only those names rewritten; this file mounts that copy over the original.
 //
-// The mount has to be in zygote64's mount namespace: a mount in init's namespace is not seen by apps (tried on the
-// image). It does not survive a reboot, so every boot mounts it again; the copy in /data/local/tmp does survive, and a
+// Play boots mount before zygote starts. On legacy images and during a module update the fallback must mount
+// inside zygote64's namespace after boot. The copy in /data/local/tmp survives a reboot, and a
 // host record of "original hash -> copy hash" lets the next boot skip pulling and patching it. Once mounted it cannot
 // be unmounted in the same boot (busy): nothing here unmounts, the shutdown takes it away.
 //
-// It runs after the boot, before a game is started - not before zygote: only app processes started after the mount
+// The fallback runs after the boot, before a game is started: only app processes started after the mount
 // see it, and an app already running neither sees it nor needs it. Failures (no root, no zygote64, no nsenter, a hash
 // that does not match) are logged and never fail the boot.
 
@@ -84,6 +84,7 @@ type linkerAliasIO struct {
 	guestIO
 	cache  string
 	record string
+	play   *linkerAliasRecord // verified host alias for the Play namespace fallback
 }
 
 // linkerAliasState is what the step knows when it ends: a mount command that was sent but could not be checked is
@@ -107,11 +108,26 @@ func (m *Manager) EnsureLinkerAlias(ctx context.Context, inst *avd.Instance) lin
 	if !linkerAliasApplies(inst) {
 		return linkerAliasNotMounted
 	}
-	return m.mountLinkerAlias(ctx, inst.Index, linkerAliasIO{
+	fx := m.linkerIO(ctx, inst)
+	if inst.NextPlay() {
+		if rec, ok := readLinkerAliasRecord(fx.record); ok {
+			if playAliasMounted(fx, rec.FixSHA256) {
+				m.Log.Infof("实例 %d 的 zygote64 已使用 linker64 别名（sha256 %s）", inst.Index, rec.FixSHA256)
+				return linkerAliasMounted
+			}
+			fx.cache = playAliasCache(fx.cache, rec.OrigSHA256)
+			fx.play = &rec
+		}
+	}
+	return m.mountLinkerAlias(ctx, inst.Index, fx)
+}
+
+func (m *Manager) linkerIO(ctx context.Context, inst *avd.Instance) linkerAliasIO {
+	return linkerAliasIO{
 		guestIO: m.guestIO(ctx, inst.Index),
 		cache:   filepath.Join(m.Root.GuestPatchDir(), linkerAliasCacheName),
 		record:  filepath.Join(inst.Dir, linkerAliasRecordName),
-	})
+	}
 }
 
 // linkerAliasApplies: the API 37 x86_64 image, the only one whose linker has the renamed solist names.
@@ -239,6 +255,38 @@ func (m *Manager) mountLinkerAlias(ctx context.Context, i int, fx linkerAliasIO)
 // makeLinkerAlias pulls the image's linker, patches it (lnkfix.Patch), pushes the copy and labels it like the
 // original, and records the hashes. fix is the copy's hash; ok=false: logged, and there is nothing to mount.
 func (m *Manager) makeLinkerAlias(i int, fx linkerAliasIO, orig string) (fix string, ok bool) {
+	if fx.play != nil {
+		// The shell can see the module bind even if zygote does not. Reuse
+		// the host copy instead of patching an already modified ELF again.
+		orig, fix = fx.play.OrigSHA256, fx.play.FixSHA256
+		if fileSHA256(fx.cache) != fix {
+			m.Log.Warnf("linker64 别名校验失败")
+			return "", false
+		}
+	} else {
+		fix, ok = m.buildLinkerAlias(i, fx, orig)
+		if !ok {
+			return "", false
+		}
+	}
+	push := fx.adb(linkerAliasTimeout, "push", fx.cache, linkerAliasPath)
+	if push.Code != 0 {
+		m.Log.Warnf("实例 %d linker64 符号名补丁没挂: 推送副本失败: %s", i, tail(push.Out, 200))
+		return "", false
+	}
+	if label := fx.shell(linkerLabelCommand, 0); label.Code != 0 {
+		m.Log.Warnf("实例 %d linker64 符号名补丁没挂: 设置副本的属主、权限或 SELinux 标签失败: %s", i, tail(label.Out, 200))
+		return "", false
+	}
+	if err := writeLinkerAliasRecord(fx.record, linkerAliasRecord{OrigSHA256: orig, FixSHA256: fix}); err != nil {
+		m.Log.Warnf("实例 %d linker64 符号名补丁: 记下副本哈希失败（下次会重新生成）: %v", i, err)
+	}
+	m.Log.Infof("实例 %d 已生成 linker64 符号名副本（sha256 %s），推到 %s", i, fix, linkerAliasPath)
+	return fix, true
+}
+
+// buildLinkerAlias is also used before the first Play boot has a working su.
+func (m *Manager) buildLinkerAlias(i int, fx linkerAliasIO, orig string) (fix string, ok bool) {
 	if err := os.MkdirAll(filepath.Dir(fx.cache), 0o755); err != nil {
 		m.Log.Warnf("实例 %d linker64 符号名补丁没挂: 本机建目录失败: %v", i, err)
 		return "", false
@@ -278,18 +326,5 @@ func (m *Manager) makeLinkerAlias(i int, fx linkerAliasIO, orig string) (fix str
 		m.Log.Warnf("实例 %d linker64 符号名补丁没挂: 本机写副本失败: %v", i, err)
 		return "", false
 	}
-	push := fx.adb(linkerAliasTimeout, "push", fx.cache, linkerAliasPath)
-	if push.Code != 0 {
-		m.Log.Warnf("实例 %d linker64 符号名补丁没挂: 推送副本失败: %s", i, tail(push.Out, 200))
-		return "", false
-	}
-	if label := fx.shell(linkerLabelCommand, 0); label.Code != 0 {
-		m.Log.Warnf("实例 %d linker64 符号名补丁没挂: 设置副本的属主、权限或 SELinux 标签失败: %s", i, tail(label.Out, 200))
-		return "", false
-	}
-	if err := writeLinkerAliasRecord(fx.record, linkerAliasRecord{OrigSHA256: orig, FixSHA256: fix}); err != nil {
-		m.Log.Warnf("实例 %d linker64 符号名补丁: 记下副本哈希失败（下次会重新生成）: %v", i, err)
-	}
-	m.Log.Infof("实例 %d 已生成 linker64 符号名副本（sha256 %s），推到 %s", i, fix, linkerAliasPath)
 	return fix, true
 }

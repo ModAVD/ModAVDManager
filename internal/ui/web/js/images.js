@@ -13,12 +13,12 @@
 import { t } from './i18n.js';
 
 export const IMAGE_CLASSIC_SIZE = t('约 1.5 GB');
-export const IMAGE_NEXT_SIZE = t('约 2 GB');
+export const IMAGE_NEXT_SIZE = t('约 2.2 GB');
 // the name of the Android 17 image, in the format of the Android 14 one (the server names that one)
-export const IMAGE_NEXT_NAME = t('系统镜像 Android 17 Google APIs x86_64（新引擎预览）');
+export const IMAGE_NEXT_NAME = t('系统镜像 Android 17 Google Play x86_64（新引擎预览）');
 // the required row while neither is installed: one name, and which two it is
 export const IMAGE_CHOICE_NAME = t('系统镜像');
-export const IMAGE_CHOICE_NOTE = t('Android 14 约 1.5 GB，或 Android 17（新引擎预览）约 2 GB');
+export const IMAGE_CHOICE_NOTE = t('Android 14 约 1.5 GB，或 Android 17 Google Play（新引擎预览）约 2.2 GB');
 
 // imageChoice(check): null when only Android 14 can meet the image item (no usable new engine, or an older back end);
 // else which of the two meet the item: classic = Android 14 is installed, next = the back end says Android 17 meets it.

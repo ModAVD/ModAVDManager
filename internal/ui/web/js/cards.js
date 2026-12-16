@@ -452,6 +452,7 @@ function engineWhy(inst, action) {
   if (can(inst, action)) return '';
   const caps = engineCapsOf(inst);
   if (!caps || !caps.known) return t('引擎不明');
+  if (inst.legacy_next_image && (action === 'boot' || action === 'resume')) return t('不再支持 0.51 预览版的 Android 17 实例，请备份数据后删除并重新创建。');
   if (action === 'resume') return t('这个引擎这一版还不能恢复初始化');
   if (action === 'clone') return t('这个引擎这一版还不能复制实例');
   return t('这个引擎这一版还不能开机');

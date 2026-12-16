@@ -47,7 +47,12 @@ func nextLaunchArgs(avdName string, console, memoryMB int, o launchOptions, qemu
 		"-grpc", strconv.Itoa(console + 2),
 		"-grpc-use-token",
 	}
-	if o.writableSystem {
+	if o.nextPlay {
+		args = append(args, "-append", fmt.Sprintf("sysctl.vm.dirty_expire_centisecs=%d sysctl.vm.dirty_writeback_centisecs=%d", guestDirtyExpireCs, guestDirtyWritebackCs))
+		if o.nextRamdisk != "" {
+			args = append(args, "-ramdisk", o.nextRamdisk)
+		}
+	} else if o.writableSystem {
 		args = append(args, "-writable-system")
 	}
 	if !o.sound {

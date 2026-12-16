@@ -407,7 +407,7 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 		androidVersion = "15"
 	}
 	if f.o.EngineNext {
-		androidVersion = "37.0"
+		androidVersion = "37.0 Google Play"
 	}
 	what := "adb、Android " + androidVersion + " 系统镜像"
 	if f.o.PlayStore {

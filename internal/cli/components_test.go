@@ -133,7 +133,7 @@ func TestComponentsStatusEngineNext(t *testing.T) {
 	}
 	data := envelope(t, res.stdout)["data"].(map[string]any)
 	store := data["play_store"].(map[string]any)
-	if store["archive"] != "x86_64-37.0_r08.zip" || len(store["files"].([]any)) != 4 {
+	if store["archive"] != "x86_64-37.0_r08.zip" || len(store["files"].([]any)) != 0 || store["install_supported"] != false {
 		t.Fatal(store)
 	}
 	next, ok := data["next"].(map[string]any)
@@ -158,7 +158,7 @@ func TestComponentsStatusEngineNext(t *testing.T) {
 		cm := c.(map[string]any)
 		ids[cm["id"].(string)] = cm["name"].(string)
 	}
-	if ids["system-image"] != root.NextSystemImageName || ids["emulator"] != root.EmulatorName {
+	if ids["kernelsu-next"] != "KernelSU" || ids["system-image"] != root.NextSystemImageName || ids["emulator"] != root.EmulatorName {
 		t.Errorf("components = %v", ids)
 	}
 

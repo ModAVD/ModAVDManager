@@ -257,6 +257,31 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 		snap.Payload = m.bridgePayloadID()
 	}
 	res.Warnings = col.Messages()
+	if res.nextRestart {
+		if opt.nextRestarted {
+			return res, errs.New(errs.LaunchFailed, "重启后仍未找到 KernelSU 或 ModAVD 模块，请检查启动日志")
+		}
+		if m.bootStopped(i, res.qemu) {
+			return nil, errBootStopped
+		}
+		opt.nextRestarted = true
+		if forward := opt.Progress; forward != nil && !opt.creating {
+			last := progressIme
+			opt.Progress = func(ev Progress) {
+				ev.Done = progressIme + (progressTotal-progressIme)*ev.Done/progressTotal
+				if ev.Done > last {
+					last = ev.Done
+					forward(ev)
+				}
+			}
+		}
+		restarted, err := m.coldRestart(ctx, i, opt, &res.qemu)
+		if restarted != nil {
+			restarted.TotalSeconds = time.Since(t0).Seconds()
+			restarted.Warnings = append(res.Warnings, restarted.Warnings...)
+		}
+		return restarted, err
+	}
 	res, err = m.afterStartBridge(ctx, i, opt, bridge, res)
 	if res != nil && m.bootStopped(i, res.qemu) {
 		return nil, errBootStopped
@@ -740,6 +765,14 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// boot is owed its setup like one whose start was interrupted, with a marker of its own.
 	_, bootID, _ := m.guestBoot(ctx, i, true)
 	previous, _ := m.readBootRecord(i)
+	// An edit to modavd.toml cannot change the ramdisk of a running QEMU.
+	if inst.NextPlay() && mode != setupLaunched && previous.names(qemu) {
+		if previous.NextRootOff {
+			settings.NextKernelSU = "off"
+		} else {
+			settings.NextKernelSU = "on"
+		}
+	}
 	rebooted := previous.guestRebooted(qemu, bootID)
 	if mode == setupAdopted && rebooted {
 		m.Log.Infof("实例 %d 的客体在模拟器没退出时自己重启过（boot_id %s → %s），这次开机后的设置按没做处理", i,
@@ -811,6 +844,11 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	if err != nil {
 		return launchedResult(res), m.startFailure(ctx, i, owed(err), unknownState)
+	}
+	if ab.nextRestart {
+		res.nextRestart = true
+		prog.emit("ksu-restart", fmt.Sprintf("实例 %d：已安装 KernelSU，正在关机再开机以启用模块", i), progressIme)
+		return res, nil
 	}
 	if ab.LinkerAliasUnknown {
 		// The linker64 alias mount was sent but not confirmed: the guest may have it. Reporting the instance as
@@ -884,7 +922,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// The boot read before the setup, so a guest that rebooted during it is set up again by the watch. Unknown (adb
 	// failed): the old record stays, which at worst makes the watch set this boot up once more.
 	if bootID != "" {
-		m.writeBootRecord(i, bootRecord{QemuPID: qemu.PID, QemuCreated: qemu.Created, BootID: bootID})
+		m.writeBootRecord(i, bootRecord{QemuPID: qemu.PID, QemuCreated: qemu.Created, BootID: bootID, NextRootOff: inst.NextPlay() && settings.NextKernelSU == "off"})
 	}
 	// The boot watch re-runs a start after a guest-only reboot; the new engine's
 	// first version does not use it (ENGINE-DESIGN §3.3b, to be verified on a device).

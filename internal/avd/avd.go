@@ -161,8 +161,29 @@ var ConfigTemplate = [][2]string{
 // has another value or no key. New keys land at the end of the template block.
 var nextConfigOverrides = [][2]string{
 	{"hw.gltransport", "asg"},
+	{"PlayStore.enabled", "yes"},
+	{"tag.id", "google_apis_playstore"},
+	{"tag.display", "Google Play"},
 	{"vm.heapSize", "192"},
 }
+
+// nextImageTag reads the actual SDK image directory. In particular, the
+// editable tag.id and an Android 14 google_apis image cannot retire a guest.
+func (in *Instance) nextImageTag() string {
+	if in == nil || in.Engine != engine.Next || in.Config == nil {
+		return ""
+	}
+	dir := filepath.ToSlash(filepath.Clean(strings.ReplaceAll(in.Config.Value("image.sysdir.1"), "\\", "/")))
+	parts := strings.Split(strings.ToLower(dir), "/")
+	n := len(parts)
+	if n < 3 || parts[n-3] != "android-37.0" || parts[n-1] != "x86_64" {
+		return ""
+	}
+	return parts[n-2]
+}
+
+func (in *Instance) NextPlay() bool   { return in.nextImageTag() == "google_apis_playstore" }
+func (in *Instance) LegacyNext() bool { return in.nextImageTag() == "google_apis" }
 
 // nowISO stamps createdAt; a variable so tests can compare with Python byte for byte.
 var nowISO = root.NowISO

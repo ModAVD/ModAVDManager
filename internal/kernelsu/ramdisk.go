@@ -2,6 +2,7 @@ package kernelsu
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
 	"os"
@@ -136,6 +137,10 @@ func PatchRamdiskFile(basePath, ksuinitPath, koPath, outPath string) error {
 		return err
 	}
 
+	return writeRamdisk(outPath, patched)
+}
+
+func writeRamdisk(outPath string, patched []byte) error {
 	dir := filepath.Dir(outPath)
 	tmp, err := os.CreateTemp(dir, ".modavd-ramdisk-*.tmp")
 	if err != nil {
@@ -384,4 +389,56 @@ func packNewcCPIO(entries []cpioEntry) []byte {
 
 func align4(v int) int {
 	return (v + 3) &^ 3
+}
+
+// Only uid 2000 is granted access. No manager application or app allowlist.
+const nextConfig = "allow_shell=1"
+
+func appendConfig(patched []byte) []byte {
+	archive := packNewcCPIO([]cpioEntry{{ino: 900001, mode: 0o100644, nlink: 1, name: "ksu_config", data: []byte(nextConfig)}})
+	return append(patched, encodeLZ4LegacyLiteral(archive)...)
+}
+
+// NextRamdisk shares immutable, content-addressed images across instances.
+// Hash the same bytes we patch, including ksud so the whole release moves together.
+func NextRamdisk(cache, basePath, dir string, profile Profile) (string, error) {
+	base, err := readBounded(basePath, MaxRamdiskBytes)
+	if err != nil {
+		return "", err
+	}
+	inputs := map[string][]byte{}
+	for _, f := range profile.Files {
+		data, err := profile.ReadVerified(dir, f.Name)
+		if err != nil {
+			return "", err
+		}
+		inputs[f.Name] = data
+	}
+	return cachedRamdisk(cache, base, inputs["ksuinit"], inputs["kernelsu.ko"], inputs["ksud"])
+}
+
+func cachedRamdisk(cache string, base, init, ko, daemon []byte) (string, error) {
+	h := sha256.New()
+	for _, input := range [][]byte{base, init, ko, daemon, []byte(nextConfig)} {
+		sum := sha256.Sum256(input)
+		h.Write(sum[:])
+	}
+	path := filepath.Join(cache, fmt.Sprintf("ksu-%x.img", h.Sum(nil)))
+	if fi, err := os.Stat(path); err == nil && fi.Mode().IsRegular() && fi.Size() > 0 {
+		return path, nil
+	}
+	patched, err := PatchRamdisk(base, init, ko)
+	if err != nil {
+		return "", err
+	}
+	if err = os.MkdirAll(cache, 0o755); err != nil {
+		return "", err
+	}
+	if err = writeRamdisk(path, appendConfig(patched)); err != nil {
+		// Another launch can publish the same file while Windows has it open.
+		if fi, e := os.Stat(path); e != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
+			return "", err
+		}
+	}
+	return path, nil
 }

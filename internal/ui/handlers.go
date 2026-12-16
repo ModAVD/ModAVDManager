@@ -590,10 +590,7 @@ func (s *server) handleComponents(w http.ResponseWriter, r *http.Request) {
 			}
 			res.Engine = string(k)
 			res.Components = toDiagComponents(emu.ComponentStatuses(s.root.EngineComponents(string(k))))
-			res.PlayStore = components.NextPlayStoreState(s.root)
-			store := playStoreComponent(res.PlayStore)
-			store.ID = root.NextPlayStoreID
-			res.Components = append(res.Components, store)
+			res.PlayStore = components.BuiltInPlayStore(s.root)
 		}
 	}
 	writeJSON(w, http.StatusOK, res)
@@ -735,7 +732,7 @@ func (s *server) handleComponentsFetch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	v, err := s.startRootJob(kindComponents, func(ctx context.Context, j *job, _ backend) (any, error) {
-		return s.jobDiag(j).Fetch(ctx, true, body.PlayStore, engineNext, source, body.LicenseSHA256, func(p DiagProgress) { s.setDiagProgress(j, p) })
+		return s.jobDiag(j).Fetch(ctx, true, body.PlayStore && !engineNext, engineNext, source, body.LicenseSHA256, func(p DiagProgress) { s.setDiagProgress(j, p) })
 	})
 	s.respondJob(w)(v, err)
 }

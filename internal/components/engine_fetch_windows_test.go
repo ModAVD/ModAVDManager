@@ -90,7 +90,7 @@ func TestFetchEngineNextIsOptIn(t *testing.T) {
 	if !exists(filepath.Join(r.SDK(), "system-images", "test", "x86_64", "system.img")) {
 		t.Fatal("--engine next did not install the new engine's image")
 	}
-	if !out.said("新引擎的 adb、Android 37.0 系统镜像") {
+	if !out.said("新引擎的 adb、Android 37.0 Google Play 系统镜像") {
 		t.Errorf("the new engine's run was not named: %v", out.infos)
 	}
 }

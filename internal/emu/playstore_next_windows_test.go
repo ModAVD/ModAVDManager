@@ -41,9 +41,40 @@ func nextStoreFixture(t *testing.T, m *Manager) {
 	nextPlayStoreComponent = func() root.SDKComponent { return c }
 }
 
+func setLegacyImage(t *testing.T, m *Manager, i int) {
+	t.Helper()
+	in, err := m.instance(i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Config.Set("image.sysdir.1", `system-images\android-37.0\google_apis\x86_64\`)
+	in.Config.Set("PlayStore.enabled", "no")
+	in.Config.Set("tag.display", "Google APIs")
+	in.Config.Set("tag.id", "google_apis")
+	if err := avd.WriteIni(avd.ConfigPath(m.Root, i), in.Config); err != nil {
+		t.Fatal(err)
+	}
+}
+func legacyNextInstance(t *testing.T, m *Manager) int {
+	t.Helper()
+	i := nextInstance(t, m)
+	setLegacyImage(t, m, i)
+	return i
+}
+
+// Keep exercising the retired transplant implementation below its public
+// guard until the separate cleanup of the 0.51.x code.
+func legacyStoreAction(m *Manager, ctx context.Context, i int, action string) (*PlayStoreResult, error) {
+	in, err := m.instance(i)
+	if err != nil {
+		return nil, err
+	}
+	return m.playStoreChecked(ctx, in, action)
+}
+
 func TestNextPlayStoreLegacy(t *testing.T) {
 	m, _ := opsTestManager(t)
-	i := nextInstance(t, m)
+	i := legacyNextInstance(t, m)
 	if err := m.setPlayStoreWanted(i, true); err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +84,7 @@ func TestNextPlayStoreLegacy(t *testing.T) {
 	nextStoreFixture(t, m)
 	ps := playStoreHooks{results: map[string][]string{"install": {playStoreInstalled}, "status": {playStoreInstalled}}}
 	ps.install(t)
-	if _, err := m.PlayStore(context.Background(), i, "install"); err != nil {
+	if _, err := legacyStoreAction(m, context.Background(), i, "install"); err != nil {
 		t.Fatal(err)
 	}
 	if installed, partial := playStoreRecorded(t, m, i); !installed || partial {
@@ -63,7 +94,7 @@ func TestNextPlayStoreLegacy(t *testing.T) {
 
 func TestNextPlayStoreLifecycle(t *testing.T) {
 	m, _ := opsTestManager(t)
-	i := nextInstance(t, m)
+	i := legacyNextInstance(t, m)
 	in, err := m.instance(i)
 	if err != nil {
 		t.Fatal(err)
@@ -86,18 +117,18 @@ func TestNextPlayStoreLifecycle(t *testing.T) {
 		checkArgs(true)
 		return start(m, ctx, i, o)
 	}
-	if err := m.PlayStoreCheck(i, "install"); errs.DetailsOf(err)[errs.Reason] != PlayStoreReasonFiles {
+	if err := m.playStoreReady(engine.Next); errs.DetailsOf(err)[errs.Reason] != PlayStoreReasonFiles {
 		t.Fatalf("missing: %v", err)
 	}
 	nextStoreFixture(t, m)
-	if err := m.PlayStoreCheck(i, "install"); err != nil {
+	if err := m.playStoreReady(engine.Next); err != nil {
 		t.Fatal(err)
 	}
 	checkArgs(false)
 	if len(ps.calls) != 0 {
 		t.Fatal(ps.calls)
 	}
-	res, err := m.PlayStore(ctx, i, "install")
+	res, err := legacyStoreAction(m, ctx, i, "install")
 	if err != nil || !res.Installed || !res.Restarted || !res.Stopped || !playStoreInfo(t, m, i) {
 		t.Fatalf("install: %+v %v", res, err)
 	}
@@ -108,7 +139,7 @@ func TestNextPlayStoreLifecycle(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(m.playStoreDir(engine.Next), "com.google.android.gmssystem.prodvic.apex"), []byte("corrupt"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.PlayStoreCheck(i, "install"); errs.DetailsOf(err)[errs.Reason] != PlayStoreReasonFiles {
+	if err := m.playStoreReady(engine.Next); errs.DetailsOf(err)[errs.Reason] != PlayStoreReasonFiles {
 		t.Fatalf("damaged: %v", err)
 	}
 	ps.running = true
@@ -117,7 +148,7 @@ func TestNextPlayStoreLifecycle(t *testing.T) {
 		t.Fatalf("gsfid: %+v %v", id, err)
 	}
 	ps.calls = nil
-	res, err = m.PlayStore(ctx, i, "uninstall")
+	res, err = legacyStoreAction(m, ctx, i, "uninstall")
 	if err != nil || res.State != playStoreAbsent || !res.Restarted || res.Stopped || m.playStoreWanted(i) {
 		t.Fatalf("uninstall: %+v %v", res, err)
 	}
@@ -140,11 +171,11 @@ func TestNextPlayStoreRollback(t *testing.T) {
 	} {
 		t.Run(tc.result, func(t *testing.T) {
 			m, _ := opsTestManager(t)
-			i := nextInstance(t, m)
+			i := legacyNextInstance(t, m)
 			nextStoreFixture(t, m)
 			ps := playStoreHooks{running: tc.running, results: map[string][]string{"install": {tc.result}, "status": {tc.status}}}
 			ps.install(t)
-			res, err := m.PlayStore(context.Background(), i, "install")
+			res, err := legacyStoreAction(m, context.Background(), i, "install")
 			if err == nil || res.Stopped == tc.running || strings.Contains(err.Error(), "bridge") {
 				t.Fatalf("%+v %v", res, err)
 			}
@@ -163,7 +194,7 @@ func TestNextPlayStoreRollback(t *testing.T) {
 
 func TestNextPlayStoreUninstallInterrupted(t *testing.T) {
 	m, _ := opsTestManager(t)
-	i := nextInstance(t, m)
+	i := legacyNextInstance(t, m)
 	marker := nextWritableMarker(avd.Dir(m.Root, i))
 	if err := os.WriteFile(marker, nil, 0o644); err != nil {
 		t.Fatal(err)
@@ -177,12 +208,12 @@ func TestNextPlayStoreUninstallInterrupted(t *testing.T) {
 	}}
 	ps.install(t)
 	ctx := context.Background()
-	res, err := m.PlayStore(ctx, i, "uninstall")
+	res, err := legacyStoreAction(m, ctx, i, "uninstall")
 	if errs.CodeOf(err) != errs.NotReady || errs.DetailsOf(err)[errs.Reason] == PlayStoreReasonNoBridge ||
 		!res.Stopped || !regularFile(marker) || !m.playStoreWanted(i) {
 		t.Fatalf("interrupted: %+v %v", res, err)
 	}
-	res, err = m.PlayStore(ctx, i, "uninstall")
+	res, err = legacyStoreAction(m, ctx, i, "uninstall")
 	if err != nil || !res.Stopped || regularFile(marker) || m.playStoreWanted(i) {
 		t.Fatalf("retry: %+v %v", res, err)
 	}
@@ -191,7 +222,7 @@ func TestNextPlayStoreUninstallInterrupted(t *testing.T) {
 func TestNextPlayStorePush(t *testing.T) {
 	r, _ := portPlanRoot(t)
 	m := New(r, nil)
-	i := nextInstance(t, m)
+	i := legacyNextInstance(t, m)
 	nextStoreFixture(t, m)
 	var pushes []string
 	m.ADB.Exec = func(ctx context.Context, args []string, out, stderr io.Writer) int {
@@ -218,5 +249,41 @@ func TestNextPlayStorePush(t *testing.T) {
 	run, err := m.runPlayStoreScript(context.Background(), i, engine.Next, "install")
 	if err != nil || run.Result != playStoreInstalled || !slices.Equal(pushes, []string{guest.PlayStoreNext, "files.txt", "Phonesky.apk", "com.google.android.gmssystem.prodvic.apex", "GoogleServicesFramework.apk", "play_store_fsi_cert.der"}) {
 		t.Fatalf("%+v %v pushes=%v", run, err, pushes)
+	}
+}
+
+func TestNextPlayStoreBuiltIn(t *testing.T) {
+	m, _ := opsTestManager(t)
+	i := nextInstance(t, m)
+	in, err := m.instance(i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := m.instanceInfo(t.Context(), in, nil, nil)
+	if !info.PlayStore || info.PlayStorePartial || info.EngineCaps.PlayStore || info.LegacyNextImage {
+		t.Fatal("native store capability")
+	}
+	res, err := m.PlayStore(t.Context(), i, "status")
+	if err != nil || res.State != "built-in" || !res.Installed {
+		t.Fatal(res, err)
+	}
+	for _, action := range []string{"install", "uninstall"} {
+		if _, err := m.PlayStore(t.Context(), i, action); errs.CodeOf(err) != errs.Unsupported || errs.DetailsOf(err)[errs.Reason] != PlayStoreReasonUnsupported {
+			t.Fatal(action, err)
+		}
+	}
+	setLegacyImage(t, m, i)
+	in, err = m.instance(i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info = m.instanceInfo(t.Context(), in, nil, nil)
+	if info.PlayStore || info.EngineCaps.PlayStore || info.EngineCaps.Boot || info.EngineCaps.Resume || !info.LegacyNextImage {
+		t.Fatal("legacy store capability")
+	}
+	for _, action := range []string{"install", "uninstall"} {
+		if _, err := m.PlayStore(t.Context(), i, action); errs.CodeOf(err) != errs.Unsupported {
+			t.Fatal(action, err)
+		}
 	}
 }

@@ -85,7 +85,7 @@ const PlayStoreUncertifiedURL = "https://www.google.com/android/uncertified/"
 const (
 	PlayStoreReasonFiles       = "playstore_files_missing" // errs.NotReady: the root lacks the engine's files (or they are damaged)
 	PlayStoreReasonNoBridge    = "no_bridge"               // errs.NotReady: the instance does not boot with a writable system
-	PlayStoreReasonUnsupported = "unsupported_guest"       // errs.Unsupported: an arm64 guest
+	PlayStoreReasonUnsupported = "unsupported_guest"       // errs.Unsupported: unsupported guest or built-in Store
 	PlayStoreReasonNoGSFID     = "no_gsf_id"               // errs.NotReady: GSF has no ID yet (gsfid; it registers once online)
 )
 
@@ -243,6 +243,12 @@ func (m *Manager) playStoreCheck(i int, action string) (*avd.Instance, error) {
 		return nil, err
 	}
 	in.Engine = spec.Kind
+	if in.LegacyNext() && action != "gsfid" {
+		return nil, requireBootableEngine(in)
+	}
+	if in.Engine == engine.Next && (action == "install" || action == "uninstall") {
+		return nil, errs.WithDetail(errs.New(errs.Unsupported, "这个实例的系统镜像自带 Google Play 商店，不支持安装或移除"), errs.Reason, PlayStoreReasonUnsupported)
+	}
 	if err := requireEngineFeature(spec, spec.Features.PlayStore, "Google Play 商店"); err != nil {
 		return nil, err
 	}
@@ -439,6 +445,14 @@ func (m *Manager) PlayStore(ctx context.Context, i int, action string) (*PlaySto
 	if err != nil {
 		return nil, err
 	}
+	if in.NextPlay() && action == "status" {
+		return &PlayStoreResult{Index: i, Action: action, State: "built-in", Installed: true, Files: []string{}, Warnings: []string{}}, nil
+	}
+	return m.playStoreChecked(ctx, in, action)
+}
+
+func (m *Manager) playStoreChecked(ctx context.Context, in *avd.Instance, action string) (*PlayStoreResult, error) {
+	i := in.Index
 	lock, err := m.lockBridgeOperation(i)
 	if err != nil {
 		return nil, err
