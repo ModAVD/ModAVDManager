@@ -223,6 +223,12 @@ func TestLiveIdentityHoldsReadsInOrder(t *testing.T) {
 		"host-serial:emulator-20010:features",
 		"host:transport:emulator-20010",
 		"emulator-20010 shell,v2,raw:su 0 dmesg || dmesg",
+		"host-serial:emulator-20010:features",
+		"host:transport:emulator-20010",
+		"emulator-20010 shell,v2,raw:dumpsys dropbox",
+		"host-serial:emulator-20010:features",
+		"host:transport:emulator-20010",
+		"emulator-20010 shell,v2,raw:date '+%Y-%m-%d %H:%M:%S'",
 	}
 	if !slices.Equal(reqs, want) {
 		t.Errorf("live requests changed:\ngot  %q\nwant %q", reqs, want)

@@ -71,6 +71,26 @@ func TestHumanCollectInfoMatchesScript(t *testing.T) {
 	}
 }
 
+// collect-info --bugreport reaches CollectOptions; without it the bug report is not taken.
+func TestCollectInfoBugReportFlag(t *testing.T) {
+	for _, tc := range []struct {
+		flags []string
+		want  bool
+	}{
+		{nil, false},
+		{[]string{"--bugreport"}, true},
+		{[]string{"--bugreport=false"}, false},
+	} {
+		inv, err := parseArgs(append([]string{"collect-info"}, tc.flags...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := inv.boolOpt("bugreport"); got != tc.want {
+			t.Errorf("%v: bugreport = %v, want %v", tc.flags, got, tc.want)
+		}
+	}
+}
+
 func TestCollectInstanceFlags(t *testing.T) {
 	for _, tc := range []struct {
 		flags   []string

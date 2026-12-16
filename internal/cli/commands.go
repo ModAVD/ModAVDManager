@@ -154,6 +154,8 @@ var (
 	optStageDir      = flagSpec{"stage-dir", kindString, "目录", "暂存目录的父目录（默认 %TEMP%）"}
 	optKeepStage     = flagSpec{"keep-stage", kindBool, "", "保留暂存目录"}
 	optNoExplorer    = flagSpec{"no-explorer", kindBool, "", "不打开资源管理器"}
+	optBugReport     = flagSpec{"bugreport", kindBool, "",
+		"再附一份完整的系统报告：对每台运行中的实例跑 bugreport。很慢（每台最多 5 分钟）、文件大（几十 MB）、不需要 root"}
 )
 
 // fetchFlags are the options only components fetch takes.
@@ -350,12 +352,14 @@ func init() {
 			run: runReportConfig, human: humanReportConfig,
 		},
 		{
-			name: "collect-info", args: "[--instance N]… [--out-dir 目录] [--stage-dir 目录] [--keep-stage] [--no-explorer]",
+			name: "collect-info", args: "[--instance N]… [--out-dir 目录] [--stage-dir 目录] [--keep-stage] [--no-explorer] [--bugreport]",
 			summary: "收集问题信息，打成 zip",
 			details: "打成「ModAVD-问题信息-<时间>.zip」，默认放桌面，再打开资源管理器选中它（--no-explorer 不打开）。" +
 				"--stage-dir 是暂存目录的父目录（默认 %TEMP%），--keep-stage 保留暂存目录。每一节单独收，出错写进 summary.txt 接着收下一节。" +
+				"运行中的实例还会带上系统记录的应用崩溃和无响应（dropbox，普通 shell 权限，不需要 root）。" +
+				"--bugreport 再让每台运行中的实例生成一份完整系统报告（很慢，每台最多 5 分钟；文件几十 MB；不需要 root）。" +
 				"只读：不收磁盘镜像，不收 AUTO-MAS 的配置和账号数据，不起 adb server、不碰 5037。目前只支持 Windows。",
-			flags: []flagSpec{optOutDir, optStageDir, optKeepStage, optNoExplorer, optInstance}, final: true,
+			flags: []flagSpec{optOutDir, optStageDir, optKeepStage, optNoExplorer, optInstance, optBugReport}, final: true,
 			run: runCollectInfo, human: humanCollectInfo,
 		},
 		{
@@ -1432,7 +1436,8 @@ func runCollectInfo(c *cmdCtx) (any, error) {
 	return report.Collect(c.ctx, r, report.CollectOptions{
 		Instances: indices, OutDir: c.inv.strOpt("out-dir"), StageDir: c.inv.strOpt("stage-dir"),
 		KeepStage: c.inv.boolOpt("keep-stage"), NoExplorer: c.inv.boolOpt("no-explorer"),
-		Progress: func(msg string) { c.log.Infof("%s", msg) },
+		BugReport: c.inv.boolOpt("bugreport"),
+		Progress:  func(msg string) { c.log.Infof("%s", msg) },
 	})
 }
 

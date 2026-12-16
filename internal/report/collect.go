@@ -65,6 +65,9 @@ type CollectOptions struct {
 	KeepStage  bool   // keep the stage directory
 	NoExplorer bool   // do not open Explorer on the zip (tests, automation)
 	Instances  []int  // nil collects every instance; an empty list collects only shared information
+	// BugReport also takes a full system bug report of every running instance (adb bugreport: slow, tens of MB,
+	// no root needed). Off by default.
+	BugReport bool
 	// Progress gets the lines the script prints while it works ("正在收集：…").
 	Progress func(msg string)
 	Host     Host // nil: this computer
@@ -2496,6 +2499,12 @@ func (c *collector) live() error {
 				c.L("  app-proxy 出错：" + errText(err))
 			}
 		}
+		// The system's own crash and ANR records, readable as the ordinary shell user (no root), and optionally
+		// the full bug report.
+		c.dropbox(t.name, serial, liveDir)
+		if c.opt.BugReport {
+			c.bugReport(t.name, serial, liveDir)
+		}
 	}
 	return nil
 }
@@ -2529,10 +2538,26 @@ func (c *collector) liveGate(name string) error {
 // liveAdb is the only way live collection reads a device: it passes the identity gate first, so no entry can
 // read without it. errLiveStopped means the gate stopped the read; adb errors are inside the result, as before.
 func (c *collector) liveAdb(name, serial string, timeout time.Duration, w io.Writer, kind string, args ...string) (adbResult, error) {
+	return c.liveAdbCtx(c.ctx, name, serial, timeout, w, kind, args...)
+}
+
+// liveAdbCtx is liveAdb with a context of its own (a step's overall deadline), still behind the identity gate.
+func (c *collector) liveAdbCtx(ctx context.Context, name, serial string, timeout time.Duration, w io.Writer, kind string, args ...string) (adbResult, error) {
 	if err := c.liveGate(name); err != nil {
 		return adbResult{}, err
 	}
-	return adbLive(c.ctx, c.adbPort, serial, timeout, w, kind, args...), nil
+	if ctx == nil {
+		ctx = c.ctx
+	}
+	return adbLive(ctx, c.adbPort, serial, timeout, w, kind, args...), nil
+}
+
+// now is the collector's clock: the test's fake one when set, the real one otherwise.
+func (c *collector) now() time.Time {
+	if c.opt.now != nil {
+		return c.opt.now()
+	}
+	return time.Now()
 }
 
 // permitOutlived explains why the permit behind instance name no longer names the qemu it was issued to: that

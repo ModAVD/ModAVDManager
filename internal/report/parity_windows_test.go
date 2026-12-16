@@ -456,7 +456,8 @@ var kernelLogLine = regexp.MustCompile(`^\S+：关机前的内核日志`)
 
 // goOnlyLine: a summary line modavd writes in a section the script has, with nothing in the script's output for it.
 func goOnlyLine(line string) bool {
-	return strings.HasPrefix(line, "  "+goOnlyLiveTag+"：") || kernelLogLine.MatchString(line)
+	return strings.HasPrefix(line, "  "+goOnlyLiveTag+"：") || kernelLogLine.MatchString(line) ||
+		strings.HasPrefix(line, "  dropbox：") || strings.HasPrefix(line, "  bugreport：")
 }
 
 // withoutGoOnly drops goOnlySections from summary lines: each with the empty line before its header and its lines.
@@ -482,7 +483,8 @@ func goOnlyEntry(name string) bool {
 		}
 	}
 	return strings.HasPrefix(name, "adb/") || strings.HasPrefix(name, "fps/") ||
-		strings.HasPrefix(name, "live/") && strings.HasSuffix(name, "-"+goOnlyLiveTag+".txt")
+		strings.HasPrefix(name, "live/") && (strings.HasSuffix(name, "-"+goOnlyLiveTag+".txt") ||
+			strings.HasSuffix(name, "-dropbox.txt") || strings.HasSuffix(name, "-bugreport.zip"))
 }
 
 func TestReportConfigMatchesScript(t *testing.T) {
