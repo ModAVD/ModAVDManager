@@ -419,6 +419,7 @@
   "实例 %d 下载盘: 守护已起（pid %s），名单里的游戏都没装": "Instance %d download disk: daemon started (pid %s), none of the games on the list are installed",
   "实例 %d 下载盘: 守护已起（pid %s）；%s": "Instance %d download disk: daemon started (pid %s); %s",
   "实例 %d 下载盘: 已按 %s 关闭%s": "Instance %d download disk: turned off by %s%s",
+  "实例 %d 下载盘: 按 %s 关闭没做完%s": "Instance %d download disk: turning it off by %s did not finish%s",
   "实例 %d 下载盘没起来: %s": "Instance %d download disk did not start: %s",
   "实例 %d 不起重复采集: %v": "Instance %d: not starting a duplicate collector: %v",
   "实例 %d 从客体拉到%s原版（sha256 %s），本机生成补丁版": "Instance %d: pulled the original %s (sha256 %s) from the guest, generating the patched version locally",

@@ -58,25 +58,36 @@ func downloadDiskReleaseCommand() string {
 // boot is reported as done and a script starts the game. It has to come after the guest library fixes: their
 // framework restart remounts the shared storage and takes everything mounted on it along. settings: off by
 // download_disk.
-func (m *Manager) setupDownloadDisk(ctx context.Context, i int, settings instsettings.Settings) {
+//
+// Only a canceled boot is an error: what the script cannot do is a warning (the game then downloads into its plain
+// folder), but a cancel has to end the start instead of letting it report the instance ready.
+func (m *Manager) setupDownloadDisk(ctx context.Context, i int, settings instsettings.Settings) error {
+	if err := ctxErr(ctx); err != nil {
+		return err
+	}
 	in, err := avd.Get(m.Root, i)
 	if err != nil {
-		return
+		return nil
 	}
 	if m.skipDiskStep(in, func(d engine.DiskOps) bool { return d.DownloadDisk }, "下载盘") {
-		return
+		return nil
 	}
 	if !root.CurrentPlatform().Windows() {
-		return
+		return nil
 	}
 	remote, ok := m.pushGuestScript(ctx, i, guest.DownloadDisk)
 	if !ok {
-		return
+		return ctxErr(ctx)
 	}
 	if !settings.DownloadDisk {
 		res := m.shell(ctx, i, "su 0 sh "+remote+" off", downloadDiskTimeout)
-		m.Log.Infof("实例 %d 下载盘: 已按 %s 关闭%s", i, settings.Origin(instsettings.KeyDownloadDisk), downloadDiskNotes(res.Out))
-		return
+		notes := downloadDiskNotes(res.Out)
+		if res.Code != 0 {
+			m.Log.Warnf("实例 %d 下载盘: 按 %s 关闭没做完%s", i, settings.Origin(instsettings.KeyDownloadDisk), notes)
+		} else {
+			m.Log.Infof("实例 %d 下载盘: 已按 %s 关闭%s", i, settings.Origin(instsettings.KeyDownloadDisk), notes)
+		}
+		return ctxErr(ctx)
 	}
 	started, status := cutStatus(m.shell(ctx, i, withStatus("su 0 sh "+remote+" daemon", remote), downloadDiskTimeout).Out)
 	if warn, msg := downloadDiskReport(i, started, status); warn {
@@ -84,6 +95,7 @@ func (m *Manager) setupDownloadDisk(ctx context.Context, i int, settings instset
 	} else {
 		m.Log.Infof("%s", msg)
 	}
+	return ctxErr(ctx)
 }
 
 // downloadDiskReport judges `modavd-dldisk.sh daemon` + `status`: running when a watcher pid is listed. The message

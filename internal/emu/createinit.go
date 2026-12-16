@@ -94,6 +94,12 @@ func (m *Manager) creationRecorded(i int) string {
 	return ""
 }
 
+// createBoot: this boot belongs to a create that is setting the instance up. Create shuts the instance down
+// when its setup is done, so after-boot work that only pays off while it keeps running is left out.
+func (m *Manager) createBoot(i int) bool {
+	return m.Root != nil && m.creationRecorded(i) == creationCreating
+}
+
 func (m *Manager) setCreation(i int, state, message, logFile string) error {
 	return m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
 		for _, k := range []string{"creationState", "creationError", "creationLog"} {

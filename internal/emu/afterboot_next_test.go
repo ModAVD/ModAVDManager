@@ -164,25 +164,30 @@ func TestAfterBootNextAutoTrimSkipsFirstSetupAndCreate(t *testing.T) {
 // setup, also on a first boot whose automatic trim is skipped, but only on a rooted boot
 // that completed: without root (KernelSU off) the script's `su 0` cannot run, and a boot
 // that asks for a KernelSU restart tunes after the restart. download_disk = false still
-// runs the script, with `off`, to remove the disks of an earlier boot.
+// runs the script, with `off`, to remove the disks of an earlier boot. A create's boot
+// does neither: the instance is shut down right after its setup.
 func TestAfterBootNextDownloadDisk(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		noRoot  bool
-		restart bool
-		enabled bool
-		daemon  int
-		off     int
+		name     string
+		noRoot   bool
+		restart  bool
+		enabled  bool
+		creating bool
+		daemon   int
+		off      int
 	}{
-		{"rooted", false, false, true, 1, 0},
-		{"no root", true, false, true, 0, 0},
-		{"KernelSU restart", false, true, true, 0, 0},
-		{"turned off", false, false, false, 0, 1},
+		{"rooted", false, false, true, false, 1, 0},
+		{"no root", true, false, true, false, 0, 0},
+		{"KernelSU restart", false, true, true, false, 0, 0},
+		{"turned off", false, false, false, false, 0, 1},
+		{"create's boot", false, false, true, true, 0, 0},
+		{"create's boot, turned off", false, false, false, true, 0, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, _ := portPlanRoot(t)
 			m := New(r, nil)
 			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+			i := inst.Index
 			fastDebloatWait(t)
 			f := &nextBootFake{ksuRestart: tc.restart}
 			m.ADB.Exec = f.exec
@@ -191,6 +196,11 @@ func TestAfterBootNextDownloadDisk(t *testing.T) {
 			s.DownloadDisk = tc.enabled
 			if tc.noRoot {
 				s.NextKernelSU = "off"
+			}
+			if tc.creating {
+				if err := m.setCreation(i, creationCreating, "", ""); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if _, err := m.afterBoot(t.Context(), inst, s, setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
 				t.Fatal(err)
@@ -207,6 +217,55 @@ func TestAfterBootNextDownloadDisk(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A cancel during the download disk step ends the start: the step is optional, but its cancellation is the
+// caller's, and the boot must not go on as if it were complete.
+func TestAfterBootNextDownloadDiskCancel(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	fastDebloatWait(t)
+	f := &nextBootFake{}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	m.ADB.Exec = func(c context.Context, args []string, stdout, stderr io.Writer) int {
+		if strings.Contains(strings.Join(args, " "), "modavd-dldisk.sh daemon") {
+			cancel()
+		}
+		return f.exec(c, args, stdout, stderr)
+	}
+	fakeNextQemu(t)
+	if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{}); errs.CodeOf(err) != errs.Canceled {
+		t.Fatalf("cancel in the download disk step: err = %v, want Canceled", err)
+	}
+}
+
+// A download disk the script could not turn off (exit 1: an unreadable image, a kept disk) is a warning.
+func TestAfterBootNextDownloadDiskOffFailure(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	var warns []string
+	m := New(r, logx.New(func(level logx.Level, msg string) {
+		if level == logx.Warn {
+			warns = append(warns, msg)
+		}
+	}))
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	fastDebloatWait(t)
+	f := &nextBootFake{fail: []string{"modavd-dldisk.sh off"}}
+	m.ADB.Exec = f.exec
+	fakeNextQemu(t)
+	s := instsettings.Defaults()
+	s.DownloadDisk = false
+	if _, err := m.afterBoot(t.Context(), inst, s, setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range warns {
+		if strings.Contains(w, "关闭没做完") {
+			return
+		}
+	}
+	t.Errorf("no warning that the download disk was not turned off: %q", warns)
 }
 
 // linkerBootFake answers the linker64 alias step's guest commands through adb.Client.Exec: a synthetic API 37
