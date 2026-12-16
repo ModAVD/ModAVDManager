@@ -175,6 +175,9 @@ func (m *Manager) DiskReclaim(ctx context.Context, i int, opt DiskReclaimOptions
 	// owned: the qemu this call answers for, the one found running or the one its own
 	// start launched. A stop only ever ends that process (StopOptions.expect).
 	var owned host.Process
+	// launcher: the emulator.exe this call's start ran, named only until qemu registers.
+	// A cancel can come between the two, and the launcher is then all this call owns.
+	var launcher host.Process
 	// noRoot: this boot has no root, so the trim (su) cannot run; only the compact is done.
 	noRoot := false
 	if running {
@@ -252,11 +255,32 @@ func (m *Manager) DiskReclaim(ctx context.Context, i int, opt DiskReclaimOptions
 	}
 	// fail ends a failed run: an instance that was off is shut down again (best
 	// effort, even after a cancel); what stands in the way is a warning and the
-	// error stays the one that failed. Without a qemu this call launched (a start
-	// canceled while another task's boot held the start lock) there is nothing to
-	// stop: a stop would wait for that boot and then shut it down.
+	// error stays the one that failed. A start canceled before qemu registered
+	// left only its launcher: the qemu that launcher starts is waited for and
+	// stopped by its identity (never whatever runs as the instance now), or the
+	// launcher tree is ended. Without either (a start canceled while another
+	// task's boot held the start lock) there is nothing to stop: a stop would
+	// wait for that boot and then shut it down.
 	fail := func(err error) (*DiskReclaimResult, error) {
-		if running || !ours || owned.PID == 0 || res.Stopped || errs.CodeOf(err) == errs.Busy || installerXNeedsRecovery(err) {
+		if running || !ours || res.Stopped || errs.CodeOf(err) == errs.Busy || installerXNeedsRecovery(err) {
+			return res, err
+		}
+		if owned.PID == 0 {
+			if launcher.PID != 0 {
+				cleanup := context.WithoutCancel(ctx)
+				if serr := m.waitLauncherQemu(cleanup, startedBoot{index: i, launcher: launcher},
+					func(c context.Context, q host.Process) {
+						w, serr := reclaimStop(m, c, i, &q)
+						res.Warnings = append(res.Warnings, w...)
+						if serr != nil {
+							warn("实例 %d 原来是关着的，没做成后也没能关机：%s", i, errs.As(serr).Error())
+							return
+						}
+						res.Stopped = true
+					}); serr != nil {
+					warn("实例 %d 没做成后也没能结束启动器（pid %d）：%s", i, launcher.PID, errs.As(serr).Error())
+				}
+			}
 			return res, err
 		}
 		w, serr := reclaimStop(m, context.WithoutCancel(ctx), i, expect())
@@ -294,9 +318,11 @@ func (m *Manager) DiskReclaim(ctx context.Context, i int, opt DiskReclaimOptions
 		if err != nil {
 			ours = errs.CodeOf(err) != errs.Busy
 			if sr != nil {
-				// A start that failed after launching still names the qemu it made,
-				// so the cleanup below cannot end a later boot.
+				// A start that failed after launching still names the qemu (or,
+				// before it registers, the launcher) it made, so the cleanup below
+				// cannot end a later boot.
 				owned = sr.qemu
+				launcher = sr.launcher
 			}
 			return fail(err)
 		}

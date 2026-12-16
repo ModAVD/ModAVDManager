@@ -29,6 +29,8 @@ type reclaimHooks struct {
 	starts          []StartOptions
 	// startAdopts: Start finds the instance already running (another task's boot).
 	startAdopts bool
+	// launcher: what a failed start names as the emulator.exe it ran (qemu not yet registered).
+	launcher host.Process
 	// rooted answers the running boot's root probe.
 	rooted bool
 	// expects are what each stop was told to expect (nil for none).
@@ -67,7 +69,11 @@ func (h *reclaimHooks) install(t *testing.T) {
 		h.calls = append(h.calls, "start")
 		h.starts = append(h.starts, opt)
 		if h.startErr != nil {
-			return nil, h.startErr
+			if h.launcher.PID == 0 {
+				return nil, h.startErr
+			}
+			// A cancel after the launch: the launcher ran, qemu is not registered yet.
+			return &StartResult{Launched: true, launcher: h.launcher}, h.startErr
 		}
 		if h.startAdopts {
 			return &StartResult{}, nil
@@ -397,6 +403,71 @@ func TestDiskReclaimFailureStopsStoppedInstance(t *testing.T) {
 				t.Fatalf("steps: %s, want %s", got, c.want)
 			}
 		})
+	}
+}
+
+// A start canceled after its launcher ran but before qemu registered is still this
+// round's: the qemu that registers as that launcher's child is stopped, and only it.
+func TestDiskReclaimCancelAfterLauncherStopsChildQemu(t *testing.T) {
+	savedScan := qemuScan
+	t.Cleanup(func() { qemuScan = savedScan })
+	launcher := host.Process{PID: 30, Created: 300}
+	q := host.Process{PID: 31, Created: 301, PPID: 30}
+	scans := 0
+	qemuScan = func([]int) map[int]host.Process {
+		scans++
+		if scans < 3 {
+			return map[int]host.Process{}
+		}
+		return map[int]host.Process{3: q}
+	}
+	savedAlive := bootLauncherAlive
+	bootLauncherAlive = func(host.Process) bool { return true }
+	t.Cleanup(func() { bootLauncherAlive = savedAlive })
+	setTestVar(t, &startingQemuWait, time.Second)
+	setTestVar(t, &startingQemuPoll, time.Millisecond)
+
+	h := &reclaimHooks{marked: true, launcher: launcher, startErr: errs.Wrap(errs.Canceled, context.Canceled, "已取消")}
+	h.install(t)
+	m := New(managerTestRoot(t, 3), nil)
+	if _, err := m.DiskReclaim(t.Context(), 3, DiskReclaimOptions{}); errs.CodeOf(err) != errs.Canceled {
+		t.Fatalf("err = %v", err)
+	}
+	if len(h.expects) != 1 || h.expects[0] == nil || *h.expects[0] != q {
+		t.Fatalf("expects %+v", h.expects)
+	}
+	if got := h.trace(); got != "find preflight start stop" {
+		t.Fatalf("steps: %s", got)
+	}
+}
+
+// A qemu that is not the launcher's child is not this call's: after the wait the
+// launcher tree is ended instead, never the instance's current qemu.
+func TestDiskReclaimCancelAfterLauncherLeavesForeignQemu(t *testing.T) {
+	savedScan := qemuScan
+	t.Cleanup(func() { qemuScan = savedScan })
+	foreign := host.Process{PID: 41, Created: 401, PPID: 40}
+	qemuScan = func([]int) map[int]host.Process { return map[int]host.Process{3: foreign} }
+	launcher := host.Process{PID: 30, Created: 300}
+	savedAlive, savedKill := bootLauncherAlive, bootKillTree
+	bootLauncherAlive = func(host.Process) bool { return true }
+	var killed []host.Process
+	bootKillTree = func(p host.Process) error { killed = append(killed, p); return nil }
+	t.Cleanup(func() { bootLauncherAlive, bootKillTree = savedAlive, savedKill })
+	setTestVar(t, &startingQemuWait, 20*time.Millisecond)
+	setTestVar(t, &startingQemuPoll, time.Millisecond)
+
+	h := &reclaimHooks{marked: true, launcher: launcher, startErr: errs.Wrap(errs.Canceled, context.Canceled, "已取消")}
+	h.install(t)
+	m := New(managerTestRoot(t, 3), nil)
+	if _, err := m.DiskReclaim(t.Context(), 3, DiskReclaimOptions{}); errs.CodeOf(err) != errs.Canceled {
+		t.Fatalf("err = %v", err)
+	}
+	if len(h.expects) != 0 {
+		t.Fatalf("stopped the instance's qemu by index: %+v", h.expects)
+	}
+	if len(killed) != 1 || killed[0] != launcher {
+		t.Fatalf("killed %+v", killed)
 	}
 }
 
