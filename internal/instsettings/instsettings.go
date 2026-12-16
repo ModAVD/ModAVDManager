@@ -155,12 +155,12 @@ type Settings struct {
 	BakeLibPatches bool
 
 	origins    map[string]origin // by key; a key that is not there is auto
-	unreadable bool              // the file exists but could not be read: every value is the default
+	unreadable bool              // the file exists but could not be read or parsed as a whole: every value is the default
 }
 
-// Unreadable reports that the settings file exists but could not be read: every value is this version's
-// recommendation then, not what the person wrote. A caller about to act on an "off" (revoke something, restart an
-// instance) must not take that fallback for a choice.
+// Unreadable reports that the settings file exists but could not be read, or did not parse as a whole: every value
+// is this version's recommendation then, not what the person wrote. A caller about to act on an "off" (revoke
+// something, restart an instance) must not take that fallback for a choice.
 func (s Settings) Unreadable() bool { return s.unreadable }
 
 // Source is where a switch's value came from.
@@ -505,8 +505,8 @@ func Defaults() Settings {
 
 // Load reads dir's modavd.toml and the environment through getenv (os.Getenv outside tests): a switch's variable when
 // set, not auto and understood wins, then the file, then auto. warnings say what was not used and why, one line each:
-// a missing file is no warning, one that cannot be read counts as absent with a warning, and a variable whose value is
-// not understood is not used, with a warning.
+// a missing file is no warning, one that cannot be read or does not parse as a whole counts as absent with a warning
+// (and Unreadable), and a variable whose value is not understood is not used, with a warning.
 func Load(dir string, getenv func(string) string) (Settings, []string) {
 	var file map[string]fileValue
 	var warnings []string
@@ -515,6 +515,9 @@ func Load(dir string, getenv func(string) string) (Settings, []string) {
 	switch {
 	case err == nil:
 		file, warnings = parse(data)
+		// A document that does not parse as a whole gives no switch at all: like an unreadable file, the
+		// defaults are then not what the person chose.
+		unreadable = file == nil
 	case !errors.Is(err, fs.ErrNotExist):
 		warnings = append(warnings, fmt.Sprintf("%s 读不了，这次全按 auto: %v", FileName, err))
 		unreadable = true

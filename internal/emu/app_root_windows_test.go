@@ -248,7 +248,7 @@ func TestAppRootTakeoverKeepsPending(t *testing.T) {
 	fastDebloatWait(t)
 	in := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
 	i := in.Index
-	if err := m.writeInitMeta(i, true, "pixel", "", false, nil); err != nil {
+	if err := m.writeInitMeta(i, true, "pixel", "", false, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	m.recordNextDebloatVersion(i)
@@ -323,45 +323,63 @@ func TestAppRootRestartNeedsCompleteIdentity(t *testing.T) {
 	}
 }
 
-// A settings file that could not be read falls back to the defaults; that is
-// not the person turning app root off. A cold boot leaves an active grant
-// alone then (a readable "off" still revokes it: TestAppRootLifecycle).
+// A settings file that could not be read, or that does not parse as a whole,
+// falls back to the defaults; that is not the person turning app root off. A
+// cold boot leaves an active grant alone then (a readable "off" still revokes
+// it: TestAppRootLifecycle).
 func TestAppRootUnreadableSettingsDoNotRevoke(t *testing.T) {
-	r, _ := portPlanRoot(t)
-	m := New(r, nil)
-	noQemuProcesses(t)
-	fakeNextQemu(t)
-	fastDebloatWait(t)
-	in := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
-	i := in.Index
-	if err := m.writeInitMeta(i, true, "pixel", "", false, nil); err != nil {
-		t.Fatal(err)
-	}
-	m.recordNextDebloatVersion(i)
-	if err := markAppRoot(in, appRootActive); err != nil {
-		t.Fatal(err)
-	}
-	broken := t.TempDir()
-	if err := os.Mkdir(instsettings.Path(broken), 0o755); err != nil { // a folder by that name
-		t.Fatal(err)
-	}
-	settings, _ := instsettings.Load(broken, nil)
-	if !settings.Unreadable() {
-		t.Fatal("the unreadable settings were not marked")
-	}
-	f := &nextBootFake{}
-	m.ADB.Exec = func(ctx context.Context, args []string, out, stderr io.Writer) int {
-		if cmd := args[len(args)-1]; cmd == managerList || cmd == managerUninstall || cmd == clearAppGrants {
-			t.Errorf("the fallback to defaults revoked app root: %q", cmd)
-		}
-		return f.exec(ctx, args, out, stderr)
-	}
-	result, err := m.afterBoot(t.Context(), in, settings, setupLaunched, "", time.Time{}, "", "", &progressor{})
-	if err != nil || result.nextRestart {
-		t.Fatalf("unreadable settings asked for a restart: %+v, %v", result, err)
-	}
-	if state, _ := readAppRoot(in); state != appRootActive {
-		t.Fatalf("state = %q, want the grant kept", state)
+	for _, tc := range []struct {
+		name string
+		// breakIt makes the settings path unreadable, or readable but unparsable.
+		breakIt func(t *testing.T, dir string)
+	}{
+		{"unreadable file", func(t *testing.T, dir string) {
+			if err := os.Mkdir(instsettings.Path(dir), 0o755); err != nil { // a folder by that name
+				t.Fatal(err)
+			}
+		}},
+		{"syntax error", func(t *testing.T, dir string) {
+			if err := os.WriteFile(instsettings.Path(dir), []byte("[guest\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := portPlanRoot(t)
+			m := New(r, nil)
+			noQemuProcesses(t)
+			fakeNextQemu(t)
+			fastDebloatWait(t)
+			in := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+			i := in.Index
+			if err := m.writeInitMeta(i, true, "pixel", "", false, "", nil); err != nil {
+				t.Fatal(err)
+			}
+			m.recordNextDebloatVersion(i)
+			if err := markAppRoot(in, appRootActive); err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			tc.breakIt(t, dir)
+			settings, _ := instsettings.Load(dir, nil)
+			if !settings.Unreadable() {
+				t.Fatal("the unreadable settings were not marked")
+			}
+			f := &nextBootFake{}
+			m.ADB.Exec = func(ctx context.Context, args []string, out, stderr io.Writer) int {
+				if cmd := args[len(args)-1]; cmd == managerList || cmd == managerUninstall || cmd == clearAppGrants {
+					t.Errorf("the fallback to defaults revoked app root: %q", cmd)
+				}
+				return f.exec(ctx, args, out, stderr)
+			}
+			result, err := m.afterBoot(t.Context(), in, settings, setupLaunched, "", time.Time{}, "", "", &progressor{})
+			if err != nil || result.nextRestart {
+				t.Fatalf("unreadable settings asked for a restart: %+v, %v", result, err)
+			}
+			if state, _ := readAppRoot(in); state != appRootActive {
+				t.Fatalf("state = %q, want the grant kept", state)
+			}
+		})
 	}
 }
 

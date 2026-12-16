@@ -650,14 +650,20 @@ func TestUnreadableFile(t *testing.T) {
 	if !reflect.DeepEqual(s, Defaults()) || len(warns) != 1 || !strings.Contains(warns[0], "读不了，这次全按 auto") {
 		t.Fatalf("got %+v %q", s, warns)
 	}
-	// A missing file and a file with a syntax error are readable: they are no
-	// reason to distrust a switch's "auto".
+	// A missing file is readable: nothing was written, so "auto" is the person's own state.
 	if s, _ := Load(t.TempDir(), noEnv); s.Unreadable() {
 		t.Error("a missing file is reported as unreadable")
 	}
+	// A document that parses as a whole stays readable even when one line is left out: the other switches are used.
+	partial := t.TempDir()
+	write(t, partial, "[guest]\nno_such_switch = true\n")
+	if s, warns := Load(partial, noEnv); s.Unreadable() || len(warns) != 1 {
+		t.Errorf("a file with one unknown switch: unreadable = %v, %q", s.Unreadable(), warns)
+	}
+	// Readable but not parsing as a whole gives no switch at all: like an unreadable file, the defaults are not a choice.
 	broken := t.TempDir()
 	write(t, broken, "[guest\n")
-	if s, warns := Load(broken, noEnv); s.Unreadable() || len(warns) == 0 {
+	if s, warns := Load(broken, noEnv); !s.Unreadable() || len(warns) == 0 {
 		t.Errorf("a file with a syntax error: unreadable = %v, %q", s.Unreadable(), warns)
 	}
 }

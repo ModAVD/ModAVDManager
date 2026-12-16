@@ -97,7 +97,7 @@ func TestAfterBootNextNoProcessKeepsAppRoot(t *testing.T) {
 	noQemuProcesses(t)
 	fastDebloatWait(t)
 	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
-	if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, nil); err != nil {
+	if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	m.recordNextDebloatVersion(inst.Index)
