@@ -1,0 +1,103 @@
+package kernelsu
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestNextProfileKMI(t *testing.T) {
+	for _, r := range []string{"6.12.81-android16-6-gabc", "6.12.110-android16-7"} {
+		p, err := NextProfile(r)
+		if err != nil || p.KMI != "android16-6.12" || p.Version != "3.3.2" || len(p.Files) != 3 {
+			t.Fatal(p, err)
+		}
+		for j, f := range p.Files {
+			if f.Name != []string{"ksuinit", "kernelsu.ko", "ksud"}[j] || len(f.SHA256) != 64 || f.Size == 0 {
+				t.Fatal(f)
+			}
+		}
+	}
+	for _, r := range []string{"", "6.12.81-android160-6", "6.1.23-android14", "6.18.0-android17-1", "6.12.8-android15-6"} {
+		if _, err := NextProfile(r); err == nil {
+			t.Fatal(r)
+		}
+	}
+}
+
+func TestNextRamdisk(t *testing.T) {
+	dir := t.TempDir()
+	input := func(name string, b []byte) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, b, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	stock := func(init string) []byte {
+		return append(encodeLZ4LegacyLiteral(packNewcCPIO([]cpioEntry{{name: "init", data: []byte(init)}})), encodeLZ4LegacyLiteral(packNewcCPIO([]cpioEntry{{name: "vendor"}}))...)
+	}
+	base := input("ramdisk.img", stock("stock"))
+	p, _ := NextProfile("6.12.81-android16-6")
+	set := func(i int, data string) {
+		b := []byte(data)
+		input(p.Files[i].Name, b)
+		p.Files[i].Size = int64(len(b))
+		p.Files[i].SHA256 = fmt.Sprintf("%x", sha256.Sum256(b))
+	}
+	for j, f := range p.Files {
+		set(j, f.Name)
+	}
+	build := func() string {
+		path, err := NextRamdisk(filepath.Join(dir, "cache"), base, dir, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	path := build()
+	original, err := PatchRamdisk(stock("stock"), []byte("ksuinit"), []byte("kernelsu.ko"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || !bytes.HasPrefix(data, original) {
+		t.Fatal("existing streams changed", err)
+	}
+	extra, tail, err := splitFirstLZ4LegacyStream(data[len(original):])
+	if err != nil || len(tail) != 0 {
+		t.Fatal("bad extra stream", err)
+	}
+	files, err := parseNewcCPIO(extra)
+	if err != nil || len(files) != 1 || files[0].name != "ksu_config" || string(files[0].data) != "allow_shell=1" || files[0].mode != 0100644 {
+		t.Fatal(files, err)
+	}
+	before, _ := os.Stat(path)
+	if build() != path {
+		t.Fatal("not shared")
+	}
+	after, _ := os.Stat(path)
+	if !os.SameFile(before, after) {
+		t.Fatal("rewrote cached file")
+	}
+	seen := map[string]bool{path: true}
+	for j := -1; j < len(p.Files); j++ {
+		if j < 0 {
+			input("ramdisk.img", stock("different"))
+		} else {
+			set(j, "different")
+		}
+		changed := build()
+		if seen[changed] {
+			t.Fatal("stale key", j)
+		}
+		seen[changed] = true
+	}
+	input("ksud", []byte("corrupted"))
+	if _, err := NextRamdisk(dir, base, dir, p); err == nil {
+		t.Fatal("unverified daemon")
+	}
+}

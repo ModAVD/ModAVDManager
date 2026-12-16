@@ -161,17 +161,17 @@ async function load(entry, stubs, extra = {}) {
 const ENGINE_OK = { engine: 'next', components: [
   { id: 'platform-tools', name: '平台工具（adb）', installed: true },
   { id: 'emulator', name: 'Android 模拟器（emulator）', installed: true },
-  { id: 'system-image', name: '系统镜像 Android 37.0 Google APIs x86_64', installed: true },
+  { id: 'system-image', name: '系统镜像 Android 37.0 Google Play x86_64', installed: true },
 ] };
 const ENGINE_NO_IMAGE = { engine: 'next', components: [
   { id: 'platform-tools', name: '平台工具（adb）', installed: true },
   { id: 'emulator', name: 'Android 模拟器（emulator）', installed: true },
-  { id: 'system-image', name: '系统镜像 Android 37.0 Google APIs x86_64', installed: false },
+  { id: 'system-image', name: '系统镜像 Android 37.0 Google Play x86_64', installed: false },
 ] };
 const ENGINE_NO_ENGINE = { engine: 'next', components: [
   { id: 'platform-tools', name: '平台工具（adb）', installed: true },
   { id: 'emulator', name: 'Android 模拟器（emulator）', installed: false },
-  { id: 'system-image', name: '系统镜像 Android 37.0 Google APIs x86_64', installed: true },
+  { id: 'system-image', name: '系统镜像 Android 37.0 Google Play x86_64', installed: true },
 ] };
 
 async function createForm({ preview = false, engines, errors = [], report = ENGINE_OK, get, check } = {}) {
@@ -308,6 +308,18 @@ test('new engine without the API 37 image: no create is sent, the form offers th
   assert.equal(dl.hidden, false);
   await dl.dispatch('click');
   assert.deepEqual(plain(c.fetches), [{ engine: 'next' }]);
+});
+
+test('missing bundled KernelSU calls for the release package, with no download button', async () => {
+  const report = { engine: 'next', components: [...ENGINE_OK.components, { id: 'kernelsu-next', optional: true, installed: false }] };
+  const c = await createForm({ preview: true, engines: [NEXT], report });
+  await c.choose('next');
+  await c.submit();
+  await turns();
+  const note = all(c.dlg.form).find((x) => x.className === 'form-error');
+  assert.equal(c.posts.length, 0);
+  assert.match(note.textContent, /KernelSU.*解压/);
+  assert.equal(all(note).find((x) => x.tagName === 'BUTTON').hidden, true);
 });
 
 test('new engine itself missing or not ours: the form says to update the package and offers no download', async () => {
@@ -614,7 +626,15 @@ async function menu(inst, { preview = true, caps } = {}) {
   return { ...m, items, labels, named: (label) => items.find((x) => x.label === label) };
 }
 
-test('the new engine menu offers the store without the bridge and leaves out KernelSU, GLES, app proxy, disk and keymap items but keeps clone', async () => {
+test('the Play image menu does not offer a store transplant or the classic KernelSU installer', async () => {
+  const m = await menu({ engine: 'next', status: 'online', running: true, play_store: true },
+    { caps: { ...NEXT_CAPS, play_store: false } });
+  for (const label of ['补全 Google Play 商店…', '移除 Google Play 商店…', '启用 KernelSU（实验）…']) {
+    assert.equal(m.labels.includes(label), false, label);
+  }
+});
+
+test('the legacy new engine menu offers the store without the bridge and leaves out KernelSU, GLES, app proxy, disk and keymap items but keeps clone', async () => {
   const m = await menu({ status: 'offline', running: false, bridge: 'off' }, { caps: NEXT_CAPS });
   assert.equal(m.named('补全 Google Play 商店…').disabled, false);
   assert.equal(m.named('补全 Google Play 商店…').hint, '');
@@ -788,6 +808,16 @@ test('API 37 complete, API 34 missing: the new engine starts, the classic instan
   assert.deepEqual(c.posts, []);
   assert.deepEqual(c.opened, ['components']);
   assert.deepEqual(c.fetches, []);
+});
+
+test('a retired Android 17 instance cannot start even with a complete Play image', async () => {
+  const legacy = await card({ engine: 'next', legacy_next_image: true },
+    { caps: { ...BOOT_CAPS, boot: false, resume: false, play_store: false }, check: CHECK({}) });
+  assert.equal(legacy.c.primary.getAttribute('aria-disabled'), 'true');
+  assert.match(legacy.c.primary.title, /0\.51/);
+  legacy.c.primary.dispatch('click');
+  await turns();
+  assert.deepEqual(legacy.posts, []);
 });
 
 test('API 34 complete, API 37 missing: the classic instance starts, the new one gets the download', async () => {
@@ -978,12 +1008,12 @@ test('the image download keeps the license prompt and leaves the next store unch
   assert.equal('play_store' in post.body, false);
 });
 
-test('the next store download requests only the Android 17 table and its store', async () => {
+test('an older next store request uses only the Play system image', async () => {
   const d = await engineFetchDialog();
   d.mod.openComponentFetch({ engine: 'next', playStore: true });
   await agree(d);
   assert.equal(fetchPost(d).body.engine, 'next');
-  assert.equal(fetchPost(d).body.play_store, true);
+  assert.equal('play_store' in fetchPost(d).body, false);
 });
 
 test('the classic 补全组件 still sends no engine', async () => {
@@ -1059,7 +1089,7 @@ function IMG({ classic = false, next = false, engine = true, adb = true } = {}) 
   // the back end's own answer where Android 14 is not installed and the new engine is usable (internal/emu SystemImageInfo)
   const systemImage = usable && !classic ? { system_image: { choice: true, satisfied_by: next ? ['next'] : [], images: [
     { kind: 'classic', name: '系统镜像 Android 14 Google APIs x86_64', installed: false },
-    { kind: 'next', name: '系统镜像 Android 37.0 Google APIs x86_64', installed: next }] } } : {};
+    { kind: 'next', name: '系统镜像 Android 37.0 Google Play x86_64', installed: next }] } } : {};
   return {
     ready: met,
     items: [{ id: 'components', title: '组件', blocking: true, ok: met, reason: '' }],
@@ -1084,7 +1114,7 @@ test('images: either image meets the required system image where the new engine 
   assert.match(none[2].note, /Android 14.*1\.5 GB.*Android 17.*新引擎预览.*2 GB/);
   // Android 17 only: that image is the row, installed
   assert.equal(req(IMG({ next: true })), 'platform-tools:yes emulator:yes system-image:yes');
-  assert.equal(mod.requiredComponents(IMG({ next: true }))[2].name, '系统镜像 Android 17 Google APIs x86_64（新引擎预览）');
+  assert.equal(mod.requiredComponents(IMG({ next: true }))[2].name, '系统镜像 Android 17 Google Play x86_64（新引擎预览）');
   // Android 14 (with or without 17): the check's own rows, untouched
   for (const c of [IMG({ classic: true }), IMG({ classic: true, next: true })]) {
     assert.deepEqual(plain(mod.requiredComponents(c)), plain(c.components.filter((x) => !x.optional)));
@@ -1179,7 +1209,7 @@ test('补全组件 with neither image: Android 14 or Android 17, Android 14 to s
   assert.deepEqual(radios.map((r) => r.checked), [true, false]);
   const text = d.dialogs[0].options.body.textContent;
   assert.match(text, /Android 14（约 1\.5 GB）/);
-  assert.match(text, /Android 17（新引擎预览，约 2 GB）/);
+  assert.match(text, /Android 17 Google Play（新引擎预览，约 2.2 GB）/);
   await agree(d);
   const post = fetchPost(d);
   assert.equal('engine' in post.body, false, 'the default is the classic fetch, as before');

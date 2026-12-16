@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"modavd/internal/avd"
+	"modavd/internal/errs"
 	"modavd/internal/jsonord"
 	"modavd/internal/root"
 )
@@ -61,8 +62,8 @@ var (
 // orientation policy, finish a pending language/time zone and catch up the
 // preinstalled-app manifest (nextDebloatCatchUp). It never runs the
 // classic steps: no guest library patches, execution bridge, Play Store,
-// KernelSU, disk work or tuning.
-func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation, logPath string, prog *progressor) (afterBootResult, error) {
+// optional KernelSU manager, disk work or tuning.
+func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation, logPath string, prog *progressor, rooted bool) (afterBootResult, error) {
 	var r afterBootResult
 	i := inst.Index
 	p, _, err := afterBootFindQemu(m, i)
@@ -75,20 +76,38 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	if err := ctxErr(ctx); err != nil {
 		return r, err
 	}
-	// Every boot mounts the linker64 symbol-name alias again: the mount does not
-	// survive a reboot, so this is not part of the first-boot setup below.
+	if !rooted {
+		m.Log.Infof("实例 %d 没带 root 底座，跳过 linker64 别名、语言设置、原生桌面移除、内核日志调节和应用启动预读", i)
+	} else if inst.NextPlay() {
+		restart, err := m.ensureNextKernelSU(ctx, inst, mode, prog)
+		if err != nil {
+			if ctx.Err() != nil {
+				return r, ctxErr(ctx)
+			}
+			if errs.CodeOf(err) == errs.NotReady {
+				return r, err
+			}
+			return r, errs.Wrap(errs.LaunchFailed, err, "新引擎 KernelSU 初始化失败："+err.Error())
+		}
+		if restart {
+			r.nextRestart = true
+			return r, nil
+		}
+	}
+	// The Play module normally binds before zygote. A pending module
+	// update may still need the namespace mount.
 	// EnsureLinkerAlias logs a failure and the boot goes on without it. An
 	// unconfirmed mount is not proof that the alias is in effect: the result
 	// carries it to the start's own interception, which does not report the
 	// instance as ready (start.go).
-	linkerUnknown := m.EnsureLinkerAlias(ctx, inst) == linkerAliasUnknown
+	linkerUnknown := rooted && m.EnsureLinkerAlias(ctx, inst) == linkerAliasUnknown
 	r.LinkerAliasUnknown = linkerUnknown
 	if linkerUnknown {
 		m.Log.Warnf("ModAVD 实例 %d linker64 符号名补丁挂没挂上不确定，这次开机按未确认处理；再运行一次 start 会重新核对", i)
 	}
 	if m.initialized(i) {
-		m.afterBootNextChecks(ctx, inst, mode, orientation)
-		return m.afterBootNextHostIme(ctx, i, prog, r)
+		m.afterBootNextChecks(ctx, inst, mode, orientation, rooted)
+		return m.afterBootNextHostIme(ctx, i, prog, r, rooted)
 	}
 	prog.needReady()
 	prog.emit("first_boot", fmt.Sprintf("实例 %d：新引擎首次开机，关蓝牙", i), progressFirstBoot)
@@ -119,7 +138,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	// "pixel" and the next boot's ensure step tries again). An install that fails with the APK there is one.
 	launcher := "pixel"
 	if regularFile(m.Root.LauncherAPK()) {
-		launcher = m.installLauncherPackage(ctx, i, stockLauncherPackage(inst.Engine))
+		launcher = m.installLauncherPackage(ctx, i, stockLauncherPackage(inst.Engine), rooted)
 		if launcher != lightLauncherPackage {
 			failures = append(failures, "安装应用列表桌面失败（桌面仍是原生 Pixel）")
 		}
@@ -131,8 +150,10 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	if err := m.applyZoneOnce(i, mode); err != nil {
 		failures = append(failures, fmt.Sprintf("实例 %d 没能记下时区已设置，下次开机再设一次: %v", i, err))
 	}
-	if err := m.applyRegional(ctx, i, mode); err != nil {
-		failures = append(failures, fmt.Sprintf("实例 %d 语言设置未完成，下次继续: %v", i, err))
+	if rooted {
+		if err := m.applyRegional(ctx, i, mode); err != nil {
+			failures = append(failures, fmt.Sprintf("实例 %d 语言设置未完成，下次继续: %v", i, err))
+		}
 	}
 	if err := ctxErr(ctx); err != nil {
 		return r, err
@@ -154,7 +175,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	} else {
 		m.Log.Infof("ModAVD 实例 %d 初始化完成（新引擎，日志 %s）", i, logPath)
 	}
-	return m.afterBootNextHostIme(ctx, i, prog, r)
+	return m.afterBootNextHostIme(ctx, i, prog, r, rooted)
 }
 
 // nextKernelConsoleQuiet lowers the guest console log level to 3 once Android is up: the engine runs with
@@ -181,11 +202,13 @@ func (m *Manager) quietNextKernelConsole(ctx context.Context, i int) {
 // slow install can never use up a create's time budget before the first-boot
 // record is written. Its result describes the default keyboard only and never
 // decides whether initialization succeeded; a cancellation is still passed on.
-func (m *Manager) afterBootNextHostIme(ctx context.Context, i int, prog *progressor, r afterBootResult) (afterBootResult, error) {
+func (m *Manager) afterBootNextHostIme(ctx context.Context, i int, prog *progressor, r afterBootResult, rooted bool) (afterBootResult, error) {
 	if err := ctxErr(ctx); err != nil {
 		return r, err
 	}
-	m.quietNextKernelConsole(ctx, i)
+	if rooted {
+		m.quietNextKernelConsole(ctx, i)
+	}
 	r.HostIME = m.setupNextHostIme(ctx, i, prog)
 	prog.readyStep(readyStepTune)
 	return r, ctxErr(ctx)
@@ -197,9 +220,9 @@ func (m *Manager) afterBootNextHostIme(ctx context.Context, i int, prog *progres
 // zone are applied as on classic. The debloat catch-up (nextDebloatCatchUp)
 // runs only on a fresh boot. Even an interrupted setup can have a user app
 // in front when a later start takes over.
-func (m *Manager) afterBootNextChecks(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation string) {
+func (m *Manager) afterBootNextChecks(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation string, rooted bool) {
 	i := inst.Index
-	m.ensureNextLauncher(ctx, inst, mode)
+	m.ensureNextLauncher(ctx, inst, mode, rooted)
 	if mode != setupAdopted {
 		if err := m.setupOrientation(ctx, inst, orientation); err != nil {
 			m.Log.Warnf("%s", err.Error())
@@ -208,8 +231,10 @@ func (m *Manager) afterBootNextChecks(ctx context.Context, inst *avd.Instance, m
 	if err := m.applyZoneOnce(i, mode); err != nil {
 		m.Log.Warnf("实例 %d 没能记下时区已设置，下次开机再设一次: %v", i, err)
 	}
-	if err := m.applyRegional(ctx, i, mode); err != nil {
-		m.Log.Warnf("实例 %d 语言设置未完成，下次继续: %v", i, err)
+	if rooted {
+		if err := m.applyRegional(ctx, i, mode); err != nil {
+			m.Log.Warnf("实例 %d 语言设置未完成，下次继续: %v", i, err)
+		}
 	}
 	if mode == setupLaunched || mode == setupNextRebooted {
 		m.nextDebloatCatchUp(ctx, i)
@@ -408,7 +433,7 @@ func (m *Manager) nextDebloatCatchUp(ctx context.Context, i int) {
 // something else is left alone; so is a "pixel" record (a first boot without
 // the launcher APK) once the actual HOME is not the stock launcher. Only a launched boot, as in classic: an adopted
 // one may have a user app in front.
-func (m *Manager) ensureNextLauncher(ctx context.Context, inst *avd.Instance, mode bootSetup) {
+func (m *Manager) ensureNextLauncher(ctx context.Context, inst *avd.Instance, mode bootSetup, rooted bool) {
 	if mode != setupLaunched {
 		return
 	}
@@ -439,15 +464,19 @@ func (m *Manager) ensureNextLauncher(ctx context.Context, inst *avd.Instance, mo
 		if !regularFile(m.Root.LauncherAPK()) || !m.installListAPK(i, g) || !m.setListHome(i, g) {
 			return
 		}
-		ok, saved, out := m.removeLauncherPackage(ctx, i, stockLauncherPackage(inst.Engine))
-		m.logReport(pixelLauncherRemoveReport(i, "卸载原生 Pixel 桌面", ok, saved, out))
+		if rooted {
+			ok, saved, out := m.removeLauncherPackage(ctx, i, stockLauncherPackage(inst.Engine))
+			m.logReport(pixelLauncherRemoveReport(i, "卸载原生 Pixel 桌面", ok, saved, out))
+		}
 		m.showListHome(i, g)
 		m.recordNextLauncher(i)
 		m.Log.Infof("实例 %d 桌面已换成应用列表", i)
 	default:
 		return
 	}
-	m.ensureStockLauncherRemoved(ctx, i, stockLauncherPackage(inst.Engine))
+	if rooted {
+		m.ensureStockLauncherRemoved(ctx, i, stockLauncherPackage(inst.Engine))
+	}
 }
 
 // recordNextLauncher writes what the launcher step installed, so the next boot

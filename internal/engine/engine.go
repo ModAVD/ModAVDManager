@@ -294,8 +294,8 @@ func next() Spec {
 		// emulator-check.exe, whose framed output names a return code.
 		AccelCheck:  AccelCheck{Exe: root.NextEngineCheck, Args: []string{"accel"}, Code: true},
 		TargetAPI:   "android-37.0",
-		ImageSysdir: filepath.Join("system-images", "android-37.0", "google_apis", "x86_64") + string(filepath.Separator),
-		ImageName:   "系统镜像 Android 37.0 Google APIs x86_64",
+		ImageSysdir: root.NextSystemImageTarget() + string(filepath.Separator),
+		ImageName:   root.NextSystemImageName,
 		GuestABI:    "x86_64",
 		GuestArch:   "x86_64",
 		// The engine builds the raw data disk itself (sparse) and keeps a qcow2 layer over it; encryptionkey.img.qcow2

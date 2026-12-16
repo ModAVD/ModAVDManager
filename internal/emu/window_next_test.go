@@ -522,6 +522,7 @@ func TestStartNextWindowCloseIsCanceled(t *testing.T) {
 	m := New(r, nil)
 	m.ADB.Exec = fakeAdbInProcess
 	i := nextInstance(t, m)
+	writeTestFile(t, filepath.Join(m.Root.AvdHome(), root.AvdName(i)+".avd", "modavd.toml"), "[guest]\nnext_kernelsu = \"off\"\n")
 	q := fakeQemu(t, filepath.Join(r.Dir, "fakeq"), i, 21060, false, "")
 
 	savedFind, savedWaitFind, savedScan, savedGuest := startFindQemu, waitBootFindQemu, qemuScan, guestBootRead
@@ -600,6 +601,7 @@ func TestStartNextWindowProgramLateExitKeepsBoot(t *testing.T) {
 	m := New(r, nil)
 	m.ADB.Exec = fakeAdbInProcess
 	i := nextInstance(t, m)
+	writeTestFile(t, filepath.Join(m.Root.AvdHome(), root.AvdName(i)+".avd", "modavd.toml"), "[guest]\nnext_kernelsu = \"off\"\n")
 	q := fakeQemu(t, filepath.Join(r.Dir, "fakeq"), i, 21060, false, "")
 
 	savedFind, savedWaitFind, savedScan, savedGuest := startFindQemu, waitBootFindQemu, qemuScan, guestBootRead
@@ -678,6 +680,7 @@ func TestStartNextHeadlessIgnoresOldWindowRecord(t *testing.T) {
 	m := New(r, nil)
 	m.ADB.Exec = fakeAdbInProcess
 	i := nextInstance(t, m)
+	writeTestFile(t, filepath.Join(m.Root.AvdHome(), root.AvdName(i)+".avd", "modavd.toml"), "[guest]\nnext_kernelsu = \"off\"\n")
 	q := fakeQemu(t, filepath.Join(r.Dir, "fakeq"), i, 21060, false, "")
 
 	savedFind, savedWaitFind, savedScan, savedGuest := startFindQemu, waitBootFindQemu, qemuScan, guestBootRead

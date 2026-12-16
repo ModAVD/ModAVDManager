@@ -787,8 +787,8 @@ func formatComponents(w io.Writer, data any) {
 			}
 			fmt.Fprintln(w, line)
 		}
-		fmt.Fprintln(w, playStoreStateLine(r.PlayStore, r.Next != nil))
 		if r.Next == nil {
+			fmt.Fprintln(w, playStoreStateLine(r.PlayStore, false))
 			fmt.Fprintln(w, kernelSUStateLine(r.KernelSU))
 		}
 	case *components.PlayStoreImportResult:
@@ -882,7 +882,7 @@ func formatBridge(w io.Writer, r *emu.BridgeResult) {
 }
 
 func formatPlayStore(w io.Writer, r *emu.PlayStoreResult) {
-	state := map[string]string{"installed": "已装", "absent": "没装", "partial": "只装了一部分"}[r.State]
+	state := map[string]string{"installed": "已装", "absent": "没装", "partial": "只装了一部分", "built-in": "系统自带"}[r.State]
 	if state == "" {
 		state = "不知道（实例关着）"
 	}

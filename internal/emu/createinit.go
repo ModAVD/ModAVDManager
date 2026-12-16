@@ -399,6 +399,13 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 	}
 	if k, _ := instanceEngine(m.Root, i); k == engine.Next {
 		what = "首次初始化（关蓝牙）"
+		if (&avd.Instance{Config: cfg, Engine: k}).NextPlay() {
+			what = "Google Play 系统首次初始化"
+			prog.plan = []createStage{
+				{"create", stagePrepare}, {"launch", boot}, {"ksu-install", stageTune}, {"ksu-restart", stageShutdown},
+				{"launch", stageColdBoot}, {"first_boot", stageFirstBoot}, {"ime", stageIme}, {"create_stop", stageShutdown},
+			}
+		}
 	}
 	prog.stage("create", fmt.Sprintf("实例 %d：后台无头开机，做完%s后正常关机（一般几分钟）", i, what))
 	m.Log.Infof("实例 %d 新建后的初始化：后台无头开机，做完%s后正常关机", i, what)

@@ -115,6 +115,8 @@ func skipBootAnim(headless, bootCover bool) bool { return headless || bootCover 
 // launchOptions are the per-boot choices of buildLaunchArgs. The zero value is a windowed boot without sound or
 // screenshot folder.
 type launchOptions struct {
+	nextPlay       bool
+	nextRamdisk    string
 	writableSystem bool   // next only, selected by its own boot marker
 	headless       bool   // no window
 	sound          bool   // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
@@ -200,6 +202,13 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 		return nil, err
 	}
 	k := spec.Kind
+	var ramdisk string
+	if inst.NextPlay() && settings.NextKernelSU != "off" {
+		ramdisk, err = m.nextRamdisk()
+		if err != nil {
+			return nil, err
+		}
+	}
 	port := m.Root.Ports().Console(i)
 	busy, err := host.BusyPorts([]int{port, port + 1, port + 2})
 	if err != nil {
@@ -252,6 +261,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	}
 	o := launchOptions{headless: headless, sound: sound, savePath: m.screenshotSavePath(),
 		gpuMode: inst.Config.Value("hw.gpu.mode")}
+	o.nextRamdisk = ramdisk
 	args, err := launchArgsFor(k, inst, port, memoryMB, o, m.qemuPassthroughArgs(k, inst, settings)...)
 	if err != nil {
 		return nil, err
@@ -350,7 +360,8 @@ func launchArgsFor(k engine.Kind, inst *avd.Instance, console, memoryMB int, o l
 		return nil, errs.Newf(errs.Unsupported, "实例 %d 用的是未知引擎 %q，不能开机", inst.Index, k)
 	}
 	if k == engine.Next {
-		o.writableSystem = regularFile(nextWritableMarker(inst.Dir))
+		o.nextPlay = inst.NextPlay()
+		o.writableSystem = inst.LegacyNext() && regularFile(nextWritableMarker(inst.Dir))
 	}
 	return ops.LaunchArgs(inst.Name, console, memoryMB, o, qemuExtra...)
 }

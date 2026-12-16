@@ -75,7 +75,7 @@ const storeArchive = () => (storeStatus() || {}).archive || 'x86_64-34_r14.zip';
 const storeDownload = () => `${(((storeStatus() || {}).download_bytes || 1510752654) / 1e9).toFixed(1)} GB`;
 const storeInstallNote = () => (storeStatus() || {}).install_supported === false
   ? t('当前平台尚未开放实例内安装与移除。')
-  : t('新建的实例不带商店，要用的实例在「更多操作」里补全。');
+  : t('新建的经典实例不带商店，要用的实例在「更多操作」里补全。');
 
 function storeReadyText(st) {
   const bits = [STORE_FROM[st.source], st.version && `r${st.version}`].filter(Boolean);
@@ -346,13 +346,13 @@ export function openComponentFetch(opts) {
   const customCtl = h('div', { class: 'f-ctl', hidden: true }, custom,
     h('p', { class: 'f-hint', text: t('一个或几个 HTTP(S) 目录地址，用逗号分开，按顺序试。不管从哪里下载，文件都按管理器里写好的校验值核对。') }));
   // neither system image is installed and either would do: one of the two, Android 14 to start with
-  const kinds = [['', t('Android 14（{size}）', { size: IMAGE_CLASSIC_SIZE })], ['next', t('Android 17（新引擎预览，{size}）', { size: IMAGE_NEXT_SIZE })]];
+  const kinds = [['', t('Android 14（{size}）', { size: IMAGE_CLASSIC_SIZE })], ['next', t('Android 17 Google Play（新引擎预览，{size}）', { size: IMAGE_NEXT_SIZE })]];
   const radios = mode === 'choice' ? kinds.map(([value]) => h('input', { type: 'radio', name: 'lic-image', value: value || 'classic', checked: value === '' })) : [];
   const imagePick = radios.length ? h('div', { class: 'f-ctl', role: 'radiogroup', 'aria-label': t('系统镜像') },
     ...radios.map((r, k) => h('label', { class: 'checkbox' }, r, h('span', { text: kinds[k][1] })))) : null;
   const fields = h('div', { class: 'fields' },
     imagePick,
-    engineNext() && h('p', { class: 'f-hint', text: t('这次补全新引擎的组件：API 37 系统镜像（约 2 GB）。') }),
+    engineNext() && h('p', { class: 'f-hint', text: t('这次下载 API 37 Google Play 系统镜像（约 2.2 GB），自带商店。KernelSU 随 ModAVD 整包提供。') }),
     classicImage && h('p', { class: 'f-hint', text: t('这次补全经典引擎的组件，会一起下载 Android 14 系统镜像（{size}）。', { size: IMAGE_CLASSIC_SIZE }) }),
     h('label', { class: 'f-label', for: 'lic-src', text: t('下载源') }),
     h('div', { class: 'f-ctl' }, select,
@@ -419,7 +419,7 @@ export function openComponentFetch(opts) {
     if (engineKind) fetchBody.engine = engineKind;
     try {
       await api.put('/api/components/source', body);
-      if (engineNext() ? nextStore.checked : store.wanted()) fetchBody.play_store = true;
+      if (!engineNext() && store.wanted()) fetchBody.play_store = true;
       await startJob(api.post('/api/components/fetch', fetchBody));
       d.close();
     } catch (e) {
@@ -434,19 +434,14 @@ export function openComponentFetch(opts) {
 
   // Keep the choices independent. Only the classic component accepts imports.
   const store = engineNext() ? null : storeBox('fetch', asked.playStore === true);
-  const nextStore = h('input', { type: 'checkbox', id: 'lic-store-next', checked: engineNext() && asked.playStore === true });
-  const nextOption = (engineNext() || radios.length > 0) && h('div', { class: 'store-opt', hidden: !engineNext() },
-    h('label', { class: 'checkbox' }, nextStore, h('span', { text: t('同时补全 Android 17 Google Play 商店服务（约 2.2 GB，可选）') })),
-    h('p', { class: 'f-hint', text: t('从 Google Play 镜像中只保留商店、Play 服务、GSF 和证书。已补全的会跳过。') }));
   radios.forEach((r, k) => r.addEventListener('change', () => {
     if (!r.checked) return;
     engineKind = kinds[k][0];
     store.el.hidden = engineNext();
-    nextOption.hidden = !engineNext();
   }));
   const d = openDialog({
     title: t('Android 软件开发套件许可协议'), sub: t('组件由 Google 提供。先选下载源，读完从它取到的许可协议再决定。'), cls: 'dlg-update', light: true,
-    body: h('div', { class: 'dlg-body diag-license-body' }, fields, status, note, text, store?.el, nextOption),
+    body: h('div', { class: 'dlg-body diag-license-body' }, fields, status, note, text, store?.el),
     actions: { left: btn('btn btn-ghost', t('不同意'), () => d.close()), cancel: false, ok: agree },
   });
   licenseCtl = d;

@@ -264,11 +264,17 @@ export function openCreate(opts = {}) {
     const emulator = comps.find((c) => c.id === 'emulator');
     const missing = comps.filter((c) => !c.optional && !c.installed);
     if (!emulator || !emulator.installed) return { kind: 'engine', missing };
+    if (comps.some((c) => c.id === 'kernelsu-next' && !c.installed)) return { kind: 'ksu', missing };
     if (missing.length) return { kind: 'fetch', missing };
     return { kind: 'ok', missing: [] };
   };
   const showEngineNote = (v) => {
     engineNote.hidden = false;
+    if (v.kind === 'ksu') {
+      engineNoteText.textContent = t('新引擎的 KernelSU 文件缺失或校验失败，请重新完整解压 ModAVD 发布包。');
+      engineDownload.hidden = true;
+      return;
+    }
     if (v.kind === 'engine') {
       engineNoteText.textContent = t('新引擎不完整，或者不是这一版自带的：请重新安装或更新 ModAVD 整包，不能只下载组件。');
       engineDownload.hidden = true;
@@ -277,9 +283,9 @@ export function openCreate(opts = {}) {
     const names = v.missing.map((c) => c.name).join('、');
     const image = v.missing.some((c) => c.id === 'system-image');
     engineNoteText.textContent = t('新引擎的组件不全（{names}）。{what}，下载完成后直接点「新建」。', {
-      names, what: image ? t('要先下载 API 37 系统镜像（约 2 GB）') : t('要先下载缺的组件'),
+      names, what: image ? t('要先下载 API 37 Google Play 系统镜像（约 2.2 GB）') : t('要先下载缺的组件'),
     });
-    engineDownloadText.textContent = image ? t('下载 API 37 镜像（约 2 GB）') : t('下载新引擎的组件');
+    engineDownloadText.textContent = image ? t('下载 API 37 镜像（约 2.2 GB）') : t('下载新引擎的组件');
     engineDownload.hidden = !openFetch;
   };
   // the create only goes out when the selected engine's components are there; the check runs again on every
@@ -678,7 +684,8 @@ function infoRows(inst) {
     [t('截图共享内存'), shm.shm || '—', shm.shm ? (shm.shm_ready ? t('已就绪') : t('未就绪')) : ''],
     [t('首次初始化'), inst.initialized ? t('已完成') : t('还没做（首次开机时做，{time}）', { time: MIN12 })],
     // the record in mas-avd.json (InstanceInfo.play_store, play_store_partial); the card's 「更多操作」 menu adds or removes it
-    inst.play_store_partial ? [t('Google Play 商店'), t('只装了一部分'), t('商店文件不全或版本过旧，请在「更多操作」里重新补全或移除')]
+    inst.engine === 'next' && inst.play_store && !inst.legacy_next_image ? [t('Google Play 商店'), t('系统自带'), '']
+      : inst.play_store_partial ? [t('Google Play 商店'), t('只装了一部分'), t('商店文件不全或版本过旧，请在「更多操作」里重新补全或移除')]
       : [t('Google Play 商店'), inst.play_store ? t('已补全') : t('没有'), inst.play_store ? '' : t('要用的话在实例的「更多操作」菜单里补全')],
     [t('报告 GLES 3.2'), cap(inst.gles32 ? t('开（实验）') : t('关')), inst.gles32 ? t('只改报的版本，实际渲染仍是 3.1；在「更多操作」里关闭') : t('实验功能，要用的话在实例的「更多操作」菜单里开启')],
     [t('路径'), inst.path, 'mono', ibtn('folder', t('打开实例目录'), () => A.openFolder('instance', inst.index))],

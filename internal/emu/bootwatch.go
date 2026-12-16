@@ -125,6 +125,7 @@ func isUUID(s string) bool {
 // bootRecord is the content of bootRecordPath: the boot a finished start set up, i.e. its qemu process (PID +
 // creation time) and the guest kernel's boot_id read right after Android had booted.
 type bootRecord struct {
+	NextRootOff bool   `json:"next_root_off,omitempty"`
 	QemuPID     uint32 `json:"qemu_pid"`
 	QemuCreated uint64 `json:"qemu_created"`
 	BootID      string `json:"boot_id"`

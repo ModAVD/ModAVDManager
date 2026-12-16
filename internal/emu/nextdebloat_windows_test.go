@@ -145,7 +145,7 @@ func TestStartNextDebloatAfterGuestReboot(t *testing.T) {
 	waitBootFindQemu = startFindQemu
 	qemuScan = func([]int) map[int]host.Process { return map[int]host.Process{i: q} }
 	s := &startRun{t: t, m: m, i: i, q: q}
-	m.writeBootRecord(i, bootRecord{QemuPID: q.PID, QemuCreated: q.Created, BootID: testBootA})
+	m.writeBootRecord(i, bootRecord{QemuPID: q.PID, QemuCreated: q.Created, BootID: testBootA, NextRootOff: true})
 	start := func(id string) {
 		t.Helper()
 		s.guestBoot(id)
