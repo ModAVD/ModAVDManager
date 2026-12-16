@@ -176,7 +176,7 @@ func TestCopyResourceDoesNotPublishChangedSource(t *testing.T) {
 // resources and from /data/local/tmp, and only those whose name is exactly .modavd-import. plus eight characters.
 func TestRemoveStaleImportDirsScript(t *testing.T) {
 	g := &scriptedGuest{}
-	dev := g.device().as("10123,10123,9997")
+	dev := g.device().as(suIdentity{uid: 10123, groups: []int{9997}})
 	parents := resourceParents([]string{
 		"/sdcard/Android/data/example.game/files/a", "/sdcard/Android/data/example.game/files/b",
 		"/sdcard/Android/obb/example.game/main.1.example.game.obb",

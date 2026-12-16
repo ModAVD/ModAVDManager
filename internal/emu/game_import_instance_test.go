@@ -204,7 +204,7 @@ func recordStream(t *testing.T, size func(read, write string) int) *[]string {
 	t.Cleanup(func() { importStreamFunc = saved })
 	var pairs []string
 	importStreamFunc = func(_ context.Context, _, to importDevice, read, write string, copyData func(io.Writer, io.Reader) error) error {
-		pairs = append(pairs, read+"\x00"+write+"\x00"+to.identity)
+		pairs = append(pairs, read+"\x00"+write+"\x00"+to.identity.args())
 		n := size(read, write)
 		if strings.HasPrefix(write, "cat > ") {
 			return copyData(io.Discard, bytes.NewReader(make([]byte, n)))
