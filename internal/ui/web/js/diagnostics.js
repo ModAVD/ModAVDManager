@@ -577,7 +577,7 @@ function collectRows(j) {
   const r = j.result;
   if (j.state !== 'done' || !r) return [];
   const rows = [h('p', { class: 'diag-path', text: r.zip_size ? t('问题包：{path}（{size}）', { path: r.zip_path || t('已生成'), size: r.zip_size }) : t('问题包：{path}', { path: r.zip_path || t('已生成') }) })];
-  if (r.zip_bytes > GITHUB_ATTACH) rows.push(h('p', { class: 'f-hint tone-warn export-too-big', text: t('超过 GitHub Issue 附件上限 25 MB：可以少选几台实例再导出，或者删掉包里的 mas、crash 文件夹再上传。') }));
+  if (r.zip_bytes > GITHUB_ATTACH) rows.push(h('p', { class: 'f-hint tone-warn export-too-big', text: t('超过 GitHub Issue 附件上限 25 MB：可以少选几台实例再导出，或者删掉包里的 mas、crash 文件夹和 logs 下的 mas_*-crashdumps 文件夹再上传。') }));
   rows.push(h('div', { class: 'diag-actions' }, btn('btn btn-ghost', [icon('folder'), t('在资源管理器里显示')],
     () => api.post('/api/open', { what: 'collect-info', job: j.id }).catch(toastError))));
   if (r.sections?.length) rows.push(h('ul', { class: 'diag-sections' }, ...r.sections.map((x) => h('li', { class: x.error ? 'tone-err' : 'tone-ok', text: x.name + colon() + (x.error || t('完成')) }))));
