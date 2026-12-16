@@ -146,6 +146,7 @@ func SharedMemoryHolders(name string) ([]Process, error) { return win.SharedMemo
 func DiskFree(path string) (uint64, error)               { return win.DiskFree(path) }
 func GetCompressedFileSize(path string) (uint64, error)  { return win.GetCompressedFileSize(path) }
 func AllocatedFileBytes(path string) (uint64, error)     { return win.GetCompressedFileSize(path) }
+func IsSparseFile(path string) (bool, error)             { return win.IsSparseFile(path) }
 func ReplaceFileDurable(src, dst string) error           { return win.MoveFileReplaceThrough(src, dst) }
 func VolumeFileSystem(path string) (string, error)       { return win.VolumeFileSystem(path) }
 func MoveFileReplaceThrough(src, dst string) error       { return win.MoveFileReplaceThrough(src, dst) }

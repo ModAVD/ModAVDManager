@@ -56,6 +56,7 @@ const allowInstallSourcesScript = `set -o pipefail; ` +
 	`exit $fail`
 
 type afterBootResult struct {
+	nextRestart     bool
 	FirstBoot       bool
 	HostIME         bool
 	ZygoteRestarted bool
@@ -106,8 +107,9 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	i := inst.Index
 	if inst.Engine == engine.Next {
 		// The new engine's setup is its own, much smaller one (afterboot_next.go).
-		r, err := m.afterBootNext(ctx, inst, mode, orientation, logPath, prog)
-		if err == nil && ctx.Err() == nil {
+		rooted := !inst.NextPlay() || settings.NextKernelSU != "off"
+		r, err := m.afterBootNext(ctx, inst, mode, orientation, logPath, prog, rooted)
+		if err == nil && ctx.Err() == nil && rooted && !r.nextRestart {
 			m.setupLaunchPrefetch(ctx, inst, settings, prefetchPackage)
 		}
 		return r, err

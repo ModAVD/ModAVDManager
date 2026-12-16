@@ -59,6 +59,7 @@ func TestAfterBootNextInit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	fakeInstalledPlayModule(t, m, inst)
 	run := func() {
 		t.Helper()
 		if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
@@ -129,6 +130,8 @@ func (f *linkerBootFake) exec(_ context.Context, args []string, stdout, _ io.Wri
 		cmd := strings.Join(rest[1:], " ")
 		switch {
 		case cmd == "svc bluetooth disable":
+		case cmd == nextProbe:
+			fakeModuleProbe(stdout, guestpatch.SHA256Hex(f.orig), f.fix)
 		case cmd == linkerProbeScript:
 			uid := "0"
 			if f.noRoot {
@@ -381,6 +384,12 @@ func (f *nextBootFake) exec(_ context.Context, args []string, stdout, _ io.Write
 		}
 	}
 	switch {
+	case cmd == nextProbe:
+		fakeModuleProbe(stdout, guestpatch.SHA256Hex([]byte("stock")), guestpatch.SHA256Hex([]byte(fakeAliasData)))
+	case cmd == linkerStateScript:
+		fmt.Fprintln(stdout, "orig="+guestpatch.SHA256Hex([]byte(fakeAliasData)))
+	case strings.Contains(cmd, "sha256sum /proc/$1/root"):
+		fmt.Fprintln(stdout, guestpatch.SHA256Hex([]byte(fakeAliasData)))
 	case cmd == hostImeProbeScript:
 		if f.onImeProbe != nil {
 			f.onImeProbe()
@@ -484,7 +493,24 @@ func fastDebloatWait(t *testing.T) {
 	t.Cleanup(func() { nextDebloatListInterval, nextDebloatListTimeout = savedInterval, savedTimeout })
 }
 
-// nextBootInstance creates a new engine instance (files only) on its API 37 image.
+// Model a normal Play boot with an installed module and a verified host cache.
+const fakeAliasData = "test alias"
+
+func fakeInstalledPlayModule(t *testing.T, m *Manager, inst *avd.Instance) {
+	t.Helper()
+	fx := m.linkerIO(t.Context(), inst)
+	rec := linkerAliasRecord{OrigSHA256: guestpatch.SHA256Hex([]byte("stock")), FixSHA256: guestpatch.SHA256Hex([]byte(fakeAliasData))}
+	writeTestFile(t, playAliasCache(fx.cache, rec.OrigSHA256), fakeAliasData)
+	if err := writeLinkerAliasRecord(fx.record, rec); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func fakeModuleProbe(out io.Writer, orig, fix string) {
+	fmt.Fprintf(out, "installed\noriginal=%s\nalias=%s\nversionCode=%d\n%s  linker64.alias\n", orig, fix, nextModuleVersion, fix)
+}
+
+// nextBootInstance creates the API 37 Play image used by the setup tests.
 func nextBootInstance(t *testing.T, m *Manager, req CreateRequest) *avd.Instance {
 	t.Helper()
 	t.Setenv(engine.PreviewEnv, "1")
@@ -505,6 +531,7 @@ func nextBootInstance(t *testing.T, m *Manager, req CreateRequest) *avd.Instance
 	if err != nil {
 		t.Fatal(err)
 	}
+	fakeInstalledPlayModule(t, m, inst)
 	return inst
 }
 
@@ -1276,7 +1303,9 @@ func TestRegionalLaunchPlanNext(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p, err := m.launchPlanFor(context.Background(), in, instsettings.Defaults(), 3072, false)
+		settings := instsettings.Defaults()
+		settings.NextKernelSU = "off"
+		p, err := m.launchPlanFor(context.Background(), in, settings, 3072, false)
 		if errs.CodeOf(err) == errs.Busy {
 			t.Skipf("ports of instance %d in use on this machine: %v", i, err)
 		}

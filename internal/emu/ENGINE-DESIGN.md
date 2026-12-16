@@ -747,6 +747,8 @@ func opsFor(k engine.Kind) engineOps
 
 **已定：全关**（做法 B）：compact/trim/download disk/info 之外，连自动扩盘、`set --data-gb`、预取、自动 trim 一起关。第一版不去碰新盘的格式；用户要改大小就重建实例，以后按新引擎的磁盘格式再开。
 
+**第一版之后（E1）**：只开了 `info`。它按 `Spec.DataDisk` 读引擎自己的 `userdata.img.qcow2`，报告逻辑大小、宿主占用、稀疏属性，并单独报告稀疏的 `userdata.img`；只读不写，`qemu-img check` 也在关机且拿到启动锁时才跑。compact/trim/下载盘/扩盘/预取仍然关着。
+
 ### 7.11 `Platform` 字段是立即删还是留别名
 
 **已定：先收缩成宿主字段，旧的 `Root.EmulatorExe()` 等留作经典兼容层**（做法 B），最后一个 PR 删。这样每个 PR 都能单独编译、单独回退；一个 PR 删光（做法 A）diff 大、回退难。

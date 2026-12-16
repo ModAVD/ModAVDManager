@@ -24,7 +24,7 @@ func write(t *testing.T, dir, text string) {
 }
 
 func TestDefaults(t *testing.T) {
-	want := Settings{WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
+	want := Settings{NextKernelSU: "on", WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
 		BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain, GfxWatchdogPatch: true, NDKTablePatch: true, LaunchPrefetch: true,
 		BakeLibPatches: true}
 	if got := Defaults(); !reflect.DeepEqual(got, want) {
@@ -75,7 +75,7 @@ func TestTemplateIsAllAuto(t *testing.T) {
 		lines = append(lines, line)
 	}
 	vals, warns = parse([]byte(strings.Join(lines, "\n")))
-	if len(warns) != 0 || len(vals) != len(options) {
+	if len(warns) != 0 || len(vals) != len(options)-1 {
 		t.Fatalf("uncommented template: %v %q", vals, warns)
 	}
 	s, _ := resolve(vals, noEnv)
@@ -83,6 +83,9 @@ func TestTemplateIsAllAuto(t *testing.T) {
 		t.Errorf("uncommented template pins %q", nd)
 	}
 	for _, o := range options {
+		if o.key == KeyNextKernelSU {
+			continue
+		}
 		if !vals[o.key].auto || vals[o.key].value != o.auto {
 			t.Errorf("%s = %+v, want auto %q", o.key, vals[o.key], o.auto)
 		}
@@ -218,7 +221,7 @@ func TestParseValues(t *testing.T) {
 	if len(warns) != 0 {
 		t.Fatalf("warnings: %q", warns)
 	}
-	want := Settings{WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
+	want := Settings{NextKernelSU: "on", WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
 	s2 := s
 	s2.origins = nil
 	if !reflect.DeepEqual(s2, want) {
@@ -423,6 +426,7 @@ func TestSummary(t *testing.T) {
 		"guest.ndk_direct_chain = auto（明日方舟官服、B 服）",
 		"guest.gfx_watchdog_patch = auto（开）",
 		"guest.ndk_table_patch = auto（开）",
+		"guest.next_kernelsu = auto（开）",
 		"guest.launch_prefetch = auto（开）",
 		"guest.bake_lib_patches = auto（开）",
 		"",
@@ -1093,5 +1097,20 @@ func TestBakeLibPatches(t *testing.T) {
 	}
 	if s, _ := Load(t.TempDir(), envOf2(map[string]string{"MODAVD_BAKE_LIB_PATCHES": "0"})); s.BakeLibPatches {
 		t.Errorf("variable 0: %+v", s)
+	}
+}
+
+func TestNextKernelSUSetting(t *testing.T) {
+	dir := t.TempDir()
+	for val, want := range map[string]string{"auto": "on", "on": "on", "off": "off", "bad": "on"} {
+		write(t, dir, "[guest]\nnext_kernelsu = \""+val+"\"\n")
+		s, warnings := Load(dir, noEnv)
+		if s.NextKernelSU != want || (len(warnings) > 0) != (val == "bad") {
+			t.Errorf("%s: %s %v", val, s.NextKernelSU, warnings)
+		}
+	}
+	next := string(Template(engine.Next))
+	if strings.Contains(string(Template(engine.Classic)), "next_kernelsu") || !strings.Contains(next, `# next_kernelsu = "auto"   # auto | on | off`) || !strings.Contains(next, "加载 KernelSU") || !strings.Contains(next, "Load KernelSU") {
+		t.Fatal("wrong template")
 	}
 }

@@ -2,7 +2,6 @@ package emu
 
 import (
 	"fmt"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -17,11 +16,6 @@ import (
 // argument: the features are separated by ';' inside it.
 const nextRendererFeatures = "VulkanAllocateUncachedHostVisibleAsCached:enabled;" +
 	"VulkanAstcEmulation:enabled;VulkanEtc2Emulation:enabled"
-
-// Separate from the classic bridge marker: no bridge setup, installer or recovery.
-func nextWritableMarker(dir string) string {
-	return filepath.Join(dir, "modavd-next-writable-system")
-}
 
 // nextLaunchArgs is the new engine's emulator.exe argument list: the set
 // verified on a real boot that could boot and run games. Only these are passed;
@@ -47,8 +41,11 @@ func nextLaunchArgs(avdName string, console, memoryMB int, o launchOptions, qemu
 		"-grpc", strconv.Itoa(console + 2),
 		"-grpc-use-token",
 	}
-	if o.writableSystem {
-		args = append(args, "-writable-system")
+	if o.nextPlay {
+		args = append(args, "-append", fmt.Sprintf("sysctl.vm.dirty_expire_centisecs=%d sysctl.vm.dirty_writeback_centisecs=%d", guestDirtyExpireCs, guestDirtyWritebackCs))
+		if o.nextRamdisk != "" {
+			args = append(args, "-ramdisk", o.nextRamdisk)
+		}
 	}
 	if !o.sound {
 		// -no-audio, not -audio none: the new launcher still turns the mixer on

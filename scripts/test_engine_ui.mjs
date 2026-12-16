@@ -161,17 +161,17 @@ async function load(entry, stubs, extra = {}) {
 const ENGINE_OK = { engine: 'next', components: [
   { id: 'platform-tools', name: '平台工具（adb）', installed: true },
   { id: 'emulator', name: 'Android 模拟器（emulator）', installed: true },
-  { id: 'system-image', name: '系统镜像 Android 37.0 Google APIs x86_64', installed: true },
+  { id: 'system-image', name: '系统镜像 Android 37.0 Google Play x86_64', installed: true },
 ] };
 const ENGINE_NO_IMAGE = { engine: 'next', components: [
   { id: 'platform-tools', name: '平台工具（adb）', installed: true },
   { id: 'emulator', name: 'Android 模拟器（emulator）', installed: true },
-  { id: 'system-image', name: '系统镜像 Android 37.0 Google APIs x86_64', installed: false },
+  { id: 'system-image', name: '系统镜像 Android 37.0 Google Play x86_64', installed: false },
 ] };
 const ENGINE_NO_ENGINE = { engine: 'next', components: [
   { id: 'platform-tools', name: '平台工具（adb）', installed: true },
   { id: 'emulator', name: 'Android 模拟器（emulator）', installed: false },
-  { id: 'system-image', name: '系统镜像 Android 37.0 Google APIs x86_64', installed: true },
+  { id: 'system-image', name: '系统镜像 Android 37.0 Google Play x86_64', installed: true },
 ] };
 
 async function createForm({ preview = false, engines, errors = [], report = ENGINE_OK, get, check } = {}) {
@@ -308,6 +308,18 @@ test('new engine without the API 37 image: no create is sent, the form offers th
   assert.equal(dl.hidden, false);
   await dl.dispatch('click');
   assert.deepEqual(plain(c.fetches), [{ engine: 'next' }]);
+});
+
+test('missing bundled KernelSU calls for the release package, with no download button', async () => {
+  const report = { engine: 'next', components: [...ENGINE_OK.components, { id: 'kernelsu-next', optional: true, installed: false }] };
+  const c = await createForm({ preview: true, engines: [NEXT], report });
+  await c.choose('next');
+  await c.submit();
+  await turns();
+  const note = all(c.dlg.form).find((x) => x.className === 'form-error');
+  assert.equal(c.posts.length, 0);
+  assert.match(note.textContent, /KernelSU.*解压/);
+  assert.equal(all(note).find((x) => x.tagName === 'BUTTON').hidden, true);
 });
 
 test('new engine itself missing or not ours: the form says to update the package and offers no download', async () => {
@@ -614,41 +626,12 @@ async function menu(inst, { preview = true, caps } = {}) {
   return { ...m, items, labels, named: (label) => items.find((x) => x.label === label) };
 }
 
-test('the new engine menu offers the store without the bridge and leaves out KernelSU, GLES, app proxy, disk and keymap items but keeps clone', async () => {
-  const m = await menu({ status: 'offline', running: false, bridge: 'off' }, { caps: NEXT_CAPS });
-  assert.equal(m.named('补全 Google Play 商店…').disabled, false);
-  assert.equal(m.named('补全 Google Play 商店…').hint, '');
-  const installed = await menu({ status: 'online', running: true, play_store: true }, { caps: NEXT_CAPS });
-  assert.equal(installed.named('移除 Google Play 商店…').disabled, false);
-  assert.equal(installed.named('复制 GSF ID').disabled, false);
-  for (const gone of ['恢复更新前的执行桥', '启用 KernelSU（实验）…', '开启报告 GLES 3.2（实验）…', '按应用走代理…', '整理磁盘', '按键映射…']) {
-    assert.equal(m.labels.includes(gone), false, gone);
+test('the Play image menu does not offer a store transplant or the classic KernelSU installer', async () => {
+  const m = await menu({ engine: 'next', status: 'online', running: true, play_store: true },
+    { caps: { ...NEXT_CAPS, play_store: false } });
+  for (const label of ['补全 Google Play 商店…', '移除 Google Play 商店…', '启用 KernelSU（实验）…']) {
+    assert.equal(m.labels.includes(label), false, label);
   }
-  for (const kept of ['强制关机', '安装 APK…', '查看日志', '打开目录', '设置…', '复制实例', '删除…']) {
-    assert.ok(m.labels.includes(kept), kept);
-  }
-});
-
-test('the next Store dialog directs missing files to the Android 17 store download', async () => {
-  const calls = [];
-  let dialog;
-  const m = await load('playstore.js', {
-    'api.js': { api: {} },
-    'dom.js': dom,
-    'format.js': { quoted: () => 'mas_3' },
-    'store.js': { S: { components: { play_store: { ready: false } } }, instance: () => ({ engine: 'next' }) },
-    'ui.js': { openDialog: (options) => { dialog = options; return { onClose: [], close: noop }; }, toast: noop, toastError: noop },
-    'diagnostics.js': { loadDiagnostics: async () => {}, openComponentFetch: (opts) => calls.push(plain(opts)) },
-    'panels.js': { openComponents: (target) => calls.push(target) },
-    'actions.js': { playStore: (i, action, refused) => {
-      calls.push([i, action]);
-      refused({ details: { reason: 'playstore_files_missing' } });
-    } },
-  });
-  await m.mod.openPlayStore(3, 'install');
-  assert.deepEqual(calls, []);
-  dialog.onSubmit();
-  assert.deepEqual(calls, [[3, 'install'], { engine: 'next', playStore: true }]);
 });
 
 test('the classic menu keeps every item (no caps, preview on or off)', async () => {
@@ -790,6 +773,16 @@ test('API 37 complete, API 34 missing: the new engine starts, the classic instan
   assert.deepEqual(c.fetches, []);
 });
 
+test('a retired Android 17 instance cannot start even with a complete Play image', async () => {
+  const legacy = await card({ engine: 'next', legacy_next_image: true },
+    { caps: { ...BOOT_CAPS, boot: false, resume: false, play_store: false }, check: CHECK({}) });
+  assert.equal(legacy.c.primary.getAttribute('aria-disabled'), 'true');
+  assert.match(legacy.c.primary.title, /0\.51/);
+  legacy.c.primary.dispatch('click');
+  await turns();
+  assert.deepEqual(legacy.posts, []);
+});
+
 test('API 34 complete, API 37 missing: the classic instance starts, the new one gets the download', async () => {
   const check = CHECK({ nextReady: false, nextMissing: ['system-image'] });
   const c = await card({}, { check });
@@ -874,18 +867,26 @@ test('an older back end without engine_checks: the one check result gates as bef
 
 // ---- 设置 of a new-engine instance: its memory steps, no data disk (forms.js)
 
-async function settings(inst, { preview = true } = {}) {
+async function settings(inst, { preview = true, disk } = {}) {
   const dialogs = [];
+  const gets = [];
   const m = await load('forms.js', {
     'dom.js': dom,
-    'api.js': { api: { get: async () => ({ supported: false, taken: [] }), post: async () => ({}), patch: async () => ({}) } },
+    'api.js': { api: {
+      get: async (path) => {
+        gets.push(path);
+        if (path === `/api/instances/${inst.index}/disk`) return disk;
+        return { supported: false, taken: [] };
+      },
+      post: async () => ({}), patch: async () => ({}),
+    } },
     'ui.js': { openDialog: (o) => { const form = h('form', null, o.body, o.actions?.ok); const ctl = { form, options: o, onClose: [], busy: false, closed: false, close() { this.closed = true; } }; dialogs.push(ctl); return ctl; }, toast: noop, toastError: noop, copyText: noop },
     'actions.js': { onJob: noop, copy: noop, openFolder: noop, stop: noop },
   });
   m.S.list = { instances: [inst], preview_engines: preview };
   m.mod.openSettings(inst.index);
   const dlg = dialogs[0];
-  return { ...m, dlg, control: (id) => all(dlg.form).find((x) => x.id === id) };
+  return { ...m, dlg, gets, control: (id) => all(dlg.form).find((x) => x.id === id) };
 }
 
 test('classic host limits apply without enabling the engine preview', async () => {
@@ -937,6 +938,52 @@ test('the settings of a classic instance are exactly as before', async () => {
   assert.equal(cellOf('s-diagnostics').hidden, false);
 });
 
+// ---- 数据盘详情: read on demand, never with the list poll (forms.js)
+
+const DETAIL_INST = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false, engine: 'next',
+  engine_caps: { ...NEXT, disk: { ...NEXT.disk, info: true } },
+  config: { memory_mb: 6144, cpu: 6, fps: 60, resolution: 1080, data_partition_gb: 64, data_disk_mode: 'manual' }, ports: {}, screencap: {} };
+
+async function openDetails(s) {
+  const b = all(s.dlg.form).find((x) => x.tagName === 'BUTTON' && x.textContent === '详情');
+  assert.ok(b, 'the 详情 button is there');
+  await b.dispatch('click');
+  await turns();
+}
+
+test('the data disk details are read only when 详情 is opened', async () => {
+  const disk = { index: 3, overlay: 'C:\\x\\userdata-qemu.img.qcow2', logical_bytes: 64 * 2 ** 30, on_disk_bytes: 2 * 2 ** 30, sparse: true,
+    backing: { path: 'C:\\x\\userdata.img', logical_bytes: 64 * 2 ** 30, on_disk_bytes: 1 * 2 ** 30, sparse: false } };
+  const s = await settings(DETAIL_INST, { disk });
+  assert.ok(!s.gets.some((p) => p.endsWith('/disk')), 'nothing is read before the details are opened');
+  await openDetails(s);
+  assert.deepEqual(s.gets.filter((p) => p.endsWith('/disk')), ['/api/instances/3/disk']);
+  const text = s.dlg.form.textContent;
+  for (const label of ['逻辑大小', '宿主占用', '稀疏文件', '后备盘 · 逻辑大小', '后备盘 · 宿主占用', '后备盘 · 稀疏文件']) {
+    assert.ok(text.includes(label), label);
+  }
+  assert.match(text, /64\.0 GB/);
+  assert.match(text, /2\.0 GB/);
+  assert.match(text, /1\.0 GB/);
+  // the details were read once: no button to ask again
+  assert.equal(all(s.dlg.form).find((x) => x.tagName === 'BUTTON' && x.textContent === '详情'), undefined);
+});
+
+test('a classic instance shows only the disk details it has', async () => {
+  const inst = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false,
+    config: { memory_mb: 6144, cpu: 6, fps: 60, resolution: 1080, data_partition_gb: 64 }, ports: {}, screencap: {} };
+  const disk = { index: 3, overlay: 'C:\\x\\userdata-qemu.img.qcow2', logical_bytes: 8 * 2 ** 30, on_disk_bytes: 3 * 2 ** 30 };
+  const s = await settings(inst, { disk });
+  await openDetails(s);
+  const text = s.dlg.form.textContent;
+  assert.ok(text.includes('逻辑大小'));
+  assert.ok(text.includes('宿主占用'));
+  assert.ok(!text.includes('稀疏文件'), 'no sparse attribute to show');
+  assert.ok(!text.includes('后备盘'), 'no backing disk to show');
+  const labels = all(s.dlg.form).filter((x) => x.tagName === 'DT').map((x) => x.textContent);
+  assert.deepEqual(labels.filter((x) => x.includes('无')), [], 'nothing is written as 无');
+});
+
 // ---- 补全组件 for the new engine (diagnostics.js)
 
 async function engineFetchDialog() {
@@ -978,12 +1025,12 @@ test('the image download keeps the license prompt and leaves the next store unch
   assert.equal('play_store' in post.body, false);
 });
 
-test('the next store download requests only the Android 17 table and its store', async () => {
+test('an older next store request uses only the Play system image', async () => {
   const d = await engineFetchDialog();
   d.mod.openComponentFetch({ engine: 'next', playStore: true });
   await agree(d);
   assert.equal(fetchPost(d).body.engine, 'next');
-  assert.equal(fetchPost(d).body.play_store, true);
+  assert.equal('play_store' in fetchPost(d).body, false);
 });
 
 test('the classic 补全组件 still sends no engine', async () => {
@@ -1059,7 +1106,7 @@ function IMG({ classic = false, next = false, engine = true, adb = true } = {}) 
   // the back end's own answer where Android 14 is not installed and the new engine is usable (internal/emu SystemImageInfo)
   const systemImage = usable && !classic ? { system_image: { choice: true, satisfied_by: next ? ['next'] : [], images: [
     { kind: 'classic', name: '系统镜像 Android 14 Google APIs x86_64', installed: false },
-    { kind: 'next', name: '系统镜像 Android 37.0 Google APIs x86_64', installed: next }] } } : {};
+    { kind: 'next', name: '系统镜像 Android 37.0 Google Play x86_64', installed: next }] } } : {};
   return {
     ready: met,
     items: [{ id: 'components', title: '组件', blocking: true, ok: met, reason: '' }],
@@ -1084,7 +1131,7 @@ test('images: either image meets the required system image where the new engine 
   assert.match(none[2].note, /Android 14.*1\.5 GB.*Android 17.*新引擎预览.*2 GB/);
   // Android 17 only: that image is the row, installed
   assert.equal(req(IMG({ next: true })), 'platform-tools:yes emulator:yes system-image:yes');
-  assert.equal(mod.requiredComponents(IMG({ next: true }))[2].name, '系统镜像 Android 17 Google APIs x86_64（新引擎预览）');
+  assert.equal(mod.requiredComponents(IMG({ next: true }))[2].name, '系统镜像 Android 17 Google Play x86_64（新引擎预览）');
   // Android 14 (with or without 17): the check's own rows, untouched
   for (const c of [IMG({ classic: true }), IMG({ classic: true, next: true })]) {
     assert.deepEqual(plain(mod.requiredComponents(c)), plain(c.components.filter((x) => !x.optional)));
@@ -1179,7 +1226,7 @@ test('补全组件 with neither image: Android 14 or Android 17, Android 14 to s
   assert.deepEqual(radios.map((r) => r.checked), [true, false]);
   const text = d.dialogs[0].options.body.textContent;
   assert.match(text, /Android 14（约 1\.5 GB）/);
-  assert.match(text, /Android 17（新引擎预览，约 2 GB）/);
+  assert.match(text, /Android 17 Google Play（新引擎预览，约 2.2 GB）/);
   await agree(d);
   const post = fetchPost(d);
   assert.equal('engine' in post.body, false, 'the default is the classic fetch, as before');

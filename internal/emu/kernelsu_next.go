@@ -1,0 +1,303 @@
+package emu
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"modavd/internal/avd"
+	"modavd/internal/errs"
+	"modavd/internal/guestpatch"
+	"modavd/internal/kernelsu"
+	"modavd/internal/root"
+)
+
+const nextPackageAdvice = "请重新完整解压 ModAVD 发布包，恢复 sdk\\emulator\\engine-next\\kernelsu 里的文件"
+
+func (m *Manager) nextKernelSU() (kernelsu.Profile, string, error) {
+	release, _, err := kernelsu.ReadKernelRelease(filepath.Join(m.Root.RuntimeSDK(), root.NextSystemImageTarget(), "kernel-ranchu"))
+	if err != nil {
+		return kernelsu.Profile{}, "", err
+	}
+	p, err := kernelsu.NextProfile(release)
+	if err != nil {
+		return kernelsu.Profile{}, "", err
+	}
+	return p, p.NextDir(m.Root.EngineEmulatorDir()), nil
+}
+
+func (m *Manager) nextRamdisk() (string, error) {
+	sdk := m.Root.RuntimeSDK()
+	profile, dir, err := m.nextKernelSU()
+	if err == nil {
+		var path string
+		path, err = kernelsu.NextRamdisk(m.Root.GuestPatchDir(), filepath.Join(sdk, root.NextSystemImageTarget(), "ramdisk.img"), dir, profile)
+		if err == nil {
+			return path, nil
+		}
+	}
+	return "", errs.Wrap(errs.NotReady, err, "准备新引擎 KernelSU 启动镜像失败："+err.Error()).WithAdvice(nextPackageAdvice)
+}
+
+const (
+	nextModuleID       = "modavd"
+	nextModuleVersion  = 1
+	nextModuleDir      = "/data/adb/modules/" + nextModuleID
+	nextInstallTimeout = 2 * time.Minute
+)
+
+// Each section returns independently. Check the underlying image as well as
+// the copy: after an image change the host must see the new original.
+const nextPostFS = `#!/system/bin/sh
+MODDIR=${0%/*}
+
+# linker64
+bind_linker() {
+  L=/apex/com.android.runtime/bin/linker64
+  A=$MODDIR/linker64.alias
+  if [ ! -f "$A" ] || [ "$(sha256sum "$A" | cut -d' ' -f1)" != "@ALIAS@" ]; then
+    echo "<3>modavd: linker64 alias missing or corrupt, skipping" > /dev/kmsg
+    return
+  fi
+  if [ ! -f "$L" ] || [ "$(sha256sum "$L" | cut -d' ' -f1)" != "@ORIG@" ]; then
+    echo "<3>modavd: linker64 image changed, skipping" > /dev/kmsg
+    return
+  fi
+  if chown 0:2000 "$A" && chmod 0755 "$A" && chcon u:object_r:system_linker_exec:s0 "$A" && mount -o bind "$A" "$L"; then
+    echo "<6>modavd: linker64 bind ok" > /dev/kmsg
+  else
+    echo "<3>modavd: linker64 bind failed" > /dev/kmsg
+  fi
+}
+bind_linker
+`
+
+func nextModuleZip(rec linkerAliasRecord, alias []byte) ([]byte, error) {
+	if !isSHA256Hex(rec.OrigSHA256) || guestpatch.SHA256Hex(alias) != rec.FixSHA256 {
+		return nil, fmt.Errorf("linker64 别名校验失败")
+	}
+	prop := fmt.Sprintf("id=%s\nname=ModAVD\nversion=%d\nversionCode=%d\nauthor=ModAVD\ndescription=ModAVD boot setup\noriginal=%s\nalias=%s\n", nextModuleID, nextModuleVersion, nextModuleVersion, rec.OrigSHA256, rec.FixSHA256)
+	script := strings.NewReplacer("@ORIG@", rec.OrigSHA256, "@ALIAS@", rec.FixSHA256).Replace(nextPostFS)
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	for _, f := range []struct {
+		name string
+		data []byte
+	}{
+		{"module.prop", []byte(prop)}, {"post-fs-data.sh", []byte(script)}, {linkerAliasCacheName, alias},
+	} {
+		out, err := w.Create(f.name)
+		if err != nil {
+			return nil, err
+		}
+		if _, err = out.Write(f.data); err != nil {
+			return nil, err
+		}
+	}
+	if err := w.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func playAliasCache(cache, orig string) string {
+	return filepath.Join(filepath.Dir(cache), "next-play", orig, linkerAliasCacheName)
+}
+
+func playAliasMounted(fx linkerAliasIO, fix string) bool {
+	res := fx.shell(`su 0 sh -c 'set -- $(pidof zygote64); [ -n "$1" ] && sha256sum /proc/$1/root`+linkerImagePath+`'`, 0)
+	fields := strings.Fields(res.Out)
+	return res.Code == 0 && len(fields) > 0 && fields[0] == fix
+}
+
+// The shell cannot stat /data/adb itself. Missing su is normal only before
+// bootstrap. An adb failure must never be treated as a request to reinstall.
+const nextProbe = `su 0 sh -c 'test -x /data/adb/ksud || { echo missing; exit; }; echo installed; cd ` + nextModuleDir + ` 2>/dev/null || exit 0; cat module.prop; sha256sum linker64.alias 2>/dev/null || true'`
+
+type nextModuleState struct {
+	installed                        bool
+	version, original, alias, actual string
+}
+
+func readNextModule(g guestIO) (nextModuleState, error) {
+	var s nextModuleState
+	res := g.shell(nextProbe, 0)
+	if res.Code == 127 || (res.Code == 0 && strings.TrimSpace(res.Out) == "missing") {
+		return s, nil
+	}
+	for _, line := range outputLines(res.Out) {
+		line = strings.TrimSpace(line)
+		k, v, _ := strings.Cut(line, "=")
+		switch k {
+		case "installed":
+			s.installed = true
+		case "versionCode":
+			s.version = v
+		case "original":
+			s.original = v
+		case "alias":
+			s.alias = v
+		default:
+			if f := strings.Fields(line); len(f) == 2 && f[1] == "linker64.alias" {
+				s.actual = f[0]
+			}
+		}
+	}
+	if res.Code != 0 || !s.installed {
+		return s, fmt.Errorf("无法确认 KernelSU 安装状态：%s", tail(res.Out, 200))
+	}
+	return s, nil
+}
+
+func (s nextModuleState) matches(r linkerAliasRecord) bool {
+	return s.installed && s.version == fmt.Sprint(nextModuleVersion) && s.original == r.OrigSHA256 && s.alias == r.FixSHA256 && s.actual == s.alias
+}
+
+// The APEX path may already be the module's bind. Never patch that copy.
+// In that case recover a lost host cache from the verified alias itself.
+func (m *Manager) playAlias(i int, fx linkerAliasIO, s nextModuleState) (linkerAliasRecord, []byte, error) {
+	var rec linkerAliasRecord
+	res := fx.shell(linkerStateScript, 0)
+	visible, _ := parseLinkerState(res.Out)
+	if res.Code != 0 || !isSHA256Hex(visible) {
+		return rec, nil, fmt.Errorf("读不出系统 linker64 的哈希")
+	}
+	mounted := visible == s.alias && isSHA256Hex(s.original)
+	orig := visible
+	if mounted {
+		orig = s.original
+	}
+	fx.cache = playAliasCache(fx.cache, orig)
+	rec, ok := readLinkerAliasRecord(fx.record)
+	data, _ := os.ReadFile(fx.cache)
+	if ok && rec.OrigSHA256 == orig && len(data) > 0 && guestpatch.SHA256Hex(data) == rec.FixSHA256 {
+		return rec, data, nil
+	}
+	rec = linkerAliasRecord{OrigSHA256: orig}
+	if mounted {
+		rec.FixSHA256 = visible
+		tmp, err := os.MkdirTemp("", "modavd-linker-")
+		if err != nil {
+			return rec, nil, err
+		}
+		defer os.RemoveAll(tmp)
+		path := filepath.Join(tmp, linkerAliasCacheName)
+		if r := fx.adb(linkerAliasTimeout, "pull", linkerImagePath, path); r.Code != 0 {
+			return rec, nil, fmt.Errorf("读取已挂载的 linker64 别名失败：%s", tail(r.Out, 200))
+		}
+		data, err = os.ReadFile(path)
+		if err != nil || guestpatch.SHA256Hex(data) != visible {
+			return rec, nil, fmt.Errorf("linker64 别名校验失败")
+		}
+		if err = os.MkdirAll(filepath.Dir(fx.cache), 0o755); err != nil {
+			return rec, nil, err
+		}
+		if err = writeFileReplace(fx.cache, data, fmt.Sprintf("%d-%d", os.Getpid(), i)); err != nil {
+			return rec, nil, err
+		}
+	} else {
+		rec.FixSHA256, ok = m.buildLinkerAlias(i, fx, orig)
+		if !ok {
+			return rec, nil, fmt.Errorf("无法为当前镜像生成 linker64 别名")
+		}
+		data, _ = os.ReadFile(fx.cache)
+		if guestpatch.SHA256Hex(data) != rec.FixSHA256 {
+			return rec, nil, fmt.Errorf("linker64 别名校验失败")
+		}
+	}
+	return rec, data, writeLinkerAliasRecord(fx.record, rec)
+}
+
+func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mode bootSetup, prog *progressor) (bool, error) {
+	fx := m.linkerIO(ctx, inst)
+	state, err := readNextModule(fx.guestIO)
+	if err != nil {
+		return false, err
+	}
+	rec, alias, err := m.playAlias(inst.Index, fx, state)
+	if err != nil {
+		return false, err
+	}
+	if state.matches(rec) {
+		return false, nil
+	}
+	prog.needReady()
+	prog.emit("ksu-install", fmt.Sprintf("实例 %d：安装 KernelSU 和 ModAVD 模块", inst.Index), progressTune)
+	module, err := nextModuleZip(rec, alias)
+	if err != nil {
+		return false, err
+	}
+	var daemon []byte
+	if !state.installed {
+		profile, dir, err := m.nextKernelSU()
+		if err != nil {
+			return false, err
+		}
+		daemon, err = profile.ReadVerified(dir, "ksud")
+		// A resumed start may have no launch-time check in this process.
+		if err != nil {
+			return false, errs.New(errs.NotReady, "KernelSU 文件校验失败：ksud").WithAdvice(nextPackageAdvice)
+		}
+	}
+	if err = installNextModule(fx.guestIO, daemon, module); err != nil {
+		return false, err
+	}
+	// Never shut down a running instance we only adopted. Module updates take
+	// effect next boot. EnsureLinkerAlias covers this boot in either case.
+	return mode == setupLaunched && (!state.installed || state.version == ""), nil
+}
+
+func installNextModule(g guestIO, daemon, module []byte) error {
+	dir, err := os.MkdirTemp("", "modavd-ksu-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	remote := "/data/local/tmp/" + filepath.Base(dir)
+	if r := g.shell("mkdir -m 700 "+remote, 0); r.Code != 0 {
+		return fmt.Errorf("创建 KernelSU 临时目录失败：%s", tail(r.Out, 200))
+	}
+	defer g.shell("rm -rf "+remote, 0)
+	push := func(path, name string) error {
+		if r := g.adb(nextInstallTimeout, "push", path, remote+"/"+name); r.Code != 0 {
+			return fmt.Errorf("推送 %s 失败：%s", name, tail(r.Out, 200))
+		}
+		return nil
+	}
+	if len(daemon) != 0 {
+		local := filepath.Join(dir, "ksud")
+		if err = os.WriteFile(local, daemon, 0600); err != nil {
+			return err
+		}
+		if err = push(local, "ksud"); err != nil {
+			return err
+		}
+	}
+	path := filepath.Join(dir, "modavd.zip")
+	if err = os.WriteFile(path, module, 0o600); err != nil {
+		return err
+	}
+	if err = push(path, "modavd.zip"); err != nil {
+		return err
+	}
+	const done = "MODAVD_MODULE_INSTALLED"
+	install := "/data/adb/ksud module install " + remote + "/modavd.zip && echo " + done
+	cmd := "su 0 sh -c '" + install + "'"
+	if len(daemon) != 0 {
+		// Install from a different path: ksud copies itself to /data/adb/ksud.
+		bootstrap := "mkdir -p /data/adb && cp " + remote + "/ksud /data/adb/ksud.new && " +
+			"chmod 755 /data/adb/ksud.new && /data/adb/ksud.new install && " +
+			"test -x /data/adb/ksud && rm -f /data/adb/ksud.new && " + install
+		cmd = "chmod 755 " + remote + "/ksud && echo '" + bootstrap + "' | " + remote + "/ksud debug su"
+	}
+	r := g.shell(cmd, nextInstallTimeout)
+	if r.Code != 0 || !strings.HasSuffix(strings.TrimSpace(r.Out), done) {
+		return fmt.Errorf("安装 KernelSU 模块失败：%s", tail(r.Out, 300))
+	}
+	return nil
+}

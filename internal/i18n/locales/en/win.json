@@ -52,6 +52,7 @@
   "读不到 %s 所在卷的文件系统: %v": "Cannot read the file system of the volume of %s: %v",
   "读不到 %s 所在卷的文件系统：系统没给出名字": "Cannot read the file system of the volume of %s: the system gave no name",
   "读不到 %s 所在磁盘的剩余空间: %v": "Cannot read the free space of the disk of %s: %v",
+  "读不到 %s 的文件属性: %v": "Cannot read the file attributes of %s: %v",
   "读不到%s的命令行: %v": "Cannot read the command line of %s: %v",
   "读不到%s的程序路径: %v": "Cannot read the program path of %s: %v",
   "读不到文件占用的磁盘空间: %v": "Cannot read the disk space used by the file: %v",

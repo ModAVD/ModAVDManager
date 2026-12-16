@@ -581,7 +581,7 @@ const IMG = ({ classic = false, next = false, adb = true, engine = true } = {}) 
   // the back end's own answer where Android 14 is not installed and the new engine is usable (internal/emu SystemImageInfo)
   const systemImage = engine === true && !classic ? { system_image: { choice: true, satisfied_by: next ? ['next'] : [], images: [
     { kind: 'classic', name: '系统镜像 Android 14 Google APIs x86_64', installed: false },
-    { kind: 'next', name: '系统镜像 Android 37.0 Google APIs x86_64', installed: next }] } } : {};
+    { kind: 'next', name: '系统镜像 Android 37.0 Google Play x86_64', installed: next }] } } : {};
   return {
     ready: met,
     items: [{ id: 'accel', title: '硬件加速', ok: true, blocking: true, reason: 'ok' },
@@ -618,7 +618,7 @@ test('only Android 17 installed: no banner, no 暂时不能开机, the required 
   assert.deepEqual(requiredRows(p).map(rowCells), [
     ['平台工具（adb）', '37.0.1', '已安装'],
     ['Android 模拟器（emulator）', '', '已安装'],
-    ['系统镜像 Android 17 Google APIs x86_64（新引擎预览）', '', '已安装'],
+    ['系统镜像 Android 17 Google Play x86_64（新引擎预览）', '', '已安装'],
   ]);
   assert.ok(!/comp-fetch/.test(all(groups[1]).filter(x => !x.hidden).map(x => x.className).join(' ')), 'no 补全组件');
   // Android 14 is a row of 可选组件, not installed, with its download
@@ -641,7 +641,7 @@ test('neither image installed: one required row for the choice, 缺少, the size
   const { check, groups } = parts(p);
   assert.match(all(check).find(x => /check-sum/.test(x.className)).textContent, /暂时不能开机/);
   assert.equal(groups[1].childNodes[0].childNodes[0].textContent, '必需组件2 / 3 已安装');
-  assert.deepEqual(requiredRows(p).map(rowCells)[2], ['系统镜像', 'Android 14 约 1.5 GB，或 Android 17（新引擎预览）约 2 GB', '缺少']);
+  assert.deepEqual(requiredRows(p).map(rowCells)[2], ['系统镜像', 'Android 14 约 1.5 GB，或 Android 17 Google Play（新引擎预览）约 2.2 GB', '缺少']);
   const fetch = all(groups[1]).find(x => /comp-fetch/.test(x.className));
   assert.equal(fetch.hidden, false);
   assert.match(fetch.textContent, /选一种系统镜像/);

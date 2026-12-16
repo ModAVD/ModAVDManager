@@ -51,9 +51,10 @@ func markInstanceEngine(t *testing.T, m *Manager, i int, k engine.Kind) {
 	}
 }
 
-// TestDiskCommandsRefusedForNextEngine: trim, info and compact refuse a new
-// engine instance before the process scan, a lock or the overlay file is
-// touched (ENGINE-DESIGN §7.10).
+// TestDiskCommandsRefusedForNextEngine: trim and compact refuse a new engine
+// instance before the process scan, a lock or the overlay file is touched
+// (ENGINE-DESIGN §7.10). Disk info is the one disk tool E1 opened; it has its
+// own tests.
 func TestDiskCommandsRefusedForNextEngine(t *testing.T) {
 	m := diskTestManager(t, 500<<30)
 	ctx := context.Background()
@@ -73,7 +74,6 @@ func TestDiskCommandsRefusedForNextEngine(t *testing.T) {
 		call func() error
 	}{
 		{"trim", func() error { _, err := m.DiskTrim(ctx, i); return err }},
-		{"info", func() error { _, err := m.DiskInfo(ctx, i); return err }},
 		{"compact", func() error { _, err := m.DiskCompact(ctx, i); return err }},
 	} {
 		t.Run(c.name, func(t *testing.T) {

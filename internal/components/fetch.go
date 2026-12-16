@@ -57,9 +57,8 @@ var (
 	diskFree               = host.DiskFree
 	// playStoreCatalogue is the optional Google Play Store (Options.PlayStore); playStoreExtract takes its files out of
 	// the Play image's system.img.
-	playStoreCatalogue     = root.PlayStoreComponent
-	nextPlayStoreCatalogue = root.NextPlayStoreComponent
-	playStoreExtract       = playstore.Extract
+	playStoreCatalogue = root.PlayStoreComponent
+	playStoreExtract   = playstore.Extract
 )
 
 // License returns the Android SDK license text and the mirror it came from, read from the mirrors of source the
@@ -407,7 +406,7 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 		androidVersion = "15"
 	}
 	if f.o.EngineNext {
-		androidVersion = "37.0"
+		androidVersion = "37.0 Google Play"
 	}
 	what := "adb、Android " + androidVersion + " 系统镜像"
 	if f.o.PlayStore {
@@ -468,11 +467,7 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 	}
 	var storeID string
 	if f.o.PlayStore {
-		catalogue := playStoreCatalogue
-		if f.o.EngineNext {
-			catalogue = nextPlayStoreCatalogue
-		}
-		store := catalogue()
+		store := playStoreCatalogue()
 		storeID = store.ID
 		specs = append(specs, store)
 	}

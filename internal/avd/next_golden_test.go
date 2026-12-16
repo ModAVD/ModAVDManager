@@ -23,7 +23,7 @@ import (
 // classic template plus the next instance's own keys, hw.ramSize as a plain
 // number, the API 37 image and trampoline.force_version.
 var nextConfigGolden = strings.Join([]string{
-	"PlayStore.enabled=no", "abi.type=x86_64", "avd.ini.encoding=UTF-8", "disk.cachePartition=yes",
+	"PlayStore.enabled=yes", "abi.type=x86_64", "avd.ini.encoding=UTF-8", "disk.cachePartition=yes",
 	"disk.cachePartition.size=66MB", "fastboot.forceColdBoot=yes", "fastboot.forceFastBoot=no",
 	"hw.accelerometer=yes", "hw.arc=false", "hw.audioInput=no", "hw.audioOutput=no", "hw.battery=yes",
 	"hw.camera.back=none", "hw.camera.front=none", "hw.cpu.arch=x86_64", "hw.dPad=no", "hw.gps=no",
@@ -31,11 +31,11 @@ var nextConfigGolden = strings.Join([]string{
 	"hw.initialOrientation=landscape", "hw.keyboard=yes", "hw.keyboard.lid=yes", "hw.lcd.depth=32",
 	"hw.lcd.vsync=60", "hw.mainKeys=yes", "hw.sdCard=no", "hw.sensors.orientation=yes",
 	"hw.sensors.proximity=no", "hw.trackBall=no", "hw.useext4=yes", "showDeviceFrame=no",
-	"tag.display=Google APIs", "tag.id=google_apis", "target=android-37.0", "vm.heapSize=192",
+	"tag.display=Google Play", "tag.id=google_apis_playstore", "target=android-37.0", "vm.heapSize=192",
 	"hw.gltransport=asg", "trampoline.force_version=10",
 	"avd.id=mas_3", "avd.name=mas_3", "avd.ini.displayname=mas_3", "disk.dataPartition.size=256G",
 	"hw.cpu.ncore=6", "hw.ramSize=6144", "hw.lcd.width=1920", "hw.lcd.height=1080", "hw.lcd.density=280",
-	`image.sysdir.1=system-images\android-37.0\google_apis\x86_64\`, "",
+	`image.sysdir.1=system-images\android-37.0\google_apis_playstore\x86_64\`, "",
 }, "\r\n")
 
 // nextIniGolden is avd\mas_3.ini; %s is the instance directory.

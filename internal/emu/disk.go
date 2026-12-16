@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/root"
@@ -141,8 +142,9 @@ func (m *Manager) DiskTrim(ctx context.Context, i int) (*DiskTrimResult, error) 
 // for a large image, but a slow or busy disk gets room.
 const diskCheckTimeout = 5 * time.Minute
 
-// DiskInfoResult reports `modavd disk <id> info`: the sizes of the instance's data disk (the qcow2 overlay; its
-// backing image is read-only and shared), so the user sees what a reclaim would save.
+// DiskInfoResult reports `modavd disk <id> info`: the sizes of the instance's data disk (the qcow2 overlay; the
+// classic backing image is read-only and shared, the new engine's raw backing is per instance and reported in
+// Backing), so the user sees what a reclaim would save.
 type DiskInfoResult struct {
 	Index int `json:"index"`
 	// Overlay is the data disk's qcow2 overlay file.
@@ -165,8 +167,26 @@ type DiskInfoResult struct {
 	// ReclaimableBytes estimates what a compact would save: OnDiskBytes minus AllocatedBytes (the rewritten image is
 	// about AllocatedBytes plus a little metadata, so the real saving is slightly less). nil while the instance runs
 	// or when the image check found errors.
-	ReclaimableBytes *int64   `json:"reclaimable_bytes,omitempty"`
-	Warnings         []string `json:"warnings,omitempty"`
+	ReclaimableBytes *int64 `json:"reclaimable_bytes,omitempty"`
+	// Sparse is whether the overlay carries the host's sparse attribute (its zero ranges may be holes). nil when the
+	// host cannot tell, and always nil for the classic engine, whose output stays as it was.
+	Sparse *bool `json:"sparse,omitempty"`
+	// Backing is the new engine's raw data disk under the overlay (userdata.img). nil for the classic engine, whose
+	// backing image is shared and read-only and so not part of the instance's host usage.
+	Backing  *DiskFileInfo `json:"backing,omitempty"`
+	Warnings []string      `json:"warnings,omitempty"`
+}
+
+// DiskFileInfo is one data disk file and what it takes on the host. Every size is
+// best effort: what cannot be read is left out (never reported as zero).
+type DiskFileInfo struct {
+	Path string `json:"path"`
+	// LogicalBytes is the file's logical length.
+	LogicalBytes int64 `json:"logical_bytes,omitempty"`
+	// OnDiskBytes is what the file occupies on the host volume (a sparse file counts only its data).
+	OnDiskBytes *int64 `json:"on_disk_bytes,omitempty"`
+	// Sparse is the host's sparse attribute of the file; nil when the host cannot tell.
+	Sparse *bool `json:"sparse,omitempty"`
 }
 
 // qcow2Header is the part of a qcow2 header info needs.
@@ -279,6 +299,43 @@ func reclaimable(onDisk, allocated int64) int64 {
 	return 0
 }
 
+// diskFileInfo reads one data disk file's host-side sizes. Each part is best effort:
+// what cannot be read is left out and said in the warnings, never reported as zero.
+func diskFileInfo(path string) (*DiskFileInfo, []string) {
+	fi := &DiskFileInfo{Path: path}
+	st, err := os.Stat(path)
+	if err != nil {
+		return fi, []string{"读不到数据盘文件 " + path + "：" + err.Error()}
+	}
+	fi.LogicalBytes = st.Size()
+	var warnings []string
+	if n, err := host.AllocatedFileBytes(path); err != nil {
+		warnings = append(warnings, "读不到数据盘文件的宿主占用："+err.Error())
+	} else {
+		fi.OnDiskBytes = new(int64(n))
+	}
+	if sparse, err := host.IsSparseFile(path); err != nil {
+		warnings = append(warnings, "读不到数据盘文件的稀疏属性："+err.Error())
+	} else {
+		fi.Sparse = &sparse
+	}
+	return fi, warnings
+}
+
+// nextDiskHostInfo adds what the classic report does not have: the overlay's sparse
+// attribute and the new engine's per-instance raw backing disk. The qcow2 overlay is
+// the file qemu writes to; the backing is what the engine built sparse at first boot.
+func nextDiskHostInfo(res *DiskInfoResult, dir string, spec engine.Spec) {
+	if sparse, err := host.IsSparseFile(res.Overlay); err != nil {
+		res.Warnings = append(res.Warnings, "读不到覆盖层的稀疏属性："+err.Error())
+	} else {
+		res.Sparse = &sparse
+	}
+	backing, warnings := diskFileInfo(filepath.Join(dir, spec.DataDiskBacking()))
+	res.Backing = backing
+	res.Warnings = append(res.Warnings, warnings...)
+}
+
 // DiskInfo reports the data disk's sizes of instance i (see DiskInfoResult). It works for a running and a stopped
 // instance. Allocated and reclaimable figures require an offline instance and its start lock. Lock failures fall
 // back to readable header/host sizes with warnings; an unreadable size is omitted. errs.NotFound when no overlay
@@ -291,12 +348,14 @@ func (m *Manager) DiskInfo(ctx context.Context, i int) (*DiskInfoResult, error) 
 	if err != nil {
 		return nil, err
 	}
-	// Before the overlay is touched: the new engine's first version has no disk
-	// info (ENGINE-DESIGN §7.10).
-	if err := requireDiskInfoEngine(in); err != nil {
+	// Before the overlay is touched: the engine must support disk info. The spec
+	// also names the engine's own data disk files (the classic pair, or the new
+	// engine's userdata.img and its qcow2 layer).
+	spec, err := requireDiskInfoEngine(in)
+	if err != nil {
 		return nil, err
 	}
-	overlay := filepath.Join(in.Dir, userdataOverlay)
+	overlay := filepath.Join(in.Dir, spec.DataDiskOverlay())
 	if !regularFile(overlay) {
 		return nil, errs.Newf(errs.NotFound, "实例 %d 没有数据盘覆盖层: %s", i, overlay).
 			WithAdvice("实例还没开过机，或数据盘不是这种格式")
@@ -338,6 +397,12 @@ func (m *Manager) DiskInfo(ctx context.Context, i int) (*DiskInfoResult, error) 
 	} else {
 		res.LogicalBytes, res.ClusterBytes = hdr.VirtualSize, hdr.ClusterSize
 	}
+	// The new engine's data disk is a qcow2 layer over a per-instance sparse raw
+	// disk: report the layer's sparse attribute and the backing's own sizes. The
+	// classic backing is shared and read-only, so its report stays as it was.
+	if spec.Kind == engine.Next {
+		nextDiskHostInfo(res, in.Dir, spec)
+	}
 	if !locked || running || herr != nil {
 		return res, nil
 	}
@@ -367,6 +432,77 @@ func (m *Manager) DiskInfo(ctx context.Context, i int) (*DiskInfoResult, error) 
 	if res.OnDiskBytes != nil {
 		rec := reclaimable(*res.OnDiskBytes, alloc)
 		res.ReclaimableBytes = &rec
+	}
+	return res, nil
+}
+
+// DiskDetailsResult reports the data disk as the instance page's details show it: the sizes and sparse attribute of
+// the overlay and, for the new engine, of its raw backing. It comes from the qcow2 header and the host file attributes
+// only; the fields of DiskInfoResult that need a qemu-img check (allocated_bytes, reclaimable_bytes) are not part of it.
+type DiskDetailsResult struct {
+	Index int `json:"index"`
+	// Overlay is the data disk's qcow2 overlay file.
+	Overlay string `json:"overlay"`
+	// LogicalBytes is the virtual size of the disk (qcow2 header); 0 when it could not be read.
+	LogicalBytes int64 `json:"logical_bytes,omitempty"`
+	// OnDiskBytes is what the overlay occupies on the host volume (a sparse file counts only its data); nil when the
+	// host allocation cannot be read.
+	OnDiskBytes *int64 `json:"on_disk_bytes,omitempty"`
+	// Sparse is whether the overlay carries the host's sparse attribute; nil when the host cannot tell.
+	Sparse *bool `json:"sparse,omitempty"`
+	// Backing is the new engine's raw data disk under the overlay; nil for the classic engine, whose backing image is
+	// shared and read-only.
+	Backing  *DiskFileInfo `json:"backing,omitempty"`
+	Warnings []string      `json:"warnings,omitempty"`
+}
+
+// DiskDetails reports the data disk's sizes and sparse attribute of instance i for the instance page. It reads only
+// the qcow2 header and the host file attributes: it takes no start lock and runs no qemu-img check, so asking for the
+// details can never delay a boot or a compact. The CLI's `modavd disk <i> info` keeps the full check (DiskInfo).
+// errs.NotFound when no overlay exists.
+func (m *Manager) DiskDetails(ctx context.Context, i int) (*DiskDetailsResult, error) {
+	if err := requireLifecycle(); err != nil {
+		return nil, err
+	}
+	in, err := m.instance(i)
+	if err != nil {
+		return nil, err
+	}
+	spec, err := requireDiskInfoEngine(in)
+	if err != nil {
+		return nil, err
+	}
+	overlay := filepath.Join(in.Dir, spec.DataDiskOverlay())
+	if !regularFile(overlay) {
+		return nil, errs.Newf(errs.NotFound, "实例 %d 没有数据盘覆盖层: %s", i, overlay).
+			WithAdvice("实例还没开过机，或数据盘不是这种格式")
+	}
+	if err := ctxErr(ctx); err != nil {
+		return nil, err
+	}
+	res := &DiskDetailsResult{Index: i, Overlay: overlay}
+	if onDisk, err := host.AllocatedFileBytes(overlay); err != nil {
+		res.Warnings = append(res.Warnings, "读不到数据盘的宿主占用："+err.Error())
+	} else {
+		res.OnDiskBytes = new(int64(onDisk))
+	}
+	// Best effort snapshots: the header and the attributes are read without a lock, so a start or compact may change
+	// the file at the same time; the values are what was read, never a claim of a consistent image.
+	hdr, herr := readQcow2Header(overlay)
+	if herr != nil {
+		res.Warnings = append(res.Warnings, herr.Error())
+	} else {
+		res.LogicalBytes = hdr.VirtualSize
+	}
+	if sparse, err := host.IsSparseFile(overlay); err != nil {
+		res.Warnings = append(res.Warnings, "读不到覆盖层的稀疏属性："+err.Error())
+	} else {
+		res.Sparse = &sparse
+	}
+	if spec.Kind == engine.Next {
+		backing, warnings := diskFileInfo(filepath.Join(in.Dir, spec.DataDiskBacking()))
+		res.Backing = backing
+		res.Warnings = append(res.Warnings, warnings...)
 	}
 	return res, nil
 }

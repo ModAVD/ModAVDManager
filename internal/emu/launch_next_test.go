@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"modavd/internal/adb"
+	"modavd/internal/avd"
 	"modavd/internal/engine"
 	"modavd/internal/logx"
 	"modavd/internal/root"
@@ -227,5 +228,27 @@ func TestNextEmulatorEnv(t *testing.T) {
 		if got, _ := lastEnv(again, key); got != want {
 			t.Errorf("instance 4 %s = %q, want %q", key, got, want)
 		}
+	}
+}
+
+func TestNextPlayLaunchArgs(t *testing.T) {
+	inst := &avd.Instance{Engine: engine.Next, Name: "mas_3", Config: avd.NewIni(), Dir: t.TempDir()}
+	o := launchOptions{gpuMode: "host", sound: true}
+	inst.Config.Set("tag.id", "google_apis")
+	inst.Config.Set("image.sysdir.1", "system-images/android-37.0/google_apis_playstore/x86_64/")
+	for _, path := range []string{"", `C:\test folder\rd.img`} {
+		o.nextRamdisk = path
+		got, err := launchArgsFor(engine.Next, inst, 20030, 6144, o)
+		want := slices.Insert(slices.Clone(nextGoldenDefault), 10, "-append", "sysctl.vm.dirty_expire_centisecs=200 sysctl.vm.dirty_writeback_centisecs=100")
+		if path != "" {
+			want = slices.Insert(want, 12, "-ramdisk", path)
+		}
+		if err != nil || !inst.NextPlay() || !slices.Equal(got, want) {
+			t.Fatalf("Play: %q, want %q, %v", got, want, err)
+		}
+	}
+	inst.Engine = engine.Classic
+	if inst.NextPlay() {
+		t.Fatal("classic took Play path")
 	}
 }

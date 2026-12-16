@@ -141,21 +141,13 @@ func (f *fetcher) playStoreStaging(c root.SDKComponent) (staging, out string, er
 func (f *fetcher) playStoreFromZip(ctx context.Context, c root.SDKComponent, zipPath, staging, out string) error {
 	profile := playstore.CurrentProfile()
 	files := playStoreFiles
-	if c.ID == root.NextPlayStoreID {
-		profile = playstore.NextProfile()
-		files = profile.Files
-	}
 	member := profile.ImageMember
 	f.where = "从 " + filepath.Base(zipPath) + " 解出 " + member
 	img := filepath.Join(staging, "system.img")
 	err := f.extractMember(ctx, c, zipPath, profile, img)
 	if err == nil {
 		f.where = "从 system.img 取出 Google Play 商店的文件"
-		if c.ID == root.NextPlayStoreID {
-			f.say("  从系统镜像里取出商店、Play 服务、GSF 和商店证书…")
-		} else {
-			f.say("  从系统镜像里取出商店、Play 服务、GSF、合作伙伴设置…")
-		}
+		f.say("  从系统镜像里取出商店、Play 服务、GSF、合作伙伴设置…")
 		if xerr := playStoreExtract(img, files, out); xerr != nil {
 			err = rejected("从 Google Play 版系统镜像里取商店的文件失败：%v", xerr)
 		}
@@ -216,14 +208,14 @@ func (f *fetcher) extractMember(ctx context.Context, c root.SDKComponent, zipPat
 			return rejected("压缩包里的 %s 出现了两次", name)
 		}
 		member = e
-		if !f.darwin() && c.ID != root.NextPlayStoreID {
+		if !f.darwin() {
 			break
 		}
 	}
 	if member == nil {
 		return rejected("压缩包里没有 %s", name)
 	}
-	if f.darwin() || c.ID == root.NextPlayStoreID {
+	if f.darwin() {
 		if member.Name != name || !member.Mode().IsRegular() ||
 			member.UncompressedSize64 != uint64(profile.ImageMemberSize) {
 			return rejected("压缩包里的 %s 类型、路径或大小与组件清单不符", name)

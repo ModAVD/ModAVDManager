@@ -103,6 +103,10 @@ func requireBootableEngine(in *avd.Instance) error {
 	if err != nil {
 		return err
 	}
+	if in.LegacyNext() {
+		return errs.Newf(errs.Unsupported, "实例 %d 是用 0.51 预览版新引擎创建的，当前版本不再支持这个 Android 17 Google APIs 镜像", in.Index).
+			WithAdvice("请先备份需要保留的数据，再删除这个实例并新建一个实例。公告见 https://github.com/ModAVD/ModAVD/issues/614")
+	}
 	if !engine.Offered(spec) {
 		return errs.New(errs.Unsupported, "这个引擎还是预览功能，还没有打开").
 			WithAdvice("设置环境变量 " + engine.PreviewEnv + "=1 后再试")
@@ -176,8 +180,16 @@ func requireDiskEngine(in *avd.Instance, op func(engine.DiskOps) bool, what stri
 }
 
 // The disk tools' entry checks: one strict engine read, then the tool's capability.
-func requireDiskInfoEngine(in *avd.Instance) error {
-	return requireDiskEngine(in, func(d engine.DiskOps) bool { return d.Info }, "查看磁盘信息")
+// Disk info returns the spec because it names the engine's own data disk files.
+func requireDiskInfoEngine(in *avd.Instance) (engine.Spec, error) {
+	spec, err := strictEngine(in)
+	if err != nil {
+		return engine.Spec{}, err
+	}
+	if err := requireEngineFeature(spec, spec.Disk.Info, "查看磁盘信息"); err != nil {
+		return engine.Spec{}, err
+	}
+	return spec, nil
 }
 
 func requireDiskCompactEngine(in *avd.Instance) error {

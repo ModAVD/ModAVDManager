@@ -636,18 +636,25 @@ func (m *Manager) bridgeUpdateBlocked(ctx context.Context, i int) (mountBlocker,
 
 // bridgeRestart shuts instance i down and boots it cold, without the bridge step (the caller does that).
 func (m *Manager) bridgeRestart(ctx context.Context, i int, opt StartOptions) (*StartResult, error) {
+	return m.coldRestart(ctx, i, opt, nil)
+}
+
+func (m *Manager) coldRestart(ctx context.Context, i int, opt StartOptions, expect *host.Process) (*StartResult, error) {
 	if err := m.installerXPendingError(i); err != nil {
 		return nil, err
 	}
-	sr, err := m.Stop(ctx, i, StopOptions{creating: opt.creating})
+	sr, err := m.Stop(ctx, i, StopOptions{creating: opt.creating, expect: expect})
 	if err != nil {
 		return nil, err
+	}
+	if expect != nil && (sr.Method == "kept" || sr.Method == "already_offline") {
+		return nil, errBootStopped
 	}
 	if err := m.waitQemuGone(ctx, i); err != nil {
 		return nil, err
 	}
 	r, err := bridgeStart(m, ctx, i, StartOptions{Window: opt.Window, Timeout: opt.Timeout, Progress: opt.Progress,
-		NoBridge: true, creating: opt.creating, bridgeBoot: opt.bridgeBoot, bridgeRecovery: opt.bridgeRecovery,
+		NoBridge: true, creating: opt.creating, nextRestarted: opt.nextRestarted, bridgeBoot: opt.bridgeBoot, bridgeRecovery: opt.bridgeRecovery,
 		prefetchPackage: opt.prefetchPackage})
 	if err != nil {
 		return nil, err

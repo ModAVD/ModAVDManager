@@ -12,6 +12,7 @@ const ENGINE_ALLOWS = {
   appKeepalive: (x) => x.app_keepalive,
   diagnostics: (x) => x.diagnostics,
   compact: (x) => x.disk && x.disk.compact,
+  diskInfo: (x) => x.disk && x.disk.info,
   keymap: (x) => x.keymap,
   clone: (x) => x.clone,
   change: (x) => x.known, // settings, proxy: anything that changes the instance
