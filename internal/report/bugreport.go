@@ -24,12 +24,27 @@ func (c *collector) bugReport(name, serial, androidDir string) {
 	ctx, cancel := context.WithTimeout(c.ctx, bugReportTimeout)
 	defer cancel()
 	c.progress("正在收集：" + name + " 的 bugreport（可能要几分钟）")
+	var errLog strings.Builder // raw error text: crash/android/<name>-bugreport-errors.txt, never the summary
+	defer func() {
+		if errLog.Len() == 0 {
+			return
+		}
+		if err := os.MkdirAll(androidDir, 0o755); err != nil {
+			c.L("  bugreport：建不了目录：" + errText(err))
+			return
+		}
+		text := "# " + name + " 的 bugreport 错误原文（不要公开）\n" + errLog.String()
+		if err := os.WriteFile(filepath.Join(androidDir, name+"-bugreport-errors.txt"), []byte(text), 0o644); err != nil {
+			c.L("  bugreport：写错误原文失败：" + errText(err))
+		}
+	}()
 	res, err := c.liveAdbCtx(ctx, name, serial, bugReportTimeout, nil, "shell", "bugreportz -p")
 	if errors.Is(err, errLiveStopped) {
 		return
 	}
 	if err != nil {
-		c.L("  bugreport：读取失败：" + err.Error())
+		c.L("  bugreport：读取失败（读取中断）")
+		fmt.Fprintf(&errLog, "bugreportz -p：%s\n", err.Error())
 		return
 	}
 	if res.TimedOut {
@@ -44,7 +59,8 @@ func (c *collector) bugReport(name, serial, androidDir string) {
 		}
 	}
 	if path == "" {
-		c.L(fmt.Sprintf("  bugreport：设备没有生成完整的报告（退出码 %d %s）", res.ExitCode, netTrim(res.Stderr)))
+		c.L(fmt.Sprintf("  bugreport：设备没有生成完整的报告（退出码 %d）", res.ExitCode))
+		fmt.Fprintf(&errLog, "bugreportz -p：退出码 %d\n%s\n", res.ExitCode, netTrim(res.Stderr))
 		return
 	}
 	if err := os.MkdirAll(androidDir, 0o755); err != nil {
@@ -66,7 +82,8 @@ func (c *collector) bugReport(name, serial, androidDir string) {
 		case res.TimedOut:
 			c.L("  bugreport：超时（5 分钟），已放弃")
 		case err != nil:
-			c.L("  bugreport：读取失败：" + err.Error())
+			c.L("  bugreport：读取失败（读取中断）")
+			fmt.Fprintf(&errLog, "cat %s：%s\n", path, err.Error())
 		default:
 			c.L("  bugreport：写文件失败：" + errText(closeErr))
 		}
@@ -80,7 +97,8 @@ func (c *collector) bugReport(name, serial, androidDir string) {
 	}
 	if err := completeZip(dst); err != nil {
 		_ = os.Remove(dst)
-		c.L("  bugreport：收到的 zip 不完整（" + err.Error() + "），没存")
+		c.L("  bugreport：收到的 zip 不完整，没存")
+		fmt.Fprintf(&errLog, "校验 zip：%s\n", err.Error())
 		return
 	}
 	c.L(fmt.Sprintf("  bugreport：%s（%s）", formatSize(float64(fi.Size())), filepath.Base(dst)))

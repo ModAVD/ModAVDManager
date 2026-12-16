@@ -358,6 +358,43 @@ func TestDropboxSameSecondSameTag(t *testing.T) {
 	}
 }
 
+// One print of the same second and tag can return more records than the entry budget still allows (39 taken, a
+// group of 2): only the records that fit are written, the rest counts as truncated.
+func TestDropboxSameSecondCappedByEntries(t *testing.T) {
+	setDropboxLimits(t, dropboxMaxBytes, 1, dropboxTimeout)
+	stamp := "2026-01-10 08:00:00"
+	print := "========================================\n" + stamp + " data_app_crash (text, 10 bytes)\nfirst body\n" +
+		"========================================\n" + stamp + " data_app_crash (text, 11 bytes)\nsecond body\n"
+	shell := map[string]scenarioShell{
+		"dumpsys dropbox":           {Out: stamp + " data_app_crash (text, 10 bytes)\n" + stamp + " data_app_crash (text, 11 bytes)\n"},
+		"date '+%Y-%m-%d %H:%M:%S'": {Out: "2026-01-10 09:00:00\n"},
+		"dumpsys dropbox --print " + stamp + " data_app_crash": {Out: print},
+	}
+	c := runningCollector(t, dropboxAdb(t, shell))
+	if err := c.live(); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(c.stage, "crash", "android", "mas_1-dropbox.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "first body") || strings.Contains(string(b), "second body") {
+		t.Errorf("want only the first record stored:\n%s", b)
+	}
+	live, err := os.ReadFile(filepath.Join(c.stage, "live", "mas_1-dropbox.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"# 找到 2 条，取回 1 条，没取回 1 条", "# 另有 1 条超过上限或没来得及"} {
+		if !strings.Contains(string(live), want) {
+			t.Errorf("live counts miss %q:\n%s", want, live)
+		}
+	}
+	if out := strings.Join(c.lines, "\n"); !strings.Contains(out, "  dropbox：部分取回，已存 1 条，另有 1 条没取回（超过上限）") {
+		t.Errorf("summary:\n%s", out)
+	}
+}
+
 // A record found in the listing whose first body read times out is "found but not read back", not "no records".
 func TestDropboxFirstBodyUnreadable(t *testing.T) {
 	setDropboxLimits(t, dropboxMaxBytes, dropboxMaxEntries, 100*time.Millisecond)

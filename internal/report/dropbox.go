@@ -124,7 +124,7 @@ func (c *collector) dropbox(name, serial, liveDir, androidDir string) {
 		return // the identity gate wrote its line
 	}
 	if err != nil {
-		c.L("  dropbox：读取失败：" + err.Error())
+		c.L("  dropbox：读取失败（读取中断）")
 		return
 	}
 	if res.TimedOut {
@@ -132,7 +132,7 @@ func (c *collector) dropbox(name, serial, liveDir, androidDir string) {
 		return
 	}
 	if res.ExitCode != 0 && len(res.Stdout) == 0 {
-		c.L(fmt.Sprintf("  dropbox：读取失败（退出码 %d %s）", res.ExitCode, netTrim(res.Stderr)))
+		c.L(fmt.Sprintf("  dropbox：读取失败（adb 失败，退出码 %d）", res.ExitCode))
 		return
 	}
 	all := parseDropboxListing(decodeText(res.Stdout))
@@ -143,6 +143,7 @@ func (c *collector) dropbox(name, serial, liveDir, androidDir string) {
 	match := selectDropbox(all, cutoff)
 
 	var body strings.Builder
+	var errLog strings.Builder // raw error text: crash/android/<name>-dropbox-errors.txt, never live/
 	fmt.Fprintf(&body, "# %s 的系统记录（dropbox；普通 shell，不用 root）\n", name)
 	fmt.Fprintf(&body, "# 时间基准：%s，只要最近 3 天（%s 之后）\n", base, cutoff)
 	body.WriteString("# 清单：dumpsys dropbox；正文：dumpsys dropbox --print <时间> <类别>\n")
@@ -184,12 +185,13 @@ func (c *collector) dropbox(name, serial, liveDir, androidDir string) {
 		why := ""
 		switch {
 		case err != nil:
-			why, problem = err.Error(), err.Error()
+			why, problem = "读取中断", "读取中断"
+			fmt.Fprintf(&errLog, "%s %s：%s\n", e.stamp, e.tag, err.Error())
 		case res.TimedOut:
 			why, timedOut = "超时", true
 		case res.ExitCode != 0 && w.buf.Len() == 0:
-			why = fmt.Sprintf("退出码 %d %s", res.ExitCode, netTrim(res.Stderr))
-			problem = why
+			why, problem = fmt.Sprintf("adb 失败，退出码 %d", res.ExitCode), "adb 失败"
+			fmt.Fprintf(&errLog, "%s %s：退出码 %d\n%s\n", e.stamp, e.tag, res.ExitCode, netTrim(res.Stderr))
 		}
 		text := w.buf.String()
 		read := parseDropboxListing(text)
@@ -202,6 +204,19 @@ func (c *collector) dropbox(name, serial, liveDir, androidDir string) {
 			fmt.Fprintf(&body, "# %s %s：找到了，但没取回（%s）\n", e.stamp, e.tag, why)
 			continue
 		}
+		total := len(read)
+		found += total - 1
+		allowed := dropboxMaxEntries - retrieved
+		if allowed < 0 {
+			allowed = 0
+		}
+		if allowed < total {
+			// one print can return several records: keep only what the entry budget still allows
+			text = dropboxFirstRecords(text, allowed)
+			missedByLimit += total - allowed
+			read = read[:allowed]
+			bodyFull = true
+		}
 		body.WriteString(text)
 		if !strings.HasSuffix(text, "\n") {
 			body.WriteString("\n")
@@ -209,7 +224,6 @@ func (c *collector) dropbox(name, serial, liveDir, androidDir string) {
 		for _, pe := range read {
 			counts[pe.tag]++
 		}
-		found += len(read) - 1
 		retrieved += len(read)
 		if w.dropped > 0 {
 			fmt.Fprintf(&body, "# 上面这条后面还有 %d 字节没存（超过单台 %s 的上限）\n", w.dropped, formatSize(float64(dropboxMaxBytes)))
@@ -233,6 +247,12 @@ func (c *collector) dropbox(name, serial, liveDir, androidDir string) {
 	if err := os.WriteFile(filepath.Join(androidDir, name+"-dropbox.txt"), []byte(body.String()), 0o644); err != nil {
 		c.L("  dropbox：写文件失败：" + errText(err))
 		return
+	}
+	if errLog.Len() > 0 {
+		text := "# " + name + " 的 dropbox 错误原文（不要公开）\n" + errLog.String()
+		if err := os.WriteFile(filepath.Join(androidDir, name+"-dropbox-errors.txt"), []byte(text), 0o644); err != nil {
+			c.L("  dropbox：写错误原文失败：" + errText(err))
+		}
 	}
 
 	var live strings.Builder
@@ -272,6 +292,38 @@ func (c *collector) dropbox(name, serial, liveDir, androidDir string) {
 	default:
 		c.L(fmt.Sprintf("  dropbox：采到 %d 条（%s）", retrieved, dropboxCountsText(counts)))
 	}
+}
+
+// dropboxFirstRecords keeps the first n records of one --print output: each record starts at its entry line,
+// usually preceded by a "====" separator, and the rest is cut. The caller counts records with
+// parseDropboxListing, so the cut is at the (n+1)-th line that parser counts.
+func dropboxFirstRecords(text string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	seen := 0
+	for offset := 0; offset < len(text); {
+		end := len(text)
+		if i := strings.IndexByte(text[offset:], '\n'); i >= 0 {
+			end = offset + i + 1
+		}
+		if dropboxEntryLine.MatchString(netTrimEnd(text[offset:end])) {
+			seen++
+			if seen > n {
+				cut := offset
+				if offset > 0 {
+					// the separator line just above the entry belongs to the record being cut
+					prev := strings.LastIndexByte(text[:offset-1], '\n') + 1
+					if strings.Trim(netTrimEnd(text[prev:offset]), "=") == "" {
+						cut = prev
+					}
+				}
+				return text[:cut]
+			}
+		}
+		offset = end
+	}
+	return text
 }
 
 // dropboxMissText says why records were not read back: the last read problem, a timeout, or the limits.
