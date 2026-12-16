@@ -22,7 +22,7 @@ func checkNextLibraryArchive(t *testing.T, libs []nextLibrary) string {
 	t.Helper()
 	alias := []byte("alias")
 	rec := linkerAliasRecord{OrigSHA256: guestpatch.SHA256Hex([]byte("original")), FixSHA256: guestpatch.SHA256Hex(alias)}
-	b, err := nextModuleZip(rec, alias, libs)
+	b, err := nextModuleZip(rec, alias, libs, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestNextLibraryPendingSwitch(t *testing.T) {
 		if err != nil || !state.consoleQuiet || !state.hasLibraries(off) {
 			t.Fatalf("%s: lost live module state: %+v, %v", step, state, err)
 		}
-		if write := !state.nextBootMatches(rec, desired, func() bool { return true }); write != wantWrite {
+		if write := !state.nextBootMatches(rec, desired, nil, func() bool { return true }); write != wantWrite {
 			t.Fatalf("%s: got write=%t, want %t", step, write, wantWrite)
 		}
 		if wantWrite {
@@ -222,7 +222,7 @@ func TestNextLibraryArchive(t *testing.T) {
 	libs[0].data[0] ^= 1
 	alias := []byte("alias")
 	digest := guestpatch.SHA256Hex(alias)
-	if _, err := nextModuleZip(linkerAliasRecord{OrigSHA256: digest, FixSHA256: digest}, alias, libs); err == nil {
+	if _, err := nextModuleZip(linkerAliasRecord{OrigSHA256: digest, FixSHA256: digest}, alias, libs, nil); err == nil {
 		t.Fatal("packed a corrupt library")
 	}
 }
