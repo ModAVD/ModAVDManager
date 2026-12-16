@@ -209,7 +209,7 @@ type collector struct {
 	diagnostics       map[int]diagnostics.State
 	diagnosticBytes   map[int]int64
 	selectedMetadata  *jsonord.Value // filtered snapshot, used only for scoped reports
-	stagedLogcats     []stagedLogcat // the logcats emulatorLogs copied into the package, for arknightsLaunches
+	stagedLogcats     []stagedLogcat // the logcats in the package (emulatorLogs' copies and the fresh live snapshots), for arknightsLaunches
 	stageError        error          // a partial file could not be removed; do not pack it
 }
 
@@ -2368,6 +2368,83 @@ var (
 	deviceLine = regexp.MustCompile(`(?i)^emulator-([0-9]+)[\s\p{Z}]+(\S+)`)
 	focusLine  = regexp.MustCompile(`(?i)mCurrentFocus|mFocusedApp`)
 )
+
+// liveLogcatArgs is the fresh snapshot taken before the Arknights classification: the buffers the host capture
+// reads (logcatArgs in internal/emu), so the package gets what a running capture would have written.
+var liveLogcatArgs = []string{"-d", "-v", "threadtime", "-b", "main,system,crash,events"}
+
+// captureLiveLogcats stages a fresh logcat of each running selected instance before arknightsLaunches reads them.
+// The resource watch writes its records into the guest's main buffer; a boot that started no host capture (the
+// next engine's log step is still pending on-device verification, ENGINE-DESIGN §3.3c) or whose capture file is
+// not copied yet would leave the package without the watch record of a failure that just happened. Only an
+// instance whose live permit still holds is read, through liveAdb (the identity gate of the live section), and
+// the snapshot is named like a logs\logcat file: the summary and the raw text then come from the same ZIP.
+func (c *collector) captureLiveLogcats() {
+	if len(c.running) == 0 || c.adbPort == 5037 {
+		return
+	}
+	// only a server that already listens, as live(): never one of our own
+	ls, err := c.adbListeners()
+	if err != nil {
+		c.L("  现场 logcat 没补采：读不到 adb server 列表：" + errText(err))
+		return
+	}
+	listening := false
+	for _, l := range ls {
+		if l.port == c.adbPort {
+			listening = true
+			break
+		}
+	}
+	if !listening {
+		return // live() says why, once
+	}
+	stamp := c.now().Format("20060102-150405")
+	for _, t := range c.running {
+		if t.consolePort == 0 {
+			continue
+		}
+		if why := c.permitOutlived(t.name); why != "" {
+			c.L(fmt.Sprintf("  %s：现场 logcat 没补采（%s）", t.name, why))
+			continue
+		}
+		serial := "emulator-" + strconv.Itoa(t.consolePort)
+		var out bytes.Buffer
+		res, gateErr := c.liveAdb(t.name, serial, nativeTimeout, &out, "logcat", liveLogcatArgs...)
+		if gateErr != nil {
+			continue // the gate stopped the read and said why
+		}
+		name := "logcat-" + t.name + "-" + stamp + "-live.txt"
+		if out.Len() > 0 {
+			p := filepath.Join(c.stage, root.LogsDir, name)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				c.L("  现场 logcat 没存下：" + errText(err))
+				continue
+			}
+			if err := os.WriteFile(p, out.Bytes(), 0o644); err != nil {
+				c.L("  现场 logcat 没存下：" + errText(err))
+				continue
+			}
+			c.stagedLogcats = append(c.stagedLogcats, stagedLogcat{instance: t.name, stamp: stamp, path: p, truncated: res.TimedOut})
+		}
+		switch {
+		case res.TimedOut && out.Len() > 0:
+			c.L(fmt.Sprintf("  %s：现场 logcat 补采超时（%d 秒），已读到的部分存下了", t.name, int(nativeTimeout.Seconds())))
+		case res.TimedOut:
+			c.L(fmt.Sprintf("  %s：现场 logcat 补采超时（%d 秒），没有输出", t.name, int(nativeTimeout.Seconds())))
+		case res.ExitCode != 0:
+			msg := netTrim(res.Stderr)
+			if msg == "" {
+				msg = "退出码 " + strconv.Itoa(res.ExitCode)
+			}
+			c.L(fmt.Sprintf("  %s：现场 logcat 补采失败：%s", t.name, msg))
+		case out.Len() == 0:
+			c.L(fmt.Sprintf("  %s：现场 logcat 没有输出", t.name))
+		default:
+			c.L(fmt.Sprintf("  %s：现场 logcat 已补采（logs\\%s，%d 字节）", t.name, name, out.Len()))
+		}
+	}
+}
 
 // liveCommands are the commands run on each running instance, with the tag of their file. dmesg is not in
 // collect-info.ps1 (the parity tests leave it out, goOnlyLiveTag): the guest kernel's view of the disks is wanted for

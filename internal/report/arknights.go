@@ -741,6 +741,9 @@ func (b *arkWatchBlock) add(line string) {
 // count per instance; then the resource watch's blocks.
 func (c *collector) arknightsLaunches() error {
 	c.section(sectionArknights)
+	// the watch records of a running instance, before anything is classified: the logcat copied from logs\ may
+	// end before the failure being reported
+	c.captureLiveLogcats()
 	byInstance := map[string][]stagedLogcat{}
 	var names []string
 	for _, lf := range c.stagedLogcats {
