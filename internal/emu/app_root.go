@@ -68,6 +68,12 @@ func (m *Manager) appRootStatus(ctx context.Context, in *avd.Instance, p *host.P
 	return a
 }
 
+// Only manager installation is optional during boot. Keep the underlying
+// error and its advice available to interactive callers.
+type appRootInstallError struct{ error }
+
+func (e *appRootInstallError) Unwrap() error { return e.error }
+
 func (m *Manager) syncAppRoot(ctx context.Context, in *avd.Instance, p host.Process, on bool) (bool, error) {
 	state, err := readAppRoot(in)
 	if err != nil {
@@ -99,7 +105,7 @@ func (m *Manager) syncAppRoot(ctx context.Context, in *avd.Instance, p host.Proc
 			}
 		}
 		if err = m.installAppRoot(in.Index, g); err != nil {
-			return false, err
+			return false, &appRootInstallError{err}
 		}
 	}
 	return false, nil

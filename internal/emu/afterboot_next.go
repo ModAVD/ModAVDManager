@@ -4,6 +4,7 @@ package emu
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -99,9 +100,9 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 			revoke, err := m.syncAppRoot(ctx, inst, p, appRoot)
 			if err != nil {
 				m.Log.Warnf("实例 %d 应用 root 设置尚未生效：%v", i, err)
-				// A missing optional APK must not block boot. Cleanup failures
-				// still stop setup instead of reporting revoked access.
-				if !appRoot || errs.CodeOf(err) != errs.NotReady {
+				// Even an enabled switch may have a pending revocation.
+				var installErr *appRootInstallError
+				if !errors.As(err, &installErr) {
 					return r, err
 				}
 			}

@@ -50,7 +50,11 @@ func (m *Manager) installAppRoot(i int, g guestIO) error {
 		}
 		if present {
 			r := g.shell(managerHash, 0)
-			if fields := strings.Fields(r.Out); r.Code == 0 && len(fields) > 0 && fields[0] == f.SHA256 {
+			fields := strings.Fields(r.Out)
+			if r.Code != 0 || len(fields) == 0 || !isSHA256Hex(fields[0]) {
+				return fmt.Errorf("查询 KernelSU 管理应用失败：%s", tail(r.Out, 200))
+			}
+			if fields[0] == f.SHA256 {
 				m.Log.Infof("实例 %d 已安装同一份 KernelSU 管理应用，跳过安装", i)
 				return nil
 			}

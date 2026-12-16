@@ -49,19 +49,7 @@ func TestAppRootLifecycle(t *testing.T) {
 				t.Fatal(a, err)
 			}
 
-			profile := &kernelsu.WindowsX64API37Profile
-			orig := profile.Files
-			t.Cleanup(func() { profile.Files = orig })
-			profile.Files = slices.Clone(orig)
-			digest := guestpatch.SHA256Hex([]byte("test"))
-			for j, f := range profile.Files {
-				if f.IsManager {
-					profile.Files[j].Size = 4
-					profile.Files[j].SHA256 = digest
-				}
-			}
-			apk := filepath.Join(profile.NextDir(r.EngineEmulatorDir()), "manager.apk")
-			writeTestFile(t, apk, "test")
+			apk, digest := fakeAppRootAPK(t, m)
 			present := false
 			var steps []string
 			boot := &nextBootFake{}
@@ -240,5 +228,137 @@ func TestAppRootCleanupRetry(t *testing.T) {
 	}
 	if a := m.appRootStatus(ctx, in, nil, false); a.CleanupPending {
 		t.Fatal(a)
+	}
+}
+
+func fakeAppRootAPK(t *testing.T, m *Manager) (apk, digest string) {
+	t.Helper()
+	profile := &kernelsu.WindowsX64API37Profile
+	orig := profile.Files
+	t.Cleanup(func() { profile.Files = orig })
+	profile.Files = slices.Clone(orig)
+	digest = guestpatch.SHA256Hex([]byte("test"))
+	for j, f := range profile.Files {
+		if f.IsManager {
+			profile.Files[j].Size = 4
+			profile.Files[j].SHA256 = digest
+		}
+	}
+	apk = filepath.Join(profile.NextDir(m.Root.EngineEmulatorDir()), "manager.apk")
+	writeTestFile(t, apk, "test")
+	return apk, digest
+}
+
+func TestAppRootBootFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		pending, present bool
+		fail             string
+	}{
+		{"push", false, false, "push failed"},
+		{"install", false, false, "INSTALL_FAILED"},
+		{"hash", false, true, "hash failed"},
+		{"uninstall while on", true, true, "DELETE_FAILED"},
+		{"clear while on", true, false, "clear failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := portPlanRoot(t)
+			var warnings []string
+			m := New(r, logx.New(func(level logx.Level, msg string) {
+				if level == logx.Warn && strings.Contains(msg, "应用 root 设置尚未生效") {
+					warnings = append(warnings, msg)
+				}
+			}))
+			noQemuProcesses(t)
+			fakeNextQemu(t)
+			fastDebloatWait(t)
+			in := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+			_, digest := fakeAppRootAPK(t, m)
+			if tc.pending {
+				if err := markAppRoot(in, appRootPending); err != nil {
+					t.Fatal(err)
+				}
+			}
+			boot := &nextBootFake{}
+			attempts := 0
+			retry := false
+			m.ADB.Exec = func(ctx context.Context, args []string, out, stderr io.Writer) int {
+				cmd := args[len(args)-1]
+				switch {
+				case cmd == managerList:
+					if tc.present {
+						fmt.Fprintln(out, "package:"+managerPackage)
+					}
+				case cmd == managerHash:
+					attempts++
+					if retry {
+						fmt.Fprintln(out, digest, "/data/app/base.apk")
+						return 0
+					}
+					fmt.Fprintln(out, "hash failed")
+					return 1
+				case cmd == managerUninstall:
+					attempts++
+					fmt.Fprintln(out, "Failure [DELETE_FAILED]")
+					return 1
+				case cmd == clearAppGrants:
+					if tc.present {
+						t.Fatal("cleared grants after failed uninstall")
+					}
+					attempts++
+					fmt.Fprintln(out, "clear failed")
+					return 1
+				case slices.Contains(args, "push") && strings.HasSuffix(cmd, ".apk"):
+					if tc.present {
+						t.Fatal("unexpected reinstall")
+					}
+					if !retry && tc.name == "push" {
+						attempts++
+						fmt.Fprintln(out, "push failed")
+						return 1
+					}
+				case strings.HasPrefix(cmd, "pm install -r "):
+					attempts++
+					if retry {
+						fmt.Fprintln(out, "Success")
+					} else {
+						fmt.Fprintln(out, "Failure [INSTALL_FAILED]")
+					}
+				case strings.HasPrefix(cmd, "rm -f "):
+				default:
+					return boot.exec(ctx, args, out, stderr)
+				}
+				return 0
+			}
+			settings := instsettings.Defaults()
+			settings.NextAppRoot = true
+			afterBoot := func() (afterBootResult, error) {
+				return m.afterBoot(t.Context(), in, settings, setupLaunched, "", time.Time{}, "", "", &progressor{})
+			}
+			result, err := afterBoot()
+			if attempts != 1 || len(warnings) != 1 || !strings.Contains(warnings[0], tc.fail) {
+				t.Fatal(attempts, warnings)
+			}
+			state, readErr := readAppRoot(in)
+			if readErr != nil || result.nextRestart {
+				t.Fatal(result, readErr)
+			}
+			if tc.pending {
+				if err == nil || !strings.Contains(err.Error(), tc.fail) || state != appRootPending || m.initialized(in.Index) {
+					t.Fatal(state, err)
+				}
+				return
+			}
+			if err != nil || state != appRootActive || !result.FirstBoot || !m.initialized(in.Index) {
+				t.Fatal(result, state, err)
+			}
+
+			// Completing first boot must not suppress the next install attempt.
+			retry = true
+			result, err = afterBoot()
+			if err != nil || result.FirstBoot || result.nextRestart || attempts != 2 || len(warnings) != 1 {
+				t.Fatal(result, err, attempts, warnings)
+			}
+		})
 	}
 }
