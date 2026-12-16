@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -206,8 +207,19 @@ func readNextModule(g guestIO) (nextModuleState, error) {
 	return s, nil
 }
 
+func (s nextModuleState) verifiedLinker(r linkerAliasRecord) bool {
+	return s.installed && s.original == r.OrigSHA256 && s.alias == r.FixSHA256 && s.actual == s.alias
+}
+
 func (s nextModuleState) matches(r linkerAliasRecord) bool {
-	return s.installed && s.version == fmt.Sprint(nextModuleVersion) && s.original == r.OrigSHA256 && s.alias == r.FixSHA256 && s.actual == s.alias
+	return s.version == strconv.Itoa(nextModuleVersion) && s.verifiedLinker(r)
+}
+
+// Only an older, intact module can keep serving this boot if staging fails.
+// Missing or malformed versions are not evidence of a working installation.
+func (s nextModuleState) canDeferUpgrade(r linkerAliasRecord) bool {
+	v, err := strconv.Atoi(s.version)
+	return err == nil && v > 0 && v < nextModuleVersion && s.version == strconv.Itoa(v) && s.verifiedLinker(r)
 }
 
 // The APEX path may already be the module's bind. Never patch that copy.
@@ -302,7 +314,12 @@ func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mo
 			return boot, errs.New(errs.NotReady, "KernelSU 文件校验失败：ksud").WithAdvice(nextPackageAdvice)
 		}
 	}
-	if err = installNextModule(fx.guestIO, daemon, module); err != nil {
+	started, err := installNextModule(fx.guestIO, daemon, module)
+	if err != nil {
+		if !started && ctx.Err() == nil && state.canDeferUpgrade(rec) {
+			m.Log.Warnf("实例 %d：ModAVD 模块更新暂存失败，继续使用已核验的旧模块，下次启动重试：%v", inst.Index, err)
+			return boot, nil
+		}
 		return boot, err
 	}
 	// Never shut down a running instance we only adopted. Module updates take
@@ -311,15 +328,17 @@ func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mo
 	return boot, nil
 }
 
-func installNextModule(g guestIO, daemon, module []byte) error {
+// started is true once the install command has been sent: even on a lost
+// reply, ksud may already have modified the module. Never mask that error.
+func installNextModule(g guestIO, daemon, module []byte) (started bool, err error) {
 	dir, err := os.MkdirTemp("", "modavd-ksu-")
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer os.RemoveAll(dir)
 	remote := "/data/local/tmp/" + filepath.Base(dir)
 	if r := g.shell("mkdir -m 700 "+remote, 0); r.Code != 0 {
-		return fmt.Errorf("创建 KernelSU 临时目录失败：%s", tail(r.Out, 200))
+		return false, fmt.Errorf("创建 KernelSU 临时目录失败：%s", tail(r.Out, 200))
 	}
 	defer g.shell("rm -rf "+remote, 0)
 	push := func(path, name string) error {
@@ -331,18 +350,18 @@ func installNextModule(g guestIO, daemon, module []byte) error {
 	if len(daemon) != 0 {
 		local := filepath.Join(dir, "ksud")
 		if err = os.WriteFile(local, daemon, 0600); err != nil {
-			return err
+			return false, err
 		}
 		if err = push(local, "ksud"); err != nil {
-			return err
+			return false, err
 		}
 	}
 	path := filepath.Join(dir, "modavd.zip")
 	if err = os.WriteFile(path, module, 0o600); err != nil {
-		return err
+		return false, err
 	}
 	if err = push(path, "modavd.zip"); err != nil {
-		return err
+		return false, err
 	}
 	const done = "MODAVD_MODULE_INSTALLED"
 	install := "/data/adb/ksud module install " + remote + "/modavd.zip && echo " + done
@@ -356,7 +375,7 @@ func installNextModule(g guestIO, daemon, module []byte) error {
 	}
 	r := g.shell(cmd, nextInstallTimeout)
 	if r.Code != 0 || !strings.HasSuffix(strings.TrimSpace(r.Out), done) {
-		return fmt.Errorf("安装 KernelSU 模块失败：%s", tail(r.Out, 300))
+		return true, fmt.Errorf("安装 KernelSU 模块失败：%s", tail(r.Out, 300))
 	}
-	return nil
+	return true, nil
 }

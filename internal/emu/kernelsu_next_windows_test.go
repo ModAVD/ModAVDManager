@@ -134,7 +134,10 @@ func TestNextBootstrapSteps(t *testing.T) {
 				}
 				return result("zip")
 			}}
-			err := installNextModule(g, []byte(daemon), []byte("module"))
+			started, err := installNextModule(g, []byte(daemon), []byte("module"))
+			if started != slices.Contains(calls, "install") {
+				t.Fatal("wrong install boundary", started, calls)
+			}
 			want := []string{"mkdir", "ksud", "zip", "install", "cleanup"}
 			switch fail {
 			case "mkdir":
