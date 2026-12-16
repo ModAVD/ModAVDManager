@@ -23,8 +23,10 @@ import (
 type reclaimHooks struct {
 	running  bool
 	windowed bool
-	calls    []string
-	starts   []StartOptions
+	// windowedUnknown: whether it ran with a window cannot be told.
+	windowedUnknown bool
+	calls           []string
+	starts          []StartOptions
 	// startAdopts: Start finds the instance already running (another task's boot).
 	startAdopts bool
 	// rooted answers the running boot's root probe.
@@ -32,19 +34,19 @@ type reclaimHooks struct {
 	// expects are what each stop was told to expect (nil for none).
 	expects []*host.Process
 	// what the steps return
-	startErr, trimErr, stopErr, compactErr error
-	wait                                   trimWaitResult
-	uptime                                 float64
-	marked                                 bool
+	startErr, preflightErr, trimErr, stopErr, compactErr error
+	wait                                                 trimWaitResult
+	marker                                               float64
+	marked                                               bool
 }
 
 func (h *reclaimHooks) install(t *testing.T) {
 	t.Helper()
-	find, start, stop, trim, wait, compact, windowed, uptime, hasRoot := reclaimFindQemu, reclaimStart, reclaimStop,
-		reclaimTrim, reclaimWaitTrim, reclaimCompact, reclaimWindowed, reclaimUptime, reclaimHasRoot
+	find, start, stop, trim, wait, compact, windowed, marker, preflight, hasRoot := reclaimFindQemu, reclaimStart, reclaimStop,
+		reclaimTrim, reclaimWaitTrim, reclaimCompact, reclaimWindowed, reclaimMarker, reclaimPreflight, reclaimHasRoot
 	t.Cleanup(func() {
 		reclaimFindQemu, reclaimStart, reclaimStop, reclaimTrim, reclaimWaitTrim, reclaimCompact,
-			reclaimWindowed, reclaimUptime, reclaimHasRoot = find, start, stop, trim, wait, compact, windowed, uptime, hasRoot
+			reclaimWindowed, reclaimMarker, reclaimPreflight, reclaimHasRoot = find, start, stop, trim, wait, compact, windowed, marker, preflight, hasRoot
 	})
 	reclaimFindQemu = func(*Manager, int) (host.Process, bool, error) {
 		h.calls = append(h.calls, "find")
@@ -55,7 +57,11 @@ func (h *reclaimHooks) install(t *testing.T) {
 	}
 	reclaimWindowed = func(*Manager, int, host.Process) (bool, bool) {
 		h.calls = append(h.calls, "windowed")
-		return h.windowed, true
+		return h.windowed, !h.windowedUnknown
+	}
+	reclaimPreflight = func(*Manager, context.Context, int, bool) error {
+		h.calls = append(h.calls, "preflight")
+		return h.preflightErr
 	}
 	reclaimStart = func(_ *Manager, _ context.Context, _ int, opt StartOptions) (*StartResult, error) {
 		h.calls = append(h.calls, "start")
@@ -98,9 +104,9 @@ func (h *reclaimHooks) install(t *testing.T) {
 		}
 		return &DiskCompactResult{Index: i, FreedBytes: 1 << 30}, nil
 	}
-	reclaimUptime = func(*Manager, context.Context, int) (float64, bool) {
-		h.calls = append(h.calls, "uptime")
-		return h.uptime, h.marked
+	reclaimMarker = func(*Manager, context.Context, int) (float64, bool) {
+		h.calls = append(h.calls, "marker")
+		return h.marker, h.marked
 	}
 }
 
@@ -109,7 +115,7 @@ func (h *reclaimHooks) trace() string { return strings.Join(h.calls, " ") }
 // An instance that is off is booted headless, trimmed and waited for, shut down
 // and compacted, and stays off.
 func TestDiskReclaimStoppedInstance(t *testing.T) {
-	h := &reclaimHooks{marked: true, uptime: 12.5, wait: trimWaitResult{Confirmed: true}}
+	h := &reclaimHooks{marked: true, marker: 12.5, wait: trimWaitResult{Confirmed: true}}
 	h.install(t)
 	m := New(managerTestRoot(t, 3), nil)
 	res, err := m.DiskReclaim(t.Context(), 3, DiskReclaimOptions{})
@@ -120,7 +126,7 @@ func TestDiskReclaimStoppedInstance(t *testing.T) {
 		res.TrimMessage != "" || res.DiscardMaxBytes != 4096 || res.Compact == nil || res.Compact.FreedBytes != 1<<30 {
 		t.Fatalf("result %+v", res)
 	}
-	if got := h.trace(); got != "find start uptime trim wait 12.5 stop compact" {
+	if got := h.trace(); got != "find preflight start marker trim wait 12.5 stop compact" {
 		t.Fatalf("steps: %s", got)
 	}
 	if len(h.starts) != 1 || !h.starts[0].Headless || h.starts[0].Window || !h.starts[0].noAutoTrim {
@@ -132,7 +138,7 @@ func TestDiskReclaimStoppedInstance(t *testing.T) {
 // compacted and started again the way it ran (window or headless).
 func TestDiskReclaimRunningNeedsYes(t *testing.T) {
 	for _, windowed := range []bool{true, false} {
-		h := &reclaimHooks{running: true, windowed: windowed, marked: true, uptime: 7, wait: trimWaitResult{Confirmed: true}}
+		h := &reclaimHooks{running: true, windowed: windowed, marked: true, marker: 7, wait: trimWaitResult{Confirmed: true}}
 		h.install(t)
 		m := New(managerTestRoot(t, 3), nil)
 		if _, err := m.DiskReclaim(t.Context(), 3, DiskReclaimOptions{}); errs.CodeOf(err) != errs.Busy ||
@@ -150,7 +156,7 @@ func TestDiskReclaimRunningNeedsYes(t *testing.T) {
 		if !res.WasRunning || !res.Restarted || res.Stopped {
 			t.Fatalf("windowed %v result %+v", windowed, res)
 		}
-		if got := h.trace(); got != "find windowed uptime trim wait 7.0 stop compact start" {
+		if got := h.trace(); got != "find windowed preflight marker trim wait 7.0 stop compact start" {
 			t.Fatalf("windowed %v steps: %s", windowed, got)
 		}
 		if len(h.starts) != 1 || h.starts[0].Window != windowed || h.starts[0].Headless != !windowed {
@@ -172,7 +178,7 @@ func TestDiskReclaimDoesNotStopBootStartedElsewhere(t *testing.T) {
 	if !strings.Contains(err.Error(), "别的任务") {
 		t.Fatalf("err %v does not say whose boot it is", err)
 	}
-	if got := h.trace(); got != "find start" {
+	if got := h.trace(); got != "find preflight start" {
 		t.Fatalf("steps: %s", got)
 	}
 }
@@ -283,7 +289,7 @@ func TestDiskReclaimNextPlayRunningWithoutRoot(t *testing.T) {
 		res.TrimConfirmed {
 		t.Fatalf("result %+v", res)
 	}
-	if got := h.trace(); got != "find windowed root stop compact start" {
+	if got := h.trace(); got != "find windowed root preflight stop compact start" {
 		t.Fatalf("steps: %s", got)
 	}
 	if len(h.starts) != 1 || h.starts[0].noAutoTrim {
@@ -297,7 +303,7 @@ func TestDiskReclaimRunningJudgedByActualRoot(t *testing.T) {
 	m := New(managerTestRoot(t, 3), nil)
 	in := nextPlayInstance(t, m)
 	writeSettingsFile(t, in.Dir, "[guest]\nnext_kernelsu = \"off\"\n")
-	h := &reclaimHooks{running: true, rooted: true, marked: true, uptime: 3, wait: trimWaitResult{Confirmed: true}}
+	h := &reclaimHooks{running: true, rooted: true, marked: true, marker: 3, wait: trimWaitResult{Confirmed: true}}
 	h.install(t)
 	res, err := m.DiskReclaim(t.Context(), 3, DiskReclaimOptions{Yes: true})
 	if err != nil {
@@ -306,7 +312,7 @@ func TestDiskReclaimRunningJudgedByActualRoot(t *testing.T) {
 	if res.ReclaimSkipped || !res.TrimConfirmed {
 		t.Fatalf("result %+v", res)
 	}
-	if got := h.trace(); got != "find windowed root uptime trim wait 3.0 stop compact start" {
+	if got := h.trace(); got != "find windowed root preflight marker trim wait 3.0 stop compact start" {
 		t.Fatalf("steps: %s", got)
 	}
 }
@@ -337,13 +343,13 @@ func TestDiskReclaimTrimTimeoutStillCompacts(t *testing.T) {
 	if res.TrimConfirmed || !res.TrimTimedOut || res.Compact == nil || !res.Stopped {
 		t.Fatalf("result %+v", res)
 	}
-	if got := h.trace(); got != "find start uptime trim wait 0.0 stop compact" {
+	if got := h.trace(); got != "find preflight start marker trim wait 0.0 stop compact" {
 		t.Fatalf("steps: %s", got)
 	}
 }
 
-// Without a guest uptime there is no marker, so nothing is waited for.
-func TestDiskReclaimNoUptimeDoesNotWait(t *testing.T) {
+// Without a marker there is nothing to wait for.
+func TestDiskReclaimNoMarkerDoesNotWait(t *testing.T) {
 	h := &reclaimHooks{marked: false}
 	h.install(t)
 	m := New(managerTestRoot(t, 3), nil)
@@ -354,7 +360,7 @@ func TestDiskReclaimNoUptimeDoesNotWait(t *testing.T) {
 	if res.TrimConfirmed || res.TrimMessage == "" || !res.Stopped {
 		t.Fatalf("result %+v", res)
 	}
-	if got := h.trace(); got != "find start uptime trim stop compact" {
+	if got := h.trace(); got != "find preflight start marker trim stop compact" {
 		t.Fatalf("steps: %s", got)
 	}
 }
@@ -366,14 +372,17 @@ func TestDiskReclaimFailureStopsStoppedInstance(t *testing.T) {
 		set  func(*reclaimHooks)
 		want string
 	}{
-		{"start", func(h *reclaimHooks) { h.startErr = errs.New(errs.LaunchFailed, "起不来") },
-			"find start stop"},
+		// A start canceled while another task's boot held the lock names no qemu:
+		// there is nothing here to stop (it must not shut that boot down).
+		{"start canceled without a qemu", func(h *reclaimHooks) {
+			h.startErr = errs.Wrap(errs.Canceled, context.Canceled, "已取消")
+		}, "find preflight start"},
 		{"trim", func(h *reclaimHooks) { h.trimErr = errs.New(errs.Internal, "trim 失败") },
-			"find start uptime trim stop"},
+			"find preflight start marker trim stop"},
 		{"stop", func(h *reclaimHooks) { h.stopErr = errs.New(errs.Internal, "关不掉") },
-			"find start uptime trim wait 0.0 stop stop"},
+			"find preflight start marker trim wait 0.0 stop stop"},
 		{"compact", func(h *reclaimHooks) { h.compactErr = errs.New(errs.Internal, "整理失败") },
-			"find start uptime trim wait 0.0 stop compact"},
+			"find preflight start marker trim wait 0.0 stop compact"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -391,17 +400,108 @@ func TestDiskReclaimFailureStopsStoppedInstance(t *testing.T) {
 	}
 }
 
-// The running instance is not started again after a failed compaction.
-func TestDiskReclaimRunningNotRestartedOnFailure(t *testing.T) {
+// The running instance is started again after a failed compaction; the failure
+// stays the result's error.
+func TestDiskReclaimRunningRestartedOnCompactFailure(t *testing.T) {
 	h := &reclaimHooks{running: true, marked: true, compactErr: errs.New(errs.Internal, "整理失败")}
 	h.install(t)
 	m := New(managerTestRoot(t, 3), nil)
 	res, err := m.DiskReclaim(t.Context(), 3, DiskReclaimOptions{Yes: true})
-	if errs.CodeOf(err) != errs.Internal || res.Restarted {
+	if errs.CodeOf(err) != errs.Internal || !res.Restarted || res.Compact != nil {
 		t.Fatalf("res %+v, err %v", res, err)
 	}
-	if got := h.trace(); got != "find windowed uptime trim wait 0.0 stop compact" {
+	if got := h.trace(); got != "find windowed preflight marker trim wait 0.0 stop compact start" {
 		t.Fatalf("steps: %s", got)
+	}
+	if len(h.starts) != 1 || h.starts[0].Window || !h.starts[0].Headless {
+		t.Fatalf("restart options %+v", h.starts)
+	}
+}
+
+// What the compact would surely refuse is refused before the instance is booted
+// or shut down.
+func TestDiskReclaimPreflightRefusal(t *testing.T) {
+	refused := errs.New(errs.Unsupported, "数据盘所在卷是 exFAT")
+	for _, running := range []bool{false, true} {
+		h := &reclaimHooks{running: running, preflightErr: refused}
+		h.install(t)
+		m := New(managerTestRoot(t, 3), nil)
+		opt := DiskReclaimOptions{Yes: true}
+		res, err := m.DiskReclaim(t.Context(), 3, opt)
+		if errs.CodeOf(err) != errs.Unsupported || res == nil {
+			t.Fatalf("running %v: res %+v, err %v", running, res, err)
+		}
+		want := "find preflight"
+		if running {
+			want = "find windowed preflight"
+		}
+		if got := h.trace(); got != want {
+			t.Fatalf("running %v steps: %s", running, got)
+		}
+	}
+}
+
+// When it cannot be told whether the instance ran with a window, it is brought
+// back with one: the user at least sees it.
+func TestDiskReclaimUnknownWindowStartsWindowed(t *testing.T) {
+	h := &reclaimHooks{running: true, windowed: false, windowedUnknown: true, marked: true}
+	h.install(t)
+	m := New(managerTestRoot(t, 3), nil)
+	res, err := m.DiskReclaim(t.Context(), 3, DiskReclaimOptions{Yes: true})
+	if err != nil || !res.Restarted {
+		t.Fatalf("res %+v, err %v", res, err)
+	}
+	if len(h.starts) != 1 || !h.starts[0].Window || h.starts[0].Headless {
+		t.Fatalf("start options %+v", h.starts)
+	}
+}
+
+// The preflight refuses before any boot or shutdown what the compact would
+// surely refuse: a missing overlay, a snapshots directory, a non-journaled
+// volume, and not even the minimum free space.
+func TestReclaimPreflight(t *testing.T) {
+	m := New(managerTestRoot(t, 3), nil)
+	markInstanceEngine(t, m, 3, engine.Next)
+	in, err := m.instance(3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := requireDiskEngine(in, func(d engine.DiskOps) bool { return d.Compact }, "整理磁盘")
+	if err != nil {
+		t.Fatal(err)
+	}
+	overlay := filepath.Join(in.Dir, spec.DataDiskOverlay())
+	withVar(t, &volumeFileSystem, func(string) (string, error) { return "NTFS", nil })
+	free := uint64(500 << 30)
+	withVar(t, &hostDiskFree, func(string) (uint64, error) { return free, nil })
+
+	if err := m.reclaimPreflight(t.Context(), 3, true); err != nil {
+		t.Fatalf("a boot creates the overlay: %v", err)
+	}
+	if err := m.reclaimPreflight(t.Context(), 3, false); errs.CodeOf(err) != errs.NotFound {
+		t.Fatalf("missing overlay: %v", err)
+	}
+	writeQcow2TestImage(t, overlay, 64<<30, 16)
+	if err := m.reclaimPreflight(t.Context(), 3, false); err != nil {
+		t.Fatalf("a plain overlay: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(in.Dir, "snapshots", "saved"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.reclaimPreflight(t.Context(), 3, false); errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "快照") {
+		t.Fatalf("snapshots: %v", err)
+	}
+	if err := os.RemoveAll(filepath.Join(in.Dir, "snapshots")); err != nil {
+		t.Fatal(err)
+	}
+	withVar(t, &volumeFileSystem, func(string) (string, error) { return "exFAT", nil })
+	if err := m.reclaimPreflight(t.Context(), 3, false); errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "NTFS") {
+		t.Fatalf("exFAT: %v", err)
+	}
+	withVar(t, &volumeFileSystem, func(string) (string, error) { return "NTFS", nil })
+	free = 1 << 30
+	if err := m.reclaimPreflight(t.Context(), 3, false); errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "可用空间") {
+		t.Fatalf("no space: %v", err)
 	}
 }
 
@@ -513,23 +613,41 @@ func fastReclaimWait(t *testing.T) {
 	t.Cleanup(func() { reclaimWaitLimit, reclaimWaitEvery = limit, every })
 }
 
-func TestGuestUptime(t *testing.T) {
+// The marker is taken in logcat's own clock: a log line written and read back.
+// When that fails, /proc/uptime is the fallback.
+func TestGuestMarker(t *testing.T) {
 	m := New(managerTestRoot(t, 3), nil)
 	g := &guestAnswers{answer: func(cmd string, n int) adb.Result {
-		if cmd != "cat /proc/uptime" {
-			t.Fatalf("command %q", cmd)
+		switch {
+		case strings.Contains(cmd, "reclaim-marker"):
+			if n != 1 {
+				t.Fatalf("marker asked again after a good answer: %q", cmd)
+			}
+			return adb.Result{Code: 0, Out: "  12.345  101  202 I ModAVD  : reclaim-marker\n"}
+		case cmd == "cat /proc/uptime":
+			return adb.Result{Code: 0, Out: "99.5 400.0\n"}
 		}
-		if n == 1 {
-			return adb.Result{Code: 0, Out: "123.5 400.0\n"}
-		}
-		return adb.Result{Code: 0, Out: "not a number\n"}
+		t.Fatalf("command %q", cmd)
+		return adb.Result{}
 	}}
 	g.install(t)
-	if up, ok := m.guestUptime(t.Context(), 3); !ok || up != 123.5 {
-		t.Fatalf("uptime = %v %v", up, ok)
+	if at, ok := m.guestMarker(t.Context(), 3); !ok || at != 12.345 {
+		t.Fatalf("marker = %v %v", at, ok)
 	}
-	if _, ok := m.guestUptime(t.Context(), 3); ok {
-		t.Fatal("read a bad uptime")
+
+	g = &guestAnswers{answer: func(cmd string, _ int) adb.Result {
+		if strings.Contains(cmd, "reclaim-marker") {
+			return adb.Result{Code: 1}
+		}
+		if cmd == "cat /proc/uptime" {
+			return adb.Result{Code: 0, Out: "99.5 400.0\n"}
+		}
+		t.Fatalf("command %q", cmd)
+		return adb.Result{}
+	}}
+	g.install(t)
+	if at, ok := m.guestMarker(t.Context(), 3); !ok || at != 99.5 {
+		t.Fatalf("fallback marker = %v %v", at, ok)
 	}
 }
 

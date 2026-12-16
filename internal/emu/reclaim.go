@@ -6,16 +6,22 @@ package emu
 // the whole sequence: boot if off, trim, wait for vold, shut down, compact, and
 // bring a running instance back the way it ran.
 //
-// The wait reads vold's own completion line from logcat (`-v monotonic`, the guest's
-// /proc/uptime time base): "Starting trim of /data" followed by
-// "Trimmed N bytes on /data in Nms" from the same process and thread (TRIM.md). The
-// sm request only starts the asynchronous maintenance, so its return is not the
-// completion. The wait is bounded and best effort: on the limit the compact goes on
-// with reclaim_confirmed=false, since whatever vold freed meanwhile still shrinks.
+// The wait reads vold's own completion line from logcat (`-v monotonic`): "Starting
+// trim of /data" followed by "Trimmed N bytes on /data in Nms" from the same process
+// and thread (TRIM.md). The sm request only starts the asynchronous maintenance, so
+// its return is not the completion. The marker before the request is taken in
+// logcat's own clock too (a log line written and read back), so old lines are never
+// counted as this round's; /proc/uptime is only the fallback, and it is BOOTTIME on
+// many kernels (never behind logcat's monotonic, so it can only miss lines, not
+// match old ones). The wait is bounded and best effort: on the limit the compact
+// goes on with reclaim_confirmed=false, since whatever vold freed meanwhile still
+// shrinks.
 
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -66,7 +72,12 @@ var (
 	reclaimWaitTrim = (*Manager).waitTrimDone
 	reclaimCompact  = (*Manager).DiskCompact
 	reclaimWindowed = (*Manager).qemuWindowedOf
-	reclaimUptime   = (*Manager).guestUptime
+	// reclaimMarker is the point before the trim request in logcat's clock; the wait
+	// only counts vold lines after it.
+	reclaimMarker = (*Manager).guestMarker
+	// reclaimPreflight refuses what the compact would surely refuse, while the
+	// instance is still as it was.
+	reclaimPreflight = (*Manager).reclaimPreflight
 	// reclaimHasRoot judges a running boot's actual root with su. A Next Play image may run
 	// without KernelSU, and modavd.toml may have changed since this boot: the next boot's
 	// setting says nothing about it.
@@ -133,7 +144,8 @@ func (o DiskReclaimOptions) progress(step, format string, args ...any) {
 // that finds the instance already running (another task booted it meanwhile) is
 // errs.Busy: that boot is not this call's to end. A failed step ends the run
 // there; an instance that was off is shut down again first (best effort), and
-// one that was running is not brought back after a failure.
+// one that was running is started again the same way even when the compact
+// after the shutdown fails or is refused (the result keeps the failure).
 func (m *Manager) DiskReclaim(ctx context.Context, i int, opt DiskReclaimOptions) (*DiskReclaimResult, error) {
 	if err := requireLifecycle(); err != nil {
 		return nil, err
@@ -179,7 +191,13 @@ func (m *Manager) DiskReclaim(ctx context.Context, i int, opt DiskReclaimOptions
 				map[string]string{errs.Reason: "running"})
 		}
 		owned = p
-		windowed, _ = reclaimWindowed(m, i, p)
+		var known bool
+		windowed, known = reclaimWindowed(m, i, p)
+		if !known {
+			// It cannot be told whether it ran with a window: bring it back with one,
+			// which the user can at least see.
+			windowed = true
+		}
 		// A running instance is judged by the root this boot really has: modavd.toml may
 		// have changed since, and a Next Play image can run without KernelSU.
 		if in.NextPlay() && !reclaimHasRoot(m, ctx, i) {
@@ -212,6 +230,13 @@ func (m *Manager) DiskReclaim(ctx context.Context, i int, opt DiskReclaimOptions
 		return res, nil
 	}
 
+	// What the compact would surely refuse is refused before the instance is booted
+	// or shut down: the overlay's entry, the volume's file system, a snapshots
+	// directory and the minimum free space.
+	if err := reclaimPreflight(m, ctx, i, !running); err != nil {
+		return res, err
+	}
+
 	// ours: the last start was this call's (a start that was busy found another one under
 	// way, and one that adopted a boot another task launched did not start it either).
 	ours := false
@@ -232,9 +257,11 @@ func (m *Manager) DiskReclaim(ctx context.Context, i int, opt DiskReclaimOptions
 	}
 	// fail ends a failed run: an instance that was off is shut down again (best
 	// effort, even after a cancel); what stands in the way is a warning and the
-	// error stays the one that failed.
+	// error stays the one that failed. Without a qemu this call launched (a start
+	// canceled while another task's boot held the start lock) there is nothing to
+	// stop: a stop would wait for that boot and then shut it down.
 	fail := func(err error) (*DiskReclaimResult, error) {
-		if running || !ours || res.Stopped || errs.CodeOf(err) == errs.Busy || installerXNeedsRecovery(err) {
+		if running || !ours || owned.PID == 0 || res.Stopped || errs.CodeOf(err) == errs.Busy || installerXNeedsRecovery(err) {
 			return res, err
 		}
 		w, serr := reclaimStop(m, context.WithoutCancel(ctx), i, expect())
@@ -246,6 +273,24 @@ func (m *Manager) DiskReclaim(ctx context.Context, i int, opt DiskReclaimOptions
 		res.Stopped = true
 		m.Log.Infof("实例 %d 原来是关着的，没做成后已经关机", i)
 		return res, err
+	}
+	// bringBack starts a running instance again the way it ran. cause is the failure
+	// that ended the reclaim (nil after a successful compact): it stays the returned
+	// error even when the boot succeeds, so the caller sees both that the reclaim did
+	// not finish and that the instance runs again.
+	bringBack := func(cause error) (*DiskReclaimResult, error) {
+		opt.progress("reclaim_restart", "实例 %d 正在按原来的方式开回来", i)
+		sr, err := reclaimStart(m, ctx, i, StartOptions{Window: windowed, Headless: !windowed, noAutoTrim: !noRoot, Progress: opt.Progress})
+		if err != nil {
+			warn("实例 %d 没能按原来的方式开回来：%s", i, errs.As(err).Error())
+			if cause != nil {
+				return res, cause
+			}
+			return res, err
+		}
+		res.Warnings = append(res.Warnings, sr.Warnings...)
+		res.Restarted = true
+		return res, cause
 	}
 
 	if !running {
@@ -275,9 +320,9 @@ func (m *Manager) DiskReclaim(ctx context.Context, i int, opt DiskReclaimOptions
 
 	if !noRoot {
 		opt.progress("reclaim_trim", "实例 %d 正在回收磁盘空间", i)
-		// The marker before the request: logcat's monotonic time is the guest's
-		// uptime, so only vold lines of this round count.
-		marker, marked := reclaimUptime(m, ctx, i)
+		// The marker before the request, in logcat's own clock: only vold lines of
+		// this round count.
+		marker, marked := reclaimMarker(m, ctx, i)
 		trimRes, err := reclaimTrim(m, ctx, i)
 		if err != nil {
 			return fail(err)
@@ -312,31 +357,108 @@ func (m *Manager) DiskReclaim(ctx context.Context, i int, opt DiskReclaimOptions
 	opt.progress("reclaim_compact", "实例 %d 正在整理磁盘", i)
 	compact, err := reclaimCompact(m, ctx, i)
 	if err != nil {
-		if running {
-			warn("实例 %d 已经关机，整理没做成，没有开回来", i)
+		if !running {
+			return res, err
 		}
-		return res, err
+		if errs.CodeOf(err) == errs.Canceled {
+			warn("实例 %d 已经关机，整理被取消，没有开回来", i)
+			return res, err
+		}
+		warn("实例 %d 已经关机，整理没做成：%s，正在按原来的方式开回来", i, errs.As(err).Error())
+		return bringBack(err)
 	}
 	res.Compact = compact
 
 	if running {
-		opt.progress("reclaim_restart", "实例 %d 正在按原来的方式开回来", i)
-		sr, err := reclaimStart(m, ctx, i, StartOptions{Window: windowed, Headless: !windowed, noAutoTrim: !noRoot, Progress: opt.Progress})
-		if err != nil {
-			warn("实例 %d 没能按原来的方式开回来：%s", i, errs.As(err).Error())
-			return res, err
-		}
-		res.Warnings = append(res.Warnings, sr.Warnings...)
-		res.Restarted = true
+		return bringBack(nil)
 	}
 	opt.progress("done", "实例 %d 回收并整理完成", i)
 	return res, nil
 }
 
-// guestUptime reads the guest's monotonic uptime (the first field of /proc/uptime),
-// the time base of `logcat -v monotonic`. ok=false when the guest does not answer.
-func (m *Manager) guestUptime(ctx context.Context, i int) (float64, bool) {
-	res := reclaimGuest(m, ctx, i, "cat /proc/uptime")
+// reclaimPreflight refuses a reclaim whose compact would surely refuse, while the
+// instance is still as it was. It reads only what is safe then: the overlay's
+// entry (a regular file, not a link), the volume's file system, a snapshots
+// directory, and the least free space a rewrite needs. A missing overlay is fine
+// when this call boots the instance (the boot creates it). Internal qcow2
+// snapshots, the backing chain, the exact allocation and the space it needs are
+// only known with the image offline and locked: DiskCompact finds those after the
+// shutdown, and a running instance is then started again.
+func (m *Manager) reclaimPreflight(ctx context.Context, i int, willBoot bool) error {
+	in, err := m.instance(i)
+	if err != nil {
+		return err
+	}
+	spec, err := requireDiskEngine(in, func(d engine.DiskOps) bool { return d.Compact }, "整理磁盘")
+	if err != nil {
+		return err
+	}
+	overlay := filepath.Join(in.Dir, spec.DataDiskOverlay())
+	st, err := os.Lstat(overlay)
+	if err != nil && !os.IsNotExist(err) {
+		return errs.Wrap(errs.Internal, err, "查看数据盘覆盖层失败: "+overlay+": "+err.Error())
+	}
+	missing := err != nil || !st.Mode().IsRegular()
+	if missing && !willBoot {
+		return errs.Newf(errs.NotFound, "实例 %d 没有数据盘覆盖层: %s", i, overlay).
+			WithAdvice("实例还没开过机，或数据盘不是这种格式")
+	}
+	if !missing {
+		if err := checkCompactOverlayLinks(overlay, st); err != nil {
+			return err
+		}
+	}
+	fsPath := overlay
+	if missing {
+		// The boot creates the overlay in the instance directory: judge that volume.
+		fsPath = in.Dir
+	}
+	if err := requireCompactFS(fsPath); err != nil {
+		return err
+	}
+	if dirHasEntries(filepath.Join(in.Dir, "snapshots")) {
+		return errs.New(errs.Unsupported, "实例里有内存快照（snapshots 目录非空），整理磁盘会和它们对不上").
+			WithAdvice("先删掉快照再整理")
+	}
+	// The least a rewrite can need: even an empty disk keeps compactSpaceSlack
+	// beyond the new image. More needs the live allocation, which is offline only.
+	need, err := compactRequiredSpace(0)
+	if err != nil {
+		return err
+	}
+	free, err := hostDiskFree(in.Dir)
+	if err != nil {
+		return err
+	}
+	if free < uint64(need) {
+		return errs.Newf(errs.Unsupported,
+			"整理磁盘至少要 %s 可用空间，%s 所在磁盘只剩 %s，请先腾出空间再整理",
+			gib(need), in.Dir, gib(int64(free))).
+			WithAdvice("整理会先写一份新的数据盘，空间不够会写满磁盘、拖累同一个磁盘上开着的其他实例")
+	}
+	return ctxErr(ctx)
+}
+
+// guestMarker is the point before a trim request in logcat's clock: one line is
+// written with `log` and its timestamp read back, so the marker and vold's lines
+// share one time base. /proc/uptime is the fallback when that fails; on kernels
+// where it is BOOTTIME it is never behind logcat's monotonic, so it can only miss
+// lines, never count an older round's. ok=false when neither can be read.
+func (m *Manager) guestMarker(ctx context.Context, i int) (float64, bool) {
+	res := reclaimGuest(m, ctx, i, `t=ModAVD-$$; log -t "$t" -p i reclaim-marker && logcat -d -v monotonic -s "$t"`)
+	if res.Code == 0 {
+		lines := strings.Split(strings.TrimSpace(res.Out), "\n")
+		for k := len(lines) - 1; k >= 0; k-- {
+			g := logcatMonotonic.FindStringSubmatch(lines[k])
+			if g == nil || !strings.HasPrefix(g[4], "ModAVD") {
+				continue
+			}
+			if at, err := strconv.ParseFloat(g[1], 64); err == nil {
+				return at, true
+			}
+		}
+	}
+	res = reclaimGuest(m, ctx, i, "cat /proc/uptime")
 	if res.Code != 0 {
 		return 0, false
 	}
@@ -350,7 +472,7 @@ func (m *Manager) guestUptime(ctx context.Context, i int) (float64, bool) {
 
 // voldLine is one parsed `logcat -v monotonic` line of the vold tag.
 type voldLine struct {
-	at       float64 // guest uptime, seconds
+	at       float64 // logcat's monotonic clock, seconds
 	pid, tid string
 	msg      string
 }
@@ -388,10 +510,10 @@ const (
 // voldTrimmed is vold's explicit success return for /data (TRIM.md).
 var voldTrimmed = regexp.MustCompile(`^Trimmed \d+ bytes on /data in \d+(?:\.\d+)?ms$`)
 
-// trimLogStateOf looks at the vold lines from marker (guest uptime) on: the last
-// "Starting trim of /data" and a return of the same process and thread after it.
-// A failed trim or an ended maintenance without a return is a failure with the
-// line's text; anything else is still pending.
+// trimLogStateOf looks at the vold lines from marker (logcat's monotonic clock) on:
+// the last "Starting trim of /data" and a return of the same process and thread
+// after it. A failed trim or an ended maintenance without a return is a failure
+// with the line's text; anything else is still pending.
 func trimLogStateOf(lines []voldLine, marker float64) (trimLogState, string) {
 	start := -1
 	same := func(l voldLine) bool {

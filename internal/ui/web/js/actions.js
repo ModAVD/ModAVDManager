@@ -96,7 +96,7 @@ function notify(job) {
   else if (job.kind === 'install') toast({ title: t('安装完成'), text: t('{who}装好了 {name}', { who, name: r.package || 'APK' }) });
   // the sizes are the answer, so they stay long enough to read
   else if (job.kind === 'disk-compact') toast({ title: r.skipped ? t('{who}已跳过磁盘重写', { who }) : t('{who}磁盘整理好了', { who }), text: diskCompactText(r), timeout: 6000 });
-  else if (job.kind === 'disk-reclaim') toast({ tone: r.trim_confirmed ? 'ok' : 'warn', title: t('{who}磁盘整理好了', { who }), text: diskReclaimText(r), timeout: 9000 });
+  else if (job.kind === 'disk-reclaim') toast({ tone: r.reclaim_skipped ? 'info' : r.trim_confirmed ? 'ok' : 'warn', title: t('{who}磁盘整理好了', { who }), text: diskReclaimText(r), timeout: 9000 });
   else if (job.kind === 'clone' && r.instance) toast({ title: t('{who}已复制成{copy}', { who, copy: quoted(r.instance, r.instance.index) }), text: t('游戏、登录状态和设置都带过去了；两台的设备标识一样，别同时登同一个账号。'), timeout: 9000 });
   else if (job.kind === 'playstore-install') {
     toast({ tone: r.installed ? 'ok' : 'warn', title: r.installed ? t('{who}已补全 Google Play 商店', { who }) : t('{who}的 Google Play 商店没装全', { who }),
