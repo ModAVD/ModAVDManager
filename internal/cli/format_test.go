@@ -190,6 +190,7 @@ func TestFormatInfo(t *testing.T) {
 	in.Title = "星铁"
 	in.Status, in.PID, in.StartedAt, in.Busy = emu.StatusOnline, 1234, "2026-10-28T15:04:05+01:00", "stopping"
 	in.Screencap = emu.Screencap{Shm: "SHM_videmulator20030", ShmReady: true}
+	in.Engine = "next"
 	in.Renderer, in.SoftwareRenderer, in.GpuMode = "SwiftShader", true, "host"
 	var buf bytes.Buffer
 	formatInfo(&buf, &in)
@@ -208,6 +209,20 @@ func TestFormatInfo(t *testing.T) {
 	}
 	if strings.Contains(out, "桌面") {
 		t.Error("empty launcher printed")
+	}
+}
+
+func TestClassicRendererIgnoresGPUSetting(t *testing.T) {
+	for _, mode := range []string{"host", "software"} {
+		in := sampleInstance(3)
+		in.Engine = ""
+		in.Renderer, in.SoftwareRenderer, in.GpuMode = "SwiftShader", true, mode
+		var buf bytes.Buffer
+		formatInfo(&buf, &in)
+		out := buf.String()
+		if strings.Contains(out, "渲染方式") || !strings.Contains(out, "渲染器：SwiftShader 显卡驱动有问题，退回了软件渲染\n") {
+			t.Errorf("classic with %q:\n%s", mode, out)
+		}
 	}
 }
 
@@ -230,6 +245,7 @@ func TestFormatInfoRenderer(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := sampleInstance(3)
+			in.Engine = "next"
 			in.GpuMode, in.Renderer, in.SoftwareRenderer, in.RendererStale = tc.mode, tc.renderer, tc.software, tc.stale
 			var buf bytes.Buffer
 			formatInfo(&buf, &in)

@@ -310,7 +310,10 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	info.Config = cfg
 	// The render setting config.ini has now (ModAVD/ModAVD#612): what the user chose, shown apart from the renderer
 	// the last detection found (Renderer, SoftwareRenderer, below).
-	info.GpuMode = in.Config.Value("hw.gpu.mode")
+	// Classic ignores this key, even though its config.ini normally contains "host".
+	if in.Engine == engine.Next {
+		info.GpuMode = in.Config.Value("hw.gpu.mode")
+	}
 
 	if meta != nil {
 		info.Diagnostics, _ = meta.Get("diagnostics").BoolVal()

@@ -174,9 +174,9 @@ func TestAppRootRestoresModule(t *testing.T) {
 		}
 		return boot.exec(ctx, args, out, stderr)
 	}
-	restart, err := m.ensureNextKernelSU(t.Context(), in, setupLaunched, &progressor{})
-	if err != nil || restart || len(warnings) != 1 || !slices.Equal(commands, []string{"su 0 /data/adb/ksud module undo-uninstall modavd", "su 0 /data/adb/ksud module enable modavd"}) {
-		t.Fatal(restart, err, commands, warnings)
+	got, err := m.ensureNextKernelSU(t.Context(), in, setupLaunched, &progressor{})
+	if err != nil || got.restart || len(warnings) != 1 || !slices.Equal(commands, []string{"su 0 /data/adb/ksud module undo-uninstall modavd", "su 0 /data/adb/ksud module enable modavd"}) {
+		t.Fatal(got, err, commands, warnings)
 	}
 }
 

@@ -252,15 +252,29 @@ function legacyBox() {
     setText(b.sum, t('共可腾出 {size}。', { size: fmtBytes(b.bytes) }));
     b.btn.disabled = b.busy;
   };
-  b.render();
-  // A failure here only leaves the block out: the dialog itself still works.
-  api.get('/api/components/legacy').then((st) => {
+  b.refresh = async () => {
+    // Never let a failed refresh offer the old confirmation again.
+    b.items = [];
+    b.bytes = 0;
+    b.render();
+    const st = await api.get('/api/components/legacy');
     b.items = (st && st.items) || [];
     b.bytes = (st && st.bytes) || 0;
     b.blocked = !!(st && st.blocked);
     b.render();
-  }).catch(() => {});
+  };
+  // An initial failure only leaves the block out: the dialog itself still works.
+  b.refresh().catch(() => {});
   return b;
+}
+
+function legacyPruneError(e) {
+  const details = e.details || {};
+  if (!details.failed_component) return e;
+  const removed = (details.removed_components || '').split(',').filter(Boolean).map(id => legacyName({ id }));
+  const done = removed.length ? t('已删除{names}', { names: removed.join(enumComma()) }) + stop() + gap() : '';
+  const name = legacyName({ id: details.failed_component });
+  return { message: done + t('未能删除{name}：{reason}', { name, reason: e.message }), advice: e.advice };
 }
 
 function confirmLegacy(b) {
@@ -270,22 +284,25 @@ function confirmLegacy(b) {
   const names = b.items.map(legacyName).join(enumComma());
   const ok = btn('btn btn-danger', t('删除'), async () => {
     b.busy = true;
+    b.err.hidden = true;
     b.render();
     ok.disabled = true;
     try {
       const res = await api.post('/api/components/prune-legacy', { ids });
       const size = fmtBytes((res && res.removed_bytes) || 0);
-      b.items = [];
-      b.bytes = 0;
-      b.render();
-      d.close();
-      toast({ tone: 'ok', title: t('旧组件已清理'), text: t('腾出 {size}。', { size }) });
+      const deleted = ((res && res.removed) || []).map(legacyName).join(enumComma());
+      const title = deleted ? t('已删除{names}', { names: deleted }) : t('没有删除旧组件');
+      toast({ tone: 'ok', title, text: t('腾出 {size}。', { size }) });
     } catch (e) {
+      const error = legacyPruneError(e);
+      showError(b.err, error);
+      toastError(error);
+    } finally {
+      // Even an error can mean some directories are gone. A retry must
+      // start with a new preview and a new confirmation.
+      d.close();
       b.busy = false;
-      b.render();
-      ok.disabled = false;
-      showError(b.err, e);
-      toastError(e);
+      await b.refresh().catch(toastError);
     }
   });
   const d = openDialog({

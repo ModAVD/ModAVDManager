@@ -55,11 +55,13 @@ type LegacyStatus struct {
 	Bytes     int64        `json:"bytes"` // all Items together
 }
 
-// LegacyPruneResult is what PruneLegacy deleted.
+// LegacyPruneResult records completed removals even when a later item fails.
+// Failed is the item that stopped the cleanup, not necessarily intact.
 type LegacyPruneResult struct {
 	Root         string       `json:"root"`
 	Removed      []LegacyItem `json:"removed"`
 	RemovedBytes int64        `json:"removed_bytes"`
+	Failed       *LegacyItem  `json:"failed,omitempty"`
 }
 
 // SizeText is the item's size for people (1.46 GB, 12.3 MB …).
@@ -146,8 +148,12 @@ func PruneLegacyItems(r *root.Root, ids []string) (*LegacyPruneResult, error) {
 	if st.Blocked {
 		return nil, legacyInUse(len(st.Instances))
 	}
+	return pruneLegacyScan(r, st.Items, confirmed)
+}
+
+func pruneLegacyScan(r *root.Root, items []LegacyItem, confirmed map[string]string) (*LegacyPruneResult, error) {
 	res := &LegacyPruneResult{Root: r.Dir, Removed: []LegacyItem{}}
-	for _, item := range st.Items {
+	for _, item := range items {
 		rel, ok := confirmed[item.ID]
 		if !ok {
 			continue
@@ -156,14 +162,14 @@ func PruneLegacyItems(r *root.Root, ids []string) (*LegacyPruneResult, error) {
 		// removal, then re-open every directory and compare the target itself.
 		users, err := avd.LegacyImageUsers(r)
 		if err != nil {
-			return nil, err
+			return res.failedAt(item, err)
 		}
 		if len(users) != 0 {
-			return nil, legacyInUse(len(users))
+			return res.failedAt(item, legacyInUse(len(users)))
 		}
 		removed, err := removeLegacyItem(r, rel, item)
 		if err != nil {
-			return nil, err
+			return res.failedAt(item, err)
 		}
 		if removed {
 			res.Removed = append(res.Removed, item)
@@ -171,6 +177,20 @@ func PruneLegacyItems(r *root.Root, ids []string) (*LegacyPruneResult, error) {
 		}
 	}
 	return res, nil
+}
+
+// HTTP and CLI JSON return the error envelope instead of a result on failure.
+// Keep the original error code, message and advice and expose only fixed IDs.
+func (res *LegacyPruneResult) failedAt(item LegacyItem, err error) (*LegacyPruneResult, error) {
+	res.Failed = &item
+	ids := make([]string, len(res.Removed))
+	for i, removed := range res.Removed {
+		ids[i] = removed.ID
+	}
+	return res, errs.WithDetails(err, map[string]string{
+		errs.RemovedComponents: strings.Join(ids, ","),
+		errs.FailedComponent:   item.ID,
+	})
 }
 
 func removeLegacyItem(r *root.Root, rel string, item LegacyItem) (bool, error) {
