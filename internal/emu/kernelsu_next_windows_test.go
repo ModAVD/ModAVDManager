@@ -281,6 +281,59 @@ func TestNextPlayBootAndAlias(t *testing.T) {
 	}
 }
 
+// This fake SDK has no eligible libraries. The live module already
+// matches that fallback, but a pending translator must still be removed.
+func TestNextLibraryPendingAdopt(t *testing.T) {
+	noQemuProcesses(t)
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	in := nextBootInstance(t, m, CreateRequest{})
+	f := &nextBootFake{}
+	installs := 0
+	oldLive, pendingNDK := true, true
+	m.ADB.Exec = func(ctx context.Context, args []string, out, stderr io.Writer) int {
+		cmd := strings.Join(args, " ")
+		switch {
+		case strings.HasSuffix(cmd, nextProbe):
+			orig, fix := guestpatch.SHA256Hex([]byte("stock")), guestpatch.SHA256Hex([]byte(fakeAliasData))
+			if oldLive {
+				fmt.Fprintf(out, "installed\noriginal=%s\nalias=%s\nversionCode=1\n%s  linker64.alias\n", orig, fix, fix)
+			} else {
+				fakeModuleProbe(out, orig, fix)
+			}
+			fmt.Fprintln(out, nextPendingMarker)
+			fmt.Fprintf(out, "original=%s\nalias=%s\nversionCode=%d\n%s  linker64.alias\n", orig, fix, nextModuleVersion, fix)
+			if pendingNDK {
+				fmt.Fprintln(out, guestpatch.SHA256Hex([]byte("old"))+"  libndk_translation.so")
+			}
+		case strings.Contains(cmd, "ksud module install"):
+			installs++
+			pendingNDK = false
+			fmt.Fprintln(out, "MODAVD_MODULE_INSTALLED")
+		default:
+			return f.exec(ctx, args, out, stderr)
+		}
+		return 0
+	}
+	adopt := func() (nextModuleBoot, error) {
+		return m.ensureNextKernelSU(t.Context(), in, setupAdopted, &progressor{}, guestpatch.Options{NDKTable: false})
+	}
+	// Even a healthy old module cannot stand in for a pending change
+	// that would contradict the setting on the next boot.
+	f.fail = []string{"/modavd.zip"}
+	if _, err := adopt(); err == nil || f.count("/modavd.zip") != 1 || installs != 0 {
+		t.Fatalf("ignored stale pending selection: %v, %v", err, f.cmds)
+	}
+	f.fail = nil
+	oldLive = false
+	for range 2 {
+		got, err := adopt()
+		if err != nil || got.restart || installs != 1 {
+			t.Fatalf("adopt: %+v, %v, installs=%d", got, err, installs)
+		}
+	}
+}
+
 func TestNextPlayOff(t *testing.T) {
 	fakeNextQemu(t)
 	r, _ := portPlanRoot(t)

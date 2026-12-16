@@ -3,6 +3,7 @@ package emu
 import (
 	"archive/zip"
 	"bytes"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -77,13 +78,111 @@ func TestNextLibrarySwitch(t *testing.T) {
 		on[1].GuestPath != "/system/lib64/libndk_translation.so" {
 		t.Fatal("the switch must only affect the translator")
 	}
-	s := nextModuleState{libraries: map[string]string{off[0].Source.Name: off[0].FixSHA256}}
+	s := nextModuleFiles{libraries: map[string]string{off[0].Source.Name: off[0].FixSHA256}}
 	if !s.hasLibraries(off) || s.hasLibraries(on) {
 		t.Fatal("enabling the patch must refresh the module")
 	}
 	s.libraries[on[1].Source.Name] = on[1].FixSHA256
 	if s.hasLibraries(off) || !s.hasLibraries(on) {
 		t.Fatal("disabling the patch must remove its bind on the next boot")
+	}
+}
+
+// ksud may have already changed the live module.prop when the live files
+// still reflect the last boot. A second adoption must consider the update
+// directory, not just the active files or the version.
+func TestNextLibraryPendingSwitch(t *testing.T) {
+	rec := linkerAliasRecord{OrigSHA256: guestpatch.SHA256Hex([]byte("original")), FixSHA256: guestpatch.SHA256Hex([]byte("alias"))}
+	off := nextLibraryPlan(guestpatch.Options{})
+	on := nextLibraryPlan(guestpatch.Options{NDKTable: true})
+	files := func(libs []nextLibrary) string {
+		var b strings.Builder
+		fmt.Fprintf(&b, "versionCode=%d\noriginal=%s\nalias=%s\n%s  linker64.alias\n", nextModuleVersion, rec.OrigSHA256, rec.FixSHA256, rec.FixSHA256)
+		for _, lib := range libs {
+			fmt.Fprintf(&b, "%s  %s\n", lib.FixSHA256, lib.Source.Name)
+		}
+		return b.String()
+	}
+	live, pending := files(off), ""
+	check := func(step string, desired []nextLibrary, wantWrite bool) {
+		t.Helper()
+		probe := "installed\nprintk=3\n" + live
+		if pending != "" {
+			probe += nextPendingMarker + "\nprintk=7\n" + strings.ReplaceAll(pending, "  ", " *")
+		}
+		state, err := readNextModule(guestIO{shell: func(string, time.Duration) adb.Result { return adb.Result{Out: probe} }})
+		if err != nil || !state.consoleQuiet || !state.hasLibraries(off) {
+			t.Fatalf("%s: lost live module state: %+v, %v", step, state, err)
+		}
+		if write := !state.nextBootMatches(rec, desired); write != wantWrite {
+			t.Fatalf("%s: got write=%t, want %t", step, write, wantWrite)
+		}
+		if wantWrite {
+			pending = files(desired)
+		}
+	}
+	check("initial", off, false)
+	check("enable", on, true)
+	check("adopt with same setting", on, false)
+	check("disable before reboot", off, true)
+	check("adopt after withdrawing update", off, false)
+	live, pending = pending, ""
+	check("cold boot", off, false)
+	pending = strings.Replace(files(off), rec.FixSHA256+"  linker64.alias", "stale  linker64.alias", 1)
+	check("repair corrupt pending alias", off, true)
+	pending = "versionCode=1\n"
+	check("repair incomplete pending update", off, true)
+	live = strings.Replace(live, rec.FixSHA256+"  linker64.alias", "stale  linker64.alias", 1)
+	check("repair corrupt live alias even with matching update", off, true)
+}
+
+// Check the real probe against separate synthetic directories, without
+// running the daemon, touching the SDK or executing any module script.
+func TestNextLibraryPendingProbe(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	dir := testutil.TempDir(t)
+	probe := strings.NewReplacer(nextModuleDir, "live", nextUpdateDir, "pending").Replace(nextModuleProbe)
+	mk := func(name, alias, lib string) {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		for file, data := range map[string]string{"module.prop": "versionCode=6", "linker64.alias": alias, lib: name} {
+			if err := os.WriteFile(filepath.Join(path, file), []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	read := func() nextModuleState {
+		t.Helper()
+		cmd := exec.Command(sh, "-c", probe)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("probe: %v: %s", err, out)
+		}
+		state, err := readNextModule(guestIO{shell: func(string, time.Duration) adb.Result {
+			return adb.Result{Out: "installed\n" + string(out)}
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	mk("live", "old", "vulkan.ranchu.so")
+	if read().pending != nil {
+		t.Fatal("reported a spurious update")
+	}
+	mk("pending", "new", "libndk_translation.so")
+	s := read()
+	if s.pending == nil || s.actual != guestpatch.SHA256Hex([]byte("old")) || s.pending.actual != guestpatch.SHA256Hex([]byte("new")) ||
+		len(s.libraries) != 1 || len(s.pending.libraries) != 1 || s.libraries["vulkan.ranchu.so"] != guestpatch.SHA256Hex([]byte("live")) ||
+		s.pending.libraries["libndk_translation.so"] != guestpatch.SHA256Hex([]byte("pending")) {
+		t.Fatalf("mixed files: active=%+v, pending=%+v", s.nextModuleFiles, s.pending)
 	}
 }
 

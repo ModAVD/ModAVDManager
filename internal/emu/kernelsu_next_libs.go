@@ -25,7 +25,7 @@ func nextLibraryPlan(opts guestpatch.Options) []nextLibrary {
 	return plan
 }
 
-func (s nextModuleState) hasLibraries(libs []nextLibrary) bool {
+func (s nextModuleFiles) hasLibraries(libs []nextLibrary) bool {
 	if len(s.libraries) != len(libs) {
 		return false
 	}
