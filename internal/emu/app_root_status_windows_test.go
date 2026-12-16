@@ -53,6 +53,23 @@ func TestAppRootStatusProbesOnlyWhenRelevant(t *testing.T) {
 	}
 }
 
+func TestAppRootStatusUnreadableSettings(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	in := nextBootInstance(t, m, CreateRequest{})
+	if err := markAppRoot(in, appRootPending); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, instsettings.Path(in.Dir), "[guest\n")
+	if a := m.appRootStatus(t.Context(), in, nil, false); a.Unreadable || a.CleanupPending {
+		t.Fatalf("malformed settings offered cleanup or hid the readable state: %+v", a)
+	}
+	writeTestFile(t, instsettings.Path(in.Dir), "[guest]\nnext_app_root = false\n")
+	if a := m.appRootStatus(t.Context(), in, nil, false); a.Unreadable || !a.CleanupPending {
+		t.Fatalf("readable settings did not restore pending cleanup: %+v", a)
+	}
+}
+
 // An unreadable state file does not prove that grants are gone: report it and
 // offer no switch-off, which could only fail.
 func TestAppRootStatusUnreadableState(t *testing.T) {
