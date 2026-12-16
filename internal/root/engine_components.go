@@ -403,6 +403,20 @@ func (r *Root) VersionTextFor(kind string) string {
 	return ""
 }
 
+// NextBalloonSupported requires the Win32 reporting implementation, not just
+// the upstream QEMU property (which can still fail with no madvise). A release
+// can reuse an older engine, so check the marked binary, not a version floor.
+func (r *Root) NextBalloonSupported() bool {
+	const mark = "modavd:win32-balloon-report-v1"
+	if !CurrentPlatform().Windows() {
+		return false
+	}
+	dir := r.EngineEmulatorDir()
+	m, state := ReadEngineMarker(dir)
+	return state == EngineMarkerOK && hasBinaryMark(filepath.Join(dir, NextEngineQemuDir, NextEngineQemu),
+		mark, m.SHA256[NextEngineQemuRel])
+}
+
 // EngineSelfBuiltState says why the new engine does or does not count as our
 // own build. The classic engine keeps its own mark scan (EmulatorSelfBuilt).
 type EngineSelfBuiltState string

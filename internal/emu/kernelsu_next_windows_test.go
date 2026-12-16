@@ -58,7 +58,23 @@ func TestNextModuleArchiveAndVersion(t *testing.T) {
 			t.Fatal(s)
 		}
 	}
+	for _, s := range []string{
+		"\nbind_linker\n", "\nload_balloon\n", `[ "$id" = "0x0005" ] || continue`,
+		"[ ! -d /sys/module/virtio_balloon ]", "insmod /system/lib/modules/virtio_balloon.ko",
+		"/sys/bus/virtio/drivers/virtio_balloon/", "?????1*)", "/sys/module/page_reporting/parameters/page_reporting_order",
+		fmt.Sprintf(`echo %d > "$order"`, balloonReportingOrder),
+	} {
+		if !strings.Contains(script, s) {
+			t.Fatalf("boot script missing %q", s)
+		}
+	}
+	if strings.Contains(script, "@ORDER@") || strings.Index(script, "0x0005") > strings.Index(script, "insmod ") {
+		t.Fatal("unexpanded order or unconditional module load")
+	}
 	prop := read("module.prop")
+	if nextModuleVersion < 2 || !strings.Contains(prop, fmt.Sprintf("versionCode=%d\n", nextModuleVersion)) {
+		t.Fatal("old installations would miss the module update")
+	}
 	state, err := readNextModule(guestIO{shell: func(string, time.Duration) adb.Result {
 		return adb.Result{Out: "installed\n" + prop + rec.FixSHA256 + "  linker64.alias"}
 	}})

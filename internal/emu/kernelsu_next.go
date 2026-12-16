@@ -46,7 +46,7 @@ func (m *Manager) nextRamdisk() (string, error) {
 
 const (
 	nextModuleID       = "modavd"
-	nextModuleVersion  = 1
+	nextModuleVersion  = 2
 	nextModuleDir      = "/data/adb/modules/" + nextModuleID
 	nextInstallTimeout = 2 * time.Minute
 )
@@ -75,6 +75,41 @@ bind_linker() {
   fi
 }
 bind_linker
+
+# Older engines have no virtio balloon (device ID 5). A missing or
+# incompatible GKI driver must not hold up the rest of the boot.
+load_balloon() {
+  for dev in /sys/bus/virtio/devices/virtio*; do
+    [ -r "$dev/device" ] || continue
+    read -r id < "$dev/device" || continue
+    [ "$id" = "0x0005" ] || continue
+    if [ ! -d /sys/module/virtio_balloon ]; then
+      if ! insmod /system/lib/modules/virtio_balloon.ko; then
+        echo "<4>modavd: virtio_balloon insmod failed" > /dev/kmsg
+      fi
+    fi
+    if [ ! -d "/sys/bus/virtio/drivers/virtio_balloon/${dev##*/}" ]; then
+      echo "<4>modavd: virtio_balloon not bound" > /dev/kmsg
+      return 0
+    fi
+    # sysfs lists the negotiated features starting with bit 0. Bit 5
+    # is VIRTIO_BALLOON_F_REPORTING.
+    read -r features < "$dev/features" || features=
+    case "$features" in
+      ?????1*) ;;
+      *) echo "<4>modavd: balloon reporting not negotiated" > /dev/kmsg; return 0 ;;
+    esac
+    order=/sys/module/page_reporting/parameters/page_reporting_order
+    if [ -w "$order" ] && echo @ORDER@ > "$order"; then
+      echo "<6>modavd: balloon reporting negotiated, order @ORDER@" > /dev/kmsg
+    else
+      echo "<4>modavd: balloon reporting negotiated, order unchanged" > /dev/kmsg
+    fi
+    return 0
+  done
+  return 0
+}
+load_balloon
 `
 
 func nextModuleZip(rec linkerAliasRecord, alias []byte) ([]byte, error) {
@@ -82,7 +117,8 @@ func nextModuleZip(rec linkerAliasRecord, alias []byte) ([]byte, error) {
 		return nil, fmt.Errorf("linker64 别名校验失败")
 	}
 	prop := fmt.Sprintf("id=%s\nname=ModAVD\nversion=%d\nversionCode=%d\nauthor=ModAVD\ndescription=ModAVD boot setup\noriginal=%s\nalias=%s\n", nextModuleID, nextModuleVersion, nextModuleVersion, rec.OrigSHA256, rec.FixSHA256)
-	script := strings.NewReplacer("@ORIG@", rec.OrigSHA256, "@ALIAS@", rec.FixSHA256).Replace(nextPostFS)
+	script := strings.NewReplacer("@ORIG@", rec.OrigSHA256, "@ALIAS@", rec.FixSHA256,
+		"@ORDER@", fmt.Sprint(balloonReportingOrder)).Replace(nextPostFS)
 	var buf bytes.Buffer
 	w := zip.NewWriter(&buf)
 	for _, f := range []struct {

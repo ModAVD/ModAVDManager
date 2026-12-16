@@ -38,8 +38,8 @@ var (
 
 // TestNextLaunchArgsGolden: the new engine's complete argument lists for
 // typical inputs. A requested window changes nothing (the engine is always
-// -no-window; the manager's window program is B6), and the first version has
-// no -qemu passthrough.
+// -no-window; the manager's window program is B6), and the engine has
+// no -qemu passthrough without the Win32 balloon patch.
 func TestNextLaunchArgsGolden(t *testing.T) {
 	for _, c := range []struct {
 		name    string
@@ -53,7 +53,7 @@ func TestNextLaunchArgsGolden(t *testing.T) {
 		{"default (sound on, 6144)", "mas_3", 20030, 6144, launchOptions{gpuMode: "host", sound: true}, nil, nextGoldenDefault},
 		{"3072 without sound", "mas_0", 20000, 3072, launchOptions{gpuMode: "host"}, nil, nextGoldenLowRAMNoSound},
 		{"window requested", "mas_3", 20030, 6144, launchOptions{gpuMode: "host", sound: true}, nil, nextGoldenDefault},
-		{"qemu extra ignored in the first version", "mas_3", 20030, 6144,
+		{"arbitrary qemu extra ignored", "mas_3", 20030, 6144,
 			launchOptions{gpuMode: "host", sound: true}, []string{"-global", "virtio-blk-pci.ioeventfd=off"}, nextGoldenDefault},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -63,6 +63,42 @@ func TestNextLaunchArgsGolden(t *testing.T) {
 			}
 			if !reflect.DeepEqual(got, c.want) {
 				t.Errorf("changed:\n got %q\nwant %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestNextBalloonLaunchArgs(t *testing.T) {
+	for _, c := range []struct {
+		name                     string
+		patched, play, ksu, want bool
+	}{
+		{"patched", true, true, true, true},
+		{"old QEMU", false, true, true, false},
+		{"KernelSU off", true, true, false, false},
+		{"not Play", true, false, true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			o := launchOptions{gpuMode: "host", nextBalloon: c.patched, nextPlay: c.play}
+			if c.ksu {
+				o.nextRamdisk = "rd.img"
+			}
+			got, err := nextLaunchArgs("mas_3", 20030, 6144, o, "-global", "unrelated")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = insertLauncherArgs(got, "-timezone", "Asia/Shanghai")
+			tail := []string{"-timezone", "Asia/Shanghai"}
+			if c.want {
+				tail = append(tail, "-qemu", "-device", "virtio-balloon-pci,free-page-reporting=on")
+			}
+			if !slices.Equal(got[len(got)-len(tail):], tail) || !slices.Contains(got, "-QuickbootFileBacked") {
+				t.Fatalf("unexpected launcher arguments: %q", got)
+			}
+			for _, a := range []string{"-qemu", "-device", balloonDevice, "-global", "unrelated"} {
+				if slices.Contains(got[:len(got)-len(tail)], a) {
+					t.Fatalf("unexpected %q before tail: %q", a, got)
+				}
 			}
 		})
 	}

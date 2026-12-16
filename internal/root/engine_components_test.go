@@ -3,6 +3,7 @@
 package root
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -43,6 +44,52 @@ func writeEngineMarker(t *testing.T, dir, version string, hashes map[string]stri
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(dir, EngineMarkerFile), b)
+}
+
+func TestNextBalloonSupported(t *testing.T) {
+	r := newRoot(t)
+	dir := nextEngine(t, r, false)
+	qemu := filepath.Join(dir, NextEngineQemuDir, NextEngineQemu)
+	launcher, err := os.ReadFile(filepath.Join(dir, NextEngineLauncher))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(version string, exe []byte) {
+		t.Helper()
+		writeFile(t, qemu, exe)
+		writeEngineMarker(t, dir, version, map[string]string{
+			NextEngineLauncher: sum256(launcher), NextEngineQemuRel: sum256(exe),
+		})
+	}
+	patched := []byte("MZ modavd:win32-balloon-report-v1: %lu bytes reported")
+	writeFile(t, qemu, patched)
+	if r.NextBalloonSupported() {
+		t.Fatal("no engine marker")
+	}
+	unpatched := []byte("MZ free-page-reporting MADVISE not available")
+	write("9.9.9", unpatched)
+	if r.NextBalloonSupported() {
+		t.Fatal("version and the upstream property are not evidence of the patch")
+	}
+	writeFile(t, qemu, patched)
+	if r.NextBalloonSupported() {
+		t.Fatal("marker hash mismatch")
+	}
+	write("dev", patched)
+	if HasSelfBuiltMark(qemu) || !r.NextBalloonSupported() {
+		t.Fatal("the verified patch must be detected independently of the classic mark")
+	}
+	fi, err := os.Stat(qemu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("dev", bytes.Repeat([]byte("x"), len(patched)))
+	if err := os.Chtimes(qemu, fi.ModTime(), fi.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if r.NextBalloonSupported() {
+		t.Fatal("a replacement with the same timestamp and length reused the old capability")
+	}
 }
 
 // api37 lays out the new engine's system image key files.
