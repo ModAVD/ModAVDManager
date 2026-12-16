@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"modavd/internal/engine"
 	"modavd/internal/host"
 )
 
@@ -114,5 +115,27 @@ func TestCapabilityReportIdentity(t *testing.T) {
 				t.Fatalf("capabilities = %+v", c)
 			}
 		})
+	}
+}
+
+func TestNextEngineCapabilitiesReason(t *testing.T) {
+	r := keymapRoot(t)
+	for _, tt := range []struct {
+		name, source, want string
+	}{
+		{"headless qemu", "unknown", "unknown"},
+		{"window without a report", "live", "unknown"},
+		{"offline", "offline", "offline"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := capabilitiesForProcess(r, 1, engine.Next, host.Process{PID: 10, Name: "fishtank.exe", Created: 10}, tt.source)
+			if c.Source != tt.want || c.Reason != nextWindowKeymapUnsupported ||
+				len(c.Execute) != 0 || len(c.Edit) != 0 || len(c.GuestKeys) != 0 {
+				t.Fatalf("capabilities = %+v", c)
+			}
+		})
+	}
+	if c := capabilitiesForProcess(r, 1, engine.Classic, host.Process{}, "offline"); c.Reason != "" {
+		t.Fatalf("classic capabilities gained a reason: %+v", c)
 	}
 }
