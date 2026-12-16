@@ -237,22 +237,67 @@ func checkImportSpace(ctx context.Context, dst importDevice, need int64) error {
 	return nil
 }
 
-// appIdentity is the su argument that runs a command as the app's UID, with AID_EVERYBODY so it can traverse /storage.
-func appIdentity(ctx context.Context, dst importDevice, pkg string) (string, error) {
+// suIdentity is who a command runs as through su: the app UID (also its primary GID) and its supplementary groups.
+// The classic image's AOSP su takes "uid,gid,groups..."; the new engine's KernelSU su takes -g and -G options instead.
+type suIdentity struct {
+	uid    int
+	groups []int
+	ksu    bool
+}
+
+func (id suIdentity) set() bool { return id.uid != 0 }
+
+// withGroup returns the identity with one more supplementary group; id itself is not changed.
+func (id suIdentity) withGroup(g int) suIdentity {
+	id.groups = append(slices.Clone(id.groups), g)
+	return id
+}
+
+// args is what follows "su " on the command line.
+func (id suIdentity) args() string {
+	if id.ksu {
+		s := fmt.Sprintf("-g %d", id.uid)
+		for _, g := range id.groups {
+			s += fmt.Sprintf(" -G %d", g)
+		}
+		return s + fmt.Sprintf(" %d", id.uid)
+	}
+	s := fmt.Sprintf("%d,%d", id.uid, id.uid)
+	for _, g := range id.groups {
+		s += fmt.Sprintf(",%d", g)
+	}
+	return s
+}
+
+// probeKernelSU asks the device's su for its help: KernelSU prints its name on the first line. A probe that fails or
+// answers anything else means the AOSP form.
+func probeKernelSU(ctx context.Context, dst importDevice) bool {
+	dst.identity = suIdentity{}
+	out, err := dst.shell(ctx, "su --help 2>&1 | head -n 1")
+	if err != nil {
+		return false
+	}
+	first, _, _ := strings.Cut(out, "\n")
+	return strings.TrimSpace(first) == "KernelSU"
+}
+
+// appIdentity is the su identity that runs a command as the app's UID, with AID_EVERYBODY so it can traverse /storage.
+func appIdentity(ctx context.Context, dst importDevice, pkg string) (suIdentity, error) {
+	dst.identity = suIdentity{}
 	out, err := dst.shell(ctx, "pm list packages -U --user 0 "+pkg)
 	if err != nil {
-		return "", err
+		return suIdentity{}, err
 	}
 	for line := range strings.SplitSeq(out, "\n") {
 		f := strings.Fields(line)
 		if len(f) == 2 && f[0] == "package:"+pkg {
 			uid, e := strconv.Atoi(strings.TrimPrefix(f[1], "uid:"))
 			if e == nil && uid >= 10000 && uid < 100000 {
-				return fmt.Sprintf("%d,%d,9997", uid, uid), nil
+				return suIdentity{uid: uid, groups: []int{9997}, ksu: probeKernelSU(ctx, dst)}, nil
 			}
 		}
 	}
-	return "", errs.Newf(errs.NotReady, "无法确认 %s 的应用 UID", pkg)
+	return suIdentity{}, errs.Newf(errs.NotReady, "无法确认 %s 的应用 UID", pkg)
 }
 
 func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progress func(Progress)) (GameImportResult, error) {
@@ -312,7 +357,7 @@ func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progre
 	if err := removeStaleImportDirs(ctx, dst, []string{"/data/local/tmp"}); err != nil {
 		return result, err
 	}
-	var identity string
+	var identity suIdentity
 	if exists && len(resources) > 0 {
 		if identity, err = appIdentity(ctx, dst, g.Package); err != nil {
 			return result, err
@@ -347,7 +392,7 @@ func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progre
 		}
 	}
 	if len(resources) > 0 {
-		if identity == "" {
+		if !identity.set() {
 			if identity, err = appIdentity(ctx, dst, g.Package); err != nil {
 				return result, err
 			}
