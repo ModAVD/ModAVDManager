@@ -518,6 +518,17 @@ func (b fakeBackend) DiskReclaim(ctx context.Context, i int, opt emu.DiskReclaim
 	if opt.Progress != nil {
 		opt.Progress(emu.Progress{Step: "reclaim_trim", Message: "正在回收磁盘空间"})
 	}
+	if gate := b.f.diskGate; gate != nil {
+		if opt.Progress != nil {
+			opt.Progress(emu.Progress{Step: "reclaim_compact", Message: "实例 3 第 5/5 步：正在整理磁盘", Done: 715, Total: 1000})
+		}
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return nil, canceledErr(ctx)
+		}
+	}
+
 	if b.f.reclaim != nil {
 		return b.f.reclaim, nil
 	}

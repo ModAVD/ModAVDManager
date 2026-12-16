@@ -21,6 +21,7 @@ import (
 	"modavd/internal/emu"
 	"modavd/internal/errs"
 	"modavd/internal/gamesource"
+	"modavd/internal/i18n"
 	"modavd/internal/logx"
 	"modavd/internal/mcp"
 	"modavd/internal/root"
@@ -248,6 +249,15 @@ func (f *fakeManager) DiskCompact(ctx context.Context, i int) (*emu.DiskCompactR
 
 func (f *fakeManager) DiskReclaim(ctx context.Context, i int, opt emu.DiskReclaimOptions) (*emu.DiskReclaimResult, error) {
 	f.record("disk-reclaim " + itoa(i) + " yes=" + strconv.FormatBool(opt.Yes))
+	if opt.Progress != nil {
+		for _, done := range []int{200, 220} {
+			opt.Progress(emu.Progress{Step: "reclaim_trim", Message: "实例 3 第 2/5 步：正在回收磁盘空间", Done: done, Total: 1000})
+		}
+		for _, pct := range []int{0, 45, 46, 100} {
+			opt.Progress(emu.Progress{Step: "reclaim_compact", Message: "实例 3 第 5/5 步：正在整理磁盘", Done: 500 + 4*pct, Total: 1000, StepPercent: pct})
+		}
+	}
+
 	if f.reclaim != nil {
 		return f.reclaim, nil
 	}
@@ -1304,5 +1314,20 @@ func TestMCP(t *testing.T) {
 	r = h.run(t, nil, "mcp", "--json")
 	if r.code != 1 || r.stdout != "" || !strings.Contains(r.stderr, "坏了") {
 		t.Errorf("serve error: exit %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
+	}
+}
+
+func TestReclaimBarCLI(t *testing.T) {
+	if en := i18n.Translate(i18n.English, "整理进度 45%：实例 3 第 5/5 步：正在整理磁盘"); i18n.HasHan(en) || !strings.Contains(en, "5/5") || !strings.Contains(en, "45%") {
+		t.Fatalf("untranslated progress: %s", en)
+	}
+	h := newHarness()
+	r := h.run(t, nil, "disk", "3", "reclaim")
+	if r.code != 0 || strings.Count(r.stderr, "第 2/5 步") != 1 || !strings.Contains(r.stderr, "整理进度 45%：实例 3 第 5/5 步：正在整理磁盘") || strings.Contains(r.stderr, "46%") || !strings.Contains(r.stderr, "100%") || strings.Contains(r.stdout, "第 5/5 步") {
+		t.Fatalf("reclaim exit %d: stdout %q stderr %q", r.code, r.stdout, r.stderr)
+	}
+	r = h.run(t, nil, "--json", "disk", "3", "reclaim")
+	if r.code != 0 || envelope(t, r.stdout)["ok"] != true || strings.Contains(r.stdout, "第 5/5 步") {
+		t.Fatalf("json: %s", r.stdout)
 	}
 }

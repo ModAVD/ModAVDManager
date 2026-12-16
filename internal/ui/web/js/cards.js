@@ -368,11 +368,14 @@ function updateCard(c, inst) {
     const p = v.job && v.job.progress;
     const msg = (p && stripInst(p.message)) || (store ? store[1] : v.key === 'stopping' ? t('正在关机…') : v.key === 'creating' ? t('正在新建：后台开机做初始化…') : v.kind === 'import-game' ? t('正在导入游戏…') : v.kind === 'install' ? t('正在安装 APK…')
       : v.kind === 'disk-compact' ? t('正在整理磁盘…') : v.kind === 'disk-reclaim' ? t('正在回收并整理磁盘…') : v.kind === 'clone' ? t('正在复制实例…') : t('正在开机…'));
-    setText(c.progMsg, msg);
-    setText(c.lmsg, msg);
+    // A nested boot must never replace the whole reclaim bar. Before the first step it is at zero.
+    const reclaim = v.kind === 'disk-reclaim' ? (pct(p) ?? 0) : null;
+    const line = reclaim == null ? msg : Math.floor(reclaim + 1e-9) + '% · ' + msg;
+    setText(c.progMsg, line);
+    setText(c.lmsg, line);
     // the store's jobs report no percentage while they run (done 0 of 1000): an indeterminate bar, not a stuck 0%.
     // A start this page did not run (the CLI, AUTO-MAS): the bar that start published (boot_progress), as the boot screen shows it.
-    const own = store ? null : cp ?? pct(p);
+    const own = store ? null : reclaim ?? cp ?? pct(p);
     const n = own ?? (v.key === 'starting' && inst.boot_progress > 0 ? Math.min(inst.boot_progress, 999) / 10 : null);
     for (const [bar, fill] of [[c.progBar, c.progFill], [c.lbar, c.lfill]]) {
       bar.classList.toggle('indet', n == null);

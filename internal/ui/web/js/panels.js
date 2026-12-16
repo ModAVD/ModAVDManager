@@ -618,13 +618,16 @@ function updateJob(r, j) {
   if (running) {
     const p = j.progress;
     // 补全 / 移除 Google Play 商店 report no percentage while they run (done 0 of 1000)
-    const n = j.kind === 'playstore-install' || j.kind === 'playstore-uninstall' || j.kind === 'bridge-restore' || j.kind === 'disk-reclaim' || j.kind.startsWith('gles32-') ? null : pct(p);
+    const n = j.kind === 'playstore-install' || j.kind === 'playstore-uninstall' || j.kind === 'bridge-restore' || j.kind.startsWith('gles32-') ? null
+      : j.kind === 'disk-reclaim' ? (pct(p) ?? 0) : pct(p);
     setText(r.msg, (p && stripInst(p.message)) || (j.kind === 'stop' ? t('正在关机…') : j.kind === 'install' ? t('正在安装…')
       : j.kind === 'disk-compact' ? t('正在整理磁盘…') : j.kind === 'disk-reclaim' ? t('正在回收并整理磁盘…') : j.kind === 'clone' ? t('正在复制实例…')
       : j.kind === 'playstore-install' ? t('正在补全 Google Play 商店…') : j.kind === 'playstore-uninstall' ? t('正在移除 Google Play 商店…')
       : j.kind === 'gles32-on' ? t('正在开启报告 GLES 3.2…') : j.kind === 'gles32-off' ? t('正在关闭报告 GLES 3.2…')
       : j.kind === 'playstore-import' ? t('正在核对文件…') : t('进行中…')));
-    setText(r.pctEl, n == null ? '' : Math.round(n) + '%');
+    // Never advertise completion while the last stage is still running.
+    const whole = j.kind === 'disk-reclaim' ? Math.floor(n + 1e-9) : Math.round(n);
+    setText(r.pctEl, n == null ? '' : whole + '%');
     r.bar.classList.toggle('indet', n == null);
     r.fill.style.width = n == null ? '' : n.toFixed(1) + '%';
   }

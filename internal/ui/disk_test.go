@@ -168,3 +168,16 @@ func TestHumanBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestReclaimBarJob(t *testing.T) {
+	h := newHarness(t, nil)
+	gate := make(chan struct{})
+	h.f.diskGate = gate
+	defer close(gate)
+	var j jobView
+	expect(t, h.do("POST", "/api/instances/3/disk-reclaim", `{}`), http.StatusAccepted, &j)
+	v := h.waitJob(j.ID, func(v jobView) bool { return v.Progress != nil && v.Progress.Step == "reclaim_compact" })
+	if p := v.Progress; p.Done != 715 || p.Total != 1000 || p.Message != "实例 3 第 5/5 步：正在整理磁盘" || v.State != stateRunning {
+		t.Fatalf("reclaim progress: %+v", p)
+	}
+}

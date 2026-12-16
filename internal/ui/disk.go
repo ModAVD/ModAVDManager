@@ -63,7 +63,7 @@ func (s *server) handleDiskReclaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.respondJob(w)(s.startJob(kindDiskReclaim, i, func(ctx context.Context, j *job, b backend) (any, error) {
-		s.setProgress(j, jobProgress{Step: "reclaim", Message: fmt.Sprintf("实例 %d 正在回收并整理磁盘", i)})
+		s.setProgress(j, jobProgress{Step: "reclaim", Total: progressTotal, Message: fmt.Sprintf("实例 %d 正在回收并整理磁盘", i)})
 		res, err := b.DiskReclaim(ctx, i, emu.DiskReclaimOptions{Yes: req.Yes, Progress: s.progressFn(j)})
 		if err != nil {
 			return res, err

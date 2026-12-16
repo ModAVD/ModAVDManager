@@ -1,2 +1,2 @@
-手动整理磁盘会先开机回收再整理，删了游戏马上就能缩小磁盘文件；没有 root 的实例不回收，只整理。
-Manual disk cleanup boots, reclaims and compacts; an instance without root is only compacted.
+手动整理磁盘会先回收再整理，全程显示步骤和进度；没有 root 的实例只整理。
+Disk cleanup shows progress from reclaim to compaction. Instances without root only compact the disk.

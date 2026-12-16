@@ -1202,3 +1202,18 @@ test('a running import card shows the progress message of the job as it is', asy
     assert.equal(c.lmsg.textContent, message);
   }
 });
+
+test('disk-reclaim card uses the whole bar even during a nested boot', async () => {
+  const h = await settingsHarness();
+  const inst = { ...h.inst, status: 'starting', boot_progress: 920 };
+  const j = { id: 'r1', index: 3, kind: 'disk-reclaim', state: 'running', created_at: '2026-12-14T10:00:00Z' };
+  const message = '实例 3 第 2/5 步：正在回收磁盘空间';
+  for (const [done, width, text] of [[0, '0.0%', '0%'], [475, '47.5%', '47%'], [999, '99.9%', '99%']]) {
+    h.state.jobs.set(j.id, { ...j, progress: { step: 'reclaim_trim', message, done, total: 1000 } });
+    const c = h.makeCard(inst);
+    assert.equal(c.progFill.style.width, width);
+    assert.equal(c.lfill.style.width, width);
+    assert.equal(c.progMsg.textContent, text + ' · 第 2/5 步：正在回收磁盘空间');
+    assert.equal(c.lmsg.textContent, c.progMsg.textContent);
+  }
+});

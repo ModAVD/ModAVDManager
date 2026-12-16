@@ -1939,7 +1939,19 @@ func runDisk(c *cmdCtx) (any, error) {
 	case "compact":
 		return m.DiskCompact(c.ctx, i)
 	case "reclaim":
-		return m.DiskReclaim(c.ctx, i, emu.DiskReclaimOptions{Yes: yes})
+		lastStep, lastPct := "", -5
+		return m.DiskReclaim(c.ctx, i, emu.DiskReclaimOptions{Yes: yes, Progress: func(p emu.Progress) {
+			// One line per step; for a long rewrite report local progress every 5%.
+			if p.Step == "reclaim_compact" {
+				if p.StepPercent/5 != lastPct/5 {
+					c.log.Infof("整理进度 %d%%：%s", p.StepPercent, p.Message)
+					lastPct = p.StepPercent
+				}
+			} else if p.Step != lastStep && p.Step != "done" {
+				c.log.Infof("%s", p.Message)
+			}
+			lastStep = p.Step
+		}})
 	}
 	return nil, errs.Newf(errs.Internal, "disk 动作 %s 没有实现", action)
 }

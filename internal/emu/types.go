@@ -424,6 +424,8 @@ type Progress struct {
 	Message string // Chinese, for people
 	Done    int
 	Total   int
+	// StepPercent is the local percentage within a reclaim stage (CLI); Done/Total is the whole job.
+	StepPercent int `json:"-"`
 	// A game import's copy step (importProgress): the bytes of the current app moved and in all, the bytes per second
 	// now and the seconds left for the whole import. Speed and Remaining are 0 while they are not known: no
 	// remaining time is made up for a stage that moves no bytes or the first seconds of a transfer.

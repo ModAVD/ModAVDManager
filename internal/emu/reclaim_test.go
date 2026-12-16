@@ -97,7 +97,7 @@ func (h *reclaimHooks) install(t *testing.T) {
 		h.calls = append(h.calls, fmt.Sprintf("wait %.1f", marker))
 		return h.wait
 	}
-	reclaimCompact = func(_ *Manager, _ context.Context, i int) (*DiskCompactResult, error) {
+	reclaimCompact = func(_ *Manager, _ context.Context, i int, _ func(Progress)) (*DiskCompactResult, error) {
 		h.calls = append(h.calls, "compact")
 		if h.compactErr != nil {
 			return nil, h.compactErr
@@ -694,5 +694,82 @@ func TestWaitTrimDoneCanceled(t *testing.T) {
 	defer cancel()
 	if got := m.waitTrimDone(ctx, 3, 9); got.Confirmed || got.TimedOut {
 		t.Fatalf("wait = %+v", got)
+	}
+}
+
+// The off path uses Start's own progress, the on path has a final restart,
+// and an unrooted offline instance uses the entire bar for just the compact.
+func TestReclaimBarThroughDiskReclaim(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		running, noRoot, fail bool
+		want                  string
+	}{
+		{"off", false, false, false, "reclaim_boot reclaim_trim reclaim_wait reclaim_stop reclaim_compact done"},
+		{"on", true, false, false, "reclaim_trim reclaim_wait reclaim_stop reclaim_compact reclaim_restart done"},
+		{"compact only", false, true, false, "reclaim_compact done"},
+		{"running without root", true, true, false, "reclaim_stop reclaim_compact reclaim_restart done"},
+		{"failed rewrite", false, true, true, "reclaim_compact"},
+		{"restored after failure", true, false, true, "reclaim_trim reclaim_wait reclaim_stop reclaim_compact reclaim_restart"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &reclaimHooks{running: tc.running, marked: true, wait: trimWaitResult{Confirmed: true}}
+			if tc.fail {
+				h.compactErr = fmt.Errorf("rewrite failed")
+			}
+			h.install(t)
+			m := New(managerTestRoot(t, 3), nil)
+			if tc.noRoot {
+				in := nextPlayInstance(t, m)
+				writeSettingsFile(t, in.Dir, "[guest]\nnext_kernelsu = \"off\"\n")
+			}
+			originalStart := reclaimStart
+			reclaimStart = func(m *Manager, ctx context.Context, i int, opt StartOptions) (*StartResult, error) {
+				if opt.Progress == nil {
+					t.Fatal("missing nested start progress")
+				}
+				opt.Progress(Progress{Step: "boot", Done: 250, Total: 1000})
+				opt.Progress(Progress{Step: "done", Done: 1000, Total: 1000})
+				return originalStart(m, ctx, i, opt)
+			}
+			originalCompact := reclaimCompact
+			reclaimCompact = func(m *Manager, ctx context.Context, i int, send func(Progress)) (*DiskCompactResult, error) {
+				if send == nil {
+					t.Fatal("missing compact progress")
+				}
+				send(Progress{Done: 45, Total: 100})
+				return originalCompact(m, ctx, i, send)
+			}
+			var events []Progress
+			_, err := m.DiskReclaim(t.Context(), 3, DiskReclaimOptions{Yes: true, Progress: func(p Progress) { events = append(events, p) }})
+			if (err != nil) != tc.fail {
+				t.Fatalf("err %v", err)
+			}
+			wantSteps := len(strings.Fields(strings.TrimSuffix(tc.want, " done")))
+			var steps []string
+			last := -1
+			sawCompact := false
+			for _, p := range events {
+				if p.Total != progressTotal || p.Done < last || (p.Done == p.Total) != (p.Step == "done") {
+					t.Fatalf("bad event %+v after %d", p, last)
+				}
+				last = p.Done
+				if len(steps) == 0 || steps[len(steps)-1] != p.Step {
+					steps = append(steps, p.Step)
+				}
+				if p.Step != "done" && !strings.Contains(p.Message, fmt.Sprintf("第 %d/%d 步：", len(steps), wantSteps)) {
+					t.Fatalf("unnumbered step %+v", p)
+				}
+				if p.Step == "reclaim_compact" && p.StepPercent == 45 {
+					sawCompact = true
+					if p.Done == 0 || p.Done == p.Total || (wantSteps == 1 && p.Done != 450) {
+						t.Fatalf("compact not mapped: %+v", p)
+					}
+				}
+			}
+			if !sawCompact || strings.Join(steps, " ") != tc.want || events[0].Done != 0 {
+				t.Fatalf("steps %q, events %+v", steps, events)
+			}
+		})
 	}
 }

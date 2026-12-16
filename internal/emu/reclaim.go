@@ -70,7 +70,7 @@ var (
 	}
 	reclaimTrim     = (*Manager).DiskTrim
 	reclaimWaitTrim = (*Manager).waitTrimDone
-	reclaimCompact  = (*Manager).DiskCompact
+	reclaimCompact  = (*Manager).diskCompact
 	reclaimWindowed = (*Manager).qemuWindowedOf
 	// reclaimMarker is the point before the trim request in logcat's clock; the wait
 	// only counts vold lines after it.
@@ -95,7 +95,7 @@ type DiskReclaimOptions struct {
 	// Yes: a running instance may be shut down for the reclaim and is started again
 	// the same way afterwards. Without it a running instance is errs.Busy.
 	Yes bool
-	// Progress, when set, is told about each step.
+	// Progress, when set, receives numbered steps on a single nondecreasing bar.
 	Progress func(Progress)
 }
 
@@ -126,12 +126,6 @@ type DiskReclaimResult struct {
 	Compact *DiskCompactResult `json:"compact,omitempty"`
 	// Warnings are the starts' and stops' warnings, and steps that did not stop the job.
 	Warnings []string `json:"warnings"`
-}
-
-func (o DiskReclaimOptions) progress(step, format string, args ...any) {
-	if o.Progress != nil {
-		o.Progress(Progress{Step: step, Message: fmt.Sprintf(format, args...)})
-	}
 }
 
 // DiskReclaim reclaims and compacts instance i's data disk in one go. An instance
@@ -216,17 +210,18 @@ func (m *Manager) DiskReclaim(ctx context.Context, i int, opt DiskReclaimOptions
 			res.ReclaimMessage = "这台实例关了 KernelSU，开机也没有 root"
 		}
 	}
+	bar := m.newReclaimBar(i, running, noRoot, opt.Progress)
+	defer bar.save()
 	if !running && noRoot {
 		// No boot for a reclaim that cannot run: what is left is the offline compact, which
 		// needs no root. The menu's 整理磁盘 stays available for these instances.
-		opt.progress("reclaim_compact", "实例 %d 没有 root，这次不回收，只整理磁盘", i)
-		compact, err := reclaimCompact(m, ctx, i)
+		compact, err := bar.compact(ctx, "没有 root，这次不回收，只整理磁盘")
 		if err != nil {
 			return res, err
 		}
 		res.Compact = compact
 		res.Stopped = true
-		opt.progress("done", "实例 %d 没回收，只整理磁盘完成", i)
+		bar.finish(fmt.Sprintf("实例 %d 没回收，只整理磁盘完成", i))
 		return res, nil
 	}
 
@@ -279,8 +274,8 @@ func (m *Manager) DiskReclaim(ctx context.Context, i int, opt DiskReclaimOptions
 	// error even when the boot succeeds, so the caller sees both that the reclaim did
 	// not finish and that the instance runs again.
 	bringBack := func(cause error) (*DiskReclaimResult, error) {
-		opt.progress("reclaim_restart", "实例 %d 正在按原来的方式开回来", i)
-		sr, err := reclaimStart(m, ctx, i, StartOptions{Window: windowed, Headless: !windowed, noAutoTrim: !noRoot, Progress: opt.Progress})
+		bar.begin("reclaim_restart", "正在按原来的方式开回来")
+		sr, err := reclaimStart(m, ctx, i, StartOptions{Window: windowed, Headless: !windowed, noAutoTrim: !noRoot, Progress: bar.report})
 		if err != nil {
 			warn("实例 %d 没能按原来的方式开回来：%s", i, errs.As(err).Error())
 			if cause != nil {
@@ -294,8 +289,8 @@ func (m *Manager) DiskReclaim(ctx context.Context, i int, opt DiskReclaimOptions
 	}
 
 	if !running {
-		opt.progress("reclaim_boot", "实例 %d 正在后台开机，准备回收磁盘空间", i)
-		sr, err := reclaimStart(m, ctx, i, StartOptions{Headless: true, noAutoTrim: true, Progress: opt.Progress})
+		bar.begin("reclaim_boot", "正在后台开机，准备回收磁盘空间")
+		sr, err := reclaimStart(m, ctx, i, StartOptions{Headless: true, noAutoTrim: true, Progress: bar.report})
 		if err != nil {
 			ours = errs.CodeOf(err) != errs.Busy
 			if sr != nil {
@@ -319,11 +314,12 @@ func (m *Manager) DiskReclaim(ctx context.Context, i int, opt DiskReclaimOptions
 	}
 
 	if !noRoot {
-		opt.progress("reclaim_trim", "实例 %d 正在回收磁盘空间", i)
+		endTrim := bar.timed("reclaim_trim", "正在回收磁盘空间")
 		// The marker before the request, in logcat's own clock: only vold lines of
 		// this round count.
 		marker, marked := reclaimMarker(m, ctx, i)
 		trimRes, err := reclaimTrim(m, ctx, i)
+		endTrim(err == nil)
 		if err != nil {
 			return fail(err)
 		}
@@ -331,8 +327,9 @@ func (m *Manager) DiskReclaim(ctx context.Context, i int, opt DiskReclaimOptions
 			res.DiscardMaxBytes = trimRes.DiscardMaxBytes
 		}
 		if marked {
-			opt.progress("reclaim_wait", "实例 %d 正在等回收完成", i)
+			endWait := bar.timed("reclaim_wait", "正在等回收完成")
 			wait := reclaimWaitTrim(m, ctx, i, marker)
+			endWait(wait.Confirmed)
 			res.TrimConfirmed, res.TrimTimedOut, res.TrimMessage = wait.Confirmed, wait.TimedOut, wait.Message
 			switch {
 			case wait.Message != "":
@@ -345,17 +342,19 @@ func (m *Manager) DiskReclaim(ctx context.Context, i int, opt DiskReclaimOptions
 			}
 		} else {
 			res.TrimMessage = "读不到客体的运行时间"
+			bar.begin("reclaim_wait", "读不到客体的运行时间，跳过等待")
 			warn("实例 %d 读不到客体的运行时间，没等回收完成就整理", i)
 		}
 	}
 
-	opt.progress("reclaim_stop", "实例 %d 正在正常关机", i)
-	if err := shutdown(ctx); err != nil {
+	endStop := bar.timed("reclaim_stop", "正在正常关机")
+	err = shutdown(ctx)
+	endStop(err == nil)
+	if err != nil {
 		return fail(err)
 	}
 
-	opt.progress("reclaim_compact", "实例 %d 正在整理磁盘", i)
-	compact, err := reclaimCompact(m, ctx, i)
+	compact, err := bar.compact(ctx, "正在整理磁盘")
 	if err != nil {
 		if !running {
 			return res, err
@@ -370,9 +369,11 @@ func (m *Manager) DiskReclaim(ctx context.Context, i int, opt DiskReclaimOptions
 	res.Compact = compact
 
 	if running {
-		return bringBack(nil)
+		if _, err := bringBack(nil); err != nil {
+			return res, err
+		}
 	}
-	opt.progress("done", "实例 %d 回收并整理完成", i)
+	bar.finish(fmt.Sprintf("实例 %d 回收并整理完成", i))
 	return res, nil
 }
 
