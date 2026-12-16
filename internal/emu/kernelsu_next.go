@@ -46,7 +46,7 @@ func (m *Manager) nextRamdisk() (string, error) {
 
 const (
 	nextModuleID       = "modavd"
-	nextModuleVersion  = 4
+	nextModuleVersion  = 5
 	nextModuleDir      = "/data/adb/modules/" + nextModuleID
 	nextInstallTimeout = 2 * time.Minute
 )
@@ -121,21 +121,33 @@ const nextBootCompleted = `#!/system/bin/sh
 ` + nextPrintkWrite + ` || echo "<3>modavd: could not quiet the kernel console" > /dev/kmsg
 `
 
-func nextModuleZip(rec linkerAliasRecord, alias []byte) ([]byte, error) {
+func nextModuleZip(rec linkerAliasRecord, alias []byte, libs []nextLibrary) ([]byte, error) {
 	if !isSHA256Hex(rec.OrigSHA256) || guestpatch.SHA256Hex(alias) != rec.FixSHA256 {
 		return nil, fmt.Errorf("linker64 别名校验失败")
 	}
 	prop := fmt.Sprintf("id=%s\nname=ModAVD\nversion=%d\nversionCode=%d\nauthor=ModAVD\ndescription=ModAVD boot setup\noriginal=%s\nalias=%s\n", nextModuleID, nextModuleVersion, nextModuleVersion, rec.OrigSHA256, rec.FixSHA256)
 	script := strings.NewReplacer("@ORIG@", rec.OrigSHA256, "@ALIAS@", rec.FixSHA256).Replace(nextPostFS)
-	var buf bytes.Buffer
-	w := zip.NewWriter(&buf)
-	for _, f := range []struct {
+	type file struct {
 		name string
 		data []byte
-	}{
-		{"module.prop", []byte(prop)}, {"post-fs-data.sh", []byte(script)},
-		{"boot-completed.sh", []byte(nextBootCompleted)}, {linkerAliasCacheName, alias},
-	} {
+	}
+	files := []file{
+		{"module.prop", []byte(prop)}, {"boot-completed.sh", []byte(nextBootCompleted)}, {linkerAliasCacheName, alias},
+	}
+	if len(libs) != 0 {
+		script += nextBindLibrary
+	}
+	for _, lib := range libs {
+		if int64(len(lib.data)) != lib.Source.Size || guestpatch.SHA256Hex(lib.data) != lib.FixSHA256 {
+			return nil, fmt.Errorf("%s: invalid module payload", lib.Source.Name)
+		}
+		files = append(files, file{lib.Source.Name, lib.data})
+		script += lib.bindCommand()
+	}
+	files = append(files, file{"post-fs-data.sh", []byte(script)})
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	for _, f := range files {
 		out, err := w.Create(f.name)
 		if err != nil {
 			return nil, err
@@ -167,11 +179,12 @@ func playAliasMounted(fx linkerAliasIO, fix string) bool {
 const nextConsoleProbe = `if read -r level rest 2>/dev/null < /proc/sys/kernel/printk; then echo "printk=$level"; fi; `
 
 const nextProbe = `su 0 sh -c 'test -x /data/adb/ksud || { echo missing; exit; }; echo installed; ` + nextConsoleProbe +
-	`cd ` + nextModuleDir + ` 2>/dev/null || exit 0; cat module.prop; sha256sum linker64.alias 2>/dev/null || true'`
+	`cd ` + nextModuleDir + ` 2>/dev/null || exit 0; cat module.prop; sha256sum linker64.alias vulkan.ranchu.so 2>/dev/null || true'`
 
 type nextModuleState struct {
 	installed, consoleQuiet          bool
 	version, original, alias, actual string
+	libraries                        map[string]string
 }
 
 func readNextModule(g guestIO) (nextModuleState, error) {
@@ -195,8 +208,15 @@ func readNextModule(g guestIO) (nextModuleState, error) {
 		case "alias":
 			s.alias = v
 		default:
-			if f := strings.Fields(line); len(f) == 2 && f[1] == "linker64.alias" {
-				s.actual = f[0]
+			if f := strings.Fields(line); len(f) == 2 {
+				if f[1] == "linker64.alias" {
+					s.actual = f[0]
+				} else if strings.HasSuffix(f[1], ".so") {
+					if s.libraries == nil {
+						s.libraries = make(map[string]string)
+					}
+					s.libraries[f[1]] = f[0]
+				}
 			}
 		}
 	}
@@ -281,12 +301,19 @@ func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mo
 	if err != nil {
 		return boot, err
 	}
-	if state.matches(rec) {
+	plan := nextLibraryPlan()
+	if state.matches(rec) && state.hasLibraries(plan) {
+		return boot, nil
+	}
+	libs := m.prepareNextLibraries(inst.Index, plan)
+	// Unsupported originals may leave a subset ready. Retry preparation
+	// next time, but never reinstall an identical subset on every boot.
+	if state.matches(rec) && state.hasLibraries(libs) {
 		return boot, nil
 	}
 	prog.needReady()
 	prog.emit("ksu-install", fmt.Sprintf("实例 %d：安装 KernelSU 和 ModAVD 模块", inst.Index), progressTune)
-	module, err := nextModuleZip(rec, alias)
+	module, err := nextModuleZip(rec, alias, libs)
 	if err != nil {
 		return boot, err
 	}

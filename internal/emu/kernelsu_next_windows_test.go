@@ -29,7 +29,7 @@ import (
 func TestNextModuleArchiveAndVersion(t *testing.T) {
 	data := []byte("alias")
 	rec := linkerAliasRecord{OrigSHA256: guestpatch.SHA256Hex([]byte("original")), FixSHA256: guestpatch.SHA256Hex(data)}
-	b, err := nextModuleZip(rec, data)
+	b, err := nextModuleZip(rec, data, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestNextModuleArchiveAndVersion(t *testing.T) {
 		}
 		*field = old
 	}
-	if _, err = nextModuleZip(rec, []byte("bad")); err == nil {
+	if _, err = nextModuleZip(rec, []byte("bad"), nil); err == nil {
 		t.Fatal("corrupt module accepted")
 	}
 }
