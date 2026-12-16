@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/win"
 )
@@ -518,13 +519,13 @@ func TestBootWatchArgvAndLog(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("watch lock: %v %v", ok, err)
 	}
-	m.startBootWatch(3, q)
+	m.startBootWatch(3, q, engine.Classic)
 	l.Unlock()
 	if called {
 		t.Error("started a second watch")
 	}
 	m2, logs := opsTestManager(t)
-	m2.startBootWatch(3, q)
+	m2.startBootWatch(3, q, engine.Classic)
 	if w := logs.Messages(); !called || len(w) != 1 || !strings.Contains(w[0], "开机守护没起来") {
 		t.Errorf("failed watch start: called %v, %q", called, w)
 	}
@@ -548,6 +549,7 @@ func TestRunBootWatch(t *testing.T) {
 	dir := m.Root.Dir
 
 	for _, args := range [][]string{nil, {dir, "3", "4242"}, {dir, "5", "4242", "1"}, {dir, "x", "4242", "1"},
+		{dir, "3", "4242", "1", "unknown"}, {dir, "3", "4242", "1", overlayOnlyArg, "extra"},
 		{dir, "3", "0", "1"}, {dir, "3", "4242", "0"}, {dir, "3", "-1", "1"}} {
 		if code := RunBootWatch(args, io.Discard); code != 2 {
 			t.Errorf("RunBootWatch(%q) = %d, want 2", args, code)

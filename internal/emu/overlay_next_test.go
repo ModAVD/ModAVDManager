@@ -3,7 +3,11 @@
 package emu
 
 import (
+	"context"
+	"io"
 	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -11,8 +15,11 @@ import (
 	"testing"
 	"time"
 
+	"modavd/internal/avd"
 	"modavd/internal/engine"
+	"modavd/internal/errs"
 	"modavd/internal/host"
+	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
 	"modavd/internal/root"
@@ -230,4 +237,102 @@ func TestKeeperNeedsTheWindowProgramsWholeIdentity(t *testing.T) {
 	if warned != 1 {
 		t.Errorf("%d warnings, want 1: %q", warned, logs.Messages())
 	}
+}
+
+// Start with no running instance: the cover starts before the first observed
+// qemu. End the start there, then lose the overlay too. Only the detached
+// recovery watch remains to give the separate window program its input back.
+func TestStartNextWindowedColdBootOnlyWatchesOverlay(t *testing.T) {
+	m, _ := opsTestManager(t)
+	m.ADB.Exec = fakeAdbInProcess
+	i := nextInstance(t, m)
+	launcher, _ := startSleeper(t)
+	q, endQemu := startSleeper(t)
+	cover, endCover := startSleeper(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	withVar(t, &startFindQemu, func(*Manager, int) (host.Process, bool, error) { return host.Process{}, false, nil })
+	withVar(t, &startPrepareLaunch, func(_ *Manager, _ context.Context, in *avd.Instance, _ instsettings.Settings, window bool, _ ...string) (*launchPlan, error) {
+		if !window || in.Engine != engine.Next {
+			t.Fatal("not a windowed Next launch")
+		}
+		return &launchPlan{engine: engine.Next, args: []string{"-no-window"}, logPath: filepath.Join(m.Root.LogsDir(), "launch.log")}, nil
+	})
+	var round string
+	withVar(t, &spawnBootOverlay, func(_ *Manager, _ int, token string) (host.Process, error) {
+		round = token
+		return cover, nil
+	})
+	var watchArgs []string
+	withVar(t, &spawnBootProcess, func(exe string, args []string, _ host.StartOptions) (host.Process, error) {
+		if exe == launcherExe(m.Root, engine.Next) {
+			return launcher, nil
+		}
+		if watchArgs != nil || len(args) == 0 || args[0] != BootWatchArg {
+			t.Fatalf("unexpected boot child: %q", args)
+		}
+		watchArgs = slices.Clone(args[1:])
+		return host.Process{}, nil
+	})
+	withVar(t, &waitBootFindQemu, func(*Manager, int) (host.Process, bool, error) { return q, true, nil })
+	withVar(t, &waitBootProbe, func(*Manager, context.Context, int, time.Duration, bool) (bool, bool) {
+		cancel()
+		return false, false
+	})
+	res, err := m.Start(ctx, i, StartOptions{Window: true, NoBridge: true, Timeout: time.Second})
+	if errs.CodeOf(err) != errs.Canceled || res == nil || !res.Launched || round == "" {
+		t.Fatalf("cold start: result %+v, round %q, error %v", res, round, err)
+	}
+	want := []string{m.Root.Dir, strconv.Itoa(i), strconv.FormatUint(uint64(q.PID), 10), strconv.FormatUint(q.Created, 10), "--overlay-only"}
+	if !slices.Equal(watchArgs, want) {
+		t.Fatalf("watch args = %q, want %q", watchArgs, want)
+	}
+
+	wp := wintest.Start(t)
+	proc, ok := host.FindProcess(wp.PID)
+	if !ok {
+		t.Fatal("window program not found")
+	}
+	// A full watch would probe this completed boot on its next tick.
+	m.writeBootRecord(i, bootRecord{QemuPID: q.PID, QemuCreated: q.Created, BootID: testBootA})
+	withVar(t, &overlayWatchRecoverEvery, 50*time.Millisecond)
+	withVar(t, &bootWatchInterval, 5*time.Millisecond)
+	withVar(t, &win.OrphanHelper, "")
+	var probes atomic.Int32
+	stubShareDefaultAdb(t, func(int) (bool, error) { probes.Add(1); return false, nil })
+	withVar(t, &scriptServerUp, func(*Manager) (bool, error) { probes.Add(1); return false, nil })
+	withVar(t, &guestBootRead, func(int, bool) (bool, string, bool) {
+		probes.Add(1)
+		return false, "", false
+	})
+	done := make(chan struct{})
+	var code int
+	go func() { code = RunBootWatch(watchArgs, io.Discard); close(done) }()
+	defer func() {
+		endQemu()
+		select {
+		case <-done:
+			if code != 0 || m.lockHeld(i, "watch") {
+				t.Errorf("watch exit code %d or lock leaked", code)
+			}
+			if probes.Load() != 0 || win.OrphanHelper != "" {
+				t.Error("the recovery watch started classic guest maintenance")
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("watch stayed after qemu exited")
+		}
+	}()
+	eventually(t, "watch with this qemu identity", 3*time.Second, func() bool { return m.watchRunningFor(i, q) })
+	pid, class := win.WindowIdentity(wp.Main)
+	if pid != proc.PID || !win.SetWindowEnabled(wp.Main, false) {
+		t.Fatal("could not disable the stand-in main window")
+	}
+	defer win.SetWindowEnabled(wp.Main, true)
+	entry := overlayWin{H: uint64(wp.Main), QemuPID: proc.PID, QemuCreated: proc.Created, Class: class}
+	putMark(t, m, i, markOf(round, cover, q, []overlayWin{entry}))
+	endCover()
+	eventually(t, "window program restored after losing the overlay", 3*time.Second, func() bool {
+		_, marked := m.readOverlayMark(i)
+		return win.IsWindowEnabled(wp.Main) && !marked
+	})
 }

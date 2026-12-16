@@ -108,6 +108,10 @@ func (p *progressor) emit(step, msg string, done int) {
 // have Start find one running.
 var startFindQemu = (*Manager).findQemu
 
+// Tests stand in for the host checks, launcher and detached watch on a cold start.
+var startPrepareLaunch = (*Manager).prepareLaunch
+var spawnBootProcess = host.StartOrphan
+
 // Start boots instance i (or adopts it when already running), runs the per-boot setup and, once, the first-boot
 // setup, and returns when the instance is online. See StartOptions / StartResult.
 //
@@ -129,7 +133,7 @@ var startFindQemu = (*Manager).findQemu
 // restart, ending every app) only while no app is in the foreground and no install holds the guest lock; otherwise it leaves the
 // marker, warns and reports SetupPending.
 //
-// A start that finishes records the guest boot it set up and leaves a boot watch on its qemu (bootwatch.go): when
+// A classic start that finishes records the guest boot it set up and leaves a boot watch on its qemu (bootwatch.go): when
 // the guest reboots on its own (qemu stays), the watch runs this start again, and so does any start that finds the
 // recorded boot_id changed. The per-boot steps then run again and the guest library fixes are owed as above.
 //
@@ -441,11 +445,11 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	watching := false
 	// The boot watch of the qemu is the one process that lives as long as it, so the layer that gives the windows back
-	// when the overlay and this start are both gone: it is started with the overlay (and again, harmlessly, at the end).
+	// when the overlay and this start are both gone. On Next this is the watch's only job.
 	watchQemu := func(q host.Process) {
 		if overlay != nil && !watching && q.PID != 0 && q.Created != 0 {
 			watching = true
-			m.startBootWatch(i, q)
+			m.startBootWatch(i, q, inst.Engine)
 		}
 	}
 	// roundPublished: the round is in the setup marker or the record. Without it (the write failed) this round has no boot
@@ -606,7 +610,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				m.Log.Infof("ModAVD 实例 %d 开机后要装 arm64 执行桥（要冷启动一到两次）：准备阶段无头开机，装好后再带窗口开机", i)
 			}
 			m.warnStaleScreenshotShm(i)
-			plan, err := m.prepareLaunch(ctx, inst, settings, launchWindow, opt.kernelSURamdisk)
+			plan, err := startPrepareLaunch(m, ctx, inst, settings, launchWindow, opt.kernelSURamdisk)
 			if err != nil {
 				return nil, err
 			}
@@ -630,7 +634,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			// the data disk's start into the host's file cache while qemu starts (dataprefetch.go): not waited for
 			endDataPrefetch()
 			endDataPrefetch = m.startDataPrefetch(ctx, inst, settings)
-			p, err := m.startEmulator(ctx, i, plan, newStop, host.StartOrphan)
+			p, err := m.startEmulator(ctx, i, plan, newStop, spawnBootProcess)
 			if err != nil {
 				bootLock.Unlock()
 				return nil, err
@@ -927,7 +931,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// The boot watch re-runs a start after a guest-only reboot; the new engine's
 	// first version does not use it (ENGINE-DESIGN §3.3b, to be verified on a device).
 	if opt.watchQemu == nil && inst.Engine != engine.Next {
-		m.startBootWatch(i, qemu)
+		m.startBootWatch(i, qemu, inst.Engine)
 	}
 	// the setup is recorded as done: the boot screen gives the windows back within a look; not left to chance when this
 	// start is about to return
