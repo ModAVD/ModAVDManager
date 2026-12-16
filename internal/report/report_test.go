@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"modavd/internal/errs"
 	"modavd/internal/jsonord"
 	"modavd/internal/kernelsu"
 	"modavd/internal/root"
@@ -480,6 +481,31 @@ func TestAdbLiveCommands(t *testing.T) {
 	r = adbLive(ctx, adb.port(), "emulator-20099", time.Minute, nil, "shell", "getprop")
 	if r.ExitCode != 1 || !strings.Contains(r.Stderr, "not found") {
 		t.Errorf("unknown device: %+v", r)
+	}
+}
+
+func TestCheckBugReportPlatform(t *testing.T) {
+	if !root.CurrentPlatform().Windows() {
+		if result, err := Collect(t.Context(), &root.Root{}, CollectOptions{BugReport: true, NoExplorer: true}); result != nil || errs.CodeOf(err) != errs.Unsupported {
+			t.Fatalf("full report on an unsupported host: result %+v, error %v", result, err)
+		}
+	}
+	if err := CheckBugReport(root.Platform{MirrorOS: "win", MirrorArch: "x64"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []root.Platform{{MirrorOS: "macos", MirrorArch: "arm64"}, {MirrorOS: "linux"}, {}} {
+		if err := CheckBugReport(p); errs.CodeOf(err) != errs.Unsupported {
+			t.Errorf("host %q: got %v, want unsupported", p.MirrorOS, err)
+		}
+	}
+}
+
+func TestPrivacyNotesExcludeDiagnosticDumps(t *testing.T) {
+	for _, note := range []string{PrivacyNote, scopedPrivacyNote} {
+		if !strings.Contains(note, "删掉 crash 文件夹和 logs/mas_*-crashdumps/ 下的诊断转储") ||
+			strings.Contains(note, "删掉 crash 文件夹后的问题包") || strings.Contains(note, "崩溃转储都在 crash 文件夹") {
+			t.Errorf("unsafe sharing instructions: %s", note)
+		}
 	}
 }
 

@@ -17,14 +17,15 @@ type realDiagBackend struct {
 }
 
 var (
-	diagComponents = func(r *root.Root) []emu.ComponentStatus { return emu.ComponentStatuses(r.Components()) }
-	diagLicense    = components.License
-	diagFetch      = components.Fetch
-	diagImport     = components.ImportPlayStore
-	diagImportKSU  = components.ImportKernelSU
-	diagFetchKSU   = components.FetchKernelSU
-	diagCollect    = report.Collect
-	diagConfig     = report.BuildConfig
+	diagComponents     = func(r *root.Root) []emu.ComponentStatus { return emu.ComponentStatuses(r.Components()) }
+	diagLicense        = components.License
+	diagFetch          = components.Fetch
+	diagImport         = components.ImportPlayStore
+	diagImportKSU      = components.ImportKernelSU
+	diagFetchKSU       = components.FetchKernelSU
+	diagCollect        = report.Collect
+	diagCheckBugReport = func() error { return report.CheckBugReport(root.CurrentPlatform()) }
+	diagConfig         = report.BuildConfig
 )
 
 func newRealDiagBackend(r *root.Root, log *logx.Logger) diagBackend {

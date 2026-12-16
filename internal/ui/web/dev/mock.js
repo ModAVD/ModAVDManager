@@ -1004,7 +1004,7 @@ async function handle(url, init) {
       total_bytes: instances_bytes + components_bytes + cache_bytes + logs_bytes, free_bytes: 400 * 2 ** 30,
       unreadable: 0, skipped_links: 0 });
   }
-  if (p === '/api/info') return json({ version: '0.1.0', protocol: 1, root: rootInfo() });
+  if (p === '/api/info') return json({ version: '0.1.0', protocol: 1, root: rootInfo(), bug_report_supported: true });
   if (p === '/api/update') return json(updateView);
   if (p === '/api/update/check' && method === 'POST') {
     await sleep(400);

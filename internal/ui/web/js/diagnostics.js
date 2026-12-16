@@ -484,11 +484,11 @@ export function createExportPanel() {
   attr(pickHead, 'aria-expanded', 'false');
   pickFold.addEventListener('toggle', () => attr(pickHead, 'aria-expanded', pickFold.open ? 'true' : 'false'));
   const pick = h('div', { class: 'group export-pick', hidden: true }, pickFold);
-  // The full system report is taken from running instances only, as --bugreport is on the command line: without
-  // one the box would do nothing, so it is grayed out and says why.
+  // Use the manager's capability, not the browser's OS. A missing or pending /api/info keeps this hidden.
+  // On supported hosts, gray it out with a reason until a running instance is selected.
   const bugBox = h('input', { type: 'checkbox', id: 'export-bugreport', 'aria-describedby': 'export-bugreport-h' });
   const bugNote = h('p', { class: 'f-hint', id: 'export-bugreport-h', hidden: true });
-  const bugReport = h('div', { class: 'export-bugreport' },
+  const bugReport = h('div', { class: 'export-bugreport', hidden: true },
     h('label', { class: 'checkbox' }, bugBox, h('span', { text: t('附带完整系统报告（较大，含更多隐私，只放进 crash 文件夹）') })),
     bugNote);
   let recent = null;
@@ -499,7 +499,7 @@ export function createExportPanel() {
     render();
     const instances = [...rows].filter(([, row]) => row.check.checked).map(([id]) => id);
     const body = { instances };
-    if (bugBox.checked) body.bug_report = true;
+    if (S.info?.bug_report_supported === true && bugBox.checked) body.bug_report = true;
     try {
       await startJob(api.post('/api/diag/collect', body));
     } catch (e) { toastError(e); }
@@ -542,11 +542,12 @@ export function createExportPanel() {
     pick.hidden = !insts.length;
     setText(pickText, instanceSummary(ticked.map(label), insts.length));
     const cj = activeJob('collect-info');
-    const canBug = ticked.some(inst => inst.running);
+    bugReport.hidden = S.info?.bug_report_supported !== true;
+    const canBug = !bugReport.hidden && ticked.some(inst => inst.running);
     bugBox.disabled = posting || !!cj || !canBug;
     if (!canBug) bugBox.checked = false;
-    bugNote.hidden = canBug;
-    if (!canBug) setText(bugNote, t('没有在运行的实例，不能附带完整系统报告。'));
+    bugNote.hidden = bugReport.hidden || canBug;
+    if (!bugNote.hidden) setText(bugNote, t('没有在运行的实例，不能附带完整系统报告。'));
     collectBtn.disabled = posting || !!cj || (!S.list && !S.loadError) || !recent;
     collectRunning.hidden = !cj;
     if (cj) {

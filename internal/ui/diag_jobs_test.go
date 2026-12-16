@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -274,8 +275,39 @@ func TestCollectEnglishKeepsReportSummary(t *testing.T) {
 	if res["summary"] != summary {
 		t.Errorf("report summary translated: %q", res["summary"])
 	}
-	if note := i18n.T(report.PrivacyNote); note == report.PrivacyNote || res["privacy_note"] != note {
+	if note := i18n.T(report.PrivacyNote); note == report.PrivacyNote || res["privacy_note"] != note || !strings.Contains(note, "logs/mas_*-crashdumps/") {
 		t.Errorf("privacy note not localized: %q", res["privacy_note"])
+	}
+}
+
+func TestCollectBugReportRequiresHostSupport(t *testing.T) {
+	h := diagHarness(t, &fakeDiag{}, nil)
+	var info struct {
+		Supported *bool `json:"bug_report_supported"`
+	}
+	expect(t, h.do("GET", "/api/info", nil), http.StatusOK, &info)
+	if info.Supported == nil || !*info.Supported {
+		t.Fatal("Windows did not advertise full system reports")
+	}
+	original := diagCheckBugReport
+	t.Cleanup(func() { diagCheckBugReport = original })
+	diagCheckBugReport = func() error {
+		return report.CheckBugReport(root.Platform{MirrorOS: "macos", MirrorArch: "arm64"})
+	}
+	info.Supported = nil
+	expect(t, h.do("GET", "/api/info", nil), http.StatusOK, &info)
+	if info.Supported == nil || *info.Supported {
+		t.Fatal("macOS must advertise full system reports as unsupported")
+	}
+	const path = "/api/diag/collect"
+	expectError(t, h.do("POST", path, `{"instances":[1],"bug_report":true}`), http.StatusUnprocessableEntity, errs.Unsupported)
+	if jobs := h.s.listJobs(); len(jobs) != 0 {
+		t.Fatalf("unsupported collection created jobs: %+v", jobs)
+	}
+	for _, body := range []string{`{}`, `{"instances":[1],"bug_report":false}`} {
+		var j jobView
+		expect(t, h.do("POST", path, body), http.StatusAccepted, &j)
+		h.waitJob(j.ID, stateIs(stateDone))
 	}
 }
 

@@ -65,7 +65,7 @@ type CollectOptions struct {
 	KeepStage  bool   // keep the stage directory
 	NoExplorer bool   // do not open Explorer on the zip (tests, automation)
 	Instances  []int  // nil collects every instance; an empty list collects only shared information
-	// BugReport also takes a full system bug report of every running instance (adb bugreport: slow, tens of MB,
+	// BugReport adds a full report for each selected running instance (Windows only; slow, tens of MB,
 	// no root needed). Off by default.
 	BugReport bool
 	// Progress gets the lines the script prints while it works ("正在收集：…").
@@ -99,11 +99,25 @@ type CollectResult struct {
 	PrivacyNote string   `json:"privacy_note"`
 }
 
+// CheckBugReport is shared by the manager's preflight and Collect. The native
+// macOS collector supports ordinary reports but does not run adb bugreport.
+func CheckBugReport(p root.Platform) error {
+	if !p.Windows() {
+		return errs.New(errs.Unsupported, "附带完整系统报告目前只支持 Windows")
+	}
+	return nil
+}
+
 // Collect is collect-info.ps1: collects into a stage directory, writes summary.txt, zips the stage into OutDir and
 // opens Explorer on the zip. Read-only apart from the stage directory (its own, removed afterwards) and the zip.
 func Collect(ctx context.Context, r *root.Root, opt CollectOptions) (*CollectResult, error) {
 	if !reportsAvailable {
 		return nil, errs.New(errs.Unsupported, "收集问题信息目前只支持 Windows 和 Apple Silicon macOS")
+	}
+	if opt.BugReport {
+		if err := CheckBugReport(root.CurrentPlatform()); err != nil {
+			return nil, err
+		}
 	}
 	for _, i := range opt.Instances {
 		if !root.ValidIndex(i) {
