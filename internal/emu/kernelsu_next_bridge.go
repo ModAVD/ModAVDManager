@@ -80,8 +80,8 @@ func (s nextModuleFiles) matchesBridge(r linkerAliasRecord, libs []nextLibrary, 
 		s.bridgeFiles["boot-completed.sh"] == guestpatch.SHA256Hex([]byte(boot))
 }
 
-// This directory becomes a read-only lower layer. Reject links and extra
-// entries (including dot files) rather than publishing anything else.
+// Check both the source and its read-only tmpfs copy. Reject links and
+// extra entries (including dot files) rather than publishing anything else.
 // Also used in nextProbe, inside a single-quoted guest shell command.
 const nextBridgeDirCheck = `
 bridge_pair_dir() (
