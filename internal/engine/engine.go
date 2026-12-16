@@ -336,9 +336,8 @@ func next() Spec {
 		LowRAMBelow:     4096,
 		Window:          WindowManager,
 		Screenshot:      ScreenshotSharedMemory,
-		// Disk info reads the engine's own files and never writes them (E1); prefetch is on (E11);
-		// compact, trim, download disk and growing stay off.
-		Disk:     DiskOps{Info: true, Prefetch: true},
+		// The engine owns disk sizing. Growth and the download disk stay off.
+		Disk:     DiskOps{Info: true, Compact: true, Trim: true, Prefetch: true},
 		Features: Features{Clone: true, PlayStore: true},
 	}
 }

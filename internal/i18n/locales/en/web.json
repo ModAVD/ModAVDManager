@@ -7,6 +7,7 @@
   "预计用时：{time}": "Estimated time: {time}",
   "{n} 个应用没导入成功：{apps}": "{n} apps were not imported: {apps}",
   "{who}的游戏只导入了一部分": "Only some of {who}'s games were imported",
+  "开机后会定期触发空间回收，关机后可整理数据盘": "Space reclaim runs periodically at boot. Compact the data disk after shutdown.",
   "当前实例未确认支持客体 Escape": "Guest Escape support has not been confirmed for this instance",
   "本机 ModAVD": "Local ModAVD",
   "没有找到可导入的源实例": "No importable source instance found",

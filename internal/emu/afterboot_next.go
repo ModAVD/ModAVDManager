@@ -1,8 +1,6 @@
 package emu
 
-// The new engine's after-boot setup (B5). Its first version does only what was
-// verified on a real boot; every classic step is decided in the table of
-// ENGINE-DESIGN §3.3b. The uncertain ones are left out on purpose.
+// The new engine's own after-boot setup (B5, ENGINE-DESIGN §3.3c).
 
 import (
 	"context"
@@ -54,15 +52,16 @@ var (
 	nextDebloatMaxRounds = 3
 )
 
-// afterBootNext checks the host IME on every boot. On the first boot it disables
+// afterBootNext first checks KernelSU on rooted Play images and can request
+// a restart before setup. It checks the host IME on every completed boot.
+// On the first boot it disables
 // Bluetooth (its stack otherwise keeps a core busy), disables the preinstalled
 // apps the image has, installs the list launcher, records the renderer, locks
 // the orientation and applies a pending language/time zone, then records the
 // instance as initialized. Later boots check the launcher, reapply the
 // orientation policy, finish a pending language/time zone and catch up the
-// preinstalled-app manifest (nextDebloatCatchUp). It never runs the
-// classic steps: no guest library patches, execution bridge, Play Store,
-// optional KernelSU manager, disk work or tuning.
+// preinstalled-app manifest (nextDebloatCatchUp). The caller handles
+// launch prefetch and automatic trim after this setup succeeds.
 func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation, logPath string, prog *progressor, rooted bool) (afterBootResult, error) {
 	var r afterBootResult
 	i := inst.Index

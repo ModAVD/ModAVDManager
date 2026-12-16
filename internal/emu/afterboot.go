@@ -111,6 +111,9 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		r, err := m.afterBootNext(ctx, inst, mode, orientation, logPath, prog, rooted)
 		if err == nil && ctx.Err() == nil && rooted && !r.nextRestart {
 			m.setupLaunchPrefetch(ctx, inst, settings, prefetchPackage)
+			if !m.autoTrimSkipped(i, r.FirstBoot) {
+				m.autoTrim(ctx, i, mode)
+			}
 		}
 		return r, err
 	}

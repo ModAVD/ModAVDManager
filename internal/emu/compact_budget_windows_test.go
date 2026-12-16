@@ -23,7 +23,7 @@ const compactFakeEnv = "MODAVD_TEST_COMPACT_BUDGET"
 type compactFakeRequest struct {
 	Allocated                             int64
 	Missing, Corrupt, Snapshot, NoBacking bool
-	CorruptOutput, Mismatch               bool
+	CorruptOutput, Mismatch, LogArgs      bool
 	Hold, Fail                            string
 	DelayMillis                           int
 	OutputSize                            int64
@@ -50,7 +50,11 @@ func compactFakeChild(path string) int {
 	if err != nil {
 		return 92
 	}
-	fmt.Fprintln(f, stage)
+	if req.LogArgs {
+		fmt.Fprintln(f, strings.Join(os.Args[1:], " "))
+	} else {
+		fmt.Fprintln(f, stage)
+	}
 	f.Close()
 	if stage == req.Hold {
 		os.WriteFile(path+".ready", []byte(stage), 0600)
@@ -148,6 +152,27 @@ func compactCalls(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// Classic keeps its original five commands, backing format and scratch name.
+func TestClassicCompactCommands(t *testing.T) {
+	m, path, overlay := compactFakeManager(t, compactFakeRequest{LogArgs: true, OutputSize: 1 << 20})
+	res, err := m.DiskCompact(t.Context(), 2)
+	if err != nil || res == nil || res.Skipped || res.Overlay != overlay {
+		t.Fatalf("compact: %+v %v", res, err)
+	}
+	tmp := filepath.Join(filepath.Dir(overlay), "userdata-qemu.cmp")
+	want := strings.Join([]string{
+		"info --output=json " + overlay,
+		"check --output=json " + overlay,
+		"convert -O qcow2 -B userdata-qemu.img -o backing_fmt=qcow2 " + overlay + " " + tmp,
+		"check --output=json " + tmp,
+		"compare " + overlay + " " + tmp,
+		"",
+	}, "\n")
+	if got := compactCalls(t, path); got != want {
+		t.Fatalf("classic commands: %q, want %q", got, want)
+	}
 }
 
 func TestCompactBudgetThresholdPipeline(t *testing.T) {

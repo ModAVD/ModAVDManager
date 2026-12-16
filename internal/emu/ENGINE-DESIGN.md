@@ -9,7 +9,7 @@
 1. 引擎类型是**实例属性**，记在 `mas-avd.json` 的 `instances.<i>.engine`；没有这个键就是经典引擎。
 2. `root.Platform` 收缩成**宿主属性**（adb 名、包后缀、镜像 OS/架构、Windows/macOS 判定）。可执行文件名、qemu 名、镜像目录、目标 API、客体 ABI 这些「其实是引擎的」字段挪到新的 `engine.Spec`。
 3. 经典引擎的启动参数、`config.ini`、`mas_<i>.ini`、`mas-avd.json` 写入保持逐字节不变。做法是**分派器调用原来的函数**，不重写经典分支；再用金样测试锁住。
-4. 新引擎第一版只做 Windows，入口在支持它的宿主上直接开放（预览机制留给以后的引擎）；磁盘工具、执行桥、Play 商店、KernelSU 等第一版不支持。
+4. 新引擎在 Windows 上直接开放，使用 Google Play 正式版镜像和随包的 KernelSU，支持复制、数据盘信息、整理、回收和预读。扩盘、下载盘和执行桥仍不可用。0.51 预览版的 Google APIs 实例不能开机。
 5. 两套引擎都在整包里，新引擎放在 `sdk\emulator\engine-next\`（已定；组包时上机核一次能不能从那里起，不行就改兄弟目录）。
 6. 截图**已定**：在新引擎里实现和经典同名、同格式的共享内存（ModAVD/ModAVD#576 的 A8），随包的截图库不改。所以新引擎的 `Screenshot` 也是 `shm`，管理器这边读共享内存的调用点不用按引擎分。A8 做完之前，新类型的截图就是暂时不可用，不另做 adb 的退路。
 
@@ -50,7 +50,7 @@
 | 键 | 经典 | 新引擎 |
 | --- | --- | --- |
 | `target` | `android-34`（macOS `android-35`） | `android-37.0` |
-| `image.sysdir.1` | `system-images\android-34\google_apis\x86_64\` | `system-images\android-37.0\google_apis\x86_64\` |
+| `image.sysdir.1` | `system-images\android-34\google_apis\x86_64\` | `system-images\android-37.0\google_apis_playstore\x86_64\` |
 | `trampoline.force_version` | 不写 | `10` |
 | `hw.ramSize` | `<n>M` | 纯数字 `<n>` |
 
@@ -181,14 +181,14 @@ func opsFor(k engine.Kind) engineOps
 | qemu | `qemu\windows-x86_64\qemu-system-x86_64.exe` | `bin\qemu-system-x86_64.exe`（在引擎目录的 `bin\` 下，**不和启动器并排**），**没有 `-headless` 版** |
 | 进程树 | `emulator.exe` → `qemu-system-x86_64[-headless].exe` | `emulator.exe` → `qemu-system-x86_64.exe` + `crashpad_handler` |
 | 目标 API | `android-34`（macOS `android-35`） | `android-37.0` |
-| 镜像 | `system-images\android-34\google_apis\x86_64` | `system-images\android-37.0\google_apis\x86_64` |
+| 镜像 | `system-images\android-34\google_apis\x86_64` | `system-images\android-37.0\google_apis_playstore\x86_64` |
 | 运行锁 | `hardware-qemu.ini.lock` | 不用；只认运行时文件（§7.5） |
 | 窗口 | qemu 自己的窗口 | 引擎永远 `-no-window`；管理器起 `fishtank.exe @<avd 名> -fishtank <控制台端口> -adb-server-port <这个根的 adb server 端口> -verbose`（`fishtank.exe` 在 `<sdk>\emulator\`，和经典引擎共用 Qt 库，§7.7） |
 | 截图 | `SHM_videmulator<console>` 共享内存 | 同一个共享内存（引擎里实现，§7.6） |
 | 发现目录 | 用户 `%LOCALAPPDATA%\Temp\avd\running` | 按根的专用 `LOCALAPPDATA`；`ANDROID_TMP` 指向当前用户拥有的专用目录 |
 | 内存 | 默认 6144；3072/4096/5120/6144/8192 | 默认 6144；3072/4096/6144；低于 4096 时 `-memory N -lowram` |
-| 磁盘工具 | 全部 | 第一版全关（info/compact/trim/下载盘/自动扩盘） |
-| 执行桥 / Play 商店 / KernelSU | 支持 | 第一版不支持 |
+| 磁盘工具 | 全部 | 信息、关机整理、手动与自动回收、数据盘及启动预读（§7.10） |
+| 执行桥 / Play 商店 / KernelSU | 支持 | 镜像自带 Play 商店，随包提供 KernelSU，不支持执行桥 |
 | 客体库补丁 | 按 API 34 x86_64 镜像 | 按 API 37 x86_64 镜像，新补丁在 zygote 之前挂（ModAVD/ModAVD#580） |
 
 ### 2.5 `Platform` 里留什么
@@ -324,7 +324,7 @@ func opsFor(k engine.Kind) engineOps
 
 ### 3.3c 新引擎首个版本做哪些开机后步骤（B5 已定）
 
-初始化和每次开机后的步骤都按引擎逐个决定。新类型只做上机验证过的步骤；拿不准的一律不做，标「等上机验证」，上机确认后再打开。实现上 `afterBoot` 对新类型直接走 `afterBootNext`（`internal/emu/afterboot_next.go`），不进入下面的经典步骤表。
+新引擎的 `afterBoot` 先调用 `afterBootNext`（`internal/emu/afterboot_next.go`），完成初始化或后续检查、宿主输入法设置。成功返回、启动未取消、有 root 且无需重启时，先调用 `setupLaunchPrefetch`，再按需调用 `autoTrim`。自动回收失败只写日志，保留原开机结果。
 
 | 步骤（函数） | 新类型 | 理由 |
 | --- | --- | --- |
@@ -335,18 +335,20 @@ func opsFor(k engine.Kind) engineOps
 | 开机守护（`startBootWatch`） | 不做（等上机验证） | 客体自己重启后补做调优的路还没在新引擎上验证。 |
 | 客体库补丁（`earlyGuestFixes` / `ensureGuestFixes` / `bakeGuestFixes`） | 不做经典的库补丁；做 linker64 符号名副本（`EnsureLinkerAlias`，每次开机挂一次） | 经典补丁按 API 34 x86_64 镜像的原文件哈希选，新镜像对不上；新镜像的补丁是 B11 的 linker 这一步（ModAVD/ModAVD#580），挂载不跨重启，所以每次开机都重新挂。 |
 | 执行桥（`setupBridgeGames`、`setupNoSigsegv`、桥的安装/更新） | 不做 | 新引擎第一版不支持执行桥。 |
-| Play 商店、KernelSU | 不做 | 新引擎第一版不支持。 |
+| Play 商店、KernelSU | 镜像自带商店，默认启用 KernelSU | `ensureNextKernelSU` 检查并安装模块。需要冷重启时先返回，重启后继续设置。 |
 | 桌面（`installLauncher`、`ensureListLauncher`、卸载 Pixel 桌面、`showListHome`） | 做 | API 37 镜像的桌面就是 Pixel Launcher，包名和 API 34 相同（上机读到），装列表桌面、设默认、卸 Pixel 的命令照经典；预装应用表只停用镜像里确实有的包。 |
-| 宿主输入法（`setupHostIme`、`setupGuestInstaller`） | 不做（等上机验证） | 输入法通道在新引擎上没验证过。 |
+| 宿主输入法（`setupNextHostIme`） | 做 | 必要设置之后检查，也用于接管已启动实例。 |
 | 语言/时区（`applyRegional`、`applyZoneOnce`） | 做 | 语言经 `updatePersistentConfiguration` 写入，时区在启动时经 `-timezone` 设一次；API 37 上 `persist.sys.locale` 为空、语言在 `ro.product.locale`（上机事实），读语言已有这个回退。 |
 | 通知音、静默通知（`setupNotificationSound`、`setupQuietNotifications`） | 不做（等上机验证） | 经典调优，没在新引擎上验证。 |
 | 按应用代理（`setupAppProxy`） | 不做（等上机验证） | 代理守护进程和客体 ABI 相关，B11 再按镜像看。 |
 | 直通链、Vulkan 模式、资源监视（`setDirectChain`、`reportDirectChain`、`setupVulkanMode`、`setupResWatch`） | 不做（等上机验证） | 经典调优，依赖客体里的东西。 |
 | 方向（`setupOrientation`） | 做 | `wm user-rotation` / `wm fixed-to-user-rotation` 在 API 37 上可用（上机读到 `free` / `default`），结果和经典一致；标题栏点旋转的回调不在这一轮。 |
-| 启动预读、应用保活、时钟源、日志（`setupLaunchPrefetch`、`setupAppKeepalive`、`recordClocksource`、`applyDiagnosticGuest`、`ensureLogcat`） | 不做（等上机验证） | 经典调优/日志，没在新引擎上验证。 |
+| 应用保活、时钟源、日志（`setupAppKeepalive`、`recordClocksource`、`applyDiagnosticGuest`、`ensureLogcat`） | 不做（等上机验证） | 经典调优和日志步骤。 |
 | 宿主调度调优、idlepoll（`tuneHostScheduling`、`setupIdlepoll`） | 不做（等上机验证） | 只动宿主上的 qemu，风险低，但没在新引擎上验证过。 |
 | 截图共享内存（`shot`） | 不做（等上机验证） | 新引擎的共享内存（A8，§7.6）还没做。 |
-| 磁盘：数据盘空间、自动 trim、下载盘、预读（`checkDataSpace`、`autoTrim`、`setupDownloadDisk`、`startDataPrefetch`） | 不做 | 磁盘工具第一版全关（§7.10，B10）。 |
+| 数据盘预读与启动预读（`startDataPrefetch`、`setupLaunchPrefetch`） | 做 | E11 支持宿主预读覆盖层和开机后在客体回放。 |
+| 自动回收（`autoTrim`） | 按期触发 | 接管已运行实例、首次设置、新建过程中的各次开机、关闭 KernelSU 或等待模块重启时都跳过。Android 17 的回收效果待上机核对。 |
+| 数据盘扩容与下载盘（`checkDataSpace`、`setupDownloadDisk`） | 不做 | 新引擎仍不支持。 |
 | 客体回写、气球、cpuinfo、持久设置、未知应用安装、网络（`setupGuestWriteback`、`setupBalloon`、`cpuinfo`、`setupPersistentSettings`、`allowInstallSourcesScript`、`setupNetwork`） | 不做（等上机验证） | 经典调优，没在新引擎上验证。 |
 | `/sdcard` 等待（`waitSDCard`） | 不做 | 初始化只需要 sync 和关机，不往 /sdcard 写东西。 |
 | 关机前 HOME（`sendHome`）、下载中记录与内核日志（`recordBeforeShutdown`）、下载盘释放 | 不做 | 关机只要 sync 后退出；这些是经典关机流程的附带步骤。 |
@@ -385,18 +387,18 @@ func opsFor(k engine.Kind) engineOps
 | `internal/emu/overlay_windows.go:34-38` | `winWindows` | qemu 窗口 | 按引擎的目标 PID 和窗口匹配 | B6 |
 | `internal/emu/overlay_windows.go:43-74` | `RunBootOverlay` | 参数是 qemu PID | 新引擎传窗口程序 PID（或另起遮罩） | B6 |
 | `internal/emu/disk.go:33-36` | 数据盘文件名 | 经典 | 进 `Spec.DataDisk` | B10 |
-| `internal/emu/disk.go:88-133` | `DiskTrim` | 打开数据盘 | 先查能力，新引擎明确拒绝，不碰盘 | B10 |
+| `internal/emu/disk.go` | `DiskTrim` | 客体回收 | 按引擎检查 discard，再请求空闲维护 | E9 |
 | `internal/emu/disk.go:281-362` | `DiskInfo` | 读 overlay + qemu-img | 先查能力再打开文件 | B10 |
-| `internal/emu/disk.go:694` | `DiskCompact` | qemu-img 重写 | 先查能力，不碰新盘 | B10 |
+| `internal/emu/disk.go` | `DiskCompact` | qemu-img 重写 | 按引擎选盘，新引擎再核对临时盘的后备链 | E8 |
 | `internal/emu/datagrow.go:3-11` | `growData` | 按经典 ext4 数据盘 | 新引擎不支持，明确提示 | B10 |
 | `internal/emu/autogrow.go:57-58` | `dataDiskFiles` | 经典盘名 | 进 spec；新引擎关掉自动扩盘 | B10 |
 | `internal/emu/autogrow.go:117-171` | `applyAutoDisk` / `checkDataSpace` | 每次开机都做 | 按能力 | B10 |
 | `internal/emu/autotrim.go:84` | Windows 判断 | 宿主判断 | 换成引擎能力判断 | B10 |
-| `internal/emu/autotrim.go:93-99` | discard 探测 | 经典 `vdc` | 新引擎直接跳过 | B10 |
+| `internal/emu/autotrim.go` | discard 探测 | 经典 `vdc` | 新引擎查 `/data` 挂载设备 | E9 |
 | `internal/emu/dldisk.go:58` | `setupDownloadDisk` | 只看宿主 Windows | 再看引擎能力 | B10 |
 | `internal/emu/prefetch.go` / `dataprefetch.go` | 数据盘预读 | 经典盘 | 按能力 | B10 |
 | `internal/emu/clone.go:77-82` | `cloneSkipFiles` / `cloneMetaDrop` | 经典文件；可能丢键 | 保留 `engine` 键；按引擎跳过文件 | B2 |
-| `internal/emu/clone.go:180-219` | `cloneBacking` | qemu-img 处理 | 新引擎第一版不支持复制（克隆出来的实例开不了机，原因待查）；经典只在同类型之间克隆 | B2 |
+| `internal/emu/clone.go` | `cloneBacking` | qemu-img 处理 | 只在同类型之间复制，保留新引擎密钥盘的后备链 | B2 |
 | `internal/emu/crud.go:28-170` | `Create` | 经典选项 | 引擎请求；新引擎先补镜像；非法选项早拒 | B2 |
 | `internal/emu/crud.go:286-398` | `Update` | 内存/数据盘 | 引擎不可改；新引擎数据盘操作拒绝 | B2/B10 |
 | `internal/emu/crud.go:399` | `Delete` | 删目录 | 按引擎清理 | B2 |
@@ -471,7 +473,7 @@ func opsFor(k engine.Kind) engineOps
 | `internal/ui/web/js/forms.js:44-65` | `performanceFields` | 一套内存选项 | 按所选引擎的选项 | B9 |
 | `internal/ui/web/js/forms.js:192-254` | `openCreate` | 没有引擎选项；提交 `memory_mb` 等 | 加引擎选择（后端给出额外引擎时显示），提交 `engine` | B9 |
 | `internal/ui/web/js/cards.js:240-264` | `updateCard` | 标题行只有代理/商店/KSU/无头标记 | 加引擎标记（不加行），带 title/aria-label | B9 |
-| `internal/ui/web/js/cards.js:398-445` | `menuItems` | 固定菜单 | 新引擎不显示不支持的项（整理磁盘、商店、KSU、执行桥等） | B9 |
+| `internal/ui/web/js/cards.js` | `menuItems` | 固定菜单 | 提供复制和关机整理，隐藏商店移植、执行桥、经典 KernelSU 安装、GLES、按应用代理和按键映射 | B9 |
 | `internal/ui/web/js/game-import.js:61-70` | 源实例下拉 | 只有 MuMu/雷电 | 加 ModAVD 老实例行 | B12 |
 | `internal/ui/web/js/game-import.js:88-109` | `origin` | 只读 `kind/index` | 带根/编号 | B12 |
 | `internal/i18n/` | 译文目录 | 新中文串没有英文 | 每个新串补英文（AGENTS.md 要求，`TestCatalog` 会查） | B9 |
@@ -510,10 +512,10 @@ func opsFor(k engine.Kind) engineOps
 | `internal/components/platform_darwin.go:91-102` | macOS 组件文件 | 经典 | **不动** | B3 |
 | `internal/emu/bridge_backing.go:72-78` | 标准镜像判断 | `root.SystemImageDir` | 按引擎；新引擎第一版不支持执行桥 | B2 |
 | `internal/emu/bridge_backing.go:173` | 角色路径 | 经典 | 按引擎 | B2 |
-| `internal/emu/kernelsu.go:171-175` | 镜像目录 | `image.sysdir.1` | 按引擎；新引擎不支持 KernelSU | B2 |
+| `internal/emu/kernelsu.go:171-175` | 镜像目录 | `image.sysdir.1` | 新引擎走 `kernelsu_next.go` | B2 |
 | `internal/emu/kernelsu.go:974` | Android 14 meta-overlayfs | 经典 | 新引擎不适用 | B2 |
 | `internal/emu/installerx.go:57` | API 34 权限白名单 | 经典 | 新引擎不适用 | B2 |
-| `internal/emu/playstore.go` | Play 商店 | 经典镜像 | 新引擎不支持 | B2 |
+| `internal/emu/playstore.go` | Play 商店 | 经典镜像 | 新引擎镜像自带商店，不移植 | B2 |
 | `internal/emu/gles32.go` | 客体属性覆盖 | 经典 | 新引擎按镜像决定 | B11 |
 | `internal/emu/regional.go:356` | Android 14 语言属性 | 经典 | 新引擎按 API 决定 | B2 |
 | `internal/emu/ime.go:208-214` | 宿主输入法 | 宿主判断 | 按引擎能力 | B2 |
@@ -525,7 +527,7 @@ func opsFor(k engine.Kind) engineOps
 | `internal/emu/crash_archive.go:82` | CLI 路径 | 宿主 | **不动** | — |
 | `internal/update/images_windows.go:56` | 更新时的镜像占用 | 列 `sdk/emulator` 三代目录 | 新引擎在它里面就覆盖 | B7 |
 | `internal/usage/usage.go:152` | 数据盘文件的统计 | 只认经典盘名 | 加上新引擎的盘名（`Spec.DataDisk`） | B10 |
-| `internal/instsettings/instsettings.go:221-224` | 数据盘预读说明 | 写死 `userdata-qemu.img.qcow2` | 新引擎不支持时说明按引擎变 | B10 |
+| `internal/instsettings/instsettings.go:221-224` | 数据盘预读说明 | 经典盘名 | 按引擎选覆盖层 | E11 |
 
 ## 4. 按任务分组
 
@@ -536,7 +538,7 @@ func opsFor(k engine.Kind) engineOps
 - `engine.Spec` 的新引擎数据；`root.InstanceEngineKey`；`instanceKeyOrder`。
 - `avd.Instance.Engine`、`avd.Create` 的 `Engine` 选项、按引擎的 target/镜像/`ramSize`/`trampoline.force_version`；非经典才写元数据。
 - 内存选项按引擎；新引擎只在配置里写数据盘大小，盘由引擎第一次开机自己建，管理器建完核对（§7.4）。
-- 新引擎第一版不支持复制（克隆出来的实例开不了机，原因待查）；经典克隆只在同类型之间，`engine` 键必须跟着复制。
+- 仅在同类型之间复制，保留实例的 `engine` 键和新引擎密钥盘的后备链。
 - 新类型建完文件后，实例是「新建还没做完（等初始化）」，不是普通的已关机实例：复用经典新建被打断时的状态和 `create --resume`；`--resume` 对新类型报「这个版本还不能初始化新引擎的实例」，B5 接上开机后再按经典在新建流程里初始化（§7.17）。
 - 新类型没有数据盘容量时，元数据默认记固定容量，不记 `auto`（新引擎不支持自动扩盘）；经典逻辑不动。
 - 任何会让新类型实例开机的入口在 B4、B5 完成之前都拒绝，报「这个版本还不能开新引擎的实例」，且在动文件、覆盖层、状态之前拒绝。
@@ -595,9 +597,9 @@ func opsFor(k engine.Kind) engineOps
 
 ### B10 磁盘工具按类型
 
-- `DiskInfo` / `DiskCompact` / `DiskTrim`、自动扩盘、自动 trim、下载盘、预取在打开任何新盘文件之前就拒绝，消息写明「新引擎第一版不支持」。
-- `set --data-gb`、磁盘模式更新同样拒绝。
-- 完成标准：假 qemu-img 记录「一次都没跑」；新盘文件未被打开。
+- 各入口在打开盘文件或发起客体命令前检查能力。新引擎开放信息、整理、回收和预读。
+- 新引擎拒绝 `set --data-gb` 和磁盘模式更新，跳过自动扩盘和下载盘。
+- 用假 qemu-img 验证盘名和核对顺序，保留不支持的操作不会改盘的测试。
 
 ### B11 客体补丁按镜像选
 
@@ -669,7 +671,7 @@ func opsFor(k engine.Kind) engineOps
 | # | PR | 内容 | 主要文件 | 依赖 |
 | --- | --- | --- | --- | --- |
 | 1 | 引擎类型骨架 | `engine.Spec`/`Kind`/`Of`/`For` 只有经典；`avd.Instance.Engine` 只读；`emu.engineOps` + `classicOps`；金样测试；**不写任何新键、不暴露新引擎** | `internal/engine/engine.go`、`internal/engine/engine_test.go`、`internal/avd/avd.go`、`internal/root/root.go`（只加常量/键序）、`internal/emu/engine.go`、`internal/emu/classic_golden_test.go`、`internal/avd/classic_golden_test.go` | 无 |
-| 2 | B2 引擎标记和建实例 | 新引擎 spec、`CreateOptions.Engine`、按引擎模板、内存、数据盘交给引擎、复制（新引擎第一版不支持）、参数透传 | `internal/engine/`、`internal/avd/avd.go`、`internal/emu/crud.go`、`internal/emu/clone.go`、`internal/emu/types.go`、`internal/cli/commands.go`、`internal/mcp/tools.go`、`internal/ui/handlers.go` | 1 |
+| 2 | B2 引擎标记和建实例 | 新引擎 spec、`CreateOptions.Engine`、按引擎模板、内存、数据盘交给引擎、复制（同类型）、参数透传 | `internal/engine/`、`internal/avd/avd.go`、`internal/emu/crud.go`、`internal/emu/clone.go`、`internal/emu/types.go`、`internal/cli/commands.go`、`internal/mcp/tools.go`、`internal/ui/handlers.go` | 1 |
 | 3 | B3 组件和自编版判定 | 组件表、按需镜像、自编标记 | `internal/root/platform.go`、`internal/root/root.go`、`internal/root/components.go`、`internal/components/*.go`、`internal/emu/check.go`、`internal/update/pkg.go` | 2 |
 | 4 | B4 启动参数和环境 | 参数分派、环境、内存/lowram | `internal/emu/launch.go`、`internal/emu/launch_next.go`（新）、`internal/emu/syncio.go`、`internal/emu/launch_test.go` | 2 |
 | 5 | B5 进程认领、状态和关机 | 认领、状态、关机语义 | `internal/adb/identity.go`、`internal/adb/adb.go`、`internal/emu/manager.go`、`internal/emu/status.go`、`internal/emu/stop.go`、`internal/emu/start.go` | 4 |
@@ -701,7 +703,7 @@ func opsFor(k engine.Kind) engineOps
 
 ### 7.4 新引擎的数据盘格式和创建者
 
-**已定：不由管理器建，让引擎第一次开机自己建**（做法 C）。引擎会建一个稀疏的 `userdata.img`，再叠一层 qcow2，数据实际写在 qcow2 里。管理器只在配置里写大小（`disk.dataPartition.size`），引擎建完后核对声明大小和 `userdata.img` 是不是稀疏的。第一版磁盘工具仍然全关（§7.10）。
+**已定：不由管理器建，让引擎第一次开机自己建**（做法 C）。引擎会建一个稀疏的 `userdata.img`，再叠一层 qcow2，数据实际写在 qcow2 里。管理器只在配置里写大小（`disk.dataPartition.size`），引擎建完后核对声明大小和 `userdata.img` 是不是稀疏的。磁盘工具的范围见 §7.10。
 
 ### 7.5 新引擎的进程认领
 
@@ -745,9 +747,13 @@ func opsFor(k engine.Kind) engineOps
 
 ### 7.10 磁盘工具的范围
 
-**已定：全关**（做法 B）：compact/trim/download disk/info 之外，连自动扩盘、`set --data-gb`、预取、自动 trim 一起关。第一版不去碰新盘的格式；用户要改大小就重建实例，以后按新引擎的磁盘格式再开。
+新引擎支持 `Info`、`Compact`、`Trim` 和 `Prefetch`。下载盘、扩盘和磁盘模式更新仍关闭。
 
-**第一版之后（E1）**：只开了 `info`。它按 `Spec.DataDisk` 读引擎自己的 `userdata.img.qcow2`，报告逻辑大小、宿主占用、稀疏属性，并单独报告稀疏的 `userdata.img`；只读不写，`qemu-img check` 也在关机且拿到启动锁时才跑。compact/trim/下载盘/扩盘/预取仍然关着。
+**E1** 按 `Spec.DataDisk` 读取 `userdata.img.qcow2` 的逻辑大小、宿主占用和稀疏属性，单独报告稀疏的 `userdata.img`。命令行的 `DiskInfo` 只在关机且取得启动锁时运行只读的 `qemu-img check`。页面的 `DiskDetails` 只读文件头和宿主属性，不取启动锁，也不运行 `qemu-img`。
+
+**E8、E9** 开放关机整理、开机后手动和自动回收。整理沿用经典引擎的检查和替换流程，新引擎还要求原盘和临时盘都用相对名 `userdata.img`、格式 raw。替换前用 `qemu-img info --backing-chain` 核对临时盘。回收通过 KernelSU 的 `su 0` 按 `/data` 的挂载设备检查 discard，再请求 `sm idle-maint run`，沿用 [trim 的异步契约](TRIM.md)。
+
+**E11** 支持数据盘和启动预读。开机后的启动预读先于自动回收，后者沿用经典的 24 小时间隔。
 
 ### 7.11 `Platform` 字段是立即删还是留别名
 
@@ -761,7 +767,7 @@ func opsFor(k engine.Kind) engineOps
 
 **已定：拒绝，只能同类型**（做法 A）。允许并转换（做法 B）要重建磁盘、改镜像路径，等于迁移，不是克隆。
 
-**新引擎第一版不支持复制**：克隆出来的实例开不了机（引擎一进客体就连续报 `WHPX: Unexpected VP exit code 4`，约 11 秒后退出；磁盘和源逐字节相同，原因待查），所以引擎能力里「能不能复制」对新引擎是关的，命令行、HTTP 和界面都不给这个操作，以后查清了再开。经典引擎照旧，只在同类型之间复制。
+新引擎支持同类型复制。密钥盘 `encryptionkey.img.qcow2` 保留指向镜像目录的后备链，数据盘保留实例内的相对后备路径。
 
 ### 7.14 `trampoline.force_version` 什么时候写
 

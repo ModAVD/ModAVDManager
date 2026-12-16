@@ -30,6 +30,7 @@ func TestNextLaunchPrefetchAfterBoot(t *testing.T) {
 	r, _ := portPlanRoot(t)
 	logs := &prefetchLogs{}
 	m := New(r, logx.New(logs.sink()))
+	noQemuProcesses(t)
 	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
 	fakeNextQemu(t)
 	fastDebloatWait(t)
@@ -37,7 +38,8 @@ func TestNextLaunchPrefetchAfterBoot(t *testing.T) {
 	writeTestFile(t, local, string(elfHeader(elf.ELFCLASS64, elf.EM_X86_64, elf.ET_DYN)))
 	const tool = "/data/local/tmp/modavd-prefetch"
 	const script = "su 0 sh " + tool + ".sh "
-	f := &nextBootFake{}
+	// Even a failed trim must leave the completed boot and prefetch intact.
+	f := &nextBootFake{discard: 4096, fail: []string{"sm idle-maint run"}}
 	m.ADB.Exec = func(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		code := f.exec(ctx, args, stdout, stderr)
 		if f.cmds[len(f.cmds)-1] == script+"status" {
@@ -64,6 +66,21 @@ func TestNextLaunchPrefetchAfterBoot(t *testing.T) {
 		}
 	}
 	waitLog(t, logs, "启动预读: 守护已起（pid 42）；本次开机在后台回放 com.example.game")
+	if f.count("sm idle-maint run") != 0 {
+		t.Fatalf("the first setup trimmed: %q", f.cmds)
+	}
+
+	// The first setup leaves the trim out; the next boot of the initialized
+	// instance makes it, still after the prefetch status.
+	f.cmds = nil
+	run(setupLaunched)
+	if f.index(nextDiscardProbe) <= f.index(script+"status") || f.index("sm idle-maint run") <= f.index(nextDiscardProbe) {
+		t.Fatalf("want prefetch status before discard probe and trim: %q", f.cmds)
+	}
+	waitLog(t, logs, "开机后自动回收磁盘空间失败")
+	if meta := r.InstanceMeta(inst.Index); !jsonTruthy(meta.Get("initialized")) || !meta.Has(diskTrimAtKey) {
+		t.Fatal("failed trim lost initialization or its retry timestamp")
+	}
 
 	settings.LaunchPrefetch = false
 	run(setupAdopted)

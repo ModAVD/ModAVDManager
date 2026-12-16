@@ -148,8 +148,8 @@ func TestForKinds(t *testing.T) {
 	if s.Window != engine.WindowManager || s.Screenshot != engine.ScreenshotSharedMemory {
 		t.Errorf("next window/screenshot = %q/%q", s.Window, s.Screenshot)
 	}
-	if d := s.Disk; d != (engine.DiskOps{Info: true, Prefetch: true}) {
-		t.Errorf("next disk ops = %+v, want only info and prefetch", d)
+	if d := s.Disk; d != (engine.DiskOps{Info: true, Compact: true, Trim: true, Prefetch: true}) {
+		t.Errorf("next disk ops = %+v, want info, compact, trim and prefetch", d)
 	}
 	if f := s.Features; f.Bridge || !f.PlayStore || f.KernelSU || !f.Clone || f.GuestLibPatches || f.AppProxy ||
 		f.AppKeepalive || f.Diagnostics || f.GLES32 || f.PreviewOnly {

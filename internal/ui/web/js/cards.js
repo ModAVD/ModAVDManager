@@ -494,7 +494,9 @@ function menuItems(c) {
     ...(can(inst, 'kernelsu') ? ksuItems(inst, i, fresh || busy || !!v.kind) : []),
     can(inst, 'gles') && glesItem(inst, i, fresh || busy || !!v.kind),
     // 整理 rewrites the data disk file, so the instance must be off.
-    can(inst, 'compact') && { label: t('整理磁盘'), icon: 'disk', disabled: inst.status !== 'offline' || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.diskCompact(i) },
+    can(inst, 'compact') && { label: t('整理磁盘'), icon: 'disk', disabled: inst.status !== 'offline' || !!v.kind,
+      hint: inst.status !== 'offline' ? t('关机后可用') : '',
+      title: engineCapsOf(inst)?.disk?.trim ? t('开机后会定期触发空间回收，关机后可整理数据盘') : '', run: () => A.diskCompact(i) },
     // 复制 copies the whole instance (data disk included), so it must be off too
     can(inst, 'clone') && { label: t('复制实例'), icon: 'copy', disabled: inst.status !== 'offline' || fresh || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.clone(i) },
     { label: t('查看日志'), icon: 'file', run: () => openLogs(i) },

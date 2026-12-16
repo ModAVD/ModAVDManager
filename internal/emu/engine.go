@@ -171,33 +171,20 @@ func requireBridgeEngine(in *avd.Instance) error {
 // requireDiskEngine refuses a disk tool the engine does not have, before the
 // disk is read or written. op picks the tool from the engine's disk
 // capabilities.
-func requireDiskEngine(in *avd.Instance, op func(engine.DiskOps) bool, what string) error {
-	spec, err := strictEngine(in)
-	if err != nil {
-		return err
-	}
-	return requireEngineFeature(spec, op(spec.Disk), what)
-}
-
-// The disk tools' entry checks: one strict engine read, then the tool's capability.
-// Disk info returns the spec because it names the engine's own data disk files.
-func requireDiskInfoEngine(in *avd.Instance) (engine.Spec, error) {
+func requireDiskEngine(in *avd.Instance, op func(engine.DiskOps) bool, what string) (engine.Spec, error) {
 	spec, err := strictEngine(in)
 	if err != nil {
 		return engine.Spec{}, err
 	}
-	if err := requireEngineFeature(spec, spec.Disk.Info, "查看磁盘信息"); err != nil {
+	if err := requireEngineFeature(spec, op(spec.Disk), what); err != nil {
 		return engine.Spec{}, err
 	}
 	return spec, nil
 }
 
-func requireDiskCompactEngine(in *avd.Instance) error {
-	return requireDiskEngine(in, func(d engine.DiskOps) bool { return d.Compact }, "整理磁盘")
-}
-
-func requireDiskTrimEngine(in *avd.Instance) error {
-	return requireDiskEngine(in, func(d engine.DiskOps) bool { return d.Trim }, "回收磁盘空间")
+// DiskInfo and the lock-free DiskDetails use the same capability and file names.
+func requireDiskInfoEngine(in *avd.Instance) (engine.Spec, error) {
+	return requireDiskEngine(in, func(d engine.DiskOps) bool { return d.Info }, "查看磁盘信息")
 }
 
 // engineOps is one engine's behavior on the emu side. Behavior that needs avd,

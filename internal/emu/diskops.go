@@ -1,7 +1,6 @@
 package emu
 
-// The data disk tools per engine (ENGINE-DESIGN §7.10): the new engine's first
-// version supports only prefetch. Every entry asks here before it opens a disk
+// The data disk tools per engine (ENGINE-DESIGN §7.10): every entry asks here before it opens a disk
 // file or runs qemu-img -- the disk commands (CLI, HTTP and MCP all go through
 // the Manager's Disk* methods), the boot's automatic steps (auto grow, auto
 // trim, download disk, prefetch), and `set --data-gb`, which avd.Update

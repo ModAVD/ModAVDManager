@@ -25,44 +25,24 @@ import (
 	"modavd/internal/win"
 )
 
-// TestAfterBootNextInit: the new engine's after-boot setup only disables
-// Bluetooth on the first boot and records the instance initialized; a later
-// boot does nothing. A failed step leaves it uninitialized for the next boot.
+// Bluetooth setup is once per instance. The first setup of an instance leaves
+// the automatic trim out (a fresh disk has nothing to reclaim, and create's
+// deadline covers that boot); later launches trim, but never a mere adopt.
 func TestAfterBootNextInit(t *testing.T) {
 	r, _ := portPlanRoot(t)
 	m := New(r, nil)
+	noQemuProcesses(t)
 	ctx := context.Background()
-	t.Setenv(engine.PreviewEnv, "1")
-	spec, ok := engine.For(engine.Next)
-	if !ok {
-		t.Skip("the new engine is Windows-only")
-	}
-	if err := os.MkdirAll(filepath.Join(r.RuntimeSDK(), spec.ImageSysdir), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeNextEngine(t, r, spec)
-	i := 6
-	// No pending language/time-zone request: this test is about the init record and Bluetooth. The
-	// regional step has its own test.
-	if _, err := m.Create(ctx, CreateRequest{Engine: engine.Next, Index: &i, filesOnly: true,
-		Language: textPtr("preserve"), TimeZone: textPtr("preserve")}); err != nil {
-		t.Fatal(err)
-	}
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	i := inst.Index
+	fakeNextQemu(t)
 	fastDebloatWait(t)
-	f := &nextBootFake{}
+	f := &nextBootFake{discard: 4096}
 	m.ADB.Exec = f.exec
-	q := win.Process{PID: 4242, Created: 1234}
-	saved := afterBootFindQemu
-	afterBootFindQemu = func(*Manager, int) (win.Process, bool, error) { return q, true, nil }
-	t.Cleanup(func() { afterBootFindQemu = saved })
-	inst, err := m.instance(i)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fakeInstalledPlayModule(t, m, inst)
+	mode := setupLaunched
 	run := func() {
 		t.Helper()
-		if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
+		if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), mode, "", time.Time{}, "", "", &progressor{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -74,11 +54,28 @@ func TestAfterBootNextInit(t *testing.T) {
 		t.Fatalf("guest commands = %q, want the Bluetooth disable", f.cmds)
 	}
 
-	// A later boot does no setup again (the linker step runs on every boot,
+	// A later boot does not repeat Bluetooth setup (the linker step runs on every boot,
 	// covered by TestAfterBootNextLinkerAlias).
 	run()
 	if f.count("svc bluetooth disable") != 1 {
 		t.Errorf("the second boot ran the setup again: %q", f.cmds)
+	}
+
+	if f.countExact("su 0 sh -c 'sm idle-maint run'") != 1 || !r.InstanceMeta(i).Has(diskTrimAtKey) {
+		t.Fatalf("want one trim across two launches: %q", f.cmds)
+	}
+	if err := m.writeDiskTrimAt(ctx, i, time.Now().Add(-autoTrimInterval).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	mode = setupAdopted
+	run()
+	if f.count("sm idle-maint run") != 1 {
+		t.Fatal("trimmed an adopted boot")
+	}
+	mode = setupLaunched
+	run()
+	if f.count("sm idle-maint run") != 2 {
+		t.Fatal("missed trim after the interval")
 	}
 
 	// A failed Bluetooth disable leaves it uninitialized, for the next boot.
@@ -89,6 +86,77 @@ func TestAfterBootNextInit(t *testing.T) {
 	run()
 	if meta := m.Root.InstanceMeta(i); jsonTruthy(meta.Get("initialized")) {
 		t.Error("initialized although the Bluetooth disable failed")
+	}
+}
+
+// The first setup of a new instance leaves the automatic trim out: its disk has
+// nothing to reclaim, and create's final check shares that boot's deadline. A
+// later boot trims as before, and a boot of a create that was set up already
+// trims nothing either, including after a KernelSU restart.
+func TestAfterBootNextAutoTrimSkipsFirstSetupAndCreate(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	noQemuProcesses(t)
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	i := inst.Index
+	fakeNextQemu(t)
+	fastDebloatWait(t)
+	f := &nextBootFake{discard: 4096}
+	slow := make(chan struct{})
+	m.ADB.Exec = func(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+		if strings.Contains(strings.Join(args, " "), "sm idle-maint run") {
+			// A trim that always outlasts the boot's deadline, until slow is closed.
+			select {
+			case <-slow:
+			case <-ctx.Done():
+			}
+		}
+		return f.exec(ctx, args, stdout, stderr)
+	}
+	run := func(ctx context.Context) {
+		t.Helper()
+		if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The first setup does not even try: a trim here would run into the deadline.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	began := time.Now()
+	run(ctx)
+	if f.count(nextDiscardProbe) != 0 || f.count("sm idle-maint run") != 0 {
+		t.Fatalf("first setup attempted trim: %q", f.cmds)
+	}
+	if took := time.Since(began); took > 3*time.Second {
+		t.Fatalf("the first setup took %v: it waited for the trim", took)
+	}
+
+	// The next boot of the initialized instance trims.
+	close(slow)
+	run(t.Context())
+	if n := f.count("sm idle-maint run"); n != 1 {
+		t.Fatalf("the second boot trimmed %d times, want 1", n)
+	}
+
+	// A create's boot trims nothing, even after the first setup: the whole
+	// create runs under one deadline.
+	if err := m.writeDiskTrimAt(t.Context(), i, time.Now().Add(-autoTrimInterval).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.setCreation(i, creationCreating, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	run(t.Context())
+	if f.count(nextDiscardProbe) != 1 || f.count("sm idle-maint run") != 1 {
+		t.Fatalf("create attempted another trim: %q", f.cmds)
+	}
+	if err := m.setCreation(i, "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	run(t.Context())
+	if n := f.count("sm idle-maint run"); n != 2 {
+		t.Fatalf("a normal boot after create did not trim (total %d)", n)
 	}
 }
 
@@ -299,6 +367,7 @@ func TestClassicBootNoLinkerAlias(t *testing.T) {
 
 // nextBootFake answers the guest commands of a new engine after-boot run and records them.
 type nextBootFake struct {
+	discard  int64 // advertised discard limit for /data
 	cmds     []string
 	packages []string // installed packages, for `pm list packages`
 	// disabled are the packages the guest reports as disabled, for `pm list packages -d`.
@@ -384,6 +453,8 @@ func (f *nextBootFake) exec(_ context.Context, args []string, stdout, _ io.Write
 		}
 	}
 	switch {
+	case cmd == "su 0 sh -c '"+nextDiscardProbe+"'":
+		fmt.Fprintln(stdout, f.discard)
 	case cmd == nextProbe:
 		fakeModuleProbe(stdout, guestpatch.SHA256Hex([]byte("stock")), guestpatch.SHA256Hex([]byte(fakeAliasData)))
 	case cmd == linkerStateScript:

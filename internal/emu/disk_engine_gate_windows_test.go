@@ -4,8 +4,9 @@ package emu
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
 	"modavd/internal/root"
+	"modavd/internal/win"
 )
 
 // logRecorder keeps every log level, unlike logx.Collector (warnings and
@@ -39,8 +41,7 @@ func (r *logRecorder) text() string {
 }
 
 // markInstanceEngine writes instances.<i>.engine like B2's create does for a
-// new instance. The files stay classic: the gate must fire before any of them
-// is read.
+// new instance. Tests supply the files for the paths they exercise.
 func markInstanceEngine(t *testing.T, m *Manager, i int, k engine.Kind) {
 	t.Helper()
 	if err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
@@ -51,51 +52,19 @@ func markInstanceEngine(t *testing.T, m *Manager, i int, k engine.Kind) {
 	}
 }
 
-// TestDiskCommandsRefusedForNextEngine: trim and compact refuse a new engine
-// instance before the process scan, a lock or the overlay file is touched
-// (ENGINE-DESIGN §7.10). Disk info is the one disk tool E1 opened; it has its
-// own tests.
-func TestDiskCommandsRefusedForNextEngine(t *testing.T) {
-	m := diskTestManager(t, 500<<30)
-	ctx := context.Background()
-	i := createFiles(t, m, nil)
-	markInstanceEngine(t, m, i, engine.Next)
-	overlay := filepath.Join(avd.Dir(m.Root, i), userdataOverlay)
-	if err := os.WriteFile(overlay, []byte("classic data disk placeholder"), 0o644); err != nil {
-		t.Fatal(err)
+// An unknown engine still cannot reach the process scan or disk tools.
+func TestDiskCommandsRefusedForUnknownEngine(t *testing.T) {
+	m := New(managerTestRoot(t, 3), nil)
+	markInstanceEngine(t, m, 3, engine.Kind("bogus"))
+	asked := qemuScanRecorder(t)
+	if _, err := m.DiskTrim(t.Context(), 3); errs.CodeOf(err) != errs.Unsupported {
+		t.Fatalf("trim: %v", err)
 	}
-	before, err := os.Stat(overlay)
-	if err != nil {
-		t.Fatal(err)
+	if _, err := m.DiskCompact(t.Context(), 3); errs.CodeOf(err) != errs.Unsupported {
+		t.Fatalf("compact: %v", err)
 	}
-
-	for _, c := range []struct {
-		name string
-		call func() error
-	}{
-		{"trim", func() error { _, err := m.DiskTrim(ctx, i); return err }},
-		{"compact", func() error { _, err := m.DiskCompact(ctx, i); return err }},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			asked := qemuScanRecorder(t)
-			err := c.call()
-			if errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "新引擎第一版不支持") {
-				t.Fatalf("err = %v, want an unsupported new-engine error", err)
-			}
-			if strings.Contains(err.Error(), "没有在运行") {
-				t.Fatalf("refused after the process check: %v", err)
-			}
-			if len(*asked) != 0 {
-				t.Fatalf("process scan ran for indexes %v", *asked)
-			}
-			after, err := os.Stat(overlay)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
-				t.Fatalf("overlay changed: %d/%v -> %d/%v", before.Size(), before.ModTime(), after.Size(), after.ModTime())
-			}
-		})
+	if len(*asked) != 0 {
+		t.Fatalf("unexpected process scan: %v", *asked)
 	}
 }
 
@@ -128,8 +97,7 @@ func TestUpdateDataDiskRefusedForNextEngine(t *testing.T) {
 	}
 }
 
-// TestBackgroundDiskStepsSkippedForNextEngine: automatic disk changes log
-// one skip line and write nothing for a new instance.
+// Growth and the download disk remain disabled even with trim and prefetch enabled.
 func TestBackgroundDiskStepsSkippedForNextEngine(t *testing.T) {
 	m, _ := opsTestManager(t)
 	rec := &logRecorder{}
@@ -156,11 +124,6 @@ func TestBackgroundDiskStepsSkippedForNextEngine(t *testing.T) {
 		t.Fatalf("data space: meta %v, log %q", m.Root.InstanceMeta(i).Has(dataSpaceKey), said())
 	}
 
-	m.autoTrim(ctx, i, setupLaunched)
-	if m.Root.InstanceMeta(i).Has(diskTrimAtKey) || !strings.Contains(said(), "新引擎第一版不支持开机后自动回收磁盘空间") {
-		t.Fatalf("auto trim: meta %v, log %q", m.Root.InstanceMeta(i).Has(diskTrimAtKey), said())
-	}
-
 	m.setupDownloadDisk(ctx, i, instsettings.Defaults())
 	if !strings.Contains(said(), "新引擎第一版不支持下载盘") {
 		t.Fatalf("download disk: log %q", said())
@@ -168,8 +131,7 @@ func TestBackgroundDiskStepsSkippedForNextEngine(t *testing.T) {
 }
 
 // TestHostDataBytesUsesEngineDiskFiles: the status reads only the engine's own
-// data disk names; a new instance has none named yet, so nothing classic is
-// opened for it.
+// data disk names. A new instance with only classic files has no usage to report.
 func TestHostDataBytesUsesEngineDiskFiles(t *testing.T) {
 	m := diskTestManager(t, 500<<30)
 	i := createFiles(t, m, nil)
@@ -186,5 +148,77 @@ func TestHostDataBytesUsesEngineDiskFiles(t *testing.T) {
 	}
 	if got := hostDataBytes(in.Dir, in.Engine); got != -1 {
 		t.Fatalf("next host bytes = %d, want -1: classic disk names must not be read", got)
+	}
+}
+
+func TestDiskTrimEngines(t *testing.T) {
+	for _, name := range []string{"classic", "next", "offline", "booting", "noDiscard", "failedProbe", "failedTrim"} {
+		t.Run(name, func(t *testing.T) {
+			r, _ := portPlanRoot(t)
+			m := New(r, nil)
+			noQemuProcesses(t)
+			i := createFiles(t, m, nil)
+			probe := "su 0 sh -c 'cat /sys/block/vdc/queue/discard_max_bytes'"
+			if name != "classic" {
+				markInstanceEngine(t, m, i, engine.Next)
+				probe = "su 0 sh -c '" + nextDiscardProbe + "'"
+			}
+			if name != "offline" {
+				qemuScan = func([]int) map[int]win.Process { return map[int]win.Process{i: {PID: 4242}} }
+			}
+			rec := &logRecorder{}
+			m.Log = logx.New(rec.sink)
+			var probes, trims int
+			m.ADB.Exec = func(_ context.Context, args []string, out, _ io.Writer) int {
+				switch args[len(args)-1] {
+				case "sys.boot_completed":
+					if name != "booting" {
+						fmt.Fprintln(out, 1)
+					}
+				case probe:
+					probes++
+					if name == "noDiscard" {
+						fmt.Fprintln(out, 0)
+						return 0
+					}
+					fmt.Fprintln(out, 4096)
+					if name == "failedProbe" {
+						return 1
+					}
+				case "su 0 sh -c 'sm idle-maint run'":
+					trims++
+					if name == "failedTrim" {
+						return 1
+					}
+				default:
+					t.Errorf("unexpected adb command: %q", args)
+					return 1
+				}
+				return 0
+			}
+			res, err := m.DiskTrim(t.Context(), i)
+			switch name {
+			case "offline", "booting":
+				if errs.CodeOf(err) != errs.Unsupported || probes != 0 || trims != 0 {
+					t.Fatalf("early trim: %v %d %d", err, probes, trims)
+				}
+			case "noDiscard", "failedProbe":
+				if errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "/data") || probes != 1 || trims != 0 {
+					t.Fatalf("discard gate: %v %d %d", err, probes, trims)
+				}
+				m.autoTrim(t.Context(), i, setupLaunched)
+				if !strings.Contains(rec.text(), "/data") || probes != 2 || trims != 0 || r.InstanceMeta(i).Has(diskTrimAtKey) {
+					t.Fatal("auto trim ignored missing discard")
+				}
+			case "failedTrim":
+				if errs.CodeOf(err) != errs.Internal || res != nil || trims != 1 {
+					t.Fatalf("trim error: %+v %v", res, err)
+				}
+			default:
+				if err != nil || res == nil || *res != (DiskTrimResult{Index: i, DiscardMaxBytes: 4096}) || probes != 1 || trims != 1 || r.InstanceMeta(i).Has(diskTrimAtKey) {
+					t.Fatalf("trim: %+v %v probes=%d trims=%d", res, err, probes, trims)
+				}
+			}
+		})
 	}
 }

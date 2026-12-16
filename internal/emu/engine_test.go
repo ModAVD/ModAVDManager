@@ -114,9 +114,8 @@ func TestClassicSpecDataDisk(t *testing.T) {
 }
 
 // TestEngineCaps: the page's capabilities are engine.Spec's, for every kind:
-// the classic engine keeps everything, the new one has no bridge, store,
-// KernelSU, guest library patches, disk tools or key mapping, and an engine
-// value this version does not know has nothing at all.
+// unknown engines have none. Next supports cloning, Play Store, disk info,
+// offline compaction and trim, but no disk growth or download disk.
 func TestEngineCaps(t *testing.T) {
 	classic := engineCaps(engine.Classic)
 	if root.CurrentPlatform().Linux() {
@@ -148,8 +147,8 @@ func TestEngineCaps(t *testing.T) {
 	}
 	if next.Bridge || !next.PlayStore || next.KernelSU || next.GuestLibPatches || next.AppProxy ||
 		next.AppKeepalive || next.Diagnostics || next.GLES32 || next.Keymap ||
-		!next.Disk.Info || next.Disk.Compact || next.Disk.Trim || next.Disk.DownloadDisk || next.Disk.Grow {
-		t.Errorf("next caps = %+v, want only clone, Play Store and disk info", next)
+		!next.Disk.Info || !next.Disk.Compact || !next.Disk.Trim || next.Disk.DownloadDisk || next.Disk.Grow {
+		t.Errorf("next caps = %+v, want clone, Play Store, disk info, compact and trim", next)
 	}
 	if want := []int{3072, 4096, 6144}; !slices.Equal(next.MemoryChoices, want) || next.DefaultMemoryMB != 6144 {
 		t.Errorf("next memory = %v, default %d, want %v / 6144", next.MemoryChoices, next.DefaultMemoryMB, want)

@@ -217,7 +217,7 @@ async function createForm({ preview = false, engines, errors = [], report = ENGI
 
 const NEXT = { kind: 'next', known: true, boot: false, resume: false, bridge: false, play_store: true, kernelsu: false,
   guest_lib_patches: false, app_proxy: false, app_keepalive: false, diagnostics: false, gles32: false,
-  disk: { info: false, compact: false, trim: false, download_disk: false, grow: false },
+  disk: { info: true, compact: true, trim: true, download_disk: false, grow: false },
   keymap: false, memory_choices: [3072, 4096, 6144], default_memory_mb: 6144 };
 const optionValues = (select) => select.childNodes.filter((x) => x.tagName === 'OPTION').map((x) => x.value);
 
@@ -612,7 +612,7 @@ test('preview off: even an engine value adds no mark', async () => {
 
 const NEXT_CAPS = { known: true, clone: true, boot: false, resume: false, bridge: false, play_store: true, kernelsu: false,
   guest_lib_patches: false, app_proxy: false, app_keepalive: false, diagnostics: false, gles32: false,
-  disk: { info: false, compact: false, trim: false, download_disk: false, grow: false }, keymap: false };
+  disk: { info: true, compact: true, trim: true, download_disk: false, grow: false }, keymap: false };
 const UNKNOWN_CAPS = { known: false, clone: false, boot: false, resume: false, bridge: false, play_store: false, kernelsu: false,
   guest_lib_patches: false, app_proxy: false, app_keepalive: false, diagnostics: false, gles32: false,
   disk: { info: false, compact: false, trim: false, download_disk: false, grow: false }, keymap: false };
@@ -626,11 +626,19 @@ async function menu(inst, { preview = true, caps } = {}) {
   return { ...m, items, labels, named: (label) => items.find((x) => x.label === label) };
 }
 
-test('the Play image menu does not offer a store transplant or the classic KernelSU installer', async () => {
-  const m = await menu({ engine: 'next', status: 'online', running: true, play_store: true },
-    { caps: { ...NEXT_CAPS, play_store: false } });
-  for (const label of ['补全 Google Play 商店…', '移除 Google Play 商店…', '启用 KernelSU（实验）…']) {
-    assert.equal(m.labels.includes(label), false, label);
+test('the Play image menu offers offline compaction and clone without store transplant or classic installers', async () => {
+  const caps = { ...NEXT_CAPS, play_store: false };
+  const inst = { engine: 'next', play_store: true };
+  const off = await menu({ ...inst, status: 'offline', running: false }, { caps });
+  const on = await menu({ ...inst, status: 'online', running: true }, { caps });
+  assert.equal(off.named('复制实例').disabled, false);
+  assert.equal(off.named('整理磁盘').disabled, false);
+  assert.match(off.named('整理磁盘').title, /回收/);
+  assert.equal(on.named('整理磁盘').disabled, true);
+  for (const label of ['补全 Google Play 商店…', '移除 Google Play 商店…', '启用 KernelSU（实验）…',
+    '恢复更新前的执行桥', '开启报告 GLES 3.2（实验）…', '按应用走代理…', '按键映射…']) {
+    assert.equal(off.labels.includes(label), false, label);
+    assert.equal(on.labels.includes(label), false, label);
   }
 });
 
@@ -890,8 +898,8 @@ async function settings(inst, { preview = true, disk } = {}) {
 }
 
 test('classic host limits apply without enabling the engine preview', async () => {
-  // the stock Linux emulator's classic caps (engine.go): no features at all, so no store either (NEXT_CAPS has one)
-  const caps = { ...NEXT_CAPS, boot: true, resume: true, clone: false, play_store: false };
+  // Stock Linux supports boot and resume, with no optional features or disk tools.
+  const caps = { ...UNKNOWN_CAPS, known: true, boot: true, resume: true };
   const inst = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false, engine_caps: caps,
     config: { memory_mb: 4096, cpu: 4, fps: 60, resolution: 1080, data_partition_gb: 64 }, ports: {}, screencap: {} };
   const m = await menu(inst, { preview: false });
@@ -921,7 +929,7 @@ test('the settings of a new-engine instance offer its memory steps, no data disk
   let cell = s.control('s-disk').parentNode;
   while (cell && cell.className !== 'f-ctl') cell = cell.parentNode;
   assert.equal(cell.hidden, true, 'the data disk cell is hidden');
-  // the after-boot steps do not run on the new engine: neither switch is offered
+  // The new engine has neither app keepalive nor diagnostics.
   const cellOf = (id) => { let el = s.control(id); while (el && el.className !== 'f-ctl') el = el.parentNode; return el; };
   assert.equal(cellOf('s-keepalive').hidden, true, 'app keepalive is hidden');
   assert.equal(cellOf('s-diagnostics').hidden, true, 'diagnostics is hidden');

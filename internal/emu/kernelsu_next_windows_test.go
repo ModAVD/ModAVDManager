@@ -240,6 +240,9 @@ func TestNextPlayBootAndAlias(t *testing.T) {
 	if err != nil || !ab.nextRestart || m.initialized(i) || installs != 1 || !slices.Equal(steps, []string{"ksu-install"}) || f.count("svc bluetooth disable") != 0 {
 		t.Fatal(ab, err, steps, f.cmds)
 	}
+	if f.count(nextDiscardProbe) != 0 || f.count("sm idle-maint run") != 0 {
+		t.Fatalf("trim attempted before KernelSU restart: %q", f.cmds)
+	}
 	version = fmt.Sprint(nextModuleVersion)
 	mounted = true
 	shellMounted = true
