@@ -2537,10 +2537,11 @@ func (c *collector) live() error {
 			}
 		}
 		// The system's own crash and ANR records, readable as the ordinary shell user (no root), and optionally
-		// the full bug report.
-		c.dropbox(t.name, serial, liveDir)
+		// the full bug report. Their raw text is private diagnostics: it goes under crash/, never the publishable
+		// live folder.
+		c.dropbox(t.name, serial, liveDir, filepath.Join(c.stage, "crash", "android"))
 		if c.opt.BugReport {
-			c.bugReport(t.name, serial, liveDir)
+			c.bugReport(t.name, serial, filepath.Join(c.stage, "crash", "android"))
 		}
 	}
 	return nil
@@ -2922,12 +2923,14 @@ func (c *collector) liveCommand(liveDir, name, serial, tag, kind string, args []
 	}
 	if needsRoot && res.ExitCode != 0 {
 		// The command wants root and failed: when the guest has no usable su, that is
-		// not a failure of the report, just one line and nothing collected.
-		hasRoot, gateErr := c.guestHasRoot(name, serial)
+		// not a failure of the report, just one line and nothing collected. A probe
+		// that could not tell (timeout, adb trouble) proves nothing: the command's own
+		// failure is kept and the rest goes on.
+		hasRoot, known, gateErr := c.guestHasRoot(name, serial)
 		if gateErr != nil {
 			return nil // the identity gate stopped the read and said so
 		}
-		if !hasRoot {
+		if known && !hasRoot {
 			c.L(fmt.Sprintf("  这台实例没有 root，跳过 %s", tag))
 			return nil
 		}
@@ -2958,15 +2961,19 @@ func (c *collector) liveCommand(liveDir, name, serial, tag, kind string, args []
 	return nil
 }
 
-// guestHasRoot asks the guest whether su gives root: `su 0 id -u` printing 0. It is only run when a command that
-// wants root already failed, so a working root adds no request.
-func (c *collector) guestHasRoot(name, serial string) (bool, error) {
+// guestHasRoot asks the guest whether su gives root: `su 0 id -u` printing 0. known is false when the probe
+// could not answer (it timed out, or adb itself failed): that is not the same as a refusal. It is only run when a
+// command that wants root already failed, so a working root adds no request.
+func (c *collector) guestHasRoot(name, serial string) (hasRoot, known bool, err error) {
 	var out bytes.Buffer
 	res, err := c.liveAdb(name, serial, nativeTimeout, &out, "shell", "su 0 id -u")
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
-	return !res.TimedOut && res.ExitCode == 0 && strings.TrimSpace(out.String()) == "0", nil
+	if res.TimedOut || strings.HasPrefix(netTrim(res.Stderr), "adb:") {
+		return false, false, nil // the probe did not get through; not a denial
+	}
+	return res.ExitCode == 0 && strings.TrimSpace(out.String()) == "0", true, nil
 }
 
 // ---- 6. 打包 ----------------------------------------------------------------------------------------------------

@@ -108,7 +108,7 @@ func TestParseDropboxListing(t *testing.T) {
 
 func TestSelectDropboxFiltersTagAndAge(t *testing.T) {
 	all := parseDropboxListing(dropboxListing)
-	taken, dropped := selectDropbox(all, "2026-01-07 09:00:00")
+	taken := selectDropbox(all, "2026-01-07 09:00:00")
 	var tags []string
 	for _, e := range taken {
 		tags = append(tags, e.stamp+" "+e.tag)
@@ -119,31 +119,8 @@ func TestSelectDropboxFiltersTagAndAge(t *testing.T) {
 		"2026-01-10 08:00:00 data_app_anr",
 		"2026-01-10 07:59:00 data_app_crash",
 	}
-	if strings.Join(tags, "\n") != strings.Join(want, "\n") || dropped != 0 {
-		t.Errorf("taken %q dropped %d, want %q", tags, dropped, want)
-	}
-}
-
-func TestSelectDropboxCaps(t *testing.T) {
-	all := []dropboxEntry{
-		{stamp: "2026-01-10 08:00:00", tag: "data_app_crash", size: 100},
-		{stamp: "2026-01-10 08:01:00", tag: "data_app_crash", size: 100},
-		{stamp: "2026-01-10 08:02:00", tag: "data_app_crash", size: 100},
-	}
-	oldEntries, oldBytes := dropboxMaxEntries, dropboxMaxBytes
-	dropboxMaxEntries = 2
-	taken, dropped := selectDropbox(all, "2026-01-01 00:00:00")
-	dropboxMaxEntries = oldEntries
-	if len(taken) != 2 || dropped != 1 || taken[0].stamp != "2026-01-10 08:02:00" {
-		t.Errorf("taken %+v dropped %d", taken, dropped)
-	}
-	dropboxMaxBytes = 150
-	taken, dropped = selectDropbox(all, "2026-01-01 00:00:00")
-	dropboxMaxBytes = oldBytes
-	// the newest is taken (and cut while collecting), the second crosses the size and is taken whole by choice,
-	// the third is past the size
-	if len(taken) != 2 || dropped != 1 {
-		t.Errorf("taken %+v dropped %d", taken, dropped)
+	if strings.Join(tags, "\n") != strings.Join(want, "\n") {
+		t.Errorf("taken %q, want %q", tags, want)
 	}
 }
 
@@ -163,7 +140,7 @@ func TestDropboxCollectsWithoutRoot(t *testing.T) {
 	if err := c.live(); err != nil {
 		t.Fatal(err)
 	}
-	b, err := os.ReadFile(filepath.Join(c.stage, "live", "mas_1-dropbox.txt"))
+	b, err := os.ReadFile(filepath.Join(c.stage, "crash", "android", "mas_1-dropbox.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,6 +149,18 @@ func TestDropboxCollectsWithoutRoot(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Errorf("dropbox file misses %q:\n%s", want, text)
 		}
+	}
+	counts, err := os.ReadFile(filepath.Join(c.stage, "live", "mas_1-dropbox.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"# 找到 4 条，取回 4 条", "# 按类别：data_app_crash 1、data_app_anr 1"} {
+		if !strings.Contains(string(counts), want) {
+			t.Errorf("live counts miss %q:\n%s", want, counts)
+		}
+	}
+	if strings.Contains(string(counts), "crash body") {
+		t.Errorf("live folder keeps the raw text:\n%s", counts)
 	}
 	summary := strings.Join(c.lines, "\n")
 	wantLine := "  dropbox：采到 4 条（data_app_crash 1、data_app_anr 1、system_server_watchdog 1、SYSTEM_TOMBSTONE 1）"
@@ -214,7 +203,7 @@ func TestDropboxCollectsForNextEngine(t *testing.T) {
 	if err := c.live(); err != nil {
 		t.Fatal(err)
 	}
-	b, err := os.ReadFile(filepath.Join(c.stage, "live", "mas_1-dropbox.txt"))
+	b, err := os.ReadFile(filepath.Join(c.stage, "crash", "android", "mas_1-dropbox.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,12 +224,17 @@ func TestDropboxNoRecords(t *testing.T) {
 	if out := strings.Join(c.lines, "\n"); !strings.Contains(out, "  dropbox：没有崩溃或无响应记录") {
 		t.Errorf("summary:\n%s", out)
 	}
-	b, err := os.ReadFile(filepath.Join(c.stage, "live", "mas_1-dropbox.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(b), "# 没有崩溃或无响应记录") {
-		t.Errorf("file:\n%s", b)
+	for _, p := range []string{
+		filepath.Join(c.stage, "live", "mas_1-dropbox.txt"),
+		filepath.Join(c.stage, "crash", "android", "mas_1-dropbox.txt"),
+	} {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), "# 没有崩溃或无响应记录") {
+			t.Errorf("%s:\n%s", p, b)
+		}
 	}
 }
 
@@ -258,7 +252,7 @@ func TestDropboxCountTruncation(t *testing.T) {
 	if err := c.live(); err != nil {
 		t.Fatal(err)
 	}
-	b, err := os.ReadFile(filepath.Join(c.stage, "live", "mas_1-dropbox.txt"))
+	b, err := os.ReadFile(filepath.Join(c.stage, "crash", "android", "mas_1-dropbox.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +262,15 @@ func TestDropboxCountTruncation(t *testing.T) {
 	if n := strings.Count(string(b), "data_app_crash (text"); n != 2 {
 		t.Errorf("%d entries stored, want 2:\n%s", n, b)
 	}
-	if out := strings.Join(c.lines, "\n"); !strings.Contains(out, "  dropbox：采到 2 条") {
+	live, err := os.ReadFile(filepath.Join(c.stage, "live", "mas_1-dropbox.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(live), "# 找到 5 条，取回 2 条，没取回 3 条") ||
+		!strings.Contains(string(live), "# 另有 3 条超过上限或没来得及") {
+		t.Errorf("live counts do not say what was dropped:\n%s", live)
+	}
+	if out := strings.Join(c.lines, "\n"); !strings.Contains(out, "  dropbox：部分取回，已存 2 条，另有 3 条没取回（超过上限）") {
 		t.Errorf("summary:\n%s", out)
 	}
 }
@@ -280,13 +282,13 @@ func TestDropboxSizeTruncation(t *testing.T) {
 	shell := map[string]scenarioShell{
 		"dumpsys dropbox":           {Out: stamp + " data_app_crash (text, 5000 bytes)\n"},
 		"date '+%Y-%m-%d %H:%M:%S'": {Out: "2026-01-10 09:00:00\n"},
-		"dumpsys dropbox --print " + stamp + " data_app_crash": {Out: big},
+		"dumpsys dropbox --print " + stamp + " data_app_crash": dropboxPrint(stamp, "data_app_crash", big),
 	}
 	c := runningCollector(t, dropboxAdb(t, shell))
 	if err := c.live(); err != nil {
 		t.Fatal(err)
 	}
-	b, err := os.ReadFile(filepath.Join(c.stage, "live", "mas_1-dropbox.txt"))
+	b, err := os.ReadFile(filepath.Join(c.stage, "crash", "android", "mas_1-dropbox.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,8 +310,80 @@ func TestDropboxTimeout(t *testing.T) {
 	if out := strings.Join(c.lines, "\n"); !strings.Contains(out, "  dropbox：超时（30 秒），已放弃") {
 		t.Errorf("summary:\n%s", out)
 	}
-	if _, err := os.Stat(filepath.Join(c.stage, "live", "mas_1-dropbox.txt")); !os.IsNotExist(err) {
-		t.Errorf("a timed-out dropbox left a file: %v", err)
+	for _, p := range []string{
+		filepath.Join(c.stage, "live", "mas_1-dropbox.txt"),
+		filepath.Join(c.stage, "crash", "android", "mas_1-dropbox.txt"),
+	} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("a timed-out dropbox left %s: %v", p, err)
+		}
+	}
+}
+
+// Two listing entries of the same second and tag are one print, which returns both records: one request, two
+// records counted.
+func TestDropboxSameSecondSameTag(t *testing.T) {
+	stamp := "2026-01-10 08:00:00"
+	print := "========================================\n" + stamp + " data_app_crash (text, 10 bytes)\nfirst body\n" +
+		"========================================\n" + stamp + " data_app_crash (text, 11 bytes)\nsecond body\n"
+	shell := map[string]scenarioShell{
+		"dumpsys dropbox":           {Out: stamp + " data_app_crash (text, 10 bytes)\n" + stamp + " data_app_crash (text, 11 bytes)\n"},
+		"date '+%Y-%m-%d %H:%M:%S'": {Out: "2026-01-10 09:00:00\n"},
+		"dumpsys dropbox --print " + stamp + " data_app_crash": {Out: print},
+	}
+	adb := dropboxAdb(t, shell)
+	c := runningCollector(t, adb)
+	if err := c.live(); err != nil {
+		t.Fatal(err)
+	}
+	_, reqs := adb.seen()
+	prints := 0
+	for _, r := range reqs {
+		if strings.Contains(r, "dumpsys dropbox --print") {
+			prints++
+		}
+	}
+	if prints != 1 {
+		t.Errorf("%d prints for one second and tag, want 1: %q", prints, reqs)
+	}
+	b, err := os.ReadFile(filepath.Join(c.stage, "crash", "android", "mas_1-dropbox.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "first body") || !strings.Contains(string(b), "second body") {
+		t.Errorf("not both records stored:\n%s", b)
+	}
+	if out := strings.Join(c.lines, "\n"); !strings.Contains(out, "  dropbox：采到 2 条（data_app_crash 2）") {
+		t.Errorf("summary:\n%s", out)
+	}
+}
+
+// A record found in the listing whose first body read times out is "found but not read back", not "no records".
+func TestDropboxFirstBodyUnreadable(t *testing.T) {
+	setDropboxLimits(t, dropboxMaxBytes, dropboxMaxEntries, 100*time.Millisecond)
+	stamp := "2026-01-10 08:00:00"
+	shell := map[string]scenarioShell{
+		"dumpsys dropbox":           {Out: stamp + " data_app_crash (text, 10 bytes)\n"},
+		"date '+%Y-%m-%d %H:%M:%S'": {Out: "2026-01-10 09:00:00\n"},
+		"dumpsys dropbox --print " + stamp + " data_app_crash": {Hang: true},
+	}
+	c := runningCollector(t, dropboxAdb(t, shell))
+	if err := c.live(); err != nil {
+		t.Fatal(err)
+	}
+	out := strings.Join(c.lines, "\n")
+	if !strings.Contains(out, "  dropbox：找到了 1 条，但一条也没取回（超时）") {
+		t.Errorf("summary:\n%s", out)
+	}
+	if strings.Contains(out, "没有崩溃或无响应记录") {
+		t.Errorf("a failed read was reported as no records:\n%s", out)
+	}
+	live, err := os.ReadFile(filepath.Join(c.stage, "live", "mas_1-dropbox.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(live), "# 没取回："+stamp+" data_app_crash（超时）") {
+		t.Errorf("live counts do not name the unread record:\n%s", live)
 	}
 }
 

@@ -64,10 +64,10 @@ func parseDropboxListing(text string) []dropboxEntry {
 	return out
 }
 
-// selectDropbox keeps the newest entries of the wanted tags, no older than cutoff (a device-local stamp, compared
-// as text: both have the same fixed layout): at most dropboxMaxEntries and, by the listed sizes,
-// dropboxMaxBytes. Entries past either limit are counted in dropped. all is the listing, oldest first.
-func selectDropbox(all []dropboxEntry, cutoff string) (taken []dropboxEntry, dropped int) {
+// selectDropbox keeps the entries of the wanted tags, no older than cutoff (a device-local stamp, compared as
+// text: both have the same fixed layout), newest first. all is the listing, oldest first. The entry and byte
+// limits are applied while collecting, to what was really read back (dropbox).
+func selectDropbox(all []dropboxEntry, cutoff string) []dropboxEntry {
 	wanted := make(map[string]bool, len(dropboxTags))
 	for _, t := range dropboxTags {
 		wanted[t] = true
@@ -83,16 +83,7 @@ func selectDropbox(all []dropboxEntry, cutoff string) (taken []dropboxEntry, dro
 			match = append(match, e)
 		}
 	}
-	var used int64
-	for _, e := range match {
-		if len(taken) >= dropboxMaxEntries || used >= dropboxMaxBytes {
-			dropped++
-			continue
-		}
-		taken = append(taken, e)
-		used += e.size
-	}
-	return taken, dropped
+	return match
 }
 
 // capBuffer writes at most limit bytes and counts the rest: a dropbox entry over the budget is cut, not an error.
@@ -120,10 +111,12 @@ func (w *capBuffer) Write(p []byte) (int, error) {
 // dropboxNoteReserve keeps room in the byte budget for the notes written after the entries.
 const dropboxNoteReserve = 512
 
-// dropbox collects one running instance's dropbox records into live/<name>-dropbox.txt and writes one summary
-// line. Every adb command here is a plain shell command (never su); a timeout or a broken adb only ends this
-// step, not the report.
-func (c *collector) dropbox(name, serial, liveDir string) {
+// dropbox collects one running instance's dropbox records. The full text goes into
+// crash/android/<name>-dropbox.txt, which is never meant to be published; live/<name>-dropbox.txt keeps only the
+// per-tag counts and the status (found, read back, what was not, and why), and one summary line is written. Every
+// adb command here is a plain shell command (never su); a timeout or a broken adb only ends this step, not the
+// report.
+func (c *collector) dropbox(name, serial, liveDir, androidDir string) {
 	ctx, cancel := context.WithTimeout(c.ctx, dropboxTimeout)
 	defer cancel()
 	res, err := c.liveAdbCtx(ctx, name, serial, dropboxTimeout, nil, "shell", "dumpsys dropbox")
@@ -147,7 +140,7 @@ func (c *collector) dropbox(name, serial, liveDir string) {
 	if !ok {
 		return
 	}
-	taken, dropped := selectDropbox(all, cutoff)
+	match := selectDropbox(all, cutoff)
 
 	var body strings.Builder
 	fmt.Fprintf(&body, "# %s 的系统记录（dropbox；普通 shell，不用 root）\n", name)
@@ -155,87 +148,145 @@ func (c *collector) dropbox(name, serial, liveDir string) {
 	body.WriteString("# 清单：dumpsys dropbox；正文：dumpsys dropbox --print <时间> <类别>\n")
 
 	counts := map[string]int{}
-	entries := 0
+	found, retrieved, missedByLimit := 0, 0, 0
+	var misses []string // "stamp tag（why）" of records found in the listing but not read back
 	problem := ""
-	timedOut := false
-	for _, e := range taken {
+	timedOut, bodyFull := false, false
+	seen := map[string]bool{}
+	for _, e := range match {
+		// the same second and tag is one print (it returns every record of that stamp and tag); a
+		// duplicated listing entry is not a second record
+		key := e.stamp + " " + e.tag
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		found++ // at least one record; a print can return more, counted below
 		if ctx.Err() != nil {
 			timedOut = true
-			break
+			missedByLimit++
+			continue
+		}
+		if bodyFull || retrieved >= dropboxMaxEntries {
+			missedByLimit++
+			continue
 		}
 		remaining := dropboxMaxBytes - int64(body.Len()) - dropboxNoteReserve
 		if remaining <= 0 {
-			break
+			missedByLimit++
+			continue
 		}
 		w := &capBuffer{limit: remaining}
 		res, err := c.liveAdbCtx(ctx, name, serial, dropboxTimeout, w, "shell", "dumpsys dropbox --print "+e.stamp+" "+e.tag)
 		if errors.Is(err, errLiveStopped) {
 			break
 		}
-		if err != nil {
-			problem = err.Error()
-			fmt.Fprintf(&body, "# %s %s：读取失败：%s\n", e.stamp, e.tag, err)
-			break
-		}
-		if res.TimedOut {
-			timedOut = true
-			break
+		why := ""
+		switch {
+		case err != nil:
+			why, problem = err.Error(), err.Error()
+		case res.TimedOut:
+			why, timedOut = "超时", true
+		case res.ExitCode != 0 && w.buf.Len() == 0:
+			why = fmt.Sprintf("退出码 %d %s", res.ExitCode, netTrim(res.Stderr))
+			problem = why
 		}
 		text := w.buf.String()
-		if res.ExitCode != 0 && text == "" {
-			problem = fmt.Sprintf("退出码 %d %s", res.ExitCode, netTrim(res.Stderr))
-			fmt.Fprintf(&body, "# %s %s：读取失败（%s）\n", e.stamp, e.tag, problem)
-			break
+		read := parseDropboxListing(text)
+		if why == "" && len(read) == 0 {
+			// the listing has a record, the print gave none back: a failed read, not "no records"
+			why, problem = "正文没有取回", "正文没有取回"
 		}
-		if text != "" {
-			body.WriteString(text)
-			if !strings.HasSuffix(text, "\n") {
-				body.WriteString("\n")
-			}
+		if why != "" {
+			misses = append(misses, e.stamp+" "+e.tag+"（"+why+"）")
+			fmt.Fprintf(&body, "# %s %s：找到了，但没取回（%s）\n", e.stamp, e.tag, why)
+			continue
 		}
-		found := parseDropboxListing(text)
-		if len(found) == 0 {
-			counts[e.tag]++
-			entries++
-		} else {
-			for _, pe := range found {
-				counts[pe.tag]++
-			}
-			entries += len(found)
+		body.WriteString(text)
+		if !strings.HasSuffix(text, "\n") {
+			body.WriteString("\n")
 		}
+		for _, pe := range read {
+			counts[pe.tag]++
+		}
+		found += len(read) - 1
+		retrieved += len(read)
 		if w.dropped > 0 {
 			fmt.Fprintf(&body, "# 上面这条后面还有 %d 字节没存（超过单台 %s 的上限）\n", w.dropped, formatSize(float64(dropboxMaxBytes)))
-			break
+			bodyFull = true
 		}
 	}
-	if dropped > 0 {
-		fmt.Fprintf(&body, "# 上限 %d 条 / %s：另有 %d 条没取\n", dropboxMaxEntries, formatSize(float64(dropboxMaxBytes)), dropped)
+	missed := found - retrieved
+	if missedByLimit > 0 {
+		fmt.Fprintf(&body, "# 上限 %d 条 / %s：另有 %d 条没取\n", dropboxMaxEntries, formatSize(float64(dropboxMaxBytes)), missedByLimit)
 	}
 	if timedOut {
 		body.WriteString("# 超时（30 秒），后面的没取\n")
 	}
-	if entries == 0 {
+	if found == 0 {
 		body.WriteString("# 没有崩溃或无响应记录\n")
 	}
-	if err := os.WriteFile(filepath.Join(liveDir, name+"-dropbox.txt"), []byte(body.String()), 0o644); err != nil {
+	if err := os.MkdirAll(androidDir, 0o755); err != nil {
+		c.L("  dropbox：建不了目录：" + errText(err))
+		return
+	}
+	if err := os.WriteFile(filepath.Join(androidDir, name+"-dropbox.txt"), []byte(body.String()), 0o644); err != nil {
+		c.L("  dropbox：写文件失败：" + errText(err))
+		return
+	}
+
+	var live strings.Builder
+	fmt.Fprintf(&live, "# %s 的安卓崩溃记录（dropbox）\n", name)
+	fmt.Fprintf(&live, "# 找到 %d 条，取回 %d 条", found, retrieved)
+	if missed > 0 {
+		fmt.Fprintf(&live, "，没取回 %d 条", missed)
+	}
+	live.WriteString("\n")
+	if len(counts) > 0 {
+		fmt.Fprintf(&live, "# 按类别：%s\n", dropboxCountsText(counts))
+	}
+	for _, m := range misses {
+		live.WriteString("# 没取回：" + m + "\n")
+	}
+	if missedByLimit > 0 {
+		fmt.Fprintf(&live, "# 另有 %d 条超过上限或没来得及\n", missedByLimit)
+	}
+	if timedOut {
+		live.WriteString("# 超时（30 秒），后面的没取\n")
+	}
+	if found == 0 {
+		live.WriteString("# 没有崩溃或无响应记录\n")
+	}
+	if err := os.WriteFile(filepath.Join(liveDir, name+"-dropbox.txt"), []byte(live.String()), 0o644); err != nil {
 		c.L("  dropbox：写文件失败：" + errText(err))
 		return
 	}
 
 	switch {
-	case problem != "" && entries > 0:
-		c.L(fmt.Sprintf("  dropbox：读取中断（%s），已存 %d 条", problem, entries))
-	case problem != "":
-		c.L("  dropbox：读取失败：" + problem)
-	case timedOut && entries > 0:
-		c.L(fmt.Sprintf("  dropbox：超时（30 秒），已放弃，已存 %d 条", entries))
-	case timedOut:
-		c.L("  dropbox：超时（30 秒），已放弃")
-	case entries == 0:
+	case found == 0:
 		c.L("  dropbox：没有崩溃或无响应记录")
+	case retrieved == 0:
+		c.L(fmt.Sprintf("  dropbox：找到了 %d 条，但一条也没取回（%s）", found, dropboxMissText(problem, timedOut)))
+	case missed > 0:
+		c.L(fmt.Sprintf("  dropbox：部分取回，已存 %d 条，另有 %d 条没取回（%s）", retrieved, missed, dropboxMissText(problem, timedOut)))
 	default:
-		c.L(fmt.Sprintf("  dropbox：采到 %d 条（%s）", entries, dropboxCountsText(counts)))
+		c.L(fmt.Sprintf("  dropbox：采到 %d 条（%s）", retrieved, dropboxCountsText(counts)))
 	}
+}
+
+// dropboxMissText says why records were not read back: the last read problem, a timeout, or the limits.
+func dropboxMissText(problem string, timedOut bool) string {
+	var parts []string
+	if problem != "" {
+		parts = append(parts, problem)
+	}
+	if timedOut {
+		parts = append(parts, "超时")
+	}
+	if len(parts) == 0 {
+		parts = append(parts, "超过上限")
+	}
+	return strings.Join(parts, "、")
 }
 
 // dropboxCutoff is the oldest listed stamp still taken, and what its clock is: the device's own local time (so an
