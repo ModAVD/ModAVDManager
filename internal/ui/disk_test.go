@@ -31,7 +31,7 @@ func diskJob(t *testing.T, h *harness, i int, kind string, out any) jobView {
 
 func TestDiskInfoEndpoint(t *testing.T) {
 	h := newHarness(t, nil)
-	var info emu.DiskInfoResult
+	var info emu.DiskDetailsResult
 	expect(t, h.do("GET", "/api/instances/3/disk", nil), http.StatusOK, &info)
 	if info.Index != 3 || info.LogicalBytes != 64<<30 || info.OnDiskBytes == nil || *info.OnDiskBytes != 2<<30 ||
 		info.Sparse == nil || !*info.Sparse || info.Backing == nil || info.Backing.OnDiskBytes == nil || !*info.Backing.Sparse {
@@ -40,7 +40,7 @@ func TestDiskInfoEndpoint(t *testing.T) {
 	h.f.mu.Lock()
 	calls := slices.Clone(h.f.disk)
 	h.f.mu.Unlock()
-	if !slices.Equal(calls, []string{"info 3"}) {
+	if !slices.Equal(calls, []string{"details 3"}) {
 		t.Fatalf("backend calls %v", calls)
 	}
 	expectError(t, h.do("GET", "/api/instances/5/disk", nil), 400, errs.InvalidArgument)

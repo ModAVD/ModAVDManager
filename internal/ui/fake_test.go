@@ -481,13 +481,13 @@ func (b fakeBackend) diskCall(what string, i int) error {
 	return b.f.diskErr
 }
 
-func (b fakeBackend) DiskInfo(ctx context.Context, i int) (*emu.DiskInfoResult, error) {
-	if err := b.diskCall("info", i); err != nil {
+func (b fakeBackend) DiskDetails(ctx context.Context, i int) (*emu.DiskDetailsResult, error) {
+	if err := b.diskCall("details", i); err != nil {
 		return nil, err
 	}
 	onDisk, backingOnDisk := int64(2<<30), int64(1<<30)
 	sparse := true
-	return &emu.DiskInfoResult{Index: i, Overlay: `C:\fake\userdata-qemu.img.qcow2`, LogicalBytes: 64 << 30,
+	return &emu.DiskDetailsResult{Index: i, Overlay: `C:\fake\userdata-qemu.img.qcow2`, LogicalBytes: 64 << 30,
 		OnDiskBytes: &onDisk, Sparse: &sparse,
 		Backing: &emu.DiskFileInfo{Path: `C:\fake\userdata.img`, LogicalBytes: 64 << 30, OnDiskBytes: &backingOnDisk, Sparse: &sparse}}, nil
 }
