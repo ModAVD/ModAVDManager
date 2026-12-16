@@ -1103,6 +1103,21 @@ func avdDirIndex(dir string) (int, bool) {
 	return instanceIndexOf(strings.TrimSuffix(base, filepath.Ext(base)))
 }
 
+// registrationInstance is the instance index a qemu's runtime registrations name: ok=false when there is none, one
+// names no instance directory, or they name different instances. It is how the new engine's qemu is found at all:
+// its command line carries no -avd, only its runtime file says which instance it runs (ENGINE-DESIGN §7.5).
+func registrationInstance(regs []runtimeRegistration) (int, bool) {
+	idx := -1
+	for _, reg := range regs {
+		i, ok := avdDirIndex(reg.avdDir)
+		if !ok || !root.ValidIndex(i) || (idx >= 0 && i != idx) {
+			return 0, false
+		}
+		idx = i
+	}
+	return idx, idx >= 0
+}
+
 // noteRegistered records what p's runtime registration says about its instance's ownership and returns it.
 func (c *collector) noteRegistered(p Process) (runtimeRegistration, int, bool) {
 	reg, ok := c.registered(p)
@@ -1301,7 +1316,20 @@ func (c *collector) runningAndAdb() error {
 	for _, q := range qs {
 		cmd := q.CommandLine
 		avd, port := emulatorTarget(cmd)
+		namedByCommand := avd != ""
 		qemu := hasPrefixFold(q.Name, "qemu-system")
+		var regs []runtimeRegistration
+		if qemu {
+			regs = c.registrations(q)
+			if avd == "" {
+				// The new engine's qemu names no instance on its command line (unlike the classic one it
+				// takes no -avd): its runtime file is the only evidence there is (ENGINE-DESIGN §7.5), so
+				// the instance is read from that. Classic instances keep the command-line-first reading.
+				if idx, ok := registrationInstance(regs); ok && c.instanceEngine(idx) != engine.Classic {
+					avd = root.AvdName(idx)
+				}
+			}
+		}
 		if c.opt.Instances != nil && !c.opt.includesName(avd) {
 			if cmd == "" {
 				if qemu && len(c.instances) > 0 {
@@ -1324,12 +1352,21 @@ func (c *collector) runningAndAdb() error {
 		}
 		if cmd == "" {
 			if qemu {
-				c.L("  qemu 命令行读不到（多半是模拟器以管理员身份运行），现场按 adb 设备列表推算")
-				c.cmdlineUnreadable = true
-				// Only a verified registration makes a permit; the device list must still confirm its endpoint.
-				if reg, idx, ok := c.noteRegistered(q); ok && c.owners[idx] == ownershipConfirmed && reg.console > 0 {
+				// Only a verified registration makes a permit. The new engine has nothing else to
+				// confirm its endpoint with, so its registration is enough; a classic qemu's endpoint
+				// still has to be confirmed by the device list.
+				reg, idx, ok := c.noteRegistered(q)
+				nextClaim := ok && c.instanceEngine(idx) == engine.Next &&
+					c.owners[idx] == ownershipConfirmed && reg.console > 0
+				if nextClaim {
+					c.L("  qemu 命令行读不到（多半是模拟器以管理员身份运行），归属按运行登记")
+				} else {
+					c.L("  qemu 命令行读不到（多半是模拟器以管理员身份运行），现场按 adb 设备列表推算")
+					c.cmdlineUnreadable = true
+				}
+				if ok && c.owners[idx] == ownershipConfirmed && reg.console > 0 {
 					c.notePermit(idx, livePermit{name: root.AvdName(idx), pid: q.PID, started: q.Started,
-						consolePort: reg.console, adbPort: reg.adb, inferred: true})
+						consolePort: reg.console, adbPort: reg.adb, inferred: !nextClaim})
 				}
 			} else {
 				c.L(fmt.Sprintf("  %s（pid %d）：命令行读不到，跳过", q.Name, q.PID))
@@ -1343,7 +1380,7 @@ func (c *collector) runningAndAdb() error {
 			c.L(fmt.Sprintf("  %s：不是本目录的实例，跳过", q.Name))
 			continue
 		}
-		if otherRootsInstance(c.plan, avd, port) {
+		if namedByCommand && otherRootsInstance(c.plan, avd, port) {
 			c.L(fmt.Sprintf("  端口 %d 不是本目录 %s 的（端口段 %d），是别的根目录的同名实例，跳过", port, avd, c.plan.Base))
 			continue
 		}
@@ -1354,7 +1391,6 @@ func (c *collector) runningAndAdb() error {
 			continue
 		}
 		idx, _ := instanceIndexOf(avd)
-		regs := c.registrations(q)
 		if len(regs) > 0 {
 			// Evidence A: a registration of this process decides. One naming another instance directory excludes
 			// the process (a registration that points here is A; one that points elsewhere wins over B).
@@ -2325,11 +2361,12 @@ var (
 var liveCommands = []struct {
 	tag, kind string
 	args      []string
+	needsRoot bool
 }{
-	{"getprop", "shell", []string{"getprop"}},
-	{"window-focus", "shell", []string{"dumpsys", "window"}},
-	{"logcat-crash", "logcat", []string{"-d", "-b", "crash"}},
-	{"dmesg", "shell", []string{"su 0 dmesg || dmesg"}},
+	{"getprop", "shell", []string{"getprop"}, false},
+	{"window-focus", "shell", []string{"dumpsys", "window"}, false},
+	{"logcat-crash", "logcat", []string{"-d", "-b", "crash"}, false},
+	{"dmesg", "shell", []string{"su 0 dmesg || dmesg"}, true},
 }
 
 func (c *collector) live() error {
@@ -2482,20 +2519,20 @@ func (c *collector) live() error {
 			c.L("  截图出错：" + errText(err))
 		}
 		for _, lc := range liveCommands {
-			if err := c.liveCommand(liveDir, t.name, serial, lc.tag, lc.kind, lc.args); err != nil {
+			if err := c.liveCommand(liveDir, t.name, serial, lc.tag, lc.kind, lc.args, lc.needsRoot); err != nil {
 				c.L(fmt.Sprintf("  %s 出错：%s", lc.tag, errText(err)))
 			}
 		}
 		if i, ok := diagnosticIndex(t.name); ok && c.diagnostics[i].Enabled {
 			for _, lc := range diagnosticLiveCommands {
-				if err := c.liveCommand(liveDir, t.name, serial, lc.tag, lc.kind, lc.args); err != nil {
+				if err := c.liveCommand(liveDir, t.name, serial, lc.tag, lc.kind, lc.args, false); err != nil {
 					c.L(fmt.Sprintf("  %s 出错：%s", lc.tag, errText(err)))
 				}
 			}
 		}
 		// not in the script: the per-app proxy's guest state and log, for the instances that have one set
 		if proxied[strings.ToLower(t.name)] {
-			if err := c.liveCommand(liveDir, t.name, serial, "app-proxy", "shell", appProxyCommand); err != nil {
+			if err := c.liveCommand(liveDir, t.name, serial, "app-proxy", "shell", appProxyCommand, false); err != nil {
 				c.L("  app-proxy 出错：" + errText(err))
 			}
 		}
@@ -2874,7 +2911,7 @@ func (c *collector) screenshot(name, png, serial string) error {
 // the host protocol gets the guest's bytes as they are.
 func adbTextMode(s string) string { return strings.ReplaceAll(s, "\n", "\r\n") }
 
-func (c *collector) liveCommand(liveDir, name, serial, tag, kind string, args []string) error {
+func (c *collector) liveCommand(liveDir, name, serial, tag, kind string, args []string, needsRoot bool) error {
 	res, err := c.liveAdb(name, serial, nativeTimeout, nil, kind, args...)
 	if err != nil {
 		return nil // the identity gate stopped the read and said so in the summary
@@ -2882,6 +2919,18 @@ func (c *collector) liveCommand(liveDir, name, serial, tag, kind string, args []
 	if res.TimedOut {
 		c.L(fmt.Sprintf("  %s：超时（20 秒），已放弃", tag))
 		return nil
+	}
+	if needsRoot && res.ExitCode != 0 {
+		// The command wants root and failed: when the guest has no usable su, that is
+		// not a failure of the report, just one line and nothing collected.
+		hasRoot, gateErr := c.guestHasRoot(name, serial)
+		if gateErr != nil {
+			return nil // the identity gate stopped the read and said so
+		}
+		if !hasRoot {
+			c.L(fmt.Sprintf("  这台实例没有 root，跳过 %s", tag))
+			return nil
+		}
 	}
 	res.Stderr = adbTextMode(res.Stderr)
 	text := adbTextMode(decodeText(res.Stdout))
@@ -2907,6 +2956,17 @@ func (c *collector) liveCommand(liveDir, name, serial, tag, kind string, args []
 	}
 	c.L(fmt.Sprintf("  %s：退出码 %d，%d 字符", tag, res.ExitCode, utf16Len(text)))
 	return nil
+}
+
+// guestHasRoot asks the guest whether su gives root: `su 0 id -u` printing 0. It is only run when a command that
+// wants root already failed, so a working root adds no request.
+func (c *collector) guestHasRoot(name, serial string) (bool, error) {
+	var out bytes.Buffer
+	res, err := c.liveAdb(name, serial, nativeTimeout, &out, "shell", "su 0 id -u")
+	if err != nil {
+		return false, err
+	}
+	return !res.TimedOut && res.ExitCode == 0 && strings.TrimSpace(out.String()) == "0", nil
 }
 
 // ---- 6. 打包 ----------------------------------------------------------------------------------------------------
