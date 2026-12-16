@@ -2931,7 +2931,13 @@ func (c *collector) liveCommand(liveDir, name, serial, tag, kind string, args []
 			return nil // the identity gate stopped the read and said so
 		}
 		if known && !hasRoot {
-			c.L(fmt.Sprintf("  这台实例没有 root，跳过 %s", tag))
+			if tag == "dmesg" {
+				// the engine's own log on the host keeps the guest kernel output (e2fsck at boot, init's
+				// unmounts), so the skipped dmesg is not the only kernel view in the package.
+				c.L("  这台实例没有 root，跳过 dmesg；内核输出在模拟器日志里")
+			} else {
+				c.L(fmt.Sprintf("  这台实例没有 root，跳过 %s", tag))
+			}
 			return nil
 		}
 	}

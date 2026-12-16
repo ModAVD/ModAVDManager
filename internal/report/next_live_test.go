@@ -171,7 +171,7 @@ func TestNextEngineNoRootSkipsRootCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := strings.Join(c.lines, "\n")
-	if !strings.Contains(out, "这台实例没有 root，跳过 dmesg") {
+	if !strings.Contains(out, "这台实例没有 root，跳过 dmesg") || !strings.Contains(out, "内核输出在模拟器日志里") {
 		t.Errorf("summary does not explain the skipped root command:\n%s", out)
 	}
 	if strings.Contains(out, "dmesg 出错") {

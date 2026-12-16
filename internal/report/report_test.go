@@ -482,3 +482,20 @@ func TestAdbLiveCommands(t *testing.T) {
 		t.Errorf("unknown device: %+v", r)
 	}
 }
+
+// The scoped note keeps the two parts of crash/ apart: the Android records are read from the selected
+// instances only, the emulator crash dumps may be of any instance; crash/ as a whole stays private.
+func TestScopedPrivacyNoteSeparatesAndroidRecordsAndCrashDumps(t *testing.T) {
+	for _, want := range []string{
+		"所选实例的安卓崩溃记录和系统报告只来自所选实例",
+		"模拟器崩溃转储可能来自别的实例",
+		"不要公开：crash 文件夹",
+	} {
+		if !strings.Contains(scopedPrivacyNote, want) {
+			t.Errorf("scoped note does not say %q:\n%s", want, scopedPrivacyNote)
+		}
+	}
+	if strings.Contains(scopedPrivacyNote, "安卓崩溃记录（crash 文件夹）由多台实例共用") {
+		t.Errorf("scoped note still says the Android records are shared:\n%s", scopedPrivacyNote)
+	}
+}

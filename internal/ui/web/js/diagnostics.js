@@ -484,6 +484,13 @@ export function createExportPanel() {
   attr(pickHead, 'aria-expanded', 'false');
   pickFold.addEventListener('toggle', () => attr(pickHead, 'aria-expanded', pickFold.open ? 'true' : 'false'));
   const pick = h('div', { class: 'group export-pick', hidden: true }, pickFold);
+  // The full system report is taken from running instances only, as --bugreport is on the command line: without
+  // one the box would do nothing, so it is grayed out and says why.
+  const bugBox = h('input', { type: 'checkbox', id: 'export-bugreport', 'aria-describedby': 'export-bugreport-h' });
+  const bugNote = h('p', { class: 'f-hint', id: 'export-bugreport-h', hidden: true });
+  const bugReport = h('div', { class: 'export-bugreport' },
+    h('label', { class: 'checkbox' }, bugBox, h('span', { text: t('附带完整系统报告（较大，含更多隐私，只放进 crash 文件夹）') })),
+    bugNote);
   let recent = null;
   let posting = false;
   const collectBtn = btn('btn btn-secondary', [icon('file'), t('导出日志')], async () => {
@@ -491,8 +498,10 @@ export function createExportPanel() {
     posting = true;
     render();
     const instances = [...rows].filter(([, row]) => row.check.checked).map(([id]) => id);
+    const body = { instances };
+    if (bugBox.checked) body.bug_report = true;
     try {
-      await startJob(api.post('/api/diag/collect', { instances }));
+      await startJob(api.post('/api/diag/collect', body));
     } catch (e) { toastError(e); }
     finally { posting = false; render(); }
   });
@@ -513,7 +522,7 @@ export function createExportPanel() {
   const privacy = h('p', { class: 'f-hint diag-privacy', text: PRIVACY_BEFORE });
 
   const scope = h('p', { class: 'f-hint', hidden: true });
-  const body = h('div', null, buttons, scope, pick, collectRunning, collectResult, privacy);
+  const body = h('div', null, buttons, scope, pick, bugReport, collectRunning, collectResult, privacy);
   const render = () => {
     const failed = !S.list && S.loadError;
     setText(scope, failed ? t('实例列表读取失败，只导出电脑和组件信息。') : '');
@@ -533,6 +542,11 @@ export function createExportPanel() {
     pick.hidden = !insts.length;
     setText(pickText, instanceSummary(ticked.map(label), insts.length));
     const cj = activeJob('collect-info');
+    const canBug = ticked.some(inst => inst.running);
+    bugBox.disabled = posting || !!cj || !canBug;
+    if (!canBug) bugBox.checked = false;
+    bugNote.hidden = canBug;
+    if (!canBug) setText(bugNote, t('没有在运行的实例，不能附带完整系统报告。'));
     collectBtn.disabled = posting || !!cj || (!S.list && !S.loadError) || !recent;
     collectRunning.hidden = !cj;
     if (cj) {

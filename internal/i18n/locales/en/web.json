@@ -292,6 +292,8 @@
   "导入游戏到{who}": "Import games to {who}",
   "导入游戏失败": "Game import failed",
   "导出日志": "Export logs",
+  "附带完整系统报告（较大，含更多隐私，只放进 crash 文件夹）": "Also attach the full system report (larger, contains more private data; only in the crash folder)",
+  "没有在运行的实例，不能附带完整系统报告。": "No instance is running, so the full system report cannot be attached.",
   "已从镜像压缩包取出五个文件，核对无误。": "Took the five files out of the image archive; they check out.",
   "已保存": "Saved",
   "已保存，下次开机生效": "Saved, takes effect at the next start",

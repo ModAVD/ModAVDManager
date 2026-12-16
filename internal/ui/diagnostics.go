@@ -93,6 +93,8 @@ type DiagCollectOptions struct {
 	OutDir    string         `json:"out_dir"`
 	StageDir  string         `json:"stage_dir"`
 	KeepStage bool           `json:"keep_stage"`
+	// BugReport also takes the full system report of every running instance, as collect-info --bugreport does.
+	BugReport bool `json:"bug_report,omitzero"`
 }
 
 type DiagSectionResult struct {

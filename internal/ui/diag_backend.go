@@ -109,6 +109,7 @@ func (b *realDiagBackend) ImportKernelSU(ctx context.Context, files []components
 func (b *realDiagBackend) Collect(ctx context.Context, opt DiagCollectOptions, progress func(DiagProgress)) (*DiagCollectResult, error) {
 	res, err := diagCollect(ctx, b.r, report.CollectOptions{
 		Instances: opt.Instances, OutDir: opt.OutDir, StageDir: opt.StageDir, KeepStage: opt.KeepStage, NoExplorer: true,
+		BugReport: opt.BugReport,
 		Progress: func(msg string) {
 			if progress != nil {
 				progress(DiagProgress{Stage: "collect", Message: msg})
