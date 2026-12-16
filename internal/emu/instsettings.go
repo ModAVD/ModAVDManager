@@ -19,6 +19,13 @@ func (m *Manager) bootSettings(inst *avd.Instance) instsettings.Settings {
 	} else if created {
 		m.Log.Infof("实例 %d 补上了设置文件模板 %s（里面的开关都是 auto）", i, instsettings.Path(inst.Dir))
 	}
+	// an older file gets the switches of this version's template it does not mention yet, as comments: it is
+	// never one warning that stops the start (ModAVD/ModAVD#572)
+	if added, err := instsettings.Complete(inst.Dir, inst.Engine); err != nil {
+		m.Log.Warnf("实例 %d 没能给设置文件 %s 补上新开关的说明，这次照旧开机: %v", i, instsettings.Path(inst.Dir), err)
+	} else if len(added) > 0 {
+		m.Log.Infof("实例 %d 的设置文件 %s 补上了 %d 个新开关的说明（都是 auto）: %s", i, instsettings.Path(inst.Dir), len(added), strings.Join(added, "、"))
+	}
 	s, warnings := instsettings.Load(inst.Dir, os.Getenv)
 	for _, w := range warnings {
 		m.Log.Warnf("实例 %d 的设置: %s", i, w)

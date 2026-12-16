@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/logx"
@@ -408,6 +409,66 @@ func TestStopOpsShutdownCommands(t *testing.T) {
 		}
 	}
 	if !slices.Equal(cmds, []string{guestHomeScript, guestHomeScript, downloadDiskReleaseCommand(), "sync", "svc power shutdown"}) {
+		t.Fatalf("shell commands %q", cmds)
+	}
+}
+
+// The new engine has a download disk too: HOME probes it, the release goes out before sync when there is one, and a
+// release the guest rejects does not keep sync and the shutdown from going out.
+func TestStopOpsShutdownCommandsNext(t *testing.T) {
+	r, log := portPlanRoot(t)
+	m := New(r, logx.Nop())
+	six := 6
+	if _, err := m.Create(context.Background(), CreateRequest{filesOnly: true, Index: &six}); err != nil {
+		t.Fatal(err)
+	}
+	markInstanceEngine(t, m, six, engine.Next)
+	gone := win.Process{PID: 0xFFFFFFFC} // an unused PID: qemu has exited
+	ops := m.stopOpsFor(context.Background(), six, gone)
+	if sent, failure := ops.home(homeTimeout); sent || failure != "" {
+		t.Fatalf("home screen in front: sent %v, %q", sent, failure)
+	}
+	ops.releaseDownloadDisk(downloadDiskReleaseTimeout) // no disk: no extra command
+	t.Setenv(fakeAdbHomeEnv, "dldisk\r\napp")
+	if sent, failure := ops.home(homeTimeout); !sent || failure != "" {
+		t.Fatalf("app in front: sent %v, %q", sent, failure)
+	}
+	ops.releaseDownloadDisk(downloadDiskReleaseTimeout)
+	// An old script or a busy disk may reject release. The original sync and shutdown must still work.
+	m.ADB.Exec = func(ctx context.Context, args []string, out, stderr io.Writer) int {
+		code := fakeAdbInProcess(ctx, args, out, stderr)
+		if slices.Contains(args, downloadDiskReleaseCommand()) {
+			return 2
+		}
+		return code
+	}
+	ops.releaseDownloadDisk(downloadDiskReleaseTimeout)
+	m.ADB.Exec = nil
+	if ok, out := ops.sync(shutdownSyncTimeout); !ok {
+		t.Fatalf("sync: %s", out)
+	}
+	if why := ops.graceful(5 * time.Second); why != "" {
+		t.Fatalf("graceful: %s", why)
+	}
+	b, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cmds []string
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var args []string
+		if err := json.Unmarshal([]byte(line), &args); err != nil {
+			t.Fatalf("fake adb log line %q: %v", line, err)
+		}
+		all := strings.Join(args, " ")
+		if !strings.Contains(all, "-s emulator-21060 ") || !strings.HasPrefix(all, fmt.Sprintf("-P %d ", r.AdbServerPort())) {
+			t.Errorf("adb %q: not instance 6 on the private server", args)
+		}
+		if i := slices.Index(args, "shell"); i >= 0 {
+			cmds = append(cmds, strings.Join(args[i+1:], " "))
+		}
+	}
+	if !slices.Equal(cmds, []string{guestHomeScript, guestHomeScript, downloadDiskReleaseCommand(), downloadDiskReleaseCommand(), "sync", "svc power shutdown"}) {
 		t.Fatalf("shell commands %q", cmds)
 	}
 }

@@ -946,6 +946,94 @@ func TestDownloadDiskOff(t *testing.T) {
 	}
 }
 
+// Turning the disk off hands its downloads back, but never over a newer download in the plain folder and never by
+// deleting a disk it could not read first.
+func TestDownloadDiskOffKeepsWhatItCannotSafelyMerge(t *testing.T) {
+	g := newDDGuest(t)
+	g.install()
+	g.launched()
+	g.run("once")
+	g.write(ddInner+"/upper/file_1/download/a.downloading", "on the disk")
+	// next boot: nothing mounted, and the game downloaded into the plain folder meanwhile (no root: no disk)
+	g.write("/proc/self/mountinfo", "22 1 253:0 / / ro,relatime - ext4 /dev/root ro\n")
+	g.write("/loops", "")
+	g.write(ddLower+"/file_2/download/b.downloading", "newer, plain")
+	out, err := g.runResult("off")
+	if err == nil {
+		t.Error("off that kept a disk exits 0")
+	}
+	if !g.exists(ddInner+"/upper/file_1/download/a.downloading") || g.exists(ddLower+"/file_1") ||
+		g.read(ddLower+"/file_2/download/b.downloading") != "newer, plain" {
+		t.Errorf("a plain download was overwritten or the disk dropped: %s", out)
+	}
+	if !strings.Contains(out, "a download is under way in the plain folder, keeping it and the disk") {
+		t.Errorf("output %q", out)
+	}
+
+	// the plain download is done: the disk's downloads go back and the disk goes
+	g.remove(ddLower + "/file_2")
+	if out, err = g.runResult("off"); err != nil {
+		t.Fatalf("off: %v: %s", err, out)
+	}
+	g.wantNoDisk("plain download finished")
+	if g.read(ddLower+"/file_1/download/a.downloading") != "on the disk" {
+		t.Error("the disk's download was not handed back")
+	}
+
+	// an image that cannot be read is kept, not taken for an empty one and deleted
+	g.remove(ddLower + "/file_1") // the game took what was handed back
+	g.run("once")
+	g.write(ddInner+"/upper/file_3/c.downloading", "third")
+	g.write("/proc/self/mountinfo", "22 1 253:0 / / ro,relatime - ext4 /dev/root ro\n")
+	g.write("/loops", "")
+	g.write("/mount.fail", "ext4")
+	out, err = g.runResult("off")
+	if err == nil {
+		t.Error("off with an unreadable disk exits 0")
+	}
+	if !g.exists(ddInner + "/upper/file_3/c.downloading") {
+		t.Errorf("the unreadable disk was deleted: %s", out)
+	}
+	if !strings.Contains(out, "cannot read its disk") {
+		t.Errorf("output %q", out)
+	}
+	g.remove("/mount.fail")
+	g.run("off")
+	g.wantNoDisk("after the image could be read")
+	if g.read(ddLower+"/file_3/c.downloading") != "third" {
+		t.Error("the download in the unreadable image was not copied back")
+	}
+
+	// a disk whose contents cannot be listed is kept too: an I/O error must not read as an empty disk
+	g.remove(ddLower + "/file_3") // the game took what was handed back
+	g.run("once")
+	g.write(ddInner+"/upper/file_4/d.downloading", "fourth")
+	g.write("/proc/self/mountinfo", "22 1 253:0 / / ro,relatime - ext4 /dev/root ro\n")
+	g.write("/loops", "")
+	binFind := filepath.Join(filepath.Dir(g.root), "bin", "find")
+	if err := os.WriteFile(binFind, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, err = g.runResult("off")
+	if rmErr := os.Remove(binFind); rmErr != nil {
+		t.Fatal(rmErr)
+	}
+	if err == nil {
+		t.Error("off with a disk it cannot list exits 0")
+	}
+	if !g.exists(ddInner + "/upper/file_4/d.downloading") {
+		t.Errorf("the disk it could not list was deleted: %s", out)
+	}
+	if !strings.Contains(out, "cannot list its disk") {
+		t.Errorf("output %q", out)
+	}
+	g.run("off")
+	g.wantNoDisk("after the disk could be listed")
+	if g.read(ddLower+"/file_4/d.downloading") != "fourth" {
+		t.Error("the download in the unlisted image was not copied back")
+	}
+}
+
 // A manager release must let /data go without turning an ordinary shutdown into off.
 func TestDownloadDiskRelease(t *testing.T) {
 	g := newDDGuest(t)

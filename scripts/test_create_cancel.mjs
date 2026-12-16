@@ -18,7 +18,7 @@ async function harness() {
       return { id: 'j2', kind: 'stop', state: 'running', index: 3 };
     } } },
     'dom.js': Object.fromEntries(['h', 'icon', 'btn', 'ibtn', 'keyed', 'setText', 'attr'].map(k => [k, noop])),
-    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'fmtBytes', 'diskCompactText', 'gameImportText', 'playStoreText', 'ksuText', 'gles32Text'].map(k => [k, noop])),
+    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'fmtBytes', 'diskCompactText', 'gameImportText', 'playStoreText', 'ksuText', 'gles32Text', 'softwareSetting'].map(k => [k, noop])),
     'ui.js': { toast: notice => notices.push(notice), toastError: e => { throw e; }, copyText: noop, openMenu: noop },
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
@@ -800,6 +800,8 @@ test('software rendering and a nearly full disk are lines on the name hover text
   const name = inst => h.makeCard(inst).title.title;
   assert.equal(name({ ...h.inst }), '');
   assert.equal(name({ ...h.inst, software_renderer: true }), '软件渲染：显卡驱动不可用，游戏会卡');
+  // a record made with another render setting says nothing about the driver (ModAVD/ModAVD#612)
+  assert.equal(name({ ...h.inst, software_renderer: true, renderer_stale: true }), '');
   assert.equal(name({ ...h.inst, data_space: lowDisk }), '数据盘只剩 1.8 GB（共 47.0 GB），改成自动扩盘：modavd set 3 --data-gb auto');
   // a data_space without a message (the disk is fine) adds nothing; one without advice is the message alone
   assert.equal(name({ ...h.inst, data_space: { state: '', message: '', advice: '' } }), '');

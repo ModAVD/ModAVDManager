@@ -88,13 +88,15 @@ func (m *Manager) firstBootInit(ctx context.Context, i int) {
 
 	launcher := m.installLauncher(ctx, i)
 
-	renderer, software := m.rendererState(ctx, i)
+	// The classic engine never reads config.ini's hw.gpu.mode (only the new one does), so the detection is recorded
+	// without a render setting: "" keeps the record as it was.
+	renderer, software, _ := m.rendererState(ctx, i, "")
 	if ctx.Err() != nil {
 		// the commands above were cut short: do not record a half run, the next boot does it again
 		return
 	}
 
-	if err := m.writeInitMeta(i, len(failures) == 0, launcher, renderer, software, failures); err != nil {
+	if err := m.writeInitMeta(i, len(failures) == 0, launcher, renderer, software, "", failures); err != nil {
 		m.Log.Warnf("ModAVD 实例 %d 初始化结果没写进 mas-avd.json，下次开机重做: %v", i, err)
 	}
 	if len(failures) > 0 {
@@ -104,19 +106,40 @@ func (m *Manager) firstBootInit(ctx context.Context, i int) {
 	}
 }
 
-// rendererState reads the guest's GLES renderer and says whether it is software. Without a usable GPU driver the
-// guest falls back to SwiftShader: the picture is right, but the title screen alone takes 6.6 cores. Record it and
-// say so instead of putting up with it silently.
-func (m *Manager) rendererState(ctx context.Context, i int) (renderer string, software bool) {
+// rendererState reads the guest's GLES renderer and says whether it is a software implementation, and whether the
+// read gave a renderer at all. Without a usable GPU driver the guest falls back to software (SwiftShader on the
+// classic engine, lavapipe on the new one): the picture is right, but the title screen alone takes 6.6 cores. Record
+// it and say so instead of putting up with it silently. mode is the render setting this boot runs with (config.ini
+// hw.gpu.mode, "" where none is recorded): a boot that chose software itself is not told to update its driver.
+func (m *Manager) rendererState(ctx context.Context, i int, mode string) (renderer string, software, ok bool) {
 	res := m.shell(ctx, i, "dumpsys SurfaceFlinger | grep GLES", 0)
 	if res.Code == 0 {
 		renderer = glesRenderer(res.Out)
 	}
-	software = strings.Contains(strings.ToLower(renderer), "swiftshader")
+	software = isSoftwareRenderer(renderer)
+	ok = res.Code == 0 && renderer != ""
 	if software {
-		m.Log.Warnf("ModAVD 实例 %d 正在用软件渲染（%s）：没有可用的显卡驱动，游戏会占满 CPU，请更新显卡驱动", i, renderer)
+		if softwareSetting(mode) {
+			m.Log.Warnf("ModAVD 实例 %d 正在用软件渲染（%s）：渲染设置就是 software，游戏会占满 CPU", i, renderer)
+		} else {
+			m.Log.Warnf("ModAVD 实例 %d 正在用软件渲染（%s）：没有可用的显卡驱动，游戏会占满 CPU，请更新显卡驱动", i, renderer)
+		}
 	}
-	return renderer, software
+	return renderer, software, ok
+}
+
+// isSoftwareRenderer: the GLES renderer string names a software implementation: SwiftShader (the classic engine's
+// fallback) or lavapipe / llvmpipe (the new engine's software Vulkan device, libvulkan_lvp.dll; the same
+// "device type 4 = CPU" judgement vkprobe.go makes of a probe). Any other string is a hardware driver's own.
+func isSoftwareRenderer(renderer string) bool {
+	s := strings.ToLower(renderer)
+	return strings.Contains(s, "swiftshader") || strings.Contains(s, "llvmpipe") || strings.Contains(s, "lavapipe")
+}
+
+// softwareSetting: the render setting is software (config.ini hw.gpu.mode; ModAVD/ModAVD#442 opened it for the new
+// engine, which renders with lavapipe then).
+func softwareSetting(mode string) bool {
+	return strings.EqualFold(strings.TrimSpace(mode), "software")
 }
 
 // glesRenderer picks the "GLES: vendor, renderer, version" line (the first line of the output is the
@@ -131,8 +154,12 @@ func glesRenderer(out string) string {
 }
 
 // writeInitMeta merges the first-boot result into instances.<i> like AUTO-MAS update_instance_meta: existing keys
-// keep their place, new ones are appended in its keyword order.
-func (m *Manager) writeInitMeta(i int, ok bool, launcher, renderer string, software bool, failures []string) error {
+// keep their place, new ones are appended in its keyword order. gpuMode is the render setting (config.ini
+// hw.gpu.mode) the renderer detection was made with, recorded next to it so a later boot can tell whether it has to
+// read the renderer again (ModAVD/ModAVD#612); "" records no such key (the classic engine has no render setting).
+// A renderer read that gave nothing (renderer "") records nothing about the renderer: an empty reading is not a
+// detection, and overwriting a good record with it would make the next boot skip its retry.
+func (m *Manager) writeInitMeta(i int, ok bool, launcher, renderer string, software bool, gpuMode string, failures []string) error {
 	return m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
 		errsList := make([]*jsonord.Value, len(failures))
 		for k, f := range failures {
@@ -141,8 +168,13 @@ func (m *Manager) writeInitMeta(i int, ok bool, launcher, renderer string, softw
 		meta.Set("initialized", jsonord.NewBool(ok))
 		meta.Set("initializedAt", jsonord.NewString(root.NowISO()))
 		meta.Set("launcher", jsonord.NewString(launcher))
-		meta.Set("renderer", jsonord.NewString(renderer))
-		meta.Set("softwareRenderer", jsonord.NewBool(software))
+		if renderer != "" {
+			meta.Set("renderer", jsonord.NewString(renderer))
+			meta.Set("softwareRenderer", jsonord.NewBool(software))
+			if gpuMode != "" {
+				meta.Set("gpuMode", jsonord.NewString(gpuMode))
+			}
+		}
 		meta.Set("initErrors", jsonord.NewArray(errsList...))
 		if launcher == lightLauncherPackage {
 			meta.Set("launcherVersionCode", jsonord.NewInt(root.LauncherVersionCode))

@@ -44,18 +44,33 @@ func TestBootSettings(t *testing.T) {
 	if s.DownloadDisk || s.WHPXKernelIRQChip != instsettings.IRQChipOff || !s.ResourceWatch || !s.SyncIO {
 		t.Fatalf("got %+v", s)
 	}
-	if b, _ := os.ReadFile(instsettings.Path(dir)); string(b) != text {
-		t.Fatalf("file replaced: %q", b)
+	// the switches it did not mention are added as comments: what the file set is unchanged, and the next boot has
+	// nothing to add (ModAVD/ModAVD#572)
+	b, _ := os.ReadFile(instsettings.Path(dir))
+	if !strings.HasPrefix(string(b), text) {
+		t.Fatalf("the old content changed: %q", b)
+	}
+	if !strings.Contains(string(b), "\n[host]\n") || !strings.Contains(string(b), "\n# data_prefetch = \"auto\"\n") {
+		t.Fatalf("missing switches not added: %q", b)
 	}
 	logged := strings.Join(c2.lines, "\n")
 	// resource_watch = true is what auto is now, but written out it is pinned: listed; sync_io = "auto" is not
 	if !strings.Contains(logged, "实例 4 这次开机固定了的设置（其余都是 auto）: emulator.whpx_kernel_irqchip = 固定为 \"off\"（modavd.toml 第 2 行）；"+
 		"guest.download_disk = 固定为 false（modavd.toml 第 5 行）；guest.resource_watch = 固定为 true（modavd.toml 第 6 行）") ||
-		strings.Contains(logged, "补上了") || strings.Contains(logged, "sync_io") {
+		strings.Contains(logged, "补上了设置文件模板") || strings.Contains(logged, "sync_io") {
+		t.Errorf("log:\n%s", logged)
+	}
+	if !strings.Contains(logged, "补上了 9 个新开关的说明") || strings.Contains(logged, "没能给设置文件") {
 		t.Errorf("log:\n%s", logged)
 	}
 	if strings.Contains(logged, "实例 4 的设置: ") {
 		t.Errorf("unexpected warnings:\n%s", logged)
+	}
+	c3 := &allLines{}
+	m.Log = logx.New(c3.sink)
+	m.bootSettings(inst)
+	if b2, _ := os.ReadFile(instsettings.Path(dir)); string(b2) != string(b) || strings.Contains(strings.Join(c3.lines, "\n"), "补上了") {
+		t.Errorf("second boot added again: %q %q", b2, c3.lines)
 	}
 }
 

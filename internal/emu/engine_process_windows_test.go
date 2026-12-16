@@ -171,7 +171,7 @@ func TestStartNextAdoptsHeadless(t *testing.T) {
 // Exercise Stop with the new engine's runtime ports, a fake adb and a console
 // that replies KO even when its kill succeeds. Only the process exit counts.
 func TestStopNext(t *testing.T) {
-	normal := []string{"get-state", guestHomeCommand, "sync", guestShutdownCommand, guestShutdownProbe}
+	normal := []string{"get-state", guestHomeScript, "sync", guestShutdownCommand, guestShutdownProbe}
 	for _, tc := range []struct {
 		name, method   string
 		commands       []string
@@ -259,7 +259,7 @@ func TestStopNext(t *testing.T) {
 				cmd := args[len(args)-1]
 				commands = append(commands, cmd)
 				switch cmd {
-				case guestHomeCommand:
+				case guestHomeScript:
 					homeAt = time.Now()
 				case "sync":
 					if time.Since(homeAt) < homeWait {
