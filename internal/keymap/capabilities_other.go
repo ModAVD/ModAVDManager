@@ -3,9 +3,15 @@
 package keymap
 
 import (
+	"modavd/internal/engine"
 	"modavd/internal/host"
 	"modavd/internal/root"
 )
 
-func keymapProcess(*root.Root, int) (host.Process, string) { return host.Process{}, "unknown" }
-func liveWindowSupportsProtocol(host.Process) bool         { return false }
+func systemKeymapSnapshot(*root.Root, int) keymapSnapshot { return keymapSnapshot{listErr: true} }
+
+func findKeymapTarget(*root.Root, int, engine.Kind, keymapSnapshot) (host.Process, string) {
+	return host.Process{}, "unknown"
+}
+
+func liveWindowSupportsProtocol(host.Process) bool { return false }

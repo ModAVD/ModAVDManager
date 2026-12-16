@@ -72,6 +72,26 @@ func TestNextRuntimeClaim(t *testing.T) {
 	}
 }
 
+// TestNextQemuOwnership: a runtime file naming this instance is ours, one
+// naming another absolute directory is confirmed other, and a missing file is
+// neither.
+func TestNextQemuOwnership(t *testing.T) {
+	r := &root.Root{Dir: t.TempDir()}
+	now := time.Now()
+	p := processAt(4242, now.Add(-time.Minute))
+	if ours, other := QemuNextOwnership(r, p, 6); ours || other {
+		t.Fatalf("without a runtime file: ours=%v other=%v", ours, other)
+	}
+	writeRuntimeFile(t, NextDiscoveryDir(r), p.PID,
+		fmt.Sprintf(nextRuntimeIni, 31181, 31180, instanceDir(r, 6), 31182), now)
+	if ours, other := QemuNextOwnership(r, p, 6); !ours || other {
+		t.Fatalf("own runtime file: ours=%v other=%v", ours, other)
+	}
+	if ours, other := QemuNextOwnership(r, p, 7); ours || !other {
+		t.Fatalf("another instance's runtime file: ours=%v other=%v", ours, other)
+	}
+}
+
 // TestNextRuntimeNeedsThisPID: a runtime file of another PID is no evidence.
 func TestNextRuntimeNeedsThisPID(t *testing.T) {
 	r := &root.Root{Dir: t.TempDir()}

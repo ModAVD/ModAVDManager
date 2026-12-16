@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/root"
@@ -21,10 +22,18 @@ const (
 	capabilityLimit = 16 << 10
 	guestKeyV1      = "guestKey.v1"
 	guestKeyEscape  = "ESCAPE"
+	// nextWindowKeymapUnsupported: why a new-engine instance has no keymap
+	// capabilities. Its window is the manager's window program, which does not
+	// support key mapping yet (E20).
+	nextWindowKeymapUnsupported = "新引擎的窗口程序还不支持按键映射"
 )
 
 type Capabilities struct {
-	Source    string   `json:"source"`
+	Source string `json:"source"`
+	// Reason: why Source cannot offer anything, for a target that cannot report
+	// its capabilities yet (the new engine's window program). Omitted when there
+	// is nothing to explain, so the classic output does not change.
+	Reason    string   `json:"reason,omitempty"`
 	Protocol  int      `json:"protocol"`
 	Execute   []string `json:"execute"`
 	Edit      []string `json:"edit"`
@@ -60,6 +69,18 @@ func (c capabilityRecord) result(source string) Capabilities {
 	return result
 }
 
+// keymapSnapshot is one look at the process table plus the identity queries a
+// keymap target finder needs. Tests replace it to run the same path as
+// CapabilitiesFor with a fixed table.
+type keymapSnapshot struct {
+	processes   []host.Process
+	listErr     bool
+	command     func(host.Process) ([]string, error)
+	image       func(host.Process) (string, error)
+	nextQemu    func(host.Process) (ours, other bool)
+	classicQemu func(host.Process) (ours, other bool)
+}
+
 func CapabilitiesFor(r *root.Root, index int) (Capabilities, error) {
 	if _, err := avd.Get(r, index); err != nil {
 		return Capabilities{}, err
@@ -67,11 +88,41 @@ func CapabilitiesFor(r *root.Root, index int) (Capabilities, error) {
 	if !root.CurrentPlatform().Windows() {
 		return capabilityRecord{}.result("unknown"), nil
 	}
-	process, source := keymapProcess(r, index)
-	return capabilitiesForProcess(r, index, process, source), nil
+	_, c := capabilitiesForSnapshot(r, index, systemKeymapSnapshot(r, index))
+	return c, nil
 }
 
-func capabilitiesForProcess(r *root.Root, index int, p host.Process, source string) Capabilities {
+// capabilitiesForSnapshot runs the whole decision for one instance: read its
+// engine once, let that engine choose the finder, get the target process and
+// build its capabilities. It also returns the process so tests can check which
+// one the finder picked.
+func capabilitiesForSnapshot(r *root.Root, index int, s keymapSnapshot) (host.Process, Capabilities) {
+	kind, ok := engine.Of(r.InstanceMeta(index))
+	if !ok {
+		// Unknown engine: report nothing rather than read the classic qemu
+		// capability report, which would describe a different engine.
+		return host.Process{}, capabilityRecord{}.result("unknown")
+	}
+	if s.listErr {
+		return host.Process{}, capabilitiesForProcess(r, index, kind, host.Process{}, "unknown")
+	}
+	process, source := findKeymapTarget(r, index, kind, s)
+	return process, capabilitiesForProcess(r, index, kind, process, source)
+}
+
+func capabilitiesForProcess(r *root.Root, index int, kind engine.Kind, p host.Process, source string) Capabilities {
+	// The new engine's window is the manager's window program, and that program
+	// does not write a capability report yet (E20). Nothing is known about its
+	// key mapping, so no qemu or launcher capabilities are read for it either:
+	// qemu is always headless there.
+	if kind == engine.Next {
+		if source == "live" {
+			source = "unknown"
+		}
+		c := capabilityRecord{}.result(source)
+		c.Reason = nextWindowKeymapUnsupported
+		return c
+	}
 	switch source {
 	case "offline":
 		target, err := r.PreviewLaunchRuntime()
