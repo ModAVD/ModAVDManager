@@ -317,10 +317,18 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	// here, before any of this request is written (it may carry others too).
 	// The engine comes from a strict read: the list shows unreadable metadata
 	// as classic, and this request writes.
-	if req.AppKeepalive != nil || req.Diagnostics != nil {
+	diskChange := req.DataPartitionGB != nil || req.DataDiskAuto
+	if req.AppKeepalive != nil || req.Diagnostics != nil || diskChange {
 		spec, err := strictEngineAt(m, i, "没有修改")
 		if err != nil {
 			return nil, err
+		}
+		if diskChange && spec.Kind == engine.Next {
+			settings, _ := instsettings.Load(in.Dir, os.Getenv)
+			if settings.NextKernelSU == "off" {
+				return nil, errs.New(errs.Unsupported, "新引擎关闭了 KernelSU，不能扩展数据盘的文件系统").
+					WithAdvice("先把实例目录中 modavd.toml 的 guest.next_kernelsu 改为 on，再设置数据盘大小")
+			}
 		}
 		if req.AppKeepalive != nil {
 			if err := requireEngineFeature(spec, spec.Features.AppKeepalive, "应用保活"); err != nil {

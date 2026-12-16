@@ -119,6 +119,12 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			return r, err
 		}
 		if rooted && !r.nextRestart {
+			if inst.NextPlay() {
+				m.checkDataSpace(ctx, i)
+				if err := ctxErr(ctx); err != nil {
+					return r, err
+				}
+			}
 			m.setupLaunchPrefetch(ctx, inst, settings, prefetchPackage)
 			if !m.autoTrimSkipped(i, r.FirstBoot) {
 				m.autoTrim(ctx, i, mode)

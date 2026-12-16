@@ -610,9 +610,12 @@ func (m *Manager) targetDataFree(ctx context.Context, in *avd.Instance, dev *imp
 	if dev != nil {
 		out, e := dev.shell(ctx, "df -Pk /data")
 		if e == nil {
-			if kb, e := dfAvailableKB(out); e == nil {
+			if kb, e := dfAvailableKB(out); e == nil && kb <= (1<<62)/1024 {
 				return kb * 1024, "客体现在", nil
 			}
+		}
+		if in.NextPlay() {
+			return 0, "", errs.Newf(errs.PrecheckFailed, "读不到%s的剩余空间", "目标实例的数据盘")
 		}
 	}
 	configured := avd.AutoDataPartitionGB

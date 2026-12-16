@@ -9,7 +9,7 @@
 1. 引擎类型是**实例属性**，记在 `mas-avd.json` 的 `instances.<i>.engine`；没有这个键就是经典引擎。
 2. `root.Platform` 收缩成**宿主属性**（adb 名、包后缀、镜像 OS/架构、Windows/macOS 判定）。可执行文件名、qemu 名、镜像目录、目标 API、客体 ABI 这些「其实是引擎的」字段挪到新的 `engine.Spec`。
 3. 经典引擎的启动参数、`config.ini`、`mas_<i>.ini`、`mas-avd.json` 写入保持逐字节不变。做法是**分派器调用原来的函数**，不重写经典分支；再用金样测试锁住。
-4. 新引擎在 Windows 上直接开放，使用 Google Play 正式版镜像和随包的 KernelSU，支持复制、数据盘信息、整理、回收、下载盘和预读。扩盘和执行桥仍不可用。0.51 预览版的 Google APIs 实例不能开机。
+4. 新引擎在 Windows 上直接开放，使用 Google Play 正式版镜像和随包的 KernelSU，支持复制、数据盘信息、整理、回收、下载盘、预读和扩盘。执行桥仍不可用。0.51 预览版的 Google APIs 实例不能开机。
 5. 两套引擎都在整包里，新引擎放在 `sdk\emulator\engine-next\`（已定；组包时上机核一次能不能从那里起，不行就改兄弟目录）。
 6. 截图**已定**：在新引擎里实现和经典同名、同格式的共享内存（ModAVD/ModAVD#576 的 A8），随包的截图库不改。所以新引擎的 `Screenshot` 也是 `shm`，管理器这边读共享内存的调用点不用按引擎分。A8 做完之前，新类型的截图就是暂时不可用，不另做 adb 的退路。
 
@@ -280,7 +280,7 @@ func opsFor(k engine.Kind) engineOps
 | `internal/avd/avd.go:575-597` | `ValidateOptions` | 一套选项 | 按引擎；数据盘策略也按引擎 | B2 |
 | `internal/avd/avd.go:715-856` | `Create` | `CurrentPlatform()` 的 target/镜像；元数据不写 engine | `CreateOptions.Engine`；按引擎写 target/镜像/`trampoline.force_version`（只新建时，§7.14）/`hw.ramSize`；非经典才写 `engine` 键；新引擎只写数据盘大小，盘由引擎第一次开机建（§7.4） | B2 |
 | `internal/avd/avd.go:866-930` | `RegisterCopy` | target 空时用 `CurrentPlatform().TargetAPI` | target 空时用实例引擎的 spec；保留复制来的 `engine` 键 | B2 |
-| `internal/avd/avd.go:984-1170` | `Update` | 内存一套选项；`data-gb` 不分引擎 | 内存按引擎；新引擎的 `data-gb`/磁盘模式明确拒绝 | B2/B10 |
+| `internal/avd/avd.go:984-1170` | `Update` | 内存一套选项；`data-gb` 不分引擎 | 内存按引擎；新引擎按能力和镜像检查 `data-gb`/磁盘模式 | B2/E12 |
 | `internal/avd/avd.go:1238-1278` | `Delete` | 删实例目录 | 同时按 `Spec.DataDisk` 清理（若新引擎有目录外的盘） | B2/B10 |
 
 ### 3.3 `internal/emu/`：启动和开机
@@ -348,7 +348,7 @@ func opsFor(k engine.Kind) engineOps
 | 截图共享内存（`shot`） | 不做（等上机验证） | 新引擎的共享内存（A8，§7.6）还没做。 |
 | 数据盘预读与启动预读（`startDataPrefetch`、`setupLaunchPrefetch`） | 做 | E11 支持宿主预读覆盖层和开机后在客体回放。 |
 | 自动回收（`autoTrim`） | 按期触发 | 接管已运行实例、首次设置、新建过程中的各次开机、关闭 KernelSU 或等待模块重启时都跳过。Android 17 的回收效果待上机核对。 |
-| 数据盘扩容（`checkDataSpace`） | 不做 | 新引擎仍不支持。 |
+| 数据盘扩容（`checkDataSpace`） | 按能力 | Play 镜像取得 root 且无需重启后按实际挂载设备在线扩展 ext4，记录可用空间。 |
 | 下载盘（`setupDownloadDisk`） | 做 | E10：客体脚本在 API 37 镜像上不用改，loop 盘、overlayfs、`su 0` 都能用（12-16 上机）。 |
 | 客体回写、气球、cpuinfo、持久设置、未知应用安装、网络（`setupGuestWriteback`、`setupBalloon`、`cpuinfo`、`setupPersistentSettings`、`allowInstallSourcesScript`、`setupNetwork`） | 不做（等上机验证） | 经典调优，没在新引擎上验证。 |
 | `/sdcard` 等待（`waitSDCard`） | 不做 | 初始化只需要 sync 和关机，不往 /sdcard 写东西。 |
@@ -391,8 +391,8 @@ func opsFor(k engine.Kind) engineOps
 | `internal/emu/disk.go` | `DiskTrim` | 客体回收 | 按引擎检查 discard，再请求空闲维护 | E9 |
 | `internal/emu/disk.go:281-362` | `DiskInfo` | 读 overlay + qemu-img | 先查能力再打开文件 | B10 |
 | `internal/emu/disk.go` | `DiskCompact` | qemu-img 重写 | 按引擎选盘，新引擎再核对临时盘的后备链 | E8 |
-| `internal/emu/datagrow.go:3-11` | `growData` | 按经典 ext4 数据盘 | 新引擎不支持，明确提示 | B10 |
-| `internal/emu/autogrow.go:57-58` | `dataDiskFiles` | 经典盘名 | 进 spec；新引擎关掉自动扩盘 | B10 |
+| `internal/emu/datagrow.go:3-11` | `growData` | 按经典 ext4 数据盘 | 新引擎先核对可写的 ext4 挂载 | E12 |
+| `internal/emu/autogrow.go:57-58` | `dataDiskFiles` | 经典盘名 | 进 spec；按能力自动扩盘 | E12 |
 | `internal/emu/autogrow.go:117-171` | `applyAutoDisk` / `checkDataSpace` | 每次开机都做 | 按能力 | B10 |
 | `internal/emu/autotrim.go:84` | Windows 判断 | 宿主判断 | 换成引擎能力判断 | B10 |
 | `internal/emu/autotrim.go` | discard 探测 | 经典 `vdc` | 新引擎查 `/data` 挂载设备 | E9 |
@@ -401,7 +401,7 @@ func opsFor(k engine.Kind) engineOps
 | `internal/emu/clone.go:77-82` | `cloneSkipFiles` / `cloneMetaDrop` | 经典文件；可能丢键 | 保留 `engine` 键；按引擎跳过文件 | B2 |
 | `internal/emu/clone.go` | `cloneBacking` | qemu-img 处理 | 只在同类型之间复制，保留新引擎密钥盘的后备链 | B2 |
 | `internal/emu/crud.go:28-170` | `Create` | 经典选项 | 引擎请求；新引擎先补镜像；非法选项早拒 | B2 |
-| `internal/emu/crud.go:286-398` | `Update` | 内存/数据盘 | 引擎不可改；新引擎数据盘操作拒绝 | B2/B10 |
+| `internal/emu/crud.go:286-398` | `Update` | 内存/数据盘 | 引擎不可改；关闭 KernelSU 时拒绝新引擎数据盘扩容 | B2/E12 |
 | `internal/emu/crud.go:399` | `Delete` | 删目录 | 按引擎清理 | B2 |
 | `internal/emu/createinit.go:334-460` | `setupNew` | 一次经典无头开机做初始化 | 按引擎；新引擎不装执行桥等 | B2 |
 | `internal/emu/createinit.go:399` | 执行桥判断 | 宿主 Windows | 再加引擎能力 | B2 |
@@ -492,7 +492,7 @@ func opsFor(k engine.Kind) engineOps
 | `internal/mcp/tools.go:85` | `memoryProp` | 一套选项 | 两套的并集，按引擎校验 | B2 |
 | `internal/mcp/tools.go:170-246` | `create_instance` | 没有引擎参数 | 加 `engine` | B2 |
 | `internal/ui/handlers.go:60-90` | `handleCreate` | 请求里没有引擎 | 加 `engine`，未知值拒绝 | B2 |
-| `internal/ui/handlers.go:200-230` | `handleUpdate` | 可以改内存/数据盘 | 引擎不可改；新引擎数据盘操作拒绝 | B2/B10 |
+| `internal/ui/handlers.go:200-230` | `handleUpdate` | 可以改内存/数据盘 | 引擎不可改；按能力修改数据盘 | B2/E12 |
 | `internal/ui/handlers.go:336-...` | `handleStart` | 带窗口就是引擎窗口 | 新引擎带窗口 = 起窗口程序 | B6 |
 | `internal/ui/handlers.go:453` | `handleOpen` | 宿主判断 | 不动（宿主的） | — |
 | `internal/ui/device.go:72-230` | 截图接口 | 共享内存优先 | 都是共享内存，不分引擎（§7.6） | B5 |
@@ -541,7 +541,7 @@ func opsFor(k engine.Kind) engineOps
 - 内存选项按引擎；新引擎只在配置里写数据盘大小，盘由引擎第一次开机自己建，管理器建完核对（§7.4）。
 - 仅在同类型之间复制，保留实例的 `engine` 键和新引擎密钥盘的后备链。
 - 新类型建完文件后，实例是「新建还没做完（等初始化）」，不是普通的已关机实例：复用经典新建被打断时的状态和 `create --resume`；`--resume` 对新类型报「这个版本还不能初始化新引擎的实例」，B5 接上开机后再按经典在新建流程里初始化（§7.17）。
-- 新类型没有数据盘容量时，元数据默认记固定容量，不记 `auto`（新引擎不支持自动扩盘）；经典逻辑不动。
+- 新引擎未指定容量时默认 `auto`；已有的 `manual` 实例不擅自改模式。经典逻辑不动。
 - 任何会让新类型实例开机的入口在 B4、B5 完成之前都拒绝，报「这个版本还不能开新引擎的实例」，且在动文件、覆盖层、状态之前拒绝。
 - CLI/MCP/UI 的 create 参数透传（UI 显示在 B9）。
 - 完成标准：经典实例新建出来的 `config.ini`、`mas_<i>.ini`、`mas-avd.json` 与改动前逐字节相同（金样）；新引擎实例带正确的键和镜像路径。
@@ -599,7 +599,7 @@ func opsFor(k engine.Kind) engineOps
 ### B10 磁盘工具按类型
 
 - 各入口在打开盘文件或发起客体命令前检查能力。新引擎开放信息、整理、回收和预读。
-- 新引擎拒绝 `set --data-gb` 和磁盘模式更新，跳过自动扩盘；下载盘在 E10 开放。
+- 新引擎支持 `set --data-gb` 和自动扩盘（E12，见 §7.10）；下载盘在 E10 开放。
 - 用假 qemu-img 验证盘名和核对顺序，保留不支持的操作不会改盘的测试。
 
 ### B11 客体补丁按镜像选
@@ -748,7 +748,11 @@ func opsFor(k engine.Kind) engineOps
 
 ### 7.10 磁盘工具的范围
 
-新引擎支持 `Info`、`Compact`、`Trim`、`DownloadDisk` 和 `Prefetch`。扩盘和磁盘模式更新仍关闭。
+新引擎支持 `Info`、`Compact`、`Trim`、`DownloadDisk`、`Prefetch` 和 `Grow`。
+
+**E12** 首次建盘仍由引擎负责。已有盘的 `disk.dataPartition.size` 只表示目标；新引擎不会按它放大已有的 qcow2。冷启动持有启动锁时，管理器先应用自动容量，再比较 qcow2 头和目标。需要扩大时，沿用关机整理的检查、空间预算和同目录副本，只对副本运行 `qemu-img resize`。核对容量、相对后备链、`check` 和 `compare`（原有数据相同，新增区域为零），刷盘后原子替换。原始稀疏盘和密钥盘不改，后续整理保留扩大的逻辑容量，复制不带临时副本。
+
+API 37 Play 镜像的 `fstab.ranchu` 指定 ext4 和元数据加密。开机后用 `su 0` 查实际挂载到 `/data` 的可写 ext4 设备，不对裸盘操作。用 `blockdev` 和 `tune2fs` 比大小，必要时再次核对挂载后运行 `resize2fs`，重读大小和可用空间。不开 KernelSU 时不改盘；导入游戏在冷启动后重新检查实际可用空间。
 
 **E1** 按 `Spec.DataDisk` 读取 `userdata.img.qcow2` 的逻辑大小、宿主占用和稀疏属性，单独报告稀疏的 `userdata.img`。命令行的 `DiskInfo` 只在关机且取得启动锁时运行只读的 `qemu-img check`。页面的 `DiskDetails` 只读文件头和宿主属性，不取启动锁，也不运行 `qemu-img`。
 

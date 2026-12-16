@@ -912,8 +912,7 @@ type CreateOptions struct {
 	DPI             int    // 0 = the resolution's density; else one of DPIChoices (DPIKey)
 	Orientation     string // "" = landscape; OrientationChoices
 	// DataDiskManual: DataPartitionGB is a size the user chose (dataDiskMode manual); otherwise the data disk grows by
-	// itself (dataDiskMode auto; the caller passes AutoDataPartitionGB). The new engine is always recorded as manual:
-	// it has no automatic growth.
+	// itself (dataDiskMode auto; the caller passes AutoDataPartitionGB).
 	DataDiskManual bool
 	// Creating also sets instances.<i>.creationState = "creating" (emu's create setup), in the same write as the other
 	// keys: the instance is never listed without it.
@@ -1076,9 +1075,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 			opt.Regional.Set(meta)
 		}
 		mode := DataDiskAuto
-		if opt.DataDiskManual || spec.Kind != engine.Classic {
-			// The new engine has no automatic growth (ENGINE-DESIGN §7.10): its
-			// data disk is recorded as a fixed size, classic keeps its mode.
+		if opt.DataDiskManual {
 			mode = DataDiskManual
 		}
 		meta.Set(DataDiskModeKey, jsonord.NewString(mode))
@@ -1262,8 +1259,8 @@ type UpdateOptions struct {
 	DPI         *int
 	Orientation *string
 	// DataPartitionGB raises disk.dataPartition.size (modavd only; AUTO-MAS cannot change it): within
-	// MinDataPartitionGB..MaxDataPartitionGB and never below the current value. The emulator (sdk-mas36 on) grows the
-	// disk image at the next boot without touching the data, and the boot's after-boot step grows the file system.
+	// MinDataPartitionGB..MaxDataPartitionGB and never below the current value. The classic emulator or the manager
+	// (Next) grows the disk image at the next launch, and the after-boot step grows the file system.
 	// It makes the data disk manual (dataDiskMode manual).
 	DataPartitionGB *int
 	// DataDiskAuto makes the data disk automatic (dataDiskMode auto) and raises it to AutoDataPartitionGB unless it is
@@ -1297,9 +1294,13 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		return nil, errs.Newf(errs.Unsupported, "实例 %d 的引擎 %q 这一版不认识，不能修改设置", i, in.Engine)
 	}
 	if in.Engine == engine.Next && (opt.DataPartitionGB != nil || opt.DataDiskAuto) {
-		// The data disk of a next instance belongs to the engine (ENGINE-DESIGN §7.4, §7.10).
-		return nil, errs.New(errs.Unsupported, "新引擎第一版不支持改数据盘大小或磁盘模式").
-			WithAdvice("要改大小就删掉实例重建")
+		spec, err := EngineSpec(in.Engine)
+		if err != nil {
+			return nil, err
+		}
+		if !spec.Disk.Grow || !in.NextPlay() {
+			return nil, errs.New(errs.Unsupported, "这个系统镜像不支持改数据盘大小或磁盘模式")
+		}
 	}
 	if opt.Sound != nil && !opt.Sound.Valid() {
 		return nil, soundModeInvalid()

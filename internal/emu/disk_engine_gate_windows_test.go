@@ -67,9 +67,8 @@ func TestDiskCommandsRefusedForUnknownEngine(t *testing.T) {
 	}
 }
 
-// TestUpdateDataDiskRefusedForNextEngine: set --data-gb and the disk mode go
-// through Update; both are refused for a new instance and nothing is written.
-func TestUpdateDataDiskRefusedForNextEngine(t *testing.T) {
+// A classic disk with Next metadata is not the supported API 37 Play image.
+func TestUpdateDataDiskRefusedForMismatchedImage(t *testing.T) {
 	m := diskTestManager(t, 500<<30)
 	ctx := context.Background()
 	n := 64
@@ -83,7 +82,7 @@ func TestUpdateDataDiskRefusedForNextEngine(t *testing.T) {
 	bigger := 96
 	for _, req := range []UpdateRequest{{DataPartitionGB: &bigger}, {DataDiskAuto: true}} {
 		if _, err := m.Update(ctx, i, req); errs.CodeOf(err) != errs.Unsupported ||
-			!strings.Contains(err.Error(), "新引擎第一版不支持") {
+			!strings.Contains(err.Error(), "这个系统镜像不支持") {
 			t.Fatalf("%+v: err = %v", req, err)
 		}
 	}
@@ -96,8 +95,8 @@ func TestUpdateDataDiskRefusedForNextEngine(t *testing.T) {
 	}
 }
 
-// Growth remains disabled even with trim and prefetch enabled; the download disk is one of the new engine's
-// steps now and starts its watcher instead of being skipped.
+// Disk growth also refuses the mismatched image in the background. The
+// download disk is a separate capability.
 func TestBackgroundDiskStepsForNextEngine(t *testing.T) {
 	m, _ := opsTestManager(t)
 	rec := &logRecorder{}
@@ -115,12 +114,12 @@ func TestBackgroundDiskStepsForNextEngine(t *testing.T) {
 	said := rec.text
 
 	m.applyAutoDisk(i)
-	if got := configuredGB(t, m, i); got != 64 || !strings.Contains(said(), "新引擎第一版不支持数据盘自动扩盘") {
+	if got := configuredGB(t, m, i); got != 64 {
 		t.Fatalf("auto grow: %d GB, log %q", got, said())
 	}
 
 	m.checkDataSpace(ctx, i)
-	if m.Root.InstanceMeta(i).Has(dataSpaceKey) || !strings.Contains(said(), "新引擎第一版不支持数据盘扩容") {
+	if m.Root.InstanceMeta(i).Has(dataSpaceKey) {
 		t.Fatalf("data space: meta %v, log %q", m.Root.InstanceMeta(i).Has(dataSpaceKey), said())
 	}
 

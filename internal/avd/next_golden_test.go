@@ -46,7 +46,7 @@ const nextIniGolden = "avd.ini.encoding=UTF-8\r\npath=%s\r\npath.rel=avd\\mas_3.
 // automatic growth. createdAt comes from the replaced nowISO.
 const nextMetaGolden = "{\r\n  \"instances\": {\r\n    \"3\": {\r\n      \"memoryMb\": 6144,\r\n" +
 	"      \"initialized\": false,\r\n      \"createdAt\": \"2026-01-02T03:04:05\",\r\n" +
-	"      \"dataDiskMode\": \"manual\",\r\n      \"engine\": \"next\"\r\n    }\r\n  }\r\n}"
+	"      \"dataDiskMode\": \"auto\",\r\n      \"engine\": \"next\"\r\n    }\r\n  }\r\n}"
 
 // nextRoot is a temporary root with the API 37 image and the new engine in
 // place and no preview variable set; nothing boots.
@@ -203,10 +203,8 @@ func assertNoInstance(t *testing.T, r *root.Root, i int) {
 	}
 }
 
-// TestNextUpdateKeepsPlainRAMAndRefusesDisk: a next instance's memory update
-// writes the plain number the engine reads, and the data disk belongs to the
-// engine (no size or mode changes).
-func TestNextUpdateKeepsPlainRAMAndRefusesDisk(t *testing.T) {
+// The memory format is unchanged. Switching back to auto never shrinks the disk.
+func TestNextUpdateKeepsPlainRAMAndLargerDisk(t *testing.T) {
 	r := nextRoot(t)
 	if _, err := Create(r, 3, CreateOptions{Engine: engine.Next, MemoryMB: 6144, CPU: 6,
 		DataPartitionGB: AutoDataPartitionGB, FPS: 60}); err != nil {
@@ -224,11 +222,11 @@ func TestNextUpdateKeepsPlainRAMAndRefusesDisk(t *testing.T) {
 		t.Errorf("hw.ramSize = %q, want the plain number", got)
 	}
 	gb := 300
-	if _, err := Update(r, 3, UpdateOptions{DataPartitionGB: &gb}); errs.CodeOf(err) != errs.Unsupported {
+	if _, err := Update(r, 3, UpdateOptions{DataPartitionGB: &gb}); err != nil {
 		t.Errorf("data-gb update: %v", err)
 	}
-	if _, err := Update(r, 3, UpdateOptions{DataDiskAuto: true}); errs.CodeOf(err) != errs.Unsupported {
-		t.Errorf("data disk auto update: %v", err)
+	if got, err := Update(r, 3, UpdateOptions{DataDiskAuto: true}); err != nil || got["data_partition_gb"] != gb || !DataDiskAutoMeta(r.InstanceMeta(3)) {
+		t.Errorf("data disk auto update: %v, %v", got, err)
 	}
 }
 

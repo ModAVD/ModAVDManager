@@ -177,9 +177,18 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 	if err := m.precheckBeforeLaunch(ctx, k); err != nil {
 		return nil, err
 	}
-	// 自动扩盘: an automatic data disk below the automatic size is raised now, the emulator grows the disk at this
-	// launch (autogrow.go; never stops the start)
-	m.applyAutoDisk(i)
+	// Classic grows its own image at launch. Next only reads the size on first creation;
+	// an existing disk needs a checked offline rewrite before handing it to the launcher.
+	if k == engine.Next {
+		if inst.NextPlay() && settings.NextKernelSU != "off" && spec.Disk.Grow {
+			m.applyAutoDisk(i)
+			if err := m.prepareNextDataDisk(ctx, i, spec); err != nil {
+				return nil, errs.Wrap(errs.CodeOf(err), err, "新引擎数据盘扩容失败："+err.Error())
+			}
+		}
+	} else {
+		m.applyAutoDisk(i)
+	}
 	// -memory is the instance's own setting, not one guessed per game
 	memoryMB := avd.MemoryFor(m.Root, i)
 	if err := ctxErr(ctx); err != nil {

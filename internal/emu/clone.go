@@ -81,7 +81,7 @@ var (
 // cloneSkipDirs and cloneSkipFiles are left out of the copy (names inside the instance directory, any case).
 var (
 	cloneSkipDirs  = []string{"snapshots", "tmpAdbCmds"}
-	cloneSkipFiles = []string{"hardware-qemu.ini", "emu-launch-params.txt", userdataCompactTmp}
+	cloneSkipFiles = []string{"hardware-qemu.ini", "emu-launch-params.txt", userdataCompactTmp, "userdata.cmp"}
 )
 
 // cloneMetaDrop are the keys of instances.<i> that belong to the source alone.

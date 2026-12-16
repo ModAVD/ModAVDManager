@@ -692,6 +692,8 @@ func (f *nextBootFake) exec(_ context.Context, args []string, stdout, _ io.Write
 	switch {
 	case cmd == "su 0 sh -c '"+nextDiscardProbe+"'":
 		fmt.Fprintln(stdout, f.discard)
+	case cmd == "su 0 sh -c '"+nextDataMount+dataSizeRead+"'":
+		fmt.Fprintln(stdout, "dev: /dev/block/dm-8\ndevice: 274877906944\nBlock count: 67108864\nBlock size: 4096\nstatfs: 4096 66000000 65000000")
 	case cmd == nextProbe:
 		version := fmt.Sprint(nextModuleVersion)
 		if f.ksuRestart {

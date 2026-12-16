@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/avd"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -925,6 +926,15 @@ func (m *Manager) DiskCompact(ctx context.Context, i int) (*DiskCompactResult, e
 		return nil, errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 未关闭，无法整理磁盘", i).
 			WithAdvice(fmt.Sprintf("先 modavd stop %d，关机后再整理", i)), map[string]string{errs.Reason: "running"})
 	}
+	return m.rewriteDataDisk(ctx, in, spec, st, 0)
+}
+
+// rewriteDataDisk runs with the instance stopped and the start lock held (compact or cold launch).
+// A nonzero growTo is a Next growth request in bytes, never an in-place resize. Reuse compact's
+// space budget, snapshot/backing checks, scratch name, verification and durable replacement.
+func (m *Manager) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec engine.Spec, st os.FileInfo, growTo int64) (*DiskCompactResult, error) {
+	i := in.Index
+	overlay := filepath.Join(in.Dir, spec.DataDiskOverlay())
 	if err := ctxErr(ctx); err != nil {
 		return nil, err
 	}
@@ -978,6 +988,10 @@ func (m *Manager) DiskCompact(ctx context.Context, i int) (*DiskCompactResult, e
 	if err != nil {
 		return nil, err
 	}
+	if growTo != 0 && (!next || info.Format != "qcow2" || info.VirtualSize != hdr.VirtualSize ||
+		hdr.VirtualSize <= 0 || hdr.VirtualSize >= growTo || growTo > avd.MaxDataPartitionGB<<30) {
+		return nil, errs.New(errs.Unsupported, "数据盘格式或容量不符合扩容条件，原盘未动")
+	}
 	allocated, err := m.probeCompactAllocated(ctx, overlay, hdr.ClusterSize, next)
 	if err != nil {
 		return nil, err
@@ -986,7 +1000,7 @@ func (m *Manager) DiskCompact(ctx context.Context, i int) (*DiskCompactResult, e
 	if err := ctxErr(ctx); err != nil {
 		return nil, err
 	}
-	if estimate != nil && *estimate < threshold {
+	if growTo == 0 && estimate != nil && *estimate < threshold {
 		m.Log.Infof("ModAVD 实例 %d 预计可回收 %d 字节，低于 %d 字节，跳过磁盘重写", i, *estimate, threshold)
 		return compactResult(i, overlay, before, before, estimate, threshold, true), nil
 	}
@@ -1026,6 +1040,12 @@ func (m *Manager) DiskCompact(ctx context.Context, i int) (*DiskCompactResult, e
 		return nil, errs.Newf(errs.Internal, "qemu-img convert 失败（退出码 %d）: %s", code, qemuImgFail(so, se))
 	}
 
+	if next {
+		if err := m.prepareNextCopy(ctx, tmp, hdr.VirtualSize, growTo); err != nil {
+			_ = os.Remove(tmp)
+			return nil, err
+		}
+	}
 	if err := m.verifyCompacted(ctx, overlay, tmp, spec); err != nil {
 		_ = os.Remove(tmp)
 		return nil, err
@@ -1046,7 +1066,7 @@ func (m *Manager) DiskCompact(ctx context.Context, i int) (*DiskCompactResult, e
 		_ = os.Remove(tmp)
 		return nil, err
 	}
-	if root.CurrentPlatform().MirrorOS == "macos" {
+	if growTo != 0 || root.CurrentPlatform().MirrorOS == "macos" {
 		current, err := os.Lstat(overlay)
 		if err != nil || !os.SameFile(st, current) || current.Size() != st.Size() || !current.ModTime().Equal(st.ModTime()) {
 			_ = os.Remove(tmp)
@@ -1062,6 +1082,10 @@ func (m *Manager) DiskCompact(ctx context.Context, i int) (*DiskCompactResult, e
 		return nil, err
 	}
 
-	m.Log.Infof("ModAVD 实例 %d 整理磁盘完成：占用 %s → %s", i, gib(before), gib(after))
+	if growTo != 0 {
+		m.Log.Infof("实例 %d 数据盘容量已从 %s 扩到 %s，开机后核对文件系统", i, gib(hdr.VirtualSize), gib(growTo))
+	} else {
+		m.Log.Infof("ModAVD 实例 %d 整理磁盘完成：占用 %s → %s", i, gib(before), gib(after))
+	}
 	return compactResult(i, overlay, before, after, estimate, threshold, false), nil
 }
