@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,7 +47,7 @@ func (m *Manager) nextRamdisk() (string, error) {
 
 const (
 	nextModuleID       = "modavd"
-	nextModuleVersion  = 1
+	nextModuleVersion  = 4
 	nextModuleDir      = "/data/adb/modules/" + nextModuleID
 	nextInstallTimeout = 2 * time.Minute
 )
@@ -75,6 +76,50 @@ bind_linker() {
   fi
 }
 bind_linker
+` + nextCPUInfo
+
+// The API 37 Play image (r08) ships two identical records, numbered 0 and 1,
+// at the path libndk_translation.so uses. Classic's template and path differ.
+// Pin that exact layout: never reshape a new image or stack another module's
+// mount. Use the guest's own count on each boot, even after a CPU change.
+const nextCPUInfoSHA = "ddac571e5a0d97f757e7027921d52b562590a931698c293f7c09238070931458"
+
+const nextCPUInfo = `
+bind_cpuinfo() {
+  src=/system/etc/berberis/cpuinfo.arm64.txt
+  [ -f "$src" ] && [ ! -L "$src" ] || return 0
+  n=$(grep -c '^processor[[:space:]]*:' /proc/cpuinfo) || return 0
+  [ "$n" -ne 2 ] || return 0
+  [ -r /proc/self/mountinfo ] || return 0
+  grep -Fq " $src " /proc/self/mountinfo && return 0
+  if [ "$(sha256sum "$src" | cut -d' ' -f1)" != "` + nextCPUInfoSHA + `" ]; then
+    echo "<3>modavd: cpuinfo image changed, skipping" > /dev/kmsg
+    return 0
+  fi
+  tmp=$(mktemp "$MODDIR/.cpuinfo.XXXXXX") || return 1
+  if awk -v n="$n" '
+    NR == 1 { next }
+    NF == 0 { for (i = 0; i < n; i++) printf "%sprocessor\t: %d\n%s", i ? "\n" : "", i, fields; exit }
+    { fields = fields $0 "\n" }
+  ' "$src" > "$tmp" && [ "$(grep -c '^processor' "$tmp")" = "$n" ] &&
+      chmod 0644 "$tmp" && chcon u:object_r:system_file:s0 "$tmp" && mount -o bind "$tmp" "$src"; then
+    echo "<6>modavd: cpuinfo bind ok ($n)" > /dev/kmsg
+  else
+    echo "<3>modavd: cpuinfo bind failed" > /dev/kmsg
+  fi
+  # The bind holds its own reference to the file.
+  rm -f "$tmp"
+}
+bind_cpuinfo || echo "<3>modavd: cpuinfo setup failed" > /dev/kmsg
+`
+
+// Keep the kernel console verbose until Android is up. A failure before adb
+// may have no other trace; unlike a manager call, this hook also runs on a
+// guest-only reboot. Never wait for the framework in post-fs-data.
+const nextPrintkWrite = "echo 3 > /proc/sys/kernel/printk"
+
+const nextBootCompleted = `#!/system/bin/sh
+` + nextPrintkWrite + ` || echo "<3>modavd: could not quiet the kernel console" > /dev/kmsg
 `
 
 func nextModuleZip(rec linkerAliasRecord, alias []byte) ([]byte, error) {
@@ -89,7 +134,8 @@ func nextModuleZip(rec linkerAliasRecord, alias []byte) ([]byte, error) {
 		name string
 		data []byte
 	}{
-		{"module.prop", []byte(prop)}, {"post-fs-data.sh", []byte(script)}, {linkerAliasCacheName, alias},
+		{"module.prop", []byte(prop)}, {"post-fs-data.sh", []byte(script)},
+		{"boot-completed.sh", []byte(nextBootCompleted)}, {linkerAliasCacheName, alias},
 	} {
 		out, err := w.Create(f.name)
 		if err != nil {
@@ -117,10 +163,15 @@ func playAliasMounted(fx linkerAliasIO, fix string) bool {
 
 // The shell cannot stat /data/adb itself. Missing su is normal only before
 // bootstrap. An adb failure must never be treated as a request to reinstall.
-const nextProbe = `su 0 sh -c 'test -x /data/adb/ksud || { echo missing; exit; }; echo installed; cd ` + nextModuleDir + ` 2>/dev/null || exit 0; cat module.prop; sha256sum linker64.alias 2>/dev/null || true'`
+// Read the actual console level in this same round trip: a matching module
+// version alone says nothing about whether its boot-completed hook ran.
+const nextConsoleProbe = `if read -r level rest 2>/dev/null < /proc/sys/kernel/printk; then echo "printk=$level"; fi; `
+
+const nextProbe = `su 0 sh -c 'test -x /data/adb/ksud || { echo missing; exit; }; echo installed; ` + nextConsoleProbe +
+	`cd ` + nextModuleDir + ` 2>/dev/null || exit 0; cat module.prop; sha256sum linker64.alias 2>/dev/null || true'`
 
 type nextModuleState struct {
-	installed                        bool
+	installed, consoleQuiet          bool
 	version, original, alias, actual string
 }
 
@@ -136,6 +187,8 @@ func readNextModule(g guestIO) (nextModuleState, error) {
 		switch k {
 		case "installed":
 			s.installed = true
+		case "printk":
+			s.consoleQuiet = v == "3"
 		case "versionCode":
 			s.version = v
 		case "original":
@@ -154,8 +207,19 @@ func readNextModule(g guestIO) (nextModuleState, error) {
 	return s, nil
 }
 
+func (s nextModuleState) verifiedLinker(r linkerAliasRecord) bool {
+	return s.installed && s.original == r.OrigSHA256 && s.alias == r.FixSHA256 && s.actual == s.alias
+}
+
 func (s nextModuleState) matches(r linkerAliasRecord) bool {
-	return s.installed && s.version == fmt.Sprint(nextModuleVersion) && s.original == r.OrigSHA256 && s.alias == r.FixSHA256 && s.actual == s.alias
+	return s.version == strconv.Itoa(nextModuleVersion) && s.verifiedLinker(r)
+}
+
+// Only an older, intact module can keep serving this boot if staging fails.
+// Missing or malformed versions are not evidence of a working installation.
+func (s nextModuleState) canDeferUpgrade(r linkerAliasRecord) bool {
+	v, err := strconv.Atoi(s.version)
+	return err == nil && v > 0 && v < nextModuleVersion && s.version == strconv.Itoa(v) && s.verifiedLinker(r)
 }
 
 // The APEX path may already be the module's bind. Never patch that copy.
@@ -213,54 +277,68 @@ func (m *Manager) playAlias(i int, fx linkerAliasIO, s nextModuleState) (linkerA
 	return rec, data, writeLinkerAliasRecord(fx.record, rec)
 }
 
-func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mode bootSetup, prog *progressor) (bool, error) {
+type nextModuleBoot struct {
+	restart, consoleQuiet bool
+}
+
+func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mode bootSetup, prog *progressor) (nextModuleBoot, error) {
+	var boot nextModuleBoot
 	fx := m.linkerIO(ctx, inst)
 	state, err := readNextModule(fx.guestIO)
 	if err != nil {
-		return false, err
+		return boot, err
 	}
+	boot.consoleQuiet = state.consoleQuiet
 	rec, alias, err := m.playAlias(inst.Index, fx, state)
 	if err != nil {
-		return false, err
+		return boot, err
 	}
 	if state.matches(rec) {
-		return false, nil
+		return boot, nil
 	}
 	prog.needReady()
 	prog.emit("ksu-install", fmt.Sprintf("实例 %d：安装 KernelSU 和 ModAVD 模块", inst.Index), progressTune)
 	module, err := nextModuleZip(rec, alias)
 	if err != nil {
-		return false, err
+		return boot, err
 	}
 	var daemon []byte
 	if !state.installed {
 		profile, dir, err := m.nextKernelSU()
 		if err != nil {
-			return false, err
+			return boot, err
 		}
 		daemon, err = profile.ReadVerified(dir, "ksud")
 		// A resumed start may have no launch-time check in this process.
 		if err != nil {
-			return false, errs.New(errs.NotReady, "KernelSU 文件校验失败：ksud").WithAdvice(nextPackageAdvice)
+			return boot, errs.New(errs.NotReady, "KernelSU 文件校验失败：ksud").WithAdvice(nextPackageAdvice)
 		}
 	}
-	if err = installNextModule(fx.guestIO, daemon, module); err != nil {
-		return false, err
+	started, err := installNextModule(fx.guestIO, daemon, module)
+	if err != nil {
+		if !started && ctx.Err() == nil && state.canDeferUpgrade(rec) {
+			m.Log.Warnf("实例 %d：ModAVD 模块更新暂存失败，继续使用已核验的旧模块，下次启动重试：%v", inst.Index, err)
+			return boot, nil
+		}
+		return boot, err
 	}
 	// Never shut down a running instance we only adopted. Module updates take
 	// effect next boot. EnsureLinkerAlias covers this boot in either case.
-	return mode == setupLaunched && (!state.installed || state.version == ""), nil
+	boot.restart = mode == setupLaunched && (!state.installed || state.version == "")
+	return boot, nil
 }
 
-func installNextModule(g guestIO, daemon, module []byte) error {
+// started is true once the install command has been sent: even on a lost
+// reply, ksud may already have modified the module. Never mask that error.
+func installNextModule(g guestIO, daemon, module []byte) (started bool, err error) {
 	dir, err := os.MkdirTemp("", "modavd-ksu-")
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer os.RemoveAll(dir)
 	remote := "/data/local/tmp/" + filepath.Base(dir)
 	if r := g.shell("mkdir -m 700 "+remote, 0); r.Code != 0 {
-		return fmt.Errorf("创建 KernelSU 临时目录失败：%s", tail(r.Out, 200))
+		return false, fmt.Errorf("创建 KernelSU 临时目录失败：%s", tail(r.Out, 200))
 	}
 	defer g.shell("rm -rf "+remote, 0)
 	push := func(path, name string) error {
@@ -272,18 +350,18 @@ func installNextModule(g guestIO, daemon, module []byte) error {
 	if len(daemon) != 0 {
 		local := filepath.Join(dir, "ksud")
 		if err = os.WriteFile(local, daemon, 0600); err != nil {
-			return err
+			return false, err
 		}
 		if err = push(local, "ksud"); err != nil {
-			return err
+			return false, err
 		}
 	}
 	path := filepath.Join(dir, "modavd.zip")
 	if err = os.WriteFile(path, module, 0o600); err != nil {
-		return err
+		return false, err
 	}
 	if err = push(path, "modavd.zip"); err != nil {
-		return err
+		return false, err
 	}
 	const done = "MODAVD_MODULE_INSTALLED"
 	install := "/data/adb/ksud module install " + remote + "/modavd.zip && echo " + done
@@ -297,7 +375,7 @@ func installNextModule(g guestIO, daemon, module []byte) error {
 	}
 	r := g.shell(cmd, nextInstallTimeout)
 	if r.Code != 0 || !strings.HasSuffix(strings.TrimSpace(r.Out), done) {
-		return fmt.Errorf("安装 KernelSU 模块失败：%s", tail(r.Out, 300))
+		return true, fmt.Errorf("安装 KernelSU 模块失败：%s", tail(r.Out, 300))
 	}
-	return nil
+	return true, nil
 }

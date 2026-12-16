@@ -75,10 +75,11 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	if err := ctxErr(ctx); err != nil {
 		return r, err
 	}
+	needConsoleFallback := rooted
 	if !rooted {
 		m.Log.Infof("实例 %d 没带 root 底座，跳过 linker64 别名、语言设置、原生桌面移除、内核日志调节和应用启动预读", i)
 	} else if inst.NextPlay() {
-		restart, err := m.ensureNextKernelSU(ctx, inst, mode, prog)
+		boot, err := m.ensureNextKernelSU(ctx, inst, mode, prog)
 		if err != nil {
 			if ctx.Err() != nil {
 				return r, ctxErr(ctx)
@@ -88,10 +89,11 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 			}
 			return r, errs.Wrap(errs.LaunchFailed, err, "新引擎 KernelSU 初始化失败："+err.Error())
 		}
-		if restart {
+		if boot.restart {
 			r.nextRestart = true
 			return r, nil
 		}
+		needConsoleFallback = !boot.consoleQuiet
 	}
 	// The Play module normally binds before zygote. A pending module
 	// update may still need the namespace mount.
@@ -106,7 +108,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	}
 	if m.initialized(i) {
 		m.afterBootNextChecks(ctx, inst, mode, orientation, rooted)
-		return m.afterBootNextHostIme(ctx, i, prog, r, rooted)
+		return m.afterBootNextHostIme(ctx, i, prog, r, needConsoleFallback)
 	}
 	prog.needReady()
 	prog.emit("first_boot", fmt.Sprintf("实例 %d：新引擎首次开机，关蓝牙", i), progressFirstBoot)
@@ -182,7 +184,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	} else {
 		m.Log.Infof("ModAVD 实例 %d 初始化完成（新引擎，日志 %s）", i, logPath)
 	}
-	return m.afterBootNextHostIme(ctx, i, prog, r, rooted)
+	return m.afterBootNextHostIme(ctx, i, prog, r, needConsoleFallback)
 }
 
 // nextKernelConsoleQuiet lowers the guest console log level to 3 once Android is up: the engine runs with
@@ -193,11 +195,10 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 // nextKernelConsoleTimeout bounds quietNextKernelConsole (the command returns at once on a booted guest).
 var nextKernelConsoleTimeout = 5 * time.Second
 
-const nextKernelConsoleQuiet = `su 0 sh -c 'echo 3 > /proc/sys/kernel/printk'`
+const nextKernelConsoleQuiet = "su 0 sh -c '" + nextPrintkWrite + "'"
 
-// quietNextKernelConsole runs nextKernelConsoleQuiet on every boot (the setting does not survive a reboot), after the
-// required setup and with its own short limit: it only saves log size, so it never spends a create's time budget. A
-// failure or timeout is logged and the boot goes on.
+// Fall back for a staged module update, a missing or late hook, or an unreadable
+// level. As before, this is optional and bounded, after the required setup.
 func (m *Manager) quietNextKernelConsole(ctx context.Context, i int) {
 	if res := m.shell(ctx, i, nextKernelConsoleQuiet, nextKernelConsoleTimeout); res.Code != 0 {
 		m.Log.Warnf("实例 %d 没能调低客体内核控制台的日志级别，模拟器日志会一直变大: %s", i, orText(tail(res.Out, 200), "无输出"))
@@ -209,11 +210,11 @@ func (m *Manager) quietNextKernelConsole(ctx context.Context, i int) {
 // slow install can never use up a create's time budget before the first-boot
 // record is written. Its result describes the default keyboard only and never
 // decides whether initialization succeeded; a cancellation is still passed on.
-func (m *Manager) afterBootNextHostIme(ctx context.Context, i int, prog *progressor, r afterBootResult, rooted bool) (afterBootResult, error) {
+func (m *Manager) afterBootNextHostIme(ctx context.Context, i int, prog *progressor, r afterBootResult, needConsoleFallback bool) (afterBootResult, error) {
 	if err := ctxErr(ctx); err != nil {
 		return r, err
 	}
-	if rooted {
+	if needConsoleFallback {
 		m.quietNextKernelConsole(ctx, i)
 	}
 	r.HostIME = m.setupNextHostIme(ctx, i, prog)

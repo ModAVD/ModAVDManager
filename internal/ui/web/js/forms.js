@@ -706,7 +706,7 @@ function infoRows(inst, diskAction, diskRows = []) {
   const cfg = inst.config || {};
   const shm = inst.screencap || {};
   const port = S.list && S.list.adb_server_port;
-  const gpuMode = gpuModeText(inst.gpu_mode);
+  const gpuMode = gpuModeText(inst);
   return [
     [t('编号'), String(inst.index)],
     [t('状态'), inst.status === 'online' ? t('运行中 · PID {pid} · {uptime}', { pid: inst.pid, uptime: uptime(inst.started_at) }) : inst.status === 'starting' ? t('开机中 · PID {pid}', { pid: inst.pid }) : t('已关机')],
