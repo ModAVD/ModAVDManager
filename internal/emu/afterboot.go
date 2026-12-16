@@ -60,6 +60,9 @@ type afterBootResult struct {
 	FirstBoot       bool
 	HostIME         bool
 	ZygoteRestarted bool
+	// GuestFixes: the guest library fixes this boot's setup mounted (their short names); the boot's early pass may
+	// have mounted some before this (Start unions the two).
+	GuestFixes      []string
 	LogcatFile      string
 	LanguagePending bool
 	// SetupPending: a guest library fix this boot still needs was left out (an app was in the foreground or an install
@@ -151,9 +154,10 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			//     writes with a delay (the stock launcher removed by the first-boot setup) is not lost with the restart.
 			//     The progress step keeps its name vulkan_fix (API, GUI, create)
 			prog.emit("vulkan_fix", fmt.Sprintf("实例 %d 客体库补丁（Vulkan 驱动、ARM 转译层、图形库）", i), progressVulkanFix)
-			restarted, pending := m.ensureGuestFixes(ctx, inst, settings, mode, until)
+			restarted, pending, mounted := m.ensureGuestFixes(ctx, inst, settings, mode, until)
 			r.SetupPending = pending
 			r.ZygoteRestarted = restarted
+			r.GuestFixes = mounted
 			// 0a+) an API 37 image's linker64 symbol-name alias (guestlinker.go, ModAVD/ModAVD#580): no zygote
 			//      restart of its own, so after 0a's; it does nothing on any other image.
 			if m.EnsureLinkerAlias(ctx, inst) == linkerAliasUnknown {

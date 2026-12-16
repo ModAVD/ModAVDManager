@@ -417,7 +417,8 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	var marker *setupMarker
 	var mode bootSetup
 	var qemu host.Process
-	earlyRestarted := false // earlyGuestFixes restarted zygote during the boot
+	earlyRestarted := false   // earlyGuestFixes restarted zygote during the boot
+	var earlyMounted []string // the fixes earlyGuestFixes mounted during the boot
 	// The boot screen over the emulator's window (overlay.go): started once, by the first point at which this start knows
 	// it works on a boot that has a window; the guard that goes with it ends with the start.
 	// The round of this attempt is in the setup marker or the setup record before the overlay is started (overlay.go).
@@ -689,8 +690,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		var early func() bool
 		if spec, _ := engine.For(inst.Engine); mode == setupLaunched && m.initialized(i) && spec.Features.GuestLibPatches {
 			early = func() bool {
-				done, restarted := m.earlyGuestFixes(waitCtx, inst, settings, prog)
+				done, restarted, mounted := m.earlyGuestFixes(waitCtx, inst, settings, prog)
 				earlyRestarted = earlyRestarted || restarted
+				earlyMounted = append(earlyMounted, mounted...)
 				return done
 			}
 		}
@@ -860,6 +862,15 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	res.FirstBoot = ab.FirstBoot
 	res.ZygoteRestarted = ab.ZygoteRestarted || earlyRestarted
+	// what this boot mounted, the early pass and the setup pass together, a name at most once (the pass that did not
+	// mount a fix reports it as already mounted, not as mounted again)
+	seenFix := map[string]bool{}
+	for _, name := range append(earlyMounted, ab.GuestFixes...) {
+		if !seenFix[name] {
+			seenFix[name] = true
+			res.GuestFixes = append(res.GuestFixes, name)
+		}
+	}
 	res.LogcatFile = ab.LogcatFile
 	res.HostIME = ab.HostIME
 
