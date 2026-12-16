@@ -31,6 +31,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -968,12 +969,13 @@ func EnsureTemplate(dir string, k engine.Kind) (created bool, err error) {
 // comment and the commented-out line exactly as the template has them, at the end of the table they belong to (before
 // the next [table] header, or at the end of the file for the last one), and a [table] header at the end of the file when
 // the file has no such table. Nothing the person wrote is changed. A switch counts as mentioned by its name, commented
-// out included, so it is added at most once. What the file parses to is checked before and after: when adding would
-// change any switch's value, nothing is written and it is an error. added lists the switches written (section.name).
-// No file: nothing to do. A file that is not valid TOML is left alone (Load says why).
+// out included, so it is added at most once. What the file decodes to is checked before and after: when adding would
+// change the document, nothing is written and it is an error. added lists the switches written (section.name).
+// No file: nothing to do. A file that is not valid TOML is left alone (Load says why). A file saved while the additions
+// are made is kept as saved, with no error: the next start completes it.
 func Complete(dir string, k engine.Kind) (added []string, err error) {
 	path := Path(dir)
-	data, err := os.ReadFile(path)
+	data, info, err := currentFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -1014,10 +1016,10 @@ func Complete(dir string, k engine.Kind) (added []string, err error) {
 		}
 		text := block.String()
 		switch {
+		case end > 0 && data[end-1] != '\n':
+			text = "\n" + text // the file's last line has no newline yet: close it first, then the template's empty line
 		case blankLineBefore(data, end):
 			text = strings.TrimPrefix(text, "\n") // the template's empty line before a switch is already there
-		case end > 0 && data[end-1] != '\n':
-			text = "\n" + text // the file's last line has no newline yet: close it, then the template's empty line
 		}
 		inserts = append(inserts, insertion{end, text})
 	}
@@ -1034,51 +1036,66 @@ func Complete(dir string, k engine.Kind) (added []string, err error) {
 	}
 	out.Write(data[last:])
 	out.WriteString(tail.String())
-	after, _ := parse(out.Bytes())
-	sb, _ := resolve(before, nil)
-	sa, _ := resolve(after, nil)
-	sb.origins, sa.origins = nil, nil // lines may move: what each switch is in effect must not
-	if after == nil || !reflect.DeepEqual(sb, sa) {
+	if !sameDocument(data, out.Bytes()) {
 		return nil, fmt.Errorf("%s 里加上新开关的说明会改变读出来的设置，这次没加", FileName)
 	}
-	if err := replaceFile(path, out.Bytes()); err != nil {
+	if err := replaceFile(path, out.Bytes(), data, info); err != nil {
+		if errors.Is(err, errFileChanged) {
+			return nil, nil // the person saved it meanwhile: their file is kept, the next start completes it
+		}
 		return nil, err
 	}
 	return added, nil
 }
 
 // sectionEnd is where table sec ends in data: the offset of the next [table] header, or the end of the file. ok is
-// false when data has no [sec] header. A header is a line that starts with [, read as plain text: the parse check in
-// Complete is what keeps a wrong guess from being written.
+// false when data has no [sec] header. The table headers come from the TOML parser, so a [ inside a string (a
+// multi-line one included) is not taken for one.
 func sectionEnd(data []byte, sec string) (end int, ok bool) {
-	found := false
-	first := 0
+	bom := 0
 	if bytes.HasPrefix(data, utf8BOM) {
-		first = len(utf8BOM)
+		bom = len(utf8BOM)
+		data = data[bom:]
 	}
-	for off := first; off <= len(data); {
-		next := len(data)
-		if i := bytes.IndexByte(data[off:], '\n'); i >= 0 {
-			next = off + i + 1
+	var p unstable.Parser
+	p.Reset(data)
+	found := false
+	for p.NextExpression() {
+		e := p.Expression()
+		if e.Kind != unstable.Table && e.Kind != unstable.ArrayTable {
+			continue
 		}
-		line := strings.TrimSpace(string(data[off:next]))
-		if strings.HasPrefix(line, "[") {
-			if found {
-				return off, true
-			}
-			if name, _, has := strings.Cut(strings.TrimPrefix(line, "["), "]"); has && strings.TrimSpace(name) == sec {
-				found = true
-			}
+		parts, at := headerStart(&p, e, data)
+		if found {
+			return at + bom, true
 		}
-		if next == len(data) {
-			break
+		if e.Kind == unstable.Table && len(parts) == 1 && parts[0] == sec {
+			found = true
 		}
-		off = next
 	}
 	if found {
-		return len(data), true
+		return len(data) + bom, true
 	}
 	return 0, false
+}
+
+// headerStart is a table header's key parts and the offset of the line it starts on (the parser has no range for the
+// header itself, the first key part's is inside it).
+func headerStart(p *unstable.Parser, e *unstable.Node, data []byte) (parts []string, at int) {
+	it := e.Key()
+	first := true
+	for it.Next() {
+		n := it.Node()
+		if first {
+			first = false
+			at = int(p.Shape(n.Raw).Start.Offset)
+			if i := bytes.LastIndexByte(data[:at], '\n'); i >= 0 {
+				at = i + 1
+			}
+		}
+		parts = append(parts, string(n.Data))
+	}
+	return parts, at
 }
 
 // blankLineBefore reports whether the line that ends just before pos is empty (spaces only).
@@ -1118,13 +1135,63 @@ func mentioned(data []byte) (switches map[string]bool) {
 	return switches
 }
 
-// replaceFile writes data over path through a temporary file in the same folder and a rename, as the manager does
-// elsewhere: a crash leaves either the old file or the new one, never half of it.
-func replaceFile(path string, data []byte) error {
-	info, err := os.Stat(path)
-	if err != nil {
-		return err
+// sameDocument: both read as TOML, and the whole decoded document is the same. An empty table added on purpose (a
+// [table] header with only comments under it, for a table the file had not got) is not a change, so every table left
+// empty is dropped before the comparison.
+func sameDocument(before, after []byte) bool {
+	var b, a map[string]any
+	if toml.Unmarshal(bytes.TrimPrefix(before, utf8BOM), &b) != nil ||
+		toml.Unmarshal(bytes.TrimPrefix(after, utf8BOM), &a) != nil {
+		return false
 	}
+	dropEmptyTables(b)
+	dropEmptyTables(a)
+	if len(b) == 0 {
+		b = nil
+	}
+	if len(a) == 0 {
+		a = nil
+	}
+	return reflect.DeepEqual(b, a)
+}
+
+// dropEmptyTables removes from m every table that is empty (recursively), so an added [table] header alone counts as
+// no change.
+func dropEmptyTables(m map[string]any) {
+	for key, v := range m {
+		sub, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		dropEmptyTables(sub)
+		if len(sub) == 0 {
+			delete(m, key)
+		}
+	}
+}
+
+// currentFile reads path as it is now: its bytes and what identifies it (for os.SameFile).
+func currentFile(path string) (data []byte, info fs.FileInfo, err error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close()
+	if info, err = f.Stat(); err != nil {
+		return nil, nil, err
+	}
+	data, err = io.ReadAll(f)
+	return data, info, err
+}
+
+// errFileChanged: the file was saved (or deleted) while the additions were made: nothing is written over it.
+var errFileChanged = errors.New("modavd.toml changed meanwhile")
+
+// replaceFile writes data over path through a temporary file in the same folder and a rename, as the manager does
+// elsewhere: a crash leaves either the old file or the new one, never half of it. It replaces only the file it was
+// made from: when path is now another file, or holds other content than old, the save is kept and errFileChanged is
+// returned.
+func replaceFile(path string, data, old []byte, info fs.FileInfo) error {
 	f, err := os.CreateTemp(filepath.Dir(path), FileName+".modavd-*.tmp")
 	if err != nil {
 		return err
@@ -1139,6 +1206,18 @@ func replaceFile(path string, data []byte) error {
 	}
 	if err == nil {
 		err = os.Chmod(tmp, info.Mode().Perm())
+	}
+	if err == nil {
+		// right before the rename: what is there now must be what was read, or the old content would go back over it
+		var now []byte
+		var nowInfo fs.FileInfo
+		now, nowInfo, err = currentFile(path)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			err = errFileChanged // deleted meanwhile: not written back
+		case err == nil && (!os.SameFile(info, nowInfo) || !bytes.Equal(now, old)):
+			err = errFileChanged
+		}
 	}
 	if err == nil {
 		err = os.Rename(tmp, path)

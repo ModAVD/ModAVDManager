@@ -1,6 +1,7 @@
 package instsettings
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -813,11 +814,32 @@ func TestCompleteAddsMissingSection(t *testing.T) {
 	}
 }
 
-// A file written in a way the plain text scan does not know (a quoted table header) is left alone when adding the
-// missing switches would give the document a second [table] and so change what it parses to.
+// A table header in another spelling (a quoted one) is still that table: the additions go under it, not a second
+// [guest] at the end of the file.
+func TestCompleteUnderstandsAQuotedHeader(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "[\"guest\"]\ndownload_disk = false\n")
+	added, err := Complete(dir, engine.Classic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(added, KeyResourceWatch) {
+		t.Fatalf("added = %q", added)
+	}
+	after := readFile(t, dir)
+	if strings.Count(after, "guest") < 1 || strings.Count(after, "[guest]") != 0 {
+		t.Fatalf("a second [guest] table was written:\n%s", after)
+	}
+	if got, warns := Load(dir, noEnv); len(warns) != 0 || got.DownloadDisk {
+		t.Fatalf("got %+v, %q", got, warns)
+	}
+}
+
+// A file where appending the missing sections would define a table twice (guest.download_disk at the top level
+// already makes guest) is left alone: adding would change the document, so nothing is written and it is an error.
 func TestCompleteRefusesAChange(t *testing.T) {
 	dir := t.TempDir()
-	text := "[\"guest\"]\ndownload_disk = false\n"
+	text := "guest.download_disk = false\n"
 	write(t, dir, text)
 	if _, err := Complete(dir, engine.Classic); err == nil {
 		t.Fatal("want an error")
@@ -833,6 +855,112 @@ func TestCompleteRefusesAChange(t *testing.T) {
 	}
 	if got := readFile(t, dir); got != text {
 		t.Fatalf("broken file changed:\n%s", got)
+	}
+}
+
+// A [ inside a multi-line string is not a table header: the additions for that table go after the string, and the
+// string reads the same as before.
+func TestCompleteIgnoresBracketsInStrings(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "[guest]\ndownload_disk = false\nnote = \"\"\"\n[host]\n\"\"\"\n")
+	added, err := Complete(dir, engine.Classic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(added, KeyDownloadDisk) || !slices.Contains(added, KeyResourceWatch) {
+		t.Fatalf("added = %q", added)
+	}
+	after := readFile(t, dir)
+	if !strings.Contains(after, "note = \"\"\"\n[host]\n\"\"\"\n") {
+		t.Fatalf("something was written into the string:\n%s", after)
+	}
+	if i, j := strings.Index(after, "# resource_watch = \"auto\""), strings.Index(after, "[host]\n\"\"\""); i < 0 || j < 0 || i < j {
+		t.Fatalf("the [guest] additions are not after the string:\n%s", after)
+	}
+}
+
+// A last line without a newline is closed before the first added comment, and a second call adds nothing: the file's
+// line is kept whole (ModAVD/ModAVD#572).
+func TestCompleteWithoutTrailingNewline(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "[guest]\n\n# download_disk = false")
+	if _, err := Complete(dir, engine.Classic); err != nil {
+		t.Fatal(err)
+	}
+	after := readFile(t, dir)
+	if !strings.HasPrefix(after, "[guest]\n\n# download_disk = false\n") {
+		t.Fatalf("the last line was not closed first:\n%s", after)
+	}
+	added, err := Complete(dir, engine.Classic)
+	if err != nil || len(added) != 0 {
+		t.Fatalf("second Complete = %q, %v", added, err)
+	}
+	if again := readFile(t, dir); again != after {
+		t.Fatalf("second Complete changed the file:\n%s", again)
+	}
+}
+
+// A UTF-8 BOM (Notepad may write one) does not move the additions into the first table.
+func TestCompleteWithBOM(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "\xef\xbb\xbf[guest]\r\n# download_disk = false\r\n[host]\r\n# data_prefetch = \"auto\"\r\n")
+	if _, err := Complete(dir, engine.Classic); err != nil {
+		t.Fatal(err)
+	}
+	after := readFile(t, dir)
+	if !strings.HasPrefix(after, "\xef\xbb\xbf[guest]\r\n") {
+		t.Fatalf("the BOM or the first line moved:\n%q", after)
+	}
+	if i, j := strings.Index(after, "# resource_watch = \"auto\""), strings.Index(after, "[host]"); i < 0 || j < 0 || i > j {
+		t.Fatalf("the [guest] additions are not before [host]:\n%q", after)
+	}
+}
+
+// A save between reading the file and writing the additions is kept: the additions are skipped (the next start does
+// them) instead of going back over the newer file with the old content.
+func TestReplaceFileKeepsAFileSavedMeanwhile(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "[guest]\n")
+	old, info, err := currentFile(Path(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the same file, saved with other content
+	write(t, dir, "[guest]\ndownload_disk = false\n")
+	if err := replaceFile(Path(dir), append(slices.Clone(old), "# new\n"...), old, info); !errors.Is(err, errFileChanged) {
+		t.Fatalf("replaceFile = %v, want errFileChanged", err)
+	}
+	if got := readFile(t, dir); got != "[guest]\ndownload_disk = false\n" {
+		t.Fatalf("the save was overwritten:\n%s", got)
+	}
+	// another file with the same content: the identity changed too
+	old, info, err = currentFile(Path(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := Path(dir) + ".other"
+	if err := os.WriteFile(tmp, old, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, Path(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := replaceFile(Path(dir), append(slices.Clone(old), "# new\n"...), old, info); !errors.Is(err, errFileChanged) {
+		t.Fatalf("replaceFile over another file = %v, want errFileChanged", err)
+	}
+	// nothing changed meanwhile: it is replaced
+	old, info, err = currentFile(Path(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := replaceFile(Path(dir), append(slices.Clone(old), "# new\n"...), old, info); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, dir); !strings.HasSuffix(got, "# new\n") {
+		t.Fatalf("not replaced:\n%s", got)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "*.tmp")); len(left) != 0 {
+		t.Fatalf("temporary file left behind: %q", left)
 	}
 }
 
