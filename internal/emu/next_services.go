@@ -123,7 +123,7 @@ type nextServicePayload struct {
 func (p nextServices) payload(abi string, load func(string) ([]byte, error)) (nextServicePayload, error) {
 	out := nextServicePayload{
 		id: p.id(), sums: make(map[string]string),
-		expect: nextServiceExpect{proxy: len(p.proxy) > 0, cleanup: p.clean},
+		expect: p.expect(),
 	}
 	add := func(name string, data []byte) {
 		out.files = append(out.files, nextModuleFile{name, data})
@@ -205,7 +205,16 @@ if start_cleanup; then record_service cleanup ready; else record_service cleanup
 `
 
 type nextServiceExpect struct {
-	proxy, cleanup bool
+	Proxy   bool `json:"proxy,omitempty"`
+	Cleanup bool `json:"cleanup,omitempty"`
+}
+
+func (p nextServices) expect() nextServiceExpect {
+	return nextServiceExpect{Proxy: len(p.proxy) > 0, Cleanup: p.clean}
+}
+
+func nextProxyBootError() *errs.Error {
+	return errs.New(errs.NotReady, "新引擎按应用代理未就绪，请检查 ModAVD 模块日志")
 }
 
 // cmdStart waits at most 3 seconds. After the rest of setup, allow another
@@ -218,9 +227,25 @@ const (
 	nextServiceWait    = nextProxyStartWait + nextServiceSlack
 )
 
-func (e nextServiceExpect) verify(g guestIO, warnCleanup func()) error {
-	if !e.proxy && !e.cleanup {
+func (e nextServiceExpect) verify(g guestIO, warnCleanup func(), bootID ...string) error {
+	if !e.Proxy && !e.Cleanup {
 		return nil
+	}
+	bound := ""
+	if len(bootID) > 0 {
+		// If Start observed a particular kernel boot, the shell must still
+		// be looking at that boot. A receipt from an intervening reboot
+		// cannot confirm the original Start.
+		if !isUUID(bootID[0]) {
+			if e.Cleanup {
+				warnCleanup()
+			}
+			if e.Proxy {
+				return nextProxyBootError()
+			}
+			return nil
+		}
+		bound = "[ \"$boot\" = \"" + bootID[0] + "\" ] || exit 1"
 	}
 	want := func(on bool) string {
 		if on {
@@ -231,6 +256,7 @@ func (e nextServiceExpect) verify(g guestIO, warnCleanup func()) error {
 	cmd := `su 0 sh -c 'cd ` + nextModuleDir + ` || exit 1
 boot=$(cat /proc/sys/kernel/random/boot_id)
 [ -n "$boot" ] || exit 1
+@BOUND@
 check() {
   saved=$(cat "service-$1.ready" 2>/dev/null)
   case "$saved" in
@@ -250,8 +276,8 @@ while :; do
   sleep 0.25
 done
 printf "proxy=%s\ncleanup=%s\n" "$p" "$c"'`
-	cmd = strings.NewReplacer("@PROXY@", want(e.proxy), "@CLEANUP@", want(e.cleanup),
-		"@POLLS@", strconv.FormatInt(int64(nextServiceWait/nextServicePoll), 10)).Replace(cmd)
+	cmd = strings.NewReplacer("@PROXY@", want(e.Proxy), "@CLEANUP@", want(e.Cleanup),
+		"@POLLS@", strconv.FormatInt(int64(nextServiceWait/nextServicePoll), 10), "@BOUND@", bound).Replace(cmd)
 	res := g.shell(cmd, nextServiceWait+2*time.Second)
 	proxyReady, cleanupReady := false, false
 	if res.Code == 0 {
@@ -264,11 +290,11 @@ printf "proxy=%s\ncleanup=%s\n" "$p" "$c"'`
 			}
 		}
 	}
-	if e.cleanup && !cleanupReady {
+	if e.Cleanup && !cleanupReady {
 		warnCleanup()
 	}
-	if e.proxy && !proxyReady {
-		return errs.New(errs.NotReady, "新引擎按应用代理未就绪，请检查 ModAVD 模块日志")
+	if e.Proxy && !proxyReady {
+		return nextProxyBootError()
 	}
 	return nil
 }

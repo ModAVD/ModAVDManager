@@ -4,13 +4,17 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"modavd/internal/adb"
 	"modavd/internal/appproxy"
+	"modavd/internal/avd"
 	"modavd/internal/errs"
 	"modavd/internal/guestpatch"
+	"modavd/internal/host"
 	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
@@ -67,7 +71,7 @@ func TestE25ModuleLifecycle(t *testing.T) {
 		got, err := m.ensureNextKernelSU(t.Context(), inst, mode, &progressor{}, guestpatch.Options{})
 		// Finishing module installation is not itself a receipt check. A
 		// normal launch carries the expected services to the final boot step.
-		if !restart && got.services.cleanup {
+		if !restart && got.services.Cleanup {
 			if err := got.services.verify(m.linkerIO(t.Context(), inst).guestIO, func() { t.Error("unexpected cleanup failure") }); err != nil {
 				t.Fatal(err)
 			}
@@ -215,5 +219,114 @@ func TestE25R2ReceiptAtEndOfSetup(t *testing.T) {
 				t.Fatalf("checked=%v warnings=%d error=%v", checked, warnings, err)
 			}
 		})
+	}
+}
+
+// Full Start flow, with the test process and in-memory adb fixtures instead
+// of an emulator. This is the same QEMU that a failed start leaves running.
+func TestE25R3SameBootStartRetriesRequiredProxyReceipt(t *testing.T) {
+	noQemuProcesses(t)
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	in := nextBootInstance(t, m, CreateRequest{})
+	if err := m.writeInitMeta(in.Index, true, "pixel", "", false, "host", nil); err != nil {
+		t.Fatal(err)
+	}
+	m.recordNextDebloatVersion(in.Index)
+	q := fakeQemu(t, filepath.Join(r.Dir, "fakeq"), in.Index, r.Ports().Console(in.Index), false, "")
+	writeNextRuntime(t, adb.NextDiscoveryDir(r), q.PID, fmt.Sprintf(nextRuntimeIni, r.Ports().Adb(in.Index), r.Ports().Console(in.Index), in.Dir, r.Ports().Console(in.Index)+2), time.Now())
+	withVar(t, &startFindQemu, func(*Manager, int) (host.Process, bool, error) { return q, true, nil })
+	withVar(t, &waitBootFindQemu, func(*Manager, int) (host.Process, bool, error) { return q, true, nil })
+	withVar(t, &listQemuProcesses, func() ([]host.Process, error) { return []host.Process{q}, nil })
+	withVar(t, &afterBootFindQemu, func(*Manager, int) (host.Process, bool, error) { return q, true, nil })
+	withVar(t, &waitBootProbe, func(*Manager, context.Context, int, time.Duration, bool) (bool, bool) { return true, true })
+	bootID := testBootA
+	withVar(t, &guestBootRead, func(int, bool) (bool, string, bool) { return true, bootID, false })
+	f := &nextBootFake{}
+	queries := 0
+	var receiptBoot string
+	m.ADB.Exec = func(ctx context.Context, args []string, out, stderr io.Writer) int {
+		cmd := strings.Join(args, " ")
+		if strings.Contains(cmd, "service-$1.ready") {
+			queries++
+			if !strings.Contains(cmd, `[ "$boot" = "`+bootID+`" ] || exit 1`) {
+				t.Errorf("receipt not pinned to current boot %s", bootID)
+			}
+			if receiptBoot == bootID {
+				fmt.Fprintln(out, "proxy=ready\ncleanup=missing")
+			} else {
+				fmt.Fprintln(out, "proxy=missing\ncleanup=missing")
+			}
+			return 0
+		}
+		return f.exec(ctx, args, out, stderr)
+	}
+	withVar(t, &startPrepareLaunch, func(*Manager, context.Context, *avd.Instance, instsettings.Settings, bool, ...string) (*launchPlan, error) {
+		t.Error("adopting Start must not launch again")
+		return nil, errs.New(errs.Internal, "unexpected launch")
+	})
+	// The original launch wanted a proxy, but the settings for the next
+	// cold boot now say off. Re-reading metadata would silently drop the check.
+	if err := m.writeSetupMarker(in.Index, setupMarker{QemuPID: q.PID, QemuCreated: q.Created,
+		ValidUntil: time.Now().Add(time.Hour).Unix(), NextServices: &nextServiceExpect{Proxy: true}}); err != nil {
+		t.Fatal(err)
+	}
+	start := func(wantFail bool) {
+		t.Helper()
+		done := false
+		res, err := m.Start(t.Context(), in.Index, StartOptions{NoBridge: true, Timeout: time.Second * 15, Progress: func(p Progress) {
+			if p.Step == "done" {
+				done = true
+			}
+		}})
+		rec, recordErr := m.readNextServiceBoot(in.Index)
+		if recordErr != nil || !rec.names(q) || !rec.Expect.Proxy || rec.BootID != bootID || rec.Verified == wantFail {
+			t.Fatalf("boot record=%+v error=%v", rec, recordErr)
+		}
+		if wantFail {
+			if errs.CodeOf(err) != errs.NotReady || done || res != nil || !m.nextBootProxyPending(in.Index, q) {
+				t.Fatalf("reported ready without a matching proxy receipt: res=%+v err=%v done=%t", res, err, done)
+			}
+			if rr, ok := m.readReady(in.Index); ok && rr.Done && rr.BootID == bootID {
+				t.Fatal("marked failed boot ready")
+			}
+		} else if err != nil || !done || res == nil || res.Launched || m.nextBootProxyPending(in.Index, q) {
+			t.Fatalf("valid receipt did not finish in-place: res=%+v err=%v done=%t", res, err, done)
+		}
+	}
+	start(true)
+	start(true)
+	m.removeSetupMarker(in.Index) // ordinary adoption after expiry still cannot skip the saved requirement
+	start(true)
+	receiptBoot = testBootA
+	start(false)
+	bootID = testBootB // guest reboot inside the same QEMU; the old receipt must fail
+	start(true)
+	receiptBoot = testBootB
+	start(false)
+	if queries != 6 {
+		t.Fatalf("checked %d times, want six", queries)
+	}
+}
+
+func TestE25R3NewQEMUUsesItsOwnReceiptRequirements(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	in := nextBootInstance(t, m, CreateRequest{})
+	i := in.Index
+	old := host.Process{PID: 45, Created: 123}
+	fresh := host.Process{PID: 45, Created: 456}
+	if _, err := m.trackNextServiceBoot(i, old, testBootA, &nextServiceExpect{Proxy: true}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := m.trackNextServiceBoot(i, fresh, testBootB, nil); r != nil || err != nil {
+		t.Fatalf("plain adoption inherited another process's requirements: %+v %v", r, err)
+	}
+	if m.nextBootProxyPending(i, fresh) {
+		t.Fatal("reused PID held another boot")
+	}
+	tracked, err := m.trackNextServiceBoot(i, fresh, testBootB, &nextServiceExpect{Cleanup: true})
+	if err != nil || tracked == nil || tracked.BootID != testBootB || tracked.Expect.Proxy || !tracked.Expect.Cleanup {
+		t.Fatalf("new boot got stale requirements: %+v %v", tracked, err)
 	}
 }

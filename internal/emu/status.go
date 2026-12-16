@@ -266,6 +266,14 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 			info.Status, info.SetupStep, info.SetupProgress = StatusStarting, setup.Step, setup.Progress
 		}
 		info.SetupUnfinished = setup.Unfinished
+		if in.NextPlay() && m.nextBootProxyPending(i, *p) {
+			// Unlike ordinary post-boot tuning, proxy readiness must
+			// not time out to online after an unsuccessful Start.
+			info.Status = StatusStarting
+			if info.SetupStep == "" {
+				info.SetupStep = readyStepTune
+			}
+		}
 	}
 	info.Busy = busyOf(m.stopping(i), startHeld, m.lockHeld(i, "bridge"))
 	// The bridge's startup task (bridgeboot.go): during its first boot the boot speaks for itself as above; once that

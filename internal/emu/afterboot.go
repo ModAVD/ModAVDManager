@@ -144,9 +144,15 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			}
 			// The receipt comes last: an optional worker must not skip the
 			// normal setup, and untuned boots must not appear proxy-enabled.
-			err := r.nextServices.verify(m.linkerIO(ctx, inst).guestIO, func() {
+			expect := r.nextServices
+			var bootID []string
+			if tracked, ok := ctx.Value(nextServiceBootKey{}).(*nextServiceBootRecord); ok {
+				expect = tracked.Expect
+				bootID = []string{tracked.BootID}
+			}
+			err := expect.verify(m.linkerIO(ctx, inst).guestIO, func() {
 				m.Log.Warnf("实例 %d 的新引擎后台应用清理未就绪，本次继续开机", i)
-			})
+			}, bootID...)
 			if cerr := ctxErr(ctx); cerr != nil {
 				return r, cerr
 			}

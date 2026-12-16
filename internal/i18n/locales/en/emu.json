@@ -1063,6 +1063,8 @@
   "新引擎只支持硬件渲染（host）和软件渲染（software），这个实例没有设置 hw.gpu.mode": "The new engine supports only hardware rendering (host) and software rendering (software); this instance does not set hw.gpu.mode",
   "新引擎只支持硬件渲染（host）和软件渲染（software），这个实例的渲染设置是 %q": "The new engine supports only hardware rendering (host) and software rendering (software); this instance's rendering setting is %q",
   "新引擎实例的 /data 未报告可用的 discard，无法回收磁盘空间": "Cannot reclaim space because /data on the new engine did not report discard support",
+  "新引擎开机服务回执要求无法读取": "Could not read the next engine's boot service receipt requirements.",
+  "新引擎开机服务回执要求未能保存": "Could not save the next engine's boot service receipt requirements.",
   "新引擎按应用代理未就绪，请检查 ModAVD 模块日志": "Per-app proxy on the next engine is not ready. Check the ModAVD module logs.",
   "新引擎数据盘需要同目录的 raw 后备盘 %s，不整理": "Compaction requires the new engine's raw backing file %s in the same folder",
   "新引擎的按应用代理、后台清理和诊断模式需要 Google Play 镜像和 KernelSU": "Per-app proxy, background cleanup and diagnostics on the next engine require the Google Play image and KernelSU.",

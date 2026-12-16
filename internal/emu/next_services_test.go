@@ -214,11 +214,11 @@ func TestE25R2BootReceipts(t *testing.T) {
 		code, warn   int
 		abort        bool
 	}{
-		{"cleanup missing", "cleanup=missing\n", nextServiceExpect{cleanup: true}, 0, 1, false},
-		{"proxy missing", "proxy=missing\n", nextServiceExpect{proxy: true}, 0, 0, true},
-		{"proxy OK cleanup failed", "proxy=ready\ncleanup=failed\n", nextServiceExpect{proxy: true, cleanup: true}, 0, 1, false},
-		{"proxy failed cleanup OK", "proxy=failed\ncleanup=ready\n", nextServiceExpect{proxy: true, cleanup: true}, 0, 0, true},
-		{"unreadable cannot validate proxy", "proxy=ready\ncleanup=ready\n", nextServiceExpect{proxy: true, cleanup: true}, 1, 1, true},
+		{"cleanup missing", "cleanup=missing\n", nextServiceExpect{Cleanup: true}, 0, 1, false},
+		{"proxy missing", "proxy=missing\n", nextServiceExpect{Proxy: true}, 0, 0, true},
+		{"proxy OK cleanup failed", "proxy=ready\ncleanup=failed\n", nextServiceExpect{Proxy: true, Cleanup: true}, 0, 1, false},
+		{"proxy failed cleanup OK", "proxy=failed\ncleanup=ready\n", nextServiceExpect{Proxy: true, Cleanup: true}, 0, 0, true},
+		{"unreadable cannot validate proxy", "proxy=ready\ncleanup=ready\n", nextServiceExpect{Proxy: true, Cleanup: true}, 1, 1, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			warnings := 0
@@ -299,4 +299,15 @@ func TestE25R2StaleAdoptedProfileNeverStarts(t *testing.T) {
 		return
 	}
 	t.Fatal("missing boot hook")
+}
+
+func TestE25R3UnknownGuestBootCannotConfirmRequiredProxy(t *testing.T) {
+	// No command is run if Start has no boot ID to pin it to.
+	if err := (nextServiceExpect{Proxy: true}).verify(guestIO{}, nil, ""); errs.CodeOf(err) != errs.NotReady {
+		t.Fatalf("unknown boot ID without rejection: %v", err)
+	}
+	warned := false
+	if err := (nextServiceExpect{Cleanup: true}).verify(guestIO{}, func() { warned = true }, ""); err != nil || !warned {
+		t.Fatalf("cleanup with unknown boot should only warn: %v warned=%t", err, warned)
+	}
 }

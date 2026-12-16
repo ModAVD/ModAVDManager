@@ -137,11 +137,12 @@ var tscNoWatchdogArgs = []string{"-append", "tsc=nowatchdog"}
 
 // launchPlan is what prepareLaunch settled before emulator.exe is started.
 type launchPlan struct {
-	engine   engine.Kind
-	args     []string
-	env      []string // added to emulatorEnv: KeepGuestTimeZoneEnv (regionalLaunch), modavd.toml's (EmulatorEnv), the keymap's
-	logPath  string
-	memoryMB int
+	engine       engine.Kind
+	args         []string
+	env          []string // added to emulatorEnv: KeepGuestTimeZoneEnv (regionalLaunch), modavd.toml's (EmulatorEnv), the keymap's
+	logPath      string
+	memoryMB     int
+	nextServices *nextServiceExpect // snapshot of the rooted Next launch, not its later settings
 }
 
 // prepareLaunch is AUTO-MAS _launch up to the Popen: the root's ports, components, another root's instance on our
@@ -203,6 +204,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	}
 	k := spec.Kind
 	var ramdisk, serviceID string
+	var nextServices *nextServiceExpect
 	if inst.NextPlay() {
 		profile, err := m.readNextServices(i)
 		if err != nil {
@@ -213,6 +215,8 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 		}
 		if settings.NextKernelSU != "off" {
 			serviceID = profile.id()
+			expect := profile.expect()
+			nextServices = &expect
 		}
 	}
 	if inst.NextPlay() && settings.NextKernelSU != "off" {
@@ -349,7 +353,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 			i, mode, inst.Resolution(), inst.FPS(), memoryMB, cpu, balloon, card, hideRebar, extra, strings.Join(args, " "))
 	}
 	env := append(regionalEnv, settingsEnv...)
-	return &launchPlan{engine: k, args: args, env: env, logPath: logPath, memoryMB: memoryMB}, nil
+	return &launchPlan{engine: k, args: args, env: env, logPath: logPath, memoryMB: memoryMB, nextServices: nextServices}, nil
 }
 
 // qemuPassthroughArgs is the per-engine place for arguments after -qemu. The
