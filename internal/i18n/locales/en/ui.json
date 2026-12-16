@@ -1,4 +1,7 @@
 {
+  "修改应用 root 设置": "Change root access for apps",
+  "正在修改应用 root 设置": "Changing root access for apps",
+  "请指定 enabled 为 true 或 false": "Set enabled to true or false.",
   "改写的操作只能另存为方案文件": "Modified controls can only be saved to a separate profile file",
   "要改写的操作编号无效": "Invalid number for the control to change",
   "请重新确认改写选项": "Review the selected changes again",

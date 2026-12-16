@@ -1,7 +1,7 @@
 // Package instsettings is the instance's own settings file, <root>\avd\mas_<i>.avd\modavd.toml (ModAVD/ModAVD#491):
 // advanced switches a person edits by hand, with a comment on each. It lives in the instance's folder, so copying an
 // instance copies it and deleting one deletes it. mas-avd.json keeps what the manager itself maintains and what the
-// manager's pages and `modavd set` change; nothing moves from there to here.
+// manager's pages and `modavd set` change; the app root switch is also editable in the UI and CLI.
 //
 // Every switch is "auto" unless the person pins it: a switch not written, or written "auto", follows what this version
 // of ModAVD recommends (option.auto, one place per switch in the table below), and a later version may recommend
@@ -63,6 +63,7 @@ const (
 	KeyGfxWatchdogPatch  = "guest.gfx_watchdog_patch"
 	KeyNDKTablePatch     = "guest.ndk_table_patch"
 	KeyNextKernelSU      = "guest.next_kernelsu"
+	KeyNextAppRoot       = "guest.next_app_root"
 	KeyLaunchPrefetch    = "guest.launch_prefetch"
 	KeyBakeLibPatches    = "guest.bake_lib_patches"
 )
@@ -143,6 +144,7 @@ type Settings struct {
 	// LaunchPrefetch replays the last-played game's start-up reads into the guest page cache after a boot
 	LaunchPrefetch bool
 	NextKernelSU   string
+	NextAppRoot    bool
 	// BakeLibPatches writes the guest library patches into the overlay of an instance with a writable system image
 	BakeLibPatches bool
 
@@ -312,6 +314,12 @@ var options = []option{
 		zh:    "新引擎 Google Play 镜像开机加载 KernelSU，允许 adb shell 使用 root，默认不给应用。改成 off 可用原版系统，跳过需要 root 的开机步骤。",
 		en:    "Load KernelSU on the next engine's Google Play image. The adb shell gets root access. Apps get none by default. Set off to boot the stock system and skip steps that require root.",
 		field: func(s *Settings) any { return &s.NextKernelSU },
+	},
+	{
+		key: KeyNextAppRoot, auto: "false",
+		zh:    "允许给应用 root。需要加载 KernelSU。打开后会安装官方管理应用，由你选择授权。拿到 root 的应用能读写整台实例的数据，部分游戏可能查到 KernelSU 应用。关闭会卸载管理应用、清除授权并重启。",
+		en:    "Allow root access for apps. Requires KernelSU. Choose apps in the official Manager installed when enabled. Apps with root can read and write all instance data. Some games may detect the Manager. Turning this off removes it, clears grants and restarts the instance.",
+		field: func(s *Settings) any { return &s.NextAppRoot },
 	},
 	{
 		key: KeyLaunchPrefetch, env: "MODAVD_LAUNCH_PREFETCH", auto: "true",
@@ -868,7 +876,7 @@ func Template(k engine.Kind) []byte {
 	for _, sec := range sections {
 		fmt.Fprintf(&b, "\n[%s]\n", sec)
 		for _, o := range options {
-			if o.section() != sec || (o.key == KeyNextKernelSU && k != engine.Next) {
+			if o.section() != sec || ((o.key == KeyNextKernelSU || o.key == KeyNextAppRoot) && k != engine.Next) {
 				continue
 			}
 			zh, en := o.zh, o.en

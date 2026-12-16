@@ -117,10 +117,10 @@ func playAliasMounted(fx linkerAliasIO, fix string) bool {
 
 // The shell cannot stat /data/adb itself. Missing su is normal only before
 // bootstrap. An adb failure must never be treated as a request to reinstall.
-const nextProbe = `su 0 sh -c 'test -x /data/adb/ksud || { echo missing; exit; }; echo installed; cd ` + nextModuleDir + ` 2>/dev/null || exit 0; cat module.prop; sha256sum linker64.alias 2>/dev/null || true'`
+const nextProbe = `su 0 sh -c 'test -x /data/adb/ksud || { echo missing; exit; }; echo installed; cd ` + nextModuleDir + ` 2>/dev/null || exit 0; test ! -f disable || echo disabled; test ! -f remove || echo removed; cat module.prop; sha256sum linker64.alias 2>/dev/null || true'`
 
 type nextModuleState struct {
-	installed                        bool
+	installed, disabled, removed     bool
 	version, original, alias, actual string
 }
 
@@ -136,6 +136,10 @@ func readNextModule(g guestIO) (nextModuleState, error) {
 		switch k {
 		case "installed":
 			s.installed = true
+		case "disabled":
+			s.disabled = true
+		case "removed":
+			s.removed = true
 		case "versionCode":
 			s.version = v
 		case "original":
@@ -219,6 +223,14 @@ func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mo
 	if err != nil {
 		return false, err
 	}
+	if state.removed || state.disabled {
+		if err := m.restoreNextModule(inst.Index, fx.guestIO, state); err != nil {
+			return false, err
+		}
+	} else if state.installed && state.version == "" {
+		// ksud may already have pruned the module during early boot.
+		m.Log.Warnf("实例 %d 的 modavd 模块缺失，将重新安装", inst.Index)
+	}
 	rec, alias, err := m.playAlias(inst.Index, fx, state)
 	if err != nil {
 		return false, err
@@ -250,6 +262,23 @@ func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mo
 	// Never shut down a running instance we only adopted. Module updates take
 	// effect next boot. EnsureLinkerAlias covers this boot in either case.
 	return mode == setupLaunched && (!state.installed || state.version == ""), nil
+}
+
+func (m *Manager) restoreNextModule(i int, g guestIO, s nextModuleState) error {
+	for _, step := range []struct {
+		needed bool
+		action string
+	}{{s.removed, "undo-uninstall"}, {s.disabled, "enable"}} {
+		if !step.needed {
+			continue
+		}
+		r := g.shell("su 0 /data/adb/ksud module "+step.action+" "+nextModuleID, 0)
+		if r.Code != 0 {
+			return fmt.Errorf("恢复 modavd 模块失败：%s", tail(r.Out, 200))
+		}
+	}
+	m.Log.Warnf("实例 %d 的 modavd 模块被禁用或标记为删除，已恢复", i)
+	return nil
 }
 
 func installNextModule(g guestIO, daemon, module []byte) error {

@@ -181,6 +181,9 @@ func TestNextPlayBootAndAlias(t *testing.T) {
 		t.Fatal("accepted the old bundle directory")
 	}
 	for _, file := range files {
+		if file.IsManager {
+			continue
+		}
 		writeTestFile(t, filepath.Join(dir, file.Name), "fake")
 	}
 	if !r.NextKernelSUStatus().Installed {

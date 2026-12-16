@@ -259,7 +259,7 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	res.Warnings = col.Messages()
 	if res.nextRestart {
 		if opt.nextRestarted {
-			return res, errs.New(errs.LaunchFailed, "重启后仍未找到 KernelSU 或 ModAVD 模块，请检查启动日志")
+			return res, errs.New(errs.LaunchFailed, "重启后 KernelSU 设置仍未完成，请检查启动日志")
 		}
 		if m.bootStopped(i, res.qemu) {
 			return nil, errBootStopped
@@ -847,7 +847,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	if ab.nextRestart {
 		res.nextRestart = true
-		prog.emit("ksu-restart", fmt.Sprintf("实例 %d：已安装 KernelSU，正在关机再开机以启用模块", i), progressIme)
+		prog.emit("ksu-restart", fmt.Sprintf("实例 %d：正在关机再开机以应用 KernelSU 更改", i), progressIme)
 		return res, nil
 	}
 	if ab.LinkerAliasUnknown {

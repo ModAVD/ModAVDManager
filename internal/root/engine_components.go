@@ -111,6 +111,9 @@ func (r *Root) NextKernelSUStatus() ComponentStatus {
 	p := kernelsu.WindowsX64API37Profile
 	dir := p.NextDir(r.EngineEmulatorDir())
 	for _, f := range p.Files {
+		if f.IsManager {
+			continue
+		}
 		if _, err := p.ReadVerified(dir, f.Name); err != nil {
 			return c
 		}

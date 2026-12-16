@@ -75,7 +75,7 @@ func TestTemplateIsAllAuto(t *testing.T) {
 		lines = append(lines, line)
 	}
 	vals, warns = parse([]byte(strings.Join(lines, "\n")))
-	if len(warns) != 0 || len(vals) != len(options)-1 {
+	if len(warns) != 0 || len(vals) != len(options)-2 {
 		t.Fatalf("uncommented template: %v %q", vals, warns)
 	}
 	s, _ := resolve(vals, noEnv)
@@ -83,7 +83,7 @@ func TestTemplateIsAllAuto(t *testing.T) {
 		t.Errorf("uncommented template pins %q", nd)
 	}
 	for _, o := range options {
-		if o.key == KeyNextKernelSU {
+		if o.key == KeyNextKernelSU || o.key == KeyNextAppRoot {
 			continue
 		}
 		if !vals[o.key].auto || vals[o.key].value != o.auto {
@@ -427,6 +427,7 @@ func TestSummary(t *testing.T) {
 		"guest.gfx_watchdog_patch = auto（开）",
 		"guest.ndk_table_patch = auto（开）",
 		"guest.next_kernelsu = auto（开）",
+		"guest.next_app_root = auto（关）",
 		"guest.launch_prefetch = auto（开）",
 		"guest.bake_lib_patches = auto（开）",
 		"",
