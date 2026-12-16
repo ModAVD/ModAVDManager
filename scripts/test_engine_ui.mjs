@@ -515,7 +515,7 @@ async function card(inst, { preview = true, caps, check } = {}) {
       },
     } },
     'dom.js': dom,
-    'format.js': Object.fromEntries(['label', 'ownTitle', 'stripInst', 'pct', 'cfgText', 'quoted', 'defaultName', 'uptime', 'dur', 'diskCompactText', 'playStoreText', 'ksuText', 'gles32Text'].map((k) => [k, (x) => typeof x === 'string' ? x : ''])),
+    'format.js': Object.fromEntries(['label', 'ownTitle', 'stripInst', 'pct', 'cfgText', 'quoted', 'defaultName', 'uptime', 'dur', 'diskCompactText', 'diskReclaimText', 'playStoreText', 'ksuText', 'gles32Text'].map((k) => [k, (x) => typeof x === 'string' ? x : ''])),
     'ui.js': { toast: (o) => toasts.push(o), toastError: noop, copyText: noop, openMenu: noop },
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: () => null },
@@ -634,7 +634,8 @@ test('the Play image menu offers offline compaction and clone without store tran
   assert.equal(off.named('复制实例').disabled, false);
   assert.equal(off.named('整理磁盘').disabled, false);
   assert.match(off.named('整理磁盘').title, /回收/);
-  assert.equal(on.named('整理磁盘').disabled, true);
+  // a running instance is offered too now: the reclaim shuts it down and starts it again
+  assert.equal(on.named('整理磁盘').disabled, false);
   for (const label of ['补全 Google Play 商店…', '移除 Google Play 商店…', '启用 KernelSU（实验）…',
     '恢复更新前的执行桥', '开启报告 GLES 3.2（实验）…', '按应用走代理…', '按键映射…']) {
     assert.equal(off.labels.includes(label), false, label);

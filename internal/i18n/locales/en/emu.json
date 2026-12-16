@@ -1486,5 +1486,22 @@
   "读不出系统 linker64 的哈希": "Could not read the system linker64 hash",
   "读取已挂载的 linker64 别名失败：%s": "Could not read the mounted linker64 alias: %s",
   "这个实例的系统镜像自带 Google Play 商店，不支持安装或移除": "The Google Play Store is built into this image and cannot be installed or removed",
-  "重启后仍未找到 KernelSU 或 ModAVD 模块，请检查启动日志": "KernelSU or the ModAVD module is still missing after restart. Check the boot log"
+  "重启后仍未找到 KernelSU 或 ModAVD 模块，请检查启动日志": "KernelSU or the ModAVD module is still missing after restart. Check the boot log",
+  "ModAVD 实例 %d 正开着，回收并整理要先关机，做完再按原来的方式开回来": "ModAVD instance %d is running; reclaiming and compacting shuts it down first and starts it again the same way afterwards",
+  "vold 的空闲维护结束了，但没有 /data 的回收结果": "vold's idle maintenance ended without a /data trim result",
+  "不能回收并整理磁盘": "cannot reclaim and compact the disk",
+  "实例 %d 回收并整理完成": "instance %d reclaimed and compacted",
+  "实例 %d 已经关机，整理没做成，没有开回来": "instance %d is shut down; the compaction failed and it was not started again",
+  "实例 %d 正在后台开机，准备回收磁盘空间": "instance %d is booting headless in the background to reclaim disk space",
+  "实例 %d 正在回收磁盘空间": "instance %d is reclaiming disk space",
+  "实例 %d 正在按原来的方式开回来": "instance %d is starting again the way it ran",
+  "实例 %d 正在整理磁盘": "instance %d is compacting the disk",
+  "实例 %d 正在正常关机": "instance %d is shutting down normally",
+  "实例 %d 正在等回收完成": "instance %d is waiting for the reclaim to finish",
+  "实例 %d 没能按原来的方式开回来：%s": "instance %d could not be started again the way it ran: %s",
+  "实例 %d 的回收没确认完成：%s": "the reclaim of instance %d was not confirmed: %s",
+  "实例 %d 的回收没确认完成：等了 %.0f 分钟，照常整理磁盘": "the reclaim of instance %d was not confirmed: waited %.0f minutes; compacting anyway",
+  "实例 %d 读不到客体的运行时间，没等回收完成就整理": "could not read the guest uptime for instance %d; compacting without waiting for the reclaim",
+  "实例开着时确认要关机：命令行加 --yes，管理器里在确认框点「关机并整理」": "confirm shutting a running instance down: add --yes on the command line, or click \"Shut down and compact\" in the manager",
+  "读不到客体的运行时间": "the guest uptime could not be read"
 }

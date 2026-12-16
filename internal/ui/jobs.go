@@ -31,6 +31,7 @@ const (
 	rootJobIndex   = -1
 
 	kindDiskCompact = "disk-compact"
+	kindDiskReclaim = "disk-reclaim"
 
 	// the Google Play Store (playstore.go): an instance's install and uninstall, the root's import of its files
 	kindPlayStoreInstall   = "playstore-install"
@@ -85,6 +86,8 @@ func kindLabel(kind string) string {
 		return "发送操作"
 	case kindDiskCompact:
 		return "整理磁盘"
+	case kindDiskReclaim:
+		return "回收并整理磁盘"
 	case kindPlayStoreInstall:
 		return "补全 Google Play 商店"
 	case kindPlayStoreUninstall:
@@ -123,7 +126,7 @@ func bootJob(kind string) bool {
 	switch kind {
 	case kindStart, kindCreate, "restart", kindPlayStoreInstall, kindPlayStoreUninstall,
 		kindKernelSUInstall, kindKernelSUUninstall, kindKernelSUModuleInstall, kindKernelSUModuleRemove,
-		kindBridgeRestore, kindGLES32On, kindGLES32Off:
+		kindBridgeRestore, kindGLES32On, kindGLES32Off, kindDiskReclaim:
 		return true
 	}
 	return false

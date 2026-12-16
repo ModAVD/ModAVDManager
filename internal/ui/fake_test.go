@@ -510,6 +510,19 @@ func (b fakeBackend) DiskCompact(ctx context.Context, i int) (*emu.DiskCompactRe
 		BeforeOnDiskBytes: 12 << 30, AfterOnDiskBytes: 10 << 30, FreedBytes: 2 << 30}, nil
 }
 
+func (b fakeBackend) DiskReclaim(ctx context.Context, i int, opt emu.DiskReclaimOptions) (*emu.DiskReclaimResult, error) {
+	if err := b.diskCall("reclaim", i); err != nil {
+		return nil, err
+	}
+	if opt.Progress != nil {
+		opt.Progress(emu.Progress{Step: "reclaim_trim", Message: "正在回收磁盘空间"})
+	}
+	return &emu.DiskReclaimResult{Index: i, WasRunning: opt.Yes, Restarted: opt.Yes, Stopped: !opt.Yes,
+		TrimConfirmed: true, DiscardMaxBytes: 1 << 31,
+		Compact:  &emu.DiskCompactResult{Index: i, Overlay: `C:\fake\userdata-qemu.img.qcow2`, BeforeOnDiskBytes: 12 << 30, AfterOnDiskBytes: 10 << 30, FreedBytes: 2 << 30},
+		Warnings: []string{}}, nil
+}
+
 func (fakeBackend) AdbRun(context.Context, adb.RunOptions, ...string) adb.Result {
 	panic("Windows manager screenshots must use shared memory")
 }

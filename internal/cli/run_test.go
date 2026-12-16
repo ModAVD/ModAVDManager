@@ -244,6 +244,15 @@ func (f *fakeManager) DiskCompact(ctx context.Context, i int) (*emu.DiskCompactR
 		AfterOnDiskBytes: 2 * gb, FreedBytes: gb}, nil
 }
 
+func (f *fakeManager) DiskReclaim(ctx context.Context, i int, opt emu.DiskReclaimOptions) (*emu.DiskReclaimResult, error) {
+	f.record("disk-reclaim " + itoa(i) + " yes=" + strconv.FormatBool(opt.Yes))
+	const gb = int64(1) << 30
+	return &emu.DiskReclaimResult{Index: i, WasRunning: opt.Yes, Restarted: opt.Yes, Stopped: !opt.Yes, TrimConfirmed: true,
+		DiscardMaxBytes: 2147483648,
+		Compact:         &emu.DiskCompactResult{Index: i, Overlay: "x", BeforeOnDiskBytes: 3 * gb, AfterOnDiskBytes: 2 * gb, FreedBytes: gb},
+		Warnings:        []string{}}, nil
+}
+
 func (f *fakeManager) InstallAPK(ctx context.Context, i int, apkPath string) (*emu.InstallResult, error) {
 	f.record("install " + itoa(i) + " " + apkPath)
 	if f.install != nil {
@@ -1174,6 +1183,34 @@ func TestDiskCompact(t *testing.T) {
 		if !strings.Contains(r.stdout, s) {
 			t.Errorf("json data lacks %s: %s", s, r.stdout)
 		}
+	}
+}
+
+func TestDiskReclaim(t *testing.T) {
+	h := newHarness()
+	r := h.run(t, nil, "disk", "3", "reclaim")
+	want := "实例 3 整理磁盘完成：覆盖层占用 3.0 GB → 2.0 GB，省下 1.0 GB\n回收已确认完成\n实例原来关着，做完已经关掉\n"
+	if r.code != 0 || r.stdout != want {
+		t.Errorf("text: code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
+	}
+	if got := h.fake.callList(); len(got) != 1 || got[0] != "disk-reclaim 3 yes=false" {
+		t.Errorf("calls = %q", got)
+	}
+	r = h.run(t, nil, "--json", "disk", "mas_3", "RECLAIM", "--yes")
+	if m := envelope(t, r.stdout); m["ok"] != true {
+		t.Errorf("json: %s", r.stdout)
+	}
+	if !strings.Contains(r.stdout, `"trim_confirmed":true`) || !strings.Contains(r.stdout, `"restarted":true`) {
+		t.Errorf("json data: %s", r.stdout)
+	}
+	if got := h.fake.callList(); len(got) != 2 || got[1] != "disk-reclaim 3 yes=true" {
+		t.Errorf("calls = %q", got)
+	}
+	// --yes is only for reclaim
+	h = newHarness()
+	r = h.run(t, nil, "disk", "3", "compact", "--yes")
+	if r.code != 2 || len(h.fake.callList()) != 0 {
+		t.Errorf("compact --yes: code %d calls %q stderr %q", r.code, h.fake.callList(), r.stderr)
 	}
 }
 
