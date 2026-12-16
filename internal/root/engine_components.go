@@ -22,6 +22,8 @@ import (
 	"sync"
 
 	"modavd/internal/errs"
+	"modavd/internal/kernelsu"
+	"modavd/internal/playstore"
 )
 
 // Engine names as mas-avd.json writes them (engine.Kind's values). root cannot
@@ -52,11 +54,11 @@ const (
 // show it. The API 37 image's own source.properties says Pkg.Revision=7 even
 // though the archive is r08: it is recognised by the download's coordinates and
 // hash, never by that revision.
-const NextSystemImageName = "系统镜像 Android 37.0 Google APIs x86_64"
+const NextSystemImageName = "系统镜像 Android 37.0 Google Play x86_64"
 
-// nextSystemImageTarget is the image's directory under <sdk>.
-func nextSystemImageTarget() string {
-	return filepath.Join("system-images", "android-37.0", "google_apis", "x86_64")
+// NextSystemImageTarget is the image's directory under <sdk>.
+func NextSystemImageTarget() string {
+	return filepath.Join("system-images", "android-37.0", "google_apis_playstore", "x86_64")
 }
 
 // NextSystemImageComponent is the API 37 system image: the facts in the task
@@ -64,7 +66,7 @@ func nextSystemImageTarget() string {
 // size the maintainers counted, and per-file pins.
 //
 // Complete runs on every fetch, including its "already installed" check, so
-// KeyHashes holds only the two small files. system.img (5.5 GB), vendor.img and
+// KeyHashes holds only the two small files. system.img, vendor.img and
 // source.properties are pinned in UnpackedHashes instead, which only install
 // checks right after a download is unpacked: status and pre-boot checks ask
 // Present (the key files exist) and must never hash the big files.
@@ -73,32 +75,48 @@ func nextSystemImageTarget() string {
 // pinned, Complete also requires exactly one Pkg.Revision line equal to it;
 // that file and Version have to stay in step.
 func NextSystemImageComponent() SDKComponent {
+	p := playstore.NextProfile()
 	return SDKComponent{
 		ID: "system-image", Name: NextSystemImageName,
-		FetchName: "系统镜像（Android 37.0 Google APIs x86_64）", Version: "7",
-		Target: nextSystemImageTarget(), StatusFiles: systemImageFiles(),
-		URL: "sys-img/google_apis/x86_64-37.0_r08.zip", ZipName: "x86_64-37.0_r08.zip",
-		Size:        2143899425,
-		SHA1:        "a266cfbcf4d6c769b166c0af4d68eff0e4f4a5e3",
-		SHA256:      "75ed072b88f9bb7edde0e3d22427deddbdad8be168b058a79269b55de40f6f25",
+		FetchName: "系统镜像（Android 37.0 Google Play x86_64）", Version: p.Revision,
+		Target: NextSystemImageTarget(), StatusFiles: systemImageFiles(),
+		URL: p.ImageURL, ZipName: p.ZipName,
+		Size:        p.ImageSize,
+		SHA1:        p.ImageSHA1,
+		SHA256:      "3886378ca65f04cf2b05bd0e53fb83b74ae0aa674e7da612c21461136051e926",
 		ArchiveRoot: "x86_64", KeyFiles: systemImageFiles(),
 		// The small files Complete may hash on every fetch.
 		KeyHashes: map[string]string{
 			"kernel-ranchu": "b044f78db74915d62f87d70824538e6061c923883c808af88b905af41cee12be",
-			"ramdisk.img":   "6cf2a1e65c1febbda9e627997f73e89481d085456fe2090daf4a1c826c742e0b",
+			"ramdisk.img":   "0f2e694d5a46e4dd8cd92a62bbfb7f1c4de454348fac21104a6c7e140ed989a7",
 		},
-		// All 32 entries of the r08 archive unpack to this; counted by the maintainers, not estimated.
-		ExtractedBytes: 5690201335,
+		// All entries of the r08 archive unpack to this; counted by the maintainers, not estimated.
+		ExtractedBytes: 2841942515,
 		Properties:     "Pkg.Revision=7\n",
 		// Checked once after unpacking (components.install), never by Complete.
 		UnpackedHashes: map[string]string{
-			"system.img":        "1803fe79a90a9d5e070ff203581e1001770d71ee82ffaf1a26277480de7188c8",
-			"vendor.img":        "fa67565513ebb5c935a513edd3cd254e36e619473c563cffe3cfab017513db49",
+			"system.img":        "11efb3b1510ec16445a41366d539541ac830c14ba3e7f7d44926370e3c02ec62",
+			"vendor.img":        "c48efbd2497b0915563f651da0dbe71df8932eea4810f84a207d2678c0c173a8",
 			"kernel-ranchu":     "b044f78db74915d62f87d70824538e6061c923883c808af88b905af41cee12be",
-			"ramdisk.img":       "6cf2a1e65c1febbda9e627997f73e89481d085456fe2090daf4a1c826c742e0b",
-			"source.properties": "1f50787fdc2c40508ba14e4bfb1e402c8a71bf435a59f9301e0f841807a07f8e",
+			"ramdisk.img":       "0f2e694d5a46e4dd8cd92a62bbfb7f1c4de454348fac21104a6c7e140ed989a7",
+			"source.properties": "f22134fe8689fec1ffa4559e13913a98fe664fcf2a091267be9f20a7b9a78068",
 		},
 	}
+}
+
+// NextKernelSUStatus describes the bundled files even before the Google image
+// is installed. The launch separately selects the profile by the image's KMI.
+func (r *Root) NextKernelSUStatus() ComponentStatus {
+	c := ComponentStatus{ID: "kernelsu-next", Name: "KernelSU", Optional: true}
+	p := kernelsu.WindowsX64API37Profile
+	dir := p.NextDir(r.EngineEmulatorDir())
+	for _, f := range p.Files {
+		if _, err := p.ReadVerified(dir, f.Name); err != nil {
+			return c
+		}
+	}
+	c.Version, c.Installed = p.Version, true
+	return c
 }
 
 // NextComponents is the new engine's Google component table: the same
@@ -169,6 +187,7 @@ func (r *Root) nextComponents() []ComponentStatus {
 		sdkItem("platform-tools"),
 		emulator,
 		sdkItem("system-image"),
+		r.NextKernelSUStatus(),
 		launcher,
 		{ID: "ime", Name: ImeName, Installed: isFile(r.ImeAPK()), Optional: true},
 		{ID: "installer", Name: InstallerName, Installed: isFile(r.InstallerAPK()), Optional: true},
@@ -195,7 +214,7 @@ func (r *Root) MissingFor(kind string) []string {
 // package.
 const (
 	NextFetchComponentsAdvice = "在管理器里点「补全组件」并选择新引擎，或运行 tools\\modavd.exe components fetch --engine next；" +
-		"它会先显示《Android 软件开发套件许可协议》，输入 y 同意后从官方渠道下载 Android 37.0 系统镜像（约 2 GB，中断了再运行会接着下），完成后再检查一次"
+		"它会先显示《Android 软件开发套件许可协议》，输入 y 同意后从官方渠道下载 Android 37.0 Google Play 系统镜像（约 2.2 GB，中断了再运行会接着下），完成后再检查一次"
 	NextPackageAdvice = "新引擎随 ModAVD 发布包一起提供，不单独下载：请从 https://github.com/ModAVD/ModAVD/releases 重新下载并完整解压发布包，" +
 		"或更新到带新引擎的版本"
 )

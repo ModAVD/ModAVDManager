@@ -6,6 +6,22 @@ import (
 	"net/http"
 )
 
+// handleDiskInfo is GET /api/instances/{i}/disk: the data disk's sizes and sparse attribute, read once when the
+// instance page asks for the details (the list poll never runs it). It is DiskDetails, not the CLI's full check: no
+// start lock and no qemu-img, so it cannot hold up a boot.
+func (s *server) handleDiskInfo(w http.ResponseWriter, r *http.Request) {
+	i, ok := pathIndex(w, r)
+	if !ok {
+		return
+	}
+	res, err := s.mgr.DiskDetails(r.Context(), i)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 // handleDiskCompact is POST /api/instances/{i}/disk-compact: rewrites the shut-down instance's data disk file without
 // the freed clusters. Long rewrites can be canceled through the job's cancel action.
 func (s *server) handleDiskCompact(w http.ResponseWriter, r *http.Request) {

@@ -45,6 +45,10 @@ type backend interface {
 	Check(ctx context.Context, opt emu.CheckOptions) (*emu.CheckResult, error)
 	Shell(ctx context.Context, i int, command string, timeout time.Duration) (*emu.ShellResult, error)
 	InstallAPK(ctx context.Context, i int, apkPath string) (*emu.InstallResult, error)
+	// DiskDetails reports the data disk's sizes and sparse attribute of one instance (the overlay and the new
+	// engine's backing), read on demand by the instance page; the list poll never calls it. It reads only the qcow2
+	// header and the host file attributes: no start lock, no qemu-img check.
+	DiskDetails(ctx context.Context, i int) (*emu.DiskDetailsResult, error)
 	// DiskCompact rewrites the data disk of a stopped instance.
 	DiskCompact(ctx context.Context, i int) (*emu.DiskCompactResult, error)
 	// PlayStore is `modavd playstore <i> <action>`; PlayStoreCheck what it refuses before touching the instance (no

@@ -56,6 +56,7 @@ const allowInstallSourcesScript = `set -o pipefail; ` +
 	`exit $fail`
 
 type afterBootResult struct {
+	nextRestart     bool
 	FirstBoot       bool
 	HostIME         bool
 	ZygoteRestarted bool
@@ -105,9 +106,10 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	var r afterBootResult
 	i := inst.Index
 	if inst.Engine == engine.Next {
-		// Finish setup and start launch prefetch before best-effort trim.
-		r, err := m.afterBootNext(ctx, inst, mode, orientation, logPath, prog)
-		if err == nil && ctx.Err() == nil {
+		// The new engine's setup is its own, much smaller one (afterboot_next.go).
+		rooted := !inst.NextPlay() || settings.NextKernelSU != "off"
+		r, err := m.afterBootNext(ctx, inst, mode, orientation, logPath, prog, rooted)
+		if err == nil && ctx.Err() == nil && rooted && !r.nextRestart {
 			m.setupLaunchPrefetch(ctx, inst, settings, prefetchPackage)
 			if !m.autoTrimSkipped(i, r.FirstBoot) {
 				m.autoTrim(ctx, i, mode)

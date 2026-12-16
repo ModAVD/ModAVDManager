@@ -11,7 +11,7 @@ const SystemImageChoiceName = "系统镜像（Android 14 或 Android 17）"
 
 // FetchComponentsChoiceAdvice is FetchComponentsAdvice for a root that may use either image.
 const FetchComponentsChoiceAdvice = "在管理器里点「补全组件」并选一种系统镜像，或运行 tools\\modavd.exe components fetch（Android 14，约 1.5 GB）" +
-	"或 tools\\modavd.exe components fetch --engine next（Android 17，约 2 GB）；它会先显示《Android 软件开发套件许可协议》，" +
+	"或 tools\\modavd.exe components fetch --engine next（Android 17 Google Play，约 2.2 GB）；它会先显示《Android 软件开发套件许可协议》，" +
 	"输入 y 同意后从官方渠道下载 adb 和所选的系统镜像（中断了再运行会接着下），完成后再检查一次"
 
 // ImageChoice is which of the two system images are installed and whether either may be used.

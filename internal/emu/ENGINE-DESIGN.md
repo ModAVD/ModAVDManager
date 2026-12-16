@@ -9,7 +9,7 @@
 1. 引擎类型是**实例属性**，记在 `mas-avd.json` 的 `instances.<i>.engine`；没有这个键就是经典引擎。
 2. `root.Platform` 收缩成**宿主属性**（adb 名、包后缀、镜像 OS/架构、Windows/macOS 判定）。可执行文件名、qemu 名、镜像目录、目标 API、客体 ABI 这些「其实是引擎的」字段挪到新的 `engine.Spec`。
 3. 经典引擎的启动参数、`config.ini`、`mas_<i>.ini`、`mas-avd.json` 写入保持逐字节不变。做法是**分派器调用原来的函数**，不重写经典分支；再用金样测试锁住。
-4. 新引擎在 Windows 上直接开放，支持复制、Play 商店、数据盘信息、整理、回收和预读。扩盘、下载盘、执行桥和 KernelSU 仍不可用。
+4. 新引擎在 Windows 上直接开放，使用 Google Play 正式版镜像和随包的 KernelSU，支持复制、数据盘信息、整理、回收和预读。扩盘、下载盘和执行桥仍不可用。0.51 预览版的 Google APIs 实例不能开机。
 5. 两套引擎都在整包里，新引擎放在 `sdk\emulator\engine-next\`（已定；组包时上机核一次能不能从那里起，不行就改兄弟目录）。
 6. 截图**已定**：在新引擎里实现和经典同名、同格式的共享内存（ModAVD/ModAVD#576 的 A8），随包的截图库不改。所以新引擎的 `Screenshot` 也是 `shm`，管理器这边读共享内存的调用点不用按引擎分。A8 做完之前，新类型的截图就是暂时不可用，不另做 adb 的退路。
 
@@ -50,7 +50,7 @@
 | 键 | 经典 | 新引擎 |
 | --- | --- | --- |
 | `target` | `android-34`（macOS `android-35`） | `android-37.0` |
-| `image.sysdir.1` | `system-images\android-34\google_apis\x86_64\` | `system-images\android-37.0\google_apis\x86_64\` |
+| `image.sysdir.1` | `system-images\android-34\google_apis\x86_64\` | `system-images\android-37.0\google_apis_playstore\x86_64\` |
 | `trampoline.force_version` | 不写 | `10` |
 | `hw.ramSize` | `<n>M` | 纯数字 `<n>` |
 
@@ -181,14 +181,14 @@ func opsFor(k engine.Kind) engineOps
 | qemu | `qemu\windows-x86_64\qemu-system-x86_64.exe` | `bin\qemu-system-x86_64.exe`（在引擎目录的 `bin\` 下，**不和启动器并排**），**没有 `-headless` 版** |
 | 进程树 | `emulator.exe` → `qemu-system-x86_64[-headless].exe` | `emulator.exe` → `qemu-system-x86_64.exe` + `crashpad_handler` |
 | 目标 API | `android-34`（macOS `android-35`） | `android-37.0` |
-| 镜像 | `system-images\android-34\google_apis\x86_64` | `system-images\android-37.0\google_apis\x86_64` |
+| 镜像 | `system-images\android-34\google_apis\x86_64` | `system-images\android-37.0\google_apis_playstore\x86_64` |
 | 运行锁 | `hardware-qemu.ini.lock` | 不用；只认运行时文件（§7.5） |
 | 窗口 | qemu 自己的窗口 | 引擎永远 `-no-window`；管理器起 `fishtank.exe @<avd 名> -fishtank <控制台端口> -adb-server-port <这个根的 adb server 端口> -verbose`（`fishtank.exe` 在 `<sdk>\emulator\`，和经典引擎共用 Qt 库，§7.7） |
 | 截图 | `SHM_videmulator<console>` 共享内存 | 同一个共享内存（引擎里实现，§7.6） |
 | 发现目录 | 用户 `%LOCALAPPDATA%\Temp\avd\running` | 按根的专用 `LOCALAPPDATA`；`ANDROID_TMP` 指向当前用户拥有的专用目录 |
 | 内存 | 默认 6144；3072/4096/5120/6144/8192 | 默认 6144；3072/4096/6144；低于 4096 时 `-memory N -lowram` |
 | 磁盘工具 | 全部 | 信息、关机整理、手动与自动回收、数据盘及启动预读（§7.10） |
-| 执行桥 / Play 商店 / KernelSU | 支持 | 仅支持 Play 商店，无需执行桥 |
+| 执行桥 / Play 商店 / KernelSU | 支持 | 镜像自带 Play 商店，随包提供 KernelSU，不支持执行桥 |
 | 客体库补丁 | 按 API 34 x86_64 镜像 | 按 API 37 x86_64 镜像，新补丁在 zygote 之前挂（ModAVD/ModAVD#580） |
 
 ### 2.5 `Platform` 里留什么
@@ -324,7 +324,7 @@ func opsFor(k engine.Kind) engineOps
 
 ### 3.3c 新引擎首个版本做哪些开机后步骤（B5 已定）
 
-新引擎的 `afterBoot` 先调用 `afterBootNext`（`internal/emu/afterboot_next.go`），完成初始化或后续检查、宿主输入法设置。成功返回且启动未取消时，先调用 `setupLaunchPrefetch`，再按需调用 `autoTrim`。自动回收失败只写日志，保留原开机结果。
+新引擎的 `afterBoot` 先调用 `afterBootNext`（`internal/emu/afterboot_next.go`），完成初始化或后续检查、宿主输入法设置。成功返回、启动未取消、有 root 且无需重启时，先调用 `setupLaunchPrefetch`，再按需调用 `autoTrim`。自动回收失败只写日志，保留原开机结果。
 
 | 步骤（函数） | 新类型 | 理由 |
 | --- | --- | --- |
@@ -335,7 +335,7 @@ func opsFor(k engine.Kind) engineOps
 | 开机守护（`startBootWatch`） | 不做（等上机验证） | 客体自己重启后补做调优的路还没在新引擎上验证。 |
 | 客体库补丁（`earlyGuestFixes` / `ensureGuestFixes` / `bakeGuestFixes`） | 不做经典的库补丁；做 linker64 符号名副本（`EnsureLinkerAlias`，每次开机挂一次） | 经典补丁按 API 34 x86_64 镜像的原文件哈希选，新镜像对不上；新镜像的补丁是 B11 的 linker 这一步（ModAVD/ModAVD#580），挂载不跨重启，所以每次开机都重新挂。 |
 | 执行桥（`setupBridgeGames`、`setupNoSigsegv`、桥的安装/更新） | 不做 | 新引擎第一版不支持执行桥。 |
-| Play 商店、KernelSU | 不在开机时安装 | 商店可单独补全，KernelSU 不支持。 |
+| Play 商店、KernelSU | 镜像自带商店，默认启用 KernelSU | `ensureNextKernelSU` 检查并安装模块。需要冷重启时先返回，重启后继续设置。 |
 | 桌面（`installLauncher`、`ensureListLauncher`、卸载 Pixel 桌面、`showListHome`） | 做 | API 37 镜像的桌面就是 Pixel Launcher，包名和 API 34 相同（上机读到），装列表桌面、设默认、卸 Pixel 的命令照经典；预装应用表只停用镜像里确实有的包。 |
 | 宿主输入法（`setupNextHostIme`） | 做 | 必要设置之后检查，也用于接管已启动实例。 |
 | 语言/时区（`applyRegional`、`applyZoneOnce`） | 做 | 语言经 `updatePersistentConfiguration` 写入，时区在启动时经 `-timezone` 设一次；API 37 上 `persist.sys.locale` 为空、语言在 `ro.product.locale`（上机事实），读语言已有这个回退。 |
@@ -347,7 +347,7 @@ func opsFor(k engine.Kind) engineOps
 | 宿主调度调优、idlepoll（`tuneHostScheduling`、`setupIdlepoll`） | 不做（等上机验证） | 只动宿主上的 qemu，风险低，但没在新引擎上验证过。 |
 | 截图共享内存（`shot`） | 不做（等上机验证） | 新引擎的共享内存（A8，§7.6）还没做。 |
 | 数据盘预读与启动预读（`startDataPrefetch`、`setupLaunchPrefetch`） | 做 | E11 支持宿主预读覆盖层和开机后在客体回放。 |
-| 自动回收（`autoTrim`） | 按期触发 | 接管已运行实例、实例首次设置（刚建的盘没有可回收空间）和新建过程中的各次开机都跳过；新建过程的回收在最终验收后按自己的预算做（`trimAfterBridge`）。Android 17 的回收效果待上机核对。 |
+| 自动回收（`autoTrim`） | 按期触发 | 接管已运行实例、首次设置、新建过程中的各次开机、关闭 KernelSU 或等待模块重启时都跳过。Android 17 的回收效果待上机核对。 |
 | 数据盘扩容与下载盘（`checkDataSpace`、`setupDownloadDisk`） | 不做 | 新引擎仍不支持。 |
 | 客体回写、气球、cpuinfo、持久设置、未知应用安装、网络（`setupGuestWriteback`、`setupBalloon`、`cpuinfo`、`setupPersistentSettings`、`allowInstallSourcesScript`、`setupNetwork`） | 不做（等上机验证） | 经典调优，没在新引擎上验证。 |
 | `/sdcard` 等待（`waitSDCard`） | 不做 | 初始化只需要 sync 和关机，不往 /sdcard 写东西。 |
@@ -473,7 +473,7 @@ func opsFor(k engine.Kind) engineOps
 | `internal/ui/web/js/forms.js:44-65` | `performanceFields` | 一套内存选项 | 按所选引擎的选项 | B9 |
 | `internal/ui/web/js/forms.js:192-254` | `openCreate` | 没有引擎选项；提交 `memory_mb` 等 | 加引擎选择（后端给出额外引擎时显示），提交 `engine` | B9 |
 | `internal/ui/web/js/cards.js:240-264` | `updateCard` | 标题行只有代理/商店/KSU/无头标记 | 加引擎标记（不加行），带 title/aria-label | B9 |
-| `internal/ui/web/js/cards.js` | `menuItems` | 固定菜单 | 按能力提供商店、复制和关机整理，隐藏执行桥、KernelSU、GLES、按应用代理和按键映射 | B9 |
+| `internal/ui/web/js/cards.js` | `menuItems` | 固定菜单 | 提供复制和关机整理，隐藏商店移植、执行桥、经典 KernelSU 安装、GLES、按应用代理和按键映射 | B9 |
 | `internal/ui/web/js/game-import.js:61-70` | 源实例下拉 | 只有 MuMu/雷电 | 加 ModAVD 老实例行 | B12 |
 | `internal/ui/web/js/game-import.js:88-109` | `origin` | 只读 `kind/index` | 带根/编号 | B12 |
 | `internal/i18n/` | 译文目录 | 新中文串没有英文 | 每个新串补英文（AGENTS.md 要求，`TestCatalog` 会查） | B9 |
@@ -512,10 +512,10 @@ func opsFor(k engine.Kind) engineOps
 | `internal/components/platform_darwin.go:91-102` | macOS 组件文件 | 经典 | **不动** | B3 |
 | `internal/emu/bridge_backing.go:72-78` | 标准镜像判断 | `root.SystemImageDir` | 按引擎；新引擎第一版不支持执行桥 | B2 |
 | `internal/emu/bridge_backing.go:173` | 角色路径 | 经典 | 按引擎 | B2 |
-| `internal/emu/kernelsu.go:171-175` | 镜像目录 | `image.sysdir.1` | 按引擎；新引擎不支持 KernelSU | B2 |
+| `internal/emu/kernelsu.go:171-175` | 镜像目录 | `image.sysdir.1` | 新引擎走 `kernelsu_next.go` | B2 |
 | `internal/emu/kernelsu.go:974` | Android 14 meta-overlayfs | 经典 | 新引擎不适用 | B2 |
 | `internal/emu/installerx.go:57` | API 34 权限白名单 | 经典 | 新引擎不适用 | B2 |
-| `internal/emu/playstore.go` | Play 商店 | 经典镜像 | 按引擎选择商店组件 | B2 |
+| `internal/emu/playstore.go` | Play 商店 | 经典镜像 | 新引擎镜像自带商店，不移植 | B2 |
 | `internal/emu/gles32.go` | 客体属性覆盖 | 经典 | 新引擎按镜像决定 | B11 |
 | `internal/emu/regional.go:356` | Android 14 语言属性 | 经典 | 新引擎按 API 决定 | B2 |
 | `internal/emu/ime.go:208-214` | 宿主输入法 | 宿主判断 | 按引擎能力 | B2 |
@@ -749,9 +749,9 @@ func opsFor(k engine.Kind) engineOps
 
 新引擎支持 `Info`、`Compact`、`Trim` 和 `Prefetch`。下载盘、扩盘和磁盘模式更新仍关闭。
 
-**E1** 按 `Spec.DataDisk` 读取 `userdata.img.qcow2` 的逻辑大小、宿主占用和稀疏属性，单独报告稀疏的 `userdata.img`。只在关机且取得启动锁时运行只读的 `qemu-img check`。
+**E1** 按 `Spec.DataDisk` 读取 `userdata.img.qcow2` 的逻辑大小、宿主占用和稀疏属性，单独报告稀疏的 `userdata.img`。命令行的 `DiskInfo` 只在关机且取得启动锁时运行只读的 `qemu-img check`。页面的 `DiskDetails` 只读文件头和宿主属性，不取启动锁，也不运行 `qemu-img`。
 
-**E8、E9** 开放关机整理、开机后手动和自动回收。整理沿用经典引擎的检查和替换流程，新引擎还要求原盘和临时盘都用相对名 `userdata.img`、格式 raw。替换前用 `qemu-img info --backing-chain` 核对临时盘。回收按 `/data` 的挂载设备检查 discard，沿用 [trim 的异步契约](TRIM.md)。
+**E8、E9** 开放关机整理、开机后手动和自动回收。整理沿用经典引擎的检查和替换流程，新引擎还要求原盘和临时盘都用相对名 `userdata.img`、格式 raw。替换前用 `qemu-img info --backing-chain` 核对临时盘。回收通过 KernelSU 的 `su 0` 按 `/data` 的挂载设备检查 discard，再请求 `sm idle-maint run`，沿用 [trim 的异步契约](TRIM.md)。
 
 **E11** 支持数据盘和启动预读。开机后的启动预读先于自动回收，后者沿用经典的 24 小时间隔。
 

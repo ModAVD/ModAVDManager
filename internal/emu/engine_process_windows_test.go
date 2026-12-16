@@ -133,6 +133,7 @@ func TestStartNextAdoptsHeadless(t *testing.T) {
 	m.ADB.Exec = fakeAdbInProcess
 	ctx := context.Background()
 	i := nextInstance(t, m)
+	writeTestFile(t, filepath.Join(m.Root.AvdHome(), root.AvdName(i)+".avd", "modavd.toml"), "[guest]\nnext_kernelsu = \"off\"\n")
 	q := fakeQemu(t, filepath.Join(r.Dir, "fakeq"), i, 21060, false, "")
 
 	savedFind, savedWaitFind, savedScan, savedGuest := startFindQemu, waitBootFindQemu, qemuScan, guestBootRead

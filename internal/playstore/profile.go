@@ -35,8 +35,7 @@ func NextProfile() Profile {
 		ImageURL:  "sys-img/google_apis_playstore/x86_64-37.0_r08.zip",
 		ImageSize: 2233472201, ImageSHA1: "7ba53fe131fad2cfc3de2b88e32fde5c529fc9c7",
 		ImageMember: "x86_64/system.img", ImageMemberSize: 2704277504,
-		ArchiveRoot: "x86_64", ZipName: "google_apis_playstore-x86_64-37.0_r08.zip",
-		Files: NextFiles()}
+		ArchiveRoot: "x86_64", ZipName: "google_apis_playstore-x86_64-37.0_r08.zip"}
 }
 
 // CurrentProfile is the host's component table. Unsupported hosts retain the

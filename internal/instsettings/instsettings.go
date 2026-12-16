@@ -62,6 +62,7 @@ const (
 	KeyNDKDirectChain    = "guest.ndk_direct_chain"
 	KeyGfxWatchdogPatch  = "guest.gfx_watchdog_patch"
 	KeyNDKTablePatch     = "guest.ndk_table_patch"
+	KeyNextKernelSU      = "guest.next_kernelsu"
 	KeyLaunchPrefetch    = "guest.launch_prefetch"
 	KeyBakeLibPatches    = "guest.bake_lib_patches"
 )
@@ -141,6 +142,7 @@ type Settings struct {
 	NDKTablePatch bool
 	// LaunchPrefetch replays the last-played game's start-up reads into the guest page cache after a boot
 	LaunchPrefetch bool
+	NextKernelSU   string
 	// BakeLibPatches writes the guest library patches into the overlay of an instance with a writable system image
 	BakeLibPatches bool
 
@@ -304,6 +306,12 @@ var options = []option{
 			"shrinks to a quarter, about 90–230 MB less memory per game process running ARM code (x86_64 instances " +
 			"only). Set false if games crash, hang or misbehave, or if it may be the cause of a problem.",
 		field: func(s *Settings) any { return &s.NDKTablePatch },
+	},
+	{
+		key: KeyNextKernelSU, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",
+		zh:    "新引擎 Google Play 镜像开机加载 KernelSU，允许 adb shell 使用 root，默认不给应用。改成 off 可用原版系统，跳过需要 root 的开机步骤。",
+		en:    "Load KernelSU on the next engine's Google Play image. The adb shell gets root access. Apps get none by default. Set off to boot the stock system and skip steps that require root.",
+		field: func(s *Settings) any { return &s.NextKernelSU },
 	},
 	{
 		key: KeyLaunchPrefetch, env: "MODAVD_LAUNCH_PREFETCH", auto: "true",
@@ -860,7 +868,7 @@ func Template(k engine.Kind) []byte {
 	for _, sec := range sections {
 		fmt.Fprintf(&b, "\n[%s]\n", sec)
 		for _, o := range options {
-			if o.section() != sec {
+			if o.section() != sec || (o.key == KeyNextKernelSU && k != engine.Next) {
 				continue
 			}
 			zh, en := o.zh, o.en

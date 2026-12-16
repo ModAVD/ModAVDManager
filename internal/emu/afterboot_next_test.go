@@ -61,7 +61,7 @@ func TestAfterBootNextInit(t *testing.T) {
 		t.Errorf("the second boot ran the setup again: %q", f.cmds)
 	}
 
-	if f.count("sm idle-maint run") != 1 || !r.InstanceMeta(i).Has(diskTrimAtKey) {
+	if f.countExact("su 0 sh -c 'sm idle-maint run'") != 1 || !r.InstanceMeta(i).Has(diskTrimAtKey) {
 		t.Fatalf("want one trim across two launches: %q", f.cmds)
 	}
 	if err := m.writeDiskTrimAt(ctx, i, time.Now().Add(-autoTrimInterval).Unix()); err != nil {
@@ -92,7 +92,7 @@ func TestAfterBootNextInit(t *testing.T) {
 // The first setup of a new instance leaves the automatic trim out: its disk has
 // nothing to reclaim, and create's final check shares that boot's deadline. A
 // later boot trims as before, and a boot of a create that was set up already
-// trims nothing either (the setup trims after its check with its own budget).
+// trims nothing either, including after a KernelSU restart.
 func TestAfterBootNextAutoTrimSkipsFirstSetupAndCreate(t *testing.T) {
 	r, _ := portPlanRoot(t)
 	m := New(r, nil)
@@ -125,8 +125,8 @@ func TestAfterBootNextAutoTrimSkipsFirstSetupAndCreate(t *testing.T) {
 	defer cancel()
 	began := time.Now()
 	run(ctx)
-	if n := f.count("sm idle-maint run"); n != 0 {
-		t.Fatalf("the first setup trimmed %d times", n)
+	if f.count(nextDiscardProbe) != 0 || f.count("sm idle-maint run") != 0 {
+		t.Fatalf("first setup attempted trim: %q", f.cmds)
 	}
 	if took := time.Since(began); took > 3*time.Second {
 		t.Fatalf("the first setup took %v: it waited for the trim", took)
@@ -148,8 +148,8 @@ func TestAfterBootNextAutoTrimSkipsFirstSetupAndCreate(t *testing.T) {
 		t.Fatal(err)
 	}
 	run(t.Context())
-	if n := f.count("sm idle-maint run"); n != 1 {
-		t.Fatalf("a create's boot trimmed (total %d)", n)
+	if f.count(nextDiscardProbe) != 1 || f.count("sm idle-maint run") != 1 {
+		t.Fatalf("create attempted another trim: %q", f.cmds)
 	}
 	if err := m.setCreation(i, "", "", ""); err != nil {
 		t.Fatal(err)
@@ -198,6 +198,8 @@ func (f *linkerBootFake) exec(_ context.Context, args []string, stdout, _ io.Wri
 		cmd := strings.Join(rest[1:], " ")
 		switch {
 		case cmd == "svc bluetooth disable":
+		case cmd == nextProbe:
+			fakeModuleProbe(stdout, guestpatch.SHA256Hex(f.orig), f.fix)
 		case cmd == linkerProbeScript:
 			uid := "0"
 			if f.noRoot {
@@ -453,6 +455,12 @@ func (f *nextBootFake) exec(_ context.Context, args []string, stdout, _ io.Write
 	switch {
 	case cmd == "su 0 sh -c '"+nextDiscardProbe+"'":
 		fmt.Fprintln(stdout, f.discard)
+	case cmd == nextProbe:
+		fakeModuleProbe(stdout, guestpatch.SHA256Hex([]byte("stock")), guestpatch.SHA256Hex([]byte(fakeAliasData)))
+	case cmd == linkerStateScript:
+		fmt.Fprintln(stdout, "orig="+guestpatch.SHA256Hex([]byte(fakeAliasData)))
+	case strings.Contains(cmd, "sha256sum /proc/$1/root"):
+		fmt.Fprintln(stdout, guestpatch.SHA256Hex([]byte(fakeAliasData)))
 	case cmd == hostImeProbeScript:
 		if f.onImeProbe != nil {
 			f.onImeProbe()
@@ -556,7 +564,24 @@ func fastDebloatWait(t *testing.T) {
 	t.Cleanup(func() { nextDebloatListInterval, nextDebloatListTimeout = savedInterval, savedTimeout })
 }
 
-// nextBootInstance creates a new engine instance (files only) on its API 37 image.
+// Model a normal Play boot with an installed module and a verified host cache.
+const fakeAliasData = "test alias"
+
+func fakeInstalledPlayModule(t *testing.T, m *Manager, inst *avd.Instance) {
+	t.Helper()
+	fx := m.linkerIO(t.Context(), inst)
+	rec := linkerAliasRecord{OrigSHA256: guestpatch.SHA256Hex([]byte("stock")), FixSHA256: guestpatch.SHA256Hex([]byte(fakeAliasData))}
+	writeTestFile(t, playAliasCache(fx.cache, rec.OrigSHA256), fakeAliasData)
+	if err := writeLinkerAliasRecord(fx.record, rec); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func fakeModuleProbe(out io.Writer, orig, fix string) {
+	fmt.Fprintf(out, "installed\noriginal=%s\nalias=%s\nversionCode=%d\n%s  linker64.alias\n", orig, fix, nextModuleVersion, fix)
+}
+
+// nextBootInstance creates the API 37 Play image used by the setup tests.
 func nextBootInstance(t *testing.T, m *Manager, req CreateRequest) *avd.Instance {
 	t.Helper()
 	t.Setenv(engine.PreviewEnv, "1")
@@ -577,6 +602,7 @@ func nextBootInstance(t *testing.T, m *Manager, req CreateRequest) *avd.Instance
 	if err != nil {
 		t.Fatal(err)
 	}
+	fakeInstalledPlayModule(t, m, inst)
 	return inst
 }
 
@@ -1348,7 +1374,9 @@ func TestRegionalLaunchPlanNext(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p, err := m.launchPlanFor(context.Background(), in, instsettings.Defaults(), 3072, false)
+		settings := instsettings.Defaults()
+		settings.NextKernelSU = "off"
+		p, err := m.launchPlanFor(context.Background(), in, settings, 3072, false)
 		if errs.CodeOf(err) == errs.Busy {
 			t.Skipf("ports of instance %d in use on this machine: %v", i, err)
 		}

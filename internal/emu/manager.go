@@ -298,8 +298,8 @@ func (m *Manager) shell(ctx context.Context, i int, command string, timeout time
 	return m.ADB.Shell(ctx, m.Root.Ports().Serial(i), command, timeout)
 }
 
-// su runs a guest script as root. These userdebug images allow `su 0` without `adb root` (which restarts adbd and
-// drops the scripts' own adb connections, so it is never used). The script goes inside single quotes.
+// su runs a guest script as root on userdebug images and on Play images with KernelSU.
+// Avoid adb root, which restarts adbd and drops the scripts' own adb connections.
 func (m *Manager) su(ctx context.Context, i int, script string, timeout time.Duration) adb.Result {
 	if strings.Contains(script, "'") {
 		return adb.Result{Code: -1, Out: "客体脚本里不能有单引号"}

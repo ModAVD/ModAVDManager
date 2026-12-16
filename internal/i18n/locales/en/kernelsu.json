@@ -48,5 +48,7 @@
   "模块缺少唯一的 vermagic": "The module does not have a unique vermagic entry",
   "读不了 KernelSU 模块符号表": "Cannot read the KernelSU module symbol table",
   "KernelSU 模块仍支持在线卸载，不能启用": "The KernelSU module has a live unload entry point and cannot be enabled",
-  "KernelSU 内核模块不能含压缩 ELF 节": "A KernelSU kernel module cannot contain compressed ELF sections"
+  "KernelSU 内核模块不能含压缩 ELF 节": "A KernelSU kernel module cannot contain compressed ELF sections",
+  "KernelSU 文件校验失败：%s": "KernelSU file verification failed: %s",
+  "没有适配内核 %s 的 KernelSU 模块": "No KernelSU module is available for kernel %s"
 }

@@ -168,14 +168,14 @@ func init() {
 		"先从镜像取《Android 软件开发套件许可协议》全文并显示，输入 y 同意才继续，否则什么也不下；" +
 		"再依次试 googledownloads.cn、腾讯云镜像、dl.google.com，下载缺少的 adb 和系统镜像（约 1.5 GB，中断了再运行会接着下），" +
 		"校验后装进 sdk\\。已经齐全的跳过；不完整的旧目录改名为 <目录>.incomplete-<时间> 留着，不删。" +
-		"--play-store 再补全可选的 Google Play 商店（playstore <i> install 要用；已经有了就跳过）：新引擎用 --engine next --play-store，从 Android 17 Google Play 镜像取商店、Play 服务、GSF 和证书，放进 sdk\\playstore-next。经典引擎下载 Android 14 Google Play 版系统镜像，" +
+		"--play-store 再补全可选的 Google Play 商店（playstore <i> install 要用；已经有了就跳过）：KernelSU 随整包提供。经典引擎下载 Android 14 Google Play 版系统镜像，" +
 		"从里面的 system.img 只取出商店、Play 服务、GSF、合作伙伴设置和商店的证书这五个文件，核对 SHA-256 后放进 sdk\\playstore，" +
 		"解出的镜像和下载的压缩包随即删掉，只留这五个文件。" +
 		"import-playstore 用自己的文件补全经典商店，不下载、不问许可协议：给 Google 官方的 Google Play 版镜像压缩包（x86_64-34_r14.zip，名字不限，" +
 		"按 Google 仓库清单核对大小和 SHA-1），或者那五个文件本身（名字不限，逐个核对大小和 SHA-256；给文件夹就取里面同名的几个）；" +
 		"认不出或对不上的一律拒收，什么也不改；只读你的文件，不动它们。" +
 		"status 列出这五个文件在不在、从哪来（download / import），不把它算进必需组件。" +
-		"status 带 --engine next（预览功能）时列出新引擎自己的启动器、qemu、emulator-check.exe、自编标记和 API 37 镜像。" +
+		"status 带 --engine next（预览功能）时列出新引擎自己的启动器、qemu、emulator-check.exe、自编标记、API 37 Google Play 镜像和 KernelSU。" +
 		"不带参数时默认查看组件；source 查看或修改记住的下载源（auto、googledownloads_cn、tencent、google）。" +
 		"--json 时必须给 --accept-license（仅 fetch）。只有 Windows 有组件清单，darwin、linux 返回 unsupported。" +
 		"退出码：没同意许可协议是 2（license_declined），路径有中文、空间不够、不是 ModAVD 的文件夹是 4，" +
@@ -387,15 +387,15 @@ func init() {
 		},
 		{
 			name: "playstore", args: "<i> install|uninstall|status|gsfid", summary: "装、卸、查看 Google Play 商店，取 GSF ID",
-			details: "新引擎先运行 components fetch --engine next --play-store，从 Android 17 Google Play 镜像取商店、Play 服务、GSF 和证书。经典引擎从 Android 14 Google Play 镜像取文件，先运行 " +
+			details: "新建的新引擎实例自带商店，status 在关机时也返回 built-in，不支持 install 和 uninstall。经典引擎从 Android 14 Google Play 镜像取文件，先运行 " +
 				"components fetch --play-store（下载）或 components import-playstore（用自己的文件）；没有就报 not_ready（details.reason 为 playstore_files_missing）。" +
-				"新引擎自动开启可写系统，可能冷启动多次，保留镜像自带的合作伙伴设置。经典引擎需要执行桥和五个文件。经典实例上，install 放入商店和 Google 签名的 Play 服务、GSF、合作伙伴设置，" +
+				"经典引擎需要执行桥和五个文件。经典实例上，install 放入商店和 Google 签名的 Play 服务、GSF、合作伙伴设置，" +
 				"藏起镜像自带的同名占位应用，再冷启动一次生效；uninstall 去掉 Google Play 装的更新、删掉这些文件，冷启动后恢复占位应用。" +
 				"实例原来关着的，做完再关掉（没做成也关掉）；开着的，冷启动后照原来的方式开回来（带窗口或无头）。" +
 				"install 中途失败时撤回这次放进去的文件；撤不干净的记为只装了一部分（list 的 play_store_partial），用 uninstall 移除或再 install 补全。" +
-				"status：只读，实例要开着。gsfid：取这台实例的 GSF ID（十进制和十六进制，--json 是 decimal、hex），" +
+				"移植的商店要在开机时查询 status。gsfid：取这台实例的 GSF ID（十进制和十六进制，--json 是 decimal、hex），" +
 				"设备未经 Play 保护机制认证时到 " + emu.PlayStoreUncertifiedURL + " 登记；实例要开着，还没有 ID 时报 not_ready（details.reason 为 no_gsf_id），开着网等一两分钟再试。" +
-				"经典实例没有执行桥的报 not_ready（details.reason 为 no_bridge）。装了商店的实例不能卸执行桥，要先卸商店。新建的实例都不带商店。",
+				"经典实例没有执行桥的报 not_ready（details.reason 为 no_bridge）。装了商店的实例不能卸执行桥，要先卸商店。新建的经典实例不带商店。",
 			posNames: []string{"实例编号", "install、uninstall、status 或 gsfid"}, minPos: 2, maxPos: 2,
 			final: true,
 			run:   runPlayStore, human: humanPlayStore, exit: exitPlayStore,
@@ -1541,7 +1541,7 @@ func runComponents(c *cmdCtx) (any, error) {
 			res.SystemImage = emu.SystemImageInfoFor(emu.ImageChoiceOf(r))
 			res.PlayStore = components.PlayStoreState(r)
 		} else {
-			res.PlayStore = components.NextPlayStoreState(r)
+			res.PlayStore = components.BuiltInPlayStore(r)
 			next := &NextEngineStatus{Dir: r.EngineEmulatorDir()}
 			for _, f := range r.NextEngineFiles() {
 				next.Files = append(next.Files, NextEngineFile{Name: f.Name, Present: f.Present})
@@ -1655,6 +1655,9 @@ func fetchOptions(c *cmdCtx) (components.Options, error) {
 		return o, err
 	}
 	o.EngineNext = kind == engine.Next
+	if o.EngineNext {
+		o.PlayStore = false
+	}
 	// --mirror / --mirror-url win. Otherwise the saved per-user source; with none saved, someone at a console is
 	// asked once (and the answer saved), while --accept-license (automation), --json and a stdin that is not a
 	// console (pipe, file, NUL) are never asked: they use the default order and save nothing.

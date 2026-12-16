@@ -186,7 +186,7 @@ func TestComponentsReportEngineParam(t *testing.T) {
 	for k, c := range next.Components {
 		ids[k] = c.ID
 	}
-	for _, want := range []string{"platform-tools", "emulator", "system-image", "play-store-next"} {
+	for _, want := range []string{"platform-tools", "emulator", "system-image", "kernelsu-next"} {
 		if !slices.Contains(ids, want) {
 			t.Errorf("engine report %v has no %s", ids, want)
 		}

@@ -121,7 +121,7 @@ func TestSystemImageInfo(t *testing.T) {
 	}
 	b, _ := json.Marshal(none)
 	if string(b) != `{"choice":true,"satisfied_by":[],"images":[{"kind":"classic","name":"系统镜像 Android 14 Google APIs x86_64","installed":false},`+
-		`{"kind":"next","name":"系统镜像 Android 37.0 Google APIs x86_64","installed":false}]}` {
+		`{"kind":"next","name":"系统镜像 Android 37.0 Google Play x86_64","installed":false}]}` {
 		t.Errorf("json: %s", b)
 	}
 }

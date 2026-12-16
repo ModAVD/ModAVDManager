@@ -77,7 +77,7 @@ func TestCreateNextRunsSetup(t *testing.T) {
 	if v, _ := m.Root.InstanceMeta(info.Index).Get("engine").Str(); v != "next" {
 		t.Errorf("engine key = %q", v)
 	}
-	if c := info.EngineCaps; c == nil || !c.Known || c.Bridge || !c.PlayStore || c.KernelSU || c.GuestLibPatches ||
+	if c := info.EngineCaps; c == nil || !c.Known || c.Bridge || c.PlayStore || !info.PlayStore || c.KernelSU || c.GuestLibPatches ||
 		c.AppProxy || c.AppKeepalive || c.Diagnostics || c.GLES32 || c.Keymap || !c.Clone ||
 		!c.Disk.Info || !c.Disk.Compact || !c.Disk.Trim || c.Disk.DownloadDisk || c.Disk.Grow {
 		t.Errorf("engine caps = %+v, want the new engine's", c)

@@ -3,9 +3,12 @@ package kernelsu
 import (
 	"archive/zip"
 	"bufio"
+	"crypto/sha256"
 	"fmt"
 	"io"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -20,11 +23,11 @@ const (
 	OfficialLKMDownloadURL = "https://github.com/ModAVD/ModAVDKernelSU/releases/download/v0.49.0/a14-api34-6.1_kernelsu-v3.3.1_kernelsu.ko"
 )
 
-// File describes one file stored in <sdk>\kernelsu.
+// File describes one file in a KernelSU profile.
 // When SHA256 is non-empty, both Size and SHA256 are pinned (exact match required).
 // An LKM without a published SHA-256 requires an explicitly trusted digest at import.
 type File struct {
-	Name        string   // canonical name inside <sdk>\kernelsu
+	Name        string   // canonical name inside the profile directory
 	Aliases     []string // upstream release filenames accepted during directory/file import
 	Size        int64    // pinned byte size when SHA256 != ""
 	SHA256      string   // pinned lowercase SHA-256 hex, or "" for kernel-matched LKM
@@ -38,6 +41,7 @@ type Profile struct {
 	KernelSHA256  string // SHA-256 of the stock bzImage
 	KernelRelease string // expected kernel-ranchu release string on the stock system image
 	KernelVersion string // expected vermagic prefix (e.g. "6.1.23")
+	KMI           string // Android GKI module family for the next engine
 	Files         []File
 }
 
@@ -86,6 +90,52 @@ var WindowsX64API34Profile = Profile{
 		},
 	},
 }
+
+// NextDir locates the bundled profile under the next engine's emulator directory.
+func (p Profile) NextDir(engineDir string) string {
+	return filepath.Join(engineDir, "kernelsu", p.Version, p.KMI)
+}
+
+// ReadVerified returns exactly the bytes checked against the bundled manifest.
+func (p Profile) ReadVerified(dir, name string) ([]byte, error) {
+	for _, file := range p.Files {
+		if file.Name != name {
+			continue
+		}
+		data, err := readBounded(filepath.Join(dir, name), file.Size)
+		if err != nil {
+			return nil, err
+		}
+		if int64(len(data)) == file.Size && fmt.Sprintf("%x", sha256.Sum256(data)) == file.SHA256 {
+			return data, nil
+		}
+		break
+	}
+	return nil, fmt.Errorf("KernelSU 文件校验失败：%s", name)
+}
+
+// NextProfile selects an official x86_64 LKM by Android KMI. Patch level and
+// build suffix vary between releases of the same GKI. Never guess a nearby KMI.
+func NextProfile(release string) (Profile, error) {
+	m := nextRelease.FindStringSubmatch(release)
+	if m == nil || m[2]+"-"+m[1] != WindowsX64API37Profile.KMI {
+		return Profile{}, fmt.Errorf("没有适配内核 %s 的 KernelSU 模块", release)
+	}
+	p := WindowsX64API37Profile
+	p.KernelRelease = release
+	p.Files = slices.Clone(p.Files)
+	return p, nil
+}
+
+const nextURL = "https://github.com/tiann/KernelSU/releases/download/v3.3.2/"
+
+var WindowsX64API37Profile = Profile{Version: "3.3.2", KMI: "android16-6.12", Files: []File{
+	{Name: "ksuinit", Size: 664344, SHA256: "4a5256b5207893dbc88be26fca0f53a41e7c19f029a636b791a049b65e24c764", DownloadURL: nextURL + "ksuinit-x86_64"},
+	{Name: "kernelsu.ko", IsLKM: true, Size: 413816, SHA256: "901738390d152b9c5ed7a3a2cc872b77ab207368739bb96b839e64d26ee7a246", DownloadURL: nextURL + "lkm-x86_64-android16-6.12_kernelsu.ko"},
+	{Name: "ksud", Size: 6260232, SHA256: "efe250dcf0bd2db4b49dcc376bfed343f1a0116d047a8ec621ee782f5a5651c1", DownloadURL: nextURL + "ksud-x86_64-linux-android"},
+}}
+
+var nextRelease = regexp.MustCompile(`^([0-9]+\.[0-9]+)\.[0-9]+-(android[0-9]+)(-|$)`)
 
 // CurrentProfile returns the KernelSU profile for this build target.
 func CurrentProfile() Profile {
