@@ -130,6 +130,11 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 				if err := m.setupDownloadDisk(ctx, i, settings); err != nil {
 					return r, err
 				}
+				// The resource watch after the download disk, as 12a after 12 on classic.
+				m.setupResWatch(ctx, i, settings)
+				if err := ctxErr(ctx); err != nil {
+					return r, err
+				}
 			}
 		}
 		return r, nil
