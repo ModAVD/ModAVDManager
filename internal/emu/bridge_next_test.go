@@ -10,7 +10,9 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/host"
 	"modavd/internal/instsettings"
+	"modavd/internal/root"
 )
 
 func nextBridgeTestSettings(t *testing.T, guest string, env map[string]string) *instsettings.Settings {
@@ -24,6 +26,75 @@ func nextBridgeTestSettings(t *testing.T, guest string, env map[string]string) *
 		t.Fatal(warnings)
 	}
 	return &settings
+}
+
+func TestStartBridgeUsesInstanceSnapshot(t *testing.T) {
+	r, err := root.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{Root: r}
+	if err := os.MkdirAll(avd.Dir(r, 3), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(avd.IniPath(r, 3), "avd.ini.encoding=UTF-8\n")
+	write(avd.ConfigPath(r, 3), "image.sysdir.1=system-images/android-37.0/google_apis_playstore/x86_64/\n")
+	const next = `{"instances":{"3":{"engine":"next","bridge":true}}}`
+	const classicOff = `{"instances":{"3":{"bridge":false}}}`
+	for _, tc := range []struct {
+		name, before, after string
+		want                bool
+	}{
+		{"Next then unreadable", next, "{", false},
+		{"Next then classic", next, "{}", false},
+		{"unknown engine", `{"instances":{"3":{"engine":"future"}}}`, "{}", false},
+		{"unreadable at discovery", "{", "{}", false},
+		{"classic opt-out", classicOff, "{}", false},
+		{"classic default", "{}", classicOff, !root.CurrentPlatform().Linux()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			write(r.MetadataPath(), tc.before)
+			inst, err := m.instance(3)
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(r.MetadataPath(), tc.after)
+			wanted := startBridgeWanted(inst, StartOptions{})
+			if wanted != tc.want {
+				t.Fatalf("bridge for %q = %v, want %v", inst.Engine, wanted, tc.want)
+			}
+			if startBridgeWanted(inst, StartOptions{NoBridge: true}) || startBridgeWanted(inst, StartOptions{watchQemu: &host.Process{}}) {
+				t.Fatal("NoBridge or boot watch requested the bridge")
+			}
+			if tc.before != next {
+				return
+			}
+			if !inst.NextPlay() {
+				t.Fatal("expected a Next Play instance")
+			}
+			// A list that exceeds the boot budget must not reject an ordinary Next start.
+			var names []string
+			for i := 0; i < 10; i++ {
+				names = append(names, fmt.Sprintf("org.p%d", i)+strings.Repeat("x", 100))
+			}
+			s := nextBridgeTestSettings(t, "", map[string]string{instsettings.NDKDirectChainEnv: strings.Join(names, ",")})
+			s.NextKernelSU = "on"
+			if _, err := nextBridgeBootArgs(s); errs.CodeOf(err) != errs.InvalidArgument {
+				t.Fatalf("expected an over-budget list, got %v", err)
+			}
+			base := []string{"-ramdisk", "rd.img"}
+			p := launchPlan{engine: inst.Engine, args: slices.Clone(base)}
+			if err := p.addNextBridgeBootArgs(inst, wanted, s); err != nil || !slices.Equal(p.args, base) {
+				t.Fatalf("disabled bridge changed launch: %q, %v", p.args, err)
+			}
+		})
+	}
 }
 
 func TestNextBridgeLaunchArgs(t *testing.T) {
@@ -98,6 +169,22 @@ func TestNextBridgeEmptyAndAuto(t *testing.T) {
 	}
 }
 
+func TestNextBridgeInvalidTOMLListFallsBack(t *testing.T) {
+	dir := t.TempDir()
+	text := "[guest]\nbridge_games = [\"com.ok\"]\nndk_direct_chain = [\"not a package\"]\n"
+	if err := os.WriteFile(instsettings.Path(dir), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, warnings := instsettings.Load(dir, func(string) string { return "" })
+	if len(warnings) != 1 || s.Source(instsettings.KeyNDKDirectChain) != instsettings.Auto {
+		t.Fatalf("invalid TOML list did not warn and fall back: %v", warnings)
+	}
+	args, err := nextBridgeBootArgs(&s)
+	if err != nil || len(args) != 6 || args[1] != nextBridgeBootPrefix+"games=com.ok" || args[5] != nextBridgeBootPrefix+"chain=0" {
+		t.Fatalf("fallback: %q, %v", args, err)
+	}
+}
+
 func TestNextBridgeBootListLimits(t *testing.T) {
 	var names []string
 	for i := 0; i < 9; i++ {
@@ -113,7 +200,7 @@ func TestNextBridgeBootListLimits(t *testing.T) {
 	if err != nil || len(args) != 6 || args[5] != "androidboot.modavd.bridge.chain="+csv {
 		t.Fatalf("limit: %q, %v", args, err)
 	}
-	// A malformed or oversized last list must not leak its value or yield a partial boot.
+	// Corrupt the resolved list in memory, not the TOML input. Reject it as a unit without leaking its value.
 	for _, bad := range []string{s.NDKDirectChain[8] + "x", "org.a,org.b", "org.a\nkey=1", "org.bad\"", "org.a b", "org.坏", "org.a=0"} {
 		s.NDKDirectChain[8] = bad
 		got, err := nextBridgeBootArgs(s)
