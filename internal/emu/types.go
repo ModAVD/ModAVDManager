@@ -443,6 +443,10 @@ type StartResult struct {
 	// ZygoteRestarted: guest library fixes (Vulkan driver, ARM translation layer) were mounted, which restarts zygote
 	// (all apps start over).
 	ZygoteRestarted bool `json:"zygote_restarted"`
+	// GuestFixes: the guest library fixes this boot actually mounted, by their short names ("Vulkan 驱动",
+	// "ARM 转译层", "图形库"); none mounted (a restart of its own, the direct chaining switch, restarts zygote
+	// without any). The warnings say why a fix is missing.
+	GuestFixes []string `json:"guest_fixes"`
 	// SetupPending: this boot's one-time setup (mounting the guest library fixes) is still owed: an app was in the
 	// foreground or a guest job ran, and mounting restarts zygote. A later start of the same boot (before the marker expires) finishes
 	// it; otherwise the next boot does.
@@ -487,9 +491,8 @@ type StopResult struct {
 	// caller only expected another boot, which is gone: the running one was left alone) — with "+terminate"
 	// appended when qemu had to be terminated in the end.
 	Method string `json:"method"`
-	// Synced: a sync ran before qemu was ended (always true for graceful; for the new engine's graceful path, whose
-	// console kill only ends the process, the sync before it has to have succeeded; for sync_kill, the one before the
-	// shutdown command or the one before the kill).
+	// Synced: Android shut down gracefully or a sync succeeded before qemu was ended
+	// (for sync_kill, the one before the shutdown command or the one before the kill).
 	Synced bool `json:"synced"`
 	// InterruptedCreate: this external stop requested cancellation of an active creation, including between boots.
 	InterruptedCreate bool     `json:"interrupted_create"`

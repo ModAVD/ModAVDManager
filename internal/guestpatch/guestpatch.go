@@ -34,8 +34,9 @@ const (
 // Profile keeps one verified guest library's byte contract together. An ABI alone does not make a different
 // Android release compatible with a binary patch: the image's file has to have OrigSHA256.
 type Profile struct {
-	Name string // the patch, in messages: "客体 Vulkan 驱动补丁"
-	Lib  string // the library, in messages: "客体驱动库"
+	Name  string // the patch, in messages: "客体 Vulkan 驱动补丁"
+	Lib   string // the library, in messages: "客体驱动库"
+	Short string // the patch in the boot summary, which names the three together: "Vulkan 驱动"
 
 	Image Image // the guest image it was verified against (ImageAPI34)
 
@@ -56,14 +57,14 @@ const guestCacheDir = "/data/local/tmp/"
 // AUTO-MAS's vulkanfix.sh's; the cache name and hash are not (AUTO-MAS's library lacks the template fix), so a library
 // AUTO-MAS mounted reads as ALREADY with another hash and is left alone until the next boot.
 func Vulkan() Profile {
-	return Profile{Name: "客体 Vulkan 驱动补丁", Lib: "客体驱动库", Image: ImageAPI34,
+	return Profile{Name: "客体 Vulkan 驱动补丁", Lib: "客体驱动库", Short: "Vulkan 驱动", Image: ImageAPI34,
 		GuestPath: vkfix.GuestPath, CachePath: guestCacheDir + vkfix.CacheName, UploadPath: vkfix.UploadPath,
 		CacheName: vkfix.CacheName, OrigSHA256: vkfix.OrigSHA256, FixSHA256: vkfix.FixSHA256, Patch: vkfix.Patch}
 }
 
 // NDK is the ARM translation layer fix (WFE / WFI / SEV / SEVL as NOP, internal/ndkfix; ModAVD/ModAVD#131).
 func NDK() Profile {
-	return Profile{Name: "ARM 转译层补丁", Lib: "ARM 转译层库", Image: ImageAPI34,
+	return Profile{Name: "ARM 转译层补丁", Lib: "ARM 转译层库", Short: "ARM 转译层", Image: ImageAPI34,
 		GuestPath: ndkfix.GuestPath, CachePath: guestCacheDir + ndkfix.CacheName, UploadPath: ndkfix.UploadPath,
 		CacheName: ndkfix.CacheName, OrigSHA256: ndkfix.OrigSHA256, FixSHA256: ndkfix.FixSHA256, Patch: ndkfix.Patch}
 }
@@ -73,7 +74,7 @@ func NDK() Profile {
 // can only be mounted once), with its own cache name and hash: the switch picks the one or the other file, neither
 // overwrites the other, and NDK's stays byte for byte what it was.
 func NDKTable() Profile {
-	return Profile{Name: "ARM 转译层补丁（含二级翻译表）", Lib: "ARM 转译层库", Image: ImageAPI34,
+	return Profile{Name: "ARM 转译层补丁（含二级翻译表）", Lib: "ARM 转译层库", Short: "ARM 转译层", Image: ImageAPI34,
 		GuestPath: ndkfix.GuestPath, CachePath: guestCacheDir + ndkfix.TableCacheName, UploadPath: ndkfix.UploadPath,
 		CacheName: ndkfix.TableCacheName, OrigSHA256: ndkfix.OrigSHA256, FixSHA256: ndkfix.TableFixSHA256,
 		Patch: ndkfix.PatchTable}
@@ -81,7 +82,7 @@ func NDKTable() Profile {
 
 // HealthMonitor turns off the guest graphics library's watchdog thread (gfxstream HealthMonitor, internal/hmfix).
 func HealthMonitor() Profile {
-	return Profile{Name: "客体图形库看门狗补丁", Lib: "客体图形库", Image: ImageAPI34,
+	return Profile{Name: "客体图形库看门狗补丁", Lib: "客体图形库", Short: "图形库", Image: ImageAPI34,
 		GuestPath: hmfix.GuestPath, CachePath: guestCacheDir + hmfix.CacheName, UploadPath: hmfix.UploadPath,
 		CacheName: hmfix.CacheName, OrigSHA256: hmfix.OrigSHA256, FixSHA256: hmfix.FixSHA256, Patch: hmfix.Patch}
 }
