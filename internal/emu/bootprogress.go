@@ -39,28 +39,41 @@ func bootWaitDone(elapsed, expect time.Duration) int {
 	if expect <= 0 {
 		expect = defaultBootEstimate
 	}
+	return bootProgressFrom + estimatedDone(elapsed, expect, bootProgressTo-bootProgressFrom)
+}
+
+// estimatedDone is the shared curve of the boot wait and timed reclaim stages.
+// The end of a span is reserved for a real completion, even on a long overrun.
+func estimatedDone(elapsed, expect time.Duration, span int) int {
 	f := max(elapsed.Seconds(), 0) / expect.Seconds()
 	share := bootEstimateShare * f
 	if f > 1 {
 		share = bootEstimateShare + (1-bootEstimateShare)*(1-math.Exp(-(f-1)/bootOverrunScale))
 	}
-	done := bootProgressFrom + int(float64(bootProgressTo-bootProgressFrom)*share)
-	return min(done, bootProgressTo-1)
+	return min(int(float64(span)*share), span-1)
 }
 
 // bootEstimateOf is the boot time expected from the last boots (seconds, oldest first): their median, or
 // defaultBootEstimate when there are none.
 func bootEstimateOf(seconds []float64) time.Duration {
+	return medianEstimate(seconds, defaultBootEstimate)
+}
+
+func medianEstimate(seconds []float64, fallback time.Duration) time.Duration {
 	s := slices.DeleteFunc(slices.Clone(seconds), func(v float64) bool { return !(v > 0) || math.IsInf(v, 0) })
 	if len(s) == 0 {
-		return defaultBootEstimate
+		return fallback
 	}
 	slices.Sort(s)
 	mid := s[len(s)/2]
 	if len(s)%2 == 0 {
 		mid = (s[len(s)/2-1] + s[len(s)/2]) / 2
 	}
-	return time.Duration(mid * float64(time.Second))
+	d := time.Duration(mid * float64(time.Second))
+	if d <= 0 {
+		return fallback
+	}
+	return d
 }
 
 // bootHistory is the content of bootHistoryPath: the boot times of the last launches (launch to sys.boot_completed, as

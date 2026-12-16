@@ -220,25 +220,34 @@ func (m *Manager) stopStartedQemu(ctx context.Context, i int, q host.Process) {
 // wait for the qemu it starts (the registration has to name it) and stop that; if none appears by the timeout,
 // end the launcher tree instead.
 func (m *Manager) stopLauncherStarted(ctx context.Context, b startedBoot) {
+	if err := m.waitLauncherQemu(ctx, b, func(ctx context.Context, q host.Process) {
+		m.stopStartedQemu(ctx, b.index, q)
+	}); err != nil {
+		m.Log.Warnf("临时启动的实例 %d 的启动器（pid %d）结束失败：%v", b.index, b.launcher.PID, err)
+	}
+}
+
+// waitLauncherQemu waits (bounded) for the qemu the launcher of b starts, and hands it to stop only when the
+// registration names it as that launcher's child (startedBoot.names): never a stop of whatever runs as the
+// instance now. A launcher that registers none is ended by its own tree after the wait; the returned error is
+// that kill's. Whether stop ended the qemu is the stop's own to report.
+func (m *Manager) waitLauncherQemu(ctx context.Context, b startedBoot, stop func(context.Context, host.Process)) error {
 	deadline := time.Now().Add(startingQemuWait)
 	for {
 		q, running, err := m.qemuOf(b.index)
 		if err == nil && running && b.names(q) {
-			m.stopStartedQemu(ctx, b.index, q)
-			return
+			stop(ctx, q)
+			return nil
 		}
 		if !bootLauncherAlive(b.launcher) {
-			return
+			return nil
 		}
 		if time.Now().After(deadline) {
-			if err := bootKillTree(b.launcher); err != nil {
-				m.Log.Warnf("临时启动的实例 %d 的启动器（pid %d）结束失败：%v", b.index, b.launcher.PID, err)
-			}
-			return
+			return bootKillTree(b.launcher)
 		}
 		select {
 		case <-ctx.Done():
-			return
+			return nil
 		case <-time.After(startingQemuPoll):
 		}
 	}

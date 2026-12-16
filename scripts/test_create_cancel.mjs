@@ -18,8 +18,8 @@ async function harness() {
       return { id: 'j2', kind: 'stop', state: 'running', index: 3 };
     } } },
     'dom.js': Object.fromEntries(['h', 'icon', 'btn', 'ibtn', 'keyed', 'setText', 'attr'].map(k => [k, noop])),
-    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'fmtBytes', 'diskCompactText', 'gameImportText', 'playStoreText', 'ksuText', 'gles32Text', 'softwareSetting'].map(k => [k, noop])),
-    'ui.js': { toast: notice => notices.push(notice), toastError: e => { throw e; }, copyText: noop, openMenu: noop },
+    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'fmtBytes', 'diskCompactText', 'diskReclaimText', 'gameImportText', 'playStoreText', 'ksuText', 'gles32Text', 'softwareSetting'].map(k => [k, noop])),
+    'ui.js': { toast: notice => notices.push(notice), toastError: e => { throw e; }, copyText: noop, openMenu: noop, openDialog: noop },
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
     'viewer.js': { openViewer: noop, openLogs: noop },
@@ -27,6 +27,7 @@ async function harness() {
     'playstore.js': { openPlayStore: noop, openGSFID: noop },
     'kernelsu.js': { openKernelSU: noop, openKernelSUModules: noop },
     'gles32.js': { openGLES32: noop, GLES32_NOTE: '' },
+    'disk-reclaim.js': { openDiskReclaim: noop },
   };
   async function load(name) {
     if (cache.has(name)) return cache.get(name);
@@ -265,6 +266,7 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
     'playstore.js': { openPlayStore: noop, openGSFID: noop },
     'kernelsu.js': { openKernelSU: noop, openKernelSUModules: noop },
     'gles32.js': { openGLES32: noop, GLES32_NOTE: '' },
+    'disk-reclaim.js': { openDiskReclaim: noop },
   };
   async function load(name) {
     if (cache.has(name)) return cache.get(name);
@@ -1200,5 +1202,20 @@ test('a running import card shows the progress message of the job as it is', asy
     const c = h.makeCard(inst);
     assert.equal(c.progMsg.textContent, message);
     assert.equal(c.lmsg.textContent, message);
+  }
+});
+
+test('disk-reclaim card uses the whole bar even during a nested boot', async () => {
+  const h = await settingsHarness();
+  const inst = { ...h.inst, status: 'starting', boot_progress: 920 };
+  const j = { id: 'r1', index: 3, kind: 'disk-reclaim', state: 'running', created_at: '2026-12-14T10:00:00Z' };
+  const message = '实例 3 第 2/5 步：正在回收磁盘空间';
+  for (const [done, width, text] of [[0, '0.0%', '0%'], [475, '47.5%', '47%'], [999, '99.9%', '99%']]) {
+    h.state.jobs.set(j.id, { ...j, progress: { step: 'reclaim_trim', message, done, total: 1000 } });
+    const c = h.makeCard(inst);
+    assert.equal(c.progFill.style.width, width);
+    assert.equal(c.lfill.style.width, width);
+    assert.equal(c.progMsg.textContent, text + ' · 第 2/5 步：正在回收磁盘空间');
+    assert.equal(c.lmsg.textContent, c.progMsg.textContent);
   }
 });

@@ -125,7 +125,7 @@ jobs:
         run: node --test scripts/test_display_tap.mjs
       - name: disk UI tests
         if: env.FULL == 'true'
-        run: node --test scripts/test_compact_format.mjs scripts/test_card_cfg.mjs
+        run: node --test scripts/test_compact_format.mjs scripts/test_card_cfg.mjs scripts/test_disk_reclaim.mjs
       - name: theme UI tests
         if: env.FULL == 'true'
         run: node --test scripts/test_theme_ui.mjs

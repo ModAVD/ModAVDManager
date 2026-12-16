@@ -833,6 +833,10 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	if inst.Engine == engine.Next && mode == setupOwed && rebooted {
 		mode = setupNextRebooted
 	}
+	// A reclaim boot does its own trim after the setup, so the automatic one is left out (autotrim.go).
+	if opt.noAutoTrim {
+		ctx = withoutAutoTrim(ctx)
+	}
 	ab, err := m.afterBoot(ctx, inst, settings, mode, orientation, owedUntil, res.LogFile, opt.prefetchPackage, prog)
 	if stopped := setupStopped(); stopped != nil {
 		return launchedResult(res), stopped

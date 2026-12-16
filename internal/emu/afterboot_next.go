@@ -12,6 +12,7 @@ import (
 
 	"modavd/internal/avd"
 	"modavd/internal/errs"
+	"modavd/internal/guestpatch"
 	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/root"
@@ -64,7 +65,7 @@ var (
 // orientation policy, finish a pending language/time zone and catch up the
 // preinstalled-app manifest (nextDebloatCatchUp). The caller handles
 // launch prefetch and automatic trim after this setup succeeds.
-func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation, logPath string, prog *progressor, rooted bool, settings instsettings.Settings) (afterBootResult, error) {
+func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation, logPath string, prog *progressor, rooted bool, opts guestpatch.Options, settings instsettings.Settings) (afterBootResult, error) {
 	var r afterBootResult
 	i := inst.Index
 	appRoot := settings.NextAppRoot
@@ -90,7 +91,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 		}
 		m.Log.Infof("实例 %d 没带 root 底座，跳过 linker64 别名、语言设置、原生桌面移除、内核日志调节和应用启动预读", i)
 	} else if inst.NextPlay() {
-		boot, err := m.ensureNextKernelSU(ctx, inst, mode, prog)
+		boot, err := m.ensureNextKernelSU(ctx, inst, mode, prog, opts)
 		if err != nil {
 			if ctx.Err() != nil {
 				return r, ctxErr(ctx)

@@ -83,6 +83,53 @@ func TestDiskCompactJobError(t *testing.T) {
 	}
 }
 
+func TestDiskReclaimJob(t *testing.T) {
+	h := newHarness(t, nil)
+	var reclaim emu.DiskReclaimResult
+	v := diskJob(t, h, 3, kindDiskReclaim, &reclaim)
+	if v.State != stateDone || !reclaim.TrimConfirmed || reclaim.Compact == nil || !reclaim.Stopped || reclaim.Restarted {
+		t.Fatalf("reclaim job %+v (%+v)", v, reclaim)
+	}
+	if v.Progress == nil || v.Progress.Message != "实例 3 回收并整理完成，释放 2.0 GB" {
+		t.Fatalf("reclaim progress %+v", v.Progress)
+	}
+	h.f.mu.Lock()
+	calls := slices.Clone(h.f.disk)
+	h.f.mu.Unlock()
+	if !slices.Equal(calls, []string{"reclaim 3"}) {
+		t.Fatalf("backend calls %v", calls)
+	}
+
+	// yes (confirmed in the page) reaches the backend and the instance comes back
+	h = newHarness(t, nil)
+	var j jobView
+	expect(t, h.do("POST", "/api/instances/3/disk-reclaim", `{"yes":true}`), http.StatusAccepted, &j)
+	h.waitJob(j.ID, stateIs(stateDone))
+	var done struct {
+		Result emu.DiskReclaimResult `json:"result"`
+	}
+	expect(t, h.do("GET", "/api/jobs/"+j.ID, nil), http.StatusOK, &done)
+	if !done.Result.Restarted || done.Result.Stopped {
+		t.Fatalf("reclaim with yes: %+v", done.Result)
+	}
+}
+
+// A boot without root is not reclaimed: the job's message says only the compact ran.
+func TestDiskReclaimJobNoRoot(t *testing.T) {
+	h := newHarness(t, nil)
+	h.f.reclaim = &emu.DiskReclaimResult{Index: 3, Stopped: true,
+		ReclaimSkipped: true, ReclaimMessage: "这台实例关了 KernelSU，开机也没有 root",
+		Compact: &emu.DiskCompactResult{Index: 3, Overlay: "x", BeforeOnDiskBytes: 12 << 30, AfterOnDiskBytes: 10 << 30, FreedBytes: 2 << 30}}
+	var reclaim emu.DiskReclaimResult
+	v := diskJob(t, h, 3, kindDiskReclaim, &reclaim)
+	if v.State != stateDone || !reclaim.ReclaimSkipped || reclaim.ReclaimMessage == "" {
+		t.Fatalf("reclaim job %+v (%+v)", v, reclaim)
+	}
+	if v.Progress == nil || v.Progress.Message != "实例 3 没回收，只整理了磁盘，释放 2.0 GB" {
+		t.Fatalf("reclaim progress %+v", v.Progress)
+	}
+}
+
 func TestDiskCompactBusy(t *testing.T) {
 	h := newHarness(t, nil)
 	gate := make(chan struct{})
@@ -119,5 +166,18 @@ func TestHumanBytes(t *testing.T) {
 		if got := humanBytes(in); got != want {
 			t.Errorf("humanBytes(%d) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestReclaimBarJob(t *testing.T) {
+	h := newHarness(t, nil)
+	gate := make(chan struct{})
+	h.f.diskGate = gate
+	defer close(gate)
+	var j jobView
+	expect(t, h.do("POST", "/api/instances/3/disk-reclaim", `{}`), http.StatusAccepted, &j)
+	v := h.waitJob(j.ID, func(v jobView) bool { return v.Progress != nil && v.Progress.Step == "reclaim_compact" })
+	if p := v.Progress; p.Done != 715 || p.Total != 1000 || p.Message != "实例 3 第 5/5 步：正在整理磁盘" || v.State != stateRunning {
+		t.Fatalf("reclaim progress: %+v", p)
 	}
 }
