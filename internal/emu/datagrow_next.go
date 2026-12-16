@@ -181,23 +181,62 @@ func nextGrowthSource(in *avd.Instance, spec engine.Spec, overlay string, hdr qc
 	if rawErr != nil || binary.LittleEndian.Uint16(magic[:]) != 0xef53 {
 		return bad
 	}
-	f, err = root.OpenShared(overlay)
-	if err != nil {
+	if !hasNextRawBacking(overlay, hdr, backingName) {
 		return bad
+	}
+	return nil
+}
+
+func hasNextRawBacking(path string, hdr qcow2Header, backingName string) bool {
+	f, err := root.OpenShared(path)
+	if err != nil {
+		return false
 	}
 	defer f.Close()
 	var h [20]byte
 	if _, err := f.ReadAt(h[:], 0); err != nil {
-		return bad
+		return false
 	}
 	off, n := binary.BigEndian.Uint64(h[8:]), binary.BigEndian.Uint32(h[16:])
 	if n != uint32(len(backingName)) || off < 20 || off > uint64(hdr.ClusterSize)-uint64(n) {
-		return bad
+		return false
 	}
 	name := make([]byte, n)
-	if _, err := f.ReadAt(name, int64(off)); err != nil || string(name) != backingName {
-		return bad
+	_, err = f.ReadAt(name, int64(off))
+	return err == nil && string(name) == backingName
+}
+
+// An interrupted Next disk rewrite may leave a large copy in the reserved
+// userdata.cmp slot. Clear only a standalone qcow2 copy with the exact same
+// relative backing name, never a linked file, an unknown file or the original.
+// The instance must be stopped and its start lock held. An unrecognized file
+// is left in place for inspection (startup can still use the intact disk).
+func (m *Manager) clearStaleNextGrowCopy(tmp, backingName string, source os.FileInfo) error {
+	st, err := os.Lstat(tmp)
+	if os.IsNotExist(err) {
+		return nil
 	}
+	if err != nil {
+		return errs.Wrap(errs.Internal, err, "无法清理扩容临时文件，原盘未动")
+	}
+	refuse := errs.New(errs.Unsupported, "无法确认扩容临时副本的归属，未删除文件").
+		WithAdvice("请关机后核对实例目录里的 userdata.cmp，再重试扩容")
+	if !st.Mode().IsRegular() || os.SameFile(source, st) || checkCompactOverlayLinks(tmp, st) != nil {
+		return refuse
+	}
+	hdr, err := readQcow2Header(tmp)
+	if err != nil || hdr.VirtualSize <= 0 || !hasNextRawBacking(tmp, hdr, backingName) {
+		return refuse
+	}
+	now, err := os.Lstat(tmp)
+	if err != nil || !os.SameFile(st, now) || st.Size() != now.Size() || !st.ModTime().Equal(now.ModTime()) ||
+		checkCompactOverlayLinks(tmp, now) != nil {
+		return refuse
+	}
+	if err := os.Remove(tmp); err != nil {
+		return errs.Wrap(errs.Internal, err, "无法清理扩容临时文件，原盘未动")
+	}
+	m.Log.Infof("已清理中断的扩容副本，原盘未动")
 	return nil
 }
 

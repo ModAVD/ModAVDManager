@@ -1040,8 +1040,14 @@ func (m *Manager) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec en
 	// below (it may be as large as the whole copy). On NTFS/ReFS the original is intact whenever a temp is present,
 	// so the temp is never the only copy (ModAVD/ModAVD#2 P2-1).
 	tmp := filepath.Join(in.Dir, strings.TrimSuffix(spec.DataDiskBacking(), ".img")+".cmp")
-	if !growing {
-		if err := m.clearStrayCompactTmp(tmp); err != nil {
+	if !checkOnly {
+		var err error
+		if growing {
+			err = m.clearStaleNextGrowCopy(tmp, backingName, st)
+		} else {
+			err = m.clearStrayCompactTmp(tmp)
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -1099,11 +1105,6 @@ func (m *Manager) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec en
 
 	if checkOnly {
 		return nil, nil
-	}
-	if growing {
-		if err := m.clearStrayCompactTmp(tmp); err != nil {
-			return nil, errs.Wrap(errs.Internal, err, "无法清理扩容临时文件，原盘未动")
-		}
 	}
 	// convert: a fresh overlay holding only the live clusters, same backing. -B skips the backing's data. The source
 	// is read through the host cache: a qcow2 source with cache=none (-T none) fails on 2.12's file-win32 because the

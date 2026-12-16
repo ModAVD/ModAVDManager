@@ -298,6 +298,93 @@ func TestE12SetPreflight(t *testing.T) {
 	}
 }
 
+func TestE12InterruptedCopyBudget(t *testing.T) {
+	for _, mode := range []string{"owned", "unrecognized", "linked"} {
+		t.Run(mode, func(t *testing.T) {
+			m, i, log := nextDiskManager(t)
+			spec, _ := engine.For(engine.Next)
+			in, err := avd.Get(m.Root, i)
+			if err != nil {
+				t.Fatal(err)
+			}
+			in.Config.Set("image.sysdir.1", spec.ImageSysdir)
+			in.Config.Set("disk.dataPartition.size", "32G")
+			if err := avd.WriteIni(avd.ConfigPath(m.Root, i), in.Config); err != nil {
+				t.Fatal(err)
+			}
+			top := filepath.Join(in.Dir, spec.DataDiskOverlay())
+			raw := filepath.Join(in.Dir, spec.DataDiskBacking())
+			tmp := filepath.Join(in.Dir, "userdata.cmp")
+			e12Fixture(t, top, raw)
+			read := func(path string) []byte {
+				t.Helper()
+				b, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return b
+			}
+			original, backing := sha256.Sum256(read(top)), sha256.Sum256(read(raw))
+			switch mode {
+			case "owned":
+				err = os.WriteFile(tmp, read(top), 0o600)
+			case "unrecognized":
+				err = os.WriteFile(tmp, []byte("unknown; keep it"), 0o600)
+			case "linked":
+				other := filepath.Join(in.Dir, "synthetic-copy")
+				if err = os.WriteFile(other, read(top), 0o600); err == nil {
+					err = os.Link(other, tmp)
+				}
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			old := sha256.Sum256(read(tmp))
+			req, err := json.Marshal(nextDiskFakeRequest{Log: log, CompactCase: "grow"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(os.Getenv(nextDiskFakeEnv), req, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			withVar(t, &volumeFileSystem, func(string) (string, error) { return "NTFS", nil })
+			reads, sawPresent := 0, false
+			withVar(t, &hostDiskFree, func(string) (uint64, error) {
+				reads++
+				if _, err := os.Lstat(tmp); err == nil {
+					sawPresent = true
+					return 1, nil
+				}
+				return 500 << 30, nil
+			})
+			gb := 32
+			if _, err := m.Update(t.Context(), i, UpdateRequest{DataPartitionGB: &gb}); errs.CodeOf(err) != errs.PrecheckFailed ||
+				reads != 1 || !sawPresent || sha256.Sum256(read(tmp)) != old {
+				t.Fatalf("check-only was not read-only: %v, reads=%d present=%v", err, reads, sawPresent)
+			}
+			reads, sawPresent = 0, false
+			if err := m.prepareNextDataDisk(t.Context(), i, spec); err != nil {
+				t.Fatalf("ordinary failure must preserve startup: %v", err)
+			}
+			if mode == "owned" {
+				h, err := readQcow2Header(top)
+				if reads != 1 || sawPresent || err != nil || h.VirtualSize != 32<<30 {
+					t.Fatalf("did not free the copy before the space check: reads=%d present=%v header=%+v err=%v",
+						reads, sawPresent, h, err)
+				}
+				if _, err := os.Lstat(tmp); !os.IsNotExist(err) {
+					t.Fatal("fresh staging file remained")
+				}
+			} else if sha256.Sum256(read(tmp)) != old || sha256.Sum256(read(top)) != original {
+				t.Fatal("unrecognized or linked temp changed the original or was removed")
+			}
+			if sha256.Sum256(read(raw)) != backing {
+				t.Fatal("raw backing was changed")
+			}
+		})
+	}
+}
+
 func TestE12MountedData(t *testing.T) {
 	for _, mode := range []string{"grow", "already", "refused", "partial", "changed", "invalid", "pending"} {
 		t.Run(mode, func(t *testing.T) {
