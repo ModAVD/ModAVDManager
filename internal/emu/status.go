@@ -193,6 +193,9 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 		caps := engineCaps(in.Engine)
 		if in.Engine == engine.Next {
 			caps.PlayStore = false
+			if !in.NextPlay() {
+				caps.AppProxy, caps.ProxyNextBoot, caps.Diagnostics, caps.AppKeepalive = false, false, false, false
+			}
 		}
 		if in.LegacyNext() {
 			caps.Boot, caps.Resume = false, false
@@ -307,6 +310,9 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	}
 	cfg.Sound = avd.SoundModeMeta(meta)
 	cfg.AppKeepalive = keepBackgroundApps(meta)
+	if in.NextPlay() {
+		cfg.AppKeepalive = nextKeepBackgroundApps(meta)
+	}
 	info.Config = cfg
 	// The render setting config.ini has now (ModAVD/ModAVD#612): what the user chose, shown apart from the renderer
 	// the last detection found (Renderer, SoftwareRenderer, below).

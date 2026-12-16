@@ -313,13 +313,18 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	if err := m.notCreated(i, "不能修改"); err != nil {
 		return nil, err
 	}
-	// The switches the new engine's first version cannot apply are refused
+	// The switches the configured engine cannot apply are refused
 	// here, before any of this request is written (it may carry others too).
 	// The engine comes from a strict read: the list shows unreadable metadata
 	// as classic, and this request writes.
+	entryEngine := in.Engine
 	if req.AppKeepalive != nil || req.Diagnostics != nil {
 		spec, err := strictEngineAt(m, i, "没有修改")
 		if err != nil {
+			return nil, err
+		}
+		entryEngine = spec.Kind
+		if err := requireNextServices(in, (req.AppKeepalive != nil && !*req.AppKeepalive) || (req.Diagnostics != nil && *req.Diagnostics)); err != nil {
 			return nil, err
 		}
 		if req.AppKeepalive != nil {
@@ -385,6 +390,9 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 			}
 			if err := requireEngineFeature(spec, spec.Features.AppKeepalive, "应用保活"); err != nil {
 				return err
+			}
+			if spec.Kind != entryEngine || spec.Kind != in.Engine {
+				return errs.New(errs.NotReady, "实例引擎已变更，请重试")
 			}
 			meta.Set(appKeepaliveKey, jsonord.NewBool(*req.AppKeepalive))
 			return nil

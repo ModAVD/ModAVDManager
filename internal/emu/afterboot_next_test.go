@@ -830,6 +830,7 @@ func fakeInstalledPlayModule(t *testing.T, m *Manager, inst *avd.Instance) {
 
 func fakeModuleProbe(out io.Writer, orig, fix, version string) {
 	fmt.Fprintf(out, "installed\noriginal=%s\nalias=%s\nversionCode=%s\n%s  linker64.alias\n", orig, fix, version, fix)
+	fmt.Fprintln(out, guestpatch.SHA256Hex([]byte(nextBootCompleted))+"  boot-completed.sh")
 }
 
 // nextBootInstance creates the API 37 Play image used by the setup tests.

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"modavd/internal/diagnostics"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 )
 
@@ -78,13 +79,15 @@ func (m *Manager) SetDiagnostics(ctx context.Context, i int, enabled bool) (*Dia
 	if err != nil {
 		return nil, err
 	}
-	// No diagnostic log step runs on an engine without it (afterBootNext):
-	// refuse both on and off before anything is persisted or cleaned up.
+	// Check support before persisting a policy or cleaning any logs.
 	spec, err := strictEngine(in)
 	if err != nil {
 		return nil, err
 	}
 	if err := requireEngineFeature(spec, spec.Features.Diagnostics, "诊断模式"); err != nil {
+		return nil, err
+	}
+	if err := requireNextServices(in, enabled); err != nil {
 		return nil, err
 	}
 	cleanup, err := m.persistDiagnostics(ctx, i, enabled)
@@ -166,7 +169,8 @@ func (m *Manager) applyDiagnosticGuestRuntime(ctx context.Context, i int) (bool,
 		return false, err
 	}
 	defer l.Unlock()
-	if _, err := m.instance(i); err != nil {
+	in, err := m.instance(i)
+	if err != nil {
 		return false, err
 	}
 	policy := m.diagnosticPolicy(i)
@@ -174,7 +178,16 @@ func (m *Manager) applyDiagnosticGuestRuntime(ctx context.Context, i int) (bool,
 	if err != nil || !running {
 		return running, err
 	}
-	res := m.su(ctx, i, diagnosticBufferScript(policy.Enabled), 10*time.Second)
+	script := diagnosticBufferScript(policy.Enabled)
+	if in.Engine == engine.Next {
+		if !nextServicesAvailable(in) {
+			return true, requireNextServices(in, policy.Enabled)
+		}
+		// A live policy change only resizes Android's existing logd buffers.
+		// The module applies the same sizes after a cold boot.
+		script = nextBufferScript(policy.Enabled)
+	}
+	res := m.su(ctx, i, script, 10*time.Second)
 	if res.Code != 0 {
 		return true, fmt.Errorf("调整客体日志缓冲区失败，退出码 %d: %s", res.Code, tail(res.Out, 400))
 	}

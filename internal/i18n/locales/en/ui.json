@@ -159,6 +159,7 @@
   "导入要用 multipart/form-data 上传，文件字段名 file（每个文件一个）": "Importing needs a multipart/form-data upload with the file field named file (one per file)",
   "已不在的根目录的 Edge 配置 %s 还在用，下次打开时再删": "The Edge profile %s of a root folder that no longer exists is still in use; will delete it the next time the manager opens",
   "已不在的根目录的 Edge 配置 %s 还在用，下次打开时再删: %v": "The Edge profile %s of a root folder that no longer exists is still in use; will delete it the next time the manager opens: %v",
+  "已保存，下次冷启动生效；本次仍使用原设置": "Saved for the next cold boot. The previous settings still apply.",
   "已关闭报告 GLES 3.2": "GLES 3.2 reporting turned off",
   "已取消": "Canceled",
   "已启用 KernelSU": "KernelSU enabled",

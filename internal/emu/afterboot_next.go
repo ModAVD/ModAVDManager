@@ -95,6 +95,11 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 			return r, nil
 		}
 		needConsoleFallback = !boot.consoleQuiet
+		// Logd belongs to Android. Only the existing host capture helper
+		// follows the diagnostic policy; never start a second guest logger.
+		if m.diagnosticPolicy(i).Enabled {
+			r.LogcatFile = m.ensureLogcat(ctx, i)
+		}
 	}
 	// The Play module normally binds before zygote. A pending module
 	// update may still need the namespace mount.

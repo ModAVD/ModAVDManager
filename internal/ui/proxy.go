@@ -59,6 +59,8 @@ func markOf(res *emu.AppProxyResult, online bool, probe func() error) *proxyMark
 	m := &proxyMark{Index: res.Index, Tone: "err"}
 	g := res.Guest
 	switch {
+	case res.Applied == "next_boot":
+		m.Tone, m.Text = "info", "已保存，下次冷启动生效；本次仍使用原设置"
 	case res.Applied == "failed":
 		m.Text = "没生效：" + res.Error
 	case g == nil && res.GuestError != "":

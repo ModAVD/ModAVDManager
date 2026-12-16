@@ -43,6 +43,7 @@ export function markOf(inst) {
 
 // What the saved setting does now (the line under the form; edits count once saved).
 function stateOf(v, inst) {
+  if (inst?.running && v.applied === 'next_boot') return { tone: 'info', text: t('已保存，下次冷启动生效；本次仍使用原设置') };
   if (!v.enabled) return { tone: 'info', text: t('关着：名单里的应用直连') };
   if (!v.apps.length) return { tone: 'info', text: t('开着，但名单是空的：没有应用走代理') };
   if (!inst || !inst.running) return { tone: 'info', text: t('实例没开：下次开机生效（用管理器或 modavd 开机时）') };
@@ -98,6 +99,7 @@ export function openProxy(i) {
     title: t('按应用走代理'), sub: label(inst0), cls: 'drawer dlg-proxy', form: true, focus: '#p-on',
     body: h('div', { class: 'dlg-body' },
       h('p', { class: 'p-intro', text: t('名单里的应用走代理，其余照常直连。代理连不上时名单里的应用断网，不会改走直连。') }),
+      inst0.engine_caps?.proxy_next_boot && h('p', { class: 'p-intro', text: t('需要 KernelSU，改动在下次冷启动生效') }),
       loading, form, box),
     actions: { ok: save },
     onSubmit() {

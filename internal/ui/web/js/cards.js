@@ -507,7 +507,8 @@ function menuItems(c) {
     { sep: true },
     can(inst, 'change') && { label: t('设置…'), icon: 'gear', disabled: fresh, run: () => openSettings(i) },
     S.list?.keymap_supported && can(inst, 'keymap') && { label: t('按键映射…'), icon: 'window', disabled: fresh || !!v.kind, run: async () => (await import('./keymap.js')).openKeymap(i) },
-    can(inst, 'appProxy') && { label: t('按应用走代理…'), icon: 'cat', disabled: fresh, run: () => openProxy(i) },
+    can(inst, 'appProxy') && { label: t('按应用走代理…'), icon: 'cat', disabled: fresh,
+      title: engineCapsOf(inst)?.proxy_next_boot ? t('需要 KernelSU，改动在下次冷启动生效') : '', run: () => openProxy(i) },
     { label: t('删除…'), icon: 'trash', danger: true, disabled: running || busy, hint: running || busy ? t('先关机') : '', run: () => openDelete(i) },
   ];
 }

@@ -140,6 +140,7 @@ func engineCaps(k engine.Kind) EngineCaps {
 		KernelSU:        spec.Features.KernelSU,
 		GuestLibPatches: spec.Features.GuestLibPatches,
 		AppProxy:        spec.Features.AppProxy,
+		ProxyNextBoot:   k == engine.Next && spec.Features.AppProxy,
 		AppKeepalive:    spec.Features.AppKeepalive,
 		Diagnostics:     spec.Features.Diagnostics,
 		GLES32:          spec.Features.GLES32,

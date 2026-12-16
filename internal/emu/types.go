@@ -199,13 +199,11 @@ type EngineCaps struct {
 	PlayStore       bool `json:"play_store"`
 	KernelSU        bool `json:"kernelsu"`
 	GuestLibPatches bool `json:"guest_lib_patches"`
-	// AppProxy, AppKeepalive and Diagnostics: the after-boot steps of the
-	// per-app proxy, app keepalive and diagnostic logs. The new engine's
-	// first version runs none of them, so their settings are refused
-	// there (afterBootNext).
-	AppProxy     bool `json:"app_proxy"`
-	AppKeepalive bool `json:"app_keepalive"`
-	Diagnostics  bool `json:"diagnostics"`
+	// Next Play applies the per-app proxy at cold boot, not at save time.
+	AppProxy      bool `json:"app_proxy"`
+	ProxyNextBoot bool `json:"proxy_next_boot,omitempty"`
+	AppKeepalive  bool `json:"app_keepalive"`
+	Diagnostics   bool `json:"diagnostics"`
 	// GLES32: the reported OpenGL ES 3.2 switch (it needs the execution
 	// bridge's writable system image).
 	GLES32 bool `json:"gles32"`

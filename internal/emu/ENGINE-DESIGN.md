@@ -340,10 +340,12 @@ func opsFor(k engine.Kind) engineOps
 | 宿主输入法（`setupNextHostIme`） | 做 | 必要设置之后检查，也用于接管已启动实例。 |
 | 语言/时区（`applyRegional`、`applyZoneOnce`） | 做 | 语言经 `updatePersistentConfiguration` 写入，时区在启动时经 `-timezone` 设一次；API 37 上 `persist.sys.locale` 为空、语言在 `ro.product.locale`（上机事实），读语言已有这个回退。 |
 | 通知音、静默通知（`setupNotificationSound`、`setupQuietNotifications`） | 不做（等上机验证） | 经典调优，没在新引擎上验证。 |
-| 按应用代理（`setupAppProxy`） | 不做（等上机验证） | 代理守护进程和客体 ABI 相关，B11 再按镜像看。 |
+| 按应用代理 | Google Play + KernelSU，冷启动生效 | 按实例镜像 ABI 选 `modavd-proxyd`，模块在 `boot-completed.sh` 启动，设置及状态在模块私有目录。 |
 | 直通链、Vulkan 模式、资源监视（`setDirectChain`、`reportDirectChain`、`setupVulkanMode`、`setupResWatch`） | 不做（等上机验证） | 经典调优，依赖客体里的东西。 |
 | 方向（`setupOrientation`） | 做 | `wm user-rotation` / `wm fixed-to-user-rotation` 在 API 37 上可用（上机读到 `free` / `default`），结果和经典一致；标题栏点旋转的回调不在这一轮。 |
-| 应用保活、时钟源、日志（`setupAppKeepalive`、`recordClocksource`、`applyDiagnosticGuest`、`ensureLogcat`） | 不做（等上机验证） | 经典调优和日志步骤。 |
+| 应用保活 | Google Play + KernelSU，冷启动生效 | 维持新引擎原有默认行为（保活）。只有明确关闭保活后，模块才以 shell 身份启动后台清理脚本。 |
+| 诊断模式 | Google Play + KernelSU，支持运行中切换 | 模块调节已有 logd 的缓冲区；宿主沿用 `ensureLogcat`、轮转与清理策略。不开第二个日志守护程序。 |
+| 时钟源（`recordClocksource`） | 不做 | 经典调优步骤。 |
 | 宿主调度调优、idlepoll（`tuneHostScheduling`、`setupIdlepoll`） | 不做（等上机验证） | 只动宿主上的 qemu，风险低，但没在新引擎上验证过。 |
 | 截图共享内存（`shot`） | 不做（等上机验证） | 新引擎的共享内存（A8，§7.6）还没做。 |
 | 数据盘预读与启动预读（`startDataPrefetch`、`setupLaunchPrefetch`） | 做 | E11 支持宿主预读覆盖层和开机后在客体回放。 |
@@ -354,6 +356,17 @@ func opsFor(k engine.Kind) engineOps
 | `/sdcard` 等待（`waitSDCard`） | 不做 | 初始化只需要 sync 和关机，不往 /sdcard 写东西。 |
 | 关机前 HOME（`sendHome`）、下载中记录与内核日志（`recordBeforeShutdown`）、下载盘释放 | 不做 | 关机只要 sync 后退出；这些是经典关机流程的附带步骤。 |
 | 带窗口开机 | 不做 | 窗口程序是 B6；这次一律按无头开，调用方要窗口时在返回里说明。 |
+
+**按应用代理、应用保活和诊断（E25）**。不改 `post-fs-data.sh` 的时序：需要包管理器、活动事件和 logd 的步骤在
+`boot-completed.sh` 运行。启动参数只带设置摘要，没有服务器、DNS 或包名。模块只在摘要匹配时才运行本次服务，
+所以关机后撤销设置、升级中暂存了旧副本或用原始底座启动，都不会重新启用旧配置。代理仅在开关打开且名单非空时打包。
+代理和清理进程随客体关机退出，规则也不跨冷启动；不从 adb 启动它们。保活打开时没有清理进程，保活关闭时仍有 60 秒宽限。
+诊断缓冲区不写持久属性，关闭诊断只结束本实例自己启动的采集，不影响外部 logcat。
+
+模块更新同时核对当前目录和 `modules_update` 中实际的脚本、程序、配置哈希，不用 `module.prop` 推断当前内容。
+启动器自己拉起的实例在需要切换服务时复用一次冷重启；接管中的实例不重启。当前启动需核验模块写下的本次 boot ID，
+而不是把安装成功当作服务就绪。禁用 KernelSU 后不能开启这些功能；已设了有效代理的实例需先关闭代理或恢复 KernelSU，
+避免启动后误以为名单内应用仍走代理。
 
 ### 3.4 `internal/emu/`：进程、状态、关机
 
@@ -474,7 +487,7 @@ func opsFor(k engine.Kind) engineOps
 | `internal/ui/web/js/forms.js:44-65` | `performanceFields` | 一套内存选项 | 按所选引擎的选项 | B9 |
 | `internal/ui/web/js/forms.js:192-254` | `openCreate` | 没有引擎选项；提交 `memory_mb` 等 | 加引擎选择（后端给出额外引擎时显示），提交 `engine` | B9 |
 | `internal/ui/web/js/cards.js:240-264` | `updateCard` | 标题行只有代理/商店/KSU/无头标记 | 加引擎标记（不加行），带 title/aria-label | B9 |
-| `internal/ui/web/js/cards.js` | `menuItems` | 固定菜单 | 提供复制和关机整理，隐藏商店移植、执行桥、经典 KernelSU 安装、GLES、按应用代理和按键映射 | B9 |
+| `internal/ui/web/js/cards.js` | `menuItems` | 固定菜单 | 提供复制、关机整理和按应用代理；隐藏商店移植、执行桥、经典 KernelSU 安装、GLES 和按键映射 | B9 |
 | `internal/ui/web/js/game-import.js:61-70` | 源实例下拉 | 只有 MuMu/雷电 | 加 ModAVD 老实例行 | B12 |
 | `internal/ui/web/js/game-import.js:88-109` | `origin` | 只读 `kind/index` | 带根/编号 | B12 |
 | `internal/i18n/` | 译文目录 | 新中文串没有英文 | 每个新串补英文（AGENTS.md 要求，`TestCatalog` 会查） | B9 |
