@@ -1003,6 +1003,35 @@ func TestDownloadDiskOffKeepsWhatItCannotSafelyMerge(t *testing.T) {
 	if g.read(ddLower+"/file_3/c.downloading") != "third" {
 		t.Error("the download in the unreadable image was not copied back")
 	}
+
+	// a disk whose contents cannot be listed is kept too: an I/O error must not read as an empty disk
+	g.remove(ddLower + "/file_3") // the game took what was handed back
+	g.run("once")
+	g.write(ddInner+"/upper/file_4/d.downloading", "fourth")
+	g.write("/proc/self/mountinfo", "22 1 253:0 / / ro,relatime - ext4 /dev/root ro\n")
+	g.write("/loops", "")
+	binFind := filepath.Join(filepath.Dir(g.root), "bin", "find")
+	if err := os.WriteFile(binFind, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, err = g.runResult("off")
+	if rmErr := os.Remove(binFind); rmErr != nil {
+		t.Fatal(rmErr)
+	}
+	if err == nil {
+		t.Error("off with a disk it cannot list exits 0")
+	}
+	if !g.exists(ddInner + "/upper/file_4/d.downloading") {
+		t.Errorf("the disk it could not list was deleted: %s", out)
+	}
+	if !strings.Contains(out, "cannot list its disk") {
+		t.Errorf("output %q", out)
+	}
+	g.run("off")
+	g.wantNoDisk("after the disk could be listed")
+	if g.read(ddLower+"/file_4/d.downloading") != "fourth" {
+		t.Error("the download in the unlisted image was not copied back")
+	}
 }
 
 // A manager release must let /data go without turning an ordinary shutdown into off.

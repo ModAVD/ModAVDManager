@@ -96,7 +96,7 @@ const guestHomeCommand = `home=$(cmd package resolve-activity --brief -a android
 	`top=$(dumpsys activity activities | grep -m 1 topResumedActivity); ` +
 	`case "$top" in ""|*=null*|*" ${home%%/*}/"*) echo home ;; *) input keyevent KEYCODE_HOME && echo app ;; esac`
 
-// On the classic engine an extra "dldisk" line indicates a download disk to release before sync.
+// An extra "dldisk" line indicates a download disk to release before sync (both engines have one now).
 const guestHomeScript = downloadDiskProbe + guestHomeCommand
 
 // startingQemuWait / startingQemuPoll: how long and how often a stop looks for the qemu of a start that holds the
@@ -725,7 +725,6 @@ func (m *Manager) stopOpsFor(ctx context.Context, i int, p host.Process) stopOps
 		if rt, ok := adb.NextRuntimeOf(m.Root, p, i); ok && rt.Console > 0 {
 			console, serial = rt.Console, fmt.Sprintf("emulator-%d", rt.Console)
 		}
-		homeScript = guestHomeCommand // no download disk on the new engine
 	}
 	closeRun := func(timeout time.Duration, args ...string) adb.Result {
 		return m.ADB.Run(ctx, adb.RunOptions{Serial: serial, Timeout: timeout, Reregister: false, TotalTimeout: true}, args...)
@@ -778,14 +777,15 @@ func (m *Manager) stopOpsFor(ctx context.Context, i int, p host.Process) stopOps
 			}.run(ctx, m.Log, i, p.PID, wait)
 		},
 	}
-	if next {
-		return ops
+	if !next {
+		ops.beforeShutdown = func(budget time.Duration) {
+			m.recordBeforeShutdown(i, budget, func(command string, timeout time.Duration) adb.Result {
+				return closeRun(timeout, "shell", command)
+			}, time.Now)
+		}
 	}
-	ops.beforeShutdown = func(budget time.Duration) {
-		m.recordBeforeShutdown(i, budget, func(command string, timeout time.Duration) adb.Result {
-			return closeRun(timeout, "shell", command)
-		}, time.Now)
-	}
+	// Both engines: the download disk can hold /data busy through shutdown. The release also ends the game that
+	// occupies it (the script's force-stop) while Android is not yet shutting down.
 	ops.releaseDownloadDisk = func(timeout time.Duration) {
 		if !hasDownloadDisk || !root.CurrentPlatform().Windows() {
 			return
