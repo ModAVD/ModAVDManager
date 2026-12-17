@@ -23,6 +23,7 @@ type AppRootStatus struct {
 	ManagerInstalled *bool  `json:"manager_installed"`
 	CleanupPending   bool   `json:"cleanup_pending"`
 	Unreadable       bool   `json:"unreadable"`
+	SettingsInvalid  bool   `json:"settings_invalid"`
 }
 
 // Keep the obligation to revoke beside the data disk, independent of TOML
@@ -52,7 +53,7 @@ func appRootBlocked(s instsettings.Settings, rec bootRecord, p *host.Process) bo
 	return s.NextKernelSU == "off" || p != nil && rec.names(*p) && rec.NextRootOff
 }
 
-func (m *Manager) appRootStatus(ctx context.Context, in *avd.Instance, p *host.Process, booted bool) *AppRootStatus {
+func (m *Manager) appRootStatus(ctx context.Context, in *avd.Instance, p *host.Process, probeManager bool) *AppRootStatus {
 	s, _ := instsettings.Load(in.Dir, nil)
 	rec, _ := m.readBootRecord(in.Index)
 	a := &AppRootStatus{Index: in.Index, Setting: "auto", Enabled: s.NextAppRoot, Blocked: appRootBlocked(s, rec, p)}
@@ -61,18 +62,24 @@ func (m *Manager) appRootStatus(ctx context.Context, in *avd.Instance, p *host.P
 	}
 	state, err := readAppRoot(in)
 	a.Unreadable = err != nil
-	// Unreadable settings and an invalid next_app_root both fall back to auto
-	// (off). Neither fallback revokes access, so do not offer cleanup.
-	a.CleanupPending = !a.Unreadable && !s.Unreadable() && !s.Invalid(instsettings.KeyNextAppRoot) &&
-		state != "" && (!a.Enabled || state != appRootActive)
-	// Info is polled every few seconds: ask the guest only when the answer
-	// can matter, not for every running Play instance with the switch off.
-	if booted && (s.NextAppRoot || state != "") {
-		if present, err := managerPresent(m.guestIO(ctx, in.Index)); err == nil {
+	a.SettingsInvalid = s.Unreadable() || s.Invalid(instsettings.KeyNextAppRoot)
+	// Invalid settings cannot turn an active grant into a revocation. They
+	// also cannot erase a revocation recorded before the file became invalid.
+	a.CleanupPending = !a.Unreadable && state != "" && (state != appRootActive || !a.Enabled && !a.SettingsInvalid)
+	if probeManager {
+		m.probeAppRootManager(ctx, a)
+	}
+	return a
+}
+
+// Only an explicit app-root request asks Android about package installation.
+// A failed probe is unknown, not evidence that the manager was removed.
+func (m *Manager) probeAppRootManager(ctx context.Context, a *AppRootStatus) {
+	if a != nil && (a.Enabled || a.CleanupPending || a.SettingsInvalid) {
+		if present, err := managerPresent(m.guestIO(ctx, a.Index)); err == nil {
 			a.ManagerInstalled = &present
 		}
 	}
-	return a
 }
 
 // Only manager installation is optional during boot. Keep the underlying
@@ -181,6 +188,9 @@ func (m *Manager) AppRoot(ctx context.Context, i int, action string) (*AppRootSt
 		info, err := m.Info(ctx, i)
 		if err != nil {
 			return nil, err
+		}
+		if info.Booted {
+			m.probeAppRootManager(ctx, info.NextAppRoot)
 		}
 		return info.NextAppRoot, nil
 	}

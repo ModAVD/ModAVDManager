@@ -355,7 +355,9 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	}
 	if in.NextPlay() {
 		info.PlayStore, info.PlayStorePartial = true, false
-		info.NextAppRoot = m.appRootStatus(ctx, in, p, info.Booted)
+		// List and Info are polled every few seconds. Keep package queries
+		// on demand via app-root status, even for an enabled instance.
+		info.NextAppRoot = m.appRootStatus(ctx, in, p, false)
 	}
 	info.BossKey = m.bossKeyOf(i)
 	hostFree := int64(-1)

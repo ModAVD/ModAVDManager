@@ -667,6 +667,13 @@ test('only next offers app root and asks about both risks before enabling it', a
   assert.equal(bad.named('关闭「允许给应用 root」…'), undefined);
   assert.equal(bad.named('应用 root').disabled, true);
   assert.match(bad.named('应用 root').hint, /读不出/);
+  const pending = await show({ cleanup_pending: true, settings_invalid: true });
+  assert.equal(pending.named(entry), undefined);
+  assert.equal(pending.named('应用 root').disabled, true);
+  assert.match(pending.named('应用 root').hint, /待撤销.*不能自动清理/);
+  assert.match(pending.named('应用 root').title, /next_app_root/);
+  const invalid = await show({ settings_invalid: true });
+  assert.match(invalid.named('应用 root').hint, /授权保持原样/);
 });
 
 test('the classic menu keeps every item (no caps, preview on or off)', async () => {

@@ -530,7 +530,14 @@ function menuItems(c) {
 function appRootItem(inst, i, held) {
   const state = inst.next_app_root;
   if (state.unreadable) {
-    return { label: t('应用 root'), icon: 'gear', hint: t('配置文件读不出，应用 root 保持原样'), disabled: true };
+    return { label: t('应用 root'), icon: 'gear', hint: t('应用 root 状态文件读不出，授权保持原样'), disabled: true };
+  }
+  if (state.settings_invalid) {
+    return {
+      label: t('应用 root'), icon: 'gear', disabled: true,
+      hint: state.cleanup_pending ? t('授权待撤销，配置异常，不能自动清理') : t('配置读不出或无效，授权保持原样'),
+      title: t('请检查 modavd.toml 的 [guest] 下的 next_app_root'),
+    };
   }
   const enable = !state.enabled && !state.cleanup_pending;
   const blocked = state.blocked && enable;
