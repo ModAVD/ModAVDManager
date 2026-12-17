@@ -1807,6 +1807,36 @@ func ApplyDisplay(r *root.Root, i int) (bool, error) {
 	return true, nil
 }
 
+// ApplyNextFPS is the Next counterpart of ApplyFPS for a boot. The emulator reads hw.lcd.vsync from config.ini as it
+// is, so a saved value FPSSetting reports as invalid (-1, text, outside 1-1000) is written as DefaultFPS before the
+// start and the emulator gets the 60 Hz the settings page shows. Only that key changes; an absent, 0 or valid
+// value (a historical 173 included) is left as it is. from is the text found, wrote whether it wrote. Only while
+// stopped. Under the instance's root.LockInstanceConfig, like Update.
+func ApplyNextFPS(r *root.Root, i int) (from string, wrote bool, err error) {
+	l, noDir, err := lockInstance(r, i)
+	if err != nil {
+		return "", false, err
+	}
+	if noDir {
+		return "", false, configUnreadable(i, notFound(i))
+	}
+	defer l.Unlock()
+	path := ConfigPath(r, i)
+	cfg, err := ReadIni(path)
+	if err != nil || cfg.Len() == 0 {
+		return "", false, configUnreadable(i, err)
+	}
+	from = cfg.Value("hw.lcd.vsync")
+	if _, err := nextFPSSetting(from); err == nil {
+		return from, false, nil
+	}
+	cfg.Set("hw.lcd.vsync", strconv.Itoa(DefaultFPS))
+	if err := WriteIni(path, cfg); err != nil {
+		return from, false, err
+	}
+	return from, true, nil
+}
+
 // ApplyFPS takes a frame rate that is not one of FPSChoices (an instance from before ModAVD/ModAVD#286 set to 36, or
 // a tool that wrote config.ini itself) to its step (SnapFPS) in config.ini: from is the value found, to the one
 // written, wrote whether it wrote. An absent, 0 or unreadable hw.lcd.vsync is left alone (the emulator boots at 60

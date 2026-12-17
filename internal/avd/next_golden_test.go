@@ -421,3 +421,37 @@ func TestRegisterCopySameEngineOnly(t *testing.T) {
 		t.Fatalf("registered copy: %+v %v", in, err)
 	}
 }
+
+// TestApplyNextFPS: the boot writes 60 for a saved rate FPSSetting calls invalid and leaves every other value alone.
+func TestApplyNextFPS(t *testing.T) {
+	r := nextRoot(t)
+	if _, err := Create(r, 3, CreateOptions{Engine: engine.Next, MemoryMB: 6144, CPU: 6,
+		DataPartitionGB: AutoDataPartitionGB, FPS: DefaultFPS}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		raw, want string
+		wrote     bool
+	}{
+		{"1001", "60", true}, {"-1", "60", true}, {"bad", "60", true},
+		{"173", "173", false}, {"0", "0", false}, {"1000", "1000", false}, {"30", "30", false},
+	} {
+		in, err := Get(r, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in.Config.Set("hw.lcd.vsync", tt.raw)
+		writeFile(t, ConfigPath(r, 3), in.Config.Encode())
+		from, wrote, err := ApplyNextFPS(r, 3)
+		if err != nil || wrote != tt.wrote || from != tt.raw {
+			t.Fatalf("%q: from %q wrote %t err %v", tt.raw, from, wrote, err)
+		}
+		after, err := Get(r, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := after.Config.Value("hw.lcd.vsync"); got != tt.want {
+			t.Fatalf("%q: config.ini has %q, want %q", tt.raw, got, tt.want)
+		}
+	}
+}

@@ -294,6 +294,15 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 			m.Log.Infof("实例 %d 的%s，已写入 config.ini", i, avd.FPSAdjusted(from, to))
 		}
 	}
+	if k == engine.Next {
+		// The emulator reads config.ini's hw.lcd.vsync as it is: an unusable saved rate (the settings page already asks for a
+		// repair) is written as 60 for this boot, nothing else is touched. A failure only leaves the old value behind.
+		if from, wrote, err := avd.ApplyNextFPS(m.Root, i); err != nil {
+			m.Log.Warnf("实例 %d 的帧率（config.ini 里是 %q）没能改成 60，这次照原样开机: %v", i, from, err)
+		} else if wrote {
+			m.Log.Warnf("实例 %d config.ini 里的帧率 %q 不可用，这次按 60 开机，已写入 config.ini", i, from)
+		}
+	}
 
 	headless := !window
 	// ModAVD/ModAVD#373: the sound mode and the way this boot runs decide whether it gets a sound card; config.ini's
