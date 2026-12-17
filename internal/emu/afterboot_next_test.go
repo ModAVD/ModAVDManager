@@ -1163,6 +1163,80 @@ func TestAfterBootNextHostIme(t *testing.T) {
 	}
 }
 
+// TestAfterBootNextAllowInstallSources (ModAVD/ModAVD#660): every completed boot of a next instance runs the
+// install-sources step, the first boot, a normal boot and a boot without root (KernelSU off) alike, as classic
+// does in 7c.
+func TestAfterBootNextAllowInstallSources(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		initialized bool
+		noRoot      bool
+	}{
+		{"first boot", false, false},
+		{"normal boot", true, false},
+		{"no root", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := portPlanRoot(t)
+			m := New(r, nil)
+			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+			if tc.initialized {
+				if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, "host", nil); err != nil {
+					t.Fatal(err)
+				}
+				m.recordNextDebloatVersion(inst.Index)
+			}
+			fastDebloatWait(t)
+			f := &nextBootFake{}
+			m.ADB.Exec = f.exec
+			fakeNextQemu(t)
+			s := instsettings.Defaults()
+			if tc.noRoot {
+				s.NextKernelSU = "off"
+			}
+			if _, err := m.afterBoot(t.Context(), inst, s, setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
+				t.Fatal(err)
+			}
+			if n := f.countExact(allowInstallSourcesScript); n != 1 {
+				t.Errorf("the install-sources script ran %d times, want 1: %q", n, f.cmds)
+			}
+		})
+	}
+}
+
+// A failed install-sources script is only a warning: the boot completes, as on classic.
+func TestAfterBootNextAllowInstallSourcesFailure(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	var warnings []string
+	m := New(r, logx.New(func(level logx.Level, msg string) {
+		if level == logx.Warn {
+			warnings = append(warnings, msg)
+		}
+	}))
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, "host", nil); err != nil {
+		t.Fatal(err)
+	}
+	m.recordNextDebloatVersion(inst.Index)
+	fastDebloatWait(t)
+	f := &nextBootFake{fail: []string{"appops write-settings"}}
+	m.ADB.Exec = f.exec
+	fakeNextQemu(t)
+	if _, err := m.afterBoot(t.Context(), inst, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
+		t.Fatalf("a failed install-sources step ended the boot: %v", err)
+	}
+	if n := f.countExact(allowInstallSourcesScript); n != 1 {
+		t.Fatalf("the install-sources script ran %d times, want 1: %q", n, f.cmds)
+	}
+	found := false
+	for _, w := range warnings {
+		found = found || strings.Contains(w, "放开「安装未知应用」没做完")
+	}
+	if !found {
+		t.Errorf("no warning for the failed step: %q", warnings)
+	}
+}
+
 // TestAfterBootNextFirstBootSteps: the first boot of a next instance disables only the preinstalled
 // apps the image has, installs and selects the list launcher, removes Pixel, records the renderer,
 // locks the orientation and applies the pending language and time zone, in that order. The init

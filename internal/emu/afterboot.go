@@ -332,17 +332,9 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	}
 	// 7, 7b) crash dialogs hidden, NetworkWatchlistService off (persistent; one shell)
 	persistent := func() { m.setupPersistentSettings(ctx, i) }
-	installSources := func() {
-		// 7c) installing APKs from any source (persistent; every boot covers newly installed apps): an emulator
-		//     is no phone. Toggles the user changed stay; every install still asks in the system installer
-		res := m.shell(ctx, i, allowInstallSourcesScript, 0)
-		if res.Code != 0 {
-			m.Log.Warnf("实例 %d 放开「安装未知应用」没做完（这些来源装 APK 仍会被拦）: %s",
-				i, orText(tail(strings.Join(strings.Fields(res.Out), " "), 300), fmt.Sprintf("退出码 %d", res.Code)))
-		} else if strings.TrimSpace(res.Out) != "" {
-			m.Log.Debugf("实例 %d 本次允许安装未知应用: %s", i, strings.Join(strings.Fields(res.Out), " "))
-		}
-	}
+	// 7c) installing APKs from any source (persistent; every boot covers newly installed apps; see
+	//     allowInstallSources)
+	installSources := func() { m.allowInstallSources(ctx, i) }
 	// 7d) host input method: install, enable, make it the default by the rules (every boot)
 	// (logPath is this boot's emulator log unless the instance was simply adopted)
 	ime := func() {
@@ -598,6 +590,20 @@ var afterBootFindQemu = (*Manager).findQemu
 // afterBootParallel: the tuning steps of afterBoot run in lanes (false: one after another, as before 12-11; a
 // variable for the tests).
 var afterBootParallel = true
+
+// allowInstallSources is step 7c, on every boot of both engines: it lets every app that asks for
+// REQUEST_INSTALL_PACKAGES install APKs while its app op is still in the default mode (allowInstallSourcesScript;
+// toggles the user changed stay, and every install still asks in the system installer). An emulator is no phone.
+// A failure is only a warning, as before: a slow or dropped adb shell right after boot must not fail the boot.
+func (m *Manager) allowInstallSources(ctx context.Context, i int) {
+	res := m.shell(ctx, i, allowInstallSourcesScript, 0)
+	if res.Code != 0 {
+		m.Log.Warnf("实例 %d 放开「安装未知应用」没做完（这些来源装 APK 仍会被拦）: %s",
+			i, orText(tail(strings.Join(strings.Fields(res.Out), " "), 300), fmt.Sprintf("退出码 %d", res.Code)))
+	} else if strings.TrimSpace(res.Out) != "" {
+		m.Log.Debugf("实例 %d 本次允许安装未知应用: %s", i, strings.Join(strings.Fields(res.Out), " "))
+	}
+}
 
 // setupPersistentSettings is steps 7 and 7b in one guest shell: nobody taps crash / ANR dialogs on an unattended
 // instance and they cover the game; NetworkWatchlistService hashes every APK in full once a day has passed since the

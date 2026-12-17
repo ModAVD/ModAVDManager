@@ -248,11 +248,13 @@ func (m *Manager) quietNextKernelConsole(ctx context.Context, i int) {
 	}
 }
 
-// afterBootNextHostIme checks the host IME on every boot, a take-over included, as
-// on classic. It is optional, so it runs after the required setup and checks: a
-// slow install can never use up a create's time budget before the first-boot
-// record is written. Its result describes the default keyboard only and never
-// decides whether initialization succeeded; a cancellation is still passed on.
+// afterBootNextHostIme runs the steps every completed boot needs, a take-over
+// included, as on classic: the install-sources app op (7c, allowInstallSources)
+// and the host IME check. Both are optional, so they run after the required
+// setup and checks: a slow install can never use up a create's time budget
+// before the first-boot record is written. The IME result describes the default
+// keyboard only and never decides whether initialization succeeded; a
+// cancellation is still passed on.
 func (m *Manager) afterBootNextHostIme(ctx context.Context, i int, prog *progressor, r afterBootResult, needConsoleFallback bool) (afterBootResult, error) {
 	if err := ctxErr(ctx); err != nil {
 		return r, err
@@ -260,6 +262,7 @@ func (m *Manager) afterBootNextHostIme(ctx context.Context, i int, prog *progres
 	if needConsoleFallback {
 		m.quietNextKernelConsole(ctx, i)
 	}
+	m.allowInstallSources(ctx, i)
 	r.HostIME = m.setupNextHostIme(ctx, i, prog)
 	prog.readyStep(readyStepTune)
 	return r, ctxErr(ctx)
