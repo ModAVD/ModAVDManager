@@ -641,6 +641,9 @@ func (m *Manager) coldRestart(ctx context.Context, i int, opt StartOptions, expe
 	if err != nil {
 		return nil, err
 	}
+	if headlessNextTrial && sr.unverifiedQemuPID != 0 {
+		return nil, nextBridgeUnverifiedQemuError(i, sr.unverifiedQemuPID, errBootStopped)
+	}
 	if expect != nil && (sr.Method == "kept" || sr.Method == "already_offline") {
 		return nil, errBootStopped
 	}
@@ -657,9 +660,10 @@ func (m *Manager) coldRestart(ctx context.Context, i int, opt StartOptions, expe
 		prefetchPackage: opt.prefetchPackage})
 	if err != nil {
 		// Only the new headless Next transaction owns cleanup of a second
-		// boot that actually launched. Preserve that boot, never the first
-		// or an adopted boot, and do not change the error for its caller.
-		if headlessNextTrial && r != nil && r.Launched && r.qemu.PID != 0 && r.qemu.Created != 0 {
+		// boot that actually launched, never the first or an adopted boot.
+		// A known PID without a creation time is diagnostic only: the
+		// caller still refuses to stop unless the full identity is verified.
+		if headlessNextTrial && r != nil && r.Launched && r.qemu.PID != 0 {
 			return r, err
 		}
 		return nil, err

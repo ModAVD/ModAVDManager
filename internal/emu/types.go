@@ -554,10 +554,13 @@ type StopResult struct {
 	// before booting it again: a qemu that was terminated can take seconds to release its memory, and by then the
 	// root-identity checks no longer recognise it (its runtime file and run lock are gone first).
 	Process host.Process `json:"-"`
+	// A kept QEMU had the expected PID, but at least one creation time was unavailable.
+	unverifiedQemuPID uint32
 }
 
 // CheckItem is one host check (AUTO-MAS precheck.PrecheckItem). ID: path / components / emulator / acceleration /
-// vulkan / disk; ports (modavd's own) only for a root whose mas-avd.json sets portBase.
+// vulkan / disk. Root checks can add scoped host checks for the other engine
+// and a new-instance hint. Ports is only for a root with portBase set.
 type CheckItem struct {
 	ID       string `json:"id"`
 	Title    string `json:"title"`

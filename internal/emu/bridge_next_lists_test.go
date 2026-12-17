@@ -278,12 +278,16 @@ func TestB5FailureBeforeCommit(t *testing.T) {
 func TestB6InterruptedStartGuard(t *testing.T) {
 	f := newB5Fixture(t)
 	for _, tc := range []struct {
-		name, entry, owner, badPath                        string
-		clear, badHash, wrongBoot, nonempty, missing, want bool
+		name, entry, owner, badPath, want                   string
+		clear, badHash, wrongBoot, nonempty, missing, early bool
 	}{
-		{name: "report fallback without clearing", want: true},
-		{name: "transient fallback without trial is not recovery", missing: true},
-		{name: "explicit install of pinned stock fallback", clear: true, want: true},
+		{name: "report fallback without clearing", want: nextBridgeTrialMarked},
+		{name: "report unmarked fallback without clearing", missing: true, want: nextBridgeTrialUnmarked},
+		{name: "no marker does not establish a fallback before boot completed", missing: true, early: true},
+		{name: "no marker does not excuse a mismatched pair", missing: true, badHash: true},
+		{name: "no marker does not allow clearing", missing: true, clear: true},
+		{name: "explicit install of pinned stock fallback", clear: true, want: nextBridgeTrialCleared},
+		{name: "wrong marker owner is not an absent marker", owner: "2000:2000"},
 		{name: "bridge active", entry: nextShimName, clear: true},
 		{name: "foreign translation entry", entry: "libforeign.so", clear: true},
 		{name: "unknown entry", entry: "unknown", clear: true},
@@ -336,12 +340,16 @@ func TestB6InterruptedStartGuard(t *testing.T) {
 			}
 			cmd := exec.Command(f.sh, "-s")
 			cmd.Dir = dir
+			booted := "1"
+			if tc.early {
+				booted = "0"
+			}
 			cmd.Env = append(os.Environ(), "BOOT="+boot, "ENTRY="+entry, "OWNER="+owner,
-				"BADPATH="+tc.badPath, "SHIM="+shim, "GATE="+pair[1].SHA256)
+				"BOOTED="+booted, "BADPATH="+tc.badPath, "SHIM="+shim, "GATE="+pair[1].SHA256)
 			const shimShell = `
 getprop() {
   case "$1" in
-    sys.boot_completed) echo 1;;
+    sys.boot_completed) echo "$BOOTED";;
     ro.boot.modavd.bridge.games) echo 0;;
     ro.dalvik.vm.native.bridge) echo "$ENTRY";;
     *) return 2;;
@@ -360,14 +368,14 @@ sha256sum() {
 }
 su() { [ "$1:$2:$3" = 0:sh:-c ] && eval "$4"; }
 `
-			script, receipt := nextBridgeFallbackScript(b5ID, tc.clear)
+			script, _ := nextBridgeFallbackScript(b5ID, tc.clear)
 			cmd.Stdin = strings.NewReader(shimShell + strings.ReplaceAll(script, nextModuleDir, "mod") + "\n")
-			out, runErr := cmd.CombinedOutput()
-			if got := runErr == nil && strings.TrimSpace(string(out)) == receipt; got != tc.want {
-				t.Fatalf("receipt = %t, want %t; output %q, err %v", got, tc.want, out, runErr)
+			out, runErr := cmd.Output()
+			if got := strings.TrimSpace(string(out)); got != tc.want || (runErr == nil) != (tc.want != "") {
+				t.Fatalf("receipt = %q, want %q; err %v", got, tc.want, runErr)
 			}
 			_, err := os.Stat(trial)
-			if tc.missing || tc.clear && tc.want {
+			if tc.missing || tc.clear && tc.want != "" {
 				if !os.IsNotExist(err) {
 					t.Fatalf("unexpected trial after explicit cleanup or absence: %v", err)
 				}
