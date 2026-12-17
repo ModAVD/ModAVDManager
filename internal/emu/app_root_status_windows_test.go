@@ -53,6 +53,52 @@ func TestAppRootStatusProbesOnlyWhenRelevant(t *testing.T) {
 	}
 }
 
+// A manual status query asks the guest even when the switch is off and no
+// state is recorded, unlike the periodic poll above. With adb answering
+// normally that gives true or false; a shut-down instance stays unknown.
+func TestAppRootStatusQueryProbesManager(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	in := nextBootInstance(t, m, CreateRequest{})
+	i := in.Index
+	ctx := t.Context()
+	savedScan, savedBooted := qemuScan, statusBooted
+	t.Cleanup(func() { qemuScan, statusBooted = savedScan, savedBooted })
+	qemuScan = func([]int) map[int]host.Process { return map[int]host.Process{i: {PID: 10, Created: 20}} }
+	statusBooted = func(*Manager, context.Context, int) (bool, bool) { return true, true }
+	present := true
+	queries := 0
+	m.ADB.Exec = func(_ context.Context, args []string, out, stderr io.Writer) int {
+		if strings.HasSuffix(strings.Join(args, " "), managerList) {
+			queries++
+			if present {
+				io.WriteString(out, "package:"+managerPackage+"\n")
+			}
+			return 0
+		}
+		t.Errorf("unexpected adb %q", args)
+		return 1
+	}
+	for _, want := range []bool{true, false} {
+		present = want
+		a, err := m.AppRoot(ctx, i, "status")
+		if err != nil || a == nil || a.ManagerInstalled == nil || *a.ManagerInstalled != want {
+			t.Fatalf("manager present = %t: %+v, %v", want, a, err)
+		}
+	}
+	if queries != 2 {
+		t.Fatalf("the manual queries asked the guest %d times, want 2", queries)
+	}
+	// Shut down: no guest to ask, the answer stays unknown.
+	qemuScan = func([]int) map[int]host.Process { return nil }
+	if a, err := m.AppRoot(ctx, i, "status"); err != nil || a.ManagerInstalled != nil {
+		t.Fatalf("offline query: %+v, %v", a, err)
+	}
+	if queries != 2 {
+		t.Fatal("the offline query asked the guest")
+	}
+}
+
 func TestAppRootStatusUnreadableSettings(t *testing.T) {
 	r, _ := portPlanRoot(t)
 	m := New(r, nil)

@@ -11,7 +11,12 @@ import (
 )
 
 func (b fakeBackend) AppRoot(ctx context.Context, i int, action string) (*emu.AppRootStatus, error) {
-	return &emu.AppRootStatus{Index: i, Setting: action, Enabled: action == "on"}, nil
+	a := &emu.AppRootStatus{Index: i, Setting: action, Enabled: action == "on"}
+	if action == "status" {
+		present := true
+		a.ManagerInstalled = &present
+	}
+	return a, nil
 }
 func TestAppRootJob(t *testing.T) {
 	h := newHarness(t, nil)
@@ -32,7 +37,7 @@ func TestP3AppRootStatusReadOnly(t *testing.T) {
 	h := newHarness(t, nil)
 	var result emu.AppRootStatus
 	expect(t, h.do("GET", "/api/instances/3/app-root", nil), http.StatusOK, &result)
-	if result.Setting != "status" || result.Index != 3 || result.Enabled || result.ManagerInstalled != nil {
+	if result.Setting != "status" || result.Index != 3 || result.Enabled || result.ManagerInstalled == nil || !*result.ManagerInstalled {
 		t.Fatalf("unexpected status: %+v", result)
 	}
 }

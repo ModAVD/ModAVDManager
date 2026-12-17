@@ -502,14 +502,19 @@ test('classic and preview off never lock the form or read a report', async () =>
 
 // ---- the card's engine marks (cards.js)
 
-async function card(inst, { preview = true, caps, check } = {}) {
+async function card(inst, { preview = true, caps, check, get } = {}) {
   const posts = [];
   const opened = [];
   const fetches = [];
+  const gets = [];
   const toasts = [];
   const dialogs = [];
   const m = await load('cards.js', {
     'api.js': { api: {
+      get: async (path) => {
+        gets.push(path);
+        return get ? get(path) : {};
+      },
       post: async (path, body) => {
         posts.push({ path, body: plain(body) });
         return { id: 'j' + (posts.length + 1), kind: 'start', index: 3, state: 'running' };
@@ -539,7 +544,7 @@ async function card(inst, { preview = true, caps, check } = {}) {
   m.mod.initGrid(h('div'));
   const c = m.mod.makeCard(3);
   m.mod.updateCard(c, full);
-  return { ...m, c, inst: full, posts, opened, fetches, toasts, dialogs };
+  return { ...m, c, inst: full, posts, opened, fetches, gets, toasts, dialogs };
 }
 
 const tline = (c) => all(c.el).find((x) => x.className === 'card-tline');
@@ -618,8 +623,8 @@ const UNKNOWN_CAPS = { known: false, clone: false, boot: false, resume: false, b
   guest_lib_patches: false, app_proxy: false, app_keepalive: false, diagnostics: false, gles32: false,
   disk: { info: false, compact: false, trim: false, download_disk: false, grow: false }, keymap: false };
 
-async function menu(inst, { preview = true, caps } = {}) {
-  const m = await card(inst, { preview, caps });
+async function menu(inst, { preview = true, caps, get } = {}) {
+  const m = await card(inst, { preview, caps, get });
   m.S.components = { kernelsu: { install_supported: true, ready: true } };
   m.S.list.keymap_supported = true;
   const items = m.mod.menuItems({ i: 3, inst: m.inst }).filter(Boolean);
@@ -646,8 +651,11 @@ test('the Play image menu offers offline compaction and clone without store tran
 
 test('only next offers app root and asks about both risks before enabling it', async () => {
   const entry = '允许给应用 root…';
-  assert.equal((await menu({})).named(entry), undefined);
-  const show = (state) => menu({ engine: 'next', next_app_root: state }, { caps: NEXT_CAPS });
+  const statusEntry = '查看 KernelSU 管理应用状态';
+  const classic = await menu({});
+  assert.equal(classic.named(entry), undefined);
+  assert.equal(classic.named(statusEntry), undefined);
+  const show = (state, get) => menu({ engine: 'next', next_app_root: state }, { caps: NEXT_CAPS, get });
   assert.equal((await show({ blocked: true })).named(entry).disabled, true);
   const m = await show({ enabled: false });
   m.named(entry).run();
@@ -657,11 +665,17 @@ test('only next offers app root and asks about both risks before enabling it', a
   assert.match(d.body.textContent, /游戏可能查到.*KernelSU/);
   await d.onSubmit();
   assert.deepEqual(m.posts, [{ path: '/api/instances/3/app-root', body: { enabled: true } }]);
-  const on = await show({ enabled: true, manager_installed: true });
+  const on = await show({ enabled: true });
   const off = on.named('关闭「允许给应用 root」…');
-  assert.match(off.hint, /已安装/);
   off.run();
   assert.match(on.dialogs[0].body.textContent, /清除.*重启/);
+  // The status entry reports what the backend says, including "unknown" when adb could not answer.
+  for (const [installed, text] of [[true, '管理应用已安装'], [false, '管理应用未安装'], [undefined, '暂时无法确认管理应用是否安装']]) {
+    const q = await show({ enabled: false }, async () => ({ manager_installed: installed }));
+    await q.named(statusEntry).run();
+    assert.deepEqual(q.gets, ['/api/instances/3/app-root']);
+    assert.equal(q.toasts.at(-1).text, text);
+  }
   // An unreadable state file keeps the real grants: no switch-off that can only fail.
   const bad = await show({ enabled: true, unreadable: true });
   assert.equal(bad.named('关闭「允许给应用 root」…'), undefined);
