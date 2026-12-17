@@ -1,0 +1,178 @@
+package root
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// The two supported Windows layouts share the atomic sdk/emulator update
+// container. The standalone component does not look in that container's
+// classic runtime for its executable or libraries.
+const (
+	WindowProgramName   = "fishtank.exe"
+	StandaloneWindowDir = "window"
+	StandaloneWindowExe = StandaloneWindowDir + "/" + WindowProgramName
+	WindowComponentName = "窗口程序"
+)
+
+// WindowLayout is the resolved location of the installed window program.
+type WindowLayout struct {
+	Dir        string
+	Standalone bool
+}
+
+func (w WindowLayout) Exe() string { return filepath.Join(w.Dir, WindowProgramName) }
+
+// The legacy check looks for the direct imports, exactly as before. The
+// standalone build puts the same DLLs alongside the executable.
+var legacyWindowFiles = []string{
+	WindowProgramName,
+	"libabseil_dll.dll",
+	"libandroid-emu-agents.dll",
+	"libandroid-emu-base-logging.dll",
+	"libandroid-emu-curl.dll",
+	"libandroid-emu-metrics.dll",
+	"libandroid-emu-protos.dll",
+	"liblibprotobuf.dll",
+	"MSVCP140.dll",
+	"VCRUNTIME140.dll",
+	"VCRUNTIME140_1.dll",
+	"lib64/qt/lib/Qt6CoreAndroidEmu.dll",
+	"lib64/qt/lib/Qt6GuiAndroidEmu.dll",
+	"lib64/qt/lib/Qt6NetworkAndroidEmu.dll",
+	"lib64/qt/lib/Qt6SvgAndroidEmu.dll",
+	"lib64/qt/lib/Qt6SvgWidgetsAndroidEmu.dll",
+	"lib64/qt/lib/Qt6WebChannelAndroidEmu.dll",
+	"lib64/qt/lib/Qt6WebEngineCoreAndroidEmu.dll",
+	"lib64/qt/lib/Qt6WebEngineWidgetsAndroidEmu.dll",
+	"lib64/qt/lib/Qt6WebSocketsAndroidEmu.dll",
+	"lib64/qt/lib/Qt6WidgetsAndroidEmu.dll",
+}
+
+// Core indirect and dynamically loaded runtime files of the standalone
+// Windows build. The package's existing file manifest verifies all supplied
+// files, including its extra plugins and languages; these are the minimum
+// runtime files we also insist were included at all.
+var standaloneWindowExtraFiles = []string{
+	"Qt6OpenGLAndroidEmu.dll",
+	"Qt6PositioningAndroidEmu.dll",
+	"Qt6QmlAndroidEmu.dll",
+	"Qt6QmlModelsAndroidEmu.dll",
+	"Qt6QuickAndroidEmu.dll",
+	"Qt6QuickWidgetsAndroidEmu.dll",
+	"msvcp140_1.dll",
+	"msvcp140_2.dll",
+	"lib64/qt/plugins/platforms/qwindowsAndroidEmu.dll",
+	"lib64/qt/plugins/iconengines/qsvgiconAndroidEmu.dll",
+	"lib64/qt/bin/QtWebEngineProcess.exe",
+	"lib64/qt/resources/icudtl.dat",
+	"lib64/qt/resources/qtwebengine_devtools_resources.pak",
+	"lib64/qt/resources/qtwebengine_resources.pak",
+	"lib64/qt/resources/qtwebengine_resources_100p.pak",
+	"lib64/qt/resources/qtwebengine_resources_200p.pak",
+	"lib64/qt/translations/qtwebengine_locales/en-US.pak",
+	"lib64/gles_swiftshader/libEGL.dll",
+	"lib64/gles_swiftshader/libGLESv2.dll",
+	"lib64/gles_swiftshader/libGLES_CM.dll",
+	"lib/ca-bundle.pem",
+}
+
+// RequiredFiles returns a fresh list of paths relative to Dir, with the
+// executable first. It is shared by the updater and the lightweight checks.
+func (w WindowLayout) RequiredFiles() []string {
+	out := append([]string(nil), legacyWindowFiles...)
+	if w.Standalone {
+		for i, rel := range out {
+			out[i] = strings.TrimPrefix(rel, "lib64/qt/lib/")
+		}
+		out = append(out, standaloneWindowExtraFiles...)
+	}
+	return out
+}
+
+// MissingFiles checks presence only, never hashes a large Qt runtime during
+// an ordinary status request. The updater verifies hashes before staging.
+func (w WindowLayout) MissingFiles() []string {
+	var missing []string
+	for _, rel := range w.RequiredFiles() {
+		if !isFile(filepath.Join(w.Dir, filepath.FromSlash(rel))) {
+			missing = append(missing, filepath.FromSlash(rel))
+		}
+	}
+	return missing
+}
+
+type installedWindowManifest struct {
+	Schema     int                        `json:"schema"`
+	Window     struct{ File string }      `json:"window"`
+	EngineNext struct{ Version string }   `json:"engine_next"`
+	Files      map[string]json.RawMessage `json:"files"`
+}
+
+func (r *Root) readInstalledWindowManifest(m any) bool {
+	b, err := ReadFileShared(r.ManifestPath())
+	return err == nil && json.Unmarshal(bytes.TrimPrefix(b, []byte{0xef, 0xbb, 0xbf}), m) == nil
+}
+
+// WindowProgramLayout chooses the component's fixed location. An incomplete
+// separate component does not borrow the legacy one. Its declaration also
+// keeps the choice when the whole directory is missing. A developer SDK's
+// own directory wins over the installed package's manifest.
+func (r *Root) WindowProgramLayout() WindowLayout {
+	dir := filepath.Join(r.RuntimeSDK(), "emulator")
+	if CurrentPlatform().Windows() {
+		standalone := filepath.Join(dir, StandaloneWindowDir)
+		_, err := os.Lstat(standalone)
+		if !errors.Is(err, fs.ErrNotExist) {
+			return WindowLayout{Dir: standalone, Standalone: true}
+		}
+		if r.LocalSDKRoot() == "" {
+			var m struct{ Window struct{ File string } }
+			if r.readInstalledWindowManifest(&m) && m.Window.File == StandaloneWindowExe {
+				return WindowLayout{Dir: standalone, Standalone: true}
+			}
+		}
+	}
+	return WindowLayout{Dir: dir}
+}
+
+// WindowsClassicEmulatorFile is whether a manifest path identifies part of
+// the classic engine itself, not a file in the common emulator container.
+func WindowsClassicEmulatorFile(rel string) bool {
+	rel = strings.ToLower(rel)
+	return rel == "sdk/emulator/emulator.exe" || rel == "sdk/emulator/source.properties" ||
+		rel == "sdk/emulator/qemu" || strings.HasPrefix(rel, "sdk/emulator/qemu/")
+}
+
+// NextOnlyPackage identifies a deliberately Next-only installed package for
+// diagnostics. Do not infer this from missing classic files: a broken classic
+// or dual-engine installation must keep its normal diagnostics.
+func (r *Root) NextOnlyPackage() bool {
+	if !CurrentPlatform().Windows() || r.LocalSDKRoot() != "" {
+		return false
+	}
+	var m installedWindowManifest
+	if !r.readInstalledWindowManifest(&m) || m.Schema != 1 || m.Window.File != StandaloneWindowExe || m.EngineNext.Version == "" {
+		return false
+	}
+	launcher := "sdk/emulator/" + NextEngineDir + "/" + NextEngineLauncher
+	found := false
+	for rel := range m.Files {
+		if WindowsClassicEmulatorFile(rel) {
+			return false
+		}
+		found = found || strings.EqualFold(rel, launcher)
+	}
+	return found
+}
+
+// nextWindowStatus is optional because the new engine can run headless.
+func (r *Root) nextWindowStatus(w WindowLayout) ComponentStatus {
+	return ComponentStatus{ID: "window", Name: WindowComponentName, Optional: true,
+		Installed: len(w.MissingFiles()) == 0, LocalSDK: r.LocalSDKRoot() != ""}
+}

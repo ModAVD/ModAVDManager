@@ -2,7 +2,7 @@
 // Android 14 (the classic engine's image) or Android 17 (the new engine's) meets it. Everything here reads a check result
 // (GET /api/check) and nothing else: the root's own facts, whichever entry put an image on the disk.
 //
-// check.components is the classic list (Android 14 is what its system-image row says). Where Android 14 is not installed
+// Except on a declared Next-only package, check.components is the classic list. Where Android 14 is not installed
 // and the new engine is usable on this root (the back end's own test: its files, its marker, its build), the back end says
 // how the image item is met in check.system_image: `satisfied_by` is ["next"] (Android 17) or [] (neither). That field is
 // the only thing that makes Android 17 count: the page never works it out from files that are there
@@ -26,6 +26,9 @@ export function imageChoice(check) {
   const row = check && (check.components || []).find((x) => x.id === 'system-image');
   if (!row) return null;
   const si = check.system_image;
+  if (si && !si.choice && si.images?.length === 1 && si.images[0].kind === 'next') {
+    return { classic: false, next: row.installed, row, onlyNext: true };
+  }
   if (si && si.choice && Array.isArray(si.satisfied_by)) {
     // Android 14 is not installed and the new engine is usable: the back end's answer
     return { classic: si.satisfied_by.includes('classic'), next: si.satisfied_by.includes('next'), row };
@@ -44,7 +47,7 @@ export function imageChoice(check) {
 export function requiredComponents(check) {
   const rows = (check && check.components || []).filter((x) => !x.optional);
   const c = imageChoice(check);
-  if (!c || c.classic) return rows;
+  if (!c || c.classic || c.onlyNext) return rows;
   return rows.map((x) => {
     if (x.id !== 'system-image') return x;
     return c.next
@@ -57,7 +60,7 @@ export function requiredComponents(check) {
 // Neither installed: none (the required row is the choice).
 export function optionalImages(check) {
   const c = imageChoice(check);
-  if (!c || (!c.classic && !c.next)) return [];
+  if (!c || c.onlyNext || (!c.classic && !c.next)) return [];
   const classic = { kind: 'classic', name: c.row.name, installed: c.classic };
   const next = { kind: 'next', name: IMAGE_NEXT_NAME, installed: c.next };
   if (c.classic && c.next) return [next];
@@ -70,11 +73,11 @@ export function optionalImages(check) {
 export function fetchMode(check) {
   const c = imageChoice(check);
   if (!c || c.classic) return '';
-  return c.next ? 'next' : 'choice';
+  return c.onlyNext || c.next ? 'next' : 'choice';
 }
 
 // The engine the create form starts on: the new engine when Android 17 is the only image on the disk, else classic.
 export function defaultCreateEngine(check) {
   const c = imageChoice(check);
-  return c && !c.classic && c.next ? 'next' : 'classic';
+  return c && !c.classic && (c.onlyNext || c.next) ? 'next' : 'classic';
 }

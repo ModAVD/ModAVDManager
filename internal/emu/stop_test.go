@@ -1434,19 +1434,19 @@ func TestStopQemuFoundDuringWaitButOldGetsNormalPath(t *testing.T) {
 // finds the instance offline.
 func TestStopWaitingForStartBlocksOtherStops(t *testing.T) {
 	var looks atomic.Int32
-	var appeared, ended atomic.Bool
+	var appeared atomic.Pointer[win.Process]
+	var ended atomic.Bool
 	var m *Manager
 	var i int
 	var startLock *win.FileLock
-	qemu := win.Process{PID: 4242, Created: filetimeOf(time.Now())}
 	f := &stopFake{onKill: func() {
 		ended.Store(true)
 		startLock.Unlock() // its qemu is gone: the start fails and lets go
 	}}
 	m, i, startLock = stopTestSetup(t, f, func() map[int]win.Process {
 		looks.Add(1)
-		if appeared.Load() && !ended.Load() {
-			return map[int]win.Process{i: qemu}
+		if q := appeared.Load(); q != nil && !ended.Load() {
+			return map[int]win.Process{i: *q}
 		}
 		return map[int]win.Process{}
 	})
@@ -1467,7 +1467,8 @@ func TestStopWaitingForStartBlocksOtherStops(t *testing.T) {
 		}
 		go func() {
 			time.Sleep(300 * time.Millisecond) // the second stop is blocked on the lock by now
-			appeared.Store(true)
+			// Timestamp the launch here: fixture setup can take longer than justLaunched allows.
+			appeared.Store(&win.Process{PID: 4242, Created: filetimeOf(time.Now())})
 		}()
 		st, err := m.Stop(context.Background(), i, StopOptions{})
 		second <- outcome{st, err, time.Now()}

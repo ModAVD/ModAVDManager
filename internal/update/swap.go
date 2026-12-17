@@ -670,8 +670,8 @@ func (u *Updater) scanProcesses(programs bool, list func() ([]host.Process, erro
 			prefixes = append(prefixes, strings.ToLower(p)+`\`)
 		}
 	}
-	// Both engines and the window program live under sdk\emulator (engine-next is its subdirectory, fishtank.exe
-	// beside the classic engine), so the prefixes above cover them; the name list covers the unreadable paths.
+	// Both engines and both window layouts stay under sdk\emulator. The
+	// prefixes above cover them; the name list covers unreadable paths.
 	progs := map[string]bool{}
 	for _, rel := range []string{"ModAVD.exe", "tools/modavd.exe"} {
 		progs[strings.ToLower(realOrSame(u.l.at(rel)))] = true

@@ -1,2 +1,2 @@
-新引擎实例也会在明日方舟加载资源出错时记下现场，方便查整包重下的问题。
-New engine instances also record the resource state when Arknights fails to load, to help trace re-downloads.
+有 root 的新引擎实例可记录明日方舟资源加载错误，帮助排查整包重下
+Rooted new engine instances can log Arknights resource loading errors to help trace full re-downloads

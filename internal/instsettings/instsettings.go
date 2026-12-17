@@ -165,7 +165,7 @@ type Settings struct {
 // something, restart an instance) must not take that fallback for a choice.
 func (s Settings) Unreadable() bool { return s.unreadable }
 
-// Invalid reports that key was written in the file with a value the switch does not take: the value in effect is
+// Invalid reports an unrecognized value (or a likely typo in next_app_root): the value in effect is
 // this version's recommendation, not the person's choice (the file as a whole was readable). A caller about to act
 // on an "off" (revoke something, restart an instance) must not take that fallback for a choice either.
 func (s Settings) Invalid(key string) bool { _, ok := s.invalid[key]; return ok }
@@ -783,6 +783,9 @@ func parse(data []byte) (map[string]fileValue, []string) {
 		case unstable.KeyValue:
 			if !skip {
 				keyValue(&p, table, e, vals, warn)
+			} else {
+				parts, line := keyOf(&p, e.Key())
+				rememberAppRootTypo(vals, parts, line)
 			}
 		}
 	}
@@ -807,6 +810,24 @@ func keyOf(p *unstable.Parser, it unstable.Iterator) ([]string, int) {
 	return parts, line
 }
 
+// rememberAppRootTypo never grants access or guesses a value. If an unknown
+// key looks like a misplaced or misspelled next_app_root, automatic cleanup
+// must not treat it as an intentional omission. An exact key (even "auto")
+// takes precedence in either order. Unrelated unknown switches stay ignored.
+func rememberAppRootTypo(vals map[string]fileValue, parts []string, line int) {
+	if _, set := vals[KeyNextAppRoot]; set || len(parts) == 0 {
+		return
+	}
+	name := strings.ToLower(strings.Join(parts, ""))
+	name = strings.NewReplacer("_", "", "-", "", ".", "", " ", "").Replace(name)
+	name = strings.TrimPrefix(name, "guest")
+	if strings.HasSuffix(name, "approot") || strings.HasPrefix(name, "nextappr") ||
+		strings.HasPrefix(name, "nextapp") && strings.HasSuffix(name, "oot") ||
+		strings.HasPrefix(name, "next") && strings.HasSuffix(name, "root") {
+		vals[KeyNextAppRoot] = fileValue{line: line, invalid: true}
+	}
+}
+
 // keyValue takes one key = value under table into vals. An inline table is walked into.
 func keyValue(p *unstable.Parser, table []string, e *unstable.Node, vals map[string]fileValue, warn func(string, ...any)) {
 	parts, line := keyOf(p, e.Key())
@@ -823,6 +844,7 @@ func keyValue(p *unstable.Parser, table []string, e *unstable.Node, vals map[str
 	}
 	o, ok := optionAt(path)
 	if !ok {
+		rememberAppRootTypo(vals, parts, line)
 		warn("%s 第 %d 行有一个不认识的开关，不用它%s", FileName, line, suggestion(path))
 		return
 	}

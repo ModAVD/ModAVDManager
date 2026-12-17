@@ -192,8 +192,8 @@ func (m *Manager) FreeIndex() (int, error) {
 	return m.freeIndex(existing)
 }
 
-// FreeIndexes are the n indexes a batch create takes, in order (ModAVD/ModAVD#240): the smallest free ones, each as
-// FreeIndex picks it. errs.Busy when fewer than n are free, saying how many are.
+// FreeIndexes are the n indexes a batch create takes, in order (ModAVD/ModAVD#240), each as FreeIndex picks it: after
+// the highest instance, then the gaps before it. errs.Busy when fewer than n are free, saying how many are.
 func (m *Manager) FreeIndexes(n int) ([]int, error) {
 	insts, err := avd.List(m.Root)
 	if err != nil {
@@ -232,8 +232,9 @@ func (m *Manager) CreateSpaceError() error {
 	return errs.New(errs.PrecheckFailed, it.Reason).WithAdvice(it.Advice)
 }
 
-// freeIndex is the smallest index that is not in existing, has no leftovers and whose ports (in the root's plan) are
-// free; an errs.InvalidArgument error when mas-avd.json's ports are not ones to start with (root.CheckPorts).
+// freeIndex is the index FreeIndex picks: the first valid one after the highest in existing that has no leftovers and
+// whose ports (in the root's plan) are free, else the smallest such gap before it; an errs.InvalidArgument error when
+// mas-avd.json's ports are not ones to start with (root.CheckPorts).
 func (m *Manager) freeIndex(existing map[int]bool) (int, error) {
 	if err := m.Root.CheckPorts(); err != nil {
 		return 0, err

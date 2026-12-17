@@ -7,6 +7,7 @@ import { S, lastJob, jobsSorted, rootBlocked, ksuOffered, previewEngines } from 
 import { can, engineCapsOf } from './enginecaps.js';
 import { label, ownTitle, stripInst, pct, cfgText, softwareSetting } from './format.js';
 import * as A from './actions.js';
+import { api } from './api.js';
 import * as ui from './ui.js';
 import { bootGate, bootGateHint, openBootGate } from './bootgate.js';
 import { openSettings, openDelete } from './forms.js';
@@ -266,6 +267,26 @@ function makeCard(i) {
   return c;
 }
 
+function renderProgress(c, line, n) {
+  setText(c.progMsg, line);
+  setText(c.lmsg, line);
+  for (const [bar, fill] of [[c.progBar, c.progFill], [c.lbar, c.lfill]]) {
+    bar.classList.toggle('indet', n == null);
+    fill.style.width = n == null ? '' : n.toFixed(1) + '%';
+  }
+}
+
+// The job and the cross-process status carry the same clock. A quiet step
+// (e.g. shutdown) needs no extra server events to count down.
+function renderCreateProgress(c, inst, progress, now) {
+  const eta = progress?.create_eta ?? inst.create_eta;
+  const done = pct(progress) ?? inst.creation_progress ?? 0;
+  const left = eta?.total_ms > 0 ? Math.max(0, eta.end_ms - now) : null;
+  const elapsed = left == null ? 0 : 100 * (1 - left / eta.total_ms);
+  const line = left > 0 ? t('新建中，约剩 {seconds} 秒', { seconds: Math.ceil(left / 1000) }) : t('新建中');
+  renderProgress(c, line, Math.min(95, Math.max(done, elapsed)));
+}
+
 function updateCard(c, inst) {
   c.inst = inst;
   const v = viewState(inst);
@@ -316,9 +337,6 @@ function updateCard(c, inst) {
   setText(c.cfgFull, cfgFull);
 
   let [pt, tone] = PILL[v.key];
-  // create's setup: our own job's progress, else what the process doing it (CLI, AUTO-MAS) left in the instance
-  const cp = v.key === 'creating' ? (pct(v.job && v.job.progress) ?? (inst.status === 'creating' ? inst.creation_progress : null)) : null;
-  if (cp != null) pt = t('新建中 {pct}%', { pct: Math.floor(cp) });
   if (v.key === 'error') pt = FAIL[v.failed.kind];
   setText(c.pillText, pt);
   // The card view shows no label (it is sr-only there, with its text for screen readers); the failure's reason is the
@@ -370,24 +388,22 @@ function updateCard(c, inst) {
   c.screen.classList.toggle('has-shot', live && v.key !== 'stopping' && !!c.url);
   c.screen.classList.toggle('busy', busy);
   setText(c.phText, v.key === 'error' ? t('开机失败') : v.key === 'createfail' ? t('新建失败') : live ? t('正在取画面…') : t('未开机'));
-  if (busy) {
+  c.creating = v.key === 'creating';
+  if (c.creating) {
+    renderCreateProgress(c, inst, v.job?.progress, Date.now());
+  } else if (busy) {
     const p = v.job && v.job.progress;
     const growthProgress = v.kind !== 'disk-reclaim' && v.key === 'starting' && dg?.state === 'growing' && dg.message;
-    const msg = growthProgress || (p && stripInst(p.message)) || (store ? store[1] : v.key === 'stopping' ? t('正在关机…') : v.key === 'creating' ? t('正在新建：后台开机做初始化…') : v.kind === 'import-game' ? t('正在导入游戏…') : v.kind === 'install' ? t('正在安装 APK…')
+    const msg = growthProgress || (p && stripInst(p.message)) || (store ? store[1] : v.key === 'stopping' ? t('正在关机…') : v.kind === 'import-game' ? t('正在导入游戏…') : v.kind === 'install' ? t('正在安装 APK…')
       : v.kind === 'disk-compact' ? t('正在整理磁盘…') : v.kind === 'disk-reclaim' ? t('正在回收并整理磁盘…') : v.kind === 'clone' ? t('正在复制实例…') : t('正在开机…'));
     // A nested boot must never replace the whole reclaim bar. Before the first step it is at zero.
     const reclaim = v.kind === 'disk-reclaim' ? (pct(p) ?? 0) : null;
     const line = reclaim == null ? msg : Math.floor(reclaim + 1e-9) + '% · ' + msg;
-    setText(c.progMsg, line);
-    setText(c.lmsg, line);
     // the store's jobs report no percentage while they run (done 0 of 1000): an indeterminate bar, not a stuck 0%.
     // A start this page did not run (the CLI, AUTO-MAS): the bar that start published (boot_progress), as the boot screen shows it.
-    const own = store ? null : reclaim ?? cp ?? pct(p);
+    const own = store ? null : reclaim ?? pct(p);
     const n = own ?? (v.key === 'starting' && inst.boot_progress > 0 ? Math.min(inst.boot_progress, 999) / 10 : null);
-    for (const [bar, fill] of [[c.progBar, c.progFill], [c.lbar, c.lfill]]) {
-      bar.classList.toggle('indet', n == null);
-      fill.style.width = n == null ? '' : n.toFixed(1) + '%';
-    }
+    renderProgress(c, line, n);
   }
   attr(c.view, 'aria-disabled', !live);
   c.view.title = live ? t('实时画面，可以点按') : t('开机后才能看画面');
@@ -506,6 +522,7 @@ function menuItems(c) {
     ...(can(inst, 'store') ? storeItems(inst, i, fresh || busy || !!v.kind) : []),
     ...(can(inst, 'kernelsu') ? ksuItems(inst, i, fresh || busy || !!v.kind) : []),
     inst.engine === 'next' && inst.next_app_root && appRootItem(inst, i, fresh || busy || !!v.kind),
+    inst.engine === 'next' && inst.next_app_root && appRootStatusItem(i, fresh || busy || !!v.kind),
     can(inst, 'gles') && glesItem(inst, i, fresh || busy || !!v.kind),
     // 整理 now does the whole reclaim: it may boot a stopped instance (and shut it down again) or shut a running
     // one down and start it again, so both states are offered (disk-reclaim.js asks before shutting one down).
@@ -527,15 +544,35 @@ function menuItems(c) {
   ];
 }
 
+function appRootStatusItem(i, held) {
+  return {
+    label: t('查看 KernelSU 管理应用状态'), icon: 'gear', disabled: held,
+    async run() {
+      try {
+        const state = await api.get('/api/instances/' + i + '/app-root');
+        const installed = state?.manager_installed;
+        ui.toast({ title: t('查看 KernelSU 管理应用状态'),
+          text: installed == null ? t('暂时无法确认管理应用是否安装') : installed ? t('管理应用已安装') : t('管理应用未安装') });
+      } catch (e) { ui.toastError(e); }
+    },
+  };
+}
+
 function appRootItem(inst, i, held) {
   const state = inst.next_app_root;
   if (state.unreadable) {
     return { label: t('应用 root'), icon: 'gear', hint: t('配置文件读不出，应用 root 保持原样'), disabled: true };
   }
+  if (state.settings_invalid) {
+    return {
+      label: t('应用 root'), icon: 'gear', disabled: true,
+      hint: state.cleanup_pending ? t('授权待撤销，配置异常，不能自动清理') : t('配置读不出或无效，授权保持原样'),
+      title: t('请检查 modavd.toml 的 [guest] 下的 next_app_root'),
+    };
+  }
   const enable = !state.enabled && !state.cleanup_pending;
   const blocked = state.blocked && enable;
-  const hint = blocked ? t('需要启用 KernelSU') : state.cleanup_pending ? t('待清除授权并重启') :
-    state.manager_installed == null ? '' : state.manager_installed ? t('管理应用已安装') : t('管理应用未安装');
+  const hint = blocked ? t('需要启用 KernelSU') : state.cleanup_pending ? t('待清除授权并重启') : '';
   return {
     label: enable ? t('允许给应用 root…') : t('关闭「允许给应用 root」…'), icon: 'gear', hint,
     disabled: held || blocked, title: blocked ? t('请将 next_kernelsu 改为 on 或 auto 并重新开机') : '',
@@ -604,12 +641,15 @@ const SHOT_EVERY_UNFOCUSED = 2500;
 const shotAllowed = (c) => !!c.inst && c.inst.status === 'online' && viewState(c.inst).key !== 'stopping';
 
 function tick() {
+  const now = Date.now();
+  for (const c of cards.values()) {
+    if (c.creating) renderCreateProgress(c, c.inst, viewState(c.inst).job?.progress, now);
+  }
   if (view !== 'card') return;
   if (document.visibilityState !== 'visible' || document.querySelector('dialog[open]')) return;
   const focused = document.hasFocus();
   const live = S.info?.live_screenshots !== false;
   if (!live && !focused) return;
-  const now = Date.now();
   for (const c of cards.values()) {
     if (!shotAllowed(c) || c.inflight || !c.visible) continue;
     if (c.hold && c.hold === S.list) continue;

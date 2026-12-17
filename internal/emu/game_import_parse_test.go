@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"modavd/internal/errs"
+	"modavd/internal/logx"
 	"modavd/internal/testutil"
 )
 
@@ -269,6 +270,46 @@ func TestImportSizeParsesTheTotal(t *testing.T) {
 	g := &scriptedGuest{}
 	if n, err := importSize(context.Background(), g.device(), nil); n != 0 || err != nil || len(g.scripts) != 0 {
 		t.Fatalf("no files: %d %v %q", n, err, g.scripts)
+	}
+}
+
+func TestKernelSUProbeResult(t *testing.T) {
+	for _, tc := range []struct {
+		name, help string
+		err        error
+		want       bool
+		wantLog    string
+	}{
+		{"version", "  KernelSU v1.2.3\r\n", nil, true, "KernelSU=true failed=false"},
+		{"not a prefix", "other KernelSU\n", nil, false, "KernelSU=false failed=false"},
+		{"second line", "usage\nKernelSU\n", nil, false, "KernelSU=false failed=false"},
+		{"failure", "KernelSU\n", errors.New("guest failure"), false, "KernelSU=false failed=true"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := &scriptedGuest{reply: func(string) (string, error) { return tc.help, tc.err }}
+			d := g.device()
+			var logs []string
+			d.m.Log = logx.New(func(level logx.Level, msg string) {
+				if level == logx.Debug {
+					logs = append(logs, msg)
+				}
+			})
+			if got := probeKernelSU(context.Background(), d); got != tc.want {
+				t.Errorf("probe = %t, want %t", got, tc.want)
+			}
+			// Record only the decision, not guest output or error text.
+			if len(logs) != 1 || logs[0] != "game import su probe: "+tc.wantLog {
+				t.Errorf("probe log: %q", logs)
+			}
+		})
+	}
+}
+
+func TestUnsetSuIdentityArgs(t *testing.T) {
+	for _, id := range []suIdentity{{}, {ksu: true}, {groups: []int{9997}}, {groups: []int{9997}, ksu: true}} {
+		if got := id.args(); got != "" {
+			t.Errorf("unset identity %+v gave su arguments %q", id, got)
+		}
 	}
 }
 

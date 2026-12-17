@@ -178,7 +178,7 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 	}
 	nextGrow := k == engine.Next && inst.NextPlay() && settings.NextKernelSU != "off" && spec.Disk.Grow
 	if err := m.precheckBeforeLaunch(ctx, k, func() CheckItem {
-		return m.launchDiskItem(inst, spec, nextGrow)
+		return m.launchDiskItem(inst, spec)
 	}); err != nil {
 		return nil, err
 	}

@@ -293,32 +293,41 @@ func (m *Manager) clearInterruptedNextGrow(in *avd.Instance, spec engine.Spec) e
 	return m.clearStaleNextGrowCopy(tmp, spec.DataDiskBacking(), st)
 }
 
+// staleNextGrowCopy is the shared read-only ownership check for set and
+// cold launch. Only the latter may remove the file.
+func staleNextGrowCopy(tmp, backingName string, source os.FileInfo) (bool, error) {
+	st, err := os.Lstat(tmp)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errs.Wrap(errs.Internal, err, "无法清理扩容临时文件，原盘未动")
+	}
+	refuse := errs.New(errs.Unsupported, "无法确认扩容临时副本的归属，未删除文件").
+		WithAdvice("请关机后核对实例目录里的 userdata.cmp，再重试扩容")
+	if !st.Mode().IsRegular() || os.SameFile(source, st) || checkCompactOverlayLinks(tmp, st) != nil {
+		return false, refuse
+	}
+	hdr, err := readQcow2Header(tmp)
+	if err != nil || hdr.VirtualSize <= 0 || !hasNextRawBacking(tmp, hdr, backingName) {
+		return false, refuse
+	}
+	now, err := os.Lstat(tmp)
+	if err != nil || !os.SameFile(st, now) || st.Size() != now.Size() || !st.ModTime().Equal(now.ModTime()) ||
+		checkCompactOverlayLinks(tmp, now) != nil {
+		return false, refuse
+	}
+	return true, nil
+}
+
 // An interrupted Next disk rewrite may leave a large copy in the reserved
 // userdata.cmp slot. Clear only a standalone qcow2 copy with the exact same
 // relative backing name, never a linked file, an unknown file or the original.
 // The instance must be stopped and its start lock held. An unrecognized file
 // is left in place for inspection (startup can still use the intact disk).
 func (m *Manager) clearStaleNextGrowCopy(tmp, backingName string, source os.FileInfo) error {
-	st, err := os.Lstat(tmp)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return errs.Wrap(errs.Internal, err, "无法清理扩容临时文件，原盘未动")
-	}
-	refuse := errs.New(errs.Unsupported, "无法确认扩容临时副本的归属，未删除文件").
-		WithAdvice("请关机后核对实例目录里的 userdata.cmp，再重试扩容")
-	if !st.Mode().IsRegular() || os.SameFile(source, st) || checkCompactOverlayLinks(tmp, st) != nil {
-		return refuse
-	}
-	hdr, err := readQcow2Header(tmp)
-	if err != nil || hdr.VirtualSize <= 0 || !hasNextRawBacking(tmp, hdr, backingName) {
-		return refuse
-	}
-	now, err := os.Lstat(tmp)
-	if err != nil || !os.SameFile(st, now) || st.Size() != now.Size() || !st.ModTime().Equal(now.ModTime()) ||
-		checkCompactOverlayLinks(tmp, now) != nil {
-		return refuse
+	if owned, err := staleNextGrowCopy(tmp, backingName, source); !owned {
+		return err
 	}
 	if err := os.Remove(tmp); err != nil {
 		return errs.Wrap(errs.Internal, err, "无法清理扩容临时文件，原盘未动")

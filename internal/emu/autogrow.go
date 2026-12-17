@@ -141,7 +141,11 @@ func (m *Manager) applyAutoDisk(i int) {
 	}
 	raised, err := avd.GrowAutomaticDataDisk(m.Root, i)
 	if err != nil {
-		m.Log.Warnf("实例 %d 数据盘没能改成自动扩盘（%d GB → %d GB）: %v；可以手动 modavd set %d --data-gb auto", i, current, to, err, i)
+		if in.Engine == engine.Next {
+			m.Log.Warnf("实例 %d 数据盘自动扩盘已跳过（%d GB → %d GB）: %v；请先核对当前磁盘模式和配置能否读取", i, current, to, err)
+		} else {
+			m.Log.Warnf("实例 %d 数据盘没能改成自动扩盘（%d GB → %d GB）: %v；可以手动 modavd set %d --data-gb auto", i, current, to, err, i)
+		}
 		return
 	}
 	if raised > 0 {
