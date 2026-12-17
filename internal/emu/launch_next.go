@@ -82,7 +82,7 @@ func nextLaunchArgs(avdName string, console, memoryMB int, o launchOptions, qemu
 	)
 	if o.nextBalloon && o.nextPlay && o.nextRamdisk != "" && root.CurrentPlatform().Windows() {
 		// Unlike classic, the Next launcher consumes one -qemu value and splits it on spaces.
-		args = append(args, "-qemu", "-device "+balloonDevice)
+		args = append(args, "-qemu", "-device "+balloonDevice+",ioeventfd=off")
 	}
 	return args, nil
 }

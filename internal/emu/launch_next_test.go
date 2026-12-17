@@ -109,12 +109,12 @@ func TestNextBalloonLaunchArgs(t *testing.T) {
 			got = insertLauncherArgs(got, "-timezone", "Asia/Shanghai")
 			tail := []string{"-timezone", "Asia/Shanghai"}
 			if c.want {
-				tail = append(tail, "-qemu", "-device virtio-balloon-pci,free-page-reporting=on")
+				tail = append(tail, "-qemu", "-device virtio-balloon-pci,free-page-reporting=on,ioeventfd=off")
 			}
 			if len(got) < len(tail) || !slices.Equal(got[len(got)-len(tail):], tail) || !slices.Contains(got, "-QuickbootFileBacked") {
 				t.Fatalf("unexpected launcher arguments: %q", got)
 			}
-			for _, a := range []string{"-qemu", "-device", balloonDevice, "-device " + balloonDevice, "-global", "unrelated"} {
+			for _, a := range []string{"-qemu", "-device", balloonDevice, "-device " + balloonDevice + ",ioeventfd=off", "-global", "unrelated"} {
 				if slices.Contains(got[:len(got)-len(tail)], a) {
 					t.Fatalf("unexpected %q before tail: %q", a, got)
 				}
