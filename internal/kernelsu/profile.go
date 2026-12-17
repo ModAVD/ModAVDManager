@@ -128,6 +128,10 @@ func NextProfile(release string) (Profile, error) {
 	return p, nil
 }
 
+// NextManagerVersionCode is the versionCode of the API 37 manager.apk,
+// not the Android 14 module's KernelVersionCode.
+const NextManagerVersionCode = 32767
+
 const nextURL = "https://github.com/tiann/KernelSU/releases/download/v3.3.2/"
 
 var WindowsX64API37Profile = Profile{Version: "3.3.2", KMI: "android16-6.12", Files: []File{

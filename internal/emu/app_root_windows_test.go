@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"modavd/internal/adb"
 	"modavd/internal/errs"
 	"modavd/internal/guestpatch"
 	"modavd/internal/host"
@@ -421,6 +422,62 @@ func fakeAppRootAPK(t *testing.T, m *Manager) (apk, digest string) {
 	apk = filepath.Join(profile.NextDir(m.Root.EngineEmulatorDir()), "manager.apk")
 	writeTestFile(t, apk, "test")
 	return apk, digest
+}
+
+func TestAppRootKeepsNewerManager(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	fakeAppRootAPK(t, m)
+	profile := kernelsu.WindowsX64API37Profile
+	const code = kernelsu.NextManagerVersionCode
+	for _, f := range profile.Files {
+		if f.IsManager && !strings.HasSuffix(f.DownloadURL, fmt.Sprintf("_%d-release.apk", code)) {
+			t.Fatalf("check bundled versionCode for %s", f.DownloadURL)
+		}
+	}
+	version := func(n int) string { return fmt.Sprintf("package:%s versionCode:%d", managerPackage, n) }
+	for _, tc := range []struct {
+		name  string
+		reply adb.Result
+		keep  bool
+	}{
+		{"newer", adb.Result{Out: version(code + 1)}, true},
+		{"equal but different APK", adb.Result{Out: version(code)}, false},
+		{"older", adb.Result{Out: version(code - 1)}, false},
+		{"other package", adb.Result{Out: "package:" + managerPackage + ".other versionCode:99999"}, false},
+		{"bad reply", adb.Result{Out: version(code+1) + "?"}, false},
+		{"failed probe", adb.Result{Code: 1, Out: version(code + 1)}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pushes := 0
+			g := guestIO{
+				shell: func(cmd string, _ time.Duration) adb.Result {
+					switch cmd {
+					case managerList:
+						return adb.Result{Out: "package:" + managerPackage}
+					case managerHash:
+						return adb.Result{Out: strings.Repeat("1", 64) + " base.apk"}
+					case managerVersion:
+						return tc.reply
+					}
+					if !strings.HasPrefix(cmd, "rm -f ") {
+						t.Fatalf("unexpected command: %s", cmd)
+					}
+					return adb.Result{}
+				},
+				adb: func(_ time.Duration, args ...string) adb.Result {
+					if args[0] != "push" {
+						t.Fatalf("unexpected adb: %v", args)
+					}
+					pushes++
+					return adb.Result{Code: 1, Out: "mock push refused"}
+				},
+			}
+			if err := m.installAppRoot(1, g); (err == nil) != tc.keep || (pushes == 0) != tc.keep {
+				t.Fatalf("pushes=%d, err=%v", pushes, err)
+			}
+		})
+	}
 }
 
 func TestAppRootBootFailures(t *testing.T) {
