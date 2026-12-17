@@ -38,6 +38,9 @@ func (m *Manager) readNextServiceBoot(i int) (nextServiceBootRecord, error) {
 	data, err := os.ReadFile(m.nextServiceBootPath(i))
 	if err == nil {
 		err = json.Unmarshal(data, &r)
+		if err == nil && (r.QemuPID == 0 || r.QemuCreated == 0) {
+			err = errors.New("invalid QEMU identity")
+		}
 	}
 	return r, err
 }
@@ -59,9 +62,17 @@ func (m *Manager) writeNextServiceBoot(i int, r nextServiceBootRecord) error {
 func (m *Manager) trackNextServiceBoot(i int, q host.Process, bootID string, launch *nextServiceExpect) (*nextServiceBootRecord, error) {
 	saved, err := m.readNextServiceBoot(i)
 	if err == nil && saved.names(q) {
+		// A retry may be canceled before it checks anything. Invalidate
+		// this same-boot success only when we start checking the receipt.
+		if saved.Verified && isUUID(bootID) && bootID == saved.BootID {
+			return &saved, nil
+		}
 		launch = &saved.Expect
-	} else if err != nil && !errors.Is(err, os.ErrNotExist) && launch == nil {
-		return nil, errs.Wrap(errs.NotReady, err, "新引擎开机服务回执要求无法读取")
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		// A corrupt cache must not block every adoption. Keep any launch
+		// intent from the matching setup marker; do not infer it from
+		// preferences for the next cold launch.
+		m.Log.Warnf("实例 %d 的新引擎开机服务回执要求无法读取，已忽略这条记录: %v", i, err)
 	}
 	if launch == nil {
 		return nil, nil
@@ -85,7 +96,13 @@ func (m *Manager) trackNextServiceBoot(i int, q host.Process, bootID string, lau
 	return &rec, nil
 }
 
-func (m *Manager) nextBootProxyPending(i int, q host.Process) bool {
+func (m *Manager) nextBootProxyPending(i int, q host.Process, guestBootID func() string) bool {
 	rec, err := m.readNextServiceBoot(i)
-	return err == nil && rec.names(q) && rec.Expect.Proxy && !rec.Verified
+	if err == nil && rec.names(q) {
+		return rec.Expect.Proxy && (!rec.Verified || !isUUID(rec.BootID) || rec.BootID != guestBootID())
+	}
+	// Cancellation or a failed first write may leave only the original
+	// intent. It outlives the setup heartbeat, lock and resumption window.
+	mk, ok := m.readSetupMarker(i)
+	return ok && mk.matches(q) && mk.NextServices != nil && mk.NextServices.Proxy
 }

@@ -252,7 +252,16 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 	// Publish after admission and before guest shutdown work. The boot can now stop its own work, even if
 	// QEMU exits and the stop releases its lock between two boot polls.
 	recorded := mm.recordStoppedQemu(i, p)
-	ops := stopOpsOf(mm, ctx, i, p)
+	var trace *shutdownTrace
+	opsCtx := ctx
+	if in.Engine == engine.Next {
+		trace = &shutdownTrace{started: started, origin: shutdownOrigin(opt, creating)}
+		trace.mark("stop", "start")
+		opsCtx = context.WithValue(ctx, shutdownTraceKey{}, trace)
+		defer trace.save(mm.Root.LogsDir(), i)
+	}
+	ops := stopOpsOf(mm, opsCtx, i, p)
+	ops.trace = trace
 	if prepare := ops.prepare; prepare != nil {
 		ops.prepare = func() (string, string) {
 			state, problem := prepare()
@@ -275,8 +284,11 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 		if left := stopBudget - time.Since(started); left < wait {
 			wait = max(left, time.Second)
 		}
+		trace.mark("window", "start")
 		mm.settleWindowProgram(i, p, wait)
+		trace.mark("window", "done")
 	}
+	trace.finish(method, err)
 	res.Seconds = time.Since(started).Seconds()
 	res.Warnings = c.Messages()
 	if err != nil {
@@ -411,6 +423,7 @@ func fallbackKillTimeout(elapsed time.Duration) time.Duration {
 
 // stopOps are the side effects of a stop, separated so the path selection can be tested without an emulator.
 type stopOps struct {
+	trace *shutdownTrace
 	// prepare makes the private adb server usable for this instance (adb.Client.PrepareForClose): what the server had
 	// of it (StopResult.AdbState), and "" when it is usable, else why not.
 	prepare func() (state, problem string)
@@ -439,6 +452,7 @@ type stopOps struct {
 // gracefulSteps are the side effects of gracefulShutdown, separated for tests: the shutdown command and the probe
 // (guestShutdownProbe), each an adb shell within timeout; alive and waitExit (up to d) on qemu.
 type gracefulSteps struct {
+	trace    *shutdownTrace
 	shutdown func(timeout time.Duration) adb.Result
 	probe    func(timeout time.Duration) adb.Result
 	alive    func() bool
@@ -474,8 +488,14 @@ func gracefulShutdown(log *logx.Logger, i int, window time.Duration, s gracefulS
 			break // adb would use its default timeout, spending the fallback's budget
 		}
 		sentAt := time.Now()
+		if s.trace != nil {
+			s.trace.mark("svc", fmt.Sprintf("send attempt=%d", sent))
+		}
 		res = s.shutdown(timeout)
 		ran = time.Since(sentAt)
+		if s.trace != nil {
+			s.trace.mark("svc", fmt.Sprintf("return attempt=%d rc=%d", sent, res.Code))
+		}
 		left := window - time.Since(started)
 		if left <= 0 || !s.alive() {
 			break
@@ -484,6 +504,9 @@ func gracefulShutdown(log *logx.Logger, i int, window time.Duration, s gracefulS
 		// property has not begun to shut down.
 		probe := s.probe(min(shutdownProbeTimeout, left))
 		sign := shutdownSign(probe)
+		if s.trace != nil {
+			s.trace.probe(sign, probe.Code)
+		}
 		if sign != "" || !s.alive() {
 			if res.Code == 0 {
 				log.Infof("ModAVD 实例 %d 的关机命令返回了 0，看来安卓已经在关机（%s），照常等模拟器自己退出", i, orText(sign, "模拟器已退出"))
@@ -567,9 +590,16 @@ func shutdownSign(res adb.Result) string {
 func runStop(ctx context.Context, log *logx.Logger, i int, force bool, started time.Time, ops stopOps) (string, bool, error) {
 	// Starting the private server and registering the instance count against the budget too: when that fails
 	// there is neither a graceful shutdown nor a sync, only the console.
+	ops.trace.mark("private-adb", "start")
 	_, problem := ops.prepare()
+	if problem == "" {
+		ops.trace.mark("private-adb", "return state=ready")
+	} else {
+		ops.trace.mark("private-adb", "return state=unavailable")
+	}
 
 	if force {
+		ops.trace.mark("fallback", "start path=force")
 		synced := syncBeforeKill(log, i, problem, syncTimeout, ops.sync)
 		if err := stopCanceled(ctx, i); err != nil {
 			return "force", synced, err
@@ -583,6 +613,7 @@ func runStop(ctx context.Context, log *logx.Logger, i int, force bool, started t
 
 	if problem != "" {
 		log.Warnf("ModAVD 实例 %d 私有 adb 用不了，不能正常关机也不能 sync，直接用控制台关: %s", i, problem)
+		ops.trace.mark("fallback", "start path=no-adb")
 		return endQemu(ctx, log, i, "console_kill", false, consoleKillTimeout+closeTimeout, forceKillWait, ops)
 	}
 	// While the game is still in front and its downloader still runs; within a budget that leaves Android's window its
@@ -619,6 +650,7 @@ func runStop(ctx context.Context, log *logx.Logger, i int, force bool, started t
 		return "graceful", false, err
 	}
 	log.Warnf("ModAVD 实例 %d 正常关机没成（%s），退回 sync + 控制台 kill", i, reason)
+	ops.trace.mark("fallback", "start path=graceful-failed")
 	synced := syncBeforeKill(log, i, "", fallbackSyncTimeout, ops.sync)
 	return endQemu(ctx, log, i, "sync_kill", presynced || synced, fallbackKillTimeout(time.Since(started)),
 		fallbackForceKillWait, ops)
@@ -663,6 +695,7 @@ func syncBeforeShutdown(log *logx.Logger, i int, sync func(time.Duration) (bool,
 // there is no guest data yet), never synced.
 func runLaunchingStop(ctx context.Context, log *logx.Logger, i int, killTimeout time.Duration, ops stopOps) (string, bool, error) {
 	log.Infof("ModAVD 实例 %d 的模拟器刚起来，安卓还没开机，不做正常关机和 sync，直接从控制台关", i)
+	ops.trace.mark("fallback", "start path=launching")
 	return endQemu(ctx, log, i, "launching_kill", false, killTimeout, forceKillWait, ops)
 }
 
@@ -673,15 +706,18 @@ func endQemu(ctx context.Context, log *logx.Logger, i int, method string, synced
 	if err := stopCanceled(ctx, i); err != nil {
 		return method, synced, err
 	}
+	ops.trace.mark("console", "start")
 	if err := ops.consoleKill(killTimeout); err != nil {
 		log.Warnf("实例 %d 控制台 kill 失败，改为强制结束: %v", i, err)
 	}
+	ops.trace.mark("console", "return")
 	if ops.alive() {
 		if err := stopCanceled(ctx, i); err != nil {
 			return method, synced, err
 		}
 		log.Warnf("ModAVD 实例 %d 未在 %.0f 秒内退出，强制结束", i, killTimeout.Seconds())
 		method += "+terminate"
+		ops.trace.mark("terminate", "start")
 		if err := ops.forceKill(forceWait); err != nil {
 			return method, synced, err
 		}
@@ -729,11 +765,30 @@ func (m *Manager) stopOpsFor(ctx context.Context, i int, p host.Process) stopOps
 	closeRun := func(timeout time.Duration, args ...string) adb.Result {
 		return m.ADB.Run(ctx, adb.RunOptions{Serial: serial, Timeout: timeout, Reregister: false, TotalTimeout: true}, args...)
 	}
+	trace, _ := ctx.Value(shutdownTraceKey{}).(*shutdownTrace)
+	alive := func() bool {
+		live := p.Alive()
+		if !live {
+			trace.observeExit()
+		}
+		return live
+	}
+	waitExit := func(d time.Duration) bool {
+		exited := waitQemuExit(ctx, p, d)
+		if exited {
+			trace.observeExit()
+		}
+		return exited
+	}
 	var hasDownloadDisk bool
 	ops := stopOps{
 		prepare: func() (string, string) { return m.ADB.PrepareForClose(ctx, console, adbServerStartOnClose) },
 		home: func(timeout time.Duration) (bool, string) {
+			trace.mark("home", "send")
 			res := closeRun(timeout, "shell", homeScript)
+			if trace != nil {
+				trace.mark("home", fmt.Sprintf("return rc=%d", res.Code))
+			}
 			if res.Code != 0 {
 				return false, fmt.Sprintf("返回码 %d: %s", res.Code, res.Out)
 			}
@@ -743,14 +798,15 @@ func (m *Manager) stopOpsFor(ctx context.Context, i int, p host.Process) stopOps
 		},
 		graceful: func(window time.Duration) string {
 			return gracefulShutdown(m.Log, i, window, gracefulSteps{
+				trace:    trace,
 				shutdown: func(timeout time.Duration) adb.Result { return closeRun(timeout, "shell", guestShutdownCommand) },
 				probe:    func(timeout time.Duration) adb.Result { return closeRun(timeout, "shell", guestShutdownProbe) },
-				alive:    p.Alive,
-				waitExit: func(d time.Duration) { waitQemuExit(ctx, p, d) },
+				alive:    alive,
+				waitExit: func(d time.Duration) { waitExit(d) },
 			})
 		},
 		sync: func(timeout time.Duration) (bool, string) {
-			res := closeRun(timeout, "shell", "sync")
+			res := trace.runSync(func() adb.Result { return closeRun(timeout, "shell", "sync") })
 			return res.Code == 0, res.Out
 		},
 		consoleKill: func(timeout time.Duration) error {
@@ -763,16 +819,16 @@ func (m *Manager) stopOpsFor(ctx context.Context, i int, p host.Process) stopOps
 				m.Log.Debugf("实例 %d 控制台 kill 的回复（不代表关机结果）: %v", i, err)
 			}
 			if remaining := timeout - time.Since(started); remaining > 0 {
-				waitQemuExit(ctx, p, remaining)
+				waitExit(remaining)
 			}
 			return nil
 		},
-		alive: p.Alive,
+		alive: alive,
 		forceKill: func(wait time.Duration) error {
 			return qemuKill{
-				alive:    p.Alive,
+				alive:    alive,
 				kill:     func() error { return host.KillTree(p) },
-				waitExit: func(d time.Duration) bool { return waitQemuExit(ctx, p, d) },
+				waitExit: waitExit,
 				refused:  func() bool { return terminateRefused(p) },
 			}.run(ctx, m.Log, i, p.PID, wait)
 		},

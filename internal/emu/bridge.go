@@ -643,7 +643,7 @@ func (m *Manager) coldRestart(ctx context.Context, i int, opt StartOptions, expe
 	if err := m.installerXPendingError(i); err != nil {
 		return nil, err
 	}
-	sr, err := m.Stop(ctx, i, StopOptions{creating: opt.creating, expect: expect})
+	sr, err := m.Stop(ctx, i, StopOptions{creating: opt.creating, expect: expect, traceOrigin: opt.stopTraceOrigin})
 	if err != nil {
 		return nil, err
 	}

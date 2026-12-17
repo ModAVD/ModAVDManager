@@ -70,6 +70,7 @@ const (
 	KeyGfxWatchdogPatch  = "guest.gfx_watchdog_patch"
 	KeyNDKTablePatch     = "guest.ndk_table_patch"
 	KeyNextKernelSU      = "guest.next_kernelsu"
+	KeyNextBalloon       = "guest.next_balloon"
 	KeyNextAppRoot       = "guest.next_app_root"
 	KeyLaunchPrefetch    = "guest.launch_prefetch"
 	KeyBakeLibPatches    = "guest.bake_lib_patches"
@@ -151,6 +152,7 @@ type Settings struct {
 	// LaunchPrefetch replays the last-played game's start-up reads into the guest page cache after a boot
 	LaunchPrefetch bool
 	NextKernelSU   string
+	NextBalloon    string
 	NextAppRoot    bool
 	// BakeLibPatches writes the guest library patches into the overlay of an instance with a writable system image
 	BakeLibPatches bool
@@ -165,7 +167,7 @@ type Settings struct {
 // something, restart an instance) must not take that fallback for a choice.
 func (s Settings) Unreadable() bool { return s.unreadable }
 
-// Invalid reports that key was written in the file with a value the switch does not take: the value in effect is
+// Invalid reports an unrecognized value (or a likely typo in next_app_root): the value in effect is
 // this version's recommendation, not the person's choice (the file as a whole was readable). A caller about to act
 // on an "off" (revoke something, restart an instance) must not take that fallback for a choice either.
 func (s Settings) Invalid(key string) bool { _, ok := s.invalid[key]; return ok }
@@ -333,6 +335,12 @@ var options = []option{
 		zh:    "新引擎 Google Play 镜像开机加载 KernelSU，允许 adb shell 使用 root，默认不给应用。改成 off 可用原版系统，跳过需要 root 的开机步骤。",
 		en:    "Load KernelSU on the next engine's Google Play image. The adb shell gets root access. Apps get none by default. Set off to boot the stock system and skip steps that require root.",
 		field: func(s *Settings) any { return &s.NextKernelSU },
+	},
+	{
+		key: KeyNextBalloon, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",
+		zh:    "Windows 新引擎的 Google Play 实例空闲时把用不着的内存还给电脑。需要 KernelSU 和支持空闲页上报的 QEMU。改成 off 可单独关闭气球设备，下次冷启动生效。",
+		en:    "An idle Google Play instance on the new Windows engine returns unused memory to your PC. Requires KernelSU and a QEMU build with free page reporting. Set this to off to disable only the balloon device at the next cold boot.",
+		field: func(s *Settings) any { return &s.NextBalloon },
 	},
 	{
 		key: KeyNextAppRoot, auto: "false",
@@ -783,6 +791,9 @@ func parse(data []byte) (map[string]fileValue, []string) {
 		case unstable.KeyValue:
 			if !skip {
 				keyValue(&p, table, e, vals, warn)
+			} else {
+				parts, line := keyOf(&p, e.Key())
+				rememberAppRootTypo(vals, parts, line)
 			}
 		}
 	}
@@ -807,6 +818,24 @@ func keyOf(p *unstable.Parser, it unstable.Iterator) ([]string, int) {
 	return parts, line
 }
 
+// rememberAppRootTypo never grants access or guesses a value. If an unknown
+// key looks like a misplaced or misspelled next_app_root, automatic cleanup
+// must not treat it as an intentional omission. An exact key (even "auto")
+// takes precedence in either order. Unrelated unknown switches stay ignored.
+func rememberAppRootTypo(vals map[string]fileValue, parts []string, line int) {
+	if _, set := vals[KeyNextAppRoot]; set || len(parts) == 0 {
+		return
+	}
+	name := strings.ToLower(strings.Join(parts, ""))
+	name = strings.NewReplacer("_", "", "-", "", ".", "", " ", "").Replace(name)
+	name = strings.TrimPrefix(name, "guest")
+	if strings.HasSuffix(name, "approot") || strings.HasPrefix(name, "nextappr") ||
+		strings.HasPrefix(name, "nextapp") && strings.HasSuffix(name, "oot") ||
+		strings.HasPrefix(name, "next") && strings.HasSuffix(name, "root") {
+		vals[KeyNextAppRoot] = fileValue{line: line, invalid: true}
+	}
+}
+
 // keyValue takes one key = value under table into vals. An inline table is walked into.
 func keyValue(p *unstable.Parser, table []string, e *unstable.Node, vals map[string]fileValue, warn func(string, ...any)) {
 	parts, line := keyOf(p, e.Key())
@@ -823,6 +852,7 @@ func keyValue(p *unstable.Parser, table []string, e *unstable.Node, vals map[str
 	}
 	o, ok := optionAt(path)
 	if !ok {
+		rememberAppRootTypo(vals, parts, line)
 		warn("%s 第 %d 行有一个不认识的开关，不用它%s", FileName, line, suggestion(path))
 		return
 	}
@@ -934,9 +964,9 @@ func Template(k engine.Kind) []byte {
 	return []byte(b.String())
 }
 
-// inTemplate: o is a switch of Template(k)'s file (next_kernelsu and next_app_root only where the new engine is).
+// Only the new engine's template lists its KernelSU, balloon and app root switches.
 func inTemplate(o option, k engine.Kind) bool {
-	return (o.key != KeyNextKernelSU && o.key != KeyNextAppRoot) || k == engine.Next
+	return (o.key != KeyNextKernelSU && o.key != KeyNextBalloon && o.key != KeyNextAppRoot) || k == engine.Next
 }
 
 // writeOption writes one switch as the template does: its comment in both languages, what auto is now and how to pin

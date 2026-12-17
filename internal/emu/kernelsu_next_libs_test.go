@@ -18,7 +18,7 @@ import (
 	"modavd/internal/testutil"
 )
 
-func checkNextLibraryArchive(t *testing.T, libs []nextLibrary) {
+func checkNextLibraryArchive(t *testing.T, libs []nextLibrary) string {
 	t.Helper()
 	alias := []byte("alias")
 	rec := linkerAliasRecord{OrigSHA256: guestpatch.SHA256Hex([]byte("original")), FixSHA256: guestpatch.SHA256Hex(alias)}
@@ -44,8 +44,18 @@ func checkNextLibraryArchive(t *testing.T, libs []nextLibrary) {
 		return b
 	}
 	script := string(read("post-fs-data.sh"))
-	if !strings.Contains(script, nextCPUInfo+nextBindLibrary) {
-		t.Fatal("library setup must follow the existing independent boot steps")
+	// The generated module is shared: bind the alias, CPU template and
+	// each selected library independently, then try balloon reporting.
+	_, afterLinker, ok := strings.Cut(script, "\nbind_linker\n")
+	want := nextCPUInfo + nextBindLibrary
+	for _, lib := range libs {
+		want += lib.bindCommand()
+	}
+	want += strings.ReplaceAll(nextBalloon, "@ORDER@", fmt.Sprint(balloonReportingOrder))
+	if !ok || afterLinker != want || !strings.Contains(afterLinker, "\nload_balloon\n") ||
+		strings.Contains(script, "@ORDER@") || strings.Contains(script, nextPrintkWrite) ||
+		string(read("boot-completed.sh")) != nextBootCompleted || !strings.Contains(string(read("module.prop")), "versionCode=9\n") {
+		t.Fatal("incomplete or reordered module, or printk mixed into post-fs-data")
 	}
 	state := "installed\n" + string(read("module.prop")) + rec.FixSHA256 + "  linker64.alias\n"
 	for _, lib := range libs {
@@ -67,6 +77,7 @@ func checkNextLibraryArchive(t *testing.T, libs []nextLibrary) {
 	if s.hasLibraries(libs) {
 		t.Fatal("missing copy accepted")
 	}
+	return script
 }
 
 func TestNextLibrarySwitch(t *testing.T) {
@@ -115,7 +126,7 @@ func TestNextLibraryPendingSwitch(t *testing.T) {
 		if err != nil || !state.consoleQuiet || !state.hasLibraries(off) {
 			t.Fatalf("%s: lost live module state: %+v, %v", step, state, err)
 		}
-		if write := !state.nextBootMatches(rec, desired, noServices(t)); write != wantWrite {
+		if write := !state.nextBootMatches(rec, desired, noServices(t), func() bool { return true }); write != wantWrite {
 			t.Fatalf("%s: got write=%t, want %t", step, write, wantWrite)
 		}
 		if wantWrite {
@@ -198,7 +209,8 @@ func TestNextLibraryArchive(t *testing.T) {
 		lib.Source.Size = int64(len(lib.data))
 		lib.FixSHA256 = guestpatch.SHA256Hex(lib.data)
 	}
-	checkNextLibraryArchive(t, libs)
+	script := checkNextLibraryArchive(t, libs)
+	t.Run("independent sections", func(t *testing.T) { checkNextBootFailures(t, script) })
 	checkNextLibraryArchive(t, libs[:1])
 	checkNextLibraryArchive(t, libs[1:])
 	libs[0].data[0] ^= 1
@@ -206,6 +218,55 @@ func TestNextLibraryArchive(t *testing.T) {
 	digest := guestpatch.SHA256Hex(alias)
 	if _, err := nextModuleZip(linkerAliasRecord{OrigSHA256: digest, FixSHA256: digest}, alias, libs, noServices(t)); err == nil {
 		t.Fatal("packed a corrupt library")
+	}
+}
+
+// Drive the packaged hook through failures, with only relative fixture
+// paths and a fake driver loader. No mount or device access is needed.
+func checkNextBootFailures(t *testing.T, script string) {
+	t.Helper()
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	dir := testutil.TempDir(t)
+	for path, body := range map[string]string{
+		"system/etc/berberis/cpuinfo.arm64.txt": "unknown template\n",
+		"proc/cpuinfo":                          "processor : 0\n",
+		"proc/self/mountinfo":                   "unused\n",
+		"sys/bus/virtio/devices/virtio0/device": "0x0005\n",
+	} {
+		dst := filepath.Join(dir, path)
+		if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dst, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script = strings.NewReplacer(
+		"/apex/", "./apex/", "/system/", "./system/", "/proc/", "./proc/",
+		"/vendor/", "./vendor/", "/sys/", "./sys/", " > /dev/kmsg", " >> kmsg",
+	).Replace(script)
+	const fake = `insmod() { return 1; }
+sha256sum() { echo unknown; }
+mount() { exit 88; }
+chown() { exit 89; }
+`
+	cmd := exec.Command(sh, "-c", fake+script, "./post-fs-data.sh")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("post-fs-data: %v: %s", err, out)
+	}
+	log, err := os.ReadFile(filepath.Join(dir, "kmsg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range []string{"linker64 alias missing", "cpuinfo image changed",
+		"vulkan.ranchu.so skipped", "libndk_translation.so skipped", "virtio_balloon insmod failed"} {
+		if !bytes.Contains(log, []byte(message)) {
+			t.Fatalf("missing %q: %s", message, log)
+		}
 	}
 }
 

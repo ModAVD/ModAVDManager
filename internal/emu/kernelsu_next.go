@@ -48,7 +48,7 @@ func (m *Manager) nextRamdisk() (string, error) {
 
 const (
 	nextModuleID       = "modavd"
-	nextModuleVersion  = 8
+	nextModuleVersion  = 9
 	nextModuleDir      = "/data/adb/modules/" + nextModuleID
 	nextUpdateDir      = "/data/adb/modules_update/" + nextModuleID
 	nextInstallTimeout = 2 * time.Minute
@@ -115,6 +115,43 @@ bind_cpuinfo() {
 bind_cpuinfo || echo "<3>modavd: cpuinfo setup failed" > /dev/kmsg
 `
 
+const nextBalloon = `
+# Older engines have no virtio balloon (device ID 5). A missing or
+# incompatible GKI driver must not hold up the rest of the boot.
+load_balloon() {
+  for dev in /sys/bus/virtio/devices/virtio*; do
+    [ -r "$dev/device" ] || continue
+    read -r id < "$dev/device" || continue
+    [ "$id" = "0x0005" ] || continue
+    if [ ! -d /sys/module/virtio_balloon ]; then
+      if ! insmod /system/lib/modules/virtio_balloon.ko; then
+        echo "<4>modavd: virtio_balloon insmod failed" > /dev/kmsg
+      fi
+    fi
+    if [ ! -d "/sys/bus/virtio/drivers/virtio_balloon/${dev##*/}" ]; then
+      echo "<4>modavd: virtio_balloon not bound" > /dev/kmsg
+      return 0
+    fi
+    # sysfs lists the negotiated features starting with bit 0. Bit 5
+    # is VIRTIO_BALLOON_F_REPORTING.
+    read -r features < "$dev/features" || features=
+    case "$features" in
+      ?????1*) ;;
+      *) echo "<4>modavd: balloon reporting not negotiated" > /dev/kmsg; return 0 ;;
+    esac
+    order=/sys/module/page_reporting/parameters/page_reporting_order
+    if [ -w "$order" ] && echo @ORDER@ > "$order"; then
+      echo "<6>modavd: balloon reporting negotiated, order @ORDER@" > /dev/kmsg
+    else
+      echo "<4>modavd: balloon reporting negotiated, order unchanged" > /dev/kmsg
+    fi
+    return 0
+  done
+  return 0
+}
+load_balloon
+`
+
 // Keep the kernel console verbose until Android is up. A failure before adb
 // may have no other trace; unlike a manager call, this hook also runs on a
 // guest-only reboot. Never wait for the framework in post-fs-data.
@@ -144,6 +181,7 @@ func nextModuleZip(rec linkerAliasRecord, alias []byte, libs []nextLibrary, serv
 		files = append(files, nextModuleFile{lib.Source.Name, lib.data})
 		script += lib.bindCommand()
 	}
+	script += strings.ReplaceAll(nextBalloon, "@ORDER@", fmt.Sprint(balloonReportingOrder))
 	files = append(files, nextModuleFile{"post-fs-data.sh", []byte(script)})
 	var buf bytes.Buffer
 	w := zip.NewWriter(&buf)
@@ -285,7 +323,7 @@ func (s nextModuleFiles) matches(r linkerAliasRecord) bool {
 
 // A queued replacement, even a broken one, takes precedence at the next
 // boot. Never use the live settings to decide that a pending change is OK.
-func (s nextModuleState) nextBootMatches(r linkerAliasRecord, libs []nextLibrary, services nextServicePayload) bool {
+func (s nextModuleState) nextBootMatches(r linkerAliasRecord, libs []nextLibrary, services nextServicePayload, supportsBalloon func() bool) bool {
 	if !s.installed || !s.verifiedLinker(r) {
 		return false
 	}
@@ -293,7 +331,15 @@ func (s nextModuleState) nextBootMatches(r linkerAliasRecord, libs []nextLibrary
 	if s.pending != nil {
 		target = s.pending
 	}
-	return target.matches(r) && target.hasLibraries(libs) && target.hasServices(services)
+	if !target.hasLibraries(libs) || !target.hasServices(services) {
+		return false
+	}
+	// v8 already has all non-balloon hooks. Only skip a balloon-only
+	// upgrade of a verified live module, never a queued replacement.
+	if s.pending == nil && s.version == "8" {
+		return !supportsBalloon()
+	}
+	return target.matches(r)
 }
 
 // Only an older, intact module can keep serving this boot if staging fails.
@@ -371,7 +417,7 @@ type nextModuleBoot struct {
 // The released build carries the ELF; tests substitute inert bytes.
 var nextDaemonBytes = guest.ProxyDaemonForABI
 
-func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mode bootSetup, prog *progressor, opts guestpatch.Options) (nextModuleBoot, error) {
+func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mode bootSetup, prog *progressor, opts guestpatch.Options, balloon bool) (nextModuleBoot, error) {
 	var boot nextModuleBoot
 	fx := m.linkerIO(ctx, inst)
 	state, err := readNextModule(fx.guestIO)
@@ -412,14 +458,17 @@ func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mo
 		}
 		return boot, nil
 	}
+	// next_balloon = "off" means this boot carries no balloon device, so a
+	// healthy v8 module must not be replaced just to load its driver.
+	wantBalloon := func() bool { return balloon && m.Root.NextBalloonSupported() }
 	plan := nextLibraryPlan(opts)
-	if state.nextBootMatches(rec, plan, services) {
+	if state.nextBootMatches(rec, plan, services, wantBalloon) {
 		return finish()
 	}
 	libs := m.prepareNextLibraries(inst.Index, plan)
 	// Unsupported originals may leave a subset ready. Retry preparation
 	// next time, but never reinstall an identical subset on every boot.
-	if state.nextBootMatches(rec, libs, services) {
+	if state.nextBootMatches(rec, libs, services, wantBalloon) {
 		return finish()
 	}
 	prog.needReady()

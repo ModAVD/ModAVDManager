@@ -136,13 +136,14 @@ func bootJob(kind string) bool {
 }
 
 type jobProgress struct {
-	Step      string  `json:"step"`
-	Name      string  `json:"name,omitempty"`
-	Message   string  `json:"message"`
-	Done      int     `json:"done"`
-	Total     int     `json:"total"`
-	Speed     float64 `json:"speed,omitempty"`
-	Remaining float64 `json:"remaining,omitempty"`
+	CreateETA emu.CreateETA `json:"create_eta,omitzero"`
+	Step      string        `json:"step"`
+	Name      string        `json:"name,omitempty"`
+	Message   string        `json:"message"`
+	Done      int           `json:"done"`
+	Total     int           `json:"total"`
+	Speed     float64       `json:"speed,omitempty"`
+	Remaining float64       `json:"remaining,omitempty"`
 	// Estimate: the seconds a game import is expected to take, on its estimate step (before the bytes move).
 	Estimate int `json:"estimate,omitempty"`
 }
@@ -529,7 +530,7 @@ func (s *server) setDiagProgress(j *job, p DiagProgress) {
 // progressFn forwards emu's start progress into the job.
 func (s *server) progressFn(j *job) func(emu.Progress) {
 	return func(p emu.Progress) {
-		s.setProgress(j, jobProgress{Step: p.Step, Message: p.Line(), Done: p.Done, Total: p.Total, Speed: p.Speed, Remaining: p.Remaining, Estimate: p.Estimate})
+		s.setProgress(j, jobProgress{CreateETA: p.CreateETA, Step: p.Step, Message: p.Line(), Done: p.Done, Total: p.Total, Speed: p.Speed, Remaining: p.Remaining, Estimate: p.Estimate})
 	}
 }
 

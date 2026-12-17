@@ -138,6 +138,7 @@ func TestE25Archive(t *testing.T) {
 }
 
 func TestE25PendingProfile(t *testing.T) {
+	supportsBalloon := func() bool { return false }
 	off := noServices(t)
 	on, err := (nextServices{clean: true}).payload("", nil)
 	if err != nil {
@@ -157,19 +158,19 @@ func TestE25PendingProfile(t *testing.T) {
 	state, err := readNextModule(guestIO{shell: func(string, time.Duration) adb.Result {
 		return adb.Result{Out: "installed\n" + probe(on) + nextPendingMarker + "\n" + probe(off)}
 	}})
-	if err != nil || !state.hasServices(on) || !state.nextBootMatches(rec, nil, off) || state.nextBootMatches(rec, nil, on) {
+	if err != nil || !state.hasServices(on) || !state.nextBootMatches(rec, nil, off, supportsBalloon) || state.nextBootMatches(rec, nil, on, supportsBalloon) {
 		t.Fatal(state, err)
 	}
 	state.pending.services[guest.AppKeepalive] = on.sums[guest.AppKeepalive]
-	if state.nextBootMatches(rec, nil, off) {
+	if state.nextBootMatches(rec, nil, off, supportsBalloon) {
 		t.Error("accepted a stale pending worker")
 	}
 	state.pending.services = maps.Clone(on.sums)
-	if !state.nextBootMatches(rec, nil, on) {
+	if !state.nextBootMatches(rec, nil, on, supportsBalloon) {
 		t.Error("staged a matching replacement again")
 	}
 	state.pending.services["boot-completed.sh"] = "stale"
-	if state.nextBootMatches(rec, nil, on) {
+	if state.nextBootMatches(rec, nil, on, supportsBalloon) {
 		t.Fatal("accepted suspect hook")
 	}
 }

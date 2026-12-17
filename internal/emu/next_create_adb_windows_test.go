@@ -96,9 +96,22 @@ func TestNextCreatePrivateADB(t *testing.T) {
 	if registers != 1 {
 		t.Fatalf("register attempts = %d", registers)
 	}
-	q.Created++
+	q.Created++ // The same PID no longer identifies the process we launched.
+	if err := m.waitNextCreateADB(t.Context(), i, q, time.Second, nil); errs.CodeOf(err) != errs.LaunchFailed {
+		t.Fatalf("unrequested exit: %v", err)
+	}
+	if err := os.MkdirAll(r.AvdHome(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if !m.recordStoppedQemu(i, q) {
+		t.Fatal("could not write a stop record")
+	}
 	if err := m.waitNextCreateADB(t.Context(), i, q, time.Second, nil); !errors.Is(err, errBootStopped) {
-		t.Fatalf("replaced process: %v", err)
+		t.Fatalf("requested stop: %v", err)
+	}
+	q.Created++
+	if err := m.waitNextCreateADB(t.Context(), i, q, time.Second, nil); errs.CodeOf(err) != errs.LaunchFailed {
+		t.Fatalf("stop for a different process: %v", err)
 	}
 }
 

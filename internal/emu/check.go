@@ -620,8 +620,10 @@ func diskItem(drive string, free uint64, err error) CheckItem {
 // launchDiskItem is called only on a cold launch with the instance's start
 // lock held. Reclaim a verified interrupted Next copy before testing the
 // unchanged host-space floor; standalone health checks remain read-only.
-func (m *Manager) launchDiskItem(in *avd.Instance, spec engine.Spec, nextGrow bool) CheckItem {
-	if nextGrow {
+// A verified abandoned host copy can consume launch space even when KernelSU
+// is disabled for this boot. The actual resize still has its own KernelSU gate.
+func (m *Manager) launchDiskItem(in *avd.Instance, spec engine.Spec) CheckItem {
+	if spec.Kind == engine.Next && spec.Disk.Grow && in.NextPlay() {
 		if err := m.clearInterruptedNextGrow(in, spec); err != nil {
 			m.Log.Warnf("实例 %d 开机前无法清理扩容临时副本，未动原盘: %v", in.Index, err)
 		}

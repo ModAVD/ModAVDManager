@@ -174,7 +174,7 @@ const ENGINE_NO_ENGINE = { engine: 'next', components: [
   { id: 'system-image', name: '系统镜像 Android 37.0 Google Play x86_64', installed: true },
 ] };
 
-async function createForm({ preview = false, engines, errors = [], report = ENGINE_OK, get, check } = {}) {
+async function createForm({ preview = false, engines, errors = [], report = ENGINE_OK, get, check, instances = [] } = {}) {
   const posts = [];
   const gets = [];
   const fetches = [];
@@ -206,7 +206,7 @@ async function createForm({ preview = false, engines, errors = [], report = ENGI
     },
     'actions.js': { onJob: noop, copy: noop, openFolder: noop, stop: noop },
   });
-  m.S.list = { instances: [], preview_engines: preview, ...(engines ? { engines } : {}) };
+  m.S.list = { instances, preview_engines: preview, ...(engines ? { engines } : {}) };
   if (check) m.S.check = check;
   m.mod.openCreate({ fetch: (o) => { fetches.push(o); } });
   const dlg = dialogs[0];
@@ -220,6 +220,21 @@ const NEXT = { kind: 'next', known: true, boot: false, resume: false, bridge: fa
   disk: { info: true, compact: true, trim: true, download_disk: true, grow: false },
   keymap: false, memory_choices: [3072, 4096, 6144], default_memory_mb: 6144 };
 const optionValues = (select) => select.childNodes.filter((x) => x.tagName === 'OPTION').map((x) => x.value);
+
+// ModAVD/ModAVD#658: the name hint is the number the server picks first (avd.FreeIndex: the first free one after the
+// highest instance, a gap only when none is left there), not the smallest free one.
+test('the name hint takes the first number after the highest instance, not the smallest gap', async () => {
+  const hintOf = (c) => all(c.dlg.options.body).find((x) => /不填就显示/.test(x.textContent))?.textContent;
+  const instances = (...indexes) => indexes.map((index) => ({ index }));
+  const gap = hintOf(await createForm({ instances: instances(0, 1, 3) }));
+  assert.match(gap, /emu-4/);
+  assert.doesNotMatch(gap, /emu-2/);
+  // nothing free after the highest: the smallest gap
+  assert.match(hintOf(await createForm({ instances: instances(0, 2, 3, 4, 6, 7, 8, 9) })), /emu-1/);
+  // the reserved 5 is skipped, and with no instance the first is 0
+  assert.match(hintOf(await createForm({ instances: instances(0, 1, 2, 3, 4) })), /emu-6/);
+  assert.match(hintOf(await createForm({})), /emu-0/);
+});
 
 test('the create form has no engine choice; with the Next engine it sends Next', async () => {
   const c = await createForm({ engines: [NEXT] });
@@ -441,14 +456,19 @@ test('an edit after the answer drops the pending choice: the next 新建 reads t
 
 // ---- the card's engine marks (cards.js)
 
-async function card(inst, { preview = true, caps, check } = {}) {
+async function card(inst, { preview = true, caps, check, get } = {}) {
   const posts = [];
   const opened = [];
   const fetches = [];
+  const gets = [];
   const toasts = [];
   const dialogs = [];
   const m = await load('cards.js', {
     'api.js': { api: {
+      get: async (path) => {
+        gets.push(path);
+        return get ? get(path) : {};
+      },
       post: async (path, body) => {
         posts.push({ path, body: plain(body) });
         return { id: 'j' + (posts.length + 1), kind: 'start', index: 3, state: 'running' };
@@ -478,7 +498,7 @@ async function card(inst, { preview = true, caps, check } = {}) {
   m.mod.initGrid(h('div'));
   const c = m.mod.makeCard(3);
   m.mod.updateCard(c, full);
-  return { ...m, c, inst: full, posts, opened, fetches, toasts, dialogs };
+  return { ...m, c, inst: full, posts, opened, fetches, gets, toasts, dialogs };
 }
 
 const tline = (c) => all(c.el).find((x) => x.className === 'card-tline');
@@ -557,8 +577,8 @@ const UNKNOWN_CAPS = { known: false, clone: false, boot: false, resume: false, b
   guest_lib_patches: false, app_proxy: false, app_keepalive: false, diagnostics: false, gles32: false,
   disk: { info: false, compact: false, trim: false, download_disk: false, grow: false }, keymap: false };
 
-async function menu(inst, { preview = true, caps } = {}) {
-  const m = await card(inst, { preview, caps });
+async function menu(inst, { preview = true, caps, get } = {}) {
+  const m = await card(inst, { preview, caps, get });
   m.S.components = { kernelsu: { install_supported: true, ready: true } };
   m.S.list.keymap_supported = true;
   const items = m.mod.menuItems({ i: 3, inst: m.inst }).filter(Boolean);
@@ -585,8 +605,11 @@ test('the Play image menu offers offline compaction and clone without store tran
 
 test('only next offers app root and asks about both risks before enabling it', async () => {
   const entry = '允许给应用 root…';
-  assert.equal((await menu({})).named(entry), undefined);
-  const show = (state) => menu({ engine: 'next', next_app_root: state }, { caps: NEXT_CAPS });
+  const statusEntry = '查看 KernelSU 管理应用状态';
+  const classic = await menu({});
+  assert.equal(classic.named(entry), undefined);
+  assert.equal(classic.named(statusEntry), undefined);
+  const show = (state, get) => menu({ engine: 'next', next_app_root: state }, { caps: NEXT_CAPS, get });
   assert.equal((await show({ blocked: true })).named(entry).disabled, true);
   const m = await show({ enabled: false });
   m.named(entry).run();
@@ -596,16 +619,29 @@ test('only next offers app root and asks about both risks before enabling it', a
   assert.match(d.body.textContent, /游戏可能查到.*KernelSU/);
   await d.onSubmit();
   assert.deepEqual(m.posts, [{ path: '/api/instances/3/app-root', body: { enabled: true } }]);
-  const on = await show({ enabled: true, manager_installed: true });
+  const on = await show({ enabled: true });
   const off = on.named('关闭「允许给应用 root」…');
-  assert.match(off.hint, /已安装/);
   off.run();
   assert.match(on.dialogs[0].body.textContent, /清除.*重启/);
+  // The status entry reports what the backend says, including "unknown" when adb could not answer.
+  for (const [installed, text] of [[true, '管理应用已安装'], [false, '管理应用未安装'], [undefined, '暂时无法确认管理应用是否安装']]) {
+    const q = await show({ enabled: false }, async () => ({ manager_installed: installed }));
+    await q.named(statusEntry).run();
+    assert.deepEqual(q.gets, ['/api/instances/3/app-root']);
+    assert.equal(q.toasts.at(-1).text, text);
+  }
   // An unreadable state file keeps the real grants: no switch-off that can only fail.
   const bad = await show({ enabled: true, unreadable: true });
   assert.equal(bad.named('关闭「允许给应用 root」…'), undefined);
   assert.equal(bad.named('应用 root').disabled, true);
   assert.match(bad.named('应用 root').hint, /读不出/);
+  const pending = await show({ cleanup_pending: true, settings_invalid: true });
+  assert.equal(pending.named(entry), undefined);
+  assert.equal(pending.named('应用 root').disabled, true);
+  assert.match(pending.named('应用 root').hint, /待撤销.*不能自动清理/);
+  assert.match(pending.named('应用 root').title, /next_app_root/);
+  const invalid = await show({ settings_invalid: true });
+  assert.match(invalid.named('应用 root').hint, /授权保持原样/);
 });
 
 test('the classic menu keeps every item (no caps, preview on or off)', async () => {
@@ -1343,4 +1379,17 @@ test('the create form cannot create on a root with an unusable engine marker', a
   await turns();
   assert.equal(c.posts.length, 0);
   assert.match(c.dlg.options.body.textContent, /重新安装或更新 ModAVD 整包/);
+});
+
+test('E33 keeps diagnostics on Android 17 for a declared Next-only package', async () => {
+  const { mod } = await load('images.js', { 'i18n.js': { t: (x) => x } });
+  for (const installed of [false, true]) {
+    const row = { id: 'system-image', name: 'Android 17', installed };
+    const check = {
+      components: [row, { id: 'window', optional: true, installed: false }],
+      system_image: { choice: false, images: [{ kind: 'next', installed }], satisfied_by: installed ? ['next'] : [] },
+      engine_checks: [{ kind: 'next', ready: installed, missing: installed ? [] : ['system-image'] }],
+    };
+    assert.deepEqual(plain(mod.requiredComponents(check)), [row]);
+  }
 });

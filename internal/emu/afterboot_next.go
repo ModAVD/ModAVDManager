@@ -91,7 +91,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 		}
 		m.Log.Infof("实例 %d 没带 root 底座，跳过 linker64 别名、语言设置、原生桌面移除、内核日志调节和应用启动预读", i)
 	} else if inst.NextPlay() {
-		boot, err := m.ensureNextKernelSU(ctx, inst, mode, prog, opts)
+		boot, err := m.ensureNextKernelSU(ctx, inst, mode, prog, opts, settings.NextBalloon != "off")
 		if err != nil {
 			if ctx.Err() != nil {
 				return r, ctxErr(ctx)
@@ -117,7 +117,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 		case settings.Unreadable():
 			m.Log.Warnf("实例 %d 的 %s 读不了，应用 root 设置这次不动", i, instsettings.FileName)
 		case appRootInvalid:
-			m.Log.Warnf("实例 %d 的 %s 里 next_app_root 的值不认识，应用 root 设置这次不动；改成 true / false / auto 后下次开机生效", i, instsettings.FileName)
+			m.Log.Warnf("实例 %d 的 %s 里 next_app_root 键名或值有误，应用 root 设置这次不动；请在 [guest] 下写 true / false / auto", i, instsettings.FileName)
 		case restart && appRoot:
 		default:
 			revoke, err := m.syncAppRoot(ctx, inst, p, appRoot, mayRestart)
@@ -248,11 +248,13 @@ func (m *Manager) quietNextKernelConsole(ctx context.Context, i int) {
 	}
 }
 
-// afterBootNextHostIme checks the host IME on every boot, a take-over included, as
-// on classic. It is optional, so it runs after the required setup and checks: a
-// slow install can never use up a create's time budget before the first-boot
-// record is written. Its result describes the default keyboard only and never
-// decides whether initialization succeeded; a cancellation is still passed on.
+// afterBootNextHostIme runs the steps every completed boot needs, a take-over
+// included, as on classic: the install-sources app op (7c, allowInstallSources)
+// and the host IME check. Both are optional, so they run after the required
+// setup and checks: a slow install can never use up a create's time budget
+// before the first-boot record is written. The IME result describes the default
+// keyboard only and never decides whether initialization succeeded; a
+// cancellation is still passed on.
 func (m *Manager) afterBootNextHostIme(ctx context.Context, i int, prog *progressor, r afterBootResult, needConsoleFallback bool) (afterBootResult, error) {
 	if err := ctxErr(ctx); err != nil {
 		return r, err
@@ -260,6 +262,7 @@ func (m *Manager) afterBootNextHostIme(ctx context.Context, i int, prog *progres
 	if needConsoleFallback {
 		m.quietNextKernelConsole(ctx, i)
 	}
+	m.allowInstallSources(ctx, i)
 	r.HostIME = m.setupNextHostIme(ctx, i, prog)
 	prog.readyStep(readyStepTune)
 	return r, ctxErr(ctx)

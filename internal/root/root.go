@@ -1038,7 +1038,7 @@ func (r *Root) EmulatorSelfBuilt() bool {
 // selfBuiltChunk is the read size of the mark scan (a variable so tests can exercise chunk borders).
 var selfBuiltChunk = 4 << 20
 
-// selfBuiltCache: (path, mtime, size) -> found. A replaced emulator has another mtime, so it is scanned again.
+// selfBuiltCache keeps mark scans separate by marker, executable version and (when known) digest.
 var selfBuiltCache sync.Map
 
 // HasSelfBuiltMark scans exe for SelfBuiltMark in chunks, keeping len(mark)-1 bytes across chunk borders. A missing
@@ -1046,11 +1046,15 @@ var selfBuiltCache sync.Map
 // result is cached), so it opens the file with delete sharing (OpenShared): meanwhile the updater may delete the old
 // emulator directory.
 func HasSelfBuiltMark(exe string) bool {
+	return hasBinaryMark(exe, SelfBuiltMark, "")
+}
+
+func hasBinaryMark(exe, marker, digest string) bool {
 	fi, err := os.Stat(exe)
 	if err != nil || !fi.Mode().IsRegular() {
 		return false
 	}
-	key := fmt.Sprintf("%s|%d|%d", strings.ToLower(filepath.Clean(exe)), fi.ModTime().UnixNano(), fi.Size())
+	key := fmt.Sprintf("%s|%d|%d|%s|%s", strings.ToLower(filepath.Clean(exe)), fi.ModTime().UnixNano(), fi.Size(), marker, digest)
 	if v, ok := selfBuiltCache.Load(key); ok {
 		return v.(bool)
 	}
@@ -1059,7 +1063,7 @@ func HasSelfBuiltMark(exe string) bool {
 		return false
 	}
 	defer f.Close()
-	mark := []byte(SelfBuiltMark)
+	mark := []byte(marker)
 	keep := len(mark) - 1
 	buf := make([]byte, keep+selfBuiltChunk)
 	carry := 0

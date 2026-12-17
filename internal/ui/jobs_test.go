@@ -335,3 +335,14 @@ func TestLifetime(t *testing.T) {
 		t.Fatal("took an Edge hand-off for a closed window")
 	}
 }
+
+func TestCreateProgressClock(t *testing.T) {
+	s := &server{hub: newHub()}
+	j := &job{view: jobView{State: stateRunning, Kind: "create"}}
+	eta := emu.CreateETA{EndMS: 50000, TotalMS: 42000}
+	s.progressFn(j)(emu.Progress{Step: "launch", Done: 250, Total: 1000, CreateETA: eta, Remaining: 31.5})
+	p := j.snapshot().Progress
+	if p == nil || p.CreateETA != eta || p.Remaining != 31.5 || p.Done != 250 {
+		t.Fatalf("job progress: %+v", p)
+	}
+}

@@ -7,6 +7,21 @@ import (
 	"modavd/internal/errs"
 )
 
+// This reports only the existing app-root status; it cannot start an instance
+// or modify any of its settings.
+func (s *server) handleAppRootStatus(w http.ResponseWriter, r *http.Request) {
+	i, ok := pathIndex(w, r)
+	if !ok {
+		return
+	}
+	res, err := s.mgr.AppRoot(r.Context(), i, "status")
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 func (s *server) handleAppRoot(w http.ResponseWriter, r *http.Request) {
 	i, ok := pathIndex(w, r)
 	var body struct {

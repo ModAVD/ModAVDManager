@@ -208,6 +208,52 @@ func TestCanceledStartAfterLauncherStopsTheRegisteredQemu(t *testing.T) {
 	}
 }
 
+// Qemu may register after the scan but just before the launcher exits.
+func TestLauncherExitChecksRegistrationOnceMore(t *testing.T) {
+	b := startedBoot{index: 3, launcher: host.Process{PID: 30, Created: 300}}
+	for _, tc := range []struct {
+		name      string
+		q         host.Process
+		wantStops int
+	}{
+		{"child", host.Process{PID: 31, PPID: 30, Created: 301}, 1},
+		{"another launcher", host.Process{PID: 31, PPID: 20, Created: 301}, 0},
+		{"older boot", host.Process{PID: 31, PPID: 30, Created: 299}, 0},
+		{"no registration", host.Process{}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bootTestHooks(t)
+			exited := false
+			bootLauncherAlive = func(host.Process) bool {
+				exited = true
+				return false
+			}
+			bootKillTree = func(host.Process) error {
+				t.Fatal("tried to end an exited launcher")
+				return nil
+			}
+			scans, stops := 0, 0
+			qemuScan = func([]int) map[int]host.Process {
+				scans++
+				if !exited || tc.q.PID == 0 {
+					return nil
+				}
+				return map[int]host.Process{b.index: tc.q}
+			}
+			m := newBootTestManager(t)
+			err := m.waitLauncherQemu(context.Background(), b, func(_ context.Context, q host.Process) {
+				stops++
+				if q != tc.q {
+					t.Errorf("stopped %v, want %v", q, tc.q)
+				}
+			})
+			if err != nil || scans != 2 || stops != tc.wantStops {
+				t.Fatalf("scans=%d stops=%d err=%v, want 2 scans and %d stops", scans, stops, err, tc.wantStops)
+			}
+		})
+	}
+}
+
 // A launcher whose qemu never registers is ended by the launcher's own identity after the wait.
 func TestLauncherWithoutQemuIsEndedAfterTheWait(t *testing.T) {
 	stops := bootTestHooks(t)

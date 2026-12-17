@@ -149,6 +149,14 @@ func (c *Client) rememberServer(port int) {
 	serverState.Unlock()
 }
 
+// forgetServer drops what rememberServer recorded: a server this process stops on purpose (RestartServer) is not
+// "gone" when the port is empty a moment later.
+func (c *Client) forgetServer(port int) {
+	serverState.Lock()
+	delete(serverState.started, serverKey(c.Root, port))
+	serverState.Unlock()
+}
+
 // reportGoneServer: nothing listens on port, but this process saw a server it started listen there. Says whether
 // that server has exited or is still there without listening, with the end of the log; forgets it.
 func (c *Client) reportGoneServer(k serverKind, port int) {

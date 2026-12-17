@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"modavd/internal/errs"
@@ -12,6 +13,7 @@ import (
 
 const (
 	managerPackage   = "me.weishu.kernelsu"
+	managerVersion   = "pm list packages --show-versioncode --user 0 " + managerPackage
 	managerList      = "pm list packages --user 0 " + managerPackage
 	managerHash      = `p=$(pm path --user 0 ` + managerPackage + `) && p=${p%%$'\n'*} && sha256sum "${p#package:}"`
 	managerUninstall = "pm uninstall " + managerPackage
@@ -37,6 +39,23 @@ func managerPresent(g guestIO) (bool, error) {
 	return false, nil
 }
 
+// A different digest can mean an update installed by the user. Only a
+// successful, exact package/version match can suppress our normal install.
+func newerManagerInstalled(g guestIO) bool {
+	r := g.shell(managerVersion, statusAdbTimeout)
+	if r.Code != 0 {
+		return false
+	}
+	for _, line := range outputLines(r.Out) {
+		v, ok := strings.CutPrefix(strings.TrimSpace(line), "package:"+managerPackage+" versionCode:")
+		if ok {
+			code, err := strconv.ParseUint(v, 10, 64)
+			return err == nil && code > kernelsu.NextManagerVersionCode
+		}
+	}
+	return false
+}
+
 func (m *Manager) installAppRoot(i int, g guestIO) error {
 	present, err := managerPresent(g)
 	if err != nil {
@@ -56,6 +75,10 @@ func (m *Manager) installAppRoot(i int, g guestIO) error {
 			}
 			if fields[0] == f.SHA256 {
 				m.Log.Infof("实例 %d 已安装同一份 KernelSU 管理应用，跳过安装", i)
+				return nil
+			}
+			if newerManagerInstalled(g) {
+				m.Log.Infof("实例 %d 已安装更新的 KernelSU 管理应用，保留当前版本", i)
 				return nil
 			}
 		}

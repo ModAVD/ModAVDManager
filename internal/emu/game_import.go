@@ -253,8 +253,11 @@ func (id suIdentity) withGroup(g int) suIdentity {
 	return id
 }
 
-// args is what follows "su " on the command line.
+// args is what follows "su " on the command line, or empty when no app identity was set.
 func (id suIdentity) args() string {
+	if !id.set() {
+		return ""
+	}
 	if id.ksu {
 		s := fmt.Sprintf("-g %d", id.uid)
 		for _, g := range id.groups {
@@ -269,16 +272,17 @@ func (id suIdentity) args() string {
 	return s
 }
 
-// probeKernelSU asks the device's su for its help: KernelSU prints its name on the first line. A probe that fails or
-// answers anything else means the AOSP form.
+// KernelSU starts its help with its name, sometimes followed by a version.
+// On failure or any other prefix keep the AOSP form.
 func probeKernelSU(ctx context.Context, dst importDevice) bool {
 	dst.identity = suIdentity{}
 	out, err := dst.shell(ctx, "su --help 2>&1 | head -n 1")
-	if err != nil {
-		return false
-	}
 	first, _, _ := strings.Cut(out, "\n")
-	return strings.TrimSpace(first) == "KernelSU"
+	ksu := err == nil && strings.HasPrefix(strings.TrimSpace(first), "KernelSU")
+	if dst.m != nil {
+		dst.m.Log.Debugf("game import su probe: KernelSU=%t failed=%t", ksu, err != nil)
+	}
+	return ksu
 }
 
 // appIdentity is the su identity that runs a command as the app's UID, with AID_EVERYBODY so it can traverse /storage.

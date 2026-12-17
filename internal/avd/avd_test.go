@@ -891,16 +891,65 @@ func TestFreeIndex(t *testing.T) {
 		return nil
 	}
 	def := root.PortPlan{Base: root.DefaultPortBase}
-	i, err := FreeIndex(def, map[int]bool{0: true, 2: true}, busy)
+
+	// After the highest instance: 2 is free with 0, 1 and 3 there, but the new one takes 4.
+	asked = nil
+	i, err := FreeIndex(def, map[int]bool{0: true, 1: true, 3: true}, busy)
 	if err != nil || i != 4 {
-		t.Fatalf("FreeIndex = %d %v", i, err)
+		t.Fatalf("after 3: FreeIndex = %d %v", i, err)
 	}
-	if fmt.Sprint(asked) != "[[20010 20011 20012] [20030 20031 20032] [20040 20041 20042]]" {
-		t.Fatalf("asked %v", asked)
+	if fmt.Sprint(asked) != "[[20040 20041 20042]]" {
+		t.Fatalf("after 3: asked %v", asked)
 	}
+
+	// The next index's ports are busy: skip it and take the one after.
+	asked = nil
+	i, err = FreeIndex(def, map[int]bool{0: true, 2: true}, busy)
+	if err != nil || i != 4 {
+		t.Fatalf("3 busy: FreeIndex = %d %v", i, err)
+	}
+	if fmt.Sprint(asked) != "[[20030 20031 20032] [20040 20041 20042]]" {
+		t.Fatalf("3 busy: asked %v", asked)
+	}
+
+	// Every index after the highest is busy: fall back to the smallest gap.
+	i, err = FreeIndex(def, map[int]bool{0: true, 2: true}, func(ports []int) []int {
+		if ports[0] >= def.Console(3) {
+			return ports
+		}
+		return nil
+	})
+	if err != nil || i != 1 {
+		t.Fatalf("all busy after 2: FreeIndex = %d %v", i, err)
+	}
+
+	// 9 is the highest: the smallest gap before it wins.
+	i, err = FreeIndex(def, map[int]bool{3: true, 9: true}, busy)
+	if err != nil || i != 0 {
+		t.Fatalf("gap before 9: FreeIndex = %d %v", i, err)
+	}
+
+	// A gap before the highest also passes the port check: 1 is busy, so 2.
+	i, err = FreeIndex(def, map[int]bool{0: true, 9: true}, busy)
+	if err != nil || i != 2 {
+		t.Fatalf("gap before 9, 1 busy: FreeIndex = %d %v", i, err)
+	}
+
+	// 5 is reserved: after 4 comes 6.
+	if i, err := FreeIndex(def, map[int]bool{0: true, 1: true, 2: true, 3: true, 4: true}, nil); err != nil || i != 6 {
+		t.Fatalf("skip 5: %d %v", i, err)
+	}
+
+	// No instances: 0.
 	if i, err := FreeIndex(def, nil, nil); err != nil || i != 0 {
 		t.Fatalf("empty: %d %v", i, err)
 	}
+
+	// Only a leftover at the reserved 5: it is no instance, so the new one starts at 0, not 6.
+	if i, err := FreeIndex(def, map[int]bool{5: true}, nil); err != nil || i != 0 {
+		t.Fatalf("only 5: %d %v", i, err)
+	}
+
 	all := map[int]bool{}
 	for k := 0; k <= 9; k++ {
 		all[k] = k != 7
@@ -924,7 +973,7 @@ func TestFreeIndex(t *testing.T) {
 		t.Fatalf("plan 21000: message %v", err)
 	}
 	all[7] = true
-	all[5] = false // 5 is never free
+	all[5] = false // 5 is never valid
 	_, err = FreeIndex(def, all, nil)
 	wantCode(t, err, errs.Busy)
 }

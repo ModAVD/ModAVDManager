@@ -13,6 +13,7 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/avd"
 	"modavd/internal/engine"
+	"modavd/internal/instsettings"
 	"modavd/internal/logx"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
@@ -38,8 +39,8 @@ var (
 
 // TestNextLaunchArgsGolden: the new engine's complete argument lists for
 // typical inputs. A requested window changes nothing (the engine is always
-// -no-window; the manager's window program is B6), and the first version has
-// no -qemu passthrough.
+// -no-window; the manager's window program is B6), and the engine has
+// no -qemu passthrough without the Win32 balloon patch.
 func TestNextLaunchArgsGolden(t *testing.T) {
 	for _, c := range []struct {
 		name    string
@@ -53,7 +54,7 @@ func TestNextLaunchArgsGolden(t *testing.T) {
 		{"default (sound on, 6144)", "mas_3", 20030, 6144, launchOptions{gpuMode: "host", sound: true}, nil, nextGoldenDefault},
 		{"3072 without sound", "mas_0", 20000, 3072, launchOptions{gpuMode: "host"}, nil, nextGoldenLowRAMNoSound},
 		{"window requested", "mas_3", 20030, 6144, launchOptions{gpuMode: "host", sound: true}, nil, nextGoldenDefault},
-		{"qemu extra ignored in the first version", "mas_3", 20030, 6144,
+		{"arbitrary qemu extra ignored", "mas_3", 20030, 6144,
 			launchOptions{gpuMode: "host", sound: true}, []string{"-global", "virtio-blk-pci.ioeventfd=off"}, nextGoldenDefault},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -63,6 +64,60 @@ func TestNextLaunchArgsGolden(t *testing.T) {
 			}
 			if !reflect.DeepEqual(got, c.want) {
 				t.Errorf("changed:\n got %q\nwant %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestNextBalloonLaunchArgs(t *testing.T) {
+	for _, c := range []struct {
+		name                     string
+		patched, play, ksu, want bool
+		value                    string
+	}{
+		{"old QEMU auto", false, true, true, false, "auto"},
+		{"old QEMU on", false, true, true, false, "on"},
+		{"old QEMU off", false, true, true, false, "off"},
+		{"patched auto", true, true, true, true, "auto"},
+		{"patched on", true, true, true, true, "on"},
+		{"patched off", true, true, true, false, "off"},
+		{"KernelSU off", true, true, false, false, "on"},
+		{"not Play", true, false, true, false, "on"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := New(managerTestRoot(t), nil)
+			spec, _ := engine.For(engine.Next)
+			writeNextEngine(t, m.Root, spec)
+			if c.patched {
+				markNextBalloonSupported(t, m)
+			}
+			dir := t.TempDir()
+			writeTestFile(t, instsettings.Path(dir), "[guest]\nnext_balloon = \""+c.value+"\"\n")
+			settings, warnings := instsettings.Load(dir, func(string) string { return "" })
+			if len(warnings) != 0 {
+				t.Fatal(warnings)
+			}
+			o := launchOptions{gpuMode: "host", nextPlay: c.play}
+			if c.ksu {
+				o.nextRamdisk = "rd.img"
+			}
+			o.nextBalloon = m.nextBalloonEnabled(settings, o.nextRamdisk)
+			got, err := nextLaunchArgs("mas_3", 20030, 6144, o, "-global", "unrelated")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = insertLauncherArgs(got, "-timezone", "Asia/Shanghai")
+			tail := []string{"-timezone", "Asia/Shanghai"}
+			if c.want {
+				tail = append(tail, "-qemu", "-device virtio-balloon-pci,free-page-reporting=on")
+			}
+			if len(got) < len(tail) || !slices.Equal(got[len(got)-len(tail):], tail) || !slices.Contains(got, "-QuickbootFileBacked") {
+				t.Fatalf("unexpected launcher arguments: %q", got)
+			}
+			for _, a := range []string{"-qemu", "-device", balloonDevice, "-device " + balloonDevice, "-global", "unrelated"} {
+				if slices.Contains(got[:len(got)-len(tail)], a) {
+					t.Fatalf("unexpected %q before tail: %q", a, got)
+				}
 			}
 		})
 	}

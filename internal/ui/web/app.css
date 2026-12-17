@@ -572,6 +572,9 @@ html.kbd .brand-link:focus-visible { outline: 2px solid var(--accent, currentCol
 
 .prog { position: absolute; z-index: 2; display: none; flex-direction: column; gap: 8px; }
 .screen.busy .prog { display: flex; }
+.card[data-status="creating"] .prog-row .spin,
+.is-list .card[data-status="creating"] .pill,
+.is-list .card[data-status="creating"] .act-power { display: none; }
 .screen.busy:not(.has-shot) .ph { padding-bottom: 46px; }
 .screen.busy:not(.has-shot) .ph-text { display: none; }
 .screen:not(.has-shot) .prog { left: 14%; right: 14%; bottom: 14%; align-items: stretch; }
@@ -705,6 +708,12 @@ html.kbd .pmark:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .adb-addr { color: var(--text-2); white-space: nowrap; font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
 
 .card-actions { display: flex; align-items: center; gap: 4px; padding: 10px 4px 4px; margin-top: auto; }
+
+/* card view: the card's own bottom row, 开机 / 关机 and 显示, two equal buttons (ModAVD/ModAVD#663); the list row keeps
+   its own power and view buttons */
+.card-power-row { display: none; }
+.grid:not(.is-list) .card-power-row { display: flex; gap: 8px; padding: 10px 4px 0; margin-top: auto; }
+.card-power-row .btn { flex: 1 1 0; min-width: 0; }
 
 /* list view: the same card elements as 56px rows in one surface; the screen and thumbnails are left out */
 .grid.is-list {
