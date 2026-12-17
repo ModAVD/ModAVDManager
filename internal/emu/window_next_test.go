@@ -758,7 +758,7 @@ func TestSettleWindowProgramKillsOnlyRecordedPID(t *testing.T) {
 				},
 			}
 			f.install(t)
-			m.settleWindowProgram(i, q, time.Second)
+			m.settleWindowProgram(i, q, time.Second, nil)
 			if tc.kill {
 				if len(killed) != 1 || killed[0].PID != p.PID {
 					t.Fatalf("killed %v, want only pid %d", killed, p.PID)
@@ -937,5 +937,56 @@ func TestWindowShowWithoutWindowProgram(t *testing.T) {
 	_, err := m.SetWindowVisible(context.Background(), i, true)
 	if err == nil || !strings.Contains(err.Error(), "这个安装里没有窗口程序") {
 		t.Fatalf("show without a window program: %v", err)
+	}
+}
+
+func TestStopAlreadyOfflineTracesVerifiedWindowOnly(t *testing.T) {
+	m, _ := opsTestManager(t)
+	i := nextInstance(t, m)
+	savedScan := qemuScan
+	qemuScan = func([]int) map[int]host.Process { return nil }
+	t.Cleanup(func() { qemuScan = savedScan })
+	path := filepath.Join(m.Root.LogsDir(), root.AvdName(i)+"-shutdown-timing.log")
+	q := fakeProcessAt(900, time.Now().Add(-time.Minute))
+	p := windowProgramFor(i, time.Now())
+
+	assertStop := func() {
+		t.Helper()
+		res, err := m.Stop(t.Context(), i, StopOptions{})
+		if err != nil || res.Method != "already_offline" || res.PID != 0 || res.Synced {
+			t.Fatalf("offline stop: %+v %v", res, err)
+		}
+	}
+	assertStop()
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("no-window stop wrote a trace: %v", err)
+	}
+
+	validWindowRecord(t, m, i, p, m.Root.Ports().Console(i), q)
+	f := &windowFakes{
+		find: func(uint32) (host.Process, bool) { return p, true },
+		waited: func(got host.Process, wait time.Duration) bool {
+			if got.PID != p.PID || got.Created != p.Created || wait <= 0 {
+				t.Fatalf("wrong recorded window: %+v (%v)", got, wait)
+			}
+			return true
+		},
+		kill: func(host.Process) error { t.Fatal("already exited window was killed"); return nil },
+	}
+	f.install(t)
+	assertStop()
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trace := string(got)
+	for _, want := range []string{"phase=stop qemu-already-offline", "phase=window start",
+		"phase=window done", "phase=stop return method=already_offline ok=true"} {
+		if !strings.Contains(trace, want) {
+			t.Errorf("trace missing %q: %s", want, trace)
+		}
+	}
+	if strings.Contains(trace, "phase=svc ") || strings.Contains(trace, "phase=sync ") {
+		t.Fatalf("offline trace claimed guest commands: %s", trace)
 	}
 }

@@ -542,7 +542,7 @@ func (m *Manager) Delete(ctx context.Context, i int) (*DeleteResult, error) {
 		}
 	}
 	// qemu is off; a window program it left behind is ended here, by its recorded PID only.
-	m.settleWindowProgram(i, host.Process{}, 2*time.Second)
+	m.settleWindowProgram(i, host.Process{}, 2*time.Second, nil)
 	if len(leftovers) > 0 {
 		m.Log.Warnf("ModAVD 实例 %d 不完整（只剩：%s），可能是上次删除或新建到一半，把这些残留删掉", i,
 			strings.Join(leftovers, "、"))

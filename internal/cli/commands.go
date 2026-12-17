@@ -1043,12 +1043,26 @@ func runCreate(c *cmdCtx) (any, error) {
 	if count > 1 {
 		return createBatch(c, m, req, count)
 	}
-	req.Progress = func(p emu.Progress) { c.log.Infof("%s", createProgressLine(p)) }
+	req.Progress = createProgressLogger(c.log, "")
 	in, err := m.Create(c.ctx, req)
 	if err != nil {
 		return nil, err
 	}
 	return in, nil
+}
+
+// createProgressLogger reports transitions at Info and keeps repeat boot
+// polls available with --verbose. It does not change the progress events.
+func createProgressLogger(log *logx.Logger, prefix string) func(emu.Progress) {
+	var last string
+	return func(p emu.Progress) {
+		if p.Step == "boot" && last == p.Step {
+			log.Debugf("%s%s", prefix, createProgressLine(p))
+		} else {
+			log.Infof("%s%s", prefix, createProgressLine(p))
+		}
+		last = p.Step
+	}
 }
 
 // createProgressLine is one progress line of create: "新建中 35%：…" until the setup is done.
@@ -1201,7 +1215,7 @@ func createBatch(c *cmdCtx, m manager, req emu.CreateRequest, n int) (*CreateBat
 		if req.Title != "" {
 			r.Title = fmt.Sprintf("%s %d", req.Title, k+1)
 		}
-		r.Progress = func(p emu.Progress) { c.log.Infof("[%d/%d] %s", k+1, n, createProgressLine(p)) }
+		r.Progress = createProgressLogger(c.log, fmt.Sprintf("[%d/%d] ", k+1, n))
 		in, err := m.Create(c.ctx, r)
 		if err == nil && in == nil {
 			err = errs.Newf(errs.Internal, "实例 %d 新建没有返回结果", i)

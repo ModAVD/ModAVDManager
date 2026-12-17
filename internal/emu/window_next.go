@@ -383,8 +383,8 @@ func (m *Manager) startWindowProgram(ctx context.Context, in *avd.Instance, q ho
 
 // settleWindowProgram ends the window program recorded for instance i after its engine q is gone:
 // it is given wait to exit by itself, and ended by the recorded PID when it does not. Only that
-// process is touched. Nothing happens when no valid record is there.
-func (m *Manager) settleWindowProgram(i int, q host.Process, wait time.Duration) {
+// process is touched. onVerified runs before waiting on a verified window, if any.
+func (m *Manager) settleWindowProgram(i int, q host.Process, wait time.Duration, onVerified func()) {
 	rec, ok := m.readWindowRecord(i)
 	if !ok {
 		return
@@ -400,6 +400,9 @@ func (m *Manager) settleWindowProgram(i int, q host.Process, wait time.Duration)
 			m.removeWindowRecordIf(i, rec)
 		}
 		return
+	}
+	if onVerified != nil {
+		onVerified()
 	}
 	if wait > 0 && windowProgramWaited(p, wait) {
 		m.removeWindowRecordIf(i, rec)

@@ -12,6 +12,7 @@ import (
 	"modavd/internal/emu"
 	"modavd/internal/errs"
 	"modavd/internal/i18n"
+	"modavd/internal/logx"
 )
 
 func TestDisplayWidth(t *testing.T) {
@@ -525,5 +526,30 @@ func TestErrorOutput(t *testing.T) {
 	}
 	if !strings.HasPrefix(buf.String(), `{"ok":false,"error":{"code":"internal"`) {
 		t.Errorf("fallback: %q", buf.String())
+	}
+}
+
+func TestCreateProgressLoggerKeepsBootTransitionAtInfo(t *testing.T) {
+	for _, level := range []logx.Level{logx.Info, logx.Debug} {
+		var out strings.Builder
+		report := createProgressLogger(logx.New(logx.TextSink(&out, level)), "[1/2] ")
+		for _, p := range []emu.Progress{
+			{Step: "boot", Message: "first wait", Done: 1, Total: 10},
+			{Step: "boot", Message: "repeat wait", Done: 2, Total: 10},
+			{Step: "launch", Message: "next launch", Done: 3, Total: 10},
+			{Step: "boot", Message: "second boot", Done: 4, Total: 10},
+			{Step: "done", Message: "completed", Done: 10, Total: 10},
+		} {
+			report(p)
+		}
+		logs := out.String()
+		for _, message := range []string{"first wait", "next launch", "second boot", "completed"} {
+			if !strings.Contains(logs, message) {
+				t.Errorf("missing %q in %q", message, logs)
+			}
+		}
+		if strings.Contains(logs, "repeat wait") != (level == logx.Debug) {
+			t.Errorf("level %v: %q", level, logs)
+		}
 	}
 }

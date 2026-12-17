@@ -442,11 +442,16 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 	}
 	prog.fn = func(ev Progress) {
 		now := time.Now()
-		if lastStep != ev.Step {
+		changed := lastStep != ev.Step
+		if changed {
 			logElapsed(now)
 			lastStep, stepStart = ev.Step, now
 		}
-		logStep("create instance %d [%s] %s", i, ev.Step, ev.Message)
+		// The boot heartbeat still goes to progress listeners and the
+		// on-disk countdown, but repeat polls do not fill the setup log.
+		if ev.Step != "boot" || changed {
+			logStep("create instance %d [%s] %s", i, ev.Step, ev.Message)
+		}
 		timing.update(&ev, prog.pos, now)
 		m.writeCreateProgress(i, ev)
 		if req.Progress != nil {

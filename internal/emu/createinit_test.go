@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
@@ -626,6 +627,14 @@ func TestCreateSetsUp(t *testing.T) {
 func TestCreateFailsThenResumes(t *testing.T) {
 	m, _ := opsTestManager(t)
 	ctx := context.Background()
+	history := jsonord.NewObject()
+	history.Obj().Set("keep", jsonord.NewInt(1234))
+	if err := m.Root.UpdateMetadata(func(o *jsonord.Obj) error {
+		o.Set("createStageMs", history)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	var h createHooks
 	h.start = func(*Manager, context.Context, int, StartOptions) (*StartResult, error) {
 		return &StartResult{HostIME: true, LogFile: `D:\r\logs\mas_6-x.log`}, nil
@@ -658,6 +667,9 @@ func TestCreateFailsThenResumes(t *testing.T) {
 	info2, err := m.Create(ctx, CreateRequest{Index: &i, Resume: true})
 	if err != nil || info2.Status != StatusOffline || info2.Creation != "" {
 		t.Fatalf("resume: %+v %v", info2, err)
+	}
+	if got := m.Root.MetadataLoose().Obj().Get("createStageMs"); string(got.MarshalPython()) != string(history.MarshalPython()) {
+		t.Fatalf("--resume changed timing history: %s", got.MarshalPython())
 	}
 	if len(h.opts) != 1 || !h.opts[0].NoBridge {
 		t.Fatalf("resume did not keep --no-bridge: %+v", h.opts)
@@ -848,6 +860,9 @@ func TestCreateCanceledReportsFinalShutdown(t *testing.T) {
 			_, err := m.Create(context.Background(), CreateRequest{Index: &i})
 			if errs.CodeOf(err) != errs.Canceled || !errors.Is(err, startErr) || h.stopped != 1 {
 				t.Fatalf("create: %v; shutdown calls %d", err, h.stopped)
+			}
+			if got := m.Root.MetadataLoose().Obj().Get("createStageMs"); got != nil {
+				t.Fatalf("canceled create wrote timing history: %s", got.MarshalPython())
 			}
 			info, ierr := m.Info(context.Background(), i)
 			if ierr != nil || info.Status != StatusCreateFailed || info.Creation != creationFailed {
@@ -1221,6 +1236,10 @@ func TestCreateProgressOnDisk(t *testing.T) {
 				ev.Message = "pid 34348"
 			}
 			opt.Progress(ev)
+			if ev.Step == "boot" {
+				ev.Message = "extra heartbeat sentinel"
+				opt.Progress(ev)
+			}
 		}
 		during, _ = other.Info(ctx, i)
 		return &StartResult{HostIME: true}, nil
@@ -1244,6 +1263,12 @@ func TestCreateProgressOnDisk(t *testing.T) {
 		if !strings.Contains(logs.String(), part) {
 			t.Errorf("missing %q in %s", part, logs.String())
 		}
+	}
+	if strings.Contains(logs.String(), "extra heartbeat sentinel") {
+		t.Fatalf("repeat boot polls reached the info logs: %s", logs.String())
+	}
+	if !slices.ContainsFunc(sent, func(p Progress) bool { return p.Message == "extra heartbeat sentinel" }) {
+		t.Fatal("a boot poll no longer reaches progress consumers")
 	}
 	history := func() string { return string(m.Root.MetadataLoose().Obj().Get("createStageMs").MarshalPython()) }
 	saved := history()
@@ -1314,5 +1339,40 @@ func TestStopAndWaitLateRegistration(t *testing.T) {
 	createRunning = func(*Manager, int) (bool, error) { return false, nil }
 	if err := m.stopAndWait(context.Background(), 6); err != nil {
 		t.Fatalf("launcher gone: %v", err)
+	}
+}
+
+func TestCreateTimingRejectsInvalidHistoricalStage(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want int64
+	}{
+		{`{"classic":{"launch.1":1200001}}`, 1750},
+		{`{"classic":{"launch.1":1200000}}`, 1200000},
+		{`{"classic":{"launch.1":0}}`, 1750},
+		{`{"classic":{"launch.1":-1}}`, 1750},
+		{`{"classic":{"launch.1":"3000"}}`, 1750},
+		{`{"classic":{"launch.2":3000}}`, 1750},
+		{`{"classic":99}`, 1750},
+		{`99`, 1750},
+	} {
+		t.Run(tc.raw, func(t *testing.T) {
+			m, _ := opsTestManager(t)
+			prior, err := jsonord.Parse([]byte(tc.raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := m.Root.UpdateMetadata(func(o *jsonord.Obj) error {
+				o.Set("createStageMs", prior)
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Unix(1, 0)
+			got := m.createTiming(engine.Classic, []createStage{{"launch", 1.75}}, now)
+			if got.eta.TotalMS != tc.want || got.eta.EndMS != now.UnixMilli()+tc.want {
+				t.Fatalf("got %+v, want %d ms", got.eta, tc.want)
+			}
+		})
 	}
 }

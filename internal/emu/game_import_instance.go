@@ -483,7 +483,8 @@ func instanceResourceRoots(pkg string) []string {
 	return []string{"/sdcard/Android/data/" + pkg, "/sdcard/Android/obb/" + pkg}
 }
 
-// planInstanceGame counts an app's APKs and resources on the source. asApp reads them as the app's own UID when\n// that works; false reads as the shell only, with no su at all.
+// planInstanceGame counts an app's APKs and resources on the source. asApp reads them as the app's own UID when
+// that works; false reads as the shell only, with no su at all.
 func planInstanceGame(ctx context.Context, src importDevice, pkg string, asApp bool) (instanceGamePlan, error) {
 	plan := instanceGamePlan{Package: pkg}
 	if !validPackageName(pkg) {

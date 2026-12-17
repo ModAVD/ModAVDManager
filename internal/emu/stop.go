@@ -235,8 +235,19 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 		}
 		res.Method = "already_offline"
 		if in.Engine == engine.Next {
-			// The engine is gone; a window program it left behind is ended here (by its recorded PID only).
-			mm.settleWindowProgram(i, host.Process{}, windowProgramExitWait)
+			// Trace only if a verified leftover window is actually processed.
+			// There was no live QEMU to send ADB or shutdown commands to.
+			var trace *shutdownTrace
+			mm.settleWindowProgram(i, host.Process{}, windowProgramExitWait, func() {
+				trace = &shutdownTrace{started: started, origin: shutdownOrigin(opt, creating)}
+				trace.mark("stop", "qemu-already-offline")
+				trace.mark("window", "start")
+			})
+			if trace != nil {
+				trace.mark("window", "done")
+				trace.finish(res.Method, nil)
+				trace.save(mm.Root.LogsDir(), i)
+			}
 		}
 		res.Warnings = c.Messages()
 		return res, nil
@@ -290,7 +301,7 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 			wait = max(left, time.Second)
 		}
 		trace.mark("window", "start")
-		mm.settleWindowProgram(i, p, wait)
+		mm.settleWindowProgram(i, p, wait, nil)
 		trace.mark("window", "done")
 	}
 	trace.finish(method, err)

@@ -1,2 +1,2 @@
-新引擎实例从浏览器、文件管理器装 APK 不再被「安装未知应用」拦下
-New-engine instances no longer block installing APKs from the browser or file manager as unknown apps
+新引擎会初始化「安装未知应用」的默认权限，保留已有实例的明确拒绝
+Next sets the default for installing unknown apps and keeps existing explicit denials
