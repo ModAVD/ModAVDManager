@@ -15,6 +15,7 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
+	"modavd/internal/keymap"
 	"modavd/internal/root"
 )
 
@@ -920,6 +921,46 @@ func TestWindowProgramEnv(t *testing.T) {
 	}
 	if got := os.Getenv("PATH"); got != origPath {
 		t.Errorf("the manager's PATH changed: %q", got)
+	}
+}
+
+func TestNextWindowProgramKeymapGate(t *testing.T) {
+	m, _ := opsTestManager(t)
+	i := nextInstance(t, m)
+	path := keymap.Path(m.Root, i)
+	t.Setenv("MODAVD_KEYMAP_DOCUMENT", "unrelated-inherited-document")
+	t.Setenv("MODAVD_KEYMAP_MANAGER_PROTOCOL", "9")
+	t.Setenv("MODAVD_KEYMAP_CAPABILITY_REPORT", "unrelated-inherited-report")
+	for _, tc := range []struct {
+		name, action    string
+		enabled, attach bool
+	}{
+		{"ordinary map handshakes", `{"type":"tap","point":[0.25,0.75],"durationMs":60}`, true, true},
+		{"escaping needs proof", `{"type":"guestKey","key":"ESCAPE","mode":"pulse"}`, true, false},
+		{"disabled selected Escape not passed", `{"type":"guestKey","key":"ESCAPE","mode":"pulse"}`, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := `{"schemaVersion":1,"revision":0,"activeProfileId":"fixture","enabled":` + strconv.FormatBool(tc.enabled) +
+				`,"hintOpacity":0.75,"profiles":[{"id":"fixture","name":"Fixture","viewport":{"width":1280,"height":720,"rotation":0,"displayId":0},
+				"bindings":[{"id":"tap","trigger":{"type":"button","device":"keyboard","code":"KeyF"},"action":` + tc.action + `}]}]}`
+			if err := os.WriteFile(path, []byte(doc), 0600); err != nil {
+				t.Fatal(err)
+			}
+			env, err := m.windowProgramEnv(i)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for k, want := range map[string]string{
+				"MODAVD_KEYMAP_DOCUMENT":          path,
+				"MODAVD_KEYMAP_MANAGER_PROTOCOL":  "1",
+				"MODAVD_KEYMAP_CAPABILITY_REPORT": path + ".capabilities.json",
+			} {
+				got, exists := lastEnv(env, k)
+				if exists != tc.attach || (tc.attach && got != want) {
+					t.Errorf("%s = %q, present %t; want %q present %t", k, got, exists, want, tc.attach)
+				}
+			}
+		})
 	}
 }
 

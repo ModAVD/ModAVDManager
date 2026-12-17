@@ -321,7 +321,7 @@ func (m *Manager) windowProgramEnv(i int) ([]string, error) {
 		return env, nil
 	}
 	defer lock.Unlock()
-	attach, err := keymap.CheckLaunch(m.Root, i, m.Root.EmulatorExe())
+	attach, err := keymap.CheckNextLaunch(m.Root, i)
 	if err != nil {
 		m.Log.Warnf("ModAVD 实例 %d 的按键映射没交给窗口程序（%v），窗口照常打开", i, err)
 		attach = false
