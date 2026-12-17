@@ -1053,12 +1053,12 @@ test('the card bottom row: 开机 / 关机 follows the state, 显示 opens the v
   assert.deepEqual(walks({ ...h.inst, status: 'online', running: true, window: false }), ['关机', null, null]);
   c.cshow.dispatch('click');
   assert.deepEqual(opened, [3, 3]);
-  // 关机中: both disabled
-  assert.deepEqual(walks({ ...h.inst, status: 'online', running: true, busy: 'stopping' }), ['关机中…', 'true', 'true']);
+  // 关机中: the power button is disabled; 显示 follows the screen, which still opens the viewer (status online)
+  assert.deepEqual(walks({ ...h.inst, status: 'online', running: true, busy: 'stopping' }), ['关机中…', 'true', null]);
   // 新建中: both disabled
   assert.deepEqual(walks({ ...h.inst, status: 'creating', running: true }), ['新建中…', 'true', 'true']);
-  // bridging (the execution bridge's stop and cold start) reads 开机中…
-  assert.deepEqual(walks({ ...h.inst, status: 'online', running: true, busy: 'bridging' }), ['开机中…', 'true', 'true']);
+  // bridging (the execution bridge's stop and cold start) reads 开机中…; online, so 显示 follows the screen
+  assert.deepEqual(walks({ ...h.inst, status: 'online', running: true, busy: 'bridging' }), ['开机中…', 'true', null]);
   // 新建失败: reads 开机; it retries the setup, as the power button did; 显示 stays disabled
   assert.deepEqual(walks({ ...h.inst, status: 'create_failed', running: false, initialized: false }), ['开机', null, 'true']);
   c.cpower.dispatch('click');
@@ -1071,6 +1071,81 @@ test('the card bottom row: 开机 / 关机 follows the state, 显示 opens the v
   c.screen.dispatch('click');
   assert.deepEqual(opened, [3, 3, 3]);
   assert.ok(h.cards.menuItems({ i: 3, inst: on }).filter(Boolean).some(x => x.label === '关机'));
+});
+
+// The status label is not the busy state's name: a store job on a running (or shut down) instance says what it is
+// (mode[1]), not 运行中 / 已关机.
+test('the card power button names a store job by its own name', async () => {
+  const h = await settingsHarness();
+  const c = h.makeCard({ ...h.inst, status: 'online', running: true });
+  const run = (kind) => {
+    h.state.jobs.set('j20', { id: 'j20', index: 3, kind, state: 'running', created_at: '2026-12-02T10:05:00Z' });
+    h.patchCard(c, { ...h.inst, status: 'online', running: true });
+  };
+  run('playstore-install');
+  assert.equal(c.cpower.textContent, '补全商店中', 'not 运行中');
+  assert.equal(c.cpower.getAttribute('aria-disabled'), 'true');
+  assert.equal(c.cpower.getAttribute('title'), '正在补全 Google Play 商店…');
+  run('playstore-uninstall');
+  assert.equal(c.cpower.textContent, '移除商店中');
+  // between the store's shutdown and boot: offline, still the store's name, not 已关机
+  h.patchCard(c, { ...h.inst, status: 'offline', running: false });
+  assert.equal(c.cpower.textContent, '移除商店中');
+  assert.equal(c.cpower.getAttribute('title'), '正在移除 Google Play 商店…');
+  h.state.jobs.delete('j20');
+});
+
+// 显示 and the screen are one way into the viewer: whichever state, they agree.
+test('显示 is clickable exactly when the screen opens the viewer', async () => {
+  const opened = [];
+  const h = await settingsHarness({ openViewer: i => opened.push(i) });
+  const c = h.makeCard({ ...h.inst, status: 'online', running: true });
+  const agrees = (inst, name) => {
+    h.patchCard(c, inst);
+    const before = opened.length;
+    c.screen.dispatch('click');
+    const screenOpened = opened.length > before;
+    const enabled = c.cshow.getAttribute('aria-disabled') == null;
+    assert.equal(enabled, screenOpened, name);
+    const n = opened.length;
+    c.cshow.dispatch('click');
+    assert.equal(opened.length > n, enabled, name + ': 显示 does what it says');
+    return screenOpened;
+  };
+  assert.equal(agrees({ ...h.inst, status: 'online', running: true }, 'running'), true);
+  h.state.jobs.set('j21', { id: 'j21', index: 3, kind: 'install', state: 'running', created_at: '2026-12-02T10:05:00Z' });
+  assert.equal(agrees({ ...h.inst, status: 'online', running: true }, 'installing'), true);
+  h.state.jobs.clear();
+  assert.equal(agrees({ ...h.inst, status: 'online', running: true, busy: 'stopping' }, 'stopping'), true);
+  assert.equal(agrees({ ...h.inst, status: 'starting', running: true, busy: 'starting' }, 'starting'), false);
+  assert.equal(agrees({ ...h.inst, status: 'offline', running: false }, 'offline'), false);
+  assert.equal(agrees({ ...h.inst, status: 'create_failed', running: false, initialized: false }, 'create failed'), false);
+});
+
+// A disabled button says why it is disabled, like the power button the card view hides.
+test('a disabled card button says why on hover', async () => {
+  const h = await settingsHarness();
+  const c = h.makeCard({ ...h.inst, status: 'offline', running: false });
+  assert.equal(c.cpower.getAttribute('title'), null);
+  assert.equal(c.cshow.getAttribute('title'), '开机后才能看画面');
+  h.patchCard(c, { ...h.inst, status: 'starting', running: true, busy: 'starting' });
+  assert.equal(c.cpower.getAttribute('title'), '正在开机…');
+  assert.equal(c.cshow.getAttribute('title'), '正在开机…');
+  h.patchCard(c, { ...h.inst, status: 'creating', running: true });
+  assert.equal(c.cpower.getAttribute('title'), '正在新建…');
+  assert.equal(c.cshow.getAttribute('title'), '正在新建…');
+  // the engine's own reason, as the hidden power button had it
+  h.patchCard(c, { ...h.inst, status: 'offline', running: false, engine_caps: { known: false } });
+  assert.equal(c.cpower.getAttribute('title'), '引擎不明');
+  assert.equal(c.cpower.getAttribute('aria-disabled'), 'true');
+  // blocked by the root check: the gate's hint, as the hidden power button had it
+  h.state.check = { ready: false };
+  h.patchCard(c, { ...h.inst, status: 'offline', running: false });
+  assert.equal(c.cpower.getAttribute('title'), '这个目录现在还不能开机，先在顶栏「组件」里处理');
+  h.state.check = null;
+  // a first start says what it will do
+  h.patchCard(c, { ...h.inst, status: 'offline', running: false, initialized: false });
+  assert.equal(c.cpower.getAttribute('title'), '首次开机会做初始化，约 1⁠–⁠2 分钟');
 });
 
 // A card in 关机中 is still status 'online' and the backend still answers /screenshot: no frame may come back.

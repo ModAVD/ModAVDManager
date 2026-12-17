@@ -104,6 +104,9 @@ export function viewState(inst) {
   return { key, job, kind, failed };
 }
 
+// The viewer's one condition (ModAVD/ModAVD#663): the screen opens it exactly then, and 显示 follows it.
+const canView = (c) => !!c.inst && !c.failure && c.inst.status === 'online';
+
 const PILL = { online: [t('运行中'), 'ok'], starting: [t('开机中'), 'warn'], stopping: [t('关机中'), 'warn'], offline: [t('已关机'), 'idle'], error: [t('开机失败'), 'err'],
   creating: [t('新建中'), 'warn'], createfail: [t('新建失败'), 'err'] };
 const FAIL = { 'import-game': t('导入游戏失败'), start: t('开机失败'), stop: t('关机失败'), install: t('安装失败'), create: t('新建失败'), 'disk-compact': t('整理磁盘失败'), 'disk-reclaim': t('回收并整理磁盘失败'), clone: t('复制实例失败'),
@@ -164,7 +167,7 @@ function makeCard(i) {
     if (!c.inst) return;
     // 开机失败 and 新建失败: the screen is the way to 问题反馈 at that task (开机 and 重试初始化 are in 更多)
     if (c.failure) return showFailure();
-    if (c.inst.status === 'online') return openViewer(i);
+    if (canView(c)) return openViewer(i);
     const mode = c.primary.dataset.mode;
     if (mode === 'blocked') openBootGate(c.inst);
     else if (mode === 'start' && can(c.inst, 'boot')) startOrRestore(c.inst);
@@ -254,7 +257,8 @@ function makeCard(i) {
   });
   // ModAVD/ModAVD#663: the card view's own bottom row, two equal buttons. The left one follows the state: 开机 (the
   // screen's power icon starts it too), 关机 while running (更多's does the same), 开机中… / 关机中… / 新建中… while
-  // that runs. The right one, 显示, opens the viewer like the monitor on hover, while running and not busy.
+  // that runs. A state those labels do not name (a store job) reads its own name (mode[1]). The right one, 显示, opens
+  // the viewer exactly when the screen does (canView). Each disabled one says why on hover.
   c.cpower = btn('btn btn-power act-card-power', null, () => { if (c.cpower.getAttribute('aria-disabled') !== 'true') runPower(); });
   c.cshow = btn('btn btn-ghost act-card-show', t('显示'), () => { if (c.cshow.getAttribute('aria-disabled') !== 'true') openViewer(i); });
   c.crow = h('div', { class: 'card-power-row' }, c.cpower, c.cshow);
@@ -444,23 +448,28 @@ function updateCard(c, inst) {
   // ModAVD/ModAVD#663: the card view's bottom row. The power button follows the state: 开机 (as the screen's power
   // icon: it starts, or opens 组件 when the root cannot boot), 关机 while running (as 更多's), 开机中… / 关机中… /
   // 新建中… while that runs, disabled; bridging (the execution bridge's stop and cold start) reads 开机中…. A state
-  // the labels do not name (a store job) keeps the status label's text. A state that cannot be read or is odd
+  // the labels do not name (a store job) reads its own name (mode[1]). A state that cannot be read or is odd
   // (新建失败, 引擎不明) reads 开机, and is clickable when the screen's power icon is. 显示 opens the same viewer as the
-  // monitor on hover: only while running, and not busy (no special case for a headless instance, as the monitor has none).
+  // screen, under the same condition (canView); a disabled button's hover text says why.
   const bridging = inst.busy === 'bridging';
   const pMode = mode[0];
   const trans = bridging ? 'starting' : v.key;
-  const busyText = trans === 'starting' ? t('开机中…') : trans === 'stopping' ? t('关机中…') : trans === 'creating' ? t('新建中…') : pt;
+  const busyText = trans === 'starting' ? t('开机中…') : trans === 'stopping' ? t('关机中…') : trans === 'creating' ? t('新建中…') : mode[1];
+  const busyWhy = trans === 'starting' ? t('正在开机…') : trans === 'stopping' ? t('正在关机…') : trans === 'creating' ? t('正在新建…') : store ? store[1] : mode[1];
+  const powerTip = bridging ? t('正在开机…') : pMode === 'busy' ? busyWhy : [why, pMode === 'blocked' && bootGateHint(gate), first && FIRST_START].filter(Boolean).join('\n');
   const powerText = bridging || pMode === 'busy' ? busyText : pMode === 'stop' ? t('关机') : t('开机');
   const powerOn = !bridging && pMode !== 'busy' && (pMode === 'blocked' || c.primary.getAttribute('aria-disabled') !== 'true');
-  const psig = powerText + '\n' + powerOn;
+  const psig = powerText + '\n' + powerOn + '\n' + powerTip;
   if (psig !== c.cpsig) {
     c.cpsig = psig;
     setText(c.cpower, powerText);
     c.cpower.className = 'btn btn-power act-card-power ' + (pMode === 'stop' || pMode === 'busy' ? 'btn-secondary' : 'btn-tonal');
     attr(c.cpower, 'aria-disabled', powerOn ? null : 'true');
+    attr(c.cpower, 'title', powerTip || null);
   }
-  attr(c.cshow, 'aria-disabled', live && !busy && !bridging ? null : 'true');
+  const viewable = canView(c);
+  attr(c.cshow, 'aria-disabled', viewable ? null : 'true');
+  attr(c.cshow, 'title', viewable ? null : trans === 'starting' ? t('正在开机…') : trans === 'creating' ? t('正在新建…') : t('开机后才能看画面'));
   const screenInteractive = live || !!failure || ((mode[0] === 'start' || mode[0] === 'blocked' || mode[0] === 'resume') && !why);
   attr(c.screen, 'tabindex', screenInteractive ? '0' : null);
   attr(c.screen, 'aria-disabled', screenInteractive ? null : 'true');
