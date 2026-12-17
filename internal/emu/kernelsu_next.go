@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -47,8 +48,11 @@ func (m *Manager) nextRamdisk() (string, error) {
 }
 
 const (
-	nextModuleID       = "modavd"
-	nextModuleVersion  = 8
+	nextModuleID = "modavd"
+	// One schema revision for the plain and bridge layouts. A bridge is
+	// distinguished by its pinned partial set and hook hashes, not versionCode.
+	// 10 supersedes both previous v9 layouts (main/plain and B6/bridge).
+	nextModuleVersion  = 10
 	nextModuleDir      = "/data/adb/modules/" + nextModuleID
 	nextUpdateDir      = "/data/adb/modules_update/" + nextModuleID
 	nextInstallTimeout = 2 * time.Minute
@@ -115,6 +119,43 @@ bind_cpuinfo() {
 bind_cpuinfo || echo "<3>modavd: cpuinfo setup failed" > /dev/kmsg
 `
 
+const nextBalloon = `
+# Older engines have no virtio balloon (device ID 5). A missing or
+# incompatible GKI driver must not hold up the rest of the boot.
+load_balloon() {
+  for dev in /sys/bus/virtio/devices/virtio*; do
+    [ -r "$dev/device" ] || continue
+    read -r id < "$dev/device" || continue
+    [ "$id" = "0x0005" ] || continue
+    if [ ! -d /sys/module/virtio_balloon ]; then
+      if ! insmod /system/lib/modules/virtio_balloon.ko; then
+        echo "<4>modavd: virtio_balloon insmod failed" > /dev/kmsg
+      fi
+    fi
+    if [ ! -d "/sys/bus/virtio/drivers/virtio_balloon/${dev##*/}" ]; then
+      echo "<4>modavd: virtio_balloon not bound" > /dev/kmsg
+      return 0
+    fi
+    # sysfs lists the negotiated features starting with bit 0. Bit 5
+    # is VIRTIO_BALLOON_F_REPORTING.
+    read -r features < "$dev/features" || features=
+    case "$features" in
+      ?????1*) ;;
+      *) echo "<4>modavd: balloon reporting not negotiated" > /dev/kmsg; return 0 ;;
+    esac
+    order=/sys/module/page_reporting/parameters/page_reporting_order
+    if [ -w "$order" ] && echo @ORDER@ > "$order"; then
+      echo "<6>modavd: balloon reporting negotiated, order @ORDER@" > /dev/kmsg
+    else
+      echo "<4>modavd: balloon reporting negotiated, order unchanged" > /dev/kmsg
+    fi
+    return 0
+  done
+  return 0
+}
+load_balloon
+`
+
 // Keep the kernel console verbose until Android is up. A failure before adb
 // may have no other trace; unlike a manager call, this hook also runs on a
 // guest-only reboot. Never wait for the framework in post-fs-data.
@@ -124,25 +165,68 @@ const nextBootCompleted = `#!/system/bin/sh
 ` + nextPrintkWrite + ` || echo "<3>modavd: could not quiet the kernel console" > /dev/kmsg
 `
 
-func nextModuleZip(rec linkerAliasRecord, alias []byte, libs []nextLibrary, services nextServicePayload) ([]byte, error) {
+// Generate the metadata and post-fs hook from the same plan for both staging
+// and verification. Without an explicit pair this is the unchanged module.
+// boot-completed.sh is part of the service payload (see withBridge).
+func nextModuleScripts(rec linkerAliasRecord, libs []nextLibrary, bridge *nextBridgePair) (prop, script string) {
+	prop = fmt.Sprintf("id=%s\nname=ModAVD\nversion=%d\nversionCode=%d\nauthor=ModAVD\ndescription=ModAVD boot setup\noriginal=%s\nalias=%s\n", nextModuleID, nextModuleVersion, nextModuleVersion, rec.OrigSHA256, rec.FixSHA256)
+	script = strings.NewReplacer("@ORIG@", rec.OrigSHA256, "@ALIAS@", rec.FixSHA256).Replace(nextPostFS)
+	if len(libs) != 0 {
+		script += nextBindLibrary
+	}
+	for _, lib := range libs {
+		script += lib.bindCommand()
+	}
+	script += strings.ReplaceAll(nextBalloon, "@ORDER@", fmt.Sprint(balloonReportingOrder))
+	if bridge != nil {
+		script += bridge.postFS()
+	}
+	return prop, script
+}
+
+// withBridge puts the bridge trial guard right after the common prologue,
+// before any service section that may exit early.
+func (p nextServicePayload) withBridge() (nextServicePayload, error) {
+	out := p
+	out.files = make([]nextModuleFile, len(p.files))
+	copy(out.files, p.files)
+	out.sums = maps.Clone(p.sums)
+	for i, f := range out.files {
+		if f.name != "boot-completed.sh" {
+			continue
+		}
+		if !strings.HasPrefix(string(f.data), nextBootCompleted) ||
+			out.sums[f.name] != guestpatch.SHA256Hex(f.data) {
+			break
+		}
+		data := []byte(nextBootCompleted + nextBridgeBootCompleted + string(f.data[len(nextBootCompleted):]))
+		out.files[i] = nextModuleFile{f.name, data}
+		out.sums[f.name] = guestpatch.SHA256Hex(data)
+		return out, nil
+	}
+	return nextServicePayload{}, fmt.Errorf("invalid boot-completed service hook")
+}
+
+func nextModuleZip(rec linkerAliasRecord, alias []byte, libs []nextLibrary, services nextServicePayload, bridge *nextBridgePair) ([]byte, error) {
 	if !isSHA256Hex(rec.OrigSHA256) || guestpatch.SHA256Hex(alias) != rec.FixSHA256 {
 		return nil, fmt.Errorf("linker64 别名校验失败")
 	}
-	prop := fmt.Sprintf("id=%s\nname=ModAVD\nversion=%d\nversionCode=%d\nauthor=ModAVD\ndescription=ModAVD boot setup\noriginal=%s\nalias=%s\n", nextModuleID, nextModuleVersion, nextModuleVersion, rec.OrigSHA256, rec.FixSHA256)
-	script := strings.NewReplacer("@ORIG@", rec.OrigSHA256, "@ALIAS@", rec.FixSHA256).Replace(nextPostFS)
+	prop, script := nextModuleScripts(rec, libs, bridge)
 	files := []nextModuleFile{
 		{"module.prop", []byte(prop)}, {linkerAliasCacheName, alias},
 	}
 	files = append(files, services.files...)
-	if len(libs) != 0 {
-		script += nextBindLibrary
-	}
 	for _, lib := range libs {
 		if int64(len(lib.data)) != lib.Source.Size || guestpatch.SHA256Hex(lib.data) != lib.FixSHA256 {
 			return nil, fmt.Errorf("%s: invalid module payload", lib.Source.Name)
 		}
 		files = append(files, nextModuleFile{lib.Source.Name, lib.data})
-		script += lib.bindCommand()
+	}
+	if bridge != nil {
+		if !bridge.valid() {
+			return nil, fmt.Errorf("invalid Next bridge pair")
+		}
+		files = append(files, nextModuleFile{nextShimPath, bridge.shim}, nextModuleFile{nextGatePath, bridge.gate})
 	}
 	files = append(files, nextModuleFile{"post-fs-data.sh", []byte(script)})
 	var buf bytes.Buffer
@@ -187,6 +271,7 @@ const nextModuleProbe = `probe_module() (
   cat module.prop 2>/dev/null
   echo
   sha256sum linker64.alias vulkan.ranchu.so libndk_translation.so ` + nextServiceFiles + ` 2>/dev/null || true
+` + nextBridgeProbe + `
 )
 probe_module ` + nextModuleDir + `
 if [ -d ` + nextModuleDir + ` ]; then
@@ -209,6 +294,7 @@ type nextModuleState struct {
 type nextModuleFiles struct {
 	version, original, alias, actual string
 	libraries, services              map[string]string
+	bridgeFiles                      map[string]string
 }
 
 func readNextModule(g guestIO) (nextModuleState, error) {
@@ -223,6 +309,10 @@ func readNextModule(g guestIO) (nextModuleState, error) {
 		if line == nextPendingMarker {
 			s.pending = &nextModuleFiles{}
 			files = s.pending
+			continue
+		}
+		if line == nextBridgeMarker {
+			files.bridgeFiles = make(map[string]string)
 			continue
 		}
 		k, v, _ := strings.Cut(line, "=")
@@ -253,7 +343,9 @@ func readNextModule(g guestIO) (nextModuleState, error) {
 			if f := strings.Fields(line); len(f) == 2 {
 				// sha256sum may mark a binary input with a leading '*'.
 				name := strings.TrimPrefix(f[1], "*")
-				if name == "linker64.alias" {
+				if files.bridgeFiles != nil {
+					files.bridgeFiles[name] = f[0]
+				} else if name == "linker64.alias" {
 					files.actual = f[0]
 				} else if strings.HasSuffix(name, ".so") {
 					if files.libraries == nil {
@@ -285,7 +377,7 @@ func (s nextModuleFiles) matches(r linkerAliasRecord) bool {
 
 // A queued replacement, even a broken one, takes precedence at the next
 // boot. Never use the live settings to decide that a pending change is OK.
-func (s nextModuleState) nextBootMatches(r linkerAliasRecord, libs []nextLibrary, services nextServicePayload) bool {
+func (s nextModuleState) nextBootMatches(r linkerAliasRecord, libs []nextLibrary, services nextServicePayload, bridge *nextBridgePair, supportsBalloon func() bool) bool {
 	if !s.installed || !s.verifiedLinker(r) {
 		return false
 	}
@@ -293,7 +385,32 @@ func (s nextModuleState) nextBootMatches(r linkerAliasRecord, libs []nextLibrary
 	if s.pending != nil {
 		target = s.pending
 	}
-	return target.matches(r) && target.hasLibraries(libs) && target.hasServices(services)
+	if !target.hasLibraries(libs) || !target.hasServices(services) {
+		return false
+	}
+	if bridge != nil {
+		return target.matchesBridge(r, libs, bridge, services)
+	}
+	if target.bridgeFiles != nil {
+		return false
+	}
+	// Keep the pre-balloon plain-module compatibility for a verified live v8 only.
+	if s.pending == nil && s.version == "8" {
+		return !supportsBalloon()
+	}
+	return target.matches(r)
+}
+
+// nextBootMatches checks the queued module, not whether this particular
+// cold boot is running the desired bridge. An adoption never owns a restart.
+func (s nextModuleState) pendingBridgeSwitch(mode bootSetup, rec linkerAliasRecord, libs []nextLibrary, bridge *nextBridgePair, services nextServicePayload) bool {
+	if mode != setupLaunched || s.pending == nil {
+		return false
+	}
+	if bridge == nil {
+		return s.bridgeFiles != nil
+	}
+	return !s.hasLibraries(libs) || !s.matchesBridge(rec, libs, bridge, services)
 }
 
 // Only an older, intact module can keep serving this boot if staging fails.
@@ -301,7 +418,7 @@ func (s nextModuleState) nextBootMatches(r linkerAliasRecord, libs []nextLibrary
 func (s nextModuleState) canDeferUpgrade(r linkerAliasRecord, libs []nextLibrary) bool {
 	// A stale queued replacement still has to be superseded; do not
 	// report success for a setting the next boot would silently ignore.
-	if !s.installed || s.pending != nil || (len(s.libraries) > 0 && !s.hasLibraries(libs)) {
+	if !s.installed || s.pending != nil || s.bridgeFiles != nil || (len(s.libraries) > 0 && !s.hasLibraries(libs)) {
 		return false
 	}
 	v, err := strconv.Atoi(s.version)
@@ -371,7 +488,7 @@ type nextModuleBoot struct {
 // The released build carries the ELF; tests substitute inert bytes.
 var nextDaemonBytes = guest.ProxyDaemonForABI
 
-func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mode bootSetup, prog *progressor, opts guestpatch.Options) (nextModuleBoot, error) {
+func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mode bootSetup, prog *progressor, opts guestpatch.Options, balloon bool) (nextModuleBoot, error) {
 	var boot nextModuleBoot
 	fx := m.linkerIO(ctx, inst)
 	state, err := readNextModule(fx.guestIO)
@@ -399,32 +516,46 @@ func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mo
 	if err != nil {
 		return boot, err
 	}
+	var bridge *nextBridgePair
+	if inst.NextBridge == nextBridgeID() && nextBridgeSupported(inst) && !opts.NDKTable {
+		bridge, err = m.nextBridgePair()
+		if err != nil || bridge == nil {
+			return boot, errs.New(errs.NotReady, "新引擎执行桥文件缺失或校验失败，请检查整包")
+		}
+		services, err = services.withBridge()
+		if err != nil {
+			return boot, err
+		}
+	}
 	// A staged module is not active. Reuse the single bounded first-boot
 	// cold restart for changed services, never for a running instance we
 	// merely adopted or for unrelated library-only updates.
 	changed := !state.hasServices(services) && (services.id != "" || len(state.services) > 1)
-	finish := func() (nextModuleBoot, error) {
+	finish := func(switching bool) (nextModuleBoot, error) {
 		if mode == setupLaunched {
-			boot.restart = !state.installed || state.version == "" || changed
+			boot.restart = !state.installed || state.version == "" || changed || switching
 			if !boot.restart {
 				boot.services = services.expect
 			}
 		}
 		return boot, nil
 	}
+	// next_balloon = "off" means this boot carries no balloon device, so a
+	// healthy v8 module must not be replaced just to load its driver.
+	wantBalloon := func() bool { return balloon && m.Root.NextBalloonSupported() }
 	plan := nextLibraryPlan(opts)
-	if state.nextBootMatches(rec, plan, services) {
-		return finish()
+	if state.nextBootMatches(rec, plan, services, bridge, wantBalloon) {
+		return finish(state.pendingBridgeSwitch(mode, rec, plan, bridge, services))
 	}
 	libs := m.prepareNextLibraries(inst.Index, plan)
 	// Unsupported originals may leave a subset ready. Retry preparation
 	// next time, but never reinstall an identical subset on every boot.
-	if state.nextBootMatches(rec, libs, services) {
-		return finish()
+	if state.nextBootMatches(rec, libs, services, bridge, wantBalloon) {
+		return finish(state.pendingBridgeSwitch(mode, rec, libs, bridge, services))
 	}
 	prog.needReady()
 	prog.emit("ksu-install", fmt.Sprintf("实例 %d：安装 KernelSU 和 ModAVD 模块", inst.Index), progressTune)
-	module, err := nextModuleZip(rec, alias, libs, services)
+	module, err := nextModuleZip(rec, alias, libs, services, bridge)
 	if err != nil {
 		return boot, err
 	}
@@ -442,13 +573,15 @@ func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mo
 	}
 	started, err := installNextModule(fx.guestIO, daemon, module)
 	if err != nil {
-		if !changed && !started && ctx.Err() == nil && state.canDeferUpgrade(rec, libs) {
+		if !changed && !started && ctx.Err() == nil && bridge == nil && state.canDeferUpgrade(rec, libs) {
 			m.Log.Warnf("实例 %d：ModAVD 模块更新暂存失败，继续使用已核验的旧模块，下次启动重试：%v", inst.Index, err)
 			return boot, nil
 		}
 		return boot, err
 	}
-	return finish()
+	// A staged pair is not live yet. Use the existing bounded cold restart,
+	// never an ad-hoc guest installer or a zygote restart.
+	return finish(bridge != nil || state.bridgeFiles != nil)
 }
 
 func (m *Manager) restoreNextModule(i int, g guestIO, s nextModuleState) error {

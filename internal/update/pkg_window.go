@@ -126,3 +126,41 @@ func (l layout) requireEmulatorEntry(entries map[string]fileSpec, name string) e
 	}
 	return packageError("包里的 sdk/emulator/%s 不存在或不是普通文件", name)
 }
+
+// packageNextOnly is root.NextOnlyPackage's rule applied to a package manifest: the package
+// declares schema 1, the standalone window and a Next engine version, lists the Next launcher,
+// and lists no classic engine file. A package that merely lacks classic files (a broken one)
+// is not next-only; verification refuses it separately.
+func packageNextOnly(m *jsonord.Obj, files map[string]fileSpec) bool {
+	if m == nil {
+		return false
+	}
+	schema, _ := m.Get("schema").Int()
+	if schema != 1 || manifestString(m.Get("window").Obj(), "file") != root.StandaloneWindowExe ||
+		manifestString(m.Get("engine_next").Obj(), "version") == "" {
+		return false
+	}
+	launcher := emulatorPrefix + root.NextEngineDir + "/" + root.NextEngineLauncher
+	found := false
+	for rel := range files {
+		if root.WindowsClassicEmulatorFile(rel) {
+			return false
+		}
+		found = found || strings.EqualFold(rel, launcher)
+	}
+	return found
+}
+
+// pkgNextOnly is packageNextOnly for the package unpacked under pkg\. A legacy package
+// without a manifest is not next-only, and an unreadable one is refused by verification.
+func (l layout) pkgNextOnly() bool {
+	m, ok, err := loadManifest(l.pkgAt(manifestName))
+	if err != nil || !ok {
+		return false
+	}
+	files, err := manifestFiles(m)
+	if err != nil {
+		return false
+	}
+	return packageNextOnly(m, files)
+}

@@ -70,6 +70,7 @@ const (
 	KeyGfxWatchdogPatch  = "guest.gfx_watchdog_patch"
 	KeyNDKTablePatch     = "guest.ndk_table_patch"
 	KeyNextKernelSU      = "guest.next_kernelsu"
+	KeyNextBalloon       = "guest.next_balloon"
 	KeyNextAppRoot       = "guest.next_app_root"
 	KeyLaunchPrefetch    = "guest.launch_prefetch"
 	KeyBakeLibPatches    = "guest.bake_lib_patches"
@@ -151,6 +152,7 @@ type Settings struct {
 	// LaunchPrefetch replays the last-played game's start-up reads into the guest page cache after a boot
 	LaunchPrefetch bool
 	NextKernelSU   string
+	NextBalloon    string
 	NextAppRoot    bool
 	// BakeLibPatches writes the guest library patches into the overlay of an instance with a writable system image
 	BakeLibPatches bool
@@ -333,6 +335,12 @@ var options = []option{
 		zh:    "新引擎 Google Play 镜像开机加载 KernelSU，允许 adb shell 使用 root，默认不给应用。改成 off 可用原版系统，跳过需要 root 的开机步骤。",
 		en:    "Load KernelSU on the next engine's Google Play image. The adb shell gets root access. Apps get none by default. Set off to boot the stock system and skip steps that require root.",
 		field: func(s *Settings) any { return &s.NextKernelSU },
+	},
+	{
+		key: KeyNextBalloon, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",
+		zh:    "Windows 新引擎的 Google Play 实例空闲时把用不着的内存还给电脑。需要 KernelSU 和支持空闲页上报的 QEMU。改成 off 可单独关闭气球设备，下次冷启动生效。",
+		en:    "An idle Google Play instance on the new Windows engine returns unused memory to your PC. Requires KernelSU and a QEMU build with free page reporting. Set this to off to disable only the balloon device at the next cold boot.",
+		field: func(s *Settings) any { return &s.NextBalloon },
 	},
 	{
 		key: KeyNextAppRoot, auto: "false",
@@ -956,9 +964,9 @@ func Template(k engine.Kind) []byte {
 	return []byte(b.String())
 }
 
-// inTemplate: o is a switch of Template(k)'s file (next_kernelsu and next_app_root only where the new engine is).
+// Only the new engine's template lists its KernelSU, balloon and app root switches.
 func inTemplate(o option, k engine.Kind) bool {
-	return (o.key != KeyNextKernelSU && o.key != KeyNextAppRoot) || k == engine.Next
+	return (o.key != KeyNextKernelSU && o.key != KeyNextBalloon && o.key != KeyNextAppRoot) || k == engine.Next
 }
 
 // writeOption writes one switch as the template does: its comment in both languages, what auto is now and how to pin

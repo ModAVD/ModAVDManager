@@ -69,7 +69,7 @@ func TestE25ModuleLifecycle(t *testing.T) {
 	}
 	run := func(mode bootSetup, restart bool, n int) {
 		t.Helper()
-		got, err := m.ensureNextKernelSU(t.Context(), inst, mode, &progressor{}, guestpatch.Options{})
+		got, err := m.ensureNextKernelSU(t.Context(), inst, mode, &progressor{}, guestpatch.Options{}, true)
 		// Finishing module installation is not itself a receipt check. A
 		// normal launch carries the expected services to the final boot step.
 		if !restart && got.services.Cleanup {

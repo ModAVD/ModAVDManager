@@ -91,7 +91,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 		}
 		m.Log.Infof("实例 %d 没带 root 底座，跳过 linker64 别名、语言设置、原生桌面移除、内核日志调节和应用启动预读", i)
 	} else if inst.NextPlay() {
-		boot, err := m.ensureNextKernelSU(ctx, inst, mode, prog, opts)
+		boot, err := m.ensureNextKernelSU(ctx, inst, mode, prog, opts, settings.NextBalloon != "off")
 		if err != nil {
 			if ctx.Err() != nil {
 				return r, ctxErr(ctx)

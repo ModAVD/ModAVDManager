@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"modavd/internal/avd"
 	"modavd/internal/components"
 	"modavd/internal/emu"
 	"modavd/internal/root"
@@ -94,7 +95,7 @@ func TestComponentsStatusImageChoice(t *testing.T) {
 		if len(data["components"].([]any)) != 6 {
 			t.Errorf("components = %v", data["components"])
 		}
-		for _, want := range []string{"系统镜像（二选一，装一种就行）：", "  ✗ " + root.SystemImageName + " 未安装", "  ✗ " + root.NextSystemImageName + " 未安装"} {
+		for _, want := range []string{"系统镜像：", "  ✗ " + root.SystemImageName + " 未安装", "  ✗ " + root.NextSystemImageName + " 未安装"} {
 			if !strings.Contains(human, want) {
 				t.Errorf("human output has no %q: %q", want, human)
 			}
@@ -144,7 +145,7 @@ func TestComponentsStatusUnchangedForAndroid14(t *testing.T) {
 			if !reflect.DeepEqual(data["components"], componentsAsJSON(t, emu.ComponentStatuses(r.Components()))) {
 				t.Errorf("components differ from the classic list: %v", data["components"])
 			}
-			if strings.Contains(human, "二选一") {
+			if strings.Contains(human, "系统镜像：") {
 				t.Errorf("human output: %q", human)
 			}
 		})
@@ -164,9 +165,9 @@ func componentsAsJSON(t *testing.T, comps []emu.ComponentStatus) []any {
 	return out
 }
 
-// TestComponentsFetchDefaultIsClassicWhateverIsInstalled: components fetch without --engine fetches the classic set on
-// every root, Android 17 only included; --engine next stays the opt-in for Android 17.
-func TestComponentsFetchDefaultIsClassicWhateverIsInstalled(t *testing.T) {
+// TestComponentsFetchIsNextOnly: components fetch without --engine requests the Next set on every Windows root;
+// --engine classic is refused whatever image is installed.
+func TestComponentsFetchIsNextOnly(t *testing.T) {
 	for _, c := range []struct {
 		name                string
 		classicImg, nextImg bool
@@ -174,16 +175,19 @@ func TestComponentsFetchDefaultIsClassicWhateverIsInstalled(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			h := newHarness()
 			h.useRoot(imageRoot(t, c.classicImg, c.nextImg, true))
+			calls := 0
 			var got components.Options
 			h.fetch = func(_ context.Context, _ *root.Root, o components.Options) (*components.Result, error) {
+				calls++
 				got = o
 				return &components.Result{}, nil
 			}
-			if res := h.run(t, nil, "--quiet", "components", "fetch", "--accept-license"); res.code != 0 || got.EngineNext {
+			if res := h.run(t, nil, "--quiet", "components", "fetch", "--accept-license"); res.code != 0 || !got.EngineNext {
 				t.Fatalf("default fetch: exit %d, %+v, %q", res.code, got, res.stderr)
 			}
-			if res := h.run(t, nil, "--quiet", "components", "fetch", "--engine", "next", "--accept-license"); res.code != 0 || !got.EngineNext {
-				t.Fatalf("--engine next: exit %d, %+v, %q", res.code, got, res.stderr)
+			res := h.run(t, nil, "--quiet", "components", "fetch", "--engine", "classic", "--accept-license")
+			if res.code != 2 || calls != 1 || !strings.Contains(res.stderr, avd.ClassicCreationRetired) {
+				t.Fatalf("--engine classic: exit %d, %d fetches, %q", res.code, calls, res.stderr)
 			}
 		})
 	}

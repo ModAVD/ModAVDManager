@@ -877,6 +877,9 @@ func (c *collector) instanceFilesOf(avdDir string, ini fs.FileInfo, name string,
 	}
 	if kind == engine.Next {
 		c.L("  只对经典引擎有意义的检查（截图共享内存残留、经典运行时文件）不适用")
+		for _, line := range c.adbKeyLines(dir) {
+			c.L(line)
+		}
 	}
 	if line := clocksourceLine(avdDir, name); line != "" {
 		c.L("  " + line)
@@ -1507,12 +1510,20 @@ func (c *collector) runningAndAdb() error {
 	if len(ls) == 0 {
 		c.L("没有")
 	}
+	if len(ls) > 0 {
+		if self := c.ownerSelfLine(uint32(os.Getpid())); self != "" {
+			c.L(self)
+		}
+	}
 	for _, a := range ls {
 		p := a.path
 		if p == "" {
 			p = "（路径读不到）"
 		}
 		c.L(fmt.Sprintf("端口 %d（%s）  pid %d  %s", a.port, a.addr, a.pid, p))
+		if who, ok := c.ownerText(a.pid); ok {
+			c.L("  " + who)
+		}
 	}
 	return nil
 }

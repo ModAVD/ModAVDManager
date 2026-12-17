@@ -75,6 +75,7 @@ function notify(job) {
     if (e.details?.reason === 'stopped') toast({ tone: 'info', title: t('已取消'), text: e.message });
     else toast({ tone: 'info', title: t('已停止等待'), text: t('{who}的模拟器会继续开机。', { who }) });
   }
+  else if (job.kind === 'bridge-restore' && r.next_bridge_restored) toast({ title: t('{who}已恢复原厂转译入口并开机', { who }) });
   else if (job.kind === 'bridge-restore') toast({ title: t('{who}已恢复执行桥并开机', { who }), text: t('已跳过这次更新。执行桥有新版本时会继续自动更新。') });
   else if (isBoot(job)) {
     const w = Math.max((r.warnings || []).length, (job.warnings || []).length);

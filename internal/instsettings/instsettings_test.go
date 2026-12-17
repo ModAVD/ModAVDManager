@@ -28,7 +28,7 @@ func write(t *testing.T, dir, text string) {
 }
 
 func TestDefaults(t *testing.T) {
-	want := Settings{NextKernelSU: "on", WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
+	want := Settings{NextKernelSU: "on", NextBalloon: "on", WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
 		BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain, GfxWatchdogPatch: true, NDKTablePatch: true, LaunchPrefetch: true,
 		BakeLibPatches: true}
 	if got := Defaults(); !reflect.DeepEqual(got, want) {
@@ -79,7 +79,7 @@ func TestTemplateIsAllAuto(t *testing.T) {
 		lines = append(lines, line)
 	}
 	vals, warns = parse([]byte(strings.Join(lines, "\n")))
-	if len(warns) != 0 || len(vals) != len(options)-2 {
+	if len(warns) != 0 || len(vals) != len(options)-3 {
 		t.Fatalf("uncommented template: %v %q", vals, warns)
 	}
 	s, _ := resolve(vals, noEnv)
@@ -87,7 +87,7 @@ func TestTemplateIsAllAuto(t *testing.T) {
 		t.Errorf("uncommented template pins %q", nd)
 	}
 	for _, o := range options {
-		if o.key == KeyNextKernelSU || o.key == KeyNextAppRoot {
+		if !inTemplate(o, engine.Classic) {
 			continue
 		}
 		if !vals[o.key].auto || vals[o.key].value != o.auto {
@@ -225,7 +225,7 @@ func TestParseValues(t *testing.T) {
 	if len(warns) != 0 {
 		t.Fatalf("warnings: %q", warns)
 	}
-	want := Settings{NextKernelSU: "on", WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
+	want := Settings{NextKernelSU: "on", NextBalloon: "on", WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
 	s2 := s
 	s2.origins = nil
 	if !reflect.DeepEqual(s2, want) {
@@ -435,6 +435,7 @@ func TestSummary(t *testing.T) {
 		"guest.gfx_watchdog_patch = auto（开）",
 		"guest.ndk_table_patch = auto（开）",
 		"guest.next_kernelsu = auto（开）",
+		"guest.next_balloon = auto（开）",
 		"guest.next_app_root = auto（关）",
 		"guest.launch_prefetch = auto（开）",
 		"guest.bake_lib_patches = auto（开）",
@@ -1689,5 +1690,31 @@ func TestNextKernelSUSetting(t *testing.T) {
 	next := string(Template(engine.Next))
 	if strings.Contains(string(Template(engine.Classic)), "next_kernelsu") || !strings.Contains(next, `# next_kernelsu = "auto"   # auto | on | off`) || !strings.Contains(next, "加载 KernelSU") || !strings.Contains(next, "Load KernelSU") {
 		t.Fatal("wrong template")
+	}
+}
+
+func TestNextBalloonSetting(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		value, want string
+		source      Source
+	}{
+		{"auto", "on", Auto},
+		{"on", "on", File},
+		{"off", "off", File},
+		{"bad", "on", Auto},
+	} {
+		write(t, dir, "[guest]\nnext_balloon = \""+tc.value+"\"\n")
+		s, warnings := Load(dir, noEnv)
+		if s.NextBalloon != tc.want || s.Source(KeyNextBalloon) != tc.source || s.NextKernelSU != "on" ||
+			(len(warnings) != 0) != (tc.value == "bad") {
+			t.Errorf("%s: %+v %v", tc.value, s, warnings)
+		}
+	}
+	next := string(Template(engine.Next))
+	if strings.Contains(string(Template(engine.Classic)), "next_balloon") ||
+		!strings.Contains(next, "# next_balloon = \"auto\"   # auto | on | off") ||
+		!strings.Contains(next, "气球设备") || !strings.Contains(next, "balloon device") {
+		t.Fatal("wrong balloon template")
 	}
 }

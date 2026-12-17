@@ -455,6 +455,72 @@ func clientFailed(p host.Process) bool {
 	return !ok || code != 0
 }
 
+// RestartServer ends the root's private adb server and starts it again, so the new one loads this process's own adb
+// keys (a new-engine instance that answers "unauthorized" does so because the running server was started by another
+// program, under another account or elevated, with another adbkey: ModAVD/ModAVD#662). kill-server goes through the
+// adb host protocol, which a server owned by an elevated process accepts from an ordinary client. Waits up to
+// serverStopWait for the port to stop answering: a server that is still there then is an error, since EnsureServer
+// would take the old listener for a running server and nothing would have been restarted. Then EnsureServer.
+// Everything the old server knew is gone with it: the instances registered with it must be registered again
+// (RegisterBooted). Returns whether the new server listens. The port plan check comes first, like EnsureServer's: a
+// root whose server ports are the production ones is refused.
+func (c *Client) RestartServer(ctx context.Context) (bool, error) {
+	if err := c.Root.CheckAdbPorts(); err != nil {
+		return false, err
+	}
+	port := c.Root.AdbServerPort()
+	// Only a server that serverListening accepts as this root's is told to stop; a foreign program on the port is a
+	// PortConflict, as everywhere else.
+	up, err := c.serverListening(privateServer, port)
+	if err != nil {
+		return false, err
+	}
+	if up {
+		c.Log.Warnf("结束私有 adb server（端口 %d）并重新启动", port)
+		c.forgetServer(port)
+		res := c.execAdb(ctx, false, nil, killServerTimeout, killServerTimeout, []string{"kill-server"},
+			[]string{"-P", strconv.Itoa(port), "kill-server"})
+		if res.Code != 0 {
+			c.Log.Warnf("adb kill-server 没成功（退出码 %d）: %s", res.Code, res.Out)
+		}
+		if !c.waitServerGone(ctx, port, serverStopWait) {
+			if err := ctx.Err(); err != nil {
+				return false, canceled(ctx)
+			}
+			return false, errs.Newf(errs.Internal,
+				"端口 %d 上的 adb server 在 kill-server 之后 %.0f 秒仍在监听，没有重启", port, serverStopWait.Seconds())
+		}
+	}
+	return c.EnsureServer(ctx, serverStartTimeout)
+}
+
+const (
+	// killServerTimeout: one adb kill-server (the server answers at once; the client only waits for its goodbye).
+	killServerTimeout = 5 * time.Second
+)
+
+// serverStopWait: how long RestartServer waits for the killed server's port to stop answering (a variable so the
+// tests need not wait it out).
+var serverStopWait = 5 * time.Second
+
+// waitServerGone polls until nothing listens on port any more, at most timeout; false when it still does (or ctx
+// ended, or the listener table cannot be read).
+func (c *Client) waitServerGone(ctx context.Context, port int, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for {
+		up, err := c.listening(port)
+		if err != nil {
+			return false
+		}
+		if !up {
+			return true
+		}
+		if !time.Now().Before(deadline) || !sleepCtx(ctx, listenPoll) {
+			return false
+		}
+	}
+}
+
 // ---- commands ------------------------------------------------------------------------------------------------------
 
 // Result of one adb command. Out is stdout and stderr merged in arrival order (one pipe for both, as AUTO-MAS

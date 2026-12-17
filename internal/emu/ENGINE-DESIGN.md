@@ -9,7 +9,7 @@
 1. 引擎类型是**实例属性**，记在 `mas-avd.json` 的 `instances.<i>.engine`；没有这个键就是经典引擎。
 2. `root.Platform` 收缩成**宿主属性**（adb 名、包后缀、镜像 OS/架构、Windows/macOS 判定）。可执行文件名、qemu 名、镜像目录、目标 API、客体 ABI 这些「其实是引擎的」字段挪到新的 `engine.Spec`。
 3. 经典引擎的启动参数、`config.ini`、`mas_<i>.ini`、`mas-avd.json` 写入保持逐字节不变。做法是**分派器调用原来的函数**，不重写经典分支；再用金样测试锁住。
-4. 新引擎在 Windows 上直接开放，使用 Google Play 正式版镜像和随包的 KernelSU，支持复制、数据盘信息、整理、回收、下载盘、预读和扩盘。执行桥仍不可用。0.51 预览版的 Google APIs 实例不能开机。
+4. 新引擎在 Windows 上直接开放，使用 Google Play 正式版镜像和随包的 KernelSU，支持复制、数据盘信息、整理、回收、下载盘、预读和扩盘。执行桥仅在整包提供匹配的两件库且逐实例启用后生效。0.51 预览版的 Google APIs 实例不能开机。
 5. 两套引擎都在整包里，新引擎放在 `sdk\emulator\engine-next\`（已定；组包时上机核一次能不能从那里起，不行就改兄弟目录）。
 6. 截图**已定**：在新引擎里实现和经典同名、同格式的共享内存（ModAVD/ModAVD#576 的 A8），随包的截图库不改。所以新引擎的 `Screenshot` 也是 `shm`，管理器这边读共享内存的调用点不用按引擎分。A8 做完之前，新类型的截图就是暂时不可用，不另做 adb 的退路。
 
@@ -188,7 +188,7 @@ func opsFor(k engine.Kind) engineOps
 | 发现目录 | 用户 `%LOCALAPPDATA%\Temp\avd\running` | 按根的专用 `LOCALAPPDATA`；`ANDROID_TMP` 指向当前用户拥有的专用目录 |
 | 内存 | 默认 6144；3072/4096/5120/6144/8192 | 默认 6144；3072/4096/6144；低于 4096 时 `-memory N -lowram` |
 | 磁盘工具 | 全部 | 信息、关机整理、手动与自动回收、数据盘及启动预读（§7.10） |
-| 执行桥 / Play 商店 / KernelSU | 支持 | 镜像自带 Play 商店，随包提供 KernelSU，不支持执行桥 |
+| 执行桥 / Play 商店 / KernelSU | 支持 | 镜像自带 Play 商店，随包提供 KernelSU。可选模块执行桥与经典执行桥分开授权 |
 | 客体库补丁 | 按 API 34 x86_64 镜像 | 按 API 37 x86_64 镜像，新补丁在 zygote 之前挂（ModAVD/ModAVD#580） |
 
 ### 2.5 `Platform` 里留什么
@@ -334,7 +334,7 @@ func opsFor(k engine.Kind) engineOps
 | 关机：`sync` → 控制台 `kill` → 等进程退出 | 做 | 先 sync 再退出。控制台回 `KO: Deadline Exceeded` 但进程正常退出也算成功；只有进程退出才算。等不到时沿用经典的超时和强制结束。 |
 | 开机守护（`startBootWatch`） | 只做遮罩恢复 | 带窗口开机起遮罩时用 `__bootwatch <root> <i> <pid> <created> --overlay-only`，只按本次 QEMU 身份恢复残留窗口。不跑客体重启后的补设置、ADB 维护或宿主监视。 |
 | 客体库补丁 | 不做经典的开机后补丁和写盘；Play 模块在 zygote 前挂载 Vulkan HAL 和 ARM 转译层（`guest.ndk_table_patch` 可关）的副本，linker64 仍由 `EnsureLinkerAlias` 兜底。 | `PlayLibraries` 只用于 API 37 Play x86_64。管理器从共享只读镜像按哈希制作副本；每次冷启动脚本核对原库和副本，不覆盖已有挂载。模块升级下次开机生效，不为换库杀应用。 |
-| 执行桥（`setupBridgeGames`、`setupNoSigsegv`、桥的安装/更新） | 不做 | 新引擎第一版不支持执行桥。 |
+| 执行桥（`setupBridgeGames`、`setupNoSigsegv`、桥的安装/更新） | 独立实现 | `ModuleBridge` 仅供新引擎使用。关机后运行 `modavd bridge <i> install` 或 `uninstall`，管理器可恢复原厂入口。名单随冷启动传送，不运行经典安装脚本。 |
 | Play 商店、KernelSU | 镜像自带商店，默认启用 KernelSU | `ensureNextKernelSU` 检查并安装模块。需要冷重启时先返回，重启后继续设置。 |
 | 桌面（`installLauncher`、`ensureListLauncher`、卸载 Pixel 桌面、`showListHome`） | 做 | API 37 镜像的桌面就是 Pixel Launcher，包名和 API 34 相同（上机读到），装列表桌面、设默认、卸 Pixel 的命令照经典；预装应用表只停用镜像里确实有的包。 |
 | 宿主输入法（`setupNextHostIme`） | 做 | 必要设置之后检查，也用于接管已启动实例。 |
@@ -493,7 +493,7 @@ boot ID，不随调优标记过期；对同一次启动重试仍检查，检查�
 | `internal/ui/web/js/forms.js:44-65` | `performanceFields` | 一套内存选项 | 按所选引擎的选项 | B9 |
 | `internal/ui/web/js/forms.js:192-254` | `openCreate` | 没有引擎选项；提交 `memory_mb` 等 | 加引擎选择（后端给出额外引擎时显示），提交 `engine` | B9 |
 | `internal/ui/web/js/cards.js:240-264` | `updateCard` | 标题行只有代理/商店/KSU/无头标记 | 加引擎标记（不加行），带 title/aria-label | B9 |
-| `internal/ui/web/js/cards.js` | `menuItems` | 固定菜单 | 提供复制、关机整理和按应用代理；隐藏商店移植、执行桥、经典 KernelSU 安装、GLES 和按键映射 | B9 |
+| `internal/ui/web/js/cards.js` | `menuItems` | 固定菜单 | 提供复制、关机整理、按应用代理和恢复已启用的执行桥；隐藏商店移植、经典 KernelSU 安装、GLES 和按键映射 | B9 |
 | `internal/ui/web/js/game-import.js:61-70` | 源实例下拉 | 只有 MuMu/雷电 | 加 ModAVD 老实例行 | B12 |
 | `internal/ui/web/js/game-import.js:88-109` | `origin` | 只读 `kind/index` | 带根/编号 | B12 |
 | `internal/i18n/` | 译文目录 | 新中文串没有英文 | 每个新串补英文（AGENTS.md 要求，`TestCatalog` 会查） | B9 |
@@ -530,7 +530,7 @@ boot ID，不随调优标记过期；对同一次启动重试仍检查，检查�
 | `internal/components/fetch.go:361` | 判断是不是根 | 经典启动器 | 两套启动器任一 | B3 |
 | `internal/components/fetch.go:422` | 不是根的报错 | 经典启动器 | 两套 | B3 |
 | `internal/components/platform_darwin.go:91-102` | macOS 组件文件 | 经典 | **不动** | B3 |
-| `internal/emu/bridge_backing.go:72-78` | 标准镜像判断 | `root.SystemImageDir` | 按引擎；新引擎第一版不支持执行桥 | B2 |
+| `internal/emu/bridge_backing.go:72-78` | 标准镜像判断 | `root.SystemImageDir` | 仅用于经典引擎；新引擎的模块不写系统镜像 | B2 |
 | `internal/emu/bridge_backing.go:173` | 角色路径 | 经典 | 按引擎 | B2 |
 | `internal/emu/kernelsu.go:171-175` | 镜像目录 | `image.sysdir.1` | 新引擎走 `kernelsu_next.go` | B2 |
 | `internal/emu/kernelsu.go:974` | Android 14 meta-overlayfs | 经典 | 新引擎不适用 | B2 |

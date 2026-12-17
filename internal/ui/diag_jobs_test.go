@@ -157,10 +157,9 @@ func TestDiagnosticsEndpointsAndGuards(t *testing.T) {
 	h.waitJob(j.ID, stateIs(stateCanceled))
 }
 
-// TestComponentsFetchEngineParam: the engine in the fetch body reaches the
-// backend without any preview variable (the new engine is open where the host
-// can run it); no engine (or classic) is exactly the old call; a host that
-// cannot run next refuses it.
+// TestComponentsFetchEngineParam: fetch downloads the new engine's components
+// only. An omitted engine means next; classic and play_store are refused; a
+// host that cannot run next refuses every fetch.
 func TestComponentsFetchEngineParam(t *testing.T) {
 	d := &fakeDiag{fetchReturn: make(chan struct{})}
 	close(d.fetchReturn)
@@ -170,23 +169,25 @@ func TestComponentsFetchEngineParam(t *testing.T) {
 		expect(t, h.do("POST", "/api/components/fetch", body), http.StatusAccepted, &j)
 		h.waitJob(j.ID, stateIs(stateDone))
 	}
-	run(fetchBody(""))
 	t.Setenv(engine.PreviewEnv, "")
-	expectError(t, h.do("POST", "/api/components/fetch", fetchBody(`,"engine":"bogus"`)), http.StatusBadRequest, errs.InvalidArgument)
 	_, hostOK := engine.For(engine.Next)
 	if hostOK {
+		run(fetchBody(""))
 		run(fetchBody(`,"engine":"next"`))
-		run(fetchBody(`,"engine":"next","play_store":true`))
 	} else {
+		expectError(t, h.do("POST", "/api/components/fetch", fetchBody("")), http.StatusUnprocessableEntity, errs.Unsupported)
 		expectError(t, h.do("POST", "/api/components/fetch", fetchBody(`,"engine":"next"`)), http.StatusUnprocessableEntity, errs.Unsupported)
 	}
-	run(fetchBody(`,"engine":"classic"`))
+	expectError(t, h.do("POST", "/api/components/fetch", fetchBody(`,"play_store":true`)), http.StatusBadRequest, errs.Usage)
+	expectError(t, h.do("POST", "/api/components/fetch", fetchBody(`,"engine":"bogus"`)), http.StatusBadRequest, errs.InvalidArgument)
+	expectError(t, h.do("POST", "/api/components/fetch", fetchBody(`,"engine":"next","play_store":true`)), http.StatusBadRequest, errs.Usage)
+	expectError(t, h.do("POST", "/api/components/fetch", fetchBody(`,"engine":"classic"`)), http.StatusBadRequest, errs.Usage)
 	d.mu.Lock()
 	got := append([]bool(nil), d.engineAsked...)
 	d.mu.Unlock()
-	want := []bool{false, false}
+	var want []bool
 	if hostOK {
-		want = []bool{false, true, true, false}
+		want = []bool{true, true}
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("engineNext asked for: %v, want %v", got, want)

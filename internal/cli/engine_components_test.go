@@ -7,20 +7,23 @@ import (
 	"strings"
 	"testing"
 
+	"modavd/internal/avd"
 	"modavd/internal/components"
 	"modavd/internal/engine"
 	"modavd/internal/root"
 )
 
 // TestComponentsFetchEngineNext: --engine next reaches the fetch without any
-// preview variable (the new engine is open on Windows), and --engine classic is
-// the default either way.
+// preview variable (the new engine is open on Windows); --engine classic is
+// retired, like every entry point that would download the Android 14 image.
 func TestComponentsFetchEngineNext(t *testing.T) {
 	t.Setenv(engine.PreviewEnv, "")
 	h := newHarness()
 	h.useRoot(componentsRoot(t))
+	calls := 0
 	var got components.Options
 	h.fetch = func(_ context.Context, _ *root.Root, o components.Options) (*components.Result, error) {
+		calls++
 		got = o
 		res := &components.Result{}
 		if o.EngineNext {
@@ -39,11 +42,8 @@ func TestComponentsFetchEngineNext(t *testing.T) {
 		t.Fatalf("next summary %q", res.stdout)
 	}
 	res = h.run(t, nil, "--quiet", "components", "fetch", "--engine", "classic", "--accept-license")
-	if res.code != 0 || got.EngineNext {
-		t.Fatalf("--engine classic: exit %d, options %+v", res.code, got)
-	}
-	if !strings.Contains(res.stdout, "完成，可以新建实例了；") || strings.Contains(res.stdout, "新类型") {
-		t.Fatalf("classic summary %q", res.stdout)
+	if res.code != 2 || calls != 1 || !strings.Contains(res.stderr, avd.ClassicCreationRetired) {
+		t.Fatalf("--engine classic: exit %d, %d fetches, %q", res.code, calls, res.stderr)
 	}
 	if opts := entryOf(findCommand("components")).Options; !helpHas(opts, "--engine") {
 		t.Error("--engine is not in components help without the preview variable")

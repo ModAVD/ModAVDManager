@@ -35,11 +35,12 @@ type Screencap struct {
 }
 
 type InstanceConfig struct {
-	MemoryMB        int `json:"memory_mb"` // what the next boot passes as -memory
-	CPU             int `json:"cpu"`
-	FPS             int `json:"fps"`
-	Resolution      int `json:"resolution"`
-	DataPartitionGB int `json:"data_partition_gb"`
+	MemoryMB        int  `json:"memory_mb"` // what the next boot passes as -memory
+	CPU             int  `json:"cpu"`
+	FPS             int  `json:"fps"`
+	FPSInvalid      bool `json:"fps_invalid,omitempty"` // a saved Next value must be repaired before boot
+	Resolution      int  `json:"resolution"`
+	DataPartitionGB int  `json:"data_partition_gb"`
 	// DataDiskMode: "auto" (自动扩盘: the data partition is avd.AutoDataPartitionGB and the host pays only for what is
 	// written; also an instance whose mas-avd.json says nothing) or "manual" (DataPartitionGB as the user set it).
 	DataDiskMode string `json:"data_disk_mode"`
@@ -219,7 +220,17 @@ type EngineCaps struct {
 	// manager's window program: it stays false until that program supports key
 	// mapping (E20), then open it by what the window program reports.
 	Keymap bool `json:"keymap"`
-	// MemoryChoices and DefaultMemoryMB are the engine's memory steps.
+	// Resource ranges are inclusive; choices are optional suggestions.
+	MinCPU          int   `json:"min_cpu,omitempty"`
+	MaxCPU          int   `json:"max_cpu,omitempty"`
+	DefaultCPU      int   `json:"default_cpu,omitempty"`
+	CPUChoices      []int `json:"cpu_choices,omitempty"`
+	FPSChoices      []int `json:"fps_choices,omitempty"`
+	MinFPS          int   `json:"min_fps,omitempty"`
+	MaxFPS          int   `json:"max_fps,omitempty"`
+	DefaultFPS      int   `json:"default_fps,omitempty"`
+	MinMemoryMB     int   `json:"min_memory_mb,omitempty"`
+	MaxMemoryMB     int   `json:"max_memory_mb,omitempty"`
 	MemoryChoices   []int `json:"memory_choices,omitempty"`
 	DefaultMemoryMB int   `json:"default_memory_mb,omitempty"`
 }
@@ -410,6 +421,10 @@ type StartOptions struct {
 	noAutoTrim bool
 	// bridgeMarker: Start wants the execution bridge on this instance, so a launch places its boot marker first.
 	bridgeMarker bool
+	// Next never sets bridgeMarker. Only an explicit bridge command may
+	// try a new pair; it owns the instance bridge lock across cold boots.
+	nextBridgeAction string
+	nextBridgeWanted bool
 	// bridgePrep: the caller (Bridge) knows this launch installs the execution bridge, so it is headless even with
 	// Window (the install's last cold boot gets the window). Start also decides it by itself (bridgePrepLaunch).
 	bridgePrep bool
@@ -452,8 +467,9 @@ func (p Progress) Percent() int {
 
 type StartResult struct {
 	// LanguagePending: this boot's one-time language request failed; a later start can retry it.
-	LanguagePending bool         `json:"language_pending,omitempty"`
-	Instance        InstanceInfo `json:"instance"`
+	LanguagePending    bool         `json:"language_pending,omitempty"`
+	NextBridgeRestored bool         `json:"next_bridge_restored,omitempty"`
+	Instance           InstanceInfo `json:"instance"`
 	// Launched: this call started qemu. false = it was already running; the per-boot setup ran again where safe.
 	Launched     bool    `json:"launched"`
 	BootSeconds  float64 `json:"boot_seconds"`  // from launch to sys.boot_completed (0 when already running)
@@ -481,11 +497,12 @@ type StartResult struct {
 	// launchWindow: the qemu this call launched has the emulator window (false for a headless launch, and when it
 	// launched nothing). A start asked for a window launches headless while the execution bridge is still to be
 	// installed (bridgePrepLaunch); its last boot gets the window.
-	launchWindow   bool
-	bridgeSnapshot *bridgeSnapshot
-	nextRestart    bool
-	qemu           host.Process // the boot this result belongs to, including across a bridge restart
-	launcher       host.Process // the emulator.exe this call started, named until qemu registers
+	launchWindow      bool
+	bridgeSnapshot    *bridgeSnapshot
+	nextRestart       bool
+	nextBridgeChecked bool
+	qemu              host.Process // the boot this result belongs to, including across a bridge restart
+	launcher          host.Process // the emulator.exe this call started, named until qemu registers
 }
 
 type StopOptions struct {
@@ -503,6 +520,9 @@ type StopOptions struct {
 	// expect: stop only this qemu (PID and creation time). When the instance was restarted since, nothing is
 	// shut down and the result's Method is "kept".
 	expect *host.Process
+	// exactExpect also rejects an incomplete observed process identity.
+	// Used for owned headless Next bridge trials and their nested restart.
+	exactExpect bool
 }
 
 type StopResult struct {
@@ -558,19 +578,19 @@ type CheckOptions struct {
 
 type CheckResult struct {
 	RootInfo
-	// Ready: no blocking item failed (ok == false and blocking) for the classic
-	// engine. EngineChecks says it (and the others) per engine: a page that shows
-	// both must judge an instance by its own engine.
+	// Ready: no blocking item failed (ok == false and blocking). The items are
+	// the new engine's (new instances are Android 17 only) plus the Android 14
+	// image while a classic instance exists. EngineChecks says each engine's
+	// own gate: a page that shows instances must judge one by its own engine.
 	Ready      bool              `json:"ready"`
 	Items      []CheckItem       `json:"items"`
 	Components []ComponentStatus `json:"components"`
-	// EngineChecks: each engine's own boot gate (the items above are the classic
-	// engine's). Omitted when no engine beyond classic is offered, so the
-	// classic-only output does not change.
+	// EngineChecks: each engine's own boot gate. Omitted when no engine beyond
+	// classic is offered, so the classic-only output does not change.
 	EngineChecks []EngineCheck `json:"engine_checks,omitempty"`
-	// SystemImage says how the required system image is met when either image may be used (the new engine is
-	// usable) and Android 14 is not installed. Omitted otherwise, so a root that has Android 14 prints what it
-	// always printed: there the image item is met by Android 14.
+	// SystemImage lists the image rows of Components by engine. Choice is false
+	// now (the rows are required directly); the field is also what components
+	// status has always returned for the image choice.
 	SystemImage *SystemImageInfo `json:"system_image,omitempty"`
 }
 

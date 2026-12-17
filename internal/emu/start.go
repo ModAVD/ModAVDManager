@@ -159,6 +159,16 @@ func (m *Manager) Start(ctx context.Context, i int, opt StartOptions) (*StartRes
 // startBootedStep is the boot part of Start; a test replaces it.
 var startBootedStep = (*Manager).startBooted
 
+// startInstanceStep lets a fixture model boot I/O while exercising real nested restart and cleanup.
+var startInstanceStep = (*Manager).start
+
+// startBridgeWanted uses the instance that passed requireBootableEngine. A second
+// metadata read could silently turn a Next boot into a classic bridge decision.
+func startBridgeWanted(inst *avd.Instance, opt StartOptions) bool {
+	return opt.watchQemu == nil && !opt.NoBridge && bridgeGuestSupported(inst.Config) &&
+		bridgeEnabled(inst.Engine, inst.BridgeDisabled)
+}
+
 // startBooted sets up the boot, including launch prefetch, without opening the app.
 func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (result *StartResult, retErr error) {
 	if err := requireLifecycle(); err != nil {
@@ -198,7 +208,7 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	col := &logx.Collector{}
 	mm := m.withLog(col.Sink())
 	// The execution bridge (bridge.go): an instance this start launches gets its boot marker first (bridgeMarker).
-	bridge := opt.watchQemu == nil && !opt.NoBridge && m.bridgeWanted(i, inst.Config)
+	bridge := startBridgeWanted(inst, opt)
 	var ownTask *bridgeBoot // the task this start owns (not one it runs a boot of)
 	if ownsBridgeTask(opt) && (bridge || m.lockHeld(i, bridgeTaskLock)) {
 		// One startup task per instance (bridgeboot.go): a start waits for another one's task (its restarts, its boot
@@ -244,7 +254,7 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	if ownTask != nil {
 		ownTask.prep = opt.launchHeadless
 	}
-	res, err := mm.start(ctx, inst, opt, t0)
+	res, err := startInstanceStep(mm, ctx, inst, opt, t0)
 	if err != nil {
 		if opt.retrySnapshot != nil {
 			return launchedResult(res), bridgeRecoveryError(i, err, "")
@@ -411,6 +421,11 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	// the instance's modavd.toml, once for this start: the launch and the after-boot setup go by it
 	settings := m.bootSettings(inst)
+	var bridgeErr error
+	inst, bridgeErr = m.prepareNextBridge(inst, &opt, &settings)
+	if bridgeErr != nil {
+		return nil, bridgeErr
+	}
 	newStop := func() bool {
 		stop := m.readStoppedQemu(i)
 		// Use the recorded process even before this start has observed QEMU.
@@ -626,6 +641,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			m.warnStaleScreenshotShm(i)
 			plan, err := startPrepareLaunch(m, ctx, inst, settings, launchWindow, opt.kernelSURamdisk)
 			if err != nil {
+				return nil, err
+			}
+			if err := plan.addNextBridgeBootArgs(inst, opt.nextBridgeWanted, &settings); err != nil {
 				return nil, err
 			}
 			if opt.retrySnapshot != nil {
@@ -901,6 +919,14 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			"实例 %d 的 linker64 符号名补丁挂没挂上不确定（可能已经挂上）", i).
 			WithAdvice("再运行一次 start 核对；还是不行就重启实例"), unknownState)
 	}
+	if opt.nextBridgeAction != "" {
+		m.finishNextBridgeStart(ctx, inst, mode, bootID, opt, &settings, res)
+		if res.nextRestart {
+			prog.emit("ksu-restart", fmt.Sprintf("实例 %d：正在关机再开机以应用 KernelSU 更改", i), progressIme)
+			return res, nil
+		}
+	}
+	m.setupNextBridgeLists(ctx, inst, &settings, mode, opt, bootID)
 	res.FirstBoot = ab.FirstBoot
 	res.ZygoteRestarted = ab.ZygoteRestarted || earlyRestarted
 	// what this boot mounted, the early pass and the setup pass together, a name at most once (the pass that did not
@@ -1000,15 +1026,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	if opt.bridgeRecovery {
 		startCtx = ctx
 	}
-	if fresh, err := m.instance(i); err == nil {
-		inst = fresh
-	}
-	booted := true
-	res.Instance = m.instanceInfo(startCtx, inst, &qemu, &booted)
-	if res.Instance.Busy == "starting" {
-		// that start lock is ours, and this start is done
-		res.Instance.Busy = ""
-	}
+	res.Instance = m.instanceInfoAfterStart(startCtx, inst, &qemu)
 	res.TotalSeconds = time.Since(t0).Seconds()
 	res.qemu = qemu
 	if opt.bridgeRecovery {
@@ -1085,6 +1103,7 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 	nextTick, nextReport := started.Add(tick), started.Add(bootReportInterval)
 	// booted: when the emulator was first seen to report Android booted; lastRegister: the last RegisterBooted try
 	var booted, lastRegister time.Time
+	var unauth unauthorizedWatch
 	wokeOnReport := false // the wait was cut short by bootcompleted.ini (see the sleep below)
 	for {
 		if err := ctxErr(ctx); err != nil {
@@ -1118,9 +1137,23 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 			if done {
 				return p, nil
 			}
+			if nextEngine && answered {
+				// adb answered the boot probe: any "unauthorized" streak is over (a restart already made, and
+				// its registration, stay)
+				unauth.since = time.Time{}
+			}
 			if answered && early != nil && early() {
 				early = nil
 				continue // ask getprop again right away
+			}
+			if nextEngine && !answered {
+				again, err := m.recoverUnauthorized(ctx, i, &unauth)
+				if err != nil {
+					return host.Process{}, err
+				}
+				if again {
+					continue // ask getprop again right away
+				}
 			}
 		}
 		if err := ctxErr(ctx); err != nil {
@@ -1237,6 +1270,145 @@ var waitBootProbe = (*Manager).bootProbe
 // registerBooted is adb's RegisterBooted for instance i (a variable for the tests).
 var registerBooted = func(ctx context.Context, m *Manager, i int) bool {
 	return m.ADB.RegisterBooted(ctx, m.Root.Ports().Serial(i))
+}
+
+var (
+	// adbUnauthorizedFor: how long a new-engine boot wait has to see the private adb server answer "unauthorized"
+	// without a break before it restarts that server. A user build's adbd asks the host for its key; a moment of
+	// "unauthorized" while adbd and the server settle is normal.
+	adbUnauthorizedFor = 10 * time.Second
+	// adbUnauthorizedAfterRestart: how long it may stay unauthorized after the restart before the wait gives up with an
+	// explanation, instead of waiting out the whole boot timeout.
+	adbUnauthorizedAfterRestart = 30 * time.Second
+	// adbUnauthorizedEvery: how often the boot wait asks whether the answer is "unauthorized".
+	adbUnauthorizedEvery = 5 * time.Second
+)
+
+// waitBootUnauthorized: `adb get-state` of instance i fails with "unauthorized" (a variable for the tests). bootProbe
+// drops the output of its getprop, and every other failure looks the same there.
+var waitBootUnauthorized = func(ctx context.Context, m *Manager, i int) bool {
+	res := m.ADB.Run(ctx, adb.RunOptions{Serial: m.Root.Ports().Serial(i), Timeout: statusAdbTimeout}, "get-state")
+	return res.Code != 0 && strings.Contains(strings.ToLower(res.Out), "unauthorized")
+}
+
+// restartPrivateAdb restarts the root's private adb server (a variable for the tests).
+var restartPrivateAdb = func(ctx context.Context, m *Manager) (bool, error) { return m.ADB.RestartServer(ctx) }
+
+// otherInstanceOnline: another instance of this root answers "device" on the private adb server (a variable for the
+// tests). One that does is a reason not to restart the server (that would interrupt it), not a sign that the key fits:
+// the classic engine accepts the key without checking it (ModAVD/ModAVD#662).
+var otherInstanceOnline = func(ctx context.Context, m *Manager, i int) bool {
+	res := m.ADB.Run(ctx, adb.RunOptions{Timeout: statusAdbTimeout}, "devices")
+	if res.Code != 0 {
+		return false
+	}
+	mine := m.Root.Ports().Serial(i)
+	for line := range strings.SplitSeq(res.Out, "\n") {
+		if f := strings.Fields(line); len(f) >= 2 && f[0] != mine && f[1] == "device" && strings.HasPrefix(f[0], "emulator-") {
+			return true
+		}
+	}
+	return false
+}
+
+// unauthorizedWatch is what a new-engine boot wait knows about adb answering "unauthorized" (ModAVD/ModAVD#662): a
+// user-build image's adbd trusts the key the emulator put into a new instance at its first boot, and a private adb server that another
+// program started (another account, or elevated) loads another key and stays unauthorized for good.
+type unauthorizedWatch struct {
+	checked      time.Time // the last ask
+	since        time.Time // unauthorized has been the answer without a break since then; zero when it is not
+	restarted    bool      // the private server was restarted already (once per boot wait)
+	lastRegister time.Time // the last RegisterBooted try after the restart
+}
+
+// recoverUnauthorized is called while a new-engine instance's adb does not answer the boot probe. Sees whether the
+// private server says "unauthorized" (asked at most every adbUnauthorizedEvery); after adbUnauthorizedFor of that it
+// restarts the server once, which loads this process's own keys, and registers the instance with it (the emulator
+// registered only with the old one); when it is still unauthorized adbUnauthorizedAfterRestart later, that is the error.
+// again: ask the boot probe right away.
+func (m *Manager) recoverUnauthorized(ctx context.Context, i int, w *unauthorizedWatch) (again bool, err error) {
+	if !w.checked.IsZero() && time.Since(w.checked) < adbUnauthorizedEvery {
+		return false, nil
+	}
+	unauthorized := waitBootUnauthorized(ctx, m, i)
+	w.checked = time.Now()
+	if !unauthorized {
+		w.since = time.Time{}
+		// the restarted server knows nobody: register the instance with it until it answers
+		if w.restarted && time.Since(w.lastRegister) >= bootRegisterEvery {
+			w.lastRegister = time.Now()
+			return registerBooted(ctx, m, i), nil
+		}
+		return false, nil
+	}
+	if w.since.IsZero() {
+		w.since = w.checked
+	}
+	seen := w.checked.Sub(w.since)
+	if w.restarted {
+		if seen >= adbUnauthorizedAfterRestart {
+			return false, m.adbUnauthorizedError(i, seen)
+		}
+		return false, nil
+	}
+	if seen < adbUnauthorizedFor {
+		return false, nil
+	}
+	if otherInstanceOnline(ctx, m, i) {
+		return false, m.adbUnauthorizedOtherInstanceError(i)
+	}
+	w.restarted = true
+	w.since = time.Time{}
+	m.Log.Warnf("实例 %d 的 adb 拒绝了私有 adb server（unauthorized）：这个 adb server 用的密钥和模拟器交给实例的不一样，"+
+		"多半是别的程序以别的账户或管理员身份启动的。重启一次私有 adb server（端口 %d）。%s",
+		i, m.Root.AdbServerPort(), adbKeyEnvNote())
+	up, rerr := restartPrivateAdb(ctx, m)
+	if rerr == nil && !up {
+		rerr = errs.New(errs.Internal, "重启后私有 adb server 没有监听上")
+	}
+	if rerr != nil {
+		return false, errs.Wrap(errs.CodeOf(rerr), rerr,
+			fmt.Sprintf("ModAVD 实例 %d 的私有 adb server（端口 %d）重启失败: %s", i, m.Root.AdbServerPort(), errs.As(rerr).Message))
+	}
+	w.lastRegister = time.Now()
+	return registerBooted(ctx, m, i), nil
+}
+
+// adbKeyEnvNote names the environment variables that decide which adbkey the emulator hands to the guest and which
+// one adb loads (empty when none is set).
+func adbKeyEnvNote() string {
+	var set []string
+	for _, k := range []string{"ANDROID_EMULATOR_HOME", "ANDROID_PREFS_ROOT", "ANDROID_SDK_HOME", "ADB_VENDOR_KEYS"} {
+		if v := os.Getenv(k); v != "" {
+			set = append(set, k+"="+v)
+		}
+	}
+	if len(set) == 0 {
+		return ""
+	}
+	return "这台电脑上设了：" + strings.Join(set, "；")
+}
+
+// adbUnauthorizedError is the boot wait's error when the private adb server still refuses the instance after it
+// was restarted: Android is up, only the keys do not fit.
+func (m *Manager) adbUnauthorizedError(i int, seen time.Duration) error {
+	msg := fmt.Sprintf("ModAVD 实例 %d 的安卓已经开好了，但重启私有 adb（端口 %d）一次之后，实例仍然连续 %.0f 秒拒绝它（unauthorized）。"+
+		"多半是环境变量 ANDROID_EMULATOR_HOME / ANDROID_PREFS_ROOT / ANDROID_SDK_HOME 让模拟器用了另一份 adbkey，"+
+		"和 adb 用的 %%USERPROFILE%%\\.android\\adbkey 不是同一份，或者别的程序又以别的账户重启了 adb server",
+		i, m.Root.AdbServerPort(), seen.Seconds())
+	if note := adbKeyEnvNote(); note != "" {
+		msg += "；" + note
+	}
+	return errs.New(errs.Timeout, msg+"。日志见 "+m.Root.LogsDir())
+}
+
+// adbUnauthorizedOtherInstanceError is the boot wait's error when adb refuses instance i while another instance of
+// the same private server is online: a restart would interrupt that one, so the restart is skipped and the user is
+// asked to retry once the others are idle and shut down.
+func (m *Manager) adbUnauthorizedOtherInstanceError(i int) error {
+	msg := fmt.Sprintf("ModAVD 实例 %d 的 adb 拒绝了私有 adb server（unauthorized）。同一个 adb server 下还有别的实例在线，"+
+		"为避免中断它们，这次没有尝试重启 adb server；请等它们空闲并正常关机后再重试开机", i)
+	return errs.New(errs.Timeout, msg+"。日志见 "+m.Root.LogsDir())
 }
 
 // adbUnusableAfterBoot is the boot wait's error when Android has booted but adb never answered: says so, with the

@@ -225,10 +225,7 @@ func listNotes(in emu.InstanceInfo) []string {
 	if in.SoftwareRenderer {
 		notes = append(notes, "软件渲染")
 	}
-	// the record only (InstanceInfo.PlayStore), as the manager's card shows it; a partial install is not marked
-	if in.PlayStore {
-		notes = append(notes, "已装 Google Play 商店")
-	}
+
 	if in.KernelSU {
 		notes = append(notes, "已配置 KernelSU")
 	}
@@ -808,12 +805,12 @@ func formatCheck(w io.Writer, r *emu.CheckResult) {
 	formatSystemImage(w, r.SystemImage)
 }
 
-// formatSystemImage prints the two system images where either may be used and Android 14 is not installed.
+// formatSystemImage lists the two system images and which of them are installed.
 func formatSystemImage(w io.Writer, info *emu.SystemImageInfo) {
 	if info == nil || !info.Choice {
 		return
 	}
-	fmt.Fprintln(w, "系统镜像（二选一，装一种就行）：")
+	fmt.Fprintln(w, "系统镜像：")
 	for _, img := range info.Images {
 		installed := img.Installed
 		line := "  " + checkMark(&installed) + " " + img.Name

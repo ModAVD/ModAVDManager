@@ -224,6 +224,8 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 	}{
 		{"mkdir", "1", fix, "mkdir -m 700 ", true},
 		{"push", "1", fix, "/modavd.zip", true},
+		{"balloon", "8", fix, "/modavd.zip", true},
+		{"balloon off", "8", fix, "", false},
 		{"cancel", "1", fix, "/modavd.zip", false},
 		{"no module", "", "", "/modavd.zip", false},
 		{"invalid version", "bad", fix, "/modavd.zip", false},
@@ -245,6 +247,9 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			f := &nextBootFake{}
+			if tc.name == "balloon" || tc.name == "balloon off" {
+				markNextBalloonSupported(t, m)
+			}
 			if tc.fail != "" {
 				f.fail = []string{tc.fail}
 			}
@@ -253,7 +258,9 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 				switch {
 				case strings.HasSuffix(cmd, nextProbe):
 					fmt.Fprintln(out, "installed\nprintk=7")
-					if tc.version != "" {
+					if tc.name == "balloon" || tc.name == "balloon off" {
+						fakeModuleProbe(out, orig, fix, tc.version)
+					} else if tc.version != "" {
 						fmt.Fprintf(out, "versionCode=%s\noriginal=%s\nalias=%s\n%s  linker64.alias\n", tc.version, orig, fix, tc.actual)
 					}
 					return 0
@@ -269,7 +276,20 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 				}
 				return f.exec(ctx, args, out, stderr)
 			}
-			got, err := m.afterBoot(ctx, in, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{})
+			settings := instsettings.Defaults()
+			if tc.name == "balloon off" {
+				settings.NextBalloon = "off"
+			}
+			got, err := m.afterBoot(ctx, in, settings, setupLaunched, "", time.Time{}, "", "", &progressor{})
+			if tc.name == "balloon off" {
+				// A supported QEMU alone must not replace a healthy v8 module when
+				// this boot carries no balloon device: nothing is sent, so nothing
+				// is left to fail the boot.
+				if err != nil || got.nextRestart || warnings != 0 || f.count("/modavd.zip") != 0 || f.count("ksud module install") != 0 {
+					t.Fatalf("balloon off still upgraded the module: %+v, %v, warnings=%d, %q", got, err, warnings, f.cmds)
+				}
+				return
+			}
 			if tc.fail != "" && f.count(tc.fail) != 1 {
 				t.Fatalf("did not exercise %q: %v, %q", tc.fail, err, f.cmds)
 			}
@@ -2145,5 +2165,45 @@ func TestParseGuestRegionalUnsetValues(t *testing.T) {
 				t.Fatalf("got %+v (%q), want %+v", got, msg, tc.want)
 			}
 		})
+	}
+}
+
+// TestLaunchPlanNextSavedFPS: what the emulator is given for hw.lcd.vsync (config.ini, written before the start): an
+// unusable saved rate is 60, a historical 173 stays 173, and the boot does not refuse either.
+func TestLaunchPlanNextSavedFPS(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	m.hostLanguage = func() (string, error) { return "en-US", nil }
+	m.hostTimeZone = func() (string, error) { return "Asia/Shanghai", nil }
+	inst := nextBootInstance(t, m, CreateRequest{})
+	i := inst.Index
+	path := avd.ConfigPath(r, i)
+	for _, tt := range []struct{ raw, want string }{{"1001", "60"}, {"-1", "60"}, {"173", "173"}} {
+		cfg, err := avd.ReadIni(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Set("hw.lcd.vsync", tt.raw)
+		if err := avd.WriteIni(path, cfg); err != nil {
+			t.Fatal(err)
+		}
+		in, err := m.instance(i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings := instsettings.Defaults()
+		settings.NextKernelSU = "off"
+		if _, err := m.launchPlanFor(context.Background(), in, settings, 3072, false); errs.CodeOf(err) == errs.Busy {
+			t.Skipf("ports of instance %d in use on this machine: %v", i, err)
+		} else if err != nil {
+			t.Fatalf("saved %q: %v", tt.raw, err)
+		}
+		after, err := avd.ReadIni(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := after.Value("hw.lcd.vsync"); got != tt.want {
+			t.Fatalf("saved %q: the emulator gets %q, want %q", tt.raw, got, tt.want)
+		}
 	}
 }

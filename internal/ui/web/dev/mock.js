@@ -566,7 +566,7 @@ function runDiag(j, kind = j.kind, store = false) {
   // play_store: Google's Play image too, of which only the five files stay
   if (store) stages.push(['downloading', 'Google Play 商店（取自 Android 14 Google Play x86_64 镜像 r14）', 420, 1441, 25], ['downloading', 'Google Play 商店（取自 Android 14 Google Play x86_64 镜像 r14）', 1180, 1441, 27],
     ['extracting', 'Google Play 商店（取自 Android 14 Google Play x86_64 镜像 r14）', 2958, 2958, 0]);
-  if (kind === 'components') ['ModAVD：补全 Google 组件（adb、Android 14 系统镜像）', '已在管理器里同意许可协议。'].forEach((m) => log('info', m, j.id));
+  if (kind === 'components') ['ModAVD：补全 Google 组件（adb、Android 37.0 Google Play 系统镜像）', '已在管理器里同意许可协议。'].forEach((m) => log('info', m, j.id));
   let n = 0;
   const timer = setInterval(() => {
     if (j.state !== 'running') { clearInterval(timer); return; }

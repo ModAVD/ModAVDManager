@@ -105,6 +105,10 @@ export function viewState(inst) {
   return { key, job, kind, failed };
 }
 
+// The viewer's one condition (ModAVD/ModAVD#663): the screen opens it exactly then. 显示 follows it and adds one more
+// (not in between: see updateCard).
+const canView = (c) => !!c.inst && !c.failure && c.inst.status === 'online';
+
 const PILL = { online: [t('运行中'), 'ok'], starting: [t('开机中'), 'warn'], stopping: [t('关机中'), 'warn'], offline: [t('已关机'), 'idle'], error: [t('开机失败'), 'err'],
   creating: [t('新建中'), 'warn'], createfail: [t('新建失败'), 'err'] };
 const FAIL = { 'import-game': t('导入游戏失败'), start: t('开机失败'), stop: t('关机失败'), install: t('安装失败'), create: t('新建失败'), 'disk-compact': t('整理磁盘失败'), 'disk-reclaim': t('回收并整理磁盘失败'), clone: t('复制实例失败'),
@@ -165,7 +169,7 @@ function makeCard(i) {
     if (!c.inst) return;
     // 开机失败 and 新建失败: the screen is the way to 问题反馈 at that task (开机 and 重试初始化 are in 更多)
     if (c.failure) return showFailure();
-    if (c.inst.status === 'online') return openViewer(i);
+    if (canView(c)) return openViewer(i);
     const mode = c.primary.dataset.mode;
     if (mode === 'blocked') openBootGate(c.inst);
     else if (mode === 'start' && can(c.inst, 'boot')) startOrRestore(c.inst);
@@ -208,14 +212,11 @@ function makeCard(i) {
   //    tone-warn / tone-err when the guest says part of it does not work.
   // 按应用走代理 is on: the mark opens its dialog (title and aria-label are set in updateCard)
   c.pmark = btn('pmark', icon('cat'), () => openProxy(i), { hidden: true });
-  // the Google Play Store is in (InstanceInfo.play_store): a mark only; adding and removing it are in 更多操作
-  const store = t('已装 Google Play 商店');
-  c.smark = h('span', { class: 'smark', role: 'img', title: store, 'aria-label': store, hidden: true, text: 'G' });
   // KernelSU is configured: the letter K, the name is in the title and aria-label
   const kernelSU = t('已配置 KernelSU');
   c.kmark = h('span', { class: 'kmark', role: 'img', title: kernelSU, 'aria-label': kernelSU, hidden: true, text: 'K' });
   // running without a window (started by the CLI or AUTO-MAS): a mark after the others; it comes and goes with the
-  // run state, so being last it never moves the G or KernelSU marks (ModAVD/ModAVD#377)
+  // run state, so being last it never moves the KernelSU mark (ModAVD/ModAVD#377)
   const headlessTip = t('无头：命令行开的，没有窗口，可以在这里关机');
   c.hmark = h('span', { class: 'hmark', role: 'img', title: headlessTip, 'aria-label': headlessTip, hidden: true }, icon('monitorOff'));
   // The engine, when more than the classic one is offered: the Android version (17 = the new engine, 14 = classic; text
@@ -238,28 +239,38 @@ function makeCard(i) {
   c.adb = h('span', { class: 'adb-addr' });
   c.copy = ibtn('copy', t('复制 adb 地址'), copyAdb);
   c.adbList = h('div', { class: 'adb' }, c.adb, c.copy);
-  c.primary = btn('btn btn-power', null, () => {
+  // the one action behind both power buttons: the list row's and the card view's bottom row (ModAVD/ModAVD#663)
+  const runPower = () => {
     const m = c.primary.dataset.mode;
     // the root cannot boot: 组件 at what keeps it from booting, instead of starting a job that fails
     if (m === 'blocked') openBootGate(c.inst);
     else if (m === 'start' && can(c.inst, 'boot')) startOrRestore(c.inst);
     else if (m === 'stop') A.stop(i);
     else if (m === 'resume' && can(c.inst, 'resume')) A.resumeCreate(i);
-  });
+  };
+  c.primary = btn('btn btn-power', null, runPower);
   c.view = btn('btn btn-ghost act-view', [icon('screen'), t('画面')], view);
   c.more = btn('icon-btn act-more', icon('more'), menu, {
     'aria-haspopup': 'menu', 'aria-expanded': 'false',
     onkeydown: (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); menu(); } },
   });
+  // ModAVD/ModAVD#663: the card view's own bottom row, two equal buttons. The left one follows the state: 开机 (the
+  // screen's power icon starts it too), 关机 while running (更多's does the same), 开机中… / 关机中… / 新建中… while
+  // that runs. A state those labels do not name (a store job) reads its own name (mode[1]). The right one, 显示, opens
+  // the viewer exactly when the screen does (canView). Each disabled one says why on hover.
+  c.cpower = btn('btn btn-power act-card-power', null, () => { if (c.cpower.getAttribute('aria-disabled') !== 'true') runPower(); });
+  c.cshow = btn('btn btn-ghost act-card-show', t('显示'), () => { if (c.cshow.getAttribute('aria-disabled') !== 'true') openViewer(i); });
+  c.crow = h('div', { class: 'card-power-row' }, c.cpower, c.cshow);
   // list view only: the boot progress as a hairline along the row's bottom edge
   c.lfill = h('i');
   c.lbar = h('div', { class: 'bar card-lbar', 'aria-hidden': 'true' }, c.lfill);
   c.el = h('article', { class: 'card', 'aria-labelledby': `card-t-${i}` }, c.screen,
     h('div', { class: 'card-body' },
-      h('div', { class: 'card-head' }, h('div', { class: 'card-titles' }, h('div', { class: 'card-tline' }, c.title, c.pmark, c.smark, c.kmark, c.hmark, c.adbTag), c.sub, c.lmsg), c.pill),
+      h('div', { class: 'card-head' }, h('div', { class: 'card-titles' }, h('div', { class: 'card-tline' }, c.title, c.pmark, c.kmark, c.hmark, c.adbTag), c.sub, c.lmsg), c.pill),
       h('div', { class: 'card-meta' }, h('div', { class: 'card-cfg' }, c.cfg, c.cfgFull), c.more),
       c.adbList),
     h('div', { class: 'card-actions' }, c.primary, c.view, h('span', { class: 'spacer' })),
+    c.crow,
     c.lbar);
   c.el.card = c;
   c.gone = () => { io.unobserve(c.el); dropShot(c); };
@@ -369,7 +380,6 @@ function updateCard(c, inst) {
     c.pmark.title = t('按应用走代理：{text}', { text: pm.text });
     attr(c.pmark, 'aria-label', c.pmark.title);
   }
-  c.smark.hidden = !inst.play_store;
   c.kmark.hidden = !inst.kernelsu;
 
   c.phTile.replaceChildren((v.key === 'offline' || v.key === 'error') ? icon('power') : c.phNum);
@@ -415,7 +425,7 @@ function updateCard(c, inst) {
   // engine this version cannot boot.
   const mode = store ? ['busy', store[0]] : v.key === 'starting' || v.key === 'creating' ? ['busy', pt] : v.key === 'createfail' ? ['resume', t('重试初始化')]
     : v.key === 'stopping' ? ['busy', t('关机中')] : inst.running ? ['stop', t('关机')]
-    : blocked && can(inst, 'boot') ? ['blocked', t('开机')] : ['start', inst.bridge_recovery && !inst.bridge_retry ? t('恢复执行桥') : t('开机')];
+    : blocked && can(inst, 'boot') ? ['blocked', t('开机')] : ['start', inst.bridge_recovery && !inst.bridge_retry ? (inst.engine === 'next' ? t('恢复并开机') : t('恢复执行桥')) : t('开机')];
   // The engine cannot do what the button would: it stays visible, disabled, with the reason on hover, and
   // clicking it (or the screen) sends nothing.
   const action = mode[0] === 'start' || mode[0] === 'blocked' ? 'boot' : mode[0] === 'resume' ? 'resume' : '';
@@ -433,6 +443,34 @@ function updateCard(c, inst) {
     attr(b, 'aria-busy', mode[0] === 'busy');
     attr(b, 'aria-disabled', mode[0] === 'busy' || mode[0] === 'blocked' || !!why);
   }
+  // ModAVD/ModAVD#663: the card view's bottom row. The power button follows the state: 开机 (as the screen's power
+  // icon: it starts, or opens 组件 when the root cannot boot), 关机 while running (as 更多's), 开机中… / 关机中… /
+  // 新建中… while that runs, disabled; bridging (the execution bridge's stop and cold start) reads 开机中…. A state
+  // the labels do not name (a store job) reads its own name (mode[1]). A state that cannot be read or is odd
+  // (新建失败, 引擎不明) reads 开机, and is clickable when the screen's power icon is. 显示 opens the same viewer as the
+  // screen (canView), but not in between: while starting, stopping, creating or bridging it is disabled even though the
+  // instance is still online and the screen still opens the viewer. A disabled button's hover text says why.
+  const bridging = inst.busy === 'bridging';
+  const pMode = mode[0];
+  const trans = bridging ? 'starting' : v.key;
+  const busyText = trans === 'starting' ? t('开机中…') : trans === 'stopping' ? t('关机中…') : trans === 'creating' ? t('新建中…') : mode[1];
+  const busyWhy = trans === 'starting' ? t('正在开机…') : trans === 'stopping' ? t('正在关机…') : trans === 'creating' ? t('正在新建…') : store ? store[1] : mode[1];
+  const powerTip = bridging ? t('正在开机…') : pMode === 'busy' ? busyWhy : [why, pMode === 'blocked' && bootGateHint(gate), first && FIRST_START].filter(Boolean).join('\n');
+  const powerText = bridging || pMode === 'busy' ? busyText : pMode === 'stop' ? t('关机') : t('开机');
+  const powerOn = !bridging && pMode !== 'busy' && (pMode === 'blocked' || c.primary.getAttribute('aria-disabled') !== 'true');
+  const psig = powerText + '\n' + powerOn + '\n' + powerTip;
+  if (psig !== c.cpsig) {
+    c.cpsig = psig;
+    setText(c.cpower, powerText);
+    c.cpower.className = 'btn btn-power act-card-power ' + (pMode === 'stop' || pMode === 'busy' ? 'btn-secondary' : 'btn-tonal');
+    attr(c.cpower, 'aria-disabled', powerOn ? null : 'true');
+    attr(c.cpower, 'title', powerTip || null);
+  }
+  // 显示: the viewer's condition (canView), and not in between. The screen keeps canView alone (ModAVD/ModAVD#663).
+  const inBetween = trans === 'starting' || trans === 'stopping' || trans === 'creating';
+  const viewable = canView(c) && !inBetween;
+  attr(c.cshow, 'aria-disabled', viewable ? null : 'true');
+  attr(c.cshow, 'title', viewable ? null : trans === 'starting' ? t('正在开机…') : trans === 'stopping' ? t('正在关机…') : trans === 'creating' ? t('正在新建…') : t('开机后才能看画面'));
   const screenInteractive = live || !!failure || ((mode[0] === 'start' || mode[0] === 'blocked' || mode[0] === 'resume') && !why);
   attr(c.screen, 'tabindex', screenInteractive ? '0' : null);
   attr(c.screen, 'aria-disabled', screenInteractive ? null : 'true');
@@ -463,11 +501,12 @@ function failureOf(inst, v) {
 }
 function startOrRestore(inst, explicit = false) {
   const i = inst.index;
-  if (!inst.bridge_recovery || inst.bridge_retry && !explicit) return A.start(i);
+  const next = inst.engine === 'next';
+  if (!inst.bridge_recovery && !(next && explicit) || inst.bridge_retry && !explicit) return A.start(i);
   const ctl = ui.openDialog({
-    title: t('恢复更新前的执行桥？'), cls: 'dlg-store', form: true,
+    title: next ? t('恢复原厂转译入口？') : t('恢复更新前的执行桥？'), cls: 'dlg-store', form: true,
     sub: label(inst),
-    body: h('div', { class: 'dlg-body' }, h('p', { class: 'store-q', text: t('将系统覆盖层恢复到更新前并开机。保留应用数据、Play 商店和 GLES 设置。下次有新版本时会继续自动更新。') })),
+    body: h('div', { class: 'dlg-body' }, h('p', { class: 'store-q', text: next ? t('停用新引擎执行桥并开机，保留应用数据和其他模块设置。下次需要时可用命令行重新安装。') : t('将系统覆盖层恢复到更新前并开机。保留应用数据、Play 商店和 GLES 设置。下次有新版本时会继续自动更新。') })),
     actions: { ok: h('button', { type: 'submit', class: 'btn btn-primary', text: t('恢复并开机') }) },
     onSubmit() {
       ctl.close();
@@ -505,7 +544,8 @@ function menuItems(c) {
     // the card view has no power button (the list view does): the screen starts, and shutting down is here
     view !== 'list' && v.key === 'online' && { label: t('关机'), icon: 'power', run: () => A.stop(i) },
     // the screen of a failed boot opens 问题反馈, so the retry is here
-    !!inst.bridge_recovery && can(inst, 'bridge') && { label: t('恢复更新前的执行桥'), icon: 'refresh',
+    (inst.bridge_recovery || inst.engine === 'next' && inst.bridge && inst.bridge !== 'off') && can(inst, 'bridge') &&
+      { label: inst.engine === 'next' ? t('停用执行桥') : t('恢复更新前的执行桥'), icon: 'refresh',
       disabled: running || busy || fresh || !!v.kind || !!inst.busy || rootBlocked(),
       hint: running ? t('请先正常关机') : '', run: () => startOrRestore(inst, true) },
     (!inst.bridge_recovery || !!inst.bridge_retry) && can(inst, 'boot') && view !== 'list' && v.key === 'error' && { label: t('开机'), icon: 'power', run: () => { if (!openBootGate(inst)) A.start(i); } },
@@ -532,7 +572,7 @@ function menuItems(c) {
       title: t('先回收已删除文件占的空间再整理；实例开着时先关机，做完按原来的方式开回来'),
       run: () => openDiskReclaim(i) },
     // 复制 copies the whole instance (data disk included), so it must be off too
-    can(inst, 'clone') && { label: t('复制实例'), icon: 'copy', disabled: inst.status !== 'offline' || fresh || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.clone(i) },
+    inst.engine === 'next' && can(inst, 'clone') && { label: t('复制实例'), icon: 'copy', disabled: inst.status !== 'offline' || fresh || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.clone(i) },
     { label: t('查看日志'), icon: 'file', run: () => openLogs(i) },
     { label: t('打开目录'), icon: 'folder', run: () => A.openFolder('instance', i) },
     { sep: true },

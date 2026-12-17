@@ -26,8 +26,8 @@ const nextRendererFeatures = "VulkanAllocateUncachedHostVisibleAsCached:enabled;
 // the manager starts its window program separately (ENGINE-DESIGN §7.7, B6).
 // o.headless and o.savePath are classic choices and are not used here.
 //
-// qemuExtra is the new engine's -qemu passthrough: the first version passes
-// nothing through (qemuPassthroughArgs returns none for it), so it is ignored.
+// Ignore arbitrary qemuExtra. Only the verified Win32 balloon goes after
+// -qemu, and only on a boot that carries the guest module loader.
 func nextLaunchArgs(avdName string, console, memoryMB int, o launchOptions, qemuExtra ...string) ([]string, error) {
 	gpu, err := nextGPU(o.gpuMode)
 	if err != nil {
@@ -59,7 +59,7 @@ func nextLaunchArgs(avdName string, console, memoryMB int, o launchOptions, qemu
 	if spec, _ := engine.For(engine.Next); memoryMB < spec.LowRAMBelow {
 		args = append(args, "-lowram")
 	}
-	return append(args,
+	args = append(args,
 		"-no-boot-anim",
 		"-no-metrics",
 		"-no-netsim",
@@ -79,7 +79,12 @@ func nextLaunchArgs(avdName string, console, memoryMB int, o launchOptions, qemu
 		"-feature", "-BluetoothEmulation",
 		"-feature", "-Uwb",
 		"-renderer-features", nextRendererFeatures,
-	), nil
+	)
+	if o.nextBalloon && o.nextPlay && o.nextRamdisk != "" && root.CurrentPlatform().Windows() {
+		// Unlike classic, the Next launcher consumes one -qemu value and splits it on spaces.
+		args = append(args, "-qemu", "-device "+balloonDevice)
+	}
+	return args, nil
 }
 
 // nextGPU maps config.ini's hw.gpu.mode to the new engine's -gpu value: hardware
