@@ -290,6 +290,18 @@ func TestInstanceResourceAccessShell(t *testing.T) {
 		t.Skip("no Bash for the Android-compatible pipefail fixture")
 	}
 	root := t.TempDir()
+	hostFind, err := exec.LookPath("gfind")
+	if err != nil {
+		hostFind, err = exec.LookPath("find")
+	}
+	if err != nil {
+		t.Skip("no host find")
+	}
+	probe := exec.CommandContext(t.Context(), hostFind, ".", "-maxdepth", "0", "-printf", "")
+	probe.Dir = root
+	if err := probe.Run(); err != nil {
+		t.Skip("host BSD find has no -printf; guest Toybox and GNU find do")
+	}
 	path := filepath.Join(root, "files")
 	if err := os.Mkdir(path, 0700); err != nil {
 		t.Fatal(err)
@@ -316,12 +328,15 @@ func TestInstanceResourceAccessShell(t *testing.T) {
 		t.Run(fmt.Sprintf("fallback=%t", fallback), func(t *testing.T) {
 			d := importDevice{exec: func(ctx context.Context, args ...string) (string, error) {
 				script := strings.Replace(args[len(args)-1], importPublicCD("/sdcard/Android/data/example.game"), "cd .", 1)
-				if fallback {
-					script = `find() { if [ "$2" = -maxdepth ]; then return 1; fi; command find "$@"; }
+				script = `find() {
+  if [ "$MODAVD_TEST_FIND_FALLBACK" = true ] && [ "$2" = -maxdepth ]; then return 1; fi
+  "$MODAVD_TEST_HOST_FIND" "$@"
+}
 ` + script
-				}
 				cmd := exec.CommandContext(ctx, bash, "-c", script)
 				cmd.Dir = root
+				cmd.Env = append(os.Environ(), "MODAVD_TEST_HOST_FIND="+hostFind,
+					fmt.Sprintf("MODAVD_TEST_FIND_FALLBACK=%t", fallback))
 				out, err := cmd.CombinedOutput()
 				if err != nil {
 					t.Fatalf("read-only fixture: %v: %s", err, out)
