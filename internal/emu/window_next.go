@@ -37,6 +37,22 @@ import (
 
 const windowProgramName = windowrec.ProgramName
 
+// Only Fishtank consumes this display value. @mas_<i> stays the verified
+// process/AVD identity, and older window binaries safely ignore the variable.
+const windowInstanceTitleEnv = "MODAVD_FISHTANK_INSTANCE_TITLE"
+
+func withWindowInstanceTitle(env []string, in *avd.Instance) []string {
+	env = slices.DeleteFunc(env, func(entry string) bool {
+		key, _, _ := strings.Cut(entry, "=")
+		return strings.EqualFold(key, windowInstanceTitleEnv)
+	})
+	title := strings.TrimSpace(strings.ReplaceAll(in.Title, "\x00", "\ufffd"))
+	if title == in.Name {
+		title = "" // An unnamed AVD must not expose its internal ID.
+	}
+	return append(env, windowInstanceTitleEnv+"="+title)
+}
+
 // isWindowProgramName: name is the manager's window program (Windows names are case-insensitive).
 func isWindowProgramName(name string) bool {
 	return strings.EqualFold(filepath.Base(name), windowProgramName)
@@ -348,6 +364,7 @@ func (m *Manager) startWindowProgram(ctx context.Context, in *avd.Instance, q ho
 	// this offset, so an old log is never quoted for a failure that wrote none.
 	logOffset := logSize(logPath)
 	args := windowProgramArgs(in.Name, m.windowConsole(i, &q), m.Root.AdbServerPort())
+	env = withWindowInstanceTitle(env, in)
 	// NoErrorDialogs: a DLL the check above cannot see (an indirect one) must not pop up Windows' own box.
 	p, err := windowProgramSpawn(exe, args, host.StartOptions{Dir: windowProgramDir(m.Root), Env: env,
 		OutputPath: logPath, NoErrorDialogs: true})

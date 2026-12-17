@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"modavd/internal/avd"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -204,6 +205,19 @@ func TestWindowProgramStartedBeforeEngineRejected(t *testing.T) {
 
 // TestWindowedBootStartsWindowProgram: a windowed boot of the new engine starts the window
 // program with the verified arguments and environment, records it, and never starts a second one.
+func TestWindowInstanceTitleNoInternalIDOrNUL(t *testing.T) {
+	for _, tc := range []struct{ title, want string }{
+		{"mas_6", ""}, {"  ", ""}, {"My\x00Instance", "My\ufffdInstance"},
+	} {
+		in := &avd.Instance{Name: "mas_6", Title: tc.title}
+		env := withWindowInstanceTitle([]string{"Path=unchanged", "modavd_fishtank_instance_title=foreign"}, in)
+		want := []string{"Path=unchanged", windowInstanceTitleEnv + "=" + tc.want}
+		if !slices.Equal(env, want) {
+			t.Errorf("title %q: env %q, want %q", tc.title, env, want)
+		}
+	}
+}
+
 func TestWindowedBootStartsWindowProgram(t *testing.T) {
 	m, _ := opsTestManager(t)
 	i := nextInstance(t, m)
@@ -211,6 +225,8 @@ func TestWindowedBootStartsWindowProgram(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	inst.Title = "测试 & 窗口 27"
+	t.Setenv("modavd_fishtank_instance_title", "inherited, not this instance")
 	q := fakeProcessAt(900, time.Now().Add(-time.Minute))
 	p := windowProgramFor(i, time.Now())
 	writeWindowProgramExe(t, m)
@@ -254,10 +270,16 @@ func TestWindowedBootStartsWindowProgram(t *testing.T) {
 	}
 	local, tmp := nextEngineEnvDirs(m.Root)
 	for key, want := range map[string]string{
-		"LOCALAPPDATA": local, "ANDROID_TMP": tmp, "ANDROID_ADB_SERVER_PORT": "20391",
+		"LOCALAPPDATA": local, "ANDROID_TMP": tmp, "ANDROID_ADB_SERVER_PORT": "20391", windowInstanceTitleEnv: inst.Title,
 	} {
 		if v, ok := lastEnv(gotOpts.Env, key); !ok || v != want {
 			t.Errorf("%s = %q %v, want %q", key, v, ok, want)
+		}
+	}
+	for _, entry := range gotOpts.Env {
+		key, value, _ := strings.Cut(entry, "=")
+		if strings.EqualFold(key, windowInstanceTitleEnv) && value != inst.Title {
+			t.Fatalf("inherited name was not removed: %q", entry)
 		}
 	}
 	rec, ok := m.readWindowRecord(i)
