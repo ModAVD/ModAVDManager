@@ -154,8 +154,16 @@ async function run(i, kind, body, onErr = toastError) {
   }
 }
 
+let onStartQueued;
+export function setOnStartQueued(fn) { onStartQueued = fn; }
+
 // the manager boots with the window only (the server makes it so); there is no restart and no headless boot here
-export const start = (i) => run(i, 'start', {});
+export async function start(i) {
+  const inst = instance(i);
+  const job = await run(i, 'start', {});
+  if (job) onStartQueued?.(inst); // the boot job is already running; never wait for the hint
+  return job;
+}
 export const restoreBridge = (i) => run(i, 'bridge-restore', {});
 export const stop = (i, force = false) => run(i, 'stop', { force });
 export const cancelCreate = (i) => run(i, 'stop', { cancel_create: true });

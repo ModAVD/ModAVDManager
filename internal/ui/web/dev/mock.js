@@ -993,6 +993,11 @@ async function handle(url, init) {
     }
     return json({ preference: db.theme || 'system', saved: !!db.theme });
   }
+  if (p === '/api/classic-migration-hint' && method === 'POST') {
+    const show = !db.classicMigrationHintSeen;
+    db.classicMigrationHintSeen = true;
+    return json({ show });
+  }
   if (p === '/api/usage' && method === 'GET') {
     const instances = list().instances.map(({ index, data_space }) => {
       const data_bytes = Math.max(0, data_space.host_bytes);

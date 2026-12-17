@@ -5,6 +5,9 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -166,5 +169,19 @@ func TestStartLaunchDocumented(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("help start lacks %q: %s", want, out)
 		}
+	}
+}
+
+func TestCLIClassicStartLeavesMigrationHintForManager(t *testing.T) {
+	local := t.TempDir()
+	t.Setenv("LOCALAPPDATA", local)
+	h := newHarness()
+	h.fake.start = startWithApp(true, nil, nil)
+	r := h.run(t, nil, "start", "3", "--window")
+	if r.code != 0 || strings.Contains(r.stdout+r.stderr, "经典引擎不再更新") || strings.Contains(r.stdout+r.stderr, "Classic engine no longer receives updates") {
+		t.Fatalf("CLI start: exit=%d stdout=%q stderr=%q", r.code, r.stdout, r.stderr)
+	}
+	if _, err := os.Stat(filepath.Join(local, "ModAVD", "classic-migration-hint.seen")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("CLI unexpectedly touched the Manager preference: %v", err)
 	}
 }

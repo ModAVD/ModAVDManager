@@ -1004,5 +1004,12 @@
   "KernelSU 组件（实验）": "KernelSU components (experimental)",
   "从 Google 官方下载 Google Play 版系统镜像（约 {size}），同样受许可协议约束，只保留商店的五个文件；也可导入 {file} 或五个文件。{note}": "Downloads the Google Play system image from Google (about {size}), also under the license agreement, and keeps only the store's five files. You can also import {file} or the five files. {note}",
   "同时补全 Google Play 商店服务（约 {size}，可选）": "Also fetch the Google Play Store service (about {size}, optional)",
-  "新建需要": "For new instances"
+  "新建需要": "For new instances",
+  "建议新建安卓 17 实例，用「导入游戏」把游戏搬过去。": "Create an Android 17 instance and use Import games to move your games.",
+  "目标实例": "Target instance",
+  "经典引擎不再更新": "The Classic engine no longer receives updates",
+  "继续": "Continue",
+  "请先开机一台安卓 17 实例，再从它的「更多操作」里导入游戏。": "Start an Android 17 instance, then import games from its More actions menu.",
+  "请先新建并开机一台安卓 17 实例，再从它的「更多操作」里导入游戏。": "Create and start an Android 17 instance, then import games from its More actions menu.",
+  "选择要导入游戏的安卓 17 实例。": "Choose the Android 17 instance to import games into."
 }

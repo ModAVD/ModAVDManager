@@ -153,7 +153,7 @@ async function load(entry, stubs, extra = {}) {
   }
   const mod = await get(entry);
   const ns = (name) => cache.get(name);
-  return { mod, ns, S: ns('store.js')?.S };
+  return { mod, ns, get, S: ns('store.js')?.S };
 }
 
 // ---- 新建: the engine choice (forms.js)
@@ -481,13 +481,14 @@ test('an edit after the answer drops the pending choice: the next 新建 reads t
 
 // ---- the card's engine marks (cards.js)
 
-async function card(inst, { preview = true, caps, check, get } = {}) {
+async function card(inst, { preview = true, caps, check, get, migration = null } = {}) {
   const posts = [];
   const opened = [];
   const fetches = [];
   const gets = [];
   const toasts = [];
   const dialogs = [];
+  const imports = [];
   const m = await load('cards.js', {
     'api.js': { api: {
       get: async (path) => {
@@ -496,6 +497,14 @@ async function card(inst, { preview = true, caps, check, get } = {}) {
       },
       post: async (path, body) => {
         posts.push({ path, body: plain(body) });
+        if (path === '/api/classic-migration-hint') {
+          if (migration.error) throw migration.error;
+          if (migration.wait) await migration.wait;
+          const show = !migration.seen;
+          migration.seen = true;
+          return { show };
+        }
+        if (migration?.rejectStart) throw new Error('start refused');
         return { id: 'j' + (posts.length + 1), kind: 'start', index: 3, state: 'running' };
       },
     } },
@@ -517,13 +526,17 @@ async function card(inst, { preview = true, caps, check, get } = {}) {
     openComponentFetch: (o) => fetches.push(o),
     toast: (o) => toasts.push(o),
   });
+  if (migration) {
+    const hint = await m.get('classic-hint.js');
+    m.ns('actions.js').setOnStartQueued((inst) => hint.maybeShowClassicHint(inst, (i) => imports.push(i)));
+  }
   const full = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false, initialized: true, config: {}, ports: {}, screencap: {}, ...inst, ...(caps ? { engine_caps: caps } : {}) };
   m.S.list = { instances: [full], preview_engines: preview };
   if (check) m.S.check = check;
   m.mod.initGrid(h('div'));
   const c = m.mod.makeCard(3);
   m.mod.updateCard(c, full);
-  return { ...m, c, inst: full, posts, opened, fetches, gets, toasts, dialogs };
+  return { ...m, c, inst: full, posts, opened, fetches, gets, toasts, dialogs, imports };
 }
 
 const tline = (c) => all(c.el).find((x) => x.className === 'card-tline');
@@ -1461,4 +1474,100 @@ test('E33 keeps diagnostics on Android 17 for a declared Next-only package', asy
     };
     assert.deepEqual(plain(mod.requiredComponents(check)), [row]);
   }
+});
+
+// ---- F3: use the actual card action and replace only I/O, not the hint or boot flow.
+
+test('the first Classic start queues boot before the migration hint; a later Classic start in a fresh root does not show it', async () => {
+  const pending = deferred();
+  const migration = { wait: pending.promise };
+  const a = await card({}, { migration });
+  a.S.list.instances.push({ engine: 'next', index: 7, status: 'online' });
+  await a.c.screen.dispatch('click');
+  await turns();
+  assert.deepEqual(a.posts.map((p) => p.path), ['/api/instances/3/start', '/api/classic-migration-hint']);
+  assert.equal(a.S.jobs.size, 1, 'boot is queued even while preference storage is responding');
+  assert.deepEqual(a.dialogs, []);
+  pending.resolve();
+  await turns();
+  assert.match(a.dialogs[0].title, /经典引擎不再更新/);
+  assert.match(a.dialogs[0].sub, /安卓 17/);
+  assert.equal(a.dialogs[0].actions.ok.textContent, '导入游戏');
+  await a.dialogs[0].actions.ok.dispatch('click');
+  assert.deepEqual(a.imports, [7], 'opens the real entry with the Next target, not the Classic source');
+
+  const b = await card({ index: 4 }, { migration });
+  await b.ns('actions.js').start(4);
+  await turns();
+  assert.equal(b.posts[0].path, '/api/instances/4/start');
+  assert.equal(b.dialogs.length, 0);
+});
+
+test('Next or an unrecognized engine does not reserve the Classic hint', async () => {
+  const migration = {};
+  for (const engine of ['next', 'bogus']) {
+    const m = await card({ engine }, { migration });
+    await m.ns('actions.js').start(3);
+    await turns();
+    assert.deepEqual(m.posts.map((p) => p.path), ['/api/instances/3/start']);
+    assert.equal(m.dialogs.length, 0);
+    assert.equal(migration.seen, undefined);
+  }
+});
+
+test('a refused boot does not use up the hint; a refused preference write never affects a queued boot', async () => {
+  const a = await card({}, { migration: { rejectStart: true } });
+  await a.c.screen.dispatch('click');
+  await turns();
+  assert.deepEqual(a.posts.map((p) => p.path), ['/api/instances/3/start']);
+  assert.equal(a.dialogs.length, 0);
+
+  const b = await card({}, { migration: { error: new Error('settings unavailable') } });
+  await b.c.screen.dispatch('click');
+  await turns();
+  assert.equal(b.S.jobs.size, 1);
+  assert.equal(b.dialogs.length, 0);
+});
+
+test('opening the hint import entry without a running target explains how to proceed, without starting anything', async () => {
+  for (const hasNext of [false, true]) {
+    const m = await card({}, { migration: {} });
+    if (hasNext) m.S.list.instances.push({ engine: 'next', index: 5, status: 'offline' });
+    await m.c.screen.dispatch('click');
+    await turns();
+    await m.dialogs[0].actions.ok.dispatch('click');
+    assert.equal(m.dialogs[1].title, '导入游戏');
+    assert.match(m.dialogs[1].sub, hasNext ? /请先开机一台安卓 17/ : /请先新建并开机一台安卓 17/);
+    assert.deepEqual(m.imports, []);
+    assert.deepEqual(m.posts.map((p) => p.path), ['/api/instances/3/start', '/api/classic-migration-hint']);
+  }
+});
+
+test('the import picker offers only online Android 17 targets and opens the one selected', async () => {
+  const m = await card({}, { migration: {} });
+  m.S.list.instances.push(...[4, 5, 6].map(index => ({
+    engine: 'next', index, status: index === 6 ? 'offline' : 'online',
+  })), { engine: 'classic', index: 7, status: 'online' });
+  await m.c.screen.dispatch('click');
+  await turns();
+  await m.dialogs[0].actions.ok.dispatch('click');
+  const select = m.dialogs[1].body.querySelector('select');
+  assert.deepEqual(select.childNodes.map(o => o.value), ['4', '5']);
+  select.value = '5';
+  await m.dialogs[1].actions.ok.dispatch('click');
+  assert.deepEqual(m.imports, [5]);
+});
+
+test('closing the hint without importing still leaves it dismissed across reloads', async () => {
+  const migration = {};
+  const a = await card({}, { migration });
+  await a.c.screen.dispatch('click');
+  await turns();
+  assert.equal(a.dialogs[0].actions.left.textContent, '关闭');
+  await a.dialogs[0].actions.left.dispatch('click');
+  assert.deepEqual(a.imports, []);
+  const b = await card({}, { migration });
+  await b.c.screen.dispatch('click');
+  await turns();
+  assert.equal(b.dialogs.length, 0);
 });

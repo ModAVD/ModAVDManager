@@ -30,6 +30,7 @@ func (s *server) routes() {
 	m.HandleFunc("PUT /api/locale", s.handleSetLocale)
 	m.HandleFunc("GET /api/theme", s.handleTheme)
 	m.HandleFunc("PUT /api/theme", s.handleSetTheme)
+	m.HandleFunc("POST /api/classic-migration-hint", s.handleClassicMigrationHint)
 	m.HandleFunc("GET /api/instances", s.handleList)
 	m.HandleFunc("POST /api/instances", s.handleCreate)
 	m.HandleFunc("GET /api/instances/{i}", s.handleGet)
