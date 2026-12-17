@@ -201,7 +201,8 @@ func toolDefs() []*toolDef {
 				"Until then its status is creating, with creation_progress (0-100) in get_instance / list_instances; a "+
 				"failed setup leaves create_failed (retry with the CLI's create --resume, or delete it). "+
 				"Omitted options take the defaults (%d MB memory, %d CPU "+
-				"cores, automatic data disk, %d fps); index defaults to the smallest free one. Memory and CPU "+
+				"cores, automatic data disk, %d fps); index defaults to the first free one after the highest (a gap "+
+				"before it only when none is left). Memory and CPU "+
 				"only accept the listed steps; the data partition can later only be made larger (update_instance).",
 				avd.DefaultMemoryMB, avd.DefaultCPU, avd.DefaultFPS),
 			mutating(false, false), reflect.TypeFor[emu.InstanceInfo](), []prop{

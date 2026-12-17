@@ -221,9 +221,11 @@ export function openCreate(opts = {}) {
     return;
   }
   const title = h('input', { class: 'input', id: 'c-title', maxlength: '40', autocomplete: 'off', placeholder: t('明日方舟 · 主号') });
-  // the number is always picked by the server (the first free one); the dialog no longer offers a choice
+  // the number is always picked by the server (the first free one after the highest, a gap only when none is
+  // left); the dialog no longer offers a choice
   const titleHint = hint(t('不填就显示「{name}」，以后可以随时改', { name: defaultName(free[0]) }));
-  // 数量 (ModAVD#240): several are made one after another on the smallest free numbers, the name numbered
+  // 数量 (ModAVD#240): several are made one after another on the numbers FreeIndex picks (after the highest,
+  // then the gaps), the name numbered
   const countHintText = t('1–{n} 台；几台时按编号一台建好再建下一台，名称后面加序号', { n: free.length });
   const count = h('input', { class: 'input', id: 'c-count', type: 'number', min: '1', max: String(free.length), step: '1', value: '1', inputmode: 'numeric', 'aria-describedby': 'c-count-h' });
   const countHint = hint(countHintText, 'c-count-h');

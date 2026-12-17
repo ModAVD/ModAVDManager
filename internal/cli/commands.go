@@ -114,7 +114,7 @@ var (
 	optTimeout       = flagSpec{"timeout", kindInt, "秒", "最多等 Android 开机多少秒（默认 300；到点只是不再等，模拟器不会被结束）"}
 	optCreateTimeout = flagSpec{"timeout", kindInt, "秒", "新建后的初始化最多做多少秒（默认 1200；到点先正常关机，记为新建失败）"}
 	optResume        = flagSpec{"resume", kindInt, "N", "重做编号 N 的新建初始化（上次失败或被打断的，它开的模拟器还开着就先正常关机；其他选项不用）"}
-	optCount         = flagSpec{"count", kindInt, "N", "一次新建 N 台（1–9），按编号从小到大一台做完再建下一台；不能和 --index、--resume 一起用"}
+	optCount         = flagSpec{"count", kindInt, "N", "一次新建 N 台（1–9），按空闲编号的顺序一台做完再建下一台；不能和 --index、--resume 一起用"}
 	optForce         = flagSpec{"force", kindBool, "", "跳过 Android 正常关机：先 sync，再直接结束"}
 	optCancelCreate  = flagSpec{"cancel-create", kindBool, "", "允许打断新建中的初始化，之后用 create --resume N 重做"}
 	optAll           = flagSpec{"all", kindBool, "", "同时关掉所有在运行的实例"}
@@ -1127,14 +1127,15 @@ func createCount(inv *invocation) (int, error) {
 		return 0, errs.Newf(errs.InvalidArgument, "--count 要给 1–9 的整数，收到 %d", n)
 	}
 	if n > 1 && (inv.isSet("index") || inv.isSet("resume")) {
-		return 0, errs.New(errs.Usage, "--count 不能和 --index、--resume 一起用：一次建几台时编号按空闲的从小到大取").
+		return 0, errs.New(errs.Usage, "--count 不能和 --index、--resume 一起用：一次建几台时按空闲编号的顺序取").
 			WithAdvice(findCommand("create").usageAdvice())
 	}
 	return n, nil
 }
 
-// createBatch creates n instances one after another, on the n smallest free indexes taken up front (none when fewer
-// are free). One at a time: each create boots its instance for the setup, so only one of them takes memory at once.
+// createBatch creates n instances one after another, on the n free indexes FreeIndexes takes up front (after the
+// highest, then the gaps; none when fewer are free). One at a time: each create boots its instance for the setup,
+// so only one of them takes memory at once.
 // Before each the disk holding the instances must have the space a boot needs; when it has not, that one and the rest
 // are not made. A failed create does not stop the next.
 func createBatch(c *cmdCtx, m manager, req emu.CreateRequest, n int) (*CreateBatchResult, error) {

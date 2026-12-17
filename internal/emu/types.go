@@ -291,7 +291,7 @@ type CreateRequest struct {
 	Engine   engine.Kind
 	Language *string // Windows: host (default), preserve, or a BCP 47 tag. Applied once.
 	TimeZone *string // Windows: host (default), preserve, or an IANA name. Set once, at the first boot (regionalLaunch).
-	Index    *int    // nil = the smallest free index whose ports are free
+	Index    *int    // nil = the first free index after the highest whose ports are free; a gap before it only when none is left
 	Title    string
 	MemoryMB *int
 	CPU      *int

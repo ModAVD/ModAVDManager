@@ -105,7 +105,7 @@ func (s *server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Count != nil && *body.Count > 1 {
 		if req.Index != nil {
-			writeError(w, errs.New(errs.Usage, "一次新建几台时不能指定 index：编号按空闲的从小到大取"))
+			writeError(w, errs.New(errs.Usage, "一次新建几台时不能指定 index：按空闲编号的顺序取"))
 			return
 		}
 		s.startCreateBatch(w, req, *body.Count)
@@ -154,11 +154,12 @@ func (s *server) create(ctx context.Context, j *job, b backend, req emu.CreateRe
 	return res, err
 }
 
-// startCreateBatch creates count instances (ModAVD/ModAVD#240): the smallest free indexes are taken now (none when
-// fewer are free) and each gets its create job at once, so the activity list shows the queue and each can be
-// cancelled. A job waits for the one before it to end: one at a time, as each create boots its instance for the
-// setup. Before creating it checks the disk holding the instances; a failed or cancelled one does not stop the next.
-// The title, if any, is numbered ("T 1", "T 2" …). 202 with {"jobs": [...]}.
+// startCreateBatch creates count instances (ModAVD/ModAVD#240): the free indexes are taken now, each as FreeIndex
+// picks it (after the highest, then the gaps; none when fewer are free), and each gets its create job at once, so
+// the activity list shows the queue and each can be cancelled. A job waits for the one before it to end: one at a
+// time, as each create boots its instance for the setup. Before creating it checks the disk holding the instances;
+// a failed or cancelled one does not stop the next. The title, if any, is numbered ("T 1", "T 2" …). 202 with
+// {"jobs": [...]}.
 func (s *server) startCreateBatch(w http.ResponseWriter, req emu.CreateRequest, count int) {
 	indexes, err := s.mgr.FreeIndexes(count)
 	if err != nil {
