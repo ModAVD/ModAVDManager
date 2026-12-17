@@ -159,6 +159,9 @@ func (m *Manager) Start(ctx context.Context, i int, opt StartOptions) (*StartRes
 // startBootedStep is the boot part of Start; a test replaces it.
 var startBootedStep = (*Manager).startBooted
 
+// startInstanceStep lets a fixture model boot I/O while exercising real nested restart and cleanup.
+var startInstanceStep = (*Manager).start
+
 // startBridgeWanted uses the instance that passed requireBootableEngine. A second
 // metadata read could silently turn a Next boot into a classic bridge decision.
 func startBridgeWanted(inst *avd.Instance, opt StartOptions) bool {
@@ -251,7 +254,7 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	if ownTask != nil {
 		ownTask.prep = opt.launchHeadless
 	}
-	res, err := mm.start(ctx, inst, opt, t0)
+	res, err := startInstanceStep(mm, ctx, inst, opt, t0)
 	if err != nil {
 		if opt.retrySnapshot != nil {
 			return launchedResult(res), bridgeRecoveryError(i, err, "")
@@ -917,15 +920,11 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			WithAdvice("再运行一次 start 核对；还是不行就重启实例"), unknownState)
 	}
 	if opt.nextBridgeAction != "" {
-		// Regular starts preserve the fail-safe. An explicit locked install can
-		// recover its verified stale trial once, through the normal cold restart.
-		if mode == setupLaunched && opt.nextBridgeAction == "install" && opt.bridgeLocked && !opt.nextRestarted &&
-			m.nextBridgeFallback(ctx, i, bootID, true) {
-			res.nextRestart = true
+		m.finishNextBridgeStart(ctx, inst, mode, bootID, opt, &settings, res)
+		if res.nextRestart {
 			prog.emit("ksu-restart", fmt.Sprintf("实例 %d：正在关机再开机以应用 KernelSU 更改", i), progressIme)
 			return res, nil
 		}
-		res.nextBridgeChecked = mode == setupLaunched && m.confirmNextBridge(ctx, inst, bootID, opt.nextBridgeAction, &settings)
 	}
 	m.setupNextBridgeLists(ctx, inst, &settings, mode, opt, bootID)
 	res.FirstBoot = ab.FirstBoot

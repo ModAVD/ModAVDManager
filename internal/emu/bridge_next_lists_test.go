@@ -278,10 +278,11 @@ func TestB5FailureBeforeCommit(t *testing.T) {
 func TestB6InterruptedStartGuard(t *testing.T) {
 	f := newB5Fixture(t)
 	for _, tc := range []struct {
-		name, entry, owner, badPath               string
-		clear, badHash, wrongBoot, nonempty, want bool
+		name, entry, owner, badPath                        string
+		clear, badHash, wrongBoot, nonempty, missing, want bool
 	}{
 		{name: "report fallback without clearing", want: true},
+		{name: "transient fallback without trial is not recovery", missing: true},
 		{name: "explicit install of pinned stock fallback", clear: true, want: true},
 		{name: "bridge active", entry: nextShimName, clear: true},
 		{name: "foreign translation entry", entry: "libforeign.so", clear: true},
@@ -297,8 +298,11 @@ func TestB6InterruptedStartGuard(t *testing.T) {
 			dir := t.TempDir()
 			trial := filepath.Join(dir, "mod", ".bridge-starting")
 			bridge := filepath.Join(dir, "mod", "bridge")
-			for _, name := range []string{trial, bridge} {
-				if err := os.MkdirAll(name, 0700); err != nil {
+			if err := os.MkdirAll(bridge, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.missing {
+				if err := os.MkdirAll(trial, 0700); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -363,9 +367,9 @@ su() { [ "$1:$2:$3" = 0:sh:-c ] && eval "$4"; }
 				t.Fatalf("receipt = %t, want %t; output %q, err %v", got, tc.want, out, runErr)
 			}
 			_, err := os.Stat(trial)
-			if tc.clear && tc.want {
+			if tc.missing || tc.clear && tc.want {
 				if !os.IsNotExist(err) {
-					t.Fatalf("owned empty trial survived explicit cleanup: %v", err)
+					t.Fatalf("unexpected trial after explicit cleanup or absence: %v", err)
 				}
 			} else if err != nil {
 				t.Fatalf("trial was not preserved: %v", err)

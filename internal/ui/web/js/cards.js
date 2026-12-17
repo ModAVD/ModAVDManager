@@ -429,7 +429,7 @@ function updateCard(c, inst) {
   // engine this version cannot boot.
   const mode = store ? ['busy', store[0]] : v.key === 'starting' || v.key === 'creating' ? ['busy', pt] : v.key === 'createfail' ? ['resume', t('重试初始化')]
     : v.key === 'stopping' ? ['busy', t('关机中')] : inst.running ? ['stop', t('关机')]
-    : blocked && can(inst, 'boot') ? ['blocked', t('开机')] : ['start', inst.bridge_recovery && !inst.bridge_retry ? (inst.engine === 'next' ? t('停用执行桥') : t('恢复执行桥')) : t('开机')];
+    : blocked && can(inst, 'boot') ? ['blocked', t('开机')] : ['start', inst.bridge_recovery && !inst.bridge_retry ? (inst.engine === 'next' ? t('恢复并开机') : t('恢复执行桥')) : t('开机')];
   // The engine cannot do what the button would: it stays visible, disabled, with the reason on hover, and
   // clicking it (or the screen) sends nothing.
   const action = mode[0] === 'start' || mode[0] === 'blocked' ? 'boot' : mode[0] === 'resume' ? 'resume' : '';

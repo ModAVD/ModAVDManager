@@ -509,6 +509,9 @@ type StopOptions struct {
 	// expect: stop only this qemu (PID and creation time). When the instance was restarted since, nothing is
 	// shut down and the result's Method is "kept".
 	expect *host.Process
+	// exactExpect also rejects an incomplete observed process identity.
+	// Used for owned headless Next bridge trials and their nested restart.
+	exactExpect bool
 }
 
 type StopResult struct {

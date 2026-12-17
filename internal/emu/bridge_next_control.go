@@ -153,8 +153,25 @@ cat /proc/sys/kernel/random/boot_id`, 0)
 	return isUUID(bootID) && r.Code == 0 && r.Out == bootID
 }
 
+// finishNextBridgeStart runs after module setup and any first-boot restart.
+func (m *Manager) finishNextBridgeStart(ctx context.Context, in *avd.Instance, mode bootSetup, bootID string,
+	opt StartOptions, settings *instsettings.Settings, res *StartResult) {
+	if mode != setupLaunched {
+		return
+	}
+	// Regular starts preserve the fail-safe. An explicit locked install can
+	// recover its verified stale trial once, through the normal cold restart.
+	if opt.nextBridgeAction == "install" && opt.bridgeLocked && !opt.nextRestarted &&
+		m.nextBridgeFallback(ctx, in.Index, bootID, true) {
+		res.nextRestart = true
+		return
+	}
+	res.nextBridgeChecked = m.confirmNextBridge(ctx, in, bootID, opt.nextBridgeAction, settings)
+}
+
 // nextBridgeFallback checks the active, pinned module on this completed
-// boot, not the queued replacement. Only an explicit, locked install may
+// boot, not the queued replacement. A fallback without a trial marker can
+// recover on a later cold boot. Only an explicit, locked install may
 // remove the straight, root-owned empty trial directory, and only on stock.
 func (m *Manager) nextBridgeFallback(ctx context.Context, i int, bootID string, clearTrial bool) bool {
 	if !isUUID(bootID) {
@@ -189,13 +206,14 @@ check() {
   [ "${digest%% *}" = "$2" ]
 }
 check ` + f[0].Name + " " + f[0].SHA256 + `
-check ` + f[1].Name + " " + f[1].SHA256 + "\n"
-	receipt = "MODAVD_BRIDGE_FALLBACK"
-	if clearTrial {
-		script += `[ "$(getprop ro.dalvik.vm.native.bridge)" = libndk_translation.so ]
+check ` + f[1].Name + " " + f[1].SHA256 + `
 trial="$mod/.bridge-starting"
 [ "$(realpath "$trial")" = "$trial" ] && [ -d "$trial" ] && [ ! -L "$trial" ] || exit 1
 [ "$(stat -c %u:%g "$trial")" = 0:0 ]
+`
+	receipt = "MODAVD_BRIDGE_FALLBACK"
+	if clearTrial {
+		script += `[ "$(getprop ro.dalvik.vm.native.bridge)" = libndk_translation.so ]
 rmdir "$trial"
 `
 		receipt = "MODAVD_BRIDGE_TRIAL_CLEARED"
@@ -297,15 +315,18 @@ func (m *Manager) nextBridgeCommand(ctx context.Context, i int, action string) (
 			}
 			return result, sr, errBootStopped
 		}
-		stopped, err := m.Stop(ctx, i, StopOptions{expect: &sr.qemu})
+		stopped, err := m.Stop(ctx, i, StopOptions{expect: &sr.qemu, exactExpect: true})
+		if err == nil && stopped.Method == "kept" {
+			err = errBootStopped
+		}
+		if err == nil {
+			result.Warnings = append(result.Warnings, stopped.Warnings...)
+			err = m.waitQemuGone(ctx, i)
+		}
 		if err != nil {
-			return result, sr, err
-		}
-		if stopped.Method == "kept" {
-			return result, sr, errBootStopped
-		}
-		result.Warnings = append(result.Warnings, stopped.Warnings...)
-		if err := m.waitQemuGone(ctx, i); err != nil {
+			if startErr != nil {
+				return result, sr, startErr
+			}
 			return result, sr, err
 		}
 		result.Stopped = true

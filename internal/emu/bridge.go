@@ -636,7 +636,8 @@ func (m *Manager) coldRestart(ctx context.Context, i int, opt StartOptions, expe
 	if err := m.installerXPendingError(i); err != nil {
 		return nil, err
 	}
-	sr, err := m.Stop(ctx, i, StopOptions{creating: opt.creating, expect: expect, traceOrigin: opt.stopTraceOrigin})
+	headlessNextTrial := opt.nextBridgeAction == "install" || opt.nextBridgeAction == "uninstall"
+	sr, err := m.Stop(ctx, i, StopOptions{creating: opt.creating, expect: expect, exactExpect: headlessNextTrial, traceOrigin: opt.stopTraceOrigin})
 	if err != nil {
 		return nil, err
 	}
@@ -655,6 +656,12 @@ func (m *Manager) coldRestart(ctx context.Context, i int, opt StartOptions, expe
 		bridgeBoot: opt.bridgeBoot, bridgeRecovery: opt.bridgeRecovery,
 		prefetchPackage: opt.prefetchPackage})
 	if err != nil {
+		// Only the new headless Next transaction owns cleanup of a second
+		// boot that actually launched. Preserve that boot, never the first
+		// or an adopted boot, and do not change the error for its caller.
+		if headlessNextTrial && r != nil && r.Launched && r.qemu.PID != 0 && r.qemu.Created != 0 {
+			return r, err
+		}
 		return nil, err
 	}
 	r.Warnings = append(append([]string{}, sr.Warnings...), r.Warnings...)

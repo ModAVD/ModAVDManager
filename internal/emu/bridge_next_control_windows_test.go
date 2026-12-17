@@ -4,12 +4,14 @@ package emu
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
@@ -346,5 +348,172 @@ func TestB6InterruptedStartRecoveryRecord(t *testing.T) {
 				t.Fatalf("state=%q, messages=%q", state, col.Messages())
 			}
 		})
+	}
+}
+
+// Keep real command admission, nested Start/coldRestart and Stop. Guest and
+// launcher I/O are fakes, so a failed second launch can never leave a real QEMU.
+func TestB6NestedNextTrialFailureCleanup(t *testing.T) {
+	for _, tc := range []struct {
+		name                     string
+		pidDelta                 uint32
+		reused, missing, cleaned bool
+	}{
+		{name: "owned second boot", cleaned: true},
+		{name: "same PID reused", reused: true},
+		{name: "different PID", pidDelta: 1},
+		{name: "unverifiable creation time", missing: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := portPlanRoot(t)
+			m := New(r, nil)
+			noQemuProcesses(t)
+			in := nextBootInstance(t, m, CreateRequest{})
+			ctx, i := t.Context(), in.Index
+			if err := m.setNextBridge(ctx, i, "", nextBridgeID()); err != nil {
+				t.Fatal(err)
+			}
+			oldStep, oldScan, oldStop := startInstanceStep, qemuScan, stopOpsOf
+			t.Cleanup(func() { startInstanceStep, qemuScan, stopOpsOf = oldStep, oldScan, oldStop })
+			first := fakeProcessAt(4216, time.Now().Add(-time.Minute))
+			second := fakeProcessAt(4226, time.Now())
+			current := host.Process{}
+			qemuScan = func([]int) map[int]host.Process {
+				if current.PID != 0 {
+					return map[int]host.Process{i: current}
+				}
+				return nil
+			}
+			var stops []host.Process
+			stopOpsOf = func(_ *Manager, _ context.Context, index int, got host.Process) stopOps {
+				if index != i || got != first && got != second {
+					t.Fatalf("refused to stop unowned process: %d %+v", index, got)
+				}
+				stops = append(stops, got)
+				return (&stopFake{syncOK: true, onGraceful: func() { current = host.Process{} }}).ops()
+			}
+			bootFailure := errors.New("inert second cold boot failure")
+			bootCount := 0
+			startInstanceStep = func(mm *Manager, _ context.Context, inst *avd.Instance, opt StartOptions, _ time.Time) (*StartResult, error) {
+				bootCount++
+				if inst.Index != i || opt.nextBridgeAction != "uninstall" || !opt.bridgeLocked || !mm.lockHeld(i, "bridge") {
+					t.Fatal("lost proven ownership of uninstall")
+				}
+				switch bootCount {
+				case 1:
+					current = first
+					return &StartResult{Launched: true, qemu: first, nextRestart: true}, nil
+				case 2:
+					if !opt.nextRestarted || current.PID != 0 {
+						t.Fatal("second cold boot did not follow the first shutdown")
+					}
+					current = second
+					current.PID += tc.pidDelta
+					if tc.reused {
+						current.Created++
+					}
+					if tc.missing {
+						current.Created = 0
+					}
+					return &StartResult{Launched: true, qemu: second}, bootFailure
+				default:
+					t.Fatal("unbounded restart")
+					return nil, nil
+				}
+			}
+			result, err := m.Bridge(ctx, i, "uninstall")
+			if !errors.Is(err, bootFailure) || bootCount != 2 || result == nil || result.Stopped != tc.cleaned {
+				t.Fatalf("two cold boots must propagate the original error and accurate cleanup: %v %+v", err, result)
+			}
+			wantStops := 1
+			if tc.cleaned {
+				wantStops++
+			}
+			if len(stops) != wantStops || stops[0] != first || tc.cleaned && (stops[1] != second || current.PID != 0) || !tc.cleaned && current.PID == 0 {
+				t.Fatalf("unsafe or missing cleanup: stopped=%+v current=%+v", stops, current)
+			}
+			if state, _ := m.Root.InstanceMeta(i).Get(avd.NextBridgeKey).Str(); state != nextBridgeRecovery {
+				t.Fatalf("failed trial lost recovery: %q", state)
+			}
+		})
+	}
+}
+
+// Use the actual post-boot transaction step and real Start→coldRestart→Start
+// orchestration, with only the owned guest/launcher I/O replaced by fixtures.
+func TestB6InstallClearsTrialOnceAndReverifies(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	noQemuProcesses(t)
+	in := nextBootInstance(t, m, CreateRequest{})
+	ctx, i := t.Context(), in.Index
+	if err := m.setNextBridge(ctx, i, "", nextBridgeRecovery); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := m.lockBridgeOperation(i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Unlock()
+	oldStep, oldScan, oldStop := startInstanceStep, qemuScan, stopOpsOf
+	t.Cleanup(func() { startInstanceStep, qemuScan, stopOpsOf = oldStep, oldScan, oldStop })
+	first := fakeProcessAt(4216, time.Now().Add(-time.Minute))
+	second := fakeProcessAt(4226, time.Now())
+	current := host.Process{}
+	qemuScan = func([]int) map[int]host.Process {
+		if current.PID != 0 {
+			return map[int]host.Process{i: current}
+		}
+		return nil
+	}
+	stops, boots, clears, verifies := 0, 0, 0, 0
+	stopOpsOf = func(_ *Manager, _ context.Context, index int, got host.Process) stopOps {
+		if index != i || got != first || current != first {
+			t.Fatalf("unexpected stop target %d %+v", index, got)
+		}
+		stops++
+		return (&stopFake{syncOK: true, onGraceful: func() { current = host.Process{} }}).ops()
+	}
+	firstID, secondID := b5ID, "11111111-2222-3333-4444-555555555555"
+	cleanupScript, receipt := nextBridgeFallbackScript(firstID, true)
+	m.ADB.Exec = func(_ context.Context, args []string, out, _ io.Writer) int {
+		switch args[len(args)-1] {
+		case cleanupScript:
+			if starts := boots; starts != 1 || current != first {
+				t.Fatalf("wrong boot cleared marker: %d %+v", starts, current)
+			}
+			clears++
+			fmt.Fprintln(out, receipt)
+		case nextListsProbe():
+			if boots != 2 || stops != 1 || clears != 1 || current != second {
+				t.Fatal("verification must use the restarted guest")
+			}
+			verifies++
+			fmt.Fprintf(out, "%s\ncom.hypergryph.arknights\n0\n0\n\nok\n", secondID)
+		default:
+			t.Fatalf("unexpected guest command %q", args)
+		}
+		return 0
+	}
+	startInstanceStep = func(mm *Manager, ctx context.Context, inst *avd.Instance, opt StartOptions, _ time.Time) (*StartResult, error) {
+		boots++
+		if boots > 2 || opt.nextBridgeAction != "install" || !opt.bridgeLocked || !mm.lockHeld(i, "bridge") ||
+			opt.nextRestarted != (boots == 2) || current.PID != 0 {
+			t.Fatal("invalid nested install boot")
+		}
+		current = first
+		id := firstID
+		if boots == 2 {
+			current, id = second, secondID
+		}
+		result := &StartResult{Launched: true, qemu: current}
+		mm.finishNextBridgeStart(ctx, inst, setupLaunched, id, opt, nextBridgeTestSettings(t, "", nil), result)
+		return result, nil
+	}
+	result, err := m.Start(ctx, i, StartOptions{Headless: true, bridgeLocked: true, nextBridgeAction: "install"})
+	if err != nil || result == nil || !result.nextBridgeChecked || result.nextRestart || result.qemu != second ||
+		boots != 2 || stops != 1 || clears != 1 || verifies != 1 {
+		t.Fatalf("install did not clear/restart/reverify once: %+v %v; boots=%d stops=%d clears=%d verifies=%d",
+			result, err, boots, stops, clears, verifies)
 	}
 }
