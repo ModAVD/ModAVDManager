@@ -1,4 +1,7 @@
 {
+  "源端无权读取，将跳过目录：{list}": "The source cannot read these directories; they will be skipped: {list}",
+  "源端无权读取，已跳过目录：{list}": "The source could not read these directories and skipped them: {list}",
+  "跳过 {n} 个读不了的目录": "skipped {n} unreadable directories",
   "{who}已保存应用 root 设置": "Saved the app root setting for {who}",
   "应用 root": "App root",
   "配置文件读不出，应用 root 保持原样": "Could not read the settings file; app root stays as it is",

@@ -439,6 +439,10 @@ var importStreamFunc = importStream
 // want is the size counted before the transfer: an item whose transferred bytes differ is not published.
 // unreadable is the number of files in it the source shell cannot read (example is one of them), already left out of want.
 func copyResource(ctx context.Context, src, dst importDevice, full string, want int64, unreadable int, example string, overwrite bool, p *importProgress) error {
+	return copyResourceSelected(ctx, src, dst, full, want, unreadable, example, overwrite, p, nil)
+}
+
+func copyResourceSelected(ctx context.Context, src, dst importDevice, full string, want int64, unreadable int, example string, overwrite bool, p *importProgress, exclude []string) error {
 	parent, name := path.Split(full)
 	parent = strings.TrimSuffix(parent, "/")
 	if name == importMounts {
@@ -475,7 +479,9 @@ func copyResource(ctx context.Context, src, dst importDevice, full string, want 
 	}
 	defer cleanup()
 	read := importPublicCD(parent) + " && tar -cf - " + importQuote("./"+name)
-	if unreadable > 0 {
+	if len(exclude) > 0 {
+		read = importResourceArchive(parent, name, exclude)
+	} else if unreadable > 0 {
 		// tar skips a file it cannot open and exits 1 at the end. Only that status is let through; the size check below
 		// still proves everything else arrived.
 		read = importPublicCD(parent) + " && { tar -cf - " + importQuote("./"+name) + " || [ $? = 1 ]; }"

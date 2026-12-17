@@ -416,7 +416,7 @@ func importInstanceGame(ctx context.Context, src, dst importDevice, plan instanc
 			result.Incomplete = true
 			return result, err
 		}
-		if err := copyResource(ctx, src, resDev, r.Path, r.Size, r.Unreadable, r.Example, plan.Overwrite, p); err != nil {
+		if err := copyResourceSelected(ctx, src, resDev, r.Path, r.Size, r.Unreadable, r.Example, plan.Overwrite, p, r.Excluded); err != nil {
 			result.Incomplete = true
 			if e := ctxErr(ctx); e != nil {
 				return result, e
@@ -429,6 +429,10 @@ func importInstanceGame(ctx context.Context, src, dst importDevice, plan instanc
 	if p.done != p.total {
 		result.Incomplete = true
 		return result, errs.New(errs.Internal, "源文件大小在导入期间发生变化，请退出游戏后重试")
+	}
+	result.SkippedDirs = plan.SkippedDirs
+	if len(result.SkippedDirs) > 0 {
+		dst.m.Log.Warnf("game import: %s skipped %d denied source resource directories", plan.Package, len(result.SkippedDirs))
 	}
 	p.update()
 	return result, nil

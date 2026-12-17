@@ -113,6 +113,15 @@ test('an unfinished import says what is in the target and how a retry goes', () 
   assert.doesNotMatch(blocked, /可以直接重试/);
 });
 
+test('a partial local import keeps exact skipped directories in the activity without asking for a retry', () => {
+  const denied = ['data/example.game/files/locked[1]', 'obb/example.game/hidden'];
+  const text = fmt.gameImportText([{
+    package: 'example.game', resource_bytes: 18, skipped_dirs: denied,
+  }]);
+  assert.ok(text.includes('源端无权读取，已跳过目录：' + denied.join('、')), text);
+  assert.doesNotMatch(text, /重试/);
+});
+
 test('a canceled or unfinished comparison never suggests overwrite', () => {
   for (const r of [
     { package: 'canceled.app', error: '已取消', incomplete: true, retry: 'safe' },

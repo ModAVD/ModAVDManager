@@ -136,6 +136,8 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` lists installations. Add `sourc
 | POST | `/api/update/handoff/receive` | `{id}` | 200 `{received}`, used by a restarted launcher to deliver this handoff to an already running manager |
 | POST | `/api/update/apply` | `{confirmed?}` | 202 `Job` (`kind` is `update`, a root job, `index` is `-1`): updates this root folder, see "Update" below; the result is `{handoff, version, stopped, message}` |
 
+A local `modavd` browse or import result may contain `skipped_dirs`: source resource directories denied to ADB, relative to `/sdcard/Android`. Their subtrees are neither counted in `resource_bytes` nor copied. An import that copied everything else reports these paths as a partial import, not an import failure.
+
 `{i}` is the instance number (0–9, except 5).
 
 - JSON request bodies: unknown fields return 400 `usage` (a misspelled field name is visible on the page right away); an empty body means all defaults; a PATCH with no field at all returns 400 `usage`.

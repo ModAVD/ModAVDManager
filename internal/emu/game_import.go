@@ -31,10 +31,11 @@ type GameImportResult struct {
 	Name string `json:"name,omitempty"`
 	// APKHash: "match" (installed and the source and target hashes agree),
 	// "mismatch" (they do not) or "reused" (the same APKs were already there).
-	APKHash        string `json:"apk_hash,omitempty"`
-	SkippedFiles   int    `json:"skipped_files,omitempty"`
-	SkippedBytes   int64  `json:"skipped_bytes,omitempty"`
-	SkippedExample string `json:"skipped_example,omitempty"`
+	APKHash        string   `json:"apk_hash,omitempty"`
+	SkippedFiles   int      `json:"skipped_files,omitempty"`
+	SkippedBytes   int64    `json:"skipped_bytes,omitempty"`
+	SkippedExample string   `json:"skipped_example,omitempty"`
+	SkippedDirs    []string `json:"skipped_dirs,omitempty"` // relative to /sdcard/Android
 	// Incomplete: the app was only partly moved (a failure or a cancel).
 	Incomplete bool   `json:"incomplete,omitempty"`
 	Error      string `json:"error,omitempty"`
