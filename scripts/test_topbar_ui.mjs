@@ -559,7 +559,7 @@ test('the store and KernelSU rows show only while a classic instance exists', as
   const onlyNext = await panels();
   onlyNext.S.check = READY;
   onlyNext.S.components = OPTIONAL;
-  onlyNext.S.list = { instances: [{ engine: 'next' }] };
+  onlyNext.S.list = { engines: [{ kind: 'next' }], instances: [{ engine: 'next' }] };
   onlyNext.P.openComponents();
   assert.equal(onlyNext.P.showClassicOptions(onlyNext.S.list), false);
   const boxes = (p) => all(parts(p).optional).filter(x => x.className === 'store-box');
@@ -569,12 +569,21 @@ test('the store and KernelSU rows show only while a classic instance exists', as
   const withClassic = await panels();
   withClassic.S.check = READY;
   withClassic.S.components = OPTIONAL;
-  withClassic.S.list = { instances: [{ engine: 'next' }, { engine: 'classic' }] };
+  withClassic.S.list = { engines: [{ kind: 'next' }], instances: [{ engine: 'next' }, { engine: 'classic' }] };
   withClassic.P.openComponents();
   assert.equal(withClassic.P.showClassicOptions(withClassic.S.list), true);
   assert.ok(boxes(withClassic).every(x => !x.hidden), 'both rows are shown');
   // not read yet: keep the rows rather than lose a classic instance's options
   assert.equal(withClassic.P.showClassicOptions(null), true);
+  // a host without the new engine (macOS, Linux) has classic instances only, and macOS cannot create any: an empty
+  // folder still shows the store and KernelSU rows, the store download included
+  const noNext = await panels();
+  noNext.S.check = READY;
+  noNext.S.components = OPTIONAL;
+  noNext.S.list = { instances: [] };
+  noNext.P.openComponents();
+  assert.equal(noNext.P.showClassicOptions(noNext.S.list), true);
+  assert.ok(boxes(noNext).every(x => !x.hidden), 'both rows are shown on an empty folder of a host without the new engine');
 });
 
 test('组件 opened while the root can boot lands on the top, with no item focused', async () => {
@@ -605,13 +614,14 @@ test('组件 opened while components are missing lands on the 组件 row; a clic
 // own id), and engine_checks has each engine's own gate. engine: true = the new
 // engine is usable; 'marker' = its files are there but the marker does not
 // match; false = no engine beyond classic.
-const IMG = ({ classic = false, next = false, adb = true, engine = true, classicRow = false } = {}) => {
+// classicOnly: the root has classic instances only, so the new engine's image is no blocker (a hint for new instances)
+const IMG = ({ classic = false, next = false, adb = true, engine = true, classicRow = false, classicOnly = false } = {}) => {
   const gate = (kind, image) => {
     const missing = [...(adb ? [] : ['platform-tools']), ...(image ? [] : ['system-image'])];
     // 'marker': every file is there but the engine's marker does not match: no id is missing, its emulator item fails
     return { kind, ready: !missing.length && !(kind === 'next' && engine === 'marker'), ...(missing.length ? { missing } : {}) };
   };
-  const met = adb && next && engine !== 'marker' && engine !== 'missing';
+  const met = classicOnly ? adb && classic : adb && next && engine !== 'marker' && engine !== 'missing';
   const components = [
     { id: 'platform-tools', name: '平台工具（adb）', version: '37.0.1', installed: adb },
     { id: 'emulator', name: 'Android 模拟器（emulator）', installed: true },
@@ -621,7 +631,8 @@ const IMG = ({ classic = false, next = false, adb = true, engine = true, classic
   return {
     ready: met,
     items: [{ id: 'accel', title: '硬件加速', ok: true, blocking: true, reason: 'ok' },
-      { id: 'components', title: '组件', ok: adb && next, blocking: true, reason: adb && next ? 'ok' : '这个目录里缺少：系统镜像', advice: adb && next ? '' : '补全' }],
+      { id: 'components', title: '组件', ok: classicOnly ? adb && classic : adb && next, blocking: true, reason: met ? 'ok' : '这个目录里缺少：系统镜像', advice: met ? '' : '补全' },
+      ...(classicOnly && !next ? [{ id: 'new-instance', title: '新建实例', ok: false, blocking: false, reason: '新建实例还缺：' + NEXT_IMAGE_NAME, advice: '补全' }] : [])],
     components,
     ...(engine ? { engine_checks: [gate('classic', classic), gate('next', next)] } : {}),
     ...(engine !== false ? { system_image: { choice: false, satisfied_by: [], images: [
@@ -662,6 +673,7 @@ test('only Android 17 installed: no banner, no 暂时不能开机, the required 
 
 test('neither image installed: the required row is the new engine\'s, 缺少, 补全组件 offers its download', async () => {
   const p = await panels();
+  p.S.list = { engines: [{ kind: 'next' }], instances: [] };
   const chip = h('button');
   p.S.check = IMG();
   p.S.components = OPTIONAL;
@@ -695,6 +707,21 @@ test('the Android 14 image is a required row only with a classic instance', asyn
   assert.deepEqual(requiredRows(p).map(rowCells).at(-1), [CLASSIC_IMAGE_NAME, '安卓 14 镜像缺失，已不再提供下载', '缺少']);
 });
 
+test('only classic instances and only the Android 14 image: no alarm, no 暂时不能开机, a hint that new instances need Android 17', async () => {
+  const p = await panels();
+  const chip = h('button');
+  p.S.check = IMG({ classic: true, classicRow: true, classicOnly: true });
+  p.S.components = OPTIONAL;
+  p.P.renderComponentsChip(chip);
+  assert.ok(!chip.classList.contains('is-alarm'));
+  assert.equal(chip.getAttribute('aria-label'), '组件');
+  p.P.openComponents();
+  const { check } = parts(p);
+  const sum = all(check).find(x => /check-sum/.test(x.className)).textContent;
+  assert.doesNotMatch(sum, /暂时不能开机/);
+  assert.match(sum, /可以开机，有提示/);
+  assert.match(check.textContent, /新建实例还缺/);
+});
 test('a broken Next marker: the required rows stay the new engine\'s', async () => {
   const p = await panels();
   p.S.check = IMG({ next: true, engine: 'marker', classicRow: true });
@@ -744,8 +771,18 @@ test('every check row says its state with a pill at its right end and has no ico
   assert.deepEqual(failed.childNodes.map(x => x.childNodes[0].textContent), ['组件', '显卡', '显卡 Vulkan']);
 });
 
+test('a host without the new engine: 补全组件 offers the classic download (about 1.5 GB)', async () => {
+  const p = await panels();
+  p.S.check = MISSING;
+  p.S.components = OPTIONAL;
+  p.P.openComponents();
+  assert.match(parts(p).check.textContent, /先显示许可协议，同意后下载（约 1\.5 GB）/);
+  assert.doesNotMatch(parts(p).check.textContent, /Android 17/);
+});
+
 test('三个框: the check items, 必需组件 with 补全组件 as its last row, 可选组件', async () => {
   const p = await panels();
+  p.S.list = { engines: [{ kind: 'next' }], instances: [] };
   p.S.check = MISSING;
   p.S.components = OPTIONAL;
   p.P.openComponents();

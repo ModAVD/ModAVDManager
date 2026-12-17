@@ -249,6 +249,20 @@ func mustParse(t *testing.T, args ...string) *invocation {
 	return inv
 }
 
+// TestBuildCreateRequestDefaultEngine: a new instance is the new engine; classic is a usage error, and an empty --engine is
+// as good as none.
+func TestBuildCreateRequestDefaultEngine(t *testing.T) {
+	withFakeMemory(t)
+	for _, args := range [][]string{{"create"}, {"create", "--engine", ""}, {"create", "--engine", "next"}} {
+		req, err := buildCreateRequest(mustParse(t, args...))
+		if err != nil || req.Engine != engine.Next {
+			t.Errorf("%v: engine %q, %v", args, req.Engine, err)
+		}
+	}
+	if _, err := buildCreateRequest(mustParse(t, "create", "--engine", "classic")); errs.CodeOf(err) != errs.Usage {
+		t.Errorf("classic: %v", err)
+	}
+}
 func TestBuildCreateRequest(t *testing.T) {
 	withFakeMemory(t)
 	req, err := buildCreateRequest(mustParse(t, "create"))

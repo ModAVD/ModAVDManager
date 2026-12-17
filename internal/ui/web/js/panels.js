@@ -6,7 +6,7 @@ import { api } from './api.js';
 import { S, update, subscribe, instance, jobsSorted, ksuOffered, previewEngines } from './store.js';
 import { openDialog } from './ui.js';
 import { fold } from './fold.js';
-import { requiredComponents } from './images.js';
+import { requiredComponents, hasNextEngine } from './images.js';
 import { openSettings } from './forms.js';
 import { openComponentFetch, activeJob, latestJob, progressText, createExportPanel, loadDiagnostics, storeBox, fillStoreBox, ksuBox, fillKSUBox } from './diagnostics.js';
 import { KIND, KIND_ICON, STATE, STATE_TONE, clock, dur, label, quoted, defaultName, parseTime, pct, stripInst, stopMethod, diskCompactText, diskReclaimText, gameImportText, playStoreText, ksuText, gles32Text } from './format.js';
@@ -105,7 +105,7 @@ function fetchRow() {
 }
 
 function fillFetchRow(b) {
-  setText(b.note, t('先显示许可协议，同意后下载 Android 17 Google Play 镜像（约 2.2 GB）'));
+  setText(b.note, hasNextEngine(S.list) ? t('先显示许可协议，同意后下载 Android 17 Google Play 镜像（约 2.2 GB）') : t('先显示许可协议，同意后下载（约 1.5 GB）'));
   const run = activeJob('components');
   const last = run ? null : latestJob('components');
   const failed = last && last.state === 'failed' ? last : null;
@@ -233,8 +233,11 @@ function checkPanel() {
   return { body: h('div', null, sum, box, checks, compsBox, h('div', { class: 'check-foot' }, when, again)), dispose: un, focus };
 }
 
-// A successful empty/Next-only inventory proves these maintenance components are not needed.
+// The store's and KernelSU's rows are the classic engine's. Where the new engine runs (Windows) a successful empty or
+// Next-only inventory proves they are not needed; a host without it (macOS, Linux) has only classic instances, so
+// its rows always show, an empty folder included.
 export function showClassicOptions(list) {
+  if (!hasNextEngine(list)) return true;
   return !Array.isArray(list?.instances) || list.instances.some((i) => i?.engine !== 'next');
 }
 
@@ -242,7 +245,7 @@ export function showClassicOptions(list) {
 // it), each a row that unfolds to what it is and its buttons, then any other optional component the server lists.
 // box(target) is the row of 'playStore' or 'ksu' while it is shown.
 function optionalPanel() {
-  const store = storeBox();
+  const store = storeBox('check');
   const ksu = ksuBox();
   const error = h('div', { class: 'form-error', role: 'alert', hidden: true });
   const list = h('div', { class: 'opt-list', 'data-empty': t('正在读取组件状态…') });

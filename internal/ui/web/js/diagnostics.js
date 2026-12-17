@@ -5,6 +5,7 @@ import { api } from './api.js';
 import { openDialog, toast, toastError, copyText } from './ui.js';
 import { fmtBytes, label } from './format.js';
 import { fold } from './fold.js';
+import { hasNextEngine } from './images.js';
 import * as A from './actions.js';
 
 // before a package exists; afterwards the panel shows the note that came with it (what is inside, what may be shared)
@@ -70,7 +71,9 @@ let upload = null; // {n, bytes} while an import's files are being handed to the
 
 export const storeStatus = () => (S.components && S.components.play_store) || null;
 export const ksuStatus = () => (S.components && S.components.kernelsu) || null;
+const nextHost = () => hasNextEngine(S.list);
 const storeArchive = () => (storeStatus() || {}).archive || 'x86_64-34_r14.zip';
+const storeDownload = () => `${(((storeStatus() || {}).download_bytes || 1510752654) / 1e9).toFixed(1)} GB`;
 const storeInstallNote = () => (storeStatus() || {}).install_supported === false
   ? t('当前平台尚未开放实例内安装与移除。')
   : t('新建的经典实例不带商店，要用的实例在「更多操作」里补全。');
@@ -176,7 +179,7 @@ export function ksuBox() {
   b.note = h('p', { class: 'store-note' });
   b.risk = ksuRiskNote();
   b.links = h('ul', { class: 'ksu-files' });
-  ({ el: b.el, sum: b.sum } = fold('opt-row', [h('span', { class: 'row-title', text: t('KernelSU 组件（实验，安卓 14 实例用）') }), b.pill],
+  ({ el: b.el, sum: b.sum } = fold('opt-row', [h('span', { class: 'row-title', text: (nextHost() ? t('KernelSU 组件（实验，安卓 14 实例用）') : t('KernelSU 组件（实验）')) }), b.pill],
     h('div', { class: 'fold-body' }, b.state, b.missing, b.note, b.risk, b.running, b.err, b.choose, b.links), b.input));
   fillKSUBox(b);
   return b;
@@ -311,10 +314,11 @@ function confirmLegacy(b) {
   });
 }
 
-// storeBox: the Google Play Store's row in 组件's 可选组件: its name and pill; unfolded, what it is, the import entry
-// and an import that runs or failed. The store files are no longer downloaded. fillStoreBox updates it from S.
-export function storeBox() {
-  const b = { sig: null };
+// storeBox: the store's part of 补全组件 (mode 'fetch': a box to tick, checked to start with when asked) and of
+// 组件's 可选组件 (mode 'check': its own row with 下载…). Both offer 「使用我自己的文件…」 and show an import that runs or
+// failed. fillStoreBox updates it from S; b.wanted() says whether the fetch should take the store along.
+export function storeBox(mode, checked) {
+  const b = { mode, sig: null };
   // the picker lives inside the dialog: the rest of the page is inert while a dialog is open
   b.input = h('input', { type: 'file', multiple: true, accept: '.zip,.apk,.der', hidden: true, tabindex: '-1', 'aria-hidden': 'true' });
   b.input.addEventListener('change', () => {
@@ -331,12 +335,24 @@ export function storeBox() {
   b.cancel = btn('btn btn-ghost btn-sm', t('取消'), () => b.id && A.cancelJob(b.id));
   b.running = h('div', { class: 'diag-running', role: 'status', hidden: true }, h('span', { class: 'spin' }), b.text, b.cancel);
   b.err = h('div', { class: 'form-error', role: 'alert', hidden: true });
-  // a row of 可选组件: its name and its pill; unfolded, what it is and its buttons
-  b.pill = h('span', { class: 'pill tone-idle', text: t('没有') });
-  b.choose = h('div', { class: 'diag-actions' }, b.own);
-  b.note = h('p', { class: 'store-note' });
-  ({ el: b.el, sum: b.sum } = fold('opt-row', [h('span', { class: 'row-title', text: t('{name}（安卓 14 实例用）', { name: t('Google Play 商店服务') }) }), b.pill],
-    h('div', { class: 'fold-body' }, b.note, b.state, b.running, b.err, b.choose), b.input));
+  if (mode === 'fetch') {
+    b.box = h('input', { type: 'checkbox', id: 'lic-store', checked: !!checked, 'aria-describedby': 'lic-store-h' });
+    b.choose = h('div', { class: 'store-choose' },
+      h('label', { class: 'checkbox' }, b.box, b.label = h('span')),
+      b.note = h('p', { class: 'f-hint', id: 'lic-store-h' }),
+      h('div', { class: 'store-own' }, b.own));
+    b.el = h('div', { class: 'store-opt' }, b.choose, b.state, b.running, b.err, b.input);
+  } else {
+    // 组件's 可选组件: a row of that list, its name and its pill; unfolded, what it is and its two buttons
+    b.title = h('span', { class: 'row-title' });
+    b.pill = h('span', { class: 'pill tone-idle', text: t('没有') });
+    b.get = btn('btn btn-secondary btn-sm', [icon('download'), t('下载…')], () => { if (b.get.getAttribute('aria-disabled') !== 'true') openComponentFetch({ playStore: true }); });
+    b.choose = h('div', { class: 'diag-actions' }, b.get, b.own);
+    b.note = h('p', { class: 'store-note' });
+    ({ el: b.el, sum: b.sum } = fold('opt-row', [b.title, b.pill],
+      h('div', { class: 'fold-body' }, b.note, b.state, b.running, b.err, b.choose), b.input));
+  }
+  b.wanted = () => mode === 'fetch' && !!b.box.checked && !b.box.disabled && !(storeStatus() || {}).ready;
   fillStoreBox(b);
   return b;
 }
@@ -346,16 +362,28 @@ export function fillStoreBox(b) {
   const ready = !!(st && st.ready);
   const imp = activeJob('playstore-import');
   // 可选组件 has no other place that shows a fetch outside a failed 组件 item: say it here too
-  const run = imp || activeJob('components');
+  const run = imp || (b.mode === 'check' ? activeJob('components') : null);
   const last = imp ? null : latestJob('playstore-import');
   const failed = b.local || (last && last.state === 'failed' ? last.error || {} : null);
   b.choose.hidden = ready;
-  setText(b.note, t('安卓 14 的商店组件已不再提供下载；可以导入已持有的 {file} 或五个文件。{note}', { file: storeArchive(), note: storeInstallNote() }));
-  const own = !!(imp || b.mine);
-  setText(b.pill, cap(own ? t('进行中') : ready ? t('已就绪') : st ? t('没有') : t('未知')));
-  b.pill.className = 'pill tone-' + (own ? 'warn' : ready ? 'ok' : 'idle');
-  unfold(b, own);
-  attr(b.own, 'aria-disabled', run || upload ? true : null);
+  // Windows (the new engine) no longer downloads the Android 14 image or the store files taken from it
+  const retired = nextHost();
+  if (b.label) setText(b.label, t('同时补全 Google Play 商店服务（约 {size}，可选）', { size: storeDownload() }));
+  setText(b.note, retired
+    ? t('安卓 14 的商店组件已不再提供下载；可以导入已持有的 {file} 或五个文件。{note}', { file: storeArchive(), note: storeInstallNote() })
+    : t('从 Google 官方下载 Google Play 版系统镜像（约 {size}），同样受许可协议约束，只保留商店的五个文件；也可导入 {file} 或五个文件。{note}', { size: storeDownload(), file: storeArchive(), note: storeInstallNote() }));
+  if (b.mode === 'check') {
+    setText(b.title, retired ? t('{name}（安卓 14 实例用）', { name: t('Google Play 商店服务') }) : t('Google Play 商店服务'));
+    b.get.hidden = retired;
+    const own = !!(imp || b.mine);
+    setText(b.pill, cap(own ? t('进行中') : ready ? t('已就绪') : st ? t('没有') : t('未知')));
+    b.pill.className = 'pill tone-' + (own ? 'warn' : ready ? 'ok' : 'idle');
+    unfold(b, own);
+    for (const x of [b.get, b.own]) attr(x, 'aria-disabled', run || upload ? true : null);
+  } else {
+    b.box.disabled = !!(imp || upload);
+    attr(b.own, 'aria-disabled', run || upload ? true : null);
+  }
   // ready: only the status line, which already says where to add the store; the download / import note is for the
   // box that has nothing yet
   b.note.hidden = ready;
@@ -377,12 +405,14 @@ export function fillStoreBox(b) {
 
 // 补全组件: pick the source, read the license that source serves, agree, the job starts. The dialog opens at once
 // with the saved source, so a source that cannot be reached shows its error here and another one can be picked.
-// Windows downloads the Next image only (Android 14 is retired); a host without it keeps its classic download.
-// Classic imports remain in the separate component row.
+// Windows downloads the Next image only (Android 14 is retired); a host without the new engine keeps its classic table,
+// store download included (opts.playStore ticks 「同时补全 Google Play 商店服务」 to start with, 电脑检查's 下载…).
+// opts.engine names the table ('next': the API 37 image). Called as a click handler too (opts is the event then).
 export function openComponentFetch(opts) {
   if (licenseCtl) return;
-  const hasNext = Array.isArray(S.list?.engines) && S.list.engines.some((e) => e.kind === 'next');
-  const kind = opts?.engine || (hasNext ? 'next' : 'classic');
+  const asked = opts && typeof opts === 'object' ? opts : {};
+  const hasNext = nextHost();
+  const kind = asked.engine ? String(asked.engine) : hasNext ? 'next' : 'classic';
   if (kind === 'classic' && hasNext) return; // Windows: Android 14 downloads are retired
   const running = activeJob('components') || activeJob('playstore-import');
   if (running) {
@@ -396,9 +426,7 @@ export function openComponentFetch(opts) {
   const customCtl = h('div', { class: 'f-ctl', hidden: true }, custom,
     h('p', { class: 'f-hint', text: t('一个或几个 HTTP(S) 目录地址，用逗号分开，按顺序试。不管从哪里下载，文件都按管理器里写好的校验值核对。') }));
   const fields = h('div', { class: 'fields' },
-    h('p', { class: 'f-hint', text: kind === 'next'
-      ? t('这次下载 API 37 Google Play 系统镜像（约 2.2 GB），自带商店。KernelSU 随 ModAVD 整包提供。')
-      : t('这次补全经典引擎的组件和系统镜像。') }),
+    kind === 'next' && h('p', { class: 'f-hint', text: t('这次下载 API 37 Google Play 系统镜像（约 2.2 GB），自带商店。KernelSU 随 ModAVD 整包提供。') }),
     h('label', { class: 'f-label', for: 'lic-src', text: t('下载源') }),
     h('div', { class: 'f-ctl' }, select,
       h('p', { class: 'f-hint', id: 'lic-src-note', text: t('同意并下载时会记住所选下载源，modavd components fetch 也用它。') })),
@@ -459,9 +487,11 @@ export function openComponentFetch(opts) {
     }
     agree.disabled = select.disabled = custom.disabled = true;
     const body = { source: p.source, mirror_urls: p.urls };
-    const fetchBody = { accept_license: true, ...body, license_sha256: shown.sha, engine: kind };
+    const fetchBody = { accept_license: true, ...body, license_sha256: shown.sha };
+    if (kind === 'next' || asked.engine) fetchBody.engine = kind;
     try {
       await api.put('/api/components/source', body);
+      if (kind !== 'next' && store?.wanted()) fetchBody.play_store = true;
       await startJob(api.post('/api/components/fetch', fetchBody));
       d.close();
     } catch (e) {
@@ -473,16 +503,20 @@ export function openComponentFetch(opts) {
   custom.addEventListener('change', load);
   custom.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); load(); } });
 
+  // only the classic table has the store: the new engine's image comes with it
+  const store = kind === 'next' ? null : storeBox('fetch', asked.playStore === true);
   const legacy = legacyBox();
   const d = openDialog({
     title: t('Android 软件开发套件许可协议'), sub: t('组件由 Google 提供。先选下载源，读完从它取到的许可协议再决定。'), cls: 'dlg-update', light: true,
-    body: h('div', { class: 'dlg-body diag-license-body' }, fields, status, note, text, legacy.el),
+    body: h('div', { class: 'dlg-body diag-license-body' }, fields, status, note, text, store?.el, legacy.el),
     actions: { left: btn('btn btn-ghost', t('不同意'), () => d.close()), cancel: false, ok: agree },
   });
   licenseCtl = d;
+  const un = subscribe(() => { if (store) fillStoreBox(store); });
   d.onClose.push(() => {
     licenseCtl = null;
     seq++;
+    un();
   });
   loadDiagnostics().catch(() => {});
   agree.disabled = true;

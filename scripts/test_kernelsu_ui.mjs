@@ -299,7 +299,7 @@ test('the block is one folding row: its name and pill, everything else inside, n
   assert.equal(sum, b.sum);
   assert.equal(sum.tagName, 'SUMMARY');
   assert.match(sum.className, /\bfold-head\b/);
-  assert.equal(sum.textContent, 'KernelSU 组件（实验，安卓 14 实例用）没有');
+  assert.equal(sum.textContent, 'KernelSU 组件（实验）没有');
   assert.ok(sum.childNodes.includes(b.pill), 'the pill in the row');
   // the chevron last, at the row's right end
   assert.equal(String(sum.childNodes.at(-1).tagName).toLowerCase(), 'svg');

@@ -152,6 +152,7 @@ func TestCreateHTTPDefaultEngine(t *testing.T) {
 	}{
 		{"omitted", "{}", engine.Next},
 		{"explicit next", `{"engine":"next"}`, engine.Next},
+		{"empty engine", `{"engine":""}`, engine.Next},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t, nil)

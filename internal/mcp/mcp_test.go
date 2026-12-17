@@ -18,6 +18,7 @@ import (
 	"modavd/internal/appproxy"
 	"modavd/internal/avd"
 	"modavd/internal/emu"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/logx"
 )
@@ -1165,6 +1166,35 @@ func TestCreateProgressMessages(t *testing.T) {
 	}
 }
 
+// TestCreateInstanceEngine: a new instance can only be the new engine here: classic is a usage error that never reaches
+// the manager, while an omitted or empty engine is the default.
+func TestCreateInstanceEngine(t *testing.T) {
+	var got []emu.CreateRequest
+	f := &fake{create: func(ctx context.Context, req emu.CreateRequest) (*emu.InstanceInfo, error) {
+		got = append(got, req)
+		in := sampleInstance(3)
+		return &in, nil
+	}}
+	h := newHarness(t, f, nil)
+	h.initialize("2025-11-25")
+	text, isErr, _ := toolText(t, h.call(1, "create_instance", map[string]any{"index": 3, "engine": "classic"}, nil))
+	if !isErr || !strings.Contains(text, avd.ClassicCreationRetired) || len(got) != 0 {
+		t.Fatalf("classic: isError %v, %q, %d creates", isErr, text, len(got))
+	}
+	for k, args := range []map[string]any{{"index": 3}, {"index": 3, "engine": ""}, {"index": 3, "engine": "next"}} {
+		if _, isErr, _ := toolText(t, h.call(10+k, "create_instance", args, nil)); isErr {
+			t.Fatalf("%v: refused", args)
+		}
+	}
+	if len(got) != 3 {
+		t.Fatalf("%d creates, want 3", len(got))
+	}
+	for _, req := range got {
+		if req.Engine != engine.Next {
+			t.Errorf("engine %q, want next", req.Engine)
+		}
+	}
+}
 func TestNextProgress(t *testing.T) {
 	last, sent := 0.0, false
 	var got []float64

@@ -32,7 +32,9 @@ func TestCheckComponentRows(t *testing.T) {
 	if len(got) != 3 || got[2].ID != "classic-system-image" || got[2].Name != root.SystemImageName {
 		t.Errorf("classic instance: %+v", got)
 	}
-	if got := checkComponentRows(classic, next, false, false); len(got) != 1 {
+	// a host without the new engine keeps its whole table whatever instances there are: an empty folder with the
+	// image missing still lists it (and so still asks for it)
+	if got := checkComponentRows(classic, next, false, false); len(got) != 2 || got[1].ID != "system-image" || got[1].Name != root.SystemImageName {
 		t.Errorf("no next engine, no classic instance: %v", ids(got))
 	}
 	if got := checkComponentRows(classic, next, false, true); len(got) != 2 || got[1].ID != "system-image" {

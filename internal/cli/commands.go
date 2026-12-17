@@ -169,7 +169,7 @@ var commands []*command
 
 // The table is built in init: help's run function refers to it.
 func init() {
-	componentDetails := "status（默认）查看组件，和 check 里的组件一样。fetch 只补全 adb 和 Android 17 Google Play 系统镜像（约 2.2 GB）；安卓 14 镜像和商店组件已不再提供下载：" +
+	componentDetailsNext := "status（默认）查看组件，和 check 里的组件一样。fetch 只补全 adb 和 Android 17 Google Play 系统镜像（约 2.2 GB）；安卓 14 镜像和商店组件已不再提供下载：" +
 		"先从镜像取《Android 软件开发套件许可协议》全文并显示，输入 y 同意才继续，否则什么也不下；" +
 		"再依次试 googledownloads.cn、腾讯云镜像、dl.google.com，下载缺少的 adb 和所选镜像（中断了再运行会接着下），" +
 		"校验后装进 sdk\\。已经齐全的跳过；不完整的旧目录改名为 <目录>.incomplete-<时间> 留着，不删。" +
@@ -179,6 +179,23 @@ func init() {
 		"认不出或对不上的一律拒收，什么也不改；只读你的文件，不动它们。" +
 		"status 列出这五个文件在不在、从哪来（download / import），不把它算进必需组件。" +
 		"status 带 --engine next 时列出新引擎自己的启动器、qemu、emulator-check.exe、自编标记、API 37 Google Play 镜像和 KernelSU。" +
+		"不带参数时默认查看组件；source 查看或修改记住的下载源（auto、googledownloads_cn、tencent、google）。" +
+		"--json 时必须给 --accept-license（仅 fetch）。只有 Windows 有组件清单，darwin、linux 返回 unsupported。" +
+		"退出码：没同意许可协议是 2（license_declined），路径有中文、空间不够、不是 ModAVD 的文件夹是 4，" +
+		"正在补全是 5，下不成是 9（components_unavailable），下载或解压后没通过校验、导入的文件被拒收也是 9（components_rejected，" +
+		"--json 的 error.details.reason 是 unknown_file、mismatch 或 incomplete）。"
+	componentDetails := "status（默认）查看组件，和 check 里的组件一样。fetch 补全缺少的组件：" +
+		"先从镜像取《Android 软件开发套件许可协议》全文并显示，输入 y 同意才继续，否则什么也不下；" +
+		"再依次试 googledownloads.cn、腾讯云镜像、dl.google.com，下载缺少的 adb 和系统镜像（约 1.5 GB，中断了再运行会接着下），" +
+		"校验后装进 sdk\\。已经齐全的跳过；不完整的旧目录改名为 <目录>.incomplete-<时间> 留着，不删。" +
+		"--play-store 再补全可选的 Google Play 商店（playstore <i> install 要用；已经有了就跳过）：KernelSU 随整包提供。经典引擎下载 Android 14 Google Play 版系统镜像，" +
+		"从里面的 system.img 只取出商店、Play 服务、GSF、合作伙伴设置和商店的证书这五个文件，核对 SHA-256 后放进 sdk\\playstore，" +
+		"解出的镜像和下载的压缩包随即删掉，只留这五个文件。" +
+		"import-playstore 用自己的文件补全经典商店，不下载、不问许可协议：给 Google 官方的 Google Play 版镜像压缩包（x86_64-34_r14.zip，名字不限，" +
+		"按 Google 仓库清单核对大小和 SHA-1），或者那五个文件本身（名字不限，逐个核对大小和 SHA-256；给文件夹就取里面同名的几个）；" +
+		"认不出或对不上的一律拒收，什么也不改；只读你的文件，不动它们。" +
+		"status 列出这五个文件在不在、从哪来（download / import），不把它算进必需组件。" +
+		"status 带 --engine next（预览功能）时列出新引擎自己的启动器、qemu、emulator-check.exe、自编标记、API 37 Google Play 镜像和 KernelSU。" +
 		"不带参数时默认查看组件；source 查看或修改记住的下载源（auto、googledownloads_cn、tencent、google）。" +
 		"--json 时必须给 --accept-license（仅 fetch）。只有 Windows 有组件清单，darwin、linux 返回 unsupported。" +
 		"退出码：没同意许可协议是 2（license_declined），路径有中文、空间不够、不是 ModAVD 的文件夹是 4，" +
@@ -197,20 +214,29 @@ func init() {
 			"--json 时必须给 --accept-license（仅 fetch），表示已同意待下载组件的全部许可协议。" +
 			"退出码：未同意许可是 2（license_declined），未就绪或预检失败是 4，SDK 使用中或正在补全是 5，下载不可用或校验失败是 9。"
 	}
-	createEngineDetails := "不指定 --engine 时使用经典引擎。"
+	createEngineDetails := ""
+	createSetup := "做完开机设置、宿主输入法、首次初始化和 arm64 执行桥（只对内置名单里的游戏生效，"
+	createStore := "新建的实例不带 Google Play 商店，要的话建好后用 playstore <i> install 补全。"
+	playStoreFiles := "components fetch --play-store（下载）或 components import-playstore（用自己的文件）；没有就报 not_ready"
+	createEngineFlag := optEngine
 	optMemory.help = "内存：3072 / 4096 / 5120 / 6144 / 8192 MB，也可写 6G"
 	createArgs := "[--index N | --count N] [--title T] [--memory 6G] [--cpu N] [--data-gb auto|N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--no-bridge] [--timeout 1200] | --resume N"
-	componentsArgs := "[status] | source [auto|googledownloads_cn|tencent|google] | fetch [--kernelsu] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] | import-playstore <文件或文件夹>… | import-ksu <文件或文件夹>… [--lkm-sha256 SHA256] | prune-legacy [--yes]"
+	componentsArgs := "[status] | source [auto|googledownloads_cn|tencent|google] | fetch [--kernelsu] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] [--play-store] | import-playstore <文件或文件夹>… | import-ksu <文件或文件夹>… [--lkm-sha256 SHA256] | prune-legacy [--yes]"
 	if _, ok := engine.For(engine.Next); ok {
 		// The new engine runs on this host: its option is part of the help (the
 		// preview mechanism only hides engines still marked PreviewOnly).
 		createArgs = strings.Replace(createArgs, "[--no-bridge]", "[--no-bridge] [--engine next]", 1)
 		createEngineDetails = "新建只支持 Android 17 新引擎；不指定 --engine 时就是它。已有的 Android 14 实例照常能用，但不能再新建。"
+		createSetup = "做完开机设置、宿主输入法和首次初始化；经典引擎还会装 arm64 执行桥（只对内置名单里的游戏生效，"
+		createStore = "Android 17 自带 Google Play 商店；经典实例要用的话，建好后用 playstore <i> install 补全。"
+		playStoreFiles = "components import-playstore（用自己的文件）；不再提供下载，没有就报 not_ready"
+		createEngineFlag = optCreateEngine
+		componentDetails = componentDetailsNext
 		optMemory.help = "内存：经典引擎 3072 / 4096 / 5120 / 6144 / 8192 MB，新引擎 1024–6144 MB，也可写 6G"
 		optCPU.help = "核数：经典引擎 2 / 4 / 6，新引擎 1–6 之间的整数"
 		optFPS.help = "帧率：经典引擎按 15 / 30 / 60 取档，新引擎可选 15 / 30 / 60 / 75 / 90 / 100 / 120 / 144 / 165 / 180 / 200 / 240 / 280 / 300 / 360 / 480 / 500 Hz；默认 60，实际帧率取决于应用和设备"
 		componentsArgs = strings.Replace(componentsArgs, "[status]", "[status [--engine classic|next]]", 1)
-		componentsArgs = strings.Replace(componentsArgs, "fetch [--kernelsu]", "fetch [--engine next] [--kernelsu]", 1)
+		componentsArgs = strings.Replace(componentsArgs, "fetch [--kernelsu] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] [--play-store]", "fetch [--engine next] [--kernelsu] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads]", 1)
 	}
 	commands = []*command{
 		{
@@ -240,15 +266,15 @@ func init() {
 			summary: "新建一台实例，后台开机做完初始化后关机",
 			details: createEngineDetails + "不给的选项用默认值：内存 6 GB、6 核、数据盘自动扩盘、60 帧、1080p（1920×1080 / DPI 280）。经典引擎的内存和核数只能取列出的档位，不会自动凑整。" +
 				dataDiskHelp +
-				"建好文件后在后台无头开机一次，做完开机设置、宿主输入法和首次初始化；经典引擎还会装 arm64 执行桥（只对内置名单里的游戏生效，" +
+				"建好文件后在后台无头开机一次，" + createSetup +
 				"其余应用照旧；--no-bridge 不装，以后也不装），再先 sync 后正常关机，一般要几分钟，进度逐步打印（「新建中 35%」，按做完的步骤算）；" +
-				"之后第一次开机和平常一样快。Android 17 自带 Google Play 商店；经典实例要用的话，建好后用 playstore <i> install 补全。" +
+				"之后第一次开机和平常一样快。" + createStore +
 				"这期间实例的状态是 creating（status、list 里 creation_progress 是百分比），不能开机、修改或删除；失败（或被打断）是 create_failed，" +
 				"用 create --resume N 重做初始化，或者 delete N --yes 删掉。" +
 				"--count N 一次建 N 台：先取 N 个空闲编号（不够就一台不建），再按编号一台一台建，其余选项每台一样，" +
 				"给了 --title 时名称后面加序号（「T 1」「T 2」…）；每台开建前查实例所在盘的剩余空间，低于开机所需就停下，剩下的不建。" +
 				"一台失败不影响后面的；结果分 results 和 failed，有失败时退出码是第一个失败的退出码。",
-			flags: []flagSpec{optIndex, optCount, optTitle, optMemory, optCPU, optDataGB, optFPS, optResolution, optDPI, optOrientation, optLanguage, optTimeZone, optNoBridge, optKeepStock, optCreateEngine, optCreateTimeout, optResume},
+			flags: []flagSpec{optIndex, optCount, optTitle, optMemory, optCPU, optDataGB, optFPS, optResolution, optDPI, optOrientation, optLanguage, optTimeZone, optNoBridge, optKeepStock, createEngineFlag, optCreateTimeout, optResume},
 			final: true,
 			run:   runCreate, human: humanCreate, exit: exitBatch,
 		},
@@ -398,7 +424,7 @@ func init() {
 		{
 			name: "playstore", args: "<i> install|uninstall|status|gsfid", summary: "装、卸、查看 Google Play 商店，取 GSF ID",
 			details: "新建的新引擎实例自带商店，status 在关机时也返回 built-in，不支持 install 和 uninstall。经典引擎从 Android 14 Google Play 镜像取文件，先运行 " +
-				"components import-playstore（用自己的文件）；不再提供下载，没有就报 not_ready（details.reason 为 playstore_files_missing）。" +
+				playStoreFiles + "（details.reason 为 playstore_files_missing）。" +
 				"经典引擎需要执行桥和五个文件。经典实例上，install 放入商店和 Google 签名的 Play 服务、GSF、合作伙伴设置，" +
 				"藏起镜像自带的同名占位应用，再冷启动一次生效；uninstall 去掉 Google Play 装的更新、删掉这些文件，冷启动后恢复占位应用。" +
 				"实例原来关着的，做完再关掉（没做成也关掉）；开着的，冷启动后照原来的方式开回来（带窗口或无头）。" +
@@ -751,7 +777,7 @@ func buildCreateRequest(inv *invocation) (emu.CreateRequest, error) {
 		return req, err
 	}
 	req.Orientation = strPtrOpt(inv, "orientation")
-	if inv.isSet("engine") {
+	if inv.isSet("engine") && inv.strOpt("engine") != "" { // --engine "" is as good as omitted
 		k, ok := engine.Parse(inv.strOpt("engine"))
 		if !ok {
 			return req, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", inv.strOpt("engine"))
@@ -1700,7 +1726,7 @@ func fetchOptions(c *cmdCtx) (components.Options, error) {
 		Log:       c.log,
 	}
 	kind := engine.DefaultForHost()
-	if inv.isSet("engine") {
+	if inv.isSet("engine") && inv.strOpt("engine") != "" {
 		var err error
 		kind, err = engineOption(inv)
 		if err != nil {

@@ -240,6 +240,48 @@ func TestCheckClassicImageOnlyWithAClassicInstance(t *testing.T) {
 	})
 }
 
+// TestCheckClassicOnlyRootIsReady: Ready says whether the instances of the folder can start. A folder with only
+// classic instances whose Android 14 image is there is ready without the Android 17 image; what a new instance lacks
+// is a hint, not a blocker. A Next instance (or none yet) needs the Android 17 image.
+func TestCheckClassicOnlyRootIsReady(t *testing.T) {
+	t.Run("classic instance, only the Android 14 image", func(t *testing.T) {
+		m := imageChoiceManager(t, true, false, true)
+		createClassic(t, m)
+		got := runImageCheck(t, m)
+		got.wantReady(t, true)
+		if it := got.byID["components"]; it.OK == nil || !*it.OK {
+			t.Errorf("components = %+v", it)
+		}
+		hint, ok := got.byID["new-instance"]
+		if !ok || hint.OK == nil || *hint.OK || hint.Blocking || !strings.Contains(hint.Reason, root.NextSystemImageName) ||
+			!strings.Contains(hint.Advice, "components fetch --engine next") {
+			t.Errorf("new-instance hint = %+v, %v", hint, ok)
+		}
+		if e := got.byKind[root.ClassicEngineName]; !e.Ready {
+			t.Errorf("classic engine check = %+v", e)
+		}
+	})
+	t.Run("classic instance, both images: no hint", func(t *testing.T) {
+		m := imageChoiceManager(t, true, true, true)
+		createClassic(t, m)
+		got := runImageCheck(t, m)
+		got.wantReady(t, true)
+		if _, ok := got.byID["new-instance"]; ok {
+			t.Errorf("a hint with the Android 17 image there: %s", got.raw)
+		}
+	})
+	t.Run("classic and next instances: the Android 17 image is required", func(t *testing.T) {
+		m := imageChoiceManager(t, true, false, true)
+		createClassic(t, m)
+		nextInstance(t, m)
+		got := runImageCheck(t, m)
+		got.wantReady(t, false)
+		if _, ok := got.byID["new-instance"]; ok {
+			t.Errorf("a hint where the image is required: %s", got.raw)
+		}
+	})
+}
+
 // TestCheckAccelerationIsTheNewEngines: the root check is about new Next instances now, so its acceleration item is
 // the new engine's probe; the classic gate keeps its own.
 func TestCheckAccelerationIsTheNewEngines(t *testing.T) {

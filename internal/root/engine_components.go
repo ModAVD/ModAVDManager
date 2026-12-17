@@ -245,7 +245,8 @@ func (r *Root) MissingErrorFor(kind string, missing []string) *errs.Error {
 		if len(missing) == 0 {
 			missing = r.MissingFor(kind)
 		}
-		if containsString(missing, SystemImageName) {
+		// Only Windows retired the Android 14 download; other hosts keep their own image advice.
+		if CurrentPlatform().Windows() && containsString(missing, SystemImageName) {
 			return errs.New(errs.NotReady, ClassicImageMissing)
 		}
 		return r.MissingError(missing)

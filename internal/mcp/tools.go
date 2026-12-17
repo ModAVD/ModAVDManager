@@ -247,7 +247,7 @@ func toolDefs() []*toolDef {
 				}
 				if eng, err := a.optString("engine"); err != nil {
 					return nil, err
-				} else if eng != nil {
+				} else if eng != nil && *eng != "" {
 					k, ok := engine.Parse(*eng)
 					if !ok {
 						return nil, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", *eng)

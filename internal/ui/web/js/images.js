@@ -7,3 +7,10 @@
 export function requiredComponents(check) {
   return ((check && check.components) || []).filter((x) => !x.optional);
 }
+
+// hasNextEngine(list): this host runs the new engine (GET /api/instances lists it in engines). Only there is the
+// Android 14 image no longer downloaded and creating Android 14 instances retired; every other host keeps its
+// classic components, store download included.
+export function hasNextEngine(list) {
+  return Array.isArray(list?.engines) && list.engines.some((e) => e.kind === 'next');
+}

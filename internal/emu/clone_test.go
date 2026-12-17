@@ -453,7 +453,21 @@ func TestCloneCopiesInstance(t *testing.T) {
 	if res.CopiedBytes != want {
 		t.Errorf("copied %d bytes, want %d", res.CopiedBytes, want)
 	}
-	// the data disk's backing is inside the source, named relatively: the copy keeps the chain as it is
+	// A Next instance has its own system overlay inside the instance directory (the Android 14 one was the shared
+	// image's and was not asked). It is part of the copy, so its backing is inspected, and only the copy's own file:
+	// never the shared image. The relative data disk chain needs nothing.
+	seen := false
+	for _, c := range fake.ran("info") {
+		if strings.EqualFold(filepath.Base(c[len(c)-1]), "system.img.qcow2") {
+			seen = true
+			if rel, err := filepath.Rel(src.Dir, c[len(c)-1]); err != nil || strings.HasPrefix(rel, "..") {
+				t.Errorf("system overlay outside the source instance inspected: %v", c)
+			}
+		}
+	}
+	if !seen {
+		t.Errorf("the instance's own system overlay was not inspected: %v", fake.calls)
+	}
 	if len(fake.ran("rebase"))+len(fake.ran("convert")) != 0 {
 		t.Errorf("relative backing rewritten: %v", fake.calls)
 	}

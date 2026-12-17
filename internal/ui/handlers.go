@@ -82,7 +82,7 @@ func (s *server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		Language: body.Language, TimeZone: body.TimeZone,
 		DataPartitionGB: body.DataPartitionGB, FPS: body.FPS, Resolution: body.Resolution,
 		DPI: body.DPI, Orientation: body.Orientation}
-	if body.Engine != nil {
+	if body.Engine != nil && *body.Engine != "" { // "" is as good as omitted
 		k, ok := engine.Parse(*body.Engine)
 		if !ok {
 			writeError(w, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", *body.Engine))
@@ -727,7 +727,7 @@ func (s *server) handleComponentsFetch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	kind := engine.DefaultForHost()
-	if body.Engine != nil {
+	if body.Engine != nil && *body.Engine != "" {
 		var ok bool
 		kind, ok = engine.Parse(*body.Engine)
 		if !ok {
