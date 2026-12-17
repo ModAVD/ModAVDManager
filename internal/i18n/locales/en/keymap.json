@@ -1,6 +1,7 @@
 {
   "只有客体键动作能指定按松方式": "Only guest-key actions accept a press mode",
-  "客体键只支持按住或短按 Escape": "Guest keys support only a held or pulsed Escape",
+  "客体键只支持 ESCAPE 标识及按住或短按模式": "Guest keys support only the ESCAPE identifier and hold or pulse mode",
+  "备份的原选中方案不匹配": "The previous active profile does not match the replacement backup",
   "客体键需要普通字母、数字或空格单键": "A guest key needs a single unmodified letter, digit, or Space",
   "当前窗口组件未确认支持执行和编辑 Android 返回，无法保存该方案": "Cannot save this profile because Android Back execution and editing have not been confirmed for this window component",
   "当前窗口组件未确认支持执行和编辑客体 Escape，无法保存该方案": "Cannot save this profile because guest Escape execution and editing have not been confirmed for this window component",

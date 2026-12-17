@@ -42,7 +42,7 @@ POST 到 `/api/keymap/vendor-preview?vendor=ldplayer&rotation=0&keyboardLayout=u
 
 通用端点 `/api/keymap/vendor-preview` 使用基础动作集。管理器向导将相同请求发到 `POST /api/instances/{i}/keymap/vendor-preview`，以目标实例为准生成候选方案。
 
-`GET /api/instances/{i}/keymap/capabilities` 返回 `protocol`（1）、`source`（`live`、`offline` 或 `unknown`）、能力标识数组 `execute` 和 `edit`，以及两者共用的 `guestKeys`（当前为 `["ESCAPE"]` 或 `[]`）。`reason` 是可选字符串，只在来源给不出能力时出现。目前只用于「新引擎的窗口程序还不支持按键映射」这一种情况（E20）：新引擎的 `source` 为 `unknown` 或 `offline` 时都可能携带。经典实例的输出不变，不出现该字段。客体 Escape 的导入要求协议为 1，两个能力数组均含 `guestKey.v1`，且 `guestKeys` 含 `ESCAPE`，均区分大小写。条件不足的短按引用行报告 `runtime_capability_required`，在雷电失焦后仍按住 Escape 的行报告 `incompatible_key_cancel`。这两种预览原因在 `vendorOrigin` 中记为 `unsupported_action`。
+`GET /api/instances/{i}/keymap/capabilities` 返回 `protocol`（1）、`source`（`live`、`offline` 或 `unknown`）、能力标识数组 `execute` 和 `edit`，以及两者共用的 `guestKeys`（当前为 `["ESCAPE"]` 或 `[]`）。`reason` 是可选字符串，只在来源给不出能力时出现。目前用于「未核验新引擎窗口的按键映射能力」：新引擎的 `source` 为 `unknown` 或 `offline` 时都可能携带。经典实例的输出不变，不出现该字段。客体键（经典 Esc，新引擎 Android 返回）的导入要求协议为 1，两个能力数组均含 `guestKey.v1`，且 `guestKeys` 含 `ESCAPE`，均区分大小写。条件不足的短按引用行报告 `runtime_capability_required`，在雷电失焦后仍按住 Escape 的行报告 `incompatible_key_cancel`。这两种预览原因在 `vendorOrigin` 中记为 `unsupported_action`。
 
 有候选方案的实例预览会返回 `candidateHash`。向导将它与 `revision` 一起传给实例的 `keymap/import`。服务端重新计算候选方案，若摘要不同则返回 409，客户端须重新预览。省略 `candidateHash` 的厂商导入沿用通用预览的基础动作集。
 

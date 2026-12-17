@@ -100,6 +100,12 @@ func Replace(ctx context.Context, r *root.Root, index int, expected int64, profi
 		doc.Profiles[i] = next
 		if doc.ActiveProfileID == profileID {
 			doc.Enabled = false
+			if kind, ok := engine.Of(r.InstanceMeta(index)); ok && kind == engine.Next && requiresGuestKey(next) {
+				// Reopening can now obtain a fresh live receipt before undo
+				// restores the prior selection and enabled state.
+				doc.ReplacementBackup.ActiveProfileID = doc.ActiveProfileID
+				doc.ActiveProfileID = ""
+			}
 		}
 		return nil
 	})
@@ -116,6 +122,9 @@ func UndoReplacement(ctx context.Context, r *root.Root, index int, expected int6
 		doc.Profiles[i] = profile
 		if backup.Enabled != nil {
 			doc.Enabled = *backup.Enabled
+		}
+		if backup.ActiveProfileID != "" {
+			doc.ActiveProfileID = backup.ActiveProfileID
 		}
 		doc.ReplacementBackup = nil
 		return nil

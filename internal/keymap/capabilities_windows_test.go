@@ -671,6 +671,6 @@ func TestNextEscapeLaunchRequiresNextEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	if attach, err := CheckNextLaunch(r, index); err == nil || attach {
-		t.Fatalf("unreadable selection allowed keymap env: attach=%t err=%v", attach, err)
+		t.Fatalf("unchecked keymap attached to Next: attach=%t err=%v", attach, err)
 	}
 }

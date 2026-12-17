@@ -34,6 +34,10 @@ func (d Document) validate() error {
 			findProfile(d.Profiles, backup.Profile.ID) < 0 {
 			return invalid("replacementBackup", "没有与备份对应的方案版本")
 		}
+		if backup.ActiveProfileID != "" && (backup.ActiveProfileID != backup.Profile.ID ||
+			d.ActiveProfileID != "" || backup.Enabled == nil) {
+			return invalid("replacementBackup", "备份的原选中方案不匹配")
+		}
 		if err := validateProfiles([]Profile{backup.Profile}, false); err != nil {
 			return invalid("replacementBackup", "备份方案无效")
 		}
@@ -157,7 +161,7 @@ func (a Action) validate(field string, v Viewport) error {
 	switch a.Type {
 	case "guestKey":
 		if a.Key != guestKeyEscape || (a.Mode != "hold" && a.Mode != "pulse") || a.Point != nil || a.Center != nil || a.From != nil || a.To != nil || a.Radius != 0 || a.DurationMS != 0 {
-			return invalid(field, "客体键只支持按住或短按 Escape")
+			return invalid(field, "客体键只支持 ESCAPE 标识及按住或短按模式")
 		}
 	case "tap", "hold":
 		if !point(a.Point) {

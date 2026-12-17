@@ -35,6 +35,7 @@ type ReplacementBackup struct {
 	Profile          Profile `json:"profile"`
 	ReplacedRevision int64   `json:"replacedRevision"`
 	Enabled          *bool   `json:"enabled,omitempty"`
+	ActiveProfileID  string  `json:"activeProfileId,omitempty"`
 }
 
 type Exchange struct {

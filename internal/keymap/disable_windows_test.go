@@ -66,7 +66,7 @@ func openKeymapWindow(t *testing.T, r *root.Root, pid uint32, publish bool) {
 }
 
 func TestNextDisableAndReopen(t *testing.T) {
-	for _, tc := range []string{"explicit disable", "lost receipt", "ordinary action", "replace and undo", "classic"} {
+	for _, tc := range []string{"explicit disable", "lost receipt", "ordinary action", "replace and undo after reopen", "replace unselected", "classic"} {
 		t.Run(tc, func(t *testing.T) {
 			r := keymapRoot(t)
 			ctx := t.Context()
@@ -82,8 +82,8 @@ func TestNextDisableAndReopen(t *testing.T) {
 			openKeymapWindow(t, r, 10, true)
 			draft := escapeDocument()
 			draft.Revision = 0
-			if tc == "ordinary action" {
-				// An inactive Escape profile must not clear the ordinary selection.
+			if tc == "ordinary action" || tc == "replace unselected" {
+				// An inactive guest key profile must not clear the ordinary selection.
 				draft.Profiles[0].Bindings[0].Action = Action{Type: "tap", Point: []float64{0.25, 0.75}, DurationMS: 60}
 				inactive := escapeDocument().Profiles[0]
 				inactive.ID, inactive.Name, inactive.Bindings[0].ID = "other", "Other", "other-pulse"
@@ -94,16 +94,37 @@ func TestNextDisableAndReopen(t *testing.T) {
 				t.Fatal(err)
 			}
 			id := saved.ActiveProfileID
-			if tc == "replace and undo" {
-				exchange := Exchange{Format: ExchangeFormat, SchemaVersion: SchemaVersion, Profiles: saved.Profiles}
-				replaced, err := Replace(ctx, r, 1, saved.Revision, id, exchange)
-				if err != nil || replaced.Enabled || replaced.ActiveProfileID != id || replaced.ReplacementBackup == nil {
-					t.Fatalf("automatic disable: %+v, %v", replaced, err)
+			if tc == "replace and undo after reopen" || tc == "replace unselected" {
+				selected := tc == "replace and undo after reopen"
+				target, wantID, backupID := id, "", id
+				if !selected {
+					target, wantID, backupID = saved.Profiles[1].ID, id, ""
 				}
-				restored, err := UndoReplacement(ctx, r, 1, replaced.Revision)
-				if err != nil || !restored.Enabled || restored.ActiveProfileID != id ||
-					restored.ReplacementBackup != nil || !reflect.DeepEqual(restored.Profiles, saved.Profiles) {
-					t.Fatalf("undo replacement: %+v, %v", restored, err)
+				exchange := Exchange{Format: ExchangeFormat, SchemaVersion: SchemaVersion, Profiles: escapeDocument().Profiles}
+				replaced, err := Replace(ctx, r, 1, saved.Revision, target, exchange)
+				if err != nil || replaced.Enabled == selected || replaced.ActiveProfileID != wantID ||
+					replaced.ReplacementBackup == nil || replaced.ReplacementBackup.ActiveProfileID != backupID {
+					t.Fatalf("automatic selection: %+v, %v", replaced, err)
+				}
+				reopened, err := Load(r, 1)
+				if err != nil || !reflect.DeepEqual(reopened, replaced) {
+					t.Fatalf("backup didn't survive JSON round trip: %+v, %v", reopened, err)
+				}
+				if attach, err := CheckNextLaunch(r, 1); err != nil || !attach {
+					t.Fatalf("reopen must let the new window publish a receipt: attach=%t, %v", attach, err)
+				}
+				openKeymapWindow(t, r, 11, false)
+				if _, err := UndoReplacement(ctx, r, 1, reopened.Revision); errs.CodeOf(err) != errs.NotReady {
+					t.Fatalf("undo with stale receipt: %v", err)
+				}
+				openKeymapWindow(t, r, 11, true)
+				restored, err := UndoReplacement(ctx, r, 1, reopened.Revision)
+				if err != nil || restored.Revision != reopened.Revision+1 {
+					t.Fatalf("cannot undo after a fresh receipt: %+v, %v", restored, err)
+				}
+				restored.Revision = saved.Revision
+				if !reflect.DeepEqual(restored, saved) {
+					t.Fatalf("undo did not restore the prior document: %+v, want %+v", restored, saved)
 				}
 				return
 			}

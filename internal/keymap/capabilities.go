@@ -292,6 +292,9 @@ func CheckLaunch(r *root.Root, index int, emulatorExe string) (attach bool, err 
 func CheckNextLaunch(r *root.Root, index int) (bool, error) {
 	doc, err := read(Path(r, index))
 	if err != nil {
+		// Do not hand unchecked data to Qt. The two parsers do not
+		// necessarily reject the same errors (e.g. duplicate JSON keys).
+		// The caller still opens the window and logs the reason.
 		return false, err
 	}
 	i := findProfile(doc.Profiles, doc.ActiveProfileID)
