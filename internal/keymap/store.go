@@ -42,7 +42,11 @@ func read(path string) (Document, error) {
 		return Document{}, errs.Wrap(errs.Internal, err, "读不了实例的按键映射文件")
 	}
 	defer f.Close()
-	return DecodeDocument(f)
+	doc, err := DecodeDocument(f)
+	if err == nil {
+		restoreReplacementSelection(path, &doc)
+	}
+	return doc, err
 }
 
 func Save(ctx context.Context, r *root.Root, index int, expected int64, next Document) (Document, error) {
@@ -278,15 +282,30 @@ func write(ctx context.Context, path string, doc Document) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	blob, err := json.Marshal(doc)
+	compatible, originalEnabled := compatibleReplacement(doc)
+	blob, err := json.Marshal(compatible)
 	if err != nil {
 		return err
 	}
-	blob = append(blob, '\n')
-	if len(blob) > MaxBytes {
+	if len(blob)+1 > MaxBytes {
 		return fmt.Errorf("serialized keymap exceeds the size limit")
 	}
+	if originalEnabled != nil {
+		extension := replacementSelection{DocumentSHA256: documentSHA256(blob), Enabled: originalEnabled}
+		meta, err := json.Marshal(extension)
+		if err != nil {
+			return err
+		}
+		// Publish the optional extension first, in the other revision's slot.
+		// Until the document is committed its digest cannot match the extension.
+		if err := writeKeymapFile(ctx, replacementSelectionPath(path, doc.Revision), append(meta, '\n')); err != nil {
+			return err
+		}
+	}
+	return writeKeymapFile(ctx, path, append(blob, '\n'))
+}
 
+func writeKeymapFile(ctx context.Context, path string, blob []byte) error {
 	// The file is in the target directory so the rename commits on one volume.
 	temp, err := os.CreateTemp(filepath.Dir(path), FileName+".modavd-*.tmp")
 	if err != nil {
