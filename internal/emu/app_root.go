@@ -271,7 +271,7 @@ func (m *Manager) AppRoot(ctx context.Context, i int, action string) (*AppRootSt
 	if restart {
 		window, _ := m.qemuWindowedOf(i, p)
 		start.Unlock()
-		if _, err = appRootRestart(m, ctx, i, StartOptions{Window: window, nextRestarted: true}, &p); err != nil {
+		if _, err = appRootRestart(m, ctx, i, StartOptions{Window: window, nextRestarted: true, bridgeLocked: true}, &p); err != nil {
 			return nil, err
 		}
 	}

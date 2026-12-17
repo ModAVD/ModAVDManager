@@ -11,6 +11,7 @@ import (
 	"modavd/internal/components"
 	"modavd/internal/errs"
 	"modavd/internal/playstore"
+	"modavd/internal/root"
 )
 
 // importPlayStore is components.ImportPlayStore (a variable for the tests).
@@ -76,7 +77,10 @@ func playStoreStateLine(s components.PlayStoreStatus) string {
 	case len(missing) < len(s.Files):
 		state = " 不全，缺 " + strings.Join(missing, "、")
 	}
-	return "✗ Google Play 商店" + state + "（可选；用 components fetch --play-store 或 components import-playstore <文件> 补全）"
+	if !root.CurrentPlatform().Windows() {
+		return "✗ Google Play 商店" + state + "（可选；用 components fetch --play-store 或 components import-playstore <文件> 补全）"
+	}
+	return "✗ Google Play 商店" + state + "（可选；用 components import-playstore <文件> 导入自己的文件补全，不再提供下载）"
 }
 
 func formatImportPlayStore(w io.Writer, r *components.PlayStoreImportResult) {
@@ -103,8 +107,11 @@ func formatImportPlayStore(w io.Writer, r *components.PlayStoreImportResult) {
 }
 
 func playStoreFetchHelp() string {
-	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
-		return "也准备可选的 Google Play 商店：下载 API35 ARM64 r9 镜像（约 1.8 GB），校验后只保留五个文件；实例内装卸尚未开放"
+	if !root.CurrentPlatform().Windows() {
+		if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
+			return "也准备可选的 Google Play 商店：下载 API35 ARM64 r9 镜像（约 1.8 GB），校验后只保留五个文件；实例内装卸尚未开放"
+		}
+		return "也补全可选的 Google Play 商店：下载约 1.5 GB，保留五个文件"
 	}
-	return "也补全可选的 Google Play 商店：下载约 1.5 GB，保留五个文件"
+	return "不再提供下载：安卓 14 镜像和商店组件已不再下载；已有的商店组件照常能用，也可以用 components import-playstore 导入自己的文件"
 }

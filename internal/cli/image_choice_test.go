@@ -18,7 +18,7 @@ func TestFormatCheckSystemImage(t *testing.T) {
 		Components: []emu.ComponentStatus{{ID: "system-image", Name: root.SystemImageName}}}
 	var plain bytes.Buffer
 	formatCheck(&plain, base)
-	if strings.Contains(plain.String(), "二选一") {
+	if strings.Contains(plain.String(), "系统镜像：") {
 		t.Fatalf("a result without the field prints it: %q", plain.String())
 	}
 
@@ -30,7 +30,7 @@ func TestFormatCheckSystemImage(t *testing.T) {
 		t.Fatalf("the field changes the lines before it:\n%q\n%q", plain.String(), got.String())
 	}
 	extra := strings.TrimPrefix(got.String(), plain.String())
-	want := "系统镜像（二选一，装一种就行）：\n  ✗ " + root.SystemImageName + " 未安装\n  ✓ " + root.NextSystemImageName + "\n"
+	want := "系统镜像：\n  ✗ " + root.SystemImageName + " 未安装\n  ✓ " + root.NextSystemImageName + "\n"
 	if extra != want {
 		t.Fatalf("extra lines:\n%q\nwant\n%q", extra, want)
 	}

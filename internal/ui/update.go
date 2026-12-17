@@ -59,6 +59,7 @@ func (s *server) updateView() updateView {
 	if c := p.checked; c != nil {
 		st.Checked, st.LatestVersion, st.LatestSource, st.RequiredAutoMAS, st.ReleaseURL =
 			true, c.LatestVersion, c.LatestSource, c.RequiredAutoMAS, c.ReleaseURL
+		st.RequiredUpdater, st.NextOnly = c.RequiredUpdater, c.NextOnly
 		if cur, ok := update.ParseVersion(st.CurrentVersion); ok {
 			if latest, ok := update.ParseVersion(c.LatestVersion); ok {
 				st.UpdateAvailable = cur.Less(latest)

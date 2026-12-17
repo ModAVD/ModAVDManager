@@ -69,7 +69,7 @@ func TestE33RootCheckWindowLayouts(t *testing.T) {
 		legacy := filepath.Join(r.RuntimeSDK(), "emulator")
 		e33FakeWindow(t, legacy, false)
 		c := runImageCheck(t, m)
-		e33ReportComponents(t, c.res.Components, root.SystemImageName, false)
+		e33ReportComponents(t, c.res.Components, root.NextSystemImageName, false)
 		e33ReportComponents(t, ComponentStatuses(r.EngineComponents(root.NextEngineName)), root.NextSystemImageName, true)
 		if it := c.byID["emulator"]; it.OK == nil || !*it.OK {
 			t.Fatalf("classic engine check: %+v", it)

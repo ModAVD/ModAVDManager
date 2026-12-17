@@ -306,14 +306,27 @@ func (u *Updater) swapIn(ctx context.Context) (string, error) {
 	if err := l.checkStaged(st); err != nil {
 		return "", err
 	}
-	if _, err := u.Root.ReadMetadata(); err != nil {
-		return "", errs.Newf(errs.NotReady, "%s。先修好或删掉它再更新，什么都没动", errs.As(err).Message)
-	}
 	unlock, err := u.lockForSwap("装")
 	if err != nil {
 		return "", err
 	}
 	defer unlock()
+	// A creation may have finished while waiting for the swap locks. Check
+	// under those locks, before moving any installed or staged files.
+	if l.pkgNextOnly() {
+		err = u.nextOnlyCheck(true)
+	} else {
+		// If the manifest disappeared while waiting for the locks, a failed
+		// lookup is not evidence that the staged SDK can boot classic guests.
+		launcher := root.CurrentPlatform().Emulator
+		if !isFile(filepath.Join(l.stageEmulator(), launcher)) {
+			return "", packageError("包里的 sdk/emulator/%s 不存在或不是普通文件", launcher)
+		}
+		err = u.checkMetadata()
+	}
+	if err != nil {
+		return "", err
+	}
 	from := ""
 	if v, ok := LocalVersion(u.Root); ok {
 		from = v.String()
@@ -761,7 +774,7 @@ func onlyMCP(uses []processUse) bool {
 }
 
 // lockForSwap first lets shutdown helpers exit, then excludes managed and raw
-// starts before the final full scan. Hold all start slots and SDK image objects
+// starts and instance creation. Hold start/create locks and SDK image objects
 // through the renames, metadata commit and any immediate recovery.
 func (u *Updater) lockForSwap(verb string) (unlock func(), err error) {
 	if err := u.ensureNotInUse(verb); err != nil {
@@ -786,15 +799,18 @@ func (u *Updater) lockForSwap(verb string) (unlock func(), err error) {
 		if !root.ValidIndex(i) {
 			continue
 		}
-		path := filepath.Join(u.Root.AvdHome(), "."+root.AvdName(i)+".start.lock")
-		lock, free, err := host.TryLock(path)
-		if err != nil {
-			return nil, errs.Wrap(errs.Internal, err, "更新时打不开实例启动锁: "+path)
+		// Create writes the instance files under .create.lock before its first start.
+		for _, kind := range []string{"start", "create"} {
+			path := filepath.Join(u.Root.AvdHome(), "."+root.AvdName(i)+"."+kind+".lock")
+			lock, free, err := host.TryLock(path)
+			if err != nil {
+				return nil, errs.Wrap(errs.Internal, err, "更新时打不开实例锁: "+path)
+			}
+			if !free {
+				return nil, swapBlocked("实例 %d 正在新建、开机或做开机后设置，什么都没动，请稍后再%s", i, verb)
+			}
+			locks = append(locks, lock)
 		}
-		if !free {
-			return nil, swapBlocked("实例 %d 正在开机或做开机后设置，什么都没动，请稍后再%s", i, verb)
-		}
-		locks = append(locks, lock)
 	}
 	releaseImages, err = u.lockSDKImages()
 	if err != nil {

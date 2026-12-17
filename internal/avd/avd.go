@@ -24,7 +24,7 @@ import (
 	"modavd/internal/root"
 )
 
-// Instance options (user decisions: memory and cores only in these steps, no silent rounding).
+// Classic resource options are fixed steps; Next advertises suggestions and inclusive limits.
 var (
 	MemoryChoicesMB   = []int{3072, 4096, 5120, 6144, 8192}
 	CPUChoices        = []int{2, 4, 6}
@@ -73,6 +73,10 @@ const (
 	// as "off"; absent (every instance before #226) is "off", the default. The boot reads only this key (SoundModeMeta)
 	// and writes config.ini's hw.audioInput / hw.audioOutput to match what that boot gets (ApplySound).
 	SoundKey = "sound"
+	// BridgeKey is the instance's execution bridge preference; only false opts out.
+	BridgeKey = "bridge"
+	// The classic preference (including true) is not consent to a Next bridge.
+	NextBridgeKey = "nextBridge"
 	// New instances default to 1080p. Existing instances are identified by their dimensions.
 	DefaultResolution = 1080
 	TargetAPI         = "android-34"
@@ -81,7 +85,7 @@ const (
 	SystemImageSysdir = `system-images\android-34\google_apis\x86_64\`
 )
 
-// MemoryChoicesFor is an engine's memory steps (engine.Spec); the classic list
+// MemoryChoicesFor lists memory presets (suggestions on Next); the classic list
 // when the engine is unknown or this host has no description of it.
 func MemoryChoicesFor(k engine.Kind) []int {
 	if s, _ := engine.For(k); len(s.MemoryChoices) > 0 {
@@ -96,19 +100,6 @@ func DefaultMemoryFor(k engine.Kind) int {
 		return s.DefaultMemoryMB
 	}
 	return DefaultMemoryMB
-}
-
-// AllMemoryChoices is every engine's memory step, sorted (the MCP schema's union:
-// the engine is checked again when the request runs).
-func AllMemoryChoices() []int {
-	out := slices.Clone(MemoryChoicesFor(engine.Classic))
-	for _, v := range MemoryChoicesFor(engine.Next) {
-		if !slices.Contains(out, v) {
-			out = append(out, v)
-		}
-	}
-	sort.Ints(out)
-	return out
 }
 
 // ConfigTemplate is config.ini of a new instance before the per-instance keys (AUTO-MAS _CONFIG_TEMPLATE, same
@@ -348,6 +339,10 @@ type Instance struct {
 	// string is Unknown, never Classic; an unknown value is kept as it is.
 	// engine.For says whether this host can run it.
 	Engine engine.Kind
+	// BridgeDisabled is the opt-out from the same snapshot as Engine. An unreadable
+	// file keeps the instance listed but must not opt it into a bridge on start.
+	BridgeDisabled bool   `json:"-"`
+	NextBridge     string `json:"-"`
 }
 
 // intOrNone is AUTO-MAS _int_or_none: int(str(raw).strip()); ok=false where Python gets None.
@@ -396,9 +391,35 @@ func parseRAMSize(raw string) (int, bool) {
 func (in *Instance) MemoryMB() (int, bool) { return parseRAMSize(in.Config.Value("hw.ramSize")) } // 4096 / 4096M / 4096MB / 4G
 func (in *Instance) CPU() (int, bool)      { return intOrNone(in.Config.Value("hw.cpu.ncore")) }  // hw.cpu.ncore
 
-// FPS is hw.lcd.vsync taken to its step (SnapFPS; the next boot writes that, ApplyFPS), DefaultFPS when absent / bad /
-// below 1 (and when 0: AUTO-MAS writes `or DEFAULT_FPS`); the emulator boots at 60 Hz without the key.
-func (in *Instance) FPS() int { return fpsFor(in.Config) }
+// FPS is the requested rate on Next, or the Classic rate snapped to its existing steps.
+func (in *Instance) FPS() int {
+	fps, _ := in.FPSSetting()
+	return fps
+}
+
+// FPSSetting also reports if a saved Next value needs repair before boot.
+// The numeric default is retained for existing callers and as a suggested repair.
+func (in *Instance) FPSSetting() (fps int, invalid bool) {
+	if in.Engine == engine.Next {
+		fps, err := nextFPSSetting(in.Config.Value("hw.lcd.vsync"))
+		return fps, err != nil
+	}
+	return fpsFor(in.Config), false
+}
+
+func nextFPSSetting(raw string) (int, error) {
+	if raw == "" {
+		return DefaultFPS, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err == nil && n == 0 {
+		return DefaultFPS, nil
+	}
+	if err != nil || n < MinFPS || n > engine.NextLegacyMaxFPS {
+		return DefaultFPS, errs.Newf(errs.InvalidArgument, "帧率只能是 %d–%d 之间的整数", MinFPS, engine.NextLegacyMaxFPS)
+	}
+	return n, nil
+}
 
 func fpsFor(cfg *Ini) int {
 	if v, ok := intOrNone(cfg.Value("hw.lcd.vsync")); ok && v >= MinFPS {
@@ -438,6 +459,12 @@ func AutoDataTarget(current int, ok bool) int {
 		return current
 	}
 	return AutoDataPartitionGB
+}
+
+// BridgeDisabledMeta preserves the default for older instances with no bridge key.
+func BridgeDisabledMeta(meta *jsonord.Obj) bool {
+	on, ok := meta.Get(BridgeKey).BoolVal()
+	return ok && !on
 }
 
 // DPIMeta is the density set for the instance with metadata meta (DPIKey), 0 when none is: the resolution's own.
@@ -543,7 +570,8 @@ func List(r *root.Root) ([]*Instance, error) {
 	}
 	// One metadata snapshot for the whole list: an unreadable mas-avd.json reads
 	// as no metadata (every instance classic), and it never hides an instance.
-	instancesMeta := r.MetadataLoose().Obj().Get("instances").Obj()
+	metadata, metaErr := r.ReadMetadata()
+	instancesMeta := metadata.Obj().Get("instances").Obj()
 	found := map[int]*Instance{}
 	for _, e := range entries {
 		i, ok := indexOfIniName(e.Name())
@@ -563,8 +591,14 @@ func List(r *root.Root) ([]*Instance, error) {
 		if title == "" {
 			title = name
 		}
-		eng, _ := engine.Of(instancesMeta.Get(strconv.Itoa(i)).Obj())
-		found[i] = &Instance{Index: i, Name: name, Title: title, Dir: Dir(r, i), Config: cfg, Engine: eng}
+		meta := instancesMeta.Get(strconv.Itoa(i)).Obj()
+		eng, _ := engine.Of(meta)
+		var nextBridge string
+		if eng == engine.Next && metaErr == nil {
+			nextBridge, _ = meta.Get(NextBridgeKey).Str()
+		}
+		found[i] = &Instance{Index: i, Name: name, Title: title, Dir: Dir(r, i), Config: cfg, Engine: eng,
+			BridgeDisabled: metaErr != nil || BridgeDisabledMeta(meta), NextBridge: nextBridge}
 	}
 	out := make([]*Instance, 0, len(found))
 	for _, in := range found {
@@ -725,16 +759,29 @@ func ParseMemoryMB(s string) (int, error) {
 	return n, nil
 }
 
-// MemoryFor is the -memory of every boot: instances.<i>.memoryMb when it is an integer in MemoryChoicesMB, else
-// DefaultMemoryMB (old "auto by game" instances).
+// MemoryFor reports the memory passed at boot. Old "auto by game" instances
+// without an explicit value use their engine's default.
 func MemoryFor(r *root.Root, i int) int {
 	return memoryForMeta(r.InstanceMeta(i))
 }
 
-// memoryForMeta is AUTO-MAS memory_for: isinstance(explicit, int) takes integer literals only (not 4096.0, not
-// "4096"; true is an int in Python but no choice). The choices are the instance engine's.
+// NextMemoryMB keeps an explicit memory setting visible even when an edited
+// or copied instance is out of range. Missing means default; malformed means
+// zero, which launch validation rejects instead of silently allocating 6 GB.
+func NextMemoryMB(meta *jsonord.Obj) int {
+	if v := meta.Get("memoryMb"); v != nil {
+		n, _ := v.Int()
+		return int(n)
+	}
+	return DefaultMemoryFor(engine.Next)
+}
+
+// Classic preserves AUTO-MAS memory_for: only integer literals from its presets.
 func memoryForMeta(meta *jsonord.Obj) int {
 	kind, _ := engine.Of(meta)
+	if kind == engine.Next {
+		return NextMemoryMB(meta)
+	}
 	if n, ok := meta.Get("memoryMb").Int(); ok && slices.Contains(MemoryChoicesFor(kind), int(n)) {
 		return int(n)
 	}
@@ -755,7 +802,7 @@ func ValidateOptions(memoryMB, cpu, dataGB *int) (int, int, int, error) {
 	return ValidateOptionsFor(engine.Classic, memoryMB, cpu, dataGB)
 }
 
-// ValidateOptionsFor is ValidateOptions with the memory steps and default of
+// ValidateOptionsFor uses the resource limits and defaults of
 // engine k (the classic ones for an engine this host does not describe).
 func ValidateOptionsFor(k engine.Kind, memoryMB, cpu, dataGB *int) (int, int, int, error) {
 	memory, cores, data := DefaultMemoryFor(k), DefaultCPU, DefaultDataPartitionGB
@@ -768,11 +815,20 @@ func ValidateOptionsFor(k engine.Kind, memoryMB, cpu, dataGB *int) (int, int, in
 	if dataGB != nil {
 		data = *dataGB
 	}
-	if choices := MemoryChoicesFor(k); !slices.Contains(choices, memory) {
-		return 0, 0, 0, errs.New(errs.InvalidArgument, "ModAVD 的内存只能选 "+joinInts(choices, "%d GB", 1024))
-	}
-	if !slices.Contains(CPUChoices, cores) {
-		return 0, 0, 0, errs.New(errs.InvalidArgument, "ModAVD 的 CPU 核数只能选 "+joinInts(CPUChoices, "%d", 1))
+	if k == engine.Next {
+		if memory < engine.NextMinMemoryMB || memory > engine.NextMaxMemoryMB {
+			return 0, 0, 0, errs.Newf(errs.InvalidArgument, "内存只能是 %d–%d MB 之间的整数", engine.NextMinMemoryMB, engine.NextMaxMemoryMB)
+		}
+		if cores < engine.NextMinCPU || cores > engine.NextMaxCPU {
+			return 0, 0, 0, errs.Newf(errs.InvalidArgument, "CPU 核数只能是 %d–%d 之间的整数", engine.NextMinCPU, engine.NextMaxCPU)
+		}
+	} else {
+		if choices := MemoryChoicesFor(k); !slices.Contains(choices, memory) {
+			return 0, 0, 0, errs.New(errs.InvalidArgument, "ModAVD 的内存只能选 "+joinInts(choices, "%d GB", 1024))
+		}
+		if !slices.Contains(CPUChoices, cores) {
+			return 0, 0, 0, errs.New(errs.InvalidArgument, "ModAVD 的 CPU 核数只能选 "+joinInts(CPUChoices, "%d", 1))
+		}
 	}
 	if data < MinDataPartitionGB || data > MaxDataPartitionGB {
 		return 0, 0, 0, errs.Newf(errs.InvalidArgument, "数据盘上限只能在 %d–%d GB 之间", MinDataPartitionGB,
@@ -811,6 +867,34 @@ func ValidateFPS(fps *int) (value int, adjusted bool, err error) {
 	}
 	snapped := SnapFPS(value)
 	return snapped, snapped != value, nil
+}
+
+// ValidateFPSFor preserves the Classic adjustment contract. Next never snaps.
+func ValidateFPSFor(k engine.Kind, fps *int) (int, bool, error) {
+	if k != engine.Next {
+		return ValidateFPS(fps)
+	}
+	if fps == nil {
+		return DefaultFPS, false, nil
+	}
+	if !slices.Contains(engine.NextFPSChoices, *fps) {
+		return 0, false, errs.Newf(errs.InvalidArgument, "请选择支持的刷新率（Hz）：%v", engine.NextFPSChoices)
+	}
+	return *fps, false, nil
+}
+
+// CheckNextResources validates explicit CPU and memory settings before launch,
+// without rewriting them. A saved refresh rate that is not usable (FPSSetting
+// reports it as invalid) does not stop the boot: it runs at DefaultFPS and the
+// settings page asks for a repair. The authoritative memory is the -memory arg.
+func (in *Instance) CheckNextResources(memoryMB int) error {
+	var cpu *int
+	if raw := in.Config.Value("hw.cpu.ncore"); raw != "" {
+		n, _ := strconv.Atoi(raw)
+		cpu = &n
+	}
+	_, _, _, err := ValidateOptionsFor(engine.Next, &memoryMB, cpu, nil)
+	return err
 }
 
 // ValidateResolution defaults new instances to 1080p; DPI is part of the preset.
@@ -866,7 +950,26 @@ func validateTitle(title string) error {
 // StockInstallerKey records that a new instance should keep Android's stock installer.
 const StockInstallerKey = "stockInstaller"
 
-// EngineSpec checks an engine choice for creating an instance: a known engine,
+// ClassicCreationRetired is the refusal of every entry point that would make
+// another Android 14 instance (create, clone) or download its image.
+const ClassicCreationRetired = "不再支持新建安卓 14 实例，已有的安卓 14 实例照常能用"
+
+// NewInstanceSpec checks an engine choice for a NEW instance. On Windows only
+// the new engine (Android 17) is accepted, and "" means it too: Android 14 is
+// retired for new instances there, while its existing instances keep working
+// through EngineSpec. Other hosts cannot run the new engine and keep the
+// classic one as before.
+func NewInstanceSpec(k engine.Kind) (engine.Spec, error) {
+	if k == "" {
+		k = engine.DefaultForHost()
+	}
+	if k == engine.Classic && root.CurrentPlatform().Windows() {
+		return engine.Spec{}, errs.New(errs.Usage, ClassicCreationRetired)
+	}
+	return EngineSpec(k)
+}
+
+// EngineSpec checks an engine choice for an existing instance: a known engine,
 // allowed by the preview mechanism (ENGINE-DESIGN §7.8; no engine is behind it
 // in this version) and runnable on this host. It returns the engine's
 // description so callers write the same values.
@@ -953,7 +1056,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	if err != nil {
 		return nil, err
 	}
-	fps, _, err := ValidateFPS(&opt.FPS)
+	fps, _, err := ValidateFPSFor(spec.Kind, &opt.FPS)
 	if err != nil {
 		return nil, err
 	}
@@ -1228,6 +1331,10 @@ func configEngine(cfg *Ini) engine.Kind {
 	return engine.Classic
 }
 
+// ConfigEngine is the engine the image named by a config.ini belongs to: Next for the new engine's image or target,
+// Classic for anything else. It looks at the config only, not at mas-avd.json, so it can tell that the two disagree.
+func ConfigEngine(cfg *Ini) engine.Kind { return configEngine(cfg) }
+
 // engineName names a kind in a message, including one this version does not know.
 func engineName(k engine.Kind) string {
 	if s, _ := engine.For(k); s.Kind != "" {
@@ -1366,7 +1473,7 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 	}
 	var fps int
 	if opt.FPS != nil {
-		if fps, _, err = ValidateFPS(opt.FPS); err != nil {
+		if fps, _, err = ValidateFPSFor(in.Engine, opt.FPS); err != nil {
 			return nil, err
 		}
 	}
@@ -1742,6 +1849,36 @@ func ApplyDisplay(r *root.Root, i int) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// ApplyNextFPS is the Next counterpart of ApplyFPS for a boot. The emulator reads hw.lcd.vsync from config.ini as it
+// is, so a saved value FPSSetting reports as invalid (-1, text, outside 1-1000) is written as DefaultFPS before the
+// start and the emulator gets the 60 Hz the settings page shows. Only that key changes; an absent, 0 or valid
+// value (a historical 173 included) is left as it is. from is the text found, wrote whether it wrote. Only while
+// stopped. Under the instance's root.LockInstanceConfig, like Update.
+func ApplyNextFPS(r *root.Root, i int) (from string, wrote bool, err error) {
+	l, noDir, err := lockInstance(r, i)
+	if err != nil {
+		return "", false, err
+	}
+	if noDir {
+		return "", false, configUnreadable(i, notFound(i))
+	}
+	defer l.Unlock()
+	path := ConfigPath(r, i)
+	cfg, err := ReadIni(path)
+	if err != nil || cfg.Len() == 0 {
+		return "", false, configUnreadable(i, err)
+	}
+	from = cfg.Value("hw.lcd.vsync")
+	if _, err := nextFPSSetting(from); err == nil {
+		return from, false, nil
+	}
+	cfg.Set("hw.lcd.vsync", strconv.Itoa(DefaultFPS))
+	if err := WriteIni(path, cfg); err != nil {
+		return from, false, err
+	}
+	return from, true, nil
 }
 
 // ApplyFPS takes a frame rate that is not one of FPSChoices (an instance from before ModAVD/ModAVD#286 set to 36, or

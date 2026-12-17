@@ -75,16 +75,25 @@ func (f *fakeCloneQemuImg) ran(verb string) [][]string {
 	return out
 }
 
-// cloneTestSetup is a test root (never the real one) with instance 0 holding a small fake instance directory, a fake
-// qemu-img and plenty of fake free space.
+// cloneTestSetup is a test root (never the real one) with a next instance 0 holding a small fake instance directory,
+// a fake qemu-img and plenty of fake free space. New instances are Android 17 only, and copying a classic one is
+// refused (TestCloneRefusesClassic).
 func cloneTestSetup(t *testing.T) (*Manager, *fakeCloneQemuImg, *avd.Instance) {
 	t.Helper()
 	m, _ := opsTestManager(t)
 	// Clone tests expect indexes 1 and 2. Keep their ports off the default instance range.
 	writeTestFile(t, filepath.Join(m.Root.Dir, root.MetadataFile),
 		`{"portBase": 21000, "adbServerPort": 21099, "scriptAdbServerPort": 21098}`)
+	spec, ok := engine.For(engine.Next)
+	if !ok {
+		t.Skip("the new engine is Windows-only")
+	}
+	if err := os.MkdirAll(filepath.Join(m.Root.RuntimeSDK(), spec.ImageSysdir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeNextEngine(t, m.Root, spec)
 	zero := 0
-	if _, err := m.Create(context.Background(), CreateRequest{filesOnly: true, Index: &zero, Title: "源实例"}); err != nil {
+	if _, err := m.Create(context.Background(), CreateRequest{Engine: engine.Next, filesOnly: true, Index: &zero, Title: "源实例"}); err != nil {
 		opsSkipIfNotImplemented(t, err)
 		t.Fatal(err)
 	}
@@ -349,11 +358,26 @@ func TestCloneRefusesNextWhenEngineUnreadable(t *testing.T) {
 	}
 }
 
-// TestCloneRefusesClassicWhenEngineUnreadable: the strict read also refuses a
-// classic source when its metadata cannot be read: no copy without a readable
-// engine (a classic source with readable metadata still copies,
-// TestCloneCopiesInstance). Nothing is written and the metadata stays as it was.
-func TestCloneRefusesClassicWhenEngineUnreadable(t *testing.T) {
+// TestCloneRefusesClassic: copying a classic instance would make another Android 14
+// instance, which is retired. Nothing is copied.
+func TestCloneRefusesClassic(t *testing.T) {
+	m, _ := opsTestManager(t)
+	created, err := m.Create(context.Background(), CreateRequest{filesOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = m.Clone(context.Background(), created.Index, CloneRequest{})
+	if errs.CodeOf(err) != errs.Usage || !strings.Contains(err.Error(), avd.ClassicCreationRetired) {
+		t.Fatalf("clone of a classic instance: %v", err)
+	}
+	nothingOfOtherInstances(t, m, created.Index)
+}
+
+// TestCloneRefusesWhenEngineUnreadable: the strict read refuses a source when
+// its metadata cannot be read: no copy without a readable engine (a readable
+// source still copies, TestCloneCopiesInstance). Nothing is written and the
+// metadata stays as it was.
+func TestCloneRefusesWhenEngineUnreadable(t *testing.T) {
 	m, _, _ := cloneTestSetup(t)
 	before := avdHomeNames(t, m)
 	breakMetadata(t, m)
@@ -384,7 +408,7 @@ func TestCloneRegistersNothingForUnknownEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved := cloneSourceEngine
-	cloneSourceEngine = func(*Manager, int) (engine.Kind, error) { return engine.Classic, nil }
+	cloneSourceEngine = func(*Manager, int) (engine.Kind, error) { return engine.Next, nil }
 	t.Cleanup(func() { cloneSourceEngine = saved })
 	_, err := m.Clone(context.Background(), i, CloneRequest{})
 	if errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "引擎这一版不认识") {
@@ -429,11 +453,20 @@ func TestCloneCopiesInstance(t *testing.T) {
 	if res.CopiedBytes != want {
 		t.Errorf("copied %d bytes, want %d", res.CopiedBytes, want)
 	}
-	// the system overlay is the shared image's (not asked), the relative data disk chain needs nothing
+	// A Next instance has its own system overlay inside the instance directory (the Android 14 one was the shared
+	// image's and was not asked). It is part of the copy, so its backing is inspected, and only the copy's own file:
+	// never the shared image. The relative data disk chain needs nothing.
+	seen := false
 	for _, c := range fake.ran("info") {
 		if strings.EqualFold(filepath.Base(c[len(c)-1]), "system.img.qcow2") {
-			t.Errorf("system overlay inspected: %v", c)
+			seen = true
+			if rel, err := filepath.Rel(src.Dir, c[len(c)-1]); err != nil || strings.HasPrefix(rel, "..") {
+				t.Errorf("system overlay outside the source instance inspected: %v", c)
+			}
 		}
+	}
+	if !seen {
+		t.Errorf("the instance's own system overlay was not inspected: %v", fake.calls)
 	}
 	if len(fake.ran("rebase"))+len(fake.ran("convert")) != 0 {
 		t.Errorf("relative backing rewritten: %v", fake.calls)
@@ -705,7 +738,7 @@ func TestCloneRefusesBusySource(t *testing.T) {
 
 func TestCloneRefusesWithoutRoom(t *testing.T) {
 	m, _, src := cloneTestSetup(t)
-	spec, _ := engine.For(engine.Classic)
+	spec, _ := engine.For(engine.Next)
 	_, n, err := m.clonePlan(context.Background(), src.Dir, spec, "")
 	if err != nil {
 		t.Fatal(err)
@@ -731,7 +764,8 @@ func TestCloneRefusesWithoutRoom(t *testing.T) {
 }
 
 func TestCloneRefusesPendingInstallerRecovery(t *testing.T) {
-	m, i := opsTestInstance(t)
+	m, _ := opsTestManager(t)
+	i := nextInstance(t, m)
 	if err := m.beginInstallerX(i, ""); err != nil {
 		t.Fatal(err)
 	}

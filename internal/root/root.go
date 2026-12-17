@@ -897,6 +897,10 @@ var OwnPackages = []string{LauncherPackage, LegacyLauncherPackage, HostImePackag
 const (
 	FetchComponentsAdvice = "在管理器里点「补全组件」，或运行 tools\\modavd.exe components fetch；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后" +
 		"从官方渠道下载 adb 和系统镜像（约 1.5 GB，中断了再运行会接着下），完成后再检查一次"
+	// WindowsFetchComponentsAdvice is the same advice on Windows, where components fetch only brings adb and the
+	// Android 17 image (the Android 14 image is no longer downloaded).
+	WindowsFetchComponentsAdvice = "在管理器里点「补全组件」，或运行 tools\\modavd.exe components fetch；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后" +
+		"从官方渠道下载 adb 和 Android 17 Google Play 系统镜像（约 2.2 GB，中断了再运行会接着下），完成后再检查一次"
 	PackageAdvice = "模拟器要用 ModAVD 的发布包：从 https://github.com/ModAVD/ModAVD/releases 下载 " +
 		"ModAVD-<版本>-win-x64.zip，整个解压到这个目录"
 )
@@ -991,6 +995,14 @@ func (r *Root) Missing() []string {
 // component download not available on this host.
 const LinuxSDKAdvice = "请在 sdk 目录或 sdkRoot 指向的目录准备官方 Linux x64 Emulator 37.3.10、platform-tools 和 Android 34 Google APIs x86_64 系统镜像"
 
+// FetchAdvice is the component-download advice for this host: Windows downloads adb and the Android 17 image only.
+func FetchAdvice() string {
+	if CurrentPlatform().Windows() {
+		return WindowsFetchComponentsAdvice
+	}
+	return FetchComponentsAdvice
+}
+
 // MissingError is the NotReady error for Missing() with the advice AUTO-MAS gives (package / 补全组件.bat):
 // "这个目录里缺少：A、B。<advice>" (AUTO-MAS missing_components_message). An empty list is taken from Missing().
 func (r *Root) MissingError(missing []string) *errs.Error {
@@ -998,7 +1010,7 @@ func (r *Root) MissingError(missing []string) *errs.Error {
 		missing = r.Missing()
 	}
 	if len(missing) == 0 {
-		return errs.New(errs.NotReady, "这个目录里的组件不全").WithAdvice(FetchComponentsAdvice)
+		return errs.New(errs.NotReady, "这个目录里的组件不全").WithAdvice(FetchAdvice())
 	}
 	if CurrentPlatform().Linux() {
 		return errs.New(errs.NotReady, "这个目录里缺少："+strings.Join(missing, "、")).WithAdvice(LinuxSDKAdvice)
@@ -1008,7 +1020,7 @@ func (r *Root) MissingError(missing []string) *errs.Error {
 		advice = append(advice, PackageAdvice)
 	}
 	if slices.ContainsFunc(missing, func(name string) bool { return name != EmulatorName }) {
-		advice = append(advice, FetchComponentsAdvice)
+		advice = append(advice, FetchAdvice())
 	}
 	return errs.New(errs.NotReady, "这个目录里缺少："+strings.Join(missing, "、")).
 		WithAdvice(strings.Join(advice, "；"))

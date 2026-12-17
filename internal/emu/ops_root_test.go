@@ -264,8 +264,10 @@ func TestOpsCheckOnEmptyRoot(t *testing.T) {
 	if it := byID["emulator"]; it.OK == nil || *it.OK {
 		t.Fatalf("emulator = %+v", it)
 	}
-	if it := byID["acceleration"]; it.OK != nil {
-		t.Fatalf("acceleration without an emulator must be unknown: %+v", it)
+	// The root's acceleration item is the new engine's probe (the only engine a
+	// new instance can use); without its program it is an incomplete package.
+	if it := byID["acceleration"]; it.OK == nil || *it.OK || !strings.Contains(it.Reason, "emulator-check.exe") {
+		t.Fatalf("acceleration without the new engine: %+v", it)
 	}
 	// without a Vulkan driver (CI runners) the item is a non-blocking failure with advice
 	if it := byID["vulkan"]; hostHasVulkan() && (it.OK == nil || !*it.OK) ||
@@ -279,8 +281,8 @@ func TestOpsCheckOnEmptyRoot(t *testing.T) {
 		t.Fatal("components missing from the result")
 	}
 	b, _ := json.Marshal(res)
-	if !strings.Contains(string(b), `"id":"acceleration","title":"硬件虚拟化","ok":null`) {
-		t.Fatalf("unknown must marshal as null: %s", b)
+	if !strings.Contains(string(b), `"id":"acceleration","title":"硬件虚拟化","ok":false`) {
+		t.Fatalf("a failed probe must marshal as false: %s", b)
 	}
 	t.Logf("check: %s", b)
 

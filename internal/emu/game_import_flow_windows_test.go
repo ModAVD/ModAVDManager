@@ -5,6 +5,8 @@ package emu
 
 import (
 	"context"
+	"errors"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -41,7 +43,7 @@ func flowGuests(t *testing.T, installed bool) (src, dst *scriptedGuest) {
 			return out, nil
 		}
 		switch {
-		case strings.Contains(script, "-printf '%s"):
+		case strings.Contains(script, "-exec stat -c %s {} +"):
 			if strings.Contains(script, "/sdcard/") {
 				return "200", nil
 			}
@@ -236,7 +238,7 @@ func TestImportGameAfterTheSourceGrewSinceTheEstimate(t *testing.T) {
 	grown := false
 	srcReply := src.reply
 	src.reply = func(script string) (string, error) {
-		if grown && strings.Contains(script, "-printf '%s") && strings.Contains(script, "/sdcard/") {
+		if grown && strings.Contains(script, "-exec stat -c %s {} +") && strings.Contains(script, "/sdcard/") {
 			return "800", nil
 		}
 		return srcReply(script)
@@ -348,6 +350,31 @@ func TestImportGameSkipsUnreadableFiles(t *testing.T) {
 			}
 			if !dst.ran("publish()") {
 				t.Fatalf("not published: %q", dst.scripts)
+			}
+		})
+	}
+}
+
+// Batched stat can report many partial sizes on stdout when one file is unreadable.
+func TestImportSizePreservesFailureDiagnostic(t *testing.T) {
+	m := New(managerTestRoot(t, 1), nil)
+	copyTestExe(t, m.Root.AdbExe())
+	t.Setenv(fakeAdbEnv, "failed-import-stat")
+	const denied = "stat: /test: Permission denied"
+	partial := strings.Repeat("1234567890\n", 100)
+	for _, tc := range []struct{ name, stdout, stderr, detail string }{
+		{"permission", partial, denied, denied},
+		{"bounded stderr", partial, strings.Repeat("x", 500) + denied + "\r\n", strings.Repeat("x", 400-len(denied)) + denied},
+		{"stdout fallback", "remote command failed\r\n", "", "remote command failed"},
+		{"whitespace stderr", "remote command failed\r\n", " \r\n\t", "remote command failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("MODAVD_FAKE_IMPORT_STDOUT", tc.stdout)
+			t.Setenv("MODAVD_FAKE_IMPORT_STDERR", tc.stderr)
+			n, err := importSize(t.Context(), importDevice{m: m}, []string{"/test"})
+			var exit *exec.ExitError
+			if n != 0 || !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.HasSuffix(err.Error(), " ("+tc.detail+")") {
+				t.Fatalf("size=%d, err=%v; want no size and diagnostic %q", n, err, tc.detail)
 			}
 		})
 	}

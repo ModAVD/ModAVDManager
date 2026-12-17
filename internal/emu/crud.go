@@ -60,7 +60,7 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 	if err != nil {
 		return nil, err
 	}
-	fps, fpsAdjusted, err := avd.ValidateFPS(req.FPS)
+	fps, fpsAdjusted, err := avd.ValidateFPSFor(spec.Kind, req.FPS)
 	if err != nil {
 		return nil, err
 	}

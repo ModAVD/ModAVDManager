@@ -13,6 +13,7 @@ package update
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -21,6 +22,8 @@ import (
 	"strings"
 	"time"
 
+	"modavd/internal/avd"
+	"modavd/internal/buildinfo"
 	"modavd/internal/download"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -145,6 +148,8 @@ type Status struct {
 	LatestSource       string   `json:"latest_source"`
 	UpdateAvailable    bool     `json:"update_available"`
 	RequiredAutoMAS    string   `json:"required_automas"` // the latest release's min_automas, "" when none
+	RequiredUpdater    string   `json:"required_updater"` // the latest release's min_updater, "" when none
+	NextOnly           bool     `json:"next_only"`        // the latest release carries only the Next engine
 	ReleaseURL         string   `json:"release_url"`
 	Phase              string   `json:"phase"`            // idle / preparing / staged / swapping (.update\state.json)
 	PreparedVersion    string   `json:"prepared_version"` // vX.Y.Z downloaded and verified, waiting for install
@@ -157,8 +162,8 @@ type Status struct {
 
 // notUpdatable is why this root cannot be updated ("" when it can).
 func (u *Updater) notUpdatable() string {
-	if _, err := u.Root.ReadMetadata(); err != nil {
-		return errs.As(err).Message + "，先修好或删掉它再更新"
+	if err := u.checkMetadata(); err != nil {
+		return errs.As(err).Message
 	}
 	if u.Root.LocalSDKRoot() != "" {
 		return "这个根目录在 mas-avd.json 里设了 sdkRoot（开发用的本地 SDK），不更新"
@@ -223,6 +228,8 @@ func (u *Updater) Check(ctx context.Context) (*Status, error) {
 func (u *Updater) fillLatest(st *Status, r *release) {
 	st.Checked, st.LatestVersion, st.LatestSource, st.RequiredAutoMAS, st.ReleaseURL =
 		true, r.version.String(), r.source, r.minAutoMAS, r.pageURL
+	st.RequiredUpdater, st.NextOnly = r.minUpdater, r.nextOnly
+	u.saveLatestNotes(r)
 	local, ok := LocalVersion(u.Root)
 	st.UpdateAvailable = !ok || local.Less(r.version)
 	switch {
@@ -400,7 +407,7 @@ func (u *Updater) pick(ctx context.Context, st *Status) (*release, error) {
 		switch {
 		case err == nil && r.url != "" && newer(r):
 			u.fillLatest(st, r)
-			if err := u.autoMASCheck(r); err != nil {
+			if err := u.releaseChecks(r); err != nil {
 				return nil, err
 			}
 			return r, nil
@@ -435,7 +442,7 @@ func (u *Updater) pick(ctx context.Context, st *Status) (*release, error) {
 	if !newer(r) {
 		return nil, nil
 	}
-	if err := u.autoMASCheck(r); err != nil {
+	if err := u.releaseChecks(r); err != nil {
 		return nil, err
 	}
 	return r, nil
@@ -450,7 +457,19 @@ func (u *Updater) githubNewer(ctx context.Context) (*release, error) {
 	if local, ok := LocalVersion(u.Root); ok && !local.Less(r.version) {
 		return nil, sourceError("GitHub 上的最新版本是 %s，不比装着的 %s 新", r.version.Display(), local.Display())
 	}
-	return r, u.autoMASCheck(r)
+	return r, u.releaseChecks(r)
+}
+
+// releaseChecks are the "this release cannot be installed" checks that need only the release's metadata (its
+// machine line), run before anything is downloaded. The package's own contents are checked again when staging.
+func (u *Updater) releaseChecks(r *release) error {
+	if err := u.autoMASCheck(r); err != nil {
+		return err
+	}
+	if err := u.minUpdaterCheck(r); err != nil {
+		return err
+	}
+	return u.nextOnlyCheck(r.nextOnly)
 }
 
 func (u *Updater) autoMASCheck(r *release) error {
@@ -461,6 +480,92 @@ func (u *Updater) autoMASCheck(r *release) error {
 		return errs.Newf(errs.NotReady, "%s 需要 AUTO-MAS %s 或更新的版本，请先更新 AUTO-MAS", r.version.Display(), r.minAutoMAS)
 	}
 	return nil
+}
+
+// Prefer the installed package version. If the root is damaged, use the running
+// updater's version. If neither is known we cannot prove the minimum is met.
+func (u *Updater) minUpdaterCheck(r *release) error {
+	if r.minUpdater == "" {
+		return nil
+	}
+	local, ok := LocalVersion(u.Root)
+	if !ok {
+		local, ok = ParseVersion(buildinfo.Version)
+	}
+	if want, blocked := minUpdaterBlocked(local, ok, r.minUpdater); blocked {
+		return errs.Newf(errs.NotReady, "这一版要求先升级到 %s 版或更新版本", want.Display()).
+			WithAdvice(fmt.Sprintf("请从 https://github.com/ModAVD/ModAVD/releases/tag/%s 下载 %s 版整包。若整包只带新引擎且仍有安卓 14 实例，请勿覆盖。关掉所有实例，退出管理器（包括托盘里的）和别的用到这个根目录的程序，等半分钟，先删掉根目录里的 sdk\\emulator 文件夹（里面没有实例和数据），然后把整包解压到原根目录并覆盖同名文件（整包里没有实例和 mas-avd.json，不会动它们），再打开管理器更新到最新版", want.String(), want.Display()))
+	}
+	return nil
+}
+
+// minUpdaterBlocked is whether local must first reach min: the parsed minimum and true. A malformed or absent
+// minimum blocks nothing.
+func minUpdaterBlocked(local Version, known bool, min string) (Version, bool) {
+	if min == "" {
+		return Version{}, false
+	}
+	want, ok := ParseVersion(min)
+	if !ok || (known && !local.Less(want)) {
+		return Version{}, false
+	}
+	return want, true
+}
+
+// Only Windows has a Next engine. A shared release note also covers other platforms.
+func (u *Updater) nextOnlyCheck(nextOnly bool) error {
+	if !nextOnly || !root.CurrentPlatform().Windows() {
+		return nil
+	}
+	// List deliberately tolerates broken metadata. Do a strict read first so we
+	// never advise deleting instances on the strength of a failed read.
+	if err := u.checkMetadata(); err != nil {
+		return err
+	}
+	instances, err := avd.List(u.Root)
+	if err != nil {
+		return err
+	}
+	return nextOnlyError(instances)
+}
+
+func (u *Updater) checkMetadata() error {
+	if _, err := u.Root.ReadMetadata(); err != nil {
+		return errs.Newf(errs.NotReady, "%s，请先修好 mas-avd.json 再更新", errs.As(err).Message)
+	}
+	return nil
+}
+
+// Only an explicit Next engine is safe. Report suspect metadata before giving
+// migration advice, even when other instances are known to be classic.
+func nextOnlyError(instances []*avd.Instance) error {
+	var classic, unknown, missing []string
+	for _, in := range instances {
+		if in.Engine == engine.Next {
+			continue
+		}
+		name := fmt.Sprintf("%d (%s)", in.Index, in.Title)
+		switch {
+		case in.Engine != engine.Classic:
+			unknown = append(unknown, name)
+		case configNamesNext(in.Config):
+			missing = append(missing, name)
+		default:
+			classic = append(classic, name)
+		}
+	}
+	if len(missing) > 0 {
+		return errs.Newf(errs.NotReady, "mas-avd.json 里实例 %s 的引擎标记丢了，系统镜像指向新引擎。请先修好引擎标记再更新", strings.Join(missing, "、"))
+	}
+	if len(unknown) > 0 {
+		return errs.Newf(errs.NotReady, "这一版只带新引擎，无法识别实例 %s 的引擎。请先核对 mas-avd.json 里的引擎标记再更新", strings.Join(unknown, "、"))
+	}
+	if len(classic) == 0 {
+		return nil
+	}
+	return errs.Newf(errs.NotReady,
+		"这一版只带新引擎，根目录里还有 %d 台安卓 14 实例（编号 %s），装上后它们开不了机。请先把游戏导入新引擎实例，再删掉这些安卓 14 实例，然后更新",
+		len(classic), strings.Join(classic, "、"))
 }
 
 var numRe = regexp.MustCompile(`[0-9]+`)
@@ -562,6 +667,9 @@ func (u *Updater) stage(ctx context.Context, r *release, st *Status) (err error)
 			mode = "incremental"
 		}
 	}
+	if err := u.nextOnlyCheck(u.l.pkgNextOnly()); err != nil {
+		return err
+	}
 	if err := u.l.buildStage(r.version); err != nil {
 		return err
 	}
@@ -614,10 +722,6 @@ func (u *Updater) install(ctx context.Context, handoff bool) (*Status, error) {
 	if perr != nil && !haveStaged {
 		return u.finish(st), perr
 	}
-	if perr != nil {
-		// the check failed but an earlier preparation is there: install that one
-		u.Log.Warnf("查新版本没成（%s），装已经准备好的 %s", errs.As(perr).Message, staged.Display())
-	}
 	if !haveStaged {
 		out := u.finish(st)
 		if out.Message == "" {
@@ -630,6 +734,14 @@ func (u *Updater) install(ctx context.Context, handoff bool) (*Status, error) {
 		out := u.finish(st)
 		out.Message = "已经是最新版本（" + local.Display() + "）"
 		return out, nil
+	}
+	// A refusal from the fresh check (a release note edited after staging) must not be swallowed by the staged copy.
+	if err := u.recheckMinUpdater(st, staged); err != nil {
+		return u.finish(st), err
+	}
+	if perr != nil {
+		// the check failed but an earlier preparation is there: install that one
+		u.Log.Warnf("查新版本没成（%s），装已经准备好的 %s", errs.As(perr).Message, staged.Display())
 	}
 	if err := ctx.Err(); err != nil {
 		return u.finish(st), errs.Wrap(errs.Canceled, err, "已取消")
@@ -658,6 +770,7 @@ func (u *Updater) finish(st *Status) *Status {
 	out := u.status()
 	out.Checked, out.CheckError, out.LatestVersion, out.LatestSource = st.Checked, st.CheckError, st.LatestVersion, st.LatestSource
 	out.RequiredAutoMAS, out.ReleaseURL, out.Recovered, out.Notices = st.RequiredAutoMAS, st.ReleaseURL, st.Recovered, st.Notices
+	out.RequiredUpdater, out.NextOnly = st.RequiredUpdater, st.NextOnly
 	if local, ok := LocalVersion(u.Root); ok && st.LatestVersion != "" {
 		if v, ok := ParseVersion(st.LatestVersion); ok {
 			out.UpdateAvailable = local.Less(v)
@@ -665,4 +778,14 @@ func (u *Updater) finish(st *Status) *Status {
 	}
 	out.Message = st.Message
 	return out
+}
+
+// configNamesNext is whether the instance's own config.ini points at the new engine's image, by the product's own
+// rule (avd.ConfigEngine), ignoring case and path separators.
+func configNamesNext(cfg *avd.Ini) bool {
+	lower := avd.NewIni()
+	for _, key := range []string{"target", "image.sysdir.1"} {
+		lower.Set(key, strings.ToLower(strings.ReplaceAll(cfg.Value(key), "\\", "/")))
+	}
+	return avd.ConfigEngine(lower) == engine.Next
 }

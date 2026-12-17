@@ -78,11 +78,11 @@ func (s *server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	req := emu.CreateRequest{Index: body.Index, MemoryMB: body.MemoryMB, CPU: body.CPU,
+	req := emu.CreateRequest{Engine: engine.DefaultForHost(), Index: body.Index, MemoryMB: body.MemoryMB, CPU: body.CPU,
 		Language: body.Language, TimeZone: body.TimeZone,
 		DataPartitionGB: body.DataPartitionGB, FPS: body.FPS, Resolution: body.Resolution,
 		DPI: body.DPI, Orientation: body.Orientation}
-	if body.Engine != nil {
+	if body.Engine != nil && *body.Engine != "" { // "" is as good as omitted
 		k, ok := engine.Parse(*body.Engine)
 		if !ok {
 			writeError(w, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", *body.Engine))
@@ -92,7 +92,7 @@ func (s *server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	// The engine choice (the preview mechanism, when one is behind it, and the
 	// host) is enforced here as on the other entry points, before a job starts.
-	if _, err := avd.EngineSpec(req.Engine); err != nil {
+	if _, err := avd.NewInstanceSpec(req.Engine); err != nil {
 		writeError(w, err)
 		return
 	}
@@ -721,26 +721,27 @@ func (s *server) handleComponentsFetch(w http.ResponseWriter, r *http.Request) {
 		MirrorURLs    []string `json:"mirror_urls"`
 		LicenseSHA256 string   `json:"license_sha256"`
 		PlayStore     bool     `json:"play_store"` // also the optional Google Play Store
-		Engine        string   `json:"engine"`     // "" / classic: the classic table; next: the new engine's
+		Engine        *string  `json:"engine"`     // omitted: Android 17
 	}
 	if !decode(w, r, &body) {
 		return
 	}
-	engineNext := false
-	if body.Engine != "" {
-		k, ok := engine.Parse(body.Engine)
+	kind := engine.DefaultForHost()
+	if body.Engine != nil && *body.Engine != "" {
+		var ok bool
+		kind, ok = engine.Parse(*body.Engine)
 		if !ok {
-			writeError(w, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", body.Engine))
+			writeError(w, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", *body.Engine))
 			return
 		}
-		if k == engine.Next {
-			// the engine choice (preview mechanism and host), before a job starts (as create --engine)
-			if _, err := avd.EngineSpec(k); err != nil {
-				writeError(w, err)
-				return
-			}
-			engineNext = true
-		}
+	}
+	if _, err := avd.NewInstanceSpec(kind); err != nil {
+		writeError(w, err)
+		return
+	}
+	if body.PlayStore && root.CurrentPlatform().Windows() {
+		writeError(w, errs.New(errs.Usage, root.ClassicImageDownloadRetired))
+		return
 	}
 	if body.AcceptLicense == nil || !*body.AcceptLicense {
 		writeError(w, errs.New(errs.Usage, "补全组件必须明确同意许可协议").WithAdvice("先阅读许可协议，再发送 accept_license: true"))
@@ -762,8 +763,10 @@ func (s *server) handleComponentsFetch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	engineNext := kind == engine.Next
+	playStore := body.PlayStore && !engineNext
 	v, err := s.startRootJob(kindComponents, func(ctx context.Context, j *job, _ backend) (any, error) {
-		return s.jobDiag(j).Fetch(ctx, true, body.PlayStore && !engineNext, engineNext, source, body.LicenseSHA256, func(p DiagProgress) { s.setDiagProgress(j, p) })
+		return s.jobDiag(j).Fetch(ctx, true, playStore, engineNext, source, body.LicenseSHA256, func(p DiagProgress) { s.setDiagProgress(j, p) })
 	})
 	s.respondJob(w)(v, err)
 }

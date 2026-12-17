@@ -130,7 +130,7 @@ func engineCaps(k engine.Kind) EngineCaps {
 	if spec.Kind == "" {
 		return EngineCaps{}
 	}
-	return EngineCaps{
+	caps := EngineCaps{
 		Known:           true,
 		Clone:           spec.Features.Clone,
 		Boot:            hostOK && engineCanBoot(spec),
@@ -157,6 +157,14 @@ func engineCaps(k engine.Kind) EngineCaps {
 		MemoryChoices:   spec.MemoryChoices,
 		DefaultMemoryMB: spec.DefaultMemoryMB,
 	}
+	if k == engine.Next {
+		caps.MinCPU, caps.MaxCPU, caps.DefaultCPU = engine.NextMinCPU, engine.NextMaxCPU, avd.DefaultCPU
+		caps.CPUChoices = []int{1, 2, 4, 6}
+		caps.MinMemoryMB, caps.MaxMemoryMB = engine.NextMinMemoryMB, engine.NextMaxMemoryMB
+		caps.FPSChoices = engine.NextFPSChoices
+		caps.MinFPS, caps.MaxFPS, caps.DefaultFPS = caps.FPSChoices[0], caps.FPSChoices[len(caps.FPSChoices)-1], avd.DefaultFPS
+	}
+	return caps
 }
 
 // requireBridgeEngine refuses the execution bridge on an engine without it,

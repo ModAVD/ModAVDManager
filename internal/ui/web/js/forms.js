@@ -3,9 +3,8 @@
 import { t, tNode, gap, semi, cap, enumComma } from './i18n.js';
 import { h, icon, btn, ibtn, showError, attr, setText } from './dom.js';
 import { api } from './api.js';
-import { S, update, subscribe, instance, lastJob, previewEngines } from './store.js';
+import { S, update, subscribe, instance, lastJob } from './store.js';
 import { can, engineCapsOf } from './enginecaps.js';
-import { defaultCreateEngine } from './images.js';
 import { openDialog, toast } from './ui.js';
 import { quoted, label, ownTitle, defaultName, uptime, fmtBytes, gpuModeText, rendererNote } from './format.js';
 import * as A from './actions.js';
@@ -41,6 +40,73 @@ function selectRow(id, text, help, fields) {
     h('div', { class: 'select-controls', role: 'group', 'aria-labelledby': id, 'aria-describedby': id + '-h' },
       h('div', { class: 'select-grid' }, fields.map(({ field }) => field)),
       typeof help === 'string' ? hint(help, id + '-h') : help));
+}
+
+// Next accepts exact values. A server without ranges still gets the old
+// preset controls, so an older back end cannot silently snap a custom value.
+function customResources(caps) {
+  return caps && ['cpu', 'memory_mb', 'fps'].every(name =>
+    Number.isInteger(caps['min_' + name]) && Number.isInteger(caps['max_' + name]));
+}
+
+function nextPerformanceFields(prefix, caps, config = {}) {
+  const controls = [
+    number('memory_mb', t('内存（MB）'), caps.memory_choices, n => n % 1024 ? n + ' MB' : n / 1024 + ' GB'),
+    number('cpu', t('CPU 核数'), caps.cpu_choices, n => n === 1 ? t('1 核') : t('{n} 核', { n })),
+    refreshRate(),
+  ];
+  const repairFPS = config.fps_invalid === true;
+  const helpID = prefix + '-performance-h';
+  const help = hint(t('下次开机生效。锁帧游戏建议选其帧率的整数倍。实际帧率取决于应用和设备。'), helpID);
+  const warning = repairFPS && h('p', { class: 'f-err', id: prefix + '-fps-repair', role: 'status',
+    text: t('保存的帧率无效。请选一个合法值并保存；也可以直接保存推荐值。') });
+  if (warning) attr(controls.find(({ el }) => el.name === 'fps').el, 'aria-describedby', warning.id);
+  return {
+    row: selectRow(prefix + '-performance', t('性能'), [warning, help], controls),
+    values: () => Object.fromEntries(controls.map(({ el }) => [el.name, Number(el.value)])),
+    changes: () => Object.fromEntries(controls.filter(({ el, current }) =>
+      Number(el.value) !== current || (repairFPS && el.name === 'fps')).map(({ el }) => [el.name, Number(el.value)])),
+    lockables: controls.map(({ el }) => el),
+    validate(box) {
+      for (const { el, current, choices, min, max, text } of controls) {
+        const value = Number(el.value);
+        if (choices) {
+          if (choices.includes(value) || (config.fps === current && value === current && !repairFPS)) continue;
+          showError(box, { message: t('请选择列表中的刷新率。') });
+          el.focus();
+          return false;
+        }
+        if (el.value.trim() && Number.isInteger(value) && value >= min && value <= max) continue;
+        showError(box, { message: t('{field} 要填 {min}–{max} 之间的整数', { field: text, min, max }) });
+        el.focus();
+        return false;
+      }
+      return true;
+    },
+  };
+
+  function refreshRate() {
+    const choices = caps.fps_choices?.length ? caps.fps_choices : FPS;
+    const current = config.fps ?? caps.default_fps ?? 60;
+    const options = choices.map(n => h('option', { value: String(n), text: n + ' Hz' }));
+    // Keep existing off-menu rates visible, never offer them as a new choice.
+    if (!choices.includes(current)) options.push(h('option', { value: String(current), disabled: true,
+      text: t('当前：{n} Hz', { n: current }) }));
+    const el = h('select', { class: 'select', id: prefix + '-fps', name: 'fps' }, options);
+    el.value = String(current);
+    return { el, current, choices, field: h('label', null, h('span', { text: t('帧率（Hz）') }), el) };
+  }
+
+  function number(name, text, suggestions = [], label) {
+    const id = prefix + '-' + name;
+    const min = caps['min_' + name], max = caps['max_' + name];
+    const current = config[name] ?? caps['default_' + name];
+    const list = h('datalist', { id: id + '-choices' }, suggestions.filter(n => n >= min && n <= max)
+      .map(n => h('option', { value: String(n), label: label(n) })));
+    const el = h('input', { class: 'input', id, name, type: 'number', step: 1, inputmode: 'numeric',
+      min, max, required: true, value: String(current), list: list.id, title: min + '–' + max });
+    return { el, current, min, max, text, field: h('label', null, h('span', { text }), el, list) };
+  }
 }
 
 function performanceFields(prefix, { memory_mb = 6144, cpu = 6, fps = 60 } = {}, memoryChoices = MEM) {
@@ -225,29 +291,25 @@ export function openCreate(opts = {}) {
   // after the highest instance (avd.FreeIndex), a gap only when none is left there; 5 is not in INDEXES, and free is
   // ascending, so free[0] is right only when nothing is free after the highest.
   const highest = Math.max(-1, ...INDEXES.filter((i) => used.has(i)));
-  const next = free.find((i) => i > highest) ?? free[0];
-  const titleHint = hint(t('不填就显示「{name}」，以后可以随时改', { name: defaultName(next) }));
+  const nextIndex = free.find((i) => i > highest) ?? free[0];
+  const titleHint = hint(t('不填就显示「{name}」，以后可以随时改', { name: defaultName(nextIndex) }));
   // 数量 (ModAVD#240): several are made one after another on the numbers FreeIndex picks (after the highest,
   // then the gaps), the name numbered
   const countHintText = t('1–{n} 台；几台时按编号一台建好再建下一台，名称后面加序号', { n: free.length });
   const count = h('input', { class: 'input', id: 'c-count', type: 'number', min: '1', max: String(free.length), step: '1', value: '1', inputmode: 'numeric', 'aria-describedby': 'c-count-h' });
   const countHint = hint(countHintText, 'c-count-h');
   count.addEventListener('input', () => { attr(count, 'aria-invalid', null); countHint.textContent = countHintText; });
-  // The engine choice is there when the back end offers an engine beyond classic (RootInfo.engines, built from
-  // engine.Spec); the preview mechanism can still hold one back.
-  const engines = previewEngines() && Array.isArray(S.list.engines) ? S.list.engines : [];
-  // classic, unless Android 17 is the only system image on this root: then the new engine is what can boot here
-  const startEngine = engines.some((e) => e.kind === 'next') ? defaultCreateEngine(S.check) : 'classic';
-  const engineField = engines.length
-    ? selectField('c-engine', 'engine', t('引擎'), [['classic', t('经典')], ...engines.map((e) => [e.kind, e.kind === 'next' ? t('新引擎（预览）') : e.kind])], startEngine)
-    : null;
+  // There is one creation engine. The component check handles missing Next files.
+  const next = S.list.engines?.find((e) => e.kind === 'next');
   const disk = diskField('c', 'auto', 64, 16);
-  const performance = performanceFields('c');
+  const presets = performanceFields('c');
+  let performance = presets, custom = null;
+  const performanceSlot = h('div', { class: 'performance-slot' }, performance.row);
   const display = displayFields('c');
   // Everything the user can edit. A component check locks it all (the engine choice too): its answer must land on
   // the form it was asked about, not on one that changed while it was on its way.
-  const lockables = [title, count, engineField?.el, ...performance.lockables, ...display.lockables, ...disk.lockables].filter(Boolean);
-  const lockForm = (on) => { for (const el of lockables) el.disabled = on; };
+  const lockables = [title, count, ...display.lockables, ...disk.lockables].filter(Boolean);
+  const lockForm = (on) => { for (const el of [...lockables, ...performance.lockables]) el.disabled = on; };
   // The new engine's components before a create: its own report (GET /api/components?engine=next), the API 37
   // image from the download, the engine itself only from the package. Hidden until something is missing.
   const engineNoteText = h('span');
@@ -288,7 +350,7 @@ export function openCreate(opts = {}) {
     const names = v.missing.map((c) => c.name).join('、');
     const image = v.missing.some((c) => c.id === 'system-image');
     engineNoteText.textContent = t('新引擎的组件不全（{names}）。{what}，下载完成后直接点「新建」。', {
-      names, what: image ? t('要先下载 API 37 Google Play 系统镜像（约 2.2 GB）') : t('要先下载缺的组件'),
+      names, what: image ? t('要先下载 Android 17 Google Play 系统镜像（约 2.2 GB）') : t('要先下载缺的组件'),
     });
     engineDownloadText.textContent = image ? t('下载 API 37 镜像（约 2.2 GB）') : t('下载新引擎的组件');
     engineDownload.hidden = !openFetch;
@@ -324,19 +386,16 @@ export function openCreate(opts = {}) {
     }
     then();
   };
-  if (engineField) {
-    // the memory steps and the data disk of the selected engine; once at the start too, when it starts on the new one
-    const applyEngine = () => {
-      const opt = engines.find((e) => e.kind === engineField.el.value);
-      performance.setMemory(opt?.memory_choices?.length ? opt.memory_choices : MEM, opt?.default_memory_mb || 6144);
-      disk.setFixed(!!opt && !opt.disk?.grow);
-    };
-    engineField.el.addEventListener('change', () => {
-      pending = null;
-      hideEngineNote();
-      applyEngine();
-    });
-    if (startEngine !== 'classic') applyEngine();
+  if (next) {
+    // Keep drafts separate: the custom controls replace the presets only for a back end that sends ranges.
+    if (customResources(next)) {
+      custom ??= nextPerformanceFields('c', next);
+      performance = custom;
+      performanceSlot.replaceChildren(performance.row);
+    } else {
+      presets.setMemory(next.memory_choices?.length ? next.memory_choices : MEM, next.default_memory_mb || 6144);
+    }
+    disk.setFixed(!next.disk?.grow);
   }
   // language and time zone: none here, the server sets both once from Windows (ModAVD/ModAVD#372)
   const box = errorBox();
@@ -346,8 +405,7 @@ export function openCreate(opts = {}) {
     body: h('div', { class: 'dlg-body' }, h('div', { class: 'fields' },
       inputRow(t('名称'), title, titleHint),
       free.length > 1 && inputRow(t('数量'), count, countHint),
-      engineField && inputRow(t('引擎'), engineField.el, hint(t('新引擎还是预览功能，可选的项目较少。'), 'c-engine-h')),
-      performance.row,
+      performanceSlot,
       display.row,
       disk.rows), engineNote, box),
     actions: { ok },
@@ -357,6 +415,7 @@ export function openCreate(opts = {}) {
       // the press that started the download: same engine, same fields, though the form was never re-read.
       let snap = pending;
       if (!snap) {
+        if (performance.validate && !performance.validate(box)) return;
         const d = disk.value();
         if (d === null) return;
         const n = free.length > 1 ? Number(count.value) : 1;
@@ -367,7 +426,8 @@ export function openCreate(opts = {}) {
           return;
         }
         snap = {
-          engine: engineField && engineField.el.value !== 'classic' ? engineField.el.value : '',
+          // Windows has one creation engine; a host that cannot run it keeps classic.
+          engine: next ? 'next' : 'classic',
           title: title.value.trim() || undefined,
           count: n,
           disk: d,
@@ -398,9 +458,9 @@ export function openCreate(opts = {}) {
           return { title: t('正在新建实例 {index}', { index: res.index }), text: t('后台无头开机做完初始化后关机，{time}；关掉窗口也会在后台做完。', { time: CREATE_TIME }) };
         });
       };
-      if (!snap.engine) {
-        hideEngineNote();
-        create();
+      if (snap.engine === 'classic') {
+        pending = null;
+        void create();
         return;
       }
       pending = snap;
@@ -454,7 +514,9 @@ export function openSettings(i, field) {
   const diskFloor = actualBytes > 0 ? Math.ceil(actualBytes / (2 ** 30)) : diskGB0;
   const disk = diskField('s', cfg.data_disk_mode, diskGB0, Math.max(16, diskFloor));
   if (!diskEditable) for (const row of disk.rows) row.hidden = true;
-  const performance = performanceFields('s', cfg, caps?.memory_choices?.length ? caps.memory_choices : MEM);
+  const performance = inst0.engine === 'next' && customResources(caps)
+    ? nextPerformanceFields('s', caps, cfg)
+    : performanceFields('s', cfg, caps?.memory_choices?.length ? caps.memory_choices : MEM);
   const display = displayFields('s', cfg);
   // language and time zone are Android's own after the first boot: no fields here (ModAVD/ModAVD#372)
   const box = errorBox();
@@ -509,6 +571,7 @@ export function openSettings(i, field) {
 
   async function saveSettings() {
     if (ctl.busy || save.getAttribute('aria-disabled') === 'true') return;
+    if (performance.validate && !performance.validate(box)) return;
     if (diskEditable && disk.value() === null) return;
     const pending = changes();
     if (pending.diagnostics === false) {
@@ -625,6 +688,7 @@ export function openSettings(i, field) {
   };
   const un = subscribe(render);
   render();
+  dirty(); // an invalid saved Next rate can be repaired by saving the proposed default as-is
   ctl.onClose.push(() => { if (confirmation) confirmation.close(); un(); settingsOpen.delete(i); });
 }
 

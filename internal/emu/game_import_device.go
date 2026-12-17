@@ -62,7 +62,12 @@ func (d importDevice) output(ctx context.Context, args ...string) (string, error
 		if e := ctxErr(ctx); e != nil {
 			return "", e
 		}
-		return "", fmt.Errorf("adb %s: %w (%s)", args[0], err, tail(msg.String()+" "+string(out), 400))
+		// A failed batch can print partial results on stdout; keep the actual error.
+		detail := tail(msg.String(), 400)
+		if detail == "" {
+			detail = tail(string(out), 400)
+		}
+		return "", fmt.Errorf("adb %s: %w (%s)", args[0], err, detail)
 	}
 	return string(out), nil
 }
@@ -361,14 +366,23 @@ func listResourceDir(ctx context.Context, d importDevice, base, rel string) ([]R
 		dir = path.Join(base, rel)
 	}
 	// Only offer ordinary files and directories under the resolved public path.
-	out, err := d.shell(ctx, "cd /sdcard/Android && if [ -d "+importQuote(dir)+" ]; then "+importPublicCD("/sdcard/Android/"+dir)+" && find . -mindepth 1 -maxdepth 1 \\( -type d -printf 'd%f\\0' -o -type f -printf 'f%f\\0' \\); elif [ -e "+importQuote(dir)+" ]; then exit 1; fi")
+	// find -printf isn't available on Android 9. An empty NUL record separates
+	// the two lists; names from find are always nonempty and start with "./".
+	find := "find . -mindepth 1 -maxdepth 1"
+	out, err := d.shell(ctx, "cd /sdcard/Android && if [ -d "+importQuote(dir)+" ]; then "+importPublicCD("/sdcard/Android/"+dir)+" && "+find+" -type d -print0 && printf '\\0' && "+find+" -type f -print0; elif [ -e "+importQuote(dir)+" ]; then exit 1; fi")
 	if err != nil {
 		return nil, err
 	}
 	entries := []ResourceEntry{}
-	for _, s := range strings.Split(out, "\x00") {
-		if len(s) > 1 && (s[0] == 'd' || s[0] == 'f') && resourcePath(s[1:]) {
-			entries = append(entries, ResourceEntry{s[1:], s[0] == 'd'})
+	directory := true
+	for record := range strings.SplitSeq(out, "\x00") {
+		if record == "" {
+			directory = false
+			continue
+		}
+		name, ok := strings.CutPrefix(record, "./")
+		if ok && !strings.Contains(name, "/") && resourcePath(name) {
+			entries = append(entries, ResourceEntry{name, directory})
 		}
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })

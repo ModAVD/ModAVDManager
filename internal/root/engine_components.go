@@ -228,10 +228,27 @@ const (
 		"或更新到带新引擎的版本"
 )
 
+// ClassicImageMissing is what a root with a classic instance is told when its
+// Android 14 image is gone. The image is no longer downloaded, so there is no
+// fetch advice to add.
+const ClassicImageMissing = "安卓 14 镜像缺失，已不再提供下载"
+
+// ClassicImageDownloadRetired refuses an entry point that would still download
+// the Android 14 image or the Play Store files taken from it.
+const ClassicImageDownloadRetired = "安卓 14 镜像和商店组件已不再提供下载"
+
 // MissingErrorFor is MissingError for one engine. For the classic engine it is
-// exactly MissingError().
+// exactly MissingError(), except that a missing Android 14 image says the image
+// is no longer downloaded instead of offering a fetch.
 func (r *Root) MissingErrorFor(kind string, missing []string) *errs.Error {
 	if kind != NextEngineName {
+		if len(missing) == 0 {
+			missing = r.MissingFor(kind)
+		}
+		// Only Windows retired the Android 14 download; other hosts keep their own image advice.
+		if CurrentPlatform().Windows() && containsString(missing, SystemImageName) {
+			return errs.New(errs.NotReady, ClassicImageMissing)
+		}
 		return r.MissingError(missing)
 	}
 	if len(missing) == 0 {

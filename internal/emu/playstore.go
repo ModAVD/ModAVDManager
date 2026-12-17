@@ -2,8 +2,8 @@ package emu
 
 // The Google Play Store (ModAVD/ModAVD#125, package playstore). Off unless asked for: `modavd playstore <i> install`,
 // the manager's 「补全 Google Play 商店」 on an instance; new instances never get it. On classic the five files
-// (root.PlayStoreComponent, sdk\playstore) come from the root, put there by `components fetch --play-store` or
-// `components import-playstore` (package components); they are pushed into the guest, where the guest script
+// (root.PlayStoreComponent, sdk\playstore) come from the root, put there by `components import-playstore` (or an
+// older download; package components); they are pushed into the guest, where the guest script
 // (guest/scripts/playstore.sh) checks them against the pinned SHA-256 and copies them into the instance's writable
 // system overlay, hiding the image's own placeholder com.android.vending. That overlay exists only on instances with
 // the execution bridge (its boot marker makes the emulator boot writable, bridge.go), so the store needs the bridge.
@@ -144,8 +144,7 @@ func (m *Manager) playStoreReady() error {
 		return nil
 	}
 	e := errs.Newf(errs.NotReady, "这个根目录还没有 Google Play 商店的五个文件，或者文件不全、已损坏（%s）", dir).
-		WithAdvice("先在管理器的「补全组件」里勾选「补全 Google Play 商店服务」（或者用自己的文件导入）；" +
-			"命令行是 modavd components fetch --play-store（下载约 1.5 GB，只留五个文件）或 modavd components import-playstore <文件>")
+		WithAdvice("先在管理器的「组件」里用「使用我自己的文件」导入；命令行是 modavd components import-playstore <文件>（不再提供下载）")
 	return errs.WithDetail(e, errs.Reason, PlayStoreReasonFiles)
 }
 

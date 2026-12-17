@@ -2,6 +2,7 @@ package report
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -144,6 +145,11 @@ func (c *collector) adbProcesses() error {
 	} else if len(procs) > 0 {
 		c.L(fmt.Sprintf("adb.exe 进程：%d 个", len(procs)))
 	}
+	if len(procs) > 0 {
+		if self := c.ownerSelfLine(uint32(os.Getpid())); self != "" {
+			c.L(self)
+		}
+	}
 	for _, p := range procs {
 		started, path := "", p.ExePath
 		if !p.Started.IsZero() {
@@ -153,6 +159,9 @@ func (c *collector) adbProcesses() error {
 			path = "（路径读不到）"
 		}
 		c.L(fmt.Sprintf("  pid %d  启动于 %s  %s", p.PID, started, path))
+		if who, ok := c.ownerText(p.PID); ok {
+			c.L("    " + who)
+		}
 		if c.opt.Instances == nil && p.CommandLine != "" {
 			c.L("    " + p.CommandLine)
 		}

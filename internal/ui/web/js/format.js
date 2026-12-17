@@ -86,6 +86,7 @@ export function gameImportText(r) {
     else if (g.apk_hash === 'mismatch') parts.push(t('安装包哈希不一致'));
     else if (g.apk_hash === 'reused') parts.push(t('安装包已存在且相同'));
     if (g.skipped_files) parts.push(t('跳过 {n} 个读不了的文件', { n: g.skipped_files }));
+    if (g.skipped_dirs?.length) parts.push(t('源端无权读取，已跳过目录：{list}', { list: g.skipped_dirs.join('、') }));
     if (g.incomplete) parts.push(t('没有搬完'));
     if (g.error) parts.push(g.error);
     if (g.resources_done?.length) parts.push(t('已写入资源：{list}', { list: g.resources_done.join('、') }));
@@ -220,7 +221,7 @@ export function stopMethod(m) {
 export function cfgText(cfg, space, full = false) {
   cfg = cfg || {};
   const cpu = cfg.cpu || '—';
-  const fps = cfg.fps || '—';
+  const fps = cfg.fps_invalid === true ? '—' : cfg.fps || '—';
   const fields = [full ? t('{cpu} 核 CPU · 内存 {mem} · 帧率 {fps} Hz', { cpu, mem: fmtMem(cfg.memory_mb), fps })
     : `${cpu}C · ${fmtMem(cfg.memory_mb, 'G')} · ${fps} Hz`];
   if (cfg.data_disk_mode === 'manual') {

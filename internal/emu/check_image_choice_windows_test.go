@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,8 +16,10 @@ import (
 	"modavd/internal/root"
 )
 
-// The real Check on roots with each system image on disk (ModAVD/ModAVD#576), where the new engine is usable and where
-// it is not. Only Windows runs the new engine, so these need the real manager entry and live here.
+// The real Check on roots with each system image on disk. New instances are
+// Android 17 only: the required rows are the new engine's, and the Android 14
+// image is required only while a classic instance exists. Only Windows runs the
+// new engine, so these need the real manager entry and live here.
 
 // imageChoiceManager lays out a root with adb, the classic emulator and, when nextEngine, the new engine; the images
 // are what the flags say. Both engines' acceleration probes are answered from the cache, so no program is started.
@@ -121,134 +122,11 @@ func (c imageCheck) wantReady(t *testing.T, want bool) {
 	}
 }
 
-func classicComponentList(m *Manager) []ComponentStatus {
-	return ComponentStatuses(m.Root.Components())
-}
-
-// TestCheckImageChoiceNewEngineUsable: with the new engine in the package, either image meets the required check.
-func TestCheckImageChoiceNewEngineUsable(t *testing.T) {
-	classicName := root.SystemImageName
-	t.Run("neither image: the check does not pass and the item says it is a choice", func(t *testing.T) {
-		m := imageChoiceManager(t, false, false, true)
-		c := runImageCheck(t, m)
-		c.wantReady(t, false)
-		it := c.byID["components"]
-		if it.OK == nil || *it.OK || it.Reason != "这个目录里缺少："+root.SystemImageChoiceName || it.Advice != root.FetchComponentsChoiceAdvice {
-			t.Errorf("components = %+v", it)
-		}
-		si := c.res.SystemImage
-		if si == nil || !si.Choice || len(si.SatisfiedBy) != 0 || len(si.Images) != 2 || si.Images[0].Installed || si.Images[1].Installed {
-			t.Errorf("system_image = %+v", si)
-		}
-		if !strings.Contains(c.raw, `"satisfied_by":[]`) {
-			t.Errorf("satisfied_by is not an empty list: %s", c.raw)
-		}
-		for _, kind := range []string{"classic", "next"} {
-			if e := c.byKind[kind]; e.Ready || !slices.Equal(e.Missing, []string{"system-image"}) {
-				t.Errorf("%s gate = %+v", kind, e)
-			}
-		}
-	})
-	t.Run("Android 14 only: as it always was, no new field", func(t *testing.T) {
-		m := imageChoiceManager(t, true, false, true)
-		c := runImageCheck(t, m)
-		c.wantReady(t, true)
-		if c.res.SystemImage != nil || strings.Contains(c.raw, "system_image") {
-			t.Errorf("a new field for a root with Android 14: %s", c.raw)
-		}
-		if want := componentsItem(m.Root.Components(), m.missingAdvice); !reflect.DeepEqual(c.byID["components"], want) {
-			t.Errorf("components item = %+v, want %+v", c.byID["components"], want)
-		}
-		if !reflect.DeepEqual(c.res.Components, classicComponentList(m)) {
-			t.Errorf("components list changed: %+v", c.res.Components)
-		}
-		if e := c.byKind["classic"]; !e.Ready || len(e.Missing) != 0 {
-			t.Errorf("classic gate = %+v", e)
-		}
-		if e := c.byKind["next"]; e.Ready || !slices.Equal(e.Missing, []string{"system-image"}) {
-			t.Errorf("next gate = %+v", e)
-		}
-	})
-	t.Run("Android 17 only, adb and the emulator there: the check passes and Android 17 meets the image item", func(t *testing.T) {
-		m := imageChoiceManager(t, false, true, true)
-		c := runImageCheck(t, m)
-		c.wantReady(t, true)
-		it := c.byID["components"]
-		if it.OK == nil || !*it.OK || it.Reason != root.PlatformToolsName+"、"+root.NextSystemImageName || it.Advice != "" {
-			t.Errorf("components = %+v", it)
-		}
-		if em := c.byID["emulator"]; em.OK == nil || !*em.OK {
-			t.Errorf("emulator = %+v", em)
-		}
-		si := c.res.SystemImage
-		if si == nil || !si.Choice || !slices.Equal(si.SatisfiedBy, []string{"next"}) || si.Images[0].Installed || !si.Images[1].Installed {
-			t.Errorf("system_image = %+v", si)
-		}
-		// the classic facts stay what they are on disk; each engine keeps its own gate
-		if got := c.res.Components[2]; got.ID != "system-image" || got.Installed || got.Name != classicName {
-			t.Errorf("components[2] = %+v", got)
-		}
-		if e := c.byKind["classic"]; e.Ready || !slices.Equal(e.Missing, []string{"system-image"}) {
-			t.Errorf("classic gate = %+v", e)
-		}
-		if e := c.byKind["next"]; !e.Ready || len(e.Missing) != 0 {
-			t.Errorf("next gate = %+v", e)
-		}
-	})
-	t.Run("Android 17 only without adb: still not ready, adb is what is missing", func(t *testing.T) {
-		m := imageChoiceManager(t, false, true, true)
-		if err := os.Remove(m.Root.AdbExe()); err != nil {
-			t.Fatal(err)
-		}
-		c := runImageCheck(t, m)
-		it := c.byID["components"]
-		if it.OK == nil || *it.OK || it.Reason != "这个目录里缺少："+root.PlatformToolsName {
-			t.Errorf("components = %+v", it)
-		}
-		c.wantReady(t, false)
-	})
-	t.Run("both images: as with Android 14 alone, no new field", func(t *testing.T) {
-		m := imageChoiceManager(t, true, true, true)
-		c := runImageCheck(t, m)
-		c.wantReady(t, true)
-		if c.res.SystemImage != nil || strings.Contains(c.raw, "system_image") {
-			t.Errorf("a new field for a root with Android 14: %s", c.raw)
-		}
-		if want := componentsItem(m.Root.Components(), m.missingAdvice); !reflect.DeepEqual(c.byID["components"], want) {
-			t.Errorf("components item = %+v", c.byID["components"])
-		}
-		for _, kind := range []string{"classic", "next"} {
-			if e := c.byKind[kind]; !e.Ready || len(e.Missing) != 0 {
-				t.Errorf("%s gate = %+v", kind, e)
-			}
-		}
-	})
-}
-
-// TestCheckImageChoiceNewEngineNotUsable: a root whose package has no new engine keeps the classic check, whatever
-// image is on disk: only Android 14 counts, and nothing new is printed.
-func TestCheckImageChoiceNewEngineNotUsable(t *testing.T) {
-	for _, c := range []struct {
-		name                string
-		classicImg, nextImg bool
-		ready               bool
-	}{
-		{"neither", false, false, false},
-		{"Android 14 only", true, false, true},
-		{"Android 17 only: does not count without the engine", false, true, false},
-		{"both", true, true, true},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			m := imageChoiceManager(t, c.classicImg, c.nextImg, false)
-			got := runImageCheck(t, m)
-			got.wantReady(t, c.ready)
-			if got.res.SystemImage != nil || strings.Contains(got.raw, "system_image") {
-				t.Errorf("a new field without the new engine: %s", got.raw)
-			}
-			if want := componentsItem(m.Root.Components(), m.missingAdvice); !reflect.DeepEqual(got.byID["components"], want) {
-				t.Errorf("components item = %+v, want %+v", got.byID["components"], want)
-			}
-		})
+// createClassic makes a classic instance (files only) in m's root.
+func createClassic(t *testing.T, m *Manager) {
+	t.Helper()
+	if _, err := m.Create(context.Background(), CreateRequest{filesOnly: true}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -266,51 +144,176 @@ var (
 	accelFail = accelResult{OK: false, Detail: "WHPX is not installed"}
 )
 
-// TestCheckAccelerationFollowsTheImageThatMeetsIt: where Android 17 alone meets the image item, the root's "can boot" is
-// the new engine's acceleration probe (its verdict and its reason), because that is the engine whose boot gate sends the
-// person back to the same page. Where Android 14 meets it, the classic probe decides as it always did.
-func TestCheckAccelerationFollowsTheImageThatMeetsIt(t *testing.T) {
+func imageRow(t *testing.T, c CheckResult, id string) (ComponentStatus, bool) {
+	t.Helper()
+	for _, x := range c.Components {
+		if x.ID == id {
+			return x, true
+		}
+	}
+	return ComponentStatus{}, false
+}
+
+// TestCheckRequiresTheNewEnginesImage: with no instance at all, the required rows are the new engine's. The Android 14
+// image is neither required nor listed, whether it is on disk or not.
+func TestCheckRequiresTheNewEnginesImage(t *testing.T) {
 	for _, c := range []struct {
 		name                string
 		classicImg, nextImg bool
-		classic, next       accelResult
 		ready               bool
-		whose               string // which probe's result is the acceleration item: "classic" / "next"
 	}{
-		{"Android 17 only, classic probe passes, new engine's fails: not ready", false, true, accelPass, accelFail, false, "next"},
-		{"Android 17 only, classic probe fails, new engine's passes: ready", false, true, accelFail, accelPass, true, "next"},
-		{"Android 17 only, both pass: ready", false, true, accelPass, accelPass, true, "next"},
-		{"Android 14 only, classic probe passes, new engine's fails: ready as before", true, false, accelPass, accelFail, true, "classic"},
-		{"Android 14 only, classic probe fails, new engine's passes: not ready as before", true, false, accelFail, accelPass, false, "classic"},
-		{"both images, classic probe fails: the classic one decides", true, true, accelFail, accelPass, false, "classic"},
+		{"neither image", false, false, false},
+		{"Android 17 only", false, true, true},
+		{"Android 14 only does not count", true, false, false},
+		{"both", true, true, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			m := imageChoiceManager(t, c.classicImg, c.nextImg, true)
-			setAccelResults(m, c.classic, c.next)
 			got := runImageCheck(t, m)
-			acc := got.byID["acceleration"]
-			want := c.classic
-			if c.whose == "next" {
-				want = c.next
+			got.wantReady(t, c.ready)
+			it := got.byID["components"]
+			if c.nextImg {
+				if it.OK == nil || !*it.OK {
+					t.Errorf("components = %+v", it)
+				}
+			} else if it.OK == nil || *it.OK || !strings.Contains(it.Reason, root.NextSystemImageName) {
+				t.Errorf("components = %+v, want the missing API 37 image", it)
 			}
-			if wantItem := accelItem(want, accelSummary(want.Detail)); !reflect.DeepEqual(acc, wantItem) {
-				t.Errorf("acceleration = %+v, want %+v", acc, wantItem)
+			if _, ok := imageRow(t, *got.res, "classic-system-image"); ok {
+				t.Errorf("the classic image is a required row without a classic instance: %s", got.raw)
 			}
-			if got.res.Ready != c.ready {
-				t.Errorf("ready = %v, want %v: %s", got.res.Ready, c.ready, got.raw)
-			}
-			// the new engine's own gate does not move: it always judges its own probe
-			if e := got.byKind["next"]; e.Ready != (c.nextImg && c.next.OK) {
-				t.Errorf("next gate = %+v", e)
+			si := got.res.SystemImage
+			if si == nil || si.Choice || len(si.Images) != 1 || si.Images[0].Kind != root.NextEngineName ||
+				si.Images[0].Installed != c.nextImg {
+				t.Errorf("system_image = %+v", si)
 			}
 		})
 	}
 }
 
-// TestCheckImageChoiceNeedsAUsableNewEngine: files that are all there are not a usable engine. With the marker not
-// matching its files the check does not treat Android 17 as meeting the image item: no system_image field, the classic
-// components item as before, not ready (the engine's boot gate fails on its emulator item, not on missing files).
-func TestCheckImageChoiceNeedsAUsableNewEngine(t *testing.T) {
+// TestCheckClassicImageOnlyWithAClassicInstance: the Android 14 image is required (and named) only while a classic
+// instance exists. Missing, it says it is no longer downloaded; nothing offers a fetch for it.
+func TestCheckClassicImageOnlyWithAClassicInstance(t *testing.T) {
+	t.Run("classic instance, image missing", func(t *testing.T) {
+		m := imageChoiceManager(t, false, true, true)
+		createClassic(t, m)
+		got := runImageCheck(t, m)
+		got.wantReady(t, false)
+		row, ok := imageRow(t, *got.res, "classic-system-image")
+		if !ok || row.Installed || row.Name != root.SystemImageName {
+			t.Fatalf("classic image row = %+v, %v: %s", row, ok, got.raw)
+		}
+		it := got.byID["components"]
+		if it.OK == nil || *it.OK {
+			t.Errorf("components = %+v", it)
+		}
+		if it.Advice != root.ClassicImageMissing {
+			t.Errorf("advice = %q, want %q", it.Advice, root.ClassicImageMissing)
+		}
+		if strings.Contains(it.Advice, "components fetch") || strings.Contains(it.Advice, "补全组件") {
+			t.Errorf("the retired image still offers a download: %q", it.Advice)
+		}
+		si := got.res.SystemImage
+		if si == nil || si.Choice || len(si.Images) != 2 ||
+			si.Images[0].Kind != root.NextEngineName || !si.Images[0].Installed ||
+			si.Images[1].Kind != root.ClassicEngineName || si.Images[1].Installed {
+			t.Errorf("system_image = %+v", si)
+		}
+	})
+	t.Run("classic instance, image there", func(t *testing.T) {
+		m := imageChoiceManager(t, true, true, true)
+		createClassic(t, m)
+		got := runImageCheck(t, m)
+		got.wantReady(t, true)
+		if row, ok := imageRow(t, *got.res, "classic-system-image"); !ok || !row.Installed {
+			t.Errorf("classic image row = %+v, %v", row, ok)
+		}
+	})
+	t.Run("only a next instance: no classic row", func(t *testing.T) {
+		m := imageChoiceManager(t, false, true, true)
+		nextInstance(t, m)
+		got := runImageCheck(t, m)
+		got.wantReady(t, true)
+		if _, ok := imageRow(t, *got.res, "classic-system-image"); ok {
+			t.Errorf("the classic image is required with no classic instance: %s", got.raw)
+		}
+	})
+}
+
+// TestCheckClassicOnlyRootIsReady: Ready says whether the instances of the folder can start. A folder with only
+// classic instances whose Android 14 image is there is ready without the Android 17 image; what a new instance lacks
+// is a hint, not a blocker. A Next instance (or none yet) needs the Android 17 image.
+func TestCheckClassicOnlyRootIsReady(t *testing.T) {
+	t.Run("classic instance, only the Android 14 image", func(t *testing.T) {
+		m := imageChoiceManager(t, true, false, true)
+		createClassic(t, m)
+		got := runImageCheck(t, m)
+		got.wantReady(t, true)
+		if it := got.byID["components"]; it.OK == nil || !*it.OK {
+			t.Errorf("components = %+v", it)
+		}
+		hint, ok := got.byID["new-instance"]
+		if !ok || hint.OK == nil || *hint.OK || hint.Blocking || !strings.Contains(hint.Reason, root.NextSystemImageName) ||
+			!strings.Contains(hint.Advice, "components fetch --engine next") {
+			t.Errorf("new-instance hint = %+v, %v", hint, ok)
+		}
+		if e := got.byKind[root.ClassicEngineName]; !e.Ready {
+			t.Errorf("classic engine check = %+v", e)
+		}
+	})
+	t.Run("classic instance, both images: no hint", func(t *testing.T) {
+		m := imageChoiceManager(t, true, true, true)
+		createClassic(t, m)
+		got := runImageCheck(t, m)
+		got.wantReady(t, true)
+		if _, ok := got.byID["new-instance"]; ok {
+			t.Errorf("a hint with the Android 17 image there: %s", got.raw)
+		}
+	})
+	t.Run("classic and next instances: the Android 17 image is required", func(t *testing.T) {
+		m := imageChoiceManager(t, true, false, true)
+		createClassic(t, m)
+		nextInstance(t, m)
+		got := runImageCheck(t, m)
+		got.wantReady(t, false)
+		if _, ok := got.byID["new-instance"]; ok {
+			t.Errorf("a hint where the image is required: %s", got.raw)
+		}
+	})
+}
+
+// TestCheckAccelerationIsTheNewEngines: the root check is about new Next instances now, so its acceleration item is
+// the new engine's probe; the classic gate keeps its own.
+func TestCheckAccelerationIsTheNewEngines(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		classic, next accelResult
+	}{
+		{"new engine passes, classic fails", accelFail, accelPass},
+		{"new engine fails, classic passes", accelPass, accelFail},
+		{"both pass", accelPass, accelPass},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := imageChoiceManager(t, true, true, true)
+			setAccelResults(m, c.classic, c.next)
+			got := runImageCheck(t, m)
+			want := accelItem(c.next, accelSummary(c.next.Detail))
+			if acc := got.byID["acceleration"]; !reflect.DeepEqual(acc, want) {
+				t.Errorf("acceleration = %+v, want %+v", acc, want)
+			}
+			if got.res.Ready != c.next.OK {
+				t.Errorf("ready = %v, want %v: %s", got.res.Ready, c.next.OK, got.raw)
+			}
+			if e := got.byKind[root.ClassicEngineName]; e.Ready != c.classic.OK {
+				t.Errorf("classic gate = %+v", e)
+			}
+		})
+	}
+}
+
+// TestCheckBrokenNextMarkerStillListsItsRows: with the marker not matching its files the emulator item fails, but the
+// component rows are still the new engine's: a broken engine does not bring the Android 14 choice back.
+func TestCheckBrokenNextMarkerStillListsItsRows(t *testing.T) {
 	m := imageChoiceManager(t, false, true, true)
 	spec, _ := engine.For(engine.Next)
 	launcher := filepath.Join(m.Root.RuntimeSDK(), "emulator", spec.Dir, spec.Launcher)
@@ -319,20 +322,18 @@ func TestCheckImageChoiceNeedsAUsableNewEngine(t *testing.T) {
 	if got.res.Ready {
 		t.Errorf("ready with an engine whose marker does not match: %s", got.raw)
 	}
-	if got.res.SystemImage != nil || strings.Contains(got.raw, "system_image") {
-		t.Errorf("Android 17 counted without a usable engine: %s", got.raw)
+	si := got.res.SystemImage
+	if si == nil || si.Choice || len(si.Images) != 1 || si.Images[0].Kind != root.NextEngineName {
+		t.Errorf("system_image = %+v", si)
 	}
-	if want := componentsItem(m.Root.Components(), m.missingAdvice); !reflect.DeepEqual(got.byID["components"], want) {
-		t.Errorf("components item = %+v, want %+v", got.byID["components"], want)
-	}
-	if em := got.byKind["next"]; em.Ready || slices.Contains(em.Missing, "system-image") {
+	if em := got.byKind[root.NextEngineName]; em.Ready || len(em.Missing) != 0 {
 		t.Errorf("next gate = %+v: its files are all there, its emulator item is what fails", em)
 	}
 }
 
-// TestCheckImageChoiceEveryEntryCounts: the check reads the disk, not the way the image came: Android 17 put there by
-// a file copy (what any download entry ends in) is the same as one the component page fetched.
-func TestCheckImageChoiceEveryEntryCounts(t *testing.T) {
+// TestCheckEveryEntryCounts: the check reads the disk, not the way the image came: Android 17 put there by a file copy
+// (what any download entry ends in) is the same as one the component page fetched.
+func TestCheckEveryEntryCounts(t *testing.T) {
 	m := imageChoiceManager(t, false, false, true)
 	before := runImageCheck(t, m)
 	before.wantReady(t, false)
@@ -344,5 +345,105 @@ func TestCheckImageChoiceEveryEntryCounts(t *testing.T) {
 	after.wantReady(t, true)
 	if it := after.byID["components"]; it.OK == nil || !*it.OK {
 		t.Errorf("components = %+v", it)
+	}
+}
+
+// Use the actual Check on a Classic-only folder. The Next probes stay
+// visible as hints, without misleading the existing Classic boot gate or
+// claiming that present components need to be fetched.
+func TestCheckClassicOnlyScopesNextDiagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		name                             string
+		brokenMarker, accelFail, noImage bool
+	}{
+		{name: "untrusted marker", brokenMarker: true},
+		{name: "failed acceleration probe", accelFail: true},
+		{name: "each of the three hints is distinct", brokenMarker: true, accelFail: true, noImage: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := imageChoiceManager(t, true, !tc.noImage, true)
+			createClassic(t, m)
+			spec, _ := engine.For(engine.Next)
+			if tc.brokenMarker {
+				writeTestFile(t, filepath.Join(m.Root.EngineEmulatorDir(), spec.Launcher), "MZ marker no longer matches")
+			}
+			if tc.accelFail {
+				setAccelResults(m, accelPass, accelFail)
+			}
+			got := runImageCheck(t, m)
+			got.wantReady(t, true)
+			if !got.byKind[root.ClassicEngineName].Ready || got.byKind[root.NextEngineName].Ready {
+				t.Fatalf("independent engine verdicts: %s", got.raw)
+			}
+			for id, want := range map[string]bool{
+				"emulator-next": tc.brokenMarker, "acceleration-next": tc.accelFail, "new-instance": tc.noImage,
+			} {
+				it, found := got.byID[id]
+				if found != want || found && (it.OK == nil || *it.OK || it.Blocking || it.Reason == "" || it.Advice == "") {
+					t.Errorf("%s = %+v (found %t), want nonblocking failure %t", id, it, found, want)
+				}
+			}
+			if it := got.byID["acceleration-next"]; strings.Contains(it.Reason, "ModAVD 无法启动") {
+				t.Errorf("Next warning wrongly says ModAVD cannot boot: %+v", it)
+			}
+		})
+	}
+}
+
+// A mixed root is ready only when both engines' own launcher and acceleration
+// checks pass. A failure is not inherited by the other engine's boot gate.
+func TestCheckMixedRootChecksBothEngines(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		badBuild, badAccel engine.Kind
+	}{
+		{name: "both pass"},
+		{name: "classic build fails", badBuild: engine.Classic},
+		{name: "classic acceleration fails", badAccel: engine.Classic},
+		{name: "Next build fails", badBuild: engine.Next},
+		{name: "Next acceleration fails", badAccel: engine.Next},
+		{name: "both independently fail", badBuild: engine.Classic, badAccel: engine.Next},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := imageChoiceManager(t, true, true, true)
+			createClassic(t, m)
+			nextInstance(t, m)
+			spec, _ := engine.For(engine.Next)
+			switch tc.badBuild {
+			case engine.Classic:
+				writeTestFile(t, m.Root.QemuHeadlessExe(), "MZ unmarked Classic")
+			case engine.Next:
+				writeTestFile(t, filepath.Join(m.Root.EngineEmulatorDir(), spec.Launcher), "MZ new launcher; old marker")
+			}
+			switch tc.badAccel {
+			case engine.Classic:
+				setAccelResults(m, accelFail, accelPass)
+			case engine.Next:
+				setAccelResults(m, accelPass, accelFail)
+			}
+			got := runImageCheck(t, m)
+			for id, want := range map[string]bool{
+				"emulator-classic":     tc.badBuild != engine.Classic,
+				"acceleration-classic": tc.badAccel != engine.Classic,
+				"emulator":             tc.badBuild != engine.Next,
+				"acceleration":         tc.badAccel != engine.Next,
+			} {
+				it, ok := got.byID[id]
+				if !ok || it.OK == nil || *it.OK != want || !it.Blocking {
+					t.Errorf("%s = %+v, want blocking (ok=%t)", id, it, want)
+				}
+			}
+			wantReady := tc.badBuild == "" && tc.badAccel == ""
+			if got.res.Ready != wantReady && (wantReady && !got.otherBlockers() || !wantReady) {
+				t.Errorf("mixed root ready=%t, want %t: %s", got.res.Ready, wantReady, got.raw)
+			}
+			for _, k := range []engine.Kind{engine.Classic, engine.Next} {
+				e := got.byKind[string(k)]
+				want := tc.badBuild != k && tc.badAccel != k
+				if e.Ready != want {
+					t.Errorf("%s independent ready=%t, want %t: %s", k, e.Ready, want, got.raw)
+				}
+			}
+		})
 	}
 }

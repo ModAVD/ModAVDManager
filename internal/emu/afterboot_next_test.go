@@ -2167,3 +2167,43 @@ func TestParseGuestRegionalUnsetValues(t *testing.T) {
 		})
 	}
 }
+
+// TestLaunchPlanNextSavedFPS: what the emulator is given for hw.lcd.vsync (config.ini, written before the start): an
+// unusable saved rate is 60, a historical 173 stays 173, and the boot does not refuse either.
+func TestLaunchPlanNextSavedFPS(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	m.hostLanguage = func() (string, error) { return "en-US", nil }
+	m.hostTimeZone = func() (string, error) { return "Asia/Shanghai", nil }
+	inst := nextBootInstance(t, m, CreateRequest{})
+	i := inst.Index
+	path := avd.ConfigPath(r, i)
+	for _, tt := range []struct{ raw, want string }{{"1001", "60"}, {"-1", "60"}, {"173", "173"}} {
+		cfg, err := avd.ReadIni(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Set("hw.lcd.vsync", tt.raw)
+		if err := avd.WriteIni(path, cfg); err != nil {
+			t.Fatal(err)
+		}
+		in, err := m.instance(i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings := instsettings.Defaults()
+		settings.NextKernelSU = "off"
+		if _, err := m.launchPlanFor(context.Background(), in, settings, 3072, false); errs.CodeOf(err) == errs.Busy {
+			t.Skipf("ports of instance %d in use on this machine: %v", i, err)
+		} else if err != nil {
+			t.Fatalf("saved %q: %v", tt.raw, err)
+		}
+		after, err := avd.ReadIni(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := after.Value("hw.lcd.vsync"); got != tt.want {
+			t.Fatalf("saved %q: the emulator gets %q, want %q", tt.raw, got, tt.want)
+		}
+	}
+}

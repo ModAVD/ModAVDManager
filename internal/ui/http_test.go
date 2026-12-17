@@ -16,6 +16,7 @@ import (
 
 	"modavd/internal/bootscreen"
 	"modavd/internal/emu"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/testutil"
 	"modavd/internal/usage"
@@ -143,6 +144,39 @@ func TestErrorStatusMapping(t *testing.T) {
 	}
 }
 
+func TestCreateHTTPDefaultEngine(t *testing.T) {
+	t.Setenv(engine.PreviewEnv, "")
+	for _, tc := range []struct {
+		name, body string
+		want       engine.Kind
+	}{
+		{"omitted", "{}", engine.Next},
+		{"explicit next", `{"engine":"next"}`, engine.Next},
+		{"empty engine", `{"engine":""}`, engine.Next},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, nil)
+			var j jobView
+			expect(t, h.do("POST", "/api/instances", tc.body), http.StatusAccepted, &j)
+			h.waitJob(j.ID, stateIs(stateDone))
+			h.f.mu.Lock()
+			defer h.f.mu.Unlock()
+			if len(h.f.created) != 1 || h.f.created[0].Engine != tc.want {
+				t.Fatalf("create requests: %+v; want engine %s", h.f.created, tc.want)
+			}
+		})
+	}
+	t.Run("explicit classic is refused", func(t *testing.T) {
+		h := newHarness(t, nil)
+		expectError(t, h.do("POST", "/api/instances", `{"engine":"classic"}`), http.StatusBadRequest, errs.Usage)
+		h.f.mu.Lock()
+		defer h.f.mu.Unlock()
+		if len(h.f.created) != 0 {
+			t.Fatalf("created %+v", h.f.created)
+		}
+	})
+}
+
 func TestCreateUpdateDelete(t *testing.T) {
 	h := newHarness(t, nil)
 
@@ -182,7 +216,7 @@ func TestCreateUpdateDelete(t *testing.T) {
 	if r := c[1]; r.Title != "" || r.Index == nil || *r.Index != auto1.Index || r.MemoryMB != nil || r.CPU != nil || r.DataPartitionGB != nil || r.FPS != nil || r.Resolution != nil {
 		t.Fatalf("empty create request %+v", r)
 	}
-	if r := c[3]; !r.Resume || r.Index == nil || *r.Index != 3 {
+	if r := c[3]; !r.Resume || r.Engine != "" || r.Index == nil || *r.Index != 3 {
 		t.Fatalf("resume request %+v", r)
 	}
 

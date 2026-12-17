@@ -248,6 +248,14 @@ async function ksuBlock(ksu) {
   return { ...r, b: m.mod.ksuBox(), D: m.mod, S: m.S };
 }
 
+test('the KernelSU row name follows the host even when the instance list is read after the box is built', async () => {
+  const { b, D, S } = await ksuBlock({ ...KSU.download, files: [] });
+  assert.equal(b.sum.textContent, 'KernelSU 组件（实验）没有');
+  S.list = { engines: [{ kind: 'next' }], instances: [] };
+  D.fillKSUBox(b);
+  assert.equal(b.sum.textContent, 'KernelSU 组件（实验，安卓 14 实例用）没有');
+});
+
 test('KernelSU component status shows the acquisition source and the LKM verification independently', async () => {
   const official = await ksuBlock({ ...KSU.ready, source: 'download', lkm_verification: 'official' });
   assert.match(official.b.state.textContent, /正式发布的校验值/);
