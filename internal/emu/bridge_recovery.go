@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 )
@@ -395,6 +396,17 @@ func (m *Manager) confirmBridgeBoot(ctx context.Context, i int, opt StartOptions
 // RestoreBridge is an explicit manager action on a stopped instance. Never stop a running
 // instance on the user's behalf, including one left running by a timed-out cold boot.
 func (m *Manager) RestoreBridge(ctx context.Context, i int) (*StartResult, error) {
+	if err := requireWindows(); err != nil {
+		return nil, err
+	}
+	in, err := m.instance(i)
+	if err != nil {
+		return nil, err
+	}
+	if in.Engine == engine.Next {
+		_, sr, err := m.nextBridgeCommand(ctx, i, "restore")
+		return sr, err
+	}
 	return m.recoverBridge(ctx, i, false)
 }
 

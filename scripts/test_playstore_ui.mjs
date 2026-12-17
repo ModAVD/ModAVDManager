@@ -443,6 +443,7 @@ test('an import the server would refuse anyway is stopped before the upload', as
   assert.equal(d.posts.length, 0);
 });
 
+// a host without the new engine (macOS, Linux) keeps the store download: its row, note and button are the classic ones
 test('the option is off unless asked for, and moot once the files are there', async () => {
   const d = await diagnostics();
   assert.equal(d.D.storeBox('fetch', false).wanted(), false);
@@ -455,11 +456,22 @@ test('the option is off unless asked for, and moot once the files are there', as
   assert.match(on.state.textContent, /已就绪（从 Google 官方下载，r14）/);
 });
 
+test('where the new engine runs the store row only imports: the note says no download, the 下载… button is gone', async () => {
+  const d = await diagnostics();
+  d.S.list = { engines: [{ kind: 'next' }], instances: [] };
+  d.S.components = { play_store: { ready: false, download_bytes: 1510752654 } };
+  const b = d.D.storeBox('check');
+  assert.match(b.note.textContent, /安卓 14 的商店组件已不再提供下载/);
+  assert.equal(b.get.hidden, true);
+  assert.equal(b.sum.textContent, 'Google Play 商店服务（安卓 14 实例用）没有');
+});
+
 test('组件 block: the download and import note is for the box with nothing yet, ready says it once', async () => {
   const d = await diagnostics();
   d.S.components = { play_store: { ready: false, download_bytes: 1510752654 } };
   const b = d.D.storeBox('check');
   assert.equal(b.note.hidden, false);
+  assert.equal(b.get.hidden, false);
   assert.match(b.note.textContent, /从 Google 官方下载 Google Play 版系统镜像/);
   assert.match(b.note.textContent, /新建的经典实例不带商店/);
   assert.equal(b.state.hidden, true);
@@ -519,6 +531,7 @@ test('补全组件 with the option ticked and no files of the user\'s own fetche
   const fetch = await agreeIn(d);
   assert.equal(fetch.body.accept_license, true);
   assert.equal(fetch.body.play_store, true);
+  assert.equal('engine' in fetch.body, false, 'the classic table, as before');
 });
 
 test('补全组件 leaves the store out when it is not ticked or its files are there already', async () => {
@@ -529,6 +542,21 @@ test('补全组件 leaves the store out when it is not ticked or its files are t
   await turns();
   assert.equal('play_store' in d.posts.find(x => x.path === '/api/components/fetch').body, false);
   const ready = await diagnostics({ store: true });
+  assert.equal('play_store' in (await agreeIn(ready)).body, false);
+});
+
+test('where the new engine runs 补全组件 fetches the new engine only and never sends play_store, ticked or not', async () => {
+  const d = await diagnostics();
+  d.S.list = { engines: [{ kind: 'next' }], instances: [] };
+  d.D.openComponentFetch();
+  await turns();
+  await d.dialogs[0].options.actions.ok.dispatch('click');
+  await turns();
+  const body = d.posts.find(x => x.path === '/api/components/fetch').body;
+  assert.equal(body.engine, 'next');
+  assert.equal('play_store' in body, false);
+  const ready = await diagnostics({ store: true });
+  ready.S.list = { engines: [{ kind: 'next' }], instances: [] };
   assert.equal('play_store' in (await agreeIn(ready)).body, false);
 });
 
@@ -550,7 +578,11 @@ test('新建 has no Google Play Store choice and never sends play_store', async 
   const dialogs = [];
   const m = await load('forms.js', {
     'dom.js': dom,
-    'api.js': { api: { post: async (path, body) => { posts.push({ path, body }); return { id: 'j1', kind: 'create', index: 0, state: 'running' }; } } },
+    'api.js': { api: {
+      get: async () => ({ engine: 'next', components: [
+        { id: 'platform-tools', installed: true }, { id: 'emulator', installed: true }, { id: 'system-image', installed: true }] }),
+      post: async (path, body) => { posts.push({ path, body }); return { id: 'j1', kind: 'create', index: 0, state: 'running' }; },
+    } },
     'ui.js': {
       openDialog: o => {
         const form = h('form', null, o.body, o.actions?.ok);

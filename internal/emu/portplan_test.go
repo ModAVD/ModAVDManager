@@ -91,6 +91,10 @@ func TestMain(m *testing.M) {
 		os.Exit(fakeAdbServerMain())
 	case "client":
 		os.Exit(fakeAdbClientMain(os.Args[1:]))
+	case "failed-import-stat":
+		fmt.Fprint(os.Stdout, os.Getenv("MODAVD_FAKE_IMPORT_STDOUT"))
+		fmt.Fprint(os.Stderr, os.Getenv("MODAVD_FAKE_IMPORT_STDERR"))
+		os.Exit(1)
 	}
 	// No test may reach the machine's default adb server (5037): boot watches registering there are faked.
 	shareDefaultAdbServer = func(context.Context, int) (bool, error) { return false, nil }

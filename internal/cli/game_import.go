@@ -158,11 +158,17 @@ func humanGameImport(w io.Writer, data any) {
 			if a.SkippedFiles > 0 {
 				fmt.Fprintf(w, "\t跳过 %d 个读不了的文件（例如 %s）", a.SkippedFiles, a.SkippedExample)
 			}
+			if len(a.SkippedDirs) > 0 {
+				fmt.Fprintf(w, "\t源端无权读取，将跳过目录：%s", strings.Join(a.SkippedDirs, "、"))
+			}
 			fmt.Fprintln(w)
 		}
 	case []emu.GameImportResult:
 		for _, g := range r {
 			fmt.Fprintf(w, "%s  APK %d B  资源 %d B\n", g.Package, g.APKBytes, g.ResourceBytes)
+			if len(g.SkippedDirs) > 0 {
+				fmt.Fprintf(w, "  源端无权读取，已跳过目录：%s\n", strings.Join(g.SkippedDirs, "、"))
+			}
 			if len(g.ResourcesDone) > 0 {
 				fmt.Fprintf(w, "  已写入资源：%s\n", strings.Join(g.ResourcesDone, "、"))
 			}

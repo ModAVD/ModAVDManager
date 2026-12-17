@@ -159,6 +159,16 @@ func (m *Manager) Start(ctx context.Context, i int, opt StartOptions) (*StartRes
 // startBootedStep is the boot part of Start; a test replaces it.
 var startBootedStep = (*Manager).startBooted
 
+// startInstanceStep lets a fixture model boot I/O while exercising real nested restart and cleanup.
+var startInstanceStep = (*Manager).start
+
+// startBridgeWanted uses the instance that passed requireBootableEngine. A second
+// metadata read could silently turn a Next boot into a classic bridge decision.
+func startBridgeWanted(inst *avd.Instance, opt StartOptions) bool {
+	return opt.watchQemu == nil && !opt.NoBridge && bridgeGuestSupported(inst.Config) &&
+		bridgeEnabled(inst.Engine, inst.BridgeDisabled)
+}
+
 // startBooted sets up the boot, including launch prefetch, without opening the app.
 func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (result *StartResult, retErr error) {
 	if err := requireLifecycle(); err != nil {
@@ -198,7 +208,7 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	col := &logx.Collector{}
 	mm := m.withLog(col.Sink())
 	// The execution bridge (bridge.go): an instance this start launches gets its boot marker first (bridgeMarker).
-	bridge := opt.watchQemu == nil && !opt.NoBridge && m.bridgeWanted(i, inst.Config)
+	bridge := startBridgeWanted(inst, opt)
 	var ownTask *bridgeBoot // the task this start owns (not one it runs a boot of)
 	if ownsBridgeTask(opt) && (bridge || m.lockHeld(i, bridgeTaskLock)) {
 		// One startup task per instance (bridgeboot.go): a start waits for another one's task (its restarts, its boot
@@ -244,7 +254,7 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	if ownTask != nil {
 		ownTask.prep = opt.launchHeadless
 	}
-	res, err := mm.start(ctx, inst, opt, t0)
+	res, err := startInstanceStep(mm, ctx, inst, opt, t0)
 	if err != nil {
 		if opt.retrySnapshot != nil {
 			return launchedResult(res), bridgeRecoveryError(i, err, "")
@@ -411,6 +421,11 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	// the instance's modavd.toml, once for this start: the launch and the after-boot setup go by it
 	settings := m.bootSettings(inst)
+	var bridgeErr error
+	inst, bridgeErr = m.prepareNextBridge(inst, &opt, &settings)
+	if bridgeErr != nil {
+		return nil, bridgeErr
+	}
 	newStop := func() bool {
 		stop := m.readStoppedQemu(i)
 		// Use the recorded process even before this start has observed QEMU.
@@ -626,6 +641,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			m.warnStaleScreenshotShm(i)
 			plan, err := startPrepareLaunch(m, ctx, inst, settings, launchWindow, opt.kernelSURamdisk)
 			if err != nil {
+				return nil, err
+			}
+			if err := plan.addNextBridgeBootArgs(inst, opt.nextBridgeWanted, &settings); err != nil {
 				return nil, err
 			}
 			if opt.retrySnapshot != nil {
@@ -901,6 +919,14 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			"实例 %d 的 linker64 符号名补丁挂没挂上不确定（可能已经挂上）", i).
 			WithAdvice("再运行一次 start 核对；还是不行就重启实例"), unknownState)
 	}
+	if opt.nextBridgeAction != "" {
+		m.finishNextBridgeStart(ctx, inst, mode, bootID, opt, &settings, res)
+		if res.nextRestart {
+			prog.emit("ksu-restart", fmt.Sprintf("实例 %d：正在关机再开机以应用 KernelSU 更改", i), progressIme)
+			return res, nil
+		}
+	}
+	m.setupNextBridgeLists(ctx, inst, &settings, mode, opt, bootID)
 	res.FirstBoot = ab.FirstBoot
 	res.ZygoteRestarted = ab.ZygoteRestarted || earlyRestarted
 	// what this boot mounted, the early pass and the setup pass together, a name at most once (the pass that did not
@@ -1000,15 +1026,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	if opt.bridgeRecovery {
 		startCtx = ctx
 	}
-	if fresh, err := m.instance(i); err == nil {
-		inst = fresh
-	}
-	booted := true
-	res.Instance = m.instanceInfo(startCtx, inst, &qemu, &booted)
-	if res.Instance.Busy == "starting" {
-		// that start lock is ours, and this start is done
-		res.Instance.Busy = ""
-	}
+	res.Instance = m.instanceInfoAfterStart(startCtx, inst, &qemu)
 	res.TotalSeconds = time.Since(t0).Seconds()
 	res.qemu = qemu
 	if opt.bridgeRecovery {

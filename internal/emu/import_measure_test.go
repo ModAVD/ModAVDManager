@@ -47,7 +47,7 @@ func newCountingSource() *countingSource {
 			return "package:/data/app/~~x/a.game-1/base.apk\n", nil
 		case strings.Contains(script, "-mindepth 1 -maxdepth 1"):
 			return c.obb, nil
-		case strings.Contains(script, "-printf '%s"):
+		case strings.Contains(script, "-exec stat -c %s {} +"):
 			if c.failSize {
 				return "", errors.New("adb: device offline")
 			}
@@ -69,7 +69,7 @@ func (c *countingSource) sizeCommands() int {
 	defer c.mu.Unlock()
 	n := 0
 	for _, s := range c.scripts {
-		if strings.Contains(s, "-printf '%s") {
+		if strings.Contains(s, "-exec stat -c %s {} +") {
 			n++
 		}
 	}
@@ -167,7 +167,7 @@ func TestStaleOrUnusableCountsAreCountedAgain(t *testing.T) {
 	}
 	// an OBB file that appeared since: the import counts what the source has now (a kept count is not used, and a
 	// kept estimate whose list differs is not used either)
-	src.set(func() { src.obb = "fmain.obb\x00" })
+	src.set(func() { src.obb = "\x00./main.obb\x00" })
 	gs, err := m.gameSizesFor(ctx, dev, mumu, g, false)
 	if err != nil || len(gs.Resources) != 2 || gs.ResourceBytes != 10000 {
 		t.Fatalf("count with the new OBB: %+v %v", gs, err)
@@ -293,7 +293,8 @@ func TestSourceReadyPlayer(t *testing.T) {
 		{Source: gamesource.Source{Kind: "mumu", Index: 2, Install: "aa"}, Ready: true, Port: 0},
 		{Source: gamesource.Source{Kind: "mumu", Index: 3, Install: "aa"}, Ready: true, Port: 16416, Error: 1},
 		{Source: gamesource.Source{Kind: "mumu", Index: 4, Install: "bb"}, Ready: true, Port: 16448},
-		{Source: gamesource.Source{Kind: "ldplayer", Index: 0}, Ready: true, Port: 5555},
+		{Source: gamesource.Source{Kind: "ldplayer", Index: 0, Install: "ld14"}},
+		{Source: gamesource.Source{Kind: "ldplayer", Index: 0, Install: "ld9"}, Ready: true, Port: 5555},
 	}
 	for _, tc := range []struct {
 		name   string
@@ -307,7 +308,9 @@ func TestSourceReadyPlayer(t *testing.T) {
 		{"an error", gamesource.Source{Kind: "mumu", Index: 3, Install: "aa"}, false},
 		{"another installation of the same number", gamesource.Source{Kind: "mumu", Index: 4, Install: "aa"}, false},
 		{"another kind of player", gamesource.Source{Kind: "ldplayer", Index: 1}, false},
-		{"ldplayer", gamesource.Source{Kind: "ldplayer", Index: 0}, true},
+		{"LDPlayer 9 is ready", gamesource.Source{Kind: "ldplayer", Index: 0, Install: "ld9"}, true},
+		{"LDPlayer 14 is off", gamesource.Source{Kind: "ldplayer", Index: 0, Install: "ld14"}, false},
+		{"unqualified LDPlayer uses the first installation", gamesource.Source{Kind: "ldplayer", Index: 0}, false},
 		{"not listed", gamesource.Source{Kind: "mumu", Index: 9}, false},
 	} {
 		if got := sourceReadyPlayer(players, tc.source); got != tc.want {

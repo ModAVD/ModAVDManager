@@ -112,7 +112,8 @@ func TestImportGamesPartialResultOnCancel(t *testing.T) {
 	h := newHarness()
 	h.fake.importGames = func(int, gamesource.Source, []emu.ImportGame) ([]emu.GameImportResult, error) {
 		return []emu.GameImportResult{{
-			Package: "example.game", Incomplete: true, APKHash: "match", Retry: "safe",
+			Package: "example.game", Incomplete: true, APKHash: "match", Retry: "safe", Error: "已取消",
+			SkippedDirs:   []string{"data/example.game/files/denied"},
 			ResourcesDone: []string{"/sdcard/Android/data/example.game/files"},
 			ResourcesLeft: []string{"/sdcard/Android/obb/example.game/main.obb"},
 		}}, errs.New(errs.Canceled, "已取消")
@@ -120,12 +121,14 @@ func TestImportGamesPartialResultOnCancel(t *testing.T) {
 	r := h.run(t, nil, "import-game", "ldplayer", "2", "mas_3", "example.game")
 	if r.code == 0 || !strings.Contains(r.stdout, "已写入资源：/sdcard/Android/data/example.game/files") ||
 		!strings.Contains(r.stdout, "未完成的资源：/sdcard/Android/obb/example.game/main.obb") ||
+		!strings.Contains(r.stdout, "源端无权读取，已跳过目录：data/example.game/files/denied") ||
+		!strings.Contains(r.stdout, "已取消") ||
 		!strings.Contains(r.stdout, "可以直接重试") || strings.Contains(r.stdout, "覆盖") {
 		t.Fatalf("human output: %q (code %d)", r.stdout, r.code)
 	}
 	j := h.run(t, nil, "import-game", "ldplayer", "2", "mas_3", "example.game", "--json")
 	m := envelope(t, j.stdout)
-	if j.code == 0 || m["ok"] != false || m["data"] == nil {
+	if j.code == 0 || m["ok"] != false || !strings.Contains(j.stdout, `"skipped_dirs":["data/example.game/files/denied"]`) || !strings.Contains(j.stdout, `"error":"已取消"`) {
 		t.Fatalf("json output: %q", j.stdout)
 	}
 }

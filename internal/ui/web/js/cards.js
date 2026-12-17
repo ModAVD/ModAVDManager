@@ -212,14 +212,11 @@ function makeCard(i) {
   //    tone-warn / tone-err when the guest says part of it does not work.
   // 按应用走代理 is on: the mark opens its dialog (title and aria-label are set in updateCard)
   c.pmark = btn('pmark', icon('cat'), () => openProxy(i), { hidden: true });
-  // the Google Play Store is in (InstanceInfo.play_store): a mark only; adding and removing it are in 更多操作
-  const store = t('已装 Google Play 商店');
-  c.smark = h('span', { class: 'smark', role: 'img', title: store, 'aria-label': store, hidden: true, text: 'G' });
   // KernelSU is configured: the letter K, the name is in the title and aria-label
   const kernelSU = t('已配置 KernelSU');
   c.kmark = h('span', { class: 'kmark', role: 'img', title: kernelSU, 'aria-label': kernelSU, hidden: true, text: 'K' });
   // running without a window (started by the CLI or AUTO-MAS): a mark after the others; it comes and goes with the
-  // run state, so being last it never moves the G or KernelSU marks (ModAVD/ModAVD#377)
+  // run state, so being last it never moves the KernelSU mark (ModAVD/ModAVD#377)
   const headlessTip = t('无头：命令行开的，没有窗口，可以在这里关机');
   c.hmark = h('span', { class: 'hmark', role: 'img', title: headlessTip, 'aria-label': headlessTip, hidden: true }, icon('monitorOff'));
   // The engine, when more than the classic one is offered: the Android version (17 = the new engine, 14 = classic; text
@@ -269,7 +266,7 @@ function makeCard(i) {
   c.lbar = h('div', { class: 'bar card-lbar', 'aria-hidden': 'true' }, c.lfill);
   c.el = h('article', { class: 'card', 'aria-labelledby': `card-t-${i}` }, c.screen,
     h('div', { class: 'card-body' },
-      h('div', { class: 'card-head' }, h('div', { class: 'card-titles' }, h('div', { class: 'card-tline' }, c.title, c.pmark, c.smark, c.kmark, c.hmark, c.adbTag), c.sub, c.lmsg), c.pill),
+      h('div', { class: 'card-head' }, h('div', { class: 'card-titles' }, h('div', { class: 'card-tline' }, c.title, c.pmark, c.kmark, c.hmark, c.adbTag), c.sub, c.lmsg), c.pill),
       h('div', { class: 'card-meta' }, h('div', { class: 'card-cfg' }, c.cfg, c.cfgFull), c.more),
       c.adbList),
     h('div', { class: 'card-actions' }, c.primary, c.view, h('span', { class: 'spacer' })),
@@ -383,7 +380,6 @@ function updateCard(c, inst) {
     c.pmark.title = t('按应用走代理：{text}', { text: pm.text });
     attr(c.pmark, 'aria-label', c.pmark.title);
   }
-  c.smark.hidden = !inst.play_store;
   c.kmark.hidden = !inst.kernelsu;
 
   c.phTile.replaceChildren((v.key === 'offline' || v.key === 'error') ? icon('power') : c.phNum);
@@ -429,7 +425,7 @@ function updateCard(c, inst) {
   // engine this version cannot boot.
   const mode = store ? ['busy', store[0]] : v.key === 'starting' || v.key === 'creating' ? ['busy', pt] : v.key === 'createfail' ? ['resume', t('重试初始化')]
     : v.key === 'stopping' ? ['busy', t('关机中')] : inst.running ? ['stop', t('关机')]
-    : blocked && can(inst, 'boot') ? ['blocked', t('开机')] : ['start', inst.bridge_recovery && !inst.bridge_retry ? t('恢复执行桥') : t('开机')];
+    : blocked && can(inst, 'boot') ? ['blocked', t('开机')] : ['start', inst.bridge_recovery && !inst.bridge_retry ? (inst.engine === 'next' ? t('恢复并开机') : t('恢复执行桥')) : t('开机')];
   // The engine cannot do what the button would: it stays visible, disabled, with the reason on hover, and
   // clicking it (or the screen) sends nothing.
   const action = mode[0] === 'start' || mode[0] === 'blocked' ? 'boot' : mode[0] === 'resume' ? 'resume' : '';
@@ -505,11 +501,12 @@ function failureOf(inst, v) {
 }
 function startOrRestore(inst, explicit = false) {
   const i = inst.index;
-  if (!inst.bridge_recovery || inst.bridge_retry && !explicit) return A.start(i);
+  const next = inst.engine === 'next';
+  if (!inst.bridge_recovery && !(next && explicit) || inst.bridge_retry && !explicit) return A.start(i);
   const ctl = ui.openDialog({
-    title: t('恢复更新前的执行桥？'), cls: 'dlg-store', form: true,
+    title: next ? t('恢复原厂转译入口？') : t('恢复更新前的执行桥？'), cls: 'dlg-store', form: true,
     sub: label(inst),
-    body: h('div', { class: 'dlg-body' }, h('p', { class: 'store-q', text: t('将系统覆盖层恢复到更新前并开机。保留应用数据、Play 商店和 GLES 设置。下次有新版本时会继续自动更新。') })),
+    body: h('div', { class: 'dlg-body' }, h('p', { class: 'store-q', text: next ? t('停用新引擎执行桥并开机，保留应用数据和其他模块设置。下次需要时可用命令行重新安装。') : t('将系统覆盖层恢复到更新前并开机。保留应用数据、Play 商店和 GLES 设置。下次有新版本时会继续自动更新。') })),
     actions: { ok: h('button', { type: 'submit', class: 'btn btn-primary', text: t('恢复并开机') }) },
     onSubmit() {
       ctl.close();
@@ -547,7 +544,8 @@ function menuItems(c) {
     // the card view has no power button (the list view does): the screen starts, and shutting down is here
     view !== 'list' && v.key === 'online' && { label: t('关机'), icon: 'power', run: () => A.stop(i) },
     // the screen of a failed boot opens 问题反馈, so the retry is here
-    !!inst.bridge_recovery && can(inst, 'bridge') && { label: t('恢复更新前的执行桥'), icon: 'refresh',
+    (inst.bridge_recovery || inst.engine === 'next' && inst.bridge && inst.bridge !== 'off') && can(inst, 'bridge') &&
+      { label: inst.engine === 'next' ? t('停用执行桥') : t('恢复更新前的执行桥'), icon: 'refresh',
       disabled: running || busy || fresh || !!v.kind || !!inst.busy || rootBlocked(),
       hint: running ? t('请先正常关机') : '', run: () => startOrRestore(inst, true) },
     (!inst.bridge_recovery || !!inst.bridge_retry) && can(inst, 'boot') && view !== 'list' && v.key === 'error' && { label: t('开机'), icon: 'power', run: () => { if (!openBootGate(inst)) A.start(i); } },
@@ -574,7 +572,7 @@ function menuItems(c) {
       title: t('先回收已删除文件占的空间再整理；实例开着时先关机，做完按原来的方式开回来'),
       run: () => openDiskReclaim(i) },
     // 复制 copies the whole instance (data disk included), so it must be off too
-    can(inst, 'clone') && { label: t('复制实例'), icon: 'copy', disabled: inst.status !== 'offline' || fresh || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.clone(i) },
+    inst.engine === 'next' && can(inst, 'clone') && { label: t('复制实例'), icon: 'copy', disabled: inst.status !== 'offline' || fresh || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.clone(i) },
     { label: t('查看日志'), icon: 'file', run: () => openLogs(i) },
     { label: t('打开目录'), icon: 'folder', run: () => A.openFolder('instance', i) },
     { sep: true },

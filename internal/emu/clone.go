@@ -86,7 +86,7 @@ var (
 
 // cloneMetaDrop are the keys of instances.<i> that belong to the source alone.
 var cloneMetaDrop = []string{"creationState", "creationError", "creationLog", "diagnostics", "diagnosticsSince", nextGrowthKey,
-	bosskey.MetaKey}
+	bosskey.MetaKey, avd.NextBridgeKey} // a new instance has neither bridge consent nor a pending transaction
 
 // cloneFile is one file of the copy: rel inside the instance directory, size in bytes (the logical length), alloc
 // (what it really occupies on the host: a sparse disk counts only its allocated ranges), and how a qcow2 disk is
@@ -356,7 +356,7 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 	if err != nil {
 		return nil, err
 	}
-	spec, err := avd.EngineSpec(kind)
+	spec, err := avd.NewInstanceSpec(kind)
 	if err != nil {
 		// The engine choice (the preview mechanism, when one is still behind it,
 		// and the host) is checked before any disk is copied (RegisterCopy

@@ -171,8 +171,8 @@ func TestListImportApps(t *testing.T) {
 		case strings.Contains(script, "pm path --user 0 com.b"):
 			return "package:/data/app/~~x/com.b-1/base.apk\n", nil
 		case strings.Contains(script, "-mindepth 1 -maxdepth 1") && strings.Contains(script, "data/com.a"):
-			return "fresources\x00", nil
-		case strings.Contains(script, "-printf '%s"):
+			return "\x00./resources\x00", nil
+		case strings.Contains(script, "-exec stat -c %s {} +"):
 			if strings.Contains(script, "/data/app/") {
 				return "100", nil
 			}

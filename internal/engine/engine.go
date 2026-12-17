@@ -67,6 +67,20 @@ func Parse(s string) (Kind, bool) {
 	return "", false
 }
 
+// DefaultForHost chooses an engine for an entry point when the caller did
+// not specify one. It does not interpret missing instance metadata (Of) or
+// choose a different engine when its components are missing.
+func DefaultForHost() Kind {
+	return defaultForHost(For(Next))
+}
+
+func defaultForHost(next Spec, supported bool) Kind {
+	if supported && Offered(next) {
+		return Next
+	}
+	return Classic
+}
+
 // Of reads an instance's engine kind from its mas-avd.json entry (nil is an
 // instance without metadata). A missing or empty key is Classic. A key that is
 // there but not a string is Unknown, not Classic. ok=false is an unknown
@@ -215,6 +229,9 @@ type DiskOps struct{ Info, Compact, Trim, DownloadDisk, Grow, Prefetch bool }
 // Features are the optional integrations an engine supports.
 type Features struct {
 	Bridge, PlayStore, KernelSU bool
+	// ModuleBridge is NOT the classic writable-system feature. The manager
+	// exposes it per eligible instance, never as a default installation.
+	ModuleBridge bool
 	// Clone: an instance of this engine can be copied into a new one
 	// (ENGINE-DESIGN §7.13).
 	Clone           bool
@@ -308,8 +325,8 @@ const (
 var NextFPSChoices = []int{15, 30, 60, 75, 90, 100, 120, 144, 165, 180, 200, 240, 280, 300, 360, 480, 500}
 
 // next is the new engine (ENGINE-DESIGN §2.4). Its entry points are open on
-// hosts that can run it (Windows); disk tools except prefetch, bridge and
-// KernelSU are not supported in the first version.
+// hosts that can run it (Windows). Only the optional Play module bridge
+// is supported, never the classic bridge or the classic KernelSU controls.
 func next() Spec {
 	return Spec{
 		Kind:     Next,
@@ -350,6 +367,6 @@ func next() Spec {
 		Screenshot:      ScreenshotSharedMemory,
 		// Next creates the sparse base. The manager grows the writable layer offline.
 		Disk:     DiskOps{Info: true, Compact: true, Trim: true, DownloadDisk: true, Grow: true, Prefetch: true},
-		Features: Features{Clone: true, PlayStore: true, AppProxy: true, AppKeepalive: true, Diagnostics: true},
+		Features: Features{Clone: true, PlayStore: true, AppProxy: true, AppKeepalive: true, Diagnostics: true, ModuleBridge: root.CurrentPlatform().Windows()},
 	}
 }

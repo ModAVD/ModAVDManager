@@ -15,7 +15,7 @@
 ## 测试
 
 - 改 Go 代码至少运行 `go vet ./...` 和 `go test ./...`，`gofmt -l .` 不能有输出。再分别设 `GOOS=darwin GOARCH=arm64`、`GOOS=linux GOARCH=amd64` 跑 `go vet ./...`；设了 `GOOS` 只跑 `go vet`，不跑 `go test`。
-- CI（`.github/workflows/ci.yml`）在 Windows 上还会跑 `scripts/` 里的一部分 Node 测试、`build.ps1`、隐私扫描、提交作者检查和 Python 脚本测试，在 macOS、Ubuntu 上跑 `go vet`、`go test`。改了 `internal/ui/web/` 的页面脚本，就在本地跑对应的 `node --test scripts/test_*.mjs`。
+- CI（`.github/workflows/ci.yml`）在 Windows 上还会跑 `scripts/` 里的一部分 Node 测试、`build.ps1`、隐私扫描和 Python 脚本测试，在 macOS、Ubuntu 上跑 `go vet`、`go test`。改了 `internal/ui/web/` 的页面脚本，就在本地跑对应的 `node --test scripts/test_*.mjs`。
 - Windows GUI、更新、签名和问题包路径的改动要在 PR 里写清实际运行过的检查。
 
 ## 做事
@@ -24,4 +24,4 @@
 - 管理器的用户可见改动在同一个 PR 中补 `changelog.d/<名字>.<feat|fix|change|remove>.md`，两行：先中文、再英文。
 - 界面和命令行显示的中文就是翻译的键：新加或改了中文字符串，按 `internal/i18n/README.md` 补英文译文（`TestCatalog` 会查）。
 - 中英成对的文档（`X.md`、`X.en.md`）两份一起改。
-- `scripts/privacy.py`、`scripts/repo_checks.py`、`scripts/test_repo_checks.py` 和 ModAVD 主仓库的逐字节相同（CI 会核对），要改先在 ModAVD 改；只有 `scripts/privacy-allowlist.json` 是本仓库自己的。
+- `scripts/privacy.py` 和 ModAVD 主仓库的逐字节相同（CI 会核对），要改先在 ModAVD 改；只有 `scripts/privacy-allowlist.json` 是本仓库自己的。

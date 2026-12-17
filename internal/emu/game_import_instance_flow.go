@@ -319,6 +319,10 @@ func importInstanceGame(ctx context.Context, src, dst importDevice, plan instanc
 	// A failure or cancel can leave the APK installed and some resource directories published. Say what is
 	// there and whether another import can go on: the APK is reused only when it is the same one.
 	defer func() {
+		if len(result.SkippedDirs) > 0 {
+			slices.Sort(result.SkippedDirs)
+			dst.m.Log.Warnf("game import: %s skipped %d denied source resource directories", plan.Package, len(result.SkippedDirs))
+		}
 		if retErr == nil && !result.Incomplete {
 			return
 		}
@@ -411,12 +415,15 @@ func importInstanceGame(ctx context.Context, src, dst importDevice, plan instanc
 	if err := removeStaleImportDirs(ctx, resDev, resourceParents(resourcePaths)); err != nil {
 		return result, err
 	}
+	// At the start of resource transfer, entire entries omitted by preflight
+	// are already skipped. Report nested exclusions only after their item publishes.
+	result.SkippedDirs = slices.Clone(plan.SkippedWholeDirs)
 	for _, r := range plan.Resources {
 		if err := checkGuestSpace(ctx, resDev, r.Path, r.Size); err != nil {
 			result.Incomplete = true
 			return result, err
 		}
-		if err := copyResource(ctx, src, resDev, r.Path, r.Size, r.Unreadable, r.Example, plan.Overwrite, p); err != nil {
+		if err := copyResourceSelected(ctx, src, resDev, r.Path, r.Size, r.Unreadable, r.Example, plan.Overwrite, p, r.Excluded); err != nil {
 			result.Incomplete = true
 			if e := ctxErr(ctx); e != nil {
 				return result, e
@@ -424,6 +431,7 @@ func importInstanceGame(ctx context.Context, src, dst importDevice, plan instanc
 			return result, errs.Newf(errs.CodeOf(err), "导入 %s 失败：%v", r.Path, err)
 		}
 		result.ResourcesDone = append(result.ResourcesDone, r.Path)
+		result.SkippedDirs = append(result.SkippedDirs, r.SkippedDirs...)
 		result.ResourcesLeft = result.ResourcesLeft[1:]
 	}
 	if p.done != p.total {

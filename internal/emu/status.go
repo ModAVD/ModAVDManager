@@ -172,6 +172,26 @@ func (m *Manager) Info(ctx context.Context, i int) (*InstanceInfo, error) {
 // instanceInfo builds the InstanceInfo of in. p is its qemu process when running. booted, when not nil, is the
 // already known boot state (skips the getprop).
 func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Process, booted *bool) InstanceInfo {
+	return m.instanceInfoSnapshot(ctx, in, p, booted, false)
+}
+
+// instanceInfoAfterStart snapshots committed metadata after setup, while this
+// Start still owns its lock. An ordinary List/Info must keep treating that
+// lock as busy until Start releases it.
+func (m *Manager) instanceInfoAfterStart(ctx context.Context, in *avd.Instance, p *host.Process) InstanceInfo {
+	if fresh, err := m.instance(in.Index); err == nil {
+		in = fresh
+	}
+	booted := true
+	info := m.instanceInfoSnapshot(ctx, in, p, &booted, true)
+	if info.Busy == "starting" {
+		// Preserve the existing Classic Start result behavior.
+		info.Busy = ""
+	}
+	return info
+}
+
+func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p *host.Process, booted *bool, startComplete bool) InstanceInfo {
 	i := in.Index
 	ports := m.Root.Ports()
 	info := InstanceInfo{
@@ -277,7 +297,10 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 			}
 		}
 	}
-	info.Busy = busyOf(m.stopping(i), startHeld, m.lockHeld(i, "bridge"))
+	// A completed Next Start discounts its own start lock before deriving
+	// the bridge state. The stop/bridge locks still win as usual.
+	reportStarting := startHeld && !(startComplete && in.Engine == engine.Next)
+	info.Busy = busyOf(m.stopping(i), reportStarting, m.lockHeld(i, "bridge"))
 	// The bridge's startup task (bridgeboot.go): during its first boot the boot speaks for itself as above; once that
 	// boot is set up, the task is starting until it ends (the bridge's step, its restarts, the gaps without qemu), on
 	// the task's one bar.
@@ -372,6 +395,21 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	}
 	info.DataSpace = dataSpaceInfo(i, meta, currentDiskGB, hostFree)
 	info.DataSpace.HostBytes = hostDataBytes(in.Dir, in.Engine)
+	if in.Engine == engine.Next {
+		info.Bridge = bridgeStateOff
+		if nextBridgeSupported(in) && in.NextBridge != "" {
+			info.EngineCaps.Bridge = true
+			info.Bridge = bridgeStatePending
+			info.BridgeRecovery = in.NextBridge != nextBridgeID() && info.Busy == ""
+			if !info.BridgeRecovery {
+				info.Bridge = bridgeStateUnknown
+				if info.Booted && m.guestBridgeWithin(ctx, i, statusAdbTimeout) == bridgeProp {
+					info.Bridge = bridgeStateInstalled
+				}
+			}
+		}
+		return info
+	}
 	info.Bridge = m.bridgeState(ctx, i, in.Config, info.Booted, info.Initialized)
 	info.BridgeRecovery = info.Bridge != bridgeStateOff && info.Busy == "" && m.bridgeRecoveryPending(i) && !m.installerXPending(i)
 	if info.BridgeRecovery {

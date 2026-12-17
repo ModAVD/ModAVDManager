@@ -236,48 +236,47 @@ test('the name hint takes the first number after the highest instance, not the s
   assert.match(hintOf(await createForm({})), /emu-0/);
 });
 
-test('no engine offered: no engine choice and no engine in the create request', async () => {
-  const c = await createForm({});
+test('the create form has no engine choice; with the Next engine it sends Next', async () => {
+  const c = await createForm({ engines: [NEXT] });
   assert.equal(c.control('c-engine'), undefined);
   assert.doesNotMatch(c.dlg.options.body.textContent, /引擎/);
   await c.submit();
   await turns();
+  assert.deepEqual(c.gets, ['/api/components?engine=next']);
   assert.equal(c.posts.length, 1);
-  assert.equal('engine' in c.posts[0].body, false);
+  assert.equal(c.posts[0].body.engine, 'next');
 });
 
-test('an engine offered without the preview flag: the choice is there and defaults to classic', async () => {
+test('without an engine beyond classic the form is the classic one, with no component check', async () => {
+  const c = await createForm({});
+  await c.submit();
+  await turns();
+  assert.deepEqual(c.gets, []);
+  assert.equal(c.posts.length, 1);
+  assert.equal(c.posts[0].body.engine, 'classic');
+});
+
+test('the offered Next engine sets the memory steps and the fixed disk', async () => {
   const c = await createForm({ preview: false, engines: [NEXT] });
-  const sel = c.control('c-engine');
-  assert.ok(sel, 'the engine select is there');
-  assert.deepEqual(optionValues(sel), ['classic', 'next']);
-  assert.equal(sel.value, 'classic');
+  assert.deepEqual(optionValues(c.control('c-memory_mb')), ['3072', '4096', '6144']);
+  assert.equal(c.control('c-memory_mb').value, '6144');
+  const seg = all(c.dlg.form).find((x) => x.className === 'seg');
+  assert.equal(seg.hidden, true, 'uses the Next engine’s fixed-disk option');
   await c.submit();
   await turns();
-  assert.equal('engine' in c.posts[0].body, false);
-});
-
-test('preview on: the engine choice defaults to classic and classic sends no engine', async () => {
-  const c = await createForm({ preview: true, engines: [NEXT] });
-  const sel = c.control('c-engine');
-  assert.ok(sel, 'the engine select is there');
-  assert.deepEqual(optionValues(sel), ['classic', 'next']);
-  assert.equal(sel.value, 'classic');
-  assert.match(c.dlg.options.body.textContent, /引擎/);
-  await c.submit();
-  await turns();
-  assert.equal('engine' in c.posts[0].body, false);
+  assert.deepEqual(c.gets, ['/api/components?engine=next']);
+  assert.equal(c.posts.length, 1);
+  assert.equal(c.posts[0].body.engine, 'next');
+  assert.equal(c.posts[0].body.memory_mb, 6144);
+  assert.equal(c.posts[0].body.data_partition_gb, 64);
 });
 
 const NEXT_CUSTOM = { ...NEXT, min_cpu: 1, max_cpu: 6, default_cpu: 6, cpu_choices: [1, 2, 4, 6],
   min_memory_mb: 1024, max_memory_mb: 6144, memory_choices: [1024, 1536, 2048, 3072, 4096, 6144],
   min_fps: 15, max_fps: 500, fps_choices: [15, 30, 60, 75, 90, 100, 120, 144, 165, 180, 200, 240, 280, 300, 360, 480, 500], default_fps: 60 };
 
-test('custom Next values survive an engine switch; Classic keeps its own preset fields', async () => {
+test('a Next back end with ranges gets the custom create fields; a bad value stops the create', async () => {
   const c = await createForm({ engines: [NEXT_CUSTOM] });
-  assert.equal(c.control('c-cpu').tagName, 'SELECT');
-  assert.deepEqual(optionValues(c.control('c-fps')), ['60', '30', '15']);
-  await c.choose('next');
   assert.equal(c.control('c-cpu').getAttribute('max'), '6');
   assert.equal(c.control('c-memory_mb').getAttribute('min'), '1024');
   assert.equal(c.control('c-fps').tagName, 'SELECT');
@@ -289,50 +288,17 @@ test('custom Next values survive an engine switch; Classic keeps its own preset 
   assert.deepEqual(c.gets, []);
   assert.deepEqual(c.posts, []);
   c.control('c-memory_mb').value = '1537';
-  await c.choose('classic');
-  assert.deepEqual(optionValues(c.control('c-cpu')), ['2', '4', '6']);
-  assert.equal(c.control('c-memory_mb').value, '6144');
-  assert.equal(c.control('c-fps').value, '60');
-  await c.choose('next');
   await c.submit();
   await turns();
+  assert.equal(c.posts[0].body.engine, 'next');
   assert.equal(c.posts[0].body.memory_mb, 1537);
   assert.equal(c.posts[0].body.cpu, 3);
   assert.equal(c.posts[0].body.fps, 500);
 });
 
-test('choosing the new engine swaps the memory steps, fixes the data disk and sends engine', async () => {
-  const c = await createForm({ preview: true, engines: [NEXT] });
-  const memory = c.control('c-memory_mb');
-  assert.deepEqual(optionValues(memory), ['3072', '4096', '5120', '6144', '8192']);
-  await c.choose('next');
-  assert.deepEqual(optionValues(c.control('c-memory_mb')), ['3072', '4096', '6144']);
-  assert.equal(c.control('c-memory_mb').value, '6144');
-  // no 自动扩盘 / 指定大小 for the new engine: its data disk is fixed
-  const seg = all(c.dlg.form).find((x) => x.className === 'seg');
-  assert.equal(seg.hidden, true);
-  await c.submit();
-  await turns();
-  assert.equal(c.posts[0].body.engine, 'next');
-  assert.equal(c.posts[0].body.memory_mb, 6144);
-  assert.equal(c.posts[0].body.data_partition_gb, 64);
-});
-
-test('switching back to classic restores its memory steps and the disk choice', async () => {
-  const c = await createForm({ preview: true, engines: [NEXT] });
-  await c.choose('next');
-  await c.choose('classic');
-  assert.deepEqual(optionValues(c.control('c-memory_mb')), ['3072', '4096', '5120', '6144', '8192']);
-  assert.equal(all(c.dlg.form).find((x) => x.className === 'seg').hidden, false);
-  await c.submit();
-  await turns();
-  assert.equal('engine' in c.posts[0].body, false);
-});
-
 test('a create the server refuses shows its message in the dialog, not a generic one', async () => {
   const e = Object.assign(new Error('新引擎的系统镜像还没准备好：X 不在'), { code: 'not_ready' });
   const c = await createForm({ preview: true, engines: [NEXT], errors: [e] });
-  await c.choose('next');
   await c.submit();
   await turns();
   const box = all(c.dlg.form).find((x) => x.className === 'form-error' && /系统镜像还没准备好/.test(x.textContent));
@@ -340,16 +306,16 @@ test('a create the server refuses shows its message in the dialog, not a generic
   assert.equal(box.hidden, false);
 });
 
-test('new engine without the API 37 image: no create is sent, the form offers the download', async () => {
-  const c = await createForm({ preview: true, engines: [NEXT], report: ENGINE_NO_IMAGE });
-  await c.choose('next');
+test('without the API 37 image the form offers the download and does not create', async () => {
+  const c = await createForm({ preview: false, engines: [NEXT], report: ENGINE_NO_IMAGE });
   await c.submit();
   await turns();
   assert.equal(c.posts.length, 0, 'no create request');
   assert.deepEqual(c.gets, ['/api/components?engine=next']);
   const note = all(c.dlg.form).find((x) => x.className === 'form-error');
   assert.equal(note.hidden, false);
-  assert.match(note.textContent, /API 37/);
+  assert.match(note.textContent, /Android 17.*2\.2 GB/);
+  assert.doesNotMatch(note.textContent, /Android 14/);
   const dl = all(note).find((x) => x.tagName === 'BUTTON' && /下载 API 37 镜像/.test(x.textContent));
   assert.ok(dl, 'the download entry is there');
   assert.equal(dl.hidden, false);
@@ -357,10 +323,9 @@ test('new engine without the API 37 image: no create is sent, the form offers th
   assert.deepEqual(plain(c.fetches), [{ engine: 'next' }]);
 });
 
-test('missing bundled KernelSU calls for the release package, with no download button', async () => {
+test('default Android 17 missing bundled KernelSU calls for the release package, with no download button', async () => {
   const report = { engine: 'next', components: [...ENGINE_OK.components, { id: 'kernelsu-next', optional: true, installed: false }] };
-  const c = await createForm({ preview: true, engines: [NEXT], report });
-  await c.choose('next');
+  const c = await createForm({ preview: false, engines: [NEXT], report });
   await c.submit();
   await turns();
   const note = all(c.dlg.form).find((x) => x.className === 'form-error');
@@ -371,7 +336,6 @@ test('missing bundled KernelSU calls for the release package, with no download b
 
 test('new engine itself missing or not ours: the form says to update the package and offers no download', async () => {
   const c = await createForm({ preview: true, engines: [NEXT], report: ENGINE_NO_ENGINE });
-  await c.choose('next');
   await c.submit();
   await turns();
   assert.equal(c.posts.length, 0, 'no create request');
@@ -386,7 +350,6 @@ test('new engine itself missing or not ours: the form says to update the package
 test('after the image download the same form creates, fields kept, no reopening', async () => {
   let report = ENGINE_NO_IMAGE;
   const c = await createForm({ preview: true, engines: [NEXT], get: (path) => path === '/api/components?engine=next' ? report : {} });
-  await c.choose('next');
   c.control('c-title').value = '明日方舟 · 主号';
   await c.submit();
   await turns();
@@ -400,44 +363,30 @@ test('after the image download the same form creates, fields kept, no reopening'
   assert.equal(c.posts[0].body.title, '明日方舟 · 主号');
 });
 
-test('no engine chosen: no engine report is read and the create request is unchanged', async () => {
-  const c = await createForm({ preview: false, engines: [NEXT] });
-  await c.submit();
-  await turns();
-  assert.deepEqual(c.gets, []);
-  assert.equal(c.posts.length, 1);
-  assert.equal('engine' in c.posts[0].body, false);
-});
-
 // ---- a slow component check: one snapshot per 新建, the form locked while the answer is on its way
 
-test('while the engine report is on its way the whole form is locked, the engine choice too', async () => {
+test('while the engine report is on its way the whole form is locked', async () => {
   const gate = deferred();
   const c = await createForm({ preview: true, engines: [NEXT], get: () => gate.promise });
-  await c.choose('next');
   await c.submit();
   await turns();
-  for (const id of ['c-title', 'c-count', 'c-engine', 'c-memory_mb', 'c-cpu', 'c-fps', 'c-resolution', 'c-dpi', 'c-orientation', 'c-disk']) {
+  for (const id of ['c-title', 'c-count', 'c-memory_mb', 'c-cpu', 'c-fps', 'c-resolution', 'c-dpi', 'c-orientation', 'c-disk']) {
     assert.equal(c.control(id)?.disabled, true, id);
   }
-  assert.equal(c.control('c-engine').value, 'next', 'the choice stays what was asked about');
   gate.resolve(ENGINE_OK);
   await turns();
-  for (const id of ['c-title', 'c-engine', 'c-memory_mb', 'c-disk']) {
+  for (const id of ['c-title', 'c-memory_mb', 'c-disk']) {
     assert.equal(c.control(id).disabled, false, id);
   }
   assert.equal(c.posts.length, 1);
 });
 
-test('a late "image missing" report: the download asks for the engine chosen at 新建, not the form now', async () => {
+test('a late "image missing" report: the download asks for the Next engine', async () => {
   const gate = deferred();
   const c = await createForm({ preview: true, engines: [NEXT], get: () => gate.promise });
-  await c.choose('next');
   await c.submit();
   await turns();
-  assert.equal(c.control('c-engine').disabled, true, 'the engine cannot be switched while the check runs');
-  // even if the select changes behind the lock, the answer and its download stay with the snapshot
-  c.control('c-engine').value = 'classic';
+  assert.equal(c.control('c-title').disabled, true, 'the form cannot change while the check runs');
   gate.resolve(ENGINE_NO_IMAGE);
   await turns();
   assert.equal(c.posts.length, 0);
@@ -452,7 +401,6 @@ test('a late "image missing" report: the download asks for the engine chosen at 
 test('a late "all there" report creates from the snapshot taken at 新建, not from the form as it is then', async () => {
   const gate = deferred();
   const c = await createForm({ preview: true, engines: [NEXT], get: () => gate.promise });
-  await c.choose('next');
   c.control('c-title').value = '快照标题';
   c.control('c-count').value = '2';
   c.control('c-memory_mb').value = '3072';
@@ -486,7 +434,6 @@ test('a late "all there" report creates from the snapshot taken at 新建, not f
 test('closing the form while the report is on its way drops the answer', async () => {
   const gate = deferred();
   const c = await createForm({ preview: true, engines: [NEXT], get: () => gate.promise });
-  await c.choose('next');
   await c.submit();
   await turns();
   c.dlg.close();
@@ -499,7 +446,6 @@ test('closing the form while the report is on its way drops the answer', async (
 test('after the image download the next 新建 creates from the same snapshot', async () => {
   let report = ENGINE_NO_IMAGE;
   const c = await createForm({ preview: true, engines: [NEXT], get: () => report });
-  await c.choose('next');
   c.control('c-title').value = '第一次的标题';
   c.control('c-memory_mb').value = '3072';
   await c.submit();
@@ -518,7 +464,6 @@ test('after the image download the next 新建 creates from the same snapshot', 
 test('an edit after the answer drops the pending choice: the next 新建 reads the form again', async () => {
   let report = ENGINE_NO_IMAGE;
   const c = await createForm({ preview: true, engines: [NEXT], get: () => report });
-  await c.choose('next');
   c.control('c-title').value = '旧';
   await c.submit();
   await turns();
@@ -532,19 +477,6 @@ test('an edit after the answer drops the pending choice: the next 新建 reads t
   assert.equal(c.posts.length, 1);
   assert.equal(c.posts[0].body.title, '新');
   assert.equal(c.posts[0].body.engine, 'next');
-});
-
-test('classic and preview off never lock the form or read a report', async () => {
-  for (const preview of [true, false]) {
-    let asked = 0;
-    const c = await createForm({ preview, engines: [NEXT], get: () => { asked++; return new Promise(() => {}); } });
-    await c.submit();
-    await turns();
-    assert.equal(asked, 0, `preview ${preview}: no report`);
-    assert.notEqual(c.control('c-title').disabled, true);
-    if (c.control('c-engine')) assert.notEqual(c.control('c-engine').disabled, true);
-    assert.equal(c.posts.length, 1, `preview ${preview}: the create is unchanged`);
-  }
 });
 
 // ---- the card's engine marks (cards.js)
@@ -598,7 +530,7 @@ const tline = (c) => all(c.el).find((x) => x.className === 'card-tline');
 
 test('a classic card shows the Android version 14 in the same place, with hover text', async () => {
   const { c } = await card({});
-  assert.deepEqual(tline(c).childNodes, [c.title, c.nmark, c.umark, c.pmark, c.smark, c.kmark, c.hmark, c.adbTag]);
+  assert.deepEqual(tline(c).childNodes, [c.title, c.nmark, c.umark, c.pmark, c.kmark, c.hmark, c.adbTag]);
   assert.equal(c.nmark.hidden, false);
   assert.equal(c.umark.hidden, true);
   assert.equal(c.nmark.textContent, '14');
@@ -608,14 +540,14 @@ test('a classic card shows the Android version 14 in the same place, with hover 
 
 test('preview off: a classic card has no version mark and its title line is unchanged', async () => {
   const { c } = await card({}, { preview: false });
-  assert.deepEqual(tline(c).childNodes, [c.title, c.pmark, c.smark, c.kmark, c.hmark, c.adbTag]);
+  assert.deepEqual(tline(c).childNodes, [c.title, c.pmark, c.kmark, c.hmark, c.adbTag]);
   assert.equal(c.nmark.hidden, true);
   assert.equal(c.umark.hidden, true);
 });
 
 test('the new engine shows 17 in the title line, with hover text', async () => {
   const { c } = await card({ engine: 'next' }, { caps: NEXT });
-  assert.deepEqual(tline(c).childNodes, [c.title, c.nmark, c.umark, c.pmark, c.smark, c.kmark, c.hmark, c.adbTag]);
+  assert.deepEqual(tline(c).childNodes, [c.title, c.nmark, c.umark, c.pmark, c.kmark, c.hmark, c.adbTag]);
   assert.equal(c.nmark.hidden, false);
   assert.equal(c.umark.hidden, true);
   assert.equal(c.nmark.className, 'nmark');
@@ -658,7 +590,7 @@ test('an engine value this version does not know gets the 引擎不明 mark', as
 
 test('preview off: even an engine value adds no mark', async () => {
   const { c } = await card({ engine: 'next' }, { preview: false, caps: NEXT });
-  assert.deepEqual(tline(c).childNodes, [c.title, c.pmark, c.smark, c.kmark, c.hmark, c.adbTag]);
+  assert.deepEqual(tline(c).childNodes, [c.title, c.pmark, c.kmark, c.hmark, c.adbTag]);
 });
 
 // ---- the menu: only what the engine can do (cards.js)
@@ -856,7 +788,7 @@ function CHECK({ classicReady = true, nextReady = true, commonReady = true, clas
 }
 const BOOT_CAPS = { ...NEXT_CAPS, boot: true };
 
-test('API 37 complete, API 34 missing: the new engine starts, the classic instance is blocked', async () => {
+test('API 37 complete, API 34 missing: the new engine starts, the classic instance is told its image is gone', async () => {
   const check = CHECK({ classicReady: false, classicMissing: ['system-image'] });
   const n = await card({ engine: 'next' }, { caps: BOOT_CAPS, check });
   assert.equal(n.c.primary.dataset.mode, 'start');
@@ -867,13 +799,13 @@ test('API 37 complete, API 34 missing: the new engine starts, the classic instan
 
   const c = await card({}, { check });
   assert.equal(c.c.primary.dataset.mode, 'blocked');
-  assert.match(c.c.primary.title, /组件/);
+  assert.match(c.c.primary.title, /安卓 14 镜像缺失，已不再提供下载/);
   c.mod.setView('list'); // the list row's 开机 is the same button and the same gate
   c.c.primary.dispatch('click');
   await turns();
   assert.deepEqual(c.posts, []);
   assert.deepEqual(c.opened, ['components']);
-  assert.deepEqual(c.fetches, []);
+  assert.deepEqual(plain(c.fetches), []);
 });
 
 test('a retired Android 17 instance cannot start even with a complete Play image', async () => {
@@ -1237,14 +1169,13 @@ test('an older next store request uses only the Play system image', async () => 
   assert.equal('play_store' in fetchPost(d).body, false);
 });
 
-test('the classic 补全组件 still sends no engine', async () => {
+test('the retired classic 补全组件 does nothing on a host with the Next engine', async () => {
   const d = await engineFetchDialog();
-  d.mod.openComponentFetch();
+  d.S.list = { engines: [NEXT] };
+  d.mod.openComponentFetch({ engine: 'classic' });
   await turns();
-  await d.dialogs[0].options.actions.ok.dispatch('click');
-  await turns();
-  const post = d.posts.find((x) => x.path === '/api/components/fetch');
-  assert.equal('engine' in post.body, false);
+  assert.equal(d.dialogs.length, 0);
+  assert.deepEqual(d.posts, []);
 });
 
 test('the 0.51 leftovers are listed with their size and deleted only after the confirmation', async () => {
@@ -1389,82 +1320,49 @@ test('a failed new-engine create: a missing image offers the engine download, a 
 
 // ---- the system image is a choice: Android 14 or Android 17 (images.js, forms.js, diagnostics.js, bootgate.js; ModAVD/ModAVD#576)
 
-// A CheckResult as the page reads it: check.components is the classic list (its system-image row is Android 14), and
-// engine_checks has each engine's own gate. engine: true = the new engine is in the package; 'missing' = it is offered but
-// its programs are not there; false = no engine beyond classic (no engine_checks at all).
-function IMG({ classic = false, next = false, engine = true, adb = true } = {}) {
+// A CheckResult as the page reads it: the required rows are the new engine's
+// image (and, with classicRow, a classic instance's Android 14 image under its
+// own id), and engine_checks has each engine's own gate. engine: true = the new
+// engine is in the package; 'missing' = it is offered but its programs are not
+// there; false = no engine beyond classic (no engine_checks at all).
+const NEXT_IMAGE_NAME = '系统镜像 Android 37.0 Google Play x86_64';
+const CLASSIC_IMAGE_NAME = '系统镜像 Android 14 Google APIs x86_64';
+
+function IMG({ classic = false, next = false, engine = true, adb = true, classicRow = false } = {}) {
   const usable = engine === true;
   const gate = (kind, image) => {
     const missing = [...(adb ? [] : ['platform-tools']), ...(image ? [] : ['system-image']), ...(kind === 'next' && engine === 'missing' ? ['emulator'] : [])];
     // 'marker': every file is there but the engine's marker does not match: no id is missing, its emulator item fails
     return { kind, ready: !missing.length && !(kind === 'next' && engine === 'marker'), ...(missing.length ? { missing } : {}) };
   };
-  const met = adb && (classic || (usable && next));
-  // the back end's own answer where Android 14 is not installed and the new engine is usable (internal/emu SystemImageInfo)
-  const systemImage = usable && !classic ? { system_image: { choice: true, satisfied_by: next ? ['next'] : [], images: [
-    { kind: 'classic', name: '系统镜像 Android 14 Google APIs x86_64', installed: false },
-    { kind: 'next', name: '系统镜像 Android 37.0 Google Play x86_64', installed: next }] } } : {};
+  const components = [
+    { id: 'platform-tools', name: '平台工具（adb）', version: '37.0.1', build: '', installed: adb },
+    { id: 'emulator', name: 'Android 模拟器（emulator）', version: '', build: '0.50.1', installed: true },
+    { id: 'system-image', name: NEXT_IMAGE_NAME, version: next ? '7' : '', build: '', installed: next },
+    { id: 'launcher', name: '应用列表桌面', optional: true, installed: true },
+  ];
+  if (classicRow) components.splice(3, 0, { id: 'classic-system-image', name: CLASSIC_IMAGE_NAME, version: classic ? '14' : '', build: '', installed: classic });
+  const systemImage = usable ? { system_image: { choice: false, satisfied_by: [], images: [
+    { kind: 'next', name: NEXT_IMAGE_NAME, installed: next },
+    ...(classicRow ? [{ kind: 'classic', name: CLASSIC_IMAGE_NAME, installed: classic }] : []),
+  ] } } : {};
   return {
-    ready: met,
-    items: [{ id: 'components', title: '组件', blocking: true, ok: met, reason: '' }],
-    components: [
-      { id: 'platform-tools', name: '平台工具（adb）', version: '37.0.1', build: '', installed: adb },
-      { id: 'emulator', name: 'Android 模拟器（emulator）', version: '', build: '0.50.1', installed: true },
-      { id: 'system-image', name: '系统镜像 Android 14 Google APIs x86_64', version: classic ? '14' : '', build: '', installed: classic },
-      { id: 'launcher', name: '应用列表桌面', optional: true, installed: true },
-    ],
+    ready: adb && next,
+    items: [{ id: 'components', title: '组件', blocking: true, ok: adb && next, reason: '' }],
+    components,
     ...(engine ? { engine_checks: [gate('classic', classic), gate('next', next)] } : {}),
     ...systemImage,
   };
 }
 
-test('images: either image meets the required system image where the new engine is usable', async () => {
+test('images: the required rows are exactly the check\'s own', async () => {
   const { mod } = await load('images.js', {});
-  const req = (c) => mod.requiredComponents(c).map((x) => `${x.id}:${x.installed ? 'yes' : 'no'}`).join(' ');
-  // neither: one row for the choice, not installed, saying which two
-  const none = mod.requiredComponents(IMG());
-  assert.equal(req(IMG()), 'platform-tools:yes emulator:yes system-image:no');
-  assert.equal(none[2].name, '系统镜像');
-  assert.match(none[2].note, /Android 14.*1\.5 GB.*Android 17.*新引擎预览.*2 GB/);
-  // Android 17 only: that image is the row, installed
-  assert.equal(req(IMG({ next: true })), 'platform-tools:yes emulator:yes system-image:yes');
-  assert.equal(mod.requiredComponents(IMG({ next: true }))[2].name, '系统镜像 Android 17 Google Play x86_64（新引擎预览）');
-  // Android 14 (with or without 17): the check's own rows, untouched
-  for (const c of [IMG({ classic: true }), IMG({ classic: true, next: true })]) {
-    assert.deepEqual(plain(mod.requiredComponents(c)), plain(c.components.filter((x) => !x.optional)));
-  }
-  // no usable new engine: the check's own rows whatever else is there
-  for (const engine of [false, 'missing']) {
-    for (const c of [IMG({ engine }), IMG({ engine, next: true }), IMG({ engine, classic: true })]) {
-      assert.deepEqual(plain(mod.requiredComponents(c)), plain(c.components.filter((x) => !x.optional)), JSON.stringify(c.engine_checks));
-      assert.deepEqual(plain(mod.optionalImages(c)), []);
-      assert.equal(mod.fetchMode(c), '');
-      assert.equal(mod.defaultCreateEngine(c), 'classic');
-    }
-  }
   assert.deepEqual(plain(mod.requiredComponents(null)), []);
-});
-
-test('images: the other image is listed with the optional components, installed or not', async () => {
-  const { mod } = await load('images.js', {});
-  const opt = (c) => plain(mod.optionalImages(c).map((x) => [x.kind, x.installed]));
-  assert.deepEqual(opt(IMG({ classic: true })), [['next', false]]);
-  assert.deepEqual(opt(IMG({ next: true })), [['classic', false]]);
-  assert.deepEqual(opt(IMG({ classic: true, next: true })), [['next', true]]);
-  assert.deepEqual(opt(IMG()), [], 'neither: the required row is the choice, nothing else to list');
-  assert.equal(mod.optionalImages(IMG({ next: true }))[0].name, '系统镜像 Android 14 Google APIs x86_64');
-  assert.deepEqual(plain(mod.optionalImages(null)), []);
-});
-
-test('images: what 补全组件 asks for and the create form starts on', async () => {
-  const { mod } = await load('images.js', {});
-  assert.equal(mod.fetchMode(IMG()), 'choice');
-  assert.equal(mod.fetchMode(IMG({ next: true })), 'next');
-  assert.equal(mod.fetchMode(IMG({ classic: true })), '');
-  assert.equal(mod.fetchMode(IMG({ classic: true, next: true })), '');
-  assert.equal(mod.fetchMode(null), '');
-  assert.equal(mod.defaultCreateEngine(IMG({ next: true })), 'next');
-  for (const c of [IMG(), IMG({ classic: true }), IMG({ classic: true, next: true }), null]) assert.equal(mod.defaultCreateEngine(c), 'classic');
+  const c = IMG({ next: true, classicRow: true });
+  assert.deepEqual(plain(mod.requiredComponents(c)), plain(c.components.filter((x) => !x.optional)));
+  assert.deepEqual(mod.requiredComponents(c).map((x) => x.id), ['platform-tools', 'emulator', 'system-image', 'classic-system-image']);
+  // no classic instance: no Android 14 row
+  assert.deepEqual(mod.requiredComponents(IMG({ next: true })).map((x) => x.id), ['platform-tools', 'emulator', 'system-image']);
 });
 
 // Android 17 put on a fresh root by any entry (the create form's download, a refused boot's download, components fetch
@@ -1478,32 +1376,10 @@ test('only Android 17 installed: the root can boot, the page shows no missing re
   assert.equal(mod.requiredComponents(m.S.check).some((x) => /Android 14/.test(x.name)), false);
 });
 
-test('the create form starts on the new engine only when Android 17 is the only image on the root', async () => {
-  const start = async (check) => {
-    const c = await createForm({ preview: true, engines: [NEXT], check });
-    return c;
-  };
-  const only17 = await start(IMG({ next: true }));
-  assert.equal(only17.control('c-engine').value, 'next');
-  assert.deepEqual(optionValues(only17.control('c-memory_mb')), ['3072', '4096', '6144'], 'its memory steps are in place from the start');
-  assert.equal(all(only17.dlg.form).find((x) => x.className === 'seg').hidden, true, 'and its fixed data disk');
-  await only17.submit();
-  await turns();
-  assert.equal(only17.posts.length, 1);
-  assert.equal(only17.posts[0].body.engine, 'next');
-  for (const check of [IMG(), IMG({ classic: true }), IMG({ classic: true, next: true }), IMG({ engine: 'missing', next: true }), IMG({ engine: false, next: true }), undefined]) {
-    const c = await start(check);
-    assert.equal(c.control('c-engine').value, 'classic', JSON.stringify(check && check.engine_checks));
-    assert.deepEqual(optionValues(c.control('c-memory_mb')), ['3072', '4096', '5120', '6144', '8192']);
-  }
-  // no engine offered: no choice, whatever the check says
-  const plainForm = await createForm({ check: IMG({ next: true }) });
-  assert.equal(plainForm.control('c-engine'), undefined);
-});
-
 async function fetchDialog(check) {
   const d = await engineFetchDialog();
   d.S.check = check;
+  d.S.list = { ...(d.S.list || {}), engines: [NEXT] }; // the page of a Windows host
   return d;
 }
 const radiosOf = (dlg) => all(dlg.options.body).filter((x) => x.tagName === 'INPUT' && x.type === 'radio');
@@ -1514,87 +1390,43 @@ async function agree(d) {
   await turns();
 }
 
-test('补全组件 with neither image: Android 14 or Android 17, Android 14 to start with, the sizes on the choices', async () => {
+test('补全组件 downloads the Next image and never asks for the store', async () => {
   const d = await fetchDialog(IMG());
   d.mod.openComponentFetch({ type: 'click' });
   await turns();
-  const radios = radiosOf(d.dialogs[0]);
-  assert.equal(radios.length, 2);
-  assert.deepEqual(radios.map((r) => r.checked), [true, false]);
+  assert.equal(radiosOf(d.dialogs[0]).length, 0, 'no engine choice');
   const text = d.dialogs[0].options.body.textContent;
-  assert.match(text, /Android 14（约 1\.5 GB）/);
-  assert.match(text, /Android 17 Google Play（新引擎预览，约 2.2 GB）/);
-  await agree(d);
-  const post = fetchPost(d);
-  assert.equal('engine' in post.body, false, 'the default is the classic fetch, as before');
-  assert.equal('play_store' in post.body, false);
-});
-
-test('补全组件: choosing Android 17 posts engine next and takes the store box away; back to Android 14 restores both', async () => {
-  const d = await fetchDialog(IMG());
-  d.mod.openComponentFetch();
-  await turns();
-  const [r14, r17] = radiosOf(d.dialogs[0]);
-  const store = all(d.dialogs[0].options.body).find((x) => x.className === 'store-opt');
-  assert.ok(store, 'the store box is there for Android 14');
-  r14.checked = false; r17.checked = true;
-  await r17.dispatch('change');
-  assert.equal(store.hidden, true);
-  r17.checked = false; r14.checked = true;
-  await r14.dispatch('change');
-  assert.equal(store.hidden, false);
-  r14.checked = false; r17.checked = true;
-  await r17.dispatch('change');
+  assert.doesNotMatch(text, /Android 14/);
+  assert.match(text, /API 37 Google Play 系统镜像（约 2\.2 GB）/);
   await agree(d);
   const post = fetchPost(d);
   assert.equal(post.body.engine, 'next');
+  assert.equal(post.body.license_sha256, 'ab'.repeat(32));
   assert.equal('play_store' in post.body, false);
 });
 
-test('补全组件 with only Android 17 asks for the new engine\'s table without a question; with Android 14 it is the classic one', async () => {
-  const only17 = await fetchDialog(IMG({ next: true, adb: false }));
-  only17.mod.openComponentFetch({ type: 'click' });
+test('the named entries: engine next opens, engine classic is retired', async () => {
+  const next = await fetchDialog(IMG({ next: true }));
+  next.mod.openComponentFetch({ engine: 'next' });
+  await agree(next);
+  assert.equal(fetchPost(next).body.engine, 'next');
+  const classic = await fetchDialog(IMG({ classic: true, classicRow: true }));
+  classic.mod.openComponentFetch({ engine: 'classic' });
   await turns();
-  assert.equal(radiosOf(only17.dialogs[0]).length, 0);
-  await agree(only17);
-  assert.equal(fetchPost(only17).body.engine, 'next');
-  for (const check of [IMG({ classic: true, adb: false }), IMG({ classic: true, next: true, adb: false }), null, IMG({ engine: false })]) {
-    const d = await fetchDialog(check);
-    d.mod.openComponentFetch();
-    await turns();
-    assert.equal(radiosOf(d.dialogs[0]).length, 0);
-    await agree(d);
-    assert.equal('engine' in fetchPost(d).body, false);
-  }
+  assert.equal(classic.dialogs.length, 0, 'no classic download dialog');
+  assert.deepEqual(classic.posts, []);
 });
 
-test('the named entries keep their behaviour whatever is installed: engine next never asks, engine classic is the classic table', async () => {
-  for (const check of [IMG(), IMG({ next: true }), IMG({ classic: true })]) {
-    const next = await fetchDialog(check);
-    next.mod.openComponentFetch({ engine: 'next' });
-    await turns();
-    assert.equal(radiosOf(next.dialogs[0]).length, 0);
-    await agree(next);
-    assert.equal(fetchPost(next).body.engine, 'next');
-    const classic = await fetchDialog(check);
-    classic.mod.openComponentFetch({ engine: 'classic' });
-    await turns();
-    assert.equal(radiosOf(classic.dialogs[0]).length, 0);
-    await agree(classic);
-    assert.equal(fetchPost(classic).body.engine, 'classic');
-  }
-});
-
-test('the classic instance of a root that has only Android 17: its 开机 leads to the Android 14 download; the new one starts', async () => {
-  const check = IMG({ next: true });
+test('the classic instance of a root that has only Android 17: its 开机 says the image is gone; the new one starts', async () => {
+  const check = IMG({ next: true, classicRow: true });
   const c = await card({}, { check });
   assert.equal(c.c.primary.dataset.mode, 'blocked');
-  assert.match(c.c.primary.title, /Android 14/);
+  assert.match(c.c.primary.title, /安卓 14 镜像缺失，已不再提供下载/);
   c.c.primary.dispatch('click');
   await turns();
   assert.deepEqual(c.posts, []);
-  assert.deepEqual(c.opened, []);
-  assert.deepEqual(plain(c.fetches), [{ engine: 'classic' }]);
+  assert.deepEqual(c.opened, ['components']);
+  assert.deepEqual(plain(c.fetches), []);
   const n = await card({ engine: 'next' }, { caps: BOOT_CAPS, check });
   assert.equal(n.c.primary.dataset.mode, 'start');
   n.c.screen.dispatch('click');
@@ -1602,75 +1434,22 @@ test('the classic instance of a root that has only Android 17: its 开机 leads 
   assert.deepEqual(n.posts.map((p) => p.path), ['/api/instances/3/start']);
 });
 
-// ---- the image item is the back end's answer (check.system_image), not files that are there (ModAVD/ModAVD#576 review)
-
-// An engine whose files are all there but whose marker does not match: the back end does not count Android 17 (no
-// system_image field, the classic components item), and engine_checks[next].missing has nothing in it. The page takes
-// the back end's word: Android 14 is the missing required image, nothing leads to the new engine.
-test('Android 17 on the disk of an engine that is not usable: the page does not count it', async () => {
+test('a broken Next marker still lists its rows; the emulator item is what fails', async () => {
   const { mod } = await load('images.js', {});
-  const m = await load('store.js', {});
-  const bad = IMG({ next: true, engine: 'marker' });
-  assert.equal('system_image' in bad, false);
-  assert.deepEqual(bad.engine_checks.find((x) => x.kind === 'next').missing || [], [], 'the trap: its files are all there');
-  assert.deepEqual(plain(mod.requiredComponents(bad)), plain(bad.components.filter((x) => !x.optional)), 'the check\'s own rows: Android 14 missing');
-  assert.equal(mod.requiredComponents(bad).find((x) => x.id === 'system-image').installed, false);
-  assert.deepEqual(plain(mod.optionalImages(bad)), []);
-  assert.equal(mod.fetchMode(bad), '');
-  assert.equal(mod.defaultCreateEngine(bad), 'classic');
-  m.S.check = bad;
-  assert.equal(m.mod.rootBlocked(), true);
-  // a back end that says Android 17 does not count wins over whatever the files look like
-  const said = { ...IMG({ next: true }), system_image: { choice: true, satisfied_by: [], images: [{ kind: 'classic', installed: false }, { kind: 'next', installed: true }] } };
-  assert.equal(mod.requiredComponents(said).find((x) => x.id === 'system-image').installed, false);
-  assert.equal(mod.fetchMode(said), 'choice');
-  assert.equal(mod.defaultCreateEngine(said), 'classic');
+  const bad = IMG({ next: true, engine: 'marker', classicRow: true });
+  assert.deepEqual(bad.engine_checks.find((x) => x.kind === 'next').missing || [], [], 'its files are all there');
+  assert.deepEqual(mod.requiredComponents(bad).map((x) => [x.id, x.installed]), [
+    ['platform-tools', true], ['emulator', true], ['system-image', true], ['classic-system-image', false]]);
 });
 
-test('the create form of a root whose new engine is not usable starts on classic, Android 17 on the disk or not', async () => {
-  const c = await createForm({ preview: true, engines: [NEXT], check: IMG({ next: true, engine: 'marker' }) });
-  assert.equal(c.control('c-engine').value, 'classic');
-});
-
-test('补全组件 of a root whose new engine is not usable fetches the classic table, as before', async () => {
-  const d = await fetchDialog(IMG({ next: true, engine: 'marker' }));
-  d.mod.openComponentFetch({ type: 'click' });
+test('the create form cannot create on a root with an unusable engine marker', async () => {
+  const c = await createForm({ preview: false, engines: [NEXT], check: IMG({ next: true, engine: 'marker' }), report: ENGINE_NO_ENGINE });
+  await c.submit();
   await turns();
-  assert.equal(radiosOf(d.dialogs[0]).length, 0);
-  await agree(d);
-  assert.equal('engine' in fetchPost(d).body, false);
+  assert.equal(c.posts.length, 0);
+  assert.match(c.dlg.options.body.textContent, /重新安装或更新 ModAVD 整包/);
 });
 
-// ---- the store's own entry is classic whatever image is on the disk
-
-test('the Play Store download with only Android 17: the classic table with the store, and the dialog says Android 14 comes too', async () => {
-  for (const check of [IMG({ next: true }), IMG()]) {
-    const d = await fetchDialog(check);
-    d.mod.openComponentFetch({ playStore: true });
-    await turns();
-    const dlg = d.dialogs[0];
-    assert.equal(radiosOf(dlg).length, 0, 'no way to leave the classic table from the store\'s entry');
-    assert.match(dlg.options.body.textContent, /Android 14 系统镜像（约 1\.5 GB）/);
-    assert.ok(all(dlg.options.body).some((x) => x.className === 'store-opt' && !x.hidden), 'the store box is there');
-    await agree(d);
-    const post = fetchPost(d);
-    assert.equal(post.body.engine, 'classic', JSON.stringify(check.system_image));
-    assert.equal(post.body.play_store, true);
-  }
-});
-
-test('the Play Store download with Android 14 installed is the request it always was', async () => {
-  for (const check of [IMG({ classic: true }), IMG({ classic: true, next: true }), IMG({ engine: false }), null]) {
-    const d = await fetchDialog(check);
-    d.mod.openComponentFetch({ playStore: true });
-    await turns();
-    assert.doesNotMatch(d.dialogs[0].options.body.textContent, /Android 14 系统镜像/);
-    await agree(d);
-    const post = fetchPost(d);
-    assert.equal('engine' in post.body, false);
-    assert.equal(post.body.play_store, true);
-  }
-});
 test('E33 keeps diagnostics on Android 17 for a declared Next-only package', async () => {
   const { mod } = await load('images.js', { 'i18n.js': { t: (x) => x } });
   for (const installed of [false, true]) {
@@ -1681,11 +1460,5 @@ test('E33 keeps diagnostics on Android 17 for a declared Next-only package', asy
       engine_checks: [{ kind: 'next', ready: installed, missing: installed ? [] : ['system-image'] }],
     };
     assert.deepEqual(plain(mod.requiredComponents(check)), [row]);
-    assert.deepEqual(plain(mod.optionalImages(check)), []);
-    assert.equal(mod.fetchMode(check), 'next');
-    assert.equal(mod.defaultCreateEngine(check), 'next');
   }
-  const classic = { components: [{ id: 'system-image', name: 'Android 14', installed: true }] };
-  assert.equal(mod.fetchMode(classic), '');
-  assert.equal(mod.defaultCreateEngine(classic), 'classic');
 });

@@ -3,9 +3,8 @@
 import { t, tNode, gap, semi, cap, enumComma } from './i18n.js';
 import { h, icon, btn, ibtn, showError, attr, setText } from './dom.js';
 import { api } from './api.js';
-import { S, update, subscribe, instance, lastJob, previewEngines } from './store.js';
+import { S, update, subscribe, instance, lastJob } from './store.js';
 import { can, engineCapsOf } from './enginecaps.js';
-import { defaultCreateEngine } from './images.js';
 import { openDialog, toast } from './ui.js';
 import { quoted, label, ownTitle, defaultName, uptime, fmtBytes, gpuModeText, rendererNote } from './format.js';
 import * as A from './actions.js';
@@ -292,22 +291,16 @@ export function openCreate(opts = {}) {
   // after the highest instance (avd.FreeIndex), a gap only when none is left there; 5 is not in INDEXES, and free is
   // ascending, so free[0] is right only when nothing is free after the highest.
   const highest = Math.max(-1, ...INDEXES.filter((i) => used.has(i)));
-  const next = free.find((i) => i > highest) ?? free[0];
-  const titleHint = hint(t('不填就显示「{name}」，以后可以随时改', { name: defaultName(next) }));
+  const nextIndex = free.find((i) => i > highest) ?? free[0];
+  const titleHint = hint(t('不填就显示「{name}」，以后可以随时改', { name: defaultName(nextIndex) }));
   // 数量 (ModAVD#240): several are made one after another on the numbers FreeIndex picks (after the highest,
   // then the gaps), the name numbered
   const countHintText = t('1–{n} 台；几台时按编号一台建好再建下一台，名称后面加序号', { n: free.length });
   const count = h('input', { class: 'input', id: 'c-count', type: 'number', min: '1', max: String(free.length), step: '1', value: '1', inputmode: 'numeric', 'aria-describedby': 'c-count-h' });
   const countHint = hint(countHintText, 'c-count-h');
   count.addEventListener('input', () => { attr(count, 'aria-invalid', null); countHint.textContent = countHintText; });
-  // The engine choice is there when the back end offers an engine beyond classic (RootInfo.engines, built from
-  // engine.Spec); the preview mechanism can still hold one back.
-  const engines = previewEngines() && Array.isArray(S.list.engines) ? S.list.engines : [];
-  // classic, unless Android 17 is the only system image on this root: then the new engine is what can boot here
-  const startEngine = engines.some((e) => e.kind === 'next') ? defaultCreateEngine(S.check) : 'classic';
-  const engineField = engines.length
-    ? selectField('c-engine', 'engine', t('引擎'), [['classic', t('经典')], ...engines.map((e) => [e.kind, e.kind === 'next' ? t('新引擎（预览）') : e.kind])], startEngine)
-    : null;
+  // There is one creation engine. The component check handles missing Next files.
+  const next = S.list.engines?.find((e) => e.kind === 'next');
   const disk = diskField('c', 'auto', 64, 16);
   const presets = performanceFields('c');
   let performance = presets, custom = null;
@@ -315,7 +308,7 @@ export function openCreate(opts = {}) {
   const display = displayFields('c');
   // Everything the user can edit. A component check locks it all (the engine choice too): its answer must land on
   // the form it was asked about, not on one that changed while it was on its way.
-  const lockables = [title, count, engineField?.el, ...display.lockables, ...disk.lockables].filter(Boolean);
+  const lockables = [title, count, ...display.lockables, ...disk.lockables].filter(Boolean);
   const lockForm = (on) => { for (const el of [...lockables, ...performance.lockables]) el.disabled = on; };
   // The new engine's components before a create: its own report (GET /api/components?engine=next), the API 37
   // image from the download, the engine itself only from the package. Hidden until something is missing.
@@ -357,7 +350,7 @@ export function openCreate(opts = {}) {
     const names = v.missing.map((c) => c.name).join('、');
     const image = v.missing.some((c) => c.id === 'system-image');
     engineNoteText.textContent = t('新引擎的组件不全（{names}）。{what}，下载完成后直接点「新建」。', {
-      names, what: image ? t('要先下载 API 37 Google Play 系统镜像（约 2.2 GB）') : t('要先下载缺的组件'),
+      names, what: image ? t('要先下载 Android 17 Google Play 系统镜像（约 2.2 GB）') : t('要先下载缺的组件'),
     });
     engineDownloadText.textContent = image ? t('下载 API 37 镜像（约 2.2 GB）') : t('下载新引擎的组件');
     engineDownload.hidden = !openFetch;
@@ -393,28 +386,16 @@ export function openCreate(opts = {}) {
     }
     then();
   };
-  if (engineField) {
-    // the memory steps and the data disk of the selected engine; once at the start too, when it starts on the new one
-    const applyEngine = () => {
-      const opt = engines.find((e) => e.kind === engineField.el.value);
-      // Keep drafts separate: switching back to Classic must never submit
-      // a Next-only value or put the custom controls in the locked form.
-      if (opt?.kind === 'next' && customResources(opt)) {
-        custom ??= nextPerformanceFields('c', opt);
-        performance = custom;
-      } else {
-        performance = presets;
-        presets.setMemory(opt?.memory_choices?.length ? opt.memory_choices : MEM, opt?.default_memory_mb || 6144);
-      }
+  if (next) {
+    // Keep drafts separate: the custom controls replace the presets only for a back end that sends ranges.
+    if (customResources(next)) {
+      custom ??= nextPerformanceFields('c', next);
+      performance = custom;
       performanceSlot.replaceChildren(performance.row);
-      disk.setFixed(!!opt && !opt.disk?.grow);
-    };
-    engineField.el.addEventListener('change', () => {
-      pending = null;
-      hideEngineNote();
-      applyEngine();
-    });
-    if (startEngine !== 'classic') applyEngine();
+    } else {
+      presets.setMemory(next.memory_choices?.length ? next.memory_choices : MEM, next.default_memory_mb || 6144);
+    }
+    disk.setFixed(!next.disk?.grow);
   }
   // language and time zone: none here, the server sets both once from Windows (ModAVD/ModAVD#372)
   const box = errorBox();
@@ -424,7 +405,6 @@ export function openCreate(opts = {}) {
     body: h('div', { class: 'dlg-body' }, h('div', { class: 'fields' },
       inputRow(t('名称'), title, titleHint),
       free.length > 1 && inputRow(t('数量'), count, countHint),
-      engineField && inputRow(t('引擎'), engineField.el, hint(t('新引擎还是预览功能，可选的项目较少。'), 'c-engine-h')),
       performanceSlot,
       display.row,
       disk.rows), engineNote, box),
@@ -446,7 +426,8 @@ export function openCreate(opts = {}) {
           return;
         }
         snap = {
-          engine: engineField && engineField.el.value !== 'classic' ? engineField.el.value : '',
+          // Windows has one creation engine; a host that cannot run it keeps classic.
+          engine: next ? 'next' : 'classic',
           title: title.value.trim() || undefined,
           count: n,
           disk: d,
@@ -477,9 +458,9 @@ export function openCreate(opts = {}) {
           return { title: t('正在新建实例 {index}', { index: res.index }), text: t('后台无头开机做完初始化后关机，{time}；关掉窗口也会在后台做完。', { time: CREATE_TIME }) };
         });
       };
-      if (!snap.engine) {
-        hideEngineNote();
-        create();
+      if (snap.engine === 'classic') {
+        pending = null;
+        void create();
         return;
       }
       pending = snap;

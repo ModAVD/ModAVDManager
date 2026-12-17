@@ -52,14 +52,22 @@ const (
 
 // Check runs all host checks (path, components, emulator, acceleration, vulkan, disk).
 func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, error) {
-	kind := engine.Classic
-	if m.Root.NextOnlyPackage() {
-		kind = engine.Next
-	}
-	comps := componentsFor(m.Root, kind)
-	// The engines beyond classic this host can run; the new engine is one of
-	// them on Windows, with or without the preview variable.
+	// The check panel reflects requirements for new Next instances and any existing Classic instances.
+	// Keep the separate per-engine boot checks, especially when only one engine is ready.
 	showEngines := len(m.engineOptions()) > 0
+	needClassic, hasNext := false, false
+	if showEngines {
+		needClassic, hasNext = m.instanceEngines()
+	}
+	// Ready answers "can this folder's instances start": a new instance needs the new engine's components, so
+	// they only block while an instance (or none yet, for a first create) needs them. A folder with classic
+	// instances only keeps its classic requirements blocking and reports what a new instance lacks as a hint.
+	nextRequired := showEngines && (hasNext || !needClassic)
+	classicOnly := showEngines && !nextRequired
+	mixed := showEngines && needClassic && hasNext
+	classicRows := m.Root.Components()
+	nextRows := componentsFor(m.Root, engine.Next)
+	comps := checkComponentRows(classicRows, nextRows, showEngines, needClassic)
 
 	// The slow ones (a child process each) run side by side, like AUTO-MAS run_prechecks.
 	// The acceleration probe is per engine (its own launcher, its own cache entry, as
@@ -68,9 +76,9 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 	// for the other.
 	var accel, nextAccel, vulkan CheckItem
 	var wg sync.WaitGroup
-	wg.Go(func() { accel = m.accelerationItem(ctx, !opt.Refresh, engine.Classic) })
+	wg.Go(func() { accel = m.accelerationCheckItem(ctx, !opt.Refresh, engine.Classic, mixed) })
 	if showEngines {
-		wg.Go(func() { nextAccel = m.accelerationItem(ctx, !opt.Refresh, engine.Next) })
+		wg.Go(func() { nextAccel = m.accelerationCheckItem(ctx, !opt.Refresh, engine.Next, mixed || classicOnly) })
 	}
 	wg.Go(func() { vulkan = m.graphicsItem(ctx, !opt.Refresh) })
 	wg.Wait()
@@ -78,46 +86,83 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 		return nil, err
 	}
 
-	// Where the new engine is usable either system image meets the image item; otherwise (and for every root that has
-	// Android 14) it is the classic check as it was. Where Android 17 alone meets it, the acceleration item is the new
-	// engine's too (rootAccelerationItem): that is the only engine this root can boot.
-	var comp, rootAccel CheckItem
-	var image *SystemImageInfo
-	if kind == engine.Next {
-		comp = componentsItem(comps, func(missing []string) string { return m.missingAdviceFor(kind, missing) })
-		rootAccel = nextAccel
-		for _, c := range comps {
-			if c.ID == "system-image" {
-				image = &SystemImageInfo{
-					SatisfiedBy: []string{},
-					Images:      []SystemImageState{{Kind: string(kind), Name: c.Name, Installed: c.Installed}},
-				}
-				if c.Installed {
-					image.SatisfiedBy = []string{string(kind)}
-				}
-				break
-			}
-		}
-	} else {
-		choice := ImageChoiceOf(m.Root)
-		comp = componentsItemFor(comps, choice, m.missingAdvice)
-		rootAccel = rootAccelerationItem(choice, accel, nextAccel)
-		image = SystemImageInfoFor(choice)
+	classicEmulator := platformEmulatorItem(m.emulatorFacts())
+	var nextFacts emulatorFacts
+	var nextEmulator CheckItem
+	if showEngines {
+		nextFacts = m.emulatorFactsFor(engine.Next)
+		nextEmulator = platformEmulatorItem(nextFacts)
 	}
-	items := []CheckItem{
-		pathItem(m.Root.Dir),
-		comp,
-		platformEmulatorItem(m.emulatorFactsFor(kind)),
-		rootAccel,
-		vulkan,
-		m.diskItemNow(),
+	hostAccel, hostEmulator := accel, classicEmulator
+	if nextRequired {
+		hostAccel, hostEmulator = nextAccel, nextEmulator
+	}
+	var componentCheck CheckItem
+	var newInstance *CheckItem
+	switch {
+	case classicOnly:
+		componentCheck = componentsItem(classicRows, func(missing []string) string { return m.missingAdviceFor(engine.Classic, missing) })
+		if missing := requiredMissing(nextRows); len(missing) > 0 {
+			newInstance = &CheckItem{ID: "new-instance", Title: "新建实例", OK: checkOK(false), Blocking: false,
+				Reason: "新建实例还缺：" + strings.Join(missing, "、"), Advice: m.missingAdviceFor(engine.Next, missing)}
+		}
+	case showEngines:
+		componentCheck = componentsItem(comps, func(missing []string) string { return m.missingAdviceFor(engine.Next, missing) })
+	default:
+		componentCheck = componentsItem(comps, func(missing []string) string { return m.missingAdviceFor(engine.Classic, missing) })
+	}
+	if mixed {
+		hostEmulator.Title, hostAccel.Title = "新引擎模拟器版本", "新引擎硬件虚拟化"
+	}
+	items := []CheckItem{pathItem(m.Root.Dir), componentCheck, hostEmulator, hostAccel}
+	if mixed {
+		classicEmulator.ID, classicEmulator.Title = "emulator-classic", "经典引擎模拟器版本"
+		classicAccel := accel
+		classicAccel.ID, classicAccel.Title = "acceleration-classic", "经典引擎硬件虚拟化"
+		items = append(items, classicEmulator, classicAccel)
+	}
+	items = append(items, vulkan, m.diskItemNow())
+	if newInstance != nil {
+		items = append(items, *newInstance)
+	}
+	if classicOnly {
+		// Missing launcher files already appear in the component hint. A
+		// mismatched build marker and failing acceleration are separate
+		// diagnostics, not missing components or Classic boot blockers.
+		if nextFacts.Present && nextEmulator.OK != nil && !*nextEmulator.OK {
+			nextEmulator.ID, nextEmulator.Title, nextEmulator.Blocking = "emulator-next", "新引擎模拟器版本", false
+			items = append(items, nextEmulator)
+		}
+		if nextAccel.OK != nil && !*nextAccel.OK {
+			hint := nextAccel
+			hint.ID, hint.Title, hint.Blocking = "acceleration-next", "新引擎硬件虚拟化", false
+			items = append(items, hint)
+		}
 	}
 	items = append(items, m.platformCheckItems()...)
 	if it, ok := portsItem(m.Root.Ports(), m.Root.CheckPorts()); ok {
 		items = append(items[:1], append([]CheckItem{it}, items[1:]...)...)
 	}
-	res := &CheckResult{RootInfo: m.RootInfo(), Ready: true, Items: items, Components: ComponentStatuses(comps),
-		SystemImage: image}
+	res := &CheckResult{RootInfo: m.RootInfo(), Ready: true, Items: items, Components: ComponentStatuses(comps)}
+	if showEngines {
+		// Explicitly distinguish this direct list of required rows from the older either-image view.
+		res.SystemImage = &SystemImageInfo{Choice: false, SatisfiedBy: []string{}, Images: []SystemImageState{}}
+		for _, c := range comps {
+			kind := ""
+			switch c.ID {
+			case "system-image":
+				kind = root.NextEngineName
+			case "classic-system-image":
+				kind = root.ClassicEngineName
+			}
+			if kind != "" {
+				res.SystemImage.Images = append(res.SystemImage.Images, SystemImageState{Kind: kind, Name: c.Name, Installed: c.Installed})
+				if c.Installed {
+					res.SystemImage.SatisfiedBy = append(res.SystemImage.SatisfiedBy, kind)
+				}
+			}
+		}
+	}
 	if _, failed := firstBlockingFailure(items); failed {
 		res.Ready = false
 	}
@@ -132,19 +177,61 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 	return res, nil
 }
 
+// instanceEngines reports whether the root has an instance of the classic engine (an unknown engine counts as one)
+// and whether it has one of the new engine. An unreadable inventory says both, so no requirement is hidden by it.
+func (m *Manager) instanceEngines() (classic, next bool) {
+	instances, err := avd.List(m.Root)
+	if err != nil {
+		return true, true
+	}
+	for _, in := range instances {
+		if in.Engine == engine.Next {
+			next = true
+		} else {
+			classic = true
+		}
+	}
+	return classic, next
+}
+
+// checkComponentRows is the component list of the root's check: the new
+// engine's rows (what a new instance needs) plus, only while a classic instance
+// exists, its Android 14 image under an ID of its own. Without one the classic
+// image is not required at all. It changes neither the components status nor
+// the per-engine boot checks.
+func checkComponentRows(classic, next []root.ComponentStatus, useNext, needClassic bool) []root.ComponentStatus {
+	if !useNext {
+		// a host without the new engine keeps its whole component table, whatever instances there are
+		return classic
+	}
+	out := append([]root.ComponentStatus(nil), next...)
+	if needClassic {
+		for _, c := range classic {
+			if c.ID == "system-image" {
+				c.ID = "classic-system-image"
+				out = append(out, c)
+			}
+		}
+	}
+	return out
+}
+
 // engineChecks is each engine's boot gate for the page, next to the root's one
 // check: the common items (path, ports, disk …) plus that engine's components,
 // emulator and acceleration, judged as a boot of it would be. accel is each
 // engine's own acceleration item, from the same per-engine probe and cache as
 // precheckBeforeLaunch, so one launcher's failure never blocks the other engine.
-// The classic entry has the same verdict as CheckResult.Ready, except on a root whose image item is met by Android 17
-// alone: Ready is true there, and the classic entry still lists the missing Android 14 image, because a classic
-// instance cannot boot without it.
+// A mixed root requires both engines, but an existing instance still has its
+// own independent boot verdict; notices for creating a new instance do not
+// enter either engine's common requirements.
 func (m *Manager) engineChecks(items []CheckItem, accel map[engine.Kind]CheckItem) []EngineCheck {
 	common := make([]CheckItem, 0, len(items))
 	for _, it := range items {
 		// these are about one engine's own files or launcher; each engine gets its own below
-		if it.ID != "components" && it.ID != "emulator" && it.ID != "acceleration" {
+		switch it.ID {
+		case "components", "emulator", "acceleration", "emulator-classic", "acceleration-classic",
+			"emulator-next", "acceleration-next", "new-instance":
+		default:
 			common = append(common, it)
 		}
 	}
@@ -405,64 +492,27 @@ func ImageChoiceOf(r *root.Root) root.ImageChoice {
 	return r.ImageChoice(ok && engine.Offered(spec) && r.NextEngineAvailable())
 }
 
-// componentsItemFor is componentsItem for the root's required components. Without a choice (no new engine, or Android
-// 14 installed) it is componentsItem unchanged. With one, the image is judged by what is on disk: Android 17 alone
-// satisfies it and is named in the list; with neither, the missing item is "系统镜像（Android 14 或 Android 17）" and
-// the advice offers both downloads.
-func componentsItemFor(comps []root.ComponentStatus, c root.ImageChoice, advice func([]string) string) CheckItem {
-	if !c.Differs() {
-		return componentsItem(comps, advice)
-	}
-	view := make([]root.ComponentStatus, len(comps))
-	copy(view, comps)
-	for k := range view {
-		if view[k].ID != "system-image" {
-			continue
+// missingAdviceFor is the advice for one engine's missing components. A
+// missing Android 14 image says it is no longer downloaded, with no fetch
+// fallback for it; other missing parts keep their advice (the new engine's
+// image is fetched with components fetch --engine next, its own files only
+// come with the package).
+func (m *Manager) missingAdviceFor(k engine.Kind, missing []string) string {
+	// only Windows stopped downloading the Android 14 image; other hosts keep the advice they had
+	if root.CurrentPlatform().Windows() && slices.Contains(missing, root.SystemImageName) {
+		rest := slices.DeleteFunc(slices.Clone(missing), func(name string) bool { return name == root.SystemImageName })
+		if len(rest) == 0 {
+			return root.ClassicImageMissing
 		}
-		if c.Next {
-			view[k].Name, view[k].Installed = root.NextSystemImageName, true
-		} else {
-			view[k].Name = root.SystemImageChoiceName
-		}
+		return root.ClassicImageMissing + "；" + m.missingAdviceFor(k, rest)
 	}
-	return componentsItem(view, func(missing []string) string {
-		if slices.Contains(missing, root.SystemImageChoiceName) {
-			return root.FetchComponentsChoiceAdvice
-		}
-		return advice(missing)
-	})
-}
-
-// rootAccelerationItem is the acceleration item of the root's own check: the classic probe's, as it always was. Where
-// Android 17 alone meets the image item (the choice differs and Android 17 is the image there), the root can boot only
-// through the new engine, so its probe is the one that counts: its verdict and its reason, the same as the new engine's
-// boot gate reads. nextAccel is the zero item when no engine beyond classic is offered, which a choice never is.
-func rootAccelerationItem(c root.ImageChoice, classic, next CheckItem) CheckItem {
-	if c.Differs() && c.Next {
-		return next
-	}
-	return classic
-}
-
-// missingAdvice is the root's advice for missing components (package / manager component-fetch action).
-func (m *Manager) missingAdvice(missing []string) string {
-	if e := m.Root.MissingError(missing); e != nil && e.Advice != "" {
+	if e := m.Root.MissingErrorFor(string(k), missing); e != nil && e.Advice != "" {
 		return e.Advice
 	}
-	return root.FetchComponentsAdvice
-}
-
-// missingAdviceFor is missingAdvice for one engine: the new engine's image is
-// fetched with components fetch --engine next, its own files only come with the
-// package.
-func (m *Manager) missingAdviceFor(k engine.Kind, missing []string) string {
 	if k == engine.Next {
-		if e := m.Root.MissingErrorFor(string(k), missing); e != nil && e.Advice != "" {
-			return e.Advice
-		}
 		return root.NextFetchComponentsAdvice
 	}
-	return m.missingAdvice(missing)
+	return root.FetchAdvice()
 }
 
 // emulatorFacts is what emulatorItem judges.
@@ -671,6 +721,10 @@ type accelCacheEntry struct {
 }
 
 func (m *Manager) accelerationItem(ctx context.Context, useCache bool, k engine.Kind) CheckItem {
+	return m.accelerationCheckItem(ctx, useCache, k, false)
+}
+
+func (m *Manager) accelerationCheckItem(ctx context.Context, useCache bool, k engine.Kind, engineScoped bool) CheckItem {
 	spec, _ := engine.For(k)
 	exe := m.accelCheckExe(spec)
 	if !fileOrDirExists(exe) {
@@ -689,6 +743,9 @@ func (m *Manager) accelerationItem(ctx context.Context, useCache bool, k engine.
 	res := m.checkAcceleration(ctx, useCache, k)
 	summary := accelSummary(res.Detail)
 	m.Log.Debugf("-accel-check 输出: %s", summary)
+	if engineScoped {
+		return accelItemForEngine(res, summary, true)
+	}
 	return accelItem(res, summary)
 }
 
@@ -698,6 +755,10 @@ func (m *Manager) accelCheckExe(spec engine.Spec) string {
 }
 
 func accelItem(res accelResult, summary string) CheckItem {
+	return accelItemForEngine(res, summary, false)
+}
+
+func accelItemForEngine(res accelResult, summary string, engineScoped bool) CheckItem {
 	if res.OK {
 		return CheckItem{ID: "acceleration", Title: "硬件虚拟化", OK: checkOK(true), Blocking: true, Reason: accelOKText(summary)}
 	}
@@ -713,10 +774,13 @@ func accelItem(res accelResult, summary string) CheckItem {
 		backend = "Hypervisor.framework"
 		advice = "请在 Apple Silicon Mac 本机运行 macos-arm64 版 ModAVD，确认模拟器带 com.apple.security.hypervisor 签名权限；用 emulator -accel-check 检查 HVF"
 	}
+	reason := fmt.Sprintf("硬件虚拟化（%s）不可用，ModAVD 无法启动（检查结果：%s）", backend, summary)
+	if engineScoped {
+		reason = fmt.Sprintf("硬件虚拟化（%s）不可用（检查结果：%s）", backend, summary)
+	}
 	return CheckItem{
 		ID: "acceleration", Title: "硬件虚拟化", OK: checkOK(false), Blocking: true,
-		Reason: fmt.Sprintf("硬件虚拟化（%s）不可用，ModAVD 无法启动（检查结果：%s）", backend, summary),
-		Advice: advice,
+		Reason: reason, Advice: advice,
 	}
 }
 

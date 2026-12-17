@@ -135,21 +135,21 @@ test('import-from-emulator menu entry only where the manager can import', async 
   assert.equal(item().disabled, false);
 });
 
-// The engine's capabilities hide what it cannot do (an engine without clone cannot copy an
-// instance, ENGINE-DESIGN §7.13), and an unknown engine gets nothing that changes the instance.
-test('copy instance only where the engine allows it', async () => {
+// Copying is for the new engine only: a copy of a classic instance would be another Android 14
+// instance, which is retired. The engine's capabilities still hide an unsupported clone
+// (ENGINE-DESIGN §7.13), and an unknown engine gets nothing that changes the instance.
+test('copy instance only for the new engine', async () => {
   const h = await harness();
   const item = inst => h.cards.menuItems({ i: 3, inst: { index: 3, status: 'offline', ...inst } })
     .find(x => x && x.label === '复制实例');
-  // Preview controls engine selection, not the capabilities of existing instances.
-  assert.ok(item({}), 'preview off: classic with no caps keeps the original menu');
-  assert.equal(item({ engine_caps: { known: true, clone: false } }), undefined);
+  assert.equal(item({}), undefined, 'classic: a copy would be another Android 14 instance');
+  assert.equal(item({ engine: 'classic' }), undefined);
+  assert.ok(item({ engine: 'next' }), 'next with no caps');
   assert.equal(item({ engine: 'next', engine_caps: { known: true, clone: false } }), undefined);
-  h.state.list = { instances: [], preview_engines: true };
-  assert.ok(item({}), 'classic: no engine caps, offered as before');
-  assert.equal(item({ engine: 'next', engine_caps: { known: true, clone: false } }), undefined);
+  assert.ok(item({ engine: 'next', engine_caps: { known: true, clone: true } }));
   assert.equal(item({ engine: 'other', engine_caps: { known: false, clone: false } }), undefined);
-  assert.ok(item({ engine_caps: { known: true, clone: true } }));
+  h.state.list = { instances: [], preview_engines: true };
+  assert.ok(item({ engine: 'next' }), 'the preview switch does not change it');
 });
 
 // Small browser boundary for the actual settings submit and card update paths. No emulator or network is used.
@@ -624,19 +624,18 @@ test('cards show diagnostics mode on the list line under the name, on the name\'
 
 // ModAVD/ModAVD#377: the card is the title and one config line, so running without a window is a small mark after
 // the others in the title line (a monitor with a slash through it), not a line of its own.
-test('cards mark a headless instance in the title line, after the G and KernelSU marks', async () => {
+test('cards mark a headless instance in the title line, after the KernelSU mark', async () => {
   const h = await settingsHarness();
   const running = { ...h.inst, status: 'online', running: true, diagnostics: false };
   const c = h.makeCard({ ...running, window: false, play_store: true });
   const tline = descendants(c.el).find((x) => x.className === 'card-tline');
-  assert.deepEqual(tline.childNodes, [c.title, c.pmark, c.smark, c.kmark, c.hmark, c.adbTag]);
+  assert.deepEqual(tline.childNodes, [c.title, c.pmark, c.kmark, c.hmark, c.adbTag]);
   assert.equal(c.hmark.className, 'hmark');
   assert.equal(c.hmark.getAttribute('role'), 'img');
   const tip = '无头：命令行开的，没有窗口，可以在这里关机';
   assert.equal(c.hmark.getAttribute('title'), tip);
   assert.equal(c.hmark.getAttribute('aria-label'), tip);
   assert.equal(c.hmark.hidden, false);
-  assert.equal(c.smark.hidden, false);
   assert.equal(c.sub.hidden, true);
   assert.doesNotMatch(c.sub.textContent + c.sub.title, /无头/);
   // with a window, stopped, creating, and a record that does not say: no mark
@@ -668,28 +667,13 @@ test('cards show the ADB letter mark and the short config line', async () => {
   assert.equal(c.adbList.hidden, true);
 });
 
-// ModAVD/ModAVD#298, #315: an instance with the Google Play Store has a "G" mark after its title, named for screen
-// readers and on hover; without the store (or after a partial install) the mark is hidden. It follows the instance's
-// updates.
-test('cards mark an instance that has the Google Play Store', async () => {
+// Both engines bring the Google Play Store (or can install it), so the card no longer marks it.
+test('cards have no Google Play Store mark', async () => {
   const h = await settingsHarness();
   const c = h.makeCard({ ...h.inst, play_store: true });
   const tline = descendants(c.el).find((x) => x.className === 'card-tline');
-  assert.deepEqual(tline.childNodes, [c.title, c.pmark, c.smark, c.kmark, c.hmark, c.adbTag]);
-  assert.equal(c.smark.className, 'smark');
-  assert.equal(c.smark.getAttribute('role'), 'img');
-  assert.equal(c.smark.getAttribute('aria-label'), '已装 Google Play 商店');
-  assert.equal(c.smark.getAttribute('title'), '已装 Google Play 商店');
-  assert.equal(c.smark.textContent, 'G');
-  assert.equal(c.smark.hidden, false);
-  // the same card, patched: the store removed, then only partly added
-  h.patchCard(c, { ...h.inst, play_store: false });
-  assert.equal(c.smark.hidden, true);
-  h.patchCard(c, { ...h.inst, play_store: false, play_store_partial: true });
-  assert.equal(c.smark.hidden, true);
-  assert.equal(h.makeCard({ ...h.inst }).smark.hidden, true);
-  h.patchCard(c, { ...h.inst, play_store: true });
-  assert.equal(c.smark.hidden, false);
+  assert.deepEqual(tline.childNodes, [c.title, c.pmark, c.kmark, c.hmark, c.adbTag]);
+  assert.equal(c.smark, undefined);
 });
 
 // ModAVD/ModAVD#305, #315: the marks after the name are single-glyph blocks (the rule is written in cards.js): at most
@@ -931,7 +915,7 @@ test('the stylesheet hides the status label in the card view only and keeps the 
   assert.doesNotMatch(css, /pill-quiet/);
   assert.match(rule('.grid:not(.is-list) .card-head'), /min-height: 23px/);
   assert.match(rule('.grid:not(.is-list) .card-tline .card-title'), /flex: 1/);
-  assert.doesNotMatch(rule('.pmark, .smark, .kmark, .hmark'), /var\(--(tb|sunken)\)/, 'no background colour behind a mark');
+  assert.doesNotMatch(rule('.pmark, .kmark, .hmark'), /var\(--(tb|sunken)\)/, 'no background colour behind a mark');
   assert.doesNotMatch(rule('.pmark.tone-warn, .pmark.tone-err'), /background/, 'the state colour is the icon only');
   assert.doesNotMatch(rule('.adb-tag'), /var\(--tb\)/);
   assert.match(rule('.hmark .ic'), /width: 12\.83px; height: 12\.83px/, 'the monitor drawing is 12.5px of ink at 16px: 10px at 12.83px, the cap height of the 14px letters');
@@ -947,8 +931,8 @@ test('the stylesheet hides the status label in the card view only and keeps the 
   assert.match(rule('.grid:not(.is-list) .card-body'), /gap: 4px/);
   assert.match(rule('.adb-tag'), /display: inline-grid/);
   assert.match(rule('.card-title'), /font-size: 15px/);
-  assert.match(rule('.smark, .kmark'), /font-size: 14px/);
-  assert.match(rule('.pmark, .smark, .kmark, .hmark'), /box-shadow: inset 0 0 0 1px var\(--line-2\)/, 'a thin frame, no background colour');
+  assert.match(rule('.kmark'), /font-size: 14px/);
+  assert.match(rule('.pmark, .kmark, .hmark'), /box-shadow: inset 0 0 0 1px var\(--line-2\)/, 'a thin frame, no background colour');
   assert.match(rule('.pill-link'), /cursor: pointer/);
 });
 
@@ -1254,7 +1238,7 @@ test('a frame still in flight when the card enters 关机中 is discarded', asyn
 test('every mark after the name is one letter or one icon, never a word', async () => {
   const h = await settingsHarness({ markOf: () => ({ tone: 'ok', text: 'x' }) });
   const c = h.makeCard({ ...h.inst, status: 'online', running: true, window: false, play_store: true, kernelsu: true });
-  const text = { pmark: '', smark: 'G', kmark: 'K', hmark: '' };
+  const text = { pmark: '', kmark: 'K', hmark: '' };
   for (const [name, letter] of Object.entries(text)) {
     const mark = c[name];
     assert.equal(mark.hidden, false, name);
@@ -1319,7 +1303,9 @@ test('settings keep current performance values when they are outside the presets
 });
 
 test('the new-instance dialog offers the performance presets and sends the selected values', async () => {
-  const h = await settingsHarness({ running: false });
+  // the form checks the new engine's components before it creates
+  const h = await settingsHarness({ running: false, get: () => ({ engine: 'next', components: [
+    { id: 'platform-tools', installed: true }, { id: 'emulator', installed: true }, { id: 'system-image', installed: true }] }) });
   h.forms.openCreate();
   const create = h.dialogs.at(-1);
   const memory = create.form.querySelector('#c-memory_mb');
@@ -1336,7 +1322,7 @@ test('the new-instance dialog offers the performance presets and sends the selec
   cpu.value = '4';
   fps.value = '15';
   create.options.onSubmit();
-  await turn();
+  await turn(); await turn(); await turn();
   const post = h.requests.find((x) => x.method === 'POST' && x.path === '/api/instances');
   assert.equal(post.body.memory_mb, 4096);
   assert.equal(post.body.cpu, 4);

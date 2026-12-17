@@ -46,6 +46,7 @@
   "这个引擎还是预览功能，还没有打开": "This engine is still a preview and is not enabled",
   "这个系统镜像不支持改数据盘大小或磁盘模式": "This system image does not support changing the data disk size or mode",
   "这台电脑上跑不了%s（新引擎第一版只支持 Windows）": "%s cannot run on this computer (the first version of the new engine supports Windows only)",
+  "不再支持新建安卓 14 实例，已有的安卓 14 实例照常能用": "Creating Android 14 instances is no longer supported; existing Android 14 instances keep working",
   "CPU 核数只能是 %d–%d 之间的整数": "CPU cores must be an integer from %d to %d",
   "内存只能是 %d–%d MB 之间的整数": "Memory must be an integer from %d to %d MB",
   "请选择支持的刷新率（Hz）：%v": "Choose a supported refresh rate (Hz): %v",

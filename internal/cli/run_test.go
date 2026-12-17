@@ -16,9 +16,11 @@ import (
 	"time"
 
 	"modavd/internal/appproxy"
+	"modavd/internal/avd"
 	"modavd/internal/buildinfo"
 	"modavd/internal/components"
 	"modavd/internal/emu"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/gamesource"
 	"modavd/internal/i18n"
@@ -1059,6 +1061,52 @@ func TestCommandsReachManager(t *testing.T) {
 	}
 }
 
+func TestCreateEngineCLICompatibility(t *testing.T) {
+	t.Setenv(engine.PreviewEnv, "")
+	cases := []struct {
+		name  string
+		flags []string
+		kind  engine.Kind
+		code  int
+		says  string
+	}{
+		{name: "implicit", kind: engine.DefaultForHost()},
+		{name: "explicit Android 14", flags: []string{"--engine", "classic"}, kind: engine.Classic},
+		{name: "explicit Android 17", flags: []string{"--engine", "next"}, kind: engine.Next},
+	}
+	if _, hostOK := engine.For(engine.Next); hostOK {
+		cases[1].kind, cases[1].code, cases[1].says = "", 2, avd.ClassicCreationRetired
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness()
+			var got engine.Kind
+			h.fake.create = func(req emu.CreateRequest) (*emu.InstanceInfo, error) {
+				spec, err := avd.EngineSpec(req.Engine)
+				if err != nil {
+					return nil, err
+				}
+				got = spec.Kind
+				in := sampleInstance(1)
+				return &in, nil
+			}
+			r := h.run(t, nil, append([]string{"create", "--json"}, tc.flags...)...)
+			if r.code != tc.code {
+				t.Fatalf("create %v: exit %d, want %d; stderr %s", tc.flags, r.code, tc.code, r.stderr)
+			}
+			if tc.code != 0 {
+				if !strings.Contains(r.stdout+r.stderr, tc.says) || len(h.fake.calls) != 0 {
+					t.Fatalf("create %v: %q %q, calls %v", tc.flags, r.stdout, r.stderr, h.fake.calls)
+				}
+				return
+			}
+			if got != tc.kind {
+				t.Fatalf("create %v: engine=%q, want %q", tc.flags, got, tc.kind)
+			}
+		})
+	}
+}
+
 // TestCreateFlags: create passes --timeout and a progress printer; --resume takes the index and nothing else.
 func TestCreateFlags(t *testing.T) {
 	h := newHarness()
@@ -1081,7 +1129,7 @@ func TestCreateFlags(t *testing.T) {
 		t.Fatalf("create: exit %d, %+v, stderr %s", r.code, got, r.stderr)
 	}
 	r = h.run(t, nil, "create", "--resume", "6", "--json")
-	if r.code != 0 || len(got) != 2 || !got[1].Resume || *got[1].Index != 6 {
+	if r.code != 0 || len(got) != 2 || !got[1].Resume || got[1].Engine != "" || *got[1].Index != 6 {
 		t.Fatalf("resume: exit %d, %+v", r.code, got)
 	}
 	for _, bad := range [][]string{{"create", "--resume", "6", "--memory", "4G"}, {"create", "--resume", "6", "--index", "6"},

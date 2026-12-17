@@ -2,10 +2,41 @@
 package gamesource
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestLDPlayerSourcesDistinguishSameIndex(t *testing.T) {
+	dir14, dir9 := t.TempDir(), t.TempDir()
+	found := ldInstallationsOf([]ldRecord{
+		{version: "14", dir: dir14},
+		{version: "9", dir: dir9},
+	}, "")
+	if len(found) != 2 {
+		t.Fatalf("installations: %+v", found)
+	}
+	for k := range found {
+		found[k].run = func(_ context.Context, args ...string) ([]byte, error) {
+			if len(args) != 1 || args[0] != "list2" {
+				t.Fatalf("unexpected command %v", args)
+			}
+			return []byte("0,Game,0,0,0,-1,-1\r\n"), nil
+		}
+	}
+	// A second record for the same installation must not duplicate its rows.
+	rows, err := listAll(t.Context(), append(found, found[0]))
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("rows=%+v, err=%v", rows, err)
+	}
+	for k, edition := range []string{"LDPlayer 14", "LDPlayer 9"} {
+		want := Source{Kind: "ldplayer", Index: 0, Install: found[k].id()}
+		if rows[k].Source != want || rows[k].Edition != edition {
+			t.Errorf("row %d: %+v, want %+v (%s)", k, rows[k], want, edition)
+		}
+	}
+}
 
 func TestLDList2(t *testing.T) {
 	rows, err := parseLDPlayers([]byte("2,Game, test,8,9,1,101,202,1920,1080,240\r\n0,Offline,0,0,0,-1,-1\r\n"))
@@ -59,6 +90,9 @@ func TestLDFallbackOnlyWithoutRegistryRecords(t *testing.T) {
 	got := ldInstallationsOf(none, drive)
 	if len(got) != 2 || !strings.Contains(got[0].exe, "LDPlayer14") || !strings.Contains(got[1].exe, "LDPlayer9") || !strings.HasPrefix(got[0].exe, drive) {
 		t.Fatalf("no record: %v", exes(got))
+	}
+	if got[0].edition != "LDPlayer 14" || got[1].edition != "LDPlayer 9" {
+		t.Fatalf("default editions: %+v", got)
 	}
 	for name, records := range map[string][]ldRecord{
 		"both":     {{version: "14", dir: dir14, data: filepath.Join(dir14, "data")}, {version: "9", dir: dir9}},

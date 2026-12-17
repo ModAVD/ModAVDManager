@@ -206,7 +206,7 @@ func toolDefs() []*toolDef {
 
 		finishing(newTool("create_instance", "Create instance",
 			fmt.Sprintf("Create a new instance and set it up: one headless boot runs the boot setup, the host IME, the "+
-				"first-boot setup and the arm64 execution bridge, then a normal shutdown. Takes a few minutes (progress "+
+				"first-boot setup for Android 17, then a normal shutdown. Takes a few minutes (progress "+
 				"notifications with a progressToken, counted by the steps done); returns the stopped, ready instance. "+
 				"Until then its status is creating, with creation_progress (0-100) in get_instance / list_instances; a "+
 				"failed setup leaves create_failed (retry with the CLI's create --resume, or delete it). "+
@@ -219,8 +219,8 @@ func toolDefs() []*toolDef {
 				{"title", false, map[string]any{"type": "string",
 					"description": "Display name; default: the instance name (" + root.AvdNamePrefix + "<index>)."}},
 				indexProp(false),
-				{"engine", false, map[string]any{"type": "string", "enum": []string{"classic", "next"},
-					"description": "Engine: classic (default) or next (the new engine, a preview, Windows only)."}},
+				{"engine", false, map[string]any{"type": "string",
+					"description": "Only next (Android 17, Windows) is supported for a new instance; it is the default."}},
 				memoryProp("Guest memory in MB."),
 				cpuProp("CPU cores."),
 				{"data_partition_gb", false, map[string]any{"type": "integer", "minimum": avd.MinDataPartitionGB,
@@ -247,16 +247,18 @@ func toolDefs() []*toolDef {
 				}
 				if eng, err := a.optString("engine"); err != nil {
 					return nil, err
-				} else if eng != nil {
+				} else if eng != nil && *eng != "" {
 					k, ok := engine.Parse(*eng)
 					if !ok {
 						return nil, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", *eng)
 					}
 					req.Engine = k
 				}
-				if _, err := avd.EngineSpec(req.Engine); err != nil {
+				spec, err := avd.NewInstanceSpec(req.Engine)
+				if err != nil {
 					return nil, err
 				}
+				req.Engine = spec.Kind
 				if req.MemoryMB, err = a.optInt("memory_mb"); err != nil {
 					return nil, err
 				}

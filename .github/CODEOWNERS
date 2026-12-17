@@ -9,7 +9,6 @@
 /.github/                        @qiyinxi
 
 # The CI gate, the privacy scan and its allowlist, release checksums
-/scripts/repo_checks.py          @qiyinxi
 /scripts/privacy.py              @qiyinxi
 /scripts/privacy-allowlist.json  @qiyinxi
 /release/                        @qiyinxi

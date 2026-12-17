@@ -86,6 +86,7 @@ export function gameImportText(r) {
     else if (g.apk_hash === 'mismatch') parts.push(t('安装包哈希不一致'));
     else if (g.apk_hash === 'reused') parts.push(t('安装包已存在且相同'));
     if (g.skipped_files) parts.push(t('跳过 {n} 个读不了的文件', { n: g.skipped_files }));
+    if (g.skipped_dirs?.length) parts.push(t('源端无权读取，已跳过目录：{list}', { list: g.skipped_dirs.join('、') }));
     if (g.incomplete) parts.push(t('没有搬完'));
     if (g.error) parts.push(g.error);
     if (g.resources_done?.length) parts.push(t('已写入资源：{list}', { list: g.resources_done.join('、') }));
