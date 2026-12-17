@@ -1,7 +1,7 @@
 // Package instsettings is the instance's own settings file, <root>\avd\mas_<i>.avd\modavd.toml (ModAVD/ModAVD#491):
 // advanced switches a person edits by hand, with a comment on each. It lives in the instance's folder, so copying an
 // instance copies it and deleting one deletes it. mas-avd.json keeps what the manager itself maintains and what the
-// manager's pages and `modavd set` change; nothing moves from there to here.
+// manager's pages and `modavd set` change; the app root switch is also editable in the UI and CLI.
 //
 // Every switch is "auto" unless the person pins it: a switch not written, or written "auto", follows what this version
 // of ModAVD recommends (option.auto, one place per switch in the table below), and a later version may recommend
@@ -70,6 +70,7 @@ const (
 	KeyGfxWatchdogPatch  = "guest.gfx_watchdog_patch"
 	KeyNDKTablePatch     = "guest.ndk_table_patch"
 	KeyNextKernelSU      = "guest.next_kernelsu"
+	KeyNextAppRoot       = "guest.next_app_root"
 	KeyLaunchPrefetch    = "guest.launch_prefetch"
 	KeyBakeLibPatches    = "guest.bake_lib_patches"
 )
@@ -150,11 +151,24 @@ type Settings struct {
 	// LaunchPrefetch replays the last-played game's start-up reads into the guest page cache after a boot
 	LaunchPrefetch bool
 	NextKernelSU   string
+	NextAppRoot    bool
 	// BakeLibPatches writes the guest library patches into the overlay of an instance with a writable system image
 	BakeLibPatches bool
 
-	origins map[string]origin // by key; a key that is not there is auto
+	origins    map[string]origin // by key; a key that is not there is auto
+	invalid    map[string]int    // by key: line of a value that was written but not understood
+	unreadable bool              // the file exists but could not be read or parsed as a whole: every value is the default
 }
+
+// Unreadable reports that the settings file exists but could not be read, or did not parse as a whole: every value
+// is this version's recommendation then, not what the person wrote. A caller about to act on an "off" (revoke
+// something, restart an instance) must not take that fallback for a choice.
+func (s Settings) Unreadable() bool { return s.unreadable }
+
+// Invalid reports that key was written in the file with a value the switch does not take: the value in effect is
+// this version's recommendation, not the person's choice (the file as a whole was readable). A caller about to act
+// on an "off" (revoke something, restart an instance) must not take that fallback for a choice either.
+func (s Settings) Invalid(key string) bool { _, ok := s.invalid[key]; return ok }
 
 // Source is where a switch's value came from.
 type Source int
@@ -319,6 +333,12 @@ var options = []option{
 		zh:    "新引擎 Google Play 镜像开机加载 KernelSU，允许 adb shell 使用 root，默认不给应用。改成 off 可用原版系统，跳过需要 root 的开机步骤。",
 		en:    "Load KernelSU on the next engine's Google Play image. The adb shell gets root access. Apps get none by default. Set off to boot the stock system and skip steps that require root.",
 		field: func(s *Settings) any { return &s.NextKernelSU },
+	},
+	{
+		key: KeyNextAppRoot, auto: "false",
+		zh:    "允许给应用 root。需要加载 KernelSU。打开后会安装官方管理应用，由你选择授权。拿到 root 的应用能读写整台实例的数据，部分游戏可能查到 KernelSU 应用。关闭会卸载管理应用、清除授权并重启。",
+		en:    "Allow root access for apps. Requires KernelSU. Choose apps in the official Manager installed when enabled. Apps with root can read and write all instance data. Some games may detect the Manager. Turning this off removes it, clears grants and restarts the instance.",
+		field: func(s *Settings) any { return &s.NextAppRoot },
 	},
 	{
 		key: KeyLaunchPrefetch, env: "MODAVD_LAUNCH_PREFETCH", auto: "true",
@@ -492,19 +512,25 @@ func Defaults() Settings {
 
 // Load reads dir's modavd.toml and the environment through getenv (os.Getenv outside tests): a switch's variable when
 // set, not auto and understood wins, then the file, then auto. warnings say what was not used and why, one line each:
-// a missing file is no warning, one that cannot be read counts as absent with a warning, and a variable whose value is
-// not understood is not used, with a warning.
+// a missing file is no warning, one that cannot be read or does not parse as a whole counts as absent with a warning
+// (and Unreadable), and a variable whose value is not understood is not used, with a warning.
 func Load(dir string, getenv func(string) string) (Settings, []string) {
 	var file map[string]fileValue
 	var warnings []string
+	unreadable := false
 	data, err := os.ReadFile(Path(dir))
 	switch {
 	case err == nil:
 		file, warnings = parse(data)
+		// A document that does not parse as a whole gives no switch at all: like an unreadable file, the
+		// defaults are then not what the person chose.
+		unreadable = file == nil
 	case !errors.Is(err, fs.ErrNotExist):
 		warnings = append(warnings, fmt.Sprintf("%s 读不了，这次全按 auto: %v", FileName, err))
+		unreadable = true
 	}
 	s, envWarnings := resolve(file, getenv)
+	s.unreadable = unreadable
 	return s, append(warnings, envWarnings...)
 }
 
@@ -528,13 +554,22 @@ func resolve(file map[string]fileValue, getenv func(string) string) (Settings, [
 				warnings = append(warnings, fmt.Sprintf("环境变量 %s 的值不认识，这次没用它：写 1 打开、0 关闭、auto 跟随推荐", o.env))
 			}
 		}
-		if fv, ok := file[o.key]; ok && !fv.auto {
-			o.set(&s, fv.value)
-			text := quoted(o, fv.value)
-			if fv.listFalse {
-				text = "false" // the same empty list as [], but keep the spelling in logs
+		if fv, ok := file[o.key]; ok {
+			if fv.invalid {
+				if s.invalid == nil {
+					s.invalid = map[string]int{}
+				}
+				s.invalid[o.key] = fv.line
+				continue
 			}
-			s.origins[o.key] = origin{source: File, text: text, line: fv.line}
+			if !fv.auto {
+				o.set(&s, fv.value)
+				text := quoted(o, fv.value)
+				if fv.listFalse {
+					text = "false" // the same empty list as [], but keep the spelling in logs
+				}
+				s.origins[o.key] = origin{source: File, text: text, line: fv.line}
+			}
 		}
 	}
 	return s, warnings
@@ -699,12 +734,14 @@ func quoted(o option, v string) string {
 // ---- parsing -----------------------------------------------------------------------------------------------------
 
 // fileValue is one switch as the file sets it: its value (valid for the switch) and line; auto: written "auto" (value
-// is then the switch's auto, and the switch is not pinned).
+// is then the switch's auto, and the switch is not pinned); invalid: written with a value the switch does not take
+// (value is not set, and the switch counts as auto but is remembered as not a choice).
 type fileValue struct {
 	value     string
 	line      int
 	auto      bool
 	listFalse bool // a list explicitly turned off with false, not []
+	invalid   bool
 }
 
 var utf8BOM = []byte{0xef, 0xbb, 0xbf}
@@ -792,6 +829,7 @@ func keyValue(p *unstable.Parser, table []string, e *unstable.Node, vals map[str
 	value, auto, ok := valueOf(o, v)
 	if !ok {
 		warn("%s 第 %d 行 %s 的值不认识（只能是 %s），按 auto（%s）", FileName, line, o.key, allowed(o), o.autoText())
+		vals[o.key] = fileValue{line: line, invalid: true}
 		return
 	}
 	vals[o.key] = fileValue{value: value, line: line, auto: auto, listFalse: o.list && v.Kind == unstable.Bool && !auto}
@@ -896,8 +934,10 @@ func Template(k engine.Kind) []byte {
 	return []byte(b.String())
 }
 
-// inTemplate: o is a switch of Template(k)'s file (next_kernelsu only where the new engine is).
-func inTemplate(o option, k engine.Kind) bool { return o.key != KeyNextKernelSU || k == engine.Next }
+// inTemplate: o is a switch of Template(k)'s file (next_kernelsu and next_app_root only where the new engine is).
+func inTemplate(o option, k engine.Kind) bool {
+	return (o.key != KeyNextKernelSU && o.key != KeyNextAppRoot) || k == engine.Next
+}
 
 // writeOption writes one switch as the template does: its comment in both languages, what auto is now and how to pin
 // it, then the switch commented out at "auto".

@@ -1,4 +1,7 @@
 {
+  "修改应用 root 设置": "Change root access for apps",
+  "正在修改应用 root 设置": "Changing root access for apps",
+  "请指定 enabled 为 true 或 false": "Set enabled to true or false.",
   "改写的操作只能另存为方案文件": "Modified controls can only be saved to a separate profile file",
   "要改写的操作编号无效": "Invalid number for the control to change",
   "请重新确认改写选项": "Review the selected changes again",
@@ -69,6 +72,7 @@
   "交给命令行更新后还有 %d 个任务在跑，取消": "%d tasks are still running after handing the update to the command line; canceling them",
   "从 ModAVD 的发布页下载新版整包，关掉所有实例和管理器后整个覆盖解压": "Download the new full package from the ModAVD releases page, shut down all instances and the manager, then extract it over the current folder",
   "从模拟器导入游戏": "Import games from an emulator",
+  "代理改动将在下次冷启动生效": "Proxy changes take effect at the next cold boot.",
   "代理连不上（名单里的应用现在断网）：%v": "Cannot reach the proxy (apps on the list are offline now): %v",
   "任务 %s 不是做完了的收集问题信息": "Task %s is not a finished problem report collection",
   "任务 %s 正在运行（任务 %s），等它做完再试": "A task is already running: %s (task %s). Try again when it finishes",

@@ -220,8 +220,7 @@ type Features struct {
 	Clone           bool
 	GuestLibPatches bool
 	// AppProxy, AppKeepalive and Diagnostics: the per-app proxy, app
-	// keepalive and diagnostic logs the after-boot setup applies. The new
-	// engine's first version runs none of those steps (afterBootNext).
+	// keepalive and diagnostic logs, via the module on Next Play images.
 	AppProxy     bool
 	AppKeepalive bool
 	Diagnostics  bool
@@ -338,6 +337,6 @@ func next() Spec {
 		Screenshot:      ScreenshotSharedMemory,
 		// Next creates the sparse base. The manager grows the writable layer offline.
 		Disk:     DiskOps{Info: true, Compact: true, Trim: true, DownloadDisk: true, Grow: true, Prefetch: true},
-		Features: Features{Clone: true, PlayStore: true},
+		Features: Features{Clone: true, PlayStore: true, AppProxy: true, AppKeepalive: true, Diagnostics: true},
 	}
 }

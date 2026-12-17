@@ -194,6 +194,11 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 		if in.Engine == engine.Next {
 			caps.PlayStore = false
 			caps.Disk.Grow = caps.Disk.Grow && in.NextPlay()
+			if !in.NextPlay() {
+				caps.AppProxy, caps.ProxyNextBoot, caps.Diagnostics, caps.AppKeepalive = false, false, false, false
+			} else {
+				caps.Diagnostics = m.nextDiagnosticsAvailable(in, p)
+			}
 		}
 		if in.LegacyNext() {
 			caps.Boot, caps.Resume = false, false
@@ -262,6 +267,14 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 			info.Status, info.SetupStep, info.SetupProgress = StatusStarting, setup.Step, setup.Progress
 		}
 		info.SetupUnfinished = setup.Unfinished
+		if in.NextPlay() && m.nextBootProxyPending(i, *p) {
+			// Unlike ordinary post-boot tuning, proxy readiness must
+			// not time out to online after an unsuccessful Start.
+			info.Status = StatusStarting
+			if info.SetupStep == "" {
+				info.SetupStep = readyStepTune
+			}
+		}
 	}
 	info.Busy = busyOf(m.stopping(i), startHeld, m.lockHeld(i, "bridge"))
 	// The bridge's startup task (bridgeboot.go): during its first boot the boot speaks for itself as above; once that
@@ -308,6 +321,9 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	}
 	cfg.Sound = avd.SoundModeMeta(meta)
 	cfg.AppKeepalive = keepBackgroundApps(meta)
+	if in.NextPlay() {
+		cfg.AppKeepalive = nextKeepBackgroundApps(meta)
+	}
 	info.Config = cfg
 	// The render setting config.ini has now (ModAVD/ModAVD#612): what the user chose, shown apart from the renderer
 	// the last detection found (Renderer, SoftwareRenderer, below).
@@ -319,6 +335,9 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	if meta != nil {
 		info.Diagnostics, _ = meta.Get("diagnostics").BoolVal()
 		info.DiagnosticsSince = metaText(meta.Get("diagnosticsSince"))
+		if in.Engine == engine.Next && !info.EngineCaps.Diagnostics {
+			info.Diagnostics, info.DiagnosticsSince = false, ""
+		}
 		info.Initialized = metaTruthy(meta.Get("initialized"))
 		info.Launcher = metaText(meta.Get("launcher"))
 		info.Renderer = metaText(meta.Get("renderer"))
@@ -335,6 +354,7 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	}
 	if in.NextPlay() {
 		info.PlayStore, info.PlayStorePartial = true, false
+		info.NextAppRoot = m.appRootStatus(ctx, in, p, info.Booted)
 	}
 	info.BossKey = m.bossKeyOf(i)
 	hostFree := int64(-1)

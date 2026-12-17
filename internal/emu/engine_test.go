@@ -145,10 +145,10 @@ func TestEngineCaps(t *testing.T) {
 	if !next.Clone {
 		t.Errorf("next caps = %+v, want clone (the key disk keeps its backing)", next)
 	}
-	if next.Bridge || !next.PlayStore || next.KernelSU || next.GuestLibPatches || next.AppProxy ||
-		next.AppKeepalive || next.Diagnostics || next.GLES32 || next.Keymap ||
+	if next.Bridge || !next.PlayStore || next.KernelSU || next.GuestLibPatches || !next.AppProxy || !next.ProxyNextBoot ||
+		!next.AppKeepalive || !next.Diagnostics || next.GLES32 || next.Keymap ||
 		!next.Disk.Info || !next.Disk.Compact || !next.Disk.Trim || !next.Disk.DownloadDisk || !next.Disk.Grow {
-		t.Errorf("next caps = %+v, want clone, Play Store, disk info, compact, trim, download disk and growth", next)
+		t.Errorf("next caps = %+v, want clone, Play Store, next services and disk info, compact, trim, download and growth", next)
 	}
 	if want := []int{3072, 4096, 6144}; !slices.Equal(next.MemoryChoices, want) || next.DefaultMemoryMB != 6144 {
 		t.Errorf("next memory = %v, default %d, want %v / 6144", next.MemoryChoices, next.DefaultMemoryMB, want)

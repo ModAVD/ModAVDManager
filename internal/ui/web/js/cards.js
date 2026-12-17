@@ -108,11 +108,13 @@ const PILL = { online: [t('运行中'), 'ok'], starting: [t('开机中'), 'warn'
   creating: [t('新建中'), 'warn'], createfail: [t('新建失败'), 'err'] };
 const FAIL = { 'import-game': t('导入游戏失败'), start: t('开机失败'), stop: t('关机失败'), install: t('安装失败'), create: t('新建失败'), 'disk-compact': t('整理磁盘失败'), 'disk-reclaim': t('回收并整理磁盘失败'), clone: t('复制实例失败'),
   'playstore-install': t('补全 Google Play 商店失败'), 'playstore-uninstall': t('移除 Google Play 商店失败'),
+  'app-root': t('修改应用 root 设置失败'),
   'ksu-install': t('启用 KernelSU 失败'), 'ksu-uninstall': t('移除 KernelSU 失败'),
   'ksu-module-install': t('导入 KernelSU 模块失败'), 'ksu-module-remove': t('移除 KernelSU 模块失败'),
   'bridge-restore': t('恢复执行桥失败'), 'gles32-on': t('开启报告 GLES 3.2 失败'), 'gles32-off': t('关闭报告 GLES 3.2 失败') };
 // 补全 / 移除 Google Play 商店: stops and boots the instance cold; the card is busy with it the whole time
 const STORE_JOB = { 'playstore-install': [t('补全商店中'), t('正在补全 Google Play 商店…')], 'playstore-uninstall': [t('移除商店中'), t('正在移除 Google Play 商店…')],
+  'app-root': [t('修改应用 root 设置'), t('正在修改应用 root 设置')],
   'ksu-install': [t('启用 KernelSU 中'), t('正在启用 KernelSU…')], 'ksu-uninstall': [t('移除 KernelSU 中'), t('正在移除 KernelSU…')],
   'ksu-module-install': [t('导入模块中'), t('正在导入 KernelSU 模块…')], 'ksu-module-remove': [t('移除模块中'), t('正在移除 KernelSU 模块…')],
   'bridge-restore': [t('恢复中'), t('正在恢复执行桥…')], 'gles32-on': [t('改版本中'), t('正在开启报告 GLES 3.2…')], 'gles32-off': [t('改版本中'), t('正在关闭报告 GLES 3.2…')] };
@@ -503,6 +505,7 @@ function menuItems(c) {
     { label: t('安装 APK…'), icon: 'download', disabled: inst.status !== 'online' || v.kind === 'install', run: () => pickApk(i) },
     ...(can(inst, 'store') ? storeItems(inst, i, fresh || busy || !!v.kind) : []),
     ...(can(inst, 'kernelsu') ? ksuItems(inst, i, fresh || busy || !!v.kind) : []),
+    inst.engine === 'next' && inst.next_app_root && appRootItem(inst, i, fresh || busy || !!v.kind),
     can(inst, 'gles') && glesItem(inst, i, fresh || busy || !!v.kind),
     // 整理 now does the whole reclaim: it may boot a stopped instance (and shut it down again) or shut a running
     // one down and start it again, so both states are offered (disk-reclaim.js asks before shutting one down).
@@ -518,9 +521,40 @@ function menuItems(c) {
     { sep: true },
     can(inst, 'change') && { label: t('设置…'), icon: 'gear', disabled: fresh, run: () => openSettings(i) },
     S.list?.keymap_supported && can(inst, 'keymap') && { label: t('按键映射…'), icon: 'window', disabled: fresh || !!v.kind, run: async () => (await import('./keymap.js')).openKeymap(i) },
-    can(inst, 'appProxy') && { label: t('按应用走代理…'), icon: 'cat', disabled: fresh, run: () => openProxy(i) },
+    can(inst, 'appProxy') && { label: t('按应用走代理…'), icon: 'cat', disabled: fresh,
+      title: engineCapsOf(inst)?.proxy_next_boot ? t('需要 KernelSU，改动在下次冷启动生效') : '', run: () => openProxy(i) },
     { label: t('删除…'), icon: 'trash', danger: true, disabled: running || busy, hint: running || busy ? t('先关机') : '', run: () => openDelete(i) },
   ];
+}
+
+function appRootItem(inst, i, held) {
+  const state = inst.next_app_root;
+  if (state.unreadable) {
+    return { label: t('应用 root'), icon: 'gear', hint: t('配置文件读不出，应用 root 保持原样'), disabled: true };
+  }
+  const enable = !state.enabled && !state.cleanup_pending;
+  const blocked = state.blocked && enable;
+  const hint = blocked ? t('需要启用 KernelSU') : state.cleanup_pending ? t('待清除授权并重启') :
+    state.manager_installed == null ? '' : state.manager_installed ? t('管理应用已安装') : t('管理应用未安装');
+  return {
+    label: enable ? t('允许给应用 root…') : t('关闭「允许给应用 root」…'), icon: 'gear', hint,
+    disabled: held || blocked, title: blocked ? t('请将 next_kernelsu 改为 on 或 auto 并重新开机') : '',
+    run() {
+      const ok = h('button', { type: 'submit', class: 'btn btn-primary', text: enable ? t('开启') : t('关闭') });
+      const ctl = ui.openDialog({
+        title: enable ? t('允许给应用 root？') : t('关闭「允许给应用 root」？'), cls: 'dlg-store', form: true,
+        body: h('div', { class: 'dlg-body' },
+          h('p', { class: 'store-q', text: label(inst) }),
+          h('p', { text: enable ? t('安装随包的官方 KernelSU 管理应用，由你在里面选择要授权的应用。')
+            : t('卸载 KernelSU 管理应用，清除所有应用的授权并自动重启一次。请先保存进度。') }),
+          enable && h('div', { class: 'note-box tone-warn' }, icon('alert'),
+            h('span', { text: t('拿到 root 的应用能读写整台实例的数据。部分游戏可能查到实例里安装的 KernelSU 应用。') })),
+          !inst.running && h('p', { text: t('实例已关机，下次开机时生效。') })),
+        actions: { ok },
+        onSubmit() { ctl.close(); return A.appRoot(i, enable); },
+      });
+    },
+  };
 }
 
 // Only classic gets the writable system from its bridge. With the store:

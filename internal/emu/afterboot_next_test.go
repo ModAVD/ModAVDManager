@@ -89,6 +89,85 @@ func TestAfterBootNextInit(t *testing.T) {
 	}
 }
 
+// Without the running process there is no identity to record an app root
+// revocation under: the pending record is kept and the boot goes on.
+func TestAfterBootNextNoProcessKeepsAppRoot(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	noQemuProcesses(t)
+	fastDebloatWait(t)
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	m.recordNextDebloatVersion(inst.Index)
+	if err := markAppRoot(inst, appRootPending); err != nil {
+		t.Fatal(err)
+	}
+	saved := afterBootFindQemu
+	afterBootFindQemu = func(*Manager, int) (win.Process, bool, error) { return win.Process{}, false, nil }
+	t.Cleanup(func() { afterBootFindQemu = saved })
+	f := &nextBootFake{}
+	m.ADB.Exec = f.exec
+	result, err := m.afterBoot(t.Context(), inst, instsettings.Defaults(), setupAdopted, "", time.Time{}, "", "", &progressor{})
+	if err != nil || result.nextRestart {
+		t.Fatalf("%+v, %v", result, err)
+	}
+	if state, _ := readAppRoot(inst); state != appRootPending {
+		t.Fatalf("state = %q, want the pending record kept", state)
+	}
+	if f.count(managerPackage) != 0 || f.count(".allowlist") != 0 {
+		t.Fatalf("app root touched without a process: %q", f.cmds)
+	}
+}
+
+// A next_app_root value that was not understood is not a choice of "off": the boot keeps the recorded app root
+// state instead of revoking grants and restarting on the fallback (instsettings.Settings.Invalid).
+func TestAfterBootNextInvalidAppRootKeepsState(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	var warnings []string
+	m := New(r, logx.New(func(level logx.Level, msg string) {
+		if level == logx.Warn {
+			warnings = append(warnings, msg)
+		}
+	}))
+	noQemuProcesses(t)
+	fakeNextQemu(t)
+	fastDebloatWait(t)
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	m.recordNextDebloatVersion(inst.Index)
+	if err := markAppRoot(inst, appRootActive); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, instsettings.Path(inst.Dir), "[guest]\nnext_app_root = \"yes\"\n")
+	f := &nextBootFake{}
+	m.ADB.Exec = f.exec
+	settings, _ := instsettings.Load(inst.Dir, nil)
+	if !settings.Invalid(instsettings.KeyNextAppRoot) {
+		t.Fatal("the test file's value is not invalid")
+	}
+	result, err := m.afterBoot(t.Context(), inst, settings, setupLaunched, "", time.Time{}, "", "", &progressor{})
+	if err != nil || result.nextRestart {
+		t.Fatalf("%+v, %v", result, err)
+	}
+	kept := false
+	for _, w := range warnings {
+		kept = kept || strings.Contains(w, "应用 root 设置这次不动")
+	}
+	if !kept {
+		t.Fatalf("the invalid-value branch was not reached: %q", warnings)
+	}
+	if state, _ := readAppRoot(inst); state != appRootActive {
+		t.Fatalf("state = %q, want the active record kept", state)
+	}
+	if f.count(managerPackage) != 0 || f.count(".allowlist") != 0 {
+		t.Fatalf("app root touched on an invalid value: %q", f.cmds)
+	}
+}
+
 // An active hook needs no printk command over ADB. A staged update, late hook
 // or failed read uses the old best-effort command, not another installation.
 func TestAfterBootNextConsole(t *testing.T) {
@@ -390,6 +469,86 @@ func TestAfterBootNextDownloadDiskOffFailure(t *testing.T) {
 		}
 	}
 	t.Errorf("no warning that the download disk was not turned off: %q", warns)
+}
+
+// TestAfterBootNextResWatch: the resource file watch runs after the new engine's boot setup like
+// the download disk: on a rooted boot that completed and is not a create's. Without root (KernelSU
+// off) the script's `su 0` cannot run, a boot that asks for a KernelSU restart tunes after the
+// restart, and a create's boot is shut down right after its setup. resource_watch = false still
+// runs the script, with `off`, to stop the watchers of an earlier boot.
+func TestAfterBootNextResWatch(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		noRoot   bool
+		enabled  bool
+		creating bool
+		daemon   int
+		off      int
+	}{
+		{"rooted", false, true, false, 1, 0},
+		{"no root", true, true, false, 0, 0},
+		{"turned off", false, false, false, 0, 1},
+		{"create's boot", false, true, true, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := portPlanRoot(t)
+			m := New(r, nil)
+			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+			i := inst.Index
+			fastDebloatWait(t)
+			f := &nextBootFake{}
+			m.ADB.Exec = f.exec
+			fakeNextQemu(t)
+			s := instsettings.Defaults()
+			s.ResourceWatch = tc.enabled
+			if tc.noRoot {
+				s.NextKernelSU = "off"
+			}
+			if tc.creating {
+				if err := m.setCreation(i, creationCreating, "", ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := m.afterBoot(t.Context(), inst, s, setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.count("modavd-reswatch.sh daemon"); got != tc.daemon {
+				t.Errorf("daemon ran %d times, want %d: %q", got, tc.daemon, f.cmds)
+			}
+			if got := f.count("modavd-reswatch.sh off"); got != tc.off {
+				t.Errorf("off ran %d times, want %d: %q", got, tc.off, f.cmds)
+			}
+			// After the download disk, as 12a after 12 on classic.
+			if tc.daemon == 1 {
+				disk, watch := f.index("modavd-dldisk.sh daemon"), f.index("modavd-reswatch.sh daemon")
+				if disk < 0 || watch < disk {
+					t.Errorf("resource watch not after the download disk (disk %d, watch %d): %q", disk, watch, f.cmds)
+				}
+			}
+		})
+	}
+}
+
+// A cancel during the resource watch step ends the start, as in the download disk step: the step is
+// optional, but its cancellation is the caller's.
+func TestAfterBootNextResWatchCancel(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	fastDebloatWait(t)
+	f := &nextBootFake{}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	m.ADB.Exec = func(c context.Context, args []string, stdout, stderr io.Writer) int {
+		if strings.Contains(strings.Join(args, " "), "modavd-reswatch.sh daemon") {
+			cancel()
+		}
+		return f.exec(c, args, stdout, stderr)
+	}
+	fakeNextQemu(t)
+	if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{}); errs.CodeOf(err) != errs.Canceled {
+		t.Fatalf("cancel in the resource watch step: err = %v, want Canceled", err)
+	}
 }
 
 // linkerBootFake answers the linker64 alias step's guest commands through adb.Client.Exec: a synthetic API 37
@@ -706,6 +865,10 @@ func (f *nextBootFake) exec(_ context.Context, args []string, stdout, _ io.Write
 		fmt.Fprintf(stdout, "modavd-dldisk: started\n%s\nwatchers: 4321\n", statusMarker)
 	case strings.Contains(cmd, "modavd-dldisk.sh off"):
 		fmt.Fprintln(stdout, "modavd-dldisk: stopped")
+	case strings.Contains(cmd, "modavd-reswatch.sh daemon"):
+		fmt.Fprintf(stdout, "modavd-reswatch: started\n%s\nwatchers: 4321\nerrwatch: 1234\n", statusMarker)
+	case strings.Contains(cmd, "modavd-reswatch.sh off"):
+		fmt.Fprintln(stdout, "modavd-reswatch: stopped")
 	case cmd == linkerStateScript:
 		fmt.Fprintln(stdout, "orig="+guestpatch.SHA256Hex([]byte(fakeAliasData)))
 	case strings.Contains(cmd, "sha256sum /proc/$1/root"):
@@ -832,6 +995,7 @@ func fakeInstalledPlayModule(t *testing.T, m *Manager, inst *avd.Instance) {
 
 func fakeModuleProbe(out io.Writer, orig, fix, version string) {
 	fmt.Fprintf(out, "installed\noriginal=%s\nalias=%s\nversionCode=%s\n%s  linker64.alias\n", orig, fix, version, fix)
+	fmt.Fprintln(out, guestpatch.SHA256Hex([]byte(nextBootCompleted))+"  boot-completed.sh")
 }
 
 // nextBootInstance creates the API 37 Play image used by the setup tests.

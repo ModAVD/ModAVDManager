@@ -8,7 +8,7 @@ import { quoted, dur, diskCompactText, diskReclaimText, playStoreText, ksuText, 
 import { openActivity, runCheck } from './panels.js';
 
 const VERB = { 'import-game': t('导入游戏'), start: t('开机'), stop: t('关机'), install: t('安装 APK'), create: t('新建'), 'disk-compact': t('整理磁盘'), 'disk-reclaim': t('回收并整理磁盘'), clone: t('复制实例'),
-  components: t('补全组件'), 'collect-info': t('收集问题信息'), 'playstore-install': t('补全 Google Play 商店'), 'playstore-uninstall': t('移除 Google Play 商店'),
+  'app-root': t('修改应用 root 设置'), components: t('补全组件'), 'collect-info': t('收集问题信息'), 'playstore-install': t('补全 Google Play 商店'), 'playstore-uninstall': t('移除 Google Play 商店'),
   'playstore-import': t('导入 Google Play 商店的文件'), 'ksu-install': t('启用 KernelSU'), 'ksu-uninstall': t('移除 KernelSU'),
   'ksu-import': t('导入 KernelSU 组件文件'), 'ksu-module-install': t('导入 KernelSU 模块'), 'ksu-module-remove': t('移除 KernelSU 模块'),
   'bridge-restore': t('恢复执行桥'), 'gles32-on': t('开启报告 GLES 3.2'), 'gles32-off': t('关闭报告 GLES 3.2'),
@@ -98,6 +98,10 @@ function notify(job) {
   else if (job.kind === 'disk-compact') toast({ title: r.skipped ? t('{who}已跳过磁盘重写', { who }) : t('{who}磁盘整理好了', { who }), text: diskCompactText(r), timeout: 6000 });
   else if (job.kind === 'disk-reclaim') toast({ tone: r.reclaim_skipped ? 'info' : r.trim_confirmed ? 'ok' : 'warn', title: t('{who}磁盘整理好了', { who }), text: diskReclaimText(r), timeout: 9000 });
   else if (job.kind === 'clone' && r.instance) toast({ title: t('{who}已复制成{copy}', { who, copy: quoted(r.instance, r.instance.index) }), text: t('游戏、登录状态和设置都带过去了；两台的设备标识一样，别同时登同一个账号。'), timeout: 9000 });
+  else if (job.kind === 'app-root') {
+    toast({ title: t('{who}已保存应用 root 设置', { who }), tone: r.cleanup_pending ? 'warn' : 'ok',
+      text: r.cleanup_pending ? t('待清除授权并重启，需带 KernelSU 开机') : r.enabled ? t('开机后请在 KernelSU 管理应用中选择要授权的应用。') : t('已关闭') });
+  }
   else if (job.kind === 'playstore-install') {
     toast({ tone: r.installed ? 'ok' : 'warn', title: r.installed ? t('{who}已补全 Google Play 商店', { who }) : t('{who}的 Google Play 商店没装全', { who }),
       text: r.installed ? playStoreText(job.kind, r) + gap() + GSF : playStoreText(job.kind, r), action: r.installed ? null : activity, timeout: 12000 });
@@ -176,6 +180,8 @@ export async function clone(i) {
 
 // 补全 / 移除 Google Play 商店 (action install | uninstall): a job that boots the instance cold once (playstore.js asks first)
 export const playStore = (i, action, onErr) => run(i, 'playstore-' + action, {}, onErr);
+
+export const appRoot = (i, enabled) => run(i, 'app-root', { enabled });
 
 // KernelSU: enable / disable and one-click module install / remove
 export const ksuInstall = (i, onErr) => run(i, 'ksu-install', {}, onErr);

@@ -4,6 +4,7 @@ package emu
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/errs"
 	"modavd/internal/guestpatch"
+	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/root"
 )
@@ -63,10 +65,14 @@ var (
 // orientation policy, finish a pending language/time zone and catch up the
 // preinstalled-app manifest (nextDebloatCatchUp). The caller handles
 // launch prefetch and automatic trim after this setup succeeds.
-func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation, logPath string, prog *progressor, rooted bool, opts guestpatch.Options) (afterBootResult, error) {
+func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation, logPath string, prog *progressor, rooted bool, opts guestpatch.Options, settings instsettings.Settings) (afterBootResult, error) {
 	var r afterBootResult
 	i := inst.Index
-	p, _, err := afterBootFindQemu(m, i)
+	appRoot := settings.NextAppRoot
+	// A value next_app_root does not take is dropped to auto (off), but that fallback is no choice: acting on it
+	// could revoke grants and restart an instance the person authorized.
+	appRootInvalid := settings.Invalid(instsettings.KeyNextAppRoot)
+	p, running, err := afterBootFindQemu(m, i)
 	if err != nil {
 		return r, err
 	}
@@ -78,6 +84,11 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	}
 	needConsoleFallback := rooted
 	if !rooted {
+		if appRoot {
+			m.Log.Warnf("给应用 root 需要 KernelSU，请将 next_kernelsu 改为 on 或 auto 并重新开机")
+		} else if state, _ := readAppRoot(inst); state != "" && !appRootInvalid {
+			m.Log.Warnf("待清除授权并重启，需带 KernelSU 开机")
+		}
 		m.Log.Infof("实例 %d 没带 root 底座，跳过 linker64 别名、语言设置、原生桌面移除、内核日志调节和应用启动预读", i)
 	} else if inst.NextPlay() {
 		boot, err := m.ensureNextKernelSU(ctx, inst, mode, prog, opts)
@@ -90,11 +101,42 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 			}
 			return r, errs.Wrap(errs.LaunchFailed, err, "新引擎 KernelSU 初始化失败："+err.Error())
 		}
-		if boot.restart {
+		// Only a boot this start launched may be restarted for a KernelSU
+		// or app root change: a take-over runs an instance somebody may be
+		// using, so pending work stays recorded and is reported instead.
+		// Installation can wait until the module is active.
+		mayRestart := mode == setupLaunched
+		restart := boot.restart
+		switch {
+		case !running:
+			// Without the process there is no identity to record a
+			// revocation under: leave the state alone.
+			if state, _ := readAppRoot(inst); state != "" || appRoot {
+				m.Log.Warnf("实例 %d 读不到模拟器进程，应用 root 设置这次不动", i)
+			}
+		case settings.Unreadable():
+			m.Log.Warnf("实例 %d 的 %s 读不了，应用 root 设置这次不动", i, instsettings.FileName)
+		case appRootInvalid:
+			m.Log.Warnf("实例 %d 的 %s 里 next_app_root 的值不认识，应用 root 设置这次不动；改成 true / false / auto 后下次开机生效", i, instsettings.FileName)
+		case restart && appRoot:
+		default:
+			revoke, err := m.syncAppRoot(ctx, inst, p, appRoot, mayRestart)
+			if err != nil {
+				m.Log.Warnf("实例 %d 应用 root 设置尚未生效：%v", i, err)
+				// Even an enabled switch may have a pending revocation.
+				var installErr *appRootInstallError
+				if !errors.As(err, &installErr) {
+					return r, err
+				}
+			}
+			restart = restart || revoke
+		}
+		if restart {
 			r.nextRestart = true
 			return r, nil
 		}
 		needConsoleFallback = !boot.consoleQuiet
+		r.nextServices = boot.services
 	}
 	// The Play module normally binds before zygote. A pending module
 	// update may still need the namespace mount.
