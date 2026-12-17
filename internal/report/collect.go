@@ -65,7 +65,7 @@ type CollectOptions struct {
 	KeepStage  bool   // keep the stage directory
 	NoExplorer bool   // do not open Explorer on the zip (tests, automation)
 	Instances  []int  // nil collects every instance; an empty list collects only shared information
-	// BugReport also takes a full system bug report of every running instance (adb bugreport: slow, tens of MB,
+	// BugReport adds a full report for each selected running instance (Windows only; slow, tens of MB,
 	// no root needed). Off by default.
 	BugReport bool
 	// Progress gets the lines the script prints while it works ("正在收集：…").
@@ -99,11 +99,25 @@ type CollectResult struct {
 	PrivacyNote string   `json:"privacy_note"`
 }
 
+// CheckBugReport is shared by the manager's preflight and Collect. The native
+// macOS collector supports ordinary reports but does not run adb bugreport.
+func CheckBugReport(p root.Platform) error {
+	if !p.Windows() {
+		return errs.New(errs.Unsupported, "附带完整系统报告目前只支持 Windows")
+	}
+	return nil
+}
+
 // Collect is collect-info.ps1: collects into a stage directory, writes summary.txt, zips the stage into OutDir and
 // opens Explorer on the zip. Read-only apart from the stage directory (its own, removed afterwards) and the zip.
 func Collect(ctx context.Context, r *root.Root, opt CollectOptions) (*CollectResult, error) {
 	if !reportsAvailable {
 		return nil, errs.New(errs.Unsupported, "收集问题信息目前只支持 Windows 和 Apple Silicon macOS")
+	}
+	if opt.BugReport {
+		if err := CheckBugReport(root.CurrentPlatform()); err != nil {
+			return nil, err
+		}
 	}
 	for _, i := range opt.Instances {
 		if !root.ValidIndex(i) {
@@ -195,7 +209,8 @@ type collector struct {
 	diagnostics       map[int]diagnostics.State
 	diagnosticBytes   map[int]int64
 	selectedMetadata  *jsonord.Value // filtered snapshot, used only for scoped reports
-	stagedLogcats     []stagedLogcat // the logcats emulatorLogs copied into the package, for arknightsLaunches
+	stagedLogcats     []stagedLogcat // the logcats in the package (emulatorLogs' copies and the fresh live snapshots), for arknightsLaunches
+	sharedLogBytes    int64          // bytes staged in the ordinary log pool, including live snapshots
 	stageError        error          // a partial file could not be removed; do not pack it
 }
 
@@ -1728,6 +1743,8 @@ func (c *collector) emulatorLogs() error {
 		}
 		if id >= 0 {
 			c.diagnosticBytes[id] = used
+		} else {
+			c.sharedLogBytes = used
 		}
 	}
 	c.L(fmt.Sprintf("共复制 %d 份，%s", count, formatSize(float64(copied))))
@@ -1776,6 +1793,7 @@ func (c *collector) emulatorLogs() error {
 	}
 
 	c.hostSamples(logDir, all)
+	c.shutdownTimingLogs(logDir, all)
 	c.clocksourceLogs(logDir, all)
 	c.kernelLogs(logDir, all, names)
 
@@ -2355,6 +2373,134 @@ var (
 	focusLine  = regexp.MustCompile(`(?i)mCurrentFocus|mFocusedApp`)
 )
 
+// liveLogcatArgs is the fresh snapshot taken before the Arknights classification: the buffers the host capture
+// reads (logcatArgs in internal/emu), so the package gets what a running capture would have written.
+var liveLogcatArgs = []string{"-d", "-v", "threadtime", "-b", "main,system,crash,events"}
+
+// captureLiveLogcats stages a fresh logcat of each running selected instance before arknightsLaunches reads them.
+// The resource watch writes its records into the guest's main buffer; a boot that started no host capture (the
+// next engine's log step is still pending on-device verification, ENGINE-DESIGN §3.3c) or whose capture file is
+// not copied yet would leave the package without the watch record of a failure that just happened. Only an
+// instance whose live permit still holds is read, through liveAdb (the identity gate of the live section), and
+// the snapshot is named like a logs\logcat file: the summary and the raw text then come from the same ZIP.
+func (c *collector) captureLiveLogcats() {
+	if len(c.running) == 0 || c.adbPort == 5037 {
+		return
+	}
+	// only a server that already listens, as live(): never one of our own
+	ls, err := c.adbListeners()
+	if err != nil {
+		c.L("  现场 logcat 没补采：读不到 adb server 列表：" + errText(err))
+		return
+	}
+	listening := false
+	for _, l := range ls {
+		if l.port == c.adbPort {
+			listening = true
+			break
+		}
+	}
+	if !listening {
+		return // live() says why, once
+	}
+	stamp := c.now().Format("20060102-150405")
+	for _, t := range c.running {
+		if t.consolePort == 0 {
+			continue
+		}
+		if _, remaining := c.liveLogRoom(t.name); remaining <= 0 {
+			c.L(fmt.Sprintf("  %s：现场 logcat 没补采：日志预算已满", t.name))
+			continue
+		}
+		if why := c.permitOutlived(t.name); why != "" {
+			c.L(fmt.Sprintf("  %s：现场 logcat 没补采（%s）", t.name, why))
+			continue
+		}
+		serial := "emulator-" + strconv.Itoa(t.consolePort)
+		var out bytes.Buffer
+		res, gateErr := c.liveAdb(t.name, serial, nativeTimeout, &out, "logcat", liveLogcatArgs...)
+		if gateErr != nil {
+			continue // the gate stopped the read and said why
+		}
+		name := "logcat-" + t.name + "-" + stamp + "-live.txt"
+		written := int64(-1)
+		if out.Len() > 0 {
+			p, n, err := c.stageLiveLogcat(t.name, name, out.Bytes())
+			if err != nil {
+				c.L("  现场 logcat 没存下：" + errText(err))
+				continue
+			}
+			if p == "" {
+				c.L(fmt.Sprintf("  %s：现场 logcat 没补采：日志预算已满", t.name))
+				continue
+			}
+			written = n
+			c.stagedLogcats = append(c.stagedLogcats, stagedLogcat{instance: t.name, stamp: stamp, path: p, truncated: res.TimedOut || n < int64(out.Len())})
+		}
+		switch {
+		case res.TimedOut && out.Len() > 0:
+			c.L(fmt.Sprintf("  %s：现场 logcat 补采超时（%d 秒），已读到的部分存下了", t.name, int(nativeTimeout.Seconds())))
+		case res.TimedOut:
+			c.L(fmt.Sprintf("  %s：现场 logcat 补采超时（%d 秒），没有输出", t.name, int(nativeTimeout.Seconds())))
+		case res.ExitCode != 0:
+			msg := netTrim(res.Stderr)
+			if msg == "" {
+				msg = "退出码 " + strconv.Itoa(res.ExitCode)
+			}
+			c.L(fmt.Sprintf("  %s：现场 logcat 补采失败：%s", t.name, msg))
+		case out.Len() == 0:
+			c.L(fmt.Sprintf("  %s：现场 logcat 没有输出", t.name))
+		case written < int64(out.Len()):
+			c.L(fmt.Sprintf("  %s：现场 logcat 已补采（logs\\%s，%d 字节，日志预算只留得下这么多）", t.name, name, written))
+		default:
+			c.L(fmt.Sprintf("  %s：现场 logcat 已补采（logs\\%s，%d 字节）", t.name, name, out.Len()))
+		}
+	}
+}
+
+// liveLogRoom counts copied logs and all earlier live snapshots. As in emulatorLogs, a diagnostic
+// instance has its own pool; all other instances share one.
+func (c *collector) liveLogRoom(name string) (pool int, remaining int64) {
+	if i, ok := diagnosticIndex(name); ok && c.diagnostics[i].Enabled {
+		return i, diagnosticLogCapBytes - c.diagnosticBytes[i]
+	}
+	return -1, logCapBytes - c.sharedLogBytes
+}
+
+// stageLiveLogcat clips only the incoming snapshot, never files already named in the summary.
+// Keep the prefix as for copied logcats: the classifier treats truncation as a missing end.
+func (c *collector) stageLiveLogcat(name, file string, data []byte) (path string, written int64, err error) {
+	pool, remaining := c.liveLogRoom(name)
+	size := min(int64(len(data)), remaining)
+	if size <= 0 {
+		return "", 0, nil
+	}
+	p := filepath.Join(c.stage, root.LogsDir, file)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return "", 0, err
+	}
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return "", 0, err
+	}
+	_, err = f.Write(data[:size])
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	if err != nil {
+		return "", 0, errors.Join(err, c.discardStageFile(p))
+	}
+	if pool < 0 {
+		c.sharedLogBytes += size
+	} else {
+		if c.diagnosticBytes == nil {
+			c.diagnosticBytes = map[int]int64{}
+		}
+		c.diagnosticBytes[pool] += size
+	}
+	return p, size, nil
+}
+
 // liveCommands are the commands run on each running instance, with the tag of their file. dmesg is not in
 // collect-info.ps1 (the parity tests leave it out, goOnlyLiveTag): the guest kernel's view of the disks is wanted for
 // every instance when a game finds its local files broken (ModAVD/ModAVD#89), not only with diagnostics on.
@@ -2931,7 +3077,13 @@ func (c *collector) liveCommand(liveDir, name, serial, tag, kind string, args []
 			return nil // the identity gate stopped the read and said so
 		}
 		if known && !hasRoot {
-			c.L(fmt.Sprintf("  这台实例没有 root，跳过 %s", tag))
+			if tag == "dmesg" {
+				// the engine's own log on the host keeps the guest kernel output (e2fsck at boot, init's
+				// unmounts), so the skipped dmesg is not the only kernel view in the package.
+				c.L("  这台实例没有 root，跳过 dmesg；内核输出在模拟器日志里")
+			} else {
+				c.L(fmt.Sprintf("  这台实例没有 root，跳过 %s", tag))
+			}
 			return nil
 		}
 	}

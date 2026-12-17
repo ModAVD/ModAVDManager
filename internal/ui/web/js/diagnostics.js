@@ -230,6 +230,89 @@ export function fillKSUBox(b) {
   }
 }
 
+// ---- 0.51 preview leftovers: the Android 17 debug image and play-store-next ----
+// The server lists them only when no instance still boots on the debug image
+// (API.md "旧组件清理"). They are deleted only after the confirmation below.
+const LEGACY_NAMES = { 'system-image': t('Android 17 调试版系统镜像'), 'play-store': t('商店组件（play-store-next）') };
+const legacyName = (it) => LEGACY_NAMES[it.id] || it.name || it.id;
+
+function legacyBox() {
+  const b = { items: [], bytes: 0, blocked: false, busy: false };
+  b.list = h('ul', { class: 'legacy-list' });
+  b.sum = h('p', { class: 'f-hint' });
+  b.btn = btn('btn btn-danger-ghost btn-sm', [icon('trash'), t('清理…')], () => confirmLegacy(b));
+  b.err = h('div', { class: 'form-error', role: 'alert', hidden: true });
+  b.el = h('div', { class: 'store-opt legacy-opt', hidden: true },
+    h('div', { class: 'f-label', text: t('可以清理的旧组件') }),
+    b.list, b.sum, h('div', { class: 'diag-actions' }, b.btn), b.err);
+  b.render = () => {
+    b.el.hidden = b.blocked || !b.items.length;
+    b.list.replaceChildren(...b.items.map((it) =>
+      h('li', { text: legacyName(it) + colon() + fmtBytes(it.bytes) })));
+    setText(b.sum, t('共可腾出 {size}。', { size: fmtBytes(b.bytes) }));
+    b.btn.disabled = b.busy;
+  };
+  b.refresh = async () => {
+    // Never let a failed refresh offer the old confirmation again.
+    b.items = [];
+    b.bytes = 0;
+    b.render();
+    const st = await api.get('/api/components/legacy');
+    b.items = (st && st.items) || [];
+    b.bytes = (st && st.bytes) || 0;
+    b.blocked = !!(st && st.blocked);
+    b.render();
+  };
+  // An initial failure only leaves the block out: the dialog itself still works.
+  b.refresh().catch(() => {});
+  return b;
+}
+
+function legacyPruneError(e) {
+  const details = e.details || {};
+  if (!details.failed_component) return e;
+  const removed = (details.removed_components || '').split(',').filter(Boolean).map(id => legacyName({ id }));
+  const done = removed.length ? t('已删除{names}', { names: removed.join(enumComma()) }) + stop() + gap() : '';
+  const name = legacyName({ id: details.failed_component });
+  return { message: done + t('未能删除{name}：{reason}', { name, reason: e.message }), advice: e.advice };
+}
+
+function confirmLegacy(b) {
+  if (b.busy || !b.items.length) return;
+  // Capture exactly what the user sees, not a later refresh of the list.
+  const ids = b.items.map(it => it.id);
+  const names = b.items.map(legacyName).join(enumComma());
+  const ok = btn('btn btn-danger', t('删除'), async () => {
+    b.busy = true;
+    b.err.hidden = true;
+    b.render();
+    ok.disabled = true;
+    try {
+      const res = await api.post('/api/components/prune-legacy', { ids });
+      const size = fmtBytes((res && res.removed_bytes) || 0);
+      const deleted = ((res && res.removed) || []).map(legacyName).join(enumComma());
+      const title = deleted ? t('已删除{names}', { names: deleted }) : t('没有删除旧组件');
+      toast({ tone: 'ok', title, text: t('腾出 {size}。', { size }) });
+    } catch (e) {
+      const error = legacyPruneError(e);
+      showError(b.err, error);
+      toastError(error);
+    } finally {
+      // Even an error can mean some directories are gone. A retry must
+      // start with a new preview and a new confirmation.
+      d.close();
+      b.busy = false;
+      await b.refresh().catch(toastError);
+    }
+  });
+  const d = openDialog({
+    title: t('删除这些旧组件？'), alert: true, cls: 'dlg-update',
+    body: h('div', { class: 'dlg-body' },
+      h('p', { text: t('将删除 {names}，共 {size}。删除后不能恢复。', { names, size: fmtBytes(b.bytes) }) })),
+    actions: { ok },
+  });
+}
+
 // storeBox: the store's part of 补全组件 (mode 'fetch': a box to tick, checked to start with when asked) and of
 // 组件's 可选组件 (mode 'check': its own row with 下载…). Both offer 「使用我自己的文件…」 and show an import that runs or
 // failed. fillStoreBox updates it from S; b.wanted() says whether the fetch should take the store along.
@@ -434,6 +517,7 @@ export function openComponentFetch(opts) {
 
   // Keep the choices independent. Only the classic component accepts imports.
   const store = engineNext() ? null : storeBox('fetch', asked.playStore === true);
+  const legacy = legacyBox();
   radios.forEach((r, k) => r.addEventListener('change', () => {
     if (!r.checked) return;
     engineKind = kinds[k][0];
@@ -441,7 +525,7 @@ export function openComponentFetch(opts) {
   }));
   const d = openDialog({
     title: t('Android 软件开发套件许可协议'), sub: t('组件由 Google 提供。先选下载源，读完从它取到的许可协议再决定。'), cls: 'dlg-update', light: true,
-    body: h('div', { class: 'dlg-body diag-license-body' }, fields, status, note, text, store?.el),
+    body: h('div', { class: 'dlg-body diag-license-body' }, fields, status, note, text, store?.el, legacy.el),
     actions: { left: btn('btn btn-ghost', t('不同意'), () => d.close()), cancel: false, ok: agree },
   });
   licenseCtl = d;
@@ -484,6 +568,13 @@ export function createExportPanel() {
   attr(pickHead, 'aria-expanded', 'false');
   pickFold.addEventListener('toggle', () => attr(pickHead, 'aria-expanded', pickFold.open ? 'true' : 'false'));
   const pick = h('div', { class: 'group export-pick', hidden: true }, pickFold);
+  // Use the manager's capability, not the browser's OS. A missing or pending /api/info keeps this hidden.
+  // On supported hosts, gray it out with a reason until a running instance is selected.
+  const bugBox = h('input', { type: 'checkbox', id: 'export-bugreport', 'aria-describedby': 'export-bugreport-h' });
+  const bugNote = h('p', { class: 'f-hint', id: 'export-bugreport-h', hidden: true });
+  const bugReport = h('div', { class: 'export-bugreport', hidden: true },
+    h('label', { class: 'checkbox' }, bugBox, h('span', { text: t('附带完整系统报告（较大，含更多隐私，只放进 crash 文件夹）') })),
+    bugNote);
   let recent = null;
   let posting = false;
   const collectBtn = btn('btn btn-secondary', [icon('file'), t('导出日志')], async () => {
@@ -491,8 +582,10 @@ export function createExportPanel() {
     posting = true;
     render();
     const instances = [...rows].filter(([, row]) => row.check.checked).map(([id]) => id);
+    const body = { instances };
+    if (S.info?.bug_report_supported === true && bugBox.checked) body.bug_report = true;
     try {
-      await startJob(api.post('/api/diag/collect', { instances }));
+      await startJob(api.post('/api/diag/collect', body));
     } catch (e) { toastError(e); }
     finally { posting = false; render(); }
   });
@@ -513,7 +606,7 @@ export function createExportPanel() {
   const privacy = h('p', { class: 'f-hint diag-privacy', text: PRIVACY_BEFORE });
 
   const scope = h('p', { class: 'f-hint', hidden: true });
-  const body = h('div', null, buttons, scope, pick, collectRunning, collectResult, privacy);
+  const body = h('div', null, buttons, scope, pick, bugReport, collectRunning, collectResult, privacy);
   const render = () => {
     const failed = !S.list && S.loadError;
     setText(scope, failed ? t('实例列表读取失败，只导出电脑和组件信息。') : '');
@@ -533,6 +626,12 @@ export function createExportPanel() {
     pick.hidden = !insts.length;
     setText(pickText, instanceSummary(ticked.map(label), insts.length));
     const cj = activeJob('collect-info');
+    bugReport.hidden = S.info?.bug_report_supported !== true;
+    const canBug = !bugReport.hidden && ticked.some(inst => inst.running);
+    bugBox.disabled = posting || !!cj || !canBug;
+    if (!canBug) bugBox.checked = false;
+    bugNote.hidden = bugReport.hidden || canBug;
+    if (!bugNote.hidden) setText(bugNote, t('没有在运行的实例，不能附带完整系统报告。'));
     collectBtn.disabled = posting || !!cj || (!S.list && !S.loadError) || !recent;
     collectRunning.hidden = !cj;
     if (cj) {
@@ -562,7 +661,7 @@ function collectRows(j) {
   const r = j.result;
   if (j.state !== 'done' || !r) return [];
   const rows = [h('p', { class: 'diag-path', text: r.zip_size ? t('问题包：{path}（{size}）', { path: r.zip_path || t('已生成'), size: r.zip_size }) : t('问题包：{path}', { path: r.zip_path || t('已生成') }) })];
-  if (r.zip_bytes > GITHUB_ATTACH) rows.push(h('p', { class: 'f-hint tone-warn export-too-big', text: t('超过 GitHub Issue 附件上限 25 MB：可以少选几台实例再导出，或者删掉包里的 mas、crash 文件夹再上传。') }));
+  if (r.zip_bytes > GITHUB_ATTACH) rows.push(h('p', { class: 'f-hint tone-warn export-too-big', text: t('超过 GitHub Issue 附件上限 25 MB：可以少选几台实例再导出，或者删掉包里的 mas、crash 文件夹和 logs 下的 mas_*-crashdumps 文件夹再上传。') }));
   rows.push(h('div', { class: 'diag-actions' }, btn('btn btn-ghost', [icon('folder'), t('在资源管理器里显示')],
     () => api.post('/api/open', { what: 'collect-info', job: j.id }).catch(toastError))));
   if (r.sections?.length) rows.push(h('ul', { class: 'diag-sections' }, ...r.sections.map((x) => h('li', { class: x.error ? 'tone-err' : 'tone-ok', text: x.name + colon() + (x.error || t('完成')) }))));

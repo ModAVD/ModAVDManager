@@ -186,7 +186,11 @@ func (u *Updater) status() *Status {
 	if v, ok := LocalVersion(u.Root); ok {
 		st.CurrentVersion = v.String()
 	}
-	if b, ok := u.Root.EmulatorBuild(); ok {
+	kind := root.ClassicEngineName
+	if u.Root.NextOnlyPackage() {
+		kind = root.NextEngineName
+	}
+	if b, ok := u.Root.EmulatorBuildFor(kind); ok {
 		st.CurrentBuild = b.String()
 	}
 	state := u.l.readState()

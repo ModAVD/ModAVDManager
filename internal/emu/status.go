@@ -193,6 +193,12 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 		caps := engineCaps(in.Engine)
 		if in.Engine == engine.Next {
 			caps.PlayStore = false
+			caps.Disk.Grow = caps.Disk.Grow && in.NextPlay()
+			if !in.NextPlay() {
+				caps.AppProxy, caps.ProxyNextBoot, caps.Diagnostics, caps.AppKeepalive = false, false, false, false
+			} else {
+				caps.Diagnostics = m.nextDiagnosticsAvailable(in, p)
+			}
 		}
 		if in.LegacyNext() {
 			caps.Boot, caps.Resume = false, false
@@ -256,11 +262,20 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	// Booted is Android's own state and stays as it is; online also needs the after-boot setup of this boot to be done
 	// (bootready.go). Not for the result of Start itself (booted known): it is built right after the setup.
 	if info.Status == StatusOnline && booted == nil {
-		setup := m.bootSetupOf(i, *p, startHeld, time.Now(), m.guestBootIDOf(ctx, i), "")
+		guestBootID := sync.OnceValue(m.guestBootIDOf(ctx, i))
+		setup := m.bootSetupOf(i, *p, startHeld, time.Now(), guestBootID, "")
 		if !setup.Ready {
 			info.Status, info.SetupStep, info.SetupProgress = StatusStarting, setup.Step, setup.Progress
 		}
 		info.SetupUnfinished = setup.Unfinished
+		if in.NextPlay() && m.nextBootProxyPending(i, *p, guestBootID) {
+			// Unlike ordinary post-boot tuning, proxy readiness must
+			// not time out to online after an unsuccessful Start.
+			info.Status = StatusStarting
+			if info.SetupStep == "" {
+				info.SetupStep = readyStepTune
+			}
+		}
 	}
 	info.Busy = busyOf(m.stopping(i), startHeld, m.lockHeld(i, "bridge"))
 	// The bridge's startup task (bridgeboot.go): during its first boot the boot speaks for itself as above; once that
@@ -302,20 +317,34 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	cfg.Orientation = in.Orientation()
 	info.Regional = regionalConfig(meta)
 	cfg.DataDiskMode = avd.DataDiskManual
-	if avd.DataDiskAutoMeta(meta) {
+	if avd.DataDiskAutoMeta(meta) && (in.Engine != engine.Next || in.NextPlay()) {
 		cfg.DataDiskMode = avd.DataDiskAuto
 	}
 	cfg.Sound = avd.SoundModeMeta(meta)
 	cfg.AppKeepalive = keepBackgroundApps(meta)
+	if in.NextPlay() {
+		cfg.AppKeepalive = nextKeepBackgroundApps(meta)
+	}
 	info.Config = cfg
+	// The render setting config.ini has now (ModAVD/ModAVD#612): what the user chose, shown apart from the renderer
+	// the last detection found (Renderer, SoftwareRenderer, below).
+	// Classic ignores this key, even though its config.ini normally contains "host".
+	if in.Engine == engine.Next {
+		info.GpuMode = in.Config.Value("hw.gpu.mode")
+	}
 
 	if meta != nil {
 		info.Diagnostics, _ = meta.Get("diagnostics").BoolVal()
 		info.DiagnosticsSince = metaText(meta.Get("diagnosticsSince"))
+		if in.Engine == engine.Next && !info.EngineCaps.Diagnostics {
+			info.Diagnostics, info.DiagnosticsSince = false, ""
+		}
 		info.Initialized = metaTruthy(meta.Get("initialized"))
 		info.Launcher = metaText(meta.Get("launcher"))
 		info.Renderer = metaText(meta.Get("renderer"))
 		info.SoftwareRenderer = metaTruthy(meta.Get("softwareRenderer"))
+		info.RendererStale = rendererRecordStale(in.Engine, info.Renderer, info.SoftwareRenderer,
+			metaText(meta.Get("gpuMode")), info.GpuMode)
 		info.AppProxy = appProxySummary(meta)
 		store := playStoreRecord(meta)
 		info.PlayStore, info.PlayStorePartial = store == playStoreInstalled, store == playStorePartial
@@ -326,13 +355,21 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	}
 	if in.NextPlay() {
 		info.PlayStore, info.PlayStorePartial = true, false
+		// List and Info are polled every few seconds. Keep package queries
+		// on demand via app-root status, even for an enabled instance.
+		info.NextAppRoot = m.appRootStatus(ctx, in, p, false)
 	}
 	info.BossKey = m.bossKeyOf(i)
 	hostFree := int64(-1)
 	if n, err := hostDiskFree(in.Dir); err == nil {
 		hostFree = int64(min(n, uint64(1)<<62))
 	}
-	info.DataSpace = dataSpaceInfo(i, meta, cfg.DataPartitionGB, hostFree)
+	currentDiskGB := cfg.DataPartitionGB
+	if hdr, ok := nextDiskHeader(in); ok {
+		currentDiskGB = int(hdr.VirtualSize >> 30)
+		info.DataGrowth = nextGrowthStatus(in, meta, startHeld, hdr.VirtualSize)
+	}
+	info.DataSpace = dataSpaceInfo(i, meta, currentDiskGB, hostFree)
 	info.DataSpace.HostBytes = hostDataBytes(in.Dir, in.Engine)
 	info.Bridge = m.bridgeState(ctx, i, in.Config, info.Booted, info.Initialized)
 	info.BridgeRecovery = info.Bridge != bridgeStateOff && info.Busy == "" && m.bridgeRecoveryPending(i) && !m.installerXPending(i)
@@ -341,6 +378,17 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 		info.BridgeRetry = snap != nil && (snap.Retry || snap.RetryBoot)
 	}
 	return info
+}
+
+// rendererRecordStale: the renderer record was made with another render setting than config.ini has now, so it is a
+// last result, not this boot's (ModAVD/ModAVD#612). Only the new engine reads hw.gpu.mode: for the classic engine the
+// setting says nothing about the detection, so its record is never stale. A record without a renderer is not stale
+// either: there is nothing to misattribute (the next launched boot reads it again).
+func rendererRecordStale(k engine.Kind, renderer string, software bool, recordedMode, mode string) bool {
+	if k != engine.Next || (renderer == "" && !software) {
+		return false
+	}
+	return !sameRenderSetting(recordedMode, mode)
 }
 
 // statusOf maps the two observations to a Status (AUTO-MAS _status_of without the freeze marker, which only lives in

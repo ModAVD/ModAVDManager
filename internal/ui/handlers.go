@@ -28,11 +28,12 @@ func detached(r *http.Request) context.Context { return context.WithoutCancel(r.
 
 func (s *server) handleInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, struct {
-		Version         string       `json:"version"`
-		Protocol        int          `json:"protocol"`
-		Root            emu.RootInfo `json:"root"`
-		LiveScreenshots bool         `json:"live_screenshots"`
-	}{buildinfo.Version, buildinfo.Protocol, s.mgr.RootInfo(), sharedMemoryScreenshots})
+		Version            string       `json:"version"`
+		Protocol           int          `json:"protocol"`
+		Root               emu.RootInfo `json:"root"`
+		LiveScreenshots    bool         `json:"live_screenshots"`
+		BugReportSupported bool         `json:"bug_report_supported"`
+	}{buildinfo.Version, buildinfo.Protocol, s.mgr.RootInfo(), sharedMemoryScreenshots, diagCheckBugReport() == nil})
 }
 
 func (s *server) handleList(w http.ResponseWriter, r *http.Request) {
@@ -104,7 +105,7 @@ func (s *server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Count != nil && *body.Count > 1 {
 		if req.Index != nil {
-			writeError(w, errs.New(errs.Usage, "一次新建几台时不能指定 index：编号按空闲的从小到大取"))
+			writeError(w, errs.New(errs.Usage, "一次新建几台时不能指定 index：按空闲编号的顺序取"))
 			return
 		}
 		s.startCreateBatch(w, req, *body.Count)
@@ -153,11 +154,12 @@ func (s *server) create(ctx context.Context, j *job, b backend, req emu.CreateRe
 	return res, err
 }
 
-// startCreateBatch creates count instances (ModAVD/ModAVD#240): the smallest free indexes are taken now (none when
-// fewer are free) and each gets its create job at once, so the activity list shows the queue and each can be
-// cancelled. A job waits for the one before it to end: one at a time, as each create boots its instance for the
-// setup. Before creating it checks the disk holding the instances; a failed or cancelled one does not stop the next.
-// The title, if any, is numbered ("T 1", "T 2" …). 202 with {"jobs": [...]}.
+// startCreateBatch creates count instances (ModAVD/ModAVD#240): the free indexes are taken now, each as FreeIndex
+// picks it (after the highest, then the gaps; none when fewer are free), and each gets its create job at once, so
+// the activity list shows the queue and each can be cancelled. A job waits for the one before it to end: one at a
+// time, as each create boots its instance for the setup. Before creating it checks the disk holding the instances;
+// a failed or cancelled one does not stop the next. The title, if any, is numbered ("T 1", "T 2" …). 202 with
+// {"jobs": [...]}.
 func (s *server) startCreateBatch(w http.ResponseWriter, req emu.CreateRequest, count int) {
 	indexes, err := s.mgr.FreeIndexes(count)
 	if err != nil {
@@ -574,10 +576,13 @@ func (s *server) handleComponents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	// ?engine=next is the new engine's component list (its launcher, the API 37
-	// image); without it the response is exactly the classic one. The preview
-	// switch is checked as on every other entry point.
-	if name := r.URL.Query().Get("engine"); name != "" {
+	// With no explicit engine, only a deliberately Next-only package uses
+	// the new engine's list rather than the classic one.
+	name := r.URL.Query().Get("engine")
+	if name == "" && s.root != nil && s.root.NextOnlyPackage() {
+		name = string(engine.Next)
+	}
+	if name != "" {
 		k, ok := engine.Parse(name)
 		if !ok {
 			writeError(w, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", name))
@@ -592,6 +597,32 @@ func (s *server) handleComponents(w http.ResponseWriter, r *http.Request) {
 			res.Components = toDiagComponents(emu.ComponentStatuses(s.root.EngineComponents(string(k))))
 			res.PlayStore = components.BuiltInPlayStore(s.root)
 		}
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// handleLegacyComponents is what the 0.51 preview left in sdk\ and could be cleaned now.
+func (s *server) handleLegacyComponents(w http.ResponseWriter, r *http.Request) {
+	res, err := components.Legacy(s.root)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// handlePruneLegacyComponents only removes items in the confirmed preview.
+func (s *server) handlePruneLegacyComponents(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		IDs []string `json:"ids"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	res, err := components.PruneLegacyItems(s.root, body.IDs)
+	if err != nil {
+		writeError(w, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, res)
 }
@@ -759,6 +790,12 @@ func (s *server) handleDiagCollect(w http.ResponseWriter, r *http.Request) {
 	for _, index := range body.Instances {
 		if !root.ValidIndex(index) {
 			writeError(w, errs.Newf(errs.InvalidArgument, "实例编号 %d 不可用（只能是 0–9，5 除外）", index))
+			return
+		}
+	}
+	if body.BugReport {
+		if err := diagCheckBugReport(); err != nil {
+			writeError(w, err)
 			return
 		}
 	}

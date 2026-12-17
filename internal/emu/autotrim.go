@@ -56,7 +56,24 @@ func (m *Manager) writeDiskTrimAt(ctx context.Context, i int, unix int64) error 
 // The time is stored after the attempt whatever came of it (unless the start was canceled): a trim that fails or times
 // out is retried after the interval, not at every boot, so the most a boot ever waits for it is autoTrimProbeTimeout +
 // autoTrimTimeout once a day.
+// noAutoTrimKey marks a boot whose caller trims itself (disk reclaim): the boot's automatic trim is left out.
+type noAutoTrimKey struct{}
+
+// withoutAutoTrim is the context of a boot that leaves the automatic trim to its caller.
+func withoutAutoTrim(ctx context.Context) context.Context {
+	return context.WithValue(ctx, noAutoTrimKey{}, true)
+}
+
+// autoTrimOff: this boot's automatic trim is the caller's.
+func autoTrimOff(ctx context.Context) bool {
+	off, _ := ctx.Value(noAutoTrimKey{}).(bool)
+	return off
+}
+
 func (m *Manager) autoTrim(ctx context.Context, i int, mode bootSetup) {
+	if autoTrimOff(ctx) {
+		return
+	}
 	if mode != setupAdopted {
 		m.tryAutoTrim(ctx, i, false)
 	}
@@ -67,7 +84,7 @@ func (m *Manager) autoTrim(ctx context.Context, i int, mode bootSetup) {
 // setup runs under one deadline, and a bridge setup trims after its final check with a budget of its own
 // (trimAfterBridge). firstBoot is afterBootResult.FirstBoot.
 func (m *Manager) autoTrimSkipped(i int, firstBoot bool) bool {
-	return firstBoot || m.Root != nil && m.creationRecorded(i) == creationCreating
+	return firstBoot || m.createBoot(i)
 }
 
 // afterBridge is true only after create has checked the final boot.

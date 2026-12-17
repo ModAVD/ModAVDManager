@@ -68,7 +68,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 
 | 方法 | 路径 | 请求 | 返回 |
 | --- | --- | --- | --- |
-| GET | `/api/info` | | `{"version","protocol","root":RootInfo,"live_screenshots":bool}` |
+| GET | `/api/info` | | `{"version","protocol","root":RootInfo,"live_screenshots":bool,"bug_report_supported":bool}` |
 | GET | `/api/usage` | | 存储用量，与 `modavd usage --json` 的 `data` 相同 |
 | GET | `/api/locale` | | `{"language","preference","system","languages":[{code,name}],"messages"}`：管理器现在用的语言（`zh-CN` / `en`）、设置里选的（`auto` 是跟随系统）、跟随系统时会选哪种、可选的语言，以及页面自己那部分字符串的译文（键是中文原文，中文时是 `{}`）。后端发给页面的文字（错误、进度、日志、检查项）已经按 `language` 翻好；命令行 `--json`、MCP、日志和问题包不翻，照旧是中文 |
 | PUT | `/api/locale` | `{preference: "auto"\|"zh-CN"\|"en"}` | 同上；记进这个 Windows 用户的 `%LOCALAPPDATA%\ModAVD\language.json`（命令行也按它选），管理器马上换语言，页面随后重新加载 |
@@ -90,8 +90,10 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | POST | `/api/instances/{i}/install` | `multipart/form-data`，文件字段 `apk` | 202 `Job`（服务端存到临时文件，任务结束删掉） |
 | GET | `/api/instances/{i}/disk` | | `DiskDetailsResult`：数据盘的大小与稀疏属性（覆盖层和后备盘的逻辑大小、宿主占用、稀疏）。只读 qcow2 文件头和宿主文件属性，不拿实例启动锁，也不运行 `qemu-img check`，所以看详情不会挡住开机；打开实例页的详情时才读，列表轮询不调用。要已分配、可回收这类完整检查结果，用 `modavd disk <i> info` |
 | POST | `/api/instances/{i}/disk-compact` | `{}` | 202 `Job`（`kind` 是 `disk-compact`）：整理已关机实例的数据盘文件；预估收益不足时跳过重写；实例没关机时任务失败，code 是 `busy`；结果是 `DiskCompactResult` |
+| POST | `/api/instances/{i}/disk-reclaim` | `{yes?: bool}` | 202 `Job`（`kind` 是 `disk-reclaim`）：一次做完手动整理。实例关着就后台无头开机、回收并等客体回收做完、正常关机、整理，保持关机；实例开着时要 `yes: true` 才关机，做完按原来的方式（带窗口或无头）开回来，不带就任务失败，code 是 `busy`。整理失败或不被支持时也会先开回来，任务仍以失败结束。引擎不支持回收时任务以 `unsupported` 失败，不开机。等回收最多 5 分钟，到点照常整理，结果里标没确认完成。开机没有 root 时（新引擎 Play 实例关了 KernelSU）不回收：关着的直接整理，开着的不回收、关机整理后再开回来，结果的 `reclaim_skipped` 和 `reclaim_message` 写明原因。结果是 `DiskReclaimResult` |
 | POST | `/api/instances/{i}/clone` | `{title?: string}` | 202 `Job`（`kind` 是 `clone`，任务挂在源实例上）：把已关机的实例整份复制成一台新实例（同 `modavd clone <i>`）；源实例没关机时任务失败，code 是 `busy`；可用空间不够是 `precheck_failed`；取消任务会删掉复制到一半的实例；结果是 `CloneResult`（`source`、`instance`、`copied_bytes`） |
 | POST | `/api/instances/{i}/resume` | `{}` | 202 `Job`（`kind` 是 `create`）：重做新建失败的那台的初始化 |
+| POST | `/api/instances/{i}/app-root` | `{"enabled":true}` 或 `{"enabled":false}` | 202 `Job` （`app-root`），仅限新引擎 Google Play 实例，结果为 `AppRootStatus`。|
 | POST | `/api/instances/{i}/playstore-install` | `{}` | 202 任务 `playstore-install`，返回 `PlayStoreResult`。经典引擎通过执行桥安装五个文件，藏起占位应用并冷启动，完成后恢复原来的开关机状态。组件缺失或损坏回 422 `not_ready`（`playstore_files_missing`），实例缺执行桥回 422 `not_ready`（`no_bridge`），arm64 客体回 422 `unsupported`（`unsupported_guest`），新建中回 409 `busy`，实例不存在回 404。失败后撤不干净时设置 `play_store_partial` |
 | POST | `/api/instances/{i}/playstore-uninstall` | `{}` | 202 任务 `playstore-uninstall`，返回 `PlayStoreResult`。移除商店及其更新，冷启动后恢复占位应用。只装了一部分也能移除，无需 SDK 商店组件，不检查执行桥 |
 | POST | `/api/instances/{i}/bridge-restore` | `{}` | 202 `Job`（`kind` 为 `bridge-restore`），仅当 `InstanceInfo.bridge_recovery` 为 `true` 且实例已关机时可用。校验并还原更新前的系统覆盖层，带窗口冷启动，核对执行桥文件。成功返回 `StartResult`，失败保留备份供重试。开机错误的 `details.bridge_recovery` 为 `"true"` 时有待确认的更新，已有的 `reason` 保持不变。`InstanceInfo.bridge_retry` 为 `true` 时普通开机可重试。脚本中断会先还原备份，再更新一次。安装成功后因端口冲突等宿主原因或取消中断的冷启动只重试开机并核对新版本。 |
@@ -109,6 +111,8 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | POST | `/api/proxy/probe` | `{server}` | `{"server","host_addr","kind","udp","udp_error","notes"}`：在这台电脑上探测这个地址：是 SOCKS5 还是 HTTP 代理，SOCKS5 再经它发一个 DNS 查询试 UDP。`server` 换成实例里看到的地址（`127.0.0.1`、`localhost` 记成 `10.0.2.2`），协议换成探测到的，`notes` 说改了什么。连不上回 502 `proxy_unavailable` |
 | POST | `/api/open` | `{what: "root"\|"logs"\|"instance"\|"collect-info"\|"homepage", index?, job?}` | `{}`，在资源管理器里打开；`homepage` 用系统默认浏览器打开写死在后端的项目主页（只在 Windows 上，其他平台返回 `unsupported`）；`collect-info` 打开那个做完了的收集问题信息任务（`job` 是任务 id）生成的问题包所在的文件夹，不接受页面给的路径 |
 | GET | `/api/components` | 可选查询参数 `engine` | `{"root","components":[…],"play_store":PlayStoreStatus}`：组件状态；`components` 最后一项是可选的 Google Play 商店的概要（`id` 为 `play-store`，`optional: true`，五个文件都在就是 `installed`），`play_store` 是它的细节，见下。`engine=next` 时 `components` 换为新引擎的组件表，`play_store` 是新引擎系统镜像自带商店的状态（多一个 `engine: "next"`，见下「引擎」）；不带参数时和以前完全一样 |
+| GET | `/api/components/legacy` | | `{"root","blocked","instances":[…],"items":[…],"bytes"}`：0.51 预览版留下的旧组件（Android 17 调试版系统镜像和 `playstore-next`）。`blocked` 为 true 时 `instances` 是还在用调试版镜像的实例编号，`items` 为空、不列。`items` 每项 `{"id","name","path","bytes"}`：`id` 为 `system-image` 或 `play-store`，`path` 相对根目录，`bytes` 是目录里普通文件的实际大小（不跟随链接），`bytes` 是合计 |
+| POST | `/api/components/prune-legacy` | `{"ids":[…]}` | `{"root","removed":[…],"removed_bytes"}`：只直接删除确认过且当前仍可清理的交集，不进回收站。`ids` 必须非空、不重复且限于 `system-image`、`play-store`，否则回 400 `invalid_argument`。新出现且未确认的项保留。还有实例使用时回 422 `not_ready`；引用状态不明、目录被重定向或身份变化时拒绝清理。逐项清理中途失败时，`error.details.removed_components` 是已删完的 ID（逗号分隔，可能为空），`failed_component` 是失败的 ID。无论成败都要重新获取清单。 |
 | GET | `/api/components/license` | `?source=auto\|googledownloads_cn\|tencent\|google\|custom&mirror_urls=…`（可重复；不带时用保存的下载源） | `{"license":"全文","license_source":"镜像来源","license_sha256":"全文的 SHA-256"}`：从这个下载源取的许可协议，和补全时取的是同一份；不下载组件 |
 | GET | `/api/components/source` | | 当前组件下载源：`source` 为 `auto`、内置镜像 ID 或 `custom`，以及 `mirror_urls`、`configured` |
 | PUT | `/api/components/source` | `{"source":"auto"\|"googledownloads_cn"\|"tencent"\|"google"\|"custom", "mirror_urls":[...]}` | 保存当前用户的组件下载源；自定义地址只接受 HTTP(S) 目录 |
@@ -116,7 +120,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | POST | `/api/components/import-playstore` | `multipart/form-data`，文件字段 `file`，每个文件一个（1–8 个）：Google 官方的 Google Play 版镜像压缩包 `x86_64-34_r14.zip`，或者那五个文件本身（文件名都不限） | 202 `Job`（`kind` 是 `playstore-import`，根任务，`index` 为 `-1`）：「使用我自己的文件」。不下载、不问许可协议。服务端把上传存到临时文件夹，任务结束删掉；任务按大小认出每个文件，压缩包核对 Google 仓库清单的大小和 SHA-1，五个文件各自核对写死的大小和 SHA-256；结果是 `PlayStoreImportResult`。上传本身不对时立即回 400：不是 multipart 是 `usage`，没有 `file` 字段是 `usage`，空文件、超过 8 个、单个比压缩包还大是 `invalid_argument`。文件被拒收时任务以 `components_rejected` 失败，什么也不改，`details.reason`：`unknown_file`（大小既不是压缩包也不是五个文件之一）、`mismatch`（大小对上了、哈希对不上）、`incomplete`（只给了一部分，根目录里又没有其余的）；另一个补全或导入在跑是 409 `busy`；空间不够 422 `precheck_failed` |
 | POST | `/api/windows/arrange` | | `{count}`，按实例编号平铺当前虚拟桌面上可见、未最小化的模拟器主窗口。每个显示器独立排列，`count` 是已提交移动的窗口数。仅 Windows 支持，其他平台返回 422 `unsupported` |
 | GET | `/api/diag/recent-instances` | | `{instances: [...]}`：列出本目录最近七天有开机日志或开机失败现场的实例编号 |
-| POST | `/api/diag/collect` | `{instances?, out_dir?, stage_dir?, keep_stage?}` | 省略 `instances` 收集全部实例，空数组只收宿主公共信息，整数数组指定实例编号。202 `Job`（`kind` 是 `collect-info`，根任务，`index` 为 `-1`） |
+| POST | `/api/diag/collect` | `{instances?, out_dir?, stage_dir?, keep_stage?, bug_report?}` | 省略 `instances` 收集全部实例，空数组只收宿主公共信息，整数数组指定实例编号；只有 `/api/info` 的 `bug_report_supported` 为 `true`（目前仅 Windows）时才可设 `bug_report: true`，对所选运行中实例附带完整系统报告（较大，含更多隐私，只放进 crash 文件夹）。不支持的宿主在创建任务前返回 422 `unsupported`；省略或设为 `false` 仍可正常导出普通问题包。202 `Job`（`kind` 是 `collect-info`，根任务，`index` 为 `-1`） |
 | GET | `/api/diag/report-config` | | `{"text":"…"}` |
 | GET | `/api/boss-keys` | | `{"supported","taken"}`：`supported` 是这个管理器有老板键（Windows，托盘图标放成了）；`taken` 是已知被别的程序占着的键（注册或试注册没成），没有是 `[]` |
 | POST | `/api/boss-keys/check` | `{key}` | `{"key","taken"}`：`key` 是存下来的写法（`"Ctrl+Alt+Shift+1"`；`""`、`"none"` 是不要，回 `""`），`taken` 是现在试注册（注册上马上注销）没成；这个管理器自己为别的实例注册着的不算。键写得不对 400 `invalid_argument`，没有老板键 422 `unsupported` |
@@ -158,14 +162,16 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
  "result":null,"error":null,"warnings":[]}
 ```
 
-- `kind`：`start` / `stop` / `install` / `create` / `components` / `collect-info` / `disk-compact` / `clone` / `playstore-install` / `playstore-uninstall` / `playstore-import` / `bridge-restore` / `gles32-on` / `gles32-off` / `update`（0.3.0 起没有重启，也没有显示 / 隐藏窗口）。
+- `kind`：`start` / `stop` / `install` / `create` / `components` / `collect-info` / `disk-compact` / `disk-reclaim` / `clone` / `app-root` / `playstore-install` / `playstore-uninstall` / `playstore-import` / `bridge-restore` / `gles32-on` / `gles32-off` / `update`（0.3.0 起没有重启，也没有显示 / 隐藏窗口）。
 - `state`：`running` / `done` / `failed` / `canceled`。
-- `progress.step`：开机用 emu 的 `launch` / `boot` / `tune` / `ime` / `first_boot` / `vulkan_fix` / `done`；关机（含等被取消的开机停下）是 `stop`，安装是 `install`，这两种做完是 `done`；整理磁盘进行中是 `disk_compact`、做完是 `done`；复制实例是 `copy`（`done` / `total` 按复制的字节折成千分比）（进行中没有百分比，`total` 为 0，页面显示不定长进度条；做完 `done` = `total` = 1000）；装执行桥的每一轮是 `bridge`；商店的装、卸进行中是 `playstore-install` / `playstore-uninstall`（没有百分比）、做完是 `done`；导入时核对文件是 `verifying`、解压镜像是 `extracting`（`done` / `total` 是字节）；导入游戏是 `precheck` / `start` / `estimate` / `copy` / `install`（`done` / `total` 是整个导入的千分比，几个应用连着算；`copy` 里的 `remaining`、`speed` 和 `estimate` 行的 `estimate` 见 `import-game`）；新建是 `create`、其中几次开机的上述各步（开机做完是 `setup`）、`create_stop`、`done`，几次开机合成一条不回退的进度。`total` 一律 1000。
+- `progress.step`：开机用 emu 的 `launch` / `boot` / `tune` / `ime` / `first_boot` / `vulkan_fix` / `done`；关机（含等被取消的开机停下）是 `stop`，安装是 `install`，这两种做完是 `done`；整理磁盘进行中是 `disk_compact`、做完是 `done`；回收并整理依次是 `reclaim_boot` / `reclaim_trim` / `reclaim_wait` / `reclaim_stop` / `reclaim_compact` / `reclaim_restart`（开回来），每步没有百分比，做完是 `done`；复制实例是 `copy`（`done` / `total` 按复制的字节折成千分比）（进行中没有百分比，`total` 为 0，页面显示不定长进度条；做完 `done` = `total` = 1000）；装执行桥的每一轮是 `bridge`；商店的装、卸进行中是 `playstore-install` / `playstore-uninstall`（没有百分比）、做完是 `done`；导入时核对文件是 `verifying`、解压镜像是 `extracting`（`done` / `total` 是字节）；导入游戏是 `precheck` / `start` / `estimate` / `copy` / `install`（`done` / `total` 是整个导入的千分比，几个应用连着算；`copy` 里的 `remaining`、`speed` 和 `estimate` 行的 `estimate` 见 `import-game`）；新建是 `create`、其中几次开机的上述各步（开机做完是 `setup`）、`create_stop`、`done`，几次开机合成一条不回退的进度。`total` 一律 1000。
 - 安装任务的 `result.apk` 是用户上传的文件名，不是服务端的临时路径（临时文件任务结束就删了）。
-- `progress` 在没有进度时为 `null`；`result` 是 `StartResult` / `StopResult` / `InstallResult` / `DiskCompactResult` / `InstanceInfo`（新建）/ `PlayStoreResult` / `PlayStoreImportResult` / `GLES32Result`，没完成时为 `null`；`error` 失败时是错误对象，否则 `null`。
+- `progress` 在没有进度时为 `null`；`result` 是 `StartResult` / `StopResult` / `InstallResult` / `DiskCompactResult` / `DiskReclaimResult` / `InstanceInfo`（新建）/ `PlayStoreResult` / `PlayStoreImportResult` / `GLES32Result`，没完成时为 `null`；`error` 失败时是错误对象，否则 `null`。
 - 页面怎么提示失败：卡片下面不放失败提示框。有任务失败（`state` 为 `failed`，什么种类都算；`canceled` 不算），或有实例是 `create_failed` 而管理器里没有它的新建任务（比如命令行建的），而这一条还没在「问题反馈」里看过时，顶栏的「问题反馈」入口和不能开机时的「组件」一样变红、一明一暗地闪，悬停和读屏说是哪几条。点开直接定位到最新的那条（在「最近任务和消息」里，带原因、建议，内存不够的带「调小内存」）；没有任务的 `create_failed` 实例按任务的样子列在最上面。卡片视图不显示状态标签（读屏照旧读得到状态名）；「开机失败」「新建失败」时画面区写着失败，悬停是原因和建议，点画面区（或按 Enter、空格）打开「问题反馈」定位到那条任务（开机失败的重新开机在「更多」里；列表视图的状态标签照旧）；没有任务的新建失败定位到最上面那台实例的那一行。抽屉里列出来就算看过，入口变回原样；看过的记在页面的 `localStorage`（`modavd.feedback.seen:<根目录>`，最近 100 条），刷新不会再闪。软件渲染、磁盘空间这类一直在的状态不算。失败时右下角的提示照旧。
 
 `DiskCompactResult` 保留非负的 `freed_bytes`。`before_on_disk_bytes` 和 `after_on_disk_bytes` 是整理前后宿主实际占用，新增的 `on_disk_delta_bytes` 等于后者减前者，正值表示占用增大。`skipped=true` 表示检查通过、预计收益不足，未重写原盘；此时前后占用相等、变化和释放量均为零。结果还包含 `reclaim_threshold_bytes` 和可省略的 `estimated_reclaimable_bytes`，详见 [整理预算与结果契约](../emu/COMPACT.md)。
+
+`DiskReclaimResult` 的字段：`was_running`（开始时实例开着）、`restarted`（原来开着，已按原来的方式开回来；整理没做成时也会开回来）、`stopped`（原来关着，做完仍关着）、`trim_confirmed`（客体的 vold 报告了 /data 回收完成）、可省略的 `trim_timed_out`（等到上限，照常整理了）和 `trim_message`（没确认完成的原因）、可省略的 `reclaim_skipped`（没有 root，没试回收，只整理了）和 `reclaim_message`（没回收的原因）、`discard_max_bytes`、`compact`（`DiskCompactResult`，没做到整理时为 `null`）。
 - 同一实例同时只能有一个任务在跑，第二个回 409 `busy`。普通开机过程中仍可关机。
 - Windows 上，从执行桥第一次需要关机重开到这次开机任务结束，普通关机和强制关机都返回 409 `busy`（`error.details.reason` 为 `starting`）。若请求通过预检后才开始重启，或重启进度不可读，接口可能先返回 202，随后关机任务以同样的 `busy` 失败。两种情况都不会取消开机任务。
 - 主动取消开机任务只停止等待，模拟器继续开机。关机打断开机时，开机任务返回 `canceled`，并带 `error.details.reason: "stopped"`。同一进程或不同进程发起关机都可能打断开机。
@@ -316,6 +322,13 @@ ModAVD/ModAVD#101，只有 Windows。
 `dpi` 是 0（跟随分辨率，默认）或 160、240、280、320、400、480 之一，记在 `mas-avd.json` 的 `instances.<i>.dpi`，每次开机前写进 config.ini 的 `hw.lcd.density`，换分辨率时保留；`config.dpi` 是下次开机用的 DPI，`config.dpi_setting` 是设的值（0 = 跟随分辨率）。`orientation` 是 `landscape`（横屏，默认）或 `portrait`（竖屏），写进 config.ini 的 `hw.initialOrientation`。设置方向时使用横画布，已有实例保留原画布直到重新设置方向。安卓的旋转值相对于画布的自然方向。竖屏实例允许应用请求横屏，横屏实例固定方向；`config.orientation` 是当前设置。通过 API 修改的设置在下次开机生效。点击模拟器标题栏的旋转按钮会立即转屏，并保留原画布尺寸。
 
 画面点击按当前截图的尺寸换算并校验。运行中改档时，`config` 表示下次开机设置，当前画面和点击坐标在重启前保持原尺寸。
+
+### 新引擎允许给应用 root
+
+- `InstanceInfo.next_app_root` 和任务结果都是 `AppRootStatus`。`index` 为实例编号，`setting` 为 `auto`、`on` 或 `off`，`enabled` 为按当前推荐解析后的开关值（`auto` 目前是关）。`blocked` 表示配置或本次开机未启用 KernelSU。`manager_installed` 仅在明确执行 `app-root` 操作时按需探测；列表、实例详情、关机或无法确认时为 `null`。`settings_invalid` 表示配置文件读不出或应用 root 设置无效，此时不会自动更改授权，也不代表已关闭。`cleanup_pending` 表示清理授权和冷启动尚未全部完成，应用可能仍能使用 root。`unreadable` 表示应用 root 状态文件读不出，此时应用 root 保持原样，不能从界面关闭。经典实例和已停用的预览镜像没有这个对象。
+- 命令行 `modavd app-root <i> on|off|auto|status --json` 返回相同字段。设置保存在 `modavd.toml` 的 `[guest]` 下，`next_app_root` 可写 `true`、`false` 或 `"auto"`。`next_kernelsu = "off"` 时开启会报 `not_ready`。
+- 开启前须确认。拿到 root 的应用能读写整台实例的数据，部分游戏可能查到 KernelSU 应用。运行时立即安装，关机时下次开机安装。只用校验过的随包 APK，不联网。每个应用的授权由用户在 KernelSU 管理应用中选择。
+- 关闭会卸载管理应用、清除所有应用的授权并自动重启一次。关着时等下次带 KernelSU 开机再做。确认 `cleanup_pending` 已清除后再判断撤权完成。
 
 ### KernelSU（实验）
 

@@ -382,6 +382,7 @@ func newKeeperFixture(t *testing.T, self *win.Process, handles ...uintptr) *keep
 		me = *self
 	}
 	k := newWindowKeeper(m, i, ops, logx.New(logs.Sink()), "round-1", me, nil)
+	k.Engine(q)
 	t.Cleanup(func() { k.Close("test end", time.Second) })
 	return &keeperFixture{t: t, m: m, i: i, q: q, ops: ops, k: k, logs: logs}
 }
@@ -1448,18 +1449,25 @@ func newOverlayFixture(t *testing.T) *overlayFixture {
 	}
 	f := &overlayFixture{t: t, m: m, i: i, emu: e, q: q, code: make(chan int, 1)}
 	f.boot.Store(&[2]bool{false, false})
-	me, _ := host.FindProcess(uint32(os.Getpid()))
 	// the start of this round has published its marker, and the boot watch of the qemu is there (what the overlay looks for
 	// before it disables anything)
 	m.writeSetupMarker(i, setupMarker{QemuPID: q.PID, QemuCreated: q.Created, ValidUntil: time.Now().Add(time.Hour).Unix(),
 		AliveMS: readyClockMS(), Round: testRound})
 	f.guardian()
-	f.run = newOverlayRun(m, i, logx.Nop(), me, testRound)
-	f.run.bootID = func(context.Context) string { return "" }
-	f.run.workAreas = func() []win.Rect { return nil } // the stand-in's windows are off every display on purpose
-	f.run.find = func() (host.Process, bool, error) { return q, true, nil }
-	f.run.probe = func(context.Context) (bool, bool) { b := f.boot.Load(); return b[0], b[1] }
+	f.run = f.newRun()
 	return f
+}
+
+// newRun makes the overlay run of the fixture's instance as it is now (again, for a test that changed the instance
+// after the fixture was made).
+func (f *overlayFixture) newRun() *overlayRun {
+	me, _ := host.FindProcess(uint32(os.Getpid()))
+	run := newOverlayRun(f.m, f.i, logx.Nop(), me, testRound)
+	run.bootID = func(context.Context) string { return "" }
+	run.workAreas = func() []win.Rect { return nil } // the stand-in's windows are off every display on purpose
+	run.find = func() (host.Process, bool, error) { return f.q, true, nil }
+	run.probe = func(context.Context) (bool, bool) { b := f.boot.Load(); return b[0], b[1] }
+	return run
 }
 
 func (f *overlayFixture) start() {
@@ -1945,7 +1953,9 @@ func TestKeeperNeedsWholeIdentities(t *testing.T) {
 	}
 	// a qemu with no creation time
 	g := newKeeperFixture(t, nil, 363)
-	g.k.Track(win.Process{PID: g.q.PID}, handlesOf(363))
+	half := win.Process{PID: g.q.PID}
+	g.k.Engine(half)
+	g.k.Track(half, handlesOf(363))
 	g.k.Decide()
 	time.Sleep(700 * time.Millisecond)
 	if g.ops.calls != 0 {
@@ -1981,6 +1991,7 @@ func TestKeeperWaitsForTheBootWatchOfTheNewQemu(t *testing.T) {
 	f.k.Decide()
 	eventually(t, "the first qemu's window is disabled", 3*time.Second, func() bool { return !f.ops.Enabled(421) })
 	time.Sleep(1100 * time.Millisecond) // longer than the wait: it must not count against the new qemu
+	f.k.Engine(q2)
 	f.k.Track(q2, handlesOf(422))
 	time.Sleep(450 * time.Millisecond)
 	if f.ops.setCallsOf(422) != 0 || !f.ops.Enabled(422) {
@@ -2000,6 +2011,7 @@ func TestKeeperWaitsForTheBootWatchOfTheNewQemu(t *testing.T) {
 	if g.ops.calls != 0 {
 		t.Fatal("a window was disabled although the boot watch never came")
 	}
+	g.k.Engine(r2)
 	g.k.Track(r2, handlesOf(424))
 	eventually(t, "the new qemu is not given up on with the first", 3*time.Second, func() bool { return !g.ops.Enabled(424) })
 }

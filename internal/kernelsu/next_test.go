@@ -12,11 +12,11 @@ import (
 func TestNextProfileKMI(t *testing.T) {
 	for _, r := range []string{"6.12.81-android16-6-gabc", "6.12.110-android16-7"} {
 		p, err := NextProfile(r)
-		if err != nil || p.KMI != "android16-6.12" || p.Version != "3.3.2" || len(p.Files) != 3 {
+		if err != nil || p.KMI != "android16-6.12" || p.Version != "3.3.2" || len(p.Files) != 4 {
 			t.Fatal(p, err)
 		}
 		for j, f := range p.Files {
-			if f.Name != []string{"ksuinit", "kernelsu.ko", "ksud"}[j] || len(f.SHA256) != 64 || f.Size == 0 {
+			if f.Name != []string{"ksuinit", "kernelsu.ko", "ksud", "manager.apk"}[j] || f.IsManager != (f.Name == "manager.apk") || len(f.SHA256) != 64 || f.Size == 0 {
 				t.Fatal(f)
 			}
 		}
@@ -49,7 +49,9 @@ func TestNextRamdisk(t *testing.T) {
 		p.Files[i].SHA256 = fmt.Sprintf("%x", sha256.Sum256(b))
 	}
 	for j, f := range p.Files {
-		set(j, f.Name)
+		if !f.IsManager {
+			set(j, f.Name)
+		}
 	}
 	build := func() string {
 		path, err := NextRamdisk(filepath.Join(dir, "cache"), base, dir, p)
@@ -88,6 +90,9 @@ func TestNextRamdisk(t *testing.T) {
 		if j < 0 {
 			input("ramdisk.img", stock("different"))
 		} else {
+			if p.Files[j].IsManager {
+				continue
+			}
 			set(j, "different")
 		}
 		changed := build()

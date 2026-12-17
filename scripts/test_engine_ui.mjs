@@ -174,7 +174,7 @@ const ENGINE_NO_ENGINE = { engine: 'next', components: [
   { id: 'system-image', name: '系统镜像 Android 37.0 Google Play x86_64', installed: true },
 ] };
 
-async function createForm({ preview = false, engines, errors = [], report = ENGINE_OK, get, check } = {}) {
+async function createForm({ preview = false, engines, errors = [], report = ENGINE_OK, get, check, instances = [] } = {}) {
   const posts = [];
   const gets = [];
   const fetches = [];
@@ -206,7 +206,7 @@ async function createForm({ preview = false, engines, errors = [], report = ENGI
     },
     'actions.js': { onJob: noop, copy: noop, openFolder: noop, stop: noop },
   });
-  m.S.list = { instances: [], preview_engines: preview, ...(engines ? { engines } : {}) };
+  m.S.list = { instances, preview_engines: preview, ...(engines ? { engines } : {}) };
   if (check) m.S.check = check;
   m.mod.openCreate({ fetch: (o) => { fetches.push(o); } });
   const dlg = dialogs[0];
@@ -217,9 +217,24 @@ async function createForm({ preview = false, engines, errors = [], report = ENGI
 
 const NEXT = { kind: 'next', known: true, boot: false, resume: false, bridge: false, play_store: true, kernelsu: false,
   guest_lib_patches: false, app_proxy: false, app_keepalive: false, diagnostics: false, gles32: false,
-  disk: { info: true, compact: true, trim: true, download_disk: false, grow: false },
+  disk: { info: true, compact: true, trim: true, download_disk: true, grow: false },
   keymap: false, memory_choices: [3072, 4096, 6144], default_memory_mb: 6144 };
 const optionValues = (select) => select.childNodes.filter((x) => x.tagName === 'OPTION').map((x) => x.value);
+
+// ModAVD/ModAVD#658: the name hint is the number the server picks first (avd.FreeIndex: the first free one after the
+// highest instance, a gap only when none is left there), not the smallest free one.
+test('the name hint takes the first number after the highest instance, not the smallest gap', async () => {
+  const hintOf = (c) => all(c.dlg.options.body).find((x) => /不填就显示/.test(x.textContent))?.textContent;
+  const instances = (...indexes) => indexes.map((index) => ({ index }));
+  const gap = hintOf(await createForm({ instances: instances(0, 1, 3) }));
+  assert.match(gap, /emu-4/);
+  assert.doesNotMatch(gap, /emu-2/);
+  // nothing free after the highest: the smallest gap
+  assert.match(hintOf(await createForm({ instances: instances(0, 2, 3, 4, 6, 7, 8, 9) })), /emu-1/);
+  // the reserved 5 is skipped, and with no instance the first is 0
+  assert.match(hintOf(await createForm({ instances: instances(0, 1, 2, 3, 4) })), /emu-6/);
+  assert.match(hintOf(await createForm({})), /emu-0/);
+});
 
 test('no engine offered: no engine choice and no engine in the create request', async () => {
   const c = await createForm({});
@@ -507,6 +522,7 @@ async function card(inst, { preview = true, caps, check } = {}) {
   const opened = [];
   const fetches = [];
   const toasts = [];
+  const dialogs = [];
   const m = await load('cards.js', {
     'api.js': { api: {
       post: async (path, body) => {
@@ -515,8 +531,8 @@ async function card(inst, { preview = true, caps, check } = {}) {
       },
     } },
     'dom.js': dom,
-    'format.js': Object.fromEntries(['label', 'ownTitle', 'stripInst', 'pct', 'cfgText', 'quoted', 'defaultName', 'uptime', 'dur', 'diskCompactText', 'playStoreText', 'ksuText', 'gles32Text'].map((k) => [k, (x) => typeof x === 'string' ? x : ''])),
-    'ui.js': { toast: (o) => toasts.push(o), toastError: noop, copyText: noop, openMenu: noop },
+    'format.js': Object.fromEntries(['label', 'ownTitle', 'stripInst', 'pct', 'cfgText', 'quoted', 'defaultName', 'uptime', 'dur', 'diskCompactText', 'diskReclaimText', 'playStoreText', 'ksuText', 'gles32Text'].map((k) => [k, (x) => typeof x === 'string' ? x : ''])),
+    'ui.js': { toast: (o) => toasts.push(o), toastError: noop, copyText: noop, openMenu: noop, openDialog: (o) => { dialogs.push(o); return { close: noop }; } },
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: () => null },
     'viewer.js': { openViewer: noop, openLogs: noop },
@@ -538,7 +554,7 @@ async function card(inst, { preview = true, caps, check } = {}) {
   m.mod.initGrid(h('div'));
   const c = m.mod.makeCard(3);
   m.mod.updateCard(c, full);
-  return { ...m, c, inst: full, posts, opened, fetches, toasts };
+  return { ...m, c, inst: full, posts, opened, fetches, toasts, dialogs };
 }
 
 const tline = (c) => all(c.el).find((x) => x.className === 'card-tline');
@@ -612,7 +628,7 @@ test('preview off: even an engine value adds no mark', async () => {
 
 const NEXT_CAPS = { known: true, clone: true, boot: false, resume: false, bridge: false, play_store: true, kernelsu: false,
   guest_lib_patches: false, app_proxy: false, app_keepalive: false, diagnostics: false, gles32: false,
-  disk: { info: true, compact: true, trim: true, download_disk: false, grow: false }, keymap: false };
+  disk: { info: true, compact: true, trim: true, download_disk: true, grow: false }, keymap: false };
 const UNKNOWN_CAPS = { known: false, clone: false, boot: false, resume: false, bridge: false, play_store: false, kernelsu: false,
   guest_lib_patches: false, app_proxy: false, app_keepalive: false, diagnostics: false, gles32: false,
   disk: { info: false, compact: false, trim: false, download_disk: false, grow: false }, keymap: false };
@@ -634,12 +650,45 @@ test('the Play image menu offers offline compaction and clone without store tran
   assert.equal(off.named('复制实例').disabled, false);
   assert.equal(off.named('整理磁盘').disabled, false);
   assert.match(off.named('整理磁盘').title, /回收/);
-  assert.equal(on.named('整理磁盘').disabled, true);
+  // a running instance is offered too now: the reclaim shuts it down and starts it again
+  assert.equal(on.named('整理磁盘').disabled, false);
   for (const label of ['补全 Google Play 商店…', '移除 Google Play 商店…', '启用 KernelSU（实验）…',
     '恢复更新前的执行桥', '开启报告 GLES 3.2（实验）…', '按应用走代理…', '按键映射…']) {
     assert.equal(off.labels.includes(label), false, label);
     assert.equal(on.labels.includes(label), false, label);
   }
+});
+
+test('only next offers app root and asks about both risks before enabling it', async () => {
+  const entry = '允许给应用 root…';
+  assert.equal((await menu({})).named(entry), undefined);
+  const show = (state) => menu({ engine: 'next', next_app_root: state }, { caps: NEXT_CAPS });
+  assert.equal((await show({ blocked: true })).named(entry).disabled, true);
+  const m = await show({ enabled: false });
+  m.named(entry).run();
+  assert.equal(m.posts.length, 0);
+  const d = m.dialogs[0];
+  assert.match(d.body.textContent, /读写整台实例的数据/);
+  assert.match(d.body.textContent, /游戏可能查到.*KernelSU/);
+  await d.onSubmit();
+  assert.deepEqual(m.posts, [{ path: '/api/instances/3/app-root', body: { enabled: true } }]);
+  const on = await show({ enabled: true, manager_installed: true });
+  const off = on.named('关闭「允许给应用 root」…');
+  assert.match(off.hint, /已安装/);
+  off.run();
+  assert.match(on.dialogs[0].body.textContent, /清除.*重启/);
+  // An unreadable state file keeps the real grants: no switch-off that can only fail.
+  const bad = await show({ enabled: true, unreadable: true });
+  assert.equal(bad.named('关闭「允许给应用 root」…'), undefined);
+  assert.equal(bad.named('应用 root').disabled, true);
+  assert.match(bad.named('应用 root').hint, /读不出/);
+  const pending = await show({ cleanup_pending: true, settings_invalid: true });
+  assert.equal(pending.named(entry), undefined);
+  assert.equal(pending.named('应用 root').disabled, true);
+  assert.match(pending.named('应用 root').hint, /待撤销.*不能自动清理/);
+  assert.match(pending.named('应用 root').title, /next_app_root/);
+  const invalid = await show({ settings_invalid: true });
+  assert.match(invalid.named('应用 root').hint, /授权保持原样/);
 });
 
 test('the classic menu keeps every item (no caps, preview on or off)', async () => {
@@ -946,6 +995,46 @@ test('the settings of a classic instance are exactly as before', async () => {
   assert.equal(cellOf('s-diagnostics').hidden, false);
 });
 
+// ---- the renderer rows of 设置 (forms.js, format.js; ModAVD/ModAVD#612)
+
+const RENDERER_INST = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false, engine: 'next', engine_caps: NEXT,
+  config: { memory_mb: 6144, cpu: 6, fps: 60, resolution: 1080, data_partition_gb: 64, data_disk_mode: 'manual' },
+  ports: {}, screencap: {},
+  renderer: 'GLES: Google (Google Inc.), Android Emulator OpenGL ES Translator (lavapipe (Mesa 24.2)), OpenGL ES 3.2' };
+
+test('classic settings ignore hw.gpu.mode and still report a driver fallback', async () => {
+  for (const gpu_mode of ['host', 'software']) {
+    const s = await settings({ ...RENDERER_INST, engine: '', engine_caps: undefined, gpu_mode, software_renderer: true });
+    const text = s.dlg.form.textContent;
+    assert.ok(!text.includes('渲染方式'), text);
+    assert.ok(text.includes('显卡驱动有问题，退回了软件渲染'), text);
+  }
+});
+
+test('设置 shows the render setting and the renderer apart, and says 退回 only when hardware was chosen', async () => {
+  const fell = await settings({ ...RENDERER_INST, gpu_mode: 'host', software_renderer: true });
+  const fellText = fell.dlg.form.textContent;
+  assert.ok(fellText.includes('渲染方式'), fellText);
+  assert.ok(fellText.includes('硬件（host）'), fellText);
+  assert.ok(fellText.includes('显卡驱动有问题，退回了软件渲染'), fellText);
+  const chose = await settings({ ...RENDERER_INST, gpu_mode: 'software', software_renderer: true });
+  const choseText = chose.dlg.form.textContent;
+  assert.ok(choseText.includes('渲染方式'), choseText);
+  assert.ok(choseText.includes('软件（software）'), choseText);
+  assert.ok(choseText.includes('lavapipe'), choseText);
+  assert.ok(!choseText.includes('退回'), choseText);
+});
+
+test('设置 says a record made with another render setting is the last result, not a driver problem', async () => {
+  // The user changed the setting after the detection (or the re-detection after a boot gave nothing): the
+  // renderer shown belongs to another setting, so it is not reported as the driver having fallen back.
+  const stale = await settings({ ...RENDERER_INST, gpu_mode: 'host', software_renderer: true, renderer_stale: true });
+  const text = stale.dlg.form.textContent;
+  assert.ok(text.includes('上次检测的结果，下次开机会重新检测'), text);
+  assert.ok(!text.includes('退回'), text);
+  assert.ok(!text.includes('显卡驱动有问题'), text);
+});
+
 // ---- 数据盘详情: read on demand, never with the list poll (forms.js)
 
 const DETAIL_INST = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false, engine: 'next',
@@ -994,8 +1083,13 @@ test('a classic instance shows only the disk details it has', async () => {
 
 // ---- 补全组件 for the new engine (diagnostics.js)
 
-async function engineFetchDialog() {
-  const posts = [];
+async function engineFetchDialog(legacy = null, prune = null) {
+  const posts = [], notices = [];
+  let reads = 0;
+  const preview = () => {
+    reads++;
+    return plain(legacy || { blocked: false, instances: [], items: [], bytes: 0 });
+  };
   const dialogs = [];
   const m = await load('diagnostics.js', {
     'dom.js': dom,
@@ -1003,8 +1097,20 @@ async function engineFetchDialog() {
       get: async (path) => path.startsWith('/api/components/license')
         ? { license: 'TERMS', license_source: 'mock', license_sha256: 'ab'.repeat(32) }
         : path === '/api/components' ? { root: 'X', components: [], play_store: { ready: false, files: [] } }
-          : path === '/api/components/source' ? { source: 'auto', mirror_urls: [] } : {},
-      post: async (path, body) => { posts.push({ path, body: plain(body) }); return { id: 'j1', kind: 'components', index: -1, state: 'running' }; },
+          : path === '/api/components/source' ? { source: 'auto', mirror_urls: [] }
+            : path === '/api/components/legacy' ? preview() : {},
+      post: async (path, body) => {
+        posts.push({ path, body: plain(body) });
+        if (path === '/api/components/prune-legacy') {
+          if (prune) return prune(body);
+          const removed = legacy.items.filter(it => body.ids.includes(it.id));
+          const removed_bytes = removed.reduce((n, it) => n + it.bytes, 0);
+          legacy.items = legacy.items.filter(it => !body.ids.includes(it.id));
+          legacy.bytes -= removed_bytes;
+          return { root: 'X', removed, removed_bytes };
+        }
+        return { id: 'j1', kind: 'components', index: -1, state: 'running' };
+      },
       put: async () => ({}),
     } },
     'ui.js': {
@@ -1013,12 +1119,12 @@ async function engineFetchDialog() {
         dialogs.push(ctl);
         return ctl;
       },
-      toast: noop, toastError: noop, copyText: noop,
+      toast: n => notices.push(n), toastError: e => notices.push(e), copyText: noop,
     },
     'panels.js': {},
     'actions.js': { onJob: noop, notifyJob: noop, cancelJob: noop, importAdvice: (e) => e.advice || '' },
   });
-  return { ...m, posts, dialogs };
+  return { ...m, posts, dialogs, notices, reads: () => reads };
 }
 
 test('the image download keeps the license prompt and leaves the next store unchecked', async () => {
@@ -1049,6 +1155,99 @@ test('the classic 补全组件 still sends no engine', async () => {
   await turns();
   const post = d.posts.find((x) => x.path === '/api/components/fetch');
   assert.equal('engine' in post.body, false);
+});
+
+test('the 0.51 leftovers are listed with their size and deleted only after the confirmation', async () => {
+  const legacy = { blocked: false, instances: [], bytes: 2 * 2 ** 30 + 300 * 2 ** 20, items: [
+    { id: 'system-image', name: 'Android 17 调试版系统镜像', path: 'sdk\\system-images\\android-37.0\\google_apis\\x86_64', bytes: 2 * 2 ** 30 },
+    { id: 'play-store', name: '商店组件 play-store-next', path: 'sdk\\playstore-next', bytes: 300 * 2 ** 20 },
+  ] };
+  const d = await engineFetchDialog(legacy);
+  d.mod.openComponentFetch({ engine: 'next' });
+  await turns();
+  const body = d.dialogs[0].options.body;
+  const block = all(body).find((x) => x.className.includes('legacy-opt'));
+  assert.ok(block, 'the cleanup block is in the dialog');
+  assert.equal(block.hidden, false);
+  assert.match(body.textContent, /可以清理的旧组件/);
+  assert.match(body.textContent, /Android 17 调试版系统镜像：2\.0 GB/);
+  assert.match(body.textContent, /商店组件（play-store-next）：300 MB/);
+  assert.match(body.textContent, /共可腾出 2\.3 GB/);
+  const clean = all(block).find((x) => x.tagName === 'BUTTON' && x.textContent.includes('清理'));
+  assert.ok(clean, 'the cleanup button');
+  await clean.dispatch('click');
+  await turns();
+  assert.equal(d.dialogs.length, 2, 'a confirmation dialog opens');
+  assert.equal(d.posts.filter((x) => x.path === '/api/components/prune-legacy').length, 0, 'nothing is deleted before the confirmation');
+  await d.dialogs[1].options.actions.ok.dispatch('click');
+  await turns();
+  const post = d.posts.find((x) => x.path === '/api/components/prune-legacy');
+  assert.deepEqual(post.body, { ids: ['system-image', 'play-store'] });
+  assert.equal(block.hidden, true, 'the block goes once the leftovers are gone');
+  assert.equal(d.reads(), 2);
+  assert.match(d.notices.at(-1).title, /已删除Android 17 调试版系统镜像、商店组件（play-store-next）/);
+});
+
+test('cleanup uses the IDs shown when confirmation opened, even if another item appears', async () => {
+  const legacy = { blocked: false, instances: [], bytes: 10, items: [{ id: 'play-store', bytes: 10 }] };
+  const d = await engineFetchDialog(legacy);
+  d.mod.openComponentFetch({ engine: 'next' });
+  await turns();
+  const block = all(d.dialogs[0].options.body).find(x => x.className.includes('legacy-opt'));
+  await all(block).find(x => x.tagName === 'BUTTON' && x.textContent.includes('清理')).dispatch('click');
+  await turns();
+  legacy.items.push({ id: 'system-image', bytes: 99 });
+  await d.dialogs[1].options.actions.ok.dispatch('click');
+  await turns();
+  const post = d.posts.find(x => x.path === '/api/components/prune-legacy');
+  assert.deepEqual(post.body, { ids: ['play-store'] });
+  assert.equal(block.hidden, false);
+  assert.match(block.textContent, /Android 17 调试版系统镜像/);
+  assert.doesNotMatch(block.textContent, /商店组件/);
+});
+
+test('cleanup does not claim an item that disappeared before deletion', async () => {
+  const legacy = { items: [{ id: 'play-store', bytes: 10 }], bytes: 10 };
+  const d = await engineFetchDialog(legacy);
+  d.mod.openComponentFetch({ engine: 'next' });
+  await turns();
+  const block = all(d.dialogs[0].options.body).find(x => x.className.includes('legacy-opt'));
+  await all(block).find(x => x.tagName === 'BUTTON' && x.textContent.includes('清理')).dispatch('click');
+  legacy.items = [];
+  legacy.bytes = 0;
+  await d.dialogs[1].options.actions.ok.dispatch('click');
+  await turns();
+  assert.equal(d.reads(), 2);
+  assert.equal(d.notices.at(-1).title, '没有删除旧组件');
+  assert.equal(block.hidden, true);
+});
+
+test('partial cleanup reports both items and retries only the refreshed list', async () => {
+  const legacy = { blocked: false, instances: [], bytes: 30, items: [
+    { id: 'system-image', bytes: 20 }, { id: 'play-store', bytes: 10 },
+  ] };
+  const d = await engineFetchDialog(legacy, () => {
+    legacy.items = [{ id: 'play-store', bytes: 10 }];
+    legacy.bytes = 10;
+    throw { message: '路径已变化', advice: '请检查目录', details: { removed_components: 'system-image', failed_component: 'play-store' } };
+  });
+  d.mod.openComponentFetch({ engine: 'next' });
+  await turns();
+  const block = all(d.dialogs[0].options.body).find(x => x.className.includes('legacy-opt'));
+  const clean = all(block).find(x => x.tagName === 'BUTTON' && x.textContent.includes('清理'));
+  await clean.dispatch('click');
+  await d.dialogs[1].options.actions.ok.dispatch('click');
+  await turns();
+  assert.equal(d.dialogs[1].closed, true);
+  assert.equal(d.reads(), 2);
+  assert.equal(block.hidden, false);
+  assert.equal(clean.disabled, false);
+  assert.match(block.textContent, /已删除Android 17 调试版系统镜像。未能删除商店组件（play-store-next）：路径已变化/);
+  assert.equal(d.notices.at(-1).advice, '请检查目录');
+  assert.deepEqual(all(block).filter(x => x.tagName === 'LI').map(x => x.textContent.split('：')[0]), ['商店组件（play-store-next）']);
+  await clean.dispatch('click');
+  await d.dialogs[2].options.actions.ok.dispatch('click');
+  assert.deepEqual(d.posts.at(-1).body, { ids: ['play-store'] });
 });
 
 // ---- 任务详情: a new-type not_ready points at the engine's own components (panels.js)
@@ -1381,4 +1580,22 @@ test('the Play Store download with Android 14 installed is the request it always
     assert.equal('engine' in post.body, false);
     assert.equal(post.body.play_store, true);
   }
+});
+test('E33 keeps diagnostics on Android 17 for a declared Next-only package', async () => {
+  const { mod } = await load('images.js', { 'i18n.js': { t: (x) => x } });
+  for (const installed of [false, true]) {
+    const row = { id: 'system-image', name: 'Android 17', installed };
+    const check = {
+      components: [row, { id: 'window', optional: true, installed: false }],
+      system_image: { choice: false, images: [{ kind: 'next', installed }], satisfied_by: installed ? ['next'] : [] },
+      engine_checks: [{ kind: 'next', ready: installed, missing: installed ? [] : ['system-image'] }],
+    };
+    assert.deepEqual(plain(mod.requiredComponents(check)), [row]);
+    assert.deepEqual(plain(mod.optionalImages(check)), []);
+    assert.equal(mod.fetchMode(check), 'next');
+    assert.equal(mod.defaultCreateEngine(check), 'next');
+  }
+  const classic = { components: [{ id: 'system-image', name: 'Android 14', installed: true }] };
+  assert.equal(mod.fetchMode(classic), '');
+  assert.equal(mod.defaultCreateEngine(classic), 'classic');
 });

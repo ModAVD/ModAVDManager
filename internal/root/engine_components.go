@@ -111,6 +111,9 @@ func (r *Root) NextKernelSUStatus() ComponentStatus {
 	p := kernelsu.WindowsX64API37Profile
 	dir := p.NextDir(r.EngineEmulatorDir())
 	for _, f := range p.Files {
+		if f.IsManager {
+			continue
+		}
 		if _, err := p.ReadVerified(dir, f.Name); err != nil {
 			return c
 		}
@@ -183,7 +186,7 @@ func (r *Root) nextComponents() []ComponentStatus {
 	if fi, err := os.Stat(r.LauncherAPK()); err == nil && fi.Size() == LauncherAPKSize {
 		launcher.Installed = true
 	}
-	return []ComponentStatus{
+	out := []ComponentStatus{
 		sdkItem("platform-tools"),
 		emulator,
 		sdkItem("system-image"),
@@ -192,6 +195,12 @@ func (r *Root) nextComponents() []ComponentStatus {
 		{ID: "ime", Name: ImeName, Installed: isFile(r.ImeAPK()), Optional: true},
 		{ID: "installer", Name: InstallerName, Installed: isFile(r.InstallerAPK()), Optional: true},
 	}
+	if CurrentPlatform().Windows() {
+		if w := r.WindowProgramLayout(); w.Standalone || isFile(w.Exe()) {
+			out = append(out, r.nextWindowStatus(w))
+		}
+	}
+	return out
 }
 
 // MissingFor is Missing for one engine. For the classic engine it is exactly

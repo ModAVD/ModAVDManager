@@ -192,8 +192,8 @@ func (m *Manager) FreeIndex() (int, error) {
 	return m.freeIndex(existing)
 }
 
-// FreeIndexes are the n indexes a batch create takes, in order (ModAVD/ModAVD#240): the smallest free ones, each as
-// FreeIndex picks it. errs.Busy when fewer than n are free, saying how many are.
+// FreeIndexes are the n indexes a batch create takes, in order (ModAVD/ModAVD#240), each as FreeIndex picks it: after
+// the highest instance, then the gaps before it. errs.Busy when fewer than n are free, saying how many are.
 func (m *Manager) FreeIndexes(n int) ([]int, error) {
 	insts, err := avd.List(m.Root)
 	if err != nil {
@@ -232,8 +232,9 @@ func (m *Manager) CreateSpaceError() error {
 	return errs.New(errs.PrecheckFailed, it.Reason).WithAdvice(it.Advice)
 }
 
-// freeIndex is the smallest index that is not in existing, has no leftovers and whose ports (in the root's plan) are
-// free; an errs.InvalidArgument error when mas-avd.json's ports are not ones to start with (root.CheckPorts).
+// freeIndex is the index FreeIndex picks: the first valid one after the highest in existing that has no leftovers and
+// whose ports (in the root's plan) are free, else the smallest such gap before it; an errs.InvalidArgument error when
+// mas-avd.json's ports are not ones to start with (root.CheckPorts).
 func (m *Manager) freeIndex(existing map[int]bool) (int, error) {
 	if err := m.Root.CheckPorts(); err != nil {
 		return 0, err
@@ -313,14 +314,32 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	if err := m.notCreated(i, "不能修改"); err != nil {
 		return nil, err
 	}
-	// The switches the new engine's first version cannot apply are refused
+	// The switches the configured engine cannot apply are refused
 	// here, before any of this request is written (it may carry others too).
 	// The engine comes from a strict read: the list shows unreadable metadata
 	// as classic, and this request writes.
-	if req.AppKeepalive != nil || req.Diagnostics != nil {
+	entryEngine := in.Engine
+	diskChange := req.DataPartitionGB != nil || req.DataDiskAuto
+	serviceChange := req.AppKeepalive != nil || req.Diagnostics != nil
+	var growSpec engine.Spec
+	if serviceChange || diskChange {
 		spec, err := strictEngineAt(m, i, "没有修改")
 		if err != nil {
 			return nil, err
+		}
+		entryEngine = spec.Kind
+		if serviceChange {
+			if err := requireNextServices(in, (req.AppKeepalive != nil && !*req.AppKeepalive) || (req.Diagnostics != nil && *req.Diagnostics)); err != nil {
+				return nil, err
+			}
+		}
+		if diskChange && spec.Kind == engine.Next {
+			growSpec = spec
+			settings, _ := instsettings.Load(in.Dir, os.Getenv)
+			if settings.NextKernelSU == "off" {
+				return nil, errs.New(errs.Unsupported, "新引擎关闭了 KernelSU，不能扩展数据盘的文件系统").
+					WithAdvice("先把实例目录中 modavd.toml 的 guest.next_kernelsu 改为 on，再设置数据盘大小")
+			}
 		}
 		if req.AppKeepalive != nil {
 			if err := requireEngineFeature(spec, spec.Features.AppKeepalive, "应用保活"); err != nil {
@@ -352,11 +371,16 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	}
 	if req.Title != nil || req.MemoryMB != nil || req.CPU != nil || req.FPS != nil || req.Resolution != nil || req.DPI != nil ||
 		req.Orientation != nil || req.DataPartitionGB != nil || req.DataDiskAuto || req.Sound != nil {
-		applied, err = avd.Update(m.Root, i, avd.UpdateOptions{
+		options := avd.UpdateOptions{
 			Title: req.Title, MemoryMB: req.MemoryMB, CPU: req.CPU, FPS: req.FPS, Resolution: req.Resolution,
 			DPI: req.DPI, Orientation: req.Orientation, DataPartitionGB: req.DataPartitionGB,
 			DataDiskAuto: req.DataDiskAuto, Sound: req.Sound,
-		})
+		}
+		if growSpec.Kind == engine.Next {
+			applied, err = m.updateNextGrowth(ctx, i, growSpec, options)
+		} else {
+			applied, err = avd.Update(m.Root, i, options)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -385,6 +409,9 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 			}
 			if err := requireEngineFeature(spec, spec.Features.AppKeepalive, "应用保活"); err != nil {
 				return err
+			}
+			if spec.Kind != entryEngine || spec.Kind != in.Engine {
+				return errs.New(errs.NotReady, "实例引擎已变更，请重试")
 			}
 			meta.Set(appKeepaliveKey, jsonord.NewBool(*req.AppKeepalive))
 			return nil

@@ -443,6 +443,7 @@ func (m *Manager) removeLockFiles(i int) {
 	m.removeInstanceFile(i, m.createProgressPath(i))
 	m.removeInstanceFile(i, m.bootProgressPath(i))
 	m.removeInstanceFile(i, m.bootHistoryPath(i))
+	m.removeInstanceFile(i, m.reclaimHistoryPath(i))
 	m.removeInstanceFile(i, m.lockPath(i, bridgeTaskLock))
 	m.removeInstanceFile(i, m.lockPath(i, bridgeBootLock))
 	m.removeInstanceFile(i, m.createCancelPath(i))
@@ -451,6 +452,7 @@ func (m *Manager) removeLockFiles(i int) {
 	m.removeInstanceFile(i, m.zoneBootPath(i))
 	m.removeInstanceFile(i, m.clocksourcePath(i))
 	m.removeBootRecord(i)
+	m.removeInstanceFile(i, m.nextServiceBootPath(i))
 }
 
 // ---- instances ---------------------------------------------------------------------------------------------------

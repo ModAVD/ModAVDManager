@@ -105,7 +105,8 @@ type InstanceInfo struct {
 	PlayStore bool `json:"play_store"`
 	// PlayStorePartial: an install failed and could not take back all it put in (the record is "partial"); uninstall
 	// removes what is there, another install completes it.
-	PlayStorePartial bool `json:"play_store_partial"`
+	PlayStorePartial bool           `json:"play_store_partial"`
+	NextAppRoot      *AppRootStatus `json:"next_app_root,omitempty"`
 	// KernelSU: KernelSU was enabled on this instance (mas-avd.json instances.<i>.kernelsu, set by `ksu <i> install`,
 	// cleared by uninstall; kernelsu.go). Read from that record only; `ksu <i> status` asks the guest.
 	KernelSU        bool `json:"kernelsu"`
@@ -153,8 +154,17 @@ type InstanceInfo struct {
 	Initialized bool           `json:"initialized"` // first-boot setup done (mas-avd.json instances.<i>.initialized)
 	Launcher    string         `json:"launcher"`
 	Renderer    string         `json:"renderer"`
-	// SoftwareRenderer: the first boot found SwiftShader (no usable GPU driver).
-	SoftwareRenderer bool   `json:"software_renderer"`
+	// SoftwareRenderer: the renderer detection found a software implementation (SwiftShader, lavapipe / llvmpipe).
+	// Whether the setting asked for it or a driver problem caused it is GpuMode's to say (ModAVD/ModAVD#612).
+	SoftwareRenderer bool `json:"software_renderer"`
+	// GpuMode is config.ini's hw.gpu.mode as this query read it: the render setting the instance starts with
+	// ("host" hardware rendering, "software" software rendering); "" for classic or when the key is absent.
+	GpuMode string `json:"gpu_mode"`
+	// RendererStale: Renderer is the last detection, made with another render setting than GpuMode has now (the user
+	// changed it, or the re-detection after a boot gave no renderer). It may not describe this boot, so it is never
+	// reported as the driver having sent the guest back to software; the next launched boot reads it again
+	// (ModAVD/ModAVD#612). Omitted when false.
+	RendererStale    bool   `json:"renderer_stale,omitempty"`
 	Diagnostics      bool   `json:"diagnostics"`
 	DiagnosticsSince string `json:"diagnostics_since,omitempty"`
 	// BossKey is the instance's boss key as the manager uses it ("Ctrl+Alt+Shift+1"; instances.<i>.bossKey, or the
@@ -166,6 +176,9 @@ type InstanceInfo struct {
 	// DataSpace is the data disk's host side and /data's free space after the last boot (autogrow.go; the guest is not
 	// asked).
 	DataSpace DataSpace `json:"data_space"`
+	// DataGrowth describes pending Next disk or guest growth. Omitted on
+	// classic and after confirmed growth.
+	DataGrowth *DataGrowth `json:"data_growth,omitempty"`
 }
 
 // EngineCaps is what an instance's engine can do, as the page needs it
@@ -190,13 +203,11 @@ type EngineCaps struct {
 	PlayStore       bool `json:"play_store"`
 	KernelSU        bool `json:"kernelsu"`
 	GuestLibPatches bool `json:"guest_lib_patches"`
-	// AppProxy, AppKeepalive and Diagnostics: the after-boot steps of the
-	// per-app proxy, app keepalive and diagnostic logs. The new engine's
-	// first version runs none of them, so their settings are refused
-	// there (afterBootNext).
-	AppProxy     bool `json:"app_proxy"`
-	AppKeepalive bool `json:"app_keepalive"`
-	Diagnostics  bool `json:"diagnostics"`
+	// Next Play applies the per-app proxy at cold boot, not at save time.
+	AppProxy      bool `json:"app_proxy"`
+	ProxyNextBoot bool `json:"proxy_next_boot,omitempty"`
+	AppKeepalive  bool `json:"app_keepalive"`
+	Diagnostics   bool `json:"diagnostics"`
 	// GLES32: the reported OpenGL ES 3.2 switch (it needs the execution
 	// bridge's writable system image).
 	GLES32 bool `json:"gles32"`
@@ -280,7 +291,7 @@ type CreateRequest struct {
 	Engine   engine.Kind
 	Language *string // Windows: host (default), preserve, or a BCP 47 tag. Applied once.
 	TimeZone *string // Windows: host (default), preserve, or an IANA name. Set once, at the first boot (regionalLaunch).
-	Index    *int    // nil = the smallest free index whose ports are free
+	Index    *int    // nil = the first free index after the highest whose ports are free; a gap before it only when none is left
 	Title    string
 	MemoryMB *int
 	CPU      *int
@@ -387,9 +398,13 @@ type StartOptions struct {
 	installerXStockRecovery bool
 	// kernelSURamdisk is a private trial boot override used during KernelSU installation.
 	kernelSURamdisk string
-	nextRestarted   bool // one cold restart at most for first Play setup
+	nextRestarted   bool   // one cold restart for Play setup or app root revocation
+	stopTraceOrigin string // label only the immediate cold restart, not subsequent boots
 	// creating: create's own first boot (crud.go), which may boot an instance whose metadata says creating.
 	creating bool
+	// noAutoTrim: the caller trims itself after this boot (disk reclaim, reclaim.go), so the boot's
+	// automatic trim is left out (autotrim.go).
+	noAutoTrim bool
 	// bridgeMarker: Start wants the execution bridge on this instance, so a launch places its boot marker first.
 	bridgeMarker bool
 	// bridgePrep: the caller (Bridge) knows this launch installs the execution bridge, so it is headless even with
@@ -412,6 +427,8 @@ type Progress struct {
 	Message string // Chinese, for people
 	Done    int
 	Total   int
+	// StepPercent is the local percentage within a reclaim stage (CLI); Done/Total is the whole job.
+	StepPercent int `json:"-"`
 	// A game import's copy step (importProgress): the bytes of the current app moved and in all, the bytes per second
 	// now and the seconds left for the whole import. Speed and Remaining are 0 while they are not known: no
 	// remaining time is made up for a stage that moves no bytes or the first seconds of a transfer.
@@ -477,6 +494,8 @@ type StopOptions struct {
 	BeforeShutdown func()
 	// creating: the setup's own shutdown or bridge restart, while it holds the create lock.
 	creating bool
+	// traceOrigin only labels shutdown timing; it never selects a lifecycle path.
+	traceOrigin string
 	// expect: stop only this qemu (PID and creation time). When the instance was restarted since, nothing is
 	// shut down and the result's Method is "kept".
 	expect *host.Process
@@ -551,9 +570,9 @@ type CheckResult struct {
 	SystemImage *SystemImageInfo `json:"system_image,omitempty"`
 }
 
-// SystemImageInfo is the system image item of the required check on a root where Android 14 or Android 17 may be
-// used. Choice is true then; SatisfiedBy names the installed images that meet it ("classic" = Android 14, "next" =
-// Android 17), empty while neither is installed. Images lists both.
+// SystemImageInfo reports how the system image requirement is met. Choice
+// lists both images where either may be used. A Next-only package lists only
+// its Android 17 image, with Choice false. SatisfiedBy lists installed kinds.
 type SystemImageInfo struct {
 	Choice      bool               `json:"choice"`
 	SatisfiedBy []string           `json:"satisfied_by"`

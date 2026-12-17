@@ -4,7 +4,7 @@ package emu
 // file or runs qemu-img -- the disk commands (CLI, HTTP and MCP all go through
 // the Manager's Disk* methods), the boot's automatic steps (auto grow, auto
 // trim, download disk, prefetch), and `set --data-gb`, which avd.Update
-// refuses for a new instance.
+// checks again under the configuration lock.
 
 import (
 	"modavd/internal/avd"
@@ -19,8 +19,7 @@ func diskToolRefusal(i int, k engine.Kind, what string) error {
 	if k != engine.Classic && k != engine.Next {
 		return errs.Newf(errs.Unsupported, "实例 %d 的引擎 %q 这一版不认识，不能%s", i, k, what)
 	}
-	return errs.Newf(errs.Unsupported, "新引擎第一版不支持%s", what).
-		WithAdvice("以后会按新引擎的磁盘格式开放；现在要改数据盘大小就删掉实例重建")
+	return errs.Newf(errs.Unsupported, "新引擎第一版不支持%s", what)
 }
 
 // skipDiskStep is the background steps' check: when the instance's engine has

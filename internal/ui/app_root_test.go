@@ -1,0 +1,29 @@
+//go:build windows
+
+package ui
+
+import (
+	"context"
+	"net/http"
+	"testing"
+
+	"modavd/internal/emu"
+)
+
+func (b fakeBackend) AppRoot(ctx context.Context, i int, action string) (*emu.AppRootStatus, error) {
+	return &emu.AppRootStatus{Index: i, Setting: action, Enabled: action == "on"}, nil
+}
+func TestAppRootJob(t *testing.T) {
+	h := newHarness(t, nil)
+	for _, enabled := range []bool{false, true} {
+		var j jobView
+		expect(t, h.do("POST", "/api/instances/3/app-root", map[string]bool{"enabled": enabled}), http.StatusAccepted, &j)
+		if j.Kind != kindAppRoot || j.Index != 3 || !bootJob(j.Kind) {
+			t.Fatal(j)
+		}
+		done := h.waitJob(j.ID, stateIs(stateDone))
+		if res, ok := done.Result.(map[string]any); !ok || res["enabled"] != enabled {
+			t.Fatal(done)
+		}
+	}
+}

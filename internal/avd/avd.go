@@ -173,7 +173,17 @@ func (in *Instance) nextImageTag() string {
 	if in == nil || in.Engine != engine.Next || in.Config == nil {
 		return ""
 	}
-	dir := filepath.ToSlash(filepath.Clean(strings.ReplaceAll(in.Config.Value("image.sysdir.1"), "\\", "/")))
+	return nextImageTag(in.Config)
+}
+
+// The image path is also authoritative when checking whether old files can be
+// removed: absent metadata must not turn a reference into a classic instance.
+func imageDirectory(path string) string {
+	return filepath.ToSlash(filepath.Clean(strings.ReplaceAll(path, "\\", "/")))
+}
+
+func nextImageTag(cfg *Ini) string {
+	dir := imageDirectory(cfg.Value("image.sysdir.1"))
 	parts := strings.Split(strings.ToLower(dir), "/")
 	n := len(parts)
 	if n < 3 || parts[n-3] != "android-37.0" || parts[n-1] != "x86_64" {
@@ -421,6 +431,15 @@ func DataDiskAutoMeta(meta *jsonord.Obj) bool {
 	return s != DataDiskManual
 }
 
+// AutoDataTarget is the configured target for auto, which never lowers a
+// valid larger requested size.
+func AutoDataTarget(current int, ok bool) int {
+	if ok && current > AutoDataPartitionGB && current <= MaxDataPartitionGB {
+		return current
+	}
+	return AutoDataPartitionGB
+}
+
 // DPIMeta is the density set for the instance with metadata meta (DPIKey), 0 when none is: the resolution's own.
 func DPIMeta(meta *jsonord.Obj) int {
 	if n, ok := meta.Get(DPIKey).Int(); ok && slices.Contains(DPIChoices, int(n)) {
@@ -553,6 +572,95 @@ func List(r *root.Root) ([]*Instance, error) {
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].Index < out[b].Index })
 	return out, nil
+}
+
+// LegacyImageUsers is the strict counterpart of List for component cleanup.
+// Include orphaned .avd directories as well as .ini registrations. Missing,
+// incomplete or unreadable instance state is not proof that an image is unused.
+func LegacyImageUsers(r *root.Root) ([]int, error) {
+	if fi, err := os.Lstat(r.MetadataPath()); !errors.Is(err, fs.ErrNotExist) && (err != nil || !fi.Mode().IsRegular()) {
+		return nil, errs.New(errs.MetadataUnreadable, "无法确认实例引用的系统镜像，请检查 mas-avd.json")
+	}
+	meta, err := r.ReadMetadata()
+	if err != nil {
+		return nil, err
+	}
+	instances := meta.Obj().Get("instances")
+	if instances != nil && instances.Kind() != jsonord.Object {
+		return nil, errs.New(errs.MetadataUnreadable, "无法确认实例引用的系统镜像，请检查 mas-avd.json")
+	}
+	home := r.AvdHome()
+	var entries []os.DirEntry
+	if fi, statErr := os.Lstat(home); !errors.Is(statErr, fs.ErrNotExist) {
+		if statErr != nil || !fi.IsDir() || fi.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+			return nil, errs.Newf(errs.NotReady, "无法确认实例目录，请检查 %s", home)
+		}
+		entries, err = os.ReadDir(home)
+		if err != nil {
+			return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("读不了实例目录 %s：%v", home, err))
+		}
+	}
+	indices := map[int]bool{}
+	for _, key := range instances.Obj().Keys() {
+		entry := instances.Obj().Get(key)
+		kind, known := engine.Of(entry.Obj())
+		if entry.Kind() != jsonord.Object || !known {
+			return nil, errs.New(errs.MetadataUnreadable, "无法确认实例引用的系统镜像，请检查 mas-avd.json")
+		}
+		if kind == engine.Next {
+			i, err := strconv.Atoi(key)
+			if err != nil || i < 0 || key != strconv.Itoa(i) {
+				return nil, errs.New(errs.MetadataUnreadable, "无法确认实例引用的系统镜像，请检查 mas-avd.json")
+			}
+			indices[i] = true
+		}
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		ext := filepath.Ext(name)
+		isDirName := strings.EqualFold(ext, ".avd")
+		if isDirName {
+			name = strings.TrimSuffix(name, ext) + ".ini"
+		}
+		if i, ok := indexOfIniName(name); ok {
+			// A second name like mas_01.avd must not be silently folded
+			// into mas_1.avd: those could hold two different configs.
+			if isDirName && !strings.EqualFold(entry.Name(), root.AvdName(i)+".avd") {
+				return nil, errs.Newf(errs.NotReady, "无法确认实例目录，请检查 %s", home)
+			}
+			indices[i] = true
+		}
+	}
+	users := []int{}
+	for i := range indices {
+		entry := instances.Obj().Get(strconv.Itoa(i))
+		kind, _ := engine.Of(entry.Obj())
+		if dir, err := os.Lstat(Dir(r, i)); err != nil || !dir.IsDir() || dir.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+			return nil, errs.Newf(errs.NotReady, "无法确认实例目录，请检查 %s", Dir(r, i))
+		}
+		if file, err := os.Lstat(ConfigPath(r, i)); err != nil || !file.Mode().IsRegular() {
+			return nil, errs.Newf(errs.NotReady, "无法确认实例 %d 使用的系统镜像，请检查 config.ini", i)
+		}
+		cfg, err := ReadIni(ConfigPath(r, i))
+		if err != nil {
+			return nil, err
+		}
+		tag := nextImageTag(cfg)
+		switch {
+		case tag == "google_apis":
+			users = append(users, i)
+		case tag == "google_apis_playstore":
+			// The current image does not depend on either legacy component.
+		default:
+			dir := imageDirectory(cfg.Value("image.sysdir.1"))
+			if kind == engine.Next || (!strings.EqualFold(dir, imageDirectory(root.SystemImageDir)) &&
+				!strings.EqualFold(dir, root.MacOSSystemImageDir)) {
+				return nil, errs.Newf(errs.NotReady, "无法确认实例 %d 使用的系统镜像，请检查 config.ini", i)
+			}
+		}
+	}
+	sort.Ints(users)
+	return users, nil
 }
 
 // Get is one instance; errs.NotFound when it does not exist. It is List's entry for i, so it finds exactly what
@@ -813,8 +921,7 @@ type CreateOptions struct {
 	DPI             int    // 0 = the resolution's density; else one of DPIChoices (DPIKey)
 	Orientation     string // "" = landscape; OrientationChoices
 	// DataDiskManual: DataPartitionGB is a size the user chose (dataDiskMode manual); otherwise the data disk grows by
-	// itself (dataDiskMode auto; the caller passes AutoDataPartitionGB). The new engine is always recorded as manual:
-	// it has no automatic growth.
+	// itself (dataDiskMode auto; the caller passes AutoDataPartitionGB).
 	DataDiskManual bool
 	// Creating also sets instances.<i>.creationState = "creating" (emu's create setup), in the same write as the other
 	// keys: the instance is never listed without it.
@@ -977,9 +1084,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 			opt.Regional.Set(meta)
 		}
 		mode := DataDiskAuto
-		if opt.DataDiskManual || spec.Kind != engine.Classic {
-			// The new engine has no automatic growth (ENGINE-DESIGN §7.10): its
-			// data disk is recorded as a fixed size, classic keeps its mode.
+		if opt.DataDiskManual || spec.Kind == engine.Next && nextImageTag(cfg) != "google_apis_playstore" {
 			mode = DataDiskManual
 		}
 		meta.Set(DataDiskModeKey, jsonord.NewString(mode))
@@ -1134,19 +1239,35 @@ func engineName(k engine.Kind) string {
 	return fmt.Sprintf("引擎 %q", k)
 }
 
-// FreeIndex is the smallest valid index that has no instance and whose three ports in plan busy() reports free.
+// FreeIndex is the first valid index above the highest one in existing that has no instance and whose three ports in
+// plan busy() reports free; when there is none, the smallest such gap below it. With no instance it starts at 0, so a
+// new instance goes after the last one instead of filling a gap left by a deleted one. Only valid indexes raise the
+// highest: a leftover at the reserved 5 does not push a new instance to 6.
 // errs.Busy "ModAVD 实例已满（端口段 20000–20100 最多 9 台）" (the root's plan) when there is none. A nil busy skips
 // the port check.
 func FreeIndex(plan root.PortPlan, existing map[int]bool, busy func(ports []int) []int) (int, error) {
-	for i := 0; i <= root.MaxIndex; i++ {
+	highest := -1
+	for i, used := range existing {
+		if used && root.ValidIndex(i) && i > highest {
+			highest = i
+		}
+	}
+	free := func(i int) bool {
 		if !root.ValidIndex(i) || existing[i] {
-			continue
+			return false
 		}
 		c := plan.Console(i)
-		if busy != nil && len(busy([]int{c, c + 1, c + 2})) > 0 {
-			continue
+		return busy == nil || len(busy([]int{c, c + 1, c + 2})) == 0
+	}
+	for i := highest + 1; i <= root.MaxIndex; i++ {
+		if free(i) {
+			return i, nil
 		}
-		return i, nil
+	}
+	for i := 0; i < highest && i <= root.MaxIndex; i++ {
+		if free(i) {
+			return i, nil
+		}
 	}
 	return 0, errs.Newf(errs.Busy, "ModAVD 实例已满（端口段 %d–%d 最多 9 台）", plan.Base, plan.Base+100)
 }
@@ -1163,17 +1284,32 @@ type UpdateOptions struct {
 	DPI         *int
 	Orientation *string
 	// DataPartitionGB raises disk.dataPartition.size (modavd only; AUTO-MAS cannot change it): within
-	// MinDataPartitionGB..MaxDataPartitionGB and never below the current value. The emulator (sdk-mas36 on) grows the
-	// disk image at the next boot without touching the data, and the boot's after-boot step grows the file system.
+	// MinDataPartitionGB..MaxDataPartitionGB and never below the current value. The classic emulator or the manager
+	// (Next) grows the disk image at the next launch, and the after-boot step grows the file system.
 	// It makes the data disk manual (dataDiskMode manual).
 	DataPartitionGB *int
 	// DataDiskAuto makes the data disk automatic (dataDiskMode auto) and raises it to AutoDataPartitionGB unless it is
 	// larger already. Not together with DataPartitionGB.
 	DataDiskAuto bool
+	// growIfAuto is the automatic boot-time update, not a user selecting auto.
+	growIfAuto bool
+	// DataDiskExistingGB is the ceil of a verified Next qcow2 capacity. The
+	// manager supplies it only with the instance stopped and start lock held.
+	// It permits reducing a failed *requested* target, never the existing disk.
+	DataDiskExistingGB int
 	// Sound sets the instance's sound mode from its next boot (ModAVD/ModAVD#373): instances.<i>.sound (SoundKey) and
 	// config.ini's hw.audioInput / hw.audioOutput as a windowed boot has them (SoundConfig; each boot writes its own,
 	// ApplySound).
 	Sound *SoundMode
+}
+
+// GrowAutomaticDataDisk raises a currently automatic disk for the next boot.
+// A zero size means nothing was applied. A user explicitly selecting auto
+// uses Update with DataDiskAuto instead.
+func GrowAutomaticDataDisk(r *root.Root, i int) (int, error) {
+	applied, err := Update(r, i, UpdateOptions{DataDiskAuto: true, growIfAuto: true})
+	to, _ := applied["data_partition_gb"].(int)
+	return to, err
 }
 
 // Update validates requested settings and returns the applied values for the next boot.
@@ -1198,9 +1334,13 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		return nil, errs.Newf(errs.Unsupported, "实例 %d 的引擎 %q 这一版不认识，不能修改设置", i, in.Engine)
 	}
 	if in.Engine == engine.Next && (opt.DataPartitionGB != nil || opt.DataDiskAuto) {
-		// The data disk of a next instance belongs to the engine (ENGINE-DESIGN §7.4, §7.10).
-		return nil, errs.New(errs.Unsupported, "新引擎第一版不支持改数据盘大小或磁盘模式").
-			WithAdvice("要改大小就删掉实例重建")
+		spec, err := EngineSpec(in.Engine)
+		if err != nil {
+			return nil, err
+		}
+		if !spec.Disk.Grow || !in.NextPlay() {
+			return nil, errs.New(errs.Unsupported, "这个系统镜像不支持改数据盘大小或磁盘模式")
+		}
 	}
 	if opt.Sound != nil && !opt.Sound.Valid() {
 		return nil, soundModeInvalid()
@@ -1252,6 +1392,28 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 	}
 	var dataArg *int
 	currentData, currentOK := in.DataPartitionGB()
+	if opt.growIfAuto {
+		// The loose preview at launch can look automatic when metadata is
+		// briefly unreadable. Only a fresh strict read under the config lock
+		// can authorize this write. A valid legacy record has no mode key.
+		meta, err := r.ReadInstanceMeta(i)
+		if err != nil {
+			return nil, err
+		}
+		if meta == nil {
+			return nil, nil
+		}
+		mode := meta.Get(DataDiskModeKey)
+		if mode != nil {
+			s, ok := mode.Str()
+			if !ok || s != DataDiskAuto {
+				return nil, nil
+			}
+		}
+		if !currentOK || currentData >= AutoDataPartitionGB {
+			return nil, nil
+		}
+	}
 	if currentOK {
 		dataArg = &currentData
 	}
@@ -1259,9 +1421,9 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		dataArg = opt.DataPartitionGB
 	}
 	if opt.DataDiskAuto {
-		auto := AutoDataPartitionGB
-		if currentOK && currentData > auto && currentData <= MaxDataPartitionGB {
-			auto = currentData // larger already: kept
+		auto := AutoDataTarget(currentData, currentOK)
+		if in.Engine == engine.Next {
+			auto = max(auto, opt.DataDiskExistingGB)
 		}
 		dataArg = &auto
 	}
@@ -1270,9 +1432,13 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		return nil, err
 	}
 	// The image can only grow: the emulator never shrinks it, and a file system cannot be shrunk online.
-	if opt.DataPartitionGB != nil && currentOK && data < currentData {
+	floor, floorOK := currentData, currentOK
+	if in.Engine == engine.Next && opt.DataDiskExistingGB > 0 {
+		floor, floorOK = opt.DataDiskExistingGB, true
+	}
+	if opt.DataPartitionGB != nil && floorOK && data < floor {
 		return nil, errs.Newf(errs.InvalidArgument, "数据盘上限只能改大：实例 %d 现在是 %d GB，不能改成 %d GB", i,
-			currentData, data)
+			floor, data)
 	}
 	if _, err := r.ReadMetadata(); err != nil {
 		return nil, err

@@ -66,9 +66,10 @@ type fake struct {
 	shellOut    string
 	shellErr    error
 	installs    []fakeInstall
-	disk        []string      // "info 3", "trim 3", "compact 3" in call order
-	diskErr     error         // returned by every disk call when set
-	diskGate    chan struct{} // DiskCompact waits here when set
+	disk        []string               // "info 3", "trim 3", "compact 3" in call order
+	diskErr     error                  // returned by every disk call when set
+	diskGate    chan struct{}          // DiskCompact waits here when set
+	reclaim     *emu.DiskReclaimResult // DiskReclaim's answer when set
 
 	// the per-app proxy: AppProxy answers proxy[i] (a fresh unset one when missing); SetAppProxy records the change,
 	// applies it to proxy[i] and answers with proxyApplied ("next_boot" when "")
@@ -177,9 +178,14 @@ func (b fakeBackend) Create(ctx context.Context, req emu.CreateRequest) (*emu.In
 			return nil, canceledErr(ctx)
 		}
 	}
-	i := 2
+	i := 0
 	if req.Index != nil {
 		i = *req.Index
+	} else {
+		var err error
+		if i, err = b.FreeIndex(); err != nil {
+			return nil, err
+		}
 	}
 	b.f.put(i, emu.StatusOffline)
 	in, _ := b.f.get(i)
@@ -187,30 +193,56 @@ func (b fakeBackend) Create(ctx context.Context, req emu.CreateRequest) (*emu.In
 	return &in, nil
 }
 
-// FreeIndex is the fake's "smallest free index": 2 when nothing is there, as Create without an index assumes.
-func (b fakeBackend) FreeIndex() (int, error) {
-	b.f.mu.Lock()
-	defer b.f.mu.Unlock()
-	for i := 2; i <= 9; i++ {
-		if _, ok := b.f.instances[i]; !ok && i != 5 {
+// freeIndexIn is the index the real manager picks from the used ones (avd.FreeIndex): the first valid free one after
+// the highest, then the smallest gap before it; the reserved 5 is never picked.
+func freeIndexIn(used map[int]bool) (int, error) {
+	highest := -1
+	for i := range used {
+		if root.ValidIndex(i) && i > highest {
+			highest = i
+		}
+	}
+	free := func(i int) bool { return root.ValidIndex(i) && !used[i] }
+	for i := highest + 1; i <= root.MaxIndex; i++ {
+		if free(i) {
+			return i, nil
+		}
+	}
+	for i := 0; i < highest && i <= root.MaxIndex; i++ {
+		if free(i) {
 			return i, nil
 		}
 	}
 	return 0, errs.New(errs.AlreadyExists, "没有空闲编号")
 }
 
-// FreeIndexes is FreeIndex n times over (2, 6, 7 … with 3 and 4 there); errs.Busy when fewer are free.
+// FreeIndex follows the real rule: after the highest instance (6 with 3 and 4 there), a gap only when none is left.
+func (b fakeBackend) FreeIndex() (int, error) {
+	b.f.mu.Lock()
+	defer b.f.mu.Unlock()
+	used := map[int]bool{}
+	for i := range b.f.instances {
+		used[i] = true
+	}
+	return freeIndexIn(used)
+}
+
+// FreeIndexes is FreeIndex n times over (6, 7, 8 … with 3 and 4 there); errs.Busy when fewer are free.
 func (b fakeBackend) FreeIndexes(n int) ([]int, error) {
 	b.f.mu.Lock()
 	defer b.f.mu.Unlock()
-	var out []int
-	for i := 2; i <= 9 && len(out) < n; i++ {
-		if _, ok := b.f.instances[i]; !ok && i != 5 {
-			out = append(out, i)
-		}
+	used := map[int]bool{}
+	for i := range b.f.instances {
+		used[i] = true
 	}
-	if len(out) < n {
-		return nil, errs.Newf(errs.Busy, "只有 %d 个空闲编号（端口也要空着），建不了 %d 台", len(out), n)
+	var out []int
+	for len(out) < n {
+		i, err := freeIndexIn(used)
+		if err != nil {
+			return nil, errs.Newf(errs.Busy, "只有 %d 个空闲编号（端口也要空着），建不了 %d 台", len(out), n)
+		}
+		used[i] = true
+		out = append(out, i)
 	}
 	return out, nil
 }
@@ -297,7 +329,7 @@ func (b fakeBackend) Delete(ctx context.Context, i int) (*emu.DeleteResult, erro
 	return &emu.DeleteResult{Index: i, Name: root.AvdName(i)}, nil
 }
 
-// Clone copies a fake instance to the next free index (2 up); the copy has the request's title.
+// Clone copies a fake instance to the next free index (FreeIndex); the copy has the request's title.
 func (b fakeBackend) Clone(ctx context.Context, i int, req emu.CloneRequest) (*emu.CloneResult, error) {
 	b.f.mu.Lock()
 	cloneErr := b.f.cloneErr
@@ -508,6 +540,33 @@ func (b fakeBackend) DiskCompact(ctx context.Context, i int) (*emu.DiskCompactRe
 	}
 	return &emu.DiskCompactResult{Index: i, Overlay: `C:\fake\userdata-qemu.img.qcow2`,
 		BeforeOnDiskBytes: 12 << 30, AfterOnDiskBytes: 10 << 30, FreedBytes: 2 << 30}, nil
+}
+
+func (b fakeBackend) DiskReclaim(ctx context.Context, i int, opt emu.DiskReclaimOptions) (*emu.DiskReclaimResult, error) {
+	if err := b.diskCall("reclaim", i); err != nil {
+		return nil, err
+	}
+	if opt.Progress != nil {
+		opt.Progress(emu.Progress{Step: "reclaim_trim", Message: "正在回收磁盘空间"})
+	}
+	if gate := b.f.diskGate; gate != nil {
+		if opt.Progress != nil {
+			opt.Progress(emu.Progress{Step: "reclaim_compact", Message: "实例 3 第 5/5 步：正在整理磁盘", Done: 715, Total: 1000})
+		}
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return nil, canceledErr(ctx)
+		}
+	}
+
+	if b.f.reclaim != nil {
+		return b.f.reclaim, nil
+	}
+	return &emu.DiskReclaimResult{Index: i, WasRunning: opt.Yes, Restarted: opt.Yes, Stopped: !opt.Yes,
+		TrimConfirmed: true, DiscardMaxBytes: 1 << 31,
+		Compact:  &emu.DiskCompactResult{Index: i, Overlay: `C:\fake\userdata-qemu.img.qcow2`, BeforeOnDiskBytes: 12 << 30, AfterOnDiskBytes: 10 << 30, FreedBytes: 2 << 30},
+		Warnings: []string{}}, nil
 }
 
 func (fakeBackend) AdbRun(context.Context, adb.RunOptions, ...string) adb.Result {

@@ -13,6 +13,7 @@ import (
 
 	"modavd/internal/avd"
 	"modavd/internal/errs"
+	"modavd/internal/guest"
 	"modavd/internal/guestpatch"
 	"modavd/internal/kernelsu"
 	"modavd/internal/root"
@@ -47,7 +48,7 @@ func (m *Manager) nextRamdisk() (string, error) {
 
 const (
 	nextModuleID       = "modavd"
-	nextModuleVersion  = 7
+	nextModuleVersion  = 9
 	nextModuleDir      = "/data/adb/modules/" + nextModuleID
 	nextUpdateDir      = "/data/adb/modules_update/" + nextModuleID
 	nextInstallTimeout = 2 * time.Minute
@@ -160,19 +161,16 @@ const nextBootCompleted = `#!/system/bin/sh
 ` + nextPrintkWrite + ` || echo "<3>modavd: could not quiet the kernel console" > /dev/kmsg
 `
 
-func nextModuleZip(rec linkerAliasRecord, alias []byte, libs []nextLibrary) ([]byte, error) {
+func nextModuleZip(rec linkerAliasRecord, alias []byte, libs []nextLibrary, services nextServicePayload) ([]byte, error) {
 	if !isSHA256Hex(rec.OrigSHA256) || guestpatch.SHA256Hex(alias) != rec.FixSHA256 {
 		return nil, fmt.Errorf("linker64 别名校验失败")
 	}
 	prop := fmt.Sprintf("id=%s\nname=ModAVD\nversion=%d\nversionCode=%d\nauthor=ModAVD\ndescription=ModAVD boot setup\noriginal=%s\nalias=%s\n", nextModuleID, nextModuleVersion, nextModuleVersion, rec.OrigSHA256, rec.FixSHA256)
 	script := strings.NewReplacer("@ORIG@", rec.OrigSHA256, "@ALIAS@", rec.FixSHA256).Replace(nextPostFS)
-	type file struct {
-		name string
-		data []byte
+	files := []nextModuleFile{
+		{"module.prop", []byte(prop)}, {linkerAliasCacheName, alias},
 	}
-	files := []file{
-		{"module.prop", []byte(prop)}, {"boot-completed.sh", []byte(nextBootCompleted)}, {linkerAliasCacheName, alias},
-	}
+	files = append(files, services.files...)
 	if len(libs) != 0 {
 		script += nextBindLibrary
 	}
@@ -180,11 +178,11 @@ func nextModuleZip(rec linkerAliasRecord, alias []byte, libs []nextLibrary) ([]b
 		if int64(len(lib.data)) != lib.Source.Size || guestpatch.SHA256Hex(lib.data) != lib.FixSHA256 {
 			return nil, fmt.Errorf("%s: invalid module payload", lib.Source.Name)
 		}
-		files = append(files, file{lib.Source.Name, lib.data})
+		files = append(files, nextModuleFile{lib.Source.Name, lib.data})
 		script += lib.bindCommand()
 	}
 	script += strings.ReplaceAll(nextBalloon, "@ORDER@", fmt.Sprint(balloonReportingOrder))
-	files = append(files, file{"post-fs-data.sh", []byte(script)})
+	files = append(files, nextModuleFile{"post-fs-data.sh", []byte(script)})
 	var buf bytes.Buffer
 	w := zip.NewWriter(&buf)
 	for _, f := range files {
@@ -226,9 +224,13 @@ const nextModuleProbe = `probe_module() (
   cd "$1" 2>/dev/null || exit 0
   cat module.prop 2>/dev/null
   echo
-  sha256sum linker64.alias vulkan.ranchu.so libndk_translation.so 2>/dev/null || true
+  sha256sum linker64.alias vulkan.ranchu.so libndk_translation.so ` + nextServiceFiles + ` 2>/dev/null || true
 )
 probe_module ` + nextModuleDir + `
+if [ -d ` + nextModuleDir + ` ]; then
+  test ! -f ` + nextModuleDir + `/disable || echo disabled
+  test ! -f ` + nextModuleDir + `/remove || echo removed
+fi
 if [ -d ` + nextUpdateDir + ` ]; then
   echo ` + nextPendingMarker + `
   probe_module ` + nextUpdateDir + `
@@ -237,14 +239,14 @@ fi`
 const nextProbe = `su 0 sh -c 'test -x /data/adb/ksud || { echo missing; exit; }; echo installed; ` + nextConsoleProbe + nextModuleProbe + `'`
 
 type nextModuleState struct {
-	installed, consoleQuiet bool
-	nextModuleFiles         // current boot
-	pending                 *nextModuleFiles
+	installed, disabled, removed, consoleQuiet bool
+	nextModuleFiles                            // current boot
+	pending                                    *nextModuleFiles
 }
 
 type nextModuleFiles struct {
 	version, original, alias, actual string
-	libraries                        map[string]string
+	libraries, services              map[string]string
 }
 
 func readNextModule(g guestIO) (nextModuleState, error) {
@@ -267,6 +269,14 @@ func readNextModule(g guestIO) (nextModuleState, error) {
 			if s.pending == nil {
 				s.installed = true
 			}
+		case "disabled":
+			if s.pending == nil {
+				s.disabled = true
+			}
+		case "removed":
+			if s.pending == nil {
+				s.removed = true
+			}
 		case "printk":
 			if s.pending == nil {
 				s.consoleQuiet = v == "3"
@@ -288,6 +298,11 @@ func readNextModule(g guestIO) (nextModuleState, error) {
 						files.libraries = make(map[string]string)
 					}
 					files.libraries[name] = f[0]
+				} else if name == "boot-completed.sh" || name == nextProxyFile || name == nextProxyConfig || name == guest.AppKeepalive {
+					if files.services == nil {
+						files.services = make(map[string]string)
+					}
+					files.services[name] = f[0]
 				}
 			}
 		}
@@ -308,7 +323,7 @@ func (s nextModuleFiles) matches(r linkerAliasRecord) bool {
 
 // A queued replacement, even a broken one, takes precedence at the next
 // boot. Never use the live settings to decide that a pending change is OK.
-func (s nextModuleState) nextBootMatches(r linkerAliasRecord, libs []nextLibrary, supportsBalloon func() bool) bool {
+func (s nextModuleState) nextBootMatches(r linkerAliasRecord, libs []nextLibrary, services nextServicePayload, supportsBalloon func() bool) bool {
 	if !s.installed || !s.verifiedLinker(r) {
 		return false
 	}
@@ -316,14 +331,12 @@ func (s nextModuleState) nextBootMatches(r linkerAliasRecord, libs []nextLibrary
 	if s.pending != nil {
 		target = s.pending
 	}
-	if !target.hasLibraries(libs) {
+	if !target.hasLibraries(libs) || !target.hasServices(services) {
 		return false
 	}
-	// v6 already has all non-balloon hooks. Keep a verified release v1
-	// as well when no library can be prepared. Never suppress a changed
-	// library selection, a queued update or an alias repair. Check the
-	// engine binary only on these two upgrade paths.
-	if s.pending == nil && (s.version == "6" || (s.version == "1" && len(libs) == 0)) {
+	// v8 already has all non-balloon hooks. Only skip a balloon-only
+	// upgrade of a verified live module, never a queued replacement.
+	if s.pending == nil && s.version == "8" {
 		return !supportsBalloon()
 	}
 	return target.matches(r)
@@ -398,7 +411,11 @@ func (m *Manager) playAlias(i int, fx linkerAliasIO, s nextModuleState) (linkerA
 
 type nextModuleBoot struct {
 	restart, consoleQuiet bool
+	services              nextServiceExpect
 }
+
+// The released build carries the ELF; tests substitute inert bytes.
+var nextDaemonBytes = guest.ProxyDaemonForABI
 
 func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mode bootSetup, prog *progressor, opts guestpatch.Options) (nextModuleBoot, error) {
 	var boot nextModuleBoot
@@ -407,24 +424,53 @@ func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mo
 	if err != nil {
 		return boot, err
 	}
+	if state.removed || state.disabled {
+		if err := m.restoreNextModule(inst.Index, fx.guestIO, state); err != nil {
+			return boot, err
+		}
+	} else if state.installed && state.version == "" {
+		// ksud may already have pruned the module during early boot.
+		m.Log.Warnf("实例 %d 的 modavd 模块缺失，将重新安装", inst.Index)
+	}
 	boot.consoleQuiet = state.consoleQuiet
 	rec, alias, err := m.playAlias(inst.Index, fx, state)
 	if err != nil {
 		return boot, err
 	}
-	plan := nextLibraryPlan(opts)
-	if state.nextBootMatches(rec, plan, m.Root.NextBalloonSupported) {
+	profile, err := m.readNextServices(inst.Index)
+	if err != nil {
+		return boot, err
+	}
+	services, err := profile.payload(proxyABI(inst), nextDaemonBytes)
+	if err != nil {
+		return boot, err
+	}
+	// A staged module is not active. Reuse the single bounded first-boot
+	// cold restart for changed services, never for a running instance we
+	// merely adopted or for unrelated library-only updates.
+	changed := !state.hasServices(services) && (services.id != "" || len(state.services) > 1)
+	finish := func() (nextModuleBoot, error) {
+		if mode == setupLaunched {
+			boot.restart = !state.installed || state.version == "" || changed
+			if !boot.restart {
+				boot.services = services.expect
+			}
+		}
 		return boot, nil
+	}
+	plan := nextLibraryPlan(opts)
+	if state.nextBootMatches(rec, plan, services, m.Root.NextBalloonSupported) {
+		return finish()
 	}
 	libs := m.prepareNextLibraries(inst.Index, plan)
 	// Unsupported originals may leave a subset ready. Retry preparation
 	// next time, but never reinstall an identical subset on every boot.
-	if state.nextBootMatches(rec, libs, m.Root.NextBalloonSupported) {
-		return boot, nil
+	if state.nextBootMatches(rec, libs, services, m.Root.NextBalloonSupported) {
+		return finish()
 	}
 	prog.needReady()
 	prog.emit("ksu-install", fmt.Sprintf("实例 %d：安装 KernelSU 和 ModAVD 模块", inst.Index), progressTune)
-	module, err := nextModuleZip(rec, alias, libs)
+	module, err := nextModuleZip(rec, alias, libs, services)
 	if err != nil {
 		return boot, err
 	}
@@ -442,16 +488,30 @@ func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mo
 	}
 	started, err := installNextModule(fx.guestIO, daemon, module)
 	if err != nil {
-		if !started && ctx.Err() == nil && state.canDeferUpgrade(rec, libs) {
+		if !changed && !started && ctx.Err() == nil && state.canDeferUpgrade(rec, libs) {
 			m.Log.Warnf("实例 %d：ModAVD 模块更新暂存失败，继续使用已核验的旧模块，下次启动重试：%v", inst.Index, err)
 			return boot, nil
 		}
 		return boot, err
 	}
-	// Never shut down a running instance we only adopted. Module updates take
-	// effect next boot. EnsureLinkerAlias covers this boot in either case.
-	boot.restart = mode == setupLaunched && (!state.installed || state.version == "")
-	return boot, nil
+	return finish()
+}
+
+func (m *Manager) restoreNextModule(i int, g guestIO, s nextModuleState) error {
+	for _, step := range []struct {
+		needed bool
+		action string
+	}{{s.removed, "undo-uninstall"}, {s.disabled, "enable"}} {
+		if !step.needed {
+			continue
+		}
+		r := g.shell("su 0 /data/adb/ksud module "+step.action+" "+nextModuleID, 0)
+		if r.Code != 0 {
+			return fmt.Errorf("恢复 modavd 模块失败：%s", tail(r.Out, 200))
+		}
+	}
+	m.Log.Warnf("实例 %d 的 modavd 模块被禁用或标记为删除，已恢复", i)
+	return nil
 }
 
 // started is true once the install command has been sent: even on a lost

@@ -51,10 +51,14 @@ type backend interface {
 	DiskDetails(ctx context.Context, i int) (*emu.DiskDetailsResult, error)
 	// DiskCompact rewrites the data disk of a stopped instance.
 	DiskCompact(ctx context.Context, i int) (*emu.DiskCompactResult, error)
+	// DiskReclaim boots if needed, trims and waits, shuts down, compacts, and
+	// brings a running instance back the same way.
+	DiskReclaim(ctx context.Context, i int, opt emu.DiskReclaimOptions) (*emu.DiskReclaimResult, error)
 	// PlayStore is `modavd playstore <i> <action>`; PlayStoreCheck what it refuses before touching the instance (no
 	// bridge, the root has not got the files ...), quick enough for a request.
 	PlayStore(ctx context.Context, i int, action string) (*emu.PlayStoreResult, error)
 	PlayStoreCheck(i int, action string) error
+	AppRoot(ctx context.Context, i int, action string) (*emu.AppRootStatus, error)
 	// PlayStoreGSFID is `modavd playstore <i> gsfid`: a few seconds on a running instance.
 	PlayStoreGSFID(ctx context.Context, i int) (*emu.PlayStoreGSFIDResult, error)
 	// KernelSU is `modavd ksu <i> install|uninstall|status` plus batch module install/list/remove.

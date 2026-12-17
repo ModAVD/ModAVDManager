@@ -4,11 +4,11 @@ import { t, comma, gap } from './i18n.js';
 import { api } from './api.js';
 import { S, update, instance } from './store.js';
 import { toast, toastError, copyText } from './ui.js';
-import { quoted, dur, diskCompactText, playStoreText, ksuText, gles32Text } from './format.js';
+import { quoted, dur, diskCompactText, diskReclaimText, playStoreText, ksuText, gles32Text } from './format.js';
 import { openActivity, runCheck } from './panels.js';
 
-const VERB = { 'import-game': t('导入游戏'), start: t('开机'), stop: t('关机'), install: t('安装 APK'), create: t('新建'), 'disk-compact': t('整理磁盘'), clone: t('复制实例'),
-  components: t('补全组件'), 'collect-info': t('收集问题信息'), 'playstore-install': t('补全 Google Play 商店'), 'playstore-uninstall': t('移除 Google Play 商店'),
+const VERB = { 'import-game': t('导入游戏'), start: t('开机'), stop: t('关机'), install: t('安装 APK'), create: t('新建'), 'disk-compact': t('整理磁盘'), 'disk-reclaim': t('回收并整理磁盘'), clone: t('复制实例'),
+  'app-root': t('修改应用 root 设置'), components: t('补全组件'), 'collect-info': t('收集问题信息'), 'playstore-install': t('补全 Google Play 商店'), 'playstore-uninstall': t('移除 Google Play 商店'),
   'playstore-import': t('导入 Google Play 商店的文件'), 'ksu-install': t('启用 KernelSU'), 'ksu-uninstall': t('移除 KernelSU'),
   'ksu-import': t('导入 KernelSU 组件文件'), 'ksu-module-install': t('导入 KernelSU 模块'), 'ksu-module-remove': t('移除 KernelSU 模块'),
   'bridge-restore': t('恢复执行桥'), 'gles32-on': t('开启报告 GLES 3.2'), 'gles32-off': t('关闭报告 GLES 3.2'),
@@ -96,7 +96,12 @@ function notify(job) {
   else if (job.kind === 'install') toast({ title: t('安装完成'), text: t('{who}装好了 {name}', { who, name: r.package || 'APK' }) });
   // the sizes are the answer, so they stay long enough to read
   else if (job.kind === 'disk-compact') toast({ title: r.skipped ? t('{who}已跳过磁盘重写', { who }) : t('{who}磁盘整理好了', { who }), text: diskCompactText(r), timeout: 6000 });
+  else if (job.kind === 'disk-reclaim') toast({ tone: r.reclaim_skipped ? 'info' : r.trim_confirmed ? 'ok' : 'warn', title: t('{who}磁盘整理好了', { who }), text: diskReclaimText(r), timeout: 9000 });
   else if (job.kind === 'clone' && r.instance) toast({ title: t('{who}已复制成{copy}', { who, copy: quoted(r.instance, r.instance.index) }), text: t('游戏、登录状态和设置都带过去了；两台的设备标识一样，别同时登同一个账号。'), timeout: 9000 });
+  else if (job.kind === 'app-root') {
+    toast({ title: t('{who}已保存应用 root 设置', { who }), tone: r.cleanup_pending ? 'warn' : 'ok',
+      text: r.cleanup_pending ? t('待清除授权并重启，需带 KernelSU 开机') : r.enabled ? t('开机后请在 KernelSU 管理应用中选择要授权的应用。') : t('已关闭') });
+  }
   else if (job.kind === 'playstore-install') {
     toast({ tone: r.installed ? 'ok' : 'warn', title: r.installed ? t('{who}已补全 Google Play 商店', { who }) : t('{who}的 Google Play 商店没装全', { who }),
       text: r.installed ? playStoreText(job.kind, r) + gap() + GSF : playStoreText(job.kind, r), action: r.installed ? null : activity, timeout: 12000 });
@@ -162,9 +167,10 @@ export async function install(i, file) {
   if (await run(i, 'install', fd)) toast({ tone: 'info', title: t('正在安装'), text: `${file.name} → ${quoted(instance(i), i)}` });
 }
 
-// 整理磁盘 copies the whole data disk, so it needs the instance off.
-export async function diskCompact(i) {
-  if (await run(i, 'disk-compact', {})) toast({ tone: 'info', title: t('正在整理磁盘'), text: t('{who}正在检查并整理，期间不能开机', { who: quoted(instance(i), i) }), timeout: 5000 });
+// 整理磁盘 is the whole manual reclaim now (boot if needed, trim and wait, shut down, compact, back the same way);
+// the page asks first when the instance is running (disk-reclaim.js).
+export async function diskReclaim(i, yes = false) {
+  if (await run(i, 'disk-reclaim', { yes })) toast({ tone: 'info', title: t('正在回收并整理磁盘'), text: t('{who}正在回收并整理，几分钟，做完回到原来的开关机状态', { who: quoted(instance(i), i) }), timeout: 5000 });
 }
 
 // 复制实例 (clone): copies the shut-down instance whole into a new one (minutes for a large data disk); the new one shows up when done
@@ -174,6 +180,8 @@ export async function clone(i) {
 
 // 补全 / 移除 Google Play 商店 (action install | uninstall): a job that boots the instance cold once (playstore.js asks first)
 export const playStore = (i, action, onErr) => run(i, 'playstore-' + action, {}, onErr);
+
+export const appRoot = (i, enabled) => run(i, 'app-root', { enabled });
 
 // KernelSU: enable / disable and one-click module install / remove
 export const ksuInstall = (i, onErr) => run(i, 'ksu-install', {}, onErr);

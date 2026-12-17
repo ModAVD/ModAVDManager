@@ -94,6 +94,12 @@ func (m *Manager) creationRecorded(i int) string {
 	return ""
 }
 
+// createBoot: this boot belongs to a create that is setting the instance up. Create shuts the instance down
+// when its setup is done, so after-boot work that only pays off while it keeps running is left out.
+func (m *Manager) createBoot(i int) bool {
+	return m.Root != nil && m.creationRecorded(i) == creationCreating
+}
+
 func (m *Manager) setCreation(i int, state, message, logFile string) error {
 	return m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
 		for _, k := range []string{"creationState", "creationError", "creationLog"} {
@@ -427,7 +433,7 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 			prog.send("create_stop", fmt.Sprintf("实例 %d 初始化没做完，先 sync 再正常关机", i))
 		}
 		sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), createStopTimeout)
-		stopErr = createStop(m, sctx, i)
+		stopErr = createStop(m, context.WithValue(sctx, stopOriginKey{}, "create-final"), i)
 		scancel()
 		if err == nil && stopErr != nil {
 			err = errs.Wrap(errs.As(stopErr).Code, stopErr, fmt.Sprintf("实例 %d 初始化做完了，但没能正常关机: %s", i, errs.As(stopErr).Message))
@@ -526,7 +532,7 @@ func (m *Manager) stopCreateLeftover(ctx context.Context, i int) error {
 	m.Log.Infof("实例 %d 上次新建时开的模拟器还开着，先正常关机再重新初始化", i)
 	sctx, cancel := context.WithTimeout(ctx, createStopTimeout)
 	defer cancel()
-	if err := createStop(m, sctx, i); err != nil {
+	if err := createStop(m, context.WithValue(sctx, stopOriginKey{}, "create-leftover"), i); err != nil {
 		e := errs.As(err)
 		return errs.Wrap(e.Code, err, fmt.Sprintf("ModAVD 实例 %d 上次新建时开的模拟器没能正常关掉: %s", i, e.Message)).
 			WithAdvice(fmt.Sprintf("用 modavd stop %d 关掉它，再重试", i))
@@ -592,7 +598,7 @@ func (m *Manager) stopAndWait(ctx context.Context, i int) error {
 			return nil
 		}
 	}
-	if _, err := m.Stop(ctx, i, StopOptions{creating: true}); err != nil {
+	if _, err := m.Stop(ctx, i, StopOptions{creating: true, traceOrigin: stopOriginFrom(ctx)}); err != nil {
 		return err
 	}
 	return m.waitQemuGone(ctx, i)

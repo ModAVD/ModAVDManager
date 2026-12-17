@@ -7,8 +7,11 @@ import (
 	"sync"
 	"time"
 
+	"modavd/internal/avd"
 	"modavd/internal/diagnostics"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/host"
 )
 
 // Runtime capture must continue in ordinary mode when metadata is temporarily unreadable. Deletion uses the
@@ -78,13 +81,15 @@ func (m *Manager) SetDiagnostics(ctx context.Context, i int, enabled bool) (*Dia
 	if err != nil {
 		return nil, err
 	}
-	// No diagnostic log step runs on an engine without it (afterBootNext):
-	// refuse both on and off before anything is persisted or cleaned up.
+	// Check support before persisting a policy or cleaning any logs.
 	spec, err := strictEngine(in)
 	if err != nil {
 		return nil, err
 	}
 	if err := requireEngineFeature(spec, spec.Features.Diagnostics, "诊断模式"); err != nil {
+		return nil, err
+	}
+	if err := requireNextServices(in, enabled); err != nil {
 		return nil, err
 	}
 	cleanup, err := m.persistDiagnostics(ctx, i, enabled)
@@ -160,21 +165,48 @@ func (m *Manager) applyDiagnosticGuest(ctx context.Context, i int) (bool, error)
 	return m.withRuntime(r).applyDiagnosticGuestRuntime(ctx, i)
 }
 
+// A running stock boot remains rootless even if modavd.toml was changed
+// since launch. Do not expose a live diagnostics switch in either root-off state.
+func (m *Manager) nextDiagnosticsAvailable(in *avd.Instance, q *host.Process) bool {
+	if !nextServicesAvailable(in) {
+		return false
+	}
+	if q != nil {
+		if rec, ok := m.readBootRecord(in.Index); ok && rec.names(*q) && rec.NextRootOff {
+			return false
+		}
+	}
+	return true
+}
+
 func (m *Manager) applyDiagnosticGuestRuntime(ctx context.Context, i int) (bool, error) {
 	l, err := m.Root.LockInstanceConfig(i)
 	if err != nil {
 		return false, err
 	}
 	defer l.Unlock()
-	if _, err := m.instance(i); err != nil {
+	in, err := m.instance(i)
+	if err != nil {
 		return false, err
 	}
 	policy := m.diagnosticPolicy(i)
-	_, running, err := m.qemuOf(i)
+	q, running, err := m.qemuOf(i)
 	if err != nil || !running {
 		return running, err
 	}
-	res := m.su(ctx, i, diagnosticBufferScript(policy.Enabled), 10*time.Second)
+	script := diagnosticBufferScript(policy.Enabled)
+	if in.Engine == engine.Next {
+		if !m.nextDiagnosticsAvailable(in, &q) {
+			if policy.Enabled {
+				return false, errs.New(errs.Unsupported, "新引擎诊断模式需要启用 KernelSU")
+			}
+			return false, nil
+		}
+		// A live policy change only resizes Android's existing logd buffers.
+		// The host applies the same policy after a cold boot.
+		script = nextBufferScript(policy.Enabled)
+	}
+	res := m.su(ctx, i, script, 10*time.Second)
 	if res.Code != 0 {
 		return true, fmt.Errorf("调整客体日志缓冲区失败，退出码 %d: %s", res.Code, tail(res.Out, 400))
 	}

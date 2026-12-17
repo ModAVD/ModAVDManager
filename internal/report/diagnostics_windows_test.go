@@ -41,6 +41,9 @@ func TestDiagnosticCollectZipAndLive(t *testing.T) {
 	if !strings.Contains(res.Summary, "mas_1：诊断模式 开，开启时间："+since.Format(time.RFC3339Nano)) || !strings.Contains(res.Summary, "mas_3：诊断模式 关") {
 		t.Fatal(res.Summary)
 	}
+	if !strings.Contains(res.Summary, "logs/mas_*-crashdumps/") || !strings.Contains(res.PrivacyNote, "logs/mas_*-crashdumps/") {
+		t.Fatal("summary and UI must both warn against publishing diagnostic dumps")
+	}
 	if string(files["logs/mas_1-crashdumps/extra.dmp"]) != "diagnostic-dump" {
 		t.Fatal("missing diagnostic dump in zip")
 	}

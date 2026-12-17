@@ -360,7 +360,8 @@ func (m *Manager) logcatAfterReregister(serial string) {
 	if !ok || !root.ValidIndex(i) {
 		return
 	}
-	if _, err := avd.Get(m.Root, i); err != nil {
+	in, err := avd.Get(m.Root, i)
+	if err != nil || (in.NextPlay() && (!nextServicesAvailable(in) || !m.diagnosticPolicy(i).Enabled)) {
 		return
 	}
 	if _, err := m.applyDiagnosticGuest(context.Background(), i); err != nil {

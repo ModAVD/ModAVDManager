@@ -89,7 +89,7 @@ func dataGBOpt(inv *invocation) (gb *int, auto bool, err error) {
 }
 
 var (
-	optIndex         = flagSpec{"index", kindString, "N", "实例编号（不给就取最小的空闲编号，端口也要空着）"}
+	optIndex         = flagSpec{"index", kindString, "N", "实例编号（不给就取最大编号之后的第一个空编号，后面没有了才用前面的空位；端口也要空着）"}
 	optImportTarget  = flagSpec{"target", kindString, "N", "要导入到的新引擎实例；本机 ModAVD 源必须给，目标不是新引擎实例就不会启动源"}
 	optTitle         = flagSpec{"title", kindString, "T", "显示名称"}
 	optMemory        = flagSpec{"memory", kindString, "M", "内存：3072 / 4096 / 5120 / 6144 / 8192 MB，也可写 6G"}
@@ -107,12 +107,14 @@ var (
 	optSound         = flagSpec{"sound", kindString, "always|window|off", "声音：always（或 on）一直开启，window 只在带窗口时开启（无头开机不带声卡），off 不开启（默认）；下次开机生效，有声卡时会多占一些 CPU"}
 	optBossKey       = flagSpec{"boss-key", kindString, "组合", "老板键，比如 Ctrl+Alt+Shift+1（Ctrl、Alt、Shift 至少带一个，不收 Win）；none 是不要（只有 Windows）"}
 	optYes           = flagSpec{"yes", kindBool, "", "确认删除（连同游戏数据）"}
+	optDiskYes       = flagSpec{"yes", kindBool, "", "实例开着时确认关机：回收并整理会先关机，做完按原来的方式开回来"}
+	optLegacyYes     = flagSpec{"yes", kindBool, "", "确认删除 0.51 预览版留下的 Android 17 调试版镜像和商店组件"}
 	optWindow        = flagSpec{"window", kindBool, "", "带窗口开机（默认无头）；新引擎的窗口由窗口程序提供，运行中的无头新引擎实例会直接接上窗口；经典引擎的实例已经无头运行时报错，不接管"}
 	optHeadless      = flagSpec{"headless", kindBool, "", "无头开机（不带 --window 时本来就是无头）；实例已经带窗口运行时报错，不接管（关窗口就是安全关机，要无头请先 stop）"}
 	optTimeout       = flagSpec{"timeout", kindInt, "秒", "最多等 Android 开机多少秒（默认 300；到点只是不再等，模拟器不会被结束）"}
 	optCreateTimeout = flagSpec{"timeout", kindInt, "秒", "新建后的初始化最多做多少秒（默认 1200；到点先正常关机，记为新建失败）"}
 	optResume        = flagSpec{"resume", kindInt, "N", "重做编号 N 的新建初始化（上次失败或被打断的，它开的模拟器还开着就先正常关机；其他选项不用）"}
-	optCount         = flagSpec{"count", kindInt, "N", "一次新建 N 台（1–9），按编号从小到大一台做完再建下一台；不能和 --index、--resume 一起用"}
+	optCount         = flagSpec{"count", kindInt, "N", "一次新建 N 台（1–9），按空闲编号的顺序一台做完再建下一台；不能和 --index、--resume 一起用"}
 	optForce         = flagSpec{"force", kindBool, "", "跳过 Android 正常关机：先 sync，再直接结束"}
 	optCancelCreate  = flagSpec{"cancel-create", kindBool, "", "允许打断新建中的初始化，之后用 create --resume N 重做"}
 	optAll           = flagSpec{"all", kindBool, "", "同时关掉所有在运行的实例"}
@@ -197,7 +199,7 @@ func init() {
 			"退出码：未同意许可是 2（license_declined），未就绪或预检失败是 4，SDK 使用中或正在补全是 5，下载不可用或校验失败是 9。"
 	}
 	createArgs := "[--index N | --count N] [--title T] [--memory 6G] [--cpu N] [--data-gb auto|N] [--fps 15|30|60] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--no-bridge] [--timeout 1200] | --resume N"
-	componentsArgs := "[status] | source [auto|googledownloads_cn|tencent|google] | fetch [--kernelsu] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] [--play-store] | import-playstore <文件或文件夹>… | import-ksu <文件或文件夹>… [--lkm-sha256 SHA256]"
+	componentsArgs := "[status] | source [auto|googledownloads_cn|tencent|google] | fetch [--kernelsu] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] [--play-store] | import-playstore <文件或文件夹>… | import-ksu <文件或文件夹>… [--lkm-sha256 SHA256] | prune-legacy [--yes]"
 	if _, ok := engine.For(engine.Next); ok {
 		// The new engine runs on this host: its option is part of the help (the
 		// preview mechanism only hides engines still marked PreviewOnly).
@@ -282,7 +284,7 @@ func init() {
 		},
 		{
 			name: "clone", args: "<i> [--title T]", summary: "把一台已关机的实例复制成一台新实例（连同游戏、登录状态和设置）",
-			details: "新实例用最小的空闲编号（所以有自己的端口和 adb 序列号），其余设置照源实例：内存、核数、帧率、分辨率、声音、语言、时区、数据盘方式等；" +
+			details: "新实例用最大编号之后的第一个空编号（后面没有了才用前面的空位；所以有自己的端口和 adb 序列号），其余设置照源实例：内存、核数、帧率、分辨率、声音、语言、时区、数据盘方式等；" +
 				"--title 给新实例起名，不给就叫它的实例名。数据盘整份复制，两台互不影响，所以要和源实例差不多大的可用空间；不够就报错（precheck_failed），什么都不复制。" +
 				"源实例在运行或正在开关机时拒绝（busy）。复制失败或按 Ctrl+C 取消时，复制到一半的新实例会删掉。" +
 				"两台的安卓设备标识（Android ID、GSF ID）一样，同时开着登同一个游戏账号可能被顶掉。",
@@ -366,8 +368,8 @@ func init() {
 			name: "components", args: componentsArgs,
 			summary:  "查看或补全 Google 组件（adb 和系统镜像，可选的 Google Play 商店和 KernelSU）",
 			details:  componentDetails,
-			flags:    append(slices.Clone(fetchFlags), flagSpec{name: "lkm-sha256", kind: kindString, arg: "SHA256", help: "显式信任自编 KernelSU 模块的 SHA-256"}),
-			posNames: []string{"status、source、fetch、import-playstore 或 import-ksu", "下载源或要导入的文件"}, maxPos: -1,
+			flags:    append(slices.Clone(fetchFlags), optLegacyYes, flagSpec{name: "lkm-sha256", kind: kindString, arg: "SHA256", help: "显式信任自编 KernelSU 模块的 SHA-256"}),
+			posNames: []string{"status、source、fetch、prune-legacy、import-playstore 或 import-ksu", "下载源或要导入的文件"}, maxPos: -1,
 			final: true,
 			run:   runComponents, human: formatComponents,
 		},
@@ -422,6 +424,12 @@ func init() {
 			run:   runKernelSU, human: humanKernelSU, exit: exitKernelSU,
 		},
 		{
+			name: "app-root", args: "<i> on|off|auto|status", summary: "允许给应用 root（新引擎）",
+			details:  "默认关闭，auto 目前等于 off。on 安装随包的 KernelSU 管理应用，由你选择授权。拿到 root 的应用能读写整台实例的数据，部分游戏可能查到 KernelSU 应用。off 卸载管理应用、清除授权并重启。关机时修改，下次开机生效。",
+			posNames: []string{"实例编号", "on、off、auto 或 status"}, minPos: 2, maxPos: 2, final: true,
+			run: runAppRoot, human: humanOf(formatAppRoot),
+		},
+		{
 			name: "gles32", args: "<i> on|off|status", summary: "实验功能：让实例报告 GLES 3.2（只改报的版本）",
 			details: "实验功能。有的游戏在清单里要求 GLES 3.2，Play 商店按实例报的版本把 ModAVD（报 3.1）判成不兼容。" +
 				"on 把 ro.opengles.version 报成 196610（3.2），让商店放行；实际渲染仍是 3.1，走 Vulkan 的游戏能用，" +
@@ -437,7 +445,7 @@ func init() {
 			run:   runGLES32, human: humanOf(formatGLES32), exit: exitGLES32,
 		},
 		{
-			name: "disk", args: "<i> trim|info|compact", summary: "经典和新引擎均可查看数据盘占用、开机后触发回收、关机后整理",
+			name: "disk", args: "<i> trim|info|compact|reclaim [--yes]", summary: "经典和新引擎均可查看数据盘占用、开机后触发回收、关机后整理，或一次回收并整理",
 			details: "trim：在客体的数据盘（/data）上触发一次回收（FITRIM，经 vold 空闲维护），" +
 				"让模拟器释放已删除文件在数据盘镜像里占着的空间。实例要开着并已开机完成；" +
 				"命令成功只表示已触发，不等待客体回收完成，也不确认回收成功。" +
@@ -445,8 +453,14 @@ func init() {
 				"info：报数据盘的逻辑大小、在宿主上实际占的空间，以及（实例关机时）已分配的大小和估计能回收多少；" +
 				"实例开着时已分配和可回收的数要关机后才有，只读，不改任何东西。" +
 				"compact：关机状态下把数据盘覆盖层重写一遍、丢掉已释放的簇、把文件缩小；" +
-				"转换后先校验（check + compare）再原子替换，原盘在替换成功前不动；实例有快照时拒绝。",
-			posNames: []string{"实例编号", "trim、info 或 compact"}, minPos: 2, maxPos: 2,
+				"转换后先校验（check + compare）再原子替换，原盘在替换成功前不动；实例有快照时拒绝。" +
+				"reclaim：删了游戏以后一次做完整套，不用自己开机回收再关机整理：" +
+				"实例关着就先后台无头开机（做完正常的开机后设置），回收并等客体回收做完，正常关机，再整理，保持关机；" +
+				"实例开着时要加 --yes 才关机，做完（整理没做成也是）按原来的方式（带窗口或无头）开回来。" +
+				"引擎不支持回收时直接报不支持，不开机；等回收最多 5 分钟，到点照常整理，结果里标回收没确认完成。" +
+				"开机没有 root 时（新引擎 Play 实例关了 KernelSU）做不了回收：关着的只整理，开着的不回收、关机整理后再开回来，结果里写明没回收。",
+			flags:    []flagSpec{optDiskYes},
+			posNames: []string{"实例编号", "trim、info、compact 或 reclaim"}, minPos: 2, maxPos: 2,
 			final: true,
 			run:   runDisk, human: formatDiskHuman,
 		},
@@ -564,7 +578,7 @@ func humanOf[T any](f func(io.Writer, *T)) func(io.Writer, any) {
 
 // ---- results defined by the CLI ----------------------------------------------------------------------------------
 
-// StatusResult is the `status` subset of emu.InstanceInfo (same JSON names, every field always present like there).
+// StatusResult is the `status` subset of emu.InstanceInfo (same JSON names and engine-specific fields).
 type StatusResult struct {
 	Index         int        `json:"index"`
 	Name          string     `json:"name"`
@@ -589,7 +603,9 @@ type StatusResult struct {
 	AdbAddress string    `json:"adb_address"`
 	Ports      emu.Ports `json:"ports"`
 	// DataSpace: emu.InstanceInfo.DataSpace (the data disk on the host, /data's free space after the last boot)
-	DataSpace emu.DataSpace `json:"data_space"`
+	DataSpace   emu.DataSpace      `json:"data_space"`
+	DataGrowth  *emu.DataGrowth    `json:"data_growth,omitempty"`
+	NextAppRoot *emu.AppRootStatus `json:"next_app_root,omitempty"`
 }
 
 // ErrorInfo is an error in JSON: the envelope's "error" and each stop --all failure.
@@ -923,7 +939,8 @@ func statusOf(in *emu.InstanceInfo) *StatusResult {
 	return &StatusResult{Index: in.Index, Name: in.Name, Status: in.Status, Running: in.Running, Booted: in.Booted, Window: in.Window,
 		Busy: in.Busy, PID: in.PID, Creation: in.Creation, CreationError: in.CreationError, CreationLog: in.CreationLog,
 		CreationProgress: in.CreationProgress, SetupStep: in.SetupStep, SetupProgress: in.SetupProgress,
-		SetupUnfinished: in.SetupUnfinished, Serial: in.Serial, AdbAddress: in.AdbAddress, Ports: in.Ports, DataSpace: in.DataSpace}
+		SetupUnfinished: in.SetupUnfinished, Serial: in.Serial, AdbAddress: in.AdbAddress, Ports: in.Ports, DataSpace: in.DataSpace,
+		DataGrowth: in.DataGrowth, NextAppRoot: in.NextAppRoot}
 }
 
 // ---- run functions -----------------------------------------------------------------------------------------------
@@ -1110,14 +1127,15 @@ func createCount(inv *invocation) (int, error) {
 		return 0, errs.Newf(errs.InvalidArgument, "--count 要给 1–9 的整数，收到 %d", n)
 	}
 	if n > 1 && (inv.isSet("index") || inv.isSet("resume")) {
-		return 0, errs.New(errs.Usage, "--count 不能和 --index、--resume 一起用：一次建几台时编号按空闲的从小到大取").
+		return 0, errs.New(errs.Usage, "--count 不能和 --index、--resume 一起用：一次建几台时按空闲编号的顺序取").
 			WithAdvice(findCommand("create").usageAdvice())
 	}
 	return n, nil
 }
 
-// createBatch creates n instances one after another, on the n smallest free indexes taken up front (none when fewer
-// are free). One at a time: each create boots its instance for the setup, so only one of them takes memory at once.
+// createBatch creates n instances one after another, on the n free indexes FreeIndexes takes up front (after the
+// highest, then the gaps; none when fewer are free). One at a time: each create boots its instance for the setup,
+// so only one of them takes memory at once.
 // Before each the disk holding the instances must have the space a boot needs; when it has not, that one and the rest
 // are not made. A failed create does not stop the next.
 func createBatch(c *cmdCtx, m manager, req emu.CreateRequest, n int) (*CreateBatchResult, error) {
@@ -1473,8 +1491,11 @@ func runComponents(c *cmdCtx) (any, error) {
 	if len(c.inv.pos) > 0 {
 		action = strings.ToLower(c.inv.pos[0])
 	}
-	if action != "fetch" && action != "status" && action != "source" && action != "import-playstore" && action != "import-ksu" {
-		return nil, errs.Newf(errs.Usage, "只能是 status、source、fetch、import-playstore 或 import-ksu，收到「%s」", c.inv.pos[0]).WithAdvice(findCommand("components").usageAdvice())
+	if action != "fetch" && action != "status" && action != "source" && action != "prune-legacy" && action != "import-playstore" && action != "import-ksu" {
+		return nil, errs.Newf(errs.Usage, "只能是 status、source、fetch、prune-legacy、import-playstore 或 import-ksu，收到「%s」", c.inv.pos[0]).WithAdvice(findCommand("components").usageAdvice())
+	}
+	if action != "prune-legacy" && c.inv.isSet("yes") {
+		return nil, errs.New(errs.Usage, "--yes 只用于 components prune-legacy").WithAdvice(findCommand("components").usageAdvice())
 	}
 	if action != "import-ksu" && c.inv.isSet("lkm-sha256") {
 		return nil, errs.New(errs.Usage, "--lkm-sha256 只用于 components import-ksu")
@@ -1516,6 +1537,23 @@ func runComponents(c *cmdCtx) (any, error) {
 	if len(c.inv.pos) > 1 {
 		return nil, errs.Newf(errs.Usage, "components %s 只接受一个参数", action).WithAdvice(findCommand("components").usageAdvice())
 	}
+	if action == "prune-legacy" {
+		for _, f := range fetchFlags {
+			if c.inv.isSet(f.name) {
+				return nil, errs.Newf(errs.Usage, "%s 只用于 components fetch", "--"+f.name).
+					WithAdvice(findCommand("components").usageAdvice())
+			}
+		}
+		r, err := c.deps.resolveRoot(c.inv.root)
+		if err != nil {
+			return nil, err
+		}
+		if !c.inv.boolOpt("yes") {
+			// Without --yes: only what could be cleaned.
+			return components.Legacy(r)
+		}
+		return components.PruneLegacy(r)
+	}
 	if action == "status" {
 		var given []string
 		for _, f := range fetchFlags {
@@ -1537,6 +1575,9 @@ func runComponents(c *cmdCtx) (any, error) {
 		r, err := c.deps.resolveRoot(c.inv.root)
 		if err != nil {
 			return nil, err
+		}
+		if !c.inv.isSet("engine") && r.NextOnlyPackage() {
+			kind = engine.Next
 		}
 		res := &ComponentsStatusResult{Root: r.Dir, Components: emu.ComponentStatuses(r.Components()),
 			KernelSU: components.KernelSUState(r)}
@@ -1827,6 +1868,24 @@ func runPlayStore(c *cmdCtx) (any, error) {
 	return m.PlayStore(c.ctx, i, action)
 }
 
+func runAppRoot(c *cmdCtx) (any, error) {
+	i, err := parseIndex(c.inv.pos[0])
+	if err != nil {
+		return nil, err
+	}
+	action := strings.ToLower(c.inv.pos[1])
+	switch action {
+	case "on", "off", "auto", "status":
+	default:
+		return nil, errs.New(errs.Usage, "只能是 on、off、auto 或 status").WithAdvice(findCommand("app-root").usageAdvice())
+	}
+	m, err := c.mgr()
+	if err != nil {
+		return nil, err
+	}
+	return m.AppRoot(c.ctx, i, action)
+}
+
 func runGLES32(c *cmdCtx) (any, error) {
 	i, err := parseIndex(c.inv.pos[0])
 	if err != nil {
@@ -1881,17 +1940,22 @@ func exitPlayStore(data any, json bool) int {
 	return 0
 }
 
-// runDisk dispatches `disk <i> <action>` (trim, info, compact); add a case per new action.
+// runDisk dispatches `disk <i> <action>` (trim, info, compact, reclaim); add a case per new action.
 func runDisk(c *cmdCtx) (any, error) {
 	i, err := parseIndex(c.inv.pos[0])
 	if err != nil {
 		return nil, err
 	}
 	action := strings.ToLower(c.inv.pos[1])
+	yes := c.inv.boolOpt("yes")
 	switch action {
-	case "trim", "info", "compact":
+	case "trim", "info", "compact", "reclaim":
 	default:
-		return nil, errs.Newf(errs.Usage, "第二个参数只能是 trim、info 或 compact，收到「%s」", c.inv.pos[1]).
+		return nil, errs.Newf(errs.Usage, "第二个参数只能是 trim、info、compact 或 reclaim，收到「%s」", c.inv.pos[1]).
+			WithAdvice(findCommand("disk").usageAdvice())
+	}
+	if yes && action != "reclaim" {
+		return nil, errs.New(errs.Usage, "--yes 只用于 disk <i> reclaim（实例开着时确认关机）").
 			WithAdvice(findCommand("disk").usageAdvice())
 	}
 	m, err := c.mgr()
@@ -1905,6 +1969,20 @@ func runDisk(c *cmdCtx) (any, error) {
 		return m.DiskInfo(c.ctx, i)
 	case "compact":
 		return m.DiskCompact(c.ctx, i)
+	case "reclaim":
+		lastStep, lastPct := "", -5
+		return m.DiskReclaim(c.ctx, i, emu.DiskReclaimOptions{Yes: yes, Progress: func(p emu.Progress) {
+			// One line per step; for a long rewrite report local progress every 5%.
+			if p.Step == "reclaim_compact" {
+				if p.StepPercent/5 != lastPct/5 {
+					c.log.Infof("整理进度 %d%%：%s", p.StepPercent, p.Message)
+					lastPct = p.StepPercent
+				}
+			} else if p.Step != lastStep && p.Step != "done" {
+				c.log.Infof("%s", p.Message)
+			}
+			lastStep = p.Step
+		}})
 	}
 	return nil, errs.Newf(errs.Internal, "disk 动作 %s 没有实现", action)
 }

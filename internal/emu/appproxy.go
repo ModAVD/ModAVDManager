@@ -16,20 +16,21 @@ import (
 	"time"
 
 	"modavd/internal/appproxy"
+	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/guest"
 	"modavd/internal/hostproxy"
 	"modavd/internal/jsonord"
-	"modavd/internal/root"
 )
 
 // Per-app proxy (ModAVD/ModAVD#81): the listed apps of an instance go through a proxy, the rest direct. The setting is
 // mas-avd.json instances.<i>.appProxy (appproxy.Setting); the guest daemon modavd-proxyd (internal/appproxy, embedded
 // by build.ps1) does the routing. With the proxy down the listed apps have no network: they never fall back to direct.
 //
-// The daemon goes in at every boot through modavd (the first step after boot, see afterBoot) and at once when the
+// On classic the daemon goes in at every boot through modavd (afterBoot) and at once when the
 // setting changes while the instance runs. A guest that reboots on its own gets it from the boot watch; a boot that
-// modavd does not see (AUTO-MAS booting by itself) has none.
+// modavd does not see (AUTO-MAS booting by itself) has none. On Next the module applies changes at cold boot.
 
 // AppProxyResult is `modavd proxy` and the MCP tools' answer.
 type AppProxyResult struct {
@@ -39,7 +40,7 @@ type AppProxyResult struct {
 	Apps    []string `json:"apps"`   // never null
 	DNS     string   `json:"dns"`    // "" = appproxy.DefaultDNS
 	// Applied: "now" (the running guest has it), "booting" (the boot under way puts it in once Android is up),
-	// "next_boot" (not running: the next boot through modavd puts it in), "off" (off, and nothing of it runs in the
+	// "next_boot" (the next cold boot through modavd puts it in), "off" (off, and nothing of it runs in the
 	// guest), "failed" (running, but the guest could not take it: Error says why). Empty for a plain query.
 	Applied string `json:"applied"`
 	// Notes: what was found or changed on the way, for people ("代理地址记成了 socks5://10.0.2.2:7890"). Never null.
@@ -145,7 +146,8 @@ func newAppProxyResult(i int, s appproxy.Setting) *AppProxyResult {
 
 // AppProxy is instance i's per-app proxy, with the guest daemon's state while the instance runs.
 func (m *Manager) AppProxy(ctx context.Context, i int) (*AppProxyResult, error) {
-	if _, err := m.instance(i); err != nil {
+	inst, err := m.instance(i)
+	if err != nil {
 		return nil, err
 	}
 	s, err := settingOf(m.Root.InstanceMeta(i))
@@ -157,8 +159,21 @@ func (m *Manager) AppProxy(ctx context.Context, i int) (*AppProxyResult, error) 
 		return nil, err
 	} else if up {
 		res.Guest, res.GuestError = m.guestStatus(ctx, i, &res.Notes)
+		if inst.Engine == engine.Next && res.GuestError == "" && nextProxyPending(s, res.Guest) {
+			res.Applied = "next_boot"
+		}
 	}
 	return res, nil
+}
+
+// nextProxyPending only compares a known observation, including a confirmed
+// absent daemon. A failed guest query is unknown, not a settings mismatch.
+func nextProxyPending(s appproxy.Setting, g *appproxy.Status) bool {
+	running := g != nil && g.Running
+	if s.Active() != running {
+		return true
+	}
+	return running && g.ConfigSHA256 != appproxy.ConfigSum(s.GuestConfig().Marshal())
 }
 
 // guestUp: instance i runs and Android has booted.
@@ -169,13 +184,14 @@ func (m *Manager) guestUp(ctx context.Context, i int) (bool, error) {
 	return m.bootCompleted(ctx, i, statusAdbTimeout, true), nil
 }
 
-// SetAppProxy changes instance i's per-app proxy and, while it runs, applies it at once. An address the host has to
+// SetAppProxy persists the proxy, applying it live on classic and on the next cold boot on Next. An address the host has to
 // find (appproxy.Auto, or one without its kind) is probed on the host first.
 func (m *Manager) SetAppProxy(ctx context.Context, i int, c appproxy.Change) (*AppProxyResult, error) {
 	if err := requireLifecycle(); err != nil {
 		return nil, err
 	}
-	if _, err := m.instance(i); err != nil {
+	inst, err := m.instance(i)
+	if err != nil {
 		return nil, err
 	}
 	// An engine that does not run the boot's proxy step may not write the
@@ -225,12 +241,16 @@ func (m *Manager) SetAppProxy(ctx context.Context, i int, c appproxy.Change) (*A
 	if err != nil {
 		return nil, appProxyError(err, found.err)
 	}
-	// A source build often has no ARM64 payload. Reject enabling before persisting
+	// A source build may have no payload. Reject enabling before persisting
 	// a setting that could otherwise appear protected while no daemon can run.
 	payloadChecked := false
 	checkPayload := func(s appproxy.Setting) error {
-		if root.CurrentPlatform().MirrorOS == "macos" && s.Active() && !payloadChecked {
-			if _, err := guest.ProxyDaemonForABI(root.CurrentPlatform().GuestABI); err != nil {
+		abi := proxyABI(inst)
+		if (spec.Kind == engine.Next || abi != "x86_64") && s.Active() && !payloadChecked {
+			if err := requireNextServices(inst, true); err != nil {
+				return err
+			}
+			if _, err := guest.ProxyDaemonForABI(abi); err != nil {
 				return errs.Wrap(errs.NotReady, err, err.Error())
 			}
 			payloadChecked = true
@@ -241,6 +261,7 @@ func (m *Manager) SetAppProxy(ctx context.Context, i int, c appproxy.Change) (*A
 		return nil, err
 	}
 
+	entryEngine := spec.Kind
 	var next appproxy.Setting
 	var notes []string
 	err = m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
@@ -252,6 +273,9 @@ func (m *Manager) SetAppProxy(ctx context.Context, i int, c appproxy.Change) (*A
 		}
 		if err := requireEngineFeature(spec, spec.Features.AppProxy, "按应用走代理"); err != nil {
 			return err
+		}
+		if spec.Kind != entryEngine || spec.Kind != inst.Engine {
+			return errs.New(errs.NotReady, "实例引擎已变更，请重试")
 		}
 		cur, err := settingOf(meta)
 		if err != nil {
@@ -282,6 +306,12 @@ func (m *Manager) SetAppProxy(ctx context.Context, i int, c appproxy.Change) (*A
 		}
 	}
 
+	if spec.Kind == engine.Next {
+		// In particular, never put a second copy in /data/local/tmp or run
+		// start/stop via adb. Off also takes effect at the next cold boot.
+		res.Applied = "next_boot"
+		return res, nil
+	}
 	_, running, err := m.qemuOf(i)
 	if err != nil {
 		return nil, err
@@ -520,7 +550,11 @@ func (m *Manager) putAppProxy(ctx context.Context, i int, s appproxy.Setting) (*
 	if !s.Active() {
 		return m.stopAppProxy(ctx, i)
 	}
-	d, err := daemonFile()
+	inst, err := m.instance(i)
+	if err != nil {
+		return nil, err
+	}
+	d, err := daemonFile(proxyABI(inst))
 	if err != nil {
 		return nil, err
 	}
@@ -545,7 +579,7 @@ func (m *Manager) putAppProxy(ctx context.Context, i int, s appproxy.Setting) (*
 	if r := m.shell(ctx, i, "mv -f "+conf+".new "+conf, 0); r.Code != 0 {
 		return nil, errs.Newf(errs.Internal, "实例 %d 换不了代理设置：%s", i, tail(r.Out, 200))
 	}
-	st, err := m.proxyDaemon(ctx, i, d.sum, "start", proxyGuestWait)
+	st, err := m.proxyDaemon(ctx, i, proxyExe, d.sum, "start", proxyGuestWait)
 	if err != nil {
 		return st, err
 	}
@@ -565,9 +599,20 @@ type carried struct {
 	local, sum string
 }
 
+// Use the instance image, not the host. Older configurations may omit
+// abi.type; the engine's declared image ABI is then the fallback.
+func proxyABI(inst *avd.Instance) string {
+	if inst.Config != nil {
+		if abi := strings.ToLower(strings.TrimSpace(inst.Config.Value("abi.type"))); abi != "" {
+			return abi
+		}
+	}
+	spec, _ := engine.For(inst.Engine)
+	return spec.GuestABI
+}
+
 // daemonFile is the daemon of this modavd (a variable for the tests: a test build carries none).
-var daemonFile = func() (carried, error) {
-	abi := root.CurrentPlatform().GuestABI
+var daemonFile = func(abi string) (carried, error) {
 	b, err := guest.ProxyDaemonForABI(abi)
 	if err != nil {
 		return carried{}, errs.Wrap(errs.NotReady, err, err.Error())
@@ -638,25 +683,37 @@ func (m *Manager) stopAppProxy(ctx context.Context, i int) (*appproxy.Status, er
 	if m.shell(ctx, i, "test -x "+proxyExe, 0).Code != 0 {
 		return nil, nil
 	}
-	d, err := daemonFile()
+	inst, err := m.instance(i)
+	if err != nil {
+		return nil, err
+	}
+	d, err := daemonFile(proxyABI(inst))
 	if err != nil {
 		return nil, err
 	}
 	if err := m.ensureDaemon(ctx, i, d); err != nil {
 		return nil, err
 	}
-	return m.proxyDaemon(ctx, i, d.sum, "stop", proxyGuestWait)
+	return m.proxyDaemon(ctx, i, proxyExe, d.sum, "stop", proxyGuestWait)
 }
 
 // guestStatus is the daemon's status for a query. nil when there is none to ask: no daemon in the guest, or one other
 // than this modavd's, which is not run (it is replaced the next time the setting is applied) and notes says so. nil
 // with the reason when the guest did not answer (adb or su failed), which says nothing of what runs there.
 func (m *Manager) guestStatus(ctx context.Context, i int, notes *[]string) (*appproxy.Status, string) {
-	d, err := daemonFile()
+	inst, err := m.instance(i)
+	if err != nil {
+		return nil, errs.As(err).Message
+	}
+	d, err := daemonFile(proxyABI(inst))
 	if err != nil {
 		return nil, ""
 	}
-	st, err := m.proxyDaemon(ctx, i, d.sum, "status", proxyStatusWait)
+	exe := proxyExe
+	if inst.Engine == engine.Next {
+		exe = nextModuleDir + "/" + nextProxyFile
+	}
+	st, err := m.proxyDaemon(ctx, i, exe, d.sum, "status", proxyStatusWait)
 	switch {
 	case err == nil, errs.CodeOf(err) == errs.NotFound:
 		return st, ""
@@ -672,8 +729,8 @@ var errOtherDaemon = errors.New("the guest's modavd-proxyd is not this modavd's"
 
 // proxyDaemon runs `modavd-proxyd <cmd>` as root, after checking it is the daemon whose SHA-256 is sum, and reads the
 // Status it prints (its last line).
-func (m *Manager) proxyDaemon(ctx context.Context, i int, sum, cmd string, timeout time.Duration) (*appproxy.Status, error) {
-	r := m.su(ctx, i, rootDaemonScript(proxyExe, sum, cmd), timeout)
+func (m *Manager) proxyDaemon(ctx context.Context, i int, exe, sum, cmd string, timeout time.Duration) (*appproxy.Status, error) {
+	r := m.su(ctx, i, rootDaemonScript(exe, sum, cmd), timeout)
 	switch {
 	case r.Code == 127 && !strings.Contains(r.Out, "{"):
 		return nil, errs.Newf(errs.NotFound, "实例 %d 里没有按应用走代理的客体程序", i)

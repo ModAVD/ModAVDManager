@@ -12,7 +12,7 @@ import (
 	"modavd/internal/root"
 )
 
-// TestFreeIndexes: a batch create's indexes are the smallest free ones in order, skipping instances; asking for more
+// TestFreeIndexes: a batch create's indexes follow FreeIndex, in order and skipping instances; asking for more
 // than are free is refused, saying how many are (ModAVD/ModAVD#240).
 func TestFreeIndexes(t *testing.T) {
 	m, _ := opsTestManager(t)

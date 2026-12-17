@@ -135,8 +135,8 @@ async function menuFor(inst, jobs = []) {
   const m = await load('cards.js', {
     'api.js': { api: {} },
     'dom.js': dom,
-    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskCompactText', 'playStoreText', 'gles32Text', 'ksuText'].map(k => [k, noop])),
-    'ui.js': { toast: noop, toastError: noop, copyText: noop, openMenu: noop },
+    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskCompactText', 'diskReclaimText', 'playStoreText', 'gles32Text', 'ksuText', 'softwareSetting'].map(k => [k, noop])),
+    'ui.js': { toast: noop, toastError: noop, copyText: noop, openMenu: noop, openDialog: noop },
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
     'viewer.js': { openViewer: noop, openLogs: noop },
@@ -612,15 +612,21 @@ const INSTANCES = [
 async function exportPanel(instances = INSTANCES, S = {}) {
   const d = await diagnostics({ get: path => path === '/api/diag/recent-instances' ? { instances: [] } : undefined });
   d.S.list = { instances };
+  d.S.info = { bug_report_supported: true };
   Object.assign(d.S, S);
   const panel = d.D.createExportPanel();
   await turns();
+  const pick = all(panel.body).find(x => x.tagName === 'DETAILS');
   const parts = {
     panel,
-    pick: all(panel.body).find(x => x.tagName === 'DETAILS'),
+    pick,
     head: all(panel.body).find(x => x.tagName === 'SUMMARY'),
-    boxes: all(panel.body).filter(x => x.type === 'checkbox'),
-    rows: all(panel.body).filter(x => x.tagName === 'LABEL'),
+    boxes: all(pick).filter(x => x.type === 'checkbox'),
+    rows: all(pick).filter(x => x.tagName === 'LABEL'),
+    bugGroup: all(panel.body).find(x => x.className === 'export-bugreport'),
+    bug: all(panel.body).find(x => x.id === 'export-bugreport'),
+    bugNote: all(panel.body).find(x => x.id === 'export-bugreport-h'),
+    posts: d.posts,
   };
   parts.line = () => parts.head.textContent;
   parts.tick = async (indexes) => {
@@ -684,6 +690,48 @@ test('opening and closing the list does not change what is ticked, and aria-expa
   assert.equal(p.head.getAttribute('aria-expanded'), 'false');
   assert.deepEqual(p.boxes.map(x => x.checked), [false, false, true, true, false]);
   assert.equal(p.line(), '明日方舟、emu-3');
+});
+
+test('the full system report box starts off, and is grayed out with a reason when no ticked instance runs', async () => {
+  const p = await exportPanel();
+  assert.equal(p.bugGroup.hidden, false);
+  assert.equal(p.bug.checked, false);
+  assert.equal(p.bug.disabled, false);
+  assert.equal(p.bugNote.hidden, true);
+  await p.tick([2, 3, 4]); // only instances that are not running
+  assert.equal(p.bug.disabled, true);
+  assert.equal(p.bugNote.hidden, false);
+  assert.match(p.bugNote.textContent, /没有在运行的实例/);
+  await p.tick([0]);
+  assert.equal(p.bug.disabled, false);
+  assert.equal(p.bugNote.hidden, true);
+});
+
+test('unsupported or unknown hosts keep the full report hidden and still export ordinary logs', async () => {
+  for (const info of [{ bug_report_supported: false }, {}, null]) {
+    const p = await exportPanel(INSTANCES, { info });
+    assert.equal(p.bugGroup.hidden, true);
+    assert.equal(p.bug.disabled, true);
+    assert.equal(p.bugNote.hidden, true);
+    p.bug.checked = true; // a stale tick must not bypass the host capability
+    await byText(p.panel.body, '导出日志').dispatch('click');
+    await turns();
+    assert.equal(p.bug.checked, false);
+    assert.deepEqual(plain(p.posts[0].body), { instances: [0, 1] });
+    p.panel.dispose();
+  }
+});
+
+test('the full system report goes with the export only when it is ticked', async () => {
+  const p = await exportPanel();
+  const btn = byText(p.panel.body, '导出日志');
+  await btn.dispatch('click');
+  await turns();
+  assert.deepEqual(plain(p.posts[0].body), { instances: [0, 1] });
+  p.bug.checked = true;
+  await btn.dispatch('click');
+  await turns();
+  assert.deepEqual(plain(p.posts[1].body), { instances: [0, 1], bug_report: true });
 });
 
 test('the export picker changes its selection summary without displaying a pre-compression estimate', async () => {

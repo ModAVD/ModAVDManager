@@ -188,9 +188,14 @@ func (m *Manager) waitDiagnosticCapture(ctx context.Context, i int, timeout time
 }
 
 func (m *Manager) waitDiagnosticCaptureRuntime(ctx context.Context, i int, timeout time.Duration) error {
+	inst, _ := m.instance(i)
+	diagnosticOnly := inst.NextPlay()
 	for deadline := time.Now().Add(timeout); ; {
 		// An unreadable policy reads as off, which an old off capture would match: decide nothing on that round.
 		policy, policyErr := m.readDiagnosticPolicy(i)
+		if diagnosticOnly && policyErr == nil && !policy.Enabled && !m.lockHeld(i, "logcat") {
+			return nil
+		}
 		state, err := m.readCaptureState(i)
 		server := captureServerProcess(m)
 		serverMatches := server.PID == 0 || server.Created == 0 || state.ServerPID == 0 || state.ServerCreated == 0 ||
@@ -240,7 +245,7 @@ func (m *Manager) waitDiagnosticCaptureRuntime(ctx context.Context, i int, timeo
 		if time.Now().After(deadline) {
 			return errs.New(errs.Timeout, "诊断设置已保存，但宿主日志采集尚未完成切换").WithAdvice("重试相同的诊断开关命令")
 		}
-		if !m.lockHeld(i, "logcat") {
+		if (!diagnosticOnly || (policyErr == nil && policy.Enabled)) && !m.lockHeld(i, "logcat") {
 			m.ensureLogcat(ctx, i)
 		}
 		time.Sleep(100 * time.Millisecond)

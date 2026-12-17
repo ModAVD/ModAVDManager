@@ -89,6 +89,85 @@ func TestAfterBootNextInit(t *testing.T) {
 	}
 }
 
+// Without the running process there is no identity to record an app root
+// revocation under: the pending record is kept and the boot goes on.
+func TestAfterBootNextNoProcessKeepsAppRoot(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	noQemuProcesses(t)
+	fastDebloatWait(t)
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	m.recordNextDebloatVersion(inst.Index)
+	if err := markAppRoot(inst, appRootPending); err != nil {
+		t.Fatal(err)
+	}
+	saved := afterBootFindQemu
+	afterBootFindQemu = func(*Manager, int) (win.Process, bool, error) { return win.Process{}, false, nil }
+	t.Cleanup(func() { afterBootFindQemu = saved })
+	f := &nextBootFake{}
+	m.ADB.Exec = f.exec
+	result, err := m.afterBoot(t.Context(), inst, instsettings.Defaults(), setupAdopted, "", time.Time{}, "", "", &progressor{})
+	if err != nil || result.nextRestart {
+		t.Fatalf("%+v, %v", result, err)
+	}
+	if state, _ := readAppRoot(inst); state != appRootPending {
+		t.Fatalf("state = %q, want the pending record kept", state)
+	}
+	if f.count(managerPackage) != 0 || f.count(".allowlist") != 0 {
+		t.Fatalf("app root touched without a process: %q", f.cmds)
+	}
+}
+
+// A next_app_root value that was not understood is not a choice of "off": the boot keeps the recorded app root
+// state instead of revoking grants and restarting on the fallback (instsettings.Settings.Invalid).
+func TestAfterBootNextInvalidAppRootKeepsState(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	var warnings []string
+	m := New(r, logx.New(func(level logx.Level, msg string) {
+		if level == logx.Warn {
+			warnings = append(warnings, msg)
+		}
+	}))
+	noQemuProcesses(t)
+	fakeNextQemu(t)
+	fastDebloatWait(t)
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	m.recordNextDebloatVersion(inst.Index)
+	if err := markAppRoot(inst, appRootActive); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, instsettings.Path(inst.Dir), "[guest]\nnext_app_root = \"yes\"\n")
+	f := &nextBootFake{}
+	m.ADB.Exec = f.exec
+	settings, _ := instsettings.Load(inst.Dir, nil)
+	if !settings.Invalid(instsettings.KeyNextAppRoot) {
+		t.Fatal("the test file's value is not invalid")
+	}
+	result, err := m.afterBoot(t.Context(), inst, settings, setupLaunched, "", time.Time{}, "", "", &progressor{})
+	if err != nil || result.nextRestart {
+		t.Fatalf("%+v, %v", result, err)
+	}
+	kept := false
+	for _, w := range warnings {
+		kept = kept || strings.Contains(w, "应用 root 设置这次不动")
+	}
+	if !kept {
+		t.Fatalf("the invalid-value branch was not reached: %q", warnings)
+	}
+	if state, _ := readAppRoot(inst); state != appRootActive {
+		t.Fatalf("state = %q, want the active record kept", state)
+	}
+	if f.count(managerPackage) != 0 || f.count(".allowlist") != 0 {
+		t.Fatalf("app root touched on an invalid value: %q", f.cmds)
+	}
+}
+
 // An active hook needs no printk command over ADB. A staged update, late hook
 // or failed read uses the old best-effort command, not another installation.
 func TestAfterBootNextConsole(t *testing.T) {
@@ -145,6 +224,7 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 	}{
 		{"mkdir", "1", fix, "mkdir -m 700 ", true},
 		{"push", "1", fix, "/modavd.zip", true},
+		{"balloon", "8", fix, "/modavd.zip", true},
 		{"cancel", "1", fix, "/modavd.zip", false},
 		{"no module", "", "", "/modavd.zip", false},
 		{"invalid version", "bad", fix, "/modavd.zip", false},
@@ -163,10 +243,12 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 				}
 			}))
 			in := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
-			markNextBalloonSupported(t, m)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			f := &nextBootFake{}
+			if tc.name == "balloon" {
+				markNextBalloonSupported(t, m)
+			}
 			if tc.fail != "" {
 				f.fail = []string{tc.fail}
 			}
@@ -175,7 +257,9 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 				switch {
 				case strings.HasSuffix(cmd, nextProbe):
 					fmt.Fprintln(out, "installed\nprintk=7")
-					if tc.version != "" {
+					if tc.name == "balloon" {
+						fakeModuleProbe(out, orig, fix, tc.version)
+					} else if tc.version != "" {
 						fmt.Fprintf(out, "versionCode=%s\noriginal=%s\nalias=%s\n%s  linker64.alias\n", tc.version, orig, fix, tc.actual)
 					}
 					return 0
@@ -184,12 +268,19 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 					return 0
 				case tc.name == "cancel" && strings.Contains(cmd, " push "):
 					cancel()
+				case tc.name == "missing reply" && strings.Contains(cmd, "ksud module install"):
+					// The install command exits 0 but its completion marker never arrives.
+					// nextBootFake answers the marker for a normal install, so drop its output.
+					return f.exec(ctx, args, io.Discard, stderr)
 				}
 				return f.exec(ctx, args, out, stderr)
 			}
 			got, err := m.afterBoot(ctx, in, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{})
 			if tc.fail != "" && f.count(tc.fail) != 1 {
 				t.Fatalf("did not exercise %q: %v, %q", tc.fail, err, f.cmds)
+			}
+			if tc.name == "missing reply" && f.count("ksud module install") != 1 {
+				t.Fatalf("did not send the install: %v, %q", err, f.cmds)
 			}
 			if tc.deferUpgrade {
 				if err != nil || got.nextRestart || !m.initialized(in.Index) || warnings != 1 ||
@@ -278,6 +369,194 @@ func TestAfterBootNextAutoTrimSkipsFirstSetupAndCreate(t *testing.T) {
 	}
 }
 
+// TestAfterBootNextDownloadDisk: the download disk is set up after the new engine's boot
+// setup, also on a first boot whose automatic trim is skipped, but only on a rooted boot
+// that completed: without root (KernelSU off) the script's `su 0` cannot run, and a boot
+// that asks for a KernelSU restart tunes after the restart. download_disk = false still
+// runs the script, with `off`, to remove the disks of an earlier boot. A create's boot
+// does neither: the instance is shut down right after its setup.
+func TestAfterBootNextDownloadDisk(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		noRoot   bool
+		restart  bool
+		enabled  bool
+		creating bool
+		daemon   int
+		off      int
+	}{
+		{"rooted", false, false, true, false, 1, 0},
+		{"no root", true, false, true, false, 0, 0},
+		{"KernelSU restart", false, true, true, false, 0, 0},
+		{"turned off", false, false, false, false, 0, 1},
+		{"create's boot", false, false, true, true, 0, 0},
+		{"create's boot, turned off", false, false, false, true, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := portPlanRoot(t)
+			m := New(r, nil)
+			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+			i := inst.Index
+			fastDebloatWait(t)
+			f := &nextBootFake{ksuRestart: tc.restart}
+			m.ADB.Exec = f.exec
+			fakeNextQemu(t)
+			s := instsettings.Defaults()
+			s.DownloadDisk = tc.enabled
+			if tc.noRoot {
+				s.NextKernelSU = "off"
+			}
+			if tc.creating {
+				if err := m.setCreation(i, creationCreating, "", ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := m.afterBoot(t.Context(), inst, s, setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.count("modavd-dldisk.sh daemon"); got != tc.daemon {
+				t.Errorf("daemon ran %d times, want %d: %q", got, tc.daemon, f.cmds)
+			}
+			if got := f.count("modavd-dldisk.sh off"); got != tc.off {
+				t.Errorf("off ran %d times, want %d: %q", got, tc.off, f.cmds)
+			}
+			// The first setup's trim is skipped; the download disk is not behind that check.
+			if tc.daemon == 1 && f.count(nextDiscardProbe) != 0 {
+				t.Errorf("the first setup probed for a trim: %q", f.cmds)
+			}
+		})
+	}
+}
+
+// A cancel during the download disk step ends the start: the step is optional, but its cancellation is the
+// caller's, and the boot must not go on as if it were complete.
+func TestAfterBootNextDownloadDiskCancel(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	fastDebloatWait(t)
+	f := &nextBootFake{}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	m.ADB.Exec = func(c context.Context, args []string, stdout, stderr io.Writer) int {
+		if strings.Contains(strings.Join(args, " "), "modavd-dldisk.sh daemon") {
+			cancel()
+		}
+		return f.exec(c, args, stdout, stderr)
+	}
+	fakeNextQemu(t)
+	if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{}); errs.CodeOf(err) != errs.Canceled {
+		t.Fatalf("cancel in the download disk step: err = %v, want Canceled", err)
+	}
+}
+
+// A download disk the script could not turn off (exit 1: an unreadable image, a kept disk) is a warning.
+func TestAfterBootNextDownloadDiskOffFailure(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	var warns []string
+	m := New(r, logx.New(func(level logx.Level, msg string) {
+		if level == logx.Warn {
+			warns = append(warns, msg)
+		}
+	}))
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	fastDebloatWait(t)
+	f := &nextBootFake{fail: []string{"modavd-dldisk.sh off"}}
+	m.ADB.Exec = f.exec
+	fakeNextQemu(t)
+	s := instsettings.Defaults()
+	s.DownloadDisk = false
+	if _, err := m.afterBoot(t.Context(), inst, s, setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range warns {
+		if strings.Contains(w, "关闭没做完") {
+			return
+		}
+	}
+	t.Errorf("no warning that the download disk was not turned off: %q", warns)
+}
+
+// TestAfterBootNextResWatch: the resource file watch runs after the new engine's boot setup like
+// the download disk: on a rooted boot that completed and is not a create's. Without root (KernelSU
+// off) the script's `su 0` cannot run, a boot that asks for a KernelSU restart tunes after the
+// restart, and a create's boot is shut down right after its setup. resource_watch = false still
+// runs the script, with `off`, to stop the watchers of an earlier boot.
+func TestAfterBootNextResWatch(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		noRoot   bool
+		enabled  bool
+		creating bool
+		daemon   int
+		off      int
+	}{
+		{"rooted", false, true, false, 1, 0},
+		{"no root", true, true, false, 0, 0},
+		{"turned off", false, false, false, 0, 1},
+		{"create's boot", false, true, true, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := portPlanRoot(t)
+			m := New(r, nil)
+			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+			i := inst.Index
+			fastDebloatWait(t)
+			f := &nextBootFake{}
+			m.ADB.Exec = f.exec
+			fakeNextQemu(t)
+			s := instsettings.Defaults()
+			s.ResourceWatch = tc.enabled
+			if tc.noRoot {
+				s.NextKernelSU = "off"
+			}
+			if tc.creating {
+				if err := m.setCreation(i, creationCreating, "", ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := m.afterBoot(t.Context(), inst, s, setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.count("modavd-reswatch.sh daemon"); got != tc.daemon {
+				t.Errorf("daemon ran %d times, want %d: %q", got, tc.daemon, f.cmds)
+			}
+			if got := f.count("modavd-reswatch.sh off"); got != tc.off {
+				t.Errorf("off ran %d times, want %d: %q", got, tc.off, f.cmds)
+			}
+			// After the download disk, as 12a after 12 on classic.
+			if tc.daemon == 1 {
+				disk, watch := f.index("modavd-dldisk.sh daemon"), f.index("modavd-reswatch.sh daemon")
+				if disk < 0 || watch < disk {
+					t.Errorf("resource watch not after the download disk (disk %d, watch %d): %q", disk, watch, f.cmds)
+				}
+			}
+		})
+	}
+}
+
+// A cancel during the resource watch step ends the start, as in the download disk step: the step is
+// optional, but its cancellation is the caller's.
+func TestAfterBootNextResWatchCancel(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	fastDebloatWait(t)
+	f := &nextBootFake{}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	m.ADB.Exec = func(c context.Context, args []string, stdout, stderr io.Writer) int {
+		if strings.Contains(strings.Join(args, " "), "modavd-reswatch.sh daemon") {
+			cancel()
+		}
+		return f.exec(c, args, stdout, stderr)
+	}
+	fakeNextQemu(t)
+	if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{}); errs.CodeOf(err) != errs.Canceled {
+		t.Fatalf("cancel in the resource watch step: err = %v, want Canceled", err)
+	}
+}
+
 // linkerBootFake answers the linker64 alias step's guest commands through adb.Client.Exec: a synthetic API 37
 // linker comes from "pull", the mount is accepted and its hash verifies. noRoot makes the probe say su is not root.
 type linkerBootFake struct {
@@ -317,7 +596,7 @@ func (f *linkerBootFake) exec(_ context.Context, args []string, stdout, _ io.Wri
 		switch {
 		case cmd == "svc bluetooth disable":
 		case cmd == nextProbe:
-			fakeModuleProbe(stdout, guestpatch.SHA256Hex(f.orig), f.fix)
+			fakeModuleProbe(stdout, guestpatch.SHA256Hex(f.orig), f.fix, fmt.Sprint(nextModuleVersion))
 		case cmd == linkerProbeScript:
 			uid := "0"
 			if f.noRoot {
@@ -491,6 +770,9 @@ type nextBootFake struct {
 	// disabled are the packages the guest reports as disabled, for `pm list packages -d`.
 	disabled []string
 	fail     []string // a command containing one of these exits 1
+	// ksuRestart: the module probe reports an installed module without a versionCode, so
+	// the boot installs it again and asks for a KernelSU restart instead of tuning.
+	ksuRestart bool
 	// listShort: the first this many full-list reads answer a short list (a boot that just finished: pm exits 0
 	// while the list has not arrived). servedShort counts the short answers that were given.
 	listShort   int
@@ -508,8 +790,10 @@ type nextBootFake struct {
 	disableAttempt func(pkg string, n int) (ok, effect bool, out string)
 	regionalID     string // the language request the regional helper acknowledges
 	home           string // the current HOME component; empty means the list launcher
-	ime            hostImeProbe
-	onImeProbe     func() // called when the host IME probe runs
+	// gles is the renderer string `dumpsys SurfaceFlinger` answers; empty answers the NVIDIA one.
+	gles       string
+	ime        hostImeProbe
+	onImeProbe func() // called when the host IME probe runs
 }
 
 // fullPackageList is what a complete `pm list packages --user 0` answers: Settings plus the fake's packages and
@@ -573,8 +857,24 @@ func (f *nextBootFake) exec(_ context.Context, args []string, stdout, _ io.Write
 	switch {
 	case cmd == "su 0 sh -c '"+nextDiscardProbe+"'":
 		fmt.Fprintln(stdout, f.discard)
+	case cmd == "su 0 sh -c '"+nextDataMount+nextDataSizeRead+"'":
+		fmt.Fprintln(stdout, "dev: /dev/block/dm-8\ndevice: 274877906944\nBlock count: 67108864\nBlock size: 4096\nstatfs: 4096 66000000 65000000")
 	case cmd == nextProbe:
-		fakeModuleProbe(stdout, guestpatch.SHA256Hex([]byte("stock")), guestpatch.SHA256Hex([]byte(fakeAliasData)))
+		version := fmt.Sprint(nextModuleVersion)
+		if f.ksuRestart {
+			version = ""
+		}
+		fakeModuleProbe(stdout, guestpatch.SHA256Hex([]byte("stock")), guestpatch.SHA256Hex([]byte(fakeAliasData)), version)
+	case strings.Contains(cmd, "MODAVD_MODULE_INSTALLED"):
+		fmt.Fprintln(stdout, "MODAVD_MODULE_INSTALLED")
+	case strings.Contains(cmd, "modavd-dldisk.sh daemon"):
+		fmt.Fprintf(stdout, "modavd-dldisk: started\n%s\nwatchers: 4321\n", statusMarker)
+	case strings.Contains(cmd, "modavd-dldisk.sh off"):
+		fmt.Fprintln(stdout, "modavd-dldisk: stopped")
+	case strings.Contains(cmd, "modavd-reswatch.sh daemon"):
+		fmt.Fprintf(stdout, "modavd-reswatch: started\n%s\nwatchers: 4321\nerrwatch: 1234\n", statusMarker)
+	case strings.Contains(cmd, "modavd-reswatch.sh off"):
+		fmt.Fprintln(stdout, "modavd-reswatch: stopped")
 	case cmd == linkerStateScript:
 		fmt.Fprintln(stdout, "orig="+guestpatch.SHA256Hex([]byte(fakeAliasData)))
 	case strings.Contains(cmd, "sha256sum /proc/$1/root"):
@@ -664,7 +964,11 @@ func (f *nextBootFake) exec(_ context.Context, args []string, stdout, _ io.Write
 	case strings.Contains(cmd, "pm uninstall --user 0"):
 		fmt.Fprintln(stdout, "SAVED")
 	case strings.Contains(cmd, "dumpsys SurfaceFlinger"):
-		fmt.Fprintln(stdout, "GLES: Google (NVIDIA Corporation), Android Emulator OpenGL ES Translator (NVIDIA GeForce RTX 4080/PCIe/SSE2), OpenGL ES 3.0")
+		gles := f.gles
+		if gles == "" {
+			gles = "GLES: Google (NVIDIA Corporation), Android Emulator OpenGL ES Translator (NVIDIA GeForce RTX 4080/PCIe/SSE2), OpenGL ES 3.0"
+		}
+		fmt.Fprintln(stdout, gles)
 	case strings.Contains(cmd, "dumpsys window displays"):
 		fmt.Fprintln(stdout, "mDisplayRotation=ROTATION_0")
 	case strings.Contains(cmd, "org.modavd.regional.Regional"):
@@ -695,8 +999,9 @@ func fakeInstalledPlayModule(t *testing.T, m *Manager, inst *avd.Instance) {
 	}
 }
 
-func fakeModuleProbe(out io.Writer, orig, fix string) {
-	fmt.Fprintf(out, "installed\noriginal=%s\nalias=%s\nversionCode=%d\n%s  linker64.alias\n", orig, fix, nextModuleVersion, fix)
+func fakeModuleProbe(out io.Writer, orig, fix, version string) {
+	fmt.Fprintf(out, "installed\noriginal=%s\nalias=%s\nversionCode=%s\n%s  linker64.alias\n", orig, fix, version, fix)
+	fmt.Fprintln(out, guestpatch.SHA256Hex([]byte(nextBootCompleted))+"  boot-completed.sh")
 }
 
 // nextBootInstance creates the API 37 Play image used by the setup tests.
@@ -797,7 +1102,7 @@ func TestAfterBootNextHostIme(t *testing.T) {
 			}))
 			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
 			if tc.initialized {
-				if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, nil); err != nil {
+				if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, "host", nil); err != nil {
 					t.Fatal(err)
 				}
 				m.recordNextDebloatVersion(inst.Index)
@@ -861,6 +1166,80 @@ func TestAfterBootNextHostIme(t *testing.T) {
 				t.Errorf("unexpected IME selection: %q", f.cmds)
 			}
 		})
+	}
+}
+
+// TestAfterBootNextAllowInstallSources (ModAVD/ModAVD#660): every completed boot of a next instance runs the
+// install-sources step, the first boot, a normal boot and a boot without root (KernelSU off) alike, as classic
+// does in 7c.
+func TestAfterBootNextAllowInstallSources(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		initialized bool
+		noRoot      bool
+	}{
+		{"first boot", false, false},
+		{"normal boot", true, false},
+		{"no root", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := portPlanRoot(t)
+			m := New(r, nil)
+			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+			if tc.initialized {
+				if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, "host", nil); err != nil {
+					t.Fatal(err)
+				}
+				m.recordNextDebloatVersion(inst.Index)
+			}
+			fastDebloatWait(t)
+			f := &nextBootFake{}
+			m.ADB.Exec = f.exec
+			fakeNextQemu(t)
+			s := instsettings.Defaults()
+			if tc.noRoot {
+				s.NextKernelSU = "off"
+			}
+			if _, err := m.afterBoot(t.Context(), inst, s, setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
+				t.Fatal(err)
+			}
+			if n := f.countExact(allowInstallSourcesScript); n != 1 {
+				t.Errorf("the install-sources script ran %d times, want 1: %q", n, f.cmds)
+			}
+		})
+	}
+}
+
+// A failed install-sources script is only a warning: the boot completes, as on classic.
+func TestAfterBootNextAllowInstallSourcesFailure(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	var warnings []string
+	m := New(r, logx.New(func(level logx.Level, msg string) {
+		if level == logx.Warn {
+			warnings = append(warnings, msg)
+		}
+	}))
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, "host", nil); err != nil {
+		t.Fatal(err)
+	}
+	m.recordNextDebloatVersion(inst.Index)
+	fastDebloatWait(t)
+	f := &nextBootFake{fail: []string{"appops write-settings"}}
+	m.ADB.Exec = f.exec
+	fakeNextQemu(t)
+	if _, err := m.afterBoot(t.Context(), inst, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
+		t.Fatalf("a failed install-sources step ended the boot: %v", err)
+	}
+	if n := f.countExact(allowInstallSourcesScript); n != 1 {
+		t.Fatalf("the install-sources script ran %d times, want 1: %q", n, f.cmds)
+	}
+	found := false
+	for _, w := range warnings {
+		found = found || strings.Contains(w, "放开「安装未知应用」没做完")
+	}
+	if !found {
+		t.Errorf("no warning for the failed step: %q", warnings)
 	}
 }
 
@@ -944,7 +1323,7 @@ func TestAfterBootNextSecondBootChecks(t *testing.T) {
 	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
 	i := inst.Index
 	writeNextLauncherAPK(t, m)
-	if err := m.writeInitMeta(i, true, lightLauncherPackage, "", false, nil); err != nil {
+	if err := m.writeInitMeta(i, true, lightLauncherPackage, "", false, "host", nil); err != nil {
 		t.Fatal(err)
 	}
 	fastDebloatWait(t)
@@ -963,6 +1342,226 @@ func TestAfterBootNextSecondBootChecks(t *testing.T) {
 	}
 	if f.count("wm user-rotation lock") != 1 {
 		t.Errorf("the orientation policy did not run: %q", f.cmds)
+	}
+}
+
+// TestRecheckRenderer (ModAVD/ModAVD#612): the renderer is read again only when the boot's render setting differs
+// from the one the record was made with, and the re-read updates the record. The lavapipe of the new engine's
+// software rendering counts as a software implementation.
+func TestRecheckRenderer(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	ctx := context.Background()
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	i := inst.Index
+	const nvidia = "GLES: Google (NVIDIA Corporation), Android Emulator OpenGL ES Translator (NVIDIA GeForce RTX 4080/PCIe/SSE2), OpenGL ES 3.0"
+	const lavapipe = "GLES: Google (Google Inc.), Android Emulator OpenGL ES Translator (lavapipe (Mesa 24.2)), OpenGL ES 3.2"
+	if err := m.writeInitMeta(i, true, "pixel", nvidia, false, "host", nil); err != nil {
+		t.Fatal(err)
+	}
+	f := &nextBootFake{gles: lavapipe}
+	m.ADB.Exec = f.exec
+
+	// The record was made with the setting the instance starts with: nothing is read, the record stays.
+	m.recheckRenderer(ctx, inst)
+	if n := f.count("dumpsys SurfaceFlinger"); n != 0 {
+		t.Fatalf("the renderer was read with the setting unchanged: %d reads", n)
+	}
+	if got, _ := r.InstanceMeta(i).Get("renderer").Str(); got != nvidia {
+		t.Errorf("renderer = %q, want %q", got, nvidia)
+	}
+
+	// The user changes config.ini's hw.gpu.mode to software and boots again: the renderer is read once more, and
+	// the record follows the setting and the lavapipe it now runs.
+	cfgPath := filepath.Join(inst.Dir, "config.ini")
+	data, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "hw.gpu.mode=host") {
+		t.Fatalf("config.ini has no hw.gpu.mode=host:\n%s", data)
+	}
+	if err := os.WriteFile(cfgPath, []byte(strings.Replace(string(data), "hw.gpu.mode=host", "hw.gpu.mode=software", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := m.instance(i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.recheckRenderer(ctx, changed)
+	if f.count("dumpsys SurfaceFlinger") != 1 {
+		t.Fatalf("the renderer was not read again after the setting changed: %q", f.cmds)
+	}
+	meta := r.InstanceMeta(i)
+	if got, _ := meta.Get("renderer").Str(); got != lavapipe {
+		t.Errorf("renderer = %q, want %q", got, lavapipe)
+	}
+	if sw, _ := meta.Get("softwareRenderer").BoolVal(); !sw {
+		t.Error("the lavapipe was not recorded as a software renderer")
+	}
+	if mode, _ := meta.Get("gpuMode").Str(); mode != "software" {
+		t.Errorf("gpuMode = %q, want software", mode)
+	}
+
+	// A read that gives nothing is not a detection: the record keeps the setting and the renderer it was made
+	// with, and the next boot reads again instead of trusting a guess.
+	if err := os.WriteFile(cfgPath, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	back, err := m.instance(i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.fail = []string{"dumpsys SurfaceFlinger"}
+	m.recheckRenderer(ctx, back)
+	if f.count("dumpsys SurfaceFlinger") != 2 {
+		t.Fatalf("the changed setting was not read again: %q", f.cmds)
+	}
+	meta = r.InstanceMeta(i)
+	if got, _ := meta.Get("renderer").Str(); got != lavapipe {
+		t.Errorf("a failed read overwrote the renderer: %q", got)
+	}
+	if mode, _ := meta.Get("gpuMode").Str(); mode != "software" {
+		t.Errorf("a failed read overwrote gpuMode: %q", mode)
+	}
+
+	// The read works again: the record follows the setting and what the guest now reports.
+	f.fail = nil
+	f.gles = nvidia
+	m.recheckRenderer(ctx, back)
+	meta = r.InstanceMeta(i)
+	if got, _ := meta.Get("renderer").Str(); got != nvidia {
+		t.Errorf("renderer = %q, want %q", got, nvidia)
+	}
+	if sw, _ := meta.Get("softwareRenderer").BoolVal(); sw {
+		t.Error("the NVIDIA renderer was recorded as software")
+	}
+	if mode, _ := meta.Get("gpuMode").Str(); mode != "host" {
+		t.Errorf("gpuMode = %q, want host", mode)
+	}
+
+	// A record without a render setting (an instance initialized before it was recorded, or a first boot whose
+	// read failed) is read again even when config.ini's setting looks unchanged: there is nothing to compare it with.
+	if err := r.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
+		meta.Delete("gpuMode")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reads := f.count("dumpsys SurfaceFlinger")
+	m.recheckRenderer(ctx, back)
+	if f.count("dumpsys SurfaceFlinger") != reads+1 {
+		t.Errorf("a record without gpuMode was not read again: %q", f.cmds)
+	}
+	if mode, _ := r.InstanceMeta(i).Get("gpuMode").Str(); mode != "host" {
+		t.Errorf("gpuMode = %q after the re-read, want host", mode)
+	}
+}
+
+// TestRecheckRendererOnlyOnLaunchedBoot (ModAVD/ModAVD#612): the renderer is read again only on a boot this start
+// launched. A taken-over qemu - a guest reboot inside the same one included - may run another render setting than
+// config.ini has now, so its renderer must not be recorded under the current setting; the next real launch reads it.
+func TestRecheckRendererOnlyOnLaunchedBoot(t *testing.T) {
+	const nvidia = "GLES: Google (NVIDIA Corporation), Android Emulator OpenGL ES Translator (NVIDIA GeForce RTX 4080/PCIe/SSE2), OpenGL ES 3.0"
+	const lavapipe = "GLES: Google (Google Inc.), Android Emulator OpenGL ES Translator (lavapipe (Mesa 24.2)), OpenGL ES 3.2"
+	for _, tc := range []struct {
+		name  string
+		mode  bootSetup
+		reads int
+	}{
+		{"launched", setupLaunched, 1},
+		{"adopted", setupAdopted, 0},
+		{"owed", setupOwed, 0},
+		{"guest reboot", setupNextRebooted, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := portPlanRoot(t)
+			m := New(r, nil)
+			ctx := context.Background()
+			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+			i := inst.Index
+			if err := m.writeInitMeta(i, true, lightLauncherPackage, nvidia, false, "host", nil); err != nil {
+				t.Fatal(err)
+			}
+			m.recordNextDebloatVersion(i)
+			// config.ini now says software, while the qemu of every mode here was launched with host
+			cfgPath := filepath.Join(inst.Dir, "config.ini")
+			raw, err := os.ReadFile(cfgPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(raw), "hw.gpu.mode=host") {
+				t.Fatalf("config.ini has no hw.gpu.mode=host:\n%s", raw)
+			}
+			if err := os.WriteFile(cfgPath, []byte(strings.Replace(string(raw), "hw.gpu.mode=host", "hw.gpu.mode=software", 1)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			changed, err := m.instance(i)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f := &nextBootFake{gles: lavapipe}
+			m.ADB.Exec = f.exec
+			m.afterBootNextChecks(ctx, changed, tc.mode, "", false)
+			if n := f.count("dumpsys SurfaceFlinger"); n != tc.reads {
+				t.Errorf("dumpsys reads = %d, want %d: %q", n, tc.reads, f.cmds)
+			}
+			meta := r.InstanceMeta(i)
+			if tc.reads == 1 {
+				if mode, _ := meta.Get("gpuMode").Str(); mode != "software" {
+					t.Errorf("gpuMode = %q after the launched boot, want software", mode)
+				}
+			} else if mode, _ := meta.Get("gpuMode").Str(); mode != "host" {
+				t.Errorf("gpuMode = %q after a taken-over boot, want the record left at host", mode)
+			}
+		})
+	}
+}
+
+// TestAfterBootNextFirstBootEmptyRendererRetried (ModAVD/ModAVD#612): a first boot whose renderer read gives
+// nothing is still a finished initialization (the probe is optional), but it records no render setting: the next
+// launch with the same setting reads again, since there is no setting to match. Otherwise the same-setting
+// shortcut would keep the empty record forever.
+func TestAfterBootNextFirstBootEmptyRendererRetried(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	ctx := context.Background()
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	i := inst.Index
+	writeNextLauncherAPK(t, m)
+	fastDebloatWait(t)
+	f := &nextBootFake{fail: []string{"dumpsys SurfaceFlinger"}}
+	m.ADB.Exec = f.exec
+	fakeNextQemu(t)
+	if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
+		t.Fatal(err)
+	}
+	meta := r.InstanceMeta(i)
+	if !jsonTruthy(meta.Get("initialized")) {
+		t.Fatal("the failed optional renderer probe blocked the first boot")
+	}
+	for _, key := range []string{"renderer", "softwareRenderer", "gpuMode"} {
+		if meta.Get(key) != nil {
+			t.Errorf("a failed renderer read recorded %s: %v", key, meta.Get(key))
+		}
+	}
+
+	// The next launch with the same setting: no setting was recorded to match, so it reads again and records both.
+	f.fail = nil
+	f.gles = "GLES: Google (Google Inc.), Android Emulator OpenGL ES Translator (lavapipe (Mesa 24.2)), OpenGL ES 3.2"
+	next, err := m.instance(i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.afterBoot(ctx, next, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
+		t.Fatal(err)
+	}
+	meta = r.InstanceMeta(i)
+	if got, _ := meta.Get("renderer").Str(); !strings.Contains(got, "lavapipe") {
+		t.Errorf("renderer = %q after the retry", got)
+	}
+	if mode, _ := meta.Get("gpuMode").Str(); mode != next.Config.Value("hw.gpu.mode") {
+		t.Errorf("gpuMode = %q, want the current setting %q", mode, next.Config.Value("hw.gpu.mode"))
 	}
 }
 
@@ -1065,7 +1664,7 @@ func TestAfterBootNextPixelRecordChecksHome(t *testing.T) {
 			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
 			i := inst.Index
 			writeNextLauncherAPK(t, m)
-			if err := m.writeInitMeta(i, true, "pixel", "", false, nil); err != nil {
+			if err := m.writeInitMeta(i, true, "pixel", "", false, "host", nil); err != nil {
 				t.Fatal(err)
 			}
 			fastDebloatWait(t)

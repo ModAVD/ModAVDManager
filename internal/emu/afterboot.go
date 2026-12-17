@@ -57,6 +57,7 @@ const allowInstallSourcesScript = `set -o pipefail; ` +
 
 type afterBootResult struct {
 	nextRestart     bool
+	nextServices    nextServiceExpect
 	FirstBoot       bool
 	HostIME         bool
 	ZygoteRestarted bool
@@ -111,14 +112,77 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	if inst.Engine == engine.Next {
 		// The new engine's setup is its own, much smaller one (afterboot_next.go).
 		rooted := !inst.NextPlay() || settings.NextKernelSU != "off"
-		r, err := m.afterBootNext(ctx, inst, mode, orientation, logPath, prog, rooted, guestPatchOptions(settings))
-		if err == nil && ctx.Err() == nil && rooted && !r.nextRestart {
+		r, err := m.afterBootNext(ctx, inst, mode, orientation, logPath, prog, rooted, guestPatchOptions(settings), settings)
+		if err != nil {
+			return r, err
+		}
+		if err := ctxErr(ctx); err != nil {
+			return r, err
+		}
+		if rooted && !r.nextRestart {
+			if inst.NextPlay() {
+				m.checkDataSpace(ctx, i)
+				if err := ctxErr(ctx); err != nil {
+					return r, err
+				}
+			}
 			m.setupLaunchPrefetch(ctx, inst, settings, prefetchPackage)
 			if !m.autoTrimSkipped(i, r.FirstBoot) {
 				m.autoTrim(ctx, i, mode)
 			}
+			// Not under autoTrimSkipped: a normal first boot still gets its download disk. A create's boot does
+			// not: it is shut down right after the setup, and the script's wait for the shared storage would come
+			// out of create's deadline (setupNew).
+			if !m.createBoot(i) {
+				if err := m.setupDownloadDisk(ctx, i, settings); err != nil {
+					return r, err
+				}
+				// The resource watch after the download disk, as 12a after 12 on classic.
+				m.setupResWatch(ctx, i, settings)
+				if err := ctxErr(ctx); err != nil {
+					return r, err
+				}
+			}
 		}
-		return r, err
+		if rooted && inst.NextPlay() && !r.nextRestart {
+			// Diagnostic policy is live and host-owned. Its failure must not
+			// affect boot; there is no module payload or receipt for logd.
+			if m.diagnosticPolicy(i).Enabled {
+				if _, err := m.applyDiagnosticGuest(ctx, i); err != nil {
+					m.Log.Warnf("实例 %d 诊断模式未能调整客体缓冲区: %v", i, err)
+				}
+				r.LogcatFile = m.ensureLogcat(ctx, i)
+			}
+			// The receipt comes last: an optional worker must not skip the
+			// normal setup, and untuned boots must not appear proxy-enabled.
+			expect := r.nextServices
+			var bootID []string
+			if tracked, ok := ctx.Value(nextServiceBootKey{}).(*nextServiceBootRecord); ok {
+				expect = tracked.Expect
+				bootID = []string{tracked.BootID}
+				if tracked.Verified && expect.Proxy {
+					if err := ctxErr(ctx); err != nil {
+						return r, err
+					}
+					// Once rechecking begins, a failed receipt must not
+					// leave the old confirmation visible to status.
+					tracked.Verified = false
+					if err := m.writeNextServiceBoot(i, *tracked); err != nil {
+						return r, err
+					}
+				}
+			}
+			err := expect.verify(m.linkerIO(ctx, inst).guestIO, func() {
+				m.Log.Warnf("实例 %d 的新引擎后台应用清理未就绪，本次继续开机", i)
+			}, bootID...)
+			if cerr := ctxErr(ctx); cerr != nil {
+				return r, cerr
+			}
+			if err != nil {
+				return r, err
+			}
+		}
+		return r, nil
 	}
 	ports := m.Root.Ports()
 	port := ports.Console(i)
@@ -268,17 +332,9 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	}
 	// 7, 7b) crash dialogs hidden, NetworkWatchlistService off (persistent; one shell)
 	persistent := func() { m.setupPersistentSettings(ctx, i) }
-	installSources := func() {
-		// 7c) installing APKs from any source (persistent; every boot covers newly installed apps): an emulator
-		//     is no phone. Toggles the user changed stay; every install still asks in the system installer
-		res := m.shell(ctx, i, allowInstallSourcesScript, 0)
-		if res.Code != 0 {
-			m.Log.Warnf("实例 %d 放开「安装未知应用」没做完（这些来源装 APK 仍会被拦）: %s",
-				i, orText(tail(strings.Join(strings.Fields(res.Out), " "), 300), fmt.Sprintf("退出码 %d", res.Code)))
-		} else if strings.TrimSpace(res.Out) != "" {
-			m.Log.Debugf("实例 %d 本次允许安装未知应用: %s", i, strings.Join(strings.Fields(res.Out), " "))
-		}
-	}
+	// 7c) installing APKs from any source (persistent; every boot covers newly installed apps; see
+	//     allowInstallSources)
+	installSources := func() { m.allowInstallSources(ctx, i) }
 	// 7d) host input method: install, enable, make it the default by the rules (every boot)
 	// (logPath is this boot's emulator log unless the instance was simply adopted)
 	ime := func() {
@@ -331,8 +387,13 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	// 10b) hand the clusters the guest freed back to the host, at most once a day (best effort, see autotrim.go)
 	trim := func() { m.autoTrim(ctx, i, mode) }
 	// 12) download disks (dldisk.go). After the guest library fixes (0a): the framework restart there remounts the
-	//     shared storage, and a disk mounted on it before would be gone with it
-	dlDisk := func() { m.setupDownloadDisk(ctx, i, settings) }
+	//     shared storage, and a disk mounted on it before would be gone with it. Not in a create's boot, which is
+	//     shut down right after the setup (see the next-engine branch above)
+	dlDisk := func() {
+		if !m.createBoot(i) {
+			_ = m.setupDownloadDisk(ctx, i, settings)
+		}
+	}
 	// 12a) Arknights' resource files watched, and what they hold when the game cannot load them (reswatch.go,
 	//      ModAVD/ModAVD#89). Also after 0a: a scene compares /data/media with the FUSE view, which the framework
 	//      restart there mounts anew. Every mode, an adopted instance too: the script starts no second watcher. After 12
@@ -529,6 +590,20 @@ var afterBootFindQemu = (*Manager).findQemu
 // afterBootParallel: the tuning steps of afterBoot run in lanes (false: one after another, as before 12-11; a
 // variable for the tests).
 var afterBootParallel = true
+
+// allowInstallSources is step 7c, on every boot of both engines: it lets every app that asks for
+// REQUEST_INSTALL_PACKAGES install APKs while its app op is still in the default mode (allowInstallSourcesScript;
+// toggles the user changed stay, and every install still asks in the system installer). An emulator is no phone.
+// A failure is only a warning, as before: a slow or dropped adb shell right after boot must not fail the boot.
+func (m *Manager) allowInstallSources(ctx context.Context, i int) {
+	res := m.shell(ctx, i, allowInstallSourcesScript, 0)
+	if res.Code != 0 {
+		m.Log.Warnf("实例 %d 放开「安装未知应用」没做完（这些来源装 APK 仍会被拦）: %s",
+			i, orText(tail(strings.Join(strings.Fields(res.Out), " "), 300), fmt.Sprintf("退出码 %d", res.Code)))
+	} else if strings.TrimSpace(res.Out) != "" {
+		m.Log.Debugf("实例 %d 本次允许安装未知应用: %s", i, strings.Join(strings.Fields(res.Out), " "))
+	}
+}
 
 // setupPersistentSettings is steps 7 and 7b in one guest shell: nobody taps crash / ANR dialogs on an unattended
 // instance and they cover the game; NetworkWatchlistService hashes every APK in full once a day has passed since the

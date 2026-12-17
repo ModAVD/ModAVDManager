@@ -148,11 +148,11 @@ func TestForKinds(t *testing.T) {
 	if s.Window != engine.WindowManager || s.Screenshot != engine.ScreenshotSharedMemory {
 		t.Errorf("next window/screenshot = %q/%q", s.Window, s.Screenshot)
 	}
-	if d := s.Disk; d != (engine.DiskOps{Info: true, Compact: true, Trim: true, Prefetch: true}) {
-		t.Errorf("next disk ops = %+v, want info, compact, trim and prefetch", d)
+	if d := s.Disk; d != (engine.DiskOps{Info: true, Compact: true, Trim: true, DownloadDisk: true, Grow: true, Prefetch: true}) {
+		t.Errorf("next disk ops = %+v, want info, compact, trim, download disk, growth and prefetch", d)
 	}
-	if f := s.Features; f.Bridge || !f.PlayStore || f.KernelSU || !f.Clone || f.GuestLibPatches || f.AppProxy ||
-		f.AppKeepalive || f.Diagnostics || f.GLES32 || f.PreviewOnly {
+	if f := s.Features; f.Bridge || !f.PlayStore || f.KernelSU || !f.Clone || f.GuestLibPatches || !f.AppProxy ||
+		!f.AppKeepalive || !f.Diagnostics || f.GLES32 || f.PreviewOnly {
 		t.Errorf("next features = %+v", f)
 	}
 	if len(s.SharedOverlays) != 1 || s.SharedOverlays[0].Name != "encryptionkey.img.qcow2" || !s.SharedOverlays[0].CheckBacking {

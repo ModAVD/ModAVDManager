@@ -108,6 +108,10 @@ func (p *progressor) emit(step, msg string, done int) {
 // have Start find one running.
 var startFindQemu = (*Manager).findQemu
 
+// Tests stand in for the host checks, launcher and detached watch on a cold start.
+var startPrepareLaunch = (*Manager).prepareLaunch
+var spawnBootProcess = host.StartOrphan
+
 // Start boots instance i (or adopts it when already running), runs the per-boot setup and, once, the first-boot
 // setup, and returns when the instance is online. See StartOptions / StartResult.
 //
@@ -129,7 +133,7 @@ var startFindQemu = (*Manager).findQemu
 // restart, ending every app) only while no app is in the foreground and no install holds the guest lock; otherwise it leaves the
 // marker, warns and reports SetupPending.
 //
-// A start that finishes records the guest boot it set up and leaves a boot watch on its qemu (bootwatch.go): when
+// A classic start that finishes records the guest boot it set up and leaves a boot watch on its qemu (bootwatch.go): when
 // the guest reboots on its own (qemu stays), the watch runs this start again, and so does any start that finds the
 // recorded boot_id changed. The per-boot steps then run again and the guest library fixes are owed as above.
 //
@@ -259,7 +263,7 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	res.Warnings = col.Messages()
 	if res.nextRestart {
 		if opt.nextRestarted {
-			return res, errs.New(errs.LaunchFailed, "重启后仍未找到 KernelSU 或 ModAVD 模块，请检查启动日志")
+			return res, errs.New(errs.LaunchFailed, "重启后 KernelSU 设置仍未完成，请检查启动日志")
 		}
 		if m.bootStopped(i, res.qemu) {
 			return nil, errBootStopped
@@ -274,6 +278,9 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 					forward(ev)
 				}
 			}
+		}
+		if opt.creating {
+			opt.stopTraceOrigin = "create-kernelsu-restart"
 		}
 		restarted, err := m.coldRestart(ctx, i, opt, &res.qemu)
 		if restarted != nil {
@@ -440,29 +447,18 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		prog.bootTick = bootReportInterval
 	}
 	watching := false
-	coverNote := false // the new engine's missing boot screen was mentioned
 	// The boot watch of the qemu is the one process that lives as long as it, so the layer that gives the windows back
-	// when the overlay and this start are both gone: it is started with the overlay (and again, harmlessly, at the end).
+	// when the overlay and this start are both gone. On Next this is the watch's only job.
 	watchQemu := func(q host.Process) {
 		if overlay != nil && !watching && q.PID != 0 && q.Created != 0 {
 			watching = true
-			m.startBootWatch(i, q)
+			m.startBootWatch(i, q, inst.Engine)
 		}
 	}
 	// roundPublished: the round is in the setup marker or the record. Without it (the write failed) this round has no boot
 	// screen: an overlay could not tell its round from none, and a cover that nothing tracks must not take the keyboard.
 	roundPublished := true
 	coverWindow := func(windowed bool, q host.Process) {
-		// The boot screen covers the window process's windows: the new engine's
-		// window program is not covered in this version (ENGINE-DESIGN §7.7, B6).
-		if windowed && inst.Engine == engine.Next {
-			if !coverNote {
-				coverNote = true
-				m.Log.Warnf("新引擎第一版还没有开机遮罩，实例 %d 的窗口不会被遮住", i)
-			}
-			watchQemu(q)
-			return
-		}
 		if windowed && overlay == nil {
 			if !roundPublished {
 				m.Log.Warnf("实例 %d 这一轮的标记写不进去，这次不起开机遮罩（开机照常进行）", i)
@@ -504,8 +500,10 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// the data prefetch of the launch (dataprefetch.go) ends with this start, whichever way it ends
 	endDataPrefetch := func() {}
 	defer func() { endDataPrefetch() }()
+	var nextIntent *nextServiceExpect
 	// A second round only when the qemu the first one adopted exited before Android was up (errAdoptedGone).
 	for round := 1; ; round++ {
+		nextIntent = nil
 		res, launchedAt, marker, mode = &StartResult{}, time.Time{}, nil, setupAdopted
 		var emulator, adopted *host.Process
 		var bootLock *host.FileLock
@@ -548,6 +546,11 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			prog.emit("launch", fmt.Sprintf("实例 %d 已在运行（pid %d），不重新开机", i, p.PID), progressLaunch)
 			adopted, adoptedAt = &p, time.Now()
 			mk, ok := m.readSetupMarker(i)
+			if ok && mk.matches(p) {
+				// The receipt requirement is not subject to the deadline on
+				// resuming ordinary boot tuning.
+				nextIntent = mk.NextServices
+			}
 			now := time.Now()
 			switch use, stale := setupMarkerUse(mk, ok, p, now); {
 			case use:
@@ -578,7 +581,11 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 					why = "接着做设置的期限 " + clockText(d, now) + " 已过"
 				}
 				m.Log.Infof("实例 %d 的开机设置标记已过期（%s），按已在运行的实例处理，客体库补丁等下次开机再挂", i, why)
-				m.removeSetupMarker(i)
+				// Keep the only copy of a pending proxy requirement until
+				// the service record has been written successfully.
+				if nextIntent == nil || !nextIntent.Proxy {
+					m.removeSetupMarker(i)
+				}
 			default:
 				// absent, unreadable or naming another process (that boot is over): an ordinary adopt
 				m.removeSetupMarker(i)
@@ -617,7 +624,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				m.Log.Infof("ModAVD 实例 %d 开机后要装 arm64 执行桥（要冷启动一到两次）：准备阶段无头开机，装好后再带窗口开机", i)
 			}
 			m.warnStaleScreenshotShm(i)
-			plan, err := m.prepareLaunch(ctx, inst, settings, launchWindow, opt.kernelSURamdisk)
+			plan, err := startPrepareLaunch(m, ctx, inst, settings, launchWindow, opt.kernelSURamdisk)
 			if err != nil {
 				return nil, err
 			}
@@ -641,7 +648,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			// the data disk's start into the host's file cache while qemu starts (dataprefetch.go): not waited for
 			endDataPrefetch()
 			endDataPrefetch = m.startDataPrefetch(ctx, inst, settings)
-			p, err := m.startEmulator(ctx, i, plan, newStop, host.StartOrphan)
+			p, err := m.startEmulator(ctx, i, plan, newStop, spawnBootProcess)
 			if err != nil {
 				bootLock.Unlock()
 				return nil, err
@@ -653,11 +660,13 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			res.launchWindow = launchWindow
 			mode = setupLaunched
 			res.LogFile = plan.logPath
+			nextIntent = plan.nextServices
 			// written before qemu shows up (a cancel may come first): until then it names qemu by its parent
 			// emulator.exe, and the deadline counts from the launch (qemu starts right after it; onQemu moves it to
 			// qemu's own start). Before the overlay: the round is published first.
 			marker = &setupMarker{EmulatorPID: p.PID, EmulatorCreated: p.Created, LogFile: plan.logPath,
-				Orientation: inst.Orientation(), ValidUntil: launchedAt.Add(window).Unix(), AliveMS: readyClockMS(), Round: roundID}
+				Orientation: inst.Orientation(), ValidUntil: launchedAt.Add(window).Unix(), AliveMS: readyClockMS(), Round: roundID,
+				NextServices: nextIntent}
 			roundPublished = m.writeSetupMarker(i, *marker) == nil
 			coverWindow(launchWindow, host.Process{})
 			if launchWindow && inst.Engine == engine.Next {
@@ -697,6 +706,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			}
 		}
 		qemu, err = m.waitBoot(waitCtx, i, timeout, emulator, adopted, res.LogFile, prog, observe, &stopSeen, early)
+		if err == nil && nextCreateNeedsADB(opt, mode, inst, settings.NextKernelSU) {
+			err = m.waitNextCreateADB(waitCtx, i, qemu, timeout-time.Since(launchedAt), onQemu)
+		}
 		closing := err == errBootClosing || context.Cause(waitCtx) == errBootClosing || m.bootWindowClosingFor(i, observed)
 		// The stop can finish before we first see QEMU or before the OS is done tearing down the process.
 		stopped := err == errBootStopped || context.Cause(waitCtx) == errBootStopped || newStop()
@@ -766,6 +778,11 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// names another boot_id has had its guest reboot on its own since a start (or the boot watch) set it up: that
 	// boot is owed its setup like one whose start was interrupted, with a marker of its own.
 	_, bootID, _ := m.guestBoot(ctx, i, true)
+	if inst.NextPlay() && !isUUID(bootID) && ctx.Err() == nil {
+		// A transport switch can briefly lose the first read. Retry
+		// once, never substitute a saved ID for the live kernel.
+		_, bootID, _ = m.guestBoot(ctx, i, true)
+	}
 	previous, _ := m.readBootRecord(i)
 	// An edit to modavd.toml cannot change the ramdisk of a running QEMU.
 	if inst.NextPlay() && mode != setupLaunched && previous.names(qemu) {
@@ -773,6 +790,26 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			settings.NextKernelSU = "off"
 		} else {
 			settings.NextKernelSU = "on"
+		}
+	}
+	var trackedServices *nextServiceBootRecord
+	if inst.NextPlay() {
+		if err := ctxErr(ctx); err != nil {
+			if stopped := setupStopped(); stopped != nil {
+				return launchedResult(res), stopped
+			}
+			return launchedResult(res), m.startFailure(ctx, i, owed(err), unknownState)
+		}
+		tracked, err := m.trackNextServiceBoot(i, qemu, bootID, nextIntent)
+		if err != nil {
+			return launchedResult(res), m.startFailure(ctx, i, owed(err), unknownState)
+		}
+		trackedServices = tracked
+		if trackedServices != nil {
+			// This QEMU launched with KernelSU, irrespective of an edit
+			// made since the original Start (including after a failed one).
+			settings.NextKernelSU = "on"
+			ctx = context.WithValue(ctx, nextServiceBootKey{}, trackedServices)
 		}
 	}
 	rebooted := previous.guestRebooted(qemu, bootID)
@@ -840,6 +877,10 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	if inst.Engine == engine.Next && mode == setupOwed && rebooted {
 		mode = setupNextRebooted
 	}
+	// A reclaim boot does its own trim after the setup, so the automatic one is left out (autotrim.go).
+	if opt.noAutoTrim {
+		ctx = withoutAutoTrim(ctx)
+	}
 	ab, err := m.afterBoot(ctx, inst, settings, mode, orientation, owedUntil, res.LogFile, opt.prefetchPackage, prog)
 	if stopped := setupStopped(); stopped != nil {
 		return launchedResult(res), stopped
@@ -849,7 +890,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	if ab.nextRestart {
 		res.nextRestart = true
-		prog.emit("ksu-restart", fmt.Sprintf("实例 %d：已安装 KernelSU，正在关机再开机以启用模块", i), progressIme)
+		prog.emit("ksu-restart", fmt.Sprintf("实例 %d：正在关机再开机以应用 KernelSU 更改", i), progressIme)
 		return res, nil
 	}
 	if ab.LinkerAliasUnknown {
@@ -924,6 +965,12 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		}
 		m.Log.Warnf("实例 %d 开机后 /sdcard 在 %.0f 秒内一直写不进文件；先返回，稍后再写", i, sdcardMountWait.Seconds())
 	}
+	if trackedServices != nil && trackedServices.Expect.Proxy {
+		trackedServices.Verified = true
+		if err := m.writeNextServiceBoot(i, *trackedServices); err != nil {
+			return launchedResult(res), m.startFailure(ctx, i, owed(err), unknownState)
+		}
+	}
 	// The setup is done: status reports online from here, and the boot record below lets the boot watch register the
 	// instance with the default adb server. A bridge task says starting first (bridgeboot.go): no online in between.
 	opt.bridgeBoot.setUp()
@@ -938,7 +985,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// The boot watch re-runs a start after a guest-only reboot; the new engine's
 	// first version does not use it (ENGINE-DESIGN §3.3b, to be verified on a device).
 	if opt.watchQemu == nil && inst.Engine != engine.Next {
-		m.startBootWatch(i, qemu)
+		m.startBootWatch(i, qemu, inst.Engine)
 	}
 	// the setup is recorded as done: the boot screen gives the windows back within a look; not left to chance when this
 	// start is about to return
@@ -1359,13 +1406,14 @@ func withSetupAdvice(err error, advice string) error {
 // as emulator.exe runs (qemu is not there yet, and a cancel can come first), completed with qemu once the boot wait
 // finds it. Process identity is PID plus creation time, so a reused PID never matches.
 type setupMarker struct {
-	QemuPID         uint32 `json:"qemu_pid,omitempty"`
-	QemuCreated     uint64 `json:"qemu_created,omitempty"`
-	EmulatorPID     uint32 `json:"emulator_pid,omitempty"`
-	EmulatorCreated uint64 `json:"emulator_created,omitempty"`
-	LogFile         string `json:"log_file,omitempty"`         // the emulator output of that boot
-	ClickedRotation *int   `json:"clicked_rotation,omitempty"` // Android quarter-turn supplied by the title bar
-	Orientation     string `json:"orientation,omitempty"`      // launch setting; config.ini may already describe the next boot
+	QemuPID         uint32             `json:"qemu_pid,omitempty"`
+	QemuCreated     uint64             `json:"qemu_created,omitempty"`
+	EmulatorPID     uint32             `json:"emulator_pid,omitempty"`
+	EmulatorCreated uint64             `json:"emulator_created,omitempty"`
+	LogFile         string             `json:"log_file,omitempty"`         // the emulator output of that boot
+	ClickedRotation *int               `json:"clicked_rotation,omitempty"` // Android quarter-turn supplied by the title bar
+	Orientation     string             `json:"orientation,omitempty"`      // launch setting; config.ini may already describe the next boot
+	NextServices    *nextServiceExpect `json:"next_services,omitempty"`
 	// ValidUntil (Unix seconds) is the deadline set by the start that launched the boot: qemu's start plus
 	// setupMarkerWindow of that start's boot timeout. 0 in markers of an older modavd (SetupMarkerMaxAge then).
 	ValidUntil int64 `json:"valid_until,omitempty"`
@@ -1429,8 +1477,8 @@ func setupMarkerWindow(timeout time.Duration) time.Duration {
 
 // setupMarkerUse decides what an adopting start does with the marker it read (ok=false: none). use: the marker names
 // q's boot and now is before its deadline (setupMarker.deadline), so the setup is finished as on a fresh boot.
-// stale: it names q's boot but the deadline has passed (or is unknown); it is deleted then, like a marker of another
-// boot.
+// stale: it names q's boot but the deadline has passed (or is unknown). It can be discarded unless it still
+// carries this boot's proxy requirement.
 func setupMarkerUse(mk setupMarker, ok bool, q host.Process, now time.Time) (use, stale bool) {
 	if !ok || !mk.matches(q) {
 		return false, false

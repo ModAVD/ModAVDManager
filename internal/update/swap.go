@@ -670,8 +670,8 @@ func (u *Updater) scanProcesses(programs bool, list func() ([]host.Process, erro
 			prefixes = append(prefixes, strings.ToLower(p)+`\`)
 		}
 	}
-	// Both engines and the window program live under sdk\emulator (engine-next is its subdirectory, fishtank.exe
-	// beside the classic engine), so the prefixes above cover them; the name list covers the unreadable paths.
+	// Both engines and both window layouts stay under sdk\emulator. The
+	// prefixes above cover them; the name list covers unreadable paths.
 	progs := map[string]bool{}
 	for _, rel := range []string{"ModAVD.exe", "tools/modavd.exe"} {
 		progs[strings.ToLower(realOrSame(u.l.at(rel)))] = true
@@ -844,7 +844,7 @@ func (u *Updater) shutdownHelper(image string, args []string) bool {
 		return false
 	}
 	switch {
-	case len(args) == 6 && args[1] == "__bootwatch":
+	case (len(args) == 6 || len(args) == 7 && args[6] == "--overlay-only") && args[1] == "__bootwatch":
 	// the boot screen's seventh argument is the round token of the start that started it (letters and digits)
 	case len(args) == 7 && args[1] == "__bootoverlay" && roundToken(args[6]):
 	// the capture is only ever started from tools\modavd.exe; its seventh argument is the runtime token

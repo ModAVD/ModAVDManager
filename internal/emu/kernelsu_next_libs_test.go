@@ -22,7 +22,7 @@ func checkNextLibraryArchive(t *testing.T, libs []nextLibrary) string {
 	t.Helper()
 	alias := []byte("alias")
 	rec := linkerAliasRecord{OrigSHA256: guestpatch.SHA256Hex([]byte("original")), FixSHA256: guestpatch.SHA256Hex(alias)}
-	b, err := nextModuleZip(rec, alias, libs)
+	b, err := nextModuleZip(rec, alias, libs, noServices(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func checkNextLibraryArchive(t *testing.T, libs []nextLibrary) string {
 	want += strings.ReplaceAll(nextBalloon, "@ORDER@", fmt.Sprint(balloonReportingOrder))
 	if !ok || afterLinker != want || !strings.Contains(afterLinker, "\nload_balloon\n") ||
 		strings.Contains(script, "@ORDER@") || strings.Contains(script, nextPrintkWrite) ||
-		string(read("boot-completed.sh")) != nextBootCompleted || !strings.Contains(string(read("module.prop")), "versionCode=7\n") {
+		string(read("boot-completed.sh")) != nextBootCompleted || !strings.Contains(string(read("module.prop")), "versionCode=9\n") {
 		t.Fatal("incomplete or reordered module, or printk mixed into post-fs-data")
 	}
 	state := "installed\n" + string(read("module.prop")) + rec.FixSHA256 + "  linker64.alias\n"
@@ -109,6 +109,7 @@ func TestNextLibraryPendingSwitch(t *testing.T) {
 	files := func(libs []nextLibrary) string {
 		var b strings.Builder
 		fmt.Fprintf(&b, "versionCode=%d\noriginal=%s\nalias=%s\n%s  linker64.alias\n", nextModuleVersion, rec.OrigSHA256, rec.FixSHA256, rec.FixSHA256)
+		fmt.Fprintln(&b, guestpatch.SHA256Hex([]byte(nextBootCompleted))+"  boot-completed.sh")
 		for _, lib := range libs {
 			fmt.Fprintf(&b, "%s  %s\n", lib.FixSHA256, lib.Source.Name)
 		}
@@ -125,7 +126,7 @@ func TestNextLibraryPendingSwitch(t *testing.T) {
 		if err != nil || !state.consoleQuiet || !state.hasLibraries(off) {
 			t.Fatalf("%s: lost live module state: %+v, %v", step, state, err)
 		}
-		if write := !state.nextBootMatches(rec, desired, func() bool { return true }); write != wantWrite {
+		if write := !state.nextBootMatches(rec, desired, noServices(t), func() bool { return true }); write != wantWrite {
 			t.Fatalf("%s: got write=%t, want %t", step, write, wantWrite)
 		}
 		if wantWrite {
@@ -156,13 +157,6 @@ func TestNextLibraryPendingProbe(t *testing.T) {
 	}
 	dir := testutil.TempDir(t)
 	probe := strings.NewReplacer(nextModuleDir, "live", nextUpdateDir, "pending").Replace(nextModuleProbe)
-	// macOS has shasum even when GNU coreutils is not on PATH.
-	if _, err := exec.LookPath("sha256sum"); err != nil {
-		if _, err := exec.LookPath("shasum"); err != nil {
-			t.Skip("no SHA-256 tool")
-		}
-		probe = "sha256sum() { shasum -a 256 \"$@\"; }\n" + probe
-	}
 	mk := func(name, alias, lib string) {
 		t.Helper()
 		path := filepath.Join(dir, name)
@@ -222,7 +216,7 @@ func TestNextLibraryArchive(t *testing.T) {
 	libs[0].data[0] ^= 1
 	alias := []byte("alias")
 	digest := guestpatch.SHA256Hex(alias)
-	if _, err := nextModuleZip(linkerAliasRecord{OrigSHA256: digest, FixSHA256: digest}, alias, libs); err == nil {
+	if _, err := nextModuleZip(linkerAliasRecord{OrigSHA256: digest, FixSHA256: digest}, alias, libs, noServices(t)); err == nil {
 		t.Fatal("packed a corrupt library")
 	}
 }

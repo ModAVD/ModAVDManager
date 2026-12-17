@@ -4,6 +4,7 @@ package emu
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/errs"
 	"modavd/internal/guestpatch"
+	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/root"
 )
@@ -63,10 +65,14 @@ var (
 // orientation policy, finish a pending language/time zone and catch up the
 // preinstalled-app manifest (nextDebloatCatchUp). The caller handles
 // launch prefetch and automatic trim after this setup succeeds.
-func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation, logPath string, prog *progressor, rooted bool, opts guestpatch.Options) (afterBootResult, error) {
+func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation, logPath string, prog *progressor, rooted bool, opts guestpatch.Options, settings instsettings.Settings) (afterBootResult, error) {
 	var r afterBootResult
 	i := inst.Index
-	p, _, err := afterBootFindQemu(m, i)
+	appRoot := settings.NextAppRoot
+	// A value next_app_root does not take is dropped to auto (off), but that fallback is no choice: acting on it
+	// could revoke grants and restart an instance the person authorized.
+	appRootInvalid := settings.Invalid(instsettings.KeyNextAppRoot)
+	p, running, err := afterBootFindQemu(m, i)
 	if err != nil {
 		return r, err
 	}
@@ -78,6 +84,11 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	}
 	needConsoleFallback := rooted
 	if !rooted {
+		if appRoot {
+			m.Log.Warnf("给应用 root 需要 KernelSU，请将 next_kernelsu 改为 on 或 auto 并重新开机")
+		} else if state, _ := readAppRoot(inst); state != "" && !appRootInvalid {
+			m.Log.Warnf("待清除授权并重启，需带 KernelSU 开机")
+		}
 		m.Log.Infof("实例 %d 没带 root 底座，跳过 linker64 别名、语言设置、原生桌面移除、内核日志调节和应用启动预读", i)
 	} else if inst.NextPlay() {
 		boot, err := m.ensureNextKernelSU(ctx, inst, mode, prog, opts)
@@ -90,11 +101,42 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 			}
 			return r, errs.Wrap(errs.LaunchFailed, err, "新引擎 KernelSU 初始化失败："+err.Error())
 		}
-		if boot.restart {
+		// Only a boot this start launched may be restarted for a KernelSU
+		// or app root change: a take-over runs an instance somebody may be
+		// using, so pending work stays recorded and is reported instead.
+		// Installation can wait until the module is active.
+		mayRestart := mode == setupLaunched
+		restart := boot.restart
+		switch {
+		case !running:
+			// Without the process there is no identity to record a
+			// revocation under: leave the state alone.
+			if state, _ := readAppRoot(inst); state != "" || appRoot {
+				m.Log.Warnf("实例 %d 读不到模拟器进程，应用 root 设置这次不动", i)
+			}
+		case settings.Unreadable():
+			m.Log.Warnf("实例 %d 的 %s 读不了，应用 root 设置这次不动", i, instsettings.FileName)
+		case appRootInvalid:
+			m.Log.Warnf("实例 %d 的 %s 里 next_app_root 键名或值有误，应用 root 设置这次不动；请在 [guest] 下写 true / false / auto", i, instsettings.FileName)
+		case restart && appRoot:
+		default:
+			revoke, err := m.syncAppRoot(ctx, inst, p, appRoot, mayRestart)
+			if err != nil {
+				m.Log.Warnf("实例 %d 应用 root 设置尚未生效：%v", i, err)
+				// Even an enabled switch may have a pending revocation.
+				var installErr *appRootInstallError
+				if !errors.As(err, &installErr) {
+					return r, err
+				}
+			}
+			restart = restart || revoke
+		}
+		if restart {
 			r.nextRestart = true
 			return r, nil
 		}
 		needConsoleFallback = !boot.consoleQuiet
+		r.nextServices = boot.services
 	}
 	// The Play module normally binds before zygote. A pending module
 	// update may still need the namespace mount.
@@ -145,7 +187,15 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 			failures = append(failures, "安装应用列表桌面失败（桌面仍是原生 Pixel）")
 		}
 	}
-	renderer, software := m.rendererState(ctx, i)
+	gpuMode := inst.Config.Value("hw.gpu.mode")
+	renderer, software, rendererOK := m.rendererState(ctx, i, gpuMode)
+	// The setting is recorded only from a read that gave a renderer on a boot this process launched with it: a
+	// taken-over qemu may run another setting, and an empty read is no detection at all. Without the record the next
+	// launched boot reads again (recheckRenderer, ModAVD/ModAVD#612).
+	recordedGpuMode := ""
+	if rendererOK && mode == setupLaunched {
+		recordedGpuMode = gpuMode
+	}
 	if err := m.setupOrientation(ctx, inst, orientation); err != nil {
 		failures = append(failures, err.Error())
 	}
@@ -163,7 +213,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	if m.bootWindowClosingFor(i, p) {
 		return r, errBootClosing
 	}
-	if err := m.writeInitMeta(i, len(failures) == 0, launcher, renderer, software, failures); err != nil {
+	if err := m.writeInitMeta(i, len(failures) == 0, launcher, renderer, software, recordedGpuMode, failures); err != nil {
 		m.Log.Warnf("ModAVD 实例 %d 初始化结果没写进 mas-avd.json，下次开机重做: %v", i, err)
 	}
 	if len(failures) == 0 {
@@ -198,11 +248,13 @@ func (m *Manager) quietNextKernelConsole(ctx context.Context, i int) {
 	}
 }
 
-// afterBootNextHostIme checks the host IME on every boot, a take-over included, as
-// on classic. It is optional, so it runs after the required setup and checks: a
-// slow install can never use up a create's time budget before the first-boot
-// record is written. Its result describes the default keyboard only and never
-// decides whether initialization succeeded; a cancellation is still passed on.
+// afterBootNextHostIme runs the steps every completed boot needs, a take-over
+// included, as on classic: the install-sources app op (7c, allowInstallSources)
+// and the host IME check. Both are optional, so they run after the required
+// setup and checks: a slow install can never use up a create's time budget
+// before the first-boot record is written. The IME result describes the default
+// keyboard only and never decides whether initialization succeeded; a
+// cancellation is still passed on.
 func (m *Manager) afterBootNextHostIme(ctx context.Context, i int, prog *progressor, r afterBootResult, needConsoleFallback bool) (afterBootResult, error) {
 	if err := ctxErr(ctx); err != nil {
 		return r, err
@@ -210,6 +262,7 @@ func (m *Manager) afterBootNextHostIme(ctx context.Context, i int, prog *progres
 	if needConsoleFallback {
 		m.quietNextKernelConsole(ctx, i)
 	}
+	m.allowInstallSources(ctx, i)
 	r.HostIME = m.setupNextHostIme(ctx, i, prog)
 	prog.readyStep(readyStepTune)
 	return r, ctxErr(ctx)
@@ -219,11 +272,16 @@ func (m *Manager) afterBootNextHostIme(ctx context.Context, i int, prog *progres
 // launcher check is how an instance initialized before the new engine had a
 // launcher catches up; the orientation policy and a pending language or time
 // zone are applied as on classic. The debloat catch-up (nextDebloatCatchUp)
-// runs only on a fresh boot. Even an interrupted setup can have a user app
-// in front when a later start takes over.
+// runs only on a fresh boot; the renderer re-read of recheckRenderer
+// (ModAVD/ModAVD#612) runs only on a boot this start launched, never on a
+// taken-over qemu (a guest reboot inside it included). Even an interrupted
+// setup can have a user app in front when a later start takes over.
 func (m *Manager) afterBootNextChecks(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation string, rooted bool) {
 	i := inst.Index
 	m.ensureNextLauncher(ctx, inst, mode, rooted)
+	if mode == setupLaunched {
+		m.recheckRenderer(ctx, inst)
+	}
 	if mode != setupAdopted {
 		if err := m.setupOrientation(ctx, inst, orientation); err != nil {
 			m.Log.Warnf("%s", err.Error())
@@ -240,6 +298,44 @@ func (m *Manager) afterBootNextChecks(ctx context.Context, inst *avd.Instance, m
 	if mode == setupLaunched || mode == setupNextRebooted {
 		m.nextDebloatCatchUp(ctx, i)
 	}
+}
+
+// recheckRenderer re-reads the renderer when this boot runs with a render setting the record was not made with
+// (ModAVD/ModAVD#612): the first boot detects the renderer once, so an instance whose config.ini hw.gpu.mode changed
+// since would keep showing the old one. Only a boot this call launched (setupLaunched): an adopted or owed qemu may
+// predate the setting's change, and the renderer it shows belongs to the setting it was launched with. A record
+// without a render setting (an instance initialized before it was recorded, or a first boot whose read failed) is
+// read again too. The record is left alone when the read gives no renderer: the next boot tries again.
+func (m *Manager) recheckRenderer(ctx context.Context, inst *avd.Instance) {
+	i := inst.Index
+	meta := m.Root.InstanceMeta(i)
+	if meta == nil {
+		return
+	}
+	mode := inst.Config.Value("hw.gpu.mode")
+	if v := meta.Get("gpuMode"); v != nil {
+		if recorded, _ := v.Str(); sameRenderSetting(recorded, mode) {
+			return
+		}
+	}
+	renderer, software, ok := m.rendererState(ctx, i, mode)
+	if !ok {
+		return
+	}
+	if err := m.Root.UpdateInstanceMeta(i, map[string]*jsonord.Value{
+		"renderer":         jsonord.NewString(renderer),
+		"softwareRenderer": jsonord.NewBool(software),
+		"gpuMode":          jsonord.NewString(mode),
+	}); err != nil {
+		m.Log.Warnf("实例 %d 渲染设置变了，重新检测的渲染器没写进 mas-avd.json: %v", i, err)
+		return
+	}
+	m.Log.Infof("实例 %d 渲染设置已改为 %s，渲染器重新检测为：%s", i, mode, renderer)
+}
+
+// sameRenderSetting: two hw.gpu.mode values are the same render setting (surrounding space and case do not matter).
+func sameRenderSetting(a, b string) bool {
+	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 }
 
 // disableNextDebloat disables the preinstalled apps of nextDebloatPackages that this image actually has (a package

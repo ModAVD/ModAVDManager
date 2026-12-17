@@ -5,7 +5,7 @@ import { t, colon, comma } from './i18n.js';
 import { h, icon, btn, ibtn, keyed, setText, attr } from './dom.js';
 import { S, lastJob, jobsSorted, rootBlocked, ksuOffered, previewEngines } from './store.js';
 import { can, engineCapsOf } from './enginecaps.js';
-import { label, ownTitle, stripInst, pct, cfgText } from './format.js';
+import { label, ownTitle, stripInst, pct, cfgText, softwareSetting } from './format.js';
 import * as A from './actions.js';
 import * as ui from './ui.js';
 import { bootGate, bootGateHint, openBootGate } from './bootgate.js';
@@ -16,6 +16,7 @@ import * as panels from './panels.js';
 import { openPlayStore, openGSFID } from './playstore.js';
 import { openKernelSU, openKernelSUModules } from './kernelsu.js';
 import { openGLES32, GLES32_NOTE } from './gles32.js';
+import { openDiskReclaim } from './disk-reclaim.js';
 
 const cards = new Map();
 let grid;
@@ -105,13 +106,15 @@ export function viewState(inst) {
 
 const PILL = { online: [t('运行中'), 'ok'], starting: [t('开机中'), 'warn'], stopping: [t('关机中'), 'warn'], offline: [t('已关机'), 'idle'], error: [t('开机失败'), 'err'],
   creating: [t('新建中'), 'warn'], createfail: [t('新建失败'), 'err'] };
-const FAIL = { 'import-game': t('导入游戏失败'), start: t('开机失败'), stop: t('关机失败'), install: t('安装失败'), create: t('新建失败'), 'disk-compact': t('整理磁盘失败'), clone: t('复制实例失败'),
+const FAIL = { 'import-game': t('导入游戏失败'), start: t('开机失败'), stop: t('关机失败'), install: t('安装失败'), create: t('新建失败'), 'disk-compact': t('整理磁盘失败'), 'disk-reclaim': t('回收并整理磁盘失败'), clone: t('复制实例失败'),
   'playstore-install': t('补全 Google Play 商店失败'), 'playstore-uninstall': t('移除 Google Play 商店失败'),
+  'app-root': t('修改应用 root 设置失败'),
   'ksu-install': t('启用 KernelSU 失败'), 'ksu-uninstall': t('移除 KernelSU 失败'),
   'ksu-module-install': t('导入 KernelSU 模块失败'), 'ksu-module-remove': t('移除 KernelSU 模块失败'),
   'bridge-restore': t('恢复执行桥失败'), 'gles32-on': t('开启报告 GLES 3.2 失败'), 'gles32-off': t('关闭报告 GLES 3.2 失败') };
 // 补全 / 移除 Google Play 商店: stops and boots the instance cold; the card is busy with it the whole time
 const STORE_JOB = { 'playstore-install': [t('补全商店中'), t('正在补全 Google Play 商店…')], 'playstore-uninstall': [t('移除商店中'), t('正在移除 Google Play 商店…')],
+  'app-root': [t('修改应用 root 设置'), t('正在修改应用 root 设置')],
   'ksu-install': [t('启用 KernelSU 中'), t('正在启用 KernelSU…')], 'ksu-uninstall': [t('移除 KernelSU 中'), t('正在移除 KernelSU…')],
   'ksu-module-install': [t('导入模块中'), t('正在导入 KernelSU 模块…')], 'ksu-module-remove': [t('移除模块中'), t('正在移除 KernelSU 模块…')],
   'bridge-restore': [t('恢复中'), t('正在恢复执行桥…')], 'gles32-on': [t('改版本中'), t('正在开启报告 GLES 3.2…')], 'gles32-off': [t('改版本中'), t('正在关闭报告 GLES 3.2…')] };
@@ -292,18 +295,24 @@ function updateCard(c, inst) {
   const diag = inst.diagnostics ? t('诊断模式') : '';
   // Two warnings are lines on the name's hover text, one line each, like 诊断模式: software rendering, and a data
   // disk that is nearly full or a host volume that is low (InstanceInfo.data_space, with its advice). The card has no
-  // box for them; 实例设置 shows the renderer, 电脑检查 the graphics card and the disk.
+  // box for them; 实例设置 shows the renderer, 电脑检查 the graphics card and the disk. A setting that chose software
+  // itself (gpu_mode) is not a driver problem, so it does not say the driver is unusable; a record made with another
+  // setting (renderer_stale) says nothing about the driver either (ModAVD/ModAVD#612).
   const ds = inst.data_space;
-  const warnings = [inst.software_renderer && t('软件渲染：显卡驱动不可用，游戏会卡'),
-    ds && ds.message && (ds.advice ? ds.message + comma() + ds.advice : ds.message)];
+  const dg = inst.data_growth;
+  const growthLabel = dg?.message || '';
+  const growNote = dg ? (dg.advice ? dg.message + comma() + dg.advice : dg.message) : '';
+  const stale = inst.engine === 'next' && inst.renderer_stale;
+  const warnings = [inst.software_renderer && !stale && (softwareSetting(inst) ? t('软件渲染：游戏会卡') : t('软件渲染：显卡驱动不可用，游戏会卡')),
+    ds && ds.message && (ds.advice ? ds.message + comma() + ds.advice : ds.message), growNote];
   c.title.title = [ownTitle(inst) && name, diag, ...warnings].filter(Boolean).join('\n');
   const headless = inst.running && inst.window === false && v.key !== 'creating';
   c.hmark.hidden = !headless;
-  c.sub.hidden = !diag;
-  setText(c.sub, diag);
+  c.sub.hidden = !diag && !growthLabel;
+  setText(c.sub, [diag, growthLabel].filter(Boolean).join(comma()));
   setText(c.cfg, cfgText(inst.config, inst.data_space));
   const cfgFull = cfgText(inst.config, inst.data_space, true);
-  attr(c.cfg, 'title', cfgFull);
+  attr(c.cfg, 'title', [cfgFull, growNote].filter(Boolean).join('\n'));
   setText(c.cfgFull, cfgFull);
 
   let [pt, tone] = PILL[v.key];
@@ -356,20 +365,24 @@ function updateCard(c, inst) {
     c.hold = null;
   }
   const store = STORE_JOB[v.kind];
-  const busy = v.key === 'starting' || v.key === 'stopping' || v.key === 'creating' || v.kind === 'import-game' || v.kind === 'install' || v.kind === 'disk-compact' || v.kind === 'clone' || !!store;
+  const busy = v.key === 'starting' || v.key === 'stopping' || v.key === 'creating' || v.kind === 'import-game' || v.kind === 'install' || v.kind === 'disk-compact' || v.kind === 'disk-reclaim' || v.kind === 'clone' || !!store;
   c.el.classList.toggle('is-busy', busy);
   c.screen.classList.toggle('has-shot', live && v.key !== 'stopping' && !!c.url);
   c.screen.classList.toggle('busy', busy);
   setText(c.phText, v.key === 'error' ? t('开机失败') : v.key === 'createfail' ? t('新建失败') : live ? t('正在取画面…') : t('未开机'));
   if (busy) {
     const p = v.job && v.job.progress;
-    const msg = (p && stripInst(p.message)) || (store ? store[1] : v.key === 'stopping' ? t('正在关机…') : v.key === 'creating' ? t('正在新建：后台开机做初始化…') : v.kind === 'import-game' ? t('正在导入游戏…') : v.kind === 'install' ? t('正在安装 APK…')
-      : v.kind === 'disk-compact' ? t('正在整理磁盘…') : v.kind === 'clone' ? t('正在复制实例…') : t('正在开机…'));
-    setText(c.progMsg, msg);
-    setText(c.lmsg, msg);
+    const growthProgress = v.kind !== 'disk-reclaim' && v.key === 'starting' && dg?.state === 'growing' && dg.message;
+    const msg = growthProgress || (p && stripInst(p.message)) || (store ? store[1] : v.key === 'stopping' ? t('正在关机…') : v.key === 'creating' ? t('正在新建：后台开机做初始化…') : v.kind === 'import-game' ? t('正在导入游戏…') : v.kind === 'install' ? t('正在安装 APK…')
+      : v.kind === 'disk-compact' ? t('正在整理磁盘…') : v.kind === 'disk-reclaim' ? t('正在回收并整理磁盘…') : v.kind === 'clone' ? t('正在复制实例…') : t('正在开机…'));
+    // A nested boot must never replace the whole reclaim bar. Before the first step it is at zero.
+    const reclaim = v.kind === 'disk-reclaim' ? (pct(p) ?? 0) : null;
+    const line = reclaim == null ? msg : Math.floor(reclaim + 1e-9) + '% · ' + msg;
+    setText(c.progMsg, line);
+    setText(c.lmsg, line);
     // the store's jobs report no percentage while they run (done 0 of 1000): an indeterminate bar, not a stuck 0%.
     // A start this page did not run (the CLI, AUTO-MAS): the bar that start published (boot_progress), as the boot screen shows it.
-    const own = store ? null : cp ?? pct(p);
+    const own = store ? null : reclaim ?? cp ?? pct(p);
     const n = own ?? (v.key === 'starting' && inst.boot_progress > 0 ? Math.min(inst.boot_progress, 999) / 10 : null);
     for (const [bar, fill] of [[c.progBar, c.progFill], [c.lbar, c.lfill]]) {
       bar.classList.toggle('indet', n == null);
@@ -492,11 +505,15 @@ function menuItems(c) {
     { label: t('安装 APK…'), icon: 'download', disabled: inst.status !== 'online' || v.kind === 'install', run: () => pickApk(i) },
     ...(can(inst, 'store') ? storeItems(inst, i, fresh || busy || !!v.kind) : []),
     ...(can(inst, 'kernelsu') ? ksuItems(inst, i, fresh || busy || !!v.kind) : []),
+    inst.engine === 'next' && inst.next_app_root && appRootItem(inst, i, fresh || busy || !!v.kind),
     can(inst, 'gles') && glesItem(inst, i, fresh || busy || !!v.kind),
-    // 整理 rewrites the data disk file, so the instance must be off.
-    can(inst, 'compact') && { label: t('整理磁盘'), icon: 'disk', disabled: inst.status !== 'offline' || !!v.kind,
-      hint: inst.status !== 'offline' ? t('关机后可用') : '',
-      title: engineCapsOf(inst)?.disk?.trim ? t('开机后会定期触发空间回收，关机后可整理数据盘') : '', run: () => A.diskCompact(i) },
+    // 整理 now does the whole reclaim: it may boot a stopped instance (and shut it down again) or shut a running
+    // one down and start it again, so both states are offered (disk-reclaim.js asks before shutting one down).
+    can(inst, 'compact') && { label: t('整理磁盘'), icon: 'disk',
+      disabled: !(inst.status === 'offline' || inst.status === 'online') || !!v.kind,
+      hint: inst.status === 'offline' || inst.status === 'online' ? '' : t('等它开完或关完'),
+      title: t('先回收已删除文件占的空间再整理；实例开着时先关机，做完按原来的方式开回来'),
+      run: () => openDiskReclaim(i) },
     // 复制 copies the whole instance (data disk included), so it must be off too
     can(inst, 'clone') && { label: t('复制实例'), icon: 'copy', disabled: inst.status !== 'offline' || fresh || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.clone(i) },
     { label: t('查看日志'), icon: 'file', run: () => openLogs(i) },
@@ -504,9 +521,47 @@ function menuItems(c) {
     { sep: true },
     can(inst, 'change') && { label: t('设置…'), icon: 'gear', disabled: fresh, run: () => openSettings(i) },
     S.list?.keymap_supported && can(inst, 'keymap') && { label: t('按键映射…'), icon: 'window', disabled: fresh || !!v.kind, run: async () => (await import('./keymap.js')).openKeymap(i) },
-    can(inst, 'appProxy') && { label: t('按应用走代理…'), icon: 'cat', disabled: fresh, run: () => openProxy(i) },
+    can(inst, 'appProxy') && { label: t('按应用走代理…'), icon: 'cat', disabled: fresh,
+      title: engineCapsOf(inst)?.proxy_next_boot ? t('需要 KernelSU，改动在下次冷启动生效') : '', run: () => openProxy(i) },
     { label: t('删除…'), icon: 'trash', danger: true, disabled: running || busy, hint: running || busy ? t('先关机') : '', run: () => openDelete(i) },
   ];
+}
+
+function appRootItem(inst, i, held) {
+  const state = inst.next_app_root;
+  if (state.unreadable) {
+    return { label: t('应用 root'), icon: 'gear', hint: t('配置文件读不出，应用 root 保持原样'), disabled: true };
+  }
+  if (state.settings_invalid) {
+    return {
+      label: t('应用 root'), icon: 'gear', disabled: true,
+      hint: state.cleanup_pending ? t('授权待撤销，配置异常，不能自动清理') : t('配置读不出或无效，授权保持原样'),
+      title: t('请检查 modavd.toml 的 [guest] 下的 next_app_root'),
+    };
+  }
+  const enable = !state.enabled && !state.cleanup_pending;
+  const blocked = state.blocked && enable;
+  const hint = blocked ? t('需要启用 KernelSU') : state.cleanup_pending ? t('待清除授权并重启') :
+    state.manager_installed == null ? '' : state.manager_installed ? t('管理应用已安装') : t('管理应用未安装');
+  return {
+    label: enable ? t('允许给应用 root…') : t('关闭「允许给应用 root」…'), icon: 'gear', hint,
+    disabled: held || blocked, title: blocked ? t('请将 next_kernelsu 改为 on 或 auto 并重新开机') : '',
+    run() {
+      const ok = h('button', { type: 'submit', class: 'btn btn-primary', text: enable ? t('开启') : t('关闭') });
+      const ctl = ui.openDialog({
+        title: enable ? t('允许给应用 root？') : t('关闭「允许给应用 root」？'), cls: 'dlg-store', form: true,
+        body: h('div', { class: 'dlg-body' },
+          h('p', { class: 'store-q', text: label(inst) }),
+          h('p', { text: enable ? t('安装随包的官方 KernelSU 管理应用，由你在里面选择要授权的应用。')
+            : t('卸载 KernelSU 管理应用，清除所有应用的授权并自动重启一次。请先保存进度。') }),
+          enable && h('div', { class: 'note-box tone-warn' }, icon('alert'),
+            h('span', { text: t('拿到 root 的应用能读写整台实例的数据。部分游戏可能查到实例里安装的 KernelSU 应用。') })),
+          !inst.running && h('p', { text: t('实例已关机，下次开机时生效。') })),
+        actions: { ok },
+        onSubmit() { ctl.close(); return A.appRoot(i, enable); },
+      });
+    },
+  };
 }
 
 // Only classic gets the writable system from its bridge. With the store:
