@@ -1092,6 +1092,17 @@ func (m *Manager) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec en
 		}
 		return nil, err
 	}
+	// set does not remove scratch. Credit only bytes actually allocated to
+	// a copy the next cold launch can reclaim, never its virtual capacity.
+	// The write path still checks real free space after removing the copy.
+	if checkOnly && growing && free < uint64(need) && trustedNextGrowthDir(in.Dir, avd.Dir(m.Root, i)) &&
+		nextGrowthSource(in, spec, overlay, hdr) == nil {
+		if owned, _ := staleNextGrowCopy(tmp, backingName, st); owned {
+			if n, err := compactHostBytes(tmp); err == nil {
+				free += uint64(n)
+			}
+		}
+	}
 	if free < uint64(need) {
 		if growing {
 			return nil, errs.Newf(errs.PrecheckFailed, "扩容数据盘需要约 %s 宿主空间，只剩 %s，请先腾出约 %s",

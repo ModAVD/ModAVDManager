@@ -386,23 +386,23 @@ func writeWindowProgramExe(t *testing.T, m *Manager) {
 // classic engine keeps it.
 func writeWindowProgramLibs(t *testing.T, m *Manager) {
 	t.Helper()
-	for _, lib := range windowProgramLibs {
-		writeTestFile(t, filepath.Join(windowProgramDir(m.Root), lib.Dir, lib.Name), "fake")
+	for _, rel := range m.Root.WindowProgramLayout().RequiredFiles()[1:] {
+		writeTestFile(t, filepath.Join(windowProgramDir(m.Root), filepath.FromSlash(rel)), "fake")
 	}
 }
 
 // dropWindowProgramLib removes one DLL, to see the check refuse the start.
 func dropWindowProgramLib(t *testing.T, m *Manager, name string) {
 	t.Helper()
-	for _, lib := range windowProgramLibs {
-		if lib.Name == name {
-			if err := os.Remove(filepath.Join(windowProgramDir(m.Root), lib.Dir, lib.Name)); err != nil {
+	for _, rel := range m.Root.WindowProgramLayout().RequiredFiles()[1:] {
+		if filepath.Base(rel) == name {
+			if err := os.Remove(filepath.Join(windowProgramDir(m.Root), filepath.FromSlash(rel))); err != nil {
 				t.Fatal(err)
 			}
 			return
 		}
 	}
-	t.Fatalf("%s is not in windowProgramLibs", name)
+	t.Fatalf("%s is not in the window runtime", name)
 }
 
 // TestAttachWindowToRunningNext: window show on a running headless new instance starts the window

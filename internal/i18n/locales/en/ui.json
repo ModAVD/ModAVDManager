@@ -51,7 +51,7 @@
   "tools\\modavd.exe 的版本（%s）和管理器（%s）不一样，不能从管理器更新": "The version of tools\\modavd.exe (%s) differs from the manager (%s); cannot update from the manager",
   "type 只能是 tap 或 key（给的是 %q）": "type must be tap or key (got %q)",
   "what 只能是 root、logs、instance、collect-info 或 homepage（给的是 %q）": "what must be root, logs, instance, collect-info or homepage (got %q)",
-  "一次新建几台时不能指定 index：编号按空闲的从小到大取": "index cannot be given when creating several: the numbers are the free ones from the smallest up",
+  "一次新建几台时不能指定 index：按空闲编号的顺序取": "index cannot be given when creating several: the free indexes are taken in order",
   "一次最多上传 %d 个文件": "At most %d files can be uploaded at once",
   "一次最多导入 %d 个文件": "At most %d files can be imported at once",
   "上传没有传完: %v": "The upload did not finish: %v",

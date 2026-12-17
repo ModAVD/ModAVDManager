@@ -1239,19 +1239,35 @@ func engineName(k engine.Kind) string {
 	return fmt.Sprintf("引擎 %q", k)
 }
 
-// FreeIndex is the smallest valid index that has no instance and whose three ports in plan busy() reports free.
+// FreeIndex is the first valid index above the highest one in existing that has no instance and whose three ports in
+// plan busy() reports free; when there is none, the smallest such gap below it. With no instance it starts at 0, so a
+// new instance goes after the last one instead of filling a gap left by a deleted one. Only valid indexes raise the
+// highest: a leftover at the reserved 5 does not push a new instance to 6.
 // errs.Busy "ModAVD 实例已满（端口段 20000–20100 最多 9 台）" (the root's plan) when there is none. A nil busy skips
 // the port check.
 func FreeIndex(plan root.PortPlan, existing map[int]bool, busy func(ports []int) []int) (int, error) {
-	for i := 0; i <= root.MaxIndex; i++ {
+	highest := -1
+	for i, used := range existing {
+		if used && root.ValidIndex(i) && i > highest {
+			highest = i
+		}
+	}
+	free := func(i int) bool {
 		if !root.ValidIndex(i) || existing[i] {
-			continue
+			return false
 		}
 		c := plan.Console(i)
-		if busy != nil && len(busy([]int{c, c + 1, c + 2})) > 0 {
-			continue
+		return busy == nil || len(busy([]int{c, c + 1, c + 2})) == 0
+	}
+	for i := highest + 1; i <= root.MaxIndex; i++ {
+		if free(i) {
+			return i, nil
 		}
-		return i, nil
+	}
+	for i := 0; i < highest && i <= root.MaxIndex; i++ {
+		if free(i) {
+			return i, nil
+		}
 	}
 	return 0, errs.Newf(errs.Busy, "ModAVD 实例已满（端口段 %d–%d 最多 9 台）", plan.Base, plan.Base+100)
 }

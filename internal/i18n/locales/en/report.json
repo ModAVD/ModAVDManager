@@ -88,7 +88,6 @@
   "  截图：超时（20 秒），已放弃": null,
   "  无法读取转储 %v：%v": null,
   "  日志关闭、访问失败或读取不完整。": null,
-  "  日志预算不足，为现场 logcat 丢掉了最旧的 %d 份": "  The log budget was full; dropped the oldest %d logs for the live logcat",
   "  没有匹配实例盘或归属未知的事件。": null,
   "  现场 logcat 没存下：%v": "  Could not save the live logcat: %v",
   "  现场 logcat 没补采：读不到 adb server 列表：%v": "  No live logcat captured: could not read the list of adb servers: %v",

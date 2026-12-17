@@ -262,12 +262,13 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	// Booted is Android's own state and stays as it is; online also needs the after-boot setup of this boot to be done
 	// (bootready.go). Not for the result of Start itself (booted known): it is built right after the setup.
 	if info.Status == StatusOnline && booted == nil {
-		setup := m.bootSetupOf(i, *p, startHeld, time.Now(), m.guestBootIDOf(ctx, i), "")
+		guestBootID := sync.OnceValue(m.guestBootIDOf(ctx, i))
+		setup := m.bootSetupOf(i, *p, startHeld, time.Now(), guestBootID, "")
 		if !setup.Ready {
 			info.Status, info.SetupStep, info.SetupProgress = StatusStarting, setup.Step, setup.Progress
 		}
 		info.SetupUnfinished = setup.Unfinished
-		if in.NextPlay() && m.nextBootProxyPending(i, *p) {
+		if in.NextPlay() && m.nextBootProxyPending(i, *p, guestBootID) {
 			// Unlike ordinary post-boot tuning, proxy readiness must
 			// not time out to online after an unsuccessful Start.
 			info.Status = StatusStarting
@@ -354,7 +355,9 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	}
 	if in.NextPlay() {
 		info.PlayStore, info.PlayStorePartial = true, false
-		info.NextAppRoot = m.appRootStatus(ctx, in, p, info.Booted)
+		// List and Info are polled every few seconds. Keep package queries
+		// on demand via app-root status, even for an enabled instance.
+		info.NextAppRoot = m.appRootStatus(ctx, in, p, false)
 	}
 	info.BossKey = m.bossKeyOf(i)
 	hostFree := int64(-1)

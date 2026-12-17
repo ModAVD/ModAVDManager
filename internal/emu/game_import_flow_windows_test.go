@@ -327,8 +327,8 @@ func TestImportGameSkipsUnreadableFiles(t *testing.T) {
 				}
 				return orig(script)
 			}
-			var logged []string
-			dst.m.Log = logx.New(func(_ logx.Level, msg string) { logged = append(logged, msg) })
+			var warnings logx.Collector
+			dst.m.Log = logx.New(warnings.Sink())
 
 			g := ImportGame{Package: "example.game", Data: []string{"files/assets"}}
 			res, err := importGame(context.Background(), src.device(), dst.device(), g, nil)
@@ -341,6 +341,7 @@ func TestImportGameSkipsUnreadableFiles(t *testing.T) {
 			if len(reads) != 1 || strings.Contains(reads[0], "|| [ $? = 1 ]") != unreadable {
 				t.Fatalf("reads=%q", reads)
 			}
+			logged := warnings.Messages()
 			warned := len(logged) == 1 && strings.Contains(logged[0], "跳过了 2 个读不了的文件") && strings.Contains(logged[0], "tombstone_00")
 			if warned != unreadable || (!unreadable && len(logged) != 0) {
 				t.Fatalf("logged=%q", logged)

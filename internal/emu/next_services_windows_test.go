@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -241,7 +242,14 @@ func TestE25R3SameBootStartRetriesRequiredProxyReceipt(t *testing.T) {
 	withVar(t, &afterBootFindQemu, func(*Manager, int) (host.Process, bool, error) { return q, true, nil })
 	withVar(t, &waitBootProbe, func(*Manager, context.Context, int, time.Duration, bool) (bool, bool) { return true, true })
 	bootID := testBootA
-	withVar(t, &guestBootRead, func(int, bool) (bool, string, bool) { return true, bootID, false })
+	failRead := false
+	withVar(t, &guestBootRead, func(_ int, reregister bool) (bool, string, bool) {
+		if failRead && reregister {
+			failRead = false
+			return false, "", false
+		}
+		return true, bootID, false
+	})
 	f := &nextBootFake{}
 	queries := 0
 	var receiptBoot string
@@ -265,6 +273,25 @@ func TestE25R3SameBootStartRetriesRequiredProxyReceipt(t *testing.T) {
 		t.Error("adopting Start must not launch again")
 		return nil, errs.New(errs.Internal, "unexpected launch")
 	})
+	// A temporary write failure on adoption must not eat the only copy
+	// of the launch intent, even when ordinary setup has already expired.
+	if err := m.writeSetupMarker(in.Index, setupMarker{QemuPID: q.PID, QemuCreated: q.Created,
+		ValidUntil: time.Now().Add(-time.Hour).Unix(), NextServices: &nextServiceExpect{Proxy: true}}); err != nil {
+		t.Fatal(err)
+	}
+	blocked := m.nextServiceBootPath(in.Index)
+	if err := os.Mkdir(blocked, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Start(t.Context(), in.Index, StartOptions{NoBridge: true, Timeout: time.Second * 15}); errs.CodeOf(err) != errs.NotReady {
+		t.Fatalf("adopted without persisting the requirement: %v", err)
+	}
+	if err := os.Remove(blocked); err != nil {
+		t.Fatal(err)
+	}
+	if mk, ok := m.readSetupMarker(in.Index); !ok || !mk.matches(q) || mk.NextServices == nil || !mk.NextServices.Proxy {
+		t.Fatal("lost the only proxy intent on write failure")
+	}
 	// The original launch wanted a proxy, but the settings for the next
 	// cold boot now say off. Re-reading metadata would silently drop the check.
 	if err := m.writeSetupMarker(in.Index, setupMarker{QemuPID: q.PID, QemuCreated: q.Created,
@@ -284,13 +311,13 @@ func TestE25R3SameBootStartRetriesRequiredProxyReceipt(t *testing.T) {
 			t.Fatalf("boot record=%+v error=%v", rec, recordErr)
 		}
 		if wantFail {
-			if errs.CodeOf(err) != errs.NotReady || done || res != nil || !m.nextBootProxyPending(in.Index, q) {
+			if errs.CodeOf(err) != errs.NotReady || done || res != nil || !m.nextBootProxyPending(in.Index, q, func() string { return bootID }) {
 				t.Fatalf("reported ready without a matching proxy receipt: res=%+v err=%v done=%t", res, err, done)
 			}
 			if rr, ok := m.readReady(in.Index); ok && rr.Done && rr.BootID == bootID {
 				t.Fatal("marked failed boot ready")
 			}
-		} else if err != nil || !done || res == nil || res.Launched || m.nextBootProxyPending(in.Index, q) {
+		} else if err != nil || !done || res == nil || res.Launched || m.nextBootProxyPending(in.Index, q, func() string { return bootID }) {
 			t.Fatalf("valid receipt did not finish in-place: res=%+v err=%v done=%t", res, err, done)
 		}
 	}
@@ -299,13 +326,24 @@ func TestE25R3SameBootStartRetriesRequiredProxyReceipt(t *testing.T) {
 	m.removeSetupMarker(in.Index) // ordinary adoption after expiry still cannot skip the saved requirement
 	start(true)
 	receiptBoot = testBootA
+	failRead = true
 	start(false)
+	if failRead {
+		t.Fatal("boot ID failure not injected")
+	}
 	bootID = testBootB // guest reboot inside the same QEMU; the old receipt must fail
 	start(true)
 	receiptBoot = testBootB
 	start(false)
-	if queries != 6 {
-		t.Fatalf("checked %d times, want six", queries)
+	receiptBoot = ""
+	if _, err := m.Start(t.Context(), in.Index, StartOptions{NoBridge: true, Timeout: time.Second * 15}); errs.CodeOf(err) != errs.NotReady {
+		t.Fatalf("missing receipt on same-boot recheck: %v", err)
+	}
+	if r, err := m.readNextServiceBoot(in.Index); err != nil || r.Verified {
+		t.Fatalf("failed recheck left the old success: %+v %v", r, err)
+	}
+	if queries != 7 {
+		t.Fatalf("checked %d times, want seven", queries)
 	}
 }
 
@@ -322,11 +360,78 @@ func TestE25R3NewQEMUUsesItsOwnReceiptRequirements(t *testing.T) {
 	if r, err := m.trackNextServiceBoot(i, fresh, testBootB, nil); r != nil || err != nil {
 		t.Fatalf("plain adoption inherited another process's requirements: %+v %v", r, err)
 	}
-	if m.nextBootProxyPending(i, fresh) {
+	if m.nextBootProxyPending(i, fresh, func() string { return testBootB }) {
 		t.Fatal("reused PID held another boot")
 	}
 	tracked, err := m.trackNextServiceBoot(i, fresh, testBootB, &nextServiceExpect{Cleanup: true})
 	if err != nil || tracked == nil || tracked.BootID != testBootB || tracked.Expect.Proxy || !tracked.Expect.Cleanup {
 		t.Fatalf("new boot got stale requirements: %+v %v", tracked, err)
 	}
+}
+
+func TestNextProxyStatusRequiresReceiptForCurrentGuest(t *testing.T) {
+	noQemuProcesses(t)
+	r, _ := portPlanRoot(t)
+	var warnings logx.Collector
+	m := New(r, logx.New(warnings.Sink()))
+	in := nextBootInstance(t, m, CreateRequest{})
+	i := in.Index
+	q := host.Process{PID: 45, Created: 123}
+	withVar(t, &statusBooted, func(*Manager, context.Context, int) (bool, bool) { return true, true })
+	reads := 0
+	id := testBootA
+	withVar(t, &guestBootRead, func(int, bool) (bool, string, bool) {
+		reads++
+		return true, id, false
+	})
+	m.ADB.Exec = (&nextBootFake{}).exec
+	check := func(want string, probes int) {
+		t.Helper()
+		reads = 0
+		got := m.instanceInfo(t.Context(), in, &q, nil)
+		if !got.Booted || string(got.Status) != want || reads != probes {
+			t.Fatalf("status=%s booted=%t boot reads=%d; want %s and %d reads", got.Status, got.Booted, reads, want, probes)
+		}
+	}
+	path := m.nextServiceBootPath(i)
+	if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if rec, err := m.trackNextServiceBoot(i, q, testBootA, nil); rec != nil || err != nil || len(warnings.Messages()) == 0 {
+		t.Fatalf("corrupt record should only warn on plain adoption: %+v %v %v", rec, err, warnings.Messages())
+	}
+	check(string(StatusOnline), 0)
+	// Expired tuning and no start lock: a failed first write has not
+	// transferred this boot's proxy requirement out of the marker yet.
+	mk := setupMarker{QemuPID: q.PID, QemuCreated: q.Created, ValidUntil: time.Now().Add(-time.Hour).Unix(),
+		NextServices: &nextServiceExpect{Proxy: true}}
+	if err := m.writeSetupMarker(i, mk); err != nil {
+		t.Fatal(err)
+	}
+	check(string(StatusStarting), 0)
+	q.Created++
+	check(string(StatusOnline), 0)
+	q.Created--
+	rec, err := m.trackNextServiceBoot(i, q, testBootA, mk.NextServices)
+	if err != nil || rec == nil || !rec.Expect.Proxy {
+		t.Fatalf("lost launch intent: %+v %v", rec, err)
+	}
+	check(string(StatusStarting), 0)
+	rec.Verified = true
+	if err := m.writeNextServiceBoot(i, *rec); err != nil {
+		t.Fatal(err)
+	}
+	m.removeSetupMarker(i)
+	check(string(StatusOnline), 1)
+	id = testBootB
+	check(string(StatusStarting), 1)
+	id = ""
+	check(string(StatusStarting), 1)
+	id = testBootA
+	// A Start canceled before receipt verification cannot undo the prior
+	// acknowledgement for the same process and kernel.
+	if _, err := m.trackNextServiceBoot(i, q, id, nil); err != nil {
+		t.Fatal(err)
+	}
+	check(string(StatusOnline), 1)
 }

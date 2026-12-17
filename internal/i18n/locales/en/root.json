@@ -39,6 +39,7 @@
   "模拟器要用 ModAVD 的发布包：从 https://github.com/ModAVD/ModAVD/releases 下载 ModAVD-<版本>-win-x64.zip，整个解压到这个目录": "The emulator needs the ModAVD release package: download ModAVD-<version>-win-x64.zip from https://github.com/ModAVD/ModAVD/releases and extract it entirely into this folder",
   "环境变量 %v 指定的 ": "Environment variable %v: ",
   "用 --root 指定根目录（里面有 sdk 文件夹和 mas-avd.json），或设置环境变量 %v": "Use --root to give the root folder (it has an sdk folder and mas-avd.json), or set the environment variable %v",
+  "窗口程序": "Window program",
   "系统镜像 Android 14 Google APIs x86_64": "System image Android 14 Google APIs x86_64",
   "系统镜像 Android 15 Google APIs arm64-v8a": "System image Android 15 Google APIs arm64-v8a",
   "系统镜像（Android 14 Google APIs x86_64）": "System image (Android 14 Google APIs x86_64)",

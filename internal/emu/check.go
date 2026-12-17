@@ -52,7 +52,11 @@ const (
 
 // Check runs all host checks (path, components, emulator, acceleration, vulkan, disk).
 func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, error) {
-	comps := m.Root.Components()
+	kind := engine.Classic
+	if m.Root.NextOnlyPackage() {
+		kind = engine.Next
+	}
+	comps := componentsFor(m.Root, kind)
 	// The engines beyond classic this host can run; the new engine is one of
 	// them on Windows, with or without the preview variable.
 	showEngines := len(m.engineOptions()) > 0
@@ -77,12 +81,34 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 	// Where the new engine is usable either system image meets the image item; otherwise (and for every root that has
 	// Android 14) it is the classic check as it was. Where Android 17 alone meets it, the acceleration item is the new
 	// engine's too (rootAccelerationItem): that is the only engine this root can boot.
-	choice := ImageChoiceOf(m.Root)
+	var comp, rootAccel CheckItem
+	var image *SystemImageInfo
+	if kind == engine.Next {
+		comp = componentsItem(comps, func(missing []string) string { return m.missingAdviceFor(kind, missing) })
+		rootAccel = nextAccel
+		for _, c := range comps {
+			if c.ID == "system-image" {
+				image = &SystemImageInfo{
+					SatisfiedBy: []string{},
+					Images:      []SystemImageState{{Kind: string(kind), Name: c.Name, Installed: c.Installed}},
+				}
+				if c.Installed {
+					image.SatisfiedBy = []string{string(kind)}
+				}
+				break
+			}
+		}
+	} else {
+		choice := ImageChoiceOf(m.Root)
+		comp = componentsItemFor(comps, choice, m.missingAdvice)
+		rootAccel = rootAccelerationItem(choice, accel, nextAccel)
+		image = SystemImageInfoFor(choice)
+	}
 	items := []CheckItem{
 		pathItem(m.Root.Dir),
-		componentsItemFor(comps, choice, m.missingAdvice),
-		platformEmulatorItem(m.emulatorFacts()),
-		rootAccelerationItem(choice, accel, nextAccel),
+		comp,
+		platformEmulatorItem(m.emulatorFactsFor(kind)),
+		rootAccel,
 		vulkan,
 		m.diskItemNow(),
 	}
@@ -91,7 +117,7 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 		items = append(items[:1], append([]CheckItem{it}, items[1:]...)...)
 	}
 	res := &CheckResult{RootInfo: m.RootInfo(), Ready: true, Items: items, Components: ComponentStatuses(comps),
-		SystemImage: SystemImageInfoFor(choice)}
+		SystemImage: image}
 	if _, failed := firstBlockingFailure(items); failed {
 		res.Ready = false
 	}
