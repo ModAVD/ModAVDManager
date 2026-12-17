@@ -137,7 +137,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | POST | `/api/update/handoff/receive` | `{id}` | 200 `{received}`，供重开启动把本次交接结果转交给已运行的管理器 |
 | POST | `/api/update/apply` | `{confirmed?}` | 202 `Job`（`kind` 是 `update`，根任务，`index` 为 `-1`）：更新这个根目录，见下「更新」；结果是 `{handoff, version, stopped, message}` |
 
-本机 `modavd` 浏览或导入结果可能带 `skipped_dirs`：源端 ADB 无权读取的资源目录，路径相对于 `/sdcard/Android`。这些子树不计入 `resource_bytes`、也不会复制；其余内容搬完时显示部分导入，并列出这些目录，不算导入失败。
+本机 `modavd` 浏览或导入结果可能带 `skipped_dirs`：源端 ADB 无权读取的资源目录，路径相对于 `/sdcard/Android`。浏览时这是普通权限读不了的目录，不计入 `resource_bytes`；导入时会改用游戏自己的身份再读一次，仍读不了的才不复制。导入结果里的 `skipped_dirs` 才是实际跳过的目录；其余内容搬完时显示部分导入，并列出这些目录，不算导入失败。
 
 `{i}` 是实例编号（0–9，5 除外）。
 

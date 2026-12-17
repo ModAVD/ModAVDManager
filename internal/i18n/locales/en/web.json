@@ -910,7 +910,7 @@
   "读取方式": "Read from",
   "选择安装": "Select installation",
   "选择方案": "Select profile",
-  "，{n} 个文件读不了会跳过": ", {n} unreadable files will be skipped",
+  "，{n} 个文件普通权限读不了，导入时改用游戏自己的身份再读，仍读不了的才跳过": ", {n} files are not readable with normal permissions; the import retries as the game's own user and skips only what is still unreadable",
   "，安装包 {apk}，资源 {res}": ", APK {apk}, resources {res}",
   "安装包 {apk}": "APK {apk}",
   "资源 {res}": "resources {res}",

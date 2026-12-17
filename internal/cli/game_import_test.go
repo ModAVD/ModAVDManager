@@ -28,7 +28,11 @@ func (*fakeManager) SourcePackages(context.Context, gamesource.Source) ([]string
 
 func (f *fakeManager) SourceApps(_ context.Context, source gamesource.Source, target int) ([]emu.ImportApp, error) {
 	f.record("source-apps " + itoa(source.Index) + " " + itoa(target))
-	return []emu.ImportApp{{Package: "example.game", Name: "Example", APKBytes: 100, ResourceBytes: 200, EstimateSeconds: f.appEstimate}}, nil
+	app := emu.ImportApp{Package: "example.game", Name: "Example", APKBytes: 100, ResourceBytes: 200, EstimateSeconds: f.appEstimate}
+	if f.appPartial {
+		app.SkippedFiles, app.SkippedExample, app.SkippedDirs = 2, "/sdcard/Android/data/example.game/files/a", []string{"data/example.game/files/denied"}
+	}
+	return []emu.ImportApp{app}, nil
 }
 
 func (f *fakeManager) SourceFiles(_ context.Context, source gamesource.Source, _, _ string, target int) ([]emu.ResourceEntry, error) {
@@ -236,5 +240,24 @@ func TestGameAppsEstimate(t *testing.T) {
 	}
 	if j := none.run(t, nil, "game-apps", "modavd", "3", "--target", "4", "--json"); strings.Contains(j.stdout, "estimate_seconds") {
 		t.Fatalf("an estimate key from nowhere: %q", j.stdout)
+	}
+}
+
+// What the list says about unreadable files and directories is a forecast, not a promise: the import retries them as
+// the game's own user, so nothing in it says they will be skipped.
+func TestGameAppsForecastIsNotAPromiseToSkip(t *testing.T) {
+	h := newHarness()
+	h.fake.appPartial = true
+	r := h.run(t, nil, "game-apps", "modavd", "3", "--target", "4")
+	if r.code != 0 {
+		t.Fatal(r.stderr)
+	}
+	for _, want := range []string{"2 个文件普通权限读不了，导入时改用游戏自己的身份再读，仍读不了的才跳过（例如 /sdcard/Android/data/example.game/files/a）", "普通权限读不了，导入时改用游戏自己的身份再读，仍读不了的才跳过：data/example.game/files/denied"} {
+		if !strings.Contains(r.stdout, want) {
+			t.Errorf("missing %q in %q", want, r.stdout)
+		}
+	}
+	if strings.Contains(r.stdout, "将跳过") || strings.Contains(r.stdout, "跳过 2") {
+		t.Errorf("the list promises a skip: %q", r.stdout)
 	}
 }

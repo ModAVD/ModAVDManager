@@ -134,6 +134,16 @@ test('the app list says denied directories are retried as the game, not that the
   assert.doesNotMatch(fmt.gameImportText([{ package: 'example.game', resource_bytes: 1 }]), /源端无权读取/);
 });
 
+test('the app list never promises to skip, and only the result names what was skipped', () => {
+  const hints = [fmt.importUnreadableHint(3), fmt.importPartialHint(['data/x'])];
+  assert.ok(hints[0].includes('3 个文件普通权限读不了，导入时改用游戏自己的身份再读，仍读不了的才跳过'), hints[0]);
+  for (const text of hints) {
+    assert.doesNotMatch(text, /将跳过|会跳过|will be skipped/);
+    assert.match(text, /仍读不了的才跳过/);
+  }
+  assert.match(fmt.gameImportText([{ package: 'example.game', skipped_files: 1 }]), /跳过 1 个读不了的文件/);
+});
+
 test('a canceled or unfinished comparison never suggests overwrite', () => {
   for (const r of [
     { package: 'canceled.app', error: '已取消', incomplete: true, retry: 'safe' },

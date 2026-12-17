@@ -80,6 +80,10 @@ export function importPartialHint(dirs) {
   return t('普通权限读不了，导入时改用游戏自己的身份再读，仍读不了的才跳过：{list}', { list: dirs.join('、') });
 }
 
+export function importUnreadableHint(n) {
+  return t('，{n} 个文件普通权限读不了，导入时改用游戏自己的身份再读，仍读不了的才跳过', { n });
+}
+
 // gameImportText is one line per app imported from another instance: what moved,
 // what was skipped and how the APK hashes compared. A canceled or failed app
 // also says which resource directories are in the target and how a retry goes.
