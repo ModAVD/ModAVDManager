@@ -158,7 +158,7 @@ func TestForKinds(t *testing.T) {
 	if len(s.SharedOverlays) != 1 || s.SharedOverlays[0].Name != "encryptionkey.img.qcow2" || !s.SharedOverlays[0].CheckBacking {
 		t.Errorf("next shared overlays = %+v", s.SharedOverlays)
 	}
-	if !slices.Equal(s.MemoryChoices, []int{3072, 4096, 6144}) || s.DefaultMemoryMB != 6144 || s.LowRAMBelow != 4096 {
+	if !slices.Equal(s.MemoryChoices, []int{1024, 1536, 2048, 3072, 4096, 6144}) || s.DefaultMemoryMB != 6144 || s.LowRAMBelow != 4096 {
 		t.Errorf("next memory = %v default %d lowram %d", s.MemoryChoices, s.DefaultMemoryMB, s.LowRAMBelow)
 	}
 	if want := []string{"userdata.img", "userdata.img.qcow2"}; !slices.Equal(s.DataDisk, want) {

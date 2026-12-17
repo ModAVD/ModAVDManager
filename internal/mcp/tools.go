@@ -83,15 +83,25 @@ func indexProp(required bool) prop {
 }
 
 func memoryProp(desc string) prop {
-	return prop{"memory_mb", false, map[string]any{"type": "integer", "enum": avd.AllMemoryChoices(), "description": desc}}
+	if _, ok := engine.For(engine.Next); ok {
+		return prop{"memory_mb", false, map[string]any{"type": "integer", "minimum": engine.NextMinMemoryMB,
+			"maximum": slices.Max(avd.MemoryChoicesMB), "description": fmt.Sprintf("%s Next: %d-%d MB. Classic: %v MB.", desc, engine.NextMinMemoryMB, engine.NextMaxMemoryMB, avd.MemoryChoicesMB)}}
+	}
+	return prop{"memory_mb", false, map[string]any{"type": "integer", "enum": avd.MemoryChoicesMB, "description": desc}}
 }
 
 func cpuProp(desc string) prop {
+	if _, ok := engine.For(engine.Next); ok {
+		return prop{"cpu", false, map[string]any{"type": "integer", "minimum": engine.NextMinCPU, "maximum": engine.NextMaxCPU, "description": desc + " Next: any whole number in range. Classic: 2, 4 or 6."}}
+	}
 	return prop{"cpu", false, map[string]any{"type": "integer", "enum": avd.CPUChoices, "description": desc}}
 }
 
 func fpsProp(desc string) prop {
-	// no enum and no maximum: another value is taken to a step (avd.ValidateFPS), not refused (ModAVD/ModAVD#286)
+	if _, ok := engine.For(engine.Next); ok {
+		desc = fmt.Sprintf("Next: target refresh rate in Hz (choose one of %v; default %d). Actual FPS depends on the app and device. Classic: %s", engine.NextFPSChoices, avd.DefaultFPS, desc)
+	}
+	// No maximum for the shared schema: Classic rounds high targets instead of rejecting them (ModAVD/ModAVD#286).
 	return prop{"fps", false, map[string]any{"type": "integer", "minimum": avd.MinFPS, "description": desc}}
 }
 
@@ -202,8 +212,8 @@ func toolDefs() []*toolDef {
 				"failed setup leaves create_failed (retry with the CLI's create --resume, or delete it). "+
 				"Omitted options take the defaults (%d MB memory, %d CPU "+
 				"cores, automatic data disk, %d fps); index defaults to the first free one after the highest (a gap "+
-				"before it only when none is left). Memory and CPU "+
-				"only accept the listed steps; the data partition can later only be made larger (update_instance).",
+				"before it only when none is left). Memory and CPU follow the selected engine's limits; "+
+				"the data partition can later only be made larger (update_instance).",
 				avd.DefaultMemoryMB, avd.DefaultCPU, avd.DefaultFPS),
 			mutating(false, false), reflect.TypeFor[emu.InstanceInfo](), []prop{
 				{"title", false, map[string]any{"type": "string",
@@ -211,7 +221,7 @@ func toolDefs() []*toolDef {
 				indexProp(false),
 				{"engine", false, map[string]any{"type": "string",
 					"description": "Only next (Android 17, Windows) is supported for a new instance; it is the default."}},
-				memoryProp("Guest memory in MB (the engine's steps)."),
+				memoryProp("Guest memory in MB."),
 				cpuProp("CPU cores."),
 				{"data_partition_gb", false, map[string]any{"type": "integer", "minimum": avd.MinDataPartitionGB,
 					"maximum": avd.MaxDataPartitionGB, "description": fmt.Sprintf("A fixed size of the data partition (games) "+

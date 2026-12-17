@@ -199,14 +199,16 @@ func init() {
 	}
 	createEngineDetails := "不指定 --engine 时使用经典引擎。"
 	optMemory.help = "内存：3072 / 4096 / 5120 / 6144 / 8192 MB，也可写 6G"
-	createArgs := "[--index N | --count N] [--title T] [--memory 6G] [--cpu N] [--data-gb auto|N] [--fps 15|30|60] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--no-bridge] [--timeout 1200] | --resume N"
+	createArgs := "[--index N | --count N] [--title T] [--memory 6G] [--cpu N] [--data-gb auto|N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--no-bridge] [--timeout 1200] | --resume N"
 	componentsArgs := "[status] | source [auto|googledownloads_cn|tencent|google] | fetch [--kernelsu] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] | import-playstore <文件或文件夹>… | import-ksu <文件或文件夹>… [--lkm-sha256 SHA256] | prune-legacy [--yes]"
 	if _, ok := engine.For(engine.Next); ok {
 		// The new engine runs on this host: its option is part of the help (the
 		// preview mechanism only hides engines still marked PreviewOnly).
 		createArgs = strings.Replace(createArgs, "[--no-bridge]", "[--no-bridge] [--engine next]", 1)
 		createEngineDetails = "新建只支持 Android 17 新引擎；不指定 --engine 时就是它。已有的 Android 14 实例照常能用，但不能再新建。"
-		optMemory.help = "内存：Android 17 新引擎 3072 / 4096 / 6144 MB，也可写 6G"
+		optMemory.help = "内存：经典引擎 3072 / 4096 / 5120 / 6144 / 8192 MB，新引擎 1024–6144 MB，也可写 6G"
+		optCPU.help = "核数：经典引擎 2 / 4 / 6，新引擎 1–6 之间的整数"
+		optFPS.help = "帧率：经典引擎按 15 / 30 / 60 取档，新引擎可选 15 / 30 / 60 / 75 / 90 / 100 / 120 / 144 / 165 / 180 / 200 / 240 / 280 / 300 / 360 / 480 / 500 Hz；默认 60，实际帧率取决于应用和设备"
 		componentsArgs = strings.Replace(componentsArgs, "[status]", "[status [--engine classic|next]]", 1)
 		componentsArgs = strings.Replace(componentsArgs, "fetch [--kernelsu]", "fetch [--engine next] [--kernelsu]", 1)
 	}
@@ -236,7 +238,7 @@ func init() {
 		{
 			name: "create", args: createArgs,
 			summary: "新建一台实例，后台开机做完初始化后关机",
-			details: createEngineDetails + "不给的选项用默认值：内存 6 GB、6 核、数据盘自动扩盘、60 帧、1080p（1920×1080 / DPI 280）。内存和核数只能取列出的档位，不会自动凑整。" +
+			details: createEngineDetails + "不给的选项用默认值：内存 6 GB、6 核、数据盘自动扩盘、60 帧、1080p（1920×1080 / DPI 280）。经典引擎的内存和核数只能取列出的档位，不会自动凑整。" +
 				dataDiskHelp +
 				"建好文件后在后台无头开机一次，做完开机设置、宿主输入法和首次初始化；经典引擎还会装 arm64 执行桥（只对内置名单里的游戏生效，" +
 				"其余应用照旧；--no-bridge 不装，以后也不装），再先 sync 后正常关机，一般要几分钟，进度逐步打印（「新建中 35%」，按做完的步骤算）；" +
@@ -251,7 +253,7 @@ func init() {
 			run:   runCreate, human: humanCreate, exit: exitBatch,
 		},
 		{
-			name: "set", args: "<i> [--title T] [--memory M] [--cpu N] [--fps 15|30|60] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--boss-key 组合|none]",
+			name: "set", args: "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--boss-key 组合|none]",
 			summary: "修改实例设置、诊断模式和老板键",
 			details: "至少给一个选项。诊断模式和老板键立即生效；其它改动下次开机生效。诊断模式最多多用约 4 GiB 磁盘和 48 MiB 客体内存，日志可能含账号信息，只存本机；关闭立即删回平常保留规则。" +
 				dataDiskHelp + "数据盘只能改大，游戏数据不动：下次开机时模拟器（0.36 起）扩大磁盘镜像，开机后再在线扩大文件系统。" +

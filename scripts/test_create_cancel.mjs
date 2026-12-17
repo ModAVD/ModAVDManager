@@ -198,7 +198,7 @@ function descendants(root) {
   return root.childNodes.flatMap(x => x instanceof Element ? [x, ...descendants(x)] : []);
 }
 
-async function settingsHarness({ diagnostics = true, running = true, get, patch, config, bossKeys = { supported: true, taken: [] }, checkTaken = () => false, requestAnimationFrame = () => {}, markOf = () => null, openProxy = () => {}, openViewer = () => {}, start = () => {}, stop = () => {}, resumeCreate = () => {} } = {}) {
+async function settingsHarness({ nextCaps, diagnostics = true, running = true, get, patch, config, bossKeys = { supported: true, taken: [] }, checkTaken = () => false, requestAnimationFrame = () => {}, markOf = () => null, openProxy = () => {}, openViewer = () => {}, start = () => {}, stop = () => {}, resumeCreate = () => {} } = {}) {
   const requests = [], dialogs = [], toasts = [], errors = [], activity = [];
   const noop = () => {};
   const h = (tag, props, ...kids) => {
@@ -288,6 +288,7 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
   state = cache.get('store.js').namespace.S;
   const inst = { index: 3, name: 'mas_3', title: 'mas_3', status: running ? 'online' : 'offline', running, initialized: true, diagnostics, boss_key: 'Ctrl+Alt+Shift+3',
     config: { memory_mb: 6144, cpu: 6, fps: 60, resolution: 1080, data_partition_gb: 64, ...config }, ports: {}, screencap: {} };
+  if (nextCaps) Object.assign(inst, { engine: 'next', engine_caps: nextCaps });
   state.list = { instances: [inst] };
   cache.get('forms.js').namespace.openSettings(3);
   const settings = dialogs[0];
@@ -1248,6 +1249,24 @@ test('every mark after the name is one letter or one icon, never a word', async 
     if (!letter) assert.equal(mark.childNodes.length, 1, `${name} is one icon`);
   }
   assert.equal(c.kmark.getAttribute('title'), '已配置 KernelSU');
+});
+
+test('Next settings accept exact resources but reject fractional, empty and out-of-range inputs', async () => {
+  const nextCaps = { known: true, min_cpu: 1, max_cpu: 6, min_memory_mb: 1024, max_memory_mb: 6144, min_fps: 15, max_fps: 500, fps_choices: [15, 30, 60, 200, 500] };
+  const h = await settingsHarness({ nextCaps, config: { memory_mb: 1537, cpu: 3, fps: 200 } });
+  assert.equal(h.control('s-memory_mb').value, '1537');
+  assert.equal(h.control('s-cpu').value, '3');
+  assert.equal(h.control('s-fps').value, '200');
+  for (const [name, bad, valid] of [['s-cpu', [0, 0.6, 7], 5], ['s-memory_mb', [512, 6145, 4096.5], 2901], ['s-fps', ['', 0, 237, 1001, 59.5], 500]]) {
+    for (const value of bad) {
+      h.select(name, value);
+      await h.submit();
+      assert.deepEqual(h.requests, []);
+    }
+    h.select(name, valid);
+  }
+  await h.submit();
+  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { memory_mb: 2901, cpu: 5, fps: 500 } }]);
 });
 
 const optionValues = select => select.childNodes.map(x => x.value);

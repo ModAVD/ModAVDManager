@@ -308,6 +308,19 @@ func classic() Spec {
 	return s
 }
 
+// Next resource limits are inclusive. The x86 emulator clamps SMP at six
+// cores; the refresh rate is a request, not a guarantee of delivered frames.
+const (
+	NextMinMemoryMB  = 1024
+	NextMaxMemoryMB  = 6144
+	NextMinCPU       = 1
+	NextMaxCPU       = 6
+	NextLegacyMaxFPS = 1000 // Existing exact targets remain valid until explicitly changed.
+)
+
+// NextFPSChoices is the ordered set of target refresh rates for new writes.
+var NextFPSChoices = []int{15, 30, 60, 75, 90, 100, 120, 144, 165, 180, 200, 240, 280, 300, 360, 480, 500}
+
 // next is the new engine (ENGINE-DESIGN §2.4). Its entry points are open on
 // hosts that can run it (Windows); disk tools except prefetch, bridge and
 // KernelSU are not supported in the first version.
@@ -343,7 +356,7 @@ func next() Spec {
 		LocalAppDataRel: filepath.Join("runtime", "next", "localappdata"),
 		AndroidTmpRel:   filepath.Join("runtime", "next", "tmp"),
 		MemoryChoices: []int{
-			3072, 4096, 6144,
+			NextMinMemoryMB, 1536, 2048, 3072, 4096, NextMaxMemoryMB,
 		},
 		DefaultMemoryMB: 6144,
 		LowRAMBelow:     4096,

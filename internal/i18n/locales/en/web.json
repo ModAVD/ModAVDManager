@@ -986,5 +986,13 @@
   "安卓 14 的商店组件已不再提供下载；可以导入已持有的 {file} 或五个文件。{note}": "The Android 14 Store files are no longer downloaded; you can import {file} or the five files you already have. {note}",
   "先显示许可协议，同意后下载 Android 17 Google Play 镜像（约 2.2 GB）": "Shows the license first; after you agree, downloads the Android 17 Google Play image (about 2.2 GB)",
   "这个目录还没有商店的五个文件；不再提供下载，请先导入已持有的文件。": "This folder does not have the Store's five files yet; the download is no longer offered, so import files you already have first.",
-  "这次补全经典引擎的组件和系统镜像。": "This fetch fills in the classic engine's components and system image."
+  "这次补全经典引擎的组件和系统镜像。": "This fetch fills in the classic engine's components and system image.",
+  "内存（MB）": "Memory (MB)",
+  "CPU 核数": "CPU cores",
+  "请选择列表中的刷新率。": "Choose a refresh rate from the list.",
+  "当前：{n} Hz": "Current: {n} Hz",
+  "帧率（Hz）": "Refresh rate (Hz)",
+  "{field} 要填 {min}–{max} 之间的整数": "Enter a whole number from {min} to {max} for {field}",
+  "下次开机生效。锁帧游戏建议选其帧率的整数倍。实际帧率取决于应用和设备。": "Applies on next boot. For a capped game, choose a multiple of its frame rate. Actual FPS depends on the app and hardware.",
+  "保存的帧率无效。请选一个合法值并保存；也可以直接保存推荐值。": "The saved refresh rate is invalid. Choose and save a valid rate, or save the suggested value as shown."
 }

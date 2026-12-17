@@ -304,7 +304,8 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 		info.SetupStep, info.SetupProgress, info.SetupUnfinished, info.BootProgress = "", 0, "", 0
 	}
 
-	cfg := InstanceConfig{MemoryMB: avd.MemoryFor(m.Root, i), FPS: in.FPS(), Resolution: in.Resolution()}
+	fps, fpsInvalid := in.FPSSetting()
+	cfg := InstanceConfig{MemoryMB: avd.MemoryFor(m.Root, i), FPS: fps, FPSInvalid: fpsInvalid, Resolution: in.Resolution()}
 	if n, ok := in.CPU(); ok {
 		cfg.CPU = n
 	}

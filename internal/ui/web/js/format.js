@@ -220,7 +220,7 @@ export function stopMethod(m) {
 export function cfgText(cfg, space, full = false) {
   cfg = cfg || {};
   const cpu = cfg.cpu || '—';
-  const fps = cfg.fps || '—';
+  const fps = cfg.fps_invalid === true ? '—' : cfg.fps || '—';
   const fields = [full ? t('{cpu} 核 CPU · 内存 {mem} · 帧率 {fps} Hz', { cpu, mem: fmtMem(cfg.memory_mb), fps })
     : `${cpu}C · ${fmtMem(cfg.memory_mb, 'G')} · ${fps} Hz`];
   if (cfg.data_disk_mode === 'manual') {

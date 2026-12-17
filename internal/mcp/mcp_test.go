@@ -779,7 +779,7 @@ func TestToolCalls(t *testing.T) {
 		{"create_instance", map[string]any{"title": "星铁", "index": 3, "memory_mb": 4096, "cpu": 4,
 			"data_partition_gb": 128, "fps": 30, "resolution": 720, "dpi": 320, "orientation": "portrait"}, "create"},
 		{"create_instance", map[string]any{}, "create"},
-		{"update_instance", map[string]any{"index": 1, "memory_mb": 5120.0, "resolution": 1080, "dpi": 0, "orientation": "landscape"}, "update 1"},
+		{"update_instance", map[string]any{"index": 1, "memory_mb": 3585.0, "cpu": 3, "fps": 240, "resolution": 1080, "dpi": 0, "orientation": "landscape"}, "update 1"},
 		{"delete_instance", map[string]any{"index": 2, "confirm": true}, "delete 2"},
 		{"start_instance", map[string]any{"index": 1, "window": true, "timeout_s": 120}, "start 1"},
 		{"start_instance", map[string]any{"index": 1}, "start 1"},
@@ -837,7 +837,7 @@ func TestToolCalls(t *testing.T) {
 		empty.DataPartitionGB != nil || empty.FPS != nil || empty.Resolution != nil {
 		t.Fatalf("defaults must stay nil: %+v", empty)
 	}
-	if u := f.updates[0]; u.Resolution == nil || *u.Resolution != 1080 || *u.MemoryMB != 5120 || u.Title != nil || u.CPU != nil || u.FPS != nil ||
+	if u := f.updates[0]; u.Resolution == nil || *u.Resolution != 1080 || *u.MemoryMB != 3585 || u.Title != nil || u.CPU == nil || *u.CPU != 3 || u.FPS == nil || *u.FPS != 240 ||
 		u.DPI == nil || *u.DPI != 0 || u.Orientation == nil || *u.Orientation != "landscape" {
 		t.Fatalf("update request %+v", u)
 	}

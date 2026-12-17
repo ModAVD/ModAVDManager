@@ -928,6 +928,8 @@ fieldset.keymap-profiles { border: 0; padding: 0; margin: 0 0 16px; min-width: 0
 .select-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .select-grid > label { display: grid; gap: 4px; min-width: 0; color: var(--text-2); font-size: 12px; }
 .select-grid .select { min-width: 0; padding-right: 26px; }
+.performance-slot { display: contents; }
+.select-grid .input { min-width: 0; width: 100%; }
 @container (min-width: 296px) {
   .select-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.25fr); }
 }
