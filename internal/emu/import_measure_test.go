@@ -293,7 +293,8 @@ func TestSourceReadyPlayer(t *testing.T) {
 		{Source: gamesource.Source{Kind: "mumu", Index: 2, Install: "aa"}, Ready: true, Port: 0},
 		{Source: gamesource.Source{Kind: "mumu", Index: 3, Install: "aa"}, Ready: true, Port: 16416, Error: 1},
 		{Source: gamesource.Source{Kind: "mumu", Index: 4, Install: "bb"}, Ready: true, Port: 16448},
-		{Source: gamesource.Source{Kind: "ldplayer", Index: 0}, Ready: true, Port: 5555},
+		{Source: gamesource.Source{Kind: "ldplayer", Index: 0, Install: "ld14"}},
+		{Source: gamesource.Source{Kind: "ldplayer", Index: 0, Install: "ld9"}, Ready: true, Port: 5555},
 	}
 	for _, tc := range []struct {
 		name   string
@@ -307,7 +308,9 @@ func TestSourceReadyPlayer(t *testing.T) {
 		{"an error", gamesource.Source{Kind: "mumu", Index: 3, Install: "aa"}, false},
 		{"another installation of the same number", gamesource.Source{Kind: "mumu", Index: 4, Install: "aa"}, false},
 		{"another kind of player", gamesource.Source{Kind: "ldplayer", Index: 1}, false},
-		{"ldplayer", gamesource.Source{Kind: "ldplayer", Index: 0}, true},
+		{"LDPlayer 9 is ready", gamesource.Source{Kind: "ldplayer", Index: 0, Install: "ld9"}, true},
+		{"LDPlayer 14 is off", gamesource.Source{Kind: "ldplayer", Index: 0, Install: "ld14"}, false},
+		{"unqualified LDPlayer uses the first installation", gamesource.Source{Kind: "ldplayer", Index: 0}, false},
 		{"not listed", gamesource.Source{Kind: "mumu", Index: 9}, false},
 	} {
 		if got := sourceReadyPlayer(players, tc.source); got != tc.want {

@@ -37,7 +37,7 @@ func ldInstallationsOf(records []ldRecord, systemDrive string) []installation {
 		if filepath.IsAbs(r.data) {
 			vms = r.data
 		}
-		result = append(result, installation{kind: "ldplayer", exe: filepath.Join(r.dir, "ldconsole.exe"), data: vms})
+		result = append(result, installation{kind: "ldplayer", exe: filepath.Join(r.dir, "ldconsole.exe"), data: vms, edition: "LDPlayer " + r.version})
 	}
 	if registered {
 		return result
@@ -45,7 +45,7 @@ func ldInstallationsOf(records []ldRecord, systemDrive string) []installation {
 	for _, r := range records {
 		base := filepath.Join(systemDrive+`\`, "leidian", "LDPlayer"+r.version)
 		if filepath.IsAbs(base) {
-			result = append(result, installation{kind: "ldplayer", exe: filepath.Join(base, "ldconsole.exe"), data: filepath.Join(base, "vms")})
+			result = append(result, installation{kind: "ldplayer", exe: filepath.Join(base, "ldconsole.exe"), data: filepath.Join(base, "vms"), edition: "LDPlayer " + r.version})
 		}
 	}
 	return result

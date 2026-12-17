@@ -210,7 +210,7 @@ func TestListKeepsOtherSourcesWhenOneFails(t *testing.T) {
 	if r := rows[0]; r.Kind != "mumu" || r.Index != -1 || r.Error == 0 || !strings.Contains(r.Message, "exit status 1") || r.Valid() {
 		t.Fatal(r)
 	}
-	if r := rows[1]; r.Source != (Source{Kind: "ldplayer", Index: 0}) || r.Name != "Offline" || r.Error != 0 {
+	if r := rows[1]; r.Source != (Source{Kind: "ldplayer", Index: 0, Install: ld.id()}) || r.Name != "Offline" || r.Error != 0 {
 		t.Fatal(r)
 	}
 }

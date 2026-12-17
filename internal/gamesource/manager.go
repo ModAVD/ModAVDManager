@@ -41,7 +41,7 @@ type Player struct {
 	enginePID uint32
 }
 
-// run replaces the control program in tests. edition is the MuMu product name shown next to its instances.
+// run replaces the control program in tests. edition is the product name shown next to its instances.
 type installation struct {
 	kind, exe, data, edition string
 	run                      func(ctx context.Context, args ...string) ([]byte, error)
@@ -121,11 +121,9 @@ func installed(kind string) []installation {
 	return result
 }
 
-// tag marks a MuMu row with its installation; LDPlayer uses only the first installation and stays untagged.
+// Instance numbers are local to an installation, for both MuMu and LDPlayer.
 func (i installation) tag(p *Player) {
-	if i.kind == "mumu" {
-		p.Install, p.Edition = i.id(), i.edition
-	}
+	p.Install, p.Edition = i.id(), i.edition
 }
 
 func isFile(name string) bool { s, err := os.Stat(name); return err == nil && s.Mode().IsRegular() }
@@ -159,16 +157,19 @@ func List(ctx context.Context) ([]Player, error) {
 	if runtime.GOOS != "windows" {
 		return nil, errs.New(errs.Unsupported, "从模拟器导入游戏需要 Windows")
 	}
-	found := installed("mumu")
-	if ld := installed("ldplayer"); len(ld) != 0 {
-		found = append(found, ld[0])
-	}
-	return listAll(ctx, found)
+	return listAll(ctx, append(installed("mumu"), installed("ldplayer")...))
 }
 
 func listAll(ctx context.Context, found []installation) ([]Player, error) {
 	players := []Player{}
+	seen := make(map[string]bool)
 	for _, i := range found {
+		// Two version records can point to the same installation after an upgrade.
+		id := i.id()
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
 		list, err := i.list(ctx)
 		if err != nil {
 			if errs.CodeOf(err) == errs.Canceled {
