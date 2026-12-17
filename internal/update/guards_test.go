@@ -4,11 +4,17 @@ package update
 // classic-instance scan and the Next-only package declaration. They run on every CI platform.
 
 import (
+	"context"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 
+	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/jsonord"
+	"modavd/internal/logx"
 	"modavd/internal/root"
 )
 
@@ -35,7 +41,7 @@ func TestParseMachineLine(t *testing.T) {
 		{"only the first line counts", "正文\n<!-- modavd: {\"next_only\":true} -->", machineInfo{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := parseMachineLine(tc.note); got != tc.want {
+			if got := parseMachineLine(tc.note, nil); got != tc.want {
 				t.Fatalf("parseMachineLine(%q) = %+v, want %+v", tc.note, got, tc.want)
 			}
 		})
@@ -58,7 +64,7 @@ func TestMinUpdaterBlocked(t *testing.T) {
 		{"malformed minimum", Version{0, 52, 0}, "0.53", Version{}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, blocked := minUpdaterBlocked(tc.local, tc.min)
+			got, blocked := minUpdaterBlocked(tc.local, true, tc.min)
 			if blocked != tc.blocks || got != tc.want {
 				t.Fatalf("minUpdaterBlocked(%v, %q) = %v %v, want %v %v", tc.local, tc.min, got, blocked, tc.want, tc.blocks)
 			}
@@ -66,50 +72,83 @@ func TestMinUpdaterBlocked(t *testing.T) {
 	}
 }
 
-func instancesOf(t *testing.T, body string) *jsonord.Obj {
-	t.Helper()
-	v, err := jsonord.Parse([]byte(body))
-	if err != nil {
-		t.Fatal(err)
+func TestMalformedMinUpdaterWarns(t *testing.T) {
+	for _, raw := range []string{`"v0.53.0-beta.1"`, `"0.53.0+x"`, `""`, "53", "null"} {
+		var warnings []string
+		log := logx.New(func(level logx.Level, msg string) {
+			if level == logx.Warn {
+				warnings = append(warnings, msg)
+			}
+		})
+		info := parseMachineLine(`<!-- modavd: {"min_updater":`+raw+`,"next_only":true} -->`, log)
+		if info.minUpdater != "" || !info.nextOnly || len(warnings) != 1 || !strings.Contains(warnings[0], "min_updater") {
+			t.Fatalf("min_updater=%s: %+v warnings=%v", raw, info, warnings)
+		}
 	}
-	return v.Obj().Get("instances").Obj()
 }
 
-func TestClassicInstances(t *testing.T) {
-	instances := instancesOf(t, `{"instances":{
-		"0":{"memoryMb":4096},
-		"1":{"engine":"next"},
-		"2":{"engine":"classic"},
-		"3":{"engine":"future"},
-		"4":5,
-		"6":{"engine":"next"},
-		"x":{"memoryMb":1}
-	}}`)
-	if got := classicInstances(instances); len(got) != 4 || got[0] != 0 || got[1] != 2 || got[2] != 3 || got[3] != 4 {
-		t.Fatalf("classicInstances = %v, want [0 2 3 4]", got)
+func TestMirrorMachineLine(t *testing.T) {
+	const body = `{"code":0,"data":{"version_name":"v0.54.0","release_note":"<!-- modavd: {\"min_automas\":\"5.8.0\",\"min_updater\":\"0.53.0\",\"next_only\":true} -->\r\nNotes"}}`
+	u := &Updater{httpClient: &http.Client{Transport: sourceTransport(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Request: req, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}}
+	r, err := u.mirrorLatest(context.Background(), "", nil)
+	if err != nil || r.source != SourceMirrorChyan || r.minUpdater != "0.53.0" || !r.nextOnly || r.minAutoMAS != "5.8.0" {
+		t.Fatalf("MirrorChyan: %+v %v", r, err)
 	}
-	if got := classicInstances(instancesOf(t, `{}`)); len(got) != 0 {
-		t.Fatalf("no instances: %v", got)
+}
+
+func TestNextOnlyPlatform(t *testing.T) {
+	// No root: in either case the check must return before accessing it.
+	u := &Updater{}
+	if err := u.nextOnlyCheck(false); err != nil {
+		t.Fatal(err)
 	}
-	if got := classicInstances(instancesOf(t, `{"instances":{"1":{"engine":"next"}}}`)); len(got) != 0 {
-		t.Fatalf("only Next: %v", got)
-	}
-	if got := classicInstances(nil); len(got) != 0 {
-		t.Fatalf("nil: %v", got)
+	if !root.CurrentPlatform().Windows() {
+		if err := u.nextOnlyCheck(true); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
 func TestNextOnlyError(t *testing.T) {
-	if err := nextOnlyError(nil); err != nil {
-		t.Fatalf("no classic instances: %v", err)
+	next := &avd.Instance{Index: 1, Title: "Play", Engine: engine.Next}
+	classic := &avd.Instance{Index: 2, Title: "Games", Engine: engine.Classic}
+	other := &avd.Instance{Index: 7, Title: "mas_7", Engine: engine.Classic}
+	if nextOnlyError(nil) != nil || nextOnlyError([]*avd.Instance{next}) != nil {
+		t.Fatal("blocked a root with no classic instances")
 	}
-	err := nextOnlyError([]int{2, 7})
-	if errs.CodeOf(err) != errs.NotReady {
-		t.Fatalf("code: %v", err)
+	err := nextOnlyError([]*avd.Instance{next, classic, other})
+	if errs.CodeOf(err) != errs.NotReady || strings.Contains(err.Error(), "Play") {
+		t.Fatalf("classic instances: %v", err)
 	}
-	for _, part := range []string{"只带新引擎", "2 台安卓 14 实例", "编号 2、7", "开不了机"} {
+	for _, part := range []string{"只带新引擎", "2 台安卓 14 实例", "编号 2 (Games)、7 (mas_7)", "开不了机", "先把游戏导入新引擎实例，再删掉这些安卓 14 实例"} {
 		if !strings.Contains(err.Error(), part) {
 			t.Errorf("message %q lacks %q", err.Error(), part)
+		}
+	}
+}
+
+func TestNextOnlySuspectEngine(t *testing.T) {
+	for _, tc := range []struct {
+		kind          engine.Kind
+		image, reason string
+	}{
+		{engine.Unknown, "", "无法识别"},
+		{"future", "system-images/android-34/google_apis/x86_64", "无法识别"},
+		{engine.Classic, `system-images\android-37.0\google_apis_playstore\x86_64\`, "引擎标记丢了"},
+		{engine.Classic, "system-images/Android-37/google_apis/x86_64", "引擎标记丢了"},
+	} {
+		cfg := avd.NewIni()
+		cfg.Set("image.sysdir.1", tc.image)
+		err := nextOnlyError([]*avd.Instance{
+			{Index: 1, Title: "Classic", Engine: engine.Classic},
+			{Index: 6, Title: "Game", Engine: tc.kind, Config: cfg},
+		})
+		if errs.CodeOf(err) != errs.NotReady || !strings.Contains(err.Error(), tc.reason) ||
+			!strings.Contains(err.Error(), "mas-avd.json") || !strings.Contains(err.Error(), "6 (Game)") ||
+			strings.Contains(err.Error(), "安卓 14") || strings.Contains(err.Error(), "删") {
+			t.Errorf("%+v: %v", tc, err)
 		}
 	}
 }

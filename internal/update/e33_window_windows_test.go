@@ -143,6 +143,32 @@ func e33Stage(t *testing.T, u *Updater, n int, payload map[string]string, increm
 	}, &Status{})
 }
 
+func e33Payload(t *testing.T, n int, files map[string]string, legacy, standalone, inc bool) map[string]string {
+	t.Helper()
+	payload := merged(files)
+	payload[manifestName] = e33Manifest(t, n, files, legacy, standalone, nil)
+	if inc {
+		var deleted []string
+		for rel := range pkgFiles(n-1, nil) {
+			if root.WindowsClassicEmulatorFile(rel) {
+				deleted = append(deleted, rel)
+			}
+		}
+		sort.Strings(deleted)
+		modified := make([]string, 0, len(payload))
+		for rel := range payload {
+			modified = append(modified, rel)
+		}
+		sort.Strings(modified)
+		changes, err := json.Marshal(map[string][]string{"modified": modified, "deleted": deleted})
+		if err != nil {
+			t.Fatal(err)
+		}
+		payload["changes.json"] = string(changes)
+	}
+	return payload
+}
+
 func TestE33WindowLayoutsStageAndInstall(t *testing.T) {
 	for _, tc := range []struct {
 		name               string
@@ -162,27 +188,7 @@ func TestE33WindowLayoutsStageAndInstall(t *testing.T) {
 			install := func(n int, inc bool) {
 				t.Helper()
 				files := e33Files(t, n, tc.legacy, tc.standalone)
-				payload := merged(files)
-				payload[manifestName] = e33Manifest(t, n, files, tc.legacy, tc.standalone, nil)
-				if inc {
-					var deleted []string
-					for rel := range pkgFiles(n-1, nil) {
-						if root.WindowsClassicEmulatorFile(rel) {
-							deleted = append(deleted, rel)
-						}
-					}
-					sort.Strings(deleted)
-					modified := make([]string, 0, len(payload))
-					for rel := range payload {
-						modified = append(modified, rel)
-					}
-					sort.Strings(modified)
-					changes, err := json.Marshal(map[string][]string{"modified": modified, "deleted": deleted})
-					if err != nil {
-						t.Fatal(err)
-					}
-					payload["changes.json"] = string(changes)
-				}
+				payload := e33Payload(t, n, files, tc.legacy, tc.standalone, inc)
 				version := fmt.Sprintf("v0.%d.0", n)
 				if err := e33Stage(t, u, n, payload, inc, version); err != nil {
 					t.Fatalf("stage %s: %v", version, err)

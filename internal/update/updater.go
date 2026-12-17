@@ -13,15 +13,17 @@ package update
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"modavd/internal/avd"
+	"modavd/internal/buildinfo"
 	"modavd/internal/download"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -160,8 +162,8 @@ type Status struct {
 
 // notUpdatable is why this root cannot be updated ("" when it can).
 func (u *Updater) notUpdatable() string {
-	if _, err := u.Root.ReadMetadata(); err != nil {
-		return errs.As(err).Message + "，先修好或删掉它再更新"
+	if err := u.checkMetadata(); err != nil {
+		return errs.As(err).Message
 	}
 	if u.Root.LocalSDKRoot() != "" {
 		return "这个根目录在 mas-avd.json 里设了 sdkRoot（开发用的本地 SDK），不更新"
@@ -479,71 +481,99 @@ func (u *Updater) autoMASCheck(r *release) error {
 	return nil
 }
 
-// minUpdaterCheck refuses a release that asks for a newer updater than this one (LocalVersion): an old updater
-// may not understand the new package. An unknown local version cannot be shown to be too old, so it goes on.
+// Prefer the installed package version. If the root is damaged, use the running
+// updater's version. If neither is known we cannot prove the minimum is met.
 func (u *Updater) minUpdaterCheck(r *release) error {
-	local, ok := LocalVersion(u.Root)
-	if !ok {
+	if r.minUpdater == "" {
 		return nil
 	}
-	if want, blocked := minUpdaterBlocked(local, r.minUpdater); blocked {
-		return errs.Newf(errs.NotReady, "这一版要求先升级到 %s 版（或更新），请先升到 %s，再升到这一版",
-			want.Display(), want.Display())
+	local, ok := LocalVersion(u.Root)
+	if !ok {
+		local, ok = ParseVersion(buildinfo.Version)
+	}
+	if want, blocked := minUpdaterBlocked(local, ok, r.minUpdater); blocked {
+		return errs.Newf(errs.NotReady, "这一版要求先升级到 %s 版或更新版本", want.Display()).
+			WithAdvice(fmt.Sprintf("请从 https://github.com/ModAVD/ModAVD/releases/tag/%s 下载 %s 版整包。若整包只带新引擎且仍有安卓 14 实例，请勿覆盖。关掉所有实例并退出管理器（包括托盘里的），等半分钟，把整包解压到原根目录并覆盖同名文件，再打开管理器更新到最新版", want.String(), want.Display()))
 	}
 	return nil
 }
 
 // minUpdaterBlocked is whether local must first reach min: the parsed minimum and true. A malformed or absent
 // minimum blocks nothing.
-func minUpdaterBlocked(local Version, min string) (Version, bool) {
+func minUpdaterBlocked(local Version, known bool, min string) (Version, bool) {
 	if min == "" {
 		return Version{}, false
 	}
 	want, ok := ParseVersion(min)
-	if !ok || !local.Less(want) {
+	if !ok || (known && !local.Less(want)) {
 		return Version{}, false
 	}
 	return want, true
 }
 
-// nextOnlyCheck refuses a package that carries only the Next engine while the root still has classic (Android 14)
-// instances: the update replaces the classic engine and those instances would no longer boot (their data stays).
+// Only Windows has a Next engine. A shared release note also covers other platforms.
 func (u *Updater) nextOnlyCheck(nextOnly bool) error {
-	if !nextOnly {
+	if !nextOnly || !root.CurrentPlatform().Windows() {
 		return nil
 	}
-	return nextOnlyError(classicInstances(u.Root.MetadataLoose().Obj().Get("instances").Obj()))
+	// List deliberately tolerates broken metadata. Do a strict read first so we
+	// never advise deleting instances on the strength of a failed read.
+	if err := u.checkMetadata(); err != nil {
+		return err
+	}
+	instances, err := avd.List(u.Root)
+	if err != nil {
+		return err
+	}
+	return nextOnlyError(instances)
 }
 
-// nextOnlyError is nil without classic instances; otherwise the refusal naming their numbers.
-func nextOnlyError(instances []int) error {
-	if len(instances) == 0 {
-		return nil
+func (u *Updater) checkMetadata() error {
+	if _, err := u.Root.ReadMetadata(); err != nil {
+		return errs.Newf(errs.NotReady, "%s，请先修好 mas-avd.json 再更新", errs.As(err).Message)
 	}
-	nums := make([]string, len(instances))
-	for k, i := range instances {
-		nums[k] = strconv.Itoa(i)
-	}
-	return errs.Newf(errs.NotReady,
-		"这一版只带新引擎，根目录里还有 %d 台安卓 14 实例（编号 %s），装上后它们开不了机。请先删掉它们，或者把游戏导入到新引擎实例，再升级",
-		len(instances), strings.Join(nums, "、"))
+	return nil
 }
 
-// classicInstances lists, in order, the indices of instances whose engine is not Next: no key and "classic" both
-// mean the classic Android 14 engine (engine.Of), and so does an engine value that is not a known one.
-func classicInstances(instances *jsonord.Obj) []int {
-	var out []int
-	for _, key := range instances.Keys() {
-		i, err := strconv.Atoi(key)
-		if err != nil || i < 0 || key != strconv.Itoa(i) {
+// Only an explicit Next engine is safe. Report suspect metadata before giving
+// migration advice, even when other instances are known to be classic.
+func nextOnlyError(instances []*avd.Instance) error {
+	var classic, unknown, missing []string
+	for _, in := range instances {
+		if in.Engine == engine.Next {
 			continue
 		}
-		if kind, _ := engine.Of(instances.Get(key).Obj()); kind != engine.Next {
-			out = append(out, i)
+		name := fmt.Sprintf("%d (%s)", in.Index, in.Title)
+		switch {
+		case in.Engine != engine.Classic:
+			unknown = append(unknown, name)
+		case nextImageDir(in.Config.Value("image.sysdir.1")):
+			missing = append(missing, name)
+		default:
+			classic = append(classic, name)
 		}
 	}
-	sort.Ints(out)
-	return out
+	if len(missing) > 0 {
+		return errs.Newf(errs.NotReady, "mas-avd.json 里实例 %s 的引擎标记丢了，系统镜像指向新引擎。请先修好引擎标记再更新", strings.Join(missing, "、"))
+	}
+	if len(unknown) > 0 {
+		return errs.Newf(errs.NotReady, "这一版只带新引擎，无法识别实例 %s 的引擎。请先核对 mas-avd.json 里的引擎标记再更新", strings.Join(unknown, "、"))
+	}
+	if len(classic) == 0 {
+		return nil
+	}
+	return errs.Newf(errs.NotReady,
+		"这一版只带新引擎，根目录里还有 %d 台安卓 14 实例（编号 %s），装上后它们开不了机。请先把游戏导入新引擎实例，再删掉这些安卓 14 实例，然后更新",
+		len(classic), strings.Join(classic, "、"))
+}
+
+func nextImageDir(path string) bool {
+	for _, part := range strings.Split(strings.ToLower(strings.ReplaceAll(path, "\\", "/")), "/") {
+		if part == "android-37" || strings.HasPrefix(part, "android-37.") {
+			return true
+		}
+	}
+	return false
 }
 
 var numRe = regexp.MustCompile(`[0-9]+`)
@@ -719,9 +749,6 @@ func (u *Updater) install(ctx context.Context, handoff bool) (*Status, error) {
 	}
 	if err := ctx.Err(); err != nil {
 		return u.finish(st), errs.Wrap(errs.Canceled, err, "已取消")
-	}
-	if err := u.nextOnlyCheck(u.l.pkgNextOnly()); err != nil {
-		return u.finish(st), err
 	}
 	u.step("installing", "正在换上新版")
 	version, err := u.swapIn(ctx)

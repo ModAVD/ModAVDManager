@@ -24,6 +24,7 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/hostproxy"
 	"modavd/internal/jsonord"
+	"modavd/internal/logx"
 	"modavd/internal/root"
 )
 
@@ -194,7 +195,7 @@ func (u *Updater) githubLatest(ctx context.Context) (*release, error) {
 	if !requiresManifest(body.TagName) {
 		name, top = "ModAVD-"+ver+".zip", "ModAVD-"+ver
 	}
-	mi := parseMachineLine(body.Body)
+	mi := parseMachineLine(body.Body, u.Log)
 	r := &release{source: SourceGitHub, tag: strings.TrimSpace(body.TagName), version: v,
 		minAutoMAS: mi.minAutoMAS, minUpdater: mi.minUpdater, nextOnly: mi.nextOnly, topDir: top, pageURL: body.HTMLURL}
 	for _, a := range body.Assets {
@@ -301,7 +302,7 @@ func (u *Updater) mirrorLatest(ctx context.Context, cdk string, base *Version) (
 	if !ok {
 		return nil, &mirrorError{Msg: fmt.Sprintf("认不出 Mirror 酱上最新版本的版本号: %q", d.VersionName)}
 	}
-	mi := parseMachineLine(d.ReleaseNote)
+	mi := parseMachineLine(d.ReleaseNote, u.Log)
 	r := &release{source: SourceMirrorChyan, tag: strings.TrimSpace(d.VersionName), version: v,
 		minAutoMAS: mi.minAutoMAS, minUpdater: mi.minUpdater, nextOnly: mi.nextOnly}
 	if d.URL == "" {
@@ -341,7 +342,7 @@ type machineInfo struct {
 
 // parseMachineLine reads the machine line of a release note. min_updater counts only when it is a version;
 // next_only only when it is a boolean.
-func parseMachineLine(note string) machineInfo {
+func parseMachineLine(note string, log *logx.Logger) machineInfo {
 	first, _, _ := strings.Cut(strings.ReplaceAll(note, "\r\n", "\n"), "\n")
 	m := machineLineRe.FindStringSubmatch(strings.TrimSpace(first))
 	if m == nil {
@@ -354,9 +355,12 @@ func parseMachineLine(note string) machineInfo {
 	var info machineInfo
 	info.minAutoMAS, _ = line["min_automas"].(string)
 	info.minAutoMAS = strings.TrimSpace(info.minAutoMAS)
-	if s, ok := line["min_updater"].(string); ok {
+	if raw, present := line["min_updater"]; present {
+		s, _ := raw.(string)
 		if _, ok := ParseVersion(s); ok {
 			info.minUpdater = strings.TrimSpace(s)
+		} else {
+			log.Warnf("发布说明里的 min_updater 不是有效版本号，已忽略")
 		}
 	}
 	info.nextOnly, _ = line["next_only"].(bool)
