@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/avd"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -51,7 +52,11 @@ const (
 
 // Check runs all host checks (path, components, emulator, acceleration, vulkan, disk).
 func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, error) {
-	comps := m.Root.Components()
+	kind := engine.Classic
+	if m.Root.NextOnlyPackage() {
+		kind = engine.Next
+	}
+	comps := componentsFor(m.Root, kind)
 	// The engines beyond classic this host can run; the new engine is one of
 	// them on Windows, with or without the preview variable.
 	showEngines := len(m.engineOptions()) > 0
@@ -76,12 +81,34 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 	// Where the new engine is usable either system image meets the image item; otherwise (and for every root that has
 	// Android 14) it is the classic check as it was. Where Android 17 alone meets it, the acceleration item is the new
 	// engine's too (rootAccelerationItem): that is the only engine this root can boot.
-	choice := ImageChoiceOf(m.Root)
+	var comp, rootAccel CheckItem
+	var image *SystemImageInfo
+	if kind == engine.Next {
+		comp = componentsItem(comps, func(missing []string) string { return m.missingAdviceFor(kind, missing) })
+		rootAccel = nextAccel
+		for _, c := range comps {
+			if c.ID == "system-image" {
+				image = &SystemImageInfo{
+					SatisfiedBy: []string{},
+					Images:      []SystemImageState{{Kind: string(kind), Name: c.Name, Installed: c.Installed}},
+				}
+				if c.Installed {
+					image.SatisfiedBy = []string{string(kind)}
+				}
+				break
+			}
+		}
+	} else {
+		choice := ImageChoiceOf(m.Root)
+		comp = componentsItemFor(comps, choice, m.missingAdvice)
+		rootAccel = rootAccelerationItem(choice, accel, nextAccel)
+		image = SystemImageInfoFor(choice)
+	}
 	items := []CheckItem{
 		pathItem(m.Root.Dir),
-		componentsItemFor(comps, choice, m.missingAdvice),
-		platformEmulatorItem(m.emulatorFacts()),
-		rootAccelerationItem(choice, accel, nextAccel),
+		comp,
+		platformEmulatorItem(m.emulatorFactsFor(kind)),
+		rootAccel,
 		vulkan,
 		m.diskItemNow(),
 	}
@@ -90,7 +117,7 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 		items = append(items[:1], append([]CheckItem{it}, items[1:]...)...)
 	}
 	res := &CheckResult{RootInfo: m.RootInfo(), Ready: true, Items: items, Components: ComponentStatuses(comps),
-		SystemImage: SystemImageInfoFor(choice)}
+		SystemImage: image}
 	if _, failed := firstBlockingFailure(items); failed {
 		res.Ready = false
 	}
@@ -179,15 +206,18 @@ func ComponentStatuses(comps []root.ComponentStatus) []ComponentStatus {
 // knows whether it gets the instance's memory, and a boot that does not is reported as such (bootOutOfMemory).
 //
 // k is the engine of the instance about to boot: the component check reads the same engine as prepareLaunch.
-func (m *Manager) precheckBeforeLaunch(ctx context.Context, k engine.Kind) error {
+func (m *Manager) precheckBeforeLaunch(ctx context.Context, k engine.Kind, launchDisk func() CheckItem) error {
 	comps := componentsFor(m.Root, k)
 	items := []CheckItem{
 		pathItem(m.Root.Dir),
 		componentsItem(comps, func(missing []string) string { return m.missingAdviceFor(k, missing) }),
 		platformEmulatorItem(m.emulatorFactsFor(k)),
 		m.accelerationItem(ctx, true, k),
-		m.diskItemNow(),
 	}
+	if err := ctxErr(ctx); err != nil {
+		return err
+	}
+	items = append(items, launchDisk())
 	items = append(items, m.platformCheckItems()...)
 	if err := ctxErr(ctx); err != nil {
 		return err
@@ -580,10 +610,24 @@ func diskItem(drive string, free uint64, err error) CheckItem {
 	}
 }
 
+// launchDiskItem is called only on a cold launch with the instance's start
+// lock held. Reclaim a verified interrupted Next copy before testing the
+// unchanged host-space floor; standalone health checks remain read-only.
+// A verified abandoned host copy can consume launch space even when KernelSU
+// is disabled for this boot. The actual resize still has its own KernelSU gate.
+func (m *Manager) launchDiskItem(in *avd.Instance, spec engine.Spec) CheckItem {
+	if spec.Kind == engine.Next && spec.Disk.Grow && in.NextPlay() {
+		if err := m.clearInterruptedNextGrow(in, spec); err != nil {
+			m.Log.Warnf("实例 %d 开机前无法清理扩容临时副本，未动原盘: %v", in.Index, err)
+		}
+	}
+	return m.diskItemNow()
+}
+
 func (m *Manager) diskItemNow() CheckItem {
 	target := diskExistingAncestor(m.Root.AvdHome())
 	drive := diskDrive(target)
-	free, err := host.DiskFree(target)
+	free, err := hostDiskFree(target)
 	return diskItem(drive, free, err)
 }
 

@@ -13,12 +13,11 @@ import (
 )
 
 const (
-	nextBridgeModuleVersion = 9
-	nextShimName            = "libmodavd_bridge.so"
-	nextGateName            = "libmodavd_gate_next.so"
-	nextShimPath            = "bridge/" + nextShimName
-	nextGatePath            = "bridge/" + nextGateName
-	nextBridgeMarker        = "MODAVD_BRIDGE_FILES"
+	nextShimName     = "libmodavd_bridge.so"
+	nextGateName     = "libmodavd_gate_next.so"
+	nextShimPath     = "bridge/" + nextShimName
+	nextGatePath     = "bridge/" + nextGateName
+	nextBridgeMarker = "MODAVD_BRIDGE_FILES"
 )
 
 // ModAVD/ModAVD 8ba07808, bridge/ built with -Next, NDK r27c x86_64.
@@ -73,15 +72,15 @@ func (b *nextBridgePair) valid() bool {
 		guestpatch.SHA256Hex(b.shim) == b.shimSHA && guestpatch.SHA256Hex(b.gate) == b.gateSHA
 }
 
-func (s nextModuleFiles) matchesBridge(r linkerAliasRecord, libs []nextLibrary, b *nextBridgePair) bool {
-	if s.version != strconv.Itoa(nextBridgeModuleVersion) || !s.verifiedLinker(r) ||
+func (s nextModuleFiles) matchesBridge(r linkerAliasRecord, libs []nextLibrary, b *nextBridgePair, services nextServicePayload) bool {
+	if s.version != strconv.Itoa(nextModuleVersion) || !s.verifiedLinker(r) ||
 		len(s.bridgeFiles) != 5 || s.bridgeFiles[nextShimPath] != b.shimSHA || s.bridgeFiles[nextGatePath] != b.gateSHA {
 		return false
 	}
-	prop, post, boot := nextModuleScripts(r, libs, b)
+	prop, post := nextModuleScripts(r, libs, b)
 	return s.bridgeFiles["module.prop"] == guestpatch.SHA256Hex([]byte(prop)) &&
 		s.bridgeFiles["post-fs-data.sh"] == guestpatch.SHA256Hex([]byte(post)) &&
-		s.bridgeFiles["boot-completed.sh"] == guestpatch.SHA256Hex([]byte(boot))
+		s.bridgeFiles["boot-completed.sh"] == services.sums["boot-completed.sh"]
 }
 
 // Check both the source and its read-only tmpfs copy. Reject links and

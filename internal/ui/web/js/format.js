@@ -3,11 +3,11 @@ import { t, comma, stop, gap, quote, paren } from './i18n.js';
 // Formatting for people (text through t(); the Chinese text is the key).
 
 export const KIND = { 'import-game': t('从模拟器导入游戏'), start: t('开机'), stop: t('关机'), install: t('安装 APK'), create: t('新建'), components: t('补全组件'), 'collect-info': t('收集问题信息'), 'disk-compact': t('整理磁盘'), 'disk-reclaim': t('回收并整理磁盘'), clone: t('复制实例'),
-  'playstore-install': t('补全 Google Play 商店'), 'playstore-uninstall': t('移除 Google Play 商店'), 'playstore-import': t('导入 Google Play 商店的文件'),
+  'app-root': t('修改应用 root 设置'), 'playstore-install': t('补全 Google Play 商店'), 'playstore-uninstall': t('移除 Google Play 商店'), 'playstore-import': t('导入 Google Play 商店的文件'),
   'ksu-install': t('启用 KernelSU'), 'ksu-uninstall': t('移除 KernelSU'), 'ksu-import': t('导入 KernelSU 组件文件'), 'ksu-module-install': t('导入 KernelSU 模块'), 'ksu-module-remove': t('移除 KernelSU 模块'),
   'bridge-restore': t('恢复执行桥'), 'gles32-on': t('开启报告 GLES 3.2'), 'gles32-off': t('关闭报告 GLES 3.2') };
 export const KIND_ICON = { 'import-game': 'download', start: 'power', stop: 'stop', install: 'download', create: 'plus', components: 'download', 'collect-info': 'file', 'disk-compact': 'disk', 'disk-reclaim': 'disk', clone: 'copy',
-  'playstore-install': 'plus', 'playstore-uninstall': 'x', 'playstore-import': 'download',
+  'app-root': 'gear', 'playstore-install': 'plus', 'playstore-uninstall': 'x', 'playstore-import': 'download',
   'ksu-install': 'plus', 'ksu-uninstall': 'x', 'ksu-import': 'download', 'ksu-module-install': 'download', 'ksu-module-remove': 'x',
   'bridge-restore': 'refresh', 'gles32-on': 'plus', 'gles32-off': 'x' };
 export const STATE = { running: t('进行中'), done: t('完成'), failed: t('失败'), canceled: t('已取消') };

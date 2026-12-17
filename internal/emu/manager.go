@@ -452,6 +452,7 @@ func (m *Manager) removeLockFiles(i int) {
 	m.removeInstanceFile(i, m.zoneBootPath(i))
 	m.removeInstanceFile(i, m.clocksourcePath(i))
 	m.removeBootRecord(i)
+	m.removeInstanceFile(i, m.nextServiceBootPath(i))
 }
 
 // ---- instances ---------------------------------------------------------------------------------------------------

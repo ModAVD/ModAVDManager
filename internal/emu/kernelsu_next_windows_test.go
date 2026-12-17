@@ -5,11 +5,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -29,7 +31,7 @@ import (
 func TestNextModuleArchiveAndVersion(t *testing.T) {
 	data := []byte("alias")
 	rec := linkerAliasRecord{OrigSHA256: guestpatch.SHA256Hex([]byte("original")), FixSHA256: guestpatch.SHA256Hex(data)}
-	b, err := nextModuleZip(rec, data, nil, nil)
+	b, err := nextModuleZip(rec, data, nil, noServices(t), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +70,24 @@ func TestNextModuleArchiveAndVersion(t *testing.T) {
 		strings.Contains(script, "/proc/sys/kernel/printk") || strings.Contains(script, "boot_completed") {
 		t.Fatal("lower printk on boot completion, never before zygote")
 	}
+	for _, s := range []string{
+		"\nbind_linker\n", "\nload_balloon\n", `[ "$id" = "0x0005" ] || continue`,
+		"[ ! -d /sys/module/virtio_balloon ]", "insmod /system/lib/modules/virtio_balloon.ko",
+		"/sys/bus/virtio/drivers/virtio_balloon/", "?????1*)", "/sys/module/page_reporting/parameters/page_reporting_order",
+		fmt.Sprintf(`echo %d > "$order"`, balloonReportingOrder),
+	} {
+		if !strings.Contains(script, s) {
+			t.Fatalf("boot script missing %q", s)
+		}
+	}
+	if !strings.HasPrefix(afterLinker, nextCPUInfo+strings.ReplaceAll(nextBalloon, "@ORDER@", fmt.Sprint(balloonReportingOrder))) ||
+		strings.Contains(script, "@ORDER@") || strings.Index(script, "0x0005") > strings.Index(script, "insmod ") {
+		t.Fatal("unexpanded order or unconditional module load")
+	}
 	prop := read("module.prop")
+	if nextModuleVersion <= 9 || !strings.Contains(prop, fmt.Sprintf("versionCode=%d\n", nextModuleVersion)) {
+		t.Fatal("old installations would miss the module update")
+	}
 	state, err := readNextModule(guestIO{shell: func(string, time.Duration) adb.Result {
 		return adb.Result{Out: "installed\n" + prop + rec.FixSHA256 + "  linker64.alias"}
 	}})
@@ -83,7 +102,7 @@ func TestNextModuleArchiveAndVersion(t *testing.T) {
 		}
 		*field = old
 	}
-	if _, err = nextModuleZip(rec, []byte("bad"), nil, nil); err == nil {
+	if _, err = nextModuleZip(rec, []byte("bad"), nil, noServices(t), nil); err == nil {
 		t.Fatal("corrupt module accepted")
 	}
 }
@@ -194,6 +213,9 @@ func TestNextPlayBootAndAlias(t *testing.T) {
 		t.Fatal("accepted the old bundle directory")
 	}
 	for _, file := range files {
+		if file.IsManager {
+			continue
+		}
 		writeTestFile(t, filepath.Join(dir, file.Name), "fake")
 	}
 	if !r.NextKernelSUStatus().Installed {
@@ -222,7 +244,7 @@ func TestNextPlayBootAndAlias(t *testing.T) {
 			if version == "" {
 				return 127
 			}
-			fmt.Fprintf(out, "installed\noriginal=%s\nalias=%s\nversionCode=%s\n%s  linker64.alias", guestpatch.SHA256Hex(orig), fix, version, fix)
+			fakeModuleProbe(out, guestpatch.SHA256Hex(orig), fix, version)
 		case strings.Contains(cmd, "MODAVD_MODULE_INSTALLED"):
 			installs++
 			fmt.Fprintln(out, "MODAVD_MODULE_INSTALLED")
@@ -241,7 +263,7 @@ func TestNextPlayBootAndAlias(t *testing.T) {
 	}
 	run := func(restart bool, count int) {
 		t.Helper()
-		got, err := m.ensureNextKernelSU(t.Context(), in, setupLaunched, &progressor{}, guestPatchOptions(instsettings.Defaults()))
+		got, err := m.ensureNextKernelSU(t.Context(), in, setupLaunched, &progressor{}, guestPatchOptions(instsettings.Defaults()), true)
 		if err != nil || got.restart != restart || installs != count {
 			t.Fatal(got, err, installs, f.cmds)
 		}
@@ -303,6 +325,7 @@ func TestNextLibraryPendingAdopt(t *testing.T) {
 			}
 			fmt.Fprintln(out, nextPendingMarker)
 			fmt.Fprintf(out, "original=%s\nalias=%s\nversionCode=%d\n%s  linker64.alias\n", orig, fix, nextModuleVersion, fix)
+			fmt.Fprintln(out, guestpatch.SHA256Hex([]byte(nextBootCompleted))+"  boot-completed.sh")
 			if pendingNDK {
 				fmt.Fprintln(out, guestpatch.SHA256Hex([]byte("old"))+"  libndk_translation.so")
 			}
@@ -316,7 +339,7 @@ func TestNextLibraryPendingAdopt(t *testing.T) {
 		return 0
 	}
 	adopt := func() (nextModuleBoot, error) {
-		return m.ensureNextKernelSU(t.Context(), in, setupAdopted, &progressor{}, guestpatch.Options{NDKTable: false})
+		return m.ensureNextKernelSU(t.Context(), in, setupAdopted, &progressor{}, guestpatch.Options{NDKTable: false}, true)
 	}
 	// Even a healthy old module cannot stand in for a pending change
 	// that would contradict the setting on the next boot.
@@ -332,6 +355,60 @@ func TestNextLibraryPendingAdopt(t *testing.T) {
 			t.Fatalf("adopt: %+v, %v, installs=%d", got, err, installs)
 		}
 	}
+}
+
+func markNextBalloonSupported(t *testing.T, m *Manager) {
+	t.Helper()
+	dir := m.Root.EngineEmulatorDir()
+	marker, status := root.ReadEngineMarker(dir)
+	if status != root.EngineMarkerOK {
+		t.Fatal(status)
+	}
+	const qemu = "MZ modavd:win32-balloon-report-v1"
+	writeTestFile(t, filepath.Join(dir, root.NextEngineQemuRel), qemu)
+	marker.SHA256[root.NextEngineQemuRel] = guestpatch.SHA256Hex([]byte(qemu))
+	data, err := json.Marshal(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(dir, root.EngineMarkerFile), string(data))
+	if !m.Root.NextBalloonSupported() {
+		t.Fatal("balloon fixture not recognized")
+	}
+}
+
+// The same instance may switch engine packages. Check the binary, not a
+// version threshold, and keep alias repair independent of balloon support.
+func TestNextModuleBalloonUpgrade(t *testing.T) {
+	m := New(managerTestRoot(t), nil)
+	spec, _ := engine.For(engine.Next)
+	writeNextEngine(t, m.Root, spec)
+	rec := linkerAliasRecord{OrigSHA256: guestpatch.SHA256Hex([]byte("stock")), FixSHA256: guestpatch.SHA256Hex([]byte(fakeAliasData))}
+	services := noServices(t)
+	live := nextModuleFiles{version: "8", original: rec.OrigSHA256, alias: rec.FixSHA256, actual: rec.FixSHA256, services: services.sums}
+	state := nextModuleState{installed: true, nextModuleFiles: live}
+	check := func(step string, match bool) {
+		t.Helper()
+		if state.nextBootMatches(rec, nil, services, nil, m.Root.NextBalloonSupported) != match {
+			t.Fatalf("%s: expected match=%t, got %+v", step, match, state)
+		}
+	}
+	check("old engine", true)
+	state.actual = rec.OrigSHA256
+	check("damaged alias", false)
+	state.nextModuleFiles = live
+	state.services = nil
+	check("missing boot hook", false)
+	state.nextModuleFiles = live
+	state.pending = &live
+	check("queued v8", false)
+	state.pending = nil
+	markNextBalloonSupported(t, m)
+	check("new engine", false)
+	state.version = "9"
+	check("previous plain version", false)
+	state.version = strconv.Itoa(nextModuleVersion)
+	check("shared version", true)
 }
 
 func TestNextPlayOff(t *testing.T) {

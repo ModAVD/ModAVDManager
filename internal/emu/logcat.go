@@ -186,6 +186,8 @@ func runLogcatCapture(args []string, stderr io.Writer, limit int64) int {
 	// The lifetime lock owns this helper, its adb child and its rotating writer. Policy/server changes cancel
 	// only this child; independent one-shot logcat calls never participate in capture ownership.
 	defer os.Remove(m.captureStatePath(i))
+	inst, _ := m.instance(i)
+	diagnosticOnly := inst.NextPlay()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() {
@@ -203,6 +205,11 @@ func runLogcatCapture(args []string, stderr io.Writer, limit int64) int {
 			return 0
 		}
 		policy := m.diagnosticPolicy(i)
+		if diagnosticOnly && !policy.Enabled {
+			// Next has no ordinary capture. On off, let our own child's
+			// cancellation above drain the writer and release its lock.
+			return 0
+		}
 		if _, err := m.applyDiagnosticGuest(ctx, i); err != nil {
 			m.Log.Warnf("实例 %d 客体日志缓冲区设置失败: %v", i, err)
 		}

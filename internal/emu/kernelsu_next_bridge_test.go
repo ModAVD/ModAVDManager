@@ -45,7 +45,7 @@ func syntheticNextBridge(t *testing.T) *nextBridgePair {
 }
 
 func TestNextBridgeBundle(t *testing.T) {
-	if engineCaps(engine.Next).Bridge || nextBridgeModuleVersion <= nextModuleVersion {
+	if engineCaps(engine.Next).Bridge {
 		t.Fatal("staging a pair is not a capability change")
 	}
 	p := nextBridgeProfile()
@@ -70,16 +70,31 @@ func TestNextBridgeBundle(t *testing.T) {
 	rec := linkerAliasRecord{OrigSHA256: guestpatch.SHA256Hex([]byte("stock")), FixSHA256: guestpatch.SHA256Hex(alias)}
 	for _, file := range [][]byte{pair.shim, pair.gate} {
 		file[0] ^= 1
-		if _, err := nextModuleZip(rec, alias, nil, pair); err == nil {
+		if _, err := nextModuleZip(rec, alias, nil, nextBridgeTestPayload(t, pair), pair); err == nil {
 			t.Fatal("packed bytes changed since verification")
 		}
 		file[0] ^= 1
 	}
 }
 
+func nextBridgeTestPayload(t *testing.T, pair *nextBridgePair) nextServicePayload {
+	t.Helper()
+	p, err := (nextServices{clean: true}).payload("", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pair != nil {
+		p, err = p.withBridge()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return p
+}
+
 func nextBridgeArchive(t *testing.T, r linkerAliasRecord, alias []byte, libs []nextLibrary, pair *nextBridgePair) map[string][]byte {
 	t.Helper()
-	b, err := nextModuleZip(r, alias, libs, pair)
+	b, err := nextModuleZip(r, alias, libs, nextBridgeTestPayload(t, pair), pair)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,18 +132,25 @@ func TestNextBridgeModule(t *testing.T) {
 	}
 	plain := nextBridgeArchive(t, r, alias, libs, nil)
 	full := nextBridgeArchive(t, r, alias, libs, pair)
-	if len(plain) != 4+len(libs) || len(full) != len(plain)+2 ||
+	if len(full) != len(plain)+2 ||
 		!bytes.Equal(full[nextShimPath], pair.shim) || !bytes.Equal(full[nextGatePath], pair.gate) ||
-		!strings.Contains(string(full["module.prop"]), "id=modavd\nname=ModAVD\nversion=9\nversionCode=9\n") ||
+		!bytes.Equal(plain["module.prop"], full["module.prop"]) ||
 		!strings.Contains(string(plain["module.prop"]), "versionCode="+strconv.Itoa(nextModuleVersion)+"\n") {
 		t.Fatal("unexpected placement, version or contents")
 	}
 	for name, data := range plain {
 		switch name {
 		case "module.prop":
-		case "post-fs-data.sh", "boot-completed.sh":
-			if !bytes.HasPrefix(full[name], data) || bytes.Contains(data, []byte("bridge")) {
+		case "post-fs-data.sh":
+			if !bytes.HasPrefix(full[name], data) || !bytes.Contains(data, []byte("load_balloon")) {
 				t.Fatalf("changed non-bridge behavior: %s", name)
+			}
+		case "boot-completed.sh":
+			boot := string(full[name])
+			prefix := nextBootCompleted + nextBridgeBootCompleted
+			if !strings.HasPrefix(boot, prefix) || nextBootCompleted+boot[len(prefix):] != string(data) ||
+				!strings.Contains(string(data[len(nextBootCompleted):]), "exit 0") {
+				t.Fatal("bridge guard must be before the service tail and leave the tail unchanged")
 			}
 		default:
 			if !bytes.Equal(full[name], data) {
@@ -147,8 +169,10 @@ func TestNextBridgeModule(t *testing.T) {
 	probe := func(files map[string][]byte) string {
 		var out strings.Builder
 		out.Write(files["module.prop"])
-		for _, name := range []string{"linker64.alias", "vulkan.ranchu.so", "libndk_translation.so"} {
-			out.WriteString(guestpatch.SHA256Hex(files[name]) + "  " + name + "\n")
+		for _, name := range strings.Fields("linker64.alias vulkan.ranchu.so libndk_translation.so " + nextServiceFiles) {
+			if data, ok := files[name]; ok {
+				out.WriteString(guestpatch.SHA256Hex(data) + "  " + name + "\n")
+			}
 		}
 		if files[nextShimPath] != nil {
 			out.WriteString(nextBridgeMarker + "\n")
@@ -167,7 +191,7 @@ func TestNextBridgeModule(t *testing.T) {
 			out += nextPendingMarker + "\n" + pending
 		}
 		s, err := readNextModule(guestIO{shell: func(string, time.Duration) adb.Result { return adb.Result{Out: out} }})
-		if err != nil || s.nextBootMatches(r, libs, want) != ok {
+		if err != nil || s.nextBootMatches(r, libs, nextBridgeTestPayload(t, want), want, func() bool { return true }) != ok {
 			t.Fatalf("unexpected match for bridge=%t, want=%t: %v", want != nil, ok, err)
 		}
 	}
@@ -185,6 +209,8 @@ func TestNextBridgeModule(t *testing.T) {
 	previous := strings.Replace(on, guestpatch.SHA256Hex([]byte(post)), guestpatch.SHA256Hex([]byte("previous hook")), 1)
 	check(previous, "", pair, false)
 	check(previous, on, pair, true)
+	oldV9 := strings.Replace(on, "version=10\nversionCode=10", "version=9\nversionCode=9", 1)
+	check(oldV9, "", pair, false)
 	for _, name := range []string{"module.prop", "post-fs-data.sh", "boot-completed.sh", nextShimPath, nextGatePath, "vulkan.ranchu.so", "libndk_translation.so"} {
 		broken := strings.Replace(on, guestpatch.SHA256Hex(full[name])+"  "+name, "stale  "+name, 1)
 		check(broken, "", pair, false)
@@ -237,7 +263,7 @@ func TestNextBridgeProbe(t *testing.T) {
 	out := "installed\n" + runNextBridgeSH(t, dir, probe)
 	s, err := readNextModule(guestIO{shell: func(string, time.Duration) adb.Result { return adb.Result{Out: out} }})
 	if err != nil || s.pending == nil || s.bridgeFiles == nil || len(s.bridgeFiles) != 0 ||
-		!s.nextBootMatches(r, nil, pair) {
+		!s.nextBootMatches(r, nil, nextBridgeTestPayload(t, pair), pair, func() bool { return true }) {
 		t.Fatalf("mixed pending/active bytes: %v: %s", err, out)
 	}
 }
@@ -479,5 +505,28 @@ fixture_prop() {
 				}
 			}
 		})
+	}
+}
+
+func TestNextBridgeServicePlanFailsClosed(t *testing.T) {
+	profile := nextServices{clean: true, proxy: []byte(`{"server":"http://127.0.0.1:8899","apps":["org.example.fixture"]}`)}
+	plain, err := profile.payload("x86_64", func(string) ([]byte, error) { return []byte("offline inert fixture"), nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	with, err := plain.withBridge()
+	if err != nil || with.sums["boot-completed.sh"] == plain.sums["boot-completed.sh"] ||
+		with.id != plain.id || with.expect != plain.expect {
+		t.Fatal("bridge changed the service identity or did not hash its own hook", err)
+	}
+	for _, f := range plain.files {
+		if f.name == "boot-completed.sh" && (strings.Contains(string(f.data), nextBridgeBootCompleted) ||
+			plain.sums[f.name] != guestpatch.SHA256Hex(f.data)) {
+			t.Fatal("bridge plan mutated plain hook")
+		}
+	}
+	plain.sums["boot-completed.sh"] = "stale"
+	if _, err := plain.withBridge(); err == nil {
+		t.Fatal("accepted a service hook with a stale hash")
 	}
 }

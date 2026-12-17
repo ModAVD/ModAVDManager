@@ -32,6 +32,7 @@ const (
 
 	kindDiskCompact = "disk-compact"
 	kindDiskReclaim = "disk-reclaim"
+	kindAppRoot     = "app-root"
 
 	// the Google Play Store (playstore.go): an instance's install and uninstall, the root's import of its files
 	kindPlayStoreInstall   = "playstore-install"
@@ -88,6 +89,8 @@ func kindLabel(kind string) string {
 		return "整理磁盘"
 	case kindDiskReclaim:
 		return "回收并整理磁盘"
+	case kindAppRoot:
+		return "修改应用 root 设置"
 	case kindPlayStoreInstall:
 		return "补全 Google Play 商店"
 	case kindPlayStoreUninstall:
@@ -126,20 +129,21 @@ func bootJob(kind string) bool {
 	switch kind {
 	case kindStart, kindCreate, "restart", kindPlayStoreInstall, kindPlayStoreUninstall,
 		kindKernelSUInstall, kindKernelSUUninstall, kindKernelSUModuleInstall, kindKernelSUModuleRemove,
-		kindBridgeRestore, kindGLES32On, kindGLES32Off, kindDiskReclaim:
+		kindBridgeRestore, kindAppRoot, kindGLES32On, kindGLES32Off, kindDiskReclaim:
 		return true
 	}
 	return false
 }
 
 type jobProgress struct {
-	Step      string  `json:"step"`
-	Name      string  `json:"name,omitempty"`
-	Message   string  `json:"message"`
-	Done      int     `json:"done"`
-	Total     int     `json:"total"`
-	Speed     float64 `json:"speed,omitempty"`
-	Remaining float64 `json:"remaining,omitempty"`
+	CreateETA emu.CreateETA `json:"create_eta,omitzero"`
+	Step      string        `json:"step"`
+	Name      string        `json:"name,omitempty"`
+	Message   string        `json:"message"`
+	Done      int           `json:"done"`
+	Total     int           `json:"total"`
+	Speed     float64       `json:"speed,omitempty"`
+	Remaining float64       `json:"remaining,omitempty"`
 	// Estimate: the seconds a game import is expected to take, on its estimate step (before the bytes move).
 	Estimate int `json:"estimate,omitempty"`
 }
@@ -526,7 +530,7 @@ func (s *server) setDiagProgress(j *job, p DiagProgress) {
 // progressFn forwards emu's start progress into the job.
 func (s *server) progressFn(j *job) func(emu.Progress) {
 	return func(p emu.Progress) {
-		s.setProgress(j, jobProgress{Step: p.Step, Message: p.Line(), Done: p.Done, Total: p.Total, Speed: p.Speed, Remaining: p.Remaining, Estimate: p.Estimate})
+		s.setProgress(j, jobProgress{CreateETA: p.CreateETA, Step: p.Step, Message: p.Line(), Done: p.Done, Total: p.Total, Speed: p.Speed, Remaining: p.Remaining, Estimate: p.Estimate})
 	}
 }
 

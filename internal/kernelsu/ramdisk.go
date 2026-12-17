@@ -391,7 +391,7 @@ func align4(v int) int {
 	return (v + 3) &^ 3
 }
 
-// Only uid 2000 is granted access. No manager application or app allowlist.
+// The ramdisk only grants shell access. Per-app grants live on the data disk.
 const nextConfig = "allow_shell=1"
 
 func appendConfig(patched []byte) []byte {
@@ -408,6 +408,9 @@ func NextRamdisk(cache, basePath, dir string, profile Profile) (string, error) {
 	}
 	inputs := map[string][]byte{}
 	for _, f := range profile.Files {
+		if f.IsManager {
+			continue
+		}
 		data, err := profile.ReadVerified(dir, f.Name)
 		if err != nil {
 			return "", err

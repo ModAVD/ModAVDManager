@@ -1,8 +1,8 @@
 package emu
 
 // The manager's window program for the new engine (ENGINE-DESIGN §7.7, B6). The new engine always
-// boots headless (-no-window); when a window is wanted, the manager starts fishtank.exe next to the
-// classic engine:
+// boots headless (-no-window); when a window is wanted, the manager starts fishtank.exe from the
+// installed window layout:
 //
 //	fishtank.exe @mas_<i> -fishtank <console port> -adb-server-port <root adb server port> -verbose
 //
@@ -147,65 +147,16 @@ func (m *Manager) removeWindowRecord(i int) {
 	os.Remove(m.windowRecordPath(i))
 }
 
-// windowProgramDir is <sdk>\emulator: the classic engine's directory, where the window program ships
-// (next to emulator.exe), not the new engine's (ENGINE-DESIGN §7.7).
-func windowProgramDir(r *root.Root) string {
-	return filepath.Join(r.RuntimeSDK(), "emulator")
-}
+// windowProgramDir and windowProgramExe use the same installed layout as
+// the component check and the recorded-process identity check.
+func windowProgramDir(r *root.Root) string { return r.WindowProgramLayout().Dir }
+func windowProgramExe(r *root.Root) string { return windowrec.Exe(r) }
 
-// windowProgramExe is <sdk>\emulator\fishtank.exe.
-func windowProgramExe(r *root.Root) string {
-	return windowrec.Exe(r)
-}
-
-// windowProgramLib is one DLL fishtank.exe imports directly, with where the classic engine keeps
-// it (relative to the engine directory; "" is its root).
-type windowProgramLib struct {
-	Name string
-	Dir  string
-}
-
-// windowProgramLibs: the non-system DLLs fishtank.exe imports directly, where the shipped classic
-// engine keeps them (the self-contained window build keeps the Qt ones next to the exe; the classic
-// engine has them in lib64\qt\lib, which is why PATH gets that directory). Windows' own DLLs
-// (kernel32, api-ms-win-crt-*, d3d9, ...) are not listed: the system provides them.
-var windowProgramLibs = []windowProgramLib{
-	{"libabseil_dll.dll", ""},
-	{"libandroid-emu-agents.dll", ""},
-	{"libandroid-emu-base-logging.dll", ""},
-	{"libandroid-emu-curl.dll", ""},
-	{"libandroid-emu-metrics.dll", ""},
-	{"libandroid-emu-protos.dll", ""},
-	{"liblibprotobuf.dll", ""},
-	{"MSVCP140.dll", ""},
-	{"VCRUNTIME140.dll", ""},
-	{"VCRUNTIME140_1.dll", ""},
-	{"Qt6CoreAndroidEmu.dll", filepath.Join("lib64", "qt", "lib")},
-	{"Qt6GuiAndroidEmu.dll", filepath.Join("lib64", "qt", "lib")},
-	{"Qt6NetworkAndroidEmu.dll", filepath.Join("lib64", "qt", "lib")},
-	{"Qt6SvgAndroidEmu.dll", filepath.Join("lib64", "qt", "lib")},
-	{"Qt6SvgWidgetsAndroidEmu.dll", filepath.Join("lib64", "qt", "lib")},
-	{"Qt6WebChannelAndroidEmu.dll", filepath.Join("lib64", "qt", "lib")},
-	{"Qt6WebEngineCoreAndroidEmu.dll", filepath.Join("lib64", "qt", "lib")},
-	{"Qt6WebEngineWidgetsAndroidEmu.dll", filepath.Join("lib64", "qt", "lib")},
-	{"Qt6WebSocketsAndroidEmu.dll", filepath.Join("lib64", "qt", "lib")},
-	{"Qt6WidgetsAndroidEmu.dll", filepath.Join("lib64", "qt", "lib")},
-}
-
-// windowProgramProblem is what this installation still lacks for the window program: nil when it can
-// run. The executable has to be there, and every DLL it imports directly has to be where the classic
-// engine keeps it; Windows would otherwise show its own "DLL not found" box instead of the program.
 func windowProgramProblem(r *root.Root) error {
-	dir := windowProgramDir(r)
-	if st, err := os.Stat(filepath.Join(dir, windowProgramName)); err != nil || st.IsDir() {
-		return errs.Newf(errs.NotReady, "这个安装里没有窗口程序（%s 不存在）", filepath.Join(dir, windowProgramName))
-	}
-	var missing []string
-	for _, lib := range windowProgramLibs {
-		rel := filepath.Join(lib.Dir, lib.Name)
-		if st, err := os.Stat(filepath.Join(dir, rel)); err != nil || st.IsDir() {
-			missing = append(missing, rel)
-		}
+	layout := r.WindowProgramLayout()
+	missing := layout.MissingFiles()
+	if len(missing) > 0 && missing[0] == windowProgramName {
+		return errs.Newf(errs.NotReady, "这个安装里没有窗口程序（%s 不存在）", layout.Exe())
 	}
 	if len(missing) > 0 {
 		return errs.Newf(errs.NotReady, "窗口程序缺库：%s", strings.Join(missing, "、"))
@@ -303,7 +254,7 @@ func (m *Manager) windowProgramCheck(i int, q *host.Process) (host.Process, wind
 }
 
 // windowProgramEnv is the window program's environment: the engine's (per-root LOCALAPPDATA and
-// ANDROID_TMP, the private adb server port among them), what reusing the classic engine's Qt needs
+// ANDROID_TMP, the private adb server port among them), the selected layout's Qt locations
 // (windowProgramRuntimeEnv), and the keymap context. A keymap that cannot be handed over is a
 // warning, not a reason not to open the window.
 func (m *Manager) windowProgramEnv(i int) ([]string, error) {
@@ -329,13 +280,10 @@ func (m *Manager) windowProgramEnv(i int) ([]string, error) {
 	return append(env, keymapLaunchEnv(m.Root, i, attach)...), nil
 }
 
-// windowProgramRuntimeEnv is env with the classic engine's Qt runtime made findable by the window
-// program: the engine directory, lib64 and lib64\qt\lib in front of PATH (the Qt DLLs are in
-// lib64\qt\lib there), and the plugin / WebEngine lookups pointed at the classic engine's layout.
-// Comparing the self-contained window build that runs on the machine with the shipped classic
-// engine: plugins are in lib64\qt\plugins in both; QtWebEngineProcess.exe in lib64\qt\bin in both;
-// the WebEngine resources and qtwebengine_locales are the ones under lib64\qt in both (the build
-// also duplicates them next to the process, the classic engine does not).
+// windowProgramRuntimeEnv points Qt and WebEngine at the chosen window
+// layout only. Classic Qt DLLs are in lib64\qt\lib; standalone Qt DLLs
+// sit next to the executable. Both keep plugins, WebEngine resources and
+// the WebEngine child under lib64\qt.
 func windowProgramRuntimeEnv(r *root.Root, env []string) []string {
 	dir := windowProgramDir(r)
 	lib64 := filepath.Join(dir, "lib64")

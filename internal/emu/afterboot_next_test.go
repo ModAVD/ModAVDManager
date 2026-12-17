@@ -89,6 +89,85 @@ func TestAfterBootNextInit(t *testing.T) {
 	}
 }
 
+// Without the running process there is no identity to record an app root
+// revocation under: the pending record is kept and the boot goes on.
+func TestAfterBootNextNoProcessKeepsAppRoot(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	noQemuProcesses(t)
+	fastDebloatWait(t)
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	m.recordNextDebloatVersion(inst.Index)
+	if err := markAppRoot(inst, appRootPending); err != nil {
+		t.Fatal(err)
+	}
+	saved := afterBootFindQemu
+	afterBootFindQemu = func(*Manager, int) (win.Process, bool, error) { return win.Process{}, false, nil }
+	t.Cleanup(func() { afterBootFindQemu = saved })
+	f := &nextBootFake{}
+	m.ADB.Exec = f.exec
+	result, err := m.afterBoot(t.Context(), inst, instsettings.Defaults(), setupAdopted, "", time.Time{}, "", "", &progressor{})
+	if err != nil || result.nextRestart {
+		t.Fatalf("%+v, %v", result, err)
+	}
+	if state, _ := readAppRoot(inst); state != appRootPending {
+		t.Fatalf("state = %q, want the pending record kept", state)
+	}
+	if f.count(managerPackage) != 0 || f.count(".allowlist") != 0 {
+		t.Fatalf("app root touched without a process: %q", f.cmds)
+	}
+}
+
+// A next_app_root value that was not understood is not a choice of "off": the boot keeps the recorded app root
+// state instead of revoking grants and restarting on the fallback (instsettings.Settings.Invalid).
+func TestAfterBootNextInvalidAppRootKeepsState(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	var warnings []string
+	m := New(r, logx.New(func(level logx.Level, msg string) {
+		if level == logx.Warn {
+			warnings = append(warnings, msg)
+		}
+	}))
+	noQemuProcesses(t)
+	fakeNextQemu(t)
+	fastDebloatWait(t)
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	m.recordNextDebloatVersion(inst.Index)
+	if err := markAppRoot(inst, appRootActive); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, instsettings.Path(inst.Dir), "[guest]\nnext_app_root = \"yes\"\n")
+	f := &nextBootFake{}
+	m.ADB.Exec = f.exec
+	settings, _ := instsettings.Load(inst.Dir, nil)
+	if !settings.Invalid(instsettings.KeyNextAppRoot) {
+		t.Fatal("the test file's value is not invalid")
+	}
+	result, err := m.afterBoot(t.Context(), inst, settings, setupLaunched, "", time.Time{}, "", "", &progressor{})
+	if err != nil || result.nextRestart {
+		t.Fatalf("%+v, %v", result, err)
+	}
+	kept := false
+	for _, w := range warnings {
+		kept = kept || strings.Contains(w, "应用 root 设置这次不动")
+	}
+	if !kept {
+		t.Fatalf("the invalid-value branch was not reached: %q", warnings)
+	}
+	if state, _ := readAppRoot(inst); state != appRootActive {
+		t.Fatalf("state = %q, want the active record kept", state)
+	}
+	if f.count(managerPackage) != 0 || f.count(".allowlist") != 0 {
+		t.Fatalf("app root touched on an invalid value: %q", f.cmds)
+	}
+}
+
 // An active hook needs no printk command over ADB. A staged update, late hook
 // or failed read uses the old best-effort command, not another installation.
 func TestAfterBootNextConsole(t *testing.T) {
@@ -145,6 +224,8 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 	}{
 		{"mkdir", "1", fix, "mkdir -m 700 ", true},
 		{"push", "1", fix, "/modavd.zip", true},
+		{"balloon", "8", fix, "/modavd.zip", true},
+		{"balloon off", "8", fix, "", false},
 		{"cancel", "1", fix, "/modavd.zip", false},
 		{"no module", "", "", "/modavd.zip", false},
 		{"invalid version", "bad", fix, "/modavd.zip", false},
@@ -166,6 +247,9 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			f := &nextBootFake{}
+			if tc.name == "balloon" || tc.name == "balloon off" {
+				markNextBalloonSupported(t, m)
+			}
 			if tc.fail != "" {
 				f.fail = []string{tc.fail}
 			}
@@ -174,7 +258,9 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 				switch {
 				case strings.HasSuffix(cmd, nextProbe):
 					fmt.Fprintln(out, "installed\nprintk=7")
-					if tc.version != "" {
+					if tc.name == "balloon" || tc.name == "balloon off" {
+						fakeModuleProbe(out, orig, fix, tc.version)
+					} else if tc.version != "" {
 						fmt.Fprintf(out, "versionCode=%s\noriginal=%s\nalias=%s\n%s  linker64.alias\n", tc.version, orig, fix, tc.actual)
 					}
 					return 0
@@ -190,7 +276,20 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 				}
 				return f.exec(ctx, args, out, stderr)
 			}
-			got, err := m.afterBoot(ctx, in, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{})
+			settings := instsettings.Defaults()
+			if tc.name == "balloon off" {
+				settings.NextBalloon = "off"
+			}
+			got, err := m.afterBoot(ctx, in, settings, setupLaunched, "", time.Time{}, "", "", &progressor{})
+			if tc.name == "balloon off" {
+				// A supported QEMU alone must not replace a healthy v8 module when
+				// this boot carries no balloon device: nothing is sent, so nothing
+				// is left to fail the boot.
+				if err != nil || got.nextRestart || warnings != 0 || f.count("/modavd.zip") != 0 || f.count("ksud module install") != 0 {
+					t.Fatalf("balloon off still upgraded the module: %+v, %v, warnings=%d, %q", got, err, warnings, f.cmds)
+				}
+				return
+			}
 			if tc.fail != "" && f.count(tc.fail) != 1 {
 				t.Fatalf("did not exercise %q: %v, %q", tc.fail, err, f.cmds)
 			}
@@ -772,6 +871,8 @@ func (f *nextBootFake) exec(_ context.Context, args []string, stdout, _ io.Write
 	switch {
 	case cmd == "su 0 sh -c '"+nextDiscardProbe+"'":
 		fmt.Fprintln(stdout, f.discard)
+	case cmd == "su 0 sh -c '"+nextDataMount+nextDataSizeRead+"'":
+		fmt.Fprintln(stdout, "dev: /dev/block/dm-8\ndevice: 274877906944\nBlock count: 67108864\nBlock size: 4096\nstatfs: 4096 66000000 65000000")
 	case cmd == nextProbe:
 		version := fmt.Sprint(nextModuleVersion)
 		if f.ksuRestart {
@@ -914,6 +1015,7 @@ func fakeInstalledPlayModule(t *testing.T, m *Manager, inst *avd.Instance) {
 
 func fakeModuleProbe(out io.Writer, orig, fix, version string) {
 	fmt.Fprintf(out, "installed\noriginal=%s\nalias=%s\nversionCode=%s\n%s  linker64.alias\n", orig, fix, version, fix)
+	fmt.Fprintln(out, guestpatch.SHA256Hex([]byte(nextBootCompleted))+"  boot-completed.sh")
 }
 
 // nextBootInstance creates the API 37 Play image used by the setup tests.
@@ -1078,6 +1180,80 @@ func TestAfterBootNextHostIme(t *testing.T) {
 				t.Errorf("unexpected IME selection: %q", f.cmds)
 			}
 		})
+	}
+}
+
+// TestAfterBootNextAllowInstallSources (ModAVD/ModAVD#660): every completed boot of a next instance runs the
+// install-sources step, the first boot, a normal boot and a boot without root (KernelSU off) alike, as classic
+// does in 7c.
+func TestAfterBootNextAllowInstallSources(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		initialized bool
+		noRoot      bool
+	}{
+		{"first boot", false, false},
+		{"normal boot", true, false},
+		{"no root", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := portPlanRoot(t)
+			m := New(r, nil)
+			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+			if tc.initialized {
+				if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, "host", nil); err != nil {
+					t.Fatal(err)
+				}
+				m.recordNextDebloatVersion(inst.Index)
+			}
+			fastDebloatWait(t)
+			f := &nextBootFake{}
+			m.ADB.Exec = f.exec
+			fakeNextQemu(t)
+			s := instsettings.Defaults()
+			if tc.noRoot {
+				s.NextKernelSU = "off"
+			}
+			if _, err := m.afterBoot(t.Context(), inst, s, setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
+				t.Fatal(err)
+			}
+			if n := f.countExact(allowInstallSourcesScript); n != 1 {
+				t.Errorf("the install-sources script ran %d times, want 1: %q", n, f.cmds)
+			}
+		})
+	}
+}
+
+// A failed install-sources script is only a warning: the boot completes, as on classic.
+func TestAfterBootNextAllowInstallSourcesFailure(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	var warnings []string
+	m := New(r, logx.New(func(level logx.Level, msg string) {
+		if level == logx.Warn {
+			warnings = append(warnings, msg)
+		}
+	}))
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	if err := m.writeInitMeta(inst.Index, true, "pixel", "", false, "host", nil); err != nil {
+		t.Fatal(err)
+	}
+	m.recordNextDebloatVersion(inst.Index)
+	fastDebloatWait(t)
+	f := &nextBootFake{fail: []string{"appops write-settings"}}
+	m.ADB.Exec = f.exec
+	fakeNextQemu(t)
+	if _, err := m.afterBoot(t.Context(), inst, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
+		t.Fatalf("a failed install-sources step ended the boot: %v", err)
+	}
+	if n := f.countExact(allowInstallSourcesScript); n != 1 {
+		t.Fatalf("the install-sources script ran %d times, want 1: %q", n, f.cmds)
+	}
+	found := false
+	for _, w := range warnings {
+		found = found || strings.Contains(w, "放开「安装未知应用」没做完")
+	}
+	if !found {
+		t.Errorf("no warning for the failed step: %q", warnings)
 	}
 }
 

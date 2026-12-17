@@ -158,8 +158,12 @@ func TestNextBridgeEmptyAndAuto(t *testing.T) {
 		map[string]string{instsettings.NDKDirectChainEnv: "0"})
 	for _, s := range []*instsettings.Settings{&defaults, explicit} {
 		got, err := nextBridgeBootArgs(s)
+		games := "0"
+		if s == &defaults {
+			games = "com.hypergryph.arknights"
+		}
 		want := []string{
-			"-append-userspace-opt", "androidboot.modavd.bridge.games=0",
+			"-append-userspace-opt", "androidboot.modavd.bridge.games=" + games,
 			"-append-userspace-opt", "androidboot.modavd.bridge.nosigsegv=0",
 			"-append-userspace-opt", "androidboot.modavd.bridge.chain=0",
 		}

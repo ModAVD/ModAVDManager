@@ -10,7 +10,8 @@ import (
 )
 
 const (
-	nextBridgeBootPrefix = "androidboot.modavd.bridge."
+	nextBridgeBootPrefix  = "androidboot.modavd.bridge."
+	defaultNextBridgeGame = "com.hypergryph.arknights"
 	// A manager budget, not the mutable Android property limit. Leave room
 	// for the other bootconfig entries and for the Windows command line.
 	nextBridgeListBytes = 1024
@@ -23,8 +24,8 @@ var nextListNames = [...]string{"games", "nosigsegv", "chain"}
 // Both the cold boot and a live replacement carry all three lists, never deltas. The launcher
 // quotes each value in bootconfig without escaping it. Only validated package
 // names, commas and the explicit empty sentinel (as in the environment) can
-// cross this boundary. In particular a missing setting must not import the
-// classic translator's recommended games or optimizations into the new one.
+// cross this boundary. Auto uses the independently curated Next game; the two
+// optimization lists remain empty by default and never inherit Classic defaults.
 func encodeNextBridgeLists(s *instsettings.Settings) (nextBridgeLists, error) {
 	var lists nextBridgeLists
 	for i, list := range []struct {
@@ -36,7 +37,13 @@ func encodeNextBridgeLists(s *instsettings.Settings) (nextBridgeLists, error) {
 		{instsettings.KeyNDKDirectChain, s.NDKDirectChain},
 	} {
 		value := "0"
-		if s.Source(list.key) != instsettings.Auto && len(list.packages) != 0 {
+		if s.Source(list.key) == instsettings.Auto {
+			list.packages = nil
+			if list.key == instsettings.KeyBridgeGames && !s.Unreadable() && !s.Invalid(list.key) {
+				list.packages = []string{defaultNextBridgeGame}
+			}
+		}
+		if len(list.packages) != 0 {
 			size := len(list.packages) - 1 // commas
 			for _, name := range list.packages {
 				if !instsettings.ValidPackage(name) {

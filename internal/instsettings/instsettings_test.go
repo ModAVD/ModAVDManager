@@ -28,7 +28,7 @@ func write(t *testing.T, dir, text string) {
 }
 
 func TestDefaults(t *testing.T) {
-	want := Settings{NextKernelSU: "on", WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
+	want := Settings{NextKernelSU: "on", NextBalloon: "on", WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
 		BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain, GfxWatchdogPatch: true, NDKTablePatch: true, LaunchPrefetch: true,
 		BakeLibPatches: true}
 	if got := Defaults(); !reflect.DeepEqual(got, want) {
@@ -79,7 +79,7 @@ func TestTemplateIsAllAuto(t *testing.T) {
 		lines = append(lines, line)
 	}
 	vals, warns = parse([]byte(strings.Join(lines, "\n")))
-	if len(warns) != 0 || len(vals) != len(options)-1 {
+	if len(warns) != 0 || len(vals) != len(options)-3 {
 		t.Fatalf("uncommented template: %v %q", vals, warns)
 	}
 	s, _ := resolve(vals, noEnv)
@@ -87,7 +87,7 @@ func TestTemplateIsAllAuto(t *testing.T) {
 		t.Errorf("uncommented template pins %q", nd)
 	}
 	for _, o := range options {
-		if o.key == KeyNextKernelSU {
+		if !inTemplate(o, engine.Classic) {
 			continue
 		}
 		if !vals[o.key].auto || vals[o.key].value != o.auto {
@@ -225,7 +225,7 @@ func TestParseValues(t *testing.T) {
 	if len(warns) != 0 {
 		t.Fatalf("warnings: %q", warns)
 	}
-	want := Settings{NextKernelSU: "on", WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
+	want := Settings{NextKernelSU: "on", NextBalloon: "on", WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
 	s2 := s
 	s2.origins = nil
 	if !reflect.DeepEqual(s2, want) {
@@ -295,7 +295,11 @@ func TestBrokenFileIsAuto(t *testing.T) {
 			dir := t.TempDir()
 			write(t, dir, text)
 			s, warns := Load(dir, noEnv)
+			if !s.Unreadable() {
+				t.Errorf("Unreadable = false, want true")
+			}
 			s.origins = nil
+			s.unreadable = false
 			if !reflect.DeepEqual(s, Defaults()) {
 				t.Errorf("got %+v, want auto", s)
 			}
@@ -431,6 +435,8 @@ func TestSummary(t *testing.T) {
 		"guest.gfx_watchdog_patch = auto（开）",
 		"guest.ndk_table_patch = auto（开）",
 		"guest.next_kernelsu = auto（开）",
+		"guest.next_balloon = auto（开）",
+		"guest.next_app_root = auto（关）",
 		"guest.launch_prefetch = auto（开）",
 		"guest.bake_lib_patches = auto（开）",
 		"",
@@ -478,7 +484,11 @@ func TestBadEntriesAreSkipped(t *testing.T) {
 		"x = 1",
 	}, "\n")
 	vals, warns := parse([]byte(text))
-	if !reflect.DeepEqual(vals, map[string]fileValue{KeyDownloadDisk: {value: "false", line: 6}}) {
+	if !reflect.DeepEqual(vals, map[string]fileValue{
+		KeyWHPXKernelIRQChip: {line: 2, invalid: true},
+		KeySyncIO:            {line: 3, invalid: true},
+		KeyDownloadDisk:      {value: "false", line: 6},
+	}) {
 		t.Errorf("values %v", vals)
 	}
 	want := []string{
@@ -498,6 +508,39 @@ func TestBadEntriesAreSkipped(t *testing.T) {
 	s, _ := Load(dir, noEnv)
 	if s.DownloadDisk || !s.SyncIO || !s.QoSBoost || !s.ResourceWatch || !s.LaunchPrefetch || s.WHPXKernelIRQChip != IRQChipAuto {
 		t.Errorf("got %+v", s)
+	}
+}
+
+// A switch written with a value it does not take stays at auto (the file is still readable), but is remembered as
+// invalid: a caller about to act on the fallback (revoke app root grants, restart) must be able to tell it from a
+// choice. Not written and written false are no fallback.
+func TestInvalidValueIsRemembered(t *testing.T) {
+	for _, tc := range []struct {
+		text    string
+		invalid bool
+		value   bool
+		warns   int
+	}{
+		{"", false, false, 0},
+		{"[guest]\nnext_app_root = false\n", false, false, 0},
+		{"[guest]\nnext_app_root = true\n", false, true, 0},
+		{"[guest]\nnext_app_root = \"auto\"\n", false, false, 0},
+		{"[guest]\nnext_app_root = \"yes\"\n", true, false, 1},
+		{"[guest]\nnext_app_root = 1\n", true, false, 1},
+	} {
+		dir := t.TempDir()
+		write(t, dir, tc.text)
+		s, warns := Load(dir, noEnv)
+		if s.Invalid(KeyNextAppRoot) != tc.invalid || s.NextAppRoot != tc.value || len(warns) != tc.warns {
+			t.Errorf("%q: Invalid=%t NextAppRoot=%t warnings=%q", tc.text, s.Invalid(KeyNextAppRoot), s.NextAppRoot, warns)
+		}
+	}
+	// An understood variable wins over the file: then nothing in effect is a fallback.
+	dir := t.TempDir()
+	write(t, dir, "[guest]\nresource_watch = \"maybe\"\n")
+	s, _ := Load(dir, envOf2(map[string]string{"MODAVD_RES_WATCH": "off"}))
+	if s.Invalid(KeyResourceWatch) || s.ResourceWatch {
+		t.Errorf("env over an invalid file value: %+v", s)
 	}
 }
 
@@ -642,9 +685,28 @@ func TestUnreadableFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, warns := Load(dir, noEnv)
-	s.origins = nil
+	if !s.Unreadable() {
+		t.Fatal("a file that could not be read is not reported as unreadable")
+	}
+	s.origins, s.unreadable = nil, false
 	if !reflect.DeepEqual(s, Defaults()) || len(warns) != 1 || !strings.Contains(warns[0], "读不了，这次全按 auto") {
 		t.Fatalf("got %+v %q", s, warns)
+	}
+	// A missing file is readable: nothing was written, so "auto" is the person's own state.
+	if s, _ := Load(t.TempDir(), noEnv); s.Unreadable() {
+		t.Error("a missing file is reported as unreadable")
+	}
+	// A document that parses as a whole stays readable even when one line is left out: the other switches are used.
+	partial := t.TempDir()
+	write(t, partial, "[guest]\nno_such_switch = true\n")
+	if s, warns := Load(partial, noEnv); s.Unreadable() || len(warns) != 1 {
+		t.Errorf("a file with one unknown switch: unreadable = %v, %q", s.Unreadable(), warns)
+	}
+	// Readable but not parsing as a whole gives no switch at all: like an unreadable file, the defaults are not a choice.
+	broken := t.TempDir()
+	write(t, broken, "[guest\n")
+	if s, warns := Load(broken, noEnv); !s.Unreadable() || len(warns) == 0 {
+		t.Errorf("a file with a syntax error: unreadable = %v, %q", s.Unreadable(), warns)
 	}
 }
 
@@ -1628,5 +1690,31 @@ func TestNextKernelSUSetting(t *testing.T) {
 	next := string(Template(engine.Next))
 	if strings.Contains(string(Template(engine.Classic)), "next_kernelsu") || !strings.Contains(next, `# next_kernelsu = "auto"   # auto | on | off`) || !strings.Contains(next, "加载 KernelSU") || !strings.Contains(next, "Load KernelSU") {
 		t.Fatal("wrong template")
+	}
+}
+
+func TestNextBalloonSetting(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		value, want string
+		source      Source
+	}{
+		{"auto", "on", Auto},
+		{"on", "on", File},
+		{"off", "off", File},
+		{"bad", "on", Auto},
+	} {
+		write(t, dir, "[guest]\nnext_balloon = \""+tc.value+"\"\n")
+		s, warnings := Load(dir, noEnv)
+		if s.NextBalloon != tc.want || s.Source(KeyNextBalloon) != tc.source || s.NextKernelSU != "on" ||
+			(len(warnings) != 0) != (tc.value == "bad") {
+			t.Errorf("%s: %+v %v", tc.value, s, warnings)
+		}
+	}
+	next := string(Template(engine.Next))
+	if strings.Contains(string(Template(engine.Classic)), "next_balloon") ||
+		!strings.Contains(next, "# next_balloon = \"auto\"   # auto | on | off") ||
+		!strings.Contains(next, "气球设备") || !strings.Contains(next, "balloon device") {
+		t.Fatal("wrong balloon template")
 	}
 }

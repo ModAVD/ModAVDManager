@@ -5,6 +5,7 @@ package emu
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/errs"
 	"modavd/internal/jsonord"
+	"modavd/internal/root"
 )
 
 // diskTestManager is a Manager on a fresh root (opsTestManager: nothing runs, nothing outside the test directory is
@@ -119,6 +121,65 @@ func TestApplyAutoDisk(t *testing.T) {
 	m.applyAutoDisk(manual)
 	if got := configuredGB(t, m, manual); got != 64 || diskMode(m, manual) != avd.DataDiskManual {
 		t.Fatalf("manual grown: %d GB, mode %q", got, diskMode(m, manual))
+	}
+}
+
+func TestE12AutomaticGrowthRechecksModeAfterUnreadablePreview(t *testing.T) {
+	for _, mode := range []string{avd.DataDiskManual, avd.DataDiskAuto, "unknown", "still-unreadable"} {
+		t.Run(mode, func(t *testing.T) {
+			m := diskTestManager(t, 500<<30)
+			n := 32
+			i := createFiles(t, m, &n)
+			if mode != avd.DataDiskManual && mode != "still-unreadable" {
+				if err := m.Root.UpdateInstanceMeta(i, map[string]*jsonord.Value{
+					avd.DataDiskModeKey: jsonord.NewString(mode),
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			metaPath := m.Root.MetadataPath()
+			saved, err := os.ReadFile(metaPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			previews := 0
+			withVar(t, &autoDiskPreviewMeta, func(r *root.Root, index int) *jsonord.Obj {
+				previews++
+				if r != m.Root || index != i {
+					t.Fatal("preview looked outside the test instance")
+				}
+				if err := os.WriteFile(metaPath, []byte("{ temporarily unreadable"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := r.ReadInstanceMeta(i); errs.CodeOf(err) != errs.MetadataUnreadable {
+					t.Fatalf("preview is meant to fail: %v", err)
+				}
+				preview := r.InstanceMeta(i) // the real loose read falls back to empty
+				if mode != "still-unreadable" {
+					if err := os.WriteFile(metaPath, saved, 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return preview
+			})
+			m.applyAutoDisk(i)
+			if mode == "still-unreadable" {
+				if _, err := m.Root.ReadInstanceMeta(i); errs.CodeOf(err) != errs.MetadataUnreadable {
+					t.Fatalf("the strict recheck rewrote unreadable metadata: %v", err)
+				}
+				if err := os.WriteFile(metaPath, saved, 0600); err != nil {
+					t.Fatal(err)
+				}
+				mode = avd.DataDiskManual
+			}
+			if mode == avd.DataDiskAuto {
+				n = avd.AutoDataPartitionGB
+			}
+			if previews != 1 || configuredGB(t, m, i) != n || diskMode(m, i) != mode {
+				t.Fatalf("unexpected disk after recovering preview: reads=%d, size=%d, mode=%q",
+					previews, configuredGB(t, m, i), diskMode(m, i))
+			}
+		})
 	}
 }
 

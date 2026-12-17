@@ -172,7 +172,7 @@ func newProxyGuest(t *testing.T, content string) *proxyGuest {
 	s := sha256.Sum256([]byte(content))
 	g.daemon = carried{local: local, sum: hex.EncodeToString(s[:])}
 	saved := daemonFile
-	daemonFile = func() (carried, error) { return g.daemon, nil }
+	daemonFile = func(string) (carried, error) { return g.daemon, nil }
 	t.Cleanup(func() { daemonFile = saved })
 	t.Setenv(fakeProxyEnv, g.dir)
 	return g

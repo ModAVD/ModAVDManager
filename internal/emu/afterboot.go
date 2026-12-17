@@ -57,6 +57,7 @@ const allowInstallSourcesScript = `set -o pipefail; ` +
 
 type afterBootResult struct {
 	nextRestart     bool
+	nextServices    nextServiceExpect
 	FirstBoot       bool
 	HostIME         bool
 	ZygoteRestarted bool
@@ -111,7 +112,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	if inst.Engine == engine.Next {
 		// The new engine's setup is its own, much smaller one (afterboot_next.go).
 		rooted := !inst.NextPlay() || settings.NextKernelSU != "off"
-		r, err := m.afterBootNext(ctx, inst, mode, orientation, logPath, prog, rooted, guestPatchOptions(settings))
+		r, err := m.afterBootNext(ctx, inst, mode, orientation, logPath, prog, rooted, guestPatchOptions(settings), settings)
 		if err != nil {
 			return r, err
 		}
@@ -119,6 +120,12 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			return r, err
 		}
 		if rooted && !r.nextRestart {
+			if inst.NextPlay() {
+				m.checkDataSpace(ctx, i)
+				if err := ctxErr(ctx); err != nil {
+					return r, err
+				}
+			}
 			m.setupLaunchPrefetch(ctx, inst, settings, prefetchPackage)
 			if !m.autoTrimSkipped(i, r.FirstBoot) {
 				m.autoTrim(ctx, i, mode)
@@ -135,6 +142,44 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 				if err := ctxErr(ctx); err != nil {
 					return r, err
 				}
+			}
+		}
+		if rooted && inst.NextPlay() && !r.nextRestart {
+			// Diagnostic policy is live and host-owned. Its failure must not
+			// affect boot; there is no module payload or receipt for logd.
+			if m.diagnosticPolicy(i).Enabled {
+				if _, err := m.applyDiagnosticGuest(ctx, i); err != nil {
+					m.Log.Warnf("实例 %d 诊断模式未能调整客体缓冲区: %v", i, err)
+				}
+				r.LogcatFile = m.ensureLogcat(ctx, i)
+			}
+			// The receipt comes last: an optional worker must not skip the
+			// normal setup, and untuned boots must not appear proxy-enabled.
+			expect := r.nextServices
+			var bootID []string
+			if tracked, ok := ctx.Value(nextServiceBootKey{}).(*nextServiceBootRecord); ok {
+				expect = tracked.Expect
+				bootID = []string{tracked.BootID}
+				if tracked.Verified && expect.Proxy {
+					if err := ctxErr(ctx); err != nil {
+						return r, err
+					}
+					// Once rechecking begins, a failed receipt must not
+					// leave the old confirmation visible to status.
+					tracked.Verified = false
+					if err := m.writeNextServiceBoot(i, *tracked); err != nil {
+						return r, err
+					}
+				}
+			}
+			err := expect.verify(m.linkerIO(ctx, inst).guestIO, func() {
+				m.Log.Warnf("实例 %d 的新引擎后台应用清理未就绪，本次继续开机", i)
+			}, bootID...)
+			if cerr := ctxErr(ctx); cerr != nil {
+				return r, cerr
+			}
+			if err != nil {
+				return r, err
 			}
 		}
 		return r, nil
@@ -287,17 +332,9 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	}
 	// 7, 7b) crash dialogs hidden, NetworkWatchlistService off (persistent; one shell)
 	persistent := func() { m.setupPersistentSettings(ctx, i) }
-	installSources := func() {
-		// 7c) installing APKs from any source (persistent; every boot covers newly installed apps): an emulator
-		//     is no phone. Toggles the user changed stay; every install still asks in the system installer
-		res := m.shell(ctx, i, allowInstallSourcesScript, 0)
-		if res.Code != 0 {
-			m.Log.Warnf("实例 %d 放开「安装未知应用」没做完（这些来源装 APK 仍会被拦）: %s",
-				i, orText(tail(strings.Join(strings.Fields(res.Out), " "), 300), fmt.Sprintf("退出码 %d", res.Code)))
-		} else if strings.TrimSpace(res.Out) != "" {
-			m.Log.Debugf("实例 %d 本次允许安装未知应用: %s", i, strings.Join(strings.Fields(res.Out), " "))
-		}
-	}
+	// 7c) installing APKs from any source (persistent; every boot covers newly installed apps; see
+	//     allowInstallSources)
+	installSources := func() { m.allowInstallSources(ctx, i) }
 	// 7d) host input method: install, enable, make it the default by the rules (every boot)
 	// (logPath is this boot's emulator log unless the instance was simply adopted)
 	ime := func() {
@@ -535,6 +572,15 @@ func priorityClassText(class uint32) string {
 // appendInstanceLog puts post-boot diagnostics in the emulator log too. The CLI's logger ends with the command,
 // while the emulator log remains in the root and is included in a later problem package.
 func appendInstanceLog(path, msg string) {
+	appendInstanceLogText(path, instanceLogLine(msg))
+}
+
+// Format at event time, even when a CLI create writes the trace after shutdown.
+func instanceLogLine(msg string) string {
+	return time.Now().Format("2006-01-02 15:04:05.000") + " [ModAVD] " + msg + "\r\n"
+}
+
+func appendInstanceLogText(path, text string) {
 	if path == "" {
 		return
 	}
@@ -543,7 +589,7 @@ func appendInstanceLog(path, msg string) {
 		return
 	}
 	defer f.Close()
-	_, _ = fmt.Fprintf(f, "%s [ModAVD] %s\r\n", time.Now().Format("2006-01-02 15:04:05.000"), msg)
+	_, _ = f.WriteString(text)
 }
 
 // afterBootFindQemu is how afterBoot finds the qemu it tunes and checks for a stop (m.findQemu, the real scan; a
@@ -553,6 +599,20 @@ var afterBootFindQemu = (*Manager).findQemu
 // afterBootParallel: the tuning steps of afterBoot run in lanes (false: one after another, as before 12-11; a
 // variable for the tests).
 var afterBootParallel = true
+
+// allowInstallSources is step 7c, on every boot of both engines: it lets every app that asks for
+// REQUEST_INSTALL_PACKAGES install APKs while its app op is still in the default mode (allowInstallSourcesScript;
+// toggles the user changed stay, and every install still asks in the system installer). An emulator is no phone.
+// A failure is only a warning, as before: a slow or dropped adb shell right after boot must not fail the boot.
+func (m *Manager) allowInstallSources(ctx context.Context, i int) {
+	res := m.shell(ctx, i, allowInstallSourcesScript, 0)
+	if res.Code != 0 {
+		m.Log.Warnf("实例 %d 放开「安装未知应用」没做完（这些来源装 APK 仍会被拦）: %s",
+			i, orText(tail(strings.Join(strings.Fields(res.Out), " "), 300), fmt.Sprintf("退出码 %d", res.Code)))
+	} else if strings.TrimSpace(res.Out) != "" {
+		m.Log.Debugf("实例 %d 本次允许安装未知应用: %s", i, strings.Join(strings.Fields(res.Out), " "))
+	}
+}
 
 // setupPersistentSettings is steps 7 and 7b in one guest shell: nobody taps crash / ANR dialogs on an unattended
 // instance and they cover the game; NetworkWatchlistService hashes every APK in full once a day has passed since the

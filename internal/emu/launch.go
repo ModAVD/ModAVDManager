@@ -27,6 +27,8 @@ import (
 // adbServerStartTimeout is how long a launch waits for the private server (AUTO-MAS ensure_adb_server default).
 const adbServerStartTimeout = 20 * time.Second
 
+const balloonDevice = "virtio-balloon-pci,free-page-reporting=on"
+
 // buildLaunchArgs is the emulator.exe argument list: AUTO-MAS build_launch_args item for item, then no netsim (each
 // switch was verified on real instances; the long reasons for AUTO-MAS's switches are in its docstring):
 //   - cold boot (-no-snapshot), like MAS does with LDPlayer / MuMu every round;
@@ -101,7 +103,7 @@ func buildLaunchArgs(avdName string, console, memoryMB int, o launchOptions, qem
 	)
 	// Google's stock QEMU does not implement ModAVD's custom balloon property.
 	if root.CurrentPlatform().Windows() {
-		args = append(args, "-device", "virtio-balloon-pci,free-page-reporting=on")
+		args = append(args, "-device", balloonDevice)
 	}
 	if root.CurrentPlatform().MirrorOS == "win" {
 		args = append(args, tscNoWatchdogArgs...)
@@ -115,12 +117,14 @@ func skipBootAnim(headless, bootCover bool) bool { return headless || bootCover 
 // launchOptions are the per-boot choices of buildLaunchArgs. The zero value is a windowed boot without sound or
 // screenshot folder.
 type launchOptions struct {
-	nextPlay    bool
-	nextRamdisk string
-	headless    bool   // no window
-	sound       bool   // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
-	savePath    string // -save-path; "" leaves it out
-	gpuMode     string // config.ini hw.gpu.mode; only the new engine reads it (nextGPU)
+	nextPlay      bool
+	nextRamdisk   string
+	nextServiceID string
+	nextBalloon   bool   // enable free page reporting on this Next boot
+	headless      bool   // no window
+	sound         bool   // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
+	savePath      string // -save-path; "" leaves it out
+	gpuMode       string // config.ini hw.gpu.mode; only the new engine reads it (nextGPU)
 }
 
 // tscNoWatchdogArgs keeps the guest on the TSC clocksource for the whole run (ModAVD/ModAVD#110). WHPX gives the
@@ -136,11 +140,12 @@ var tscNoWatchdogArgs = []string{"-append", "tsc=nowatchdog"}
 
 // launchPlan is what prepareLaunch settled before emulator.exe is started.
 type launchPlan struct {
-	engine   engine.Kind
-	args     []string
-	env      []string // added to emulatorEnv: KeepGuestTimeZoneEnv (regionalLaunch), modavd.toml's (EmulatorEnv), the keymap's
-	logPath  string
-	memoryMB int
+	engine       engine.Kind
+	args         []string
+	env          []string // added to emulatorEnv: KeepGuestTimeZoneEnv (regionalLaunch), modavd.toml's (EmulatorEnv), the keymap's
+	logPath      string
+	memoryMB     int
+	nextServices *nextServiceExpect // snapshot of the rooted Next launch, not its later settings
 }
 
 // prepareLaunch is AUTO-MAS _launch up to the Popen: the root's ports, components, another root's instance on our
@@ -174,12 +179,24 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 	if p, where, found := m.otherRootInstance(ports, i); found {
 		return nil, otherRootBusy(i, p, where)
 	}
-	if err := m.precheckBeforeLaunch(ctx, k); err != nil {
+	nextGrow := k == engine.Next && inst.NextPlay() && settings.NextKernelSU != "off" && spec.Disk.Grow
+	if err := m.precheckBeforeLaunch(ctx, k, func() CheckItem {
+		return m.launchDiskItem(inst, spec)
+	}); err != nil {
 		return nil, err
 	}
-	// 自动扩盘: an automatic data disk below the automatic size is raised now, the emulator grows the disk at this
-	// launch (autogrow.go; never stops the start)
-	m.applyAutoDisk(i)
+	// Classic grows its own image at launch. Next only reads the size on first creation;
+	// an existing disk needs a checked offline rewrite before handing it to the launcher.
+	if k == engine.Next {
+		if nextGrow {
+			m.applyAutoDisk(i)
+			if err := m.prepareNextDataDisk(ctx, i, spec); err != nil {
+				return nil, errs.Wrap(errs.CodeOf(err), err, "新引擎数据盘扩容失败："+err.Error())
+			}
+		}
+	} else {
+		m.applyAutoDisk(i)
+	}
 	// -memory is the instance's own setting, not one guessed per game
 	memoryMB := avd.MemoryFor(m.Root, i)
 	if err := ctxErr(ctx); err != nil {
@@ -201,7 +218,22 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 		return nil, err
 	}
 	k := spec.Kind
-	var ramdisk string
+	var ramdisk, serviceID string
+	var nextServices *nextServiceExpect
+	if inst.NextPlay() {
+		profile, err := m.readNextServices(i)
+		if err != nil {
+			return nil, err
+		}
+		if settings.NextKernelSU == "off" && len(profile.proxy) != 0 {
+			return nil, errs.New(errs.NotReady, "按应用代理已开启，请先开启 KernelSU 或关闭按应用代理再启动实例")
+		}
+		if settings.NextKernelSU != "off" {
+			serviceID = profile.id()
+			expect := profile.expect()
+			nextServices = &expect
+		}
+	}
 	if inst.NextPlay() && settings.NextKernelSU != "off" {
 		ramdisk, err = m.nextRamdisk()
 		if err != nil {
@@ -261,31 +293,26 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	o := launchOptions{headless: headless, sound: sound, savePath: m.screenshotSavePath(),
 		gpuMode: inst.Config.Value("hw.gpu.mode")}
 	o.nextRamdisk = ramdisk
+	o.nextServiceID = serviceID
+	o.nextBalloon = m.nextBalloonEnabled(settings, ramdisk)
 	args, err := launchArgsFor(k, inst, port, memoryMB, o, m.qemuPassthroughArgs(k, inst, settings)...)
 	if err != nil {
 		return nil, err
 	}
 	// Both engines get regionalLaunch: it writes this boot's language/time-zone
 	// receipts, which the after-boot setup consumes (applyRegional, applyZoneOnce),
-	// and returns the -timezone argument. The classic engine's regional and
-	// KernelSU arguments go before -qemu. The new engine has no -qemu (its own
-	// passthrough is empty in the first version): -timezone is one of its own
-	// options and is appended.
+	// and returns the -timezone argument. Keep launcher options before -qemu.
 	regionalArgs, regionalEnv, err := m.regionalLaunch(i)
 	if err != nil {
 		return nil, err
 	}
+	args = insertLauncherArgs(args, regionalArgs...)
 	if k != engine.Next {
-		if at := slices.Index(args, "-qemu"); at >= 0 {
-			args = slices.Insert(args, at, regionalArgs...)
-			if len(kernelSURamdisk) > 0 && kernelSURamdisk[0] != "" {
-				args = slices.Insert(args, slices.Index(args, "-qemu"), "-ramdisk", kernelSURamdisk[0])
-			} else if ksuArgs := m.kernelSULaunchArgsFor(inst); len(ksuArgs) > 0 {
-				args = slices.Insert(args, slices.Index(args, "-qemu"), ksuArgs...)
-			}
+		if len(kernelSURamdisk) > 0 && kernelSURamdisk[0] != "" {
+			args = insertLauncherArgs(args, "-ramdisk", kernelSURamdisk[0])
+		} else if ksuArgs := m.kernelSULaunchArgsFor(inst); len(ksuArgs) > 0 {
+			args = insertLauncherArgs(args, ksuArgs...)
 		}
-	} else {
-		args = append(args, regionalArgs...)
 	}
 	m.pruneLogs(i)
 	logPath, err := emulatorLogPath(m.Root.LogsDir(), inst.Name)
@@ -322,8 +349,8 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 		extra = "，" + strings.Join(added, "，")
 	}
 	if k == engine.Next {
-		// The new engine has no balloon and gets none of the classic sound/display switches: say only what it is
-		// really passed (it always runs without a window; the manager opens its own).
+		// The new engine gets none of the classic sound/display switches
+		// (it always runs without a window; the manager opens its own).
 		audio := "带声卡"
 		if !sound {
 			audio = "不带声卡（-no-audio）"
@@ -335,12 +362,24 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 			i, mode, inst.Resolution(), inst.FPS(), memoryMB, cpu, balloon, card, hideRebar, extra, strings.Join(args, " "))
 	}
 	env := append(regionalEnv, settingsEnv...)
-	return &launchPlan{engine: k, args: args, env: env, logPath: logPath, memoryMB: memoryMB}, nil
+	return &launchPlan{engine: k, args: args, env: env, logPath: logPath, memoryMB: memoryMB, nextServices: nextServices}, nil
 }
 
-// qemuPassthroughArgs is the per-engine place for arguments after -qemu. The
-// new engine's first version passes nothing through; the classic engine keeps
-// its synchronous-I/O globals and the ACPI idle table. k comes from
+// Only the Play KernelSU module can load the guest driver. Even a
+// pinned "on" cannot add a device the packaged QEMU does not support.
+func (m *Manager) nextBalloonEnabled(settings instsettings.Settings, ramdisk string) bool {
+	return ramdisk != "" && settings.NextBalloon == "on" && m.Root.NextBalloonSupported()
+}
+
+func insertLauncherArgs(args []string, extra ...string) []string {
+	if at := slices.Index(args, "-qemu"); at >= 0 {
+		return slices.Insert(args, at, extra...)
+	}
+	return append(args, extra...)
+}
+
+// qemuPassthroughArgs keeps the classic engine's synchronous-I/O globals
+// and ACPI idle table out of Next's fixed device list. k comes from
 // strictEngine, so an unknown engine never reaches the classic branch.
 func (m *Manager) qemuPassthroughArgs(k engine.Kind, inst *avd.Instance, settings instsettings.Settings) []string {
 	if k == engine.Next {

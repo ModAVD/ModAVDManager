@@ -273,6 +273,9 @@ func formatInfo(w io.Writer, in *emu.InstanceInfo) {
 		}
 	}
 	kv("诊断模式", diagnostics)
+	if in.NextAppRoot != nil {
+		formatAppRoot(w, in.NextAppRoot)
+	}
 	if runtime.GOOS == "windows" {
 		kv("老板键", bossKeyText(in.BossKey))
 	}
@@ -295,6 +298,9 @@ func formatInfo(w io.Writer, in *emu.InstanceInfo) {
 	kv("数据盘", dataDiskText(cfg)+"，"+dataSpaceSummary(in.DataSpace))
 	if in.DataSpace.Message != "" {
 		kv("数据盘提示", dataSpaceNote(in.DataSpace))
+	}
+	if in.DataGrowth != nil {
+		kv("数据盘扩容", dataGrowthNote(in.DataGrowth))
 	}
 	if cfg.Width > 0 && cfg.Height > 0 {
 		kv("显示", fmt.Sprintf("%dx%d，%d dpi", cfg.Width, cfg.Height, cfg.DPI))
@@ -342,6 +348,35 @@ func formatInfo(w io.Writer, in *emu.InstanceInfo) {
 		kv("按应用走代理", state)
 	}
 	kv("路径", in.Path)
+}
+
+func formatAppRoot(w io.Writer, a *emu.AppRootStatus) {
+	if a.Unreadable {
+		fmt.Fprintln(w, "应用 root 状态文件读不出，授权保持原样")
+		return
+	}
+	if a.SettingsInvalid {
+		fmt.Fprintln(w, "应用 root 配置读不出或无效，不能自动更改授权；请检查 modavd.toml 的 [guest] 下的 next_app_root")
+		if a.CleanupPending {
+			fmt.Fprintln(w, "授权仍待撤销，修复配置后需带 KernelSU 开机")
+		}
+		return
+	}
+	installed := "未知"
+	if a.ManagerInstalled != nil {
+		if *a.ManagerInstalled {
+			installed = "已安装"
+		} else {
+			installed = "未安装"
+		}
+	}
+	fmt.Fprintf(w, "允许给应用 root：%s（%s）\nKernelSU 管理应用：%s\n", onOff(a.Enabled), a.Setting, installed)
+	if a.Blocked {
+		fmt.Fprintln(w, "给应用 root 需要 KernelSU，请将 next_kernelsu 改为 on 或 auto 并重新开机")
+	}
+	if a.CleanupPending {
+		fmt.Fprintln(w, "待清除授权并重启，需带 KernelSU 开机")
+	}
 }
 
 // onOff is a switch for people: "开" / "关".
@@ -401,9 +436,22 @@ func bossKeyText(key string) string {
 
 func formatStatus(w io.Writer, s *StatusResult) {
 	fmt.Fprintf(w, "实例 %d：%s\n", s.Index, statusDetail(s.Status, s.CreationProgress, s.PID, "", s.Busy))
+	if s.NextAppRoot != nil {
+		formatAppRoot(w, s.NextAppRoot)
+	}
 	if s.DataSpace.Message != "" {
 		fmt.Fprintf(w, "数据盘：%s\n", dataSpaceNote(s.DataSpace))
 	}
+	if s.DataGrowth != nil {
+		fmt.Fprintf(w, "数据盘：%s\n", dataGrowthNote(s.DataGrowth))
+	}
+}
+
+func dataGrowthNote(d *emu.DataGrowth) string {
+	if d.Advice == "" {
+		return d.Message
+	}
+	return d.Message + "；" + d.Advice
 }
 
 // dataDiskText is the data disk's mode and size: "自动扩盘（256 GB）" / "64 GB（指定大小）".
@@ -762,7 +810,7 @@ func formatCheck(w io.Writer, r *emu.CheckResult) {
 
 // formatSystemImage prints the two system images where either may be used and Android 14 is not installed.
 func formatSystemImage(w io.Writer, info *emu.SystemImageInfo) {
-	if info == nil {
+	if info == nil || !info.Choice {
 		return
 	}
 	fmt.Fprintln(w, "系统镜像（二选一，装一种就行）：")

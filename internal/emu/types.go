@@ -105,7 +105,8 @@ type InstanceInfo struct {
 	PlayStore bool `json:"play_store"`
 	// PlayStorePartial: an install failed and could not take back all it put in (the record is "partial"); uninstall
 	// removes what is there, another install completes it.
-	PlayStorePartial bool `json:"play_store_partial"`
+	PlayStorePartial bool           `json:"play_store_partial"`
+	NextAppRoot      *AppRootStatus `json:"next_app_root,omitempty"`
 	// KernelSU: KernelSU was enabled on this instance (mas-avd.json instances.<i>.kernelsu, set by `ksu <i> install`,
 	// cleared by uninstall; kernelsu.go). Read from that record only; `ksu <i> status` asks the guest.
 	KernelSU        bool `json:"kernelsu"`
@@ -118,9 +119,10 @@ type InstanceInfo struct {
 	Creation      string `json:"creation"`
 	CreationError string `json:"creation_error"`
 	CreationLog   string `json:"creation_log"`
-	// CreationProgress is how much of create's setup is done while Creation is "creating", 0–100, counted by the steps
-	// done (createinit.go); 0 otherwise.
-	CreationProgress int `json:"creation_progress"`
+	// CreationProgress is how much of create's setup is done while Creation is "creating", 0–100, based on completed stages
+	// and elapsed time (createinit.go, create_eta.go); 0 otherwise.
+	CreationProgress int       `json:"creation_progress"`
+	CreateETA        CreateETA `json:"create_eta,omitzero"`
 	// SetupStep and SetupProgress: while status is "starting" only because the after-boot setup of the booted guest
 	// is not done (status is online once it is, or once 60 s have passed since a start began it; see bootready.go).
 	// SetupStep is the step it is at: "boot" (just started), "vulkan_fix", "tune", "ime", "first_boot" or "sdcard";
@@ -175,6 +177,9 @@ type InstanceInfo struct {
 	// DataSpace is the data disk's host side and /data's free space after the last boot (autogrow.go; the guest is not
 	// asked).
 	DataSpace DataSpace `json:"data_space"`
+	// DataGrowth describes pending Next disk or guest growth. Omitted on
+	// classic and after confirmed growth.
+	DataGrowth *DataGrowth `json:"data_growth,omitempty"`
 }
 
 // EngineCaps is what an instance's engine can do, as the page needs it
@@ -199,13 +204,11 @@ type EngineCaps struct {
 	PlayStore       bool `json:"play_store"`
 	KernelSU        bool `json:"kernelsu"`
 	GuestLibPatches bool `json:"guest_lib_patches"`
-	// AppProxy, AppKeepalive and Diagnostics: the after-boot steps of the
-	// per-app proxy, app keepalive and diagnostic logs. The new engine's
-	// first version runs none of them, so their settings are refused
-	// there (afterBootNext).
-	AppProxy     bool `json:"app_proxy"`
-	AppKeepalive bool `json:"app_keepalive"`
-	Diagnostics  bool `json:"diagnostics"`
+	// Next Play applies the per-app proxy at cold boot, not at save time.
+	AppProxy      bool `json:"app_proxy"`
+	ProxyNextBoot bool `json:"proxy_next_boot,omitempty"`
+	AppKeepalive  bool `json:"app_keepalive"`
+	Diagnostics   bool `json:"diagnostics"`
 	// GLES32: the reported OpenGL ES 3.2 switch (it needs the execution
 	// bridge's writable system image).
 	GLES32 bool `json:"gles32"`
@@ -289,7 +292,7 @@ type CreateRequest struct {
 	Engine   engine.Kind
 	Language *string // Windows: host (default), preserve, or a BCP 47 tag. Applied once.
 	TimeZone *string // Windows: host (default), preserve, or an IANA name. Set once, at the first boot (regionalLaunch).
-	Index    *int    // nil = the smallest free index whose ports are free
+	Index    *int    // nil = the first free index after the highest whose ports are free; a gap before it only when none is left
 	Title    string
 	MemoryMB *int
 	CPU      *int
@@ -309,6 +312,8 @@ type CreateRequest struct {
 	Timeout time.Duration
 	// Progress, when set, is told about each step of the setup (same events as StartOptions.Progress, one 0–1000 bar).
 	Progress func(Progress)
+	// LogToInstance keeps the CLI trace in the emulator log for later problem reports.
+	LogToInstance bool `json:"-"`
 	// Resume runs the setup again on instance *Index, whose setup failed; the other options are not used.
 	Resume bool
 	// filesOnly: only the files, no setup (the first start sets the instance up, as before 0.2.0). Tests.
@@ -396,7 +401,8 @@ type StartOptions struct {
 	installerXStockRecovery bool
 	// kernelSURamdisk is a private trial boot override used during KernelSU installation.
 	kernelSURamdisk string
-	nextRestarted   bool // one cold restart at most for first Play setup
+	nextRestarted   bool   // one cold restart for Play setup or app root revocation
+	stopTraceOrigin string // label only the immediate cold restart, not subsequent boots
 	// creating: create's own first boot (crud.go), which may boot an instance whose metadata says creating.
 	creating bool
 	// noAutoTrim: the caller trims itself after this boot (disk reclaim, reclaim.go), so the boot's
@@ -424,10 +430,11 @@ type StartOptions struct {
 }
 
 type Progress struct {
-	Step    string // launch / boot / tune / first_boot / ime / vulkan_fix / done; a game import: precheck / start / estimate / copy / install
-	Message string // Chinese, for people
-	Done    int
-	Total   int
+	CreateETA CreateETA `json:"create_eta,omitzero"`
+	Step      string    // launch / boot / tune / first_boot / ime / vulkan_fix / done; a game import: precheck / start / estimate / copy / install
+	Message   string    // Chinese, for people
+	Done      int
+	Total     int
 	// StepPercent is the local percentage within a reclaim stage (CLI); Done/Total is the whole job.
 	StepPercent int `json:"-"`
 	// A game import's copy step (importProgress): the bytes of the current app moved and in all, the bytes per second
@@ -497,6 +504,8 @@ type StopOptions struct {
 	BeforeShutdown func()
 	// creating: the setup's own shutdown or bridge restart, while it holds the create lock.
 	creating bool
+	// traceOrigin only labels shutdown timing; it never selects a lifecycle path.
+	traceOrigin string
 	// expect: stop only this qemu (PID and creation time). When the instance was restarted since, nothing is
 	// shut down and the result's Method is "kept".
 	expect *host.Process
@@ -571,9 +580,9 @@ type CheckResult struct {
 	SystemImage *SystemImageInfo `json:"system_image,omitempty"`
 }
 
-// SystemImageInfo is the system image item of the required check on a root where Android 14 or Android 17 may be
-// used. Choice is true then; SatisfiedBy names the installed images that meet it ("classic" = Android 14, "next" =
-// Android 17), empty while neither is installed. Images lists both.
+// SystemImageInfo reports how the system image requirement is met. Choice
+// lists both images where either may be used. A Next-only package lists only
+// its Android 17 image, with Choice false. SatisfiedBy lists installed kinds.
 type SystemImageInfo struct {
 	Choice      bool               `json:"choice"`
 	SatisfiedBy []string           `json:"satisfied_by"`

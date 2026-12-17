@@ -89,7 +89,7 @@ func dataGBOpt(inv *invocation) (gb *int, auto bool, err error) {
 }
 
 var (
-	optIndex         = flagSpec{"index", kindString, "N", "实例编号（不给就取最小的空闲编号，端口也要空着）"}
+	optIndex         = flagSpec{"index", kindString, "N", "实例编号（不给就取最大编号之后的第一个空编号，后面没有了才用前面的空位；端口也要空着）"}
 	optImportTarget  = flagSpec{"target", kindString, "N", "要导入到的新引擎实例；本机 ModAVD 源必须给，目标不是新引擎实例就不会启动源"}
 	optTitle         = flagSpec{"title", kindString, "T", "显示名称"}
 	optMemory        = flagSpec{"memory", kindString, "M", "内存：3072 / 4096 / 5120 / 6144 / 8192 MB，也可写 6G"}
@@ -114,7 +114,7 @@ var (
 	optTimeout       = flagSpec{"timeout", kindInt, "秒", "最多等 Android 开机多少秒（默认 300；到点只是不再等，模拟器不会被结束）"}
 	optCreateTimeout = flagSpec{"timeout", kindInt, "秒", "新建后的初始化最多做多少秒（默认 1200；到点先正常关机，记为新建失败）"}
 	optResume        = flagSpec{"resume", kindInt, "N", "重做编号 N 的新建初始化（上次失败或被打断的，它开的模拟器还开着就先正常关机；其他选项不用）"}
-	optCount         = flagSpec{"count", kindInt, "N", "一次新建 N 台（1–9），按编号从小到大一台做完再建下一台；不能和 --index、--resume 一起用"}
+	optCount         = flagSpec{"count", kindInt, "N", "一次新建 N 台（1–9），按空闲编号的顺序一台做完再建下一台；不能和 --index、--resume 一起用"}
 	optForce         = flagSpec{"force", kindBool, "", "跳过 Android 正常关机：先 sync，再直接结束"}
 	optCancelCreate  = flagSpec{"cancel-create", kindBool, "", "允许打断新建中的初始化，之后用 create --resume N 重做"}
 	optAll           = flagSpec{"all", kindBool, "", "同时关掉所有在运行的实例"}
@@ -284,7 +284,7 @@ func init() {
 		},
 		{
 			name: "clone", args: "<i> [--title T]", summary: "把一台已关机的实例复制成一台新实例（连同游戏、登录状态和设置）",
-			details: "新实例用最小的空闲编号（所以有自己的端口和 adb 序列号），其余设置照源实例：内存、核数、帧率、分辨率、声音、语言、时区、数据盘方式等；" +
+			details: "新实例用最大编号之后的第一个空编号（后面没有了才用前面的空位；所以有自己的端口和 adb 序列号），其余设置照源实例：内存、核数、帧率、分辨率、声音、语言、时区、数据盘方式等；" +
 				"--title 给新实例起名，不给就叫它的实例名。数据盘整份复制，两台互不影响，所以要和源实例差不多大的可用空间；不够就报错（precheck_failed），什么都不复制。" +
 				"源实例在运行或正在开关机时拒绝（busy）。复制失败或按 Ctrl+C 取消时，复制到一半的新实例会删掉。" +
 				"两台的安卓设备标识（Android ID、GSF ID）一样，同时开着登同一个游戏账号可能被顶掉。",
@@ -422,6 +422,12 @@ func init() {
 			posNames: []string{"实例编号", "install、uninstall、status、modules 或 module"}, minPos: 2, maxPos: -1,
 			final: true,
 			run:   runKernelSU, human: humanKernelSU, exit: exitKernelSU,
+		},
+		{
+			name: "app-root", args: "<i> on|off|auto|status", summary: "允许给应用 root（新引擎）",
+			details:  "默认关闭，auto 目前等于 off。on 安装随包的 KernelSU 管理应用，由你选择授权。拿到 root 的应用能读写整台实例的数据，部分游戏可能查到 KernelSU 应用。off 卸载管理应用、清除授权并重启。关机时修改，下次开机生效。",
+			posNames: []string{"实例编号", "on、off、auto 或 status"}, minPos: 2, maxPos: 2, final: true,
+			run: runAppRoot, human: humanOf(formatAppRoot),
 		},
 		{
 			name: "gles32", args: "<i> on|off|status", summary: "实验功能：让实例报告 GLES 3.2（只改报的版本）",
@@ -572,7 +578,7 @@ func humanOf[T any](f func(io.Writer, *T)) func(io.Writer, any) {
 
 // ---- results defined by the CLI ----------------------------------------------------------------------------------
 
-// StatusResult is the `status` subset of emu.InstanceInfo (same JSON names, every field always present like there).
+// StatusResult is the `status` subset of emu.InstanceInfo (same JSON names and engine-specific fields).
 type StatusResult struct {
 	Index         int        `json:"index"`
 	Name          string     `json:"name"`
@@ -597,7 +603,9 @@ type StatusResult struct {
 	AdbAddress string    `json:"adb_address"`
 	Ports      emu.Ports `json:"ports"`
 	// DataSpace: emu.InstanceInfo.DataSpace (the data disk on the host, /data's free space after the last boot)
-	DataSpace emu.DataSpace `json:"data_space"`
+	DataSpace   emu.DataSpace      `json:"data_space"`
+	DataGrowth  *emu.DataGrowth    `json:"data_growth,omitempty"`
+	NextAppRoot *emu.AppRootStatus `json:"next_app_root,omitempty"`
 }
 
 // ErrorInfo is an error in JSON: the envelope's "error" and each stop --all failure.
@@ -706,7 +714,7 @@ type ComponentsSourceResult struct {
 // ---- request building (pure, tested directly) --------------------------------------------------------------------
 
 func buildCreateRequest(inv *invocation) (emu.CreateRequest, error) {
-	req := emu.CreateRequest{Title: inv.strOpt("title")}
+	req := emu.CreateRequest{Title: inv.strOpt("title"), LogToInstance: true}
 	var err error
 	req.Language, req.TimeZone, err = regionalOptions(inv)
 	if err != nil {
@@ -931,7 +939,8 @@ func statusOf(in *emu.InstanceInfo) *StatusResult {
 	return &StatusResult{Index: in.Index, Name: in.Name, Status: in.Status, Running: in.Running, Booted: in.Booted, Window: in.Window,
 		Busy: in.Busy, PID: in.PID, Creation: in.Creation, CreationError: in.CreationError, CreationLog: in.CreationLog,
 		CreationProgress: in.CreationProgress, SetupStep: in.SetupStep, SetupProgress: in.SetupProgress,
-		SetupUnfinished: in.SetupUnfinished, Serial: in.Serial, AdbAddress: in.AdbAddress, Ports: in.Ports, DataSpace: in.DataSpace}
+		SetupUnfinished: in.SetupUnfinished, Serial: in.Serial, AdbAddress: in.AdbAddress, Ports: in.Ports, DataSpace: in.DataSpace,
+		DataGrowth: in.DataGrowth, NextAppRoot: in.NextAppRoot}
 }
 
 // ---- run functions -----------------------------------------------------------------------------------------------
@@ -1118,14 +1127,15 @@ func createCount(inv *invocation) (int, error) {
 		return 0, errs.Newf(errs.InvalidArgument, "--count 要给 1–9 的整数，收到 %d", n)
 	}
 	if n > 1 && (inv.isSet("index") || inv.isSet("resume")) {
-		return 0, errs.New(errs.Usage, "--count 不能和 --index、--resume 一起用：一次建几台时编号按空闲的从小到大取").
+		return 0, errs.New(errs.Usage, "--count 不能和 --index、--resume 一起用：一次建几台时按空闲编号的顺序取").
 			WithAdvice(findCommand("create").usageAdvice())
 	}
 	return n, nil
 }
 
-// createBatch creates n instances one after another, on the n smallest free indexes taken up front (none when fewer
-// are free). One at a time: each create boots its instance for the setup, so only one of them takes memory at once.
+// createBatch creates n instances one after another, on the n free indexes FreeIndexes takes up front (after the
+// highest, then the gaps; none when fewer are free). One at a time: each create boots its instance for the setup,
+// so only one of them takes memory at once.
 // Before each the disk holding the instances must have the space a boot needs; when it has not, that one and the rest
 // are not made. A failed create does not stop the next.
 func createBatch(c *cmdCtx, m manager, req emu.CreateRequest, n int) (*CreateBatchResult, error) {
@@ -1566,6 +1576,9 @@ func runComponents(c *cmdCtx) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		if !c.inv.isSet("engine") && r.NextOnlyPackage() {
+			kind = engine.Next
+		}
 		res := &ComponentsStatusResult{Root: r.Dir, Components: emu.ComponentStatuses(r.Components()),
 			KernelSU: components.KernelSUState(r)}
 		if kind != engine.Next {
@@ -1853,6 +1866,24 @@ func runPlayStore(c *cmdCtx) (any, error) {
 		return m.PlayStoreGSFID(c.ctx, i)
 	}
 	return m.PlayStore(c.ctx, i, action)
+}
+
+func runAppRoot(c *cmdCtx) (any, error) {
+	i, err := parseIndex(c.inv.pos[0])
+	if err != nil {
+		return nil, err
+	}
+	action := strings.ToLower(c.inv.pos[1])
+	switch action {
+	case "on", "off", "auto", "status":
+	default:
+		return nil, errs.New(errs.Usage, "只能是 on、off、auto 或 status").WithAdvice(findCommand("app-root").usageAdvice())
+	}
+	m, err := c.mgr()
+	if err != nil {
+		return nil, err
+	}
+	return m.AppRoot(c.ctx, i, action)
 }
 
 func runGLES32(c *cmdCtx) (any, error) {

@@ -179,6 +179,7 @@ type manager interface {
 	InstallAPK(ctx context.Context, i int, apkPath string) (*emu.InstallResult, error)
 	Bridge(ctx context.Context, i int, action string) (*emu.BridgeResult, error)
 	PlayStore(ctx context.Context, i int, action string) (*emu.PlayStoreResult, error)
+	AppRoot(ctx context.Context, i int, action string) (*emu.AppRootStatus, error)
 	PlayStoreGSFID(ctx context.Context, i int) (*emu.PlayStoreGSFIDResult, error)
 	KernelSU(ctx context.Context, i int, action string, purge bool) (*emu.KernelSUResult, error)
 	KernelSUModules(ctx context.Context, i int) ([]emu.KernelSUModule, error)

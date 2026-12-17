@@ -7,6 +7,7 @@ import { S, lastJob, jobsSorted, rootBlocked, ksuOffered, previewEngines } from 
 import { can, engineCapsOf } from './enginecaps.js';
 import { label, ownTitle, stripInst, pct, cfgText, softwareSetting } from './format.js';
 import * as A from './actions.js';
+import { api } from './api.js';
 import * as ui from './ui.js';
 import { bootGate, bootGateHint, openBootGate } from './bootgate.js';
 import { openSettings, openDelete } from './forms.js';
@@ -104,15 +105,21 @@ export function viewState(inst) {
   return { key, job, kind, failed };
 }
 
+// The viewer's one condition (ModAVD/ModAVD#663): the screen opens it exactly then. 显示 follows it and adds one more
+// (not in between: see updateCard).
+const canView = (c) => !!c.inst && !c.failure && c.inst.status === 'online';
+
 const PILL = { online: [t('运行中'), 'ok'], starting: [t('开机中'), 'warn'], stopping: [t('关机中'), 'warn'], offline: [t('已关机'), 'idle'], error: [t('开机失败'), 'err'],
   creating: [t('新建中'), 'warn'], createfail: [t('新建失败'), 'err'] };
 const FAIL = { 'import-game': t('导入游戏失败'), start: t('开机失败'), stop: t('关机失败'), install: t('安装失败'), create: t('新建失败'), 'disk-compact': t('整理磁盘失败'), 'disk-reclaim': t('回收并整理磁盘失败'), clone: t('复制实例失败'),
   'playstore-install': t('补全 Google Play 商店失败'), 'playstore-uninstall': t('移除 Google Play 商店失败'),
+  'app-root': t('修改应用 root 设置失败'),
   'ksu-install': t('启用 KernelSU 失败'), 'ksu-uninstall': t('移除 KernelSU 失败'),
   'ksu-module-install': t('导入 KernelSU 模块失败'), 'ksu-module-remove': t('移除 KernelSU 模块失败'),
   'bridge-restore': t('恢复执行桥失败'), 'gles32-on': t('开启报告 GLES 3.2 失败'), 'gles32-off': t('关闭报告 GLES 3.2 失败') };
 // 补全 / 移除 Google Play 商店: stops and boots the instance cold; the card is busy with it the whole time
 const STORE_JOB = { 'playstore-install': [t('补全商店中'), t('正在补全 Google Play 商店…')], 'playstore-uninstall': [t('移除商店中'), t('正在移除 Google Play 商店…')],
+  'app-root': [t('修改应用 root 设置'), t('正在修改应用 root 设置')],
   'ksu-install': [t('启用 KernelSU 中'), t('正在启用 KernelSU…')], 'ksu-uninstall': [t('移除 KernelSU 中'), t('正在移除 KernelSU…')],
   'ksu-module-install': [t('导入模块中'), t('正在导入 KernelSU 模块…')], 'ksu-module-remove': [t('移除模块中'), t('正在移除 KernelSU 模块…')],
   'bridge-restore': [t('恢复中'), t('正在恢复执行桥…')], 'gles32-on': [t('改版本中'), t('正在开启报告 GLES 3.2…')], 'gles32-off': [t('改版本中'), t('正在关闭报告 GLES 3.2…')] };
@@ -162,7 +169,7 @@ function makeCard(i) {
     if (!c.inst) return;
     // 开机失败 and 新建失败: the screen is the way to 问题反馈 at that task (开机 and 重试初始化 are in 更多)
     if (c.failure) return showFailure();
-    if (c.inst.status === 'online') return openViewer(i);
+    if (canView(c)) return openViewer(i);
     const mode = c.primary.dataset.mode;
     if (mode === 'blocked') openBootGate(c.inst);
     else if (mode === 'start' && can(c.inst, 'boot')) startOrRestore(c.inst);
@@ -235,19 +242,28 @@ function makeCard(i) {
   c.adb = h('span', { class: 'adb-addr' });
   c.copy = ibtn('copy', t('复制 adb 地址'), copyAdb);
   c.adbList = h('div', { class: 'adb' }, c.adb, c.copy);
-  c.primary = btn('btn btn-power', null, () => {
+  // the one action behind both power buttons: the list row's and the card view's bottom row (ModAVD/ModAVD#663)
+  const runPower = () => {
     const m = c.primary.dataset.mode;
     // the root cannot boot: 组件 at what keeps it from booting, instead of starting a job that fails
     if (m === 'blocked') openBootGate(c.inst);
     else if (m === 'start' && can(c.inst, 'boot')) startOrRestore(c.inst);
     else if (m === 'stop') A.stop(i);
     else if (m === 'resume' && can(c.inst, 'resume')) A.resumeCreate(i);
-  });
+  };
+  c.primary = btn('btn btn-power', null, runPower);
   c.view = btn('btn btn-ghost act-view', [icon('screen'), t('画面')], view);
   c.more = btn('icon-btn act-more', icon('more'), menu, {
     'aria-haspopup': 'menu', 'aria-expanded': 'false',
     onkeydown: (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); menu(); } },
   });
+  // ModAVD/ModAVD#663: the card view's own bottom row, two equal buttons. The left one follows the state: 开机 (the
+  // screen's power icon starts it too), 关机 while running (更多's does the same), 开机中… / 关机中… / 新建中… while
+  // that runs. A state those labels do not name (a store job) reads its own name (mode[1]). The right one, 显示, opens
+  // the viewer exactly when the screen does (canView). Each disabled one says why on hover.
+  c.cpower = btn('btn btn-power act-card-power', null, () => { if (c.cpower.getAttribute('aria-disabled') !== 'true') runPower(); });
+  c.cshow = btn('btn btn-ghost act-card-show', t('显示'), () => { if (c.cshow.getAttribute('aria-disabled') !== 'true') openViewer(i); });
+  c.crow = h('div', { class: 'card-power-row' }, c.cpower, c.cshow);
   // list view only: the boot progress as a hairline along the row's bottom edge
   c.lfill = h('i');
   c.lbar = h('div', { class: 'bar card-lbar', 'aria-hidden': 'true' }, c.lfill);
@@ -257,11 +273,32 @@ function makeCard(i) {
       h('div', { class: 'card-meta' }, h('div', { class: 'card-cfg' }, c.cfg, c.cfgFull), c.more),
       c.adbList),
     h('div', { class: 'card-actions' }, c.primary, c.view, h('span', { class: 'spacer' })),
+    c.crow,
     c.lbar);
   c.el.card = c;
   c.gone = () => { io.unobserve(c.el); dropShot(c); };
   io.observe(c.el);
   return c;
+}
+
+function renderProgress(c, line, n) {
+  setText(c.progMsg, line);
+  setText(c.lmsg, line);
+  for (const [bar, fill] of [[c.progBar, c.progFill], [c.lbar, c.lfill]]) {
+    bar.classList.toggle('indet', n == null);
+    fill.style.width = n == null ? '' : n.toFixed(1) + '%';
+  }
+}
+
+// The job and the cross-process status carry the same clock. A quiet step
+// (e.g. shutdown) needs no extra server events to count down.
+function renderCreateProgress(c, inst, progress, now) {
+  const eta = progress?.create_eta ?? inst.create_eta;
+  const done = pct(progress) ?? inst.creation_progress ?? 0;
+  const left = eta?.total_ms > 0 ? Math.max(0, eta.end_ms - now) : null;
+  const elapsed = left == null ? 0 : 100 * (1 - left / eta.total_ms);
+  const line = left > 0 ? t('新建中，约剩 {seconds} 秒', { seconds: Math.ceil(left / 1000) }) : t('新建中');
+  renderProgress(c, line, Math.min(95, Math.max(done, elapsed)));
 }
 
 function updateCard(c, inst) {
@@ -297,23 +334,23 @@ function updateCard(c, inst) {
   // itself (gpu_mode) is not a driver problem, so it does not say the driver is unusable; a record made with another
   // setting (renderer_stale) says nothing about the driver either (ModAVD/ModAVD#612).
   const ds = inst.data_space;
+  const dg = inst.data_growth;
+  const growthLabel = dg?.message || '';
+  const growNote = dg ? (dg.advice ? dg.message + comma() + dg.advice : dg.message) : '';
   const stale = inst.engine === 'next' && inst.renderer_stale;
   const warnings = [inst.software_renderer && !stale && (softwareSetting(inst) ? t('软件渲染：游戏会卡') : t('软件渲染：显卡驱动不可用，游戏会卡')),
-    ds && ds.message && (ds.advice ? ds.message + comma() + ds.advice : ds.message)];
+    ds && ds.message && (ds.advice ? ds.message + comma() + ds.advice : ds.message), growNote];
   c.title.title = [ownTitle(inst) && name, diag, ...warnings].filter(Boolean).join('\n');
   const headless = inst.running && inst.window === false && v.key !== 'creating';
   c.hmark.hidden = !headless;
-  c.sub.hidden = !diag;
-  setText(c.sub, diag);
+  c.sub.hidden = !diag && !growthLabel;
+  setText(c.sub, [diag, growthLabel].filter(Boolean).join(comma()));
   setText(c.cfg, cfgText(inst.config, inst.data_space));
   const cfgFull = cfgText(inst.config, inst.data_space, true);
-  attr(c.cfg, 'title', cfgFull);
+  attr(c.cfg, 'title', [cfgFull, growNote].filter(Boolean).join('\n'));
   setText(c.cfgFull, cfgFull);
 
   let [pt, tone] = PILL[v.key];
-  // create's setup: our own job's progress, else what the process doing it (CLI, AUTO-MAS) left in the instance
-  const cp = v.key === 'creating' ? (pct(v.job && v.job.progress) ?? (inst.status === 'creating' ? inst.creation_progress : null)) : null;
-  if (cp != null) pt = t('新建中 {pct}%', { pct: Math.floor(cp) });
   if (v.key === 'error') pt = FAIL[v.failed.kind];
   setText(c.pillText, pt);
   // The card view shows no label (it is sr-only there, with its text for screen readers); the failure's reason is the
@@ -365,23 +402,22 @@ function updateCard(c, inst) {
   c.screen.classList.toggle('has-shot', live && v.key !== 'stopping' && !!c.url);
   c.screen.classList.toggle('busy', busy);
   setText(c.phText, v.key === 'error' ? t('开机失败') : v.key === 'createfail' ? t('新建失败') : live ? t('正在取画面…') : t('未开机'));
-  if (busy) {
+  c.creating = v.key === 'creating';
+  if (c.creating) {
+    renderCreateProgress(c, inst, v.job?.progress, Date.now());
+  } else if (busy) {
     const p = v.job && v.job.progress;
-    const msg = (p && stripInst(p.message)) || (store ? store[1] : v.key === 'stopping' ? t('正在关机…') : v.key === 'creating' ? t('正在新建：后台开机做初始化…') : v.kind === 'import-game' ? t('正在导入游戏…') : v.kind === 'install' ? t('正在安装 APK…')
+    const growthProgress = v.kind !== 'disk-reclaim' && v.key === 'starting' && dg?.state === 'growing' && dg.message;
+    const msg = growthProgress || (p && stripInst(p.message)) || (store ? store[1] : v.key === 'stopping' ? t('正在关机…') : v.kind === 'import-game' ? t('正在导入游戏…') : v.kind === 'install' ? t('正在安装 APK…')
       : v.kind === 'disk-compact' ? t('正在整理磁盘…') : v.kind === 'disk-reclaim' ? t('正在回收并整理磁盘…') : v.kind === 'clone' ? t('正在复制实例…') : t('正在开机…'));
     // A nested boot must never replace the whole reclaim bar. Before the first step it is at zero.
     const reclaim = v.kind === 'disk-reclaim' ? (pct(p) ?? 0) : null;
     const line = reclaim == null ? msg : Math.floor(reclaim + 1e-9) + '% · ' + msg;
-    setText(c.progMsg, line);
-    setText(c.lmsg, line);
     // the store's jobs report no percentage while they run (done 0 of 1000): an indeterminate bar, not a stuck 0%.
     // A start this page did not run (the CLI, AUTO-MAS): the bar that start published (boot_progress), as the boot screen shows it.
-    const own = store ? null : reclaim ?? cp ?? pct(p);
+    const own = store ? null : reclaim ?? pct(p);
     const n = own ?? (v.key === 'starting' && inst.boot_progress > 0 ? Math.min(inst.boot_progress, 999) / 10 : null);
-    for (const [bar, fill] of [[c.progBar, c.progFill], [c.lbar, c.lfill]]) {
-      bar.classList.toggle('indet', n == null);
-      fill.style.width = n == null ? '' : n.toFixed(1) + '%';
-    }
+    renderProgress(c, line, n);
   }
   attr(c.view, 'aria-disabled', !live);
   c.view.title = live ? t('实时画面，可以点按') : t('开机后才能看画面');
@@ -411,6 +447,34 @@ function updateCard(c, inst) {
     attr(b, 'aria-busy', mode[0] === 'busy');
     attr(b, 'aria-disabled', mode[0] === 'busy' || mode[0] === 'blocked' || !!why);
   }
+  // ModAVD/ModAVD#663: the card view's bottom row. The power button follows the state: 开机 (as the screen's power
+  // icon: it starts, or opens 组件 when the root cannot boot), 关机 while running (as 更多's), 开机中… / 关机中… /
+  // 新建中… while that runs, disabled; bridging (the execution bridge's stop and cold start) reads 开机中…. A state
+  // the labels do not name (a store job) reads its own name (mode[1]). A state that cannot be read or is odd
+  // (新建失败, 引擎不明) reads 开机, and is clickable when the screen's power icon is. 显示 opens the same viewer as the
+  // screen (canView), but not in between: while starting, stopping, creating or bridging it is disabled even though the
+  // instance is still online and the screen still opens the viewer. A disabled button's hover text says why.
+  const bridging = inst.busy === 'bridging';
+  const pMode = mode[0];
+  const trans = bridging ? 'starting' : v.key;
+  const busyText = trans === 'starting' ? t('开机中…') : trans === 'stopping' ? t('关机中…') : trans === 'creating' ? t('新建中…') : mode[1];
+  const busyWhy = trans === 'starting' ? t('正在开机…') : trans === 'stopping' ? t('正在关机…') : trans === 'creating' ? t('正在新建…') : store ? store[1] : mode[1];
+  const powerTip = bridging ? t('正在开机…') : pMode === 'busy' ? busyWhy : [why, pMode === 'blocked' && bootGateHint(gate), first && FIRST_START].filter(Boolean).join('\n');
+  const powerText = bridging || pMode === 'busy' ? busyText : pMode === 'stop' ? t('关机') : t('开机');
+  const powerOn = !bridging && pMode !== 'busy' && (pMode === 'blocked' || c.primary.getAttribute('aria-disabled') !== 'true');
+  const psig = powerText + '\n' + powerOn + '\n' + powerTip;
+  if (psig !== c.cpsig) {
+    c.cpsig = psig;
+    setText(c.cpower, powerText);
+    c.cpower.className = 'btn btn-power act-card-power ' + (pMode === 'stop' || pMode === 'busy' ? 'btn-secondary' : 'btn-tonal');
+    attr(c.cpower, 'aria-disabled', powerOn ? null : 'true');
+    attr(c.cpower, 'title', powerTip || null);
+  }
+  // 显示: the viewer's condition (canView), and not in between. The screen keeps canView alone (ModAVD/ModAVD#663).
+  const inBetween = trans === 'starting' || trans === 'stopping' || trans === 'creating';
+  const viewable = canView(c) && !inBetween;
+  attr(c.cshow, 'aria-disabled', viewable ? null : 'true');
+  attr(c.cshow, 'title', viewable ? null : trans === 'starting' ? t('正在开机…') : trans === 'stopping' ? t('正在关机…') : trans === 'creating' ? t('正在新建…') : t('开机后才能看画面'));
   const screenInteractive = live || !!failure || ((mode[0] === 'start' || mode[0] === 'blocked' || mode[0] === 'resume') && !why);
   attr(c.screen, 'tabindex', screenInteractive ? '0' : null);
   attr(c.screen, 'aria-disabled', screenInteractive ? null : 'true');
@@ -501,6 +565,8 @@ function menuItems(c) {
     { label: t('安装 APK…'), icon: 'download', disabled: inst.status !== 'online' || v.kind === 'install', run: () => pickApk(i) },
     ...(can(inst, 'store') ? storeItems(inst, i, fresh || busy || !!v.kind) : []),
     ...(can(inst, 'kernelsu') ? ksuItems(inst, i, fresh || busy || !!v.kind) : []),
+    inst.engine === 'next' && inst.next_app_root && appRootItem(inst, i, fresh || busy || !!v.kind),
+    inst.engine === 'next' && inst.next_app_root && appRootStatusItem(i, fresh || busy || !!v.kind),
     can(inst, 'gles') && glesItem(inst, i, fresh || busy || !!v.kind),
     // 整理 now does the whole reclaim: it may boot a stopped instance (and shut it down again) or shut a running
     // one down and start it again, so both states are offered (disk-reclaim.js asks before shutting one down).
@@ -516,9 +582,60 @@ function menuItems(c) {
     { sep: true },
     can(inst, 'change') && { label: t('设置…'), icon: 'gear', disabled: fresh, run: () => openSettings(i) },
     S.list?.keymap_supported && can(inst, 'keymap') && { label: t('按键映射…'), icon: 'window', disabled: fresh || !!v.kind, run: async () => (await import('./keymap.js')).openKeymap(i) },
-    can(inst, 'appProxy') && { label: t('按应用走代理…'), icon: 'cat', disabled: fresh, run: () => openProxy(i) },
+    can(inst, 'appProxy') && { label: t('按应用走代理…'), icon: 'cat', disabled: fresh,
+      title: engineCapsOf(inst)?.proxy_next_boot ? t('需要 KernelSU，改动在下次冷启动生效') : '', run: () => openProxy(i) },
     { label: t('删除…'), icon: 'trash', danger: true, disabled: running || busy, hint: running || busy ? t('先关机') : '', run: () => openDelete(i) },
   ];
+}
+
+function appRootStatusItem(i, held) {
+  return {
+    label: t('查看 KernelSU 管理应用状态'), icon: 'gear', disabled: held,
+    async run() {
+      try {
+        const state = await api.get('/api/instances/' + i + '/app-root');
+        const installed = state?.manager_installed;
+        ui.toast({ title: t('查看 KernelSU 管理应用状态'),
+          text: installed == null ? t('暂时无法确认管理应用是否安装') : installed ? t('管理应用已安装') : t('管理应用未安装') });
+      } catch (e) { ui.toastError(e); }
+    },
+  };
+}
+
+function appRootItem(inst, i, held) {
+  const state = inst.next_app_root;
+  if (state.unreadable) {
+    return { label: t('应用 root'), icon: 'gear', hint: t('配置文件读不出，应用 root 保持原样'), disabled: true };
+  }
+  if (state.settings_invalid) {
+    return {
+      label: t('应用 root'), icon: 'gear', disabled: true,
+      hint: state.cleanup_pending ? t('授权待撤销，配置异常，不能自动清理') : t('配置读不出或无效，授权保持原样'),
+      title: t('请检查 modavd.toml 的 [guest] 下的 next_app_root'),
+    };
+  }
+  const enable = !state.enabled && !state.cleanup_pending;
+  const blocked = state.blocked && enable;
+  const hint = blocked ? t('需要启用 KernelSU') : state.cleanup_pending ? t('待清除授权并重启') : '';
+  return {
+    label: enable ? t('允许给应用 root…') : t('关闭「允许给应用 root」…'), icon: 'gear', hint,
+    disabled: held || blocked, title: blocked ? t('请将 next_kernelsu 改为 on 或 auto 并重新开机') : '',
+    run() {
+      const ok = h('button', { type: 'submit', class: 'btn btn-primary', text: enable ? t('开启') : t('关闭') });
+      const ctl = ui.openDialog({
+        title: enable ? t('允许给应用 root？') : t('关闭「允许给应用 root」？'), cls: 'dlg-store', form: true,
+        body: h('div', { class: 'dlg-body' },
+          h('p', { class: 'store-q', text: label(inst) }),
+          h('p', { text: enable ? t('安装随包的官方 KernelSU 管理应用，由你在里面选择要授权的应用。')
+            : t('卸载 KernelSU 管理应用，清除所有应用的授权并自动重启一次。请先保存进度。') }),
+          enable && h('div', { class: 'note-box tone-warn' }, icon('alert'),
+            h('span', { text: t('拿到 root 的应用能读写整台实例的数据。部分游戏可能查到实例里安装的 KernelSU 应用。') })),
+          !inst.running && h('p', { text: t('实例已关机，下次开机时生效。') })),
+        actions: { ok },
+        onSubmit() { ctl.close(); return A.appRoot(i, enable); },
+      });
+    },
+  };
 }
 
 // Only classic gets the writable system from its bridge. With the store:
@@ -568,12 +685,15 @@ const SHOT_EVERY_UNFOCUSED = 2500;
 const shotAllowed = (c) => !!c.inst && c.inst.status === 'online' && viewState(c.inst).key !== 'stopping';
 
 function tick() {
+  const now = Date.now();
+  for (const c of cards.values()) {
+    if (c.creating) renderCreateProgress(c, c.inst, viewState(c.inst).job?.progress, now);
+  }
   if (view !== 'card') return;
   if (document.visibilityState !== 'visible' || document.querySelector('dialog[open]')) return;
   const focused = document.hasFocus();
   const live = S.info?.live_screenshots !== false;
   if (!live && !focused) return;
-  const now = Date.now();
   for (const c of cards.values()) {
     if (!shotAllowed(c) || c.inflight || !c.visible) continue;
     if (c.hold && c.hold === S.list) continue;

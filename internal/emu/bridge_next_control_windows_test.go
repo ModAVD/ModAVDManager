@@ -170,17 +170,17 @@ func TestB6PendingSwitchOnlyRestartsAnOwnedColdBoot(t *testing.T) {
 	pair := syntheticNextBridge(t)
 	live := nextModuleState{pending: &nextModuleFiles{}}
 	var rec linkerAliasRecord
-	if !live.pendingBridgeSwitch(setupLaunched, rec, nil, pair) ||
-		live.pendingBridgeSwitch(setupAdopted, rec, nil, pair) ||
-		live.pendingBridgeSwitch(setupLaunched, rec, nil, nil) {
+	if !live.pendingBridgeSwitch(setupLaunched, rec, nil, pair, nextBridgeTestPayload(t, pair)) ||
+		live.pendingBridgeSwitch(setupAdopted, rec, nil, pair, nextBridgeTestPayload(t, pair)) ||
+		live.pendingBridgeSwitch(setupLaunched, rec, nil, nil, nextBridgeTestPayload(t, nil)) {
 		t.Fatal("incorrect activation decision")
 	}
 	live.bridgeFiles = map[string]string{}
-	if !live.pendingBridgeSwitch(setupLaunched, rec, nil, nil) || live.pendingBridgeSwitch(setupAdopted, rec, nil, nil) {
+	if !live.pendingBridgeSwitch(setupLaunched, rec, nil, nil, nextBridgeTestPayload(t, nil)) || live.pendingBridgeSwitch(setupAdopted, rec, nil, nil, nextBridgeTestPayload(t, nil)) {
 		t.Fatal("incorrect withdrawal decision")
 	}
 	live.pending = nil
-	if live.pendingBridgeSwitch(setupLaunched, rec, nil, nil) {
+	if live.pendingBridgeSwitch(setupLaunched, rec, nil, nil, nextBridgeTestPayload(t, nil)) {
 		t.Fatal("non-pending state requested restart")
 	}
 }
