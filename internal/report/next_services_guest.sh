@@ -50,11 +50,19 @@ if [ -d proxy ] && [ ! -L proxy ] && cd proxy; then
   esac
   if safe_file state.json; then
     printf 'proxy-state present\n'
-    # Current producer uses two-space indentation for top-level keys. Unsupported
-    # or incomplete formats remain unknown; nested arrays and error text never leave the guest.
-    head -c 4096 state.json 2>/dev/null | awk '
-      /^  "running": (true|false),?$/ {gsub(/,/, "", $2); print "proxy-state-running " $2}
-      /^  "rules": "(ok|partial|off|failed)",?$/ {gsub(/[",]/, "", $2); print "proxy-state-rules " $2}'
+    # Size-check the named regular file, then bound the actual read as well.
+    # Parsing happens in the guest; no raw state or arbitrary JSON value crosses ADB.
+    state_size=$(stat -c %s state.json 2>/dev/null)
+    case "$state_size" in
+      ''|*[!0-9]*) printf 'proxy-state-read invalid\n' ;;
+      *)
+        if [ "$state_size" -le 65536 ] 2>/dev/null; then
+          head -c 65537 state.json 2>/dev/null | awk -v RS="$(printf '\001')" -v expected="$state_size" @STATE_JSON_AWK@
+        else
+          printf 'proxy-state-read oversized\n'
+        fi
+        ;;
+    esac
   else
     printf 'proxy-state missing\n'
   fi
@@ -66,7 +74,7 @@ if [ -d proxy ] && [ ! -L proxy ] && cd proxy; then
       /新配置用不了/ {print "proxy-event invalid-config"; next}
       /换配置：/ {print "proxy-event reloaded"; next}
       /规则挂不上/ {print "proxy-event rules-failed"; next}
-      /规则少了/ {print "proxy-event rules-restored"; next}
+      /规则少了/ {print "proxy-event rules-missing"; next}
       /写不了状态/ {print "proxy-event state-write-failed"; next}
       NF {print "proxy-event redacted"}'
   else

@@ -2705,6 +2705,8 @@ func (c *collector) live() error {
 			if err := c.liveCommand(liveDir, t.name, serial, "app-proxy", "shell", appProxyCommand, false); err != nil {
 				c.L("  app-proxy 出错：" + errText(err))
 			}
+		} else if configuredProxy {
+			c.L("  app-proxy：无法识别实例引擎，未读取代理文件。")
 		}
 		// The system's own crash and ANR records, readable as the ordinary shell user (no root), and optionally
 		// the full bug report. Their raw text is private diagnostics: it goes under crash/, never the publishable

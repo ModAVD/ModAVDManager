@@ -27,6 +27,7 @@ func TestNextServiceLogResult(t *testing.T) {
 		{"success", "return 0", "none", 0},
 		{"permission", "printf 'Permission denied: secret-value\\n' >&2; return 126", "permission", 126},
 		{"missing", "printf 'not found\\n' >&2; return 127", "unavailable", 127},
+		{"missing-file", "printf 'No such file\\n' >&2; return 127", "unavailable", 127},
 		{"other", "printf 'secret-value\\n' >&2; return 1", "other", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

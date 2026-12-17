@@ -15,7 +15,12 @@ import (
 )
 
 //go:embed next_services_guest.sh
-var nextServicesProbe string
+var nextServicesProbeTemplate string
+
+//go:embed next_services_state.awk
+var nextServicesStateAWK string
+
+var nextServicesProbe = strings.Replace(nextServicesProbeTemplate, "@STATE_JSON_AWK@", shellQuote(nextServicesStateAWK), 1)
 
 const nextServicesLimit = 4096
 
@@ -63,7 +68,7 @@ func readNextServiceSnapshot(s string) (nextServiceSnapshot, bool) {
 			continue
 		}
 		if key == "proxy-event" {
-			if len(result.events) < 12 && oneOfNextReport(val, "started", "invalid-config", "reloaded", "rules-failed", "rules-restored", "state-write-failed", "redacted") {
+			if len(result.events) < 12 && oneOfNextReport(val, "started", "invalid-config", "reloaded", "rules-failed", "rules-missing", "state-write-failed", "redacted") {
 				result.events = append(result.events, val)
 			}
 			continue
@@ -111,6 +116,10 @@ func readNextServiceSnapshot(s string) (nextServiceSnapshot, bool) {
 			} else if n, err := strconv.ParseUint(val, 10, 31); err == nil && n > 0 {
 				result.fields[key] = strconv.FormatUint(n, 10)
 			}
+		case "proxy-state-read":
+			if oneOfNextReport(val, "valid", "invalid", "oversized") {
+				result.fields[key] = val
+			}
 		case "proxy-state-running":
 			if oneOfNextReport(val, "true", "false") {
 				result.fields[key] = val
@@ -141,12 +150,13 @@ func (s nextServiceSnapshot) field(key string) string {
 }
 
 func (s nextServiceSnapshot) proxySummary() string {
-	return fmt.Sprintf("proxy/=%s\nproxy.pid=%s\nstate.json=%s; stored_running=%s; stored_rules=%s\nproxyd.log=%s; recent_event_kinds=%s\nproxy.egress=unknown\n",
-		s.field("proxy-dir"), s.field("proxy-pid"), s.field("proxy-state"), s.field("proxy-state-running"),
+	return fmt.Sprintf("proxy/=%s\nproxy.pid=%s\nstate.json=%s; read=%s; stored_running=%s; stored_rules=%s\nproxyd.log=%s; recent_event_kinds=%s\nproxy.egress=unknown\n",
+		s.field("proxy-dir"), s.field("proxy-pid"), s.field("proxy-state"), s.field("proxy-state-read"), s.field("proxy-state-running"),
 		s.field("proxy-state-rules"), s.field("proxy-log"), strings.Join(s.events, ","))
 }
 
 const nextServicesFallback = "新引擎：见「新引擎服务」一段。"
+const nextServicesNonPlay = "新引擎代理诊断仅支持 Play 实例；未读取代理文件。"
 
 func (c *collector) nextServiceDiagnostics(liveDir, name, serial string, play, configuredProxy bool) error {
 	var s nextServiceSnapshot
@@ -175,6 +185,7 @@ func (c *collector) nextServiceDiagnostics(liveDir, name, serial string, play, c
 		}
 	} else if configuredProxy {
 		c.L("  新引擎服务：仅支持新引擎 Play 实例；未读取代理文件。")
+		return os.WriteFile(filepath.Join(liveDir, name+"-app-proxy.txt"), []byte(i18n.T(nextServicesNonPlay)+"\n"), 0o600)
 	}
 	if !configuredProxy {
 		return nil

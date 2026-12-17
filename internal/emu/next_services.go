@@ -177,7 +177,7 @@ record_service() {
   case "$log_err" in
     '') log_kind=none ;;
     *[Pp]ermission*|*[Dd]enied*) log_kind=permission ;;
-    *[Nn]ot[[:space:]]found*|*[Nn]o[[:space:]]such*|*[Uu]navailable*) log_kind=unavailable ;;
+    *[Nn]ot\ [Ff]ound*|*[Nn]o\ [Ss]uch*|*[Uu]navailable*) log_kind=unavailable ;;
     *) log_kind=other ;;
   esac
   result="service-$1.log-result"
