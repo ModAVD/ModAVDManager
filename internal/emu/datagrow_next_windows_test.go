@@ -478,9 +478,12 @@ func TestE12PrepareLaunchReclaimsBeforeSpaceCheck(t *testing.T) {
 				t.Fatal(err)
 			}
 			probes := 0
+			// A Play image reclaims the owned scratch before the space check even with KernelSU off; the
+			// non-Play image keeps it.
+			reclaimed := mode == "play" || mode == "off"
 			withVar(t, &hostDiskFree, func(string) (uint64, error) {
 				probes++
-				if _, err := os.Lstat(tmp); os.IsNotExist(err) != (mode == "play") {
+				if _, err := os.Lstat(tmp); os.IsNotExist(err) != reclaimed {
 					t.Fatalf("scratch at launch-space probe: %v", err)
 				}
 				return 1, nil
