@@ -1053,12 +1053,12 @@ test('the card bottom row: 开机 / 关机 follows the state, 显示 opens the v
   assert.deepEqual(walks({ ...h.inst, status: 'online', running: true, window: false }), ['关机', null, null]);
   c.cshow.dispatch('click');
   assert.deepEqual(opened, [3, 3]);
-  // 关机中: the power button is disabled; 显示 follows the screen, which still opens the viewer (status online)
-  assert.deepEqual(walks({ ...h.inst, status: 'online', running: true, busy: 'stopping' }), ['关机中…', 'true', null]);
+  // 关机中: both disabled (the instance is still online, but it is going down: 显示 waits)
+  assert.deepEqual(walks({ ...h.inst, status: 'online', running: true, busy: 'stopping' }), ['关机中…', 'true', 'true']);
   // 新建中: both disabled
   assert.deepEqual(walks({ ...h.inst, status: 'creating', running: true }), ['新建中…', 'true', 'true']);
-  // bridging (the execution bridge's stop and cold start) reads 开机中…; online, so 显示 follows the screen
-  assert.deepEqual(walks({ ...h.inst, status: 'online', running: true, busy: 'bridging' }), ['开机中…', 'true', null]);
+  // bridging (the execution bridge's stop and cold start) reads 开机中…; 显示 waits like in 开机中
+  assert.deepEqual(walks({ ...h.inst, status: 'online', running: true, busy: 'bridging' }), ['开机中…', 'true', 'true']);
   // 新建失败: reads 开机; it retries the setup, as the power button did; 显示 stays disabled
   assert.deepEqual(walks({ ...h.inst, status: 'create_failed', running: false, initialized: false }), ['开机', null, 'true']);
   c.cpower.dispatch('click');
@@ -1095,31 +1095,71 @@ test('the card power button names a store job by its own name', async () => {
   h.state.jobs.delete('j20');
 });
 
-// 显示 and the screen are one way into the viewer: whichever state, they agree.
-test('显示 is clickable exactly when the screen opens the viewer', async () => {
+// 显示 is one way into the viewer like the screen, with one more condition: not in between. The screen keeps its old
+// behavior (while online it opens the viewer), so in between the two differ on purpose.
+test('显示 opens the viewer exactly when the screen does, except in between', async () => {
   const opened = [];
   const h = await settingsHarness({ openViewer: i => opened.push(i) });
   const c = h.makeCard({ ...h.inst, status: 'online', running: true });
-  const agrees = (inst, name) => {
+  // [显示 enabled, the screen opened the viewer]
+  const walk = (inst) => {
     h.patchCard(c, inst);
     const before = opened.length;
     c.screen.dispatch('click');
     const screenOpened = opened.length > before;
     const enabled = c.cshow.getAttribute('aria-disabled') == null;
-    assert.equal(enabled, screenOpened, name);
     const n = opened.length;
     c.cshow.dispatch('click');
-    assert.equal(opened.length > n, enabled, name + ': 显示 does what it says');
-    return screenOpened;
+    assert.equal(opened.length > n, enabled, '显示 does what it says');
+    return [enabled, screenOpened];
   };
-  assert.equal(agrees({ ...h.inst, status: 'online', running: true }, 'running'), true);
+  assert.deepEqual(walk({ ...h.inst, status: 'online', running: true }), [true, true], 'running');
   h.state.jobs.set('j21', { id: 'j21', index: 3, kind: 'install', state: 'running', created_at: '2026-12-02T10:05:00Z' });
-  assert.equal(agrees({ ...h.inst, status: 'online', running: true }, 'installing'), true);
+  assert.deepEqual(walk({ ...h.inst, status: 'online', running: true }), [true, true], 'installing: still viewable');
   h.state.jobs.clear();
-  assert.equal(agrees({ ...h.inst, status: 'online', running: true, busy: 'stopping' }, 'stopping'), true);
-  assert.equal(agrees({ ...h.inst, status: 'starting', running: true, busy: 'starting' }, 'starting'), false);
-  assert.equal(agrees({ ...h.inst, status: 'offline', running: false }, 'offline'), false);
-  assert.equal(agrees({ ...h.inst, status: 'create_failed', running: false, initialized: false }, 'create failed'), false);
+  // in between: online, so the screen still opens the viewer; 显示 waits
+  assert.deepEqual(walk({ ...h.inst, status: 'online', running: true, busy: 'stopping' }), [false, true], 'stopping');
+  assert.deepEqual(walk({ ...h.inst, status: 'online', running: true, busy: 'bridging' }), [false, true], 'bridging');
+  assert.deepEqual(walk({ ...h.inst, status: 'starting', running: true, busy: 'starting' }), [false, false], 'starting');
+  assert.deepEqual(walk({ ...h.inst, status: 'creating', running: true }), [false, false], 'creating');
+  assert.deepEqual(walk({ ...h.inst, status: 'offline', running: false }), [false, false], 'offline');
+  assert.deepEqual(walk({ ...h.inst, status: 'create_failed', running: false, initialized: false }), [false, false], 'create failed');
+});
+
+// Clicking 关机: until the instance's status changes it is still online, but the stop is underway, so 显示 must not
+// open the viewer; once it runs steadily again it does.
+test('显示 waits while a shutdown is underway and opens again once running', async () => {
+  const opened = [], stopped = [];
+  const h = await settingsHarness({ openViewer: i => opened.push(i), stop: i => stopped.push(i) });
+  const online = { ...h.inst, status: 'online', running: true };
+  const c = h.makeCard(online);
+  assert.equal(c.cshow.getAttribute('aria-disabled'), null);
+  c.cpower.dispatch('click');
+  assert.deepEqual(stopped, [3]);
+  // the POST is in flight (S.pending, as run() sets it): the status has not changed yet
+  h.state.pending[3] = 'stop';
+  h.patchCard(c, online);
+  assert.equal(c.cpower.textContent, '关机中…');
+  assert.equal(c.cshow.getAttribute('aria-disabled'), 'true');
+  assert.equal(c.cshow.getAttribute('title'), '正在关机…');
+  c.cshow.dispatch('click');
+  assert.deepEqual(opened, [], 'a disabled 显示 opens nothing while the stop runs');
+  // the screen keeps its old way in (online)
+  c.screen.dispatch('click');
+  assert.deepEqual(opened, [3], 'the screen still opens the viewer');
+  // the stop job is running, still online
+  delete h.state.pending[3];
+  h.state.jobs.set('j22', { id: 'j22', index: 3, kind: 'stop', state: 'running', created_at: '2026-12-02T10:06:00Z' });
+  h.patchCard(c, online);
+  assert.equal(c.cshow.getAttribute('aria-disabled'), 'true');
+  c.cshow.dispatch('click');
+  assert.deepEqual(opened, [3]);
+  // the stop is over and the instance runs steadily again
+  h.state.jobs.delete('j22');
+  h.patchCard(c, online);
+  assert.equal(c.cshow.getAttribute('aria-disabled'), null);
+  c.cshow.dispatch('click');
+  assert.deepEqual(opened, [3, 3]);
 });
 
 // A disabled button says why it is disabled, like the power button the card view hides.
@@ -1130,6 +1170,11 @@ test('a disabled card button says why on hover', async () => {
   assert.equal(c.cshow.getAttribute('title'), '开机后才能看画面');
   h.patchCard(c, { ...h.inst, status: 'starting', running: true, busy: 'starting' });
   assert.equal(c.cpower.getAttribute('title'), '正在开机…');
+  assert.equal(c.cshow.getAttribute('title'), '正在开机…');
+  // still online while going down / while the bridge restarts: 显示 says what it is waiting for
+  h.patchCard(c, { ...h.inst, status: 'online', running: true, busy: 'stopping' });
+  assert.equal(c.cshow.getAttribute('title'), '正在关机…');
+  h.patchCard(c, { ...h.inst, status: 'online', running: true, busy: 'bridging' });
   assert.equal(c.cshow.getAttribute('title'), '正在开机…');
   h.patchCard(c, { ...h.inst, status: 'creating', running: true });
   assert.equal(c.cpower.getAttribute('title'), '正在新建…');

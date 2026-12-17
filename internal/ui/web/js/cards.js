@@ -104,7 +104,8 @@ export function viewState(inst) {
   return { key, job, kind, failed };
 }
 
-// The viewer's one condition (ModAVD/ModAVD#663): the screen opens it exactly then, and 显示 follows it.
+// The viewer's one condition (ModAVD/ModAVD#663): the screen opens it exactly then. 显示 follows it and adds one more
+// (not in between: see updateCard).
 const canView = (c) => !!c.inst && !c.failure && c.inst.status === 'online';
 
 const PILL = { online: [t('运行中'), 'ok'], starting: [t('开机中'), 'warn'], stopping: [t('关机中'), 'warn'], offline: [t('已关机'), 'idle'], error: [t('开机失败'), 'err'],
@@ -450,7 +451,8 @@ function updateCard(c, inst) {
   // 新建中… while that runs, disabled; bridging (the execution bridge's stop and cold start) reads 开机中…. A state
   // the labels do not name (a store job) reads its own name (mode[1]). A state that cannot be read or is odd
   // (新建失败, 引擎不明) reads 开机, and is clickable when the screen's power icon is. 显示 opens the same viewer as the
-  // screen, under the same condition (canView); a disabled button's hover text says why.
+  // screen (canView), but not in between: while starting, stopping, creating or bridging it is disabled even though the
+  // instance is still online and the screen still opens the viewer. A disabled button's hover text says why.
   const bridging = inst.busy === 'bridging';
   const pMode = mode[0];
   const trans = bridging ? 'starting' : v.key;
@@ -467,9 +469,11 @@ function updateCard(c, inst) {
     attr(c.cpower, 'aria-disabled', powerOn ? null : 'true');
     attr(c.cpower, 'title', powerTip || null);
   }
-  const viewable = canView(c);
+  // 显示: the viewer's condition (canView), and not in between. The screen keeps canView alone (ModAVD/ModAVD#663).
+  const inBetween = trans === 'starting' || trans === 'stopping' || trans === 'creating';
+  const viewable = canView(c) && !inBetween;
   attr(c.cshow, 'aria-disabled', viewable ? null : 'true');
-  attr(c.cshow, 'title', viewable ? null : trans === 'starting' ? t('正在开机…') : trans === 'creating' ? t('正在新建…') : t('开机后才能看画面'));
+  attr(c.cshow, 'title', viewable ? null : trans === 'starting' ? t('正在开机…') : trans === 'stopping' ? t('正在关机…') : trans === 'creating' ? t('正在新建…') : t('开机后才能看画面'));
   const screenInteractive = live || !!failure || ((mode[0] === 'start' || mode[0] === 'blocked' || mode[0] === 'resume') && !why);
   attr(c.screen, 'tabindex', screenInteractive ? '0' : null);
   attr(c.screen, 'aria-disabled', screenInteractive ? null : 'true');
