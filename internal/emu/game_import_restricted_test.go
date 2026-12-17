@@ -30,13 +30,54 @@ func importPermissionFailure(t *testing.T) error {
 	return fmt.Errorf("adb shell: %w (find: Permission denied)", err)
 }
 
+// ModAVD/ModAVD#646 changed the shared probes, not the local import policy.
+// Match each real command shape and respond in its own wire format, so these
+// local-policy tests fail rather than accepting an unexpected third command.
+func fixtureResourceListing(t *testing.T, script string, dirs, files []string) string {
+	t.Helper()
+	const find = "find . -mindepth 1 -maxdepth 1"
+	var out strings.Builder
+	switch {
+	case strings.Contains(script, find+" \\( -type d -printf 'd%f\\0' -o -type f -printf 'f%f\\0' \\)"):
+		for _, name := range dirs {
+			out.WriteString("d" + name + "\x00")
+		}
+		for _, name := range files {
+			out.WriteString("f" + name + "\x00")
+		}
+	case strings.Contains(script, find+" -type d -print0 && printf '\\0' && "+find+" -type f -print0"):
+		for _, name := range dirs {
+			out.WriteString("./" + name + "\x00")
+		}
+		out.WriteByte(0)
+		for _, name := range files {
+			out.WriteString("./" + name + "\x00")
+		}
+	default:
+		t.Fatalf("unexpected resource listing command: %q", script)
+	}
+	return out.String()
+}
+
+func fixtureResourceSize(script, full string) (lineEnding string, ok bool) {
+	find := "find " + importQuote(full)
+	switch {
+	case strings.Contains(script, find+" -type f -printf '%s\\n' | awk "):
+		return "", true // awk prints one sum without a line ending.
+	case strings.Contains(script, find+" -type f -exec stat -c %s {} +"):
+		return "\n", true // stat prints one line per file; the fixture has one.
+	default:
+		return "", false
+	}
+}
+
 func TestInstanceResourcesSkipOnlyDeniedDirectories(t *testing.T) {
 	denied := importPermissionFailure(t)
 	root := "/sdcard/Android/data/example.game"
 	g := &scriptedGuest{reply: func(script string) (string, error) {
 		switch {
 		case strings.Contains(script, "-maxdepth 1"):
-			return "dfiles\x00dnoaccess\x00fgood\x00", nil
+			return fixtureResourceListing(t, script, []string{"files", "noaccess"}, []string{"good"}), nil
 		case strings.Contains(script, "-executable") && strings.Contains(script, "'./files'"):
 			return "./files/locked[1]\x00", nil
 		case strings.Contains(script, "-executable") && strings.Contains(script, "'./noaccess'"):
@@ -50,16 +91,21 @@ func TestInstanceResourcesSkipOnlyDeniedDirectories(t *testing.T) {
 				return "2\t./files/unreadable\x00", nil
 			}
 			return "9", nil
-		case strings.Contains(script, root+"/files") || strings.Contains(script, root+"/noaccess"):
+		}
+		if _, ok := fixtureResourceSize(script, root+"/files"); ok {
 			return "", denied
-		case strings.Contains(script, root+"/good") && strings.Contains(script, "awk"):
-			return "11", nil
-		case strings.Contains(script, root+"/good"):
-			return "", nil
-		default:
-			t.Fatalf("unexpected shell: %q", script)
+		}
+		if _, ok := fixtureResourceSize(script, root+"/noaccess"); ok {
+			return "", denied
+		}
+		if end, ok := fixtureResourceSize(script, root+"/good"); ok {
+			return "11" + end, nil
+		}
+		if strings.Contains(script, "find "+importQuote(root+"/good")+` -type f | { while IFS= read -r p; do [ -r "$p" ]`) {
 			return "", nil
 		}
+		t.Fatalf("unexpected shell: %q", script)
+		return "", nil
 	}}
 	got, skipped, err := planResources(context.Background(), g.device(), root)
 	if err != nil {
@@ -103,7 +149,7 @@ func TestInstanceResourceUnknownErrorsStillFail(t *testing.T) {
 			g := &scriptedGuest{reply: func(script string) (string, error) {
 				switch {
 				case strings.Contains(script, "-maxdepth 1"):
-					return "dfiles\x00", nil
+					return fixtureResourceListing(t, script, []string{"files"}, nil), nil
 				case strings.Contains(script, "-executable"):
 					if tc.probeRc == "unexpected" {
 						t.Fatal("transport errors must not trigger a denial probe")
@@ -112,9 +158,12 @@ func TestInstanceResourceUnknownErrorsStillFail(t *testing.T) {
 						return "", offline
 					}
 					return tc.probe, nil
-				default:
+				}
+				if _, ok := fixtureResourceSize(script, root+"/files"); ok {
 					return "", tc.stepErr
 				}
+				t.Fatalf("unexpected shell: %q", script)
+				return "", nil
 			}}
 			res, skipped, err := planResources(context.Background(), g.device(), root)
 			if res != nil || skipped != nil || !errors.Is(err, tc.want) {
