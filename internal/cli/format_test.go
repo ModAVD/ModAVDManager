@@ -115,10 +115,9 @@ func TestFormatListKernelSU(t *testing.T) {
 	}
 }
 
-// TestFormatListPlayStore (ModAVD/ModAVD#298): an instance with the Google Play Store says so in 备注, after the
-// other notes; a partial install and an instance without the store say nothing. The English table translates it.
-// --json is unchanged: the same play_store field, no note.
-func TestFormatListPlayStore(t *testing.T) {
+// TestFormatListNoPlayStoreNote: the Google Play Store is no longer marked in 备注 (both engines bring it or can
+// install it); the other notes stay, and --json still has the play_store fields.
+func TestFormatListNoPlayStoreNote(t *testing.T) {
 	alone := sampleInstance(0)
 	alone.Status, alone.Initialized, alone.PlayStore = emu.StatusOffline, true, true
 	with := sampleInstance(1)
@@ -132,22 +131,22 @@ func TestFormatListPlayStore(t *testing.T) {
 	formatList(&buf, r)
 	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
 	rows := lines[len(lines)-4:]
-	if !strings.HasSuffix(rows[0], "  已装 Google Play 商店") {
-		t.Errorf("store alone: %q", rows[0])
+	if !strings.HasSuffix(rows[0], "60") {
+		t.Errorf("store alone, no note wanted: %q", rows[0])
 	}
-	if !strings.HasSuffix(rows[1], "  正在开机，未初始化，软件渲染，已装 Google Play 商店") {
-		t.Errorf("store with other notes: %q", rows[1])
+	if !strings.HasSuffix(rows[1], "  正在开机，未初始化，软件渲染") {
+		t.Errorf("other notes stay: %q", rows[1])
 	}
 	for _, row := range rows[2:] {
 		if strings.Contains(row, "商店") || !strings.HasSuffix(row, "60") {
-			t.Errorf("no store, nothing in 备注: %q", row)
+			t.Errorf("nothing in 备注: %q", row)
 		}
 	}
 
 	buf.Reset()
 	formatList(i18n.Writer(&buf, i18n.English), r)
-	if out := buf.String(); !strings.Contains(out, "  Google Play Store installed\n") ||
-		!strings.Contains(out, "Software rendering, Google Play Store installed\n") || i18n.HasHan(out) {
+	if out := buf.String(); strings.Contains(out, "Google Play Store installed") ||
+		!strings.Contains(out, "Starting, Not initialized, Software rendering\n") || i18n.HasHan(out) {
 		t.Errorf("English:\n%s", out)
 	}
 

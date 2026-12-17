@@ -151,7 +151,6 @@ func TestCreateHTTPDefaultEngine(t *testing.T) {
 		want       engine.Kind
 	}{
 		{"omitted", "{}", engine.Next},
-		{"explicit classic", `{"engine":"classic"}`, engine.Classic},
 		{"explicit next", `{"engine":"next"}`, engine.Next},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -166,6 +165,15 @@ func TestCreateHTTPDefaultEngine(t *testing.T) {
 			}
 		})
 	}
+	t.Run("explicit classic is refused", func(t *testing.T) {
+		h := newHarness(t, nil)
+		expectError(t, h.do("POST", "/api/instances", `{"engine":"classic"}`), http.StatusBadRequest, errs.Usage)
+		h.f.mu.Lock()
+		defer h.f.mu.Unlock()
+		if len(h.f.created) != 0 {
+			t.Fatalf("created %+v", h.f.created)
+		}
+	})
 }
 
 func TestCreateUpdateDelete(t *testing.T) {

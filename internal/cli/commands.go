@@ -94,7 +94,7 @@ var (
 	optTitle         = flagSpec{"title", kindString, "T", "显示名称"}
 	optMemory        = flagSpec{"memory", kindString, "M", "内存：3072 / 4096 / 5120 / 6144 / 8192 MB，也可写 6G"}
 	optCreateEngine  = flagSpec{"engine", kindString, "next", "新建只支持 Android 17 新引擎（Windows）"}
-	optEngine        = flagSpec{"engine", kindString, "classic|next", "引擎：classic 经典，next Android 17 新引擎（只支持 Windows）"}
+	optEngine        = flagSpec{"engine", kindString, "classic|next", "引擎：status 可看 classic 经典或 next Android 17 新引擎；fetch 只补全 next（只支持 Windows）"}
 	optCPU           = flagSpec{"cpu", kindInt, "N", "核数：2 / 4 / 6"}
 	optDataGB        = flagSpec{"data-gb", kindString, "auto|N", "数据盘：auto 自动扩盘（默认），或指定大小 16–512 GB"}
 	optResolution    = flagSpec{"resolution", kindInt, "", "分辨率：1080 / 720，DPI 随档位切换；新建默认 1080"}
@@ -197,15 +197,16 @@ func init() {
 			"--json 时必须给 --accept-license（仅 fetch），表示已同意待下载组件的全部许可协议。" +
 			"退出码：未同意许可是 2（license_declined），未就绪或预检失败是 4，SDK 使用中或正在补全是 5，下载不可用或校验失败是 9。"
 	}
-	createEngineDetails := "新建只支持 Android 17 新引擎（Windows）；不指定 --engine 时即为 next。"
+	createEngineDetails := "不指定 --engine 时使用经典引擎。"
+	optMemory.help = "内存：3072 / 4096 / 5120 / 6144 / 8192 MB，也可写 6G"
 	createArgs := "[--index N | --count N] [--title T] [--memory 6G] [--cpu N] [--data-gb auto|N] [--fps 15|30|60] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--no-bridge] [--timeout 1200] | --resume N"
 	componentsArgs := "[status] | source [auto|googledownloads_cn|tencent|google] | fetch [--kernelsu] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] | import-playstore <文件或文件夹>… | import-ksu <文件或文件夹>… [--lkm-sha256 SHA256] | prune-legacy [--yes]"
 	if _, ok := engine.For(engine.Next); ok {
 		// The new engine runs on this host: its option is part of the help (the
 		// preview mechanism only hides engines still marked PreviewOnly).
 		createArgs = strings.Replace(createArgs, "[--no-bridge]", "[--no-bridge] [--engine next]", 1)
-		createEngineDetails = "不指定 --engine 时使用 Android 17 新引擎；要创建 Android 14，用 --engine classic。"
-		optMemory.help = "内存：经典引擎 3072 / 4096 / 5120 / 6144 / 8192 MB，新引擎 3072 / 4096 / 6144 MB，也可写 6G"
+		createEngineDetails = "新建只支持 Android 17 新引擎；不指定 --engine 时就是它。已有的 Android 14 实例照常能用，但不能再新建。"
+		optMemory.help = "内存：Android 17 新引擎 3072 / 4096 / 6144 MB，也可写 6G"
 		componentsArgs = strings.Replace(componentsArgs, "[status]", "[status [--engine classic|next]]", 1)
 		componentsArgs = strings.Replace(componentsArgs, "fetch [--kernelsu]", "fetch [--engine next] [--kernelsu]", 1)
 	}
@@ -715,7 +716,7 @@ type ComponentsSourceResult struct {
 // ---- request building (pure, tested directly) --------------------------------------------------------------------
 
 func buildCreateRequest(inv *invocation) (emu.CreateRequest, error) {
-	req := emu.CreateRequest{Title: inv.strOpt("title"), Engine: engine.Next}
+	req := emu.CreateRequest{Title: inv.strOpt("title"), Engine: engine.DefaultForHost()}
 	var err error
 	req.Language, req.TimeZone, err = regionalOptions(inv)
 	if err != nil {
@@ -776,10 +777,10 @@ func buildCreateRequest(inv *invocation) (emu.CreateRequest, error) {
 		}
 		req.Index = &i
 		req.Resume = true
-	} else if !inv.isSet("engine") {
-		req.Engine = engine.Next
+		req.Engine = "" // not an engine choice: the instance already has one
+		return req, nil
 	}
-	if _, err := avd.EngineSpec(req.Engine); err != nil {
+	if _, err := avd.NewInstanceSpec(req.Engine); err != nil {
 		return req, err
 	}
 	return req, nil
@@ -1001,11 +1002,6 @@ func runCreate(c *cmdCtx) (any, error) {
 	req, err := buildCreateRequest(c.inv)
 	if err != nil {
 		return nil, err
-	}
-	if !req.Resume {
-		if _, err := avd.NewInstanceSpec(req.Engine); err != nil {
-			return nil, err
-		}
 	}
 	count, err := createCount(c.inv)
 	if err != nil {
@@ -1697,7 +1693,7 @@ func fetchOptions(c *cmdCtx) (components.Options, error) {
 		PlayStore: inv.boolOpt("play-store"),
 		Log:       c.log,
 	}
-	kind := engine.Next
+	kind := engine.DefaultForHost()
 	if inv.isSet("engine") {
 		var err error
 		kind, err = engineOption(inv)
@@ -1708,10 +1704,13 @@ func fetchOptions(c *cmdCtx) (components.Options, error) {
 	if _, err := avd.NewInstanceSpec(kind); err != nil {
 		return o, err
 	}
-	if o.PlayStore {
+	if o.PlayStore && root.CurrentPlatform().Windows() {
 		return o, errs.New(errs.Usage, root.ClassicImageDownloadRetired)
 	}
-	o.EngineNext = true
+	o.EngineNext = kind == engine.Next
+	if o.EngineNext {
+		o.PlayStore = false
+	}
 	// --mirror / --mirror-url win. Otherwise the saved per-user source; with none saved, someone at a console is
 	// asked once (and the answer saved), while --accept-license (automation), --json and a stdin that is not a
 	// console (pipe, file, NUL) are never asked: they use the default order and save nothing.

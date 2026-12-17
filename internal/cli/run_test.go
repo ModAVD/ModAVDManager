@@ -1067,10 +1067,15 @@ func TestCreateEngineCLICompatibility(t *testing.T) {
 		name  string
 		flags []string
 		kind  engine.Kind
+		code  int
+		says  string
 	}{
-		{name: "implicit Android 17 on Windows", kind: engine.Next},
+		{name: "implicit", kind: engine.DefaultForHost()},
 		{name: "explicit Android 14", flags: []string{"--engine", "classic"}, kind: engine.Classic},
 		{name: "explicit Android 17", flags: []string{"--engine", "next"}, kind: engine.Next},
+	}
+	if _, hostOK := engine.For(engine.Next); hostOK {
+		cases[1].kind, cases[1].code, cases[1].says = "", 2, avd.ClassicCreationRetired
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1086,8 +1091,17 @@ func TestCreateEngineCLICompatibility(t *testing.T) {
 				return &in, nil
 			}
 			r := h.run(t, nil, append([]string{"create", "--json"}, tc.flags...)...)
-			if r.code != 0 || got != tc.kind {
-				t.Fatalf("create %v: exit %d, engine=%q, want %q; stderr %s", tc.flags, r.code, got, tc.kind, r.stderr)
+			if r.code != tc.code {
+				t.Fatalf("create %v: exit %d, want %d; stderr %s", tc.flags, r.code, tc.code, r.stderr)
+			}
+			if tc.code != 0 {
+				if !strings.Contains(r.stdout+r.stderr, tc.says) || len(h.fake.calls) != 0 {
+					t.Fatalf("create %v: %q %q, calls %v", tc.flags, r.stdout, r.stderr, h.fake.calls)
+				}
+				return
+			}
+			if got != tc.kind {
+				t.Fatalf("create %v: engine=%q, want %q", tc.flags, got, tc.kind)
 			}
 		})
 	}

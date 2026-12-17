@@ -29,8 +29,9 @@ export function bootGate(inst) {
   return rootBlocked() ? { kind: 'classic', missing: [] } : null;
 }
 
-// An existing Classic instance needs its own image even though the generic fetch now favors Android 17.
-function classicImageMissing(gate) {
+// An existing Classic instance needs its own image even though the generic fetch now downloads Android 17.
+// The Android 14 image is no longer offered for download.
+function classicImageGone(gate) {
   const missing = gate.missing || [];
   return previewEngines() && gate.kind === 'classic' && missing.includes('system-image') && !missing.includes('emulator');
 }
@@ -39,7 +40,7 @@ function classicImageMissing(gate) {
 export function bootGateHint(gate) {
   if (!gate) return '';
   const missing = gate.missing || [];
-  if (classicImageMissing(gate)) return t('经典实例要先下载 Android 14 系统镜像：点这里下载');
+  if (classicImageGone(gate)) return t('安卓 14 镜像缺失，已不再提供下载');
   if (gate.kind !== 'next' || !missing.length) return t('这个目录现在还不能开机，先在顶栏「组件」里处理');
   return missing.includes('emulator')
     ? t('新引擎不完整：请重新安装或更新 ModAVD 整包')
@@ -53,8 +54,7 @@ export function openBootGate(inst) {
   const gate = bootGate(inst);
   if (!gate) return false;
   const missing = gate.missing || [];
-  if (classicImageMissing(gate)) openers.openComponentFetch?.({ engine: 'classic' });
-  else if (gate.kind !== 'next' || !missing.length) openers.openComponents?.();
+  if (classicImageGone(gate) || gate.kind !== 'next' || !missing.length) openers.openComponents?.();
   else if (missing.includes('emulator')) openers.toast?.({ tone: 'err', title: t('新引擎不完整'), text: t('新引擎不完整，或者不是这一版自带的：请重新安装或更新 ModAVD 整包，不能只下载组件。') });
   else openers.openComponentFetch?.({ engine: 'next' });
   return true;

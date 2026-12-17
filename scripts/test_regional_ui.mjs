@@ -107,7 +107,12 @@ async function forms() {
   const m = await load('forms.js', {
     'dom.js': dom,
     'api.js': { api: {
-      get: async path => { r.gets.push(path); return {}; },
+      get: async path => {
+        r.gets.push(path);
+        return path === '/api/components?engine=next'
+          ? { engine: 'next', components: [{ id: 'platform-tools', installed: true }, { id: 'emulator', installed: true }, { id: 'system-image', installed: true }] }
+          : {};
+      },
       post: async (path, body) => { r.posts.push({ path, body }); return { id: 'j1', kind: 'create', index: 0, state: 'running' }; },
       patch: async (path, body) => { r.patches.push({ path, body }); return {}; },
     } },

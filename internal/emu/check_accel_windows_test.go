@@ -134,8 +134,9 @@ func TestCheckAccelerationProbesEachEngine(t *testing.T) {
 	fail := accelFakeResult{Code: 1, Output: "accel:\r\n-1\r\nWHPX is not installed\r\naccel\r\n"}
 	pass := accelFakeResult{Code: 0, Output: "accel:\r\n0\r\nWHPX(10.0.26200) is installed and usable.\r\naccel\r\n"}
 
-	// Classic fails, the new engine passes: the check's own item is the classic
-	// failure, and each result sits in its own cache entry.
+	// Classic fails, the new engine passes: the check's own item is the new
+	// engine's (new instances are Android 17), and each result sits in its own
+	// cache entry.
 	writeCfg(fail, pass)
 	res, err := m.Check(ctx, CheckOptions{Refresh: true})
 	if err != nil {
@@ -147,8 +148,8 @@ func TestCheckAccelerationProbesEachEngine(t *testing.T) {
 			accel = it
 		}
 	}
-	if accel.OK == nil || *accel.OK {
-		t.Fatalf("the check's acceleration item is not the classic failure: %+v", accel)
+	if accel.OK == nil || !*accel.OK {
+		t.Fatalf("the check's acceleration item is not the new engine's success: %+v", accel)
 	}
 	if got := readCalls(); len(got) != 2 || got[0] == got[1] {
 		t.Fatalf("calls = %v, want both probes once", got)

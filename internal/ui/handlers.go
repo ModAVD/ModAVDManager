@@ -78,7 +78,7 @@ func (s *server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	req := emu.CreateRequest{Engine: engine.Next, Index: body.Index, MemoryMB: body.MemoryMB, CPU: body.CPU,
+	req := emu.CreateRequest{Engine: engine.DefaultForHost(), Index: body.Index, MemoryMB: body.MemoryMB, CPU: body.CPU,
 		Language: body.Language, TimeZone: body.TimeZone,
 		DataPartitionGB: body.DataPartitionGB, FPS: body.FPS, Resolution: body.Resolution,
 		DPI: body.DPI, Orientation: body.Orientation}
@@ -722,7 +722,7 @@ func (s *server) handleComponentsFetch(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	kind := engine.Next
+	kind := engine.DefaultForHost()
 	if body.Engine != nil {
 		var ok bool
 		kind, ok = engine.Parse(*body.Engine)
@@ -735,11 +735,10 @@ func (s *server) handleComponentsFetch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	if body.PlayStore {
+	if body.PlayStore && root.CurrentPlatform().Windows() {
 		writeError(w, errs.New(errs.Usage, root.ClassicImageDownloadRetired))
 		return
 	}
-	engineNext := true
 	if body.AcceptLicense == nil || !*body.AcceptLicense {
 		writeError(w, errs.New(errs.Usage, "补全组件必须明确同意许可协议").WithAdvice("先阅读许可协议，再发送 accept_license: true"))
 		return
@@ -760,8 +759,10 @@ func (s *server) handleComponentsFetch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	engineNext := kind == engine.Next
+	playStore := body.PlayStore && !engineNext
 	v, err := s.startRootJob(kindComponents, func(ctx context.Context, j *job, _ backend) (any, error) {
-		return s.jobDiag(j).Fetch(ctx, true, body.PlayStore && !engineNext, engineNext, source, body.LicenseSHA256, func(p DiagProgress) { s.setDiagProgress(j, p) })
+		return s.jobDiag(j).Fetch(ctx, true, playStore, engineNext, source, body.LicenseSHA256, func(p DiagProgress) { s.setDiagProgress(j, p) })
 	})
 	s.respondJob(w)(v, err)
 }

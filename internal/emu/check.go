@@ -55,7 +55,7 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 	// The check panel reflects requirements for new Next instances and any existing Classic instances.
 	// Keep the separate per-engine boot checks, especially when only one engine is ready.
 	showEngines := len(m.engineOptions()) > 0
-	needClassic := m.needsClassicComponents()
+	needClassic := m.hasClassicInstances()
 	comps := checkComponentRows(m.Root.Components(), componentsFor(m.Root, engine.Next), showEngines, needClassic)
 
 	// The slow ones (a child process each) run side by side, like AUTO-MAS run_prechecks.
@@ -80,13 +80,10 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 		hostAccel, hostEmulator = nextAccel, platformEmulatorItem(m.emulatorFactsFor(engine.Next))
 	}
 	componentCheck := componentsItem(comps, func(missing []string) string {
-		if slices.Contains(missing, root.SystemImageName) {
-			return root.ClassicImageMissing
-		}
 		if showEngines {
 			return m.missingAdviceFor(engine.Next, missing)
 		}
-		return m.missingAdvice(missing)
+		return m.missingAdviceFor(engine.Classic, missing)
 	})
 	items := []CheckItem{
 		pathItem(m.Root.Dir),
@@ -134,7 +131,10 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 	return res, nil
 }
 
-func (m *Manager) needsClassicComponents() bool {
+// hasClassicInstances reports whether any instance of this root still uses the
+// classic engine (an unknown engine counts as one). Only then is its Android 14
+// image part of the required components; no new classic instance can be made.
+func (m *Manager) hasClassicInstances() bool {
 	instances, err := avd.List(m.Root)
 	if err != nil {
 		return true // an unreadable inventory must not hide an existing Classic requirement
@@ -147,20 +147,26 @@ func (m *Manager) needsClassicComponents() bool {
 	return false
 }
 
-// checkComponentRows does not change components status or the engine-specific boot checks.
+// checkComponentRows is the component list of the root's check: the new
+// engine's rows (what a new instance needs) plus, only while a classic instance
+// exists, its Android 14 image under an ID of its own. Without one the classic
+// image is not required at all. It changes neither the components status nor
+// the per-engine boot checks.
 func checkComponentRows(classic, next []root.ComponentStatus, useNext, needClassic bool) []root.ComponentStatus {
-	base := classic
-	if useNext {
-		base = next
-	}
-	var out []root.ComponentStatus
-	for _, c := range base {
-		if !useNext && c.ID == "system-image" && !needClassic {
-			continue
+	if !useNext {
+		if needClassic {
+			return classic
 		}
-		out = append(out, c)
+		out := make([]root.ComponentStatus, 0, len(classic))
+		for _, c := range classic {
+			if c.ID != "system-image" {
+				out = append(out, c)
+			}
+		}
+		return out
 	}
-	if useNext && needClassic {
+	out := append([]root.ComponentStatus(nil), next...)
+	if needClassic {
 		for _, c := range classic {
 			if c.ID == "system-image" {
 				c.ID = "classic-system-image"
@@ -444,64 +450,26 @@ func ImageChoiceOf(r *root.Root) root.ImageChoice {
 	return r.ImageChoice(ok && engine.Offered(spec) && r.NextEngineAvailable())
 }
 
-// componentsItemFor is componentsItem for the root's required components. Without a choice (no new engine, or Android
-// 14 installed) it is componentsItem unchanged. With one, the image is judged by what is on disk: Android 17 alone
-// satisfies it and is named in the list; with neither, the missing item is "系统镜像（Android 14 或 Android 17）" and
-// the advice offers both downloads.
-func componentsItemFor(comps []root.ComponentStatus, c root.ImageChoice, advice func([]string) string) CheckItem {
-	if !c.Differs() {
-		return componentsItem(comps, advice)
-	}
-	view := make([]root.ComponentStatus, len(comps))
-	copy(view, comps)
-	for k := range view {
-		if view[k].ID != "system-image" {
-			continue
+// missingAdviceFor is the advice for one engine's missing components. A
+// missing Android 14 image says it is no longer downloaded, with no fetch
+// fallback for it; other missing parts keep their advice (the new engine's
+// image is fetched with components fetch --engine next, its own files only
+// come with the package).
+func (m *Manager) missingAdviceFor(k engine.Kind, missing []string) string {
+	if slices.Contains(missing, root.SystemImageName) {
+		rest := slices.DeleteFunc(slices.Clone(missing), func(name string) bool { return name == root.SystemImageName })
+		if len(rest) == 0 {
+			return root.ClassicImageMissing
 		}
-		if c.Next {
-			view[k].Name, view[k].Installed = root.NextSystemImageName, true
-		} else {
-			view[k].Name = root.SystemImageChoiceName
-		}
+		return root.ClassicImageMissing + "；" + m.missingAdviceFor(k, rest)
 	}
-	return componentsItem(view, func(missing []string) string {
-		if slices.Contains(missing, root.SystemImageChoiceName) {
-			return root.FetchComponentsChoiceAdvice
-		}
-		return advice(missing)
-	})
-}
-
-// rootAccelerationItem is the acceleration item of the root's own check: the classic probe's, as it always was. Where
-// Android 17 alone meets the image item (the choice differs and Android 17 is the image there), the root can boot only
-// through the new engine, so its probe is the one that counts: its verdict and its reason, the same as the new engine's
-// boot gate reads. nextAccel is the zero item when no engine beyond classic is offered, which a choice never is.
-func rootAccelerationItem(c root.ImageChoice, classic, next CheckItem) CheckItem {
-	if c.Differs() && c.Next {
-		return next
-	}
-	return classic
-}
-
-// missingAdvice is the root's advice for missing components (package / manager component-fetch action).
-func (m *Manager) missingAdvice(missing []string) string {
-	if e := m.Root.MissingError(missing); e != nil && e.Advice != "" {
+	if e := m.Root.MissingErrorFor(string(k), missing); e != nil && e.Advice != "" {
 		return e.Advice
 	}
-	return root.FetchComponentsAdvice
-}
-
-// missingAdviceFor is missingAdvice for one engine: the new engine's image is
-// fetched with components fetch --engine next, its own files only come with the
-// package.
-func (m *Manager) missingAdviceFor(k engine.Kind, missing []string) string {
 	if k == engine.Next {
-		if e := m.Root.MissingErrorFor(string(k), missing); e != nil && e.Advice != "" {
-			return e.Advice
-		}
 		return root.NextFetchComponentsAdvice
 	}
-	return m.missingAdvice(missing)
+	return root.FetchComponentsAdvice
 }
 
 // emulatorFacts is what emulatorItem judges.

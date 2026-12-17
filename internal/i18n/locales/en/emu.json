@@ -287,7 +287,6 @@
   "先删掉快照再复制": "Delete the snapshots first, then copy",
   "先删掉快照再整理": "Delete the snapshots first, then compact",
   "先在 BIOS/UEFI 里打开 VT-x/SVM，再在「启用或关闭 Windows 功能」里勾选「Windows 虚拟机监控程序平台」，然后重启": "Enable VT-x/SVM in the BIOS/UEFI, then tick \"Windows Hypervisor Platform\" under \"Turn Windows features on or off\", and restart",
-  "先在管理器的「补全组件」里勾选「补全 Google Play 商店服务」（或者用自己的文件导入）；命令行是 modavd components fetch --play-store（下载约 1.5 GB，只留五个文件）或 modavd components import-playstore <文件>": "First tick \"Fetch Google Play Store services\" under \"Fetch components\" in the manager (or import your own files); on the command line use modavd components fetch --play-store (downloads about 1.5 GB, keeps only five files) or modavd components import-playstore <file>",
   "先在管理器的「补全组件」里导入 KernelSU 组件文件，或运行 modavd components import-ksu <文件或文件夹>": "Import the KernelSU component files in Manager's System Check or run modavd components import-ksu <file or folder>",
   "先在那个根目录把它关掉再启动": "Shut it down in that root folder first, then start",
   "先把实例目录中 modavd.toml 的 guest.next_kernelsu 改为 on，再设置数据盘大小": "Set guest.next_kernelsu to on in the instance folder's modavd.toml before changing the disk size",
@@ -1616,5 +1615,6 @@
   "；最后成功采样 %s：提交 %d MB，OS 提交峰值 %d MB，工作集 %d MB；采样最大提交 %d MB，工作集 %d MB": "; last successful sample %s: committed %d MB, OS commit peak %d MB, working set %d MB; sampled max committed %d MB, working set %d MB",
   "；最近读取失败：%v": "; latest read failure: %v",
   "；没有成功样本": "; no successful samples",
-  "；电脑：物理内存可用 %d / %d MB，提交 %d / %d MB": "; computer: available physical memory %d / %d MB, committed %d / %d MB"
+  "；电脑：物理内存可用 %d / %d MB，提交 %d / %d MB": "; computer: available physical memory %d / %d MB, committed %d / %d MB",
+  "先在管理器的「组件」里用「使用我自己的文件」导入；命令行是 modavd components import-playstore <文件>（不再提供下载）": "Import your own files with \"Use my own files\" in the manager's Components; on the command line run modavd components import-playstore <file> (the download is no longer offered)"
 }

@@ -551,19 +551,19 @@ type CheckOptions struct {
 
 type CheckResult struct {
 	RootInfo
-	// Ready: no blocking item failed (ok == false and blocking) for the classic
-	// engine. EngineChecks says it (and the others) per engine: a page that shows
-	// both must judge an instance by its own engine.
+	// Ready: no blocking item failed (ok == false and blocking). The items are
+	// the new engine's (new instances are Android 17 only) plus the Android 14
+	// image while a classic instance exists. EngineChecks says each engine's
+	// own gate: a page that shows instances must judge one by its own engine.
 	Ready      bool              `json:"ready"`
 	Items      []CheckItem       `json:"items"`
 	Components []ComponentStatus `json:"components"`
-	// EngineChecks: each engine's own boot gate (the items above are the classic
-	// engine's). Omitted when no engine beyond classic is offered, so the
-	// classic-only output does not change.
+	// EngineChecks: each engine's own boot gate. Omitted when no engine beyond
+	// classic is offered, so the classic-only output does not change.
 	EngineChecks []EngineCheck `json:"engine_checks,omitempty"`
-	// SystemImage says how the required system image is met when either image may be used (the new engine is
-	// usable) and Android 14 is not installed. Omitted otherwise, so a root that has Android 14 prints what it
-	// always printed: there the image item is met by Android 14.
+	// SystemImage lists the image rows of Components by engine. Choice is false
+	// now (the rows are required directly); the field is also what components
+	// status has always returned for the image choice.
 	SystemImage *SystemImageInfo `json:"system_image,omitempty"`
 }
 

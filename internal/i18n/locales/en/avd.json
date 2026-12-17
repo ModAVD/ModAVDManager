@@ -45,5 +45,6 @@
   "读不了实例目录 %s：%v": "Cannot read instance folder %s: %v",
   "这个引擎还是预览功能，还没有打开": "This engine is still a preview and is not enabled",
   "这个系统镜像不支持改数据盘大小或磁盘模式": "This system image does not support changing the data disk size or mode",
-  "这台电脑上跑不了%s（新引擎第一版只支持 Windows）": "%s cannot run on this computer (the first version of the new engine supports Windows only)"
+  "这台电脑上跑不了%s（新引擎第一版只支持 Windows）": "%s cannot run on this computer (the first version of the new engine supports Windows only)",
+  "不再支持新建安卓 14 实例，已有的安卓 14 实例照常能用": "Creating Android 14 instances is no longer supported; existing Android 14 instances keep working"
 }

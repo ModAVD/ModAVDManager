@@ -798,12 +798,12 @@ func formatCheck(w io.Writer, r *emu.CheckResult) {
 	formatSystemImage(w, r.SystemImage)
 }
 
-// formatSystemImage prints the two system images where either may be used and Android 14 is not installed.
+// formatSystemImage lists the two system images and which of them are installed.
 func formatSystemImage(w io.Writer, info *emu.SystemImageInfo) {
 	if info == nil {
 		return
 	}
-	fmt.Fprintln(w, "系统镜像（二选一，装一种就行）：")
+	fmt.Fprintln(w, "系统镜像：")
 	for _, img := range info.Images {
 		installed := img.Installed
 		line := "  " + checkMark(&installed) + " " + img.Name

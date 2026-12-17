@@ -278,7 +278,6 @@ export function openCreate(opts = {}) {
     engineNoteText.textContent = t('新引擎的组件不全（{names}）。{what}，下载完成后直接点「新建」。', {
       names, what: image ? t('要先下载 Android 17 Google Play 系统镜像（约 2.2 GB）') : t('要先下载缺的组件'),
     });
-    if (image && engineField) engineNoteText.textContent += gap() + t('也可以改选 Android 14。');
     engineDownloadText.textContent = image ? t('下载 API 37 镜像（约 2.2 GB）') : t('下载新引擎的组件');
     engineDownload.hidden = !openFetch;
   };
@@ -345,7 +344,8 @@ export function openCreate(opts = {}) {
           return;
         }
         snap = {
-          engine: 'next',
+          // Windows has one creation engine; a host that cannot run it keeps classic.
+          engine: next ? 'next' : 'classic',
           title: title.value.trim() || undefined,
           count: n,
           disk: d,
@@ -376,6 +376,11 @@ export function openCreate(opts = {}) {
           return { title: t('正在新建实例 {index}', { index: res.index }), text: t('后台无头开机做完初始化后关机，{time}；关掉窗口也会在后台做完。', { time: CREATE_TIME }) };
         });
       };
+      if (snap.engine === 'classic') {
+        pending = null;
+        void create();
+        return;
+      }
       pending = snap;
       void checkEngine(snap, create);
     },

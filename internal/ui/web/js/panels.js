@@ -211,8 +211,9 @@ function checkPanel() {
       }));
     }
     // 补全组件 only where the 组件 item did not pass (the emulator comes with the package, not from a fetch)
-    const canFetchNext = c.system_image?.choice === false || (c.engine_checks || []).some((e) => e.kind === 'next');
-    const needsFetch = canFetchNext && cs.some((x) => !x.installed && ['platform-tools', 'system-image'].includes(x.id));
+    // Windows names its rows directly; a host without the new engine has no engine_checks and keeps its classic fetch.
+    const canFetch = c.system_image?.choice === false || (c.engine_checks || []).some((e) => e.kind === 'next') || !(c.engine_checks || []).length;
+    const needsFetch = canFetch && cs.some((x) => !x.installed && ['platform-tools', 'system-image'].includes(x.id));
     fetch.el.hidden = !needsFetch;
     if (needsFetch) fillFetchRow(fetch);
   };
@@ -241,7 +242,7 @@ export function showClassicOptions(list) {
 // it), each a row that unfolds to what it is and its buttons, then any other optional component the server lists.
 // box(target) is the row of 'playStore' or 'ksu' while it is shown.
 function optionalPanel() {
-  const store = storeBox('check');
+  const store = storeBox();
   const ksu = ksuBox();
   const error = h('div', { class: 'form-error', role: 'alert', hidden: true });
   const list = h('div', { class: 'opt-list', 'data-empty': t('正在读取组件状态…') });
