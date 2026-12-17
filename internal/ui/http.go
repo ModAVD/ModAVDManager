@@ -49,6 +49,7 @@ func (s *server) routes() {
 	m.HandleFunc("POST /api/instances/{i}/disk-reclaim", s.handleDiskReclaim)
 	m.HandleFunc("POST /api/instances/{i}/resume", s.handleResumeCreate)
 	m.HandleFunc("POST /api/instances/{i}/clone", s.handleClone)
+	m.HandleFunc("GET /api/instances/{i}/app-root", s.handleAppRootStatus)
 	m.HandleFunc("POST /api/instances/{i}/app-root", s.handleAppRoot)
 	m.HandleFunc("POST /api/instances/{i}/playstore-install", s.handlePlayStore("install"))
 	m.HandleFunc("POST /api/instances/{i}/playstore-uninstall", s.handlePlayStore("uninstall"))

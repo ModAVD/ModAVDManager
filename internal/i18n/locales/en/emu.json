@@ -632,6 +632,7 @@
   "实例 %d 数据盘没有 discard（旧版模拟器），不自动回收磁盘空间": "Instance %d: the data disk has no discard (older emulator); not reclaiming disk space automatically",
   "实例 %d 数据盘没能改成自动扩盘（%d GB → %d GB）: %v；可以手动 modavd set %d --data-gb auto": "Instance %d: could not switch the data disk to automatic size (%d GB -> %d GB): %v; you can run modavd set %d --data-gb auto manually",
   "实例 %d 数据盘自动扩盘出错，已跳过: %v": "Instance %d: automatic data disk growth failed, skipped: %v",
+  "实例 %d 数据盘自动扩盘已跳过（%d GB → %d GB）: %v；请先核对当前磁盘模式和配置能否读取": "Instance %d automatic disk growth skipped (%d GB → %d GB): %v; check the current disk mode and whether the configuration can be read",
   "实例 %d 数据盘自动扩盘：开机前从 %d GB 扩到 %d GB（按实际写入占宿主盘）": "Instance %d data disk automatic size: growing from %d GB to %d GB before start (host drive usage follows actual writes)",
   "实例 %d 数据盘预读: 出错，读了 %d MB（%.1f 秒）就停了: %v": "Instance %d data disk prefetch: failed; stopped after %d MB (%.1f s): %v",
   "实例 %d 数据盘预读: 已按 %s 关闭": "Instance %d data disk prefetch: turned off by %s",

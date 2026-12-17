@@ -27,3 +27,12 @@ func TestAppRootJob(t *testing.T) {
 		}
 	}
 }
+
+func TestP3AppRootStatusReadOnly(t *testing.T) {
+	h := newHarness(t, nil)
+	var result emu.AppRootStatus
+	expect(t, h.do("GET", "/api/instances/3/app-root", nil), http.StatusOK, &result)
+	if result.Setting != "status" || result.Index != 3 || result.Enabled || result.ManagerInstalled != nil {
+		t.Fatalf("unexpected status: %+v", result)
+	}
+}

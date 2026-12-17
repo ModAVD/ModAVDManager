@@ -7,6 +7,7 @@ import { S, lastJob, jobsSorted, rootBlocked, ksuOffered, previewEngines } from 
 import { can, engineCapsOf } from './enginecaps.js';
 import { label, ownTitle, stripInst, pct, cfgText, softwareSetting } from './format.js';
 import * as A from './actions.js';
+import { api } from './api.js';
 import * as ui from './ui.js';
 import { bootGate, bootGateHint, openBootGate } from './bootgate.js';
 import { openSettings, openDelete } from './forms.js';
@@ -506,6 +507,7 @@ function menuItems(c) {
     ...(can(inst, 'store') ? storeItems(inst, i, fresh || busy || !!v.kind) : []),
     ...(can(inst, 'kernelsu') ? ksuItems(inst, i, fresh || busy || !!v.kind) : []),
     inst.engine === 'next' && inst.next_app_root && appRootItem(inst, i, fresh || busy || !!v.kind),
+    inst.engine === 'next' && inst.next_app_root && appRootStatusItem(i, fresh || busy || !!v.kind),
     can(inst, 'gles') && glesItem(inst, i, fresh || busy || !!v.kind),
     // 整理 now does the whole reclaim: it may boot a stopped instance (and shut it down again) or shut a running
     // one down and start it again, so both states are offered (disk-reclaim.js asks before shutting one down).
@@ -527,6 +529,20 @@ function menuItems(c) {
   ];
 }
 
+function appRootStatusItem(i, held) {
+  return {
+    label: t('查看 KernelSU 管理应用状态'), icon: 'gear', disabled: held,
+    async run() {
+      try {
+        const state = await api.get('/api/instances/' + i + '/app-root');
+        const installed = state?.manager_installed;
+        ui.toast({ title: t('查看 KernelSU 管理应用状态'),
+          text: installed == null ? t('暂时无法确认管理应用是否安装') : installed ? t('管理应用已安装') : t('管理应用未安装') });
+      } catch (e) { ui.toastError(e); }
+    },
+  };
+}
+
 function appRootItem(inst, i, held) {
   const state = inst.next_app_root;
   if (state.unreadable) {
@@ -534,8 +550,7 @@ function appRootItem(inst, i, held) {
   }
   const enable = !state.enabled && !state.cleanup_pending;
   const blocked = state.blocked && enable;
-  const hint = blocked ? t('需要启用 KernelSU') : state.cleanup_pending ? t('待清除授权并重启') :
-    state.manager_installed == null ? '' : state.manager_installed ? t('管理应用已安装') : t('管理应用未安装');
+  const hint = blocked ? t('需要启用 KernelSU') : state.cleanup_pending ? t('待清除授权并重启') : '';
   return {
     label: enable ? t('允许给应用 root…') : t('关闭「允许给应用 root」…'), icon: 'gear', hint,
     disabled: held || blocked, title: blocked ? t('请将 next_kernelsu 改为 on 或 auto 并重新开机') : '',
