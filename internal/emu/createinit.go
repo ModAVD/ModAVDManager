@@ -173,7 +173,16 @@ const (
 // createPlan is the stages of a setup: one boot (boot is its wait; with the first-boot setup unless the instance is
 // initialized), the bridge rounds of a new instance when the bridge is installed, the shutdown. An instance whose
 // first remount is done (a resume) needs one round fewer: the shutdown passes over the rest.
-func createPlan(boot float64, firstBoot, bridge bool) []createStage {
+func createPlan(boot float64, firstBoot, bridge, linux bool) []createStage {
+	// afterBoot on stock Linux only runs firstBoot and orientation. Orientation
+	// has no separate event and is timed with the preceding stage.
+	if linux {
+		plan := []createStage{{"create", stagePrepare}, {"launch", boot}}
+		if firstBoot {
+			plan = append(plan, createStage{"first_boot", stageFirstBoot})
+		}
+		return append(plan, createStage{"create_stop", stageShutdown})
+	}
 	plan := append([]createStage{{"create", stagePrepare}}, bootStages(boot, firstBoot)...)
 	if bridge {
 		plan = append(plan, bridgeRound(stageRemount)...)
@@ -384,7 +393,7 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 	if req.Resume {
 		boot = stageColdBoot // the instance has booted before
 	}
-	prog := &createProgress{i: i, plan: createPlan(boot, !m.initialized(i), bridge),
+	prog := &createProgress{i: i, plan: createPlan(boot, !m.initialized(i), bridge, root.CurrentPlatform().Linux()),
 		bootLog: func() string {
 			if mk, ok := m.readSetupMarker(i); ok {
 				return mk.LogFile // written at the launch, before the boot wait
@@ -414,21 +423,30 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 		}
 	}
 	timing := m.createTiming(k, prog.plan, time.Now())
+	// The CLI has no manager log. Keep the whole trace across reboots and
+	// append after shutdown, when the emulator can no longer overwrite it.
+	var trace strings.Builder
+	logStep := func(format string, args ...any) {
+		line := fmt.Sprintf(format, args...)
+		m.Log.Infof("%s", line)
+		if req.LogToInstance {
+			trace.WriteString(instanceLogLine(line))
+		}
+	}
 	var lastStep string
 	var stepStart time.Time
 	logElapsed := func(now time.Time) {
 		if lastStep != "" && lastStep != "done" {
-			m.Log.Infof("create instance %d [%s] elapsed=%s", i, lastStep, now.Sub(stepStart).Round(time.Millisecond))
+			logStep("create instance %d [%s] elapsed=%s", i, lastStep, now.Sub(stepStart).Round(time.Millisecond))
 		}
 	}
-	defer func() { logElapsed(time.Now()) }()
 	prog.fn = func(ev Progress) {
 		now := time.Now()
 		if lastStep != ev.Step {
 			logElapsed(now)
 			lastStep, stepStart = ev.Step, now
 		}
-		m.Log.Infof("create instance %d [%s] %s", i, ev.Step, ev.Message)
+		logStep("create instance %d [%s] %s", i, ev.Step, ev.Message)
 		timing.update(&ev, prog.pos, now)
 		m.writeCreateProgress(i, ev)
 		if req.Progress != nil {
@@ -439,6 +457,20 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 	m.Log.Infof("实例 %d 新建后的初始化：后台无头开机，做完%s后正常关机", i, what)
 
 	sr, err := createStart(m, cctx, i, StartOptions{creating: true, NoBridge: !bridge, Timeout: createBootTimeout, Progress: prog.boot})
+	logFile := ""
+	if sr != nil {
+		logFile = sr.LogFile
+	}
+	defer func() {
+		logElapsed(time.Now())
+		if trace.Len() > 0 {
+			if logFile == "" {
+				logFile = m.newestEmulatorLog(i, began)
+			}
+			appendInstanceLogText(logFile, trace.String())
+		}
+	}()
+
 	if err == nil {
 		err = createCheck(m, cctx, i, bridge, sr)
 		if err == nil && bridge && sr.Launched && root.CurrentPlatform().Windows() {
@@ -484,12 +516,8 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 					fmt.Sprintf("新建初始化已取消，但关机未确认：%s", errs.As(stopErr).Message))
 			}
 		}
-		logFile := ""
-		if sr != nil {
-			logFile = sr.LogFile
-		}
 		if logFile == "" {
-			logFile = m.newestEmulatorLog(i, began) // none when the emulator was never launched
+			logFile = m.newestEmulatorLog(i, began)
 		}
 		e := errs.As(err)
 		m.recordCreationFailure(i, err, logFile)

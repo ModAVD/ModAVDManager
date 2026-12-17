@@ -19,6 +19,7 @@ import (
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
+	"modavd/internal/root"
 	"modavd/internal/testutil"
 	"modavd/internal/win"
 )
@@ -973,7 +974,7 @@ func doneAt(t *testing.T, got []Progress, step string) int {
 // TestCreateProgress: the bar counts the steps done, weighted by what they take; the boot wait does not move it by
 // the clock.
 func TestCreateProgress(t *testing.T) {
-	got := runCreateProgress(createPlan(stageBoot, true, false), 0, false, nil)
+	got := runCreateProgress(createPlan(stageBoot, true, false, false), 0, false, nil)
 	checkBar(t, got)
 	// the shares follow the stage weights: the boot is about half of a create without the bridge
 	total := stagePrepare + stageBoot + stageTune + stageIme + stageFirstBoot + stageVulkanFix + stageShutdown
@@ -1005,7 +1006,7 @@ func TestCreateProgress(t *testing.T) {
 // TestCreateProgressBridge: the bridge rounds of a new instance (two with a cold boot, then the check) are part of
 // the bar; an unplanned round leaves it where it is; planned ones that do not happen are passed over.
 func TestCreateProgressBridge(t *testing.T) {
-	planned := runCreateProgress(createPlan(stageBoot, true, true), 2, true, nil)
+	planned := runCreateProgress(createPlan(stageBoot, true, true, false), 2, true, nil)
 	checkBar(t, planned)
 	if d := doneAt(t, planned, "bridge"); d < 250 || d > 450 {
 		t.Errorf("the bridge starts at %d", d)
@@ -1031,16 +1032,16 @@ func TestCreateProgressBridge(t *testing.T) {
 	if stop := doneAt(t, planned, "create_stop"); len(rounds) != 3 || rounds[2] >= stop || stop-rounds[2] > 10 {
 		t.Errorf("bridge rounds start at %v, the shutdown at %d", rounds, doneAt(t, planned, "create_stop"))
 	}
-	checkBar(t, runCreateProgress(createPlan(stageBoot, true, false), 2, false, nil)) // two rounds, none planned
-	checkBar(t, runCreateProgress(createPlan(stageBoot, true, true), 3, true, nil))   // one more than planned
-	checkBar(t, runCreateProgress(createPlan(stageBoot, true, true), 1, true, nil))   // the first remount was done before
-	skipped := runCreateProgress(createPlan(stageBoot, true, true), 0, false, nil)
+	checkBar(t, runCreateProgress(createPlan(stageBoot, true, false, false), 2, false, nil)) // two rounds, none planned
+	checkBar(t, runCreateProgress(createPlan(stageBoot, true, true, false), 3, true, nil))   // one more than planned
+	checkBar(t, runCreateProgress(createPlan(stageBoot, true, true, false), 1, true, nil))   // the first remount was done before
+	skipped := runCreateProgress(createPlan(stageBoot, true, true, false), 0, false, nil)
 	checkBar(t, skipped)
 	if d := doneAt(t, skipped, "create_stop"); d < 900 {
 		t.Errorf("the shutdown after bridge rounds that never came starts at %d", d)
 	}
 	// a resume of an instance that is initialized plans no first-boot setup
-	if plan := createPlan(stageBoot, false, false); slices.ContainsFunc(plan, func(s createStage) bool { return s.step == "first_boot" }) {
+	if plan := createPlan(stageBoot, false, false, false); slices.ContainsFunc(plan, func(s createStage) bool { return s.step == "first_boot" }) {
 		t.Errorf("plan %+v", plan)
 	}
 }
@@ -1120,7 +1121,7 @@ func TestCreateProgressBootLog(t *testing.T) {
 	}
 	write("INFO | Android emulator version 37.2.10.0\n")
 	var got []Progress
-	p := &createProgress{i: 6, plan: createPlan(stageBoot, true, false), bootLog: func() string { return log },
+	p := &createProgress{i: 6, plan: createPlan(stageBoot, true, false, false), bootLog: func() string { return log },
 		fn: func(e Progress) { got = append(got, e) }}
 	p.stage("create", "开始")
 	p.boot(Progress{Step: "launch", Done: progressLaunch})
@@ -1179,7 +1180,7 @@ func TestCreateBootHasNoBridgeTask(t *testing.T) {
 	setCap(t, time.Hour)
 	s.owedMarker()
 	var sent []Progress
-	prog := &createProgress{i: s.i, plan: createPlan(stageColdBoot, false, true), fn: func(p Progress) {
+	prog := &createProgress{i: s.i, plan: createPlan(stageColdBoot, false, true, false), fn: func(p Progress) {
 		sent = append(sent, p)
 		if _, err := os.Stat(s.m.bridgeBootPath(s.i)); err == nil || s.m.lockHeld(s.i, bridgeTaskLock) {
 			t.Errorf("a bridge task during the create's boot (at %s)", p.Step)
@@ -1315,4 +1316,28 @@ func TestStopAndWaitLateRegistration(t *testing.T) {
 	if err := m.stopAndWait(context.Background(), 6); err != nil {
 		t.Fatalf("launcher gone: %v", err)
 	}
+}
+
+// FakeCLICreate supplies only the boot and shutdown substitutes for the external CLI test.
+func FakeCLICreate(t *testing.T) *root.Root {
+	t.Helper()
+	m, _ := opsTestManager(t)
+	h := createHooks{start: func(m *Manager, ctx context.Context, i int, opt StartOptions) (*StartResult, error) {
+		if err := os.MkdirAll(m.Root.LogsDir(), 0755); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(m.Root.LogsDir(), fmt.Sprintf("mas_%d-20261217-120000.log", i))
+		if err := os.WriteFile(path, []byte("emulator output\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, ev := range oneBoot(true) {
+			if ev.Step == "launch" {
+				ev.Message = "launched (pid 34348)"
+			}
+			opt.Progress(ev)
+		}
+		return &StartResult{LogFile: path, HostIME: true}, nil
+	}}
+	h.install(t)
+	return m.Root
 }

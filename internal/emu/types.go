@@ -312,6 +312,8 @@ type CreateRequest struct {
 	Timeout time.Duration
 	// Progress, when set, is told about each step of the setup (same events as StartOptions.Progress, one 0–1000 bar).
 	Progress func(Progress)
+	// LogToInstance keeps the CLI trace in the emulator log for later problem reports.
+	LogToInstance bool `json:"-"`
 	// Resume runs the setup again on instance *Index, whose setup failed; the other options are not used.
 	Resume bool
 	// filesOnly: only the files, no setup (the first start sets the instance up, as before 0.2.0). Tests.

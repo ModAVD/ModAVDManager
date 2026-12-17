@@ -51,3 +51,32 @@ func TestCreateTiming(t *testing.T) {
 		}
 	}
 }
+
+func TestCreateTimingLinuxRepeat(t *testing.T) {
+	m := rootManager(t)
+	start := time.Unix(100, 0)
+	run := func() int64 {
+		plan := createPlan(stageBoot, true, false, true)
+		timing := m.createTiming(engine.Classic, plan, start)
+		p := createProgress{plan: plan}
+		now := start
+		p.fn = func(ev Progress) { timing.update(&ev, p.pos, now) }
+		p.stage("create", "")
+		now = now.Add(time.Second)
+		p.boot(Progress{Step: "launch"})
+		now = now.Add(30 * time.Second)
+		p.boot(Progress{Step: "first_boot"})
+		now = now.Add(4 * time.Second)
+		p.stage("create_stop", "")
+		now = now.Add(5 * time.Second)
+		p.stage("done", "")
+		m.recordCreateTiming(engine.Classic, timing)
+		return timing.eta.TotalMS
+	}
+	if got := run(); got != 46000 {
+		t.Fatalf("first Linux plan: %d ms", got)
+	}
+	if got := run(); got != 40000 {
+		t.Fatalf("second Linux plan: %d ms, want measured 1+30+4+5 seconds", got)
+	}
+}
