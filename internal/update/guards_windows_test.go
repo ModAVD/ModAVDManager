@@ -12,6 +12,45 @@ import (
 	"modavd/internal/errs"
 )
 
+// TestMinUpdaterGuard: a release whose machine line asks for a newer updater is refused before anything is
+// downloaded; equal or older minimums change nothing.
+func TestMinUpdaterGuard(t *testing.T) {
+	withSettings(t, SourceGitHub, "")
+	for _, tc := range []struct {
+		name   string
+		note   string
+		refuse bool
+	}{
+		{"newer than local", `<!-- modavd: {"min_updater":"v0.37.0"} -->`, true},
+		{"equal to local", `<!-- modavd: {"min_updater":"v0.36.0"} -->`, false},
+		{"older than local", `<!-- modavd: {"min_updater":"v0.35.0"} -->`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := writeRoot(t, 36, nil)
+			f := newSources(t, 37, zipOf(t, 37, pkgFiles(37, nil), false))
+			f.note = tc.note
+			u := f.updater(r)
+			st, err := u.Prepare(context.Background())
+			if !tc.refuse {
+				if err != nil || st.PreparedVersion != "v0.37.0" {
+					t.Fatalf("prepare: %+v %v", st, err)
+				}
+				return
+			}
+			if errs.CodeOf(err) != errs.NotReady || !strings.Contains(err.Error(), "先升级到 0.37.0") ||
+				!strings.Contains(err.Error(), "再升到这一版") {
+				t.Fatalf("must refuse: %v", err)
+			}
+			if st.PreparedVersion != "" || phaseOf(u.l.readState()) != phaseIdle {
+				t.Fatalf("staged anyway: %+v", st)
+			}
+			if n := f.requests.Load(); n != 1 {
+				t.Fatalf("downloaded before refusing (%d requests)", n)
+			}
+		})
+	}
+}
+
 // TestNextOnlyFlagGuard: the machine line's next_only refuses before the download when the root has a classic
 // instance, and names it.
 func TestNextOnlyFlagGuard(t *testing.T) {

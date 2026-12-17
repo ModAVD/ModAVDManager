@@ -146,6 +146,7 @@ type Status struct {
 	LatestSource       string   `json:"latest_source"`
 	UpdateAvailable    bool     `json:"update_available"`
 	RequiredAutoMAS    string   `json:"required_automas"` // the latest release's min_automas, "" when none
+	RequiredUpdater    string   `json:"required_updater"` // the latest release's min_updater, "" when none
 	NextOnly           bool     `json:"next_only"`        // the latest release carries only the Next engine
 	ReleaseURL         string   `json:"release_url"`
 	Phase              string   `json:"phase"`            // idle / preparing / staged / swapping (.update\state.json)
@@ -225,7 +226,7 @@ func (u *Updater) Check(ctx context.Context) (*Status, error) {
 func (u *Updater) fillLatest(st *Status, r *release) {
 	st.Checked, st.LatestVersion, st.LatestSource, st.RequiredAutoMAS, st.ReleaseURL =
 		true, r.version.String(), r.source, r.minAutoMAS, r.pageURL
-	st.NextOnly = r.nextOnly
+	st.RequiredUpdater, st.NextOnly = r.minUpdater, r.nextOnly
 	local, ok := LocalVersion(u.Root)
 	st.UpdateAvailable = !ok || local.Less(r.version)
 	switch {
@@ -462,6 +463,9 @@ func (u *Updater) releaseChecks(r *release) error {
 	if err := u.autoMASCheck(r); err != nil {
 		return err
 	}
+	if err := u.minUpdaterCheck(r); err != nil {
+		return err
+	}
 	return u.nextOnlyCheck(r.nextOnly)
 }
 
@@ -473,6 +477,33 @@ func (u *Updater) autoMASCheck(r *release) error {
 		return errs.Newf(errs.NotReady, "%s 需要 AUTO-MAS %s 或更新的版本，请先更新 AUTO-MAS", r.version.Display(), r.minAutoMAS)
 	}
 	return nil
+}
+
+// minUpdaterCheck refuses a release that asks for a newer updater than this one (LocalVersion): an old updater
+// may not understand the new package. An unknown local version cannot be shown to be too old, so it goes on.
+func (u *Updater) minUpdaterCheck(r *release) error {
+	local, ok := LocalVersion(u.Root)
+	if !ok {
+		return nil
+	}
+	if want, blocked := minUpdaterBlocked(local, r.minUpdater); blocked {
+		return errs.Newf(errs.NotReady, "这一版要求先升级到 %s 版（或更新），请先升到 %s，再升到这一版",
+			want.Display(), want.Display())
+	}
+	return nil
+}
+
+// minUpdaterBlocked is whether local must first reach min: the parsed minimum and true. A malformed or absent
+// minimum blocks nothing.
+func minUpdaterBlocked(local Version, min string) (Version, bool) {
+	if min == "" {
+		return Version{}, false
+	}
+	want, ok := ParseVersion(min)
+	if !ok || !local.Less(want) {
+		return Version{}, false
+	}
+	return want, true
 }
 
 // nextOnlyCheck refuses a package that carries only the Next engine while the root still has classic (Android 14)
@@ -716,7 +747,7 @@ func (u *Updater) finish(st *Status) *Status {
 	out := u.status()
 	out.Checked, out.CheckError, out.LatestVersion, out.LatestSource = st.Checked, st.CheckError, st.LatestVersion, st.LatestSource
 	out.RequiredAutoMAS, out.ReleaseURL, out.Recovered, out.Notices = st.RequiredAutoMAS, st.ReleaseURL, st.Recovered, st.Notices
-	out.NextOnly = st.NextOnly
+	out.RequiredUpdater, out.NextOnly = st.RequiredUpdater, st.NextOnly
 	if local, ok := LocalVersion(u.Root); ok && st.LatestVersion != "" {
 		if v, ok := ParseVersion(st.LatestVersion); ok {
 			out.UpdateAvailable = local.Less(v)

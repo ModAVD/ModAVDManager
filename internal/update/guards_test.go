@@ -23,16 +23,44 @@ func TestParseMachineLine(t *testing.T) {
 		{"not JSON", `<!-- modavd: {oops} -->`, machineInfo{}},
 		{"old fields only", `<!-- modavd: {"version":"v0.54.0","min_automas":"5.8.0"} -->` + "\n正文",
 			machineInfo{minAutoMAS: "5.8.0"}},
+		{"min_updater", `<!-- modavd: {"min_updater":"v0.53.0"} -->`, machineInfo{minUpdater: "v0.53.0"}},
+		{"min_updater without v", `<!-- modavd: {"min_updater":"0.53.0"} -->`, machineInfo{minUpdater: "0.53.0"}},
+		{"min_updater not a version", `<!-- modavd: {"min_updater":"0.53"} -->`, machineInfo{}},
+		{"min_updater not a string", `<!-- modavd: {"min_updater":53} -->`, machineInfo{}},
 		{"next_only true", `<!-- modavd: {"next_only":true} -->`, machineInfo{nextOnly: true}},
 		{"next_only false", `<!-- modavd: {"next_only":false} -->`, machineInfo{}},
 		{"next_only as a string", `<!-- modavd: {"next_only":"true"} -->`, machineInfo{}},
-		{"everything, CRLF", "<!-- modavd: {\"min_automas\":\"5.8.0\",\"next_only\":true} -->\r\n正文",
-			machineInfo{minAutoMAS: "5.8.0", nextOnly: true}},
+		{"everything, CRLF", "<!-- modavd: {\"min_automas\":\"5.8.0\",\"min_updater\":\"v0.53.0\",\"next_only\":true} -->\r\n正文",
+			machineInfo{minAutoMAS: "5.8.0", minUpdater: "v0.53.0", nextOnly: true}},
 		{"only the first line counts", "正文\n<!-- modavd: {\"next_only\":true} -->", machineInfo{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := parseMachineLine(tc.note); got != tc.want {
 				t.Fatalf("parseMachineLine(%q) = %+v, want %+v", tc.note, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestMinUpdaterBlocked(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		local  Version
+		min    string
+		want   Version
+		blocks bool
+	}{
+		{"older", Version{0, 52, 0}, "v0.53.0", Version{0, 53, 0}, true},
+		{"equal", Version{0, 53, 0}, "v0.53.0", Version{}, false},
+		{"newer", Version{0, 54, 0}, "v0.53.0", Version{}, false},
+		{"newer patch", Version{0, 53, 1}, "v0.53.0", Version{}, false},
+		{"no minimum", Version{0, 52, 0}, "", Version{}, false},
+		{"malformed minimum", Version{0, 52, 0}, "0.53", Version{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, blocked := minUpdaterBlocked(tc.local, tc.min)
+			if blocked != tc.blocks || got != tc.want {
+				t.Fatalf("minUpdaterBlocked(%v, %q) = %v %v, want %v %v", tc.local, tc.min, got, blocked, tc.want, tc.blocks)
 			}
 		})
 	}

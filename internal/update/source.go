@@ -46,7 +46,8 @@ type release struct {
 	tag           string // GitHub tag_name or MirrorChyan version_name
 	version       Version
 	minAutoMAS    string
-	nextOnly      bool // the machine line says the package carries only the Next engine
+	minUpdater    string // the machine line's min_updater, "" when none or malformed
+	nextOnly      bool   // the machine line says the package carries only the Next engine
 	assetName     string
 	url           string // "" when MirrorChyan gave none (no CDK)
 	size          int64
@@ -195,7 +196,7 @@ func (u *Updater) githubLatest(ctx context.Context) (*release, error) {
 	}
 	mi := parseMachineLine(body.Body)
 	r := &release{source: SourceGitHub, tag: strings.TrimSpace(body.TagName), version: v,
-		minAutoMAS: mi.minAutoMAS, nextOnly: mi.nextOnly, topDir: top, pageURL: body.HTMLURL}
+		minAutoMAS: mi.minAutoMAS, minUpdater: mi.minUpdater, nextOnly: mi.nextOnly, topDir: top, pageURL: body.HTMLURL}
 	for _, a := range body.Assets {
 		if a.Name != name {
 			continue
@@ -302,7 +303,7 @@ func (u *Updater) mirrorLatest(ctx context.Context, cdk string, base *Version) (
 	}
 	mi := parseMachineLine(d.ReleaseNote)
 	r := &release{source: SourceMirrorChyan, tag: strings.TrimSpace(d.VersionName), version: v,
-		minAutoMAS: mi.minAutoMAS, nextOnly: mi.nextOnly}
+		minAutoMAS: mi.minAutoMAS, minUpdater: mi.minUpdater, nextOnly: mi.nextOnly}
 	if d.URL == "" {
 		return r, nil
 	}
@@ -334,10 +335,12 @@ var machineLineRe = regexp.MustCompile(`^<!--\s*modavd:\s*(\{.*\})\s*-->$`)
 // the field existed.
 type machineInfo struct {
 	minAutoMAS string // the AUTO-MAS version the caller must have, "" when none
+	minUpdater string // the ModAVD version this updater must already run, "" when none
 	nextOnly   bool   // the package carries only the Next engine
 }
 
-// parseMachineLine reads the machine line of a release note. next_only counts only when it is a boolean.
+// parseMachineLine reads the machine line of a release note. min_updater counts only when it is a version;
+// next_only only when it is a boolean.
 func parseMachineLine(note string) machineInfo {
 	first, _, _ := strings.Cut(strings.ReplaceAll(note, "\r\n", "\n"), "\n")
 	m := machineLineRe.FindStringSubmatch(strings.TrimSpace(first))
@@ -351,6 +354,11 @@ func parseMachineLine(note string) machineInfo {
 	var info machineInfo
 	info.minAutoMAS, _ = line["min_automas"].(string)
 	info.minAutoMAS = strings.TrimSpace(info.minAutoMAS)
+	if s, ok := line["min_updater"].(string); ok {
+		if _, ok := ParseVersion(s); ok {
+			info.minUpdater = strings.TrimSpace(s)
+		}
+	}
 	info.nextOnly, _ = line["next_only"].(bool)
 	return info
 }
