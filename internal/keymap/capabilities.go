@@ -286,7 +286,7 @@ func CheckLaunch(r *root.Root, index int, emulatorExe string) (attach bool, err 
 }
 
 // CheckNextLaunch hands over an empty or basic profile so Fishtank can publish
-// its real receipt. A selected Escape profile needs a build with provable Next
+// its real receipt. A selected Android Back profile needs a build with provable Next
 // keyboard support. Neither the classic PE section nor a report from another
 // process can prove that before this Fishtank starts.
 func CheckNextLaunch(r *root.Root, index int) (bool, error) {
@@ -301,5 +301,5 @@ func CheckNextLaunch(r *root.Root, index int) (bool, error) {
 	if !doc.Enabled {
 		return false, nil
 	}
-	return false, errs.New(errs.NotReady, "新引擎窗口尚未确认支持 Escape 动作，请先停用映射或选择不含 Escape 的方案再启动窗口")
+	return false, errs.New(errs.NotReady, "新引擎窗口尚未确认支持 Android 返回动作，请先停用映射或选择不含返回动作的方案再启动窗口")
 }

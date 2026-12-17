@@ -1877,6 +1877,18 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   assert.ok(details().includes('Macro line 5 · Referenced key not found'));
   assert.ok(cells().includes('Macro line 3 · In LDPlayer, the alias and target key share one touch. Releasing either key lifts that touch.'));
   assert.ok(cells().includes('In LDPlayer, the alias and target key share one touch. Releasing either key lifts that touch.'));
+
+  mod.openVendorKeymapImport('/api/instances/7/keymap', 11, () => {}, undefined, true);
+  const next = r.dialogs.at(-1);
+  all(next.options.body).find(el => el.type === 'file').files =
+    [Object.assign(new Blob(['fixture']), { name: 'profile.kmp' })];
+  const nextCells = () => all(next.options.body).filter(el => el.tagName === 'TD').map(el => el.textContent);
+  await next.options.actions.left.dispatch('click');
+  assert.ok(nextCells().includes('Android Back support has not been confirmed for this instance'));
+  assert.ok(!nextCells().includes('Guest Escape support has not been confirmed for this instance'));
+  language = 'zh';
+  await next.options.actions.left.dispatch('click');
+  assert.ok(nextCells().includes('当前实例未确认支持 Android 返回'));
 });
 
 test('selected LD rewrites download a separate file and cannot enter instance import', async () => {

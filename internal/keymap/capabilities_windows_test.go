@@ -558,7 +558,7 @@ func TestKeymapCapabilitiesThroughEngine(t *testing.T) {
 				t.Fatalf("target=%d capabilities=%+v", p.PID, caps)
 			}
 			draft := escapeDocument()
-			if err := caps.checkGuestKeyWrite(emptyDocument(), &draft); (err == nil) != tc.escape {
+			if err := caps.checkGuestKeyWrite(emptyDocument(), &draft, engine.Next); (err == nil) != tc.escape {
 				t.Fatalf("save Escape after verification: %v", err)
 			}
 		})

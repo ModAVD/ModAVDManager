@@ -185,8 +185,11 @@ func documentRequiresGuestKey(d Document) bool {
 
 // On downgrade keep unsupported profiles available for export. They must match
 // the stored profiles, even when the draft disables mapping in the same write.
-func (c Capabilities) checkGuestKeyWrite(before Document, after *Document) error {
+func (c Capabilities) checkGuestKeyWrite(before Document, after *Document, kind engine.Kind) error {
 	unsupported := func() error {
+		if kind == engine.Next {
+			return errs.New(errs.NotReady, "当前窗口组件未确认支持执行和编辑 Android 返回，无法保存该方案")
+		}
 		return errs.New(errs.NotReady, "当前窗口组件未确认支持执行和编辑客体 Escape，无法保存该方案")
 	}
 	for _, p := range after.Profiles {
@@ -251,7 +254,8 @@ func update(ctx context.Context, r *root.Root, index int, expected int64, change
 		if err != nil {
 			return Document{}, err
 		}
-		if err := caps.checkGuestKeyWrite(prior, &doc); err != nil {
+		kind, _ := engine.Of(r.InstanceMeta(index))
+		if err := caps.checkGuestKeyWrite(prior, &doc, kind); err != nil {
 			return Document{}, err
 		}
 	}
