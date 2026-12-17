@@ -160,6 +160,17 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			if tracked, ok := ctx.Value(nextServiceBootKey{}).(*nextServiceBootRecord); ok {
 				expect = tracked.Expect
 				bootID = []string{tracked.BootID}
+				if tracked.Verified && expect.Proxy {
+					if err := ctxErr(ctx); err != nil {
+						return r, err
+					}
+					// Once rechecking begins, a failed receipt must not
+					// leave the old confirmation visible to status.
+					tracked.Verified = false
+					if err := m.writeNextServiceBoot(i, *tracked); err != nil {
+						return r, err
+					}
+				}
 			}
 			err := expect.verify(m.linkerIO(ctx, inst).guestIO, func() {
 				m.Log.Warnf("实例 %d 的新引擎后台应用清理未就绪，本次继续开机", i)

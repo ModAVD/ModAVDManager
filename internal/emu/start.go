@@ -578,7 +578,11 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 					why = "接着做设置的期限 " + clockText(d, now) + " 已过"
 				}
 				m.Log.Infof("实例 %d 的开机设置标记已过期（%s），按已在运行的实例处理，客体库补丁等下次开机再挂", i, why)
-				m.removeSetupMarker(i)
+				// Keep the only copy of a pending proxy requirement until
+				// the service record has been written successfully.
+				if nextIntent == nil || !nextIntent.Proxy {
+					m.removeSetupMarker(i)
+				}
 			default:
 				// absent, unreadable or naming another process (that boot is over): an ordinary adopt
 				m.removeSetupMarker(i)
@@ -771,6 +775,11 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// names another boot_id has had its guest reboot on its own since a start (or the boot watch) set it up: that
 	// boot is owed its setup like one whose start was interrupted, with a marker of its own.
 	_, bootID, _ := m.guestBoot(ctx, i, true)
+	if inst.NextPlay() && !isUUID(bootID) && ctx.Err() == nil {
+		// A transport switch can briefly lose the first read. Retry
+		// once, never substitute a saved ID for the live kernel.
+		_, bootID, _ = m.guestBoot(ctx, i, true)
+	}
 	previous, _ := m.readBootRecord(i)
 	// An edit to modavd.toml cannot change the ramdisk of a running QEMU.
 	if inst.NextPlay() && mode != setupLaunched && previous.names(qemu) {
@@ -782,6 +791,12 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	var trackedServices *nextServiceBootRecord
 	if inst.NextPlay() {
+		if err := ctxErr(ctx); err != nil {
+			if stopped := setupStopped(); stopped != nil {
+				return launchedResult(res), stopped
+			}
+			return launchedResult(res), m.startFailure(ctx, i, owed(err), unknownState)
+		}
 		tracked, err := m.trackNextServiceBoot(i, qemu, bootID, nextIntent)
 		if err != nil {
 			return launchedResult(res), m.startFailure(ctx, i, owed(err), unknownState)
@@ -1459,8 +1474,8 @@ func setupMarkerWindow(timeout time.Duration) time.Duration {
 
 // setupMarkerUse decides what an adopting start does with the marker it read (ok=false: none). use: the marker names
 // q's boot and now is before its deadline (setupMarker.deadline), so the setup is finished as on a fresh boot.
-// stale: it names q's boot but the deadline has passed (or is unknown); it is deleted then, like a marker of another
-// boot.
+// stale: it names q's boot but the deadline has passed (or is unknown). It can be discarded unless it still
+// carries this boot's proxy requirement.
 func setupMarkerUse(mk setupMarker, ok bool, q host.Process, now time.Time) (use, stale bool) {
 	if !ok || !mk.matches(q) {
 		return false, false
