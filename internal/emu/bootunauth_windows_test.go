@@ -215,8 +215,8 @@ func TestWaitBootNextRestartFailed(t *testing.T) {
 	}
 }
 
-// Another instance on the same private server is online: its adb is accepted, so the server's key is fine. The wait
-// says why it does not restart the server (that would drop the other instance) and restarts nothing.
+// Another instance on the same private server is online: restarting the server would interrupt it, so the wait does
+// not restart it and says so. It does not claim that the key is fine or that a restart cannot help.
 func TestWaitBootNextUnauthorizedOtherInstanceOnline(t *testing.T) {
 	m, _ := opsTestManager(t)
 	i := nextInstance(t, m)
@@ -227,9 +227,14 @@ func TestWaitBootNextUnauthorizedOtherInstanceOnline(t *testing.T) {
 	if errs.CodeOf(err) != errs.Timeout {
 		t.Fatalf("err %v", err)
 	}
-	for _, want := range []string{"别的实例正常在线", "没有重启"} {
+	for _, want := range []string{"别的实例在线", "没有尝试重启"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error lacks %q: %v", want, err)
+		}
+	}
+	for _, avoid := range []string{"密钥没问题", "换不到"} {
+		if strings.Contains(err.Error(), avoid) {
+			t.Errorf("error claims %q: %v", avoid, err)
 		}
 	}
 	if f.restarts.Load() != 0 {

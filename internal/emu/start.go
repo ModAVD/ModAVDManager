@@ -1274,8 +1274,8 @@ var waitBootUnauthorized = func(ctx context.Context, m *Manager, i int) bool {
 var restartPrivateAdb = func(ctx context.Context, m *Manager) (bool, error) { return m.ADB.RestartServer(ctx) }
 
 // otherInstanceOnline: another instance of this root answers "device" on the private adb server (a variable for the
-// tests). One that does proves the server's own key is accepted, so a restart cannot fix instance i's "unauthorized"
-// and would only drop the others for a while.
+// tests). One that does is a reason not to restart the server (that would interrupt it), not a sign that the key fits:
+// the classic engine accepts the key without checking it (ModAVD/ModAVD#662).
 var otherInstanceOnline = func(ctx context.Context, m *Manager, i int) bool {
 	res := m.ADB.Run(ctx, adb.RunOptions{Timeout: statusAdbTimeout}, "devices")
 	if res.Code != 0 {
@@ -1382,14 +1382,11 @@ func (m *Manager) adbUnauthorizedError(i int, seen time.Duration) error {
 }
 
 // adbUnauthorizedOtherInstanceError is the boot wait's error when adb refuses instance i while another instance of
-// the same private server is online: the server's key is fine, so a restart cannot help i and would only drop the
-// other instance for a while.
+// the same private server is online: a restart would interrupt that one, so the restart is skipped and the user is
+// asked to retry once the others are idle and shut down.
 func (m *Manager) adbUnauthorizedOtherInstanceError(i int) error {
-	msg := fmt.Sprintf("ModAVD 实例 %d 的 adb 拒绝了私有 adb server（unauthorized），但同一个 adb server 下别的实例正常在线："+
-		"server 用的密钥没问题，对不上的是这台实例自己的 adbkey。重启 adb server 换不到对的密钥，还会让别的实例短暂掉线，所以没有重启", i)
-	if note := adbKeyEnvNote(); note != "" {
-		msg += "；" + note
-	}
+	msg := fmt.Sprintf("ModAVD 实例 %d 的 adb 拒绝了私有 adb server（unauthorized）。同一个 adb server 下还有别的实例在线，"+
+		"为避免中断它们，这次没有尝试重启 adb server；请等它们空闲并正常关机后再重试开机", i)
 	return errs.New(errs.Timeout, msg+"。日志见 "+m.Root.LogsDir())
 }
 
