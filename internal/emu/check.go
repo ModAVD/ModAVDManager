@@ -169,22 +169,6 @@ func (m *Manager) instanceEngines() (classic, next bool) {
 	return classic, next
 }
 
-// hasClassicInstances reports whether any instance of this root still uses the
-// classic engine (an unknown engine counts as one). Only then is its Android 14
-// image part of the required components; no new classic instance can be made.
-func (m *Manager) hasClassicInstances() bool {
-	instances, err := avd.List(m.Root)
-	if err != nil {
-		return true // an unreadable inventory must not hide an existing Classic requirement
-	}
-	for _, in := range instances {
-		if in.Engine != engine.Next {
-			return true
-		}
-	}
-	return false
-}
-
 // checkComponentRows is the component list of the root's check: the new
 // engine's rows (what a new instance needs) plus, only while a classic instance
 // exists, its Android 14 image under an ID of its own. Without one the classic

@@ -194,7 +194,9 @@ function checkPanel() {
     const cs = requiredComponents(c);
     compsBox.hidden = !cs.length;
     const fetching = !!activeJob('components');
-    const sig = JSON.stringify([cs, fetching]);
+    const checkItems = c.items || [];
+    const forNewOnly = checkItems.some((x) => x.id === 'new-instance' && x.ok === false && !x.blocking) && checkItems.some((x) => x.id === 'components' && x.ok === true);
+    const sig = JSON.stringify([cs, fetching, forNewOnly]);
     if (sig !== sigs[1]) {
       // unfolded when a component is missing (again); folded by hand, it stays so while nothing changes
       if (cs.some((x) => !x.installed) && JSON.stringify(cs) !== sigs[2]) comps.el.open = true;
@@ -203,7 +205,8 @@ function checkPanel() {
       setText(compsCount, t('{n} / {total} 已安装', { n: cs.filter((x) => x.installed).length, total: cs.length }));
       compRows.replaceChildren(...cs.map((x) => {
         const downloadable = x.id === 'system-image' || x.id === 'platform-tools';
-        const [tone, word] = x.installed ? ['ok', t('已安装')] : fetching && downloadable ? ['warn', t('正在补全')] : ['err', t('缺少')];
+        // only classic instances: what is missing is for new instances (the check's non-blocking new-instance item), no error
+        const [tone, word] = x.installed ? ['ok', t('已安装')] : fetching && downloadable ? ['warn', t('正在补全')] : forNewOnly ? ['idle', t('新建需要')] : ['err', t('缺少')];
         return h('div', { class: 'row comp-row' },
           h('span', { text: x.name }),
           h('span', { class: 'v', text: x.id === 'classic-system-image' && !x.installed ? t('安卓 14 镜像缺失，已不再提供下载') : x.note || [x.version, x.build].filter(Boolean).join(' · ') }),

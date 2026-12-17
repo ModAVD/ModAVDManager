@@ -179,13 +179,15 @@ export function ksuBox() {
   b.note = h('p', { class: 'store-note' });
   b.risk = ksuRiskNote();
   b.links = h('ul', { class: 'ksu-files' });
-  ({ el: b.el, sum: b.sum } = fold('opt-row', [h('span', { class: 'row-title', text: (nextHost() ? t('KernelSU 组件（实验，安卓 14 实例用）') : t('KernelSU 组件（实验）')) }), b.pill],
+  ({ el: b.el, sum: b.sum } = fold('opt-row', [b.title = h('span', { class: 'row-title' }), b.pill],
     h('div', { class: 'fold-body' }, b.state, b.missing, b.note, b.risk, b.running, b.err, b.choose, b.links), b.input));
   fillKSUBox(b);
   return b;
 }
 
 export function fillKSUBox(b) {
+  // the list may be read after the box is built, so the name is set on every fill
+  setText(b.title, nextHost() ? t('KernelSU 组件（实验，安卓 14 实例用）') : t('KernelSU 组件（实验）'));
   const st = ksuStatus();
   const ready = !!(st && st.ready);
   const imp = activeJob('ksu-import');

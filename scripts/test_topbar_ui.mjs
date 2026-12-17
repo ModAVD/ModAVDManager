@@ -721,6 +721,11 @@ test('only classic instances and only the Android 14 image: no alarm, no 暂时�
   assert.doesNotMatch(sum, /暂时不能开机/);
   assert.match(sum, /可以开机，有提示/);
   assert.match(check.textContent, /新建实例还缺/);
+  // the Android 17 row is for new instances only: a quiet hint, not a red 缺少
+  const row = requiredRows(p).find(x => rowCells(x)[0] === NEXT_IMAGE_NAME);
+  assert.equal(rowCells(row)[2], '新建需要');
+  assert.match(row.childNodes[2].className, /tone-idle/);
+  assert.ok(!requiredRows(p).some(x => /tone-err/.test(x.childNodes[2].className)), 'no red row');
 });
 test('a broken Next marker: the required rows stay the new engine\'s', async () => {
   const p = await panels();

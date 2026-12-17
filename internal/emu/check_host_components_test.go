@@ -62,7 +62,7 @@ func TestCheckKeepsTheSystemImageRowOffWindows(t *testing.T) {
 			item = it
 		}
 	}
-	if item.OK == nil || *item.OK || !strings.Contains(item.Reason, root.SystemImageName) {
+	if item.OK == nil || *item.OK || !strings.Contains(item.Reason, p.SystemImageName) {
 		t.Fatalf("components = %+v, want the missing image", item)
 	}
 	if res.Ready {

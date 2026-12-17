@@ -996,5 +996,6 @@
   "保存的帧率无效。请选一个合法值并保存；也可以直接保存推荐值。": "The saved refresh rate is invalid. Choose and save a valid rate, or save the suggested value as shown.",
   "KernelSU 组件（实验）": "KernelSU components (experimental)",
   "从 Google 官方下载 Google Play 版系统镜像（约 {size}），同样受许可协议约束，只保留商店的五个文件；也可导入 {file} 或五个文件。{note}": "Downloads the Google Play system image from Google (about {size}), also under the license agreement, and keeps only the store's five files. You can also import {file} or the five files. {note}",
-  "同时补全 Google Play 商店服务（约 {size}，可选）": "Also fetch the Google Play Store service (about {size}, optional)"
+  "同时补全 Google Play 商店服务（约 {size}，可选）": "Also fetch the Google Play Store service (about {size}, optional)",
+  "新建需要": "For new instances"
 }
