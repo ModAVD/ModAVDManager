@@ -71,7 +71,8 @@ if [ -d proxy ] && [ ! -L proxy ] && cd proxy; then
           else
             # Count actual bytes in the same decoded snapshot. Refuse literal
             # control bytes that might otherwise be discarded by a text parser.
-            consumed=$(printf '%s' "$packed" | base64 -d | tr -d '\000-\010\013\014\016-\037' | wc -c)
+            # Toybox treats a dash between two escaped bytes as literal.
+            consumed=$(printf '%s' "$packed" | base64 -d | tr -d '\000\001\002\003\004\005\006\007\010\013\014\016\017\020\021\022\023\024\025\026\027\030\031\032\033\034\035\036\037' | wc -c)
             if [ "$consumed" -eq "$bytes" ] 2>/dev/null; then
               { printf '%s' "$packed" | base64 -d && printf '\001next-state-end'; } |
                 awk -v RS="$(printf '\001')" @STATE_JSON_AWK@

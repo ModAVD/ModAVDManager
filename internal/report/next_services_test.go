@@ -135,6 +135,32 @@ func TestNextServiceReportUsesRegisteredGuestAndNeverClassicFiles(t *testing.T) 
 	}
 }
 
+func TestNextServiceToyboxDeletionSet(t *testing.T) {
+	const marker = " | tr -d '"
+	const begin = "consumed=$(printf"
+	_, rest, ok := strings.Cut(nextServicesProbeTemplate, begin)
+	if !ok {
+		t.Fatal("missing byte-integrity filter")
+	}
+	line, _, _ := strings.Cut(rest, "\n")
+	_, rest, ok = strings.Cut(line, marker)
+	if !ok {
+		t.Fatal("missing fixed Toybox tr deletion argument")
+	}
+	arg, _, quoted := strings.Cut(rest, "'")
+	var allowed strings.Builder
+	for c := 0; c < 32; c++ {
+		switch c {
+		case '\t', '\n', '\r':
+			continue
+		}
+		fmt.Fprintf(&allowed, "\\%03o", c)
+	}
+	if !quoted || strings.Contains(arg, "-") || arg != allowed.String() {
+		t.Fatalf("Toybox deletion set must explicitly list only the forbidden bytes, without ranges")
+	}
+}
+
 func TestNextServiceGuestProbeRedactsBeforeADB(t *testing.T) {
 	sh, err := exec.LookPath("sh")
 	if err != nil {
@@ -165,7 +191,7 @@ func TestNextServiceGuestProbeRedactsBeforeADB(t *testing.T) {
 			"stat() { case \"$2\" in %s) count=$(wc -c < \"$3\") && printf '%s\\n' \"${FIXTURE_PROXY_BYTES:-$((count))}\" ;; %Y) echo 1760000000 ;; *) return 1 ;; esac; }", 1)
 	script = strings.ReplaceAll(script, "/proc/sys/kernel/random/boot_id", "\"$fixture/boot-id\"")
 
-	state := appproxy.Status{Running: true, Rules: appproxy.RulesPartial,
+	state := appproxy.Status{Running: true, Rules: appproxy.RulesPartial, StartedAt: "2026-12-17T20:20:00Z",
 		Server:   appproxy.ServerStatus{URL: "socks5://secret-user:secret-pass@192.0.2.1"},
 		Counters: appproxy.Counters{BytesUp: 34108},
 		Error:    "端口绑定失败：测试私有错误正文；编号甲乙"}
