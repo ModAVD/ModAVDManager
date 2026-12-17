@@ -361,6 +361,9 @@ func TestAppRootUnreadableSettingsDoNotRevoke(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
+		{"misspelled key", func(t *testing.T, dir string) {
+			writeTestFile(t, instsettings.Path(dir), "[guest]\nnext_app_rooot = true\n")
+		}},
 		{"syntax error", func(t *testing.T, dir string) {
 			if err := os.WriteFile(instsettings.Path(dir), []byte("[guest\n"), 0o644); err != nil {
 				t.Fatal(err)
@@ -385,8 +388,8 @@ func TestAppRootUnreadableSettingsDoNotRevoke(t *testing.T) {
 			dir := t.TempDir()
 			tc.breakIt(t, dir)
 			settings, _ := instsettings.Load(dir, nil)
-			if !settings.Unreadable() {
-				t.Fatal("the unreadable settings were not marked")
+			if !settings.Unreadable() && !settings.Invalid(instsettings.KeyNextAppRoot) {
+				t.Fatal("the unreadable or ambiguous settings were not marked")
 			}
 			f := &nextBootFake{}
 			m.ADB.Exec = func(ctx context.Context, args []string, out, stderr io.Writer) int {

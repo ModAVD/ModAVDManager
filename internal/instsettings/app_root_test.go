@@ -37,3 +37,30 @@ func TestNextAppRoot(t *testing.T) {
 		t.Fatal("overwriting broken TOML")
 	}
 }
+
+func TestAppRootMisspellingIsNotConsentToRevoke(t *testing.T) {
+	for _, tc := range []struct {
+		text        string
+		invalid, on bool
+	}{
+		{"[guest]\nnext_app_rooot = true", true, false},
+		{"[guest]\nnext_ap_root = true", true, false},
+		{"[guest]\nnext_app_oot = true", true, false},
+		{"[guest]\nNext-App-Root = false", true, false},
+		{"[guets]\nnext_app_root = true", true, false},
+		{"[host]\nnext_app_root = true", true, false},
+		{"guest = {next_app_rot = true}", true, false},
+		{"guest.next_app_roto = true", true, false},
+		{"[guest]\nnext_app_rooot = true\nnext_app_root = false", false, false},
+		{"[guest]\nnext_app_root = true\nnext_app_rooot = false", false, true},
+		{"[guest]\nnext_app_root = \"auto\"\nnext_app_rooot = true", false, false},
+		{"[guest]\nnext_app_proxy = false", false, false},
+	} {
+		dir := t.TempDir()
+		write(t, dir, tc.text)
+		s, w := Load(dir, noEnv)
+		if len(w) != 1 || s.Unreadable() || s.Invalid(KeyNextAppRoot) != tc.invalid || s.NextAppRoot != tc.on {
+			t.Errorf("%q: invalid=%t on=%t warnings=%v", tc.text, s.Invalid(KeyNextAppRoot), s.NextAppRoot, w)
+		}
+	}
+}
