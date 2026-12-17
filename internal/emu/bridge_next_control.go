@@ -162,24 +162,32 @@ func (m *Manager) finishNextBridgeStart(ctx context.Context, in *avd.Instance, m
 	// Regular starts preserve the fail-safe. An explicit locked install can
 	// recover its verified stale trial once, through the normal cold restart.
 	if opt.nextBridgeAction == "install" && opt.bridgeLocked && !opt.nextRestarted &&
-		m.nextBridgeFallback(ctx, in.Index, bootID, true) {
+		m.nextBridgeFallback(ctx, in.Index, bootID, true) == nextBridgeTrialCleared {
 		res.nextRestart = true
 		return
 	}
 	res.nextBridgeChecked = m.confirmNextBridge(ctx, in, bootID, opt.nextBridgeAction, settings)
 }
 
+const (
+	nextBridgeTrialMarked   = "MODAVD_BRIDGE_FALLBACK"
+	nextBridgeTrialUnmarked = "MODAVD_BRIDGE_FALLBACK_UNMARKED"
+	nextBridgeTrialCleared  = "MODAVD_BRIDGE_TRIAL_CLEARED"
+)
+
 // nextBridgeFallback checks the active, pinned module on this completed
-// boot, not the queued replacement. A fallback without a trial marker can
-// recover on a later cold boot. Only an explicit, locked install may
-// remove the straight, root-owned empty trial directory, and only on stock.
-func (m *Manager) nextBridgeFallback(ctx context.Context, i int, bootID string, clearTrial bool) bool {
+// boot, not the queued replacement. An empty receipt is not evidence of
+// fallback. Only an explicit, locked install may clear a verified marker.
+func (m *Manager) nextBridgeFallback(ctx context.Context, i int, bootID string, clearTrial bool) string {
 	if !isUUID(bootID) {
-		return false
+		return ""
 	}
 	script, receipt := nextBridgeFallbackScript(bootID, clearTrial)
 	got := m.shell(ctx, i, script, 0)
-	return got.Code == 0 && got.Out == receipt
+	if got.Code == 0 && (got.Out == receipt || !clearTrial && got.Out == nextBridgeTrialUnmarked) {
+		return got.Out
+	}
+	return ""
 }
 
 func nextBridgeFallbackScript(bootID string, clearTrial bool) (script, receipt string) {
@@ -208,15 +216,23 @@ check() {
 check ` + f[0].Name + " " + f[0].SHA256 + `
 check ` + f[1].Name + " " + f[1].SHA256 + `
 trial="$mod/.bridge-starting"
-[ "$(realpath "$trial")" = "$trial" ] && [ -d "$trial" ] && [ ! -L "$trial" ] || exit 1
+`
+	if !clearTrial {
+		script += `if [ ! -e "$trial" ] && [ ! -L "$trial" ]; then
+  echo ` + nextBridgeTrialUnmarked + `
+  exit 0
+fi
+`
+	}
+	script += `[ "$(realpath "$trial")" = "$trial" ] && [ -d "$trial" ] && [ ! -L "$trial" ] || exit 1
 [ "$(stat -c %u:%g "$trial")" = 0:0 ]
 `
-	receipt = "MODAVD_BRIDGE_FALLBACK"
+	receipt = nextBridgeTrialMarked
 	if clearTrial {
 		script += `[ "$(getprop ro.dalvik.vm.native.bridge)" = libndk_translation.so ]
 rmdir "$trial"
 `
-		receipt = "MODAVD_BRIDGE_TRIAL_CLEARED"
+		receipt = nextBridgeTrialCleared
 	}
 	return script + "echo " + receipt + "'", receipt
 }
@@ -310,6 +326,9 @@ func (m *Manager) nextBridgeCommand(ctx context.Context, i int, action string) (
 		// normal shutdown only with a complete process identity: a zero
 		// expected PID is not a guard against stopping another session.
 		if sr.qemu.PID == 0 || sr.qemu.Created == 0 || ctx.Err() != nil {
+			if sr.qemu.PID != 0 && sr.qemu.Created == 0 {
+				return result, sr, nextBridgeUnverifiedQemuError(i, sr.qemu.PID, startErr)
+			}
 			if startErr != nil {
 				return result, sr, startErr
 			}
@@ -317,6 +336,9 @@ func (m *Manager) nextBridgeCommand(ctx context.Context, i int, action string) (
 		}
 		stopped, err := m.Stop(ctx, i, StopOptions{expect: &sr.qemu, exactExpect: true})
 		if err == nil && stopped.Method == "kept" {
+			if stopped.unverifiedQemuPID != 0 {
+				return result, sr, nextBridgeUnverifiedQemuError(i, stopped.unverifiedQemuPID, startErr)
+			}
 			err = errBootStopped
 		}
 		if err == nil {
@@ -360,4 +382,20 @@ func (m *Manager) nextBridgeCommand(ctx context.Context, i int, action string) (
 		}
 	}
 	return result, sr, nil
+}
+
+// Keep the underlying start error and its code. An incomplete identity is never
+// permission to stop by PID; the user can request a normal stop by instance.
+func nextBridgeUnverifiedQemuError(i int, pid uint32, cause error) error {
+	message := fmt.Sprintf("无法核对实例 %d 的 QEMU（PID %d）创建时间，未自动关机", i, pid)
+	switch cause {
+	case nil:
+		cause = errBootStopped
+	case errBootStopped:
+		// The automatic stop was refused; the running guest did not shut down.
+	default:
+		message = fmt.Sprintf("无法核对实例 %d 的 QEMU（PID %d）创建时间，未自动关机：%s", i, pid, errs.As(cause).Message)
+	}
+	return errs.Wrap(errs.CodeOf(cause), cause, message).
+		WithAdvice(fmt.Sprintf("请确认实例 %d 仍在运行后，通过管理器正常关机，或在同一根目录运行 modavd stop %d", i, i))
 }

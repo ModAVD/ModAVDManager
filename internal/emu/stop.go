@@ -245,6 +245,10 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 	if opt.expect != nil && (differentBootProcess(*opt.expect, p) ||
 		opt.exactExpect && (opt.expect.PID == 0 || opt.expect.Created == 0 || p.PID == 0 || p.Created == 0)) {
 		res.Method = "kept"
+		if opt.exactExpect && p.PID != 0 && p.PID == opt.expect.PID &&
+			(p.Created == 0 || opt.expect.Created == 0) {
+			res.unverifiedQemuPID = p.PID
+		}
 		res.Warnings = c.Messages()
 		return res, nil
 	}

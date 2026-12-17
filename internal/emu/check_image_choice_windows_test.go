@@ -347,3 +347,103 @@ func TestCheckEveryEntryCounts(t *testing.T) {
 		t.Errorf("components = %+v", it)
 	}
 }
+
+// Use the actual Check on a Classic-only folder. The Next probes stay
+// visible as hints, without misleading the existing Classic boot gate or
+// claiming that present components need to be fetched.
+func TestCheckClassicOnlyScopesNextDiagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		name                             string
+		brokenMarker, accelFail, noImage bool
+	}{
+		{name: "untrusted marker", brokenMarker: true},
+		{name: "failed acceleration probe", accelFail: true},
+		{name: "each of the three hints is distinct", brokenMarker: true, accelFail: true, noImage: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := imageChoiceManager(t, true, !tc.noImage, true)
+			createClassic(t, m)
+			spec, _ := engine.For(engine.Next)
+			if tc.brokenMarker {
+				writeTestFile(t, filepath.Join(m.Root.EngineEmulatorDir(), spec.Launcher), "MZ marker no longer matches")
+			}
+			if tc.accelFail {
+				setAccelResults(m, accelPass, accelFail)
+			}
+			got := runImageCheck(t, m)
+			got.wantReady(t, true)
+			if !got.byKind[root.ClassicEngineName].Ready || got.byKind[root.NextEngineName].Ready {
+				t.Fatalf("independent engine verdicts: %s", got.raw)
+			}
+			for id, want := range map[string]bool{
+				"emulator-next": tc.brokenMarker, "acceleration-next": tc.accelFail, "new-instance": tc.noImage,
+			} {
+				it, found := got.byID[id]
+				if found != want || found && (it.OK == nil || *it.OK || it.Blocking || it.Reason == "" || it.Advice == "") {
+					t.Errorf("%s = %+v (found %t), want nonblocking failure %t", id, it, found, want)
+				}
+			}
+			if it := got.byID["acceleration-next"]; strings.Contains(it.Reason, "ModAVD 无法启动") {
+				t.Errorf("Next warning wrongly says ModAVD cannot boot: %+v", it)
+			}
+		})
+	}
+}
+
+// A mixed root is ready only when both engines' own launcher and acceleration
+// checks pass. A failure is not inherited by the other engine's boot gate.
+func TestCheckMixedRootChecksBothEngines(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		badBuild, badAccel engine.Kind
+	}{
+		{name: "both pass"},
+		{name: "classic build fails", badBuild: engine.Classic},
+		{name: "classic acceleration fails", badAccel: engine.Classic},
+		{name: "Next build fails", badBuild: engine.Next},
+		{name: "Next acceleration fails", badAccel: engine.Next},
+		{name: "both independently fail", badBuild: engine.Classic, badAccel: engine.Next},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := imageChoiceManager(t, true, true, true)
+			createClassic(t, m)
+			nextInstance(t, m)
+			spec, _ := engine.For(engine.Next)
+			switch tc.badBuild {
+			case engine.Classic:
+				writeTestFile(t, m.Root.QemuHeadlessExe(), "MZ unmarked Classic")
+			case engine.Next:
+				writeTestFile(t, filepath.Join(m.Root.EngineEmulatorDir(), spec.Launcher), "MZ new launcher; old marker")
+			}
+			switch tc.badAccel {
+			case engine.Classic:
+				setAccelResults(m, accelFail, accelPass)
+			case engine.Next:
+				setAccelResults(m, accelPass, accelFail)
+			}
+			got := runImageCheck(t, m)
+			for id, want := range map[string]bool{
+				"emulator-classic":     tc.badBuild != engine.Classic,
+				"acceleration-classic": tc.badAccel != engine.Classic,
+				"emulator":             tc.badBuild != engine.Next,
+				"acceleration":         tc.badAccel != engine.Next,
+			} {
+				it, ok := got.byID[id]
+				if !ok || it.OK == nil || *it.OK != want || !it.Blocking {
+					t.Errorf("%s = %+v, want blocking (ok=%t)", id, it, want)
+				}
+			}
+			wantReady := tc.badBuild == "" && tc.badAccel == ""
+			if got.res.Ready != wantReady && (wantReady && !got.otherBlockers() || !wantReady) {
+				t.Errorf("mixed root ready=%t, want %t: %s", got.res.Ready, wantReady, got.raw)
+			}
+			for _, k := range []engine.Kind{engine.Classic, engine.Next} {
+				e := got.byKind[string(k)]
+				want := tc.badBuild != k && tc.badAccel != k
+				if e.Ready != want {
+					t.Errorf("%s independent ready=%t, want %t: %s", k, e.Ready, want, got.raw)
+				}
+			}
+		})
+	}
+}

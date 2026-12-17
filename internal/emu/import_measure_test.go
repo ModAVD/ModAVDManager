@@ -47,7 +47,7 @@ func newCountingSource() *countingSource {
 			return "package:/data/app/~~x/a.game-1/base.apk\n", nil
 		case strings.Contains(script, "-mindepth 1 -maxdepth 1"):
 			return c.obb, nil
-		case strings.Contains(script, "-printf '%s"):
+		case strings.Contains(script, "-exec stat -c %s {} +"):
 			if c.failSize {
 				return "", errors.New("adb: device offline")
 			}
@@ -69,7 +69,7 @@ func (c *countingSource) sizeCommands() int {
 	defer c.mu.Unlock()
 	n := 0
 	for _, s := range c.scripts {
-		if strings.Contains(s, "-printf '%s") {
+		if strings.Contains(s, "-exec stat -c %s {} +") {
 			n++
 		}
 	}
@@ -167,7 +167,7 @@ func TestStaleOrUnusableCountsAreCountedAgain(t *testing.T) {
 	}
 	// an OBB file that appeared since: the import counts what the source has now (a kept count is not used, and a
 	// kept estimate whose list differs is not used either)
-	src.set(func() { src.obb = "fmain.obb\x00" })
+	src.set(func() { src.obb = "\x00./main.obb\x00" })
 	gs, err := m.gameSizesFor(ctx, dev, mumu, g, false)
 	if err != nil || len(gs.Resources) != 2 || gs.ResourceBytes != 10000 {
 		t.Fatalf("count with the new OBB: %+v %v", gs, err)

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -132,8 +133,12 @@ func TestB6HeadlessTrialNeedsProcessIdentity(t *testing.T) {
 			return &StartResult{Launched: true, nextBridgeChecked: true, qemu: q}, nil
 		}
 		result, err := m.Bridge(ctx, i, "uninstall")
-		if err != errBootStopped || result == nil || result.Stopped {
+		if !errors.Is(err, errBootStopped) || result == nil || result.Stopped {
 			t.Fatal("unidentified boot treated as our own", err)
+		}
+		if q.PID != 0 && (!strings.Contains(err.Error(), fmt.Sprintf("PID %d", q.PID)) ||
+			!strings.Contains(err.Error(), fmt.Sprintf("modavd stop %d", i))) {
+			t.Fatal("missing PID and normal-shutdown instructions", err)
 		}
 		if state, _ := m.Root.InstanceMeta(i).Get(avd.NextBridgeKey).Str(); state != nextBridgeRecovery {
 			t.Fatal("lost recovery on unidentified boot")
@@ -296,14 +301,16 @@ func TestB6PinnedPair(t *testing.T) {
 // repeat the list warning or change metadata for a known stock fallback.
 func TestB6InterruptedStartRecoveryRecord(t *testing.T) {
 	for _, tc := range []struct {
-		name                    string
-		mode                    bootSetup
-		receipt, warn, recovery bool
+		name, receipt, warning string
+		mode                   bootSetup
+		recovery               bool
 	}{
-		{"owned fallback", setupLaunched, true, true, true},
-		{"adopted fallback", setupAdopted, true, false, false},
-		{"missing receipt on cold boot", setupLaunched, false, false, false},
-		{"unknown list failure", setupAdopted, false, true, false},
+		{name: "owned marked fallback", mode: setupLaunched, receipt: nextBridgeTrialMarked, warning: "本次未加载执行桥", recovery: true},
+		{name: "owned unmarked fallback is a warning only", mode: setupLaunched, receipt: nextBridgeTrialUnmarked, warning: "未更改设置；下次冷启动会重试"},
+		{name: "adopted marked fallback", mode: setupAdopted, receipt: nextBridgeTrialMarked},
+		{name: "adopted unmarked fallback keeps existing warning", mode: setupAdopted, receipt: nextBridgeTrialUnmarked, warning: "名单未确认"},
+		{name: "missing receipt on cold boot", mode: setupLaunched},
+		{name: "unknown list failure", mode: setupAdopted, warning: "名单未确认"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, _ := portPlanRoot(t)
@@ -321,12 +328,12 @@ func TestB6InterruptedStartRecoveryRecord(t *testing.T) {
 			}
 			col := &logx.Collector{}
 			m = m.withLog(col.Sink())
-			fallback, tag := nextBridgeFallbackScript(b5ID, false)
+			fallback, _ := nextBridgeFallbackScript(b5ID, false)
 			m.ADB.Exec = func(_ context.Context, args []string, out, _ io.Writer) int {
 				switch args[len(args)-1] {
 				case fallback:
-					if tc.receipt {
-						fmt.Fprintln(out, tag)
+					if tc.receipt != "" {
+						fmt.Fprintln(out, tc.receipt)
 						return 0
 					}
 				case "sys.boot_completed":
@@ -350,8 +357,11 @@ func TestB6InterruptedStartRecoveryRecord(t *testing.T) {
 			if tc.recovery {
 				want = nextBridgeRecovery
 			}
-			if state != want || (len(col.Messages()) != 0) != tc.warn {
-				t.Fatalf("state=%q, messages=%q", state, col.Messages())
+			msgs := col.Messages()
+			warningOK := tc.warning == "" && len(msgs) == 0 ||
+				tc.warning != "" && len(msgs) == 1 && strings.Contains(msgs[0], tc.warning)
+			if state != want || !warningOK {
+				t.Fatalf("state=%q, messages=%q", state, msgs)
 			}
 			if tc.recovery {
 				q := fakeProcessAt(4216, time.Now())
@@ -385,14 +395,16 @@ func TestB6InterruptedStartRecoveryRecord(t *testing.T) {
 // launcher I/O are fakes, so a failed second launch can never leave a real QEMU.
 func TestB6NestedNextTrialFailureCleanup(t *testing.T) {
 	for _, tc := range []struct {
-		name                     string
-		pidDelta                 uint32
-		reused, missing, cleaned bool
+		name                                                    string
+		pidDelta                                                uint32
+		reused, missing, cleaned, firstMissing, launchedUnknown bool
 	}{
 		{name: "owned second boot", cleaned: true},
 		{name: "same PID reused", reused: true},
 		{name: "different PID", pidDelta: 1},
-		{name: "unverifiable creation time", missing: true},
+		{name: "unverifiable observed creation time after second boot", missing: true},
+		{name: "unverifiable creation time on failed second launch", launchedUnknown: true},
+		{name: "unverifiable creation time before restart", firstMissing: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, _ := portPlanRoot(t)
@@ -432,6 +444,9 @@ func TestB6NestedNextTrialFailureCleanup(t *testing.T) {
 				switch bootCount {
 				case 1:
 					current = first
+					if tc.firstMissing {
+						current.Created = 0
+					}
 					return &StartResult{Launched: true, qemu: first, nextRestart: true}, nil
 				case 2:
 					if !opt.nextRestarted || current.PID != 0 {
@@ -445,22 +460,34 @@ func TestB6NestedNextTrialFailureCleanup(t *testing.T) {
 					if tc.missing {
 						current.Created = 0
 					}
-					return &StartResult{Launched: true, qemu: second}, bootFailure
+					launched := second
+					if tc.launchedUnknown {
+						launched.Created = 0
+					}
+					return &StartResult{Launched: true, qemu: launched}, bootFailure
 				default:
 					t.Fatal("unbounded restart")
 					return nil, nil
 				}
 			}
 			result, err := m.Bridge(ctx, i, "uninstall")
-			if !errors.Is(err, bootFailure) || bootCount != 2 || result == nil || result.Stopped != tc.cleaned {
-				t.Fatalf("two cold boots must propagate the original error and accurate cleanup: %v %+v", err, result)
+			wantErr, wantBoots, wantStops := bootFailure, 2, []host.Process{first}
+			if tc.firstMissing {
+				wantErr, wantBoots, wantStops = errBootStopped, 1, nil
+			} else if tc.cleaned {
+				wantStops = append(wantStops, second)
 			}
-			wantStops := 1
-			if tc.cleaned {
-				wantStops++
+			if !errors.Is(err, wantErr) || bootCount != wantBoots || result == nil || result.Stopped != tc.cleaned {
+				t.Fatalf("the command must propagate the original error and accurate cleanup: %v %+v", err, result)
 			}
-			if len(stops) != wantStops || stops[0] != first || tc.cleaned && (stops[1] != second || current.PID != 0) || !tc.cleaned && current.PID == 0 {
+			if !slices.Equal(stops, wantStops) || (current.PID == 0) != tc.cleaned {
 				t.Fatalf("unsafe or missing cleanup: stopped=%+v current=%+v", stops, current)
+			}
+			msg := err.Error()
+			hasAdvice := strings.Contains(msg, fmt.Sprintf("PID %d", current.PID)) &&
+				strings.Contains(msg, fmt.Sprintf("modavd stop %d", i))
+			if want := tc.firstMissing || tc.missing || tc.launchedUnknown; hasAdvice != want {
+				t.Fatalf("manual stop advice present = %t, want %t: %v", hasAdvice, want, err)
 			}
 			if state, _ := m.Root.InstanceMeta(i).Get(avd.NextBridgeKey).Str(); state != nextBridgeRecovery {
 				t.Fatalf("failed trial lost recovery: %q", state)
