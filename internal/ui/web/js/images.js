@@ -72,9 +72,3 @@ export function fetchMode(check) {
   if (!c || c.classic) return '';
   return c.next ? 'next' : 'choice';
 }
-
-// The engine the create form starts on: the new engine when Android 17 is the only image on the disk, else classic.
-export function defaultCreateEngine(check) {
-  const c = imageChoice(check);
-  return c && !c.classic && c.next ? 'next' : 'classic';
-}

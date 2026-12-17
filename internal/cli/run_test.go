@@ -16,9 +16,11 @@ import (
 	"time"
 
 	"modavd/internal/appproxy"
+	"modavd/internal/avd"
 	"modavd/internal/buildinfo"
 	"modavd/internal/components"
 	"modavd/internal/emu"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/gamesource"
 	"modavd/internal/i18n"
@@ -1056,6 +1058,38 @@ func TestCommandsReachManager(t *testing.T) {
 				t.Errorf("%q: no summary", args)
 			}
 		}
+	}
+}
+
+func TestCreateEngineCLICompatibility(t *testing.T) {
+	t.Setenv(engine.PreviewEnv, "")
+	cases := []struct {
+		name  string
+		flags []string
+		kind  engine.Kind
+	}{
+		{name: "implicit Classic for existing scripts", kind: engine.Classic},
+		{name: "explicit Android 14", flags: []string{"--engine", "classic"}, kind: engine.Classic},
+		{name: "explicit Android 17", flags: []string{"--engine", "next"}, kind: engine.Next},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness()
+			var got engine.Kind
+			h.fake.create = func(req emu.CreateRequest) (*emu.InstanceInfo, error) {
+				spec, err := avd.EngineSpec(req.Engine)
+				if err != nil {
+					return nil, err
+				}
+				got = spec.Kind
+				in := sampleInstance(1)
+				return &in, nil
+			}
+			r := h.run(t, nil, append([]string{"create", "--json"}, tc.flags...)...)
+			if r.code != 0 || got != tc.kind {
+				t.Fatalf("create %v: exit %d, engine=%q, want %q; stderr %s", tc.flags, r.code, got, tc.kind, r.stderr)
+			}
+		})
 	}
 }
 

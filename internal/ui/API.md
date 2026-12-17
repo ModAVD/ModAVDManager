@@ -242,7 +242,7 @@ Apple Silicon macOS 的组件下载/导入使用 API35 Google Play ARM64 r9，�
 
 ### 引擎（新引擎（预览））
 
-新引擎（预览）在支持它的宿主上直接可选（第一版只有 Windows），不需要环境变量；经典仍是默认引擎。`RootInfo.engines` 是新建表单可以选的引擎（现在只有 `next`），`RootInfo.preview_engines` 在有额外引擎可选时为 `true`（预览机制还在，留给以后的引擎）。没有额外引擎时这两个字段都不出现，页面和经典实例的 JSON 与以前一样；在不支持新引擎的宿主上，带引擎参数的接口回 422 `unsupported`。
+管理器的新建对话框在宿主支持时把 Android 17（新引擎）排在首项并默认选中，Android 14（经典引擎）仍可选。不需要预览开关；缺组件仍走现有检查和补全流程。命令行和 HTTP 新建接口省略引擎时仍默认经典引擎。`RootInfo.engines` 是新建表单可以选的引擎（现在只有 `next`），`RootInfo.preview_engines` 在有额外引擎可选时为 `true`（预览机制还在，留给以后的引擎）。没有额外引擎时这两个字段都不出现，页面和经典实例的 JSON 与以前一样；在不支持新引擎的宿主上，带引擎参数的接口回 422 `unsupported`。
 
 - `RootInfo.engines`：新建表单可以选的引擎（现在只有 `next`），每项是 `{kind, known, boot, resume, bridge, play_store, kernelsu, guest_lib_patches, app_proxy, app_keepalive, diagnostics, gles32, disk:{info,compact,trim,download_disk,grow}, keymap, memory_choices, default_memory_mb}`。`memory_choices` 是它的内存档位（新引擎 3072 / 4096 / 6144，默认 6144）。
 - `InstanceInfo.engine`：`next` 是新引擎；没有这个字段是经典引擎。不认识的字符串照原样给出，键在但不对（不是字符串）时是 `unknown`（引擎不明：不能开机、新建、改设置或碰磁盘，只能列出、看信息和删除）。

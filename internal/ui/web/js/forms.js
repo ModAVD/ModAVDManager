@@ -3,9 +3,8 @@
 import { t, tNode, gap, semi, cap, enumComma } from './i18n.js';
 import { h, icon, btn, ibtn, showError, attr, setText } from './dom.js';
 import { api } from './api.js';
-import { S, update, subscribe, instance, lastJob, previewEngines } from './store.js';
+import { S, update, subscribe, instance, lastJob } from './store.js';
 import { can, engineCapsOf } from './enginecaps.js';
-import { defaultCreateEngine } from './images.js';
 import { openDialog, toast } from './ui.js';
 import { quoted, label, ownTitle, defaultName, uptime, fmtBytes, gpuModeText, rendererNote } from './format.js';
 import * as A from './actions.js';
@@ -228,13 +227,17 @@ export function openCreate(opts = {}) {
   const count = h('input', { class: 'input', id: 'c-count', type: 'number', min: '1', max: String(free.length), step: '1', value: '1', inputmode: 'numeric', 'aria-describedby': 'c-count-h' });
   const countHint = hint(countHintText, 'c-count-h');
   count.addEventListener('input', () => { attr(count, 'aria-invalid', null); countHint.textContent = countHintText; });
-  // The engine choice is there when the back end offers an engine beyond classic (RootInfo.engines, built from
-  // engine.Spec); the preview mechanism can still hold one back.
-  const engines = previewEngines() && Array.isArray(S.list.engines) ? S.list.engines : [];
-  // classic, unless Android 17 is the only system image on this root: then the new engine is what can boot here
-  const startEngine = engines.some((e) => e.kind === 'next') ? defaultCreateEngine(S.check) : 'classic';
+  // RootInfo.engines already filters for the host and for engines the server actually offers. The form's
+  // default is independent of installed components; the submit check still handles anything Next needs.
+  const engines = Array.isArray(S.list.engines) ? S.list.engines : [];
+  const hasNext = engines.some((e) => e.kind === 'next');
+  const startEngine = hasNext ? 'next' : 'classic';
   const engineField = engines.length
-    ? selectField('c-engine', 'engine', t('引擎'), [['classic', t('经典')], ...engines.map((e) => [e.kind, e.kind === 'next' ? t('新引擎（预览）') : e.kind])], startEngine)
+    ? selectField('c-engine', 'engine', t('引擎'), [
+      ...(hasNext ? [['next', 'Android 17']] : []),
+      ['classic', 'Android 14'],
+      ...engines.filter((e) => e.kind !== 'next').map((e) => [e.kind, e.kind]),
+    ], startEngine)
     : null;
   const disk = diskField('c', 'auto', 64, 16);
   const performance = performanceFields('c');
@@ -341,7 +344,7 @@ export function openCreate(opts = {}) {
     body: h('div', { class: 'dlg-body' }, h('div', { class: 'fields' },
       inputRow(t('名称'), title, titleHint),
       free.length > 1 && inputRow(t('数量'), count, countHint),
-      engineField && inputRow(t('引擎'), engineField.el, hint(t('新引擎还是预览功能，可选的项目较少。'), 'c-engine-h')),
+      engineField && inputRow(t('引擎'), engineField.el),
       performance.row,
       display.row,
       disk.rows), engineNote, box),
@@ -362,7 +365,7 @@ export function openCreate(opts = {}) {
           return;
         }
         snap = {
-          engine: engineField && engineField.el.value !== 'classic' ? engineField.el.value : '',
+          engine: engineField?.el.value || '',
           title: title.value.trim() || undefined,
           count: n,
           disk: d,
@@ -393,7 +396,7 @@ export function openCreate(opts = {}) {
           return { title: t('正在新建实例 {index}', { index: res.index }), text: t('后台无头开机做完初始化后关机，{time}；关掉窗口也会在后台做完。', { time: CREATE_TIME }) };
         });
       };
-      if (!snap.engine) {
+      if (!snap.engine || snap.engine === 'classic') {
         hideEngineNote();
         create();
         return;
