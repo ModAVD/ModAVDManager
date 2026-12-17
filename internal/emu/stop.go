@@ -277,7 +277,6 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 		method, synced, err = runStop(ctx, mm.Log, i, opt.Force, started, ops)
 	}
 	res.Method, res.Synced = method, synced
-	trace.finish(method, err)
 	if err == nil && in.Engine == engine.Next {
 		// The engine is gone. The window program follows it within seconds; one that does not is ended by its
 		// recorded PID (never looked up by name). What is left of the stop budget bounds the wait.
@@ -285,8 +284,11 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 		if left := stopBudget - time.Since(started); left < wait {
 			wait = max(left, time.Second)
 		}
+		trace.mark("window", "start")
 		mm.settleWindowProgram(i, p, wait)
+		trace.mark("window", "done")
 	}
+	trace.finish(method, err)
 	res.Seconds = time.Since(started).Seconds()
 	res.Warnings = c.Messages()
 	if err != nil {
