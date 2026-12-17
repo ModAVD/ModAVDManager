@@ -207,14 +207,11 @@ function makeCard(i) {
   //    tone-warn / tone-err when the guest says part of it does not work.
   // 按应用走代理 is on: the mark opens its dialog (title and aria-label are set in updateCard)
   c.pmark = btn('pmark', icon('cat'), () => openProxy(i), { hidden: true });
-  // the Google Play Store is in (InstanceInfo.play_store): a mark only; adding and removing it are in 更多操作
-  const store = t('已装 Google Play 商店');
-  c.smark = h('span', { class: 'smark', role: 'img', title: store, 'aria-label': store, hidden: true, text: 'G' });
   // KernelSU is configured: the letter K, the name is in the title and aria-label
   const kernelSU = t('已配置 KernelSU');
   c.kmark = h('span', { class: 'kmark', role: 'img', title: kernelSU, 'aria-label': kernelSU, hidden: true, text: 'K' });
   // running without a window (started by the CLI or AUTO-MAS): a mark after the others; it comes and goes with the
-  // run state, so being last it never moves the G or KernelSU marks (ModAVD/ModAVD#377)
+  // run state, so being last it never moves the KernelSU mark (ModAVD/ModAVD#377)
   const headlessTip = t('无头：命令行开的，没有窗口，可以在这里关机');
   c.hmark = h('span', { class: 'hmark', role: 'img', title: headlessTip, 'aria-label': headlessTip, hidden: true }, icon('monitorOff'));
   // The engine, when more than the classic one is offered: the Android version (17 = the new engine, 14 = classic; text
@@ -255,7 +252,7 @@ function makeCard(i) {
   c.lbar = h('div', { class: 'bar card-lbar', 'aria-hidden': 'true' }, c.lfill);
   c.el = h('article', { class: 'card', 'aria-labelledby': `card-t-${i}` }, c.screen,
     h('div', { class: 'card-body' },
-      h('div', { class: 'card-head' }, h('div', { class: 'card-titles' }, h('div', { class: 'card-tline' }, c.title, c.pmark, c.smark, c.kmark, c.hmark, c.adbTag), c.sub, c.lmsg), c.pill),
+      h('div', { class: 'card-head' }, h('div', { class: 'card-titles' }, h('div', { class: 'card-tline' }, c.title, c.pmark, c.kmark, c.hmark, c.adbTag), c.sub, c.lmsg), c.pill),
       h('div', { class: 'card-meta' }, h('div', { class: 'card-cfg' }, c.cfg, c.cfgFull), c.more),
       c.adbList),
     h('div', { class: 'card-actions' }, c.primary, c.view, h('span', { class: 'spacer' })),
@@ -351,7 +348,6 @@ function updateCard(c, inst) {
     c.pmark.title = t('按应用走代理：{text}', { text: pm.text });
     attr(c.pmark, 'aria-label', c.pmark.title);
   }
-  c.smark.hidden = !inst.play_store;
   c.kmark.hidden = !inst.kernelsu;
 
   c.phTile.replaceChildren((v.key === 'offline' || v.key === 'error') ? icon('power') : c.phNum);
@@ -515,7 +511,7 @@ function menuItems(c) {
       title: t('先回收已删除文件占的空间再整理；实例开着时先关机，做完按原来的方式开回来'),
       run: () => openDiskReclaim(i) },
     // 复制 copies the whole instance (data disk included), so it must be off too
-    can(inst, 'clone') && { label: t('复制实例'), icon: 'copy', disabled: inst.status !== 'offline' || fresh || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.clone(i) },
+    inst.engine === 'next' && can(inst, 'clone') && { label: t('复制实例'), icon: 'copy', disabled: inst.status !== 'offline' || fresh || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.clone(i) },
     { label: t('查看日志'), icon: 'file', run: () => openLogs(i) },
     { label: t('打开目录'), icon: 'folder', run: () => A.openFolder('instance', i) },
     { sep: true },

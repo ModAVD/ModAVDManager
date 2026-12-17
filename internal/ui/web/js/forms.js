@@ -227,24 +227,14 @@ export function openCreate(opts = {}) {
   const count = h('input', { class: 'input', id: 'c-count', type: 'number', min: '1', max: String(free.length), step: '1', value: '1', inputmode: 'numeric', 'aria-describedby': 'c-count-h' });
   const countHint = hint(countHintText, 'c-count-h');
   count.addEventListener('input', () => { attr(count, 'aria-invalid', null); countHint.textContent = countHintText; });
-  // RootInfo.engines already filters for the host and for engines the server actually offers. The form's
-  // default is independent of installed components; the submit check still handles anything Next needs.
-  const engines = Array.isArray(S.list.engines) ? S.list.engines : [];
-  const hasNext = engines.some((e) => e.kind === 'next');
-  const startEngine = hasNext ? 'next' : 'classic';
-  const engineField = engines.length
-    ? selectField('c-engine', 'engine', t('引擎'), [
-      ...(hasNext ? [['next', 'Android 17']] : []),
-      ['classic', 'Android 14'],
-      ...engines.filter((e) => e.kind !== 'next').map((e) => [e.kind, e.kind]),
-    ], startEngine)
-    : null;
+  // There is one creation engine. The component check handles missing Next files.
+  const next = S.list.engines?.find((e) => e.kind === 'next');
   const disk = diskField('c', 'auto', 64, 16);
   const performance = performanceFields('c');
   const display = displayFields('c');
   // Everything the user can edit. A component check locks it all (the engine choice too): its answer must land on
   // the form it was asked about, not on one that changed while it was on its way.
-  const lockables = [title, count, engineField?.el, ...performance.lockables, ...display.lockables, ...disk.lockables].filter(Boolean);
+  const lockables = [title, count, ...performance.lockables, ...display.lockables, ...disk.lockables].filter(Boolean);
   const lockForm = (on) => { for (const el of lockables) el.disabled = on; };
   // The new engine's components before a create: its own report (GET /api/components?engine=next), the API 37
   // image from the download, the engine itself only from the package. Hidden until something is missing.
@@ -323,19 +313,9 @@ export function openCreate(opts = {}) {
     }
     then();
   };
-  if (engineField) {
-    // the memory steps and the data disk of the selected engine; once at the start too, when it starts on the new one
-    const applyEngine = () => {
-      const opt = engines.find((e) => e.kind === engineField.el.value);
-      performance.setMemory(opt?.memory_choices?.length ? opt.memory_choices : MEM, opt?.default_memory_mb || 6144);
-      disk.setFixed(!!opt && !opt.disk?.grow);
-    };
-    engineField.el.addEventListener('change', () => {
-      pending = null;
-      hideEngineNote();
-      applyEngine();
-    });
-    if (startEngine !== 'classic') applyEngine();
+  if (next) {
+    performance.setMemory(next.memory_choices?.length ? next.memory_choices : MEM, next.default_memory_mb || 6144);
+    disk.setFixed(!next.disk?.grow);
   }
   // language and time zone: none here, the server sets both once from Windows (ModAVD/ModAVD#372)
   const box = errorBox();
@@ -345,7 +325,6 @@ export function openCreate(opts = {}) {
     body: h('div', { class: 'dlg-body' }, h('div', { class: 'fields' },
       inputRow(t('名称'), title, titleHint),
       free.length > 1 && inputRow(t('数量'), count, countHint),
-      engineField && inputRow(t('引擎'), engineField.el),
       performance.row,
       display.row,
       disk.rows), engineNote, box),
@@ -366,7 +345,7 @@ export function openCreate(opts = {}) {
           return;
         }
         snap = {
-          engine: engineField?.el.value || '',
+          engine: 'next',
           title: title.value.trim() || undefined,
           count: n,
           disk: d,
@@ -397,17 +376,6 @@ export function openCreate(opts = {}) {
           return { title: t('正在新建实例 {index}', { index: res.index }), text: t('后台无头开机做完初始化后关机，{time}；关掉窗口也会在后台做完。', { time: CREATE_TIME }) };
         });
       };
-      if (!snap.engine || snap.engine === 'classic') {
-        hideEngineNote();
-        // An explicitly selected Classic on a Next-capable host still needs its own image.
-        const missing = S.check?.engine_checks?.find((e) => e.kind === 'classic')?.missing;
-        if (snap.engine === 'classic' && openFetch && missing?.includes('system-image') && !missing.includes('emulator')) {
-          openFetch({ engine: 'classic' });
-          return;
-        }
-        create();
-        return;
-      }
       pending = snap;
       void checkEngine(snap, create);
     },

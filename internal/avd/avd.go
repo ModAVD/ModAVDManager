@@ -870,6 +870,20 @@ const StockInstallerKey = "stockInstaller"
 // allowed by the preview mechanism (ENGINE-DESIGN §7.8; no engine is behind it
 // in this version) and runnable on this host. It returns the engine's
 // description so callers write the same values.
+// ClassicCreationRetired is shared by the create/clone and obsolete download entry points.
+const ClassicCreationRetired = "不再支持新建安卓 14 实例，已有的安卓 14 实例照常能用"
+
+// NewInstanceSpec is for new instances only, never for opening, repairing or updating existing instances.
+func NewInstanceSpec(k engine.Kind) (engine.Spec, error) {
+	if k == "" {
+		k = engine.Next
+	}
+	if k == engine.Classic {
+		return engine.Spec{}, errs.New(errs.Usage, ClassicCreationRetired)
+	}
+	return EngineSpec(k)
+}
+
 func EngineSpec(k engine.Kind) (engine.Spec, error) {
 	kind, ok := engine.Parse(string(k))
 	if !ok {

@@ -52,10 +52,11 @@ const (
 
 // Check runs all host checks (path, components, emulator, acceleration, vulkan, disk).
 func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, error) {
-	comps := m.Root.Components()
-	// The engines beyond classic this host can run; the new engine is one of
-	// them on Windows, with or without the preview variable.
+	// The check panel reflects requirements for new Next instances and any existing Classic instances.
+	// Keep the separate per-engine boot checks, especially when only one engine is ready.
 	showEngines := len(m.engineOptions()) > 0
+	needClassic := m.needsClassicComponents()
+	comps := checkComponentRows(m.Root.Components(), componentsFor(m.Root, engine.Next), showEngines, needClassic)
 
 	// The slow ones (a child process each) run side by side, like AUTO-MAS run_prechecks.
 	// The acceleration probe is per engine (its own launcher, its own cache entry, as
@@ -74,15 +75,24 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 		return nil, err
 	}
 
-	// Where the new engine is usable either system image meets the image item; otherwise (and for every root that has
-	// Android 14) it is the classic check as it was. Where Android 17 alone meets it, the acceleration item is the new
-	// engine's too (rootAccelerationItem): that is the only engine this root can boot.
-	choice := ImageChoiceOf(m.Root)
+	hostAccel, hostEmulator := accel, platformEmulatorItem(m.emulatorFacts())
+	if showEngines {
+		hostAccel, hostEmulator = nextAccel, platformEmulatorItem(m.emulatorFactsFor(engine.Next))
+	}
+	componentCheck := componentsItem(comps, func(missing []string) string {
+		if slices.Contains(missing, root.SystemImageName) {
+			return root.ClassicImageMissing
+		}
+		if showEngines {
+			return m.missingAdviceFor(engine.Next, missing)
+		}
+		return m.missingAdvice(missing)
+	})
 	items := []CheckItem{
 		pathItem(m.Root.Dir),
-		componentsItemFor(comps, choice, m.missingAdvice),
-		platformEmulatorItem(m.emulatorFacts()),
-		rootAccelerationItem(choice, accel, nextAccel),
+		componentCheck,
+		hostEmulator,
+		hostAccel,
 		vulkan,
 		m.diskItemNow(),
 	}
@@ -90,8 +100,26 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 	if it, ok := portsItem(m.Root.Ports(), m.Root.CheckPorts()); ok {
 		items = append(items[:1], append([]CheckItem{it}, items[1:]...)...)
 	}
-	res := &CheckResult{RootInfo: m.RootInfo(), Ready: true, Items: items, Components: ComponentStatuses(comps),
-		SystemImage: SystemImageInfoFor(choice)}
+	res := &CheckResult{RootInfo: m.RootInfo(), Ready: true, Items: items, Components: ComponentStatuses(comps)}
+	if showEngines {
+		// Explicitly distinguish this direct list of required rows from the older either-image view.
+		res.SystemImage = &SystemImageInfo{Choice: false, SatisfiedBy: []string{}, Images: []SystemImageState{}}
+		for _, c := range comps {
+			kind := ""
+			switch c.ID {
+			case "system-image":
+				kind = root.NextEngineName
+			case "classic-system-image":
+				kind = root.ClassicEngineName
+			}
+			if kind != "" {
+				res.SystemImage.Images = append(res.SystemImage.Images, SystemImageState{Kind: kind, Name: c.Name, Installed: c.Installed})
+				if c.Installed {
+					res.SystemImage.SatisfiedBy = append(res.SystemImage.SatisfiedBy, kind)
+				}
+			}
+		}
+	}
 	if _, failed := firstBlockingFailure(items); failed {
 		res.Ready = false
 	}
@@ -104,6 +132,43 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 		})
 	}
 	return res, nil
+}
+
+func (m *Manager) needsClassicComponents() bool {
+	instances, err := avd.List(m.Root)
+	if err != nil {
+		return true // an unreadable inventory must not hide an existing Classic requirement
+	}
+	for _, in := range instances {
+		if in.Engine != engine.Next {
+			return true
+		}
+	}
+	return false
+}
+
+// checkComponentRows does not change components status or the engine-specific boot checks.
+func checkComponentRows(classic, next []root.ComponentStatus, useNext, needClassic bool) []root.ComponentStatus {
+	base := classic
+	if useNext {
+		base = next
+	}
+	var out []root.ComponentStatus
+	for _, c := range base {
+		if !useNext && c.ID == "system-image" && !needClassic {
+			continue
+		}
+		out = append(out, c)
+	}
+	if useNext && needClassic {
+		for _, c := range classic {
+			if c.ID == "system-image" {
+				c.ID = "classic-system-image"
+				out = append(out, c)
+			}
+		}
+	}
+	return out
 }
 
 // engineChecks is each engine's boot gate for the page, next to the root's one

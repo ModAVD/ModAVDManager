@@ -26,6 +26,7 @@ export function imageChoice(check) {
   const row = check && (check.components || []).find((x) => x.id === 'system-image');
   if (!row) return null;
   const si = check.system_image;
+  if (si?.choice === false) return null; // the current server names its required rows directly
   if (si && si.choice && Array.isArray(si.satisfied_by)) {
     // Android 14 is not installed and the new engine is usable: the back end's answer
     return { classic: si.satisfied_by.includes('classic'), next: si.satisfied_by.includes('next'), row };

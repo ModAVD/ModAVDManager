@@ -356,7 +356,7 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 	if err != nil {
 		return nil, err
 	}
-	spec, err := avd.EngineSpec(kind)
+	spec, err := avd.NewInstanceSpec(kind)
 	if err != nil {
 		// The engine choice (the preview mechanism, when one is still behind it,
 		// and the host) is checked before any disk is copied (RegisterCopy

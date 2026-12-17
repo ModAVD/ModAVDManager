@@ -225,10 +225,7 @@ func listNotes(in emu.InstanceInfo) []string {
 	if in.SoftwareRenderer {
 		notes = append(notes, "软件渲染")
 	}
-	// the record only (InstanceInfo.PlayStore), as the manager's card shows it; a partial install is not marked
-	if in.PlayStore {
-		notes = append(notes, "已装 Google Play 商店")
-	}
+
 	if in.KernelSU {
 		notes = append(notes, "已配置 KernelSU")
 	}

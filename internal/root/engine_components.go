@@ -224,8 +224,17 @@ const (
 
 // MissingErrorFor is MissingError for one engine. For the classic engine it is
 // exactly MissingError().
+const ClassicImageMissing = "安卓 14 镜像缺失，已不再提供下载"
+const ClassicImageDownloadRetired = "安卓 14 镜像和商店组件已不再提供下载"
+
 func (r *Root) MissingErrorFor(kind string, missing []string) *errs.Error {
 	if kind != NextEngineName {
+		if len(missing) == 0 {
+			missing = r.MissingFor(kind)
+		}
+		if containsString(missing, SystemImageName) {
+			return errs.New(errs.NotReady, ClassicImageMissing)
+		}
 		return r.MissingError(missing)
 	}
 	if len(missing) == 0 {
