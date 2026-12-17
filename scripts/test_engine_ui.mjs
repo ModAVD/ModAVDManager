@@ -1566,3 +1566,21 @@ test('the Play Store download with Android 14 installed is the request it always
     assert.equal(post.body.play_store, true);
   }
 });
+test('E33 keeps diagnostics on Android 17 for a declared Next-only package', async () => {
+  const { mod } = await load('images.js', { 'i18n.js': { t: (x) => x } });
+  for (const installed of [false, true]) {
+    const row = { id: 'system-image', name: 'Android 17', installed };
+    const check = {
+      components: [row, { id: 'window', optional: true, installed: false }],
+      system_image: { choice: false, images: [{ kind: 'next', installed }], satisfied_by: installed ? ['next'] : [] },
+      engine_checks: [{ kind: 'next', ready: installed, missing: installed ? [] : ['system-image'] }],
+    };
+    assert.deepEqual(plain(mod.requiredComponents(check)), [row]);
+    assert.deepEqual(plain(mod.optionalImages(check)), []);
+    assert.equal(mod.fetchMode(check), 'next');
+    assert.equal(mod.defaultCreateEngine(check), 'next');
+  }
+  const classic = { components: [{ id: 'system-image', name: 'Android 14', installed: true }] };
+  assert.equal(mod.fetchMode(classic), '');
+  assert.equal(mod.defaultCreateEngine(classic), 'classic');
+});

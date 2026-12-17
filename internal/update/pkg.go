@@ -659,21 +659,28 @@ func checkEmulator(emu string, want root.EmuBuild, target Version) error {
 	// to scan).
 	nextDir := filepath.Join(emu, root.NextEngineDir)
 	if fi, err := os.Stat(nextDir); err == nil && fi.IsDir() {
-		files := append(root.NextEngineKeyFiles(), root.EngineMarkerFile)
-		for _, rel := range files {
-			regular, err := regularPackageFile(filepath.Join(nextDir, filepath.FromSlash(rel)))
-			if err != nil {
-				return err
-			}
-			if !regular {
-				return packageError("包里的 sdk/emulator/%s/%s 不存在或不是普通文件", root.NextEngineDir, filepath.ToSlash(rel))
-			}
-		}
-		if _, state := root.ReadEngineMarker(nextDir); state != root.EngineMarkerOK {
-			return packageError("包里的新引擎不是 ModAVD 的自编版（%s）", state.Problem())
-		}
+		_, err := checkNextEngine(nextDir)
+		return err
 	}
 	return nil
+}
+
+func checkNextEngine(dir string) (root.EngineMarker, error) {
+	files := append(root.NextEngineKeyFiles(), root.EngineMarkerFile)
+	for _, rel := range files {
+		regular, err := regularPackageFile(filepath.Join(dir, filepath.FromSlash(rel)))
+		if err != nil {
+			return root.EngineMarker{}, err
+		}
+		if !regular {
+			return root.EngineMarker{}, packageError("包里的 sdk/emulator/%s/%s 不存在或不是普通文件", root.NextEngineDir, filepath.ToSlash(rel))
+		}
+	}
+	m, state := root.ReadEngineMarker(dir)
+	if state != root.EngineMarkerOK {
+		return root.EngineMarker{}, packageError("包里的新引擎不是 ModAVD 的自编版（%s）", state.Problem())
+	}
+	return m, nil
 }
 
 // fileContains scans p in 4 MiB chunks (with overlap) for needle. A missing file has no match; other I/O errors propagate.
@@ -716,6 +723,7 @@ func (l layout) verifyPackage(target Version, tag string) (string, error) {
 		return "", err
 	}
 	verified := "zip"
+	var files map[string]fileSpec
 	switch {
 	case !ok && requiresManifest(tag):
 		return "", packageError("%s 的包里没有 %s，不装", tag, manifestName)
@@ -723,7 +731,7 @@ func (l layout) verifyPackage(target Version, tag string) (string, error) {
 		if err := checkPackageManifest(m, target); err != nil {
 			return "", err
 		}
-		files, err := manifestFiles(m)
+		files, err = manifestFiles(m)
 		if err != nil {
 			return "", err
 		}
@@ -741,7 +749,7 @@ func (l layout) verifyPackage(target Version, tag string) (string, error) {
 		}
 		verified = "manifest"
 	}
-	if err := checkEmulator(l.pkgAt("sdk/emulator"), manifestBuild(m, target), target); err != nil {
+	if err := l.checkPackageEmulator(m, files, target); err != nil {
 		return "", err
 	}
 	return verified, nil
@@ -753,7 +761,7 @@ func (l layout) buildStage(target Version) error {
 	if err != nil {
 		return err
 	}
-	if err := checkEmulator(l.pkgAt("sdk/emulator"), manifestBuild(m, target), target); err != nil {
+	if err := l.checkPackageEmulator(m, nil, target); err != nil {
 		return err
 	}
 	if err := removeTree(l.stage()); err != nil {

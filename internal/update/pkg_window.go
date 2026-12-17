@@ -1,0 +1,128 @@
+package update
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"modavd/internal/jsonord"
+	"modavd/internal/root"
+)
+
+const emulatorPrefix = "sdk/emulator/"
+
+// A package without a separate window keeps the classic verification path.
+// A standalone window declares its fixed path in the verified main manifest;
+// a missing classic file alone never selects the new contract.
+func (l layout) checkPackageEmulator(m *jsonord.Obj, files map[string]fileSpec, target Version) error {
+	emu := l.pkgAt("sdk/emulator")
+	if !root.CurrentPlatform().Windows() {
+		return checkEmulator(emu, manifestBuild(m, target), target)
+	}
+	windowDir := filepath.Join(emu, root.StandaloneWindowDir)
+	_, err := os.Lstat(windowDir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	var window *jsonord.Obj
+	if m != nil {
+		window = m.Get("window").Obj()
+	}
+	declared := manifestString(window, "file") == root.StandaloneWindowExe
+	if !declared && err != nil {
+		return checkEmulator(emu, manifestBuild(m, target), target)
+	}
+	schema, _ := m.Get("schema").Int()
+	if !declared || schema != 1 {
+		return packageError("包里的独立窗口必须在清单里声明：%s", root.StandaloneWindowExe)
+	}
+	if files == nil {
+		// verifyPackage has already checked the complete file tree. When
+		// building stage, load the same declaration and recheck its shape.
+		files, err = manifestFiles(m)
+		if err != nil {
+			return err
+		}
+	}
+	entries := make(map[string]fileSpec, len(files))
+	classic := false
+	for rel, spec := range files {
+		key := strings.ToLower(rel)
+		if _, dup := entries[key]; dup {
+			return packageError("清单里有写错的条目: %q", rel)
+		}
+		entries[key] = spec
+		classic = classic || root.WindowsClassicEmulatorFile(rel)
+	}
+
+	windowSpec, ok := entries[emulatorPrefix+root.StandaloneWindowExe]
+	size, _ := window.Get("size").Int()
+	sum := manifestString(window, "sha256")
+	if !ok || size <= 0 || windowSpec.size != size || !strings.EqualFold(windowSpec.sha256, sum) {
+		return packageError("包里的独立窗口大小或校验值与清单不一致")
+	}
+	if _, legacy := entries[emulatorPrefix+root.WindowProgramName]; legacy {
+		return packageError("包里不能同时放独立和旧版窗口程序")
+	}
+	layout := root.WindowLayout{Dir: windowDir, Standalone: true}
+	for _, name := range layout.RequiredFiles() {
+		if err := l.requireEmulatorEntry(entries, root.StandaloneWindowDir+"/"+name); err != nil {
+			return err
+		}
+	}
+
+	// Keeping any part of the classic engine is not an excuse to accept
+	// an incomplete copy of it. A dual-engine package still runs the
+	// original classic build/source marker checks.
+	if classic {
+		if err := checkEmulator(emu, manifestBuild(m, target), target); err != nil {
+			return err
+		}
+	}
+
+	// Every independent-window package carries Next. Its checked marker
+	// must agree with the release manifest's declared engine build; an
+	// older valid build may be reused, but not a future build.
+	for _, name := range append(root.NextEngineKeyFiles(), root.EngineMarkerFile) {
+		if err := l.requireEmulatorEntry(entries, root.NextEngineDir+"/"+name); err != nil {
+			return err
+		}
+	}
+	marker, err := checkNextEngine(filepath.Join(emu, root.NextEngineDir))
+	if err != nil {
+		return err
+	}
+	next := m.Get("engine_next").Obj()
+	version, ok := ParseVersion(marker.Version)
+	build, buildOK := root.ParseEmuBuild(marker.Version)
+	if !ok || !buildOK || !build.AtLeast(root.MinEmulatorBuild) || target.Less(version) ||
+		marker.Version != manifestString(next, "version") || marker.BaseCommit == "" ||
+		!strings.EqualFold(marker.BaseCommit, manifestString(next, "base_commit")) {
+		return packageError("包里的新引擎构建与清单不一致")
+	}
+	if !classic {
+		// Disk tools and Next's launch prefetch are shared payload, not a
+		// reason to keep the classic engine. They stay in the swap container.
+		for _, name := range []string{"qemu-img.exe", "resources/modavd/modavd-prefetch"} {
+			if err := l.requireEmulatorEntry(entries, name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (l layout) requireEmulatorEntry(entries map[string]fileSpec, name string) error {
+	rel := emulatorPrefix + name
+	if spec, ok := entries[strings.ToLower(rel)]; ok && spec.size > 0 {
+		regular, err := regularPackageFile(l.pkgAt(rel))
+		if err != nil {
+			return err
+		}
+		if regular {
+			return nil
+		}
+	}
+	return packageError("包里的 sdk/emulator/%s 不存在或不是普通文件", name)
+}

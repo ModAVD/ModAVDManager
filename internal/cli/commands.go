@@ -1575,6 +1575,9 @@ func runComponents(c *cmdCtx) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		if !c.inv.isSet("engine") && r.NextOnlyPackage() {
+			kind = engine.Next
+		}
 		res := &ComponentsStatusResult{Root: r.Dir, Components: emu.ComponentStatuses(r.Components()),
 			KernelSU: components.KernelSUState(r)}
 		if kind != engine.Next {

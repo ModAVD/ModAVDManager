@@ -567,9 +567,9 @@ type CheckResult struct {
 	SystemImage *SystemImageInfo `json:"system_image,omitempty"`
 }
 
-// SystemImageInfo is the system image item of the required check on a root where Android 14 or Android 17 may be
-// used. Choice is true then; SatisfiedBy names the installed images that meet it ("classic" = Android 14, "next" =
-// Android 17), empty while neither is installed. Images lists both.
+// SystemImageInfo reports how the system image requirement is met. Choice
+// lists both images where either may be used. A Next-only package lists only
+// its Android 17 image, with Choice false. SatisfiedBy lists installed kinds.
 type SystemImageInfo struct {
 	Choice      bool               `json:"choice"`
 	SatisfiedBy []string           `json:"satisfied_by"`

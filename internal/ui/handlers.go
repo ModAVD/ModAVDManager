@@ -575,10 +575,13 @@ func (s *server) handleComponents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	// ?engine=next is the new engine's component list (its launcher, the API 37
-	// image); without it the response is exactly the classic one. The preview
-	// switch is checked as on every other entry point.
-	if name := r.URL.Query().Get("engine"); name != "" {
+	// With no explicit engine, only a deliberately Next-only package uses
+	// the new engine's list rather than the classic one.
+	name := r.URL.Query().Get("engine")
+	if name == "" && s.root != nil && s.root.NextOnlyPackage() {
+		name = string(engine.Next)
+	}
+	if name != "" {
 		k, ok := engine.Parse(name)
 		if !ok {
 			writeError(w, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", name))

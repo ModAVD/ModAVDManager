@@ -18,9 +18,8 @@ import (
 	"modavd/internal/root"
 )
 
-// ProgramName is the window program's executable name. It ships next to the
-// classic engine, in <sdk>\emulator.
-const ProgramName = "fishtank.exe"
+// ProgramName is the executable's name in either supported window layout.
+const ProgramName = root.WindowProgramName
 
 // Record is the content of Path.
 type Record struct {
@@ -57,9 +56,9 @@ func Read(r *root.Root, i int) (Record, bool) {
 	return rec, true
 }
 
-// Exe is the window program of this installation: <sdk>\emulator\fishtank.exe.
+// Exe is the window program selected by this installation's layout.
 func Exe(r *root.Root) string {
-	return filepath.Join(r.RuntimeSDK(), "emulator", ProgramName)
+	return r.WindowProgramLayout().Exe()
 }
 
 // SamePath: a and b name the same executable. Compared case-insensitively
