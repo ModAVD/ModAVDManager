@@ -1,2 +1,2 @@
-管理器首次打开经典引擎实例时会提示迁移到安卓 17，并提供导入游戏入口。
-The manager's first Classic start suggests moving to Android 17 and offers a shortcut to import games.
+Windows 管理器首次启动安卓 14 实例时只提示一次，可通过「导入游戏」迁移至安卓 17。
+On Windows, the first Android 14 start offers a one-time prompt to import games into Android 17.

@@ -1,2 +1,2 @@
-本机导入游戏时按游戏自己的身份读取源实例的资源，权限为 700 的目录也能导入。
-Local game import reads source resources as the game's own user, so mode 700 directories are imported too.
+本机导入游戏时会保留源游戏能读取的资源，并提示仍无法读取的目录。
+Local game imports keep resources readable by the source game and warn about any directories still skipped.

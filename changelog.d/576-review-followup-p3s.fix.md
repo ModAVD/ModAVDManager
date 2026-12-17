@@ -1,2 +1,2 @@
-执行桥回退提示更明确，电脑检查分开显示经典和新引擎的问题。
-Execution bridge fallback is clearer, and the system check reports Classic and Next engine problems separately.
+管理器会更清楚地说明新引擎执行桥回退的原因。
+The manager gives a clearer explanation when the Next bridge falls back.

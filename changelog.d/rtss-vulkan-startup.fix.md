@@ -1,2 +1,2 @@
-Windows 上避免 RTSS 的 Vulkan 叠加层导致模拟器开机崩溃
-Avoid a Windows emulator startup crash caused by the RTSS Vulkan overlay
+Windows 上启动经典引擎时会避开 RTSS 的 Vulkan 叠加层。
+On Windows, Classic starts without the RTSS Vulkan overlay.
