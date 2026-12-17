@@ -712,17 +712,17 @@ test('an engine this version does not know offers nothing that would change it',
 
 // ---- the primary button, the screen and the list row: the same judgment as the menu (cards.js)
 
-test('an offline instance of an unknown engine: the power button and the screen send nothing', async () => {
+test('an offline instance of an unknown engine: the card screen and the list 开机 send nothing', async () => {
   const m = await card({ engine: 'bogus' }, { caps: UNKNOWN_CAPS });
   assert.equal(m.c.primary.dataset.mode, 'start');
   assert.equal(m.c.primary.getAttribute('aria-disabled'), 'true');
   assert.equal(m.c.primary.title, '引擎不明');
   assert.equal(m.c.screen.getAttribute('tabindex'), null);
   assert.equal(m.c.screen.getAttribute('aria-disabled'), 'true');
-  assert.equal(m.c.screen.getAttribute('aria-label'), null);
-  m.c.screen.dispatch('click'); // the screen starts nothing (ModAVD/ModAVD#663)
+  assert.equal(m.c.screen.getAttribute('aria-label'), '开机 · 引擎不明');
   m.mod.setView('list'); // the list row's 开机 is the same button
   m.c.primary.dispatch('click');
+  m.c.screen.dispatch('click');
   await turns();
   assert.deepEqual(m.posts, []);
 });
@@ -731,7 +731,7 @@ test('a new-engine instance whose back end says it cannot boot yet: 开机 is un
   const m = await card({ engine: 'next' }, { caps: NEXT_CAPS });
   assert.equal(m.c.primary.getAttribute('aria-disabled'), 'true');
   assert.equal(m.c.primary.title, '这个引擎这一版还不能开机');
-  m.c.screen.dispatch('click'); // the screen starts nothing (ModAVD/ModAVD#663)
+  m.c.screen.dispatch('click');
   m.c.primary.dispatch('click');
   await turns();
   assert.deepEqual(m.posts, []);
@@ -740,7 +740,7 @@ test('a new-engine instance whose back end says it cannot boot yet: 开机 is un
 test('开机 follows the back end capability, not the engine name', async () => {
   const m = await card({ engine: 'next' }, { caps: { ...NEXT_CAPS, boot: true } });
   assert.equal(m.c.primary.getAttribute('aria-disabled'), null);
-  m.c.primary.dispatch('click');
+  m.c.screen.dispatch('click');
   await turns();
   assert.deepEqual(m.posts.map((p) => p.path), ['/api/instances/3/start']);
 });
@@ -770,12 +770,12 @@ test('a failed boot of an unknown engine offers no 开机 in 更多 either', asy
   assert.equal(m.c.primary.getAttribute('aria-disabled'), 'true');
 });
 
-test('a classic instance keeps 开机 and 重试初始化 on the power button', async () => {
+test('a classic instance keeps 开机 from the screen and 重试初始化 from the menu', async () => {
   const m = await card({});
   assert.equal(m.c.primary.dataset.mode, 'start');
   assert.equal(m.c.primary.getAttribute('aria-disabled'), null);
   assert.equal(m.c.primary.title, '');
-  m.c.primary.dispatch('click');
+  m.c.screen.dispatch('click');
   await turns();
   assert.deepEqual(m.posts.map((p) => p.path), ['/api/instances/3/start']);
 
@@ -783,7 +783,7 @@ test('a classic instance keeps 开机 and 重试初始化 on the power button', 
   assert.equal(f.c.primary.dataset.mode, 'resume');
   assert.equal(f.c.primary.getAttribute('aria-disabled'), null);
   const labels = f.mod.menuItems({ i: 3, inst: f.inst }).filter(Boolean).map((x) => x.label);
-  assert.equal(labels.includes('重试初始化'), false, 'the retry is not in 更多 too');
+  assert.ok(labels.includes('重试初始化'));
   f.c.primary.dispatch('click');
   await turns();
   assert.deepEqual(f.posts.map((p) => p.path), ['/api/instances/3/resume']);
@@ -815,7 +815,7 @@ test('API 37 complete, API 34 missing: the new engine starts, the classic instan
   const n = await card({ engine: 'next' }, { caps: BOOT_CAPS, check });
   assert.equal(n.c.primary.dataset.mode, 'start');
   assert.equal(n.c.primary.getAttribute('aria-disabled'), null);
-  n.c.primary.dispatch('click');
+  n.c.screen.dispatch('click');
   await turns();
   assert.deepEqual(n.posts.map((p) => p.path), ['/api/instances/3/start']);
 
@@ -844,7 +844,7 @@ test('API 34 complete, API 37 missing: the classic instance starts, the new one 
   const check = CHECK({ nextReady: false, nextMissing: ['system-image'] });
   const c = await card({}, { check });
   assert.equal(c.c.primary.dataset.mode, 'start');
-  c.c.primary.dispatch('click');
+  c.c.screen.dispatch('click');
   await turns();
   assert.deepEqual(c.posts.map((p) => p.path), ['/api/instances/3/start']);
 
@@ -871,7 +871,7 @@ test('a common component missing blocks both engines', async () => {
   for (const [inst, caps] of [[{}, undefined], [{ engine: 'next' }, BOOT_CAPS]]) {
     const m = await card(inst, { caps, check });
     assert.equal(m.c.primary.dataset.mode, 'blocked', JSON.stringify(inst));
-    m.c.primary.dispatch('click');
+    m.c.screen.dispatch('click');
     await turns();
     assert.deepEqual(m.posts, [], JSON.stringify(inst));
   }
@@ -880,7 +880,7 @@ test('a common component missing blocks both engines', async () => {
 test('the new engine itself missing: the gate says to update the package, no download', async () => {
   const check = CHECK({ nextReady: false, nextMissing: ['emulator', 'system-image'] });
   const m = await card({ engine: 'next' }, { caps: BOOT_CAPS, check });
-  m.c.primary.dispatch('click');
+  m.c.screen.dispatch('click');
   await turns();
   assert.deepEqual(m.posts, []);
   assert.deepEqual(m.fetches, []);
@@ -893,8 +893,9 @@ test('the retry after a failed boot uses the same gate', async () => {
   const m = await card({ engine: 'next' }, { caps: BOOT_CAPS, check });
   m.S.jobs.set('j9', { id: 'j9', index: 3, kind: 'start', state: 'failed', created_at: '2026-12-02T10:00:00Z' });
   m.mod.updateCard(m.c, m.inst);
-  assert.equal(m.c.primary.dataset.mode, 'start', 'the retry is the power button');
-  m.c.primary.dispatch('click');
+  const retry = m.mod.menuItems({ i: 3, inst: m.inst }).filter(Boolean).find((x) => x.label === '开机');
+  assert.ok(retry, 'the retry is offered');
+  retry.run();
   await turns();
   assert.deepEqual(m.posts.map((p) => p.path), ['/api/instances/3/start']);
 });
@@ -903,14 +904,14 @@ test('preview off: a classic instance keeps the old gate, the old texts and the 
   const m = await card({}, { preview: false, check: CHECK() });
   assert.equal(m.c.primary.dataset.mode, 'start');
   assert.equal(m.c.primary.title, '');
-  m.c.primary.dispatch('click');
+  m.c.screen.dispatch('click');
   await turns();
   assert.deepEqual(m.posts.map((p) => p.path), ['/api/instances/3/start']);
 
   // a new-engine instance is judged as a classic one (the page is what it was; no download)
   const n = await card({ engine: 'next' }, { preview: false, check: CHECK({ classicReady: false, classicMissing: ['system-image'] }) });
   assert.equal(n.c.primary.dataset.mode, 'blocked');
-  n.c.primary.dispatch('click');
+  n.c.screen.dispatch('click');
   await turns();
   assert.deepEqual(n.fetches, []);
   assert.deepEqual(n.opened, ['components']);
@@ -1506,7 +1507,7 @@ test('the classic instance of a root that has only Android 17: its 开机 leads 
   assert.deepEqual(plain(c.fetches), [{ engine: 'classic' }]);
   const n = await card({ engine: 'next' }, { caps: BOOT_CAPS, check });
   assert.equal(n.c.primary.dataset.mode, 'start');
-  n.c.primary.dispatch('click');
+  n.c.screen.dispatch('click');
   await turns();
   assert.deepEqual(n.posts.map((p) => p.path), ['/api/instances/3/start']);
 });

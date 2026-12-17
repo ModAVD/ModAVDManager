@@ -160,15 +160,19 @@ function makeCard(i) {
   c.peek = h('span', { class: 'peek', 'aria-hidden': 'true' }, icon('screen'));
   // 开机失败 and 新建失败: to the task in 问题反馈, landed on the way a click on the glowing 问题反馈 lands on a failure
   const showFailure = () => { if (c.failure) panels.openActivity(c.failure.job, c.failure.inst); };
-  // The screen opens the viewer while running, and 问题反馈 at a failed boot or create. It starts nothing: 开机 and
-  // 关机 are the power button's (ModAVD/ModAVD#663).
   const activateScreen = () => {
     if (!c.inst) return;
+    // 开机失败 and 新建失败: the screen is the way to 问题反馈 at that task (开机 and 重试初始化 are in 更多)
     if (c.failure) return showFailure();
     if (c.inst.status === 'online') return openViewer(i);
+    const mode = c.primary.dataset.mode;
+    if (mode === 'blocked') openBootGate(c.inst);
+    else if (mode === 'start' && can(c.inst, 'boot')) startOrRestore(c.inst);
+    else if (mode === 'resume' && can(c.inst, 'resume')) A.resumeCreate(i);
   };
   const screenKey = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activateScreen(); } };
-  c.phTile = h('span', { class: 'ph-tile' }, h('span', { class: 'ph-num', text: String(i) }));
+  c.phNum = h('span', { class: 'ph-num', text: String(i) });
+  c.phTile = h('span', { class: 'ph-tile' }, c.phNum);
   c.screen = h('div', { class: 'screen', role: 'button', onclick: activateScreen, onkeydown: screenKey },
     h('div', { class: 'ph' }, c.phTile, c.phText),
     c.img,
@@ -196,7 +200,7 @@ function makeCard(i) {
   //  - There is no box under the card: nothing is added below the config line, so no state makes a card taller than
   //    another. The reason of a failure (开机失败, 新建失败) is the screen's hover text, and clicking the screen
   //    (Enter, Space) opens 问题反馈 at that task (the list view's label does the same); software rendering and a data disk that is nearly full are lines on the name's hover
-  //    text, the first start's setup (about 1–2 minutes) is a line on the 开机 button's hover text.
+  //    text, the first start's setup (about 1–2 minutes) is a line on the screen's hover text.
   //  - The cat head (pmark) is a single glyph too: an icon-only button that opens the 按应用走代理 dialog. It is
   //    the only mark that is clickable and the only one that can carry a state colour, and only when something is wrong:
   //    it looks like the other marks while the proxy works (tone ok) or has nothing to report yet (tone info), and takes
@@ -233,19 +237,27 @@ function makeCard(i) {
   c.adb = h('span', { class: 'adb-addr' });
   c.copy = ibtn('copy', t('复制 adb 地址'), copyAdb);
   c.adbList = h('div', { class: 'adb' }, c.adb, c.copy);
-  c.primary = btn('btn btn-power', null, () => {
+  // the one action behind both power buttons: the list row's and the card view's bottom row (ModAVD/ModAVD#663)
+  const runPower = () => {
     const m = c.primary.dataset.mode;
     // the root cannot boot: 组件 at what keeps it from booting, instead of starting a job that fails
     if (m === 'blocked') openBootGate(c.inst);
     else if (m === 'start' && can(c.inst, 'boot')) startOrRestore(c.inst);
     else if (m === 'stop') A.stop(i);
     else if (m === 'resume' && can(c.inst, 'resume')) A.resumeCreate(i);
-  });
+  };
+  c.primary = btn('btn btn-power', null, runPower);
   c.view = btn('btn btn-ghost act-view', [icon('screen'), t('画面')], view);
   c.more = btn('icon-btn act-more', icon('more'), menu, {
     'aria-haspopup': 'menu', 'aria-expanded': 'false',
     onkeydown: (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); menu(); } },
   });
+  // ModAVD/ModAVD#663: the card view's own bottom row, two equal buttons. The left one follows the state: 开机 (the
+  // screen's power icon starts it too), 关机 while running (更多's does the same), 开机中… / 关机中… / 新建中… while
+  // that runs. The right one, 显示, opens the viewer like the monitor on hover, while running and not busy.
+  c.cpower = btn('btn btn-power act-card-power', null, () => { if (c.cpower.getAttribute('aria-disabled') !== 'true') runPower(); });
+  c.cshow = btn('btn btn-ghost act-card-show', t('显示'), () => { if (c.cshow.getAttribute('aria-disabled') !== 'true') openViewer(i); });
+  c.crow = h('div', { class: 'card-power-row' }, c.cpower, c.cshow);
   // list view only: the boot progress as a hairline along the row's bottom edge
   c.lfill = h('i');
   c.lbar = h('div', { class: 'bar card-lbar', 'aria-hidden': 'true' }, c.lfill);
@@ -255,6 +267,7 @@ function makeCard(i) {
       h('div', { class: 'card-meta' }, h('div', { class: 'card-cfg' }, c.cfg, c.cfgFull), c.more),
       c.adbList),
     h('div', { class: 'card-actions' }, c.primary, c.view, h('span', { class: 'spacer' })),
+    c.crow,
     c.lbar);
   c.el.card = c;
   c.gone = () => { io.unobserve(c.el); dropShot(c); };
@@ -350,6 +363,8 @@ function updateCard(c, inst) {
   c.smark.hidden = !inst.play_store;
   c.kmark.hidden = !inst.kernelsu;
 
+  c.phTile.replaceChildren((v.key === 'offline' || v.key === 'error') ? icon('power') : c.phNum);
+
   // Android may leave the last frame visible for a while after the shutdown request. Once the card is in 关机中,
   // show the stable power placeholder instead of presenting that frame as current.
   if (!live || v.key === 'stopping') {
@@ -411,13 +426,34 @@ function updateCard(c, inst) {
     attr(b, 'aria-busy', mode[0] === 'busy');
     attr(b, 'aria-disabled', mode[0] === 'busy' || mode[0] === 'blocked' || !!why);
   }
-  // The screen is only the viewer while running and 问题反馈 at a failed boot or create; it is no start button.
-  const screenInteractive = live || !!failure;
+  // ModAVD/ModAVD#663: the card view's bottom row. The power button follows the state: 开机 (as the screen's power
+  // icon: it starts, or opens 组件 when the root cannot boot), 关机 while running (as 更多's), 开机中… / 关机中… /
+  // 新建中… while that runs, disabled; bridging (the execution bridge's stop and cold start) reads 开机中…. A state
+  // the labels do not name (a store job) keeps the status label's text. A state that cannot be read or is odd
+  // (新建失败, 引擎不明) reads 开机, and is clickable when the screen's power icon is. 显示 opens the same viewer as the
+  // monitor on hover: only while running, and not busy (no special case for a headless instance, as the monitor has none).
+  const bridging = inst.busy === 'bridging';
+  const pMode = mode[0];
+  const trans = bridging ? 'starting' : v.key;
+  const busyText = trans === 'starting' ? t('开机中…') : trans === 'stopping' ? t('关机中…') : trans === 'creating' ? t('新建中…') : pt;
+  const powerText = bridging || pMode === 'busy' ? busyText : pMode === 'stop' ? t('关机') : t('开机');
+  const powerOn = !bridging && pMode !== 'busy' && (pMode === 'blocked' || c.primary.getAttribute('aria-disabled') !== 'true');
+  const psig = powerText + '\n' + powerOn;
+  if (psig !== c.cpsig) {
+    c.cpsig = psig;
+    setText(c.cpower, powerText);
+    c.cpower.className = 'btn btn-power act-card-power ' + (pMode === 'stop' || pMode === 'busy' ? 'btn-secondary' : 'btn-tonal');
+    attr(c.cpower, 'aria-disabled', powerOn ? null : 'true');
+  }
+  attr(c.cshow, 'aria-disabled', live && !busy && !bridging ? null : 'true');
+  const screenInteractive = live || !!failure || ((mode[0] === 'start' || mode[0] === 'blocked' || mode[0] === 'resume') && !why);
   attr(c.screen, 'tabindex', screenInteractive ? '0' : null);
   attr(c.screen, 'aria-disabled', screenInteractive ? null : 'true');
   // a failed boot or create: the screen opens 问题反馈 at the task (the status for screen readers goes with it)
-  attr(c.screen, 'aria-label', failure ? [pt, t('查看详情')].join(' · ') : live ? t('打开「{name}」的画面', { name }) : null);
-  attr(c.screen, 'title', failure ? failTip : null);
+  attr(c.screen, 'aria-label', failure ? [pt, t('查看详情')].join(' · ') : live ? t('打开「{name}」的画面', { name }) : mode[0] === 'blocked' ? t('打开组件')
+    : mode[0] === 'start' || mode[0] === 'resume' ? [mode[1], why].filter(Boolean).join(' · ') : null);
+  // the card view hides the power button: what its hover text says (why a start is not possible, the first start's setup) is the screen's
+  attr(c.screen, 'title', failure ? failTip : why || ((mode[0] === 'start' || mode[0] === 'blocked') ? [mode[0] === 'blocked' && bootGateHint(gate), first && FIRST_START].filter(Boolean).join('\n') || null : null));
   if (live && v.key !== 'stopping' && !c.url) tick();
 }
 
@@ -453,7 +489,7 @@ function startOrRestore(inst, explicit = false) {
   });
 }
 
-// Why an engine cannot do an action, for the power button's hover text ("" when it can).
+// Why an engine cannot do an action, for a button's or the screen's hover text ("" when it can).
 function engineWhy(inst, action) {
   if (can(inst, action)) return '';
   const caps = engineCapsOf(inst);
@@ -479,12 +515,14 @@ function menuItems(c) {
   // no 带窗口开机 (开机 is with the window), no 重启 and no 显示 / 隐藏窗口: the manager never switches how an instance runs
   return [
     v.key === 'starting' && { label: t('关机'), icon: 'power', run: () => A.stop(i) },
-    // 关机 and 重试初始化 are the power button's, in both views (ModAVD/ModAVD#663): no second entry here
+    // the card view has no power button (the list view does): the screen starts, and shutting down is here
+    view !== 'list' && v.key === 'online' && { label: t('关机'), icon: 'power', run: () => A.stop(i) },
+    // the screen of a failed boot opens 问题反馈, so the retry is here
     !!inst.bridge_recovery && can(inst, 'bridge') && { label: t('恢复更新前的执行桥'), icon: 'refresh',
       disabled: running || busy || fresh || !!v.kind || !!inst.busy || rootBlocked(),
       hint: running ? t('请先正常关机') : '', run: () => startOrRestore(inst, true) },
-    // the screen of a failed boot opens 问题反馈, so the retry is here
     (!inst.bridge_recovery || !!inst.bridge_retry) && can(inst, 'boot') && view !== 'list' && v.key === 'error' && { label: t('开机'), icon: 'power', run: () => { if (!openBootGate(inst)) A.start(i); } },
+    view !== 'list' && v.key === 'createfail' && can(inst, 'resume') && { label: t('重试初始化'), icon: 'refresh', run: () => A.resumeCreate(i) },
     // create's setup: our own create job is cancelled, one of another process (CLI, AUTO-MAS) is ended by a normal
     // stop with explicit cancellation; either way it shuts down normally and reads create_failed (resumable)
     v.key === 'creating' ? { label: t('取消新建'), icon: 'x', run: () => (v.job && v.job.kind === 'create' ? A.cancelJob(v.job.id) : A.cancelCreate(i)) }

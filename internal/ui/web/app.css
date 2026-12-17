@@ -605,6 +605,7 @@ html.kbd .brand-link:focus-visible { outline: 2px solid var(--accent, currentCol
 .screen.busy .peek .ic { display: none; }
 .screen[role="button"] { cursor: pointer; }
 .screen[aria-disabled="true"] { cursor: default; }
+.ph-tile > .ic { width: 25px; height: 25px; color: var(--ph-num); }
 
 .card-body { display: flex; flex-direction: column; gap: 8px; padding: 10px 4px 0; flex: 1; }
 .card-head { display: flex; align-items: flex-start; gap: 12px; }
@@ -624,6 +625,7 @@ html.kbd .brand-link:focus-visible { outline: 2px solid var(--accent, currentCol
    view's title is a grid cell: its marks follow the name. */
 .grid:not(.is-list) .card-head { gap: 8px; min-height: 23px; }
 .grid:not(.is-list) .card-tline .card-title { flex: 1; }
+.grid:not(.is-list) .card-actions { display: none; }
 .grid:not(.is-list) .card-body { gap: 4px; }
 .grid:not(.is-list) .card-meta { margin-top: 0; }
 .grid:not(.is-list) .card-cfg { line-height: 1.25; }
@@ -703,6 +705,12 @@ html.kbd .pmark:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .adb-addr { color: var(--text-2); white-space: nowrap; font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
 
 .card-actions { display: flex; align-items: center; gap: 4px; padding: 10px 4px 4px; margin-top: auto; }
+
+/* card view: the card's own bottom row, 开机 / 关机 and 显示, two equal buttons (ModAVD/ModAVD#663); the list row keeps
+   its own power and view buttons */
+.card-power-row { display: none; }
+.grid:not(.is-list) .card-power-row { display: flex; gap: 8px; padding: 10px 4px 0; margin-top: auto; }
+.card-power-row .btn { flex: 1 1 0; min-width: 0; }
 
 /* list view: the same card elements as 56px rows in one surface; the screen and thumbnails are left out */
 .grid.is-list {
