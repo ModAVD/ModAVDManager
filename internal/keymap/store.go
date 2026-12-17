@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/root"
 )
@@ -50,6 +51,15 @@ func Save(ctx context.Context, r *root.Root, index int, expected int64, next Doc
 	}
 	next.ReplacementBackup = nil
 	return update(ctx, r, index, expected, func(doc *Document) error {
+		// On explicit disable, let the next window start without an Escape
+		// selection and publish its own receipt. Keep the profile. Replace
+		// disables automatically and needs the selection for undo.
+		i := findProfile(next.Profiles, next.ActiveProfileID)
+		if !next.Enabled && i >= 0 && requiresGuestKey(next.Profiles[i]) {
+			if kind, ok := engine.Of(r.InstanceMeta(index)); ok && kind == engine.Next {
+				next.ActiveProfileID = ""
+			}
+		}
 		*doc = next
 		return nil
 	})

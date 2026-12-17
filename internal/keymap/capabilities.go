@@ -81,6 +81,8 @@ type keymapSnapshot struct {
 	findProcess    func(uint32) (host.Process, bool)
 }
 
+var snapshotForKeymap = systemKeymapSnapshot
+
 func CapabilitiesFor(r *root.Root, index int) (Capabilities, error) {
 	if _, err := avd.Get(r, index); err != nil {
 		return Capabilities{}, err
@@ -88,7 +90,7 @@ func CapabilitiesFor(r *root.Root, index int) (Capabilities, error) {
 	if !root.CurrentPlatform().Windows() {
 		return capabilityRecord{}.result("unknown"), nil
 	}
-	_, c := capabilitiesForSnapshot(r, index, systemKeymapSnapshot(r, index))
+	_, c := capabilitiesForSnapshot(r, index, snapshotForKeymap(r, index))
 	return c, nil
 }
 
