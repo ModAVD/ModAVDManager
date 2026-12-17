@@ -756,6 +756,8 @@ func opsFor(k engine.Kind) engineOps
 
 API 37 Play 镜像的 `fstab.ranchu` 指定 ext4 和元数据加密。开机后用 `su 0` 查实际挂载到 `/data` 的可写 ext4 设备，不对裸盘操作。用 `blockdev` 和 `tune2fs` 比大小，必要时再次核对挂载后运行 `resize2fs`，重读大小和可用空间。不开 KernelSU 时不改盘；导入游戏在冷启动后重新检查实际可用空间。
 
+宿主替换成功先记 `guest_pending`，不把虚拟容量当作客体扩满。`data_growth.actual_bytes` 始终为 qcow2 逻辑大小（也是设置时防缩盘的下限）；`device_bytes` 是客体映射设备，`guest_bytes` 是实测 ext4 块数乘块大小，均不同于 `data_space` 的可用空间。未扩满分别报 `guest_partial` 或 `guest_failed`，一般失败下次仍可重试。只有实测落在特定旧建盘布局的首个新备份组边界，且 `resize2fs` 返回对应的参数错误，才报 `guest_limited` 和 `guest_limit_bytes`。后续开机仍重新读取设备、容量和布局，全部吻合才跳过相同请求。关机后重新设置相同目标可显式重试，扩满后清除提示。该限制不用于预先截断目标，不修写已挂载的文件系统元数据。
+
 **E1** 按 `Spec.DataDisk` 读取 `userdata.img.qcow2` 的逻辑大小、宿主占用和稀疏属性，单独报告稀疏的 `userdata.img`。命令行的 `DiskInfo` 只在关机且取得启动锁时运行只读的 `qemu-img check`。页面的 `DiskDetails` 只读文件头和宿主属性，不取启动锁，也不运行 `qemu-img`。
 
 **E8、E9** 开放关机整理、开机后手动和自动回收。整理沿用经典引擎的检查和替换流程，新引擎还要求原盘和临时盘都用相对名 `userdata.img`、格式 raw。替换前用 `qemu-img info --backing-chain` 核对临时盘。回收通过 KernelSU 的 `su 0` 按 `/data` 的挂载设备检查 discard，再请求 `sm idle-maint run`，沿用 [trim 的异步契约](TRIM.md)。

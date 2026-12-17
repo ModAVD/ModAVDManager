@@ -105,6 +105,7 @@ Apple Silicon macOS 支持 `report-config` 和 `collect-info`：读取硬件、m
 - **指定大小**：16–512 GB，给多少就是多少，以后只能改大，不自动扩。剩余不到 5 GB 或不到 10% 时（每次开机后读一次），`status`、`info` 会提醒，管理器在实例名的悬停提示里写出来，都带上改大或改成自动扩盘的命令。
 - 模式记在 `mas-avd.json` 这台实例的 `dataDiskMode`（`auto` / `manual`，没写就是 `auto`）；大小照旧在 `config.ini` 的 `disk.dataPartition.size`。`info` 显示数据盘在电脑上实际占多少；JSON 里是 `config.data_disk_mode` 和 `data_space`。
 - **Windows 新引擎（Android 17 Google Play）**：保留 KernelSU 开启，关机后才能改容量或模式。扩盘需要 NTFS 或 ReFS 和一份临时覆盖层的空间；保存时预检，下次开机时再核对。若仅是扩容失败、原盘完好，实例照常按原容量开机，并显示待扩容及原因。也可以把待扩容目标改回实际容量，不会缩盘。已有固定容量的实例不会自动改成自动扩盘。
+- 虚拟盘变大不等于客体文件系统已扩满。若客体扩容未完成，`status`、`info` 和管理器会显示待确认状态或实测容量。例如，部分从 16 GiB 建起的盘，在线扩到 30.375 GiB 就会受限。这不是所有盘的上限。确认遇到这个限制后，每次开机仍会核对容量，但不会反复尝试扩容。要重试，关机后用 `set <i> --data-gb N` 重新指定原目标；自动模式用 `set <i> --data-gb auto`。
 
 Apple Silicon macOS 使用 SDK 中原生的 `qemu-img`。磁盘占用按宿主已分配块计算，排除稀疏文件空洞；APFS 克隆可能共享数据块，整理前后文件占用的差值不保证等于整个卷增加的可用空间。普通日志清理会检查实际打开的文件，保留正在使用、身份已变化、带链接或意外子目录的候选；macOS 的诊断模式开关仍未开放。
 

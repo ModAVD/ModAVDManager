@@ -88,18 +88,29 @@ func (m *Manager) updateNextGrowth(ctx context.Context, i int, spec engine.Spec,
 	if err := ctxErr(ctx); err != nil {
 		return nil, err
 	}
-	return avd.Update(m.Root, i, opt)
+	applied, err := avd.Update(m.Root, i, opt)
+	if err == nil && int64(target)<<30 == hdr.VirtualSize {
+		// Explicitly setting the same size (or auto again) requests a retry.
+		// Ordinary boots, unrelated settings and failed sets must not do this.
+		if last := nextGrowthStatus(in, m.Root.InstanceMeta(i), false, hdr.VirtualSize); last != nil && last.State == guestLimited {
+			m.recordNextGrowth(i, target, hdr.VirtualSize, guestPending, "")
+		}
+	}
+	return applied, err
 }
 
-// DataGrowth appears only while the existing Next data disk is smaller than
-// the configured target. ActualBytes is the qcow2 virtual size, not the
-// requested size or physical host usage.
+// DataGrowth describes a pending host resize or an unconfirmed/incomplete
+// guest resize. ActualBytes always remains the qcow2 virtual size: settings
+// use it as the no-shrink floor. GuestBytes is ext4, not statfs or free space.
 type DataGrowth struct {
-	State       string `json:"state"` // pending or growing
-	ActualBytes int64  `json:"actual_bytes"`
-	TargetGB    int    `json:"target_gb"`
-	Message     string `json:"message"`
-	Advice      string `json:"advice,omitempty"`
+	State           string `json:"state"` // pending, growing or a guest_* state
+	ActualBytes     int64  `json:"actual_bytes"`
+	DeviceBytes     int64  `json:"device_bytes,omitempty"`
+	GuestBytes      int64  `json:"guest_bytes,omitempty"`
+	GuestLimitBytes int64  `json:"guest_limit_bytes,omitempty"`
+	TargetGB        int    `json:"target_gb"`
+	Message         string `json:"message"`
+	Advice          string `json:"advice,omitempty"`
 }
 
 func nextDiskHeader(in *avd.Instance) (qcow2Header, bool) {
@@ -118,41 +129,61 @@ func nextDiskHeader(in *avd.Instance) (qcow2Header, bool) {
 
 func nextGrowthStatus(in *avd.Instance, meta *jsonord.Obj, startHeld bool, actual int64) *DataGrowth {
 	gb, ok := in.DataPartitionGB()
-	if !ok || gb < avd.MinDataPartitionGB || gb > avd.MaxDataPartitionGB || actual <= 0 || actual >= int64(gb)<<30 {
+	if !ok || gb < avd.MinDataPartitionGB || gb > avd.MaxDataPartitionGB || actual <= 0 {
 		return nil
+	}
+	rec := meta.Get(nextGrowthKey).Obj()
+	want, _ := rec.Get("wantGB").Int()
+	from, _ := rec.Get("actualBytes").Int()
+	phase, _ := rec.Get("state").Str()
+	// A crash (or failed metadata write) between the atomic host swap and
+	// recording guest_pending must not make the resize look complete.
+	if phase == "growing" && want == int64(gb) && from > 0 && from < actual && actual == int64(gb)<<30 {
+		return nextGuestStatus(gb, actual, guestPending, nil)
+	}
+	if want != int64(gb) || from != actual {
+		rec, phase = nil, ""
+	}
+	if actual >= int64(gb)<<30 {
+		return nextGuestStatus(gb, actual, phase, rec)
 	}
 	d := &DataGrowth{State: "pending", ActualBytes: actual, TargetGB: gb,
 		Message: fmt.Sprintf("数据盘待扩容：当前 %s，目标 %d GB", gib(actual), gb)}
-	if rec := meta.Get(nextGrowthKey).Obj(); rec != nil {
-		want, _ := rec.Get("wantGB").Int()
-		from, _ := rec.Get("actualBytes").Int()
-		if want == int64(gb) && from == actual {
-			phase, _ := rec.Get("state").Str()
-			switch {
-			case phase == "growing" && startHeld:
-				d.State, d.Message = "growing", "正在扩容数据盘"
-			case phase == "growing":
-				d.Advice = "上次扩容中断，仍使用原容量"
-			default:
-				d.Advice, _ = rec.Get("detail").Str()
-			}
-		}
+	switch {
+	case phase == "growing" && startHeld:
+		d.State, d.Message = "growing", "正在扩容数据盘"
+	case phase == "growing":
+		d.Advice = "上次扩容中断，仍使用原容量"
+	default:
+		d.Advice, _ = rec.Get("detail").Str()
 	}
 	return d
 }
 
 func (m *Manager) recordNextGrowth(i, gb int, actual int64, state, detail string) {
+	m.saveNextGrowth(i, gb, actual, state, detail, dataSize{})
+}
+
+func setNextGrowth(meta *jsonord.Obj, gb int, actual int64, state, detail string, guest dataSize) {
+	if state == "" {
+		meta.Delete(nextGrowthKey)
+		return
+	}
+	v := jsonord.NewObject()
+	v.Obj().Set("state", jsonord.NewString(state))
+	v.Obj().Set("wantGB", jsonord.NewInt(int64(gb)))
+	v.Obj().Set("actualBytes", jsonord.NewInt(actual))
+	v.Obj().Set("detail", jsonord.NewString(detail))
+	if guest.Device > 0 {
+		v.Obj().Set("deviceBytes", jsonord.NewInt(guest.Device))
+		v.Obj().Set("guestBytes", jsonord.NewInt(guest.FSSize))
+	}
+	meta.Set(nextGrowthKey, v)
+}
+
+func (m *Manager) saveNextGrowth(i, gb int, actual int64, state, detail string, guest dataSize) {
 	if err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
-		if state == "" {
-			meta.Delete(nextGrowthKey)
-			return nil
-		}
-		v := jsonord.NewObject()
-		v.Obj().Set("state", jsonord.NewString(state))
-		v.Obj().Set("wantGB", jsonord.NewInt(int64(gb)))
-		v.Obj().Set("actualBytes", jsonord.NewInt(actual))
-		v.Obj().Set("detail", jsonord.NewString(detail))
-		meta.Set(nextGrowthKey, v)
+		setNextGrowth(meta, gb, actual, state, detail, guest)
 		return nil
 	}); err != nil {
 		m.Log.Warnf("实例 %d 没能记录数据盘扩容状态: %v", i, err)
@@ -380,7 +411,8 @@ func (m *Manager) prepareNextDataDisk(ctx context.Context, i int, spec engine.Sp
 		m.Log.Warnf("实例 %d 数据盘扩容未完成，按原容量 %s 开机: %v", i, gib(hdr.VirtualSize), err)
 		return nil
 	}
-	m.recordNextGrowth(i, gb, hdr.VirtualSize, "", "")
+	// A larger qcow2 says nothing about the encrypted guest filesystem yet.
+	m.recordNextGrowth(i, gb, want, guestPending, "")
 	return nil
 }
 

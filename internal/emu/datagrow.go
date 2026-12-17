@@ -31,8 +31,11 @@ import (
 const dataSizeScript = `d=$(grep " /data " /proc/mounts | head -n 1 | cut -d" " -f1); ` +
 	dataSizeRead
 
-const dataSizeRead = `echo "dev: $d"; echo "device: $(blockdev --getsize64 "$d")"; tune2fs -l "$d" | grep -E "^Block (count|size):"; ` +
-	`echo "statfs: $(stat -f -c "%S %b %a" /data)"`
+const dataSizePrefix = `echo "dev: $d"; echo "device: $(blockdev --getsize64 "$d")"; tune2fs -l "$d" | grep -E `
+const dataStatFS = `echo "statfs: $(stat -f -c "%S %b %a" /data)"`
+const dataSizeRead = dataSizePrefix + `"^Block (count|size):"; ` + dataStatFS
+const nextDataSizeRead = dataSizePrefix +
+	`"^(Block count|Block size|Blocks per group|Reserved GDT blocks|Filesystem features):"; ` + dataStatFS
 
 // Require the live, writable ext4 mount, not the fstab device beneath
 // metadata encryption. Repeat the check immediately before the resize.
@@ -54,6 +57,7 @@ var dataDevRe = regexp.MustCompile(`^/dev/block/[A-Za-z0-9._-]+$`)
 type dataSize struct {
 	Dev            string
 	Device, FSSize int64 // bytes
+	atNextBackup   bool  // exact Next resize-inode geometry, not by itself a reason to skip
 	// FreeBytes, TotalBytes: /data's statfs (available to apps, total); both 0 when it could not be read
 	FreeBytes, TotalBytes int64
 }
@@ -69,6 +73,7 @@ func parseDataSize(out string) (dataSize, bool) {
 		return dataSize{}, false
 	}
 	s := dataSize{Dev: l["dev"], Device: device, FSSize: count * bs}
+	s.atNextBackup = nextBackupLayout(l, s.FSSize)
 	if f := strings.Fields(l["statfs"]); len(f) == 3 {
 		size, err1 := strconv.ParseInt(f[0], 10, 64)
 		total, err2 := strconv.ParseInt(f[1], 10, 64)
@@ -99,7 +104,7 @@ func (m *Manager) growData(ctx context.Context, i int) (dataSize, bool, bool) {
 		if !in.NextPlay() {
 			return dataSize{}, false, false
 		}
-		probe = nextDataMount + dataSizeRead
+		probe = nextDataMount + nextDataSizeRead
 	}
 	res := m.su(ctx, i, probe, 0)
 	before, ok := parseDataSize(res.Out)
@@ -107,14 +112,37 @@ func (m *Manager) growData(ctx context.Context, i int) (dataSize, bool, bool) {
 		m.Log.Warnf("实例 %d 读不到数据盘大小，没检查要不要扩: %s", i, orText(tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code)))
 		return dataSize{}, false, false
 	}
+	var previous *DataGrowth
+	var actual int64
+	var target int
 	if next {
-		// If the host deferred the requested growth, leave the original
-		// guest filesystem alone too. The statfs reading is still useful.
-		if hdr, ok := nextDiskHeader(in); ok && nextGrowthStatus(in, nil, false, hdr.VirtualSize) != nil {
-			return before, true, false
+		gb, configured := in.DataPartitionGB()
+		if hdr, ok := nextDiskHeader(in); ok && configured && gb >= avd.MinDataPartitionGB && gb <= avd.MaxDataPartitionGB {
+			actual, target = hdr.VirtualSize, gb
+			// If the host deferred the requested growth, leave the original
+			// guest filesystem alone too. The statfs reading is still useful.
+			if actual < int64(target)<<30 {
+				return before, true, false
+			}
+			previous = nextGrowthStatus(in, m.Root.InstanceMeta(i), false, actual)
+			if before.Device > actual || before.Device < actual-dataSizeSlack {
+				// The encrypted mapping has not caught up. A full filesystem
+				// on the old device does not confirm the new virtual size.
+				m.recordNextGrowth(i, target, actual, guestPending, "")
+				return before, true, false
+			}
+			if previous.skipGuestResize(before) {
+				return before, true, true
+			}
+		}
+	}
+	record := func(state string, size dataSize) {
+		if actual > 0 && (previous != nil || state != "") {
+			m.saveNextGrowth(i, target, actual, state, "", size)
 		}
 	}
 	if before.Device-before.FSSize < dataGrowMin {
+		record("", before)
 		return before, true, false
 	}
 	m.Log.Infof("实例 %d 数据盘: 磁盘 %s，文件系统 %s，在线扩大", i, gib(before.Device), gib(before.FSSize))
@@ -128,8 +156,12 @@ func (m *Manager) growData(ctx context.Context, i int) (dataSize, bool, bool) {
 	check := m.su(ctx, i, probe, 0)
 	after, ok := parseDataSize(check.Out)
 	if !ok || (next && (check.Code != 0 || after.Dev != before.Dev || after.Device != before.Device || after.FSSize < before.FSSize)) {
+		record(guestPending, dataSize{})
 		m.Log.Warnf("实例 %d 扩完读不到数据盘大小（resize2fs 退出码 %d）: %s", i, grow.Code, tail(grow.Out, 300))
 		return dataSize{}, false, false
+	}
+	if next {
+		record(nextGuestResult(before, after, grow.Code, grow.Out), after)
 	}
 	if after.Device-after.FSSize < dataGrowMin {
 		m.Log.Infof("实例 %d 数据盘已扩到 %s（%.1f 秒）", i, gib(after.FSSize), took)
