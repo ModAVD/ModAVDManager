@@ -862,19 +862,17 @@ func ValidateFPSFor(k engine.Kind, fps *int) (int, bool, error) {
 	return *fps, false, nil
 }
 
-// CheckNextResources validates explicit CPU and refresh settings before
-// launch, without rewriting them. Absence and the legacy zero refresh rate
-// still use emulator defaults. The authoritative memory is the -memory arg.
+// CheckNextResources validates explicit CPU and memory settings before launch,
+// without rewriting them. A saved refresh rate that is not usable (FPSSetting
+// reports it as invalid) does not stop the boot: it runs at DefaultFPS and the
+// settings page asks for a repair. The authoritative memory is the -memory arg.
 func (in *Instance) CheckNextResources(memoryMB int) error {
 	var cpu *int
 	if raw := in.Config.Value("hw.cpu.ncore"); raw != "" {
 		n, _ := strconv.Atoi(raw)
 		cpu = &n
 	}
-	if _, _, _, err := ValidateOptionsFor(engine.Next, &memoryMB, cpu, nil); err != nil {
-		return err
-	}
-	_, err := nextFPSSetting(in.Config.Value("hw.lcd.vsync"))
+	_, _, _, err := ValidateOptionsFor(engine.Next, &memoryMB, cpu, nil)
 	return err
 }
 

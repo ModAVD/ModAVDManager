@@ -171,7 +171,7 @@ func TestNextResourceLimits(t *testing.T) {
 	}{
 		{"", "", 6144, true}, {"1", "0", 1024, true}, {"3", "200", 1973, true},
 		{"7", "60", 4096, false}, {"0.6", "60", 4096, false},
-		{"3", "1001", 4096, false}, {"3", "-1", 4096, false}, {"3", "60", 512, false},
+		{"3", "1001", 4096, true}, {"3", "-1", 4096, true}, {"3", "60", 512, false},
 	} {
 		in.Config.Set("hw.cpu.ncore", tc.cpu)
 		in.Config.Set("hw.lcd.vsync", tc.fps)
@@ -205,8 +205,8 @@ func TestNextSavedFPSRepair(t *testing.T) {
 		if got, invalid := in.FPSSetting(); got != tt.want || invalid != tt.invalid {
 			t.Fatalf("saved %q: got %d/%t, want %d/%t", tt.raw, got, invalid, tt.want, tt.invalid)
 		}
-		if err := in.CheckNextResources(6144); (err != nil) != tt.invalid {
-			t.Fatalf("saved %q launch: %v", tt.raw, err)
+		if err := in.CheckNextResources(6144); err != nil || in.FPS() != tt.want {
+			t.Fatalf("saved %q launch: err %v, fps %d, want %d", tt.raw, err, in.FPS(), tt.want)
 		}
 	}
 	empty := &Instance{Engine: engine.Next, Config: NewIni()}

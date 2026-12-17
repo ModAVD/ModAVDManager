@@ -270,7 +270,7 @@ test('preview on: the engine choice defaults to classic and classic sends no eng
 });
 
 const NEXT_CUSTOM = { ...NEXT, min_cpu: 1, max_cpu: 6, default_cpu: 6, cpu_choices: [1, 2, 4, 6],
-  min_memory_mb: 1024, max_memory_mb: 6144, memory_choices: [1024, 2048, 3072, 4096, 6144],
+  min_memory_mb: 1024, max_memory_mb: 6144, memory_choices: [1024, 1536, 2048, 3072, 4096, 6144],
   min_fps: 15, max_fps: 500, fps_choices: [15, 30, 60, 75, 90, 100, 120, 144, 165, 180, 200, 240, 280, 300, 360, 480, 500], default_fps: 60 };
 
 test('custom Next values survive an engine switch; Classic keeps its own preset fields', async () => {

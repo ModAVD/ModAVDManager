@@ -429,7 +429,7 @@ func TestRootInfoEngines(t *testing.T) {
 	if len(info.Engines) != 1 || info.Engines[0].Kind != string(engine.Next) {
 		t.Fatalf("Engines = %+v, want the new engine", info.Engines)
 	}
-	if c := info.Engines[0].EngineCaps; !c.Known || c.Bridge || c.MinMemoryMB != 1024 || c.MaxMemoryMB != 6144 || c.MinCPU != 1 || c.MaxCPU != 6 || c.MinFPS != 15 || c.MaxFPS != 500 || !slices.Equal(c.FPSChoices, engine.NextFPSChoices) || c.DefaultCPU != 6 || c.DefaultFPS != 60 || !slices.Equal(c.CPUChoices, []int{1, 2, 4, 6}) || !slices.Equal(c.MemoryChoices, []int{1024, 2048, 3072, 4096, 6144}) {
+	if c := info.Engines[0].EngineCaps; !c.Known || c.Bridge || c.MinMemoryMB != 1024 || c.MaxMemoryMB != 6144 || c.MinCPU != 1 || c.MaxCPU != 6 || c.MinFPS != 15 || c.MaxFPS != 500 || !slices.Equal(c.FPSChoices, engine.NextFPSChoices) || c.DefaultCPU != 6 || c.DefaultFPS != 60 || !slices.Equal(c.CPUChoices, []int{1, 2, 4, 6}) || !slices.Equal(c.MemoryChoices, []int{1024, 1536, 2048, 3072, 4096, 6144}) {
 		t.Errorf("new engine option = %+v", c)
 	}
 	t.Setenv(engine.PreviewEnv, "1")

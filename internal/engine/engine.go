@@ -342,7 +342,7 @@ func next() Spec {
 		LocalAppDataRel: filepath.Join("runtime", "next", "localappdata"),
 		AndroidTmpRel:   filepath.Join("runtime", "next", "tmp"),
 		MemoryChoices: []int{
-			NextMinMemoryMB, 2048, 3072, 4096, NextMaxMemoryMB,
+			NextMinMemoryMB, 1536, 2048, 3072, 4096, NextMaxMemoryMB,
 		},
 		DefaultMemoryMB: 6144,
 		LowRAMBelow:     4096,
