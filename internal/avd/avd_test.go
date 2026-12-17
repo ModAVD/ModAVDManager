@@ -945,6 +945,11 @@ func TestFreeIndex(t *testing.T) {
 		t.Fatalf("empty: %d %v", i, err)
 	}
 
+	// Only a leftover at the reserved 5: it is no instance, so the new one starts at 0, not 6.
+	if i, err := FreeIndex(def, map[int]bool{5: true}, nil); err != nil || i != 0 {
+		t.Fatalf("only 5: %d %v", i, err)
+	}
+
 	all := map[int]bool{}
 	for k := 0; k <= 9; k++ {
 		all[k] = k != 7
