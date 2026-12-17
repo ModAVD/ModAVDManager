@@ -46,6 +46,7 @@ func vulkanOverlayEnv() []string {
 	var env []string
 	for _, layer := range []struct{ disable, enable string }{
 		{"DISABLE_VULKAN_OBS_CAPTURE", ""},
+		{"DISABLE_RTSS_LAYER", ""},
 		{"HEYBOX_OVERLAY_VK_DISABLE", ""},
 		{"DISABLE_VK_LAYER_TENCENT_wegame_cross_overlay_1", ""},
 		{"EOS_OVERLAY_DISABLE_VULKAN_WIN64", "EOS_OVERLAY_ENABLE_VULKAN_WIN64"},

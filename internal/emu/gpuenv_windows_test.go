@@ -21,7 +21,8 @@ func TestEmulatorEnvVulkanOverlays(t *testing.T) {
 	m := New(r, logx.Nop())
 	launch := func() []string { return mustEmulatorEnv(t, m, engine.Classic, 0, r.ShaderCacheDir()) }
 	disable := []string{
-		"DISABLE_VULKAN_OBS_CAPTURE", "HEYBOX_OVERLAY_VK_DISABLE", "DISABLE_VK_LAYER_TENCENT_wegame_cross_overlay_1",
+		"DISABLE_VULKAN_OBS_CAPTURE", "DISABLE_RTSS_LAYER", "HEYBOX_OVERLAY_VK_DISABLE",
+		"DISABLE_VK_LAYER_TENCENT_wegame_cross_overlay_1",
 		"EOS_OVERLAY_DISABLE_VULKAN_WIN64", "DISABLE_VK_LAYER_VALVE_steam_overlay_1",
 	}
 	custom := []string{"ANDROID_EMU_RENDERDOC", "VK_INSTANCE_LAYERS", "VK_LOADER_LAYERS_ENABLE",
@@ -45,6 +46,11 @@ func TestEmulatorEnvVulkanOverlays(t *testing.T) {
 		if _, ok := os.LookupEnv(key); ok {
 			t.Errorf("%s leaked to manager", key)
 		}
+	}
+	// Next uses the same narrowly scoped default, before its extra environment is added.
+	next := mustEmulatorEnv(t, m, engine.Next, 0, r.ShaderCacheDir())
+	if got, ok := lastEnv(next, "DISABLE_RTSS_LAYER"); !ok || got != "1" {
+		t.Errorf("Next emulator missing DISABLE_RTSS_LAYER=1: %q (%v)", got, ok)
 	}
 	if _, ok := lastEnv(env, "VK_LOADER_LAYERS_DISABLE"); ok {
 		t.Error("GPU selection must still see driver layers")
@@ -70,12 +76,13 @@ func TestEmulatorEnvVulkanOverlays(t *testing.T) {
 	}
 
 	t.Setenv("disable_vulkan_obs_capture", "custom")
+	t.Setenv("disable_rtss_layer", "0")
 	t.Setenv("heybox_overlay_vk_disable", "")
 	t.Setenv("EOS_OVERLAY_ENABLE_VULKAN_WIN64", "1")
 	t.Setenv("ENABLE_VK_LAYER_VALVE_steam_overlay_1", "1")
 	env = launch()
 	for key, want := range map[string]string{
-		"DISABLE_VULKAN_OBS_CAPTURE": "custom", "HEYBOX_OVERLAY_VK_DISABLE": "",
+		"DISABLE_VULKAN_OBS_CAPTURE": "custom", "DISABLE_RTSS_LAYER": "0", "HEYBOX_OVERLAY_VK_DISABLE": "",
 		"DISABLE_VK_LAYER_TENCENT_wegame_cross_overlay_1": "1",
 	} {
 		if got, ok := lastEnv(env, key); !ok || got != want {
