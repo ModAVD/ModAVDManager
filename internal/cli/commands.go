@@ -714,7 +714,7 @@ type ComponentsSourceResult struct {
 // ---- request building (pure, tested directly) --------------------------------------------------------------------
 
 func buildCreateRequest(inv *invocation) (emu.CreateRequest, error) {
-	req := emu.CreateRequest{Title: inv.strOpt("title")}
+	req := emu.CreateRequest{Title: inv.strOpt("title"), LogToInstance: true}
 	var err error
 	req.Language, req.TimeZone, err = regionalOptions(inv)
 	if err != nil {

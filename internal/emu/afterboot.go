@@ -572,6 +572,15 @@ func priorityClassText(class uint32) string {
 // appendInstanceLog puts post-boot diagnostics in the emulator log too. The CLI's logger ends with the command,
 // while the emulator log remains in the root and is included in a later problem package.
 func appendInstanceLog(path, msg string) {
+	appendInstanceLogText(path, instanceLogLine(msg))
+}
+
+// Format at event time, even when a CLI create writes the trace after shutdown.
+func instanceLogLine(msg string) string {
+	return time.Now().Format("2006-01-02 15:04:05.000") + " [ModAVD] " + msg + "\r\n"
+}
+
+func appendInstanceLogText(path, text string) {
 	if path == "" {
 		return
 	}
@@ -580,7 +589,7 @@ func appendInstanceLog(path, msg string) {
 		return
 	}
 	defer f.Close()
-	_, _ = fmt.Fprintf(f, "%s [ModAVD] %s\r\n", time.Now().Format("2006-01-02 15:04:05.000"), msg)
+	_, _ = f.WriteString(text)
 }
 
 // afterBootFindQemu is how afterBoot finds the qemu it tunes and checks for a stop (m.findQemu, the real scan; a

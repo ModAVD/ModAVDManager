@@ -572,6 +572,9 @@ html.kbd .brand-link:focus-visible { outline: 2px solid var(--accent, currentCol
 
 .prog { position: absolute; z-index: 2; display: none; flex-direction: column; gap: 8px; }
 .screen.busy .prog { display: flex; }
+.card[data-status="creating"] .prog-row .spin,
+.is-list .card[data-status="creating"] .pill,
+.is-list .card[data-status="creating"] .act-power { display: none; }
 .screen.busy:not(.has-shot) .ph { padding-bottom: 46px; }
 .screen.busy:not(.has-shot) .ph-text { display: none; }
 .screen:not(.has-shot) .prog { left: 14%; right: 14%; bottom: 14%; align-items: stretch; }

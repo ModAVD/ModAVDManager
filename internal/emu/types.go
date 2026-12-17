@@ -119,9 +119,10 @@ type InstanceInfo struct {
 	Creation      string `json:"creation"`
 	CreationError string `json:"creation_error"`
 	CreationLog   string `json:"creation_log"`
-	// CreationProgress is how much of create's setup is done while Creation is "creating", 0–100, counted by the steps
-	// done (createinit.go); 0 otherwise.
-	CreationProgress int `json:"creation_progress"`
+	// CreationProgress is how much of create's setup is done while Creation is "creating", 0–100, based on completed stages
+	// and elapsed time (createinit.go, create_eta.go); 0 otherwise.
+	CreationProgress int       `json:"creation_progress"`
+	CreateETA        CreateETA `json:"create_eta,omitzero"`
 	// SetupStep and SetupProgress: while status is "starting" only because the after-boot setup of the booted guest
 	// is not done (status is online once it is, or once 60 s have passed since a start began it; see bootready.go).
 	// SetupStep is the step it is at: "boot" (just started), "vulkan_fix", "tune", "ime", "first_boot" or "sdcard";
@@ -311,6 +312,8 @@ type CreateRequest struct {
 	Timeout time.Duration
 	// Progress, when set, is told about each step of the setup (same events as StartOptions.Progress, one 0–1000 bar).
 	Progress func(Progress)
+	// LogToInstance keeps the CLI trace in the emulator log for later problem reports.
+	LogToInstance bool `json:"-"`
 	// Resume runs the setup again on instance *Index, whose setup failed; the other options are not used.
 	Resume bool
 	// filesOnly: only the files, no setup (the first start sets the instance up, as before 0.2.0). Tests.
@@ -423,10 +426,11 @@ type StartOptions struct {
 }
 
 type Progress struct {
-	Step    string // launch / boot / tune / first_boot / ime / vulkan_fix / done; a game import: precheck / start / estimate / copy / install
-	Message string // Chinese, for people
-	Done    int
-	Total   int
+	CreateETA CreateETA `json:"create_eta,omitzero"`
+	Step      string    // launch / boot / tune / first_boot / ime / vulkan_fix / done; a game import: precheck / start / estimate / copy / install
+	Message   string    // Chinese, for people
+	Done      int
+	Total     int
 	// StepPercent is the local percentage within a reclaim stage (CLI); Done/Total is the whole job.
 	StepPercent int `json:"-"`
 	// A game import's copy step (importProgress): the bytes of the current app moved and in all, the bytes per second
