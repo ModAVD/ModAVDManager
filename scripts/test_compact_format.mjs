@@ -125,6 +125,15 @@ test('a partial local import keeps exact skipped directories in the activity wit
   assert.doesNotMatch(text, /重试/);
 });
 
+test('the app list says denied directories are retried as the game, not that they will be skipped', () => {
+  const text = fmt.importPartialHint(['data/example.game/files', 'obb/example.game']);
+  assert.ok(text.includes('改用游戏自己的身份再读'), text);
+  assert.ok(text.includes('data/example.game/files、obb/example.game'), text);
+  assert.doesNotMatch(text, /将跳过/);
+  // Only the result of the import names what was really skipped.
+  assert.doesNotMatch(fmt.gameImportText([{ package: 'example.game', resource_bytes: 1 }]), /源端无权读取/);
+});
+
 test('a canceled or unfinished comparison never suggests overwrite', () => {
   for (const r of [
     { package: 'canceled.app', error: '已取消', incomplete: true, retry: 'safe' },

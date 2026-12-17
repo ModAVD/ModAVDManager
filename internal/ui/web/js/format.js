@@ -74,6 +74,12 @@ export function fmtBytes(n) {
   return n + ' B';
 }
 
+// importPartialHint is what the app list says about directories the shell cannot read: the import tries them
+// again as the game's own user, so only what is still unreadable then is skipped.
+export function importPartialHint(dirs) {
+  return t('普通权限读不了，导入时改用游戏自己的身份再读，仍读不了的才跳过：{list}', { list: dirs.join('、') });
+}
+
 // gameImportText is one line per app imported from another instance: what moved,
 // what was skipped and how the APK hashes compared. A canceled or failed app
 // also says which resource directories are in the target and how a retry goes.

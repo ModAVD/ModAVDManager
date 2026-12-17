@@ -159,7 +159,7 @@ func humanGameImport(w io.Writer, data any) {
 				fmt.Fprintf(w, "\t跳过 %d 个读不了的文件（例如 %s）", a.SkippedFiles, a.SkippedExample)
 			}
 			if len(a.SkippedDirs) > 0 {
-				fmt.Fprintf(w, "\t源端无权读取，将跳过目录：%s", strings.Join(a.SkippedDirs, "、"))
+				fmt.Fprintf(w, "\t普通权限读不了，导入时改用游戏自己的身份再读，仍读不了的才跳过：%s", strings.Join(a.SkippedDirs, "、"))
 			}
 			fmt.Fprintln(w)
 		}

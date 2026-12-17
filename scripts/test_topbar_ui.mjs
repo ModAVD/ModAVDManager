@@ -111,7 +111,7 @@ test('game import reflects parent selection in loaded and newly opened resource 
     'ui.js': dialogs(r),
     'i18n.js': { t: text => text },
     'store.js': { instance: i => ({ index: i }) },
-    'format.js': { quoted: (_inst, i) => String(i), fmtBytes: n => String(n) },
+    'format.js': { quoted: (_inst, i) => String(i), fmtBytes: n => String(n), importPartialHint: d => d.join(',') },
     'actions.js': { importGames: (...args) => imports.push(JSON.parse(JSON.stringify(args))) },
     'api.js': {
       api: { get: async () => [{ kind: 'mumu', index: 2, installation: 'fixture', name: 'Source' }] },
@@ -168,7 +168,7 @@ test('game import lists the sources for its own target and browses with it', asy
       'ui.js': dialogs(r),
       'i18n.js': { t: text => text },
       'store.js': { instance: i => ({ index: i }) },
-      'format.js': { quoted: (_inst, i) => String(i), fmtBytes: n => String(n) },
+      'format.js': { quoted: (_inst, i) => String(i), fmtBytes: n => String(n), importPartialHint: d => d.join(',') },
       'actions.js': { importGames: noop },
       'api.js': {
         api: {
@@ -206,7 +206,7 @@ test('game import hint says a local instance moves the whole directories', async
     'ui.js': dialogs(r),
     'i18n.js': { t: text => text },
     'store.js': { instance: i => ({ index: i }) },
-    'format.js': { quoted: (_inst, i) => String(i), fmtBytes: n => String(n) },
+    'format.js': { quoted: (_inst, i) => String(i), fmtBytes: n => String(n), importPartialHint: d => d.join(',') },
     'actions.js': { importGames: noop },
     'api.js': {
       api: { get: async () => [{ kind: 'mumu', index: 2, installation: 'fixture', name: 'Source' },
@@ -254,7 +254,7 @@ async function estimateDialog({ estimate, players = [{ kind: 'modavd', index: 1,
     'ui.js': dialogs(r),
     'i18n.js': tstub,
     'store.js': { instance: i => ({ index: i }) },
-    'format.js': { quoted: (_inst, i) => String(i), fmtBytes: n => String(n) },
+    'format.js': { quoted: (_inst, i) => String(i), fmtBytes: n => String(n), importPartialHint: d => d.join(',') },
     'actions.js': { importGames: (...args) => r.imports.push(JSON.parse(JSON.stringify(args))) },
     'api.js': {
       api: { get: async () => players },
