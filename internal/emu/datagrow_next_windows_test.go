@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"modavd/internal/avd"
@@ -22,6 +23,7 @@ import (
 	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
+	"modavd/internal/testutil"
 )
 
 func e12Fixture(t *testing.T, path, backing string) {
@@ -384,6 +386,47 @@ func TestE12InterruptedCopyBudget(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestE12ManagedGrowthDirectory(t *testing.T) {
+	parent := testutil.TempDir(t)
+	dir := filepath.Join(parent, "ordinary-long-name", "mas_3.avd")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if !trustedNextGrowthDir(dir, dir) || trustedNextGrowthDir(dir, filepath.Join(parent, "another")) ||
+		trustedNextGrowthDir(filepath.Join(dir, "missing"), filepath.Join(dir, "missing")) {
+		t.Fatal("ordinary directory and lexical scope are not distinguished")
+	}
+	t.Run("short name", func(t *testing.T) {
+		p, err := syscall.UTF16PtrFromString(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf [32768]uint16
+		n, err := syscall.GetShortPathName(p, &buf[0], uint32(len(buf)))
+		if err != nil || n == 0 || int(n) >= len(buf) {
+			t.Fatalf("GetShortPathName: %d, %v", n, err)
+		}
+		alias := syscall.UTF16ToString(buf[:n])
+		if strings.EqualFold(alias, dir) {
+			t.Skip("test volume does not create 8.3 names")
+		}
+		resolved, err := filepath.EvalSymlinks(alias)
+		if err != nil || strings.EqualFold(resolved, alias) || !trustedNextGrowthDir(alias, alias) {
+			t.Fatalf("ordinary NTFS alias must not be confused with a link: EvalSymlinks=%v", err)
+		}
+	})
+	t.Run("linked ancestor", func(t *testing.T) {
+		alias := filepath.Join(parent, "alias")
+		if err := os.Symlink(filepath.Dir(dir), alias); err != nil {
+			t.Skipf("directory symlink unavailable: %v", err)
+		}
+		child := filepath.Join(alias, filepath.Base(dir))
+		if trustedNextGrowthDir(child, child) {
+			t.Fatal("linked ancestor accepted as an owned AVD directory")
+		}
+	})
 }
 
 func TestE12ColdLaunchSpaceAfterInterruptedCopy(t *testing.T) {

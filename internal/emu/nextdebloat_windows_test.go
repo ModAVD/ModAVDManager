@@ -44,7 +44,12 @@ func TestAfterBootNextDebloatTimeout(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r, _ := portPlanRoot(t)
 			var warnings logx.Collector
-			m := New(r, logx.New(warnings.Sink()))
+			var deadline, afterDebloat time.Time
+			m := New(r, logx.New(warnings.Sink(), func(_ logx.Level, msg string) {
+				if tc.catchUp && strings.Contains(msg, "补做没做完") {
+					afterDebloat = time.Now()
+				}
+			}))
 			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
 			if tc.catchUp {
 				if err := m.Root.UpdateInstanceMeta(inst.Index, map[string]*jsonord.Value{"initialized": jsonord.NewBool(true)}); err != nil {
@@ -60,7 +65,6 @@ func TestAfterBootNextDebloatTimeout(t *testing.T) {
 				nextDebloatTimeout, nextDebloatListTimeout = 2*time.Second, budget
 			}
 			f := &nextBootFake{packages: []string{youtube, gmail, already}, disabled: []string{already}}
-			var deadline time.Time
 			blocked := false
 			m.ADB.Exec = func(ctx context.Context, args []string, out, stderr io.Writer) int {
 				cmd := args[len(args)-1]
@@ -76,6 +80,13 @@ func TestAfterBootNextDebloatTimeout(t *testing.T) {
 					<-ctx.Done()
 					return 1
 				}
+				// For initial setup the orientation command follows the
+				// debloat step. Catch-up reports its own warning above.
+				// Do not charge later boot work, such as E12's /data probe,
+				// to the debloat deadline.
+				if !tc.catchUp && blocked && strings.Contains(cmd, "wm user-rotation lock") && afterDebloat.IsZero() {
+					afterDebloat = time.Now()
+				}
 				return f.exec(ctx, args, out, stderr)
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -84,8 +95,8 @@ func TestAfterBootNextDebloatTimeout(t *testing.T) {
 				time.Time{}, "", "", &progressor{}); err != nil {
 				t.Fatal(err)
 			}
-			if !blocked || ctx.Err() != nil || time.Since(deadline) > time.Second {
-				t.Fatalf("blocked=%v, boot error=%v, time past deadline=%v", blocked, ctx.Err(), time.Since(deadline))
+			if !blocked || ctx.Err() != nil || afterDebloat.IsZero() || afterDebloat.Sub(deadline) > time.Second {
+				t.Fatalf("blocked=%v, boot error=%v, next boot step at %v (debloat deadline %v)", blocked, ctx.Err(), afterDebloat, deadline)
 			}
 			if f.countExact(list) != 2 || f.count("pm disable-user") != tc.wantDisable || f.countExact(disabled) != tc.wantChecks {
 				t.Fatalf("unexpected commands around the timeout: %q", f.cmds)

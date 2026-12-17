@@ -241,6 +241,27 @@ func compactTempPath(in *avd.Instance, spec engine.Spec) string {
 	return filepath.Join(in.Dir, strings.TrimSuffix(spec.DataDiskBacking(), ".img")+".cmp")
 }
 
+// trustedNextGrowthDir requires the configured AVD directory without following
+// a linked directory or ancestor. Comparing EvalSymlinks' spelling is not an
+// identity check on Windows: it expands an ordinary NTFS 8.3 name too.
+func trustedNextGrowthDir(path, expected string) bool {
+	path = filepath.Clean(path)
+	if !filepath.IsAbs(path) || !strings.EqualFold(path, filepath.Clean(expected)) {
+		return false
+	}
+	for {
+		fi, err := os.Lstat(path)
+		if err != nil || !fi.IsDir() || checkCompactOverlayLinks(path, fi) != nil {
+			return false
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return true
+		}
+		path = parent
+	}
+}
+
 // clearInterruptedNextGrow runs before the host's launch-space check. Even
 // under the start lock, don't delete anything unless the fixed slot is under
 // the expected instance directory and the original pair is still intact.
@@ -251,12 +272,8 @@ func (m *Manager) clearInterruptedNextGrow(in *avd.Instance, spec engine.Spec) e
 	} else if err != nil {
 		return err
 	}
-	resolved, err := filepath.EvalSymlinks(in.Dir)
-	if err != nil {
-		return err
-	}
 	refuse := errs.New(errs.Unsupported, "无法确认扩容临时副本的归属，未删除文件")
-	if !strings.EqualFold(filepath.Clean(in.Dir), avd.Dir(m.Root, in.Index)) || !strings.EqualFold(resolved, in.Dir) {
+	if !trustedNextGrowthDir(in.Dir, avd.Dir(m.Root, in.Index)) {
 		return refuse
 	}
 	if _, running, err := m.qemuOf(in.Index); err != nil {
