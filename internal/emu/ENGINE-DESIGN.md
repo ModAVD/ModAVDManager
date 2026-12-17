@@ -341,7 +341,8 @@ func opsFor(k engine.Kind) engineOps
 | 语言/时区（`applyRegional`、`applyZoneOnce`） | 做 | 语言经 `updatePersistentConfiguration` 写入，时区在启动时经 `-timezone` 设一次；API 37 上 `persist.sys.locale` 为空、语言在 `ro.product.locale`（上机事实），读语言已有这个回退。 |
 | 通知音、静默通知（`setupNotificationSound`、`setupQuietNotifications`） | 不做（等上机验证） | 经典调优，没在新引擎上验证。 |
 | 按应用代理 | Google Play + KernelSU，冷启动生效 | 按实例镜像 ABI 选 `modavd-proxyd`，模块在 `boot-completed.sh` 启动，设置及状态在模块私有目录。 |
-| 直通链、Vulkan 模式、资源监视（`setDirectChain`、`reportDirectChain`、`setupVulkanMode`、`setupResWatch`） | 不做（等上机验证） | 经典调优，依赖客体里的东西。 |
+| 直通链、Vulkan 模式（`setDirectChain`、`reportDirectChain`、`setupVulkanMode`） | 不做（等上机验证） | 经典调优，依赖客体里的东西。 |
+| 资源监视（`setupResWatch`） | 做 | E26：和下载盘同一条路（客体脚本、`su 0`），排在下载盘之后。脚本只读 /data/media 和 FUSE 视图，用的是 AOSP 一直提供的路径和 toybox 命令；FUSE 视图、logcat 和 su 的权限还要上机看。 |
 | 方向（`setupOrientation`） | 做 | `wm user-rotation` / `wm fixed-to-user-rotation` 在 API 37 上可用（上机读到 `free` / `default`），结果和经典一致；标题栏点旋转的回调不在这一轮。 |
 | 应用保活 | Google Play + KernelSU，冷启动生效 | 维持新引擎原有默认行为（保活）。只有明确关闭保活后，模块才以 shell 身份启动后台清理脚本。 |
 | 诊断模式 | Google Play + KernelSU，支持运行中切换 | 宿主调整已有 logd 的缓冲区、沿用 `ensureLogcat`、轮转与清理策略。无模块载荷或冷启动要求。 |

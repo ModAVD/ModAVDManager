@@ -491,6 +491,8 @@ func goOnlyEntry(name string) bool {
 	}
 	return strings.HasPrefix(name, "adb/") || strings.HasPrefix(name, "fps/") ||
 		strings.HasPrefix(name, "crash/android/") ||
+		// the fresh logcat of a running instance before the Arknights classification (captureLiveLogcats)
+		strings.HasPrefix(name, "logs/logcat-") && strings.HasSuffix(name, "-live.txt") ||
 		strings.HasPrefix(name, "live/") && (strings.HasSuffix(name, "-"+goOnlyLiveTag+".txt") ||
 			strings.HasSuffix(name, "-dropbox.txt"))
 }

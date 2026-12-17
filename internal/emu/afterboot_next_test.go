@@ -392,6 +392,86 @@ func TestAfterBootNextDownloadDiskOffFailure(t *testing.T) {
 	t.Errorf("no warning that the download disk was not turned off: %q", warns)
 }
 
+// TestAfterBootNextResWatch: the resource file watch runs after the new engine's boot setup like
+// the download disk: on a rooted boot that completed and is not a create's. Without root (KernelSU
+// off) the script's `su 0` cannot run, a boot that asks for a KernelSU restart tunes after the
+// restart, and a create's boot is shut down right after its setup. resource_watch = false still
+// runs the script, with `off`, to stop the watchers of an earlier boot.
+func TestAfterBootNextResWatch(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		noRoot   bool
+		enabled  bool
+		creating bool
+		daemon   int
+		off      int
+	}{
+		{"rooted", false, true, false, 1, 0},
+		{"no root", true, true, false, 0, 0},
+		{"turned off", false, false, false, 0, 1},
+		{"create's boot", false, true, true, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := portPlanRoot(t)
+			m := New(r, nil)
+			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+			i := inst.Index
+			fastDebloatWait(t)
+			f := &nextBootFake{}
+			m.ADB.Exec = f.exec
+			fakeNextQemu(t)
+			s := instsettings.Defaults()
+			s.ResourceWatch = tc.enabled
+			if tc.noRoot {
+				s.NextKernelSU = "off"
+			}
+			if tc.creating {
+				if err := m.setCreation(i, creationCreating, "", ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := m.afterBoot(t.Context(), inst, s, setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.count("modavd-reswatch.sh daemon"); got != tc.daemon {
+				t.Errorf("daemon ran %d times, want %d: %q", got, tc.daemon, f.cmds)
+			}
+			if got := f.count("modavd-reswatch.sh off"); got != tc.off {
+				t.Errorf("off ran %d times, want %d: %q", got, tc.off, f.cmds)
+			}
+			// After the download disk, as 12a after 12 on classic.
+			if tc.daemon == 1 {
+				disk, watch := f.index("modavd-dldisk.sh daemon"), f.index("modavd-reswatch.sh daemon")
+				if disk < 0 || watch < disk {
+					t.Errorf("resource watch not after the download disk (disk %d, watch %d): %q", disk, watch, f.cmds)
+				}
+			}
+		})
+	}
+}
+
+// A cancel during the resource watch step ends the start, as in the download disk step: the step is
+// optional, but its cancellation is the caller's.
+func TestAfterBootNextResWatchCancel(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	fastDebloatWait(t)
+	f := &nextBootFake{}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	m.ADB.Exec = func(c context.Context, args []string, stdout, stderr io.Writer) int {
+		if strings.Contains(strings.Join(args, " "), "modavd-reswatch.sh daemon") {
+			cancel()
+		}
+		return f.exec(c, args, stdout, stderr)
+	}
+	fakeNextQemu(t)
+	if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{}); errs.CodeOf(err) != errs.Canceled {
+		t.Fatalf("cancel in the resource watch step: err = %v, want Canceled", err)
+	}
+}
+
 // linkerBootFake answers the linker64 alias step's guest commands through adb.Client.Exec: a synthetic API 37
 // linker comes from "pull", the mount is accepted and its hash verifies. noRoot makes the probe say su is not root.
 type linkerBootFake struct {
@@ -704,6 +784,10 @@ func (f *nextBootFake) exec(_ context.Context, args []string, stdout, _ io.Write
 		fmt.Fprintf(stdout, "modavd-dldisk: started\n%s\nwatchers: 4321\n", statusMarker)
 	case strings.Contains(cmd, "modavd-dldisk.sh off"):
 		fmt.Fprintln(stdout, "modavd-dldisk: stopped")
+	case strings.Contains(cmd, "modavd-reswatch.sh daemon"):
+		fmt.Fprintf(stdout, "modavd-reswatch: started\n%s\nwatchers: 4321\nerrwatch: 1234\n", statusMarker)
+	case strings.Contains(cmd, "modavd-reswatch.sh off"):
+		fmt.Fprintln(stdout, "modavd-reswatch: stopped")
 	case cmd == linkerStateScript:
 		fmt.Fprintln(stdout, "orig="+guestpatch.SHA256Hex([]byte(fakeAliasData)))
 	case strings.Contains(cmd, "sha256sum /proc/$1/root"):
