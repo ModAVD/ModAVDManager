@@ -101,10 +101,13 @@ test('an unfinished import says what is in the target and how a retry goes', () 
   const text = fmt.gameImportText([{
     package: 'example.game', name: 'Example', apk_bytes: 100, resource_bytes: 200,
     apk_hash: 'match', incomplete: true, error: '已取消',
+    skipped_dirs: ['data/example.game/files/denied'],
     resources_done: ['/sdcard/Android/data/example.game/files'],
     resources_left: ['/sdcard/Android/obb/example.game/main.obb'], retry: 'safe',
   }]);
   assert.match(text, /安装包哈希一致/);
+  assert.ok(text.includes('源端无权读取，已跳过目录：data/example.game/files/denied'), text);
+  assert.match(text, /已取消/);
   assert.match(text, /已写入资源：\/sdcard\/Android\/data\/example\.game\/files/);
   assert.match(text, /未完成的资源：\/sdcard\/Android\/obb\/example\.game\/main\.obb/);
   assert.match(text, /可以直接重试/);
