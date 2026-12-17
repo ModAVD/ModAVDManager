@@ -464,6 +464,9 @@ type instanceGamePlan struct {
 	SkippedExample   string
 	SkippedWholeDirs []string // entries entirely omitted by preflight, relative to /sdcard/Android
 	Overwrite        bool
+	// SourceIdentity is the app's own UID on the source, when it could be used there. Resources are listed, counted
+	// and packed as it, so a directory the shell cannot enter is still read. Zero: read as the shell.
+	SourceIdentity suIdentity
 }
 
 // Browsing shows every planned omission. The result only reports completed omissions.
@@ -494,8 +497,10 @@ func planInstanceGame(ctx context.Context, src importDevice, pkg string) (instan
 	if plan.APKBytes, err = importSize(ctx, src, apks); err != nil {
 		return plan, err
 	}
+	plan.SourceIdentity = sourceAppIdentity(ctx, src, pkg)
+	reader := src.as(plan.SourceIdentity)
 	for _, dir := range instanceResourceRoots(pkg) {
-		resources, skippedWhole, err := planResources(ctx, src, dir)
+		resources, skippedWhole, err := planResources(ctx, reader, dir)
 		if err != nil {
 			return plan, err
 		}
@@ -511,6 +516,21 @@ func planInstanceGame(ctx context.Context, src importDevice, pkg string) (instan
 		}
 	}
 	return plan, nil
+}
+
+// sourceAppIdentity is the su identity of the app's UID on the source, or the zero identity when there is none to
+// use (no su, no such app, the app's UID unknown). Reading as the shell is the fallback then.
+func sourceAppIdentity(ctx context.Context, src importDevice, pkg string) suIdentity {
+	id, err := appIdentity(ctx, src, pkg)
+	if err != nil {
+		src.m.Log.Debugf("game import: %s has no usable app identity on the source (%v), reading as shell", pkg, err)
+		return suIdentity{}
+	}
+	if _, err := src.as(id).shell(ctx, "true"); err != nil {
+		src.m.Log.Debugf("game import: su as the app of %s failed on the source (%v), reading as shell", pkg, err)
+		return suIdentity{}
+	}
+	return id
 }
 
 // planResources counts the top-level entries of one resource root. The move

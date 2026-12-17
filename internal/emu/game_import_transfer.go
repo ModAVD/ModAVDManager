@@ -504,7 +504,7 @@ func copyResourceSelected(ctx context.Context, src, dst importDevice, full strin
 	}
 	// A game may have started during the transfer. Check as shell, before publishing as the app UID.
 	check := func() error {
-		return checkGamesStopped(ctx, src, dst.as(suIdentity{}), []ImportGame{{Package: parts[1]}})
+		return checkGamesStopped(ctx, src.as(suIdentity{}), dst.as(suIdentity{}), []ImportGame{{Package: parts[1]}})
 	}
 	if err := check(); err != nil {
 		return err

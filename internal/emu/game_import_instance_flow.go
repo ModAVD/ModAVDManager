@@ -423,7 +423,7 @@ func importInstanceGame(ctx context.Context, src, dst importDevice, plan instanc
 			result.Incomplete = true
 			return result, err
 		}
-		if err := copyResourceSelected(ctx, src, resDev, r.Path, r.Size, r.Unreadable, r.Example, plan.Overwrite, p, r.Excluded); err != nil {
+		if err := copyResourceSelected(ctx, src.as(plan.SourceIdentity), resDev, r.Path, r.Size, r.Unreadable, r.Example, plan.Overwrite, p, r.Excluded); err != nil {
 			result.Incomplete = true
 			if e := ctxErr(ctx); e != nil {
 				return result, e
