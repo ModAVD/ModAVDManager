@@ -1,2 +1,2 @@
-Windows 新引擎支持时，KernelSU 实例自动启用空闲页上报 (ModAVD/ModAVD#576)
-On Windows, instances with KernelSU enabled now turn on free page reporting when the new engine supports it
+新引擎实例空闲时把用不着的内存还给电脑，在 [guest] 下写 next_balloon = "off" 关闭
+Idle instances on the new engine return unused memory to your PC. Set next_balloon = "off" under [guest] to disable it

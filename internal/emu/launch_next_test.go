@@ -13,6 +13,7 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/avd"
 	"modavd/internal/engine"
+	"modavd/internal/instsettings"
 	"modavd/internal/logx"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
@@ -72,17 +73,35 @@ func TestNextBalloonLaunchArgs(t *testing.T) {
 	for _, c := range []struct {
 		name                     string
 		patched, play, ksu, want bool
+		value                    string
 	}{
-		{"patched", true, true, true, true},
-		{"old QEMU", false, true, true, false},
-		{"KernelSU off", true, true, false, false},
-		{"not Play", true, false, true, false},
+		{"old QEMU auto", false, true, true, false, "auto"},
+		{"old QEMU on", false, true, true, false, "on"},
+		{"old QEMU off", false, true, true, false, "off"},
+		{"patched auto", true, true, true, true, "auto"},
+		{"patched on", true, true, true, true, "on"},
+		{"patched off", true, true, true, false, "off"},
+		{"KernelSU off", true, true, false, false, "on"},
+		{"not Play", true, false, true, false, "on"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			o := launchOptions{gpuMode: "host", nextBalloon: c.patched, nextPlay: c.play}
+			m := New(managerTestRoot(t), nil)
+			spec, _ := engine.For(engine.Next)
+			writeNextEngine(t, m.Root, spec)
+			if c.patched {
+				markNextBalloonSupported(t, m)
+			}
+			dir := t.TempDir()
+			writeTestFile(t, instsettings.Path(dir), "[guest]\nnext_balloon = \""+c.value+"\"\n")
+			settings, warnings := instsettings.Load(dir, func(string) string { return "" })
+			if len(warnings) != 0 {
+				t.Fatal(warnings)
+			}
+			o := launchOptions{gpuMode: "host", nextPlay: c.play}
 			if c.ksu {
 				o.nextRamdisk = "rd.img"
 			}
+			o.nextBalloon = m.nextBalloonEnabled(settings, o.nextRamdisk)
 			got, err := nextLaunchArgs("mas_3", 20030, 6144, o, "-global", "unrelated")
 			if err != nil {
 				t.Fatal(err)

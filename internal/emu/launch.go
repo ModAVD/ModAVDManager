@@ -120,7 +120,7 @@ type launchOptions struct {
 	nextPlay      bool
 	nextRamdisk   string
 	nextServiceID string
-	nextBalloon   bool   // the marked Next QEMU supports Windows free page reporting
+	nextBalloon   bool   // enable free page reporting on this Next boot
 	headless      bool   // no window
 	sound         bool   // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
 	savePath      string // -save-path; "" leaves it out
@@ -294,8 +294,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 		gpuMode: inst.Config.Value("hw.gpu.mode")}
 	o.nextRamdisk = ramdisk
 	o.nextServiceID = serviceID
-	// Only the Play KernelSU module can load the guest driver.
-	o.nextBalloon = ramdisk != "" && m.Root.NextBalloonSupported()
+	o.nextBalloon = m.nextBalloonEnabled(settings, ramdisk)
 	args, err := launchArgsFor(k, inst, port, memoryMB, o, m.qemuPassthroughArgs(k, inst, settings)...)
 	if err != nil {
 		return nil, err
@@ -364,6 +363,12 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	}
 	env := append(regionalEnv, settingsEnv...)
 	return &launchPlan{engine: k, args: args, env: env, logPath: logPath, memoryMB: memoryMB, nextServices: nextServices}, nil
+}
+
+// Only the Play KernelSU module can load the guest driver. Even a
+// pinned "on" cannot add a device the packaged QEMU does not support.
+func (m *Manager) nextBalloonEnabled(settings instsettings.Settings, ramdisk string) bool {
+	return ramdisk != "" && settings.NextBalloon == "on" && m.Root.NextBalloonSupported()
 }
 
 func insertLauncherArgs(args []string, extra ...string) []string {
