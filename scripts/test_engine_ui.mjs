@@ -271,7 +271,7 @@ test('preview on: the engine choice defaults to classic and classic sends no eng
 
 const NEXT_CUSTOM = { ...NEXT, min_cpu: 1, max_cpu: 6, default_cpu: 6, cpu_choices: [1, 2, 4, 6],
   min_memory_mb: 1024, max_memory_mb: 6144, memory_choices: [1024, 2048, 3072, 4096, 6144],
-  min_fps: 1, max_fps: 1000, default_fps: 60 };
+  min_fps: 15, max_fps: 500, fps_choices: [15, 30, 60, 75, 90, 100, 120, 144, 165, 180, 200, 240, 280, 300, 360, 480, 500], default_fps: 60 };
 
 test('custom Next values survive an engine switch; Classic keeps its own preset fields', async () => {
   const c = await createForm({ engines: [NEXT_CUSTOM] });
@@ -280,10 +280,11 @@ test('custom Next values survive an engine switch; Classic keeps its own preset 
   await c.choose('next');
   assert.equal(c.control('c-cpu').getAttribute('max'), '6');
   assert.equal(c.control('c-memory_mb').getAttribute('min'), '1024');
-  assert.ok(optionValues(c.control('c-fps-choices')).includes('30'));
+  assert.equal(c.control('c-fps').tagName, 'SELECT');
+  assert.deepEqual(optionValues(c.control('c-fps')), NEXT_CUSTOM.fps_choices.map(String));
   c.control('c-cpu').value = '3';
   c.control('c-memory_mb').value = '512';
-  c.control('c-fps').value = '237';
+  c.control('c-fps').value = '500';
   await c.submit();
   assert.deepEqual(c.gets, []);
   assert.deepEqual(c.posts, []);
@@ -297,7 +298,7 @@ test('custom Next values survive an engine switch; Classic keeps its own preset 
   await turns();
   assert.equal(c.posts[0].body.memory_mb, 1537);
   assert.equal(c.posts[0].body.cpu, 3);
-  assert.equal(c.posts[0].body.fps, 237);
+  assert.equal(c.posts[0].body.fps, 500);
 });
 
 test('choosing the new engine swaps the memory steps, fixes the data disk and sends engine', async () => {
@@ -1011,16 +1012,28 @@ test('invalid saved Next rate is announced and the suggested 60 can be saved wit
   assert.deepEqual(s.patches, [{ path: '/api/instances/3', body: { fps: 60 } }]);
 });
 
-test('valid Next rates only write changes and keep odd user choices exact', async () => {
-  const s = await settings(settingsNextWithFPS(60));
+test('changing CPU preserves a legacy target above the new highest preset', async () => {
+  const s = await settings(settingsNextWithFPS(777));
+  assert.equal(s.control('s-fps').value, '777');
+  s.control('s-cpu').value = '3';
+  await s.dlg.form.dispatch('input');
+  await s.dlg.options.onSubmit();
+  assert.deepEqual(s.patches, [{ path: '/api/instances/3', body: { cpu: 3 } }]);
+});
+
+test('legacy Next rates remain visible but are not selectable targets', async () => {
+  const s = await settings(settingsNextWithFPS(173));
+  assert.equal(s.control('s-fps').value, '173');
+  const legacy = s.control('s-fps').childNodes.find(n => n.value === '173');
+  assert.ok(legacy.disabled || legacy.getAttribute('disabled') !== null);
   assert.equal(s.control('s-fps-repair'), undefined);
   assert.equal(s.dlg.options.actions.ok.getAttribute('aria-disabled'), 'true');
   await s.dlg.options.onSubmit();
   assert.deepEqual(s.patches, []);
-  s.control('s-fps').value = '173';
+  s.control('s-fps').value = '165';
   await s.dlg.form.dispatch('input');
   await s.dlg.options.onSubmit();
-  assert.deepEqual(s.patches, [{ path: '/api/instances/3', body: { fps: 173 } }]);
+  assert.deepEqual(s.patches, [{ path: '/api/instances/3', body: { fps: 165 } }]);
 });
 
 test('classic host limits apply without enabling the engine preview', async () => {

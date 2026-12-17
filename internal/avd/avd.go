@@ -407,14 +407,10 @@ func nextFPSSetting(raw string) (int, error) {
 	if err == nil && n == 0 {
 		return DefaultFPS, nil
 	}
-	if err != nil {
-		n = 0 // unlike the legacy numeric zero above, a parse error must fail validation
+	if err != nil || n < MinFPS || n > engine.NextLegacyMaxFPS {
+		return DefaultFPS, errs.Newf(errs.InvalidArgument, "帧率只能是 %d–%d 之间的整数", MinFPS, engine.NextLegacyMaxFPS)
 	}
-	fps, _, err := ValidateFPSFor(engine.Next, &n)
-	if err != nil {
-		return DefaultFPS, err
-	}
-	return fps, nil
+	return n, nil
 }
 
 func fpsFor(cfg *Ini) int {
@@ -860,8 +856,8 @@ func ValidateFPSFor(k engine.Kind, fps *int) (int, bool, error) {
 	if fps == nil {
 		return DefaultFPS, false, nil
 	}
-	if *fps < MinFPS || *fps > engine.NextMaxFPS {
-		return 0, false, errs.Newf(errs.InvalidArgument, "帧率只能是 %d–%d 之间的整数", MinFPS, engine.NextMaxFPS)
+	if !slices.Contains(engine.NextFPSChoices, *fps) {
+		return 0, false, errs.Newf(errs.InvalidArgument, "请选择支持的刷新率（Hz）：%v", engine.NextFPSChoices)
 	}
 	return *fps, false, nil
 }

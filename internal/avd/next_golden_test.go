@@ -152,13 +152,13 @@ func TestNextResourceLimits(t *testing.T) {
 			t.Fatalf("%+v: %v", tc, err)
 		}
 	}
-	for _, fps := range []int{1, 14, 15, 30, 36, 60, 61, 200, 240, 1000} {
+	for _, fps := range []int{15, 30, 60, 75, 90, 100, 120, 144, 165, 180, 200, 240, 280, 300, 360, 480, 500} {
 		got, adjusted, err := ValidateFPSFor(engine.Next, &fps)
 		if err != nil || adjusted || got != fps {
 			t.Fatalf("Next %d: %d/%t/%v", fps, got, adjusted, err)
 		}
 	}
-	for _, fps := range []int{-1, 0, 1001} {
+	for _, fps := range []int{-1, 0, 1, 14, 36, 61, 173, 499, 501, 1000, 1001} {
 		if _, _, err := ValidateFPSFor(engine.Next, &fps); errs.CodeOf(err) != errs.InvalidArgument {
 			t.Fatalf("Next %d: %v", fps, err)
 		}
@@ -234,6 +234,24 @@ func TestNextSavedFPSRepair(t *testing.T) {
 	}
 	if err := reloaded.CheckNextResources(6144); err != nil {
 		t.Fatalf("saved repair blocks launch validation: %v", err)
+	}
+	// An unrelated settings change must not migrate a historical 173 Hz target.
+	in.Config.Set(key, "173")
+	writeFile(t, ConfigPath(r, 3), in.Config.Encode())
+	cpu := 3
+	if _, err := Update(r, 3, UpdateOptions{CPU: &cpu}); err != nil {
+		t.Fatal(err)
+	}
+	old, err := Get(r, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old.Config.Value(key) != "173" || old.CheckNextResources(6144) != nil {
+		t.Fatal("legacy refresh rate lost on update/boot")
+	}
+	offMenu := 173
+	if _, err := Update(r, 3, UpdateOptions{FPS: &offMenu}); errs.CodeOf(err) != errs.InvalidArgument {
+		t.Fatalf("new off-menu target: %v", err)
 	}
 	in.Engine = engine.Classic
 	in.Config.Set(key, "173")

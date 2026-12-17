@@ -150,11 +150,11 @@ func TestEngineCaps(t *testing.T) {
 		!next.Disk.Info || !next.Disk.Compact || !next.Disk.Trim || !next.Disk.DownloadDisk || !next.Disk.Grow {
 		t.Errorf("next caps = %+v, want clone, Play Store, next services and disk info, compact, trim, download and growth", next)
 	}
-	if classic.MinCPU != 0 || classic.MinMemoryMB != 0 || classic.MinFPS != 0 || classic.CPUChoices != nil {
+	if classic.MinCPU != 0 || classic.MinMemoryMB != 0 || classic.MinFPS != 0 || classic.CPUChoices != nil || classic.FPSChoices != nil {
 		t.Errorf("Classic must not advertise custom resource ranges: %+v", classic)
 	}
 	if next.MinCPU != 1 || next.MaxCPU != 6 || next.DefaultCPU != 6 || !slices.Equal(next.CPUChoices, []int{1, 2, 4, 6}) ||
-		next.MinMemoryMB != 1024 || next.MaxMemoryMB != 6144 || next.MinFPS != 1 || next.MaxFPS != 1000 || next.DefaultFPS != 60 {
+		next.MinMemoryMB != 1024 || next.MaxMemoryMB != 6144 || next.MinFPS != 15 || next.MaxFPS != 500 || !slices.Equal(next.FPSChoices, engine.NextFPSChoices) || next.DefaultFPS != 60 {
 		t.Errorf("Next resource capabilities: %+v", next)
 	}
 	if want := []int{1024, 2048, 3072, 4096, 6144}; !slices.Equal(next.MemoryChoices, want) || next.DefaultMemoryMB != 6144 {

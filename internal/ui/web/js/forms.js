@@ -54,7 +54,7 @@ function nextPerformanceFields(prefix, caps, config = {}) {
   const controls = [
     number('memory_mb', t('内存（MB）'), caps.memory_choices, n => n % 1024 ? n + ' MB' : n / 1024 + ' GB'),
     number('cpu', t('CPU 核数'), caps.cpu_choices, n => n === 1 ? t('1 核') : t('{n} 核', { n })),
-    number('fps', t('帧率（Hz）'), [15, 30, 60, 90, 120, 144, 165, 200, 240], n => n + ' Hz'),
+    refreshRate(),
   ];
   const repairFPS = config.fps_invalid === true;
   const helpID = prefix + '-performance-h';
@@ -69,8 +69,14 @@ function nextPerformanceFields(prefix, caps, config = {}) {
       Number(el.value) !== current || (repairFPS && el.name === 'fps')).map(({ el }) => [el.name, Number(el.value)])),
     lockables: controls.map(({ el }) => el),
     validate(box) {
-      for (const { el, min, max, text } of controls) {
+      for (const { el, current, choices, min, max, text } of controls) {
         const value = Number(el.value);
+        if (choices) {
+          if (choices.includes(value) || (config.fps === current && value === current && !repairFPS)) continue;
+          showError(box, { message: t('请选择列表中的刷新率。') });
+          el.focus();
+          return false;
+        }
         if (el.value.trim() && Number.isInteger(value) && value >= min && value <= max) continue;
         showError(box, { message: t('{field} 要填 {min}–{max} 之间的整数', { field: text, min, max }) });
         el.focus();
@@ -79,6 +85,18 @@ function nextPerformanceFields(prefix, caps, config = {}) {
       return true;
     },
   };
+
+  function refreshRate() {
+    const choices = caps.fps_choices?.length ? caps.fps_choices : FPS;
+    const current = config.fps ?? caps.default_fps ?? 60;
+    const options = choices.map(n => h('option', { value: String(n), text: n + ' Hz' }));
+    // Keep existing off-menu rates visible, never offer them as a new choice.
+    if (!choices.includes(current)) options.push(h('option', { value: String(current), disabled: true,
+      text: t('当前：{n} Hz', { n: current }) }));
+    const el = h('select', { class: 'select', id: prefix + '-fps', name: 'fps' }, options);
+    el.value = String(current);
+    return { el, current, choices, field: h('label', null, h('span', { text: t('帧率（Hz）') }), el) };
+  }
 
   function number(name, text, suggestions = [], label) {
     const id = prefix + '-' + name;

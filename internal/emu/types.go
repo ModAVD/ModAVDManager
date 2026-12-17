@@ -225,6 +225,7 @@ type EngineCaps struct {
 	MaxCPU          int   `json:"max_cpu,omitempty"`
 	DefaultCPU      int   `json:"default_cpu,omitempty"`
 	CPUChoices      []int `json:"cpu_choices,omitempty"`
+	FPSChoices      []int `json:"fps_choices,omitempty"`
 	MinFPS          int   `json:"min_fps,omitempty"`
 	MaxFPS          int   `json:"max_fps,omitempty"`
 	DefaultFPS      int   `json:"default_fps,omitempty"`

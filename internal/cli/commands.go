@@ -206,7 +206,7 @@ func init() {
 		createArgs = strings.Replace(createArgs, "[--no-bridge]", "[--no-bridge] [--engine classic|next]", 1)
 		optMemory.help = "内存：经典引擎 3072 / 4096 / 5120 / 6144 / 8192 MB，新引擎 1024–6144 MB，也可写 6G"
 		optCPU.help = "核数：经典引擎 2 / 4 / 6，新引擎 1–6 之间的整数"
-		optFPS.help = "帧率：经典引擎按 15 / 30 / 60 取档，新引擎 1–1000 Hz 原样保存；默认 60，实际帧率取决于应用和设备"
+		optFPS.help = "帧率：经典引擎按 15 / 30 / 60 取档，新引擎可选 15 / 30 / 60 / 75 / 90 / 100 / 120 / 144 / 165 / 180 / 200 / 240 / 280 / 300 / 360 / 480 / 500 Hz；默认 60，实际帧率取决于应用和设备"
 		componentsArgs = strings.Replace(componentsArgs, "[status]", "[status [--engine classic|next]]", 1)
 		componentsArgs = strings.Replace(componentsArgs, "[--play-store]", "[--play-store] [--engine classic|next]", 1)
 	}

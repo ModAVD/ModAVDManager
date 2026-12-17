@@ -998,6 +998,8 @@
   "没回收，只整理：{why}": "No reclaim, only compaction: {why}",
   "内存（MB）": "Memory (MB)",
   "CPU 核数": "CPU cores",
+  "请选择列表中的刷新率。": "Choose a refresh rate from the list.",
+  "当前：{n} Hz": "Current: {n} Hz",
   "帧率（Hz）": "Refresh rate (Hz)",
   "{field} 要填 {min}–{max} 之间的整数": "Enter a whole number from {min} to {max} for {field}",
   "下次开机生效。锁帧游戏建议选其帧率的整数倍。实际帧率取决于应用和设备。": "Applies on next boot. For a capped game, choose a multiple of its frame rate. Actual FPS depends on the app and hardware.",

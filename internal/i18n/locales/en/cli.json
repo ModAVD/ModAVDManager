@@ -658,5 +658,5 @@
   "，自 %v": ", since %v",
   "；上次连上是 %v": "; last connected %v",
   "核数：经典引擎 2 / 4 / 6，新引擎 1–6 之间的整数": "Cores: 2 / 4 / 6 for Classic, any whole number from 1 to 6 for Next",
-  "帧率：经典引擎按 15 / 30 / 60 取档，新引擎 1–1000 Hz 原样保存；默认 60，实际帧率取决于应用和设备": "Refresh rate: Classic uses steps of 15 / 30 / 60, Next saves any integer from 1 to 1000 Hz. Default 60. Actual FPS depends on the app and hardware."
+  "帧率：经典引擎按 15 / 30 / 60 取档，新引擎可选 15 / 30 / 60 / 75 / 90 / 100 / 120 / 144 / 165 / 180 / 200 / 240 / 280 / 300 / 360 / 480 / 500 Hz；默认 60，实际帧率取决于应用和设备": "Refresh rate: Classic uses steps of 15 / 30 / 60, Next offers 15, 30, 60, 75, 90, 100, 120, 144, 165, 180, 200, 240, 280, 300, 360, 480, 500 Hz. Default 60. Actual FPS depends on the app and hardware."
 }

@@ -1094,12 +1094,12 @@ test('every mark after the name is one letter or one icon, never a word', async 
 });
 
 test('Next settings accept exact resources but reject fractional, empty and out-of-range inputs', async () => {
-  const nextCaps = { known: true, min_cpu: 1, max_cpu: 6, min_memory_mb: 1024, max_memory_mb: 6144, min_fps: 1, max_fps: 1000 };
+  const nextCaps = { known: true, min_cpu: 1, max_cpu: 6, min_memory_mb: 1024, max_memory_mb: 6144, min_fps: 15, max_fps: 500, fps_choices: [15, 30, 60, 200, 500] };
   const h = await settingsHarness({ nextCaps, config: { memory_mb: 1537, cpu: 3, fps: 200 } });
   assert.equal(h.control('s-memory_mb').value, '1537');
   assert.equal(h.control('s-cpu').value, '3');
   assert.equal(h.control('s-fps').value, '200');
-  for (const [name, bad, valid] of [['s-cpu', [0, 0.6, 7], 5], ['s-memory_mb', [512, 6145, 4096.5], 2901], ['s-fps', ['', 0, 1001, 59.5], 237]]) {
+  for (const [name, bad, valid] of [['s-cpu', [0, 0.6, 7], 5], ['s-memory_mb', [512, 6145, 4096.5], 2901], ['s-fps', ['', 0, 237, 1001, 59.5], 500]]) {
     for (const value of bad) {
       h.select(name, value);
       await h.submit();
@@ -1108,7 +1108,7 @@ test('Next settings accept exact resources but reject fractional, empty and out-
     h.select(name, valid);
   }
   await h.submit();
-  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { memory_mb: 2901, cpu: 5, fps: 237 } }]);
+  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { memory_mb: 2901, cpu: 5, fps: 500 } }]);
 });
 
 const optionValues = select => select.childNodes.map(x => x.value);

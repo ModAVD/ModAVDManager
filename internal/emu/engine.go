@@ -161,7 +161,8 @@ func engineCaps(k engine.Kind) EngineCaps {
 		caps.MinCPU, caps.MaxCPU, caps.DefaultCPU = engine.NextMinCPU, engine.NextMaxCPU, avd.DefaultCPU
 		caps.CPUChoices = []int{1, 2, 4, 6}
 		caps.MinMemoryMB, caps.MaxMemoryMB = engine.NextMinMemoryMB, engine.NextMaxMemoryMB
-		caps.MinFPS, caps.MaxFPS, caps.DefaultFPS = avd.MinFPS, engine.NextMaxFPS, avd.DefaultFPS
+		caps.FPSChoices = engine.NextFPSChoices
+		caps.MinFPS, caps.MaxFPS, caps.DefaultFPS = caps.FPSChoices[0], caps.FPSChoices[len(caps.FPSChoices)-1], avd.DefaultFPS
 	}
 	return caps
 }

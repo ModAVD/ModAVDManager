@@ -99,7 +99,7 @@ func cpuProp(desc string) prop {
 
 func fpsProp(desc string) prop {
 	if _, ok := engine.For(engine.Next); ok {
-		desc = fmt.Sprintf("Next: target refresh rate in Hz (%d-%d, default %d), saved without rounding. Actual FPS depends on the app and device. Classic: %s", avd.MinFPS, engine.NextMaxFPS, avd.DefaultFPS, desc)
+		desc = fmt.Sprintf("Next: target refresh rate in Hz (choose one of %v; default %d). Actual FPS depends on the app and device. Classic: %s", engine.NextFPSChoices, avd.DefaultFPS, desc)
 	}
 	// No maximum for the shared schema: Classic rounds high targets instead of rejecting them (ModAVD/ModAVD#286).
 	return prop{"fps", false, map[string]any{"type": "integer", "minimum": avd.MinFPS, "description": desc}}
