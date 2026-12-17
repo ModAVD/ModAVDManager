@@ -1,0 +1,78 @@
+# Emit a short allowlisted protocol, never raw files or process arguments.
+export LC_ALL=C
+cd /data/adb/modules || exit 1
+[ -d modavd ] && [ ! -L modavd ] && cd modavd || exit 1
+boot=$(cat /proc/sys/kernel/random/boot_id) || exit 1
+safe_file() { [ -f "$1" ] && [ ! -L "$1" ]; }
+mtime() { stat -c %Y "$1" 2>/dev/null || echo -; }
+printf 'next-services-v1\nboot %s\n' "$boot"
+for service in proxy cleanup; do
+  path="service-$service.ready"
+  if safe_file "$path"; then
+    value=$(head -c 65 "$path" 2>/dev/null)
+    case "$value" in
+      *:ready|*:failed)
+        id=${value%:*}
+        case "$id" in
+          ''|*[!a-f0-9-]*) value=invalid ;;
+        esac
+        [ "${#id}" -eq 36 ] || value=invalid
+        ;;
+      *) value=invalid ;;
+    esac
+    printf '%s %s %s\n' "$service" "$value" "$(mtime "$path")"
+  else
+    printf '%s missing -\n' "$service"
+  fi
+  path="service-$service.log-result"
+  if safe_file "$path"; then
+    result=$(head -c 97 "$path" 2>/dev/null | awk -F: -v b="$boot" '
+      NR == 1 && $1 == b && $2 ~ /^[0-9][0-9]?[0-9]?$/ &&
+        $3 ~ /^(none|permission|unavailable|other)$/ && NF == 3 {candidate=$2 " " $3}
+      END {if (NR == 1 && candidate != "") print candidate}')
+    [ -z "$result" ] || printf 'writer-%s %s\n' "$service" "$result"
+  fi
+done
+if [ -d proxy ] && [ ! -L proxy ] && cd proxy; then
+  printf 'proxy-dir present\n'
+  # Cross-check the PID stored in the daemon lock with the exact module executable.
+  pid=''
+  if safe_file proxyd.lock; then pid=$(head -c 12 proxyd.lock 2>/dev/null); fi
+  case "$pid" in
+    ''|*[!0-9]*) printf 'proxy-pid unavailable\n' ;;
+    *)
+      exe=$(readlink "/proc/$pid/exe" 2>/dev/null)
+      case "$exe" in
+        "$PWD/modavd-proxyd") printf 'proxy-pid %s\n' "$pid" ;;
+        *) printf 'proxy-pid unverified\n' ;;
+      esac
+      ;;
+  esac
+  if safe_file state.json; then
+    printf 'proxy-state present\n'
+    # Current producer uses two-space indentation for top-level keys. Unsupported
+    # or incomplete formats remain unknown; nested arrays and error text never leave the guest.
+    head -c 4096 state.json 2>/dev/null | awk '
+      /^  "running": (true|false),?$/ {gsub(/,/, "", $2); print "proxy-state-running " $2}
+      /^  "rules": "(ok|partial|off|failed)",?$/ {gsub(/[",]/, "", $2); print "proxy-state-rules " $2}'
+  else
+    printf 'proxy-state missing\n'
+  fi
+  if safe_file proxyd.log; then
+    printf 'proxy-log present\n'
+    # Retain only known event categories; even recognizable lines may carry credentials or traffic.
+    tail -c 8192 proxyd.log 2>/dev/null | tail -n 12 | awk '
+      /启动（modavd-proxyd/ {print "proxy-event started"; next}
+      /新配置用不了/ {print "proxy-event invalid-config"; next}
+      /换配置：/ {print "proxy-event reloaded"; next}
+      /规则挂不上/ {print "proxy-event rules-failed"; next}
+      /规则少了/ {print "proxy-event rules-restored"; next}
+      /写不了状态/ {print "proxy-event state-write-failed"; next}
+      NF {print "proxy-event redacted"}'
+  else
+    printf 'proxy-log missing\n'
+  fi
+else
+  printf 'proxy-dir missing\n'
+fi
+printf 'end %s\n' "$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)"

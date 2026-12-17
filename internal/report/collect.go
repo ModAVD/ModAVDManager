@@ -26,6 +26,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/appproxy"
+	"modavd/internal/avd"
 	"modavd/internal/buildinfo"
 	"modavd/internal/components"
 	"modavd/internal/diagnostics"
@@ -194,6 +195,7 @@ type collector struct {
 
 	instances         []string            // every <name>.ini in avd\
 	engines           map[int]engine.Kind // instances.<i>.engine; a missing index is classic
+	nextPlay          map[int]bool        // verified against the instance config
 	sdkDir            string              // as mas-avd.json / the root gives it (shown)
 	sdkSource         string
 	adbPort           int
@@ -779,6 +781,7 @@ func (c *collector) instanceFiles() error {
 	// does. A missing engine key is classic.
 	instancesMeta := (&root.Root{Dir: c.root}).MetadataLoose().Obj().Get("instances").Obj()
 	c.engines = map[int]engine.Kind{}
+	c.nextPlay = map[int]bool{}
 	for k, ini := range inis {
 		name := c.instances[k]
 		kind := engine.Classic
@@ -857,6 +860,11 @@ func (c *collector) instanceFilesOf(avdDir string, ini fs.FileInfo, name string,
 		cfg, err := readProps(filepath.Join(dir, "config.ini"))
 		if err != nil {
 			return err
+		}
+		if i, ok := instanceIndexOf(name); ok && kind == engine.Next && c.nextPlay != nil {
+			image := avd.NewIni()
+			image.Set("image.sysdir.1", prop(cfg, "image.sysdir.1"))
+			c.nextPlay[i] = (&avd.Instance{Engine: kind, Config: image}).NextPlay()
 		}
 		c.L(fmt.Sprintf("%s：hw.ramSize=%s  hw.cpu.ncore=%s  hw.lcd=%sx%s density=%s  image.sysdir.1=%s", name,
 			prop(cfg, "hw.ramSize"), prop(cfg, "hw.cpu.ncore"), prop(cfg, "hw.lcd.width"), prop(cfg, "hw.lcd.height"),
@@ -2688,7 +2696,12 @@ func (c *collector) live() error {
 			}
 		}
 		// not in the script: the per-app proxy's guest state and log, for the instances that have one set
-		if proxied[strings.ToLower(t.name)] {
+		configuredProxy := proxied[strings.ToLower(t.name)]
+		if i, known := instanceIndexOf(t.name); known && c.instanceEngine(i) == engine.Next {
+			if err := c.nextServiceDiagnostics(liveDir, t.name, serial, c.nextPlay[i], configuredProxy); err != nil {
+				c.L(fmt.Sprintf("  新引擎服务：写入失败：%s", errText(err)))
+			}
+		} else if known && c.instanceEngine(i) == engine.Classic && configuredProxy {
 			if err := c.liveCommand(liveDir, t.name, serial, "app-proxy", "shell", appProxyCommand, false); err != nil {
 				c.L("  app-proxy 出错：" + errText(err))
 			}

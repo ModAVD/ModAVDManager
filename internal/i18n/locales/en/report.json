@@ -560,5 +560,13 @@
   "，没取回 %d 条": null,
   "；模拟器检查未完成": null,
   "；模拟器检查超时": null,
-  "；模拟器检查退出码 %d：%s": null
+  "；模拟器检查退出码 %d：%s": null,
+  "  新引擎服务：保活开启时，没有后台清理进程是正常的。": "  Next engine services: no cleanup watcher is expected when app keepalive is on.",
+  "  新引擎服务：未能读取当前开机的模块状态（可能没有可用的 KernelSU 或模块）。": "  Next engine services: current-boot module status unavailable (KernelSU or the module may not be available).",
+  "  新引擎服务：本次开机 ID %s；见 %s。": "  Next engine services: current boot ID %s; see %s.",
+  "  新引擎服务：仅支持新引擎 Play 实例；未读取代理文件。": "  Next engine services: supported only for Next Play instances; proxy files were not read.",
+  "  新引擎服务：写入失败：%s": "  Next engine services: could not write the report: %s",
+  "新引擎：见「新引擎服务」一段。": "Next engine: see the Next engine services section.",
+  "  app-proxy：新引擎：见「新引擎服务」一段。": "  app-proxy: Next engine; see the Next engine services section.",
+  "  app-proxy：已记录新引擎代理的脱敏状态。": "  app-proxy: Redacted Next engine proxy status recorded."
 }

@@ -169,7 +169,22 @@ boot=$(cat /proc/sys/kernel/random/boot_id)
 [ -n "$boot" ] || exit 1
 record_service() {
   printf '%s:%s\n' "$boot" "$2" > "service-$1.ready" || return 1
-  /system/bin/log -t ModAVD "$1-$2"
+  # Toybox can exit successfully even without a retained logd message.
+  # Record the command outcome, never stderr text.
+  local log_err log_rc log_kind result
+  log_err=$(/system/bin/log -t ModAVD "$1-$2" 2>&1)
+  log_rc=$?
+  case "$log_err" in
+    '') log_kind=none ;;
+    *[Pp]ermission*|*[Dd]enied*) log_kind=permission ;;
+    *[Nn]ot[[:space:]]found*|*[Nn]o[[:space:]]such*|*[Uu]navailable*) log_kind=unavailable ;;
+    *) log_kind=other ;;
+  esac
+  result="service-$1.log-result"
+  if [ ! -L "$result" ] && { [ ! -e "$result" ] || [ -f "$result" ]; }; then
+    printf '%s:%s:%s\n' "$boot" "$log_rc" "$log_kind" > "$result" || :
+  fi
+  return "$log_rc"
 }
 verified() {
   [ -f "$1" ] && [ ! -L "$1" ] && [ "$(sha256sum "$1" | cut -d' ' -f1)" = "$2" ]
