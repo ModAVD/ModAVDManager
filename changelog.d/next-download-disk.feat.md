@@ -1,2 +1,2 @@
-新引擎给明日方舟、终末地挂下载盘，明日方舟下资源从约 1 MB/s 提到约 70 MB/s；有没下完的旧下载要先删掉
-New engine: download disk for Arknights and Endfield (Arknights ~1 to ~70 MB/s); delete unfinished old downloads first
+Windows 新引擎（需 KernelSU）为明日方舟、终末地挂下载盘，下载约快 70 倍；未下完的旧下载要先删掉
+Windows new engine (KernelSU): download disk for Arknights and Endfield, ~70x faster; delete unfinished downloads first
