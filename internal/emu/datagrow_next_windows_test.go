@@ -352,11 +352,12 @@ func TestE12InterruptedCopyBudget(t *testing.T) {
 			}
 			withVar(t, &volumeFileSystem, func(string) (string, error) { return "NTFS", nil })
 			reads, sawPresent := 0, false
+			free := uint64(1)
 			withVar(t, &hostDiskFree, func(string) (uint64, error) {
 				reads++
 				if _, err := os.Lstat(tmp); err == nil {
 					sawPresent = true
-					return 1, nil
+					return free, nil
 				}
 				return 500 << 30, nil
 			})
@@ -364,6 +365,18 @@ func TestE12InterruptedCopyBudget(t *testing.T) {
 			if _, err := m.Update(t.Context(), i, UpdateRequest{DataPartitionGB: &gb}); errs.CodeOf(err) != errs.PrecheckFailed ||
 				reads != 1 || !sawPresent || sha256.Sum256(read(tmp)) != old {
 				t.Fatalf("check-only was not read-only: %v, reads=%d present=%v", err, reads, sawPresent)
+			}
+			// A single allocated cluster in the fake's report. An intact
+			// interrupted copy can cover this shortfall, but not a link or
+			// a file we do not recognize; set must not delete any of them.
+			need, err := compactRequiredSpace(1 << 16)
+			if err != nil {
+				t.Fatal(err)
+			}
+			free = uint64(need - 1)
+			_, err = m.Update(t.Context(), i, UpdateRequest{DataPartitionGB: &gb})
+			if (err == nil) != (mode == "owned") || sha256.Sum256(read(tmp)) != old {
+				t.Fatalf("check-only charged the wrong files or touched the copy: %v", err)
 			}
 			reads, sawPresent = 0, false
 			if err := m.prepareNextDataDisk(t.Context(), i, spec); err != nil {
@@ -427,6 +440,61 @@ func TestE12ManagedGrowthDirectory(t *testing.T) {
 			t.Fatal("linked ancestor accepted as an owned AVD directory")
 		}
 	})
+}
+
+// Exercise the real call site under the start lock. Keep the disk below
+// the floor even after reclaim: the fake SDK must never reach launch.
+func TestE12PrepareLaunchReclaimsBeforeSpaceCheck(t *testing.T) {
+	spec, _ := engine.For(engine.Next)
+	for _, mode := range []string{"play", "legacy", "off"} {
+		t.Run(mode, func(t *testing.T) {
+			m, i, _ := nextDiskManager(t)
+			in, err := avd.Get(m.Root, i)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeNextEngine(t, m.Root, spec)
+			writeTestFile(t, filepath.Join(m.Root.RuntimeSDK(), "platform-tools", "adb.exe"), "MZ")
+			for _, name := range []string{"system.img", "vendor.img", "kernel-ranchu", "ramdisk.img"} {
+				writeTestFile(t, filepath.Join(m.Root.RuntimeSDK(), spec.ImageSysdir, name), "x")
+			}
+			image := spec.ImageSysdir
+			settings := instsettings.Settings{}
+			if mode == "legacy" {
+				image = strings.Replace(image, "google_apis_playstore", "google_apis", 1)
+			}
+			if mode == "off" {
+				settings.NextKernelSU = "off"
+			}
+			in.Config.Set("image.sysdir.1", image)
+			top := filepath.Join(in.Dir, spec.DataDiskOverlay())
+			e12Fixture(t, top, filepath.Join(in.Dir, spec.DataDiskBacking()))
+			tmp := compactTempPath(in, spec)
+			b, err := os.ReadFile(top)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(tmp, b, 0600); err != nil {
+				t.Fatal(err)
+			}
+			probes := 0
+			withVar(t, &hostDiskFree, func(string) (uint64, error) {
+				probes++
+				if _, err := os.Lstat(tmp); os.IsNotExist(err) != (mode == "play") {
+					t.Fatalf("scratch at launch-space probe: %v", err)
+				}
+				return 1, nil
+			})
+			lock, err := m.lock(t.Context(), i, "start", startLockWait, "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lock.Unlock()
+			if _, err := m.prepareLaunch(t.Context(), in, settings, false); err == nil || probes != 1 {
+				t.Fatalf("launch must stop at host checks: err=%v, disk probes=%d", err, probes)
+			}
+		})
+	}
 }
 
 func TestE12ColdLaunchSpaceAfterInterruptedCopy(t *testing.T) {
