@@ -8,6 +8,7 @@ import (
 
 	"modavd/internal/errs"
 	"modavd/internal/host"
+	"modavd/internal/root"
 )
 
 // The manager owns this preference, not the browser profile or an instance root. Claim it before showing the
@@ -28,10 +29,17 @@ func claimClassicMigrationHint(dir string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return true, f.Close()
+	// The empty flag exists now; a close error cannot make this claim available again.
+	_ = f.Close()
+	return true, nil
 }
 
 func (s *server) handleClassicMigrationHint(w http.ResponseWriter, r *http.Request) {
+	// Only Windows can create a Next Android 17 instance.
+	if !root.CurrentPlatform().Windows() {
+		s.handleNoAPI(w, r)
+		return
+	}
 	if !decode(w, r, &struct{}{}) {
 		return
 	}

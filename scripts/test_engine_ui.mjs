@@ -481,7 +481,7 @@ test('an edit after the answer drops the pending choice: the next 新建 reads t
 
 // ---- the card's engine marks (cards.js)
 
-async function card(inst, { preview = true, caps, check, get, migration = null } = {}) {
+async function card(inst, { preview = true, caps, check, get, migration = null, engines = migration ? [NEXT] : undefined } = {}) {
   const posts = [];
   const opened = [];
   const fetches = [];
@@ -531,7 +531,7 @@ async function card(inst, { preview = true, caps, check, get, migration = null }
     m.ns('actions.js').setOnStartQueued((inst) => hint.maybeShowClassicHint(inst, (i) => imports.push(i)));
   }
   const full = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false, initialized: true, config: {}, ports: {}, screencap: {}, ...inst, ...(caps ? { engine_caps: caps } : {}) };
-  m.S.list = { instances: [full], preview_engines: preview };
+  m.S.list = { instances: [full], preview_engines: preview, engines };
   if (check) m.S.check = check;
   m.mod.initGrid(h('div'));
   const c = m.mod.makeCard(3);
@@ -1570,4 +1570,17 @@ test('closing the hint without importing still leaves it dismissed across reload
   await b.c.screen.dispatch('click');
   await turns();
   assert.equal(b.dialogs.length, 0);
+});
+
+test('a host with no creatable Next engine never claims the reminder even if it advertises preview', async () => {
+  for (const engines of [null, [], [{ kind: 'classic' }]]) {
+    const migration = {};
+    const m = await card({}, { migration, preview: true, engines });
+    await m.c.screen.dispatch('click');
+    await turns();
+    assert.deepEqual(m.posts.map((p) => p.path), ['/api/instances/3/start']);
+    assert.equal(m.S.jobs.size, 1);
+    assert.equal(migration.seen, undefined, 'the account-wide marker is not used up');
+    assert.equal(m.dialogs.length, 0);
+  }
 });

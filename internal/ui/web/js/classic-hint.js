@@ -4,9 +4,12 @@ import { h, btn } from './dom.js';
 import { S } from './store.js';
 import { label } from './format.js';
 import { openDialog } from './ui.js';
+
 export async function maybeShowClassicHint(inst, openGameImport) {
   // An absent engine is Classic in InstanceInfo; known Next and unknown engines must not spend the hint.
   if (!inst || (inst.engine !== undefined && inst.engine !== 'classic')) return;
+  // Use the create form's engine list, not the presence of an instance or of a preview flag.
+  if (!S.list?.engines?.some((engine) => engine.kind === 'next')) return;
   let claim;
   try { claim = await api.post('/api/classic-migration-hint', {}); } catch { return; } // a settings failure must not affect boot
   if (!claim?.show) return;
