@@ -52,12 +52,33 @@ if [ -d proxy ] && [ ! -L proxy ] && cd proxy; then
     printf 'proxy-state present\n'
     # Size-check the named regular file, then bound the actual read as well.
     # Parsing happens in the guest; no raw state or arbitrary JSON value crosses ADB.
+    state_max=32768
     state_size=$(stat -c %s state.json 2>/dev/null)
     case "$state_size" in
       ''|*[!0-9]*) printf 'proxy-state-read invalid\n' ;;
       *)
-        if [ "$state_size" -le 65536 ] 2>/dev/null; then
-          head -c 65537 state.json 2>/dev/null | awk -v RS="$(printf '\001')" -v expected="$state_size" @STATE_JSON_AWK@
+        if [ "$state_size" -le "$state_max" ] 2>/dev/null; then
+          # Capture one binary-safe bounded snapshot in ASCII, not raw shell
+          # text: substitutions lose NUL/trailing newline and Android awk
+          # can count code points even with LC_ALL=C.
+          packed=$(head -c "$((state_max + 1))" state.json 2>/dev/null | base64 | tr -d '\r\n')
+          case "$packed" in *==) pad=2 ;; *=) pad=1 ;; *) pad=0 ;; esac
+          bytes=$(( ${#packed} / 4 * 3 - pad ))
+          if [ "$bytes" -gt "$state_max" ]; then
+            printf 'proxy-state-read oversized\n'
+          elif [ "$bytes" -ne "$state_size" ] || [ "$bytes" -le 0 ]; then
+            printf 'proxy-state-read invalid\n'
+          else
+            # Count actual bytes in the same decoded snapshot. Refuse literal
+            # control bytes that might otherwise be discarded by a text parser.
+            consumed=$(printf '%s' "$packed" | base64 -d | tr -d '\000-\010\013\014\016-\037' | wc -c)
+            if [ "$consumed" -eq "$bytes" ] 2>/dev/null; then
+              { printf '%s' "$packed" | base64 -d && printf '\001next-state-end'; } |
+                awk -v RS="$(printf '\001')" @STATE_JSON_AWK@
+            else
+              printf 'proxy-state-read invalid\n'
+            fi
+          fi
         else
           printf 'proxy-state-read oversized\n'
         fi

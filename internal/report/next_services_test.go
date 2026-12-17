@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"modavd/internal/appproxy"
 	"modavd/internal/engine"
@@ -160,12 +161,14 @@ func TestNextServiceGuestProbeRedactsBeforeADB(t *testing.T) {
 	script := strings.Replace(nextServicesProbe, "cd /data/adb/modules",
 		"fixture=$PWD/modavd\n"+
 			"readlink() { [ \"$1\" = /proc/555/exe ] && printf '/system/bin/unrelated-fixture\\n'; }\n"+
-			"stat() { case \"$2\" in %s) count=$(wc -c < \"$3\") && printf '%s\\n' \"$((count))\" ;; %Y) echo 1760000000 ;; *) return 1 ;; esac; }", 1)
+			"case \"$(uname -s)\" in Darwin) base64() { if [ \"$1\" = -d ]; then command base64 -D; else command base64 \"$@\"; fi; } ;; esac\n"+
+			"stat() { case \"$2\" in %s) count=$(wc -c < \"$3\") && printf '%s\\n' \"${FIXTURE_PROXY_BYTES:-$((count))}\" ;; %Y) echo 1760000000 ;; *) return 1 ;; esac; }", 1)
 	script = strings.ReplaceAll(script, "/proc/sys/kernel/random/boot_id", "\"$fixture/boot-id\"")
 
 	state := appproxy.Status{Running: true, Rules: appproxy.RulesPartial,
 		Server:   appproxy.ServerStatus{URL: "socks5://secret-user:secret-pass@192.0.2.1"},
-		Counters: appproxy.Counters{BytesUp: 34108}}
+		Counters: appproxy.Counters{BytesUp: 34108},
+		Error:    "端口绑定失败：测试私有错误正文；编号甲乙"}
 	state.Apps = []appproxy.AppStatus{{Package: "org.fixture.private"}}
 	// The production writer uses exactly one space. Also exercise the compact form and
 	// a full-length list that puts the actual top-level rules field beyond 4 KiB.
@@ -177,6 +180,12 @@ func TestNextServiceGuestProbeRedactsBeforeADB(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	failedState := state
+	failedState.Running, failedState.Rules = false, appproxy.RulesFailed
+	failed, err := json.MarshalIndent(failedState, "", " ")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for len(state.Apps) < appproxy.MaxApps {
 		state.Apps = append(state.Apps, appproxy.AppStatus{Package: fmt.Sprintf("org.fixture.private.app%d", len(state.Apps)),
 			SharedWith: []string{"org.fixture.private.long.package.name.one", "org.fixture.private.long.package.name.two"}})
@@ -185,13 +194,23 @@ func TestNextServiceGuestProbeRedactsBeforeADB(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Index(string(long), "\n \"rules\"") <= 4096 || len(long) > 65536 {
+	if strings.Index(string(long), "\n \"rules\"") <= 4096 || len(long) > 32768 {
 		t.Fatal("long fixture did not exercise the real cutoff")
 	}
+	// Exercise a character-counting AWK when the workstation has a UTF-8 locale;
+	// even then the guest shell must enforce the exact UTF-8 byte budget.
+	if err := exec.Command(sh, "-c", `LC_ALL=C.UTF-8 awk 'BEGIN { exit(length("中文") == 2 ? 0 : 1) }'`).Run(); err == nil {
+		t.Log("using a UTF-8 locale that makes awk length count characters")
+		script = "awk() { LC_ALL=C.UTF-8 command awk \"$@\"; }\n" + script
+	}
+	atCap := string(compact) + strings.Repeat(" ", 32768-len(compact))
+	numbers := `{"running":true,"rules":"partial","list":[` + strings.Repeat("-1.25e+3,", 2500) + "0]}"
+	numbers += strings.Repeat(" ", 32768-len(numbers))
 	for _, tc := range []struct {
 		name, raw, read, running, rules string
 	}{
 		{"producer-indent", string(pretty), "valid", "true", "partial"},
+		{"producer-multibyte-failure", string(failed), "valid", "false", "failed"},
 		{"compact", string(compact), "valid", "true", "partial"},
 		{"long-producer", string(long), "valid", "true", "partial"},
 		{"nested-and-reordered", `{"rules":"off","nested":{"running":true,"rules":"failed","secret":"\\\"x"},"running":false}`, "valid", "false", "off"},
@@ -199,8 +218,15 @@ func TestNextServiceGuestProbeRedactsBeforeADB(t *testing.T) {
 		{"old-unsupported-values", `{"running":"true","rules":"legacy"}`, "valid", "unknown", "unknown"},
 		{"invalid", `{"running":true,"rules":"partial",`, "invalid", "unknown", "unknown"},
 		{"duplicate", `{"running":true,"running":false,"rules":"partial"}`, "invalid", "unknown", "unknown"},
-		{"at-cap", string(compact) + strings.Repeat(" ", 65536-len(compact)), "valid", "true", "partial"},
-		{"oversized", string(compact) + strings.Repeat(" ", 65537-len(compact)), "oversized", "unknown", "unknown"},
+		{"at-cap-multibyte", atCap, "valid", "true", "partial"},
+		{"over-cap-multibyte", atCap + " ", "oversized", "unknown", "unknown"},
+		{"grew-after-stat", atCap + " ", "oversized", "unknown", "unknown"},
+		{"shrank-after-stat", string(compact), "invalid", "unknown", "unknown"},
+		{"numeric-at-cap", numbers, "valid", "true", "partial"},
+		{"bad-number", `{"running":true,"rules":"partial","n":01}`, "invalid", "unknown", "unknown"},
+		{"bad-exp", `{"running":true,"rules":"partial","n":1e+}`, "invalid", "unknown", "unknown"},
+		{"truncated-unicode", `{"running":true,"rules":"partial","x":"` + "\xe4\xb8", "invalid", "unknown", "unknown"},
+		{"invalid-nul", string(compact) + "\x00", "invalid", "unknown", "unknown"},
 		{"invalid-delimiter", string(compact) + "\x01", "invalid", "unknown", "unknown"},
 		{"too-deep", `{"nested":` + strings.Repeat("[", 40) + "0" + strings.Repeat("]", 40) + "}", "invalid", "unknown", "unknown"},
 	} {
@@ -208,9 +234,22 @@ func TestNextServiceGuestProbeRedactsBeforeADB(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "modavd", "proxy", "state.json"), []byte(tc.raw), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			cmd := exec.Command(sh, "-c", script)
+			// Feed the script over stdin so the Windows shell host's argv
+			// size does not limit this offline fixture.
+			cmd := exec.Command(sh)
+			cmd.Stdin = strings.NewReader(script)
 			cmd.Dir = dir
+			switch tc.name {
+			case "grew-after-stat":
+				cmd.Env = append(os.Environ(), "FIXTURE_PROXY_BYTES=32768")
+			case "shrank-after-stat":
+				cmd.Env = append(os.Environ(), fmt.Sprintf("FIXTURE_PROXY_BYTES=%d", len(tc.raw)+1))
+			}
+			started := time.Now()
 			out, err := cmd.CombinedOutput()
+			if tc.name == "at-cap-multibyte" || tc.name == "numeric-at-cap" {
+				t.Logf("parsed %d bytes in %s (local shell + awk; no timing assertion)", len(tc.raw), time.Since(started))
+			}
 			if err != nil {
 				t.Fatalf("synthetic guest probe failed: %v", err)
 			}
@@ -223,7 +262,7 @@ func TestNextServiceGuestProbeRedactsBeforeADB(t *testing.T) {
 				t.Fatalf("unexpected synthetic probe result: parsed=%t; candidate=%+v", ok, m)
 			}
 			for _, secret := range []string{"secret-pass", "secret-user", "192.0.2.1", "198.51.100.2", "34108",
-				"observed-connection", "org.fixture.private", "/system/bin/unrelated-fixture"} {
+				"observed-connection", "org.fixture.private", "/system/bin/unrelated-fixture", "测试私有错误正文"} {
 				if strings.Contains(string(out), secret) {
 					t.Fatal("unsanitized output before ADB")
 				}
