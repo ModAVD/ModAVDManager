@@ -242,7 +242,8 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 		return res, nil
 	}
 	// Only the boot the caller launched: a user's restart of the same instance is not ours to end.
-	if opt.expect != nil && differentBootProcess(*opt.expect, p) {
+	if opt.expect != nil && (differentBootProcess(*opt.expect, p) ||
+		opt.exactExpect && (opt.expect.PID == 0 || opt.expect.Created == 0 || p.PID == 0 || p.Created == 0)) {
 		res.Method = "kept"
 		res.Warnings = c.Messages()
 		return res, nil

@@ -73,6 +73,10 @@ const (
 	// as "off"; absent (every instance before #226) is "off", the default. The boot reads only this key (SoundModeMeta)
 	// and writes config.ini's hw.audioInput / hw.audioOutput to match what that boot gets (ApplySound).
 	SoundKey = "sound"
+	// BridgeKey is the instance's execution bridge preference; only false opts out.
+	BridgeKey = "bridge"
+	// The classic preference (including true) is not consent to a Next bridge.
+	NextBridgeKey = "nextBridge"
 	// New instances default to 1080p. Existing instances are identified by their dimensions.
 	DefaultResolution = 1080
 	TargetAPI         = "android-34"
@@ -335,6 +339,10 @@ type Instance struct {
 	// string is Unknown, never Classic; an unknown value is kept as it is.
 	// engine.For says whether this host can run it.
 	Engine engine.Kind
+	// BridgeDisabled is the opt-out from the same snapshot as Engine. An unreadable
+	// file keeps the instance listed but must not opt it into a bridge on start.
+	BridgeDisabled bool   `json:"-"`
+	NextBridge     string `json:"-"`
 }
 
 // intOrNone is AUTO-MAS _int_or_none: int(str(raw).strip()); ok=false where Python gets None.
@@ -453,6 +461,12 @@ func AutoDataTarget(current int, ok bool) int {
 	return AutoDataPartitionGB
 }
 
+// BridgeDisabledMeta preserves the default for older instances with no bridge key.
+func BridgeDisabledMeta(meta *jsonord.Obj) bool {
+	on, ok := meta.Get(BridgeKey).BoolVal()
+	return ok && !on
+}
+
 // DPIMeta is the density set for the instance with metadata meta (DPIKey), 0 when none is: the resolution's own.
 func DPIMeta(meta *jsonord.Obj) int {
 	if n, ok := meta.Get(DPIKey).Int(); ok && slices.Contains(DPIChoices, int(n)) {
@@ -556,7 +570,8 @@ func List(r *root.Root) ([]*Instance, error) {
 	}
 	// One metadata snapshot for the whole list: an unreadable mas-avd.json reads
 	// as no metadata (every instance classic), and it never hides an instance.
-	instancesMeta := r.MetadataLoose().Obj().Get("instances").Obj()
+	metadata, metaErr := r.ReadMetadata()
+	instancesMeta := metadata.Obj().Get("instances").Obj()
 	found := map[int]*Instance{}
 	for _, e := range entries {
 		i, ok := indexOfIniName(e.Name())
@@ -576,8 +591,14 @@ func List(r *root.Root) ([]*Instance, error) {
 		if title == "" {
 			title = name
 		}
-		eng, _ := engine.Of(instancesMeta.Get(strconv.Itoa(i)).Obj())
-		found[i] = &Instance{Index: i, Name: name, Title: title, Dir: Dir(r, i), Config: cfg, Engine: eng}
+		meta := instancesMeta.Get(strconv.Itoa(i)).Obj()
+		eng, _ := engine.Of(meta)
+		var nextBridge string
+		if eng == engine.Next && metaErr == nil {
+			nextBridge, _ = meta.Get(NextBridgeKey).Str()
+		}
+		found[i] = &Instance{Index: i, Name: name, Title: title, Dir: Dir(r, i), Config: cfg, Engine: eng,
+			BridgeDisabled: metaErr != nil || BridgeDisabledMeta(meta), NextBridge: nextBridge}
 	}
 	out := make([]*Instance, 0, len(found))
 	for _, in := range found {

@@ -71,7 +71,13 @@ var bridgeQemuGoneWait = 30 * time.Second
 // uninstall`) or created the instance without it, so no start puts it back (before a downgrade, say). Absent or
 // anything else: every start that launches the instance makes sure it has the bridge (10-30: users are not meant to
 // install it themselves).
-const bridgeMetaKey = "bridge"
+const bridgeMetaKey = avd.BridgeKey
+
+// bridgeEnabled never grants a capability to an unknown or unsupported engine.
+func bridgeEnabled(kind engine.Kind, disabled bool) bool {
+	spec, ok := engine.For(kind)
+	return ok && spec.Features.Bridge && !disabled
+}
 
 // bridgeWanted: instance i, whose config.ini the caller already read (cfg, avd.Instance.Config), gets the bridge on
 // its starts. Never for an arm64 guest (bridgeGuestSupported); otherwise unless instances.<i>.bridge is false.
@@ -79,22 +85,9 @@ func (m *Manager) bridgeWanted(i int, cfg *avd.Ini) bool {
 	if !bridgeGuestSupported(cfg) {
 		return false
 	}
-	// The engine's capabilities: the new engine's first version has no bridge (and
-	// an unknown engine gets none: engine.For returns empty features).
 	meta := m.Root.InstanceMeta(i)
 	kind, _ := engine.Of(meta)
-	if spec, _ := engine.For(kind); !spec.Features.Bridge {
-		return false
-	}
-	if meta == nil {
-		return true
-	}
-	v := meta.Get(bridgeMetaKey)
-	if v == nil {
-		return true
-	}
-	b, isBool := v.BoolVal()
-	return !isBool || b
+	return bridgeEnabled(kind, avd.BridgeDisabledMeta(meta))
 }
 
 func (m *Manager) setBridgeWanted(i int, on bool) error {
@@ -643,7 +636,8 @@ func (m *Manager) coldRestart(ctx context.Context, i int, opt StartOptions, expe
 	if err := m.installerXPendingError(i); err != nil {
 		return nil, err
 	}
-	sr, err := m.Stop(ctx, i, StopOptions{creating: opt.creating, expect: expect, traceOrigin: opt.stopTraceOrigin})
+	headlessNextTrial := opt.nextBridgeAction == "install" || opt.nextBridgeAction == "uninstall"
+	sr, err := m.Stop(ctx, i, StopOptions{creating: opt.creating, expect: expect, exactExpect: headlessNextTrial, traceOrigin: opt.stopTraceOrigin})
 	if err != nil {
 		return nil, err
 	}
@@ -654,9 +648,20 @@ func (m *Manager) coldRestart(ctx context.Context, i int, opt StartOptions, expe
 		return nil, err
 	}
 	r, err := bridgeStart(m, ctx, i, StartOptions{Window: opt.Window, Timeout: opt.Timeout, Progress: opt.Progress,
-		NoBridge: true, creating: opt.creating, nextRestarted: opt.nextRestarted, bridgeBoot: opt.bridgeBoot, bridgeRecovery: opt.bridgeRecovery,
+		// A regular Next module restart must preserve this boot's opt-out
+		// (or explicit request). A classic bridge restart still skips installation.
+		NoBridge: !opt.nextRestarted || opt.NoBridge, Headless: opt.nextRestarted && opt.Headless,
+		creating: opt.creating, nextRestarted: opt.nextRestarted,
+		nextBridgeAction: opt.nextBridgeAction, bridgeLocked: opt.bridgeLocked || opt.nextBridgeAction != "",
+		bridgeBoot: opt.bridgeBoot, bridgeRecovery: opt.bridgeRecovery,
 		prefetchPackage: opt.prefetchPackage})
 	if err != nil {
+		// Only the new headless Next transaction owns cleanup of a second
+		// boot that actually launched. Preserve that boot, never the first
+		// or an adopted boot, and do not change the error for its caller.
+		if headlessNextTrial && r != nil && r.Launched && r.qemu.PID != 0 && r.qemu.Created != 0 {
+			return r, err
+		}
 		return nil, err
 	}
 	r.Warnings = append(append([]string{}, sr.Warnings...), r.Warnings...)
@@ -713,6 +718,10 @@ func (m *Manager) Bridge(ctx context.Context, i int, action string) (*BridgeResu
 	in, err := m.instance(i)
 	if err != nil {
 		return nil, err
+	}
+	if in.Engine == engine.Next {
+		result, _, err := m.nextBridgeCommand(ctx, i, action)
+		return result, err
 	}
 	// An engine without the bridge may not write a setting or marker, let alone
 	// boot: refuse before restore / keep-current (which boot) and before

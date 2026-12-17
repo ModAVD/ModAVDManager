@@ -333,7 +333,7 @@ func init() {
 				"之后再运行一次 start 会接管它，把这次开机还没做完的设置补完（包括首次初始化和客体库补丁）。" +
 				"实例已经在运行、设置也都做完时，只重做每次开机都做的设置。" +
 				"返回前确认 /sdcard 能写进文件（一般这时早已就绪，不多花时间；最多再等 60 秒，到点只警告）。" +
-				"实例还没有 arm64 执行桥时，设置做完后自动装上（中间关机再开机一两次）；--no-bridge 这次不装，" +
+				"经典实例还没有 arm64 执行桥时，设置做完后自动装上（中间关机再开机一两次）；--no-bridge 这次不装，" +
 				"用 bridge uninstall 卸过或新建时带 --no-bridge 的实例不装，接管已经在运行的实例时也不装。" +
 				"--launch 包名[/Activity] 在上面都做完以后打开这个应用（桌面快捷方式、脚本里「开机并直接进游戏」用）：" +
 				"只给包名就打开它的桌面启动入口，给了 Activity（.Main 或完整类名）就直接打开那个；打开后等它到前台，最多 30 秒；只给了包名而它本来就是前台时不再发 am start，直接算成功。" +
@@ -413,7 +413,7 @@ func init() {
 		},
 		{
 			name: "bridge", args: "<i> install|uninstall|verify|restore|keep-current|recover-installer|keep-stock-installer", summary: "装、卸、检查 arm64 执行桥，恢复应用安装器",
-			details: "用 modavd 或管理器开机时会自动装上，一般不用手动跑。调用包里的 tools\\modavd-bridge.ps1：" +
+			details: "新引擎的 Google Play 实例默认不用桥。整包带有新引擎双库且启用 KernelSU 时，关机后用 install 启用、uninstall 停用，核对后再关机。verify 只读核对运行中的实例，restore 恢复原厂转译入口并开机。以下仅适用于经典引擎：用 modavd 或管理器开机时会自动装上，一般不用手动跑。调用包里的 tools\\modavd-bridge.ps1：" +
 				"install 需要时关机再开机，装上；已经装了的只在载荷有变时更新。uninstall 卸掉桥、开机标记和装桥时加的 asg，" +
 				"并记下以后开机不再自动装（退回更早的版本之前要先卸）；再 install 就恢复。" +
 				"实例原来关着的，做完再关掉；开着的，中间冷启动后照原来的方式开回来（带窗口或无头）。" +

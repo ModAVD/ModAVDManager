@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -30,7 +31,7 @@ import (
 func TestNextModuleArchiveAndVersion(t *testing.T) {
 	data := []byte("alias")
 	rec := linkerAliasRecord{OrigSHA256: guestpatch.SHA256Hex([]byte("original")), FixSHA256: guestpatch.SHA256Hex(data)}
-	b, err := nextModuleZip(rec, data, nil, noServices(t))
+	b, err := nextModuleZip(rec, data, nil, noServices(t), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +85,7 @@ func TestNextModuleArchiveAndVersion(t *testing.T) {
 		t.Fatal("unexpanded order or unconditional module load")
 	}
 	prop := read("module.prop")
-	if nextModuleVersion != 9 || !strings.Contains(prop, fmt.Sprintf("versionCode=%d\n", nextModuleVersion)) {
+	if nextModuleVersion <= 9 || !strings.Contains(prop, fmt.Sprintf("versionCode=%d\n", nextModuleVersion)) {
 		t.Fatal("old installations would miss the module update")
 	}
 	state, err := readNextModule(guestIO{shell: func(string, time.Duration) adb.Result {
@@ -101,7 +102,7 @@ func TestNextModuleArchiveAndVersion(t *testing.T) {
 		}
 		*field = old
 	}
-	if _, err = nextModuleZip(rec, []byte("bad"), nil, noServices(t)); err == nil {
+	if _, err = nextModuleZip(rec, []byte("bad"), nil, noServices(t), nil); err == nil {
 		t.Fatal("corrupt module accepted")
 	}
 }
@@ -388,7 +389,7 @@ func TestNextModuleBalloonUpgrade(t *testing.T) {
 	state := nextModuleState{installed: true, nextModuleFiles: live}
 	check := func(step string, match bool) {
 		t.Helper()
-		if state.nextBootMatches(rec, nil, services, m.Root.NextBalloonSupported) != match {
+		if state.nextBootMatches(rec, nil, services, nil, m.Root.NextBalloonSupported) != match {
 			t.Fatalf("%s: expected match=%t, got %+v", step, match, state)
 		}
 	}
@@ -405,7 +406,9 @@ func TestNextModuleBalloonUpgrade(t *testing.T) {
 	markNextBalloonSupported(t, m)
 	check("new engine", false)
 	state.version = "9"
-	check("already upgraded", true)
+	check("previous plain version", false)
+	state.version = strconv.Itoa(nextModuleVersion)
+	check("shared version", true)
 }
 
 func TestNextPlayOff(t *testing.T) {

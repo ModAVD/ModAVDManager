@@ -2,6 +2,7 @@ package emu
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/avd"
 	"modavd/internal/errs"
 	"modavd/internal/guestpatch"
 	"modavd/internal/host"
@@ -19,6 +21,62 @@ import (
 	"modavd/internal/kernelsu"
 	"modavd/internal/logx"
 )
+
+// Revoking grants must reach the real cold restart and Start admission while
+// AppRoot still holds the bridge operation lock. Only the stop side effects
+// and launch boundary are faked; no emulator or adb executable can start.
+func TestAppRootColdRestartKeepsBridgeLock(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	noQemuProcesses(t)
+	in := nextBootInstance(t, m, CreateRequest{})
+	i := in.Index
+	p := fakeProcessAt(4242, time.Now().Add(-time.Minute))
+	writeTestFile(t, instsettings.Path(in.Dir), "[guest]\nnext_app_root = true\n")
+	if err := markAppRoot(in, appRootActive); err != nil {
+		t.Fatal(err)
+	}
+	savedScan, savedStop, savedLaunch := qemuScan, stopOpsOf, startPrepareLaunch
+	t.Cleanup(func() { qemuScan, stopOpsOf, startPrepareLaunch = savedScan, savedStop, savedLaunch })
+	running := true
+	qemuScan = func([]int) map[int]host.Process {
+		if running {
+			return map[int]host.Process{i: p}
+		}
+		return nil
+	}
+	m.ADB.Exec = func(_ context.Context, args []string, out, _ io.Writer) int {
+		switch args[len(args)-1] {
+		case "sys.boot_completed":
+			fmt.Fprintln(out, "1")
+		case managerList:
+			fmt.Fprintln(out, "package:"+managerPackage)
+		case managerUninstall:
+			fmt.Fprintln(out, "Success")
+		case clearAppGrants:
+		default:
+			t.Fatalf("unexpected adb command: %q", args)
+		}
+		return 0
+	}
+	fake := &stopFake{syncOK: true, onGraceful: func() { running = false }}
+	stopOpsOf = func(_ *Manager, _ context.Context, index int, got host.Process) stopOps {
+		if index != i || got != p {
+			t.Fatalf("shutdown target: %d %+v", index, got)
+		}
+		return fake.ops()
+	}
+	boundary := errors.New("stop at the fake launch boundary")
+	startPrepareLaunch = func(mm *Manager, _ context.Context, got *avd.Instance, _ instsettings.Settings, _ bool, _ ...string) (*launchPlan, error) {
+		if got.Index != i || running || !mm.lockHeld(i, "bridge") {
+			t.Fatal("cold launch lost the app-root lock or still has the old guest")
+		}
+		return nil, boundary
+	}
+	if _, err := m.AppRoot(t.Context(), i, "off"); !errors.Is(err, boundary) {
+		t.Fatalf("AppRoot(off) did not pass real Start admission: %v", err)
+	}
+}
 
 func TestAppRootLifecycle(t *testing.T) {
 	for _, offline := range []bool{false, true} {
@@ -98,7 +156,7 @@ func TestAppRootLifecycle(t *testing.T) {
 				}
 			}
 			appRootRestart = func(_ *Manager, _ context.Context, index int, opt StartOptions, expected *host.Process) (*StartResult, error) {
-				if offline || index != i || expected == nil || expected.PID != p.PID || m.lockHeld(i, "start") {
+				if offline || index != i || expected == nil || expected.PID != p.PID || !opt.bridgeLocked || !m.lockHeld(i, "bridge") || m.lockHeld(i, "start") {
 					t.Fatal("unexpected restart", index, expected)
 				}
 				finish()
