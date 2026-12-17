@@ -50,7 +50,8 @@ func TestBootSettings(t *testing.T) {
 	if !strings.HasPrefix(string(b), text) {
 		t.Fatalf("the old content changed: %q", b)
 	}
-	if !strings.Contains(string(b), "\n[host]\n") || !strings.Contains(string(b), "\n# data_prefetch = \"auto\"\n") {
+	if !strings.Contains(string(b), "\n[host]\n") || !strings.Contains(string(b), "\n# data_prefetch = \"auto\"\n") ||
+		!strings.Contains(string(b), "\n# captive_portal_https_url = \"auto\"\n") {
 		t.Fatalf("missing switches not added: %q", b)
 	}
 	logged := strings.Join(c2.lines, "\n")
@@ -60,7 +61,7 @@ func TestBootSettings(t *testing.T) {
 		strings.Contains(logged, "补上了设置文件模板") || strings.Contains(logged, "sync_io") {
 		t.Errorf("log:\n%s", logged)
 	}
-	if !strings.Contains(logged, "补上了 9 个新开关的说明") || strings.Contains(logged, "没能给设置文件") {
+	if !strings.Contains(logged, "补上了 10 个新开关的说明") || strings.Contains(logged, "没能给设置文件") {
 		t.Errorf("log:\n%s", logged)
 	}
 	if strings.Contains(logged, "实例 4 的设置: ") {

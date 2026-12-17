@@ -119,6 +119,9 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		if err := ctxErr(ctx); err != nil {
 			return r, err
 		}
+		if !r.nextRestart {
+			m.setupCaptivePortalHTTPSURL(ctx, i, settings.CaptivePortalHTTPSURL)
+		}
 		if rooted && !r.nextRestart {
 			if inst.NextPlay() {
 				m.checkDataSpace(ctx, i)
@@ -344,7 +347,11 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	}
 	// 8) network: Wi-Fi always on (games then skip "not on Wi-Fi" prompts); fastpath sends bulk traffic over
 	//    eth0 (the virtual Wi-Fi alone does about 6 MB/s). The Wi-Fi switch persists in /data: set every boot
-	network := func() { m.setupNetwork(ctx, i) }
+	httpsProbe := func() { m.setupCaptivePortalHTTPSURL(ctx, i, settings.CaptivePortalHTTPSURL) }
+	network := func() {
+		httpsProbe()
+		m.setupNetwork(ctx, i)
+	}
 	// 8b) no vCPU halts while the data disk is busy with small requests (see the script's header); after 1 (spare)
 	idlepoll := func() { m.setupIdlepoll(ctx, i, idlepollCap(cores, spare)) }
 	logs := func() {
@@ -415,6 +422,9 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	linux := root.CurrentPlatform().Linux()
 	if linux {
 		steps, tail = nil, []func(){firstBoot, orient}
+		if settings.CaptivePortalHTTPSURL != "" {
+			steps = []func(){httpsProbe}
+		}
 	}
 	total := len(steps) + len(tail)
 	for k, step := range steps {

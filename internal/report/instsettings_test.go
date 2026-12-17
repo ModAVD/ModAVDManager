@@ -20,7 +20,7 @@ func TestCollectInstanceSettingsFile(t *testing.T) {
 	r := clockRoot(t, nil)
 	avdDir := filepath.Join(r, root.AvdDir)
 	for _, name := range []string{"mas_1", "mas_2"} {
-		text := "# private note: " + name + " belongs to Dave\n[guest]\ndownload_disk = false # SecretComment\nSecretSwitch = \"SecretValue\"\n"
+		text := "# private note: " + name + " belongs to Dave\n[guest]\ndownload_disk = false # SecretComment\ncaptive_portal_https_url = \"https://private-probe.example.com/private-path\"\nSecretSwitch = \"SecretValue\"\n"
 		if err := os.WriteFile(filepath.Join(avdDir, name+".avd", instsettings.FileName), []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -43,13 +43,14 @@ func TestCollectInstanceSettingsFile(t *testing.T) {
 		"emulator.sync_io = auto（开）",
 		"guest.bridge_games = auto（阴阳师（7 个渠道包）、如鸢国服）",
 		"guest.ndk_fast_sigsegv = auto（明日方舟官服、B 服）",
-		"modavd.toml 第 4 行有一个不认识的开关，不用它",
+		"guest.captive_portal_https_url = 固定为 已隐藏的地址（modavd.toml 第 4 行）",
+		"modavd.toml 第 5 行有一个不认识的开关，不用它",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the tidied file lacks %q:\n%s", want, got)
 		}
 	}
-	for _, leak := range []string{"Dave", "private note", "SecretComment", "SecretSwitch", "SecretValue"} {
+	for _, leak := range []string{"Dave", "private note", "SecretComment", "SecretSwitch", "SecretValue", "private-probe.example.com", "private-path"} {
 		if strings.Contains(got, leak) {
 			t.Errorf("what the person wrote (%q) is in the report:\n%s", leak, got)
 		}

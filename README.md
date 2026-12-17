@@ -286,10 +286,16 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
 | `[guest] gfx_watchdog_patch` | 开 | `MODAVD_GFX_WD_PATCH=0` | 开机后给客体图形库 `/vendor/lib64/libandroidemu.so` 挂补丁：每个用 GL / Vulkan 的进程里不再起 gfxstream 的看门狗线程（它只在一次图形调用等宿主超过 5 秒时往客体日志写一行，上游已删掉），游戏少占 1–5 % 单核。补丁库照 Vulkan 驱动补丁的办法在本机从镜像自己的库生成，只认核对过的原库哈希 |
 | `[guest] ndk_table_patch` | 开 | `MODAVD_NDK_TABLE_PATCH=0` | ARM 二级翻译表按 4 字节对齐的地址索引。经典引擎每张表从 128 MiB 缩到 32 MiB。每个游戏进程的翻译表写脏内存，明日方舟到主页时从 150 MiB 降到 57 MiB，星铁从 381 MiB 降到 152 MiB。同一个位置挂的是另一份补丁库（缓存文件名、哈希都不同），开关改了下次开机就换过来。新引擎的 API 37 Play r08 镜像每张表从 64 MiB 缩到 16 MiB，实际内存收益待测；需开启 KernelSU，管理器更新模块后下次冷启动生效，不写共享系统盘。故意跳到不对齐地址的代码可能出错，游戏崩溃、卡住、算错时把它关掉：文件里写 `ndk_table_patch = false`，或者设 `MODAVD_NDK_TABLE_PATCH=0` |
 | `[guest] next_balloon` | 开 | — | Windows 新引擎的 Google Play 实例空闲时把用不着的内存还给电脑。在 `[guest]` 下写 `next_balloon = "off"` 可单独关闭气球设备，KernelSU 照常运行。写 `"on"` 固定开启，写 `"auto"` 或不写则跟随推荐。改完下次冷启动生效。需要 KernelSU 和支持空闲页上报的 QEMU，缺少任一条件时三种设置都不加设备。已有实例首次更新模块后，驱动在下一次冷启动加载。 |
+| `[guest] captive_portal_https_url` | 不改客体设置 | — | 安卓的 HTTPS 联网探测地址。仅当确认原地址不可达时，才改为信任的 HTTPS 204 地址，详见下文。 |
 | `[guest] launch_prefetch` | 开 | `MODAVD_LAUNCH_PREFETCH=0` | 上面的启动预读 |
 | `[guest] bake_lib_patches` | 开 | `MODAVD_BAKE_LIB_PATCHES=0` | 带执行桥的实例（默认带，按可写系统镜像开机）在一次挂过客体库补丁的开机之后，把同样的补丁库写进实例自己的 system / vendor 覆盖层（在实例的 `system.img.qcow2` 里），并在覆盖层旁记下写了哪个文件、对应哪个原版和系统镜像。之后开机看到镜像里已是补丁版，就不挂、不重启 zygote，开机快约 3 秒（init 要等第一个 zygote 起来满 5 秒才起第二个）。补丁换了版本（管理器升级、`ndk_table_patch` 改了）的那次开机照旧挂上新的并重启，开完机改写覆盖层里的文件；系统镜像换了就删掉写进去的文件。`ndk_direct_chain` 名单里有游戏时，还写一个开机脚本，在第一个 zygote 之前打开直接链接的总开关（以前靠那次 zygote 重启才打开）；名单清空就删掉。名单刚加上游戏的那次开机，管理器在开机过程中打开总开关、补重启一次 zygote；要是那时安卓已经开完，这次开机不生效，下次开机由开机脚本打开。改成 `false`：下次开机删掉写进去的文件（那次开机还用着），再下一次起照旧每次开机挂。没装执行桥的实例不受影响 |
 
-不写或写 `"auto"` 都按当前版本的推荐，新版本可能改推荐。想固定就按开关说明写 `true` / `false`、`"on"` / `"off"` 或自己的名单。
+- 安卓显示联网受限、日志确认原 HTTPS 探测地址不可达但一般网站能开时，可在实例 `modavd.toml` 已有的 `[guest]` 段下写 `captive_portal_https_url = "https://probe.example.com/generate_204"`。例子里的域名是占位符，换成你信任、从实例可访问并直接返回 HTTP 204 的公网 HTTPS 地址。地址不能含账号、查询参数或片段。安卓会定期访问这个服务，对方能看到探测请求和来源 IP。
+  - 管理器在 `start` 的客体设置阶段保存地址，原有连接要等安卓重新连上网络才会用新地址。管理器不会断开网络，不关闭 HTTPS 或证书检验。镜像不允许写入会提示，不影响开机；镜像自己的探测配置可能优先于这项设置。
+  - 省略这行或写 `"auto"`，管理器不会读写这项客体设置，也不会清除已经写入的地址。要恢复，先省略这行或写 `"auto"`，再通过该实例的 ADB shell 恢复你之前的值；如果之前没设过，用 `settings delete global captive_portal_https_url` 清除，然后重新连上网络。
+  - 管理器日志和设置摘要不显示地址，安卓自己的 logcat 或 bugreport 可能含探测地址。分享原始日志或问题包前请检查。
+
+不写或写 `"auto"` 都按当前版本的推荐，新版本可能改推荐。想固定就按开关说明写值。
 
 `MODAVD_*` 这几个开关的环境变量写 1 打开、0 关闭（on / off、true / false、yes / no 也认），写 `auto` 等于没设；`MODAVD_BRIDGE_GAMES`、`MODAVD_NDK_FAST_SIGSEGV`、`MODAVD_NDK_DIRECT_CHAIN` 写英文逗号隔开的包名（比如 `MODAVD_NDK_FAST_SIGSEGV=com.hypergryph.arknights,com.example.game`，每个包名前后的空格不算），写 `0` 表示一个都不要。别的值不认，照文件和 `auto` 来。
 
@@ -310,7 +316,7 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
   - `auto` 现在的名单是明日方舟官服和 B 服（B 服没有单独实测，游戏本体和官服一样）。想关掉，就把名单写成 `[]`（或者设 `MODAVD_NDK_DIRECT_CHAIN=0`）；只想去掉其中一个，就把剩下的那个写进名单。写进去的游戏卡死、闪退就删掉它。
   - 开机时管理器设三个客体属性：`modavd.chain=1`（总开关）、`modavd.chain.stage=3`、`modavd.chain.target=<名单，逗号隔开>`；名单空了就把 `modavd.chain` 设回 `0`。总开关是 zygote 启动时读的，所以在挂客体库补丁重启 zygote 之前设好；实例原来就开着、zygote 没在那之后重启过的，日志里写明这次开机不生效、下次开机才生效。名单在游戏的进程启动时读。属性值最长 91 字节，放不下的包名不写，日志里有警告。
   - 链接器只认镜像里的那一版转译层（ndk_translation 0.2.3）；对不上时一个字节都不改，logcat 里标签 `modavd_chain` 的 `install:` 行写原因；生效时同一个标签下有游戏进程的 `enable:` 行。要实例带执行桥（默认带），没装时的警告和上面一样。
-- `gfx_watchdog_patch`、`ndk_table_patch`、`bake_lib_patches` 只对 x86_64 实例起作用，新引擎只用其中的 `ndk_table_patch`；除了它们和 `bridge_games`、`ndk_fast_sigsegv`、`ndk_direct_chain`，都只在 Windows 上起作用。`mas-avd.json` 不变：管理器自己维护的状态，以及界面和 `modavd set` 能改的设置还在那里。
+- `gfx_watchdog_patch`、`ndk_table_patch`、`bake_lib_patches` 只对 x86_64 实例起作用，新引擎只用其中的 `ndk_table_patch`；除了它们和 `bridge_games`、`ndk_fast_sigsegv`、`ndk_direct_chain`、`captive_portal_https_url`，都只在 Windows 上起作用。`mas-avd.json` 不变：管理器自己维护的状态，以及界面和 `modavd set` 能改的设置还在那里。
 
 分辨率只有两档：1080p 为 1920×1080 / DPI 280，720p 为 1280×720 / DPI 240。新建默认 1080p，720p 更省资源。管理器的新建和实例设置、CLI `--resolution 1080|720`、MCP `resolution` 使用同一套档位。已有实例按宽高识别：横屏或竖屏的 1920×1080 保持 1080p，其余配置及缺字段的旧配置保持 720p。换档联动宽、高和默认 DPI，保留方向，下次冷启动生效；不使用运行时 `wm size` 或 `wm density`。自动化工具里的分辨率也要跟着改。
 

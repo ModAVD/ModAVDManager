@@ -49,5 +49,10 @@
   "（是不是要写在 [%v] 下面？）": " (did you mean to put it under [%v]?)",
   "Windows 新引擎的 Google Play 实例空闲时把用不着的内存还给电脑。需要 KernelSU 和支持空闲页上报的 QEMU。改成 off 可单独关闭气球设备，下次冷启动生效。": "An idle Google Play instance on the new Windows engine returns unused memory to your PC. Requires KernelSU and a QEMU build with free page reporting. Set this to off to disable only the balloon device at the next cold boot.",
   "新引擎 Google Play 镜像开机加载 KernelSU，允许 adb shell 使用 root，默认不给应用。改成 off 可用原版系统，跳过需要 root 的开机步骤。": "Load KernelSU on the next engine's Google Play image. The adb shell gets root access. Apps get none by default. Set off to boot the stock system and skip steps that require root.",
-  "把 x86_64 实例的 ARM 二级翻译表缩到四分之一。经典引擎每个游戏进程实测少占约 90–230 MB；新引擎需要 KernelSU，更新模块后下次冷启动生效。游戏崩溃、卡住或算错时可改成 false。": null
+  "把 x86_64 实例的 ARM 二级翻译表缩到四分之一。经典引擎每个游戏进程实测少占约 90–230 MB；新引擎需要 KernelSU，更新模块后下次冷启动生效。游戏崩溃、卡住或算错时可改成 false。": null,
+  "\"auto\" 或英文双引号括起来的 HTTPS 地址（无账号、查询参数或片段）": "\"auto\" or an HTTPS URL in straight double quotes (no credentials, query, or fragment)",
+  "不写或写 \"auto\" 都不改客体设置，不会清除以前已写入的地址。固定地址时用英文双引号，不带账号、查询参数或片段。": null,
+  "不改安卓现有的 HTTPS 联网探测地址": "leave Android's existing HTTPS connectivity probe URL alone",
+  "只在原探测地址不可达时，填一个你信任、能从实例访问并直接返回 HTTP 204 的 HTTPS 地址。改完开机，再让安卓重连网络；不关闭证书校验。": null,
+  "已隐藏的地址": "redacted URL"
 }
