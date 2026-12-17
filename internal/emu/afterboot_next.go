@@ -117,7 +117,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 		case settings.Unreadable():
 			m.Log.Warnf("实例 %d 的 %s 读不了，应用 root 设置这次不动", i, instsettings.FileName)
 		case appRootInvalid:
-			m.Log.Warnf("实例 %d 的 %s 里应用 root 配置无效，这次不动；请检查 [guest] 下的 next_app_root，改为 true / false / auto", i, instsettings.FileName)
+			m.Log.Warnf("实例 %d 的 %s 里 next_app_root 键名或值有误，应用 root 设置这次不动；请在 [guest] 下写 true / false / auto", i, instsettings.FileName)
 		case restart && appRoot:
 		default:
 			revoke, err := m.syncAppRoot(ctx, inst, p, appRoot, mayRestart)

@@ -721,7 +721,7 @@
   "实例 %d 用的是未知引擎 %q（这一版只认识 classic 和 next）": "Instance %d uses an unknown engine %q (this version only knows classic and next)",
   "实例 %d 用的是未知引擎 %q，不能开机": "Instance %d uses unknown engine %q and cannot start",
   "实例 %d 的 %s 读不了，应用 root 设置这次不动": "Instance %d: could not read its %s; leaving the app root setting as it is",
-  "实例 %d 的 %s 里应用 root 配置无效，这次不动；请检查 [guest] 下的 next_app_root，改为 true / false / auto": "Instance %d: invalid app root settings in %s. No changes made. Set next_app_root under [guest] to true, false or auto.",
+  "实例 %d 的 %s 里 next_app_root 键名或值有误，应用 root 设置这次不动；请在 [guest] 下写 true / false / auto": "Instance %d: invalid next_app_root key or value in %s. App root is unchanged. Set it to true, false or auto under [guest].",
   "实例 %d 的 /data 未报告可用的 discard，跳过自动回收": "Instance %d did not report discard support on /data. Skipping automatic reclaim.",
   "实例 %d 的 GLES 3.2 开关没做成（%s %s）": "Instance %d: the GLES 3.2 switch was not applied (%s %s)",
   "实例 %d 的 GLES 3.2 脚本（%s）没有跑完：%s": "Instance %d: the GLES 3.2 script (%s) did not finish: %s",

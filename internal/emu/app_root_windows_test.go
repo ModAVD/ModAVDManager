@@ -372,7 +372,8 @@ func TestAppRootUnreadableSettingsDoNotRevoke(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, _ := portPlanRoot(t)
-			m := New(r, nil)
+			var warnings logx.Collector
+			m := New(r, logx.New(warnings.Sink()))
 			noQemuProcesses(t)
 			fakeNextQemu(t)
 			fastDebloatWait(t)
@@ -401,6 +402,9 @@ func TestAppRootUnreadableSettingsDoNotRevoke(t *testing.T) {
 			result, err := m.afterBoot(t.Context(), in, settings, setupLaunched, "", time.Time{}, "", "", &progressor{})
 			if err != nil || result.nextRestart {
 				t.Fatalf("unreadable settings asked for a restart: %+v, %v", result, err)
+			}
+			if !strings.Contains(strings.Join(warnings.Messages(), "\n"), "应用 root 设置这次不动") {
+				t.Fatal("automatic changes were skipped without the expected warning")
 			}
 			if state, _ := readAppRoot(in); state != appRootActive {
 				t.Fatalf("state = %q, want the grant kept", state)
