@@ -46,6 +46,7 @@ type release struct {
 	tag           string // GitHub tag_name or MirrorChyan version_name
 	version       Version
 	minAutoMAS    string
+	nextOnly      bool // the machine line says the package carries only the Next engine
 	assetName     string
 	url           string // "" when MirrorChyan gave none (no CDK)
 	size          int64
@@ -192,8 +193,9 @@ func (u *Updater) githubLatest(ctx context.Context) (*release, error) {
 	if !requiresManifest(body.TagName) {
 		name, top = "ModAVD-"+ver+".zip", "ModAVD-"+ver
 	}
+	mi := parseMachineLine(body.Body)
 	r := &release{source: SourceGitHub, tag: strings.TrimSpace(body.TagName), version: v,
-		minAutoMAS: parseMinAutoMAS(body.Body), topDir: top, pageURL: body.HTMLURL}
+		minAutoMAS: mi.minAutoMAS, nextOnly: mi.nextOnly, topDir: top, pageURL: body.HTMLURL}
 	for _, a := range body.Assets {
 		if a.Name != name {
 			continue
@@ -298,8 +300,9 @@ func (u *Updater) mirrorLatest(ctx context.Context, cdk string, base *Version) (
 	if !ok {
 		return nil, &mirrorError{Msg: fmt.Sprintf("认不出 Mirror 酱上最新版本的版本号: %q", d.VersionName)}
 	}
+	mi := parseMachineLine(d.ReleaseNote)
 	r := &release{source: SourceMirrorChyan, tag: strings.TrimSpace(d.VersionName), version: v,
-		minAutoMAS: parseMinAutoMAS(d.ReleaseNote)}
+		minAutoMAS: mi.minAutoMAS, nextOnly: mi.nextOnly}
 	if d.URL == "" {
 		return r, nil
 	}
@@ -326,19 +329,30 @@ func (u *Updater) mirrorLatest(ctx context.Context, cdk string, base *Version) (
 
 var machineLineRe = regexp.MustCompile(`^<!--\s*modavd:\s*(\{.*\})\s*-->$`)
 
-// parseMinAutoMAS is the min_automas of the release note's machine line (its first line); "" when none.
-func parseMinAutoMAS(note string) string {
+// machineInfo is what the release note's machine line (its first line, `<!-- modavd: {...} -->`) declares about
+// installing this release. A missing or malformed field is the zero value: the update behaves as it did before
+// the field existed.
+type machineInfo struct {
+	minAutoMAS string // the AUTO-MAS version the caller must have, "" when none
+	nextOnly   bool   // the package carries only the Next engine
+}
+
+// parseMachineLine reads the machine line of a release note. next_only counts only when it is a boolean.
+func parseMachineLine(note string) machineInfo {
 	first, _, _ := strings.Cut(strings.ReplaceAll(note, "\r\n", "\n"), "\n")
 	m := machineLineRe.FindStringSubmatch(strings.TrimSpace(first))
 	if m == nil {
-		return ""
+		return machineInfo{}
 	}
 	var line map[string]any
 	if json.Unmarshal([]byte(m[1]), &line) != nil {
-		return ""
+		return machineInfo{}
 	}
-	s, _ := line["min_automas"].(string)
-	return strings.TrimSpace(s)
+	var info machineInfo
+	info.minAutoMAS, _ = line["min_automas"].(string)
+	info.minAutoMAS = strings.TrimSpace(info.minAutoMAS)
+	info.nextOnly, _ = line["next_only"].(bool)
+	return info
 }
 
 // ---- download

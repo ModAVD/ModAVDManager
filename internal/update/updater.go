@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -145,6 +146,7 @@ type Status struct {
 	LatestSource       string   `json:"latest_source"`
 	UpdateAvailable    bool     `json:"update_available"`
 	RequiredAutoMAS    string   `json:"required_automas"` // the latest release's min_automas, "" when none
+	NextOnly           bool     `json:"next_only"`        // the latest release carries only the Next engine
 	ReleaseURL         string   `json:"release_url"`
 	Phase              string   `json:"phase"`            // idle / preparing / staged / swapping (.update\state.json)
 	PreparedVersion    string   `json:"prepared_version"` // vX.Y.Z downloaded and verified, waiting for install
@@ -223,6 +225,7 @@ func (u *Updater) Check(ctx context.Context) (*Status, error) {
 func (u *Updater) fillLatest(st *Status, r *release) {
 	st.Checked, st.LatestVersion, st.LatestSource, st.RequiredAutoMAS, st.ReleaseURL =
 		true, r.version.String(), r.source, r.minAutoMAS, r.pageURL
+	st.NextOnly = r.nextOnly
 	local, ok := LocalVersion(u.Root)
 	st.UpdateAvailable = !ok || local.Less(r.version)
 	switch {
@@ -400,7 +403,7 @@ func (u *Updater) pick(ctx context.Context, st *Status) (*release, error) {
 		switch {
 		case err == nil && r.url != "" && newer(r):
 			u.fillLatest(st, r)
-			if err := u.autoMASCheck(r); err != nil {
+			if err := u.releaseChecks(r); err != nil {
 				return nil, err
 			}
 			return r, nil
@@ -435,7 +438,7 @@ func (u *Updater) pick(ctx context.Context, st *Status) (*release, error) {
 	if !newer(r) {
 		return nil, nil
 	}
-	if err := u.autoMASCheck(r); err != nil {
+	if err := u.releaseChecks(r); err != nil {
 		return nil, err
 	}
 	return r, nil
@@ -450,7 +453,16 @@ func (u *Updater) githubNewer(ctx context.Context) (*release, error) {
 	if local, ok := LocalVersion(u.Root); ok && !local.Less(r.version) {
 		return nil, sourceError("GitHub 上的最新版本是 %s，不比装着的 %s 新", r.version.Display(), local.Display())
 	}
-	return r, u.autoMASCheck(r)
+	return r, u.releaseChecks(r)
+}
+
+// releaseChecks are the "this release cannot be installed" checks that need only the release's metadata (its
+// machine line), run before anything is downloaded. The package's own contents are checked again when staging.
+func (u *Updater) releaseChecks(r *release) error {
+	if err := u.autoMASCheck(r); err != nil {
+		return err
+	}
+	return u.nextOnlyCheck(r.nextOnly)
 }
 
 func (u *Updater) autoMASCheck(r *release) error {
@@ -461,6 +473,46 @@ func (u *Updater) autoMASCheck(r *release) error {
 		return errs.Newf(errs.NotReady, "%s 需要 AUTO-MAS %s 或更新的版本，请先更新 AUTO-MAS", r.version.Display(), r.minAutoMAS)
 	}
 	return nil
+}
+
+// nextOnlyCheck refuses a package that carries only the Next engine while the root still has classic (Android 14)
+// instances: the update replaces the classic engine and those instances would no longer boot (their data stays).
+func (u *Updater) nextOnlyCheck(nextOnly bool) error {
+	if !nextOnly {
+		return nil
+	}
+	return nextOnlyError(classicInstances(u.Root.MetadataLoose().Obj().Get("instances").Obj()))
+}
+
+// nextOnlyError is nil without classic instances; otherwise the refusal naming their numbers.
+func nextOnlyError(instances []int) error {
+	if len(instances) == 0 {
+		return nil
+	}
+	nums := make([]string, len(instances))
+	for k, i := range instances {
+		nums[k] = strconv.Itoa(i)
+	}
+	return errs.Newf(errs.NotReady,
+		"这一版只带新引擎，根目录里还有 %d 台安卓 14 实例（编号 %s），装上后它们开不了机。请先删掉它们，或者把游戏导入到新引擎实例，再升级",
+		len(instances), strings.Join(nums, "、"))
+}
+
+// classicInstances lists, in order, the indices of instances whose engine is not Next: no key and "classic" both
+// mean the classic Android 14 engine (engine.Of), and so does an engine value that is not a known one.
+func classicInstances(instances *jsonord.Obj) []int {
+	var out []int
+	for _, key := range instances.Keys() {
+		i, err := strconv.Atoi(key)
+		if err != nil || i < 0 || key != strconv.Itoa(i) {
+			continue
+		}
+		if kind, _ := engine.Of(instances.Get(key).Obj()); kind != engine.Next {
+			out = append(out, i)
+		}
+	}
+	sort.Ints(out)
+	return out
 }
 
 var numRe = regexp.MustCompile(`[0-9]+`)
@@ -562,6 +614,9 @@ func (u *Updater) stage(ctx context.Context, r *release, st *Status) (err error)
 			mode = "incremental"
 		}
 	}
+	if err := u.nextOnlyCheck(u.l.pkgNextOnly()); err != nil {
+		return err
+	}
 	if err := u.l.buildStage(r.version); err != nil {
 		return err
 	}
@@ -634,6 +689,9 @@ func (u *Updater) install(ctx context.Context, handoff bool) (*Status, error) {
 	if err := ctx.Err(); err != nil {
 		return u.finish(st), errs.Wrap(errs.Canceled, err, "已取消")
 	}
+	if err := u.nextOnlyCheck(u.l.pkgNextOnly()); err != nil {
+		return u.finish(st), err
+	}
 	u.step("installing", "正在换上新版")
 	version, err := u.swapIn(ctx)
 	out := u.finish(st)
@@ -658,6 +716,7 @@ func (u *Updater) finish(st *Status) *Status {
 	out := u.status()
 	out.Checked, out.CheckError, out.LatestVersion, out.LatestSource = st.Checked, st.CheckError, st.LatestVersion, st.LatestSource
 	out.RequiredAutoMAS, out.ReleaseURL, out.Recovered, out.Notices = st.RequiredAutoMAS, st.ReleaseURL, st.Recovered, st.Notices
+	out.NextOnly = st.NextOnly
 	if local, ok := LocalVersion(u.Root); ok && st.LatestVersion != "" {
 		if v, ok := ParseVersion(st.LatestVersion); ok {
 			out.UpdateAvailable = local.Less(v)

@@ -11,12 +11,45 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
 	"modavd/internal/errs"
 	"modavd/internal/root"
 )
+
+// nextInstance marks instance i as one of the Next engine in mas-avd.json, as a root that
+// can take a Next-only package has.
+func nextInstance(t *testing.T, r *root.Root, i int) {
+	t.Helper()
+	b, err := os.ReadFile(r.MetadataPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	instances, _ := m["instances"].(map[string]any)
+	if instances == nil {
+		instances = map[string]any{}
+		m["instances"] = instances
+	}
+	key := strconv.Itoa(i)
+	entry, _ := instances[key].(map[string]any)
+	if entry == nil {
+		entry = map[string]any{}
+		instances[key] = entry
+	}
+	entry["engine"] = "next"
+	if b, err = json.Marshal(m); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(r.MetadataPath(), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func e33Files(t *testing.T, n int, legacy, standalone bool) map[string]string {
 	t.Helper()
@@ -123,6 +156,9 @@ func TestE33WindowLayoutsStageAndInstall(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			u := e33Updater(t)
+			if tc.standalone && !tc.legacy {
+				nextInstance(t, u.Root, 6) // a root that can take a Next-only package
+			}
 			install := func(n int, inc bool) {
 				t.Helper()
 				files := e33Files(t, n, tc.legacy, tc.standalone)
@@ -209,6 +245,9 @@ func TestE33WindowRejectsIncompletePackage(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			u := e33Updater(t)
+			if !tc.legacy {
+				nextInstance(t, u.Root, 6) // a root that can take a Next-only package
+			}
 			files := e33Files(t, 37, tc.legacy, true)
 			if tc.files != nil {
 				tc.files(files)
@@ -234,6 +273,7 @@ func TestE33WindowRejectsIncompletePackage(t *testing.T) {
 
 func TestE33WindowStageFingerprintStillBlocksChangedFile(t *testing.T) {
 	u := e33Updater(t)
+	nextInstance(t, u.Root, 6)
 	files := e33Files(t, 37, false, true)
 	payload := merged(files)
 	payload[manifestName] = e33Manifest(t, 37, files, false, true, nil)

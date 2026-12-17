@@ -296,6 +296,7 @@
   "结束 MCP 服务（pid %d）失败（%v），什么都没动": "Could not end the MCP server (pid %d) (%v). Nothing was changed",
   "通知 MCP 服务退出失败，什么都没动: %v": "Could not ask the MCP servers to exit. Nothing was changed: %v",
   "还没有准备好的新版，请先下载": "No prepared new version yet; download it first",
+  "这一版只带新引擎，根目录里还有 %d 台安卓 14 实例（编号 %s），装上后它们开不了机。请先删掉它们，或者把游戏导入到新引擎实例，再升级": "This release carries only the new engine, and the root folder still has %d Android 14 instance(s) (numbers %s); they will not boot after installing. Delete them first, or import your games into new-engine instances, then update",
   "这个根目录在 mas-avd.json 里设了 sdkRoot（开发用的本地 SDK），不更新": "This root folder sets sdkRoot in mas-avd.json (a local SDK for development); not updating",
   "这个根目录正在更新": "This root folder is being updated",
   "这个根目录里没有 sdk\\emulator，请先放好 ModAVD": "This root folder has no sdk\\emulator; put ModAVD in place first",
