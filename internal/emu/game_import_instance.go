@@ -526,7 +526,7 @@ func sourceAppIdentity(ctx context.Context, src importDevice, pkg string) suIden
 		src.m.Log.Debugf("game import: %s has no usable app identity on the source (%v), reading as shell", pkg, err)
 		return suIdentity{}
 	}
-	if _, err := src.as(id).shell(ctx, "true"); err != nil {
+	if _, err := src.as(id).shell(ctx, "cd /sdcard/Android && true"); err != nil {
 		src.m.Log.Debugf("game import: su as the app of %s failed on the source (%v), reading as shell", pkg, err)
 		return suIdentity{}
 	}

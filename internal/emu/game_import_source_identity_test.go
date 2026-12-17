@@ -37,7 +37,7 @@ func sourceGuest(t *testing.T, uidReply func() (string, error), suWorks bool) *s
 			return uidReply()
 		case strings.Contains(inner, "su --help"):
 			return "", nil
-		case inner == "true":
+		case inner == "cd /sdcard/Android && true":
 			if !suWorks {
 				return "", errors.New("su: not found")
 			}
@@ -78,7 +78,7 @@ func sourceGuest(t *testing.T, uidReply func() (string, error), suWorks bool) *s
 
 func TestPlanInstanceGameReadsAsSourceAppUID(t *testing.T) {
 	src := sourceGuest(t, func() (string, error) { return "package:example.game uid:10456\n", nil }, true)
-	src.reply = wrapApk(src.reply)
+	src.reply = wrapApk(t, src.reply)
 	plan, err := planInstanceGame(context.Background(), src.device(), "example.game")
 	if err != nil {
 		t.Fatal(err)
@@ -105,7 +105,7 @@ func TestPlanInstanceGameFallsBackToShell(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := sourceGuest(t, tc.uid, tc.suWorks)
-			src.reply = wrapApk(src.reply)
+			src.reply = wrapApk(t, src.reply)
 			plan, err := planInstanceGame(context.Background(), src.device(), "example.game")
 			if err != nil {
 				t.Fatal(err)
@@ -122,10 +122,16 @@ func TestPlanInstanceGameFallsBackToShell(t *testing.T) {
 }
 
 // wrapApk adds the package manager answers planInstanceGame asks before it reads any resource.
-func wrapApk(next func(string) (string, error)) func(string) (string, error) {
+func wrapApk(t *testing.T, next func(string) (string, error)) func(string) (string, error) {
 	apk := "/data/app/~~x/example.game-1/base.apk"
 	return func(script string) (string, error) {
-		inner, _ := unwrapSu(script)
+		inner, app := unwrapSu(script)
+		switch {
+		case strings.Contains(inner, "pm path --user 0 example.game"), strings.Contains(inner, "find '"+apk+"'"):
+			if app {
+				t.Errorf("package command run as the app: %q", script)
+			}
+		}
 		switch {
 		case strings.Contains(inner, "pm path --user 0 example.game"):
 			return "package:" + apk + "\n", nil
@@ -170,6 +176,19 @@ func TestImportInstanceGamePacksAsSourceAppUID(t *testing.T) {
 	if _, err := importInstanceGame(context.Background(), src.device(), dst.device(), plan, nil); err != nil {
 		t.Fatal(err)
 	}
+	// The check that the game is stopped looks at every process, which the app UID cannot.
+	checked := false
+	for _, s := range src.scripts {
+		if strings.Contains(s, "ps -A -o NAME") {
+			checked = true
+			if strings.Contains(s, "su ") {
+				t.Errorf("stopped-check ran with an identity: %q", s)
+			}
+		}
+	}
+	if !checked {
+		t.Error("the source was never checked for a running game")
+	}
 	if len(reads) != 2 {
 		t.Fatalf("resource transfers = %d", len(reads))
 	}
@@ -206,5 +225,48 @@ func TestImportInstanceGamePacksAsShellWithoutIdentity(t *testing.T) {
 	}
 	if _, err := importInstanceGame(context.Background(), src.device(), dst.device(), instancePlan(apk), nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The app UID is used, and a subdirectory is still denied to it: it is skipped and reported as in ModAVDManager#499.
+func TestPlanInstanceGameSkipsWhatTheAppUIDCannotRead(t *testing.T) {
+	denied := importPermissionFailure(t)
+	root := "/sdcard/Android/data/example.game"
+	src := &scriptedGuest{}
+	src.reply = wrapApk(t, func(script string) (string, error) {
+		inner, app := unwrapSu(script)
+		switch {
+		case strings.Contains(inner, "pm list packages -U"):
+			return "package:example.game uid:10456\n", nil
+		case strings.Contains(inner, "su --help"), inner == "cd /sdcard/Android && true":
+			return "", nil
+		case strings.Contains(inner, "-maxdepth 1"):
+			if strings.Contains(inner, "/obb/") {
+				return fixtureResourceListing(t, inner, nil, nil), nil
+			}
+			return fixtureResourceListing(t, inner, []string{"files"}, nil), nil
+		case strings.Contains(inner, "-executable"):
+			return "./files/locked\x00", nil
+		case strings.Contains(inner, "-path"):
+			if strings.Contains(inner, "! -readable") {
+				return "", nil
+			}
+			return "9", nil
+		}
+		if _, ok := fixtureResourceSize(inner, root+"/files"); ok {
+			return "", denied
+		}
+		t.Fatalf("unexpected command (app=%t): %q", app, inner)
+		return "", nil
+	})
+	plan, err := planInstanceGame(context.Background(), src.device(), "example.game")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.SourceIdentity.set() || len(plan.Resources) != 1 || plan.Resources[0].Size != 9 {
+		t.Fatalf("plan = %+v", plan)
+	}
+	if want := []string{"data/example.game/files/locked"}; !reflect.DeepEqual(plan.plannedSkippedDirs(), want) {
+		t.Fatalf("skipped = %q, want %q", plan.plannedSkippedDirs(), want)
 	}
 }
