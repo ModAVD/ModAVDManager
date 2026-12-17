@@ -21,6 +21,7 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
+	"modavd/internal/logx"
 )
 
 func e12Fixture(t *testing.T, path, backing string) {
@@ -463,6 +464,52 @@ func TestE12ColdLaunchSpaceAfterInterruptedCopy(t *testing.T) {
 				t.Fatal("launch-space check changed the original disk pair")
 			}
 		})
+	}
+}
+
+func TestE12KnownGuestLimitBootLog(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	noQemuProcesses(t)
+	var logs bytes.Buffer
+	m := New(r, logx.New(logx.TextSink(&logs, logx.Info)))
+	target := 32
+	in := nextBootInstance(t, m, CreateRequest{DataPartitionGB: &target})
+	writeQcow2TestImage(t, filepath.Join(in.Dir, "userdata.img.qcow2"), 32<<30, 16)
+
+	reads, resizes := 0, 0
+	m.ADB.Exec = func(_ context.Context, args []string, out, _ io.Writer) int {
+		cmd := args[len(args)-1]
+		if !strings.Contains(cmd, nextDataMount) {
+			t.Fatalf("unexpected guest command: %s", cmd)
+		}
+		if strings.Contains(cmd, "resize2fs ") {
+			resizes++
+			fmt.Fprintln(out, e12Invalid)
+			return 1
+		}
+		reads++
+		blocks, geometry := int64(4194304), ""
+		if resizes > 0 {
+			blocks, geometry = 7962624, e12Geometry
+		}
+		fmt.Fprintf(out, "dev: /dev/block/dm-6\ndevice: %d\nBlock count: %d\nBlock size: 4096\n%sstatfs: 4096 %d 3700000\n",
+			int64(32)<<30, blocks, geometry, blocks)
+		return 0
+	}
+
+	m.checkDataSpace(t.Context(), in.Index)
+	d := nextGrowthStatus(in, m.Root.InstanceMeta(in.Index), false, 32<<30)
+	if resizes != 1 || reads != 2 || d == nil || d.State != guestLimited || d.GuestLimitBytes != 32614907904 ||
+		d.DeviceBytes != 32<<30 || strings.Contains(logs.String(), "跳过这次在线扩容") {
+		t.Fatalf("first boot did not record the real limitation: reads=%d resizes=%d state=%+v log=%q", reads, resizes, d, logs.String())
+	}
+	logs.Reset()
+	m.checkDataSpace(t.Context(), in.Index)
+	rec, ok := readDataSpace(m.Root.InstanceMeta(in.Index))
+	log := logs.String()
+	if resizes != 1 || reads != 3 || !ok || !rec.FSBehind || rec.TotalBytes != 32614907904 ||
+		strings.Count(log, "跳过这次在线扩容") != 1 || !strings.Contains(log, "30.375 GiB") || strings.Contains(log, "resize2fs") {
+		t.Fatalf("next boot retried or did not explain the skip: reads=%d resizes=%d rec=%+v log=%q", reads, resizes, rec, log)
 	}
 }
 

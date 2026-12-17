@@ -132,6 +132,8 @@ func (m *Manager) growData(ctx context.Context, i int) (dataSize, bool, bool) {
 				return before, true, false
 			}
 			if previous.skipGuestResize(before) {
+				m.Log.Infof("实例 %d 数据盘停在 %.3f GiB（已知的旧盘在线扩容上限），跳过这次在线扩容",
+					i, float64(before.FSSize)/(1<<30))
 				return before, true, true
 			}
 		}

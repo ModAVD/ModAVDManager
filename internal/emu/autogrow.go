@@ -247,7 +247,7 @@ func dataSpaceInfo(i int, meta *jsonord.Obj, current int, hostFree int64) DataSp
 		kind, _ := engine.Of(meta)
 		switch {
 		case space.FSBehind && kind == engine.Next:
-			d.Advice = "数据盘的文件系统没有扩满，请检查开机日志中的 resize2fs 结果"
+			d.Advice = "数据盘的文件系统没有扩满，请查看实例状态中的数据盘扩容提示"
 		case space.FSBehind:
 			d.Advice = "这台的数据盘是 0.36 之前按 16 GB 及以下建的，文件系统扩不过去；要更大只能新建一台实例再搬游戏"
 		case current >= avd.MaxDataPartitionGB:
