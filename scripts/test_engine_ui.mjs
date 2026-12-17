@@ -844,6 +844,36 @@ test('the boot gate is each engine\'s own: only the failing engine is blocked', 
   }
 });
 
+test('bridge recovery menu follows the selected engine, even with an older mixed-root summary', async () => {
+  for (const [classicReady, nextReady] of [[true, false], [false, true], [false, false]]) {
+    for (const kind of ['classic', 'next']) {
+      const next = kind === 'next';
+      const label = next ? '停用执行桥' : '恢复更新前的执行桥';
+      const inst = { engine: kind, bridge_recovery: true };
+      const caps = next ? { ...BOOT_CAPS, bridge: true } : undefined;
+      const isReady = next ? nextReady : classicReady;
+      // Test both the old all-engines summary and the new any-engine summary.
+      for (const ready of new Set([classicReady && nextReady, classicReady || nextReady])) {
+        const check = { ...CHECK({ classicReady, nextReady }), ready };
+        const m = await card(inst, { caps, check });
+        const action = m.mod.menuItems({ i: 3, inst: m.inst }).filter(Boolean).find((x) => x.label === label);
+        assert.ok(action, label);
+        assert.equal(action.disabled, !isReady, JSON.stringify([kind, classicReady, nextReady, ready]));
+        action.run();
+        assert.equal(m.dialogs.length, isReady ? 1 : 0);
+        assert.deepEqual(m.opened, isReady ? [] : ['components']);
+        assert.deepEqual(m.posts, [], 'no recovery request before confirmation');
+      }
+    }
+  }
+});
+
+test('bridge recovery keeps the root gate for older back ends without engine checks', async () => {
+  const m = await card({ bridge_recovery: true }, { check: { ready: false } });
+  const action = m.mod.menuItems({ i: 3, inst: m.inst }).filter(Boolean).find((x) => x.label === '恢复更新前的执行桥');
+  assert.ok(action?.disabled);
+});
+
 test('a common component missing blocks both engines', async () => {
   const check = CHECK({ commonReady: false });
   for (const [inst, caps] of [[{}, undefined], [{ engine: 'next' }, BOOT_CAPS]]) {

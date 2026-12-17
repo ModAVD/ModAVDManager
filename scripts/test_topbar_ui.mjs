@@ -727,6 +727,21 @@ test('only classic instances and only the Android 14 image: no alarm, no 暂时�
   assert.match(row.childNodes[2].className, /tone-idle/);
   assert.ok(!requiredRows(p).some(x => /tone-err/.test(x.childNodes[2].className)), 'no red row');
 });
+test('one healthy engine in a mixed root keeps Components quiet and shows the other warning', async () => {
+  const p = await panels();
+  const chip = h('button');
+  p.S.check = IMG({ next: true, classic: true, classicRow: true });
+  p.S.check.engine_checks[0].ready = false;
+  p.S.check.items.push({ id: 'acceleration-classic', title: '经典引擎硬件虚拟化', ok: false, blocking: false, reason: '经典探测失败' });
+  p.S.components = OPTIONAL;
+  p.P.renderComponentsChip(chip);
+  assert.equal(chip.classList.contains('is-alarm'), false);
+  p.P.openComponents();
+  const { check } = parts(p);
+  assert.match(all(check).find(x => /check-sum/.test(x.className)).textContent, /可以开机，有提示/);
+  assert.match(check.textContent, /经典引擎硬件虚拟化.*经典探测失败/);
+});
+
 test('a broken Next marker: the required rows stay the new engine\'s', async () => {
   const p = await panels();
   p.S.check = IMG({ next: true, engine: 'marker', classicRow: true });

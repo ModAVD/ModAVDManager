@@ -3,7 +3,7 @@
 
 import { t, colon, comma } from './i18n.js';
 import { h, icon, btn, ibtn, keyed, setText, attr } from './dom.js';
-import { S, lastJob, jobsSorted, rootBlocked, ksuOffered, previewEngines } from './store.js';
+import { S, lastJob, jobsSorted, ksuOffered, previewEngines } from './store.js';
 import { can, engineCapsOf } from './enginecaps.js';
 import { label, ownTitle, stripInst, pct, cfgText, softwareSetting } from './format.js';
 import * as A from './actions.js';
@@ -533,6 +533,7 @@ function menuItems(c) {
   const busy = v.key === 'starting' || v.key === 'stopping' || v.key === 'creating';
   const running = inst.running || v.key === 'starting';
   const fresh = v.key === 'creating' || v.key === 'createfail'; // create's setup is not done
+  const gate = bootGate(inst);
   // 关机中 only because the guest stopped answering and nobody is stopping it (InstanceInfo.closing_itself): a window
   // closed, Android powered off, or an emulator that hangs and is no longer ended for it, for as long as it hangs
   // (ModAVD/ModAVD#352). 强制关机 stays open then; a stop that we, the command line or another process run keeps it
@@ -546,8 +547,8 @@ function menuItems(c) {
     // the screen of a failed boot opens 问题反馈, so the retry is here
     (inst.bridge_recovery || inst.engine === 'next' && inst.bridge && inst.bridge !== 'off') && can(inst, 'bridge') &&
       { label: inst.engine === 'next' ? t('停用执行桥') : t('恢复更新前的执行桥'), icon: 'refresh',
-      disabled: running || busy || fresh || !!v.kind || !!inst.busy || rootBlocked(),
-      hint: running ? t('请先正常关机') : '', run: () => startOrRestore(inst, true) },
+      disabled: running || busy || fresh || !!v.kind || !!inst.busy || !!gate,
+      hint: running ? t('请先正常关机') : bootGateHint(gate), run: () => { if (!openBootGate(inst)) startOrRestore(inst, true); } },
     (!inst.bridge_recovery || !!inst.bridge_retry) && can(inst, 'boot') && view !== 'list' && v.key === 'error' && { label: t('开机'), icon: 'power', run: () => { if (!openBootGate(inst)) A.start(i); } },
     view !== 'list' && v.key === 'createfail' && can(inst, 'resume') && { label: t('重试初始化'), icon: 'refresh', run: () => A.resumeCreate(i) },
     // create's setup: our own create job is cancelled, one of another process (CLI, AUTO-MAS) is ended by a normal

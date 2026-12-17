@@ -1,6 +1,6 @@
 // The one boot gate of an instance, by its engine: whether 开机 may be sent, and where a blocked one leads.
-// CheckResult's own items are the classic engine's, so one result for every instance would block a new-engine
-// instance on the classic API 34 image; CheckResult.engine_checks has each engine's own. It is a module of its
+// CheckResult.ready is a root summary. Use CheckResult.engine_checks to avoid blocking one engine on the other's
+// components or allowing a boot on an unready engine. This is a module of its
 // own because the card, the list row, the retry after a failed boot and the viewer all use it (cards.js imports
 // viewer.js, so the viewer cannot import cards.js).
 //

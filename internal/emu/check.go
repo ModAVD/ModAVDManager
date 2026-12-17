@@ -55,13 +55,13 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 	// The check panel reflects requirements for new Next instances and any existing Classic instances.
 	// Keep the separate per-engine boot checks, especially when only one engine is ready.
 	showEngines := len(m.engineOptions()) > 0
-	needClassic, hasNext := false, false
+	needClassic, hasNext, knownMixed := false, false, false
 	if showEngines {
-		needClassic, hasNext = m.instanceEngines()
+		needClassic, hasNext, knownMixed = m.instanceEngines()
 	}
-	// Ready answers "can this folder's instances start": a new instance needs the new engine's components, so
-	// they only block while an instance (or none yet, for a first create) needs them. A folder with classic
-	// instances only keeps its classic requirements blocking and reports what a new instance lacks as a hint.
+	// A single-engine folder checks its own requirements (or Next for the
+	// first create on Windows). A verified mixed folder can boot if either
+	// of its existing engines passes. The engine gates are always separate.
 	nextRequired := showEngines && (hasNext || !needClassic)
 	classicOnly := showEngines && !nextRequired
 	mixed := showEngines && needClassic && hasNext
@@ -102,7 +102,14 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 	switch {
 	case classicOnly:
 		componentCheck = componentsItem(classicRows, func(missing []string) string { return m.missingAdviceFor(engine.Classic, missing) })
-		if missing := requiredMissing(nextRows); len(missing) > 0 {
+		missing := requiredMissing(nextRows)
+		// The ordinary component check leaves the emulator to its own
+		// blocking item. In a Classic-only root the missing Next package
+		// instead belongs in the same nonblocking hint as other missing files.
+		if !nextFacts.Present {
+			missing = append(missing, root.EmulatorName)
+		}
+		if len(missing) > 0 {
 			newInstance = &CheckItem{ID: "new-instance", Title: "新建实例", OK: checkOK(false), Blocking: false,
 				Reason: "新建实例还缺：" + strings.Join(missing, "、"), Advice: m.missingAdviceFor(engine.Next, missing)}
 		}
@@ -126,14 +133,14 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 		items = append(items, *newInstance)
 	}
 	if classicOnly {
-		// Missing launcher files already appear in the component hint. A
-		// mismatched build marker and failing acceleration are separate
-		// diagnostics, not missing components or Classic boot blockers.
+		// Missing engine programs, including the acceleration probe, are
+		// already in the component hint. Only a present engine can add
+		// separate build or acceleration diagnostics here.
 		if nextFacts.Present && nextEmulator.OK != nil && !*nextEmulator.OK {
 			nextEmulator.ID, nextEmulator.Title, nextEmulator.Blocking = "emulator-next", "新引擎模拟器版本", false
 			items = append(items, nextEmulator)
 		}
-		if nextAccel.OK != nil && !*nextAccel.OK {
+		if nextFacts.Present && nextAccel.OK != nil && !*nextAccel.OK {
 			hint := nextAccel
 			hint.ID, hint.Title, hint.Blocking = "acceleration-next", "新引擎硬件虚拟化", false
 			items = append(items, hint)
@@ -173,25 +180,67 @@ func (m *Manager) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 			engine.Classic: accel,
 			engine.Next:    nextAccel,
 		})
+		if knownMixed {
+			summarizeMixedEngineChecks(res)
+		}
 	}
 	return res, nil
 }
 
-// instanceEngines reports whether the root has an instance of the classic engine (an unknown engine counts as one)
-// and whether it has one of the new engine. An unreadable inventory says both, so no requirement is hidden by it.
-func (m *Manager) instanceEngines() (classic, next bool) {
-	instances, err := avd.List(m.Root)
-	if err != nil {
-		return true, true
-	}
-	for _, in := range instances {
-		if in.Engine == engine.Next {
-			next = true
-		} else {
-			classic = true
+// With both engines in use, the root is usable if at least one can boot.
+// Keep all diagnoses visible, but do not report another engine's failure as
+// a root-wide blocker to consumers that still read the root item list.
+func summarizeMixedEngineChecks(res *CheckResult) {
+	var classic, next bool
+	for _, gate := range res.EngineChecks {
+		switch engine.Kind(gate.Kind) {
+		case engine.Classic:
+			classic = gate.Ready
+		case engine.Next:
+			next = gate.Ready
 		}
 	}
-	return classic, next
+	res.Ready = classic || next
+	if classic == next {
+		return
+	}
+	for i := range res.Items {
+		it := &res.Items[i]
+		if it.OK == nil || *it.OK {
+			continue
+		}
+		switch it.ID {
+		case "components":
+			// The combined component row can fail because of either engine.
+			it.Blocking = false
+		case "emulator", "acceleration":
+			it.Blocking = !classic
+		case "emulator-classic", "acceleration-classic":
+			it.Blocking = !next
+		}
+	}
+}
+
+// An unknown engine keeps the Classic requirements visible, but does not
+// establish that an actual Classic instance can boot. An unreadable inventory
+// retains both sets of requirements without claiming a verified mixed root.
+func (m *Manager) instanceEngines() (needClassic, next, knownMixed bool) {
+	instances, err := avd.List(m.Root)
+	if err != nil {
+		return true, true, false
+	}
+	var classic bool
+	for _, in := range instances {
+		switch in.Engine {
+		case engine.Next:
+			next = true
+		case engine.Classic:
+			classic, needClassic = true, true
+		default:
+			needClassic = true
+		}
+	}
+	return needClassic, next, classic && next
 }
 
 // checkComponentRows is the component list of the root's check: the new
@@ -221,9 +270,8 @@ func checkComponentRows(classic, next []root.ComponentStatus, useNext, needClass
 // emulator and acceleration, judged as a boot of it would be. accel is each
 // engine's own acceleration item, from the same per-engine probe and cache as
 // precheckBeforeLaunch, so one launcher's failure never blocks the other engine.
-// A mixed root requires both engines, but an existing instance still has its
-// own independent boot verdict; notices for creating a new instance do not
-// enter either engine's common requirements.
+// Each existing instance has its own boot verdict; the other engine's
+// failures and new-instance notices are not common requirements.
 func (m *Manager) engineChecks(items []CheckItem, accel map[engine.Kind]CheckItem) []EngineCheck {
 	common := make([]CheckItem, 0, len(items))
 	for _, it := range items {

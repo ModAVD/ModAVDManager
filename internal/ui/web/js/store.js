@@ -62,7 +62,7 @@ export function lastJob(i, running) {
   return best;
 }
 
-// A blocking check failed: no instance can boot from this root (the check is the same for every instance).
+// The root check did not find a usable engine. To gate one instance, use its own bootGate instead.
 export function rootBlocked() {
   return !!S.check && S.check.ready === false;
 }

@@ -581,10 +581,9 @@ type CheckOptions struct {
 
 type CheckResult struct {
 	RootInfo
-	// Ready: no blocking item failed (ok == false and blocking). The items are
-	// the new engine's (new instances are Android 17 only) plus the Android 14
-	// image while a classic instance exists. EngineChecks says each engine's
-	// own gate: a page that shows instances must judge one by its own engine.
+	// Ready is the root-level boot summary. In a mixed root, either existing
+	// engine can make it true; common failures still block both. EngineChecks
+	// contains the authoritative readiness for a specific instance's engine.
 	Ready      bool              `json:"ready"`
 	Items      []CheckItem       `json:"items"`
 	Components []ComponentStatus `json:"components"`

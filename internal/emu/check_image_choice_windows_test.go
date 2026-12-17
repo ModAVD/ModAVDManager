@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"modavd/internal/engine"
+	"modavd/internal/jsonord"
 	"modavd/internal/root"
 )
 
@@ -270,14 +271,17 @@ func TestCheckClassicOnlyRootIsReady(t *testing.T) {
 			t.Errorf("a hint with the Android 17 image there: %s", got.raw)
 		}
 	})
-	t.Run("classic and next instances: the Android 17 image is required", func(t *testing.T) {
+	t.Run("mixed root: Next still needs its own image", func(t *testing.T) {
 		m := imageChoiceManager(t, true, false, true)
 		createClassic(t, m)
 		nextInstance(t, m)
 		got := runImageCheck(t, m)
-		got.wantReady(t, false)
+		got.wantReady(t, true)
 		if _, ok := got.byID["new-instance"]; ok {
-			t.Errorf("a hint where the image is required: %s", got.raw)
+			t.Errorf("the image is missing for an existing instance, not just for creation: %s", got.raw)
+		}
+		if !got.byKind[root.ClassicEngineName].Ready || got.byKind[root.NextEngineName].Ready {
+			t.Errorf("only Classic can boot: %s", got.raw)
 		}
 	})
 }
@@ -390,8 +394,8 @@ func TestCheckClassicOnlyScopesNextDiagnostics(t *testing.T) {
 	}
 }
 
-// A mixed root is ready only when both engines' own launcher and acceleration
-// checks pass. A failure is not inherited by the other engine's boot gate.
+// Either healthy engine keeps the mixed root usable, but does not make
+// the other engine's own launcher and acceleration checks pass.
 func TestCheckMixedRootChecksBothEngines(t *testing.T) {
 	for _, tc := range []struct {
 		name               string
@@ -422,6 +426,9 @@ func TestCheckMixedRootChecksBothEngines(t *testing.T) {
 				setAccelResults(m, accelPass, accelFail)
 			}
 			got := runImageCheck(t, m)
+			classic := tc.badBuild != engine.Classic && tc.badAccel != engine.Classic
+			next := tc.badBuild != engine.Next && tc.badAccel != engine.Next
+			wantReady := classic || next
 			for id, want := range map[string]bool{
 				"emulator-classic":     tc.badBuild != engine.Classic,
 				"acceleration-classic": tc.badAccel != engine.Classic,
@@ -429,13 +436,16 @@ func TestCheckMixedRootChecksBothEngines(t *testing.T) {
 				"acceleration":         tc.badAccel != engine.Next,
 			} {
 				it, ok := got.byID[id]
-				if !ok || it.OK == nil || *it.OK != want || !it.Blocking {
-					t.Errorf("%s = %+v, want blocking (ok=%t)", id, it, want)
+				blocking := want || !wantReady
+				if !ok || it.OK == nil || *it.OK != want || it.Blocking != blocking {
+					t.Errorf("%s = %+v, want ok=%t blocking=%t", id, it, want, blocking)
 				}
 			}
-			wantReady := tc.badBuild == "" && tc.badAccel == ""
-			if got.res.Ready != wantReady && (wantReady && !got.otherBlockers() || !wantReady) {
+			if got.res.Ready != wantReady {
 				t.Errorf("mixed root ready=%t, want %t: %s", got.res.Ready, wantReady, got.raw)
+			}
+			if _, failed := firstBlockingFailure(got.res.Items); failed == wantReady {
+				t.Errorf("legacy blocking items contradict root readiness: %s", got.raw)
 			}
 			for _, k := range []engine.Kind{engine.Classic, engine.Next} {
 				e := got.byKind[string(k)]
@@ -445,5 +455,100 @@ func TestCheckMixedRootChecksBothEngines(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A missing engine-check executable is an incomplete package, not a
+// failed hardware test. The component hint covers both absence cases.
+func TestCheckClassicOnlyMissingNextProbeIsAComponentHint(t *testing.T) {
+	for _, tc := range []struct {
+		name                     string
+		nextImage, nextInstalled bool
+	}{
+		{name: "no Next package"},
+		{name: "only the Next probe is missing", nextImage: true, nextInstalled: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := imageChoiceManager(t, true, tc.nextImage, tc.nextInstalled)
+			createClassic(t, m)
+			if tc.nextInstalled {
+				spec, _ := engine.For(engine.Next)
+				if err := os.Remove(m.accelCheckExe(spec)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got := runImageCheck(t, m)
+			if !got.res.Ready || !got.byKind[root.ClassicEngineName].Ready || got.byKind[root.NextEngineName].Ready {
+				t.Fatalf("Classic should be usable but not Next: %s", got.raw)
+			}
+			hint, found := got.byID["new-instance"]
+			if !found || hint.Blocking || hint.OK == nil || *hint.OK || !strings.Contains(hint.Reason, root.EmulatorName) ||
+				!strings.Contains(hint.Advice, root.NextPackageAdvice) {
+				t.Errorf("expected only the incomplete package component hint: %+v", hint)
+			}
+			if tc.nextImage && strings.Contains(hint.Advice, "components fetch") {
+				t.Errorf("a missing probe requires the full package, not a component download: %+v", hint)
+			}
+			for _, id := range []string{"emulator-next", "acceleration-next"} {
+				if _, found := got.byID[id]; found {
+					t.Errorf("duplicate diagnostic %q for an incomplete package: %s", id, got.raw)
+				}
+			}
+		})
+	}
+}
+
+func TestCheckMixedComponentsMatchEngineGates(t *testing.T) {
+	for _, tc := range []struct {
+		name                           string
+		classicOK, nextOK, noSharedADB bool
+	}{
+		{name: "Classic image absent", nextOK: true},
+		{name: "Next image absent", classicOK: true},
+		{name: "both images absent"},
+		{name: "both images but no shared platform tools", classicOK: true, nextOK: true, noSharedADB: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := imageChoiceManager(t, tc.classicOK, tc.nextOK, true)
+			createClassic(t, m)
+			nextInstance(t, m)
+			if tc.noSharedADB {
+				adb := filepath.Join(m.Root.RuntimeSDK(), "platform-tools", root.CurrentPlatform().ADB)
+				if err := os.Remove(adb); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got := runImageCheck(t, m)
+			classic, next := tc.classicOK && !tc.noSharedADB, tc.nextOK && !tc.noSharedADB
+			wantReady := classic || next
+			if got.res.Ready != wantReady || got.byKind[root.ClassicEngineName].Ready != classic ||
+				got.byKind[root.NextEngineName].Ready != next {
+				t.Fatalf("mixed root ready=%t, want=%t, classic=%t and next=%t: %s", got.res.Ready, wantReady, classic, next, got.raw)
+			}
+			// The legacy aggregate components line remains visible, but
+			// consumers of that line must not block a healthy engine.
+			if it := got.byID["components"]; it.OK == nil || *it.OK || it.Blocking == wantReady {
+				t.Errorf("combined components should fail with blocking=%t: %+v", !wantReady, it)
+			}
+		})
+	}
+}
+
+func TestCheckUnknownEngineDoesNotAssumeMixedRoot(t *testing.T) {
+	m := imageChoiceManager(t, false, true, true)
+	inst, err := m.Create(t.Context(), CreateRequest{filesOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Root.EditInstanceMeta(inst.Index, func(meta *jsonord.Obj) error {
+		meta.Set("engine", jsonord.NewString("unknown-fixture"))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	nextInstance(t, m)
+	got := runImageCheck(t, m)
+	if got.res.Ready || !got.byKind[root.NextEngineName].Ready {
+		t.Fatalf("unknown registration does not imply a second supported engine: %s", got.raw)
 	}
 }
