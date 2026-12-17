@@ -1116,6 +1116,11 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 			if done {
 				return p, nil
 			}
+			if nextEngine && answered {
+				// adb answered the boot probe: any "unauthorized" streak is over (a restart already made, and
+				// its registration, stay)
+				unauth.since = time.Time{}
+			}
 			if answered && early != nil && early() {
 				early = nil
 				continue // ask getprop again right away
@@ -1268,6 +1273,23 @@ var waitBootUnauthorized = func(ctx context.Context, m *Manager, i int) bool {
 // restartPrivateAdb restarts the root's private adb server (a variable for the tests).
 var restartPrivateAdb = func(ctx context.Context, m *Manager) (bool, error) { return m.ADB.RestartServer(ctx) }
 
+// otherInstanceOnline: another instance of this root answers "device" on the private adb server (a variable for the
+// tests). One that does proves the server's own key is accepted, so a restart cannot fix instance i's "unauthorized"
+// and would only drop the others for a while.
+var otherInstanceOnline = func(ctx context.Context, m *Manager, i int) bool {
+	res := m.ADB.Run(ctx, adb.RunOptions{Timeout: statusAdbTimeout}, "devices")
+	if res.Code != 0 {
+		return false
+	}
+	mine := m.Root.Ports().Serial(i)
+	for line := range strings.SplitSeq(res.Out, "\n") {
+		if f := strings.Fields(line); len(f) >= 2 && f[0] != mine && f[1] == "device" && strings.HasPrefix(f[0], "emulator-") {
+			return true
+		}
+	}
+	return false
+}
+
 // unauthorizedWatch is what a new-engine boot wait knows about adb answering "unauthorized" (ModAVD/ModAVD#662): a
 // user-build image's adbd trusts the key the emulator put into a new instance at its first boot, and a private adb server that another
 // program started (another account, or elevated) loads another key and stays unauthorized for good.
@@ -1311,19 +1333,21 @@ func (m *Manager) recoverUnauthorized(ctx context.Context, i int, w *unauthorize
 	if seen < adbUnauthorizedFor {
 		return false, nil
 	}
+	if otherInstanceOnline(ctx, m, i) {
+		return false, m.adbUnauthorizedOtherInstanceError(i)
+	}
 	w.restarted = true
 	w.since = time.Time{}
 	m.Log.Warnf("实例 %d 的 adb 拒绝了私有 adb server（unauthorized）：这个 adb server 用的密钥和模拟器交给实例的不一样，"+
 		"多半是别的程序以别的账户或管理员身份启动的。重启一次私有 adb server（端口 %d）。%s",
 		i, m.Root.AdbServerPort(), adbKeyEnvNote())
 	up, rerr := restartPrivateAdb(ctx, m)
-	if rerr != nil {
-		m.Log.Warnf("重启私有 adb server 失败: %v", rerr)
-		return false, nil
+	if rerr == nil && !up {
+		rerr = errs.New(errs.Internal, "重启后私有 adb server 没有监听上")
 	}
-	if !up {
-		m.Log.Warnf("重启后私有 adb server（端口 %d）没有监听上", m.Root.AdbServerPort())
-		return false, nil
+	if rerr != nil {
+		return false, errs.Wrap(errs.CodeOf(rerr), rerr,
+			fmt.Sprintf("ModAVD 实例 %d 的私有 adb server（端口 %d）重启失败: %s", i, m.Root.AdbServerPort(), errs.As(rerr).Message))
 	}
 	w.lastRegister = time.Now()
 	return registerBooted(ctx, m, i), nil
@@ -1351,6 +1375,18 @@ func (m *Manager) adbUnauthorizedError(i int, seen time.Duration) error {
 		"多半是环境变量 ANDROID_EMULATOR_HOME / ANDROID_PREFS_ROOT / ANDROID_SDK_HOME 让模拟器用了另一份 adbkey，"+
 		"和 adb 用的 %%USERPROFILE%%\\.android\\adbkey 不是同一份，或者别的程序又以别的账户重启了 adb server",
 		i, m.Root.AdbServerPort(), seen.Seconds())
+	if note := adbKeyEnvNote(); note != "" {
+		msg += "；" + note
+	}
+	return errs.New(errs.Timeout, msg+"。日志见 "+m.Root.LogsDir())
+}
+
+// adbUnauthorizedOtherInstanceError is the boot wait's error when adb refuses instance i while another instance of
+// the same private server is online: the server's key is fine, so a restart cannot help i and would only drop the
+// other instance for a while.
+func (m *Manager) adbUnauthorizedOtherInstanceError(i int) error {
+	msg := fmt.Sprintf("ModAVD 实例 %d 的 adb 拒绝了私有 adb server（unauthorized），但同一个 adb server 下别的实例正常在线："+
+		"server 用的密钥没问题，对不上的是这台实例自己的 adbkey。重启 adb server 换不到对的密钥，还会让别的实例短暂掉线，所以没有重启", i)
 	if note := adbKeyEnvNote(); note != "" {
 		msg += "；" + note
 	}

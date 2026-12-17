@@ -46,7 +46,7 @@
   "私有 adb server（端口 %d）上 %s 是 offline，断开重连一次": "%[2]s is offline on the private adb server (port %[1]d); reconnecting it once",
   "私有 adb server（端口 %d）上没有 %s，关机前替它登记": "The private adb server (port %d) does not have %s; registering it before shutdown",
   "私有 adb server（端口 %d）上没有 %s，按 adb 端口 %d 重新登记": "The private adb server (port %d) does not have %s; re-registering it by adb port %d",
-  "端口 %d 上的 adb server 在 kill-server 之后 %.0f 秒仍在，不再等": "The adb server on port %d is still there %.0f s after kill-server; not waiting any longer",
+  "端口 %d 上的 adb server 在 kill-server 之后 %.0f 秒仍在监听，没有重启": "The adb server on port %d is still listening %.0f s after kill-server; it was not restarted",
   "端口 %d 上的 adb server 在应答，系统的 TCP 监听表里却看不到它（这台电脑的监听表不可靠，不影响使用）": "The adb server on port %d is answering, but the system TCP listener table does not show it (this computer's listener table is unreliable; this does not affect use)",
   "系统的 TCP 监听表里端口 %d 的状态值是 %d（不是 LISTEN 的 2），照样算在监听": "In the system TCP listener table, port %d has state value %d (not 2, which is LISTEN); counting it as listening anyway",
   "结束私有 adb server（端口 %d）并重新启动": "Stopping the private adb server (port %d) and starting it again",

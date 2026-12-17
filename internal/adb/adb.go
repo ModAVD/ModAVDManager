@@ -459,9 +459,11 @@ func clientFailed(p host.Process) bool {
 // keys (a new-engine instance that answers "unauthorized" does so because the running server was started by another
 // program, under another account or elevated, with another adbkey: ModAVD/ModAVD#662). kill-server goes through the
 // adb host protocol, which a server owned by an elevated process accepts from an ordinary client. Waits up to
-// serverStopWait for the port to stop answering, then EnsureServer. Everything the old server knew is gone with it:
-// the instances registered with it must be registered again (RegisterBooted). Returns whether the new server listens.
-// The port plan check comes first, like EnsureServer's: a root whose server ports are the production ones is refused.
+// serverStopWait for the port to stop answering: a server that is still there then is an error, since EnsureServer
+// would take the old listener for a running server and nothing would have been restarted. Then EnsureServer.
+// Everything the old server knew is gone with it: the instances registered with it must be registered again
+// (RegisterBooted). Returns whether the new server listens. The port plan check comes first, like EnsureServer's: a
+// root whose server ports are the production ones is refused.
 func (c *Client) RestartServer(ctx context.Context) (bool, error) {
 	if err := c.Root.CheckAdbPorts(); err != nil {
 		return false, err
@@ -485,7 +487,8 @@ func (c *Client) RestartServer(ctx context.Context) (bool, error) {
 			if err := ctx.Err(); err != nil {
 				return false, canceled(ctx)
 			}
-			c.Log.Warnf("端口 %d 上的 adb server 在 kill-server 之后 %.0f 秒仍在，不再等", port, serverStopWait.Seconds())
+			return false, errs.Newf(errs.Internal,
+				"端口 %d 上的 adb server 在 kill-server 之后 %.0f 秒仍在监听，没有重启", port, serverStopWait.Seconds())
 		}
 	}
 	return c.EnsureServer(ctx, serverStartTimeout)
@@ -494,9 +497,11 @@ func (c *Client) RestartServer(ctx context.Context) (bool, error) {
 const (
 	// killServerTimeout: one adb kill-server (the server answers at once; the client only waits for its goodbye).
 	killServerTimeout = 5 * time.Second
-	// serverStopWait: how long RestartServer waits for the killed server's port to stop answering.
-	serverStopWait = 5 * time.Second
 )
+
+// serverStopWait: how long RestartServer waits for the killed server's port to stop answering (a variable so the
+// tests need not wait it out).
+var serverStopWait = 5 * time.Second
 
 // waitServerGone polls until nothing listens on port any more, at most timeout; false when it still does (or ctx
 // ended, or the listener table cannot be read).

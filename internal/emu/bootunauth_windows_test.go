@@ -141,3 +141,98 @@ func TestWaitBootNextShortUnauthorizedIsLeftAlone(t *testing.T) {
 		t.Errorf("restarted %d times for a short unauthorized", f.restarts.Load())
 	}
 }
+
+// An "unauthorized" that adb answered in between is not one continuous streak: an answer starts the count again, so
+// a later short one does not add up to adbUnauthorizedFor and the shared server is not restarted.
+func TestWaitBootNextAnsweredResetsUnauthorizedTimer(t *testing.T) {
+	m, _ := opsTestManager(t)
+	i := nextInstance(t, m)
+	q, _ := startSleeper(t)
+	f := newUnauthFakes(t, q)
+	// the boot probe answers while the boot is not complete yet (Android still starting): adb is reachable
+	var booted atomic.Bool
+	withVar(t, &waitBootProbe, func(*Manager, context.Context, int, time.Duration, bool) (bool, bool) {
+		if f.authorized.Load() {
+			return booted.Load(), true
+		}
+		return false, false
+	})
+	go func() {
+		// unauthorized 200 ms, answered 150 ms, unauthorized 150 ms: 350 ms in all, no 300 ms in a row
+		time.Sleep(200 * time.Millisecond)
+		f.authorized.Store(true)
+		time.Sleep(150 * time.Millisecond)
+		f.authorized.Store(false)
+		time.Sleep(150 * time.Millisecond)
+		booted.Store(true)
+		f.authorized.Store(true)
+	}()
+	if _, err := m.waitBoot(context.Background(), i, time.Hour, &q, nil, "", &progressor{}, nil, nil, nil); err != nil {
+		t.Fatalf("waitBoot: %v", err)
+	}
+	if f.restarts.Load() != 0 {
+		t.Errorf("restarted %d times: the unauthorized was not continuous", f.restarts.Load())
+	}
+}
+
+// A restart that fails ends the wait with a restart error: the keys are not blamed ("still unauthorized") for a
+// restart that never happened.
+func TestWaitBootNextRestartFailed(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		up   bool
+		err  error
+		want string
+	}{
+		{"the old server stays", false, errs.New(errs.Internal, "端口 20391 上的 adb server 在 kill-server 之后仍在监听，没有重启"), "kill-server"},
+		{"the new server does not listen", false, nil, "没有监听上"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m, _ := opsTestManager(t)
+			i := nextInstance(t, m)
+			q, _ := startSleeper(t)
+			f := newUnauthFakes(t, q)
+			withVar(t, &restartPrivateAdb, func(context.Context, *Manager) (bool, error) {
+				f.restarts.Add(1)
+				return c.up, c.err
+			})
+			_, err := m.waitBoot(context.Background(), i, time.Hour, &q, nil, "", &progressor{}, nil, nil, nil)
+			if err == nil {
+				t.Fatal("waitBoot went on after a failed restart")
+			}
+			if !strings.Contains(err.Error(), "重启失败") || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("error does not report the restart failure: %v", err)
+			}
+			for _, avoid := range []string{"安卓已经开好了", "仍然连续"} {
+				if strings.Contains(err.Error(), avoid) {
+					t.Errorf("error blames the keys (%q): %v", avoid, err)
+				}
+			}
+			if f.restarts.Load() != 1 {
+				t.Errorf("%d restarts, want one", f.restarts.Load())
+			}
+		})
+	}
+}
+
+// Another instance on the same private server is online: its adb is accepted, so the server's key is fine. The wait
+// says why it does not restart the server (that would drop the other instance) and restarts nothing.
+func TestWaitBootNextUnauthorizedOtherInstanceOnline(t *testing.T) {
+	m, _ := opsTestManager(t)
+	i := nextInstance(t, m)
+	q, _ := startSleeper(t)
+	f := newUnauthFakes(t, q)
+	withVar(t, &otherInstanceOnline, func(context.Context, *Manager, int) bool { return true })
+	_, err := m.waitBoot(context.Background(), i, time.Hour, &q, nil, "", &progressor{}, nil, nil, nil)
+	if errs.CodeOf(err) != errs.Timeout {
+		t.Fatalf("err %v", err)
+	}
+	for _, want := range []string{"别的实例正常在线", "没有重启"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error lacks %q: %v", want, err)
+		}
+	}
+	if f.restarts.Load() != 0 {
+		t.Errorf("%d restarts with another instance online", f.restarts.Load())
+	}
+}

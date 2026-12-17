@@ -34,9 +34,10 @@ import (
 )
 
 const (
-	fakeAdbModeEnv  = "MODAVD_FAKE_ADB"
-	fakeAdbStateEnv = "MODAVD_FAKE_ADB_STATE"
-	fakeAdbPortEnv  = "MODAVD_FAKE_ADB_PORT"
+	fakeAdbModeEnv       = "MODAVD_FAKE_ADB"
+	fakeAdbStateEnv      = "MODAVD_FAKE_ADB_STATE"
+	fakeAdbPortEnv       = "MODAVD_FAKE_ADB_PORT"
+	fakeAdbIgnoreKillEnv = "MODAVD_FAKE_ADB_IGNORE_KILL" // kill-server answers 0 but leaves the server running
 )
 
 func TestMain(m *testing.M) {
@@ -161,6 +162,9 @@ func fakeAdbClient(args []string) int {
 		fmt.Fprintf(os.Stderr, "error: device '%s' not found\n", serial)
 		return 1
 	case "kill-server": // like adb: the server of -P <port> ends, nothing is printed
+		if os.Getenv(fakeAdbIgnoreKillEnv) != "" {
+			return 0 // a server that does not go away
+		}
 		n, _ := strconv.Atoi(port)
 		if pid, up, err := win.ListenerPID(n); err == nil && up {
 			if p, ok := win.FindProcess(pid); ok {
@@ -874,5 +878,27 @@ func TestRestartServerFakeAdb(t *testing.T) {
 	}
 	if f.logs.count("结束私有 adb server（端口") != 0 {
 		t.Errorf("nothing to end, yet logged: %q", f.logs.msgs)
+	}
+}
+
+// TestRestartServerOldServerStays: a server that answers kill-server but does not exit is a failed restart, not a
+// successful one: EnsureServer would see the old listener and call it up, and the caller would go on to blame the
+// keys for a restart that never happened.
+func TestRestartServerOldServerStays(t *testing.T) {
+	f := newFakeAdb(t)
+	ctx := context.Background()
+	if ok, err := f.c.EnsureServer(ctx, 10*time.Second); err != nil || !ok {
+		t.Fatalf("fake server did not start: %v %v", ok, err)
+	}
+	saved := serverStopWait
+	serverStopWait = time.Second
+	t.Cleanup(func() { serverStopWait = saved })
+	t.Setenv(fakeAdbIgnoreKillEnv, "1")
+	ok, err := f.c.RestartServer(ctx)
+	if err == nil || ok {
+		t.Fatalf("RestartServer = %v, %v, want an error for a server that stays", ok, err)
+	}
+	if !strings.Contains(err.Error(), "kill-server") || !strings.Contains(err.Error(), "没有重启") {
+		t.Errorf("err = %v", err)
 	}
 }
