@@ -174,6 +174,11 @@ func (u *Updater) nativeUpdate(ctx context.Context, install bool) (*Status, erro
 	if cur, ok := LocalVersion(u.Root); ok && !cur.Less(v) {
 		return u.finish(st), packageError("更新包 %s 不比本地 %s 新", v.Display(), cur.Display())
 	}
+	// A staged package is not asked about again; its release note may have changed since (min_updater). Same
+	// recheck as the other platforms: this run's note if it fetched one, else what the last check saw.
+	if err := u.recheckMinUpdater(st, v); err != nil {
+		return u.finish(st), err
+	}
 	m, err := u.checkedNativeStage(ctx, ns)
 	if err != nil {
 		return u.finish(st), err

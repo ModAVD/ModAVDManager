@@ -7,6 +7,8 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -235,5 +237,59 @@ func TestConfigNamesNext(t *testing.T) {
 				t.Fatalf("configNamesNext = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// The recheck before a staged package is swapped in is not platform specific: the Windows install, the hand-off and
+// macOS's native install all call it. Pure files, so it runs on every CI platform.
+func TestRecheckMinUpdater(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, manifestName), []byte(`{"version":"v0.36.0"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r, err := root.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := New(r, nil, Options{})
+	if v, ok := LocalVersion(r); !ok || v != (Version{0, 36, 0}) {
+		t.Fatalf("local version %v %v", v, ok)
+	}
+	staged := Version{0, 37, 0}
+	fresh := func(latest, min string) *Status {
+		return &Status{Checked: true, LatestVersion: latest, RequiredUpdater: min}
+	}
+	if err := os.MkdirAll(u.l.dir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		saved  *release // what the last check saw, nil for none
+		st     *Status
+		refuse bool
+	}{
+		{"nothing known", nil, &Status{}, false},
+		{"fresh note asks for more", nil, fresh("v0.37.0", "v0.37.0"), true},
+		{"fresh note is satisfied", nil, fresh("v0.37.0", "v0.36.0"), false},
+		{"fresh note is about another version", nil, fresh("v0.38.0", "v0.38.0"), false},
+		{"saved note asks for more", &release{version: staged, minUpdater: "v0.37.0"}, &Status{}, true},
+		{"saved note is satisfied", &release{version: staged, minUpdater: "v0.36.0"}, &Status{}, false},
+		{"saved note is about another version", &release{version: Version{0, 38, 0}, minUpdater: "v0.38.0"}, &Status{}, false},
+		{"fresh note wins over a saved one", &release{version: staged, minUpdater: "v0.37.0"}, fresh("v0.37.0", ""), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			os.Remove(u.l.latestNotesPath())
+			if tc.saved != nil {
+				u.saveLatestNotes(tc.saved)
+			}
+			err := u.recheckMinUpdater(tc.st, staged)
+			if tc.refuse != (err != nil) || (err != nil && errs.CodeOf(err) != errs.NotReady) {
+				t.Fatalf("recheck: %v, want refuse=%v", err, tc.refuse)
+			}
+		})
+	}
+	os.WriteFile(u.l.latestNotesPath(), []byte("{broken"), 0o644)
+	if err := u.recheckMinUpdater(&Status{}, staged); err != nil {
+		t.Fatalf("a damaged record must not refuse: %v", err)
 	}
 }
