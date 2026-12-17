@@ -1,2 +1,2 @@
-新引擎实例也给明日方舟、终末地的下载目录挂上下载盘，下载更快。
-New engine instances also mount the download disk for Arknights and Endfield, so their downloads are faster.
+新引擎实例给明日方舟、终末地挂下载盘，明日方舟下资源实测从约 1 MB/s 提到约 70 MB/s
+New engine mounts a download disk for Arknights and Endfield; Arknights downloads rose from ~1 to ~70 MB/s in testing
