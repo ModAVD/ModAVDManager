@@ -398,7 +398,8 @@ type StartOptions struct {
 	installerXStockRecovery bool
 	// kernelSURamdisk is a private trial boot override used during KernelSU installation.
 	kernelSURamdisk string
-	nextRestarted   bool // one cold restart for Play setup or app root revocation
+	nextRestarted   bool   // one cold restart for Play setup or app root revocation
+	stopTraceOrigin string // label only the immediate cold restart, not subsequent boots
 	// creating: create's own first boot (crud.go), which may boot an instance whose metadata says creating.
 	creating bool
 	// noAutoTrim: the caller trims itself after this boot (disk reclaim, reclaim.go), so the boot's
@@ -493,6 +494,8 @@ type StopOptions struct {
 	BeforeShutdown func()
 	// creating: the setup's own shutdown or bridge restart, while it holds the create lock.
 	creating bool
+	// traceOrigin only labels shutdown timing; it never selects a lifecycle path.
+	traceOrigin string
 	// expect: stop only this qemu (PID and creation time). When the instance was restarted since, nothing is
 	// shut down and the result's Method is "kept".
 	expect *host.Process

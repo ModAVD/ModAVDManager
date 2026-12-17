@@ -279,6 +279,9 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 				}
 			}
 		}
+		if opt.creating {
+			opt.stopTraceOrigin = "create-kernelsu-restart"
+		}
 		restarted, err := m.coldRestart(ctx, i, opt, &res.qemu)
 		if restarted != nil {
 			restarted.TotalSeconds = time.Since(t0).Seconds()
