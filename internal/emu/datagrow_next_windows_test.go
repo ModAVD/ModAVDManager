@@ -385,6 +385,87 @@ func TestE12InterruptedCopyBudget(t *testing.T) {
 	}
 }
 
+func TestE12ColdLaunchSpaceAfterInterruptedCopy(t *testing.T) {
+	spec, _ := engine.For(engine.Next)
+	for _, mode := range []string{"owned", "unknown", "linked", "missing-original"} {
+		t.Run(mode, func(t *testing.T) {
+			m, i, _ := nextDiskManager(t)
+			in, err := avd.Get(m.Root, i)
+			if err != nil {
+				t.Fatal(err)
+			}
+			in.Config.Set("image.sysdir.1", spec.ImageSysdir)
+			top := filepath.Join(in.Dir, spec.DataDiskOverlay())
+			raw := filepath.Join(in.Dir, spec.DataDiskBacking())
+			tmp := filepath.Join(in.Dir, "userdata.cmp")
+			e12Fixture(t, top, raw)
+			sum := func(path string) [32]byte {
+				t.Helper()
+				b, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return sha256.Sum256(b)
+			}
+			original, backing := sum(top), sum(raw)
+			prior, err := os.ReadFile(top)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch mode {
+			case "unknown":
+				err = os.WriteFile(tmp, []byte("unrelated"), 0600)
+			case "linked":
+				err = os.Link(top, tmp)
+			default:
+				err = os.WriteFile(tmp, prior, 0600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			staged := sum(tmp)
+			if mode == "missing-original" {
+				if err := os.Remove(top); err != nil {
+					t.Fatal(err)
+				}
+			}
+			probes := 0
+			withVar(t, &hostDiskFree, func(path string) (uint64, error) {
+				probes++
+				if filepath.Clean(path) != m.Root.AvdHome() {
+					t.Fatalf("unexpected volume probe: %q", path)
+				}
+				if _, err := os.Lstat(tmp); os.IsNotExist(err) {
+					return uint64(minFreeDiskGBToBoot) << 30, nil
+				}
+				return (uint64(minFreeDiskGBToBoot) << 30) - 1, nil
+			})
+			if got := m.diskItemNow(); got.OK == nil || *got.OK || sum(tmp) != staged {
+				t.Fatalf("standalone precheck must remain read-only and below the floor: %+v", got)
+			}
+			lock, err := m.lock(t.Context(), i, "start", startLockWait, "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lock.Unlock()
+			got := m.launchDiskItem(in, spec, true)
+			if probes != 2 || got.OK == nil || *got.OK != (mode == "owned") {
+				t.Fatalf("wrong launch-space decision: %+v, reads=%d", got, probes)
+			}
+			if mode == "owned" {
+				if _, err := os.Lstat(tmp); !os.IsNotExist(err) {
+					t.Fatalf("verified stale copy was not removed: %v", err)
+				}
+			} else if sum(tmp) != staged {
+				t.Fatal("unverified staged file changed")
+			}
+			if mode != "missing-original" && sum(top) != original || sum(raw) != backing {
+				t.Fatal("launch-space check changed the original disk pair")
+			}
+		})
+	}
+}
+
 func TestE12MountedData(t *testing.T) {
 	for _, mode := range []string{"grow", "already", "refused", "partial", "changed", "invalid", "pending"} {
 		t.Run(mode, func(t *testing.T) {

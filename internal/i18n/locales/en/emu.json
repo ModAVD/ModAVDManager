@@ -541,6 +541,7 @@
   "实例 %d 应用安装器部署未能确认安全: %v": "Could not verify the package installer deployment on instance %d (%v)",
   "实例 %d 建新日志前清理旧日志 %d 份，释放 %.1f MB（%s）": "Instance %d: before creating a new log, cleaned up %d old logs, freeing %.1f MB (%s)",
   "实例 %d 开启截图共享内存失败: %v": "Instance %d: failed to enable screenshot shared memory: %v",
+  "实例 %d 开机前无法清理扩容临时副本，未动原盘: %v": "Instance %d could not clear its temporary expansion copy before boot. The original disk is unchanged: %v",
   "实例 %d 开机后 /sdcard 在 %.0f 秒内一直写不进文件；先返回，稍后再写": "Instance %d: /sdcard could not be written for %.0f s after boot; returning first, will write later",
   "实例 %d 开机后自动回收磁盘空间出错，已跳过: %v": "Instance %d: automatic disk reclaim after boot failed, skipped: %v",
   "实例 %d 开机后自动回收磁盘空间失败：%.0f 小时后再试；%s": "Instance %d: automatic disk reclaim after boot failed, retrying in %.0f h: %s",

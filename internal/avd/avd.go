@@ -1275,6 +1275,8 @@ type UpdateOptions struct {
 	// DataDiskAuto makes the data disk automatic (dataDiskMode auto) and raises it to AutoDataPartitionGB unless it is
 	// larger already. Not together with DataPartitionGB.
 	DataDiskAuto bool
+	// growIfAuto is the automatic boot-time update, not a user selecting auto.
+	growIfAuto bool
 	// DataDiskExistingGB is the ceil of a verified Next qcow2 capacity. The
 	// manager supplies it only with the instance stopped and start lock held.
 	// It permits reducing a failed *requested* target, never the existing disk.
@@ -1283,6 +1285,15 @@ type UpdateOptions struct {
 	// config.ini's hw.audioInput / hw.audioOutput as a windowed boot has them (SoundConfig; each boot writes its own,
 	// ApplySound).
 	Sound *SoundMode
+}
+
+// GrowAutomaticDataDisk raises a currently automatic disk for the next boot.
+// A zero size means nothing was applied. A user explicitly selecting auto
+// uses Update with DataDiskAuto instead.
+func GrowAutomaticDataDisk(r *root.Root, i int) (int, error) {
+	applied, err := Update(r, i, UpdateOptions{DataDiskAuto: true, growIfAuto: true})
+	to, _ := applied["data_partition_gb"].(int)
+	return to, err
 }
 
 // Update validates requested settings and returns the applied values for the next boot.
@@ -1365,6 +1376,28 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 	}
 	var dataArg *int
 	currentData, currentOK := in.DataPartitionGB()
+	if opt.growIfAuto {
+		// The loose preview at launch can look automatic when metadata is
+		// briefly unreadable. Only a fresh strict read under the config lock
+		// can authorize this write. A valid legacy record has no mode key.
+		meta, err := r.ReadInstanceMeta(i)
+		if err != nil {
+			return nil, err
+		}
+		if meta == nil {
+			return nil, nil
+		}
+		mode := meta.Get(DataDiskModeKey)
+		if mode != nil {
+			s, ok := mode.Str()
+			if !ok || s != DataDiskAuto {
+				return nil, nil
+			}
+		}
+		if !currentOK || currentData >= AutoDataPartitionGB {
+			return nil, nil
+		}
+	}
 	if currentOK {
 		dataArg = &currentData
 	}

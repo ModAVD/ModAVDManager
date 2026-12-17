@@ -174,13 +174,16 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 	if p, where, found := m.otherRootInstance(ports, i); found {
 		return nil, otherRootBusy(i, p, where)
 	}
-	if err := m.precheckBeforeLaunch(ctx, k); err != nil {
+	nextGrow := k == engine.Next && inst.NextPlay() && settings.NextKernelSU != "off" && spec.Disk.Grow
+	if err := m.precheckBeforeLaunch(ctx, k, func() CheckItem {
+		return m.launchDiskItem(inst, spec, nextGrow)
+	}); err != nil {
 		return nil, err
 	}
 	// Classic grows its own image at launch. Next only reads the size on first creation;
 	// an existing disk needs a checked offline rewrite before handing it to the launcher.
 	if k == engine.Next {
-		if inst.NextPlay() && settings.NextKernelSU != "off" && spec.Disk.Grow {
+		if nextGrow {
 			m.applyAutoDisk(i)
 			if err := m.prepareNextDataDisk(ctx, i, spec); err != nil {
 				return nil, errs.Wrap(errs.CodeOf(err), err, "新引擎数据盘扩容失败："+err.Error())

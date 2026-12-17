@@ -1039,7 +1039,7 @@ func (m *Manager) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec en
 	// Clear a temp left by an interrupted earlier run first, so the space it would free counts toward the room check
 	// below (it may be as large as the whole copy). On NTFS/ReFS the original is intact whenever a temp is present,
 	// so the temp is never the only copy (ModAVD/ModAVD#2 P2-1).
-	tmp := filepath.Join(in.Dir, strings.TrimSuffix(spec.DataDiskBacking(), ".img")+".cmp")
+	tmp := compactTempPath(in, spec)
 	if !checkOnly {
 		var err error
 		if growing {

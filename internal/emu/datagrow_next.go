@@ -206,6 +206,45 @@ func hasNextRawBacking(path string, hdr qcow2Header, backingName string) bool {
 	return err == nil && string(name) == backingName
 }
 
+func compactTempPath(in *avd.Instance, spec engine.Spec) string {
+	return filepath.Join(in.Dir, strings.TrimSuffix(spec.DataDiskBacking(), ".img")+".cmp")
+}
+
+// clearInterruptedNextGrow runs before the host's launch-space check. Even
+// under the start lock, don't delete anything unless the fixed slot is under
+// the expected instance directory and the original pair is still intact.
+func (m *Manager) clearInterruptedNextGrow(in *avd.Instance, spec engine.Spec) error {
+	tmp := compactTempPath(in, spec)
+	if _, err := os.Lstat(tmp); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	resolved, err := filepath.EvalSymlinks(in.Dir)
+	if err != nil {
+		return err
+	}
+	refuse := errs.New(errs.Unsupported, "无法确认扩容临时副本的归属，未删除文件")
+	if !strings.EqualFold(filepath.Clean(in.Dir), avd.Dir(m.Root, in.Index)) || !strings.EqualFold(resolved, in.Dir) {
+		return refuse
+	}
+	if _, running, err := m.qemuOf(in.Index); err != nil {
+		return err
+	} else if running {
+		return refuse
+	}
+	overlay := filepath.Join(in.Dir, spec.DataDiskOverlay())
+	st, err := os.Lstat(overlay)
+	if err != nil || !st.Mode().IsRegular() || checkNextGrowFile(overlay, st) != nil {
+		return refuse
+	}
+	hdr, err := readQcow2Header(overlay)
+	if err != nil || hdr.VirtualSize <= 0 || nextGrowthSource(in, spec, overlay, hdr) != nil {
+		return refuse
+	}
+	return m.clearStaleNextGrowCopy(tmp, spec.DataDiskBacking(), st)
+}
+
 // An interrupted Next disk rewrite may leave a large copy in the reserved
 // userdata.cmp slot. Clear only a standalone qcow2 copy with the exact same
 // relative backing name, never a linked file, an unknown file or the original.

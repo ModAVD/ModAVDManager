@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/avd"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -179,15 +180,18 @@ func ComponentStatuses(comps []root.ComponentStatus) []ComponentStatus {
 // knows whether it gets the instance's memory, and a boot that does not is reported as such (bootOutOfMemory).
 //
 // k is the engine of the instance about to boot: the component check reads the same engine as prepareLaunch.
-func (m *Manager) precheckBeforeLaunch(ctx context.Context, k engine.Kind) error {
+func (m *Manager) precheckBeforeLaunch(ctx context.Context, k engine.Kind, launchDisk func() CheckItem) error {
 	comps := componentsFor(m.Root, k)
 	items := []CheckItem{
 		pathItem(m.Root.Dir),
 		componentsItem(comps, func(missing []string) string { return m.missingAdviceFor(k, missing) }),
 		platformEmulatorItem(m.emulatorFactsFor(k)),
 		m.accelerationItem(ctx, true, k),
-		m.diskItemNow(),
 	}
+	if err := ctxErr(ctx); err != nil {
+		return err
+	}
+	items = append(items, launchDisk())
 	items = append(items, m.platformCheckItems()...)
 	if err := ctxErr(ctx); err != nil {
 		return err
@@ -580,10 +584,22 @@ func diskItem(drive string, free uint64, err error) CheckItem {
 	}
 }
 
+// launchDiskItem is called only on a cold launch with the instance's start
+// lock held. Reclaim a verified interrupted Next copy before testing the
+// unchanged host-space floor; standalone health checks remain read-only.
+func (m *Manager) launchDiskItem(in *avd.Instance, spec engine.Spec, nextGrow bool) CheckItem {
+	if nextGrow {
+		if err := m.clearInterruptedNextGrow(in, spec); err != nil {
+			m.Log.Warnf("实例 %d 开机前无法清理扩容临时副本，未动原盘: %v", in.Index, err)
+		}
+	}
+	return m.diskItemNow()
+}
+
 func (m *Manager) diskItemNow() CheckItem {
 	target := diskExistingAncestor(m.Root.AvdHome())
 	drive := diskDrive(target)
-	free, err := host.DiskFree(target)
+	free, err := hostDiskFree(target)
 	return diskItem(drive, free, err)
 }
 

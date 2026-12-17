@@ -27,6 +27,7 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
+	"modavd/internal/root"
 )
 
 const (
@@ -54,6 +55,8 @@ const (
 var (
 	hostDiskFree  = host.DiskFree
 	hostAllocated = host.AllocatedFileBytes
+	// This preview is only a cheap way to skip a needless config lock.
+	autoDiskPreviewMeta = (*root.Root).InstanceMeta
 )
 
 // dataSpaceRecord is instances.<i>.dataSpace.
@@ -132,15 +135,18 @@ func (m *Manager) applyAutoDisk(i int) {
 		return
 	}
 	current, ok := in.DataPartitionGB()
-	to := autoDiskTarget(avd.DataDiskAutoMeta(m.Root.InstanceMeta(i)), current, ok)
+	to := autoDiskTarget(avd.DataDiskAutoMeta(autoDiskPreviewMeta(m.Root, i)), current, ok)
 	if to == 0 {
 		return
 	}
-	if _, err := avd.Update(m.Root, i, avd.UpdateOptions{DataDiskAuto: true}); err != nil {
+	raised, err := avd.GrowAutomaticDataDisk(m.Root, i)
+	if err != nil {
 		m.Log.Warnf("实例 %d 数据盘没能改成自动扩盘（%d GB → %d GB）: %v；可以手动 modavd set %d --data-gb auto", i, current, to, err, i)
 		return
 	}
-	m.Log.Infof("实例 %d 数据盘自动扩盘：开机前从 %d GB 扩到 %d GB（按实际写入占宿主盘）", i, current, to)
+	if raised > 0 {
+		m.Log.Infof("实例 %d 数据盘自动扩盘：开机前从 %d GB 扩到 %d GB（按实际写入占宿主盘）", i, current, raised)
+	}
 }
 
 // checkDataSpace is the after-boot step: grow the file system to its disk (growData), then record /data's free space.
