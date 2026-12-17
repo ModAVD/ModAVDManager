@@ -75,6 +75,8 @@ const (
 	SoundKey = "sound"
 	// BridgeKey is the instance's execution bridge preference; only false opts out.
 	BridgeKey = "bridge"
+	// The classic preference (including true) is not consent to a Next bridge.
+	NextBridgeKey = "nextBridge"
 	// New instances default to 1080p. Existing instances are identified by their dimensions.
 	DefaultResolution = 1080
 	TargetAPI         = "android-34"
@@ -352,7 +354,8 @@ type Instance struct {
 	Engine engine.Kind
 	// BridgeDisabled is the opt-out from the same snapshot as Engine. An unreadable
 	// file keeps the instance listed but must not opt it into a bridge on start.
-	BridgeDisabled bool `json:"-"`
+	BridgeDisabled bool   `json:"-"`
+	NextBridge     string `json:"-"`
 }
 
 // intOrNone is AUTO-MAS _int_or_none: int(str(raw).strip()); ok=false where Python gets None.
@@ -568,8 +571,12 @@ func List(r *root.Root) ([]*Instance, error) {
 		}
 		meta := instancesMeta.Get(strconv.Itoa(i)).Obj()
 		eng, _ := engine.Of(meta)
+		var nextBridge string
+		if eng == engine.Next && metaErr == nil {
+			nextBridge, _ = meta.Get(NextBridgeKey).Str()
+		}
 		found[i] = &Instance{Index: i, Name: name, Title: title, Dir: Dir(r, i), Config: cfg, Engine: eng,
-			BridgeDisabled: metaErr != nil || BridgeDisabledMeta(meta)}
+			BridgeDisabled: metaErr != nil || BridgeDisabledMeta(meta), NextBridge: nextBridge}
 	}
 	out := make([]*Instance, 0, len(found))
 	for _, in := range found {

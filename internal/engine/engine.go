@@ -215,6 +215,9 @@ type DiskOps struct{ Info, Compact, Trim, DownloadDisk, Grow, Prefetch bool }
 // Features are the optional integrations an engine supports.
 type Features struct {
 	Bridge, PlayStore, KernelSU bool
+	// ModuleBridge is NOT the classic writable-system feature. The manager
+	// exposes it per eligible instance, never as a default installation.
+	ModuleBridge bool
 	// Clone: an instance of this engine can be copied into a new one
 	// (ENGINE-DESIGN §7.13).
 	Clone           bool
@@ -296,8 +299,8 @@ func classic() Spec {
 }
 
 // next is the new engine (ENGINE-DESIGN §2.4). Its entry points are open on
-// hosts that can run it (Windows); disk tools except prefetch, bridge and
-// KernelSU are not supported in the first version.
+// hosts that can run it (Windows). Only the optional Play module bridge
+// is supported, never the classic bridge or the classic KernelSU controls.
 func next() Spec {
 	return Spec{
 		Kind:     Next,
@@ -338,6 +341,6 @@ func next() Spec {
 		Screenshot:      ScreenshotSharedMemory,
 		// The engine owns disk sizing. Growth stays off.
 		Disk:     DiskOps{Info: true, Compact: true, Trim: true, DownloadDisk: true, Prefetch: true},
-		Features: Features{Clone: true, PlayStore: true},
+		Features: Features{Clone: true, PlayStore: true, ModuleBridge: root.CurrentPlatform().Windows()},
 	}
 }

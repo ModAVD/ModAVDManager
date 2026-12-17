@@ -23,7 +23,7 @@ const (
 // before publishing, so a restarted guest keeps its own baseline.
 func (m *Manager) setupNextBridgeLists(ctx context.Context, inst *avd.Instance, s *instsettings.Settings, mode bootSetup, opt StartOptions, bootID string) {
 	if mode == setupLaunched || !inst.NextPlay() || s.NextKernelSU == "off" ||
-		!opt.bridgeMarker || !startBridgeWanted(inst, opt) {
+		!opt.nextBridgeWanted || opt.NoBridge || opt.watchQemu != nil {
 		return
 	}
 	ok := syncNextLists(s, bootID, func(script string) adb.Result {

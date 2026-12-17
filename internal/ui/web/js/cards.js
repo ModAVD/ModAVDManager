@@ -441,11 +441,12 @@ function failureOf(inst, v) {
 }
 function startOrRestore(inst, explicit = false) {
   const i = inst.index;
-  if (!inst.bridge_recovery || inst.bridge_retry && !explicit) return A.start(i);
+  const next = inst.engine === 'next';
+  if (!inst.bridge_recovery && !(next && explicit) || inst.bridge_retry && !explicit) return A.start(i);
   const ctl = ui.openDialog({
-    title: t('恢复更新前的执行桥？'), cls: 'dlg-store', form: true,
+    title: next ? t('恢复原厂转译入口？') : t('恢复更新前的执行桥？'), cls: 'dlg-store', form: true,
     sub: label(inst),
-    body: h('div', { class: 'dlg-body' }, h('p', { class: 'store-q', text: t('将系统覆盖层恢复到更新前并开机。保留应用数据、Play 商店和 GLES 设置。下次有新版本时会继续自动更新。') })),
+    body: h('div', { class: 'dlg-body' }, h('p', { class: 'store-q', text: next ? t('停用新引擎执行桥并开机，保留应用数据和其他模块设置。下次需要时可用命令行重新安装。') : t('将系统覆盖层恢复到更新前并开机。保留应用数据、Play 商店和 GLES 设置。下次有新版本时会继续自动更新。') })),
     actions: { ok: h('button', { type: 'submit', class: 'btn btn-primary', text: t('恢复并开机') }) },
     onSubmit() {
       ctl.close();
@@ -483,7 +484,8 @@ function menuItems(c) {
     // the card view has no power button (the list view does): the screen starts, and shutting down is here
     view !== 'list' && v.key === 'online' && { label: t('关机'), icon: 'power', run: () => A.stop(i) },
     // the screen of a failed boot opens 问题反馈, so the retry is here
-    !!inst.bridge_recovery && can(inst, 'bridge') && { label: t('恢复更新前的执行桥'), icon: 'refresh',
+    (inst.bridge_recovery || inst.engine === 'next' && inst.bridge && inst.bridge !== 'off') && can(inst, 'bridge') &&
+      { label: inst.engine === 'next' ? t('恢复执行桥') : t('恢复更新前的执行桥'), icon: 'refresh',
       disabled: running || busy || fresh || !!v.kind || !!inst.busy || rootBlocked(),
       hint: running ? t('请先正常关机') : '', run: () => startOrRestore(inst, true) },
     (!inst.bridge_recovery || !!inst.bridge_retry) && can(inst, 'boot') && view !== 'list' && v.key === 'error' && { label: t('开机'), icon: 'power', run: () => { if (!openBootGate(inst)) A.start(i); } },

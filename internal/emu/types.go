@@ -404,6 +404,10 @@ type StartOptions struct {
 	noAutoTrim bool
 	// bridgeMarker: Start wants the execution bridge on this instance, so a launch places its boot marker first.
 	bridgeMarker bool
+	// Next never sets bridgeMarker. Only an explicit bridge command may
+	// try a new pair; it owns the instance bridge lock across cold boots.
+	nextBridgeAction string
+	nextBridgeWanted bool
 	// bridgePrep: the caller (Bridge) knows this launch installs the execution bridge, so it is headless even with
 	// Window (the install's last cold boot gets the window). Start also decides it by itself (bridgePrepLaunch).
 	bridgePrep bool
@@ -445,8 +449,9 @@ func (p Progress) Percent() int {
 
 type StartResult struct {
 	// LanguagePending: this boot's one-time language request failed; a later start can retry it.
-	LanguagePending bool         `json:"language_pending,omitempty"`
-	Instance        InstanceInfo `json:"instance"`
+	LanguagePending    bool         `json:"language_pending,omitempty"`
+	NextBridgeRestored bool         `json:"next_bridge_restored,omitempty"`
+	Instance           InstanceInfo `json:"instance"`
 	// Launched: this call started qemu. false = it was already running; the per-boot setup ran again where safe.
 	Launched     bool    `json:"launched"`
 	BootSeconds  float64 `json:"boot_seconds"`  // from launch to sys.boot_completed (0 when already running)
@@ -474,11 +479,12 @@ type StartResult struct {
 	// launchWindow: the qemu this call launched has the emulator window (false for a headless launch, and when it
 	// launched nothing). A start asked for a window launches headless while the execution bridge is still to be
 	// installed (bridgePrepLaunch); its last boot gets the window.
-	launchWindow   bool
-	bridgeSnapshot *bridgeSnapshot
-	nextRestart    bool
-	qemu           host.Process // the boot this result belongs to, including across a bridge restart
-	launcher       host.Process // the emulator.exe this call started, named until qemu registers
+	launchWindow      bool
+	bridgeSnapshot    *bridgeSnapshot
+	nextRestart       bool
+	nextBridgeChecked bool
+	qemu              host.Process // the boot this result belongs to, including across a bridge restart
+	launcher          host.Process // the emulator.exe this call started, named until qemu registers
 }
 
 type StopOptions struct {

@@ -322,6 +322,18 @@ func (s nextModuleState) nextBootMatches(r linkerAliasRecord, libs []nextLibrary
 	return target.matches(r)
 }
 
+// nextBootMatches checks the queued module, not whether this particular
+// cold boot is running the desired bridge. An adoption never owns a restart.
+func (s nextModuleState) pendingBridgeSwitch(mode bootSetup, rec linkerAliasRecord, libs []nextLibrary, bridge *nextBridgePair) bool {
+	if mode != setupLaunched || s.pending == nil {
+		return false
+	}
+	if bridge == nil {
+		return s.bridgeFiles != nil
+	}
+	return !s.hasLibraries(libs) || !s.matchesBridge(rec, libs, bridge)
+}
+
 // Only an older, intact module can keep serving this boot if staging fails.
 // Missing or malformed versions are not evidence of a working installation.
 func (s nextModuleState) canDeferUpgrade(r linkerAliasRecord, libs []nextLibrary) bool {
@@ -406,17 +418,22 @@ func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mo
 		return boot, err
 	}
 	plan := nextLibraryPlan(opts)
-	bridge, err := readNextBridge(filepath.Join(m.Root.EngineEmulatorDir(), "bridge-next"), nextBridgeProfile())
-	if err != nil {
-		m.Log.Warnf("实例 %d：跳过新引擎库补丁 %s：%v", inst.Index, "bridge-next", err)
+	var bridge *nextBridgePair
+	if inst.NextBridge == nextBridgeID() && nextBridgeSupported(inst) && !opts.NDKTable {
+		bridge, err = m.nextBridgePair()
+		if err != nil || bridge == nil {
+			return boot, errs.New(errs.NotReady, "新引擎执行桥文件缺失或校验失败，请检查整包")
+		}
 	}
 	if state.nextBootMatches(rec, plan, bridge) {
+		boot.restart = state.pendingBridgeSwitch(mode, rec, plan, bridge)
 		return boot, nil
 	}
 	libs := m.prepareNextLibraries(inst.Index, plan)
 	// Unsupported originals may leave a subset ready. Retry preparation
 	// next time, but never reinstall an identical subset on every boot.
 	if state.nextBootMatches(rec, libs, bridge) {
+		boot.restart = state.pendingBridgeSwitch(mode, rec, libs, bridge)
 		return boot, nil
 	}
 	prog.needReady()
@@ -447,7 +464,9 @@ func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mo
 	}
 	// Never shut down a running instance we only adopted. Module updates take
 	// effect next boot. EnsureLinkerAlias covers this boot in either case.
-	boot.restart = mode == setupLaunched && (!state.installed || state.version == "")
+	// A staged pair is not live yet. Use the existing bounded cold
+	// restart, never an ad-hoc guest installer or a zygote restart.
+	boot.restart = mode == setupLaunched && (!state.installed || state.version == "" || bridge != nil || state.bridgeFiles != nil)
 	return boot, nil
 }
 

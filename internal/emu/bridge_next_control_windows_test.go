@@ -1,0 +1,287 @@
+//go:build windows
+
+package emu
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"modavd/internal/adb"
+	"modavd/internal/avd"
+	"modavd/internal/engine"
+	"modavd/internal/errs"
+	"modavd/internal/host"
+	"modavd/internal/jsonord"
+)
+
+func b6Manager(t *testing.T) (*Manager, int) {
+	t.Helper()
+	m, _ := opsTestManager(t)
+	const i = 3
+	if err := os.MkdirAll(avd.Dir(m.Root, i), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for path, text := range map[string]string{
+		avd.IniPath(m.Root, i):    "avd.ini.encoding=UTF-8\n",
+		avd.ConfigPath(m.Root, i): "image.sysdir.1=system-images/android-37.0/google_apis_playstore/x86_64/\n",
+	} {
+		if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.Root.EditInstanceMeta(i, func(o *jsonord.Obj) error {
+		o.Set("engine", jsonord.NewString("next"))
+		o.Set(avd.BridgeKey, jsonord.NewBool(true)) // classic metadata must not confer consent
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	oldStart, oldFind := bridgeStart, bridgeFindQemu
+	t.Cleanup(func() { bridgeStart, bridgeFindQemu = oldStart, oldFind })
+	bridgeFindQemu = func(*Manager, int) (host.Process, bool, error) { return host.Process{}, false, nil }
+	bridgeStart = func(*Manager, context.Context, int, StartOptions) (*StartResult, error) {
+		t.Fatal("unexpected boot")
+		return nil, nil
+	}
+	return m, i
+}
+
+func TestB6ControlDefaultsAndRecovery(t *testing.T) {
+	m, i := b6Manager(t)
+	ctx := context.Background()
+	in, err := m.instance(i)
+	if err != nil || !nextBridgeSupported(in) || startBridgeWanted(in, StartOptions{}) {
+		t.Fatal("Next Play must not use classic control", err)
+	}
+	opt := StartOptions{}
+	settings := nextBridgeTestSettings(t, "", nil)
+	boot, err := m.prepareNextBridge(in, &opt, settings)
+	if err != nil || opt.nextBridgeWanted || opt.bridgeMarker || boot.NextBridge != "" {
+		t.Fatal("legacy preference opted in")
+	}
+	if _, err := m.Bridge(ctx, i, "install"); errs.CodeOf(err) != errs.Unsupported {
+		t.Fatal("missing bundle accepted", err)
+	}
+	if err := m.setNextBridge(ctx, i, "", nextBridgeID()); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.setNextBridge(ctx, i, "", ""); err == nil {
+		t.Fatal("old writer overwrote a new setting")
+	}
+	in, err = m.instance(i)
+	if err != nil || in.NextBridge != nextBridgeID() {
+		t.Fatal("missing pinned state", err)
+	}
+	opt = StartOptions{}
+	boot, err = m.prepareNextBridge(in, &opt, settings)
+	if err != nil || opt.nextBridgeWanted || boot.NextBridge != "" || in.NextBridge == "" {
+		t.Fatal("missing bundle must boot stock without changing original snapshot")
+	}
+	bridgeFindQemu = func(*Manager, int) (host.Process, bool, error) { return host.Process{}, true, nil }
+	if _, err := m.RestoreBridge(ctx, i); errs.CodeOf(err) != errs.Busy {
+		t.Fatal("recovery must never stop a running instance", err)
+	}
+	bridgeFindQemu = func(*Manager, int) (host.Process, bool, error) { return host.Process{}, false, nil }
+	checked := false
+	bridgeStart = func(m *Manager, ctx context.Context, i int, o StartOptions) (*StartResult, error) {
+		trial, err := m.instance(i)
+		if err != nil || trial.NextBridge != nextBridgeRecovery || !o.Window || o.Headless || !o.NoBridge ||
+			!o.bridgeLocked || o.bridgeMarker || o.nextBridgeAction != "restore" {
+			t.Fatalf("unsafe recovery %+v, %v", o, err)
+		}
+		return &StartResult{Launched: true, nextBridgeChecked: checked}, nil
+	}
+	if _, err := m.RestoreBridge(ctx, i); errs.CodeOf(err) != errs.NotReady {
+		t.Fatal("unverified boot reported success", err)
+	}
+	pending, err := m.instance(i)
+	if err != nil || pending.NextBridge != nextBridgeRecovery {
+		t.Fatal("lost failed transaction", err)
+	}
+	info := m.instanceInfo(ctx, pending, nil, nil)
+	if !info.BridgeRecovery || !info.EngineCaps.Bridge || info.BridgeRetry || info.Bridge != bridgeStatePending {
+		t.Fatal("missing recovery action")
+	}
+	checked = true
+	sr, err := m.RestoreBridge(ctx, i)
+	if err != nil || !sr.NextBridgeRestored || m.Root.InstanceMeta(i).Has(avd.NextBridgeKey) ||
+		fileOrDirExists(bridgeMarker(m.Root, i)) || m.bridgeRecoveryPending(i) {
+		t.Fatal("recovery touched classic state or did not finish", err)
+	}
+	if _, err := m.prepareNextBridge(in, &opt, settings); err == nil {
+		t.Fatal("a queued start used an obsolete opt-in")
+	}
+}
+
+func TestB6HeadlessTrialNeedsProcessIdentity(t *testing.T) {
+	m, i := b6Manager(t)
+	ctx := context.Background()
+	if err := m.setNextBridge(ctx, i, "", nextBridgeID()); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []host.Process{{}, {PID: 1}, {Created: 1}} {
+		bridgeStart = func(*Manager, context.Context, int, StartOptions) (*StartResult, error) {
+			return &StartResult{Launched: true, nextBridgeChecked: true, qemu: q}, nil
+		}
+		result, err := m.Bridge(ctx, i, "uninstall")
+		if err != errBootStopped || result == nil || result.Stopped {
+			t.Fatal("unidentified boot treated as our own", err)
+		}
+		if state, _ := m.Root.InstanceMeta(i).Get(avd.NextBridgeKey).Str(); state != nextBridgeRecovery {
+			t.Fatal("lost recovery on unidentified boot")
+		}
+	}
+	bridgeStart = func(*Manager, context.Context, int, StartOptions) (*StartResult, error) {
+		return &StartResult{Launched: true, qemu: host.Process{PID: 1, Created: 1}}, context.DeadlineExceeded
+	}
+	result, err := m.Bridge(ctx, i, "uninstall")
+	if err != context.DeadlineExceeded || !result.Stopped {
+		t.Fatal("failed headless launch did not preserve startup error and shut down owned trial", err)
+	}
+}
+
+func TestB6CloneStartsWithoutBridgeConsent(t *testing.T) {
+	for _, state := range []string{nextBridgeID(), nextBridgeRecovery} {
+		t.Run(state[:7], func(t *testing.T) {
+			m, _, i, _, _ := nextCloneSetup(t)
+			ctx := context.Background()
+			if err := m.setNextBridge(ctx, i, "", state); err != nil {
+				t.Fatal(err)
+			}
+			cloned, err := m.Clone(ctx, i, CloneRequest{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if src, _ := m.Root.InstanceMeta(i).Get(avd.NextBridgeKey).Str(); src != state {
+				t.Fatal("source state changed")
+			}
+			if cloned.Instance.Bridge != bridgeStateOff || cloned.Instance.EngineCaps.Bridge ||
+				cloned.Instance.BridgeRecovery || m.Root.InstanceMeta(cloned.Instance.Index).Has(avd.NextBridgeKey) {
+				t.Fatal("clone inherited a bridge request")
+			}
+		})
+	}
+}
+
+func TestB6PendingSwitchOnlyRestartsAnOwnedColdBoot(t *testing.T) {
+	pair := syntheticNextBridge(t)
+	live := nextModuleState{pending: &nextModuleFiles{}}
+	var rec linkerAliasRecord
+	if !live.pendingBridgeSwitch(setupLaunched, rec, nil, pair) ||
+		live.pendingBridgeSwitch(setupAdopted, rec, nil, pair) ||
+		live.pendingBridgeSwitch(setupLaunched, rec, nil, nil) {
+		t.Fatal("incorrect activation decision")
+	}
+	live.bridgeFiles = map[string]string{}
+	if !live.pendingBridgeSwitch(setupLaunched, rec, nil, nil) || live.pendingBridgeSwitch(setupAdopted, rec, nil, nil) {
+		t.Fatal("incorrect withdrawal decision")
+	}
+	live.pending = nil
+	if live.pendingBridgeSwitch(setupLaunched, rec, nil, nil) {
+		t.Fatal("non-pending state requested restart")
+	}
+}
+
+func TestB6SettingsAndProof(t *testing.T) {
+	settings := nextBridgeTestSettings(t, "", nil)
+	if !settings.NDKTablePatch || nextBridgeSettings(settings) != nil || settings.NDKTablePatch {
+		t.Fatal("auto did not preserve the stock translation library")
+	}
+	for _, cfg := range []string{"ndk_table_patch = true", "next_kernelsu = \"off\""} {
+		if nextBridgeSettings(nextBridgeTestSettings(t, cfg, nil)) == nil {
+			t.Fatalf("overrode %s", cfg)
+		}
+	}
+	expected := nextBridgeLists{"org.example", "0", "0"}
+	out := b5ID + "\norg.example\n0\n0\n\nok"
+	if !nextBridgeVerified(adb.Result{Out: out}, b5ID, &expected) {
+		t.Fatal("complete reply rejected")
+	}
+	for _, bad := range []adb.Result{
+		{Out: out, Code: 1}, {Out: strings.Replace(out, b5ID, "", 1)}, {Out: out + "\nextra"},
+		{Out: strings.Replace(out, "org.example", "org.other", 1)},
+		{Out: strings.Replace(out, "\n\n", "\n"+expected.marker('a')+"\n", 1)},
+	} {
+		if nextBridgeVerified(bad, b5ID, &expected) {
+			t.Fatal("stale, incomplete, or different trial accepted")
+		}
+	}
+	in := &avd.Instance{Engine: engine.Next, Config: avd.NewIni()}
+	for _, image := range []string{"google_apis", "google_apis_playstore/arm64-v8a"} {
+		in.Config.Set("image.sysdir.1", "system-images/android-37.0/"+image+"/x86_64/")
+		if nextBridgeSupported(in) {
+			t.Fatal("unsupported image accepted")
+		}
+	}
+}
+
+// Optional local proof against the frozen production inputs. Only copy and
+// hash the two files; no guest, emulator, network or native library loading.
+func TestB6PinnedPair(t *testing.T) {
+	dir := os.Getenv("MODAVD_TEST_NEXT_BRIDGE")
+	if dir == "" {
+		t.Skip("no frozen Next bridge fixtures supplied")
+	}
+	m, i := b6Manager(t)
+	ctx := context.Background()
+	for _, file := range nextBridgeProfile().Files {
+		b, err := os.ReadFile(filepath.Join(dir, file.Name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		putNextBridgeFixture(t, filepath.Join(m.Root.EngineEmulatorDir(), "bridge-next"), file.Name, b)
+	}
+	in, err := m.instance(i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := StartOptions{}
+	if _, err := m.prepareNextBridge(in, &o, nextBridgeTestSettings(t, "", nil)); err != nil || o.nextBridgeWanted {
+		t.Fatal("a bundled pair enabled itself")
+	}
+	bridgeStart = func(m *Manager, ctx context.Context, i int, opt StartOptions) (*StartResult, error) {
+		in, err := m.instance(i)
+		if err != nil || in.NextBridge != nextBridgeRecovery || opt.Window || !opt.Headless || !opt.bridgeLocked {
+			t.Fatal("bad transaction", err)
+		}
+		settings := nextBridgeTestSettings(t, "", nil)
+		snapshot, err := m.prepareNextBridge(in, &opt, settings)
+		install := opt.nextBridgeAction == "install"
+		if err != nil || opt.nextBridgeWanted != install || (snapshot.NextBridge == nextBridgeID()) != install || opt.bridgeMarker {
+			t.Fatal("unexpected launch selection", err)
+		}
+		plan := launchPlan{engine: engine.Next, args: []string{"-ramdisk", "test.img"}}
+		if err := plan.addNextBridgeBootArgs(snapshot, opt.nextBridgeWanted, settings); err != nil ||
+			strings.Contains(strings.Join(plan.args, " "), nextBridgeBootPrefix) != install {
+			t.Fatal("unexpected boot arguments", err)
+		}
+		return &StartResult{Launched: true, nextBridgeChecked: true, qemu: host.Process{PID: 1, Created: 1}}, nil
+	}
+	result, err := m.Bridge(ctx, i, "install")
+	if err != nil || !result.Installed || !result.Stopped {
+		t.Fatal("install", err)
+	}
+	in, err = m.instance(i)
+	if err != nil || in.NextBridge != nextBridgeID() {
+		t.Fatal("missing consent", err)
+	}
+	for _, op := range []StartOptions{{}, {NoBridge: true}, {watchQemu: &host.Process{}}} {
+		copy, err := m.prepareNextBridge(in, &op, nextBridgeTestSettings(t, "", nil))
+		if err != nil || op.bridgeMarker || op.nextBridgeWanted != (!op.NoBridge && op.watchQemu == nil) ||
+			copy.NextBridge != nextBridgeID() {
+			t.Fatal("wrong opt-out", err)
+		}
+	}
+	result, err = m.Bridge(ctx, i, "uninstall")
+	if err != nil || result.Installed || !result.Stopped || m.Root.InstanceMeta(i).Has(avd.NextBridgeKey) ||
+		fileOrDirExists(bridgeMarker(m.Root, i)) {
+		t.Fatal("uninstall", err)
+	}
+	putNextBridgeFixture(t, filepath.Join(m.Root.EngineEmulatorDir(), "bridge-next"), "libmodavd_gate.so", []byte("classic"))
+	if _, err := m.Bridge(ctx, i, "install"); errs.CodeOf(err) != errs.NotReady || m.Root.InstanceMeta(i).Has(avd.NextBridgeKey) {
+		t.Fatal("mixed package started a trial", err)
+	}
+}

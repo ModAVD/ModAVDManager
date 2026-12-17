@@ -647,7 +647,12 @@ func (m *Manager) coldRestart(ctx context.Context, i int, opt StartOptions, expe
 		return nil, err
 	}
 	r, err := bridgeStart(m, ctx, i, StartOptions{Window: opt.Window, Timeout: opt.Timeout, Progress: opt.Progress,
-		NoBridge: true, creating: opt.creating, nextRestarted: opt.nextRestarted, bridgeBoot: opt.bridgeBoot, bridgeRecovery: opt.bridgeRecovery,
+		// A regular Next module restart must preserve this boot's opt-out
+		// (or explicit request). A classic bridge restart still skips installation.
+		NoBridge: !opt.nextRestarted || opt.NoBridge, Headless: opt.nextRestarted && opt.Headless,
+		creating: opt.creating, nextRestarted: opt.nextRestarted,
+		nextBridgeAction: opt.nextBridgeAction, bridgeLocked: opt.nextBridgeAction != "",
+		bridgeBoot: opt.bridgeBoot, bridgeRecovery: opt.bridgeRecovery,
 		prefetchPackage: opt.prefetchPackage})
 	if err != nil {
 		return nil, err
@@ -706,6 +711,10 @@ func (m *Manager) Bridge(ctx context.Context, i int, action string) (*BridgeResu
 	in, err := m.instance(i)
 	if err != nil {
 		return nil, err
+	}
+	if in.Engine == engine.Next {
+		result, _, err := m.nextBridgeCommand(ctx, i, action)
+		return result, err
 	}
 	// An engine without the bridge may not write a setting or marker, let alone
 	// boot: refuse before restore / keep-current (which boot) and before

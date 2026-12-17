@@ -342,6 +342,21 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	}
 	info.DataSpace = dataSpaceInfo(i, meta, cfg.DataPartitionGB, hostFree)
 	info.DataSpace.HostBytes = hostDataBytes(in.Dir, in.Engine)
+	if in.Engine == engine.Next {
+		info.Bridge = bridgeStateOff
+		if nextBridgeSupported(in) && in.NextBridge != "" {
+			info.EngineCaps.Bridge = true
+			info.Bridge = bridgeStatePending
+			info.BridgeRecovery = in.NextBridge != nextBridgeID() && info.Busy == ""
+			if !info.BridgeRecovery {
+				info.Bridge = bridgeStateUnknown
+				if info.Booted && m.guestBridgeWithin(ctx, i, statusAdbTimeout) == bridgeProp {
+					info.Bridge = bridgeStateInstalled
+				}
+			}
+		}
+		return info
+	}
 	info.Bridge = m.bridgeState(ctx, i, in.Config, info.Booted, info.Initialized)
 	info.BridgeRecovery = info.Bridge != bridgeStateOff && info.Busy == "" && m.bridgeRecoveryPending(i) && !m.installerXPending(i)
 	if info.BridgeRecovery {

@@ -47,6 +47,10 @@ func readNextBridge(dir string, profile kernelsu.Profile) (*nextBridgePair, erro
 		len(profile.Files) != 2 || profile.Files[0].Name != nextShimName || profile.Files[1].Name != nextGateName {
 		return nil, fmt.Errorf("invalid Next bridge directory or profile")
 	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 2 || entries[0].Name() != nextShimName || entries[1].Name() != nextGateName {
+		return nil, fmt.Errorf("expected the exact Next bridge pair")
+	}
 	for _, f := range profile.Files {
 		st, err := os.Lstat(filepath.Join(dir, f.Name))
 		if err != nil || !st.Mode().IsRegular() {

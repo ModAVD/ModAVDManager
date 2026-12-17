@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -119,7 +120,7 @@ func TestNextBridgeModule(t *testing.T) {
 	if len(plain) != 4+len(libs) || len(full) != len(plain)+2 ||
 		!bytes.Equal(full[nextShimPath], pair.shim) || !bytes.Equal(full[nextGatePath], pair.gate) ||
 		!strings.Contains(string(full["module.prop"]), "id=modavd\nname=ModAVD\nversion=9\nversionCode=9\n") ||
-		!strings.Contains(string(plain["module.prop"]), "versionCode=7\n") {
+		!strings.Contains(string(plain["module.prop"]), "versionCode="+strconv.Itoa(nextModuleVersion)+"\n") {
 		t.Fatal("unexpected placement, version or contents")
 	}
 	for name, data := range plain {

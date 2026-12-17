@@ -415,6 +415,11 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	// the instance's modavd.toml, once for this start: the launch and the after-boot setup go by it
 	settings := m.bootSettings(inst)
+	var bridgeErr error
+	inst, bridgeErr = m.prepareNextBridge(inst, &opt, &settings)
+	if bridgeErr != nil {
+		return nil, bridgeErr
+	}
 	newStop := func() bool {
 		stop := m.readStoppedQemu(i)
 		// Use the recorded process even before this start has observed QEMU.
@@ -621,7 +626,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			if err != nil {
 				return nil, err
 			}
-			if err := plan.addNextBridgeBootArgs(inst, opt.bridgeMarker, &settings); err != nil {
+			if err := plan.addNextBridgeBootArgs(inst, opt.nextBridgeWanted, &settings); err != nil {
 				return nil, err
 			}
 			if opt.retrySnapshot != nil {
@@ -866,6 +871,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		return launchedResult(res), m.startFailure(ctx, i, errs.Newf(errs.Internal,
 			"实例 %d 的 linker64 符号名补丁挂没挂上不确定（可能已经挂上）", i).
 			WithAdvice("再运行一次 start 核对；还是不行就重启实例"), unknownState)
+	}
+	if opt.nextBridgeAction != "" {
+		res.nextBridgeChecked = mode == setupLaunched && m.confirmNextBridge(ctx, inst, bootID, opt.nextBridgeAction, &settings)
 	}
 	m.setupNextBridgeLists(ctx, inst, &settings, mode, opt, bootID)
 	res.FirstBoot = ab.FirstBoot

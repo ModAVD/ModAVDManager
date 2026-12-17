@@ -164,7 +164,7 @@ func TestRequireBootableEngine(t *testing.T) {
 	}
 }
 
-// TestNextUnsupportedEntriesRefused: the execution bridge,
+// TestNextUnsupportedEntriesRefused: without the optional pair the execution bridge,
 // KernelSU, per-app proxy, app keepalive, diagnostics and GLES 3.2 stay
 // refused for the new engine (the boot itself is B5's now).
 func TestNextUnsupportedEntriesRefused(t *testing.T) {
@@ -189,7 +189,7 @@ func TestNextUnsupportedEntriesRefused(t *testing.T) {
 	}
 	for _, action := range []string{"install", "uninstall", "verify", "restore"} {
 		_, err := m.Bridge(ctx, i, action)
-		check("bridge "+action, err, "新引擎第一版不支持执行桥")
+		check("bridge "+action, err, "当前整包没有新引擎执行桥")
 	}
 	if fileOrDirExists(bridgeMarker(m.Root, i)) {
 		t.Error("bridge wrote its boot marker")
