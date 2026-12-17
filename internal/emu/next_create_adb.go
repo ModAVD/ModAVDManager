@@ -78,10 +78,18 @@ func (m *Manager) waitNextCreateADB(parent context.Context, i int, q host.Proces
 	serial := m.Root.Ports().Serial(i)
 	var transport nextCreateTransport
 	var lastRegister time.Time
-	stillOwned := func() bool { return q.PID != 0 && q.Created != 0 && q.Alive() && !m.bootStopped(i, q) }
-	for ctx.Err() == nil {
-		if !stillOwned() {
+	checkProcess := func() error {
+		if context.Cause(parent) == errBootStopped || m.bootStopped(i, q) {
 			return errBootStopped
+		}
+		if q.PID == 0 || q.Created == 0 || !q.Alive() {
+			return errs.Newf(errs.LaunchFailed, "实例 %d 的模拟器（pid %d）已不在运行", i, q.PID)
+		}
+		return nil
+	}
+	for ctx.Err() == nil {
+		if err := checkProcess(); err != nil {
+			return err
 		}
 		if heartbeat != nil {
 			heartbeat(q)
@@ -90,8 +98,8 @@ func (m *Manager) waitNextCreateADB(parent context.Context, i int, q host.Proces
 		if err := ctxErr(parent); err != nil {
 			return err
 		}
-		if !stillOwned() {
-			return errBootStopped
+		if err := checkProcess(); err != nil {
+			return err
 		}
 		ready, replaced := transport.observe(r)
 		if replaced {
@@ -116,8 +124,8 @@ func (m *Manager) waitNextCreateADB(parent context.Context, i int, q host.Proces
 	if err := ctxErr(parent); err != nil {
 		return err
 	}
-	if !stillOwned() {
-		return errBootStopped
+	if err := checkProcess(); err != nil {
+		return err
 	}
 	// Some images never publish a matching USB state over a working private
 	// connection. This deadline only ends the readiness hint. The subsequent
