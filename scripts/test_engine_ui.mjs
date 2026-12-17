@@ -174,7 +174,7 @@ const ENGINE_NO_ENGINE = { engine: 'next', components: [
   { id: 'system-image', name: '系统镜像 Android 37.0 Google Play x86_64', installed: true },
 ] };
 
-async function createForm({ preview = false, engines, errors = [], report = ENGINE_OK, get, check } = {}) {
+async function createForm({ preview = false, engines, errors = [], report = ENGINE_OK, get, check, instances = [] } = {}) {
   const posts = [];
   const gets = [];
   const fetches = [];
@@ -206,7 +206,7 @@ async function createForm({ preview = false, engines, errors = [], report = ENGI
     },
     'actions.js': { onJob: noop, copy: noop, openFolder: noop, stop: noop },
   });
-  m.S.list = { instances: [], preview_engines: preview, ...(engines ? { engines } : {}) };
+  m.S.list = { instances, preview_engines: preview, ...(engines ? { engines } : {}) };
   if (check) m.S.check = check;
   m.mod.openCreate({ fetch: (o) => { fetches.push(o); } });
   const dlg = dialogs[0];
@@ -220,6 +220,21 @@ const NEXT = { kind: 'next', known: true, boot: false, resume: false, bridge: fa
   disk: { info: true, compact: true, trim: true, download_disk: true, grow: false },
   keymap: false, memory_choices: [3072, 4096, 6144], default_memory_mb: 6144 };
 const optionValues = (select) => select.childNodes.filter((x) => x.tagName === 'OPTION').map((x) => x.value);
+
+// ModAVD/ModAVD#658: the name hint is the number the server picks first (avd.FreeIndex: the first free one after the
+// highest instance, a gap only when none is left there), not the smallest free one.
+test('the name hint takes the first number after the highest instance, not the smallest gap', async () => {
+  const hintOf = (c) => all(c.dlg.options.body).find((x) => /不填就显示/.test(x.textContent))?.textContent;
+  const instances = (...indexes) => indexes.map((index) => ({ index }));
+  const gap = hintOf(await createForm({ instances: instances(0, 1, 3) }));
+  assert.match(gap, /emu-4/);
+  assert.doesNotMatch(gap, /emu-2/);
+  // nothing free after the highest: the smallest gap
+  assert.match(hintOf(await createForm({ instances: instances(0, 2, 3, 4, 6, 7, 8, 9) })), /emu-1/);
+  // the reserved 5 is skipped, and with no instance the first is 0
+  assert.match(hintOf(await createForm({ instances: instances(0, 1, 2, 3, 4) })), /emu-6/);
+  assert.match(hintOf(await createForm({})), /emu-0/);
+});
 
 test('no engine offered: no engine choice and no engine in the create request', async () => {
   const c = await createForm({});
