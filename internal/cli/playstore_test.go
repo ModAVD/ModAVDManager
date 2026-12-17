@@ -67,7 +67,7 @@ func TestComponentsFetchPlayStoreFlag(t *testing.T) {
 	}
 	h.run(t, nil, "--json", "components", "fetch", "--accept-license")
 	h.run(t, nil, "--json", "components", "fetch", "--accept-license", "--play-store")
-	if len(got) != 2 || got[0].PlayStore || !got[1].PlayStore {
+	if len(got) != 2 || got[0].PlayStore || !got[0].EngineNext || !got[1].PlayStore || got[1].EngineNext {
 		t.Fatalf("options %+v", got)
 	}
 	if res := h.run(t, nil, "components", "status", "--play-store"); res.code != 2 {

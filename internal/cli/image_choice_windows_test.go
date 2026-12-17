@@ -164,9 +164,9 @@ func componentsAsJSON(t *testing.T, comps []emu.ComponentStatus) []any {
 	return out
 }
 
-// TestComponentsFetchDefaultIsClassicWhateverIsInstalled: components fetch without --engine fetches the classic set on
-// every root, Android 17 only included; --engine next stays the opt-in for Android 17.
-func TestComponentsFetchDefaultIsClassicWhateverIsInstalled(t *testing.T) {
+// TestComponentsFetchDefaultsToNextWhateverIsInstalled: components fetch without --engine requests the Next set on
+// every Windows root, and Android 14 is still available explicitly.
+func TestComponentsFetchDefaultsToNextWhateverIsInstalled(t *testing.T) {
 	for _, c := range []struct {
 		name                string
 		classicImg, nextImg bool
@@ -179,11 +179,11 @@ func TestComponentsFetchDefaultIsClassicWhateverIsInstalled(t *testing.T) {
 				got = o
 				return &components.Result{}, nil
 			}
-			if res := h.run(t, nil, "--quiet", "components", "fetch", "--accept-license"); res.code != 0 || got.EngineNext {
+			if res := h.run(t, nil, "--quiet", "components", "fetch", "--accept-license"); res.code != 0 || !got.EngineNext {
 				t.Fatalf("default fetch: exit %d, %+v, %q", res.code, got, res.stderr)
 			}
-			if res := h.run(t, nil, "--quiet", "components", "fetch", "--engine", "next", "--accept-license"); res.code != 0 || !got.EngineNext {
-				t.Fatalf("--engine next: exit %d, %+v, %q", res.code, got, res.stderr)
+			if res := h.run(t, nil, "--quiet", "components", "fetch", "--engine", "classic", "--accept-license"); res.code != 0 || got.EngineNext {
+				t.Fatalf("--engine classic: exit %d, %+v, %q", res.code, got, res.stderr)
 			}
 		})
 	}

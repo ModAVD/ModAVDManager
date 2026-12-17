@@ -286,8 +286,9 @@ export function openCreate(opts = {}) {
     const names = v.missing.map((c) => c.name).join('、');
     const image = v.missing.some((c) => c.id === 'system-image');
     engineNoteText.textContent = t('新引擎的组件不全（{names}）。{what}，下载完成后直接点「新建」。', {
-      names, what: image ? t('要先下载 API 37 Google Play 系统镜像（约 2.2 GB）') : t('要先下载缺的组件'),
+      names, what: image ? t('要先下载 Android 17 Google Play 系统镜像（约 2.2 GB）') : t('要先下载缺的组件'),
     });
+    if (image && engineField) engineNoteText.textContent += gap() + t('也可以改选 Android 14。');
     engineDownloadText.textContent = image ? t('下载 API 37 镜像（约 2.2 GB）') : t('下载新引擎的组件');
     engineDownload.hidden = !openFetch;
   };
@@ -398,6 +399,12 @@ export function openCreate(opts = {}) {
       };
       if (!snap.engine || snap.engine === 'classic') {
         hideEngineNote();
+        // An explicitly selected Classic on a Next-capable host still needs its own image.
+        const missing = S.check?.engine_checks?.find((e) => e.kind === 'classic')?.missing;
+        if (snap.engine === 'classic' && openFetch && missing?.includes('system-image') && !missing.includes('emulator')) {
+          openFetch({ engine: 'classic' });
+          return;
+        }
         create();
         return;
       }

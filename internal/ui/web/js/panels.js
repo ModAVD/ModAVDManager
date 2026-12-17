@@ -105,12 +105,9 @@ function fetchRow() {
 }
 
 function fillFetchRow(b) {
-  // the size of what is downloaded: Android 14 as before; Android 17 when it is the image that is there; a choice
-  // while neither is (the dialog asks)
-  const mode = fetchMode(S.check);
-  setText(b.note, mode === 'next' ? t('先显示许可协议，同意后下载（{size}）', { size: IMAGE_NEXT_SIZE })
-    : mode === 'choice' ? t('先显示许可协议，选一种系统镜像，同意后下载')
-      : t('先显示许可协议，同意后下载（约 1.5 GB）'));
+  const mode = fetchMode(S.check, (S.list || S.info?.root)?.engines);
+  setText(b.note, mode === 'choice' ? t('先显示许可协议，选一种系统镜像，同意后下载')
+    : t('先显示许可协议，同意后下载（约 1.5 GB）'));
   const run = activeJob('components');
   const last = run ? null : latestJob('components');
   const failed = last && last.state === 'failed' ? last : null;

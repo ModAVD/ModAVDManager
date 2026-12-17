@@ -1068,7 +1068,7 @@ func TestCreateEngineCLICompatibility(t *testing.T) {
 		flags []string
 		kind  engine.Kind
 	}{
-		{name: "implicit Classic for existing scripts", kind: engine.Classic},
+		{name: "implicit Android 17 on Windows", kind: engine.Next},
 		{name: "explicit Android 14", flags: []string{"--engine", "classic"}, kind: engine.Classic},
 		{name: "explicit Android 17", flags: []string{"--engine", "next"}, kind: engine.Next},
 	}
@@ -1115,7 +1115,7 @@ func TestCreateFlags(t *testing.T) {
 		t.Fatalf("create: exit %d, %+v, stderr %s", r.code, got, r.stderr)
 	}
 	r = h.run(t, nil, "create", "--resume", "6", "--json")
-	if r.code != 0 || len(got) != 2 || !got[1].Resume || *got[1].Index != 6 {
+	if r.code != 0 || len(got) != 2 || !got[1].Resume || got[1].Engine != "" || *got[1].Index != 6 {
 		t.Fatalf("resume: exit %d, %+v", r.code, got)
 	}
 	for _, bad := range [][]string{{"create", "--resume", "6", "--memory", "4G"}, {"create", "--resume", "6", "--index", "6"},

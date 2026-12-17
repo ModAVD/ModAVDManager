@@ -64,11 +64,9 @@ export function optionalImages(check) {
   return [c.classic ? next : classic];
 }
 
-// What 补全组件 asks for when the caller named no engine: 'choice' while neither image is installed (the dialog
-// asks which), 'next' when only Android 17 is (its table: adb, and the image it already has), '' for the classic
-// table, as before.
-export function fetchMode(check) {
-  const c = imageChoice(check);
-  if (!c || c.classic) return '';
-  return c.next ? 'next' : 'choice';
+// An unqualified fetch offers both images where the back end offers Next.
+// The choice defaults to Android 17 regardless of which images are installed.
+export function fetchMode(check, engines) {
+  const hasNext = Array.isArray(engines) ? engines.some((e) => e.kind === 'next') : !!imageChoice(check);
+  return hasNext ? 'choice' : '';
 }

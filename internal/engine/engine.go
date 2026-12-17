@@ -67,6 +67,20 @@ func Parse(s string) (Kind, bool) {
 	return "", false
 }
 
+// DefaultForHost chooses an engine for an entry point when the caller did
+// not specify one. It does not interpret missing instance metadata (Of) or
+// choose a different engine when its components are missing.
+func DefaultForHost() Kind {
+	return defaultForHost(For(Next))
+}
+
+func defaultForHost(next Spec, supported bool) Kind {
+	if supported && Offered(next) {
+		return Next
+	}
+	return Classic
+}
+
 // Of reads an instance's engine kind from its mas-avd.json entry (nil is an
 // instance without metadata). A missing or empty key is Classic. A key that is
 // there but not a string is Unknown, not Classic. ok=false is an unknown

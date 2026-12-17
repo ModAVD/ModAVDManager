@@ -13,8 +13,8 @@ import (
 )
 
 // TestComponentsFetchEngineNext: --engine next reaches the fetch without any
-// preview variable (the new engine is open on Windows), and --engine classic is
-// the default either way.
+// preview variable (the new engine is open on Windows), and --engine classic
+// still selects the classic download.
 func TestComponentsFetchEngineNext(t *testing.T) {
 	t.Setenv(engine.PreviewEnv, "")
 	h := newHarness()

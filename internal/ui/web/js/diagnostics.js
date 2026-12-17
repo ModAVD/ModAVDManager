@@ -397,26 +397,16 @@ export function fillStoreBox(b) {
 
 // 补全组件: pick the source, read the license that source serves, agree, the job starts. The dialog opens at once
 // with the saved source, so a source that cannot be reached shows its error here and another one can be picked.
-// opts.playStore ticks 「同时补全 Google Play 商店服务」 to start with (电脑检查's 下载…). opts.engine is the
-// engine's table to fetch ('next': the API 37 image; the store box is classic-only then). Without opts.engine the check
-// decides (images.js fetchMode): while neither system image is installed the dialog asks which one to download (Android 14,
-// the default, or Android 17); with only Android 17 it fetches the new engine's table (adb and the image it has); else the
-// classic table, as always. opts.playStore without an engine names the classic engine itself when the check
-// would otherwise pick the new engine or ask, and the dialog then says Android 14 comes along. Called as a click handler
-// too (opts is the event then).
+// Without a named engine, let the user pick Android 17 (default) or Android 14 where Next is offered.
+// The classic Store entry is always explicit. Called as a click handler too (opts is the event then).
 export function openComponentFetch(opts) {
   if (licenseCtl) return;
   const asked = opts && typeof opts === 'object' ? opts : {};
-  // The classic store row names its own component even when only Android 17 is installed.
-  const classicOnly = asked.playStore === true && !asked.engine;
-  const image = fetchMode(S.check); // '' while Android 14 is installed (or there is no choice)
-  const named = asked.engine ? String(asked.engine) : classicOnly && image ? 'classic' : '';
-  const mode = named ? '' : image;
-  // the engine asked for now: named, or what the check says; the choice below changes it ('' is the classic table)
-  let engineKind = named || (mode === 'next' ? 'next' : '');
+  const named = asked.engine || (asked.playStore === true ? 'classic' : '');
+  const mode = named ? '' : fetchMode(S.check, (S.list || S.info?.root)?.engines);
+  let engineKind = named || (mode === 'choice' ? 'next' : 'classic');
   const engineNext = () => engineKind === 'next';
-  // the classic table is fetched and Android 14 is not on the disk: it comes along, so say so
-  const classicImage = engineKind === 'classic' && image !== '';
+  const classicImage = engineKind === 'classic' && S.check?.components?.some((c) => c.id === 'system-image' && !c.installed);
   const running = activeJob('components') || activeJob('playstore-import');
   if (running) {
     toast({ tone: 'info', title: running.kind === 'components' ? t('组件正在补全') : t('正在导入 Google Play 商店的文件'), text: progressText(running) });
@@ -428,14 +418,13 @@ export function openComponentFetch(opts) {
   const customLabel = h('label', { class: 'f-label', for: 'lic-urls', text: t('自定义地址'), hidden: true });
   const customCtl = h('div', { class: 'f-ctl', hidden: true }, custom,
     h('p', { class: 'f-hint', text: t('一个或几个 HTTP(S) 目录地址，用逗号分开，按顺序试。不管从哪里下载，文件都按管理器里写好的校验值核对。') }));
-  // neither system image is installed and either would do: one of the two, Android 14 to start with
-  const kinds = [['', t('Android 14（{size}）', { size: IMAGE_CLASSIC_SIZE })], ['next', t('Android 17 Google Play（新引擎预览，{size}）', { size: IMAGE_NEXT_SIZE })]];
-  const radios = mode === 'choice' ? kinds.map(([value]) => h('input', { type: 'radio', name: 'lic-image', value: value || 'classic', checked: value === '' })) : [];
+  const kinds = [['next', 'Android 17 Google Play' + paren(IMAGE_NEXT_SIZE)], ['classic', 'Android 14' + paren(IMAGE_CLASSIC_SIZE)]];
+  const radios = mode === 'choice' ? kinds.map(([value]) => h('input', { type: 'radio', name: 'lic-image', value, checked: value === engineKind })) : [];
   const imagePick = radios.length ? h('div', { class: 'f-ctl', role: 'radiogroup', 'aria-label': t('系统镜像') },
     ...radios.map((r, k) => h('label', { class: 'checkbox' }, r, h('span', { text: kinds[k][1] })))) : null;
   const fields = h('div', { class: 'fields' },
     imagePick,
-    engineNext() && h('p', { class: 'f-hint', text: t('这次下载 API 37 Google Play 系统镜像（约 2.2 GB），自带商店。KernelSU 随 ModAVD 整包提供。') }),
+    !imagePick && engineNext() && h('p', { class: 'f-hint', text: t('这次下载 API 37 Google Play 系统镜像（约 2.2 GB），自带商店。KernelSU 随 ModAVD 整包提供。') }),
     classicImage && h('p', { class: 'f-hint', text: t('这次补全经典引擎的组件，会一起下载 Android 14 系统镜像（{size}）。', { size: IMAGE_CLASSIC_SIZE }) }),
     h('label', { class: 'f-label', for: 'lic-src', text: t('下载源') }),
     h('div', { class: 'f-ctl' }, select,
@@ -498,11 +487,10 @@ export function openComponentFetch(opts) {
     agree.disabled = select.disabled = custom.disabled = true;
     for (const r of radios) r.disabled = true;
     const body = { source: p.source, mirror_urls: p.urls };
-    const fetchBody = { accept_license: true, ...body, license_sha256: shown.sha };
-    if (engineKind) fetchBody.engine = engineKind;
+    const fetchBody = { accept_license: true, ...body, license_sha256: shown.sha, engine: engineKind };
     try {
       await api.put('/api/components/source', body);
-      if (!engineNext() && store.wanted()) fetchBody.play_store = true;
+      if (!engineNext() && store?.wanted()) fetchBody.play_store = true;
       await startJob(api.post('/api/components/fetch', fetchBody));
       d.close();
     } catch (e) {
@@ -516,7 +504,8 @@ export function openComponentFetch(opts) {
   custom.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); load(); } });
 
   // Keep the choices independent. Only the classic component accepts imports.
-  const store = engineNext() ? null : storeBox('fetch', asked.playStore === true);
+  const store = !engineNext() || radios.length ? storeBox('fetch', asked.playStore === true) : null;
+  if (store) store.el.hidden = engineNext();
   const legacy = legacyBox();
   radios.forEach((r, k) => r.addEventListener('change', () => {
     if (!r.checked) return;

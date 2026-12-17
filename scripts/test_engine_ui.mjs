@@ -276,6 +276,20 @@ test('selecting Android 14 restores classic options and explicitly submits class
   assert.equal(c.posts[0].body.data_partition_gb, undefined, 'classic auto disk remains the default');
 });
 
+test('selecting Android 14 with its image missing offers that image, without trying to create', async () => {
+  const c = await createForm({ engines: [NEXT], check: IMG({ next: true }) });
+  await c.choose('classic');
+  await c.submit();
+  await turns();
+  assert.deepEqual(c.posts, []);
+  assert.deepEqual(plain(c.fetches), [{ engine: 'classic' }]);
+  c.S.check = IMG({ next: true, classic: true });
+  await c.submit();
+  await turns();
+  assert.equal(c.posts.length, 1);
+  assert.equal(c.posts[0].body.engine, 'classic');
+});
+
 test('a create the server refuses shows its message in the dialog, not a generic one', async () => {
   const e = Object.assign(new Error('新引擎的系统镜像还没准备好：X 不在'), { code: 'not_ready' });
   const c = await createForm({ preview: true, engines: [NEXT], errors: [e] });
@@ -296,7 +310,8 @@ test('default Android 17 without the API 37 image offers the existing download',
   assert.deepEqual(c.gets, ['/api/components?engine=next']);
   const note = all(c.dlg.form).find((x) => x.className === 'form-error');
   assert.equal(note.hidden, false);
-  assert.match(note.textContent, /API 37/);
+  assert.match(note.textContent, /Android 17.*2\.2 GB/);
+  assert.match(note.textContent, /也可以改选 Android 14/);
   const dl = all(note).find((x) => x.tagName === 'BUTTON' && /下载 API 37 镜像/.test(x.textContent));
   assert.ok(dl, 'the download entry is there');
   assert.equal(dl.hidden, false);
@@ -359,6 +374,7 @@ test('switching to Android 14 after a missing image discards the pending Android
   assert.equal(c.posts.length, 1);
   assert.equal(c.posts[0].body.engine, 'classic');
 });
+
 // ---- a slow component check: one snapshot per 新建, the form locked while the answer is on its way
 
 test('while the engine report is on its way the whole form is locked, the engine choice too', async () => {
@@ -786,7 +802,7 @@ function CHECK({ classicReady = true, nextReady = true, commonReady = true, clas
 }
 const BOOT_CAPS = { ...NEXT_CAPS, boot: true };
 
-test('API 37 complete, API 34 missing: the new engine starts, the classic instance is blocked', async () => {
+test('API 37 complete, API 34 missing: the new engine starts, the classic instance offers Android 14', async () => {
   const check = CHECK({ classicReady: false, classicMissing: ['system-image'] });
   const n = await card({ engine: 'next' }, { caps: BOOT_CAPS, check });
   assert.equal(n.c.primary.dataset.mode, 'start');
@@ -797,13 +813,13 @@ test('API 37 complete, API 34 missing: the new engine starts, the classic instan
 
   const c = await card({}, { check });
   assert.equal(c.c.primary.dataset.mode, 'blocked');
-  assert.match(c.c.primary.title, /组件/);
+  assert.match(c.c.primary.title, /Android 14/);
   c.mod.setView('list'); // the list row's 开机 is the same button and the same gate
   c.c.primary.dispatch('click');
   await turns();
   assert.deepEqual(c.posts, []);
-  assert.deepEqual(c.opened, ['components']);
-  assert.deepEqual(c.fetches, []);
+  assert.deepEqual(c.opened, []);
+  assert.deepEqual(plain(c.fetches), [{ engine: 'classic' }]);
 });
 
 test('a retired Android 17 instance cannot start even with a complete Play image', async () => {
@@ -1123,14 +1139,14 @@ test('an older next store request uses only the Play system image', async () => 
   assert.equal('play_store' in fetchPost(d).body, false);
 });
 
-test('the classic 补全组件 still sends no engine', async () => {
+test('the classic-only 补全组件 sends classic explicitly', async () => {
   const d = await engineFetchDialog();
   d.mod.openComponentFetch();
   await turns();
   await d.dialogs[0].options.actions.ok.dispatch('click');
   await turns();
   const post = d.posts.find((x) => x.path === '/api/components/fetch');
-  assert.equal('engine' in post.body, false);
+  assert.equal(post.body.engine, 'classic');
 });
 
 test('the 0.51 leftovers are listed with their size and deleted only after the confirmation', async () => {
@@ -1344,9 +1360,9 @@ test('images: the other image is listed with the optional components, installed 
 test('images: what the stand-alone 补全组件 dialog asks for', async () => {
   const { mod } = await load('images.js', {});
   assert.equal(mod.fetchMode(IMG()), 'choice');
-  assert.equal(mod.fetchMode(IMG({ next: true })), 'next');
-  assert.equal(mod.fetchMode(IMG({ classic: true })), '');
-  assert.equal(mod.fetchMode(IMG({ classic: true, next: true })), '');
+  assert.equal(mod.fetchMode(IMG({ next: true })), 'choice');
+  assert.equal(mod.fetchMode(IMG({ classic: true })), 'choice');
+  assert.equal(mod.fetchMode(IMG({ classic: true, next: true })), 'choice');
   assert.equal(mod.fetchMode(null), '');
 });
 
@@ -1370,6 +1386,7 @@ test('the advertised Android 17 default is independent of which images are insta
   const plainForm = await createForm({ check: IMG({ next: true }) });
   assert.equal(plainForm.control('c-engine'), undefined);
 });
+
 async function fetchDialog(check) {
   const d = await engineFetchDialog();
   d.S.check = check;
@@ -1383,58 +1400,61 @@ async function agree(d) {
   await turns();
 }
 
-test('补全组件 with neither image: Android 14 or Android 17, Android 14 to start with, the sizes on the choices', async () => {
+test('首次补全组件 defaults to Android 17 when neither image has been downloaded', async () => {
   const d = await fetchDialog(IMG());
   d.mod.openComponentFetch({ type: 'click' });
   await turns();
   const radios = radiosOf(d.dialogs[0]);
-  assert.equal(radios.length, 2);
+  assert.deepEqual(radios.map((r) => r.value), ['next', 'classic']);
   assert.deepEqual(radios.map((r) => r.checked), [true, false]);
   const text = d.dialogs[0].options.body.textContent;
   assert.match(text, /Android 14（约 1\.5 GB）/);
-  assert.match(text, /Android 17 Google Play（新引擎预览，约 2.2 GB）/);
+  assert.match(text, /Android 17 Google Play（约 2\.2 GB）/);
   await agree(d);
   const post = fetchPost(d);
-  assert.equal('engine' in post.body, false, 'the default is the classic fetch, as before');
+  assert.equal(post.body.engine, 'next');
+  assert.equal(post.body.license_sha256, 'ab'.repeat(32));
   assert.equal('play_store' in post.body, false);
 });
 
-test('补全组件: choosing Android 17 posts engine next and takes the store box away; back to Android 14 restores both', async () => {
+test('补全组件: switching to Android 14 sends classic and shows its optional store', async () => {
   const d = await fetchDialog(IMG());
   d.mod.openComponentFetch();
   await turns();
-  const [r14, r17] = radiosOf(d.dialogs[0]);
+  const [r17, r14] = radiosOf(d.dialogs[0]);
   const store = all(d.dialogs[0].options.body).find((x) => x.className === 'store-opt');
-  assert.ok(store, 'the store box is there for Android 14');
-  r14.checked = false; r17.checked = true;
-  await r17.dispatch('change');
-  assert.equal(store.hidden, true);
+  assert.ok(store?.hidden, 'the classic store box is hidden for the default Android 17');
   r17.checked = false; r14.checked = true;
   await r14.dispatch('change');
   assert.equal(store.hidden, false);
   r14.checked = false; r17.checked = true;
   await r17.dispatch('change');
+  assert.equal(store.hidden, true);
+  r17.checked = false; r14.checked = true;
+  await r14.dispatch('change');
   await agree(d);
   const post = fetchPost(d);
-  assert.equal(post.body.engine, 'next');
+  assert.equal(post.body.engine, 'classic');
   assert.equal('play_store' in post.body, false);
 });
 
-test('补全组件 with only Android 17 asks for the new engine\'s table without a question; with Android 14 it is the classic one', async () => {
-  const only17 = await fetchDialog(IMG({ next: true, adb: false }));
-  only17.mod.openComponentFetch({ type: 'click' });
-  await turns();
-  assert.equal(radiosOf(only17.dialogs[0]).length, 0);
-  await agree(only17);
-  assert.equal(fetchPost(only17).body.engine, 'next');
-  for (const check of [IMG({ classic: true, adb: false }), IMG({ classic: true, next: true, adb: false }), null, IMG({ engine: false })]) {
+test('补全组件 keeps the Android 17 default on capable hosts regardless of installed images', async () => {
+  for (const check of [IMG({ next: true, adb: false }), IMG({ classic: true, adb: false }), IMG({ classic: true, next: true, adb: false }), null]) {
     const d = await fetchDialog(check);
+    d.S.list = { engines: [NEXT] };
     d.mod.openComponentFetch();
     await turns();
-    assert.equal(radiosOf(d.dialogs[0]).length, 0);
+    assert.deepEqual(radiosOf(d.dialogs[0]).map((r) => [r.value, r.checked]), [['next', true], ['classic', false]]);
     await agree(d);
-    assert.equal('engine' in fetchPost(d).body, false);
+    assert.equal(fetchPost(d).body.engine, 'next');
   }
+  const classic = await fetchDialog(null);
+  classic.S.list = { engines: [] };
+  classic.mod.openComponentFetch();
+  await turns();
+  assert.equal(radiosOf(classic.dialogs[0]).length, 0);
+  await agree(classic);
+  assert.equal(fetchPost(classic).body.engine, 'classic');
 });
 
 test('the named entries keep their behaviour whatever is installed: engine next never asks, engine classic is the classic table', async () => {
@@ -1503,13 +1523,13 @@ test('the default Android 17 cannot create on a root with an unusable engine mar
   assert.match(c.dlg.options.body.textContent, /重新安装或更新 ModAVD 整包/);
 });
 
-test('补全组件 of a root whose new engine is not usable fetches the classic table, as before', async () => {
+test('without an advertisement, a broken Next marker does not offer a Next download', async () => {
   const d = await fetchDialog(IMG({ next: true, engine: 'marker' }));
   d.mod.openComponentFetch({ type: 'click' });
   await turns();
   assert.equal(radiosOf(d.dialogs[0]).length, 0);
   await agree(d);
-  assert.equal('engine' in fetchPost(d).body, false);
+  assert.equal(fetchPost(d).body.engine, 'classic');
 });
 
 // ---- the store's own entry is classic whatever image is on the disk
@@ -1530,15 +1550,15 @@ test('the Play Store download with only Android 17: the classic table with the s
   }
 });
 
-test('the Play Store download with Android 14 installed is the request it always was', async () => {
-  for (const check of [IMG({ classic: true }), IMG({ classic: true, next: true }), IMG({ engine: false }), null]) {
+test('the Play Store download still selects classic with Android 14 installed or no image report', async () => {
+  for (const check of [IMG({ classic: true }), IMG({ classic: true, next: true }), null]) {
     const d = await fetchDialog(check);
     d.mod.openComponentFetch({ playStore: true });
     await turns();
     assert.doesNotMatch(d.dialogs[0].options.body.textContent, /Android 14 系统镜像/);
     await agree(d);
     const post = fetchPost(d);
-    assert.equal('engine' in post.body, false);
+    assert.equal(post.body.engine, 'classic');
     assert.equal(post.body.play_store, true);
   }
 });

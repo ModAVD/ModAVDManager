@@ -159,7 +159,7 @@ func TestDiagnosticsEndpointsAndGuards(t *testing.T) {
 
 // TestComponentsFetchEngineParam: the engine in the fetch body reaches the
 // backend without any preview variable (the new engine is open where the host
-// can run it); no engine (or classic) is exactly the old call; a host that
+// can run it); an omitted engine takes the host default; a host that
 // cannot run next refuses it.
 func TestComponentsFetchEngineParam(t *testing.T) {
 	d := &fakeDiag{fetchReturn: make(chan struct{})}
@@ -170,8 +170,9 @@ func TestComponentsFetchEngineParam(t *testing.T) {
 		expect(t, h.do("POST", "/api/components/fetch", body), http.StatusAccepted, &j)
 		h.waitJob(j.ID, stateIs(stateDone))
 	}
-	run(fetchBody(""))
 	t.Setenv(engine.PreviewEnv, "")
+	run(fetchBody(""))
+	run(fetchBody(`,"play_store":true`))
 	expectError(t, h.do("POST", "/api/components/fetch", fetchBody(`,"engine":"bogus"`)), http.StatusBadRequest, errs.InvalidArgument)
 	_, hostOK := engine.For(engine.Next)
 	if hostOK {
@@ -184,9 +185,9 @@ func TestComponentsFetchEngineParam(t *testing.T) {
 	d.mu.Lock()
 	got := append([]bool(nil), d.engineAsked...)
 	d.mu.Unlock()
-	want := []bool{false, false}
+	want := []bool{false, false, false}
 	if hostOK {
-		want = []bool{false, true, true, false}
+		want = []bool{true, false, true, true, false}
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("engineNext asked for: %v, want %v", got, want)

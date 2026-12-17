@@ -78,7 +78,7 @@ func (s *server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	req := emu.CreateRequest{Index: body.Index, MemoryMB: body.MemoryMB, CPU: body.CPU,
+	req := emu.CreateRequest{Engine: engine.DefaultForHost(), Index: body.Index, MemoryMB: body.MemoryMB, CPU: body.CPU,
 		Language: body.Language, TimeZone: body.TimeZone,
 		DataPartitionGB: body.DataPartitionGB, FPS: body.FPS, Resolution: body.Resolution,
 		DPI: body.DPI, Orientation: body.Orientation}
@@ -717,27 +717,27 @@ func (s *server) handleComponentsFetch(w http.ResponseWriter, r *http.Request) {
 		MirrorURLs    []string `json:"mirror_urls"`
 		LicenseSHA256 string   `json:"license_sha256"`
 		PlayStore     bool     `json:"play_store"` // also the optional Google Play Store
-		Engine        string   `json:"engine"`     // "" / classic: the classic table; next: the new engine's
+		Engine        *string  `json:"engine"`     // omitted: default for this host; play_store alone selects classic
 	}
 	if !decode(w, r, &body) {
 		return
 	}
-	engineNext := false
-	if body.Engine != "" {
-		k, ok := engine.Parse(body.Engine)
+	kind := engine.DefaultForHost()
+	if body.Engine != nil {
+		var ok bool
+		kind, ok = engine.Parse(*body.Engine)
 		if !ok {
-			writeError(w, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", body.Engine))
+			writeError(w, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", *body.Engine))
 			return
 		}
-		if k == engine.Next {
-			// the engine choice (preview mechanism and host), before a job starts (as create --engine)
-			if _, err := avd.EngineSpec(k); err != nil {
-				writeError(w, err)
-				return
-			}
-			engineNext = true
+		if _, err := avd.EngineSpec(kind); err != nil {
+			writeError(w, err)
+			return
 		}
+	} else if body.PlayStore {
+		kind = engine.Classic // The optional classic Store files, not a Play system image.
 	}
+	engineNext := kind == engine.Next
 	if body.AcceptLicense == nil || !*body.AcceptLicense {
 		writeError(w, errs.New(errs.Usage, "补全组件必须明确同意许可协议").WithAdvice("先阅读许可协议，再发送 accept_license: true"))
 		return
