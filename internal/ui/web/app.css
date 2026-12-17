@@ -605,7 +605,6 @@ html.kbd .brand-link:focus-visible { outline: 2px solid var(--accent, currentCol
 .screen.busy .peek .ic { display: none; }
 .screen[role="button"] { cursor: pointer; }
 .screen[aria-disabled="true"] { cursor: default; }
-.ph-tile > .ic { width: 25px; height: 25px; color: var(--ph-num); }
 
 .card-body { display: flex; flex-direction: column; gap: 8px; padding: 10px 4px 0; flex: 1; }
 .card-head { display: flex; align-items: flex-start; gap: 12px; }
@@ -625,7 +624,6 @@ html.kbd .brand-link:focus-visible { outline: 2px solid var(--accent, currentCol
    view's title is a grid cell: its marks follow the name. */
 .grid:not(.is-list) .card-head { gap: 8px; min-height: 23px; }
 .grid:not(.is-list) .card-tline .card-title { flex: 1; }
-.grid:not(.is-list) .card-actions { display: none; }
 .grid:not(.is-list) .card-body { gap: 4px; }
 .grid:not(.is-list) .card-meta { margin-top: 0; }
 .grid:not(.is-list) .card-cfg { line-height: 1.25; }

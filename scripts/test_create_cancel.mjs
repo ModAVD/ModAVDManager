@@ -173,6 +173,7 @@ class Element {
       },
       add: name => this.classList.toggle(name, true),
       remove: name => this.classList.toggle(name, false),
+      contains: name => this.className.split(' ').includes(name),
     };
   }
   append(...kids) {
@@ -855,12 +856,12 @@ test('a failed boot or create: the reason is the screen hover text, and the scre
   h.activity.length = 0;
   c.screen.dispatch('click');
   assert.deepEqual(h.activity, [], 'a screen that is not a failure opens no 问题反馈');
-  // a failed job of another kind is not a card state: the screen is the plain 开机 one and opens nothing
+  // a failed job of another kind is not a card state: the screen is not a start button and opens nothing
   h.state.jobs.clear();
   h.state.jobs.set('j11', { ...failedStart, id: 'j11', kind: 'install' });
   h.patchCard(c, { ...h.inst, status: 'offline', running: false });
   assert.equal(c.pillText.textContent, '已关机');
-  assert.equal(c.screen.getAttribute('aria-label'), '开机');
+  assert.equal(c.screen.getAttribute('aria-label'), null);
   c.screen.dispatch('click');
   assert.deepEqual(h.activity, []);
 
@@ -899,6 +900,7 @@ test('the first start of a new instance is a line on the 开机 button hover tex
   const line = '首次开机会做初始化，约 1⁠–⁠2 分钟';
   const first = h.makeCard({ ...h.inst, initialized: false });
   assert.equal(first.primary.title, line);
+  assert.equal(first.screen.getAttribute('title'), null, 'the screen is not the start button');
   assert.equal(h.makeCard({ ...h.inst, initialized: true }).primary.title, '');
   // the button changes with the instance: having booted before, or a start under way, drops the line
   h.patchCard(first, { ...h.inst, initialized: true });
@@ -937,7 +939,9 @@ test('the stylesheet hides the status label in the card view only and keeps the 
   // no box under the card in either view: no styles for it, and the list row is one grid row
   assert.doesNotMatch(css, /\.notes\b|\.note \{|\.note-main|\.note-text|\.note-adv|\.note-links|\.is-list \.note\b/);
   assert.match(rule('.is-list .card'), /grid-template-areas: "pill title cfg adb power view more";/);
-  assert.match(rule('.grid:not(.is-list) .card-actions'), /display: none/);
+  // the power button row is part of the card again (ModAVD/ModAVD#663): no card-view rule hides it
+  assert.doesNotMatch(css, /\.grid:not\(\.is-list\) \.card-actions/);
+  assert.match(rule('.card-actions'), /display: flex/);
   assert.match(rule('.grid:not(.is-list) .card-body'), /gap: 4px/);
   assert.match(rule('.adb-tag'), /display: inline-grid/);
   assert.match(rule('.card-title'), /font-size: 15px/);
@@ -946,7 +950,7 @@ test('the stylesheet hides the status label in the card view only and keeps the 
   assert.match(rule('.pill-link'), /cursor: pointer/);
 });
 
-test('list view keeps the power and screen controls wired to the card', async () => {
+test('the power and screen controls stay wired to the card', async () => {
   const opened = [], started = [];
   const h = await settingsHarness({ openViewer: i => opened.push(i), start: i => started.push(i), running: false });
   const c = h.makeCard({ ...h.inst, status: 'offline', running: false });
@@ -966,12 +970,13 @@ test('list view keeps the power and screen controls wired to the card', async ()
   assert.ok(meta.childNodes.includes(c.more), 'the card view more button stays at the config line');
 });
 
-// A card's screen is the one button over the picture: a second button inside it would bubble its click to the screen
-// and open the viewer twice, so the hover glyph is decoration. The power button is hidden in the card view, so what it
-// did moves to the screen (开机, 重试初始化, 打开组件), the 更多 menu (关机, 重试初始化) and the screen's hover text.
-test('card screen: one button, decoration inside, and every hidden power action reachable', async () => {
-  const opened = [], started = [], resumed = [];
-  const h = await settingsHarness({ openViewer: i => opened.push(i), start: i => started.push(i), resumeCreate: i => resumed.push(i), running: false });
+// ModAVD/ModAVD#663: 开机 / 关机 are the power button's again, in the card view too. The screen stays the one button
+// over the picture (its hover glyph is decoration, so one click opens the viewer once), but it only opens the viewer
+// while running and 问题反馈 at a failed boot or create: it starts nothing. The 更多 menu has no second 开机 / 关机 /
+// 重试初始化, and the placeholder is the instance number, not a power icon.
+test('card screen: one button, decoration inside, and no power action on it or in 更多', async () => {
+  const opened = [], started = [], stopped = [], resumed = [];
+  const h = await settingsHarness({ openViewer: i => opened.push(i), start: i => started.push(i), stop: i => stopped.push(i), resumeCreate: i => resumed.push(i), running: false });
   const c = h.makeCard({ ...h.inst, status: 'online', running: true });
   assert.equal(c.peek.tagName, 'SPAN');
   assert.notEqual(c.peek.tagName, 'BUTTON');
@@ -980,7 +985,11 @@ test('card screen: one button, decoration inside, and every hidden power action 
   assert.equal((c.peek.events.get('click') || []).length, 0);
   c.screen.dispatch('click');
   assert.deepEqual(opened, [3], 'one click, one viewer');
-  // a failed create: the screen opens 问题反馈 (ModAVD/ModAVD#463); the retry is in 更多
+  // running: the power button shuts down
+  assert.equal(c.primary.dataset.mode, 'stop');
+  c.primary.dispatch('click');
+  assert.deepEqual(stopped, [3]);
+  // a failed create: the screen opens 问题反馈 (ModAVD/ModAVD#463); the retry is the power button
   const f = h.makeCard({ ...h.inst, status: 'create_failed', running: false, initialized: false });
   assert.equal(f.primary.dataset.mode, 'resume');
   assert.equal(f.screen.getAttribute('tabindex'), '0');
@@ -988,35 +997,55 @@ test('card screen: one button, decoration inside, and every hidden power action 
   f.screen.dispatch('click');
   assert.deepEqual(resumed, []);
   assert.deepEqual(h.activity, [[null, 3]]);
-  assert.deepEqual(started, []);
+  f.primary.dispatch('click');
+  assert.deepEqual(resumed, [3]);
   h.activity.length = 0;
-  // a stopped one starts, with the first start's line as the screen's hover text
+  // a stopped one: the screen does nothing (the placeholder is the number), the power button starts it, and the
+  // first start's line is the button's hover text (as before ModAVD/ModAVD#285)
   const s = h.makeCard({ ...h.inst, status: 'offline', running: false, initialized: false });
-  assert.equal(s.screen.getAttribute('title'), '首次开机会做初始化，约 1⁠–⁠2 分钟');
+  assert.equal(s.phTile.textContent, '3');
+  assert.equal(s.screen.getAttribute('title'), null);
+  assert.equal(s.screen.getAttribute('aria-label'), null);
+  assert.equal(s.screen.getAttribute('tabindex'), null);
   s.screen.dispatch('click');
+  assert.deepEqual(started, [], 'the screen starts nothing');
+  assert.equal(s.primary.title, '首次开机会做初始化，约 1⁠–⁠2 分钟');
+  s.primary.dispatch('click');
   assert.deepEqual(started, [3]);
   h.patchCard(s, { ...h.inst, status: 'offline', running: false, initialized: true });
-  assert.equal(s.screen.getAttribute('title'), null);
-  h.patchCard(s, { ...h.inst, status: 'online', running: true, initialized: false });
-  assert.equal(s.screen.getAttribute('title'), null);
-  // the menu: 关机 for a running instance, 重试初始化 for a failed create and 开机 for a failed boot in the card view, none in the list view
+  assert.equal(s.primary.title, '');
+  // the states in between: the button is busy, names the state and is disabled (as before ModAVD/ModAVD#285)
+  for (const [inst, text] of [
+    [{ ...h.inst, status: 'starting', running: true, busy: 'starting' }, '开机中'],
+    [{ ...h.inst, status: 'online', running: true, busy: 'stopping' }, '关机中'],
+    [{ ...h.inst, status: 'creating', running: true }, '新建中'],
+  ]) {
+    h.patchCard(s, inst);
+    assert.equal(s.primary.dataset.mode, 'busy', text);
+    assert.equal(s.primary.textContent, text);
+    assert.equal(s.primary.getAttribute('aria-disabled'), 'true', text);
+    assert.equal(s.primary.getAttribute('aria-busy'), 'true', text);
+  }
+  // a failed boot keeps the number too, and the screen opens 问题反馈 instead of starting
+  h.state.jobs.set(failedStart.id, failedStart);
+  h.patchCard(s, { ...h.inst, status: 'offline', running: false });
+  assert.equal(s.phTile.textContent, '3');
+  assert.equal(s.primary.dataset.mode, 'start');
+  // the menu has no second 关机 or 重试初始化 (the power button has them); the failed boot keeps its retry
   const labels = inst => h.cards.menuItems({ i: 3, inst }).filter(Boolean).map(x => x.label);
   const on = { index: 3, status: 'online', running: true }, bad = { index: 3, status: 'create_failed', running: false };
-  assert.ok(labels(on).includes('关机'));
-  assert.ok(labels(bad).includes('重试初始化'));
-  h.state.jobs.set(failedStart.id, failedStart);
   const failedBoot = { index: 3, status: 'offline', running: false };
-  assert.ok(labels(failedBoot).includes('开机'), 'a failed boot is retried from 更多');
-  h.state.jobs.clear();
-  assert.ok(!labels(failedBoot).includes('开机'), 'a plain shut down instance starts from the screen');
-  h.state.jobs.set(failedStart.id, failedStart);
-  h.setView('list');
-  assert.ok(!labels(on).includes('关机'), 'the list view has the power button');
-  assert.ok(!labels(bad).includes('重试初始化'));
-  assert.ok(!labels(failedBoot).includes('开机'));
+  for (const view of ['card', 'list']) {
+    h.setView(view);
+    assert.ok(!labels(on).includes('关机'), view);
+    assert.ok(!labels(bad).includes('重试初始化'), view);
+  }
+  h.setView('card');
+  assert.ok(labels(failedBoot).includes('开机'), 'the failed boot is retried from 更多');
+  // a start under way can still be stopped from 更多: the power button is busy then
+  assert.ok(labels({ index: 3, status: 'starting', running: true, busy: 'starting' }).includes('关机'));
   h.state.jobs.clear();
   h.setView('card');
-  assert.ok(labels(on).includes('关机'));
 });
 
 // A card in 关机中 is still status 'online' and the backend still answers /screenshot: no frame may come back.
