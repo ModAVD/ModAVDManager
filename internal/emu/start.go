@@ -1026,15 +1026,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	if opt.bridgeRecovery {
 		startCtx = ctx
 	}
-	if fresh, err := m.instance(i); err == nil {
-		inst = fresh
-	}
-	booted := true
-	res.Instance = m.instanceInfo(startCtx, inst, &qemu, &booted)
-	if res.Instance.Busy == "starting" {
-		// that start lock is ours, and this start is done
-		res.Instance.Busy = ""
-	}
+	res.Instance = m.instanceInfoAfterStart(startCtx, inst, &qemu)
 	res.TotalSeconds = time.Since(t0).Seconds()
 	res.qemu = qemu
 	if opt.bridgeRecovery {

@@ -329,6 +329,12 @@ func TestB6InterruptedStartRecoveryRecord(t *testing.T) {
 						fmt.Fprintln(out, tag)
 						return 0
 					}
+				case "sys.boot_completed":
+					fmt.Fprintln(out, "1")
+					return 0
+				case guestBootScript:
+					fmt.Fprintln(out, "1\n"+b5ID)
+					return 0
 				case nextListsProbe():
 					if tc.mode == setupLaunched {
 						t.Fatal("cold boot must not send lists via the live path")
@@ -346,6 +352,30 @@ func TestB6InterruptedStartRecoveryRecord(t *testing.T) {
 			}
 			if state != want || (len(col.Messages()) != 0) != tc.warn {
 				t.Fatalf("state=%q, messages=%q", state, col.Messages())
+			}
+			if tc.recovery {
+				q := fakeProcessAt(4216, time.Now())
+				savedScan := qemuScan
+				t.Cleanup(func() { qemuScan = savedScan })
+				qemuScan = func([]int) map[int]host.Process { return map[int]host.Process{i: q} }
+				m.writeBootRecord(i, bootRecord{QemuPID: q.PID, QemuCreated: q.Created, BootID: b5ID})
+				l, err := m.watchStartLock(i)
+				if err != nil {
+					t.Fatal(err)
+				}
+				// Pass the original pre-write instance, just as start does.
+				started := StartResult{Instance: m.instanceInfoAfterStart(ctx, in, &q)}
+				l.Unlock()
+				list, err := m.List(ctx)
+				if err != nil || len(list.Instances) != 1 {
+					t.Fatalf("list after Start: %+v %v", list, err)
+				}
+				got := list.Instances[0]
+				if started.Instance.Bridge != bridgeStatePending || !started.Instance.BridgeRecovery ||
+					started.Instance.Busy != "" || got.Bridge != started.Instance.Bridge || got.BridgeRecovery != started.Instance.BridgeRecovery {
+					t.Fatalf("start=(%q %t %q), list=(%q %t %q)", started.Instance.Bridge, started.Instance.BridgeRecovery,
+						started.Instance.Busy, got.Bridge, got.BridgeRecovery, got.Busy)
+				}
 			}
 		})
 	}
