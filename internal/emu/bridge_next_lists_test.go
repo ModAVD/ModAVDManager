@@ -84,15 +84,30 @@ func TestB5Guards(t *testing.T) {
 	if syncNextLists(s, b5ID, noShell) {
 		t.Fatal("oversized list")
 	}
-	// The capability is intentionally still off. Even a stale caller's true
-	// marker must not cause a shell request (the Manager has no ADB client).
+}
+
+func TestB5DisabledAutoDoesNotSend(t *testing.T) {
+	// Even a stale caller's marker must not allow a request without opt-in;
+	// an explicit override must also block one with a previously opted-in caller.
 	if engineCaps(engine.Next).Bridge {
 		t.Fatal("Next bridge must remain opt-in work in progress")
 	}
 	inst := &avd.Instance{Engine: engine.Next, Config: avd.NewIni()}
 	inst.Config.Set("image.sysdir.1", "system-images/android-37.0/google_apis_playstore/x86_64/")
+	s := nextBridgeTestSettings(t, "", nil)
 	s.NextKernelSU = "on"
-	(&Manager{}).setupNextBridgeLists(context.Background(), inst, s, setupAdopted, StartOptions{bridgeMarker: true}, b5ID)
+	for _, tc := range []struct {
+		name string
+		opt  StartOptions
+	}{
+		{"not opted in", StartOptions{bridgeMarker: true}},
+		{"explicitly disabled", StartOptions{bridgeMarker: true, nextBridgeWanted: true, NoBridge: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// There is no ADB client: attempting even a probe fails the test.
+			(&Manager{}).setupNextBridgeLists(context.Background(), inst, s, setupAdopted, tc.opt, b5ID)
+		})
+	}
 }
 
 // All external guest tools are shell functions. No SDK, device, Android
@@ -201,8 +216,15 @@ func TestB5Publish(t *testing.T) {
 		}
 	}
 	s = nextBridgeTestSettings(t, "", nil)
-	if !syncNextLists(s, b5ID, f.run) || f.read(current) != "1a0010010010d865a50ad523f0d" {
-		t.Fatal("auto must clear every list")
+	// The bridge-enabled adoption publishes only official Arknights.
+	if !syncNextLists(s, b5ID, f.run) || f.read(current) != "1a018001001a059dde987547291" {
+		t.Fatal("auto did not publish the official Arknights bank")
+	}
+	want := [3]string{"com.hypergryph.arknights", "0", "0"}
+	for i, key := range nextListNames {
+		if got := f.read(nextLivePrefix + ".a." + key + ".0"); got != want[i] {
+			t.Errorf("auto %s = %q, want %q", key, got, want[i])
+		}
 	}
 }
 
