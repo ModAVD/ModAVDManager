@@ -39,6 +39,7 @@ type ImportApp struct {
 	Name           string `json:"name,omitempty"`
 	APKBytes       int64  `json:"apk_bytes"`
 	ResourceBytes  int64  `json:"resource_bytes"`
+	DeniedDirs     int    `json:"denied_dirs,omitempty"`
 	SkippedFiles   int    `json:"skipped_files,omitempty"`
 	SkippedExample string `json:"skipped_example,omitempty"`
 	// EstimateSeconds is how long importing this app alone is expected to take, as things stand when it is listed
@@ -285,6 +286,9 @@ func (m *Manager) EstimateImportGames(ctx context.Context, target int, source ga
 		return ImportEstimate{}, errs.New(errs.InvalidArgument, "请选择第三方应用")
 	}
 	for _, a := range apps {
+		if a.DeniedDirs > 0 {
+			return ImportEstimate{}, instanceResourcePermissionError(a.Package, a.DeniedDirs)
+		}
 		if a.APKBytes < 0 || a.ResourceBytes < 0 {
 			return ImportEstimate{}, errs.New(errs.InvalidArgument, "应用的大小不能是负数")
 		}
@@ -378,7 +382,7 @@ func listImportApps(ctx context.Context, d importDevice) ([]ImportApp, error) {
 		}
 		apps = append(apps, ImportApp{
 			Package: pkg, Name: names[pkg],
-			APKBytes: plan.APKBytes, ResourceBytes: plan.ResourceBytes,
+			APKBytes: plan.APKBytes, ResourceBytes: plan.ResourceBytes, DeniedDirs: plan.DeniedDirs,
 			SkippedFiles: plan.SkippedFiles, SkippedExample: plan.SkippedExample,
 		})
 	}
@@ -456,6 +460,7 @@ type instanceGamePlan struct {
 	APKBytes       int64
 	Resources      []instanceResource
 	ResourceBytes  int64
+	DeniedDirs     int
 	SkippedFiles   int
 	SkippedBytes   int64
 	SkippedExample string
@@ -468,6 +473,8 @@ func instanceResourceRoots(pkg string) []string {
 
 // planInstanceGame counts an app's APKs and resources on the source.
 func planInstanceGame(ctx context.Context, src importDevice, pkg string) (instanceGamePlan, error) {
+	// A source import uses only the source shell's existing permissions.
+	src.identity = suIdentity{}
 	plan := instanceGamePlan{Package: pkg}
 	if !validPackageName(pkg) {
 		return plan, errs.New(errs.InvalidArgument, "请选择第三方应用")
@@ -481,10 +488,11 @@ func planInstanceGame(ctx context.Context, src importDevice, pkg string) (instan
 		return plan, err
 	}
 	for _, dir := range instanceResourceRoots(pkg) {
-		resources, err := planResources(ctx, src, dir)
+		resources, denied, err := planResources(ctx, src, dir)
 		if err != nil {
 			return plan, err
 		}
+		plan.DeniedDirs += denied
 		plan.Resources = append(plan.Resources, resources...)
 		for _, res := range resources {
 			plan.ResourceBytes += res.Size
@@ -498,30 +506,101 @@ func planInstanceGame(ctx context.Context, src importDevice, pkg string) (instan
 	return plan, nil
 }
 
-// planResources counts the top-level entries of one resource root. The move
-// copies each entry, so the package directory itself can be the staging
-// parent: it belongs to the app, while the root's parent does not.
-// Size leaves out the files the shell cannot read: the tar stream skips them.
-func planResources(ctx context.Context, d importDevice, dir string) ([]instanceResource, error) {
+// These are directory-level denials, not a count of the unknown files below
+// them. Importing only the accessible subset could replace a complete
+// destination directory with an incomplete one.
+const sourceResourcePermission = "source_resource_permission"
+
+func instanceResourcePermissionError(pkg string, denied int) error {
+	return errs.WithDetail(errs.Newf(errs.PrecheckFailed, "源实例的 %s 有 %d 个资源目录不可读取，未导入", pkg, denied).
+		WithAdvice("请使用应用提供的正常导出方式，或在目标实例重新下载这些资源"), errs.Reason, sourceResourcePermission)
+}
+
+// The parent may not be searchable, in which case testing the package path
+// alone conflates denied with absent. Links and I/O errors are not denials.
+func checkInstanceResourceRoot(ctx context.Context, d importDevice, dir string) (bool, error) {
+	out, err := d.shell(ctx, "p="+importQuote(dir)+"; parent="+importQuote(path.Dir(dir))+`
+[ ! -L "$parent" ] && [ ! -L "$p" ] || exit 1
+if [ -d "$parent" ] && [ ! -x "$parent" ]; then echo denied
+elif [ -d "$p" ]; then
+  if [ -r "$p" ] && [ -x "$p" ]; then echo open; else echo denied; fi
+elif [ -e "$p" ]; then exit 1
+else echo open; fi`)
+	if err != nil {
+		return false, err
+	}
+	switch strings.TrimSpace(out) {
+	case "open":
+		return false, nil
+	case "denied":
+		return true, nil
+	default:
+		return false, fmt.Errorf("invalid source resource access reply")
+	}
+}
+
+// Count only metadata for ordinary files in the confined public resource
+// directory. Prune inaccessible directories without opening them. Older
+// toybox builds without the access predicates can use the same mounted
+// filesystem's unprivileged test commands. Never elevate or read the subtree.
+func instanceResourceSize(ctx context.Context, d importDevice, full string) (bytes int64, denied int, err error) {
+	script := importPublicCD(path.Dir(full)) + " && { set -o pipefail; f=" + importQuote("./"+path.Base(full)) + `
+if find . -maxdepth 0 -readable -executable >/dev/null 2>&1; then
+  find "$f" -type d ! \( -readable -executable \) -prune -printf 'B\n' -o -type f -printf '%s\n'
+else
+  find "$f" -type d ! -exec sh -c 'test -r "$1" && test -x "$1"' sh {} \; -prune -printf 'B\n' -o -type f -printf '%s\n'
+fi | awk '$0=="B" {n++;next} !/^[0-9]+$/ {exit 1} {s+=$1} END {printf "%.0f %.0f",s,n}'
+}`
+	out, err := d.shell(ctx, script)
+	if err != nil {
+		return 0, 0, err
+	}
+	parts := strings.Fields(out)
+	if len(parts) != 2 {
+		return 0, 0, fmt.Errorf("invalid source resource count reply")
+	}
+	bytes, e := strconv.ParseInt(parts[0], 10, 64)
+	denied, e2 := strconv.Atoi(parts[1])
+	if e != nil || e2 != nil || bytes < 0 || denied < 0 {
+		return 0, 0, fmt.Errorf("invalid source resource count values")
+	}
+	return bytes, denied, nil
+}
+
+// Size excludes unreadable files as before. Directory-level denials are
+// reported to the caller, which must not authorize writing this game.
+func planResources(ctx context.Context, d importDevice, dir string) ([]instanceResource, int, error) {
+	blocked, err := checkInstanceResourceRoot(ctx, d, dir)
+	if err != nil {
+		return nil, 0, err
+	}
+	if blocked {
+		return nil, 1, nil
+	}
 	base := strings.TrimPrefix(dir, "/sdcard/Android/")
 	entries, err := listResourceDir(ctx, d, base, "")
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	var out []instanceResource
+	var denied int
 	for _, e := range entries {
 		full := path.Join(dir, e.Name)
-		total, err := importSize(ctx, d, []string{full})
+		total, blocked, err := instanceResourceSize(ctx, d, full)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
+		}
+		if blocked > 0 {
+			denied += blocked
+			continue
 		}
 		n, unreadable, example, err := unreadableFiles(ctx, d, full)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		out = append(out, instanceResource{Path: full, Size: total - unreadable, Unreadable: n, UnreadableBytes: unreadable, Example: example})
 	}
-	return out, nil
+	return out, denied, nil
 }
 
 // importMemoryPlan is the memory two instances need together and what the

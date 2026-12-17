@@ -1493,6 +1493,8 @@
   "请补齐%s；不要使用其他 Android 版本或 x86_64 镜像": "Fill in the missing %s; do not use other Android versions or x86_64 images",
   "请选择包内的资源路径": "Choose a resource path within the package",
   "请选择本机 ModAVD 实例作为源": "Select a local ModAVD instance as the source",
+  "源实例的 %s 有 %d 个资源目录不可读取，未导入": "Source app %s has %d unreadable resource folders. Nothing was imported.",
+  "请使用应用提供的正常导出方式，或在目标实例重新下载这些资源": "Use the app’s export option or download its resources again on the destination instance.",
   "请选择第三方应用": "Choose a third-party app",
   "请选择要安装的 APK 文件": "Choose the APK file to install",
   "请选择要导入到的目标实例": "Select the instance to import into",

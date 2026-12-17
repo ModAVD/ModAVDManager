@@ -908,6 +908,7 @@
   "选择安装": "Select installation",
   "选择方案": "Select profile",
   "，{n} 个文件读不了会跳过": ", {n} unreadable files will be skipped",
+  "，{n} 个源资源目录不可读取，不能导入；请使用应用导出或在目标重新下载": ", {n} source resource folders cannot be read. Use the app’s export option or download the resources again on the destination.",
   "，安装包 {apk}，资源 {res}": ", APK {apk}, resources {res}",
   "安装包 {apk}": "APK {apk}",
   "资源 {res}": "resources {res}",

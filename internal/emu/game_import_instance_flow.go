@@ -107,6 +107,11 @@ func (m *Manager) importFromInstance(ctx context.Context, target int, source gam
 		if err != nil {
 			return nil, err
 		}
+		// Reject before connecting to or starting the destination. Never
+		// replace a directory with a partial tree after a source denial.
+		if plan.DeniedDirs > 0 {
+			return nil, instanceResourcePermissionError(g.Package, plan.DeniedDirs)
+		}
 		plan.Overwrite = g.Overwrite
 		plans = append(plans, plan)
 		need += 2*plan.APKBytes + plan.ResourceBytes + importSpaceSlack
@@ -310,6 +315,9 @@ func importInstanceGame(ctx context.Context, src, dst importDevice, plan instanc
 		Package: plan.Package, Name: plan.Name,
 		ResourceBytes: plan.ResourceBytes,
 		SkippedFiles:  plan.SkippedFiles, SkippedBytes: plan.SkippedBytes, SkippedExample: plan.SkippedExample,
+	}
+	if plan.DeniedDirs > 0 {
+		return result, instanceResourcePermissionError(plan.Package, plan.DeniedDirs)
 	}
 	for _, r := range plan.Resources {
 		result.ResourcesLeft = append(result.ResourcesLeft, r.Path)

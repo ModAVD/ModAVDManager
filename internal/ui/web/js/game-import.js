@@ -162,8 +162,13 @@ export async function openGameImport(i) {
           // A ModAVD instance moves the whole Android/data and Android/obb directories of the app.
           let text = typeof item === 'string' ? pkg : (item.name || pkg) + '（' + pkg + '）';
           if (typeof item !== 'string') {
-            text += t('，安装包 {apk}，资源 {res}', { apk: fmtBytes(item.apk_bytes), res: fmtBytes(item.resource_bytes) });
-            if (item.skipped_files) text += t('，{n} 个文件读不了会跳过', { n: item.skipped_files });
+            if (item.denied_dirs) {
+              input.disabled = true;
+              text += t('，{n} 个源资源目录不可读取，不能导入；请使用应用导出或在目标重新下载', { n: item.denied_dirs });
+            } else {
+              text += t('，安装包 {apk}，资源 {res}', { apk: fmtBytes(item.apk_bytes), res: fmtBytes(item.resource_bytes) });
+              if (item.skipped_files) text += t('，{n} 个文件读不了会跳过', { n: item.skipped_files });
+            }
           }
           input.onchange = () => { ok.disabled = !games.some(g => g.input.checked); showEstimate(selectedSource); };
           list.append(h('label', { class: 'game-import-app' }, input, ' ', text, h('br')));

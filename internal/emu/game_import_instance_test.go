@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -170,13 +172,18 @@ func TestListImportApps(t *testing.T) {
 			return apk, nil
 		case strings.Contains(script, "pm path --user 0 com.b"):
 			return "package:/data/app/~~x/com.b-1/base.apk\n", nil
+		case strings.Contains(script, "echo denied"):
+			if strings.Contains(script, "data/com.b") {
+				return "denied", nil
+			}
+			return "open", nil
 		case strings.Contains(script, "-mindepth 1 -maxdepth 1") && strings.Contains(script, "data/com.a"):
 			return "fresources\x00", nil
 		case strings.Contains(script, "-printf '%s"):
 			if strings.Contains(script, "/data/app/") {
 				return "100", nil
 			}
-			return "200", nil
+			return "200 0", nil
 		case strings.Contains(script, "[ -r \"$p\" ]"):
 			return "", nil
 		}
@@ -189,11 +196,143 @@ func TestListImportApps(t *testing.T) {
 	if len(apps) != 2 {
 		t.Fatalf("apps=%+v", apps)
 	}
-	if a := apps[0]; a.Package != "com.a" || a.Name != "Alpha" || a.APKBytes != 100 || a.ResourceBytes != 200 {
+	if a := apps[0]; a.Package != "com.a" || a.Name != "Alpha" || a.APKBytes != 100 || a.ResourceBytes != 200 || a.DeniedDirs != 0 {
 		t.Fatalf("com.a: %+v", a)
 	}
-	if a := apps[1]; a.Package != "com.b" || a.Name != "com.b" || a.ResourceBytes != 0 {
+	if a := apps[1]; a.Package != "com.b" || a.Name != "com.b" || a.ResourceBytes != 0 || a.DeniedDirs != 1 {
 		t.Fatalf("com.b: %+v", a)
+	}
+}
+
+func TestInstanceResourceDenialStopsBeforeDestination(t *testing.T) {
+	transport := errors.New("offline transport")
+	for _, tc := range []struct {
+		name, probe  string
+		transportErr error
+		denied       int
+	}{
+		{"allowed", "714 0", nil, 0},
+		{"pruned synthetic mode 0700 folders", "714 2", nil, 2},
+		{"failed transport, not a permission exception", "", transport, 0},
+		{"malformed reply is not a permission exception", "714 no", nil, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := &scriptedGuest{reply: func(script string) (string, error) {
+				if strings.Contains(script, "exec su ") || strings.Contains(script, "chmod ") ||
+					strings.Contains(script, "chown ") || strings.Contains(script, "tar ") {
+					t.Fatalf("unexpected action in source preflight: %q", script)
+				}
+				switch {
+				case strings.Contains(script, "pm path --user 0 example.game"):
+					return "package:/data/app/test/base.apk\n", nil
+				case strings.Contains(script, "find '/data/app/test/base.apk'"):
+					return "100", nil
+				case strings.Contains(script, "echo denied"):
+					return "open", nil
+				case strings.Contains(script, "-mindepth 1 -maxdepth 1"):
+					if strings.Contains(script, "data/example.game") {
+						return "dfiles\x00", nil
+					}
+					return "", nil
+				case strings.Contains(script, "-prune"):
+					if !strings.Contains(script, "-readable -executable") || !strings.Contains(script, "pipefail") {
+						t.Fatalf("missing access and error checks: %q", script)
+					}
+					return tc.probe, tc.transportErr
+				case strings.Contains(script, "[ -r \"$p\" ]"):
+					return "", nil
+				default:
+					t.Fatalf("unexpected source command: %q", script)
+					return "", nil
+				}
+			}}
+			// Even a caller carrying a destination identity cannot use
+			// that identity to expand source access.
+			device := g.device().as(suIdentity{uid: 12345})
+			plan, err := planInstanceGame(t.Context(), device, "example.game")
+			switch {
+			case tc.transportErr != nil:
+				if !errors.Is(err, transport) || plan.DeniedDirs != 0 {
+					t.Fatalf("transport misclassified: %+v %v", plan, err)
+				}
+			case tc.probe == "714 no":
+				if err == nil || plan.DeniedDirs != 0 {
+					t.Fatalf("malformed count misclassified: %+v %v", plan, err)
+				}
+			case tc.denied != 0:
+				if err != nil || len(plan.Resources) != 0 || plan.DeniedDirs != tc.denied {
+					t.Fatalf("inaccessible tree entered the archive plan: %+v %v", plan, err)
+				}
+				res, err := importInstanceGame(t.Context(), importDevice{}, importDevice{}, plan, nil)
+				if errs.CodeOf(err) != errs.PrecheckFailed || errs.DetailsOf(err)[errs.Reason] != sourceResourcePermission ||
+					res.APKHash != "" || len(res.ResourcesDone) != 0 {
+					t.Fatalf("denied plan reached destination: %+v %v", res, err)
+				}
+			default:
+				if err != nil || plan.APKBytes != 100 || plan.ResourceBytes != 714 || plan.DeniedDirs != 0 ||
+					len(plan.Resources) != 1 || plan.Resources[0].Path != "/sdcard/Android/data/example.game/files" {
+					t.Fatalf("normal plan changed: %+v %v", plan, err)
+				}
+			}
+		})
+	}
+}
+
+// Run the actual size walk against only files owned by t.TempDir. Windows
+// mode bits are not an Android permission fixture; the fake transport test
+// above still covers the denial classification and the no-write invariant.
+func TestInstanceResourceAccessShell(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires POSIX directory access checks")
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no Bash for the Android-compatible pipefail fixture")
+	}
+	root := t.TempDir()
+	path := filepath.Join(root, "files")
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "public.asset"), []byte("safe"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	deniedPath := filepath.Join(path, "blocked")
+	if err := os.Mkdir(deniedPath, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(deniedPath, "synthetic.asset"), []byte("not counted"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(deniedPath, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(deniedPath, 0700) })
+	if f, err := os.Open(deniedPath); err == nil {
+		_ = f.Close()
+		t.Skip("test process can read its denied mode fixture")
+	}
+	for _, fallback := range []bool{false, true} {
+		t.Run(fmt.Sprintf("fallback=%t", fallback), func(t *testing.T) {
+			d := importDevice{exec: func(ctx context.Context, args ...string) (string, error) {
+				script := strings.Replace(args[len(args)-1], importPublicCD("/sdcard/Android/data/example.game"), "cd .", 1)
+				if fallback {
+					script = `find() { if [ "$2" = -maxdepth ]; then return 1; fi; command find "$@"; }
+` + script
+				}
+				cmd := exec.CommandContext(ctx, bash, "-c", script)
+				cmd.Dir = root
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("read-only fixture: %v: %s", err, out)
+				}
+				return string(out), nil
+			}}
+			bytes, denied, err := instanceResourceSize(t.Context(), d, "/sdcard/Android/data/example.game/files")
+			if err != nil || bytes != 4 || denied != 1 {
+				t.Fatalf("got bytes=%d denied=%d err=%v", bytes, denied, err)
+			}
+		})
 	}
 }
 
