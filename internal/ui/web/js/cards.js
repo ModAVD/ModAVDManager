@@ -530,7 +530,7 @@ function menuItems(c) {
 function appRootItem(inst, i, held) {
   const state = inst.next_app_root;
   if (state.unreadable) {
-    return { label: t('应用 root'), icon: 'gear', hint: t('应用 root 状态文件读不出，授权保持原样'), disabled: true };
+    return { label: t('应用 root'), icon: 'gear', hint: t('配置文件读不出，应用 root 保持原样'), disabled: true };
   }
   if (state.settings_invalid) {
     return {
