@@ -15,11 +15,14 @@ import (
 	"modavd/internal/root"
 )
 
-// A user build of Android 37 (the new engine's images) accepts only the adb key the emulator puts into the guest: it
-// writes the public key of <emulator user dir>\adbkey into the instance's initrd as the bootconfig entry
-// androidboot.qemu.adb.pubkey. adb itself signs with %USERPROFILE%\.android\adbkey (plus ADB_VENDOR_KEYS). When the two
-// are not the same key, every adb command answers "unauthorized" (ModAVD/ModAVD#662). The report shows whether they are,
-// by a short fingerprint of each public key: the keys themselves, and the private adbkey, are never read or printed.
+// A user build of Android 37 (the new engine's images) trusts the adb keys saved in the guest's /data/misc/adb/adb_keys.
+// The emulator writes the public key of <emulator user dir>\adbkey into the instance's initrd as the bootconfig entry
+// androidboot.qemu.adb.pubkey, and the guest saves that key on the first boot of a new instance only (measured on
+// flow-b: a later boot with another key in initrd still trusted the saved one). adb itself signs with
+// %USERPROFILE%\.android\adbkey (plus ADB_VENDOR_KEYS). On a new instance, when the two are not the same key, every adb
+// command answers "unauthorized" (ModAVD/ModAVD#662); on an older one a mismatch alone proves nothing. The report shows
+// whether they are, by a short fingerprint of each public key: the keys themselves, and the private adbkey, are never
+// read or printed.
 
 // initrdTailBytes is how much of the end of initrd is read: the bootconfig is text appended at the end.
 const initrdTailBytes = 64 << 10
@@ -121,7 +124,7 @@ func (c *collector) adbUserDir() string {
 // the key the emulator gave the guest (initrd of instanceDir), and whether adb's own and the emulator user directory's
 // adbkey.pub are that key.
 func (c *collector) adbKeyLines(instanceDir string) []string {
-	lines := []string{"  adb 密钥（新引擎的用户版镜像只认模拟器写进 initrd 的那把公钥；这里只列指纹，不列密钥）："}
+	lines := []string{"  adb 密钥（新实例第一次开机时，客体记下模拟器写进 initrd 的公钥，以后认的是客体自己存下的那份，所以老实例对不上不一定有问题；这里只列指纹，不列密钥）："}
 	var set []string
 	for _, k := range adbKeyEnvs {
 		if v := c.getenv(k); v != "" {

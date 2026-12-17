@@ -59,7 +59,7 @@
   "  KernelSU：有实例 ramdisk 和构建记录": "  KernelSU: instance ramdisk and build record present",
   "  adb devices 里没有 emulator-* 设备（退出码 %d）": null,
   "  adb devices：超时（20 秒），已放弃": null,
-  "  adb 密钥（新引擎的用户版镜像只认模拟器写进 initrd 的那把公钥；这里只列指纹，不列密钥）：": "  adb key (a user-build image of the new engine accepts only the public key the emulator wrote into initrd; only fingerprints are listed, never the keys):",
+  "  adb 密钥（新实例第一次开机时，客体记下模拟器写进 initrd 的公钥，以后认的是客体自己存下的那份，所以老实例对不上不一定有问题；这里只列指纹，不列密钥）：": "  adb key (on its first boot a new instance saves the public key the emulator wrote into initrd and trusts that saved key from then on, so a mismatch on an older instance is not necessarily a problem; only fingerprints are listed, never the keys):",
   "  app-proxy 出错：%v": null,
   "  bugreport：写文件失败：%v": null,
   "  bugreport：写错误原文失败：%v": null,

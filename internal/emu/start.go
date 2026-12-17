@@ -1269,7 +1269,7 @@ var waitBootUnauthorized = func(ctx context.Context, m *Manager, i int) bool {
 var restartPrivateAdb = func(ctx context.Context, m *Manager) (bool, error) { return m.ADB.RestartServer(ctx) }
 
 // unauthorizedWatch is what a new-engine boot wait knows about adb answering "unauthorized" (ModAVD/ModAVD#662): a
-// user-build image's adbd accepts only the key the emulator put into it, and a private adb server that another
+// user-build image's adbd trusts the key the emulator put into a new instance at its first boot, and a private adb server that another
 // program started (another account, or elevated) loads another key and stays unauthorized for good.
 type unauthorizedWatch struct {
 	checked      time.Time // the last ask
