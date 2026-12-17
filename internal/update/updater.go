@@ -229,6 +229,7 @@ func (u *Updater) fillLatest(st *Status, r *release) {
 	st.Checked, st.LatestVersion, st.LatestSource, st.RequiredAutoMAS, st.ReleaseURL =
 		true, r.version.String(), r.source, r.minAutoMAS, r.pageURL
 	st.RequiredUpdater, st.NextOnly = r.minUpdater, r.nextOnly
+	u.saveLatestNotes(r)
 	local, ok := LocalVersion(u.Root)
 	st.UpdateAvailable = !ok || local.Less(r.version)
 	switch {
@@ -493,7 +494,7 @@ func (u *Updater) minUpdaterCheck(r *release) error {
 	}
 	if want, blocked := minUpdaterBlocked(local, ok, r.minUpdater); blocked {
 		return errs.Newf(errs.NotReady, "这一版要求先升级到 %s 版或更新版本", want.Display()).
-			WithAdvice(fmt.Sprintf("请从 https://github.com/ModAVD/ModAVD/releases/tag/%s 下载 %s 版整包。若整包只带新引擎且仍有安卓 14 实例，请勿覆盖。关掉所有实例，退出管理器（包括托盘里的）和别的用到这个根目录的程序，等半分钟，把整包解压到原根目录并覆盖同名文件（整包里没有实例和 mas-avd.json，不会动它们），再打开管理器更新到最新版", want.String(), want.Display()))
+			WithAdvice(fmt.Sprintf("请从 https://github.com/ModAVD/ModAVD/releases/tag/%s 下载 %s 版整包。若整包只带新引擎且仍有安卓 14 实例，请勿覆盖。关掉所有实例，退出管理器（包括托盘里的）和别的用到这个根目录的程序，等半分钟，先删掉根目录里的 sdk\\emulator 文件夹（里面没有实例和数据），然后把整包解压到原根目录并覆盖同名文件（整包里没有实例和 mas-avd.json，不会动它们），再打开管理器更新到最新版", want.String(), want.Display()))
 	}
 	return nil
 }
@@ -547,7 +548,7 @@ func nextOnlyError(instances []*avd.Instance) error {
 		switch {
 		case in.Engine != engine.Classic:
 			unknown = append(unknown, name)
-		case nextImageDir(in.Config.Value("image.sysdir.1")):
+		case configNamesNext(in.Config):
 			missing = append(missing, name)
 		default:
 			classic = append(classic, name)
@@ -565,15 +566,6 @@ func nextOnlyError(instances []*avd.Instance) error {
 	return errs.Newf(errs.NotReady,
 		"这一版只带新引擎，根目录里还有 %d 台安卓 14 实例（编号 %s），装上后它们开不了机。请先把游戏导入新引擎实例，再删掉这些安卓 14 实例，然后更新",
 		len(classic), strings.Join(classic, "、"))
-}
-
-func nextImageDir(path string) bool {
-	for _, part := range strings.Split(strings.ToLower(strings.ReplaceAll(path, "\\", "/")), "/") {
-		if part == "android-37" || strings.HasPrefix(part, "android-37.") {
-			return true
-		}
-	}
-	return false
 }
 
 var numRe = regexp.MustCompile(`[0-9]+`)
@@ -730,10 +722,6 @@ func (u *Updater) install(ctx context.Context, handoff bool) (*Status, error) {
 	if perr != nil && !haveStaged {
 		return u.finish(st), perr
 	}
-	if perr != nil {
-		// the check failed but an earlier preparation is there: install that one
-		u.Log.Warnf("查新版本没成（%s），装已经准备好的 %s", errs.As(perr).Message, staged.Display())
-	}
 	if !haveStaged {
 		out := u.finish(st)
 		if out.Message == "" {
@@ -746,6 +734,14 @@ func (u *Updater) install(ctx context.Context, handoff bool) (*Status, error) {
 		out := u.finish(st)
 		out.Message = "已经是最新版本（" + local.Display() + "）"
 		return out, nil
+	}
+	// A refusal from the fresh check (a release note edited after staging) must not be swallowed by the staged copy.
+	if err := u.recheckMinUpdater(st, staged); err != nil {
+		return u.finish(st), err
+	}
+	if perr != nil {
+		// the check failed but an earlier preparation is there: install that one
+		u.Log.Warnf("查新版本没成（%s），装已经准备好的 %s", errs.As(perr).Message, staged.Display())
 	}
 	if err := ctx.Err(); err != nil {
 		return u.finish(st), errs.Wrap(errs.Canceled, err, "已取消")
@@ -782,4 +778,14 @@ func (u *Updater) finish(st *Status) *Status {
 	}
 	out.Message = st.Message
 	return out
+}
+
+// configNamesNext is whether the instance's own config.ini points at the new engine's image, by the product's own
+// rule (avd.ConfigEngine), ignoring case and path separators.
+func configNamesNext(cfg *avd.Ini) bool {
+	lower := avd.NewIni()
+	for _, key := range []string{"target", "image.sysdir.1"} {
+		lower.Set(key, strings.ToLower(strings.ReplaceAll(cfg.Value(key), "\\", "/")))
+	}
+	return avd.ConfigEngine(lower) == engine.Next
 }

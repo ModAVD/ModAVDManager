@@ -137,7 +137,7 @@ func TestNextOnlySuspectEngine(t *testing.T) {
 		{engine.Unknown, "", "无法识别"},
 		{"future", "system-images/android-34/google_apis/x86_64", "无法识别"},
 		{engine.Classic, `system-images\android-37.0\google_apis_playstore\x86_64\`, "引擎标记丢了"},
-		{engine.Classic, "system-images/Android-37/google_apis/x86_64", "引擎标记丢了"},
+		{engine.Classic, "system-images/Android-37.0/google_apis/x86_64", "引擎标记丢了"},
 	} {
 		cfg := avd.NewIni()
 		cfg.Set("image.sysdir.1", tc.image)
@@ -206,5 +206,34 @@ func TestPackageNextOnly(t *testing.T) {
 	}
 	if packageNextOnly(nil, nil) {
 		t.Fatal("no manifest is not Next-only")
+	}
+}
+
+func TestConfigNamesNext(t *testing.T) {
+	ini := func(kv ...string) *avd.Ini {
+		cfg := avd.NewIni()
+		for k := 0; k+1 < len(kv); k += 2 {
+			cfg.Set(kv[k], kv[k+1])
+		}
+		return cfg
+	}
+	for _, tc := range []struct {
+		name string
+		cfg  *avd.Ini
+		want bool
+	}{
+		{"nil config", nil, false},
+		{"empty config", ini(), false},
+		{"classic image", ini("image.sysdir.1", `system-images\android-34\google_apis\x86_64\`), false},
+		{"new image", ini("image.sysdir.1", `system-images\android-37.0\google_apis_playstore\x86_64\`), true},
+		{"new image, upper case, slashes", ini("image.sysdir.1", "System-Images/Android-37.0/google_apis/x86_64"), true},
+		{"new target only", ini("target", "android-37"), true},
+		{"classic target", ini("target", "android-34"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := configNamesNext(tc.cfg); got != tc.want {
+				t.Fatalf("configNamesNext = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

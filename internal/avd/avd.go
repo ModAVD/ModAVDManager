@@ -1228,6 +1228,10 @@ func configEngine(cfg *Ini) engine.Kind {
 	return engine.Classic
 }
 
+// ConfigEngine is the engine the image named by a config.ini belongs to: Next for the new engine's image or target,
+// Classic for anything else. It looks at the config only, not at mas-avd.json, so it can tell that the two disagree.
+func ConfigEngine(cfg *Ini) engine.Kind { return configEngine(cfg) }
+
 // engineName names a kind in a message, including one this version does not know.
 func engineName(k engine.Kind) string {
 	if s, _ := engine.For(k); s.Kind != "" {

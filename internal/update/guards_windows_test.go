@@ -4,6 +4,7 @@ package update
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,7 +46,7 @@ func TestMinUpdaterGuard(t *testing.T) {
 				t.Fatalf("must refuse: %v", err)
 			}
 			for _, part := range []string{"https://github.com/ModAVD/ModAVD/releases/tag/v0.37.0", "下载 0.37.0 版整包",
-				"关掉所有实例，退出管理器", "托盘", "解压到原根目录并覆盖同名文件", "没有实例和 mas-avd.json", "再打开管理器更新到最新版"} {
+				"关掉所有实例，退出管理器", "托盘", `先删掉根目录里的 sdk\emulator 文件夹（里面没有实例和数据）`, "解压到原根目录并覆盖同名文件", "没有实例和 mas-avd.json", "再打开管理器更新到最新版"} {
 				if !strings.Contains(errs.As(err).Advice, part) {
 					t.Errorf("missing %q in advice: %v", part, err)
 				}
@@ -269,4 +270,143 @@ func TestNextOnlyInstallDuringCreation(t *testing.T) {
 		t.Fatalf("creation must block swap: %+v %v", st, err)
 	}
 	assertStartLocks(t, u.Root, false)
+}
+
+// The manual steps the min_updater refusal gives: delete sdk\emulator, unpack the package over the root. The
+// installed version must then be that package's. Unpacking over a stale source.properties would leave the old build
+// id, which no longer fits the manifest, and the root would fall back to the old version.
+func TestManualUpgradeRecognizedAfterDeletingEmulator(t *testing.T) {
+	for _, deleteEmulator := range []bool{true, false} {
+		t.Run(fmt.Sprintf("delete sdk emulator %v", deleteEmulator), func(t *testing.T) {
+			u := e33Updater(t)
+			r := u.Root
+			userFiles := map[string]string{
+				filepath.Join(r.AvdHome(), "mas_6.avd", "userdata.img"): "user disk",
+				filepath.Join(r.Dir, "downloads", "game.apk"):           "user download",
+			}
+			for p, body := range userFiles {
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			metadata := read(t, r, "mas-avd.json")
+			if v, ok := LocalVersion(r); !ok || v != (Version{0, 36, 0}) {
+				t.Fatalf("before: %v %v", v, ok)
+			}
+			if deleteEmulator {
+				if err := os.RemoveAll(filepath.Join(r.Dir, "sdk", "emulator")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			files := e33Files(t, 37, false, true)
+			for rel, body := range e33Payload(t, 37, files, false, true, false) {
+				p := filepath.Join(r.Dir, filepath.FromSlash(rel))
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			v, ok := LocalVersion(r)
+			err := u.minUpdaterCheck(&release{minUpdater: "v0.37.0"})
+			if deleteEmulator {
+				if !ok || v != (Version{0, 37, 0}) || err != nil {
+					t.Fatalf("installed version after the manual upgrade: %v %v, min_updater check: %v", v, ok, err)
+				}
+			} else if v == (Version{0, 37, 0}) || errs.CodeOf(err) != errs.NotReady {
+				// This is why the step is in the advice.
+				t.Fatalf("a stale sdk\\emulator was expected to keep the old version: %v %v, %v", v, ok, err)
+			}
+			for p, body := range userFiles {
+				if got, err := os.ReadFile(p); err != nil || string(got) != body {
+					t.Fatalf("user file %s: %q %v", p, got, err)
+				}
+			}
+			if read(t, r, "mas-avd.json") != metadata {
+				t.Fatal("mas-avd.json changed")
+			}
+		})
+	}
+}
+
+// A release note that asks for a newer updater after the package was staged: the install refuses on the fresh
+// check even though a staged copy is there.
+func TestInstallRechecksMinUpdaterOfStagedVersion(t *testing.T) {
+	withSettings(t, SourceGitHub, "")
+	f := newSources(t, 37, zipOf(t, 37, pkgFiles(37, nil), false))
+	u := f.updater(writeRoot(t, 36, nil))
+	if _, err := u.Prepare(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	f.note = `<!-- modavd: {"min_updater":"v0.37.0"} -->`
+	st, err := u.Install(context.Background())
+	if errs.CodeOf(err) != errs.NotReady || !strings.Contains(err.Error(), "先升级到 0.37.0") || st.Updated {
+		t.Fatalf("must refuse: %+v %v", st, err)
+	}
+	if v, _ := LocalVersion(u.Root); v != (Version{0, 36, 0}) {
+		t.Fatalf("installed anyway: %v", v)
+	}
+	if v, ok := u.l.stagedVersion(); !ok || v != (Version{0, 37, 0}) {
+		t.Fatalf("the stage must stay: %v %v", v, ok)
+	}
+}
+
+// The source cannot be asked: the staging conclusion stands, and the staged version installs.
+func TestInstallWithoutReleaseNoteKeepsStagedVersion(t *testing.T) {
+	withSettings(t, SourceGitHub, "")
+	f := newSources(t, 37, zipOf(t, 37, pkgFiles(37, nil), false))
+	u := f.updater(writeRoot(t, 36, nil))
+	if _, err := u.Prepare(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	u.githubAPI = "http://127.0.0.1:1/unreachable"
+	st, err := u.Install(context.Background())
+	if err != nil || !st.Updated || st.CurrentVersion != "v0.37.0" {
+		t.Fatalf("install: %+v %v", st, err)
+	}
+}
+
+// The hand-off asks no source; it uses what the last check saw for exactly the staged version.
+func TestInstallHandoffRechecksMinUpdaterFromLastCheck(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		latest int
+		note   string
+		refuse bool
+	}{
+		{"last check asks for a newer updater", 37, `<!-- modavd: {"min_updater":"v0.37.0"} -->`, true},
+		{"last check is satisfied", 37, `<!-- modavd: {"min_updater":"v0.36.0"} -->`, false},
+		{"last check is about another version", 38, `<!-- modavd: {"min_updater":"v0.38.0"} -->`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withSettings(t, SourceGitHub, "")
+			f := newSources(t, 37, zipOf(t, 37, pkgFiles(37, nil), false))
+			u := f.updater(writeRoot(t, 36, nil))
+			if _, err := u.Prepare(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			f.gh, f.note = tc.latest, tc.note
+			if _, err := u.Check(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			before := f.requests.Load()
+			st, err := u.InstallHandoff(context.Background())
+			if f.requests.Load() != before {
+				t.Fatal("the hand-off asked a source")
+			}
+			if tc.refuse {
+				if errs.CodeOf(err) != errs.NotReady || st.Updated || !isFile(u.Root.EmulatorExe()) {
+					t.Fatalf("must refuse: %+v %v", st, err)
+				}
+				return
+			}
+			if err != nil || !st.Updated || st.CurrentVersion != "v0.37.0" {
+				t.Fatalf("install: %+v %v", st, err)
+			}
+		})
+	}
 }
