@@ -522,7 +522,7 @@
   "实例 %d 已在运行（pid %d），不重新开机": "Instance %d is already running (pid %d); not starting again",
   "实例 %d 已就绪（共 %.1f 秒）": "Instance %d is ready (%.1f s in total)",
   "实例 %d 已开机并核对执行桥": "Instance %d started and the execution bridge was verified.",
-  "实例 %d 已开机，但等待初始化前的私有 adb 连接稳定超时": "Instance %d booted, but the private ADB connection did not stabilize in time for setup.",
+  "实例 %d 已开机，但等待初始化前的私有 adb 连接稳定超时；继续正常初始化": "Instance %d booted, but private ADB did not stabilize in time. Continuing with normal setup.",
   "实例 %d 已打开应用 %s（%.1f 秒）": "Instance %d opened app %s (%.1f s)",
   "实例 %d 已有其它程序采集 logcat，诊断模式未接管宿主采集；客体缓冲区设置已应用，外部采集保持不变": "Instance %d: another program is already collecting logcat; diagnostics mode did not take over host collection; the guest buffer setting was applied and the external collection is unchanged",
   "实例 %d 已有未受管理的 KernelSU 数据或应用": "Instance %d already has unmanaged KernelSU data or an app",

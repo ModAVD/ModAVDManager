@@ -6,40 +6,86 @@ import (
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/avd"
+	"modavd/internal/engine"
 )
 
 const createProbeBoot = "1\r\n12345678-1234-1234-1234-123456789abc\r\nusb="
 
 func TestNextCreateUSBWindow(t *testing.T) {
-	at := time.Unix(1, 0)
 	var s nextCreateTransport
-	check := func(sec int, out string, code int, wantReady, wantReplaced bool) {
+	check := func(out string, code int, wantReady, wantReplaced bool) {
 		t.Helper()
-		ready, replaced := s.observe(adb.Result{Code: code, Out: out}, at.Add(time.Duration(sec)*time.Second))
+		ready, replaced := s.observe(adb.Result{Code: code, Out: out})
 		if ready != wantReady || replaced != wantReplaced {
-			t.Fatalf("at %d: got ready=%t replaced=%t for %q", sec, ready, replaced, out)
+			t.Fatalf("ready=%t replaced=%t for %q (exit %d)", ready, replaced, out, code)
 		}
 	}
-	check(0, createProbeBoot+"mtp/mtp", 0, false, false)
-	check(20, createProbeBoot+"mtp/mtp", 0, false, false)
-	check(21, createProbeBoot+"adb/adb", 1, false, false) // complete-looking output from a failed shell
-	check(22, createProbeBoot+"none/none", 0, false, false)
-	check(23, createProbeBoot+"adb/none", 0, false, false)
-	check(24, "1\n", 0, false, false)
-	check(25, createProbeBoot+"adb/adb", 0, true, false)
-	check(26, strings.Replace(createProbeBoot, "12345678", "87654321", 1)+"adb/adb", 0, false, true)
+	// On a slow first boot the configuration can still be mtp after 30 s.
+	// Do not accept any of those 1-second samples; adb at second 58 can pass.
+	for range 58 {
+		check(createProbeBoot+"mtp/mtp", 0, false, false)
+	}
+	check(createProbeBoot+"adb/adb", 1, false, false) // complete-looking output from a failed shell
+	check(createProbeBoot+"adb/none", 0, false, false)
+	check(createProbeBoot+"mtp,adbd/mtp,adbd", 0, false, false)
+	check(createProbeBoot+"mtp,adb/adb", 0, true, false)
+	check(strings.Replace(createProbeBoot, "12345678", "87654321", 1)+"adb/adb", 0, false, true)
 
-	// A non-USB private connection may have no USB properties, disabled USB
-	// or a stable MTP configuration. A gap resets the latter's quiet time.
 	s = nextCreateTransport{}
-	check(0, createProbeBoot+"/", 0, true, false)
-	check(1, createProbeBoot+"none/none", 0, false, false)
-	check(2, createProbeBoot+"none/none", 0, true, false)
-	check(3, createProbeBoot+"mtp/mtp", 0, false, false)
-	check(32, "device offline", 1, false, false)
-	check(33, createProbeBoot+"mtp/mtp", 0, false, false)
-	check(63, createProbeBoot+"mtp/mtp", 0, true, false)
-	check(64, createProbeBoot+"mtp,adb/mtp,adb", 0, true, false)
+	check(createProbeBoot+"/", 0, false, false) // may have no USB functions at all
+	check(createProbeBoot+"none/none", 0, false, false)
+	check("1\n", 0, false, false)
+	check(createProbeBoot+"none/none", 0, false, false)
+	check(createProbeBoot+"none/none", 0, true, false)
+}
+
+func TestNextCreateADBBudget(t *testing.T) {
+	for _, tc := range []struct{ remaining, want time.Duration }{
+		{-time.Second, statusAdbTimeout},
+		{0, statusAdbTimeout},
+		{time.Second, statusAdbTimeout},
+		{20 * time.Second, 20 * time.Second},
+		{time.Hour, 60 * time.Second},
+	} {
+		if got := nextCreateADBBudget(tc.remaining); got != tc.want {
+			t.Errorf("budget for %v = %v, want %v", tc.remaining, got, tc.want)
+		}
+	}
+}
+
+func TestNextCreateADBScope(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		opt  StartOptions
+		mode bootSetup
+		next bool
+		play bool
+		ksu  string
+		want bool
+	}{
+		{"create launches rooted Play", StartOptions{creating: true}, setupLaunched, true, true, "on", true},
+		{"normal start", StartOptions{}, setupLaunched, true, true, "on", false},
+		{"adopt", StartOptions{creating: true}, setupAdopted, true, true, "on", false},
+		{"owed", StartOptions{creating: true}, setupOwed, true, true, "on", false},
+		{"post-install reboot", StartOptions{creating: true, nextRestarted: true}, setupLaunched, true, true, "on", false},
+		{"classic", StartOptions{creating: true}, setupLaunched, false, true, "on", false},
+		{"non-Play", StartOptions{creating: true}, setupLaunched, true, false, "on", false},
+		{"root off", StartOptions{creating: true}, setupLaunched, true, true, "off", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := &avd.Instance{Engine: engine.Classic, Config: avd.NewIni()}
+			if tc.next {
+				in.Engine = engine.Next
+			}
+			if tc.play {
+				in.Config.Set("image.sysdir.1", "system-images/android-37.0/google_apis_playstore/x86_64")
+			}
+			if got := nextCreateNeedsADB(tc.opt, tc.mode, in, tc.ksu); got != tc.want {
+				t.Fatalf("should probe = %t, want %t", got, tc.want)
+			}
+		})
+	}
 }
 
 func TestNextCreateInstallNeverReplayed(t *testing.T) {
