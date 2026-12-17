@@ -518,7 +518,7 @@ go test ./...
 
 - `internal/avd`、`internal/root`、`internal/jsonord` 有一部分测试用 Python 3 运行 AUTO-MAS 的原始逻辑（如 `internal/avd/testdata/instances_ref.py`），和 Go 的输出逐字节对照，所以要装 Python 3。
 - 有几项测试只读本机 `D:\ModAVD` 下的现成文件（`mas-avd.json`、实例配置、组件 APK），没有就跳过；`MODAVD_TEST_METADATA` 可以另指一份 `mas-avd.json`，`MODAVD_TEST_SDK` 另指一个带 `platform-tools\adb.exe` 的 SDK，`MODAVD_TEST_VKLIBS` 指向放着原版和打过补丁的 `libvulkan_enc.so` 的目录（Vulkan 修复的逐字节对照），`MODAVD_TEST_NDKLIBS` 指向放着镜像原版 `libndk_translation.so` 和补丁版 `libndk_translation.hintnop1.so` 的目录（ARM 转译层补丁的逐字节对照；放上 `libndk_translation.hintnop1-b2tab1.so` 时也对照二级翻译表补丁），`MODAVD_TEST_HMLIBS` 指向放着镜像原版 `libandroidemu.so` 和补丁版 `libandroidemu.hmoff1.so` 的目录（客体图形库补丁的逐字节对照）。
-- CI（`.github/workflows/ci.yml`）在 PR、合并队列、推送到 `release/**` 分支和手动触发时运行（推送到 main 不再跑，合并队列已经验过同一份内容）：`windows-2025` 上跑格式检查、`go vet`、`go test`、`build.ps1`、隐私扫描和作者检查，`go test` 里失败的测试只有登记在 `scripts/ci-retry-allowlist.txt` 的才会在重跑通过后放行；Ubuntu 上跑 `go vet`（含 `GOOS=darwin GOARCH=arm64` 的交叉检查）和 `go test`，macOS 上跑 `go vet`、`go test`（合并队列里跳过）。只改 `*.md` 和 `changelog.d/` 的 PR 跳过其中的 Go 部分。
+- CI（`.github/workflows/ci.yml`）在 PR、合并队列、推送到 `release/**` 分支和手动触发时运行（推送到 main 不再跑，合并队列已经验过同一份内容）：`windows-2025` 上跑格式检查、`go vet`、`go test`、`build.ps1` 和隐私扫描，`go test` 里失败的测试只有登记在 `scripts/ci-retry-allowlist.txt` 的才会在重跑通过后放行；Ubuntu 上跑 `go vet`（含 `GOOS=darwin GOARCH=arm64` 的交叉检查）和 `go test`，macOS 上跑 `go vet`、`go test`（合并队列里跳过）。只改 `*.md` 和 `changelog.d/` 的 PR 跳过其中的 Go 部分。
 
 语言/时区的真实客体验收用 `python scripts/test_regional_guest.py --root <本工作树/out/全新测试根> --legacy-cli <旧版命令行> --lock <共享验收锁文件>`。测试根须复制独立 SDK，并明确设置 `portBase: 34100`、`adbServerPort: 34198`、`scriptAdbServerPort: 34199`、`shareDefaultAdbServer: false`。脚本验证这些条件；测试持有独占句柄直到正常关机和清理完成。英文宿主及宿主时区变化采用注入输入，不代替两种真实 Windows 的验收。
 
@@ -539,7 +539,7 @@ go test ./...
 
 - 报问题、提建议都到 ModAVD 仓库的 [Issues](https://github.com/ModAVD/ModAVD/issues)，选上「管理器和命令行」；本仓库只收 PR。
 - 只有一个维护者，回复可能要几天。改代码前先在 ModAVD 仓库开 issue，写清要改什么、为什么；没商量过的大 PR 可能不合。
-- 提交署你自己的名字或化名，邮箱用你自己的 GitHub noreply 地址（`<编号>+<登录名>@users.noreply.github.com`，在 GitHub 的邮箱设置里能看到）。
+- 提交署你自己的名字或化名，邮箱建议用你自己的 GitHub noreply 地址（`<编号>+<登录名>@users.noreply.github.com`，在 GitHub 的邮箱设置里能看到）。
 - 机读输出（`--json`、退出码、MCP 工具）是给 AUTO-MAS 等调用方的契约：可以加字段；改了含义、删了命令或字段，要同时把 `internal/buildinfo` 里的 `Protocol` 加一。
 - 给人看的文字在代码里写中文，中文原文就是翻译表的键。新加或改了以后跑 `go test ./internal/i18n -run TestCatalog -update`，再把 `internal/i18n/locales/en/` 里新出现的 `""` 填成英文；不会写中文的，键照意思写一句中文，在 PR 里说一声，由维护者改顺。写法和术语对照表见 [internal/i18n/README.md](internal/i18n/README.md)。
 - README 有中文（`README.md`）和英文（`README.en.md`）两份，逐节对应：改了一份，就在同一个 PR 里把另一份也改了；只会写一种语言的，在 PR 里说一声，由维护者补上。
