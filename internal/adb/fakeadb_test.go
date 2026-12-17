@@ -160,6 +160,15 @@ func fakeAdbClient(args []string) int {
 		}
 		fmt.Fprintf(os.Stderr, "error: device '%s' not found\n", serial)
 		return 1
+	case "kill-server": // like adb: the server of -P <port> ends, nothing is printed
+		n, _ := strconv.Atoi(port)
+		if pid, up, err := win.ListenerPID(n); err == nil && up {
+			if p, ok := win.FindProcess(pid); ok {
+				p.Kill()
+				p.Wait(5 * time.Second)
+			}
+		}
+		return 0
 	case "reconnect": // the server drops serial's connection; an emulator's does not come back by itself
 		appendState(os.Getenv(fakeAdbStateEnv), "kicked:"+serial)
 		fmt.Printf("reconnecting %s [offline]\n", serial)
@@ -829,5 +838,41 @@ func TestRunThroughExec(t *testing.T) {
 	got = nil
 	if res := f.c.Derive(logx.Nop(), nil).Run(ctx, RunOptions{}, "get-state"); res.Code != 0 || len(got) != 1 {
 		t.Errorf("derived client: %+v, %d calls", res, len(got))
+	}
+}
+
+// TestRestartServerFakeAdb: RestartServer sends kill-server to the private server, waits until it is gone and starts a
+// new one (another process); with no server listening it just starts one.
+func TestRestartServerFakeAdb(t *testing.T) {
+	f := newFakeAdb(t)
+	ctx := context.Background()
+	if ok, err := f.c.EnsureServer(ctx, 10*time.Second); err != nil || !ok {
+		t.Fatalf("fake server did not start: %v %v", ok, err)
+	}
+	before, up, err := win.ListenerPID(f.port)
+	if err != nil || !up {
+		t.Fatalf("no listener: %v %v", up, err)
+	}
+	ok, err := f.c.RestartServer(ctx)
+	if err != nil || !ok {
+		t.Fatalf("RestartServer = %v, %v", ok, err)
+	}
+	after, up, err := win.ListenerPID(f.port)
+	if err != nil || !up || after == before {
+		t.Errorf("listener pid %d -> %d (up %v, err %v), want a new server", before, after, up, err)
+	}
+	if f.logs.count("结束私有 adb server（端口") != 1 {
+		t.Errorf("restart not logged: %q", f.logs.msgs)
+	}
+
+	f.killServer(t)
+	f.logs.mu.Lock()
+	f.logs.msgs = nil
+	f.logs.mu.Unlock()
+	if ok, err := f.c.RestartServer(ctx); err != nil || !ok {
+		t.Fatalf("RestartServer without a server = %v, %v", ok, err)
+	}
+	if f.logs.count("结束私有 adb server（端口") != 0 {
+		t.Errorf("nothing to end, yet logged: %q", f.logs.msgs)
 	}
 }
