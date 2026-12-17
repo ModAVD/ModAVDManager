@@ -166,17 +166,17 @@ func TestPackageList(t *testing.T) {
 }
 
 func TestListResourceDirKeepsOnlyPlainNames(t *testing.T) {
-	out := "dassets\x00fb.bin\x00fa.bin\x00d..\x00d\x00f\x00d\x00dwith\nline\x00fback\\slash\x00d.hidden\x00"
+	out := "./assets\x00./..\x00./with\nline\x00./.hidden\x00\x00./b.bin\x00./a.bin\x00./back\\slash\x00./中文 ' 1.obb\x00./nested/path\x00"
 	g := &scriptedGuest{reply: func(string) (string, error) { return out, nil }}
 	got, err := listResourceDir(context.Background(), g.device(), "data/example.game", "files")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []ResourceEntry{{".hidden", true}, {"a.bin", false}, {"assets", true}, {"b.bin", false}}
+	want := []ResourceEntry{{".hidden", true}, {"a.bin", false}, {"assets", true}, {"b.bin", false}, {"中文 ' 1.obb", false}}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
-	if len(g.scripts) != 1 || !strings.Contains(g.scripts[0], "'data/example.game/files'") || !strings.Contains(g.scripts[0], "-type d -printf") {
+	if len(g.scripts) != 1 || !strings.Contains(g.scripts[0], "'data/example.game/files'") || !strings.Contains(g.scripts[0], "-type d -print0") || !strings.Contains(g.scripts[0], "-type f -print0") {
 		t.Fatalf("script %q", g.scripts)
 	}
 }
@@ -249,14 +249,15 @@ func TestCheckGuestSpaceReadsDf(t *testing.T) {
 	}
 }
 
-func TestImportSizeParsesTheTotal(t *testing.T) {
+func TestImportSizeSumsLogicalBytes(t *testing.T) {
 	for _, tc := range []struct {
 		out  string
 		want int64
 		fail bool
 	}{
 		{"12345", 12345, false}, {"0\n", 0, false}, {"4294967296\r\n", 4 << 30, false},
-		{"", 0, true}, {"12 junk", 0, true}, {"find: x: No such file", 0, true}, {"-1x", 0, true},
+		{"", 0, false}, {"0\n4294967298\r\n7\n", 4294967305, false},
+		{"9223372036854775807\n1\n", 0, true}, {"-1", 0, true}, {"12 junk", 0, true}, {"find: x: No such file", 0, true}, {"-1x", 0, true},
 	} {
 		g := &scriptedGuest{reply: func(string) (string, error) { return tc.out, nil }}
 		got, err := importSize(context.Background(), g.device(), []string{"/sdcard/Android/obb/example.game/it's.obb"})
@@ -266,6 +267,10 @@ func TestImportSizeParsesTheTotal(t *testing.T) {
 		if !strings.Contains(g.scripts[0], importQuote("/sdcard/Android/obb/example.game/it's.obb")) {
 			t.Errorf("name not quoted: %q", g.scripts)
 		}
+	}
+	partial := &scriptedGuest{reply: func(string) (string, error) { return "45\n", errors.New("find failed") }}
+	if n, err := importSize(context.Background(), partial.device(), []string{"/test"}); err == nil || n != 0 {
+		t.Fatalf("used partial size: %d, %v", n, err)
 	}
 	g := &scriptedGuest{}
 	if n, err := importSize(context.Background(), g.device(), nil); n != 0 || err != nil || len(g.scripts) != 0 {

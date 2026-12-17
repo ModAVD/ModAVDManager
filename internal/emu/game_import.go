@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"path"
 	"slices"
 	"sort"
@@ -171,11 +172,19 @@ func importSize(ctx context.Context, d importDevice, files []string) (int64, err
 	for _, f := range files {
 		args = append(args, importQuote(f))
 	}
-	out, err := d.shell(ctx, "set -o pipefail; find "+strings.Join(args, " ")+" -type f -printf '%s\\n' | awk '{s+=$1} END {printf \"%.0f\",s}'")
+	out, err := d.shell(ctx, "find "+strings.Join(args, " ")+" -type f -exec stat -c %s {} +")
 	if err != nil {
-		return 0, err
+		return 0, err // Even a failed find may have written some sizes.
 	}
-	return strconv.ParseInt(strings.TrimSpace(out), 10, 64)
+	var total int64
+	for line := range strings.Lines(out) {
+		n, err := strconv.ParseInt(strings.TrimRight(line, "\r\n"), 10, 64)
+		if err != nil || n < 0 || n > math.MaxInt64-total {
+			return 0, fmt.Errorf("invalid import size: %q", line)
+		}
+		total += n
+	}
+	return total, nil
 }
 
 // unreadableFiles lists the ordinary files below file that the shell user cannot read. The source tar skips them,
