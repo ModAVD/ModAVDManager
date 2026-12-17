@@ -424,6 +424,12 @@ func init() {
 			run:   runKernelSU, human: humanKernelSU, exit: exitKernelSU,
 		},
 		{
+			name: "app-root", args: "<i> on|off|auto|status", summary: "允许给应用 root（新引擎）",
+			details:  "默认关闭，auto 目前等于 off。on 安装随包的 KernelSU 管理应用，由你选择授权。拿到 root 的应用能读写整台实例的数据，部分游戏可能查到 KernelSU 应用。off 卸载管理应用、清除授权并重启。关机时修改，下次开机生效。",
+			posNames: []string{"实例编号", "on、off、auto 或 status"}, minPos: 2, maxPos: 2, final: true,
+			run: runAppRoot, human: humanOf(formatAppRoot),
+		},
+		{
 			name: "gles32", args: "<i> on|off|status", summary: "实验功能：让实例报告 GLES 3.2（只改报的版本）",
 			details: "实验功能。有的游戏在清单里要求 GLES 3.2，Play 商店按实例报的版本把 ModAVD（报 3.1）判成不兼容。" +
 				"on 把 ro.opengles.version 报成 196610（3.2），让商店放行；实际渲染仍是 3.1，走 Vulkan 的游戏能用，" +
@@ -572,7 +578,7 @@ func humanOf[T any](f func(io.Writer, *T)) func(io.Writer, any) {
 
 // ---- results defined by the CLI ----------------------------------------------------------------------------------
 
-// StatusResult is the `status` subset of emu.InstanceInfo (same JSON names, every field always present like there).
+// StatusResult is the `status` subset of emu.InstanceInfo (same JSON names and engine-specific fields).
 type StatusResult struct {
 	Index         int        `json:"index"`
 	Name          string     `json:"name"`
@@ -597,7 +603,9 @@ type StatusResult struct {
 	AdbAddress string    `json:"adb_address"`
 	Ports      emu.Ports `json:"ports"`
 	// DataSpace: emu.InstanceInfo.DataSpace (the data disk on the host, /data's free space after the last boot)
-	DataSpace emu.DataSpace `json:"data_space"`
+	DataSpace   emu.DataSpace      `json:"data_space"`
+	DataGrowth  *emu.DataGrowth    `json:"data_growth,omitempty"`
+	NextAppRoot *emu.AppRootStatus `json:"next_app_root,omitempty"`
 }
 
 // ErrorInfo is an error in JSON: the envelope's "error" and each stop --all failure.
@@ -931,7 +939,8 @@ func statusOf(in *emu.InstanceInfo) *StatusResult {
 	return &StatusResult{Index: in.Index, Name: in.Name, Status: in.Status, Running: in.Running, Booted: in.Booted, Window: in.Window,
 		Busy: in.Busy, PID: in.PID, Creation: in.Creation, CreationError: in.CreationError, CreationLog: in.CreationLog,
 		CreationProgress: in.CreationProgress, SetupStep: in.SetupStep, SetupProgress: in.SetupProgress,
-		SetupUnfinished: in.SetupUnfinished, Serial: in.Serial, AdbAddress: in.AdbAddress, Ports: in.Ports, DataSpace: in.DataSpace}
+		SetupUnfinished: in.SetupUnfinished, Serial: in.Serial, AdbAddress: in.AdbAddress, Ports: in.Ports, DataSpace: in.DataSpace,
+		DataGrowth: in.DataGrowth, NextAppRoot: in.NextAppRoot}
 }
 
 // ---- run functions -----------------------------------------------------------------------------------------------
@@ -1853,6 +1862,24 @@ func runPlayStore(c *cmdCtx) (any, error) {
 		return m.PlayStoreGSFID(c.ctx, i)
 	}
 	return m.PlayStore(c.ctx, i, action)
+}
+
+func runAppRoot(c *cmdCtx) (any, error) {
+	i, err := parseIndex(c.inv.pos[0])
+	if err != nil {
+		return nil, err
+	}
+	action := strings.ToLower(c.inv.pos[1])
+	switch action {
+	case "on", "off", "auto", "status":
+	default:
+		return nil, errs.New(errs.Usage, "只能是 on、off、auto 或 status").WithAdvice(findCommand("app-root").usageAdvice())
+	}
+	m, err := c.mgr()
+	if err != nil {
+		return nil, err
+	}
+	return m.AppRoot(c.ctx, i, action)
 }
 
 func runGLES32(c *cmdCtx) (any, error) {

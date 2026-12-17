@@ -263,7 +263,7 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	res.Warnings = col.Messages()
 	if res.nextRestart {
 		if opt.nextRestarted {
-			return res, errs.New(errs.LaunchFailed, "重启后仍未找到 KernelSU 或 ModAVD 模块，请检查启动日志")
+			return res, errs.New(errs.LaunchFailed, "重启后 KernelSU 设置仍未完成，请检查启动日志")
 		}
 		if m.bootStopped(i, res.qemu) {
 			return nil, errBootStopped
@@ -497,8 +497,10 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// the data prefetch of the launch (dataprefetch.go) ends with this start, whichever way it ends
 	endDataPrefetch := func() {}
 	defer func() { endDataPrefetch() }()
+	var nextIntent *nextServiceExpect
 	// A second round only when the qemu the first one adopted exited before Android was up (errAdoptedGone).
 	for round := 1; ; round++ {
+		nextIntent = nil
 		res, launchedAt, marker, mode = &StartResult{}, time.Time{}, nil, setupAdopted
 		var emulator, adopted *host.Process
 		var bootLock *host.FileLock
@@ -541,6 +543,11 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			prog.emit("launch", fmt.Sprintf("实例 %d 已在运行（pid %d），不重新开机", i, p.PID), progressLaunch)
 			adopted, adoptedAt = &p, time.Now()
 			mk, ok := m.readSetupMarker(i)
+			if ok && mk.matches(p) {
+				// The receipt requirement is not subject to the deadline on
+				// resuming ordinary boot tuning.
+				nextIntent = mk.NextServices
+			}
 			now := time.Now()
 			switch use, stale := setupMarkerUse(mk, ok, p, now); {
 			case use:
@@ -646,11 +653,13 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			res.launchWindow = launchWindow
 			mode = setupLaunched
 			res.LogFile = plan.logPath
+			nextIntent = plan.nextServices
 			// written before qemu shows up (a cancel may come first): until then it names qemu by its parent
 			// emulator.exe, and the deadline counts from the launch (qemu starts right after it; onQemu moves it to
 			// qemu's own start). Before the overlay: the round is published first.
 			marker = &setupMarker{EmulatorPID: p.PID, EmulatorCreated: p.Created, LogFile: plan.logPath,
-				Orientation: inst.Orientation(), ValidUntil: launchedAt.Add(window).Unix(), AliveMS: readyClockMS(), Round: roundID}
+				Orientation: inst.Orientation(), ValidUntil: launchedAt.Add(window).Unix(), AliveMS: readyClockMS(), Round: roundID,
+				NextServices: nextIntent}
 			roundPublished = m.writeSetupMarker(i, *marker) == nil
 			coverWindow(launchWindow, host.Process{})
 			if launchWindow && inst.Engine == engine.Next {
@@ -690,6 +699,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			}
 		}
 		qemu, err = m.waitBoot(waitCtx, i, timeout, emulator, adopted, res.LogFile, prog, observe, &stopSeen, early)
+		if err == nil && nextCreateNeedsADB(opt, mode, inst, settings.NextKernelSU) {
+			err = m.waitNextCreateADB(waitCtx, i, qemu, timeout-time.Since(launchedAt), onQemu)
+		}
 		closing := err == errBootClosing || context.Cause(waitCtx) == errBootClosing || m.bootWindowClosingFor(i, observed)
 		// The stop can finish before we first see QEMU or before the OS is done tearing down the process.
 		stopped := err == errBootStopped || context.Cause(waitCtx) == errBootStopped || newStop()
@@ -766,6 +778,20 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			settings.NextKernelSU = "off"
 		} else {
 			settings.NextKernelSU = "on"
+		}
+	}
+	var trackedServices *nextServiceBootRecord
+	if inst.NextPlay() {
+		tracked, err := m.trackNextServiceBoot(i, qemu, bootID, nextIntent)
+		if err != nil {
+			return launchedResult(res), m.startFailure(ctx, i, owed(err), unknownState)
+		}
+		trackedServices = tracked
+		if trackedServices != nil {
+			// This QEMU launched with KernelSU, irrespective of an edit
+			// made since the original Start (including after a failed one).
+			settings.NextKernelSU = "on"
+			ctx = context.WithValue(ctx, nextServiceBootKey{}, trackedServices)
 		}
 	}
 	rebooted := previous.guestRebooted(qemu, bootID)
@@ -846,7 +872,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	if ab.nextRestart {
 		res.nextRestart = true
-		prog.emit("ksu-restart", fmt.Sprintf("实例 %d：已安装 KernelSU，正在关机再开机以启用模块", i), progressIme)
+		prog.emit("ksu-restart", fmt.Sprintf("实例 %d：正在关机再开机以应用 KernelSU 更改", i), progressIme)
 		return res, nil
 	}
 	if ab.LinkerAliasUnknown {
@@ -920,6 +946,12 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			return launchedResult(res), m.startFailure(ctx, i, owed(err), unknownState)
 		}
 		m.Log.Warnf("实例 %d 开机后 /sdcard 在 %.0f 秒内一直写不进文件；先返回，稍后再写", i, sdcardMountWait.Seconds())
+	}
+	if trackedServices != nil && trackedServices.Expect.Proxy {
+		trackedServices.Verified = true
+		if err := m.writeNextServiceBoot(i, *trackedServices); err != nil {
+			return launchedResult(res), m.startFailure(ctx, i, owed(err), unknownState)
+		}
 	}
 	// The setup is done: status reports online from here, and the boot record below lets the boot watch register the
 	// instance with the default adb server. A bridge task says starting first (bridgeboot.go): no online in between.
@@ -1356,13 +1388,14 @@ func withSetupAdvice(err error, advice string) error {
 // as emulator.exe runs (qemu is not there yet, and a cancel can come first), completed with qemu once the boot wait
 // finds it. Process identity is PID plus creation time, so a reused PID never matches.
 type setupMarker struct {
-	QemuPID         uint32 `json:"qemu_pid,omitempty"`
-	QemuCreated     uint64 `json:"qemu_created,omitempty"`
-	EmulatorPID     uint32 `json:"emulator_pid,omitempty"`
-	EmulatorCreated uint64 `json:"emulator_created,omitempty"`
-	LogFile         string `json:"log_file,omitempty"`         // the emulator output of that boot
-	ClickedRotation *int   `json:"clicked_rotation,omitempty"` // Android quarter-turn supplied by the title bar
-	Orientation     string `json:"orientation,omitempty"`      // launch setting; config.ini may already describe the next boot
+	QemuPID         uint32             `json:"qemu_pid,omitempty"`
+	QemuCreated     uint64             `json:"qemu_created,omitempty"`
+	EmulatorPID     uint32             `json:"emulator_pid,omitempty"`
+	EmulatorCreated uint64             `json:"emulator_created,omitempty"`
+	LogFile         string             `json:"log_file,omitempty"`         // the emulator output of that boot
+	ClickedRotation *int               `json:"clicked_rotation,omitempty"` // Android quarter-turn supplied by the title bar
+	Orientation     string             `json:"orientation,omitempty"`      // launch setting; config.ini may already describe the next boot
+	NextServices    *nextServiceExpect `json:"next_services,omitempty"`
 	// ValidUntil (Unix seconds) is the deadline set by the start that launched the boot: qemu's start plus
 	// setupMarkerWindow of that start's boot timeout. 0 in markers of an older modavd (SetupMarkerMaxAge then).
 	ValidUntil int64 `json:"valid_until,omitempty"`

@@ -109,6 +109,8 @@ func TestDataSpaceInfo(t *testing.T) {
 		{"manual at 512, low", `{"dataDiskMode": "manual", ` + low(512) + `}`, 512, 500 * gb, dataStateLow, []string{"已是最大"}, nil},
 		{"file system behind", `{"dataSpace": {"freeBytes": 1073741824, "totalBytes": 32212254720, "sizeGb": 256, "fsBehind": true, "at": 1}}`,
 			256, 500 * gb, dataStateLow, []string{"新建一台实例"}, nil},
+		{"Next file system behind", "{\"engine\":\"next\",\"dataSpace\":{\"freeBytes\":1073741824,\"totalBytes\":31922909184,\"sizeGb\":32,\"fsBehind\":true}}",
+			32, 500 * gb, dataStateLow, []string{"实例状态", "数据盘扩容"}, []string{"resize2fs"}},
 		{"low reading of another size (raised since)", `{"dataDiskMode": "manual", ` + low(48) + `}`, 96, 500 * gb, "", nil, nil},
 		{"low wins over host low", `{` + low(256) + `}`, 256, gb, dataStateLow, nil, nil},
 	}

@@ -56,3 +56,56 @@ func TestCollectArknightsAndKernelLogs(t *testing.T) {
 		}
 	}
 }
+
+// A watch record written after logs\logcat was copied is still classified: before the section reads the logcats,
+// the running instance's logcat is taken fresh, so the raw text and the summary of the same ZIP both show it,
+// without full diagnostics.
+func TestCollectCarriesFreshResWatch(t *testing.T) {
+	f := newFixture(t, "full", testTempDir(t), "")
+	guardDials(t, f.adbPort)
+	setLimits(t, f.sc)
+	// no logcat on disk: only the fresh snapshot can carry the watch record
+	old, err := filepath.Glob(filepath.Join(f.root, "logs", "logcat-*.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range old {
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var l fakeLogcat
+	l.procStart("16:00:00.000", 3001, arkPkg, arkPkg)
+	l.watch("16:00:05.100", "Init failed 现场 begin pid=3001")
+	l.watch("16:00:05.102", "hot_update_list.json size=12345")
+	l.watch("16:00:05.103", "Init failed 现场 end")
+	raw := l.text()
+	s := f.adb.data.Serials["emulator-20010"]
+	if s.Shell == nil {
+		s.Shell = map[string]scenarioShell{}
+	}
+	// the recorded AOSP adb request of adbLive's logcat kind, independent of the quoting helper
+	s.Shell["export ANDROID_LOG_TAGS=''; exec logcat '-d' '-v' 'threadtime' '-b' 'main,system,crash,events'"] = scenarioShell{Out: raw}
+	f.adb.data.Serials["emulator-20010"] = s
+
+	res, _, files := runCollect(t, f)
+	const entry = "logs/logcat-mas_1-20260115-120000-live.txt"
+	if got := string(files[entry]); got != raw {
+		t.Errorf("%s = %q, want the fresh logcat", entry, got)
+	}
+	summary := summaryOf(t, files)
+	if summary != res.Summary {
+		t.Error("summary.txt and the result differ")
+	}
+	block := strings.Split(raw, "\n")
+	for _, want := range []string{
+		"  mas_1：现场 logcat 已补采（logs\\" + filepath.Base(entry) + "，",
+		"  mas_1：" + filepath.Base(entry) + " 第 2 行起",
+		"    " + block[1], // the begin line, as it is
+		"    " + block[3], // the end line
+	} {
+		if !strings.Contains(summary, want) {
+			t.Errorf("summary lacks %q:\n%s", want, summary)
+		}
+	}
+}

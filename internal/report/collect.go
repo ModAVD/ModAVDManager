@@ -209,7 +209,9 @@ type collector struct {
 	diagnostics       map[int]diagnostics.State
 	diagnosticBytes   map[int]int64
 	selectedMetadata  *jsonord.Value // filtered snapshot, used only for scoped reports
-	stagedLogcats     []stagedLogcat // the logcats emulatorLogs copied into the package, for arknightsLaunches
+	stagedLogcats     []stagedLogcat // the logcats in the package (emulatorLogs' copies and the fresh live snapshots), for arknightsLaunches
+	stagedLogs        []stagedLog    // the budgeted logs in the package: a later live snapshot may evict them
+	sharedLogBytes    int64          // bytes copied into the ordinary log pool (stagedLog.pool -1)
 	stageError        error          // a partial file could not be removed; do not pack it
 }
 
@@ -1582,6 +1584,16 @@ type logCandidate struct {
 	instance int // -1 means the ordinary shared pool
 }
 
+// stagedLog is one emulator log, logcat or bridge log copied into the package: what a later live snapshot may
+// evict, oldest first, to stay inside the same budget.
+type stagedLog struct {
+	pool  int    // logCandidate.instance: -1 the ordinary pool, else that diagnostic instance
+	kind  string // emu / logcat / bridge
+	stamp string
+	path  string
+	len   int64
+}
+
 func (c *collector) emulatorLogs() error {
 	c.section(`模拟器日志（logs\）`)
 	logDir := filepath.Join(c.root, root.LogsDir)
@@ -1732,6 +1744,7 @@ func (c *collector) emulatorLogs() error {
 			used += got
 			copied += got
 			count++
+			c.stagedLogs = append(c.stagedLogs, stagedLog{pool: id, kind: k.kind, stamp: k.stamp, path: staged, len: got})
 			if k.kind == "logcat" {
 				// a running instance's logcat grows while it is copied: the copy ends where the file went on
 				c.stagedLogcats = append(c.stagedLogcats, stagedLogcat{instance: k.name, stamp: k.stamp, path: staged, truncated: end.Size() > got})
@@ -1742,6 +1755,8 @@ func (c *collector) emulatorLogs() error {
 		}
 		if id >= 0 {
 			c.diagnosticBytes[id] = used
+		} else {
+			c.sharedLogBytes = used
 		}
 	}
 	c.L(fmt.Sprintf("共复制 %d 份，%s", count, formatSize(float64(copied))))
@@ -2368,6 +2383,180 @@ var (
 	deviceLine = regexp.MustCompile(`(?i)^emulator-([0-9]+)[\s\p{Z}]+(\S+)`)
 	focusLine  = regexp.MustCompile(`(?i)mCurrentFocus|mFocusedApp`)
 )
+
+// liveLogcatArgs is the fresh snapshot taken before the Arknights classification: the buffers the host capture
+// reads (logcatArgs in internal/emu), so the package gets what a running capture would have written.
+var liveLogcatArgs = []string{"-d", "-v", "threadtime", "-b", "main,system,crash,events"}
+
+// captureLiveLogcats stages a fresh logcat of each running selected instance before arknightsLaunches reads them.
+// The resource watch writes its records into the guest's main buffer; a boot that started no host capture (the
+// next engine's log step is still pending on-device verification, ENGINE-DESIGN §3.3c) or whose capture file is
+// not copied yet would leave the package without the watch record of a failure that just happened. Only an
+// instance whose live permit still holds is read, through liveAdb (the identity gate of the live section), and
+// the snapshot is named like a logs\logcat file: the summary and the raw text then come from the same ZIP.
+func (c *collector) captureLiveLogcats() {
+	if len(c.running) == 0 || c.adbPort == 5037 {
+		return
+	}
+	// only a server that already listens, as live(): never one of our own
+	ls, err := c.adbListeners()
+	if err != nil {
+		c.L("  现场 logcat 没补采：读不到 adb server 列表：" + errText(err))
+		return
+	}
+	listening := false
+	for _, l := range ls {
+		if l.port == c.adbPort {
+			listening = true
+			break
+		}
+	}
+	if !listening {
+		return // live() says why, once
+	}
+	stamp := c.now().Format("20060102-150405")
+	for _, t := range c.running {
+		if t.consolePort == 0 {
+			continue
+		}
+		if why := c.permitOutlived(t.name); why != "" {
+			c.L(fmt.Sprintf("  %s：现场 logcat 没补采（%s）", t.name, why))
+			continue
+		}
+		serial := "emulator-" + strconv.Itoa(t.consolePort)
+		var out bytes.Buffer
+		res, gateErr := c.liveAdb(t.name, serial, nativeTimeout, &out, "logcat", liveLogcatArgs...)
+		if gateErr != nil {
+			continue // the gate stopped the read and said why
+		}
+		name := "logcat-" + t.name + "-" + stamp + "-live.txt"
+		written := int64(-1)
+		if out.Len() > 0 {
+			p, n, err := c.stageLiveLogcat(t.name, name, out.Bytes())
+			if err != nil {
+				c.L("  现场 logcat 没存下：" + errText(err))
+				continue
+			}
+			if p == "" {
+				c.L(fmt.Sprintf("  %s：现场 logcat 没补采：日志预算已满", t.name))
+				continue
+			}
+			written = n
+			c.stagedLogcats = append(c.stagedLogcats, stagedLogcat{instance: t.name, stamp: stamp, path: p, truncated: res.TimedOut || n < int64(out.Len())})
+		}
+		switch {
+		case res.TimedOut && out.Len() > 0:
+			c.L(fmt.Sprintf("  %s：现场 logcat 补采超时（%d 秒），已读到的部分存下了", t.name, int(nativeTimeout.Seconds())))
+		case res.TimedOut:
+			c.L(fmt.Sprintf("  %s：现场 logcat 补采超时（%d 秒），没有输出", t.name, int(nativeTimeout.Seconds())))
+		case res.ExitCode != 0:
+			msg := netTrim(res.Stderr)
+			if msg == "" {
+				msg = "退出码 " + strconv.Itoa(res.ExitCode)
+			}
+			c.L(fmt.Sprintf("  %s：现场 logcat 补采失败：%s", t.name, msg))
+		case out.Len() == 0:
+			c.L(fmt.Sprintf("  %s：现场 logcat 没有输出", t.name))
+		case written < int64(out.Len()):
+			c.L(fmt.Sprintf("  %s：现场 logcat 已补采（logs\\%s，%d 字节，日志预算只留得下这么多）", t.name, name, written))
+		default:
+			c.L(fmt.Sprintf("  %s：现场 logcat 已补采（logs\\%s，%d 字节）", t.name, name, out.Len()))
+		}
+	}
+}
+
+// liveLogPool is the pool a live logcat of instance name is part of, and its budget: the instance's diagnostic
+// budget when diagnostics is on for it, the ordinary log budget otherwise, as emulatorLogs assigned the copies.
+func (c *collector) liveLogPool(name string) (pool int, capBytes int64) {
+	if i, ok := diagnosticIndex(name); ok && c.diagnostics[i].Enabled {
+		return i, diagnosticLogCapBytes
+	}
+	return -1, logCapBytes
+}
+
+// logPoolUsed is the bytes already staged in pool.
+func (c *collector) logPoolUsed(pool int) int64 {
+	if pool >= 0 {
+		return c.diagnosticBytes[pool]
+	}
+	return c.sharedLogBytes
+}
+
+// setLogPoolUsed records the bytes staged in pool.
+func (c *collector) setLogPoolUsed(pool int, n int64) {
+	if pool >= 0 {
+		if c.diagnosticBytes == nil {
+			c.diagnosticBytes = map[int]int64{}
+		}
+		c.diagnosticBytes[pool] = n
+		return
+	}
+	c.sharedLogBytes = n
+}
+
+// stageLiveLogcat writes a fresh live logcat of instance name as file in the package, inside its pool's budget:
+// when the pool is full, older copied logs of the same pool are evicted first (logcats before emulator logs,
+// oldest first, as emulatorLogs drops them). It returns "" and no error when the budget leaves no room at all.
+func (c *collector) stageLiveLogcat(name, file string, data []byte) (path string, written int64, err error) {
+	pool, capBytes := c.liveLogPool(name)
+	used := c.logPoolUsed(pool)
+	size := int64(len(data))
+	if size > capBytes {
+		size = capBytes
+	}
+	var order []int
+	for i, k := range c.stagedLogs {
+		if k.pool == pool {
+			order = append(order, i)
+		}
+	}
+	sort.SliceStable(order, func(a, b int) bool {
+		ki, kj := c.stagedLogs[order[a]], c.stagedLogs[order[b]]
+		oi, oj := ki.kind != "logcat", kj.kind != "logcat"
+		if oi != oj {
+			return !oi
+		}
+		return cultureCompare(ki.stamp, kj.stamp) < 0
+	})
+	gone := map[int]bool{}
+	for _, i := range order {
+		if used+size <= capBytes {
+			break
+		}
+		k := c.stagedLogs[i]
+		if err := os.Remove(k.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", 0, err
+		}
+		used -= k.len
+		gone[i] = true
+		if k.kind == "logcat" {
+			c.stagedLogcats = slices.DeleteFunc(c.stagedLogcats, func(l stagedLogcat) bool { return l.path == k.path })
+		}
+	}
+	if len(gone) > 0 {
+		c.L(fmt.Sprintf("  日志预算不足，为现场 logcat 丢掉了最旧的 %d 份", len(gone)))
+	}
+	kept := c.stagedLogs[:0]
+	for i, k := range c.stagedLogs {
+		if !gone[i] {
+			kept = append(kept, k)
+		}
+	}
+	c.stagedLogs = kept
+	if size == 0 {
+		c.setLogPoolUsed(pool, used)
+		return "", 0, nil
+	}
+	p := filepath.Join(c.stage, root.LogsDir, file)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return "", 0, err
+	}
+	if err := os.WriteFile(p, data[:size], 0o644); err != nil {
+		return "", 0, err
+	}
+	c.setLogPoolUsed(pool, used+size)
+	return p, size, nil
+}
 
 // liveCommands are the commands run on each running instance, with the tag of their file. dmesg is not in
 // collect-info.ps1 (the parity tests leave it out, goOnlyLiveTag): the guest kernel's view of the disks is wanted for

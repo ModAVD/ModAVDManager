@@ -29,7 +29,7 @@ import (
 func TestNextModuleArchiveAndVersion(t *testing.T) {
 	data := []byte("alias")
 	rec := linkerAliasRecord{OrigSHA256: guestpatch.SHA256Hex([]byte("original")), FixSHA256: guestpatch.SHA256Hex(data)}
-	b, err := nextModuleZip(rec, data, nil)
+	b, err := nextModuleZip(rec, data, nil, noServices(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestNextModuleArchiveAndVersion(t *testing.T) {
 		}
 		*field = old
 	}
-	if _, err = nextModuleZip(rec, []byte("bad"), nil); err == nil {
+	if _, err = nextModuleZip(rec, []byte("bad"), nil, noServices(t)); err == nil {
 		t.Fatal("corrupt module accepted")
 	}
 }
@@ -194,6 +194,9 @@ func TestNextPlayBootAndAlias(t *testing.T) {
 		t.Fatal("accepted the old bundle directory")
 	}
 	for _, file := range files {
+		if file.IsManager {
+			continue
+		}
 		writeTestFile(t, filepath.Join(dir, file.Name), "fake")
 	}
 	if !r.NextKernelSUStatus().Installed {
@@ -222,7 +225,7 @@ func TestNextPlayBootAndAlias(t *testing.T) {
 			if version == "" {
 				return 127
 			}
-			fmt.Fprintf(out, "installed\noriginal=%s\nalias=%s\nversionCode=%s\n%s  linker64.alias", guestpatch.SHA256Hex(orig), fix, version, fix)
+			fakeModuleProbe(out, guestpatch.SHA256Hex(orig), fix, version)
 		case strings.Contains(cmd, "MODAVD_MODULE_INSTALLED"):
 			installs++
 			fmt.Fprintln(out, "MODAVD_MODULE_INSTALLED")
@@ -303,6 +306,7 @@ func TestNextLibraryPendingAdopt(t *testing.T) {
 			}
 			fmt.Fprintln(out, nextPendingMarker)
 			fmt.Fprintf(out, "original=%s\nalias=%s\nversionCode=%d\n%s  linker64.alias\n", orig, fix, nextModuleVersion, fix)
+			fmt.Fprintln(out, guestpatch.SHA256Hex([]byte(nextBootCompleted))+"  boot-completed.sh")
 			if pendingNDK {
 				fmt.Fprintln(out, guestpatch.SHA256Hex([]byte("old"))+"  libndk_translation.so")
 			}

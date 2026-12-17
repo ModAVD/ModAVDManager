@@ -507,6 +507,7 @@ async function card(inst, { preview = true, caps, check } = {}) {
   const opened = [];
   const fetches = [];
   const toasts = [];
+  const dialogs = [];
   const m = await load('cards.js', {
     'api.js': { api: {
       post: async (path, body) => {
@@ -516,7 +517,7 @@ async function card(inst, { preview = true, caps, check } = {}) {
     } },
     'dom.js': dom,
     'format.js': Object.fromEntries(['label', 'ownTitle', 'stripInst', 'pct', 'cfgText', 'quoted', 'defaultName', 'uptime', 'dur', 'diskCompactText', 'diskReclaimText', 'playStoreText', 'ksuText', 'gles32Text'].map((k) => [k, (x) => typeof x === 'string' ? x : ''])),
-    'ui.js': { toast: (o) => toasts.push(o), toastError: noop, copyText: noop, openMenu: noop },
+    'ui.js': { toast: (o) => toasts.push(o), toastError: noop, copyText: noop, openMenu: noop, openDialog: (o) => { dialogs.push(o); return { close: noop }; } },
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: () => null },
     'viewer.js': { openViewer: noop, openLogs: noop },
@@ -538,7 +539,7 @@ async function card(inst, { preview = true, caps, check } = {}) {
   m.mod.initGrid(h('div'));
   const c = m.mod.makeCard(3);
   m.mod.updateCard(c, full);
-  return { ...m, c, inst: full, posts, opened, fetches, toasts };
+  return { ...m, c, inst: full, posts, opened, fetches, toasts, dialogs };
 }
 
 const tline = (c) => all(c.el).find((x) => x.className === 'card-tline');
@@ -641,6 +642,31 @@ test('the Play image menu offers offline compaction and clone without store tran
     assert.equal(off.labels.includes(label), false, label);
     assert.equal(on.labels.includes(label), false, label);
   }
+});
+
+test('only next offers app root and asks about both risks before enabling it', async () => {
+  const entry = '允许给应用 root…';
+  assert.equal((await menu({})).named(entry), undefined);
+  const show = (state) => menu({ engine: 'next', next_app_root: state }, { caps: NEXT_CAPS });
+  assert.equal((await show({ blocked: true })).named(entry).disabled, true);
+  const m = await show({ enabled: false });
+  m.named(entry).run();
+  assert.equal(m.posts.length, 0);
+  const d = m.dialogs[0];
+  assert.match(d.body.textContent, /读写整台实例的数据/);
+  assert.match(d.body.textContent, /游戏可能查到.*KernelSU/);
+  await d.onSubmit();
+  assert.deepEqual(m.posts, [{ path: '/api/instances/3/app-root', body: { enabled: true } }]);
+  const on = await show({ enabled: true, manager_installed: true });
+  const off = on.named('关闭「允许给应用 root」…');
+  assert.match(off.hint, /已安装/);
+  off.run();
+  assert.match(on.dialogs[0].body.textContent, /清除.*重启/);
+  // An unreadable state file keeps the real grants: no switch-off that can only fail.
+  const bad = await show({ enabled: true, unreadable: true });
+  assert.equal(bad.named('关闭「允许给应用 root」…'), undefined);
+  assert.equal(bad.named('应用 root').disabled, true);
+  assert.match(bad.named('应用 root').hint, /读不出/);
 });
 
 test('the classic menu keeps every item (no caps, preview on or off)', async () => {

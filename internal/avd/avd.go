@@ -431,6 +431,15 @@ func DataDiskAutoMeta(meta *jsonord.Obj) bool {
 	return s != DataDiskManual
 }
 
+// AutoDataTarget is the configured target for auto, which never lowers a
+// valid larger requested size.
+func AutoDataTarget(current int, ok bool) int {
+	if ok && current > AutoDataPartitionGB && current <= MaxDataPartitionGB {
+		return current
+	}
+	return AutoDataPartitionGB
+}
+
 // DPIMeta is the density set for the instance with metadata meta (DPIKey), 0 when none is: the resolution's own.
 func DPIMeta(meta *jsonord.Obj) int {
 	if n, ok := meta.Get(DPIKey).Int(); ok && slices.Contains(DPIChoices, int(n)) {
@@ -912,8 +921,7 @@ type CreateOptions struct {
 	DPI             int    // 0 = the resolution's density; else one of DPIChoices (DPIKey)
 	Orientation     string // "" = landscape; OrientationChoices
 	// DataDiskManual: DataPartitionGB is a size the user chose (dataDiskMode manual); otherwise the data disk grows by
-	// itself (dataDiskMode auto; the caller passes AutoDataPartitionGB). The new engine is always recorded as manual:
-	// it has no automatic growth.
+	// itself (dataDiskMode auto; the caller passes AutoDataPartitionGB).
 	DataDiskManual bool
 	// Creating also sets instances.<i>.creationState = "creating" (emu's create setup), in the same write as the other
 	// keys: the instance is never listed without it.
@@ -1076,9 +1084,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 			opt.Regional.Set(meta)
 		}
 		mode := DataDiskAuto
-		if opt.DataDiskManual || spec.Kind != engine.Classic {
-			// The new engine has no automatic growth (ENGINE-DESIGN §7.10): its
-			// data disk is recorded as a fixed size, classic keeps its mode.
+		if opt.DataDiskManual || spec.Kind == engine.Next && nextImageTag(cfg) != "google_apis_playstore" {
 			mode = DataDiskManual
 		}
 		meta.Set(DataDiskModeKey, jsonord.NewString(mode))
@@ -1262,17 +1268,32 @@ type UpdateOptions struct {
 	DPI         *int
 	Orientation *string
 	// DataPartitionGB raises disk.dataPartition.size (modavd only; AUTO-MAS cannot change it): within
-	// MinDataPartitionGB..MaxDataPartitionGB and never below the current value. The emulator (sdk-mas36 on) grows the
-	// disk image at the next boot without touching the data, and the boot's after-boot step grows the file system.
+	// MinDataPartitionGB..MaxDataPartitionGB and never below the current value. The classic emulator or the manager
+	// (Next) grows the disk image at the next launch, and the after-boot step grows the file system.
 	// It makes the data disk manual (dataDiskMode manual).
 	DataPartitionGB *int
 	// DataDiskAuto makes the data disk automatic (dataDiskMode auto) and raises it to AutoDataPartitionGB unless it is
 	// larger already. Not together with DataPartitionGB.
 	DataDiskAuto bool
+	// growIfAuto is the automatic boot-time update, not a user selecting auto.
+	growIfAuto bool
+	// DataDiskExistingGB is the ceil of a verified Next qcow2 capacity. The
+	// manager supplies it only with the instance stopped and start lock held.
+	// It permits reducing a failed *requested* target, never the existing disk.
+	DataDiskExistingGB int
 	// Sound sets the instance's sound mode from its next boot (ModAVD/ModAVD#373): instances.<i>.sound (SoundKey) and
 	// config.ini's hw.audioInput / hw.audioOutput as a windowed boot has them (SoundConfig; each boot writes its own,
 	// ApplySound).
 	Sound *SoundMode
+}
+
+// GrowAutomaticDataDisk raises a currently automatic disk for the next boot.
+// A zero size means nothing was applied. A user explicitly selecting auto
+// uses Update with DataDiskAuto instead.
+func GrowAutomaticDataDisk(r *root.Root, i int) (int, error) {
+	applied, err := Update(r, i, UpdateOptions{DataDiskAuto: true, growIfAuto: true})
+	to, _ := applied["data_partition_gb"].(int)
+	return to, err
 }
 
 // Update validates requested settings and returns the applied values for the next boot.
@@ -1297,9 +1318,13 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		return nil, errs.Newf(errs.Unsupported, "实例 %d 的引擎 %q 这一版不认识，不能修改设置", i, in.Engine)
 	}
 	if in.Engine == engine.Next && (opt.DataPartitionGB != nil || opt.DataDiskAuto) {
-		// The data disk of a next instance belongs to the engine (ENGINE-DESIGN §7.4, §7.10).
-		return nil, errs.New(errs.Unsupported, "新引擎第一版不支持改数据盘大小或磁盘模式").
-			WithAdvice("要改大小就删掉实例重建")
+		spec, err := EngineSpec(in.Engine)
+		if err != nil {
+			return nil, err
+		}
+		if !spec.Disk.Grow || !in.NextPlay() {
+			return nil, errs.New(errs.Unsupported, "这个系统镜像不支持改数据盘大小或磁盘模式")
+		}
 	}
 	if opt.Sound != nil && !opt.Sound.Valid() {
 		return nil, soundModeInvalid()
@@ -1351,6 +1376,28 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 	}
 	var dataArg *int
 	currentData, currentOK := in.DataPartitionGB()
+	if opt.growIfAuto {
+		// The loose preview at launch can look automatic when metadata is
+		// briefly unreadable. Only a fresh strict read under the config lock
+		// can authorize this write. A valid legacy record has no mode key.
+		meta, err := r.ReadInstanceMeta(i)
+		if err != nil {
+			return nil, err
+		}
+		if meta == nil {
+			return nil, nil
+		}
+		mode := meta.Get(DataDiskModeKey)
+		if mode != nil {
+			s, ok := mode.Str()
+			if !ok || s != DataDiskAuto {
+				return nil, nil
+			}
+		}
+		if !currentOK || currentData >= AutoDataPartitionGB {
+			return nil, nil
+		}
+	}
 	if currentOK {
 		dataArg = &currentData
 	}
@@ -1358,9 +1405,9 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		dataArg = opt.DataPartitionGB
 	}
 	if opt.DataDiskAuto {
-		auto := AutoDataPartitionGB
-		if currentOK && currentData > auto && currentData <= MaxDataPartitionGB {
-			auto = currentData // larger already: kept
+		auto := AutoDataTarget(currentData, currentOK)
+		if in.Engine == engine.Next {
+			auto = max(auto, opt.DataDiskExistingGB)
 		}
 		dataArg = &auto
 	}
@@ -1369,9 +1416,13 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		return nil, err
 	}
 	// The image can only grow: the emulator never shrinks it, and a file system cannot be shrunk online.
-	if opt.DataPartitionGB != nil && currentOK && data < currentData {
+	floor, floorOK := currentData, currentOK
+	if in.Engine == engine.Next && opt.DataDiskExistingGB > 0 {
+		floor, floorOK = opt.DataDiskExistingGB, true
+	}
+	if opt.DataPartitionGB != nil && floorOK && data < floor {
 		return nil, errs.Newf(errs.InvalidArgument, "数据盘上限只能改大：实例 %d 现在是 %d GB，不能改成 %d GB", i,
-			currentData, data)
+			floor, data)
 	}
 	if _, err := r.ReadMetadata(); err != nil {
 		return nil, err

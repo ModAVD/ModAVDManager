@@ -58,6 +58,7 @@ type backend interface {
 	// bridge, the root has not got the files ...), quick enough for a request.
 	PlayStore(ctx context.Context, i int, action string) (*emu.PlayStoreResult, error)
 	PlayStoreCheck(i int, action string) error
+	AppRoot(ctx context.Context, i int, action string) (*emu.AppRootStatus, error)
 	// PlayStoreGSFID is `modavd playstore <i> gsfid`: a few seconds on a running instance.
 	PlayStoreGSFID(ctx context.Context, i int) (*emu.PlayStoreGSFIDResult, error)
 	// KernelSU is `modavd ksu <i> install|uninstall|status` plus batch module install/list/remove.

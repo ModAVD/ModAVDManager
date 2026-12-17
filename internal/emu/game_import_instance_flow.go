@@ -163,6 +163,13 @@ func (m *Manager) importFromInstance(ctx context.Context, target int, source gam
 			return nil, err
 		}
 		dst = &d
+		// Before boot the configured capacity is only a target. A pending
+		// resize (or a failed guest step) must not count as writable space.
+		if dstIn.NextPlay() {
+			if err := m.precheckImportDisk(ctx, dstIn, dst, need, progress); err != nil {
+				return nil, err
+			}
+		}
 	} else if b, ok := m.claimTemporary(target); ok {
 		// Browsing started the target; the import keeps it for the move and shuts it down at the end.
 		started = append(started, b)

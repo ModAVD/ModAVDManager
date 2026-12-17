@@ -413,7 +413,7 @@ func TestSetAppProxyRechecksEngineAtWrite(t *testing.T) {
 	t.Cleanup(func() { readInstanceEngine = saved })
 	on, server := true, "socks5://127.0.0.1:9"
 	_, err = m.SetAppProxy(t.Context(), i, appproxy.Change{Enabled: &on, Server: &server})
-	if errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "新引擎第一版不支持按应用走代理") {
+	if errs.CodeOf(err) != errs.NotReady || !strings.Contains(err.Error(), "实例引擎已变更") {
 		t.Fatalf("proxy written despite the engine: %v", err)
 	}
 	if after, _ := os.ReadFile(m.Root.MetadataPath()); string(after) != string(before) {

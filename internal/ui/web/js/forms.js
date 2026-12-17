@@ -422,7 +422,9 @@ export function openSettings(i, field) {
   const initKeepalive = cfg.app_keepalive === true;
   const keepalive = h('input', { type: 'checkbox', id: 's-keepalive', checked: initKeepalive, 'aria-describedby': 's-keepalive-h' });
   const keepaliveRow = inputRow(t('应用保活'), h('span', { class: 'checkbox p-switch' }, keepalive),
-    hint(t('下次开机生效。关闭时，第三方应用退到后台满 60 秒后结束，切回前台会取消计时。'), 's-keepalive-h'));
+    hint(inst0.engine_caps?.proxy_next_boot
+      ? t('新引擎要冷启动后生效。关闭时，第三方应用退到后台满 60 秒后结束，切回前台会取消计时。')
+      : t('下次开机生效。关闭时，第三方应用退到后台满 60 秒后结束，切回前台会取消计时。'), 's-keepalive-h'));
   const diagnosticsRow = inputRow(t('诊断模式'), h('span', { class: 'checkbox p-switch' }, diagnostics),
     hint(t('立即生效。历史日志上限 4 GiB、客体内存最多增加 48 MiB；日志可能包含账号信息，仅保存在本机。'), 's-diagnostics-h'));
   // The after-boot steps of these switches do not run on every engine: hide the row there, as the menu hides its items.
@@ -442,8 +444,10 @@ export function openSettings(i, field) {
   const diskEditable = !caps || caps.disk?.grow;
   const diskAuto0 = cfg.data_disk_mode !== 'manual';
   const diskGB0 = cfg.data_partition_gb || 16;
-  // the size can only grow
-  const disk = diskField('s', cfg.data_disk_mode, diskGB0, Math.max(16, diskGB0));
+  // A deferred target may be lowered to the actual size, never below it.
+  const actualBytes = inst0.data_growth?.actual_bytes;
+  const diskFloor = actualBytes > 0 ? Math.ceil(actualBytes / (2 ** 30)) : diskGB0;
+  const disk = diskField('s', cfg.data_disk_mode, diskGB0, Math.max(16, diskFloor));
   if (!diskEditable) for (const row of disk.rows) row.hidden = true;
   const performance = performanceFields('s', cfg, caps?.memory_choices?.length ? caps.memory_choices : MEM);
   const display = displayFields('s', cfg);
@@ -715,6 +719,7 @@ function infoRows(inst, diskAction, diskRows = []) {
     [t('端口'), t('控制台 {console} · adb {adb} · gRPC {grpc}', { console: p.console, adb: p.adb, grpc: p.grpc })],
     [t('数据盘'), cfg.data_disk_mode === 'manual' ? t('{gb} GB（指定大小）', { gb: cfg.data_partition_gb }) : t('自动扩盘（{gb} GB）', { gb: cfg.data_partition_gb }),
       inst.data_space && inst.data_space.host_bytes >= 0 ? t('电脑上实际占 {size}', { size: fmtBytes(inst.data_space.host_bytes) }) : '', diskAction],
+    ...(inst.data_growth ? [[t('数据盘扩容'), inst.data_growth.message, inst.data_growth.advice || '']] : []),
     ...diskRows,
     [t('显示'), cfg.width ? `${cfg.width}×${cfg.height} · ${cfg.dpi} dpi` : '—'],
     ...(gpuMode ? [[t('渲染方式'), gpuMode]] : []),

@@ -8,7 +8,8 @@ package emu
 // inode tables, on 11-11), so the host only pays for what the guest writes and the guest always has room, without
 // waiting for a boot. An instance made before the modes (no dataDiskMode) is automatic too: the next start raises its
 // data partition to the automatic size before it launches qemu (applyAutoDisk), through avd.Update like
-// `set --data-gb`, the emulator grows the disk image at that launch and growData grows the file system after boot.
+// `set --data-gb`. The classic emulator or prepareNextDataDisk grows the image at that launch and growData grows
+// the file system after boot.
 //
 // Manual: the size stays what the user set.
 //
@@ -26,6 +27,7 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
+	"modavd/internal/root"
 )
 
 const (
@@ -53,6 +55,8 @@ const (
 var (
 	hostDiskFree  = host.DiskFree
 	hostAllocated = host.AllocatedFileBytes
+	// This preview is only a cheap way to skip a needless config lock.
+	autoDiskPreviewMeta = (*root.Root).InstanceMeta
 )
 
 // dataSpaceRecord is instances.<i>.dataSpace.
@@ -113,8 +117,7 @@ func (m *Manager) writeDataSpace(i int, rec dataSpaceRecord) error {
 }
 
 // applyAutoDisk is the step before a launch: an automatic data disk below the automatic size (an instance made before
-// the modes) is raised to it now; the emulator grows the disk image at this launch. Only logs; a failure never stops
-// the start.
+// the modes) is raised to it now. This updates the config only; the engine-specific image step follows.
 func (m *Manager) applyAutoDisk(i int) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -128,16 +131,22 @@ func (m *Manager) applyAutoDisk(i int) {
 	if m.skipDiskStep(in, func(d engine.DiskOps) bool { return d.Grow }, "数据盘自动扩盘") {
 		return
 	}
+	if in.Engine == engine.Next && !in.NextPlay() {
+		return
+	}
 	current, ok := in.DataPartitionGB()
-	to := autoDiskTarget(avd.DataDiskAutoMeta(m.Root.InstanceMeta(i)), current, ok)
+	to := autoDiskTarget(avd.DataDiskAutoMeta(autoDiskPreviewMeta(m.Root, i)), current, ok)
 	if to == 0 {
 		return
 	}
-	if _, err := avd.Update(m.Root, i, avd.UpdateOptions{DataDiskAuto: true}); err != nil {
+	raised, err := avd.GrowAutomaticDataDisk(m.Root, i)
+	if err != nil {
 		m.Log.Warnf("实例 %d 数据盘没能改成自动扩盘（%d GB → %d GB）: %v；可以手动 modavd set %d --data-gb auto", i, current, to, err, i)
 		return
 	}
-	m.Log.Infof("实例 %d 数据盘自动扩盘：开机前从 %d GB 扩到 %d GB（按实际写入占宿主盘）", i, current, to)
+	if raised > 0 {
+		m.Log.Infof("实例 %d 数据盘自动扩盘：开机前从 %d GB 扩到 %d GB（按实际写入占宿主盘）", i, current, raised)
+	}
 }
 
 // checkDataSpace is the after-boot step: grow the file system to its disk (growData), then record /data's free space.
@@ -158,7 +167,11 @@ func (m *Manager) recordDataSpace(i int, size dataSize, behind bool) {
 	}
 	rec := dataSpaceRecord{FreeBytes: size.FreeBytes, TotalBytes: size.TotalBytes, FSBehind: behind, At: time.Now().Unix()}
 	if in, err := avd.Get(m.Root, i); err == nil {
-		if gb, ok := in.DataPartitionGB(); ok && size.Device >= int64(gb)<<30-dataSizeSlack {
+		gb, ok := in.DataPartitionGB()
+		if hdr, hostOK := nextDiskHeader(in); hostOK {
+			gb, ok = int(hdr.VirtualSize>>30), true
+		}
+		if ok && size.Device >= int64(gb)<<30-dataSizeSlack {
 			rec.SizeGB = gb
 		}
 	}
@@ -231,7 +244,10 @@ func dataSpaceInfo(i int, meta *jsonord.Obj, current int, hostFree int64) DataSp
 	case d.Low:
 		d.State = dataStateLow
 		d.Message = fmt.Sprintf("数据盘只剩 %s（共 %s）", gib(space.FreeBytes), gib(space.TotalBytes))
+		kind, _ := engine.Of(meta)
 		switch {
+		case space.FSBehind && kind == engine.Next:
+			d.Advice = "数据盘的文件系统没有扩满，请查看实例状态中的数据盘扩容提示"
 		case space.FSBehind:
 			d.Advice = "这台的数据盘是 0.36 之前按 16 GB 及以下建的，文件系统扩不过去；要更大只能新建一台实例再搬游戏"
 		case current >= avd.MaxDataPartitionGB:

@@ -4,11 +4,13 @@ package emu
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -27,6 +29,9 @@ func nextCompactChild(fault string, args []string) int {
 	switch args[0] {
 	case "info":
 		top := qemuImgInfoResult{Format: "qcow2", BackingFilename: "userdata.img", BackingFilenameFmt: "raw"}
+		if hdr, err := readQcow2Header(path); err == nil {
+			top.VirtualSize = hdr.VirtualSize
+		}
 		if !tmp {
 			switch fault {
 			case "noBacking":
@@ -79,17 +84,40 @@ func nextCompactChild(fault string, args []string) int {
 				return 3
 			}
 			return 2
-		case fault == "skip":
+		case fault == "skip", fault == "grow":
 			fmt.Print(`{"allocated-clusters":1}`)
 		default:
 			fmt.Print(`{"check-errors":0}`)
 		}
 	case "convert":
-		if !tmp || compactTestImage(path, 4096) != nil {
+		b, err := os.ReadFile(args[len(args)-2])
+		if !tmp || err != nil || len(b) < 4096 || os.WriteFile(path, b[:4096], 0600) != nil {
 			return 94
 		}
 		if fault == "convert" {
 			return 7
+		}
+	case "resize":
+		if len(args) != 5 || args[1] != "-f" || args[2] != "qcow2" || filepath.Base(args[3]) != "userdata.cmp" {
+			return 95
+		}
+		if fault == "resize" {
+			return 7
+		}
+		if fault == "unchanged" {
+			return 0
+		}
+		virtual, err := strconv.ParseUint(args[4], 10, 64)
+		if err != nil {
+			return 96
+		}
+		b, err := os.ReadFile(args[3])
+		if err != nil || len(b) < 32 {
+			return 97
+		}
+		binary.BigEndian.PutUint64(b[24:], virtual)
+		if os.WriteFile(args[3], b, 0600) != nil {
+			return 98
 		}
 	case "compare":
 		if fault == "different" {

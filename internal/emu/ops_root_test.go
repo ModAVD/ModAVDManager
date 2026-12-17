@@ -284,7 +284,7 @@ func TestOpsCheckOnEmptyRoot(t *testing.T) {
 	}
 	t.Logf("check: %s", b)
 
-	err = m.precheckBeforeLaunch(ctx, engine.Classic)
+	err = m.precheckBeforeLaunch(ctx, engine.Classic, m.diskItemNow)
 	if errs.CodeOf(err) != errs.NotReady {
 		t.Fatalf("precheck on an empty root: %v (%s)", err, errs.CodeOf(err))
 	}

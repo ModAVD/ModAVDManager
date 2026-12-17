@@ -105,7 +105,8 @@ type InstanceInfo struct {
 	PlayStore bool `json:"play_store"`
 	// PlayStorePartial: an install failed and could not take back all it put in (the record is "partial"); uninstall
 	// removes what is there, another install completes it.
-	PlayStorePartial bool `json:"play_store_partial"`
+	PlayStorePartial bool           `json:"play_store_partial"`
+	NextAppRoot      *AppRootStatus `json:"next_app_root,omitempty"`
 	// KernelSU: KernelSU was enabled on this instance (mas-avd.json instances.<i>.kernelsu, set by `ksu <i> install`,
 	// cleared by uninstall; kernelsu.go). Read from that record only; `ksu <i> status` asks the guest.
 	KernelSU        bool `json:"kernelsu"`
@@ -175,6 +176,9 @@ type InstanceInfo struct {
 	// DataSpace is the data disk's host side and /data's free space after the last boot (autogrow.go; the guest is not
 	// asked).
 	DataSpace DataSpace `json:"data_space"`
+	// DataGrowth describes pending Next disk or guest growth. Omitted on
+	// classic and after confirmed growth.
+	DataGrowth *DataGrowth `json:"data_growth,omitempty"`
 }
 
 // EngineCaps is what an instance's engine can do, as the page needs it
@@ -199,13 +203,11 @@ type EngineCaps struct {
 	PlayStore       bool `json:"play_store"`
 	KernelSU        bool `json:"kernelsu"`
 	GuestLibPatches bool `json:"guest_lib_patches"`
-	// AppProxy, AppKeepalive and Diagnostics: the after-boot steps of the
-	// per-app proxy, app keepalive and diagnostic logs. The new engine's
-	// first version runs none of them, so their settings are refused
-	// there (afterBootNext).
-	AppProxy     bool `json:"app_proxy"`
-	AppKeepalive bool `json:"app_keepalive"`
-	Diagnostics  bool `json:"diagnostics"`
+	// Next Play applies the per-app proxy at cold boot, not at save time.
+	AppProxy      bool `json:"app_proxy"`
+	ProxyNextBoot bool `json:"proxy_next_boot,omitempty"`
+	AppKeepalive  bool `json:"app_keepalive"`
+	Diagnostics   bool `json:"diagnostics"`
 	// GLES32: the reported OpenGL ES 3.2 switch (it needs the execution
 	// bridge's writable system image).
 	GLES32 bool `json:"gles32"`
@@ -396,7 +398,7 @@ type StartOptions struct {
 	installerXStockRecovery bool
 	// kernelSURamdisk is a private trial boot override used during KernelSU installation.
 	kernelSURamdisk string
-	nextRestarted   bool // one cold restart at most for first Play setup
+	nextRestarted   bool // one cold restart for Play setup or app root revocation
 	// creating: create's own first boot (crud.go), which may boot an instance whose metadata says creating.
 	creating bool
 	// noAutoTrim: the caller trims itself after this boot (disk reclaim, reclaim.go), so the boot's

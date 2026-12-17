@@ -98,7 +98,7 @@ func TestUpdateRechecksEngineAtWrite(t *testing.T) {
 	t.Cleanup(func() { readInstanceEngine = saved })
 	on := true
 	_, err = m.Update(context.Background(), i, UpdateRequest{AppKeepalive: &on})
-	if errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "新引擎第一版不支持应用保活") {
+	if errs.CodeOf(err) != errs.NotReady || !strings.Contains(err.Error(), "实例引擎已变更") {
 		t.Fatalf("keepalive written despite the engine: %v", err)
 	}
 	if after, _ := os.ReadFile(m.Root.MetadataPath()); string(after) != string(before) {

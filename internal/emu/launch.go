@@ -115,12 +115,13 @@ func skipBootAnim(headless, bootCover bool) bool { return headless || bootCover 
 // launchOptions are the per-boot choices of buildLaunchArgs. The zero value is a windowed boot without sound or
 // screenshot folder.
 type launchOptions struct {
-	nextPlay    bool
-	nextRamdisk string
-	headless    bool   // no window
-	sound       bool   // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
-	savePath    string // -save-path; "" leaves it out
-	gpuMode     string // config.ini hw.gpu.mode; only the new engine reads it (nextGPU)
+	nextPlay      bool
+	nextRamdisk   string
+	nextServiceID string
+	headless      bool   // no window
+	sound         bool   // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
+	savePath      string // -save-path; "" leaves it out
+	gpuMode       string // config.ini hw.gpu.mode; only the new engine reads it (nextGPU)
 }
 
 // tscNoWatchdogArgs keeps the guest on the TSC clocksource for the whole run (ModAVD/ModAVD#110). WHPX gives the
@@ -136,11 +137,12 @@ var tscNoWatchdogArgs = []string{"-append", "tsc=nowatchdog"}
 
 // launchPlan is what prepareLaunch settled before emulator.exe is started.
 type launchPlan struct {
-	engine   engine.Kind
-	args     []string
-	env      []string // added to emulatorEnv: KeepGuestTimeZoneEnv (regionalLaunch), modavd.toml's (EmulatorEnv), the keymap's
-	logPath  string
-	memoryMB int
+	engine       engine.Kind
+	args         []string
+	env          []string // added to emulatorEnv: KeepGuestTimeZoneEnv (regionalLaunch), modavd.toml's (EmulatorEnv), the keymap's
+	logPath      string
+	memoryMB     int
+	nextServices *nextServiceExpect // snapshot of the rooted Next launch, not its later settings
 }
 
 // prepareLaunch is AUTO-MAS _launch up to the Popen: the root's ports, components, another root's instance on our
@@ -174,12 +176,24 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 	if p, where, found := m.otherRootInstance(ports, i); found {
 		return nil, otherRootBusy(i, p, where)
 	}
-	if err := m.precheckBeforeLaunch(ctx, k); err != nil {
+	nextGrow := k == engine.Next && inst.NextPlay() && settings.NextKernelSU != "off" && spec.Disk.Grow
+	if err := m.precheckBeforeLaunch(ctx, k, func() CheckItem {
+		return m.launchDiskItem(inst, spec, nextGrow)
+	}); err != nil {
 		return nil, err
 	}
-	// 自动扩盘: an automatic data disk below the automatic size is raised now, the emulator grows the disk at this
-	// launch (autogrow.go; never stops the start)
-	m.applyAutoDisk(i)
+	// Classic grows its own image at launch. Next only reads the size on first creation;
+	// an existing disk needs a checked offline rewrite before handing it to the launcher.
+	if k == engine.Next {
+		if nextGrow {
+			m.applyAutoDisk(i)
+			if err := m.prepareNextDataDisk(ctx, i, spec); err != nil {
+				return nil, errs.Wrap(errs.CodeOf(err), err, "新引擎数据盘扩容失败："+err.Error())
+			}
+		}
+	} else {
+		m.applyAutoDisk(i)
+	}
 	// -memory is the instance's own setting, not one guessed per game
 	memoryMB := avd.MemoryFor(m.Root, i)
 	if err := ctxErr(ctx); err != nil {
@@ -201,7 +215,22 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 		return nil, err
 	}
 	k := spec.Kind
-	var ramdisk string
+	var ramdisk, serviceID string
+	var nextServices *nextServiceExpect
+	if inst.NextPlay() {
+		profile, err := m.readNextServices(i)
+		if err != nil {
+			return nil, err
+		}
+		if settings.NextKernelSU == "off" && len(profile.proxy) != 0 {
+			return nil, errs.New(errs.NotReady, "按应用代理已开启，请先开启 KernelSU 或关闭按应用代理再启动实例")
+		}
+		if settings.NextKernelSU != "off" {
+			serviceID = profile.id()
+			expect := profile.expect()
+			nextServices = &expect
+		}
+	}
 	if inst.NextPlay() && settings.NextKernelSU != "off" {
 		ramdisk, err = m.nextRamdisk()
 		if err != nil {
@@ -261,6 +290,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	o := launchOptions{headless: headless, sound: sound, savePath: m.screenshotSavePath(),
 		gpuMode: inst.Config.Value("hw.gpu.mode")}
 	o.nextRamdisk = ramdisk
+	o.nextServiceID = serviceID
 	args, err := launchArgsFor(k, inst, port, memoryMB, o, m.qemuPassthroughArgs(k, inst, settings)...)
 	if err != nil {
 		return nil, err
@@ -335,7 +365,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 			i, mode, inst.Resolution(), inst.FPS(), memoryMB, cpu, balloon, card, hideRebar, extra, strings.Join(args, " "))
 	}
 	env := append(regionalEnv, settingsEnv...)
-	return &launchPlan{engine: k, args: args, env: env, logPath: logPath, memoryMB: memoryMB}, nil
+	return &launchPlan{engine: k, args: args, env: env, logPath: logPath, memoryMB: memoryMB, nextServices: nextServices}, nil
 }
 
 // qemuPassthroughArgs is the per-engine place for arguments after -qemu. The
