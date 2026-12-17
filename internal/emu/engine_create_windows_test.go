@@ -4,6 +4,7 @@ package emu
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -134,6 +135,52 @@ func TestNextCustomResources(t *testing.T) {
 		t.Fatalf("above engine limit: %v", err)
 	}
 	check("3585")
+}
+
+func TestNextInvalidFPSStatusRepair(t *testing.T) {
+	m, _ := opsTestManager(t)
+	spec, _ := engine.For(engine.Next)
+	nextImage(t, m, spec)
+	ctx := t.Context()
+	created, err := m.Create(ctx, CreateRequest{Engine: engine.Next, filesOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := avd.ConfigPath(m.Root, created.Index)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken := strings.Replace(string(data), "hw.lcd.vsync=60", "hw.lcd.vsync=bad", 1)
+	if broken == string(data) {
+		t.Fatal("missing fixture rate")
+	}
+	if err := os.WriteFile(path, []byte(broken), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	info, err := m.Info(ctx, created.Index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marshalConfig := func(c InstanceConfig) string {
+		t.Helper()
+		data, err := json.Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	if raw := marshalConfig(info.Config); !strings.Contains(raw, `"fps":60`) || !strings.Contains(raw, `"fps_invalid":true`) {
+		t.Fatalf("settings readback did not mark the bad saved rate: %s", raw)
+	}
+	fps := 60
+	updated, err := m.Update(ctx, created.Index, UpdateRequest{FPS: &fps})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw := marshalConfig(updated.Instance.Config); !strings.Contains(raw, `"fps":60`) || strings.Contains(raw, `"fps_invalid"`) {
+		t.Fatalf("settings returned invalid after save: %s", raw)
+	}
 }
 
 // TestCreateNextResume: a failed next setup leaves create_failed, and

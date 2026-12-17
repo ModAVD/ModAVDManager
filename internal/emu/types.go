@@ -35,11 +35,12 @@ type Screencap struct {
 }
 
 type InstanceConfig struct {
-	MemoryMB        int `json:"memory_mb"` // what the next boot passes as -memory
-	CPU             int `json:"cpu"`
-	FPS             int `json:"fps"`
-	Resolution      int `json:"resolution"`
-	DataPartitionGB int `json:"data_partition_gb"`
+	MemoryMB        int  `json:"memory_mb"` // what the next boot passes as -memory
+	CPU             int  `json:"cpu"`
+	FPS             int  `json:"fps"`
+	FPSInvalid      bool `json:"fps_invalid,omitempty"` // a saved Next value must be repaired before boot
+	Resolution      int  `json:"resolution"`
+	DataPartitionGB int  `json:"data_partition_gb"`
 	// DataDiskMode: "auto" (自动扩盘: the data partition is avd.AutoDataPartitionGB and the host pays only for what is
 	// written; also an instance whose mas-avd.json says nothing) or "manual" (DataPartitionGB as the user set it).
 	DataDiskMode string `json:"data_disk_mode"`

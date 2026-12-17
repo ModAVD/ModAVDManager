@@ -56,12 +56,17 @@ function nextPerformanceFields(prefix, caps, config = {}) {
     number('cpu', t('CPU 核数'), caps.cpu_choices, n => n === 1 ? t('1 核') : t('{n} 核', { n })),
     number('fps', t('帧率（Hz）'), [15, 30, 60, 90, 120, 144, 165, 200, 240], n => n + ' Hz'),
   ];
-  const help = t('下次开机生效。锁帧游戏建议选其帧率的整数倍。实际帧率取决于应用和设备。');
+  const repairFPS = config.fps_invalid === true;
+  const helpID = prefix + '-performance-h';
+  const help = hint(t('下次开机生效。锁帧游戏建议选其帧率的整数倍。实际帧率取决于应用和设备。'), helpID);
+  const warning = repairFPS && h('p', { class: 'f-err', id: prefix + '-fps-repair', role: 'status',
+    text: t('保存的帧率无效。请选一个合法值并保存；也可以直接保存推荐值。') });
+  if (warning) attr(controls.find(({ el }) => el.name === 'fps').el, 'aria-describedby', warning.id);
   return {
-    row: selectRow(prefix + '-performance', t('性能'), help, controls),
+    row: selectRow(prefix + '-performance', t('性能'), [warning, help], controls),
     values: () => Object.fromEntries(controls.map(({ el }) => [el.name, Number(el.value)])),
-    changes: () => Object.fromEntries(controls.filter(({ el, current }) => Number(el.value) !== current)
-      .map(({ el }) => [el.name, Number(el.value)])),
+    changes: () => Object.fromEntries(controls.filter(({ el, current }) =>
+      Number(el.value) !== current || (repairFPS && el.name === 'fps')).map(({ el }) => [el.name, Number(el.value)])),
     lockables: controls.map(({ el }) => el),
     validate(box) {
       for (const { el, min, max, text } of controls) {
@@ -679,6 +684,7 @@ export function openSettings(i, field) {
   };
   const un = subscribe(render);
   render();
+  dirty(); // an invalid saved Next rate can be repaired by saving the proposed default as-is
   ctl.onClose.push(() => { if (confirmation) confirmation.close(); un(); settingsOpen.delete(i); });
 }
 

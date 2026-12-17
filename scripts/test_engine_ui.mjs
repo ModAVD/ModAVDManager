@@ -936,6 +936,7 @@ test('an older back end without engine_checks: the one check result gates as bef
 async function settings(inst, { preview = true, disk } = {}) {
   const dialogs = [];
   const gets = [];
+  const patches = [];
   const m = await load('forms.js', {
     'dom.js': dom,
     'api.js': { api: {
@@ -944,7 +945,10 @@ async function settings(inst, { preview = true, disk } = {}) {
         if (path === `/api/instances/${inst.index}/disk`) return disk;
         return { supported: false, taken: [] };
       },
-      post: async () => ({}), patch: async () => ({}),
+      post: async () => ({}), patch: async (path, body) => {
+        patches.push({ path, body: plain(body) });
+        return {};
+      },
     } },
     'ui.js': { openDialog: (o) => { const form = h('form', null, o.body, o.actions?.ok); const ctl = { form, options: o, onClose: [], busy: false, closed: false, close() { this.closed = true; } }; dialogs.push(ctl); return ctl; }, toast: noop, toastError: noop, copyText: noop },
     'actions.js': { onJob: noop, copy: noop, openFolder: noop, stop: noop },
@@ -952,8 +956,36 @@ async function settings(inst, { preview = true, disk } = {}) {
   m.S.list = { instances: [inst], preview_engines: preview };
   m.mod.openSettings(inst.index);
   const dlg = dialogs[0];
-  return { ...m, dlg, gets, control: (id) => all(dlg.form).find((x) => x.id === id) };
+  return { ...m, dlg, gets, patches, control: (id) => all(dlg.form).find((x) => x.id === id) };
 }
+
+function settingsNextWithFPS(fps, invalid = false) {
+  return { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false, engine: 'next', engine_caps: NEXT_CUSTOM,
+    config: { memory_mb: 6144, cpu: 6, fps, ...(invalid ? { fps_invalid: true } : {}), resolution: 1080, data_partition_gb: 64 },
+    ports: {}, screencap: {} };
+}
+
+test('invalid saved Next rate is announced and the suggested 60 can be saved without changing the input', async () => {
+  const s = await settings(settingsNextWithFPS(60, true));
+  assert.equal(s.control('s-fps').value, '60');
+  assert.match(s.control('s-fps-repair').textContent, /保存的帧率无效/);
+  assert.equal(s.control('s-fps').getAttribute('aria-describedby'), 's-fps-repair');
+  assert.notEqual(s.dlg.options.actions.ok.getAttribute('aria-disabled'), 'true');
+  await s.dlg.options.onSubmit();
+  assert.deepEqual(s.patches, [{ path: '/api/instances/3', body: { fps: 60 } }]);
+});
+
+test('valid Next rates only write changes and keep odd user choices exact', async () => {
+  const s = await settings(settingsNextWithFPS(60));
+  assert.equal(s.control('s-fps-repair'), undefined);
+  assert.equal(s.dlg.options.actions.ok.getAttribute('aria-disabled'), 'true');
+  await s.dlg.options.onSubmit();
+  assert.deepEqual(s.patches, []);
+  s.control('s-fps').value = '173';
+  await s.dlg.form.dispatch('input');
+  await s.dlg.options.onSubmit();
+  assert.deepEqual(s.patches, [{ path: '/api/instances/3', body: { fps: 173 } }]);
+});
 
 test('classic host limits apply without enabling the engine preview', async () => {
   // Stock Linux supports boot and resume, with no optional features or disk tools.

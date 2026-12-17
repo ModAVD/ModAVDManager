@@ -181,6 +181,67 @@ func TestNextResourceLimits(t *testing.T) {
 	}
 }
 
+func TestNextSavedFPSRepair(t *testing.T) {
+	r := nextRoot(t)
+	in, err := Create(r, 3, CreateOptions{Engine: engine.Next, MemoryMB: 6144, CPU: 6,
+		DataPartitionGB: AutoDataPartitionGB, FPS: DefaultFPS})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const key = "hw.lcd.vsync"
+	for _, tt := range []struct {
+		raw     string
+		want    int
+		invalid bool
+	}{
+		{"", DefaultFPS, false}, {"0", DefaultFPS, false}, {"00", DefaultFPS, false},
+		{"1", 1, false}, {"173", 173, false}, {"1000", 1000, false},
+		{"-1", DefaultFPS, true}, {"1001", DefaultFPS, true},
+		{"unknown", DefaultFPS, true}, {"1_00", DefaultFPS, true},
+		{"99999999999999999999999", DefaultFPS, true},
+	} {
+		in.Config.Set(key, tt.raw)
+		if got, invalid := in.FPSSetting(); got != tt.want || invalid != tt.invalid {
+			t.Fatalf("saved %q: got %d/%t, want %d/%t", tt.raw, got, invalid, tt.want, tt.invalid)
+		}
+		if err := in.CheckNextResources(6144); (err != nil) != tt.invalid {
+			t.Fatalf("saved %q launch: %v", tt.raw, err)
+		}
+	}
+	empty := &Instance{Engine: engine.Next, Config: NewIni()}
+	if fps, invalid := empty.FPSSetting(); fps != DefaultFPS || invalid {
+		t.Fatalf("missing saved value: %d/%t", fps, invalid)
+	}
+
+	// This is the same settings edit as the drawer: submit 60 even though the
+	// status already displayed 60. Confirm that the bad bytes are replaced.
+	in.Config.Set(key, "-1")
+	writeFile(t, ConfigPath(r, 3), in.Config.Encode())
+	repairedFPS := DefaultFPS
+	if _, err := Update(r, 3, UpdateOptions{FPS: &repairedFPS}); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := Get(r, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reloaded.Config.Value(key); got != "60" {
+		t.Fatalf("persisted rate = %q, want 60", got)
+	}
+	if fps, invalid := reloaded.FPSSetting(); fps != DefaultFPS || invalid {
+		t.Fatalf("saved repair readback: %d/%t", fps, invalid)
+	}
+	if err := reloaded.CheckNextResources(6144); err != nil {
+		t.Fatalf("saved repair blocks launch validation: %v", err)
+	}
+	in.Engine = engine.Classic
+	in.Config.Set(key, "173")
+	if fps, invalid := in.FPSSetting(); fps != 60 || invalid {
+		t.Fatalf("classic should retain snapping: %d/%t", fps, invalid)
+	}
+}
+
 // TestNextRootDefaultsToClassic: the new engine being available changes no
 // default: a create without an engine is the classic one, with no engine key.
 func TestNextRootDefaultsToClassic(t *testing.T) {
