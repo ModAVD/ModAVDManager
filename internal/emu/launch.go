@@ -319,7 +319,13 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 		gpuMode: inst.Config.Value("hw.gpu.mode")}
 	o.nextRamdisk = ramdisk
 	o.nextServiceID = serviceID
+	span := bootTiming(ctx).begin("balloon-launch-plan")
 	o.nextBalloon = m.nextBalloonEnabled(settings, ramdisk)
+	if o.nextBalloon {
+		span.end("configured")
+	} else {
+		span.end("omitted")
+	}
 	args, err := launchArgsFor(k, inst, port, memoryMB, o, m.qemuPassthroughArgs(k, inst, settings)...)
 	if err != nil {
 		return nil, err

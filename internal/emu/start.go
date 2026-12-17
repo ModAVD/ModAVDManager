@@ -195,6 +195,13 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	if err := requireBootableEngine(inst); err != nil {
 		return nil, err
 	}
+	trace := bootTiming(ctx)
+	if inst.Engine == engine.Next && (trace == nil || trace.instance != i) {
+		trace = &bootTrace{start: t0, request: newRound(), instance: i}
+		ctx = context.WithValue(ctx, bootTraceKey{}, trace)
+		trace.mark(0, t0, "request", "start")
+		defer func() { trace.finish(m.Root.LogsDir(), retErr) }()
+	}
 	m.RecoverOverlay(i)
 	if opt.installerXStockRecovery {
 		if !m.installerXStockRecoveryReady(i) {
@@ -302,7 +309,10 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 		if opt.creating {
 			opt.stopTraceOrigin = "create-kernelsu-restart"
 		}
+		trace.planRound("kernel-su-setup")
+		restartTiming := trace.begin("cold-restart")
 		restarted, err := m.coldRestart(ctx, i, opt, &res.qemu)
+		restartTiming.finish(err)
 		if restarted != nil {
 			restarted.TotalSeconds = time.Since(t0).Seconds()
 			restarted.Warnings = append(res.Warnings, restarted.Warnings...)
@@ -335,15 +345,19 @@ func (m *Manager) afterStartBridge(ctx context.Context, i int, opt StartOptions,
 	// whole setup, because installing takes a cold boot or two; and only on a boot this start launched, never on a
 	// running instance it adopted (someone may be playing on it: the install restarts adbd and boots it cold).
 	case bridge && res.Launched && m.bridgePending(ctx, i):
+		span := bootTiming(ctx).begin("execution-bridge-install")
 		if opt.bridgeLocked {
 			res, err = m.installBridge(ctx, i, opt, res, bridgeInstallRounds)
 		} else {
 			res, err = m.finishBridge(ctx, i, opt, res)
 		}
+		span.finish(err)
 	// The bridge is installed: its files are updated when they are not this package's payload (the package was updated
 	// since), also only on a boot this start launched. `modavd bridge <i> install` (bridgeLocked) updates by itself.
 	case bridge && res.Launched && !opt.bridgeLocked:
+		span := bootTiming(ctx).begin("execution-bridge-check")
 		res, err = m.updateBridge(ctx, i, opt, res)
+		span.finish(err)
 	}
 	if err != nil || res == nil {
 		return res, err
@@ -384,6 +398,7 @@ func (m *Manager) afterStartBridge(ctx context.Context, i int, opt StartOptions,
 
 func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOptions, t0 time.Time) (*StartResult, error) {
 	i := inst.Index
+	trace := bootTiming(ctx)
 	timeout := opt.Timeout
 	if timeout <= 0 {
 		timeout = DefaultBootTimeout
@@ -528,6 +543,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	var nextIntent *nextServiceExpect
 	// A second round only when the qemu the first one adopted exited before Android was up (errAdoptedGone).
 	for round := 1; ; round++ {
+		trace.enterRound()
 		nextIntent = nil
 		res, launchedAt, marker, mode = &StartResult{}, time.Time{}, nil, setupAdopted
 		var emulator, adopted *host.Process
@@ -567,6 +583,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			}
 		}
 		if running {
+			trace.event("launch", "skipped reason=adopted")
 			m.Log.Infof("ModAVD 实例 %d 已在运行（pid %d）", i, p.PID)
 			prog.emit("launch", fmt.Sprintf("实例 %d 已在运行（pid %d），不重新开机", i, p.PID), progressLaunch)
 			adopted, adoptedAt = &p, time.Now()
@@ -649,7 +666,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				m.Log.Infof("ModAVD 实例 %d 开机后要装 arm64 执行桥（要冷启动一到两次）：准备阶段无头开机，装好后再带窗口开机", i)
 			}
 			m.warnStaleScreenshotShm(i)
+			prepare := trace.begin("launch-prepare")
 			plan, err := startPrepareLaunch(m, ctx, inst, settings, launchWindow, opt.kernelSURamdisk)
+			prepare.finish(err)
 			if err != nil {
 				return nil, err
 			}
@@ -676,7 +695,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			// the data disk's start into the host's file cache while qemu starts (dataprefetch.go): not waited for
 			endDataPrefetch()
 			endDataPrefetch = m.startDataPrefetch(ctx, inst, settings)
+			spawn := trace.begin("launch")
 			p, err := m.startEmulator(ctx, i, plan, newStop, spawnBootProcess)
+			spawn.finish(err)
 			if err != nil {
 				bootLock.Unlock()
 				return nil, err
@@ -733,9 +754,13 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				return done
 			}
 		}
+		wait := trace.begin("wait-boot")
 		qemu, err = m.waitBoot(waitCtx, i, timeout, emulator, adopted, res.LogFile, prog, observe, &stopSeen, early)
+		wait.finish(err)
 		if err == nil && nextCreateNeedsADB(opt, mode, inst, settings.NextKernelSU) {
+			adbReady := trace.begin("create-adb-ready")
 			err = m.waitNextCreateADB(waitCtx, i, qemu, timeout-time.Since(launchedAt), onQemu)
+			adbReady.finish(err)
 		}
 		closing := err == errBootClosing || context.Cause(waitCtx) == errBootClosing || m.bootWindowClosingFor(i, observed)
 		// The stop can finish before we first see QEMU or before the OS is done tearing down the process.
@@ -753,6 +778,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			break
 		}
 		if relaunchAfterAdoptedGone(round, only != nil, err, time.Since(adoptedAt), stopSeen) {
+			trace.planRound("adopted-process-exited")
 			// Most likely a guest that was powering off and no longer answered adb, so guestShuttingDown could not
 			// tell: boot the instance as asked. Its setup marker, if any, names a boot that is over now.
 			m.Log.Infof("ModAVD 实例 %d 接管的模拟器（pid %d）没等安卓开机完成就退出了（多半是正在关机），重新开机",
@@ -805,12 +831,14 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// The guest boot this start sets up (bootRecord, written once the setup is done). An adopted qemu whose record
 	// names another boot_id has had its guest reboot on its own since a start (or the boot watch) set it up: that
 	// boot is owed its setup like one whose start was interrupted, with a marker of its own.
+	bootIdentity := trace.begin("guest-boot-identity")
 	_, bootID, _ := m.guestBoot(ctx, i, true)
 	if inst.NextPlay() && !isUUID(bootID) && ctx.Err() == nil {
 		// A transport switch can briefly lose the first read. Retry
 		// once, never substitute a saved ID for the live kernel.
 		_, bootID, _ = m.guestBoot(ctx, i, true)
 	}
+	bootIdentity.end("returned")
 	previous, _ := m.readBootRecord(i)
 	// An edit to modavd.toml cannot change the ramdisk of a running QEMU.
 	if inst.NextPlay() && mode != setupLaunched && previous.names(qemu) {
@@ -909,7 +937,18 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	if opt.noAutoTrim {
 		ctx = withoutAutoTrim(ctx)
 	}
+	setupTiming := trace.begin("after-boot")
 	ab, err := m.afterBoot(ctx, inst, settings, mode, orientation, owedUntil, res.LogFile, opt.prefetchPackage, prog)
+	switch {
+	case err != nil:
+		setupTiming.end("error")
+	case ab.nextRestart:
+		setupTiming.end("restart-requested")
+	case ab.LinkerAliasUnknown:
+		setupTiming.end("unconfirmed")
+	default:
+		setupTiming.end("returned")
+	}
 	if stopped := setupStopped(); stopped != nil {
 		return launchedResult(res), stopped
 	}
@@ -930,13 +969,14 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			WithAdvice("再运行一次 start 核对；还是不行就重启实例"), unknownState)
 	}
 	if opt.nextBridgeAction != "" {
-		m.finishNextBridgeStart(ctx, inst, mode, bootID, opt, &settings, res)
+		trace.run("next-bridge-action", func() { m.finishNextBridgeStart(ctx, inst, mode, bootID, opt, &settings, res) })
 		if res.nextRestart {
+			trace.planRound("execution-bridge-change")
 			prog.emit("ksu-restart", fmt.Sprintf("实例 %d：正在关机再开机以应用 KernelSU 更改", i), progressIme)
 			return res, nil
 		}
 	}
-	m.setupNextBridgeLists(ctx, inst, &settings, mode, opt, bootID)
+	trace.run("next-bridge-lists", func() { m.setupNextBridgeLists(ctx, inst, &settings, mode, opt, bootID) })
 	res.FirstBoot = ab.FirstBoot
 	res.ZygoteRestarted = ab.ZygoteRestarted || earlyRestarted
 	// what this boot mounted, the early pass and the setup pass together, a name at most once (the pass that did not
@@ -1114,6 +1154,8 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 	// booted: when the emulator was first seen to report Android booted; lastRegister: the last RegisterBooted try
 	var booted, lastRegister time.Time
 	var unauth unauthorizedWatch
+	trace := bootTiming(ctx)
+	sawADB := false
 	wokeOnReport := false // the wait was cut short by bootcompleted.ini (see the sleep below)
 	for {
 		if err := ctxErr(ctx); err != nil {
@@ -1141,6 +1183,10 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 			}
 			var done bool
 			done, answered = waitBootProbe(m, ctx, i, statusAdbTimeout, !launched)
+			if trace != nil && !sawADB && (done || answered) {
+				sawADB = true
+				trace.event("adb-first-answer", "observed")
+			}
 			if context.Cause(ctx) == errBootStopped || m.bootStopped(i, p) {
 				return host.Process{}, errBootStopped
 			}

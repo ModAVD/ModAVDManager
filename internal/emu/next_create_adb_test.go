@@ -106,9 +106,17 @@ func TestNextCreateInstallNeverReplayed(t *testing.T) {
 			},
 			adb: func(time.Duration, ...string) adb.Result { return adb.Result{} },
 		}
-		started, err := installNextModule(g, []byte("daemon"), []byte("module"))
+		trace := &bootTrace{start: time.Now(), request: "fixture", instance: 3}
+		trace.enterRound()
+		started, err := installNextModule(g, []byte("daemon"), []byte("module"), trace)
 		if !started || err == nil || installs != 1 {
 			t.Fatalf("ambiguous install %+v: started=%t err=%v calls=%d", r, started, err, installs)
+		}
+		seen := trace.lines.String()
+		staged := strings.Index(seen, "phase=kernel-su-module-stage return status=ok")
+		failed := strings.Index(seen, "phase=kernel-su-module-install return status=error")
+		if staged < 0 || failed < staged || strings.Contains(seen, r.Out) {
+			t.Fatalf("unsequenced or unredacted staging/install trace: %s", seen)
 		}
 	}
 }

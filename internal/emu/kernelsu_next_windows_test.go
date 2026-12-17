@@ -153,7 +153,7 @@ func TestNextBootstrapSteps(t *testing.T) {
 				}
 				return result("zip")
 			}}
-			started, err := installNextModule(g, []byte(daemon), []byte("module"))
+			started, err := installNextModule(g, []byte(daemon), []byte("module"), nil)
 			if started != slices.Contains(calls, "install") {
 				t.Fatal("wrong install boundary", started, calls)
 			}

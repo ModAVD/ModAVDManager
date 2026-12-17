@@ -490,13 +490,19 @@ var nextDaemonBytes = guest.ProxyDaemonForABI
 
 func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mode bootSetup, prog *progressor, opts guestpatch.Options, balloon bool) (nextModuleBoot, error) {
 	var boot nextModuleBoot
+	trace := bootTiming(ctx)
 	fx := m.linkerIO(ctx, inst)
+	check := trace.begin("kernel-su-module-check")
 	state, err := readNextModule(fx.guestIO)
+	check.finish(err)
 	if err != nil {
 		return boot, err
 	}
 	if state.removed || state.disabled {
-		if err := m.restoreNextModule(inst.Index, fx.guestIO, state); err != nil {
+		restore := trace.begin("kernel-su-module-restore")
+		err := m.restoreNextModule(inst.Index, fx.guestIO, state)
+		restore.finish(err)
+		if err != nil {
 			return boot, err
 		}
 	} else if state.installed && state.version == "" {
@@ -534,8 +540,15 @@ func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mo
 	finish := func(switching bool) (nextModuleBoot, error) {
 		if mode == setupLaunched {
 			boot.restart = !state.installed || state.version == "" || changed || switching
-			if !boot.restart {
+			switch {
+			case !boot.restart:
 				boot.services = services.expect
+			case !state.installed || state.version == "":
+				trace.planRound("kernel-su-module-missing")
+			case changed:
+				trace.planRound("next-service-payload")
+			case switching:
+				trace.planRound("next-bridge-module-switch")
 			}
 		}
 		return boot, nil
@@ -555,7 +568,9 @@ func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mo
 	}
 	prog.needReady()
 	prog.emit("ksu-install", fmt.Sprintf("实例 %d：安装 KernelSU 和 ModAVD 模块", inst.Index), progressTune)
+	payload := trace.begin("kernel-su-module-package")
 	module, err := nextModuleZip(rec, alias, libs, services, bridge)
+	payload.finish(err)
 	if err != nil {
 		return boot, err
 	}
@@ -571,7 +586,7 @@ func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mo
 			return boot, errs.New(errs.NotReady, "KernelSU 文件校验失败：ksud").WithAdvice(nextPackageAdvice)
 		}
 	}
-	started, err := installNextModule(fx.guestIO, daemon, module)
+	started, err := installNextModule(fx.guestIO, daemon, module, trace)
 	if err != nil {
 		if !changed && !started && ctx.Err() == nil && bridge == nil && state.canDeferUpgrade(rec, libs) {
 			m.Log.Warnf("实例 %d：ModAVD 模块更新暂存失败，继续使用已核验的旧模块，下次启动重试：%v", inst.Index, err)
@@ -603,7 +618,9 @@ func (m *Manager) restoreNextModule(i int, g guestIO, s nextModuleState) error {
 
 // started is true once the install command has been sent: even on a lost
 // reply, ksud may already have modified the module. Never mask that error.
-func installNextModule(g guestIO, daemon, module []byte) (started bool, err error) {
+func installNextModule(g guestIO, daemon, module []byte, trace *bootTrace) (started bool, err error) {
+	staging := trace.begin("kernel-su-module-stage")
+	defer func() { staging.finish(err) }()
 	dir, err := os.MkdirTemp("", "modavd-ksu-")
 	if err != nil {
 		return false, err
@@ -636,6 +653,7 @@ func installNextModule(g guestIO, daemon, module []byte) (started bool, err erro
 	if err = push(path, "modavd.zip"); err != nil {
 		return false, err
 	}
+	staging.end("ok")
 	const done = "MODAVD_MODULE_INSTALLED"
 	install := "/data/adb/ksud module install " + remote + "/modavd.zip && echo " + done
 	cmd := "su 0 sh -c '" + install + "'"
@@ -646,9 +664,12 @@ func installNextModule(g guestIO, daemon, module []byte) (started bool, err erro
 			"test -x /data/adb/ksud && rm -f /data/adb/ksud.new && " + install
 		cmd = "chmod 755 " + remote + "/ksud && echo '" + bootstrap + "' | " + remote + "/ksud debug su"
 	}
+	installing := trace.begin("kernel-su-module-install")
 	r := g.shell(cmd, nextInstallTimeout)
 	if r.Code != 0 || !strings.HasSuffix(strings.TrimSpace(r.Out), done) {
+		installing.end("error")
 		return true, fmt.Errorf("安装 KernelSU 模块失败：%s", tail(r.Out, 300))
 	}
+	installing.end("ok")
 	return true, nil
 }

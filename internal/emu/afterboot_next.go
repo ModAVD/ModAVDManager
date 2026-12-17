@@ -67,6 +67,7 @@ var (
 // launch prefetch and automatic trim after this setup succeeds.
 func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation, logPath string, prog *progressor, rooted bool, opts guestpatch.Options, settings instsettings.Settings) (afterBootResult, error) {
 	var r afterBootResult
+	trace := bootTiming(ctx)
 	i := inst.Index
 	appRoot := settings.NextAppRoot
 	// A value next_app_root does not take is dropped to auto (off), but that fallback is no choice: acting on it
@@ -91,7 +92,9 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 		}
 		m.Log.Infof("实例 %d 没带 root 底座，跳过 linker64 别名、语言设置、原生桌面移除、内核日志调节和应用启动预读", i)
 	} else if inst.NextPlay() {
+		ksu := trace.begin("kernel-su")
 		boot, err := m.ensureNextKernelSU(ctx, inst, mode, prog, opts, settings.NextBalloon != "off")
+		ksu.finish(err)
 		if err != nil {
 			if ctx.Err() != nil {
 				return r, ctxErr(ctx)
@@ -120,7 +123,9 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 			m.Log.Warnf("实例 %d 的 %s 里 next_app_root 键名或值有误，应用 root 设置这次不动；请在 [guest] 下写 true / false / auto", i, instsettings.FileName)
 		case restart && appRoot:
 		default:
+			appRootTiming := trace.begin("app-root-sync")
 			revoke, err := m.syncAppRoot(ctx, inst, p, appRoot, mayRestart)
+			appRootTiming.finish(err)
 			if err != nil {
 				m.Log.Warnf("实例 %d 应用 root 设置尚未生效：%v", i, err)
 				// Even an enabled switch may have a pending revocation.
@@ -128,6 +133,9 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 				if !errors.As(err, &installErr) {
 					return r, err
 				}
+			}
+			if revoke {
+				trace.planRound("app-root-change")
 			}
 			restart = restart || revoke
 		}
@@ -144,7 +152,16 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	// unconfirmed mount is not proof that the alias is in effect: the result
 	// carries it to the start's own interception, which does not report the
 	// instance as ready (start.go).
-	linkerUnknown := rooted && m.EnsureLinkerAlias(ctx, inst) == linkerAliasUnknown
+	linkerUnknown := false
+	if rooted {
+		alias := trace.begin("linker-alias")
+		linkerUnknown = m.EnsureLinkerAlias(ctx, inst) == linkerAliasUnknown
+		if linkerUnknown {
+			alias.end("unconfirmed")
+		} else {
+			alias.end("returned")
+		}
+	}
 	r.LinkerAliasUnknown = linkerUnknown
 	if linkerUnknown {
 		m.Log.Warnf("ModAVD 实例 %d linker64 符号名补丁挂没挂上不确定，这次开机按未确认处理；再运行一次 start 会重新核对", i)
@@ -161,8 +178,12 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 		// Not written as a finished setup: the next start checks the mount again.
 		failures = append(failures, "linker64 符号名补丁挂没挂上不确定（再运行一次 start 核对）")
 	}
+	bluetooth := trace.begin("bluetooth-disable")
 	if res := m.shell(ctx, i, "svc bluetooth disable", 0); res.Code != 0 {
+		bluetooth.end("error")
 		failures = append(failures, "关闭蓝牙: "+res.Out)
+	} else {
+		bluetooth.end("ok")
 	}
 	if err := ctxErr(ctx); err != nil {
 		return r, err
@@ -175,20 +196,34 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	// The rest of the first-boot setup, in the order the user sees it: apps gone,
 	// launcher, renderer, orientation, language/time zone. A failed one is kept in
 	// initErrors for the next boot and never stops this one.
+	debloat := trace.begin("first-boot-debloat")
 	if f := m.disableNextDebloat(ctx, i); f != "" {
+		debloat.end("error")
 		failures = append(failures, f)
+	} else {
+		debloat.end("ok")
 	}
 	// A root without the launcher APK is no failure to record, as in classic firstBootInit (the record says
 	// "pixel" and the next boot's ensure step tries again). An install that fails with the APK there is one.
 	launcher := "pixel"
 	if regularFile(m.Root.LauncherAPK()) {
+		launch := trace.begin("launcher-install")
 		launcher = m.installLauncherPackage(ctx, i, stockLauncherPackage(inst.Engine), rooted)
 		if launcher != lightLauncherPackage {
+			launch.end("error")
 			failures = append(failures, "安装应用列表桌面失败（桌面仍是原生 Pixel）")
+		} else {
+			launch.end("ok")
 		}
 	}
 	gpuMode := inst.Config.Value("hw.gpu.mode")
+	renderTiming := trace.begin("renderer-check")
 	renderer, software, rendererOK := m.rendererState(ctx, i, gpuMode)
+	if rendererOK {
+		renderTiming.end("observed")
+	} else {
+		renderTiming.end("unconfirmed")
+	}
 	// The setting is recorded only from a read that gave a renderer on a boot this process launched with it: a
 	// taken-over qemu may run another setting, and an empty read is no detection at all. Without the record the next
 	// launched boot reads again (recheckRenderer, ModAVD/ModAVD#612).
@@ -196,15 +231,27 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	if rendererOK && mode == setupLaunched {
 		recordedGpuMode = gpuMode
 	}
+	rotate := trace.begin("orientation")
 	if err := m.setupOrientation(ctx, inst, orientation); err != nil {
+		rotate.end("error")
 		failures = append(failures, err.Error())
+	} else {
+		rotate.end("returned")
 	}
+	zone := trace.begin("time-zone")
 	if err := m.applyZoneOnce(i, mode); err != nil {
+		zone.end("error")
 		failures = append(failures, fmt.Sprintf("实例 %d 没能记下时区已设置，下次开机再设一次: %v", i, err))
+	} else {
+		zone.end("returned")
 	}
 	if rooted {
+		regional := trace.begin("language")
 		if err := m.applyRegional(ctx, i, mode); err != nil {
+			regional.end("error")
 			failures = append(failures, fmt.Sprintf("实例 %d 语言设置未完成，下次继续: %v", i, err))
+		} else {
+			regional.end("returned")
 		}
 	}
 	if err := ctxErr(ctx); err != nil {
@@ -259,11 +306,12 @@ func (m *Manager) afterBootNextHostIme(ctx context.Context, i int, prog *progres
 	if err := ctxErr(ctx); err != nil {
 		return r, err
 	}
+	trace := bootTiming(ctx)
 	if needConsoleFallback {
-		m.quietNextKernelConsole(ctx, i)
+		trace.run("kernel-console-fallback", func() { m.quietNextKernelConsole(ctx, i) })
 	}
 	m.allowInstallSources(ctx, i)
-	r.HostIME = m.setupNextHostIme(ctx, i, prog)
+	trace.run("host-ime", func() { r.HostIME = m.setupNextHostIme(ctx, i, prog) })
 	prog.readyStep(readyStepTune)
 	return r, ctxErr(ctx)
 }
@@ -278,25 +326,38 @@ func (m *Manager) afterBootNextHostIme(ctx context.Context, i int, prog *progres
 // setup can have a user app in front when a later start takes over.
 func (m *Manager) afterBootNextChecks(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation string, rooted bool) {
 	i := inst.Index
-	m.ensureNextLauncher(ctx, inst, mode, rooted)
+	trace := bootTiming(ctx)
+	trace.run("launcher-check", func() { m.ensureNextLauncher(ctx, inst, mode, rooted) })
 	if mode == setupLaunched {
-		m.recheckRenderer(ctx, inst)
+		trace.run("renderer-recheck", func() { m.recheckRenderer(ctx, inst) })
 	}
 	if mode != setupAdopted {
+		rotate := trace.begin("orientation")
 		if err := m.setupOrientation(ctx, inst, orientation); err != nil {
+			rotate.end("error")
 			m.Log.Warnf("%s", err.Error())
+		} else {
+			rotate.end("returned")
 		}
 	}
+	zone := trace.begin("time-zone")
 	if err := m.applyZoneOnce(i, mode); err != nil {
+		zone.end("error")
 		m.Log.Warnf("实例 %d 没能记下时区已设置，下次开机再设一次: %v", i, err)
+	} else {
+		zone.end("returned")
 	}
 	if rooted {
+		regional := trace.begin("language")
 		if err := m.applyRegional(ctx, i, mode); err != nil {
+			regional.end("error")
 			m.Log.Warnf("实例 %d 语言设置未完成，下次继续: %v", i, err)
+		} else {
+			regional.end("returned")
 		}
 	}
 	if mode == setupLaunched || mode == setupNextRebooted {
-		m.nextDebloatCatchUp(ctx, i)
+		trace.run("debloat-catch-up", func() { m.nextDebloatCatchUp(ctx, i) })
 	}
 }
 
