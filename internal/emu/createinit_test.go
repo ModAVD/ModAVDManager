@@ -1238,11 +1238,14 @@ func TestCreateProgressOnDisk(t *testing.T) {
 				ev.Message = "pid 34348"
 			}
 			if ev.Step == "boot" && ev.Done == progressBooted {
-				ev.Message = booted
-			}
-			opt.Progress(ev)
-			if ev.Step == "boot" && ev.Done < progressBooted {
-				ev.Message = "extra heartbeat sentinel"
+				// The real Start emitter nudges repeated values upward.
+				// Drive a heartbeat to 610 and past it before actual completion.
+				start := &progressor{fn: opt.Progress}
+				start.emit("boot", "extra heartbeat sentinel", progressBooted-1)
+				start.emit("boot", "extra heartbeat sentinel", progressBooted-1)
+				start.emit("boot", "extra heartbeat sentinel", progressBooted-1)
+				start.emitBootComplete(booted)
+			} else {
 				opt.Progress(ev)
 			}
 		}

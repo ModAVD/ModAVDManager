@@ -1,6 +1,8 @@
 package emu
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -195,4 +197,32 @@ func TestBootProgressFile(t *testing.T) {
 		t.Error("cleared bar still read")
 	}
 	m.clearBootProgress(2) // nothing to clear: no error
+}
+
+func TestProgressorBootCompletionIsNotProgressPercent(t *testing.T) {
+	var got []Progress
+	p := &progressor{fn: func(event Progress) { got = append(got, event) }}
+	for range 3 {
+		p.emit("boot", "waiting", progressBooted-1)
+	}
+	p.emitBootComplete("booted")
+	if len(got) != 4 {
+		t.Fatalf("got %d progress events, want 4", len(got))
+	}
+	for i, event := range got {
+		if event.Done != progressBooted-1+i || event.BootComplete != (i == 3) {
+			t.Errorf("event %d: %+v", i, event)
+		}
+		data, err := json.Marshal(event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(data, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if _, present := fields["BootComplete"]; present || bytes.Contains(data, []byte("boot_complete")) {
+			t.Errorf("internal marker leaked into wire format: %s", data)
+		}
+	}
 }

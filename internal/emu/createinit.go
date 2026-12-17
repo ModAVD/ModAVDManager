@@ -319,7 +319,7 @@ func (p *createProgress) boot(ev Progress) {
 	switch step {
 	case "boot":
 		// the boot wait (Start counts it by the clock) or its end (the tuning that follows starts the next stage)
-		if ev.Done < progressBooted && p.pos < len(p.plan) && p.plan[p.pos].step == "launch" && p.bootLog != nil {
+		if !ev.BootComplete && p.pos < len(p.plan) && p.plan[p.pos].step == "launch" && p.bootLog != nil {
 			p.part = max(p.part, bootLogShare(p.bootLog()))
 		}
 	case "done":
@@ -334,7 +334,7 @@ func (p *createProgress) boot(ev Progress) {
 			p.advance(k)
 		}
 	}
-	p.send(step, msg, ev.Step == "boot" && ev.Done >= progressBooted)
+	p.send(step, msg, ev.BootComplete && step == "boot")
 }
 
 // send reports the bar. It never goes back (stages only advance, the boot milestones only add up) and stays below

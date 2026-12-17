@@ -73,11 +73,20 @@ func (p *progressor) readyPercent(done, total int) {
 }
 
 func (p *progressor) emit(step, msg string, done int) {
+	p.emitProgress(Progress{Step: step, Message: msg, Done: done})
+}
+
+func (p *progressor) emitBootComplete(msg string) {
+	p.emitProgress(Progress{Step: "boot", Message: msg, Done: progressBooted, BootComplete: true})
+}
+
+func (p *progressor) emitProgress(event Progress) {
 	if p == nil {
 		return
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	step, done := event.Step, event.Done
 	switch step {
 	case "vulkan_fix", "tune", "ime", "first_boot":
 		p.lastStep = step
@@ -100,7 +109,8 @@ func (p *progressor) emit(step, msg string, done int) {
 		p.pub(step, done)
 	}
 	if p.fn != nil {
-		p.fn(Progress{Step: step, Message: msg, Done: done, Total: progressTotal})
+		event.Done, event.Total = done, progressTotal
+		p.fn(event)
 	}
 }
 
@@ -758,9 +768,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			// the estimate of the next boot waits (a new instance's first boots do the first-boot work: not counted)
 			m.recordBootSeconds(i, res.BootSeconds)
 		}
-		prog.emit("boot", fmt.Sprintf("实例 %d 安卓已开机（%.1f 秒）", i, res.BootSeconds), progressBooted)
+		prog.emitBootComplete(fmt.Sprintf("实例 %d 安卓已开机（%.1f 秒）", i, res.BootSeconds))
 	} else {
-		prog.emit("boot", fmt.Sprintf("实例 %d 安卓已开机", i), progressBooted)
+		prog.emitBootComplete(fmt.Sprintf("实例 %d 安卓已开机", i))
 	}
 
 	// This context covers one boot. A bridge restart afterwards has its own
