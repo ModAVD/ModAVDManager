@@ -79,7 +79,7 @@ func sourceGuest(t *testing.T, uidReply func() (string, error), suWorks bool) *s
 func TestPlanInstanceGameReadsAsSourceAppUID(t *testing.T) {
 	src := sourceGuest(t, func() (string, error) { return "package:example.game uid:10456\n", nil }, true)
 	src.reply = wrapApk(t, src.reply)
-	plan, err := planInstanceGame(context.Background(), src.device(), "example.game")
+	plan, err := planInstanceGame(context.Background(), src.device(), "example.game", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestPlanInstanceGameFallsBackToShell(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			src := sourceGuest(t, tc.uid, tc.suWorks)
 			src.reply = wrapApk(t, src.reply)
-			plan, err := planInstanceGame(context.Background(), src.device(), "example.game")
+			plan, err := planInstanceGame(context.Background(), src.device(), "example.game", true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -259,7 +259,7 @@ func TestPlanInstanceGameSkipsWhatTheAppUIDCannotRead(t *testing.T) {
 		t.Fatalf("unexpected command (app=%t): %q", app, inner)
 		return "", nil
 	})
-	plan, err := planInstanceGame(context.Background(), src.device(), "example.game")
+	plan, err := planInstanceGame(context.Background(), src.device(), "example.game", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,5 +268,51 @@ func TestPlanInstanceGameSkipsWhatTheAppUIDCannotRead(t *testing.T) {
 	}
 	if want := []string{"data/example.game/files/locked"}; !reflect.DeepEqual(plan.plannedSkippedDirs(), want) {
 		t.Fatalf("skipped = %q, want %q", plan.plannedSkippedDirs(), want)
+	}
+}
+
+// Opening the list reads as the shell and never uses su; picking the game then reads it as its own UID.
+func TestListImportAppsDoesNotUseAppIdentityUntilPicked(t *testing.T) {
+	inner := sourceGuest(t, func() (string, error) { return "package:example.game uid:10456\n", nil }, true)
+	next := wrapApk(t, inner.reply)
+	src := &scriptedGuest{}
+	src.reply = func(script string) (string, error) {
+		switch {
+		case strings.Contains(script, "pm list packages -3"):
+			return "package:example.game\n", nil
+		case strings.Contains(script, "nonLocalizedLabel="):
+			return "\x1eexample.game\x1fnonLocalizedLabel=Example\n", nil
+		}
+		return next(script)
+	}
+	apps, err := listImportApps(context.Background(), src.device())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(apps) != 1 || !reflect.DeepEqual(apps[0].SkippedDirs, []string{"data/example.game", "obb/example.game"}) {
+		t.Fatalf("apps = %+v, want the game shown as partial", apps)
+	}
+	if src.ran("exec su ") || src.ran("su --help") || src.ran("pm list packages -U") {
+		t.Fatalf("the list used an app identity: %q", src.scripts)
+	}
+	plan, err := planInstanceGame(context.Background(), src.device(), "example.game", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.SourceIdentity.set() || len(plan.plannedSkippedDirs()) != 0 || plan.ResourceBytes != 4099 {
+		t.Fatalf("plan after picking = %+v, want everything read as the app", plan)
+	}
+}
+
+// The no-identity plan is what the list shows.
+func TestPlanInstanceGameWithoutAppIdentityNeverUsesSu(t *testing.T) {
+	src := sourceGuest(t, func() (string, error) { return "package:example.game uid:10456\n", nil }, true)
+	src.reply = wrapApk(t, src.reply)
+	plan, err := planInstanceGame(context.Background(), src.device(), "example.game", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.SourceIdentity.set() || src.ran("exec su ") || !reflect.DeepEqual(plan.SkippedWholeDirs, []string{"data/example.game", "obb/example.game"}) {
+		t.Fatalf("plan = %+v, commands = %q", plan, src.scripts)
 	}
 }

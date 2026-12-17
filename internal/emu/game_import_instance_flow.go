@@ -103,7 +103,7 @@ func (m *Manager) importFromInstance(ctx context.Context, target int, source gam
 		if !slices.Contains(pkgs, g.Package) {
 			return nil, errs.New(errs.InvalidArgument, "请选择第三方应用")
 		}
-		plan, err := planInstanceGame(ctx, src, g.Package)
+		plan, err := planInstanceGame(ctx, src, g.Package, true)
 		if err != nil {
 			return nil, err
 		}

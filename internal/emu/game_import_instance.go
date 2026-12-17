@@ -373,7 +373,7 @@ func listImportApps(ctx context.Context, d importDevice) ([]ImportApp, error) {
 	}
 	apps := make([]ImportApp, 0, len(pkgs))
 	for _, pkg := range pkgs {
-		plan, err := planInstanceGame(ctx, d, pkg)
+		plan, err := planInstanceGame(ctx, d, pkg, false)
 		if err != nil {
 			return nil, err
 		}
@@ -483,8 +483,8 @@ func instanceResourceRoots(pkg string) []string {
 	return []string{"/sdcard/Android/data/" + pkg, "/sdcard/Android/obb/" + pkg}
 }
 
-// planInstanceGame counts an app's APKs and resources on the source.
-func planInstanceGame(ctx context.Context, src importDevice, pkg string) (instanceGamePlan, error) {
+// planInstanceGame counts an app's APKs and resources on the source. asApp reads them as the app's own UID when\n// that works; false reads as the shell only, with no su at all.
+func planInstanceGame(ctx context.Context, src importDevice, pkg string, asApp bool) (instanceGamePlan, error) {
 	plan := instanceGamePlan{Package: pkg}
 	if !validPackageName(pkg) {
 		return plan, errs.New(errs.InvalidArgument, "请选择第三方应用")
@@ -497,7 +497,11 @@ func planInstanceGame(ctx context.Context, src importDevice, pkg string) (instan
 	if plan.APKBytes, err = importSize(ctx, src, apks); err != nil {
 		return plan, err
 	}
-	plan.SourceIdentity = sourceAppIdentity(ctx, src, pkg)
+	// Only the game the user picked is read as its own UID. Listing every app reads as the shell: what it cannot
+	// read is shown as partial, and picking the game reads it again with the app's identity.
+	if asApp {
+		plan.SourceIdentity = sourceAppIdentity(ctx, src, pkg)
+	}
 	reader := src.as(plan.SourceIdentity)
 	for _, dir := range instanceResourceRoots(pkg) {
 		resources, skippedWhole, err := planResources(ctx, reader, dir)
