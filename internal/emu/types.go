@@ -218,7 +218,16 @@ type EngineCaps struct {
 	// manager's window program: it stays false until that program supports key
 	// mapping (E20), then open it by what the window program reports.
 	Keymap bool `json:"keymap"`
-	// MemoryChoices and DefaultMemoryMB are the engine's memory steps.
+	// Resource ranges are inclusive; choices are optional suggestions.
+	MinCPU          int   `json:"min_cpu,omitempty"`
+	MaxCPU          int   `json:"max_cpu,omitempty"`
+	DefaultCPU      int   `json:"default_cpu,omitempty"`
+	CPUChoices      []int `json:"cpu_choices,omitempty"`
+	MinFPS          int   `json:"min_fps,omitempty"`
+	MaxFPS          int   `json:"max_fps,omitempty"`
+	DefaultFPS      int   `json:"default_fps,omitempty"`
+	MinMemoryMB     int   `json:"min_memory_mb,omitempty"`
+	MaxMemoryMB     int   `json:"max_memory_mb,omitempty"`
 	MemoryChoices   []int `json:"memory_choices,omitempty"`
 	DefaultMemoryMB int   `json:"default_memory_mb,omitempty"`
 }

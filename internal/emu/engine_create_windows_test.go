@@ -92,6 +92,50 @@ func TestCreateNextRunsSetup(t *testing.T) {
 	}
 }
 
+func TestNextCustomResources(t *testing.T) {
+	m, _ := opsTestManager(t)
+	spec, _ := engine.For(engine.Next)
+	nextImage(t, m, spec)
+	mb, cpu, fps := 1537, 3, 200
+	ctx := t.Context()
+	created, err := m.Create(ctx, CreateRequest{Engine: engine.Next, filesOnly: true, MemoryMB: &mb, CPU: &cpu, FPS: &fps})
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := created.Index
+	if c := created.Config; c.CPU != cpu || c.MemoryMB != mb || c.FPS != fps {
+		t.Fatalf("created: %+v", c)
+	}
+	check := func(want string) {
+		t.Helper()
+		in, err := avd.Get(m.Root, i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		boot := avd.MemoryFor(m.Root, i)
+		err = in.CheckNextResources(boot)
+		cores, ok := in.CPU()
+		if err != nil || boot != mb || in.Config.Value("hw.ramSize") != want || !ok || cores != cpu || in.FPS() != fps {
+			t.Fatalf("boot %d/%v, cfg %v", boot, err, in.Config)
+		}
+		args, err := launchArgsFor(engine.Next, in, 20000, boot, launchOptions{gpuMode: "host"})
+		if err != nil || !strings.Contains(strings.Join(args, " "), "-memory "+want+" -lowram") {
+			t.Fatalf("launch args: %v/%v", args, err)
+		}
+	}
+	check("1537")
+	mb, cpu, fps = 3585, 5, 237
+	up, err := m.Update(ctx, i, UpdateRequest{MemoryMB: &mb, CPU: &cpu, FPS: &fps})
+	if err != nil || up.Instance.Config.CPU != cpu || up.Instance.Config.MemoryMB != mb || up.Instance.Config.FPS != fps || len(up.Warnings) > 0 {
+		t.Fatalf("update: %+v/%v", up, err)
+	}
+	bad := 6145
+	if _, err := m.Update(ctx, i, UpdateRequest{MemoryMB: &bad}); errs.CodeOf(err) != errs.InvalidArgument {
+		t.Fatalf("above engine limit: %v", err)
+	}
+	check("3585")
+}
+
 // TestCreateNextResume: a failed next setup leaves create_failed, and
 // create --resume runs it again (the B2 transitional refusal is gone).
 func TestCreateNextResume(t *testing.T) {
@@ -338,7 +382,7 @@ func TestRootInfoEngines(t *testing.T) {
 	if len(info.Engines) != 1 || info.Engines[0].Kind != string(engine.Next) {
 		t.Fatalf("Engines = %+v, want the new engine", info.Engines)
 	}
-	if c := info.Engines[0].EngineCaps; !c.Known || c.Bridge || !slices.Equal(c.MemoryChoices, []int{3072, 4096, 6144}) {
+	if c := info.Engines[0].EngineCaps; !c.Known || c.Bridge || c.MinMemoryMB != 1024 || c.MaxMemoryMB != 6144 || c.MinCPU != 1 || c.MaxCPU != 6 || c.MinFPS != 1 || c.MaxFPS != 1000 || c.DefaultCPU != 6 || c.DefaultFPS != 60 || !slices.Equal(c.CPUChoices, []int{1, 2, 4, 6}) || !slices.Equal(c.MemoryChoices, []int{1024, 2048, 3072, 4096, 6144}) {
 		t.Errorf("new engine option = %+v", c)
 	}
 	t.Setenv(engine.PreviewEnv, "1")

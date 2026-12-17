@@ -24,7 +24,7 @@ import (
 	"modavd/internal/root"
 )
 
-// Instance options (user decisions: memory and cores only in these steps, no silent rounding).
+// Classic resource options are fixed steps; Next advertises suggestions and inclusive limits.
 var (
 	MemoryChoicesMB   = []int{3072, 4096, 5120, 6144, 8192}
 	CPUChoices        = []int{2, 4, 6}
@@ -81,7 +81,7 @@ const (
 	SystemImageSysdir = `system-images\android-34\google_apis\x86_64\`
 )
 
-// MemoryChoicesFor is an engine's memory steps (engine.Spec); the classic list
+// MemoryChoicesFor lists memory presets (suggestions on Next); the classic list
 // when the engine is unknown or this host has no description of it.
 func MemoryChoicesFor(k engine.Kind) []int {
 	if s, _ := engine.For(k); len(s.MemoryChoices) > 0 {
@@ -96,19 +96,6 @@ func DefaultMemoryFor(k engine.Kind) int {
 		return s.DefaultMemoryMB
 	}
 	return DefaultMemoryMB
-}
-
-// AllMemoryChoices is every engine's memory step, sorted (the MCP schema's union:
-// the engine is checked again when the request runs).
-func AllMemoryChoices() []int {
-	out := slices.Clone(MemoryChoicesFor(engine.Classic))
-	for _, v := range MemoryChoicesFor(engine.Next) {
-		if !slices.Contains(out, v) {
-			out = append(out, v)
-		}
-	}
-	sort.Ints(out)
-	return out
 }
 
 // ConfigTemplate is config.ini of a new instance before the per-instance keys (AUTO-MAS _CONFIG_TEMPLATE, same
@@ -396,9 +383,17 @@ func parseRAMSize(raw string) (int, bool) {
 func (in *Instance) MemoryMB() (int, bool) { return parseRAMSize(in.Config.Value("hw.ramSize")) } // 4096 / 4096M / 4096MB / 4G
 func (in *Instance) CPU() (int, bool)      { return intOrNone(in.Config.Value("hw.cpu.ncore")) }  // hw.cpu.ncore
 
-// FPS is hw.lcd.vsync taken to its step (SnapFPS; the next boot writes that, ApplyFPS), DefaultFPS when absent / bad /
+// FPS is the exact requested rate on Next. Classic uses hw.lcd.vsync taken to its step (SnapFPS; the next boot writes that, ApplyFPS), DefaultFPS when absent / bad /
 // below 1 (and when 0: AUTO-MAS writes `or DEFAULT_FPS`); the emulator boots at 60 Hz without the key.
-func (in *Instance) FPS() int { return fpsFor(in.Config) }
+func (in *Instance) FPS() int {
+	if in.Engine == engine.Next {
+		if n, ok := intOrNone(in.Config.Value("hw.lcd.vsync")); ok && n >= MinFPS {
+			return n
+		}
+		return DefaultFPS
+	}
+	return fpsFor(in.Config)
+}
 
 func fpsFor(cfg *Ini) int {
 	if v, ok := intOrNone(cfg.Value("hw.lcd.vsync")); ok && v >= MinFPS {
@@ -725,16 +720,29 @@ func ParseMemoryMB(s string) (int, error) {
 	return n, nil
 }
 
-// MemoryFor is the -memory of every boot: instances.<i>.memoryMb when it is an integer in MemoryChoicesMB, else
-// DefaultMemoryMB (old "auto by game" instances).
+// MemoryFor reports the memory passed at boot. Old "auto by game" instances
+// without an explicit value use their engine's default.
 func MemoryFor(r *root.Root, i int) int {
 	return memoryForMeta(r.InstanceMeta(i))
 }
 
-// memoryForMeta is AUTO-MAS memory_for: isinstance(explicit, int) takes integer literals only (not 4096.0, not
-// "4096"; true is an int in Python but no choice). The choices are the instance engine's.
+// NextMemoryMB keeps an explicit memory setting visible even when an edited
+// or copied instance is out of range. Missing means default; malformed means
+// zero, which launch validation rejects instead of silently allocating 6 GB.
+func NextMemoryMB(meta *jsonord.Obj) int {
+	if v := meta.Get("memoryMb"); v != nil {
+		n, _ := v.Int()
+		return int(n)
+	}
+	return DefaultMemoryFor(engine.Next)
+}
+
+// Classic preserves AUTO-MAS memory_for: only integer literals from its presets.
 func memoryForMeta(meta *jsonord.Obj) int {
 	kind, _ := engine.Of(meta)
+	if kind == engine.Next {
+		return NextMemoryMB(meta)
+	}
 	if n, ok := meta.Get("memoryMb").Int(); ok && slices.Contains(MemoryChoicesFor(kind), int(n)) {
 		return int(n)
 	}
@@ -755,7 +763,7 @@ func ValidateOptions(memoryMB, cpu, dataGB *int) (int, int, int, error) {
 	return ValidateOptionsFor(engine.Classic, memoryMB, cpu, dataGB)
 }
 
-// ValidateOptionsFor is ValidateOptions with the memory steps and default of
+// ValidateOptionsFor uses the resource limits and defaults of
 // engine k (the classic ones for an engine this host does not describe).
 func ValidateOptionsFor(k engine.Kind, memoryMB, cpu, dataGB *int) (int, int, int, error) {
 	memory, cores, data := DefaultMemoryFor(k), DefaultCPU, DefaultDataPartitionGB
@@ -768,11 +776,20 @@ func ValidateOptionsFor(k engine.Kind, memoryMB, cpu, dataGB *int) (int, int, in
 	if dataGB != nil {
 		data = *dataGB
 	}
-	if choices := MemoryChoicesFor(k); !slices.Contains(choices, memory) {
-		return 0, 0, 0, errs.New(errs.InvalidArgument, "ModAVD 的内存只能选 "+joinInts(choices, "%d GB", 1024))
-	}
-	if !slices.Contains(CPUChoices, cores) {
-		return 0, 0, 0, errs.New(errs.InvalidArgument, "ModAVD 的 CPU 核数只能选 "+joinInts(CPUChoices, "%d", 1))
+	if k == engine.Next {
+		if memory < engine.NextMinMemoryMB || memory > engine.NextMaxMemoryMB {
+			return 0, 0, 0, errs.Newf(errs.InvalidArgument, "内存只能是 %d–%d MB 之间的整数", engine.NextMinMemoryMB, engine.NextMaxMemoryMB)
+		}
+		if cores < engine.NextMinCPU || cores > engine.NextMaxCPU {
+			return 0, 0, 0, errs.Newf(errs.InvalidArgument, "CPU 核数只能是 %d–%d 之间的整数", engine.NextMinCPU, engine.NextMaxCPU)
+		}
+	} else {
+		if choices := MemoryChoicesFor(k); !slices.Contains(choices, memory) {
+			return 0, 0, 0, errs.New(errs.InvalidArgument, "ModAVD 的内存只能选 "+joinInts(choices, "%d GB", 1024))
+		}
+		if !slices.Contains(CPUChoices, cores) {
+			return 0, 0, 0, errs.New(errs.InvalidArgument, "ModAVD 的 CPU 核数只能选 "+joinInts(CPUChoices, "%d", 1))
+		}
 	}
 	if data < MinDataPartitionGB || data > MaxDataPartitionGB {
 		return 0, 0, 0, errs.Newf(errs.InvalidArgument, "数据盘上限只能在 %d–%d GB 之间", MinDataPartitionGB,
@@ -811,6 +828,40 @@ func ValidateFPS(fps *int) (value int, adjusted bool, err error) {
 	}
 	snapped := SnapFPS(value)
 	return snapped, snapped != value, nil
+}
+
+// ValidateFPSFor preserves the Classic adjustment contract. Next never snaps.
+func ValidateFPSFor(k engine.Kind, fps *int) (int, bool, error) {
+	if k != engine.Next {
+		return ValidateFPS(fps)
+	}
+	if fps == nil {
+		return DefaultFPS, false, nil
+	}
+	if *fps < MinFPS || *fps > engine.NextMaxFPS {
+		return 0, false, errs.Newf(errs.InvalidArgument, "帧率只能是 %d–%d 之间的整数", MinFPS, engine.NextMaxFPS)
+	}
+	return *fps, false, nil
+}
+
+// CheckNextResources validates explicit CPU and refresh settings before
+// launch, without rewriting them. Absence and the legacy zero refresh rate
+// still use emulator defaults. The authoritative memory is the -memory arg.
+func (in *Instance) CheckNextResources(memoryMB int) error {
+	var cpu *int
+	if raw := in.Config.Value("hw.cpu.ncore"); raw != "" {
+		n, _ := strconv.Atoi(raw)
+		cpu = &n
+	}
+	if _, _, _, err := ValidateOptionsFor(engine.Next, &memoryMB, cpu, nil); err != nil {
+		return err
+	}
+	if raw := in.Config.Value("hw.lcd.vsync"); raw != "" && raw != "0" {
+		n, _ := strconv.Atoi(raw)
+		_, _, err := ValidateFPSFor(engine.Next, &n)
+		return err
+	}
+	return nil
 }
 
 // ValidateResolution defaults new instances to 1080p; DPI is part of the preset.
@@ -953,7 +1004,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	if err != nil {
 		return nil, err
 	}
-	fps, _, err := ValidateFPS(&opt.FPS)
+	fps, _, err := ValidateFPSFor(spec.Kind, &opt.FPS)
 	if err != nil {
 		return nil, err
 	}
@@ -1350,7 +1401,7 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 	}
 	var fps int
 	if opt.FPS != nil {
-		if fps, _, err = ValidateFPS(opt.FPS); err != nil {
+		if fps, _, err = ValidateFPSFor(in.Engine, opt.FPS); err != nil {
 			return nil, err
 		}
 	}

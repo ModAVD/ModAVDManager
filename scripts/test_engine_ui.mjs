@@ -254,6 +254,37 @@ test('preview on: the engine choice defaults to classic and classic sends no eng
   assert.equal('engine' in c.posts[0].body, false);
 });
 
+const NEXT_CUSTOM = { ...NEXT, min_cpu: 1, max_cpu: 6, default_cpu: 6, cpu_choices: [1, 2, 4, 6],
+  min_memory_mb: 1024, max_memory_mb: 6144, memory_choices: [1024, 2048, 3072, 4096, 6144],
+  min_fps: 1, max_fps: 1000, default_fps: 60 };
+
+test('custom Next values survive an engine switch; Classic keeps its own preset fields', async () => {
+  const c = await createForm({ engines: [NEXT_CUSTOM] });
+  assert.equal(c.control('c-cpu').tagName, 'SELECT');
+  assert.deepEqual(optionValues(c.control('c-fps')), ['60', '30', '15']);
+  await c.choose('next');
+  assert.equal(c.control('c-cpu').getAttribute('max'), '6');
+  assert.equal(c.control('c-memory_mb').getAttribute('min'), '1024');
+  assert.ok(optionValues(c.control('c-fps-choices')).includes('30'));
+  c.control('c-cpu').value = '3';
+  c.control('c-memory_mb').value = '512';
+  c.control('c-fps').value = '237';
+  await c.submit();
+  assert.deepEqual(c.gets, []);
+  assert.deepEqual(c.posts, []);
+  c.control('c-memory_mb').value = '1537';
+  await c.choose('classic');
+  assert.deepEqual(optionValues(c.control('c-cpu')), ['2', '4', '6']);
+  assert.equal(c.control('c-memory_mb').value, '6144');
+  assert.equal(c.control('c-fps').value, '60');
+  await c.choose('next');
+  await c.submit();
+  await turns();
+  assert.equal(c.posts[0].body.memory_mb, 1537);
+  assert.equal(c.posts[0].body.cpu, 3);
+  assert.equal(c.posts[0].body.fps, 237);
+});
+
 test('choosing the new engine swaps the memory steps, fixes the data disk and sends engine', async () => {
   const c = await createForm({ preview: true, engines: [NEXT] });
   const memory = c.control('c-memory_mb');

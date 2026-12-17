@@ -118,6 +118,69 @@ func TestNextCreateGolden(t *testing.T) {
 	}
 }
 
+func TestNextMemoryMetadata(t *testing.T) {
+	meta := jsonord.NewObject().Obj()
+	meta.Set(root.InstanceEngineKey, jsonord.NewString("next"))
+	if mb := memoryForMeta(meta); mb != 6144 {
+		t.Fatalf("missing memory: %d", mb)
+	}
+	for _, tc := range []struct {
+		value *jsonord.Value
+		want  int
+	}{
+		{jsonord.NewInt(1537), 1537}, {jsonord.NewInt(512), 512},
+		{jsonord.NewString("1537"), 0}, {jsonord.NewFloat(1537.5), 0},
+	} {
+		meta.Set("memoryMb", tc.value)
+		if mb := memoryForMeta(meta); mb != tc.want {
+			t.Fatalf("memory: got %d, want %d", mb, tc.want)
+		}
+	}
+}
+
+func TestNextResourceLimits(t *testing.T) {
+	for _, mb := range []int{1024, 1025, 2941, 5120, 6144} {
+		for _, cpu := range []int{1, 3, 5, 6} {
+			got, cores, _, err := ValidateOptionsFor(engine.Next, &mb, &cpu, nil)
+			if err != nil || got != mb || cores != cpu {
+				t.Fatalf("%d MB/%d cores: %d/%d %v", mb, cpu, got, cores, err)
+			}
+		}
+	}
+	for _, tc := range []struct{ mb, cpu int }{{512, 1}, {1023, 1}, {6145, 1}, {1024, 0}, {1024, 7}} {
+		if _, _, _, err := ValidateOptionsFor(engine.Next, &tc.mb, &tc.cpu, nil); errs.CodeOf(err) != errs.InvalidArgument {
+			t.Fatalf("%+v: %v", tc, err)
+		}
+	}
+	for _, fps := range []int{1, 14, 15, 30, 36, 60, 61, 200, 240, 1000} {
+		got, adjusted, err := ValidateFPSFor(engine.Next, &fps)
+		if err != nil || adjusted || got != fps {
+			t.Fatalf("Next %d: %d/%t/%v", fps, got, adjusted, err)
+		}
+	}
+	for _, fps := range []int{-1, 0, 1001} {
+		if _, _, err := ValidateFPSFor(engine.Next, &fps); errs.CodeOf(err) != errs.InvalidArgument {
+			t.Fatalf("Next %d: %v", fps, err)
+		}
+	}
+	in := &Instance{Engine: engine.Next, Config: NewIni()}
+	for _, tc := range []struct {
+		cpu, fps string
+		mb       int
+		ok       bool
+	}{
+		{"", "", 6144, true}, {"1", "0", 1024, true}, {"3", "200", 1973, true},
+		{"7", "60", 4096, false}, {"0.6", "60", 4096, false},
+		{"3", "1001", 4096, false}, {"3", "-1", 4096, false}, {"3", "60", 512, false},
+	} {
+		in.Config.Set("hw.cpu.ncore", tc.cpu)
+		in.Config.Set("hw.lcd.vsync", tc.fps)
+		if err := in.CheckNextResources(tc.mb); (err == nil) != tc.ok {
+			t.Fatalf("boot %+v: %v", tc, err)
+		}
+	}
+}
+
 // TestNextRootDefaultsToClassic: the new engine being available changes no
 // default: a create without an engine is the classic one, with no engine key.
 func TestNextRootDefaultsToClassic(t *testing.T) {
@@ -135,7 +198,7 @@ func TestNextRootDefaultsToClassic(t *testing.T) {
 	}
 }
 
-// TestNextCreateRefusals: the image and the memory steps are checked before
+// TestNextCreateRefusals: the image and the memory range are checked before
 // anything is written; the preview variable no longer gates the new engine.
 func TestNextCreateRefusals(t *testing.T) {
 	opt := CreateOptions{Engine: engine.Next, MemoryMB: 6144, CPU: 6, DataPartitionGB: AutoDataPartitionGB, FPS: 60}
@@ -175,12 +238,12 @@ func TestNextCreateRefusals(t *testing.T) {
 		assertNoInstance(t, r, 3)
 	})
 
-	t.Run("memory step of the classic engine", func(t *testing.T) {
+	t.Run("above the Next memory range", func(t *testing.T) {
 		r := nextRoot(t)
 		o := opt
-		o.MemoryMB = 5120
+		o.MemoryMB = 6145
 		_, err := Create(r, 3, o)
-		if errs.CodeOf(err) != errs.InvalidArgument || !strings.Contains(err.Error(), "3 GB / 4 GB / 6 GB") {
+		if errs.CodeOf(err) != errs.InvalidArgument || !strings.Contains(err.Error(), "1024–6144 MB") {
 			t.Fatalf("err = %v", err)
 		}
 		assertNoInstance(t, r, 3)
