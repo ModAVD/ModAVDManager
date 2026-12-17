@@ -845,6 +845,12 @@ func rememberAppRootTypo(vals map[string]fileValue, parts []string, line int) {
 	if _, set := vals[KeyNextAppRoot]; set || len(parts) == 0 {
 		return
 	}
+	if appRootKeyLooksMisspelled(parts) {
+		vals[KeyNextAppRoot] = fileValue{line: line, invalid: true}
+	}
+}
+
+func appRootKeyLooksMisspelled(parts []string) bool {
 	name := strings.ToLower(strings.Join(parts, ""))
 	name = strings.NewReplacer("_", "", "-", "", ".", "", " ", "").Replace(name)
 	name = strings.TrimPrefix(name, "guest")
@@ -853,9 +859,7 @@ func rememberAppRootTypo(vals map[string]fileValue, parts []string, line int) {
 	priorTypo := strings.HasSuffix(name, "approot") || strings.HasPrefix(name, "nextappr") ||
 		strings.HasPrefix(name, "nextapp") && strings.HasSuffix(name, "oot") ||
 		strings.HasPrefix(name, "next") && strings.HasSuffix(name, "root")
-	if priorTypo || nearAppRootKey(name) {
-		vals[KeyNextAppRoot] = fileValue{line: line, invalid: true}
-	}
+	return priorTypo || nearAppRootKey(name)
 }
 
 // nearAppRootKey recognizes up to two edits to the normalized key, counting
@@ -907,7 +911,11 @@ func keyValue(p *unstable.Parser, table []string, e *unstable.Node, vals map[str
 	o, ok := optionAt(path)
 	if !ok {
 		rememberAppRootTypo(vals, parts, line)
-		warn("%s 第 %d 行有一个不认识的开关，不用它%s", FileName, line, suggestion(path))
+		if appRootKeyLooksMisspelled(parts) && parts[len(parts)-1] != "next_app_root" {
+			warn("%s 第 %d 行有一个不认识的开关，不用它（是不是要写 %s？）", FileName, line, KeyNextAppRoot)
+		} else {
+			warn("%s 第 %d 行有一个不认识的开关，不用它%s", FileName, line, suggestion(path))
+		}
 		return
 	}
 	value, auto, ok := valueOf(o, v)

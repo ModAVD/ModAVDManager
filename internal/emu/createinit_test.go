@@ -1230,23 +1230,28 @@ func TestCreateProgressOnDisk(t *testing.T) {
 	var h createHooks
 	var during *InstanceInfo
 	var sent []Progress
+	logFile := filepath.Join(t.TempDir(), "create-setup.log")
+	const booted = "实例 6 安卓已开机（12.3 秒）"
 	h.start = func(m *Manager, ctx context.Context, i int, opt StartOptions) (*StartResult, error) {
 		for _, ev := range oneBoot(true) {
 			if ev.Step == "launch" {
 				ev.Message = "pid 34348"
 			}
+			if ev.Step == "boot" && ev.Done == progressBooted {
+				ev.Message = booted
+			}
 			opt.Progress(ev)
-			if ev.Step == "boot" {
+			if ev.Step == "boot" && ev.Done < progressBooted {
 				ev.Message = "extra heartbeat sentinel"
 				opt.Progress(ev)
 			}
 		}
 		during, _ = other.Info(ctx, i)
-		return &StartResult{HostIME: true}, nil
+		return &StartResult{HostIME: true, LogFile: logFile}, nil
 	}
 	h.install(t)
 	i := 6
-	info, err := m.Create(context.Background(), CreateRequest{Index: &i, NoBridge: true,
+	info, err := m.Create(context.Background(), CreateRequest{Index: &i, NoBridge: true, LogToInstance: true,
 		Progress: func(p Progress) { sent = append(sent, p) }})
 	opsSkipIfNotImplemented(t, err)
 	if err != nil {
@@ -1263,6 +1268,14 @@ func TestCreateProgressOnDisk(t *testing.T) {
 		if !strings.Contains(logs.String(), part) {
 			t.Errorf("missing %q in %s", part, logs.String())
 		}
+	}
+	trace, err := os.ReadFile(logFile)
+	if err != nil || strings.Count(string(trace), booted) != 1 || strings.Contains(string(trace), "extra heartbeat sentinel") {
+		t.Fatalf("setup trace: %v %q", err, trace)
+	}
+	if strings.Count(logs.String(), booted) != 1 ||
+		!slices.ContainsFunc(sent, func(p Progress) bool { return p.Message == booted && p.BootComplete }) {
+		t.Fatalf("missing boot completion: %s", logs.String())
 	}
 	if strings.Contains(logs.String(), "extra heartbeat sentinel") {
 		t.Fatalf("repeat boot polls reached the info logs: %s", logs.String())

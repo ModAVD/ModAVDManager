@@ -536,6 +536,7 @@ func TestCreateProgressLoggerKeepsBootTransitionAtInfo(t *testing.T) {
 		for _, p := range []emu.Progress{
 			{Step: "boot", Message: "first wait", Done: 1, Total: 10},
 			{Step: "boot", Message: "repeat wait", Done: 2, Total: 10},
+			{Step: "boot", Message: "安卓已开机（12.3 秒）", Done: 2, Total: 10, BootComplete: true},
 			{Step: "launch", Message: "next launch", Done: 3, Total: 10},
 			{Step: "boot", Message: "second boot", Done: 4, Total: 10},
 			{Step: "done", Message: "completed", Done: 10, Total: 10},
@@ -543,7 +544,7 @@ func TestCreateProgressLoggerKeepsBootTransitionAtInfo(t *testing.T) {
 			report(p)
 		}
 		logs := out.String()
-		for _, message := range []string{"first wait", "next launch", "second boot", "completed"} {
+		for _, message := range []string{"first wait", "安卓已开机（12.3 秒）", "next launch", "second boot", "completed"} {
 			if !strings.Contains(logs, message) {
 				t.Errorf("missing %q in %q", message, logs)
 			}

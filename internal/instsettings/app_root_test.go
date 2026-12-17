@@ -64,6 +64,10 @@ func TestAppRootMisspellingIsNotConsentToRevoke(t *testing.T) {
 		dir := t.TempDir()
 		write(t, dir, tc.text)
 		s, w := Load(dir, noEnv)
+		if tc.text == "[guest]\nnext_app_orot = true" &&
+			(len(w) != 1 || !strings.Contains(w[0], "是不是要写 guest.next_app_root")) {
+			t.Fatalf("missing corrective key hint: %v", w)
+		}
 		if len(w) != 1 || s.Unreadable() || s.Invalid(KeyNextAppRoot) != tc.invalid || s.NextAppRoot != tc.on {
 			t.Errorf("%q: invalid=%t on=%t warnings=%v", tc.text, s.Invalid(KeyNextAppRoot), s.NextAppRoot, w)
 		}

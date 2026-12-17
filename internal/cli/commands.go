@@ -1056,7 +1056,7 @@ func runCreate(c *cmdCtx) (any, error) {
 func createProgressLogger(log *logx.Logger, prefix string) func(emu.Progress) {
 	var last string
 	return func(p emu.Progress) {
-		if p.Step == "boot" && last == p.Step {
+		if p.Step == "boot" && last == p.Step && !p.BootComplete {
 			log.Debugf("%s%s", prefix, createProgressLine(p))
 		} else {
 			log.Infof("%s%s", prefix, createProgressLine(p))
