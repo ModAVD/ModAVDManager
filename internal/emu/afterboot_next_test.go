@@ -225,6 +225,7 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 		{"mkdir", "1", fix, "mkdir -m 700 ", true},
 		{"push", "1", fix, "/modavd.zip", true},
 		{"balloon", "8", fix, "/modavd.zip", true},
+		{"balloon off", "8", fix, "", false},
 		{"cancel", "1", fix, "/modavd.zip", false},
 		{"no module", "", "", "/modavd.zip", false},
 		{"invalid version", "bad", fix, "/modavd.zip", false},
@@ -246,7 +247,7 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			f := &nextBootFake{}
-			if tc.name == "balloon" {
+			if tc.name == "balloon" || tc.name == "balloon off" {
 				markNextBalloonSupported(t, m)
 			}
 			if tc.fail != "" {
@@ -257,7 +258,7 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 				switch {
 				case strings.HasSuffix(cmd, nextProbe):
 					fmt.Fprintln(out, "installed\nprintk=7")
-					if tc.name == "balloon" {
+					if tc.name == "balloon" || tc.name == "balloon off" {
 						fakeModuleProbe(out, orig, fix, tc.version)
 					} else if tc.version != "" {
 						fmt.Fprintf(out, "versionCode=%s\noriginal=%s\nalias=%s\n%s  linker64.alias\n", tc.version, orig, fix, tc.actual)
@@ -275,7 +276,20 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 				}
 				return f.exec(ctx, args, out, stderr)
 			}
-			got, err := m.afterBoot(ctx, in, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{})
+			settings := instsettings.Defaults()
+			if tc.name == "balloon off" {
+				settings.NextBalloon = "off"
+			}
+			got, err := m.afterBoot(ctx, in, settings, setupLaunched, "", time.Time{}, "", "", &progressor{})
+			if tc.name == "balloon off" {
+				// A supported QEMU alone must not replace a healthy v8 module when
+				// this boot carries no balloon device: nothing is sent, so nothing
+				// is left to fail the boot.
+				if err != nil || got.nextRestart || warnings != 0 || f.count("/modavd.zip") != 0 || f.count("ksud module install") != 0 {
+					t.Fatalf("balloon off still upgraded the module: %+v, %v, warnings=%d, %q", got, err, warnings, f.cmds)
+				}
+				return
+			}
 			if tc.fail != "" && f.count(tc.fail) != 1 {
 				t.Fatalf("did not exercise %q: %v, %q", tc.fail, err, f.cmds)
 			}

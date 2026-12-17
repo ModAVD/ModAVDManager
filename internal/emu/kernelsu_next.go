@@ -417,7 +417,7 @@ type nextModuleBoot struct {
 // The released build carries the ELF; tests substitute inert bytes.
 var nextDaemonBytes = guest.ProxyDaemonForABI
 
-func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mode bootSetup, prog *progressor, opts guestpatch.Options) (nextModuleBoot, error) {
+func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mode bootSetup, prog *progressor, opts guestpatch.Options, balloon bool) (nextModuleBoot, error) {
 	var boot nextModuleBoot
 	fx := m.linkerIO(ctx, inst)
 	state, err := readNextModule(fx.guestIO)
@@ -458,14 +458,17 @@ func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mo
 		}
 		return boot, nil
 	}
+	// next_balloon = "off" means this boot carries no balloon device, so a
+	// healthy v8 module must not be replaced just to load its driver.
+	wantBalloon := func() bool { return balloon && m.Root.NextBalloonSupported() }
 	plan := nextLibraryPlan(opts)
-	if state.nextBootMatches(rec, plan, services, m.Root.NextBalloonSupported) {
+	if state.nextBootMatches(rec, plan, services, wantBalloon) {
 		return finish()
 	}
 	libs := m.prepareNextLibraries(inst.Index, plan)
 	// Unsupported originals may leave a subset ready. Retry preparation
 	// next time, but never reinstall an identical subset on every boot.
-	if state.nextBootMatches(rec, libs, services, m.Root.NextBalloonSupported) {
+	if state.nextBootMatches(rec, libs, services, wantBalloon) {
 		return finish()
 	}
 	prog.needReady()
