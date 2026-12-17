@@ -493,7 +493,7 @@ func (u *Updater) minUpdaterCheck(r *release) error {
 	}
 	if want, blocked := minUpdaterBlocked(local, ok, r.minUpdater); blocked {
 		return errs.Newf(errs.NotReady, "这一版要求先升级到 %s 版或更新版本", want.Display()).
-			WithAdvice(fmt.Sprintf("请从 https://github.com/ModAVD/ModAVD/releases/tag/%s 下载 %s 版整包。若整包只带新引擎且仍有安卓 14 实例，请勿覆盖。关掉所有实例并退出管理器（包括托盘里的），等半分钟，把整包解压到原根目录并覆盖同名文件，再打开管理器更新到最新版", want.String(), want.Display()))
+			WithAdvice(fmt.Sprintf("请从 https://github.com/ModAVD/ModAVD/releases/tag/%s 下载 %s 版整包。若整包只带新引擎且仍有安卓 14 实例，请勿覆盖。关掉所有实例，退出管理器（包括托盘里的）和别的用到这个根目录的程序，等半分钟，把整包解压到原根目录并覆盖同名文件（整包里没有实例和 mas-avd.json，不会动它们），再打开管理器更新到最新版", want.String(), want.Display()))
 	}
 	return nil
 }

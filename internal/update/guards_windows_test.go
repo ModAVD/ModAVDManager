@@ -45,7 +45,7 @@ func TestMinUpdaterGuard(t *testing.T) {
 				t.Fatalf("must refuse: %v", err)
 			}
 			for _, part := range []string{"https://github.com/ModAVD/ModAVD/releases/tag/v0.37.0", "下载 0.37.0 版整包",
-				"关掉所有实例并退出管理器", "托盘", "解压到原根目录并覆盖同名文件", "再打开管理器更新到最新版"} {
+				"关掉所有实例，退出管理器", "托盘", "解压到原根目录并覆盖同名文件", "没有实例和 mas-avd.json", "再打开管理器更新到最新版"} {
 				if !strings.Contains(errs.As(err).Advice, part) {
 					t.Errorf("missing %q in advice: %v", part, err)
 				}
@@ -161,6 +161,9 @@ func TestNextOnlyPackageGuard(t *testing.T) {
 			if name == "Next instance" {
 				registerClassic(t, u.Root)
 				nextInstance(t, u.Root, 6)
+			} else if err := os.WriteFile(u.Root.MetadataPath(), []byte(`{"instances":{"6":{"engine":"classic"},"9":{}}}`), 0o644); err != nil {
+				// A leftover entry without an instance on disk is not an instance the product knows.
+				t.Fatal(err)
 			}
 			stageNextOnly(t, u)
 			if st, err := u.InstallHandoff(context.Background()); err != nil || !st.Updated {
