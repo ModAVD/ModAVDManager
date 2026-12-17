@@ -22,14 +22,23 @@ const (
 // must not send an extra guest command. The current boot ID is checked again
 // before publishing, so a restarted guest keeps its own baseline.
 func (m *Manager) setupNextBridgeLists(ctx context.Context, inst *avd.Instance, s *instsettings.Settings, mode bootSetup, opt StartOptions, bootID string) {
-	if mode == setupLaunched || !inst.NextPlay() || s.NextKernelSU == "off" ||
+	if !inst.NextPlay() || s.NextKernelSU == "off" ||
 		!opt.nextBridgeWanted || opt.NoBridge || opt.watchQemu != nil {
+		return
+	}
+	if mode == setupLaunched {
+		if opt.nextBridgeAction == "" && m.nextBridgeFallback(ctx, inst.Index, bootID, false) {
+			if err := m.setNextBridge(ctx, inst.Index, nextBridgeID(), nextBridgeRecovery); err != nil {
+				m.Log.Warnf("实例 %d 无法记录执行桥待恢复状态：%v", inst.Index, err)
+			}
+			m.Log.Warnf("实例 %d 本次未加载执行桥，请正常关机后停用执行桥或重新安装", inst.Index)
+		}
 		return
 	}
 	ok := syncNextLists(s, bootID, func(script string) adb.Result {
 		return m.shell(ctx, inst.Index, script, 0)
 	})
-	if !ok {
+	if !ok && !m.nextBridgeFallback(ctx, inst.Index, bootID, false) {
 		// Shell errors can contain the user's package names. A lost final
 		// acknowledgement is not proof of either success or rollback.
 		m.Log.Warnf("实例 %d 的执行桥名单未确认，请检查配置和桥版本后再运行 start", inst.Index)

@@ -764,6 +764,8 @@
   "实例 %d 的引擎 %q 这一版不认识，不能%s": "Instance %d uses engine %q, which this version does not know; cannot %s",
   "实例 %d 的引擎不明：%s 里 instances.%d.engine 不是可识别的引擎名（只认识 classic 和 next）": "Instance %d has an unclear engine: instances.%[3]d.engine in %[2]s is not a recognizable engine name (only classic and next are known)",
   "实例 %d 的截图共享内存 %s 还被上次开机后没退出的程序拿着（%s）。这次开机截图共享可能开不起来，用它截图的工具会变慢；把这些程序退出后再开机就好": "Instance %d: the screenshot shared memory %s is still held by programs left over from the last start (%s). Screenshot sharing may not work this start, and tools that use it for screenshots will be slower; quit these programs and start again",
+  "实例 %d 本次未加载执行桥，请正常关机后停用执行桥或重新安装": "The execution bridge did not load for instance %d. Shut down normally, then disable or reinstall it.",
+  "实例 %d 无法记录执行桥待恢复状态：%v": "Could not record pending execution bridge recovery for instance %d: %v",
   "实例 %d 的执行桥名单未确认，请检查配置和桥版本后再运行 start": "Could not verify the execution bridge lists for instance %d. Check the settings and bridge version, then run start again.",
   "实例 %d 的执行桥已更新": "Instance %d: execution bridge updated",
   "实例 %d 的执行桥文件和根目录里的载荷不一样，但%s%s；更新要冷启动一次，这次先不更新，下次由 modavd 或管理器开机时再更新": "Instance %d: the execution bridge files differ from the payload in the root folder, but %s%s; updating needs a cold start, so it is skipped this time and will be updated the next time modavd or the manager starts it",

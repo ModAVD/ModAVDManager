@@ -272,3 +272,104 @@ func TestB5FailureBeforeCommit(t *testing.T) {
 		t.Fatal("retry after interrupted stage")
 	}
 }
+
+// The fake shell only reads fixture properties, identity, and hashes; rmdir
+// operates on an empty real directory under t.TempDir, never on a guest.
+func TestB6InterruptedStartGuard(t *testing.T) {
+	f := newB5Fixture(t)
+	for _, tc := range []struct {
+		name, entry, owner, badPath               string
+		clear, badHash, wrongBoot, nonempty, want bool
+	}{
+		{name: "report fallback without clearing", want: true},
+		{name: "explicit install of pinned stock fallback", clear: true, want: true},
+		{name: "bridge active", entry: nextShimName, clear: true},
+		{name: "foreign translation entry", entry: "libforeign.so", clear: true},
+		{name: "unknown entry", entry: "unknown", clear: true},
+		{name: "wrong trial owner", owner: "2000:2000", clear: true},
+		{name: "non-canonical module path", badPath: "mod", clear: true},
+		{name: "non-canonical trial path", badPath: "mod/.bridge-starting", clear: true},
+		{name: "bad module hash", badHash: true, clear: true},
+		{name: "stale boot identity", wrongBoot: true, clear: true},
+		{name: "nonempty trial", nonempty: true, clear: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			trial := filepath.Join(dir, "mod", ".bridge-starting")
+			bridge := filepath.Join(dir, "mod", "bridge")
+			for _, name := range []string{trial, bridge} {
+				if err := os.MkdirAll(name, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, name := range []string{nextShimName, nextGateName} {
+				if err := os.WriteFile(filepath.Join(bridge, name), nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.nonempty {
+				if err := os.WriteFile(filepath.Join(trial, "unexpected"), nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			entry, boot, owner := tc.entry, b5ID, tc.owner
+			if entry == "" {
+				entry = "libndk_translation.so"
+			}
+			if entry == "unknown" {
+				entry = ""
+			}
+			if owner == "" {
+				owner = "0:0"
+			}
+			if tc.wrongBoot {
+				boot = "11111111-1111-1111-1111-111111111111"
+			}
+			pair := nextBridgeProfile().Files
+			shim := pair[0].SHA256
+			if tc.badHash {
+				shim = "wrong"
+			}
+			cmd := exec.Command(f.sh, "-s")
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "BOOT="+boot, "ENTRY="+entry, "OWNER="+owner,
+				"BADPATH="+tc.badPath, "SHIM="+shim, "GATE="+pair[1].SHA256)
+			const shimShell = `
+getprop() {
+  case "$1" in
+    sys.boot_completed) echo 1;;
+    ro.boot.modavd.bridge.games) echo 0;;
+    ro.dalvik.vm.native.bridge) echo "$ENTRY";;
+    *) return 2;;
+  esac
+}
+cat() { [ "$1" = /proc/sys/kernel/random/boot_id ] && echo "$BOOT"; }
+getenforce() { echo Enforcing; }
+realpath() { if [ "$1" = "$BADPATH" ]; then echo unexpected; else echo "$1"; fi; }
+stat() { if [ "$3" = mod/.bridge-starting ]; then echo "$OWNER"; else echo 0:0; fi; }
+sha256sum() {
+  case "$1" in
+    mod/bridge/libmodavd_bridge.so) echo "$SHIM  $1";;
+    mod/bridge/libmodavd_gate_next.so) echo "$GATE  $1";;
+    *) return 2;;
+  esac
+}
+su() { [ "$1:$2:$3" = 0:sh:-c ] && eval "$4"; }
+`
+			script, receipt := nextBridgeFallbackScript(b5ID, tc.clear)
+			cmd.Stdin = strings.NewReader(shimShell + strings.ReplaceAll(script, nextModuleDir, "mod") + "\n")
+			out, runErr := cmd.CombinedOutput()
+			if got := runErr == nil && strings.TrimSpace(string(out)) == receipt; got != tc.want {
+				t.Fatalf("receipt = %t, want %t; output %q, err %v", got, tc.want, out, runErr)
+			}
+			_, err := os.Stat(trial)
+			if tc.clear && tc.want {
+				if !os.IsNotExist(err) {
+					t.Fatalf("owned empty trial survived explicit cleanup: %v", err)
+				}
+			} else if err != nil {
+				t.Fatalf("trial was not preserved: %v", err)
+			}
+		})
+	}
+}

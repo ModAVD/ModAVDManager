@@ -917,6 +917,14 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			WithAdvice("再运行一次 start 核对；还是不行就重启实例"), unknownState)
 	}
 	if opt.nextBridgeAction != "" {
+		// Regular starts preserve the fail-safe. An explicit locked install can
+		// recover its verified stale trial once, through the normal cold restart.
+		if mode == setupLaunched && opt.nextBridgeAction == "install" && opt.bridgeLocked && !opt.nextRestarted &&
+			m.nextBridgeFallback(ctx, i, bootID, true) {
+			res.nextRestart = true
+			prog.emit("ksu-restart", fmt.Sprintf("实例 %d：正在关机再开机以应用 KernelSU 更改", i), progressIme)
+			return res, nil
+		}
 		res.nextBridgeChecked = mode == setupLaunched && m.confirmNextBridge(ctx, inst, bootID, opt.nextBridgeAction, &settings)
 	}
 	m.setupNextBridgeLists(ctx, inst, &settings, mode, opt, bootID)

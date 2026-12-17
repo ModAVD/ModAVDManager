@@ -4,6 +4,8 @@ package emu
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +17,7 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
+	"modavd/internal/logx"
 )
 
 func b6Manager(t *testing.T) (*Manager, int) {
@@ -283,5 +286,65 @@ func TestB6PinnedPair(t *testing.T) {
 	putNextBridgeFixture(t, filepath.Join(m.Root.EngineEmulatorDir(), "bridge-next"), "libmodavd_gate.so", []byte("classic"))
 	if _, err := m.Bridge(ctx, i, "install"); errs.CodeOf(err) != errs.NotReady || m.Root.InstanceMeta(i).Has(avd.NextBridgeKey) {
 		t.Fatal("mixed package started a trial", err)
+	}
+}
+
+// A completed owned cold boot publishes a recovery record on verified
+// fallback. An adoption may report other list errors, but must not
+// repeat the list warning or change metadata for a known stock fallback.
+func TestB6InterruptedStartRecoveryRecord(t *testing.T) {
+	for _, tc := range []struct {
+		name                    string
+		mode                    bootSetup
+		receipt, warn, recovery bool
+	}{
+		{"owned fallback", setupLaunched, true, true, true},
+		{"adopted fallback", setupAdopted, true, false, false},
+		{"missing receipt on cold boot", setupLaunched, false, false, false},
+		{"unknown list failure", setupAdopted, false, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := portPlanRoot(t)
+			m := New(r, nil)
+			noQemuProcesses(t)
+			created := nextBootInstance(t, m, CreateRequest{})
+			i := created.Index
+			ctx := t.Context()
+			if err := m.setNextBridge(ctx, i, "", nextBridgeID()); err != nil {
+				t.Fatal(err)
+			}
+			in, err := m.instance(i)
+			if err != nil {
+				t.Fatal(err)
+			}
+			col := &logx.Collector{}
+			m = m.withLog(col.Sink())
+			fallback, tag := nextBridgeFallbackScript(b5ID, false)
+			m.ADB.Exec = func(_ context.Context, args []string, out, _ io.Writer) int {
+				switch args[len(args)-1] {
+				case fallback:
+					if tc.receipt {
+						fmt.Fprintln(out, tag)
+						return 0
+					}
+				case nextListsProbe():
+					if tc.mode == setupLaunched {
+						t.Fatal("cold boot must not send lists via the live path")
+					}
+				default:
+					t.Fatalf("unexpected guest command: %q", args)
+				}
+				return 1
+			}
+			m.setupNextBridgeLists(ctx, in, nextBridgeTestSettings(t, "", nil), tc.mode, StartOptions{nextBridgeWanted: true}, b5ID)
+			state, _ := m.Root.InstanceMeta(i).Get(avd.NextBridgeKey).Str()
+			want := nextBridgeID()
+			if tc.recovery {
+				want = nextBridgeRecovery
+			}
+			if state != want || (len(col.Messages()) != 0) != tc.warn {
+				t.Fatalf("state=%q, messages=%q", state, col.Messages())
+			}
+		})
 	}
 }

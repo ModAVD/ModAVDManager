@@ -749,6 +749,7 @@
   "KernelSU 组件（实验）": "KernelSU components (experimental)",
   "同时清理管理器安装的 KernelSU 数据和应用（保留共享模块目录）": "Remove the KernelSU data and app installed by Manager (keep the shared module directory)",
   "实验功能。首次启用可能先用原版镜像检查客体数据，再冷启动两次以激活 meta-overlayfs。{how}": "Experimental. Initial setup may boot stock to check guest data before two cold boots activate meta-overlayfs. {how}",
+  "停用执行桥": "Disable the execution bridge",
   "恢复原厂转译入口？": "Restore the stock translator?",
   "恢复原版启动。未勾选清理时，客体内的应用和数据会保留。{how}": "Restore stock boot. Guest data and the app remain unless cleanup is selected. {how}",
   "模块会以 root 运行。仅导入你信任的第三方代码。": "Modules run as root. Import only third-party code you trust.",

@@ -153,6 +153,56 @@ cat /proc/sys/kernel/random/boot_id`, 0)
 	return isUUID(bootID) && r.Code == 0 && r.Out == bootID
 }
 
+// nextBridgeFallback checks the active, pinned module on this completed
+// boot, not the queued replacement. Only an explicit, locked install may
+// remove the straight, root-owned empty trial directory, and only on stock.
+func (m *Manager) nextBridgeFallback(ctx context.Context, i int, bootID string, clearTrial bool) bool {
+	if !isUUID(bootID) {
+		return false
+	}
+	script, receipt := nextBridgeFallbackScript(bootID, clearTrial)
+	got := m.shell(ctx, i, script, 0)
+	return got.Code == 0 && got.Out == receipt
+}
+
+func nextBridgeFallbackScript(bootID string, clearTrial bool) (script, receipt string) {
+	f := nextBridgeProfile().Files
+	script = `set -e
+[ "$(getprop sys.boot_completed)" = 1 ]
+[ "$(cat /proc/sys/kernel/random/boot_id)" = ` + bootID + ` ]
+[ -n "$(getprop ro.boot.modavd.bridge.games)" ]
+entry=$(getprop ro.dalvik.vm.native.bridge)
+[ -n "$entry" ] && [ "$entry" != libmodavd_bridge.so ] || exit 1
+su 0 sh -c ` + "'" + `set -e
+[ "$(getenforce)" = Enforcing ]
+[ "$(cat /proc/sys/kernel/random/boot_id)" = ` + bootID + ` ]
+mod=` + nextModuleDir + `
+[ "$(realpath "$mod")" = "$mod" ] && [ -d "$mod" ] && [ ! -L "$mod" ] || exit 1
+[ "$(stat -c %u:%g "$mod")" = 0:0 ]
+for flag in disable remove; do
+  [ ! -e "$mod/$flag" ] && [ ! -L "$mod/$flag" ] || exit 1
+done
+` + nextBridgeDirCheck + `
+bridge_pair_dir "$mod/bridge"
+check() {
+  digest=$(sha256sum "$mod/bridge/$1")
+  [ "${digest%% *}" = "$2" ]
+}
+check ` + f[0].Name + " " + f[0].SHA256 + `
+check ` + f[1].Name + " " + f[1].SHA256 + "\n"
+	receipt = "MODAVD_BRIDGE_FALLBACK"
+	if clearTrial {
+		script += `[ "$(getprop ro.dalvik.vm.native.bridge)" = libndk_translation.so ]
+trial="$mod/.bridge-starting"
+[ "$(realpath "$trial")" = "$trial" ] && [ -d "$trial" ] && [ ! -L "$trial" ] || exit 1
+[ "$(stat -c %u:%g "$trial")" = 0:0 ]
+rmdir "$trial"
+`
+		receipt = "MODAVD_BRIDGE_TRIAL_CLEARED"
+	}
+	return script + "echo " + receipt + "'", receipt
+}
+
 // Only an explicit command, on a stopped instance. Never take down a game
 // or run the classic PowerShell installer. The existing KernelSU lifecycle
 // stages a single regular module; its boot hook alone selects the entry.
