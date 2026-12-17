@@ -62,7 +62,12 @@ func (d importDevice) output(ctx context.Context, args ...string) (string, error
 		if e := ctxErr(ctx); e != nil {
 			return "", e
 		}
-		return "", fmt.Errorf("adb %s: %w (%s)", args[0], err, tail(msg.String()+" "+string(out), 400))
+		// A failed batch can print partial results on stdout; keep the actual error.
+		detail := tail(msg.String(), 400)
+		if detail == "" {
+			detail = tail(string(out), 400)
+		}
+		return "", fmt.Errorf("adb %s: %w (%s)", args[0], err, detail)
 	}
 	return string(out), nil
 }
