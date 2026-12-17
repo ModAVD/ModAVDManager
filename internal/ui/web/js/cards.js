@@ -266,6 +266,26 @@ function makeCard(i) {
   return c;
 }
 
+function renderProgress(c, line, n) {
+  setText(c.progMsg, line);
+  setText(c.lmsg, line);
+  for (const [bar, fill] of [[c.progBar, c.progFill], [c.lbar, c.lfill]]) {
+    bar.classList.toggle('indet', n == null);
+    fill.style.width = n == null ? '' : n.toFixed(1) + '%';
+  }
+}
+
+// The job and the cross-process status carry the same clock. A quiet step
+// (e.g. shutdown) needs no extra server events to count down.
+function renderCreateProgress(c, inst, progress, now) {
+  const eta = progress?.create_eta ?? inst.create_eta;
+  const done = pct(progress) ?? inst.creation_progress ?? 0;
+  const left = eta?.total_ms > 0 ? Math.max(0, eta.end_ms - now) : null;
+  const elapsed = left == null ? 0 : 100 * (1 - left / eta.total_ms);
+  const line = left > 0 ? t('新建中，约剩 {seconds} 秒', { seconds: Math.ceil(left / 1000) }) : t('新建中');
+  renderProgress(c, line, Math.min(95, Math.max(done, elapsed)));
+}
+
 function updateCard(c, inst) {
   c.inst = inst;
   const v = viewState(inst);
@@ -316,9 +336,6 @@ function updateCard(c, inst) {
   setText(c.cfgFull, cfgFull);
 
   let [pt, tone] = PILL[v.key];
-  // create's setup: our own job's progress, else what the process doing it (CLI, AUTO-MAS) left in the instance
-  const cp = v.key === 'creating' ? (pct(v.job && v.job.progress) ?? (inst.status === 'creating' ? inst.creation_progress : null)) : null;
-  if (cp != null) pt = t('新建中 {pct}%', { pct: Math.floor(cp) });
   if (v.key === 'error') pt = FAIL[v.failed.kind];
   setText(c.pillText, pt);
   // The card view shows no label (it is sr-only there, with its text for screen readers); the failure's reason is the
@@ -370,24 +387,22 @@ function updateCard(c, inst) {
   c.screen.classList.toggle('has-shot', live && v.key !== 'stopping' && !!c.url);
   c.screen.classList.toggle('busy', busy);
   setText(c.phText, v.key === 'error' ? t('开机失败') : v.key === 'createfail' ? t('新建失败') : live ? t('正在取画面…') : t('未开机'));
-  if (busy) {
+  c.creating = v.key === 'creating';
+  if (c.creating) {
+    renderCreateProgress(c, inst, v.job?.progress, Date.now());
+  } else if (busy) {
     const p = v.job && v.job.progress;
     const growthProgress = v.kind !== 'disk-reclaim' && v.key === 'starting' && dg?.state === 'growing' && dg.message;
-    const msg = growthProgress || (p && stripInst(p.message)) || (store ? store[1] : v.key === 'stopping' ? t('正在关机…') : v.key === 'creating' ? t('正在新建：后台开机做初始化…') : v.kind === 'import-game' ? t('正在导入游戏…') : v.kind === 'install' ? t('正在安装 APK…')
+    const msg = growthProgress || (p && stripInst(p.message)) || (store ? store[1] : v.key === 'stopping' ? t('正在关机…') : v.kind === 'import-game' ? t('正在导入游戏…') : v.kind === 'install' ? t('正在安装 APK…')
       : v.kind === 'disk-compact' ? t('正在整理磁盘…') : v.kind === 'disk-reclaim' ? t('正在回收并整理磁盘…') : v.kind === 'clone' ? t('正在复制实例…') : t('正在开机…'));
     // A nested boot must never replace the whole reclaim bar. Before the first step it is at zero.
     const reclaim = v.kind === 'disk-reclaim' ? (pct(p) ?? 0) : null;
     const line = reclaim == null ? msg : Math.floor(reclaim + 1e-9) + '% · ' + msg;
-    setText(c.progMsg, line);
-    setText(c.lmsg, line);
     // the store's jobs report no percentage while they run (done 0 of 1000): an indeterminate bar, not a stuck 0%.
     // A start this page did not run (the CLI, AUTO-MAS): the bar that start published (boot_progress), as the boot screen shows it.
-    const own = store ? null : reclaim ?? cp ?? pct(p);
+    const own = store ? null : reclaim ?? pct(p);
     const n = own ?? (v.key === 'starting' && inst.boot_progress > 0 ? Math.min(inst.boot_progress, 999) / 10 : null);
-    for (const [bar, fill] of [[c.progBar, c.progFill], [c.lbar, c.lfill]]) {
-      bar.classList.toggle('indet', n == null);
-      fill.style.width = n == null ? '' : n.toFixed(1) + '%';
-    }
+    renderProgress(c, line, n);
   }
   attr(c.view, 'aria-disabled', !live);
   c.view.title = live ? t('实时画面，可以点按') : t('开机后才能看画面');
@@ -611,12 +626,15 @@ const SHOT_EVERY_UNFOCUSED = 2500;
 const shotAllowed = (c) => !!c.inst && c.inst.status === 'online' && viewState(c.inst).key !== 'stopping';
 
 function tick() {
+  const now = Date.now();
+  for (const c of cards.values()) {
+    if (c.creating) renderCreateProgress(c, c.inst, viewState(c.inst).job?.progress, now);
+  }
   if (view !== 'card') return;
   if (document.visibilityState !== 'visible' || document.querySelector('dialog[open]')) return;
   const focused = document.hasFocus();
   const live = S.info?.live_screenshots !== false;
   if (!live && !focused) return;
-  const now = Date.now();
   for (const c of cards.values()) {
     if (!shotAllowed(c) || c.inflight || !c.visible) continue;
     if (c.hold && c.hold === S.list) continue;

@@ -1219,3 +1219,32 @@ test('disk-reclaim card uses the whole bar even during a nested boot', async () 
     assert.equal(c.lmsg.textContent, c.progMsg.textContent);
   }
 });
+
+test('create cards show only their own countdown and weighted bar, then hold at 95%', async () => {
+  const h = await settingsHarness();
+  let now = 10000;
+  h.context.Date = class extends Date { static now() { return now; } };
+  const progress = { step: 'launch', message: '模拟器已拉起（pid 34348）', done: 700, total: 1000,
+    create_eta: { end_ms: 20500, total_ms: 20000 } };
+  h.state.jobs.set('j3', { id: 'j3', index: 3, kind: 'create', state: 'running', progress });
+  const a = h.makeCard({ ...h.inst, status: 'creating', engine: 'next' });
+  const b = h.makeCard({ ...h.inst, index: 4, status: 'creating', creation_progress: 20,
+    create_eta: { end_ms: 15000, total_ms: 10000 } });
+  h.cardsMap().set(3, a);
+  h.cardsMap().set(4, b);
+  assert.equal(a.progMsg.textContent, '新建中，约剩 11 秒');
+  assert.equal(a.progFill.style.width, '70.0%');
+  assert.equal(b.progMsg.textContent, '新建中，约剩 5 秒');
+  assert.equal(b.progFill.style.width, '50.0%');
+  progress.message = '等安卓开机，已 11 秒';
+  now = 15000;
+  h.tickCards();
+  assert.equal(a.progMsg.textContent, '新建中，约剩 6 秒');
+  assert.equal(b.progMsg.textContent, '新建中');
+  now = 30000;
+  h.tickCards();
+  assert.equal(a.progMsg.textContent, '新建中');
+  assert.equal(a.lmsg.textContent, '新建中');
+  assert.equal(a.progFill.style.width, '95.0%');
+  assert.equal(a.lfill.style.width, '95.0%');
+});

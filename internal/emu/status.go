@@ -211,7 +211,7 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	// creation state, read as "starting"
 	info.Creation, info.CreationError, info.CreationLog = m.creation(i)
 	if info.Creation == creationCreating {
-		info.CreationProgress = m.createPercent(i)
+		info.CreationProgress, info.CreateETA = m.createPercent(i)
 	}
 	closing := false
 	if p != nil {

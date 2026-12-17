@@ -1210,11 +1210,16 @@ func TestCreateBootHasNoBridgeTask(t *testing.T) {
 func TestCreateProgressOnDisk(t *testing.T) {
 	m, _ := opsTestManager(t)
 	other := New(m.Root, nil)
+	var logs strings.Builder
+	m.Log = logx.New(logx.TextSink(&logs, logx.Info))
 	var h createHooks
 	var during *InstanceInfo
 	var sent []Progress
 	h.start = func(m *Manager, ctx context.Context, i int, opt StartOptions) (*StartResult, error) {
 		for _, ev := range oneBoot(true) {
+			if ev.Step == "launch" {
+				ev.Message = "pid 34348"
+			}
 			opt.Progress(ev)
 		}
 		during, _ = other.Info(ctx, i)
@@ -1232,6 +1237,19 @@ func TestCreateProgressOnDisk(t *testing.T) {
 	if during == nil || during.Status != StatusCreating || during.CreationProgress < 50 || during.CreationProgress > 95 {
 		t.Fatalf("seen from another process during the setup: %+v", during)
 	}
+	if during.CreateETA.TotalMS != 63500 || during.CreateETA.EndMS == 0 || info.CreateETA != (CreateETA{}) {
+		t.Fatalf("clock during/after: %+v %+v", during.CreateETA, info.CreateETA)
+	}
+	for _, part := range []string{"create instance 6 [launch] pid 34348", "create instance 6 [boot] elapsed=", "create instance 6 [create_stop] elapsed="} {
+		if !strings.Contains(logs.String(), part) {
+			t.Errorf("missing %q in %s", part, logs.String())
+		}
+	}
+	history := func() string { return string(m.Root.MetadataLoose().Obj().Get("createStageMs").MarshalPython()) }
+	saved := history()
+	if !strings.Contains(saved, "launch.1") {
+		t.Fatalf("missing launch: %s", saved)
+	}
 	if info.CreationProgress != 0 || fileOrDirExists(m.createProgressPath(6)) {
 		t.Fatalf("after: %d, file left: %v", info.CreationProgress, fileOrDirExists(m.createProgressPath(6)))
 	}
@@ -1240,6 +1258,9 @@ func TestCreateProgressOnDisk(t *testing.T) {
 	j := 7
 	if _, err := m.Create(context.Background(), CreateRequest{Index: &j, NoBridge: true}); err == nil {
 		t.Fatal("create did not fail")
+	}
+	if history() != saved {
+		t.Fatal("failed create changed history")
 	}
 	if fileOrDirExists(m.createProgressPath(7)) {
 		t.Fatal("progress file left after a failure")
