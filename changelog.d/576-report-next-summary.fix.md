@@ -1,2 +1,2 @@
-只有新引擎的根目录，问题包摘要也显示新引擎版本和硬件加速
-A root with only the new engine now shows its version and acceleration in the problem report summary
+问题包标明已安装的引擎，读不到新引擎版本时也会标明，并报告实际硬件加速检查结果
+Problem reports identify installed engines and report acceleration checks, even when the Next build is unknown
