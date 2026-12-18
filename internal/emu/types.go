@@ -412,6 +412,7 @@ type StartOptions struct {
 	// kernelSURamdisk is a private trial boot override used during KernelSU installation.
 	kernelSURamdisk string
 	nextRestarted   bool   // one cold restart for Play setup or app root revocation
+	bootTraceReason string // diagnostic reason only for this immediate launch
 	stopTraceOrigin string // label only the immediate cold restart, not subsequent boots
 	// creating: create's own first boot (crud.go), which may boot an instance whose metadata says creating.
 	creating bool
@@ -502,6 +503,7 @@ type StartResult struct {
 	launchWindow      bool
 	bridgeSnapshot    *bridgeSnapshot
 	nextRestart       bool
+	bootTraceReason   string
 	nextBridgeChecked bool
 	qemu              host.Process // the boot this result belongs to, including across a bridge restart
 	launcher          host.Process // the emulator.exe this call started, named until qemu registers

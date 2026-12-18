@@ -110,6 +110,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 		// Installation can wait until the module is active.
 		mayRestart := mode == setupLaunched
 		restart := boot.restart
+		r.bootTraceReason = boot.bootTraceReason
 		switch {
 		case !running:
 			// Without the process there is no identity to record a
@@ -134,8 +135,8 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 					return r, err
 				}
 			}
-			if revoke {
-				trace.planRound("app-root-change")
+			if revoke && r.bootTraceReason == "" {
+				r.bootTraceReason = "app-root-change"
 			}
 			restart = restart || revoke
 		}

@@ -650,12 +650,15 @@ func (m *Manager) coldRestart(ctx context.Context, i int, opt StartOptions, expe
 	if err := m.waitQemuGone(ctx, i); err != nil {
 		return nil, err
 	}
-	bootTiming(ctx).planRound("execution-bridge-restart")
+	reason := opt.bootTraceReason
+	if reason == "" {
+		reason = "execution-bridge-restart"
+	}
 	r, err := bridgeStart(m, ctx, i, StartOptions{Window: opt.Window, Timeout: opt.Timeout, Progress: opt.Progress,
 		// A regular Next module restart must preserve this boot's opt-out
 		// (or explicit request). A classic bridge restart still skips installation.
 		NoBridge: !opt.nextRestarted || opt.NoBridge, Headless: opt.nextRestarted && opt.Headless,
-		creating: opt.creating, nextRestarted: opt.nextRestarted,
+		creating: opt.creating, nextRestarted: opt.nextRestarted, bootTraceReason: reason,
 		nextBridgeAction: opt.nextBridgeAction, bridgeLocked: opt.bridgeLocked || opt.nextBridgeAction != "",
 		bridgeBoot: opt.bridgeBoot, bridgeRecovery: opt.bridgeRecovery,
 		prefetchPackage: opt.prefetchPackage})

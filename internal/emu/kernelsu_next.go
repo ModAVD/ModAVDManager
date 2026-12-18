@@ -482,6 +482,7 @@ func (m *Manager) playAlias(i int, fx linkerAliasIO, s nextModuleState) (linkerA
 
 type nextModuleBoot struct {
 	restart, consoleQuiet bool
+	bootTraceReason       string
 	services              nextServiceExpect
 }
 
@@ -544,11 +545,11 @@ func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mo
 			case !boot.restart:
 				boot.services = services.expect
 			case !state.installed || state.version == "":
-				trace.planRound("kernel-su-module-missing")
+				boot.bootTraceReason = "kernel-su-module-missing"
 			case changed:
-				trace.planRound("next-service-payload")
+				boot.bootTraceReason = "next-service-payload"
 			case switching:
-				trace.planRound("next-bridge-module-switch")
+				boot.bootTraceReason = "next-bridge-module-switch"
 			}
 		}
 		return boot, nil

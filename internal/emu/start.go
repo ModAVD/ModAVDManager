@@ -196,7 +196,12 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 		return nil, err
 	}
 	trace := bootTiming(ctx)
-	if inst.Engine == engine.Next && (trace == nil || trace.instance != i) {
+	if trace != nil && (inst.Engine != engine.Next || trace.instance != i) {
+		trace = nil
+		ctx = context.WithValue(ctx, bootTraceKey{}, trace)
+		opt.bootTraceReason = ""
+	}
+	if inst.Engine == engine.Next && trace == nil {
 		trace = &bootTrace{start: t0, request: newRound(), instance: i}
 		ctx = context.WithValue(ctx, bootTraceKey{}, trace)
 		trace.mark(0, t0, "request", "start")
@@ -272,6 +277,8 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 		ownTask.prep = opt.launchHeadless
 	}
 	res, err := startInstanceStep(mm, ctx, inst, opt, t0)
+	// The reason was for this start only, never for a later bridge restart.
+	opt.bootTraceReason = ""
 	if err != nil {
 		if opt.retrySnapshot != nil {
 			return launchedResult(res), bridgeRecoveryError(i, err, "")
@@ -309,7 +316,10 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 		if opt.creating {
 			opt.stopTraceOrigin = "create-kernelsu-restart"
 		}
-		trace.planRound("kernel-su-setup")
+		opt.bootTraceReason = res.bootTraceReason
+		if opt.bootTraceReason == "" {
+			opt.bootTraceReason = "kernel-su-setup"
+		}
 		restartTiming := trace.begin("cold-restart")
 		restarted, err := m.coldRestart(ctx, i, opt, &res.qemu)
 		restartTiming.finish(err)
@@ -542,6 +552,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	defer func() { endDataPrefetch() }()
 	var nextIntent *nextServiceExpect
 	// A second round only when the qemu the first one adopted exited before Android was up (errAdoptedGone).
+	reason := opt.bootTraceReason
 	for round := 1; ; round++ {
 		trace.enterRound()
 		nextIntent = nil
@@ -703,6 +714,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				return nil, err
 			}
 			launchedAt = time.Now()
+			trace.launched(reason)
 			emulator = &p
 			res.Launched = true
 			res.launcher = p
@@ -778,7 +790,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			break
 		}
 		if relaunchAfterAdoptedGone(round, only != nil, err, time.Since(adoptedAt), stopSeen) {
-			trace.planRound("adopted-process-exited")
+			reason = "adopted-process-exited"
 			// Most likely a guest that was powering off and no longer answered adb, so guestShuttingDown could not
 			// tell: boot the instance as asked. Its setup marker, if any, names a boot that is over now.
 			m.Log.Infof("ModAVD 实例 %d 接管的模拟器（pid %d）没等安卓开机完成就退出了（多半是正在关机），重新开机",
@@ -957,6 +969,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	if ab.nextRestart {
 		res.nextRestart = true
+		res.bootTraceReason = ab.bootTraceReason
 		prog.emit("ksu-restart", fmt.Sprintf("实例 %d：正在关机再开机以应用 KernelSU 更改", i), progressIme)
 		return res, nil
 	}
@@ -971,7 +984,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	if opt.nextBridgeAction != "" {
 		trace.run("next-bridge-action", func() { m.finishNextBridgeStart(ctx, inst, mode, bootID, opt, &settings, res) })
 		if res.nextRestart {
-			trace.planRound("execution-bridge-change")
+			res.bootTraceReason = "execution-bridge-change"
 			prog.emit("ksu-restart", fmt.Sprintf("实例 %d：正在关机再开机以应用 KernelSU 更改", i), progressIme)
 			return res, nil
 		}

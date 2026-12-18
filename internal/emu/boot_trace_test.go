@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"modavd/internal/host"
 )
 
 func TestBootTimingRotationAndBound(t *testing.T) {
@@ -34,8 +36,51 @@ func TestBootTimingRotationAndBound(t *testing.T) {
 	if err != nil || string(rotated) != previous {
 		t.Fatalf("previous timing log not preserved: %v", err)
 	}
-	if len(got) > bootTimingMax || strings.Count(string(got), "\n") != bootTimingEvents+1 ||
-		!strings.Contains(string(got), "phase=request return ok=false truncated=true") || strings.Contains(string(got), "sensitive error") {
+	if bootTimingEvents != 384 || len(got) > bootTimingMax || strings.Count(string(got), "\n") != bootTimingEvents+1 ||
+		!strings.Contains(string(got), "phase=request return ok=false truncated=true endpoint=boot-return") || strings.Contains(string(got), "sensitive error") {
 		t.Fatalf("wrong bound/terminal/privacy: %d bytes %d lines", len(got), strings.Count(string(got), "\n"))
+	}
+}
+
+func TestBootTimingUnwritableTargets(t *testing.T) {
+	if err := requireLifecycle(); err != nil {
+		t.Skip(err)
+	}
+	for _, tc := range []string{"busy lock", "current directory", "rotated directory"} {
+		t.Run(tc, func(t *testing.T) {
+			dir := t.TempDir()
+			name := "mas_3-boot-timing.log"
+			path := filepath.Join(dir, name)
+			switch tc {
+			case "busy lock":
+				lock, ok, err := host.TryLock(filepath.Join(dir, "."+name+".lock"))
+				if err != nil || !ok {
+					t.Fatalf("fixture lock: %t, %v", ok, err)
+				}
+				defer lock.Unlock()
+			case "current directory":
+				if err := os.Mkdir(path, 0755); err != nil {
+					t.Fatal(err)
+				}
+			case "rotated directory":
+				if err := os.Mkdir(path+".1", 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			trace := &bootTrace{start: time.Now(), request: "test-run", instance: 3}
+			trace.finish(dir, nil)
+			if tc == "current directory" {
+				if st, err := os.Stat(path); err != nil || !st.IsDir() {
+					t.Fatalf("target directory changed: %v", err)
+				}
+			} else if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatalf("created current trace despite %s: %v", tc, err)
+			}
+			if tc == "rotated directory" {
+				if st, err := os.Stat(path + ".1"); err != nil || !st.IsDir() {
+					t.Fatalf("rotated directory changed: %v", err)
+				}
+			}
+		})
 	}
 }

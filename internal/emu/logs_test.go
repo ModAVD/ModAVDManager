@@ -373,3 +373,31 @@ func endProcesses(procs []win.Process, timeout time.Duration) {
 		}
 	}
 }
+
+func TestPruneLogDirPreservesTimingSidecars(t *testing.T) {
+	dir := testutil.TempDir(t)
+	var originals []string
+	for k := 0; k < 10; k++ {
+		originals = append(originals, mkLog(t, dir, fmt.Sprintf("mas_0-20261028-1200%02d.log", k), 10, k))
+	}
+	var sidecars []string
+	for _, suffix := range []string{"boot-timing.log", "shutdown-timing.log"} {
+		sidecars = append(sidecars, mkLog(t, dir, "mas_0-"+suffix, 1024, 20))
+		sidecars = append(sidecars, mkLog(t, dir, "mas_0-"+suffix+".1", 1024, -20))
+	}
+	if removed, _, err := pruneLogDir(dir, 0, 10, 100, logx.Nop()); err != nil || removed != 0 {
+		t.Fatalf("ten QEMU logs and independent timing files must survive: removed=%d err=%v", removed, err)
+	}
+	newest := mkLog(t, dir, "mas_0-20261028-120010.log", 10, 10)
+	if removed, _, err := pruneLogDir(dir, 0, 10, 100, logx.Nop()); err != nil || removed != 1 {
+		t.Fatalf("only the oldest QEMU log should be pruned: removed=%d err=%v", removed, err)
+	}
+	if _, err := os.Stat(originals[0]); !os.IsNotExist(err) {
+		t.Fatalf("oldest QEMU log remains: %v", err)
+	}
+	for _, path := range append(append(originals[1:], newest), sidecars...) {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("missing retained fixture %s: %v", filepath.Base(path), err)
+		}
+	}
+}

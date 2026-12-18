@@ -57,6 +57,7 @@ const allowInstallSourcesScript = `set -o pipefail; ` +
 
 type afterBootResult struct {
 	nextRestart     bool
+	bootTraceReason string
 	nextServices    nextServiceExpect
 	FirstBoot       bool
 	HostIME         bool

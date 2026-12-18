@@ -115,7 +115,14 @@ func dirSize(dir string) int64 {
 	return n
 }
 
+// Timing logs have their own bounded rotation; the ordinary emulator logs
+// must not compete with either sidecar (or its rotated copy) for retention.
+var timingSidecarPattern = regexp.MustCompile(`^mas_\d+-(?:boot|shutdown)-timing\.log(?:\.1)?$`)
+
 func isManagedLog(name string) bool {
+	if timingSidecarPattern.MatchString(name) {
+		return false
+	}
 	for _, p := range managedLogPatterns {
 		if p.MatchString(name) {
 			return true

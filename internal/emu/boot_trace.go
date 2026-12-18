@@ -17,18 +17,18 @@ type bootTraceKey struct{}
 // Like shutdown timing, collect only observations in memory. No additional
 // guest commands, OS probes, lifecycle locks or waits on the startup path.
 type bootTrace struct {
-	start    time.Time
-	request  string
-	instance int
-	round    int
-	reason   string
-	events   int
-	lines    strings.Builder
+	start     time.Time
+	request   string
+	instance  int
+	round     int
+	truncated bool
+	events    int
+	lines     strings.Builder
 }
 
 const (
 	bootTimingMax    = 256 << 10
-	bootTimingEvents = 192
+	bootTimingEvents = 384
 )
 
 func bootTiming(ctx context.Context) *bootTrace {
@@ -37,7 +37,11 @@ func bootTiming(ctx context.Context) *bootTrace {
 }
 
 func (t *bootTrace) mark(round int, when time.Time, phase, event string) {
-	if t == nil || t.events >= bootTimingEvents {
+	if t == nil {
+		return
+	}
+	if t.events >= bootTimingEvents {
+		t.truncated = true
 		return
 	}
 	t.events++
@@ -45,24 +49,23 @@ func (t *bootTrace) mark(round int, when time.Time, phase, event string) {
 		when.Format(time.RFC3339Nano), when.Sub(t.start).Milliseconds(), t.request, round, phase, event)
 }
 
-// planRound records a reason only after an existing branch called for another
-// launch. In particular, a pending module install is not itself a second boot.
-func (t *bootTrace) planRound(reason string) {
-	if t != nil && t.reason == "" {
-		t.reason = reason
-	}
-}
-
+// enterRound identifies an attempt; restart reasons belong only to a successful launch.
 func (t *bootTrace) enterRound() {
 	if t == nil {
 		return
 	}
 	t.round++
-	if t.reason == "" {
-		t.reason = "initial"
+	if t.round == 1 {
+		t.event("round", "start reason=initial")
+	} else {
+		t.event("round", "start")
 	}
-	t.mark(t.round, time.Now(), "round", "start reason="+t.reason)
-	t.reason = ""
+}
+
+func (t *bootTrace) launched(reason string) {
+	if reason != "" {
+		t.event("round", "launched reason="+reason)
+	}
 }
 
 func (t *bootTrace) event(phase, event string) {
@@ -111,8 +114,8 @@ func (t *bootTrace) finish(dir string, err error) {
 	// Keep the terminal line even at the cap. It describes the manager's
 	// result, not command/guest text or network transport serialization.
 	now := time.Now()
-	fmt.Fprintf(&t.lines, "%s elapsed_ms=%d request=%s round=%d phase=request return ok=%t truncated=%t\n",
-		now.Format(time.RFC3339Nano), now.Sub(t.start).Milliseconds(), t.request, t.round, err == nil, t.events >= bootTimingEvents)
+	fmt.Fprintf(&t.lines, "%s elapsed_ms=%d request=%s round=%d phase=request return ok=%t truncated=%t endpoint=boot-return\n",
+		now.Format(time.RFC3339Nano), now.Sub(t.start).Milliseconds(), t.request, t.round, err == nil, t.truncated)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return
 	}
