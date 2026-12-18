@@ -3,12 +3,14 @@
 package emu
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"modavd/internal/engine"
 	"modavd/internal/root"
 	"modavd/internal/windowrec"
 )
@@ -23,7 +25,7 @@ func e33LayoutDeclaration(t *testing.T, r *root.Root, classic bool) {
 	}
 	manifest, err := json.Marshal(map[string]any{
 		"schema": 1, "window": map[string]string{"file": root.StandaloneWindowExe},
-		"engine_next": map[string]string{"version": "0.53.0"}, "files": files,
+		"version": "1.0.0", "engine_next": map[string]string{"version": "0.50.1", "base_commit": "0123456789abcdef"}, "files": files,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -98,6 +100,22 @@ func TestE33RootCheckWindowLayouts(t *testing.T) {
 		if e := c.byKind[root.ClassicEngineName]; e.Ready {
 			t.Errorf("classic should still be unavailable: %+v", e)
 		}
+		for _, k := range []engine.Kind{engine.Next, engine.Classic} {
+			// Same required-component preflight used by prepareLaunch (the
+			// create setup boot), without host-dependent probes or any boot.
+			it := componentsItem(componentsFor(r, k), func(missing []string) string { return m.missingAdviceFor(k, missing) })
+			if it.OK == nil || *it.OK != (k == engine.Next) {
+				t.Errorf("create setup preflight %s: %+v", k, it)
+			}
+		}
+		l, err := m.List(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.res.Version != "1.0.0" || l.Version != c.res.Version || c.res.BuildID != "" ||
+			c.res.NextBuildID != "0.50.1" || l.NextBuildID != c.res.NextBuildID {
+			t.Fatalf("pure Next root metadata: check=%+v list=%+v", c.res.RootInfo, l.RootInfo)
+		}
 		if w := windowrec.Exe(r); w != filepath.Join(dir, root.WindowProgramName) || windowProgramProblem(r) != nil {
 			t.Fatalf("standalone window selection: %q, %v", w, windowProgramProblem(r))
 		}
@@ -145,4 +163,55 @@ func TestE33RootCheckWindowLayouts(t *testing.T) {
 			t.Fatalf("a dual package still checks the classic engine normally: %+v", it)
 		}
 	})
+}
+
+// A reused earlier engine is valid; an incomplete engine or contradictory
+// declaration cannot report the package as already installed to the updater.
+func TestNextOnlyInstalledVersion(t *testing.T) {
+	for _, tc := range []struct {
+		name, version, engineVersion, baseCommit string
+		breakEngine                              bool
+		want                                     string
+	}{
+		{"older verified engine", "1.0.0", "0.50.1", "0123456789ABCDEF", false, "1.0.0"},
+		{"incomplete engine", "1.0.0", "0.50.1", "0123456789abcdef", true, ""},
+		{"nonmatching base", "1.0.0", "0.50.1", "fdeeddccbb009988", false, ""},
+		{"nonmatching build", "1.0.0", "0.50.2", "0123456789abcdef", false, ""},
+		{"engine newer than package", "0.50.0", "0.50.1", "0123456789abcdef", false, ""},
+		{"invalid package version", "latest", "0.50.1", "0123456789abcdef", false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := imageChoiceManager(t, false, true, true)
+			r := m.Root
+			e33RemoveClassicFixture(t, r)
+			e33LayoutDeclaration(t, r, false)
+			var manifest map[string]any
+			b, err := os.ReadFile(r.ManifestPath())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(b, &manifest); err != nil {
+				t.Fatal(err)
+			}
+			manifest["version"] = tc.version
+			manifest["engine_next"] = map[string]string{"version": tc.engineVersion, "base_commit": tc.baseCommit}
+			b, err = json.Marshal(manifest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, r.ManifestPath(), string(b))
+			if tc.breakEngine {
+				writeTestFile(t, filepath.Join(r.EngineEmulatorDir(), root.NextEngineLauncher), "mismatching fixture launcher")
+			}
+			if !r.NextOnlyPackage() {
+				t.Fatal("the layout / declared package type should not depend on its health")
+			}
+			if got := r.VersionText(); got != tc.want {
+				t.Errorf("VersionText = %q, want %q", got, tc.want)
+			}
+			if maj, min, patch, ok := r.InstalledVersion(); ok != (tc.want != "") || ok && (maj != 1 || min != 0 || patch != 0) {
+				t.Errorf("InstalledVersion = %d.%d.%d, %t, want %q", maj, min, patch, ok, tc.want)
+			}
+		})
+	}
 }

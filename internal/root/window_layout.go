@@ -108,10 +108,14 @@ func (w WindowLayout) MissingFiles() []string {
 }
 
 type installedWindowManifest struct {
-	Schema     int                        `json:"schema"`
-	Window     struct{ File string }      `json:"window"`
-	EngineNext struct{ Version string }   `json:"engine_next"`
-	Files      map[string]json.RawMessage `json:"files"`
+	Schema     int                   `json:"schema"`
+	Version    json.RawMessage       `json:"version"`
+	Window     struct{ File string } `json:"window"`
+	EngineNext struct {
+		Version    string          `json:"version"`
+		BaseCommit json.RawMessage `json:"base_commit"`
+	} `json:"engine_next"`
+	Files map[string]json.RawMessage `json:"files"`
 }
 
 func (r *Root) readInstalledWindowManifest(m any) bool {
@@ -153,22 +157,47 @@ func WindowsClassicEmulatorFile(rel string) bool {
 // diagnostics. Do not infer this from missing classic files: a broken classic
 // or dual-engine installation must keep its normal diagnostics.
 func (r *Root) NextOnlyPackage() bool {
-	if !CurrentPlatform().Windows() || r.LocalSDKRoot() != "" {
-		return false
-	}
+	_, ok := r.nextOnlyManifest()
+	return ok
+}
+
+func (r *Root) nextOnlyManifest() (installedWindowManifest, bool) {
 	var m installedWindowManifest
+	if !CurrentPlatform().Windows() || r.LocalSDKRoot() != "" {
+		return m, false
+	}
 	if !r.readInstalledWindowManifest(&m) || m.Schema != 1 || m.Window.File != StandaloneWindowExe || m.EngineNext.Version == "" {
-		return false
+		return m, false
 	}
 	launcher := "sdk/emulator/" + NextEngineDir + "/" + NextEngineLauncher
 	found := false
 	for rel := range m.Files {
 		if WindowsClassicEmulatorFile(rel) {
-			return false
+			return m, false
 		}
 		found = found || strings.EqualFold(rel, launcher)
 	}
-	return found
+	return m, found
+}
+
+// installedNextVersion ties the package version to the installed engine,
+// not to missing Classic metadata or the component's own (possibly older) version.
+func (r *Root) installedNextVersion(m installedWindowManifest) (EmuBuild, bool) {
+	if !r.EmulatorPresentFor(NextEngineName) {
+		return EmuBuild{}, false
+	}
+	var version, baseCommit string
+	if json.Unmarshal(m.Version, &version) != nil || json.Unmarshal(m.EngineNext.BaseCommit, &baseCommit) != nil {
+		return EmuBuild{}, false
+	}
+	marker, state := ReadEngineMarker(r.EngineEmulatorDir())
+	if state != EngineMarkerOK || marker.Version != m.EngineNext.Version ||
+		marker.BaseCommit == "" || !strings.EqualFold(marker.BaseCommit, baseCommit) {
+		return EmuBuild{}, false
+	}
+	engine, engineOK := parseEmuBuildVersion(marker.Version)
+	pkg, pkgOK := parseEmuBuildVersion(version)
+	return pkg, engineOK && pkgOK && engine.AtLeast(MinEmulatorBuild) && pkg.AtLeast(engine)
 }
 
 // nextWindowStatus is optional because the new engine can run headless.
