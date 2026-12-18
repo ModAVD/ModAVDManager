@@ -12,8 +12,10 @@ import (
 	"testing"
 
 	"modavd/internal/avd"
+	"modavd/internal/buildinfo"
 	"modavd/internal/components"
 	"modavd/internal/emu"
+	"modavd/internal/engine"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
 )
@@ -190,5 +192,63 @@ func TestComponentsFetchIsNextOnly(t *testing.T) {
 				t.Fatalf("--engine classic: exit %d, %d fetches, %q", res.code, calls, res.stderr)
 			}
 		})
+	}
+}
+
+// On a declared Next-only layout the CLI computes a Next fetch and Next create
+// request; intercept them before a download or a boot. "version" remains the
+// manager binary/version-protocol response, not the SDK package version.
+func TestNextOnlyCLIPlanning(t *testing.T) {
+	r := imageRoot(t, false, true, true)
+	dir := filepath.Join(r.RuntimeSDK(), "emulator")
+	if err := os.Remove(filepath.Join(dir, "emulator.exe")); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range (root.WindowLayout{Standalone: true}).RequiredFiles() {
+		name := filepath.Join(dir, root.StandaloneWindowDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte("window fixture"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifest := []byte(`{"schema":1,"version":"1.0.0","window":{"file":"window/fishtank.exe"},"engine_next":{"version":"0.50.1","base_commit":"0123456789abcdef"},"files":{"sdk/emulator/engine-next/emulator.exe":{}}}`)
+	if err := os.WriteFile(r.ManifestPath(), manifest, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !r.NextOnlyPackage() || r.EmulatorPresent() {
+		t.Fatal("fixture must be Next-only, without a classic emulator")
+	}
+	h := newHarness()
+	h.useRoot(r)
+	h.fetch = func(_ context.Context, actual *root.Root, o components.Options) (*components.Result, error) {
+		if actual != r || !o.EngineNext {
+			t.Fatalf("fetch plan: root %v, Next=%t", actual == r, o.EngineNext)
+		}
+		return &components.Result{}, nil
+	}
+	if res := h.run(t, nil, "components", "fetch", "--accept-license"); res.code != 0 {
+		t.Fatalf("fetch plan: %s", res.stderr)
+	}
+	h.fake.create = func(req emu.CreateRequest) (*emu.InstanceInfo, error) {
+		spec, err := avd.EngineSpec(req.Engine)
+		if err != nil || spec.Kind != engine.Next {
+			t.Fatalf("create plan: %q, %v", req.Engine, err)
+		}
+		if _, _, _, err := avd.ValidateOptionsFor(spec.Kind, req.MemoryMB, req.CPU, req.DataPartitionGB); err != nil {
+			t.Fatalf("create preflight options: %v", err)
+		}
+		in := sampleInstance(1)
+		return &in, nil
+	}
+	if res := h.run(t, nil, "create", "--json"); res.code != 0 {
+		t.Fatalf("create plan: %s", res.stderr)
+	}
+	res := h.run(t, nil, "version", "--json")
+	var envelope struct{ Data VersionResult }
+	if err := json.Unmarshal([]byte(res.stdout), &envelope); res.code != 0 || err != nil ||
+		envelope.Data.Version != buildinfo.Version || envelope.Data.Protocol != buildinfo.Protocol {
+		t.Fatalf("binary version: exit %d, %s, %v", res.code, res.stdout, err)
 	}
 }
