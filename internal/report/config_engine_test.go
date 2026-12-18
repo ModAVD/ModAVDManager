@@ -163,7 +163,7 @@ func TestReportConfigEngineSummary(t *testing.T) {
 	if nextNoVer.NextEngineBuild != "" || nextNoVer.Emulator != "读不到（新引擎）"+disk {
 		t.Errorf("next without a version: emulator %q, next %q", nextNoVer.Emulator, nextNoVer.NextEngineBuild)
 	}
-	if len(nextNoVerHost.ran) != 1 || !strings.EqualFold(nextNoVerHost.ran[0], filepath.Join(base, "next-no-version", "sdk", "emulator", "engine-next", "emulator-check.exe")) {
+	if len(nextNoVerHost.ran) != 1 || !samePath(nextNoVerHost.ran[0], filepath.Join(base, "next-no-version", "sdk", "emulator", "engine-next", "emulator-check.exe")) {
 		t.Errorf("next without a version ran %q", nextNoVerHost.ran)
 	}
 
@@ -174,7 +174,7 @@ func TestReportConfigEngineSummary(t *testing.T) {
 	if propsOnly.Emulator != classic.Emulator || propsOnly.Acceleration != "WHPX(10.0.26200) 可用" {
 		t.Errorf("classic props with the next check: emulator %q, acceleration %q", propsOnly.Emulator, propsOnly.Acceleration)
 	}
-	if len(propsOnlyHost.ran) != 1 || !strings.EqualFold(propsOnlyHost.ran[0], filepath.Join(base, "classic-props-next-check", "sdk", "emulator", "engine-next", "emulator-check.exe")) {
+	if len(propsOnlyHost.ran) != 1 || !samePath(propsOnlyHost.ran[0], filepath.Join(base, "classic-props-next-check", "sdk", "emulator", "engine-next", "emulator-check.exe")) {
 		t.Errorf("classic props with the next check ran %q", propsOnlyHost.ran)
 	}
 
@@ -202,7 +202,7 @@ func TestReportConfigEngineSummary(t *testing.T) {
 		t.Errorf("both without a next version: emulator %q, acceleration %q, next %q, lines %q",
 			bothNoVer.Emulator, bothNoVer.Acceleration, bothNoVer.NextEngineBuild, bothNoVer.Lines)
 	}
-	if len(bothNoVerHost.ran) != 1 || !strings.EqualFold(bothNoVerHost.ran[0], filepath.Join(base, "both-no-next-version", "sdk", "emulator", "emulator-check.exe")) {
+	if len(bothNoVerHost.ran) != 1 || !samePath(bothNoVerHost.ran[0], filepath.Join(base, "both-no-next-version", "sdk", "emulator", "emulator-check.exe")) {
 		t.Errorf("both without a next version ran %q", bothNoVerHost.ran)
 	}
 }
