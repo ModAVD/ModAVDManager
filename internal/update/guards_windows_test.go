@@ -46,9 +46,8 @@ func TestMinUpdaterGuard(t *testing.T) {
 				t.Fatalf("must refuse: %v", err)
 			}
 			for _, part := range []string{"https://github.com/ModAVD/ModAVD/releases/tag/v0.37.0",
-				"下载 0.37.0 版整包 ZIP", "先备份原根目录和实例数据", "确认整包适用于当前安装且包含所需引擎",
-				"安卓 14 实例，请使用兼容的双引擎过渡包，切勿手动覆盖只带新引擎的 ZIP", "不确定兼容性时，不要覆盖或删除 sdk\\emulator",
-				"关掉所有实例并退出管理器（包括托盘里的），等半分钟", "按该版本发布说明解压到原根目录并覆盖同名文件", "重开管理器后再用更新器更新到最新版"} {
+				"下载 0.37.0 版整包 ZIP", "关掉所有实例，从托盘菜单退出管理器，等半分钟", "删除原根目录中的 sdk\\emulator",
+				"解压到原根目录并覆盖同名文件", "重开管理器后再更新到最新版", "会自动保留已有安卓 14 实例所需的经典引擎"} {
 				if !strings.Contains(errs.As(err).Advice, part) {
 					t.Errorf("missing %q in advice: %v", part, err)
 				}
