@@ -23,8 +23,8 @@ func putFile(t *testing.T, path, body string) {
 	}
 }
 
-// TestWindowsComponentsMatchScript: the catalogue is fetch-components.ps1's $Components, value for value.
-func TestWindowsComponentsMatchScript(t *testing.T) {
+// Windows keeps the installed Classic image probes without a download catalogue for the image.
+func TestWindowsClassicImageIsStatusOnly(t *testing.T) {
 	c := WindowsComponents()
 	if len(c) != 2 || c[0].ID != "platform-tools" || c[1].ID != "system-image" {
 		t.Fatalf("%+v", c)
@@ -50,19 +50,15 @@ func TestWindowsComponentsMatchScript(t *testing.T) {
 			t.Errorf("pin %s = %s", k, pt.KeyHashes[k])
 		}
 	}
-	wantProps := "Pkg.Desc=System Image x86_64 with Google APIs.\nPkg.Revision=14\nPkg.Dependencies=emulator#34.2.16\n" +
-		"AndroidVersion.ApiLevel=34\nAndroidVersion.ExtensionLevel=7\nAndroidVersion.IsBaseSdk=true\nSystemImage.Abi=x86_64\n" +
-		"SystemImage.TagId=google_apis\nSystemImage.TagDisplay=Google APIs\nSystemImage.GpuSupport=true\n" +
-		"Addon.VendorId=google\nAddon.VendorDisplay=Google Inc.\n"
-	if img.FetchName != "系统镜像（Android 14 Google APIs x86_64）" || img.Version != "14" ||
-		img.URL != "sys-img/google_apis/x86_64-34_r14.zip" || img.Size != 1563721130 ||
-		img.SHA1 != "e0f6c9a0691aa27bd597d0deb1bcfdc943ac8ca7" || img.Target != `system-images\android-34\google_apis\x86_64` ||
-		img.ArchiveRoot != "x86_64" || img.ExtractedBytes != 4500<<20 || len(img.KeyHashes) != 0 ||
-		!slices.Equal(img.KeyFiles, []string{"system.img", "vendor.img", "kernel-ranchu", "ramdisk.img"}) ||
-		img.Properties != wantProps {
-		t.Errorf("system-image %+v", img)
+	if img.Version != "14" || img.Target != SystemImageDir ||
+		!slices.Equal(img.StatusFiles, systemImageFiles()) || !slices.Equal(img.KeyFiles, systemImageFiles()) {
+		t.Errorf("Classic system-image probes changed: %+v", img)
 	}
-	// check and status keep AUTO-MAS's names and files, and those files are part of what fetch requires.
+	if img.URL != "" || img.Size != 0 || img.SHA1 != "" || img.ArchiveRoot != "" || img.ExtractedBytes != 0 ||
+		img.FetchName != "" || img.Properties != "" {
+		t.Errorf("Classic Windows image is still downloadable: %+v", img)
+	}
+	// Check and status keep AUTO-MAS's names and file probes.
 	if pt.Name != PlatformToolsName || img.Name != SystemImageName || !slices.Equal(pt.StatusFiles, []string{"adb.exe"}) ||
 		!slices.Equal(img.StatusFiles, img.KeyFiles) {
 		t.Errorf("status names / files: %+v %+v", pt, img)
@@ -87,8 +83,8 @@ func TestSDKComponentsOfHost(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 	if runtime.GOOS == "windows" {
-		if c[0].URL == "" || c[0].Size != WindowsComponents()[0].Size {
-			t.Fatal("Windows has the catalogue")
+		if c[0].URL == "" || c[0].Size != WindowsComponents()[0].Size || c[1].URL != "" {
+			t.Fatal("Windows keeps shared adb download metadata but no Classic image archive")
 		}
 		return
 	}

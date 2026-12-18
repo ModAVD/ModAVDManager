@@ -1,0 +1,22 @@
+# 开机后客体设置
+
+负责开机后对 Android 客体系统执行的各类调优与设置：应用保活、联网检测、静默通知与通知音、Vulkan/GLES 渲染模式、屏幕方向、预装应用停用，以及 GLES 3.2 图形能力开关。
+
+## 入口与文件
+
+- [service.go](service.go)：`Service` 汇总并连接各项开机后客体设置能力。
+- [app_keepalive.go](app_keepalive.go) / [captive_portal.go](captive_portal.go) / [quietnotifs.go](quietnotifs.go) / [notifysound.go](notifysound.go)：应用保活、联网门户检测、通知静默与默认通知音关闭。
+- [vkmode.go](vkmode.go) / [renderer.go](renderer.go) / [gles32.go](gles32.go)：Vulkan 模式、GLES/软件渲染检测及记录过期判定，以及 `GLES32Service` 客体 GLES 3.2 能力检查与切换。
+- [orientation.go](orientation.go) / [runtime.go](runtime.go) / [preinstalled.go](preinstalled.go)：屏幕方向与运行中画布调整、客体回写/气球/忙等预算、两代引擎预装应用停用清单。
+
+## 边界
+
+- 不决定重启顺序、就绪时机或宿主 GPU 启动环境（宿主环境在 [hostlaunch](../hostlaunch/)）；用户标题栏旋转在根包 [window_orientation.go](../window_orientation.go) 核对启动身份后传入本包。
+
+## 验证
+
+```bash
+go test ./internal/emu/guesttune
+```
+
+包含 Windows 专属测试（`*_windows_test.go`），完整验证需在 Windows 运行。

@@ -1,0 +1,157 @@
+package guesttune
+
+import (
+	"context"
+	"fmt"
+	"reflect"
+	"slices"
+	"testing"
+	"time"
+
+	"modavd/internal/adb"
+	"modavd/internal/jsonord"
+	"modavd/internal/logx"
+	"modavd/internal/root"
+)
+
+// Tests of the debloat step's platform-free pieces: the manifest, the package-list parsing, the readiness rule
+// and the verification's missing list. The commands themselves go through the real entry in the windows-tagged
+// tests (afterboot_next_test.go).
+
+// TestNextDebloatManifest: nextDebloatPackages is the classic debloatPackages plus the two Google apps only the
+// new engine's manifest carries (Gemini, Personal Safety); the classic list is unchanged.
+func TestNextDebloatManifest(t *testing.T) {
+	if !slices.Equal(nextDebloatPackages[:len(debloatPackages)], debloatPackages) {
+		t.Errorf("nextDebloatPackages does not start with the classic list: %q", nextDebloatPackages)
+	}
+	for _, pkg := range []string{"com.google.android.apps.bard", "com.google.android.apps.safetyhub"} {
+		if !slices.Contains(nextDebloatPackages, pkg) {
+			t.Errorf("nextDebloatPackages lacks %s: %q", pkg, nextDebloatPackages)
+		}
+		if slices.Contains(debloatPackages, pkg) {
+			t.Errorf("the classic debloatPackages gained %s: %q", pkg, debloatPackages)
+		}
+	}
+}
+
+// TestNextDebloatPackageSet: the "package:<name>" lines of `pm list packages` output, trimmed; anything else
+// (other output, blank lines) is not a package.
+func TestNextDebloatPackageSet(t *testing.T) {
+	out := "package:com.android.settings\r\n  package:com.google.android.youtube  \r\nnot a package\r\n\r\npackage:com.example.x"
+	set := nextDebloatPackageSet(out)
+	if len(set) != 3 || !set["com.android.settings"] || !set["com.google.android.youtube"] || !set["com.example.x"] {
+		t.Errorf("nextDebloatPackageSet = %v", set)
+	}
+	if set := nextDebloatPackageSet(""); len(set) != 0 {
+		t.Errorf("empty output: %v", set)
+	}
+}
+
+// fillerSet is a package list of n packages, Settings among them when withSettings.
+func fillerSet(n int, withSettings bool) map[string]bool {
+	set := map[string]bool{}
+	if withSettings {
+		set[SettingsPackage] = true
+	}
+	for k := len(set); k < n; k++ {
+		set[fmt.Sprintf("com.modavd.filler%03d", k)] = true
+	}
+	return set
+}
+
+// TestNextDebloatListReady: the readiness rule of waitNextDebloatList — enough packages for the list to be the
+// whole image's, Settings in it, and the previous read's set the same (two reads in a row).
+func TestNextDebloatListReady(t *testing.T) {
+	full := fillerSet(DefaultDebloatPolicy().MinLines+1, true)
+	grown := fillerSet(DefaultDebloatPolicy().MinLines+2, true)
+	noSettings := fillerSet(DefaultDebloatPolicy().MinLines+1, false)
+	short := fillerSet(DefaultDebloatPolicy().MinLines-1, true)
+	sameSizeDifferent := fillerSet(DefaultDebloatPolicy().MinLines+1, true)
+	sameSizeDifferent["com.example.replace"] = true
+	delete(sameSizeDifferent, "com.modavd.filler001")
+	for _, tc := range []struct {
+		name      string
+		set, prev map[string]bool
+		want      bool
+	}{
+		{"the first complete read is not the second yet", full, nil, false},
+		{"two identical complete reads", full, full, true},
+		{"too few packages", short, short, false},
+		{"Settings missing", noSettings, noSettings, false},
+		{"the list grew", grown, full, false},
+		{"the list shrank", full, grown, false},
+		{"same size, different packages", sameSizeDifferent, full, false},
+		{"nothing read yet is not ready", nil, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := nextDebloatListReady(tc.set, tc.prev, DefaultDebloatPolicy().MinLines); got != tc.want {
+				t.Errorf("nextDebloatListReady = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestNextDebloatMissing: the verification's missing list keeps the targets' order and leaves the disabled ones
+// out.
+func TestNextDebloatMissing(t *testing.T) {
+	targets := []string{"b", "a", "c"}
+	if got := nextDebloatMissing(targets, map[string]bool{"a": true}); !slices.Equal(got, []string{"b", "c"}) {
+		t.Errorf("nextDebloatMissing = %q, want [b c]", got)
+	}
+	if got := nextDebloatMissing(targets, map[string]bool{"a": true, "b": true, "c": true}); len(got) != 0 {
+		t.Errorf("nothing missing: %q", got)
+	}
+}
+
+func TestClassicPreinstalledPackageSet(t *testing.T) {
+	masDebloat := []string{
+		"com.google.android.googlequicksearchbox", "com.google.android.youtube", "com.google.android.apps.youtube.music",
+		"com.google.android.gm", "com.google.android.apps.messaging", "com.google.android.dialer",
+		"com.google.android.contacts", "com.google.android.apps.photos", "com.google.android.apps.maps",
+		"com.google.android.apps.docs", "com.google.android.calendar", "com.google.android.deskclock",
+		"com.google.android.apps.wellbeing", "com.google.android.as", "com.google.android.as.oss",
+		"com.google.android.projection.gearhead", "com.google.android.marvin.talkback",
+		"com.google.android.apps.restore", "com.google.android.feedback",
+		"com.google.android.printservice.recommendation", "com.google.android.markup",
+	}
+	if !reflect.DeepEqual(ClassicPreinstalled(), masDebloat) {
+		t.Errorf("debloat list differs from AUTO-MAS DEBLOAT_PACKAGES: %q", ClassicPreinstalled())
+	}
+}
+
+func TestPreinstalledVersionKeyPersistsLegacyName(t *testing.T) {
+	if PreinstalledVersionKey != "nextDebloatVersion" {
+		t.Fatalf("PreinstalledVersionKey = %q, want %q", PreinstalledVersionKey, "nextDebloatVersion")
+	}
+	r, err := root.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("root.New: %v", err)
+	}
+	if err := r.EditInstanceMeta(1, func(meta *jsonord.Obj) error {
+		meta.Set("nextDebloatVersion", jsonord.NewInt(PreinstalledVersion))
+		return nil
+	}); err != nil {
+		t.Fatalf("seed legacy metadata: %v", err)
+	}
+	shellCalls := 0
+	svc := Service{
+		Root: r,
+		Log:  logx.Nop(),
+		Shell: func(context.Context, int, string, time.Duration) adb.Result {
+			shellCalls++
+			return adb.Result{}
+		},
+	}
+	svc.CatchUpPreinstalled(context.Background(), 1, DefaultDebloatPolicy())
+	if shellCalls != 0 {
+		t.Fatalf("CatchUpPreinstalled ran %d shell commands despite existing nextDebloatVersion record", shellCalls)
+	}
+	svc.RecordPreinstalledVersion(2)
+	meta := r.InstanceMeta(2)
+	if v, ok := meta.Get("nextDebloatVersion").Int(); !ok || v != PreinstalledVersion {
+		t.Fatalf("recorded nextDebloatVersion = (%d, %v), want (%d, true)", v, ok, PreinstalledVersion)
+	}
+	if meta.Has("PreinstalledVersion") {
+		t.Fatalf("unexpected PreinstalledVersion key written to metadata")
+	}
+}

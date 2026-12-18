@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/root"
 )
@@ -41,7 +42,11 @@ func read(path string) (Document, error) {
 		return Document{}, errs.Wrap(errs.Internal, err, "读不了实例的按键映射文件")
 	}
 	defer f.Close()
-	return DecodeDocument(f)
+	doc, err := DecodeDocument(f)
+	if err == nil {
+		restoreReplacementSelection(path, &doc)
+	}
+	return doc, err
 }
 
 func Save(ctx context.Context, r *root.Root, index int, expected int64, next Document) (Document, error) {
@@ -50,6 +55,15 @@ func Save(ctx context.Context, r *root.Root, index int, expected int64, next Doc
 	}
 	next.ReplacementBackup = nil
 	return update(ctx, r, index, expected, func(doc *Document) error {
+		// On explicit disable, let the next window start without an Escape
+		// selection and publish its own receipt. Keep the profile. Replace
+		// disables automatically and needs the selection for undo.
+		i := findProfile(next.Profiles, next.ActiveProfileID)
+		if !next.Enabled && i >= 0 && requiresGuestKey(next.Profiles[i]) {
+			if kind, ok := engine.Of(r.InstanceMeta(index)); ok && kind == engine.Next {
+				next.ActiveProfileID = ""
+			}
+		}
 		*doc = next
 		return nil
 	})
@@ -90,6 +104,12 @@ func Replace(ctx context.Context, r *root.Root, index int, expected int64, profi
 		doc.Profiles[i] = next
 		if doc.ActiveProfileID == profileID {
 			doc.Enabled = false
+			if kind, ok := engine.Of(r.InstanceMeta(index)); ok && kind == engine.Next && requiresGuestKey(next) {
+				// Reopening can now obtain a fresh live receipt before undo
+				// restores the prior selection and enabled state.
+				doc.ReplacementBackup.ActiveProfileID = doc.ActiveProfileID
+				doc.ActiveProfileID = ""
+			}
 		}
 		return nil
 	})
@@ -106,6 +126,9 @@ func UndoReplacement(ctx context.Context, r *root.Root, index int, expected int6
 		doc.Profiles[i] = profile
 		if backup.Enabled != nil {
 			doc.Enabled = *backup.Enabled
+		}
+		if backup.ActiveProfileID != "" {
+			doc.ActiveProfileID = backup.ActiveProfileID
 		}
 		doc.ReplacementBackup = nil
 		return nil
@@ -175,8 +198,11 @@ func documentRequiresGuestKey(d Document) bool {
 
 // On downgrade keep unsupported profiles available for export. They must match
 // the stored profiles, even when the draft disables mapping in the same write.
-func (c Capabilities) checkGuestKeyWrite(before Document, after *Document) error {
+func (c Capabilities) checkGuestKeyWrite(before Document, after *Document, kind engine.Kind) error {
 	unsupported := func() error {
+		if kind == engine.Next {
+			return errs.New(errs.NotReady, "当前窗口组件未确认支持执行和编辑 Android 返回，无法保存该方案")
+		}
 		return errs.New(errs.NotReady, "当前窗口组件未确认支持执行和编辑客体 Escape，无法保存该方案")
 	}
 	for _, p := range after.Profiles {
@@ -241,7 +267,8 @@ func update(ctx context.Context, r *root.Root, index int, expected int64, change
 		if err != nil {
 			return Document{}, err
 		}
-		if err := caps.checkGuestKeyWrite(prior, &doc); err != nil {
+		kind, _ := engine.Of(r.InstanceMeta(index))
+		if err := caps.checkGuestKeyWrite(prior, &doc, kind); err != nil {
 			return Document{}, err
 		}
 	}
@@ -255,15 +282,30 @@ func write(ctx context.Context, path string, doc Document) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	blob, err := json.Marshal(doc)
+	compatible, originalEnabled := compatibleReplacement(doc)
+	blob, err := json.Marshal(compatible)
 	if err != nil {
 		return err
 	}
-	blob = append(blob, '\n')
-	if len(blob) > MaxBytes {
+	if len(blob)+1 > MaxBytes {
 		return fmt.Errorf("serialized keymap exceeds the size limit")
 	}
+	if originalEnabled != nil {
+		extension := replacementSelection{DocumentSHA256: documentSHA256(blob), Enabled: originalEnabled}
+		meta, err := json.Marshal(extension)
+		if err != nil {
+			return err
+		}
+		// Publish the optional extension first, in the other revision's slot.
+		// Until the document is committed its digest cannot match the extension.
+		if err := writeKeymapFile(ctx, replacementSelectionPath(path, doc.Revision), append(meta, '\n')); err != nil {
+			return err
+		}
+	}
+	return writeKeymapFile(ctx, path, append(blob, '\n'))
+}
 
+func writeKeymapFile(ctx context.Context, path string, blob []byte) error {
 	// The file is in the target directory so the rename commits on one volume.
 	temp, err := os.CreateTemp(filepath.Dir(path), FileName+".modavd-*.tmp")
 	if err != nil {

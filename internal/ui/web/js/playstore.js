@@ -73,7 +73,7 @@ function installRefused(e) {
 
 function needFiles() {
   openComponents('playStore');
-  toast({ tone: 'info', title: t('先补全 Google Play 商店服务'), text: t('这个目录还没有商店的五个文件：在下面下载，或者用自己的文件导入，再给实例补全。'), timeout: 8000 });
+  toast({ tone: 'info', title: t('先补全 Google Play 商店服务'), text: t('这个目录还没有商店的五个文件；不再提供下载，请先导入已持有的文件。'), timeout: 8000 });
 }
 
 // 复制 GSF ID (API.md GET playstore-gsfid): the running instance's GSF ID, the decimal one copied at once and both

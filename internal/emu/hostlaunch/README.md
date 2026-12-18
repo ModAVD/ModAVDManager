@@ -1,0 +1,25 @@
+# 宿主启动参数与环境
+
+负责构造经典引擎和 Next 引擎的启动命令行、进程环境变量、显示/帧率/声音配置，以及拉起进程前的最后核对。
+
+## 入口与文件
+
+- [args.go](args.go)：`ClassicArgs` / `NextArgs` 构造两代引擎的启动参数（受黄金测试严格约束）。
+- [environment.go](environment.go) / [gpuenv_darwin.go](gpuenv_darwin.go) / [gpuenv_other.go](gpuenv_other.go) / [keymap.go](keymap.go)：组合私有 ADB、引擎数据目录、宿主 GPU 环境及窗口键位回调环境变量（`KeymapEnv`）。
+- [presentation.go](presentation.go)：根据启动方式写入显示、帧率和声卡配置，并生成一致的启动参数与日志。
+- [spawn.go](spawn.go)：在配置锁内检查窗口键位、准备启动目录，并在真正拉起进程前做最后一次停止核对。
+- [cst.go](cst.go) / [syncio_windows_args.go](syncio_windows_args.go)：WHPX 同步磁盘参数与 `_CST` 表配置。
+- [screenshots.go](screenshots.go) / [savepath_windows.go](savepath_windows.go) / [savepath_other.go](savepath_other.go)：截图与日志保存路径选择与创建。
+
+## 边界
+
+- 不决定启动轮次、不持有实例锁；CPU 调度策略独立在 [hostsched](../hostsched/)，遗留共享内存诊断在 [diag](../diag/)。
+- 实际拉起时机、实例锁与进程归属由根包 [launch.go](../launch.go) 和 [start.go](../start.go) 控制。
+
+## 验证
+
+```bash
+go test ./internal/emu/hostlaunch
+```
+
+包含 Windows 专属测试（`*_windows_test.go`），其中两代引擎参数的黄金测试需在 Windows 运行。

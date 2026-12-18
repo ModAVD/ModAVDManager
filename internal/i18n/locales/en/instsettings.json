@@ -46,7 +46,20 @@
   "这些游戏（写包名）关掉 ARM 转译层的 accurate-sigsegv：NEON、浮点多的代码快不少，CPU 吃紧的机器上加载更快。有的游戏靠 SIGSEGV 恢复执行，关掉后会卡死，只加验证过的游戏；写进去的游戏卡死、闪退就把它删掉。实例要带执行桥（默认带）。": null,
   "这些游戏（写包名）打开 ARM 转译层的直接链接：优化过的代码块之间直接跳转，少一次查表，进游戏以后每帧少用一些 CPU。只加验证过的游戏；写进去的游戏卡死、闪退就把它删掉。改了要下次开机才生效。实例要带执行桥（默认带）。": null,
   "阴阳师（7 个渠道包）、如鸢国服": "Onmyoji (7 channel packages), Ruyuan China server",
+  "%s 第 %d 行有一个不认识的开关，不用它（是不是要写 %s？）": "%s line %d has an unknown setting and it will be ignored (did you mean %s?)",
   "（是不是要写在 [%v] 下面？）": " (did you mean to put it under [%v]?)",
+  "Windows 新引擎的 Google Play 实例空闲时把用不着的内存还给电脑。需要 KernelSU 和支持空闲页上报的 QEMU。改成 off 可单独关闭气球设备，下次冷启动生效。": "An idle Google Play instance on the new Windows engine returns unused memory to your PC. Requires KernelSU and a QEMU build with free page reporting. Set this to off to disable only the balloon device at the next cold boot.",
   "新引擎 Google Play 镜像开机加载 KernelSU，允许 adb shell 使用 root，默认不给应用。改成 off 可用原版系统，跳过需要 root 的开机步骤。": "Load KernelSU on the next engine's Google Play image. The adb shell gets root access. Apps get none by default. Set off to boot the stock system and skip steps that require root.",
-  "把 x86_64 实例的 ARM 二级翻译表缩到四分之一。经典引擎每个游戏进程实测少占约 90–230 MB；新引擎需要 KernelSU，更新模块后下次冷启动生效。游戏崩溃、卡住或算错时可改成 false。": null
+  "把 x86_64 实例的 ARM 二级翻译表缩到四分之一。经典引擎每个游戏进程实测少占约 90–230 MB；新引擎需要 KernelSU，更新模块后下次冷启动生效。游戏崩溃、卡住或算错时可改成 false。": null,
+  "\"auto\" 或英文双引号括起来的 HTTPS 地址（无账号、查询参数或片段）": "\"auto\" or an HTTPS URL in straight double quotes (no credentials, query, or fragment)",
+  "不写或写 \"auto\"：安卓已有地址就不改，Windows 新引擎 Google Play 实例只在默认检测不通时改用小米的地址。固定地址时用英文双引号，不带账号、查询参数或片段；固定了就不再自动切换。": null,
+  "安卓已有地址就不改；Windows 新引擎 Google Play 实例没有地址、默认检测又不通时，改用小米的检测地址": "keep Android's own probe URL; a Windows new-engine Google Play instance without one switches to Xiaomi's probe when the stock probe fails",
+  "安卓的 HTTPS 联网检测地址。默认检测不通、联网被判受限时，Windows 新引擎 Google Play 实例会自动改用小米的地址并重连一次网络。想用别的地址，填一个你信任、能从实例访问并直接返回 HTTP 204 的 HTTPS 地址；不关闭证书校验。": null,
+  "已隐藏的地址": "redacted URL",
+  "实例 %d 没能写设置文件模板 %s，这次按 auto 和环境变量开机: %v": "Instance %d: could not write the settings file template %s, starting with auto and the environment variables: %v",
+  "实例 %d 没能给设置文件 %s 补上新开关的说明，这次照旧开机: %v": "Instance %d: could not add the missing switches to the settings file %s; starting as before: %v",
+  "实例 %d 的设置: %s": "Instance %d settings: %s",
+  "实例 %d 的设置文件 %s 补上了 %d 个新开关的说明（都是 auto）: %s": "Instance %d: settings file %s gained %d new switches (all auto): %s",
+  "实例 %d 补上了设置文件模板 %s（里面的开关都是 auto）": "Instance %d: wrote the settings file template %s (every switch at auto)",
+  "实例 %d 这次开机固定了的设置（其余都是 auto）: %s": "Instance %d settings pinned for this start (the rest are auto): %s"
 }

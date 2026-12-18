@@ -63,11 +63,11 @@ modavd [--root <目录>] [--json] [--quiet] [--verbose] <命令> [参数]
 | `list` | 全部实例和状态 |
 | `usage [--json]` | 按实际占用列出根目录里的实例、程序和组件、下载和缓存、日志及其他文件，并显示所在磁盘的剩余空间。也可以在管理器「设置 → 通用 → 存储」点「查看用量」 |
 | `info <i>` / `status <i>` | 一台实例的详细信息 / 状态 |
-| `create [--index N] [--title T] [--memory 6G] [--cpu N] [--data-gb auto\|N] [--fps 15\|30\|60] [--resolution 1080\|720] [--dpi auto\|N] [--orientation landscape\|portrait] [--no-bridge] [--timeout 1200]`、`create --resume N` | 新建（数据盘默认自动扩盘，见下），并在后台无头开机一次把初始化做完再关机（见下）。默认带 arm64 执行桥；`--no-bridge` 记下这台不要桥，以后开机也不装。新建的实例不带 Google Play 商店，要的话建好后用 `playstore <i> install`。`--resume N` 重做新建失败的那台的初始化 |
-| `set <i> [--title T] [--memory M] [--cpu N] [--fps 15\|30\|60] [--resolution 1080\|720] [--dpi auto\|N] [--orientation landscape\|portrait] [--data-gb auto\|N] [--diagnostics on\|off] [--sound always\|window\|off] [--app-keepalive on\|off] [--boss-key 组合\|none]` | 修改；诊断模式和老板键立即生效，其余设置下次开机生效。`--data-gb auto` 改成自动扩盘，`--data-gb N` 改成指定大小（见下）；大小只能改大，游戏数据不动：模拟器（0.36 起）开机时扩磁盘镜像，开机后在线扩文件系统。0.36 之前按 16 GB 及以下建的盘只能扩到下一个备份组之前（16 GB 约到 30 GB）。`--sound` 设这台的声音，下次开机起生效：`always`（一直开启，老的 `on` 也是它）带窗口和无头都有声音；`window`（只在带窗口时开启）无头开机（AUTO-MAS、脚本）不带声卡；默认 `off`（不开启）不带声卡；有声卡时会多占一些 CPU。记在 `mas-avd.json` 的 `instances.<i>.sound`（`always` / `window` / `off`；老版本写的 `true` 当 `always`，`false` 当 `off`）。`--boss-key` 是这台的老板键（见「管理器 ModAVD.exe」一节），比如 `Ctrl+Alt+Shift+1`，`none` 是不要，只有 Windows。 |
+| `create [--index N] [--title T] [--memory 6G] [--cpu N] [--data-gb auto\|N] [--fps F] [--resolution 1080\|720] [--dpi auto\|N] [--orientation landscape\|portrait] [--no-bridge] [--engine next] [--timeout 1200]`、`create --resume N` | 新建（数据盘默认自动扩盘，见下），并在后台无头开机一次把初始化做完再关机（见下）。Windows 上新建只支持 Android 17（新引擎，自带 Google Play），`--engine classic` 是用法错误，已有的 Android 14 实例照常能用；其他宿主新建仍是经典实例。经典实例默认带 arm64 执行桥（`--no-bridge` 表示不装），不带 Google Play 商店，要用再运行 `playstore <i> install`。`--resume N` 重做新建失败的那台的初始化 |
+| `set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080\|720] [--dpi auto\|N] [--orientation landscape\|portrait] [--data-gb auto\|N] [--diagnostics on\|off] [--sound always\|window\|off] [--app-keepalive on\|off] [--boss-key 组合\|none]` | 修改；诊断模式和老板键立即生效，其余设置下次开机生效。`--data-gb auto` 改成自动扩盘，`--data-gb N` 改成指定大小（见下）；大小只能改大，游戏数据不动：模拟器（0.36 起）开机时扩磁盘镜像，开机后在线扩文件系统。0.36 之前按 16 GB 及以下建的盘只能扩到下一个备份组之前（16 GB 约到 30 GB）。`--sound` 设这台的声音，下次开机起生效：`always`（一直开启，老的 `on` 也是它）带窗口和无头都有声音；`window`（只在带窗口时开启）无头开机（AUTO-MAS、脚本）不带声卡；默认 `off`（不开启）不带声卡；有声卡时会多占一些 CPU。记在 `mas-avd.json` 的 `instances.<i>.sound`（`always` / `window` / `off`；老版本写的 `true` 当 `always`，`false` 当 `off`）。`--boss-key` 是这台的老板键（见「管理器 ModAVD.exe」一节），比如 `Ctrl+Alt+Shift+1`，`none` 是不要，只有 Windows。 |
 | `proxy <i> [on\|off\|test] [--server URL\|auto \| --clear] [--add 包名] [--remove 包名] [--apps 包名]` | 按应用走代理：名单里的应用走代理，其余直连（见下） |
 | `delete <i> --yes` | 删除已关机的实例，连同游戏数据 |
-| `clone <i> [--title T]` | 把已关机的实例整份复制成一台新实例（游戏、登录状态、设置都带上）：新实例用最小的空闲编号和它的端口，其余设置照源实例；数据盘整份复制，两台互不影响，可用空间不够时报错（`precheck_failed`）、什么都不复制；失败或取消时复制到一半的会删掉。两台的安卓设备标识（Android ID、GSF ID）相同 |
+| `clone <i> [--title T]` | 把已关机的实例整份复制成一台新实例（游戏、登录状态、设置都带上）：新实例用最大编号之后的第一个空编号（后面没有了才用前面的空位）和它的端口，其余设置照源实例；数据盘整份复制，两台互不影响，可用空间不够时报错（`precheck_failed`）、什么都不复制；失败或取消时复制到一半的会删掉。两台的安卓设备标识（Android ID、GSF ID）相同 |
 | `start <i> [--window \| --headless] [--timeout 300] [--no-bridge] [--launch 包名[/Activity]]` | 开机（默认无头，`--window` 带窗口），等开完并做完开机后的设置，返回前确认 `/sdcard` 能写进文件（一般这时早已就绪；最多再等 60 秒，到点只警告）；实例正在关机时（比如刚点了模拟器窗口的 ×）先等它关完（最多 30 秒）再开机；实例还没有执行桥时接着装上，`--no-bridge` 这次不装；装桥要冷启动一两次，带 `--window` 时这几次准备用的开机都无头，装好后正常关机，最后一次才带窗口开机（实例还没有开机标记、一定要装桥时，第一次开机就无头；有标记的要开起来才知道装没装，第一次照样带窗口）。运行中不换方式：实例已经在运行时，给了 `--window` / `--headless` 而它不是这种方式，就报错（退出码 5），不接管也不重启，要换先 `stop` 再 `start`；两个都不给就照原样接管。`--launch` 在上面都做完以后打开一个应用（桌面快捷方式、脚本里「开机并直接进游戏」用）：只给包名就打开它的桌面启动入口（`cmd package resolve-activity` 解出），给了 `包名/Activity`（`.Main` 或完整类名）就直接打开那个，然后等它到前台（最多 30 秒）；实例已经开着就直接打开，只给包名而它本来就是前台时不再发 `am start`，直接算成功。包名和 Activity 开机前先检查，只许字母、数字、下划线和点（不支持带 `$` 的内部类），不合格报 `invalid_argument`、不开机。没装这个应用不算开机失败，实例照常开着：`--json` 的 `data.app` 是 `{package, component, ok, state, seconds, code, message, advice}`。`ok:true` 时有 `state`：`launched`（这个应用的进程原本不在，这次冷启动）、`resumed`（进程在后台，这次切回前台）、`already-running`（只给了包名而它本来就是前台，没有发 `am start`）；读不出进程在不在按 `launched` 算。`ok:false` 时没有 `state`，`code` 是 `app_not_installed`（退出码 3）、`app_launch_failed`（没有桌面启动入口或 `am start` 报错，退出码 7）、`timeout`（30 秒没到前台，退出码 6），信封里的 `ok` 仍是 `true`。MCP `start_instance` 有同名可选参数 `launch`，结果里同样有 `app`（不算工具错误） |
 | `launch <i> <包名[/Activity]>` | 在**已经开着**的实例上打开一个应用，**绝不开机**（给脚本和 AUTO-MAS 用：实例中途被关掉时，不会像 `start --launch` 那样把它重新开起来）。打开的做法和 `start --launch` 一样：只给包名就打开它的桌面启动入口，给了 `包名/Activity` 就直接打开那个，然后等它到前台（最多 30 秒）；只给包名而它本来就是前台时不再发 `am start`。包名和 Activity 先检查，格式不对报 `invalid_argument`、不碰实例。实例没在运行报 `unsupported`（退出码 4），正在开机、做开机后的设置或正在关机报 `busy`（退出码 5）。`--json` 的 `data` 是 `{instance, app}`，`app` 同 `start --launch` 的 `data.app`（`{package, component, ok, state, seconds, code, message, advice}`，`state` 是 `launched` / `resumed` / `already-running`）；应用没能打开时退出码和 `start --launch` 一样：`app_not_installed` 3、`timeout` 6、`app_launch_failed` 7，信封里的 `ok` 仍是 `true` |
 | `stop <i> [--force] [--cancel-create]`、`stop --all [--force]` | 关机：前台开着应用时先按 HOME，等 2 秒让它保存；再 sync，让安卓正常关机（前台应用先收到暂停、停止），不成再 sync + kill；`--force` 是 sync + 强杀。新建中默认拒绝，`--cancel-create` 显式取消；`--all` 也关闭新建中的实例，结果标记 `interrupted_create: true`；结果的 `adb_state` 写明关机前私有 adb server 上这台实例的状态（`device`、`registered`、`recovered`、`offline`、`unknown`、`not_found`、`server_down`），走了 `sync_kill`、`console_kill` 时可以看它 |
@@ -80,7 +80,7 @@ modavd [--root <目录>] [--json] [--quiet] [--verbose] <命令> [参数]
 | `check [--memory M]` | 开机前的电脑检查。不查内存（页面文件会补上物理内存的不足），`--memory` 留着兼容、不再起作用；真分不到内存时 `start` 报 `insufficient_memory`（退出码 10） |
 | `report-config [--no-clipboard]` | 复制电脑配置和开着实例里的游戏信息（只读） |
 | `collect-info [--instance N]… [--out-dir D] [--stage-dir D] [--keep-stage] [--no-explorer] [--bugreport]` | 收集问题信息并打包（只读）。可重复给 `--instance N` 选择实例，省略时收集全部实例。宿主公共信息始终收集。除模拟器日志外，还收管理器、开机守护和私有 adb server 的日志（`modavd-ui.log`、`modavd-bootwatch.log`、`adb-server.log` 及其 `.1`，各取最后 5 MB）、所有 adb.exe 进程和 adb server 日志（`%TEMP%\adb.log` 最后 2 MB）、Windows 保留的 TCP 端口（netsh），并指出本目录要用的端口有没有落在里面；运行中的实例还用普通 shell 权限（不需要 root）收系统 dropbox 里最近 3 天的应用崩溃和无响应等记录（每台最多 40 条、2 MB、限时 30 秒）；`--bugreport` 再给每台运行中的实例生成一份完整系统报告（很慢，每台最多 5 分钟，文件几十 MB，不需要 root）；摘要里按开机守护的内存记录判断最近几次开机期间宿主内存紧不紧张（开机后头 30 分钟每分钟一条：qemu 工作集、提交和缺页，电脑可用内存、提交和换页，窗口状态，电源，以及开机时还开着的别的模拟器）；ZIP 完成前的 Ctrl+C 返回 `canceled`，删除未完成 ZIP 并清理暂存目录；`--keep-stage` 则保留暂存目录并在错误中给出路径 |
-| `components [status]`、`components source [auto\|googledownloads_cn\|tencent\|google]`、`components fetch [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] [--play-store]`、`components import-playstore <文件或文件夹>…` | 查看、选择或补全 Google 组件（adb 和系统镜像；见「补全 Google 组件」）；`--play-store`、`import-playstore` 补全可选的 Google Play 商店（见下） |
+| `components [status]`、`components source [auto\|googledownloads_cn\|tencent\|google]`、`components fetch [--engine classic\|next] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] [--play-store]`、`components import-playstore <文件或文件夹>…` | 查看、选择或补全 Google 组件（adb 和系统镜像；见「补全 Google 组件」）；`--play-store`、`import-playstore` 补全可选的 Google Play 商店（见下） |
 | `game-sources` / `game-apps <类型> <源>` / `game-files <类型> <源> <包名> [路径]` | 查看 MuMu 和雷电实例、第三方应用和应用的公开资源。类型为 `mumu` 或 `ldplayer`；读取应用时按需启动源实例。 |
 | `import-game <类型> <源> <目标> <包名> [--data 路径] [--overwrite]` | 先开目标实例，也可以先按常规流程新建。复制 base、所有 split APK 和公开的 OBB。用 `--data` 选择 `Android/data/<包名>` 下的资源文件或目录，可写多次。管理器入口在目标实例的「更多操作 → 从模拟器导入游戏」。 |
 | `window <i> show\|hide`、`install <i> <apk>`、`shell <i> <命令>`、`adb <i> -- <参数>` | 窗口、装 APK、客体命令、adb 透传 |
@@ -91,7 +91,9 @@ modavd [--root <目录>] [--json] [--quiet] [--verbose] <命令> [参数]
 
 Apple Silicon macOS 支持 `report-config` 和 `collect-info`：读取硬件、macOS、HVF、Metal 和组件版本；游戏列表只向归属已确认的运行实例与现有私有 ADB 查询，不启动服务。问题包只收本目录的实例配置白名单和最多 8 份模拟器日志，每份最多 2 MiB、总文本最多 20 MiB，过滤常见凭据字段、路径和设备标识。macOS 不收截图、系统转储或其他应用日志；分享前请检查问题包。默认复制配置到剪贴板、用 Finder 显示问题包，自动化可用 `--no-clipboard` / `--no-explorer`。
 
-- `<i>` 写成 `3` 或 `mas_3`（0–9，5 除外）；内存写成 `6144`、`6144M` 或 `6G`，只有 3 / 4 / 5 / 6 / 8 GB 五档，核数 2 / 4 / 6，帧率 15 / 30 / 60 三档（默认 60；30 给锁 30 帧的游戏，帧间隔最匀；15 只适合纯挂机，整个系统都是 15 帧）。命令行、MCP、HTTP 接口给了别的帧率不报错，落到往下最近的一档（31–59 取 30，16–29 取 15，1–14 取 15，高于 60 取 60），并在输出里说明；以前设成别的值的实例，下次开机时自动改成这样取到的一档并记一行日志。
+- `<i>` 写成 `3` 或 `mas_3`（0–9，5 除外）；内存写成 `6144`、`6144M` 或 `6G`。
+- **经典引擎**：内存只有 3 / 4 / 5 / 6 / 8 GB 五档，核数 2 / 4 / 6，帧率 15 / 30 / 60 三档（默认 60；30 给锁 30 帧的游戏，帧间隔最匀；15 只适合纯挂机，整个系统都是 15 帧）。命令行、MCP、HTTP 接口给了别的帧率不报错，落到往下最近的一档（31–59 取 30，16–29 取 15，1–14 取 15，高于 60 取 60），并在输出里说明；以前设成别的值的实例，下次开机时自动改成这样取到的一档并记一行日志。
+- **新引擎（Windows）**：核数 1–6、内存 1024–6144 MB，范围内的整数均可。目标刷新率可选 15、30、60、75、90、100、120、144、165、180、200、240、280、300、360、480、500 Hz。旧实例已保存的 1–1000 Hz 保持原值，直到主动改档。默认 6 核、6144 MB、60 Hz。例如 `create --engine next --cpu 3 --memory 1537 --fps 200`。实际帧率取决于应用和硬件；游戏锁帧时，建议把刷新率设为锁定帧率的整数倍。
 - 根目录：`--root`，没给就用环境变量 `MODAVD_ROOT`，再没有就用 `modavd.exe` 所在目录或它的上一级。
 - 0.3.0 起没有 `restart`：先 `stop` 再 `start`。旧的调用报用法错误（退出码 2），提示改用这两步。
 
@@ -140,7 +142,7 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
 
 - 实例用的 Google APIs 镜像有 Play 服务、没有商店。商店取自 Google 官方的 `system-images;android-34;google_apis_playstore;x86_64` r14（和实例的镜像同一期）里的五个文件：商店、Google 签名的 Play 服务、GSF、合作伙伴设置和商店的 fs-verity 证书。根目录只留这五个文件（`sdk\playstore\`），每台实例要的时候再装进去；新建的实例不带。
 - 根目录的五个文件有两种来法，都是可选的，`components status`、`check` 不把它们算进必需组件：
-  - 下载：`components fetch --play-store`（管理器「补全组件」里勾选「补全 Google Play 商店服务」）同意许可协议后下载这个镜像（约 1.5 GB），从里面的 `system.img` 只读取出五个文件，每个都核对写死的大小和 SHA-256，然后删掉解出的 `system.img` 和下载的压缩包（`--keep-downloads` 时压缩包留着）。已经有了就跳过。
+  - 下载：Windows 上不再提供（安卓 14 镜像和商店组件已不再下载，已经下好的文件照常能用）。Apple Silicon macOS 上仍可用 `components fetch --play-store`：同意许可协议后下载 Android 15 的镜像（约 1.8 GB），从里面的 `system.img` 只读取出五个文件，每个都核对写死的大小和 SHA-256，然后删掉解出的镜像和下载的压缩包（`--keep-downloads` 时压缩包留着）。已经有了就跳过。
   - 用自己的文件：`components import-playstore <文件或文件夹>…`（管理器里「使用我自己的文件」）。给 Google 官方的压缩包 `x86_64-34_r14.zip`（名字不限，按 Google 仓库清单核对大小 1,510,752,654 字节和 SHA-1，再像下载的一样取出五个文件），或者那五个文件本身（名字不限，逐个核对大小和 SHA-256，值和[文档站](https://modavd.github.io/guide/playstore)的表一样；给文件夹就取里面同名的几个）。认不出的文件、对不上的哈希、缺了文件，一律拒收（退出码 9，`components_rejected`，`--json` 的 `error.details.reason` 是 `unknown_file`、`mismatch` 或 `incomplete`），什么也不改；只读你的文件，不动它们。不下载，也不问许可协议。
   - `components status` 列出五个文件在不在、从哪来（`play_store.source`：`download` 或 `import`）。
 - 只放商店不够：镜像自带的 Play 服务和 GSF 是测试证书签的，和商店签名对不上，Google 的组件会拒绝工作，所以一起换成 Play 版镜像里同版本的。
@@ -222,9 +224,9 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
   - 值格式不合规时，`status`、`list`、`info` 按 20000 段看；旧版可用的 5500、49100–65400 配置仍按原段看状态和关机。这两种情况都拒绝开机和新建（`invalid_argument`），`check` 多一行「端口段」说明原因。
   - 改之前先关掉这个根目录的所有实例。设了 `portBase` 的根目录不要加进 AUTO-MAS。
 - 模拟器、adb server、logcat 都经一个立即退出的中间进程拉起，不在 modavd 的进程树里：调用方结束 modavd（Ctrl+C、MCP 客户端断开）不会带走模拟器。
-- Windows 上，管理器和命令行启动模拟器时，默认在模拟器进程里关闭 OBS、小黑盒、WeGame、Epic Online Services 和 Steam 的 Vulkan 捕获或叠加层（ModAVD/ModAVD#353）。只用这些层清单里的开关，保留显卡驱动的选卡逻辑。
+- Windows 上，管理器和命令行启动模拟器时，默认在模拟器进程里关闭 OBS、RTSS（RivaTuner Statistics Server）、小黑盒、WeGame、Epic Online Services 和 Steam 的 Vulkan 捕获或叠加层（ModAVD/ModAVD#353）。只用这些层清单里的开关，保留显卡驱动的选卡逻辑。
   - 需要录制或排查显示问题时，先设环境变量 `MODAVD_DISABLE_VULKAN_OVERLAYS=0` 再启动管理器或命令行，实例下次开机恢复原来的行为。模拟器自带的 gfxstream 仍按自己的规则处理隐式层。
-  - 如果已设 `ANDROID_EMU_RENDERDOC`、`VK_INSTANCE_LAYERS` 或 `VK_LOADER_LAYERS_ENABLE`、`VK_LOADER_LAYERS_ALLOW`、`VK_LOADER_LAYERS_DISABLE` 中的任一个，管理器不加这些开关。单独设过某一层的开关时，只跳过那一层。
+  - 如果已设 `ANDROID_EMU_RENDERDOC`、`VK_INSTANCE_LAYERS` 或 `VK_LOADER_LAYERS_ENABLE`、`VK_LOADER_LAYERS_ALLOW`、`VK_LOADER_LAYERS_DISABLE` 中的任一个，管理器不加这些开关。如果已单独设置某一层的开关，管理器保留该值。
 - 宿主 logcat 由 `tools\modavd.exe` 的独立采集进程写入 `logs\logcat-mas_<i>-<时间>.txt`，启动命令或管理器退出后仍继续；这次开机的 qemu 退出后，采集进程主动结束自己的 adb 并退出。每满 256 MiB 在下一处换行切分，同一条 adb 输出流接着写新文件；关闭的分段每台留最新 10 份，并计入 `logs\` 的 1 GiB 清理上限，正在写的文件不计入。
 - 开机成功后，每台实例另有一个同样不在进程树里的开机守护，随 qemu 退出而结束。客体自己重启（qemu 没退）后，它补做开机调优和客体库补丁（Vulkan 驱动、ARM 转译层、图形库），绝不拉起新的模拟器。
 - 同一实例的开机、关机按 `<根>\avd\.mas_<i>.{start,boot,stop}.lock` 排队：开机等前一次开机和关机做完；关机可以打断正在开机的实例。
@@ -265,7 +267,7 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
 
 **实例设置文件 `modavd.toml`**（ModAVD/ModAVD#491）：每个实例目录里一份 `<根>\avd\mas_<i>.avd\modavd.toml`，放只能手改的高级开关，每个开关上面有中英注释，说明做什么、`auto` 现在是什么、什么时候该固定成别的值。
 
-- 每个开关都可以写 `"auto"`，不写也一样是 `auto`：跟随这一版 ModAVD 的推荐，推荐值由 ModAVD 每个版本自己定。只有写了 `true` / `false`（`whpx_kernel_irqchip` 写 `"on"` / `"off"`，名单写自己的列表）才算固定，写的值和推荐一样也算。
+- 每个开关都可以写 `"auto"`，省略也一样，都会跟随这一版 ModAVD 的推荐。想固定就写 `true` / `false`，`whpx_kernel_irqchip` 和 `next_balloon` 写 `"on"` / `"off"`，名单写自己的列表。即使写的值和推荐一样，也算固定。
 - 新建实例时写一份模板，每个开关都注释着写成 `key = "auto"`；已有的实例开机时没有就补一份，有了绝不覆盖（以前写了 `true` / `false` 或名单的照旧认，算固定）。复制实例时跟着复制，删除实例时一起删。
 - 每次开机读一次，改完下次开机生效；删掉等于全是 `auto`。
 - 优先级：环境变量 > 这个文件 > `auto`，环境变量只在值认得时才盖过文件；环境变量写 `auto`（不分大小写）等于没设。环境变量照旧能用，留给 A/B 测试和排障。
@@ -285,10 +287,18 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
 | `[guest] ndk_direct_chain` | 明日方舟官服、B 服 | `MODAVD_NDK_DIRECT_CHAIN=<包名>,<包名>`，`0` 表示一个都不要 | 名单里的游戏打开 ARM 转译层的直接链接（ModAVD/ModAVD#489），见下 |
 | `[guest] gfx_watchdog_patch` | 开 | `MODAVD_GFX_WD_PATCH=0` | 开机后给客体图形库 `/vendor/lib64/libandroidemu.so` 挂补丁：每个用 GL / Vulkan 的进程里不再起 gfxstream 的看门狗线程（它只在一次图形调用等宿主超过 5 秒时往客体日志写一行，上游已删掉），游戏少占 1–5 % 单核。补丁库照 Vulkan 驱动补丁的办法在本机从镜像自己的库生成，只认核对过的原库哈希 |
 | `[guest] ndk_table_patch` | 开 | `MODAVD_NDK_TABLE_PATCH=0` | ARM 二级翻译表按 4 字节对齐的地址索引。经典引擎每张表从 128 MiB 缩到 32 MiB。每个游戏进程的翻译表写脏内存，明日方舟到主页时从 150 MiB 降到 57 MiB，星铁从 381 MiB 降到 152 MiB。同一个位置挂的是另一份补丁库（缓存文件名、哈希都不同），开关改了下次开机就换过来。新引擎的 API 37 Play r08 镜像每张表从 64 MiB 缩到 16 MiB，实际内存收益待测；需开启 KernelSU，管理器更新模块后下次冷启动生效，不写共享系统盘。故意跳到不对齐地址的代码可能出错，游戏崩溃、卡住、算错时把它关掉：文件里写 `ndk_table_patch = false`，或者设 `MODAVD_NDK_TABLE_PATCH=0` |
+| `[guest] next_balloon` | 开 | — | Windows 新引擎的 Google Play 实例空闲时把用不着的内存还给电脑。在 `[guest]` 下写 `next_balloon = "off"` 可单独关闭气球设备，KernelSU 照常运行。写 `"on"` 固定开启，写 `"auto"` 或不写则跟随推荐。改完下次冷启动生效。需要 KernelSU 和支持空闲页上报的 QEMU，缺少任一条件时三种设置都不加设备。已有实例首次更新模块后，驱动在下一次冷启动加载。 |
+| `[guest] captive_portal_https_url` | 安卓已有地址就不改；Windows 新引擎 Google Play 实例只在默认检测不通时改用小米的 | — | 安卓的 HTTPS 联网检测地址，详见下文。 |
 | `[guest] launch_prefetch` | 开 | `MODAVD_LAUNCH_PREFETCH=0` | 上面的启动预读 |
 | `[guest] bake_lib_patches` | 开 | `MODAVD_BAKE_LIB_PATCHES=0` | 带执行桥的实例（默认带，按可写系统镜像开机）在一次挂过客体库补丁的开机之后，把同样的补丁库写进实例自己的 system / vendor 覆盖层（在实例的 `system.img.qcow2` 里），并在覆盖层旁记下写了哪个文件、对应哪个原版和系统镜像。之后开机看到镜像里已是补丁版，就不挂、不重启 zygote，开机快约 3 秒（init 要等第一个 zygote 起来满 5 秒才起第二个）。补丁换了版本（管理器升级、`ndk_table_patch` 改了）的那次开机照旧挂上新的并重启，开完机改写覆盖层里的文件；系统镜像换了就删掉写进去的文件。`ndk_direct_chain` 名单里有游戏时，还写一个开机脚本，在第一个 zygote 之前打开直接链接的总开关（以前靠那次 zygote 重启才打开）；名单清空就删掉。名单刚加上游戏的那次开机，管理器在开机过程中打开总开关、补重启一次 zygote；要是那时安卓已经开完，这次开机不生效，下次开机由开机脚本打开。改成 `false`：下次开机删掉写进去的文件（那次开机还用着），再下一次起照旧每次开机挂。没装执行桥的实例不受影响 |
 
-不写或写 `"auto"` 都按当前版本的推荐，新版本可能改推荐；想固定就写 `true` / `false` 或自己的名单。
+- Windows 新引擎的 Google Play 实例：不写这行或写 `"auto"`、安卓里也没有现成地址时，每次开机后客体里有个后台检查，等安卓对网络给出结论。默认检测通过就什么都不改；不通（联网被判受限，比如国内网络下 `www.google.com` 被解析到连不上的 IPv6 地址）就改用小米的 `https://connect.rom.miui.com/generate_204`，并重连一次移动网络，当次开机就能通过。地址存在安卓里，之后开机直接用它。小米也不通（宿主本身没网）时删掉这项设置，下次开机还从默认检测起步。改用小米后，小米能看到检测请求和来源 IP。结果在 logcat 标签 `modavd-netprobe` 下。其余镜像不检查、不改。
+- 想固定用别的地址时，可在实例 `modavd.toml` 已有的 `[guest]` 段下写 `captive_portal_https_url = "https://probe.example.com/generate_204"`。例子里的域名是占位符，换成你信任、从实例可访问并直接返回 HTTP 204 的公网 HTTPS 地址。地址不能含账号、查询参数或片段。安卓会定期访问这个服务，对方能看到探测请求和来源 IP。
+  - 管理器在 `start` 的客体设置阶段保存地址，原有连接要等安卓重新连上网络才会用新地址。管理器不会断开网络，不关闭 HTTPS 或证书检验。镜像不允许写入会提示，不影响开机；镜像自己的探测配置可能优先于这项设置。
+  - 固定了地址就不再做上面的自动检查。写回 `"auto"` 不会清除已写入的地址：要恢复，先写 `"auto"`，再通过该实例的 ADB shell 恢复你之前的值；如果之前没设过，用 `settings delete global captive_portal_https_url` 清除，然后重新连上网络。
+  - 管理器日志和设置摘要不显示地址，安卓自己的 logcat 或 bugreport 可能含探测地址。分享原始日志或问题包前请检查。
+
+不写或写 `"auto"` 都按当前版本的推荐，新版本可能改推荐。想固定就按开关说明写值。
 
 `MODAVD_*` 这几个开关的环境变量写 1 打开、0 关闭（on / off、true / false、yes / no 也认），写 `auto` 等于没设；`MODAVD_BRIDGE_GAMES`、`MODAVD_NDK_FAST_SIGSEGV`、`MODAVD_NDK_DIRECT_CHAIN` 写英文逗号隔开的包名（比如 `MODAVD_NDK_FAST_SIGSEGV=com.hypergryph.arknights,com.example.game`，每个包名前后的空格不算），写 `0` 表示一个都不要。别的值不认，照文件和 `auto` 来。
 
@@ -309,7 +319,7 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
   - `auto` 现在的名单是明日方舟官服和 B 服（B 服没有单独实测，游戏本体和官服一样）。想关掉，就把名单写成 `[]`（或者设 `MODAVD_NDK_DIRECT_CHAIN=0`）；只想去掉其中一个，就把剩下的那个写进名单。写进去的游戏卡死、闪退就删掉它。
   - 开机时管理器设三个客体属性：`modavd.chain=1`（总开关）、`modavd.chain.stage=3`、`modavd.chain.target=<名单，逗号隔开>`；名单空了就把 `modavd.chain` 设回 `0`。总开关是 zygote 启动时读的，所以在挂客体库补丁重启 zygote 之前设好；实例原来就开着、zygote 没在那之后重启过的，日志里写明这次开机不生效、下次开机才生效。名单在游戏的进程启动时读。属性值最长 91 字节，放不下的包名不写，日志里有警告。
   - 链接器只认镜像里的那一版转译层（ndk_translation 0.2.3）；对不上时一个字节都不改，logcat 里标签 `modavd_chain` 的 `install:` 行写原因；生效时同一个标签下有游戏进程的 `enable:` 行。要实例带执行桥（默认带），没装时的警告和上面一样。
-- `gfx_watchdog_patch`、`ndk_table_patch`、`bake_lib_patches` 只对 x86_64 实例起作用，新引擎只用其中的 `ndk_table_patch`；除了它们和 `bridge_games`、`ndk_fast_sigsegv`、`ndk_direct_chain`，都只在 Windows 上起作用。`mas-avd.json` 不变：管理器自己维护的状态，以及界面和 `modavd set` 能改的设置还在那里。
+- `gfx_watchdog_patch`、`ndk_table_patch`、`bake_lib_patches` 只对 x86_64 实例起作用，新引擎只用其中的 `ndk_table_patch`；除了它们和 `bridge_games`、`ndk_fast_sigsegv`、`ndk_direct_chain`、`captive_portal_https_url`，都只在 Windows 上起作用。`mas-avd.json` 不变：管理器自己维护的状态，以及界面和 `modavd set` 能改的设置还在那里。
 
 分辨率只有两档：1080p 为 1920×1080 / DPI 280，720p 为 1280×720 / DPI 240。新建默认 1080p，720p 更省资源。管理器的新建和实例设置、CLI `--resolution 1080|720`、MCP `resolution` 使用同一套档位。已有实例按宽高识别：横屏或竖屏的 1920×1080 保持 1080p，其余配置及缺字段的旧配置保持 720p。换档联动宽、高和默认 DPI，保留方向，下次冷启动生效；不使用运行时 `wm size` 或 `wm density`。自动化工具里的分辨率也要跟着改。
 
@@ -319,9 +329,9 @@ AUTO-MAS 当前优先调用包内 CLI，这条启动路径保持所选档位。�
 
 ### 从 MuMu 或雷电导入游戏
 
-在目标实例的「更多操作」里选「从模拟器导入游戏」，再选对应的源实例和游戏。勾选游戏会复制安装包和 OBB。展开 Android/data，勾选的文件和文件夹会原样复制（游戏资源一般在 files 里，有的游戏存档也在这里）。登录状态和存在应用内部的存档、设置搬不过去，导入后要重新登录。导入期间退出两边的游戏。完成后可自行关闭源实例。雷电同时安装了 14 和 9 时优先读取 14。
+在目标实例的「更多操作」里选「从模拟器导入游戏」，再选对应的源实例和游戏。勾选游戏会复制安装包和 OBB。展开 Android/data，勾选的文件和文件夹会原样复制（游戏资源一般在 files 里，有的游戏存档也在这里）。登录状态和存在应用内部的存档、设置搬不过去，导入后要重新登录。导入期间退出两边的游戏。完成后可自行关闭源实例。同时安装雷电 14 和 9 时，列表按版本区分同号实例。
 
-《明日方舟》官服 2.7.91 的已下载资源在 `files/Bundles`。例如，从雷电实例 1 复制到已开机的 ModAVD 实例 2，可运行 `modavd import-game ldplayer 1 2 com.hypergryph.arknights --data files/Bundles`。MuMu 源使用 `mumu`，源编号可以直接复制 `game-sources` 列出的 `编号@安装标识`，以区分不同安装的同号实例；同一个安装在按键方案的 `--source-install` 里用的是同一个标识。
+《明日方舟》官服 2.7.91 的已下载资源在 `files/Bundles`。例如，从雷电实例 1 复制到已开机的 ModAVD 实例 2，可运行 `modavd import-game ldplayer 1 2 com.hypergryph.arknights --data files/Bundles`。MuMu 源使用 `mumu`。雷电和 MuMu 都可以直接复制 `game-sources` 列出的 `编号@安装标识` 来选定来源。只写编号时，雷电仍优先使用 14。按键方案的 `--source-install` 使用相同的安装标识。
 
 默认复用相同的安装包，遇到不同的安装包、或同名但内容不同的资源文件时停止。要把源游戏的更新导入已有实例，在管理器中勾选「覆盖导入」，或在命令行加上 `--overwrite`。Android 校验签名和版本后原地更新安装包。导入的 OBB 和勾选的资源中，同名普通文件会被替换（包括所选目录里的存档），仅目标实例有的文件会保留。取消或失败后可用原来的选择重试。正常取消会清理临时文件，电脑断电可能留下本次的 `.modavd-import.*` 临时目录。命令行的 `apk_bytes` 和 `resource_bytes` 是本次传送的文件字节数。游戏可能仍需补下载，登录请在目标游戏中完成。
 
@@ -415,7 +425,6 @@ Apple Silicon macOS 可运行 `ModAVD` 管理器；`ModAVD.app` 放在包根目�
 
 - 功能：实例卡片（在线时有画面缩略图）、开关机（带进度；开机一律带窗口，无头开机只走命令行；不提供重启）、老板键（藏起 / 叫回窗口，见下）、新建、设置、删除、组件（电脑检查、必需组件和补全、可选组件；不能开机时顶栏的这个入口变红闪烁）、问题反馈（导出日志、最近任务和消息；有任务失败时这个入口也变红闪烁，点开直接定位到那条）、画面查看（点击即点按，返回 / 主页 / 最近任务）、日志、安装 APK、打开目录；浅色 / 深色 / 跟随系统。
 - 无头运行的实例在卡片副标题标出「无头」，悬停可看说明；可以在管理器里关机。带窗口启动后隐藏窗口的实例仍算带窗口。
-- 装了 Google Play 商店的实例，卡片上名字后面有一个购物袋图标，悬停可看说明；命令行 `list` 在「备注」一栏写「已装 Google Play 商店」。
 - 老板键（只有 Windows）：每台实例一个全局快捷键，按一下藏起这台的模拟器窗口，再按一下叫回来。
   - 在实例的「设置」里改，和诊断模式在一处：点一下输入框，按想用的组合，至少带 Ctrl、Alt、Shift 中的一个，不收 Win 的组合；可以清空（这台不要老板键）。改了马上生效，不用重开实例。
   - 没设过时，编号 0–9 默认是 Ctrl+Alt+Shift+编号（主键盘那排数字），超过 9 的默认没有。存在 `mas-avd.json` 的 `instances.<i>.bossKey`（空字符串是不要）；命令行 `set <i> --boss-key`，`info` 里显示（JSON 是 `boss_key`）。
@@ -460,7 +469,7 @@ Apple Silicon macOS 可运行 `ModAVD` 管理器；`ModAVD.app` 放在包根目�
 
 ## 补全 Google 组件
 
-ModAVD 的发布包里没有 adb（平台工具 37.0.1）和 Android 14 Google APIs x86_64 系统镜像（r14，约 1.5 GB，解压后约 4.2 GB）：它们属于 Google，受《Android 软件开发套件许可协议》约束，不能再分发。`modavd components fetch` 从官方渠道下载、装进 `sdk\`。管理器检测页的「补全组件」按钮和这个命令共用同一套逻辑；首次交互运行会询问下载源并记住选择：
+ModAVD 的发布包里没有 adb（平台工具 37.0.1）和 Google 系统镜像（Windows 默认 Android 17 Play 约 2.2 GB；Android 14 Google APIs x86_64 约 1.5 GB）：它们属于 Google，受《Android 软件开发套件许可协议》约束，不能再分发。`modavd components fetch` 从官方渠道下载、装进 `sdk\`。管理器检测页的「补全组件」按钮和这个命令共用同一套逻辑；首次交互运行会询问下载源并记住选择：
 
 - 先从镜像取 `repository2-3.xml` 里的许可协议全文并显示（注明取自哪个镜像、要下载哪些组件），输入 `y` 才继续，否则什么也不下，`downloads\` 里也不多出文件。`--accept-license` 不询问，但协议全文照样取回、照样显示，取不到照样退出；`--json` 时必须给，否则一律报 `usage`（退出码 2）：在看根目录之前就报，组件齐不齐都一样（0.3.0 及以前组件齐的时候会成功）。协议和提问不受 `--quiet` 影响。
 - 镜像依次试 googledownloads.cn → 腾讯云镜像 → dl.google.com，要下载时先打一行「下载源：…」说明这次用哪些、为什么（默认 / `--mirror` / `--mirror-url`）；`--mirror` 只用其中一个（不分大小写），`--mirror-url` 用自己的目录地址代替这三个（可写多次或用逗号隔开，按顺序试）。取不到许可协议清单的镜像，下载时排到最后。
@@ -472,7 +481,7 @@ ModAVD 的发布包里没有 adb（平台工具 37.0.1）和 Android 14 Google A
 - 只写 `downloads\`、`logs\fetch-components.log`（和同目录的 `.lock`，一个根目录同时只跑一个）、`sdk\` 下的两个组件目录（`--play-store` 和 `import-playstore` 再加 `sdk\playstore`）和 `sdk\.staging\`。不碰 adb server，不写注册表，不要管理员。日志里每次下载只记开始和结束，进度只显示不记。
 - 只有 Windows 有组件清单；macOS、Linux 返回 `unsupported`（退出码 4）。
 - 退出码：没同意许可协议是 2（`license_declined`）；路径有中文、空间不够是 4（`precheck_failed`），不是 ModAVD 根目录或设了 `sdkRoot` 也是 4（`not_ready`）；正在补全是 5（`busy`）；许可协议或组件从哪个镜像都没下成是 9（`components_unavailable`），下载的 zip 在每个镜像上 SHA-1 都不对、或者解压后没通过核对也是 9（`components_rejected`）；读不出剩余空间是 1。
-- `components status`（默认）和 `check` 的组件一项是同一份结果，判断规则和 AUTO-MAS 一致（关键文件在就算装了）；`fetch` 判断「齐全」更严（照脚本：关键文件不为空，adb 还要核对钉住的哈希和版本号），所以 `status` 显示已装、`fetch` 仍会重装的情况是有的，旧目录会被改名留着。系统镜像可以二选一（Android 14，或新引擎可用时的 Android 17）：`check` 的结论认任意一个；新引擎可用且没装 Android 14 时，`check` 和 `components status` 另带 `system_image`，列出两种镜像各装没装、哪一种满足了这一项。不带 `--engine` 的 `components fetch` 照旧下 Android 14，Android 17 用 `--engine next`。
+- `components status`（默认）和 `check` 的组件一项是同一份结果，判断规则和 AUTO-MAS 一致（关键文件在就算装了）；`fetch` 判断「齐全」更严（照脚本：关键文件不为空，adb 还要核对钉住的哈希和版本号），所以 `status` 显示已装、`fetch` 仍会重装的情况是有的，旧目录会被改名留着。Windows 上新建只剩 Android 17：`components fetch` 只补全 Android 17 Play 镜像，`--engine classic` 报用法错误，安卓 14 镜像和商店组件不再下载；已有的 Android 14 实例和已下好的组件照常能用，商店组件可以用 `components import-playstore` 导入。根目录里有经典实例时，`check` 才把 Android 14 镜像算进必需组件，缺了会说「安卓 14 镜像缺失，已不再提供下载」。`check` 的 `ready` 只表示这个目录里已有的实例能不能开机：只有经典实例、安卓 14 的组件齐全时就是 ready，缺 Android 17 镜像只作为「新建实例」的提示（不挡 `ready`、退出码不变）；有新引擎实例或还没有实例时，Android 17 镜像是必需的。`components status` 仍列出两种镜像各装没装（`system_image`）。不支持新引擎的宿主仍用原来的组件清单和下载（macOS 的 `--play-store` 照旧）。
 
 ## Linux x64（实验性）
 
@@ -516,7 +525,7 @@ go test ./...
 
 - `internal/avd`、`internal/root`、`internal/jsonord` 有一部分测试用 Python 3 运行 AUTO-MAS 的原始逻辑（如 `internal/avd/testdata/instances_ref.py`），和 Go 的输出逐字节对照，所以要装 Python 3。
 - 有几项测试只读本机 `D:\ModAVD` 下的现成文件（`mas-avd.json`、实例配置、组件 APK），没有就跳过；`MODAVD_TEST_METADATA` 可以另指一份 `mas-avd.json`，`MODAVD_TEST_SDK` 另指一个带 `platform-tools\adb.exe` 的 SDK，`MODAVD_TEST_VKLIBS` 指向放着原版和打过补丁的 `libvulkan_enc.so` 的目录（Vulkan 修复的逐字节对照），`MODAVD_TEST_NDKLIBS` 指向放着镜像原版 `libndk_translation.so` 和补丁版 `libndk_translation.hintnop1.so` 的目录（ARM 转译层补丁的逐字节对照；放上 `libndk_translation.hintnop1-b2tab1.so` 时也对照二级翻译表补丁），`MODAVD_TEST_HMLIBS` 指向放着镜像原版 `libandroidemu.so` 和补丁版 `libandroidemu.hmoff1.so` 的目录（客体图形库补丁的逐字节对照）。
-- CI（`.github/workflows/ci.yml`）在 PR、合并队列、推送到 `release/**` 分支和手动触发时运行（推送到 main 不再跑，合并队列已经验过同一份内容）：`windows-2025` 上跑格式检查、`go vet`、`go test`、`build.ps1`、隐私扫描和作者检查，`go test` 里失败的测试只有登记在 `scripts/ci-retry-allowlist.txt` 的才会在重跑通过后放行；Ubuntu 上跑 `go vet`（含 `GOOS=darwin GOARCH=arm64` 的交叉检查）和 `go test`，macOS 上跑 `go vet`、`go test`（合并队列里跳过）。只改 `*.md` 和 `changelog.d/` 的 PR 跳过其中的 Go 部分。
+- CI（`.github/workflows/ci.yml`）在 PR、合并队列、推送到 `release/**` 分支和手动触发时运行（推送到 main 不再跑，合并队列已经验过同一份内容）：`windows-2025` 上跑格式检查、`go vet`、`go test`、`build.ps1` 和隐私扫描，`go test` 里失败的测试只有登记在 `scripts/ci-retry-allowlist.txt` 的才会在重跑通过后放行；Ubuntu 上跑 `go vet`（含 `GOOS=darwin GOARCH=arm64` 的交叉检查）和 `go test`，macOS 上跑 `go vet`、`go test`（合并队列里跳过）。只改 `*.md` 和 `changelog.d/` 的 PR 跳过其中的 Go 部分。
 
 语言/时区的真实客体验收用 `python scripts/test_regional_guest.py --root <本工作树/out/全新测试根> --legacy-cli <旧版命令行> --lock <共享验收锁文件>`。测试根须复制独立 SDK，并明确设置 `portBase: 34100`、`adbServerPort: 34198`、`scriptAdbServerPort: 34199`、`shareDefaultAdbServer: false`。脚本验证这些条件；测试持有独占句柄直到正常关机和清理完成。英文宿主及宿主时区变化采用注入输入，不代替两种真实 Windows 的验收。
 
@@ -537,7 +546,7 @@ go test ./...
 
 - 报问题、提建议都到 ModAVD 仓库的 [Issues](https://github.com/ModAVD/ModAVD/issues)，选上「管理器和命令行」；本仓库只收 PR。
 - 只有一个维护者，回复可能要几天。改代码前先在 ModAVD 仓库开 issue，写清要改什么、为什么；没商量过的大 PR 可能不合。
-- 提交署你自己的名字或化名，邮箱用你自己的 GitHub noreply 地址（`<编号>+<登录名>@users.noreply.github.com`，在 GitHub 的邮箱设置里能看到）。
+- 提交署你自己的名字或化名，邮箱建议用你自己的 GitHub noreply 地址（`<编号>+<登录名>@users.noreply.github.com`，在 GitHub 的邮箱设置里能看到）。
 - 机读输出（`--json`、退出码、MCP 工具）是给 AUTO-MAS 等调用方的契约：可以加字段；改了含义、删了命令或字段，要同时把 `internal/buildinfo` 里的 `Protocol` 加一。
 - 给人看的文字在代码里写中文，中文原文就是翻译表的键。新加或改了以后跑 `go test ./internal/i18n -run TestCatalog -update`，再把 `internal/i18n/locales/en/` 里新出现的 `""` 填成英文；不会写中文的，键照意思写一句中文，在 PR 里说一声，由维护者改顺。写法和术语对照表见 [internal/i18n/README.md](internal/i18n/README.md)。
 - README 有中文（`README.md`）和英文（`README.en.md`）两份，逐节对应：改了一份，就在同一个 PR 里把另一份也改了；只会写一种语言的，在 PR 里说一声，由维护者补上。

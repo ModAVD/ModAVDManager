@@ -28,7 +28,11 @@ func (*fakeManager) SourcePackages(context.Context, gamesource.Source) ([]string
 
 func (f *fakeManager) SourceApps(_ context.Context, source gamesource.Source, target int) ([]emu.ImportApp, error) {
 	f.record("source-apps " + itoa(source.Index) + " " + itoa(target))
-	return []emu.ImportApp{{Package: "example.game", Name: "Example", APKBytes: 100, ResourceBytes: 200, EstimateSeconds: f.appEstimate}}, nil
+	app := emu.ImportApp{Package: "example.game", Name: "Example", APKBytes: 100, ResourceBytes: 200, EstimateSeconds: f.appEstimate}
+	if f.appPartial {
+		app.SkippedFiles, app.SkippedExample, app.SkippedDirs = 2, "/sdcard/Android/data/example.game/files/a", []string{"data/example.game/files/denied"}
+	}
+	return []emu.ImportApp{app}, nil
 }
 
 func (f *fakeManager) SourceFiles(_ context.Context, source gamesource.Source, _, _ string, target int) ([]emu.ResourceEntry, error) {
@@ -112,7 +116,8 @@ func TestImportGamesPartialResultOnCancel(t *testing.T) {
 	h := newHarness()
 	h.fake.importGames = func(int, gamesource.Source, []emu.ImportGame) ([]emu.GameImportResult, error) {
 		return []emu.GameImportResult{{
-			Package: "example.game", Incomplete: true, APKHash: "match", Retry: "safe",
+			Package: "example.game", Incomplete: true, APKHash: "match", Retry: "safe", Error: "已取消",
+			SkippedDirs:   []string{"data/example.game/files/denied"},
 			ResourcesDone: []string{"/sdcard/Android/data/example.game/files"},
 			ResourcesLeft: []string{"/sdcard/Android/obb/example.game/main.obb"},
 		}}, errs.New(errs.Canceled, "已取消")
@@ -120,12 +125,14 @@ func TestImportGamesPartialResultOnCancel(t *testing.T) {
 	r := h.run(t, nil, "import-game", "ldplayer", "2", "mas_3", "example.game")
 	if r.code == 0 || !strings.Contains(r.stdout, "已写入资源：/sdcard/Android/data/example.game/files") ||
 		!strings.Contains(r.stdout, "未完成的资源：/sdcard/Android/obb/example.game/main.obb") ||
+		!strings.Contains(r.stdout, "源端无权读取，已跳过目录：data/example.game/files/denied") ||
+		!strings.Contains(r.stdout, "已取消") ||
 		!strings.Contains(r.stdout, "可以直接重试") || strings.Contains(r.stdout, "覆盖") {
 		t.Fatalf("human output: %q (code %d)", r.stdout, r.code)
 	}
 	j := h.run(t, nil, "import-game", "ldplayer", "2", "mas_3", "example.game", "--json")
 	m := envelope(t, j.stdout)
-	if j.code == 0 || m["ok"] != false || m["data"] == nil {
+	if j.code == 0 || m["ok"] != false || !strings.Contains(j.stdout, `"skipped_dirs":["data/example.game/files/denied"]`) || !strings.Contains(j.stdout, `"error":"已取消"`) {
 		t.Fatalf("json output: %q", j.stdout)
 	}
 }
@@ -233,5 +240,24 @@ func TestGameAppsEstimate(t *testing.T) {
 	}
 	if j := none.run(t, nil, "game-apps", "modavd", "3", "--target", "4", "--json"); strings.Contains(j.stdout, "estimate_seconds") {
 		t.Fatalf("an estimate key from nowhere: %q", j.stdout)
+	}
+}
+
+// What the list says about unreadable files and directories is a forecast, not a promise: the import retries them as
+// the game's own user, so nothing in it says they will be skipped.
+func TestGameAppsForecastIsNotAPromiseToSkip(t *testing.T) {
+	h := newHarness()
+	h.fake.appPartial = true
+	r := h.run(t, nil, "game-apps", "modavd", "3", "--target", "4")
+	if r.code != 0 {
+		t.Fatal(r.stderr)
+	}
+	for _, want := range []string{"2 个文件普通权限读不了，导入时改用游戏自己的身份再读，仍读不了的才跳过（例如 /sdcard/Android/data/example.game/files/a）", "普通权限读不了，导入时改用游戏自己的身份再读，仍读不了的才跳过：data/example.game/files/denied"} {
+		if !strings.Contains(r.stdout, want) {
+			t.Errorf("missing %q in %q", want, r.stdout)
+		}
+	}
+	if strings.Contains(r.stdout, "将跳过") || strings.Contains(r.stdout, "跳过 2") {
+		t.Errorf("the list promises a skip: %q", r.stdout)
 	}
 }

@@ -18,6 +18,7 @@ import (
 
 	"modavd/internal/components"
 	"modavd/internal/emu"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/logx"
 	"modavd/internal/root"
@@ -164,18 +165,19 @@ func (d *storeDiag) Fetch(ctx context.Context, accept, playStore, _ bool, s comp
 	return &DiagFetchResult{Root: fakeRoot.Root}, nil
 }
 
-// TestPlayStoreFetchAndCreate: play_store in a fetch body reaches the backend, without it the store is not asked
-// for; a create body with play_store is refused (new instances never get the store).
+// TestPlayStoreFetchAndCreate: play_store is no longer accepted in a fetch body (the Android 14 image and the store
+// files taken from it are retired); a create body with play_store is refused too (new instances never get it).
 func TestPlayStoreFetchAndCreate(t *testing.T) {
 	d := &storeDiag{}
 	h := newHarness(t, func(o *Options) { o.newDiagBackend = func(*logx.Logger) diagBackend { return d } })
-	for _, extra := range []string{"", `,"play_store":true`} {
+	if _, hostOK := engine.For(engine.Next); hostOK {
 		var j jobView
-		expect(t, h.do("POST", "/api/components/fetch", fetchBody(extra)), http.StatusAccepted, &j)
+		expect(t, h.do("POST", "/api/components/fetch", fetchBody("")), http.StatusAccepted, &j)
 		h.waitJob(j.ID, stateIs(stateDone))
 	}
+	expectError(t, h.do("POST", "/api/components/fetch", fetchBody(`,"play_store":true`)), http.StatusBadRequest, errs.Usage)
 	d.mu.Lock()
-	if len(d.asked) != 2 || d.asked[0] || !d.asked[1] {
+	if len(d.asked) != 1 || d.asked[0] {
 		t.Errorf("fetches asked %v", d.asked)
 	}
 	d.mu.Unlock()

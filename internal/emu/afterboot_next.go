@@ -6,53 +6,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
-	"strings"
 	"time"
 
+	"modavd/internal/adb"
 	"modavd/internal/avd"
+	emuboot "modavd/internal/emu/boot"
+	"modavd/internal/emu/guesttune"
 	"modavd/internal/errs"
 	"modavd/internal/guestpatch"
 	"modavd/internal/instsettings"
-	"modavd/internal/jsonord"
-	"modavd/internal/root"
-)
-
-// nextDebloatPackages is the new engine's manifest: the classic list (firstboot.go) plus the two Google apps the
-// API 37 image carries that the API 34 one did not (Gemini, Personal Safety; read on a real instance, 12-14). The
-// classic first boot keeps using debloatPackages alone; bumping nextDebloatVersion re-runs the step on instances
-// whose record is older.
-var nextDebloatPackages = slices.Concat(debloatPackages,
-	[]string{"com.google.android.apps.bard", "com.google.android.apps.safetyhub"})
-
-// nextDebloatVersionKey is the mas-avd.json instances.<i> key recording which version of the manifest an instance
-// has been processed with; nextDebloatVersion is the current one.
-const nextDebloatVersionKey = "nextDebloatVersion"
-
-// nextDebloatVersion is the version of nextDebloatPackages instances are processed with: the first boot records it
-// when the setup had no failure, and afterBootNextChecks runs the disable step again on an initialized instance
-// whose record is missing or older. Bump it when the manifest changes.
-const nextDebloatVersion = 1
-
-// settingsPackage anchors the list-readiness check: a complete `pm list packages` always has it.
-const settingsPackage = "com.android.settings"
-
-// The debloat list wait and the retry pacing are variables, as the other boot waits in this package are
-// (bootwatch.go, bootready.go): the tests shorten them.
-var (
-	// nextDebloatTimeout covers the installed list, all disable attempts and their verification together.
-	nextDebloatTimeout = 120 * time.Second
-	// nextDebloatListMinLines: a complete package list of the API 37 image is about 263 lines; a read with fewer
-	// packages has not finished arriving even when pm exited 0.
-	nextDebloatListMinLines = 200
-	// nextDebloatListInterval is the gap between two package-list reads.
-	nextDebloatListInterval = 2 * time.Second
-	// nextDebloatListTimeout is the whole wait for a complete package list; a boot that gets none records the
-	// failure and tries again next boot.
-	nextDebloatListTimeout = 60 * time.Second
-	// nextDebloatMaxRounds is how many passes the disable step gets: the first disables everything the image has,
-	// the others retry what the verification read found still enabled.
-	nextDebloatMaxRounds = 3
 )
 
 // afterBootNext first checks KernelSU on rooted Play images and can request
@@ -67,6 +29,7 @@ var (
 // launch prefetch and automatic trim after this setup succeeds.
 func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation, logPath string, prog *progressor, rooted bool, opts guestpatch.Options, settings instsettings.Settings) (afterBootResult, error) {
 	var r afterBootResult
+	trace := bootTiming(ctx)
 	i := inst.Index
 	appRoot := settings.NextAppRoot
 	// A value next_app_root does not take is dropped to auto (off), but that fallback is no choice: acting on it
@@ -91,7 +54,9 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 		}
 		m.Log.Infof("实例 %d 没带 root 底座，跳过 linker64 别名、语言设置、原生桌面移除、内核日志调节和应用启动预读", i)
 	} else if inst.NextPlay() {
-		boot, err := m.ensureNextKernelSU(ctx, inst, mode, prog, opts)
+		ksu := trace.Begin("kernel-su")
+		boot, err := m.ensureNextKernelSU(ctx, inst, mode, prog, opts, settings.NextBalloon != "off")
+		ksu.Finish(err)
 		if err != nil {
 			if ctx.Err() != nil {
 				return r, ctxErr(ctx)
@@ -107,6 +72,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 		// Installation can wait until the module is active.
 		mayRestart := mode == setupLaunched
 		restart := boot.restart
+		r.bootTraceReason = boot.bootTraceReason
 		switch {
 		case !running:
 			// Without the process there is no identity to record a
@@ -117,10 +83,12 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 		case settings.Unreadable():
 			m.Log.Warnf("实例 %d 的 %s 读不了，应用 root 设置这次不动", i, instsettings.FileName)
 		case appRootInvalid:
-			m.Log.Warnf("实例 %d 的 %s 里 next_app_root 的值不认识，应用 root 设置这次不动；改成 true / false / auto 后下次开机生效", i, instsettings.FileName)
+			m.Log.Warnf("实例 %d 的 %s 里 next_app_root 键名或值有误，应用 root 设置这次不动；请在 [guest] 下写 true / false / auto", i, instsettings.FileName)
 		case restart && appRoot:
 		default:
+			appRootTiming := trace.Begin("app-root-sync")
 			revoke, err := m.syncAppRoot(ctx, inst, p, appRoot, mayRestart)
+			appRootTiming.Finish(err)
 			if err != nil {
 				m.Log.Warnf("实例 %d 应用 root 设置尚未生效：%v", i, err)
 				// Even an enabled switch may have a pending revocation.
@@ -128,6 +96,9 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 				if !errors.As(err, &installErr) {
 					return r, err
 				}
+			}
+			if revoke && r.bootTraceReason == "" {
+				r.bootTraceReason = "app-root-change"
 			}
 			restart = restart || revoke
 		}
@@ -144,7 +115,16 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	// unconfirmed mount is not proof that the alias is in effect: the result
 	// carries it to the start's own interception, which does not report the
 	// instance as ready (start.go).
-	linkerUnknown := rooted && m.EnsureLinkerAlias(ctx, inst) == linkerAliasUnknown
+	linkerUnknown := false
+	if rooted {
+		alias := trace.Begin("linker-alias")
+		linkerUnknown = m.EnsureLinkerAlias(ctx, inst) == linkerAliasUnknown
+		if linkerUnknown {
+			alias.End("unconfirmed")
+		} else {
+			alias.End("returned")
+		}
+	}
 	r.LinkerAliasUnknown = linkerUnknown
 	if linkerUnknown {
 		m.Log.Warnf("ModAVD 实例 %d linker64 符号名补丁挂没挂上不确定，这次开机按未确认处理；再运行一次 start 会重新核对", i)
@@ -155,78 +135,34 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	}
 	prog.needReady()
 	prog.emit("first_boot", fmt.Sprintf("实例 %d：新引擎首次开机，关蓝牙", i), progressFirstBoot)
-	m.Log.Infof("ModAVD 实例 %d 首次开机，正在初始化（新引擎）", i)
-	var failures []string
-	if linkerUnknown {
-		// Not written as a finished setup: the next start checks the mount again.
-		failures = append(failures, "linker64 符号名补丁挂没挂上不确定（再运行一次 start 核对）")
-	}
-	if res := m.shell(ctx, i, "svc bluetooth disable", 0); res.Code != 0 {
-		failures = append(failures, "关闭蓝牙: "+res.Out)
-	}
-	if err := ctxErr(ctx); err != nil {
+	if err := emuboot.InitializeNext(m.Root, i, m.Log, trace, emuboot.NextInput{
+		Rooted: rooted, Launched: mode == setupLaunched, LinkerUnknown: linkerUnknown, LogPath: logPath,
+	}, emuboot.NextInitialization{
+		ClassicInitialization: emuboot.ClassicInitialization{
+			Basic:               func() adb.Result { return m.shell(ctx, i, "svc bluetooth disable", 0) },
+			DisablePreinstalled: func() string { return m.guestTune().DisableNextPreinstalled(ctx, i, nextPreinstalledPolicy) },
+			Launcher:            func() string { return m.guestHome().Install(ctx, i, inst.Engine, rooted) },
+			Renderer:            func(mode string) (string, bool, bool) { return m.guestTune().RendererState(ctx, i, mode) },
+		},
+		Check: func() error {
+			if err := ctxErr(ctx); err != nil {
+				return err
+			}
+			if m.bootWindowClosingFor(i, p) {
+				return errBootClosing
+			}
+			return nil
+		},
+		LauncherAvailable:  func() bool { return regularFile(m.Root.LauncherAPK()) },
+		GPUConfig:          func() string { return inst.Config.Value("hw.gpu.mode") },
+		Orientation:        func() error { return m.setupOrientation(ctx, inst, orientation) },
+		Zone:               func() error { return m.applyZoneOnce(i, mode) },
+		Language:           func() error { return m.applyRegional(ctx, i, mode) },
+		RecordPreinstalled: func() { m.guestTune().RecordPreinstalledVersion(i) },
+	}); err != nil {
 		return r, err
-	}
-	// The user may have closed the window meanwhile: that is a normal shutdown, not a
-	// failed initial setup to record.
-	if m.bootWindowClosingFor(i, p) {
-		return r, errBootClosing
-	}
-	// The rest of the first-boot setup, in the order the user sees it: apps gone,
-	// launcher, renderer, orientation, language/time zone. A failed one is kept in
-	// initErrors for the next boot and never stops this one.
-	if f := m.disableNextDebloat(ctx, i); f != "" {
-		failures = append(failures, f)
-	}
-	// A root without the launcher APK is no failure to record, as in classic firstBootInit (the record says
-	// "pixel" and the next boot's ensure step tries again). An install that fails with the APK there is one.
-	launcher := "pixel"
-	if regularFile(m.Root.LauncherAPK()) {
-		launcher = m.installLauncherPackage(ctx, i, stockLauncherPackage(inst.Engine), rooted)
-		if launcher != lightLauncherPackage {
-			failures = append(failures, "安装应用列表桌面失败（桌面仍是原生 Pixel）")
-		}
-	}
-	gpuMode := inst.Config.Value("hw.gpu.mode")
-	renderer, software, rendererOK := m.rendererState(ctx, i, gpuMode)
-	// The setting is recorded only from a read that gave a renderer on a boot this process launched with it: a
-	// taken-over qemu may run another setting, and an empty read is no detection at all. Without the record the next
-	// launched boot reads again (recheckRenderer, ModAVD/ModAVD#612).
-	recordedGpuMode := ""
-	if rendererOK && mode == setupLaunched {
-		recordedGpuMode = gpuMode
-	}
-	if err := m.setupOrientation(ctx, inst, orientation); err != nil {
-		failures = append(failures, err.Error())
-	}
-	if err := m.applyZoneOnce(i, mode); err != nil {
-		failures = append(failures, fmt.Sprintf("实例 %d 没能记下时区已设置，下次开机再设一次: %v", i, err))
-	}
-	if rooted {
-		if err := m.applyRegional(ctx, i, mode); err != nil {
-			failures = append(failures, fmt.Sprintf("实例 %d 语言设置未完成，下次继续: %v", i, err))
-		}
-	}
-	if err := ctxErr(ctx); err != nil {
-		return r, err
-	}
-	if m.bootWindowClosingFor(i, p) {
-		return r, errBootClosing
-	}
-	if err := m.writeInitMeta(i, len(failures) == 0, launcher, renderer, software, recordedGpuMode, failures); err != nil {
-		m.Log.Warnf("ModAVD 实例 %d 初始化结果没写进 mas-avd.json，下次开机重做: %v", i, err)
-	}
-	if len(failures) == 0 {
-		// The debloat manifest version is recorded only with a setup that had no failure: a failed step keeps
-		// initialized=false and the next boot redoes the first boot, the debloat included.
-		m.recordNextDebloatVersion(i)
 	}
 	r.FirstBoot = true
-	if len(failures) > 0 {
-		m.Log.Warnf("ModAVD 实例 %d 初始化有失败项，下次开机重试: %s", i, pyList(failures))
-	} else {
-		m.Log.Infof("ModAVD 实例 %d 初始化完成（新引擎，日志 %s）", i, logPath)
-	}
 	return m.afterBootNextHostIme(ctx, i, prog, r, needConsoleFallback)
 }
 
@@ -248,19 +184,23 @@ func (m *Manager) quietNextKernelConsole(ctx context.Context, i int) {
 	}
 }
 
-// afterBootNextHostIme checks the host IME on every boot, a take-over included, as
-// on classic. It is optional, so it runs after the required setup and checks: a
-// slow install can never use up a create's time budget before the first-boot
-// record is written. Its result describes the default keyboard only and never
-// decides whether initialization succeeded; a cancellation is still passed on.
+// afterBootNextHostIme runs the steps every completed boot needs, a take-over
+// included, as on classic: the install-sources app op (7c, allowInstallSources)
+// and the host IME check. Both are optional, so they run after the required
+// setup and checks: a slow install can never use up a create's time budget
+// before the first-boot record is written. The IME result describes the default
+// keyboard only and never decides whether initialization succeeded; a
+// cancellation is still passed on.
 func (m *Manager) afterBootNextHostIme(ctx context.Context, i int, prog *progressor, r afterBootResult, needConsoleFallback bool) (afterBootResult, error) {
 	if err := ctxErr(ctx); err != nil {
 		return r, err
 	}
+	trace := bootTiming(ctx)
 	if needConsoleFallback {
-		m.quietNextKernelConsole(ctx, i)
+		trace.Run("kernel-console-fallback", func() { m.quietNextKernelConsole(ctx, i) })
 	}
-	r.HostIME = m.setupNextHostIme(ctx, i, prog)
+	m.allowInstallSources(ctx, i)
+	trace.Run("host-ime", func() { r.HostIME = m.setupNextHostIme(ctx, i, prog) })
 	prog.readyStep(readyStepTune)
 	return r, ctxErr(ctx)
 }
@@ -275,312 +215,40 @@ func (m *Manager) afterBootNextHostIme(ctx context.Context, i int, prog *progres
 // setup can have a user app in front when a later start takes over.
 func (m *Manager) afterBootNextChecks(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation string, rooted bool) {
 	i := inst.Index
-	m.ensureNextLauncher(ctx, inst, mode, rooted)
+	trace := bootTiming(ctx)
+	trace.Run("launcher-check", func() { m.guestHome().EnsureNext(ctx, inst, mode == setupLaunched, rooted) })
 	if mode == setupLaunched {
-		m.recheckRenderer(ctx, inst)
+		trace.Run("renderer-recheck", func() { m.guestTune().RecheckRenderer(ctx, inst) })
 	}
 	if mode != setupAdopted {
+		rotate := trace.Begin("orientation")
 		if err := m.setupOrientation(ctx, inst, orientation); err != nil {
+			rotate.End("error")
 			m.Log.Warnf("%s", err.Error())
+		} else {
+			rotate.End("returned")
 		}
 	}
+	zone := trace.Begin("time-zone")
 	if err := m.applyZoneOnce(i, mode); err != nil {
+		zone.End("error")
 		m.Log.Warnf("实例 %d 没能记下时区已设置，下次开机再设一次: %v", i, err)
+	} else {
+		zone.End("returned")
 	}
 	if rooted {
+		regional := trace.Begin("language")
 		if err := m.applyRegional(ctx, i, mode); err != nil {
+			regional.End("error")
 			m.Log.Warnf("实例 %d 语言设置未完成，下次继续: %v", i, err)
+		} else {
+			regional.End("returned")
 		}
 	}
 	if mode == setupLaunched || mode == setupNextRebooted {
-		m.nextDebloatCatchUp(ctx, i)
+		trace.Run("debloat-catch-up", func() { m.guestTune().CatchUpPreinstalled(ctx, i, nextPreinstalledPolicy) })
 	}
 }
 
-// recheckRenderer re-reads the renderer when this boot runs with a render setting the record was not made with
-// (ModAVD/ModAVD#612): the first boot detects the renderer once, so an instance whose config.ini hw.gpu.mode changed
-// since would keep showing the old one. Only a boot this call launched (setupLaunched): an adopted or owed qemu may
-// predate the setting's change, and the renderer it shows belongs to the setting it was launched with. A record
-// without a render setting (an instance initialized before it was recorded, or a first boot whose read failed) is
-// read again too. The record is left alone when the read gives no renderer: the next boot tries again.
-func (m *Manager) recheckRenderer(ctx context.Context, inst *avd.Instance) {
-	i := inst.Index
-	meta := m.Root.InstanceMeta(i)
-	if meta == nil {
-		return
-	}
-	mode := inst.Config.Value("hw.gpu.mode")
-	if v := meta.Get("gpuMode"); v != nil {
-		if recorded, _ := v.Str(); sameRenderSetting(recorded, mode) {
-			return
-		}
-	}
-	renderer, software, ok := m.rendererState(ctx, i, mode)
-	if !ok {
-		return
-	}
-	if err := m.Root.UpdateInstanceMeta(i, map[string]*jsonord.Value{
-		"renderer":         jsonord.NewString(renderer),
-		"softwareRenderer": jsonord.NewBool(software),
-		"gpuMode":          jsonord.NewString(mode),
-	}); err != nil {
-		m.Log.Warnf("实例 %d 渲染设置变了，重新检测的渲染器没写进 mas-avd.json: %v", i, err)
-		return
-	}
-	m.Log.Infof("实例 %d 渲染设置已改为 %s，渲染器重新检测为：%s", i, mode, renderer)
-}
-
-// sameRenderSetting: two hw.gpu.mode values are the same render setting (surrounding space and case do not matter).
-func sameRenderSetting(a, b string) bool {
-	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
-}
-
-// disableNextDebloat disables the preinstalled apps of nextDebloatPackages that this image actually has (a package
-// the list has but the image does not is skipped, not an error). One `pm disable-user` command per package: a
-// chained command's exit code is only the last one's, so a failure earlier in the chain went unreported. The
-// installed list is waited for until complete (waitNextDebloatList); a short read is never taken as "nothing to
-// disable". After the passes, a verification read of the disabled list decides what is still enabled: what is
-// missing is retried on its own for up to nextDebloatMaxRounds rounds, and what is left is returned as a failure
-// (initErrors on the first boot, a warning on the catch-up) with the packages' names and the tail of their last
-// command output. "" means every package the image has is disabled.
-func (m *Manager) disableNextDebloat(ctx context.Context, i int) string {
-	ctx, cancel := context.WithTimeout(ctx, nextDebloatTimeout)
-	defer cancel()
-	installed, fail := m.waitNextDebloatList(ctx, i)
-	if fail != "" {
-		return fail
-	}
-	var targets []string
-	for _, pkg := range nextDebloatPackages {
-		if installed[pkg] {
-			targets = append(targets, pkg)
-		}
-	}
-	m.Log.Infof("实例 %d 预装应用列表读到 %d 个包，清单命中 %d 个", i, len(installed), len(targets))
-	if ctx.Err() != nil {
-		return nextDebloatInterrupted(ctx, targets)
-	}
-	if len(targets) == 0 {
-		return ""
-	}
-	// Already-disabled packages are not touched again: the catch-up of an instance initialized by an older
-	// version meets them here.
-	disabled := m.nextDebloatDisabledSet(ctx, i)
-	if ctx.Err() != nil {
-		return nextDebloatInterrupted(ctx, targets)
-	}
-	pending := nextDebloatMissing(targets, disabled)
-	already := len(targets) - len(pending)
-	lastOut := map[string]string{}
-	for round := 1; round <= nextDebloatMaxRounds && len(pending) > 0; round++ {
-		for _, pkg := range pending {
-			res := m.shell(ctx, i, "pm disable-user --user 0 "+pkg, 0)
-			if ctx.Err() != nil {
-				return nextDebloatInterrupted(ctx, pending)
-			}
-			lastOut[pkg] = res.Out
-		}
-		// The verification read is what decides, not the command's own answer: a command can exit 0 and print
-		// disabled-user without the package being off.
-		disabled = m.nextDebloatDisabledSet(ctx, i)
-		if ctx.Err() != nil {
-			return nextDebloatInterrupted(ctx, pending)
-		}
-		pending = nextDebloatMissing(pending, disabled)
-	}
-	m.Log.Infof("实例 %d 预装应用停用了 %d 个，%d 个已是停用", i, len(targets)-already-len(pending), already)
-	if len(pending) == 0 {
-		return ""
-	}
-	var parts []string
-	for _, pkg := range pending {
-		parts = append(parts, pkg+"（"+orText(tail(lastOut[pkg], 200), "无输出")+"）")
-	}
-	m.Log.Warnf("实例 %d 预装应用没停用: %s", i, strings.Join(pending, ", "))
-	return "禁用预装应用失败: " + strings.Join(parts, ", ")
-}
-
-// Only the last completed verification can tell which packages are off.
-func nextDebloatInterrupted(ctx context.Context, pending []string) string {
-	if ctx.Err() == context.Canceled {
-		return "已取消"
-	}
-	return "停用预装应用超时，尚未确认停用的包: " + strings.Join(pending, ", ")
-}
-
-// waitNextDebloatList reads `pm list packages --user 0` until the list is ready: a read counts when it exits 0,
-// lists at least nextDebloatListMinLines packages, has the Settings package and matches the previous read's set
-// (two reads nextDebloatListInterval apart, at most nextDebloatListTimeout in total). Right after boot pm can
-// answer with a short or empty list while exiting 0, so a list that never gets there is a failure, never "nothing
-// to disable".
-func (m *Manager) waitNextDebloatList(ctx context.Context, i int) (map[string]bool, string) {
-	ctx, cancel := context.WithTimeout(ctx, nextDebloatListTimeout)
-	defer cancel()
-	var prev map[string]bool
-	var last string
-	for ctx.Err() == nil {
-		res := m.shell(ctx, i, "pm list packages --user 0", 0)
-		if ctx.Err() != nil {
-			break
-		}
-		if res.Code == 0 {
-			set := nextDebloatPackageSet(res.Out)
-			if nextDebloatListReady(set, prev) {
-				return set, ""
-			}
-			prev = set
-		}
-		last = res.Out
-		if !sleepOrDone(ctx, nextDebloatListInterval) {
-			break
-		}
-	}
-	if ctx.Err() == context.Canceled {
-		return nil, "已取消"
-	}
-	return nil, "预装应用列表没就绪（读取超时）: " + orText(tail(last, 200), "无输出")
-}
-
-// nextDebloatPackageSet parses `pm list packages` output into the set of its "package:<name>" lines.
-func nextDebloatPackageSet(out string) map[string]bool {
-	set := map[string]bool{}
-	for _, line := range outputLines(out) {
-		if pkg, ok := strings.CutPrefix(strings.TrimSpace(line), "package:"); ok {
-			set[pkg] = true
-		}
-	}
-	return set
-}
-
-// nextDebloatListReady is the readiness rule of waitNextDebloatList: enough packages for the list to be the whole
-// image's, the Settings package in it, and the previous read's set the same (the list has stopped changing). prev
-// is nil before the first read.
-func nextDebloatListReady(set, prev map[string]bool) bool {
-	if len(set) < nextDebloatListMinLines || !set[settingsPackage] {
-		return false
-	}
-	if prev == nil || len(set) != len(prev) {
-		return false
-	}
-	for pkg := range set {
-		if !prev[pkg] {
-			return false
-		}
-	}
-	return true
-}
-
-// nextDebloatMissing lists the packages of targets that disabled does not have, in targets' order.
-func nextDebloatMissing(targets []string, disabled map[string]bool) []string {
-	var missing []string
-	for _, pkg := range targets {
-		if !disabled[pkg] {
-			missing = append(missing, pkg)
-		}
-	}
-	return missing
-}
-
-// nextDebloatDisabledSet reads the disabled list (`pm list packages -d --user 0`). A read that fails gives the
-// empty set: the disable commands are idempotent, and the verification read after them decides what is still off.
-func (m *Manager) nextDebloatDisabledSet(ctx context.Context, i int) map[string]bool {
-	res := m.shell(ctx, i, "pm list packages -d --user 0", 0)
-	if res.Code != 0 {
-		return map[string]bool{}
-	}
-	return nextDebloatPackageSet(res.Out)
-}
-
-// recordNextDebloatVersion writes which manifest version this instance has been processed with.
-func (m *Manager) recordNextDebloatVersion(i int) {
-	if err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
-		meta.Set(nextDebloatVersionKey, jsonord.NewInt(nextDebloatVersion))
-		return nil
-	}); err != nil {
-		m.Log.Warnf("实例 %d 预装应用停用做完了，但处理记录没更新: %v", i, err)
-	}
-}
-
-// nextDebloatCatchUp runs the disable step on the later boots of an initialized instance whose record is missing
-// or older than nextDebloatVersion (an instance initialized before the manifest grew, or before the record
-// existed). It runs the disable step and nothing else: the launcher, orientation and language/time-zone checks
-// are the caller's own. A failed run is only logged and the record is left alone, so the next boot tries again.
-func (m *Manager) nextDebloatCatchUp(ctx context.Context, i int) {
-	meta := m.Root.InstanceMeta(i)
-	if meta == nil {
-		return
-	}
-	if v, ok := meta.Get(nextDebloatVersionKey).Int(); ok && v >= nextDebloatVersion {
-		return
-	}
-	if f := m.disableNextDebloat(ctx, i); f != "" {
-		m.Log.Warnf("实例 %d 预装应用停用补做没做完，下次开机再试: %s", i, f)
-		return
-	}
-	m.recordNextDebloatVersion(i)
-}
-
-// ensureNextLauncher runs on later boots of an initialized instance. An old
-// preview instance has no launcher record (the first new-engine setup installed
-// none): it gets the list launcher here, the way classic ensureListLauncher
-// finishes a known old launcher's migration. A user's own HOME recorded as
-// something else is left alone; so is a "pixel" record (a first boot without
-// the launcher APK) once the actual HOME is not the stock launcher. Only a launched boot, as in classic: an adopted
-// one may have a user app in front.
-func (m *Manager) ensureNextLauncher(ctx context.Context, inst *avd.Instance, mode bootSetup, rooted bool) {
-	if mode != setupLaunched {
-		return
-	}
-	i := inst.Index
-	meta := m.Root.InstanceMeta(i)
-	if meta == nil {
-		return
-	}
-	g := m.guestIO(ctx, i)
-	previous, _ := meta.Get("launcher").Str()
-	switch previous {
-	case lightLauncherPackage:
-		if code, _ := meta.Get("launcherVersionCode").Int(); regularFile(m.Root.LauncherAPK()) && code < root.LauncherVersionCode {
-			if m.updateListLauncher(i, g) {
-				m.recordNextLauncher(i)
-			}
-		}
-	case "", "pixel", legacyLauncherPackage:
-		// The record is what we installed, not what is HOME now: an old preview
-		// instance has none at all, and the user may have chosen a launcher since.
-		// A first boot without the launcher APK records "pixel" and the user may
-		// have chosen one after that too. An empty or "pixel" record migrates only
-		// while the actual HOME is the stock launcher; a chosen or unreadable HOME
-		// is kept, as classic ensureListLauncher reads HOME before migrating.
-		if (previous == "" || previous == "pixel") && !isDefaultHome(g, stockLauncherPackage(inst.Engine)) {
-			return
-		}
-		if !regularFile(m.Root.LauncherAPK()) || !m.installListAPK(i, g) || !m.setListHome(i, g) {
-			return
-		}
-		if rooted {
-			ok, saved, out := m.removeLauncherPackage(ctx, i, stockLauncherPackage(inst.Engine))
-			m.logReport(pixelLauncherRemoveReport(i, "卸载原生 Pixel 桌面", ok, saved, out))
-		}
-		m.showListHome(i, g)
-		m.recordNextLauncher(i)
-		m.Log.Infof("实例 %d 桌面已换成应用列表", i)
-	default:
-		return
-	}
-	if rooted {
-		m.ensureStockLauncherRemoved(ctx, i, stockLauncherPackage(inst.Engine))
-	}
-}
-
-// recordNextLauncher writes what the launcher step installed, so the next boot
-// checks it instead of installing it again.
-func (m *Manager) recordNextLauncher(i int) {
-	if err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
-		meta.Set("launcher", jsonord.NewString(lightLauncherPackage))
-		meta.Set("launcherVersionCode", jsonord.NewInt(root.LauncherVersionCode))
-		return nil
-	}); err != nil {
-		m.Log.Warnf("实例 %d 已切换应用列表桌面，但初始化记录没更新: %v", i, err)
-	}
-}
+// Tests shorten the same policy used by the real first-boot and catch-up calls.
+var nextPreinstalledPolicy = guesttune.DefaultDebloatPolicy()

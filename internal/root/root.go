@@ -897,6 +897,10 @@ var OwnPackages = []string{LauncherPackage, LegacyLauncherPackage, HostImePackag
 const (
 	FetchComponentsAdvice = "在管理器里点「补全组件」，或运行 tools\\modavd.exe components fetch；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后" +
 		"从官方渠道下载 adb 和系统镜像（约 1.5 GB，中断了再运行会接着下），完成后再检查一次"
+	// WindowsFetchComponentsAdvice is the same advice on Windows, where components fetch only brings adb and the
+	// Android 17 image (the Android 14 image is no longer downloaded).
+	WindowsFetchComponentsAdvice = "在管理器里点「补全组件」，或运行 tools\\modavd.exe components fetch；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后" +
+		"从官方渠道下载 adb 和 Android 17 Google Play 系统镜像（约 2.2 GB，中断了再运行会接着下），完成后再检查一次"
 	PackageAdvice = "模拟器要用 ModAVD 的发布包：从 https://github.com/ModAVD/ModAVD/releases 下载 " +
 		"ModAVD-<版本>-win-x64.zip，整个解压到这个目录"
 )
@@ -956,7 +960,7 @@ func (r *Root) Components() []ComponentStatus {
 		emulator.Version = r.EmulatorVersion()
 	}
 	if r.EmulatorSelfBuilt() {
-		emulator.Build = r.VersionText()
+		emulator.Build = r.VersionTextFor(ClassicEngineName)
 		b, _ := r.EmulatorBuild()
 		emulator.Installed = b.AtLeast(MinEmulatorBuild)
 	} else if r.EmulatorPresent() && OfficialEmulatorVersionSupported(emulator.Version) {
@@ -991,6 +995,14 @@ func (r *Root) Missing() []string {
 // component download not available on this host.
 const LinuxSDKAdvice = "请在 sdk 目录或 sdkRoot 指向的目录准备官方 Linux x64 Emulator 37.3.10、platform-tools 和 Android 34 Google APIs x86_64 系统镜像"
 
+// FetchAdvice is the component-download advice for this host: Windows downloads adb and the Android 17 image only.
+func FetchAdvice() string {
+	if CurrentPlatform().Windows() {
+		return WindowsFetchComponentsAdvice
+	}
+	return FetchComponentsAdvice
+}
+
 // MissingError is the NotReady error for Missing() with the advice AUTO-MAS gives (package / 补全组件.bat):
 // "这个目录里缺少：A、B。<advice>" (AUTO-MAS missing_components_message). An empty list is taken from Missing().
 func (r *Root) MissingError(missing []string) *errs.Error {
@@ -998,7 +1010,7 @@ func (r *Root) MissingError(missing []string) *errs.Error {
 		missing = r.Missing()
 	}
 	if len(missing) == 0 {
-		return errs.New(errs.NotReady, "这个目录里的组件不全").WithAdvice(FetchComponentsAdvice)
+		return errs.New(errs.NotReady, "这个目录里的组件不全").WithAdvice(FetchAdvice())
 	}
 	if CurrentPlatform().Linux() {
 		return errs.New(errs.NotReady, "这个目录里缺少："+strings.Join(missing, "、")).WithAdvice(LinuxSDKAdvice)
@@ -1008,7 +1020,7 @@ func (r *Root) MissingError(missing []string) *errs.Error {
 		advice = append(advice, PackageAdvice)
 	}
 	if slices.ContainsFunc(missing, func(name string) bool { return name != EmulatorName }) {
-		advice = append(advice, FetchComponentsAdvice)
+		advice = append(advice, FetchAdvice())
 	}
 	return errs.New(errs.NotReady, "这个目录里缺少："+strings.Join(missing, "、")).
 		WithAdvice(strings.Join(advice, "；"))
@@ -1038,7 +1050,7 @@ func (r *Root) EmulatorSelfBuilt() bool {
 // selfBuiltChunk is the read size of the mark scan (a variable so tests can exercise chunk borders).
 var selfBuiltChunk = 4 << 20
 
-// selfBuiltCache: (path, mtime, size) -> found. A replaced emulator has another mtime, so it is scanned again.
+// selfBuiltCache keeps mark scans separate by marker, executable version and (when known) digest.
 var selfBuiltCache sync.Map
 
 // HasSelfBuiltMark scans exe for SelfBuiltMark in chunks, keeping len(mark)-1 bytes across chunk borders. A missing
@@ -1046,11 +1058,15 @@ var selfBuiltCache sync.Map
 // result is cached), so it opens the file with delete sharing (OpenShared): meanwhile the updater may delete the old
 // emulator directory.
 func HasSelfBuiltMark(exe string) bool {
+	return hasBinaryMark(exe, SelfBuiltMark, "")
+}
+
+func hasBinaryMark(exe, marker, digest string) bool {
 	fi, err := os.Stat(exe)
 	if err != nil || !fi.Mode().IsRegular() {
 		return false
 	}
-	key := fmt.Sprintf("%s|%d|%d", strings.ToLower(filepath.Clean(exe)), fi.ModTime().UnixNano(), fi.Size())
+	key := fmt.Sprintf("%s|%d|%d|%s|%s", strings.ToLower(filepath.Clean(exe)), fi.ModTime().UnixNano(), fi.Size(), marker, digest)
 	if v, ok := selfBuiltCache.Load(key); ok {
 		return v.(bool)
 	}
@@ -1059,7 +1075,7 @@ func HasSelfBuiltMark(exe string) bool {
 		return false
 	}
 	defer f.Close()
-	mark := []byte(SelfBuiltMark)
+	mark := []byte(marker)
 	keep := len(mark) - 1
 	buf := make([]byte, keep+selfBuiltChunk)
 	carry := 0
@@ -1148,7 +1164,9 @@ func (r *Root) manifestInfo() (version string, build EmuBuild, hasBuild bool) {
 	return version, build, hasBuild
 }
 
-// InstalledVersion is the installed package's ModAVD version. It is the manifest's "version" when the manifest
+// InstalledVersion is the installed package's ModAVD version. For a Next-only layout, with no
+// Classic build or one verified as transactionally retained, the release version must agree with
+// the installed Next marker. Otherwise it is the manifest's "version" when the manifest
 // belongs to the emulator in sdk\emulator: its "build" is EmulatorBuild in the same form (N for mas-N, or the same
 // "X.Y.Z"), or, for a legacy mas-N, a manifest without "build" (from before the two were separate) whose minor
 // number is N, or EmulatorBuild is unknown. Otherwise (no manifest, or sdk\emulator replaced by hand) it is 0.N.0
@@ -1156,6 +1174,13 @@ func (r *Root) manifestInfo() (version string, build EmuBuild, hasBuild bool) {
 // else unknown.
 func (r *Root) InstalledVersion() (major, minor, patch int, ok bool) {
 	build, haveBuild := r.EmulatorBuild()
+	if v, handled, valid := r.versionFromNextPackage(build, haveBuild); handled {
+		return v.Major, v.Minor, v.Patch, valid
+	}
+	return r.installedClassicVersion(build, haveBuild)
+}
+
+func (r *Root) installedClassicVersion(build EmuBuild, haveBuild bool) (major, minor, patch int, ok bool) {
 	text, declared, hasDeclared := r.manifestInfo()
 	if major, minor, patch, ok := ParseVersion(text); ok {
 		n, legacy := build.LegacyNumber()
@@ -1172,13 +1197,20 @@ func (r *Root) InstalledVersion() (major, minor, patch int, ok bool) {
 	return 0, 0, 0, false
 }
 
-// VersionText is the ModAVD version for people, "0.35.0" (InstalledVersion); "" when EmulatorBuild or the version
-// is unknown.
+// VersionText is the displayed ModAVD package version, e.g. "0.35.0";
+// it is empty when the corresponding engine build or package version is unknown.
 func (r *Root) VersionText() string {
-	if _, ok := r.EmulatorBuild(); !ok {
+	build, haveBuild := r.EmulatorBuild()
+	if v, handled, valid := r.versionFromNextPackage(build, haveBuild); handled {
+		if valid {
+			return v.VersionText()
+		}
 		return ""
 	}
-	if major, minor, patch, ok := r.InstalledVersion(); ok {
+	if !haveBuild {
+		return ""
+	}
+	if major, minor, patch, ok := r.installedClassicVersion(build, haveBuild); ok {
 		return fmt.Sprintf("%d.%d.%d", major, minor, patch)
 	}
 	return ""

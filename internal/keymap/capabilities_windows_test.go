@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -86,7 +87,7 @@ func TestCapabilitySourceAfterSDKChange(t *testing.T) {
 	install(runtimeExe(), capabilityImage(t, ".rdata", manifestV1+"\x00"))
 	assert := func(source string, process host.Process, want bool) {
 		t.Helper()
-		c := capabilitiesForProcess(r, 1, engine.Classic, process, source)
+		c := capabilitiesForProcess(r, 1, engine.Classic, process, source, keymapSnapshot{})
 		if c.Source != source || c.CanExecuteGuestKey(guestKeyEscape) != want {
 			t.Fatalf("got %+v for %s, want execute %v", c, source, want)
 		}
@@ -105,7 +106,7 @@ func TestCapabilitySourceAfterSDKChange(t *testing.T) {
 	if err := os.WriteFile(r.MetadataPath(), []byte(`{"sdkRoot":`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if c := capabilitiesForProcess(r, 1, engine.Classic, host.Process{}, "offline"); c.Source != "unknown" || len(c.GuestKeys) > 0 {
+	if c := capabilitiesForProcess(r, 1, engine.Classic, host.Process{}, "offline", keymapSnapshot{}); c.Source != "unknown" || len(c.GuestKeys) > 0 {
 		t.Fatalf("guessed capabilities from unreadable metadata: %+v", c)
 	}
 	setSDK("new-sdk")
@@ -366,7 +367,7 @@ func TestNextKeymapProcess(t *testing.T) {
 	}{
 		{"nothing running", nil, nil, "offline", 0},
 		{"headless qemu only", []host.Process{qemu}, nil, "unknown", 0},
-		{"own window", []host.Process{qemu, window}, record(window), "unknown", window.PID},
+		{"own window", []host.Process{qemu, window}, record(window), "live", window.PID},
 		{"other instance's window", []host.Process{otherWindow}, nil, "offline", 0},
 		{"other instance's qemu despite unreadable command line", []host.Process{otherQemu}, nil, "offline", 0},
 		{"qemu named by command line", []host.Process{namedOtherQemu}, nil, "offline", 0},
@@ -381,9 +382,9 @@ func TestNextKeymapProcess(t *testing.T) {
 		{"no creation time in the record", []host.Process{window}, &windowrec.Record{PID: window.PID, Engine: string(engine.Next)}, "unknown", 0},
 		{"unreadable window image path", []host.Process{imageUnreadable}, record(imageUnreadable), "unknown", 0},
 		{"unreadable window command line", []host.Process{commandUnreadable}, record(commandUnreadable), "unknown", 0},
-		{"window path in another case", []host.Process{caseWindow}, record(caseWindow), "unknown", caseWindow.PID},
+		{"window path in another case", []host.Process{caseWindow}, record(caseWindow), "live", caseWindow.PID},
 		{"window path that cannot be identified", []host.Process{unidentifiableWindow}, record(unidentifiableWindow), "unknown", 0},
-		{"two windows of one instance", []host.Process{window, secondWindow}, record(window), "unknown", window.PID},
+		{"two windows of one instance", []host.Process{window, secondWindow}, record(window), "live", window.PID},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			os.Remove(windowrec.Path(r, 1))
@@ -497,9 +498,85 @@ func TestKeymapCapabilitiesThroughEngine(t *testing.T) {
 	writeWindowRecord(t, r, 1, windowrec.Record{PID: window.PID, Created: window.Created, Engine: string(engine.Next)})
 	setEngine("next")
 	process, c := capabilitiesForSnapshot(r, 1, snapshot)
-	if process.PID != window.PID || c.Source != "unknown" || c.Reason != nextWindowKeymapUnsupported ||
+	if process.PID != window.PID || c.Source != "unknown" || c.Reason != nextWindowKeymapUnverified ||
 		len(c.Execute) != 0 || len(c.Edit) != 0 || len(c.GuestKeys) != 0 {
 		t.Fatalf("next: process %d, capabilities %+v", process.PID, c)
+	}
+
+	doc := Path(r, 1)
+	publish := func(t *testing.T, mutate func(map[string]any)) {
+		t.Helper()
+		report := map[string]any{
+			"protocol": 1, "pid": window.PID, "creationTime": "10", "instance": 1,
+			"document": doc, "execute": []string{"keymap.v1", guestKeyV1},
+			"edit": []string{"keymap.v1", guestKeyV1}, "guestKeys": []string{guestKeyEscape},
+		}
+		mutate(report)
+		data, err := json.Marshal(report)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(doc+".capabilities.json", data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot.windowProtocol = func(pid uint32) bool { return pid == window.PID }
+	snapshot.findProcess = func(pid uint32) (host.Process, bool) { return window, pid == window.PID }
+	for _, tc := range []struct {
+		name, field             string
+		value                   any
+		property, known, escape bool
+	}{
+		{"verified live receipt", "", nil, true, true, true},
+		{"basic actions, no keyboard", "guestKeys", []string{}, true, true, false},
+		{"wrong PID", "pid", qemu.PID, true, false, false},
+		{"different creation time", "creationTime", "9", true, false, false},
+		{"wrong instance", "instance", 2, true, false, false},
+		{"wrong document", "document", Path(r, 2), true, false, false},
+		{"no protocol on own HWND", "", nil, false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			publish(t, func(blob map[string]any) {
+				if tc.field != "" {
+					blob[tc.field] = tc.value
+				}
+			})
+			s := snapshot
+			if !tc.property {
+				s.windowProtocol = func(uint32) bool { return false }
+			}
+			p, caps := capabilitiesForSnapshot(r, 1, s)
+			wantSource := "unknown"
+			if tc.known {
+				wantSource = "live"
+			}
+			if p.PID != window.PID || caps.Source != wantSource ||
+				caps.CanExecuteGuestKey(guestKeyEscape) != tc.escape ||
+				caps.CanEditGuestKey(guestKeyEscape) != tc.escape ||
+				(tc.known && (caps.Reason != "" || !slices.Contains(caps.Execute, "keymap.v1"))) ||
+				(!tc.known && (caps.Reason != nextWindowKeymapUnverified || len(caps.Execute) != 0 || len(caps.Edit) != 0)) {
+				t.Fatalf("target=%d capabilities=%+v", p.PID, caps)
+			}
+			draft := escapeDocument()
+			if err := caps.checkGuestKeyWrite(emptyDocument(), &draft, engine.Next); (err == nil) != tc.escape {
+				t.Fatalf("save Escape after verification: %v", err)
+			}
+		})
+	}
+	publish(t, func(map[string]any) {})
+	headless := snapshot
+	headless.processes = []host.Process{qemu, launcher}
+	if p, caps := capabilitiesForSnapshot(r, 1, headless); p.PID != 0 || caps.Source != "unknown" || len(caps.Execute) != 0 {
+		t.Fatalf("headless with leftover receipt: target=%d capabilities=%+v", p.PID, caps)
+	}
+	otherImage := snapshot
+	otherExe := filepath.Join(t.TempDir(), nextWindowProgram)
+	if err := os.WriteFile(otherExe, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	otherImage.image = func(host.Process) (string, error) { return otherExe, nil }
+	if p, caps := capabilitiesForSnapshot(r, 1, otherImage); p.PID != 0 || caps.Source != "unknown" || len(caps.Execute) != 0 {
+		t.Fatalf("wrong image with matching receipt: target=%d capabilities=%+v", p.PID, caps)
 	}
 
 	setEngine("classic")
@@ -526,5 +603,74 @@ func TestKeymapCapabilitiesThroughEngine(t *testing.T) {
 	process, c = capabilitiesForSnapshot(r, 1, keymapSnapshot{})
 	if process.PID != 0 || c.Source != "unknown" || c.Reason != "" || len(c.Execute) != 0 {
 		t.Fatalf("unknown engine: process %d, capabilities %+v", process.PID, c)
+	}
+}
+
+func TestNextEscapeLaunchRequiresNextEvidence(t *testing.T) {
+	r := keymapRoot(t)
+	const index = 1
+	// Classic QEMU and an older Fishtank share a .mdkey. Neither proves
+	// a fresh Fishtank will really enable the mapping in its gRPC UI.
+	for _, path := range []string{
+		windowrec.Exe(r),
+		filepath.Join(r.RuntimeSDK(), "emulator", "qemu", root.CurrentPlatform().QemuDir, root.CurrentPlatform().QEMU),
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, capabilityImage(t, ".mdkey", manifestV1+"\x00"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(r.MetadataPath(), []byte(`{"instances":{"1":{"engine":"next"}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, offline := capabilitiesForSnapshot(r, index, keymapSnapshot{})
+	if offline.Source != "offline" || offline.Reason != nextWindowKeymapUnverified || len(offline.Execute) != 0 || len(offline.Edit) != 0 {
+		t.Fatalf("legacy manifest became a capability: %+v", offline)
+	}
+	for _, tc := range []struct {
+		name   string
+		doc    Document
+		attach bool
+		code   string
+	}{
+		{"empty scheme allows handshake", emptyDocument(), true, ""},
+		{"ordinary tap allows handshake", func() Document {
+			d := escapeDocument()
+			d.Profiles[0].Bindings[0].Action = Action{Type: "tap", Point: []float64{0.25, 0.75}, DurationMS: 60}
+			return d
+		}(), true, ""},
+		{"disabled Esc selection omitted", func() Document { d := escapeDocument(); d.Enabled = false; return d }(), false, ""},
+		{"enabled Esc not assumed", escapeDocument(), false, errs.NotReady},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := Path(r, index)
+			if err := write(t.Context(), path, tc.doc); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			attach, err := CheckNextLaunch(r, index)
+			if attach != tc.attach || (tc.code == "" && err != nil) || (tc.code != "" && errs.CodeOf(err) != tc.code) {
+				t.Fatalf("Next attach=%t err=%v, want attach=%t code=%q", attach, err, tc.attach, tc.code)
+			}
+			after, err := os.ReadFile(path)
+			if err != nil || !bytes.Equal(before, after) {
+				t.Fatalf("preflight modified the profile: %v", err)
+			}
+		})
+	}
+	if attach, err := CheckLaunch(r, index, r.EmulatorExe()); err != nil || !attach {
+		t.Fatalf("classic gate no longer recognizes classic .mdkey: attach=%t err=%v", attach, err)
+	}
+	path := Path(r, index)
+	if err := os.WriteFile(path, []byte(`{"enabled":true`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if attach, err := CheckNextLaunch(r, index); err == nil || attach {
+		t.Fatalf("unchecked keymap attached to Next: attach=%t err=%v", attach, err)
 	}
 }

@@ -5,8 +5,7 @@ package root
 // Components() stays the classic engine's list, byte for byte: AUTO-MAS and the
 // external tools that read a root see exactly what they saw before. The new
 // engine's list is EngineComponents, asked for by an instance that runs it, and
-// its Google image (API 37) is only fetched when it is asked for
-// (components fetch --engine next, §7.12 / §7.16).
+// its Google image (API 37) is what Windows components fetch now uses (§7.12 / §7.16).
 
 import (
 	"crypto/sha256"
@@ -129,15 +128,6 @@ func NextComponents() []SDKComponent {
 	return []SDKComponent{platformToolsComponent(), NextSystemImageComponent()}
 }
 
-// EngineSDKComponents is the Google component table of one engine: the
-// classic table for every engine but next.
-func EngineSDKComponents(kind string) []SDKComponent {
-	if kind == NextEngineName {
-		return NextComponents()
-	}
-	return SDKComponents()
-}
-
 // EngineComponents is Components for one engine. "" and "classic" are exactly
 // Components(); "next" is the new engine's list; an unknown engine has none
 // (its instances are refused before this is asked).
@@ -186,7 +176,7 @@ func (r *Root) nextComponents() []ComponentStatus {
 	if fi, err := os.Stat(r.LauncherAPK()); err == nil && fi.Size() == LauncherAPKSize {
 		launcher.Installed = true
 	}
-	return []ComponentStatus{
+	out := []ComponentStatus{
 		sdkItem("platform-tools"),
 		emulator,
 		sdkItem("system-image"),
@@ -195,6 +185,12 @@ func (r *Root) nextComponents() []ComponentStatus {
 		{ID: "ime", Name: ImeName, Installed: isFile(r.ImeAPK()), Optional: true},
 		{ID: "installer", Name: InstallerName, Installed: isFile(r.InstallerAPK()), Optional: true},
 	}
+	if CurrentPlatform().Windows() {
+		if w := r.WindowProgramLayout(); w.Standalone || isFile(w.Exe()) {
+			out = append(out, r.nextWindowStatus(w))
+		}
+	}
+	return out
 }
 
 // MissingFor is Missing for one engine. For the classic engine it is exactly
@@ -222,10 +218,27 @@ const (
 		"或更新到带新引擎的版本"
 )
 
+// ClassicImageMissing is what a root with a classic instance is told when its
+// Android 14 image is gone. The image is no longer downloaded, so there is no
+// fetch advice to add.
+const ClassicImageMissing = "安卓 14 镜像缺失，已不再提供下载"
+
+// ClassicImageDownloadRetired refuses an entry point that would still download
+// the Android 14 image or the Play Store files taken from it.
+const ClassicImageDownloadRetired = "安卓 14 镜像和商店组件已不再提供下载"
+
 // MissingErrorFor is MissingError for one engine. For the classic engine it is
-// exactly MissingError().
+// exactly MissingError(), except that a missing Android 14 image says the image
+// is no longer downloaded instead of offering a fetch.
 func (r *Root) MissingErrorFor(kind string, missing []string) *errs.Error {
 	if kind != NextEngineName {
+		if len(missing) == 0 {
+			missing = r.MissingFor(kind)
+		}
+		// Only Windows retired the Android 14 download; other hosts keep their own image advice.
+		if CurrentPlatform().Windows() && containsString(missing, SystemImageName) {
+			return errs.New(errs.NotReady, ClassicImageMissing)
+		}
 		return r.MissingError(missing)
 	}
 	if len(missing) == 0 {
@@ -390,6 +403,14 @@ func (r *Root) EmulatorBuildFor(kind string) (EmuBuild, bool) {
 // VersionTextFor is VersionText for one engine: the ModAVD version for people.
 func (r *Root) VersionTextFor(kind string) string {
 	if kind == "" || kind == ClassicEngineName {
+		if r.NextOnlyPackage() {
+			// A retained Classic engine is its own older build, not the package's
+			// version. Keep the legacy component display for normal dual packages.
+			if b, ok := r.EmulatorBuild(); ok {
+				return b.VersionText()
+			}
+			return ""
+		}
 		return r.VersionText()
 	}
 	if kind != NextEngineName {
@@ -404,6 +425,20 @@ func (r *Root) VersionTextFor(kind string) string {
 		return b.VersionText()
 	}
 	return ""
+}
+
+// NextBalloonSupported requires the Win32 reporting implementation, not just
+// the upstream QEMU property (which can still fail with no madvise). A release
+// can reuse an older engine, so check the marked binary, not a version floor.
+func (r *Root) NextBalloonSupported() bool {
+	const mark = "modavd:win32-balloon-report-v1"
+	if !CurrentPlatform().Windows() {
+		return false
+	}
+	dir := r.EngineEmulatorDir()
+	m, state := ReadEngineMarker(dir)
+	return state == EngineMarkerOK && hasBinaryMark(filepath.Join(dir, NextEngineQemuDir, NextEngineQemu),
+		mark, m.SHA256[NextEngineQemuRel])
 }
 
 // EngineSelfBuiltState says why the new engine does or does not count as our

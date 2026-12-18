@@ -6,7 +6,7 @@ import { api } from './api.js';
 import { S, update, subscribe, instance, jobsSorted, ksuOffered, previewEngines } from './store.js';
 import { openDialog } from './ui.js';
 import { fold } from './fold.js';
-import { requiredComponents, optionalImages, fetchMode, IMAGE_CLASSIC_SIZE, IMAGE_NEXT_SIZE } from './images.js';
+import { requiredComponents, hasNextEngine } from './images.js';
 import { openSettings } from './forms.js';
 import { openComponentFetch, activeJob, latestJob, progressText, createExportPanel, loadDiagnostics, storeBox, fillStoreBox, ksuBox, fillKSUBox } from './diagnostics.js';
 import { KIND, KIND_ICON, STATE, STATE_TONE, clock, dur, label, quoted, defaultName, parseTime, pct, stripInst, stopMethod, diskCompactText, diskReclaimText, gameImportText, playStoreText, ksuText, gles32Text } from './format.js';
@@ -105,12 +105,7 @@ function fetchRow() {
 }
 
 function fillFetchRow(b) {
-  // the size of what is downloaded: Android 14 as before; Android 17 when it is the image that is there; a choice
-  // while neither is (the dialog asks)
-  const mode = fetchMode(S.check);
-  setText(b.note, mode === 'next' ? t('先显示许可协议，同意后下载（{size}）', { size: IMAGE_NEXT_SIZE })
-    : mode === 'choice' ? t('先显示许可协议，选一种系统镜像，同意后下载')
-      : t('先显示许可协议，同意后下载（约 1.5 GB）'));
+  setText(b.note, hasNextEngine(S.list) ? t('先显示许可协议，同意后下载 Android 17 Google Play 镜像（约 2.2 GB）') : t('先显示许可协议，同意后下载（约 1.5 GB）'));
   const run = activeJob('components');
   const last = run ? null : latestJob('components');
   const failed = last && last.state === 'failed' ? last : null;
@@ -199,7 +194,9 @@ function checkPanel() {
     const cs = requiredComponents(c);
     compsBox.hidden = !cs.length;
     const fetching = !!activeJob('components');
-    const sig = JSON.stringify([cs, fetching]);
+    const checkItems = c.items || [];
+    const forNewOnly = checkItems.some((x) => x.id === 'new-instance' && x.ok === false && !x.blocking) && checkItems.some((x) => x.id === 'components' && x.ok === true);
+    const sig = JSON.stringify([cs, fetching, forNewOnly]);
     if (sig !== sigs[1]) {
       // unfolded when a component is missing (again); folded by hand, it stays so while nothing changes
       if (cs.some((x) => !x.installed) && JSON.stringify(cs) !== sigs[2]) comps.el.open = true;
@@ -207,15 +204,19 @@ function checkPanel() {
       sigs[2] = JSON.stringify(cs);
       setText(compsCount, t('{n} / {total} 已安装', { n: cs.filter((x) => x.installed).length, total: cs.length }));
       compRows.replaceChildren(...cs.map((x) => {
-        const [tone, word] = x.installed ? ['ok', t('已安装')] : fetching && x.id !== 'emulator' ? ['warn', t('正在补全')] : ['err', t('缺少')];
+        const downloadable = x.id === 'system-image' || x.id === 'platform-tools';
+        // only classic instances: what is missing is for new instances (the check's non-blocking new-instance item), no error
+        const [tone, word] = x.installed ? ['ok', t('已安装')] : fetching && downloadable ? ['warn', t('正在补全')] : forNewOnly ? ['idle', t('新建需要')] : ['err', t('缺少')];
         return h('div', { class: 'row comp-row' },
           h('span', { text: x.name }),
-          h('span', { class: 'v', text: x.note || [x.version, x.build].filter(Boolean).join(' · ') }),
+          h('span', { class: 'v', text: x.id === 'classic-system-image' && !x.installed ? t('安卓 14 镜像缺失，已不再提供下载') : x.note || [x.version, x.build].filter(Boolean).join(' · ') }),
           h('span', { class: 'pill tone-' + tone, text: cap(word) }));
       }));
     }
     // 补全组件 only where the 组件 item did not pass (the emulator comes with the package, not from a fetch)
-    const needsFetch = (c.items || []).some((x) => x.id === 'components' && x.ok === false);
+    // Windows names its rows directly; a host without the new engine has no engine_checks and keeps its classic fetch.
+    const canFetch = c.system_image?.choice === false || (c.engine_checks || []).some((e) => e.kind === 'next') || !(c.engine_checks || []).length;
+    const needsFetch = canFetch && cs.some((x) => !x.installed && ['platform-tools', 'system-image'].includes(x.id));
     fetch.el.hidden = !needsFetch;
     if (needsFetch) fillFetchRow(fetch);
   };
@@ -235,17 +236,12 @@ function checkPanel() {
   return { body: h('div', null, sum, box, checks, compsBox, h('div', { class: 'check-foot' }, when, again)), dispose: un, focus };
 }
 
-// One system image in 可选组件: a row with its pill; while it is not installed it unfolds to its size and 下载…, which
-// opens 补全组件 for that image's engine ('classic' Android 14, 'next' Android 17).
-function imageRow(img) {
-  if (img.installed) {
-    return h('div', { class: 'row comp-row' }, h('span', { text: img.name }), h('span', { class: 'v' }),
-      h('span', { class: 'pill tone-ok', text: cap(t('已安装')) }));
-  }
-  const get = btn('btn btn-secondary btn-sm', [icon('download'), t('下载…')], () => openComponentFetch({ engine: img.kind }));
-  return fold('opt-row', [h('span', { class: 'row-title', text: img.name }), h('span', { class: 'pill tone-idle', text: cap(t('未安装')) })],
-    h('div', { class: 'fold-body' }, h('p', { class: 'store-note', text: img.kind === 'next' ? IMAGE_NEXT_SIZE : IMAGE_CLASSIC_SIZE }),
-      h('div', { class: 'diag-actions' }, get))).el;
+// The store's and KernelSU's rows are the classic engine's. Where the new engine runs (Windows) a successful empty or
+// Next-only inventory proves they are not needed; a host without it (macOS, Linux) has only classic instances, so
+// its rows always show, an empty folder included.
+export function showClassicOptions(list) {
+  if (!hasNextEngine(list)) return true;
+  return !Array.isArray(list?.instances) || list.instances.some((i) => i?.engine !== 'next');
 }
 
 // The optional components of the root, one list: the Google Play Store's files and KernelSU's (when this root offers
@@ -256,22 +252,14 @@ function optionalPanel() {
   const ksu = ksuBox();
   const error = h('div', { class: 'form-error', role: 'alert', hidden: true });
   const list = h('div', { class: 'opt-list', 'data-empty': t('正在读取组件状态…') });
-  // the system image that is not the one 必需组件 shows (images.js): Android 14 or Android 17, with its download
-  const images = h('div', { class: 'opt-images' });
-  const group = h('div', { class: 'group' }, store.el, ksu.el, images, list);
+  const group = h('div', { class: 'group' }, store.el, ksu.el, list);
   let components;
   let shownError;
-  let shownImages = '';
   const render = () => {
-    const imageRows = optionalImages(S.check);
-    const imageSig = JSON.stringify(imageRows);
-    if (imageSig !== shownImages) {
-      shownImages = imageSig;
-      images.replaceChildren(...imageRows.map(imageRow));
-    }
-    store.el.hidden = !S.components?.play_store;
+    const classic = S.loadError || showClassicOptions(S.list);
+    store.el.hidden = !classic || !S.components?.play_store;
     if (!store.el.hidden) fillStoreBox(store);
-    ksu.el.hidden = !ksuOffered();
+    ksu.el.hidden = !classic || !ksuOffered();
     if (!ksu.el.hidden) fillKSUBox(ksu);
     if (shownError !== S.componentsError) {
       shownError = S.componentsError;
@@ -280,7 +268,7 @@ function optionalPanel() {
     }
     if (components !== S.components) {
       components = S.components;
-      const rows = (components?.components || []).filter((component) => component.optional && (component.id !== 'play-store' || !components.play_store));
+      const rows = (components?.components || []).filter((component) => component.optional && component.id !== 'play-store' && component.id !== 'kernelsu');
       list.replaceChildren(...rows.map((component) => h('div', { class: 'row comp-row' },
         h('span', { text: component.name || component.id }),
         h('span', { class: 'v', text: [component.version, component.build].filter(Boolean).join(' · ') }),
@@ -288,7 +276,7 @@ function optionalPanel() {
           text: cap(component.installed ? t('已安装') : t('未安装')) }))));
     }
     list.hidden = !list.childElementCount && !!(components || shownError);
-    group.hidden = store.el.hidden && ksu.el.hidden && list.hidden && !imageRows.length;
+    group.hidden = store.el.hidden && ksu.el.hidden && list.hidden;
   };
   const un = subscribe(render);
   render();

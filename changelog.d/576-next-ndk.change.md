@@ -1,2 +1,2 @@
-新引擎为 ARM 游戏缩小转译表，可用原有设置关闭
-The new engine uses smaller translation tables for ARM games, with the existing setting to turn this off
+新引擎启用 KernelSU 时，ARM 游戏的转译表占用更少内存，可关闭此优化
+With KernelSU, ARM game translation tables use less memory on the new engine; this optimization can be disabled

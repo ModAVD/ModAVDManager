@@ -101,16 +101,47 @@ test('an unfinished import says what is in the target and how a retry goes', () 
   const text = fmt.gameImportText([{
     package: 'example.game', name: 'Example', apk_bytes: 100, resource_bytes: 200,
     apk_hash: 'match', incomplete: true, error: '已取消',
+    skipped_dirs: ['data/example.game/files/denied'],
     resources_done: ['/sdcard/Android/data/example.game/files'],
     resources_left: ['/sdcard/Android/obb/example.game/main.obb'], retry: 'safe',
   }]);
   assert.match(text, /安装包哈希一致/);
+  assert.ok(text.includes('源端无权读取，已跳过目录：data/example.game/files/denied'), text);
+  assert.match(text, /已取消/);
   assert.match(text, /已写入资源：\/sdcard\/Android\/data\/example\.game\/files/);
   assert.match(text, /未完成的资源：\/sdcard\/Android\/obb\/example\.game\/main\.obb/);
   assert.match(text, /可以直接重试/);
   const blocked = fmt.gameImportText([{ package: 'other.app', apk_hash: 'mismatch', incomplete: true, retry: 'overwrite' }]);
   assert.match(blocked, /覆盖导入/);
   assert.doesNotMatch(blocked, /可以直接重试/);
+});
+
+test('a partial local import keeps exact skipped directories in the activity without asking for a retry', () => {
+  const denied = ['data/example.game/files/locked[1]', 'obb/example.game/hidden'];
+  const text = fmt.gameImportText([{
+    package: 'example.game', resource_bytes: 18, skipped_dirs: denied,
+  }]);
+  assert.ok(text.includes('源端无权读取，已跳过目录：' + denied.join('、')), text);
+  assert.doesNotMatch(text, /重试/);
+});
+
+test('the app list says denied directories are retried as the game, not that they will be skipped', () => {
+  const text = fmt.importPartialHint(['data/example.game/files', 'obb/example.game']);
+  assert.ok(text.includes('改用游戏自己的身份再读'), text);
+  assert.ok(text.includes('data/example.game/files、obb/example.game'), text);
+  assert.doesNotMatch(text, /将跳过/);
+  // Only the result of the import names what was really skipped.
+  assert.doesNotMatch(fmt.gameImportText([{ package: 'example.game', resource_bytes: 1 }]), /源端无权读取/);
+});
+
+test('the app list never promises to skip, and only the result names what was skipped', () => {
+  const hints = [fmt.importUnreadableHint(3), fmt.importPartialHint(['data/x'])];
+  assert.ok(hints[0].includes('3 个文件普通权限读不了，导入时改用游戏自己的身份再读，仍读不了的才跳过'), hints[0]);
+  for (const text of hints) {
+    assert.doesNotMatch(text, /将跳过|会跳过|will be skipped/);
+    assert.match(text, /仍读不了的才跳过/);
+  }
+  assert.match(fmt.gameImportText([{ package: 'example.game', skipped_files: 1 }]), /跳过 1 个读不了的文件/);
 });
 
 test('a canceled or unfinished comparison never suggests overwrite', () => {

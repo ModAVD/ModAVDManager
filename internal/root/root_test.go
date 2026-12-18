@@ -901,14 +901,14 @@ func TestMissingError(t *testing.T) {
 	if e.Code != errs.NotReady {
 		t.Fatal(e.Code)
 	}
-	want := "这个目录里缺少：Android 模拟器（emulator）、平台工具（adb）。" + PackageAdvice + "；" + FetchComponentsAdvice
+	want := "这个目录里缺少：Android 模拟器（emulator）、平台工具（adb）。" + PackageAdvice + "；" + FetchAdvice()
 	if e.Error() != want {
 		t.Fatalf("got %s\nwant %s", e.Error(), want)
 	}
 	if got := r.MissingError([]string{EmulatorName}).Error(); got != "这个目录里缺少：Android 模拟器（emulator）。"+PackageAdvice {
 		t.Fatalf("emulator only: %s", got)
 	}
-	if got := r.MissingError([]string{SystemImageName}).Error(); got != "这个目录里缺少：系统镜像 Android 14 Google APIs x86_64。"+FetchComponentsAdvice {
+	if got := r.MissingError([]string{SystemImageName}).Error(); got != "这个目录里缺少：系统镜像 Android 14 Google APIs x86_64。"+FetchAdvice() {
 		t.Fatalf("image only: %s", got)
 	}
 	if !strings.Contains(FetchComponentsAdvice, "完成后再检查一次") || strings.Contains(FetchComponentsAdvice, "补全组件.bat") {

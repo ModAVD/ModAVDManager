@@ -7,7 +7,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
+	emuboot "modavd/internal/emu/boot"
+	emubridge "modavd/internal/emu/bridge"
+	emudiag "modavd/internal/emu/diag"
+	"modavd/internal/emu/guesttune"
 	"strconv"
 	"sync"
 	"time"
@@ -19,13 +22,6 @@ import (
 	"modavd/internal/jsonord"
 	"modavd/internal/root"
 )
-
-// qemuScan, when a test sets it, replaces the process scan behind List, Info, StopTargets and qemuOf (not findQemu), so
-// a test sees exactly the qemu processes it wants. nil: the real scan of the Manager's root. The real scan does not
-// take another root's mas_<i> for the test root's (adb.QemuBelongsTo: the runtime file in
-// %LOCALAPPDATA%\Temp\avd\running, before it exists the run lock in the instance directory), but a test should not
-// depend on what runs on the machine either.
-var qemuScan func(indexes []int) map[int]host.Process
 
 // statusBooted is the getprop of instanceInfo; a test replaces it. answered: adb reached the guest at all (the
 // getprop ran, whatever it printed); false when the device is offline or unknown to the server.
@@ -46,70 +42,8 @@ func (m *Manager) closingItself(i int, p host.Process, answered bool, now time.T
 		return false
 	}
 	mk, ok := m.readSetupMarker(i)
-	use, _ := setupMarkerUse(mk, ok, p, now)
+	use, _ := emuboot.Use(mk, ok, p, now)
 	return !use
-}
-
-// qemus is the process scan of the queries: qemuScan when a test set it, else m.scanQemu.
-func (m *Manager) qemus(indexes []int) (map[int]host.Process, error) {
-	if qemuScan != nil {
-		return qemuScan(indexes), nil
-	}
-	return m.scanQemu(indexes)
-}
-
-// qemuOf is the qemu process of instance i of m's root, through qemuScan.
-func (m *Manager) qemuOf(i int) (host.Process, bool, error) {
-	procs, err := m.qemus([]int{i})
-	if err != nil {
-		return host.Process{}, false, err
-	}
-	p, ok := procs[i]
-	return p, ok, nil
-}
-
-// StopTargets is a sorted snapshot of this root's running instances and instances
-// busy with creation, a bridge task's restart or a launcher that is still alive
-// without a registered qemu, including gaps without qemu. The process scan,
-// metadata, locks and the launcher identity need no adb: List would start the
-// private server and ask each instance, up to 5 s out of a 30 s shutdown budget.
-func (m *Manager) StopTargets(ctx context.Context) ([]int, error) {
-	if err := requireLifecycle(); err != nil {
-		return nil, err
-	}
-	if err := ctxErr(ctx); err != nil {
-		return nil, err
-	}
-	insts, err := avd.List(m.Root)
-	if err != nil {
-		return nil, err
-	}
-	indexes := make([]int, len(insts))
-	for k, in := range insts {
-		indexes[k] = in.Index
-	}
-	procs, err := m.qemus(indexes)
-	if err != nil {
-		return nil, err
-	}
-	targets := make([]int, 0, len(indexes))
-	for _, i := range indexes {
-		if _, ok := procs[i]; !ok {
-			if state, _, _ := m.creation(i); state != creationCreating && !m.lockHeld(i, bridgeBootLock) {
-				// Same judgement as Stop's unregisteredLauncher: a launcher that is still alive may register its
-				// qemu yet, so the instance is a target and Stop reports the real (uncertain) result.
-				_, alive := m.unregisteredLauncherOf(i)
-				// A window program left running without its engine is stopped too.
-				_, windowed := m.windowProgramOf(i, nil)
-				if !alive && !windowed {
-					continue
-				}
-			}
-		}
-		targets = append(targets, i)
-	}
-	slices.Sort(targets)
-	return slices.Compact(targets), nil
 }
 
 // List is every instance with its status (one process scan, getprop only for running ones).
@@ -172,6 +106,26 @@ func (m *Manager) Info(ctx context.Context, i int) (*InstanceInfo, error) {
 // instanceInfo builds the InstanceInfo of in. p is its qemu process when running. booted, when not nil, is the
 // already known boot state (skips the getprop).
 func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Process, booted *bool) InstanceInfo {
+	return m.instanceInfoSnapshot(ctx, in, p, booted, false)
+}
+
+// instanceInfoAfterStart snapshots committed metadata after setup, while this
+// Start still owns its lock. An ordinary List/Info must keep treating that
+// lock as busy until Start releases it.
+func (m *Manager) instanceInfoAfterStart(ctx context.Context, in *avd.Instance, p *host.Process) InstanceInfo {
+	if fresh, err := m.instance(in.Index); err == nil {
+		in = fresh
+	}
+	booted := true
+	info := m.instanceInfoSnapshot(ctx, in, p, &booted, true)
+	if info.Busy == "starting" {
+		// Preserve the existing Classic Start result behavior.
+		info.Busy = ""
+	}
+	return info
+}
+
+func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p *host.Process, booted *bool, startComplete bool) InstanceInfo {
 	i := in.Index
 	ports := m.Root.Ports()
 	info := InstanceInfo{
@@ -181,7 +135,7 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 		Serial:     ports.Serial(i),
 		AdbAddress: fmt.Sprintf("127.0.0.1:%d", ports.Adb(i)),
 		Ports:      Ports{Console: ports.Console(i), Adb: ports.Adb(i), Grpc: ports.Grpc(i)},
-		Screencap:  Screencap{Shm: shmName(ports, i)},
+		Screencap:  Screencap{Shm: emudiag.ScreenshotShmName(ports.Console(i))},
 		Path:       in.Dir,
 	}
 	if in.Engine != engine.Classic {
@@ -194,6 +148,7 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 		if in.Engine == engine.Next {
 			caps.PlayStore = false
 			caps.Disk.Grow = caps.Disk.Grow && in.NextPlay()
+			caps.SmartMemoryOptimization = smartMemorySupported(in)
 			if !in.NextPlay() {
 				caps.AppProxy, caps.ProxyNextBoot, caps.Diagnostics, caps.AppKeepalive = false, false, false, false
 			} else {
@@ -209,9 +164,9 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	// create's setup (createinit.go) is read before the getprop, which may wait up to statusAdbTimeout: its shutdown
 	// is what makes the getprop wait, and a setup that ends meanwhile would leave the qemu of the snapshot with no
 	// creation state, read as "starting"
-	info.Creation, info.CreationError, info.CreationLog = m.creation(i)
+	info.Creation, info.CreationError, info.CreationLog = m.creationAttempt().State(i)
 	if info.Creation == creationCreating {
-		info.CreationProgress = m.createPercent(i)
+		info.CreationProgress, info.CreateETA = m.createPercent(i)
 	}
 	closing := false
 	if p != nil {
@@ -231,7 +186,7 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 				if rt.Console > 0 {
 					info.Ports.Console = rt.Console
 					info.Serial = "emulator-" + strconv.Itoa(rt.Console)
-					info.Screencap.Shm = emulatorShmNamePrefix + strconv.Itoa(rt.Console)
+					info.Screencap.Shm = emudiag.ScreenshotShmName(rt.Console)
 				}
 				if rt.Adb > 0 {
 					info.Ports.Adb = rt.Adb
@@ -257,74 +212,29 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 		// report another root's mapping on the same port.
 		info.Screencap.ShmReady = host.SharedMemoryExists(info.Screencap.Shm)
 	}
-	info.Status = statusOf(info.Running, info.Booted)
 	startHeld := m.lockHeld(i, "start")
-	// Booted is Android's own state and stays as it is; online also needs the after-boot setup of this boot to be done
-	// (bootready.go). Not for the result of Start itself (booted known): it is built right after the setup.
-	if info.Status == StatusOnline && booted == nil {
-		setup := m.bootSetupOf(i, *p, startHeld, time.Now(), m.guestBootIDOf(ctx, i), "")
-		if !setup.Ready {
-			info.Status, info.SetupStep, info.SetupProgress = StatusStarting, setup.Step, setup.Progress
-		}
-		info.SetupUnfinished = setup.Unfinished
-		if in.NextPlay() && m.nextBootProxyPending(i, *p) {
-			// Unlike ordinary post-boot tuning, proxy readiness must
-			// not time out to online after an unsuccessful Start.
-			info.Status = StatusStarting
-			if info.SetupStep == "" {
-				info.SetupStep = readyStepTune
-			}
-		}
-	}
-	info.Busy = busyOf(m.stopping(i), startHeld, m.lockHeld(i, "bridge"))
-	// The bridge's startup task (bridgeboot.go): during its first boot the boot speaks for itself as above; once that
-	// boot is set up, the task is starting until it ends (the bridge's step, its restarts, the gaps without qemu), on
-	// the task's one bar.
-	if task, ok := m.readBridgeBoot(i); booted == nil && ok && (task.SetUp || task.Restarting) {
-		info.Status, info.Busy = StatusStarting, "starting"
-		info.SetupStep, info.SetupProgress, info.SetupUnfinished = task.Step, task.Done*100/progressTotal, ""
-		if task.Restarting && !info.Booted {
-			info.SetupStep = "bridge-restart"
-		}
-	}
-	if info.Busy == "" && closing {
-		info.Busy, info.ClosingItself = "stopping", true
-	}
-	if info.Status != StatusOnline {
-		info.BootProgress = min(m.startBar(i, startHeld), progressTotal-1)
-	}
-	// "creating" overrides what the boots of that setup look like from outside
-	switch info.Creation {
-	case creationCreating:
-		info.Status, info.Busy, info.ClosingItself = StatusCreating, "creating", false
-		info.SetupStep, info.SetupProgress, info.SetupUnfinished, info.BootProgress = "", 0, "", 0
-	case creationFailed:
-		info.Status = StatusCreateFailed
-		info.SetupStep, info.SetupProgress, info.SetupUnfinished, info.BootProgress = "", 0, "", 0
-	}
+	view := emuboot.Project(emuboot.Observation{
+		Running: info.Running, Booted: info.Booted, KnownBoot: booted != nil,
+		Closing: closing, StartHeld: startHeld, OwnCompletedStart: startComplete && in.Engine == engine.Next,
+		Creation: info.Creation,
+	}, emuboot.Readers{
+		Ready: func() (bootSetupState, bool) {
+			guestBootID := sync.OnceValue(m.guestBootIDOf(ctx, i))
+			setup := m.readiness().State(i, *p, startHeld, time.Now(), guestBootID, "")
+			return setup, in.NextPlay() && m.nextBootProxyPending(i, *p, guestBootID)
+		},
+		Locks:    func() (bool, bool) { return m.stopping(i), m.lockHeld(i, "bridge") },
+		Bridge:   func() (bridgeBootState, bool) { return m.readBridgeBoot(i) },
+		Progress: func() int { return m.startBar(i, startHeld) },
+	})
+	info.Status, info.Busy, info.ClosingItself = Status(view.Status), view.Busy, view.ClosingItself
+	info.SetupStep, info.SetupProgress, info.SetupUnfinished = view.SetupStep, view.SetupProgress, view.SetupUnfinished
+	info.BootProgress = view.BootProgress
 
-	cfg := InstanceConfig{MemoryMB: avd.MemoryFor(m.Root, i), FPS: in.FPS(), Resolution: in.Resolution()}
-	if n, ok := in.CPU(); ok {
-		cfg.CPU = n
-	}
-	if n, ok := in.DataPartitionGB(); ok {
-		cfg.DataPartitionGB = n
-	}
-	meta := m.Root.InstanceMeta(i)
-	cfg.DPISetting = avd.DPIMeta(meta)
-	cfg.Width, cfg.Height, cfg.DPI = in.Display(cfg.DPISetting)
-	cfg.Orientation = in.Orientation()
-	info.Regional = regionalConfig(meta)
-	cfg.DataDiskMode = avd.DataDiskManual
-	if avd.DataDiskAutoMeta(meta) && (in.Engine != engine.Next || in.NextPlay()) {
-		cfg.DataDiskMode = avd.DataDiskAuto
-	}
-	cfg.Sound = avd.SoundModeMeta(meta)
-	cfg.AppKeepalive = keepBackgroundApps(meta)
-	if in.NextPlay() {
-		cfg.AppKeepalive = nextKeepBackgroundApps(meta)
-	}
+	cfg, meta := m.instanceConfig(in)
 	info.Config = cfg
+	info.Regional = regionalConfig(meta)
+
 	// The render setting config.ini has now (ModAVD/ModAVD#612): what the user chose, shown apart from the renderer
 	// the last detection found (Renderer, SoftwareRenderer, below).
 	// Classic ignores this key, even though its config.ini normally contains "host".
@@ -342,7 +252,7 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 		info.Launcher = metaText(meta.Get("launcher"))
 		info.Renderer = metaText(meta.Get("renderer"))
 		info.SoftwareRenderer = metaTruthy(meta.Get("softwareRenderer"))
-		info.RendererStale = rendererRecordStale(in.Engine, info.Renderer, info.SoftwareRenderer,
+		info.RendererStale = guesttune.RendererRecordStale(in.Engine, info.Renderer, info.SoftwareRenderer,
 			metaText(meta.Get("gpuMode")), info.GpuMode)
 		info.AppProxy = appProxySummary(meta)
 		store := playStoreRecord(meta)
@@ -354,7 +264,9 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	}
 	if in.NextPlay() {
 		info.PlayStore, info.PlayStorePartial = true, false
-		info.NextAppRoot = m.appRootStatus(ctx, in, p, info.Booted)
+		// List and Info are polled every few seconds. Keep package queries
+		// on demand via app-root status, even for an enabled instance.
+		info.NextAppRoot = m.appRootStatus(ctx, in, p, false)
 	}
 	info.BossKey = m.bossKeyOf(i)
 	hostFree := int64(-1)
@@ -368,52 +280,28 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 	}
 	info.DataSpace = dataSpaceInfo(i, meta, currentDiskGB, hostFree)
 	info.DataSpace.HostBytes = hostDataBytes(in.Dir, in.Engine)
+	if in.Engine == engine.Next {
+		info.Bridge = bridgeStateOff
+		if nextBridgeSupported(in) && in.NextBridge != "" {
+			info.EngineCaps.Bridge = true
+			info.Bridge = bridgeStatePending
+			info.BridgeRecovery = in.NextBridge != nextBridgeID() && info.Busy == ""
+			if !info.BridgeRecovery {
+				info.Bridge = bridgeStateUnknown
+				if info.Booted && m.guestBridgeWithin(ctx, i, statusAdbTimeout) == bridgeProp {
+					info.Bridge = bridgeStateInstalled
+				}
+			}
+		}
+		return info
+	}
 	info.Bridge = m.bridgeState(ctx, i, in.Config, info.Booted, info.Initialized)
 	info.BridgeRecovery = info.Bridge != bridgeStateOff && info.Busy == "" && m.bridgeRecoveryPending(i) && !m.installerXPending(i)
 	if info.BridgeRecovery {
-		snap := readBridgeSnapshot(in.Dir)
+		snap := emubridge.Read(in.Dir)
 		info.BridgeRetry = snap != nil && (snap.Retry || snap.RetryBoot)
 	}
 	return info
-}
-
-// rendererRecordStale: the renderer record was made with another render setting than config.ini has now, so it is a
-// last result, not this boot's (ModAVD/ModAVD#612). Only the new engine reads hw.gpu.mode: for the classic engine the
-// setting says nothing about the detection, so its record is never stale. A record without a renderer is not stale
-// either: there is nothing to misattribute (the next launched boot reads it again).
-func rendererRecordStale(k engine.Kind, renderer string, software bool, recordedMode, mode string) bool {
-	if k != engine.Next || (renderer == "" && !software) {
-		return false
-	}
-	return !sameRenderSetting(recordedMode, mode)
-}
-
-// statusOf maps the two observations to a Status (AUTO-MAS _status_of without the freeze marker, which only lives in
-// AUTO-MAS's watchdog).
-func statusOf(running, booted bool) Status {
-	switch {
-	case !running:
-		return StatusOffline
-	case booted:
-		return StatusOnline
-	default:
-		return StatusStarting
-	}
-}
-
-// busyOf: a stop that runs wins over a start (a stop does not wait for a start, and ends it). The bridge install
-// wins over both: it stops and starts the instance itself, a cold boot or two, while holding the bridge lock.
-func busyOf(stopping, starting, bridging bool) string {
-	switch {
-	case bridging:
-		return "bridging"
-	case stopping:
-		return "stopping"
-	case starting:
-		return "starting"
-	default:
-		return ""
-	}
 }
 
 // Bridge states (InstanceInfo.Bridge).
@@ -447,26 +335,6 @@ func (m *Manager) bridgeState(ctx context.Context, i int, cfg *avd.Ini, booted, 
 		return bridgeStatePending
 	}
 	return bridgeStateUnknown
-}
-
-// lockHeld: some process (this one included: the lock is per handle) holds lock kind of instance i right now.
-//
-// It looks with a shared byte-range lock (host.ExclusiveLockHeld), so concurrent queries never take each other for
-// the process that holds the lock. Where that probe is not available it takes the lock itself for an instant.
-func (m *Manager) lockHeld(i int, kind string) bool {
-	path := m.lockPath(i, kind)
-	if held, err := host.ExclusiveLockHeld(path); err == nil {
-		return held
-	}
-	l, ok, err := host.TryLock(path)
-	if err != nil {
-		return false
-	}
-	if !ok {
-		return true
-	}
-	l.Unlock()
-	return false
 }
 
 // metaTruthy is Python's bool() of a JSON value: AUTO-MAS reads these flags with bool(meta.get(key, False)).

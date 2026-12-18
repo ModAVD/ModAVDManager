@@ -11,6 +11,8 @@ import (
 
 	"modavd/internal/engine"
 	"modavd/internal/host"
+	"modavd/internal/root"
+	"modavd/internal/windowrec"
 )
 
 func capabilityImage(t *testing.T, name, manifest string) []byte {
@@ -128,14 +130,45 @@ func TestNextEngineCapabilitiesReason(t *testing.T) {
 		{"offline", "offline", "offline"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			c := capabilitiesForProcess(r, 1, engine.Next, host.Process{PID: 10, Name: "fishtank.exe", Created: 10}, tt.source)
-			if c.Source != tt.want || c.Reason != nextWindowKeymapUnsupported ||
+			c := capabilitiesForProcess(r, 1, engine.Next, host.Process{PID: 10, Name: "fishtank.exe", Created: 10}, tt.source, keymapSnapshot{})
+			if c.Source != tt.want || c.Reason != nextWindowKeymapUnverified ||
 				len(c.Execute) != 0 || len(c.Edit) != 0 || len(c.GuestKeys) != 0 {
 				t.Fatalf("capabilities = %+v", c)
 			}
 		})
 	}
-	if c := capabilitiesForProcess(r, 1, engine.Classic, host.Process{}, "offline"); c.Reason != "" {
+	if c := capabilitiesForProcess(r, 1, engine.Classic, host.Process{}, "offline", keymapSnapshot{}); c.Reason != "" {
 		t.Fatalf("classic capabilities gained a reason: %+v", c)
+	}
+}
+
+func TestLiveWindowProtocolRechecksIdentity(t *testing.T) {
+	window := host.Process{PID: 10, Name: windowrec.ProgramName, Created: 12}
+	classic := host.Process{PID: 11, Name: root.CurrentPlatform().QEMU, Created: 13}
+	reused := window
+	reused.Created++
+	for _, tc := range []struct {
+		name              string
+		kind              engine.Kind
+		process, current  host.Process
+		hwnd, found, want bool
+	}{
+		{"next", engine.Next, window, window, true, true, true},
+		{"classic", engine.Classic, classic, classic, true, true, true},
+		{"not a Next window", engine.Next, classic, classic, true, true, false},
+		{"not a classic window", engine.Classic, window, window, true, true, false},
+		{"missing HWND property", engine.Next, window, window, false, true, false},
+		{"gone after HWND read", engine.Next, window, window, true, false, false},
+		{"reused after HWND read", engine.Next, window, reused, true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := keymapSnapshot{
+				windowProtocol: func(pid uint32) bool { return tc.hwnd && pid == tc.process.PID },
+				findProcess:    func(pid uint32) (host.Process, bool) { return tc.current, tc.found && pid == tc.process.PID },
+			}
+			if got := liveWindowSupportsProtocol(tc.kind, tc.process, s); got != tc.want {
+				t.Fatalf("protocol verified = %t, want %t", got, tc.want)
+			}
+		})
 	}
 }

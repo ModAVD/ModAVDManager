@@ -2,17 +2,11 @@ package emu
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
-	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
 	"time"
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	"modavd/internal/emu/guestfix"
 	"modavd/internal/guest"
 	"modavd/internal/guestpatch"
 	"modavd/internal/host"
@@ -39,7 +33,7 @@ import (
 //     deleted from the upper directory (unbake). That boot still runs them (it has them open); the next one is the
 //     image's own, with the mount and restart as before for what is still switched on.
 //   - Nothing is baked in a boot that only adopts a running instance, nor while another modavd holds the bridge lock.
-//   - Direct chaining (directchain.go) needs its master switch set before zygote starts, which the restart gave it.
+//   - Direct chaining (guestfix.go) needs its master switch set before zygote starts, which the restart gave it.
 //     With the fixes baked there is no restart, so the switch goes into the overlay too: an init script
 //     (chainSwitchRC) that sets modavd.chain=1 at post-fs-data, before the first zygote. It is baked while
 //     ndk_direct_chain names a game and unbaked when the list is empty or baking is off; the boot where the list
@@ -47,114 +41,6 @@ import (
 //
 // Taking the bridge off (modavd-bridge.ps1 uninstall) ends the writable boots: the overlays, and our files in them,
 // are no longer used. Should the bridge come back, the records come back with them and mount checks them again.
-
-// bakeImageID is the id of the base images of i's overlays: the start of the recorded SHA-256 of system.img and
-// vendor.img ("" without both).
-func bakeImageID(dir string) string {
-	data, err := os.ReadFile(filepath.Join(dir, bridgeBackingFile))
-	if err != nil {
-		return ""
-	}
-	var proofs map[string]backingProof
-	if json.Unmarshal(data, &proofs) != nil {
-		return ""
-	}
-	var ids []string
-	for _, name := range []string{"system.img", "vendor.img"} {
-		sum := proofs[name].SHA256
-		if !isSHA256Hex(sum) {
-			return ""
-		}
-		ids = append(ids, sum[:16])
-	}
-	return strings.Join(ids, "-")
-}
-
-// bakeWritable: i boots with a writable system image (the bridge's boot marker).
-func bakeWritable(dir string) bool { return regularFile(filepath.Join(dir, bridgeMarkerName)) }
-
-// libFixImageArg is libfix.sh's image=<id> argument, "" without an id.
-func libFixImageArg(id string) string {
-	if id == "" {
-		return ""
-	}
-	return " image=" + id
-}
-
-// libFixBakeCommand runs `libfix.sh unbake` for the targets in unbake and then `libfix.sh bake` for profiles, as root,
-// in one adb call; either part is left out when it has nothing.
-func libFixBakeCommand(remote, image string, profiles []guestpatch.Profile, unbake []string) string {
-	var parts []string
-	if len(unbake) > 0 {
-		parts = append(parts, "su 0 sh "+remote+" unbake "+strings.Join(unbake, " "))
-	}
-	if len(profiles) > 0 {
-		var b strings.Builder
-		b.WriteString("su 0 sh " + remote + " bake" + libFixImageArg(image))
-		for _, p := range profiles {
-			for _, a := range []string{p.GuestPath, p.CachePath, p.OrigSHA256, p.FixSHA256} {
-				b.WriteString(" " + a)
-			}
-		}
-		parts = append(parts, b.String())
-	}
-	return strings.Join(parts, "; ")
-}
-
-// bakePlan is what one boot does about the overlay: the profiles to bake and the targets to unbake. profiles are this
-// boot's fixes (guestLibFixes); every target any fix of the image and ABI may have is unbaked when baking is switched
-// off, the ones no fix of this boot has otherwise.
-func bakePlan(image guestpatch.Image, abi string, profiles []guestpatch.Profile, on bool) (bake []guestpatch.Profile, unbake []string) {
-	used := map[string]bool{}
-	if on {
-		bake = profiles
-		for _, p := range profiles {
-			used[p.GuestPath] = true
-		}
-	}
-	seen := map[string]bool{}
-	for _, p := range guestpatch.AllForImage(image, abi) {
-		if !used[p.GuestPath] && !seen[p.GuestPath] {
-			seen[p.GuestPath] = true
-			unbake = append(unbake, p.GuestPath)
-		}
-	}
-	return bake, unbake
-}
-
-// chainSwitchRC is the init script baked for direct chaining's master switch, chainSwitchProfile its entry for
-// libfix.sh bake: no original in the image ("-"), the cache written by the bake command itself.
-const chainSwitchRC = "# ModAVD: the master switch of direct chaining, set before the first zygote (ModAVD/ModAVD#520)\n" +
-	"on post-fs-data\n    setprop " + directChainProp + " 1\n"
-
-var chainSwitchProfile = guestpatch.Profile{
-	Name:       "转译层直接链接总开关（开机脚本）",
-	Image:      guestpatch.ImageAPI34,
-	GuestPath:  "/system/etc/init/modavd-chain.rc",
-	CachePath:  "/data/local/tmp/modavd-chain.rc",
-	OrigSHA256: "-",
-	FixSHA256:  sha256Hex([]byte(chainSwitchRC)),
-}
-
-// chainSwitchPlan adds direct chaining's switch to bakePlan's result: baked with the fixes while ndk_direct_chain has a
-// target that fits, unbaked otherwise. Nothing for a guest without the translation layer (ARM64, API 37).
-func chainSwitchPlan(image guestpatch.Image, abi string, bake []guestpatch.Profile, unbake []string, on bool, chain []string) ([]guestpatch.Profile, []string) {
-	if len(guestpatch.AllForImage(image, abi)) == 0 {
-		return bake, unbake
-	}
-	if target, _, _ := directChainTargets(chain); on && target != "" {
-		return append(bake, chainSwitchProfile), unbake
-	}
-	return bake, append(unbake, chainSwitchProfile.GuestPath)
-}
-
-// sha256Hex is the hex SHA-256 of b.
-func sha256Hex(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
-
-// chainSwitchWrite is the shell command that writes chainSwitchRC to its cache (no % or ' in it).
-func chainSwitchWrite() string {
-	return "printf '" + strings.ReplaceAll(chainSwitchRC, "\n", `\n`) + "' > " + chainSwitchProfile.CachePath
-}
 
 // bakeGuestFixes is afterBoot's step after the guest library fixes: on a writable instance, write this boot's fixes
 // into the overlay, and take away the ones not wanted any more (see above). Results only go to the log.
@@ -167,20 +53,23 @@ func (m *Manager) bakeGuestFixes(ctx context.Context, inst *avd.Instance, settin
 		return // the fix step said why
 	}
 	i := inst.Index
-	m.bakeWith(i, inst.Dir, guestImageOf(inst), inst.Config.Value("abi.type"), profiles, settings,
+	m.bakeWith(i, inst.Dir, guestfix.ImageOf(inst), inst.Config.Value("abi.type"), profiles, settings,
 		func() (string, bool) { return m.pushGuestScript(ctx, i, guest.LibFix) }, m.guestIO(ctx, i).shell)
 }
 
 // bakeApplies: the boot is no plain adopt, and the instance boots with a writable system image.
-func bakeApplies(mode bootSetup, dir string) bool { return mode != setupAdopted && bakeWritable(dir) }
+func bakeApplies(mode bootSetup, dir string) bool {
+	return mode != setupAdopted && guestfix.BakeWritable(dir)
+}
 
 // bakeWith is bakeGuestFixes for the instance i in dir (guest image image, ABI abi, this boot's fixes profiles) with
 // its guest I/O: push puts libfix.sh into the guest, shell runs a command there.
 func (m *Manager) bakeWith(i int, dir string, image guestpatch.Image, abi string, profiles []guestpatch.Profile,
 	settings instsettings.Settings, push func() (string, bool), shell func(string, time.Duration) adb.Result) {
-	imageID := bakeImageID(dir)
-	bake, unbake := bakePlan(image, abi, profiles, settings.BakeLibPatches)
-	bake, unbake = chainSwitchPlan(image, abi, bake, unbake, settings.BakeLibPatches, settings.NDKDirectChain)
+	imageID := guestfix.BakeImageID(dir)
+	bake, unbake := guestfix.BakePlan(image, abi, profiles, settings.BakeLibPatches)
+	chainTarget, _, _ := directChainTargets(settings.NDKDirectChain)
+	bake, unbake = guestfix.ChainSwitchPlan(image, abi, bake, unbake, settings.BakeLibPatches, chainTarget)
 	if imageID == "" {
 		if bake != nil {
 			m.Log.Infof("实例 %d 客体库补丁不写进覆盖层: 没有系统镜像的核对记录（%s），每次开机照旧挂", i, bridgeBackingFile)
@@ -204,56 +93,23 @@ func (m *Manager) bakeWith(i int, dir string, image guestpatch.Image, abi string
 	if !ok {
 		return
 	}
-	cmd := libFixBakeCommand(remote, imageID, bake, unbake)
+	cmd := guestfix.BakeCommand(remote, imageID, bake, unbake)
 	for _, p := range bake {
-		if p.GuestPath == chainSwitchProfile.GuestPath {
-			cmd = chainSwitchWrite() + "; " + cmd
+		if p.GuestPath == guestfix.ChainSwitchProfile.GuestPath {
+			cmd = guestfix.ChainSwitchWrite() + "; " + cmd
 		}
 	}
 	res := shell(cmd, guestFixScriptTimeout)
-	for _, r := range bakeReports(i, res.Out, bake, unbake) {
+	for _, r := range guestfix.BakeReports(i, res.Out, bake, unbake) {
 		m.logReport(r)
 	}
-}
-
-// bakeReports turns libfix.sh's unbake / bake lines into log lines: what was written or taken away is an info, a
-// failure a warning; what had nothing to do (BAKED_ALREADY, NOT_BAKED, NO_OVERLAY) goes to the debug log only.
-func bakeReports(i int, out string, bake []guestpatch.Profile, unbake []string) []report {
-	names := map[string]string{}
-	for _, p := range bake {
-		names[p.GuestPath] = p.Name
-	}
-	var reports []report
-	for _, line := range outputLines(out) {
-		target, status, ok := strings.Cut(strings.TrimSpace(line), " ")
-		if !ok || !strings.HasPrefix(target, "/") {
-			continue
-		}
-		name := names[target]
-		if name == "" {
-			name = target
-		}
-		word, rest, _ := strings.Cut(status, " ")
-		switch word {
-		case "BAKED":
-			reports = append(reports, report{false, fmt.Sprintf("实例 %d %s已写进实例自己的覆盖层（sha256 %s），下次开机起不用再挂、不重启 zygote",
-				i, name, rest)})
-		case "UNBAKED":
-			reports = append(reports, report{false, fmt.Sprintf("实例 %d 已从覆盖层删掉写进去的 %s，下次开机起用镜像原版", i, target)})
-		case "FAILED":
-			reports = append(reports, report{true, fmt.Sprintf("实例 %d %s没写进覆盖层（下次开机照旧挂）: %s", i, name, status)})
-		case "SKIPPED":
-			reports = append(reports, report{false, fmt.Sprintf("实例 %d %s这次不写进覆盖层: %s", i, name, status)})
-		}
-	}
-	return reports
 }
 
 // unbakeStale takes away, right after the first libfix.sh run, the baked files mount found outdated (BAKED_OLD) whose
 // new fix could not be had (uploadFailed): this host had no copy, and the guest library it would be made from is the
 // old fix. The next boot then has the image's own file again.
 func (m *Manager) unbakeStale(i int, fx guestFixIO, profiles []guestpatch.Profile, first string, uploadFailed map[string]bool) {
-	old := libFixBakedOld(first)
+	old := guestfix.BakedOld(first)
 	var targets []string
 	for _, p := range profiles {
 		if old[p.GuestPath] && uploadFailed[p.GuestPath] {
@@ -263,8 +119,8 @@ func (m *Manager) unbakeStale(i int, fx guestFixIO, profiles []guestpatch.Profil
 	if len(targets) == 0 {
 		return
 	}
-	res := fx.shell(libFixBakeCommand(fx.remote, "", nil, targets), guestFixScriptTimeout)
-	status := libFixStatus(res.Out, profiles)
+	res := fx.shell(guestfix.BakeCommand(fx.remote, "", nil, targets), guestFixScriptTimeout)
+	status := guestfix.Status(res.Out, profiles)
 	for _, target := range targets {
 		switch status[target] {
 		case "UNBAKED":
@@ -277,15 +133,4 @@ func (m *Manager) unbakeStale(i int, fx guestFixIO, profiles []guestpatch.Profil
 			m.Log.Warnf("实例 %d 未收到旧版客体库补丁（%s）的有效撤回结果，下次开机再试（%s）", i, target, orText(status[target], "无输出"))
 		}
 	}
-}
-
-// libFixBakedOld are the targets of libfix.sh mount's BAKED_OLD lines.
-func libFixBakedOld(out string) map[string]bool {
-	old := map[string]bool{}
-	for _, line := range outputLines(out) {
-		if f := strings.Fields(line); len(f) >= 2 && f[1] == "BAKED_OLD" {
-			old[f[0]] = true
-		}
-	}
-	return old
 }

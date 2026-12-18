@@ -118,6 +118,148 @@ func TestNextCreateGolden(t *testing.T) {
 	}
 }
 
+func TestNextMemoryMetadata(t *testing.T) {
+	meta := jsonord.NewObject().Obj()
+	meta.Set(root.InstanceEngineKey, jsonord.NewString("next"))
+	if mb := memoryForMeta(meta); mb != 6144 {
+		t.Fatalf("missing memory: %d", mb)
+	}
+	for _, tc := range []struct {
+		value *jsonord.Value
+		want  int
+	}{
+		{jsonord.NewInt(1537), 1537}, {jsonord.NewInt(512), 512},
+		{jsonord.NewString("1537"), 0}, {jsonord.NewFloat(1537.5), 0},
+	} {
+		meta.Set("memoryMb", tc.value)
+		if mb := memoryForMeta(meta); mb != tc.want {
+			t.Fatalf("memory: got %d, want %d", mb, tc.want)
+		}
+	}
+}
+
+func TestNextResourceLimits(t *testing.T) {
+	for _, mb := range []int{1024, 1025, 2941, 5120, 6144} {
+		for _, cpu := range []int{1, 3, 5, 6} {
+			got, cores, _, err := ValidateOptionsFor(engine.Next, &mb, &cpu, nil)
+			if err != nil || got != mb || cores != cpu {
+				t.Fatalf("%d MB/%d cores: %d/%d %v", mb, cpu, got, cores, err)
+			}
+		}
+	}
+	for _, tc := range []struct{ mb, cpu int }{{512, 1}, {1023, 1}, {6145, 1}, {1024, 0}, {1024, 7}} {
+		if _, _, _, err := ValidateOptionsFor(engine.Next, &tc.mb, &tc.cpu, nil); errs.CodeOf(err) != errs.InvalidArgument {
+			t.Fatalf("%+v: %v", tc, err)
+		}
+	}
+	for _, fps := range []int{15, 30, 60, 75, 90, 100, 120, 144, 165, 180, 200, 240, 280, 300, 360, 480, 500} {
+		got, adjusted, err := ValidateFPSFor(engine.Next, &fps)
+		if err != nil || adjusted || got != fps {
+			t.Fatalf("Next %d: %d/%t/%v", fps, got, adjusted, err)
+		}
+	}
+	for _, fps := range []int{-1, 0, 1, 14, 36, 61, 173, 499, 501, 1000, 1001} {
+		if _, _, err := ValidateFPSFor(engine.Next, &fps); errs.CodeOf(err) != errs.InvalidArgument {
+			t.Fatalf("Next %d: %v", fps, err)
+		}
+	}
+	in := &Instance{Engine: engine.Next, Config: NewIni()}
+	for _, tc := range []struct {
+		cpu, fps string
+		mb       int
+		ok       bool
+	}{
+		{"", "", 6144, true}, {"1", "0", 1024, true}, {"3", "200", 1973, true},
+		{"7", "60", 4096, false}, {"0.6", "60", 4096, false},
+		{"3", "1001", 4096, true}, {"3", "-1", 4096, true}, {"3", "60", 512, false},
+	} {
+		in.Config.Set("hw.cpu.ncore", tc.cpu)
+		in.Config.Set("hw.lcd.vsync", tc.fps)
+		if err := in.CheckNextResources(tc.mb); (err == nil) != tc.ok {
+			t.Fatalf("boot %+v: %v", tc, err)
+		}
+	}
+}
+
+func TestNextSavedFPSRepair(t *testing.T) {
+	r := nextRoot(t)
+	in, err := Create(r, 3, CreateOptions{Engine: engine.Next, MemoryMB: 6144, CPU: 6,
+		DataPartitionGB: AutoDataPartitionGB, FPS: DefaultFPS})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const key = "hw.lcd.vsync"
+	for _, tt := range []struct {
+		raw     string
+		want    int
+		invalid bool
+	}{
+		{"", DefaultFPS, false}, {"0", DefaultFPS, false}, {"00", DefaultFPS, false},
+		{"1", 1, false}, {"173", 173, false}, {"1000", 1000, false},
+		{"-1", DefaultFPS, true}, {"1001", DefaultFPS, true},
+		{"unknown", DefaultFPS, true}, {"1_00", DefaultFPS, true},
+		{"99999999999999999999999", DefaultFPS, true},
+	} {
+		in.Config.Set(key, tt.raw)
+		if got, invalid := in.FPSSetting(); got != tt.want || invalid != tt.invalid {
+			t.Fatalf("saved %q: got %d/%t, want %d/%t", tt.raw, got, invalid, tt.want, tt.invalid)
+		}
+		if err := in.CheckNextResources(6144); err != nil || in.FPS() != tt.want {
+			t.Fatalf("saved %q launch: err %v, fps %d, want %d", tt.raw, err, in.FPS(), tt.want)
+		}
+	}
+	empty := &Instance{Engine: engine.Next, Config: NewIni()}
+	if fps, invalid := empty.FPSSetting(); fps != DefaultFPS || invalid {
+		t.Fatalf("missing saved value: %d/%t", fps, invalid)
+	}
+
+	// This is the same settings edit as the drawer: submit 60 even though the
+	// status already displayed 60. Confirm that the bad bytes are replaced.
+	in.Config.Set(key, "-1")
+	writeFile(t, ConfigPath(r, 3), in.Config.Encode())
+	repairedFPS := DefaultFPS
+	if _, err := Update(r, 3, UpdateOptions{FPS: &repairedFPS}); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := Get(r, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reloaded.Config.Value(key); got != "60" {
+		t.Fatalf("persisted rate = %q, want 60", got)
+	}
+	if fps, invalid := reloaded.FPSSetting(); fps != DefaultFPS || invalid {
+		t.Fatalf("saved repair readback: %d/%t", fps, invalid)
+	}
+	if err := reloaded.CheckNextResources(6144); err != nil {
+		t.Fatalf("saved repair blocks launch validation: %v", err)
+	}
+	// An unrelated settings change must not migrate a historical 173 Hz target.
+	in.Config.Set(key, "173")
+	writeFile(t, ConfigPath(r, 3), in.Config.Encode())
+	cpu := 3
+	if _, err := Update(r, 3, UpdateOptions{CPU: &cpu}); err != nil {
+		t.Fatal(err)
+	}
+	old, err := Get(r, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old.Config.Value(key) != "173" || old.CheckNextResources(6144) != nil {
+		t.Fatal("legacy refresh rate lost on update/boot")
+	}
+	offMenu := 173
+	if _, err := Update(r, 3, UpdateOptions{FPS: &offMenu}); errs.CodeOf(err) != errs.InvalidArgument {
+		t.Fatalf("new off-menu target: %v", err)
+	}
+	in.Engine = engine.Classic
+	in.Config.Set(key, "173")
+	if fps, invalid := in.FPSSetting(); fps != 60 || invalid {
+		t.Fatalf("classic should retain snapping: %d/%t", fps, invalid)
+	}
+}
+
 // TestNextRootDefaultsToClassic: the new engine being available changes no
 // default: a create without an engine is the classic one, with no engine key.
 func TestNextRootDefaultsToClassic(t *testing.T) {
@@ -135,7 +277,7 @@ func TestNextRootDefaultsToClassic(t *testing.T) {
 	}
 }
 
-// TestNextCreateRefusals: the image and the memory steps are checked before
+// TestNextCreateRefusals: the image and the memory range are checked before
 // anything is written; the preview variable no longer gates the new engine.
 func TestNextCreateRefusals(t *testing.T) {
 	opt := CreateOptions{Engine: engine.Next, MemoryMB: 6144, CPU: 6, DataPartitionGB: AutoDataPartitionGB, FPS: 60}
@@ -175,12 +317,12 @@ func TestNextCreateRefusals(t *testing.T) {
 		assertNoInstance(t, r, 3)
 	})
 
-	t.Run("memory step of the classic engine", func(t *testing.T) {
+	t.Run("above the Next memory range", func(t *testing.T) {
 		r := nextRoot(t)
 		o := opt
-		o.MemoryMB = 5120
+		o.MemoryMB = 6145
 		_, err := Create(r, 3, o)
-		if errs.CodeOf(err) != errs.InvalidArgument || !strings.Contains(err.Error(), "3 GB / 4 GB / 6 GB") {
+		if errs.CodeOf(err) != errs.InvalidArgument || !strings.Contains(err.Error(), "1024–6144 MB") {
 			t.Fatalf("err = %v", err)
 		}
 		assertNoInstance(t, r, 3)
@@ -277,5 +419,39 @@ func TestRegisterCopySameEngineOnly(t *testing.T) {
 	}
 	if in, err := Get(r, 4); err != nil || in.Engine != engine.Next {
 		t.Fatalf("registered copy: %+v %v", in, err)
+	}
+}
+
+// TestApplyNextFPS: the boot writes 60 for a saved rate FPSSetting calls invalid and leaves every other value alone.
+func TestApplyNextFPS(t *testing.T) {
+	r := nextRoot(t)
+	if _, err := Create(r, 3, CreateOptions{Engine: engine.Next, MemoryMB: 6144, CPU: 6,
+		DataPartitionGB: AutoDataPartitionGB, FPS: DefaultFPS}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		raw, want string
+		wrote     bool
+	}{
+		{"1001", "60", true}, {"-1", "60", true}, {"bad", "60", true},
+		{"173", "173", false}, {"0", "0", false}, {"1000", "1000", false}, {"30", "30", false},
+	} {
+		in, err := Get(r, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in.Config.Set("hw.lcd.vsync", tt.raw)
+		writeFile(t, ConfigPath(r, 3), in.Config.Encode())
+		from, wrote, err := ApplyNextFPS(r, 3)
+		if err != nil || wrote != tt.wrote || from != tt.raw {
+			t.Fatalf("%q: from %q wrote %t err %v", tt.raw, from, wrote, err)
+		}
+		after, err := Get(r, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := after.Config.Value("hw.lcd.vsync"); got != tt.want {
+			t.Fatalf("%q: config.ini has %q, want %q", tt.raw, got, tt.want)
+		}
 	}
 }

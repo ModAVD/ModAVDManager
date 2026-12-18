@@ -1,0 +1,1140 @@
+// 合并自：bootprogress_test.go、engine_test.go、installerx_helpers_test.go、instsettings_test.go、kernelsu_next_cpuinfo_test.go、kernelsu_next_libs_test.go、kernelsu_next_printk_test.go、qemu_errors_test.go、stop_policy_test.go、stop_trace_test.go、testvar_test.go
+
+package emu
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"modavd/internal/adb"
+	"modavd/internal/avd"
+	emuboot "modavd/internal/emu/boot"
+	"modavd/internal/emu/contract"
+	"modavd/internal/emu/guestfix"
+	"modavd/internal/emu/guesttune"
+	"modavd/internal/emu/hostlaunch"
+	"modavd/internal/emu/shutdown"
+	"modavd/internal/engine"
+	"modavd/internal/errs"
+	"modavd/internal/guestpatch"
+	"modavd/internal/host"
+	"modavd/internal/instsettings"
+	"modavd/internal/jsonord"
+	"modavd/internal/logx"
+	"modavd/internal/root"
+	"modavd/internal/testutil"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf16"
+)
+
+// ==================== bootprogress_test.go ====================
+// bootTestManager is a manager on a temporary root (nothing of it is ever started).
+func bootTestManager(t *testing.T) *Manager {
+	t.Helper()
+	r, err := root.New(testutil.TempDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(r.AvdHome(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return &Manager{Root: r, Log: logx.Nop(), ADB: adb.New(r, logx.Nop())}
+}
+
+func TestRemoveLockFilesClearsBootHistory(t *testing.T) {
+	m := bootTestManager(t)
+	store := m.bootProgressStore()
+	if err := store.RecordSeconds(3, 20); err != nil {
+		t.Fatal(err)
+	}
+	m.removeLockFiles(3)
+	if _, err := os.Stat(store.HistoryPath(3)); !os.IsNotExist(err) {
+		t.Errorf("history left after delete: %v", err)
+	}
+}
+
+// TestProgressorPublishes: what a start sends is what it publishes for the boot screen and status, the same values in
+// the same order, also with no caller listening; the published bar only grows and is below the total until done.
+func TestProgressorPublishes(t *testing.T) {
+	type ev struct {
+		step string
+		done int
+	}
+	var sent, pub []ev
+	p := &progressor{fn: func(pr Progress) { sent = append(sent, ev{pr.Step, pr.Done}) },
+		pub: func(step string, done int) { pub = append(pub, ev{step, done}) }}
+	p.emit("launch", "a", progressLaunch)
+	p.emit("boot", "b", emuboot.WaitDone(5*time.Second, 20*time.Second))
+	p.emit("boot", "c", 10) // lower than before
+	p.emit("boot", "d", progressBooted)
+	p.emit("tune", "e", progressTotal+3)
+	p.emit("done", "f", progressTotal)
+	if len(pub) != len(sent) || len(pub) != 6 {
+		t.Fatalf("published %v, sent %v", pub, sent)
+	}
+	for k := range pub {
+		if pub[k] != sent[k] {
+			t.Errorf("#%d published %v, sent %v", k, pub[k], sent[k])
+		}
+		if k > 0 && pub[k].done <= pub[k-1].done {
+			t.Errorf("#%d went back: %v", k, pub)
+		}
+		if k < len(pub)-1 && pub[k].done >= progressTotal {
+			t.Errorf("#%d at the total before done: %v", k, pub)
+		}
+	}
+
+	// no caller (the CLI's start): published all the same
+	pub = nil
+	q := &progressor{pub: func(step string, done int) { pub = append(pub, ev{step, done}) }}
+	q.emit("launch", "a", progressLaunch)
+	q.emit("boot", "b", progressLaunch)
+	if len(pub) != 2 || pub[0].done != progressLaunch || pub[1].done != progressLaunch+1 {
+		t.Errorf("published without a caller: %v", pub)
+	}
+}
+
+// TestBootProgressFile: the bar a start published is read back with its round; status believes it only while a start
+// holds the instance, and the execution bridge's task speaks for it while it runs.
+func TestBootProgressFile(t *testing.T) {
+	m := bootTestManager(t)
+	if _, ok := m.bootProgressStore().Read(2); ok {
+		t.Fatal("a missing bar was read")
+	}
+	if got := m.startBar(2, true); got != 0 {
+		t.Fatalf("no bar: %d", got)
+	}
+	m.publishBootProgress(2, "r1", "boot", 345)
+	got, ok := m.bootProgressStore().Read(2)
+	if !ok || got != (contract.BootProgressSnapshot{Round: "r1", Step: "boot", Done: 345}) {
+		t.Fatalf("read %+v %v", got, ok)
+	}
+	if bar := m.startBar(2, true); bar != 345 {
+		t.Errorf("held: %d, want 345", bar)
+	}
+	if bar := m.startBar(2, false); bar != 0 {
+		t.Errorf("no start holds it (a killed start left it): %d, want 0", bar)
+	}
+	m.clearBootProgress(2)
+	if _, ok := m.bootProgressStore().Read(2); ok {
+		t.Error("cleared bar still read")
+	}
+	m.clearBootProgress(2) // nothing to clear: no error
+}
+
+func TestProgressorBootCompletionIsNotProgressPercent(t *testing.T) {
+	var got []Progress
+	p := &progressor{fn: func(event Progress) { got = append(got, event) }}
+	for range 3 {
+		p.emit("boot", "waiting", progressBooted-1)
+	}
+	p.emitBootComplete("booted")
+	if len(got) != 4 {
+		t.Fatalf("got %d progress events, want 4", len(got))
+	}
+	for i, event := range got {
+		if event.Done != progressBooted-1+i || event.BootComplete != (i == 3) {
+			t.Errorf("event %d: %+v", i, event)
+		}
+		data, err := json.Marshal(event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(data, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if _, present := fields["BootComplete"]; present || bytes.Contains(data, []byte("boot_complete")) {
+			t.Errorf("internal marker leaked into wire format: %s", data)
+		}
+	}
+}
+
+// ==================== engine_test.go ====================
+// TestStrictEngine: the one engine check of the entry points refuses anything
+// this version does not know - an unknown value and a key that was there but
+// not a string (Unknown) alike - while no key stays classic.
+func TestStrictEngine(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		kind engine.Kind
+		want string
+	}{
+		{"absent", "", ""},
+		{"classic", engine.Classic, ""},
+		{"unclear", engine.Unknown, "引擎不明"},
+		{"unknown", engine.Kind("bogus"), `未知引擎 "bogus"`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			spec, err := strictEngine(&avd.Instance{Index: 3, Engine: c.kind})
+			if c.want == "" {
+				if err != nil || spec.Kind != engine.Classic {
+					t.Fatalf("strictEngine(%q) = %+v, %v", c.kind, spec, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("strictEngine(%q) error = %v, want %q", c.kind, err, c.want)
+			}
+		})
+	}
+}
+
+// TestOpsForClassic: the dispatcher's classic row is the existing functions.
+func TestOpsForClassic(t *testing.T) {
+	ops := opsFor(engine.Classic)
+	if ops == nil {
+		t.Fatal("opsFor(Classic) = nil")
+	}
+	if _, ok := ops.(classicOps); !ok {
+		t.Errorf("opsFor(Classic) = %T, want classicOps", ops)
+	}
+	if s := ops.Spec(); s.Kind != engine.Classic {
+		t.Errorf("Spec().Kind = %q, want %q", s.Kind, engine.Classic)
+	}
+	o := hostlaunch.ArgsOptions{Headless: true}
+	got, err := ops.LaunchArgs("mas_3", 20030, 4096, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := hostlaunch.ClassicArgs("mas_3", 20030, 4096, o); !reflect.DeepEqual(got, want) {
+		t.Errorf("LaunchArgs = %q, want hostlaunch.ClassicArgs %q", got, want)
+	}
+}
+
+// TestOpsForNext: the new engine has its own ops; its launch list is built in
+// launch_next.go (its own golden test).
+func TestOpsForNext(t *testing.T) {
+	ops := opsFor(engine.Next)
+	if ops == nil {
+		t.Fatal("opsFor(Next) = nil")
+	}
+	if _, ok := ops.(nextOps); !ok {
+		t.Errorf("opsFor(Next) = %T, want nextOps", ops)
+	}
+	if s := ops.Spec(); s.Kind != engine.Next {
+		t.Errorf("Spec().Kind = %q, want %q", s.Kind, engine.Next)
+	}
+}
+
+func TestOpsForUnknown(t *testing.T) {
+	for _, k := range []engine.Kind{"bogus", "classic "} {
+		if ops := opsFor(k); ops != nil {
+			t.Errorf("opsFor(%q) = %T, want nil: unknown engines are refused before a launch", k, ops)
+		}
+	}
+}
+
+// TestLauncherExe: the start target of an engine; classic is exactly
+// Root.EmulatorExe, the new engine runs from its own directory.
+func TestLauncherExe(t *testing.T) {
+	r, err := root.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := launcherExe(r, engine.Classic), r.EmulatorExe(); got != want {
+		t.Errorf("classic launcher = %q, want %q", got, want)
+	}
+	next := launcherExe(r, engine.Next)
+	if !strings.Contains(next, "engine-next") || !strings.HasSuffix(next, "emulator.exe") {
+		t.Errorf("next launcher = %q", next)
+	}
+}
+
+// TestClassicSpecDataDisk: the spec names the data disk files the disk code uses.
+func TestClassicSpecDataDisk(t *testing.T) {
+	s, ok := engine.For(engine.Classic)
+	if !ok {
+		t.Fatal("For(Classic) not ok")
+	}
+	if want := []string{userdataBacking, userdataOverlay}; !reflect.DeepEqual(s.DataDisk, want) {
+		t.Errorf("DataDisk = %v, want %v", s.DataDisk, want)
+	}
+}
+
+// TestEngineCaps: the page's capabilities are engine.Spec's, for every kind:
+// unknown engines have none. Next supports cloning, Play Store, disk info,
+// offline compaction, trim, the download disk and growth.
+func TestEngineCaps(t *testing.T) {
+	classic := engineCaps(engine.Classic)
+	if root.CurrentPlatform().Linux() {
+		if !classic.Known || !classic.Boot || !classic.Resume || classic.Clone || classic.Bridge || classic.PlayStore ||
+			classic.KernelSU || classic.GuestLibPatches || classic.AppProxy || classic.AppKeepalive ||
+			classic.Diagnostics || classic.GLES32 || classic.Keymap || classic.Disk != (EngineDiskCaps{}) {
+			t.Errorf("stock Linux capabilities = %+v", classic)
+		}
+	} else {
+		if !classic.Known || !classic.Clone || !classic.Boot || !classic.Resume || !classic.Bridge || !classic.PlayStore ||
+			!classic.KernelSU || !classic.GuestLibPatches || !classic.AppProxy || !classic.AppKeepalive || !classic.Diagnostics ||
+			!classic.GLES32 || !classic.Keymap {
+			t.Errorf("classic caps = %+v, want every feature", classic)
+		}
+		if !classic.Disk.Info || !classic.Disk.Compact || !classic.Disk.Trim || !classic.Disk.DownloadDisk || !classic.Disk.Grow {
+			t.Errorf("classic disk caps = %+v, want every tool", classic.Disk)
+		}
+	}
+	if !slices.Contains(classic.MemoryChoices, 8192) || classic.DefaultMemoryMB != 6144 {
+		t.Errorf("classic memory = %v, default %d", classic.MemoryChoices, classic.DefaultMemoryMB)
+	}
+
+	next := engineCaps(engine.Next)
+	if !next.Known {
+		t.Fatal("next caps are not known")
+	}
+	if !next.Clone {
+		t.Errorf("next caps = %+v, want clone (the key disk keeps its backing)", next)
+	}
+	if next.Bridge || !next.PlayStore || next.KernelSU || next.GuestLibPatches || !next.AppProxy || !next.ProxyNextBoot ||
+		!next.AppKeepalive || !next.Diagnostics || next.GLES32 || next.Keymap ||
+		!next.Disk.Info || !next.Disk.Compact || !next.Disk.Trim || !next.Disk.DownloadDisk || !next.Disk.Grow {
+		t.Errorf("next caps = %+v, want clone, Play Store, next services and disk info, compact, trim, download and growth", next)
+	}
+	if classic.MinCPU != 0 || classic.MinMemoryMB != 0 || classic.MinFPS != 0 || classic.CPUChoices != nil || classic.FPSChoices != nil {
+		t.Errorf("Classic must not advertise custom resource ranges: %+v", classic)
+	}
+	if next.MinCPU != 1 || next.MaxCPU != 6 || next.DefaultCPU != 6 || !slices.Equal(next.CPUChoices, []int{1, 2, 4, 6}) ||
+		next.MinMemoryMB != 1024 || next.MaxMemoryMB != 6144 || next.MinFPS != 15 || next.MaxFPS != 500 || !slices.Equal(next.FPSChoices, engine.NextFPSChoices) || next.DefaultFPS != 60 {
+		t.Errorf("Next resource capabilities: %+v", next)
+	}
+	if want := []int{1024, 1536, 2048, 3072, 4096, 6144}; !slices.Equal(next.MemoryChoices, want) || next.DefaultMemoryMB != 6144 {
+		t.Errorf("next memory = %v, default %d, want %v / 6144", next.MemoryChoices, next.DefaultMemoryMB, want)
+	}
+
+	for _, k := range []engine.Kind{engine.Unknown, "bogus"} {
+		c := engineCaps(k)
+		if c.Known || c.Clone || c.Boot || c.Resume || c.Bridge || c.PlayStore || c.KernelSU || c.GuestLibPatches ||
+			c.AppProxy || c.AppKeepalive || c.Diagnostics || c.GLES32 || c.Keymap ||
+			c.Disk.Info || c.Disk.Compact || c.Disk.Trim || c.Disk.DownloadDisk || c.Disk.Grow || c.MemoryChoices != nil {
+			t.Errorf("engineCaps(%q) = %+v, want nothing", k, c)
+		}
+	}
+
+	// Boot is the back end's own judgment: exactly when the boot entry point
+	// accepts the instance does the page offer 开机 (never by engine name).
+	for _, k := range []engine.Kind{engine.Classic, engine.Next, engine.Unknown, "bogus"} {
+		bootable := requireBootableEngine(&avd.Instance{Index: 3, Engine: k}) == nil
+		if got := engineCaps(k).Boot; got != bootable {
+			t.Errorf("engineCaps(%q).Boot = %v, but requireBootableEngine accepts = %v", k, got, bootable)
+		}
+	}
+
+	// The JSON contract: a classic instance has neither field; a non-classic one
+	// has both.
+	b, err := json.Marshal(InstanceInfo{Index: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "engine") {
+		t.Errorf("classic InstanceInfo JSON has an engine field: %s", b)
+	}
+	b, err = json.Marshal(InstanceInfo{Index: 3, Engine: "next", EngineCaps: &next})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"engine":"next"`, `"engine_caps":{`, `"known":true`, `"clone":`, `"boot":`, `"resume":`, `"app_proxy":`, `"app_keepalive":`, `"diagnostics":`, `"gles32":`, `"memory_choices":[1024,1536,2048,3072,4096,6144]`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("next InstanceInfo JSON %s lacks %s", b, want)
+		}
+	}
+}
+
+// ==================== installerx_helpers_test.go ====================
+// writeMinimalAPK writes a valid APK ZIP containing a minimal binary AndroidManifest.xml with the given package name
+// and versionCode (sufficient for internal/apk.ReadManifest).
+func writeMinimalAPK(t *testing.T, path, pkg string, versionCode uint32) []byte {
+	t.Helper()
+	le16 := func(b []byte, v int) []byte { return binary.LittleEndian.AppendUint16(b, uint16(v)) }
+	le32 := func(b []byte, v uint32) []byte { return binary.LittleEndian.AppendUint32(b, v) }
+	chunk := func(typ, hdrSize int, hdr, body []byte) []byte {
+		c := le16(nil, typ)
+		c = le16(c, hdrSize)
+		c = le32(c, uint32(8+len(hdr)+len(body)))
+		return append(append(c, hdr...), body...)
+	}
+	strs := []string{"versionCode", "package", "manifest", pkg}
+	var sdata, offsets []byte
+	for _, s := range strs {
+		offsets = le32(offsets, uint32(len(sdata)))
+		n16 := len(utf16.Encode([]rune(s)))
+		sdata = append(sdata, byte(n16), byte(len(s)))
+		sdata = append(append(sdata, s...), 0)
+	}
+	for len(sdata)%4 != 0 {
+		sdata = append(sdata, 0)
+	}
+	spHdr := le32(nil, uint32(len(strs)))
+	spHdr = le32(spHdr, 0)
+	spHdr = le32(spHdr, 0x100) // utf8Flag
+	spHdr = le32(spHdr, uint32(28+len(offsets)))
+	spHdr = le32(spHdr, 0)
+	sp := chunk(0x0001, 28, spHdr, append(offsets, sdata...))
+
+	resMap := chunk(0x0180, 8, nil, le32(nil, 0x0101021B))
+
+	const noIdx = 0xFFFFFFFF
+	attrEntry := func(name, raw uint32, typ byte, val uint32) []byte {
+		a := le32(nil, noIdx) // namespace
+		a = le32(a, name)
+		a = le32(a, raw)
+		a = le16(a, 8) // value size
+		a = append(a, 0, typ)
+		a = le32(a, val)
+		return a
+	}
+	var ext []byte
+	ext = le32(ext, noIdx) // namespace
+	ext = le32(ext, 2)     // "manifest"
+	ext = le16(ext, 20)    // attributeStart
+	ext = le16(ext, 20)    // attributeSize
+	ext = le16(ext, 2)     // attributeCount
+	ext = le16(ext, 0)     // idIndex
+	ext = le16(ext, 0)     // classIndex
+	ext = le16(ext, 0)     // styleIndex
+	ext = append(ext, attrEntry(1, 3, 0x03, 3)...)
+	ext = append(ext, attrEntry(0, noIdx, 0x10, versionCode)...)
+	startHdr := le32(le32(nil, 1), noIdx)
+	start := chunk(0x0102, 16, startHdr, ext)
+
+	manifest := chunk(0x0003, 8, nil, append(append(sp, resMap...), start...))
+
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	w, err := zw.Create("AndroidManifest.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(manifest); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// ==================== instsettings_test.go ====================
+// allLines keeps every log line, info included.
+type allLines struct{ lines []string }
+
+func (a *allLines) sink(_ logx.Level, msg string) { a.lines = append(a.lines, msg) }
+
+func writeSettingsFile(t *testing.T, dir, text string) {
+	t.Helper()
+	if err := os.WriteFile(instsettings.Path(dir), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// ==================== kernelsu_next_cpuinfo_test.go ====================
+// Run just the module's CPU section against a synthetic pair of records.
+// No system paths, device or real mount; sha256sum stands in for the pinned image.
+func TestNextCPUInfoScript(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	records := func(n int) string {
+		var parts []string
+		for i := 0; i < n; i++ {
+			parts = append(parts, fmt.Sprintf("processor\t: %d\nFeatures\t: fp asimd\nCPU architecture: 8\n", i))
+		}
+		return strings.Join(parts, "\n")
+	}
+	script := strings.NewReplacer(
+		"/system/etc/berberis/cpuinfo.arm64.txt", "template",
+		"/proc/cpuinfo", "cpus",
+		"/proc/self/mountinfo", "mountinfo",
+		"/dev/kmsg", "kmsg",
+	).Replace(nextCPUInfo)
+	for _, tc := range []struct {
+		name     string
+		cpus     int
+		wantBind bool
+	}{
+		{"single", 1, true}, {"stock", 2, false}, {"default", 6, true},
+		{"empty", 0, false}, {"missing", 6, false}, {"different", 6, false},
+		{"mounted", 6, false}, {"no-mountinfo", 6, false}, {"label", 6, false}, {"mount", 6, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := testutil.TempDir(t)
+			write := func(name, contents string) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.name != "missing" {
+				write("template", records(2))
+			}
+			write("cpus", strings.Repeat("processor\t: 0\n", tc.cpus))
+			if tc.name != "no-mountinfo" {
+				write("mountinfo", "")
+			}
+			if tc.name == "mounted" {
+				write("mountinfo", "1 2 3:4 / template ro - ext4 /dev/test ro\n")
+			}
+			const fake = `MODDIR=.
+sha256sum() {
+  [ "$1" = template ] || return 1
+  if [ "$case_name" = different ]; then echo stale; else echo "$pin"; fi
+}
+chcon() { [ "$case_name" != label ] && [ "$1" = u:object_r:system_file:s0 ]; }
+mount() {
+  [ "$case_name" != mount ] && [ "$1 $2" = "-o bind" ] && [ "$4" = template ] && cat "$3" > bound
+}
+`
+			cmd := exec.Command(sh, "-c", fake+script)
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "case_name="+tc.name, "pin="+nextCPUInfoSHA)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("boot script failed: %v: %s", err, out)
+			}
+			got, err := os.ReadFile(filepath.Join(dir, "bound"))
+			if tc.wantBind {
+				if err != nil || string(got) != records(tc.cpus) {
+					t.Fatalf("bound records: %q, err=%v", got, err)
+				}
+			} else if !os.IsNotExist(err) {
+				t.Fatalf("unexpected bind: %q, err=%v", got, err)
+			}
+			if paths, err := filepath.Glob(filepath.Join(dir, ".cpuinfo.*")); err != nil || len(paths) != 0 {
+				t.Fatalf("left temporary files: %v, %v", paths, err)
+			}
+		})
+	}
+}
+
+// ==================== kernelsu_next_libs_test.go ====================
+func checkNextLibraryArchive(t *testing.T, libs []nextLibrary) string {
+	t.Helper()
+	alias := []byte("alias")
+	rec := linkerAliasRecord{OrigSHA256: guestpatch.SHA256Hex([]byte("original")), FixSHA256: guestpatch.SHA256Hex(alias)}
+	b, err := nextModuleZip(rec, alias, libs, noServices(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+	if err != nil || len(z.File) != 4+len(libs) {
+		t.Fatalf("unexpected archive: %v", err)
+	}
+	read := func(name string) []byte {
+		t.Helper()
+		f, err := z.Open(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		b, err := io.ReadAll(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	script := string(read("post-fs-data.sh"))
+	// The generated module is shared: bind the alias, CPU template and
+	// each selected library independently, then try balloon reporting.
+	_, afterLinker, ok := strings.Cut(script, "\nbind_linker\n")
+	want := nextCPUInfo + nextBindLibrary
+	for _, lib := range libs {
+		want += lib.bindCommand()
+	}
+	want += strings.ReplaceAll(nextBalloon, "@ORDER@", fmt.Sprint(guesttune.BalloonReportingOrder))
+	if !ok || afterLinker != want || !strings.Contains(afterLinker, "\nload_balloon\n") ||
+		strings.Contains(script, "@ORDER@") || strings.Contains(script, nextPrintkWrite) ||
+		string(read("boot-completed.sh")) != nextBootCompleted || !strings.Contains(string(read("module.prop")), fmt.Sprintf("versionCode=%d\n", nextModuleVersion)) {
+		t.Fatal("incomplete or reordered module, or printk mixed into post-fs-data")
+	}
+	state := "installed\n" + string(read("module.prop")) + rec.FixSHA256 + "  linker64.alias\n"
+	for _, lib := range libs {
+		if !bytes.Equal(read(lib.Source.Name), lib.data) || strings.Count(script, lib.bindCommand()) != 1 ||
+			!strings.Contains(nextProbe, lib.Source.Name) || strings.Contains(string(read("boot-completed.sh")), lib.Source.Name) {
+			t.Fatalf("bad library setup for %s", lib.Source.Name)
+		}
+		state += lib.FixSHA256 + "  " + lib.Source.Name + "\n"
+	}
+	s, err := readNextModule(guestIO{shell: func(string, time.Duration) adb.Result { return adb.Result{Out: state} }})
+	if err != nil || !s.matches(rec) || !s.hasLibraries(libs) || s.hasLibraries(nil) {
+		t.Fatal("installed module not recognized", s, err)
+	}
+	s.libraries[libs[0].Source.Name] = "stale"
+	if s.hasLibraries(libs) {
+		t.Fatal("bad copy accepted")
+	}
+	delete(s.libraries, libs[0].Source.Name)
+	if s.hasLibraries(libs) {
+		t.Fatal("missing copy accepted")
+	}
+	return script
+}
+
+func TestNextLibrarySwitch(t *testing.T) {
+	settings := instsettings.Defaults()
+	on := nextLibraryPlan(guestfix.PatchOptions(settings))
+	settings.NDKTablePatch = false
+	off := nextLibraryPlan(guestfix.PatchOptions(settings))
+	if len(on) != 2 || len(off) != 1 || off[0].GuestPath != "/vendor/lib64/hw/vulkan.ranchu.so" ||
+		on[1].GuestPath != "/system/lib64/libndk_translation.so" {
+		t.Fatal("the switch must only affect the translator")
+	}
+	s := nextModuleFiles{libraries: map[string]string{off[0].Source.Name: off[0].FixSHA256}}
+	if !s.hasLibraries(off) || s.hasLibraries(on) {
+		t.Fatal("enabling the patch must refresh the module")
+	}
+	s.libraries[on[1].Source.Name] = on[1].FixSHA256
+	if s.hasLibraries(off) || !s.hasLibraries(on) {
+		t.Fatal("disabling the patch must remove its bind on the next boot")
+	}
+}
+
+// ksud may have already changed the live module.prop when the live files
+// still reflect the last boot. A second adoption must consider the update
+// directory, not just the active files or the version.
+func TestNextLibraryPendingSwitch(t *testing.T) {
+	rec := linkerAliasRecord{OrigSHA256: guestpatch.SHA256Hex([]byte("original")), FixSHA256: guestpatch.SHA256Hex([]byte("alias"))}
+	off := nextLibraryPlan(guestpatch.Options{})
+	on := nextLibraryPlan(guestpatch.Options{NDKTable: true})
+	files := func(libs []nextLibrary) string {
+		var b strings.Builder
+		fmt.Fprintf(&b, "versionCode=%d\noriginal=%s\nalias=%s\n%s  linker64.alias\n", nextModuleVersion, rec.OrigSHA256, rec.FixSHA256, rec.FixSHA256)
+		fmt.Fprintln(&b, guestpatch.SHA256Hex([]byte(nextBootCompleted))+"  boot-completed.sh")
+		for _, lib := range libs {
+			fmt.Fprintf(&b, "%s  %s\n", lib.FixSHA256, lib.Source.Name)
+		}
+		return b.String()
+	}
+	live, pending := files(off), ""
+	check := func(step string, desired []nextLibrary, wantWrite bool) {
+		t.Helper()
+		probe := "installed\nprintk=3\n" + live
+		if pending != "" {
+			probe += nextPendingMarker + "\nprintk=7\n" + strings.ReplaceAll(pending, "  ", " *")
+		}
+		state, err := readNextModule(guestIO{shell: func(string, time.Duration) adb.Result { return adb.Result{Out: probe} }})
+		if err != nil || !state.consoleQuiet || !state.hasLibraries(off) {
+			t.Fatalf("%s: lost live module state: %+v, %v", step, state, err)
+		}
+		if write := !state.nextBootMatches(rec, desired, noServices(t), nil, func() bool { return true }); write != wantWrite {
+			t.Fatalf("%s: got write=%t, want %t", step, write, wantWrite)
+		}
+		if wantWrite {
+			pending = files(desired)
+		}
+	}
+	check("initial", off, false)
+	check("enable", on, true)
+	check("adopt with same setting", on, false)
+	check("disable before reboot", off, true)
+	check("adopt after withdrawing update", off, false)
+	live, pending = pending, ""
+	check("cold boot", off, false)
+	pending = strings.Replace(files(off), rec.FixSHA256+"  linker64.alias", "stale  linker64.alias", 1)
+	check("repair corrupt pending alias", off, true)
+	pending = "versionCode=1\n"
+	check("repair incomplete pending update", off, true)
+	live = strings.Replace(live, rec.FixSHA256+"  linker64.alias", "stale  linker64.alias", 1)
+	check("repair corrupt live alias even with matching update", off, true)
+}
+
+// Check the real probe against separate synthetic directories, without
+// running the daemon, touching the SDK or executing any module script.
+func TestNextLibraryPendingProbe(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	dir := testutil.TempDir(t)
+	probe := strings.NewReplacer(nextModuleDir, "live", nextUpdateDir, "pending").Replace(nextModuleProbe)
+	mk := func(name, alias, lib string) {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		for file, data := range map[string]string{"module.prop": "versionCode=6", "linker64.alias": alias, lib: name} {
+			if err := os.WriteFile(filepath.Join(path, file), []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	read := func() nextModuleState {
+		t.Helper()
+		cmd := exec.Command(sh, "-c", probe)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("probe: %v: %s", err, out)
+		}
+		state, err := readNextModule(guestIO{shell: func(string, time.Duration) adb.Result {
+			return adb.Result{Out: "installed\n" + string(out)}
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	mk("live", "old", "vulkan.ranchu.so")
+	if read().pending != nil {
+		t.Fatal("reported a spurious update")
+	}
+	mk("pending", "new", "libndk_translation.so")
+	s := read()
+	if s.pending == nil || s.actual != guestpatch.SHA256Hex([]byte("old")) || s.pending.actual != guestpatch.SHA256Hex([]byte("new")) ||
+		len(s.libraries) != 1 || len(s.pending.libraries) != 1 || s.libraries["vulkan.ranchu.so"] != guestpatch.SHA256Hex([]byte("live")) ||
+		s.pending.libraries["libndk_translation.so"] != guestpatch.SHA256Hex([]byte("pending")) {
+		t.Fatalf("mixed files: active=%+v, pending=%+v", s.nextModuleFiles, s.pending)
+	}
+}
+
+func TestNextLibraryArchive(t *testing.T) {
+	libs := nextLibraryPlan(guestpatch.Options{NDKTable: true})
+	if nextModuleVersion < 6 || len(libs) != 2 {
+		t.Fatal("module must upgrade")
+	}
+	for i := range libs {
+		lib := &libs[i]
+		lib.data = []byte("synthetic " + lib.Source.Name)
+		lib.Source.Size = int64(len(lib.data))
+		lib.FixSHA256 = guestpatch.SHA256Hex(lib.data)
+	}
+	script := checkNextLibraryArchive(t, libs)
+	t.Run("independent sections", func(t *testing.T) { checkNextBootFailures(t, script) })
+	checkNextLibraryArchive(t, libs[:1])
+	checkNextLibraryArchive(t, libs[1:])
+	libs[0].data[0] ^= 1
+	alias := []byte("alias")
+	digest := guestpatch.SHA256Hex(alias)
+	if _, err := nextModuleZip(linkerAliasRecord{OrigSHA256: digest, FixSHA256: digest}, alias, libs, noServices(t), nil); err == nil {
+		t.Fatal("packed a corrupt library")
+	}
+}
+
+// Drive the packaged hook through failures, with only relative fixture
+// paths and a fake driver loader. No mount or device access is needed.
+func checkNextBootFailures(t *testing.T, script string) {
+	t.Helper()
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	dir := testutil.TempDir(t)
+	for path, body := range map[string]string{
+		"system/etc/berberis/cpuinfo.arm64.txt": "unknown template\n",
+		"proc/cpuinfo":                          "processor : 0\n",
+		"proc/self/mountinfo":                   "unused\n",
+		"sys/bus/virtio/devices/virtio0/device": "0x0005\n",
+	} {
+		dst := filepath.Join(dir, path)
+		if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dst, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script = strings.NewReplacer(
+		"/apex/", "./apex/", "/system/", "./system/", "/proc/", "./proc/",
+		"/vendor/", "./vendor/", "/sys/", "./sys/", " > /dev/kmsg", " >> kmsg",
+	).Replace(script)
+	const fake = `insmod() { return 1; }
+sha256sum() { echo unknown; }
+mount() { exit 88; }
+chown() { exit 89; }
+`
+	cmd := exec.Command(sh, "-c", fake+script, "./post-fs-data.sh")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("post-fs-data: %v: %s", err, out)
+	}
+	log, err := os.ReadFile(filepath.Join(dir, "kmsg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range []string{"linker64 alias missing", "cpuinfo image changed",
+		"vulkan.ranchu.so skipped", "libndk_translation.so skipped", "virtio_balloon insmod failed"} {
+		if !bytes.Contains(log, []byte(message)) {
+			t.Fatalf("missing %q: %s", message, log)
+		}
+	}
+}
+
+// Optional local verification of the full extraction, edit and packaging
+// path. No network, ADB, image modification or SDK contents in the tree.
+func TestNextLibraryPlayImage(t *testing.T) {
+	img := os.Getenv("MODAVD_TEST_PLAY37_IMAGE")
+	if img == "" {
+		t.Skip("set MODAVD_TEST_PLAY37_IMAGE to the local Play r08 system.img")
+	}
+	libs := nextLibraryPlan(guestpatch.Options{NDKTable: true})
+	for i := range libs {
+		lib := &libs[i]
+		data, err := buildNextLibrary(img, lib.PlayLibrary)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lib.data = data
+		t.Logf("%s: %d bytes, %s", lib.Source.Name, len(data), guestpatch.SHA256Hex(data))
+	}
+	checkNextLibraryArchive(t, libs)
+}
+
+func TestNextLibraryScript(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	const fake = `MODDIR=.
+label=u:object_r:same_process_hal_file:s0
+sha256sum() {
+  case "$1" in
+    target) if [ -f bound ]; then
+              [ "$scenario" = badview ] && echo wrong || echo fixed
+            else
+              [ "$scenario" = changed ] && echo wrong || echo orig
+            fi ;;
+    ./copy.so) [ "$scenario" = corrupt ] && echo wrong || echo fixed ;;
+    *) return 1 ;;
+  esac
+}
+labelof() {
+  [ "$1" = -Zd ] || return 1
+  [ "$scenario" != nolabel ] || return 1
+  if [ "$scenario" = stale ] && [ "$2" = ./copy.so ]; then echo stale; else echo "$label $2"; fi
+}
+chcon() { [ "$scenario" != label ] && [ "$1" = "$label" ] && [ "$2" = ./copy.so ]; }
+chown() { [ "$1 $2" = "0:0 ./copy.so" ]; }
+chmod() { [ "$1 $2" = "0644 ./copy.so" ]; }
+mount() {
+  [ "$scenario" != mount ] && [ "$*" = "-o bind ./copy.so target" ] && echo bind > bound
+}
+umount() { [ "$1" = target ] && echo rollback > bound; }
+`
+	script := strings.NewReplacer("/system/bin/ls", "labelof", "/proc/self/mountinfo", "mountinfo", "/dev/kmsg", "kmsg").Replace(nextBindLibrary)
+	script += "bind_library copy.so target orig fixed || echo skipped > kmsg\n"
+	for _, name := range []string{"ok", "missing", "no-original", "changed", "corrupt", "mounted", "unreadable", "empty", "nolabel", "label", "stale", "mount", "badview"} {
+		t.Run(name, func(t *testing.T) {
+			dir := testutil.TempDir(t)
+			write := func(f, contents string) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(dir, f), []byte(contents), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if name != "missing" {
+				write("copy.so", "copy")
+			}
+			if name != "no-original" {
+				write("target", "original")
+			}
+			switch name {
+			case "unreadable":
+			case "mounted":
+				write("mountinfo", "1 2 3:4 / target ro - ext4 /dev/test ro\n")
+			case "empty":
+				write("mountinfo", "")
+			default:
+				write("mountinfo", "1 2 3:4 / target.other ro - ext4 /dev/test ro\n")
+			}
+			cmd := exec.Command(sh, "-c", fake+script)
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "scenario="+name)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("script failed: %v: %s", err, out)
+			}
+			got, err := os.ReadFile(filepath.Join(dir, "bound"))
+			want := map[string]string{"ok": "bind", "badview": "rollback"}[name]
+			if strings.TrimSpace(string(got)) != want || (want == "" && !os.IsNotExist(err)) {
+				t.Fatalf("mount result: %q, err=%v, want %q", got, err, want)
+			}
+			kmsg, _ := os.ReadFile(filepath.Join(dir, "kmsg"))
+			if (name == "ok") != strings.Contains(string(kmsg), "bind ok") {
+				t.Fatalf("unexpected result: %q", kmsg)
+			}
+		})
+	}
+}
+
+// ==================== kernelsu_next_printk_test.go ====================
+func TestNextConsoleScript(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	dir := testutil.TempDir(t)
+	run := func(script string) string {
+		t.Helper()
+		script = strings.NewReplacer("/proc/sys/kernel/printk", "level", "/dev/kmsg", "kmsg").Replace(script)
+		cmd := exec.Command(sh, "-c", script)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("sh: %v: %s", err, out)
+		}
+		return string(out)
+	}
+	if !strings.Contains(nextProbe, nextConsoleProbe) {
+		t.Fatal("console level must be read with the existing module probe")
+	}
+	if out := run(nextConsoleProbe); out != "" {
+		t.Fatalf("missing file: %q", out)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "level"), []byte("7\t4\t1\t7\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out := run(nextConsoleProbe); out != "printk=7\n" {
+		t.Fatalf("original kernel level: %q", out)
+	}
+	run(nextBootCompleted)
+	if out := run(nextConsoleProbe); out != "printk=3\n" {
+		t.Fatalf("kernel level after boot: %q", out)
+	}
+}
+
+// ==================== qemu_errors_test.go ====================
+func injectQemuSnapshotError(t *testing.T, err error) *int {
+	t.Helper()
+	snapshot, scan := listQemuProcesses, qemuScan
+	t.Cleanup(func() { listQemuProcesses, qemuScan = snapshot, scan })
+	qemuScan = nil
+	calls := 0
+	listQemuProcesses = func() ([]host.Process, error) { calls++; return nil, err }
+	return &calls
+}
+
+func TestQemuScanErrors(t *testing.T) {
+	r, err := root.New(testutil.TempDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := New(r, nil)
+	queries := map[string]func() error{
+		"scanQemuOf": func() error { _, err := scanQemuOf([]*root.Root{r}, []int{1}); return err },
+		"scanQemu":   func() error { _, err := m.scanQemu([]int{1}); return err },
+		"qemus":      func() error { _, err := m.qemus([]int{1}); return err },
+		"qemuOf":     func() error { _, _, err := m.qemuOf(1); return err },
+		"findQemu":   func() error { _, _, err := m.findQemu(1); return err },
+	}
+	for _, failure := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"unsupported", fmt.Errorf("snapshot: %w", errs.New(errs.Unsupported, "test host API unsupported")), true},
+		{"ordinary failure", errors.New("test snapshot failed"), false},
+	} {
+		for name, query := range queries {
+			t.Run(failure.name+"/"+name, func(t *testing.T) {
+				calls := injectQemuSnapshotError(t, failure.err)
+				err := query()
+				if *calls != 1 {
+					t.Fatalf("snapshot calls=%d, want 1", *calls)
+				}
+				if failure.want {
+					if !errors.Is(err, failure.err) || errs.CodeOf(err) != errs.Unsupported {
+						t.Fatalf("lost snapshot unsupported: %v", err)
+					}
+				} else if err != nil {
+					t.Fatalf("ordinary snapshot failure changed behavior: %v", err)
+				}
+			})
+		}
+	}
+}
+
+func TestQemuWaitsPropagateUnsupported(t *testing.T) {
+	r, err := root.New(testutil.TempDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := New(r, nil)
+	failure := errs.New(errs.Unsupported, "test snapshot unsupported")
+	injectQemuSnapshotError(t, failure)
+	ctx := context.Background()
+	for name, call := range map[string]func() error{
+		"waitQemuGone": func() error { return m.waitQemuGone(ctx, 1) },
+		"stopAndWait":  func() error { return m.stopAndWait(ctx, 1) },
+		"waitBoot": func() error {
+			_, err := m.waitBoot(ctx, 1, 0, nil, nil, "", nil, nil, nil, nil)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := call(); !errors.Is(err, failure) {
+				t.Fatalf("lost snapshot unsupported: %v", err)
+			}
+		})
+	}
+}
+
+// ==================== stop_policy_test.go ====================
+type stopOps = shutdown.Ops
+type gracefulSteps = shutdown.Guest
+
+func runStop(ctx context.Context, log *logx.Logger, i int, f bool, start time.Time, o stopOps) (string, bool, error) {
+	return shutdownPolicy().Run(ctx, log, i, f, start, o)
+}
+func runLaunchingStop(ctx context.Context, log *logx.Logger, i int, w time.Duration, o stopOps) (string, bool, error) {
+	return shutdown.RunLaunching(ctx, log, i, w, o)
+}
+func gracefulShutdown(log *logx.Logger, i int, w time.Duration, g gracefulSteps) string {
+	return shutdownPolicy().Graceful(log, i, w, g)
+}
+func launchingKillTimeout(d time.Duration) time.Duration { return shutdown.LaunchingKillTimeout(d) }
+func gracefulWindow(d time.Duration) time.Duration       { return shutdown.GracefulWindow(d) }
+func fallbackKillTimeout(d time.Duration) time.Duration  { return shutdown.FallbackKillTimeout(d) }
+func shutdownSign(r adb.Result) string                   { return shutdown.ShutdownSign(r) }
+
+// ==================== stop_trace_test.go ====================
+func TestShutdownTimingPhasesAndPrivacy(t *testing.T) {
+	started := time.Now()
+	trace := newShutdownTrace(started, "create-final")
+	calls := 0
+	ops := stopOps{
+		Trace:   trace,
+		Prepare: func() (string, string) { return "", "" },
+		Home:    func(time.Duration) (bool, string) { return false, "" },
+		Sync: func(time.Duration) (bool, string) {
+			r := trace.RunSync(func() adb.Result {
+				calls++
+				if calls == 1 {
+					return adb.Result{Code: 17, Out: "private sync"}
+				}
+				return adb.Result{}
+			})
+			return r.Code == 0, r.Out
+		},
+		Graceful: func(d time.Duration) string {
+			return gracefulShutdown(logx.Nop(), 3, d, gracefulSteps{
+				Trace:    trace,
+				Shutdown: func(time.Duration) adb.Result { return adb.Result{Code: 255, Out: "private svc"} },
+				Probe: func(time.Duration) adb.Result {
+					return adb.Result{Out: "req=\nctl=private property\n" + shutdownProbeEnd + "\n"}
+				},
+				Alive:    func() bool { return true },
+				WaitExit: func(time.Duration) {},
+			})
+		},
+		ConsoleKill: func(time.Duration) error { trace.ObserveExit(); return nil },
+		Alive:       func() bool { return false },
+	}
+	method, ok, err := runStop(t.Context(), logx.Nop(), 3, false, started, ops)
+	if err != nil || !ok || method != "sync_kill" || calls != 2 {
+		t.Fatalf("unexpected stop %q %v %v %d", method, ok, err, calls)
+	}
+	trace.Finish(method, err)
+	dir := t.TempDir()
+	trace.Save(dir, 3)
+	data, err := os.ReadFile(filepath.Join(dir, "mas_3-shutdown-timing.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(data)
+	for _, token := range []string{"phase=private-adb start", "phase=private-adb return state=ready", "phase=sync send attempt=1", "phase=sync return attempt=1 rc=17", "phase=svc send attempt=1", "phase=svc return attempt=1 rc=255", "phase=shutdown-property observed name=sys.powerctl", "phase=fallback start path=graceful-failed", "phase=sync send attempt=2", "phase=sync return attempt=2 rc=0", "phase=qemu-exit observed", "phase=stop return method=sync_kill ok=true"} {
+		idx := strings.Index(s, token)
+		if idx < 0 {
+			t.Fatalf("missing or out of order %s", token)
+		}
+		s = s[idx+len(token):]
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		head := strings.Fields(line)
+		if _, err := time.Parse(time.RFC3339Nano, head[0]); err != nil || !strings.Contains(line, "stop=create-final") {
+			t.Fatalf("bad event %q", line)
+		}
+	}
+	for _, secret := range []string{"private sync", "private svc", "private property"} {
+		if strings.Contains(string(data), secret) {
+			t.Fatalf("leaked %q", secret)
+		}
+	}
+}
+
+func TestShutdownTimingOriginsAndUnknown(t *testing.T) {
+	cases := []struct {
+		opt         StopOptions
+		interrupted bool
+		want        string
+	}{
+		{StopOptions{}, false, "ordinary"},
+		{StopOptions{}, true, "cancel-create"},
+		{StopOptions{creating: true}, false, "create-other"},
+		{StopOptions{creating: true, traceOrigin: "create-kernelsu-restart"}, false, "create-kernelsu-restart"},
+		{StopOptions{creating: true, traceOrigin: "create-final"}, false, "create-final"},
+	}
+	for _, c := range cases {
+		if got := shutdownOrigin(c.opt, c.interrupted); got != c.want {
+			t.Fatalf("got %q want %q", got, c.want)
+		}
+	}
+}
+
+// ==================== testvar_test.go ====================
+// setTestVar sets *v for the test and restores it after (withVar lives in a Windows-only test file).
+func setTestVar[T any](t *testing.T, v *T, val T) {
+	t.Helper()
+	old := *v
+	*v = val
+	t.Cleanup(func() { *v = old })
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func rootManager(t *testing.T) *Manager {
+	t.Helper()
+	r, err := root.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Manager{Root: r, Log: logx.Nop()}
+}
+
+func importQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
+
+// No test creates ModAVD in the real Pictures folder: boots in tests have none, unless a test gives one.
+func init() {
+	picturesDir = func() (string, string) { return "", "tests have no Pictures folder" }
+}
+
+// usePictures points picturesDir at dir for the test.
+func usePictures(t *testing.T, dir string) {
+	t.Helper()
+	old := picturesDir
+	picturesDir = func() (string, string) { return dir, "" }
+	t.Cleanup(func() { picturesDir = old })
+}
+
+// writeInitMetaFixture seeds the ordinary first-boot record for integration tests.
+func writeInitMetaFixture(r *root.Root, i int, ok bool, launcher, renderer string, software bool, gpuMode string, failures []string) error {
+	return emuboot.RecordInitialization(r, i, ok, launcher, renderer, software, gpuMode, failures)
+}
+
+func jsonTruthy(v *jsonord.Value) bool { return contract.JSONTruthy(v) }

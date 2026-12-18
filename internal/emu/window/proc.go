@@ -1,0 +1,513 @@
+package window
+
+// The manager's window program for the new engine (ENGINE-DESIGN §7.7, B6). The new engine always
+// boots headless (-no-window); when a window is wanted, the manager starts fishtank.exe from the
+// installed window layout:
+//
+//	fishtank.exe @mas_<i> -fishtank <console port> -adb-server-port <root adb server port> -verbose
+//
+// It gets the same environment as the engine (the per-root LOCALAPPDATA / ANDROID_TMP included, so it
+// finds the engine's registration) plus the keymap context. Closing its window shuts the guest down
+// safely; there is no "close the window, keep the engine" use.
+//
+// Its PID is recorded in <root>\avd\.mas_<i>.window (PID, creation time, engine) and it is only ever
+// taken and ended by that PID (plus creation time), never by name. After a manager restart the
+// record is verified again against the process: our window program's path, @mas_<i> and
+// -fishtank <console> in its command line, and a start not before the engine's.
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"modavd/internal/adb"
+	"modavd/internal/avd"
+	"modavd/internal/emu/contract"
+	"modavd/internal/emu/diag"
+	"modavd/internal/emu/hostlaunch"
+	"modavd/internal/emu/watch"
+	"modavd/internal/engine"
+	"modavd/internal/errs"
+	"modavd/internal/host"
+	"modavd/internal/keymap"
+	"modavd/internal/logx"
+	"modavd/internal/root"
+	"modavd/internal/windowrec"
+)
+
+const windowProgramName = windowrec.ProgramName
+
+func IsProgramName(name string) bool {
+	return strings.EqualFold(filepath.Base(name), windowProgramName)
+}
+
+// ProcessOps provides replaceable process and window calls; zero fields use host defaults.
+type ProcessOps struct {
+	Find     func(uint32) (host.Process, bool)
+	Image    func(host.Process) (string, error)
+	Command  func(host.Process) ([]string, error)
+	Wait     func(host.Process, time.Duration) bool
+	Kill     func(host.Process) error
+	Exited   func(host.Process, time.Duration) bool
+	ExitCode func(host.Process) (uint32, bool)
+	Alive    func(host.Process) bool
+	Spawn    func(string, []string, host.StartOptions) (host.Process, error)
+	Shown    func(uint32) (bool, int, error)
+}
+
+func (p *ProcessOps) useDefaults() {
+	if p.Find == nil {
+		p.Find = host.FindProcess
+	}
+	if p.Image == nil {
+		p.Image = host.Process.ImagePath
+	}
+	if p.Command == nil {
+		p.Command = host.Process.CommandLine
+	}
+	if p.Wait == nil {
+		p.Wait = host.Process.Wait
+	}
+	if p.Kill == nil {
+		p.Kill = host.KillTree
+	}
+	if p.Exited == nil {
+		p.Exited = host.Process.Wait
+	}
+	if p.ExitCode == nil {
+		p.ExitCode = host.Process.ExitCode
+	}
+	if p.Alive == nil {
+		p.Alive = host.Process.Alive
+	}
+	if p.Spawn == nil {
+		p.Spawn = host.StartOrphan
+	}
+	if p.Shown == nil {
+		p.Shown = host.WindowProgramWindowsShown
+	}
+}
+
+const (
+	DefaultStartWait   = 1500 * time.Millisecond
+	DefaultWindowGrace = 15 * time.Second
+	ExitWait           = 10 * time.Second
+	ShowWait           = 3 * time.Second
+	killWait           = 5 * time.Second
+	startSlack         = 2 * time.Second
+	lockWait           = 10 * time.Second
+)
+
+// Dependencies are the per-instance operations shared with the engine lifecycle.
+type Dependencies struct {
+	Root         *root.Root
+	Log          *logx.Logger
+	EngineEnv    func(int) ([]string, error)
+	LockWindow   func(context.Context, int, time.Duration) (*host.FileLock, error)
+	BootIdentity func(int, host.Process) windowrec.Record
+	WriteAtomic  func(string, []byte, string) error
+}
+
+type ProcService struct {
+	Dependencies
+	process                ProcessOps
+	startWait, windowGrace time.Duration
+}
+
+func NewProc(d Dependencies, p ProcessOps, startWait, windowGrace time.Duration) *ProcService {
+	p.useDefaults()
+	return &ProcService{Dependencies: d, process: p, startWait: startWait, windowGrace: windowGrace}
+}
+
+// NamesBoot checks the same recorded PID/creation data as the engine's setup marker.
+func NamesBoot(r windowrec.Record, q host.Process) bool {
+	return windowrec.NamesBoot(r.QemuPID, r.QemuCreated, r.EmulatorPID, r.EmulatorCreated, q)
+}
+
+// recordPath is <root>\avd\.mas_<i>.window.
+func (m *ProcService) recordPath(i int) string {
+	return windowrec.Path(m.Root, i)
+}
+
+// LogPath is <root>\logs\mas_<i>-window.log, the window program's output.
+func (m *ProcService) LogPath(i int) string {
+	return filepath.Join(m.Root.LogsDir(), root.AvdName(i)+"-window.log")
+}
+
+func (m *ProcService) Read(i int) (windowrec.Record, bool) {
+	return windowrec.Read(m.Root, i)
+}
+
+func (m *ProcService) Write(i int, rec windowrec.Record) error {
+	b, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	return m.WriteAtomic(m.recordPath(i), b, "window")
+}
+
+// removeIf deletes the record when it is still rec's (a newer window program may have
+// replaced it meanwhile).
+func (m *ProcService) removeIf(i int, rec windowrec.Record) {
+	if cur, ok := m.Read(i); ok && cur.PID == rec.PID && cur.Created == rec.Created {
+		os.Remove(m.recordPath(i))
+	}
+}
+
+// Remove deletes instance i's record (one of a boot that is over). Best effort, like
+// the other leftovers under avd.
+func (m *ProcService) Remove(i int) {
+	os.Remove(m.recordPath(i))
+}
+
+// Dir and Exe use the same installed layout as
+// the component check and the recorded-process identity check.
+func Dir(r *root.Root) string { return r.WindowProgramLayout().Dir }
+func Exe(r *root.Root) string { return windowrec.Exe(r) }
+
+func Problem(r *root.Root) error {
+	layout := r.WindowProgramLayout()
+	missing := layout.MissingFiles()
+	if len(missing) > 0 && missing[0] == windowProgramName {
+		return errs.Newf(errs.NotReady, "这个安装里没有窗口程序（%s 不存在）", layout.Exe())
+	}
+	if len(missing) > 0 {
+		return errs.Newf(errs.NotReady, "窗口程序缺库：%s", strings.Join(missing, "、"))
+	}
+	return nil
+}
+
+// Args is the window program's argument list.
+func Args(avdName string, console, adbServerPort int) []string {
+	return []string{"@" + avdName, "-fishtank", strconv.Itoa(console),
+		"-adb-server-port", strconv.Itoa(adbServerPort), "-verbose"}
+}
+
+// console is the console port the window program of instance i is started for: the one the
+// running engine names in its runtime file when it can be read, else the root's plan.
+func (m *ProcService) Console(i int, q *host.Process) int {
+	if q != nil && q.PID != 0 {
+		if rt, ok := adb.NextRuntimeOf(m.Root, *q, i); ok && rt.Console > 0 {
+			return rt.Console
+		}
+	}
+	return m.Root.Ports().Console(i)
+}
+
+// argsMatch: args name instance i's window program: @mas_<i> and -fishtank <console>.
+func argsMatch(args []string, i, console int) bool {
+	if !windowrec.NamesInstance(args, i) {
+		return false
+	}
+	wantConsole := strconv.Itoa(console)
+	for k, a := range args {
+		if a == "-fishtank" && k+1 < len(args) && args[k+1] == wantConsole {
+			return true
+		}
+	}
+	return false
+}
+
+// Find returns the window program recorded for instance i when the record still names
+// that process: same PID and creation time, our window program's path, @mas_<i> and
+// -fishtank <console> in its command line and (when the engine process q is known) a start not
+// before the engine's. Anything that cannot be verified counts as no window program, and nothing is
+// acted on then.
+func (m *ProcService) Find(i int, q *host.Process) (host.Process, bool) {
+	p, _, err := m.Check(i, q)
+	return p, err == nil
+}
+
+// Check is Find with the record and the reason it does not name the
+// window program, for callers that report the mismatch (the rotation callback).
+func (m *ProcService) Check(i int, q *host.Process) (host.Process, windowrec.Record, error) {
+	rec, ok := m.Read(i)
+	if !ok {
+		return host.Process{}, windowrec.Record{}, errs.New(errs.NotReady, "窗口程序的启动记录不存在")
+	}
+	p, found := m.process.Find(rec.PID)
+	if !found {
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序（PID %d）已经退出", rec.PID)
+	}
+	console := m.Console(i, q)
+	res := windowrec.CheckResult(m.Root, i, rec, true, p,
+		windowrec.Queries{Image: m.process.Image, Command: m.process.Command},
+		func(args []string) bool { return argsMatch(args, i, console) })
+	switch res.Step {
+	case windowrec.StepMatch:
+		// Every record and process check passed; the start time follows below.
+	case windowrec.StepEngine:
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序的记录属于引擎 %q，不是新引擎", rec.Engine)
+	case windowrec.StepRecordCreated:
+		return host.Process{}, rec, errs.New(errs.NotReady, "窗口程序的记录没有创建时间")
+	case windowrec.StepProcess:
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序（PID %d）的记录不是现在的进程", rec.PID)
+	case windowrec.StepProcessCreated:
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序（PID %d）的记录不是现在的进程（创建时间对不上）", rec.PID)
+	case windowrec.StepImageRead:
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "读不到窗口程序（PID %d）的映像路径: %v", p.PID, res.Err)
+	case windowrec.StepImageSame:
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序的映像 %s 不是这个安装的 %s", res.Path, Exe(m.Root))
+	case windowrec.StepImageUnknown:
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序的映像 %s 无法确认是不是这个安装的 %s", res.Path, Exe(m.Root))
+	case windowrec.StepCommandRead:
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "读不到窗口程序（PID %d）的命令行: %v", p.PID, res.Err)
+	case windowrec.StepArgs:
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序的命令行不是实例 %d 的（@%s -fishtank %d）", i, root.AvdName(i), console)
+	}
+	if q != nil && q.PID != 0 {
+		started, engineStarted := p.StartedAt(), q.StartedAt()
+		// qemu may be created a moment after the launcher the window program was started
+		// next to: only a clearly older process is a reused PID.
+		if !started.IsZero() && !engineStarted.IsZero() && started.Add(startSlack).Before(engineStarted) {
+			return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序（PID %d）比引擎启动得还早", p.PID)
+		}
+	}
+	return p, rec, nil
+}
+
+// Environment is the window program's environment: the engine's (per-root LOCALAPPDATA and
+// ANDROID_TMP, the private adb server port among them), the selected layout's Qt locations
+// (RuntimeEnv), and the keymap context. A keymap that cannot be handed over is a
+// warning, not a reason not to open the window.
+func (m *ProcService) Environment(i int) ([]string, error) {
+	env, err := m.EngineEnv(i)
+	if err != nil {
+		return nil, err
+	}
+	env = RuntimeEnv(m.Root, env)
+	if !root.CurrentPlatform().Windows() {
+		return env, nil
+	}
+	lock, err := m.Root.LockInstanceConfig(i)
+	if err != nil {
+		m.Log.Warnf("ModAVD 实例 %d 的按键映射没交给窗口程序（%v），窗口照常打开", i, err)
+		return env, nil
+	}
+	defer lock.Unlock()
+	attach, err := keymap.CheckNextLaunch(m.Root, i)
+	if err != nil {
+		m.Log.Warnf("ModAVD 实例 %d 的按键映射没交给窗口程序（%v），窗口照常打开", i, err)
+		attach = false
+	}
+	return append(env, hostlaunch.KeymapEnv(m.Root, i, attach)...), nil
+}
+
+// RuntimeEnv points Qt and WebEngine at the chosen window
+// layout only. Classic Qt DLLs are in lib64\qt\lib; standalone Qt DLLs
+// sit next to the executable. Both keep plugins, WebEngine resources and
+// the WebEngine child under lib64\qt.
+func RuntimeEnv(r *root.Root, env []string) []string {
+	dir := Dir(r)
+	lib64 := filepath.Join(dir, "lib64")
+	qt := filepath.Join(lib64, "qt")
+	env = prependPath(env, dir, lib64, filepath.Join(qt, "lib"))
+	return append(env,
+		"QT_PLUGIN_PATH="+filepath.Join(qt, "plugins"),
+		"QT_QPA_PLATFORM_PLUGIN_PATH="+filepath.Join(qt, "plugins", "platforms"),
+		"QTWEBENGINEPROCESS_PATH="+filepath.Join(qt, "bin", "QtWebEngineProcess.exe"),
+		"QTWEBENGINE_RESOURCES_PATH="+filepath.Join(qt, "resources"),
+		"QTWEBENGINE_LOCALES_PATH="+filepath.Join(qt, "translations", "qtwebengine_locales"),
+	)
+}
+
+// prependPath puts dirs in front of PATH: the last PATH entry (the one Windows uses when there are
+// several), or a new one when env has none. Other names and entries are left alone.
+func prependPath(env []string, dirs ...string) []string {
+	prefix := strings.Join(dirs, string(os.PathListSeparator))
+	env = slices.Clone(env)
+	for i := len(env) - 1; i >= 0; i-- {
+		if k, v, ok := strings.Cut(env[i], "="); ok && strings.EqualFold(k, "PATH") {
+			env[i] = "PATH=" + prefix + string(os.PathListSeparator) + v
+			return env
+		}
+	}
+	return append(env, "PATH="+prefix)
+}
+
+// Start starts instance i's window program after its engine process q (launched or
+// adopted). It returns the running window program; an existing one is never started twice. A
+// failure only warns: the instance stays up headless.
+func (m *ProcService) Start(ctx context.Context, in *avd.Instance, q host.Process) (host.Process, bool) {
+	i := in.Index
+	if p, ok := m.Find(i, &q); ok {
+		return p, true
+	}
+	lock, err := m.LockWindow(ctx, i, lockWait)
+	if err != nil {
+		m.Log.Warnf("ModAVD 实例 %d 的窗口程序没起来（%v），实例照常无头运行", i, err)
+		return host.Process{}, false
+	}
+	defer lock.Unlock()
+	if p, ok := m.Find(i, &q); ok { // another caller started it while we waited
+		return p, true
+	}
+	if err := ctx.Err(); err != nil {
+		return host.Process{}, false
+	}
+	exe := Exe(m.Root)
+	if err := Problem(m.Root); err != nil {
+		m.Log.Warnf("ModAVD 实例 %d 的窗口程序没起来（%v），实例照常无头运行", i, err)
+		return host.Process{}, false
+	}
+	env, err := m.Environment(i)
+	if err != nil {
+		m.Log.Warnf("ModAVD 实例 %d 的窗口程序没起来（%v），实例照常无头运行", i, err)
+		return host.Process{}, false
+	}
+	logPath := m.LogPath(i)
+	contract.RotateLog(logPath, watch.LogMax)
+	// What the file holds before this launch: the start's own output starts at
+	// this offset, so an old log is never quoted for a failure that wrote none.
+	logOffset := diag.LogSize(logPath)
+	args := Args(in.Name, m.Console(i, &q), m.Root.AdbServerPort())
+	// NoErrorDialogs: a DLL the check above cannot see (an indirect one) must not pop up Windows' own box.
+	p, err := m.process.Spawn(exe, args, host.StartOptions{Dir: Dir(m.Root), Env: env,
+		OutputPath: logPath, NoErrorDialogs: true})
+	if err != nil {
+		m.Log.Warnf("ModAVD 实例 %d 的窗口程序没起来（%v），实例照常无头运行", i, err)
+		return host.Process{}, false
+	}
+	if m.startWait > 0 && m.process.Exited(p, m.startWait) {
+		code := "未知"
+		if c, ok := m.process.ExitCode(p); ok {
+			code = strconv.FormatUint(uint64(c), 10)
+		}
+		if tail := diag.LogTailFrom(logPath, logOffset, 4); tail != "" {
+			m.Log.Warnf("ModAVD 实例 %d 的窗口程序起来后马上退出了（退出码 %s），实例照常无头运行：%s",
+				i, code, tail)
+		} else {
+			m.Log.Warnf("ModAVD 实例 %d 的窗口程序起来后马上退出了（退出码 %s），实例照常无头运行：窗口程序没有留下输出",
+				i, code)
+		}
+		return host.Process{}, false
+	}
+	boot := m.BootIdentity(i, q)
+	rec := windowrec.Record{PID: p.PID, Created: p.Created, Engine: string(engine.Next),
+		QemuPID: boot.QemuPID, QemuCreated: boot.QemuCreated,
+		EmulatorPID: boot.EmulatorPID, EmulatorCreated: boot.EmulatorCreated}
+	if err := m.Write(i, rec); err != nil {
+		m.Log.Warnf("ModAVD 实例 %d 的窗口程序已启动（pid %d），但 PID 没记下来（%v），之后可能认不出它", i, p.PID, err)
+		return p, true
+	}
+	m.Log.Infof("ModAVD 实例 %d 的窗口程序已启动（pid %d）", i, p.PID)
+	return p, true
+}
+
+// Settle ends the window program recorded for instance i after its engine q is gone:
+// it is given wait to exit by itself, and ended by the recorded PID when it does not. Only that
+// process is touched. onVerified runs before waiting on a verified window, if any.
+func (m *ProcService) Settle(i int, q host.Process, wait time.Duration, onVerified func()) {
+	rec, ok := m.Read(i)
+	if !ok {
+		return
+	}
+	var engineProc *host.Process
+	if q.PID != 0 {
+		engineProc = &q
+	}
+	p, ok := m.Find(i, engineProc)
+	if !ok {
+		// The process behind the record is gone (or is another one now): drop the record, touch nothing.
+		if other, found := m.process.Find(rec.PID); !found || other.Created != rec.Created {
+			m.removeIf(i, rec)
+		}
+		return
+	}
+	if onVerified != nil {
+		onVerified()
+	}
+	if wait > 0 && m.process.Wait(p, wait) {
+		m.removeIf(i, rec)
+		return
+	}
+	m.Log.Warnf("ModAVD 实例 %d 的窗口程序（pid %d）在引擎退出后 %.0f 秒内没有自己退出，按记下的 PID 结束它",
+		i, p.PID, wait.Seconds())
+	if err := m.process.Kill(p); err != nil {
+		m.Log.Warnf("ModAVD 实例 %d 的窗口程序（pid %d）没能结束：%v", i, p.PID, err)
+		return
+	}
+	m.process.Wait(p, killWait)
+	m.removeIf(i, rec)
+}
+
+// windowProgramExit: the recorded window program's exit code for the messages ("未知" when
+// unreadable), and whether it is the normal exit (code 0) that ends the safe shutdown a window
+// close starts. A crash, a missing library or an unreadable code is not a close.
+func (m *ProcService) exit(p host.Process) (text string, normal bool) {
+	code, ok := m.process.ExitCode(p)
+	if !ok {
+		return "未知", false
+	}
+	return strconv.FormatUint(uint64(code), 10), code == 0
+}
+
+// Closing: instance i's window program was closed by the user: its window is
+// gone while it still runs, or it exited normally (code 0) after the safe shutdown a close starts.
+// A window program that crashed or could not start is not a close: the engine's boot goes on
+// headless, its warning names the window program, and the setup marker is kept. false when none
+// was recorded, or when the record cannot be verified (nothing is claimed then).
+func (m *ProcService) Closing(i int, q host.Process) bool {
+	rec, ok := m.Read(i)
+	if !ok {
+		return false
+	}
+	if q.PID == 0 || q.Created == 0 {
+		return false // no engine process to compare with: claim nothing, drop nothing
+	}
+	if !NamesBoot(rec, q) {
+		// Another boot's record (the last boot's window finished its shutdown itself, without
+		// the manager's cleanup): it says nothing about this round. Dropping it keeps it from
+		// passing for this round's close.
+		m.removeIf(i, rec)
+		return false
+	}
+	p, ok := m.Find(i, &q)
+	if ok {
+		if !m.process.Alive(p) {
+			_, normal := m.exit(p)
+			return normal
+		}
+		_, n, err := m.process.Shown(p.PID)
+		if err != nil || n != 0 {
+			return false
+		}
+		// Right after the launch the window may not be created yet: only a window that stayed
+		// away counts as a close.
+		if started := p.StartedAt(); !started.IsZero() && time.Since(started) < m.windowGrace {
+			return false
+		}
+		return true
+	}
+	// The process behind the record is gone, or cannot be verified as ours. Only a confirmed
+	// close counts; a failed window program leaves the boot running headless.
+	other, found := m.process.Find(rec.PID)
+	switch {
+	case found && other.Created == rec.Created:
+		// It is there, just not verifiable as ours (path, arguments): claim nothing, touch nothing.
+		return false
+	case rec.Created == 0:
+		// An old record without an identity: nothing can be confirmed, and nothing is touched.
+		return false
+	case found:
+		// The PID names another process now: the window program is gone and its exit code
+		// cannot be read from this one.
+		m.Log.Warnf("ModAVD 实例 %d 的窗口程序没起来或已经退出（pid %d 已被别的进程复用），实例照常无头运行", i, rec.PID)
+		m.removeIf(i, rec)
+		return false
+	default:
+		gone := host.Process{PID: rec.PID, Created: rec.Created}
+		text, normal := m.exit(gone)
+		if normal {
+			return true
+		}
+		m.Log.Warnf("ModAVD 实例 %d 的窗口程序没起来或已经退出（退出码 %s），实例照常无头运行", i, text)
+		m.removeIf(i, rec)
+		return false
+	}
+}

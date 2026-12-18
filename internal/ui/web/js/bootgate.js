@@ -1,6 +1,6 @@
 // The one boot gate of an instance, by its engine: whether 开机 may be sent, and where a blocked one leads.
-// CheckResult's own items are the classic engine's, so one result for every instance would block a new-engine
-// instance on the classic API 34 image; CheckResult.engine_checks has each engine's own. It is a module of its
+// CheckResult.ready is a root summary. Use CheckResult.engine_checks to avoid blocking one engine on the other's
+// components or allowing a boot on an unready engine. This is a module of its
 // own because the card, the list row, the retry after a failed boot and the viewer all use it (cards.js imports
 // viewer.js, so the viewer cannot import cards.js).
 //
@@ -29,18 +29,18 @@ export function bootGate(inst) {
   return rootBlocked() ? { kind: 'classic', missing: [] } : null;
 }
 
-// A classic instance is blocked only by its Android 14 image while the root itself can boot (Android 17 is the image that is there,
-// so the root's check passes): 组件 shows nothing to fix, so the way on is the Android 14 download.
-function classicImageOnly(gate) {
+// An existing Classic instance needs its own image even though the generic fetch now downloads Android 17.
+// The Android 14 image is no longer offered for download.
+function classicImageGone(gate) {
   const missing = gate.missing || [];
-  return gate.kind === 'classic' && missing.length === 1 && missing[0] === 'system-image' && !rootBlocked();
+  return previewEngines() && gate.kind === 'classic' && missing.includes('system-image') && !missing.includes('emulator');
 }
 
 // bootGateHint is the hover text of a blocked 开机.
 export function bootGateHint(gate) {
   if (!gate) return '';
   const missing = gate.missing || [];
-  if (classicImageOnly(gate)) return t('经典实例要先下载 Android 14 系统镜像：点这里下载');
+  if (classicImageGone(gate)) return t('安卓 14 镜像缺失，已不再提供下载');
   if (gate.kind !== 'next' || !missing.length) return t('这个目录现在还不能开机，先在顶栏「组件」里处理');
   return missing.includes('emulator')
     ? t('新引擎不完整：请重新安装或更新 ModAVD 整包')
@@ -54,8 +54,7 @@ export function openBootGate(inst) {
   const gate = bootGate(inst);
   if (!gate) return false;
   const missing = gate.missing || [];
-  if (classicImageOnly(gate)) openers.openComponentFetch?.({ engine: 'classic' });
-  else if (gate.kind !== 'next' || !missing.length) openers.openComponents?.();
+  if (classicImageGone(gate) || gate.kind !== 'next' || !missing.length) openers.openComponents?.();
   else if (missing.includes('emulator')) openers.toast?.({ tone: 'err', title: t('新引擎不完整'), text: t('新引擎不完整，或者不是这一版自带的：请重新安装或更新 ModAVD 整包，不能只下载组件。') });
   else openers.openComponentFetch?.({ engine: 'next' });
   return true;

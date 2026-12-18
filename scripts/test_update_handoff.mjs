@@ -16,8 +16,8 @@ async function page(post, instances = []) {
   const dialogs = [];
   const noop = () => {};
   const stubs = {
-    './dom.js': { h: (tag, attrs, ...kids) => ({ tag, attrs, kids }), icon: noop,
-      btn: (_cls, label, run) => ({ label, run }), attr: noop, setText: noop, showError: noop },
+    './dom.js': { h: (tag, attrs, ...kids) => ({ tag, attrs, kids, addEventListener: noop }), icon: noop,
+      btn: (_cls, label, run) => ({ label, run }), attr: noop, setText: (el, text) => { el.text = text; }, showError: noop },
     './store.js': { S: { list: { instances }, jobs: new Map(), watch: new Set() }, update: noop, subscribe: noop },
     './api.js': { api: { post } },
     './ui.js': { openDialog: options => {
@@ -31,7 +31,7 @@ async function page(post, instances = []) {
     './format.js': { quoted: x => `「${x.title}」` },
   };
   const context = vm.createContext({});
-  const module = new vm.SourceTextModule(source + '\nexport { confirmInstall, handoffResult };', { context });
+  const module = new vm.SourceTextModule(source + '\nexport { confirmInstall, handoffResult, installable };', { context });
   await module.link(specifier => {
     const values = stubs[specifier];
     return new vm.SyntheticModule(Object.keys(values), function() {
@@ -39,7 +39,8 @@ async function page(post, instances = []) {
     }, { context });
   });
   await module.evaluate();
-  return { update: value => module.namespace.onUpdate({ handoff: value }),
+  return { installable: module.namespace.installable, update: value => module.namespace.onUpdate({ handoff: value }),
+    panel: v => { stubs['./store.js'].S.update = v; return module.namespace.createUpdatePanel().body; },
     confirm: () => module.namespace.confirmInstall(confirmed => requests.push(JSON.stringify(confirmed))),
     result: () => module.namespace.handoffResult, requests, notices, dialogs };
 }
@@ -132,4 +133,27 @@ test('dismissing the shutdown confirmation never starts an update', async () => 
   p.confirm();
   p.dialogs[0].close();
   assert.equal(p.requests.length, 0);
+});
+
+test('a newer release below its minimum is visible but cannot be installed', async () => {
+  const pageState = await page(async () => {});
+  const v = {can_install: true, updatable: true, update_available: true, latest_version: 'v0.55.0', required_updater: 'v0.54.0'};
+  assert.equal(pageState.installable(v), true);
+  v.updater_upgrade_required = true;
+  v.advice = '下載指定的整包 ZIP，再依提示覆蓋。';
+  assert.equal(pageState.installable(v), false);
+  const [, actions, progress] = pageState.panel(v).kids;
+  const [, install] = actions.kids;
+  const [, notice] = progress.kids;
+  assert.equal(install.hidden, true);
+  assert.equal(install.disabled, true);
+  assert.equal(progress.hidden, false);
+  assert.equal(notice.text, '有新版本 0.55.0，但须先升级到 0.54.0\n' + v.advice);
+  v.advice = 'Use the full ZIP with Classic for existing Android 14 instances.';
+  assert.equal(pageState.panel(v).kids[2].kids[1].text, '有新版本 0.55.0，但须先升级到 0.54.0\n' + v.advice);
+  v.updater_upgrade_required = false;
+  const [, readyActions, readyProgress] = pageState.panel(v).kids;
+  assert.equal(readyActions.kids[1].hidden, false);
+  assert.equal(readyActions.kids[1].disabled, false);
+  assert.equal(readyProgress.hidden, true);
 });

@@ -13,5 +13,3 @@ func systemKeymapSnapshot(*root.Root, int) keymapSnapshot { return keymapSnapsho
 func findKeymapTarget(*root.Root, int, engine.Kind, keymapSnapshot) (host.Process, string) {
 	return host.Process{}, "unknown"
 }
-
-func liveWindowSupportsProtocol(host.Process) bool { return false }

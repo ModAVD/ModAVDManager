@@ -1,2 +1,2 @@
-新引擎的 Google Play 实例可以按应用走代理、设置应用保活和开启诊断模式。
-Next engine Google Play instances now support per-app proxy, app keepalive and diagnostics.
+新引擎的 Play 实例支持按应用代理、应用保活和诊断模式（需 KernelSU，冷启动生效）
+New engine Play instances support per-app proxy, app keepalive and diagnostics (needs KernelSU; applies on cold boot)

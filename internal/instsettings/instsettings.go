@@ -23,7 +23,7 @@
 //
 // A switch is one entry of options: the template, the parser, what auto stands for and the summary of what is pinned
 // all come from there, so the next one is an entry plus a field. A switch is a boolean, a string out of a fixed set,
-// or a list of package names (bridge_games, ModAVD/ModAVD#506; ndk_fast_sigsegv, ModAVD/ModAVD#488; ndk_direct_chain,
+// a private HTTPS probe URL, or a list of package names (bridge_games, ModAVD/ModAVD#506; ndk_fast_sigsegv, ModAVD/ModAVD#488; ndk_direct_chain,
 // ModAVD/ModAVD#489).
 package instsettings
 
@@ -70,9 +70,12 @@ const (
 	KeyGfxWatchdogPatch  = "guest.gfx_watchdog_patch"
 	KeyNDKTablePatch     = "guest.ndk_table_patch"
 	KeyNextKernelSU      = "guest.next_kernelsu"
+	KeyNextBalloon       = "guest.next_balloon"
 	KeyNextAppRoot       = "guest.next_app_root"
 	KeyLaunchPrefetch    = "guest.launch_prefetch"
 	KeyBakeLibPatches    = "guest.bake_lib_patches"
+
+	KeyCaptivePortalHTTPSURL = "guest.captive_portal_https_url"
 )
 
 // AutoValue is what a switch is written as (in quotes in the file, as is in its variable) to follow this version's
@@ -151,9 +154,13 @@ type Settings struct {
 	// LaunchPrefetch replays the last-played game's start-up reads into the guest page cache after a boot
 	LaunchPrefetch bool
 	NextKernelSU   string
+	NextBalloon    string
 	NextAppRoot    bool
 	// BakeLibPatches writes the guest library patches into the overlay of an instance with a writable system image
 	BakeLibPatches bool
+	// CaptivePortalHTTPSURL is an explicitly pinned URL; "" (auto) leaves the probe to the manager: the guest's own
+	// setting stays, and a Windows new-engine Play guest without one switches only when the stock probe fails.
+	CaptivePortalHTTPSURL string
 
 	origins    map[string]origin // by key; a key that is not there is auto
 	invalid    map[string]int    // by key: line of a value that was written but not understood
@@ -165,7 +172,7 @@ type Settings struct {
 // something, restart an instance) must not take that fallback for a choice.
 func (s Settings) Unreadable() bool { return s.unreadable }
 
-// Invalid reports that key was written in the file with a value the switch does not take: the value in effect is
+// Invalid reports an unrecognized value (or a likely typo in next_app_root): the value in effect is
 // this version's recommendation, not the person's choice (the file as a whole was readable). A caller about to act
 // on an "off" (revoke something, restart an instance) must not take that fallback for a choice either.
 func (s Settings) Invalid(key string) bool { _, ok := s.invalid[key]; return ok }
@@ -188,11 +195,13 @@ type origin struct {
 	line   int    // File: its line
 }
 
-// option is one switch: a boolean, a string out of values, or a list of package names.
+// option is one switch: a boolean, a string out of values, an HTTPS probe URL, or a list of package names.
 type option struct {
 	key    string
 	env    string   // the environment variable that wins over the file
-	values []string // the allowed values of a string switch (AutoValue among them); nil: a boolean or a list
+	values []string // the allowed values of a string switch (AutoValue among them)
+	// privateHTTPSURL is file-only: its pinned value is not emitted by Origin, Fixed, or Summary.
+	privateHTTPSURL bool
 	// list: a list of package names, written in the file as an array of strings and kept here as one string, the names
 	// joined by commas ("" for none); the variable holds them separated by commas, 0 for none
 	list bool
@@ -335,6 +344,12 @@ var options = []option{
 		field: func(s *Settings) any { return &s.NextKernelSU },
 	},
 	{
+		key: KeyNextBalloon, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",
+		zh:    "Windows 新引擎的 Google Play 实例空闲时把用不着的内存还给电脑。需要 KernelSU 和支持空闲页上报的 QEMU。改成 off 可单独关闭气球设备，下次冷启动生效。",
+		en:    "An idle Google Play instance on the new Windows engine returns unused memory to your PC. Requires KernelSU and a QEMU build with free page reporting. Set this to off to disable only the balloon device at the next cold boot.",
+		field: func(s *Settings) any { return &s.NextBalloon },
+	},
+	{
 		key: KeyNextAppRoot, auto: "false",
 		zh:    "允许给应用 root。需要加载 KernelSU。打开后会安装官方管理应用，由你选择授权。拿到 root 的应用能读写整台实例的数据，部分游戏可能查到 KernelSU 应用。关闭会卸载管理应用、清除授权并重启。",
 		en:    "Allow root access for apps. Requires KernelSU. Choose apps in the official Manager installed when enabled. Apps with root can read and write all instance data. Some games may detect the Manager. Turning this off removes it, clears grants and restarts the instance.",
@@ -358,6 +373,19 @@ var options = []option{
 			"about 3 s sooner (x86_64 instances only). Set false if it may cause a problem: the next start deletes the " +
 			"written files, and the starts after it mount the patches as before.",
 		field: func(s *Settings) any { return &s.BakeLibPatches },
+	},
+	{
+		key:    KeyCaptivePortalHTTPSURL,
+		autoZh: "安卓已有地址就不改；Windows 新引擎 Google Play 实例没有地址、默认检测又不通时，改用小米的检测地址",
+		autoEn: "keep Android's own probe URL; a Windows new-engine Google Play instance without one switches to Xiaomi's probe " +
+			"when the stock probe fails",
+		zh: "安卓的 HTTPS 联网检测地址。默认检测不通、联网被判受限时，Windows 新引擎 Google Play 实例会自动改用小米的地址并重连一次网络。" +
+			"想用别的地址，填一个你信任、能从实例访问并直接返回 HTTP 204 的 HTTPS 地址；不关闭证书校验。",
+		en: "Android's HTTPS connectivity probe URL. When the stock probe fails and Android reports limited connectivity, a Windows " +
+			"new-engine Google Play instance switches to Xiaomi's probe and reconnects once. To use another one, set a trusted " +
+			"HTTPS address the guest can reach and that returns HTTP 204 directly. Certificate checks stay on.",
+		field:           func(s *Settings) any { return &s.CaptivePortalHTTPSURL },
+		privateHTTPSURL: true,
 	},
 }
 
@@ -580,6 +608,8 @@ func (o option) envValue(v string) (string, bool) {
 	switch {
 	case o.passThrough:
 		return o.auto, true
+	case o.privateHTTPSURL:
+		return "", false // file-only
 	case o.list:
 		return envList(v)
 	case o.values == nil:
@@ -674,7 +704,7 @@ func (s Settings) value(o option) (string, bool) {
 // Summary is what the problem report carries in place of the file itself (ModAVD/ModAVD#491): a hand-edited file can
 // hold anything (notes, names, paths), so it is never copied. One line per known switch: auto and what it is now, or
 // pinned to which value where (the file's line, or the environment variable's name, not its value), then this read's
-// warnings. Only our own words and the person's choice of a known switch's value appear in it.
+// warnings. Only our own words and the person's choice of a known switch's value appear in it; a private URL is hidden.
 func Summary(dir string, getenv func(string) string) []string {
 	s, warnings := Load(dir, getenv)
 	out := []string{
@@ -713,9 +743,11 @@ func (s Settings) EmulatorEnv(windows bool) []string {
 	return []string{IRQChipEnv + "=2"}
 }
 
-// quoted is v as the file writes it: a string switch's value in quotes, a list as a TOML array of quoted names.
+// quoted formats a switch for display. A private URL is never shown, even though its source can be reported.
 func quoted(o option, v string) string {
 	switch {
+	case o.privateHTTPSURL:
+		return "已隐藏的地址"
 	case o.list:
 		if v == "" {
 			return "[]"
@@ -783,6 +815,9 @@ func parse(data []byte) (map[string]fileValue, []string) {
 		case unstable.KeyValue:
 			if !skip {
 				keyValue(&p, table, e, vals, warn)
+			} else {
+				parts, line := keyOf(&p, e.Key())
+				rememberAppRootTypo(vals, parts, line)
 			}
 		}
 	}
@@ -807,6 +842,63 @@ func keyOf(p *unstable.Parser, it unstable.Iterator) ([]string, int) {
 	return parts, line
 }
 
+// rememberAppRootTypo never grants access or guesses a value. If an unknown
+// key looks like a misplaced or misspelled next_app_root, automatic cleanup
+// must not treat it as an intentional omission. An exact key (even "auto")
+// takes precedence in either order. Unrelated unknown switches stay ignored.
+func rememberAppRootTypo(vals map[string]fileValue, parts []string, line int) {
+	if _, set := vals[KeyNextAppRoot]; set || len(parts) == 0 {
+		return
+	}
+	if appRootKeyLooksMisspelled(parts) {
+		vals[KeyNextAppRoot] = fileValue{line: line, invalid: true}
+	}
+}
+
+func appRootKeyLooksMisspelled(parts []string) bool {
+	name := strings.ToLower(strings.Join(parts, ""))
+	name = strings.NewReplacer("_", "", "-", "", ".", "", " ", "").Replace(name)
+	name = strings.TrimPrefix(name, "guest")
+	// Keep the prior fail-closed cases: a key previously treated as
+	// ambiguous must not turn into consent to revoke on upgrade.
+	priorTypo := strings.HasSuffix(name, "approot") || strings.HasPrefix(name, "nextappr") ||
+		strings.HasPrefix(name, "nextapp") && strings.HasSuffix(name, "oot") ||
+		strings.HasPrefix(name, "next") && strings.HasSuffix(name, "root")
+	return priorTypo || nearAppRootKey(name)
+}
+
+// nearAppRootKey recognizes up to two edits to the normalized key, counting
+// an adjacent swap as one edit. Keep the matrix bounded by the fixed key, even
+// for arbitrary unknown TOML keys.
+func nearAppRootKey(name string) bool {
+	const want = "nextapproot"
+	const maxEdits = 2
+	if len(name) < len(want)-maxEdits || len(name) > len(want)+maxEdits {
+		return false
+	}
+	var distance [len(want) + maxEdits + 1][len(want) + 1]int
+	for i := 0; i <= len(name); i++ {
+		distance[i][0] = i
+	}
+	for j := range distance[0] {
+		distance[0][j] = j
+	}
+	for i := 1; i <= len(name); i++ {
+		for j := 1; j <= len(want); j++ {
+			sub := 0
+			if name[i-1] != want[j-1] {
+				sub = 1
+			}
+			d := min(distance[i-1][j]+1, distance[i][j-1]+1, distance[i-1][j-1]+sub)
+			if i > 1 && j > 1 && name[i-1] == want[j-2] && name[i-2] == want[j-1] {
+				d = min(d, distance[i-2][j-2]+1)
+			}
+			distance[i][j] = d
+		}
+	}
+	return distance[len(name)][len(want)] <= maxEdits
+}
+
 // keyValue takes one key = value under table into vals. An inline table is walked into.
 func keyValue(p *unstable.Parser, table []string, e *unstable.Node, vals map[string]fileValue, warn func(string, ...any)) {
 	parts, line := keyOf(p, e.Key())
@@ -823,7 +915,12 @@ func keyValue(p *unstable.Parser, table []string, e *unstable.Node, vals map[str
 	}
 	o, ok := optionAt(path)
 	if !ok {
-		warn("%s 第 %d 行有一个不认识的开关，不用它%s", FileName, line, suggestion(path))
+		rememberAppRootTypo(vals, parts, line)
+		if appRootKeyLooksMisspelled(parts) && parts[len(parts)-1] != "next_app_root" {
+			warn("%s 第 %d 行有一个不认识的开关，不用它（是不是要写 %s？）", FileName, line, KeyNextAppRoot)
+		} else {
+			warn("%s 第 %d 行有一个不认识的开关，不用它%s", FileName, line, suggestion(path))
+		}
 		return
 	}
 	value, auto, ok := valueOf(o, v)
@@ -869,6 +966,13 @@ func valueOf(o option, v *unstable.Node) (value string, auto, ok bool) {
 		value, ok := packageList(names)
 		return value, false, ok
 	}
+	if o.privateHTTPSURL {
+		if v.Kind != unstable.String {
+			return "", false, false
+		}
+		s := string(v.Data)
+		return s, false, ValidCaptivePortalHTTPSURL(s)
+	}
 	if o.values == nil {
 		if v.Kind == unstable.Bool {
 			return string(v.Data), false, true
@@ -883,6 +987,9 @@ func valueOf(o option, v *unstable.Node) (value string, auto, ok bool) {
 }
 
 func allowed(o option) string {
+	if o.privateHTTPSURL {
+		return `"auto" 或英文双引号括起来的 HTTPS 地址（无账号、查询参数或片段）`
+	}
 	if o.list {
 		return `"auto" 或 true（跟随推荐），false（关掉，等于 []），或者英文双引号括起来的包名列表，比如 ["com.hypergryph.arknights"]`
 	}
@@ -934,9 +1041,9 @@ func Template(k engine.Kind) []byte {
 	return []byte(b.String())
 }
 
-// inTemplate: o is a switch of Template(k)'s file (next_kernelsu and next_app_root only where the new engine is).
+// Only the new engine's template lists its KernelSU, balloon and app root switches.
 func inTemplate(o option, k engine.Kind) bool {
-	return (o.key != KeyNextKernelSU && o.key != KeyNextAppRoot) || k == engine.Next
+	return (o.key != KeyNextKernelSU && o.key != KeyNextBalloon && o.key != KeyNextAppRoot) || k == engine.Next
 }
 
 // writeOption writes one switch as the template does: its comment in both languages, what auto is now and how to pin
@@ -963,6 +1070,11 @@ func writeOption(b *strings.Builder, o option, k engine.Kind) {
 // pinHint is the template's line under a switch's comment: what auto is now and how to pin it, in both languages.
 func (o option) pinHint() (zh, en string) {
 	switch {
+	case o.privateHTTPSURL:
+		return "不写或写 \"auto\"：安卓已有地址就不改，Windows 新引擎 Google Play 实例只在默认检测不通时改用小米的地址。固定地址时用英文双引号，不带账号、查询参数或片段；固定了就不再自动切换。",
+			"Left out or \"auto\": Android's own URL stays, and a Windows new-engine Google Play instance switches to Xiaomi's probe " +
+				"only when the stock probe fails. Quote a fixed URL and leave out credentials, query parameters and fragments; a " +
+				"fixed URL turns the automatic switch off."
 	case o.list:
 		return fmt.Sprintf("auto 现在是：%s。想固定就写包名列表，比如 [\"com.hypergryph.arknights\"]，写了就整个替换推荐名单；写 [] 或 false 表示一个都不要，写 true 表示跟随推荐。", o.autoText()),
 			fmt.Sprintf("auto is now: %s. To pin it, write a list of package names, such as [\"com.hypergryph.arknights\"], "+

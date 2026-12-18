@@ -32,7 +32,7 @@ func TestCreateBatch(t *testing.T) {
 		Jobs []jobView `json:"jobs"`
 	}
 	expect(t, h.do("POST", "/api/instances", map[string]any{"count": 3, "title": "挂机", "memory_mb": 4096}), http.StatusAccepted, &resp)
-	if len(resp.Jobs) != 3 || resp.Jobs[0].Index != 2 || resp.Jobs[1].Index != 6 || resp.Jobs[2].Index != 7 {
+	if len(resp.Jobs) != 3 || resp.Jobs[0].Index != 6 || resp.Jobs[1].Index != 7 || resp.Jobs[2].Index != 8 {
 		t.Fatalf("jobs = %+v", resp.Jobs)
 	}
 	for _, j := range resp.Jobs {
@@ -59,7 +59,7 @@ func TestCreateBatch(t *testing.T) {
 	h.f.mu.Lock()
 	c := h.f.created
 	h.f.mu.Unlock()
-	if len(c) != 2 || *c[0].Index != 2 || c[0].Title != "挂机 1" || *c[1].Index != 6 || c[1].Title != "挂机 2" ||
+	if len(c) != 2 || *c[0].Index != 6 || c[0].Title != "挂机 1" || *c[1].Index != 7 || c[1].Title != "挂机 2" ||
 		*c[1].MemoryMB != 4096 || c[1].Progress == nil {
 		t.Fatalf("creates %+v", c)
 	}
@@ -97,7 +97,7 @@ func TestCreateBatchCancelQueued(t *testing.T) {
 	h.f.mu.Lock()
 	c := h.f.created
 	h.f.mu.Unlock()
-	if len(c) != 2 || *c[0].Index != 2 || *c[1].Index != 7 || c[0].Title != "" {
+	if len(c) != 2 || *c[0].Index != 6 || *c[1].Index != 8 || c[0].Title != "" {
 		t.Fatalf("creates %+v", c)
 	}
 }

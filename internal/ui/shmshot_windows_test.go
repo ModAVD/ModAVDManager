@@ -6,7 +6,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"image/png"
 	"io"
+	"net/http"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,7 +22,7 @@ func TestScreenshotSharedMemory(t *testing.T) {
 	h := newHarness(t, nil)
 	h.f.put(3, emu.StatusOnline)
 	frame := sharedFrame{pixels: []byte{12, 34, 56, 0}, width: 1, height: 1, stride: 4, number: 1}
-	shm, err := frame.png(rotation0)
+	shm, err := frame.png(rotation0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,6 +73,70 @@ func TestScreenshotSharedMemory(t *testing.T) {
 	if calls.Load() <= tried {
 		t.Fatal("shared memory was not retried")
 	}
+}
+
+func TestScreenshotThumbnail(t *testing.T) {
+	h := newHarness(t, nil)
+	h.f.put(3, emu.StatusOnline)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	h.s.shots.mu.Lock()
+	e := h.s.shots.entry(3)
+	e.rotation = &shotRotation{ctx: ctx, cancel: cancel, known: true, angle: rotation0}
+	h.s.shots.mu.Unlock()
+	const width, height = 640, 360
+	frame := sharedFrame{width: width, height: height, stride: width * 4, number: 1, pixels: make([]byte, width*height*4)}
+	var copies atomic.Int32
+	h.s.frame = func(_, _ string, _ uint32, skip func(sharedFrame) bool) (sharedFrame, error) {
+		if skip != nil && skip(frame) {
+			metadata := frame
+			metadata.pixels = nil
+			return metadata, nil
+		}
+		copies.Add(1)
+		return frame, nil
+	}
+	const full = "/api/instances/3/screenshot"
+	const large = full + "?format=thumbnail&edge=460&after="
+	const small = full + "?format=thumbnail&edge=230&after="
+	getFrame := func(url string, w, height int) string {
+		t.Helper()
+		r := h.do("GET", url, nil)
+		defer r.Body.Close()
+		if r.StatusCode != http.StatusOK || r.Header.Get("Content-Type") != "image/png" {
+			t.Fatalf("%s: got status %d and headers %v", url, r.StatusCode, r.Header)
+		}
+		cfg, err := png.DecodeConfig(r.Body)
+		if err != nil || cfg.Width != w || cfg.Height != height {
+			t.Fatalf("%s: got %dx%d (%v), want %dx%d", url, cfg.Width, cfg.Height, err, w, height)
+		}
+		id := r.Header.Get("X-Shot-Frame")
+		if id == "" {
+			t.Fatal("missing frame ID")
+		}
+		return id
+	}
+	largeID := getFrame(large, 512, 288)
+	expect(t, h.do("GET", large+largeID, nil), http.StatusNoContent, nil)
+	if copies.Load() != 1 {
+		t.Fatal("unchanged thumbnail copied its pixels again")
+	}
+	if fullID := getFrame(full+"?after="+largeID, width, height); fullID == largeID {
+		t.Fatal("thumbnail shares its frame ID with a full-size screenshot")
+	}
+	smallID := getFrame(small+largeID, 256, 144)
+	if smallID == largeID {
+		t.Fatal("thumbnail frame ID did not change on resize")
+	}
+	expect(t, h.do("GET", small+smallID, nil), http.StatusNoContent, nil)
+	h.s.shots.mu.Lock()
+	e.rotation.angle = rotation270
+	e.invalidateShotRotation()
+	h.s.shots.mu.Unlock()
+	if rotated := getFrame(small+smallID, 144, 256); rotated == smallID {
+		t.Fatal("thumbnail frame ID did not change on rotation")
+	}
+	expectError(t, h.do("GET", full+"?format=thumbnail&edge=1025", nil), http.StatusBadRequest, errs.InvalidArgument)
 }
 
 func TestScreenshotRawFrame(t *testing.T) {
@@ -137,7 +203,7 @@ func TestScreenshotWithoutSharedFrameStartsNoRotationWatcher(t *testing.T) {
 		return sharedFrame{}, errors.New("sharing is off")
 	}
 
-	if _, src, err := h.s.screenshot(t.Context(), 3, false); errs.CodeOf(err) != errs.Internal {
+	if _, src, err := h.s.screenshot(t.Context(), 3, false, 0); errs.CodeOf(err) != errs.Internal {
 		t.Fatalf("screenshot from %q: %v", src, err)
 	}
 	h.s.shots.mu.Lock()
@@ -189,12 +255,12 @@ func TestScreenshotReusesFirstFrameAndRetriesAfterRotation(t *testing.T) {
 	}
 
 	// the watcher has no rotation yet: the first frame does not wait for it
-	first, src, err := h.s.screenshot(t.Context(), 3, false)
+	first, src, err := h.s.screenshot(t.Context(), 3, false, 0)
 	if err != nil {
 		t.Fatalf("initial screenshot from %q: %v", src, err)
 	}
 	reads := readFrames.Load()
-	reused, src, err := h.s.screenshot(t.Context(), 3, false)
+	reused, src, err := h.s.screenshot(t.Context(), 3, false, 0)
 	if err != nil || !bytes.Equal(first, reused) || readFrames.Load() != reads {
 		t.Fatalf("second request from %q, err=%v, read %d more raw frames", src, err, readFrames.Load()-reads)
 	}
@@ -214,11 +280,11 @@ func TestScreenshotReusesFirstFrameAndRetriesAfterRotation(t *testing.T) {
 
 	// the rotation changes while a frame is read: that frame is dropped and a fresh one is turned the new way
 	h.s.shots.mu.Lock()
-	e.at = time.Time{}
+	e.full.at = time.Time{}
 	h.s.shots.mu.Unlock()
 	rotateOnRead.Store(true)
-	got, src, err := h.s.screenshot(t.Context(), 3, false)
-	want, encodeErr := after.png(rotation270)
+	got, src, err := h.s.screenshot(t.Context(), 3, false, 0)
+	want, encodeErr := after.png(rotation270, 0)
 	if err != nil || encodeErr != nil || !bytes.Equal(got, want) {
 		t.Fatalf("expected a fresh rotated frame, got %q (screenshot error %v, encoding error %v)", src, err, encodeErr)
 	}
@@ -246,14 +312,14 @@ func TestScreenshotUnknownRotationUsesInstanceSetting(t *testing.T) {
 
 	for i, angle := range map[int]displayRotation{3: rotation270, 4: rotation0} {
 		started := time.Now()
-		got, src, err := h.s.screenshot(t.Context(), i, false)
+		got, src, err := h.s.screenshot(t.Context(), i, false, 0)
 		if err != nil {
 			t.Fatalf("instance %d: %q, %v", i, src, err)
 		}
 		if waited := time.Since(started); waited > time.Second {
 			t.Fatalf("instance %d: the frame waited %v for the rotation", i, waited)
 		}
-		want, err := wide.png(angle)
+		want, err := wide.png(angle, 0)
 		if err != nil {
 			t.Fatal(err)
 		}

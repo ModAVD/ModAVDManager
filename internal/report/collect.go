@@ -26,9 +26,11 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/appproxy"
+	"modavd/internal/avd"
 	"modavd/internal/buildinfo"
 	"modavd/internal/components"
 	"modavd/internal/diagnostics"
+	"modavd/internal/emu"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/instsettings"
@@ -194,6 +196,7 @@ type collector struct {
 
 	instances         []string            // every <name>.ini in avd\
 	engines           map[int]engine.Kind // instances.<i>.engine; a missing index is classic
+	nextPlay          map[int]bool        // verified against the instance config
 	sdkDir            string              // as mas-avd.json / the root gives it (shown)
 	sdkSource         string
 	adbPort           int
@@ -210,8 +213,7 @@ type collector struct {
 	diagnosticBytes   map[int]int64
 	selectedMetadata  *jsonord.Value // filtered snapshot, used only for scoped reports
 	stagedLogcats     []stagedLogcat // the logcats in the package (emulatorLogs' copies and the fresh live snapshots), for arknightsLaunches
-	stagedLogs        []stagedLog    // the budgeted logs in the package: a later live snapshot may evict them
-	sharedLogBytes    int64          // bytes copied into the ordinary log pool (stagedLog.pool -1)
+	sharedLogBytes    int64          // bytes staged in the ordinary log pool, including live snapshots
 	stageError        error          // a partial file could not be removed; do not pack it
 }
 
@@ -505,19 +507,24 @@ func (c *collector) rootAndVersions() error {
 	}
 
 	c.section("模拟器版本")
-	emu, err := readProps(filepath.Join(c.sdk(), "emulator", "source.properties"))
-	if err != nil {
-		return err
-	}
-	c.L(fmt.Sprintf("emulator：Pkg.Revision=%s  Pkg.BuildId=%s", prop(emu, "Pkg.Revision"), prop(emu, "Pkg.BuildId")))
-	// The new engine's own version, when it is installed. A classic-only root prints nothing extra.
-	nextDir := filepath.Join(c.sdk(), "emulator", root.NextEngineDir)
-	if exists(nextDir) {
-		np, err := readProps(filepath.Join(nextDir, root.EngineProps))
+	emulatorDir := filepath.Join(c.sdk(), "emulator")
+	nextDir := filepath.Join(emulatorDir, root.NextEngineDir)
+	if !nextOnlyReportEngine(emulatorDir) {
+		emu, err := readProps(filepath.Join(emulatorDir, "source.properties"))
 		if err != nil {
 			return err
 		}
-		c.L(fmt.Sprintf("新引擎 emulator：Pkg.Revision=%s  Pkg.BuildId=%s", prop(np, "Pkg.Revision"), prop(np, "Pkg.BuildId")))
+		c.L(fmt.Sprintf("emulator：Pkg.Revision=%s  Pkg.BuildId=%s", prop(emu, "Pkg.Revision"), prop(emu, "Pkg.BuildId")))
+	}
+	// The new engine's own version, when it is installed. A classic-only root prints nothing extra.
+	if exists(nextDir) {
+		if !nextOnlyReportEngine(emulatorDir) {
+			np, err := readProps(filepath.Join(nextDir, root.EngineProps))
+			if err != nil {
+				return err
+			}
+			c.L(fmt.Sprintf("新引擎 emulator：Pkg.Revision=%s  Pkg.BuildId=%s", prop(np, "Pkg.Revision"), prop(np, "Pkg.BuildId")))
+		}
 		if mk, state := root.ReadEngineMarker(nextDir); state == root.EngineMarkerOK {
 			c.L(fmt.Sprintf("新引擎标记：version=%s base_commit=%s", mk.Version, mk.BaseCommit))
 		} else {
@@ -668,7 +675,42 @@ func (c *collector) features() error {
 	return nil
 }
 
+func nextOnlyReportEngine(emulatorDir string) bool {
+	return exists(filepath.Join(emulatorDir, root.NextEngineDir)) &&
+		!exists(filepath.Join(emulatorDir, "source.properties")) &&
+		!exists(filepath.Join(emulatorDir, "emulator.exe")) &&
+		!exists(filepath.Join(emulatorDir, "emulator-check.exe"))
+}
+
+func nextAccelerationOK(r RunResult, checkCode bool) bool {
+	return emu.AccelerationProbeOK(r.ExitCode, decodeText(r.Stdout)+"\n"+decodeText(r.Stderr), checkCode)
+}
+
 func (c *collector) accelCheck() error {
+	if c.sdkDir != "" && nextOnlyReportEngine(filepath.Join(c.sdk(), "emulator")) {
+		c.section("新引擎加速检查（emulator-check.exe accel）")
+		spec, _ := engine.For(engine.Next)
+		exe := filepath.Join(c.sdk(), "emulator", spec.Dir, spec.AccelCheck.Exe)
+		if spec.AccelCheck.Exe == "" || !exists(exe) {
+			c.L("跳过：没有新引擎加速检查程序")
+			return nil
+		}
+		r, err := c.h.Run(c.ctx, exe, spec.AccelCheck.Args, accelTimeout)
+		if err != nil {
+			return err
+		}
+		if r.TimedOut {
+			c.L("超时（30 秒），已放弃")
+			return nil
+		}
+		c.L("退出码：" + strconv.Itoa(r.ExitCode))
+		if nextAccelerationOK(r, spec.AccelCheck.Code) {
+			c.L("硬件加速可用")
+		} else {
+			c.L("硬件加速检查未通过")
+		}
+		return nil
+	}
 	c.section("emulator -accel-check")
 	if c.sdkDir == "" {
 		c.L(`跳过：没有 sdk\emulator`)
@@ -780,6 +822,7 @@ func (c *collector) instanceFiles() error {
 	// does. A missing engine key is classic.
 	instancesMeta := (&root.Root{Dir: c.root}).MetadataLoose().Obj().Get("instances").Obj()
 	c.engines = map[int]engine.Kind{}
+	c.nextPlay = map[int]bool{}
 	for k, ini := range inis {
 		name := c.instances[k]
 		kind := engine.Classic
@@ -859,6 +902,11 @@ func (c *collector) instanceFilesOf(avdDir string, ini fs.FileInfo, name string,
 		if err != nil {
 			return err
 		}
+		if i, ok := instanceIndexOf(name); ok && kind == engine.Next && c.nextPlay != nil {
+			image := avd.NewIni()
+			image.Set("image.sysdir.1", prop(cfg, "image.sysdir.1"))
+			c.nextPlay[i] = (&avd.Instance{Engine: kind, Config: image}).NextPlay()
+		}
 		c.L(fmt.Sprintf("%s：hw.ramSize=%s  hw.cpu.ncore=%s  hw.lcd=%sx%s density=%s  image.sysdir.1=%s", name,
 			prop(cfg, "hw.ramSize"), prop(cfg, "hw.cpu.ncore"), prop(cfg, "hw.lcd.width"), prop(cfg, "hw.lcd.height"),
 			prop(cfg, "hw.lcd.density"), prop(cfg, "image.sysdir.1")))
@@ -878,6 +926,9 @@ func (c *collector) instanceFilesOf(avdDir string, ini fs.FileInfo, name string,
 	}
 	if kind == engine.Next {
 		c.L("  只对经典引擎有意义的检查（截图共享内存残留、经典运行时文件）不适用")
+		for _, line := range c.adbKeyLines(dir) {
+			c.L(line)
+		}
 	}
 	if line := clocksourceLine(avdDir, name); line != "" {
 		c.L("  " + line)
@@ -1508,12 +1559,20 @@ func (c *collector) runningAndAdb() error {
 	if len(ls) == 0 {
 		c.L("没有")
 	}
+	if len(ls) > 0 {
+		if self := c.ownerSelfLine(uint32(os.Getpid())); self != "" {
+			c.L(self)
+		}
+	}
 	for _, a := range ls {
 		p := a.path
 		if p == "" {
 			p = "（路径读不到）"
 		}
 		c.L(fmt.Sprintf("端口 %d（%s）  pid %d  %s", a.port, a.addr, a.pid, p))
+		if who, ok := c.ownerText(a.pid); ok {
+			c.L("  " + who)
+		}
 	}
 	return nil
 }
@@ -1582,16 +1641,6 @@ type logCandidate struct {
 	stamp    string
 	len      int64
 	instance int // -1 means the ordinary shared pool
-}
-
-// stagedLog is one emulator log, logcat or bridge log copied into the package: what a later live snapshot may
-// evict, oldest first, to stay inside the same budget.
-type stagedLog struct {
-	pool  int    // logCandidate.instance: -1 the ordinary pool, else that diagnostic instance
-	kind  string // emu / logcat / bridge
-	stamp string
-	path  string
-	len   int64
 }
 
 func (c *collector) emulatorLogs() error {
@@ -1744,7 +1793,6 @@ func (c *collector) emulatorLogs() error {
 			used += got
 			copied += got
 			count++
-			c.stagedLogs = append(c.stagedLogs, stagedLog{pool: id, kind: k.kind, stamp: k.stamp, path: staged, len: got})
 			if k.kind == "logcat" {
 				// a running instance's logcat grows while it is copied: the copy ends where the file went on
 				c.stagedLogcats = append(c.stagedLogcats, stagedLogcat{instance: k.name, stamp: k.stamp, path: staged, truncated: end.Size() > got})
@@ -1805,6 +1853,8 @@ func (c *collector) emulatorLogs() error {
 	}
 
 	c.hostSamples(logDir, all)
+	c.shutdownTimingLogs(logDir, all)
+	c.bootTimingLogs(logDir, all)
 	c.clocksourceLogs(logDir, all)
 	c.kernelLogs(logDir, all, names)
 
@@ -2388,7 +2438,7 @@ var (
 // reads (logcatArgs in internal/emu), so the package gets what a running capture would have written.
 var liveLogcatArgs = []string{"-d", "-v", "threadtime", "-b", "main,system,crash,events"}
 
-// captureLiveLogcats stages a fresh logcat of each running selected instance before arknightsLaunches reads them.
+// captureLiveLogcats stages a fresh logcat of each selected running Next instance before arknightsLaunches reads them.
 // The resource watch writes its records into the guest's main buffer; a boot that started no host capture (the
 // next engine's log step is still pending on-device verification, ENGINE-DESIGN §3.3c) or whose capture file is
 // not copied yet would leave the package without the watch record of a failure that just happened. Only an
@@ -2416,7 +2466,12 @@ func (c *collector) captureLiveLogcats() {
 	}
 	stamp := c.now().Format("20060102-150405")
 	for _, t := range c.running {
-		if t.consolePort == 0 {
+		i, known := instanceIndexOf(t.name)
+		if !known || c.instanceEngine(i) != engine.Next || t.consolePort == 0 {
+			continue
+		}
+		if _, remaining := c.liveLogRoom(t.name); remaining <= 0 {
+			c.L(fmt.Sprintf("  %s：现场 logcat 没补采：日志预算已满", t.name))
 			continue
 		}
 		if why := c.permitOutlived(t.name); why != "" {
@@ -2465,96 +2520,46 @@ func (c *collector) captureLiveLogcats() {
 	}
 }
 
-// liveLogPool is the pool a live logcat of instance name is part of, and its budget: the instance's diagnostic
-// budget when diagnostics is on for it, the ordinary log budget otherwise, as emulatorLogs assigned the copies.
-func (c *collector) liveLogPool(name string) (pool int, capBytes int64) {
+// liveLogRoom counts copied logs and all earlier live snapshots. As in emulatorLogs, a diagnostic
+// instance has its own pool; all other instances share one.
+func (c *collector) liveLogRoom(name string) (pool int, remaining int64) {
 	if i, ok := diagnosticIndex(name); ok && c.diagnostics[i].Enabled {
-		return i, diagnosticLogCapBytes
+		return i, diagnosticLogCapBytes - c.diagnosticBytes[i]
 	}
-	return -1, logCapBytes
+	return -1, logCapBytes - c.sharedLogBytes
 }
 
-// logPoolUsed is the bytes already staged in pool.
-func (c *collector) logPoolUsed(pool int) int64 {
-	if pool >= 0 {
-		return c.diagnosticBytes[pool]
-	}
-	return c.sharedLogBytes
-}
-
-// setLogPoolUsed records the bytes staged in pool.
-func (c *collector) setLogPoolUsed(pool int, n int64) {
-	if pool >= 0 {
-		if c.diagnosticBytes == nil {
-			c.diagnosticBytes = map[int]int64{}
-		}
-		c.diagnosticBytes[pool] = n
-		return
-	}
-	c.sharedLogBytes = n
-}
-
-// stageLiveLogcat writes a fresh live logcat of instance name as file in the package, inside its pool's budget:
-// when the pool is full, older copied logs of the same pool are evicted first (logcats before emulator logs,
-// oldest first, as emulatorLogs drops them). It returns "" and no error when the budget leaves no room at all.
+// stageLiveLogcat clips only the incoming snapshot, never files already named in the summary.
+// Keep the prefix as for copied logcats: the classifier treats truncation as a missing end.
 func (c *collector) stageLiveLogcat(name, file string, data []byte) (path string, written int64, err error) {
-	pool, capBytes := c.liveLogPool(name)
-	used := c.logPoolUsed(pool)
-	size := int64(len(data))
-	if size > capBytes {
-		size = capBytes
-	}
-	var order []int
-	for i, k := range c.stagedLogs {
-		if k.pool == pool {
-			order = append(order, i)
-		}
-	}
-	sort.SliceStable(order, func(a, b int) bool {
-		ki, kj := c.stagedLogs[order[a]], c.stagedLogs[order[b]]
-		oi, oj := ki.kind != "logcat", kj.kind != "logcat"
-		if oi != oj {
-			return !oi
-		}
-		return cultureCompare(ki.stamp, kj.stamp) < 0
-	})
-	gone := map[int]bool{}
-	for _, i := range order {
-		if used+size <= capBytes {
-			break
-		}
-		k := c.stagedLogs[i]
-		if err := os.Remove(k.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return "", 0, err
-		}
-		used -= k.len
-		gone[i] = true
-		if k.kind == "logcat" {
-			c.stagedLogcats = slices.DeleteFunc(c.stagedLogcats, func(l stagedLogcat) bool { return l.path == k.path })
-		}
-	}
-	if len(gone) > 0 {
-		c.L(fmt.Sprintf("  日志预算不足，为现场 logcat 丢掉了最旧的 %d 份", len(gone)))
-	}
-	kept := c.stagedLogs[:0]
-	for i, k := range c.stagedLogs {
-		if !gone[i] {
-			kept = append(kept, k)
-		}
-	}
-	c.stagedLogs = kept
-	if size == 0 {
-		c.setLogPoolUsed(pool, used)
+	pool, remaining := c.liveLogRoom(name)
+	size := min(int64(len(data)), remaining)
+	if size <= 0 {
 		return "", 0, nil
 	}
 	p := filepath.Join(c.stage, root.LogsDir, file)
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return "", 0, err
 	}
-	if err := os.WriteFile(p, data[:size], 0o644); err != nil {
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
 		return "", 0, err
 	}
-	c.setLogPoolUsed(pool, used+size)
+	_, err = f.Write(data[:size])
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	if err != nil {
+		return "", 0, errors.Join(err, c.discardStageFile(p))
+	}
+	if pool < 0 {
+		c.sharedLogBytes += size
+	} else {
+		if c.diagnosticBytes == nil {
+			c.diagnosticBytes = map[int]int64{}
+		}
+		c.diagnosticBytes[pool] += size
+	}
 	return p, size, nil
 }
 
@@ -2734,10 +2739,17 @@ func (c *collector) live() error {
 			}
 		}
 		// not in the script: the per-app proxy's guest state and log, for the instances that have one set
-		if proxied[strings.ToLower(t.name)] {
+		configuredProxy := proxied[strings.ToLower(t.name)]
+		if i, known := instanceIndexOf(t.name); known && c.instanceEngine(i) == engine.Next {
+			if err := c.nextServiceDiagnostics(liveDir, t.name, serial, c.nextPlay[i], configuredProxy); err != nil {
+				c.L(fmt.Sprintf("  新引擎服务：写入失败：%s", errText(err)))
+			}
+		} else if known && c.instanceEngine(i) == engine.Classic && configuredProxy {
 			if err := c.liveCommand(liveDir, t.name, serial, "app-proxy", "shell", appProxyCommand, false); err != nil {
 				c.L("  app-proxy 出错：" + errText(err))
 			}
+		} else if configuredProxy {
+			c.L("  app-proxy：无法识别实例引擎，未读取代理文件。")
 		}
 		// The system's own crash and ANR records, readable as the ordinary shell user (no root), and optionally
 		// the full bug report. Their raw text is private diagnostics: it goes under crash/, never the publishable

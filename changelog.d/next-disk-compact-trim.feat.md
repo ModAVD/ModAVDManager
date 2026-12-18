@@ -1,2 +1,2 @@
-新引擎实例也能在开机后触发空间回收，关机后整理数据盘，减少已删文件占用的电脑空间。
-New engine instances can now request space reclaim after boot and compact the data disk after shutdown.
+新引擎在有 root 时支持开机后回收空间，也可关机后整理数据盘，减少宿主占用
+The new engine can reclaim space after boot with root and compact the disk after shutdown to free host storage

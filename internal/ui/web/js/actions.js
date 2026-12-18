@@ -75,6 +75,7 @@ function notify(job) {
     if (e.details?.reason === 'stopped') toast({ tone: 'info', title: t('已取消'), text: e.message });
     else toast({ tone: 'info', title: t('已停止等待'), text: t('{who}的模拟器会继续开机。', { who }) });
   }
+  else if (job.kind === 'bridge-restore' && r.next_bridge_restored) toast({ title: t('{who}已恢复原厂转译入口并开机', { who }) });
   else if (job.kind === 'bridge-restore') toast({ title: t('{who}已恢复执行桥并开机', { who }), text: t('已跳过这次更新。执行桥有新版本时会继续自动更新。') });
   else if (isBoot(job)) {
     const w = Math.max((r.warnings || []).length, (job.warnings || []).length);
@@ -89,8 +90,10 @@ function notify(job) {
     const failed = games.filter(g => g.error);
     const moved = games.filter(g => !g.error);
     const skipped = games.reduce((n, g) => n + (g.skipped_files || 0), 0);
-    const summary = [t('已导入 {n} 个应用', { n: moved.length }), skipped ? t('跳过 {n} 个读不了的文件', { n: skipped }) : ''].filter(Boolean).join('，');
+    const dirs = games.reduce((n, g) => n + (g.skipped_dirs?.length || 0), 0);
+    const summary = [t('已导入 {n} 个应用', { n: moved.length }), skipped ? t('跳过 {n} 个读不了的文件', { n: skipped }) : '', dirs ? t('跳过 {n} 个读不了的目录', { n: dirs }) : ''].filter(Boolean).join('，');
     if (failed.length) toast({ tone: 'warn', title: t('{who}的游戏只导入了一部分', { who }), text: summary + '。' + t('{n} 个应用没导入成功：{apps}', { n: failed.length, apps: failed.map(g => g.package).join('、') }) + ' ' + t('登录状态没有搬，请在新实例里重新登录。'), action: activity });
+    else if (dirs) toast({ tone: 'warn', title: t('{who}的游戏只导入了一部分', { who }), text: summary + '。' + t('登录状态没有搬，请在新实例里重新登录。'), action: activity });
     else toast({ title: t('游戏已导入到{who}', { who }), text: summary + '。' + t('登录状态没有搬，请在新实例里重新登录。') });
   }
   else if (job.kind === 'install') toast({ title: t('安装完成'), text: t('{who}装好了 {name}', { who, name: r.package || 'APK' }) });
@@ -151,8 +154,16 @@ async function run(i, kind, body, onErr = toastError) {
   }
 }
 
+let onStartQueued;
+export function setOnStartQueued(fn) { onStartQueued = fn; }
+
 // the manager boots with the window only (the server makes it so); there is no restart and no headless boot here
-export const start = (i) => run(i, 'start', {});
+export async function start(i) {
+  const inst = instance(i);
+  const job = await run(i, 'start', {});
+  if (job) onStartQueued?.(inst); // the boot job is already running; never wait for the hint
+  return job;
+}
 export const restoreBridge = (i) => run(i, 'bridge-restore', {});
 export const stop = (i, force = false) => run(i, 'stop', { force });
 export const cancelCreate = (i) => run(i, 'stop', { cancel_create: true });

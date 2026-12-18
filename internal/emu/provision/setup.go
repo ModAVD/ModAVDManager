@@ -1,0 +1,228 @@
+package provision
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"strings"
+	"time"
+
+	"modavd/internal/emu/contract"
+	emudiag "modavd/internal/emu/diag"
+	"modavd/internal/engine"
+	"modavd/internal/errs"
+	"modavd/internal/logx"
+)
+
+const (
+	DefaultCreateTimeout = 20 * time.Minute
+	bootTimeout          = 10 * time.Minute
+	SetupStopTimeout     = 3 * time.Minute
+)
+
+// Setup owns one initialization attempt. The caller holds that instance's
+// existing create lock until Run returns, including after reporting errors.
+type Setup struct {
+	Attempt  Attempt
+	Progress ProgressStore
+	Log      *logx.Logger
+}
+
+type SetupRequest struct {
+	Index         int
+	Resume        bool
+	Timeout       time.Duration
+	Progress      func(contract.Progress)
+	LogToInstance bool
+}
+
+// SetupPlan describes the installed image and present instance state, not side effects.
+type SetupPlan struct {
+	Engine                                                  engine.Kind
+	Linux, Initialized, Bridge, NextPlay, ExtendedNextSetup bool
+}
+
+// SetupEffects are the few operations that require the current Manager or guest.
+// Every callback is bound to the same instance before entering the workflow.
+type SetupEffects struct {
+	Plan               func() SetupPlan
+	StopLeftover       func(context.Context) error
+	Boot               func(context.Context, bool, time.Duration, func(contract.Progress)) (logPath string, err error)
+	Verify             func(context.Context, bool) error
+	Stop               func(context.Context) error
+	KeepRunningOnError func(error) bool
+	CurrentBootLog     func() string
+	NewestLog          func(time.Time) string
+	Complete           func(context.Context) error
+}
+
+func (setup Setup) Run(ctx context.Context, req SetupRequest, fx SetupEffects) error {
+	i := req.Index
+	// a log older than this attempt is from an earlier boot of the index: not this failure's
+	began := time.Now().Add(-2 * time.Second)
+	if err := setup.Attempt.Set(i, Creating, "", ""); err != nil {
+		return err
+	}
+	timeout := req.Timeout
+	if timeout <= 0 {
+		timeout = DefaultCreateTimeout
+	}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	canceled := setup.Attempt.WatchCancel(cctx, cancel, i)
+	defer func() {
+		cancel()
+		<-canceled
+		if err := os.Remove(setup.Attempt.CancelPath(i)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			setup.Log.Warnf("实例 %d 没清理新建取消标记: %v", i, err)
+		}
+	}()
+	// Publish the attempt before any qemu probe / leftover shutdown, so stop --all
+	// can find a resume even with no qemu. Before this point the new attempt is
+	// not published; target discovery is a snapshot, not a barrier to future creates.
+	if req.Resume {
+		if err := fx.StopLeftover(ctx); err != nil {
+			// the leftover being stopped booted earlier: its log is the one that matters
+			setup.recordFailure(i, err, fx.NewestLog(time.Time{}))
+			return err
+		}
+	}
+	planInput := fx.Plan()
+	bridge := planInput.Bridge
+	defer setup.Progress.Remove(i)
+	boot := StageBoot
+	if req.Resume {
+		boot = StageColdBoot // the instance has booted before
+	}
+	plan := Plan(boot, !planInput.Initialized, bridge, planInput.Linux)
+	what := "开机设置、宿主输入法、首次初始化"
+	if planInput.Linux {
+		what = "首次初始化"
+	}
+	if bridge {
+		what += "、arm64 执行桥"
+	}
+	k := planInput.Engine
+	if k == engine.Next {
+		plan = NextPlan(boot, false)
+		what = "首次初始化（关蓝牙）"
+		if planInput.NextPlay {
+			what = "Google Play 系统首次初始化"
+			if planInput.ExtendedNextSetup {
+				plan = NextPlan(boot, true)
+			}
+		}
+	}
+	prog := NewProgress(i, plan, fx.CurrentBootLog)
+	timing := NewTiming(setup.Attempt.Root, k, plan, time.Now(), DefaultCreateTimeout)
+	// The CLI has no manager log. Keep the whole trace across reboots and
+	// append after shutdown, when the emulator can no longer overwrite it.
+	var trace strings.Builder
+	traceProgress := ProgressTrace{Index: i, Line: func(line string) {
+		setup.Log.Infof("%s", line)
+		if req.LogToInstance {
+			trace.WriteString(emudiag.EmulatorLogLine(line))
+		}
+	}}
+	prog.OnEvent(func(ev contract.Progress) {
+		now := time.Now()
+		traceProgress.Observe(now, ev)
+		timing.Update(&ev, prog.Position(), now)
+		setup.Progress.Write(i, ev)
+		if req.Progress != nil {
+			req.Progress(ev)
+		}
+	})
+	prog.Stage("create", fmt.Sprintf("实例 %d：后台无头开机，做完%s后正常关机（一般几分钟）", i, what))
+	setup.Log.Infof("实例 %d 新建后的初始化：后台无头开机，做完%s后正常关机", i, what)
+
+	logFile, err := fx.Boot(cctx, !bridge, bootTimeout, prog.Boot)
+	defer func() {
+		traceProgress.Finish(time.Now())
+		if trace.Len() > 0 {
+			if logFile == "" {
+				logFile = fx.NewestLog(began)
+			}
+			emudiag.AppendEmulatorLogText(logFile, trace.String())
+		}
+	}()
+
+	if err == nil {
+		err = fx.Verify(cctx, bridge)
+	}
+	// An installer rollback may still need the running guest. All other outcomes shut it down on a separate deadline.
+	installerUnsafe := fx.KeepRunningOnError(err)
+	var stopErr error
+	if !installerUnsafe {
+		if err == nil {
+			prog.Stage("create_stop", fmt.Sprintf("实例 %d 初始化做完，先 sync 再正常关机", i))
+		} else {
+			prog.PausedAt("create_stop", fmt.Sprintf("实例 %d 初始化没做完，先 sync 再正常关机", i))
+		}
+		sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), SetupStopTimeout)
+		stopErr = fx.Stop(sctx)
+		scancel()
+		if err == nil && stopErr != nil {
+			err = errs.Wrap(errs.As(stopErr).Code, stopErr, fmt.Sprintf("实例 %d 初始化做完了，但没能正常关机: %s", i, errs.As(stopErr).Message))
+		}
+	}
+	if err == nil {
+		err = setup.Attempt.Finish(cctx, i)
+	}
+	if err != nil {
+		switch {
+		case installerUnsafe:
+		case ctx.Err() == nil && cctx.Err() == context.DeadlineExceeded:
+			err = errs.Wrap(errs.Timeout, err, fmt.Sprintf("实例 %d 新建后的初始化 %.0f 分钟没做完", i, timeout.Minutes()))
+		case ctx.Err() != nil && errs.CodeOf(err) != errs.Canceled:
+			err = errs.Wrap(errs.Canceled, err, "已取消")
+		}
+		// Start (including a bridge restart) can say it left qemu running. The
+		// cleanup above has since stopped it; persist the final state instead.
+		if errs.CodeOf(err) == errs.Canceled {
+			if stopErr == nil {
+				err = errs.Wrap(errs.Canceled, err, "新建初始化已取消，已关机")
+			} else {
+				// Keep the cancellation code, but do not hide that the cleanup could not
+				// confirm the shutdown: the emulator may still be running in the background.
+				err = errs.Wrap(errs.Canceled, err,
+					fmt.Sprintf("新建初始化已取消，但关机未确认：%s", errs.As(stopErr).Message))
+			}
+		}
+		if logFile == "" {
+			logFile = fx.NewestLog(began)
+		}
+		e := errs.As(err)
+		setup.recordFailure(i, err, logFile)
+		advice := e.Advice
+		if !installerUnsafe {
+			if errs.CodeOf(err) == errs.Canceled && stopErr != nil {
+				// The background emulator may still be running: confirm the shutdown before
+				// pointing the user at resuming or deleting the instance.
+				advice = fmt.Sprintf("先用 modavd stop %d 确认关机", i)
+			} else {
+				advice = fmt.Sprintf("用 modavd create --resume %d 重新初始化，或者 modavd delete %d --yes 删掉", i, i)
+			}
+		}
+		if logFile != "" {
+			advice += "；日志见 " + logFile
+		}
+		return &errs.Error{Code: e.Code, Message: fmt.Sprintf("ModAVD 实例 %d 新建失败：%s", i, e.Message),
+			Advice: advice, Cause: err}
+	}
+	prog.Stage("done", fmt.Sprintf("实例 %d 新建完成，已关机；第一次开机不用再做初始化", i))
+	if !req.Resume {
+		if err := SaveTiming(setup.Attempt.Root, k, timing); err != nil {
+			setup.Log.Debugf("create timing (%s): %v", k, err)
+		}
+	}
+	setup.Log.Infof("实例 %d 新建完成", i)
+	return fx.Complete(ctx)
+}
+
+func (setup Setup) recordFailure(i int, err error, logFile string) {
+	if writeErr := setup.Attempt.Set(i, Failed, errs.As(err).Message, logFile); writeErr != nil {
+		setup.Log.Warnf("实例 %d 没记下「新建失败」: %v", i, writeErr)
+	}
+}

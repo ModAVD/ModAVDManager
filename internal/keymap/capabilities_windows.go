@@ -23,12 +23,14 @@ const nextWindowProgram = windowrec.ProgramName
 func systemKeymapSnapshot(r *root.Root, index int) keymapSnapshot {
 	processes, err := host.ListProcesses()
 	return keymapSnapshot{
-		processes:   processes,
-		listErr:     err != nil,
-		command:     host.Process.CommandLine,
-		image:       host.Process.ImagePath,
-		nextQemu:    func(p host.Process) (bool, bool) { return adb.QemuNextOwnership(r, p, index) },
-		classicQemu: func(p host.Process) (bool, bool) { return adb.QemuInstanceOwnership(r, p, index) },
+		processes:      processes,
+		listErr:        err != nil,
+		command:        host.Process.CommandLine,
+		image:          host.Process.ImagePath,
+		nextQemu:       func(p host.Process) (bool, bool) { return adb.QemuNextOwnership(r, p, index) },
+		classicQemu:    func(p host.Process) (bool, bool) { return adb.QemuInstanceOwnership(r, p, index) },
+		windowProtocol: win.EmulatorWindowKeymapProtocol,
+		findProcess:    host.FindProcess,
 	}
 }
 
@@ -113,9 +115,9 @@ func nextLauncherExe(r *root.Root) string {
 // share one SDK. The engine's qemu is always headless and its launcher is not
 // the window, so neither is ever the target. qemuOwnership tells whether a qemu
 // is this instance's (its runtime file) or confirmed to be another instance's.
-// The window program does not write a capability report yet (E20), so a found
-// one is "unknown"; so is a running engine or one whose processes cannot be
-// read, and only an instance with nothing running is "offline".
+// "live" describes the verified target, not its capabilities: the caller still
+// has to check the report and the live HWND property. A headless or uncertain
+// instance has no target; only an instance with nothing running is "offline".
 func findNextKeymapProcess(r *root.Root, index int, processes []host.Process,
 	command func(host.Process) ([]string, error), image func(host.Process) (string, error),
 	qemuOwnership func(host.Process) (ours, other bool)) (host.Process, string) {
@@ -198,21 +200,10 @@ func findNextKeymapProcess(r *root.Root, index int, processes []host.Process,
 		}
 	}
 	if window.PID != 0 {
-		return window, "unknown"
+		return window, "live"
 	}
 	if running || uncertain {
 		return host.Process{}, "unknown"
 	}
 	return host.Process{}, "offline"
-}
-
-func liveWindowSupportsProtocol(p host.Process) bool {
-	if p.Created == 0 || !strings.EqualFold(p.Name, root.CurrentPlatform().QEMU) {
-		return false
-	}
-	if !win.EmulatorWindowKeymapProtocol(p.PID) {
-		return false
-	}
-	current, ok := host.FindProcess(p.PID)
-	return ok && current.Created == p.Created
 }

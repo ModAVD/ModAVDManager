@@ -4,7 +4,7 @@ import { api, request } from './api.js';
 import { h, showError } from './dom.js';
 import { openDialog, toastError } from './ui.js';
 import { instance } from './store.js';
-import { quoted, fmtBytes } from './format.js';
+import { quoted, fmtBytes, importPartialHint, importUnreadableHint } from './format.js';
 import { importGames } from './actions.js';
 import { estimateText, estimatingText } from './import-eta.js';
 
@@ -163,7 +163,8 @@ export async function openGameImport(i) {
           let text = typeof item === 'string' ? pkg : (item.name || pkg) + '（' + pkg + '）';
           if (typeof item !== 'string') {
             text += t('，安装包 {apk}，资源 {res}', { apk: fmtBytes(item.apk_bytes), res: fmtBytes(item.resource_bytes) });
-            if (item.skipped_files) text += t('，{n} 个文件读不了会跳过', { n: item.skipped_files });
+            if (item.skipped_files) text += importUnreadableHint(item.skipped_files);
+            if (item.skipped_dirs?.length) text += '，' + importPartialHint(item.skipped_dirs);
           }
           input.onchange = () => { ok.disabled = !games.some(g => g.input.checked); showEstimate(selectedSource); };
           list.append(h('label', { class: 'game-import-app' }, input, ' ', text, h('br')));

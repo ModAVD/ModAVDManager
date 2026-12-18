@@ -47,3 +47,11 @@ func TestAppRootCommand(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+func TestAppRootInvalidSettingsShowPending(t *testing.T) {
+	var b strings.Builder
+	formatAppRoot(&b, &emu.AppRootStatus{Setting: "auto", SettingsInvalid: true, CleanupPending: true})
+	if got := b.String(); !strings.Contains(got, "不能自动") || !strings.Contains(got, "待撤销") || strings.Contains(got, "root：关") {
+		t.Fatalf("pending revocation looked off: %q", got)
+	}
+}

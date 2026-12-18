@@ -3,7 +3,7 @@ import { h, btn, showError } from './dom.js';
 import { enumComma, t } from './i18n.js';
 import { openDialog } from './ui.js';
 
-export function openVendorKeymapImport(path, revision, onImport, download) {
+export function openVendorKeymapImport(path, revision, onImport, download, next = false) {
   const vendor = h('select', { class: 'input' },
     h('option', { value: 'ldplayer', text: t('雷电') }),
     h('option', { value: 'mumu', text: t('MuMu（仅预览）') }));
@@ -74,7 +74,7 @@ export function openVendorKeymapImport(path, revision, onImport, download) {
     reviewed = { source, params, result };
     if (result.viewport) sourceDisplay.textContent = t('源画面 {width} × {height}，旋转 {rotation}°', result.viewport);
     rows.replaceChildren(...result.rows.map(row => previewRow(row, result.viewport,
-      result.draftHash && row.rewrite && rewriteOption(row, chooseRewrite))));
+      result.draftHash && row.rewrite && rewriteOption(row, chooseRewrite, next), next)));
     report.hidden = false;
     updateSelection();
   }));
@@ -244,7 +244,7 @@ export function openVendorKeymapImport(path, revision, onImport, download) {
   }
 }
 
-function rewriteOption(row, choose) {
+function rewriteOption(row, choose, next) {
   const action = row.rewrite;
   let text;
   if (action.type === 'sequence' && action.steps?.length === 3) {
@@ -254,14 +254,15 @@ function rewriteOption(row, choose) {
       first: first.durationMs, wait: wait.durationMs, last: last.durationMs,
     });
   } else if (action.type === 'guestKey' && action.key === 'ESCAPE' && action.mode === 'hold') {
-    text = t('改写为按住客体 Esc。长按可能重复，失焦或短按客体 Esc 时会松开。');
+    text = next ? t('改写为按住 Android 返回。失焦或短按返回时会松开。')
+      : t('改写为按住客体 Esc。长按可能重复，失焦或短按客体 Esc 时会松开。');
   } else return null;
   const check = h('input', { type: 'checkbox' });
   check.addEventListener('change', () => choose(row.row, check.checked));
   return h('div', null, h('label', null, check, ' ', text));
 }
 
-function previewRow(row, viewport, rewrite) {
+function previewRow(row, viewport, rewrite, next) {
   const kind = controlName(row.kind);
   const point = row.sourcePoint;
   const hasPoint = Array.isArray(point) && point.length === 2 && point.every(Number.isInteger)
@@ -279,7 +280,7 @@ function previewRow(row, viewport, rewrite) {
       features.length > 0 && h('div', { text: features.join(enumComma()) }),
       references.length > 0 && h('div', { text: t('引用 {keys}', { keys: references.join(enumComma()) }) })),
     h('td', { text: keys.map(keyName).join(enumComma()) }),
-    h('td', null, rowDecision(row),
+    h('td', null, rowDecision(row, next),
       row.macroBasis && h('div', { text: t('宏基准 {width} × {height}', row.macroBasis) }),
       hasPoint && h('div', { text: t('源画面落点（{x}, {y}）', { x: point[0], y: point[1] }) }),
       row.macroTimeline?.length > 0 && macroTimeline(row.macroTimeline),
@@ -397,7 +398,7 @@ function macroDiagnostic(code) {
   }
 }
 
-function rowDecision(row) {
+function rowDecision(row, next) {
   if (row.supported) return t('可转换');
   switch (row.reason) {
     case 'unsupported_trigger': return t('按键格式不受支持');
@@ -410,7 +411,7 @@ function rowDecision(row) {
     case 'unverified_behavior': return t('该操作的行为尚未验证');
     case 'incompatible_shared_touch':
       return row.diagnostics?.some(d => d.code === row.reason) ? '' : macroDiagnostic(row.reason);
-    case 'runtime_capability_required': return t('当前实例未确认支持客体 Escape');
+    case 'runtime_capability_required': return next ? t('当前实例未确认支持 Android 返回') : t('当前实例未确认支持客体 Escape');
     case 'incompatible_key_cancel': return t('雷电在失焦后仍保持 Escape 按下');
     case 'incompatible_retrigger': return t('运行时重按行为不兼容');
     default: return row.kind === 'ClassKeyboardDisc' ? t('此雷电方向盘模式不受支持') : t('操作类型不受支持');

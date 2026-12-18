@@ -16,16 +16,14 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/root"
+	"modavd/internal/windowrec"
 )
 
 const (
-	capabilityLimit = 16 << 10
-	guestKeyV1      = "guestKey.v1"
-	guestKeyEscape  = "ESCAPE"
-	// nextWindowKeymapUnsupported: why a new-engine instance has no keymap
-	// capabilities. Its window is the manager's window program, which does not
-	// support key mapping yet (E20).
-	nextWindowKeymapUnsupported = "新引擎的窗口程序还不支持按键映射"
+	capabilityLimit            = 16 << 10
+	guestKeyV1                 = "guestKey.v1"
+	guestKeyEscape             = "ESCAPE"
+	nextWindowKeymapUnverified = "未核验新引擎窗口的按键映射能力"
 )
 
 type Capabilities struct {
@@ -73,13 +71,17 @@ func (c capabilityRecord) result(source string) Capabilities {
 // keymap target finder needs. Tests replace it to run the same path as
 // CapabilitiesFor with a fixed table.
 type keymapSnapshot struct {
-	processes   []host.Process
-	listErr     bool
-	command     func(host.Process) ([]string, error)
-	image       func(host.Process) (string, error)
-	nextQemu    func(host.Process) (ours, other bool)
-	classicQemu func(host.Process) (ours, other bool)
+	processes      []host.Process
+	listErr        bool
+	command        func(host.Process) ([]string, error)
+	image          func(host.Process) (string, error)
+	nextQemu       func(host.Process) (ours, other bool)
+	classicQemu    func(host.Process) (ours, other bool)
+	windowProtocol func(uint32) bool
+	findProcess    func(uint32) (host.Process, bool)
 }
+
+var snapshotForKeymap = systemKeymapSnapshot
 
 func CapabilitiesFor(r *root.Root, index int) (Capabilities, error) {
 	if _, err := avd.Get(r, index); err != nil {
@@ -88,7 +90,7 @@ func CapabilitiesFor(r *root.Root, index int) (Capabilities, error) {
 	if !root.CurrentPlatform().Windows() {
 		return capabilityRecord{}.result("unknown"), nil
 	}
-	_, c := capabilitiesForSnapshot(r, index, systemKeymapSnapshot(r, index))
+	_, c := capabilitiesForSnapshot(r, index, snapshotForKeymap(r, index))
 	return c, nil
 }
 
@@ -104,39 +106,53 @@ func capabilitiesForSnapshot(r *root.Root, index int, s keymapSnapshot) (host.Pr
 		return host.Process{}, capabilityRecord{}.result("unknown")
 	}
 	if s.listErr {
-		return host.Process{}, capabilitiesForProcess(r, index, kind, host.Process{}, "unknown")
+		return host.Process{}, capabilitiesForProcess(r, index, kind, host.Process{}, "unknown", s)
 	}
 	process, source := findKeymapTarget(r, index, kind, s)
-	return process, capabilitiesForProcess(r, index, kind, process, source)
+	return process, capabilitiesForProcess(r, index, kind, process, source, s)
 }
 
-func capabilitiesForProcess(r *root.Root, index int, kind engine.Kind, p host.Process, source string) Capabilities {
-	// The new engine's window is the manager's window program, and that program
-	// does not write a capability report yet (E20). Nothing is known about its
-	// key mapping, so no qemu or launcher capabilities are read for it either:
-	// qemu is always headless there.
+func capabilitiesForProcess(r *root.Root, index int, kind engine.Kind, p host.Process, source string, s keymapSnapshot) Capabilities {
+	if source == "live" {
+		c := liveCapabilities(Path(r, index), index, p)
+		if (len(c.Execute) > 0 || len(c.Edit) > 0) && liveWindowSupportsProtocol(kind, p, s) {
+			return c
+		}
+	}
 	if kind == engine.Next {
-		if source == "live" {
+		// Old Fishtank binaries carry the classic .mdkey even though the
+		// gRPC window cannot execute mappings. No static or stale live report
+		// can establish Next support for another launch.
+		if source != "offline" {
 			source = "unknown"
 		}
 		c := capabilityRecord{}.result(source)
-		c.Reason = nextWindowKeymapUnsupported
+		c.Reason = nextWindowKeymapUnverified
 		return c
 	}
-	switch source {
-	case "offline":
+	if source == "offline" {
 		target, err := r.PreviewLaunchRuntime()
 		if err != nil {
 			return capabilityRecord{}.result("unknown")
 		}
 		return diskCapabilities(target.EmulatorExe())
-	case "live":
-		c := liveCapabilities(Path(r, index), index, p)
-		if (len(c.Execute) > 0 || len(c.Edit) > 0) && liveWindowSupportsProtocol(p) {
-			return c
-		}
 	}
 	return capabilityRecord{}.result(source)
+}
+
+// The finder has verified this instance's process. Require its own live main
+// HWND property and recheck process identity after reading that property.
+func liveWindowSupportsProtocol(kind engine.Kind, p host.Process, s keymapSnapshot) bool {
+	exe := root.CurrentPlatform().QEMU
+	if kind == engine.Next {
+		exe = windowrec.ProgramName
+	}
+	if p.PID == 0 || p.Created == 0 || !strings.EqualFold(p.Name, exe) ||
+		s.windowProtocol == nil || s.findProcess == nil || !s.windowProtocol(p.PID) {
+		return false
+	}
+	current, ok := s.findProcess(p.PID)
+	return ok && current.PID == p.PID && current.Created == p.Created && strings.EqualFold(current.Name, exe)
 }
 
 // The editor writes beside its own document. Its report must describe this
@@ -267,4 +283,26 @@ func CheckLaunch(r *root.Root, index int, emulatorExe string) (attach bool, err 
 		return false, nil
 	}
 	return false, errs.New(errs.Unsupported, "当前模拟器组件无法执行所选按键方案的 Escape 动作").WithAdvice("请更新模拟器组件，或在管理器中停用按键映射或切换方案后再启动")
+}
+
+// CheckNextLaunch hands over an empty or basic profile so Fishtank can publish
+// its real receipt. A selected Android Back profile needs a build with provable Next
+// keyboard support. Neither the classic PE section nor a report from another
+// process can prove that before this Fishtank starts.
+func CheckNextLaunch(r *root.Root, index int) (bool, error) {
+	doc, err := read(Path(r, index))
+	if err != nil {
+		// Do not hand unchecked data to Qt. The two parsers do not
+		// necessarily reject the same errors (e.g. duplicate JSON keys).
+		// The caller still opens the window and logs the reason.
+		return false, err
+	}
+	i := findProfile(doc.Profiles, doc.ActiveProfileID)
+	if i < 0 || !requiresGuestKey(doc.Profiles[i]) {
+		return true, nil
+	}
+	if !doc.Enabled {
+		return false, nil
+	}
+	return false, errs.New(errs.NotReady, "新引擎窗口尚未确认支持 Android 返回动作，请先停用映射或选择不含返回动作的方案再启动窗口")
 }

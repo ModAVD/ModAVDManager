@@ -3,6 +3,7 @@
 package win
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -66,15 +67,32 @@ func TryLock(path string) (*FileLock, bool, error) {
 
 // Lock waits up to timeout for the lock (polling every 100 ms). ok=false on timeout.
 func Lock(path string, timeout time.Duration) (*FileLock, bool, error) {
+	return LockContext(context.Background(), path, timeout)
+}
+
+// LockContext gives up without taking the lock if the caller cancels.
+func LockContext(ctx context.Context, path string, timeout time.Duration) (*FileLock, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
 	f, err := openLockFile(path)
 	if err != nil {
 		return nil, false, err
 	}
 	deadline := time.Now().Add(timeout)
 	for {
+		if err := ctx.Err(); err != nil {
+			f.Close()
+			return nil, false, err
+		}
 		ok, err := lockFile(f)
 		if ok {
-			return &FileLock{f: f}, true, nil
+			l := &FileLock{f: f}
+			if err := ctx.Err(); err != nil {
+				l.Unlock()
+				return nil, false, err
+			}
+			return l, true, nil
 		}
 		if err != nil {
 			f.Close()
@@ -85,7 +103,14 @@ func Lock(path string, timeout time.Duration) (*FileLock, bool, error) {
 			f.Close()
 			return nil, false, nil
 		}
-		time.Sleep(min(lockPollInterval, left))
+		timer := time.NewTimer(min(lockPollInterval, left))
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			f.Close()
+			return nil, false, ctx.Err()
+		}
 	}
 }
 

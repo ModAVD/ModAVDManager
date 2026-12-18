@@ -12,6 +12,7 @@ import (
 	"modavd/internal/emu"
 	"modavd/internal/errs"
 	"modavd/internal/i18n"
+	"modavd/internal/logx"
 )
 
 func TestDisplayWidth(t *testing.T) {
@@ -115,10 +116,9 @@ func TestFormatListKernelSU(t *testing.T) {
 	}
 }
 
-// TestFormatListPlayStore (ModAVD/ModAVD#298): an instance with the Google Play Store says so in 备注, after the
-// other notes; a partial install and an instance without the store say nothing. The English table translates it.
-// --json is unchanged: the same play_store field, no note.
-func TestFormatListPlayStore(t *testing.T) {
+// TestFormatListNoPlayStoreNote: the Google Play Store is no longer marked in 备注 (both engines bring it or can
+// install it); the other notes stay, and --json still has the play_store fields.
+func TestFormatListNoPlayStoreNote(t *testing.T) {
 	alone := sampleInstance(0)
 	alone.Status, alone.Initialized, alone.PlayStore = emu.StatusOffline, true, true
 	with := sampleInstance(1)
@@ -132,22 +132,22 @@ func TestFormatListPlayStore(t *testing.T) {
 	formatList(&buf, r)
 	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
 	rows := lines[len(lines)-4:]
-	if !strings.HasSuffix(rows[0], "  已装 Google Play 商店") {
-		t.Errorf("store alone: %q", rows[0])
+	if !strings.HasSuffix(rows[0], "60") {
+		t.Errorf("store alone, no note wanted: %q", rows[0])
 	}
-	if !strings.HasSuffix(rows[1], "  正在开机，未初始化，软件渲染，已装 Google Play 商店") {
-		t.Errorf("store with other notes: %q", rows[1])
+	if !strings.HasSuffix(rows[1], "  正在开机，未初始化，软件渲染") {
+		t.Errorf("other notes stay: %q", rows[1])
 	}
 	for _, row := range rows[2:] {
 		if strings.Contains(row, "商店") || !strings.HasSuffix(row, "60") {
-			t.Errorf("no store, nothing in 备注: %q", row)
+			t.Errorf("nothing in 备注: %q", row)
 		}
 	}
 
 	buf.Reset()
 	formatList(i18n.Writer(&buf, i18n.English), r)
-	if out := buf.String(); !strings.Contains(out, "  Google Play Store installed\n") ||
-		!strings.Contains(out, "Software rendering, Google Play Store installed\n") || i18n.HasHan(out) {
+	if out := buf.String(); strings.Contains(out, "Google Play Store installed") ||
+		!strings.Contains(out, "Starting, Not initialized, Software rendering\n") || i18n.HasHan(out) {
 		t.Errorf("English:\n%s", out)
 	}
 
@@ -526,5 +526,31 @@ func TestErrorOutput(t *testing.T) {
 	}
 	if !strings.HasPrefix(buf.String(), `{"ok":false,"error":{"code":"internal"`) {
 		t.Errorf("fallback: %q", buf.String())
+	}
+}
+
+func TestCreateProgressLoggerKeepsBootTransitionAtInfo(t *testing.T) {
+	for _, level := range []logx.Level{logx.Info, logx.Debug} {
+		var out strings.Builder
+		report := createProgressLogger(logx.New(logx.TextSink(&out, level)), "[1/2] ")
+		for _, p := range []emu.Progress{
+			{Step: "boot", Message: "first wait", Done: 1, Total: 10},
+			{Step: "boot", Message: "repeat wait", Done: 2, Total: 10},
+			{Step: "boot", Message: "安卓已开机（12.3 秒）", Done: 2, Total: 10, BootComplete: true},
+			{Step: "launch", Message: "next launch", Done: 3, Total: 10},
+			{Step: "boot", Message: "second boot", Done: 4, Total: 10},
+			{Step: "done", Message: "completed", Done: 10, Total: 10},
+		} {
+			report(p)
+		}
+		logs := out.String()
+		for _, message := range []string{"first wait", "安卓已开机（12.3 秒）", "next launch", "second boot", "completed"} {
+			if !strings.Contains(logs, message) {
+				t.Errorf("missing %q in %q", message, logs)
+			}
+		}
+		if strings.Contains(logs, "repeat wait") != (level == logx.Debug) {
+			t.Errorf("level %v: %q", level, logs)
+		}
 	}
 }

@@ -11,8 +11,11 @@ import (
 	"strings"
 	"testing"
 
+	"modavd/internal/avd"
+	"modavd/internal/buildinfo"
 	"modavd/internal/components"
 	"modavd/internal/emu"
+	"modavd/internal/engine"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
 )
@@ -94,7 +97,7 @@ func TestComponentsStatusImageChoice(t *testing.T) {
 		if len(data["components"].([]any)) != 6 {
 			t.Errorf("components = %v", data["components"])
 		}
-		for _, want := range []string{"系统镜像（二选一，装一种就行）：", "  ✗ " + root.SystemImageName + " 未安装", "  ✗ " + root.NextSystemImageName + " 未安装"} {
+		for _, want := range []string{"系统镜像：", "  ✗ " + root.SystemImageName + " 未安装", "  ✗ " + root.NextSystemImageName + " 未安装"} {
 			if !strings.Contains(human, want) {
 				t.Errorf("human output has no %q: %q", want, human)
 			}
@@ -144,10 +147,34 @@ func TestComponentsStatusUnchangedForAndroid14(t *testing.T) {
 			if !reflect.DeepEqual(data["components"], componentsAsJSON(t, emu.ComponentStatuses(r.Components()))) {
 				t.Errorf("components differ from the classic list: %v", data["components"])
 			}
-			if strings.Contains(human, "二选一") {
+			if strings.Contains(human, "系统镜像：") {
 				t.Errorf("human output: %q", human)
 			}
 		})
+	}
+}
+
+func TestWindowsCreateHelpAndLegacyAlias(t *testing.T) {
+	h := newHarness()
+	res := h.run(t, nil, "help", "create")
+	help := res.stdout + res.stderr
+	if res.code != 0 || !strings.Contains(help, "新建只支持 Android 17") || !strings.Contains(help, "新建 Android 17 实例时没有作用") ||
+		strings.Contains(help, "经典引擎还会装") || strings.Contains(help, "经典引擎的内存和核数只能") || strings.Contains(help, "[--no-bridge]") {
+		t.Fatalf("misleading Windows create help: %d, %s", res.code, help)
+	}
+	var got []emu.CreateRequest
+	h.fake.create = func(req emu.CreateRequest) (*emu.InstanceInfo, error) {
+		got = append(got, req)
+		i := sampleInstance(1)
+		return &i, nil
+	}
+	if res = h.run(t, nil, "create", "--engine", "classic", "--no-bridge"); res.code != 2 ||
+		!strings.Contains(res.stderr, avd.ClassicCreationRetired) || len(got) != 0 {
+		t.Fatalf("Classic must be refused explicitly before creating: %+v, %v", res, got)
+	}
+	if res = h.run(t, nil, "create", "--no-bridge"); res.code != 0 || len(got) != 1 ||
+		got[0].Engine != engine.Next || !got[0].NoBridge {
+		t.Fatalf("Next default / legacy alias changed: %+v, %v", res, got)
 	}
 }
 
@@ -164,9 +191,9 @@ func componentsAsJSON(t *testing.T, comps []emu.ComponentStatus) []any {
 	return out
 }
 
-// TestComponentsFetchDefaultIsClassicWhateverIsInstalled: components fetch without --engine fetches the classic set on
-// every root, Android 17 only included; --engine next stays the opt-in for Android 17.
-func TestComponentsFetchDefaultIsClassicWhateverIsInstalled(t *testing.T) {
+// TestComponentsFetchIsNextOnly: components fetch without --engine requests the Next set on every Windows root;
+// --engine classic is refused whatever image is installed.
+func TestComponentsFetchIsNextOnly(t *testing.T) {
 	for _, c := range []struct {
 		name                string
 		classicImg, nextImg bool
@@ -174,17 +201,78 @@ func TestComponentsFetchDefaultIsClassicWhateverIsInstalled(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			h := newHarness()
 			h.useRoot(imageRoot(t, c.classicImg, c.nextImg, true))
+			calls := 0
 			var got components.Options
 			h.fetch = func(_ context.Context, _ *root.Root, o components.Options) (*components.Result, error) {
+				calls++
 				got = o
 				return &components.Result{}, nil
 			}
-			if res := h.run(t, nil, "--quiet", "components", "fetch", "--accept-license"); res.code != 0 || got.EngineNext {
+			if res := h.run(t, nil, "--quiet", "components", "fetch", "--accept-license"); res.code != 0 || !got.EngineNext {
 				t.Fatalf("default fetch: exit %d, %+v, %q", res.code, got, res.stderr)
 			}
-			if res := h.run(t, nil, "--quiet", "components", "fetch", "--engine", "next", "--accept-license"); res.code != 0 || !got.EngineNext {
-				t.Fatalf("--engine next: exit %d, %+v, %q", res.code, got, res.stderr)
+			res := h.run(t, nil, "--quiet", "components", "fetch", "--engine", "classic", "--accept-license")
+			if res.code != 2 || calls != 1 || !strings.Contains(res.stderr, avd.ClassicCreationRetired) {
+				t.Fatalf("--engine classic: exit %d, %d fetches, %q", res.code, calls, res.stderr)
 			}
 		})
+	}
+}
+
+// On a declared Next-only layout the CLI computes a Next fetch and Next create
+// request; intercept them before a download or a boot. "version" remains the
+// manager binary/version-protocol response, not the SDK package version.
+func TestNextOnlyCLIPlanning(t *testing.T) {
+	r := imageRoot(t, false, true, true)
+	dir := filepath.Join(r.RuntimeSDK(), "emulator")
+	if err := os.Remove(filepath.Join(dir, "emulator.exe")); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range (root.WindowLayout{Standalone: true}).RequiredFiles() {
+		name := filepath.Join(dir, root.StandaloneWindowDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte("window fixture"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifest := []byte(`{"schema":1,"version":"1.0.0","window":{"file":"window/fishtank.exe"},"engine_next":{"version":"0.50.1","base_commit":"0123456789abcdef"},"files":{"sdk/emulator/engine-next/emulator.exe":{}}}`)
+	if err := os.WriteFile(r.ManifestPath(), manifest, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !r.NextOnlyPackage() || r.EmulatorPresent() {
+		t.Fatal("fixture must be Next-only, without a classic emulator")
+	}
+	h := newHarness()
+	h.useRoot(r)
+	h.fetch = func(_ context.Context, actual *root.Root, o components.Options) (*components.Result, error) {
+		if actual != r || !o.EngineNext {
+			t.Fatalf("fetch plan: root %v, Next=%t", actual == r, o.EngineNext)
+		}
+		return &components.Result{}, nil
+	}
+	if res := h.run(t, nil, "components", "fetch", "--accept-license"); res.code != 0 {
+		t.Fatalf("fetch plan: %s", res.stderr)
+	}
+	h.fake.create = func(req emu.CreateRequest) (*emu.InstanceInfo, error) {
+		spec, err := avd.EngineSpec(req.Engine)
+		if err != nil || spec.Kind != engine.Next {
+			t.Fatalf("create plan: %q, %v", req.Engine, err)
+		}
+		if _, _, _, err := avd.ValidateOptionsFor(spec.Kind, req.MemoryMB, req.CPU, req.DataPartitionGB); err != nil {
+			t.Fatalf("create preflight options: %v", err)
+		}
+		in := sampleInstance(1)
+		return &in, nil
+	}
+	if res := h.run(t, nil, "create", "--json"); res.code != 0 {
+		t.Fatalf("create plan: %s", res.stderr)
+	}
+	res := h.run(t, nil, "version", "--json")
+	var envelope struct{ Data VersionResult }
+	if err := json.Unmarshal([]byte(res.stdout), &envelope); res.code != 0 || err != nil ||
+		envelope.Data.Version != buildinfo.Version || envelope.Data.Protocol != buildinfo.Protocol {
+		t.Fatalf("binary version: exit %d, %s, %v", res.code, res.stdout, err)
 	}
 }

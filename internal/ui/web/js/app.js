@@ -7,6 +7,7 @@ import { api, connectEvents } from './api.js';
 import { initUI, toast } from './ui.js';
 import { initGrid, renderGrid, viewState, setView } from './cards.js';
 import { setBootGateOpeners } from './bootgate.js';
+import { maybeShowClassicHint } from './classic-hint.js';
 import { openCreate, openSettings, openDelete, openDeleteMany } from './forms.js';
 import { openComponentFetch } from './diagnostics.js';
 import { openProxy } from './proxy.js';
@@ -87,6 +88,9 @@ addEventListener('keydown', (e) => { if (NAV_KEYS.has(e.key)) document.documentE
 addEventListener('pointerdown', () => document.documentElement.classList.remove('kbd'), true);
 
 initUI();
+A.setOnStartQueued((inst) => {
+  void maybeShowClassicHint(inst, async (i) => (await import('./game-import.js')).openGameImport(i));
+});
 // a blocked 开机's way out (bootgate.js): the 组件 page, the new engine's download, or a toast
 setBootGateOpeners({ openComponents, openComponentFetch, toast });
 initGrid($('grid'));
