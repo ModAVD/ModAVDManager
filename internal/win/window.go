@@ -169,10 +169,11 @@ var procGetForegroundWindow = moduser32.NewProc("GetForegroundWindow")
 
 // WindowState is EmulatorWindowState's answer (host.WindowState has the same fields).
 type WindowState struct {
-	Windows    int
-	Visible    bool
-	Minimized  bool
-	Foreground bool
+	Windows         int
+	Visible         bool
+	Minimized       bool
+	Foreground      bool
+	ForegroundKnown bool
 }
 
 // EmulatorWindowState reads emulator process pid's main window (the emulator window that is not the side toolbar):
@@ -219,8 +220,10 @@ func windowStateOf(pid uint32, find func(uint32) ([]uintptr, error), toolbar fun
 	}
 	if fg, _, _ := procGetForegroundWindow.Call(); fg != 0 && len(found) > 0 {
 		var fgPID uint32
-		procGetWindowThreadProcessId.Call(fg, uintptr(unsafe.Pointer(&fgPID)))
-		s.Foreground = fgPID == pid
+		if thread, _, _ := procGetWindowThreadProcessId.Call(fg, uintptr(unsafe.Pointer(&fgPID))); thread != 0 && fgPID != 0 {
+			s.ForegroundKnown = true
+			s.Foreground = fgPID == pid
+		}
 	}
 	return s, nil
 }

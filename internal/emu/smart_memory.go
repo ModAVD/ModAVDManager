@@ -3,6 +3,7 @@ package emu
 import (
 	"context"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
 	"modavd/internal/root"
+	"modavd/internal/windowrec"
 )
 
 const smartMemoryKey = "smartMemoryOptimization"
@@ -53,18 +55,81 @@ func (w *bootWatch) smartMemoryTarget() bool {
 	return err == nil && ok && q.PID == w.q.PID && q.Created != 0 && q.Created == w.q.Created
 }
 
+var (
+	smartMemoryProcessSnapshot = host.ProcessSnapshot
+	smartMemoryWindowState     = host.WindowProgramWindowState
+)
+
 func (w *bootWatch) smartMemoryBackground() bool {
-	// A record with an uncertain owner is not permission to trim a window.
-	// No record means the managed Next instance has no attached viewer.
-	if _, recorded := w.m.readWindowRecord(w.i); !recorded {
-		return true
-	}
-	p, ok := w.m.windowProgramOf(w.i, &w.q)
-	if !ok {
+	// Hold the same lock as the launcher while inspecting its record and process.
+	lock, locked, err := host.TryLock(w.m.lockPath(w.i, "window"))
+	if err != nil || !locked {
 		return false
 	}
-	s, err := host.WindowProgramWindowState(p.PID)
-	return err == nil && !s.Foreground
+	defer lock.Unlock()
+
+	var viewer host.Process
+	if _, recorded := w.m.readWindowRecord(w.i); recorded {
+		var ok bool
+		viewer, ok = w.m.windowProgramOf(w.i, &w.q)
+		if !ok {
+			return false
+		}
+	} else if _, err := os.Lstat(w.m.windowRecordPath(w.i)); !os.IsNotExist(err) {
+		return false // An existing but unreadable or invalid record is uncertain.
+	}
+
+	// A window may have started even if writing its record failed. Check for
+	// unrecorded viewers, including when a later launch wrote a valid record.
+	procs, err := smartMemoryProcessSnapshot()
+	if err != nil {
+		return false
+	}
+	for _, p := range procs {
+		if !isWindowProgramName(p.Name) || (p.PID == viewer.PID && p.Created == viewer.Created) {
+			continue
+		}
+		if !w.smartMemoryOtherViewer(host.Process{PID: p.PID, Created: p.Created}) {
+			return false
+		}
+	}
+	if viewer.PID == 0 {
+		return true
+	}
+	s, err := smartMemoryWindowState(viewer.PID)
+	return err == nil && s.ForegroundKnown && !s.Foreground
+}
+
+func (w *bootWatch) smartMemoryOtherViewer(p host.Process) bool {
+	if p.Created == 0 {
+		return false
+	}
+	image, err := windowProgramImagePath(p)
+	if err != nil {
+		return false
+	}
+	same, known := windowrec.SamePathKnown(image, windowProgramExe(w.m.Root))
+	if !known || !same {
+		return known
+	}
+	args, err := windowProgramCommandLine(p)
+	if err != nil {
+		return false
+	}
+	// Only an explicit instance name can rule out this instance in the same root.
+	other := false
+	for _, arg := range args {
+		name, ok := strings.CutPrefix(arg, "@"+root.AvdNamePrefix)
+		if !ok {
+			continue
+		}
+		index, err := strconv.Atoi(name)
+		if err != nil || index < 0 || arg != "@"+root.AvdName(index) || index == w.i {
+			return false
+		}
+		other = true
+	}
+	return other
 }
 
 type smartMemorySchedule struct {
