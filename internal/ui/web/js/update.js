@@ -41,8 +41,14 @@ async function claimHandoff(x) {
 const installable = (v) => !!(v?.can_install && v.updatable && !v.updater_upgrade_required && (v.update_available || v.prepared_update)
   && !pending && !v.checking && !activeJob('update'));
 
-const minimumUpdaterNotice = v => v?.updater_upgrade_required &&
-  t('有新版本 {latest}，但须先升级到 {min}', { latest: ver(v.latest_version), min: ver(v.required_updater) });
+function minimumUpdaterNotice(v) {
+  if (!v?.updater_upgrade_required) return false;
+  const min = ver(v.required_updater);
+  return [
+    t('有新版本 {latest}，但须先升级到 {min}', { latest: ver(v.latest_version), min }),
+    t('从 ModAVD 发布页下载 {min} 版整包 ZIP。关掉所有实例，从托盘菜单退出管理器，等半分钟，再删除原根目录中的 sdk\\emulator。把 ZIP 解压到原根目录并覆盖同名文件，重开管理器后再更新到最新版。', { min }),
+  ].join('\n');
+}
 
 function confirmInstall(apply) {
   const running = (S.list?.instances || []).filter(x => x.running);

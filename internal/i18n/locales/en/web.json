@@ -1,5 +1,6 @@
 {
   "有新版本 {latest}，但须先升级到 {min}": "Version {latest} is available, but first update to {min}",
+  "从 ModAVD 发布页下载 {min} 版整包 ZIP。关掉所有实例，从托盘菜单退出管理器，等半分钟，再删除原根目录中的 sdk\\emulator。把 ZIP 解压到原根目录并覆盖同名文件，重开管理器后再更新到最新版。": "Download the full {min} ZIP from the ModAVD release page. Shut down all instances, exit the manager from the system tray, and wait 30 seconds. Delete sdk\\emulator from the existing root folder, then extract the ZIP into that same folder, overwriting files with the same names. Reopen the manager and update to the latest version.",
   "普通权限读不了，导入时改用游戏自己的身份再读，仍读不了的才跳过：{list}": "Not readable with normal permissions; the import retries as the game's own user and skips only what is still unreadable: {list}",
   "源端无权读取，已跳过目录：{list}": "The source could not read these directories and skipped them: {list}",
   "跳过 {n} 个读不了的目录": "skipped {n} unreadable directories",

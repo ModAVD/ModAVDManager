@@ -16,8 +16,8 @@ async function page(post, instances = []) {
   const dialogs = [];
   const noop = () => {};
   const stubs = {
-    './dom.js': { h: (tag, attrs, ...kids) => ({ tag, attrs, kids }), icon: noop,
-      btn: (_cls, label, run) => ({ label, run }), attr: noop, setText: noop, showError: noop },
+    './dom.js': { h: (tag, attrs, ...kids) => ({ tag, attrs, kids, addEventListener: noop }), icon: noop,
+      btn: (_cls, label, run) => ({ label, run }), attr: noop, setText: (el, text) => { el.text = text; }, showError: noop },
     './store.js': { S: { list: { instances }, jobs: new Map(), watch: new Set() }, update: noop, subscribe: noop },
     './api.js': { api: { post } },
     './ui.js': { openDialog: options => {
@@ -31,7 +31,7 @@ async function page(post, instances = []) {
     './format.js': { quoted: x => `「${x.title}」` },
   };
   const context = vm.createContext({});
-  const module = new vm.SourceTextModule(source + '\nexport { confirmInstall, handoffResult, installable, minimumUpdaterNotice };', { context });
+  const module = new vm.SourceTextModule(source + '\nexport { confirmInstall, handoffResult, installable };', { context });
   await module.link(specifier => {
     const values = stubs[specifier];
     return new vm.SyntheticModule(Object.keys(values), function() {
@@ -39,7 +39,8 @@ async function page(post, instances = []) {
     }, { context });
   });
   await module.evaluate();
-  return { installable: module.namespace.installable, minimumUpdaterNotice: module.namespace.minimumUpdaterNotice, update: value => module.namespace.onUpdate({ handoff: value }),
+  return { installable: module.namespace.installable, update: value => module.namespace.onUpdate({ handoff: value }),
+    panel: v => { stubs['./store.js'].S.update = v; return module.namespace.createUpdatePanel().body; },
     confirm: () => module.namespace.confirmInstall(confirmed => requests.push(JSON.stringify(confirmed))),
     result: () => module.namespace.handoffResult, requests, notices, dialogs };
 }
@@ -140,5 +141,18 @@ test('a newer release below its minimum is visible but cannot be installed', asy
   assert.equal(pageState.installable(v), true);
   v.updater_upgrade_required = true;
   assert.equal(pageState.installable(v), false);
-  assert.match(pageState.minimumUpdaterNotice(v), /0\.55\.0.*0\.54\.0/);
+  const [, actions, progress] = pageState.panel(v).kids;
+  const [, install] = actions.kids;
+  const [, notice] = progress.kids;
+  assert.equal(install.hidden, true);
+  assert.equal(install.disabled, true);
+  assert.equal(progress.hidden, false);
+  assert.match(notice.text, /^有新版本 0\.55\.0，但须先升级到 0\.54\.0\n从 ModAVD 发布页下载 0\.54\.0 版整包 ZIP/);
+  assert.match(notice.text, /关掉所有实例，从托盘菜单退出管理器，等半分钟/);
+  assert.match(notice.text, /sdk\\emulator.*覆盖同名文件.*重开管理器后再更新到最新版/);
+  v.updater_upgrade_required = false;
+  const [, readyActions, readyProgress] = pageState.panel(v).kids;
+  assert.equal(readyActions.kids[1].hidden, false);
+  assert.equal(readyActions.kids[1].disabled, false);
+  assert.equal(readyProgress.hidden, true);
 });

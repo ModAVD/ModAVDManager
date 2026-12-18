@@ -1,5 +1,5 @@
 {
-  "请先通过正常更新升级到 %s，或从 https://github.com/ModAVD/ModAVD/releases/tag/%s 下载并安装该版整包，再继续更新。之后更新到仅新引擎整包时，更新器会自动保留已有安卓 14 实例所需的经典引擎。": "Update to %s first through the normal update process, or install the full package from https://github.com/ModAVD/ModAVD/releases/tag/%s. Then continue updating. A later Next-only update automatically keeps the Classic engine needed by existing Android 14 instances.",
+  "请从 ModAVD 发布页下载 %s 版整包 ZIP（https://github.com/ModAVD/ModAVD/releases/tag/%s）。关掉所有实例，从托盘菜单退出管理器，等半分钟，再删除原根目录中的 sdk\\emulator。把 ZIP 解压到原根目录并覆盖同名文件，重开管理器后再更新到最新版。之后更新器会自动保留已有安卓 14 实例所需的经典引擎。": "Download the full %s ZIP from the ModAVD release page (https://github.com/ModAVD/ModAVD/releases/tag/%s). Shut down all instances, exit the manager from the system tray, and wait 30 seconds. Delete sdk\\emulator from the existing root folder, then extract the ZIP into that same folder, overwriting files with the same names. Reopen the manager and update to the latest version. The updater will then automatically keep the Classic engine needed by existing Android 14 instances.",
   "有新版本 %s，但须先升级到 %s": "Version %s is available, but first update to %s",
   " 等 %d 个": " and %d more",
   " 等 %d 项": " and %d more",

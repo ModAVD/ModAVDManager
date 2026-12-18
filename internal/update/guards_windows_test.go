@@ -32,12 +32,12 @@ func TestMinUpdaterGuard(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := writeRoot(t, 36, nil)
-			f := newSources(t, 37, zipOf(t, 37, pkgFiles(37, nil), false))
+			f := newSources(t, 38, zipOf(t, 38, pkgFiles(38, nil), false))
 			f.note = tc.note
 			u := f.updater(r)
 			st, err := u.Prepare(context.Background())
 			if !tc.refuse {
-				if err != nil || st.PreparedVersion != "v0.37.0" {
+				if err != nil || st.PreparedVersion != "v0.38.0" {
 					t.Fatalf("prepare: %+v %v", st, err)
 				}
 				return
@@ -46,7 +46,8 @@ func TestMinUpdaterGuard(t *testing.T) {
 				t.Fatalf("must refuse: %v", err)
 			}
 			for _, part := range []string{"https://github.com/ModAVD/ModAVD/releases/tag/v0.37.0",
-				"通过正常更新升级到 0.37.0", "下载并安装该版整包", "会自动保留已有安卓 14 实例所需的经典引擎"} {
+				"下载 0.37.0 版整包 ZIP", "关掉所有实例，从托盘菜单退出管理器，等半分钟", "删除原根目录中的 sdk\\emulator",
+				"解压到原根目录并覆盖同名文件", "重开管理器后再更新到最新版", "会自动保留已有安卓 14 实例所需的经典引擎"} {
 				if !strings.Contains(errs.As(err).Advice, part) {
 					t.Errorf("missing %q in advice: %v", part, err)
 				}

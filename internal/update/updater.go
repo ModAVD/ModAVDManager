@@ -546,7 +546,7 @@ func (u *Updater) minUpdaterCheck(r *release) error {
 			}
 		}
 		return refusal.
-			WithAdvice(fmt.Sprintf("请先通过正常更新升级到 %s，或从 https://github.com/ModAVD/ModAVD/releases/tag/%s 下载并安装该版整包，再继续更新。之后更新到仅新引擎整包时，更新器会自动保留已有安卓 14 实例所需的经典引擎。", want.Display(), want.String()))
+			WithAdvice(fmt.Sprintf("请从 ModAVD 发布页下载 %s 版整包 ZIP（https://github.com/ModAVD/ModAVD/releases/tag/%s）。关掉所有实例，从托盘菜单退出管理器，等半分钟，再删除原根目录中的 sdk\\emulator。把 ZIP 解压到原根目录并覆盖同名文件，重开管理器后再更新到最新版。之后更新器会自动保留已有安卓 14 实例所需的经典引擎。", want.Display(), want.String()))
 	}
 	return nil
 }
