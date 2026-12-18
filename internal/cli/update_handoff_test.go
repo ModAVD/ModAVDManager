@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"modavd/internal/errs"
+	"modavd/internal/i18n"
 	"modavd/internal/root"
 	"modavd/internal/update"
 )
@@ -331,5 +332,30 @@ func TestUpdateHandoffCanceledBeforeStartNeverInstalls(t *testing.T) {
 	}
 	if update.TakeHandoff(r, cliHandoffID, time.Now()) != nil {
 		t.Fatal("canceled hand-off left a result")
+	}
+}
+
+func TestUpdateHandoffClassicRetentionProgress(t *testing.T) {
+	h, _, _ := handoffHarness(t)
+	label := "正在保留已安装的经典引擎"
+	h.updateInstall = func(_ context.Context, u *update.Updater) (*update.Status, error) {
+		u.Opt.Progress(update.Progress{Stage: "installing", Message: "正在换上新版", Percent: -1})
+		for _, n := range []int64{0, 1 << 20, 2 << 20} {
+			u.Opt.Progress(update.Progress{Stage: "installing", Message: label, Percent: float64(n) * 100 / (2 << 20), Done: n, Total: 2 << 20})
+		}
+		return &update.Status{Updated: true}, nil
+	}
+	out := h.run(t, nil, "--json", "update", "install", "--after-pid", "7", "--handoff-id", string(cliHandoffID), "--reopen", `C:\ModAVD\ModAVD.exe`)
+	if out.code != 0 || strings.Count(out.stderr, label) < 2 || !strings.Contains(out.stderr, "100.0%") ||
+		!strings.Contains(out.stderr, `"done_bytes":2097152`) || !strings.Contains(out.stderr, `"total_bytes":2097152`) {
+		t.Fatalf("handoff JSON progress: %+v", out)
+	}
+	envelope(t, out.stdout)
+	t.Setenv("MODAVD_LANG", "en")
+	i18n.Set("en")
+	t.Cleanup(func() { i18n.Set(i18n.Chinese) })
+	out = h.run(t, nil, "update", "install")
+	if out.code != 0 || strings.Count(out.stderr, "Preserving the installed Classic engine") != 2 || !strings.Contains(out.stderr, "2.0 / 2.0 MB") {
+		t.Fatalf("English CLI progress: %+v", out)
 	}
 }

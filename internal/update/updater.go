@@ -275,7 +275,10 @@ const windowsUpdateLockWait = 2 * time.Second
 // lock is .update\modavd.lock: one modavd update step per root at a time.
 // The Windows receipt reader never waits; writers give that brief refresh a
 // bounded chance to finish. Keep the existing behavior on other platforms.
-func (u *Updater) lock() (*host.FileLock, error) {
+func (u *Updater) lock(ctx context.Context) (*host.FileLock, error) {
+	if cause := ctx.Err(); cause != nil {
+		return nil, errs.Wrap(errs.Canceled, cause, "已取消")
+	}
 	if u.nativeUpdates() {
 		if err := u.validateNativeWorkspace(); err != nil {
 			return nil, err
@@ -284,13 +287,12 @@ func (u *Updater) lock() (*host.FileLock, error) {
 	if err := os.MkdirAll(u.l.dir(), 0o755); err != nil {
 		return nil, errs.Wrap(errs.Internal, err, "建不了 "+u.l.dir())
 	}
-	var l *host.FileLock
-	var ok bool
-	var err error
-	if root.CurrentPlatform().Windows() {
-		l, ok, err = host.Lock(u.l.lock(), windowsUpdateLockWait)
-	} else {
-		l, ok, err = host.TryLock(u.l.lock())
+	l, ok, err := takeUpdateLock(ctx, u.l.lock())
+	if cause := ctx.Err(); cause != nil {
+		if l != nil {
+			l.Unlock()
+		}
+		return nil, errs.Wrap(errs.Canceled, cause, "已取消")
 	}
 	if err != nil {
 		return nil, errs.Wrap(errs.Internal, err, "更新锁文件打不开: "+u.l.lock())
@@ -302,8 +304,8 @@ func (u *Updater) lock() (*host.FileLock, error) {
 }
 
 // begin takes the lock and recovers; every step that writes starts here.
-func (u *Updater) begin(st *Status) (*host.FileLock, error) {
-	lock, err := u.lock()
+func (u *Updater) begin(ctx context.Context, st *Status) (*host.FileLock, error) {
+	lock, err := u.lock(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -328,7 +330,7 @@ func (u *Updater) Recover(ctx context.Context) (*Status, error) {
 		return u.Status(), err
 	}
 	st := u.status()
-	lock, err := u.begin(st)
+	lock, err := u.begin(ctx, st)
 	if err != nil {
 		return st, err
 	}
@@ -355,7 +357,7 @@ func (u *Updater) Prepare(ctx context.Context) (*Status, error) {
 	if !st.Updatable {
 		return st, errs.New(errs.NotReady, st.NotUpdatableReason)
 	}
-	lock, err := u.begin(st)
+	lock, err := u.begin(ctx, st)
 	if err != nil {
 		return st, err
 	}
@@ -716,7 +718,7 @@ func (u *Updater) install(ctx context.Context, handoff bool) (*Status, error) {
 	if !st.Updatable {
 		return st, errs.New(errs.NotReady, st.NotUpdatableReason)
 	}
-	lock, err := u.begin(st)
+	lock, err := u.begin(ctx, st)
 	if err != nil {
 		return st, err
 	}

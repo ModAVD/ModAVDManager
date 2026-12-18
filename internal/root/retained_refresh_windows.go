@@ -11,6 +11,9 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
+
+	"golang.org/x/sys/windows"
 
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
@@ -23,7 +26,24 @@ type retainedRefreshState struct{ failed atomic.Bool }
 
 var retainedRefreshStates sync.Map // cleaned root path -> *retainedRefreshState
 
-func retainedRefreshKey(dir string) string { return strings.ToLower(filepath.Clean(dir)) }
+func retainedRefreshKey(dir string) string {
+	// The handle follows directory aliases; volume serial plus the directory's
+	// FileIdInfo identifies the same root through junctions, short names and SUBST.
+	if p, err := syscall.UTF16PtrFromString(dir); err == nil {
+		h, err := syscall.CreateFile(p, windows.FILE_READ_ATTRIBUTES,
+			syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE,
+			nil, syscall.OPEN_EXISTING, syscall.FILE_FLAG_BACKUP_SEMANTICS, 0)
+		if err == nil {
+			f := os.NewFile(uintptr(h), dir)
+			id := retainedFileIdentity(f)
+			f.Close()
+			if id != "" {
+				return "id:" + id
+			}
+		}
+	}
+	return "path:" + strings.ToLower(filepath.Clean(dir))
+}
 
 // ResetRetainedRefreshFailure is called only after a successful Windows swap
 // has committed. In-flight readers may finish against the old state object

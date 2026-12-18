@@ -20,6 +20,7 @@ import (
 	"modavd/internal/emu"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/i18n"
 	"modavd/internal/logx"
 	"modavd/internal/mcp"
 	"modavd/internal/regional"
@@ -2209,18 +2210,28 @@ func runUpdate(c *cmdCtx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Stage changes are logged by the updater itself (with their progress fields); downloads here, about every 2 s,
-	// the first of each download and the last.
+	// Stage changes are logged by the updater. Report counted download and
+	// Classic retention progress at the start, every ~2 s, and at completion.
 	var last time.Time
 	lastStage := ""
 	opt.Progress = func(p update.Progress) {
+		// In the installing stage, the counted events are the Classic copy;
+		// ordinary swap messages have no byte total and already get logged.
+		if p.Stage != "downloading" && (p.Stage != "installing" || p.Total <= 0) {
+			lastStage = ""
+			return
+		}
 		first := p.Stage != lastStage
 		lastStage = p.Stage
-		if p.Stage != "downloading" || (!first && time.Since(last) < 2*time.Second && p.Done != p.Total) {
+		if !first && time.Since(last) < 2*time.Second && p.Done != p.Total {
 			return
 		}
 		last = time.Now()
-		c.log.LogFields(logx.Info, fmt.Sprintf("%s：%.1f%%（%.1f / %.1f MB）", p.Message, p.Percent,
+		message := p.Message
+		if p.Stage == "installing" && !c.inv.json {
+			message = i18n.T(message)
+		}
+		c.log.LogFields(logx.Info, fmt.Sprintf("%s：%.1f%%（%.1f / %.1f MB）", message, p.Percent,
 			float64(p.Done)/(1<<20), float64(p.Total)/(1<<20)), p.Fields())
 	}
 	u := update.New(r, c.log, opt)

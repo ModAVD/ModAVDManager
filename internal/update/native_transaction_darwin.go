@@ -143,7 +143,7 @@ func (u *Updater) nativeUpdate(ctx context.Context, install bool) (*Status, erro
 	if (u.Opt.PackagePath == "") != (u.Opt.PackageSHA256 == "") {
 		return st, errs.New(errs.Usage, "本地更新必须同时指定 --package ZIP 和 --sha256 HEX")
 	}
-	lock, err := u.begin(st)
+	lock, err := u.begin(ctx, st)
 	if err != nil {
 		return st, err
 	}

@@ -9,7 +9,9 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"modavd/internal/host"
@@ -139,5 +141,28 @@ func TestRetainedClassicRefreshFailureStopsLockAttempts(t *testing.T) {
 	proof, ok := verifyRetainedClassic(sdk, r.ManifestPath(), build)
 	if !ok || proof.refreshIDs || attempts != 2 {
 		t.Fatalf("successful-install reset did not permit a fresh attempt: ok=%t refresh=%t attempts=%d", ok, proof.refreshIDs, attempts)
+	}
+}
+
+func TestRetainedClassicRefreshSuppressionSharesDirectoryAliases(t *testing.T) {
+	target := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "alias")
+	cmd := exec.Command("cmd.exe", "/d", "/c", "mklink", "/J", alias, target)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("fixture junction: %v %s", err, out)
+	}
+	key := retainedRefreshKey(target)
+	if got := retainedRefreshKey(alias); got != key || key == retainedRefreshKey(t.TempDir()) {
+		t.Fatalf("keys for alias/original differ or distinct root also matches: %q %q", got, key)
+	}
+	r := &Root{Dir: target}
+	t.Cleanup(r.ResetRetainedRefreshFailure)
+	state := &retainedRefreshState{}
+	state.failed.Store(true)
+	retainedRefreshStates.Store(key, state)
+	(&Root{Dir: alias}).ResetRetainedRefreshFailure()
+	if _, ok := retainedRefreshStates.Load(key); ok {
+		t.Fatal("successful install via alias did not clear the shared suppression")
 	}
 }

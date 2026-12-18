@@ -118,7 +118,7 @@ func TestPrepareHandoffKeepsCancellationAndOtherErrors(t *testing.T) {
 		t.Fatalf("version requirement: %v", err)
 	}
 	u.Opt.AutoMASVersion = ""
-	lock, err := u.lock()
+	lock, err := u.lock(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,5 +173,53 @@ func TestInstallWaitsForBriefRetainedReceiptLock(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("install did not finish")
+	}
+}
+
+func TestInstallCancelsWhileWaitingForUpdateLock(t *testing.T) {
+	u := e33Updater(t)
+	if err := nextRetentionStage(t, u, 37, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	l, ok, err := host.TryLock(u.l.lock())
+	if err != nil || !ok {
+		t.Fatalf("fixture lock: %v", err)
+	}
+	defer l.Unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	st, err := u.InstallHandoff(ctx)
+	if errs.CodeOf(err) != errs.Canceled || st.Updated || time.Since(start) >= windowsUpdateLockWait {
+		t.Fatalf("install did not cancel before lock timeout: %v, %v", time.Since(start), err)
+	}
+	if err := u.l.checkStaged(u.l.readState()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInstallHandoffEmitsRetentionByteProgress(t *testing.T) {
+	u := e33Updater(t)
+	registerClassic(t, u.Root)
+	if err := nextRetentionStage(t, u, 37, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	var marks []Progress
+	u.Opt.Progress = func(p Progress) {
+		if p.Stage == "installing" && p.Total > 0 {
+			marks = append(marks, p)
+		}
+	}
+	if st, err := u.InstallHandoff(t.Context()); err != nil || !st.Updated {
+		t.Fatalf("install: %+v %v", st, err)
+	}
+	if len(marks) < 3 || marks[0].Done != 0 || marks[len(marks)-1].Done != marks[0].Total ||
+		marks[len(marks)-1].Percent != 100 {
+		t.Fatalf("retention progress: %+v", marks)
+	}
+	for i, p := range marks {
+		if p.Total != marks[0].Total || p.Message != "正在保留已安装的经典引擎" || i > 0 && p.Done <= marks[i-1].Done {
+			t.Fatalf("unstable retention progress: %+v", marks)
+		}
 	}
 }
