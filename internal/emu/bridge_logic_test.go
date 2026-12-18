@@ -15,6 +15,7 @@ import (
 	"modavd/internal/avd"
 	emubridge "modavd/internal/emu/bridge"
 	"modavd/internal/emu/hostlaunch"
+	"modavd/internal/emu/nextbridge"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/guestpatch"
@@ -295,14 +296,14 @@ func newB5Fixture(t *testing.T) *b5Fixture {
 	if err != nil {
 		t.Skip("no POSIX shell")
 	}
-	return &b5Fixture{t: t, sh: sh, dir: t.TempDir(), mode: "Enforcing", label: "u:object_r:debug_prop:s0", entry: nextShimName, shim: nextBridgeProfile().Files[0].SHA256}
+	return &b5Fixture{t: t, sh: sh, dir: t.TempDir(), mode: "Enforcing", label: "u:object_r:debug_prop:s0", entry: nextShimName, shim: fixtureNextBridgeProfile().Files[0].SHA256}
 }
 
 func (f *b5Fixture) run(script string) adb.Result {
 	f.t.Helper()
 	cmd := exec.Command(f.sh, "-s")
 	cmd.Dir = f.dir
-	cmd.Env = append(os.Environ(), "BOOT="+b5ID, "MODE="+f.mode, "LABEL="+f.label, "ENTRY="+f.entry, "GAMES=0", "SHIM="+f.shim, "GATE="+nextBridgeProfile().Files[1].SHA256, "DENY="+f.deny, "BAD_READ="+f.bad, "RACE="+f.race)
+	cmd.Env = append(os.Environ(), "BOOT="+b5ID, "MODE="+f.mode, "LABEL="+f.label, "ENTRY="+f.entry, "GAMES=0", "SHIM="+f.shim, "GATE="+fixtureNextBridgeProfile().Files[1].SHA256, "DENY="+f.deny, "BAD_READ="+f.bad, "RACE="+f.race)
 	cmd.Stdin = strings.NewReader(b5FakeShell + script + "\n")
 	out, err := cmd.CombinedOutput()
 	code := 0
@@ -326,24 +327,24 @@ func TestB5Publish(t *testing.T) {
 	const current = nextLivePrefix + ".current"
 	const first = "1a00b014009a78c147d280a3026"
 	s := nextBridgeTestSettings(t, "bridge_games = [\"org.example\"]\nndk_fast_sigsegv = [\"org.fast\", \"org.example\"]\nndk_direct_chain = [\"org.chain\"]\n", nil)
-	if !syncNextLists(s, b5ID, f.run) || f.read(current) != first {
+	if !nextbridge.SyncLists(s, b5ID, f.run, pinnedNextBridgeFiles(fixtureNextBridgeProfile())) || f.read(current) != first {
 		t.Fatal("did not publish first bank")
 	}
 	writes := f.read("writes")
 	if !strings.HasSuffix(writes, "\n"+current) || strings.Count(writes, "\n") != 3 {
 		t.Fatal("marker not last", writes)
 	}
-	if !syncNextLists(s, b5ID, f.run) || f.read("writes") != writes {
+	if !nextbridge.SyncLists(s, b5ID, f.run, pinnedNextBridgeFiles(fixtureNextBridgeProfile())) || f.read("writes") != writes {
 		t.Fatal("repeated edit rewrote properties")
 	}
 	f.bad = nextLivePrefix + ".a.games.0"
-	if syncNextLists(s, b5ID, f.run) || f.read("writes") != writes {
+	if nextbridge.SyncLists(s, b5ID, f.run, pinnedNextBridgeFiles(fixtureNextBridgeProfile())) || f.read("writes") != writes {
 		t.Fatal("corrupt read confirmed")
 	}
 	f.bad = ""
 	full := b5FullList()
 	s = nextBridgeTestSettings(t, "", map[string]string{instsettings.BridgeGamesEnv: full, instsettings.NDKFastSigsegvEnv: full, instsettings.NDKDirectChainEnv: full})
-	if !syncNextLists(s, b5ID, f.run) || f.read(current) != "1b400400400fd554501484ae265" {
+	if !nextbridge.SyncLists(s, b5ID, f.run, pinnedNextBridgeFiles(fixtureNextBridgeProfile())) || f.read(current) != "1b400400400fd554501484ae265" {
 		t.Fatal("full second bank")
 	}
 	for _, key := range nextListNames {
@@ -353,7 +354,7 @@ func TestB5Publish(t *testing.T) {
 	}
 	s = nextBridgeTestSettings(t, "", nil)
 	// The bridge-enabled adoption publishes only official Arknights.
-	if !syncNextLists(s, b5ID, f.run) || f.read(current) != "1a018001001a059dde987547291" {
+	if !nextbridge.SyncLists(s, b5ID, f.run, pinnedNextBridgeFiles(fixtureNextBridgeProfile())) || f.read(current) != "1a018001001a059dde987547291" {
 		t.Fatal("auto did not publish the official Arknights bank")
 	}
 	want := [3]string{"com.hypergryph.arknights", "0", "0"}
@@ -374,7 +375,7 @@ func TestB5FailureBeforeCommit(t *testing.T) {
 	s := nextBridgeTestSettings(t, "bridge_games = [\"org.example\"]\n", nil)
 	fail := func() {
 		t.Helper()
-		if syncNextLists(s, b5ID, f.run) || f.read(current) != old {
+		if nextbridge.SyncLists(s, b5ID, f.run, pinnedNextBridgeFiles(fixtureNextBridgeProfile())) || f.read(current) != old {
 			t.Fatal("unexpected success or earlier bank lost")
 		}
 	}
@@ -389,7 +390,7 @@ func TestB5FailureBeforeCommit(t *testing.T) {
 	f.entry = nextShimName
 	f.shim = "stale"
 	fail()
-	f.shim = nextBridgeProfile().Files[0].SHA256
+	f.shim = fixtureNextBridgeProfile().Files[0].SHA256
 	if _, err := os.Stat(filepath.Join(f.dir, "writes")); !os.IsNotExist(err) {
 		t.Fatal("probe failure wrote a property")
 	}
@@ -404,7 +405,7 @@ func TestB5FailureBeforeCommit(t *testing.T) {
 	f.race = nextLivePrefix + ".b.chain.0"
 	fail()
 	f.race = ""
-	if !syncNextLists(s, b5ID, f.run) {
+	if !nextbridge.SyncLists(s, b5ID, f.run, pinnedNextBridgeFiles(fixtureNextBridgeProfile())) {
 		t.Fatal("retry after interrupted stage")
 	}
 }
@@ -469,7 +470,7 @@ func TestB6InterruptedStartGuard(t *testing.T) {
 			if tc.wrongBoot {
 				boot = "11111111-1111-1111-1111-111111111111"
 			}
-			pair := nextBridgeProfile().Files
+			pair := fixtureNextBridgeProfile().Files
 			shim := pair[0].SHA256
 			if tc.badHash {
 				shim = "wrong"
@@ -504,7 +505,7 @@ sha256sum() {
 }
 su() { [ "$1:$2:$3" = 0:sh:-c ] && eval "$4"; }
 `
-			script, _ := nextBridgeFallbackScript(b5ID, tc.clear)
+			script, _ := nextbridge.FallbackScript(pinnedNextBridgeFiles(fixtureNextBridgeProfile()), nextModuleDir, nextBridgeDirCheck, b5ID, tc.clear)
 			cmd.Stdin = strings.NewReader(shimShell + strings.ReplaceAll(script, nextModuleDir, "mod") + "\n")
 			out, runErr := cmd.Output()
 			if got := strings.TrimSpace(string(out)); got != tc.want || (runErr == nil) != (tc.want != "") {
@@ -616,7 +617,7 @@ func putNextBridgeFixture(t *testing.T, dir, name string, data []byte) {
 func syntheticNextBridge(t *testing.T) *nextBridgePair {
 	t.Helper()
 	dir := t.TempDir()
-	p := nextBridgeProfile()
+	p := fixtureNextBridgeProfile()
 	for i, f := range p.Files {
 		data := []byte("fixture " + f.Name)
 		putNextBridgeFixture(t, dir, f.Name, data)
@@ -633,7 +634,7 @@ func TestNextBridgeBundle(t *testing.T) {
 	if engineCaps(engine.Next).Bridge {
 		t.Fatal("staging a pair is not a capability change")
 	}
-	p := nextBridgeProfile()
+	p := fixtureNextBridgeProfile()
 	dir := filepath.Join(t.TempDir(), "bridge-next")
 	if pair, err := readNextBridge(dir, p); err != nil || pair != nil {
 		t.Fatal("a missing optional directory is normal")

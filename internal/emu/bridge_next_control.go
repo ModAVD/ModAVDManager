@@ -8,6 +8,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	"modavd/internal/emu/ksu"
 	"modavd/internal/emu/nextbridge"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -20,8 +21,12 @@ import (
 // the holder of the bridge lock may try the pinned pair before committing it.
 const nextBridgeRecovery = "restore-stock"
 
-func nextBridgeID() string {
-	return nextbridge.BridgeID(nextBridgePinnedPair())
+func (m *Manager) nextBridgeID() string {
+	pair, ok := m.nextBridgePinnedPair()
+	if !ok {
+		return ""
+	}
+	return nextbridge.BridgeID(pair)
 }
 
 func nextBridgeSupported(in *avd.Instance) bool {
@@ -29,7 +34,21 @@ func nextBridgeSupported(in *avd.Instance) bool {
 }
 
 func (m *Manager) nextBridgePair() (*nextBridgePair, error) {
-	return readNextBridge(filepath.Join(m.Root.EngineEmulatorDir(), "bridge-next"), nextBridgeProfile())
+	dir := filepath.Join(m.Root.EngineEmulatorDir(), "bridge-next")
+	p, err := ksu.NextBridgeProfile(m.Root)
+	if err != nil {
+		// With no bridge directory at all the optional payload normally wasn't
+		// packaged. Never use any files unless the manifest also lists both.
+		if _, statErr := os.Lstat(dir); os.IsNotExist(statErr) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	pair, err := readNextBridge(dir, p)
+	if err == nil && pair == nil {
+		return nil, fmt.Errorf("package declares a Next bridge pair, but its directory is missing")
+	}
+	return pair, err
 }
 
 // A bridge built for a different translator cannot share the table patch.
@@ -58,7 +77,7 @@ func (m *Manager) prepareNextBridge(in *avd.Instance, opt *StartOptions, s *inst
 	if opt.nextBridgeAction != "" && (!opt.bridgeLocked || in.NextBridge != nextBridgeRecovery || !nextBridgeSupported(in)) {
 		return nil, errs.New(errs.NotReady, "实例的执行桥设置已变，请重试")
 	}
-	if !trial && (in.NextBridge != nextBridgeID() || !nextBridgeSupported(in)) {
+	if !trial && (in.NextBridge == "" || !nextBridgeSupported(in) || in.NextBridge != m.nextBridgeID()) {
 		return &copy, nil
 	}
 	// Recheck the opt-in under the start lock. A queued start may have
@@ -81,7 +100,10 @@ func (m *Manager) prepareNextBridge(in *avd.Instance, opt *StartOptions, s *inst
 		m.Log.Warnf("实例 %d 本次不开启新引擎执行桥：%v", in.Index, err)
 		return &copy, nil
 	}
-	copy.NextBridge = nextBridgeID()
+	copy.NextBridge = nextbridge.BridgeID(nextbridge.PinnedPair{
+		Shim: nextbridge.PinnedFile{Name: nextShimName, SHA256: pair.shimSHA},
+		Gate: nextbridge.PinnedFile{Name: nextGateName, SHA256: pair.gateSHA},
+	})
 	opt.nextBridgeWanted = !opt.NoBridge && opt.watchQemu == nil
 	return &copy, nil
 }
@@ -115,7 +137,8 @@ func nextBridgeVerified(r adb.Result, bootID string, baseline *nextBridgeLists) 
 func (m *Manager) confirmNextBridge(ctx context.Context, in *avd.Instance, bootID, action string, settings *instsettings.Settings) bool {
 	if action == "install" {
 		expected, err := encodeNextBridgeLists(settings)
-		return err == nil && nextBridgeVerified(m.shell(ctx, in.Index, nextListsProbe(), 0), bootID, &expected)
+		probe := m.nextListsProbe()
+		return err == nil && probe != "" && nextBridgeVerified(m.shell(ctx, in.Index, probe, 0), bootID, &expected)
 	}
 	// A stock cold boot needs neither a bridge nor KernelSU. Check the real
 	// entry, not just a missing host flag, including the absence of both files.
@@ -157,7 +180,10 @@ func (m *Manager) nextBridgeFallback(ctx context.Context, i int, bootID string, 
 	if !isUUID(bootID) {
 		return ""
 	}
-	script, receipt := nextBridgeFallbackScript(bootID, clearTrial)
+	script, receipt := m.nextBridgeFallbackScript(bootID, clearTrial)
+	if script == "" {
+		return ""
+	}
 	got := m.shell(ctx, i, script, 0)
 	if got.Code == 0 && (got.Out == receipt || !clearTrial && got.Out == nextBridgeTrialUnmarked) {
 		return got.Out
@@ -165,8 +191,12 @@ func (m *Manager) nextBridgeFallback(ctx context.Context, i int, bootID string, 
 	return ""
 }
 
-func nextBridgeFallbackScript(bootID string, clearTrial bool) (script, receipt string) {
-	return nextbridge.FallbackScript(nextBridgePinnedPair(), nextModuleDir, nextBridgeDirCheck, bootID, clearTrial)
+func (m *Manager) nextBridgeFallbackScript(bootID string, clearTrial bool) (script, receipt string) {
+	pair, ok := m.nextBridgePinnedPair()
+	if !ok {
+		return "", ""
+	}
+	return nextbridge.FallbackScript(pair, nextModuleDir, nextBridgeDirCheck, bootID, clearTrial)
 }
 
 // Only an explicit command, on a stopped instance. Never take down a game
@@ -217,7 +247,8 @@ func (m *Manager) nextBridgeCommand(ctx context.Context, i int, action string) (
 			return nil, nil, errs.Newf(errs.Unsupported, "实例 %d 没开机", i)
 		}
 		id := m.guestBootIDOf(ctx, i)()
-		result.Installed = nextBridgeVerified(m.shell(ctx, i, nextListsProbe(), 0), id, nil)
+		probe := m.nextListsProbe()
+		result.Installed = probe != "" && nextBridgeVerified(m.shell(ctx, i, probe, 0), id, nil)
 		if !result.Installed {
 			return result, nil, errs.New(errs.NotReady, "未能确认新引擎执行桥已加载")
 		}
@@ -295,7 +326,10 @@ func (m *Manager) nextBridgeCommand(ctx context.Context, i int, action string) (
 	}
 	state := ""
 	if install {
-		state = nextBridgeID()
+		state = m.nextBridgeID()
+		if state == "" {
+			return result, sr, errs.New(errs.NotReady, "新引擎执行桥文件缺失或校验失败，请检查整包")
+		}
 	}
 	if err := m.setNextBridge(ctx, i, nextBridgeRecovery, state); err != nil {
 		return result, sr, err

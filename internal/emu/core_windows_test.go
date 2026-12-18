@@ -10161,12 +10161,7 @@ func TestPortPlanReachesEveryAdbCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	call("push", func() { m.push(ctx, 6, local, "/data/local/tmp/push-me.txt") })
-	if err := os.MkdirAll(r.ComponentsDir(), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(r.LauncherAPK(), []byte("not really an apk"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.WriteLauncherFixture(t, r.Dir, []byte("not really an apk"))
 	call("installLauncher", func() { m.guestHome().Install(ctx, 6, engine.Classic, true) })
 	call("ensureLogcat", func() { m.ensureLogcat(ctx, 6) })
 

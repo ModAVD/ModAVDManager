@@ -230,7 +230,6 @@ const (
 	ManifestFile        = "modavd-manifest.json"
 	SystemImageDir      = `system-images\android-34\google_apis\x86_64`
 	MacOSSystemImageDir = "system-images/android-35/google_apis/arm64-v8a"
-	LauncherAPKName     = "com.modavd.applist_3.apk"
 	ImeAPKName          = "modavd-ime.apk"
 	InstallerAPKName    = "installerx-revived.apk"
 )
@@ -371,7 +370,6 @@ func (r *Root) ShaderCacheDir() string { return filepath.Join(r.Dir, ShaderCache
 func (r *Root) GuestPatchDir() string  { return filepath.Join(r.Dir, GuestPatchDir) }
 func (r *Root) ComponentsDir() string  { return filepath.Join(r.Dir, ComponentsDir) }
 func (r *Root) MetadataPath() string   { return filepath.Join(r.Dir, MetadataFile) }
-func (r *Root) LauncherAPK() string    { return filepath.Join(r.ComponentsDir(), LauncherAPKName) }
 func (r *Root) ImeAPK() string         { return filepath.Join(r.ComponentsDir(), ImeAPKName) }
 func (r *Root) InstallerAPK() string   { return filepath.Join(r.ComponentsDir(), InstallerAPKName) }
 func (r *Root) ManifestPath() string   { return filepath.Join(r.Dir, ManifestFile) }
@@ -871,9 +869,6 @@ const (
 	SystemImageName      = "系统镜像 Android 14 Google APIs x86_64"
 	MacOSSystemImageName = "系统镜像 Android 15 Google APIs arm64-v8a"
 	LauncherName         = "应用列表桌面"
-	LauncherVersion      = "1.2.0"
-	LauncherVersionCode  = 3
-	LauncherAPKSize      = 24786
 	ImeName              = "宿主输入法 org.modavd.ime"
 	InstallerName        = "应用安装器 InstallerX-Revived"
 )
@@ -937,7 +932,7 @@ func readProperties(path string) map[string]string {
 // Components lists platform-tools, emulator, system-image (required) and launcher, ime (optional), in that order.
 // platform-tools and system-image are SDKComponents, installed when Present (on Windows adb.exe; system.img,
 // vendor.img, kernel-ranchu, ramdisk.img); the emulator needs emulator.exe + qemu\windows-x86_64\qemu-system-x86_64.exe.
-// Launcher counts when the APK has its exact release size; ime when components\modavd-ime.apk exists.
+// Launcher counts when the APK matches its packaged size and SHA-256; ime when components\modavd-ime.apk exists.
 func (r *Root) Components() []ComponentStatus {
 	sdk := r.RuntimeSDK()
 	local := r.LocalSDKRoot() != ""
@@ -966,10 +961,7 @@ func (r *Root) Components() []ComponentStatus {
 	} else if r.EmulatorPresent() && OfficialEmulatorVersionSupported(emulator.Version) {
 		emulator.Installed = true
 	}
-	launcher := ComponentStatus{ID: "launcher", Name: LauncherName, Version: LauncherVersion, Optional: true}
-	if fi, err := os.Stat(r.LauncherAPK()); err == nil && fi.Size() == LauncherAPKSize {
-		launcher.Installed = true
-	}
+	launcher := r.launcherStatus()
 	return []ComponentStatus{
 		sdkItem("platform-tools"),
 		emulator,
@@ -1145,16 +1137,10 @@ const LastCoupledBuild = 40
 // an integer N for mas-N or a version string; hasBuild=false when missing or anything else); both empty when the file
 // is missing / unreadable / not an object. Read like readProperties (the updater replaces it).
 func (r *Root) manifestInfo() (version string, build EmuBuild, hasBuild bool) {
-	data, err := ReadFileShared(r.ManifestPath())
+	o, err := r.readPackageManifest()
 	if err != nil {
 		return "", EmuBuild{}, false
 	}
-	data = bytes.TrimPrefix(data, []byte("\xEF\xBB\xBF"))
-	v, err := jsonord.Parse(data)
-	if err != nil {
-		return "", EmuBuild{}, false
-	}
-	o := v.Obj()
 	version, _ = o.Get("version").Str()
 	if n, ok := o.Get("build").Int(); ok {
 		// any integer, as before: one that is not positive matches no emulator

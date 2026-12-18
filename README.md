@@ -28,8 +28,8 @@
 
 ## 和 ModAVD 的关系
 
-- 本公开仓库是管理器和命令行程序的开发与发版依据，并单独提供 GitHub Release。版本号跟着 ModAVD 整包走：哪一版 ModAVD 重新打包了管理器，管理器就取那一版的版本号（比如随 ModAVD 0.42.3 重编的就是 0.42.3）；没重新打包的不动（[ModAVD#216](https://github.com/ModAVD/ModAVD/issues/216)）。
-- ModAVD 整包仍会带着 `ModAVD.exe` 和 `tools\modavd.exe`，每次 ModAVD 发版会钉住使用的管理器版本与哈希。
+- 管理器和命令行在本仓库由 CI 发版，版本号与 ModAVD 整包相同。整包发版时先发出同版本的管理器 Release，再按发布配置钉住它。
+- ModAVD 整包仍带 `ModAVD.exe` 和 `tools\modavd.exe`；现有自更新仍更新整包，而不是单独更新管理器。
 - 单独下载包可在任意目录使用；给 `--root` 或设置 `MODAVD_ROOT` 指向 ModAVD 根目录，并按下面的哈希核对下载内容。不要把它解压到 ModAVD 根目录覆盖整包里的文件。
 
 | 产物 | 源码 | 做什么 |
@@ -535,12 +535,14 @@ go test ./...
 
 ## 单独下载与哈希
 
-- 每个版本的 GitHub Release 附 `ModAVDManager-<版本>-win-x64.zip` 和 `SHA256SUMS.txt`，后者和仓库里的 `release/<版本>.SHA256SUMS.txt` 是同一份。v0.1.0 是第一个独立版本，两个 exe 和 ModAVD 0.36.0 包里的逐字节相同。
+- 每个版本的 GitHub Release 附 `ModAVDManager-<版本>-win-x64.zip` 和 `SHA256SUMS.txt`。新的 CI 发版会生成这两份附件，不再提交发版校验表。
 - zip 没有顶层目录，里面是 `ModAVD.exe`、`tools\modavd.exe`、`LICENSE`、`NOTICE`、`LICENSES\Go-LICENSE.txt`，以及单独下载包的标记 `modavd-manager.json`（版本号和其余各文件的 SHA-256）。
-- 核对：`Get-FileHash .\ModAVDManager-0.1.0-win-x64.zip -Algorithm SHA256`，和 `SHA256SUMS.txt` 里那一行比；解压出的两个 exe 也一样比。
+- 核对：`Get-FileHash .\ModAVDManager-0.54.1-win-x64.zip -Algorithm SHA256` 与 `SHA256SUMS.txt` 比；解包后可用 `modavd-manager.json` 核对各文件。
 - 自己编出同样的字节：Go 1.26.5、`GOTOOLCHAIN=local`，`pwsh -NoProfile -File build.ps1 -Out out`，再 `go run ./internal/tools/mkzip -dir out -version <版本>` 打 zip。
 - 单独使用时给 `--root` 或设 `MODAVD_ROOT`，否则会提示找不到 ModAVD 根目录。不要把 zip 解压到 ModAVD 根目录里覆盖包里的那份。
 - 单独下载的管理器不会自己更新，新版本要手动下载替换；ModAVD 包里的那份随 ModAVD 更新（见「更新 ModAVD」）。
+
+- 准备整包发版时，管理器先改为本次整包的版本号，并重新生成 Windows 资源。合进 `main` 后，在组织仓库手动触发 `release.yml`，输入不带 v 的同一版本号。
 
 ## 参与
 
@@ -568,7 +570,7 @@ go test ./...
 
 仅支持 Windows x86_64 的 Android 14 API 34 受支持镜像。先导入五个组件，再给单个实例启用。
 
-- 在顶栏「组件」的「可选组件」里下载，或运行 `modavd components fetch --kernelsu`。内核模块是 [ModAVDKernelSU](https://github.com/ModAVD/ModAVDKernelSU/releases) 的正式附件，按固定的大小和 SHA-256 核对。
+- 在顶栏「组件」的「可选组件」里下载，或运行 `modavd components fetch --kernelsu`。内核模块是 [ModAVDKernelSU](https://github.com/ModAVD/ModAVDKernelSU/releases) 的正式附件，按固定的大小和 SHA-256 核对。经典和新引擎的上游 KernelSU 文件分别使用组织的 3.3.1、3.3.2 原样镜像，文件名、大小和校验值不变；经典所需的 meta-overlayfs 仍从自己的上游项目下载。
 - `modavd components import-ksu <文件或文件夹>…`。自编的 `kernelsu.ko` 需要额外传入已核对的 `--lkm-sha256 <SHA256>`，并匹配完整内核版本。
 - `modavd ksu <i> install|status|modules`，或 `modavd ksu <i> module install <zip>… [--no-reboot]` 和 `modavd ksu <i> module remove <id> [--no-reboot]`。
 - 启动异常时用 `modavd ksu <i> uninstall` 恢复原版启动。默认保留客体应用和数据。`--purge --yes` 只清理该功能管理的 KernelSU 专用数据和应用，保留共享模块目录。

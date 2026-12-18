@@ -33,7 +33,7 @@ func TestEnsureListLauncherSkips(t *testing.T) {
 	writeTestFile(t, r.MetadataPath(), meta)
 	m := Service{Root: r, Log: logx.Nop()}
 	m.EnsureClassic(2, true, IO{})
-	writeTestFile(t, r.LauncherAPK(), "apk")
+	testutil.WriteLauncherFixture(t, r.Dir, []byte("apk"))
 	m.EnsureClassic(3, true, IO{})
 	if got, err := os.ReadFile(r.MetadataPath()); err != nil || string(got) != meta {
 		t.Fatalf("metadata changed: %s, %v", got, err)
@@ -45,7 +45,7 @@ func TestEnsureListLauncher(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeTestFile(t, r.LauncherAPK(), "apk")
+	launcherPath := testutil.WriteLauncherFixture(t, r.Dir, []byte("apk"))
 	m := Service{Root: r, Log: logx.Nop()}
 	type step struct {
 		command string
@@ -57,7 +57,7 @@ func TestEnsureListLauncher(t *testing.T) {
 	legacy := home(LegacyPackage + "/.ui.HomeActivity")
 	pixel := home(ClassicStockPackage + "/com.android.launcher3.uioverrides.QuickstepLauncher")
 	list := home(HomeComponent)
-	install := step{"install -r " + r.LauncherAPK(), adb.Result{Out: "Success\n"}}
+	install := step{"install -r " + launcherPath, adb.Result{Out: "Success\n"}}
 	set := step{"cmd package set-home-activity --user 0 " + HomeComponent, adb.Result{}}
 	uninstall := step{"pm uninstall --user 0 " + LegacyPackage, adb.Result{Out: "Success\n"}}
 	listLegacy := "pm list packages --user 0 " + LegacyPackage
@@ -66,7 +66,7 @@ func TestEnsureListLauncher(t *testing.T) {
 		return step{"pm list packages --show-versioncode --user 0 " + Package, adb.Result{Out: line}}
 	}
 	versionCode := func(delta int) step {
-		return version("package:" + Package + " versionCode:" + strconv.Itoa(root.LauncherVersionCode+delta))
+		return version("package:" + Package + " versionCode:" + strconv.Itoa(testutil.LauncherFixtureCode+delta))
 	}
 	v1 := versionCode(-1)
 	v2 := versionCode(0)
@@ -163,7 +163,7 @@ func TestEnsureListLauncher(t *testing.T) {
 			if got, _ := r.InstanceMeta(1).Get("launcher").Str(); got != Package {
 				t.Fatalf("launcher = %q", got)
 			}
-			if code, _ := r.InstanceMeta(1).Get("launcherVersionCode").Int(); code != root.LauncherVersionCode {
+			if code, _ := r.InstanceMeta(1).Get("launcherVersionCode").Int(); code != testutil.LauncherFixtureCode {
 				t.Fatalf("launcherVersionCode = %d", code)
 			}
 			m.EnsureClassic(1, true, g) // no second migration
