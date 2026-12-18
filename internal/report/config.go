@@ -269,9 +269,10 @@ func buildConfig(ctx context.Context, rootDir string, h Host) *ConfigResult {
 	classicProps := filepath.Join(emulatorDir, "source.properties")
 	classicCheck := filepath.Join(emulatorDir, "emulator-check.exe")
 	// Which engines this root has: the classic one by the files the summary reads, the new one by its
-	// version (the same read root.VersionTextFor does) or its acceleration probe.
+	// directory (its version is the same read root.VersionTextFor does).
 	classicPresent := exists(classicProps) || exists(classicCheck)
 	nextDir := filepath.Join(emulatorDir, root.NextEngineDir)
+	nextPresent := exists(nextDir)
 	nextVersion := nextEngineVersion(nextDir)
 
 	res.EmulatorBuild = "读不到"
@@ -295,10 +296,15 @@ func buildConfig(ctx context.Context, rootDir string, h Host) *ConfigResult {
 			diskText += "）"
 		}
 	}
-	// A root with no classic engine files shows the new engine's version instead, marked as such; with both,
-	// the classic line stays and the new engine gets a line of its own.
-	if !classicPresent && nextVersion != "" {
-		res.Emulator = nextVersion + engineNoteOf(engine.Next) + diskText
+	// A root with no classic engine files shows the new engine instead, marked as such: its version, or
+	// 读不到 when the new engine root cannot name one. With both, the classic line stays and the new engine
+	// gets a line of its own.
+	if !classicPresent && nextPresent {
+		v := nextVersion
+		if v == "" {
+			v = "读不到"
+		}
+		res.Emulator = v + engineNoteOf(engine.Next) + diskText
 	} else {
 		res.Emulator = res.EmulatorBuild + diskText
 	}
@@ -310,8 +316,10 @@ func buildConfig(ctx context.Context, rootDir string, h Host) *ConfigResult {
 	// acceleration as the emulator's own check sees it: Windows feature names are unreliable (with Hyper-V on, the
 	// hypervisor platform shows as off and WHPX works anyway)
 	res.Acceleration = "读不到"
+	// The classic check tool when it is there, else the new engine's own: a classic install with only
+	// source.properties still has a usable tool when the new engine is installed too.
 	checkExe := classicCheck
-	if !classicPresent {
+	if !exists(checkExe) {
 		if ec := filepath.Join(nextDir, root.NextEngineCheck); exists(ec) {
 			checkExe = ec
 		}
@@ -333,6 +341,11 @@ func buildConfig(ctx context.Context, rootDir string, h Host) *ConfigResult {
 			msg := strings.Join(parts, " ")
 			if m := accelUsable.FindStringSubmatch(msg); m != nil {
 				res.Acceleration = m[1] + " 可用"
+			} else if r.ExitCode != 0 {
+				res.Acceleration = fmt.Sprintf("检查失败（返回 %d）", r.ExitCode)
+				if len(parts) > 0 {
+					res.Acceleration += "：" + parts[0]
+				}
 			} else if msg != "" {
 				res.Acceleration = msg
 			}

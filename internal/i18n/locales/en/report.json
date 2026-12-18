@@ -417,6 +417,7 @@
   "查不出是哪个程序：%v": null,
   "校验 zip：%s\n": null,
   "检查失败（%v）": null,
+  "检查失败（返回 %d）": null,
   "检查更新返回": null,
   "检查超时": null,
   "模拟器崩溃转储": "Emulator crash dumps",

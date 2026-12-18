@@ -20,10 +20,14 @@ import (
 type accelHost struct {
 	*fakeHost
 	ran []string
+	run *RunResult // what the acceleration probe returns; nil: the usable WHPX output
 }
 
 func (h *accelHost) Run(_ context.Context, exe string, _ []string, _ time.Duration) (RunResult, error) {
 	h.ran = append(h.ran, exe)
+	if h.run != nil {
+		return *h.run, nil
+	}
 	return RunResult{Stdout: []byte("accel:\r\n0\r\nWHPX(10.0.26200) is installed and usable.\r\naccel\r\n")}, nil
 }
 
@@ -68,7 +72,7 @@ func TestReportConfigEngineSummary(t *testing.T) {
 		nextCheck    = "sdk/emulator/engine-next/emulator-check.exe"
 	)
 	base := t.TempDir()
-	run := func(t *testing.T, name string, files map[string]string) (*ConfigResult, *accelHost) {
+	run := func(t *testing.T, name string, files map[string]string, setup ...func(*accelHost)) (*ConfigResult, *accelHost) {
 		t.Helper()
 		dir := filepath.Join(base, name)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -78,6 +82,9 @@ func TestReportConfigEngineSummary(t *testing.T) {
 			writeConfigFile(t, dir, rel, text)
 		}
 		h := configHost(t)
+		for _, f := range setup {
+			f(h)
+		}
 		return buildConfig(context.Background(), dir, h), h
 	}
 	jsonOf := func(t *testing.T, res *ConfigResult) string {
@@ -149,6 +156,54 @@ func TestReportConfigEngineSummary(t *testing.T) {
 	}
 	if len(noneHost.ran) != 0 {
 		t.Errorf("none ran %q", noneHost.ran)
+	}
+
+	// The new engine root is there but cannot name a version: the line still says it is the new engine.
+	nextNoVer, nextNoVerHost := run(t, "next-no-version", map[string]string{nextCheck: "MZ"})
+	if nextNoVer.NextEngineBuild != "" || nextNoVer.Emulator != "读不到（新引擎）"+disk {
+		t.Errorf("next without a version: emulator %q, next %q", nextNoVer.Emulator, nextNoVer.NextEngineBuild)
+	}
+	if len(nextNoVerHost.ran) != 1 || !strings.EqualFold(nextNoVerHost.ran[0], filepath.Join(base, "next-no-version", "sdk", "emulator", "engine-next", "emulator-check.exe")) {
+		t.Errorf("next without a version ran %q", nextNoVerHost.ran)
+	}
+
+	// Classic only source.properties, its check tool missing: the new engine's tool is used.
+	propsOnly, propsOnlyHost := run(t, "classic-props-next-check", map[string]string{
+		classicProps: "Pkg.BuildId=mas-36\n", nextCheck: "MZ",
+	})
+	if propsOnly.Emulator != classic.Emulator || propsOnly.Acceleration != "WHPX(10.0.26200) 可用" {
+		t.Errorf("classic props with the next check: emulator %q, acceleration %q", propsOnly.Emulator, propsOnly.Acceleration)
+	}
+	if len(propsOnlyHost.ran) != 1 || !strings.EqualFold(propsOnlyHost.ran[0], filepath.Join(base, "classic-props-next-check", "sdk", "emulator", "engine-next", "emulator-check.exe")) {
+		t.Errorf("classic props with the next check ran %q", propsOnlyHost.ran)
+	}
+
+	// A non-zero exit with no usable line: the failure shows the exit code and the first output line.
+	failed, _ := run(t, "check-failed", map[string]string{classicCheck: "MZ"}, func(h *accelHost) {
+		h.run = &RunResult{ExitCode: 2, Stdout: []byte("accel:\r\nhypervisor not available\r\naccel\r\n")}
+	})
+	if failed.Acceleration != "检查失败（返回 2）：hypervisor not available" {
+		t.Errorf("failed check: acceleration %q", failed.Acceleration)
+	}
+	// A non-zero exit whose output still says usable stays usable.
+	usableNonZero, _ := run(t, "check-usable-nonzero", map[string]string{classicCheck: "MZ"}, func(h *accelHost) {
+		h.run = &RunResult{ExitCode: 1, Stdout: []byte("WHPX(10.0.26200) is installed and usable.\r\n")}
+	})
+	if usableNonZero.Acceleration != "WHPX(10.0.26200) 可用" {
+		t.Errorf("usable check with exit 1: acceleration %q", usableNonZero.Acceleration)
+	}
+
+	// Both engines, the new engine's version unreadable: no 新引擎 line, the classic lines unchanged.
+	bothNoVer, bothNoVerHost := run(t, "both-no-next-version", map[string]string{
+		classicProps: "Pkg.BuildId=mas-36\n", classicCheck: "MZ", nextCheck: "MZ",
+	})
+	if bothNoVer.Emulator != classic.Emulator || bothNoVer.Acceleration != classic.Acceleration ||
+		bothNoVer.NextEngineBuild != "" || slices.ContainsFunc(bothNoVer.Lines, func(s string) bool { return strings.HasPrefix(s, "新引擎：") }) {
+		t.Errorf("both without a next version: emulator %q, acceleration %q, next %q, lines %q",
+			bothNoVer.Emulator, bothNoVer.Acceleration, bothNoVer.NextEngineBuild, bothNoVer.Lines)
+	}
+	if len(bothNoVerHost.ran) != 1 || !strings.EqualFold(bothNoVerHost.ran[0], filepath.Join(base, "both-no-next-version", "sdk", "emulator", "emulator-check.exe")) {
+		t.Errorf("both without a next version ran %q", bothNoVerHost.ran)
 	}
 }
 
