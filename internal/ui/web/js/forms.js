@@ -506,8 +506,8 @@ export function openSettings(i, field) {
   const windowFps = inst0.engine === 'next' && typeof cfg.show_window_fps === 'boolean'
     ? h('input', { type: 'checkbox', id: 's-window-fps', checked: initWindowFps, 'aria-describedby': 's-window-fps-h' })
     : null;
-  const windowFpsRow = windowFps && inputRow(t('显示实时帧率'), h('span', { class: 'checkbox p-switch' }, windowFps),
-    hint(t('下次打开模拟器窗口时生效。显示窗口实际绘制帧率，不是目标刷新率。'), 's-window-fps-h'));
+  const windowFpsRow = windowFps && inputRow(t('显示游戏帧率'), h('span', { class: 'checkbox p-switch' }, windowFps),
+    hint(t('显示安卓前台游戏提交的新画面帧率，不是刷新率。没有可用数据时不显示。'), 's-window-fps-h'));
   const initSound = SOUND.some(([v]) => v === cfg.sound) ? cfg.sound : 'off';
   const sound = h('select', { class: 'select', id: 's-sound', name: 'sound', 'aria-describedby': 's-sound-h' },
     SOUND.map(([value, text]) => h('option', { value, text })));

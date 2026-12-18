@@ -46,7 +46,7 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 		}
 		entryEngine = spec.Kind
 		if req.ShowWindowFPS != nil && spec.Kind != engine.Next {
-			return nil, errs.New(errs.Unsupported, "窗口帧率显示仅适用于新引擎")
+			return nil, errs.New(errs.Unsupported, "游戏帧率显示仅适用于新引擎")
 		}
 		if req.SmartMemoryOptimization != nil && *req.SmartMemoryOptimization && (spec.Kind != engine.Next || !smartMemorySupported(in)) {
 			return nil, errs.New(errs.Unsupported, "智能优化内存需要 Windows 新引擎、Google Play 镜像和 KernelSU")
