@@ -45,8 +45,8 @@ func TestMinUpdaterGuard(t *testing.T) {
 			if errs.CodeOf(err) != errs.NotReady || !strings.Contains(errs.As(err).Message, "先升级到 0.37.0") {
 				t.Fatalf("must refuse: %v", err)
 			}
-			for _, part := range []string{"https://github.com/ModAVD/ModAVD/releases/tag/v0.37.0", "下载 0.37.0 版整包",
-				"关掉所有实例，退出管理器", "托盘", `先删掉根目录里的 sdk\emulator 文件夹（里面没有实例和数据）`, "解压到原根目录并覆盖同名文件", "没有实例和 mas-avd.json", "再打开管理器更新到最新版"} {
+			for _, part := range []string{"https://github.com/ModAVD/ModAVD/releases/tag/v0.37.0",
+				"通过正常更新升级到 0.37.0", "下载并安装该版整包", "会自动保留已有安卓 14 实例所需的经典引擎"} {
 				if !strings.Contains(errs.As(err).Advice, part) {
 					t.Errorf("missing %q in advice: %v", part, err)
 				}
@@ -326,5 +326,24 @@ func TestInstallHandoffRechecksMinUpdaterFromLastCheck(t *testing.T) {
 				t.Fatalf("install: %+v %v", st, err)
 			}
 		})
+	}
+}
+
+func TestCheckMinUpdaterPreservesAvailable(t *testing.T) {
+	withSettings(t, SourceGitHub, "")
+	for _, tc := range []struct {
+		min     string
+		blocked bool
+	}{{"v0.37.0", true}, {"v0.36.0", false}, {"", false}} {
+		r := writeRoot(t, 36, nil)
+		f := newSources(t, 38, zipOf(t, 38, pkgFiles(38, nil), false))
+		if tc.min != "" {
+			f.note = fmt.Sprintf(`<!-- modavd: {"min_updater":%q} -->`, tc.min)
+		}
+		st, err := f.updater(r).Check(t.Context())
+		if err != nil || !st.UpdateAvailable || st.UpdaterUpgradeRequired != tc.blocked ||
+			st.RequiredUpdater != tc.min || strings.Contains(st.Message, "须先升级") != tc.blocked || f.requests.Load() != 1 {
+			t.Fatalf("check min %q: %+v %v", tc.min, st, err)
+		}
 	}
 }

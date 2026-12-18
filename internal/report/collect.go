@@ -30,6 +30,7 @@ import (
 	"modavd/internal/buildinfo"
 	"modavd/internal/components"
 	"modavd/internal/diagnostics"
+	"modavd/internal/emu"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/instsettings"
@@ -506,19 +507,24 @@ func (c *collector) rootAndVersions() error {
 	}
 
 	c.section("模拟器版本")
-	emu, err := readProps(filepath.Join(c.sdk(), "emulator", "source.properties"))
-	if err != nil {
-		return err
-	}
-	c.L(fmt.Sprintf("emulator：Pkg.Revision=%s  Pkg.BuildId=%s", prop(emu, "Pkg.Revision"), prop(emu, "Pkg.BuildId")))
-	// The new engine's own version, when it is installed. A classic-only root prints nothing extra.
-	nextDir := filepath.Join(c.sdk(), "emulator", root.NextEngineDir)
-	if exists(nextDir) {
-		np, err := readProps(filepath.Join(nextDir, root.EngineProps))
+	emulatorDir := filepath.Join(c.sdk(), "emulator")
+	nextDir := filepath.Join(emulatorDir, root.NextEngineDir)
+	if !nextOnlyReportEngine(emulatorDir) {
+		emu, err := readProps(filepath.Join(emulatorDir, "source.properties"))
 		if err != nil {
 			return err
 		}
-		c.L(fmt.Sprintf("新引擎 emulator：Pkg.Revision=%s  Pkg.BuildId=%s", prop(np, "Pkg.Revision"), prop(np, "Pkg.BuildId")))
+		c.L(fmt.Sprintf("emulator：Pkg.Revision=%s  Pkg.BuildId=%s", prop(emu, "Pkg.Revision"), prop(emu, "Pkg.BuildId")))
+	}
+	// The new engine's own version, when it is installed. A classic-only root prints nothing extra.
+	if exists(nextDir) {
+		if !nextOnlyReportEngine(emulatorDir) {
+			np, err := readProps(filepath.Join(nextDir, root.EngineProps))
+			if err != nil {
+				return err
+			}
+			c.L(fmt.Sprintf("新引擎 emulator：Pkg.Revision=%s  Pkg.BuildId=%s", prop(np, "Pkg.Revision"), prop(np, "Pkg.BuildId")))
+		}
 		if mk, state := root.ReadEngineMarker(nextDir); state == root.EngineMarkerOK {
 			c.L(fmt.Sprintf("新引擎标记：version=%s base_commit=%s", mk.Version, mk.BaseCommit))
 		} else {
@@ -669,7 +675,42 @@ func (c *collector) features() error {
 	return nil
 }
 
+func nextOnlyReportEngine(emulatorDir string) bool {
+	return exists(filepath.Join(emulatorDir, root.NextEngineDir)) &&
+		!exists(filepath.Join(emulatorDir, "source.properties")) &&
+		!exists(filepath.Join(emulatorDir, "emulator.exe")) &&
+		!exists(filepath.Join(emulatorDir, "emulator-check.exe"))
+}
+
+func nextAccelerationOK(r RunResult, checkCode bool) bool {
+	return emu.AccelerationProbeOK(r.ExitCode, decodeText(r.Stdout)+"\n"+decodeText(r.Stderr), checkCode)
+}
+
 func (c *collector) accelCheck() error {
+	if c.sdkDir != "" && nextOnlyReportEngine(filepath.Join(c.sdk(), "emulator")) {
+		c.section("新引擎加速检查（emulator-check.exe accel）")
+		spec, _ := engine.For(engine.Next)
+		exe := filepath.Join(c.sdk(), "emulator", spec.Dir, spec.AccelCheck.Exe)
+		if spec.AccelCheck.Exe == "" || !exists(exe) {
+			c.L("跳过：没有新引擎加速检查程序")
+			return nil
+		}
+		r, err := c.h.Run(c.ctx, exe, spec.AccelCheck.Args, accelTimeout)
+		if err != nil {
+			return err
+		}
+		if r.TimedOut {
+			c.L("超时（30 秒），已放弃")
+			return nil
+		}
+		c.L("退出码：" + strconv.Itoa(r.ExitCode))
+		if nextAccelerationOK(r, spec.AccelCheck.Code) {
+			c.L("硬件加速可用")
+		} else {
+			c.L("硬件加速检查未通过")
+		}
+		return nil
+	}
 	c.section("emulator -accel-check")
 	if c.sdkDir == "" {
 		c.L(`跳过：没有 sdk\emulator`)

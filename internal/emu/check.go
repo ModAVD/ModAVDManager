@@ -926,6 +926,11 @@ func parseAccelProbe(code int, output string, checkCode bool) accelResult {
 	return res
 }
 
+// AccelerationProbeOK reports the same acceleration result as the boot check.
+func AccelerationProbeOK(code int, output string, checkCode bool) bool {
+	return parseAccelProbe(code, output, checkCode).OK
+}
+
 // accelFrameCode is the return code inside a framed probe output (`accel:`, the
 // code, the explanation, `accel`).
 func accelFrameCode(output string) (int, bool) {

@@ -270,7 +270,7 @@ func buildConfig(ctx context.Context, rootDir string, h Host) *ConfigResult {
 	classicCheck := filepath.Join(emulatorDir, "emulator-check.exe")
 	// Which engines this root has: the classic one by the files the summary reads, the new one by its
 	// directory (its version is the same read root.VersionTextFor does).
-	classicPresent := exists(classicProps) || exists(classicCheck)
+	classicPresent := exists(classicProps) || exists(classicCheck) || exists(filepath.Join(emulatorDir, "emulator.exe"))
 	nextDir := filepath.Join(emulatorDir, root.NextEngineDir)
 	nextPresent := exists(nextDir)
 	nextVersion := nextEngineVersion(nextDir)
@@ -305,6 +305,9 @@ func buildConfig(ctx context.Context, rootDir string, h Host) *ConfigResult {
 			v = "读不到"
 		}
 		res.Emulator = v + engineNoteOf(engine.Next) + diskText
+		if m, state := root.ReadEngineMarker(nextDir); state == root.EngineMarkerOK {
+			res.Emulator += " (base_commit=" + m.BaseCommit + ")"
+		}
 	} else {
 		res.Emulator = res.EmulatorBuild + diskText
 	}
@@ -331,6 +334,8 @@ func buildConfig(ctx context.Context, rootDir string, h Host) *ConfigResult {
 			res.Acceleration = "检查失败（" + startErrText(err) + "）"
 		case r.TimedOut:
 			res.Acceleration = "检查超时"
+		case !classicPresent && nextPresent && !nextAccelerationOK(r, true):
+			res.Acceleration = "硬件加速检查未通过"
 		default:
 			var parts []string
 			for _, line := range splitNetLines(decodeText(r.Stdout)) {

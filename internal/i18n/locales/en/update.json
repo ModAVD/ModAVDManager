@@ -1,4 +1,6 @@
 {
+  "请先通过正常更新升级到 %s，或从 https://github.com/ModAVD/ModAVD/releases/tag/%s 下载并安装该版整包，再继续更新。之后更新到仅新引擎整包时，更新器会自动保留已有安卓 14 实例所需的经典引擎。": "Update to %s first through the normal update process, or install the full package from https://github.com/ModAVD/ModAVD/releases/tag/%s. Then continue updating. A later Next-only update automatically keeps the Classic engine needed by existing Android 14 instances.",
+  "有新版本 %s，但须先升级到 %s": "Version %s is available, but first update to %s",
   " 等 %d 个": " and %d more",
   " 等 %d 项": " and %d more",
   "%s 删不干净（还有文件被占用）": "%s could not be fully deleted (some files are in use)",
@@ -306,7 +308,6 @@
   "通知 MCP 服务退出失败，什么都没动: %v": "Could not ask the MCP servers to exit. Nothing was changed: %v",
   "还没有准备好的新版，请先下载": "No prepared new version yet; download it first",
   "这一版要求先升级到 %s 版或更新版本": "This release requires ModAVD %s or later",
-  "请从 https://github.com/ModAVD/ModAVD/releases/tag/%s 下载 %s 版整包。若整包只带新引擎且仍有安卓 14 实例，请勿覆盖。关掉所有实例，退出管理器（包括托盘里的）和别的用到这个根目录的程序，等半分钟，先删掉根目录里的 sdk\\emulator 文件夹（里面没有实例和数据），然后把整包解压到原根目录并覆盖同名文件（整包里没有实例和 mas-avd.json，不会动它们），再打开管理器更新到最新版": "Go to https://github.com/ModAVD/ModAVD/releases/tag/%s and download the full package for %s. If it only includes the new engine and you still have Android 14 instances, do not install it. Shut down all instances, exit the manager (including the tray app) and any other program that uses this root folder, and wait 30 seconds. Delete the sdk\\emulator folder in the root folder (it holds no instances or data), then extract the full package into the existing root folder, overwriting files with the same names (it contains no instances or mas-avd.json, so those are not touched). Reopen the manager and update to the latest version",
   "发布说明里的 min_updater 不是有效版本号，已忽略": "Ignoring an invalid min_updater version in the release notes",
   "记不下最新发布说明里的最低版本要求: %v": "Could not save the minimum version requirement from the latest release notes: %v",
   "这个根目录在 mas-avd.json 里设了 sdkRoot（开发用的本地 SDK），不更新": "This root folder sets sdkRoot in mas-avd.json (a local SDK for development); not updating",

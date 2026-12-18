@@ -19,12 +19,14 @@ import (
 // accelHost is the fake computer with the emulator's acceleration probe, recording the programs run.
 type accelHost struct {
 	*fakeHost
-	ran []string
-	run *RunResult // what the acceleration probe returns; nil: the usable WHPX output
+	ran  []string
+	args [][]string
+	run  *RunResult // what the acceleration probe returns; nil: the usable WHPX output
 }
 
-func (h *accelHost) Run(_ context.Context, exe string, _ []string, _ time.Duration) (RunResult, error) {
+func (h *accelHost) Run(_ context.Context, exe string, args []string, _ time.Duration) (RunResult, error) {
 	h.ran = append(h.ran, exe)
+	h.args = append(h.args, args)
 	if h.run != nil {
 		return *h.run, nil
 	}
@@ -224,7 +226,7 @@ func TestReportConfigNextEngineMarker(t *testing.T) {
 		`{"version":"0.54.0","base_commit":"deadbeef","sha256":{"emulator.exe":%q,"bin/qemu-system-x86_64.exe":%q}}`,
 		sum(launcher), sum(qemu)))
 	res := buildConfig(context.Background(), dir, configHost(t))
-	if res.NextEngineBuild != "0.54.0" {
+	if res.NextEngineBuild != "0.54.0" || !strings.Contains(res.Emulator, "base_commit=deadbeef") {
 		t.Errorf("next engine build %q, the marker says 0.54.0", res.NextEngineBuild)
 	}
 }
@@ -239,4 +241,37 @@ func samePath(a, b string) bool {
 		b = eb
 	}
 	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+}
+
+func TestNextOnlyCollectorAcceleration(t *testing.T) {
+	if !root.CurrentPlatform().Windows() {
+		t.Skip("Windows report")
+	}
+	for _, dual := range []bool{false, true} {
+		dir := t.TempDir()
+		writeConfigFile(t, dir, "sdk/emulator/engine-next/emulator.exe", "MZ")
+		writeConfigFile(t, dir, "sdk/emulator/engine-next/emulator-check.exe", "MZ")
+		if dual {
+			writeConfigFile(t, dir, "sdk/emulator/emulator.exe", "MZ")
+		}
+		h := configHost(t)
+		c := collector{ctx: t.Context(), root: dir, sdkDir: filepath.Join(dir, "sdk"), h: h}
+		if err := c.accelCheck(); err != nil {
+			t.Fatal(err)
+		}
+		if dual {
+			if len(h.ran) != 2 || filepath.Base(h.ran[0]) != "emulator.exe" || strings.Join(h.args[0], " ") != "-accel-check" || !slices.Contains(c.lines, "== emulator -accel-check ==") {
+				t.Fatalf("dual: %v %v %v", h.ran, h.args, c.lines)
+			}
+		} else {
+			if len(h.ran) != 1 || filepath.Base(h.ran[0]) != "emulator-check.exe" || strings.Join(h.args[0], " ") != "accel" || !slices.Contains(c.lines, "硬件加速可用") {
+				t.Fatalf("next: %v %v %v", h.ran, h.args, c.lines)
+			}
+			h.run = &RunResult{Stdout: []byte("accel:\n1\nWHPX is installed and usable.\naccel\n")}
+			c.lines = nil
+			if err := c.accelCheck(); err != nil || !slices.Contains(c.lines, "硬件加速检查未通过") {
+				t.Fatalf("framed failure: %v %v", c.lines, err)
+			}
+		}
+	}
 }

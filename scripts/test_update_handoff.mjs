@@ -31,7 +31,7 @@ async function page(post, instances = []) {
     './format.js': { quoted: x => `「${x.title}」` },
   };
   const context = vm.createContext({});
-  const module = new vm.SourceTextModule(source + '\nexport { confirmInstall, handoffResult };', { context });
+  const module = new vm.SourceTextModule(source + '\nexport { confirmInstall, handoffResult, installable, minimumUpdaterNotice };', { context });
   await module.link(specifier => {
     const values = stubs[specifier];
     return new vm.SyntheticModule(Object.keys(values), function() {
@@ -39,7 +39,7 @@ async function page(post, instances = []) {
     }, { context });
   });
   await module.evaluate();
-  return { update: value => module.namespace.onUpdate({ handoff: value }),
+  return { installable: module.namespace.installable, minimumUpdaterNotice: module.namespace.minimumUpdaterNotice, update: value => module.namespace.onUpdate({ handoff: value }),
     confirm: () => module.namespace.confirmInstall(confirmed => requests.push(JSON.stringify(confirmed))),
     result: () => module.namespace.handoffResult, requests, notices, dialogs };
 }
@@ -132,4 +132,13 @@ test('dismissing the shutdown confirmation never starts an update', async () => 
   p.confirm();
   p.dialogs[0].close();
   assert.equal(p.requests.length, 0);
+});
+
+test('a newer release below its minimum is visible but cannot be installed', async () => {
+  const pageState = await page(async () => {});
+  const v = {can_install: true, updatable: true, update_available: true, latest_version: 'v0.55.0', required_updater: 'v0.54.0'};
+  assert.equal(pageState.installable(v), true);
+  v.updater_upgrade_required = true;
+  assert.equal(pageState.installable(v), false);
+  assert.match(pageState.minimumUpdaterNotice(v), /0\.55\.0.*0\.54\.0/);
 });

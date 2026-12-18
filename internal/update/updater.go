@@ -134,30 +134,31 @@ func (u *Updater) settings() Settings {
 // Status is the result of every update command (`modavd update --json`, the manager's settings). All fields are
 // always present.
 type Status struct {
-	Root               string   `json:"root"`
-	Updatable          bool     `json:"updatable"`
-	NotUpdatableReason string   `json:"not_updatable_reason"`
-	CurrentVersion     string   `json:"current_version"` // vX.Y.Z, "" when unknown
-	CurrentBuild       string   `json:"current_build"`   // Pkg.BuildId: mas-N (legacy, up to 0.41) or X.Y.Z; "" when unknown
-	Source             string   `json:"source"`          // in effect: --source, else the setting (github / mirrorchyan)
-	CDKSet             bool     `json:"cdk_set"`         // a MirrorChyan CDK is in effect (--cdk-dpapi or saved; never the CDK)
-	GitHubTokenSet     bool     `json:"github_token_set"`
-	Checked            bool     `json:"checked"` // a source was asked and answered
-	CheckError         string   `json:"check_error"`
-	LatestVersion      string   `json:"latest_version"` // vX.Y.Z of the latest release, "" when not asked
-	LatestSource       string   `json:"latest_source"`
-	UpdateAvailable    bool     `json:"update_available"`
-	RequiredAutoMAS    string   `json:"required_automas"` // the latest release's min_automas, "" when none
-	RequiredUpdater    string   `json:"required_updater"` // the latest release's min_updater, "" when none
-	NextOnly           bool     `json:"next_only"`        // the latest release carries only the Next engine
-	ReleaseURL         string   `json:"release_url"`
-	Phase              string   `json:"phase"`            // idle / preparing / staged / swapping (.update\state.json)
-	PreparedVersion    string   `json:"prepared_version"` // vX.Y.Z downloaded and verified, waiting for install
-	LastResult         any      `json:"last_result"`      // state.json's lastResult, null when none
-	Recovered          string   `json:"recovered"`        // what recovery did before this command, "" when nothing
-	Updated            bool     `json:"updated"`          // install swapped a new version in
-	Message            string   `json:"message"`
-	Notices            []string `json:"notices"` // e.g. MirrorChyan failed and GitHub was used
+	Root                   string   `json:"root"`
+	Updatable              bool     `json:"updatable"`
+	NotUpdatableReason     string   `json:"not_updatable_reason"`
+	CurrentVersion         string   `json:"current_version"` // vX.Y.Z, "" when unknown
+	CurrentBuild           string   `json:"current_build"`   // Pkg.BuildId: mas-N (legacy, up to 0.41) or X.Y.Z; "" when unknown
+	Source                 string   `json:"source"`          // in effect: --source, else the setting (github / mirrorchyan)
+	CDKSet                 bool     `json:"cdk_set"`         // a MirrorChyan CDK is in effect (--cdk-dpapi or saved; never the CDK)
+	GitHubTokenSet         bool     `json:"github_token_set"`
+	Checked                bool     `json:"checked"` // a source was asked and answered
+	CheckError             string   `json:"check_error"`
+	LatestVersion          string   `json:"latest_version"` // vX.Y.Z of the latest release, "" when not asked
+	LatestSource           string   `json:"latest_source"`
+	UpdateAvailable        bool     `json:"update_available"`
+	RequiredAutoMAS        string   `json:"required_automas"` // the latest release's min_automas, "" when none
+	UpdaterUpgradeRequired bool     `json:"updater_upgrade_required,omitempty"`
+	RequiredUpdater        string   `json:"required_updater"` // the latest release's min_updater, "" when none
+	NextOnly               bool     `json:"next_only"`        // the latest release carries only the Next engine
+	ReleaseURL             string   `json:"release_url"`
+	Phase                  string   `json:"phase"`            // idle / preparing / staged / swapping (.update\state.json)
+	PreparedVersion        string   `json:"prepared_version"` // vX.Y.Z downloaded and verified, waiting for install
+	LastResult             any      `json:"last_result"`      // state.json's lastResult, null when none
+	Recovered              string   `json:"recovered"`        // what recovery did before this command, "" when nothing
+	Updated                bool     `json:"updated"`          // install swapped a new version in
+	Message                string   `json:"message"`
+	Notices                []string `json:"notices"` // e.g. MirrorChyan failed and GitHub was used
 }
 
 // notUpdatable is why this root cannot be updated ("" when it can).
@@ -222,7 +223,7 @@ func (u *Updater) Check(ctx context.Context) (*Status, error) {
 		return st, err
 	}
 	u.fillLatest(st, r)
-	if st.UpdateAvailable && r.nextOnly {
+	if st.UpdateAvailable && !st.UpdaterUpgradeRequired && r.nextOnly {
 		if _, err := u.checkKnownClassicSource(ctx, retainedCore); err != nil {
 			st.CheckError = errs.As(err).Message
 			return st, err
@@ -238,7 +239,11 @@ func (u *Updater) fillLatest(st *Status, r *release) {
 	u.saveLatestNotes(r)
 	local, ok := LocalVersion(u.Root)
 	st.UpdateAvailable = !ok || local.Less(r.version)
+	want, blocked := u.minimumUpdater(r.minUpdater)
+	st.UpdaterUpgradeRequired = st.UpdateAvailable && blocked
 	switch {
+	case st.UpdaterUpgradeRequired:
+		st.Message = fmt.Sprintf("有新版本 %s，但须先升级到 %s", r.version.Display(), want.Display())
 	case st.UpdateAvailable:
 		st.Message = "有新版本 " + r.version.Display()
 	case ok:
@@ -533,11 +538,7 @@ func (u *Updater) minUpdaterCheck(r *release) error {
 	if r.minUpdater == "" {
 		return nil
 	}
-	local, ok := LocalVersion(u.Root)
-	if !ok {
-		local, ok = ParseVersion(buildinfo.Version)
-	}
-	if want, blocked := minUpdaterBlocked(local, ok, r.minUpdater); blocked {
+	if want, blocked := u.minimumUpdater(r.minUpdater); blocked {
 		refusal := errs.Newf(errs.NotReady, "这一版要求先升级到 %s 版或更新版本", want.Display())
 		if root.CurrentPlatform().Windows() && u.Root.NextOnlyPackage() && u.needsRetainedClassic() {
 			if classic, exists := u.Root.EmulatorBuild(); exists && !root.VerifyRetainedClassic(u.l.emulator(), u.Root.ManifestPath(), classic) {
@@ -545,9 +546,17 @@ func (u *Updater) minUpdaterCheck(r *release) error {
 			}
 		}
 		return refusal.
-			WithAdvice(fmt.Sprintf("请从 https://github.com/ModAVD/ModAVD/releases/tag/%s 下载 %s 版整包。若整包只带新引擎且仍有安卓 14 实例，请勿覆盖。关掉所有实例，退出管理器（包括托盘里的）和别的用到这个根目录的程序，等半分钟，先删掉根目录里的 sdk\\emulator 文件夹（里面没有实例和数据），然后把整包解压到原根目录并覆盖同名文件（整包里没有实例和 mas-avd.json，不会动它们），再打开管理器更新到最新版", want.String(), want.Display()))
+			WithAdvice(fmt.Sprintf("请先通过正常更新升级到 %s，或从 https://github.com/ModAVD/ModAVD/releases/tag/%s 下载并安装该版整包，再继续更新。之后更新到仅新引擎整包时，更新器会自动保留已有安卓 14 实例所需的经典引擎。", want.Display(), want.String()))
 	}
 	return nil
+}
+
+func (u *Updater) minimumUpdater(min string) (Version, bool) {
+	local, ok := LocalVersion(u.Root)
+	if !ok {
+		local, ok = ParseVersion(buildinfo.Version)
+	}
+	return minUpdaterBlocked(local, ok, min)
 }
 
 // minUpdaterBlocked is whether local must first reach min: the parsed minimum and true. A malformed or absent
@@ -786,6 +795,7 @@ func (u *Updater) finish(st *Status) *Status {
 	out.Checked, out.CheckError, out.LatestVersion, out.LatestSource = st.Checked, st.CheckError, st.LatestVersion, st.LatestSource
 	out.RequiredAutoMAS, out.ReleaseURL, out.Recovered, out.Notices = st.RequiredAutoMAS, st.ReleaseURL, st.Recovered, st.Notices
 	out.RequiredUpdater, out.NextOnly = st.RequiredUpdater, st.NextOnly
+	out.UpdaterUpgradeRequired = st.UpdaterUpgradeRequired
 	if local, ok := LocalVersion(u.Root); ok && st.LatestVersion != "" {
 		if v, ok := ParseVersion(st.LatestVersion); ok {
 			out.UpdateAvailable = local.Less(v)

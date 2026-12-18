@@ -1,4 +1,8 @@
 {
+  "硬件加速检查未通过": "Hardware acceleration check failed",
+  "硬件加速可用": "Hardware acceleration is available",
+  "跳过：没有新引擎加速检查程序": "Skipped: the Next engine acceleration tool is missing",
+  "新引擎加速检查（emulator-check.exe accel）": "Next engine acceleration check (emulator-check.exe accel)",
   "\n[脱敏输出达到 2 MiB，已截断]\n": null,
   "    adb 用的用户目录（%s）的 adbkey.pub：": "    adbkey.pub in the user folder adb uses (%s): ",
   "    adb 用的用户目录：USERPROFILE 没设，找不到": "    The user folder adb uses: USERPROFILE is not set, cannot find it",
