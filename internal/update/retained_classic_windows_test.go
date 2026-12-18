@@ -414,20 +414,7 @@ func TestClassicRetentionWholeRootCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousIDs := map[string]string{}
-	for path := range pkgFiles(36, nil) {
-		if root.ClassicRetentionCore(path) {
-			oldID := root.RetainedFileIdentity(source.l.at(path))
-			newID := root.RetainedFileIdentity(l.at(path))
-			if oldID == "" || newID == "" || oldID == newID {
-				t.Fatalf("copy fixture did not change file identity for %s", path)
-			}
-			previousIDs[path] = newID
-		}
-	}
-	if len(previousIDs) != 4 {
-		t.Fatal("copy fixture omitted required identities")
-	}
+	previousIDs := copiedRetentionIDs(t, source.l, l)
 
 	// The production update lock and phase both independently bar writes.
 	lock, ok, err := host.TryLock(root.UpdateLockPath(dest))
@@ -456,32 +443,15 @@ func TestClassicRetentionWholeRootCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Simulate GUI/API/CLI callers and read the complete JSON after each query.
-	// All callers must get the same version; competing best-effort writes are
-	// allowed to skip, but they must never publish a partial receipt.
-	var wg sync.WaitGroup
-	startReaders := make(chan struct{})
-	for i := 0; i < 10; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			<-startReaders
-			for i := 0; i < 3; i++ {
-				if got := copied.VersionText(); got != "0.37.0" {
-					t.Errorf("concurrent read reported %q", got)
-				}
-				raw, err := root.ReadFileShared(ledgerPath)
-				if err != nil || !json.Valid(raw) {
-					t.Errorf("concurrent receipt reader saw a partial/missing record: %v", err)
-				}
-			}
-		}()
-	}
-	close(startReaders)
-	wg.Wait()
+	// Concurrency may refuse publication on Windows; use separate copies so
+	// a failed optional write cannot suppress this uncontended refresh.
+	t.Run("concurrent moved root", func(t *testing.T) {
+		checkCopiedRetentionReaders(t, source.l, false)
+	})
+	t.Run("concurrent moved root with receipt open", func(t *testing.T) {
+		checkCopiedRetentionReaders(t, source.l, true)
+	})
 
-	// When all concurrent attempts lost the optional lock/rename race, a
-	// subsequent uncontended read can perform the same verification/refresh.
 	if copied.VersionText() != "0.37.0" {
 		t.Fatal("could not read copied-root version")
 	}
@@ -489,7 +459,7 @@ func TestClassicRetentionWholeRootCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertReceiptOnlyIDsChanged(t, previousReceipt, refreshed, previousIDs)
+	assertReceiptOnlyIDsChanged(t, l, previousReceipt, refreshed, previousIDs)
 	mtime, err := os.Stat(ledgerPath)
 	if err != nil {
 		t.Fatal(err)
@@ -571,7 +541,108 @@ func TestClassicRetentionWholeRootCopy(t *testing.T) {
 	}
 }
 
-func assertReceiptOnlyIDsChanged(t *testing.T, old, updated []byte, ids map[string]string) {
+func copiedRetentionIDs(t *testing.T, source, dest layout) map[string]string {
+	t.Helper()
+	ids := map[string]string{}
+	for path := range pkgFiles(36, nil) {
+		if root.ClassicRetentionCore(path) {
+			oldID := root.RetainedFileIdentity(source.at(path))
+			newID := root.RetainedFileIdentity(dest.at(path))
+			if oldID == "" || newID == "" || oldID == newID {
+				t.Fatalf("copy fixture did not change file identity for %s", path)
+			}
+			ids[path] = newID
+		}
+	}
+	if len(ids) != 4 {
+		t.Fatal("copy fixture omitted required identities")
+	}
+
+	return ids
+}
+
+func checkCopiedRetentionReaders(t *testing.T, source layout, holdReceipt bool) {
+	t.Helper()
+	dest := t.TempDir()
+	if err := os.CopyFS(dest, os.DirFS(source.root)); err != nil {
+		t.Fatal(err)
+	}
+	copied, err := root.New(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := layout{root: dest}
+	ledgerPath := filepath.Join(l.emulator(), retainedClassicFile)
+	previous, err := os.ReadFile(ledgerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := copiedRetentionIDs(t, source, l)
+	var handle *os.File
+	if holdReceipt {
+		// os.Open can read concurrently but prevents replacing the filename.
+		// Model the read-side handle that can outlive a competing refresh.
+		handle, err = os.Open(ledgerPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if handle != nil {
+				handle.Close()
+			}
+		}()
+	}
+
+	// Concurrent readers must get the same verified version and complete JSON.
+	// The receipt may remain unchanged, but any published refresh must have
+	// exactly the cloned root's IDs and no other field changes.
+	var wg sync.WaitGroup
+	startReaders := make(chan struct{})
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-startReaders
+			for i := 0; i < 3; i++ {
+				if got := copied.VersionText(); got != "0.37.0" {
+					t.Errorf("concurrent read reported %q", got)
+				}
+				raw, err := root.ReadFileShared(ledgerPath)
+				if err != nil || !json.Valid(raw) {
+					t.Errorf("concurrent receipt reader saw a partial/missing record: %v", err)
+				}
+			}
+		}()
+	}
+	close(startReaders)
+	wg.Wait()
+
+	raw, err := os.ReadFile(ledgerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if holdReceipt {
+		if string(raw) != string(previous) {
+			t.Fatalf("refresh replaced %s while handle %#x was held", ledgerPath, handle.Fd())
+		}
+		if err := handle.Close(); err != nil {
+			t.Fatal(err)
+		}
+		handle = nil
+		if copied.VersionText() != "0.37.0" {
+			t.Fatal("a failed refresh changed the verified version")
+		}
+		if got := read(t, copied, emulatorPrefix+retainedClassicFile); got != string(previous) {
+			t.Fatal("a read retried after failing to publish under the held receipt handle")
+		}
+		return
+	}
+	if string(raw) != string(previous) {
+		assertReceiptOnlyIDsChanged(t, l, previous, raw, ids)
+	}
+}
+
+func assertReceiptOnlyIDsChanged(t *testing.T, l layout, old, updated []byte, ids map[string]string) {
 	t.Helper()
 	before, err := jsonord.Parse(old)
 	if err != nil {
@@ -585,7 +656,9 @@ func assertReceiptOnlyIDsChanged(t *testing.T, old, updated []byte, ids map[stri
 	for path, want := range ids {
 		obj := newFiles.Get(path).Obj()
 		if actual := manifestString(obj, "identity"); actual != want || manifestString(oldFiles.Get(path).Obj(), "identity") == actual {
-			t.Fatalf("wrong refreshed ID for %s", path)
+			src := l.at(path)
+			t.Fatalf("wrong refreshed ID: source=%s (OpenShared/FileIdInfo, helper-owned handle closed), receipt=%s (os.ReadFile, handle closed), expected=%q actual=%q previous=%q current_source=%q",
+				src, filepath.Join(l.emulator(), retainedClassicFile), want, actual, manifestString(oldFiles.Get(path).Obj(), "identity"), root.RetainedFileIdentity(src))
 		}
 		obj.Set("identity", oldFiles.Get(path).Obj().Get("identity"))
 	}
