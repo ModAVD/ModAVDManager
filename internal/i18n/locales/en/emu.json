@@ -1,4 +1,6 @@
 {
+  "机型预设仅适用于新引擎": "Device profiles are only supported on Next.",
+  "机型预设需要 Google Play 镜像和 KernelSU": "Device profiles require a Google Play image and KernelSU.",
   "\n=== %s 全文（%d 字节）===\n": null,
   "\n……（超过 %d MB，后面 %d 字节没写）\n": null,
   "# 原文 %d 字节，超过上限 %d 字节，截掉了最旧的 %d 字节\n": null,

@@ -794,7 +794,7 @@ func TestNextBridgeModule(t *testing.T) {
 	previous := strings.Replace(on, guestpatch.SHA256Hex([]byte(post)), guestpatch.SHA256Hex([]byte("previous hook")), 1)
 	check(previous, "", pair, false)
 	check(previous, on, pair, true)
-	oldV9 := strings.Replace(on, "version=10\nversionCode=10", "version=9\nversionCode=9", 1)
+	oldV9 := strings.Replace(on, "version=11\nversionCode=11", "version=9\nversionCode=9", 1)
 	check(oldV9, "", pair, false)
 	for _, name := range []string{"module.prop", "post-fs-data.sh", "boot-completed.sh", nextShimPath, nextGatePath, "vulkan.ranchu.so", "libndk_translation.so"} {
 		broken := strings.Replace(on, guestpatch.SHA256Hex(full[name])+"  "+name, "stale  "+name, 1)

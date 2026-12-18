@@ -1,4 +1,10 @@
 {
+  "机型": "Device profile",
+  "正在读取机型…": "Loading device profiles…",
+  "仅改安卓应用读取的厂商、品牌和型号，冷启动后生效。": "Changes only the manufacturer, brand, and model read by Android apps. Takes effect after a cold boot.",
+  "镜像默认机型": "Image default",
+  "机型预设需要 Google Play 镜像和 KernelSU。": "Device profiles require a Google Play image and KernelSU.",
+  "机型列表读取失败": "Could not load device profiles",
   "修改应用 root 设置": "Change root access for apps",
   "正在修改应用 root 设置": "Changing root access for apps",
   "请指定 enabled 为 true 或 false": "Set enabled to true or false.",

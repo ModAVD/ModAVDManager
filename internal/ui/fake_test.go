@@ -24,6 +24,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/appproxy"
+	"modavd/internal/avd"
 	"modavd/internal/bosskey"
 	"modavd/internal/emu"
 	"modavd/internal/errs"
@@ -258,6 +259,13 @@ func (b fakeBackend) CreateSpaceError() error {
 	return nil
 }
 
+func (b fakeBackend) DeviceOptions(_ context.Context, i int) (*emu.DeviceOptions, error) {
+	if _, ok := b.f.get(i); !ok {
+		return nil, errs.New(errs.NotFound, "找不到实例")
+	}
+	return &emu.DeviceOptions{DeviceProfiles: avd.DeviceProfiles(), ProfileAvailable: true}, nil
+}
+
 func (b fakeBackend) Update(ctx context.Context, i int, req emu.UpdateRequest) (*emu.UpdateResult, error) {
 	b.f.mu.Lock()
 	b.f.updated = append(b.f.updated, req)
@@ -267,6 +275,10 @@ func (b fakeBackend) Update(ctx context.Context, i int, req emu.UpdateRequest) (
 		return nil, errs.Newf(errs.NotFound, "ModAVD 实例 %d 不存在", i)
 	}
 	applied := map[string]any{}
+	if req.DeviceProfile != nil {
+		in.Config.DeviceProfile = *req.DeviceProfile
+		applied["device_profile"] = *req.DeviceProfile
+	}
 	if req.SmartMemoryOptimization != nil {
 		in.Config.SmartMemoryOptimization = *req.SmartMemoryOptimization
 		applied["smart_memory_optimization"] = *req.SmartMemoryOptimization
