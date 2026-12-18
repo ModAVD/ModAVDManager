@@ -1017,5 +1017,11 @@
   "继续": "Continue",
   "请先开机一台安卓 17 实例，再从它的「更多操作」里导入游戏。": "Start an Android 17 instance, then import games from its More actions menu.",
   "请先新建并开机一台安卓 17 实例，再从它的「更多操作」里导入游戏。": "Create and start an Android 17 instance, then import games from its More actions menu.",
-  "选择要导入游戏的安卓 17 实例。": "Choose the Android 17 instance to import games into."
+  "选择要导入游戏的安卓 17 实例。": "Choose the Android 17 instance to import games into.",
+  "机型": "Device profile",
+  "正在读取机型…": "Loading device profiles…",
+  "机型预设需要 Google Play 镜像和 KernelSU。": "Device profiles require a Google Play image and KernelSU.",
+  "镜像默认机型": "Image default",
+  "仅改安卓应用读取的厂商、品牌和型号，冷启动后生效。": "Changes only the manufacturer, brand, and model read by Android apps. Takes effect after a cold boot.",
+  "机型列表读取失败": "Could not load device profiles"
 }

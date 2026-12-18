@@ -1661,5 +1661,6 @@
   "智能优化内存需要 Windows 新引擎、Google Play 镜像和 KernelSU": "Smart memory optimization requires the new engine on Windows, a Google Play image, and KernelSU",
   "实例 %d 智能优化内存未能裁剪工作集: %v": "Instance %d smart memory optimization could not trim the working set: %v",
   "实例 %d 已回收安卓干净文件缓存并裁剪 QEMU 工作集": "Instance %d reclaimed clean Android file cache and trimmed the QEMU working set",
-  "实例 %d 安卓冷文件缓存不足，仅裁剪 QEMU 工作集": "Instance %d has too little cold Android file cache; only the QEMU working set was trimmed"
+  "实例 %d 安卓冷文件缓存不足，仅裁剪 QEMU 工作集": "Instance %d has too little cold Android file cache; only the QEMU working set was trimmed",
+  "实例 %d：Android 未应用所选机型 %s，请检查 KernelSU 或恢复默认后冷启动": "Instance %d: Android did not apply device profile %s. Check KernelSU or restore the default and cold-boot the instance."
 }

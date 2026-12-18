@@ -148,7 +148,12 @@ func TestE25Archive(t *testing.T) {
 		t.Fatal("incomplete or unexpected module")
 	}
 	hook := files["boot-completed.sh"]
-	for _, want := range []string{contract.NextServiceBootArg + profile.id(), "/proc/cmdline", nextPrintkWrite, "su 2000", "id -u", "-s watch modavd-app-keepalive", "cleanup.lock",
+	postFS := files["post-fs-data.sh"]
+	if !strings.Contains(hook, "/proc/cmdline") || !strings.Contains(postFS, "/proc/cmdline") ||
+		strings.Contains(hook, "modavd.model=") || !strings.Contains(postFS, "modavd.model=") {
+		t.Fatal("device selector belongs to post-fs-data; service selector belongs to boot-completed")
+	}
+	for _, want := range []string{contract.NextServiceBootArg + profile.id(), nextPrintkWrite, "su 2000", "id -u", "-s watch modavd-app-keepalive", "cleanup.lock",
 		nextProxyFile + " start", payload.sums[nextProxyConfig], payload.sums[nextProxyFile], payload.sums[guest.AppKeepalive], "record_service proxy ready", "record_service cleanup ready"} {
 		if !strings.Contains(hook, want) || strings.Contains(files["post-fs-data.sh"], want) {
 			t.Errorf("wrong phase or missing: %s", want)

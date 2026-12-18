@@ -945,7 +945,7 @@ test('an older back end without engine_checks: the one check result gates as bef
 
 // ---- 设置 of a new-engine instance: its memory steps, no data disk (forms.js)
 
-async function settings(inst, { preview = true, disk } = {}) {
+async function settings(inst, { preview = true, disk, deviceOptions } = {}) {
   const dialogs = [];
   const gets = [];
   const patches = [];
@@ -955,6 +955,7 @@ async function settings(inst, { preview = true, disk } = {}) {
       get: async (path) => {
         gets.push(path);
         if (path === `/api/instances/${inst.index}/disk`) return disk;
+        if (path === `/api/instances/${inst.index}/device-options`) return deviceOptions;
         return { supported: false, taken: [] };
       },
       post: async () => ({}), patch: async (path, body) => {
@@ -996,6 +997,28 @@ test('smart memory optimization is shown only for supported Next instances and s
     await s.dlg.options.onSubmit();
     assert.deepEqual(s.patches, [{ path: '/api/instances/3', body: { smart_memory_optimization: initial !== true } }]);
   }
+});
+
+test('Next device profile appears when the API supports it and patches only a selected change', async () => {
+  const next = settingsNextWithFPS(60);
+  assert.equal((await settings(next)).control('s-device-profile'), undefined);
+  const cfg = { ...next.config, device_profile: 'default' };
+  const options = { profile_available: true, device_profiles: [{ id: 'galaxy-a08', name: 'Galaxy A08', model: 'SM-A085F' }] };
+  const s = await settings({ ...next, config: cfg }, { deviceOptions: options });
+  await turns();
+  assert.deepEqual(s.gets.filter((path) => path.endsWith('/device-options')), ['/api/instances/3/device-options']);
+  const input = s.control('s-device-profile');
+  assert.equal(input.value, 'default');
+  assert.notEqual(input.disabled, true);
+  await s.dlg.options.onSubmit();
+  assert.deepEqual(s.patches, []);
+  input.value = 'galaxy-a08';
+  await s.dlg.form.dispatch('change');
+  await s.dlg.options.onSubmit();
+  assert.deepEqual(s.patches, [{ path: '/api/instances/3', body: { device_profile: 'galaxy-a08' } }]);
+  const blocked = await settings({ ...next, config: cfg }, { deviceOptions: { ...options, profile_available: false } });
+  await turns();
+  assert.equal(blocked.control('s-device-profile').disabled, true);
 });
 
 test('invalid saved Next rate is announced and the suggested 60 can be saved without changing the input', async () => {

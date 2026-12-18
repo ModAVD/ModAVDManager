@@ -51,5 +51,6 @@
   "CPU 核数只能是 %d–%d 之间的整数": "CPU cores must be an integer from %d to %d",
   "内存只能是 %d–%d MB 之间的整数": "Memory must be an integer from %d to %d MB",
   "请选择支持的刷新率（Hz）：%v": "Choose a supported refresh rate (Hz): %v",
-  "帧率只能是 %d–%d 之间的整数": "Refresh rate must be an integer from %d to %d Hz"
+  "帧率只能是 %d–%d 之间的整数": "Refresh rate must be an integer from %d to %d Hz",
+  "机型预设仅适用于新引擎": "Device profiles are only supported on Next."
 }
