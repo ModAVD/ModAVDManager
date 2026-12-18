@@ -56,7 +56,6 @@
   "系统镜像 Android 14 Google APIs x86_64": "System image Android 14 Google APIs x86_64",
   "系统镜像 Android 15 Google APIs arm64-v8a": "System image Android 15 Google APIs arm64-v8a",
   "系统镜像 Android 37.0 Google Play x86_64": "Android 37.0 Google Play x86_64 system image",
-  "系统镜像（Android 14 Google APIs x86_64）": "System image (Android 14 Google APIs x86_64)",
   "系统镜像（Android 15 Google APIs arm64-v8a）": "System image (Android 15 Google APIs arm64-v8a)",
   "系统镜像（Android 37.0 Google Play x86_64）": "System image (Android 37.0 Google Play x86_64)",
   "请在 sdk 目录或 sdkRoot 指向的目录准备官方 Linux x64 Emulator 37.3.10、platform-tools 和 Android 34 Google APIs x86_64 系统镜像": "Install the official Linux x64 Emulator 37.3.10, platform-tools and the Android 34 Google APIs x86_64 system image in sdk or sdkRoot",

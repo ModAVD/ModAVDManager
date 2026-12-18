@@ -1,6 +1,7 @@
 package avd
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -17,6 +18,10 @@ func TestNewInstanceSpec(t *testing.T) {
 		_, err := NewInstanceSpec(engine.Classic)
 		if errs.CodeOf(err) != errs.Usage || !strings.Contains(err.Error(), ClassicCreationRetired) {
 			t.Fatalf("classic: %v (%s)", err, errs.CodeOf(err))
+		}
+		// A previously created instance uses EngineSpec, not the creation policy.
+		if spec, err := EngineSpec(engine.Classic); err != nil || spec.Kind != engine.Classic || filepath.Clean(spec.ImageSysdir) != filepath.Clean(root.SystemImageDir) {
+			t.Fatalf("existing Windows Classic instance: %+v %v", spec, err)
 		}
 	} else if spec, err := NewInstanceSpec(engine.Classic); err != nil || spec.Kind != engine.Classic {
 		t.Fatalf("classic off Windows: %+v %v", spec, err)

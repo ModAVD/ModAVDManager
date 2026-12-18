@@ -14,16 +14,6 @@ import (
 	"modavd/internal/testutil"
 )
 
-// setupNext is setup for a run that may use the new engine's catalogue: the
-// classic table is specs, the new engine's next.
-func setupNext(t *testing.T, specs, next []root.SDKComponent) {
-	t.Helper()
-	setup(t, specs...)
-	old := nextComponentCatalogue
-	nextComponentCatalogue = func() []root.SDKComponent { return append([]root.SDKComponent(nil), next...) }
-	t.Cleanup(func() { nextComponentCatalogue = old })
-}
-
 // putNextEngine lays out the new engine as the real package has it (launcher
 // at the top, qemu under bin\). marker: "ok" writes a matching
 // modavd-engine.json, "bad" one whose launcher SHA-256 does not match, "" none.
@@ -54,57 +44,15 @@ func putNextEngine(t *testing.T, r *root.Root, marker string) string {
 	return dir
 }
 
-// TestFetchEngineNextIsOptIn: without --engine next the new image is not even
-// looked at (the classic run ends when its own components are complete), and
-// with it the new catalogue is fetched.
-func TestFetchEngineNextIsOptIn(t *testing.T) {
-	pt := ptZip(t, adbBody)
-	img := imgZip(t)
-	setupNext(t, []root.SDKComponent{ptSpec(pt)}, []root.SDKComponent{imgSpec(img)})
-	m := newMirror(t, map[string][]byte{"pt.zip": pt})
-	r := tempRoot(t)
-
-	if out := fetch(t, nil, r, opts(m)); out.err != nil {
-		t.Fatal(out.err)
-	}
-	requests := len(m.zipReqs())
-	out := fetch(t, nil, r, opts(m))
-	if out.err != nil {
-		t.Fatalf("second classic fetch: %v", out.err)
-	}
-	if got := len(m.zipReqs()); got != requests {
-		t.Fatalf("a classic fetch touched the new engine's image: %d requests, want %d", got, requests)
-	}
-	if exists(filepath.Join(r.SDK(), "system-images", "test", "x86_64")) {
-		t.Fatal("the new engine's image was installed without --engine next")
-	}
-
-	m.files["x86_64-test.zip"] = img
-	putNextEngine(t, r, "ok")
-	o := opts(m)
-	o.EngineNext = true
-	out = fetch(t, nil, r, o)
-	if out.err != nil {
-		t.Fatalf("--engine next: %v", out.err)
-	}
-	if !exists(filepath.Join(r.SDK(), "system-images", "test", "x86_64", "system.img")) {
-		t.Fatal("--engine next did not install the new engine's image")
-	}
-	if !out.said("新引擎的 adb、Android 37.0 Google Play 系统镜像") {
-		t.Errorf("the new engine's run was not named: %v", out.infos)
-	}
-}
-
 // TestFetchNextOnlyRoot: a root whose only engine is the new one (engine-next\
 // emulator.exe, no classic launcher) is a ModAVD root too.
 func TestFetchNextOnlyRoot(t *testing.T) {
-	setupNext(t, nil, nil)
+	setup(t)
 	r := tempRoot(t)
 	if err := os.Remove(filepath.Join(r.SDK(), "emulator", root.CurrentPlatform().Emulator)); err != nil {
 		t.Fatal(err)
 	}
-	putFile(t, filepath.Join(r.SDK(), "emulator", root.NextEngineDir, "emulator.exe"), "MZ")
-	if out := fetch(t, nil, r, Options{}); out.err != nil {
+	if out := fetch(t, nil, r, Options{EngineNext: true}); out.err != nil {
 		t.Fatalf("next-only root: %v", out.err)
 	}
 }
@@ -136,7 +84,7 @@ func TestNextSystemImageIsRecognisedByHashNotRevision(t *testing.T) {
 		"kernel-ranchu": sum256("kernel"), "ramdisk.img": sum256("ramdisk"),
 		"source.properties": sum256("Pkg.Revision=7\n"),
 	}
-	setupNext(t, nil, []root.SDKComponent{c})
+	setup(t, c)
 	m := newMirror(t, map[string][]byte{"x86_64-37.0_r08.zip": zip})
 	r := tempRoot(t)
 	putNextEngine(t, r, "ok")
@@ -170,7 +118,7 @@ func TestFetchNextSystemImageVerifiesUnpacked(t *testing.T) {
 		zentry{"x86_64/source.properties", "Pkg.Revision=7\n"},
 	)
 	c.Size, c.SHA1, c.SHA256 = int64(len(zip)), sum1(zip), sum256(string(zip))
-	setupNext(t, nil, []root.SDKComponent{c})
+	setup(t, c)
 	m := newMirror(t, map[string][]byte{"x86_64-37.0_r08.zip": zip})
 	r := tempRoot(t)
 	putNextEngine(t, r, "ok")
@@ -193,9 +141,9 @@ func TestFetchNextSystemImageVerifiesUnpacked(t *testing.T) {
 // before the download and the fetch ends NotReady (exit 4), not success.
 func TestFetchEngineNextWithoutEngine(t *testing.T) {
 	pt, img := ptZip(t, adbBody), imgZip(t)
-	setupNext(t, nil, []root.SDKComponent{ptSpec(pt), imgSpec(img)})
+	setup(t, ptSpec(pt), imgSpec(img))
 	m := newMirror(t, map[string][]byte{"pt.zip": pt, "x86_64-test.zip": img})
-	r := tempRoot(t) // only the classic launcher
+	r := tempRootWithNext(t, false) // only the old launcher
 	o := opts(m)
 	o.EngineNext = true
 
@@ -224,7 +172,7 @@ func TestFetchEngineNextWithoutEngine(t *testing.T) {
 // --engine next ends successfully, also when everything is already complete.
 func TestFetchEngineNextReady(t *testing.T) {
 	pt, img := ptZip(t, adbBody), imgZip(t)
-	setupNext(t, nil, []root.SDKComponent{ptSpec(pt), imgSpec(img)})
+	setup(t, ptSpec(pt), imgSpec(img))
 	m := newMirror(t, map[string][]byte{"pt.zip": pt, "x86_64-test.zip": img})
 	r := tempRoot(t)
 	putNextEngine(t, r, "ok")
@@ -258,7 +206,7 @@ func TestFetchEngineNextReady(t *testing.T) {
 // a missing engine.
 func TestFetchEngineNextMarkerMismatch(t *testing.T) {
 	pt, img := ptZip(t, adbBody), imgZip(t)
-	setupNext(t, nil, []root.SDKComponent{ptSpec(pt), imgSpec(img)})
+	setup(t, ptSpec(pt), imgSpec(img))
 	m := newMirror(t, map[string][]byte{"pt.zip": pt, "x86_64-test.zip": img})
 	r := tempRoot(t)
 	putNextEngine(t, r, "bad")

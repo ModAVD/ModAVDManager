@@ -5,8 +5,7 @@ package root
 // Components() stays the classic engine's list, byte for byte: AUTO-MAS and the
 // external tools that read a root see exactly what they saw before. The new
 // engine's list is EngineComponents, asked for by an instance that runs it, and
-// its Google image (API 37) is only fetched when it is asked for
-// (components fetch --engine next, §7.12 / §7.16).
+// its Google image (API 37) is what Windows components fetch now uses (§7.12 / §7.16).
 
 import (
 	"crypto/sha256"
@@ -127,15 +126,6 @@ func (r *Root) NextKernelSUStatus() ComponentStatus {
 // engine itself is shipped in the ModAVD package and is not in this table.
 func NextComponents() []SDKComponent {
 	return []SDKComponent{platformToolsComponent(), NextSystemImageComponent()}
-}
-
-// EngineSDKComponents is the Google component table of one engine: the
-// classic table for every engine but next.
-func EngineSDKComponents(kind string) []SDKComponent {
-	if kind == NextEngineName {
-		return NextComponents()
-	}
-	return SDKComponents()
 }
 
 // EngineComponents is Components for one engine. "" and "classic" are exactly

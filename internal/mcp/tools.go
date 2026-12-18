@@ -147,6 +147,15 @@ func newTool(name, title, desc string, ann *annotations, out reflect.Type, props
 // toolDefs is the fixed tool list, in the order tools/list returns it. The root is never an argument: it is fixed
 // by the server's --root, so the model cannot point a tool at another root (the production one).
 func toolDefs() []*toolDef {
+	createEngine := "classic (the default on this host)."
+	createSetup := "first-boot setup, then a normal shutdown."
+	createFPS := "Display refresh rate in Hz: 15, 30 or 60 (default 60; 30 for games locked at 30 fps, 15 for idling). " +
+		"Another value goes to the nearest step below (1-14: 15, above 60: 60) and is logged."
+	if _, ok := engine.For(engine.Next); ok {
+		createEngine = "Only next (Android 17) is supported for a new Windows instance; it is the default. Existing Classic instances remain usable."
+		createSetup = "first-boot setup for Android 17, then a normal shutdown."
+		createFPS = "Display refresh rate in Hz. Only listed Next-engine values are accepted; default 60. Values are not rounded."
+	}
 	return []*toolDef{
 		newTool("list_instances", "List instances",
 			"List every ModAVD instance under the server's root (fixed by --root) with its status (offline / "+
@@ -206,7 +215,7 @@ func toolDefs() []*toolDef {
 
 		finishing(newTool("create_instance", "Create instance",
 			fmt.Sprintf("Create a new instance and set it up: one headless boot runs the boot setup, the host IME, the "+
-				"first-boot setup for Android 17, then a normal shutdown. Takes a few minutes (progress "+
+				createSetup+" Takes a few minutes (progress "+
 				"notifications with a progressToken, counted by the steps done); returns the stopped, ready instance. "+
 				"Until then its status is creating, with creation_progress (0-100) in get_instance / list_instances; a "+
 				"failed setup leaves create_failed (retry with the CLI's create --resume, or delete it). "+
@@ -220,15 +229,14 @@ func toolDefs() []*toolDef {
 					"description": "Display name; default: the instance name (" + root.AvdNamePrefix + "<index>)."}},
 				indexProp(false),
 				{"engine", false, map[string]any{"type": "string",
-					"description": "Only next (Android 17, Windows) is supported for a new instance; it is the default."}},
+					"description": createEngine}},
 				memoryProp("Guest memory in MB."),
 				cpuProp("CPU cores."),
 				{"data_partition_gb", false, map[string]any{"type": "integer", "minimum": avd.MinDataPartitionGB,
 					"maximum": avd.MaxDataPartitionGB, "description": fmt.Sprintf("A fixed size of the data partition (games) "+
 						"in GB. Omitted: automatic data disk (%d GB from the start; the disk image is sparse, so the host only "+
 						"pays for what is written).", avd.AutoDataPartitionGB)}},
-				fpsProp("Display refresh rate in Hz: 15, 30 or 60 (default 60; 30 for games locked at 30 fps, 15 for idling). " +
-					"Another value goes to the nearest step below (1-14: 15, above 60: 60) and is logged."),
+				fpsProp(createFPS),
 				resolutionProp("Display preset: 1080 = 1920×1080 / DPI 280 (default), 720 = 1280×720 / DPI 240."),
 				dpiProp("Display density; 0 (default) = the resolution's own (720p 240, 1080p 280)."),
 				orientationProp("landscape (default) or portrait. Automation such as MAA needs landscape."),

@@ -1,5 +1,5 @@
 // Package components is `modavd components fetch`: it downloads and installs the Google components a ModAVD release
-// leaves out on purpose (adb and the platform's system image, root.SDKComponents), the way the package's
+// leaves out on purpose (adb and the platform's system image), the way the package's
 // fetch-components.ps1 did, rule for rule. The Android SDK license from the mirror's repository2-3.xml is shown and
 // has to be accepted first. Mirrors are tried in order (googledownloads.cn, Tencent, dl.google.com). Zips download
 // into downloads\*.part, resume after an interruption, and are checked for size and SHA-1 before the rename; they
@@ -50,10 +50,10 @@ var defaultMirrors = []Mirror{
 // Variables for tests: the host, the catalogue (the table check and components status read) and the free space of a
 // drive (DriveInfo.AvailableFreeSpace).
 var (
-	fetchGOOS          = runtime.GOOS
-	componentCatalogue = root.SDKComponents
-	// nextComponentCatalogue is the new engine's table (--engine next).
-	nextComponentCatalogue = func() []root.SDKComponent { return root.EngineSDKComponents(root.NextEngineName) }
+	fetchGOOS                = runtime.GOOS
+	darwinComponentCatalogue = root.DarwinComponents
+	// nextComponentCatalogue is the only Windows download table.
+	nextComponentCatalogue = root.NextComponents
 	diskFree               = host.DiskFree
 	// playStoreCatalogue is the optional Google Play Store (Options.PlayStore); playStoreExtract takes its files out of
 	// the Play image's system.img.
@@ -81,7 +81,7 @@ func License(ctx context.Context, source SourceSettings) (text, from string, err
 	}
 	f := &fetcher{o: o, mirrors: mirrors}
 	if f.darwin() {
-		licenses, err := f.componentLicenses(ctx, componentCatalogue())
+		licenses, err := f.componentLicenses(ctx, darwinComponentCatalogue())
 		if err != nil {
 			return "", "", err
 		}
@@ -351,6 +351,9 @@ func Fetch(ctx context.Context, r *root.Root, o Options) (*Result, error) {
 	if fetchGOOS != "windows" && !(fetchGOOS == "darwin" && nativeDarwinComponents) {
 		return nil, errs.New(errs.Unsupported, "这个系统还没有组件清单").WithAdvice("目前支持 Windows 和 Apple Silicon macOS")
 	}
+	if fetchGOOS == "windows" && (!o.EngineNext || o.PlayStore) {
+		return nil, errs.New(errs.Usage, root.ClassicImageDownloadRetired)
+	}
 	if o.EngineNext && fetchGOOS != "windows" {
 		return nil, errs.New(errs.Unsupported, "新引擎第一版只支持 Windows")
 	}
@@ -401,12 +404,9 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 		lock.Unlock()
 		f.note(fmt.Sprintf("退出码 %d", errs.ExitCode(err)))
 	}()
-	androidVersion := "14"
+	androidVersion := "37.0 Google Play"
 	if f.darwin() {
 		androidVersion = "15"
-	}
-	if f.o.EngineNext {
-		androidVersion = "37.0 Google Play"
 	}
 	what := "adb、Android " + androidVersion + " 系统镜像"
 	if f.o.PlayStore {
@@ -461,12 +461,14 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 		f.engineReady, f.engineProblem = nextEngineReady(r)
 	}
 
-	specs := componentCatalogue()
-	if f.o.EngineNext {
+	var specs []root.SDKComponent
+	if f.darwin() {
+		specs = darwinComponentCatalogue()
+	} else {
 		specs = nextComponentCatalogue()
 	}
 	var storeID string
-	if f.o.PlayStore {
+	if f.darwin() && f.o.PlayStore {
 		store := playStoreCatalogue()
 		storeID = store.ID
 		specs = append(specs, store)
@@ -498,12 +500,10 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 		switch {
 		case f.darwin():
 			f.say("组件都已齐全，不需要下载。创建或启动前仍需通过 HVF、镜像与模拟器版本检查。")
-		case f.o.EngineNext && !f.engineReady:
+		case !f.engineReady:
 			return nil, f.nextEngineNotReady()
-		case f.o.EngineNext:
-			f.say("组件都已齐全，不需要下载。完成，可以新建新类型实例了。")
 		default:
-			f.say("组件都已齐全，不需要下载。完成，可以新建实例了；用 AUTO-MAS 的，也可以在 AUTO-MAS 里添加这个文件夹了。")
+			f.say("组件都已齐全，不需要下载。完成，可以新建新类型实例了。")
 		}
 		return res, nil
 	}
@@ -583,12 +583,10 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 	switch {
 	case f.darwin():
 		f.say("组件补全完成。创建或启动前仍需通过 HVF、镜像与模拟器版本检查。")
-	case f.o.EngineNext && !f.engineReady:
+	case !f.engineReady:
 		return nil, f.nextEngineNotReady()
-	case f.o.EngineNext:
-		f.say("完成，可以新建新类型实例了。")
 	default:
-		f.say("完成，可以新建实例了；用 AUTO-MAS 的，也可以在 AUTO-MAS 里添加这个文件夹了。")
+		f.say("完成，可以新建新类型实例了。")
 	}
 	return res, nil
 }
@@ -789,7 +787,7 @@ func (f *fetcher) acceptLicenses(ctx context.Context, todo []root.SDKComponent, 
 	if strings.TrimSpace(f.o.LicenseSHA256) != "" {
 		// The manager reads the whole catalogue before it knows which files
 		// remain complete. Verify the same bundle even when only one is missing.
-		specs = componentCatalogue()
+		specs = darwinComponentCatalogue()
 	}
 	licenses, err := f.componentLicenses(ctx, specs)
 	if err != nil {
