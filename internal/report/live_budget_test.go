@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"modavd/internal/diagnostics"
+	"modavd/internal/engine"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
 )
@@ -66,6 +67,13 @@ func TestLiveLogcatSharesLogBudget(t *testing.T) {
 				"export ANDROID_LOG_TAGS=''; exec logcat '-d' '-v' 'threadtime' '-b' 'main,system,crash,events'": {Out: raw},
 			}
 			adb.data.Serials["emulator-20010"] = s
+			// A Classic permit and its saved log do not justify another live read.
+			beforeClassic, _ := adb.seen()
+			c.captureLiveLogcats()
+			if after, _ := adb.seen(); after != beforeClassic || len(c.stagedLogcats) != 1 {
+				t.Fatalf("Classic logcat should use the existing host copy: %+v", c.stagedLogcats)
+			}
+			c.engines[1] = engine.Next
 			c.captureLiveLogcats()
 			if len(c.stagedLogcats) != 2 || !c.stagedLogcats[1].truncated {
 				t.Fatalf("want copied logcat and clipped snapshot, got %+v\n%s", c.stagedLogcats, strings.Join(c.lines, "\n"))

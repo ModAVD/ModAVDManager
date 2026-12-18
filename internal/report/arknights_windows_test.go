@@ -3,6 +3,7 @@
 package report
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -64,6 +65,11 @@ func TestCollectCarriesFreshResWatch(t *testing.T) {
 	f := newFixture(t, "full", testTempDir(t), "")
 	guardDials(t, f.adbPort)
 	setLimits(t, f.sc)
+	// Only the registered Next instance may supply a fresh snapshot.
+	if err := os.WriteFile(filepath.Join(f.root, "mas-avd.json"), fmt.Appendf(nil, "{\"adbServerPort\":%d,\"instances\":{\"1\":{\"engine\":\"next\"}}}", f.adbPort), 0600); err != nil {
+		t.Fatal(err)
+	}
+	writeRegistration(t, f.getenv("LOCALAPPDATA"), 4100, filepath.Join(f.root, "avd", "mas_1.avd"), 20010)
 	// no logcat on disk: only the fresh snapshot can carry the watch record
 	old, err := filepath.Glob(filepath.Join(f.root, "logs", "logcat-*.txt"))
 	if err != nil {

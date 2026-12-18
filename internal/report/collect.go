@@ -2397,7 +2397,7 @@ var (
 // reads (logcatArgs in internal/emu), so the package gets what a running capture would have written.
 var liveLogcatArgs = []string{"-d", "-v", "threadtime", "-b", "main,system,crash,events"}
 
-// captureLiveLogcats stages a fresh logcat of each running selected instance before arknightsLaunches reads them.
+// captureLiveLogcats stages a fresh logcat of each selected running Next instance before arknightsLaunches reads them.
 // The resource watch writes its records into the guest's main buffer; a boot that started no host capture (the
 // next engine's log step is still pending on-device verification, ENGINE-DESIGN §3.3c) or whose capture file is
 // not copied yet would leave the package without the watch record of a failure that just happened. Only an
@@ -2425,7 +2425,8 @@ func (c *collector) captureLiveLogcats() {
 	}
 	stamp := c.now().Format("20060102-150405")
 	for _, t := range c.running {
-		if t.consolePort == 0 {
+		i, known := instanceIndexOf(t.name)
+		if !known || c.instanceEngine(i) != engine.Next || t.consolePort == 0 {
 			continue
 		}
 		if _, remaining := c.liveLogRoom(t.name); remaining <= 0 {

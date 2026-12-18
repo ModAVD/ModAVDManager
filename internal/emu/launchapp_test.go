@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"modavd/internal/adb"
@@ -422,38 +423,41 @@ func TestLaunchAppCanceled(t *testing.T) {
 // One deadline covers the whole wait: an adb call that hangs ends with it (it gets the deadline's context), and a
 // success that only comes back after the deadline is not the app being in front.
 func TestLaunchAppDeadlineCoversEveryProbe(t *testing.T) {
-	f := &fakeApp{t: t, pmPath: adb.Result{Out: installed}}
-	f.probe = func(ctx context.Context, k int) adb.Result {
-		<-ctx.Done() // a hanging adb: only the context ends it
-		return adb.Result{Code: -1}
-	}
-	began := time.Now()
-	r := launchApp(context.Background(), f.guest(), AppTarget{Package: "com.example.app", Activity: ".Main"})
-	if r.OK || r.Code != errs.Timeout || f.probes != 1 || time.Since(began) > 3*time.Second {
-		t.Fatalf("hanging probe: %+v, probes %d, took %v", r, f.probes, time.Since(began))
-	}
-
-	f = &fakeApp{t: t, pmPath: adb.Result{Out: installed}}
-	f.probe = func(ctx context.Context, k int) adb.Result {
-		time.Sleep(400 * time.Millisecond) // does not look at ctx: answers late, past the 200 ms deadline
-		return adb.Result{Out: topOf("com.example.app/.Main")}
-	}
-	if r := launchApp(context.Background(), f.guest(), AppTarget{Package: "com.example.app", Activity: ".Main"}); r.OK || r.Code != errs.Timeout {
-		t.Fatalf("late success counted: %+v", r)
-	}
-
-	// looks that come in time still win before the deadline, however slow each one is
-	f = &fakeApp{t: t, pmPath: adb.Result{Out: installed}}
-	f.probe = func(ctx context.Context, k int) adb.Result {
-		time.Sleep(30 * time.Millisecond)
-		if k < 3 {
-			return adb.Result{Out: "top: topResumedActivity=null"}
+	// Advance timers virtually so slow CI scheduling cannot exhaust the success case.
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeApp{t: t, pmPath: adb.Result{Out: installed}}
+		f.probe = func(ctx context.Context, k int) adb.Result {
+			<-ctx.Done() // a hanging adb: only the context ends it
+			return adb.Result{Code: -1}
 		}
-		return adb.Result{Out: topOf("com.example.app/.Main")}
-	}
-	if r := launchApp(context.Background(), f.guest(), AppTarget{Package: "com.example.app", Activity: ".Main"}); !r.OK || f.probes != 4 {
-		t.Fatalf("slow looks: %+v, probes %d", r, f.probes)
-	}
+		began := time.Now()
+		r := launchApp(context.Background(), f.guest(), AppTarget{Package: "com.example.app", Activity: ".Main"})
+		if r.OK || r.Code != errs.Timeout || f.probes != 1 || time.Since(began) > 3*time.Second {
+			t.Fatalf("hanging probe: %+v, probes %d, took %v", r, f.probes, time.Since(began))
+		}
+
+		f = &fakeApp{t: t, pmPath: adb.Result{Out: installed}}
+		f.probe = func(ctx context.Context, k int) adb.Result {
+			time.Sleep(400 * time.Millisecond) // does not look at ctx: answers late, past the 200 ms deadline
+			return adb.Result{Out: topOf("com.example.app/.Main")}
+		}
+		if r := launchApp(context.Background(), f.guest(), AppTarget{Package: "com.example.app", Activity: ".Main"}); r.OK || r.Code != errs.Timeout {
+			t.Fatalf("late success counted: %+v", r)
+		}
+
+		// looks that come in time still win before the deadline, however slow each one is
+		f = &fakeApp{t: t, pmPath: adb.Result{Out: installed}}
+		f.probe = func(ctx context.Context, k int) adb.Result {
+			time.Sleep(30 * time.Millisecond)
+			if k < 3 {
+				return adb.Result{Out: "top: topResumedActivity=null"}
+			}
+			return adb.Result{Out: topOf("com.example.app/.Main")}
+		}
+		if r := launchApp(context.Background(), f.guest(), AppTarget{Package: "com.example.app", Activity: ".Main"}); !r.OK || f.probes != 4 {
+			t.Fatalf("slow looks: %+v, probes %d", r, f.probes)
+		}
+	})
 }
 
 // The word Exception in an activity name is no error: only the diagnostic lines of am count.
