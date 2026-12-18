@@ -568,7 +568,7 @@ go test ./...
 
 仅支持 Windows x86_64 的 Android 14 API 34 受支持镜像。先导入五个组件，再给单个实例启用。
 
-- 在顶栏「组件」的「可选组件」里下载，或运行 `modavd components fetch --kernelsu`。内核模块是 [ModAVDKernelSU](https://github.com/ModAVD/ModAVDKernelSU/releases) 的正式附件，按固定的大小和 SHA-256 核对。经典引擎其余 KernelSU 3.3.1 文件仍从上游及对应模块项目下载；新引擎整包所用的 KernelSU 3.3.2 上游文件改用组织镜像，文件名、大小和校验值不变。
+- 在顶栏「组件」的「可选组件」里下载，或运行 `modavd components fetch --kernelsu`。内核模块是 [ModAVDKernelSU](https://github.com/ModAVD/ModAVDKernelSU/releases) 的正式附件，按固定的大小和 SHA-256 核对。经典和新引擎的上游 KernelSU 文件分别使用组织的 3.3.1、3.3.2 原样镜像，文件名、大小和校验值不变；经典所需的 meta-overlayfs 仍从自己的上游项目下载。
 - `modavd components import-ksu <文件或文件夹>…`。自编的 `kernelsu.ko` 需要额外传入已核对的 `--lkm-sha256 <SHA256>`，并匹配完整内核版本。
 - `modavd ksu <i> install|status|modules`，或 `modavd ksu <i> module install <zip>… [--no-reboot]` 和 `modavd ksu <i> module remove <id> [--no-reboot]`。
 - 启动异常时用 `modavd ksu <i> uninstall` 恢复原版启动。默认保留客体应用和数据。`--purge --yes` 只清理该功能管理的 KernelSU 专用数据和应用，保留共享模块目录。

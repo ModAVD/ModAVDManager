@@ -33,7 +33,7 @@ type File struct {
 	SHA256      string   // pinned lowercase SHA-256 hex, or "" for kernel-matched LKM
 	IsLKM       bool     // true for kernelsu.ko
 	IsManager   bool     // optional manager app, never a boot dependency
-	DownloadURL string   // official upstream download URL when available
+	DownloadURL string   // official download URL; upstream files may be mirrored unchanged by ModAVD
 }
 
 // Profile is the KernelSU component manifest for one host/guest target.
@@ -66,21 +66,21 @@ var WindowsX64API34Profile = Profile{
 			Aliases:     []string{"ksuinit", "ksuinit-x86_64"},
 			Size:        658968,
 			SHA256:      "07df433255389dcf015dcec023aabee3d61df82055fa7eb4f66240f5d2c4a9c5",
-			DownloadURL: "https://github.com/tiann/KernelSU/releases/download/v3.3.1/ksuinit-x86_64",
+			DownloadURL: "https://github.com/ModAVD/ModAVDKernelSU/releases/download/upstream-v3.3.1/ksuinit-x86_64",
 		},
 		{
 			Name:        "ksud",
 			Aliases:     []string{"ksud", "ksud-x86_64-linux-android"},
 			Size:        5804528,
 			SHA256:      "5324a1e8f2f3c74dc69624c4cd973fb9bc1d5da3614a2f2e694583f73bd13cbd",
-			DownloadURL: "https://github.com/tiann/KernelSU/releases/download/v3.3.1/ksud-x86_64-linux-android",
+			DownloadURL: "https://github.com/ModAVD/ModAVDKernelSU/releases/download/upstream-v3.3.1/ksud-x86_64-linux-android",
 		},
 		{
 			Name:        "KernelSU.apk",
 			Aliases:     []string{"KernelSU.apk", "KernelSU_v3.3.1_32680-release.apk"},
 			Size:        13637206,
 			SHA256:      "b4a059ace71de2fa65cc7f12b1c58d55fc23ab25e057ee4230ce779742abe450",
-			DownloadURL: "https://github.com/tiann/KernelSU/releases/download/v3.3.1/KernelSU_v3.3.1_32680-release.apk",
+			DownloadURL: "https://github.com/ModAVD/ModAVDKernelSU/releases/download/upstream-v3.3.1/KernelSU_v3.3.1_32680-release.apk",
 		},
 		{
 			Name:        "meta-overlayfs.zip",
@@ -133,7 +133,7 @@ func NextProfile(release string) (Profile, error) {
 const NextManagerVersionCode = 32767
 
 // nextURL preserves the upstream v3.3.2 filenames and digest pins in the organization mirror.
-// The Classic v3.3.1 upstream files have different pins and are not in this mirror.
+// Classic uses its separate v3.3.1 mirror; its pins remain distinct.
 const nextURL = "https://github.com/ModAVD/ModAVDKernelSU/releases/download/upstream-v3.3.2/"
 
 var WindowsX64API37Profile = Profile{Version: "3.3.2", KMI: "android16-6.12", Files: []File{

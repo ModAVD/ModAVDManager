@@ -6,7 +6,7 @@ func TestComponentDownloadURLs(t *testing.T) {
 	const project = "https://github.com/ModAVD/ModAVDKernelSU/releases/download/"
 	const custom = project + "v1.0.0/"
 	const mirror = project + "upstream-v3.3.2/"
-	const classic = "https://github.com/tiann/KernelSU/releases/download/v3.3.1/"
+	const classic = project + "upstream-v3.3.1/"
 	for _, tc := range []struct {
 		name    string
 		profile Profile

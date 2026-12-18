@@ -565,7 +565,7 @@ The 4 KiB guest helper in `internal/guest/regional/Regional.java` includes its c
 
 Available for supported Windows x86_64 Android 14 API 34 images. Import all five components before enabling an instance.
 
-- Download under Components → Optional components in the top bar or run `modavd components fetch --kernelsu`. The kernel module is the official [ModAVDKernelSU asset](https://github.com/ModAVD/ModAVDKernelSU/releases), checked against a pinned size and SHA-256. The other Classic KernelSU 3.3.1 files still come from upstream and the respective module project. The upstream KernelSU 3.3.2 files bundled with the Next engine use the organization mirror without changing filenames, sizes, or hashes.
+- Download under Components → Optional components in the top bar or run `modavd components fetch --kernelsu`. The kernel module is the official [ModAVDKernelSU asset](https://github.com/ModAVD/ModAVDKernelSU/releases), checked against a pinned size and SHA-256. Classic and Next use the organization mirrors for upstream KernelSU 3.3.1 and 3.3.2 respectively, with filenames, sizes, and hashes unchanged. The Classic meta-overlayfs download still comes from its own upstream project.
 - `modavd components import-ksu <file or folder>…`. For a locally built `kernelsu.ko`, add `--lkm-sha256 <SHA256>` with a digest you have verified. The full kernel release must match.
 - `modavd ksu <i> install|status|modules`, `modavd ksu <i> module install <zip>… [--no-reboot]`, or `modavd ksu <i> module remove <id> [--no-reboot]`.
 - If boot fails, run `modavd ksu <i> uninstall` to restore stock boot. The guest app and data remain by default. `--purge --yes` removes only managed KernelSU-specific data and the app, leaving the shared module directory intact.
