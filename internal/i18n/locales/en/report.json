@@ -1,4 +1,7 @@
 {
+  "整包：%d.%d.%d": null,
+  "整包：读不到版本": null,
+  "管理器：%v（%v）": null,
   "硬件加速检查未通过": "Hardware acceleration check failed",
   "硬件加速可用": "Hardware acceleration is available",
   "跳过：没有新引擎加速检查程序": "Skipped: the Next engine acceleration tool is missing",

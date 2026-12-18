@@ -73,17 +73,20 @@ func TestMinUpdaterWithoutRootVersion(t *testing.T) {
 	if v, ok := LocalVersion(u.Root); ok {
 		t.Fatalf("unexpected root version %v", v)
 	}
-	saved := buildinfo.Version
-	t.Cleanup(func() { buildinfo.Version = saved })
-	for _, tc := range []struct {
-		version string
-		block   bool
-	}{{"0.52.0", true}, {"0.53.0", false}, {"dev", true}} {
-		buildinfo.Version = tc.version
-		err := u.minUpdaterCheck(&release{minUpdater: "0.53.0"})
-		if (tc.block && errs.CodeOf(err) != errs.NotReady) || (!tc.block && err != nil) {
-			t.Errorf("build %q: %v", tc.version, err)
-		}
+	if got := buildinfo.Version; got != "1.0.0" {
+		t.Logf("manager has independent version %s", got)
+	}
+	err := u.minUpdaterCheck(&release{minUpdater: "0.53.0"})
+	if errs.CodeOf(err) != errs.NotReady || errs.As(err).Message != updaterVersionUnknown ||
+		errs.As(err).Advice != updaterVersionUnknownAdvice {
+		t.Fatalf("unknown installed package version was not refused: %v", err)
+	}
+	st := &Status{Updatable: true, UpdateAvailable: true, RequiredUpdater: "0.53.0", LatestVersion: "v1.0.0"}
+	if u.RefreshUpdaterRequirement(st).String() != "v0.53.0" || !st.UpdaterUpgradeRequired || st.Advice != updaterVersionUnknownAdvice {
+		t.Fatalf("unknown version was not blocked in status: %+v", st)
+	}
+	if out := u.finish(st); !out.UpdateAvailable || !out.UpdaterUpgradeRequired {
+		t.Fatalf("finishing status lost unknown-version guard: %+v", out)
 	}
 }
 

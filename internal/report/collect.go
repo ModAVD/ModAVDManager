@@ -16,7 +16,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -27,7 +26,6 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/appproxy"
 	"modavd/internal/avd"
-	"modavd/internal/buildinfo"
 	"modavd/internal/components"
 	"modavd/internal/diagnostics"
 	"modavd/internal/emu"
@@ -333,7 +331,9 @@ func collect(ctx context.Context, rootDir string, h Host, opt CollectOptions) (r
 	c.L(note)
 	c.L("生成时间：" + start.Format("2006-01-02 15:04:05 -07:00"))
 	// the script names the PowerShell that ran it here
-	c.L("modavd：" + buildinfo.Version + "（" + runtime.Version() + "）")
+	for _, line := range packageVersionLines(&root.Root{Dir: rootDir}) {
+		c.L(line)
+	}
 
 	metadata, diagErr := opt.metadata(&root.Root{Dir: c.root})
 	if diagErr == nil {

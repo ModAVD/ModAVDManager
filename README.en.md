@@ -28,8 +28,8 @@ Usage instructions and guidance for contributing are on the ModAVD documentation
 
 ## How it relates to ModAVD
 
-- This public repository is the basis for developing and releasing the manager and the CLI. It has its own GitHub Releases. Its version number follows the ModAVD package: when a ModAVD release rebuilds the manager, the manager takes that release's version (rebuilt for ModAVD 0.42.3, it is 0.42.3); when it is not rebuilt, its version stays ([ModAVD#216](https://github.com/ModAVD/ModAVD/issues/216)).
-- The ModAVD package still ships `ModAVD.exe` and `tools\modavd.exe`; each ModAVD release pins the manager version and hash it uses.
+- The manager and command line have their own versions and releases in this repository. Each ModAVD package pins a manager version; the numbers do not have to match.
+- The ModAVD package still ships `ModAVD.exe` and `tools\modavd.exe`; the package manifest records their file hashes.
 - The standalone download works from any folder: pass `--root` or set `MODAVD_ROOT` to point it at the ModAVD root folder, and check the download against the hashes below. Do not unpack it into the ModAVD root folder over the files from the package.
 
 | Artifact | Source | What it does |
@@ -532,12 +532,14 @@ The 4 KiB guest helper in `internal/guest/regional/Regional.java` includes its c
 
 ## Standalone download and hashes
 
-- Each version's GitHub Release attaches `ModAVDManager-<version>-win-x64.zip` and `SHA256SUMS.txt`; the latter is the same file as `release/<version>.SHA256SUMS.txt` in the repository. v0.1.0 is the first standalone version, and its two exes are byte-identical to those in the ModAVD 0.36.0 package.
+- Each GitHub Release attaches `ModAVDManager-<version>-win-x64.zip` and `SHA256SUMS.txt`. From 1.0.0 onward, CI produces both; no checksum file is committed for the release.
 - The zip has no top-level folder. It contains `ModAVD.exe`, `tools\modavd.exe`, `LICENSE`, `NOTICE`, `LICENSES\Go-LICENSE.txt`, and `modavd-manager.json`, the marker for standalone download packages (the version number and the SHA-256 of each of the other files).
-- To verify: run `Get-FileHash .\ModAVDManager-0.1.0-win-x64.zip -Algorithm SHA256` and compare the result with its line in `SHA256SUMS.txt`; compare the two unpacked exes the same way.
+- To verify: compare `Get-FileHash .\ModAVDManager-1.0.0-win-x64.zip -Algorithm SHA256` with `SHA256SUMS.txt`; after unpacking, use the hashes in `modavd-manager.json`.
 - To build the same bytes yourself: Go 1.26.5, `GOTOOLCHAIN=local`, `pwsh -NoProfile -File build.ps1 -Out out`, then `go run ./internal/tools/mkzip -dir out -version <version>` to make the zip.
 - When using it standalone, pass `--root` or set `MODAVD_ROOT`; otherwise it will say it cannot find the ModAVD root folder. Do not unpack the zip into the ModAVD root folder over the files from the package.
 - The standalone manager does not update itself; download the new version and replace it by hand. The one in the ModAVD package is updated with ModAVD (see "Updating ModAVD").
+
+- When the version change is on `main`, the maintainer manually dispatches the organization repository's `release.yml` with the version and no leading v. A `feat` or `remove` bumps minor; only `fix` or `change` bumps patch. Change major only at the maintainer's direction.
 
 ## Contributing
 

@@ -1,4 +1,5 @@
 {
+  "实例 %d 的应用列表桌面文件缺失或校验失败，请检查整包：%v": "Instance %d: the app list launcher is missing or failed verification. Check the ModAVD package: %v",
   "\n=== %s 全文（%d 字节）===\n": null,
   "\n……（超过 %d MB，后面 %d 字节没写）\n": null,
   "# 原文 %d 字节，超过上限 %d 字节，截掉了最旧的 %d 字节\n": null,

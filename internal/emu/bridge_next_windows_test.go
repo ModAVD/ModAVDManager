@@ -223,6 +223,7 @@ func b6Manager(t *testing.T) (*Manager, int) {
 		t.Fatal("unexpected boot")
 		return nil, nil
 	}
+	writeBridgeComponentFixture(t, m.Root, false)
 	return m, i
 }
 
@@ -239,17 +240,17 @@ func TestB6ControlDefaultsAndRecovery(t *testing.T) {
 	if err != nil || opt.nextBridgeWanted || opt.bridgeMarker || boot.NextBridge != "" {
 		t.Fatal("legacy preference opted in")
 	}
-	if _, err := m.Bridge(ctx, i, "install"); errs.CodeOf(err) != errs.Unsupported {
-		t.Fatal("missing bundle accepted", err)
+	if _, err := m.Bridge(ctx, i, "install"); errs.CodeOf(err) != errs.NotReady {
+		t.Fatal("declared but missing bundle accepted", err)
 	}
-	if err := m.setNextBridge(ctx, i, "", nextBridgeID()); err != nil {
+	if err := m.setNextBridge(ctx, i, "", m.nextBridgeID()); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.setNextBridge(ctx, i, "", ""); err == nil {
 		t.Fatal("old writer overwrote a new setting")
 	}
 	in, err = m.instance(i)
-	if err != nil || in.NextBridge != nextBridgeID() {
+	if err != nil || in.NextBridge != m.nextBridgeID() {
 		t.Fatal("missing pinned state", err)
 	}
 	opt = StartOptions{}
@@ -296,7 +297,7 @@ func TestB6ControlDefaultsAndRecovery(t *testing.T) {
 func TestB6HeadlessTrialNeedsProcessIdentity(t *testing.T) {
 	m, i := b6Manager(t)
 	ctx := context.Background()
-	if err := m.setNextBridge(ctx, i, "", nextBridgeID()); err != nil {
+	if err := m.setNextBridge(ctx, i, "", m.nextBridgeID()); err != nil {
 		t.Fatal(err)
 	}
 	for _, q := range []host.Process{{}, {PID: 1}, {Created: 1}} {
@@ -325,9 +326,13 @@ func TestB6HeadlessTrialNeedsProcessIdentity(t *testing.T) {
 }
 
 func TestB6CloneStartsWithoutBridgeConsent(t *testing.T) {
-	for _, state := range []string{nextBridgeID(), nextBridgeRecovery} {
-		t.Run(state[:7], func(t *testing.T) {
+	for _, state := range []string{"pinned", nextBridgeRecovery} {
+		t.Run(state, func(t *testing.T) {
 			m, _, i, _, _ := nextCloneSetup(t)
+			writeBridgeComponentFixture(t, m.Root, false)
+			if state == "pinned" {
+				state = m.nextBridgeID()
+			}
 			ctx := context.Background()
 			if err := m.setNextBridge(ctx, i, "", state); err != nil {
 				t.Fatal(err)
@@ -399,22 +404,12 @@ func TestB6SettingsAndProof(t *testing.T) {
 	}
 }
 
-// Optional local proof against the frozen production inputs. Only copy and
-// hash the two files; no guest, emulator, network or native library loading.
+// A manifest-backed synthetic pair exercises the end-to-end admission and
+// invalid-bundle checks without loading a DLL or starting an emulator.
 func TestB6PinnedPair(t *testing.T) {
-	dir := os.Getenv("MODAVD_TEST_NEXT_BRIDGE")
-	if dir == "" {
-		t.Skip("no frozen Next bridge fixtures supplied")
-	}
 	m, i := b6Manager(t)
 	ctx := context.Background()
-	for _, file := range nextBridgeProfile().Files {
-		b, err := os.ReadFile(filepath.Join(dir, file.Name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		putNextBridgeFixture(t, filepath.Join(m.Root.EngineEmulatorDir(), "bridge-next"), file.Name, b)
-	}
+	writeBridgeComponentFixture(t, m.Root, true)
 	in, err := m.instance(i)
 	if err != nil {
 		t.Fatal(err)
@@ -431,7 +426,7 @@ func TestB6PinnedPair(t *testing.T) {
 		settings := nextBridgeTestSettings(t, "", nil)
 		snapshot, err := m.prepareNextBridge(in, &opt, settings)
 		install := opt.nextBridgeAction == "install"
-		if err != nil || opt.nextBridgeWanted != install || (snapshot.NextBridge == nextBridgeID()) != install || opt.bridgeMarker {
+		if err != nil || opt.nextBridgeWanted != install || (snapshot.NextBridge == m.nextBridgeID()) != install || opt.bridgeMarker {
 			t.Fatal("unexpected launch selection", err)
 		}
 		plan := launchPlan{engine: engine.Next, args: []string{"-ramdisk", "test.img"}}
@@ -446,13 +441,13 @@ func TestB6PinnedPair(t *testing.T) {
 		t.Fatal("install", err)
 	}
 	in, err = m.instance(i)
-	if err != nil || in.NextBridge != nextBridgeID() {
+	if err != nil || in.NextBridge != m.nextBridgeID() {
 		t.Fatal("missing consent", err)
 	}
 	for _, op := range []StartOptions{{}, {NoBridge: true}, {watchQemu: &host.Process{}}} {
 		copy, err := m.prepareNextBridge(in, &op, nextBridgeTestSettings(t, "", nil))
 		if err != nil || op.bridgeMarker || op.nextBridgeWanted != (!op.NoBridge && op.watchQemu == nil) ||
-			copy.NextBridge != nextBridgeID() {
+			copy.NextBridge != m.nextBridgeID() {
 			t.Fatal("wrong opt-out", err)
 		}
 	}
@@ -488,9 +483,10 @@ func TestB6InterruptedStartRecoveryRecord(t *testing.T) {
 			m := New(r, nil)
 			noQemuProcesses(t)
 			created := nextBootInstance(t, m, CreateRequest{})
+			writeBridgeComponentFixture(t, m.Root, false)
 			i := created.Index
 			ctx := t.Context()
-			if err := m.setNextBridge(ctx, i, "", nextBridgeID()); err != nil {
+			if err := m.setNextBridge(ctx, i, "", m.nextBridgeID()); err != nil {
 				t.Fatal(err)
 			}
 			in, err := m.instance(i)
@@ -499,7 +495,7 @@ func TestB6InterruptedStartRecoveryRecord(t *testing.T) {
 			}
 			col := &logx.Collector{}
 			m = m.withLog(col.Sink())
-			fallback, _ := nextBridgeFallbackScript(b5ID, false)
+			fallback, _ := m.nextBridgeFallbackScript(b5ID, false)
 			m.ADB.Exec = func(_ context.Context, args []string, out, _ io.Writer) int {
 				switch args[len(args)-1] {
 				case fallback:
@@ -513,7 +509,7 @@ func TestB6InterruptedStartRecoveryRecord(t *testing.T) {
 				case guestBootScript:
 					fmt.Fprintln(out, "1\n"+b5ID)
 					return 0
-				case nextListsProbe():
+				case m.nextListsProbe():
 					if tc.mode == setupLaunched {
 						t.Fatal("cold boot must not send lists via the live path")
 					}
@@ -524,7 +520,7 @@ func TestB6InterruptedStartRecoveryRecord(t *testing.T) {
 			}
 			m.setupNextBridgeLists(ctx, in, nextBridgeTestSettings(t, "", nil), tc.mode, StartOptions{nextBridgeWanted: true}, b5ID)
 			state, _ := m.Root.InstanceMeta(i).Get(avd.NextBridgeKey).Str()
-			want := nextBridgeID()
+			want := m.nextBridgeID()
 			if tc.recovery {
 				want = nextBridgeRecovery
 			}
@@ -582,8 +578,9 @@ func TestB6NestedNextTrialFailureCleanup(t *testing.T) {
 			m := New(r, nil)
 			noQemuProcesses(t)
 			in := nextBootInstance(t, m, CreateRequest{})
+			writeBridgeComponentFixture(t, m.Root, false)
 			ctx, i := t.Context(), in.Index
-			if err := m.setNextBridge(ctx, i, "", nextBridgeID()); err != nil {
+			if err := m.setNextBridge(ctx, i, "", m.nextBridgeID()); err != nil {
 				t.Fatal(err)
 			}
 			oldStep, oldScan, oldStop := startInstanceStep, qemuScan, stopOpsOf
@@ -674,6 +671,7 @@ func TestB6InstallClearsTrialOnceAndReverifies(t *testing.T) {
 	m := New(r, nil)
 	noQemuProcesses(t)
 	in := nextBootInstance(t, m, CreateRequest{})
+	writeBridgeComponentFixture(t, m.Root, false)
 	ctx, i := t.Context(), in.Index
 	if err := m.setNextBridge(ctx, i, "", nextBridgeRecovery); err != nil {
 		t.Fatal(err)
@@ -703,7 +701,7 @@ func TestB6InstallClearsTrialOnceAndReverifies(t *testing.T) {
 		return (&stopFake{syncOK: true, onGraceful: func() { current = host.Process{} }}).ops()
 	}
 	firstID, secondID := b5ID, "11111111-2222-3333-4444-555555555555"
-	cleanupScript, receipt := nextBridgeFallbackScript(firstID, true)
+	cleanupScript, receipt := m.nextBridgeFallbackScript(firstID, true)
 	m.ADB.Exec = func(_ context.Context, args []string, out, _ io.Writer) int {
 		switch args[len(args)-1] {
 		case cleanupScript:
@@ -712,7 +710,7 @@ func TestB6InstallClearsTrialOnceAndReverifies(t *testing.T) {
 			}
 			clears++
 			fmt.Fprintln(out, receipt)
-		case nextListsProbe():
+		case m.nextListsProbe():
 			if boots != 2 || stops != 1 || clears != 1 || current != second {
 				t.Fatal("verification must use the restarted guest")
 			}

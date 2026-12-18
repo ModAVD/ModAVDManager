@@ -1340,7 +1340,7 @@ func (f *nextBootFake) exec(_ context.Context, args []string, stdout, _ io.Write
 		fmt.Fprintf(stdout, "Package: %s new state: disabled-user\n", pkg)
 	case strings.Contains(cmd, "pm list packages"):
 		if strings.Contains(cmd, "--show-versioncode") {
-			fmt.Fprintf(stdout, "package:%s versionCode:%d\n", guesthome.Package, root.LauncherVersionCode)
+			fmt.Fprintf(stdout, "package:%s versionCode:%d\n", guesthome.Package, testutil.LauncherFixtureCode)
 			break
 		}
 		listed := f.packages
@@ -1439,12 +1439,7 @@ func nextBootInstance(t *testing.T, m *Manager, req CreateRequest) *avd.Instance
 // writeNextLauncherAPK puts the list launcher's APK where the setup expects it.
 func writeNextLauncherAPK(t *testing.T, m *Manager) {
 	t.Helper()
-	if err := os.MkdirAll(m.Root.ComponentsDir(), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(m.Root.LauncherAPK(), []byte("apk"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.WriteLauncherFixture(t, m.Root.Dir, []byte("apk"))
 }
 
 // writeRegionalReceipts writes the launch receipts the after-boot regional steps consume.

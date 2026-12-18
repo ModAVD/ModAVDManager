@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"modavd/internal/adb"
-	"modavd/internal/buildinfo"
 	"modavd/internal/errs"
 	"modavd/internal/jsonord"
 	"modavd/internal/macos"
@@ -418,7 +417,7 @@ func collectDarwin(ctx context.Context, r *root.Root, h Host, opt CollectOptions
 	progress("正在收集：macOS / CPU / 内存 / HVF / Metal")
 	available := darwinInstances(r)
 	config := buildDarwinConfig(ctx, r, h, available, opt)
-	lines := []string{"modavd：" + buildinfo.Version, config.Text}
+	lines := append(packageVersionLines(r), config.Text)
 	lines = append(lines, opt.selectionSummary(available)...)
 	if drive, err := h.Drive(r.Dir); err == nil {
 		lines = append(lines, fmt.Sprintf("实例所在卷：%s，剩余 %s / 共 %s", drive.Format, formatSize(float64(drive.Free)), formatSize(float64(drive.Total))))

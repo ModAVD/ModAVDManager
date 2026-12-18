@@ -48,6 +48,7 @@ func TestWriteInitMeta(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	testutil.WriteLauncherFixture(t, r.Dir, []byte("apk"))
 	before := `{"adbServerPort": 20089, "instances": {"1": {"memoryMb": 4096}, "2": {"memoryMb": 6144, "initialized": false, "createdAt": "2026-10-28T10:00:00"}}}`
 	if err := os.WriteFile(r.MetadataPath(), []byte(before), 0o644); err != nil {
 		t.Fatal(err)
@@ -68,6 +69,9 @@ func TestWriteInitMeta(t *testing.T) {
 		"softwareRenderer", "initErrors", "launcherVersionCode"}
 	if got := meta.Keys(); !reflect.DeepEqual(got, wantKeys) {
 		t.Errorf("keys %q, want %q", got, wantKeys)
+	}
+	if code, _ := meta.Get("launcherVersionCode").Int(); code != testutil.LauncherFixtureCode {
+		t.Errorf("launcherVersionCode = %d", code)
 	}
 	if s, _ := meta.Get("launcher").Str(); s != guesthome.Package {
 		t.Errorf("launcher = %q", s)

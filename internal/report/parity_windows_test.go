@@ -11,14 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"modavd/internal/buildinfo"
 	"modavd/internal/jsonord"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
@@ -199,7 +197,7 @@ var reworded = []struct{ script, modavd string }{
 //   - reworded.
 func (f *fixture) modavdLine(line string) string {
 	if line == "PowerShell：{{PSVERSION}}" {
-		return "modavd：" + buildinfo.Version + "（" + runtime.Version() + "）"
+		return strings.Join(packageVersionLines(&root.Root{Dir: f.root}), "\n")
 	}
 	if line == scriptPrivacyHead {
 		return modavdPrivacyHead()
@@ -320,7 +318,7 @@ func TestCollectMatchesScript(t *testing.T) {
 			}
 			var wantLines []string
 			for _, l := range lines(wantSummary) {
-				wantLines = append(wantLines, f.modavdLine(l))
+				wantLines = append(wantLines, strings.Split(f.modavdLine(l), "\n")...)
 			}
 			// ModAVD adds a diagnostic state line for each canonical instance.
 			var scriptLines []string

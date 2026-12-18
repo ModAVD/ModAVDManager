@@ -509,7 +509,7 @@ func (s Service) EnsureNextKernelSU(ctx context.Context, inst *avd.Instance, mod
 		return boot, err
 	}
 	var bridge *NextBridgePair
-	if inst.NextBridge == s.NextBridgeID() && s.NextBridgeSupported(inst) && !opts.NDKTable {
+	if inst.NextBridge != "" && inst.NextBridge == s.NextBridgeID() && s.NextBridgeSupported(inst) && !opts.NDKTable {
 		bridge, err = s.NextBridgePair()
 		if err != nil || bridge == nil {
 			return boot, errs.New(errs.NotReady, "新引擎执行桥文件缺失或校验失败，请检查整包")

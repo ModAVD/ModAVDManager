@@ -153,7 +153,14 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 			}
 			return nil
 		},
-		LauncherAvailable:  func() bool { return regularFile(m.Root.LauncherAPK()) },
+		LauncherAvailable: func() bool {
+			_, err := m.Root.PackagedLauncher()
+			if err != nil {
+				m.Log.Warnf("实例 %d 的应用列表桌面文件缺失或校验失败，请检查整包：%v", i, err)
+				return false
+			}
+			return true
+		},
 		GPUConfig:          func() string { return inst.Config.Value("hw.gpu.mode") },
 		Orientation:        func() error { return m.setupOrientation(ctx, inst, orientation) },
 		Zone:               func() error { return m.applyZoneOnce(i, mode) },

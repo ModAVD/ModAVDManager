@@ -10,6 +10,7 @@ import (
 
 	"modavd/internal/guestpatch"
 	"modavd/internal/kernelsu"
+	"modavd/internal/root"
 )
 
 const (
@@ -20,14 +21,23 @@ const (
 	NextBridgeMarker = "MODAVD_BRIDGE_FILES"
 )
 
-// ModAVD/ModAVD 8ba07808, bridge/ built with -Next, NDK r27c x86_64.
-// This pair is independent of the Classic payload and KernelSU itself.
-// Staging both files is NOT permission to change the boot-time entry.
-func NextBridgeProfile() kernelsu.Profile {
-	return kernelsu.Profile{Files: []kernelsu.File{
-		{Name: NextShimName, Size: 15208, SHA256: "599da863069235a79e02df211984a72cd351e742df7abc99efb1c9796f00ed67"},
-		{Name: NextGateName, Size: 28016, SHA256: "2536e36ec972981547767aef2726c3e7b221189ed885a7be7c5959db32402ebe"},
-	}}
+// NextBridgeProfile uses only the manifest's Next files. A classic shim
+// with the same basename is stored elsewhere and cannot satisfy this profile.
+func NextBridgeProfile(r *root.Root) (kernelsu.Profile, error) {
+	component, err := r.PackagedComponent("bridge")
+	if err != nil {
+		return kernelsu.Profile{}, err
+	}
+	dir := root.SDKDir + "/emulator/" + root.NextEngineDir + "/bridge-next/"
+	p := kernelsu.Profile{}
+	for _, name := range []string{NextShimName, NextGateName} {
+		f, ok := component.Files[dir+name]
+		if !ok {
+			return kernelsu.Profile{}, fmt.Errorf("package manifest: Next bridge file %s is missing", name)
+		}
+		p.Files = append(p.Files, kernelsu.File{Name: name, Size: f.Size, SHA256: f.SHA256})
+	}
+	return p, nil
 }
 
 type NextBridgePair struct {

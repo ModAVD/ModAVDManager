@@ -9,7 +9,7 @@ The general rules for contributing, branches, commits, privacy and releases are 
 ## Layout
 
 - `main.go` at the top is the entry point of the CLI and MCP server `modavd.exe`, `cmd/modavd-gui/` that of the GUI manager `ModAVD.exe`, and `cmd/modavd-proxyd/` is the per-app proxy installed into instances (the guest half, Linux). `internal/` holds their implementation.
-- `build.ps1` builds (output `out\tools\modavd.exe`, `out\ModAVD.exe`), `release/` keeps the manager's release notes and checksums for each version, `changelog.d/` keeps the release note lines (see `changelog.d/README.md`), and `scripts/` holds the Node tests of the page scripts, the repository checks and the measurement scripts.
+- `build.ps1` builds (output `out\tools\modavd.exe`, `out\ModAVD.exe`), `release/` keeps historical release notes and checksums (CI generates them for new releases), `changelog.d/` keeps the release note lines (see `changelog.d/README.md`), and `scripts/` holds the Node tests of the page scripts, the repository checks and the measurement scripts.
 - Upgrade Wails v3 separately from the monthly Go module dependency update, then rerun the Windows window checklist.
 
 ## Tests
@@ -25,3 +25,9 @@ The general rules for contributing, branches, commits, privacy and releases are 
 - The Chinese text the manager and the CLI show is the translation key: when you add or change a Chinese string, add its English translation as described in `internal/i18n/README.md` (`TestCatalog` checks this).
 - Change both files of a Chinese / English document pair (`X.md`, `X.en.md`) together.
 - `scripts/privacy.py` is byte for byte the same as in the ModAVD main repository (CI checks this): change them in ModAVD first. Only `scripts/privacy-allowlist.json` belongs to this repository.
+
+## Manager releases
+
+- The manager version is independent. After changing `internal/buildinfo/buildinfo.go`, run `go generate ./cmd/modavd-gui` and merge both regenerated Windows resources with the version change.
+- A `feat` or `remove` bumps minor; only `fix` or `change` bumps patch. Bump major only at the maintainer's direction.
+- Once the change is on `main`, the maintainer manually dispatches `release.yml` on the organization's `main` with the version and no leading v. CI compares two clean builds and publishes the ZIP, checksums and notes. Do not pre-create a tag or add a new checksum file under `release/`. The bundle pins the manager, and in-app updates still update the whole ModAVD package.

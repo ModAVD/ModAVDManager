@@ -45,7 +45,8 @@ function minimumUpdaterNotice(v) {
   if (!v?.updater_upgrade_required) return false;
   const min = ver(v.required_updater);
   return [
-    t('有新版本 {latest}，但须先升级到 {min}', { latest: ver(v.latest_version), min }),
+    v.current_version ? t('有新版本 {latest}，但须先升级到 {min}', { latest: ver(v.latest_version), min })
+      : t('无法确认当前 ModAVD 整包版本，不能核对更新器要求'),
     v.advice,
   ].filter(Boolean).join('\n');
 }
