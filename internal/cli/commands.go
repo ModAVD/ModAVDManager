@@ -216,20 +216,30 @@ func init() {
 			"退出码：未同意许可是 2（license_declined），未就绪或预检失败是 4，SDK 使用中或正在补全是 5，下载不可用或校验失败是 9。"
 	}
 	createEngineDetails := ""
+	createDefaults := "不给的选项用默认值：内存 6 GB、6 核、数据盘自动扩盘、60 帧、1080p（1920×1080 / DPI 280）。经典引擎的内存和核数只能取列出的档位，不会自动凑整。"
 	createSetup := "做完开机设置、宿主输入法、首次初始化和 arm64 执行桥（只对内置名单里的游戏生效，"
+	createShutdown := "其余应用照旧；--no-bridge 不装，以后也不装），再先 sync 后正常关机，一般要几分钟，进度逐步打印（「新建中 35%」，按做完的步骤算）；"
 	createStore := "新建的实例不带 Google Play 商店，要的话建好后用 playstore <i> install 补全。"
 	playStoreFiles := "components fetch --play-store（下载）或 components import-playstore（用自己的文件）；没有就报 not_ready"
 	createEngineFlag := optCreateEngineOld
 	optMemory.help = "内存：3072 / 4096 / 5120 / 6144 / 8192 MB，也可写 6G"
+	createMemory, createCPU, createFPS, createNoBridge := optMemory, optCPU, optFPS, optNoBridge
 	createArgs := "[--index N | --count N] [--title T] [--memory 6G] [--cpu N] [--data-gb auto|N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--no-bridge] [--timeout 1200] | --resume N"
 	componentsArgs := "[status] | source [auto|googledownloads_cn|tencent|google] | fetch [--kernelsu] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] [--play-store] | import-playstore <文件或文件夹>… | import-ksu <文件或文件夹>… [--lkm-sha256 SHA256] | prune-legacy [--yes]"
 	if _, ok := engine.For(engine.Next); ok {
 		// The new engine runs on this host: its option is part of the help (the
 		// preview mechanism only hides engines still marked PreviewOnly).
-		createArgs = strings.Replace(createArgs, "[--no-bridge]", "[--no-bridge] [--engine next]", 1)
+		createArgs = strings.Replace(createArgs, "[--no-bridge]", "[--engine next]", 1)
 		createEngineDetails = "新建只支持 Android 17 新引擎；不指定 --engine 时就是它。已有的 Android 14 实例照常能用，但不能再新建。"
-		createSetup = "做完开机设置、宿主输入法和首次初始化；经典引擎还会装 arm64 执行桥（只对内置名单里的游戏生效，"
-		createStore = "Android 17 自带 Google Play 商店；经典实例要用的话，建好后用 playstore <i> install 补全。"
+		createDefaults = "不给的选项用默认值：内存 6 GB、6 核、数据盘自动扩盘、60 帧、1080p（1920×1080 / DPI 280）。"
+		createSetup = "做完开机设置、宿主输入法和首次初始化，"
+		createShutdown = "再先 sync 后正常关机，一般要几分钟，进度逐步打印（「新建中 35%」，按做完的步骤算）；"
+		createStore = "新建的 Android 17 实例自带 Google Play 商店。"
+		createMemory.help = "内存：1024–6144 MB，也可写 6G"
+		createCPU.help = "核数：1–6 之间的整数"
+		createFPS.help = "帧率：15 / 30 / 60 / 75 / 90 / 100 / 120 / 144 / 165 / 180 / 200 / 240 / 280 / 300 / 360 / 480 / 500 Hz；默认 60，不会自动取整"
+		// Keep parsing the previously accepted option for AUTO-MAS and other scripts.
+		createNoBridge.help = "兼容旧脚本；新建 Android 17 实例时没有作用"
 		playStoreFiles = "components import-playstore（用自己的文件）；不再提供下载，没有就报 not_ready"
 		createEngineFlag = optCreateEngine
 		componentDetails = componentDetailsNext
@@ -265,17 +275,15 @@ func init() {
 		{
 			name: "create", args: createArgs,
 			summary: "新建一台实例，后台开机做完初始化后关机",
-			details: createEngineDetails + "不给的选项用默认值：内存 6 GB、6 核、数据盘自动扩盘、60 帧、1080p（1920×1080 / DPI 280）。经典引擎的内存和核数只能取列出的档位，不会自动凑整。" +
-				dataDiskHelp +
-				"建好文件后在后台无头开机一次，" + createSetup +
-				"其余应用照旧；--no-bridge 不装，以后也不装），再先 sync 后正常关机，一般要几分钟，进度逐步打印（「新建中 35%」，按做完的步骤算）；" +
+			details: createEngineDetails + createDefaults + dataDiskHelp +
+				"建好文件后在后台无头开机一次，" + createSetup + createShutdown +
 				"之后第一次开机和平常一样快。" + createStore +
 				"这期间实例的状态是 creating（status、list 里 creation_progress 是百分比），不能开机、修改或删除；失败（或被打断）是 create_failed，" +
 				"用 create --resume N 重做初始化，或者 delete N --yes 删掉。" +
 				"--count N 一次建 N 台：先取 N 个空闲编号（不够就一台不建），再按编号一台一台建，其余选项每台一样，" +
 				"给了 --title 时名称后面加序号（「T 1」「T 2」…）；每台开建前查实例所在盘的剩余空间，低于开机所需就停下，剩下的不建。" +
 				"一台失败不影响后面的；结果分 results 和 failed，有失败时退出码是第一个失败的退出码。",
-			flags: []flagSpec{optIndex, optCount, optTitle, optMemory, optCPU, optDataGB, optFPS, optResolution, optDPI, optOrientation, optLanguage, optTimeZone, optNoBridge, optKeepStock, createEngineFlag, optCreateTimeout, optResume},
+			flags: []flagSpec{optIndex, optCount, optTitle, createMemory, createCPU, optDataGB, createFPS, optResolution, optDPI, optOrientation, optLanguage, optTimeZone, createNoBridge, optKeepStock, createEngineFlag, optCreateTimeout, optResume},
 			final: true,
 			run:   runCreate, human: humanCreate, exit: exitBatch,
 		},
@@ -432,7 +440,7 @@ func init() {
 				"install 中途失败时撤回这次放进去的文件；撤不干净的记为只装了一部分（list 的 play_store_partial），用 uninstall 移除或再 install 补全。" +
 				"移植的商店要在开机时查询 status。gsfid：取这台实例的 GSF ID（十进制和十六进制，--json 是 decimal、hex），" +
 				"设备未经 Play 保护机制认证时到 " + emu.PlayStoreUncertifiedURL + " 登记；实例要开着，还没有 ID 时报 not_ready（details.reason 为 no_gsf_id），开着网等一两分钟再试。" +
-				"经典实例没有执行桥的报 not_ready（details.reason 为 no_bridge）。装了商店的实例不能卸执行桥，要先卸商店。新建的经典实例不带商店。",
+				"经典实例没有执行桥的报 not_ready（details.reason 为 no_bridge）。装了商店的实例不能卸执行桥，要先卸商店。",
 			posNames: []string{"实例编号", "install、uninstall、status 或 gsfid"}, minPos: 2, maxPos: 2,
 			final: true,
 			run:   runPlayStore, human: humanPlayStore, exit: exitPlayStore,

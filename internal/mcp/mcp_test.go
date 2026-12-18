@@ -1166,6 +1166,37 @@ func TestCreateProgressMessages(t *testing.T) {
 	}
 }
 
+func TestWindowsCreateSchemaDoesNotAdvertiseClassicSettings(t *testing.T) {
+	var create, update *toolDef
+	for _, tool := range toolDefs() {
+		switch tool.Name {
+		case "create_instance":
+			create = tool
+		case "update_instance":
+			update = tool
+		}
+	}
+	if create == nil || update == nil {
+		t.Fatal("expected both create and update tools")
+	}
+	c := create.InputSchema["properties"].(map[string]any)
+	u := update.InputSchema["properties"].(map[string]any)
+	for _, name := range []string{"memory_mb", "cpu", "fps"} {
+		if s := c[name].(map[string]any)["description"].(string); strings.Contains(s, "Classic:") {
+			t.Errorf("create %s still advertises Classic settings: %s", name, s)
+		}
+		if s := u[name].(map[string]any)["description"].(string); !strings.Contains(s, "Classic:") {
+			t.Errorf("update %s no longer describes existing Classic settings: %s", name, s)
+		}
+	}
+	if got := c["memory_mb"].(map[string]any)["maximum"]; got != engine.NextMaxMemoryMB {
+		t.Errorf("create memory maximum %v, want %v", got, engine.NextMaxMemoryMB)
+	}
+	if got := c["fps"].(map[string]any)["enum"]; !reflect.DeepEqual(got, engine.NextFPSChoices) {
+		t.Errorf("create refresh choices %v, want %v", got, engine.NextFPSChoices)
+	}
+}
+
 // TestCreateInstanceEngine: a new instance can only be the new engine here: classic is a usage error that never reaches
 // the manager, while an omitted or empty engine is the default.
 func TestCreateInstanceEngine(t *testing.T) {

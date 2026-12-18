@@ -462,8 +462,16 @@ test('where the new engine runs the store row only imports: the note says no dow
   d.S.components = { play_store: { ready: false, download_bytes: 1510752654 } };
   const b = d.D.storeBox('check');
   assert.match(b.note.textContent, /安卓 14 的商店组件已不再提供下载/);
+  assert.match(b.note.textContent, /可在已有安卓 14 实例的「更多操作」里补全商店/);
+  assert.doesNotMatch(b.note.textContent, /新建的经典实例/);
   assert.equal(b.get.hidden, true);
   assert.equal(b.sum.textContent, 'Google Play 商店服务（安卓 14 实例用）没有');
+
+  d.S.components = { play_store: { ready: true, source: 'import', version: '14' } };
+  d.D.fillStoreBox(b);
+  assert.equal(b.note.hidden, true);
+  assert.equal(b.state.hidden, false);
+  assert.match(b.state.textContent, /可在已有安卓 14 实例的「更多操作」里补全商店/);
 });
 
 test('组件 block: the download and import note is for the box with nothing yet, ready says it once', async () => {

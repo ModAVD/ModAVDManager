@@ -154,6 +154,30 @@ func TestComponentsStatusUnchangedForAndroid14(t *testing.T) {
 	}
 }
 
+func TestWindowsCreateHelpAndLegacyAlias(t *testing.T) {
+	h := newHarness()
+	res := h.run(t, nil, "help", "create")
+	help := res.stdout + res.stderr
+	if res.code != 0 || !strings.Contains(help, "新建只支持 Android 17") || !strings.Contains(help, "新建 Android 17 实例时没有作用") ||
+		strings.Contains(help, "经典引擎还会装") || strings.Contains(help, "经典引擎的内存和核数只能") || strings.Contains(help, "[--no-bridge]") {
+		t.Fatalf("misleading Windows create help: %d, %s", res.code, help)
+	}
+	var got []emu.CreateRequest
+	h.fake.create = func(req emu.CreateRequest) (*emu.InstanceInfo, error) {
+		got = append(got, req)
+		i := sampleInstance(1)
+		return &i, nil
+	}
+	if res = h.run(t, nil, "create", "--engine", "classic", "--no-bridge"); res.code != 2 ||
+		!strings.Contains(res.stderr, avd.ClassicCreationRetired) || len(got) != 0 {
+		t.Fatalf("Classic must be refused explicitly before creating: %+v, %v", res, got)
+	}
+	if res = h.run(t, nil, "create", "--no-bridge"); res.code != 0 || len(got) != 1 ||
+		got[0].Engine != engine.Next || !got[0].NoBridge {
+		t.Fatalf("Next default / legacy alias changed: %+v, %v", res, got)
+	}
+}
+
 func componentsAsJSON(t *testing.T, comps []emu.ComponentStatus) []any {
 	t.Helper()
 	b, err := json.Marshal(comps)

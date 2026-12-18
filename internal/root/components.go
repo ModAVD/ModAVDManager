@@ -93,19 +93,13 @@ func platformToolsComponent() SDKComponent {
 	}
 }
 
-// WindowsComponents is the Windows table, platform-tools then system-image (a fresh copy each time).
+// WindowsComponents describes installed Classic components. Android 14 is no longer a Windows download target.
 func WindowsComponents() []SDKComponent {
 	return []SDKComponent{
 		platformToolsComponent(),
 		{
-			ID: "system-image", Name: SystemImageName, FetchName: "系统镜像（Android 14 Google APIs x86_64）", Version: "14",
-			Target: SystemImageDir, StatusFiles: systemImageFiles(),
-			URL: "sys-img/google_apis/x86_64-34_r14.zip", Size: 1563721130, SHA1: "e0f6c9a0691aa27bd597d0deb1bcfdc943ac8ca7",
-			ArchiveRoot: "x86_64", KeyFiles: systemImageFiles(), ExtractedBytes: 4500 << 20,
-			Properties: "Pkg.Desc=System Image x86_64 with Google APIs.\nPkg.Revision=14\nPkg.Dependencies=emulator#34.2.16\n" +
-				"AndroidVersion.ApiLevel=34\nAndroidVersion.ExtensionLevel=7\nAndroidVersion.IsBaseSdk=true\n" +
-				"SystemImage.Abi=x86_64\nSystemImage.TagId=google_apis\nSystemImage.TagDisplay=Google APIs\n" +
-				"SystemImage.GpuSupport=true\nAddon.VendorId=google\nAddon.VendorDisplay=Google Inc.\n",
+			ID: "system-image", Name: SystemImageName, Version: "14", Target: SystemImageDir,
+			StatusFiles: systemImageFiles(), KeyFiles: systemImageFiles(),
 		},
 	}
 }
@@ -124,10 +118,9 @@ const KernelSUName = "KernelSU"
 
 // PlayStoreComponent is the optional Google Play Store (package playstore): the store and the Google-signed Play
 // services, GSF and Partner Setup taken out of Google's Play image of the same release, kept in <sdk>\playstore. It is
-// not in SDKComponents, so check, components status and AUTO-MAS never count it as missing; only `components fetch
-// --play-store` fetches it, and only instances created or set up with the store use it. Complete pins every file's
-// SHA-256. The zip unpacks into a host-specific system.img that fetch reads the files out of and deletes (ExtractedBytes
-// counts both); on hosts without a catalogue the URL is "".
+// not in SDKComponents, so check, components status and AUTO-MAS never count it as missing. macOS can fetch it;
+// Windows keeps the archive facts to verify an explicitly supplied local import, not to fetch it. Complete pins every
+// file's SHA-256. ExtractedBytes counts the staging image and extracted files; on hosts without a catalogue URL is empty.
 func PlayStoreComponent() SDKComponent {
 	p := playstore.CurrentProfile()
 	files := make([]string, len(p.Files))
@@ -158,8 +151,8 @@ func PlayStoreComponent() SDKComponent {
 	return c
 }
 
-// SDKComponents is this host's table: a complete catalogue for Windows and Apple Silicon macOS, or only the
-// component status paths on hosts that do not support downloading yet.
+// SDKComponents is this host's Classic component status table. Only Apple Silicon macOS still has a Classic
+// download catalogue; the shared Windows adb specification is also used by NextComponents.
 func SDKComponents() []SDKComponent {
 	if runtime.GOOS == "windows" {
 		return WindowsComponents()

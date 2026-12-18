@@ -225,6 +225,7 @@
   "只装了一部分": "Only partly installed",
   "只要 Google Play 版镜像的压缩包 {file}，或者商店的五个文件": "Only the Google Play image archive {file}, or the store's five files, are needed",
   "只要 KernelSU 的五个组件文件（kernelsu.ko、ksuinit、ksud、KernelSU.apk、meta-overlayfs.zip）": "Only the five KernelSU component files are needed (kernelsu.ko, ksuinit, ksud, KernelSU.apk, meta-overlayfs.zip)",
+  "可在已有安卓 14 实例的「更多操作」里补全商店。": "Add the Store to an existing Android 14 instance under More actions.",
   "可一次选择多个模块 .zip（如 ReZygisk 与 Vector / LSPosed），自动按依赖顺序刷入并冷启动一次生效。": "Select multiple module .zip archives at once (such as ReZygisk and Vector / LSPosed); they are flashed in dependency order and activated with one cold reboot.",
   "可以修改": "Editable",
   "可以开机，有提示": "Can start, with notes",
