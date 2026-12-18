@@ -154,59 +154,64 @@ func packageNextOnly(m *jsonord.Obj, files map[string]fileSpec) bool {
 // Use the checked contents for classification, and fail closed if the newer
 // manifest or release declarations claim a different payload. Retain the
 // existing release-note minimum and also enforce the manifest's minimum if set.
-func (u *Updater) packageRetention(declaredNext bool, releaseMin string) (bool, map[string]fileSpec, error) {
+func classicDiskRuntime(path string) bool {
+	return path == emulatorPrefix+"libandroid-emu-base-logging.dll" || path == emulatorPrefix+"libabseil_dll.dll"
+}
+
+func (u *Updater) packageRetention(declaredNext bool, releaseMin string) (bool, bool, map[string]fileSpec, error) {
 	m, ok, err := loadManifest(u.l.pkgAt(manifestName))
 	if err != nil {
-		return false, nil, err
+		return false, false, nil, err
 	}
 	if !ok {
 		if declaredNext {
-			return false, nil, packageError("只带新引擎的包必须有有效清单")
+			return false, false, nil, packageError("只带新引擎的包必须有有效清单")
 		}
-		return false, nil, nil
+		return false, false, nil, nil
 	}
 	files, err := manifestFiles(m)
 	if err != nil {
-		return false, nil, err
+		return false, false, nil, err
 	}
 	if releaseMin != "" {
 		if err := u.minUpdaterCheck(&release{minUpdater: releaseMin}); err != nil {
-			return false, nil, err
+			return false, false, nil, err
 		}
 	}
 	next := packageNextOnly(m, files)
 	if val := m.Get("next_only"); val != nil && val.Kind() != jsonord.Null {
 		flag, ok := val.BoolVal()
 		if !ok || flag != next {
-			return false, nil, packageError("包的 next_only 声明和文件列表不一致")
+			return false, false, nil, packageError("包的 next_only 声明和文件列表不一致")
 		}
 	}
-	if flag, _ := m.Get("next_only").BoolVal(); flag || declaredNext {
+	explicit, _ := m.Get("next_only").BoolVal()
+	if explicit || declaredNext {
 		for rel := range files {
 			key := strings.ToLower(rel)
-			if root.RetainableClassicPath(key) && !classicShared[strings.TrimPrefix(key, emulatorPrefix)] {
-				return false, nil, packageError("只带新引擎的包夹带经典引擎文件：%s", rel)
+			if root.RetainableClassicPath(key) && !classicShared[strings.TrimPrefix(key, emulatorPrefix)] && !(explicit && classicDiskRuntime(key)) {
+				return false, false, nil, packageError("只带新引擎的包夹带经典引擎文件：%s", rel)
 			}
 		}
 	}
 	if declaredNext && !next {
-		return false, nil, packageError("发布说明的 next_only 声明和文件列表不一致")
+		return false, false, nil, packageError("发布说明的 next_only 声明和文件列表不一致")
 	}
 	if val := m.Get("min_updater"); val != nil && val.Kind() != jsonord.Null {
 		min, ok := val.Str()
 		if _, valid := ParseVersion(min); !ok || !valid {
-			return false, nil, packageError("包的 min_updater 不是有效版本")
+			return false, false, nil, packageError("包的 min_updater 不是有效版本")
 		}
 		if releaseMin != "" {
 			a, aOK := ParseVersion(releaseMin)
 			b, _ := ParseVersion(min)
 			if !aOK || a != b {
-				return false, nil, packageError("包和发布说明的 min_updater 不一致")
+				return false, false, nil, packageError("包和发布说明的 min_updater 不一致")
 			}
 		}
 		if err := u.minUpdaterCheck(&release{minUpdater: min}); err != nil {
-			return false, nil, err
+			return false, false, nil, err
 		}
 	}
-	return next, files, nil
+	return next, explicit, files, nil
 }

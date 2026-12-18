@@ -469,6 +469,9 @@ func (u *Updater) releaseChecks(r *release) error {
 	if err := u.minUpdaterCheck(r); err != nil {
 		return err
 	}
+	if r.nextOnly {
+		return u.checkKnownClassicSource()
+	}
 	return nil
 }
 
@@ -539,16 +542,29 @@ func versionLess(a, b string) bool {
 	return false
 }
 
-func (u *Updater) checkSpace() error {
+func (u *Updater) checkSpace() error { return u.checkSpaceExtra(0) }
+
+func (u *Updater) checkSpaceExtra(extra int64) error {
 	if u.nativeUpdates() {
 		return u.nativeCheckSpace()
 	}
 	free, err := host.DiskFree(u.Root.Dir)
-	if err != nil || free >= minFreeBytes {
+	if err != nil || free >= uint64(minFreeBytes+extra) {
 		return nil
+	}
+	if extra > 0 {
+		return errs.Newf(errs.PrecheckFailed, "%s 剩余空间 %.1f GB，整包更新和保留经典引擎约需 %.1f GB，请先清理", filepath.VolumeName(u.Root.Dir), float64(free)/(1<<30), float64(minFreeBytes+extra)/(1<<30))
 	}
 	return errs.Newf(errs.PrecheckFailed, "%s 剩余空间 %.1f GB，更新要临时占用约 1.7 GB，请先清理",
 		filepath.VolumeName(u.Root.Dir), float64(free)/(1<<30))
+}
+
+func (u *Updater) checkCopyDiskSpace(extra int64) error {
+	free, err := host.DiskFree(u.Root.Dir)
+	if err == nil && free < uint64(extra+(8<<20)) {
+		return errs.Newf(errs.PrecheckFailed, "%s 剩余空间不足，保留经典引擎还需约 %.0f MB，请先清理", filepath.VolumeName(u.Root.Dir), float64(extra)/(1<<20))
+	}
+	return nil
 }
 
 // stage is AUTO-MAS _stage_release: preparing → download → unpack → verify → stage → staged; any failure goes back
@@ -618,7 +634,7 @@ func (u *Updater) stage(ctx context.Context, r *release, st *Status) (err error)
 			mode = "incremental"
 		}
 	}
-	if _, _, err := u.packageRetention(r.nextOnly, r.minUpdater); err != nil {
+	if _, _, _, err := u.packageRetention(r.nextOnly, r.minUpdater); err != nil {
 		return err
 	}
 	if err := u.l.buildStage(r.version); err != nil {

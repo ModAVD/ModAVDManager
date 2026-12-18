@@ -298,6 +298,9 @@ func selfExe() string {
 
 // ---- swap
 
+// Keep the two directory moves injectable for deterministic Windows sharing/rollback tests.
+var swapSDKRename = rename
+
 // swapIn is AUTO-MAS swap_in: the two renames of sdk\emulator with the root files, each step recorded first.
 // Returns the installed version.
 func (u *Updater) swapIn(ctx context.Context) (string, error) {
@@ -319,9 +322,22 @@ func (u *Updater) swapIn(ctx context.Context) (string, error) {
 	target := st.Get("target").Obj()
 	declared, _ := target.Get("nextOnly").BoolVal()
 	min, _ := target.Get("minUpdater").Str()
-	next, files, err := u.packageRetention(declared, min)
+	next, explicit, files, err := u.packageRetention(declared, min)
 	if err != nil {
 		return "", err
+	}
+	if explicit {
+		for rel, spec := range files {
+			if classicDiskRuntime(strings.ToLower(rel)) {
+				dst, err := retainedPath(l.stageEmulator(), rel[len(emulatorPrefix):], false)
+				if err != nil {
+					return "", err
+				}
+				if err := verifyRetainedFile(dst, spec); err != nil {
+					return "", err
+				}
+			}
+		}
 	}
 	if !next {
 		// If the manifest disappeared while waiting for the locks, a failed
@@ -350,7 +366,9 @@ func (u *Updater) swapIn(ctx context.Context) (string, error) {
 	// mumu-shim\shell\sdk\external_renderer_ipc.dll) cannot be replaced: found out after the renames, it would leave
 	// the root half swapped until that program exits. Checked while nothing has been changed yet.
 	if rel := l.rootFileInUse(plan); rel != "" {
-		l.backToStaged(st)
+		if err := l.backToStaged(st); err != nil {
+			return "", err
+		}
 		return "", swapBlocked("%s 正被别的程序占用（多半是 MAA 之类载入了它），什么都没动。请先关掉它再装", filepath.FromSlash(rel))
 	}
 	if err := l.backupRootFiles(plan); err != nil {
@@ -361,33 +379,45 @@ func (u *Updater) swapIn(ctx context.Context) (string, error) {
 		return "", err
 	}
 	defer unlockBackup()
-	// The old engine stays untouched while we assemble the complete verified
-	// candidate. A crash here leaves a changed fingerprint in phaseStaged;
-	// recovery cannot publish it. Only a fully copied and gated stage enters
-	// the pre-existing two-rename transaction.
+	// Retained files are independently journaled; never rewrite the original
+	// publisher stage's fingerprint. On rollback only this attempt is removed.
+	releaseClassic := func() {}
+	defer func() { releaseClassic() }()
+	resetClassic := func() {
+		releaseClassic()
+		releaseClassic = func() {}
+	}
 	if next && u.needsRetainedClassic() {
-		release, err := u.retainClassic(ctx, files)
+		fp, _ := st.Get("staged").Obj().Get("fingerprint").Str()
+		release, err := u.retainClassic(ctx, files, explicit, fp)
 		if err != nil {
-			if cleanup := l.abortStaging(errs.As(err).Message); cleanup != nil {
+			if cleanup := l.discardRetainedAttempt(st); cleanup != nil {
 				return "", fmt.Errorf("保留经典引擎失败（%w）；无法清理暂存：%v", err, cleanup)
 			}
 			return "", err
 		}
-		defer release()
+		releaseClassic = release
 	}
 	st.Set("phase", jsonord.NewString(phaseSwapping))
 	st.Set("plan", plan.value())
 	st.Set("swap", stepVal(stepBegin))
 	st.Set("from", jsonord.NewString(from))
 	if err := l.writeState(st); err != nil {
+		resetClassic()
+		if cleanup := l.discardRetainedAttempt(st); cleanup != nil {
+			return "", errors.Join(err, cleanup)
+		}
 		return "", err
 	}
 	// From here on recover() (ours or AUTO-MAS's) owns the outcome.
 	if err := os.MkdirAll(l.previous(), 0o755); err != nil {
 		return "", u.recoverAfter(err)
 	}
-	if err := root.RetryRename(ctx, func() error { return rename(l.emulator(), l.previousEmulator()) }); err != nil {
-		l.backToStaged(st)
+	if err := root.RetryRename(ctx, func() error { return swapSDKRename(l.emulator(), l.previousEmulator()) }); err != nil {
+		resetClassic()
+		if cleanup := l.backToStaged(st); cleanup != nil {
+			return "", errors.Join(err, cleanup)
+		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return "", errs.Wrap(errs.Canceled, err, "已取消")
 		}
@@ -397,11 +427,19 @@ func (u *Updater) swapIn(ctx context.Context) (string, error) {
 	if err := l.writeState(st); err != nil {
 		return "", u.recoverAfter(err)
 	}
-	if err := rename(l.stageEmulator(), l.emulator()); err != nil {
-		if rerr := rename(l.previousEmulator(), l.emulator()); rerr != nil {
-			return "", u.recoverAfter(fmt.Errorf("%v；换回旧版也失败: %v", err, rerr))
+	if err := root.RetryRename(ctx, func() error { return swapSDKRename(l.stageEmulator(), l.emulator()) }); err != nil {
+		st.Set("swap", stepVal(stepRollback))
+		journalErr := l.writeState(st)
+		if rerr := root.RetryRename(context.WithoutCancel(ctx), func() error { return swapSDKRename(l.previousEmulator(), l.emulator()) }); rerr != nil {
+			return "", fmt.Errorf("%v；换回旧版也失败: %w", errors.Join(err, journalErr), rerr)
 		}
-		l.backToStaged(st)
+		resetClassic()
+		if cleanup := l.backToStaged(st); cleanup != nil {
+			return "", errors.Join(err, journalErr, cleanup)
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return "", errs.Wrap(errs.Canceled, err, "已取消")
+		}
 		return "", swapBlocked("换上新版失败，已恢复原样: %v", err)
 	}
 	st.Set("swap", stepVal(stepNewMoved))
@@ -438,13 +476,19 @@ func (u *Updater) recoverAfter(err error) error {
 }
 
 // backToStaged: nothing was swapped after all; the stage stays installable.
-func (l layout) backToStaged(st *jsonord.Obj) {
+func (l layout) backToStaged(st *jsonord.Obj) error {
+	if err := l.discardRetainedAttempt(st); err != nil {
+		return err
+	}
 	st.Set("phase", jsonord.NewString(phaseStaged))
 	st.Set("swap", jsonord.NewNull())
 	st.Set("plan", jsonord.NewNull())
-	l.writeState(st)
+	if err := l.writeState(st); err != nil {
+		return err
+	}
 	l.toTrash(l.previous())
 	l.purgeTrash()
+	return nil
 }
 
 // finishInstall records the update in mas-avd.json first, then goes idle, then cleans up.
@@ -551,6 +595,11 @@ func (u *Updater) recoverState() (string, error) {
 		notes = append(notes, "上次准备新版没做完，已丢掉暂存（下载的包还在）")
 		phase = phaseIdle
 	}
+	if phase == phaseStaged {
+		if err := l.discardRetainedAttempt(st); err != nil {
+			return "", err
+		}
+	}
 	if phase == phaseSwapping {
 		P, S, O := isDir(l.emulator()), isDir(l.stageEmulator()), isDir(l.previousEmulator())
 		step, _ := st.Get("swap").Obj().Get("step").Str()
@@ -558,6 +607,16 @@ func (u *Updater) recoverState() (string, error) {
 		version, _ := st.Get("target").Obj().Get("version").Str()
 		plan := planOf(st.Get("plan"))
 		switch {
+		case step == stepRollback && (P || O):
+			if !P {
+				if err := root.RetryRename(context.Background(), func() error { return swapSDKRename(l.previousEmulator(), l.emulator()) }); err != nil {
+					return "", err
+				}
+			}
+			if err := l.backToStaged(st); err != nil {
+				return "", err
+			}
+			return "上次更新还没开始换，已回到「待安装」", nil
 		case !P && V && S:
 			if err := rename(l.stageEmulator(), l.emulator()); err != nil {
 				return "", err
@@ -597,7 +656,9 @@ func (u *Updater) recoverState() (string, error) {
 			}
 			return fmt.Sprintf("补完了上次没装完的更新（%s）", displayVersion(version)), nil
 		default:
-			l.backToStaged(st)
+			if err := l.backToStaged(st); err != nil {
+				return "", err
+			}
 			return "上次更新还没开始换，已回到「待安装」", nil
 		}
 	}

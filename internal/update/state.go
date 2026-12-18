@@ -42,6 +42,7 @@ const (
 	phaseSwapping  = "swapping"
 
 	stepBegin    = "begin"
+	stepRollback = "rolling_back"
 	stepOldMoved = "old_moved"
 	stepNewMoved = "new_moved"
 )

@@ -4,13 +4,10 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
-	"sync"
 
 	"modavd/internal/jsonord"
 )
@@ -41,18 +38,23 @@ var retainedClassicCore = []string{
 	"sdk/emulator/qemu/windows-x86_64/qemu-system-x86_64-headless.exe",
 }
 
-type retainedSnapshot struct {
-	meta  string // bound official manifest hash + receipt hash
-	files []os.FileInfo
+// ClassicRetentionCore reports the four small metadata checks used to
+// identify a transactionally retained Classic set for version selection.
+func ClassicRetentionCore(rel string) bool {
+	for _, name := range retainedClassicCore {
+		if strings.EqualFold(name, rel) {
+			return true
+		}
+	}
+	return false
 }
 
-var retainedSnapshots sync.Map // SDK path -> last successfully verified snapshot
-
-// VerifyRetainedClassic verifies the local transaction receipt against the
-// exact package manifest in use and the actual retained file set. It neither
-// trusts mere receipt existence nor treats its contents as publisher entries.
-// The manifest may live in the already-verified package while testing a staged
-// SDK, or in the installed root when reading a completed transaction.
+// VerifyRetainedClassic is a cheap integrity check for display/version
+// selection, not an authorization or payload security check. There is no
+// cross-process cache; names, sizes and file IDs do not detect an in-place
+// rewrite. FAT/exFAT file IDs might not survive even a rename; without matching
+// stable identities we conservatively fall back instead of certifying the set.
+// The update transaction still verifies every retained file's SHA-256.
 func VerifyRetainedClassic(sdk, manifest string, classicBuild EmuBuild) bool {
 	if !CurrentPlatform().Windows() || classicBuild.IsZero() {
 		return false
@@ -65,7 +67,6 @@ func VerifyRetainedClassic(sdk, manifest string, classicBuild EmuBuild) bool {
 	if !ok {
 		return false
 	}
-	published := sha256.Sum256(publisher)
 	data, err := jsonord.Parse(marker)
 	if err != nil || data.Kind() != jsonord.Object {
 		return false
@@ -74,6 +75,7 @@ func VerifyRetainedClassic(sdk, manifest string, classicBuild EmuBuild) bool {
 	schema, _ := m.Get("schema").Int()
 	kind, _ := m.Get("kind").Str()
 	tied, _ := m.Get("installed_manifest_sha256").Str()
+	published := sha256.Sum256(publisher)
 	if schema != 1 || kind != "retained-classic" || tied != hex.EncodeToString(published[:]) {
 		return false
 	}
@@ -81,68 +83,32 @@ func VerifyRetainedClassic(sdk, manifest string, classicBuild EmuBuild) bool {
 	if !ok || build != classicBuild {
 		return false
 	}
-	sourceVersion, _ := m.Get("version").Str()
-	if _, _, _, ok := ParseVersion(sourceVersion); !ok {
-		return false
-	}
 	files := m.Get("files")
 	if files.Kind() != jsonord.Object || files.Obj().Len() > len(retainedClassicAllowed) {
 		return false
 	}
-	for _, rel := range retainedClassicCore {
+	coreSeen := make(map[string]bool, len(retainedClassicCore))
+	for _, rel := range files.Obj().Keys() {
+		if !ClassicRetentionCore(rel) {
+			continue
+		}
+		key := strings.ToLower(rel)
+		if coreSeen[key] {
+			return false
+		}
+		coreSeen[key] = true
 		entry := files.Obj().Get(rel)
 		size, _ := entry.Obj().Get("size").Int()
-		if entry.Kind() != jsonord.Object || size <= 0 {
+		identity, _ := entry.Obj().Get("identity").Str()
+		if entry.Kind() != jsonord.Object || size <= 0 || identity == "" {
+			return false
+		}
+		p, info, ok := retainedRegularPath(sdk, rel[len(retainedSDKPrefix):])
+		if !ok || info.Size() != size || RetainedFileIdentity(p) != identity {
 			return false
 		}
 	}
-	names := files.Obj().Keys()
-	sort.Strings(names)
-	snap := retainedSnapshot{meta: fmt.Sprintf("%x/%x", published, sha256.Sum256(marker)), files: make([]os.FileInfo, len(names))}
-	paths := make([]string, len(names))
-	hashes := make([]string, len(names))
-	for i, rel := range names {
-		if !retainedClassicAllowed[rel] {
-			return false
-		}
-		spec := files.Obj().Get(rel)
-		size, sizeOK := spec.Obj().Get("size").Int()
-		sum, sumOK := spec.Obj().Get("sha256").Str()
-		parsed, parseErr := hex.DecodeString(sum)
-		if spec.Kind() != jsonord.Object || !sizeOK || size < 0 || !sumOK || parseErr != nil || len(parsed) != sha256.Size {
-			return false
-		}
-		p, info, ok := retainedRegularPath(sdk, strings.TrimPrefix(rel, retainedSDKPrefix))
-		if !ok || info.Size() != size {
-			return false
-		}
-		snap.files[i], paths[i], hashes[i] = info, p, strings.ToLower(sum)
-	}
-	key := strings.ToLower(filepath.Clean(sdk))
-	if value, ok := retainedSnapshots.Load(key); ok {
-		prior := value.(retainedSnapshot)
-		if prior.meta == snap.meta && len(prior.files) == len(snap.files) {
-			same := true
-			for i, fi := range snap.files {
-				old := prior.files[i]
-				if old.Size() != fi.Size() || !old.ModTime().Equal(fi.ModTime()) || !os.SameFile(old, fi) {
-					same = false
-					break
-				}
-			}
-			if same {
-				return true
-			}
-		}
-	}
-	for i, p := range paths {
-		got, err := fileSHA256(p)
-		if err != nil || got != hashes[i] {
-			return false
-		}
-	}
-	retainedSnapshots.Store(key, snap)
-	return true
+	return len(coreSeen) == len(retainedClassicCore)
 }
 
 func readSmallRetainedFile(path string, cap int64) ([]byte, bool) {

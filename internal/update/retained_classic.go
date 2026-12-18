@@ -2,6 +2,8 @@ package update
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -120,160 +122,280 @@ func retainedPath(base, rel string, missingOK bool) (string, error) {
 	return path, nil
 }
 
-func (u *Updater) retainClassic(ctx context.Context, incoming map[string]fileSpec) (release func(), err error) {
+type retainedDonor struct {
+	files map[string]fileSpec
+	from  Version
+	build root.EmuBuild
+}
+
+func (u *Updater) classicDonor() (retainedDonor, error) {
 	l := u.l
 	// No source engine to preserve in an already valid Next-only root. The
 	// missing-ledger case is allowed only if no Classic sentinels are present.
 	fi, statErr := os.Lstat(l.at(manifestName))
 	if statErr != nil || !fi.Mode().IsRegular() || isReparsePoint(fi) {
-		return nil, errs.New(errs.NotReady, "无法确认已安装经典引擎的原始清单；未更改原安装")
+		return retainedDonor{}, errs.New(errs.NotReady, "无法确认已安装经典引擎的原始清单；未更改原安装")
 	}
 	donor, ok, err := loadManifest(l.at(manifestName))
 	if err != nil || !ok {
-		return nil, errs.New(errs.NotReady, "无法确认已安装经典引擎的原始清单；未更改原安装")
+		return retainedDonor{}, errs.New(errs.NotReady, "无法确认已安装经典引擎的原始清单；未更改原安装")
 	}
 	old, err := manifestFiles(donor)
 	if err != nil {
-		return nil, err
+		return retainedDonor{}, err
 	}
 	repeat := packageNextOnly(donor, old)
 	if repeat {
 		currentManifestSHA, err := hashFile(l.at(manifestName))
 		if err != nil {
-			return nil, err
+			return retainedDonor{}, err
 		}
 		ledger := filepath.Join(l.emulator(), retainedClassicFile)
 		fi, err := os.Lstat(ledger)
 		if errors.Is(err, os.ErrNotExist) {
 			for _, rel := range []string{"emulator.exe", "source.properties", "qemu"} {
 				if _, e := os.Lstat(filepath.Join(l.emulator(), rel)); !errors.Is(e, os.ErrNotExist) {
-					return nil, errs.New(errs.NotReady, "经典引擎没有可核验的保留记录；未更改原安装")
+					return retainedDonor{}, errs.New(errs.NotReady, "经典引擎没有可核验的保留记录；未更改原安装")
 				}
 			}
-			return func() {}, nil
+			return retainedDonor{}, nil
 		}
 		if err != nil || !fi.Mode().IsRegular() || isReparsePoint(fi) || fi.Size() > 256<<10 {
-			return nil, errs.New(errs.NotReady, "经典引擎保留记录无法安全读取")
+			return retainedDonor{}, errs.New(errs.NotReady, "经典引擎保留记录无法安全读取")
 		}
 		donor, ok, err = loadManifest(ledger)
 		if err != nil || !ok {
-			return nil, errs.New(errs.NotReady, "经典引擎保留记录不可读")
+			return retainedDonor{}, errs.New(errs.NotReady, "经典引擎保留记录不可读")
 		}
 		old, err = manifestFiles(donor)
 		if err != nil {
-			return nil, err
+			return retainedDonor{}, err
 		}
 		schema, _ := donor.Get("schema").Int()
 		if schema != 1 || manifestString(donor, "kind") != "retained-classic" ||
 			manifestString(donor, "installed_manifest_sha256") != currentManifestSHA {
-			return nil, packageError("经典引擎保留记录不受支持")
+			return retainedDonor{}, packageError("经典引擎保留记录不受支持")
 		}
 		for path := range old {
 			if !root.RetainableClassicPath(path) {
-				return nil, packageError("经典引擎保留记录含非经典路径")
+				return retainedDonor{}, packageError("经典引擎保留记录含非经典路径")
 			}
 		}
 	}
 	from, valid := ParseVersion(manifestString(donor, "version"))
 	wantBuild := manifestBuild(donor, from)
 	if !valid || wantBuild.IsZero() || !wantBuild.AtLeast(root.MinEmulatorBuild) {
-		return nil, errs.New(errs.NotReady, "已安装经典引擎没有可核验的构建版本")
+		return retainedDonor{}, errs.New(errs.NotReady, "已安装经典引擎没有可核验的构建版本")
 	}
 	if repeat && !root.VerifyRetainedClassic(l.emulator(), l.at(manifestName), wantBuild) {
-		return nil, packageError("保留的经典引擎与安装清单或核验记录不符")
+		return retainedDonor{}, packageError("保留的经典引擎与安装清单或核验记录不符")
+	}
+	return retainedDonor{files: old, from: from, build: wantBuild}, nil
+}
+
+func classicRetentionBytes(files map[string]fileSpec) (int64, error) {
+	var total int64
+	for rel, spec := range files {
+		if root.RetainableClassicPath(rel) {
+			if spec.size > 1<<62-total {
+				return 0, packageError("已安装经典引擎的原始清单不完整；未更改原安装")
+			}
+			total += spec.size
+		}
+	}
+	return total, nil
+}
+
+func (u *Updater) checkKnownClassicSource() error {
+	// Read-only preflight. The decision and all full hashes are repeated under
+	// the real install/instance locks; never use this to authorize a copy.
+	if !root.CurrentPlatform().Windows() || !u.needsRetainedClassic() {
+		return nil
+	}
+	donor, err := u.classicDonor()
+	if err != nil {
+		return classicRepairAdvice(err)
+	}
+	if len(donor.files) > 0 {
+		build, ok := u.Root.EmulatorBuild()
+		core := 0
+		for rel, spec := range donor.files {
+			if !root.ClassicRetentionCore(rel) {
+				continue
+			}
+			path, err := retainedPath(u.l.emulator(), rel[len(emulatorPrefix):], false)
+			if err != nil {
+				return classicRepairAdvice(fmt.Errorf("经典引擎文件无法读取：%s: %w", rel, err))
+			}
+			fi, err := os.Lstat(path)
+			if err != nil || spec.size <= 0 || !fi.Mode().IsRegular() || isReparsePoint(fi) || fi.Size() != spec.size {
+				return classicRepairAdvice(packageError("已安装经典引擎的原始清单不完整；未更改原安装"))
+			}
+			core++
+		}
+		if !ok || build != donor.build || core != 4 {
+			return classicRepairAdvice(packageError("已安装经典引擎的原始清单不完整；未更改原安装"))
+		}
+	}
+	extra, err := classicRetentionBytes(donor.files)
+	if err != nil {
+		return err
+	}
+	return u.checkSpaceExtra(extra)
+}
+
+func classicRepairAdvice(err error) error {
+	return errs.As(err).WithAdvice("请先备份实例，使用上一份正式双引擎整包修复经典引擎及其清单，再重新更新。不要手工覆盖新包或删除实例。")
+}
+
+var gateCopiedClassic = lockRetainedImages
+
+func (u *Updater) retainClassic(ctx context.Context, incoming map[string]fileSpec, declared bool, fingerprint string) (func(), error) {
+	l := u.l
+	donor, err := u.classicDonor()
+	if err != nil {
+		return nil, classicRepairAdvice(err)
+	}
+	if donor.files == nil {
+		return func() {}, nil
 	}
 	incomingPaths := map[string]bool{}
 	for rel := range incoming {
 		incomingPaths[strings.ToLower(rel)] = true
 	}
 	owned := map[string]fileSpec{}
-	for rel, spec := range old {
+	names := map[string]string{}
+	var skipped []string
+	var total int64
+	for rel, spec := range donor.files {
 		key := strings.ToLower(rel)
-		if !root.RetainableClassicPath(key) {
+		if !strings.HasPrefix(key, emulatorPrefix) || strings.HasPrefix(key, emulatorPrefix+"engine-next/") || strings.HasPrefix(key, emulatorPrefix+"window/") {
 			continue
 		}
-		if incomingPaths[key] && classicShared[strings.TrimPrefix(key, emulatorPrefix)] {
+		if !root.RetainableClassicPath(key) {
+			if !incomingPaths[key] {
+				skipped = append(skipped, rel)
+			}
+			continue
+		}
+		if incomingPaths[key] && (classicShared[key[len(emulatorPrefix):]] || declared && classicDiskRuntime(key)) {
 			continue
 		}
 		if _, dup := owned[key]; dup || incomingPaths[key] {
 			return nil, packageError("经典引擎文件与清单中其他条目冲突：%s", rel)
 		}
-		owned[key] = spec
+		if spec.size > 1<<62-total {
+			return nil, packageError("已安装经典引擎的原始清单不完整；未更改原安装")
+		}
+		total += spec.size
+		owned[key], names[key] = spec, rel
 	}
 	for _, rel := range []string{"emulator.exe", "source.properties", "qemu/windows-x86_64/qemu-system-x86_64.exe", "qemu/windows-x86_64/qemu-system-x86_64-headless.exe"} {
 		if spec, ok := owned[emulatorPrefix+rel]; !ok || spec.size <= 0 {
-			return nil, errs.New(errs.NotReady, "已安装经典引擎的原始清单不完整；未更改原安装")
+			return nil, classicRepairAdvice(errs.New(errs.NotReady, "已安装经典引擎的原始清单不完整；未更改原安装"))
 		}
+	}
+	if err := u.checkCopyDiskSpace(total); err != nil {
+		return nil, err
+	}
+	if err := os.Mkdir(l.retainedWork(), 0755); err != nil {
+		return nil, err
 	}
 	keys := make([]string, 0, len(owned))
 	for rel := range owned {
 		keys = append(keys, rel)
 	}
 	sort.Strings(keys)
+	sort.Strings(skipped)
 	receiptFiles := jsonord.NewObject()
-	copied := make([]string, 0, len(keys))
+	planned := make(map[string]fileSpec, len(keys)+1)
+	var done int64
+	u.progress("installing", "正在保留已安装的经典引擎", 0, 0, total)
 	for _, key := range keys {
 		if err := ctx.Err(); err != nil {
 			return nil, errs.Wrap(errs.Canceled, err, "已取消")
 		}
-		rel := strings.TrimPrefix(key, emulatorPrefix)
+		full := names[key] // case-sensitive SDK installations need the publisher's spelling
+		rel := full[len(emulatorPrefix):]
 		src, err := retainedPath(l.emulator(), rel, false)
 		if err != nil {
-			return nil, fmt.Errorf("经典引擎文件无法读取：%s: %w", rel, err)
+			return nil, classicRepairAdvice(fmt.Errorf("经典引擎文件无法读取：%s: %w", rel, err))
 		}
 		spec := owned[key]
-		// Check original bytes against the original manifest, then recheck the
-		// copied bytes; the destination may never replace a staged file.
 		if err := verifyRetainedFile(src, spec); err != nil {
-			return nil, err
+			return nil, classicRepairAdvice(err)
 		}
-		dst, err := retainedPath(l.stageEmulator(), rel, true)
+		dst, err := retainedPath(l.retainedWork(), rel, true)
 		if err != nil {
 			return nil, err
 		}
-		if _, err := os.Lstat(dst); !errors.Is(err, os.ErrNotExist) {
-			return nil, packageError("暂存区已包含经典引擎文件：%s", rel)
-		}
-		if err := copyRetainedExclusive(src, dst); err != nil {
+		if err := copyRetainedExclusive(ctx, src, dst); err != nil {
 			return nil, err
 		}
 		if err := verifyRetainedFile(dst, spec); err != nil {
 			return nil, err
 		}
-		copied = append(copied, dst)
 		obj := jsonord.NewObject()
 		obj.Obj().Set("size", jsonord.NewInt(spec.size))
 		obj.Obj().Set("sha256", jsonord.NewString(spec.sha256))
-		receiptFiles.Obj().Set(key, obj)
-	}
-	if err := checkEmulator(l.stageEmulator(), wantBuild, from); err != nil {
-		return nil, err
+		if root.ClassicRetentionCore(full) {
+			id := root.RetainedFileIdentity(dst)
+			if id == "" {
+				return nil, errs.New(errs.NotReady, "无法确认保留的经典引擎文件身份")
+			}
+			obj.Obj().Set("identity", jsonord.NewString(id))
+		}
+		planned[rel] = spec
+		receiptFiles.Obj().Set(full, obj)
+		done += spec.size
+		u.progress("installing", "正在保留已安装的经典引擎", float64(done)*100/float64(total), done, total)
 	}
 	receipt := jsonord.NewObject()
 	receipt.Obj().Set("schema", jsonord.NewInt(1))
 	receipt.Obj().Set("kind", jsonord.NewString("retained-classic"))
-	receipt.Obj().Set("version", jsonord.NewString(from.String()))
-	if n, legacy := wantBuild.LegacyNumber(); legacy {
+	receipt.Obj().Set("version", jsonord.NewString(donor.from.String()))
+	if n, legacy := donor.build.LegacyNumber(); legacy {
 		receipt.Obj().Set("build", jsonord.NewInt(int64(n)))
 	} else {
-		receipt.Obj().Set("build", jsonord.NewString(wantBuild.VersionText()))
+		receipt.Obj().Set("build", jsonord.NewString(donor.build.VersionText()))
 	}
-	receipt.Obj().Set("files", receiptFiles)
 	installedManifestSHA, err := hashFile(l.pkgAt(manifestName))
 	if err != nil {
 		return nil, err
 	}
 	receipt.Obj().Set("installed_manifest_sha256", jsonord.NewString(installedManifestSHA))
-	if err := writeRetainedExclusive(filepath.Join(l.stageEmulator(), retainedClassicFile), 0600, func(out *os.File) error {
-		_, err := out.Write(receipt.MarshalPython())
-		return err
-	}); err != nil {
+	receipt.Obj().Set("files", receiptFiles)
+	data := receipt.MarshalPython()
+	h := sha256.Sum256(data)
+	planned[retainedClassicFile] = fileSpec{size: int64(len(data)), sha256: hex.EncodeToString(h[:])}
+	if err := writeRetainedExclusive(filepath.Join(l.retainedWork(), retainedClassicFile), 0600, func(out *os.File) error { _, err := out.Write(data); return err }); err != nil {
 		return nil, err
+	}
+	copied, err := l.publishRetainedAttempt(ctx, planned, fingerprint)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, errs.Wrap(errs.Canceled, err, "已取消")
+		}
+		return nil, err
+	}
+	if err := checkEmulator(l.stageEmulator(), donor.build, donor.from); err != nil {
+		return nil, err
+	}
+	if !root.VerifyRetainedClassic(l.stageEmulator(), l.pkgAt(manifestName), donor.build) {
+
+		return nil, errs.New(errs.NotReady, "无法确认保留的经典引擎文件身份")
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, errs.Wrap(errs.Canceled, err, "已取消")
 	}
-	return lockRetainedImages(copied)
+	release, err := gateCopiedClassic(copied)
+	if err != nil {
+		return nil, err
+	}
+	if len(skipped) > 0 {
+		u.Log.Infof("旧经典引擎中未纳入保留清单的文件不会带入新版：%s", strings.Join(skipped, "、"))
+	}
+	return release, nil
 }
 
 func verifyRetainedFile(path string, spec fileSpec) error {
@@ -288,7 +410,7 @@ func verifyRetainedFile(path string, spec fileSpec) error {
 	return nil
 }
 
-func copyRetainedExclusive(src, dst string) error {
+func copyRetainedExclusive(ctx context.Context, src, dst string) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
 		return err
 	}
@@ -298,7 +420,7 @@ func copyRetainedExclusive(src, dst string) error {
 	}
 	defer in.Close()
 	return writeRetainedExclusive(dst, 0644, func(out *os.File) error {
-		_, err := io.Copy(out, in)
+		_, err := io.Copy(out, retainedCopyReader{ctx: ctx, r: in})
 		return err
 	})
 }
@@ -314,4 +436,16 @@ func writeRetainedExclusive(dst string, mode os.FileMode, write func(*os.File) e
 		err = cerr
 	}
 	return err
+}
+
+type retainedCopyReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r retainedCopyReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, errs.Wrap(errs.Canceled, err, "已取消")
+	}
+	return r.r.Read(p)
 }

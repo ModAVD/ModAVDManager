@@ -413,6 +413,14 @@ func (r *Root) EmulatorBuildFor(kind string) (EmuBuild, bool) {
 // VersionTextFor is VersionText for one engine: the ModAVD version for people.
 func (r *Root) VersionTextFor(kind string) string {
 	if kind == "" || kind == ClassicEngineName {
+		if r.NextOnlyPackage() {
+			// A retained Classic engine is its own older build, not the package's
+			// version. Keep the legacy component display for normal dual packages.
+			if b, ok := r.EmulatorBuild(); ok {
+				return b.VersionText()
+			}
+			return ""
+		}
 		return r.VersionText()
 	}
 	if kind != NextEngineName {

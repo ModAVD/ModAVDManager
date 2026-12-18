@@ -23,10 +23,14 @@ func e33LayoutDeclaration(t *testing.T, r *root.Root, classic bool) {
 	if classic {
 		files["sdk/emulator/emulator.exe"] = map[string]any{"size": 1}
 	}
-	manifest, err := json.Marshal(map[string]any{
+	m := map[string]any{
 		"schema": 1, "window": map[string]string{"file": root.StandaloneWindowExe},
 		"version": "1.0.0", "engine_next": map[string]string{"version": "0.50.1", "base_commit": "0123456789abcdef"}, "files": files,
-	})
+	}
+	if classic {
+		m["build"] = 99
+	}
+	manifest, err := json.Marshal(m)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,6 +152,20 @@ func TestE33RootCheckWindowLayouts(t *testing.T) {
 			t.Errorf("missing Next image: %+v", it)
 		}
 	})
+	t.Run("dual package preserves the Classic-backed version", func(t *testing.T) {
+		r := imageChoiceManager(t, true, true, true).Root
+		writeTestFile(t, r.ManifestPath(), "{\"version\":\"1.0.0\",\"build\":99}")
+		before := r.VersionText()
+		maj, min, patch, ok := r.InstalledVersion()
+		if before != "1.0.0" || maj != 1 || min != 0 || patch != 0 || !ok {
+			t.Fatalf("invalid baseline: %q, %d.%d.%d, %t", before, maj, min, patch, ok)
+		}
+		e33LayoutDeclaration(t, r, true)
+		a, b, c, ok := r.InstalledVersion()
+		if r.NextOnlyPackage() || r.VersionText() != before || !ok || a != maj || b != min || c != patch {
+			t.Fatalf("dual package changed version: %q / %d.%d.%d (%t)", r.VersionText(), a, b, c, ok)
+		}
+	})
 	t.Run("declared but entirely missing standalone window never borrows legacy", func(t *testing.T) {
 		m := imageChoiceManager(t, true, false, true)
 		r := m.Root
@@ -170,15 +188,16 @@ func TestE33RootCheckWindowLayouts(t *testing.T) {
 func TestNextOnlyInstalledVersion(t *testing.T) {
 	for _, tc := range []struct {
 		name, version, engineVersion, baseCommit string
-		breakEngine                              bool
+		badEngine                                string
 		want                                     string
 	}{
-		{"older verified engine", "1.0.0", "0.50.1", "0123456789ABCDEF", false, "1.0.0"},
-		{"incomplete engine", "1.0.0", "0.50.1", "0123456789abcdef", true, ""},
-		{"nonmatching base", "1.0.0", "0.50.1", "fdeeddccbb009988", false, ""},
-		{"nonmatching build", "1.0.0", "0.50.2", "0123456789abcdef", false, ""},
-		{"engine newer than package", "0.50.0", "0.50.1", "0123456789abcdef", false, ""},
-		{"invalid package version", "latest", "0.50.1", "0123456789abcdef", false, ""},
+		{"older verified engine", "1.0.0", "0.50.1", "0123456789ABCDEF", "", "1.0.0"},
+		{"changed launcher", "1.0.0", "0.50.1", "0123456789abcdef", "changed", ""},
+		{"declared but missing engine check", "1.0.0", "0.50.1", "0123456789abcdef", "missing", ""},
+		{"nonmatching base", "1.0.0", "0.50.1", "fdeeddccbb009988", "", ""},
+		{"nonmatching build", "1.0.0", "0.50.2", "0123456789abcdef", "", ""},
+		{"engine newer than package", "0.50.0", "0.50.1", "0123456789abcdef", "", ""},
+		{"invalid package version", "latest", "0.50.1", "0123456789abcdef", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := imageChoiceManager(t, false, true, true)
@@ -200,7 +219,12 @@ func TestNextOnlyInstalledVersion(t *testing.T) {
 				t.Fatal(err)
 			}
 			writeTestFile(t, r.ManifestPath(), string(b))
-			if tc.breakEngine {
+			switch tc.badEngine {
+			case "missing":
+				if err := os.Remove(filepath.Join(r.EngineEmulatorDir(), root.NextEngineCheck)); err != nil {
+					t.Fatal(err)
+				}
+			case "changed":
 				writeTestFile(t, filepath.Join(r.EngineEmulatorDir(), root.NextEngineLauncher), "mismatching fixture launcher")
 			}
 			if !r.NextOnlyPackage() {
