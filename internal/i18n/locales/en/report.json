@@ -378,6 +378,7 @@
   "新引擎标记：%v": null,
   "新引擎标记：version=%s base_commit=%s": null,
   "新引擎：": null,
+  "新引擎：%v": null,
   "无": null,
   "无效的实例编号：%d": "Invalid instance number: %d",
   "无法固定本目录的运行目标": null,

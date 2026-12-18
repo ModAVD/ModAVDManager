@@ -69,14 +69,16 @@ type ConfigResult struct {
 	Text  string   `json:"text"`  // the lines joined with CRLF, as copied to the clipboard
 	Lines []string `json:"lines"` // the same lines
 	// System, Memory, Emulator and Acceleration are their lines without the label; CPUs and GPUs one per line.
-	System        string           `json:"system"`
-	CPUs          []string         `json:"cpus"`
-	Memory        string           `json:"memory"`
-	GPUs          []string         `json:"gpus"`
-	Emulator      string           `json:"emulator"`
-	EmulatorBuild string           `json:"emulator_build"` // Pkg.BuildId, "读不到" when missing
-	Acceleration  string           `json:"acceleration"`
-	Instances     []ConfigInstance `json:"instances"`
+	System        string   `json:"system"`
+	CPUs          []string `json:"cpus"`
+	Memory        string   `json:"memory"`
+	GPUs          []string `json:"gpus"`
+	Emulator      string   `json:"emulator"`
+	EmulatorBuild string   `json:"emulator_build"` // Pkg.BuildId, "读不到" when missing
+	// NextEngineBuild is the new engine's version (root.VersionTextFor's read); omitted when there is none.
+	NextEngineBuild string           `json:"next_engine_build,omitempty"`
+	Acceleration    string           `json:"acceleration"`
+	Instances       []ConfigInstance `json:"instances"`
 	// Clipboard: copied, failed (ClipboardError says why) or skipped (--no-clipboard).
 	Clipboard      string `json:"clipboard"`
 	ClipboardError string `json:"clipboard_error"`
@@ -263,14 +265,24 @@ func buildConfig(ctx context.Context, rootDir string, h Host) *ConfigResult {
 		sdk = s
 	}
 	sdk = absUnder(rootDir, sdk)
+	emulatorDir := filepath.Join(sdk, "emulator")
+	classicProps := filepath.Join(emulatorDir, "source.properties")
+	classicCheck := filepath.Join(emulatorDir, "emulator-check.exe")
+	// Which engines this root has: the classic one by the files the summary reads, the new one by its
+	// version (the same read root.VersionTextFor does) or its acceleration probe.
+	classicPresent := exists(classicProps) || exists(classicCheck)
+	nextDir := filepath.Join(emulatorDir, root.NextEngineDir)
+	nextVersion := nextEngineVersion(nextDir)
+
 	res.EmulatorBuild = "读不到"
-	if b, err := root.ReadFileShared(filepath.Join(sdk, "emulator", "source.properties")); err == nil {
+	if b, err := root.ReadFileShared(classicProps); err == nil {
 		for _, line := range splitNetLines(decodeText(b)) {
 			if m := buildIDLine.FindStringSubmatch(line); m != nil {
 				res.EmulatorBuild = netTrim(m[1])
 			}
 		}
 	}
+	res.NextEngineBuild = nextVersion
 	diskText := ""
 	if letter != "" {
 		if d, err := h.Drive(letter + `:\`); err == nil {
@@ -283,14 +295,29 @@ func buildConfig(ctx context.Context, rootDir string, h Host) *ConfigResult {
 			diskText += "）"
 		}
 	}
-	res.Emulator = res.EmulatorBuild + diskText
+	// A root with no classic engine files shows the new engine's version instead, marked as such; with both,
+	// the classic line stays and the new engine gets a line of its own.
+	if !classicPresent && nextVersion != "" {
+		res.Emulator = nextVersion + engineNoteOf(engine.Next) + diskText
+	} else {
+		res.Emulator = res.EmulatorBuild + diskText
+	}
 	L("模拟器：" + res.Emulator)
+	if classicPresent && nextVersion != "" {
+		L("新引擎：" + nextVersion)
+	}
 
 	// acceleration as the emulator's own check sees it: Windows feature names are unreliable (with Hyper-V on, the
 	// hypervisor platform shows as off and WHPX works anyway)
 	res.Acceleration = "读不到"
-	if ec := filepath.Join(sdk, "emulator", "emulator-check.exe"); exists(ec) {
-		r, err := h.Run(ctx, ec, []string{"accel"}, emuCheckWait)
+	checkExe := classicCheck
+	if !classicPresent {
+		if ec := filepath.Join(nextDir, root.NextEngineCheck); exists(ec) {
+			checkExe = ec
+		}
+	}
+	if exists(checkExe) {
+		r, err := h.Run(ctx, checkExe, []string{"accel"}, emuCheckWait)
 		switch {
 		case err != nil:
 			res.Acceleration = "检查失败（" + startErrText(err) + "）"
@@ -555,6 +582,25 @@ func absUnder(dir, p string) string {
 		return p
 	}
 	return filepath.Join(dir, p)
+}
+
+// nextEngineVersion is the new engine's version as root.VersionTextFor reads it: modavd-engine.json's
+// "version" when the marker is OK, else engine-next\source.properties Pkg.BuildId; "" when unknown.
+func nextEngineVersion(dir string) string {
+	if m, state := root.ReadEngineMarker(dir); state == root.EngineMarkerOK {
+		if b, ok := root.ParseEmuBuild(m.Version); ok {
+			return b.VersionText()
+		}
+	}
+	data, err := root.ReadFileShared(filepath.Join(dir, root.EngineProps))
+	if err != nil {
+		return ""
+	}
+	_, values := root.ReadKeyValues(data, false)
+	if b, ok := root.ParseEmuBuild(values["Pkg.BuildId"]); ok {
+		return b.VersionText()
+	}
+	return ""
 }
 
 // listening is Test-Listening: somebody listens on port (any address).
