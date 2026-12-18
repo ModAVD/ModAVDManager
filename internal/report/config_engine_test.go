@@ -102,7 +102,7 @@ func TestReportConfigEngineSummary(t *testing.T) {
 	if j := jsonOf(t, classic); !strings.Contains(j, `"emulator_build":"mas-36"`) || strings.Contains(j, "next_engine_build") {
 		t.Errorf("classic JSON %s", j)
 	}
-	if len(classicHost.ran) != 1 || !strings.EqualFold(classicHost.ran[0], filepath.Join(base, "classic", "sdk", "emulator", "emulator-check.exe")) {
+	if len(classicHost.ran) != 1 || !samePath(classicHost.ran[0], filepath.Join(base, "classic", "sdk", "emulator", "emulator-check.exe")) {
 		t.Errorf("classic ran %q", classicHost.ran)
 	}
 
@@ -123,7 +123,7 @@ func TestReportConfigEngineSummary(t *testing.T) {
 
 	nextAccel, nextAccelHost := run(t, "next-check", map[string]string{nextProps: "Pkg.BuildId=0.53.0\n", nextCheck: "MZ"})
 	if nextAccel.Acceleration != "WHPX(10.0.26200) 可用" || len(nextAccelHost.ran) != 1 ||
-		!strings.EqualFold(nextAccelHost.ran[0], filepath.Join(base, "next-check", "sdk", "emulator", "engine-next", "emulator-check.exe")) {
+		!samePath(nextAccelHost.ran[0], filepath.Join(base, "next-check", "sdk", "emulator", "engine-next", "emulator-check.exe")) {
 		t.Errorf("next check: acceleration %q, ran %q", nextAccel.Acceleration, nextAccelHost.ran)
 	}
 
@@ -138,7 +138,7 @@ func TestReportConfigEngineSummary(t *testing.T) {
 	if both.EmulatorBuild != "mas-36" || both.NextEngineBuild != "0.53.0" || !slices.Contains(both.Lines, "新引擎：0.53.0") {
 		t.Errorf("both: build %q, next %q, lines %q", both.EmulatorBuild, both.NextEngineBuild, both.Lines)
 	}
-	if len(bothHost.ran) != 1 || !strings.EqualFold(bothHost.ran[0], filepath.Join(base, "both", "sdk", "emulator", "emulator-check.exe")) {
+	if len(bothHost.ran) != 1 || !samePath(bothHost.ran[0], filepath.Join(base, "both", "sdk", "emulator", "emulator-check.exe")) {
 		t.Errorf("both ran %q", bothHost.ran)
 	}
 
@@ -172,4 +172,16 @@ func TestReportConfigNextEngineMarker(t *testing.T) {
 	if res.NextEngineBuild != "0.54.0" {
 		t.Errorf("next engine build %q, the marker says 0.54.0", res.NextEngineBuild)
 	}
+}
+
+// samePath compares two paths of files that exist, through EvalSymlinks: on the Windows CI runner t.TempDir() can be
+// an 8.3 short path (RUNNER~1) while the code under test reports the long one.
+func samePath(a, b string) bool {
+	if ea, err := filepath.EvalSymlinks(a); err == nil {
+		a = ea
+	}
+	if eb, err := filepath.EvalSymlinks(b); err == nil {
+		b = eb
+	}
+	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
 }
