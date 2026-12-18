@@ -371,6 +371,8 @@
   "帧率": "Frame rate",
   "序列号": "Serial number",
   "应用保活": "Keep background apps",
+  "显示实时帧率": "Show live FPS",
+  "下次打开模拟器窗口时生效。显示窗口实际绘制帧率，不是目标刷新率。": "Shows the window paint rate, not the target refresh rate. Takes effect the next time the emulator window opens.",
   "智能优化内存": "Smart memory optimization",
   "运行时智能管理内存，减低内存使用率，可能对游戏流畅性造成影响": "Manages memory while the emulator runs to reduce memory use. May affect game smoothness.",
   "应用名单": "App list",
