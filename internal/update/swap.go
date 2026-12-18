@@ -481,6 +481,8 @@ var errRetainedStageDiscarded = packageError(brokenRetainedStage)
 
 // backToStaged: the installed SDK is already back in place; keep the original
 // publisher stage unless the journal cannot safely identify what was added.
+// A broken journal discards the entire unpacked package and stage; only the
+// download cache survives. It never removes the already installed SDK.
 func (l layout) backToStaged(st *jsonord.Obj) error {
 	cleanup := l.discardRetainedAttempt(st)
 	broken := errors.Is(cleanup, errBadRetainedJournal)

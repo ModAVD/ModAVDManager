@@ -125,13 +125,21 @@ func retainedPath(base, rel string, missingOK bool) (string, error) {
 }
 
 type retainedDonor struct {
-	files          map[string]fileSpec
-	from           Version
-	build          root.EmuBuild
-	verifiedSource bool
+	files           map[string]fileSpec
+	from            Version
+	build           root.EmuBuild
+	previousReceipt bool
 }
 
-func (u *Updater) classicDonor(ctx context.Context) (retainedDonor, error) {
+type retainedSourceCheck uint8
+
+const (
+	retainedMetadata retainedSourceCheck = iota
+	retainedCore
+	retainedFull
+)
+
+func (u *Updater) classicDonor(ctx context.Context, check retainedSourceCheck) (retainedDonor, error) {
 	l := u.l
 	// No source engine to preserve in an already valid Next-only root. The
 	// missing-ledger case is allowed only if no Classic sentinels are present.
@@ -199,19 +207,22 @@ func (u *Updater) classicDonor(ctx context.Context) (retainedDonor, error) {
 			if root.ClassicRetentionCore(rel) {
 				core++
 			}
-			path, err := retainedPath(l.emulator(), rel[len(emulatorPrefix):], false)
-			if err != nil {
-				return retainedDonor{}, fmt.Errorf("经典引擎文件无法读取：%s: %w", rel, err)
-			}
-			if err := verifyRetainedFileContext(ctx, path, spec); err != nil {
-				return retainedDonor{}, err
+			if check == retainedFull {
+				path, err := retainedPath(l.emulator(), rel[len(emulatorPrefix):], false)
+				if err != nil {
+					return retainedDonor{}, fmt.Errorf("经典引擎文件无法读取：%s: %w", rel, err)
+				}
+				if err := verifyRetainedFileContext(ctx, path, spec); err != nil {
+					return retainedDonor{}, err
+				}
 			}
 		}
-		if !ok || build != wantBuild || core != 4 {
+		if !ok || build != wantBuild || core != 4 ||
+			check == retainedCore && !root.VerifyRetainedClassic(l.emulator(), l.at(manifestName), wantBuild) {
 			return retainedDonor{}, packageError("保留的经典引擎与安装清单或核验记录不符")
 		}
 	}
-	return retainedDonor{files: old, from: from, build: wantBuild, verifiedSource: repeat}, nil
+	return retainedDonor{files: old, from: from, build: wantBuild, previousReceipt: repeat}, nil
 }
 
 func classicRetentionBytes(files map[string]fileSpec) (int64, error) {
@@ -227,15 +238,17 @@ func classicRetentionBytes(files map[string]fileSpec) (int64, error) {
 	return total, nil
 }
 
-func (u *Updater) checkKnownClassicSource(ctx context.Context) error {
-	// Read-only preflight. The decision and all full hashes are repeated under
-	// the real install/instance locks; never use this to authorize a copy.
+func (u *Updater) checkKnownClassicSource(ctx context.Context, check retainedSourceCheck) (int64, error) {
+	// This guard never authorizes a copy. For a first dual-engine update,
+	// preflight only checks the known core files and size; non-core corrupt
+	// files are detected during installation. A repeated update hashes the
+	// entire bound receipt only on actual Prepare, not on Check.
 	if !root.CurrentPlatform().Windows() || !u.needsRetainedClassic() {
-		return nil
+		return 0, nil
 	}
-	donor, err := u.classicDonor(ctx)
+	donor, err := u.classicDonor(ctx, check)
 	if err != nil {
-		return classicRepairAdvice(err)
+		return 0, classicRepairAdvice(err)
 	}
 	if len(donor.files) > 0 {
 		build, ok := u.Root.EmulatorBuild()
@@ -246,23 +259,19 @@ func (u *Updater) checkKnownClassicSource(ctx context.Context) error {
 			}
 			path, err := retainedPath(u.l.emulator(), rel[len(emulatorPrefix):], false)
 			if err != nil {
-				return classicRepairAdvice(fmt.Errorf("经典引擎文件无法读取：%s: %w", rel, err))
+				return 0, classicRepairAdvice(fmt.Errorf("经典引擎文件无法读取：%s: %w", rel, err))
 			}
 			fi, err := os.Lstat(path)
 			if err != nil || spec.size <= 0 || !fi.Mode().IsRegular() || isReparsePoint(fi) || fi.Size() != spec.size {
-				return classicRepairAdvice(packageError("已安装经典引擎的原始清单不完整；未更改原安装"))
+				return 0, classicRepairAdvice(packageError("已安装经典引擎的原始清单不完整；未更改原安装"))
 			}
 			core++
 		}
 		if !ok || build != donor.build || core != 4 {
-			return classicRepairAdvice(packageError("已安装经典引擎的原始清单不完整；未更改原安装"))
+			return 0, classicRepairAdvice(packageError("已安装经典引擎的原始清单不完整；未更改原安装"))
 		}
 	}
-	extra, err := classicRetentionBytes(donor.files)
-	if err != nil {
-		return err
-	}
-	return u.checkSpaceExtra(extra)
+	return classicRetentionBytes(donor.files)
 }
 
 func classicOverlayError(err error) error {
@@ -281,7 +290,7 @@ var gateCopiedClassic = lockRetainedImages
 
 func (u *Updater) retainClassic(ctx context.Context, incoming map[string]fileSpec, declared bool, fingerprint string) (func(), error) {
 	l := u.l
-	donor, err := u.classicDonor(ctx)
+	donor, err := u.classicDonor(ctx, retainedMetadata)
 	if err != nil {
 		return nil, classicRepairAdvice(err)
 	}
@@ -308,6 +317,18 @@ func (u *Updater) retainClassic(ctx context.Context, incoming map[string]fileSpe
 			continue
 		}
 		if incomingPaths[key] && (classicShared[key[len(emulatorPrefix):]] || declared && classicDiskRuntime(key)) {
+			// A prior receipt can cover an old shared file that is not copied
+			// this time. Still check that source once, without preferring it
+			// over the publisher's new shared file.
+			if donor.previousReceipt {
+				src, err := retainedPath(l.emulator(), rel[len(emulatorPrefix):], false)
+				if err != nil {
+					return nil, classicRepairAdvice(fmt.Errorf("经典引擎文件无法读取：%s: %w", rel, err))
+				}
+				if err := verifyRetainedFileContext(ctx, src, spec); err != nil {
+					return nil, classicRepairAdvice(err)
+				}
+			}
 			continue
 		}
 		if _, dup := owned[key]; dup || incomingPaths[key] {
@@ -351,16 +372,14 @@ func (u *Updater) retainClassic(ctx context.Context, incoming map[string]fileSpe
 			return nil, classicRepairAdvice(fmt.Errorf("经典引擎文件无法读取：%s: %w", rel, err))
 		}
 		spec := owned[key]
-		if !donor.verifiedSource {
-			if err := verifyRetainedFileContext(ctx, src, spec); err != nil {
-				return nil, classicRepairAdvice(err)
-			}
-		}
 		dst, err := retainedPath(l.retainedWork(), rel, true)
 		if err != nil {
 			return nil, err
 		}
-		if err := copyRetainedExclusive(ctx, src, dst); err != nil {
+		if err := copyRetainedExclusive(ctx, src, dst, spec); err != nil {
+			if errs.CodeOf(err) == errs.UpdateRejected {
+				err = classicRepairAdvice(err)
+			}
 			return nil, err
 		}
 		if err := verifyRetainedFileContext(ctx, dst, spec); err != nil {
@@ -459,18 +478,36 @@ func verifyRetainedFileContext(ctx context.Context, path string, spec fileSpec) 
 	return nil
 }
 
-func copyRetainedExclusive(ctx context.Context, src, dst string) error {
+func copyRetainedExclusive(ctx context.Context, src, dst string, spec fileSpec) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
 		return err
+	}
+	st, err := os.Lstat(src)
+	if err != nil || !st.Mode().IsRegular() || isReparsePoint(st) || st.Size() != spec.size {
+		return packageError("经典引擎文件大小或类型不符：%s", filepath.Base(src))
 	}
 	in, err := root.OpenShared(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
+	opened, err := in.Stat()
+	if err != nil || !os.SameFile(st, opened) || opened.Size() != spec.size {
+		return packageError("经典引擎文件大小或类型不符：%s", filepath.Base(src))
+	}
 	return writeRetainedExclusive(dst, 0644, func(out *os.File) error {
-		_, err := io.Copy(out, retainedCopyReader{ctx: ctx, r: in})
-		return err
+		// Hash the source during its one copy read. The caller separately
+		// hashes the flushed staged file before allowing it to be published.
+		h := sha256.New()
+		n, err := io.Copy(io.MultiWriter(out, h), io.LimitReader(retainedCopyReader{ctx: ctx, r: in}, spec.size))
+		if err != nil {
+			return err
+		}
+		after, err := in.Stat()
+		if err != nil || n != spec.size || after.Size() != spec.size || hex.EncodeToString(h.Sum(nil)) != spec.sha256 {
+			return packageError("经典引擎文件校验失败：%s", filepath.Base(src))
+		}
+		return nil
 	})
 }
 func writeRetainedExclusive(dst string, mode os.FileMode, write func(*os.File) error) error {

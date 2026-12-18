@@ -11,12 +11,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 
 	"modavd/internal/avd"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/host"
 	"modavd/internal/root"
 )
 
@@ -368,6 +370,7 @@ func TestRetainedClassicVerificationRejectsReplacedPayload(t *testing.T) {
 	if !root.VerifyRetainedClassic(u.l.emulator(), u.Root.ManifestPath(), build) || u.Status().CurrentVersion != "v0.37.0" {
 		t.Fatal("identical bytes with a new file ID lost the installed package version")
 	}
+	refreshed := read(t, u.Root, emulatorPrefix+retainedClassicFile)
 	data[0] ^= 1
 	replace(data)
 	if root.VerifyRetainedClassic(u.l.emulator(), u.Root.ManifestPath(), build) {
@@ -375,6 +378,9 @@ func TestRetainedClassicVerificationRejectsReplacedPayload(t *testing.T) {
 	}
 	if st := u.Status(); st.CurrentVersion != "v0.36.0" {
 		t.Fatalf("replaced launcher advertised %s", st.CurrentVersion)
+	}
+	if read(t, u.Root, emulatorPrefix+retainedClassicFile) != refreshed {
+		t.Fatal("a failed check changed the installed receipt")
 	}
 	if err := u.minUpdaterCheck(&release{minUpdater: "v0.37.0"}); errs.CodeOf(err) != errs.NotReady {
 		t.Fatalf("replaced launcher satisfied min_updater: %v", err)
@@ -423,6 +429,81 @@ func TestClassicRetentionWholeRootCopy(t *testing.T) {
 		t.Fatal("copy fixture omitted required identities")
 	}
 
+	// The production update lock and phase both independently bar writes.
+	lock, ok, err := host.TryLock(root.UpdateLockPath(dest))
+	if err != nil || !ok {
+		t.Fatalf("fixture update lock: %v", err)
+	}
+	lockedVersion := copied.VersionText()
+	lock.Unlock()
+	if lockedVersion != "0.37.0" || read(t, copied, emulatorPrefix+retainedClassicFile) != string(previousReceipt) {
+		t.Fatal("a version reader mutated the receipt while the updater held its lock")
+	}
+	state := l.readState()
+	for _, phase := range []string{phasePreparing, phaseStaged, phaseSwapping, phaseIdle /* contradictory rolling_back marker */} {
+		state.Set("phase", jsonord.NewString(phase))
+		state.Set("swap", stepVal(stepRollback))
+		if err := l.writeState(state); err != nil {
+			t.Fatal(err)
+		}
+		if copied.VersionText() != "0.37.0" || read(t, copied, emulatorPrefix+retainedClassicFile) != string(previousReceipt) {
+			t.Fatalf("an update reader changed the receipt in phase %s", phase)
+		}
+	}
+	state.Set("phase", jsonord.NewString(phaseIdle))
+	state.Set("swap", jsonord.NewNull())
+	if err := l.writeState(state); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate GUI/API/CLI callers and read the complete JSON after each query.
+	// All callers must get the same version; competing best-effort writes are
+	// allowed to skip, but they must never publish a partial receipt.
+	var wg sync.WaitGroup
+	startReaders := make(chan struct{})
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-startReaders
+			for i := 0; i < 3; i++ {
+				if got := copied.VersionText(); got != "0.37.0" {
+					t.Errorf("concurrent read reported %q", got)
+				}
+				raw, err := root.ReadFileShared(ledgerPath)
+				if err != nil || !json.Valid(raw) {
+					t.Errorf("concurrent receipt reader saw a partial/missing record: %v", err)
+				}
+			}
+		}()
+	}
+	close(startReaders)
+	wg.Wait()
+
+	// When all concurrent attempts lost the optional lock/rename race, a
+	// subsequent uncontended read can perform the same verification/refresh.
+	if copied.VersionText() != "0.37.0" {
+		t.Fatal("could not read copied-root version")
+	}
+	refreshed, err := os.ReadFile(ledgerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertReceiptOnlyIDsChanged(t, previousReceipt, refreshed, previousIDs)
+	mtime, err := os.Stat(ledgerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		if copied.VersionText() != "0.37.0" {
+			t.Fatal("refreshed receipt did not retain the version")
+		}
+	}
+	later, err := os.Stat(ledgerPath)
+	if err != nil || !os.SameFile(mtime, later) {
+		t.Fatal("fast-path reads rewrote the refreshed receipt")
+	}
+
 	remote := newSources(t, 38, []byte("only checking release metadata"))
 	remote.note = `<!-- modavd: {"next_only":true,"min_updater":"v0.37.0"} -->`
 	u := remote.updater(copied)
@@ -430,8 +511,8 @@ func TestClassicRetentionWholeRootCopy(t *testing.T) {
 	if st, err := u.Check(t.Context()); err != nil || st.CurrentVersion != "v0.37.0" || !st.UpdateAvailable || remote.requests.Load() != 1 {
 		t.Fatalf("copied-root Check: %+v / %v / %d requests", st, err, remote.requests.Load())
 	}
-	if receipt := read(t, copied, emulatorPrefix+retainedClassicFile); receipt != string(previousReceipt) {
-		t.Fatal("version read wrote to installed receipt")
+	if receipt := read(t, copied, emulatorPrefix+retainedClassicFile); receipt != string(refreshed) {
+		t.Fatal("metadata-only Check rewrote an already refreshed receipt")
 	}
 
 	// A non-core edit does not affect the version query, but classicDonor's
@@ -440,7 +521,10 @@ func TestClassicRetentionWholeRootCopy(t *testing.T) {
 	if err := os.WriteFile(path, []byte("alien Classic"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if st, err := u.Prepare(t.Context()); errs.CodeOf(err) != errs.UpdateRejected || st.CurrentVersion != "v0.37.0" || remote.requests.Load() != 2 {
+	if st, err := u.Check(t.Context()); err != nil || !st.UpdateAvailable || st.CurrentVersion != "v0.37.0" || remote.requests.Load() != 2 {
+		t.Fatalf("cheap Check unexpectedly failed on a non-core file: %+v / %v", st, err)
+	}
+	if st, err := u.Prepare(t.Context()); errs.CodeOf(err) != errs.UpdateRejected || st.CurrentVersion != "v0.37.0" || remote.requests.Load() != 3 {
 		t.Fatalf("copied root's damaged non-core file was not rejected before downloading: %+v / %v", st, err)
 	}
 	if err := os.WriteFile(path, []byte("owned Classic"), 0644); err != nil {
@@ -461,7 +545,7 @@ func TestClassicRetentionWholeRootCopy(t *testing.T) {
 	if st, err := u.InstallHandoff(t.Context()); errs.CodeOf(err) != errs.Busy || st.Updated || st.CurrentVersion != "v0.37.0" {
 		t.Fatalf("copied-root failed second rename: %+v %v", st, err)
 	}
-	if actual := read(t, copied, emulatorPrefix+retainedClassicFile); actual != string(previousReceipt) {
+	if actual := read(t, copied, emulatorPrefix+retainedClassicFile); actual != string(refreshed) {
 		t.Fatal("rollback rewrote previous installed receipt")
 	}
 	if err := l.checkStaged(l.readState()); err != nil {
@@ -484,6 +568,29 @@ func TestClassicRetentionWholeRootCopy(t *testing.T) {
 	if read(t, copied, "avd/mas_6.avd/userdata-qemu.img") != "game data" ||
 		read(t, base, emulatorPrefix+retainedClassicFile) != string(previousReceipt) {
 		t.Fatal("fixture instance data or source root changed")
+	}
+}
+
+func assertReceiptOnlyIDsChanged(t *testing.T, old, updated []byte, ids map[string]string) {
+	t.Helper()
+	before, err := jsonord.Parse(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := jsonord.Parse(updated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldFiles, newFiles := before.Obj().Get("files").Obj(), after.Obj().Get("files").Obj()
+	for path, want := range ids {
+		obj := newFiles.Get(path).Obj()
+		if actual := manifestString(obj, "identity"); actual != want || manifestString(oldFiles.Get(path).Obj(), "identity") == actual {
+			t.Fatalf("wrong refreshed ID for %s", path)
+		}
+		obj.Set("identity", oldFiles.Get(path).Obj().Get("identity"))
+	}
+	if string(before.MarshalPython()) != string(after.MarshalPython()) {
+		t.Fatal("refresh altered the manifest binding, build, hashes, or other receipt fields")
 	}
 }
 
@@ -790,6 +897,36 @@ func TestClassicRetentionRollbackPrunesOnlyNewDirectories(t *testing.T) {
 	if _, err := u.Recover(t.Context()); err != nil || lexists(child) || !isDir(parent) ||
 		lexists(u.l.retainedJournal()) || lexists(u.l.retainedWork()) {
 		t.Fatalf("rollback did not clean only its new directories: %v", err)
+	}
+	if err := u.l.checkStaged(u.l.readState()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestClassicRetentionFirstNonCoreDamageIsDetectedAtInstall(t *testing.T) {
+	const runtime = "sdk/emulator/lib64/LibImage_Converter.dll"
+	base := writeRoot(t, 36, map[string]string{runtime: "owned Classic"})
+	u := e33Updater(t)
+	u.Root, u.l = base, layout{root: base.Dir}
+	registerClassic(t, base)
+	// First dual-engine upgrade checks the known core without hashing the
+	// rest. During Install no bad source bytes may become a retained file.
+	if err := os.WriteFile(u.l.at(runtime), []byte("alien Classic"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []retainedSourceCheck{retainedCore, retainedFull} {
+		if _, err := u.checkKnownClassicSource(t.Context(), mode); err != nil {
+			t.Fatalf("first preflight unexpectedly fetched or hashed a non-core file: %v", err)
+		}
+	}
+	if err := nextRetentionStage(t, u, 37, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := u.InstallHandoff(t.Context()); errs.CodeOf(err) != errs.UpdateRejected || st.Updated || st.CurrentVersion != "v0.36.0" {
+		t.Fatalf("first install accepted a damaged non-core Classic file: %+v / %v", st, err)
+	}
+	if lexists(filepath.Join(u.l.emulator(), retainedClassicFile)) || read(t, base, runtime) != "alien Classic" {
+		t.Fatal("failed retention overwrote the old installation")
 	}
 	if err := u.l.checkStaged(u.l.readState()); err != nil {
 		t.Fatal(err)

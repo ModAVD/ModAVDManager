@@ -222,6 +222,12 @@ func (u *Updater) Check(ctx context.Context) (*Status, error) {
 		return st, err
 	}
 	u.fillLatest(st, r)
+	if st.UpdateAvailable && r.nextOnly {
+		if _, err := u.checkKnownClassicSource(ctx, retainedCore); err != nil {
+			st.CheckError = errs.As(err).Message
+			return st, err
+		}
+	}
 	return st, nil
 }
 
@@ -374,6 +380,22 @@ func (u *Updater) prepare(ctx context.Context, st *Status) error {
 	if err := u.checkSpace(); err != nil {
 		return err
 	}
+	// The package source may fall back to GitHub. Verify the whole old
+	// receipt at most once in this Prepare, before fetching a known Next-only
+	// payload. The subsequent install must still verify under swap locks.
+	fullClassicChecked := false
+	checkClassic := func(r *release) error {
+		if r.nextOnly && !fullClassicChecked {
+			if _, err := u.checkKnownClassicSource(ctx, retainedFull); err != nil {
+				return err
+			}
+			fullClassicChecked = true
+		}
+		return nil
+	}
+	if err := checkClassic(r); err != nil {
+		return err
+	}
 	err = u.stage(ctx, r, st)
 	if err != nil && r.source == SourceMirrorChyan && errs.CodeOf(err) == errs.UpdateRejected {
 		note := "Mirror 酱的包核对不过，改从 GitHub 下载"
@@ -385,6 +407,9 @@ func (u *Updater) prepare(ctx context.Context, st *Status) error {
 		gh, gerr := u.githubNewer(ctx)
 		if gerr != nil {
 			return gerr
+		}
+		if err := checkClassic(gh); err != nil {
+			return err
 		}
 		err = u.stage(ctx, gh, st)
 	}
@@ -470,7 +495,11 @@ func (u *Updater) releaseChecks(ctx context.Context, r *release) error {
 		return err
 	}
 	if r.nextOnly {
-		return u.checkKnownClassicSource(ctx)
+		extra, err := u.checkKnownClassicSource(ctx, retainedCore)
+		if err != nil {
+			return err
+		}
+		return u.checkSpaceExtra(extra)
 	}
 	return nil
 }
