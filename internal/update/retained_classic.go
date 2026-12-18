@@ -274,8 +274,10 @@ func (u *Updater) checkKnownClassicSource(ctx context.Context, check retainedSou
 	return classicRetentionBytes(donor.files)
 }
 
+const classicOverlayAdvice = "若手工覆盖过新版，请备份实例并恢复覆盖前的完整根目录，再使用管理器内更新。不要继续手工覆盖或删除实例。"
+
 func classicOverlayError(err error) error {
-	return errs.As(err).WithAdvice("若手工覆盖过新版，请备份实例并恢复覆盖前的完整根目录，再使用管理器内更新。不要继续手工覆盖或删除实例。")
+	return errs.As(err).WithAdvice(classicOverlayAdvice)
 }
 
 func classicRepairAdvice(err error) error {

@@ -67,7 +67,7 @@ func (s *server) updateView() updateView {
 		} else {
 			st.UpdateAvailable = c.UpdateAvailable
 		}
-		st.UpdaterUpgradeRequired = st.UpdateAvailable && c.UpdaterUpgradeRequired
+		u.RefreshUpdaterRequirement(st)
 		st.Message = c.Message
 	}
 	can := s.canInstall()

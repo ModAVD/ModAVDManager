@@ -130,13 +130,18 @@ func TestReportConfigEngineSummary(t *testing.T) {
 		t.Errorf("next JSON %s", j)
 	}
 
-	nextAccel, nextAccelHost := run(t, "next-check", map[string]string{nextProps: "Pkg.BuildId=0.53.0\n", nextCheck: "MZ"})
-	// This fixture always returns Windows WHPX output. The real parser rejects that
-	// output on Linux/macOS, even when called with a synthetic Windows SDK layout.
-	wantNextAccel := "硬件加速检查未通过"
-	if root.CurrentPlatform().Windows() {
-		wantNextAccel = "WHPX(10.0.26200) 可用"
+	// The production parser recognizes the acceleration backend of the host.
+	nextProbe := "WHPX(10.0.26200) is installed and usable."
+	wantNextAccel := "WHPX(10.0.26200) 可用"
+	switch root.CurrentPlatform().MirrorOS {
+	case "linux":
+		nextProbe, wantNextAccel = "KVM is installed and usable.", "KVM 可用"
+	case "macos":
+		nextProbe, wantNextAccel = "Hypervisor.Framework OS X Version 15.0", "Hypervisor.Framework OS X Version 15.0"
 	}
+	nextAccel, nextAccelHost := run(t, "next-check", map[string]string{nextProps: "Pkg.BuildId=0.53.0\n", nextCheck: "MZ"}, func(h *accelHost) {
+		h.run = &RunResult{Stdout: []byte("accel:\n0\n" + nextProbe + "\naccel\n")}
+	})
 	if nextAccel.Acceleration != wantNextAccel || len(nextAccelHost.ran) != 1 ||
 		!samePath(nextAccelHost.ran[0], filepath.Join(base, "next-check", "sdk", "emulator", "engine-next", "emulator-check.exe")) {
 		t.Errorf("next check: acceleration %q, want %q; ran %q", nextAccel.Acceleration, wantNextAccel, nextAccelHost.ran)
@@ -183,9 +188,11 @@ func TestReportConfigEngineSummary(t *testing.T) {
 
 	// Classic only source.properties, its check tool missing: the new engine's tool is used.
 	propsOnly, propsOnlyHost := run(t, "classic-props-next-check", map[string]string{
-		classicProps: "Pkg.BuildId=mas-36\n", nextCheck: "MZ",
+		classicProps: "Pkg.BuildId=mas-36\n", nextCheck: "MZ", nextProps: "Pkg.BuildId=0.53.0\n",
 	})
-	if propsOnly.Emulator != classic.Emulator || propsOnly.Acceleration != "WHPX(10.0.26200) 可用" {
+	if propsOnly.Emulator != classic.Emulator || propsOnly.Acceleration != "WHPX(10.0.26200) 可用" ||
+		propsOnly.EmulatorBuild != "mas-36" || propsOnly.NextEngineBuild != "0.53.0" ||
+		!slices.Contains(propsOnly.Lines, "新引擎：0.53.0") || strings.Contains(propsOnly.Emulator, "（新引擎）") {
 		t.Errorf("classic props with the next check: emulator %q, acceleration %q", propsOnly.Emulator, propsOnly.Acceleration)
 	}
 	if len(propsOnlyHost.ran) != 1 || !samePath(propsOnlyHost.ran[0], filepath.Join(base, "classic-props-next-check", "sdk", "emulator", "engine-next", "emulator-check.exe")) {

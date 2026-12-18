@@ -2374,6 +2374,9 @@ func formatUpdateStatus(w io.Writer, r *update.Status) {
 	if r.Message != "" {
 		fmt.Fprintln(w, r.Message)
 	}
+	if r.Advice != "" {
+		fmt.Fprintln(w, r.Advice)
+	}
 }
 func runMCP(c *cmdCtx) (any, error) {
 	r, rerr := c.deps.resolveRoot(c.inv.root)

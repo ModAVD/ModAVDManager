@@ -140,6 +140,7 @@ test('a newer release below its minimum is visible but cannot be installed', asy
   const v = {can_install: true, updatable: true, update_available: true, latest_version: 'v0.55.0', required_updater: 'v0.54.0'};
   assert.equal(pageState.installable(v), true);
   v.updater_upgrade_required = true;
+  v.advice = '下載指定的整包 ZIP，再依提示覆蓋。';
   assert.equal(pageState.installable(v), false);
   const [, actions, progress] = pageState.panel(v).kids;
   const [, install] = actions.kids;
@@ -147,9 +148,9 @@ test('a newer release below its minimum is visible but cannot be installed', asy
   assert.equal(install.hidden, true);
   assert.equal(install.disabled, true);
   assert.equal(progress.hidden, false);
-  assert.match(notice.text, /^有新版本 0\.55\.0，但须先升级到 0\.54\.0\n从 ModAVD 发布页下载 0\.54\.0 版整包 ZIP/);
-  assert.match(notice.text, /关掉所有实例，从托盘菜单退出管理器，等半分钟/);
-  assert.match(notice.text, /sdk\\emulator.*覆盖同名文件.*重开管理器后再更新到最新版/);
+  assert.equal(notice.text, '有新版本 0.55.0，但须先升级到 0.54.0\n' + v.advice);
+  v.advice = 'Use the full ZIP with Classic for existing Android 14 instances.';
+  assert.equal(pageState.panel(v).kids[2].kids[1].text, '有新版本 0.55.0，但须先升级到 0.54.0\n' + v.advice);
   v.updater_upgrade_required = false;
   const [, readyActions, readyProgress] = pageState.panel(v).kids;
   assert.equal(readyActions.kids[1].hidden, false);

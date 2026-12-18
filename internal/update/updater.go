@@ -158,7 +158,8 @@ type Status struct {
 	Recovered              string   `json:"recovered"`        // what recovery did before this command, "" when nothing
 	Updated                bool     `json:"updated"`          // install swapped a new version in
 	Message                string   `json:"message"`
-	Notices                []string `json:"notices"` // e.g. MirrorChyan failed and GitHub was used
+	Advice                 string   `json:"advice,omitempty"` // minimum-updater instructions, when applicable
+	Notices                []string `json:"notices"`          // e.g. MirrorChyan failed and GitHub was used
 }
 
 // notUpdatable is why this root cannot be updated ("" when it can).
@@ -239,8 +240,7 @@ func (u *Updater) fillLatest(st *Status, r *release) {
 	u.saveLatestNotes(r)
 	local, ok := LocalVersion(u.Root)
 	st.UpdateAvailable = !ok || local.Less(r.version)
-	want, blocked := u.minimumUpdater(r.minUpdater)
-	st.UpdaterUpgradeRequired = st.UpdateAvailable && blocked
+	want := u.RefreshUpdaterRequirement(st)
 	switch {
 	case st.UpdaterUpgradeRequired:
 		st.Message = fmt.Sprintf("有新版本 %s，但须先升级到 %s", r.version.Display(), want.Display())
@@ -539,17 +539,43 @@ func (u *Updater) minUpdaterCheck(r *release) error {
 		return nil
 	}
 	if want, blocked := u.minimumUpdater(r.minUpdater); blocked {
-		refusal := errs.Newf(errs.NotReady, "这一版要求先升级到 %s 版或更新版本", want.Display())
-		if root.CurrentPlatform().Windows() && u.Root.NextOnlyPackage() && u.needsRetainedClassic() {
-			if classic, exists := u.Root.EmulatorBuild(); exists && !root.VerifyRetainedClassic(u.l.emulator(), u.Root.ManifestPath(), classic) {
-				return classicOverlayError(refusal)
-			}
-		}
-		// This advice assumes min_updater is a dual-engine package (0.54.x for 1.0); revisit it if the minimum becomes a Next-only release.
-		return refusal.
-			WithAdvice(fmt.Sprintf("请从 ModAVD 发布页下载 %s 版整包 ZIP（https://github.com/ModAVD/ModAVD/releases/tag/%s）。关掉所有实例，从托盘菜单退出管理器，等半分钟，再删除原根目录中的 sdk\\emulator。把 ZIP 解压到原根目录并覆盖同名文件，重开管理器后再更新到最新版。之后更新器会自动保留已有安卓 14 实例所需的经典引擎。", want.Display(), want.String()))
+		return errs.Newf(errs.NotReady, "这一版要求先升级到 %s 版或更新版本", want.Display()).
+			WithAdvice(u.minimumUpdaterAdvice(want))
 	}
 	return nil
+}
+
+// RefreshUpdaterRequirement recomputes the prerequisite for the current root,
+// including when the release metadata is carried forward from an earlier check.
+func (u *Updater) RefreshUpdaterRequirement(st *Status) Version {
+	st.Advice = ""
+	st.UpdaterUpgradeRequired = false
+	if !st.UpdateAvailable || st.RequiredUpdater == "" {
+		return Version{}
+	}
+	local, known := ParseVersion(st.CurrentVersion)
+	if !known {
+		local, known = ParseVersion(buildinfo.Version)
+	}
+	want, blocked := minUpdaterBlocked(local, known, st.RequiredUpdater)
+	st.UpdaterUpgradeRequired = blocked
+	if blocked {
+		st.Advice = u.minimumUpdaterAdvice(want)
+	}
+	return want
+}
+
+func (u *Updater) minimumUpdaterAdvice(want Version) string {
+	if u.needsRetainedClassic() {
+		if root.CurrentPlatform().Windows() && u.Root.NextOnlyPackage() {
+			if classic, exists := u.Root.EmulatorBuild(); exists && !root.VerifyRetainedClassic(u.l.emulator(), u.Root.ManifestPath(), classic) {
+				return classicOverlayAdvice
+			}
+		}
+		return fmt.Sprintf("请从 ModAVD 发布页下载 %s 版整包 ZIP（https://github.com/ModAVD/ModAVD/releases/tag/%s）。关掉所有实例，从托盘菜单退出管理器，等半分钟。这个根目录里还有安卓 14 实例：要覆盖的这一版整包必须带经典引擎（发布说明会写明），只带新引擎的整包会让这些实例开不了机。然后删除原根目录中的 sdk\\emulator。把 ZIP 解压到原根目录并覆盖同名文件，重开管理器后再更新到最新版。", want.Display(), want.String())
+	}
+	// The 1.0 minimum is the dual-engine 0.54.x bridge; revisit these instructions if the minimum becomes Next-only.
+	return fmt.Sprintf("请从 ModAVD 发布页下载 %s 版整包 ZIP（https://github.com/ModAVD/ModAVD/releases/tag/%s）。关掉所有实例，从托盘菜单退出管理器，等半分钟，再删除原根目录中的 sdk\\emulator。把 ZIP 解压到原根目录并覆盖同名文件，重开管理器后再更新到最新版。", want.Display(), want.String())
 }
 
 func (u *Updater) minimumUpdater(min string) (Version, bool) {
@@ -796,12 +822,12 @@ func (u *Updater) finish(st *Status) *Status {
 	out.Checked, out.CheckError, out.LatestVersion, out.LatestSource = st.Checked, st.CheckError, st.LatestVersion, st.LatestSource
 	out.RequiredAutoMAS, out.ReleaseURL, out.Recovered, out.Notices = st.RequiredAutoMAS, st.ReleaseURL, st.Recovered, st.Notices
 	out.RequiredUpdater, out.NextOnly = st.RequiredUpdater, st.NextOnly
-	out.UpdaterUpgradeRequired = st.UpdaterUpgradeRequired
-	if local, ok := LocalVersion(u.Root); ok && st.LatestVersion != "" {
-		if v, ok := ParseVersion(st.LatestVersion); ok {
-			out.UpdateAvailable = local.Less(v)
+	if local, known := ParseVersion(out.CurrentVersion); known {
+		if latest, ok := ParseVersion(out.LatestVersion); ok {
+			out.UpdateAvailable = local.Less(latest)
 		}
 	}
+	u.RefreshUpdaterRequirement(out)
 	out.Message = st.Message
 	return out
 }

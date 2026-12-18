@@ -14,6 +14,7 @@ import (
 	"modavd/internal/buildinfo"
 	"modavd/internal/errs"
 	"modavd/internal/host"
+	"modavd/internal/i18n"
 	"modavd/internal/root"
 )
 
@@ -47,7 +48,7 @@ func TestMinUpdaterGuard(t *testing.T) {
 			}
 			for _, part := range []string{"https://github.com/ModAVD/ModAVD/releases/tag/v0.37.0",
 				"下载 0.37.0 版整包 ZIP", "关掉所有实例，从托盘菜单退出管理器，等半分钟", "删除原根目录中的 sdk\\emulator",
-				"解压到原根目录并覆盖同名文件", "重开管理器后再更新到最新版", "会自动保留已有安卓 14 实例所需的经典引擎"} {
+				"解压到原根目录并覆盖同名文件", "重开管理器后再更新到最新版"} {
 				if !strings.Contains(errs.As(err).Advice, part) {
 					t.Errorf("missing %q in advice: %v", part, err)
 				}
@@ -346,5 +347,81 @@ func TestCheckMinUpdaterPreservesAvailable(t *testing.T) {
 			st.RequiredUpdater != tc.min || strings.Contains(st.Message, "须先升级") != tc.blocked || f.requests.Load() != 1 {
 			t.Fatalf("check min %q: %+v %v", tc.min, st, err)
 		}
+	}
+}
+
+// The Check result consumed by settings and the CLI refusal describe the same
+// root and the same intermediate ZIP, including fail-closed registration errors.
+func TestMinUpdaterAdviceWithClassic(t *testing.T) {
+	withSettings(t, SourceGitHub, "")
+	f := newSources(t, 38, zipOf(t, 38, pkgFiles(38, nil), false))
+	f.note = `<!-- modavd: {"min_updater":"v0.37.0"} -->`
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, r *root.Root)
+		warn  bool
+	}{
+		{name: "without Android 14", setup: func(t *testing.T, r *root.Root) {
+			// writeRoot seeds an unregistered instance disk, which is intentionally
+			// ambiguous to the existing detector. Start with no AVD home instead.
+			if err := os.Rename(r.AvdHome(), filepath.Join(r.Dir, "fixture-unused-avd")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "with Android 14", setup: registerClassic, warn: true},
+		{name: "unreadable registration", setup: func(t *testing.T, r *root.Root) {
+			if err := os.Mkdir(avd.IniPath(r, 6), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}, warn: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := writeRoot(t, 36, nil)
+			if tc.setup != nil {
+				tc.setup(t, r)
+			}
+			u := f.updater(r)
+			st, err := u.Check(t.Context())
+			if err != nil || !st.UpdateAvailable || !st.UpdaterUpgradeRequired {
+				t.Fatalf("check: %+v %v", st, err)
+			}
+			checkedAdvice := st.Advice
+			st, err = u.Prepare(t.Context())
+			if errs.CodeOf(err) != errs.NotReady || checkedAdvice == "" || checkedAdvice != errs.As(err).Advice {
+				t.Fatalf("check advice %q, prepare: %+v %v", checkedAdvice, st, err)
+			}
+			english := i18n.Localize(i18n.English, &Status{Advice: checkedAdvice}).(*Status).Advice
+			if !strings.Contains(checkedAdvice, "releases/tag/v0.37.0") ||
+				!strings.Contains(english, "Download the full 0.37.0 ZIP") ||
+				strings.Contains(checkedAdvice, "会自动保留") || strings.Contains(english, "automatically") {
+				t.Fatalf("wrong intermediate advice: %q / %q", checkedAdvice, english)
+			}
+			mention := strings.Index(checkedAdvice, "整包必须带经典引擎")
+			deletion := strings.Index(checkedAdvice, `删除原根目录中的 sdk\emulator`)
+			if (mention >= 0) != tc.warn || deletion < 0 || mention >= deletion ||
+				strings.Contains(english, "must include the Classic engine") != tc.warn {
+				t.Fatalf("wrong Classic warning (want %v): %q / %q", tc.warn, checkedAdvice, english)
+			}
+		})
+	}
+}
+
+func TestMinUpdaterFinishUsesCurrentVersion(t *testing.T) {
+	withSettings(t, SourceGitHub, "")
+	f := newSources(t, 38, zipOf(t, 38, pkgFiles(38, nil), false))
+	f.note = `<!-- modavd: {"min_updater":"v0.37.0"} -->`
+	old := f.updater(writeRoot(t, 36, nil))
+	current := f.updater(writeRoot(t, 37, nil))
+	check, err := old.Check(t.Context())
+	if err != nil || !check.UpdaterUpgradeRequired || check.Advice == "" {
+		t.Fatalf("old check: %+v %v", check, err)
+	}
+	after := current.finish(check)
+	if !after.UpdateAvailable || after.UpdaterUpgradeRequired || after.Advice != "" {
+		t.Fatalf("carried forward a stale minimum after reaching it: %+v", after)
+	}
+	after = old.finish(after)
+	if !after.UpdateAvailable || !after.UpdaterUpgradeRequired || after.Advice == "" {
+		t.Fatalf("failed to restore the minimum after seeing an older root: %+v", after)
 	}
 }

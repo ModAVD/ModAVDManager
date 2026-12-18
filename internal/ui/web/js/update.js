@@ -46,8 +46,8 @@ function minimumUpdaterNotice(v) {
   const min = ver(v.required_updater);
   return [
     t('有新版本 {latest}，但须先升级到 {min}', { latest: ver(v.latest_version), min }),
-    t('从 ModAVD 发布页下载 {min} 版整包 ZIP。关掉所有实例，从托盘菜单退出管理器，等半分钟，再删除原根目录中的 sdk\\emulator。把 ZIP 解压到原根目录并覆盖同名文件，重开管理器后再更新到最新版。', { min }),
-  ].join('\n');
+    v.advice,
+  ].filter(Boolean).join('\n');
 }
 
 function confirmInstall(apply) {
