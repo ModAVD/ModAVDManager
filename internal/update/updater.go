@@ -407,7 +407,7 @@ func (u *Updater) pick(ctx context.Context, st *Status) (*release, error) {
 		switch {
 		case err == nil && r.url != "" && newer(r):
 			u.fillLatest(st, r)
-			if err := u.releaseChecks(r); err != nil {
+			if err := u.releaseChecks(ctx, r); err != nil {
 				return nil, err
 			}
 			return r, nil
@@ -442,7 +442,7 @@ func (u *Updater) pick(ctx context.Context, st *Status) (*release, error) {
 	if !newer(r) {
 		return nil, nil
 	}
-	if err := u.releaseChecks(r); err != nil {
+	if err := u.releaseChecks(ctx, r); err != nil {
 		return nil, err
 	}
 	return r, nil
@@ -457,12 +457,12 @@ func (u *Updater) githubNewer(ctx context.Context) (*release, error) {
 	if local, ok := LocalVersion(u.Root); ok && !local.Less(r.version) {
 		return nil, sourceError("GitHub 上的最新版本是 %s，不比装着的 %s 新", r.version.Display(), local.Display())
 	}
-	return r, u.releaseChecks(r)
+	return r, u.releaseChecks(ctx, r)
 }
 
 // releaseChecks are the "this release cannot be installed" checks that need only the release's metadata (its
 // machine line), run before anything is downloaded. The package's own contents are checked again when staging.
-func (u *Updater) releaseChecks(r *release) error {
+func (u *Updater) releaseChecks(ctx context.Context, r *release) error {
 	if err := u.autoMASCheck(r); err != nil {
 		return err
 	}
@@ -470,7 +470,7 @@ func (u *Updater) releaseChecks(r *release) error {
 		return err
 	}
 	if r.nextOnly {
-		return u.checkKnownClassicSource()
+		return u.checkKnownClassicSource(ctx)
 	}
 	return nil
 }
@@ -496,7 +496,13 @@ func (u *Updater) minUpdaterCheck(r *release) error {
 		local, ok = ParseVersion(buildinfo.Version)
 	}
 	if want, blocked := minUpdaterBlocked(local, ok, r.minUpdater); blocked {
-		return errs.Newf(errs.NotReady, "这一版要求先升级到 %s 版或更新版本", want.Display()).
+		refusal := errs.Newf(errs.NotReady, "这一版要求先升级到 %s 版或更新版本", want.Display())
+		if root.CurrentPlatform().Windows() && u.Root.NextOnlyPackage() && u.needsRetainedClassic() {
+			if classic, exists := u.Root.EmulatorBuild(); exists && !root.VerifyRetainedClassic(u.l.emulator(), u.Root.ManifestPath(), classic) {
+				return classicOverlayError(refusal)
+			}
+		}
+		return refusal.
 			WithAdvice(fmt.Sprintf("请从 https://github.com/ModAVD/ModAVD/releases/tag/%s 下载 %s 版整包。若整包只带新引擎且仍有安卓 14 实例，请勿覆盖。关掉所有实例，退出管理器（包括托盘里的）和别的用到这个根目录的程序，等半分钟，先删掉根目录里的 sdk\\emulator 文件夹（里面没有实例和数据），然后把整包解压到原根目录并覆盖同名文件（整包里没有实例和 mas-avd.json，不会动它们），再打开管理器更新到最新版", want.String(), want.Display()))
 	}
 	return nil

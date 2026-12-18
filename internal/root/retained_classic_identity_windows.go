@@ -4,6 +4,7 @@ package root
 
 import (
 	"fmt"
+	"os"
 	"syscall"
 	"unsafe"
 )
@@ -20,6 +21,10 @@ func RetainedFileIdentity(path string) string {
 		return ""
 	}
 	defer f.Close()
+	return retainedFileIdentity(f)
+}
+
+func retainedFileIdentity(f *os.File) string {
 	var info struct {
 		Volume uint64
 		ID     [16]byte

@@ -475,10 +475,17 @@ func (u *Updater) recoverAfter(err error) error {
 	return errs.Wrap(errs.Internal, err, fmt.Sprintf("换上中途出错（%v）；%s", err, msg))
 }
 
-// backToStaged: nothing was swapped after all; the stage stays installable.
+const brokenRetainedStage = "上次保留经典引擎的暂存记录已损坏，已丢掉暂存（下载的包还在）"
+
+var errRetainedStageDiscarded = packageError(brokenRetainedStage)
+
+// backToStaged: the installed SDK is already back in place; keep the original
+// publisher stage unless the journal cannot safely identify what was added.
 func (l layout) backToStaged(st *jsonord.Obj) error {
-	if err := l.discardRetainedAttempt(st); err != nil {
-		return err
+	cleanup := l.discardRetainedAttempt(st)
+	broken := errors.Is(cleanup, errBadRetainedJournal)
+	if cleanup != nil && !broken {
+		return cleanup
 	}
 	st.Set("phase", jsonord.NewString(phaseStaged))
 	st.Set("swap", jsonord.NewNull())
@@ -487,6 +494,12 @@ func (l layout) backToStaged(st *jsonord.Obj) error {
 		return err
 	}
 	l.toTrash(l.previous())
+	if broken {
+		if err := l.abortStaging(brokenRetainedStage); err != nil {
+			return err
+		}
+		return errRetainedStageDiscarded
+	}
 	l.purgeTrash()
 	return nil
 }
@@ -596,7 +609,13 @@ func (u *Updater) recoverState() (string, error) {
 		phase = phaseIdle
 	}
 	if phase == phaseStaged {
-		if err := l.discardRetainedAttempt(st); err != nil {
+		err := l.discardRetainedAttempt(st)
+		if errors.Is(err, errBadRetainedJournal) {
+			if err := l.abortStaging(brokenRetainedStage); err != nil {
+				return "", err
+			}
+			notes = append(notes, brokenRetainedStage)
+		} else if err != nil {
 			return "", err
 		}
 	}
@@ -613,7 +632,9 @@ func (u *Updater) recoverState() (string, error) {
 					return "", err
 				}
 			}
-			if err := l.backToStaged(st); err != nil {
+			if err := l.backToStaged(st); errors.Is(err, errRetainedStageDiscarded) {
+				return brokenRetainedStage, nil
+			} else if err != nil {
 				return "", err
 			}
 			return "上次更新还没开始换，已回到「待安装」", nil
@@ -656,7 +677,9 @@ func (u *Updater) recoverState() (string, error) {
 			}
 			return fmt.Sprintf("补完了上次没装完的更新（%s）", displayVersion(version)), nil
 		default:
-			if err := l.backToStaged(st); err != nil {
+			if err := l.backToStaged(st); errors.Is(err, errRetainedStageDiscarded) {
+				return brokenRetainedStage, nil
+			} else if err != nil {
 				return "", err
 			}
 			return "上次更新还没开始换，已回到「待安装」", nil

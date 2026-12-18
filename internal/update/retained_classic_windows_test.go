@@ -307,19 +307,21 @@ func TestRetainClassicRejectsForeignReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	if root.VerifyRetainedClassic(u.l.emulator(), u.Root.ManifestPath(), build) {
-		t.Fatal("foreign receipt verified after a legitimate one was cached")
+		t.Fatal("receipt bound to a different manifest verified")
 	}
 	if st := u.Status(); st.CurrentVersion != "v0.36.0" {
 		t.Fatalf("stale receipt advertised %s", st.CurrentVersion)
 	}
-	if err := u.minUpdaterCheck(&release{minUpdater: "v0.37.0"}); errs.CodeOf(err) != errs.NotReady {
-		t.Fatalf("foreign receipt satisfied min_updater: %v", err)
+	if err := u.minUpdaterCheck(&release{minUpdater: "v0.37.0"}); errs.CodeOf(err) != errs.NotReady ||
+		!strings.Contains(errs.As(err).Advice, "管理器内更新") || strings.Contains(errs.As(err).Advice, "先删掉") {
+		t.Fatalf("foreign receipt satisfied min_updater or got unsafe repair advice: %v", err)
 	}
 	if err := nextRetentionStage(t, u, 38, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if st, err := u.InstallHandoff(context.Background()); errs.CodeOf(err) != errs.UpdateRejected || st.Updated || !isFile(u.Root.EmulatorExe()) {
-		t.Fatalf("foreign receipt was accepted or Classic lost: %+v %v", st, err)
+	if st, err := u.InstallHandoff(context.Background()); errs.CodeOf(err) != errs.UpdateRejected || st.Updated || !isFile(u.Root.EmulatorExe()) ||
+		!strings.Contains(errs.As(err).Advice, "管理器内更新") {
+		t.Fatalf("foreign receipt was accepted, Classic lost, or repair advice missing: %+v %v", st, err)
 	}
 }
 
@@ -345,25 +347,143 @@ func TestRetainedClassicVerificationRejectsReplacedPayload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data[0] ^= 1
 	replacement := path + ".test-replacement"
-	if err := os.WriteFile(replacement, data, 0644); err != nil {
-		t.Fatal(err)
+	replace := func(contents []byte) {
+		t.Helper()
+		id := root.RetainedFileIdentity(path)
+		if err := os.WriteFile(replacement, contents, 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(replacement, before.ModTime(), before.ModTime()); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(replacement, path); err != nil {
+			t.Fatal(err)
+		}
+		if newID := root.RetainedFileIdentity(path); newID == "" || newID == id {
+			t.Fatalf("invalid replacement fixture identity %q -> %q", id, newID)
+		}
 	}
-	if err := os.Chtimes(replacement, before.ModTime(), before.ModTime()); err != nil {
-		t.Fatal(err)
+	replace(data)
+	if !root.VerifyRetainedClassic(u.l.emulator(), u.Root.ManifestPath(), build) || u.Status().CurrentVersion != "v0.37.0" {
+		t.Fatal("identical bytes with a new file ID lost the installed package version")
 	}
-	if err := os.Rename(replacement, path); err != nil {
-		t.Fatal(err)
-	}
+	data[0] ^= 1
+	replace(data)
 	if root.VerifyRetainedClassic(u.l.emulator(), u.Root.ManifestPath(), build) {
-		t.Fatal("accepted different file with same size and timestamp after positive cached check")
+		t.Fatal("accepted different bytes with the same size and timestamp")
 	}
 	if st := u.Status(); st.CurrentVersion != "v0.36.0" {
 		t.Fatalf("replaced launcher advertised %s", st.CurrentVersion)
 	}
 	if err := u.minUpdaterCheck(&release{minUpdater: "v0.37.0"}); errs.CodeOf(err) != errs.NotReady {
 		t.Fatalf("replaced launcher satisfied min_updater: %v", err)
+	}
+}
+
+func TestClassicRetentionWholeRootCopy(t *testing.T) {
+	const runtime = "sdk/emulator/lib64/LibImage_Converter.dll"
+	base := writeRoot(t, 36, map[string]string{runtime: "owned Classic"})
+	source := e33Updater(t)
+	source.Root, source.l = base, layout{root: base.Dir}
+	registerClassic(t, base)
+	if err := nextRetentionStage(t, source, 37, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := source.InstallHandoff(t.Context()); err != nil || !st.Updated {
+		t.Fatalf("first: %+v %v", st, err)
+	}
+
+	dest := t.TempDir()
+	if err := os.CopyFS(dest, os.DirFS(base.Dir)); err != nil {
+		t.Fatal(err)
+	}
+	copied, err := root.New(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := layout{root: dest}
+	ledgerPath := filepath.Join(l.emulator(), retainedClassicFile)
+	previousReceipt, err := os.ReadFile(ledgerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousIDs := map[string]string{}
+	for path := range pkgFiles(36, nil) {
+		if root.ClassicRetentionCore(path) {
+			oldID := root.RetainedFileIdentity(source.l.at(path))
+			newID := root.RetainedFileIdentity(l.at(path))
+			if oldID == "" || newID == "" || oldID == newID {
+				t.Fatalf("copy fixture did not change file identity for %s", path)
+			}
+			previousIDs[path] = newID
+		}
+	}
+	if len(previousIDs) != 4 {
+		t.Fatal("copy fixture omitted required identities")
+	}
+
+	remote := newSources(t, 38, []byte("only checking release metadata"))
+	remote.note = `<!-- modavd: {"next_only":true,"min_updater":"v0.37.0"} -->`
+	u := remote.updater(copied)
+	u.localOperation = true
+	if st, err := u.Check(t.Context()); err != nil || st.CurrentVersion != "v0.37.0" || !st.UpdateAvailable || remote.requests.Load() != 1 {
+		t.Fatalf("copied-root Check: %+v / %v / %d requests", st, err, remote.requests.Load())
+	}
+	if receipt := read(t, copied, emulatorPrefix+retainedClassicFile); receipt != string(previousReceipt) {
+		t.Fatal("version read wrote to installed receipt")
+	}
+
+	// A non-core edit does not affect the version query, but classicDonor's
+	// pre-download Prepare guard must reject it even without beginning a swap.
+	path := l.at(runtime)
+	if err := os.WriteFile(path, []byte("alien Classic"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := u.Prepare(t.Context()); errs.CodeOf(err) != errs.UpdateRejected || st.CurrentVersion != "v0.37.0" || remote.requests.Load() != 2 {
+		t.Fatalf("copied root's damaged non-core file was not rejected before downloading: %+v / %v", st, err)
+	}
+	if err := os.WriteFile(path, []byte("owned Classic"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := nextRetentionStage(t, u, 38, nil, map[string]any{"min_updater": "v0.37.0"}); err != nil {
+		t.Fatal(err)
+	}
+	r := swapSDKRename
+	t.Cleanup(func() { swapSDKRename = r })
+	swapSDKRename = func(from, to string) error {
+		if from == l.stageEmulator() && to == l.emulator() {
+			return errors.New("fixture refuses candidate publication")
+		}
+		return r(from, to)
+	}
+	if st, err := u.InstallHandoff(t.Context()); errs.CodeOf(err) != errs.Busy || st.Updated || st.CurrentVersion != "v0.37.0" {
+		t.Fatalf("copied-root failed second rename: %+v %v", st, err)
+	}
+	if actual := read(t, copied, emulatorPrefix+retainedClassicFile); actual != string(previousReceipt) {
+		t.Fatal("rollback rewrote previous installed receipt")
+	}
+	if err := l.checkStaged(l.readState()); err != nil {
+		t.Fatal(err)
+	}
+	swapSDKRename = r
+	if st, err := u.InstallHandoff(t.Context()); err != nil || !st.Updated || st.CurrentVersion != "v0.38.0" {
+		t.Fatalf("copied-root update retry: %+v %v", st, err)
+	}
+	proof, ok, err := loadManifest(ledgerPath)
+	if err != nil || !ok {
+		t.Fatalf("new receipt missing: %v", err)
+	}
+	for path, previousID := range previousIDs {
+		got := manifestString(proof.Get("files").Obj().Get(path).Obj(), "identity")
+		if got == "" || got == previousID || got != root.RetainedFileIdentity(l.at(path)) {
+			t.Fatalf("new receipt not bound to committed copies for %s", path)
+		}
+	}
+	if read(t, copied, "avd/mas_6.avd/userdata-qemu.img") != "game data" ||
+		read(t, base, emulatorPrefix+retainedClassicFile) != string(previousReceipt) {
+		t.Fatal("fixture instance data or source root changed")
 	}
 }
 
@@ -560,5 +680,118 @@ func TestClassicRetentionRejectsBadDonorBeforeDownload(t *testing.T) {
 	}
 	if read(t, base, "avd/mas_6.avd/userdata-qemu.img") != "game data" {
 		t.Fatal("preflight modified the instance")
+	}
+}
+
+func TestClassicRetentionCorruptJournalAbandonsOnlyStage(t *testing.T) {
+	for _, name := range []string{"malformed", "bad fingerprint", "unsafe directory", "copy differs", "after rollback"} {
+		t.Run(name, func(t *testing.T) {
+			u := e33Updater(t)
+			registerClassic(t, u.Root)
+			if err := nextRetentionStage(t, u, 37, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			before := read(t, u.Root, manifestName)
+			if err := os.MkdirAll(u.l.download(), 0755); err != nil {
+				t.Fatal(err)
+			}
+			cached := u.l.downloadAt("fixture.zip")
+			if err := os.WriteFile(cached, []byte("keep this download"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			state := u.l.readState()
+			_, explicit, files, err := u.packageRetention(false, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			fp, _ := state.Get("staged").Obj().Get("fingerprint").Str()
+			release, err := u.retainClassic(t.Context(), files, explicit, fp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			release()
+			if name == "after rollback" {
+				state.Set("phase", jsonord.NewString(phaseSwapping))
+				state.Set("swap", stepVal(stepRollback))
+				if err := u.l.writeState(state); err != nil {
+					t.Fatal(err)
+				}
+			}
+			meta := u.l.retainedJournal()
+			switch name {
+			case "malformed", "after rollback":
+				if err := os.WriteFile(meta, []byte("{"), 0644); err != nil {
+					t.Fatal(err)
+				}
+			case "copy differs":
+				if err := os.WriteFile(filepath.Join(u.l.stageEmulator(), "emulator.exe"), []byte("does not match the journal"), 0644); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				m, ok, err := loadManifest(meta)
+				if err != nil || !ok {
+					t.Fatalf("journal fixture: %v", err)
+				}
+				if name == "bad fingerprint" {
+					m.Set("fingerprint", jsonord.NewString("does not match"))
+				} else {
+					m.Set("directories", strs([]string{"../not-inside-the-stage"}))
+				}
+				if err := u.l.writeJSON(meta, m); err != nil {
+					t.Fatal(err)
+				}
+			}
+			st, err := u.Recover(t.Context())
+			if err != nil || st.Phase != phaseIdle || !strings.Contains(st.Recovered, "暂存记录已损坏") {
+				t.Fatalf("corrupted journal was not discarded: %+v / %v", st, err)
+			}
+			data, err := os.ReadFile(cached)
+			if err != nil || string(data) != "keep this download" ||
+				lexists(u.l.stage()) || lexists(u.l.pkg()) || read(t, u.Root, manifestName) != before ||
+				read(t, u.Root, "avd/mas_6.avd/userdata-qemu.img") != "game data" {
+				t.Fatal("stage recovery changed installed or downloaded data")
+			}
+			if st, err := u.Recover(t.Context()); err != nil || st.Phase != phaseIdle || st.Recovered != "" {
+				t.Fatalf("recover loops on broken journal: %+v / %v", st, err)
+			}
+		})
+	}
+}
+
+func TestClassicRetentionRollbackPrunesOnlyNewDirectories(t *testing.T) {
+	u := e33Updater(t)
+	registerClassic(t, u.Root)
+	if err := nextRetentionStage(t, u, 37, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	// The parent existed before the retention attempt, the child didn't.
+	parent := filepath.Join(u.l.stageEmulator(), "qemu")
+	child := filepath.Join(parent, "windows-x86_64")
+	if err := os.MkdirAll(parent, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if lexists(child) {
+		t.Fatal("invalid fixture: child already in publisher stage")
+	}
+	state := u.l.readState()
+	_, explicit, files, err := u.packageRetention(false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fp, _ := state.Get("staged").Obj().Get("fingerprint").Str()
+	release, err := u.retainClassic(t.Context(), files, explicit, fp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if !isDir(child) {
+		t.Fatal("invalid fixture: no retained child")
+	}
+	if _, err := u.Recover(t.Context()); err != nil || lexists(child) || !isDir(parent) ||
+		lexists(u.l.retainedJournal()) || lexists(u.l.retainedWork()) {
+		t.Fatalf("rollback did not clean only its new directories: %v", err)
+	}
+	if err := u.l.checkStaged(u.l.readState()); err != nil {
+		t.Fatal(err)
 	}
 }

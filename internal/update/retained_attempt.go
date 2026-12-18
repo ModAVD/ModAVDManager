@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
+	"modavd/internal/errs"
 	"modavd/internal/jsonord"
 	"modavd/internal/root"
 )
@@ -19,7 +21,9 @@ import (
 func (l layout) retainedWork() string    { return filepath.Join(l.stage(), "retained-copy-work") }
 func (l layout) retainedJournal() string { return filepath.Join(l.stage(), "retained-copy.json") }
 
-func retainedAttemptPlan(files map[string]fileSpec, fingerprint string) *jsonord.Obj {
+var errBadRetainedJournal = errors.New("invalid retained-copy journal")
+
+func retainedAttemptPlan(files map[string]fileSpec, fingerprint string, dirs []string) *jsonord.Obj {
 	p := jsonord.NewObject().Obj()
 	p.Set("fingerprint", jsonord.NewString(fingerprint))
 	entries := jsonord.NewObject()
@@ -30,6 +34,7 @@ func retainedAttemptPlan(files map[string]fileSpec, fingerprint string) *jsonord
 		entries.Obj().Set(emulatorPrefix+rel, e)
 	}
 	p.Set("files", entries)
+	p.Set("directories", strs(dirs))
 	return p
 }
 
@@ -39,6 +44,7 @@ func (l layout) publishRetainedAttempt(ctx context.Context, files map[string]fil
 		names = append(names, rel)
 	}
 	sort.Strings(names)
+	newDirs := map[string]bool{}
 	// Assert every destination is absent before recording intent. Never replace
 	// legitimate staged content, even if it happens to have the same bytes.
 	for _, rel := range names {
@@ -49,8 +55,21 @@ func (l layout) publishRetainedAttempt(ctx context.Context, files map[string]fil
 		if _, err := os.Lstat(dst); !errors.Is(err, os.ErrNotExist) {
 			return nil, packageError("暂存区已包含经典引擎文件：%s", rel)
 		}
+		for d := filepath.ToSlash(filepath.Dir(rel)); d != "."; d = filepath.ToSlash(filepath.Dir(d)) {
+			_, err := os.Lstat(filepath.Join(l.stageEmulator(), filepath.FromSlash(d)))
+			if errors.Is(err, os.ErrNotExist) {
+				newDirs[d] = true
+			} else if err != nil {
+				return nil, err
+			}
+		}
 	}
-	if err := l.writeJSON(l.retainedJournal(), retainedAttemptPlan(files, fingerprint)); err != nil {
+	dirs := make([]string, 0, len(newDirs))
+	for d := range newDirs {
+		dirs = append(dirs, d)
+	}
+	sort.Strings(dirs)
+	if err := l.writeJSON(l.retainedJournal(), retainedAttemptPlan(files, fingerprint, dirs)); err != nil {
 		return nil, err
 	}
 	var paths []string
@@ -81,73 +100,153 @@ func (l layout) publishRetainedAttempt(ctx context.Context, files map[string]fil
 
 func (l layout) discardRetainedAttempt(st *jsonord.Obj) error {
 	meta := l.retainedJournal()
-	if fi, err := os.Lstat(meta); err == nil {
-		if !fi.Mode().IsRegular() || isReparsePoint(fi) || fi.Size() > 256<<10 {
-			return fmt.Errorf("invalid retained-copy journal")
+	fi, err := os.Lstat(meta)
+	if errors.Is(err, os.ErrNotExist) {
+		return l.toTrash(l.retainedWork())
+	}
+	if err != nil {
+		return err
+	}
+	const journalCap = 256 << 10
+	if !fi.Mode().IsRegular() || isReparsePoint(fi) || fi.Size() > journalCap {
+		return errBadRetainedJournal
+	}
+	f, err := root.OpenShared(meta)
+	if err != nil {
+		return err
+	}
+	opened, statErr := f.Stat()
+	if statErr != nil || !os.SameFile(fi, opened) {
+		f.Close()
+		return errBadRetainedJournal
+	}
+	data, readErr := io.ReadAll(io.LimitReader(f, journalCap+1))
+	f.Close()
+	if readErr != nil {
+		return readErr
+	}
+	value, err := jsonord.Parse(data)
+	if err != nil || len(data) > journalCap || value.Kind() != jsonord.Object {
+		return errBadRetainedJournal
+	}
+	plan := value.Obj()
+	expected, _ := st.Get("staged").Obj().Get("fingerprint").Str()
+	if expected == "" || manifestString(plan, "fingerprint") != expected {
+		return fmt.Errorf("%w: fingerprint", errBadRetainedJournal)
+	}
+
+	// The package verifier always rejects the reserved receipt path. Read its
+	// entry separately, and validate every ordinary path before any deletion.
+	input := plan.Get("files").Obj()
+	key := emulatorPrefix + retainedClassicFile
+	special := input.Get(key)
+	size, sizeOK := special.Obj().Get("size").Int()
+	sum, sumOK := special.Obj().Get("sha256").Str()
+	if !sizeOK || size <= 0 || !sumOK || !sha256Hex.MatchString(sum) {
+		return fmt.Errorf("%w: receipt entry", errBadRetainedJournal)
+	}
+	input.Delete(key)
+	files, err := manifestFiles(plan)
+	if err != nil {
+		return fmt.Errorf("%w: file entries", errBadRetainedJournal)
+	}
+	files[key] = fileSpec{size: size, sha256: sum}
+	parents := map[string]bool{}
+	for name := range files {
+		if name != key && !(strings.HasPrefix(strings.ToLower(name), emulatorPrefix) && root.RetainableClassicPath(name)) {
+			return fmt.Errorf("%w: unexpected path", errBadRetainedJournal)
 		}
-		plan, ok, err := loadManifest(meta)
-		if err != nil || !ok {
-			return fmt.Errorf("unreadable retained-copy journal: %v", err)
+		for d := filepath.ToSlash(filepath.Dir(name[len(emulatorPrefix):])); d != "."; d = filepath.ToSlash(filepath.Dir(d)) {
+			parents[d] = true
 		}
-		expected, _ := st.Get("staged").Obj().Get("fingerprint").Str()
-		if expected == "" || manifestString(plan, "fingerprint") != expected {
-			return fmt.Errorf("retained-copy journal does not belong to this stage")
+	}
+	var dirs []string
+	if d := plan.Get("directories"); d.Kind() != jsonord.Null {
+		if d.Kind() != jsonord.Array {
+			return fmt.Errorf("%w: directory entries", errBadRetainedJournal)
 		}
-		// The installed receipt uses a reserved name which the package verifier
-		// always rejects. Parse it separately from ordinary manifest paths.
-		input := plan.Get("files").Obj()
-		key := emulatorPrefix + retainedClassicFile
-		special := input.Get(key)
-		size, sizeOK := special.Obj().Get("size").Int()
-		sum, sumOK := special.Obj().Get("sha256").Str()
-		if !sizeOK || size <= 0 || !sumOK || !sha256Hex.MatchString(sum) {
-			return fmt.Errorf("invalid retained-copy receipt entry")
+		for _, item := range d.Items() {
+			path, ok := item.Str()
+			if !ok || !parents[path] {
+				return fmt.Errorf("%w: unexpected directory", errBadRetainedJournal)
+			}
+			delete(parents, path) // Reject duplicate directory entries.
+			dirs = append(dirs, path)
 		}
-		input.Delete(key)
-		files, err := manifestFiles(plan)
+	}
+
+	if work, err := os.Lstat(l.retainedWork()); errors.Is(err, os.ErrNotExist) ||
+		err == nil && (!work.IsDir() || isReparsePoint(work)) {
+		return fmt.Errorf("%w: missing or invalid work directory", errBadRetainedJournal)
+	} else if err != nil {
+		return err
+	}
+	for name, spec := range files {
+		rel := name[len(emulatorPrefix):]
+		src, err := retainedPath(l.retainedWork(), rel, true)
 		if err != nil {
 			return err
 		}
-		files[key] = fileSpec{size: size, sha256: sum}
-		for name, spec := range files {
-			if name != key && !rootRetainedPath(name) {
-				return fmt.Errorf("invalid retained-copy journal entry")
-			}
-			rel := name[len(emulatorPrefix):]
-			src, err := retainedPath(l.retainedWork(), rel, true)
-			if err != nil {
-				return err
-			}
-			if _, err := os.Lstat(src); err == nil {
-				continue /* this file was not published */
-			} else if !errors.Is(err, os.ErrNotExist) {
-				return err
-			}
-			dst, err := retainedPath(l.stageEmulator(), rel, true)
-			if err != nil {
-				return err
-			}
-			if _, err := os.Lstat(dst); errors.Is(err, os.ErrNotExist) {
-				continue /* already undone */
-			} else if err != nil {
-				return err
-			}
-			if err := verifyRetainedFile(dst, spec); err != nil {
-				return err
-			}
-			if err := os.Remove(dst); err != nil {
-				return err
-			}
-		}
-		if err := os.Remove(meta); err != nil {
+		if _, err := os.Lstat(src); err == nil {
+			continue // This file was not published.
+		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+		dst, err := retainedPath(l.stageEmulator(), rel, true)
+		if err != nil {
+			return err
+		}
+		if _, err := os.Lstat(dst); errors.Is(err, os.ErrNotExist) {
+			continue // Already undone.
+		} else if err != nil {
+			return err
+		}
+		if err := verifyRetainedFile(dst, spec); errs.CodeOf(err) == errs.UpdateRejected {
+			return fmt.Errorf("%w: published copy does not match", errBadRetainedJournal)
+		} else if err != nil {
+			return err
+		}
+		if err := os.Remove(dst); err != nil {
+			return err
+		}
+	}
+	// Only directories proven absent before this attempt, deepest first. Never
+	// remove unmanaged entries or established directories from the stage.
+	sort.Sort(sort.Reverse(sort.StringSlice(dirs)))
+	for _, d := range dirs {
+		if err := removeEmptyRetainedDir(l.stageEmulator(), d); err != nil {
+			return err
+		}
+	}
+	if err := os.Remove(meta); err != nil {
 		return err
 	}
 	return l.toTrash(l.retainedWork())
 }
 
-func rootRetainedPath(name string) bool {
-	return strings.HasPrefix(strings.ToLower(name), emulatorPrefix) && root.RetainableClassicPath(name)
+func removeEmptyRetainedDir(base, rel string) error {
+	if fi, err := os.Lstat(base); err != nil || !fi.IsDir() || isReparsePoint(fi) {
+		return fmt.Errorf("invalid SDK directory")
+	}
+	for _, part := range strings.Split(rel, "/") {
+		base = filepath.Join(base, part)
+		fi, err := os.Lstat(base)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !fi.IsDir() || isReparsePoint(fi) {
+			return fmt.Errorf("unexpected staged directory")
+		}
+	}
+	entries, err := os.ReadDir(base)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil || len(entries) != 0 {
+		return err
+	}
+	return os.Remove(base)
 }

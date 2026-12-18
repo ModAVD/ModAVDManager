@@ -52,8 +52,9 @@ func ClassicRetentionCore(rel string) bool {
 // VerifyRetainedClassic is a cheap integrity check for display/version
 // selection, not an authorization or payload security check. There is no
 // cross-process cache; names, sizes and file IDs do not detect an in-place
-// rewrite. FAT/exFAT file IDs might not survive even a rename; without matching
-// stable identities we conservatively fall back instead of certifying the set.
+// rewrite. A copy, restore, or unstable FAT/exFAT file ID falls back to hashing
+// only the affected core files. Version reads never rewrite an installed receipt:
+// the next fully verified update records the new identities when it commits.
 // The update transaction still verifies every retained file's SHA-256.
 func VerifyRetainedClassic(sdk, manifest string, classicBuild EmuBuild) bool {
 	if !CurrentPlatform().Windows() || classicBuild.IsZero() {
@@ -89,6 +90,9 @@ func VerifyRetainedClassic(sdk, manifest string, classicBuild EmuBuild) bool {
 	}
 	coreSeen := make(map[string]bool, len(retainedClassicCore))
 	for _, rel := range files.Obj().Keys() {
+		if !RetainableClassicPath(rel) {
+			return false
+		}
 		if !ClassicRetentionCore(rel) {
 			continue
 		}
@@ -100,11 +104,9 @@ func VerifyRetainedClassic(sdk, manifest string, classicBuild EmuBuild) bool {
 		entry := files.Obj().Get(rel)
 		size, _ := entry.Obj().Get("size").Int()
 		identity, _ := entry.Obj().Get("identity").Str()
-		if entry.Kind() != jsonord.Object || size <= 0 || identity == "" {
-			return false
-		}
-		p, info, ok := retainedRegularPath(sdk, rel[len(retainedSDKPrefix):])
-		if !ok || info.Size() != size || RetainedFileIdentity(p) != identity {
+		sum, _ := entry.Obj().Get("sha256").Str()
+		if entry.Kind() != jsonord.Object || size <= 0 || identity == "" || !validRetainedSHA(sum) ||
+			!matchRetainedCore(sdk, rel[len(retainedSDKPrefix):], size, identity, sum) {
 			return false
 		}
 	}
@@ -129,33 +131,68 @@ func readSmallRetainedFile(path string, cap int64) ([]byte, bool) {
 	return data, err == nil && int64(len(data)) == info.Size()
 }
 
-func retainedRegularPath(dir, rel string) (string, os.FileInfo, bool) {
+func validRetainedSHA(s string) bool {
+	if len(s) != sha256.Size*2 {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
+}
+
+func matchRetainedCore(sdk, rel string, size int64, identity, sum string) bool {
+	f, info, ok := openRetainedRegular(sdk, rel)
+	if !ok {
+		return false
+	}
+	defer f.Close()
+	if info.Size() != size {
+		return false
+	}
+	if id := retainedFileIdentity(f); id != "" && id == identity {
+		return true
+	}
+
+	// Read from that same checked handle. Even concurrent growth must not let
+	// a version query read past the original confirmed size.
+	h := sha256.New()
+	n, err := io.Copy(h, io.LimitReader(f, size))
+	if err != nil || n != size || !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), sum) {
+		return false
+	}
+	after, err := f.Stat()
+	return err == nil && after.Size() == size
+}
+
+func openRetainedRegular(dir, rel string) (*os.File, os.FileInfo, bool) {
 	fi, err := os.Lstat(dir)
 	if err != nil || !fi.IsDir() || fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
-		return "", nil, false
+		return nil, nil, false
 	}
 	parts := strings.Split(rel, "/")
 	for i, part := range parts {
 		dir = filepath.Join(dir, part)
 		fi, err = os.Lstat(dir)
 		if err != nil || fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
-			return "", nil, false
+			return nil, nil, false
 		}
 		if i == len(parts)-1 {
 			if !fi.Mode().IsRegular() {
-				return "", nil, false
+				return nil, nil, false
 			}
-			f, openErr := OpenShared(dir)
-			if openErr != nil {
-				return "", nil, false
+			f, err := OpenShared(dir)
+			if err != nil {
+				return nil, nil, false
 			}
-			opened, statErr := f.Stat()
-			f.Close()
-			return dir, opened, statErr == nil && os.SameFile(fi, opened)
+			opened, err := f.Stat()
+			if err != nil || !os.SameFile(fi, opened) {
+				f.Close()
+				return nil, nil, false
+			}
+			return f, opened, true
 		}
 		if !fi.IsDir() {
-			return "", nil, false
+			return nil, nil, false
 		}
 	}
-	return "", nil, false
+	return nil, nil, false
 }
