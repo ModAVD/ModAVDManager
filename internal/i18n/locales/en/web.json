@@ -1,5 +1,4 @@
 {
-  "无法确认当前 ModAVD 整包版本，不能核对更新器要求": "Cannot verify the installed ModAVD package version or check the updater requirement.",
   "有新版本 {latest}，但须先升级到 {min}": "Version {latest} is available, but first update to {min}",
   "普通权限读不了，导入时改用游戏自己的身份再读，仍读不了的才跳过：{list}": "Not readable with normal permissions; the import retries as the game's own user and skips only what is still unreadable: {list}",
   "源端无权读取，已跳过目录：{list}": "The source could not read these directories and skipped them: {list}",

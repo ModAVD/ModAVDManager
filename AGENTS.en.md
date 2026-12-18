@@ -28,6 +28,6 @@ The general rules for contributing, branches, commits, privacy and releases are 
 
 ## Manager releases
 
-- The manager version is independent. After changing `internal/buildinfo/buildinfo.go`, run `go generate ./cmd/modavd-gui` and merge both regenerated Windows resources with the version change.
-- A `feat` or `remove` bumps minor; only `fix` or `change` bumps patch. Bump major only at the maintainer's direction.
-- Once the change is on `main`, the maintainer manually dispatches `release.yml` on the organization's `main` with the version and no leading v. CI compares two clean builds and publishes the ZIP, checksums and notes. Do not pre-create a tag or add a new checksum file under `release/`. The bundle pins the manager, and in-app updates still update the whole ModAVD package.
+- The manager and the full ModAVD package use the same version. Before releasing the package, update `internal/buildinfo/buildinfo.go`, run `go generate ./cmd/modavd-gui`, and merge both regenerated Windows resources with the version change.
+- Follow the package's version bump rather than bumping the manager separately. Once the change is on `main`, manually dispatch `release.yml` on the organization's `main` with the package version and no leading v.
+- CI compares two clean builds and publishes the ZIP, checksums and notes. Do not pre-create a tag or add a new checksum file under `release/`. The package pins the resulting manager Release; in-app updates still update the whole ModAVD package.

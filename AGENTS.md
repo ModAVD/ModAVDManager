@@ -28,6 +28,6 @@
 
 ## 管理器发版
 
-- 管理器独立编号；改 `internal/buildinfo/buildinfo.go` 后用 `go generate ./cmd/modavd-gui` 更新两份 Windows 资源，一起合进 `main`。
-- 带 `feat` 或 `remove` 进第二位，只有 `fix` 或 `change` 进第三位。第一位只在维护者决定时动。
-- 合并后由维护者在组织仓库的 `main` 上手动触发 `release.yml`，输入不带 v 的版本。CI 比对两次干净构建并发布 ZIP、校验表和说明；不提前建 tag、不新增 `release/` 校验表。整包按发版配置引用管理器，更新源仍是整包。
+- 管理器版本与 ModAVD 整包相同。每次准备整包发版，由维护者更新 `internal/buildinfo/buildinfo.go`，运行 `go generate ./cmd/modavd-gui` 生成两份 Windows 资源，一起合进 `main`。
+- 管理器版本随整包的版本进位，不单独进位。合并后在组织仓库的 `main` 上手动触发 `release.yml`，输入与本次整包相同、且不带 v 的版本号。
+- CI 比对两次干净构建并发布 ZIP、校验表和说明；不提前建 tag、不新增 `release/` 校验表。整包发版再钉住这份管理器 Release；更新源仍是整包。

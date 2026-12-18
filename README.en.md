@@ -28,7 +28,7 @@ Usage instructions and guidance for contributing are on the ModAVD documentation
 
 ## How it relates to ModAVD
 
-- The manager and command line have their own versions and releases in this repository. Each ModAVD package pins a manager version; the numbers do not have to match.
+- CI releases the manager and command line from this repository at the same version as the full ModAVD package. Publish that manager release first, then pin it in the package configuration.
 - The ModAVD package still ships `ModAVD.exe` and `tools\modavd.exe`; the package manifest records their file hashes.
 - The standalone download works from any folder: pass `--root` or set `MODAVD_ROOT` to point it at the ModAVD root folder, and check the download against the hashes below. Do not unpack it into the ModAVD root folder over the files from the package.
 
@@ -532,14 +532,14 @@ The 4 KiB guest helper in `internal/guest/regional/Regional.java` includes its c
 
 ## Standalone download and hashes
 
-- Each GitHub Release attaches `ModAVDManager-<version>-win-x64.zip` and `SHA256SUMS.txt`. From 1.0.0 onward, CI produces both; no checksum file is committed for the release.
+- Each GitHub Release attaches `ModAVDManager-<version>-win-x64.zip` and `SHA256SUMS.txt`. CI generates both for new releases; do not commit a new release checksum file.
 - The zip has no top-level folder. It contains `ModAVD.exe`, `tools\modavd.exe`, `LICENSE`, `NOTICE`, `LICENSES\Go-LICENSE.txt`, and `modavd-manager.json`, the marker for standalone download packages (the version number and the SHA-256 of each of the other files).
-- To verify: compare `Get-FileHash .\ModAVDManager-1.0.0-win-x64.zip -Algorithm SHA256` with `SHA256SUMS.txt`; after unpacking, use the hashes in `modavd-manager.json`.
+- To verify: compare `Get-FileHash .\ModAVDManager-0.54.1-win-x64.zip -Algorithm SHA256` with `SHA256SUMS.txt`; after unpacking, use the hashes in `modavd-manager.json`.
 - To build the same bytes yourself: Go 1.26.5, `GOTOOLCHAIN=local`, `pwsh -NoProfile -File build.ps1 -Out out`, then `go run ./internal/tools/mkzip -dir out -version <version>` to make the zip.
 - When using it standalone, pass `--root` or set `MODAVD_ROOT`; otherwise it will say it cannot find the ModAVD root folder. Do not unpack the zip into the ModAVD root folder over the files from the package.
 - The standalone manager does not update itself; download the new version and replace it by hand. The one in the ModAVD package is updated with ModAVD (see "Updating ModAVD").
 
-- When the version change is on `main`, the maintainer manually dispatches the organization repository's `release.yml` with the version and no leading v. A `feat` or `remove` bumps minor; only `fix` or `change` bumps patch. Change major only at the maintainer's direction.
+- When preparing a full ModAVD package release, set the manager to that same version and regenerate the Windows resources. After merging to `main`, manually dispatch `release.yml` in the organization repository with the same version, without a leading v.
 
 ## Contributing
 

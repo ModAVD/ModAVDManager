@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"modavd/internal/avd"
+	"modavd/internal/buildinfo"
 	"modavd/internal/download"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -241,8 +242,6 @@ func (u *Updater) fillLatest(st *Status, r *release) {
 	st.UpdateAvailable = !ok || local.Less(r.version)
 	want := u.RefreshUpdaterRequirement(st)
 	switch {
-	case st.UpdaterUpgradeRequired && !ok:
-		st.Message = updaterVersionUnknown
 	case st.UpdaterUpgradeRequired:
 		st.Message = fmt.Sprintf("有新版本 %s，但须先升级到 %s", r.version.Display(), want.Display())
 	case st.UpdateAvailable:
@@ -533,19 +532,13 @@ func (u *Updater) autoMASCheck(r *release) error {
 	return nil
 }
 
-const updaterVersionUnknown = "无法确认当前 ModAVD 整包版本，不能核对更新器要求"
-const updaterVersionUnknownAdvice = "请先修复 ModAVD 整包，再检查更新；不要用管理器自身版本判断是否满足要求。"
-
-// Compare the installed ModAVD package, not the manager's independent version.
+// Prefer the installed package version. If the root is damaged, use the running
+// updater's version. If neither is known we cannot prove the minimum is met.
 func (u *Updater) minUpdaterCheck(r *release) error {
 	if r.minUpdater == "" {
 		return nil
 	}
-	local, known := LocalVersion(u.Root)
-	if want, blocked := minUpdaterBlocked(local, known, r.minUpdater); blocked {
-		if !known {
-			return errs.New(errs.NotReady, updaterVersionUnknown).WithAdvice(updaterVersionUnknownAdvice)
-		}
+	if want, blocked := u.minimumUpdater(r.minUpdater); blocked {
 		return errs.Newf(errs.NotReady, "这一版要求先升级到 %s 版或更新版本", want.Display()).
 			WithAdvice(u.minimumUpdaterAdvice(want))
 	}
@@ -561,14 +554,13 @@ func (u *Updater) RefreshUpdaterRequirement(st *Status) Version {
 		return Version{}
 	}
 	local, known := ParseVersion(st.CurrentVersion)
+	if !known {
+		local, known = ParseVersion(buildinfo.Version)
+	}
 	want, blocked := minUpdaterBlocked(local, known, st.RequiredUpdater)
 	st.UpdaterUpgradeRequired = blocked
 	if blocked {
-		if known {
-			st.Advice = u.minimumUpdaterAdvice(want)
-		} else {
-			st.Advice = updaterVersionUnknownAdvice
-		}
+		st.Advice = u.minimumUpdaterAdvice(want)
 	}
 	return want
 }
@@ -582,8 +574,16 @@ func (u *Updater) minimumUpdaterAdvice(want Version) string {
 		}
 		return fmt.Sprintf("请从 ModAVD 发布页下载 %s 版整包 ZIP（https://github.com/ModAVD/ModAVD/releases/tag/%s）。关掉所有实例，从托盘菜单退出管理器，等半分钟。这个根目录里还有安卓 14 实例：要覆盖的这一版整包必须带经典引擎（发布说明会写明），只带新引擎的整包会让这些实例开不了机。然后删除原根目录中的 sdk\\emulator。把 ZIP 解压到原根目录并覆盖同名文件，重开管理器后再更新到最新版。", want.Display(), want.String())
 	}
-	// min_updater is an installed ModAVD package version. This advice assumes the transition package carries both engines.
+	// The 1.0 minimum is the dual-engine 0.54.x bridge; revisit these instructions if the minimum becomes Next-only.
 	return fmt.Sprintf("请从 ModAVD 发布页下载 %s 版整包 ZIP（https://github.com/ModAVD/ModAVD/releases/tag/%s）。关掉所有实例，从托盘菜单退出管理器，等半分钟，再删除原根目录中的 sdk\\emulator。把 ZIP 解压到原根目录并覆盖同名文件，重开管理器后再更新到最新版。", want.Display(), want.String())
+}
+
+func (u *Updater) minimumUpdater(min string) (Version, bool) {
+	local, ok := LocalVersion(u.Root)
+	if !ok {
+		local, ok = ParseVersion(buildinfo.Version)
+	}
+	return minUpdaterBlocked(local, ok, min)
 }
 
 // minUpdaterBlocked is whether local must first reach min: the parsed minimum and true. A malformed or absent
@@ -822,9 +822,10 @@ func (u *Updater) finish(st *Status) *Status {
 	out.Checked, out.CheckError, out.LatestVersion, out.LatestSource = st.Checked, st.CheckError, st.LatestVersion, st.LatestSource
 	out.RequiredAutoMAS, out.ReleaseURL, out.Recovered, out.Notices = st.RequiredAutoMAS, st.ReleaseURL, st.Recovered, st.Notices
 	out.RequiredUpdater, out.NextOnly = st.RequiredUpdater, st.NextOnly
-	if latest, ok := ParseVersion(out.LatestVersion); ok {
-		local, known := ParseVersion(out.CurrentVersion)
-		out.UpdateAvailable = !known || local.Less(latest)
+	if local, known := ParseVersion(out.CurrentVersion); known {
+		if latest, ok := ParseVersion(out.LatestVersion); ok {
+			out.UpdateAvailable = local.Less(latest)
+		}
 	}
 	u.RefreshUpdaterRequirement(out)
 	out.Message = st.Message

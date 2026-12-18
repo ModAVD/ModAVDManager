@@ -137,7 +137,7 @@ test('dismissing the shutdown confirmation never starts an update', async () => 
 
 test('a newer release below its minimum is visible but cannot be installed', async () => {
   const pageState = await page(async () => {});
-  const v = {can_install: true, updatable: true, update_available: true, current_version: 'v0.53.0', latest_version: 'v0.55.0', required_updater: 'v0.54.0'};
+  const v = {can_install: true, updatable: true, update_available: true, latest_version: 'v0.55.0', required_updater: 'v0.54.0'};
   assert.equal(pageState.installable(v), true);
   v.updater_upgrade_required = true;
   v.advice = '下載指定的整包 ZIP，再依提示覆蓋。';
@@ -156,15 +156,4 @@ test('a newer release below its minimum is visible but cannot be installed', asy
   assert.equal(readyActions.kids[1].hidden, false);
   assert.equal(readyActions.kids[1].disabled, false);
   assert.equal(readyProgress.hidden, true);
-});
-
-test('unknown installed package version shows the recovery advice and blocks installation', async () => {
-  const pageState = await page(async () => {});
-  const v = {can_install: true, updatable: true, update_available: true, current_version: '',
-    latest_version: 'v1.0.0', required_updater: 'v0.54.0', updater_upgrade_required: true,
-    advice: 'Repair the ModAVD package first.'};
-  const [, actions, progress] = pageState.panel(v).kids;
-  assert.equal(pageState.installable(v), false);
-  assert.equal(actions.kids[1].hidden, true);
-  assert.equal(progress.kids[1].text, '无法确认当前 ModAVD 整包版本，不能核对更新器要求\n' + v.advice);
 });
