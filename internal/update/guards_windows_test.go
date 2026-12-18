@@ -96,84 +96,6 @@ func registerClassic(t *testing.T, r *root.Root) {
 	}
 }
 
-// TestNextOnlyFlagGuard: the machine line's next_only refuses before the download when the root has a classic
-// instance, and names it.
-func TestNextOnlyFlagGuard(t *testing.T) {
-	withSettings(t, SourceGitHub, "")
-	r := writeRoot(t, 36, nil)
-	registerClassic(t, r)
-	f := newSources(t, 37, zipOf(t, 37, pkgFiles(37, nil), false))
-	f.note = `<!-- modavd: {"next_only":true} -->`
-	u := f.updater(r)
-	st, err := u.Prepare(context.Background())
-	if errs.CodeOf(err) != errs.NotReady || !strings.Contains(err.Error(), "只带新引擎") ||
-		!strings.Contains(err.Error(), "编号 6 (My Games)") {
-		t.Fatalf("must refuse: %v", err)
-	}
-	if st.PreparedVersion != "" || phaseOf(u.l.readState()) != phaseIdle {
-		t.Fatalf("staged anyway: %+v", st)
-	}
-	if n := f.requests.Load(); n != 1 {
-		t.Fatalf("downloaded before refusing (%d requests)", n)
-	}
-}
-
-// TestNextOnlyPackageGuard: a package that carries only the Next engine is refused when the root still has a
-// classic instance, even without the machine-line flag; no installed file changes. With no classic instance the
-// same package installs.
-func TestNextOnlyPackageGuard(t *testing.T) {
-	for _, tc := range []struct {
-		name, metadata string
-		incremental    bool
-	}{
-		{"classic instance", `{"instances":{"6":{"engine":"classic"}}}`, false},
-		{"missing entry", "{}", false},
-		{"missing file", "", false},
-		{"incremental missing entry", "{}", true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			u := e33Updater(t)
-			registerClassic(t, u.Root)
-			path := u.Root.MetadataPath()
-			if tc.metadata == "" {
-				if err := os.Remove(path); err != nil {
-					t.Fatal(err)
-				}
-			} else if err := os.WriteFile(path, []byte(tc.metadata), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			files := e33Files(t, 37, false, true)
-			payload := e33Payload(t, 37, files, false, true, tc.incremental)
-			err := e33Stage(t, u, 37, payload, tc.incremental, "v0.37.0")
-			if errs.CodeOf(err) != errs.NotReady || !strings.Contains(err.Error(), "编号 6 (My Games)") {
-				t.Fatalf("must refuse: %v", err)
-			}
-			if !isFile(u.Root.EmulatorExe()) || read(t, u.Root, "说明.txt") != "ModAVD 0.36.0\n" {
-				t.Fatal("installed files changed")
-			}
-			if phaseOf(u.l.readState()) != phaseIdle {
-				t.Fatalf("phase %s", phaseOf(u.l.readState()))
-			}
-		})
-	}
-	for _, name := range []string{"Next instance", "metadata only"} {
-		t.Run(name, func(t *testing.T) {
-			u := e33Updater(t)
-			if name == "Next instance" {
-				registerClassic(t, u.Root)
-				nextInstance(t, u.Root, 6)
-			} else if err := os.WriteFile(u.Root.MetadataPath(), []byte(`{"instances":{"6":{"engine":"classic"},"9":{}}}`), 0o644); err != nil {
-				// A leftover entry without an instance on disk is not an instance the product knows.
-				t.Fatal(err)
-			}
-			stageNextOnly(t, u)
-			if st, err := u.InstallHandoff(context.Background()); err != nil || !st.Updated {
-				t.Fatalf("install: %+v %v", st, err)
-			}
-		})
-	}
-}
-
 func stageNextOnly(t *testing.T, u *Updater) {
 	t.Helper()
 	files := e33Files(t, 37, false, true)
@@ -194,8 +116,7 @@ func TestNextOnlyRangeGuard(t *testing.T) {
 	log := &dlLog{}
 	f.dl = log.serve(f.zip, nil)
 	st, err := f.updater(r).Prepare(context.Background())
-	if errs.CodeOf(err) != errs.NotReady || !strings.Contains(err.Error(), "My Games") ||
-		st.Phase != phaseIdle || log.fullGets() != 0 || len(log.ranges) == 0 {
+	if err != nil || st.Phase != phaseStaged || log.fullGets() != 0 || len(log.ranges) == 0 {
 		t.Fatalf("range stage: %v %+v requests=%v", err, st, log.ranges)
 	}
 }
@@ -205,7 +126,7 @@ func TestNextOnlyBrokenMetadata(t *testing.T) {
 	if err := os.WriteFile(u.Root.MetadataPath(), []byte("{"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	err := u.nextOnlyCheck(true)
+	err := u.checkMetadata()
 	if errs.CodeOf(err) != errs.NotReady || !strings.Contains(err.Error(), "修好 mas-avd.json") ||
 		strings.Contains(err.Error(), "删") || strings.Contains(u.notUpdatable(), "删") {
 		t.Fatalf("must request repair even without registered instances: %v", err)
@@ -226,14 +147,11 @@ func TestNextOnlyInstallGuard(t *testing.T) {
 		return nil, nil
 	}
 	st, err := u.InstallHandoff(context.Background())
-	if errs.CodeOf(err) != errs.NotReady || !strings.Contains(err.Error(), "编号 6 (My Games)") || st.Updated || scans < 2 {
-		t.Fatalf("must refuse at install: %+v %v scans=%d", st, err, scans)
+	if err != nil || !st.Updated || scans < 2 {
+		t.Fatalf("must retain at install: %+v %v scans=%d", st, err, scans)
 	}
-	if !isFile(u.Root.EmulatorExe()) {
-		t.Fatal("classic engine was replaced")
-	}
-	if err := u.l.checkStaged(u.l.readState()); err != nil {
-		t.Fatalf("the verified stage must stay: %v", err)
+	if !isFile(u.Root.EmulatorExe()) || !isFile(filepath.Join(u.l.emulator(), retainedClassicFile)) {
+		t.Fatal("racing Classic creation lost its engine")
 	}
 }
 

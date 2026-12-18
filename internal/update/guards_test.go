@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"modavd/internal/avd"
-	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
@@ -100,61 +99,6 @@ func TestMirrorMachineLine(t *testing.T) {
 	}
 }
 
-func TestNextOnlyPlatform(t *testing.T) {
-	// No root: in either case the check must return before accessing it.
-	u := &Updater{}
-	if err := u.nextOnlyCheck(false); err != nil {
-		t.Fatal(err)
-	}
-	if !root.CurrentPlatform().Windows() {
-		if err := u.nextOnlyCheck(true); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-func TestNextOnlyError(t *testing.T) {
-	next := &avd.Instance{Index: 1, Title: "Play", Engine: engine.Next}
-	classic := &avd.Instance{Index: 2, Title: "Games", Engine: engine.Classic}
-	other := &avd.Instance{Index: 7, Title: "mas_7", Engine: engine.Classic}
-	if nextOnlyError(nil) != nil || nextOnlyError([]*avd.Instance{next}) != nil {
-		t.Fatal("blocked a root with no classic instances")
-	}
-	err := nextOnlyError([]*avd.Instance{next, classic, other})
-	if errs.CodeOf(err) != errs.NotReady || strings.Contains(err.Error(), "Play") {
-		t.Fatalf("classic instances: %v", err)
-	}
-	for _, part := range []string{"只带新引擎", "2 台安卓 14 实例", "编号 2 (Games)、7 (mas_7)", "开不了机", "先把游戏导入新引擎实例，再删掉这些安卓 14 实例"} {
-		if !strings.Contains(err.Error(), part) {
-			t.Errorf("message %q lacks %q", err.Error(), part)
-		}
-	}
-}
-
-func TestNextOnlySuspectEngine(t *testing.T) {
-	for _, tc := range []struct {
-		kind          engine.Kind
-		image, reason string
-	}{
-		{engine.Unknown, "", "无法识别"},
-		{"future", "system-images/android-34/google_apis/x86_64", "无法识别"},
-		{engine.Classic, `system-images\android-37.0\google_apis_playstore\x86_64\`, "引擎标记丢了"},
-		{engine.Classic, "system-images/Android-37.0/google_apis/x86_64", "引擎标记丢了"},
-	} {
-		cfg := avd.NewIni()
-		cfg.Set("image.sysdir.1", tc.image)
-		err := nextOnlyError([]*avd.Instance{
-			{Index: 1, Title: "Classic", Engine: engine.Classic},
-			{Index: 6, Title: "Game", Engine: tc.kind, Config: cfg},
-		})
-		if errs.CodeOf(err) != errs.NotReady || !strings.Contains(err.Error(), tc.reason) ||
-			!strings.Contains(err.Error(), "mas-avd.json") || !strings.Contains(err.Error(), "6 (Game)") ||
-			strings.Contains(err.Error(), "安卓 14") || strings.Contains(err.Error(), "删") {
-			t.Errorf("%+v: %v", tc, err)
-		}
-	}
-}
-
 func manifestObj(t *testing.T, body string) (*jsonord.Obj, map[string]fileSpec) {
 	t.Helper()
 	v, err := jsonord.Parse([]byte(body))
@@ -231,6 +175,8 @@ func TestConfigNamesNext(t *testing.T) {
 		{"new image, upper case, slashes", ini("image.sysdir.1", "System-Images/Android-37.0/google_apis/x86_64"), true},
 		{"new target only", ini("target", "android-37"), true},
 		{"classic target", ini("target", "android-34"), false},
+		{"conflicting classic image", ini("target", "android-37", "image.sysdir.1", "system-images/android-34/google_apis/x86_64"), false},
+		{"conflicting classic target", ini("target", "android-34", "image.sysdir.1", "system-images/android-37.0/google_apis_playstore/x86_64"), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := configNamesNext(tc.cfg); got != tc.want {

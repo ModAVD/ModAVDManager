@@ -469,7 +469,7 @@ func (u *Updater) releaseChecks(r *release) error {
 	if err := u.minUpdaterCheck(r); err != nil {
 		return err
 	}
-	return u.nextOnlyCheck(r.nextOnly)
+	return nil
 }
 
 func (u *Updater) autoMASCheck(r *release) error {
@@ -512,60 +512,11 @@ func minUpdaterBlocked(local Version, known bool, min string) (Version, bool) {
 	return want, true
 }
 
-// Only Windows has a Next engine. A shared release note also covers other platforms.
-func (u *Updater) nextOnlyCheck(nextOnly bool) error {
-	if !nextOnly || !root.CurrentPlatform().Windows() {
-		return nil
-	}
-	// List deliberately tolerates broken metadata. Do a strict read first so we
-	// never advise deleting instances on the strength of a failed read.
-	if err := u.checkMetadata(); err != nil {
-		return err
-	}
-	instances, err := avd.List(u.Root)
-	if err != nil {
-		return err
-	}
-	return nextOnlyError(instances)
-}
-
 func (u *Updater) checkMetadata() error {
 	if _, err := u.Root.ReadMetadata(); err != nil {
 		return errs.Newf(errs.NotReady, "%s，请先修好 mas-avd.json 再更新", errs.As(err).Message)
 	}
 	return nil
-}
-
-// Only an explicit Next engine is safe. Report suspect metadata before giving
-// migration advice, even when other instances are known to be classic.
-func nextOnlyError(instances []*avd.Instance) error {
-	var classic, unknown, missing []string
-	for _, in := range instances {
-		if in.Engine == engine.Next {
-			continue
-		}
-		name := fmt.Sprintf("%d (%s)", in.Index, in.Title)
-		switch {
-		case in.Engine != engine.Classic:
-			unknown = append(unknown, name)
-		case configNamesNext(in.Config):
-			missing = append(missing, name)
-		default:
-			classic = append(classic, name)
-		}
-	}
-	if len(missing) > 0 {
-		return errs.Newf(errs.NotReady, "mas-avd.json 里实例 %s 的引擎标记丢了，系统镜像指向新引擎。请先修好引擎标记再更新", strings.Join(missing, "、"))
-	}
-	if len(unknown) > 0 {
-		return errs.Newf(errs.NotReady, "这一版只带新引擎，无法识别实例 %s 的引擎。请先核对 mas-avd.json 里的引擎标记再更新", strings.Join(unknown, "、"))
-	}
-	if len(classic) == 0 {
-		return nil
-	}
-	return errs.Newf(errs.NotReady,
-		"这一版只带新引擎，根目录里还有 %d 台安卓 14 实例（编号 %s），装上后它们开不了机。请先把游戏导入新引擎实例，再删掉这些安卓 14 实例，然后更新",
-		len(classic), strings.Join(classic, "、"))
 }
 
 var numRe = regexp.MustCompile(`[0-9]+`)
@@ -667,7 +618,7 @@ func (u *Updater) stage(ctx context.Context, r *release, st *Status) (err error)
 			mode = "incremental"
 		}
 	}
-	if err := u.nextOnlyCheck(u.l.pkgNextOnly()); err != nil {
+	if _, _, err := u.packageRetention(r.nextOnly, r.minUpdater); err != nil {
 		return err
 	}
 	if err := u.l.buildStage(r.version); err != nil {
@@ -786,6 +737,10 @@ func configNamesNext(cfg *avd.Ini) bool {
 	lower := avd.NewIni()
 	for _, key := range []string{"target", "image.sysdir.1"} {
 		lower.Set(key, strings.ToLower(strings.ReplaceAll(cfg.Value(key), "\\", "/")))
+	}
+	target, image := lower.Value("target"), lower.Value("image.sysdir.1")
+	if target != "" && !strings.HasPrefix(target, "android-37") || image != "" && !strings.Contains(image, "android-37.0") {
+		return false
 	}
 	return avd.ConfigEngine(lower) == engine.Next
 }

@@ -89,6 +89,12 @@ func (r *release) target() *jsonord.Obj {
 	t.Set("tag", jsonord.NewString(r.tag))
 	t.Set("version", jsonord.NewString(r.version.String()))
 	t.Set("asset", objVal(asset))
+	if r.nextOnly {
+		t.Set("nextOnly", jsonord.NewBool(true))
+	}
+	if r.minUpdater != "" {
+		t.Set("minUpdater", jsonord.NewString(r.minUpdater))
+	}
 	return t
 }
 

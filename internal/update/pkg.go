@@ -83,6 +83,7 @@ func packagePath(name, topDir string) (string, error) {
 	rel := strings.Join(parts, "/")
 	first := strings.ToLower(parts[0])
 	if protectedTop[first] || strings.EqualFold(rel, "mas-avd.json") ||
+		strings.EqualFold(rel, emulatorPrefix+retainedClassicFile) || strings.HasPrefix(strings.ToLower(rel), emulatorPrefix+retainedClassicFile+"/") ||
 		(first == "sdk" && (len(parts) < 2 || !strings.EqualFold(parts[1], "emulator"))) {
 		if isDir && first == "sdk" && len(parts) == 1 {
 			return "", nil

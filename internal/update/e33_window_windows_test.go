@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"modavd/internal/avd"
 	"modavd/internal/errs"
 	"modavd/internal/root"
 )
@@ -47,6 +48,15 @@ func nextInstance(t *testing.T, r *root.Root, i int) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(r.MetadataPath(), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(avd.Dir(r, i), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(avd.IniPath(r, i), []byte("path.rel=avd/"+root.AvdName(i)+".avd\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(avd.ConfigPath(r, i), []byte("image.sysdir.1=system-images/android-37.0/google_apis_playstore/x86_64\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 }

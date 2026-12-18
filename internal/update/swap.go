@@ -313,18 +313,25 @@ func (u *Updater) swapIn(ctx context.Context) (string, error) {
 	defer unlock()
 	// A creation may have finished while waiting for the swap locks. Check
 	// under those locks, before moving any installed or staged files.
-	if l.pkgNextOnly() {
-		err = u.nextOnlyCheck(true)
-	} else {
+	if err := l.checkStaged(st); err != nil {
+		return "", err
+	}
+	target := st.Get("target").Obj()
+	declared, _ := target.Get("nextOnly").BoolVal()
+	min, _ := target.Get("minUpdater").Str()
+	next, files, err := u.packageRetention(declared, min)
+	if err != nil {
+		return "", err
+	}
+	if !next {
 		// If the manifest disappeared while waiting for the locks, a failed
 		// lookup is not evidence that the staged SDK can boot classic guests.
 		launcher := root.CurrentPlatform().Emulator
 		if !isFile(filepath.Join(l.stageEmulator(), launcher)) {
 			return "", packageError("包里的 sdk/emulator/%s 不存在或不是普通文件", launcher)
 		}
-		err = u.checkMetadata()
 	}
-	if err != nil {
+	if err := u.checkMetadata(); err != nil {
 		return "", err
 	}
 	from := ""
@@ -354,6 +361,20 @@ func (u *Updater) swapIn(ctx context.Context) (string, error) {
 		return "", err
 	}
 	defer unlockBackup()
+	// The old engine stays untouched while we assemble the complete verified
+	// candidate. A crash here leaves a changed fingerprint in phaseStaged;
+	// recovery cannot publish it. Only a fully copied and gated stage enters
+	// the pre-existing two-rename transaction.
+	if next && u.needsRetainedClassic() {
+		release, err := u.retainClassic(ctx, files)
+		if err != nil {
+			if cleanup := l.abortStaging(errs.As(err).Message); cleanup != nil {
+				return "", fmt.Errorf("保留经典引擎失败（%w）；无法清理暂存：%v", err, cleanup)
+			}
+			return "", err
+		}
+		defer release()
+	}
 	st.Set("phase", jsonord.NewString(phaseSwapping))
 	st.Set("plan", plan.value())
 	st.Set("swap", stepVal(stepBegin))

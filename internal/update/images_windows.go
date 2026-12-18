@@ -195,3 +195,13 @@ func lockUpdateImages(paths []imageTarget) (release func(), err error) {
 	}
 	return closeAll, nil
 }
+
+// Newly copied Classic binaries were not in the stage when lockForSwap scanned
+// it. Gate only those new identities before publishing the merged directory.
+func lockRetainedImages(paths []string) (func(), error) {
+	targets := make([]imageTarget, 0, len(paths))
+	for _, path := range paths {
+		targets = append(targets, imageTarget{path: path})
+	}
+	return lockUpdateImages(targets)
+}
