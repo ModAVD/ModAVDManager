@@ -2228,6 +2228,18 @@ func runUpdate(c *cmdCtx) (any, error) {
 		}
 		last = time.Now()
 		message := p.Message
+		if p.Stage == "installing" && p.Done == p.Total {
+			const copied = "已复制已安装的经典引擎"
+			message = copied
+			if !c.inv.json {
+				message = i18n.T(copied)
+			}
+			// Only the copy finished. The swap can still fail; keep the
+			// structured byte counter and its stage exactly as before.
+			c.log.LogFields(logx.Info, fmt.Sprintf("%s（%.1f / %.1f MB）", message,
+				float64(p.Done)/(1<<20), float64(p.Total)/(1<<20)), p.Fields())
+			return
+		}
 		if p.Stage == "installing" && !c.inv.json {
 			message = i18n.T(message)
 		}

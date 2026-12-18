@@ -342,6 +342,7 @@
   "宿主读取失败：%s\n": "Host read failed: %s\n",
   "对实例执行 adb（私有 adb server）": "Run adb for the instance (private adb server)",
   "就位": "In place",
+  "已复制已安装的经典引擎": "Finished copying the installed Classic engine",
   "已下载并校验 KernelSU 组件：%s\n": "Downloaded and verified KernelSU components: %s\n",
   "已下载并核对好、待安装：%s\n": "Downloaded and verified, waiting to be installed: %s\n",
   "已修改%s：%s\n": "Changed%s: %s\n",

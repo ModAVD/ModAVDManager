@@ -346,16 +346,27 @@ func TestUpdateHandoffClassicRetentionProgress(t *testing.T) {
 		return &update.Status{Updated: true}, nil
 	}
 	out := h.run(t, nil, "--json", "update", "install", "--after-pid", "7", "--handoff-id", string(cliHandoffID), "--reopen", `C:\ModAVD\ModAVD.exe`)
-	if out.code != 0 || strings.Count(out.stderr, label) < 2 || !strings.Contains(out.stderr, "100.0%") ||
-		!strings.Contains(out.stderr, `"done_bytes":2097152`) || !strings.Contains(out.stderr, `"total_bytes":2097152`) {
+	if out.code != 0 || strings.Count(out.stderr, label) != 1 ||
+		!strings.Contains(out.stderr, "已复制已安装的经典引擎（2.0 / 2.0 MB）") ||
+		strings.Contains(out.stderr, "100.0%") ||
+		!strings.Contains(out.stderr, `"progress":{"stage":"installing","percent":100,"done_bytes":2097152,"total_bytes":2097152}`) {
 		t.Fatalf("handoff JSON progress: %+v", out)
 	}
 	envelope(t, out.stdout)
-	t.Setenv("MODAVD_LANG", "en")
-	i18n.Set("en")
+	t.Setenv("MODAVD_LANG", "zh-CN")
+	i18n.Set(i18n.Chinese)
 	t.Cleanup(func() { i18n.Set(i18n.Chinese) })
 	out = h.run(t, nil, "update", "install")
-	if out.code != 0 || strings.Count(out.stderr, "Preserving the installed Classic engine") != 2 || !strings.Contains(out.stderr, "2.0 / 2.0 MB") {
+	if out.code != 0 || strings.Count(out.stderr, label) != 1 ||
+		!strings.Contains(out.stderr, "已复制已安装的经典引擎（2.0 / 2.0 MB）") || strings.Contains(out.stderr, "100.0%") {
+		t.Fatalf("Chinese CLI progress: %+v", out)
+	}
+	t.Setenv("MODAVD_LANG", "en")
+	i18n.Set("en")
+	out = h.run(t, nil, "update", "install")
+	if out.code != 0 || strings.Count(out.stderr, "Preserving the installed Classic engine") != 1 ||
+		!strings.Contains(out.stderr, "Finished copying the installed Classic engine") ||
+		!strings.Contains(out.stderr, "2.0 / 2.0 MB") || strings.Contains(out.stderr, "100.0%") {
 		t.Fatalf("English CLI progress: %+v", out)
 	}
 }
