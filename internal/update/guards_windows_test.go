@@ -425,3 +425,26 @@ func TestMinUpdaterFinishUsesCurrentVersion(t *testing.T) {
 		t.Fatalf("failed to restore the minimum after seeing an older root: %+v", after)
 	}
 }
+
+// Checking a newer release still identifies it, but a developer root using
+// a custom SDK cannot update in place and must never get manual-overlay advice.
+func TestMinUpdaterCustomSDKRootSuppressesAdvice(t *testing.T) {
+	withSettings(t, SourceGitHub, "")
+	r := writeRoot(t, 36, nil)
+	if err := os.WriteFile(r.MetadataPath(), []byte(`{"sdkRoot":"custom-sdk"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := newSources(t, 38, zipOf(t, 38, pkgFiles(38, nil), false))
+	f.note = `<!-- modavd: {"min_updater":"v0.37.0", "next_only":true} -->`
+	u := f.updater(r)
+	st, err := u.Check(t.Context())
+	if err != nil || st.Updatable || !st.UpdateAvailable || st.CurrentVersion != "v0.36.0" ||
+		st.RequiredUpdater != "v0.37.0" || !st.NextOnly || !strings.Contains(st.NotUpdatableReason, "sdkRoot") ||
+		st.UpdaterUpgradeRequired || st.Advice != "" || strings.Contains(st.Message, "须先升级") || f.requests.Load() != 1 {
+		t.Fatalf("custom SDK root check: %+v %v", st, err)
+	}
+	st.UpdaterUpgradeRequired, st.Advice = true, "stale overlay advice"
+	if got := u.finish(st); got.UpdaterUpgradeRequired || got.Advice != "" {
+		t.Fatalf("custom SDK root carried stale advice: %+v", got)
+	}
+}

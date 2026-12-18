@@ -224,7 +224,7 @@ func (u *Updater) Check(ctx context.Context) (*Status, error) {
 		return st, err
 	}
 	u.fillLatest(st, r)
-	if st.UpdateAvailable && !st.UpdaterUpgradeRequired && r.nextOnly {
+	if st.Updatable && st.UpdateAvailable && !st.UpdaterUpgradeRequired && r.nextOnly {
 		if _, err := u.checkKnownClassicSource(ctx, retainedCore); err != nil {
 			st.CheckError = errs.As(err).Message
 			return st, err
@@ -550,7 +550,7 @@ func (u *Updater) minUpdaterCheck(r *release) error {
 func (u *Updater) RefreshUpdaterRequirement(st *Status) Version {
 	st.Advice = ""
 	st.UpdaterUpgradeRequired = false
-	if !st.UpdateAvailable || st.RequiredUpdater == "" {
+	if !st.Updatable || !st.UpdateAvailable || st.RequiredUpdater == "" {
 		return Version{}
 	}
 	local, known := ParseVersion(st.CurrentVersion)

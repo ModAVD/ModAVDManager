@@ -31,8 +31,10 @@ var classicShared = map[string]bool{
 	"vcruntime140_threads.dll": true,
 }
 
-// Called with the existing start/create locks held. A missing or unreadable
-// registration/config is not permission to discard an installed Classic.
+// needsRetainedClassic is a read-only snapshot used by update advice without
+// start/create locks. Retention during the transaction is rechecked while
+// holding those locks. An unreadable or ambiguous registration/config still
+// requires Classic.
 func (u *Updater) needsRetainedClassic() bool {
 	meta, err := u.Root.ReadMetadata()
 	if err != nil {

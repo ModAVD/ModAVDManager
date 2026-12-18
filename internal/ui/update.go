@@ -49,7 +49,9 @@ func (p *updatePanel) busy() bool {
 
 func (s *server) updater() *update.Updater { return update.New(s.root, s.log, update.Options{}) }
 
-func (s *server) updateView() updateView {
+func (s *server) updateView() updateView { return s.updateViewAfterCheck(nil) }
+
+func (s *server) updateViewAfterCheck(fresh *update.Status) updateView {
 	u := s.updater()
 	st := u.Status()
 	lastFailure := u.LastManagerFailure(st)
@@ -67,8 +69,14 @@ func (s *server) updateView() updateView {
 		} else {
 			st.UpdateAvailable = c.UpdateAvailable
 		}
-		u.RefreshUpdaterRequirement(st)
-		st.Message = c.Message
+		if c == fresh && st.Updatable && c.Updatable && st.CurrentVersion == c.CurrentVersion && st.UpdateAvailable == c.UpdateAvailable {
+			// This response and its event can use the scan from the check that
+			// just completed. A later refresh must not reuse a negative Classic
+			// result; an instance could have been registered in the meantime.
+			st.UpdaterUpgradeRequired, st.Advice, st.Message = c.UpdaterUpgradeRequired, c.Advice, c.Message
+		} else {
+			u.RefreshUpdaterRequirement(st)
+		}
 	}
 	can := s.canInstall()
 	v := updateView{Status: st, Checking: p.checking, Error: p.err, InstallByCLI: !can, CanInstall: can, PreparedUpdate: stagedNewer(st),
@@ -172,7 +180,7 @@ func (s *server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 		p.err, p.checked = nil, st
 	}
 	p.mu.Unlock()
-	v := s.updateView()
+	v := s.updateViewAfterCheck(st)
 	s.hub.broadcast("update", v)
 	writeJSON(w, http.StatusOK, v)
 }
