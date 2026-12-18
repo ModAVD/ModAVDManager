@@ -2,7 +2,6 @@ package update
 
 import (
 	"context"
-	_ "embed"
 	"errors"
 	"fmt"
 	"io"
@@ -18,11 +17,7 @@ import (
 	"modavd/internal/root"
 )
 
-// This is an updater receipt, not part of a publisher's manifest or archive.
-const retainedClassicFile = ".modavd-retained-classic.json"
-
-//go:embed retained_classic_paths.txt
-var retainedClassicPaths string
+const retainedClassicFile = root.RetainedClassicFile
 
 var classicShared = map[string]bool{
 	"libglib2_windows_msvc-x86_64.dll": true, "concrt140.dll": true,
@@ -31,16 +26,6 @@ var classicShared = map[string]bool{
 	"vccorlib140.dll": true, "vcruntime140.dll": true, "vcruntime140_1.dll": true,
 	"vcruntime140_threads.dll": true,
 }
-
-var retainedClassicAllowed = func() map[string]bool {
-	paths := map[string]bool{}
-	for _, rel := range strings.Split(retainedClassicPaths, "\n") {
-		if rel = strings.TrimSpace(rel); rel != "" && !strings.HasPrefix(rel, "#") {
-			paths[emulatorPrefix+rel] = true
-		}
-	}
-	return paths
-}()
 
 // Called with the existing start/create locks held. A missing or unreadable
 // registration/config is not permission to discard an installed Classic.
@@ -151,7 +136,8 @@ func (u *Updater) retainClassic(ctx context.Context, incoming map[string]fileSpe
 	if err != nil {
 		return nil, err
 	}
-	if packageNextOnly(donor, old) {
+	repeat := packageNextOnly(donor, old)
+	if repeat {
 		currentManifestSHA, err := hashFile(l.at(manifestName))
 		if err != nil {
 			return nil, err
@@ -183,7 +169,7 @@ func (u *Updater) retainClassic(ctx context.Context, incoming map[string]fileSpe
 			return nil, packageError("经典引擎保留记录不受支持")
 		}
 		for path := range old {
-			if !retainedClassicAllowed[strings.ToLower(path)] {
+			if !root.RetainableClassicPath(path) {
 				return nil, packageError("经典引擎保留记录含非经典路径")
 			}
 		}
@@ -193,6 +179,9 @@ func (u *Updater) retainClassic(ctx context.Context, incoming map[string]fileSpe
 	if !valid || wantBuild.IsZero() || !wantBuild.AtLeast(root.MinEmulatorBuild) {
 		return nil, errs.New(errs.NotReady, "已安装经典引擎没有可核验的构建版本")
 	}
+	if repeat && !root.VerifyRetainedClassic(l.emulator(), l.at(manifestName), wantBuild) {
+		return nil, packageError("保留的经典引擎与安装清单或核验记录不符")
+	}
 	incomingPaths := map[string]bool{}
 	for rel := range incoming {
 		incomingPaths[strings.ToLower(rel)] = true
@@ -200,7 +189,7 @@ func (u *Updater) retainClassic(ctx context.Context, incoming map[string]fileSpe
 	owned := map[string]fileSpec{}
 	for rel, spec := range old {
 		key := strings.ToLower(rel)
-		if !retainedClassicAllowed[key] {
+		if !root.RetainableClassicPath(key) {
 			continue
 		}
 		if incomingPaths[key] && classicShared[strings.TrimPrefix(key, emulatorPrefix)] {
@@ -264,8 +253,10 @@ func (u *Updater) retainClassic(ctx context.Context, incoming map[string]fileSpe
 	receipt.Obj().Set("schema", jsonord.NewInt(1))
 	receipt.Obj().Set("kind", jsonord.NewString("retained-classic"))
 	receipt.Obj().Set("version", jsonord.NewString(from.String()))
-	if original := donor.Get("build"); original.Kind() != jsonord.Null {
-		receipt.Obj().Set("build", original.Clone())
+	if n, legacy := wantBuild.LegacyNumber(); legacy {
+		receipt.Obj().Set("build", jsonord.NewInt(int64(n)))
+	} else {
+		receipt.Obj().Set("build", jsonord.NewString(wantBuild.VersionText()))
 	}
 	receipt.Obj().Set("files", receiptFiles)
 	installedManifestSHA, err := hashFile(l.pkgAt(manifestName))

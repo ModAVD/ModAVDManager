@@ -184,7 +184,7 @@ func (u *Updater) packageRetention(declaredNext bool, releaseMin string) (bool, 
 	if flag, _ := m.Get("next_only").BoolVal(); flag || declaredNext {
 		for rel := range files {
 			key := strings.ToLower(rel)
-			if retainedClassicAllowed[key] && !classicShared[strings.TrimPrefix(key, emulatorPrefix)] {
+			if root.RetainableClassicPath(key) && !classicShared[strings.TrimPrefix(key, emulatorPrefix)] {
 				return false, nil, packageError("只带新引擎的包夹带经典引擎文件：%s", rel)
 			}
 		}

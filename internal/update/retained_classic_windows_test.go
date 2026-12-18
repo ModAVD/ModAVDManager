@@ -87,6 +87,10 @@ func TestRetainClassicThroughWholePackageUpdates(t *testing.T) {
 		if read(t, base, sharedDLL) != "new shared" || lexists(u.l.at(unmanaged)) {
 			t.Fatal("old SDK file overrode new content or unowned file was carried forward")
 		}
+		build, found := base.EmulatorBuild()
+		if !found || !root.VerifyRetainedClassic(u.l.emulator(), base.ManifestPath(), build) {
+			t.Fatal("official manifest and actual Classic payload did not verify as one transaction")
+		}
 		if read(t, base, manifestName) != string(verifiedManifest) || !base.NextOnlyPackage() {
 			t.Fatal("official manifest was changed")
 		}
@@ -243,6 +247,10 @@ func TestRetainClassicRejectsForeignReceipt(t *testing.T) {
 		t.Fatalf("first: %+v %v", st, err)
 	}
 	path := filepath.Join(u.l.emulator(), retainedClassicFile)
+	build, _ := u.Root.EmulatorBuild()
+	if !root.VerifyRetainedClassic(u.l.emulator(), u.Root.ManifestPath(), build) {
+		t.Fatal("unmodified receipt failed")
+	}
 	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -259,10 +267,51 @@ func TestRetainClassicRejectsForeignReceipt(t *testing.T) {
 	if err := os.WriteFile(path, b, 0600); err != nil {
 		t.Fatal(err)
 	}
+	if root.VerifyRetainedClassic(u.l.emulator(), u.Root.ManifestPath(), build) {
+		t.Fatal("foreign receipt verified after a legitimate one was cached")
+	}
 	if err := nextRetentionStage(t, u, 38, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if st, err := u.InstallHandoff(context.Background()); errs.CodeOf(err) != errs.UpdateRejected || st.Updated || !isFile(u.Root.EmulatorExe()) {
 		t.Fatalf("foreign receipt was accepted or Classic lost: %+v %v", st, err)
+	}
+}
+
+func TestRetainedClassicVerificationRejectsReplacedPayload(t *testing.T) {
+	u := e33Updater(t)
+	registerClassic(t, u.Root)
+	if err := nextRetentionStage(t, u, 37, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := u.InstallHandoff(context.Background()); err != nil || !st.Updated {
+		t.Fatalf("first: %+v %v", st, err)
+	}
+	build, _ := u.Root.EmulatorBuild()
+	if !root.VerifyRetainedClassic(u.l.emulator(), u.Root.ManifestPath(), build) {
+		t.Fatal("initial")
+	}
+	path := u.Root.EmulatorExe()
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[0] ^= 1
+	replacement := path + ".test-replacement"
+	if err := os.WriteFile(replacement, data, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(replacement, before.ModTime(), before.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, path); err != nil {
+		t.Fatal(err)
+	}
+	if root.VerifyRetainedClassic(u.l.emulator(), u.Root.ManifestPath(), build) {
+		t.Fatal("accepted different file with same size and timestamp after positive cached check")
 	}
 }
