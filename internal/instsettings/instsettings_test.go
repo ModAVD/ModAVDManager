@@ -439,7 +439,7 @@ func TestSummary(t *testing.T) {
 		"guest.next_app_root = auto（关）",
 		"guest.launch_prefetch = auto（开）",
 		"guest.bake_lib_patches = auto（开）",
-		"guest.captive_portal_https_url = auto（不改安卓现有的 HTTPS 联网探测地址）",
+		"guest.captive_portal_https_url = auto（安卓已有地址就不改；Windows 新引擎 Google Play 实例没有地址、默认检测又不通时，改用小米的检测地址）",
 		"",
 		"警告：",
 		`- modavd.toml 第 4 行 emulator.sync_io 的值不认识（只能是 true / false / "auto"），按 auto（开）`,

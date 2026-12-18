@@ -672,6 +672,7 @@
   "实例 %d 未收到旧版客体库补丁（%s）的有效撤回结果，下次开机再试（%s）": "Instance %d could not confirm removal of the old guest library patch (%s). It will retry on the next boot (%s).",
   "实例 %d 未检测到兼容的 KernelSU 内核模块：%s": "No compatible KernelSU kernel module detected on instance %d: %s",
   "实例 %d 未能保存 HTTPS 联网探测地址": "Instance %d: could not save the HTTPS connectivity probe URL",
+  "实例 %d 联网检测的兜底检查未启动（退出码 %d）": "Instance %d: the connectivity probe fallback check did not start (exit code %d)",
   "实例 %d 未能保护应用安装器免于被停用: %s": "Could not protect the package installer from being disabled on instance %d (%s)",
   "实例 %d 未能确认恢复后的执行桥已加载": "Could not verify that instance %d loaded the restored execution bridge",
   "实例 %d 未能读回 HTTPS 联网探测地址，无法确认已保存": "Instance %d: could not read back the HTTPS connectivity probe URL to confirm it was saved",

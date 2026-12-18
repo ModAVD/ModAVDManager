@@ -13,6 +13,7 @@ import (
 
 	"modavd/internal/avd"
 	"modavd/internal/engine"
+	"modavd/internal/guest"
 	"modavd/internal/instsettings"
 	"modavd/internal/logx"
 )
@@ -54,6 +55,10 @@ func TestAfterBootCaptivePortalHTTPSURLBothEngines(t *testing.T) {
 			var calls []string
 			guestURL, denied := oldURL, false
 			m.ADB.Exec = func(ctx context.Context, args []string, out, stderr io.Writer) int {
+				if slices.Contains(args, "push") && args[len(args)-1] == guest.Remote(guest.NetProbe) {
+					calls = append(calls, "push")
+					return 0
+				}
 				if len(args) > 1 && args[len(args)-2] == "shell" {
 					cmd := args[len(args)-1]
 					switch cmd {
@@ -61,9 +66,8 @@ func TestAfterBootCaptivePortalHTTPSURLBothEngines(t *testing.T) {
 						calls = append(calls, "get")
 						fmt.Fprintln(out, guestURL)
 						return 0
-					case captivePortalHTTPSCommand(nextPlayDefaultHTTPSURL):
-						calls = append(calls, "put")
-						guestURL = nextPlayDefaultHTTPSURL
+					case "sh " + guest.Remote(guest.NetProbe) + " daemon " + nextPlayFallbackHTTPSURL:
+						calls = append(calls, "check")
 						return 0
 					case captivePortalHTTPSCommand(url):
 						calls = append(calls, "put")
@@ -97,16 +101,11 @@ func TestAfterBootCaptivePortalHTTPSURLBothEngines(t *testing.T) {
 				}
 			}
 			if inst.NextPlay() {
-				run("get")
+				// The guest's script decides; the manager neither reads nor writes the setting itself.
+				run("push", "check")
 				if guestURL != oldURL {
-					t.Fatal("default replaced an existing guest setting")
+					t.Fatal("the fallback check changed the guest setting from the host")
 				}
-				guestURL = "null"
-				run("get", "put", "get")
-				if guestURL != nextPlayDefaultHTTPSURL {
-					t.Fatal("missing default for a Windows Next Play guest")
-				}
-				run("get")
 			} else {
 				run()
 				if guestURL != oldURL {

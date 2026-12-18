@@ -1,2 +1,2 @@
-Windows Next 的 Android 37 Play 实例未设探测地址时使用小米 HTTPS 探测。
-Windows Next Android 37 Play instances use Xiaomi’s HTTPS probe when no URL is set.
+修复国内网络下新引擎 Google Play 实例联网检测不通、游戏资源下载不了的问题。
+Fixed new-engine Google Play instances failing the connectivity check on some networks in mainland China, which blocked game downloads.

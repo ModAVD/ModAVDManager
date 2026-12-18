@@ -158,9 +158,9 @@ type Settings struct {
 	NextAppRoot    bool
 	// BakeLibPatches writes the guest library patches into the overlay of an instance with a writable system image
 	BakeLibPatches bool
-	// CaptivePortalHTTPSURL is an explicitly pinned URL; "" means none was pinned.
-	CaptivePortalHTTPSURL        string
-	captivePortalHTTPSURLPresent bool // an explicit auto, invalid value or pin blocks seeding the default
+	// CaptivePortalHTTPSURL is an explicitly pinned URL; "" (auto) leaves the probe to the manager: the guest's own
+	// setting stays, and a Windows new-engine Play guest without one switches only when the stock probe fails.
+	CaptivePortalHTTPSURL string
 
 	origins    map[string]origin // by key; a key that is not there is auto
 	invalid    map[string]int    // by key: line of a value that was written but not understood
@@ -376,10 +376,14 @@ var options = []option{
 	},
 	{
 		key:    KeyCaptivePortalHTTPSURL,
-		autoZh: "不改安卓现有的 HTTPS 联网探测地址", autoEn: "leave Android's existing HTTPS connectivity probe URL alone",
-		zh: "只在原探测地址不可达时，填一个你信任、能从实例访问并直接返回 HTTP 204 的 HTTPS 地址。改完开机，再让安卓重连网络；不关闭证书校验。",
-		en: "If the stock probe is unreachable, set a trusted HTTPS address the guest can reach and that returns HTTP 204 directly. " +
-			"Start the instance, then reconnect the Android network. Certificate checks stay on.",
+		autoZh: "安卓已有地址就不改；Windows 新引擎 Google Play 实例没有地址、默认检测又不通时，改用小米的检测地址",
+		autoEn: "keep Android's own probe URL; a Windows new-engine Google Play instance without one switches to Xiaomi's probe " +
+			"when the stock probe fails",
+		zh: "安卓的 HTTPS 联网检测地址。默认检测不通、联网被判受限时，Windows 新引擎 Google Play 实例会自动改用小米的地址并重连一次网络。" +
+			"想用别的地址，填一个你信任、能从实例访问并直接返回 HTTP 204 的 HTTPS 地址；不关闭证书校验。",
+		en: "Android's HTTPS connectivity probe URL. When the stock probe fails and Android reports limited connectivity, a Windows " +
+			"new-engine Google Play instance switches to Xiaomi's probe and reconnects once. To use another one, set a trusted " +
+			"HTTPS address the guest can reach and that returns HTTP 204 directly. Certificate checks stay on.",
 		field:           func(s *Settings) any { return &s.CaptivePortalHTTPSURL },
 		privateHTTPSURL: true,
 	},
@@ -562,7 +566,6 @@ func Load(dir string, getenv func(string) string) (Settings, []string) {
 func resolve(file map[string]fileValue, getenv func(string) string) (Settings, []string) {
 	s := Defaults()
 	s.origins = map[string]origin{}
-	_, s.captivePortalHTTPSURLPresent = file[KeyCaptivePortalHTTPSURL]
 	var warnings []string
 	for _, o := range options {
 		// auto in our own variable is as if unset; the emulator's own is the emulator's business whatever it holds
@@ -636,12 +639,6 @@ func envOf(o option, getenv func(string) string) string {
 
 // Source is where key's value came from: Auto, or pinned in the File or by the Env variable.
 func (s Settings) Source(key string) Source { return s.origins[key].source }
-
-// CanSeedCaptivePortalHTTPSURL reports whether the instance file leaves the probe
-// choice to the manager. An explicit auto keeps the existing guest setting.
-func (s Settings) CanSeedCaptivePortalHTTPSURL() bool {
-	return s.CaptivePortalHTTPSURL == "" && !s.captivePortalHTTPSURLPresent && !s.unreadable
-}
 
 // Origin names where key's value came from, for a log line: "MODAVD_DL_DISK=0", "modavd.toml 第 12 行
 // download_disk = false", or "auto（这一版的推荐）".
@@ -1074,9 +1071,10 @@ func writeOption(b *strings.Builder, o option, k engine.Kind) {
 func (o option) pinHint() (zh, en string) {
 	switch {
 	case o.privateHTTPSURL:
-		return "Windows 新引擎的 Android 37 Google Play 镜像不写此行时，仅在客体没有地址的情况下使用小米的 HTTPS 探测。写 \"auto\" 保留原有设置。固定地址不带账号、查询参数或片段。",
-			"On Windows new-engine Android 37 Google Play images, omitting it uses Xiaomi's HTTPS probe only when the guest has no URL. Writing \"auto\" leaves the existing guest setting alone. " +
-				"Quote a fixed URL and leave out credentials, query parameters and fragments."
+		return "不写或写 \"auto\"：安卓已有地址就不改，Windows 新引擎 Google Play 实例只在默认检测不通时改用小米的地址。固定地址时用英文双引号，不带账号、查询参数或片段；固定了就不再自动切换。",
+			"Left out or \"auto\": Android's own URL stays, and a Windows new-engine Google Play instance switches to Xiaomi's probe " +
+				"only when the stock probe fails. Quote a fixed URL and leave out credentials, query parameters and fragments; a " +
+				"fixed URL turns the automatic switch off."
 	case o.list:
 		return fmt.Sprintf("auto 现在是：%s。想固定就写包名列表，比如 [\"com.hypergryph.arknights\"]，写了就整个替换推荐名单；写 [] 或 false 表示一个都不要，写 true 表示跟随推荐。", o.autoText()),
 			fmt.Sprintf("auto is now: %s. To pin it, write a list of package names, such as [\"com.hypergryph.arknights\"], "+
